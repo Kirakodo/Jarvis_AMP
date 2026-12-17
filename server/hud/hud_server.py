@@ -20227,7 +20227,7 @@ async def tool_run(name: str, args, ctx: dict, confirmed: bool = False) -> dict:
     if pol == "aus":
         _tool_log(ctx, t["name"], args, t["risk"], "gesperrt")
         return {"fehler": f"Das Werkzeug „{t['name']}“ ist in den Einstellungen gesperrt."}
-    if pol == "fragen" and not confirmed:
+    if pol == "fragen" and not confirmed and not (callable(t.get("lesen_wenn")) and t["lesen_wenn"](args)):   # nur Lesen: ohne Rückfrage
         _tool_log(ctx, t["name"], args, t["risk"], "gefragt")
         return {"_needs_ok": True}
     if t["where"] == "pc" and not _pc_target(dev):
@@ -74220,8 +74220,12 @@ def _dc_typ_text(b: dict) -> str:
 # Rechte für den Einladungs-Link: Kanäle sehen, schreiben, Links/Dateien, Verlauf, Reaktionen, Threads,
 # Slash-Befehle, Sprachkanal verbinden + sprechen + Sprachaktivität.
 DC_PERMS = sum(1 << b for b in (6, 10, 11, 13, 14, 15, 16, 18, 20, 21, 22, 23, 24, 25, 26, 28, 31, 38))  # + Nachrichten/Rollen verwalten, Mitglieder verschieben, Spitzname
+# Automatik (17.12.): + Kicken (1), Bannen (2), Kanäle verwalten (4), Server verwalten für AutoMod (5), Audit-Log (7),
+# Events verwalten (33), Threads verwalten (34), Timeout (40), Events erstellen (44), Umfragen (49)
+DC_PERMS |= sum(1 << b for b in (1, 2, 4, 5, 7, 33, 34, 40, 44, 49))
 DC_PORTAL = "https://discord.com/developers/applications"
 _DC_FLAG_MSG = (1 << 18) | (1 << 19)  # Application-Flags: Message Content Intent (eingeschränkt/an)
+_DC_FLAG_MEM = (1 << 14) | (1 << 15)  # Application-Flags: Server Members Intent (eingeschränkt/an)
 _dc_run: dict[str, dict] = {}       # bot-id -> {"client", "task", "status", "fehler", "start"}
 _dc_player: dict[tuple, dict] = {}  # (bot-id, guild-id) -> Wiedergabe
 _dc_hist: dict[str, list] = {}      # Fragen-Verlauf je Kanal (kurz)
@@ -74280,7 +74284,7 @@ DC_RECHTE = {
     "musik": ("Musik", 2, "1 = Musik wünschen und Warteschlange sehen · 2 = auch steuern (Skip, Stopp, Lautstärke, Verlassen)"),
     "fragen": ("Fragen an die KI", 1, "Fragen stellen (KI-Antwort ohne Zugriff auf Jarvis' Daten)"),
     "aktionen": ("Jarvis-Aktionen", 1, "Voller Jarvis mit Werkzeugen (Smart Home, Termine, Mails …) – nur für Vertraute"),
-    "verwalten": ("Discord verwalten", 2, "1 = Rollen vergeben/nehmen · 2 = auch Nachrichten aufräumen"),
+    "verwalten": ("Discord verwalten", 2, "1 = Rollen vergeben/nehmen, Timeout, Verwarnen, Umfragen · 2 = auch Kick, Bann, Nachrichten aufräumen"),
 }
 DC_STD_GRUPPEN = [
     {"id": "admin", "name": "Admin", "rechte": {"musik": 2, "fragen": 1, "aktionen": 0, "verwalten": 2}, "discord_nutzer": [], "discord_rollen": [], "devsven_gruppen": [], "rolle_geben": ""},
@@ -74351,6 +74355,7 @@ def _dc_view(b: dict) -> dict:
                            "sprach": [{"id": str(c.id), "name": c.name, "leute": len(getattr(c, "voice_states", {}) or {}),
                                        "mitglieder": [{"id": str(m.id), "name": m.display_name} for m in c.members if not m.bot][:25]} for c in g.voice_channels],
                            "text": [{"id": str(c.id), "name": c.name} for c in g.text_channels],
+                           "kategorien": [{"id": str(c.id), "name": c.name} for c in getattr(g, "categories", [])],
                            "rollen": [{"id": str(r.id), "name": r.name} for r in reversed(g.roles) if not r.is_default() and not r.managed],
                            "verbunden": str(g.voice_client.channel.name) if g.voice_client and g.voice_client.channel else "",
                            "laeuft": _dc_np_view(p)})
@@ -74365,6 +74370,7 @@ def _dc_view(b: dict) -> dict:
             "verifiziert_rolle": b.get("verifiziert_rolle") or "", "rollen_sync": bool(b.get("rollen_sync")),
             "lautstaerke": int(b.get("lautstaerke") or 60), "app_id": b.get("app_id") or "", "avatar": b.get("avatar") or "",
             "nachrichten_intent": bool(b.get("nachrichten_intent")), "token_ende": "…" + str(b.get("token", ""))[-4:],
+            "mitglieder_intent": bool(b.get("mitglieder_intent")) and not r.get("ohne_mitglieder"), "auto": _dca_cfg(b), "auto_hinweise": _dca_hinweise(b),
             "einladen": _dc_invite(b["app_id"]) if b.get("app_id") else "", "status": _dc_status(b["id"]), "fehler": r.get("fehler") or "",
             "server": guilds, "created": b.get("created") or 0}
 
@@ -74490,7 +74496,8 @@ async def _dc_check_token(token: str) -> dict:
         app_ = a.json() if a.status_code == 200 else {}
     av = f"https://cdn.discordapp.com/avatars/{me['id']}/{me['avatar']}.png?size=128" if me.get("avatar") else ""
     return {"token": token, "user_id": str(me.get("id")), "name": me.get("username") or "Bot", "avatar": av,
-            "app_id": str(app_.get("id") or me.get("id")), "nachrichten_intent": bool(int(app_.get("flags") or 0) & _DC_FLAG_MSG)}
+            "app_id": str(app_.get("id") or me.get("id")), "nachrichten_intent": bool(int(app_.get("flags") or 0) & _DC_FLAG_MSG),
+            "mitglieder_intent": bool(int(app_.get("flags") or 0) & _DC_FLAG_MEM)}
 
 
 # ---------------- Musik: was soll laufen? ----------------
@@ -74605,10 +74612,81 @@ async def _dc_spotify(q: str, von: str = "") -> tuple[list[dict], str]:
     raise RuntimeError(f"Auf Spotify habe ich nichts zu „{q}“ gefunden.")
 
 
+_dc_js: dict = {}
+
+
+def _dc_js_runtimes() -> dict:
+    """YouTube braucht seit yt-dlp 2025.11 eine JS-Laufzeit (Deno/Node) + yt-dlp-ejs, sonst fehlen die Tonspuren.
+    Einmal je Start: yt-dlp-ejs und Deno (pip-Paket „deno“) nachinstallieren, Node nehmen, wenn vorhanden."""
+    if "rt" in _dc_js:
+        return _dc_js["rt"]
+    rt: dict = {}
+    try:
+        import importlib.util as _iu  # noqa: PLC0415
+        need = [p for p, m in (("yt-dlp-ejs", "yt_dlp_ejs"), ("deno", "deno")) if not _iu.find_spec(m)]
+        if need and not _shutil.which("deno"):
+            r = _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", *need], capture_output=True, timeout=180,
+                                creationflags=0x08000000 if os.name == "nt" else 0)
+            if r.returncode != 0:
+                print(f"[Discord] JS-Laufzeit für YouTube: {r.stderr.decode('utf-8', 'replace')[-200:]}", flush=True)
+            import importlib  # noqa: PLC0415
+            importlib.invalidate_caches()
+        deno = _shutil.which("deno")
+        if not deno:
+            try:
+                import deno as _deno  # noqa: PLC0415
+                deno = _deno.find_deno_bin()
+            except Exception:  # noqa: BLE001
+                deno = ""
+        if deno:
+            rt["deno"] = {"path": str(deno)}
+        node = _shutil.which("node")
+        if node:
+            rt["node"] = {"path": node}
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] JS-Laufzeit für YouTube: {exc!r}", flush=True)
+    _dc_js["rt"] = rt
+    return rt
+
+
+def _dc_grund(exc: BaseException | str) -> str:
+    """Technische Fehler von yt-dlp/ffmpeg in einen verständlichen Grund übersetzen."""
+    t = _re.sub(r"\x1b\[[0-9;]*m", "", str(exc or "")).strip()
+    lo = t.lower()
+    if "confirm you" in lo and "bot" in lo or "sign in to confirm" in lo:
+        return ("YouTube blockt den Server (Bot-Prüfung „Sign in to confirm you're not a bot“). Abhilfe: YouTube-Cookies als "
+                f"cookies.txt nach {DC_DIR} legen.")
+    if "requested format is not available" in lo or "javascript runtime" in lo or "n challenge" in lo or "only images are available" in lo:
+        return "YouTube liefert keine Tonspur (JS-Laufzeit Deno/yt-dlp-ejs fehlt oder yt-dlp ist veraltet)."
+    if "ffmpeg" in lo and ("not found" in lo or "no such file" in lo or "fehlt" in lo):
+        return "ffmpeg fehlt auf dem Server."
+    if "http error 403" in lo or "403: forbidden" in lo:
+        return "Zugriff verweigert (HTTP 403), die Quelle sperrt den Server."
+    if "http error 429" in lo or "too many requests" in lo:
+        return "Zu viele Anfragen (HTTP 429), die Quelle bremst den Server aus."
+    if "private video" in lo or "video unavailable" in lo or "not available in your country" in lo:
+        return "Video nicht verfügbar (privat, gelöscht oder im Land gesperrt)."
+    if "yt-dlp ließ sich nicht installieren" in lo:
+        return t[:200]
+    if "timed out" in lo or "timeout" in lo or "name resolution" in lo or "getaddrinfo" in lo:
+        return "Keine Verbindung zur Quelle (Zeitüberschreitung/Netz)."
+    t = _re.sub(r"^(?:ERROR:\s*)?(?:\[[^\]]+\]\s*(?:[\w-]+:\s*)?)?", "", t)
+    return t[:200] or "unbekannter Fehler"
+
+
+class _DcNichtAbspielbar(RuntimeError):
+    def __init__(self, titel: str, grund: str):
+        super().__init__(f"Nicht abspielbar: {titel} – Grund: {grund}")
+        self.grund = grund
+
+
 def _dc_ytdlp_info(src: str, flat: bool = False) -> dict:
     yt = _fx_ytdlp()
     opts = {"format": "bestaudio/best", "quiet": True, "no_warnings": True, "noprogress": True, "socket_timeout": 20,
             "noplaylist": not flat, "default_search": "ytsearch"}
+    rt = _dc_js_runtimes()
+    if rt:
+        opts["js_runtimes"] = rt
     if flat:
         opts.update(extract_flat="in_playlist", playlistend=150)
     ck = DC_DIR / "cookies.txt"
@@ -74646,9 +74724,9 @@ def _dc_stream_sync(t: dict) -> dict:
     if src and _re.search(r"\.(mp3|aac|ogg|opus|m3u8?|pls|flac|wav)(\?|$)|/(stream|listen|live)\b|icecast|shoutcast|radio", src, _re.I) \
             and not _re.search(r"youtu|soundcloud|bandcamp|twitch|vimeo", src, _re.I):
         return {"stream": src, "headers": {}, "titel": t.get("titel") or src.rsplit("/", 1)[-1], "dauer": 0, "url": src}
-    tries = [src] if src else [f"ytsearch1:{t.get('suche')}", f"scsearch1:{t.get('suche')}"]
-    last = None
-    for s in tries:
+    tries = [("", src)] if src else [("YouTube", f"ytsearch1:{t.get('suche')}"), ("SoundCloud", f"scsearch1:{t.get('suche')}")]
+    gruende = []
+    for wo, s in tries:
         try:
             info = _dc_ytdlp_info(s)
             if info.get("entries"):
@@ -74657,9 +74735,12 @@ def _dc_stream_sync(t: dict) -> dict:
                 return {"stream": info["url"], "headers": info.get("http_headers") or {}, "titel": info.get("title") or t.get("titel") or "",
                         "dauer": info.get("duration") or t.get("dauer") or 0, "url": info.get("webpage_url") or s,
                         "bild": info.get("thumbnail") or t.get("bild") or "", "live": bool(info.get("is_live"))}
+            g = "nichts gefunden" if not info else "keine Stream-Adresse"
         except Exception as exc:  # noqa: BLE001
-            last = exc
-    raise RuntimeError(f"Nicht abspielbar: {t.get('titel') or t.get('suche') or src}" + (f" ({str(last)[:120]})" if last else ""))
+            print(f"[Discord] yt-dlp {wo or 'Link'}: {str(exc)[:300]}", flush=True)
+            g = _dc_grund(exc)
+        gruende.append(f"{wo}: {g}" if wo else g)
+    raise _DcNichtAbspielbar(t.get("titel") or t.get("suche") or src, "; ".join(gruende))
 
 
 # ---------------- Wiedergabe ----------------
@@ -74714,26 +74795,38 @@ async def _dc_play_next(p: dict, nachricht: bool = True) -> None:
     elif prev and p.get("loop") == "liste":
         p["queue"].append(prev)
     p["_skip"] = False
-    p.pop("letzter_fehler", None)
+    p["fehler"] = ""
+    fehlversuche = 0
     while p["queue"]:
         t = p["queue"].pop(0)
         try:
             info = await asyncio.to_thread(_dc_stream_sync, t)
+            t.update(titel=t.get("titel") if t.get("spotify") else (info.get("titel") or t.get("titel")), dauer=info.get("dauer") or t.get("dauer"),
+                     url=info.get("url") or t.get("url"), bild=t.get("bild") or info.get("bild") or "")
+            t["_info"] = info
+            p["cur"], p["t0"], p["pause_t"] = t, time.time(), 0.0
+            await _dc_start_source(p, vc, info, 0.0)
         except Exception as exc:  # noqa: BLE001
-            p["letzter_fehler"] = str(exc)[:180]
-            await _dc_say(p, f"⚠️ {str(exc)[:180]}")
+            p["cur"] = None
+            grund = exc.grund if isinstance(exc, _DcNichtAbspielbar) else _dc_grund(exc)
+            msg = str(exc) if isinstance(exc, _DcNichtAbspielbar) else f"Nicht abspielbar: {t.get('titel') or t.get('suche') or ''} – Grund: {grund}"
+            p["fehler"] = grund
+            print(f"[Discord] {msg}", flush=True)
+            fehlversuche += 1
+            await _dc_say(p, f"⚠️ {msg[:400]}")
+            if fehlversuche >= 3 and p["queue"]:  # Ursache liegt am Server (z. B. YouTube blockt): nicht die ganze Playlist durchprobieren
+                n = len(p["queue"])
+                p["queue"].clear()
+                await _dc_say(p, f"⏹️ 3 Titel hintereinander gingen nicht, ich höre auf ({n} weitere übersprungen).")
+                break
             continue
-        t.update(titel=t.get("titel") if t.get("spotify") else (info.get("titel") or t.get("titel")), dauer=info.get("dauer") or t.get("dauer"),
-                 url=info.get("url") or t.get("url"), bild=t.get("bild") or info.get("bild") or "")
-        t["_info"] = info
-        p["cur"], p["t0"], p["pause_t"] = t, time.time(), 0.0
-        await _dc_start_source(p, vc, info, 0.0)
         if nachricht:
             await _dc_np_msg(p)
         event(f"Discord: {t.get('titel')} auf {(_dc_bot(p['bid']) or {}).get('name', 'Bot')}")
         return
     p["cur"] = None
-    await _dc_say(p, "Warteschlange ist leer. Sag `/play` für mehr Musik.")
+    if not p.get("fehler"):
+        await _dc_say(p, "Warteschlange ist leer. Sag `/play` für mehr Musik.")
 
 
 async def _dc_start_source(p: dict, vc, info: dict, start: float) -> None:
@@ -74938,8 +75031,8 @@ async def dc_play(query: str, bot: str = "", server: str = "", kanal: str = "", 
     await _dc_play_next(p)
     cur = p.get("cur") or {}
     if not cur:
-        grund = p.pop("letzter_fehler", "")
-        return {"fehler": f"„{was}“ ließ sich nicht abspielen." + (f" Grund: {grund}" if grund else "")}
+        grund = str(p.get("fehler") or "")
+        return {"fehler": f"„{was}“ ließ sich nicht abspielen" + (f". Grund: {grund}"[:400] if grund else ".")}
     extra = f" (+{len(p['queue'])} weitere)" if p["queue"] else ""
     return {"ok": True, "meldung": f"Spiele {cur.get('titel') or was}{extra} auf „{b.get('name')}“ in {g.name} › {ch.name}.", "titel": cur.get("titel") or was}
 
@@ -75216,7 +75309,7 @@ def _dc_help(b: dict) -> str:
 
 
 # ---------------- Der Bot selbst (discord.py) ----------------
-def _dc_make_client(b: dict, discord, intents_msg: bool):
+def _dc_make_client(b: dict, discord, intents_msg: bool, intents_mem: bool = False):
     from discord import app_commands  # noqa: PLC0415
     # Wegen "from __future__ import annotations" liest discord.py die Typen der Slash-Befehle
     # (app_commands.Choice, discord.Member ...) aus den Modul-Globals: dort muessen beide Namen stehen.
@@ -75224,6 +75317,7 @@ def _dc_make_client(b: dict, discord, intents_msg: bool):
     globals()["app_commands"] = app_commands
     intents = discord.Intents.default()
     intents.message_content = intents_msg
+    intents.members = intents_mem  # Server Members Intent: Willkommen, Auto-Rolle, Beitritte/Austritte, Rollen-Sync
     bid = b["id"]
 
     class JarvisBot(discord.Client):
@@ -75233,6 +75327,41 @@ def _dc_make_client(b: dict, discord, intents_msg: bool):
 
         async def setup_hook(self):
             _dc_commands(self, bid, discord, app_commands)
+            _dca_commands(self, bid, discord, app_commands)
+
+        # Automatik: Ereignisse weiterreichen (Willkommen, Protokoll, Rollen, Tickets, Starboard, Level …)
+        async def on_member_join(self, m):
+            await _dca_ev(bid, "member_join", self, m)
+
+        async def on_member_remove(self, m):
+            await _dca_ev(bid, "member_remove", self, m)
+
+        async def on_member_update(self, before, after):
+            await _dca_ev(bid, "member_update", self, before, after)
+
+        async def on_member_ban(self, g, user):
+            await _dca_ev(bid, "ban", self, g, user)
+
+        async def on_member_unban(self, g, user):
+            await _dca_ev(bid, "unban", self, g, user)
+
+        async def on_raw_message_delete(self, payload):
+            await _dca_ev(bid, "msg_delete", self, payload)
+
+        async def on_message_edit(self, before, after):
+            await _dca_ev(bid, "msg_edit", self, before, after)
+
+        async def on_raw_reaction_add(self, payload):
+            await _dca_ev(bid, "reaction", self, payload)
+
+        async def on_automod_action(self, execution):
+            await _dca_ev(bid, "automod", self, execution)
+
+        async def on_interaction(self, inter):
+            await _dca_ev(bid, "interaction", self, inter)
+
+        async def on_scheduled_event_user_add(self, e, user):
+            await _dca_ev(bid, "event_user", self, e, user)
 
         async def on_ready(self):
             r = _dc_run.setdefault(bid, {})
@@ -75278,6 +75407,7 @@ def _dc_make_client(b: dict, discord, intents_msg: bool):
                     pass
 
         async def on_voice_state_update(self, member, before, after):
+            await _dca_ev(bid, "voice", self, member, before, after)
             g = member.guild
             if member.id == self.user.id and after.channel is None and (_dc_bot(bid) or {}).get("bleiben_kanal"):
                 asyncio.create_task(_dc_bleiben(bid, warten=5.0))  # 24/7: nach Rauswurf/Verbindungsabbruch zurück
@@ -75295,7 +75425,7 @@ def _dc_make_client(b: dict, discord, intents_msg: bool):
                 return  # 24/7-Kanal: auch allein bleiben
             humans = [m for m in vc.channel.members if not m.bot]
             if not humans and len(getattr(vc.channel, "voice_states", {}) or {}) <= 1:
-                await asyncio.sleep(120)  # 2 Min. allein -> gehen
+                await asyncio.sleep(_dca_leave_s(bid))  # allein -> gehen (Standard 2 Min., bei Auto-Join einstellbar)
                 if g.voice_client and g.voice_client.channel and not [m for m in g.voice_client.channel.members if not m.bot] \
                         and len(getattr(g.voice_client.channel, "voice_states", {}) or {}) <= 1 \
                         and str(g.voice_client.channel.id) != str((_dc_bot(bid) or {}).get("bleiben_kanal") or ""):
@@ -75307,6 +75437,7 @@ def _dc_make_client(b: dict, discord, intents_msg: bool):
                     await g.voice_client.disconnect(force=True)
 
         async def on_message(self, msg):
+            await _dca_ev(bid, "message", self, msg)
             if msg.author.bot:
                 return
             bb = _dc_bot(bid) or b
@@ -75338,6 +75469,9 @@ def _dc_make_client(b: dict, discord, intents_msg: bool):
 
 
 def _dc_commands(cl, bid: str, discord, app_commands) -> None:
+    # discord.py liest die Befehls-Annotationen (wegen "from __future__ import annotations" nur Text) aus den
+    # Modul-Globals – ohne das: "name 'app_commands' is not defined" beim Bot-Start.
+    globals().update(discord=discord, app_commands=app_commands)
     tree = cl.tree
 
     def bot_():
@@ -75804,10 +75938,12 @@ def _dc_sync_bot(b: dict) -> dict:
 async def dc_dsv_sync() -> dict:
     """Ein Abgleich mit devsven.de."""
     gone = list(_kv_get("discord_geloescht", []) or [])
+    raus = _dca_sync_raus()
     j = await _dc_dsv("sync", bots=[_dc_sync_bot(b) for b in _dc_bots()], geloescht=gone, erledigt=_dc_sync["erledigt"][-50:],
                       token_ok=_dc_sync["token_ok"], besitzer=_dc_owners(),
                       log=[dict(x, antwort="(privat – nur in Jarvis)") if x.get("voll") else x for x in (_kv_get("discord_log", []) or [])[-30:]],
-                      pakete=await asyncio.to_thread(_dc_pakete), rechte={k: list(v) for k, v in DC_RECHTE.items()})
+                      pakete=await asyncio.to_thread(_dc_pakete), rechte={k: list(v) for k, v in DC_RECHTE.items()},
+                      **{k: v for k, v in raus.items() if not k.startswith("_")})
     _dc_sync.update(t=time.time(), ok=True, fehler="", erledigt=[], token_ok=[])
     if gone:
         _kv_set("discord_geloescht", [x for x in (_kv_get("discord_geloescht", []) or []) if x not in gone])
@@ -75834,7 +75970,7 @@ async def dc_dsv_sync() -> dict:
             loc = {"id": str(rb["id"])[:40], "token": info["token"], "app_id": info["app_id"], "user_id": info["user_id"], "avatar": info["avatar"],
                    "name": info["name"], "rolle": "beides", "prefix": "!", "autostart": True, "jarvis": True, "lautstaerke": 60,
                    "gruppen": [dict(g, rechte=dict(g["rechte"])) for g in DC_STD_GRUPPEN], "standard_gruppe": "mitglied",
-                   "nachrichten_intent": info["nachrichten_intent"], "created": time.time()}
+                   "nachrichten_intent": bool(info.get("nachrichten_intent")), "mitglieder_intent": bool(info.get("mitglieder_intent")), "created": time.time()}
             _dc_apply(loc, rb)
             loc.update(geaendert=float(rb.get("geaendert") or time.time()), quelle="devsven")
             bl.append(loc)
@@ -75847,7 +75983,8 @@ async def dc_dsv_sync() -> dict:
         if tok and tok != loc.get("token"):
             try:
                 info = await _dc_check_token(tok)
-                loc.update(token=info["token"], app_id=info["app_id"], avatar=info["avatar"], nachrichten_intent=info["nachrichten_intent"])
+                loc.update(token=info["token"], app_id=info["app_id"], avatar=info["avatar"], nachrichten_intent=bool(info.get("nachrichten_intent")),
+                           mitglieder_intent=bool(info.get("mitglieder_intent")))
                 neu_start.append(loc["id"])
             except RuntimeError as exc:
                 _dc_sync["erledigt"].append({"id": "token:" + rb["id"], "ok": False, "meldung": str(exc)})
@@ -75881,6 +76018,7 @@ async def dc_dsv_sync() -> dict:
     for b in _dc_bots():
         if _dc_status(b["id"]) == "online":
             await _dc_bleiben(b["id"])
+    await _dca_sync_rein(j, raus)
     return {"ok": True, "bots": len(_dc_bots()), "befehle": len(j.get("befehle") or [])}
 
 
@@ -75925,11 +76063,16 @@ async def _dc_befehl(c: dict) -> dict:
             await dc_stop(bid)
             _dc_save_bots([x for x in _dc_bots() if x["id"] != bid])
             r = {"ok": True, "meldung": "Bot entfernt."}
+        elif a == "pruefen":  # „Danach neu prüfen“ (Intents) von devsven.de
+            r = await dca_pruefen_neustart(bid)
+        elif a == "auto":  # Automatik-Aktion von devsven.de (Rollen-Knöpfe, Umfrage, Event, AutoMod, Moderieren, Planen …)
+            w = c.get("werte") if isinstance(c.get("werte"), dict) else {}
+            r = await dca_aktion(bid, str(c.get("was") or ""), w, "devsven.de · " + str(c.get("von") or ""))
         else:
             r = {"fehler": "Unbekannter Befehl."}
     except Exception as exc:  # noqa: BLE001
         r = {"fehler": str(exc)[:200]}
-    return {"ok": not r.get("fehler"), "meldung": str(r.get("meldung") or r.get("fehler") or "")[:300]}
+    return {"ok": not r.get("fehler"), "meldung": str(r.get("meldung") or r.get("fehler") or "")[:500]}
 
 
 async def _dc_auto_rollen() -> None:
@@ -76151,8 +76294,20 @@ async def dc_start(bid: str) -> dict:
     except Exception as exc:  # noqa: BLE001
         _dc_run[b["id"]] = {"status": "fehler", "fehler": str(exc)[:300]}
         return {"fehler": str(exc)[:300]}
+    try:  # Intents im Portal könnten inzwischen an sein (Sven schaltet sie nach der Anleitung ein)
+        info = await _dc_check_token(b["token"])
+        if (bool(info.get("mitglieder_intent")), bool(info.get("nachrichten_intent"))) != (bool(b.get("mitglieder_intent")), bool(b.get("nachrichten_intent"))):
+            bl = _dc_bots()
+            for x in bl:
+                if x["id"] == b["id"]:
+                    x.update(mitglieder_intent=bool(info.get("mitglieder_intent")), nachrichten_intent=bool(info.get("nachrichten_intent")))
+            _dc_save_bots(bl)
+            b = _dc_bot(b["id"]) or b
+    except Exception:  # noqa: BLE001
+        pass
     intents_msg = bool(b.get("nachrichten_intent"))
-    cl = _dc_make_client(b, discord, intents_msg)
+    intents_mem = bool(b.get("mitglieder_intent"))
+    cl = _dc_make_client(b, discord, intents_msg, intents_mem)
     _dc_run[b["id"]] = {"client": cl, "status": "startet", "fehler": "", "start": time.time()}
 
     async def _go():
@@ -76160,14 +76315,15 @@ async def dc_start(bid: str) -> dict:
         try:
             await cl.start(b["token"])
         except discord.PrivilegedIntentsRequired:
-            # Message Content Intent im Portal aus: ohne neu starten (Fragen dann nur per /frage, @Bot oder DM)
-            print("[Discord] Message Content Intent fehlt, starte ohne", flush=True)
+            # Ein Intent im Portal aus: ohne neu starten (Fragen dann nur per /frage, @Bot oder DM; Willkommen & Co. ohne Members-Intent aus)
+            print("[Discord] Privilegierter Intent fehlt, starte ohne", flush=True)
             try:
                 await cl.close()
             except Exception:  # noqa: BLE001
                 pass
-            cl = _dc_make_client(b, discord, False)
-            _dc_run[b["id"]].update(client=cl, hinweis="Message Content Intent ist im Developer Portal aus: Frage-Kanäle und !-Befehle gehen erst, wenn du ihn einschaltest.")
+            cl = _dc_make_client(b, discord, False, False)
+            _dc_run[b["id"]].update(client=cl, ohne_mitglieder=intents_mem,
+                                    hinweis="Ein Intent ist im Developer Portal aus (Message Content / Server Members): Frage-Kanäle, !-Befehle, Willkommen, Auto-Rolle und Beitritts-Protokoll gehen erst, wenn du ihn einschaltest.")
             try:
                 await cl.start(b["token"])
             except Exception as exc:  # noqa: BLE001
@@ -76212,14 +76368,14 @@ async def dc_add(token: str, name: str = "", rolle: str = "beides", persoenlichk
     bl = _dc_bots()
     if any(x.get("app_id") == info["app_id"] for x in bl):
         old = next(x for x in bl if x.get("app_id") == info["app_id"])
-        old.update(token=info["token"], avatar=info["avatar"], nachrichten_intent=info["nachrichten_intent"])
+        old.update(token=info["token"], avatar=info["avatar"], nachrichten_intent=bool(info.get("nachrichten_intent")), mitglieder_intent=bool(info.get("mitglieder_intent")))
         _dc_save_bots(bl)
         return {"ok": True, "bot": _dc_view(old), "meldung": f"Token von „{old.get('name')}“ erneuert."}
     b = {"id": "dc" + _secrets.token_hex(4), "token": info["token"], "app_id": info["app_id"], "user_id": info["user_id"],
          "name": (name or info["name"]).strip()[:32], "avatar": info["avatar"], "rolle": rolle if rolle in DC_ROLLEN else "beides",
          "persoenlichkeit": persoenlichkeit.strip()[:800], "prefix": "!", "autostart": True, "jarvis": True,
          "gruppen": [dict(g, rechte=dict(g["rechte"])) for g in DC_STD_GRUPPEN], "standard_gruppe": "mitglied", "geaendert": time.time(),
-         "nachrichten_intent": info["nachrichten_intent"], "lautstaerke": 60, "created": time.time()}
+         "nachrichten_intent": bool(info.get("nachrichten_intent")), "mitglieder_intent": bool(info.get("mitglieder_intent")), "lautstaerke": 60, "created": time.time()}
     bl.append(b)
     _dc_save_bots(bl)
     try:
@@ -76234,7 +76390,7 @@ async def dc_add(token: str, name: str = "", rolle: str = "beides", persoenlichk
 
 DC_FELDER = ("name", "persoenlichkeit", "prefix", "standard_kanal", "rolle", "autostart", "jarvis", "lautstaerke", "frage_kanaele",
              "gruppen", "standard_gruppe", "bleiben_kanal", "status_text", "verifiziert_rolle",
-             "rollen_sync")
+             "rollen_sync", "auto")
 
 
 def _dc_apply(b: dict, d: dict) -> None:
@@ -76267,6 +76423,12 @@ def _dc_apply(b: dict, d: dict) -> None:
         b["status_text"] = str(d["status_text"] or "").strip()[:120]
     if "gruppen" in d and isinstance(d["gruppen"], list):
         b["gruppen"] = _dc_gruppen({"gruppen": d["gruppen"]}) or _dc_gruppen({})
+    if isinstance(d.get("auto"), dict):  # Automatik (geprüft, unbekannte Felder fallen weg)
+        raw = dict(b.get("auto") or {}) if isinstance(b.get("auto"), dict) else {}
+        for _k, _v in d["auto"].items():
+            if isinstance(_v, dict):
+                raw[_k] = {**(raw.get(_k) if isinstance(raw.get(_k), dict) else {}), **_v}
+        b["auto"] = _dca_cfg({"auto": raw})  # je Bereich zusammenführen, nichts geht verloren
     if b.get("standard_gruppe") and b["standard_gruppe"] not in {g["id"] for g in _dc_gruppen(b)}:
         b["standard_gruppe"] = _dc_gruppen(b)[0]["id"]
 
@@ -76336,7 +76498,8 @@ async def dc_post(request: Request):
             bl = _dc_bots()
             for x in bl:
                 if x["id"] == b["id"]:
-                    x.update(token=info["token"], app_id=info["app_id"], avatar=info["avatar"], nachrichten_intent=info["nachrichten_intent"])
+                    x.update(token=info["token"], app_id=info["app_id"], avatar=info["avatar"], nachrichten_intent=bool(info.get("nachrichten_intent")),
+                             mitglieder_intent=bool(info.get("mitglieder_intent")))
             _dc_save_bots(bl)
             await dc_stop(b["id"])
             await dc_start(b["id"])
@@ -76349,9 +76512,10 @@ async def dc_post(request: Request):
             bl = _dc_bots()
             for x in bl:
                 if x["id"] == b["id"]:
-                    x.update(avatar=info["avatar"], nachrichten_intent=info["nachrichten_intent"])
+                    x.update(avatar=info["avatar"], nachrichten_intent=bool(info.get("nachrichten_intent")), mitglieder_intent=bool(info.get("mitglieder_intent")))
             _dc_save_bots(bl)
-            return JSONResponse({"ok": True, "meldung": "Token ok" + ("" if info["nachrichten_intent"] else " – Message Content Intent ist aus (Frage-Kanäle/!-Befehle gehen dann nicht).")})
+            return JSONResponse({"ok": True, "meldung": "Token ok" + ("" if bool(info.get("nachrichten_intent")) else " – Message Content Intent ist aus (Frage-Kanäle/!-Befehle gehen dann nicht).")
+                                 + ("" if bool(info.get("mitglieder_intent")) else " – Server Members Intent ist aus (Willkommen, Auto-Rolle, Beitritte gehen dann nicht).")})
         if a == "speichern":
             b = _dc_update(bid, d.get("werte") or {})
             return JSONResponse({"ok": True, "bot": _dc_view(b), "meldung": "Gespeichert."})
@@ -76513,10 +76677,13 @@ async def _t_dc_inv(a, ctx):
     return {"meldung": f"Hier holst du „{b.get('name')}“ auf deinen Server: {_dc_invite(b.get('app_id', ''))}", "link": _dc_invite(b.get("app_id", ""))}
 
 
-@_tool("discord_rolle", "Auf Discord einem Mitglied eine Rolle geben oder nehmen. nutzer = Name oder ID, rolle = Rollenname, aktion = geben|nehmen",
-       {"nutzer": ("text", True, ""), "rolle": ("text", True, ""), "aktion": ("text", False, "geben|nehmen"), "server": ("text", False, ""), "bot": ("text", False, "")},
+@_tool("discord_rolle", "Auf Discord einem Mitglied eine Rolle geben oder nehmen. nutzer = Name oder ID, rolle = Rollenname, aktion = geben|nehmen, "
+       "dauer (optional, z. B. 2h, 3d: temporäre Rolle, Jarvis nimmt sie danach wieder weg)",
+       {"dauer": ("text", False, ""), "nutzer": ("text", True, ""), "rolle": ("text", True, ""), "aktion": ("text", False, "geben|nehmen"), "server": ("text", False, ""), "bot": ("text", False, "")},
        "normal", group=_DCG)
 async def _t_dc_rolle(a, ctx):
+    if str(a.get("dauer") or "").strip() and not _pc_norm(a.get("aktion") or "geben").startswith("nehm"):
+        return await dca_aktion(str(a.get("bot") or ""), "rolle_temp", a)
     return await dc_rolle(str(a.get("bot") or ""), str(a.get("nutzer") or ""), str(a.get("rolle") or ""), str(a.get("aktion") or "geben"), str(a.get("server") or ""))
 
 
@@ -76671,6 +76838,2846 @@ async def _dc_shutdown() -> None:
             await asyncio.wait_for(dc_stop(bid), 3)
         except Exception:  # noqa: BLE001
             pass
+
+
+# ============================================================================
+# Discord-Automatisierungen (17.12.2026, Paket „Komplett“): Willkommen/Abschied, Auto-Rolle, Rollen-Knöpfe, AutoMod,
+# Moderation (/timeout /kick /ban /warn + Verwarn-Stufen), Server-Protokoll (Kanal + devsven.de), Ankündigungen
+# (Blog, GitHub-Releases, App-Überwachung), geplante Nachrichten, Server-Events mit Erinnerung, Umfragen,
+# Zähler-Kanäle, Musik-Auto-Join, „Join to create“-Sprachkanäle, Tickets (Knopf, devsven-Fehlermeldungen, Transkript,
+# Bewertung), Rollen-Sync mit devsven.de, Erfolge, /jarvis (nur Besitzer), Level/XP, Frage des Tages, Starboard.
+# Einstellungen je Bot in b["auto"] (gleicht mit devsven.de ab wie die anderen Bot-Felder). Was zur Laufzeit entsteht
+# (Protokoll, Verwarnungen, Tickets, XP, Zustände) liegt in kv dca_*. Die Formulare kommen aus DCA_FORM: das Jarvis-Fenster
+# und devsven.de zeigen damit dieselben Felder. Einmal-Aktionen (Rollen-Knöpfe posten, Umfrage, Event …) aus DCA_AKTIONEN.
+# ============================================================================
+import io as _dca_io
+import random as _dca_rnd
+
+DCA_LOG_ARTEN = {"beitritt": "Beitritt", "austritt": "Austritt", "geloescht": "Nachricht gelöscht", "bearbeitet": "Nachricht bearbeitet",
+                 "rollen": "Rollen geändert", "bans": "Bann/Entbann", "sprache": "Sprachkanal rein/raus", "moderation": "Moderation",
+                 "automod": "AutoMod", "tickets": "Tickets"}
+DCA_LOG_FARBE = {"beitritt": 0x3BA55D, "austritt": 0x9AA0A6, "geloescht": 0xED4245, "bearbeitet": 0xFAA61A, "rollen": 0x5865F2,
+                 "bans": 0xED4245, "sprache": 0x3FB6FF, "moderation": 0xFF7A00, "automod": 0xED4245, "tickets": 0x57F287}
+
+# Formulare: typ an|text|textarea|zahl|zeit|auswahl|kanal|kanaele|sprachkanal|kategorie|rolle|rollen|liste
+# braucht: mitglieder (Server Members Intent) · nachrichten (Message Content Intent) · rechte: Discord-Rechte des Bots
+DCA_FORM = [
+    {"id": "willkommen", "name": "Willkommen", "icon": "👋", "paket": "1A", "braucht": ["mitglieder"], "rechte": ["send_messages"],
+     "text": "Begrüßt neue Mitglieder im Kanal. Platzhalter: {name}, {erwaehnung}, {server}, {anzahl}.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanal", "typ": "kanal", "name": "Kanal"},
+                {"k": "text", "typ": "textarea", "name": "Text", "std": "Willkommen {erwaehnung} auf **{server}**! Du bist Mitglied Nr. {anzahl}. 🎉"}]},
+    {"id": "abschied", "name": "Abschied", "icon": "🚪", "paket": "1A", "braucht": ["mitglieder"], "rechte": ["send_messages"],
+     "text": "Schreibt, wenn jemand den Server verlässt.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanal", "typ": "kanal", "name": "Kanal"},
+                {"k": "text", "typ": "textarea", "name": "Text", "std": "**{name}** hat {server} verlassen. 👋"}]},
+    {"id": "auto_rolle", "name": "Auto-Rolle", "icon": "🏷️", "paket": "2A", "braucht": ["mitglieder"], "rechte": ["manage_roles"],
+     "text": "Gibt neuen Mitgliedern sofort eine Rolle, getrennt für Menschen und Bots.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "menschen", "typ": "rolle", "name": "Rolle für Menschen"},
+                {"k": "bots", "typ": "rolle", "name": "Rolle für Bots"}]},
+    {"id": "log", "name": "Server-Protokoll", "icon": "📜", "paket": "5A/5B", "braucht": ["mitglieder"], "rechte": ["send_messages", "embed_links"],
+     "text": "Schreibt Ereignisse in einen privaten Kanal. Alles steht auch in Jarvis und auf devsven.de.",
+     "felder": [{"k": "an", "typ": "an", "name": "In Kanal posten"}, {"k": "kanal", "typ": "kanal", "name": "Protokoll-Kanal"},
+                *({"k": "art_" + k, "typ": "an", "name": v, "std": True} for k, v in DCA_LOG_ARTEN.items())]},
+    {"id": "moderation", "name": "Moderation", "icon": "🛡️", "paket": "4A", "braucht": [], "rechte": ["moderate_members", "kick_members", "ban_members"],
+     "text": "/timeout, /kick, /ban, /warn mit Grund. Darf, wer im Recht „Discord verwalten“ Stufe 1 (Timeout, Verwarnen) oder 2 (Kick, Bann) hat.",
+     "felder": [{"k": "an", "typ": "an", "name": "Befehle an", "std": True}, {"k": "dm", "typ": "an", "name": "Betroffene per DM informieren", "std": True},
+                {"k": "stufen", "typ": "liste", "name": "Verwarn-Stufen (Anzahl = Folge)", "std": ["3 = timeout 60", "5 = kick"],
+                 "hilfe": "Je Zeile: Anzahl Verwarnungen = timeout Minuten | kick | ban"},
+                {"k": "verfall_tage", "typ": "zahl", "name": "Verwarnungen verfallen nach (Tagen)", "std": 30, "min": 1, "max": 365}]},
+    {"id": "ankuendigungen", "name": "Ankündigungen", "icon": "📣", "paket": "13A/B/C", "braucht": [], "rechte": ["send_messages", "embed_links"],
+     "text": "Neuer Blog-Beitrag, neue GitHub-Releases und App-Überwachung (down/wieder da) automatisch posten.",
+     "felder": [{"k": "blog", "typ": "an", "name": "Blog-Beiträge posten"}, {"k": "blog_kanal", "typ": "kanal", "name": "Kanal Blog (Deutsch)"},
+                {"k": "blog_kanal_en", "typ": "kanal", "name": "Kanal Blog (Englisch, optional)"},
+                {"k": "rss", "typ": "text", "name": "Feed-Adresse (optional, sonst von devsven.de)"},
+                {"k": "releases", "typ": "an", "name": "GitHub-Releases posten"}, {"k": "releases_kanal", "typ": "kanal", "name": "Kanal Releases"},
+                {"k": "repos", "typ": "liste", "name": "Repos (owner/name)", "std": ["Kirakodo/ThinkKiraSX", "Kirakodo/ThinkKiraM5", "Kirakodo/ThinkKiraGAT", "Kirakodo/Jarvis_AMP"]},
+                {"k": "apps", "typ": "an", "name": "App-Überwachung melden"}, {"k": "apps_kanal", "typ": "kanal", "name": "Mod-Kanal für Alarme"},
+                {"k": "veroeffentlichen", "typ": "an", "name": "In Ankündigungs-Kanälen automatisch veröffentlichen (Follow)", "std": True}]},
+    {"id": "geplant", "name": "Geplante Nachrichten", "icon": "⏰", "paket": "6A", "braucht": [], "rechte": ["send_messages", "embed_links"],
+     "text": "Einmalig oder wiederkehrend (täglich, wöchentlich, monatlich, Cron). Neue Einträge über „Geplante Nachricht“ unten.",
+     "felder": [{"k": "an", "typ": "an", "name": "An", "std": True}]},
+    {"id": "events", "name": "Server-Events", "icon": "📅", "paket": "7A", "braucht": [], "rechte": ["manage_events"],
+     "text": "Events legst du über „Event anlegen“ an. Interessierte bekommen vorher eine Erinnerung per DM.",
+     "felder": [{"k": "an", "typ": "an", "name": "Erinnerungen an", "std": True},
+                {"k": "vorher_min", "typ": "zahl", "name": "Minuten vorher", "std": 60, "min": 5, "max": 1440},
+                {"k": "kanal", "typ": "kanal", "name": "Zusätzlich im Kanal erinnern (optional)"}]},
+    {"id": "umfragen", "name": "Umfragen", "icon": "📊", "paket": "8A", "braucht": [], "rechte": ["send_messages", "send_polls"],
+     "text": "Discord-Umfragen über „Umfrage“ unten oder /umfrage. Das Ergebnis postet der Bot danach.",
+     "felder": [{"k": "ergebnis", "typ": "an", "name": "Ergebnis automatisch posten", "std": True},
+                {"k": "wer", "typ": "auswahl", "name": "/umfrage dürfen", "std": "verwalten", "optionen": {"alle": "alle", "verwalten": "Recht „Discord verwalten“"}}]},
+    {"id": "zaehler", "name": "Zähler-Kanäle", "icon": "🔢", "paket": "10A", "braucht": [], "rechte": ["manage_channels"],
+     "text": "Gesperrte Sprachkanäle oben zeigen Mitglieder und Online. Discord erlaubt nur 2 Umbenennungen je 10 Minuten.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "mitglieder", "typ": "text", "name": "Name Mitglieder", "std": "👥 Mitglieder: {anzahl}"},
+                {"k": "online", "typ": "text", "name": "Name Online", "std": "🟢 Online: {anzahl}"}]},
+    {"id": "auto_join", "name": "Musik Auto-Join", "icon": "🎶", "paket": "11A", "braucht": [], "rechte": ["connect", "speak"],
+     "text": "Betritt jemand den Musik-Kanal, kommt der Bot und spielt die Playlist. Ist er allein, geht er nach X Minuten.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanal", "typ": "sprachkanal", "name": "Musik-Kanal"},
+                {"k": "playlist", "typ": "text", "name": "Playlist / Suche", "std": "lofi hip hop radio"},
+                {"k": "verlassen_min", "typ": "zahl", "name": "Allein → gehen nach (Min.)", "std": 2, "min": 1, "max": 120}]},
+    {"id": "jtc", "name": "Join to create", "icon": "➕", "paket": "12A", "braucht": [], "rechte": ["manage_channels", "move_members"],
+     "text": "Wer den Erstell-Kanal betritt, bekommt einen eigenen Sprachkanal. Leer = gelöscht. /kanal name|limit für den Besitzer.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanal", "typ": "sprachkanal", "name": "Erstell-Kanal"},
+                {"k": "kategorie", "typ": "kategorie", "name": "Kategorie (ohne Erstell-Kanal legt Jarvis ihn hier an)"},
+                {"k": "name", "typ": "text", "name": "Name neuer Kanäle", "std": "🔊 {name}s Kanal"},
+                {"k": "limit", "typ": "zahl", "name": "Personen-Limit (0 = keins)", "std": 0, "min": 0, "max": 99}]},
+    {"id": "tickets", "name": "Tickets", "icon": "🎫", "paket": "9A/B/C", "braucht": [], "rechte": ["manage_channels", "send_messages", "attach_files"],
+     "text": "Ticket-Knopf → privater Kanal für Person + Team. Schließen → Transkript + Bewertung 1–5 ⭐. Fehlermeldungen von devsven.de werden Tickets.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kategorie", "typ": "kategorie", "name": "Kategorie für Ticket-Kanäle (leer = neu anlegen)"},
+                {"k": "team", "typ": "rolle", "name": "Team-Rolle"}, {"k": "kategorien", "typ": "liste", "name": "Ticket-Arten", "std": ["App-Fehler", "Firmware", "Frage"]},
+                {"k": "log_kanal", "typ": "kanal", "name": "Transkripte in Kanal"}, {"k": "web", "typ": "an", "name": "Fehlermeldungen von devsven.de als Ticket", "std": True},
+                {"k": "web_kanal", "typ": "kanal", "name": "Wo neue Web-Tickets melden (optional)"}]},
+    {"id": "rollen_sync", "name": "Rollen-Sync devsven.de", "icon": "🔄", "paket": "14A", "braucht": ["mitglieder"], "rechte": ["manage_roles"],
+     "text": "devsven-Gruppe ↔ Discord-Rolle für verknüpfte Konten. Zuordnung hier (je Zeile) und/oder im Reiter Rechte & Gruppen („Diese Rolle automatisch geben“). „Jetzt synchronisieren“ gleicht sofort ab. Rückrichtung nie für Admin-Gruppen.",
+     "felder": [{"k": "an", "typ": "an", "name": "devsven → Discord (geben und wieder nehmen)", "std": True},
+                {"k": "zurueck", "typ": "an", "name": "Discord → devsven (Rolle bekommen = Gruppe auf devsven.de)"},
+                {"k": "zuordnung", "typ": "liste", "name": "Zuordnung devsven-Gruppe = Discord-Rolle", "std": [],
+                 "hilfe": "Je Zeile: devsven-Gruppe (Name oder ID) = Discord-Rolle (Name oder ID), z. B. Kunden = Kunde"},
+                {"k": "alle_min", "typ": "zahl", "name": "Automatisch abgleichen alle (Min.)", "std": 5, "min": 1, "max": 1440}]},
+    {"id": "erfolge", "name": "Erfolge", "icon": "🏆", "paket": "14B", "braucht": [], "rechte": ["send_messages"],
+     "text": "Nachrichten, Musik und Events zählen für die Interface-Erfolge auf devsven.de. Neue Erfolge verkündet der Bot.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanal", "typ": "kanal", "name": "Kanal für Erfolge"}]},
+    {"id": "jarvis_befehl", "name": "/jarvis", "icon": "🤖", "paket": "14C", "braucht": [], "rechte": [],
+     "text": "/jarvis <Befehl> – nur für gekoppelte Besitzer: voller Jarvis (z. B. „Status Server“, App-Überwachung). Antwort nur für dich sichtbar.",
+     "felder": [{"k": "an", "typ": "an", "name": "An", "std": True}]},
+    {"id": "level", "name": "Level & XP", "icon": "⭐", "paket": "15A", "braucht": [], "rechte": ["send_messages", "manage_roles"],
+     "text": "XP für Nachrichten (1× je Minute) und Zeit im Sprachkanal. /rang, /rangliste. Rollen ab Level X.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanal", "typ": "kanal", "name": "Level-Ups melden in (leer = gleicher Kanal)"},
+                {"k": "xp_min", "typ": "zahl", "name": "XP je Nachricht min", "std": 15, "min": 1, "max": 100},
+                {"k": "xp_max", "typ": "zahl", "name": "XP je Nachricht max", "std": 25, "min": 1, "max": 200},
+                {"k": "sprache_xp", "typ": "zahl", "name": "XP je Minute im Sprachkanal", "std": 3, "min": 0, "max": 50},
+                {"k": "rollen", "typ": "liste", "name": "Rollen ab Level", "std": [], "hilfe": "Je Zeile: Level = Rollenname, z. B. 5 = Stammgast"}]},
+    {"id": "tagesfrage", "name": "Frage des Tages", "icon": "💡", "paket": "15B", "braucht": [], "rechte": ["send_messages"],
+     "text": "Jeden Tag eine Frage oder einen Fakt von der KI.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanal", "typ": "kanal", "name": "Kanal"},
+                {"k": "uhrzeit", "typ": "zeit", "name": "Uhrzeit", "std": "09:00"},
+                {"k": "art", "typ": "auswahl", "name": "Art", "std": "frage", "optionen": {"frage": "Frage des Tages", "fakt": "Fakt des Tages", "beides": "abwechselnd"}},
+                {"k": "thema", "typ": "text", "name": "Thema (optional)", "std": ""}]},
+    {"id": "starboard", "name": "Starboard", "icon": "🌟", "paket": "15D", "braucht": ["nachrichten"], "rechte": ["send_messages", "embed_links"],
+     "text": "Nachrichten mit vielen ⭐ landen im Highlight-Kanal.",
+     "felder": [{"k": "an", "typ": "an", "name": "An"}, {"k": "kanal", "typ": "kanal", "name": "Highlight-Kanal"},
+                {"k": "anzahl", "typ": "zahl", "name": "Ab wie vielen ⭐", "std": 3, "min": 1, "max": 50},
+                {"k": "emoji", "typ": "text", "name": "Emoji", "std": "⭐"}]},
+]
+DCA_BEREICHE = {f["id"]: f for f in DCA_FORM}
+
+# Einmal-Aktionen (Fenster, devsven.de, Sprache): Felder wie oben, dazu server
+DCA_AKTIONEN = [
+    {"id": "rollen_knoepfe", "name": "Rollen-Knöpfe posten", "icon": "🎛️", "paket": "2B", "rechte": ["manage_roles", "send_messages"],
+     "felder": [{"k": "kanal", "typ": "kanal", "name": "Kanal", "pflicht": True},
+                {"k": "text", "typ": "textarea", "name": "Text", "std": "Hol dir deine Rollen: tippe auf einen Knopf (nochmal tippen = weg)."},
+                {"k": "rollen", "typ": "rollen", "name": "Rollen", "pflicht": True},
+                {"k": "art", "typ": "auswahl", "name": "Art", "std": "knoepfe", "optionen": {"knoepfe": "Knöpfe", "menue": "Auswahlmenü"}}]},
+    {"id": "ticket_knopf", "name": "Ticket-Knopf posten", "icon": "🎫", "paket": "9A", "rechte": ["send_messages"],
+     "felder": [{"k": "kanal", "typ": "kanal", "name": "Kanal (z. B. #support)", "pflicht": True},
+                {"k": "text", "typ": "textarea", "name": "Text", "std": "Brauchst du Hilfe? Wähle die Art und es öffnet sich ein privates Ticket nur für dich und das Team."}]},
+    {"id": "umfrage", "name": "Umfrage", "icon": "📊", "paket": "8A", "rechte": ["send_polls"],
+     "felder": [{"k": "kanal", "typ": "kanal", "name": "Kanal", "pflicht": True}, {"k": "frage", "typ": "text", "name": "Frage", "pflicht": True},
+                {"k": "antworten", "typ": "liste", "name": "Antworten (je Zeile, 2–10)", "pflicht": True},
+                {"k": "dauer_std", "typ": "zahl", "name": "Dauer (Stunden)", "std": 24, "min": 1, "max": 768},
+                {"k": "mehrfach", "typ": "an", "name": "Mehrfachauswahl"}]},
+    {"id": "event", "name": "Event anlegen", "icon": "📅", "paket": "7A", "rechte": ["manage_events"],
+     "felder": [{"k": "titel", "typ": "text", "name": "Titel", "pflicht": True}, {"k": "start", "typ": "datumzeit", "name": "Beginn", "pflicht": True},
+                {"k": "dauer_min", "typ": "zahl", "name": "Dauer (Min.)", "std": 120, "min": 5, "max": 10080},
+                {"k": "kanal", "typ": "sprachkanal", "name": "Sprachkanal (oder Ort)"}, {"k": "ort", "typ": "text", "name": "Ort (wenn kein Sprachkanal)"},
+                {"k": "beschreibung", "typ": "textarea", "name": "Beschreibung"}, {"k": "bild", "typ": "text", "name": "Bild-Adresse (optional)"},
+                {"k": "wiederholen", "typ": "auswahl", "name": "Wiederholen", "std": "", "optionen": {"": "nein", "taeglich": "täglich", "woechentlich": "wöchentlich", "monatlich": "monatlich"}}]},
+    {"id": "automod", "name": "AutoMod-Regel", "icon": "🧱", "paket": "3A/3B", "rechte": ["manage_guild"],
+     "felder": [{"k": "art", "typ": "auswahl", "name": "Art", "std": "woerter",
+                 "optionen": {"woerter": "Wortliste", "spam": "Spam", "erwaehnungen": "Zu viele Erwähnungen", "einladungen": "Einladungen fremder Server",
+                              "schimpfwoerter": "Schimpfwort-Listen von Discord"}},
+                {"k": "woerter", "typ": "liste", "name": "Wörter (je Zeile, * = Platzhalter)"},
+                {"k": "grenze", "typ": "zahl", "name": "Erwähnungen ab", "std": 5, "min": 2, "max": 50},
+                {"k": "aktion", "typ": "auswahl", "name": "Aktion", "std": "blocken", "optionen": {"blocken": "blocken", "timeout": "blocken + Timeout", "melden": "nur melden"}},
+                {"k": "timeout_min", "typ": "zahl", "name": "Timeout (Min.)", "std": 10, "min": 1, "max": 40320},
+                {"k": "meldekanal", "typ": "kanal", "name": "Meldungen in Kanal (optional, sonst Protokoll-Kanal)"},
+                {"k": "ausnahme_rollen", "typ": "rollen", "name": "Ausnahmen: Rollen"}, {"k": "ausnahme_kanaele", "typ": "kanaele", "name": "Ausnahmen: Kanäle"}]},
+    {"id": "geplant_neu", "name": "Geplante Nachricht", "icon": "⏰", "paket": "6A", "rechte": ["send_messages"],
+     "felder": [{"k": "art", "typ": "auswahl", "name": "Art", "std": "nachricht",
+                 "optionen": {"nachricht": "Nachricht in Kanal", "erinnerung": "Erinnerung per DM (Kanal = @Person oder mich)", "musik": "Musik starten (Text = Playlist, Kanal = Sprachkanal)"}},
+                {"k": "kanal", "typ": "text", "name": "Kanal / @Person / Sprachkanal", "pflicht": True}, {"k": "text", "typ": "textarea", "name": "Text", "pflicht": True},
+                {"k": "titel", "typ": "text", "name": "Titel (macht eine Karte/Embed)"}, {"k": "bild", "typ": "text", "name": "Bild-Adresse (optional)"},
+                {"k": "wann", "typ": "datumzeit", "name": "Wann (erstes Mal)", "pflicht": True},
+                {"k": "wiederholen", "typ": "auswahl", "name": "Wiederholen", "std": "nie",
+                 "optionen": {"nie": "einmalig", "taeglich": "täglich", "woechentlich": "wöchentlich", "monatlich": "monatlich", "cron": "Cron"}},
+                {"k": "cron", "typ": "text", "name": "Cron (Min Std Tag Monat Wochentag)", "hilfe": "z. B. 0 20 * * 5 = freitags 20 Uhr"}]},
+    {"id": "gewinnspiel", "name": "Gewinnspiel", "icon": "🎉", "paket": "15C", "rechte": ["send_messages", "embed_links"],
+     "felder": [{"k": "kanal", "typ": "kanal", "name": "Kanal", "pflicht": True}, {"k": "preis", "typ": "text", "name": "Preis", "pflicht": True},
+                {"k": "ende", "typ": "datumzeit", "name": "Ende", "pflicht": True}, {"k": "gewinner", "typ": "zahl", "name": "Gewinner", "std": 1, "min": 1, "max": 20},
+                {"k": "text", "typ": "textarea", "name": "Text (optional)"}]},
+    {"id": "moderieren", "name": "Moderieren", "icon": "🛡️", "paket": "4A", "rechte": ["moderate_members"],
+     "felder": [{"k": "nutzer", "typ": "text", "name": "Nutzer (Name oder ID)", "pflicht": True},
+                {"k": "aktion", "typ": "auswahl", "name": "Aktion", "std": "timeout",
+                 "optionen": {"timeout": "Timeout", "timeout_weg": "Timeout aufheben", "warn": "Verwarnen", "kick": "Kick", "ban": "Bann", "unban": "Entbannen"}},
+                {"k": "dauer", "typ": "text", "name": "Dauer (z. B. 10m, 2h, 1d)", "std": "10m"}, {"k": "grund", "typ": "text", "name": "Grund"}]},
+]
+DCA_AKT = {a["id"]: a for a in DCA_AKTIONEN}
+# Rechte, die der Bot für die neuen Funktionen braucht (für den Hinweis „neu einladen“)
+DCA_RECHT_NAMEN = {"send_messages": "Nachrichten senden", "embed_links": "Links einbetten", "manage_roles": "Rollen verwalten",
+                   "moderate_members": "Mitglieder im Timeout", "kick_members": "Mitglieder kicken", "ban_members": "Mitglieder bannen",
+                   "manage_channels": "Kanäle verwalten", "move_members": "Mitglieder verschieben", "manage_events": "Events verwalten",
+                   "manage_guild": "Server verwalten (AutoMod)", "send_polls": "Umfragen erstellen", "attach_files": "Dateien anhängen",
+                   "connect": "Verbinden", "speak": "Sprechen"}
+
+
+def _dca_std() -> dict:
+    out = {}
+    for f in DCA_FORM:
+        out[f["id"]] = {x["k"]: (list(x["std"]) if isinstance(x.get("std"), list) else x.get("std", False if x["typ"] == "an" else ([] if x["typ"] in ("liste", "rollen", "kanaele") else 0 if x["typ"] == "zahl" else "")))
+                        for x in f["felder"]}
+    out["geplant"]["liste"] = []
+    return out
+
+
+def _dca_wert(x: dict, v):
+    """Ein Formularwert in den richtigen Typ (gleiche Regeln für Fenster, Sprache und devsven.de)."""
+    t = x["typ"]
+    if t == "an":
+        return v.strip().lower() in ("1", "true", "ja", "an", "on", "ein") if isinstance(v, str) else bool(v)
+    if t == "zahl":
+        try:
+            n = int(float(v))
+        except (TypeError, ValueError):
+            n = int(x.get("std") or 0)
+        return max(int(x.get("min", -10 ** 9)), min(int(x.get("max", 10 ** 9)), n))
+    if t in ("liste", "rollen", "kanaele"):
+        items = v if isinstance(v, list) else str(v or "").replace("\r", "").split("\n")
+        return [str(i).strip()[:300] for i in items if str(i).strip()][:50]
+    if t == "auswahl":
+        v = str(v or "")
+        return v if v in (x.get("optionen") or {}) else x.get("std", "")
+    if t == "zeit":
+        m = _re.match(r"^\s*(\d{1,2})[:.](\d{2})", str(v or ""))
+        return f"{min(23, int(m.group(1))):02d}:{min(59, int(m.group(2))):02d}" if m else (x.get("std") or "09:00")
+    return str(v if v is not None else "").strip()[:1800 if t == "textarea" else 300]
+
+
+def _dca_cfg(b: dict) -> dict:
+    """Automatik-Einstellungen eines Bots, mit Standardwerten aufgefüllt und geprüft."""
+    raw = b.get("auto") if isinstance(b.get("auto"), dict) else {}
+    out = _dca_std()
+    for f in DCA_FORM:
+        r = raw.get(f["id"]) if isinstance(raw.get(f["id"]), dict) else {}
+        for x in f["felder"]:
+            if x["k"] in r:
+                out[f["id"]][x["k"]] = _dca_wert(x, r[x["k"]])
+    gl = ((raw.get("geplant") or {}).get("liste") if isinstance(raw.get("geplant"), dict) else None) or []
+    out["geplant"]["liste"] = [_dca_geplant_clean(g) for g in gl if isinstance(g, dict) and g.get("id")][:60]
+    return out
+
+
+def _dca_geplant_clean(g: dict) -> dict:
+    w = str(g.get("wiederholen") or "nie")
+    return {"id": str(g["id"])[:20], "an": g.get("an", True) not in (False, 0, "0", "aus", "false"), "kanal": str(g.get("kanal") or "")[:100],
+            "text": str(g.get("text") or "")[:1900], "titel": str(g.get("titel") or "")[:200], "bild": str(g.get("bild") or "")[:500],
+            "wann": str(g.get("wann") or "")[:16], "wiederholen": w if w in ("nie", "taeglich", "woechentlich", "monatlich", "cron") else "nie",
+            "cron": str(g.get("cron") or "")[:60], "von": str(g.get("von") or "")[:64],
+            "art": str(g.get("art") or "nachricht") if str(g.get("art") or "nachricht") in ("nachricht", "musik", "erinnerung") else "nachricht"}
+
+
+def _dca_set(bid: str, bereich: str, werte: dict, quelle: str = "jarvis") -> dict:
+    """Einen Bereich speichern (Teilwerte reichen). Gibt die neuen Einstellungen des Bereichs zurück."""
+    if bereich not in DCA_BEREICHE:
+        raise RuntimeError(f"Unbekannter Bereich „{bereich}“ ({', '.join(DCA_BEREICHE)}).")
+    bl = _dc_bots()
+    b = next((x for x in bl if x["id"] == bid), None)
+    if not b:
+        raise RuntimeError("Bot nicht gefunden.")
+    cfg = _dca_cfg(b)
+    felder = {x["k"]: x for x in DCA_BEREICHE[bereich]["felder"]}
+    for k, v in (werte or {}).items():
+        if k in felder:
+            cfg[bereich][k] = _dca_wert(felder[k], v)
+    b["auto"] = cfg
+    b["geaendert"] = time.time()
+    b["quelle"] = quelle
+    _dc_save_bots(bl)
+    return cfg[bereich]
+
+
+def _dca_bot_by_any(bot: str = "") -> dict:
+    b = _dc_bot(bot)
+    if not b:
+        raise RuntimeError("Es gibt noch keinen Discord-Bot. Sag „Öffne Discord-Bots“." if not _dc_bots() else f"Den Bot „{bot}“ finde ich nicht.")
+    return b
+
+
+def _dca_client(b: dict):
+    cl = (_dc_run.get(b["id"]) or {}).get("client")
+    if not cl or _dc_status(b["id"]) != "online":
+        raise RuntimeError(f"„{b.get('name')}“ ist nicht online. Sag „Starte {b.get('name')}“.")
+    return cl
+
+
+def _dca_guilds(cl, server: str = "") -> list:
+    gs = list(cl.guilds)
+    if not gs:
+        raise RuntimeError("Der Bot ist noch auf keinem Server.")
+    if server:
+        sel = [g for g in gs if str(g.id) == str(server) or _pc_norm(server) in _pc_norm(g.name)]
+        if not sel:
+            hit = _pc_best(server, [(g.name, g) for g in gs])
+            sel = [hit] if hit else []
+        if not sel:
+            raise RuntimeError(f"Den Server „{server}“ kennt der Bot nicht ({', '.join(g.name for g in gs)}).")
+        return sel
+    return gs
+
+
+def _dca_ch(g, ref, art: str = "text"):
+    """Kanal auf einem Server aus ID, <#ID>, #name oder Name. art: text|sprache|kategorie"""
+    if g is None or not ref:
+        return None
+    r = str(ref).strip()
+    m = _re.match(r"^<#(\d+)>$", r) or _re.match(r"^(\d{15,22})$", r)
+    if m:
+        c = g.get_channel(int(m.group(1)))
+        return c
+    pool = {"text": g.text_channels, "sprache": g.voice_channels, "kategorie": g.categories}.get(art, g.text_channels)
+    return _pc_best(r.lstrip("#").split("›")[-1].strip(), [(c.name, c) for c in pool])
+
+
+def _dca_rolle(g, ref):
+    if g is None or not ref:
+        return None
+    r = str(ref).strip()
+    m = _re.match(r"^<@&(\d+)>$", r) or _re.match(r"^(\d{15,22})$", r)
+    if m:
+        return g.get_role(int(m.group(1)))
+    return _dc_role(g, r.split("›")[-1].strip())
+
+
+def _dca_fmt(text: str, **kw) -> str:
+    out = str(text or "")
+    for k, v in kw.items():
+        out = out.replace("{" + k + "}", str(v))
+    return out[:1990]
+
+
+def _dca_sek(s, std: int = 600) -> int:
+    """Dauer aus „10m“, „2 Std“, „1d“, „30 Minuten“, „1h30m“ in Sekunden."""
+    t = _pc_norm(str(s or ""))
+    if not t:
+        return std
+    if t.isdigit():
+        return int(t) * 60
+    mult = {"s": 1, "sek": 1, "sekunde": 1, "sekunden": 1, "m": 60, "min": 60, "minute": 60, "minuten": 60, "h": 3600, "std": 3600,
+            "stunde": 3600, "stunden": 3600, "d": 86400, "t": 86400, "tag": 86400, "tage": 86400, "tagen": 86400, "w": 604800, "woche": 604800, "wochen": 604800}
+    tot = 0
+    for n, u in _re.findall(r"(\d+)\s*([a-z]+)", t):
+        tot += int(n) * mult.get(u, 60 if u.startswith("m") else 3600 if u.startswith(("h", "st")) else 86400 if u.startswith(("d", "t")) else 60)
+    return tot or std
+
+
+def _dca_dauer_text(sec: int) -> str:
+    sec = int(sec)
+    if sec % 86400 == 0:
+        return f"{sec // 86400} Tag" + ("e" if sec // 86400 != 1 else "")
+    if sec % 3600 == 0:
+        return f"{sec // 3600} Std."
+    return f"{max(1, sec // 60)} Min."
+
+
+def _dca_now() -> _dt.datetime:
+    return _dt.datetime.now(_tz())
+
+
+def _dca_state() -> dict:
+    s = _kv_get("dca_state", {}) or {}
+    return s if isinstance(s, dict) else {}
+
+
+def _dca_state_set(**kw) -> dict:
+    s = _dca_state()
+    s.update(kw)
+    _kv_set("dca_state", s)
+    return s
+
+
+def _dca_task(coro) -> None:
+    try:
+        asyncio.get_running_loop().create_task(coro)
+    except RuntimeError:
+        coro.close()
+
+
+# ---------------- Protokoll ----------------
+def _dca_klar(g, text: str) -> str:
+    """<@123>, <#123>, <@&123> → lesbare Namen (für Jarvis, devsven.de und Sprache)."""
+    def nm(m):
+        art, i = m.group(1).replace("!", ""), int(m.group(2))
+        try:
+            if art == "#":
+                c = g.get_channel(i) if g is not None else None
+                return "#" + c.name if c else "#Kanal"
+            if art == "@&":
+                r = g.get_role(i) if g is not None else None
+                return "@" + r.name if r else "@Rolle"
+            x = g.get_member(i) if g is not None else None
+            return "@" + x.display_name if x else "@Nutzer"
+        except Exception:  # noqa: BLE001
+            return "@?"
+    return _re.sub(r"<(@&|@!?|#)(\d+)>", nm, str(text))
+
+
+def _dca_log(b: dict, g, art: str, text: str, wer: str = "", wer_id="", posten: bool = True, felder: dict | None = None) -> dict:
+    e = {"t": round(time.time(), 1), "bid": b["id"], "bot": b.get("name") or "", "gid": str(getattr(g, "id", "") or ""), "server": getattr(g, "name", "") or "",
+         "art": art, "text": _dca_klar(g, text)[:600], "wer": str(wer or "")[:80], "wer_id": str(wer_id or "")}
+    lst = _kv_get("dca_log", []) or []
+    lst.append(e)
+    _kv_set("dca_log", lst[-1500:])
+    if posten and g is not None:
+        _dca_task(_dca_log_post(b, g, dict(e, text=str(text)[:600]), felder or {}))
+    return e
+
+
+async def _dca_log_post(b: dict, g, e: dict, felder: dict) -> None:
+    c = _dca_cfg(b)["log"]
+    if not c["an"] or not c.get("art_" + e["art"], True) or not c["kanal"]:
+        return
+    ch = _dca_ch(g, c["kanal"])
+    if not ch:
+        return
+    try:
+        discord = _dc_lib()
+        em = discord.Embed(title=DCA_LOG_ARTEN.get(e["art"], e["art"]), description=e["text"][:3900], color=DCA_LOG_FARBE.get(e["art"], 0x5865F2),
+                           timestamp=_dt.datetime.now(_dt.timezone.utc))
+        if e["wer"]:
+            em.set_footer(text=f"{e['wer']} · {e['wer_id']}" if e["wer_id"] else e["wer"])
+        for k, v in felder.items():
+            if v:
+                em.add_field(name=str(k)[:250], value=str(v)[:1000], inline=False)
+        await ch.send(embed=em)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Protokoll-Kanal: {exc!r}", flush=True)
+
+
+def dca_protokoll(bot: str = "", art: str = "", stunden: float = 24, server: str = "", limit: int = 200) -> list[dict]:
+    t0 = time.time() - float(stunden or 24) * 3600
+    b = _dc_bot(bot) if bot else None
+    out = [e for e in (_kv_get("dca_log", []) or []) if e.get("t", 0) >= t0 and (not b or e.get("bid") == b["id"])
+           and (not art or e.get("art") == art) and (not server or _pc_norm(server) in _pc_norm(e.get("server", "")))]
+    return out[-limit:]
+
+
+# ---------------- Ereignisse aus Discord (vom Bot weitergereicht) ----------------
+_dca_voice_t: dict = {}   # (bid, gid, uid) -> seit wann im Sprachkanal (Level-XP)
+_dca_xp_cd: dict = {}     # (bid, gid, uid) -> letzte XP-Nachricht
+_dca_alone: dict = {}     # (bid, gid) -> Aufgabe „allein, gleich gehen“
+
+
+async def _dca_ev(bid: str, art: str, cl, *args) -> None:
+    """Ein Ereignis an die Automatisierungen geben. Fehler dürfen den Bot nie stören."""
+    b = _dc_bot(bid)
+    if not b or IS_PC:
+        return
+    try:
+        fn = _DCA_EV.get(art)
+        if fn:
+            await fn(b, cl, *args)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Automatik {art}: {exc!r}", flush=True)
+
+
+async def _dca_member_join(b, cl, m) -> None:
+    c = _dca_cfg(b)
+    g = m.guild
+    _dca_log(b, g, "beitritt", f"{m.mention} ({m}) ist beigetreten. Konto erstellt {m.created_at.astimezone(_tz()).strftime('%d.%m.%Y')}.", m.display_name, m.id)
+    if c["auto_rolle"]["an"]:
+        r = _dca_rolle(g, c["auto_rolle"]["bots" if m.bot else "menschen"])
+        if r:
+            try:
+                await m.add_roles(r, reason="Jarvis Auto-Rolle")
+            except Exception as exc:  # noqa: BLE001
+                _dca_log(b, g, "rollen", f"Auto-Rolle {r.name} ging nicht: {str(exc)[:150]}", posten=False)
+    w = c["willkommen"]
+    if w["an"] and not m.bot:
+        ch = _dca_ch(g, w["kanal"]) or g.system_channel
+        if ch:
+            await ch.send(_dca_fmt(w["text"], name=m.display_name, erwaehnung=m.mention, server=g.name, anzahl=g.member_count or ""))
+
+
+async def _dca_member_remove(b, cl, m) -> None:
+    c = _dca_cfg(b)
+    g = m.guild
+    _dca_log(b, g, "austritt", f"{m} hat den Server verlassen.", m.display_name, m.id)
+    a = c["abschied"]
+    if a["an"] and not m.bot:
+        ch = _dca_ch(g, a["kanal"]) or g.system_channel
+        if ch:
+            await ch.send(_dca_fmt(a["text"], name=m.display_name, erwaehnung=m.mention, server=g.name, anzahl=g.member_count or ""))
+
+
+async def _dca_member_update(b, cl, before, after) -> None:
+    alt, neu = {r.id for r in before.roles}, {r.id for r in after.roles}
+    if alt == neu:
+        return
+    g = after.guild
+    plus = [g.get_role(i) for i in neu - alt]
+    minus = [g.get_role(i) for i in alt - neu]
+    txt = " · ".join([*(f"+ {r.name}" for r in plus if r), *(f"− {r.name}" for r in minus if r)])
+    _dca_log(b, g, "rollen", f"{after.mention}: {txt}", after.display_name, after.id)
+    # Discord → devsven: Rolle aus der Zuordnung bekommen = devsven-Gruppe (nur wenn eingeschaltet, nie für Admin-Gruppen)
+    c = _dca_cfg(b)["rollen_sync"]
+    link = _dc_links().get(str(after.id))
+    if not c["zurueck"] or not link:
+        return
+    for p in _dca_zuordnung(b):
+        if p["admin"] or _dca_in_gruppe(link, p["dsv"]):
+            continue
+        r0 = _dca_rolle(g, p["rolle"])
+        if r0 and any(r and r.id == r0.id for r in plus):
+            q = _kv_get("dca_gruppen_wunsch", []) or []
+            q.append({"discord_id": str(after.id), "benutzer": link.get("benutzer"), "gruppe_id": str(p["dsv"][0]), "t": time.time()})
+            _kv_set("dca_gruppen_wunsch", q[-50:])
+            _dca_log(b, g, "rollen", f"{after.display_name} bekommt auf devsven.de die Gruppe {p['dsv'][0]} (Rollen-Sync).", posten=False)
+
+
+async def _dca_ban(b, cl, g, user) -> None:
+    _dca_log(b, g, "bans", f"{user} wurde gebannt.", getattr(user, "display_name", str(user)), user.id)
+
+
+async def _dca_unban(b, cl, g, user) -> None:
+    _dca_log(b, g, "bans", f"{user} wurde entbannt.", str(user), user.id)
+
+
+async def _dca_msg_delete(b, cl, payload) -> None:
+    if not payload.guild_id:
+        return
+    g = cl.get_guild(payload.guild_id)
+    m = payload.cached_message
+    if m and m.author.bot:
+        return
+    ch = g.get_channel(payload.channel_id) if g else None
+    if m:
+        _dca_log(b, g, "geloescht", f"In #{getattr(ch, 'name', '?')} von {m.author.mention}:\n{(m.content or '(ohne Text)')[:1500]}", m.author.display_name, m.author.id)
+    else:
+        _dca_log(b, g, "geloescht", f"Eine ältere Nachricht in #{getattr(ch, 'name', '?')} wurde gelöscht (Inhalt nicht mehr im Speicher).")
+
+
+async def _dca_msg_edit(b, cl, before, after) -> None:
+    if not after.guild or after.author.bot or (before.content or "") == (after.content or ""):
+        return
+    _dca_log(b, after.guild, "bearbeitet", f"In #{after.channel.name} von {after.author.mention} ([zur Nachricht]({after.jump_url}))",
+             after.author.display_name, after.author.id, felder={"Vorher": (before.content or "–")[:1000], "Nachher": (after.content or "–")[:1000]})
+
+
+async def _dca_voice(b, cl, member, before, after) -> None:
+    g = member.guild
+    if member.bot:
+        return
+    c = _dca_cfg(b)
+    key = (b["id"], g.id, member.id)
+    if before.channel != after.channel:
+        if before.channel and not after.channel:
+            _dca_log(b, g, "sprache", f"{member.mention} hat 🔊 {before.channel.name} verlassen.", member.display_name, member.id)
+        elif after.channel and not before.channel:
+            _dca_log(b, g, "sprache", f"{member.mention} ist in 🔊 {after.channel.name}.", member.display_name, member.id)
+        else:
+            _dca_log(b, g, "sprache", f"{member.mention}: 🔊 {before.channel.name} → {after.channel.name}", member.display_name, member.id)
+        # Level-XP für Zeit im Sprachkanal
+        if before.channel and key in _dca_voice_t:
+            _dca_xp_voice(b, g, member, time.time() - _dca_voice_t.pop(key))
+        if after.channel and after.channel != g.afk_channel:
+            _dca_voice_t[key] = time.time()
+    # Join to create
+    j = c["jtc"]
+    if j["an"] and after.channel and before.channel != after.channel and _dca_ch(g, j["kanal"], "sprache") == after.channel:
+        await _dca_jtc_create(b, g, member, after.channel, j)
+    if before.channel and before.channel != after.channel:
+        await _dca_jtc_cleanup(b, before.channel)
+    # Musik Auto-Join
+    a = c["auto_join"]
+    if a["an"] and after.channel and before.channel != after.channel and _dca_ch(g, a["kanal"], "sprache") == after.channel:
+        vc = g.voice_client
+        if not vc or not vc.is_connected() or not (vc.is_playing() or vc.is_paused()):
+            await dc_play(a["playlist"] or "lofi hip hop radio", b["id"], member=member, von="Auto-Join")
+
+
+def _dca_leave_s(bid: str) -> int:
+    b = _dc_bot(bid)
+    return int(_dca_cfg(b)["auto_join"]["verlassen_min"] * 60) if b and _dca_cfg(b)["auto_join"]["an"] else 120
+
+
+# ---------------- Join to create ----------------
+async def _dca_jtc_create(b, g, member, hub, j) -> None:
+    discord = _dc_lib()
+    ow = dict(hub.category.overwrites) if hub.category else {}
+    ow[member] = discord.PermissionOverwrite(manage_channels=True, move_members=True, connect=True, view_channel=True)
+    ch = await g.create_voice_channel(_dca_fmt(j["name"], name=member.display_name)[:95], category=hub.category,
+                                      user_limit=int(j["limit"] or 0), overwrites=ow, reason="Jarvis Join to create")
+    st = _dca_state()
+    jt = st.get("jtc", {})
+    jt[str(ch.id)] = {"owner": str(member.id), "bid": b["id"], "gid": str(g.id), "t": time.time()}
+    _dca_state_set(jtc=jt)
+    try:
+        await member.move_to(ch)
+    except Exception:  # noqa: BLE001
+        await ch.delete(reason="Besitzer nicht verschiebbar")
+        jt.pop(str(ch.id), None)
+        _dca_state_set(jtc=jt)
+
+
+async def _dca_jtc_cleanup(b, ch) -> None:
+    jt = _dca_state().get("jtc", {})
+    if str(ch.id) not in jt or [m for m in ch.members if not m.bot]:
+        return
+    try:
+        await ch.delete(reason="Jarvis Join to create: leer")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] JTC löschen: {exc!r}", flush=True)
+    jt.pop(str(ch.id), None)
+    _dca_state_set(jtc=jt)
+
+
+async def dca_kanal(b, member, name: str = "", limit: int | None = None) -> str:
+    vc = getattr(getattr(member, "voice", None), "channel", None)
+    info = _dca_state().get("jtc", {}).get(str(getattr(vc, "id", "")))
+    if not vc or not info:
+        return "Du bist in keinem eigenen Sprachkanal (Join to create)."
+    if info["owner"] != str(member.id) and not _dc_is_owner(member.id):
+        return "Nur der Besitzer des Kanals darf das."
+    kw = {}
+    if name:
+        kw["name"] = name[:95]
+    if limit is not None:
+        kw["user_limit"] = max(0, min(99, int(limit)))
+    if not kw:
+        return "Was soll ich ändern? `/kanal name:…` oder `/kanal limit:…`"
+    await vc.edit(**kw, reason=f"{member.display_name} per /kanal")
+    return "✅ Kanal geändert."
+
+
+# ---------------- Nachrichten: Level, Aktivität, Antworten in Web-Tickets ----------------
+def _dca_lvl(xp: int) -> int:
+    n = 0
+    while xp >= 5 * n * n + 50 * n + 100:
+        xp -= 5 * n * n + 50 * n + 100
+        n += 1
+    return n
+
+
+def _dca_lvl_rest(xp: int) -> tuple[int, int, int]:
+    n = 0
+    while xp >= 5 * n * n + 50 * n + 100:
+        xp -= 5 * n * n + 50 * n + 100
+        n += 1
+    return n, xp, 5 * n * n + 50 * n + 100
+
+
+def _dca_aktiv(uid, art: str, n: int = 1) -> None:
+    a = _kv_get("dca_aktiv", {}) or {}
+    x = a.setdefault(str(uid), {"nachrichten": 0, "musik": 0, "events": 0, "sprache_min": 0})
+    x[art] = x.get(art, 0) + n
+    x["t"] = time.time()
+    _kv_set("dca_aktiv", a)
+
+
+async def _dca_xp_add(b, g, member, n: int, ch=None) -> None:
+    c = _dca_cfg(b)["level"]
+    if not c["an"] or n <= 0:
+        return
+    xs = _kv_get("dca_xp", {}) or {}
+    k = f"{b['id']}:{g.id}:{member.id}"
+    x = xs.setdefault(k, {"xp": 0, "name": member.display_name})
+    alt = _dca_lvl(x["xp"])
+    x["xp"] += int(n)
+    x["name"] = member.display_name
+    neu = _dca_lvl(x["xp"])
+    _kv_set("dca_xp", xs)
+    if neu <= alt:
+        return
+    zch = _dca_ch(g, c["kanal"]) or ch
+    if zch:
+        try:
+            await zch.send(f"🎉 {member.mention} ist jetzt **Level {neu}**!")
+        except Exception:  # noqa: BLE001
+            pass
+    for line in c["rollen"]:
+        m = _re.match(r"^\s*(\d+)\s*[=:>-]+\s*(.+)$", line)
+        if m and int(m.group(1)) <= neu:
+            r = _dca_rolle(g, m.group(2))
+            if r and r not in getattr(member, "roles", []):
+                try:
+                    await member.add_roles(r, reason=f"Level {neu}")
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[Discord] Level-Rolle: {exc!r}", flush=True)
+
+
+def _dca_xp_voice(b, g, member, sec: float) -> None:
+    mins = int(sec // 60)
+    if mins <= 0:
+        return
+    _dca_aktiv(member.id, "sprache_min", mins)
+    c = _dca_cfg(b)["level"]
+    if c["an"] and c["sprache_xp"]:
+        _dca_task(_dca_xp_add(b, g, member, mins * c["sprache_xp"]))
+
+
+async def _dca_message(b, cl, msg) -> None:
+    if msg.author.bot or not msg.guild:
+        return
+    _dca_aktiv(msg.author.id, "nachrichten")
+    c = _dca_cfg(b)
+    if c["level"]["an"]:
+        k = (b["id"], msg.guild.id, msg.author.id)
+        if time.time() - _dca_xp_cd.get(k, 0) >= 60:
+            _dca_xp_cd[k] = time.time()
+            await _dca_xp_add(b, msg.guild, msg.author, _dca_rnd.randint(min(c["level"]["xp_min"], c["level"]["xp_max"]), max(c["level"]["xp_min"], c["level"]["xp_max"])), msg.channel)
+    # Antworten des Teams in einem Web-Ticket gehen an devsven.de zurück
+    t = _dca_ticket_by_ch(msg.channel.id)
+    if t and t.get("web_id") and t.get("offen") and (msg.content or "").strip() and not (msg.content or "").startswith("/"):
+        _dca_web_antwort(t, msg.author.display_name, msg.content)
+
+
+def _dca_web_antwort(t: dict, von: str, text: str) -> None:
+    q = _kv_get("dca_ticket_antworten", []) or []
+    q.append({"web_id": t["web_id"], "nr": t["nr"], "von": von[:80], "text": text[:1900], "t": time.time()})
+    _kv_set("dca_ticket_antworten", q[-200:])
+
+
+# ---------------- Starboard ----------------
+async def _dca_reaction(b, cl, p) -> None:
+    c = _dca_cfg(b)["starboard"]
+    if not c["an"] or not p.guild_id or str(p.emoji) != (c["emoji"] or "⭐"):
+        return
+    g = cl.get_guild(p.guild_id)
+    zch = _dca_ch(g, c["kanal"])
+    if not zch or p.channel_id == zch.id:
+        return
+    star = _kv_get("dca_star", {}) or {}
+    if str(p.message_id) in star:
+        return
+    ch = g.get_channel(p.channel_id) or await g.fetch_channel(p.channel_id)
+    msg = await ch.fetch_message(p.message_id)
+    n = next((r.count for r in msg.reactions if str(r.emoji) == str(p.emoji)), 0)
+    if n < c["anzahl"] or msg.author.bot:
+        return
+    discord = _dc_lib()
+    em = discord.Embed(description=(msg.content or "")[:3900], color=0xFFD700, timestamp=msg.created_at)
+    em.set_author(name=msg.author.display_name, icon_url=getattr(msg.author.display_avatar, "url", None))
+    em.add_field(name="Original", value=f"[Zur Nachricht]({msg.jump_url}) in #{ch.name}", inline=False)
+    img = next((a.url for a in msg.attachments if (a.content_type or "").startswith("image")), None)
+    if img:
+        em.set_image(url=img)
+    s = await zch.send(content=f"{c['emoji'] or '⭐'} **{n}**", embed=em)
+    star[str(p.message_id)] = str(s.id)
+    _kv_set("dca_star", dict(list(star.items())[-2000:]))
+
+
+# ---------------- AutoMod-Meldungen ----------------
+async def _dca_automod_action(b, cl, ex) -> None:
+    g = ex.guild
+    who = ex.member or g.get_member(ex.user_id)
+    _dca_log(b, g, "automod", f"AutoMod hat eine Nachricht von {getattr(who, 'mention', ex.user_id)} in <#{ex.channel_id}> angehalten.",
+             getattr(who, "display_name", ""), ex.user_id,
+             felder={"Treffer": ex.matched_keyword or ex.matched_content or "", "Inhalt": (ex.content or "")[:900]})
+
+
+_dca_am_seen: dict = {}
+
+
+async def _dca_automod_action_once(b, cl, ex) -> None:
+    # Discord schickt je ausgelöster Aktion ein Ereignis (blocken + melden + Timeout = 3): nur einmal protokollieren
+    k = (ex.guild_id, ex.user_id, ex.rule_id, ex.message_id or ex.content)
+    if time.time() - _dca_am_seen.get(k, 0) < 30:
+        return
+    _dca_am_seen[k] = time.time()
+    if len(_dca_am_seen) > 500:
+        for kk in list(_dca_am_seen)[:250]:
+            _dca_am_seen.pop(kk, None)
+    await _dca_automod_action(b, cl, ex)
+
+
+# ---------------- Knöpfe/Menüs (Rollen, Tickets, Bewertung): custom_id „dca:…“, gehen auch nach Neustart ----------------
+async def _dca_interaction(b, cl, inter) -> None:
+    discord = _dc_lib()
+    if inter.type != discord.InteractionType.component:
+        return
+    cid = str((inter.data or {}).get("custom_id") or "")
+    if not cid.startswith("dca:"):
+        return
+    teil = cid.split(":")
+    try:
+        if teil[1] == "rr":       # Rollen-Knopf: an/aus
+            await _dca_rr_toggle(b, inter, int(teil[2]))
+        elif teil[1] == "rs":     # Rollen-Menü: genau die gewählten (aus diesem Menü)
+            await _dca_rr_select(b, inter)
+        elif teil[1] == "tk" and teil[2] == "auf":
+            vals = (inter.data or {}).get("values") or []
+            await _dca_ticket_open(b, inter, vals[0] if vals else (teil[3] if len(teil) > 3 else "Frage"))
+        elif teil[1] == "tk" and teil[2] == "zu":
+            await inter.response.defer(ephemeral=True)
+            r = await dca_ticket_close(b, int(teil[3]), inter.user)
+            await inter.followup.send(r.get("meldung") or r.get("fehler"), ephemeral=True)
+        elif teil[1] == "tk" and teil[2] == "st":
+            await _dca_ticket_rate(b, inter, int(teil[3]), int(teil[4]))
+        elif teil[1] == "gw":     # Gewinnspiel: mitmachen / austreten
+            await _dca_gw_klick(b, inter, teil[2])
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Knopf {cid}: {exc!r}", flush=True)
+        try:
+            if not inter.response.is_done():
+                await inter.response.send_message(f"Ging nicht: {str(exc)[:150]}", ephemeral=True)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _dca_rolle_sicher(g, r) -> str:
+    if r is None:
+        return "Diese Rolle gibt es nicht mehr."
+    p = r.permissions
+    if p.administrator or p.manage_guild or p.manage_roles or p.ban_members or p.kick_members:
+        return f"„{r.name}“ hat Verwaltungsrechte und kann nicht per Knopf vergeben werden."
+    if g.me and r >= g.me.top_role:
+        return f"„{r.name}“ steht über der Bot-Rolle. Server-Einstellungen → Rollen → Bot-Rolle nach oben ziehen."
+    return ""
+
+
+async def _dca_rr_toggle(b, inter, rid: int) -> None:
+    g = inter.guild
+    r = g.get_role(rid)
+    err = _dca_rolle_sicher(g, r)
+    if err:
+        return await inter.response.send_message(err, ephemeral=True)
+    m = inter.user
+    if r in m.roles:
+        await m.remove_roles(r, reason="Rollen-Knopf")
+        await inter.response.send_message(f"➖ Rolle **{r.name}** entfernt.", ephemeral=True)
+    else:
+        await m.add_roles(r, reason="Rollen-Knopf")
+        await inter.response.send_message(f"➕ Rolle **{r.name}** bekommen.", ephemeral=True)
+
+
+async def _dca_rr_select(b, inter) -> None:
+    g, m = inter.guild, inter.user
+    want = {int(v) for v in (inter.data or {}).get("values") or [] if str(v).isdigit()}
+    menu_ids = set()
+    for row in getattr(inter.message, "components", []) or []:
+        for it in getattr(row, "children", []) or []:
+            for o in getattr(it, "options", []) or []:
+                if str(o.value).isdigit():
+                    menu_ids.add(int(o.value))
+    plus = [g.get_role(i) for i in want if g.get_role(i) and g.get_role(i) not in m.roles]
+    minus = [r for r in m.roles if r.id in menu_ids and r.id not in want]
+    for r in plus:
+        if _dca_rolle_sicher(g, r):
+            return await inter.response.send_message(_dca_rolle_sicher(g, r), ephemeral=True)
+    if plus:
+        await m.add_roles(*plus, reason="Rollen-Menü")
+    if minus:
+        await m.remove_roles(*minus, reason="Rollen-Menü")
+    await inter.response.send_message("✅ Rollen aktualisiert: " + (", ".join(r.name for r in [r for r in m.roles if r.id in want]) or "keine"), ephemeral=True)
+
+
+async def dca_rollen_knoepfe(b, g, kanal: str, text: str, rollen: list, art: str = "knoepfe") -> dict:
+    discord = _dc_lib()
+    ch = _dca_ch(g, kanal)
+    if not ch:
+        return {"fehler": f"Kanal „{kanal}“ gibt es auf {g.name} nicht."}
+    rl = []
+    for x in rollen:
+        r = _dca_rolle(g, x)
+        if not r:
+            return {"fehler": f"Rolle „{x}“ gibt es auf {g.name} nicht."}
+        err = _dca_rolle_sicher(g, r)
+        if err:
+            return {"fehler": err}
+        rl.append(r)
+    if not rl:
+        return {"fehler": "Welche Rollen?"}
+    v = discord.ui.View(timeout=None)
+    if art == "menue":
+        v.add_item(discord.ui.Select(custom_id="dca:rs", placeholder="Rollen wählen …", min_values=0, max_values=len(rl[:25]),
+                                     options=[discord.SelectOption(label=r.name[:100], value=str(r.id)) for r in rl[:25]]))
+    else:
+        for r in rl[:25]:
+            v.add_item(discord.ui.Button(custom_id=f"dca:rr:{r.id}", label=r.name[:80], style=discord.ButtonStyle.secondary))
+    await ch.send(text or "Hol dir deine Rollen:", view=v)
+    _dca_log(b, g, "rollen", f"Rollen-Knöpfe in #{ch.name}: {', '.join(r.name for r in rl)}", posten=False)
+    return {"ok": True, "meldung": f"Rollen-{'Menü' if art == 'menue' else 'Knöpfe'} mit {len(rl)} Rollen in {g.name} › #{ch.name} gepostet."}
+
+
+# ---------------- Moderation ----------------
+def _dca_warns(gid, uid) -> list:
+    return [w for w in (_kv_get("dca_warn", {}) or {}).get(f"{gid}:{uid}", []) if isinstance(w, dict)]
+
+
+async def _dca_dm(user, text: str) -> None:
+    try:
+        await user.send(text[:1990])
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def dca_mod(b: dict, g, aktion: str, nutzer: str, dauer: str = "", grund: str = "", von: str = "Jarvis") -> dict:
+    """timeout, timeout_weg, warn, verwarnungen, verwarnungen_loeschen, kick, ban, unban"""
+    discord = _dc_lib()
+    c = _dca_cfg(b)["moderation"]
+    a = _pc_norm(aktion).replace(" ", "_")
+    a = {"stumm": "timeout", "mute": "timeout", "verwarnen": "warn", "verwarne": "warn", "verwarnung": "warn", "bann": "ban", "bannen": "ban",
+         "kicken": "kick", "rauswerfen": "kick", "entbannen": "unban", "timeout_aufheben": "timeout_weg", "untimeout": "timeout_weg"}.get(a, a)
+    grund = (grund or "").strip()[:400] or "kein Grund angegeben"
+    if a == "unban":
+        uid = _re.sub(r"\D", "", str(nutzer))
+        if not uid:
+            bans = [x async for x in g.bans(limit=1000)]
+            hit = _pc_best(nutzer, [(x.user.name, x.user) for x in bans])
+            if not hit:
+                return {"fehler": f"„{nutzer}“ ist auf {g.name} nicht gebannt."}
+            uid = str(hit.id)
+        await g.unban(discord.Object(int(uid)), reason=f"{von}: {grund}")
+        _dca_log(b, g, "moderation", f"Entbannt: <@{uid}> · {grund}", von)
+        return {"ok": True, "meldung": f"Entbannt auf {g.name}."}
+    mem = await _dc_member(g, nutzer)
+    if not mem:
+        return {"fehler": f"„{nutzer}“ finde ich auf {g.name} nicht."}
+    if _dc_is_owner(mem.id) or mem.id == g.me.id or mem.id == g.owner_id:
+        return {"fehler": f"{mem.display_name} kann ich nicht moderieren."}
+    name = mem.display_name
+    key = f"{g.id}:{mem.id}"
+    if a in ("verwarnungen", "warns"):
+        ws = _dca_warns(g.id, mem.id)
+        return {"ok": True, "meldung": f"{name} hat {len(ws)} Verwarnung(en)" + (": " + "; ".join(f"{_dt.datetime.fromtimestamp(w['t'], _tz()).strftime('%d.%m.')} {w['grund']}" for w in ws[-5:]) if ws else "."), "anzahl": len(ws)}
+    if a in ("verwarnungen_loeschen", "warns_loeschen"):
+        allw = _kv_get("dca_warn", {}) or {}
+        allw.pop(key, None)
+        _kv_set("dca_warn", allw)
+        _dca_log(b, g, "moderation", f"Verwarnungen von {mem.mention} gelöscht.", von)
+        return {"ok": True, "meldung": f"Verwarnungen von {name} gelöscht."}
+    if a == "timeout":
+        sec = min(28 * 86400, _dca_sek(dauer, 600))
+        await mem.timeout(_dt.timedelta(seconds=sec), reason=f"{von}: {grund}")
+        txt = f"⏳ Timeout für {mem.mention}: {_dca_dauer_text(sec)} · Grund: {grund}"
+        if c["dm"]:
+            await _dca_dm(mem, f"Du bist auf **{g.name}** für {_dca_dauer_text(sec)} im Timeout. Grund: {grund}")
+    elif a == "timeout_weg":
+        await mem.timeout(None, reason=f"{von}: {grund}")
+        txt = f"Timeout von {mem.mention} aufgehoben."
+    elif a == "kick":
+        if c["dm"]:
+            await _dca_dm(mem, f"Du wurdest von **{g.name}** gekickt. Grund: {grund}")
+        await mem.kick(reason=f"{von}: {grund}")
+        txt = f"👢 {mem} gekickt · Grund: {grund}"
+    elif a == "ban":
+        if c["dm"]:
+            await _dca_dm(mem, f"Du wurdest von **{g.name}** gebannt. Grund: {grund}")
+        await g.ban(mem, reason=f"{von}: {grund}", delete_message_seconds=0)
+        txt = f"🔨 {mem} gebannt · Grund: {grund}"
+    elif a == "warn":
+        allw = _kv_get("dca_warn", {}) or {}
+        verfall = time.time() - c["verfall_tage"] * 86400
+        ws = [w for w in allw.get(key, []) if w.get("t", 0) >= verfall]
+        ws.append({"t": time.time(), "grund": grund, "von": von, "name": name})
+        allw[key] = ws
+        _kv_set("dca_warn", allw)
+        txt = f"⚠️ Verwarnung {len(ws)} für {mem.mention} · Grund: {grund}"
+        if c["dm"]:
+            await _dca_dm(mem, f"⚠️ Verwarnung {len(ws)} auf **{g.name}**. Grund: {grund}")
+        _dca_log(b, g, "moderation", txt, von)
+        folge = ""
+        for line in c["stufen"]:
+            m = _re.match(r"^\s*(\d+)\s*[=:]\s*(timeout|kick|ban)\s*(\d+)?", line, _re.I)
+            if m and int(m.group(1)) == len(ws):
+                st = m.group(2).lower()
+                r = await dca_mod(b, g, st, f"<@{mem.id}>", f"{m.group(3) or 60}m", f"{len(ws)} Verwarnungen", "Verwarn-Stufe")
+                folge = " " + (r.get("meldung") or r.get("fehler") or "")
+        return {"ok": True, "meldung": f"{name} verwarnt ({len(ws)}).{folge}", "anzahl": len(ws)}
+    else:
+        return {"fehler": f"Unbekannte Aktion „{aktion}“ (timeout, timeout_weg, warn, verwarnungen, kick, ban, unban)."}
+    _dca_log(b, g, "moderation", txt, von)
+    return {"ok": True, "meldung": _re.sub(r"<@!?\d+>", name, txt)}
+
+
+async def dca_slowmode(b, g, kanal: str, sek: int) -> dict:
+    ch = _dca_ch(g, kanal)
+    if not ch:
+        return {"fehler": f"Kanal „{kanal}“ gibt es auf {g.name} nicht."}
+    await ch.edit(slowmode_delay=max(0, min(21600, int(sek))), reason="Jarvis Slowmode")
+    _dca_log(b, g, "moderation", f"Slowmode in #{ch.name}: {int(sek)} s", "Jarvis")
+    return {"ok": True, "meldung": f"Slowmode in #{ch.name}: {int(sek)} Sekunden." if sek else f"Slowmode in #{ch.name} aus."}
+
+
+async def dca_aufraeumen(b, g, kanal: str, anzahl: int) -> dict:
+    ch = _dca_ch(g, kanal)
+    if not ch:
+        return {"fehler": f"Kanal „{kanal}“ gibt es auf {g.name} nicht."}
+    weg = await ch.purge(limit=max(1, min(500, int(anzahl))), reason="Jarvis aufräumen")
+    _dca_log(b, g, "moderation", f"{len(weg)} Nachrichten in #{ch.name} gelöscht.", "Jarvis")
+    return {"ok": True, "meldung": f"{len(weg)} Nachrichten in #{ch.name} gelöscht."}
+
+
+# ---------------- AutoMod-Regeln ----------------
+_DCA_INVITE_RE = r"(?:discord(?:app)?\.com/invite|discord\.gg)/[A-Za-z0-9-]+"
+
+
+async def dca_automod_liste(g) -> list[dict]:
+    out = []
+    for r in await g.fetch_automod_rules():
+        t = r.trigger
+        out.append({"id": str(r.id), "name": r.name, "an": r.enabled, "art": str(r.trigger.type.name),
+                    "woerter": list(getattr(t, "keyword_filter", None) or [])[:50], "aktionen": [a.type.name for a in r.actions],
+                    "ausnahmen": len(r.exempt_role_ids) + len(r.exempt_channel_ids), "von_jarvis": r.name.startswith("Jarvis")})
+    return out
+
+
+async def dca_automod(b, g, w: dict) -> dict:
+    """AutoMod-Regel anlegen (Wortliste, Spam, Erwähnungen, Einladungen, Schimpfwort-Listen) mit Ausnahmen."""
+    discord = _dc_lib()
+    art = str(w.get("art") or "woerter")
+    T, A = discord.AutoModRuleTriggerType, discord.AutoModRuleActionType
+    if art == "woerter":
+        ws = [x for x in _dca_wert({"typ": "liste"}, w.get("woerter")) if x][:1000]
+        if not ws:
+            return {"fehler": "Welche Wörter soll AutoMod blocken?"}
+        trig, name = discord.AutoModTrigger(type=T.keyword, keyword_filter=ws), "Jarvis: Wortliste"
+    elif art == "spam":
+        trig, name = discord.AutoModTrigger(type=T.spam), "Jarvis: Spam"
+    elif art == "erwaehnungen":
+        trig, name = discord.AutoModTrigger(type=T.mention_spam, mention_limit=max(2, min(50, int(w.get("grenze") or 5))), mention_raid_protection=True), "Jarvis: Erwähnungen"
+    elif art == "einladungen":
+        trig, name = discord.AutoModTrigger(type=T.keyword, regex_patterns=[_DCA_INVITE_RE]), "Jarvis: Einladungen fremder Server"
+    elif art == "schimpfwoerter":
+        trig, name = discord.AutoModTrigger(type=T.keyword_preset, presets=discord.AutoModPresets(profanity=True, sexual_content=True, slurs=True)), "Jarvis: Schimpfwörter"
+    else:
+        return {"fehler": f"Unbekannte Art „{art}“."}
+    akt = str(w.get("aktion") or "blocken")
+    c = _dca_cfg(b)
+    melde = _dca_ch(g, w.get("meldekanal")) or _dca_ch(g, c["log"]["kanal"])
+    actions = []
+    if akt != "melden":
+        actions.append(discord.AutoModRuleAction(type=A.block_message, custom_message="Diese Nachricht passt nicht zu den Server-Regeln."))
+    if melde:
+        actions.append(discord.AutoModRuleAction(type=A.send_alert_message, channel_id=melde.id))
+    if akt == "timeout" and art in ("woerter", "einladungen", "erwaehnungen"):
+        actions.append(discord.AutoModRuleAction(type=A.timeout, duration=_dt.timedelta(minutes=max(1, min(40320, int(w.get("timeout_min") or 10))))))
+    if not actions:
+        return {"fehler": "„Nur melden“ braucht einen Meldekanal (oder den Protokoll-Kanal)."}
+    roles = [r for r in (_dca_rolle(g, x) for x in _dca_wert({"typ": "liste"}, w.get("ausnahme_rollen"))) if r]
+    chans = [c_ for c_ in (_dca_ch(g, x) for x in _dca_wert({"typ": "liste"}, w.get("ausnahme_kanaele"))) if c_]
+    try:
+        r = await g.create_automod_rule(name=name, event_type=discord.AutoModRuleEventType.message_send, trigger=trig, actions=actions,
+                                        enabled=True, exempt_roles=roles, exempt_channels=chans, reason="Jarvis")
+    except discord.Forbidden:
+        return {"fehler": "Dem Bot fehlt das Recht „Server verwalten“ (für AutoMod). Bot mit dem neuen Einladungs-Link neu einladen."}
+    except discord.HTTPException as exc:
+        return {"fehler": f"Discord lehnt ab: {str(exc.text or exc)[:200]} (Grenzen: je Server 1× Spam, 1× Erwähnungen, 1× Schimpfwort-Listen, 6× Wortliste)."}
+    _dca_log(b, g, "automod", f"AutoMod-Regel „{r.name}“ angelegt.", "Jarvis", posten=False)
+    return {"ok": True, "meldung": f"AutoMod-Regel „{r.name}“ auf {g.name} aktiv" + (f", Ausnahmen: {', '.join([x.name for x in roles] + ['#' + x.name for x in chans])}" if roles or chans else "") + ".", "id": str(r.id)}
+
+
+async def dca_automod_loeschen(b, g, regel: str) -> dict:
+    rules = await g.fetch_automod_rules()
+    r = next((x for x in rules if str(x.id) == str(regel)), None) or _pc_best(regel, [(x.name, x) for x in rules])
+    if not r:
+        return {"fehler": f"Die AutoMod-Regel „{regel}“ gibt es auf {g.name} nicht."}
+    await r.delete(reason="Jarvis")
+    return {"ok": True, "meldung": f"AutoMod-Regel „{r.name}“ gelöscht."}
+
+
+# ---------------- Server-Events ----------------
+def _dca_zeit(s: str) -> _dt.datetime | None:
+    """„2026-12-20T18:00“, „20.12.2026 18:00“, „20.12. 18 Uhr“, „morgen 18 Uhr“, „freitag 20:00“ → Zeit (lokal)."""
+    t = str(s or "").strip().lower()
+    if not t:
+        return None
+    now = _dca_now()
+    try:
+        d = _dt.datetime.fromisoformat(t[:10] + "T" + t[11:] if _re.match(r"^\d{4}-\d{2}-\d{2}[ t]\d", t) else t)
+        return d if d.tzinfo else d.replace(tzinfo=_tz())
+    except ValueError:
+        pass
+    hh = _re.search(r"(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr|h)?\s*$", t)
+    h, mi = (int(hh.group(1)), int(hh.group(2) or 0)) if hh else (18, 0)
+    day = None
+    m = _re.search(r"(\d{1,2})\.(\d{1,2})\.(\d{2,4})?", t)
+    if m:
+        y = int(m.group(3)) if m.group(3) else now.year
+        y = y + 2000 if y < 100 else y
+        day = _dt.date(y, int(m.group(2)), int(m.group(1)))
+        if not m.group(3) and day < now.date():
+            day = day.replace(year=y + 1)
+    elif "übermorgen" in t or "uebermorgen" in t:
+        day = now.date() + _dt.timedelta(days=2)
+    elif "morgen" in t:
+        day = now.date() + _dt.timedelta(days=1)
+    elif "heute" in t:
+        day = now.date()
+    else:
+        wt = ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]
+        for i, n in enumerate(wt):
+            if n in t:
+                diff = (i - now.weekday()) % 7
+                day = now.date() + _dt.timedelta(days=diff or (7 if (h, mi) <= (now.hour, now.minute) else 0))
+                break
+    if day is None:
+        if not hh:
+            return None
+        day = now.date()
+    return _dt.datetime(day.year, day.month, day.day, min(23, h), min(59, mi), tzinfo=_tz())
+
+
+async def dca_event(b, g, w: dict) -> dict:
+    discord = _dc_lib()
+    start = _dca_zeit(w.get("start") or "")
+    if not start:
+        return {"fehler": "Wann soll das Event sein? (z. B. „20.12. 18:00“)"}
+    if start <= _dca_now():
+        return {"fehler": "Der Beginn liegt in der Vergangenheit."}
+    ende = start + _dt.timedelta(minutes=int(w.get("dauer_min") or 120))
+    vc = _dca_ch(g, w.get("kanal"), "sprache") if w.get("kanal") else None
+    kw = {"name": str(w.get("titel") or "Event")[:100], "start_time": start, "description": str(w.get("beschreibung") or "")[:1000],
+          "privacy_level": discord.PrivacyLevel.guild_only}
+    if vc:
+        kw.update(entity_type=discord.EntityType.voice, channel=vc)
+    else:
+        kw.update(entity_type=discord.EntityType.external, location=str(w.get("ort") or "Discord")[:100], end_time=ende)
+    if w.get("bild"):
+        try:
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
+                r = await c.get(str(w["bild"]))
+                if r.status_code == 200 and len(r.content) < 8_000_000:
+                    kw["image"] = r.content
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        ev = await g.create_scheduled_event(**kw, reason="Jarvis")
+    except discord.Forbidden:
+        return {"fehler": "Dem Bot fehlt das Recht „Events verwalten“. Bot mit dem neuen Einladungs-Link neu einladen."}
+    wdh = {"woechentlich": "woechentlich", "jede woche": "woechentlich", "taeglich": "taeglich", "monatlich": "monatlich"}.get(_pc_norm(str(w.get("wiederholen") or "")), "")
+    if wdh:
+        lst = _kv_get("dca_event_wdh", []) or []
+        lst.append({"bid": b["id"], "gid": str(g.id), "start": start.timestamp(), "wdh": wdh,
+                    "w": {k: w.get(k) for k in ("titel", "dauer_min", "kanal", "ort", "beschreibung", "bild")}})
+        _kv_set("dca_event_wdh", lst[-30:])
+    return {"ok": True, "meldung": f"Event „{ev.name}“ am {start.strftime('%d.%m. %H:%M')} auf {g.name} angelegt" + (f" (🔊 {vc.name})" if vc else "")
+            + (f", wiederholt sich {wdh.replace('oe', 'ö').replace('ae', 'ä')}." if wdh else "."), "url": ev.url}
+
+
+async def dca_event_liste(b) -> list[dict]:
+    cl = _dca_client(b)
+    out = []
+    for g in cl.guilds:
+        for e in g.scheduled_events:
+            out.append({"server": g.name, "gid": str(g.id), "id": str(e.id), "name": e.name, "start": e.start_time.timestamp(), "status": e.status.name,
+                        "interessiert": e.user_count or 0, "kanal": getattr(e.channel, "name", "") or e.location or ""})
+    return sorted(out, key=lambda x: x["start"])
+
+
+# ---------------- Umfragen ----------------
+async def dca_umfrage(b, g, kanal: str, frage: str, antworten: list, dauer_std: int = 24, mehrfach: bool = False, von: str = "Jarvis") -> dict:
+    discord = _dc_lib()
+    ch = _dca_ch(g, kanal)
+    if not ch:
+        return {"fehler": f"Kanal „{kanal}“ gibt es auf {g.name} nicht."}
+    ans = [a for a in _dca_wert({"typ": "liste"}, antworten) if a][:10]
+    if len(ans) == 1 and _re.search(r"[,/;|]", ans[0]):
+        ans = [a.strip() for a in _re.split(r"\s*[,/;|]\s*", ans[0]) if a.strip()][:10]
+    if len(ans) < 2 or not (frage or "").strip():
+        return {"fehler": "Eine Umfrage braucht eine Frage und mindestens 2 Antworten."}
+    std = max(1, min(768, int(dauer_std or 24)))
+    p = discord.Poll(question=frage.strip()[:300], duration=_dt.timedelta(hours=std), multiple=bool(mehrfach))
+    for a in ans:
+        p.add_answer(text=a[:55])
+    msg = await ch.send(poll=p)
+    lst = _kv_get("dca_umfragen", []) or []
+    lst.append({"bid": b["id"], "gid": str(g.id), "ch": str(ch.id), "msg": str(msg.id), "frage": frage.strip()[:300], "antworten": ans,
+                "ende": time.time() + std * 3600, "gepostet": False, "von": von, "server": g.name, "kanal": ch.name})
+    _kv_set("dca_umfragen", lst[-100:])
+    return {"ok": True, "meldung": f"Umfrage in {g.name} › #{ch.name} gestartet ({std} Std.)."}
+
+
+async def _dca_umfrage_ergebnis(b, u: dict, posten: bool = True) -> dict | None:
+    cl = _dca_client(b)
+    ch = cl.get_channel(int(u["ch"]))
+    if not ch:
+        return None
+    msg = await ch.fetch_message(int(u["msg"]))
+    p = msg.poll
+    if not p:
+        return None
+    res = [{"text": a.text, "stimmen": a.vote_count} for a in p.answers]
+    u["ergebnis"] = res
+    u["gesamt"] = sum(x["stimmen"] for x in res)
+    if posten:
+        top = max((x["stimmen"] for x in res), default=0)
+        lines = [f"{'🏆 ' if x['stimmen'] == top and top else ''}**{x['text']}**: {x['stimmen']} ({round(100 * x['stimmen'] / u['gesamt']) if u['gesamt'] else 0} %)" for x in res]
+        await ch.send(f"📊 **Ergebnis:** {u['frage']}\n" + "\n".join(lines) + f"\n{u['gesamt']} Stimme(n)", reference=msg, mention_author=False)
+    return u
+
+
+# ---------------- Tickets ----------------
+def _dca_tickets() -> list[dict]:
+    return [t for t in (_kv_get("dca_tickets", []) or []) if isinstance(t, dict)]
+
+
+def _dca_ticket_save(t: dict) -> None:
+    lst = [x for x in _dca_tickets() if x.get("nr") != t.get("nr")]
+    lst.append(t)
+    lst.sort(key=lambda x: x.get("nr", 0))
+    _kv_set("dca_tickets", lst[-500:])
+
+
+def _dca_ticket_by_ch(cid) -> dict | None:
+    return next((t for t in _dca_tickets() if str(t.get("ch")) == str(cid)), None)
+
+
+async def dca_ticket_panel(b, g, kanal: str, text: str = "") -> dict:
+    discord = _dc_lib()
+    c = _dca_cfg(b)["tickets"]
+    ch = _dca_ch(g, kanal)
+    if not ch:
+        return {"fehler": f"Kanal „{kanal}“ gibt es auf {g.name} nicht."}
+    if not c["an"]:
+        _dca_set(b["id"], "tickets", {"an": True})
+    kats = c["kategorien"] or ["Frage"]
+    v = discord.ui.View(timeout=None)
+    v.add_item(discord.ui.Select(custom_id="dca:tk:auf", placeholder="🎫 Ticket öffnen: Art wählen …",
+                                 options=[discord.SelectOption(label=k[:100], value=k[:100]) for k in kats[:25]]))
+    em = discord.Embed(title="🎫 Support", description=text or DCA_AKT["ticket_knopf"]["felder"][1]["std"], color=0x57F287)
+    await ch.send(embed=em, view=v)
+    return {"ok": True, "meldung": f"Ticket-Knopf in {g.name} › #{ch.name} gepostet."}
+
+
+async def _dca_ticket_kanal(b, g, name: str, member=None, kat: str = ""):
+    discord = _dc_lib()
+    c = _dca_cfg(b)["tickets"]
+    cat = _dca_ch(g, c["kategorie"], "kategorie")
+    if not cat:
+        cat = next((x for x in g.categories if _pc_norm(x.name) == "tickets"), None) or await g.create_category("Tickets", reason="Jarvis Tickets")
+    ow = {g.default_role: discord.PermissionOverwrite(view_channel=False),
+          g.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True, attach_files=True, embed_links=True)}
+    team = _dca_rolle(g, c["team"])
+    if team:
+        ow[team] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, attach_files=True)
+    if member is not None:
+        ow[member] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, attach_files=True)
+    ch = await g.create_text_channel(_re.sub(r"[^a-z0-9-]", "", _pc_norm(name).replace(" ", "-"))[:90] or "ticket", category=cat, overwrites=ow,
+                                     topic=f"Ticket · {kat}"[:1000], reason="Jarvis Ticket")
+    return ch, team
+
+
+async def _dca_ticket_open(b, inter, kat: str) -> None:
+    discord = _dc_lib()
+    g, m = inter.guild, inter.user
+    offen = next((t for t in _dca_tickets() if t.get("gid") == str(g.id) and t.get("uid") == str(m.id) and t.get("offen")), None)
+    if offen and g.get_channel(int(offen["ch"])):
+        return await inter.response.send_message(f"Du hast schon ein offenes Ticket: <#{offen['ch']}>", ephemeral=True)
+    await inter.response.defer(ephemeral=True)
+    nr = max([t.get("nr", 0) for t in _dca_tickets()] + [0]) + 1
+    ch, team = await _dca_ticket_kanal(b, g, f"ticket-{nr:04d}-{m.name}", m, kat)
+    t = {"nr": nr, "bid": b["id"], "gid": str(g.id), "server": g.name, "ch": str(ch.id), "uid": str(m.id), "name": m.display_name, "kat": kat,
+         "offen": True, "t": time.time(), "quelle": "discord"}
+    _dca_ticket_save(t)
+    v = discord.ui.View(timeout=None)
+    v.add_item(discord.ui.Button(custom_id=f"dca:tk:zu:{nr}", label="Ticket schließen", emoji="🔒", style=discord.ButtonStyle.danger))
+    await ch.send(f"{m.mention}{(' ' + team.mention) if team else ''}\n🎫 **Ticket #{nr} · {kat}**\nBeschreib bitte kurz dein Anliegen. Das Team meldet sich hier.",
+                  view=v, allowed_mentions=discord.AllowedMentions(users=True, roles=True))
+    _dca_log(b, g, "tickets", f"Ticket #{nr} ({kat}) von {m.mention} geöffnet: {ch.mention}", m.display_name, m.id)
+    await inter.followup.send(f"✅ Dein Ticket: {ch.mention}", ephemeral=True)
+
+
+async def dca_ticket_web(b, w: dict) -> dict | None:
+    """Fehlermeldung von devsven.de → Ticket-Kanal (Antworten des Teams gehen zurück an devsven.de)."""
+    discord = _dc_lib()
+    c = _dca_cfg(b)["tickets"]
+    if not c["an"] or not c["web"]:
+        return None
+    cl = _dca_client(b)
+    if not cl.guilds:
+        return None
+    wid = str(w.get("web_id") or w.get("id") or "")
+    if not wid or any(t.get("web_id") == wid for t in _dca_tickets()):
+        return None
+    g = cl.guilds[0]
+    if c["web_kanal"]:
+        g = next((x for x in cl.guilds if _dca_ch(x, c["web_kanal"])), g)
+    nr = max([t.get("nr", 0) for t in _dca_tickets()] + [0]) + 1
+    kat = str(w.get("kategorie") or "App-Fehler")[:60]
+    ch, team = await _dca_ticket_kanal(b, g, f"web-{nr:04d}-{w.get('name') or 'meldung'}", None, kat)
+    t = {"nr": nr, "bid": b["id"], "gid": str(g.id), "server": g.name, "ch": str(ch.id), "uid": "", "name": str(w.get("name") or "devsven.de")[:80],
+         "kat": kat, "offen": True, "t": time.time(), "quelle": "devsven", "web_id": wid}
+    _dca_ticket_save(t)
+    em = discord.Embed(title=f"🌐 Fehlermeldung #{nr}: {str(w.get('betreff') or kat)[:200]}", description=str(w.get("text") or "")[:3900], color=0xFAA61A)
+    for k, n in (("app", "App"), ("seite", "Seite"), ("version", "Version"), ("name", "Von")):
+        if w.get(k):
+            em.add_field(name=n, value=str(w[k])[:200])
+    v = discord.ui.View(timeout=None)
+    v.add_item(discord.ui.Button(custom_id=f"dca:tk:zu:{nr}", label="Ticket schließen", emoji="🔒", style=discord.ButtonStyle.danger))
+    await ch.send(content=(team.mention if team else None), embed=em, view=v)
+    await ch.send("💬 Alles, was ihr hier schreibt, geht als Antwort an die Person auf devsven.de zurück (`/antwort` geht auch ohne Message Content Intent).")
+    hin = _dca_ch(g, c["web_kanal"])
+    if hin:
+        await hin.send(f"🌐 Neue Fehlermeldung von devsven.de: {ch.mention}")
+    _dca_log(b, g, "tickets", f"Web-Ticket #{nr} von devsven.de: {ch.mention}", t["name"])
+    return t
+
+
+async def dca_ticket_close(b, nr: int, wer=None, grund: str = "") -> dict:
+    discord = _dc_lib()
+    t = next((x for x in _dca_tickets() if x.get("nr") == int(nr)), None)
+    if not t or not t.get("offen"):
+        return {"fehler": f"Ticket #{nr} ist nicht offen."}
+    cl = _dca_client(b)
+    g = cl.get_guild(int(t["gid"]))
+    ch = g.get_channel(int(t["ch"])) if g else None
+    if wer is not None:
+        c = _dca_cfg(b)["tickets"]
+        team = _dca_rolle(g, c["team"]) if g else None
+        if str(wer.id) != t.get("uid") and not _dc_is_owner(wer.id) and not (team and team in getattr(wer, "roles", [])) and _dc_stufe(b, wer, "verwalten") < 1:
+            return {"fehler": "Schließen dürfen die Person selbst und das Team."}
+    lines = []
+    if ch:
+        async for m in ch.history(limit=1000, oldest_first=True):
+            ts = m.created_at.astimezone(_tz()).strftime("%d.%m.%Y %H:%M")
+            body = m.content or ""
+            if m.embeds:
+                body += " ".join(f"[{e.title or ''}] {e.description or ''}" for e in m.embeds)
+            if m.attachments:
+                body += " " + " ".join(a.url for a in m.attachments)
+            lines.append(f"[{ts}] {m.author.display_name}: {body}")
+    txt = f"Ticket #{t['nr']} · {t.get('kat')} · {t.get('server')}\nGeöffnet von {t.get('name')} am {_dt.datetime.fromtimestamp(t['t'], _tz()).strftime('%d.%m.%Y %H:%M')}\n" \
+          f"Geschlossen von {getattr(wer, 'display_name', 'Jarvis')} am {_dca_now().strftime('%d.%m.%Y %H:%M')}" + (f" · Grund: {grund}" if grund else "") + "\n\n" + "\n".join(lines)
+    (DC_DIR / "tickets").mkdir(parents=True, exist_ok=True)
+    f = DC_DIR / "tickets" / f"ticket-{t['nr']:04d}.txt"
+    f.write_text(txt, encoding="utf-8")
+    t.update(offen=False, zu=time.time(), zu_von=getattr(wer, "display_name", "Jarvis"), nachrichten=len(lines))
+    _dca_ticket_save(t)
+    c = _dca_cfg(b)["tickets"]
+    lk = _dca_ch(g, c["log_kanal"]) if g else None
+    if lk:
+        await lk.send(f"🔒 Ticket #{t['nr']} ({t.get('kat')}) von {t.get('name')} geschlossen · {len(lines)} Nachrichten",
+                      file=discord.File(_dca_io.BytesIO(txt.encode("utf-8")), filename=f.name))
+    if t.get("uid") and g:
+        u = g.get_member(int(t["uid"])) or await cl.fetch_user(int(t["uid"]))
+        v = discord.ui.View(timeout=None)
+        for n in range(1, 6):
+            v.add_item(discord.ui.Button(custom_id=f"dca:tk:st:{t['nr']}:{n}", label="⭐" * n, style=discord.ButtonStyle.secondary))
+        try:
+            await u.send(f"🔒 Dein Ticket #{t['nr']} auf **{t.get('server')}** ist geschlossen. Hier der Verlauf. Wie zufrieden warst du?",
+                         file=discord.File(_dca_io.BytesIO(txt.encode("utf-8")), filename=f.name), view=v)
+        except Exception:  # noqa: BLE001
+            pass
+    if t.get("web_id"):
+        _dca_web_antwort(t, "System", "Das Ticket wurde geschlossen.")
+    if g:
+        _dca_log(b, g, "tickets", f"Ticket #{t['nr']} geschlossen ({len(lines)} Nachrichten).", getattr(wer, "display_name", "Jarvis"))
+    if ch:
+        await ch.send("🔒 Ticket wird geschlossen. Der Kanal verschwindet in 10 Sekunden.")
+
+        async def _weg():
+            await asyncio.sleep(10)
+            try:
+                await ch.delete(reason=f"Ticket #{t['nr']} geschlossen")
+            except Exception:  # noqa: BLE001
+                pass
+        _dca_task(_weg())
+    return {"ok": True, "meldung": f"Ticket #{t['nr']} geschlossen, Transkript gesichert."}
+
+
+async def _dca_ticket_rate(b, inter, nr: int, n: int) -> None:
+    t = next((x for x in _dca_tickets() if x.get("nr") == nr), None)
+    if not t or str(inter.user.id) != t.get("uid"):
+        return await inter.response.send_message("Das ist nicht dein Ticket.", ephemeral=True)
+    t["bewertung"] = max(1, min(5, n))
+    _dca_ticket_save(t)
+    await inter.response.edit_message(content=f"Danke für deine Bewertung: {'⭐' * t['bewertung']}", view=None)
+    cl = _dca_client(b)
+    g = cl.get_guild(int(t["gid"]))
+    if g:
+        _dca_log(b, g, "tickets", f"Ticket #{nr} bewertet: {'⭐' * t['bewertung']}", t.get("name"))
+
+
+# ---------------- Zähler-Kanäle ----------------
+async def _dca_zaehler(b, cl) -> None:
+    discord = _dc_lib()
+    c = _dca_cfg(b)["zaehler"]
+    if not c["an"]:
+        return
+    st = _dca_state()
+    z = st.setdefault("zaehler", {}).setdefault(b["id"], {})
+    for g in cl.guilds:
+        try:
+            full = await cl.fetch_guild(g.id, with_counts=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Zähler {g.name}: {exc!r}", flush=True)
+            continue
+        werte = {"mitglieder": full.approximate_member_count or g.member_count or 0, "online": full.approximate_presence_count or 0}
+        zg = z.setdefault(str(g.id), {})
+        for k, n in werte.items():
+            name = _dca_fmt(c[k], anzahl=n)[:95]
+            ch = g.get_channel(int(zg[k])) if str(zg.get(k) or "").isdigit() else None
+            try:
+                if not ch:
+                    ch = await g.create_voice_channel(name, position=0, reason="Jarvis Zähler",
+                                                      overwrites={g.default_role: discord.PermissionOverwrite(connect=False, view_channel=True)})
+                    zg[k] = str(ch.id)
+                elif ch.name != name:
+                    await ch.edit(name=name, reason="Jarvis Zähler")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Discord] Zähler-Kanal: {exc!r}", flush=True)
+    _dca_state_set(zaehler=st["zaehler"])
+
+
+# ---------------- Geplante Nachrichten ----------------
+def _dca_cron_ok(expr: str, d: _dt.datetime) -> bool:
+    f = str(expr or "").split()
+    if len(f) != 5:
+        return False
+
+    def ok(feld: str, v: int, lo: int, hi: int) -> bool:
+        for teil in feld.split(","):
+            step = 1
+            if "/" in teil:
+                teil, s = teil.split("/", 1)
+                step = int(s) if s.isdigit() and int(s) > 0 else 1
+            if teil in ("*", ""):
+                a, z = lo, hi
+            elif "-" in teil:
+                a, z = (int(x) for x in teil.split("-", 1))
+            else:
+                a = z = int(teil)
+            if a <= v <= z and (v - a) % step == 0:
+                return True
+        return False
+    try:
+        return (ok(f[0], d.minute, 0, 59) and ok(f[1], d.hour, 0, 23) and ok(f[2], d.day, 1, 31) and ok(f[3], d.month, 1, 12)
+                and ok(f[4].replace("7", "0"), (d.weekday() + 1) % 7, 0, 6))
+    except ValueError:
+        return False
+
+
+def _dca_geplant_faellig(g: dict, now: _dt.datetime, zuletzt: float) -> bool:
+    if not g.get("an", True):
+        return False
+    w = g.get("wiederholen") or "nie"
+    if w == "cron":
+        slot = now.replace(second=0, microsecond=0)
+        return _dca_cron_ok(g.get("cron"), slot) and zuletzt < slot.timestamp()
+    start = _dca_zeit(g.get("wann") or "")
+    if not start or now < start:
+        return False
+    if w == "nie":
+        return not zuletzt
+    slot = now.replace(hour=start.hour, minute=start.minute, second=0, microsecond=0)
+    if w == "woechentlich" and now.weekday() != start.weekday():
+        return False
+    if w == "monatlich" and now.day != start.day:
+        return False
+    return now >= slot and zuletzt < slot.timestamp() and (now - slot).total_seconds() < 6 * 3600
+
+
+async def _dca_geplant(b, cl) -> None:
+    c = _dca_cfg(b)["geplant"]
+    if not c["an"] or not c["liste"]:
+        return
+    now = _dca_now()
+    st = _dca_state()
+    zl = st.setdefault("geplant", {})
+    for e in c["liste"]:
+        if not _dca_geplant_faellig(e, now, float(zl.get(e["id"]) or 0)):
+            continue
+        zl[e["id"]] = now.timestamp()
+        _dca_state_set(geplant=zl)
+        try:
+            if e.get("art") == "musik":   # z. B. „Ab 20 Uhr Lo-Fi-Playlist“
+                r = await dc_play(e["text"], b["id"], "", e["kanal"], e.get("von") or "Planer")
+                _dca_log(b, cl.guilds[0] if cl.guilds else None, "moderation", f"Geplante Musik: {e['text'][:80]} → {e['kanal']} ({r.get('meldung') or r.get('fehler')})",
+                         e.get("von") or "Planer", posten=False)
+                continue
+            if e.get("art") == "erinnerung" or str(e["kanal"]).startswith(("@", "<@", "dm:")) or _pc_norm(e["kanal"]) in ("mich", "mir"):
+                ziel = str(e["kanal"]).removeprefix("dm:").strip()
+                uid = None
+                if _pc_norm(ziel) in ("mich", "mir", "") and _dc_owners():
+                    uid = int(_dc_owners()[0]["id"])
+                mem = None
+                for g in cl.guilds:
+                    mem = g.get_member(uid) if uid else await _dc_member(g, ziel)
+                    if mem:
+                        break
+                if mem is None and uid:
+                    mem = await cl.fetch_user(uid)
+                if mem is None:
+                    print(f"[Discord] Erinnerung {e['id']}: {ziel} nicht gefunden", flush=True)
+                    continue
+                await mem.send(f"⏰ Erinnerung: {e['text']}")
+                _dca_log(b, getattr(mem, "guild", None), "moderation", f"Erinnerung an {mem.display_name} gesendet.", e.get("von") or "Planer", posten=False)
+                continue
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Geplant {e['id']}: {exc!r}", flush=True)
+            continue
+        ch = next((x for x in (_dca_ch(g, e["kanal"]) for g in cl.guilds) if x), None)
+        if not ch:
+            print(f"[Discord] Geplant {e['id']}: Kanal {e['kanal']} fehlt", flush=True)
+            continue
+        try:
+            await _dca_post(ch, e["text"], e.get("titel"), e.get("bild"))
+            _dca_log(b, ch.guild, "moderation", f"Geplante Nachricht in #{ch.name} gesendet.", e.get("von") or "Planer", posten=False)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Geplant senden: {exc!r}", flush=True)
+
+
+async def _dca_post(ch, text: str, titel: str = "", bild: str = "", url: str = "", farbe: int = 0x3FB6FF, veroeffentlichen: bool = False):
+    discord = _dc_lib()
+    if titel or bild:
+        em = discord.Embed(title=(titel or "")[:250] or None, description=(text or "")[:3900], url=url or None, color=farbe)
+        if bild:
+            em.set_image(url=bild)
+        msg = await ch.send(embed=em)
+    else:
+        msg = None
+        for part in _dc_split(text):
+            msg = await ch.send(part)
+    if veroeffentlichen and msg is not None and getattr(ch, "is_news", lambda: False)():
+        try:
+            await msg.publish()
+        except Exception:  # noqa: BLE001
+            pass
+    return msg
+
+
+def dca_geplant_neu(b: dict, w: dict, von: str = "Jarvis") -> dict:
+    if not str(w.get("text") or "").strip() or not str(w.get("kanal") or "").strip():
+        return {"fehler": "Kanal und Text fehlen."}
+    wann = _dca_zeit(w.get("wann") or "")
+    wied = str(w.get("wiederholen") or "nie")
+    if wied == "cron" and len(str(w.get("cron") or "").split()) != 5:
+        return {"fehler": "Cron braucht 5 Teile: Minute Stunde Tag Monat Wochentag (z. B. 0 20 * * 5)."}
+    if not wann and wied != "cron":
+        return {"fehler": "Wann? z. B. „20.12. 18:00“ oder „freitag 20 Uhr“."}
+    bl = _dc_bots()
+    bb = next(x for x in bl if x["id"] == b["id"])
+    cfg = _dca_cfg(bb)
+    e = _dca_geplant_clean({"id": "p" + _secrets.token_hex(3), "an": True, "kanal": w.get("kanal"), "text": w.get("text"), "titel": w.get("titel"),
+                            "bild": w.get("bild"), "wann": wann.strftime("%Y-%m-%dT%H:%M") if wann else "", "wiederholen": wied, "cron": w.get("cron"), "von": von})
+    cfg["geplant"]["liste"].append(e)
+    cfg["geplant"]["an"] = True
+    bb["auto"], bb["geaendert"] = cfg, time.time()
+    _dc_save_bots(bl)
+    wt = {"nie": "einmalig", "taeglich": "täglich", "woechentlich": "wöchentlich", "monatlich": "monatlich", "cron": f"nach Cron {e['cron']}"}[wied]
+    return {"ok": True, "id": e["id"], "meldung": f"Geplant ({wt}) in #{str(e['kanal']).lstrip('#')}" + (f" ab {wann.strftime('%d.%m. %H:%M')}" if wann else "") + "."}
+
+
+def dca_geplant_loeschen(b: dict, gid: str) -> dict:
+    bl = _dc_bots()
+    bb = next(x for x in bl if x["id"] == b["id"])
+    cfg = _dca_cfg(bb)
+    vor = len(cfg["geplant"]["liste"])
+    cfg["geplant"]["liste"] = [x for x in cfg["geplant"]["liste"] if x["id"] != gid and _pc_norm(x["text"])[:40] != _pc_norm(gid)[:40]]
+    if len(cfg["geplant"]["liste"]) == vor:
+        return {"fehler": "Diese geplante Nachricht gibt es nicht."}
+    bb["auto"], bb["geaendert"] = cfg, time.time()
+    _dc_save_bots(bl)
+    return {"ok": True, "meldung": "Geplante Nachricht gelöscht."}
+
+
+# ---------------- Event-Erinnerungen, Umfrage-Ergebnisse ----------------
+async def _dca_event_erinnern(b, cl) -> None:
+    c = _dca_cfg(b)["events"]
+    if not c["an"]:
+        return
+    st = _dca_state()
+    done = st.setdefault("event_erinnert", {})
+    now = _dt.datetime.now(_dt.timezone.utc)
+    for g in cl.guilds:
+        for e in g.scheduled_events:
+            if str(e.id) in done or e.status.name != "scheduled":
+                continue
+            rest = (e.start_time - now).total_seconds()
+            if not 0 < rest <= c["vorher_min"] * 60:
+                continue
+            done[str(e.id)] = time.time()
+            _dca_state_set(event_erinnert=dict(list(done.items())[-300:]))
+            n = 0
+            async for u in e.users(limit=500):
+                _dca_aktiv(u.id, "events")
+                try:
+                    await u.send(f"⏰ Gleich geht's los: **{e.name}** auf {g.name} um {e.start_time.astimezone(_tz()).strftime('%H:%M')} Uhr. {e.url}")
+                    n += 1
+                except Exception:  # noqa: BLE001
+                    pass
+            ch = _dca_ch(g, c["kanal"])
+            if ch:
+                await ch.send(f"⏰ In {int(rest // 60)} Minuten: **{e.name}** {e.url}")
+            _dca_log(b, g, "moderation", f"Erinnerung an Event „{e.name}“ an {n} Interessierte geschickt.", posten=False)
+
+
+async def _dca_umfragen_check(b) -> None:
+    lst = _kv_get("dca_umfragen", []) or []
+    ch = False
+    for u in lst:
+        if u.get("bid") != b["id"] or u.get("gepostet") or time.time() < u.get("ende", 0) + 30:
+            continue
+        u["gepostet"] = True
+        ch = True
+        try:
+            await _dca_umfrage_ergebnis(b, u, _dca_cfg(b)["umfragen"]["ergebnis"])
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Umfrage-Ergebnis: {exc!r}", flush=True)
+    if ch:
+        _kv_set("dca_umfragen", lst)
+
+
+# ---------------- Frage des Tages ----------------
+async def _dca_tagesfrage(b, cl, jetzt: bool = False) -> dict:
+    c = _dca_cfg(b)["tagesfrage"]
+    if not c["an"] and not jetzt:
+        return {}
+    now = _dca_now()
+    st = _dca_state()
+    tf = st.setdefault("tagesfrage", {})
+    heute = now.strftime("%Y-%m-%d")
+    hh, mm = (int(x) for x in c["uhrzeit"].split(":"))
+    if not jetzt and (tf.get(b["id"]) == heute or (now.hour, now.minute) < (hh, mm)):
+        return {}
+    tf[b["id"]] = heute
+    _dca_state_set(tagesfrage=tf)
+    art = c["art"] if c["art"] != "beides" else ("frage" if now.toordinal() % 2 else "fakt")
+    alt = (st.get("tagesfrage_alt") or [])[-30:]
+    prompt = ("Schreib eine kurze, lockere Frage des Tages für eine deutschsprachige Discord-Community (Technik, Apps, Gaming, Alltag), die zum Antworten einlädt."
+              if art == "frage" else "Schreib einen überraschenden, wahren, kurzen Fakt des Tages (1–2 Sätze) für eine deutschsprachige Discord-Community.")
+    if c["thema"]:
+        prompt += f" Thema: {c['thema']}."
+    if alt:
+        prompt += " Nicht wiederholen: " + " | ".join(alt[-15:])
+    try:
+        a = await ai_chat([{"role": "system", "content": "Antworte nur mit dem Text, ohne Einleitung."}, {"role": "user", "content": prompt}], 200, 0.9)
+        text = ((a or {}).get("text") or "").strip().strip('"')
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:200]}
+    if not text:
+        return {"fehler": "Die KI hat nichts geliefert."}
+    _dca_state_set(tagesfrage_alt=(alt + [text[:200]])[-30:])
+    ch = next((x for x in (_dca_ch(g, c["kanal"]) for g in cl.guilds) if x), None)
+    if not ch:
+        return {"fehler": "Kein Kanal für die Frage des Tages eingestellt."}
+    await _dca_post(ch, text, "💡 Frage des Tages" if art == "frage" else "🧠 Fakt des Tages", farbe=0xFFD166)
+    return {"ok": True, "meldung": f"In #{ch.name} gepostet: {text}"}
+
+
+# ---------------- Ankündigungen: GitHub-Releases, Blog/Feed, App-Überwachung ----------------
+async def _dca_releases(b, cl) -> None:
+    c = _dca_cfg(b)["ankuendigungen"]
+    if not c["releases"] or not c["repos"]:
+        return
+    st = _dca_state()
+    rel = st.setdefault("releases", {})
+    h = {"Accept": "application/vnd.github+json", "User-Agent": "Jarvis"}
+    tok = _secrets_load().get("github_token")
+    if tok:
+        h["Authorization"] = f"Bearer {tok}"
+    async with httpx.AsyncClient(timeout=20.0) as hc:
+        for repo in c["repos"][:20]:
+            if not _re.match(r"^[\w.-]+/[\w.-]+$", repo):
+                continue
+            try:
+                r = await hc.get(f"https://api.github.com/repos/{repo}/releases?per_page=3", headers=h)
+                if r.status_code != 200:
+                    continue
+                its = [x for x in r.json() if not x.get("draft")]
+            except Exception:  # noqa: BLE001
+                continue
+            if not its:
+                continue
+            top = its[0]
+            k = f"{b['id']}:{repo}"
+            if k not in rel:  # zum ersten Mal: merken, nicht posten
+                rel[k] = top["tag_name"]
+                continue
+            if rel[k] == top["tag_name"]:
+                continue
+            rel[k] = top["tag_name"]
+            body = _re.sub(r"\n{3,}", "\n\n", str(top.get("body") or ""))[:1500]
+            for g in cl.guilds:
+                ch = _dca_ch(g, c["releases_kanal"])
+                if ch:
+                    await _dca_post(ch, body or "Neue Version ist da.", f"🚀 {repo.split('/')[-1]} {top['tag_name']}" + (f" – {top['name']}" if top.get("name") and top["name"] != top["tag_name"] else ""),
+                                    url=top.get("html_url") or "", farbe=0x57F287, veroeffentlichen=c["veroeffentlichen"])
+                    _dca_log(b, g, "moderation", f"Release {repo} {top['tag_name']} angekündigt.", posten=False)
+    _dca_state_set(releases=rel)
+
+
+def _dca_rss_parse(xml: str) -> list[dict]:
+    import xml.etree.ElementTree as _ET  # noqa: PLC0415
+    out = []
+    try:
+        root = _ET.fromstring(xml)
+    except _ET.ParseError:
+        return out
+    for it in root.iter():
+        tag = it.tag.split("}")[-1]
+        if tag not in ("item", "entry"):
+            continue
+        d = {c.tag.split("}")[-1]: c for c in it}
+        link = d.get("link")
+        url = (link.get("href") if link is not None and link.get("href") else (link.text if link is not None else "")) or ""
+        gid = (d.get("guid").text if d.get("guid") is not None else "") or (d.get("id").text if d.get("id") is not None else "") or url
+        desc = d.get("description") if d.get("description") is not None else d.get("summary")
+        bild = ""
+        for c in it:
+            if c.tag.split("}")[-1] in ("enclosure", "content", "thumbnail") and (c.get("url") or "").strip():
+                bild = c.get("url")
+                break
+        out.append({"id": gid, "titel": (d.get("title").text if d.get("title") is not None else "") or "", "url": url,
+                    "text": _re.sub(r"<[^>]+>", "", (desc.text if desc is not None else "") or "")[:600], "bild": bild, "art": "blog"})
+    return out[:20]
+
+
+async def _dca_neuigkeiten(b, cl, items: list[dict]) -> None:
+    """Blog-Beiträge (devsven.de oder Feed) posten, jeden nur einmal."""
+    c = _dca_cfg(b)["ankuendigungen"]
+    if not c["blog"] or not items:
+        return
+    st = _dca_state()
+    seen = st.setdefault("blog", {}).setdefault(b["id"], None)
+    ids = [str(x.get("id") or x.get("url")) for x in items if x.get("id") or x.get("url")]
+    if seen is None:  # zum ersten Mal: nur merken
+        st["blog"][b["id"]] = ids[-300:]
+        _dca_state_set(blog=st["blog"])
+        return
+    for it in items:
+        iid = str(it.get("id") or it.get("url") or "")
+        if not iid or iid in seen:
+            continue
+        seen.append(iid)
+        en = str(it.get("sprache") or "de").lower().startswith("en")
+        for g in cl.guilds:
+            ch = _dca_ch(g, c["blog_kanal_en"] if en and c["blog_kanal_en"] else c["blog_kanal"])
+            if ch:
+                await _dca_post(ch, (str(it.get("text") or "")[:600] + (f"\n\n➡️ {it['url']}" if it.get("url") else "")).strip(),
+                                ("📝 " if (it.get("art") or "blog") == "blog" else "🖼️ ") + str(it.get("titel") or "Neu auf devsven.de")[:240],
+                                str(it.get("bild") or ""), str(it.get("url") or ""), 0xF0B232, c["veroeffentlichen"])
+    st["blog"][b["id"]] = seen[-300:]
+    _dca_state_set(blog=st["blog"])
+
+
+async def _dca_feed(b, cl) -> None:
+    c = _dca_cfg(b)["ankuendigungen"]
+    if not c["blog"] or not c["rss"].startswith("http"):
+        return
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as hc:
+            r = await hc.get(c["rss"], headers={"User-Agent": "Jarvis"})
+        items = _dca_rss_parse(r.text) if r.status_code == 200 else []
+    except Exception:  # noqa: BLE001
+        return
+    await _dca_neuigkeiten(b, cl, list(reversed(items)))
+
+
+_dca_alarm_an: dict = {}
+
+
+async def _dca_app_alarm(text: str, down: bool) -> None:
+    for b in _dc_bots():
+        c = _dca_cfg(b)["ankuendigungen"]
+        if not c["apps"] or _dc_status(b["id"]) != "online":
+            continue
+        cl = (_dc_run.get(b["id"]) or {}).get("client")
+        for g in cl.guilds:
+            ch = _dca_ch(g, c["apps_kanal"])
+            if ch:
+                try:
+                    await ch.send(("🔴 **Störung:** " if down else "🟢 **Wieder da:** ") + text[:1800])
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[Discord] App-Alarm: {exc!r}", flush=True)
+
+
+_dca_prev_alarm_raise = alarm_raise
+_dca_prev_alarm_clear = alarm_clear
+
+
+def alarm_raise(key: str, level: str, source: str, text: str) -> None:  # noqa: F811 - App-Überwachung → Discord-Mod-Kanal
+    _dca_prev_alarm_raise(key, level, source, text)
+    if level == "rot" and key.startswith(("site:", "sys:")) and key not in _dca_alarm_an:
+        _dca_alarm_an[key] = text
+        _dca_task(_dca_app_alarm(text, True))
+
+
+def alarm_clear(key: str) -> None:  # noqa: F811
+    _dca_prev_alarm_clear(key)
+    if key in _dca_alarm_an:
+        text = _re.sub(r"\s*\(.*\)\s*$", "", _dca_alarm_an.pop(key)).replace("ist nicht erreichbar", "ist wieder erreichbar").replace(" gestört", " funktioniert wieder")
+        _dca_task(_dca_app_alarm(text, False))
+
+
+# ---------------- Rollen-Sync devsven → Discord (geben UND wieder nehmen), Erfolge ----------------
+def _dca_zuordnung(b: dict) -> list[dict]:
+    """Alle Paare devsven-Gruppe ↔ Discord-Rolle eines Bots: aus „Rollen-Sync → Zuordnung“ und aus den Rechte-Gruppen."""
+    out = []
+    for line in _dca_cfg(b)["rollen_sync"]["zuordnung"]:
+        m = _re.match(r"^\s*(.+?)\s*(?:=|->|→|↔)\s*(.+?)\s*$", line)
+        if m:
+            out.append({"dsv": [m.group(1)], "rolle": m.group(2).lstrip("@"), "admin": False})
+    for gr in _dc_gruppen(b):
+        if gr["rolle_geben"] and gr["devsven_gruppen"]:
+            out.append({"dsv": [str(x) for x in gr["devsven_gruppen"]], "rolle": gr["rolle_geben"], "admin": gr["rechte"].get("verwalten", 0) >= 2})
+    return out
+
+
+def _dca_in_gruppe(ln: dict, dsv: list) -> bool:
+    dg = {str(x) for x in dsv} | {_pc_norm(str(x)) for x in dsv}
+    return bool({str(ln.get("gruppe_id") or ""), _pc_norm(str(ln.get("gruppe") or ""))} & dg)
+
+
+_dca_sync_t: dict = {}
+
+
+async def dca_rollen_sync_jetzt(b: dict, von: str = "Rollen-Sync") -> dict:
+    """devsven-Gruppen → Discord-Rollen für alle verknüpften Konten: fehlende Rolle geben, Rolle nehmen, wenn nicht (mehr) in der Gruppe.
+    Nur verknüpfte Konten und nur Rollen aus der Zuordnung werden angefasst."""
+    cl = _dca_client(b)
+    links = _dc_links()
+    paare = _dca_zuordnung(b)
+    if not paare:
+        return {"fehler": f"Für {b.get('name')} ist keine Zuordnung eingestellt. Sag z. B. „Discord Rollen-Sync Zuordnung Kunden = Kunde“ oder trag sie unter Automatik → Rollen-Sync ein."}
+    if not links:
+        return {"fehler": "Noch niemand hat sein devsven-Konto mit Discord verknüpft (devsven.de → Discord-Bots → Mein Discord-Konto verknüpfen)."}
+    plus = minus = 0
+    fehlt, fehler = set(), []
+    _dca_sync_t[b["id"]] = time.time()
+    for gu in cl.guilds:
+        for p in paare:
+            role = _dca_rolle(gu, p["rolle"])
+            if not role:
+                fehlt.add(p["rolle"])
+                continue
+            for did, ln in links.items():
+                mem = gu.get_member(int(did)) if str(did).isdigit() else None
+                if mem is None:
+                    continue
+                soll = _dca_in_gruppe(ln, p["dsv"])
+                try:
+                    if soll and role not in mem.roles:
+                        await mem.add_roles(role, reason=f"{von}: devsven-Gruppe {ln.get('gruppe') or ln.get('gruppe_id')}")
+                        plus += 1
+                        _dca_log(b, gu, "rollen", f"{mem.display_name} bekommt {role.name} (devsven-Gruppe {ln.get('gruppe') or ln.get('gruppe_id')}).", von, posten=False)
+                    elif not soll and role in mem.roles and not any(_dca_in_gruppe(ln, q["dsv"]) for q in paare if _dca_rolle(gu, q["rolle"]) == role):
+                        await mem.remove_roles(role, reason=f"{von}: nicht (mehr) in der devsven-Gruppe")
+                        minus += 1
+                        _dca_log(b, gu, "rollen", f"{mem.display_name} verliert {role.name} (nicht mehr in der devsven-Gruppe).", von, posten=False)
+                except Exception as exc:  # noqa: BLE001
+                    fehler.append(f"{mem.display_name}/{role.name}: {str(exc)[:80]}")
+    txt = f"Rollen-Sync {b.get('name')}: {plus} Rolle(n) gegeben, {minus} genommen ({len(links)} verknüpfte Konten, {len(paare)} Zuordnung(en))."
+    if fehlt:
+        txt += f" Rolle nicht gefunden: {', '.join(sorted(fehlt))}."
+    if fehler:
+        txt += f" {len(fehler)} ging nicht (Bot-Rolle muss in Discord über diesen Rollen stehen): {fehler[0]}"
+    return {"ok": True, "meldung": txt, "gegeben": plus, "genommen": minus}
+
+
+async def _dca_rollen_sync() -> None:
+    """Automatisch (nach jedem devsven-Abgleich, höchstens alle X Minuten je Bot)."""
+    for b in _dc_bots():
+        c = _dca_cfg(b)["rollen_sync"]
+        if not c["an"] or _dc_status(b["id"]) != "online" or time.time() - _dca_sync_t.get(b["id"], 0) < c["alle_min"] * 60:
+            continue
+        try:
+            await dca_rollen_sync_jetzt(b)
+        except Exception as exc:  # noqa: BLE001
+            _dca_sync_t[b["id"]] = time.time()
+            print(f"[Discord] Rollen-Sync {b.get('name')}: {exc!r}", flush=True)
+
+
+async def _dca_erfolge(items: list[dict]) -> None:
+    for e in items or []:
+        if not isinstance(e, dict) or not str(e.get("discord_id") or "").isdigit():
+            continue
+        for b in _dc_bots():
+            c = _dca_cfg(b)["erfolge"]
+            if not c["an"] or _dc_status(b["id"]) != "online":
+                continue
+            cl = (_dc_run.get(b["id"]) or {}).get("client")
+            for g in cl.guilds:
+                ch = _dca_ch(g, c["kanal"])
+                if ch and g.get_member(int(e["discord_id"])):
+                    await ch.send(f"🏆 <@{e['discord_id']}> hat den Erfolg **{str(e.get('titel') or 'Erfolg')[:100]}** freigeschaltet!"
+                                  + (f"\n{str(e.get('text'))[:300]}" if e.get("text") else ""))
+
+
+# ---------------- Abgleich mit devsven.de (Ergänzung zu dc_dsv_sync) ----------------
+def _dca_sync_raus() -> dict:
+    """Was zusätzlich an devsven.de geht: neue Ereignisse, Formulare (selten), Tickets, Aktivität, Gruppen-Wünsche, Antworten."""
+    out = {}
+    last = float(_dc_sync.get("dca_t") or 0)
+    ev = [e for e in (_kv_get("dca_log", []) or []) if e.get("t", 0) > last][-300:]
+    out["ereignisse"] = ev
+    out["_dca_t"] = max([last] + [e["t"] for e in ev])
+    if time.time() - float(_dc_sync.get("dca_form_t") or 0) > 600:
+        out["auto_form"] = DCA_FORM
+        out["auto_aktionen"] = DCA_AKTIONEN
+        out["log_arten"] = DCA_LOG_ARTEN
+    if time.time() - float(_dc_sync.get("dca_info_t") or 0) > 60:
+        out["tickets"] = [{k: t.get(k) for k in ("nr", "server", "name", "kat", "offen", "t", "zu", "bewertung", "quelle", "web_id")} for t in _dca_tickets()[-60:]]
+        out["umfragen"] = [{k: u.get(k) for k in ("server", "kanal", "frage", "ende", "ergebnis", "gesamt")} for u in (_kv_get("dca_umfragen", []) or [])[-20:]]
+        xs = _kv_get("dca_xp", {}) or {}
+        out["rangliste"] = sorted([{"bid": k.split(":")[0], "gid": k.split(":")[1], "uid": k.split(":")[2], "name": v.get("name"), "xp": v.get("xp", 0),
+                                    "level": _dca_lvl(v.get("xp", 0))} for k, v in xs.items() if k.count(":") == 2], key=lambda x: -x["xp"])[:50]
+        allw = _kv_get("dca_warn", {}) or {}
+        out["verwarnungen"] = [{"key": k, "name": (w[-1] or {}).get("name", ""), "anzahl": len(w), "letzte": (w[-1] or {}).get("grund", ""), "t": (w[-1] or {}).get("t", 0)}
+                               for k, w in allw.items() if w][-100:]
+        links = _dc_links()
+        akt = _kv_get("dca_aktiv", {}) or {}
+        out["aktivitaet"] = [dict(akt[d], discord_id=d, benutzer=links[d].get("benutzer")) for d in links if d in akt]
+    out["ticket_antworten"] = (_kv_get("dca_ticket_antworten", []) or [])[-100:]
+    out["gruppen_wunsch"] = (_kv_get("dca_gruppen_wunsch", []) or [])[-50:]
+    return out
+
+
+async def _dca_sync_rein(j: dict, raus: dict) -> None:
+    """Antwort von devsven.de verarbeiten (nach erfolgreichem Abgleich)."""
+    _dc_sync["dca_t"] = raus.get("_dca_t", _dc_sync.get("dca_t") or 0)
+    if "auto_form" in raus:
+        _dc_sync["dca_form_t"] = time.time()
+    if "tickets" in raus:
+        _dc_sync["dca_info_t"] = time.time()
+    if raus.get("ticket_antworten"):
+        n = len(raus["ticket_antworten"])
+        _kv_set("dca_ticket_antworten", (_kv_get("dca_ticket_antworten", []) or [])[n:])
+    if raus.get("gruppen_wunsch"):
+        n = len(raus["gruppen_wunsch"])
+        _kv_set("dca_gruppen_wunsch", (_kv_get("dca_gruppen_wunsch", []) or [])[n:])
+    for b in _dc_bots():
+        if _dc_status(b["id"]) != "online":
+            continue
+        cl = (_dc_run.get(b["id"]) or {}).get("client")
+        try:
+            await _dca_neuigkeiten(b, cl, [x for x in (j.get("neuigkeiten") or []) if isinstance(x, dict)])
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Neuigkeiten: {exc!r}", flush=True)
+    for w in j.get("tickets_neu") or []:
+        if not isinstance(w, dict):
+            continue
+        for b in _dc_bots():
+            if _dc_status(b["id"]) == "online" and _dca_cfg(b)["tickets"]["an"] and _dca_cfg(b)["tickets"]["web"]:
+                try:
+                    if await dca_ticket_web(b, w):
+                        break
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[Discord] Web-Ticket: {exc!r}", flush=True)
+    try:
+        await _dca_erfolge(j.get("erfolge_neu") or [])
+        await _dca_rollen_sync()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Sync Automatik: {exc!r}", flush=True)
+
+
+# ---------------- Hinweise mit „Beheben“ ----------------
+def _dca_hinweise(b: dict) -> list[dict]:
+    """Was fehlt für die eingeschalteten Funktionen (Intents, Discord-Rechte) – jeweils mit Aktion zum Beheben."""
+    out = []
+    c = _dca_cfg(b)
+    an = [f for f in DCA_FORM if any(c[f["id"]].get(k) for k in ("an", "blog", "releases", "apps"))]
+    portal = f"{DC_PORTAL}/{b.get('app_id')}/bot" if b.get("app_id") else DC_PORTAL
+    r = _dc_run.get(b["id"]) or {}
+    if not b.get("mitglieder_intent") or r.get("ohne_mitglieder"):
+        brauch = [f["name"] for f in an if "mitglieder" in f["braucht"]]
+        if brauch:
+            out.append({"art": "intent", "text": f"„Server Members Intent“ ist aus. Ohne ihn gehen nicht: {', '.join(brauch)}.",
+                        "knoepfe": [{"name": "Im Developer Portal einschalten", "link": portal}, {"name": "Danach neu prüfen", "aktion": "pruefen"}]})
+    if not b.get("nachrichten_intent"):
+        brauch = [f["name"] for f in an if "nachrichten" in f["braucht"]]
+        if c["tickets"]["an"] and c["tickets"]["web"]:
+            brauch.append("Web-Ticket-Antworten ohne /antwort")
+        if brauch:
+            out.append({"art": "intent", "text": f"„Message Content Intent“ ist aus. Eingeschränkt: {', '.join(brauch)}.",
+                        "knoepfe": [{"name": "Im Developer Portal einschalten", "link": portal}, {"name": "Danach neu prüfen", "aktion": "pruefen"}]})
+    cl = r.get("client")
+    if cl and r.get("status") == "online":
+        for g in cl.guilds:
+            me = g.me
+            if me is None:
+                continue
+            p = me.guild_permissions
+            if p.administrator:
+                continue
+            fehlt = sorted({DCA_RECHT_NAMEN.get(x, x) for f in an for x in f.get("rechte", []) if not getattr(p, x, True)})
+            if fehlt:
+                out.append({"art": "rechte", "text": f"Auf {g.name} fehlen dem Bot Rechte: {', '.join(fehlt)}.",
+                            "knoepfe": [{"name": "Bot neu einladen (Rechte ergänzen)", "link": _dc_invite(b.get("app_id", ""))}]})
+    return out
+
+
+# ---------------- Slash-Befehle der Automatik ----------------
+def _dca_commands(cl, bid: str, discord, app_commands) -> None:
+    tree = cl.tree
+
+    def bot_():
+        return _dc_bot(bid) or {}
+
+    async def _mod(inter, aktion, nutzer, dauer="", grund="", stufe=1):
+        b = bot_()
+        if not inter.guild or _dc_stufe(b, inter.user, "verwalten") < stufe:
+            return await inter.response.send_message("Das darf deine Gruppe nicht (Recht „Discord verwalten“).", ephemeral=True)
+        if not _dca_cfg(b)["moderation"]["an"]:
+            return await inter.response.send_message("Moderations-Befehle sind bei diesem Bot aus.", ephemeral=True)
+        await inter.response.defer(ephemeral=True)
+        try:
+            r = await dca_mod(b, inter.guild, aktion, str(getattr(nutzer, "id", nutzer)), dauer, grund, inter.user.display_name)
+        except discord.Forbidden:
+            r = {"fehler": "Dafür fehlen dem Bot Rechte (oder die Person steht über der Bot-Rolle)."}
+        await inter.followup.send(r.get("meldung") or r.get("fehler"), ephemeral=True)
+
+    @tree.command(name="timeout", description="Mitglied in den Timeout schicken")
+    @app_commands.describe(dauer="z. B. 10m, 2h, 1d", grund="Grund")
+    async def timeout(inter, nutzer: discord.Member, dauer: str = "10m", grund: str = ""):
+        await _mod(inter, "timeout", nutzer, dauer, grund)
+
+    @tree.command(name="warn", description="Mitglied verwarnen (Stufen: z. B. 3 = Timeout, 5 = Kick)")
+    async def warn(inter, nutzer: discord.Member, grund: str):
+        await _mod(inter, "warn", nutzer, "", grund)
+
+    @tree.command(name="verwarnungen", description="Verwarnungen eines Mitglieds")
+    async def verwarnungen(inter, nutzer: discord.Member):
+        await _mod(inter, "verwarnungen", nutzer)
+
+    @tree.command(name="kick", description="Mitglied vom Server werfen")
+    async def kick(inter, nutzer: discord.Member, grund: str = ""):
+        await _mod(inter, "kick", nutzer, "", grund, 2)
+
+    @tree.command(name="ban", description="Mitglied bannen")
+    async def ban(inter, nutzer: discord.Member, grund: str = ""):
+        await _mod(inter, "ban", nutzer, "", grund, 2)
+
+    @tree.command(name="umfrage", description="Umfrage starten (Antworten mit Komma trennen)")
+    @app_commands.describe(antworten="z. B. Pizza, Burger, Sushi", stunden="Dauer in Stunden")
+    async def umfrage(inter, frage: str, antworten: str, stunden: app_commands.Range[int, 1, 768] = 24, mehrfach: bool = False):
+        b = bot_()
+        if not inter.guild or (_dca_cfg(b)["umfragen"]["wer"] == "verwalten" and _dc_stufe(b, inter.user, "verwalten") < 1):
+            return await inter.response.send_message("Umfragen starten darf deine Gruppe nicht.", ephemeral=True)
+        await inter.response.defer(ephemeral=True)
+        r = await dca_umfrage(b, inter.guild, str(inter.channel_id), frage, [antworten], stunden, mehrfach, inter.user.display_name)
+        await inter.followup.send(r.get("meldung") or r.get("fehler"), ephemeral=True)
+
+    @tree.command(name="rang", description="Dein Level und deine XP")
+    async def rang(inter, nutzer: discord.Member | None = None):
+        b = bot_()
+        u = nutzer or inter.user
+        x = (_kv_get("dca_xp", {}) or {}).get(f"{bid}:{inter.guild_id}:{u.id}") or {"xp": 0}
+        lv, rest, need = _dca_lvl_rest(x["xp"])
+        platz = 1 + sum(1 for k, v in (_kv_get("dca_xp", {}) or {}).items() if k.startswith(f"{bid}:{inter.guild_id}:") and v.get("xp", 0) > x["xp"])
+        await inter.response.send_message(f"⭐ **{u.display_name}**: Level {lv} · {rest}/{need} XP bis Level {lv + 1} · Platz {platz}"
+                                          + ("" if _dca_cfg(b)["level"]["an"] else "\n(Level-System ist gerade aus)"))
+
+    @tree.command(name="rangliste", description="Die Top 10 nach XP")
+    async def rangliste(inter):
+        await inter.response.send_message(dca_rangliste_text(bid, inter.guild_id or 0))
+
+    @tree.command(name="kanal", description="Deinen eigenen Sprachkanal ändern (Join to create)")
+    @app_commands.describe(name="neuer Name", limit="Personen-Limit, 0 = keins")
+    async def kanal(inter, name: str = "", limit: app_commands.Range[int, 0, 99] | None = None):
+        await inter.response.send_message(await dca_kanal(bot_(), inter.user, name, limit), ephemeral=True)
+
+    @tree.command(name="schliessen", description="Dieses Ticket schließen")
+    async def schliessen(inter, grund: str = ""):
+        t = _dca_ticket_by_ch(inter.channel_id)
+        if not t:
+            return await inter.response.send_message("Das hier ist kein Ticket.", ephemeral=True)
+        await inter.response.defer(ephemeral=True)
+        r = await dca_ticket_close(bot_(), t["nr"], inter.user, grund)
+        await inter.followup.send(r.get("meldung") or r.get("fehler"), ephemeral=True)
+
+    @tree.command(name="antwort", description="Antwort an die Person auf devsven.de (in einem Web-Ticket)")
+    async def antwort(inter, text: str):
+        t = _dca_ticket_by_ch(inter.channel_id)
+        if not t or not t.get("web_id"):
+            return await inter.response.send_message("Das geht nur in einem Ticket von devsven.de.", ephemeral=True)
+        _dca_web_antwort(t, inter.user.display_name, text)
+        await inter.response.send_message(f"📨 **{inter.user.display_name}** an devsven.de: {text[:1800]}")
+
+    @tree.command(name="jarvis", description="Jarvis-Befehl (nur für gekoppelte Besitzer)")
+    async def jarvis(inter, befehl: str):
+        b = bot_()
+        if not _dc_is_owner(inter.user.id):
+            return await inter.response.send_message("Das dürfen nur gekoppelte Besitzer.", ephemeral=True)
+        if not _dca_cfg(b)["jarvis_befehl"]["an"]:
+            return await inter.response.send_message("/jarvis ist bei diesem Bot aus.", ephemeral=True)
+        await inter.response.defer(ephemeral=True, thinking=True)
+        try:
+            res = await _ha_assist_run(befehl, [{"role": "user", "content": befehl}], dev="discord", ua=f"Discord /jarvis ({inter.user.display_name})")
+            ans = res.get("text") or "Erledigt."
+        except Exception as exc:  # noqa: BLE001
+            ans = f"Ging nicht: {str(exc)[:200]}"
+        for part in _dc_split(ans):
+            await inter.followup.send(part, ephemeral=True)
+
+
+def dca_rangliste_text(bid: str, gid) -> str:
+    xs = [(v.get("xp", 0), v.get("name") or "?") for k, v in (_kv_get("dca_xp", {}) or {}).items() if k.startswith(f"{bid}:{gid}:")]
+    xs.sort(reverse=True)
+    if not xs:
+        return "Noch keine XP gesammelt."
+    medal = ["🥇", "🥈", "🥉"]
+    return "🏆 **Rangliste**\n" + "\n".join(f"{medal[i] if i < 3 else f'`{i + 1}.`'} {n} · Level {_dca_lvl(x)} · {x} XP" for i, (x, n) in enumerate(xs[:10]))
+
+
+# ---------------- Planer (alle 30 s) ----------------
+# ---------------- Temporäre Rollen ----------------
+async def dca_rolle_temp(b: dict, server: str, nutzer: str, rolle: str, dauer: str, von: str = "Jarvis") -> dict:
+    r = await dc_rolle(b["id"], nutzer, rolle, "geben", server, von)
+    if r.get("fehler"):
+        return r
+    sec = min(366 * 86400, _dca_sek(dauer, 3600))
+    cl = _dca_client(b)
+    for g in _dca_guilds(cl, server):
+        mem, ro = await _dc_member(g, nutzer), _dca_rolle(g, rolle)
+        if mem and ro:
+            q = _kv_get("dca_temp_rollen", []) or []
+            q = [x for x in q if not (x["gid"] == str(g.id) and x["uid"] == str(mem.id) and x["rid"] == str(ro.id))]
+            q.append({"bid": b["id"], "gid": str(g.id), "uid": str(mem.id), "rid": str(ro.id), "bis": time.time() + sec, "name": mem.display_name, "rolle": ro.name})
+            _kv_set("dca_temp_rollen", q)
+            _dca_log(b, g, "rollen", f"{mem.display_name} hat {ro.name} für {_dca_dauer_text(sec)} (temporär).", von, posten=False)
+            return {"ok": True, "meldung": f"{b.get('name')} · {g.name}: {mem.display_name} hat „{ro.name}“ für {_dca_dauer_text(sec)}. Danach nehme ich sie wieder weg."}
+    return r
+
+
+async def _dca_temp_rollen(b, cl) -> None:
+    q = _kv_get("dca_temp_rollen", []) or []
+    rest = []
+    for x in q:
+        if x["bid"] != b["id"] or x["bis"] > time.time():
+            rest.append(x)
+            continue
+        g = cl.get_guild(int(x["gid"]))
+        mem = g.get_member(int(x["uid"])) if g else None
+        ro = g.get_role(int(x["rid"])) if g else None
+        if mem and ro and ro in mem.roles:
+            try:
+                await mem.remove_roles(ro, reason="Jarvis: temporäre Rolle abgelaufen")
+                _dca_log(b, g, "rollen", f"{mem.display_name}: temporäre Rolle {ro.name} abgelaufen.", "Jarvis", posten=False)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Discord] Temp-Rolle: {exc!r}", flush=True)
+    if len(rest) != len(q):
+        _kv_set("dca_temp_rollen", rest)
+
+
+# ---------------- AutoMod-Ausnahmen nachträglich ----------------
+async def dca_automod_ausnahme(b, g, w: dict) -> dict:
+    rules = await g.fetch_automod_rules()
+    regel = str(w.get("regel") or "")
+    rl = [x for x in rules if str(x.id) == regel] or ([_pc_best(regel, [(x.name, x) for x in rules])] if regel else rules)
+    rl = [x for x in rl if x]
+    if not rl:
+        return {"fehler": f"Auf {g.name} gibt es keine passende AutoMod-Regel."}
+    roles = [r for r in (_dca_rolle(g, x) for x in _dca_wert({"typ": "liste"}, w.get("ausnahme_rollen"))) if r]
+    chans = [c for c in (_dca_ch(g, x) for x in _dca_wert({"typ": "liste"}, w.get("ausnahme_kanaele"))) if c]
+    if not roles and not chans:
+        return {"fehler": "Welche Rolle oder welcher Kanal soll Ausnahme sein?"}
+    for r in rl:
+        await r.edit(exempt_roles=list({x.id: x for x in [*r.exempt_roles, *roles]}.values()),
+                     exempt_channels=list({x.id: x for x in [*r.exempt_channels, *chans]}.values()), reason="Jarvis")
+    nm = ", ".join([x.name for x in roles] + ["#" + x.name for x in chans])
+    _dca_log(b, g, "automod", f"AutoMod-Ausnahme {nm} für {', '.join(r.name for r in rl)}.", "Jarvis", posten=False)
+    return {"ok": True, "meldung": f"{g.name}: Ausnahme {nm} gilt jetzt für {', '.join(r.name for r in rl)}."}
+
+
+# ---------------- Wiederkehrende Events ----------------
+def _dca_wdh_naechst(t: _dt.datetime, wdh: str) -> _dt.datetime:
+    if wdh == "taeglich":
+        return t + _dt.timedelta(days=1)
+    if wdh == "monatlich":
+        y, m = (t.year + 1, 1) if t.month == 12 else (t.year, t.month + 1)
+        return t.replace(year=y, month=m, day=min(t.day, 28))
+    return t + _dt.timedelta(days=7)
+
+
+async def _dca_events_wdh(b, cl) -> None:
+    lst = _kv_get("dca_event_wdh", []) or []
+    neu = False
+    for e in lst:
+        if e["bid"] != b["id"]:
+            continue
+        g = cl.get_guild(int(e["gid"]))
+        if not g:
+            continue
+        last = _dt.datetime.fromtimestamp(e["start"], _tz())
+        if last > _dca_now():
+            continue
+        nxt = last
+        while nxt <= _dca_now():
+            nxt = _dca_wdh_naechst(nxt, e["wdh"])
+        r = await dca_event(b, g, {**e["w"], "start": nxt.isoformat(), "wiederholen": ""})
+        e["start"] = nxt.timestamp()
+        neu = True
+        _dca_log(b, g, "moderation", f"Wiederkehrendes Event „{e['w'].get('titel')}“ für {nxt.strftime('%d.%m. %H:%M')} angelegt ({r.get('meldung') or r.get('fehler')}).", "Planer", posten=False)
+    if neu:
+        _kv_set("dca_event_wdh", lst)
+
+
+# ---------------- Join to create: Erstell-Kanal in Kategorie anlegen ----------------
+async def _dca_jtc_hub(b, cl) -> None:
+    c = _dca_cfg(b)["jtc"]
+    if not c["an"] or c["kanal"] or not c["kategorie"]:
+        return
+    for g in cl.guilds:
+        cat = _dca_ch(g, c["kategorie"], "kategorie")
+        if cat:
+            ch = next((x for x in cat.voice_channels if x.name.startswith("➕")), None) or await g.create_voice_channel("➕ Kanal erstellen", category=cat, reason="Jarvis Join to create")
+            _dca_set(b["id"], "jtc", {"kanal": str(ch.id)})
+            _dca_log(b, g, "kanaele", f"Join-to-create: Erstell-Kanal 🔊 {ch.name} in {cat.name} bereit.", "Jarvis", posten=False)
+            return
+
+
+# ---------------- Gewinnspiele ----------------
+async def dca_gewinnspiel(b, g, w: dict, von: str = "Jarvis") -> dict:
+    discord = _dc_lib()
+    ch = _dca_ch(g, w.get("kanal"))
+    if not ch:
+        return {"fehler": f"Kanal „{w.get('kanal')}“ gibt es auf {g.name} nicht."}
+    ende = _dca_zeit(str(w.get("ende") or ""))
+    if not ende or ende <= _dca_now():
+        return {"fehler": "Wann endet das Gewinnspiel? (z. B. „24.12. 18:00“)"}
+    preis = str(w.get("preis") or "").strip()[:200]
+    if not preis:
+        return {"fehler": "Was gibt es zu gewinnen?"}
+    import secrets as _sec  # noqa: PLC0415
+    gid_ = _sec.token_hex(4)
+    n = max(1, min(20, int(w.get("gewinner") or 1)))
+    em = discord.Embed(title=f"🎉 Gewinnspiel: {preis}", description=(str(w.get("text") or "").strip() + "\n\n" if w.get("text") else "")
+                       + f"Mitmachen: unten auf 🎉 tippen.\nEnde: **{ende.strftime('%d.%m. %H:%M')}** · {n} Gewinner", color=0xF0B232)
+    v = discord.ui.View(timeout=None)
+    v.add_item(discord.ui.Button(custom_id=f"dca:gw:{gid_}", label="Mitmachen", emoji="🎉", style=discord.ButtonStyle.success))
+    msg = await ch.send(embed=em, view=v)
+    lst = _kv_get("dca_gewinnspiele", []) or []
+    lst.append({"id": gid_, "bid": b["id"], "gid": str(g.id), "ch": str(ch.id), "msg": str(msg.id), "preis": preis, "ende": ende.timestamp(), "n": n,
+                "teilnehmer": [], "offen": True, "von": von})
+    _kv_set("dca_gewinnspiele", lst[-50:])
+    _dca_log(b, g, "moderation", f"Gewinnspiel „{preis}“ in #{ch.name} bis {ende.strftime('%d.%m. %H:%M')}.", von, posten=False)
+    return {"ok": True, "meldung": f"{b.get('name')} · {g.name} · #{ch.name}: Gewinnspiel „{preis}“ läuft bis {ende.strftime('%d.%m. %H:%M')}."}
+
+
+async def _dca_gw_klick(b, inter, gid_: str) -> None:
+    lst = _kv_get("dca_gewinnspiele", []) or []
+    gw = next((x for x in lst if x["id"] == gid_), None)
+    if not gw or not gw["offen"]:
+        await inter.response.send_message("Dieses Gewinnspiel ist vorbei.", ephemeral=True)
+        return
+    uid = str(inter.user.id)
+    if uid in gw["teilnehmer"]:
+        gw["teilnehmer"].remove(uid)
+        txt = "Du bist raus aus dem Gewinnspiel."
+    else:
+        gw["teilnehmer"].append(uid)
+        txt = f"Du bist dabei! 🎉 ({len(gw['teilnehmer'])} Teilnehmer)"
+    _kv_set("dca_gewinnspiele", lst)
+    await inter.response.send_message(txt, ephemeral=True)
+
+
+async def _dca_gewinnspiele(b, cl) -> None:
+    import random as _rnd  # noqa: PLC0415
+    lst = _kv_get("dca_gewinnspiele", []) or []
+    ch_ = False
+    for gw in lst:
+        if gw["bid"] != b["id"] or not gw["offen"] or gw["ende"] > time.time():
+            continue
+        gw["offen"] = False
+        ch_ = True
+        g = cl.get_guild(int(gw["gid"]))
+        ch = g.get_channel(int(gw["ch"])) if g else None
+        win = _rnd.sample(gw["teilnehmer"], min(gw["n"], len(gw["teilnehmer"])))
+        gw["gewinner_ids"] = win
+        if ch:
+            await ch.send(f"🎉 **Gewinnspiel „{gw['preis']}“ ist vorbei!** " + (f"Gewonnen: {', '.join(f'<@{u}>' for u in win)} – Glückwunsch!" if win else "Leider hat niemand mitgemacht."))
+        _dca_log(b, g, "moderation", f"Gewinnspiel „{gw['preis']}“ beendet: {len(win)} Gewinner aus {len(gw['teilnehmer'])}.", "Jarvis", posten=False)
+    if ch_:
+        _kv_set("dca_gewinnspiele", lst)
+
+
+async def _dca_loop() -> None:
+    n = 0
+    while True:
+        await asyncio.sleep(30)
+        n += 1
+        for b in _dc_bots():
+            cl = (_dc_run.get(b["id"]) or {}).get("client")
+            if not cl or _dc_status(b["id"]) != "online":
+                continue
+            for name, fn, every in (("geplant", lambda: _dca_geplant(b, cl), 1), ("umfragen", lambda: _dca_umfragen_check(b), 2),
+                                    ("events", lambda: _dca_event_erinnern(b, cl), 2), ("tagesfrage", lambda: _dca_tagesfrage(b, cl), 2),
+                                    ("zaehler", lambda: _dca_zaehler(b, cl), 20), ("releases", lambda: _dca_releases(b, cl), 30),
+                                    ("feed", lambda: _dca_feed(b, cl), 30), ("sprach-xp", lambda: _dca_voice_tick(b, cl), 4),
+                                    ("temp-rollen", lambda: _dca_temp_rollen(b, cl), 2), ("events-wdh", lambda: _dca_events_wdh(b, cl), 10),
+                                    ("jtc-hub", lambda: _dca_jtc_hub(b, cl), 4), ("gewinnspiele", lambda: _dca_gewinnspiele(b, cl), 2)):
+                if n % every:
+                    continue
+                try:
+                    await fn()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[Discord] Planer {name}: {exc!r}", flush=True)
+
+
+async def _dca_voice_tick(b, cl) -> None:
+    """Alle 2 Minuten Sprach-XP gutschreiben (nur wer nicht allein ist)."""
+    now = time.time()
+    for g in cl.guilds:
+        for ch in g.voice_channels:
+            if ch == g.afk_channel:
+                continue
+            humans = [m for m in ch.members if not m.bot]
+            for m in humans:
+                k = (b["id"], g.id, m.id)
+                t0 = _dca_voice_t.get(k)
+                if t0 is None:
+                    _dca_voice_t[k] = now
+                elif now - t0 >= 120:
+                    _dca_voice_t[k] = now
+                    if len(humans) >= 2:
+                        _dca_xp_voice(b, g, m, now - t0)
+
+
+async def _dca_event_user(b, cl, e, user) -> None:
+    _dca_aktiv(user.id, "events")
+
+
+_DCA_EV = {"member_join": _dca_member_join, "member_remove": _dca_member_remove, "member_update": _dca_member_update, "ban": _dca_ban,
+           "unban": _dca_unban, "msg_delete": _dca_msg_delete, "msg_edit": _dca_msg_edit, "voice": _dca_voice, "message": _dca_message,
+           "reaction": _dca_reaction, "automod": _dca_automod_action_once, "interaction": _dca_interaction, "event_user": _dca_event_user}
+
+
+_dca_prev_play = dc_play
+
+
+async def dc_play(*a, **kw):  # noqa: F811 - Musikwünsche zählen für die Erfolge (14B)
+    m = kw.get("member")
+    if m is not None and getattr(m, "id", None):
+        _dca_aktiv(m.id, "musik")
+    return await _dca_prev_play(*a, **kw)
+
+
+# ---------------- Einmal-Aktionen (Fenster, devsven.de, Werkzeuge) ----------------
+def _dca_g_for(cl, w: dict):
+    gs = _dca_guilds(cl, str(w.get("server") or ""))
+    if len(gs) == 1:
+        return gs[0]
+    for k, art in (("kanal", "text"), ("kanal", "sprache")):
+        ref = str(w.get(k) or "")
+        if ref:
+            for g in gs:
+                c = _dca_ch(g, ref, art)
+                if c and (not ref.isdigit() or str(c.id) == ref):
+                    return g
+    for x in _dca_wert({"typ": "liste"}, w.get("rollen")):
+        for g in gs:
+            if _dca_rolle(g, x) and (not str(x).isdigit() or g.get_role(int(x))):
+                return g
+    return gs[0]
+
+
+async def dca_aktion(bot: str, was: str, w: dict, von: str = "Jarvis") -> dict:
+    """Wie _dca_aktion, die Meldung sagt immer welcher Bot, welcher Server, welcher Kanal."""
+    r = await _dca_aktion(bot, was, w, von)
+    try:
+        b = _dca_bot_by_any(bot)
+        k = str((w or {}).get("kanal") or "").strip()
+        wo = [b.get("name") or "Bot"]
+        cl = (_dc_run.get(b["id"]) or {}).get("client")
+        if cl and _dc_status(b["id"]) == "online" and cl.guilds and was not in ("einstellen", "geplant_neu", "geplant_loeschen"):
+            g = _dca_g_for(cl, w or {})
+            wo.append(g.name)
+            c = _dca_ch(g, k) if k else None
+            if c:
+                wo.append("#" + c.name)
+        elif k:
+            wo.append(k if k.startswith(("#", "@")) else "#" + k)
+        m = r.get("meldung") or r.get("fehler")
+        if m and not str(m).startswith(wo[0]):
+            r["fehler" if r.get("fehler") else "meldung"] = f"[{' · '.join(wo)}] {m}"
+    except Exception:  # noqa: BLE001
+        pass
+    return r
+
+
+async def _dca_aktion(bot: str, was: str, w: dict, von: str = "Jarvis") -> dict:
+    b = _dca_bot_by_any(bot)
+    w = dict(w or {})
+    try:
+        if was == "geplant_neu":
+            return dca_geplant_neu(b, w, von)
+        if was == "geplant_loeschen":
+            return dca_geplant_loeschen(b, str(w.get("id") or ""))
+        if was == "einstellen":
+            bereich = str(w.pop("bereich", "") or "")
+            cfg = _dca_set(b["id"], bereich, w, "devsven" if von.startswith("devsven") else "jarvis")
+            return {"ok": True, "meldung": f"{DCA_BEREICHE[bereich]['name']}: gespeichert ({'an' if cfg.get('an') else 'aus'})." if "an" in cfg else f"{DCA_BEREICHE[bereich]['name']}: gespeichert."}
+        cl = _dca_client(b)
+        if was == "rollen_sync_jetzt":
+            return await dca_rollen_sync_jetzt(b, "Rollen-Sync (" + von + ")")
+        if was == "tagesfrage_jetzt":
+            return await _dca_tagesfrage(b, cl, True)
+        if was == "zaehler_jetzt":
+            await _dca_zaehler(b, cl)
+            return {"ok": True, "meldung": "Zähler aktualisiert."}
+        g = _dca_g_for(cl, w)
+        if was == "rollen_knoepfe":
+            return await dca_rollen_knoepfe(b, g, str(w.get("kanal") or ""), str(w.get("text") or DCA_AKT[was]["felder"][1]["std"]),
+                                            _dca_wert({"typ": "liste"}, w.get("rollen")), str(w.get("art") or "knoepfe"))
+        if was == "ticket_knopf":
+            return await dca_ticket_panel(b, g, str(w.get("kanal") or ""), str(w.get("text") or ""))
+        if was == "ticket_schliessen":
+            return await dca_ticket_close(b, int(_re.sub(r"\D", "", str(w.get("nr") or "0")) or 0), None, str(w.get("grund") or ""))
+        if was == "umfrage":
+            return await dca_umfrage(b, g, str(w.get("kanal") or ""), str(w.get("frage") or ""), w.get("antworten") or [],
+                                     int(float(w.get("dauer_std") or 24)), _dca_wert({"typ": "an"}, w.get("mehrfach", False)), von)
+        if was == "event":
+            return await dca_event(b, g, w)
+        if was == "automod":
+            return await dca_automod(b, g, w)
+        if was == "automod_ausnahme":
+            return await dca_automod_ausnahme(b, g, w)
+        if was == "gewinnspiel":
+            return await dca_gewinnspiel(b, g, w, von)
+        if was == "rolle_temp":
+            return await dca_rolle_temp(b, str(w.get("server") or g.name), str(w.get("nutzer") or ""), str(w.get("rolle") or ""), str(w.get("dauer") or "1h"), von)
+        if was == "automod_loeschen":
+            return await dca_automod_loeschen(b, g, str(w.get("regel") or w.get("id") or ""))
+        if was == "automod_liste":
+            rl = await dca_automod_liste(g)
+            return {"ok": True, "regeln": rl, "meldung": (f"AutoMod auf {g.name}: " + "; ".join(f"{r['name']} ({'an' if r['an'] else 'aus'})" for r in rl)) if rl else f"Auf {g.name} gibt es keine AutoMod-Regeln."}
+        if was == "moderieren":
+            return await dca_mod(b, g, str(w.get("aktion") or "timeout"), str(w.get("nutzer") or ""), str(w.get("dauer") or ""), str(w.get("grund") or ""), von)
+        if was == "slowmode":
+            return await dca_slowmode(b, g, str(w.get("kanal") or ""), int(float(w.get("sekunden") or 0)))
+        if was == "aufraeumen":
+            return await dca_aufraeumen(b, g, str(w.get("kanal") or ""), int(float(w.get("anzahl") or 10)))
+        return {"fehler": f"Unbekannte Aktion „{was}“."}
+    except RuntimeError as exc:
+        return {"fehler": str(exc)[:300]}
+    except Exception as exc:  # noqa: BLE001
+        discord = _dc_lib()
+        if isinstance(exc, discord.Forbidden):
+            return {"fehler": "Dafür fehlen dem Bot Rechte auf dem Server. Lösung: Bot mit dem neuen Einladungs-Link neu einladen (Discord-Bots → Automatik → Hinweise)."}
+        print(f"[Discord] Aktion {was}: {exc!r}", flush=True)
+        return {"fehler": f"Ging nicht: {str(exc)[:200]}"}
+
+
+def dca_status(bot: str = "") -> dict:
+    """„Discord Status“: Bots, aktive Automatisierungen, was seit gestern passiert ist."""
+    bl = [_dc_bot(bot)] if bot else _dc_bots()
+    bl = [b for b in bl if b]
+    if not bl:
+        return {"meldung": "Noch kein Discord-Bot angelegt."}
+    lines = []
+    for b in bl:
+        v = _dc_view(b)
+        c = _dca_cfg(b)
+        aktiv = [f["name"] for f in DCA_FORM if c[f["id"]].get("an") or (f["id"] == "ankuendigungen" and (c[f["id"]]["blog"] or c[f["id"]]["releases"] or c[f["id"]]["apps"]))]
+        lines.append(f"{'🟢' if v['status'] == 'online' else '🔴'} {b.get('name')} ({v['status']})" + (f" auf {', '.join(g['name'] for g in v['server'])}" if v["server"] else "")
+                     + (f" · Automatik: {', '.join(aktiv)}" if aktiv else " · keine Automatik an"))
+        for h in _dca_hinweise(b):
+            lines.append(f"  ⚠️ {h['text']}")
+    ev = dca_protokoll(bot, stunden=24)
+    zahl = {}
+    for e in ev:
+        zahl[e["art"]] = zahl.get(e["art"], 0) + 1
+    if zahl:
+        lines.append("Seit gestern: " + ", ".join(f"{n}× {DCA_LOG_ARTEN.get(k, k)}" for k, n in sorted(zahl.items(), key=lambda x: -x[1])))
+    offen = [t for t in _dca_tickets() if t.get("offen")]
+    if offen:
+        lines.append(f"Offene Tickets: {len(offen)}")
+    return {"meldung": "\n".join(lines), "ereignisse": len(ev)}
+
+
+async def dca_pruefen_neustart(bot: str) -> dict:
+    """Intents neu prüfen (nach dem Einschalten im Developer Portal) und den Bot neu starten – „Beheben“-Knopf."""
+    b = _dca_bot_by_any(bot)
+    info = await _dc_check_token(b["token"])
+    bl = _dc_bots()
+    for x in bl:
+        if x["id"] == b["id"]:
+            x.update(nachrichten_intent=bool(info.get("nachrichten_intent")), mitglieder_intent=bool(info.get("mitglieder_intent")))
+    _dc_save_bots(bl)
+    await dc_stop(b["id"])
+    await dc_start(b["id"])
+    return {"ok": True, "meldung": "Geprüft und neu gestartet: Server Members Intent " + ("an ✓" if info.get("mitglieder_intent") else "noch aus")
+            + ", Message Content Intent " + ("an ✓" if info.get("nachrichten_intent") else "aus") + "."}
+
+
+# ---------------- HTTP ----------------
+@app.get("/j/discord/auto")
+async def dca_get(bot: str = "", stunden: float = 72):
+    b = _dc_bot(bot)
+    if not b:
+        return JSONResponse({"fehler": "Kein Bot."})
+    am, events = {}, []
+    if _dc_status(b["id"]) == "online":
+        cl = (_dc_run.get(b["id"]) or {}).get("client")
+        for g in cl.guilds:
+            try:
+                am[str(g.id)] = await asyncio.wait_for(dca_automod_liste(g), 8)
+            except Exception as exc:  # noqa: BLE001
+                am[str(g.id)] = {"fehler": str(exc)[:120]}
+        try:
+            events = await dca_event_liste(b)
+        except Exception:  # noqa: BLE001
+            pass
+    xs = sorted([{"gid": k.split(":")[1], "name": v.get("name"), "xp": v.get("xp", 0), "level": _dca_lvl(v.get("xp", 0))}
+                 for k, v in (_kv_get("dca_xp", {}) or {}).items() if k.startswith(b["id"] + ":")], key=lambda x: -x["xp"])[:25]
+    allw = _kv_get("dca_warn", {}) or {}
+    return JSONResponse({"auto": _dca_cfg(b), "form": DCA_FORM, "aktionen": DCA_AKTIONEN, "log_arten": DCA_LOG_ARTEN, "hinweise": _dca_hinweise(b),
+                         "protokoll": dca_protokoll(b["id"], stunden=stunden, limit=300)[::-1], "automod": am, "events": events,
+                         "tickets": [t for t in _dca_tickets() if t.get("bid") == b["id"]][-40:][::-1],
+                         "umfragen": [u for u in (_kv_get("dca_umfragen", []) or []) if u.get("bid") == b["id"]][-15:][::-1],
+                         "wuensche": (_kv_get("discord_wuensche", []) or [])[::-1], "rangliste": xs, "verwarnungen": [{"key": k, "anzahl": len(w), "name": w[-1].get("name"), "letzte": w[-1].get("grund"), "t": w[-1].get("t")} for k, w in allw.items() if w][-50:]},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/discord/auto")
+async def dca_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    bot = str(d.get("bot") or d.get("id") or "")
+    a = str(d.get("aktion") or "")
+    try:
+        if a == "speichern":
+            b = _dca_bot_by_any(bot)
+            _dca_set(b["id"], str(d.get("bereich") or ""), d.get("werte") or {})
+            return JSONResponse({"ok": True, "meldung": "Gespeichert.", "auto": _dca_cfg(_dc_bot(b["id"]))})
+        if a == "protokoll_leeren":
+            _kv_set("dca_log", [])
+            return JSONResponse({"ok": True, "meldung": "Protokoll geleert."})
+        if a == "pruefen_neustart":
+            return JSONResponse(await dca_pruefen_neustart(bot))
+        return JSONResponse(await dca_aktion(bot, a, d.get("werte") or {}, "Jarvis"))
+    except (RuntimeError, DsvError) as exc:
+        return JSONResponse({"fehler": str(exc)[:300]})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Automatik POST {a}: {exc!r}", flush=True)
+        return JSONResponse({"fehler": f"Hat nicht geklappt: {str(exc)[:200]}"})
+
+
+# ---------------- Werkzeuge (per Sprache/Chat ohne Fenster) ----------------
+_DCA_BER_TEXT = ", ".join(f"{f['id']} ({f['name']})" for f in DCA_FORM)
+
+
+@_tool("discord_status", "Discord Status: alle Bots (an/aus), aktive Automatisierungen, Hinweise und was seit gestern passiert ist", {"bot": ("text", False, "")}, "lesen", group=_DCG)
+async def _t_dca_status(a, ctx):
+    return dca_status(str(a.get("bot") or ""))
+
+
+@_tool("discord_automatik", "Discord-Automatisierung ein-/ausschalten oder einstellen. bereich: " + _DCA_BER_TEXT
+       + ". werte = Objekt mit Feldern des Bereichs, z. B. {\"an\": true, \"kanal\": \"willkommen\", \"text\": \"Hallo {erwaehnung}!\"}. "
+       "Felder: willkommen/abschied: an,kanal,text · auto_rolle: an,menschen,bots · log: an,kanal,art_<art> · zaehler: an · auto_join: an,kanal,playlist,verlassen_min · "
+       "jtc: an,kanal,kategorie,name,limit · tickets: an,kategorie,team,kategorien,log_kanal,web · level: an,kanal,rollen · tagesfrage: an,kanal,uhrzeit,art · "
+       "starboard: an,kanal,anzahl · ankuendigungen: blog,blog_kanal,releases,releases_kanal,repos,apps,apps_kanal · rollen_sync: an,zurueck,zuordnung (Liste „Gruppe = Rolle“),alle_min · erfolge: an,kanal · events: an,vorher_min,kanal",
+       {"bereich": ("text", True, ""), "werte": ("objekt", False, ""), "an": ("text", False, "an|aus"), "kanal": ("text", False, ""), "bot": ("text", False, "")},
+       "normal", group=_DCG)
+async def _t_dca_auto(a, ctx):
+    w = dict(a.get("werte") or {})
+    if a.get("an"):
+        w["an"] = _pc_norm(a["an"]) in ("an", "ja", "ein", "true", "1", "on")
+    if a.get("kanal"):
+        w["kanal"] = a["kanal"]
+    ber = _pc_norm(a.get("bereich") or "").replace(" ", "_")
+    ber = next((f["id"] for f in DCA_FORM if f["id"] == ber or _pc_norm(f["name"]) == ber.replace("_", " ")), ber)
+    if not w:
+        b = _dca_bot_by_any(str(a.get("bot") or ""))
+        return {"meldung": f"{DCA_BEREICHE.get(ber, {}).get('name', ber)}: " + ", ".join(f"{k}={v}" for k, v in _dca_cfg(b).get(ber, {}).items())}
+    return await dca_aktion(str(a.get("bot") or ""), "einstellen", {"bereich": ber, **w})
+
+
+@_tool("discord_moderieren", "Discord moderieren: aktion timeout|timeout_weg|warn|verwarnungen|verwarnungen_loeschen|unban, slowmode (kanal, sekunden), "
+       "aufraeumen (kanal, anzahl = letzte N Nachrichten löschen). dauer z. B. 10m, 2h, 1d",
+       {"aktion": ("text", True, ""), "nutzer": ("text", False, ""), "dauer": ("text", False, ""), "grund": ("text", False, ""), "kanal": ("text", False, ""),
+        "sekunden": ("ganz", False, ""), "anzahl": ("ganz", False, ""), "server": ("text", False, ""), "bot": ("text", False, "")}, "normal", group=_DCG)
+async def _t_dca_mod(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "")
+    if akt in ("kick", "ban", "bann", "kicken", "bannen"):
+        return {"fehler": "Kick/Bann geht über discord_kick_ban (mit Rückfrage)."}
+    if akt.startswith("slow"):
+        return await dca_aktion(str(a.get("bot") or ""), "slowmode", a)
+    if akt.startswith(("aufraeum", "loesch", "purge")):
+        return await dca_aktion(str(a.get("bot") or ""), "aufraeumen", a)
+    return await dca_aktion(str(a.get("bot") or ""), "moderieren", a)
+
+
+@_tool("discord_kick_ban", "Discord: Mitglied kicken oder bannen (fragt vorher nach). aktion kick|ban",
+       {"aktion": ("text", True, "kick|ban"), "nutzer": ("text", True, ""), "grund": ("text", False, ""), "server": ("text", False, ""), "bot": ("text", False, "")},
+       "kritisch", group=_DCG)
+async def _t_dca_kb(a, ctx):
+    return await dca_aktion(str(a.get("bot") or ""), "moderieren", {**a, "aktion": "ban" if _pc_norm(a.get("aktion") or "").startswith("ban") else "kick"})
+
+
+@_tool("discord_automod", "Discord-AutoMod: was = anlegen|liste|loeschen|ausnahme (Rolle/Kanal zu bestehender Regel, regel leer = alle). art woerter|spam|erwaehnungen|einladungen|schimpfwoerter, woerter (Liste), "
+       "aktion blocken|timeout|melden, ausnahme_rollen, ausnahme_kanaele (Listen), regel (Name/ID zum Löschen)",
+       {"was": ("text", False, "anlegen|liste|loeschen"), "art": ("text", False, ""), "woerter": ("liste", False, ""), "aktion": ("text", False, ""),
+        "timeout_min": ("ganz", False, ""), "ausnahme_rollen": ("liste", False, ""), "ausnahme_kanaele": ("liste", False, ""), "regel": ("text", False, ""),
+        "server": ("text", False, ""), "bot": ("text", False, "")}, "normal", group=_DCG)
+async def _t_dca_am(a, ctx):
+    was = _pc_norm(a.get("was") or "anlegen")
+    if was.startswith("ausnahm"):
+        return await dca_aktion(str(a.get("bot") or ""), "automod_ausnahme", a)
+    return await dca_aktion(str(a.get("bot") or ""), "automod_liste" if was.startswith(("list", "zeig")) else "automod_loeschen" if was.startswith(("loesch", "weg", "entfern")) else "automod", a)
+
+
+_DCA_MENTION = _re.compile(r"<[@#&!]+\d+>")
+
+
+@_tool("discord_protokoll", "Was ist auf dem Discord-Server passiert (Beitritte, Austritte, gelöschte Nachrichten, Moderation …). stunden = Zeitraum, art optional: "
+       + ", ".join(DCA_LOG_ARTEN), {"stunden": ("zahl", False, "24"), "art": ("text", False, ""), "server": ("text", False, ""), "bot": ("text", False, "")}, "lesen", group=_DCG)
+async def _t_dca_log(a, ctx):
+    art = _pc_norm(a.get("art") or "")
+    art = next((k for k, v in DCA_LOG_ARTEN.items() if art and (art == k or art in _pc_norm(v))), "")
+    ev = dca_protokoll(str(a.get("bot") or ""), art, float(a.get("stunden") or 24), str(a.get("server") or ""))
+    if not ev:
+        return {"meldung": "In dem Zeitraum ist nichts protokolliert."}
+    txt = [f"{_dt.datetime.fromtimestamp(e['t'], _tz()).strftime('%d.%m. %H:%M')} {DCA_LOG_ARTEN.get(e['art'], e['art'])}: {_DCA_MENTION.sub('', e['text'])[:140]}" for e in ev[-25:]]
+    return {"meldung": f"{len(ev)} Ereignisse:\n" + "\n".join(txt), "anzahl": len(ev)}
+
+
+@_tool("discord_planen", "Discord: Nachricht planen (einmalig oder wiederkehrend) oder geplante zeigen/löschen. was = neu|liste|loeschen. "
+       "wann z. B. '20.12. 18:00', 'freitag 20 Uhr'; wiederholen nie|taeglich|woechentlich|monatlich|cron. "
+       "art: nachricht (in kanal) | erinnerung (DM, kanal = @Person oder 'mich') | musik (text = Playlist/Suche, kanal = Sprachkanal, z. B. ab 20 Uhr Lo-Fi)",
+       {"was": ("text", False, "neu"), "art": ("text", False, "nachricht|erinnerung|musik"), "kanal": ("text", False, ""), "text": ("text", False, ""), "titel": ("text", False, ""), "wann": ("text", False, ""),
+        "wiederholen": ("text", False, ""), "cron": ("text", False, ""), "id": ("text", False, ""), "bot": ("text", False, "")}, "normal", group=_DCG)
+async def _t_dca_plan(a, ctx):
+    was = _pc_norm(a.get("was") or "neu")
+    b = _dca_bot_by_any(str(a.get("bot") or ""))
+    if was.startswith(("list", "zeig")):
+        gl = _dca_cfg(b)["geplant"]["liste"]
+        return {"meldung": "\n".join(f"[{g['id']}] #{g['kanal'].lstrip('#')} · {g['wiederholen']} · {g['wann'] or g['cron']}: {g['text'][:60]}" for g in gl) or "Nichts geplant.", "liste": gl}
+    if was.startswith(("loesch", "weg", "entfern")):
+        return dca_geplant_loeschen(b, str(a.get("id") or a.get("text") or ""))
+    w = dict(a)
+    w["wiederholen"] = {"taeglich": "taeglich", "jeden tag": "taeglich", "woechentlich": "woechentlich", "jede woche": "woechentlich", "monatlich": "monatlich",
+                        "cron": "cron"}.get(_pc_norm(a.get("wiederholen") or ""), "nie")
+    return dca_geplant_neu(b, w, "Jarvis")
+
+
+@_tool("discord_event", "Discord-Server-Event anlegen oder auflisten. was = neu|liste. titel, start (z. B. '20.12. 20:00'), dauer_min, kanal (Sprachkanal) oder ort, "
+       "beschreibung, bild, wiederholen (taeglich|woechentlich|monatlich: Jarvis legt das nächste automatisch an). Erinnerung an Interessierte: discord_automatik bereich events (vorher_min)",
+       {"was": ("text", False, "neu"), "wiederholen": ("text", False, ""), "titel": ("text", False, ""), "start": ("text", False, ""), "dauer_min": ("ganz", False, ""), "kanal": ("text", False, ""),
+        "ort": ("text", False, ""), "beschreibung": ("text", False, ""), "bild": ("text", False, ""), "server": ("text", False, ""), "bot": ("text", False, "")},
+       "normal", group=_DCG)
+async def _t_dca_event(a, ctx):
+    if _pc_norm(a.get("was") or "").startswith(("list", "zeig")):
+        ev = await dca_event_liste(_dca_bot_by_any(str(a.get("bot") or "")))
+        return {"meldung": "\n".join(f"{_dt.datetime.fromtimestamp(e['start'], _tz()).strftime('%d.%m. %H:%M')} {e['name']} ({e['server']}, {e['interessiert']} interessiert)" for e in ev) or "Keine Events geplant.", "events": ev}
+    return await dca_aktion(str(a.get("bot") or ""), "event", a)
+
+
+@_tool("discord_umfrage", "Discord-Umfrage starten oder letztes Ergebnis zeigen. was = neu|ergebnis. kanal, frage, antworten (Liste), dauer_std, mehrfach",
+       {"was": ("text", False, "neu"), "kanal": ("text", False, ""), "frage": ("text", False, ""), "antworten": ("liste", False, ""), "dauer_std": ("ganz", False, ""),
+        "mehrfach": ("text", False, ""), "server": ("text", False, ""), "bot": ("text", False, "")}, "normal", group=_DCG)
+async def _t_dca_poll(a, ctx):
+    if _pc_norm(a.get("was") or "").startswith("ergeb"):
+        b = _dca_bot_by_any(str(a.get("bot") or ""))
+        lst = [u for u in (_kv_get("dca_umfragen", []) or []) if u.get("bid") == b["id"]]
+        if not lst:
+            return {"meldung": "Es gab noch keine Umfrage."}
+        u = await _dca_umfrage_ergebnis(b, lst[-1], False) or lst[-1]
+        res = u.get("ergebnis") or []
+        return {"meldung": f"„{u['frage']}“: " + (", ".join(f"{x['text']} {x['stimmen']}" for x in res) if res else "noch keine Stimmen") + (" (läuft noch)" if time.time() < u.get("ende", 0) else "")}
+    return await dca_aktion(str(a.get("bot") or ""), "umfrage", a)
+
+
+@_tool("discord_tickets", "Discord-Tickets: was = knopf (Ticket-Knopf in kanal posten) | offen (offene Tickets) | schliessen (nr)",
+       {"was": ("text", True, ""), "kanal": ("text", False, ""), "nr": ("text", False, ""), "server": ("text", False, ""), "bot": ("text", False, "")}, "normal", group=_DCG)
+async def _t_dca_tk(a, ctx):
+    was = _pc_norm(a.get("was") or "")
+    if was.startswith(("knopf", "post", "panel")):
+        return await dca_aktion(str(a.get("bot") or ""), "ticket_knopf", a)
+    if was.startswith(("schliess", "zu")):
+        return await dca_aktion(str(a.get("bot") or ""), "ticket_schliessen", a)
+    offen = [t for t in _dca_tickets() if t.get("offen")]
+    return {"meldung": "\n".join(f"#{t['nr']} {t.get('kat')} von {t.get('name')} ({t.get('server')}, seit {_dt.datetime.fromtimestamp(t['t'], _tz()).strftime('%d.%m. %H:%M')})" for t in offen) or "Keine offenen Tickets.",
+            "offen": len(offen)}
+
+
+@_tool("discord_rollen_knoepfe", "Discord: Nachricht mit Rollen-Knöpfen (oder Auswahlmenü) posten. kanal, rollen (Liste), text, art knoepfe|menue",
+       {"kanal": ("text", True, ""), "rollen": ("liste", True, ""), "text": ("text", False, ""), "art": ("text", False, ""), "server": ("text", False, ""), "bot": ("text", False, "")},
+       "normal", group=_DCG)
+async def _t_dca_rr(a, ctx):
+    return await dca_aktion(str(a.get("bot") or ""), "rollen_knoepfe", a)
+
+
+@_tool("discord_rollen_sync", "devsven-Gruppen und Discord-Rollen synchronisieren (z. B. mit dem Systembot): jetzt abgleichen, Zuordnung zeigen/setzen, Auto-Sync an/aus. "
+       "zuordnung: Zeilen „devsven-Gruppe = Discord-Rolle“ (ersetzt die Liste); an: an|aus",
+       {"bot": ("text", False, "Name des Bots, z. B. System"), "zuordnung": ("text", False, ""), "an": ("text", False, ""), "zurueck": ("text", False, "an|aus: Discord → devsven")},
+       "normal", group=_DCG)
+async def _t_dca_rsync(a, ctx):
+    b = _dca_bot_by_any(str(a.get("bot") or ""))
+    w = {}
+    if a.get("zuordnung"):
+        w["zuordnung"] = [x.strip() for x in _re.split(r"[\n;]+", str(a["zuordnung"])) if "=" in x]
+    for k in ("an", "zurueck"):
+        if str(a.get(k) or "").strip():
+            w[k] = str(a[k]).strip().lower() in ("an", "ein", "ja", "true", "1")
+    if w:
+        _dca_set(b["id"], "rollen_sync", w)
+    z = _dca_zuordnung(_dc_bot(b["id"]))
+    r = await dca_rollen_sync_jetzt(_dc_bot(b["id"]), "Rollen-Sync (Sprache)") if _dc_status(b["id"]) == "online" else {"meldung": f"{b.get('name')} ist aus, Abgleich beim nächsten Start."}
+    zt = "; ".join(f"{'/'.join(p['dsv'])} = {p['rolle']}" for p in z) or "keine"
+    return {"meldung": (("Gespeichert. " if w else "") + (r.get("meldung") or r.get("fehler") or "") + f" Zuordnung: {zt}.").strip()}
+
+
+@_tool("discord_gewinnspiel", "Discord-Gewinnspiel starten: kanal, preis, ende (z. B. '24.12. 18:00'), gewinner (Anzahl), text. Teilnahme per Knopf, Jarvis lost am Ende aus.",
+       {"kanal": ("text", True, ""), "preis": ("text", True, ""), "ende": ("text", True, ""), "gewinner": ("ganz", False, "1"), "text": ("text", False, ""),
+        "server": ("text", False, ""), "bot": ("text", False, "")}, "normal", group=_DCG)
+async def _t_dca_gw(a, ctx):
+    return await dca_aktion(str(a.get("bot") or ""), "gewinnspiel", a)
+
+
+@_tool("discord_wunsch", "Etwas, das die Discord-Werkzeuge noch nicht können, auf die Liste „Discord-Wünsche“ setzen (oder was = liste: Liste zeigen)",
+       {"text": ("text", False, ""), "was": ("text", False, "neu|liste")}, "lesen", group=_DCG)
+async def _t_dca_wunsch(a, ctx):
+    lst = _kv_get("discord_wuensche", []) or []
+    if _pc_norm(a.get("was") or "").startswith(("list", "zeig")) or not str(a.get("text") or "").strip():
+        return {"meldung": "Discord-Wünsche:\n" + "\n".join(f"- {w['text']} ({_dt.datetime.fromtimestamp(w['t'], _tz()).strftime('%d.%m.')})" for w in lst) if lst else "Die Liste „Discord-Wünsche“ ist leer."}
+    lst.append({"text": str(a["text"]).strip()[:300], "t": time.time()})
+    _kv_set("discord_wuensche", lst[-100:])
+    return {"meldung": f"Kann ich noch nicht. Steht jetzt auf der Liste „Discord-Wünsche“ ({len(lst)})."}
+
+
+@_tool("discord_rangliste", "Discord Level-Rangliste (Top 10 nach XP)", {"server": ("text", False, ""), "bot": ("text", False, "")}, "lesen", group=_DCG)
+async def _t_dca_rank(a, ctx):
+    b = _dca_bot_by_any(str(a.get("bot") or ""))
+    cl = _dca_client(b)
+    g = _dca_guilds(cl, str(a.get("server") or ""))[0]
+    return {"meldung": _re.sub(r"[*`]", "", dca_rangliste_text(b["id"], g.id))}
+
+
+@_tool("discord_mitglieder", "Discord: wie viele Mitglieder / online, wer ist mit devsven.de verknüpft", {"server": ("text", False, ""), "bot": ("text", False, "")}, "lesen", group=_DCG)
+async def _t_dca_mem(a, ctx):
+    b = _dca_bot_by_any(str(a.get("bot") or ""))
+    cl = _dca_client(b)
+    out = []
+    for g in _dca_guilds(cl, str(a.get("server") or "")):
+        try:
+            f = await cl.fetch_guild(g.id, with_counts=True)
+            out.append(f"{g.name}: {f.approximate_member_count} Mitglieder, {f.approximate_presence_count} online")
+        except Exception:  # noqa: BLE001
+            out.append(f"{g.name}: {g.member_count} Mitglieder")
+    links = list(_dc_links().values())
+    if links:
+        out.append("Mit devsven.de verknüpft: " + ", ".join(f"{x.get('discord_name') or x.get('discord_id')} = {x.get('benutzer')}" for x in links))
+    return {"meldung": "\n".join(out)}
+
+
+@_tool("discord_tagesfrage", "Discord: Frage/Fakt des Tages jetzt posten", {"bot": ("text", False, "")}, "normal", group=_DCG)
+async def _t_dca_tf(a, ctx):
+    return await dca_aktion(str(a.get("bot") or ""), "tagesfrage_jetzt", {})
+
+
+TOOL_BEREICHE[:] = [x if x[0] != "discord" else (x[0], x[1], x[2], (*x[3], "automod", "willkommen", "ticket", "umfrage", "rangliste", "timeout", "verwarn",
+                                                                       "starboard", "join to create", "zähler", "rollen-knöpfe"),
+                                                  x[4] + " Automatik: Willkommen, Auto-Rolle, Rollen-Knöpfe, AutoMod, Moderation, Protokoll, geplante Nachrichten, "
+                                                  "Events, Umfragen, Tickets, Level, Frage des Tages, Starboard, Ankündigungen, Status.") for x in TOOL_BEREICHE]
+
+
+# ---------------- Per Sprache ohne Fenster ----------------
+_DCA_AN = r"(?P<an>an|ein|aus|ab)(?:schalten|stellen)?"
+_DCA_NL_SW = [(k, _re.compile(rf"\b(?:{pat})\b.*?\b{_DCA_AN}\s*[.!]?\s*$", _re.I)) for k, pat in (
+    ("willkommen", r"willkommen\w*"), ("abschied", r"abschied\w*"), ("auto_rolle", r"auto[-\s]?rolle\w*"), ("log", r"(?:server[-\s]?)?(?:protokoll|log)\w*"),
+    ("zaehler", r"z(?:ä|ae)hler(?:[-\s]?kan(?:ä|ae)le?)?"), ("auto_join", r"auto[-\s]?join"), ("jtc", r"join[-\s]?to[-\s]?create|eigene\s+sprachkan(?:ä|ae)le"),
+    ("tickets", r"tickets?"), ("level", r"level(?:[-\s]?system)?|xp"), ("tagesfrage", r"(?:frage|fakt)\s+des\s+tages|tagesfrage"), ("starboard", r"starboard"),
+    ("rollen_sync", r"rollen[-\s]?sync"), ("erfolge", r"erfolge"))]
+_DCA_NL_STATUS = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:zeig\w*\s+)?(?:den\s+)?discord[-\s]?status\s*[.!?]?\s*$|\bwie\s+steht'?s?\s+(?:um|im)\s+discord\b", _re.I)
+_DCA_NL_LOG = _re.compile(r"\bwas\s+(?:ist|war)\b.*\b(?:heute|gestern|diese\s+woche)?\b.*\b(?:auf\s+dem\s+)?(?:discord|server)\b.*\bpassiert|\bwer\s+ist\b.*\b(?:beigetreten|gejoint)", _re.I)
+_DCA_NL_TIMEOUT = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:gib\s+)?(?P<n>.+?)\s+(?:einen\s+)?timeout\s+(?:f(?:ü|ue)r\s+)?(?P<d>\d+\s*\w+)(?:\s*,?\s+(?:grund|wegen)[:\s]+(?P<g>.+))?\s*$|"
+                             r"^\s*(?:jarvis[\s,]*)?timeout\s+(?:f(?:ü|ue)r\s+)?(?P<n2>\S+(?:\s\S+)?)\s+(?P<d2>\d+\s*\w+)(?:\s*,?\s+(?:grund|wegen)[:\s]+(?P<g2>.+))?\s*$", _re.I)
+_DCA_NL_WARN = _re.compile(r"^\s*(?:jarvis[\s,]*)?verwarne\s+(?P<n>.+?)(?:\s+(?:im\s+discord))?(?:\s*[,:]?\s*(?:grund|wegen)[:\s]+(?P<g>.+))?\s*$", _re.I)
+_DCA_NL_KB = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?P<a>kick\w*|bann?\w*)\s+(?P<n>.+?)(?:\s+(?:im|auf\s+dem)\s+discord\w*)?(?:\s*[,:]?\s*(?:grund|wegen)[:\s]+(?P<g>.+))?\s*$", _re.I)
+_DCA_NL_SLOW = _re.compile(r"\bslow[-\s]?mode\s+(?:in\s+)?#?(?P<k>[\w-]+)\s+(?P<s>\d+|aus)", _re.I)
+_DCA_NL_PURGE = _re.compile(r"\bl(?:ö|oe)sch\w*\s+(?:die\s+)?letzten\s+(?P<n>\d+)\s+nachrichten\s+in\s+#?(?P<k>[\w-]+)", _re.I)
+_DCA_NL_POLL = _re.compile(r"^\s*(?:jarvis[\s,]*)?umfrage\s+in\s+#?(?P<k>[\w-]+)\s*[:,]\s*(?P<f>.+?\?)\s*(?:antworten\s*:?)?\s*(?P<a>.+?)(?:\s*[,;]?\s*dauer\s+(?P<d>\d+)\s*(?:std|stunden|h))?\s*$", _re.I)
+_DCA_NL_RANK = _re.compile(r"\b(?:rangliste|leaderboard)\b.*\b(?:discord|zeig)|\bzeig\w*\b.*\brangliste\b", _re.I)
+_DCA_NL_RSYNC = _re.compile(r"^(?=.*\b(?:synchronisier\w*|sync\w*|abgleich\w*|gleich\w*\b.*\bab)\b)(?=.*\b(?:gruppen|rollen)\b)(?!.*\b(?:an|aus)\s*[.!]?\s*$)", _re.I)
+_DCA_NL_RSYNC_BOT = _re.compile(r"\b(?:mit|beim|vom|über|ueber|per)\s+(?:dem\s+|der\s+|meinem\s+)?([\w-]+?)[-\s]?bot\b", _re.I)
+# Svens Regel: vor jeder Änderung, Löschung, Kick/Bann und Nachricht an viele mit Ja/Nein fragen – mit Bot, Server, Kanal in der Frage.
+def _dca_ask(name: str):
+    def ask(a: dict) -> str:
+        b = _dc_bot(str(a.get("bot") or "")) or {}
+        wo = " · ".join(x for x in (b.get("name") or "", str(a.get("server") or ""), ("#" + str(a.get("kanal")).lstrip("#")) if a.get("kanal") else "") if x)
+        det = ", ".join(f"{k}: {str(v)[:60]}" for k, v in a.items() if k not in ("bot", "server", "kanal") and v not in (None, "", [], {}))
+        return f"auf Discord {name}{' (' + det + ')' if det else ''}{' – ' + wo if wo else ''}"
+    return ask
+
+
+for _n, _t in (("discord_automatik", "etwas einstellen"), ("discord_moderieren", "moderieren"), ("discord_kick_ban", "jemanden kicken/bannen"),
+               ("discord_automod", "AutoMod ändern"), ("discord_planen", "eine geplante Nachricht anlegen/löschen"), ("discord_event", "ein Event anlegen"),
+               ("discord_umfrage", "eine Umfrage starten"), ("discord_tickets", "ein Ticket posten/schließen"), ("discord_rollen_knoepfe", "Rollen-Knöpfe posten"),
+               ("discord_rollen_sync", "Gruppen und Rollen synchronisieren"), ("discord_tagesfrage", "die Frage des Tages posten"), ("discord_gewinnspiel", "ein Gewinnspiel starten"),
+               ("discord_rolle", "eine Rolle geben/nehmen"), ("discord_nachricht", "eine Nachricht schreiben"), ("discord_einstellen", "einen Bot einstellen")):
+    if _n in TOOLS:
+        TOOLS[_n]["risk"] = "kritisch"
+        TOOLS[_n]["ask"] = _dca_ask(_t)
+for _n in ("discord_planen", "discord_event", "discord_umfrage", "discord_tickets", "discord_automod"):   # nur Lesen ohne Rückfrage
+    if _n in TOOLS:
+        TOOLS[_n]["lesen_wenn"] = lambda a: _pc_norm(a.get("was") or "").startswith(("list", "zeig", "ergeb", "offen"))
+TOOLS["discord_automatik"]["lesen_wenn"] = lambda a: not (a.get("werte") or a.get("an") or a.get("kanal"))
+TOOLS["discord_moderieren"]["lesen_wenn"] = lambda a: _pc_norm(a.get("aktion") or "") in ("verwarnungen", "warns")
+TOOL_BEREICHE[:] = [x if x[0] != "discord" else (x[0], x[1], x[2], (*x[3], "gewinnspiel", "rollen-sync", "systembot", "discord-wünsche"),
+                                                  x[4] + " REGELN: kurz auf Deutsch. Vor Ändern, Löschen, Kick/Bann oder Nachricht an viele mit Ja/Nein fragen. "
+                                                  "Nur echte discord_*-Werkzeuge; fehlt eins: „Kann ich noch nicht“ sagen und discord_wunsch aufrufen. "
+                                                  "Bei jeder Aktion Bot, Server und Kanal nennen. „Discord Status“ = discord_status.") for x in TOOL_BEREICHE]
+_DCA_NL_TICKETS = _re.compile(r"\boffene\s+tickets\b|\bwelche\s+tickets\b", _re.I)
+_DCA_NL_TF = _re.compile(r"\b(?:frage|fakt)\s+des\s+tages\b.*\b(?:jetzt|posten|schick)", _re.I)
+_DCA_NL_MEM = _re.compile(r"\bwie\s+viele\b.*\b(?:mitglieder|leute|online)\b.*\b(?:discord|server)\b|\bwer\s+ist\s+mit\s+devsven\b", _re.I)
+
+
+def _dca_nl(text: str) -> dict | None:
+    t = (text or "").strip()
+    if not t:
+        return None
+    if _DCA_NL_STATUS.search(t):
+        return {"tool": ("discord_status", {})}
+    if _DCA_NL_RSYNC.search(t) and _re.search(r"discord|bot\b|devsven", t, _re.I):
+        mb = _DCA_NL_RSYNC_BOT.search(t)
+        bot = mb.group(1).strip() if mb else ""
+        return {"tool": ("discord_rollen_sync", {"bot": bot} if bot and _pc_norm(bot) not in ("discord", "devsven", "dem", "den") else {})}
+    if not _re.search(r"discord|dc[-\s]?bot|musik[-\s]?bot", t, _re.I):
+        return None
+    if _DCA_NL_TICKETS.search(t):
+        return {"tool": ("discord_tickets", {"was": "offen"})}
+    if _DCA_NL_LOG.search(t):
+        h = 24 * 7 if _re.search(r"woche", t, _re.I) else 48 if _re.search(r"gestern", t, _re.I) else 24
+        return {"tool": ("discord_protokoll", {"stunden": h, **({"art": "beitritt"} if _re.search(r"beigetreten|gejoint", t, _re.I) else {})})}
+    if _DCA_NL_MEM.search(t):
+        return {"tool": ("discord_mitglieder", {})}
+    if _DCA_NL_RANK.search(t):
+        return {"tool": ("discord_rangliste", {})}
+    if _DCA_NL_TF.search(t):
+        return {"tool": ("discord_tagesfrage", {})}
+    m = _DCA_NL_SLOW.search(t)
+    if m:
+        return {"tool": ("discord_moderieren", {"aktion": "slowmode", "kanal": m.group("k"), "sekunden": 0 if m.group("s").lower() == "aus" else int(m.group("s"))})}
+    m = _DCA_NL_PURGE.search(t)
+    if m:
+        return {"tool": ("discord_moderieren", {"aktion": "aufraeumen", "kanal": m.group("k"), "anzahl": int(m.group("n"))})}
+    tt = _re.sub(r"\s+(?:im|auf\s+dem|bei)\s+discord\w*", "", t, flags=_re.I)
+    m = _DCA_NL_POLL.match(tt)
+    if m:
+        return {"tool": ("discord_umfrage", {"kanal": m.group("k"), "frage": m.group("f"), "antworten": [x.strip() for x in _re.split(r"\s*[,/;|]\s*|\s+oder\s+", m.group("a")) if x.strip()],
+                                             **({"dauer_std": int(m.group("d"))} if m.group("d") else {})})}
+    m = _DCA_NL_TIMEOUT.match(tt)
+    if m:
+        return {"tool": ("discord_moderieren", {"aktion": "timeout", "nutzer": (m.group("n") or m.group("n2")).strip(), "dauer": m.group("d") or m.group("d2"),
+                                                "grund": (m.group("g") or m.group("g2") or "").strip()})}
+    m = _DCA_NL_WARN.match(tt)
+    if m:
+        return {"tool": ("discord_moderieren", {"aktion": "warn", "nutzer": m.group("n").strip(), "grund": (m.group("g") or "").strip()})}
+    m = _DCA_NL_KB.match(tt)
+    if m and _re.search(r"discord", t, _re.I):
+        return {"tool": ("discord_kick_ban", {"aktion": "ban" if m.group("a").lower().startswith("ban") else "kick", "nutzer": m.group("n").strip(), "grund": (m.group("g") or "").strip()})}
+    for k, rx in _DCA_NL_SW:
+        m = rx.search(t)
+        if m:
+            return {"tool": ("discord_automatik", {"bereich": k, "an": "aus" if m.group("an").lower() in ("aus", "ab") else "an"})}
+    return None
+
+
+_dca_prev_nl = dc_nl
+
+
+def dc_nl(text: str) -> dict | None:  # noqa: F811 - Automatik-Sätze zuerst, dann Musik & Co.
+    return _dca_nl(text) or _dca_prev_nl(text)
+
+
+@app.on_event("startup")
+async def _dca_startup() -> None:
+    if IS_PC or os.environ.get("JARVIS_DISCORD_OFF"):
+        return
+    asyncio.create_task(_dca_loop())
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:

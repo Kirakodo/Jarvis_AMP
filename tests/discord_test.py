@@ -248,6 +248,8 @@ async def main():
     a = await h.dc_frage(h._dc_bot(bid), "Hallo?", 111, "Gast", "k1", "Server", Mem(111))
     check("darf deine Gruppe" in a, "Ohne Recht Fragen -> abgelehnt")
     r = await h.tool_run("discord_einstellen", {"jarvis": "aus"}, ctx)
+    check(r.get("_needs_ok"), "Bot einstellen fragt vorher (Svens Regel: vor Änderungen Ja/Nein)")
+    r = await h.tool_run("discord_einstellen", {"jarvis": "aus"}, ctx, confirmed=True)
     check("Jarvis aus" in r.get("meldung", "") and h._dc_bot(bid)["jarvis"] is False, f"Werkzeug: Jarvis im Bot aus ({r.get('meldung')})")
     a = await h.dc_frage(h._dc_bot(bid), "Hallo?", 999, "Sven", "k1", "Server")
     check("ausgeschaltet" in a, "Jarvis aus -> auch Besitzer bekommt keine KI")
@@ -317,6 +319,39 @@ async def main():
     check(not p["queue"] and not p["cur"], "Stopp leert alles")
     r = await h.dc_control(bid, "verlassen")
     check(g7.voice_client is None, "Verlassen")
+
+    # ---------- Playlist geht nicht: Grund wird gemeldet, nicht die ganze Playlist durchprobiert ----------
+    versuche = []
+
+    def bot_check(t):
+        versuche.append(t.get("suche"))
+        raise h._DcNichtAbspielbar(t.get("titel") or "", h._dc_grund("ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot. Use --cookies"))
+    h._dc_stream_sync = bot_check
+    gesagt = []
+
+    async def say(p_, text):
+        gesagt.append(text)
+    h._dc_say = say
+    r = await h.dc_play("spotify playlist chill", bid)
+    check(r.get("fehler") and "Grund:" in r["fehler"] and "Bot-Prüfung" in r["fehler"] and "cookies.txt" in r["fehler"],
+          f"Grund steht in der Meldung: {r.get('fehler')}")
+    check(len(versuche) == 3, f"Nach 3 Fehlschlägen hintereinander Schluss ({len(versuche)} versucht)")
+    pf = h._dc_find_player(bid)
+    check(not pf["queue"] and not pf["cur"], "Warteschlange danach leer")
+    check(any("Bot-Prüfung" in x for x in gesagt) and not any("Warteschlange ist leer" in x for x in gesagt), "Discord-Kanal bekommt den Grund")
+    r = await h._dc_befehl({"aktion": "play", "bot": bid, "suche": "spotify playlist chill"})
+    check(not r["ok"] and "Bot-Prüfung" in r["meldung"], f"Protokoll (devsven.de) zeigt den Grund: {r['meldung'][:160]}")
+    check("Tonspur" in h._dc_grund("ERROR: [youtube] x: Requested format is not available. Use --list-formats"), "Grund: fehlendes Format/JS-Laufzeit")
+    check("ffmpeg fehlt" in h._dc_grund("ffmpeg was not found."), "Grund: ffmpeg fehlt")
+    check(h._dc_grund("ERROR: [soundcloud] 123: Irgendwas anderes") == "Irgendwas anderes", "Grund: sonst Originaltext ohne Präfix")
+
+    async def src_kaputt(p_, vc, info, start):
+        raise RuntimeError("ffmpeg was not found.")
+    h._dc_stream_sync, h._dc_start_source = fake_stream, src_kaputt
+    r = await h.dc_play("Get Lucky", bid)
+    check(r.get("fehler") and "ffmpeg fehlt" in r["fehler"], f"Fehler beim Starten wird gemeldet statt abzustürzen: {r.get('fehler')}")
+    h._dc_start_source, h._dc_say = fake_src, nothing
+    await h.dc_control(bid, "verlassen")
 
     # ---------- 24/7-Kanal + Steuern von devsven.de ----------
     h._dc_update(bid, {"bleiben_kanal": "71", "status_text": "Lofi rund um die Uhr"})
@@ -497,6 +532,23 @@ async def main():
     # ---------- Registrierung ----------
     check(any(x[0] == "discord" for x in h.TOOL_BEREICHE) and "discord" in h._CLIENT_KEYS, "Werkzeug-Bereich + Fenster-Schlüssel")
     check(all(n in h.TOOLS for n in ("discord_abspielen", "discord_steuern", "discord_rolle", "discord_einstellen", "discord_nachricht", "discord_zeigen")), "Werkzeuge registriert")
+
+    # ---------- Bot-Start mit echtem discord.py: Slash-Befehle registrieren ----------
+    # 17.12.: Start brach mit "name 'app_commands' is not defined" ab (Annotationen als Text, discord.py liest Modul-Globals).
+    try:
+        import discord  # noqa: PLC0415
+    except ImportError:
+        discord = None
+        check(not os.environ.get("CI"), "discord.py fehlt (in CI nötig)")
+    if discord is not None:
+        try:
+            cl = h._dc_make_client({"id": "start", "name": "Start-Test"}, discord, False)
+            await cl.setup_hook()
+            namen = {x.name for x in cl.tree.get_commands()}
+            check({"play", "wiederholen", "lautstaerke", "rolle", "aufraeumen", "frage"} <= namen, f"Bot-Start: Slash-Befehle registriert {sorted(namen)}")
+            await cl.close()
+        except Exception as e:  # noqa: BLE001
+            check(False, f"Bot-Start: {type(e).__name__}: {e}")
 
     await c.aclose()
     print("\nFEHLER:" if fehler else "\nAlles OK")
