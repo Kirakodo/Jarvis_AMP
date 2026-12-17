@@ -75161,6 +75161,10 @@ def _dc_help(b: dict) -> str:
 # ---------------- Der Bot selbst (discord.py) ----------------
 def _dc_make_client(b: dict, discord, intents_msg: bool):
     from discord import app_commands  # noqa: PLC0415
+    # Wegen "from __future__ import annotations" liest discord.py die Typen der Slash-Befehle
+    # (app_commands.Choice, discord.Member ...) aus den Modul-Globals: dort muessen beide Namen stehen.
+    globals()["discord"] = discord
+    globals()["app_commands"] = app_commands
     intents = discord.Intents.default()
     intents.message_content = intents_msg
     bid = b["id"]
