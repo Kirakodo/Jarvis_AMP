@@ -141,6 +141,18 @@ async def main():
             raise h.SpotifyError("weg", "", 404)
         if path == "/playlists/CCCCCCCCCC/tracks":
             return {"items": [{"track": tr_("A")}, {"track": tr_("B")}, {"track": tr_("C")}]}
+        if path == "/playlists/DDDDDDDDDD":
+            return {"name": "Phonk"}
+        if path == "/playlists/DDDDDDDDDD/items":  # Spotify liefert nur 2 je Seite, obwohl 50 angefragt
+            off = (params or {}).get("offset", 0)
+            names = ["P1", None, "P2", "P3", "P4", "P5"][off:off + 2]  # None = nicht mehr verfügbarer Titel
+            return {"items": [{"item": tr_(n) if n else None} for n in names], "total": 6}
+        if path == "/playlists/EEEEEEEEEE":
+            return {"name": "Fremd"}
+        if path == "/playlists/EEEEEEEEEE/items":
+            return {"items": [], "total": 0}
+        if path == "/playlists/EEEEEEEEEE/tracks":
+            raise h.SpotifyError("Spotify: Forbidden", "", 403)
         if path == "/me/tracks":
             return {"items": [{"track": tr_("Lieblingslied")}]}
         if path == "/me/player":
@@ -160,10 +172,17 @@ async def main():
     check(len(t) == 2 and "Discovery" in was, f"Album -> 2 Titel ({was})")
     t, was = await h._dc_spotify("https://open.spotify.com/playlist/CCCCCCCCCC")
     check([x["titel"].split(" –")[0] for x in t] == ["A", "B", "C"], f"Playlist (Ersatz /tracks wenn /items fehlt): {[x['titel'] for x in t]}")
+    t, was = await h._dc_spotify("spotify:playlist:DDDDDDDDDD")
+    check([x["titel"].split(" –")[0] for x in t] == ["P1", "P2", "P3", "P4", "P5"], f"Playlist ganz geladen, auch bei kleinen Seiten: {[x['titel'] for x in t]}")
+    try:
+        await h._dc_spotify("spotify:playlist:EEEEEEEEEE")
+        check(False, "Fremde Playlist ohne Titel meldet Fehler")
+    except h.SpotifyError as exc:
+        check("eigene Playlists" in str(exc), f"Fremde Playlist: verständlicher Grund ({exc})")
     t, was = await h._dc_spotify("lieblingssongs")
     check(len(t) == 1 and "Lieblingssongs" in was, "Lieblingssongs")
     t, was = await h._dc_spotify("jetzt")
-    check([x["titel"].split(" –")[0] for x in t] == ["B", "C"], f"„Was gerade läuft“ + Rest der Playlist danach: {[x['titel'] for x in t]}")
+    check([x["titel"].split(" –")[0] for x in t] == ["B", "C", "A"], f"„Was gerade läuft“ + Rest der Playlist, dann der Anfang: {[x['titel'] for x in t]}")
     t, was = await h._dc_spotify("playlist chill")
     check(len(t) == 3 and "Chill" in was, f"Eigene Playlist per Name ({was})")
     t, was = await h._dc_resolve("spotify playlist chill")
@@ -458,6 +477,54 @@ async def main():
     h._esp_uv = lambda: "/AMP/tools/bin/uv"
     check(h._pip_install("yt-dlp") == "" and aufrufe[0][:3] == ["/AMP/tools/bin/uv", "pip", "install"], "uv wird zuerst genommen")
     h._subprocess.run, h._esp_uv = alt_run, alt_uv
+
+    # ---------- Abgleich: jede Aktion, die irgendwo gesendet wird, kennt der Bot ----------
+    import re as _re2
+    src = (tmp / "hud_server.py").read_text(encoding="utf-8")
+    html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
+    quellen = {
+        "Jarvis-Fenster": set(_re2.findall(r'data-act="dcb-ctl" data-was="([a-z_]+)"', html))
+                          | set(_re2.findall(r'\["([a-z_]+)", "(?:shuffle|stop|prev|next|repeat|leave)"', html))
+                          | ({"pause_weiter"} if '["pause_weiter", np.pause' in html else set()) | {"entfernen", "lautstaerke"},
+        "Discord-Knöpfe": set(_re2.findall(r'\("[^"]+", "([a-z_]+)"\)', src[src.index("def _dc_buttons"):src.index("def _dc_buttons") + 400])),
+        "Slash-Befehle": set(_re2.findall(r'await _ctl\(inter, "([a-z_]+)"', src)),
+        "Text-Befehle": set(h._re.findall(r'"[a-zäöü]+": "([a-z_]+)"', src[src.index("    amap = {"):src.index("    if cmd in amap:")])),
+        # devsven.de (Website-Knöpfe laut Svens Seite, auch die neuen der Fernbedienung)
+        "devsven.de": {"pause", "weiter", "skip", "stop", "verlassen", "lauter", "leiser", "zufall", "wiederholen", "lautstaerke",
+                       "zurueck", "vorziehen", "liste_leeren", "spulen", "entfernen"},
+        "Werkzeug": set(h.DC_AKTIONEN),
+    }
+    sprache = {"Discord zurück": "zurueck", "Discord nächstes Lied": "skip", "Discord Pause": "pause", "Discord wiederholen": "wiederholen",
+               "Spul 30 Sekunden vor im Discord": "spulen", "Spul 1 Minute zurück im Discord": "spulen",
+               "Leere die Warteschlange im Discord": "liste_leeren", "Discord mischen": "zufall", "Musikbot verlassen": "verlassen"}
+    quellen["Sprache"] = set()
+    for satz, soll in sprache.items():
+        r = h.dc_nl(satz)
+        ist = ((r or {}).get("tool") or ("", {}))[1].get("aktion")
+        check(ist == soll, f"Sprache „{satz}“ -> {ist}")
+        quellen["Sprache"].add(ist or "?")
+    w = h.dc_nl("Spul 1 Minute zurück im Discord")["tool"][1]["wert"]
+    check(w == "-60", f"„1 Minute zurück“ = -60 s ({w})")
+    for q, namen in quellen.items():
+        check(namen, f"{q}: Aktionen gefunden ({sorted(namen)})")
+        fremd = [n for n in namen if n not in h.DC_AKTIONEN]
+        check(not fremd, f"{q}: alle Aktionen in DC_AKTIONEN (fehlt: {fremd})")
+    alle = set().union(*quellen.values())
+    beispiel = {"lautstaerke": "70", "wiederholen": "titel", "entfernen": "2", "vorziehen": "2", "spulen": "+15"}
+    for akt in sorted(alle - {"verlassen", "stop"}) + ["stop", "verlassen"]:
+        h._dc_stream_sync, h._dc_start_source = fake_stream, fake_src
+        pf = h._dc_find_player(bid)
+        if not pf or not pf.get("cur") or len(pf["queue"]) < 3:
+            await h.dc_play("spotify playlist chill", bid)
+            await h.dc_play("Get Lucky", bid)
+            pf = h._dc_find_player(bid)
+            pf.setdefault("verlauf", []).append({"suche": "Vorher", "titel": "Vorher"})
+        pf["cur"]["_info"] = {"stream": "http://x", "live": False}
+        r1 = await h._dc_befehl({"aktion": "steuern", "bot": bid, "was": akt, "wert": beispiel.get(akt, "")})
+        check("Unbekannt" not in r1["meldung"] and "could not convert" not in r1["meldung"], f"devsven-Befehl „{akt}“: {r1['meldung'][:90]}")
+    r = await h._dc_befehl({"aktion": "steuern", "bot": bid, "was": "spulen", "wert": "abc"})
+    check("could not convert" not in r["meldung"], f"Unsinniger Wert stürzt nicht ab: {r['meldung'][:80]}")
+    check(h._dc_wert("1:30") == 90 and h._dc_wert("-15") == -15 and h._dc_wert("liste") == "liste" and h._dc_wert("x") is None, "Werte: 1:30, -15, liste, Unsinn")
 
     # ---------- 24/7-Kanal + Steuern von devsven.de ----------
     h._dc_update(bid, {"bleiben_kanal": "71", "status_text": "Lofi rund um die Uhr"})

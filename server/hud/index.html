@@ -1937,6 +1937,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
   <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 4v16M15 7v10M19 10v4M21 12h0"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 5v14l10-7z"/><path d="M19 5v14"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 5v14L9 12z"/><path d="M5 5v14"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+  <symbol id="i-leave" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
   <symbol id="i-ear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
   <symbol id="i-kbd" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
   <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
@@ -20951,6 +20957,17 @@ const DCB = (() => {
     st.textContent = `.dcb-av{width:34px;height:34px;border-radius:50%;flex:0 0 34px;object-fit:cover;display:inline-grid;place-items:center;background:rgba(88,101,242,.25)}
       .dcb-av0 .i{width:18px;height:18px}.dcb-bot{display:flex;gap:10px;align-items:center}.dcb-bot b{display:block}.dcb-np{display:flex;gap:12px;align-items:center}
       .dcb-np img{width:64px;height:64px;border-radius:8px;object-fit:cover}.dcb-ctl{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+      .dcb-bar{display:flex;align-items:flex-start;justify-content:center;gap:4px;margin:14px auto 6px;max-width:460px}
+      .dcb-pb{display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:0;padding:0;color:inherit;cursor:pointer;font:inherit;flex:1 1 0;min-width:0}
+      .dcb-pb span{width:clamp(36px,10vw,44px);height:clamp(36px,10vw,44px);border-radius:50%;display:grid;place-items:center;border:1px solid rgba(var(--acc-rgb),.28);background:rgba(var(--acc-rgb),.07);transition:background .15s,border-color .15s,box-shadow .15s}
+      .dcb-pb small{font-size:clamp(9.5px,2.7vw,11px);opacity:.7;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}.dcb-pb svg.i{width:19px;height:19px}
+      .dcb-pb:hover span{background:rgba(var(--acc-rgb),.18);border-color:rgba(var(--acc-rgb),.6)}
+      .dcb-pb.main span{width:clamp(46px,13vw,56px);height:clamp(46px,13vw,56px);margin-top:-5px;background:rgba(var(--acc-rgb),.85);border-color:rgba(var(--acc-rgb),1);color:#04101c;box-shadow:0 0 18px rgba(var(--acc-rgb),.45)}
+      .dcb-pb.main svg.i{width:24px;height:24px;fill:currentColor}.dcb-pb.on span{border-color:rgba(var(--acc-rgb),.9);box-shadow:0 0 10px rgba(var(--acc-rgb),.35);color:rgb(var(--acc-rgb))}
+      .dcb-pb.warn span{border-color:rgba(255,120,90,.35);background:rgba(255,120,90,.07)}.dcb-pb.warn:hover span{background:rgba(255,120,90,.18)}
+      .dcb-pb b.one{position:absolute;font-size:9px;margin:14px 0 0 14px}.dcb-pb span{position:relative}
+      .dcb-vol{display:flex;align-items:center;gap:10px;margin:6px auto 0;max-width:460px}.dcb-vol input{flex:1;accent-color:rgb(var(--acc-rgb))}.dcb-vol svg.i{width:20px;height:20px;opacity:.85}
+      .dcb-seek{display:flex;gap:6px;margin-top:6px}.dcb-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#1db954;margin-left:6px;vertical-align:middle}
       .dcb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}.dcb-grid label{display:flex;flex-direction:column;gap:3px;font-size:12.5px}
       .dcb-tbl{width:100%;border-collapse:collapse;font-size:12.5px}.dcb-tbl th,.dcb-tbl td{padding:5px 6px;border-bottom:1px solid rgba(255,255,255,.08);text-align:left;vertical-align:top}
       .dcb-tbl select{min-width:84px}.dcb-steps li{margin:4px 0}.dcb-q{display:flex;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.06)}
@@ -21038,7 +21055,7 @@ const DCB = (() => {
     const gs = b.server.filter(g => g.laeuft && g.laeuft.titel), g = gs.find(x => x.id === S.gid) || gs[0], np = g ? g.laeuft : null;
     const sp = S.sp || {};
     B.innerHTML = pakete() + `<div class="am-card"><h4>Was soll laufen? ${botSel()}</h4>
-        <div class="am-row"><input type="text" id="dcb-q" placeholder="Lied, Künstler, YouTube-/Spotify-Link oder Radio-Stream"><button class="small-btn go" data-act="dcb-play">Abspielen</button><button class="small-btn" data-act="dcb-play" data-sofort="1" title="Sofort statt anstellen">Sofort</button></div>
+        <div class="am-row"><input type="text" id="dcb-q" placeholder="Lied, Künstler, Link (YouTube, Spotify, SoundCloud, Deezer …) oder „Radio Bayern 3“"><button class="small-btn go" data-act="dcb-play">Abspielen</button><button class="small-btn" data-act="dcb-play" data-sofort="1" title="Sofort statt anstellen">Sofort</button></div>
         <div class="am-row"><select id="dcb-kanal"><option value="">Sprachkanal: wo du gerade bist</option>${b.server.map(x => x.sprach.map(c => `<option value="${E(c.name)}" data-server="${E(x.name)}">${E(x.name)} › ${E(c.name)}${c.leute ? ` (${c.leute})` : ""}</option>`).join("")).join("")}</select></div>
         ${(S.d || {}).spotify ? `<div class="am-btns" style="margin-top:6px"><button class="small-btn go" data-act="dcb-sptake">Spotify übernehmen${sp.jetzt && sp.jetzt.titel ? `: ${E(sp.jetzt.titel)}` : ""}</button>
           <button class="small-btn" data-act="dcb-spq" data-q="lieblingssongs">Meine Lieblingssongs</button>
@@ -21047,13 +21064,18 @@ const DCB = (() => {
       <div class="am-card"><h4>Läuft gerade${gs.length > 1 ? ` <select data-act="dcb-pickg">${gs.map(x => `<option value="${E(x.id)}"${g && x.id === g.id ? " selected" : ""}>${E(x.name)}</option>`).join("")}</select>` : ""}</h4>
         ${np ? `<div class="dcb-np">${np.bild ? `<img src="${E(np.bild)}" alt="">` : ""}<div><b>${E(np.titel)}</b>${np.spotify ? ' <span class="dv-pill ok">Spotify</span>' : ""}
             <div class="hint">${E(g.name)} › ${E(np.kanal)} · ${fmt(np.pos)}${np.dauer ? " / " + fmt(np.dauer) : " · live"}${np.von ? " · von " + E(np.von) : ""}${np.pause ? " · pausiert" : ""}</div>
-            ${np.dauer ? `<span class="am-bar"><i style="width:${Math.min(100, np.pos / np.dauer * 100)}%"></i></span>` : ""}</div></div>
-          <div class="dcb-ctl">${[["pause_weiter", np.pause ? "▶ Weiter" : "⏸ Pause"], ["skip", "⏭ Nächster"], ["stop", "⏹ Stopp"], ["zufall", "🔀 Mischen"], ["wiederholen", "🔁 " + np.wiederholen], ["verlassen", "🚪 Verlassen"]]
-            .map(([a, t]) => `<button class="small-btn" data-act="dcb-ctl" data-was="${a}" data-gid="${E(g.id)}">${t}</button>`).join("")}
-            <label class="dcb-sw">🔊<input type="range" min="0" max="150" value="${np.lautstaerke}" data-act="dcb-vol" data-gid="${E(g.id)}"><span id="dcb-volv">${np.lautstaerke} %</span></label></div>
-          <h4 style="margin-top:10px">Warteschlange (${np.anzahl})</h4>${np.warteschlange.length ? np.warteschlange.map((t, i) => `<div class="dcb-q"><span>${i + 1}. ${E(t.titel)}${t.spotify ? " 🟢" : ""}</span><small>${fmt(t.dauer)}</small><button class="small-btn warn" data-act="dcb-rm" data-nr="${i + 1}" data-gid="${E(g.id)}" title="Entfernen">✕</button></div>`).join("") : '<div class="hint">leer</div>'}`
+            ${np.dauer ? `<span class="am-bar"><i style="width:${Math.min(100, np.pos / np.dauer * 100)}%"></i></span>
+            <div class="dcb-seek"><button class="small-btn" data-act="dcb-ctl" data-was="spulen" data-nr="-15" data-gid="${E(g.id)}" title="15 Sekunden zurück">−15 s</button><button class="small-btn" data-act="dcb-ctl" data-was="spulen" data-nr="15" data-gid="${E(g.id)}" title="15 Sekunden vor">+15 s</button></div>` : ""}</div></div>
+          <div class="dcb-bar">${(() => {
+            const wd = np.wiederholen || "aus", wl = { aus: "Wiederholen", titel: "Titel", liste: "Liste" }[wd] || "Wiederholen";
+            return [["zufall", "shuffle", "Mischen", ""], ["stop", "stop", "Stopp", ""], ["zurueck", "prev", "Zurück", ""], ["pause_weiter", np.pause ? "play" : "pause", np.pause ? "Weiter" : "Pause", "main"],
+              ["skip", "next", "Nächster", ""], ["wiederholen", "repeat", wl, wd !== "aus" ? "on" : ""], ["verlassen", "leave", "Verlassen", "warn"]]
+              .map(([a, ic, t, c]) => `<button class="dcb-pb ${c}" data-act="dcb-ctl" data-was="${a}" data-gid="${E(g.id)}" title="${t}" aria-label="${t}"><span><svg class="i"><use href="#i-${ic}"/></svg>${a === "wiederholen" && wd === "titel" ? '<b class="one">1</b>' : ""}</span><small>${t}</small></button>`).join("");
+          })()}</div>
+          <label class="dcb-vol"><svg class="i"><use href="#i-speaker"/></svg><input type="range" min="0" max="150" value="${np.lautstaerke}" data-act="dcb-vol" data-gid="${E(g.id)}"><span id="dcb-volv">${np.lautstaerke} %</span></label>
+          <h4 style="margin-top:10px;display:flex;align-items:center;gap:8px">Warteschlange (${np.anzahl})${np.anzahl ? `<button class="small-btn warn" style="margin-left:auto" data-act="dcb-ctl" data-was="liste_leeren" data-gid="${E(g.id)}">Liste leeren</button>` : ""}</h4>${np.warteschlange.length ? np.warteschlange.map((t, i) => `<div class="dcb-q"><span>${i + 1}. ${E(t.titel)}${t.spotify ? '<i class="dcb-dot" title="Spotify"></i>' : ""}</span><small>${fmt(t.dauer)}</small>${i ? `<button class="small-btn" data-act="dcb-ctl" data-was="vorziehen" data-nr="${i + 1}" data-gid="${E(g.id)}" title="Als Nächstes spielen">↑</button>` : ""}<button class="small-btn warn" data-act="dcb-rm" data-nr="${i + 1}" data-gid="${E(g.id)}" title="Entfernen">✕</button></div>`).join("") : '<div class="hint">leer</div>'}`
         : '<div class="hint">Gerade läuft nichts. Oben etwas eingeben oder in Discord <b>/play</b>.</div>'}</div>
-      <div class="hint">Per Sprache: „Spiel Daft Punk im Discord“, „Spiel meine Spotify-Playlist Chill im Discord“, „Übernimm Spotify im Discord“, „Discord nächstes Lied“, „Was läuft im Discord?“</div>`;
+      <div class="hint">Per Sprache: „Spiel Daft Punk im Discord“, „Spiel meine Spotify-Playlist Chill im Discord“, „Übernimm Spotify im Discord“, „Discord nächstes Lied“, „Discord zurück“, „Spul 30 Sekunden vor im Discord“, „Leere die Warteschlange im Discord“, „Was läuft im Discord?“</div>`;
     const q = $("#dcb-q"); if (q) q.addEventListener("keydown", e => { if (e.key === "Enter") act("dcb-play", q); });
     const pl = $("#dcb-pl"); if (pl) pl.addEventListener("change", () => { if (pl.value) doPlay("spotify:playlist:" + pl.value, "spotify"); });
     if ((S.d || {}).spotify && !S.sp) fetch("/j/discord/spotify", { cache: "no-store" }).then(r => r.json()).then(j => { S.sp = j; if (S.tab === "musik") show(); }).catch(() => {});
