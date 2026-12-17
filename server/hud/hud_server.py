@@ -11640,7 +11640,8 @@ async def _run_pending(p: dict) -> str:
 # Pruefseite, AMP-Server, HiDrive). Arten: http, json, tcp, amp, webdav.
 # Gespeichert in secrets.json unter "systems" (Passwoerter nur dort).
 # =====================================================================
-SYS_TYPES = {"http": "Website", "json": "Prüfseite (JSON)", "tcp": "Port", "amp": "AMP-Panel", "webdav": "WebDAV / HiDrive"}
+SYS_TYPES = {"http": "Website", "json": "Prüfseite (JSON)", "tcp": "Port", "amp": "AMP-Panel", "webdav": "WebDAV / HiDrive",
+             "devsven": "App-Überwachung devsven.de"}
 SYS_MAX = 40
 _sys_state: dict[str, dict] = {}
 _sys_wake = asyncio.Event()
@@ -11879,13 +11880,116 @@ async def _chk_webdav(x: dict) -> dict:
     return {"ok": True, "detail": detail}
 
 
-_SYS_CHECKS = {"http": _chk_http, "json": _chk_json, "tcp": _chk_tcp, "amp": _chk_amp, "webdav": _chk_webdav}
+# ---- devsven.de App-Überwachung (Sven 17.12.): alle Apps von /Interface/Apps im Detail, Jarvis ersetzt dort den Cron ----
+# Schnittstelle auf devsven: /_scripts/php/interface/apps_jarvis.php, Kopf X-Jarvis-Token (Schlüssel aus /Interface/Apps → Jarvis-Verbindung).
+DSV_PATH = "/_scripts/php/interface/apps_jarvis.php"
+_dsv_cache: dict[str, dict] = {}     # sid -> {"ts", "apps", "pruefungen", "arten", "standard"}
+_dsv_fails: dict[str, int] = {}      # "sid:app" -> Fehler hintereinander
+
+
+class DsvError(Exception):
+    pass
+
+
+async def _dsv_call(x: dict, aktion: str, timeout: float = 150.0, **kw) -> dict:
+    url = _sys_http_url(x["url"]).rstrip("/")
+    if not url.endswith(".php"):
+        url += DSV_PATH
+    async with _sys_client(x, timeout=timeout) as c:
+        r = await c.post(url, json={"aktion": aktion, **kw}, headers={"X-Jarvis-Token": x.get("password", ""), "Accept": "application/json"})
+    if r.status_code == 403:
+        raise DsvError("Schlüssel abgelehnt (devsven: Interface → Apps → Jarvis-Verbindung)")
+    if r.status_code == 404 and "json" not in r.headers.get("content-type", ""):
+        raise DsvError("Schnittstelle apps_jarvis.php fehlt auf devsven.de (noch nicht hochgeladen?)")
+    try:
+        j = r.json()
+    except Exception:
+        raise DsvError(f"HTTP {r.status_code}, keine JSON-Antwort")
+    if not isinstance(j, dict):
+        raise DsvError("unerwartete Antwort")
+    if not j.get("ok"):
+        raise DsvError(str(j.get("fehler") or f"HTTP {r.status_code}")[:200])
+    return j
+
+
+def _dsv_sys(sid: str = "") -> dict | None:
+    for x in _sys_list():
+        if x["type"] == "devsven" and (not sid or x["id"] == sid):
+            return x
+    return None
+
+
+def _dsv_app_ok(a: dict) -> bool | None:
+    l = a.get("letzte")
+    return None if not l else l.get("gesamt") != "err"
+
+
+def _dsv_app_msg(a: dict) -> str:
+    l = a.get("letzte") or {}
+    bad = [f"{c['name']}: {c['text']}" for c in l.get("checks") or [] if c.get("status") == "err"]
+    warn = [f"{c['name']}: {c['text']}" for c in l.get("checks") or [] if c.get("status") == "warn"]
+    return "; ".join(bad or warn)[:200]
+
+
+def _dsv_store(sid: str, j: dict) -> None:
+    old = _dsv_cache.get(sid) or {}
+    _dsv_cache[sid] = {"ts": time.time(), "apps": j.get("apps") or [], "pruefungen": j.get("pruefungen") or old.get("pruefungen") or [],
+                       "arten": j.get("arten") or old.get("arten") or {}, "standard": j.get("standard") or old.get("standard") or {},
+                       "db_apps": j.get("db_apps") or old.get("db_apps") or {}}
+
+
+def _dsv_merge(sid: str, apps: list) -> None:
+    c = _dsv_cache.setdefault(sid, {"ts": time.time(), "apps": []})
+    by = {a["id"]: a for a in c["apps"]}
+    for a in apps:
+        if isinstance(a, dict) and a.get("id"):
+            by[a["id"]] = a
+    c["apps"] = list(by.values())
+
+
+def _dsv_alarms(x: dict) -> None:
+    """Alarm je App nach 2 Fehlern hintereinander (wie bei allen Systemen), Ansage wenn sie wieder geht."""
+    sid = x["id"]
+    apps = (_dsv_cache.get(sid) or {}).get("apps") or []
+    seen = set()
+    for a in apps:
+        key = f"{sid}:{a['id']}"
+        seen.add(key)
+        ok = _dsv_app_ok(a)
+        if ok is None:
+            continue
+        if ok:
+            if _dsv_fails.get(key, 0) >= 2:
+                announce(f"{a['name']} funktioniert wieder.", "info", push_too=True, source="System")
+            _dsv_fails[key] = 0
+            alarm_clear(f"sys:{key}")
+        else:
+            _dsv_fails[key] = _dsv_fails.get(key, 0) + 1
+            if _dsv_fails[key] >= 2:
+                alarm_raise(f"sys:{key}", "rot", "System", f"{a['name']} gestört ({_dsv_app_msg(a) or 'Fehler'})")
+    for key in [k for k in _dsv_fails if k.startswith(sid + ":") and k not in seen]:
+        _dsv_fails.pop(key, None)
+        alarm_clear(f"sys:{key}")
+
+
+async def _chk_devsven(x: dict) -> dict:
+    j = await _dsv_call(x, "liste", alt=1)
+    _dsv_store(x["id"], j)
+    apps = j.get("apps") or []
+    _dsv_learn(apps)
+    subs = [{"name": a["name"][:40], "ok": _dsv_app_ok(a) is not False, "msg": _dsv_app_msg(a) or (a.get("letzte") or {}).get("gesamt", "")} for a in apps]
+    bad = [s["name"] for s in subs if not s["ok"]]
+    # Die Verbindung selbst ist ok, gestörte Apps melden sich einzeln (eigene Zeilen + Alarme)
+    return {"ok": True, "sub": subs, "detail": f"{len(apps) - len(bad)}/{len(apps)} Apps ok" + (" · gestört: " + ", ".join(bad) if bad else "")}
+
+
+_SYS_CHECKS = {"http": _chk_http, "json": _chk_json, "tcp": _chk_tcp, "amp": _chk_amp, "webdav": _chk_webdav, "devsven": _chk_devsven}
 
 
 async def _sys_run(x: dict) -> dict:
     t0 = time.perf_counter()
     try:
-        res = await asyncio.wait_for(_SYS_CHECKS[x["type"]](x), timeout=40)
+        res = await asyncio.wait_for(_SYS_CHECKS[x["type"]](x), timeout=180 if x["type"] == "devsven" else 40)
     except Exception as exc:  # noqa: BLE001
         res = {"ok": False, "err": _err_name(exc)}
     res["ms"] = int((time.perf_counter() - t0) * 1000)
@@ -11901,6 +12005,8 @@ async def _sys_check(x: dict) -> dict:
     res = await _sys_run(x)
     st.update(res, ts=time.time())
     st["fails"] = 0 if res["ok"] else st["fails"] + 1
+    if x["type"] == "devsven" and res["ok"]:
+        _dsv_alarms(x)
     if x["type"] in ("http", "json", "amp", "webdav") and not x.get("insecure"):
         u = _urlparse(_sys_http_url(x["url"]))
         if u.scheme == "https" and u.hostname and time.time() - st.get("ssl_t", 0) > 6 * 3600:
@@ -11938,6 +12044,10 @@ async def _sys_loop() -> None:
                     _sys_state.pop(sid, None)
                     alarm_clear(f"sys:{sid}")
                     alarm_clear(f"sysssl:{sid}")
+                    _dsv_cache.pop(sid, None)
+                    for k in [k for k in _dsv_fails if k.startswith(sid + ":")]:
+                        _dsv_fails.pop(k, None)
+                        alarm_clear(f"sys:{k}")
             if items:
                 await asyncio.gather(*(_sys_check(x) for x in items))
                 emit("systems", {"bad": sum(1 for x in items if not _sys_state.get(x["id"], {}).get("ok", True))})
@@ -11966,6 +12076,13 @@ def _sys_overview() -> dict:
                 "ts": st.get("ts"), "ssl_days": st.get("ssl_days"),
                 "uptime": round(100 * sum(r["ok"] for r in rows) / len(rows), 1) if rows else None,
                 "history": [[int(r["ts"]), r["ms"] if r["ok"] else -1] for r in rows][-288:]}
+        if x["type"] == "devsven":
+            # jede App von devsven.de als eigene Zeile in der Gruppe mit ihrem Namen (zusammen mit AMP, HiDrive … derselben App)
+            item["name"] = x.get("name") or "devsven.de"
+            for a in (_dsv_cache.get(x["id"]) or {}).get("apps") or []:
+                gname = next((k for k in groups if k.lower() == a["name"].lower()), a["name"])
+                g = groups.setdefault(gname, {"name": gname, "items": []})
+                g["items"].append(_dsv_item(x, a))
         g = groups.setdefault(x.get("group") or "Weitere Systeme", {"name": x.get("group") or "Weitere Systeme", "items": []})
         g["items"].append(item)
     out = []
@@ -11975,6 +12092,24 @@ def _sys_overview() -> dict:
         g["bad"] = [i["name"] for i in act if i["ok"] is False]
         out.append(g)
     return {"groups": out, "types": SYS_TYPES}
+
+
+def _dsv_item(x: dict, a: dict) -> dict:
+    l = a.get("letzte") or {}
+    subs = [{"name": c["name"], "ok": c["status"] != "err", "warn": c["status"] == "warn", "off": c["status"] == "aus", "msg": c["text"],
+             "bereich": c.get("bereich", "")} for c in l.get("checks") or []]
+    h24 = [h for h in a.get("h24") or [] if h[1]]
+    now = time.time()
+    hist = [[int(now - (len(a.get("h24") or []) - 1 - i) * 1800), (-1 if h[1] == "err" else 100)] for i, h in enumerate(a.get("h24") or []) if h[1]]
+    bad = [c["name"] for c in subs if not c["ok"]]
+    warn = [c["name"] for c in subs if c["warn"]]
+    return {"id": f"{x['id']}:{a['id']}", "app_id": a["id"], "dsv": x["id"], "name": a["name"], "type": "devsven_app",
+            "type_name": "devsven · " + (a.get("art_name") or "App"), "url": a.get("url") or "", "off": False,
+            "ok": _dsv_app_ok(a), "warn": bool(warn), "ms": l.get("ms"), "err": "; ".join(f"{c['name']}: {c['msg']}" for c in subs if not c["ok"])[:200],
+            "detail": (f"{len(subs) - len(bad) - len(warn)}/{len(subs)} Prüfungen ok" + (" · Warnung: " + ", ".join(warn) if warn else "")) if subs else "",
+            "sub": subs, "ts": l.get("zeit"), "ssl_days": None,
+            "uptime": round(100 * sum(1 for h in h24 if h[1] != "err") / len(h24), 1) if h24 else None, "online_30": a.get("online_30"),
+            "history": hist, "links": {k: a.get(k) for k in ("url", "admin_url", "github", "store") if a.get(k)}}
 
 
 @app.get("/j/systems")
@@ -12029,6 +12164,242 @@ async def systems_test(request: Request):
     return JSONResponse({"ok": r["ok"], "msg": f"{msg} ({r['ms']} ms)"})
 
 
+# ---- devsven.de: Verbindung, Apps verwalten, Zugänge (Kopie in Jarvis) ----
+DSV_ID = "devsven"
+import functools as _functools  # noqa: E402
+import inspect as _inspect  # noqa: E402
+
+
+def _dsv_need() -> dict:
+    x = _dsv_sys()
+    if not x:
+        raise DsvError("devsven.de ist noch nicht verbunden (Zugangsdaten → Apps von devsven.de).")
+    return x
+
+
+def _dsv_resp(fn):
+    @_functools.wraps(fn)   # FastAPI liest die Parameter (request) aus der Original-Funktion
+    async def wrap(*a, **kw):
+        try:
+            return JSONResponse(await fn(*a, **kw), headers={"Cache-Control": "no-store"})
+        except DsvError as exc:
+            return JSONResponse({"ok": False, "msg": str(exc)}, headers={"Cache-Control": "no-store"})
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"ok": False, "msg": _err_name(exc)}, headers={"Cache-Control": "no-store"})
+    wrap.__signature__ = _inspect.signature(fn)
+    return wrap
+
+
+def _dsv_conn_public() -> dict:
+    x = _dsv_sys()
+    loc = _secrets_load().get("dsv_zugaenge") or {}
+    return {"connected": bool(x), "url": (x or {}).get("url", "https://devsven.de"), "key": _mask((x or {}).get("password", "")),
+            "has_key": bool((x or {}).get("password")), "off": bool((x or {}).get("off")),
+            "copy_ts": loc.get("ts"), "copy_n": len(loc.get("eintraege") or [])}
+
+
+@app.get("/j/dsv/conn")
+async def dsv_conn_get():
+    return JSONResponse(_dsv_conn_public(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/dsv/conn")
+@_dsv_resp
+async def dsv_conn_set(request: Request):
+    d = await request.json()
+    s = _secrets_load()
+    systems = [o for o in (s.get("systems") or []) if isinstance(o, dict)]
+    old = next((o for o in systems if o.get("type") == "devsven"), None)
+    if d.get("remove"):
+        s["systems"] = [o for o in systems if o.get("type") != "devsven"]
+        _secrets_save(s)
+        _sys_wake.set()
+        return {"ok": True, "msg": "Verbindung zu devsven.de entfernt.", **_dsv_conn_public()}
+    url = str(d.get("url") or (old or {}).get("url") or "https://devsven.de").strip()[:300]
+    key = str(d.get("key") or "").strip()
+    if not key or key.startswith("••"):
+        key = (old or {}).get("password", "")
+    if not _re.fullmatch(r"[A-Za-z0-9]{32,128}", key):
+        raise DsvError("Schlüssel fehlt oder sieht falsch aus (devsven: Interface → Apps → Jarvis-Verbindung → Kopieren).")
+    x = {"id": (old or {}).get("id") or DSV_ID, "type": "devsven", "name": "devsven.de", "group": "devsven.de", "url": url, "password": key,
+         "user": "", "expect": "", "insecure": False, "off": False}
+    j = await _dsv_call(x, "liste")
+    _dsv_store(x["id"], j)
+    s["systems"] = [o for o in systems if o.get("type") != "devsven"] + [x]
+    _secrets_save(s)
+    _sys_wake.set()
+    try:
+        await _dsv_copy_zugaenge(x)
+    except Exception as exc:  # noqa: BLE001
+        print(f"devsven Zugänge kopieren: {exc}", flush=True)
+    n = len(j.get("apps") or [])
+    _dsv_learn(j.get("apps") or [])
+    return {"ok": True, "msg": f"Verbunden. {n} Apps werden jetzt überwacht.", **_dsv_conn_public()}
+
+
+def _dsv_learn(apps: list) -> None:
+    """Svens Apps ins Gedächtnis (Regel: alles Gelernte ins Gehirn)."""
+    try:
+        if apps:
+            for a in apps:   # je App ein Fakt, bei Änderung ersetzt (ref = App-ID)
+                fact_add(f"Svens App {a['name']}: {a.get('art_name', '')}" + (f", Adresse {a['url']}" if a.get("url") else "")
+                         + (f", GitHub {a['github']}" if a.get("github") else "") + (f", Play Store {a['store']}" if a.get("store") else "")
+                         + ". Wird auf devsven.de und von Jarvis überwacht.", "projekt", source="devsven", ref=f"dsv-app:{a['id']}", unique_ref=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"devsven merken: {exc}", flush=True)
+
+
+@app.get("/j/dsv/apps")
+@_dsv_resp
+async def dsv_apps():
+    x = _dsv_need()
+    c = _dsv_cache.get(x["id"])
+    if not c or time.time() - c.get("ts", 0) > 60 or not c.get("pruefungen"):
+        _dsv_store(x["id"], await _dsv_call(x, "liste"))
+        c = _dsv_cache[x["id"]]
+    return {"ok": True, **{k: c.get(k) for k in ("apps", "pruefungen", "arten", "standard", "db_apps", "ts")}}
+
+
+@app.post("/j/dsv/app")
+@_dsv_resp
+async def dsv_app_save(request: Request):
+    x = _dsv_need()
+    a = (await request.json()).get("app")
+    if not isinstance(a, dict):
+        raise DsvError("Keine App angegeben.")
+    j = await _dsv_call(x, "app_speichern", app=a)
+    _dsv_merge(x["id"], [j["app"]])
+    _dsv_learn([j["app"]])
+    return {"ok": True, "app": j["app"], "msg": f"„{j['app']['name']}“ " + ("wird jetzt überwacht." if j.get("neu") else "gespeichert.")}
+
+
+@app.post("/j/dsv/app/del")
+@_dsv_resp
+async def dsv_app_del(request: Request):
+    x = _dsv_need()
+    aid = str((await request.json()).get("id") or "")
+    await _dsv_call(x, "app_entfernen", id=aid)
+    c = _dsv_cache.get(x["id"]) or {}
+    c["apps"] = [a for a in c.get("apps") or [] if a["id"] != aid]
+    alarm_clear(f"sys:{x['id']}:{aid}")
+    return {"ok": True, "msg": "Wird nicht mehr überwacht. Der Verlauf bleibt auf devsven gespeichert."}
+
+
+@app.post("/j/dsv/check")
+@_dsv_resp
+async def dsv_check(request: Request):
+    x = _dsv_need()
+    try:
+        aid = str((await request.json()).get("id") or "")
+    except Exception:
+        aid = ""
+    j = await _dsv_call(x, "pruefen", **({"id": aid} if aid else {}))
+    _dsv_merge(x["id"], j.get("apps") or [])
+    _dsv_alarms(x)
+    return {"ok": True, "apps": j.get("apps") or []}
+
+
+async def _dsv_copy_zugaenge(x: dict) -> dict:
+    j = await _dsv_call(x, "zugaenge", timeout=60)
+    s = _secrets_load()
+    s["dsv_zugaenge"] = {"ts": time.time(), "eintraege": j.get("eintraege") or [], "app_einstellungen": j.get("app_einstellungen") or []}
+    _secrets_save(s)
+    return s["dsv_zugaenge"]
+
+
+def _dsv_zg_public(d: dict, live: bool) -> dict:
+    out = []
+    for e in d.get("eintraege") or []:
+        w = str(e.get("wert") or "")
+        out.append({**{k: e.get(k, "") for k in ("id", "projekt", "name", "hinweis", "am", "von", "gh_repo", "gh_secret")},
+                    "signatur": bool(e.get("signatur")), "wert": _mask(w) if w else "", "has_wert": bool(w), "lang": len(w) > 200})
+    return {"ok": True, "live": live, "ts": d.get("ts"), "eintraege": out, "app_einstellungen": d.get("app_einstellungen") or []}
+
+
+@app.get("/j/dsv/zugaenge")
+async def dsv_zg_get():
+    x = _dsv_sys()
+    loc = _secrets_load().get("dsv_zugaenge") or {}
+    if x:
+        try:
+            return JSONResponse(_dsv_zg_public(await _dsv_copy_zugaenge(x), True), headers={"Cache-Control": "no-store"})
+        except Exception as exc:  # noqa: BLE001
+            r = _dsv_zg_public(loc, False)
+            r["msg"] = "devsven nicht erreichbar (" + (str(exc) if isinstance(exc, DsvError) else _err_name(exc)) + "), zeige Kopie in Jarvis."
+            return JSONResponse(r, headers={"Cache-Control": "no-store"})
+    if loc:
+        return JSONResponse({**_dsv_zg_public(loc, False), "msg": "Nicht verbunden, zeige Kopie in Jarvis."}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": False, "msg": "devsven.de ist noch nicht verbunden.", "eintraege": []}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/dsv/zugang/show")
+async def dsv_zg_show(request: Request):
+    """Wert im Klartext (nur angemeldete Geräte, wie alle /j/-Aufrufe), für Anzeigen/Kopieren."""
+    zid = str((await request.json()).get("id") or "")
+    e = next((e for e in (_secrets_load().get("dsv_zugaenge") or {}).get("eintraege") or [] if e.get("id") == zid), None)
+    return JSONResponse({"ok": bool(e), "wert": (e or {}).get("wert", "")}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/dsv/zugang")
+@_dsv_resp
+async def dsv_zg_save(request: Request):
+    x = _dsv_need()
+    d = await request.json()
+    e = d.get("eintrag")
+    if not isinstance(e, dict):
+        raise DsvError("Kein Eintrag angegeben.")
+    e = {k: str(e.get(k) or "")[:20000 if k == "wert" else 1000] for k in ("id", "projekt", "name", "wert", "hinweis") if k in e}
+    if e.get("wert", "").startswith("••"):
+        e.pop("wert")
+    try:
+        j = await _dsv_call(x, "zugang_speichern", eintrag=e, signatur_ok=bool(d.get("signatur_ok")), timeout=60)
+    except DsvError as exc:
+        if "Signatur" in str(exc):
+            return {"ok": False, "signatur": True, "msg": str(exc)}
+        raise
+    await _dsv_copy_zugaenge(x)
+    return {"ok": True, "id": j.get("id"), "msg": "Gespeichert (auf devsven.de mit Sicherung, Kopie in Jarvis aktualisiert)."}
+
+
+@app.post("/j/dsv/zugang/del")
+@_dsv_resp
+async def dsv_zg_del(request: Request):
+    x = _dsv_need()
+    await _dsv_call(x, "zugang_loeschen", id=str((await request.json()).get("id") or ""), timeout=60)
+    await _dsv_copy_zugaenge(x)
+    return {"ok": True, "msg": "Gelöscht (Sicherung liegt auf devsven.de)."}
+
+
+_DSV_ART = (("android", ("android", "handy-app", "play store")), ("server", ("server", "dienst")), ("webandroid", ("web und android", "web + android", "web-app und")))
+
+
+async def dsv_add_by_voice(name: str, url: str = "", art: str = "") -> str:
+    x = _dsv_sys()
+    if not x:
+        return f"devsven.de ist noch nicht verbunden, {USER_TITLE}. Trag den Schlüssel unter Zugangsdaten, Apps von devsven.de ein."
+    a = {"name": name.strip()[:60], "art": art or "web"}
+    if url:
+        a["url"] = url if _re.match(r"^https?://", url, _re.I) else "https://" + url
+    if a["art"] in ("android",) and not url:
+        a.pop("url", None)
+    try:
+        j = await _dsv_call(x, "app_speichern", app=a)
+    except DsvError as exc:
+        return f"Das hat nicht geklappt: {exc}"
+    _dsv_merge(x["id"], [j["app"]])
+    _dsv_learn([j["app"]])
+    ap = j["app"]
+    l = ap.get("letzte") or {}
+    st = {"ok": "läuft", "warn": "läuft, mit Warnungen", "err": "hat Fehler", "aus": "wurde geprüft"}.get(l.get("gesamt", ""), "wird gleich geprüft")
+    return (f"{ap['name']} wird jetzt überwacht und {st}. Prüfungen: " + ", ".join(c["name"] for c in l.get("checks") or [])
+            + ". Weitere Angaben wie GitHub-Repo oder Play-Store-Paket kannst du im Fenster App-Systeme ergänzen.")
+
+
+_R_DSV_ADD = _re.compile(r"^(?:bitte\s+)?(?:überwach\w*|beobachte\w*|füge?|nimm)\s+(?:auch\s+)?(?:die\s+|meine\s+|eine\s+)?(?:neue\s+)?(?:(web|android|server)[-\s]?)?app\s+"
+                        r"[„\"']?(.+?)[“\"']?(?:\s+(?:unter|auf|mit\s+der\s+adresse)\s+(\S+))?(?:\s+(?:hinzu|auf|mit|zur überwachung))*\s*[.!]?$", _re.I)
+_R_DSV_CHECK = _re.compile(r"\b(prüf\w*|check\w*)\s+(?:jetzt\s+)?(?:alle\s+)?(?:meine\s+)?apps\b", _re.I)
+
+
 # Briefing: gestoerte Systeme mitnehmen
 _briefing_data_p2 = briefing_data
 
@@ -12058,6 +12429,23 @@ def _sys_say(g: dict) -> str:
 
 
 async def _sys_intent(text: str, low: str, dev: str) -> dict | None:
+    m = _R_DSV_ADD.match(text.strip())
+    if m and _dsv_sys():
+        art = (m.group(1) or "").lower()
+        return {"handled": True, "say": await dsv_add_by_voice(m.group(2), m.group(3) or "", art if art in ("web", "android", "server") else "")}
+    if _R_DSV_CHECK.search(low) and _dsv_sys():
+        x = _dsv_sys()
+        try:
+            j = await _dsv_call(x, "pruefen")
+        except DsvError as exc:
+            return {"handled": True, "say": f"Prüfen ging nicht: {exc}"}
+        _dsv_merge(x["id"], j.get("apps") or [])
+        _dsv_alarms(x)
+        apps = j.get("apps") or []
+        bad = [f"{a['name']} ({_dsv_app_msg(a)})" for a in apps if _dsv_app_ok(a) is False]
+        warn = [a["name"] for a in apps if (a.get("letzte") or {}).get("gesamt") == "warn"]
+        say = f"Alle {len(apps)} Apps geprüft. " + (f"Gestört: {'; '.join(bad)}. " if bad else "Keine ist gestört. ") + (f"Mit Warnung: {', '.join(warn)}." if warn else "")
+        return {"handled": True, "say": say.strip()}
     if not _STATUS_WORDS.search(low):
         return None
     items = _sys_list()
@@ -22337,6 +22725,17 @@ async def _t_routine(a, ctx):
         return {"fehler": f"Keine Routine „{a['name']}“. Vorhanden: {', '.join(r['name'] for r in _routines()) or 'keine'}"}
     r = await routine_run(rt, ctx)
     return {"ergebnis": r.get("say", ""), **({"_confirm": r} if r.get("confirm") else {})}
+
+
+@_tool("app_ueberwachen", "Neue eigene App in die App-Überwachung (devsven.de + Jarvis) aufnehmen oder alle Apps jetzt prüfen",
+       {"name": ("text", False, "Name der App (leer = nur alle prüfen)"), "adresse": ("text", False, "https-Adresse der App"),
+        "art": ("text", False, "web, android, webandroid oder server")}, "normal", group="Apps & Systeme")
+async def _t_app_ueberwachen(a, ctx):
+    if not str(a.get("name") or "").strip():
+        r = await _sys_intent("prüfe alle apps", "prüfe alle apps", ctx.get("dev", ""))
+        return {"ergebnis": (r or {}).get("say") or "devsven.de ist nicht verbunden."}
+    art = str(a.get("art") or "").lower()
+    return {"ergebnis": await dsv_add_by_voice(str(a["name"]), str(a.get("adresse") or ""), art if art in ("web", "android", "webandroid", "server") else "")}
 
 
 @_tool("systemstatus", "Zustand von Server, PC, überwachten Websites und App-Systemen", {}, "lesen")
@@ -65043,6 +65442,8 @@ TOOL_BEREICHE = [
      "Claude-API-Kosten, Claude-Aufträge starten/beantworten/stoppen/freigeben"),
     ("regalblick", "Regalblick", ("regalblick_",), ("regal", "regalblick", "wo liegt", "wo ist mein", "wo sind meine", "gefunden"),
      "Regalblick: Dinge in Regalen suchen, Funde, Liste"),
+    ("appsdsv", "App-Überwachung", ("app_ueberwachen",), ("app", "apps", "überwach", "ueberwach", "devsven"),
+     "Eigene Apps (devsven.de): neue App zur Überwachung hinzufügen, alle Apps jetzt prüfen"),
     # Sven (15.12.): neue Funktionen einsortieren. Bisher Kern (immer ganz im Prompt), jetzt eigene Bereiche:
     ("pc", "PC-Steuerung", ("pc_",), ("pc", "computer", "rechner", "laptop", "browser", "programm", "lautstärke", "lauter", "leiser",
                                     "medien", "skript", "sperr", "bildschirm", "öffne", "starte", "schließ", "beende"),

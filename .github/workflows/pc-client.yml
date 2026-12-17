@@ -82,6 +82,8 @@ jobs:
         run: python tests/telefon_test.py
       - name: Regalblick (Produktsuche, Einkaufsliste, Attrappe)
         run: python tests/regalblick_test.py
+      - name: App-Überwachung devsven.de (Apps im Detail, Zugänge, Attrappe)
+        run: python tests/dsv_test.py
       - name: Nemotron 3.5 (lokales Modell vor Claude, Selbsttest, Attrappe)
         run: python tests/nemotron_test.py
       - name: KI-Reihenfolge (alle KIs inkl. Nemotron, an/aus, Attrappe)

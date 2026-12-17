@@ -1225,6 +1225,36 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .sys-card .conn-grid { margin: 0; }
   .sys-card .hint { margin: 0; }
   .sys-card .conn-actions { margin: 0; }
+  /* Apps von devsven.de */
+  .dsv-sub { gap: 3px 12px; }
+  .dsv-sub > b { font: 600 10.5px var(--mono); color: var(--accent); text-transform: uppercase; letter-spacing: .04em; flex-basis: 100%; }
+  .dsv-sub span em { font-style: normal; opacity: .75; margin-left: 3px; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dsv-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; font-size: 12px; }
+  .dsv-acts a { color: var(--accent); }
+  .dsv-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .dsv-h { margin: 14px 0 4px; font-size: 13px; }
+  .dsv-zg { display: grid; gap: 6px; margin-top: 6px; }
+  .dsv-proj { border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; }
+  .dsv-proj summary { cursor: pointer; font-weight: 600; }
+  .dsv-proj summary small { color: var(--muted); font: 500 11px var(--mono); margin-left: 6px; }
+  .dsv-zg-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line); }
+  .dsv-zg-n { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+  .dsv-zg-n small { color: var(--muted); font-size: 11.5px; }
+  .dsv-zg-n .dsv-sig { color: var(--warn); }
+  .dsv-zg-w { font: 12px var(--mono); overflow-wrap: anywhere; max-height: 7em; overflow: auto; }
+  .dsv-zg-b { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+  @media (max-width: 640px) { .dsv-zg-row { grid-template-columns: 1fr; } .dsv-zg-b { justify-content: flex-start; } }
+  .jd:has(.dsv-form) { width: min(760px, 95vw); max-height: 92vh; overflow-y: auto; }
+  .dsv-form { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); text-align: left; }
+  .dsv-form label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+  .dsv-form input[type=text], .dsv-form select, .dsv-form textarea { width: 100%; box-sizing: border-box; background: rgba(0,0,0,.35); border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; color: var(--text); font: 500 14px var(--sans); outline: none; }
+  .dsv-form textarea { font: 13px var(--mono); resize: vertical; }
+  .dsv-form :is(input, select, textarea):focus { border-color: var(--accent); }
+  .dsv-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px 12px; }
+  .dsv-checks label { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--text); margin: 0; }
+  .jd:has(.dsv-form) .jd-btns { flex-wrap: wrap; }
+  .jd:has(.dsv-form) .jd-btns button { min-width: 0; letter-spacing: .06em; }
+  .jd-btns .jd-extra { margin-right: auto; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
   .dot.ok, .dot.success { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
   .dot.bad, .dot.failure { background: var(--bad); box-shadow: 0 0 6px var(--bad); }
@@ -2378,7 +2408,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 <template id="tpl-apps">
   <section class="panel" data-panel="apps">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-net"/></svg>App-Systeme</span><button class="small-btn" data-act="sy-refresh" title="Jetzt prüfen"><svg class="i"><use href="#i-refresh"/></svg></button></div>
-    <div class="panel-body"><div class="row-list" id="sy-list"><span class="hint">Lade…</span></div></div>
+    <div class="panel-body"><div class="row-list" id="sy-list"><span class="hint">Lade…</span></div><div class="dsv-bar" id="dsv-bar" hidden><button class="small-btn" data-act="dsv-app-new">+ App</button><button class="small-btn" data-act="dsv-check-all">Alle Apps prüfen</button></div></div>
   </section>
 </template>
 
@@ -3712,6 +3742,24 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li><b>WebDAV / HiDrive</b>: Adresse <code>https://webdav.hidrive.strato.com/</code>, Benutzer und Passwort von HiDrive. WebDAV muss in HiDrive unter Einstellungen → Zugriffsrechte freigeschaltet sein. „Erwartet“ = Mindest-Speicher in GB (optional).</li>
         <li><b>Port</b>: <code>host:port</code>, z. B. für eine Datenbank oder einen Spieleserver.</li>
         <li>„Zertifikat nicht prüfen“ nur bei selbstsignierten Zertifikaten (z. B. AMP ohne eigene Domain) anhaken.</li></ol></details>
+    </div>
+    <h3>Apps von devsven.de</h3>
+    <div class="conn-sec" id="dsv-sec">
+      <label>Jarvis überwacht alle Apps aus der App-Überwachung von devsven.de im Detail (Webseite, API, Datenbank, SSL, Werbung, ads.txt, Google-Login, GitHub-Build, Play Store) und prüft auch nachts alle 5 Minuten. Neue Apps fügst du im Fenster App-Systeme mit „+ App“ hinzu oder per Sprache: „Überwache die neue App Kochbuch unter kochbuch.devsven.de“.</label>
+      <div class="conn-grid">
+        <div><label>Adresse</label><input type="text" id="dsv-url" placeholder="https://devsven.de" autocomplete="off"></div>
+        <div><label>Jarvis-Schlüssel</label><input type="password" id="dsv-key" placeholder="noch nicht eingetragen" autocomplete="new-password"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="dsv-connect">Verbinden</button><button class="small-btn" data-act="dsv-remove">Trennen</button><span class="st" id="dsv-st"></span></div>
+      <details><summary>So bekommst du den Schlüssel</summary><ol>
+        <li>Auf devsven.de anmelden → <b>Interface</b> → <b>Apps</b>.</li>
+        <li>Ganz unten <b>Jarvis-Verbindung</b> aufklappen → <b>Schlüssel erzeugen</b> → <b>Kopieren</b>.</li>
+        <li>Hier einfügen, Adresse <code>https://devsven.de</code> lassen → <b>Verbinden</b>.</li></ol></details>
+      <h4 class="dsv-h">Zugänge (Kopie aus devsven System › Zugänge)</h4>
+      <p class="hint" id="dsv-zg-info">Nach dem Verbinden stehen hier alle Zugänge deiner Apps. Ändern und Hinzufügen geht direkt hier, devsven.de legt vorher eine Sicherung an.</p>
+      <div class="conn-actions"><input type="search" id="dsv-zg-q" placeholder="Zugang suchen …" autocomplete="off" style="flex:1;min-width:140px"><button class="small-btn" data-act="dsv-zg-add">+ Zugang</button><button class="small-btn" data-act="dsv-zg-reload">Neu laden</button></div>
+      <div id="dsv-zg" class="dsv-zg"></div>
+      <div id="dsv-appset" class="dsv-zg"></div>
     </div>
     <h3>Spotify (Jarvis spielt ab)</h3>
     <div class="conn-sec">
@@ -8073,23 +8121,25 @@ async function installApp() {
 }
 /* Jarvis-Dialoge: Rückfragen, Hinweise und Eingaben im HUD-Stil statt der Browser-Fenster.
    jConfirm(text, {ok, cancel, danger, title}) -> Promise<bool>, jPrompt(text, wert) -> Promise<string|null>, jAlert(text) -> Promise */
-function jDialog({ text = "", html = "", title = "", tag = "J.A.R.V.I.S · RÜCKFRAGE", ok = "OK", cancel = "Abbrechen", input = null, danger = false }) {
+function jDialog({ text = "", html = "", title = "", tag = "J.A.R.V.I.S · RÜCKFRAGE", ok = "OK", cancel = "Abbrechen", input = null, danger = false, read = null, mount = null, extra = "" }) {
   return new Promise(res => {
     const bg = document.createElement("div"); bg.className = "jd-bg";
     bg.innerHTML = `<div class="jd${danger ? " danger" : ""}" role="dialog" aria-modal="true"><div class="jd-tag">${escapeHtml(tag)}</div>
       ${title ? `<div class="jd-title">${escapeHtml(title)}</div>` : ""}<div class="jd-text"></div>
       ${input !== null ? '<input class="jd-input" type="text">' : ""}
-      <div class="jd-btns">${cancel ? `<button class="jd-no">${escapeHtml(cancel)}</button>` : ""}<button class="jd-ok">${escapeHtml(ok)}</button></div></div>`;
+      <div class="jd-btns">${extra ? `<button class="jd-extra">${escapeHtml(extra)}</button>` : ""}${cancel ? `<button class="jd-no">${escapeHtml(cancel)}</button>` : ""}<button class="jd-ok">${escapeHtml(ok)}</button></div></div>`;
     const t = bg.querySelector(".jd-text"); if (html) t.innerHTML = html; else t.textContent = text;
     const inp = bg.querySelector(".jd-input"); if (inp) inp.value = input;
     const done = v => { document.removeEventListener("keydown", key, true); bg.remove(); res(v); };
-    const yes = () => done(inp ? inp.value : true), no = () => done(inp ? null : false);
+    const yes = () => done(read ? read(t) : inp ? inp.value : true), no = () => done(inp || read ? null : false);
     const key = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); no(); } else if (e.key === "Enter" && !/^(TEXTAREA|BUTTON)$/.test(e.target.tagName)) { e.preventDefault(); e.stopPropagation(); yes(); } };
     bg.querySelector(".jd-ok").onclick = yes;
     const nb = bg.querySelector(".jd-no"); if (nb) nb.onclick = no;
+    const xb = bg.querySelector(".jd-extra"); if (xb) xb.onclick = () => done("extra");
     bg.onclick = e => { if (e.target === bg) (cancel ? no : yes)(); };
     document.addEventListener("keydown", key, true);
     document.body.appendChild(bg);
+    if (mount) try { mount(t); } catch {}
     try { SFX.play("click"); } catch {}
     setTimeout(() => (inp || bg.querySelector(".jd-ok")).focus(), 30);
     if (inp) inp.select();
@@ -10097,9 +10147,10 @@ async function loadSites() {
 async function loadApps() {
   const box = $("#sy-list"); if (!box) return;
   let j; try { j = await (await fetch("/j/systems", { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
-  if (!j.groups.length) { box.innerHTML = '<span class="hint">Nichts eingetragen. Einstellungen → Zugangsdaten → Apps und Systeme.</span>'; return; }
+  const bar = $("#dsv-bar"); if (bar) bar.hidden = !j.groups.some(g => g.items.some(i => i.type === "devsven"));
+  if (!j.groups.length) { box.innerHTML = '<span class="hint">Nichts eingetragen. Einstellungen → Zugangsdaten → Apps und Systeme oder Apps von devsven.de.</span>'; return; }
   box.innerHTML = j.groups.map(g => `<div class="sys-group ${g.bad.length ? "bad" : ""}"><header><span class="dot ${!g.total ? "" : g.bad.length ? "bad" : g.ok === g.total ? "ok" : ""}"></span>${escapeHtml(g.name)}<small>${g.ok}/${g.total} OK</small></header>` +
-    g.items.map(s => `<div class="site-row"><span class="dot ${s.off || s.ok == null ? "" : s.ok ? "ok" : "bad"}"></span>
+    g.items.map(s => s.type === "devsven_app" ? DSV.row(s) : `<div class="site-row"><span class="dot ${s.off || s.ok == null ? "" : s.ok ? "ok" : "bad"}"></span>
     <span>${s.url && s.type !== "tcp" ? `<a href="${escapeHtml(/^https?:/i.test(s.url) ? s.url : "https://" + s.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${escapeHtml(s.name)}</a>` : escapeHtml(s.name)}
     <small>${escapeHtml(s.type_name)} · ${s.off ? "pausiert" : s.ok == null ? "noch nicht geprüft" : escapeHtml(s.ok ? (s.detail || "ok") + " · " + s.ms + " ms" : s.err || "Fehler")}${s.uptime != null ? " · " + s.uptime + " % in 24 h" : ""}${s.ssl_days != null ? " · Zertifikat " + Math.floor(s.ssl_days) + " T" : ""}</small>
     ${s.sub && s.sub.length ? `<div class="sys-sub">${s.sub.map(x => `<span title="${escapeHtml(x.msg || "")}"><i class="dot ${x.ok ? "ok" : "bad"}"></i>${escapeHtml(x.name)}</span>`).join("")}</div>` : ""}${spark(s.history)}</span>
@@ -10112,6 +10163,7 @@ const SYSED = {
   list: [],
   async load() {
     try { this.list = (await (await fetch("/j/systems/config", { cache: "no-store" })).json()).systems || []; } catch { this.list = []; }
+    this.keep = this.list.filter(x => !this.types[x.type]); this.list = this.list.filter(x => this.types[x.type]);
     this.render();
   },
   card(x, i) {
@@ -10167,9 +10219,9 @@ const SYSED = {
     else if (act === "sy-save") {
       const missing = this.list.filter(x => !x.url);
       if (missing.length) { st.className = "st bad"; st.textContent = "Bei " + missing.length + " Einträgen fehlt die Adresse."; return; }
-      const r = await jpost("/j/systems/config", { systems: this.list }, "PUT");
+      const r = await jpost("/j/systems/config", { systems: this.list.concat(this.keep || []) }, "PUT");
       if (!r.ok) { st.className = "st bad"; st.textContent = "Speichern fehlgeschlagen."; SFX.play("error"); return; }
-      this.list = (await r.json()).systems || []; this.render();
+      this.list = (await r.json()).systems || []; this.keep = this.list.filter(x => !this.types[x.type]); this.list = this.list.filter(x => this.types[x.type]); this.render();
       st.className = "st ok"; st.textContent = "Gespeichert, wird geprüft…"; SFX.play("confirm");
       setTimeout(() => { loadApps(); loadStatus(); }, 5000);
     }
@@ -10178,6 +10230,145 @@ const SYSED = {
 document.addEventListener("change", e => {
   if (e.target.matches && e.target.matches('#sys-ed select[data-k="type"]')) { SYSED.read(); SYSED.render(); }
 });
+
+/* ---------- Apps von devsven.de (Sven 17.12.): Verbindung, Apps verwalten, Zugänge ---------- */
+const DSV = {
+  meta: null, zg: [], appset: [],
+  ST: { ok: "OK", warn: "Warnung", err: "Fehler", aus: "nicht genutzt", "": "noch nicht geprüft" },
+  row(s) {
+    const cls = s.ok == null ? "" : !s.ok ? "bad" : s.warn ? "pending" : "ok";
+    const by = {}; (s.sub || []).forEach(x => (by[x.bereich || "Prüfungen"] = by[x.bereich || "Prüfungen"] || []).push(x));
+    const sub = Object.entries(by).map(([b, xs]) => `<div class="sys-sub dsv-sub"><b>${escapeHtml(b)}</b>${xs.map(x => `<span title="${escapeHtml(x.msg || "")}"><i class="dot ${x.off ? "" : !x.ok ? "bad" : x.warn ? "pending" : "ok"}"></i>${escapeHtml(x.name)}<em>${escapeHtml(x.msg || "")}</em></span>`).join("")}</div>`).join("");
+    const L = s.links || {}, a = (u, t) => u ? `<a href="${escapeHtml(u)}" target="_blank" rel="noopener">${t}</a>` : "";
+    return `<div class="site-row dsv-row" data-dsv-app="${escapeHtml(s.app_id)}"><span class="dot ${cls}"></span>
+    <span>${s.url ? `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${escapeHtml(s.name)}</a>` : escapeHtml(s.name)}
+    <small>${escapeHtml(s.type_name)} · ${s.ok == null ? "noch nicht geprüft" : escapeHtml(s.ok ? (s.detail || "ok") + (s.ms ? " · " + s.ms + " ms" : "") : s.err || "Fehler")}${s.uptime != null ? " · " + s.uptime + " % in 24 h" : ""}${s.online_30 != null ? " · " + String(s.online_30).replace(".", ",") + " % in 30 T" : ""}</small>
+    ${sub}${spark(s.history)}
+    <span class="dsv-acts">${a(L.admin_url, "Admin")}${a(L.github ? "https://github.com/" + L.github + "/actions" : "", "GitHub")}${a(L.store ? "https://play.google.com/store/apps/details?id=" + encodeURIComponent(L.store) : "", "Play Store")}<button class="small-btn" data-act="dsv-check" data-id="${escapeHtml(s.app_id)}">Prüfen</button><button class="small-btn" data-act="dsv-app-edit" data-id="${escapeHtml(s.app_id)}">Bearbeiten</button></span></span>
+    <small>${s.ts ? ago(s.ts) : ""}</small></div>`;
+  },
+  async load() {
+    let c = {}; try { c = await (await fetch("/j/dsv/conn", { cache: "no-store" })).json(); } catch { return; }
+    const u = $("#dsv-url"), k = $("#dsv-key"), st = $("#dsv-st"); if (!u) return;
+    u.value = c.url || "https://devsven.de"; k.value = ""; k.placeholder = c.has_key ? c.key : "noch nicht eingetragen";
+    st.className = "st " + (c.connected ? "ok" : ""); st.textContent = c.connected ? "verbunden" : "nicht verbunden";
+    if (c.connected || c.copy_n) this.loadZg();
+  },
+  async loadZg() {
+    const box = $("#dsv-zg"), info = $("#dsv-zg-info"); if (!box) return;
+    box.innerHTML = '<span class="hint">Lade Zugänge…</span>';
+    let j; try { j = await (await fetch("/j/dsv/zugaenge", { cache: "no-store" })).json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+    this.zg = j.eintraege || []; this.appset = j.app_einstellungen || []; this.live = !!j.live;
+    info.textContent = (j.msg ? j.msg + " " : "") + (this.zg.length ? `${this.zg.length} Zugänge` + (j.ts ? `, Kopie in Jarvis vom ${new Date(j.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}` : "") + "." : "Noch keine Zugänge.");
+    this.renderZg();
+  },
+  renderZg() {
+    const box = $("#dsv-zg"); if (!box) return;
+    const q = ($("#dsv-zg-q").value || "").toLowerCase().trim();
+    const list = this.zg.filter(e => !q || [e.projekt, e.name, e.hinweis].join(" ").toLowerCase().includes(q));
+    const g = {}; list.forEach(e => (g[e.projekt || "Allgemein"] = g[e.projekt || "Allgemein"] || []).push(e));
+    box.innerHTML = Object.keys(g).sort((a, b) => a.localeCompare(b, "de")).map(p => `<details class="dsv-proj" ${q ? "open" : ""}><summary>${escapeHtml(p)} <small>${g[p].length}</small></summary>` +
+      g[p].sort((a, b) => a.name.localeCompare(b.name, "de")).map(e => `<div class="dsv-zg-row" data-zg="${escapeHtml(e.id)}">
+        <div class="dsv-zg-n"><b>${escapeHtml(e.name)}</b>${e.signatur ? ' <small class="dsv-sig" title="Gehört zur App-Signatur">Signatur</small>' : ""}${e.gh_secret ? ` <small title="GitHub-Secret">${escapeHtml(e.gh_repo + " · " + e.gh_secret)}</small>` : ""}${e.hinweis ? `<small>${escapeHtml(e.hinweis)}</small>` : ""}</div>
+        <code class="dsv-zg-w">${e.has_wert ? escapeHtml(e.wert) : "–"}</code>
+        <span class="dsv-zg-b">${e.has_wert ? `<button class="small-btn" data-act="dsv-zg-show">Anzeigen</button><button class="small-btn" data-act="dsv-zg-copy">Kopieren</button>` : ""}${this.live ? `<button class="small-btn" data-act="dsv-zg-edit">Ändern</button><button class="small-btn" data-act="dsv-zg-del">Löschen</button>` : ""}</span></div>`).join("") + "</details>").join("") || '<span class="hint">Nichts gefunden.</span>';
+    const as = $("#dsv-appset");
+    if (as) as.innerHTML = this.appset.length ? '<h4 class="dsv-h">Werbung und Login in den Apps (nur ansehen, ändern auf devsven → System)</h4>' + this.appset.map(a => `<details class="dsv-proj"><summary>${escapeHtml(a.name)}</summary>${a.ok ? Object.entries(a.werte).map(([k, v]) => `<div class="dsv-zg-row"><div class="dsv-zg-n">${escapeHtml(k)}</div><code class="dsv-zg-w">${escapeHtml(v || "–")}</code></div>`).join("") : `<span class="hint">${escapeHtml(a.fehler)}</span>`}</details>`).join("") : "";
+  },
+  async show(id) { const j = await (await jpost("/j/dsv/zugang/show", { id })).json(); return j.ok ? j.wert : null; },
+  zgForm(e) {
+    const isNew = !e.id;
+    return jDialog({ title: isNew ? "Neuer Zugang" : "Zugang ändern", ok: "Speichern", cancel: "Abbrechen",
+      html: `<div class="conn-grid dsv-form">
+        <div><label>Projekt / App</label><input type="text" data-z="projekt" value="${escapeHtml(e.projekt || "")}" list="dsv-proj-list"></div>
+        <div><label>Name</label><input type="text" data-z="name" value="${escapeHtml(e.name || "")}"></div>
+        <div style="grid-column:1/-1"><label>Wert${isNew ? "" : " (leer lassen = bleibt gleich)"}</label><textarea data-z="wert" rows="3" spellcheck="false" placeholder="${isNew ? "" : "unverändert"}"></textarea></div>
+        <div style="grid-column:1/-1"><label>Hinweis</label><input type="text" data-z="hinweis" value="${escapeHtml(e.hinweis || "")}"></div>
+        <datalist id="dsv-proj-list">${[...new Set(this.zg.map(x => x.projekt))].map(p => `<option value="${escapeHtml(p)}">`).join("")}</datalist></div>`,
+      read: root => { const o = {}; root.querySelectorAll("[data-z]").forEach(i => o[i.dataset.z] = i.value); return o; } });
+  },
+  async saveZg(e, st) {
+    let r = await (await jpost("/j/dsv/zugang", { eintrag: e })).json();
+    if (!r.ok && r.signatur) {
+      if (!(await jConfirm(r.msg + " Trotzdem ändern?", { ok: "Trotzdem ändern", danger: true }))) return;
+      r = await (await jpost("/j/dsv/zugang", { eintrag: e, signatur_ok: true })).json();
+    }
+    toast(r.msg || (r.ok ? "Gespeichert." : "Fehler.")); SFX.play(r.ok ? "confirm" : "error");
+    if (r.ok) this.loadZg();
+  },
+  /* ---- App-Formular ---- */
+  async appForm(id) {
+    let m; try { m = await (await fetch("/j/dsv/apps", { cache: "no-store" })).json(); } catch { m = {}; }
+    if (!m.ok) { toast(m.msg || "devsven.de nicht erreichbar."); return; }
+    this.meta = m;
+    const a = (m.apps || []).find(x => x.id === id) || { id: "", name: "", art: "web", pruefungen: (m.standard || {}).web || [] };
+    const F = (k, l, ph) => `<div><label>${l}</label><input type="text" data-a="${k}" value="${escapeHtml(a[k] || "")}" placeholder="${escapeHtml(ph || "")}"></div>`;
+    const html = `<div class="conn-grid dsv-form">
+      ${F("name", "Name", "z. B. Kochbuch")}
+      <div><label>Art</label><select data-a="art">${Object.entries(m.arten || {}).map(([k, v]) => `<option value="${k}" ${k === a.art ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></div>
+      ${F("url", "Adresse (URL)", "https://….devsven.de")}${F("api_url", "Health-Adresse (API)", "/api/health")}
+      ${F("admin_url", "Admin-Seite", "https://…/admin")}${F("github", "GitHub-Repo", "Kirakodo/…")}
+      ${F("store", "Play-Store-Paket", "de.devsven.…")}${F("admob_id", "AdMob-App-ID", "ca-app-pub-…~…")}
+      ${F("werbe_seite", "Seite mit Werbebanner", "leer = Startseite")}${F("adstxt_url", "ads.txt-Adresse", "leer = Adresse/ads.txt")}
+      ${F("login_url", "Google-Login Rückruf", "https://…/api/auth/google/callback")}
+      <div><label>App-Datenbank</label><select data-a="zg"><option value="">– keine –</option>${Object.entries(m.db_apps || {}).map(([k, v]) => `<option value="${k}" ${k === a.zg ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></div>
+      <div style="grid-column:1/-1"><label>Was soll geprüft werden?</label><div class="dsv-checks">${(m.pruefungen || []).map(p => `<label title="${escapeHtml(p.text)}"><input type="checkbox" data-p="${p.key}" ${(a.pruefungen || []).includes(p.key) ? "checked" : ""}>${escapeHtml(p.name)}</label>`).join("")}</div></div>
+      ${F("notiz", "Notiz", "optional")}</div>`;
+    const v = await jDialog({ title: a.id ? a.name + " bearbeiten" : "Neue App überwachen", ok: a.id ? "Speichern und prüfen" : "Hinzufügen und prüfen", cancel: "Abbrechen", html,
+      extra: a.id ? "Nicht mehr überwachen" : "",
+      mount: root => { if (a.id) return; root.querySelector('[data-a="art"]').addEventListener("change", ev => { const std = (m.standard || {})[ev.target.value] || []; root.querySelectorAll("[data-p]").forEach(c => c.checked = std.includes(c.dataset.p)); }); },
+      read: root => { const o = { id: a.id }; root.querySelectorAll("[data-a]").forEach(i => o[i.dataset.a] = i.value.trim()); o.pruefungen = [...root.querySelectorAll("[data-p]:checked")].map(c => c.dataset.p); return o; } });
+    if (v === "extra") {
+      if (!(await jConfirm(`„${a.name}“ nicht mehr überwachen? Der Verlauf bleibt auf devsven gespeichert.`, { ok: "Nicht mehr überwachen", danger: true }))) return;
+      const r = await (await jpost("/j/dsv/app/del", { id: a.id })).json(); toast(r.msg); loadApps(); return;
+    }
+    if (!v || typeof v !== "object") return;
+    toast("Speichere und prüfe…");
+    const r = await (await jpost("/j/dsv/app", { app: v })).json();
+    toast(r.msg || "Fehler."); SFX.play(r.ok ? "confirm" : "error");
+    if (r.ok) loadApps(); else this.appForm(id);
+  },
+  async click(btn) {
+    const act = btn.dataset.act, row = btn.closest(".dsv-zg-row"), zid = row && row.dataset.zg, st = $("#dsv-st");
+    if (act === "dsv-connect") {
+      st.className = "st"; st.textContent = "Verbinde…";
+      const r = await (await jpost("/j/dsv/conn", { url: $("#dsv-url").value.trim(), key: $("#dsv-key").value.trim() })).json();
+      st.className = "st " + (r.ok ? "ok" : "bad"); st.textContent = r.msg; SFX.play(r.ok ? "confirm" : "error");
+      if (r.ok) { this.load(); setTimeout(loadApps, 1500); }
+    } else if (act === "dsv-remove") {
+      if (!(await jConfirm("Verbindung zu devsven.de trennen? Die Kopie der Zugänge bleibt in Jarvis.", { ok: "Trennen", danger: true }))) return;
+      const r = await (await jpost("/j/dsv/conn", { remove: true })).json(); toast(r.msg); this.load(); loadApps();
+    } else if (act === "dsv-zg-reload") this.loadZg();
+    else if (act === "dsv-zg-show") {
+      const code = row.querySelector(".dsv-zg-w");
+      if (btn.dataset.on) { code.textContent = (this.zg.find(e => e.id === zid) || {}).wert || ""; btn.textContent = "Anzeigen"; delete btn.dataset.on; return; }
+      const w = await this.show(zid); if (w == null) return; code.textContent = w; btn.textContent = "Verbergen"; btn.dataset.on = "1";
+      setTimeout(() => { if (btn.dataset.on) btn.click(); }, 60000);
+    } else if (act === "dsv-zg-copy") {
+      const w = await this.show(zid); if (w == null) return;
+      try { await navigator.clipboard.writeText(w); toast("Kopiert."); } catch { toast("Kopieren nicht möglich, bitte Anzeigen nutzen."); }
+    } else if (act === "dsv-zg-add" || act === "dsv-zg-edit") {
+      if (!this.live) { toast("devsven.de ist nicht verbunden oder nicht erreichbar."); return; }
+      const e = act === "dsv-zg-add" ? {} : this.zg.find(x => x.id === zid) || {};
+      const v = await this.zgForm(e); if (!v || typeof v !== "object") return;
+      if (!v.name.trim()) { toast("Bitte einen Namen eintragen."); return; }
+      const out = { id: e.id || "", projekt: v.projekt, name: v.name, hinweis: v.hinweis }; if (v.wert !== "" || !e.id) out.wert = v.wert;
+      this.saveZg(out);
+    } else if (act === "dsv-zg-del") {
+      const e = this.zg.find(x => x.id === zid) || {};
+      if (!(await jConfirm(`Zugang „${e.name}“ (${e.projekt || "Allgemein"}) löschen? devsven.de legt vorher eine Sicherung an.`, { ok: "Löschen", danger: true }))) return;
+      const r = await (await jpost("/j/dsv/zugang/del", { id: zid })).json(); toast(r.msg); if (r.ok) this.loadZg();
+    } else if (act === "dsv-app-new") this.appForm("");
+    else if (act === "dsv-app-edit") this.appForm(btn.dataset.id);
+    else if (act === "dsv-check" || act === "dsv-check-all") {
+      btn.disabled = true; toast(act === "dsv-check" ? "Prüfe…" : "Prüfe alle Apps (dauert bis zu einer Minute)…");
+      const r = await (await jpost("/j/dsv/check", act === "dsv-check" ? { id: btn.dataset.id } : {})).json();
+      btn.disabled = false; if (!r.ok) toast(r.msg); loadApps();
+    }
+  },
+};
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('[data-act^="dsv-"]'); if (b) { e.preventDefault(); DSV.click(b); } });
+document.addEventListener("input", e => { if (e.target.id === "dsv-zg-q") DSV.renderZg(); });
 
 /* ---------- GitHub ---------- */
 const REV = { APPROVED: "✓ freigegeben", CHANGES_REQUESTED: "± Änderungen", COMMENTED: "💬", DISMISSED: "verworfen" };
@@ -10460,7 +10651,7 @@ const STR = {
 };
 $("#st-file")?.addEventListener("change", e => { const f = e.target.files && e.target.files[0]; if (f) STR.upload(f); });
 const _connLoad = CONN.load.bind(CONN);
-CONN.load = async function (quiet) { await _connLoad(quiet); if (!CONN.data) return; await CONN2.load(); SYSED.load(); OD.load(); SP.load(); STR.load(); };
+CONN.load = async function (quiet) { await _connLoad(quiet); if (!CONN.data) return; await CONN2.load(); SYSED.load(); DSV.load(); OD.load(); SP.load(); STR.load(); };
 
 async function loadStatus() {
   try { P2.status = await (await fetch("/j/status", { cache: "no-store" })).json(); autoShowPanels(P2.status); } catch {}
@@ -21976,7 +22167,7 @@ const SETX = (() => {
     ["Nachrichten und Telefon", ["whatsapp", "sms", "telefon"]],
     ["Mail und Kalender", ["e-mail-konten", "google kalender", "kalender (private"]],
     ["Smart Home", ["home assistant", "ruview"]],
-    ["Internet und Dienste", ["weathernow", "regalblick", "github", "apps und systeme"]],
+    ["Internet und Dienste", ["weathernow", "regalblick", "github", "apps und systeme", "apps von devsven"]],
     ["Medien und Kreatives", ["spotify", "filme", "onedrive", "3d-scan", "avatar"]],
     ["Server", ["amp-steuerung", "root-server"]],
   ];
