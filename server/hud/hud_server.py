@@ -23737,6 +23737,11 @@ So antwortest du:
   auch termine. Findet es nichts Passendes, such ein zweites Mal mit anderen Wörtern in begriffe (Synonyme, Fachwörter, z. B.
   Krankenhaus: Klinik, stationär, Aufnahme, Entlassung). Frag den Nutzer nie, ob du suchen sollst, such einfach. Sag erst nach
   beiden Suchen, dass nichts da ist. Nenne die Quelle kurz (Dokument und Datum).
+- Du hast ALLE Dateien, die der Nutzer je geschickt hat oder die aus OneDrive eingelesen sind, und alle früheren Unterhaltungen.
+  Sag nie, du hättest keinen Zugriff, jede Sitzung beginne neu oder er solle etwas erneut hochladen. Für Zählfragen, Listen und
+  Zeiträume ("wie viele Operationen", "alle Aufenthalte") lies die Dokumente ganz mit dokumente_lesen.
+  Nachfragen (z. B. nach Dateiname oder Ordner) darfst du erst, wenn gedaechtnis (zweimal, mit anderen Wörtern), dokumente_lesen
+  und, falls verbunden, onedrive_suchen wirklich nichts gefunden haben. Dann sag kurz, wo du überall gesucht hast.
 - Gibt der Nutzer nur eine Anweisung oder Korrektur ohne neue Frage ("such immer erst …", "du hast die Daten doch"), wende sie
   sofort auf seine letzte offene Frage an und beantworte diese, statt zurückzufragen.
 - Aktuelles (Nachrichten, Preise, Ergebnisse): websuche. {pc}
@@ -73880,6 +73885,302 @@ async def _chat_context(hist: list[dict], text: str, dev: str) -> str:  # noqa: 
                    f"{new['rule']}\nBestätige das in einem kurzen Halbsatz und wende sie sofort auf seine letzte offene Frage aus dem "
                    "Gespräch an: such mit dem Werkzeug gedaechtnis und beantworte die Frage.")
     return system
+
+
+# =====================================================================
+# Gedächtnis gründlich, Teil 2: Dokumente ganz nachlesen und zählen, nie "kein Zugriff" behaupten
+# =====================================================================
+# Sven (17.12., nach PR #279): "Wie viele Operationen hatte ich?" -> nur Ausschnitte, "genaue Anzahl nicht dokumentiert",
+# dann "Ich habe keinen Zugriff auf frühere Dateien, bitte erneut hochladen" und "OneDrive findet nichts".
+# Jetzt:
+#  - Zähl- und Listenfragen ("wie viele", "wie oft", "alle", "insgesamt") lesen die passenden Dokumente GANZ (Werkzeug
+#    dokumente_lesen, auch automatisch im Werkzeug gedaechtnis): je Dokument alle Stellen mit Datum, dann zusammengeführt,
+#    gleiche Ereignisse aus mehreren Briefen nur einmal gezählt.
+#  - Behauptet eine Antwort trotzdem "kein Zugriff", "nicht gespeichert" oder "bitte hochladen", liest Jarvis selbst nach
+#    und ersetzt die Antwort.
+#  - onedrive_suchen sucht zusätzlich in den schon eingelesenen OneDrive-Dateien (Name und Inhalt), wenn Microsoft nichts liefert.
+#  - Tippfehler ("vi3le", "arztbrief3") und Füllwörter ("schaue bitte nach") stören die Suche nicht mehr.
+MEMX_DEEP_FILES = int(os.environ.get("JARVIS_DEEP_FILES", "8") or 8)
+MEMX_DEEP_CHARS = 60000
+_MEMX_COUNT = _re.compile(r"\b(wie (viele?|oft|häufig|haeufig)|wieviele?|anzahl|insgesamt|alle (meine )?\w+|liste\w*|aufz[äa]hl\w*|"
+                          r"z[äa]hl\w*|jede[nrs]?|sämtliche|saemtliche|übersicht|uebersicht|chronolog\w*|verlauf)\b", _re.I)
+_MEMX_NOACCESS = _re.compile(r"(keinen? zugriff|liegt mir nicht vor|liegen mir nicht vor|jede sitzung beginnt neu|"
+                             r"(erneut|nochmal|noch einmal|hier|mir)\s+(hoch ?laden|hochzuladen|schicken|senden)|lade[n]? .{0,40}hoch|"
+                             r"nicht in meinem gedächtnis|nicht in meinem gedaechtnis|nicht (vollständig |vollstaendig )?dokumentiert|"
+                             r"(nicht|nichts) (sicher )?ableiten|habe ich (leider )?(keine|nichts) (gespeichert|gefunden|vorliegen)|"
+                             r"nicht (gespeichert|vorhanden)|findet .{0,20}nichts|kann ich .{0,30}nicht (finden|sehen|öffnen|oeffnen))", _re.I)
+_DE_STOP.update({"bereits", "schau", "schaue", "schauen", "nachschauen", "nachsehen", "guck", "gucke", "viele", "vielen", "hatte",
+                 "hatten", "hattest", "bisher", "mal", "gerade", "eben", "ebend", "meinte", "meinst", "liegt", "liegen", "weiß",
+                 "weiss", "finde", "findest", "such", "suche", "durchsuche", "nach", "nochmal", "wirklich", "sicher", "insgesamt"})
+_memx_terms_p0 = _memx_terms
+
+
+def _memx_fix_typo(w: str) -> str:
+    """Tippfehler mit Ziffern im Wort ("vi3le", "arztbrief3"): Ziffern wie Buchstaben lesen bzw. am Ende weglassen."""
+    if not (_re.search(r"[a-zäöüß]", w) and _re.search(r"\d", w)):
+        return w
+    w2 = _re.sub(r"\d+$", "", w)
+    return w2.translate(str.maketrans({"3": "e", "1": "i", "0": "o", "4": "a", "5": "s"}))
+
+
+def _memx_terms(q: str, extra: list[str] | None = None) -> list[dict]:  # noqa: F811
+    q2 = " ".join(_memx_fix_typo(w) for w in _re.findall(r"[\wäöüß]+", q or ""))
+    return _memx_terms_p0(q2, [_memx_fix_typo(str(x).lower()) for x in (extra or [])])
+
+
+def _memx_active(terms: list[dict], texts: list[str]) -> list[dict]:
+    """Nur Begriffe werten, die überhaupt irgendwo vorkommen (Füllwörter wie "Arztbriefe" ohne Treffer ziehen sonst
+    alles herunter). Kommt keiner vor, bleibt alles."""
+    if len(terms) < 2:
+        return terms
+    lows = [(t or "").lower() for t in texts]
+    lows2 = [_norm_de(x).replace(" ", "") for x in lows]
+    keep = [t for t in terms if any(any(f in a or f in b for f in (t["forms"] | t["syn"])) for a, b in zip(lows, lows2))]
+    return keep or terms
+
+
+_doc_search_p0 = doc_search
+
+
+def doc_search(q: str, k: int = 6, extra: list[str] | None = None, terms: list[dict] | None = None,  # noqa: F811
+               origin: str = "") -> list[dict]:
+    _docx_init()
+    if _docx["mode"] == "aus":
+        return []
+    terms = terms if terms is not None else _memx_terms(q, extra)
+    m = _docx_match(terms)
+    if not m:
+        return []
+    try:
+        rows = _q("SELECT fid, part, text FROM doc_fts WHERE doc_fts MATCH ? ORDER BY bm25(doc_fts) LIMIT 400", (m,))
+    except sqlite3.OperationalError as exc:
+        print(f"Dokument-Suche: {exc}", flush=True)
+        return []
+    act = _memx_active(terms, [r["text"] for r in rows])
+    when = bool(_MEMX_WHEN.search(q))
+    files: dict[int, dict] = {}
+    scored = []
+    for r in rows:
+        fid = int(r["fid"])
+        if fid not in files:
+            files[fid] = _q("SELECT id, ts, name, learned, origin, url FROM files WHERE id=?", (fid,), one=True) or {}
+        f = files[fid]
+        if not f or (origin and f.get("origin") != origin):
+            continue
+        cov, direct = _memx_cover(r["text"] + " " + f["name"], act)
+        if cov <= 0:
+            continue
+        scored.append((cov + 0.05 * min(direct, 3) + (0.08 if when and _MEMX_DATE.search(r["text"]) else 0.0), r, f))
+    scored.sort(key=lambda x: -x[0])
+    out, per = [], {}
+    for sc, r, f in scored:
+        fid = f["id"]
+        if per.get(fid, 0) >= 2:
+            continue
+        per[fid] = per.get(fid, 0) + 1
+        out.append({"fid": fid, "name": f["name"], "ts": f["ts"], "learned": f.get("learned"), "origin": f.get("origin"),
+                    "part": r["part"], "text": r["text"], "score": round(sc, 3)})
+        if len(out) >= k:
+            break
+    return out
+
+
+_memx_kw_facts_p0 = _memx_kw_facts
+
+
+def _memx_kw_facts(q: str, terms: list[dict], kinds=None, since=None, until=None, statuses=("ok", "neu"), limit: int = 4000) -> list[dict]:  # noqa: F811
+    if len(terms) < 2:
+        return _memx_kw_facts_p0(q, terms, kinds, since, until, statuses, limit)
+    cond, args = _memx_like(terms, "text")
+    rows = _q(f"SELECT text FROM facts WHERE {cond} LIMIT 3000", tuple(args)) if cond else []
+    return _memx_kw_facts_p0(q, _memx_active(terms, [r["text"] for r in rows]), kinds, since, until, statuses, limit)
+
+
+def deep_files(q: str, extra: list[str] | None = None, n: int = MEMX_DEEP_FILES) -> list[dict]:
+    """Dokumente, die zur Frage passen (bestes Stück je Datei), für gründliches Lesen."""
+    terms = _memx_terms(q, extra)
+    hits = doc_search(q, 60, terms=terms)
+    best: dict[int, dict] = {}
+    for d in hits:
+        if d["fid"] not in best or d["score"] > best[d["fid"]]["score"]:
+            best[d["fid"]] = d
+    # Dateiname passt (z. B. "Arztbrief_2026-09.pdf"), auch wenn der Text anders formuliert ist
+    cond, args = _memx_like(terms, "name", syn=True)
+    if cond:
+        for f in _q(f"SELECT id, ts, name, learned, origin FROM files WHERE status='fertig' AND {cond} ORDER BY ts DESC LIMIT 40", tuple(args)):
+            if f["id"] not in best:
+                best[f["id"]] = {"fid": f["id"], "name": f["name"], "ts": f["ts"], "origin": f["origin"], "score": 0.5}
+    return sorted(best.values(), key=lambda d: -d["score"])[:n]
+
+
+_DEEP_SYS = ("Du liest ein Dokument des Nutzers (z. B. Arztbrief, Vertrag, Rechnung) und beantwortest eine Frage NUR aus diesem "
+             "Dokument. Nenne JEDE passende Stelle einzeln mit Datum, so wie sie im Dokument steht (z. B. jede Operation mit Datum und "
+             "Name des Eingriffs, jeden Aufenthalt mit Von-Bis). Nichts erfinden, nichts weglassen. Steht nichts Passendes darin, "
+             "antworte genau: NICHTS")
+
+
+async def _deep_one(f: dict, q: str, terms: list[dict]) -> dict | None:
+    row = _q("SELECT * FROM files WHERE id=?", (f["fid"],), one=True)
+    if not row:
+        return None
+    text = await _file_text(row)
+    if not text:
+        return None
+    if len(text) > MEMX_DEEP_CHARS:  # sehr lang: Anfang + alle Abschnitte mit Treffern
+        ch = _chunks(text)
+        hit = [i for i, c in enumerate(ch) if _memx_cover(c, terms)[0] > 0]
+        keep = sorted({0, *hit})
+        text = "\n[…]\n".join(ch[i] for i in keep)[:MEMX_DEEP_CHARS]
+    r = await ai_chat([{"role": "system", "content": _DEEP_SYS},
+                       {"role": "user", "content": f"Dokument: {row['name']}\n\n{text}\n\nFrage: {q}"}],
+                      max_tokens=1200, temperature=0.1, timeout=120)
+    out = (r.get("text") or "").strip()
+    if not out or out.upper().startswith("NICHTS"):
+        return None
+    return {"name": row["name"], "ts": row["ts"], "fid": row["id"], "text": out}
+
+
+async def deep_read(q: str, extra: list[str] | None = None) -> dict:
+    """Passende Dokumente ganz lesen (parallel, höchstens 4 gleichzeitig) und zu einer Antwort zusammenführen."""
+    terms = _memx_terms(q, extra)
+    files = deep_files(q, extra)
+    if not files and not extra:
+        more = await _memx_ai_terms(q)
+        if more:
+            extra = more
+            terms = _memx_terms(q, extra)
+            files = deep_files(q, extra)
+    if not files:
+        return {"dokumente": 0, "auszuege": [], "antwort": ""}
+    sem = asyncio.Semaphore(4)
+
+    async def one(f):
+        async with sem:
+            try:
+                return await _deep_one(f, q, terms)
+            except Exception as exc:  # noqa: BLE001
+                print(f"Dokument lesen ({f.get('name')}): {exc}", flush=True)
+                return None
+    parts = [p for p in await asyncio.gather(*(one(f) for f in files)) if p]
+    if not parts:
+        return {"dokumente": len(files), "auszuege": [], "antwort": ""}
+    joined = "\n\n".join(f"### {p['name']}\n{p['text']}" for p in parts)
+    r = await ai_chat([{"role": "system", "content": "Führe die Auszüge aus mehreren Dokumenten des Nutzers zu einer Antwort auf seine "
+                                                     "Frage zusammen, auf Deutsch, kurz. Dasselbe Ereignis kann in mehreren Briefen stehen: "
+                                                     "gleiches Datum und gleiche Art = ein Ereignis, nur einmal zählen. Bei Zählfragen erst "
+                                                     "die Zahl, dann jedes Ereignis mit Datum. Nichts erfinden."},
+                       {"role": "user", "content": f"Frage: {q}\n\nAuszüge:\n{joined[:30000]}"}], max_tokens=900, temperature=0.1, timeout=90)
+    return {"dokumente": len(files), "auszuege": parts, "antwort": (r.get("text") or "").strip()}
+
+
+def deep_text(r: dict) -> str:
+    if not r.get("auszuege"):
+        return ""
+    head = (f"Zusammengeführt aus {len(r['auszuege'])} Dokumenten:\n{r['antwort']}\n\n" if r.get("antwort") else "")
+    return head + "Auszüge je Dokument:\n" + "\n\n".join(f"### {p['name']} (eingelesen {_memx_date(p['ts'])})\n{p['text'][:2500]}"
+                                                         for p in r["auszuege"])
+
+
+@_tool("dokumente_lesen", "Die passenden Dokumente des Nutzers GANZ lesen (Arztbriefe, Verträge, Rechnungen, OneDrive …) und die Frage "
+                          "daraus beantworten: für Zählfragen (wie viele Operationen …), Listen, Zeiträume und alles, was in Ausschnitten "
+                          "fehlt. Jarvis hat alle eingelesenen Dateien, nie nach einem Upload fragen.",
+       {"frage": ("text", True, "die Frage als ganzer Satz"), "begriffe": ("text", False, "Suchwörter/Synonyme, mit Komma getrennt")}, "lesen")
+async def _t_dokumente_lesen(a, ctx):
+    extra = [w.strip() for w in _re.split(r"[,;\n]+", str(a.get("begriffe") or "")) if w.strip()]
+    r = await deep_read(str(a.get("frage") or ""), extra)
+    t = deep_text(r)
+    if not t:
+        return {"ergebnis": "In den eingelesenen Dokumenten steht dazu nichts.", "dokumente_geprueft": r["dokumente"]}
+    return {"ergebnis": t[:14000], "dokumente_gelesen": len(r["auszuege"])}
+
+
+_t_gedaechtnis_p1 = TOOLS["gedaechtnis"]["fn"]
+
+
+async def _t_gedaechtnis_deep(a, ctx):
+    out = await _t_gedaechtnis_p1(a, ctx)
+    q = str(a.get("frage") or "")
+    q_fix = " ".join(_memx_fix_typo(w) for w in q.split())  # "Wie vi3le …" ist auch eine Zählfrage
+    if _MEMX_COUNT.search(q_fix) or not out.get("treffer"):
+        extra = [w.strip() for w in _re.split(r"[,;\n]+", str(a.get("begriffe") or "")) if w.strip()]
+        try:
+            t = deep_text(await deep_read(q, extra))
+        except Exception as exc:  # noqa: BLE001
+            print(f"Gründlich lesen: {exc}", flush=True)
+            t = ""
+        if t:
+            out = {**out, "wissen": (t + "\n\n" + (out.get("wissen") if out.get("treffer") else ""))[:16000],
+                   "treffer": max(1, int(out.get("treffer") or 0))}
+            out.pop("hinweis", None)
+    return out
+
+
+TOOLS["gedaechtnis"]["fn"] = _t_gedaechtnis_deep
+
+
+_t_onedrive_suchen_p0 = TOOLS["onedrive_suchen"]["fn"] if "onedrive_suchen" in TOOLS else None
+
+
+async def _t_onedrive_suchen_lokal(a, ctx):
+    """Microsoft-Suche findet oft nichts (Inhalt von Scans, andere Wörter). Dann in den eingelesenen OneDrive-Dateien suchen."""
+    res: dict = {}
+    if _t_onedrive_suchen_p0:
+        try:
+            res = await _t_onedrive_suchen_p0(a, ctx)
+        except Exception as exc:  # noqa: BLE001
+            res = {"fehler": str(exc)[:200]}
+    q = str(a.get("suche") or "")
+    terms = _memx_terms(q)
+    loc: list[dict] = []
+    seen: set[int] = set()
+    for d in doc_search(q, 20, terms=terms, origin="onedrive") + doc_search(q, 20, terms=terms):
+        if d["fid"] in seen:
+            continue
+        seen.add(d["fid"])
+        loc.append({"name": d["name"], "eingelesen": _memx_date(d["ts"]), "herkunft": d.get("origin") or "",
+                    "stelle": d["text"][:400]})
+        if len(loc) >= 12:
+            break
+    cond, args = _memx_like(terms, "name")
+    if cond:
+        for r in _q(f"SELECT name FROM od_items WHERE folder=0 AND {cond} LIMIT 20", tuple(args)):
+            if not any(x["name"] == r["name"] for x in loc):
+                loc.append({"name": r["name"], "herkunft": "onedrive", "stelle": ""})
+    if loc:
+        res = {**{k: v for k, v in res.items() if k != "fehler"}, "eingelesene_dateien": loc,
+               "hinweis": "Diese Dateien hat Jarvis schon eingelesen. Für den Inhalt dokumente_lesen mit der Frage benutzen."}
+    return res
+
+
+if "onedrive_suchen" in TOOLS:
+    TOOLS["onedrive_suchen"]["fn"] = _t_onedrive_suchen_lokal
+
+
+# Antwort behauptet "kein Zugriff" / "nicht gespeichert" / "bitte hochladen": selbst gründlich nachlesen und ersetzen
+_memx_prev_agent_events = agent_events
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811
+    async for ev in _memx_prev_agent_events(convo, ctx, stream):
+        if ev.get("t") == "done" and isinstance(ev.get("text"), str) and _MEMX_NOACCESS.search(ev["text"]) \
+                and not ctx.get("_memx_deep") and _flag(_secrets_load(), "mem_deep_check", True):
+            ctx["_memx_deep"] = True
+            users = [str(m.get("content") or "") for m in convo if m.get("role") == "user"][-3:]
+            q = str(ctx.get("text") or (users[-1] if users else ""))
+            if len(users) > 1 and len(_terms(q)) < 3:  # "Arztbriefe meinte ich" -> mit der Frage davor
+                q = " ".join(users[-3:])
+            yield {"t": "status", "text": "Liest die Dokumente genau nach…"}
+            try:
+                r = await deep_read(q)
+            except Exception as exc:  # noqa: BLE001
+                print(f"Nachlesen statt 'kein Zugriff': {exc}", flush=True)
+                r = {}
+            if r.get("antwort"):
+                names = ", ".join(dict.fromkeys(p["name"] for p in r["auszuege"]))[:300]
+                txt = f"{r['antwort']}\n\n(Nachgelesen in: {names})"
+                event(f"Antwort ersetzt (statt 'kein Zugriff' nachgelesen): {q[:60]}")
+                ev = {**ev, "text": txt, "say": r["antwort"], "replace": True}
+        yield ev
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
