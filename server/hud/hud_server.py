@@ -74697,11 +74697,13 @@ async def _dc_play_next(p: dict, nachricht: bool = True) -> None:
     elif prev and p.get("loop") == "liste":
         p["queue"].append(prev)
     p["_skip"] = False
+    p.pop("letzter_fehler", None)
     while p["queue"]:
         t = p["queue"].pop(0)
         try:
             info = await asyncio.to_thread(_dc_stream_sync, t)
         except Exception as exc:  # noqa: BLE001
+            p["letzter_fehler"] = str(exc)[:180]
             await _dc_say(p, f"⚠️ {str(exc)[:180]}")
             continue
         t.update(titel=t.get("titel") if t.get("spotify") else (info.get("titel") or t.get("titel")), dauer=info.get("dauer") or t.get("dauer"),
@@ -74919,7 +74921,8 @@ async def dc_play(query: str, bot: str = "", server: str = "", kanal: str = "", 
     await _dc_play_next(p)
     cur = p.get("cur") or {}
     if not cur:
-        return {"fehler": f"„{was}“ ließ sich nicht abspielen."}
+        grund = p.pop("letzter_fehler", "")
+        return {"fehler": f"„{was}“ ließ sich nicht abspielen." + (f" Grund: {grund}" if grund else "")}
     extra = f" (+{len(p['queue'])} weitere)" if p["queue"] else ""
     return {"ok": True, "meldung": f"Spiele {cur.get('titel') or was}{extra} auf „{b.get('name')}“ in {g.name} › {ch.name}.", "titel": cur.get("titel") or was}
 
