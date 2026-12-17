@@ -95,6 +95,8 @@ jobs:
           bash tests/android_gplay_ctl_test.sh
       - name: Fragen zum Verlauf (gezielt suchen, kurzer Kontext, keine abgeschnittenen Antworten)
         run: python tests/verlauf_test.py
+      - name: Gedächtnis findet Gelerntes (Synonyme, alle Einträge, Dokument-Volltext, andere Unterhaltungen, Chat-Dateien lernen)
+        run: python tests/gedaechtnis_suche_test.py
       - name: Rabbit R1 umflashen (nachgebauter R1, Sicherung, Wiederherstellen, Einmal-Anmeldung)
         if: runner.os == 'Linux'
         run: python tests/r1_test.py
