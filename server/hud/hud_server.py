@@ -7277,7 +7277,9 @@ FACT_KINDS = {"fakt": "Fakt", "vorliebe": "Vorliebe", "person": "Person", "proje
 _DE_STOP = {"der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "und", "oder", "aber", "ist", "sind", "war",
             "was", "wer", "wie", "wo", "wann", "warum", "weißt", "weisst", "du", "über", "ueber", "von", "zu", "mit", "mir", "mich",
             "ich", "mein", "meine", "meinen", "hast", "habe", "hat", "für", "fuer", "auf", "aus", "bei", "noch", "schon", "alles",
-            "jarvis", "bitte", "kannst", "sag", "sage", "nicht", "auch", "dass", "sich", "sie", "ihr", "wir", "uns", "dir", "dich"}
+            "jarvis", "bitte", "kannst", "sag", "sage", "nicht", "auch", "dass", "sich", "sie", "ihr", "wir", "uns", "dir", "dich",
+            # Fragewörter für Zeiträume ("von wann bis wann"): sonst zählt "bis" als halbe Frage und echte Treffer fallen ab
+            "bis", "seit", "lange", "welche", "welcher", "welches", "welchen", "nochmal", "eigentlich", "genau", "denn", "gewesen"}
 
 
 def _terms(q: str) -> list[str]:
@@ -7708,9 +7710,14 @@ def _build_graph() -> dict:
 _LEARN_SYS = ("Du pflegst das Langzeitgedächtnis eines persönlichen Assistenten. Lies das Gespräch und gib nur dauerhafte, "
               "nützliche Fakten über den Nutzer zurück: Vorlieben, Gewohnheiten, Personen in seinem Umfeld, Projekte, Pläne, "
               "Termine in der Zukunft, wichtige Entscheidungen. Nichts Flüchtiges (Uhrzeit, Wetter, Timer, Smalltalk), "
-              "nichts, was nur Jarvis gesagt hat, ohne dass der Nutzer es bestätigt. Jeder Fakt ist ein kurzer, eigenständiger "
+              "nichts, was nur Jarvis gesagt hat, ohne dass der Nutzer es bestätigt. Was Jarvis aus Dokumenten, Mails, Kalender oder "
+              "anderen Daten des Nutzers vorgelesen oder herausgesucht hat (z. B. Aufnahme- und Entlassungsdaten aus Arztbriefen, "
+              "Diagnosen, Beträge, Fristen), sind dagegen Fakten: nimm sie mit Datum und Quelle auf. Jeder Fakt ist ein kurzer, eigenständiger "
               "Satz auf Deutsch in der dritten Person („Der Nutzer …“). Antworte nur als JSON: "
               '{"facts":[{"text":"…","kind":"fakt|vorliebe|person|projekt|plan"}]}. Ohne Dauerhaftes: {"facts":[]}')
+
+
+DOCFACTS_PER_RUN = max(1, int(os.environ.get("JARVIS_DOCFACTS_PER_RUN", "6") or 6))  # vorher fest 2 je 5 Minuten
 
 
 async def learn_once() -> dict:
@@ -7744,7 +7751,7 @@ async def learn_once() -> dict:
                 break  # keine KI erreichbar: naechstes Mal
             out["docs"] += 1
             out["facts"] += n
-            if out["docs"] >= 2:
+            if out["docs"] >= DOCFACTS_PER_RUN:
                 break
     # Frueher unlesbare Dateien (z. B. gescannte PDFs von vor der Scan-Erkennung) erneut versuchen: je Lauf 1, je Datei hoechstens 3x
     tries = {str(k): v for k, v in (_kv_get("unread_retry", {}) or {}).items()}
@@ -7770,16 +7777,22 @@ async def learn_once() -> dict:
     if sum(1 for m in msgs if m["role"] == "user") == 0:
         _kv_set("learn_msg", msgs[-1]["id"])
         return out
-    convo = "\n".join(f"{'Nutzer' if m['role'] == 'user' else 'Jarvis'}: {m['content'][:600]}" for m in msgs)
-    r = await ai_chat([{"role": "system", "content": _LEARN_SYS}, {"role": "user", "content": convo[-12000:]}],
-                      max_tokens=600, temperature=0.1, external=(mode != "lokal"), json_mode=True, timeout=90)
-    if r.get("error") and not r.get("text"):
+    # Vorher: jede Nachricht auf 600 Zeichen gekuerzt (Daten aus vorgelesenen Arztbriefen fielen weg) und nach drei
+    # Fehlversuchen wurde das Paket uebersprungen, also nie gelernt. Jetzt laenger, und ohne KI wird spaeter erneut versucht.
+    convo = "\n".join(f"{'Nutzer' if m['role'] == 'user' else 'Jarvis'}: {m['content'][:2500]}" for m in msgs)
+    r = await ai_chat([{"role": "system", "content": _LEARN_SYS}, {"role": "user", "content": convo[-30000:]}],
+                      max_tokens=2000, temperature=0.1, external=(mode != "lokal"), json_mode=True, timeout=120)
+    if not r.get("text"):
         _kv_set("learn_fail", int(_kv_get("learn_fail", 0) or 0) + 1)
-        if int(_kv_get("learn_fail", 0)) < 3:
+        return out  # nichts ueberspringen: naechster Lernlauf versucht dasselbe Paket noch einmal
+    d = _ai_json(r.get("text", ""))
+    if not isinstance(d, dict):
+        _kv_set("learn_fail", int(_kv_get("learn_fail", 0) or 0) + 1)
+        if int(_kv_get("learn_fail", 0)) < 5:
             return out
+        d = {}
     _kv_set("learn_fail", 0)
-    d = _ai_json(r.get("text", "")) or {}
-    for f in (d.get("facts") or [])[:12]:
+    for f in (d.get("facts") or [])[:30]:
         if not isinstance(f, dict):
             continue
         txt = str(f.get("text", "")).strip()
@@ -8827,6 +8840,9 @@ _DOC_FACTS_SYS = ("Du pflegst das Langzeitgedächtnis eines persönlichen Assist
 _SECRET_RE = _re.compile(r"\b(passwort|kennwort|pin|tan|iban|kartennummer)\b|\b[A-Z]{2}\d{2}(?:\s?\w{4}){3,}", _re.I)
 
 
+DOCFACTS_PARTS = max(1, int(os.environ.get("JARVIS_DOCFACTS_PARTS", "6") or 6))
+
+
 def _docfacts_done() -> set:
     return {int(x) for x in (_kv_get("docfacts_done", []) or []) if str(x).isdigit()}
 
@@ -8843,22 +8859,29 @@ async def _file_facts(f: dict, text: str = "") -> int | None:
     if not text or len(text.strip()) < 40:
         _docfacts_mark(f["id"])
         return 0
-    r = await ai_chat([{"role": "system", "content": _DOC_FACTS_SYS},
-                       {"role": "user", "content": f"Datei: {f['name']}\n\n{text[:20000]}"}],
-                      max_tokens=4000, temperature=0.1, json_mode=True, timeout=150,
-                      external=(_secrets_load().get("mem_learn") or "extern").lower() != "lokal")
-    if not r.get("text"):
-        return None
-    d = _ai_json(r.get("text", "")) or {}
-    n = 0
-    for i, x in enumerate((d.get("facts") or [])[:60]):
-        if not isinstance(x, dict):
-            continue
-        txt = str(x.get("text", "")).strip()
-        if len(txt) < 8 or _SECRET_RE.search(txt):
-            continue
-        if fact_add(txt, str(x.get("kind", "fakt")), f["name"], f"file:{f['id']}#f{i}", "ok", f["ts"], unique_ref=True):
-            n += 1
+    # Vorher: nur die ersten 20000 Zeichen -> bei langen Dokumenten (mehrere Arztbriefe in einem Scan) fehlte der Rest.
+    # Jetzt das ganze Dokument in Teilen (bis DOCFACTS_PARTS x 20000 Zeichen).
+    n, got = 0, False
+    parts = [text[i:i + 20000] for i in range(0, min(len(text), DOCFACTS_PARTS * 20000), 20000)] or [text]
+    for p, part in enumerate(parts):
+        head = f"Datei: {f['name']}" + (f" (Teil {p + 1} von {len(parts)})" if len(parts) > 1 else "")
+        r = await ai_chat([{"role": "system", "content": _DOC_FACTS_SYS}, {"role": "user", "content": f"{head}\n\n{part}"}],
+                          max_tokens=4000, temperature=0.1, json_mode=True, timeout=150,
+                          external=(_secrets_load().get("mem_learn") or "extern").lower() != "lokal")
+        if not r.get("text"):
+            if not got:
+                return None
+            break
+        got = True
+        d = _ai_json(r.get("text", "")) or {}
+        for i, x in enumerate((d.get("facts") or [])[:60]):
+            if not isinstance(x, dict):
+                continue
+            txt = str(x.get("text", "")).strip()
+            if len(txt) < 8 or _SECRET_RE.search(txt):
+                continue
+            if fact_add(txt, str(x.get("kind", "fakt")), f["name"], f"file:{f['id']}#f{p * 100 + i}", "ok", f["ts"], unique_ref=True):
+                n += 1
     _docfacts_mark(f["id"])
     _graph_cache["t"] = 0.0
     return n
@@ -8957,6 +8980,10 @@ async def files_add(file: UploadFile, note: str = Form(""), origin: str = Form("
         tmp.unlink(missing_ok=True)
         return JSONResponse({"ok": False, "msg": f"Speichern fehlgeschlagen: {exc}"}, status_code=500)
     learned = 0 if str(learn).strip().lower() in ("0", "false", "nein", "no") else 1
+    if not learned and _flag(_secrets_load(), "files_learn_all", True):
+        # Sven (17.12.): Dateien aus dem Chat (Büroklammer, Drag & Drop) wurden nie gelernt -> "nichts gespeichert".
+        # Alles, was Jarvis bekommt, kommt ins Gedächtnis und Gehirn (abschaltbar: Einstellung files_learn_all).
+        learned = 1
     mime = file.content_type if file.content_type and file.content_type != "application/octet-stream" else ""
     mime = mime or _mimetypes.guess_type(name)[0] or "application/octet-stream"
     fid = _q("INSERT INTO files(ts, name, mime, size, sha, path, status, origin, learned) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -12939,6 +12966,7 @@ async def mem_reset(request: Request):
         n = (_q("SELECT COUNT(*) AS n FROM facts", one=True) or {}).get("n", 0)
         _q("DELETE FROM facts")
         _q("UPDATE files SET learned=0")
+        _kv_set("mem_reset_ts", time.time())  # alte Dateien nicht von selbst wieder lernen (Nachlernen nur fuer Neues)
         _kv_set("docfacts_done", [])
         _kv_set("unread_retry", {})
         _kv_set("learn_msg", (_q("SELECT MAX(id) AS m FROM messages", one=True) or {}).get("m") or 0)
@@ -23704,7 +23732,13 @@ So antwortest du:
 - Danach bekommst du das Ergebnis. Prüfe es: Bei "fehler" versuch einen anderen Weg oder sag ehrlich, was nicht ging. Dann das nächste
   Werkzeug (JSON) oder die fertige Antwort als normaler Text (1-3 Sätze, zum Vorlesen, kein JSON, keine Werkzeugnamen).
 - Behaupte nie, etwas getan zu haben, ohne das Werkzeug dafür benutzt zu haben. Erfinde keine Ergebnisse. Höchstens {steps} Werkzeuge.
-- Fragen zu eigenen Daten (Termine, Mails, Notizen, Dokumente, früher Besprochenes): erst gedaechtnis oder termine, nenne die Quelle kurz.
+- Fragen zu eigenen Daten (Termine, Mails, Notizen, Dokumente, Arztbriefe, Gesundheit, Verträge, früher Besprochenes, auch aus anderen
+  Unterhaltungen): IMMER zuerst gedaechtnis (durchsucht Gelerntes, alle Dokumente samt OneDrive und alle Unterhaltungen), bei Terminen
+  auch termine. Findet es nichts Passendes, such ein zweites Mal mit anderen Wörtern in begriffe (Synonyme, Fachwörter, z. B.
+  Krankenhaus: Klinik, stationär, Aufnahme, Entlassung). Frag den Nutzer nie, ob du suchen sollst, such einfach. Sag erst nach
+  beiden Suchen, dass nichts da ist. Nenne die Quelle kurz (Dokument und Datum).
+- Gibt der Nutzer nur eine Anweisung oder Korrektur ohne neue Frage ("such immer erst …", "du hast die Daten doch"), wende sie
+  sofort auf seine letzte offene Frage an und beantworte diese, statt zurückzufragen.
 - Aktuelles (Nachrichten, Preise, Ergebnisse): websuche. {pc}
 - Smart Home und alle Daten in Home Assistant (Geräte, Sensoren, Gesundheit/Puls/Schritte/Schlaf vom Handy oder der Uhr, Strom,
   Anwesenheit, Automationen, Helfer, Räume …): home_assistant. Frag den Nutzer nicht, wo etwas steht, schau dort nach.
@@ -23736,8 +23770,8 @@ Regeln:
 - Ohne Werkzeug (Smalltalk, Wissen, Erklären): antworte direkt, kurz, auf Deutsch.
 - Mit Werkzeug: antworte NUR mit JSON, ohne Text davor: {{"tool": "name", "args": {{...}}}}
 - Danach kommt "Ergebnis: …". Dann das nächste Werkzeug (JSON) oder die Antwort in 1-3 Sätzen, ohne JSON und Werkzeugnamen.
-- Erfinde nichts. Behaupte nichts getan zu haben ohne Werkzeug. Eigene Daten (Termine, Notizen, früher Besprochenes): erst gedaechtnis
-  oder termine. Aktuelles: websuche. Smart Home, Gesundheit, Eintragen: home_assistant mit dem ganzen Auftrag. Wichtiges: merken.
+- Erfinde nichts. Behaupte nichts getan zu haben ohne Werkzeug. Eigene Daten (Termine, Notizen, Dokumente, früher Besprochenes):
+  IMMER erst gedaechtnis (bei nichts: noch einmal mit anderen Wörtern in begriffe), bei Terminen auch termine. Nie fragen, ob du suchen sollst. Aktuelles: websuche. Smart Home, Gesundheit, Eintragen: home_assistant mit dem ganzen Auftrag. Wichtiges: merken.
 - Zeig nie Code, JSON oder technische Namen. Höchstens {steps} Werkzeuge.
 Jetzt: {now} ({tz})."""
 _LOCAL_CORE = ("gedaechtnis", "merken", "termine", "websuche", "home_assistant", "wetter", "timer", "erinnerung", "einstellung", "anzeigen")
@@ -38812,7 +38846,9 @@ _R_RULE_ALWAYS = _re.compile(r"\b(immer|stets|ab (jetzt|sofort|heute|nun)|von (j
                              r"bei (allen|sämtlichen|saemtlichen|jeder|jedem)|standardmäßig|standardmaessig|dauerhaft|überall|ueberall)\b", _re.I)
 _R_RULE_ASK = _re.compile(r"\b(lass\w*|mach\w*|zeig\w*|schreib\w*|nenn\w*|sag\w*|sprich\w*|antworte\w*|benutz\w*|verwend\w*|nimm|"
                           r"gib|füg\w*|fueg\w*|häng\w*|haeng\w*|setz\w*|keine?n?|ohne|weg|raus|ich (will|möchte|moechte|wünsche|wuensche)|"
-                          r"du sollst|bitte|hör\w* auf|hoer\w* auf|unterlass\w*|vermeide\w*)\b", _re.I)
+                          r"du sollst|bitte|hör\w* auf|hoer\w* auf|unterlass\w*|vermeide\w*|"
+                          r"durchsuch\w*|such\w*|schau\w*|guck\w*|prüf\w*|pruef\w*|check\w*|lies|les\w*|merk\w*|speicher\w*|"
+                          r"beacht\w*|berücksichtig\w*|beruecksichtig\w*|frag\w*)\b", _re.I)
 # Das sind Routinen, Wecker, Automationen oder Fragen, keine Regeln für Jarvis' Antworten
 _R_RULE_NOT = _re.compile(r"\b(immer wenn|jedes mal wenn|wecker|weck\w*|timer|erinner\w*|um \d|\d+ ?uhr|jeden (morgen|abend|tag|montag|"
                           r"dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|licht|lampe|heizung|steckdose|rolll?aden|automation)\b", _re.I)
@@ -38875,7 +38911,8 @@ def rules_prompt() -> str:
 async def _rules_parse(text: str) -> dict | None:
     """KI prüft: ist das wirklich eine Dauer-Anweisung? Liefert {regel, ausnahme}. Ohne KI: der Satz selbst."""
     sys_p = ("Der Nutzer spricht mit seinem Assistenten Jarvis. Prüfe, ob der Satz eine DAUERHAFTE Anweisung an Jarvis ist, wie Jarvis "
-             "künftig antworten, anzeigen oder sich verhalten soll (z. B. 'Lass die Quellen immer weg', 'Sprich mich immer mit Vornamen an', "
+             "künftig antworten, anzeigen, suchen oder sich verhalten soll (z. B. 'Lass die Quellen immer weg', 'Sprich mich immer mit Vornamen an', "
+             "'Durchsuche vorher immer dein Gedächtnis und meine Dateien', "
              "'Antworte nie länger als drei Sätze'). KEINE Anweisung sind: einmalige Aufträge, Fragen, Routinen ('immer wenn ich heimkomme …'), "
              "Wecker, Erinnerungen, Smart-Home-Automationen. Antworte NUR mit JSON: "
              '{"anweisung": true|false, "regel": "die Regel kurz als Befehl an Jarvis, Du-Form, ein Satz", '
@@ -73299,6 +73336,550 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Sicherheitstests p
             print(f"Sicherheitstests per Sprache: {exc!r}", flush=True)
     return await _sx_prev_phase2(text, dev)
 
+
+
+# =====================================================================
+# Gedächtnis gründlich: Jarvis findet, was er gelernt hat (Fakten, alle Dokumente, alle Unterhaltungen)
+# =====================================================================
+# Sven (17.12.): "Von wann bis wann war ich im Krankenhaus?" -> "nichts gespeichert", obwohl die Arztbriefe in einer
+# anderen Unterhaltung gelesen worden waren. Ursachen:
+#  1. Dateien aus dem Chat (Büroklammer, Drag & Drop) wurden mit learn=0 gespeichert -> nie im Gedächtnis (jetzt immer,
+#     bereits vorhandene werden im Lernlauf nachgelernt).
+#  2. Suche nur über gleiche Wörter oder Einbettungen. Ohne Einbettung (Gemini 429) fand "Krankenhaus" kein "Klinikum",
+#     "stationär", "Entlassung", und "Arztbriefe" kein "Arztbrief". Jetzt: Wortstämme, Synonyme, auf Wunsch KI-Suchwörter.
+#  3. Durchsucht wurden nur die neuesten 20000 Einträge (jetzt Wortsuche über alle).
+#  4. Das Werkzeug gedaechtnis gab höchstens 6 Einträge à 500 Zeichen zurück, nie den Text der Dokumente und nie andere
+#     Unterhaltungen. Jetzt: Fakten + Volltext aller Dokumente (eigener Suchindex, auch nicht gelernte) + Unterhaltungen + Gedanken.
+MEMX_DOC_PARTS = 400
+_MEMX_SYN: list[tuple[set, set]] = [
+    # (Wörter, die die Gruppe auslösen, weitere Suchwörter)
+    ({"krankenhaus", "klinik", "klinikum", "spital", "stationär", "stationaer", "krankenhausaufenthalt", "klinikaufenthalt",
+      "arztbrief", "entlassbrief", "entlassungsbericht", "entlassung", "entlassen", "notaufnahme"},
+     {"aufnahme", "aufgenommen", "station", "reha", "rehabilitation", "behandlungszeitraum", "aufenthalt", "eingeliefert"}),
+    ({"arzt", "ärztin", "aerztin", "praxis", "hausarzt", "facharzt", "sprechstunde", "doktor"}, {"behandlung", "untersuchung", "termin"}),
+    ({"medikament", "medikamente", "tablette", "tabletten", "arznei", "wirkstoff", "pille", "rezept", "medikation"},
+     {"einnahme", "dosis", "mg", "morgens", "abends"}),
+    ({"diagnose", "befund", "erkrankung", "krankheit", "beschwerden"}, {"icd", "verdacht", "symptom"}),
+    ({"operation", "eingriff", "operiert", "op"}, {"narkose", "chirurg"}),
+    ({"wohnung", "miete", "vermieter", "nebenkosten", "mietvertrag", "warmmiete", "kaltmiete"}, {"wohnfläche", "wohnflaeche", "betriebskosten"}),
+    ({"auto", "fahrzeug", "kfz", "wagen", "kennzeichen", "pkw"}, {"tüv", "tuev", "zulassung"}),
+    ({"arbeit", "arbeitgeber", "job", "firma", "gehalt", "lohn", "beruf", "arbeitsvertrag"}, {"brutto", "netto", "anstellung"}),
+    ({"versicherung", "police", "versichert", "krankenkasse", "versicherungsnummer"}, {"beitrag", "tarif"}),
+    ({"rechnung", "kosten", "betrag", "bezahlt", "zahlung"}, {"euro", "€", "summe"}),
+    ({"vertrag", "kündigung", "kuendigung", "laufzeit", "abo", "abonnement"}, {"frist", "gekündigt", "gekuendigt"}),
+    ({"urlaub", "reise", "flug", "hotel", "buchung"}, {"abflug", "ankunft"}),
+    ({"geburtstag", "geboren", "geburtsdatum"}, {"geb"}),
+]
+_MEMX_ENDS = ("ungen", "ung", "en", "er", "es", "e", "n", "s")
+_MEMX_DATE = _re.compile(r"\b\d{1,2}\.\s?\d{1,2}\.(\d{2,4})?|\b\d{1,2}\.\s?(januar|februar|märz|maerz|april|mai|juni|juli|august|september|"
+                         r"oktober|november|dezember)\b|\b(19|20)\d{2}-\d{2}-\d{2}\b", _re.I)
+_MEMX_WHEN = _re.compile(r"\b(wann|seit wann|bis wann|datum|welche[nm]? tag|wie lange|zeitraum)\b", _re.I)
+_memx_ai_cache: dict[str, list[str]] = {}
+
+
+def _memx_stem(w: str) -> str:
+    w = w.lower()
+    for e in _MEMX_ENDS:
+        if w.endswith(e) and len(w) - len(e) >= 5:
+            return w[:-len(e)]
+    return w
+
+
+def _memx_forms(w: str) -> set[str]:
+    """Schreibweisen eines Wortes (Stamm, mit und ohne Umlaut), die als Teilstück im Text gesucht werden."""
+    w = w.lower().strip()
+    out = {w, _memx_stem(w)}
+    out |= {_norm_de(x).replace(" ", "") for x in list(out)}
+    return {x for x in out if len(x) >= 3}
+
+
+def _memx_terms(q: str, extra: list[str] | None = None) -> list[dict]:
+    """Suchbegriffe einer Frage: je Begriff die direkten Formen und die Synonym-Formen.
+    [{"w": "krankenhaus", "forms": {...}, "syn": {...}}]"""
+    words = _terms(q)
+    out: list[dict] = []
+    seen: set[str] = set()
+    for w in words + [x for x in (extra or []) if x]:
+        w = str(w).lower().strip()
+        if not w or w in seen:
+            continue
+        seen.add(w)
+        forms = _memx_forms(w)
+        syn: set[str] = set()
+        st = _memx_stem(w)
+        for keys, more in _MEMX_SYN:
+            if any(st == _memx_stem(k) or w == k for k in keys):
+                for x in keys | more:
+                    syn |= _memx_forms(x)
+        out.append({"w": w, "forms": forms, "syn": syn - forms, "extra": w not in words})
+    return out[:20]
+
+
+def _memx_cover(text: str, terms: list[dict]) -> tuple[float, int]:
+    """Anteil der Frage-Begriffe, die im Text vorkommen (direkt = 1, nur Synonym = 0.75) und Zahl direkter Treffer."""
+    if not terms:
+        return 0.0, 0
+    low = (text or "").lower()
+    low2 = _norm_de(low).replace(" ", "")
+    base = [t for t in terms if not t["extra"]] or terms
+    s, direct = 0.0, 0
+    for t in base:
+        if any(f in low or f in low2 for f in t["forms"]):
+            s += 1.0
+            direct += 1
+        elif t["syn"] and any(f in low or f in low2 for f in t["syn"]):
+            s += 0.75
+    extra = [t for t in terms if t["extra"]]
+    if extra and s < len(base):  # zusätzliche Suchwörter (Werkzeug/KI) helfen, wenn die Frage-Wörter fehlen
+        hit = sum(1 for t in extra if any(f in low or f in low2 for f in t["forms"]))
+        s = max(s, 0.75 * len(base) * min(1.0, hit / max(1, min(3, len(extra)))))
+    return s / len(base), direct
+
+
+def _memx_like(terms: list[dict], col: str, syn: bool = True) -> tuple[str, list]:
+    pats: set[str] = set()
+    for t in terms:
+        for f in t["forms"] | (t["syn"] if syn else set()):
+            pats.add(f)
+            if f[:1].isalpha():
+                pats.add(f[:1].upper() + f[1:])  # SQLite-LOWER kennt keine Umlaute: "Ärztin"
+    pats_l = sorted(pats)[:80]
+    if not pats_l:
+        return "", []
+    return "(" + " OR ".join(f"{col} LIKE ?" for _ in pats_l) + ")", [f"%{p}%" for p in pats_l]
+
+
+def _memx_kw_facts(q: str, terms: list[dict], kinds=None, since=None, until=None, statuses=("ok", "neu"), limit: int = 4000) -> list[dict]:
+    """Wortsuche über ALLE Einträge (vorher nur die neuesten 20000), mit Stämmen und Synonymen."""
+    cond, args = _memx_like(terms, "text")
+    if not cond:
+        return []
+    where, wargs = [f"status IN ({','.join('?' * len(statuses))})", cond], list(statuses) + args
+    if kinds:
+        where.append(f"kind IN ({','.join('?' * len(kinds))})")
+        wargs += list(kinds)
+    if since:
+        where.append("ts>=?")
+        wargs.append(since)
+    if until:
+        where.append("ts<?")
+        wargs.append(until)
+    rows = _q("SELECT id, ts, kind, text, source, ref, status, CASE WHEN emb IS NULL THEN 0 ELSE 1 END AS emb FROM facts "
+              f"WHERE {' AND '.join(where)} ORDER BY ts DESC LIMIT ?", (*wargs, limit))
+    when = bool(_MEMX_WHEN.search(q))
+    out = []
+    for r in rows:
+        cov, _d = _memx_cover(r["text"], terms)
+        if cov <= 0:
+            continue
+        sc = 0.62 * cov + (0.06 if when and _MEMX_DATE.search(r["text"]) else 0.0)
+        out.append(_fact_view(r, sc))
+    return out
+
+
+_mem_search_p0 = mem_search
+
+
+async def mem_search(q: str, k: int = 8, kinds: list[str] | None = None, since: float | None = None, until: float | None = None,  # noqa: F811
+                     statuses: tuple = ("ok", "neu"), extra: list[str] | None = None) -> list[dict]:
+    hits = await _mem_search_p0(q, max(k, 20), kinds, since, until, statuses)
+    try:
+        terms = _memx_terms(q, extra)
+        kw = _memx_kw_facts(q, terms, kinds, since, until, statuses) if terms else []
+    except Exception as exc:  # noqa: BLE001
+        print(f"Gedächtnis-Wortsuche: {exc}", flush=True)
+        kw = []
+    best: dict[int, dict] = {h["id"]: h for h in hits}
+    for h in kw:
+        old = best.get(h["id"])
+        if not old or h["score"] > old["score"]:
+            best[h["id"]] = h
+    return sorted(best.values(), key=lambda h: -h["score"])[:k]
+
+
+# ---- Volltext aller Dokumente (auch nicht gelernte): eigener Suchindex ----
+_docx = {"mode": "", "error": ""}
+
+
+def _docx_init() -> None:
+    if _docx["mode"]:
+        return
+    with _db_lock, _db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS doc_idx (fid INTEGER PRIMARY KEY, chars INTEGER, ts REAL)")
+        has = con.execute("SELECT sql FROM sqlite_master WHERE name='doc_fts'").fetchone()
+        if has:
+            _docx["mode"] = "trigram" if "trigram" in (has[0] or "") else "wort"
+            return
+        try:  # Teilwort-Suche (findet "klinik" in "Universitätsklinikum"); braucht SQLite >= 3.34
+            con.execute("CREATE VIRTUAL TABLE doc_fts USING fts5(fid UNINDEXED, part UNINDEXED, text, tokenize='trigram')")
+            _docx["mode"] = "trigram"
+        except sqlite3.OperationalError:
+            try:
+                con.execute("CREATE VIRTUAL TABLE doc_fts USING fts5(fid UNINDEXED, part UNINDEXED, text, tokenize='unicode61 remove_diacritics 2')")
+                _docx["mode"] = "wort"
+            except sqlite3.OperationalError as exc:
+                _docx["mode"] = "aus"
+                _docx["error"] = str(exc)[:160]
+
+
+def docx_index_file(f: dict, text: str | None = None) -> int:
+    """Text einer Datei in Abschnitten in den Suchindex (ersetzt alte Abschnitte der Datei)."""
+    _docx_init()
+    if _docx["mode"] == "aus":
+        return 0
+    if text is None:
+        try:
+            text = _file_text_path(f).read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+    parts = _chunks(text)[:MEMX_DOC_PARTS] if text else []
+    with _db_lock, _db() as con:
+        con.execute("DELETE FROM doc_fts WHERE fid=?", (f["id"],))
+        con.executemany("INSERT INTO doc_fts(fid, part, text) VALUES(?, ?, ?)", [(f["id"], i, p) for i, p in enumerate(parts)])
+        con.execute("INSERT OR REPLACE INTO doc_idx(fid, chars, ts) VALUES(?, ?, ?)", (f["id"], len(text or ""), time.time()))
+    return len(parts)
+
+
+def docx_pending(limit: int = 40) -> list[dict]:
+    _docx_init()
+    return _q("SELECT f.* FROM files f LEFT JOIN doc_idx d ON d.fid=f.id WHERE f.status='fertig' "
+              "AND (d.fid IS NULL OR d.chars != COALESCE(f.chars, 0)) ORDER BY f.ts DESC LIMIT ?", (limit,))
+
+
+def docx_cleanup() -> None:
+    _docx_init()
+    if _docx["mode"] == "aus":
+        return
+    with _db_lock, _db() as con:
+        con.execute("DELETE FROM doc_fts WHERE fid NOT IN (SELECT id FROM files)")
+        con.execute("DELETE FROM doc_idx WHERE fid NOT IN (SELECT id FROM files)")
+
+
+def _docx_match(terms: list[dict]) -> str:
+    words: set[str] = set()
+    for t in terms:
+        words |= t["forms"] | t["syn"]
+    words = {w.replace('"', "") for w in words if len(w) >= 3}
+    if not words:
+        return ""
+    if _docx["mode"] == "trigram":
+        return " OR ".join(f'"{w}"' for w in sorted(words)[:60])
+    return " OR ".join(f'"{w}"*' for w in sorted(words)[:60])
+
+
+def doc_search(q: str, k: int = 6, extra: list[str] | None = None, terms: list[dict] | None = None) -> list[dict]:
+    """Passende Stellen in allen eingelesenen Dokumenten: [{fid, name, ts, text, score, learned, origin}]"""
+    _docx_init()
+    if _docx["mode"] == "aus":
+        return []
+    terms = terms if terms is not None else _memx_terms(q, extra)
+    m = _docx_match(terms)
+    if not m:
+        return []
+    try:
+        rows = _q("SELECT fid, part, text FROM doc_fts WHERE doc_fts MATCH ? ORDER BY bm25(doc_fts) LIMIT 300", (m,))
+    except sqlite3.OperationalError as exc:
+        print(f"Dokument-Suche: {exc}", flush=True)
+        return []
+    when = bool(_MEMX_WHEN.search(q))
+    scored = []
+    for r in rows:
+        cov, direct = _memx_cover(r["text"], terms)
+        if cov <= 0:
+            continue
+        sc = cov + 0.05 * min(direct, 3) + (0.08 if when and _MEMX_DATE.search(r["text"]) else 0.0)
+        scored.append((sc, r))
+    scored.sort(key=lambda x: -x[0])
+    out, per = [], {}
+    files: dict[int, dict] = {}
+    for sc, r in scored:
+        fid = int(r["fid"])
+        if per.get(fid, 0) >= 2:
+            continue
+        if fid not in files:
+            files[fid] = _q("SELECT id, ts, name, learned, origin, url FROM files WHERE id=?", (fid,), one=True) or {}
+        f = files[fid]
+        if not f:
+            continue
+        per[fid] = per.get(fid, 0) + 1
+        out.append({"fid": fid, "name": f["name"], "ts": f["ts"], "learned": f.get("learned"), "origin": f.get("origin"),
+                    "part": r["part"], "text": r["text"], "score": round(sc, 3)})
+        if len(out) >= k:
+            break
+    return out
+
+
+def msg_search(q: str, k: int = 6, extra: list[str] | None = None, terms: list[dict] | None = None) -> list[dict]:
+    """Alle Unterhaltungen (jedes Gerät, jeder Chat) und Ergebnisse von Gedanken nach den Begriffen durchsuchen."""
+    terms = terms if terms is not None else _memx_terms(q, extra)
+    cond, args = _memx_like(terms, "content")
+    if not cond:
+        return []
+    out = []
+    for r in _q(f"SELECT id, ts, device, role, content FROM messages WHERE {cond} ORDER BY ts DESC LIMIT 400", tuple(args)):
+        cov, direct = _memx_cover(r["content"], terms)
+        if cov > 0:
+            out.append({"art": "gespräch", "ts": r["ts"], "wer": "Nutzer" if r["role"] == "user" else "Jarvis",
+                        "text": _memx_snip(r["content"], terms), "score": cov + 0.05 * min(direct, 3) + (0.1 if r["role"] == "assistant" else 0)})
+    cond2, args2 = _memx_like(terms, "result")
+    try:
+        for r in _q(f"SELECT id, ts, text, result FROM tasks WHERE {cond2} ORDER BY ts DESC LIMIT 100", tuple(args2)):
+            cov, direct = _memx_cover(r["result"] or "", terms)
+            if cov > 0:
+                out.append({"art": "gedanke", "ts": r["ts"], "wer": f"Gedanke „{str(r['text'])[:60]}“",
+                            "text": _memx_snip(r["result"] or "", terms), "score": cov + 0.05 * min(direct, 3) + 0.1})
+    except Exception:  # noqa: BLE001 - Tabelle tasks gibt es erst nach dem ersten Gedanken
+        pass
+    out.sort(key=lambda x: (-x["score"], -x["ts"]))
+    return out[:k]
+
+
+def _memx_snip(text: str, terms: list[dict], size: int = 1400) -> str:
+    text = str(text or "")
+    if len(text) <= size:
+        return text
+    low = text.lower()
+    pos = [low.find(f) for t in terms for f in (t["forms"] | t["syn"]) if low.find(f) >= 0]
+    i = max(0, min(pos) - size // 3) if pos else 0
+    return ("…" if i else "") + text[i:i + size] + ("…" if i + size < len(text) else "")
+
+
+async def _memx_ai_terms(q: str) -> list[str]:
+    """Wenn die Wörter der Frage nichts finden: KI nennt Suchwörter, unter denen es im Dokument stehen könnte."""
+    if q in _memx_ai_cache:
+        return _memx_ai_cache[q]
+    try:
+        r = await ai_chat([{"role": "system", "content": "Du hilfst beim Durchsuchen persönlicher Dokumente und Notizen (deutsch). "
+                            "Nenne bis zu 10 einzelne Suchwörter, unter denen die Antwort auf die Frage in Dokumenten stehen könnte: "
+                            "Synonyme, Fachwörter, typische Begriffe aus Briefen und Formularen (z. B. Krankenhaus -> Klinikum, stationär, "
+                            "Aufnahme, Entlassung, Arztbrief). Nur JSON: {\"begriffe\":[\"…\"]}"},
+                           {"role": "user", "content": q[:500]}], max_tokens=200, temperature=0, json_mode=True, timeout=20)
+        d = _ai_json(r.get("text", "")) or {}
+        out = [str(x).strip().lower() for x in (d.get("begriffe") or []) if str(x).strip()][:10]
+    except Exception as exc:  # noqa: BLE001
+        print(f"Suchwörter per KI: {exc}", flush=True)
+        out = []
+    if len(_memx_ai_cache) > 200:
+        _memx_ai_cache.clear()
+    _memx_ai_cache[q] = out
+    return out
+
+
+def _memx_date(ts) -> str:
+    try:
+        return _dt.datetime.fromtimestamp(float(ts), _tz()).strftime("%d.%m.%Y")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+async def mem_find(q: str, extra: list[str] | None = None, ai_terms: bool = True, k: int = 12) -> dict:
+    """Gründliche Suche für Fragen zu eigenen Daten: Fakten, Dokumente (Volltext), Unterhaltungen, Gedanken.
+    Findet die Frage selbst nichts Sicheres, kommen KI-Suchwörter dazu (zweiter Durchgang)."""
+    extra = [str(x).strip().lower() for x in (extra or []) if str(x).strip()][:12]
+    terms = _memx_terms(q, extra)
+    facts = await mem_search(q, k=k, extra=extra)
+    docs = doc_search(q, 6, terms=terms)
+    msgs = msg_search(q, 5, terms=terms)
+    used_ai: list[str] = []
+    strong = any(h["score"] >= 0.55 for h in facts) or any(d["score"] >= 0.95 for d in docs)
+    if ai_terms and not strong and q.strip():
+        more = [w for w in await _memx_ai_terms(q) if w not in extra]
+        if more:
+            used_ai = more
+            t2 = _memx_terms(q, extra + more)
+            f2 = await mem_search(q, k=k, extra=extra + more)
+            ids = {h["id"] for h in facts}
+            facts = sorted(facts + [h for h in f2 if h["id"] not in ids], key=lambda h: -h["score"])[:k]
+            seen = {(d["fid"], d["part"]) for d in docs}
+            docs = sorted(docs + [d for d in doc_search(q, 6, terms=t2) if (d["fid"], d["part"]) not in seen], key=lambda d: -d["score"])[:6]
+            mseen = {(m["ts"], m["text"][:40]) for m in msgs}
+            msgs = sorted(msgs + [m for m in msg_search(q, 5, terms=t2) if (m["ts"], m["text"][:40]) not in mseen], key=lambda m: -m["score"])[:5]
+    facts = [h for h in facts if h["score"] >= 0.2]
+    return {"facts": facts, "docs": docs, "msgs": msgs, "ai_terms": used_ai,
+            "n": len(facts) + len(docs) + len(msgs)}
+
+
+def mem_find_text(r: dict, limit: int = 11000) -> str:
+    parts = []
+    if r["facts"]:
+        parts.append("Gelernte Einträge:\n" + "\n".join(
+            f"- ({_memx_date(h['ts'])}, {h.get('source') or FACT_KINDS.get(h['kind'], '')}) {h['text'][:1200]}" for h in r["facts"]))
+    if r["docs"]:
+        parts.append("Stellen aus Dokumenten:\n" + "\n".join(
+            f"### {d['name']} (eingelesen {_memx_date(d['ts'])})\n{d['text'][:1600]}" for d in r["docs"]))
+    if r["msgs"]:
+        parts.append("Aus früheren Unterhaltungen und Gedanken:\n" + "\n".join(
+            f"- ({_memx_date(m['ts'])}, {m['wer']}) {m['text'][:1400]}" for m in r["msgs"]))
+    return "\n\n".join(parts)[:limit]
+
+
+@_tool("gedaechtnis", "Im ganzen Gedächtnis suchen: gelernte Fakten, der Text ALLER Dokumente (auch OneDrive, Arztbriefe, Verträge, "
+                      "Scans), alle früheren Unterhaltungen (jeder Chat, jedes Gerät) und Gedanken, mit Quelle und Datum. Bei Fragen "
+                      "zu eigenen Daten immer zuerst; findet es nichts, noch einmal mit anderen Wörtern in begriffe.",
+       {"frage": ("text", True, "die Frage des Nutzers als ganzer Satz"),
+        "begriffe": ("text", False, "weitere Suchwörter, Synonyme oder Fachwörter, mit Komma getrennt (z. B. Klinikum, stationär, Entlassung)")},
+       "lesen")
+async def _t_gedaechtnis(a, ctx):  # noqa: F811
+    extra = [w.strip() for w in _re.split(r"[,;\n]+", str(a.get("begriffe") or "")) if w.strip()]
+    r = await mem_find(str(a.get("frage") or ""), extra)
+    text = mem_find_text(r)
+    if not text:
+        return {"wissen": "nichts Passendes gefunden", "treffer": 0,
+                "hinweis": "Such noch einmal mit anderen Wörtern in begriffe (Synonyme, Fachwörter, Wörter aus Briefen), "
+                           "erst danach sagen, dass nichts gespeichert ist. Den Nutzer nicht fragen, ob du suchen sollst."}
+    out = {"wissen": text, "treffer": r["n"]}
+    if r["ai_terms"]:
+        out["gesucht_auch"] = ", ".join(r["ai_terms"])
+    return out
+
+
+# Jedes Gespräch: zu den passenden Einträgen auch passende Dokument-Stellen und frühere Unterhaltungen mitgeben,
+# wenn die Fakten allein nichts Sicheres liefern (so muss die KI nicht erst ans Werkzeug denken).
+_mem_context_hits_p1 = mem_context_hits
+
+
+async def mem_context_hits(q: str) -> tuple[str, list]:  # noqa: F811
+    ctx, hits = await _mem_context_hits_p1(q)
+    q = (q or "").strip()
+    if not q or not _flag(_secrets_load(), "mem_context", True) or len(_re.findall(r"\w+", q)) < 3:
+        return ctx, hits
+    if _SMALLTALK_RE.match(q) and len(_re.findall(r"\w+", q)) <= 6:
+        return ctx, hits
+    if any(h.get("score", 0) >= 0.7 for h in hits or []):
+        return ctx, hits
+    try:
+        terms = _memx_terms(q)
+        if not terms:
+            return ctx, hits
+        docs = [d for d in doc_search(q, 3, terms=terms) if d["score"] >= 0.7]
+        msgs = [m for m in msg_search(q, 3, terms=terms) if m["score"] >= 0.7]
+    except Exception as exc:  # noqa: BLE001
+        print(f"Gesprächs-Kontext Dokumente: {exc}", flush=True)
+        return ctx, hits
+    more = mem_find_text({"facts": [], "docs": docs, "msgs": msgs}, 6000)
+    if more:
+        ctx = (ctx + "\n\n" if ctx else "") + ("Weitere Funde aus deinen Dokumenten und früheren Unterhaltungen (nutze sie, wenn sie "
+                                               "zur Frage passen; Daten und Zeiträume genau übernehmen):\n" + more)
+    return ctx, hits
+
+
+# ---- Lernen: nichts bleibt liegen ----
+_file_forget_p0 = _file_forget
+
+
+def _file_forget(fid: int) -> None:  # noqa: F811 - ausdrücklich vergessen = nicht von selbst wieder lernen
+    _file_forget_p0(fid)
+    gone = set(_kv_get("files_forgot", []) or [])
+    gone.add(int(fid))
+    _kv_set("files_forgot", sorted(gone)[-20000:])
+
+
+async def files_backfill(limit: int = 25) -> int:
+    """Dateien, die nur zum Anschauen/als Aufgabe kamen (learn=0), nachträglich lernen. Nicht: ausdrücklich vergessene
+    und solche von vor einem "Gedächtnis leeren"."""
+    if not _flag(_secrets_load(), "files_learn_all", True):
+        return 0
+    gone = {int(x) for x in (_kv_get("files_forgot", []) or []) if str(x).isdigit()}
+    after = float(_kv_get("mem_reset_ts", 0) or 0)
+    n = 0
+    for f in _q("SELECT * FROM files WHERE learned=0 AND status='fertig' AND ts>? ORDER BY ts DESC LIMIT 400", (after,)):
+        if f["id"] in gone:
+            continue
+        text = await _file_text(f)
+        if not text:
+            continue
+        _file_learn(f, text, f.get("summary") or text[:300])  # setzt learned=1; Einzel-Fakten folgen im Lernlauf
+        n += 1
+        if n >= limit:
+            break
+    if n:
+        print(f"Gedächtnis: {n} Dateien aus Unterhaltungen nachgelernt", flush=True)
+    return n
+
+
+_learn_once_memx = learn_once
+
+
+async def learn_once() -> dict:  # noqa: F811
+    try:
+        nb = await files_backfill()
+    except Exception as exc:  # noqa: BLE001
+        print(f"Dateien nachlernen: {exc}", flush=True)
+        nb = 0
+    out = await _learn_once_memx()
+    if nb and isinstance(out, dict):
+        out["files"] = nb
+    return out
+
+
+async def _docx_loop() -> None:
+    await asyncio.sleep(20)
+    n = 0
+    while True:
+        try:
+            for f in docx_pending(40):
+                docx_index_file(f)
+                await asyncio.sleep(0)
+            n += 1
+            if n % 30 == 1:
+                docx_cleanup()
+        except Exception as exc:  # noqa: BLE001
+            print(f"Dokument-Suchindex: {exc}", flush=True)
+        await asyncio.sleep(60)
+
+
+@app.on_event("startup")
+async def _start_memx() -> None:
+    if PREFS_UPSTREAM:
+        return
+    try:
+        _docx_init()
+    except Exception as exc:  # noqa: BLE001
+        print(f"Dokument-Suchindex: {exc}", flush=True)
+    asyncio.create_task(_docx_loop())
+
+
+@app.get("/j/mem/find")
+async def mem_find_api(q: str = "", begriffe: str = "", ki: int = 1):
+    """Gründliche Suche wie das Werkzeug gedaechtnis (zum Prüfen im Browser): Fakten, Dokumente, Unterhaltungen."""
+    extra = [w.strip() for w in _re.split(r"[,;]+", begriffe) if w.strip()]
+    r = await mem_find(q[:500], extra, ai_terms=bool(ki))
+    idx = (_q("SELECT COUNT(*) AS n FROM doc_idx", one=True) or {}).get("n", 0) if _docx["mode"] not in ("", "aus") else 0
+    return JSONResponse({**r, "index": {"mode": _docx["mode"], "dateien": idx, "offen": len(docx_pending(1000)), "fehler": _docx["error"]}},
+                        headers={"Cache-Control": "no-store"})
+
+
+# Feste Anweisung, die nur das Suchen/Antworten betrifft ("Durchsuche vorher immer dein Gedächtnis …"): speichern und die
+# Nachricht danach normal beantworten lassen (die KI wendet sie gleich auf die letzte offene Frage an), statt nur "Verstanden".
+_rules_new_for: dict[str, dict] = {}
+_memx_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811
+    before = len(rules_all())
+    r = await _memx_prev_phase2(text, dev)
+    try:
+        rows = rules_all()
+        if r and len(rows) > before and not rows[-1].get("flags") and _re.search(
+                r"\b(such\w*|durchsuch\w*|schau\w*|prüf\w*|pruef\w*|gedächtnis|gedaechtnis|dateien|dokument\w*|daten)\b", text, _re.I):
+            _rules_new_for[dev] = {"rule": rows[-1]["text"], "ts": time.time()}
+            return None
+    except Exception as exc:  # noqa: BLE001
+        print(f"Anweisung + Frage: {exc}", flush=True)
+    return r
+
+
+_memx_prev_chat_context = _chat_context
+
+
+async def _chat_context(hist: list[dict], text: str, dev: str) -> str:  # noqa: F811
+    system = await _memx_prev_chat_context(hist, text, dev)
+    new = _rules_new_for.pop(dev, None)
+    if new and time.time() - new["ts"] < 120:
+        system += ("\n\nDer Nutzer hat gerade diese feste Anweisung gegeben (sie ist gespeichert und gilt ab jetzt immer): "
+                   f"{new['rule']}\nBestätige das in einem kurzen Halbsatz und wende sie sofort auf seine letzte offene Frage aus dem "
+                   "Gespräch an: such mit dem Werkzeug gedaechtnis und beantworte die Frage.")
+    return system
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
