@@ -112,6 +112,7 @@ BUSY_WATCH="$UV_CACHE_DIR" retry busy "Zusatzpakete installieren" "$UV" pip inst
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade meshtastic zeroconf || echo "Hinweis: Meshtastic/ThinkKira-Zusatz nicht installiert (wird bei Bedarf nachgeladen)"
 # Root-Server per SSH (Fenster Server, server_* Werkzeuge, AMP hart beenden per SSH)
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade asyncssh || echo "Hinweis: SSH fuer Root-Server nicht installiert"
+"$UV" pip install --python openjarvis/.venv/bin/python --upgrade "discord.py[voice]>=2.7" davey PyNaCl || echo "Hinweis: Discord-Bots nicht installiert (Jarvis holt es beim ersten Start nach)"
 # 3D-Scan: Modelle druckfertig machen (STL/3MF). trimesh braucht scipy (Glaetten) und networkx (Teile trennen).
 # Fehler hier stoeren nur den 3D-Scan.
 BUSY_WATCH="$UV_CACHE_DIR" retry busy "3D-Scan-Zusatz installieren" "$UV" pip install --python openjarvis/.venv/bin/python --upgrade trimesh scipy networkx \
