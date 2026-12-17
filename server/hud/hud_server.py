@@ -74709,23 +74709,31 @@ def _dc_track_sp(t: dict, von: str = "") -> dict | None:
 
 async def _dc_sp_playlist(pid: str, limit: int = 200) -> list[dict]:
     """Titel einer Playlist (Spotify hat 2026 /tracks in /items umbenannt: beides probieren)."""
-    out, off = [], 0
+    out, off, first = [], 0, None
     for path in (f"/playlists/{pid}/items", f"/playlists/{pid}/tracks"):
         try:
             while off < limit:
-                j = await _sp("GET", path, params={"limit": 50, "offset": off})
-                its = (j or {}).get("items") or []
+                j = await _sp("GET", path, params={"limit": 50, "offset": off}) or {}
+                its = j.get("items") or []
                 for x in its:
                     t = (x or {}).get("item") or (x or {}).get("track")
-                    if t and t.get("type", "track") == "track":
+                    if isinstance(t, dict) and t.get("type", "track") == "track":
                         out.append(t)
-                if len(its) < 50:
+                off += len(its)
+                total = int(j.get("total") or 0)
+                # Seiten nach „total“/„next“ weiterblättern (Spotify liefert je Seite auch mal weniger als angefragt)
+                if not its or (off >= total if total else not j.get("next")):
                     break
-                off += 50
+            if not out and path.endswith("/items"):
+                raise SpotifyError("Spotify gibt die Titel dieser Playlist nicht heraus (seit 2026 nur für eigene Playlists). "
+                                   "Abhilfe: Playlist in Spotify kopieren („Zu anderer Playlist hinzufügen“) und die Kopie spielen.", "", 403)
             return out
         except SpotifyError as exc:
-            if exc.status not in (403, 404) or path.endswith("/tracks"):
+            if exc.status not in (403, 404):
                 raise
+            if path.endswith("/tracks"):
+                raise first or exc
+            first = exc if "eigene Playlists" in str(exc) else None
             out, off = [], 0
     return out
 
@@ -74765,7 +74773,8 @@ async def _dc_spotify(q: str, von: str = "") -> tuple[list[dict], str]:
             try:
                 rest, _n = await _dc_spotify(ctx["uri"], von)
                 idx = next((i for i, t in enumerate(rest) if t["suche"] == out[0]["suche"]), -1) if out else -1
-                out += rest[idx + 1:] if idx >= 0 else rest
+                # ab dem laufenden Titel weiter, danach der Anfang der Playlist: so kommt die ganze Playlist
+                out += rest[idx + 1:] + rest[:idx] if idx >= 0 else rest
             except Exception as exc:  # noqa: BLE001
                 print(f"[Discord] Spotify-Kontext: {exc}", flush=True)
         return out, f"was auf Spotify läuft ({it.get('name')})"
@@ -75258,7 +75267,7 @@ def _dc_embed(discord, p: dict):
 
 def _dc_buttons(discord, p: dict):
     v = discord.ui.View(timeout=None)
-    for emoji, aktion in (("⏯️", "pause_weiter"), ("⏭️", "skip"), ("⏹️", "stop"), ("🔀", "zufall"), ("🔁", "wiederholen")):
+    for emoji, aktion in (("⏮️", "zurueck"), ("⏯️", "pause_weiter"), ("⏭️", "skip"), ("⏹️", "stop"), ("🔀", "zufall"), ("🔁", "wiederholen")):
         b = discord.ui.Button(emoji=emoji, style=discord.ButtonStyle.secondary)
 
         async def cb(inter, _a=aktion):
@@ -75428,6 +75437,26 @@ def _dc_find_player(bid: str, gid: int = 0) -> dict | None:
     return next((p for p in cands if p.get("cur")), cands[0] if cands else None)
 
 
+# Alle Musik-Aktionen, die Jarvis-Fenster, devsven.de, Sprache, Discord-Knöpfe/-Befehle und Werkzeuge schicken dürfen
+DC_AKTIONEN = ("pause", "weiter", "pause_weiter", "skip", "zurueck", "stop", "lauter", "leiser", "lautstaerke", "zufall",
+               "wiederholen", "entfernen", "vorziehen", "liste_leeren", "spulen", "verlassen")
+
+
+def _dc_wert(w):
+    """Wert von Fenster/Website/Sprache: aus|titel|liste bleibt Text, „+15“, „-10“, „75“, „1:30“ werden Zahl, sonst None."""
+    if w is None or isinstance(w, (int, float)):
+        return w
+    t = str(w).strip().lower().replace(",", ".")
+    if t in ("aus", "titel", "liste"):
+        return t
+    m = _re.match(r"^([+-]?)(\d+):(\d{1,2})$", t)
+    if m:
+        v = int(m.group(2)) * 60 + int(m.group(3))
+        return -v if m.group(1) == "-" else float(v)
+    m = _re.match(r"^[+-]?\d+(?:\.\d+)?", t)
+    return float(m.group(0)) if m else None
+
+
 async def dc_control(bot: str, aktion: str, wert: float | None = None, gid: int = 0, von: str = "") -> dict:
     b = _dc_bot(bot)
     if not b:
@@ -75437,6 +75466,7 @@ async def dc_control(bot: str, aktion: str, wert: float | None = None, gid: int 
     g = cl.get_guild(p["gid"]) if (cl and p) else None
     vc = g.voice_client if g else None
     a = _pc_norm(aktion).replace(" ", "")
+    wert = _dc_wert(wert)
     if not p or not vc:
         if a in ("verlassen", "leave", "stop", "stopp"):
             return {"ok": True, "meldung": "Da läuft gerade nichts."}
@@ -75629,7 +75659,8 @@ async def _dc_message_cmd(b: dict, msg, text: str) -> str | None:
     if cmd in ("play", "p", "spiel", "spiele", "spotify", "sp", "queue", "q", "np", "jetzt") and mus < 1:
         return "Musik darf deine Gruppe hier nicht."
     if cmd in ("skip", "s", "naechstes", "pause", "weiter", "resume", "stop", "stopp", "leave", "raus", "shuffle", "zufall", "loop",
-               "lauter", "leiser", "remove", "vol", "volume", "lautstaerke") and mus < 2:
+               "lauter", "leiser", "remove", "vol", "volume", "lautstaerke", "entfernen", "zurueck", "zurück", "back", "prev", "clear", "leeren",
+               "seek", "spulen", "move", "vorziehen", "wiederholen", "repeat") and mus < 2:
         return "Musik steuern darf deine Gruppe nicht (nur wünschen)."
     who = msg.author.display_name
     if cmd in ("play", "p", "spiel", "spiele"):
@@ -75651,14 +75682,11 @@ async def _dc_message_cmd(b: dict, msg, text: str) -> str | None:
             return "Bitte eine Zahl 0–150."
     amap = {"skip": "skip", "s": "skip", "naechstes": "skip", "pause": "pause", "weiter": "weiter", "resume": "weiter", "stop": "stop",
             "stopp": "stop", "leave": "verlassen", "raus": "verlassen", "shuffle": "zufall", "zufall": "zufall", "loop": "wiederholen",
-            "lauter": "lauter", "leiser": "leiser", "remove": "entfernen"}
+            "lauter": "lauter", "leiser": "leiser", "remove": "entfernen", "entfernen": "entfernen", "zurueck": "zurueck", "zurück": "zurueck",
+            "back": "zurueck", "prev": "zurueck", "clear": "liste_leeren", "leeren": "liste_leeren", "seek": "spulen", "spulen": "spulen",
+            "move": "vorziehen", "vorziehen": "vorziehen", "wiederholen": "wiederholen", "repeat": "wiederholen"}
     if cmd in amap:
-        w = None
-        try:
-            w = float(rest) if rest else None
-        except ValueError:
-            pass
-        r = await dc_control(b["id"], amap[cmd], w, getattr(getattr(msg, "guild", None), "id", 0), who)
+        r = await dc_control(b["id"], amap[cmd], _dc_wert(rest) if rest else None, getattr(getattr(msg, "guild", None), "id", 0), who)
         return r.get("meldung") or r.get("fehler")
     return None
 
@@ -75939,6 +75967,22 @@ def _dc_commands(cl, bid: str, discord, app_commands) -> None:
     @tree.command(name="entfernen", description="Titel aus der Warteschlange nehmen")
     async def entfernen(inter, nummer: app_commands.Range[int, 1, 500]):
         await _ctl(inter, "entfernen", float(nummer))
+
+    @tree.command(name="zurueck", description="Vorheriger Titel")
+    async def zurueck(inter):
+        await _ctl(inter, "zurueck")
+
+    @tree.command(name="spulen", description="Im Titel spulen: Sekunden vor (+) oder zurück (-)")
+    async def spulen(inter, sekunden: app_commands.Range[int, -3600, 3600]):
+        await _ctl(inter, "spulen", float(sekunden))
+
+    @tree.command(name="leeren", description="Warteschlange leeren, der aktuelle Titel läuft weiter")
+    async def leeren(inter):
+        await _ctl(inter, "liste_leeren")
+
+    @tree.command(name="vorziehen", description="Titel aus der Warteschlange als Nächstes spielen")
+    async def vorziehen(inter, nummer: app_commands.Range[int, 1, 500]):
+        await _ctl(inter, "vorziehen", float(nummer))
 
     @tree.command(name="queue", description="Was läuft und was kommt")
     async def queue(inter):
@@ -76518,7 +76562,7 @@ async def _dc_befehl(c: dict) -> dict:
                               str(c.get("quelle") or ""), sofort=bool(c.get("sofort")))
         elif a == "steuern":
             w = c.get("wert")
-            r = await dc_control(bid, str(c.get("was") or ""), w if isinstance(w, str) and w in ("aus", "titel", "liste") else (float(w) if w not in (None, "") else None))
+            r = await dc_control(bid, str(c.get("was") or ""), _dc_wert(w), int(c.get("gid") or 0) if str(c.get("gid") or "").isdigit() else 0)
         elif a == "nachricht":
             r = await dc_send(str(c.get("text") or ""), bid, str(c.get("server") or ""), str(c.get("kanal") or ""))
         elif a == "rolle":
@@ -77023,7 +77067,7 @@ async def dc_post(request: Request):
                                               "Jarvis", str(d.get("quelle") or ""), sofort=bool(d.get("sofort"))))
         if a == "steuern":
             w = d.get("wert")
-            return JSONResponse(await dc_control(bid, str(d.get("was") or ""), w if isinstance(w, str) else (float(w) if w not in (None, "") else None),
+            return JSONResponse(await dc_control(bid, str(d.get("was") or ""), _dc_wert(w),
                                                  int(d.get("gid") or 0)))
         if a == "nachricht":
             return JSONResponse(await dc_send(str(d.get("text") or ""), bid, str(d.get("server") or ""), str(d.get("kanal") or "")))
@@ -77112,12 +77156,12 @@ async def _t_dc_sp_take(a, ctx):
     return r
 
 
-@_tool("discord_steuern", "Discord-Bot-Musik steuern: pause, weiter, skip, stop, lauter, leiser, lautstaerke (wert 0-150), zufall, wiederholen (wert aus|titel|liste), entfernen (wert Nr.), verlassen",
+@_tool("discord_steuern", "Discord-Bot-Musik steuern: pause, weiter, skip, zurueck, stop, lauter, leiser, lautstaerke (wert 0-150), zufall, "
+       "wiederholen (wert aus|titel|liste), entfernen (wert Nr.), vorziehen (wert Nr.), liste_leeren, spulen (wert Sekunden, +vor/-zurück), verlassen",
        {"aktion": ("text", True, ""), "wert": ("text", False, ""), "bot": ("text", False, "")}, "normal", group=_DCG)
 async def _t_dc_ctl(a, ctx):
     w = str(a.get("wert") or "").strip()
-    wv = w if w in ("aus", "titel", "liste") else (float(w) if _re.match(r"^-?\d+(\.\d+)?$", w) else None)
-    return await dc_control(str(a.get("bot") or ""), str(a.get("aktion") or ""), wv)
+    return await dc_control(str(a.get("bot") or ""), str(a.get("aktion") or ""), _dc_wert(w))
 
 
 @_tool("discord_laeuft", "Was laufen die Discord-Bots gerade (Titel, Warteschlange, Lautstärke, Kanal)", {"bot": ("text", False, "")}, "lesen", group=_DCG)
@@ -77210,8 +77254,11 @@ _DC_ON = rf"(?:\s+(?:im|in|auf|über|ueber|bei|mit)\s+(?:dem\s+|den\s+|meinem\s+
 _DC_PLAY = _re.compile(rf"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:spiel\w*|play|leg\w*|starte?)\s+(?P<was>.+?){_DC_ON}\s*(?:ab|auf)?\s*[.!?]?\s*$", _re.I)
 _DC_PLAY2 = _re.compile(rf"^\s*(?:jarvis[\s,]*)?{_DC_W}\w*\s*[,:]?\s*(?:spiel\w*|play)\s+(?P<was>.+?)\s*[.!?]?\s*$", _re.I)
 _DC_SPTAKE = _re.compile(rf"\b(?:übernimm|uebernimm|übernehme|nimm|schieb\w*|verschieb\w*|spiel\w*|bring\w*)\b.*\bspotify\b.*{_DC_W}|{_DC_W}.*\bspotify\b.*\b(?:übernehm\w*|weiterspiel\w*)\b", _re.I)
-_DC_CTL = _re.compile(rf"^\s*(?:jarvis[\s,]*)?(?:{_DC_W}\w*\s*[,:]?\s*(?P<a1>pause|pausier\w*|stopp?|weiter|skip\w*|überspring\w*|nächst\w*|lauter|leiser|mischen|zufall|raus|verlass\w*)"
-                     rf"|(?P<a2>pause|pausier\w*|stopp?|weiter|skip\w*|überspring\w*|nächst\w*|lauter|leiser|misch\w*)\b.*{_DC_W})\b", _re.I)
+_DC_CTL = _re.compile(rf"^\s*(?:jarvis[\s,]*)?(?:{_DC_W}\w*\s*[,:]?\s*(?P<a1>pause|pausier\w*|stopp?|weiter|skip\w*|überspring\w*|nächst\w*|lauter|leiser|mischen|zufall|raus|verlass\w*|zurück|vorherig\w*|wiederhol\w*)"
+                     rf"|(?P<a2>pause|pausier\w*|stopp?|weiter|skip\w*|überspring\w*|nächst\w*|lauter|leiser|misch\w*|zurück|vorherig\w*|wiederhol\w*)\b.*{_DC_W})\b", _re.I)
+_DC_LEER = _re.compile(rf"\b(?:leer\w*|lösch\w*)\b.*\b(?:warteschlange|liste|queue)\b.*{_DC_W}|{_DC_W}.*\b(?:warteschlange|liste|queue)\b.*\b(?:leer\w*|lösch\w*)\b", _re.I)
+_DC_SPUL = _re.compile(rf"\bspul\w*\s+(?:(?P<n>\d+)\s*(?P<e>sek\w*|s|min\w*)?\s*)?(?P<r>vor\w*|zurück)?\b.*{_DC_W}"
+                       rf"|{_DC_W}\w*\s*[,:]?\s*spul\w*\s+(?:(?P<n2>\d+)\s*(?P<e2>sek\w*|s|min\w*)?\s*)?(?P<r2>vor\w*|zurück)?", _re.I)
 _DC_NOW = _re.compile(rf"\bwas\s+läuft\b.*{_DC_W}|{_DC_W}.*\bwas\s+läuft\b", _re.I)
 _DC_SEND = _re.compile(rf"\b(?:schreib\w*|schick\w*|poste?)\b\s+(?:(?:in|im|auf)\s+(?:den\s+)?(?:kanal\s+)?#?(?P<kanal>[\w-]+)\s+)?(?:in|im|auf|über|ueber)\s+(?:dem\s+)?discord\w*\s*[,:]?\s*(?P<text>.+)$", _re.I)
 _DC_OPEN = _re.compile(r"\b(?:öffne|zeig\w*)\b.*\bdiscord[-\s]?bots?\b|^\s*(?:jarvis[\s,]*)?discord[-\s]?bots?\s*$|\b(?:neuen|einen)\s+discord[-\s]?bot\b", _re.I)
@@ -77254,12 +77301,22 @@ def dc_nl(text: str) -> dict | None:
         return {"tool": ("discord_abspielen", args)}
     if _DC_NOW.search(t):
         return {"tool": ("discord_laeuft", {})}
+    m = _DC_SPUL.search(t)
+    if m:
+        n = int(m.group("n") or m.group("n2") or 15)
+        if (m.group("e") or m.group("e2") or "").lower().startswith("min"):
+            n *= 60
+        rueck = (m.group("r") or m.group("r2") or "").lower().startswith("zur")
+        return {"tool": ("discord_steuern", {"aktion": "spulen", "wert": str(-n if rueck else n)})}
+    if _DC_LEER.search(t):
+        return {"tool": ("discord_steuern", {"aktion": "liste_leeren"})}
     m = _DC_CTL.search(t)
     if m:
         a = _pc_norm(m.group("a1") or m.group("a2") or "")
         akt = ("pause" if a.startswith("paus") else "stop" if a.startswith("stop") else "weiter" if a == "weiter" else
                "skip" if a.startswith(("skip", "ueberspring", "uberspring", "naechst", "nachst")) else "lauter" if a == "lauter" else
-               "leiser" if a == "leiser" else "zufall" if a.startswith(("misch", "zufall")) else "verlassen")
+               "leiser" if a == "leiser" else "zufall" if a.startswith(("misch", "zufall")) else
+               "zurueck" if a.startswith(("zurueck", "zuruck", "vorherig")) else "wiederholen" if a.startswith("wiederhol") else "verlassen")
         return {"tool": ("discord_steuern", {"aktion": akt})}
     if _DC_INV.search(t):
         return {"tool": ("discord_einladen", {})}
