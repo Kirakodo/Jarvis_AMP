@@ -74600,10 +74600,81 @@ async def _dc_spotify(q: str, von: str = "") -> tuple[list[dict], str]:
     raise RuntimeError(f"Auf Spotify habe ich nichts zu „{q}“ gefunden.")
 
 
+_dc_js: dict = {}
+
+
+def _dc_js_runtimes() -> dict:
+    """YouTube braucht seit yt-dlp 2025.11 eine JS-Laufzeit (Deno/Node) + yt-dlp-ejs, sonst fehlen die Tonspuren.
+    Einmal je Start: yt-dlp-ejs und Deno (pip-Paket „deno“) nachinstallieren, Node nehmen, wenn vorhanden."""
+    if "rt" in _dc_js:
+        return _dc_js["rt"]
+    rt: dict = {}
+    try:
+        import importlib.util as _iu  # noqa: PLC0415
+        need = [p for p, m in (("yt-dlp-ejs", "yt_dlp_ejs"), ("deno", "deno")) if not _iu.find_spec(m)]
+        if need and not _shutil.which("deno"):
+            r = _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", *need], capture_output=True, timeout=180,
+                                creationflags=0x08000000 if os.name == "nt" else 0)
+            if r.returncode != 0:
+                print(f"[Discord] JS-Laufzeit für YouTube: {r.stderr.decode('utf-8', 'replace')[-200:]}", flush=True)
+            import importlib  # noqa: PLC0415
+            importlib.invalidate_caches()
+        deno = _shutil.which("deno")
+        if not deno:
+            try:
+                import deno as _deno  # noqa: PLC0415
+                deno = _deno.find_deno_bin()
+            except Exception:  # noqa: BLE001
+                deno = ""
+        if deno:
+            rt["deno"] = {"path": str(deno)}
+        node = _shutil.which("node")
+        if node:
+            rt["node"] = {"path": node}
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] JS-Laufzeit für YouTube: {exc!r}", flush=True)
+    _dc_js["rt"] = rt
+    return rt
+
+
+def _dc_grund(exc: BaseException | str) -> str:
+    """Technische Fehler von yt-dlp/ffmpeg in einen verständlichen Grund übersetzen."""
+    t = _re.sub(r"\x1b\[[0-9;]*m", "", str(exc or "")).strip()
+    lo = t.lower()
+    if "confirm you" in lo and "bot" in lo or "sign in to confirm" in lo:
+        return ("YouTube blockt den Server (Bot-Prüfung „Sign in to confirm you're not a bot“). Abhilfe: YouTube-Cookies als "
+                f"cookies.txt nach {DC_DIR} legen.")
+    if "requested format is not available" in lo or "javascript runtime" in lo or "n challenge" in lo or "only images are available" in lo:
+        return "YouTube liefert keine Tonspur (JS-Laufzeit Deno/yt-dlp-ejs fehlt oder yt-dlp ist veraltet)."
+    if "ffmpeg" in lo and ("not found" in lo or "no such file" in lo or "fehlt" in lo):
+        return "ffmpeg fehlt auf dem Server."
+    if "http error 403" in lo or "403: forbidden" in lo:
+        return "Zugriff verweigert (HTTP 403), die Quelle sperrt den Server."
+    if "http error 429" in lo or "too many requests" in lo:
+        return "Zu viele Anfragen (HTTP 429), die Quelle bremst den Server aus."
+    if "private video" in lo or "video unavailable" in lo or "not available in your country" in lo:
+        return "Video nicht verfügbar (privat, gelöscht oder im Land gesperrt)."
+    if "yt-dlp ließ sich nicht installieren" in lo:
+        return t[:200]
+    if "timed out" in lo or "timeout" in lo or "name resolution" in lo or "getaddrinfo" in lo:
+        return "Keine Verbindung zur Quelle (Zeitüberschreitung/Netz)."
+    t = _re.sub(r"^(?:ERROR:\s*)?(?:\[[^\]]+\]\s*(?:[\w-]+:\s*)?)?", "", t)
+    return t[:200] or "unbekannter Fehler"
+
+
+class _DcNichtAbspielbar(RuntimeError):
+    def __init__(self, titel: str, grund: str):
+        super().__init__(f"Nicht abspielbar: {titel} – Grund: {grund}")
+        self.grund = grund
+
+
 def _dc_ytdlp_info(src: str, flat: bool = False) -> dict:
     yt = _fx_ytdlp()
     opts = {"format": "bestaudio/best", "quiet": True, "no_warnings": True, "noprogress": True, "socket_timeout": 20,
             "noplaylist": not flat, "default_search": "ytsearch"}
+    rt = _dc_js_runtimes()
+    if rt:
+        opts["js_runtimes"] = rt
     if flat:
         opts.update(extract_flat="in_playlist", playlistend=150)
     ck = DC_DIR / "cookies.txt"
@@ -74641,9 +74712,9 @@ def _dc_stream_sync(t: dict) -> dict:
     if src and _re.search(r"\.(mp3|aac|ogg|opus|m3u8?|pls|flac|wav)(\?|$)|/(stream|listen|live)\b|icecast|shoutcast|radio", src, _re.I) \
             and not _re.search(r"youtu|soundcloud|bandcamp|twitch|vimeo", src, _re.I):
         return {"stream": src, "headers": {}, "titel": t.get("titel") or src.rsplit("/", 1)[-1], "dauer": 0, "url": src}
-    tries = [src] if src else [f"ytsearch1:{t.get('suche')}", f"scsearch1:{t.get('suche')}"]
-    last = None
-    for s in tries:
+    tries = [("", src)] if src else [("YouTube", f"ytsearch1:{t.get('suche')}"), ("SoundCloud", f"scsearch1:{t.get('suche')}")]
+    gruende = []
+    for wo, s in tries:
         try:
             info = _dc_ytdlp_info(s)
             if info.get("entries"):
@@ -74652,9 +74723,12 @@ def _dc_stream_sync(t: dict) -> dict:
                 return {"stream": info["url"], "headers": info.get("http_headers") or {}, "titel": info.get("title") or t.get("titel") or "",
                         "dauer": info.get("duration") or t.get("dauer") or 0, "url": info.get("webpage_url") or s,
                         "bild": info.get("thumbnail") or t.get("bild") or "", "live": bool(info.get("is_live"))}
+            g = "nichts gefunden" if not info else "keine Stream-Adresse"
         except Exception as exc:  # noqa: BLE001
-            last = exc
-    raise RuntimeError(f"Nicht abspielbar: {t.get('titel') or t.get('suche') or src}" + (f" ({str(last)[:120]})" if last else ""))
+            print(f"[Discord] yt-dlp {wo or 'Link'}: {str(exc)[:300]}", flush=True)
+            g = _dc_grund(exc)
+        gruende.append(f"{wo}: {g}" if wo else g)
+    raise _DcNichtAbspielbar(t.get("titel") or t.get("suche") or src, "; ".join(gruende))
 
 
 # ---------------- Wiedergabe ----------------
@@ -74704,24 +74778,38 @@ async def _dc_play_next(p: dict, nachricht: bool = True) -> None:
     elif prev and p.get("loop") == "liste":
         p["queue"].append(prev)
     p["_skip"] = False
+    p["fehler"] = ""
+    fehlversuche = 0
     while p["queue"]:
         t = p["queue"].pop(0)
         try:
             info = await asyncio.to_thread(_dc_stream_sync, t)
+            t.update(titel=t.get("titel") if t.get("spotify") else (info.get("titel") or t.get("titel")), dauer=info.get("dauer") or t.get("dauer"),
+                     url=info.get("url") or t.get("url"), bild=t.get("bild") or info.get("bild") or "")
+            t["_info"] = info
+            p["cur"], p["t0"], p["pause_t"] = t, time.time(), 0.0
+            await _dc_start_source(p, vc, info, 0.0)
         except Exception as exc:  # noqa: BLE001
-            await _dc_say(p, f"⚠️ {str(exc)[:180]}")
+            p["cur"] = None
+            grund = exc.grund if isinstance(exc, _DcNichtAbspielbar) else _dc_grund(exc)
+            msg = str(exc) if isinstance(exc, _DcNichtAbspielbar) else f"Nicht abspielbar: {t.get('titel') or t.get('suche') or ''} – Grund: {grund}"
+            p["fehler"] = grund
+            print(f"[Discord] {msg}", flush=True)
+            fehlversuche += 1
+            await _dc_say(p, f"⚠️ {msg[:400]}")
+            if fehlversuche >= 3 and p["queue"]:  # Ursache liegt am Server (z. B. YouTube blockt): nicht die ganze Playlist durchprobieren
+                n = len(p["queue"])
+                p["queue"].clear()
+                await _dc_say(p, f"⏹️ 3 Titel hintereinander gingen nicht, ich höre auf ({n} weitere übersprungen).")
+                break
             continue
-        t.update(titel=t.get("titel") if t.get("spotify") else (info.get("titel") or t.get("titel")), dauer=info.get("dauer") or t.get("dauer"),
-                 url=info.get("url") or t.get("url"), bild=t.get("bild") or info.get("bild") or "")
-        t["_info"] = info
-        p["cur"], p["t0"], p["pause_t"] = t, time.time(), 0.0
-        await _dc_start_source(p, vc, info, 0.0)
         if nachricht:
             await _dc_np_msg(p)
         event(f"Discord: {t.get('titel')} auf {(_dc_bot(p['bid']) or {}).get('name', 'Bot')}")
         return
     p["cur"] = None
-    await _dc_say(p, "Warteschlange ist leer. Sag `/play` für mehr Musik.")
+    if not p.get("fehler"):
+        await _dc_say(p, "Warteschlange ist leer. Sag `/play` für mehr Musik.")
 
 
 async def _dc_start_source(p: dict, vc, info: dict, start: float) -> None:
@@ -74926,7 +75014,8 @@ async def dc_play(query: str, bot: str = "", server: str = "", kanal: str = "", 
     await _dc_play_next(p)
     cur = p.get("cur") or {}
     if not cur:
-        return {"fehler": f"„{was}“ ließ sich nicht abspielen."}
+        grund = str(p.get("fehler") or "")
+        return {"fehler": f"„{was}“ ließ sich nicht abspielen" + (f". Grund: {grund}"[:400] if grund else ".")}
     extra = f" (+{len(p['queue'])} weitere)" if p["queue"] else ""
     return {"ok": True, "meldung": f"Spiele {cur.get('titel') or was}{extra} auf „{b.get('name')}“ in {g.name} › {ch.name}.", "titel": cur.get("titel") or was}
 
@@ -75905,7 +75994,7 @@ async def _dc_befehl(c: dict) -> dict:
             r = {"fehler": "Unbekannter Befehl."}
     except Exception as exc:  # noqa: BLE001
         r = {"fehler": str(exc)[:200]}
-    return {"ok": not r.get("fehler"), "meldung": str(r.get("meldung") or r.get("fehler") or "")[:300]}
+    return {"ok": not r.get("fehler"), "meldung": str(r.get("meldung") or r.get("fehler") or "")[:500]}
 
 
 async def _dc_auto_rollen() -> None:

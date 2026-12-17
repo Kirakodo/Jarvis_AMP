@@ -305,6 +305,39 @@ async def main():
     r = await h.dc_control(bid, "verlassen")
     check(g7.voice_client is None, "Verlassen")
 
+    # ---------- Playlist geht nicht: Grund wird gemeldet, nicht die ganze Playlist durchprobiert ----------
+    versuche = []
+
+    def bot_check(t):
+        versuche.append(t.get("suche"))
+        raise h._DcNichtAbspielbar(t.get("titel") or "", h._dc_grund("ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot. Use --cookies"))
+    h._dc_stream_sync = bot_check
+    gesagt = []
+
+    async def say(p_, text):
+        gesagt.append(text)
+    h._dc_say = say
+    r = await h.dc_play("spotify playlist chill", bid)
+    check(r.get("fehler") and "Grund:" in r["fehler"] and "Bot-Prüfung" in r["fehler"] and "cookies.txt" in r["fehler"],
+          f"Grund steht in der Meldung: {r.get('fehler')}")
+    check(len(versuche) == 3, f"Nach 3 Fehlschlägen hintereinander Schluss ({len(versuche)} versucht)")
+    pf = h._dc_find_player(bid)
+    check(not pf["queue"] and not pf["cur"], "Warteschlange danach leer")
+    check(any("Bot-Prüfung" in x for x in gesagt) and not any("Warteschlange ist leer" in x for x in gesagt), "Discord-Kanal bekommt den Grund")
+    r = await h._dc_befehl({"aktion": "play", "bot": bid, "suche": "spotify playlist chill"})
+    check(not r["ok"] and "Bot-Prüfung" in r["meldung"], f"Protokoll (devsven.de) zeigt den Grund: {r['meldung'][:160]}")
+    check("Tonspur" in h._dc_grund("ERROR: [youtube] x: Requested format is not available. Use --list-formats"), "Grund: fehlendes Format/JS-Laufzeit")
+    check("ffmpeg fehlt" in h._dc_grund("ffmpeg was not found."), "Grund: ffmpeg fehlt")
+    check(h._dc_grund("ERROR: [soundcloud] 123: Irgendwas anderes") == "Irgendwas anderes", "Grund: sonst Originaltext ohne Präfix")
+
+    async def src_kaputt(p_, vc, info, start):
+        raise RuntimeError("ffmpeg was not found.")
+    h._dc_stream_sync, h._dc_start_source = fake_stream, src_kaputt
+    r = await h.dc_play("Get Lucky", bid)
+    check(r.get("fehler") and "ffmpeg fehlt" in r["fehler"], f"Fehler beim Starten wird gemeldet statt abzustürzen: {r.get('fehler')}")
+    h._dc_start_source, h._dc_say = fake_src, nothing
+    await h.dc_control(bid, "verlassen")
+
     # ---------- 24/7-Kanal + Steuern von devsven.de ----------
     h._dc_update(bid, {"bleiben_kanal": "71", "status_text": "Lofi rund um die Uhr"})
     v = h._dc_view(h._dc_bot(bid))
