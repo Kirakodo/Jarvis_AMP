@@ -8791,7 +8791,7 @@ async function exportChat() {
   const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`;
   const name = `jarvis-unterhaltung-${stamp}.txt`;
   const txt = `Jarvis-Unterhaltung vom ${d.toLocaleString("de-DE")}\n\n` +
-    msgs.map(m => `[${m.time || ""}] ${m.role === "user" ? "Du" : "Jarvis"}: ${txtOf(m.content)}`).join("\n\n") + "\n";
+    msgs.map(m => `[${m.time || ""}] ${m.role === "user" ? "Du" : "Jarvis"}: ${txtOf(m.content)}${m.files && m.files.length ? `\n(📎 ${m.files.map(f => f.name).join(", ")})` : ""}`).join("\n\n") + "\n";
   try {
     if (window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 14 && JarvisApp.exportText) {
       const r = JarvisApp.exportText(name, txt) || "";
@@ -11675,12 +11675,12 @@ const ATTACH = {
       + (this.list.length ? `<span class="att-hint">${this.list.length > 1 ? this.list.length + " Dateien: " : ""}Schreib, was Jarvis damit machen soll</span>` : "");
   },
   add(got) {
-    for (const g of got) if (!this.list.some(f => f.id === g.id)) this.list.push({ id: g.id, name: g.name });
+    for (const g of got) if (!this.list.some(f => f.id === g.id)) this.list.push({ id: g.id, name: g.name, t: Date.now() });
     this.render(); const i = $("#input"); if (i) i.focus();
   },
   remove(i) { this.list.splice(i, 1); this.render(); },
   async upload(files) {
-    const items = files.map(f => ({ name: f.name, busy: true, file: f }));
+    const items = files.map(f => ({ name: f.name, busy: true, file: f, t: Date.now() }));
     this.list.push(...items); this.render();
     await Promise.all(items.map(async it => {
       try {
@@ -14152,7 +14152,7 @@ const ASSIST = {
   async chat(bot, el, box, ctl) {
     ctl = ctl || abortCtl || new AbortController(); ctl.mode = "stream";
     const msgs = history.filter(m => !m.error && !m.greet && (m.role === "user" || m.role === "assistant")).slice(-40)
-      .map(m => ({ role: m.role, content: histContent(m), ts: m.ts || 0 }));
+      .map(m => ({ role: m.role, content: histContent(m), ts: m.ts || 0, ...(m.files && m.files.length ? { files: m.files.map(f => f.id) } : {}) }));
     let r;
     try {
       r = await fetch("/j/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ctl.signal,
@@ -29227,6 +29227,237 @@ const CHLOG = (() => {
   .chl-d { font: 400 11px var(--mono); color: var(--muted); margin-left: 8px; }
   .chl-p { margin: 3px 0 0; padding-left: 16px; color: var(--muted); font-size: 12.5px; } .chl-p li { margin: 1px 0; }
 </style>
+<style id="tk-jfb">
+  /* Klickbarer Fragebogen im Chat */
+  .jfb { margin: 8px 0 4px; padding: 12px; border: 1px solid var(--line-strong, rgba(125,249,255,.35)); border-radius: 14px; background: rgba(var(--panel-rgb, 8, 20, 34), .55); max-width: 100%; box-sizing: border-box; }
+  .jfb-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+  .jfb-h b { font: 700 13px/1.2 var(--display, inherit); letter-spacing: .12em; text-transform: uppercase; color: var(--accent, #22d3ee); }
+  .jfb-h span { font-size: 12px; color: var(--muted, #8aa); white-space: nowrap; }
+  .jfb-q { padding: 10px 0; border-top: 1px solid var(--line, rgba(255,255,255,.08)); }
+  .jfb-t { font-weight: 600; margin-bottom: 6px; overflow-wrap: anywhere; }
+  .jfb-hint { font-size: 12px; color: var(--muted, #8aa); margin: -2px 0 6px; }
+  .jfb-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .jfb-o { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border: 1px solid var(--line, rgba(255,255,255,.15)); border-radius: 999px; cursor: pointer; user-select: none; font-size: 14px; max-width: 100%; }
+  .jfb-o input { position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px; }
+  .jfb-o span { overflow-wrap: anywhere; }
+  .jfb-o:has(input:checked) { border-color: var(--accent, #22d3ee); background: var(--accent-dim, rgba(34,211,238,.15)); color: var(--accent, #22d3ee); }
+  .jfb-o.on { border-color: var(--accent, #22d3ee); background: var(--accent-dim, rgba(34,211,238,.15)); color: var(--accent, #22d3ee); }
+  .jfb-own, .jfb-txt, .jfb-date { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line, rgba(255,255,255,.15)); background: rgba(0,0,0,.25); color: inherit; font: inherit; }
+  .jfb-txt { min-height: 60px; resize: vertical; }
+  .jfb-f { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-top: 10px; border-top: 1px solid var(--line, rgba(255,255,255,.08)); }
+  .jfb-send { padding: 8px 16px; border-radius: 999px; border: 1px solid var(--accent, #22d3ee); background: var(--accent-dim, rgba(34,211,238,.15)); color: var(--accent, #22d3ee); font: 700 14px/1 inherit; cursor: pointer; }
+  .jfb-f small { color: var(--muted, #8aa); }
+  .jfb.done { opacity: .8; } .jfb.done .jfb-o, .jfb.done input, .jfb.done textarea { pointer-events: none; }
+  .jfb.done .jfb-send { display: none; }
+  .jfb-wait { font-size: 13px; color: var(--muted, #8aa); padding: 8px 0; }
+</style>
+<script>
+/* ---- Klickbarer Fragebogen (Sven, 17.12.): Jarvis schreibt ```fragebogen {JSON}```, der Chat zeigt ein Formular.
+   Stellt die KI Fragen trotzdem als nummerierte Liste, wird die Liste in einen Fragebogen umgewandelt.
+   "Antworten senden" schickt alle Antworten als eine Nachricht zurück; beantwortete Bögen bleiben ausgefüllt stehen. ---- */
+const JFB = (() => {
+  const KEY = "jarvis.fbDone", defs = {};
+  let done = {}; try { done = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch { done = {}; }
+  const save = () => { try { const ks = Object.keys(done); if (ks.length > 80) for (const k of ks.slice(0, ks.length - 80)) delete done[k]; localStorage.setItem(KEY, JSON.stringify(done)); } catch {} };
+  const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return "fb" + h.toString(36); };
+  const esc = s => escapeHtml(String(s == null ? "" : s));
+  const strip = s => String(s || "").replace(/\*\*|__|`/g, "").replace(/^\*(.+)\*$/, "$1").trim();
+  const ARTS = { einzeln: "einzeln", single: "einzeln", radio: "einzeln", auswahl: "einzeln", wahl: "einzeln",
+    mehrfach: "mehrfach", multi: "mehrfach", multiple: "mehrfach", checkbox: "mehrfach", mehrere: "mehrfach",
+    ja_nein: "ja_nein", janein: "ja_nein", "ja/nein": "ja_nein", yesno: "ja_nein", bool: "ja_nein",
+    skala: "skala", scale: "skala", bewertung: "skala", text: "text", frei: "text", freitext: "text", datum: "datum", date: "datum" };
+  function norm(q) {
+    if (typeof q === "string") q = { frage: q };
+    if (!q || typeof q !== "object") return null;
+    const frage = strip(q.frage || q.text || q.question || q.titel || ""); if (!frage) return null;
+    const optionen = (Array.isArray(q.optionen || q.options) ? (q.optionen || q.options) : []).map(o => strip(typeof o === "object" ? (o.text || o.label || "") : o)).filter(Boolean).slice(0, 24);
+    let art = ARTS[String(q.art || q.typ || q.type || "").toLowerCase().replace(/[\s-]/g, "_")] || (optionen.length ? "einzeln" : "text");
+    if ((art === "einzeln" || art === "mehrfach") && !optionen.length) art = "text";
+    return { frage, art, optionen, hinweis: strip(q.hinweis || q.hint || ""), eigene: q.eigene !== false && art !== "text" && art !== "datum",
+      von: +q.von || +q.min || 1, bis: Math.min(+q.bis || +q.max || 10, (+q.von || +q.min || 1) + 20) };
+  }
+  function parse(json) {
+    try {
+      const d = JSON.parse(String(json).trim()); const list = Array.isArray(d) ? d : (d.fragen || d.questions || []);
+      const fragen = (Array.isArray(list) ? list : []).map(norm).filter(Boolean).slice(0, 40);
+      return fragen.length ? { titel: strip(Array.isArray(d) ? "" : (d.titel || d.title || "")) || "Fragebogen", fragen } : null;
+    } catch { return null; }
+  }
+  function qHtml(q, i, id) {
+    const nm = id + "-" + i; let body = "";
+    const opt = (v, type) => `<label class="jfb-o"><input type="${type}" name="${nm}" value="${esc(v)}"><span>${esc(v)}</span></label>`;
+    if (q.art === "einzeln") body = `<div class="jfb-opts">${q.optionen.map(o => opt(o, "radio")).join("")}</div>`;
+    else if (q.art === "mehrfach") body = `<div class="jfb-opts">${q.optionen.map(o => opt(o, "checkbox")).join("")}</div>`;
+    else if (q.art === "ja_nein") body = `<div class="jfb-opts">${opt("Ja", "radio")}${opt("Nein", "radio")}</div>`;
+    else if (q.art === "skala") { const a = []; for (let v = q.von; v <= q.bis; v++) a.push(opt(String(v), "radio")); body = `<div class="jfb-opts">${a.join("")}</div>`; }
+    else if (q.art === "datum") body = `<input type="date" class="jfb-date" name="${nm}">`;
+    else body = `<textarea class="jfb-txt" name="${nm}" placeholder="${esc(q.hinweis || "Deine Antwort …")}"></textarea>`;
+    if (q.eigene) body += `<input type="text" class="jfb-own" name="${nm}-own" placeholder="${q.art === "mehrfach" || q.art === "einzeln" ? "Eigene Antwort / Ergänzung …" : "Ergänzung (optional) …"}">`;
+    return `<div class="jfb-q" data-i="${i}"><div class="jfb-t">${i + 1}. ${esc(q.frage)}</div>${q.hinweis && q.art !== "text" ? `<div class="jfb-hint">${esc(q.hinweis)}</div>` : ""}${body}</div>`;
+  }
+  function html(fb, id) {
+    defs[id] = fb;
+    return `<div class="jfb" data-fb="${id}"><div class="jfb-h"><b>${esc(fb.titel)}</b><span>${fb.fragen.length} Fragen</span></div>${fb.fragen.map((q, i) => qHtml(q, i, id)).join("")}
+      <div class="jfb-f"><button type="button" class="jfb-send">Antworten senden</button><small>Du kannst Fragen auch leer lassen.</small></div></div>`;
+  }
+  function values(box) {
+    return [...box.querySelectorAll(".jfb-q")].map(qd => {
+      const sel = [...qd.querySelectorAll("input[type=radio]:checked, input[type=checkbox]:checked")].map(x => x.value);
+      const txt = [...qd.querySelectorAll("textarea, input[type=date], input.jfb-own")].map(x => x.value.trim()).filter(Boolean);
+      return [...sel, ...txt];
+    });
+  }
+  function restore(box) {
+    const v = done[box.dataset.fb]; if (!v) return;
+    box.classList.add("done");
+    box.querySelectorAll(".jfb-q").forEach((qd, i) => {
+      const a = v[i] || []; let rest = [...a];
+      qd.querySelectorAll("input[type=radio], input[type=checkbox]").forEach(x => { if (a.includes(x.value)) { x.checked = true; x.closest(".jfb-o").classList.add("on"); rest = rest.filter(r => r !== x.value); } });
+      const t = qd.querySelector("textarea, input[type=date], input.jfb-own"); if (t && rest.length) t.value = rest.join(", ");
+      qd.querySelectorAll("input, textarea").forEach(x => x.disabled = true);
+    });
+    const f = box.querySelector(".jfb-f small"); if (f) f.textContent = "✓ Beantwortet und gesendet";
+  }
+  function hydrate(root) { (root || document).querySelectorAll(".jfb[data-fb]").forEach(b => { if (!b._jfb) { b._jfb = 1; restore(b); } }); }
+  async function submit(box) {
+    const id = box.dataset.fb, fb = defs[id]; if (!fb || box.classList.contains("done")) return;
+    const v = values(box);
+    if (!v.some(a => a.length)) { toast("Bitte mindestens eine Frage beantworten", "err"); return; }
+    done[id] = v; save(); hydrateDone(box);
+    const lines = fb.fragen.map((q, i) => `${i + 1}. ${q.frage}\n   → ${v[i].length ? v[i].join(", ") : "(keine Angabe)"}`);
+    await send(`Meine Antworten zum Fragebogen „${fb.titel}“:\n${lines.join("\n")}`);
+  }
+  function hydrateDone(box) { box._jfb = 0; hydrate(box.parentNode); }
+  document.addEventListener("click", e => {
+    const b = e.target.closest && e.target.closest(".jfb-send"); if (b) { e.preventDefault(); submit(b.closest(".jfb")); }
+  });
+  document.addEventListener("change", e => {
+    const i = e.target; if (!i.closest || !i.closest(".jfb")) return;
+    if (i.type === "radio") i.closest(".jfb-opts").querySelectorAll(".jfb-o").forEach(l => l.classList.toggle("on", l.querySelector("input").checked));
+    else if (i.type === "checkbox") i.closest(".jfb-o").classList.toggle("on", i.checked);
+  });
+
+  /* Fallback: nummerierte Fragen als Liste ("**1. Zweck**\nWofür …?\n- A\n- B") -> Fragebogen */
+  const START = /^\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:frage\s*)?(\d{1,2})\s*[.):]\s*(?:\*\*)?\s*(.+?)\s*$/i;
+  const OPT = /^\s*(?:[-*•]|[a-h][.)]|☐|\[ \])\s+(.+)$/i;
+  const VERB = /^(darf|dürfen|soll|sollen|möchtest|möchten|willst|wollen|ist|sind|hast|haben|kann|können|gibt|nimmst|nehmen|brauchst|warst|bist)\b/i;
+  function auto(src) {
+    const s = String(src || ""); if (/```fragebogen/.test(s) || (s.match(/\?/g) || []).length < 2) return null;
+    const L = s.split("\n"), blocks = []; let cur = null, intro = [], n = 0;
+    for (const line of L) {
+      const m = line.match(START);
+      if (m && +m[1] === n + 1 && !OPT.test(line)) { n++; cur = { head: strip(m[2]), lines: [] }; blocks.push(cur); continue; }
+      if (!cur) intro.push(line); else cur.lines.push(line);
+    }
+    if (blocks.length < 2) return null;
+    // Nachsatz nach dem letzten Block abtrennen ("---" oder Absatz ohne Optionen/Frage)
+    const last = blocks[blocks.length - 1], outro = []; const cut = last.lines.findIndex(l => /^\s*(---+|\*\*\*+|___+)\s*$/.test(l));
+    if (cut >= 0) { outro.push(...last.lines.slice(cut + 1)); last.lines = last.lines.slice(0, cut); }
+    else {
+      let i = last.lines.findIndex((l, k) => k > 0 && !l.trim() && last.lines.slice(0, k).some(x => x.trim()) && last.lines.slice(k + 1).find(x => x.trim()) && !OPT.test(last.lines.slice(k + 1).find(x => x.trim())));
+      if (i >= 0) { outro.push(...last.lines.slice(i + 1)); last.lines = last.lines.slice(0, i); }
+    }
+    for (const b of blocks) { while (b.lines.length && /^\s*(---+)?\s*$/.test(b.lines[b.lines.length - 1])) b.lines.pop(); }
+    while (intro.length && /^\s*(---+)?\s*$/.test(intro[intro.length - 1])) intro.pop();
+    const fragen = blocks.map(b => {
+      const opts = [], txt = []; let hint = "";
+      for (const l of b.lines) {
+        if (!l.trim()) continue;
+        const o = l.match(OPT); if (o) { opts.push(strip(o[1]).replace(/^\*(.+)\*$/, "$1")); continue; }
+        const h = l.trim().match(/^\*\(?(.+?)\)?\*$|^\((.+)\)$/); if (h) { hint = (h[1] || h[2]).trim(); continue; }
+        txt.push(strip(l.replace(/\*\((.+?)\)\*/g, (_, x) => { hint = hint || x; return ""; })));
+      }
+      const head = b.head.replace(/\*\((.+?)\)\*/g, (_, x) => { hint = hint || x; return ""; }).trim();
+      const body = txt.join(" ").trim(), frage = body ? (head.endsWith("?") ? head + " " + body : head.replace(/[:.]$/, "") + ": " + body) : head;
+      const ask = /\?/.test(frage);
+      let art = "text", optionen = opts;
+      const zb = hint.match(/^(?:z\.\s?b\.|zum beispiel|etwa|bspw\.)\s*:?\s*(.+)$/i);
+      if (opts.length >= 2) art = /mehrere|alle zutreffenden|mehrfach/i.test(frage + " " + hint) ? "mehrfach" : "einzeln";
+      else if (zb && zb[1].split(/,|\s+oder\s+/).length >= 2) { optionen = zb[1].split(/,|\s+oder\s+/).map(x => x.trim()).filter(Boolean); art = "einzeln"; hint = ""; }
+      else if (VERB.test(body || head)) art = "ja_nein";
+      return { ask, q: { frage, art, optionen, hinweis: hint, eigene: art !== "text" } };
+    });
+    const asks = fragen.filter(f => f.ask).length;
+    if (asks < 2 || asks < fragen.length * 0.6) return null;
+    if (fragen.length < 3 && !/frage|beantwort|antwort/i.test(intro.join(" ") + " " + outro.join(" "))) return null;
+    const t = intro.join(" ").match(/fragebogen|fragen/i) ? "Fragebogen" : "Fragen";
+    return { intro: intro.join("\n").trim(), outro: outro.join("\n").trim(), fb: { titel: t, fragen: fragen.map(f => norm(f.q)).filter(Boolean) } };
+  }
+  return { parse, html, hash, auto, hydrate, defs };
+})();
+/* renderMarkdown: ```fragebogen``` -> Formular (auch halb gestreamt: "wird erstellt …") */
+{ const _rm = renderMarkdown; renderMarkdown = function (src) {
+  src = String(src == null ? "" : src);
+  if (!/```fragebogen/.test(src)) return _rm(src);
+  const parts = [];
+  src = src.replace(/```fragebogen\s*\n?([\s\S]*?)```/g, (all, json) => { parts.push(json); return `\n\u0001FB${parts.length - 1}\u0001\n`; });
+  src = src.replace(/```fragebogen[\s\S]*$/, () => { parts.push(null); return `\n\u0001FB${parts.length - 1}\u0001\n`; });
+  return _rm(src).replace(/(?:<p>)?\u0001FB(\d+)\u0001(?:<\/p>)?/g, (_, i) => {
+    const json = parts[+i]; if (json == null) return '<div class="jfb-wait">Fragebogen wird erstellt …</div>';
+    const fb = JFB.parse(json); return fb ? JFB.html(fb, JFB.hash(json)) : "";
+  });
+}; }
+/* Chat-Nachrichten: Fragebogen ausfüllen lassen; Fragen als Liste werden automatisch zum Fragebogen */
+{ const _me = msgEl; msgEl = function (m) {
+  const el = _me(m);
+  try {
+    if (m.role !== "user" && !m.error && !m.greet && m.content) {
+      const c = el.querySelector(".content"), a = JFB.auto(m.content);
+      if (a && a.fb.fragen.length >= 2) {
+        const keep = c.querySelectorAll(".att-hint, .pushacts"); 
+        c.innerHTML = (a.intro ? renderMarkdown(a.intro) : "") + JFB.html(a.fb, JFB.hash(m.content)) + (a.outro ? renderMarkdown(a.outro) : "");
+        keep.forEach(k => c.appendChild(k));
+      }
+      JFB.hydrate(el);
+    }
+  } catch (e) { console.warn("[fragebogen]", e); }
+  return el;
+}; }
+/* Vorlesen: den Fragebogen nicht als Text vorlesen */
+{ const _cl = SPQ.clean.bind(SPQ); SPQ.clean = t => _cl(String(t).replace(/```fragebogen[\s\S]*?```/g, " Den Fragebogen findest du im Chat. ")); }
+{ const _sp = speak; speak = function (t, ...a) { return _sp(String(t == null ? "" : t).replace(/```fragebogen[\s\S]*?(```|$)/g, " Den Fragebogen findest du im Chat. "), ...a); }; }
+
+/* ---- Gesprächs-Zusammenhang halten (Sven, 17.12.) ----
+   Bezieht sich eine Nachricht auf das laufende Gespräch ("erstelle jetzt den Fragebogen passend zu dem, was du weißt"),
+   gehen feste Befehle (Weltblick, Kacheln, Timer …) nicht dazwischen: die KI antwortet mit dem ganzen Verlauf. */
+const FOLLOW = {
+  REF: /(^|[^\p{L}])(dazu|davon|darüber|daraus|dafür|darauf|passend zu\p{L}*|zu dem,? was|was du (über|von) mir|wie (besprochen|oben|vorhin|gesagt)|(den|diesen|deinen|meinen|unseren) (text|entwurf|fragebogen|brief|antrag)|(die|deine|diese|meine) (fragen|stellungnahme|punkte|antworten)|frage(n)?bogen\p{L}*|stellungnahme|(das|dem|diesem) bild|(die|der|diese) datei(en)?|meine antworten zum fragebogen)(?![\p{L}])/iu,
+  CMD: /(^|[^\p{L}])(licht\p{L}*|lampe\p{L}*|heizung|timer|wecker|erinner\p{L}* mich|leere den chat|lauter|leiser|musik|spiel\p{L}* .* (ab|von)|pause)(?![\p{L}])/iu,
+  is(text) {
+    const t = String(text || "").trim(); if (!t) return false;
+    if (/^\s*(jarvis[\s,]*)?(ja|nein|ok|okay|abbrechen|stopp?)\b/i.test(t)) return false;   // Rückfragen (Ja/Nein) gehen weiter an den Server
+    if (/^Meine Antworten zum Fragebogen/.test(t)) return true;
+    const last = [...history].reverse().find(m => m.role === "assistant" && !m.greet && !m.error && m.content);
+    if (!last) return false;
+    if (last.ts && Date.now() / 1000 - last.ts > 3 * 3600) return false;
+    return this.REF.test(t) && !this.CMD.test(t);
+  },
+};
+{ const _ti = tryIntent; tryIntent = async function (text, full) { if (FOLLOW.is(text)) { console.info("[chat] Folgefrage im Gespräch: ohne feste Befehle"); return null; } return _ti(text, full); }; }
+/* Anhänge nie ungewollt mitschicken (Sven, 17.12.: ein alter Screenshot landete als "Lies die Dateien …" im Gespräch):
+   - Anhänge, die älter als 20 Minuten sind, werden beim Senden verworfen (mit Hinweis).
+   - Leeres Feld + Anhang zählt nur, wenn der Anhang gerade eben (2 Min.) hinzugefügt wurde; sonst erst fragen, was damit passieren soll.
+   - Neue/andere Unterhaltung: Anhänge weg. */
+{ const _take = ATTACH.take.bind(ATTACH); ATTACH.take = function () {
+  const now = Date.now(), old = this.list.filter(f => !f.busy && f.t && now - f.t > 20 * 60 * 1000);
+  if (old.length) { this.list = this.list.filter(f => !old.includes(f)); this.render(); toast(`Alter Anhang nicht mitgeschickt: ${old.map(f => f.name).join(", ")}`); }
+  return _take();
+}; }
+{ const _send = send; send = async function (text, opts = {}) {
+  const t = String(text || "").trim();
+  if (!t && typeof ATTACH !== "undefined" && ATTACH.list.length) {
+    const now = Date.now(), fresh = ATTACH.list.some(f => f.busy || !f.t || now - f.t < 2 * 60 * 1000);
+    if (opts.voice || !fresh) { ATTACH.render(); toast("Schreib kurz dazu, was Jarvis mit dem Anhang machen soll."); const i = $("#input"); if (i) i.focus(); return; }
+  }
+  return _send(text, opts);
+}; }
+for (const k of ["fresh", "pick"]) { const f = CONV[k]; if (typeof f === "function") CONV[k] = function (...a) { if (typeof ATTACH !== "undefined" && ATTACH.list.length) { ATTACH.list = []; ATTACH.render(); } return f.apply(this, a); }; }
+/* Angehängte Dateien stehen im Verlauf, damit die KI später weiß, welches Bild/welche Datei gemeint ist */
+{ const _hc = histContent; histContent = function (m) {
+  const c = _hc(m);
+  return m.role === "user" && m.files && m.files.length ? c + `\n\n[Angehängt: ${m.files.map(f => "„" + f.name + "“").join(", ")}. Inhalt bei Bedarf mit dem Werkzeug dokument_fragen (Dateiname) nachlesen.]` : c;
+}; }
+</script>
 </body>
 
 </html>
