@@ -55,7 +55,7 @@ for akt in ("stumm_an", "stumm_aus", "zuhoeren_aus", "zuhoeren_an", "toene_aus",
 
 html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
 for frag in ('data-qc="voice"', 'data-qc="wake"', 'data-qc="listen"', 'data-act="qc-wake"', 'id="i-ear-off"',
-             'a === "stumm_an"', 'data-qc="sfx"', 'if (!settings.uiClick) return;', 'id="opt-uiclick"', 'a === "zuhoeren_aus"', "const QC = {"):
+             'a === "stumm_an"', 'data-qc="sfx"', 'if (!settings.uiClick) return;', 'id="qc-float"', 'id="i-mic-chat"', 'var MLP = {', 'MLP.reply()', 'id="opt-uiclick"', 'a === "zuhoeren_aus"', "var QC = {"):
     check(frag in html, "HUD enthält " + frag)
 
 print("\nFEHLER: " + str(len(FAIL)) if FAIL else "\nAlles ok")
