@@ -96,7 +96,10 @@ class FakeClient:
         return next((g for g in self.guilds if g.id == gid), None)
 
     def get_channel(self, cid):
-        return None
+        return next((c for g in self.guilds for c in g.voice_channels if c.id == cid), None)
+
+    async def change_presence(self, activity=None):
+        self.presence = getattr(activity, "name", activity)
 
 
 async def main():
@@ -299,10 +302,104 @@ async def main():
     check(not p["queue"] and not p["cur"], "Stopp leert alles")
     r = await h.dc_control(bid, "verlassen")
     check(g7.voice_client is None, "Verlassen")
+
+    # ---------- 24/7-Kanal + Steuern von devsven.de ----------
+    h._dc_update(bid, {"bleiben_kanal": "71", "status_text": "Lofi rund um die Uhr"})
+    v = h._dc_view(h._dc_bot(bid))
+    check(v["bleiben_kanal"] == "71" and v["status_text"] == "Lofi rund um die Uhr", "Bleiben-Kanal + Status-Text gespeichert und in der Ansicht")
+    await h._dc_bleiben(bid)
+    check(g7.voice_client and g7.voice_client.channel.name == "Lobby" and getattr(cl, "presence", "") == "Lofi rund um die Uhr", "24/7: geht in den Bleiben-Kanal, Status gesetzt")
+    r = await h._dc_befehl({"aktion": "beitreten", "bot": bid, "kanal": "72"})
+    check(r["ok"] and g7.voice_client.channel.name == "Musik", f"Beitreten von devsven.de: {r['meldung']}")
+    await h._dc_bleiben(bid)
+    check(g7.voice_client.channel.name == "Lobby", "24/7: ohne Musik zurück in den Bleiben-Kanal")
+    r = await h._dc_befehl({"aktion": "verlassen", "bot": bid})
+    check(r["ok"] and g7.voice_client is None, f"Verlassen von devsven.de: {r['meldung']}")
+    r = await h._dc_befehl({"aktion": "beitreten", "bot": bid, "kanal": "999"})
+    check(not r["ok"] and "nicht gefunden" in r["meldung"], "Unbekannter Kanal wird gemeldet")
+    h._dc_update(bid, {"verifiziert_rolle": "<@&123456789012345678>"})
+    check(h._dc_bot(bid)["verifiziert_rolle"] == "123456789012345678" and h._dc_view(h._dc_bot(bid))["verifiziert_rolle"] == "123456789012345678",
+          "Verifiziert-Rolle gespeichert (nur Ziffern)")
+    alt_sys = h._dsv_sys
+    h._dsv_sys = lambda sid="": {"url": "https://devsven.example/_scripts/php/interface/apps_jarvis.php"}
+    check(h._dc_verify_url() == "https://devsven.example/_scripts/php/Auth/discord.php?start=1&auto=1", f"Verifizieren-Link: {h._dc_verify_url()}")
+    h._dsv_sys = lambda sid="": None
+    check(h._dc_verify_url() == "", "Ohne devsven-Verbindung kein Verifizieren-Link")
+    h._dsv_sys = alt_sys
+    h._dc_update(bid, {"bleiben_kanal": "", "status_text": ""})
+    await h._dc_bleiben(bid)
+    check(g7.voice_client is None and h._dc_bot(bid)["bleiben_kanal"] == "", "24/7 aus: Bot bleibt draußen")
     h._dc_update(bid, {"rolle": "fragen"})
     r = await h.dc_play("x", bid)
     check("nur für Fragen" in r.get("fehler", ""), "Fragen-Bot spielt keine Musik")
     h._dc_update(bid, {"rolle": "beides"})
+
+    # ---------- Gruppen/Rollen-Sync devsven.de → Discord ----------
+    class FRolle:
+        def __init__(self, rid, name):
+            self.id, self.name, self.managed = rid, name, False
+
+        def is_default(self):
+            return False
+
+    class FMem:
+        def __init__(self, uid, rollen):
+            self.id, self.roles, self.display_name, self.bot = uid, list(rollen), f"u{uid}", False
+
+        async def add_roles(self, *rs, reason=""):
+            self.roles += [r for r in rs if r not in self.roles]
+
+        async def remove_roles(self, *rs, reason=""):
+            self.roles = [r for r in self.roles if r not in rs]
+
+    alt_rollen = g7.roles
+    r_dj = FRolle(901, "DJ")
+    g7.roles = [r_dj]
+    mems = {111111111111111111: FMem(111111111111111111, []), 222222222222222222: FMem(222222222222222222, []), 333333333333333333: FMem(333333333333333333, [])}
+    g7.get_role = lambda i: next((x for x in g7.roles if x.id == i), None)
+    g7.get_member = lambda i: mems.get(i)
+
+    async def _fetch(i):
+        raise RuntimeError("nicht da")
+    g7.fetch_member = _fetch
+    angelegt = []
+
+    async def _create(name="", **kw):
+        rr = FRolle(950 + len(angelegt), name)
+        angelegt.append(name)
+        g7.roles.append(rr)
+        return rr
+    g7.create_role = _create
+    alt_gr = h._dc_bot(bid)["gruppen"]
+    h._dc_update(bid, {"gruppen": [
+        {"id": "dj", "name": "DJ", "rechte": {"musik": 2}, "devsven_gruppen": ["12"]},
+        {"id": "kunde", "name": "Kunde", "rechte": {"musik": 1}, "devsven_gruppen": ["9"]},
+        {"id": "mitglied", "name": "Mitglied", "rechte": {"musik": 2}}]})
+    alt_links = h._kv_get("discord_dsv_links")
+    h._kv_set("discord_dsv_links", [{"discord_id": "111111111111111111", "gruppe_id": "12", "gruppe": "DJ"},
+                                    {"discord_id": "222222222222222222", "gruppe_id": "9", "gruppe": "Kunde"}])
+    mems[222222222222222222].roles.append(r_dj)  # hat noch die DJ-Rolle, ist aber jetzt Kunde
+    r = await h._dc_befehl({"aktion": "rollen_sync", "bot": bid, "von": "sven"})
+    gr = {g["id"]: g for g in h._dc_gruppen(h._dc_bot(bid))}
+    r_kunde = next((x for x in g7.roles if x.name == "Kunde"), None)
+    check(r["ok"] and angelegt == ["Kunde"] and gr["dj"]["rolle_geben"] == "901" and r_kunde and gr["kunde"]["rolle_geben"] == str(r_kunde.id),
+          f"Sync: DJ vorhanden übernommen, Kunde angelegt, IDs gemerkt: {r['meldung']}")
+    check(r_dj in mems[111111111111111111].roles and r_kunde in mems[222222222222222222].roles and r_dj not in mems[222222222222222222].roles and not mems[333333333333333333].roles,
+          "Sync: richtige Rollen vergeben, alte Gruppen-Rolle entfernt, Fremde unberührt")
+    check(h._dc_bot(bid).get("rollen_sync") and h._dc_view(h._dc_bot(bid))["rollen_sync"], "Sync: ab jetzt automatisch")
+    h._kv_set("discord_dsv_links", [{"discord_id": "111111111111111111", "gruppe_id": "9", "gruppe": "Kunde"}])
+    mems[333333333333333333].roles.append(r_dj)
+    await h._dc_auto_rollen()
+    check(r_kunde in mems[111111111111111111].roles and r_dj not in mems[111111111111111111].roles, "Auto-Sync: Gruppe auf devsven.de geändert → Rollen getauscht")
+    check(r_kunde not in mems[222222222222222222].roles, "Auto-Sync: Konto getrennt → Sync-Rolle entfernt")
+    check(r_dj in mems[333333333333333333].roles, "Auto-Sync: nie verknüpfte Nutzer behalten ihre Rollen")
+    check(len(angelegt) == 1, "Auto-Sync legt vorhandene Rollen nicht doppelt an")
+    h._dc_update(bid, {"gruppen": [{"id": "mitglied", "name": "Mitglied", "rechte": {"musik": 2}}]})
+    r = await h._dc_befehl({"aktion": "rollen_sync", "bot": bid})
+    check(not r["ok"] and "gekoppelt" in r["meldung"], f"Sync ohne gekoppelte Gruppe wird gemeldet: {r['meldung']}")
+    h._dc_update(bid, {"gruppen": alt_gr, "rollen_sync": False})
+    h._kv_set("discord_dsv_links", alt_links or [])
+    g7.roles = alt_rollen
 
     # ---------- Koppeln ----------
     r = (await c.post("/j/discord", json={"aktion": "koppeln"})).json()
