@@ -2329,6 +2329,16 @@ Jedes Gerät mit Jarvis (PC, Handy-App) kann einen vorgegebenen Standort haben. 
 - **Auch für andere Apps (Android):** Einmal Entwickleroptionen an (7× auf Buildnummer), dort „App für simulierte Standorte“ → Jarvis, dann im Fenster den Haken setzen. Ohne Haken gilt der Standort nur in Jarvis.
 - **Sprache:** „Setz mich nach Paris“, „Simuliere meinen Standort in Hamburg auf dem Handy“, „Starte die Route Hunderunde mit 6 km/h im Kreis“, „Pausiere die Route“, „Tempo auf joggen“, „Merk dir den Ort Oma: Hauptstraße 5, Kiel“, „Leg eine Route Bäcker an von Zuhause über Park nach Bäckerei“, „Wo bin ich?“, „Standort-Simulation aus“.
 - Gespeicherte Orte und Routen kommen ins Gedächtnis. Im Ghost-Modus gibt Jarvis auch den simulierten Standort nicht weiter.
+### Discord-Automatik
+
+Fenster „Discord-Bots“ → Reiter **Automatik** und **Protokoll**, auf devsven.de dieselben Karten. Alles auch per Sprache ohne Fenster.
+
+- **Bereiche (je Bot an/aus + einstellen):** Willkommen/Abschied, Auto-Rolle, Server-Protokoll (Kanal + Jarvis + devsven.de), Moderation (/timeout /warn /kick /ban, Verwarn-Stufen), Ankündigungen (Blog, GitHub-Releases, App-Alarme), geplante Nachrichten (auch Cron, DM-Erinnerung, Musik ab Uhrzeit), Events mit Erinnerung und Wiederholung, Umfragen mit Ergebnis, Zähler-Kanäle, Musik Auto-Join, Join to create, Tickets (Transkript, Bewertung, Fehlermeldungen von devsven.de), Rollen-Sync devsven ↔ Discord, Erfolge, /jarvis (nur Besitzer), Level & XP, Frage des Tages, Starboard.
+- **Einmal-Aktionen:** Rollen-Knöpfe, Ticket-Knopf, Umfrage, Event, AutoMod-Regel (+ Ausnahmen), geplante Nachricht, Gewinnspiel, Moderieren, temporäre Rolle.
+- **Rollen-Sync:** Zuordnung „devsven-Gruppe = Discord-Rolle“ je Bot (z. B. beim Systembot), „Jetzt synchronisieren“ oder „Synchronisiere die Gruppen und Rollen mit dem Systembot“. Nur verknüpfte Konten, nur Rollen aus der Zuordnung.
+- **Regeln für Jarvis:** vor jeder Änderung, Kick/Bann oder Nachricht an viele fragt Jarvis mit Ja/Nein, nennt Bot, Server und Kanal. Was es noch nicht gibt: „Kann ich noch nicht“ + Liste „Discord-Wünsche“.
+- **Voraussetzungen:** im Developer Portal **Server Members Intent** einschalten (Willkommen, Auto-Rolle, Protokoll, Rollen-Sync) und den Bot mit dem neuen Einladungs-Link neu einladen (Rechte für Timeout, Kick, Bann, Events, AutoMod). Fehlt etwas, zeigt die Automatik einen Hinweis mit Knopf zum Beheben.
+- **Test:** `python tests/discord_auto_test.py`.
 
 ## Fehlersuche
 

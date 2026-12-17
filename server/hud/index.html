@@ -20448,9 +20448,9 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "gps", n: "Standort s
 const DCB = (() => {
   const E = s => escapeHtml(String(s ?? ""));
   const $$ = (q, r = document) => [...r.querySelectorAll(q)];
-  const TABS = [["bots", "Bots"], ["musik", "Musik"], ["neu", "Neuer Bot"], ["rechte", "Rechte & Gruppen"], ["fragen", "Fragen"], ["devsven", "devsven.de"]];
+  const TABS = [["bots", "Bots"], ["musik", "Musik"], ["automatik", "Automatik"], ["protokoll", "Protokoll"], ["neu", "Neuer Bot"], ["rechte", "Rechte & Gruppen"], ["fragen", "Fragen"], ["devsven", "devsven.de"]];
   const STUFE = ["aus", "Stufe 1", "Stufe 2"];
-  const S = { d: null, tab: "bots", bot: "", gid: "", sp: null, edit: null };
+  const S = { d: null, tab: "bots", bot: "", gid: "", sp: null, edit: null, au: null, auBot: "", ab: "", ak: "", pf: "" };
   const get = async () => { try { return await (await fetch("/j/discord", { cache: "no-store" })).json(); } catch { return { bots: [], fehler: "Server nicht erreichbar." }; } };
   const post = async b => { try { return await (await jpost("/j/discord", b)).json(); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m && m !== " ") toast(m, "ok"); return true; };
@@ -20471,7 +20471,14 @@ const DCB = (() => {
       .dcb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}.dcb-grid label{display:flex;flex-direction:column;gap:3px;font-size:12.5px}
       .dcb-tbl{width:100%;border-collapse:collapse;font-size:12.5px}.dcb-tbl th,.dcb-tbl td{padding:5px 6px;border-bottom:1px solid rgba(255,255,255,.08);text-align:left;vertical-align:top}
       .dcb-tbl select{min-width:84px}.dcb-steps li{margin:4px 0}.dcb-q{display:flex;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.06)}
-      .dcb-q small{opacity:.7;margin-left:auto}.dcb-sw{display:flex;align-items:center;gap:8px}`;
+      .dcb-q small{opacity:.7;margin-left:auto}.dcb-sw{display:flex;align-items:center;gap:8px}
+      .dca-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}.dca-b{border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:8px 10px;min-width:0}
+      .dca-b.on{border-color:rgba(var(--acc-rgb),.55)}.dca-b.open{grid-column:1/-1}.dca-h{display:flex;align-items:center;gap:8px;cursor:pointer}.dca-h b{flex:1;min-width:0}
+      .dca-h .dca-ic{font-size:18px}.dca-t{font-size:12px;opacity:.75;margin:4px 0}.dca-f{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin-top:6px}
+      .dca-f label{display:flex;flex-direction:column;gap:3px;font-size:12.5px;min-width:0}.dca-f label.dca-sw{flex-direction:row;align-items:center;gap:6px}
+      .dca-f textarea{min-height:58px}.dca-f select[multiple]{min-height:84px}.dca-hw{border-left:3px solid #f0b232;padding:6px 10px;margin:6px 0;background:rgba(240,178,50,.08);border-radius:6px}
+      .dca-akt{display:flex;flex-wrap:wrap;gap:6px}.dca-ev{display:flex;gap:8px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:12.5px}
+      .dca-ev .k{flex:0 0 auto;opacity:.75;min-width:92px}.dca-ev .x{flex:1;min-width:0;overflow-wrap:anywhere}.dca-ev small{opacity:.6;flex:0 0 auto}`;
     document.head.append(st);
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "dcb-bg"; bg.hidden = true; bg.dataset.act = "dcb-close";
     const d = document.createElement("section"); d.className = "dlg devx"; d.id = "dcb-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Discord-Bots");
@@ -20488,7 +20495,8 @@ const DCB = (() => {
     $("#dcb-body").innerHTML = '<span class="hint">Lade…</span>';
     S.d = await get();
     if (o.bot) S.bot = o.bot;
-    const t = String(o.tab || "").toLowerCase();
+    const t = ({ auto: "automatik", log: "protokoll", tickets: "protokoll", moderation: "automatik" })[String(o.tab || "").toLowerCase()] || String(o.tab || "").toLowerCase();
+    if (o.bereich) S.ab = o.bereich;
     if (t && TABS.some(x => x[0] === t)) S.tab = t; else if (!o.tab) S.tab = bots().length ? "bots" : "neu";
     show(); tick();
   }
@@ -20497,7 +20505,7 @@ const DCB = (() => {
     const b = cur(); if (b && !S.bot) S.bot = b.id;
     $("#dcb-sub").textContent = bots().length ? ` · ${bots().filter(x => x.status === "online").length}/${bots().length} online` : "";
     $("#dcb-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="dcb-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
-    ({ bots: rBots, musik: rMusik, neu: rNeu, rechte: rRechte, fragen: rFragen, devsven: rDsv }[S.tab] || rBots)($("#dcb-body"));
+    ({ bots: rBots, musik: rMusik, automatik: rAuto, protokoll: rProt, neu: rNeu, rechte: rRechte, fragen: rFragen, devsven: rDsv }[S.tab] || rBots)($("#dcb-body"));
   }
   const botSel = (id = "dcb-botsel") => bots().length > 1 ? `<select id="${id}" data-act="dcb-pickbot">${bots().map(b => `<option value="${E(b.id)}"${b.id === S.bot ? " selected" : ""}>${E(b.name)}</option>`).join("")}</select>` : "";
   function pakete() {
@@ -20566,6 +20574,105 @@ const DCB = (() => {
     const q = $("#dcb-q"); if (q) q.addEventListener("keydown", e => { if (e.key === "Enter") act("dcb-play", q); });
     const pl = $("#dcb-pl"); if (pl) pl.addEventListener("change", () => { if (pl.value) doPlay("spotify:playlist:" + pl.value, "spotify"); });
     if ((S.d || {}).spotify && !S.sp) fetch("/j/discord/spotify", { cache: "no-store" }).then(r => r.json()).then(j => { S.sp = j; if (S.tab === "musik") show(); }).catch(() => {});
+  }
+
+
+  /* ---------- Automatik ---------- */
+  const aGet = async (b, force) => {
+    if (!force && S.au && S.auBot === b.id && Date.now() - S.au._t < 15000) return S.au;
+    try { const j = await (await fetch("/j/discord/auto?bot=" + encodeURIComponent(b.id), { cache: "no-store" })).json(); j._t = Date.now(); S.au = j; S.auBot = b.id; return j; }
+    catch { return { fehler: "Server nicht erreichbar." }; }
+  };
+  const aPost = async body => { try { return await (await jpost("/j/discord/auto", body)).json(); } catch (e) { return { fehler: e.message }; } };
+  const noBot = B => { B.innerHTML = '<div class="am-card"><div class="hint">Erst einen Bot anlegen.</div><button class="small-btn go" data-act="dcb-tab" data-tab="neu">＋ Neuer Bot</button></div>'; };
+  function opts(b, typ) {
+    const sv = b.server || [], multi = sv.length > 1;
+    const pre = g => multi ? E(g.name) + " › " : "";
+    if (typ === "kanal" || typ === "kanaele") return sv.flatMap(g => g.text.map(c => [c.id, pre(g) + "#" + E(c.name)]));
+    if (typ === "sprachkanal") return sv.flatMap(g => g.sprach.map(c => [c.id, pre(g) + "🔊 " + E(c.name)]));
+    if (typ === "kategorie") return sv.flatMap(g => (g.kategorien || []).map(c => [c.id, pre(g) + E(c.name)]));
+    return sv.flatMap(g => (g.rollen || []).map(r => [r.id, pre(g) + "@" + E(r.name)]));
+  }
+  function feld(b, x, v, pre) {
+    const id = `${pre}-${x.k}`, n = E(x.name), hl = x.hilfe ? ` title="${E(x.hilfe)}"` : "";
+    if (v === undefined || v === null) v = x.std ?? (x.typ === "an" ? false : x.typ === "liste" || x.typ === "rollen" || x.typ === "kanaele" ? [] : "");
+    if (x.typ === "an") return `<label class="dca-sw"${hl}><input type="checkbox" class="switch" data-k="${x.k}" data-typ="an" id="${id}"${v ? " checked" : ""}>${n}</label>`;
+    if (x.typ === "zahl") return `<label${hl}>${n}<input type="number" data-k="${x.k}" data-typ="zahl" min="${x.min ?? ""}" max="${x.max ?? ""}" value="${E(v)}"></label>`;
+    if (x.typ === "textarea") return `<label${hl}>${n}<textarea data-k="${x.k}" data-typ="text" rows="3">${E(v)}</textarea></label>`;
+    if (x.typ === "liste") return `<label${hl}>${n}<textarea data-k="${x.k}" data-typ="liste" rows="3" placeholder="${E(x.hilfe || "je Zeile ein Eintrag")}">${E((v || []).join("\n"))}</textarea></label>`;
+    if (x.typ === "zeit") return `<label${hl}>${n}<input type="time" data-k="${x.k}" data-typ="text" value="${E(v)}"></label>`;
+    if (x.typ === "datumzeit") return `<label${hl}>${n}<input type="datetime-local" data-k="${x.k}" data-typ="text" value="${E(v)}"></label>`;
+    if (x.typ === "auswahl") return `<label${hl}>${n}<select data-k="${x.k}" data-typ="text">${Object.entries(x.optionen || {}).map(([k, t]) => `<option value="${E(k)}"${k === v ? " selected" : ""}>${E(t)}</option>`).join("")}</select></label>`;
+    if (["kanal", "sprachkanal", "kategorie", "rolle"].includes(x.typ)) {
+      const o = opts(b, x.typ), has = !v || o.some(([k]) => k === String(v));
+      return `<label${hl}>${n}<select data-k="${x.k}" data-typ="text"><option value="">– keiner –</option>${has ? "" : `<option value="${E(v)}" selected>${E(v)}</option>`}${o.map(([k, t]) => `<option value="${E(k)}"${k === String(v) ? " selected" : ""}>${t}</option>`).join("")}</select></label>`;
+    }
+    if (x.typ === "rollen" || x.typ === "kanaele") {
+      const o = opts(b, x.typ), vs = (v || []).map(String);
+      return `<label${hl}>${n}<select multiple data-k="${x.k}" data-typ="multi">${o.map(([k, t]) => `<option value="${E(k)}"${vs.includes(k) ? " selected" : ""}>${t}</option>`).join("")}</select></label>`;
+    }
+    return `<label${hl}>${n}<input type="text" data-k="${x.k}" data-typ="text" value="${E(v)}"></label>`;
+  }
+  function werte(box) {
+    const w = {};
+    $$("[data-k]", box).forEach(el => {
+      const t = el.dataset.typ;
+      w[el.dataset.k] = t === "an" ? el.checked : t === "zahl" ? +el.value : t === "liste" ? el.value.split("\n").map(x => x.trim()).filter(Boolean)
+        : t === "multi" ? [...el.selectedOptions].map(o => o.value) : el.value;
+    });
+    return w;
+  }
+  const istAn = (f, c) => !!(c.an || (f.id === "ankuendigungen" && (c.blog || c.releases || c.apps)));
+  function hinweise(hw) {
+    return (hw || []).map(h => `<div class="dca-hw">⚠️ ${E(h.text)}<div class="am-btns" style="margin-top:4px">${(h.knoepfe || []).map(k => k.link
+      ? `<a class="small-btn go" href="${E(k.link)}" target="_blank" rel="noopener">${E(k.name)}</a>` : `<button class="small-btn" data-act="dcb-a-fix" data-was="${E(k.aktion)}">${E(k.name)}</button>`).join("")}</div></div>`).join("");
+  }
+  async function rAuto(B) {
+    const b = cur(); if (!b) return noBot(B);
+    if (!S.au || S.auBot !== b.id) B.innerHTML = '<span class="hint">Lade Automatik …</span>';
+    const j = await aGet(b); if (S.tab !== "automatik") return;
+    if (j.fehler) { B.innerHTML = `<div class="am-card bad">${E(j.fehler)}</div>`; return; }
+    const A = j.auto || {}, F = j.form || [], AK = j.aktionen || [];
+    const geplant = (A.geplant || {}).liste || [];
+    const ak = AK.find(a => a.id === S.ak);
+    B.innerHTML = `<div class="am-card"><h4>Automatik ${botSel()} <span class="hint">${F.filter(f => istAn(f, A[f.id] || {})).length} von ${F.length} an</span></h4>
+        ${b.status !== "online" ? '<div class="hint mid">Der Bot ist aus. Einstellungen kannst du trotzdem speichern, sie wirken nach dem Start.</div>' : ""}
+        ${hinweise(j.hinweise)}
+        <div class="hint">Alles geht auch per Sprache, z. B. „Discord Willkommen an“, „Gib Tom einen Timeout für 10 Minuten im Discord“, „Discord Status“.</div></div>
+      <div class="dca-grid">${F.map(f => { const c = A[f.id] || {}, on = istAn(f, c), op = S.ab === f.id, hasAn = f.felder.some(x => x.k === "an");
+        return `<div class="dca-b${on ? " on" : ""}${op ? " open" : ""}"><div class="dca-h" data-act="dcb-a-open" data-b="${f.id}"><span class="dca-ic">${f.icon}</span><b>${E(f.name)}</b>
+          <span class="dv-pill ${on ? "ok" : ""}">${on ? "an" : "aus"}</span>${hasAn ? `<button class="small-btn" data-act="dcb-a-sw" data-b="${f.id}" data-an="${on ? 0 : 1}">${on ? "Aus" : "An"}</button>` : ""}</div>
+          ${op ? `<div class="dca-t">${E(f.text)}${f.braucht.includes("mitglieder") ? " · braucht „Server Members Intent“" : ""}${f.braucht.includes("nachrichten") ? " · braucht „Message Content Intent“" : ""}</div>
+            <div class="dca-f" data-box="${f.id}">${f.felder.map(x => feld(b, x, c[x.k], "dca-" + f.id)).join("")}</div>
+            ${f.id === "geplant" ? `<div style="margin-top:8px">${geplant.length ? geplant.map(g => `<div class="dcb-q"><span>${g.an ? "⏰" : "⏸"} <b>${E(g.titel || g.text.slice(0, 50))}</b> · ${E(g.wiederholen === "cron" ? "Cron " + g.cron : g.wiederholen)} · ab ${E(g.wann || "–")}</span><button class="small-btn warn" data-act="dcb-a-gdel" data-id="${E(g.id)}">✕</button></div>`).join("") : '<div class="hint">Noch keine geplanten Nachrichten. Unten „Geplante Nachricht“.</div>'}</div>` : ""}
+            ${f.id === "tagesfrage" ? '<button class="small-btn" data-act="dcb-a-run" data-was="tagesfrage_jetzt" style="margin-top:6px">Jetzt eine posten</button>' : ""}
+            ${f.id === "zaehler" ? '<button class="small-btn" data-act="dcb-a-run" data-was="zaehler_jetzt" style="margin-top:6px">Jetzt aktualisieren</button>' : ""}
+            ${f.id === "rollen_sync" ? '<button class="small-btn go" data-act="dcb-a-run" data-was="rollen_sync_jetzt" style="margin-top:6px">Jetzt synchronisieren</button>' : ""}
+            <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="dcb-a-save" data-b="${f.id}">Speichern</button><button class="small-btn" data-act="dcb-a-open" data-b="">Zuklappen</button></div>` : ""}</div>`; }).join("")}</div>
+      <div class="am-card" style="margin-top:8px"><h4>Einmal-Aktionen</h4><div class="dca-akt">${AK.map(a => `<button class="small-btn${a.id === S.ak ? " go" : ""}" data-act="dcb-a-akt" data-id="${a.id}">${a.icon} ${E(a.name)}</button>`).join("")}</div>
+        ${ak ? `<div class="dca-f" data-akt="${ak.id}" style="margin-top:8px">${(b.server || []).length > 1 ? `<label>Server<select data-k="server" data-typ="text">${b.server.map(g => `<option value="${E(g.id)}">${E(g.name)}</option>`).join("")}</select></label>` : ""}${ak.felder.map(x => feld(b, x, undefined, "dcak-" + ak.id)).join("")}</div>
+          <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="dcb-a-do" data-id="${ak.id}">${ak.id === "moderieren" ? "Ausführen" : "Los"}</button></div>` : '<div class="hint" style="margin-top:4px">Antippen: Formular erscheint hier.</div>'}</div>`;
+  }
+
+  /* ---------- Protokoll ---------- */
+  const tz = t => t ? new Date(t * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+  async function rProt(B) {
+    const b = cur(); if (!b) return noBot(B);
+    if (!S.au || S.auBot !== b.id) B.innerHTML = '<span class="hint">Lade Protokoll …</span>';
+    const j = await aGet(b, true); if (S.tab !== "protokoll") return;
+    if (j.fehler) { B.innerHTML = `<div class="am-card bad">${E(j.fehler)}</div>`; return; }
+    const LA = j.log_arten || {}, pr = (j.protokoll || []).filter(e => !S.pf || e.art === S.pf);
+    const tk = j.tickets || [], am = j.automod || {}, ev = j.events || [], um = j.umfragen || [], rl = j.rangliste || [], vw = j.verwarnungen || [];
+    B.innerHTML = `<div class="am-card"><h4>Was ist passiert? ${botSel()} <select data-act="dcb-a-pf"><option value="">alles (${(j.protokoll || []).length})</option>${Object.entries(LA).map(([k, n]) => `<option value="${k}"${k === S.pf ? " selected" : ""}>${E(n)}</option>`).join("")}</select></h4>
+        <div style="max-height:46vh;overflow:auto">${pr.length ? pr.map(e => `<div class="dca-ev"><span class="k">${E(LA[e.art] || e.art)}</span><span class="x">${E(String(e.text).replace(/<[@#]&?!?(\d+)>/g, "@…"))}${e.wer ? ` <small>· ${E(e.wer)}</small>` : ""}</span><small>${E(e.server)} · ${tz(e.t)}</small></div>`).join("") : '<div class="hint">In den letzten 3 Tagen nichts.</div>'}</div>
+        <div class="am-btns" style="margin-top:6px"><button class="small-btn" data-act="dcb-a-plclear">Protokoll leeren</button></div></div>
+      <div class="am-card"><h4>Tickets (${tk.filter(t => t.offen).length} offen)</h4>${tk.length ? tk.map(t => `<div class="dcb-q"><span>${t.offen ? "🟢" : "⚪"} <b>#${t.nr}</b> ${E(t.name || "")} · ${E(t.kat || "")}${t.quelle === "devsven" ? " · devsven.de" : ""}${t.bewertung ? " · " + "⭐".repeat(t.bewertung) : ""}</span><small>${tz(t.t)}</small>${t.offen ? `<button class="small-btn warn" data-act="dcb-a-tzu" data-nr="${t.nr}">Schließen</button>` : ""}</div>`).join("") : '<div class="hint">Keine Tickets.</div>'}</div>
+      <div class="am-card"><h4>AutoMod-Regeln</h4>${Object.entries(am).map(([gid, r]) => Array.isArray(r) ? (r.length ? r.map(x => `<div class="dcb-q"><span>${x.an ? "🧱" : "⏸"} <b>${E(x.name)}</b> · ${E(x.art || "")}</span><button class="small-btn warn" data-act="dcb-a-amdel" data-id="${E(x.id)}" data-gid="${E(gid)}">✕</button></div>`).join("") : '<div class="hint">Keine Regeln.</div>') : `<div class="hint bad">${E(r.fehler || "")}</div>`).join("") || '<div class="hint">Bot ist aus.</div>'}</div>
+      <div class="am-card"><h4>Events</h4>${ev.length ? ev.map(e => `<div class="dcb-q"><span>📅 <b>${E(e.titel || e.name)}</b> · ${E(e.server || "")} · ${E(e.start_text || tz(e.start))}${e.interessiert != null ? ` · ${e.interessiert} interessiert` : ""}</span></div>`).join("") : '<div class="hint">Keine geplanten Events.</div>'}</div>
+      <div class="am-card"><h4>Umfragen</h4>${um.length ? um.map(u => `<div class="dcb-q"><span>📊 <b>${E(u.frage)}</b>${u.ergebnis ? " · " + E(u.ergebnis) : ` · läuft bis ${tz(u.ende)}`}</span></div>`).join("") : '<div class="hint">Keine Umfragen.</div>'}</div>
+      <div class="am-card"><h4>Rangliste</h4>${rl.length ? rl.map((x, i) => `<div class="dcb-q"><span>${i + 1}. <b>${E(x.name)}</b> · Level ${x.level}</span><small>${x.xp} XP</small></div>`).join("") : '<div class="hint">Noch keine XP (Level & XP einschalten).</div>'}</div>
+      <div class="am-card"><h4>Discord-Wünsche (was Jarvis noch nicht kann)</h4>${(j.wuensche || []).length ? j.wuensche.map(w => `<div class="dcb-q"><span>💡 ${E(w.text)}</span><small>${tz(w.t)}</small></div>`).join("") : '<div class="hint">Leer.</div>'}</div>
+      <div class="am-card"><h4>Verwarnungen</h4>${vw.length ? vw.map(x => `<div class="dcb-q"><span>⚠️ <b>${E(x.name)}</b> · ${x.anzahl}× · ${E(x.letzte || "")}</span><small>${tz(x.t)}</small></div>`).join("") : '<div class="hint">Keine.</div>'}</div>`;
   }
 
   /* ---------- Neuer Bot ---------- */
@@ -20712,6 +20819,22 @@ const DCB = (() => {
     if (a === "dcb-log-clear") { res(await post({ aktion: "log_leeren" }), " "); return reload(); }
     if (a === "dcb-sync") { el.disabled = true; res(await post({ aktion: "abgleich" })); return reload(); }
     if (a === "dcb-dsv-conn") { const c = document.createElement("button"); c.hidden = true; c.dataset.act = "conn-open"; c.dataset.head = "Apps von devsven.de"; document.body.append(c); c.click(); c.remove(); return; }
+    if (a === "dcb-a-open") { S.ab = S.ab === el.dataset.b ? "" : el.dataset.b; return show(); }
+    if (a === "dcb-a-sw") { const j = await aPost({ bot: S.bot, aktion: "speichern", bereich: el.dataset.b, werte: { an: el.dataset.an === "1" } }); res(j); S.au = null; return show(); }
+    if (a === "dcb-a-save") { const box = $(`#dcb-body [data-box="${el.dataset.b}"]`); const j = await aPost({ bot: S.bot, aktion: "speichern", bereich: el.dataset.b, werte: werte(box) }); res(j); S.au = null; return show(); }
+    if (a === "dcb-a-akt") { S.ak = S.ak === el.dataset.id ? "" : el.dataset.id; return show(); }
+    if (a === "dcb-a-do") {
+      const w = werte($(`#dcb-body [data-akt="${el.dataset.id}"]`));
+      if (el.dataset.id === "moderieren" && ["kick", "ban"].includes(w.aktion) && !(await jConfirm(`${w.nutzer} wirklich ${w.aktion === "ban" ? "bannen" : "kicken"}?`, { title: "Discord", ok: "Ja" }))) return;
+      el.disabled = true; const j = await aPost({ bot: S.bot, aktion: el.dataset.id, werte: w }); el.disabled = false;
+      if (res(j)) { S.ak = ""; S.au = null; show(); } return;
+    }
+    if (a === "dcb-a-run") { el.disabled = true; res(await aPost({ bot: S.bot, aktion: el.dataset.was, werte: {} })); el.disabled = false; S.au = null; return; }
+    if (a === "dcb-a-gdel") { res(await aPost({ bot: S.bot, aktion: "geplant_loeschen", werte: { id: el.dataset.id } })); S.au = null; return show(); }
+    if (a === "dcb-a-fix") { el.disabled = true; toast("Prüfe …", "ok"); res(await aPost({ bot: S.bot, aktion: "pruefen_neustart" })); S.au = null; S.d = await get(); return show(); }
+    if (a === "dcb-a-plclear") { if (!(await jConfirm("Protokoll in Jarvis leeren?", { title: "Discord", ok: "Leeren" }))) return; res(await aPost({ aktion: "protokoll_leeren" })); S.au = null; return show(); }
+    if (a === "dcb-a-tzu") { res(await aPost({ bot: S.bot, aktion: "ticket_schliessen", werte: { nr: el.dataset.nr } })); S.au = null; return show(); }
+    if (a === "dcb-a-amdel") { if (!(await jConfirm("AutoMod-Regel löschen?", { title: "Discord", ok: "Löschen" }))) return; res(await aPost({ bot: S.bot, aktion: "automod_loeschen", werte: { regel: el.dataset.id, server: el.dataset.gid } })); S.au = null; return show(); }
     if (a === "dcb-g-add") { readGroups(); S.edit.gruppen.push({ id: "g" + Date.now().toString(36), name: "Neue Gruppe", rechte: { musik: 1, fragen: 1, aktionen: 0, verwalten: 0 }, discord_nutzer: [], discord_rollen: [], devsven_gruppen: [], rolle_geben: "" }); return show(); }
     if (a === "dcb-g-del") { readGroups(); if (S.edit.gruppen.length < 2) return toast("Eine Gruppe muss bleiben.", "err"); S.edit.gruppen.splice(+el.dataset.gi, 1); return show(); }
     if (a === "dcb-g-reset") { S.edit = null; return show(); }
@@ -20725,7 +20848,8 @@ const DCB = (() => {
   });
   document.addEventListener("change", e => {
     const el = e.target; if (!el.closest || !el.closest("#dcb-dlg")) return;
-    if (el.dataset.act === "dcb-pickbot") { S.bot = el.value; S.edit = null; return show(); }
+    if (el.dataset.act === "dcb-pickbot") { S.bot = el.value; S.edit = null; S.au = null; return show(); }
+    if (el.dataset.act === "dcb-a-pf") { S.pf = el.value; return show(); }
     if (el.dataset.act === "dcb-pickg") { S.gid = el.value; return show(); }
     if (el.dataset.act === "dcb-vol") post({ aktion: "steuern", id: S.bot || (cur() || {}).id, was: "lautstaerke", wert: el.value, gid: el.dataset.gid }).then(j => res(j, " "));
   });
