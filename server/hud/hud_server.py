@@ -74631,7 +74631,7 @@ def _dc_np_view(p: dict) -> dict:
             "lautstaerke": p.get("vol", 60), "wiederholen": p.get("loop") or "aus", "kanal": p.get("kanal_name") or "",
             "warteschlange": [{"titel": t.get("titel") or t.get("suche") or "", "dauer": t.get("dauer") or 0, "von": t.get("von") or "",
                                "spotify": bool(t.get("spotify"))} for t in (p.get("queue") or [])[:100]],
-            "anzahl": len(p.get("queue") or [])}
+            "anzahl": len(p.get("queue") or []), "laden": p.get("laden") or None}
 
 
 def _dc_split(text: str, n: int = 1900) -> list[str]:
@@ -74753,9 +74753,15 @@ def _dc_track_sp(t: dict, von: str = "") -> dict | None:
             "dauer": round((t.get("duration_ms") or 0) / 1000), "spotify": True, "von": von, "bild": (img[0] or {}).get("url", "") if img else ""}
 
 
-async def _dc_sp_playlist(pid: str, limit: int = 200) -> list[dict]:
+# Lange Playlists: dc_play setzt hier einen Merker; dann kommt nur die erste Seite sofort, der Rest lädt im Hintergrund
+_DC_NACHLADEN: contextvars.ContextVar = contextvars.ContextVar("dc_nachladen", default=None)
+DC_PL_MAX = 2000
+
+
+async def _dc_sp_playlist(pid: str, limit: int = DC_PL_MAX) -> list[dict]:
     """Titel einer Playlist (Spotify hat 2026 /tracks in /items umbenannt: beides probieren)."""
     out, off, first = [], 0, None
+    merker = _DC_NACHLADEN.get()
     for path in (f"/playlists/{pid}/items", f"/playlists/{pid}/tracks"):
         try:
             while off < limit:
@@ -74770,6 +74776,9 @@ async def _dc_sp_playlist(pid: str, limit: int = 200) -> list[dict]:
                 # Seiten nach „total“/„next“ weiterblättern (Spotify liefert je Seite auch mal weniger als angefragt)
                 if not its or (off >= total if total else not j.get("next")):
                     break
+                if merker is not None and out and "rest" not in merker:  # Rest im Hintergrund, damit es sofort losgeht
+                    merker["rest"] = {"path": path, "off": off, "total": min(total or limit, limit)}
+                    return out
             if not out and path.endswith("/items"):
                 raise SpotifyError("Spotify gibt die Titel dieser Playlist nicht heraus (seit 2026 nur für eigene Playlists). "
                                    "Abhilfe: Playlist in Spotify kopieren („Zu anderer Playlist hinzufügen“) und die Kopie spielen.", "", 403)
@@ -74816,6 +74825,7 @@ async def _dc_spotify(q: str, von: str = "") -> tuple[list[dict], str]:
         ctx = st.get("context") or {}
         cm = _DC_SP_URL.search(str(ctx.get("uri") or ""))
         if cm and (cm.group(1) or cm.group(2)).lower() in ("playlist", "album"):  # Rest der Playlist/des Albums danach
+            tok = _DC_NACHLADEN.set(None)
             try:
                 rest, _n = await _dc_spotify(ctx["uri"], von)
                 idx = next((i for i, t in enumerate(rest) if t["suche"] == out[0]["suche"]), -1) if out else -1
@@ -74823,6 +74833,8 @@ async def _dc_spotify(q: str, von: str = "") -> tuple[list[dict], str]:
                 out += rest[idx + 1:] + rest[:idx] if idx >= 0 else rest
             except Exception as exc:  # noqa: BLE001
                 print(f"[Discord] Spotify-Kontext: {exc}", flush=True)
+            finally:
+                _DC_NACHLADEN.reset(tok)
         return out, f"was auf Spotify läuft ({it.get('name')})"
     if _SP_LIKED.match(q) or low in ("lieblingssongs", "meine lieblingssongs", "likes"):
         its = ((await _sp("GET", "/me/tracks", params={"limit": 50})) or {}).get("items", [])
@@ -74934,7 +74946,7 @@ def _dc_ytdlp_info(src: str, flat: bool = False) -> dict:
     if rt:
         opts["js_runtimes"] = rt
     if flat:
-        opts.update(extract_flat="in_playlist", playlistend=150)
+        opts.update(extract_flat="in_playlist", playlistend=DC_PL_MAX)
     ck = DC_DIR / "cookies.txt"
     if ck.exists():
         opts["cookiefile"] = str(ck)
@@ -75030,7 +75042,7 @@ async def _dc_deezer(url: str, von: str = "") -> tuple[list[dict], str]:
         name = a.get("name", "")
     else:
         a = await _dc_get(f"{api}/{kind}/{did}")
-        js = await _dc_get(f"{api}/{kind}/{did}/tracks", {"limit": 200})
+        js = await _dc_get(f"{api}/{kind}/{did}/tracks", {"limit": DC_PL_MAX})
         name = a.get("title", "")
     if a.get("error"):
         raise RuntimeError(f"Deezer: {(a['error'] or {}).get('message', 'nicht gefunden')}")
@@ -75413,6 +75425,44 @@ def _dc_text_for(g, vc_channel=None, prefer: int = 0):
     return None
 
 
+async def _dc_nachladen(p: dict, lid: str, rest: dict, von: str, anker: dict | None, was: str) -> None:
+    """Restliche Seiten einer langen Spotify-Playlist laden und hinter dem letzten schon geladenen Titel einreihen."""
+    path, off, total = rest["path"], int(rest["off"]), int(rest["total"])
+    neu_n = 0
+    try:
+        while off < total and p.get("laden_id") == lid:
+            j = await _sp("GET", path, params={"limit": 50, "offset": off}) or {}
+            its = j.get("items") or []
+            if not its:
+                break
+            off += len(its)
+            neu = [x for x in (_dc_track_sp((i or {}).get("item") or (i or {}).get("track"), von) for i in its
+                               if isinstance((i or {}).get("item") or (i or {}).get("track"), dict)) if x]
+            if p.get("laden_id") != lid:
+                return
+            q = p["queue"]
+            at = next((k + 1 for k in range(len(q) - 1, -1, -1) if q[k] is anker), len(q))
+            q[at:at] = neu
+            if neu:
+                anker = neu[-1]
+            neu_n += len(neu)
+            p["laden"] = {"was": was, "n": p["laden"]["n"] + len(neu), "gesamt": total}
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Playlist nachladen: {exc!r}", flush=True)
+        if p.get("laden_id") == lid:
+            await _dc_say(p, f"⚠️ Den Rest von {was} konnte ich nicht laden: {str(exc)[:200]}")
+    finally:
+        if p.get("laden_id") == lid:
+            p["laden"], p["laden_id"] = None, None
+            if neu_n:
+                await _dc_say(p, f"📃 {was[:1].upper() + was[1:]} ist ganz geladen ({len(p['queue'])} Titel in der Warteschlange).")
+                if p.get("msg"):
+                    try:
+                        await p["msg"].edit(embed=_dc_embed(_dc_lib(), p), view=_dc_buttons(_dc_lib(), p))
+                    except Exception:  # noqa: BLE001
+                        pass
+
+
 async def dc_play(query: str, bot: str = "", server: str = "", kanal: str = "", von: str = "Jarvis", quelle: str = "",
                   member=None, text_ch: int = 0, sofort: bool = False) -> dict:
     """Musik auf einem Discord-Bot abspielen (oder anstellen, wenn schon etwas läuft)."""
@@ -75438,10 +75488,14 @@ async def dc_play(query: str, bot: str = "", server: str = "", kanal: str = "", 
     g, ch = _dc_pick_channel(b, cl, server, kanal, member)
     if not ch:
         return {"fehler": "Ich finde keinen Sprachkanal. Geh in einen Sprachkanal oder nenne den Kanal."}
+    merker: dict = {}
+    tok = _DC_NACHLADEN.set(merker)
     try:
         tracks, was = await _dc_resolve(query, von, quelle)
     except (SpotifyError, RuntimeError) as exc:
         return {"fehler": str(exc)[:300]}
+    finally:
+        _DC_NACHLADEN.reset(tok)
     if not tracks:
         return {"fehler": f"Zu „{query}“ habe ich nichts gefunden."}
     try:
@@ -75454,6 +75508,12 @@ async def dc_play(query: str, bot: str = "", server: str = "", kanal: str = "", 
         return {"fehler": f"Ich komme nicht in den Sprachkanal „{ch.name}“: {str(exc)[:200]}"}
     p = _dc_p(b["id"], g.id)
     p["kanal_name"] = ch.name
+    rest = merker.get("rest")
+    if rest:  # lange Playlist: Rest lädt im Hintergrund nach (Fortschritt im Fenster)
+        lid = _secrets.token_hex(4)
+        p["laden_id"] = lid
+        p["laden"] = {"was": was, "n": len(tracks), "gesamt": rest["total"]}
+        asyncio.ensure_future(_dc_nachladen(p, lid, rest, von, tracks[-1] if tracks else None, was))
     tc = _dc_text_for(g, ch, text_ch or p.get("text_ch") or 0)
     p["text_ch"] = tc.id if tc else 0
     vc = g.voice_client
@@ -75473,7 +75533,10 @@ async def dc_play(query: str, bot: str = "", server: str = "", kanal: str = "", 
         grund = str(p.get("fehler") or "")
         return {"fehler": f"„{was}“ ließ sich nicht abspielen" + (f". Grund: {grund}"[:400] if grund else ".")}
     extra = f" (+{len(p['queue'])} weitere)" if p["queue"] else ""
-    return {"ok": True, "meldung": f"Spiele {cur.get('titel') or was}{extra} auf „{b.get('name')}“ in {g.name} › {ch.name}.", "titel": cur.get("titel") or was}
+    nach = ""
+    if p.get("laden"):
+        nach = f" Die Liste wird weiter geladen, noch {max(0, p['laden']['gesamt'] - p['laden']['n'])} Titel."
+    return {"ok": True, "meldung": f"Spiele {cur.get('titel') or was}{extra} auf „{b.get('name')}“ in {g.name} › {ch.name}.{nach}", "titel": cur.get("titel") or was}
 
 
 def _dc_find_player(bid: str, gid: int = 0) -> dict | None:
@@ -75536,12 +75599,14 @@ async def dc_control(bot: str, aktion: str, wert: float | None = None, gid: int 
         await _dc_play_next(p)
         return {"ok": True, "meldung": f"Übersprungen. Jetzt: {(p.get('cur') or {}).get('titel') or 'nichts mehr'}"}
     if a in ("stop", "stopp", "leeren", "clear"):
+        p["laden"] = p["laden_id"] = None
         p["queue"].clear()
         p["gen"] += 1
         p["cur"] = None
         vc.stop()
         return {"ok": True, "meldung": "Gestoppt und Warteschlange geleert."}
     if a in ("verlassen", "leave", "raus", "trennen"):
+        p["laden"] = p["laden_id"] = None
         p["queue"].clear()
         p["gen"] += 1
         p["cur"] = None
@@ -75593,6 +75658,7 @@ async def dc_control(bot: str, aktion: str, wert: float | None = None, gid: int 
             return {"ok": True, "meldung": f"„{t.get('titel') or t.get('suche')}“ kommt als Nächstes."}
         return {"fehler": "Diese Nummer gibt es in der Warteschlange nicht."}
     if a in ("listeleeren", "warteschlangeleeren"):
+        p["laden"] = p["laden_id"] = None
         n = len(p["queue"])
         p["queue"].clear()
         return {"ok": True, "meldung": f"Warteschlange geleert ({n} Titel), der aktuelle Titel läuft weiter."}
