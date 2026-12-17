@@ -208,6 +208,25 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .panel-body { padding: 12px 14px; min-height: 0; }
   .small-btn { background: transparent; border: 1px solid var(--line); border-radius: 7px; padding: 2px 8px; font-size: 12px; color: var(--muted); }
   .small-btn:hover { color: var(--text); border-color: var(--line-strong); }
+  /* Sven 17.12.: Stumm / Wachwort / Zuhören direkt im Chat-Kopf (PC und Handy, auch Nur-Chat) */
+  .qc { display: inline-flex; gap: 6px; flex: none; }
+  .qc-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border-radius: 50%;
+    background: transparent; border: 1px solid var(--line); color: var(--muted); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .qc-btn .i { width: 17px; height: 17px; }
+  .qc-btn:hover { color: var(--text); border-color: var(--line-strong); }
+  .qc-btn.on { color: var(--accent); border-color: var(--accent); background: rgba(var(--acc-rgb), .12); }
+  .qc-btn[data-qc="sfx"].off::after { content: ""; position: absolute; width: 60%; height: 2px; background: currentColor; transform: rotate(45deg); border-radius: 1px; }
+  .qc-btn { position: relative; }
+  .qc-btn.off { color: var(--bad); border-color: rgba(255,107,107,.55); background: rgba(255,107,107,.1); }
+  .qc-btn[data-qc="listen"].active { color: var(--warn); border-color: var(--warn); background: rgba(255,181,71,.14); }
+  body.mobile .qc-btn { width: 38px; height: 38px; } body.mobile .qc-btn .i { width: 20px; height: 20px; }
+  /* Handy: Knöpfe in eigener Zeile unter dem Titel, damit nichts überlappt; Nur-Chat: Titel weg, Knöpfe zwischen ✕ und Liste */
+  body:not(.chatonly) [data-panel="chat"] .panel-head { flex-wrap: wrap; row-gap: 8px; }
+  body:not(.chatonly) [data-panel="chat"] .panel-head .qc { order: 10; flex: 1 0 100%; justify-content: space-around; }
+  body:not(.mobile) [data-panel="chat"] .panel-head .qc { justify-content: flex-start; gap: 8px; }
+  body.mobile.chatonly [data-panel="chat"] .panel-head .title { display: none; }
+  body.mobile.chatonly .qc { margin-left: auto; } body.mobile.chatonly .qc ~ .co-list { margin-left: 6px; }
+  body.mobile.typing .qc { display: none; }
 
   /* Layout-Bearbeitung */
   .drag-handle { display: none; cursor: grab; color: var(--muted); }
@@ -1946,6 +1965,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-ear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
   <symbol id="i-kbd" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
   <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+  <symbol id="i-ear-off" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8M3 3l18 18"/></symbol>
   <symbol id="i-mute" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m22 9-6 6M16 9l6 6"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-6 16-3-7z"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
@@ -2353,6 +2373,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 <template id="tpl-chat">
   <section class="panel chat" data-panel="chat">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-chat"/></svg>Unterhaltung</span>
+      <span class="qc" id="qc"><button class="qc-btn" data-act="voice" data-qc="voice" title="Stumm: Jarvis spricht nicht mehr (Vorlesen an/aus). Sprachbefehl: „Sei stumm“ / „Sprich wieder“"><svg class="i"><use href="#i-speaker"/></svg></button><button class="qc-btn" data-act="qc-wake" data-qc="wake" title="Wachwort an/aus: Jarvis hört dauerhaft auf „Jarvis“ oder gar nicht mehr. Sprachbefehl: „Hör nicht mehr zu“"><svg class="i"><use href="#i-ear-off"/></svg></button><button class="qc-btn" data-act="qc-sfx" data-qc="sfx" title="Töne an/aus (Soundeffekte). Sprachbefehl: „Töne aus“"><svg class="i"><use href="#i-bell"/></svg></button><button class="qc-btn" data-act="listen" data-qc="listen" title="Zuhör-Modus: nur mitschreiben, beim Beenden Notizen oder Aufgaben. Sprachbefehl: „Hör nur zu“"><svg class="i"><use href="#i-note"/></svg></button></span>
       <button class="small-btn" data-act="clear" title="Neue Unterhaltung beginnen (die alte bleibt unter Unterhaltungen)">Leeren</button>
       <button class="small-btn" data-act="convs-open" title="Frühere Unterhaltungen">Liste</button>
       <button class="small-btn" data-act="export" title="Unterhaltung als Textdatei speichern">Export</button>
@@ -2591,7 +2612,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 
     <section class="set-sec" data-scope="dev" data-sec="toene">
     <h3>Töne</h3>
-    <div class="row"><label for="opt-sfx">Soundeffekte</label><input type="checkbox" class="switch" id="opt-sfx"></div>
+    <div class="row"><label for="opt-sfx">Soundeffekte (alle Töne: Antwort, Senden, Hinweise …)</label><input type="checkbox" class="switch" id="opt-sfx"></div>
+    <div class="row"><label for="opt-uiclick">Klickgeräusche bei Knöpfen und Menüs</label><input type="checkbox" class="switch" id="opt-uiclick"></div>
     <div class="row"><label for="opt-sfxvol">Lautstärke</label><input type="range" id="opt-sfxvol" min="0" max="1" step="0.05"></div>
     </section>
 
@@ -4112,7 +4134,7 @@ const DEFAULT_LAYOUT = {
   widthLeft: 300, widthRight: 400,
 };
 const DEFAULT_SETTINGS = { wake: true, voice: true, voiceName: "", rate: 1.05, autosend: true, geo: true, city: "Berlin", model: "", kiosk: false, mobile: "auto",
-  greet: "tageszeit", boot: "auto", sfx: true, sfxVol: 0.6, wakeWord: "Jarvis", wakeSens: 1, followup: 8, barge: true, bargeWake: false, quietFrom: "", quietTo: "", deviceName: "", ticker: true, briefing: true,
+  greet: "tageszeit", boot: "auto", sfx: true, sfxVol: 0.6, uiClick: false, wakeWord: "Jarvis", wakeSens: 1, followup: 8, barge: true, bargeWake: false, quietFrom: "", quietTo: "", deviceName: "", ticker: true, briefing: true,
   wx: { forecast: true, radar: true, warn: true } };
 let TITLE = "Sir";
 
@@ -7315,6 +7337,7 @@ function stopSpeaking() {
 function updateVoiceButton() {
   const b = $("#btn-voice"); if (!b) return; b.classList.toggle("active", settings.voice);
   b.innerHTML = `<svg class="i"><use href="#i-${settings.voice ? "speaker" : "mute"}"/></svg>`; $("#opt-voice").checked = settings.voice;
+  if (typeof QC !== "undefined") QC.sync();
 }
 
 /* ================= Oberfläche „Stimme einstellen“ ================= */
@@ -7883,7 +7906,58 @@ const BARGE = {
 function syncWakeUI() {
   const b = $("#btn-wake"); if (b) b.classList.toggle("active", wake.on && !BARGE.temp);
   const s = $("#opt-wake"); if (s) s.checked = !!settings.wake;
+  if (typeof QC !== "undefined") QC.sync();
 }
+/* Schnellknöpfe im Chat-Kopf: Stumm (Vorlesen), Wachwort (dauerhaft zuhören), Zuhör-Modus.
+   „Nicht mehr zuhören“ schaltet auch das Wachwort der Android-App im Hintergrund aus und merkt sich das fürs Wiedereinschalten. */
+const QC = {
+  bg() { try { return typeof APPF !== "undefined" && APPF.ok() && !!APPF.get().wakeBg; } catch { return false; } },
+  hearing() { return !!wake.on || this.bg(); },
+  async wake(on) {
+    if (on === undefined) on = !this.hearing();
+    if (!on) {
+      if (this.bg()) { localStorage.setItem("jarvis.qc.wakebg", "1"); try { JarvisApp.setFeature("wakeBg", false); } catch {} setTimeout(() => APPF.label(), 400); }
+      if (wake.on || settings.wake) await setWake(false);
+      toast("Jarvis hört nicht mehr zu. Wieder an: Ohr-Knopf oben im Chat");
+    } else {
+      await setWake(true);
+      if (localStorage.getItem("jarvis.qc.wakebg") === "1" && typeof APPF !== "undefined" && APPF.ok()) {
+        localStorage.removeItem("jarvis.qc.wakebg"); try { JarvisApp.setFeature("wakeBg", true); } catch {} setTimeout(() => APPF.label(), 400);
+      }
+    }
+    $("#co-live")?.classList.toggle("on", !!wake.on); this.sync();
+  },
+  sfx(on) {
+    if (on === undefined) on = settings.sfx === false;
+    settings.sfx = on; saveSettings(); const c = $("#opt-sfx"); if (c) c.checked = on;
+    toast(on ? "Töne an" : "Töne aus: keine Soundeffekte mehr"); this.sync();
+  },
+  voice(on) {
+    if (on === undefined) on = !settings.voice;
+    settings.voice = on; saveSettings(); updateVoiceButton();
+    if (!on) { stopSpeaking(); setCore("", "Bereit"); }
+  },
+  sync() {
+    const st = (settings.voice ? 1 : 0) + "" + (this.hearing() ? 1 : 0) + (settings.sfx === false ? 0 : 1);
+    if (st === this._st && document.querySelectorAll("[data-qc]:not([data-qs='" + st + "'])").length === 0) return;
+    this._st = st; document.querySelectorAll("[data-qc]").forEach(b => b.dataset.qs = st);
+    document.querySelectorAll('[data-qc="voice"]').forEach(b => {
+      b.classList.toggle("off", !settings.voice); b.title = settings.voice ? "Stumm schalten: Jarvis spricht nicht mehr (Sprachbefehl: „Sei stumm“)" : "Stumm – tippen, damit Jarvis wieder spricht (Sprachbefehl: „Sprich wieder“)";
+      b.innerHTML = `<svg class="i"><use href="#i-${settings.voice ? "speaker" : "mute"}"/></svg>`;
+    });
+    document.querySelectorAll('[data-qc="sfx"]').forEach(b => {
+      const on = settings.sfx !== false; b.classList.toggle("off", !on);
+      b.title = on ? "Töne an – tippen: alle Soundeffekte aus (Sprachbefehl: „Töne aus“)" : "Töne aus – tippen: wieder an (Sprachbefehl: „Töne an“)";
+    });
+    const h = this.hearing();
+    document.querySelectorAll('[data-qc="wake"]').forEach(b => {
+      b.classList.toggle("on", h); b.title = h ? "Jarvis hört auf „" + (settings.wakeWord || "Jarvis") + "“ – tippen: nicht mehr zuhören" : "Jarvis hört nicht zu – tippen: Wachwort an";
+      b.innerHTML = `<svg class="i"><use href="#i-${h ? "ear" : "ear-off"}"/></svg>`;
+    });
+  },
+};
+setInterval(() => QC.sync(), 3000);   // Wachwort kann auch von selbst an/aus gehen (Mikro-Freigabe, App, Sprachbefehl)
+document.addEventListener("visibilitychange", () => { if (!document.hidden) QC.sync(); });
 async function setWake(on) { settings.wake = on; saveSettings(); on ? await wake.start() : wake.stop(); syncWakeUI(); toast(wake.on ? `Wachwort aktiv – sag „${settings.wakeWord || "Jarvis"} …“` : "Wachwort aus"); }
 
 /* ================= Kachel-Initialisierung & Aktionen ================= */
@@ -8516,6 +8590,8 @@ document.addEventListener("click", e => {
   else if (act === "chatonly-off") document.body.classList.remove("chatonly");
   else if (act === "co-live") setWake(!wake.on).then(() => $("#co-live")?.classList.toggle("on", !!wake.on));
   else if (act === "wake") setWake(!wake.on);
+  else if (act === "qc-wake") QC.wake();
+  else if (act === "qc-sfx") QC.sfx();
   else if (act === "listen") LISTEN.toggle();
   else if (act === "meeting") LISTEN.toggle("meeting");
   else if (act === "listen-stop") LISTEN.stop();
@@ -8525,7 +8601,7 @@ document.addEventListener("click", e => {
   else if (act === "lab-play") speak($("#lab-text").value);
   else if (act === "lab-stop") { stopSpeaking(); setCore(""); }
   else if (act === "focus-input") { const i = $("#input"); if (i && !i.closest("[hidden]")) i.focus(); else toast("Die Unterhaltung ist ausgeblendet (Einstellungen → Kacheln)"); }
-  else if (act === "voice") { settings.voice = !settings.voice; saveSettings(); updateVoiceButton(); if (!settings.voice) { stopSpeaking(); setCore("", "Bereit"); } toast(settings.voice ? "Vorlesen an" : "Vorlesen aus"); }
+  else if (act === "voice") { QC.voice(); toast(settings.voice ? "Vorlesen an" : "Vorlesen aus"); }
   else if (act === "cam") startMedia("cam");
   else if (act === "screen") startMedia("screen");
   else if (act === "media-off") stopMedia();
@@ -8781,7 +8857,7 @@ function jDialog({ text = "", html = "", title = "", tag = "J.A.R.V.I.S · RÜCK
     document.addEventListener("keydown", key, true);
     document.body.appendChild(bg);
     if (mount) try { mount(t); } catch {}
-    try { SFX.play("click"); } catch {}
+    try { if (settings.uiClick) SFX.play("click"); } catch {}
     setTimeout(() => (inp || bg.querySelector(".jd-ok")).focus(), 30);
     if (inp) inp.select();
   });
@@ -9411,6 +9487,7 @@ addEventListener("pointerdown", () => SFX.unlock(), { once: true, capture: true 
 document.addEventListener("click", e => {
   const b = e.target.closest("button, .switch, select"); if (!b) return;
   const act = b.dataset && b.dataset.act;
+  if (!settings.uiClick) return;   // Sven 17.12.: Klickgeräusche bei Knöpfen/Menüs nerven -> nur, wenn ausdrücklich an
   if (["conn-open", "hist-open", "voice-lab", "kg-open", "th-open"].includes(act) || b.id === "btn-settings") SFX.play("open");
   else if (/close/.test(act || "") || b.id === "btn-close-settings") SFX.play("close");
   else SFX.play("click");
@@ -10241,7 +10318,7 @@ async function startSequence() {
 /* ================= Einstellungen (Phase 1) ================= */
 function syncP1Settings() {
   $("#opt-greet").value = settings.greet || "tageszeit"; $("#opt-boot").value = settings.boot || "auto";
-  $("#opt-sfx").checked = settings.sfx !== false; $("#opt-sfxvol").value = settings.sfxVol ?? 0.6;
+  $("#opt-sfx").checked = settings.sfx !== false; $("#opt-uiclick").checked = !!settings.uiClick; $("#opt-sfxvol").value = settings.sfxVol ?? 0.6;
   $("#opt-wakeword").value = settings.wakeWord || ""; $("#opt-wakesens").value = settings.wakeSens || 1;
   $("#opt-followup").value = settings.followup ?? 8; $("#opt-barge").checked = settings.barge !== false; $("#opt-barge-wake").checked = !!settings.bargeWake; $("#opt-quietfrom").value = settings.quietFrom || ""; $("#opt-quietto").value = settings.quietTo || "";
   const wx = settings.wx || {}; $("#opt-wx-forecast").checked = wx.forecast !== false; $("#opt-wx-radar").checked = wx.radar !== false; $("#opt-wx-warn").checked = wx.warn !== false;
@@ -10249,7 +10326,7 @@ function syncP1Settings() {
   MIC.sync();
 }
 const bindSet = (id, key, conv = v => v, after) => { $(id).onchange = e => { settings[key] = conv(e.target.type === "checkbox" ? e.target.checked : e.target.value); saveSettings(); after && after(); }; };
-bindSet("#opt-greet", "greet"); bindSet("#opt-boot", "boot"); bindSet("#opt-sfx", "sfx"); bindSet("#opt-sfxvol", "sfxVol", Number, () => SFX.play("confirm"));
+bindSet("#opt-greet", "greet"); bindSet("#opt-boot", "boot"); bindSet("#opt-sfx", "sfx", v => v, () => QC.sync()); bindSet("#opt-uiclick", "uiClick"); bindSet("#opt-sfxvol", "sfxVol", Number, () => SFX.play("confirm"));
 bindSet("#opt-wakeword", "wakeWord", v => v.trim().slice(0, 30), () => { buildWakeMatcher(); toast("Wachwort: „" + (settings.wakeWord || "Jarvis") + "“"); });
 bindSet("#opt-wakesens", "wakeSens", Number, () => { MIC.sync(); try { APPF.push(); } catch {} }); bindSet("#opt-followup", "followup", Number);
 bindSet("#opt-barge", "barge"); bindSet("#opt-barge-wake", "bargeWake");
@@ -14124,6 +14201,12 @@ const HUDCMD = {
       else if (a === "nur_chat_aus") document.body.classList.remove("chatonly");
       else if (a === "neu_laden") setTimeout(() => location.reload(), 2500);
       else if (a === "still") stopSpeaking();
+      else if (a === "stumm_an") setTimeout(() => QC.voice(false), 2500);   // Bestätigung noch aussprechen lassen
+      else if (a === "stumm_aus") QC.voice(true);
+      else if (a === "zuhoeren_aus") setTimeout(() => QC.wake(false), 2500);
+      else if (a === "zuhoeren_an") QC.wake(true);
+      else if (a === "toene_aus") QC.sfx(false);
+      else if (a === "toene_an") QC.sfx(true);
       else if (a === "bg_meldung_aus") { try { JarvisApp.hideBgNote(); } catch {} }
       else if (a === "passwort_zeigen") { if (typeof HPW !== "undefined") setTimeout(() => HPW.open(), 600); }
     } catch (e) { console.warn("[hud]", a, e); }
