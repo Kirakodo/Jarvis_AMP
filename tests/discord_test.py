@@ -6,6 +6,8 @@ devsven.de (neuer Bot mit Token, Änderungen, Befehle, Verknüpfungen) und die S
 Kein Netz, kein echtes Discord nötig. Aufruf: python tests/discord_test.py
 """
 import asyncio
+import re as _re
+import base64
 import os
 import shutil
 import sys
@@ -549,6 +551,15 @@ async def main():
             await cl.close()
         except Exception as e:  # noqa: BLE001
             check(False, f"Bot-Start: {type(e).__name__}: {e}")
+
+    # Bot-Profil + Verknüpfte Rollen (von devsven.de)
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 20).decode()
+    check(h._dc_bild("data:image/png;base64," + png) is not None, "Profilbild: PNG als data:-URL erkannt")
+    check(h._dc_bild(base64.b64encode(b"<html>").decode()) is None, "Profilbild: Nicht-Bild abgelehnt")
+    check(all(_re.fullmatch(r"[a-z0-9_]{1,50}", x["key"]) and 1 <= x["type"] <= 8 for x in h.DC_ROLLEN_DATEN) and len(h.DC_ROLLEN_DATEN) <= 5,
+          "Verknüpfte Rollen: Schlüssel/Typen gültig")
+    r = await h._dc_befehl({"aktion": "profil", "bot": "gibtsnicht", "name": "X"})
+    check(not r["ok"] and "online" in r["meldung"], f"Profil: Bot offline sauber gemeldet {r}")
 
     await c.aclose()
     print("\nFEHLER:" if fehler else "\nAlles OK")

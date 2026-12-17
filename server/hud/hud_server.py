@@ -75846,6 +75846,96 @@ async def dc_spitzname(bot: str, name: str, server: str = "") -> dict:
     return {"ok": True, "meldung": (f"Spitzname „{name}“" if name else "Spitzname entfernt") + f" auf {', '.join(fertig) or 'keinem Server'}."}
 
 
+def _dc_bild(b64: str) -> bytes | None:
+    """Bild von devsven.de (Base64, auch data:-URL) → Bytes; nur PNG/JPG/GIF/WEBP bis 8 MB."""
+    x = str(b64 or "").strip()
+    if "," in x[:80] and x.startswith("data:"):
+        x = x.split(",", 1)[1]
+    try:
+        raw = base64.b64decode(x, validate=False)
+    except Exception:  # noqa: BLE001
+        return None
+    if not raw or len(raw) > 8 * 1024 * 1024:
+        return None
+    if raw[:8] == b"\x89PNG\r\n\x1a\n" or raw[:3] == b"\xff\xd8\xff" or raw[:6] in (b"GIF87a", b"GIF89a") or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"):
+        return raw
+    return None
+
+
+async def dc_profil(bot: str, name: str = "", avatar: str = "", banner: str = "", info: str | None = None,
+                    avatar_weg: bool = False, banner_weg: bool = False) -> dict:
+    """Profil des Bots bei Discord ändern: Name, Profilbild, Banner, Info-Text („Über mich“ = App-Beschreibung)."""
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    kw, teile = {}, []
+    name = (name or "").strip()[:32]
+    if name and name != cl.user.name:
+        if len(name) < 2:
+            return {"fehler": "Name: mindestens 2 Zeichen."}
+        kw["username"] = name
+        teile.append(f"Name „{name}“")
+    for feld, wert, weg, txt in (("avatar", avatar, avatar_weg, "Profilbild"), ("banner", banner, banner_weg, "Banner")):
+        if weg:
+            kw[feld] = None
+            teile.append(f"{txt} entfernt")
+        elif wert:
+            raw = _dc_bild(wert)
+            if raw is None:
+                return {"fehler": f"{txt}: nur PNG, JPG, GIF oder WEBP bis 8 MB."}
+            kw[feld] = raw
+            teile.append(txt)
+    if kw:
+        try:
+            await cl.user.edit(**kw)
+        except Exception as exc:  # noqa: BLE001
+            t = str(exc)
+            if "429" in t or "rate" in t.lower() or "too fast" in t.lower():
+                return {"fehler": "Discord bremst: Name/Bild nur etwa 2-mal pro Stunde änderbar. Bitte später nochmal."}
+            return {"fehler": f"Profil ging nicht ({t[:150]})."}
+    if info is not None:
+        try:
+            from discord.http import Route
+            await cl.http.request(Route("PATCH", "/applications/@me"), json={"description": str(info)[:400]})
+            teile.append("Info-Text")
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": f"Info-Text ging nicht ({str(exc)[:150]})."}
+    if not teile:
+        return {"ok": True, "meldung": "Nichts geändert."}
+    if kw.get("username"):
+        b["name"] = name
+        b["geaendert"] = time.time()
+        _dc_save_bots([b if x["id"] == b["id"] else x for x in _dc_bots()])
+    if "avatar" in kw:
+        b["avatar"] = str(cl.user.display_avatar.url) if cl.user.avatar else ""
+        _dc_save_bots([b if x["id"] == b["id"] else x for x in _dc_bots()])
+    return {"ok": True, "meldung": "Profil geändert: " + ", ".join(teile) + "."}
+
+
+DC_ROLLEN_DATEN = [  # Verknüpfte Rollen (Linked Roles): Bedingungen, die Server-Rollen verlangen können
+    {"type": 7, "key": "verifiziert", "name": "Verifiziert", "description": "Mit devsven.de verifiziert",
+     "name_localizations": {"de": "Verifiziert"}, "description_localizations": {"de": "Mit devsven.de verifiziert"}},
+    {"type": 3, "key": "gruppe", "name": "devsven group", "description": "devsven.de group ID equals",
+     "name_localizations": {"de": "devsven-Gruppe"}, "description_localizations": {"de": "devsven.de-Gruppe (ID) ist gleich"}},
+    {"type": 6, "key": "konto_seit", "name": "Account age (days)", "description": "devsven.de account for at least … days",
+     "name_localizations": {"de": "Konto seit (Tage)"}, "description_localizations": {"de": "devsven.de-Konto seit mindestens … Tagen"}},
+]
+
+
+async def dc_rollen_daten(bot: str) -> dict:
+    """Bedingungen für Verknüpfte Rollen bei Discord anmelden (einmalig je Bot, mit Bot-Token)."""
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    try:
+        from discord.http import Route
+        app = cl.application_id or b.get("app_id")
+        await cl.http.request(Route("PUT", "/applications/{a}/role-connections/metadata", a=app), json=DC_ROLLEN_DATEN)
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": f"Verknüpfte Rollen ging nicht ({str(exc)[:150]})."}
+    return {"ok": True, "meldung": "Verknüpfte Rollen angemeldet: Verifiziert, devsven-Gruppe, Konto seit. Jetzt in Discord unter Servereinstellungen › Rollen › Links eintragen."}
+
+
 async def dc_sprache(bot: str, nutzer: str, was: str, von: str = "devsven.de") -> dict:
     """Moderation im Sprachkanal: stumm/laut (Mikro), taub/hoeren (Ton), trennen (aus dem Sprachkanal werfen)."""
     b, cl = _dc_client(bot)
@@ -76053,6 +76143,11 @@ async def _dc_befehl(c: dict) -> dict:
             r = await dc_aufraeumen(bid, str(c.get("kanal") or ""), int(c.get("anzahl") or 0), str(c.get("von") or "devsven.de"))
         elif a == "verifizieren_nachricht":
             r = await dc_verify_post(bid, str(c.get("kanal") or ""), str(c.get("text") or ""))
+        elif a == "profil":
+            r = await dc_profil(bid, str(c.get("name") or ""), str(c.get("avatar") or ""), str(c.get("banner") or ""),
+                                c.get("info") if isinstance(c.get("info"), str) else None, bool(c.get("avatar_weg")), bool(c.get("banner_weg")))
+        elif a == "rollen_daten":
+            r = await dc_rollen_daten(bid)
         elif a == "sprache":
             r = await dc_sprache(bid, str(c.get("nutzer") or ""), str(c.get("was") or ""), str(c.get("von") or "devsven.de"))
         elif a == "rollen_sync":
