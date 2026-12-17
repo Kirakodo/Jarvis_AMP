@@ -74620,7 +74620,8 @@ def _dc_view(b: dict) -> dict:
             "nachrichten_intent": bool(b.get("nachrichten_intent")), "token_ende": "…" + str(b.get("token", ""))[-4:],
             "mitglieder_intent": bool(b.get("mitglieder_intent")) and not r.get("ohne_mitglieder"), "auto": _dca_cfg(b), "auto_hinweise": _dca_hinweise(b),
             "einladen": _dc_invite(b["app_id"]) if b.get("app_id") else "", "status": _dc_status(b["id"]), "fehler": r.get("fehler") or "",
-            "server": guilds, "created": b.get("created") or 0}
+            "server": guilds, "created": b.get("created") or 0,
+            **({k: r[k] for k in ("banner", "profil_info") if k in r})}  # nur wenn bei Discord gelesen
 
 
 def _dc_np_view(p: dict) -> dict:
@@ -75903,6 +75904,7 @@ def _dc_make_client(b: dict, discord, intents_msg: bool, intents_mem: bool = Fal
             for g in self.guilds:
                 await self._sync(g)
             asyncio.create_task(_dc_bleiben(bid))
+            asyncio.create_task(_dc_profil_lesen(bid))  # Banner + Info für die Vorschau auf devsven.de
             bb = _dc_bot(bid) or {}
             want = (bb.get("name") or "").strip()
             if self.user and bid not in _dc_named:
@@ -76417,6 +76419,25 @@ def _dc_bild(b64: str) -> bytes | None:
     return None
 
 
+async def _dc_profil_lesen(bid: str) -> None:
+    """Banner-URL und Info-Text („Über mich“) bei Discord lesen und für den Abgleich mit devsven.de merken."""
+    b, cl = _dc_client(bid)
+    if not cl or not cl.user:
+        return
+    r = _dc_run.setdefault(bid, {})
+    r["profil_t"] = time.time()
+    try:
+        u = await cl.fetch_user(cl.user.id)  # Banner steht nur im vollen Benutzer
+        r["banner"] = str(u.banner.url) if getattr(u, "banner", None) else ""
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Banner lesen: {exc!r}", flush=True)
+    try:
+        app = await cl.application_info()
+        r["profil_info"] = str(app.description or "")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Info lesen: {exc!r}", flush=True)
+
+
 async def dc_profil(bot: str, name: str = "", avatar: str = "", banner: str = "", info: str | None = None,
                     avatar_weg: bool = False, banner_weg: bool = False) -> dict:
     """Profil des Bots bei Discord ändern: Name, Profilbild, Banner, Info-Text („Über mich“ = App-Beschreibung)."""
@@ -76464,6 +76485,7 @@ async def dc_profil(bot: str, name: str = "", avatar: str = "", banner: str = ""
     if "avatar" in kw:
         b["avatar"] = str(cl.user.display_avatar.url) if cl.user.avatar else ""
         _dc_save_bots([b if x["id"] == b["id"] else x for x in _dc_bots()])
+    await _dc_profil_lesen(b["id"])
     return {"ok": True, "meldung": "Profil geändert: " + ", ".join(teile) + "."}
 
 
@@ -76663,6 +76685,8 @@ async def dc_dsv_sync() -> dict:
     for b in _dc_bots():
         if _dc_status(b["id"]) == "online":
             await _dc_bleiben(b["id"])
+            if time.time() - float((_dc_run.get(b["id"]) or {}).get("profil_t") or 0) > 300:  # Banner/Info alle 5 Min neu lesen
+                asyncio.create_task(_dc_profil_lesen(b["id"]))
     await _dca_sync_rein(j, raus)
     return {"ok": True, "bots": len(_dc_bots()), "befehle": len(j.get("befehle") or [])}
 

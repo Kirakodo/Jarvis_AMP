@@ -759,6 +759,8 @@ async def main():
     check(h._dc_bild(base64.b64encode(b"<html>").decode()) is None, "Profilbild: Nicht-Bild abgelehnt")
     check(all(_re.fullmatch(r"[a-z0-9_]{1,50}", x["key"]) and 1 <= x["type"] <= 8 for x in h.DC_ROLLEN_DATEN) and len(h.DC_ROLLEN_DATEN) <= 5,
           "Verknüpfte Rollen: Schlüssel/Typen gültig")
+    await h._dc_profil_lesen("gibtsnicht")  # offline: still, ohne Fehler
+    check(callable(h._dc_profil_lesen), "Profil lesen: vorhanden")
     r = await h._dc_befehl({"aktion": "profil", "bot": "gibtsnicht", "name": "X"})
     check(not r["ok"] and "online" in r["meldung"], f"Profil: Bot offline sauber gemeldet {r}")
 
