@@ -120,6 +120,19 @@ async def main():
     me = (await ch.get("/j/geosim/me")).json()
     check(me["an"] and me["route"]["id"] == rid and len(me["route"]["pts"]) == 4 and me["cfg"]["systemweit"], f"Handy bekommt Route (Runde schließt den Kreis), systemweit: {me.get('cfg')}")
     ov = (await c.get("/j/geosim")).json()
+    # Kartenkacheln über den Server (freie OSM-Kacheln, Zwischenspeicher): ohne Netz aus dem Speicher
+    png = b"\x89PNG\r\n\x1a\n" + b"x" * 40
+    kf = h._KARTE_DIR / "3" / "4" / "2.png"; kf.parent.mkdir(parents=True, exist_ok=True); kf.write_bytes(png)
+    r = await c.get("/j/karte/3/4/2.png")
+    check(r.status_code == 200 and r.content == png and r.headers["content-type"] == "image/png", f"Kachel aus Zwischenspeicher: {r.status_code}")
+    r = await c.get("/j/karte/3/12/2.png")
+    check(r.status_code == 200 and r.content == png, f"Kachel x läuft um die Welt (12 -> 4): {r.status_code}")
+    r = await c.get("/j/karte/3/4/9.png")
+    check(r.status_code == 404, f"Kachel außerhalb: {r.status_code}")
+    _src = h._KARTE_SRC; h._KARTE_SRC = ["http://127.0.0.1:9/{z}/{x}/{y}.png"]
+    r = await c.get("/j/karte/5/1/1.png")
+    check(r.status_code == 502, f"Kachel ohne Netz und ohne Speicher: {r.status_code}")
+    h._KARTE_SRC = _src
     check(ov["me"] == PC and len(ov["geraete"]) == 2 and any(x["id"] == HANDY for x in ov["devs"]), "Übersicht: Geräte, Simulationen")
     check(all("pts" not in x for x in ov["routen"]), "Übersicht schickt keine langen Punktlisten")
     j = (await c.post("/j/geosim", json={"aktion": "pause", "geraet": HANDY})).json()
