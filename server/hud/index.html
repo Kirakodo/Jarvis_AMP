@@ -8292,7 +8292,7 @@ async function exportChat() {
   const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`;
   const name = `jarvis-unterhaltung-${stamp}.txt`;
   const txt = `Jarvis-Unterhaltung vom ${d.toLocaleString("de-DE")}\n\n` +
-    msgs.map(m => `[${m.time || ""}] ${m.role === "user" ? "Du" : "Jarvis"}: ${txtOf(m.content)}`).join("\n\n") + "\n";
+    msgs.map(m => `[${m.time || ""}] ${m.role === "user" ? "Du" : "Jarvis"}: ${txtOf(m.content)}${m.files && m.files.length ? `\n(📎 ${m.files.map(f => f.name).join(", ")})` : ""}`).join("\n\n") + "\n";
   try {
     if (window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 14 && JarvisApp.exportText) {
       const r = JarvisApp.exportText(name, txt) || "";
@@ -11176,12 +11176,12 @@ const ATTACH = {
       + (this.list.length ? `<span class="att-hint">${this.list.length > 1 ? this.list.length + " Dateien: " : ""}Schreib, was Jarvis damit machen soll</span>` : "");
   },
   add(got) {
-    for (const g of got) if (!this.list.some(f => f.id === g.id)) this.list.push({ id: g.id, name: g.name });
+    for (const g of got) if (!this.list.some(f => f.id === g.id)) this.list.push({ id: g.id, name: g.name, t: Date.now() });
     this.render(); const i = $("#input"); if (i) i.focus();
   },
   remove(i) { this.list.splice(i, 1); this.render(); },
   async upload(files) {
-    const items = files.map(f => ({ name: f.name, busy: true, file: f }));
+    const items = files.map(f => ({ name: f.name, busy: true, file: f, t: Date.now() }));
     this.list.push(...items); this.render();
     await Promise.all(items.map(async it => {
       try {
@@ -28784,6 +28784,24 @@ const FOLLOW = {
   },
 };
 { const _ti = tryIntent; tryIntent = async function (text, full) { if (FOLLOW.is(text)) { console.info("[chat] Folgefrage im Gespräch: ohne feste Befehle"); return null; } return _ti(text, full); }; }
+/* Anhänge nie ungewollt mitschicken (Sven, 17.12.: ein alter Screenshot landete als "Lies die Dateien …" im Gespräch):
+   - Anhänge, die älter als 20 Minuten sind, werden beim Senden verworfen (mit Hinweis).
+   - Leeres Feld + Anhang zählt nur, wenn der Anhang gerade eben (2 Min.) hinzugefügt wurde; sonst erst fragen, was damit passieren soll.
+   - Neue/andere Unterhaltung: Anhänge weg. */
+{ const _take = ATTACH.take.bind(ATTACH); ATTACH.take = function () {
+  const now = Date.now(), old = this.list.filter(f => !f.busy && f.t && now - f.t > 20 * 60 * 1000);
+  if (old.length) { this.list = this.list.filter(f => !old.includes(f)); this.render(); toast(`Alter Anhang nicht mitgeschickt: ${old.map(f => f.name).join(", ")}`); }
+  return _take();
+}; }
+{ const _send = send; send = async function (text, opts = {}) {
+  const t = String(text || "").trim();
+  if (!t && typeof ATTACH !== "undefined" && ATTACH.list.length) {
+    const now = Date.now(), fresh = ATTACH.list.some(f => f.busy || !f.t || now - f.t < 2 * 60 * 1000);
+    if (opts.voice || !fresh) { ATTACH.render(); toast("Schreib kurz dazu, was Jarvis mit dem Anhang machen soll."); const i = $("#input"); if (i) i.focus(); return; }
+  }
+  return _send(text, opts);
+}; }
+for (const k of ["fresh", "pick"]) { const f = CONV[k]; if (typeof f === "function") CONV[k] = function (...a) { if (typeof ATTACH !== "undefined" && ATTACH.list.length) { ATTACH.list = []; ATTACH.render(); } return f.apply(this, a); }; }
 /* Angehängte Dateien stehen im Verlauf, damit die KI später weiß, welches Bild/welche Datei gemeint ist */
 { const _hc = histContent; histContent = function (m) {
   const c = _hc(m);

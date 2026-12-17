@@ -8,6 +8,9 @@ var history = [], sent = [];
 function send(t) { sent.push(t); }
 function toast() {}
 var SPQ = { clean: t => t };
+function $() { return null; }
+var ATTACH = { list: [], render() {}, take() { const o = this.list; this.list = []; return o.length ? o : null; } };
+var CONV = { fresh() { return "neu"; }, pick() {} };
 function speak(t) { return t; }
 function tryIntent() { return "fest"; }
 function histContent(m) { return m.content; }
@@ -68,5 +71,16 @@ ok(!FOLLOW.is("Mach das Licht im Wohnzimmer an"), "Licht bleibt fester Befehl");
 ok(!FOLLOW.is("Ja"), "Ja geht an Rückfrage");
 ok(!FOLLOW.is("Wie spät ist es?"), "normale Frage bleibt");
 
-if (fehler.length) { console.log("FEHLER:\n" + fehler.join("\n")); process.exit(1); }
-console.log("Fragebogen OK");
+// 4. Anhänge: alter Anhang + leeres Feld schickt nichts, frischer schon; alte werden beim Senden verworfen
+(async () => {
+  ATTACH.list = [{ id: 7, name: "screenshot-musik.png", t: Date.now() - 25 * 60000 }];
+  sent.length = 0; await send("");
+  ok(sent.length === 0 && ATTACH.list.length === 1, "alter Anhang + leeres Feld: nichts gesendet");
+  ok(ATTACH.take() === null, "alter Anhang wird beim Senden verworfen");
+  ATTACH.list = [{ id: 8, name: "karte.jpg", t: Date.now() }]; await send("");
+  ok(sent.length === 1, "frischer Anhang + leeres Feld: wird gesendet");
+  ATTACH.list = [{ id: 9, name: "x.png", t: Date.now() }]; CONV.fresh();
+  ok(ATTACH.list.length === 0, "neue Unterhaltung: Anhänge weg");
+  if (fehler.length) { console.log("FEHLER:\n" + fehler.join("\n")); process.exit(1); }
+  console.log("Fragebogen OK");
+})();
