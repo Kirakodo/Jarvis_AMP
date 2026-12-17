@@ -66,6 +66,13 @@ class FakeOllama(BaseHTTPRequestHandler):
         elif "Lies das Gespräch" in sysm:
             out = "kein json" if fake["learn"] == "kaputt" else json.dumps({"facts": [
                 {"text": "Laut Entlassungsbericht wurde der Nutzer am 24.11.2026 aus dem Klinikum entlassen.", "kind": "fakt"}]})
+        elif "Du liest ein Dokument" in sysm:
+            u = str(body["messages"][-1]["content"])
+            out = ("Operation am 10.07.2026: Laparotomie.\nOperation am 20.07.2026: Anlage Transversostoma." if "Brief A" in u else
+                   "Operation am 20.07.2026: Anlage Transversostoma.\nOperation am 01.09.2026: Re-Laparotomie." if "Brief B" in u
+                   else "NICHTS")
+        elif "Führe die Auszüge" in sysm:
+            out = "Sie hatten 3 Operationen: 10.07.2026 Laparotomie, 20.07.2026 Transversostoma, 01.09.2026 Re-Laparotomie."
         elif "Lies das Dokument" in sysm:
             out = json.dumps({"facts": []})
         else:
@@ -184,6 +191,42 @@ async def main(client):
     check(int(h._kv_get("learn_msg", 0) or 0) > last, "mit funktionierender KI wird das Gespräch dann gelernt")
     lp = [s for s in seen_sys if "Lies das Gespräch" in s]
     check(lp and "Arztbriefen" in lp[-1], "Lern-Regel nimmt von Jarvis vorgelesene Dokument-Daten auf")
+
+    # 10) Zählfrage: Dokumente ganz lesen (Sven: "Wie vi3le Operationen hatte ich bisher?")
+    check(h._memx_fix_typo("vi3le") == "viele" and h._memx_fix_typo("arztbrief3") == "arztbrief", "Tippfehler mit Ziffern")
+    for name, txt in (("brief-a.txt", "Brief A Klinik. Operationen: Laparotomie am 10.07.2026, Transversostoma am 20.07.2026. " * 15),
+                      ("brief-b.txt", "Brief B Klinik. Operation: Transversostoma am 20.07.2026, Re-Laparotomie am 01.09.2026. " * 15)):
+        j = client.post("/j/files", files={"file": (name, txt.encode(), "text/plain")}, data={"learn": "0", "origin": "aufgabe"}).json()
+        for _ in range(100):
+            if (h._q("SELECT status FROM files WHERE id=?", (j["id"],), one=True) or {}).get("status") != "verarbeite":
+                break
+            await asyncio.sleep(0.1)
+    for x in h.docx_pending(50):
+        h.docx_index_file(x)
+    fz = "Wie vi3le Operationen hatte ich bisher ?"
+    names = [f["name"] for f in h.deep_files(fz)]
+    check("brief-a.txt" in names and "brief-b.txt" in names, f"beide Briefe werden zum Lesen gewählt: {names}")
+    res = await h.TOOLS["gedaechtnis"]["fn"]({"frage": fz}, {"dev": "x"})
+    check("3 Operationen" in res.get("wissen", "") and "01.09.2026" in res.get("wissen", ""), "Zählfrage liest die Briefe ganz und zählt")
+    res = await h.TOOLS["dokumente_lesen"]["fn"]({"frage": fz}, {"dev": "x"})
+    check("3 Operationen" in res.get("ergebnis", ""), "Werkzeug dokumente_lesen")
+    check("Sag nie, du hättest keinen Zugriff" in h._AGENT2_SYS and "erst, wenn gedaechtnis" in h._AGENT2_SYS,
+          "Agent-Regel: nie 'kein Zugriff', nachfragen erst wenn nirgends etwas gefunden")
+
+    # 11) Antwort "kein Zugriff, bitte hochladen" wird durch Nachlesen ersetzt
+    async def fake_agent(convo, ctx, stream=True):
+        yield {"t": "done", "text": "Ich habe keinen Zugriff auf frühere Dateien, bitte lade die Datei erneut hoch, Sir."}
+    h._memx_prev_agent_events = fake_agent
+    evs = [ev async for ev in h.agent_events([{"role": "user", "content": "Wie viele Operationen hatte ich?"},
+                                               {"role": "assistant", "content": "…"},
+                                               {"role": "user", "content": "Arztbriefe meinte ich"}],
+                                              {"dev": "x", "text": "Arztbriefe meinte ich"})]
+    done = [e for e in evs if e.get("t") == "done"][-1]
+    check("3 Operationen" in done["text"] and done.get("replace"), f"'kein Zugriff' ersetzt: {done['text'][:80]}")
+
+    # 12) OneDrive-Suche findet auch die schon eingelesenen Dateien
+    res = await h.TOOLS["onedrive_suchen"]["fn"]({"suche": "Operationen"}, {"dev": "x"})
+    check(any(x["name"].startswith("brief-") for x in res.get("eingelesene_dateien", [])), "onedrive_suchen nennt eingelesene Dateien")
 
     # 9) Prüf-Adresse im Browser
     j = client.get("/j/mem/find", params={"q": FRAGE, "ki": 0}).json()
