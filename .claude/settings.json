@@ -3,11 +3,34 @@
     "context-mode": {
       "source": {
         "source": "github",
-        "repo": "mksglu/context-mode"
+        "repo": "mksglu/context-mode",
+        "ref": "88ecf757b255ca674a66520abca778826defa094"
       }
     }
   },
   "enabledPlugins": {
     "context-mode@context-mode": true
+  },
+  "permissions": {
+    "deny": [
+      "Bash(git remote add:*)",
+      "Bash(git remote set-url:*)",
+      "Bash(git push backup:*)",
+      "Bash(git push --mirror:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/git-schutz.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }
