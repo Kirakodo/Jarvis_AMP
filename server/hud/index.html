@@ -2644,6 +2644,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <button class="wide-btn upd-all-btn" id="btn-upd-all" hidden>Alles aktualisieren</button>
     <button class="wide-btn" id="btn-update" hidden>Jetzt aktualisieren</button>
     <button class="wide-btn" id="btn-update-check">Nach Updates suchen</button>
+    <button class="wide-btn chl-open-btn" id="btn-chlog" data-chlog="1">Was ist neu? (Changelog)</button>
+    <div class="row"><label for="opt-chlog-auto">Nach einem Update beim ersten Start einmal „Was ist neu“ zeigen</label><input type="checkbox" class="switch" id="opt-chlog-auto"></div>
     </section>
 
     <!-- ======== Alle Geräte (Server) ======== -->
@@ -3161,6 +3163,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <button class="wide-btn upd-all-btn" id="btn-upd-all2" hidden>Alles aktualisieren</button>
     <button class="wide-btn" id="btn-srv-update" hidden>Server jetzt aktualisieren</button>
     <button class="wide-btn" id="btn-srv-update-check">Nach Updates suchen</button>
+    <button class="wide-btn chl-open-btn" id="btn-chlog2" data-chlog="1">Was ist neu? (Changelog)</button>
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-server-grenzwerte">
@@ -29115,6 +29118,115 @@ const HPW = (() => {
 })();
 window.HPW = HPW;
 </script>
+<script>
+"use strict";
+/* ================= Changelog „Was ist neu“ (Modul CHLOG) =================
+   Sven (17.12.): nach jedem Update beim ersten Start einmal ein Fenster mit allen Änderungen, auf jedem Gerät
+   (Server-, PC- oder App-Update, egal was). Auch unter Einstellungen → Updates zu öffnen, dort zwischen den Versionen
+   wechseln (Auswahl, ◀ ▶, Pfeiltasten). Daten: GET /j/changelog (Server, am PC weitergeleitet).
+   Je Gerät: localStorage jarvis.chlog.seen = Stand (SHA) des Servers beim letzten Start. Neu seitdem -> Fenster.
+   Erster Start ohne gemerkten Stand: aktuelle Version zeigen. Abschalten: settings.chlogAuto = false (Schalter, Sprache).
+   Sprache: „Was ist neu?“ (Text, ohne Fenster), „Zeig mir den Changelog“ (Fenster), Werkzeug changelog. */
+const CHLOG = (() => {
+  const SEEN = "jarvis.chlog.seen";
+  const esc = s => escapeHtml(String(s ?? ""));
+  const isSha = s => /^[0-9a-f]{7,40}$/.test(String(s || ""));
+  async function load(since, force) {
+    const q = new URLSearchParams(); if (since) q.set("since", since); if (force) q.set("force", "1");
+    const r = await fetch("/j/changelog?" + q, { cache: "no-store" });
+    if (!r.ok) throw new Error("Server antwortet nicht (" + r.status + ")");
+    return r.json();
+  }
+  const fmtDate = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" }); };
+  const itemHtml = (c, repo) => `<li class="chl-it"><div class="chl-t">${esc(c.title)}${c.pr
+      ? ` <a class="chl-pr" href="https://github.com/${esc(repo)}/pull/${+c.pr}" target="_blank" rel="noopener" title="Pull Request ansehen">#${+c.pr}</a>` : ""}<span class="chl-d">${fmtDate(c.date)}</span></div>${
+      (c.points || []).length ? `<ul class="chl-p">${c.points.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}</li>`;
+  const artTxt = { neu: "noch nicht installiert", installiert: "installiert", tag: "ältere Änderungen", seit: "neu seit deinem letzten Start" };
+
+  function win(W, body, d) {
+    body.innerHTML = `<div class="chl"><div class="sw-tools"><button class="small-btn chl-prev" title="Neuere Version (Pfeil links)" aria-label="Neuere Version">◀</button>
+      <select class="chl-sel" aria-label="Version"></select><button class="small-btn chl-next" title="Ältere Version (Pfeil rechts)" aria-label="Ältere Version">▶</button>
+      <span class="chl-n"></span><button class="small-btn chl-re" title="Neu laden">⟳</button></div><div class="chl-body"><p class="hint">Lädt …</p></div></div>`;
+    const sel = body.querySelector(".chl-sel"), box = body.querySelector(".chl-body"), n = body.querySelector(".chl-n");
+    let data = null, list = [];
+    const show = () => {
+      if (!list.length) { box.innerHTML = `<div class="sw-empty">${data && !data.ok ? "Änderungen gerade nicht abrufbar (GitHub nicht erreichbar). Später nochmal." : "Noch keine Änderungen bekannt."}</div>`; n.textContent = ""; return; }
+      let i = list.findIndex(v => v.id === d.v); if (i < 0) i = 0;
+      const v = list[i]; d.v = v.id; sel.value = v.id;
+      body.querySelector(".chl-prev").disabled = i <= 0; body.querySelector(".chl-next").disabled = i >= list.length - 1;
+      n.textContent = `${i + 1}/${list.length}`;
+      box.innerHTML = `<h3>${esc(v.label)}</h3><p class="hint">${v.art === "seit" ? "" : esc(artTxt[v.art] || "") + " · "}${v.items.length} Änderung${v.items.length === 1 ? "" : "en"}${v.sha ? " · Stand " + esc(v.sha) : ""}${
+        v.art === "neu" ? " · Einstellungen → Updates → „Alles aktualisieren“ holt sie" : ""}</p>
+        ${v.items.length ? `<ol class="chl-list">${v.items.map(c => itemHtml(c, data.repo)).join("")}</ol>` : '<div class="sw-empty">Seit deinem letzten Start ist nichts Neues dazugekommen.</div>'}`;
+      box.scrollTop = 0;
+    };
+    const go = k => { const i = list.findIndex(v => v.id === d.v); const j = Math.max(0, Math.min(list.length - 1, (i < 0 ? 0 : i) + k)); if (list[j]) { d.v = list[j].id; SHOW.save(); show(); } };
+    const fill = async force => {
+      try { data = await load(d.since || "", force); } catch (e) { box.innerHTML = `<div class="sw-empty">${esc(e.message)}</div>`; return; }
+      list = (data.versions || []).slice();
+      if (d.since && Array.isArray(data.new)) list.unshift({ id: "seit", art: "seit", label: "Neu seit deinem letzten Start", sha: data.current, items: data.new });
+      if (d.v === "auto" || !d.v) d.v = (list.find(v => v.art === "seit") || list.find(v => v.art === "installiert") || list.find(v => v.art !== "neu") || list[0] || {}).id;
+      sel.innerHTML = list.map(v => `<option value="${esc(v.id)}">${esc(v.label)}${v.art === "neu" ? " (verfügbar)" : ""} · ${v.items.length}</option>`).join("");
+      show();
+    };
+    sel.addEventListener("change", () => { d.v = sel.value; SHOW.save(); show(); });
+    body.querySelector(".chl-prev").onclick = () => go(-1);
+    body.querySelector(".chl-next").onclick = () => go(1);
+    body.querySelector(".chl-re").onclick = () => fill(true);
+    W.el.addEventListener("keydown", e => { if (e.target.closest("input,select,textarea")) return; if (e.key === "ArrowLeft") { go(-1); e.preventDefault(); } else if (e.key === "ArrowRight") { go(1); e.preventDefault(); } });
+    W.el.tabIndex = -1;
+    fill(false);
+  }
+  SHOW.addType("chlog", win, "i-note");
+
+  function geom() { const { w, h } = SHOW.area(), ww = Math.min(680, w - 20), hh = Math.min(720, h - 40); return { x: Math.round((w - ww) / 2), y: 20, w: ww, h: hh }; }
+  /* v: Versions-id, "auto" (aktuelle) oder "seit" (mit since) */
+  function open(v = "auto", since = "") {
+    const old = SHOW.list().find(W => W.data.type === "chlog");
+    let g = geom(), dock;
+    if (old) { if (!old.min) { const r = old.el.getBoundingClientRect(); g = { x: r.left, y: r.top, w: r.width, h: r.height }; dock = old.dock; } SHOW.close(old.id, true); }
+    SHOW.open({ type: "chlog", title: "Was ist neu", v: v || "auto", since: since || "" }, dock ? { g, dock } : { g });
+  }
+  /* Einmal nach dem Start: neuer Stand des Servers seit dem letzten Start dieses Geräts? */
+  async function auto() {
+    if (typeof CHAT_ONLY_START !== "undefined" && CHAT_ONLY_START) return;
+    if (typeof SOLO_START !== "undefined" && SOLO_START) return;
+    for (let i = 0; i < 60; i++) { const b = document.getElementById("boot"); if (!b || b.hidden) break; await new Promise(r => setTimeout(r, 1000)); }
+    await new Promise(r => setTimeout(r, 2500));
+    let j; try { j = await load("", false); } catch { return; }
+    const cur = j.current_sha || "", seen = localStorage.getItem(SEEN) || "";
+    if (!isSha(cur) || !j.ok) return;                      // Stand unbekannt oder GitHub/Zwischenspeicher leer: nächstes Mal
+    if (seen === cur) return;
+    localStorage.setItem(SEEN, cur);
+    if (settings.chlogAuto === false) return;
+    if (isSha(seen)) {
+      const k = await load(seen, false).catch(() => null);
+      if (k && Array.isArray(k.new) && !k.new.length) return;  // nichts Neues (z. B. nur zurückgesetzt)
+      open("seit", seen);
+    } else open("auto");
+  }
+  setTimeout(auto, 0);
+
+  const sw = document.getElementById("opt-chlog-auto");
+  if (sw) { sw.checked = settings.chlogAuto !== false; sw.onchange = () => { settings.chlogAuto = sw.checked; saveSettings(); toast(sw.checked ? "„Was ist neu“ kommt nach Updates" : "„Was ist neu“ nach Updates aus"); }; }
+  document.addEventListener("click", e => { if (e.target.closest("[data-chlog]")) { e.preventDefault(); open("auto"); } });
+  return { open, load, auto };
+})();
+/* per Sprache: „Zeig mir den Changelog“ (fester Satz) oder Werkzeug changelog aktion=fenster */
+{ const _cl = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl(c); if (c && c.changelog) CHLOG.open(String(c.changelog)); }; }
+{ const _ti = tryIntent; tryIntent = async function (text, full) { const j = await _ti(text, true); if (j && j.changelog) CHLOG.open(String(j.changelog)); return full ? j : (j ? (j.say || "Erledigt.") : null); }; }
+</script>
+<style>
+  .chl { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .chl .sw-tools select { flex: 1; min-width: 0; }
+  .chl .sw-tools .small-btn { padding: 3px 9px; }
+  .chl-body { flex: 1; overflow: auto; padding: 4px 14px 14px; font-size: 13.5px; line-height: 1.5; }
+  .chl-body h3 { margin: 8px 0 2px; font-size: 15px; } .chl-body .hint { color: var(--muted); font-size: 12px; margin: 0 0 8px; }
+  .chl-list { margin: 0; padding-left: 22px; } .chl-it { margin: 0 0 10px; }
+  .chl-t { font-weight: 600; } .chl-pr { font: 500 11px var(--mono); color: var(--accent, #4fd1ff); text-decoration: none; margin-left: 4px; }
+  .chl-d { font: 400 11px var(--mono); color: var(--muted); margin-left: 8px; }
+  .chl-p { margin: 3px 0 0; padding-left: 16px; color: var(--muted); font-size: 12.5px; } .chl-p li { margin: 1px 0; }
+</style>
 </body>
 
 </html>

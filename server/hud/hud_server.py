@@ -81464,6 +81464,269 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
     app.router.routes.insert(_wk_fallback_index(), _r)
 
 
+# ---------------- Changelog: was ist neu nach einem Update ----------------
+# Sven (17.12.): nach jedem Update einmal beim ersten Start ein Fenster mit allen Änderungen (jedes Gerät, egal ob
+# Server, PC oder App). Auch unter Einstellungen → Updates zu öffnen, dort zwischen den Versionen wechseln.
+# Eine Version = ein Stand, den dieser Server installiert hatte (data/update_history.json, beim Start eingetragen).
+# Ältere Stände (vor dieser Funktion) je Tag. Änderungen = Commits auf main (Titel + Stichpunkte), über die GitHub-API,
+# mit Zwischenspeicher auf der Platte (data/changelog_cache.json), damit es auch ohne GitHub geht.
+CHL_HIST = DATA_DIR / "update_history.json"
+CHL_CACHE = DATA_DIR / "changelog_cache.json"
+_chl = {"t": 0.0, "commits": None, "lock": None}
+_CHL_SKIP = _re.compile(r"^(?:claude-session:|co-authored-by:|signed-off-by:|🤖|https://claude\.(?:ai|com)/)", _re.I)
+
+
+def _chl_hist() -> list[dict]:
+    try:
+        h = _json.loads(CHL_HIST.read_text(encoding="utf-8"))
+        return [x for x in h if isinstance(x, dict) and _re.fullmatch(r"[0-9a-f]{7,40}", str(x.get("sha", "")))]
+    except (OSError, ValueError):
+        return []
+
+
+def _chl_note_install() -> None:
+    """Beim Start: läuft ein neuer Stand, kommt er in die Liste der installierten Versionen."""
+    cur = _current_version()
+    if not _re.fullmatch(r"[0-9a-f]{40}", cur):
+        return
+    h = _chl_hist()
+    if h and h[-1]["sha"] == cur:
+        return
+    h.append({"sha": cur, "t": int(time.time())})
+    try:
+        CHL_HIST.parent.mkdir(parents=True, exist_ok=True)
+        CHL_HIST.write_text(_json.dumps(h[-200:]), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _chl_parse(c: dict) -> dict:
+    msg = str(((c.get("commit") or {}).get("message")) or "")
+    lines = msg.splitlines()
+    title = (lines[0] if lines else "").strip()
+    m = _re.search(r"\s*\(#(\d+)\)\s*$", title)
+    pr = int(m.group(1)) if m else 0
+    if m:
+        title = title[:m.start()].strip()
+    pts, cur = [], ""
+    for ln in lines[1:]:
+        t = ln.rstrip()
+        if not t.strip():
+            if cur:
+                pts.append(cur); cur = ""
+            continue
+        if _CHL_SKIP.match(t.strip()) or _re.fullmatch(r"\s*[-=*_]{3,}\s*", t):
+            continue
+        t = _re.sub(r"^\s*#{1,6}\s+", "", t)
+        if _re.match(r"^\s*[-*•]\s+", t):
+            if cur:
+                pts.append(cur)
+            cur = _re.sub(r"^\s*[-*•]\s+", "", t).strip()
+        else:
+            cur = (cur + " " + t.strip()).strip()
+    if cur:
+        pts.append(cur)
+    date = str(((c.get("commit") or {}).get("committer") or {}).get("date") or "")
+    return {"sha": str(c.get("sha", "")), "title": title[:300], "pr": pr, "points": [p[:400] for p in pts[:14]], "date": date}
+
+
+async def _chl_commits(force: bool = False) -> list[dict]:
+    """Commits auf main (neueste zuerst), höchstens 300. 10 Min im Speicher, sonst Platte."""
+    if _chl["commits"] is None:
+        try:
+            _chl["commits"] = _json.loads(CHL_CACHE.read_text(encoding="utf-8")).get("commits") or []
+        except (OSError, ValueError):
+            _chl["commits"] = []
+    if not force and _chl["commits"] and time.time() - _chl["t"] < 600:
+        return _chl["commits"]
+    if _chl["lock"] is None:
+        _chl["lock"] = asyncio.Lock()
+    async with _chl["lock"]:
+        if not force and _chl["commits"] and time.time() - _chl["t"] < 600:
+            return _chl["commits"]
+        h = {"Accept": "application/vnd.github+json", "User-Agent": "jarvis-hud"}
+        tok = (_secrets_load() or {}).get("github_token")
+        if tok:
+            h["Authorization"] = f"Bearer {tok}"
+        out: list[dict] = []
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as c:
+                for page in (1, 2, 3):
+                    r = await c.get(f"https://api.github.com/repos/{REPO}/commits",
+                                    params={"sha": REPO_BRANCH, "per_page": 100, "page": page}, headers=h)
+                    if r.status_code != 200:
+                        break
+                    rows = r.json()
+                    out += [_chl_parse(x) for x in rows if isinstance(x, dict)]
+                    if len(rows) < 100:
+                        break
+        except (httpx.HTTPError, ValueError):
+            pass
+        _chl["t"] = time.time()
+        if out:
+            _chl["commits"] = out
+            try:
+                CHL_CACHE.write_text(_json.dumps({"t": int(time.time()), "commits": out}), encoding="utf-8")
+            except OSError:
+                pass
+        return _chl["commits"]
+
+
+def _chl_pos(commits: list[dict], sha: str) -> int:
+    sha = (sha or "").lower()
+    if len(sha) < 7:
+        return -1
+    return next((i for i, c in enumerate(commits) if c["sha"].startswith(sha)), -1)
+
+
+def _chl_day(iso: str) -> str:
+    try:
+        return _dt.datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone().strftime("%d.%m.%Y")
+    except ValueError:
+        return iso[:10]
+
+
+def _chl_versions(commits: list[dict], cur: str, latest: str) -> list[dict]:
+    """Versionen, neueste zuerst: {id, label, art (neu|installiert|tag), sha, t, items}."""
+    vers: list[dict] = []
+    cpos = _chl_pos(commits, cur)
+    if cpos < 0:  # Stand unbekannt (zu alt / kein Git-Stand): alles nach Tagen
+        cpos = 0 if not cur else len(commits)
+    if cpos > 0:
+        vers.append({"id": "neu", "art": "neu", "label": "Noch nicht installiert", "sha": (latest or commits[0]["sha"])[:7],
+                     "t": 0, "items": commits[:cpos]})
+    # installierte Stände dieses Servers (neueste zuerst), nur die, die in der Liste vorkommen
+    hist = [(h, _chl_pos(commits, h["sha"])) for h in reversed(_chl_hist())]
+    hist = [(h, p) for h, p in hist if p >= cpos]
+    seen: set[int] = set()
+    hist = [(h, p) for h, p in hist if not (p in seen or seen.add(p))]
+    hist.sort(key=lambda x: x[1])
+    for k, (h, p) in enumerate(hist):
+        nxt = hist[k + 1][1] if k + 1 < len(hist) else None
+        if nxt is None:  # ältester bekannter Stand: Änderungen desselben Tages
+            day = _chl_day(commits[p]["date"])
+            nxt = p
+            while nxt < len(commits) and _chl_day(commits[nxt]["date"]) == day:
+                nxt += 1
+        items = commits[p:nxt]
+        if not items:
+            continue
+        top = next((c["pr"] for c in items if c["pr"]), 0)
+        when = _dt.datetime.fromtimestamp(h.get("t") or 0).strftime("%d.%m.%Y %H:%M") if h.get("t") else _chl_day(items[0]["date"])
+        vers.append({"id": items[0]["sha"][:12], "art": "installiert", "sha": items[0]["sha"][:7], "t": h.get("t") or 0,
+                     "label": (f"Stand #{top} · " if top else "") + when + (" · jetzt" if p == cpos else ""), "items": items})
+    start = (hist[-1][1] + len(vers[-1]["items"])) if hist and vers and vers[-1]["art"] == "installiert" else cpos
+    day, grp = "", []
+    for c in commits[start:]:
+        d = _chl_day(c["date"])
+        if d != day and grp:
+            vers.append({"id": grp[0]["sha"][:12], "art": "tag", "sha": grp[0]["sha"][:7], "t": 0, "label": f"Stand vom {day}", "items": grp})
+            grp = []
+        day = d
+        grp.append(c)
+    if grp:
+        vers.append({"id": grp[0]["sha"][:12], "art": "tag", "sha": grp[0]["sha"][:7], "t": 0, "label": f"Stand vom {day}", "items": grp})
+    if vers and vers[0]["art"] == "tag" and cpos == 0 and not hist:
+        vers[0]["label"] += " · jetzt"
+    return vers
+
+
+async def changelog_data(since: str = "", force: bool = False) -> dict:
+    commits = await _chl_commits(force)
+    cur = _current_version()
+    latest = _latest["sha"] or ""
+    vers = _chl_versions(commits, cur, latest) if commits else []
+    out = {"current": cur[:7], "current_sha": cur, "latest": latest[:7], "versions": vers, "repo": REPO,
+           "ok": bool(commits)}
+    if since:
+        cpos, spos = _chl_pos(commits, cur), _chl_pos(commits, since)
+        if cpos < 0:
+            cpos = 0
+        out["new"] = commits[cpos:spos] if spos > cpos else (commits[cpos:cpos + 40] if spos < 0 else [])
+    return out
+
+
+@app.on_event("startup")
+async def _chl_startup() -> None:
+    if IS_PC:
+        return
+    _chl_note_install()
+
+    async def warm():
+        await asyncio.sleep(20)
+        await _chl_commits()
+    asyncio.create_task(warm())
+
+
+@app.get("/j/changelog")
+async def j_changelog(since: str = "", force: int = 0):
+    """Änderungen je Version (neueste zuerst). since=<sha>: zusätzlich "new" = alles, was seitdem dazukam."""
+    since = since if _re.fullmatch(r"[0-9a-f]{7,40}", since or "") else ""
+    return JSONResponse(await changelog_data(since, bool(force)), headers={"Cache-Control": "no-store"})
+
+
+def _chl_say(items: list[dict], n: int = 8) -> str:
+    if not items:
+        return "Seit dem letzten Update ist nichts Neues dazugekommen."
+    head = f"{len(items)} Änderung{'en' if len(items) != 1 else ''}: "
+    return head + "; ".join(c["title"] for c in items[:n]) + (f"; und {len(items) - n} weitere." if len(items) > n else ".")
+
+
+@_tool("changelog", "Changelog: was sich bei Jarvis geändert hat (Updates). aktion = lesen (Text, Standard) | fenster (Fenster "
+                    "„Was ist neu“ auf dem Gerät öffnen). version = leer (aktueller Stand) | neu (noch nicht installiert) | "
+                    "Nummer 1, 2, 3 … (1 = aktuell, 2 = davor).",
+       {"aktion": ("text", False, "lesen oder fenster"), "version": ("text", False, "leer, neu oder Nummer")}, "lesen", group="Jarvis selbst")
+async def _t_changelog(a, ctx):
+    d = await changelog_data()
+    vers = d["versions"]
+    if not vers:
+        return {"meldung": "Den Changelog kann ich gerade nicht laden (GitHub nicht erreichbar)."}
+    v = str(a.get("version") or "").strip().lower()
+    inst = [x for x in vers if x["art"] != "neu"]
+    pick = next((x for x in vers if x["art"] == "neu"), None) if v in ("neu", "neue", "verfügbar") else None
+    if not pick:
+        try:
+            pick = inst[max(0, int(_re.sub(r"\D", "", v) or 1) - 1)]
+        except (IndexError, ValueError):
+            pick = inst[0] if inst else vers[0]
+    if _pc_norm(a.get("aktion") or "") in ("fenster", "zeigen", "oeffnen", "öffnen", "anzeigen"):
+        return {"meldung": f"Ich zeige dir die Änderungen ({pick['label']}).", "_client": {"changelog": pick["id"]}}
+    return {"meldung": f"{pick['label']}: {_chl_say(pick['items'])}", "version": pick["label"],
+            "aenderungen": [c["title"] + (f" (#{c['pr']})" if c["pr"] else "") for c in pick["items"][:30]]}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "changelog")
+
+# Sprache ohne Fenster: "Was ist neu?", "Was hat sich geändert?" -> Text. "Zeig mir den Changelog" -> Fenster.
+_R_CHL_SAY = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:und\s+)?was\s+(?:ist|gibt'?s|gibt\s+es)\s+(?:alles\s+)?neu(?:es)?(?:\s+(?:bei\s+dir|in\s+jarvis|im\s+update|seit\s+dem\s+(?:letzten\s+)?update))?"
+                         r"|was\s+hat\s+sich\s+(?:alles\s+)?(?:bei\s+dir\s+|beim\s+(?:letzten\s+)?update\s+|im\s+(?:letzten\s+)?update\s+)?geändert"
+                         r"|was\s+(?:kam|kommt)\s+(?:mit\s+dem\s+(?:letzten\s+)?update|im\s+update)(?:\s+(?:dazu|neu))?"
+                         r"|lies\s+(?:mir\s+)?(?:den\s+)?changelog(?:\s+vor)?)[\s?.!]*$", _re.I)
+_R_CHL_WIN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:zeig\w*|öffne\w*|oeffne\w*|mach\w*)\s+(?:mir\s+)?(?:bitte\s+)?(?:den\s+|das\s+|die\s+)?"
+                         r"(?:changelog|change\s*log|änderungs?(?:protokoll|liste)|neuerungen|was\s+(?:ist\s+)?neu(?:\s+ist)?|änderungen(?:\s+(?:vom|im|seit\s+dem)\s+(?:letzten\s+)?update)?|update-?(?:verlauf|historie|notizen))"
+                         r"(?:\s+(?:auf|an|zu))?[\s.!?]*$", _re.I)
+
+_chl_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Changelog per Sprache
+    if not PREFS_UPSTREAM and not _listen_active(dev):
+        t = (text or "").strip()
+        if len(t) < 120:
+            if _R_CHL_WIN.match(t):
+                r = await tool_run("changelog", {"aktion": "fenster"}, {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"})
+                say = str(r.get("meldung") or "Ich zeige dir die Änderungen.")
+                return {"handled": True, "say": say, "display": say, "changelog": (r.get("_client") or {}).get("changelog") or "auto"}
+            if _R_CHL_SAY.match(t):
+                return await _tool_say(dev, "changelog", {"aktion": "lesen"}, "{meldung}")
+    return await _chl_prev_phase2(text, dev)
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}
