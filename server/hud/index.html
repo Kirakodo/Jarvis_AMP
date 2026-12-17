@@ -20969,7 +20969,7 @@ const DCB = (() => {
   const $$ = (q, r = document) => [...r.querySelectorAll(q)];
   const TABS = [["bots", "Bots"], ["musik", "Musik"], ["automatik", "Automatik"], ["protokoll", "Protokoll"], ["neu", "Neuer Bot"], ["rechte", "Rechte & Gruppen"], ["fragen", "Fragen"], ["devsven", "devsven.de"]];
   const STUFE = ["aus", "Stufe 1", "Stufe 2"];
-  const S = { d: null, tab: "bots", bot: "", gid: "", sp: null, edit: null, au: null, auBot: "", ab: "", ak: "", pf: "" };
+  const S = { d: null, tab: "bots", bot: "", gid: "", sp: null, edit: null, au: null, auBot: "", ab: "", ak: "", pf: "", re: null };
   const get = async () => { try { return await (await fetch("/j/discord", { cache: "no-store" })).json(); } catch { return { bots: [], fehler: "Server nicht erreichbar." }; } };
   const post = async b => { try { return await (await jpost("/j/discord", b)).json(); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m && m !== " ") toast(m, "ok"); return true; };
@@ -21008,7 +21008,12 @@ const DCB = (() => {
       .dca-f label{display:flex;flex-direction:column;gap:3px;font-size:12.5px;min-width:0}.dca-f label.dca-sw{flex-direction:row;align-items:center;gap:6px}
       .dca-f textarea{min-height:58px}.dca-f select[multiple]{min-height:84px}.dca-hw{border-left:3px solid #f0b232;padding:6px 10px;margin:6px 0;background:rgba(240,178,50,.08);border-radius:6px}
       .dca-akt{display:flex;flex-wrap:wrap;gap:6px}.dca-ev{display:flex;gap:8px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:12.5px}
-      .dca-ev .k{flex:0 0 auto;opacity:.75;min-width:92px}.dca-ev .x{flex:1;min-width:0;overflow-wrap:anywhere}.dca-ev small{opacity:.6;flex:0 0 auto}`;
+      .dca-ev .k{flex:0 0 auto;opacity:.75;min-width:92px}.dca-ev .x{flex:1;min-width:0;overflow-wrap:anywhere}.dca-ev small{opacity:.6;flex:0 0 auto}
+      .dcr-r{display:flex;align-items:flex-start;gap:8px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.07)}.dcr-r .x{flex:1;min-width:0}.dcr-r .x small{display:block;opacity:.7;overflow-wrap:anywhere}
+      .dcr-r .am-btns{flex:0 0 auto;display:flex;gap:4px;flex-wrap:wrap}.dcr-ed{border:1px solid rgba(var(--acc-rgb),.45);border-radius:10px;padding:10px;margin-top:8px}
+      .dcr-part{margin-top:10px}.dcr-part>b{display:block;font-size:12px;letter-spacing:.08em;opacity:.8;margin-bottom:4px}.dcr-row{border-left:3px solid rgba(var(--acc-rgb),.5);padding:4px 0 6px 8px;margin:6px 0}
+      .dcr-row .dcr-hd{display:flex;gap:6px;align-items:center}.dcr-row .dcr-hd select{flex:1;min-width:0}.dcr-vl{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+      @media (max-width:520px){.dcr-r{flex-wrap:wrap}.dcr-r .am-btns{width:100%}}`;
     document.head.append(st);
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "dcb-bg"; bg.hidden = true; bg.dataset.act = "dcb-close";
     const d = document.createElement("section"); d.className = "dlg devx"; d.id = "dcb-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Discord-Bots");
@@ -21176,6 +21181,7 @@ const DCB = (() => {
         ${b.status !== "online" ? '<div class="hint mid">Der Bot ist aus. Einstellungen kannst du trotzdem speichern, sie wirken nach dem Start.</div>' : ""}
         ${hinweise(j.hinweise)}
         <div class="hint">Alles geht auch per Sprache, z. B. „Discord Willkommen an“, „Gib Tom einen Timeout für 10 Minuten im Discord“, „Discord Status“.</div></div>
+      ${rRegeln(b, j)}
       <div class="dca-grid">${F.map(f => { const c = A[f.id] || {}, on = istAn(f, c), op = S.ab === f.id, hasAn = f.felder.some(x => x.k === "an");
         return `<div class="dca-b${on ? " on" : ""}${op ? " open" : ""}"><div class="dca-h" data-act="dcb-a-open" data-b="${f.id}"><span class="dca-ic">${f.icon}</span><b>${E(f.name)}</b>
           <span class="dv-pill ${on ? "ok" : ""}">${on ? "an" : "aus"}</span>${hasAn ? `<button class="small-btn" data-act="dcb-a-sw" data-b="${f.id}" data-an="${on ? 0 : 1}">${on ? "Aus" : "An"}</button>` : ""}</div>
@@ -21191,6 +21197,50 @@ const DCB = (() => {
           <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="dcb-a-do" data-id="${ak.id}">${ak.id === "moderieren" ? "Ausführen" : "Los"}</button></div>` : '<div class="hint" style="margin-top:4px">Antippen: Formular erscheint hier.</div>'}</div>`;
   }
 
+  /* ---------- Eigene Automatisierungen (wenn … und … dann …) ---------- */
+  const DCR_VORLAGEN = [
+    ["💬 Antwort auf Wort", { name: "Antwort auf Wort", wenn: { art: "nachricht", modus: "enthaelt", muster: "preis, kosten" }, dann: [{ art: "antworten", text: "Hi {name}! Alle Preise: devsven.de" }], abklingzeit: 60 }],
+    ["👋 Neue: Rolle + DM", { name: "Neue begrüßen", wenn: { art: "beitritt" }, dann: [{ art: "rolle_geben", rolle: "" }, { art: "dm", text: "Willkommen {name} auf {server}! 🙂" }] }],
+    ["😀 Rolle per Reaktion", { name: "Rolle per Reaktion", wenn: { art: "reaktion", emoji: "🎮", weg: true }, dann: [{ art: "rolle_geben", rolle: "" }] }],
+    ["🎶 Abend-Musik", { name: "Abend-Musik", wenn: { art: "zeit", uhrzeit: "20:00", tage: "" }, dann: [{ art: "musik", suche: "lofi hip hop radio", kanal: "" }] }],
+    ["🗣️ Mein Satz", { name: "Feierabend", wenn: { art: "jarvis", satz: "Discord Feierabend" }, dann: [{ art: "nachricht", kanal: "", text: "Feierabend für heute! 🍻" }] }],
+    ["🤖 KI in Kanal", { name: "KI-Hilfe", wenn: { art: "nachricht", modus: "immer", kanaele: [] }, dann: [{ art: "ki", anweisung: "Antworte kurz und freundlich." }] }],
+  ];
+  function rRegeln(b, j) {
+    const R = j.regeln || [], K = j.baukasten || { wenn: [], und: [], dann: [] };
+    const liste = R.length ? R.map(r => `<div class="dcr-r"><span>${r.an ? "🟢" : "⏸"}</span><div class="x"><b>${E(r.name)}</b>${r.n ? ` <span class="hint">${r.n}×</span>` : ""}<small>${E(r.satz)}</small>${r.fehler ? `<small class="bad">⚠️ ${E(r.fehler)}</small>` : ""}</div>
+        <div class="am-btns"><button class="small-btn" data-act="dcb-r-sw" data-id="${E(r.id)}" data-an="${r.an ? 0 : 1}">${r.an ? "Aus" : "An"}</button><button class="small-btn" data-act="dcb-r-run" data-id="${E(r.id)}" title="Jetzt testen">▶</button>
+        <button class="small-btn" data-act="dcb-r-edit" data-id="${E(r.id)}">Ändern</button><button class="small-btn warn" data-act="dcb-r-del" data-id="${E(r.id)}">✕</button></div></div>`).join("")
+      : '<div class="hint">Noch keine. Wie bei Alexa: „Wenn …, dann …“. Tippe auf „Neue Automatisierung“ oder nimm eine Vorlage.</div>';
+    return `<div class="am-card"><h4>🧩 Eigene Automatisierungen <span class="hint">${R.filter(r => r.an).length} an</span></h4>${liste}
+      ${S.re ? rEditor(b, K) : `<div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="dcb-r-neu">＋ Neue Automatisierung</button></div>
+      <div class="dcr-vl">${DCR_VORLAGEN.map((v, i) => `<button class="small-btn" data-act="dcb-r-vorlage" data-i="${i}">${E(v[0])}</button>`).join("")}</div>
+      <div class="hint" style="margin-top:6px">Auch per Sprache: „Wenn jemand im Discord ‚Preis‘ schreibt, antworte ‚Siehe devsven.de‘“, „Zeig meine Discord-Automatisierungen“.</div>`}</div>`;
+  }
+  function rTeil(b, kat, x, part, i) {
+    const k = kat.find(y => y.id === x.art) || kat[0];
+    return `<div class="dcr-row" data-rpart="${part}" data-i="${i}"><div class="dcr-hd"><select data-act="dcb-r-art" data-part="${part}" data-i="${i}">${kat.map(y => `<option value="${E(y.id)}"${y.id === k.id ? " selected" : ""}>${y.icon ? y.icon + " " : ""}${E(y.name)}</option>`).join("")}</select>
+      ${part !== "wenn" ? `${part === "dann" && i > 0 ? `<button class="small-btn" data-act="dcb-r-up" data-part="${part}" data-i="${i}" title="Nach oben">↑</button>` : ""}<button class="small-btn warn" data-act="dcb-r-rm" data-part="${part}" data-i="${i}">✕</button>` : ""}</div>
+      ${k.hilfe ? `<div class="hint">${E(k.hilfe)}</div>` : ""}<div class="dca-f">${k.felder.map(f => feld(b, f, x[f.k], `dcr-${part}${i}`)).join("")}</div></div>`;
+  }
+  function rEditor(b, K) {
+    const r = S.re;
+    return `<div class="dcr-ed" data-rbox="1"><label class="dca-f" style="display:block"><span class="hint">Name</span><input type="text" id="dcr-name" value="${E(r.name || "")}" placeholder="z. B. Preis-Antwort"></label>
+      <div class="dcr-part"><b>WENN</b>${rTeil(b, K.wenn, r.wenn || {}, "wenn", 0)}</div>
+      <div class="dcr-part"><b>UND (optional)</b>${(r.und || []).map((u, i) => rTeil(b, K.und, u, "und", i)).join("")}<button class="small-btn" data-act="dcb-r-add" data-part="und">＋ Bedingung</button></div>
+      <div class="dcr-part"><b>DANN</b>${(r.dann || []).map((d, i) => rTeil(b, K.dann, d, "dann", i)).join("")}<button class="small-btn" data-act="dcb-r-add" data-part="dann">＋ Aktion</button></div>
+      <div class="dca-f" style="margin-top:8px"><label>Abklingzeit je Person (Sek., 0 = keine)<input type="number" id="dcr-cd" min="0" max="86400" value="${+r.abklingzeit || 0}"></label></div>
+      <div class="hint" style="margin-top:6px">Platzhalter: ${E(K.platzhalter || "")}</div>
+      <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="dcb-r-save">Speichern</button><button class="small-btn" data-act="dcb-r-cancel">Abbrechen</button></div></div>`;
+  }
+  function readRegel() {
+    const box = $("#dcb-body [data-rbox]"); if (!box || !S.re) return S.re;
+    const teil = el => ({ art: $("select[data-act='dcb-r-art']", el).value, ...werte($(".dca-f", el)) });
+    S.re = { ...S.re, name: ($("#dcr-name") || {}).value || "", abklingzeit: +(($("#dcr-cd") || {}).value || 0),
+      wenn: teil($("[data-rpart='wenn']", box)), und: $$("[data-rpart='und']", box).map(teil), dann: $$("[data-rpart='dann']", box).map(teil) };
+    return S.re;
+  }
+
   /* ---------- Protokoll ---------- */
   const tz = t => t ? new Date(t * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
   async function rProt(B) {
@@ -21203,6 +21253,7 @@ const DCB = (() => {
     B.innerHTML = `<div class="am-card"><h4>Was ist passiert? ${botSel()} <select data-act="dcb-a-pf"><option value="">alles (${(j.protokoll || []).length})</option>${Object.entries(LA).map(([k, n]) => `<option value="${k}"${k === S.pf ? " selected" : ""}>${E(n)}</option>`).join("")}</select></h4>
         <div style="max-height:46vh;overflow:auto">${pr.length ? pr.map(e => `<div class="dca-ev"><span class="k">${E(LA[e.art] || e.art)}</span><span class="x">${E(String(e.text).replace(/<[@#]&?!?(\d+)>/g, "@…"))}${e.wer ? ` <small>· ${E(e.wer)}</small>` : ""}</span><small>${E(e.server)} · ${tz(e.t)}</small></div>`).join("") : '<div class="hint">In den letzten 3 Tagen nichts.</div>'}</div>
         <div class="am-btns" style="margin-top:6px"><button class="small-btn" data-act="dcb-a-plclear">Protokoll leeren</button></div></div>
+      ${j.support ? `<div class="am-card"><h4>🛟 Support-Fragen (${(j.support.offen || []).filter(o => !o.beantwortet).length} offen)${j.support.bewertungen ? ` <span class="hint">${j.support.bewertungen} Bewertungen · ⌀ ${j.support.schnitt} ⭐</span>` : ""}</h4>${(j.support.offen || []).length ? j.support.offen.map(o => `<div class="dcb-q"><span>${o.beantwortet ? "💬" : o.erinnert ? "⏰" : "❓"} <b>${E(o.name || "")}</b> ${E((o.text || "").slice(0, 90))}</span><small>${tz(o.t)}</small></div>`).join("") : '<div class="hint">Keine offenen Fragen.</div>'}</div>` : ""}
       <div class="am-card"><h4>Tickets (${tk.filter(t => t.offen).length} offen)</h4>${tk.length ? tk.map(t => `<div class="dcb-q"><span>${t.offen ? "🟢" : "⚪"} <b>#${t.nr}</b> ${E(t.name || "")} · ${E(t.kat || "")}${t.quelle === "devsven" ? " · devsven.de" : ""}${t.bewertung ? " · " + "⭐".repeat(t.bewertung) : ""}</span><small>${tz(t.t)}</small>${t.offen ? `<button class="small-btn warn" data-act="dcb-a-tzu" data-nr="${t.nr}">Schließen</button>` : ""}</div>`).join("") : '<div class="hint">Keine Tickets.</div>'}</div>
       <div class="am-card"><h4>AutoMod-Regeln</h4>${Object.entries(am).map(([gid, r]) => Array.isArray(r) ? (r.length ? r.map(x => `<div class="dcb-q"><span>${x.an ? "🧱" : "⏸"} <b>${E(x.name)}</b> · ${E(x.art || "")}</span><button class="small-btn warn" data-act="dcb-a-amdel" data-id="${E(x.id)}" data-gid="${E(gid)}">✕</button></div>`).join("") : '<div class="hint">Keine Regeln.</div>') : `<div class="hint bad">${E(r.fehler || "")}</div>`).join("") || '<div class="hint">Bot ist aus.</div>'}</div>
       <div class="am-card"><h4>Events</h4>${ev.length ? ev.map(e => `<div class="dcb-q"><span>📅 <b>${E(e.titel || e.name)}</b> · ${E(e.server || "")} · ${E(e.start_text || tz(e.start))}${e.interessiert != null ? ` · ${e.interessiert} interessiert` : ""}</span></div>`).join("") : '<div class="hint">Keine geplanten Events.</div>'}</div>
@@ -21357,6 +21408,21 @@ const DCB = (() => {
     if (a === "dcb-sync") { el.disabled = true; res(await post({ aktion: "abgleich" })); return reload(); }
     if (a === "dcb-dsv-conn") { const c = document.createElement("button"); c.hidden = true; c.dataset.act = "conn-open"; c.dataset.head = "Apps von devsven.de"; document.body.append(c); c.click(); c.remove(); return; }
     if (a === "dcb-a-open") { S.ab = S.ab === el.dataset.b ? "" : el.dataset.b; return show(); }
+    if (a === "dcb-r-neu") { S.re = { name: "", wenn: { art: "nachricht", modus: "enthaelt" }, und: [], dann: [{ art: "antworten" }], abklingzeit: 0 }; return show(); }
+    if (a === "dcb-r-vorlage") { S.re = JSON.parse(JSON.stringify(DCR_VORLAGEN[+el.dataset.i][1])); S.re.und = S.re.und || []; return show(); }
+    if (a === "dcb-r-cancel") { S.re = null; return show(); }
+    if (a === "dcb-r-add") { readRegel(); S.re[el.dataset.part].push({ art: el.dataset.part === "und" ? "kanal" : "antworten" }); return show(); }
+    if (a === "dcb-r-rm") { readRegel(); S.re[el.dataset.part].splice(+el.dataset.i, 1); return show(); }
+    if (a === "dcb-r-up") { readRegel(); const l = S.re[el.dataset.part], i = +el.dataset.i; [l[i - 1], l[i]] = [l[i], l[i - 1]]; return show(); }
+    if (a === "dcb-r-edit") { const r = ((S.au || {}).regeln || []).find(x => x.id === el.dataset.id); if (r) S.re = JSON.parse(JSON.stringify(r)); return show(); }
+    if (a === "dcb-r-save") {
+      const r = readRegel(); if (!r.dann.length) return toast("Mindestens eine Aktion (DANN).", "err");
+      el.disabled = true; const j = await aPost({ bot: S.bot, aktion: "regel_speichern", werte: { regel: r } }); el.disabled = false;
+      if (res(j)) { S.re = null; S.au = null; show(); } return;
+    }
+    if (a === "dcb-r-sw") { res(await aPost({ bot: S.bot, aktion: "regel_schalten", werte: { id: el.dataset.id, an: el.dataset.an === "1" } })); S.au = null; return show(); }
+    if (a === "dcb-r-run") { el.disabled = true; res(await aPost({ bot: S.bot, aktion: "regel_jetzt", werte: { id: el.dataset.id } })); el.disabled = false; S.au = null; return show(); }
+    if (a === "dcb-r-del") { if (!(await jConfirm("Diese Automatisierung löschen?", { title: "Discord", ok: "Löschen" }))) return; res(await aPost({ bot: S.bot, aktion: "regel_loeschen", werte: { id: el.dataset.id } })); S.au = null; return show(); }
     if (a === "dcb-a-sw") { const j = await aPost({ bot: S.bot, aktion: "speichern", bereich: el.dataset.b, werte: { an: el.dataset.an === "1" } }); res(j); S.au = null; return show(); }
     if (a === "dcb-a-save") { const box = $(`#dcb-body [data-box="${el.dataset.b}"]`); const j = await aPost({ bot: S.bot, aktion: "speichern", bereich: el.dataset.b, werte: werte(box) }); res(j); S.au = null; return show(); }
     if (a === "dcb-a-akt") { S.ak = S.ak === el.dataset.id ? "" : el.dataset.id; return show(); }
@@ -21385,8 +21451,9 @@ const DCB = (() => {
   });
   document.addEventListener("change", e => {
     const el = e.target; if (!el.closest || !el.closest("#dcb-dlg")) return;
-    if (el.dataset.act === "dcb-pickbot") { S.bot = el.value; S.edit = null; S.au = null; return show(); }
+    if (el.dataset.act === "dcb-pickbot") { S.bot = el.value; S.edit = null; S.au = null; S.re = null; return show(); }
     if (el.dataset.act === "dcb-a-pf") { S.pf = el.value; return show(); }
+    if (el.dataset.act === "dcb-r-art") { const v = el.value, p = el.dataset.part, i = +el.dataset.i; readRegel(); if (p === "wenn") S.re.wenn = { art: v }; else S.re[p][i] = { art: v }; return show(); }
     if (el.dataset.act === "dcb-pickg") { S.gid = el.value; return show(); }
     if (el.dataset.act === "dcb-vol") post({ aktion: "steuern", id: S.bot || (cur() || {}).id, was: "lautstaerke", wert: el.value, gid: el.dataset.gid }).then(j => res(j, " "));
   });
