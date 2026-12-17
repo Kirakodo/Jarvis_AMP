@@ -2317,6 +2317,17 @@ Mehrere eigene Discord-Bots, die in Jarvis laufen (discord.py, Sprach-Verschlüs
 - **devsven.de:** Seite Inhalte → Discord-Bots (`discord_jarvis.php`, gleicher Schlüssel wie die App-Überwachung). Bots anlegen/einstellen/löschen, Abspielen, Nachrichten; Jarvis gleicht alle 10 s ab. Token gehen nie an devsven zurück.
 - **Installation:** `discord.py[voice]`, `davey`, `PyNaCl` (install.sh, sonst lädt Jarvis sie beim ersten Start nach). Nur auf dem Server, nicht auf PCs.
 
+### Discord-Automatik
+
+Fenster „Discord-Bots“ → Reiter **Automatik** und **Protokoll**, auf devsven.de dieselben Karten. Alles auch per Sprache ohne Fenster.
+
+- **Bereiche (je Bot an/aus + einstellen):** Willkommen/Abschied, Auto-Rolle, Server-Protokoll (Kanal + Jarvis + devsven.de), Moderation (/timeout /warn /kick /ban, Verwarn-Stufen), Ankündigungen (Blog, GitHub-Releases, App-Alarme), geplante Nachrichten (auch Cron, DM-Erinnerung, Musik ab Uhrzeit), Events mit Erinnerung und Wiederholung, Umfragen mit Ergebnis, Zähler-Kanäle, Musik Auto-Join, Join to create, Tickets (Transkript, Bewertung, Fehlermeldungen von devsven.de), Rollen-Sync devsven ↔ Discord, Erfolge, /jarvis (nur Besitzer), Level & XP, Frage des Tages, Starboard.
+- **Einmal-Aktionen:** Rollen-Knöpfe, Ticket-Knopf, Umfrage, Event, AutoMod-Regel (+ Ausnahmen), geplante Nachricht, Gewinnspiel, Moderieren, temporäre Rolle.
+- **Rollen-Sync:** Zuordnung „devsven-Gruppe = Discord-Rolle“ je Bot (z. B. beim Systembot), „Jetzt synchronisieren“ oder „Synchronisiere die Gruppen und Rollen mit dem Systembot“. Nur verknüpfte Konten, nur Rollen aus der Zuordnung.
+- **Regeln für Jarvis:** vor jeder Änderung, Kick/Bann oder Nachricht an viele fragt Jarvis mit Ja/Nein, nennt Bot, Server und Kanal. Was es noch nicht gibt: „Kann ich noch nicht“ + Liste „Discord-Wünsche“.
+- **Voraussetzungen:** im Developer Portal **Server Members Intent** einschalten (Willkommen, Auto-Rolle, Protokoll, Rollen-Sync) und den Bot mit dem neuen Einladungs-Link neu einladen (Rechte für Timeout, Kick, Bann, Events, AutoMod). Fehlt etwas, zeigt die Automatik einen Hinweis mit Knopf zum Beheben.
+- **Test:** `python tests/discord_auto_test.py`.
+
 ## Fehlersuche
 
 Logs liegen in der Instanz unter `jarvis/data/logs/`.
