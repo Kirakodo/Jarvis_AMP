@@ -1988,6 +1988,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-avatar" viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/><path d="M18 3l.8 1.7L20.5 5.5l-1.7.8L18 8l-.8-1.7L15.5 5.5l1.7-.8z"/></symbol>
   <symbol id="i-re" viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1.5"/><path d="M6 1v2M11 1v2M6 14v2M1 6h2M1 11h2M14 6h2"/><circle cx="16.5" cy="16.5" r="3.5"/><path d="m19 19 3 3"/></symbol>
   <symbol id="i-dcb" viewBox="0 0 24 24"><path d="M8.5 5.5C7 5.8 5.6 6.3 4.4 7 2.6 9.7 2 12.4 2.2 15c1.5 1.1 3 1.8 4.5 2.3l1-1.6M15.5 5.5c1.5.3 2.9.8 4.1 1.5 1.8 2.7 2.4 5.4 2.2 8-1.5 1.1-3 1.8-4.5 2.3l-1-1.6M7 16c3.3 1.3 6.7 1.3 10 0M7.5 7.5c3-1 6-1 9 0"/><circle cx="9" cy="12.2" r="1.2"/><circle cx="15" cy="12.2" r="1.2"/></symbol>
+  <symbol id="i-gps" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></symbol>
   <symbol id="i-sx" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 8.3 8 10 4.6-1.7 8-5 8-10V5z"/><path d="m9 11.5 2 2 4-4.5"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
 </svg>
@@ -2609,6 +2610,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>Standort</h3>
     <div class="row"><label for="opt-geo">Standort automatisch (GPS dieses Geräts)</label><input type="checkbox" class="switch" id="opt-geo"></div>
     <p class="hint">Ist er aus oder nicht erlaubt, nimmt Jarvis die Stadt unter Alle Geräte → Wetter.</p>
+    <div class="row"><label>Standort simulieren (Ort oder Route, dieses oder ein anderes Gerät)</label><button class="small-btn" type="button" data-act="gs-open-win">Öffnen</button></div>
     </section>
 
     <section class="set-sec" data-scope="dev" data-sec="kamera">
@@ -4125,6 +4127,120 @@ const DEVICE_ID = localStorage.getItem("jarvis.device") || (() => {
   const id = (/Mobi|Android|iPhone/i.test(navigator.userAgent) ? "handy-" : "pc-") + Math.random().toString(36).slice(2, 10);
   localStorage.setItem("jarvis.device", id); return id;
 })();
+/* ================= Standort simulieren (Kern): dieses Gerät ist per "GPS" dort, wo die Simulation es hinsetzt =================
+   Server: Abschnitt "Standort simulieren" in hud_server.py (/j/geosim). Pro Gerät: Ort (fest) oder Route (bewegt sich mit Tempo,
+   einmal/Runde/hin und zurück). navigator.geolocation liefert dann die simulierte Position (Wetter, Radar, Weltblick, /j/location …).
+   Die Position wird wie am Server aus Startzeit + Tempo berechnet (off = Uhr-Abstand zum Server). App: optional systemweit
+   (JarvisApp.mockGps, "App für simulierte Standorte"), dann sehen auch andere Apps die Position. Fenster: GSW weiter unten. */
+const GSIM = (() => {
+  let me = null, off = 0, lastPost = null, lastKey = "";
+  try { me = JSON.parse(localStorage.getItem("jarvis.geosim") || "null"); off = (me && me._off) || 0; } catch {}
+  const R = 6371000, rad = x => x * Math.PI / 180;
+  const dist = (a, b) => { const h = Math.sin(rad(b[0] - a[0]) / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(rad(b[1] - a[1]) / 2) ** 2; return 2 * R * Math.asin(Math.min(1, Math.sqrt(h))); };
+  const len = p => { let s = 0; for (let i = 0; i < p.length - 1; i++) s += dist(p[i], p[i + 1]); return s; };
+  function at(p, d) {
+    if (!p.length) return [0, 0, 0]; if (p.length === 1) return [p[0][0], p[0][1], 0];
+    for (let i = 0; i < p.length - 1; i++) {
+      const a = p[i], b = p[i + 1], s = dist(a, b);
+      if (d <= s || i === p.length - 2) {
+        const f = s <= 0 ? 0 : Math.max(0, Math.min(1, d / s));
+        const y = Math.sin(rad(b[1] - a[1])) * Math.cos(rad(b[0])), x = Math.cos(rad(a[0])) * Math.sin(rad(b[0])) - Math.sin(rad(a[0])) * Math.cos(rad(b[0])) * Math.cos(rad(b[1] - a[1]));
+        return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, (Math.atan2(y, x) * 180 / Math.PI + 360) % 360];
+      }
+      d -= s;
+    }
+    const z = p[p.length - 1]; return [z[0], z[1], 0];
+  }
+  const strecke = (c, now) => { const t = c.pause_t || now; return (+c.start_m || 0) + Math.max(0, +c.kmh || 0) / 3.6 * Math.max(0, t - (+c.t0 || t)); };
+  /* Position aus Einstellung + Route (gleiche Rechnung wie _gs_pos am Server) */
+  function calc(c, route, now) {
+    if (!c || !c.an) return null;
+    if (c.art !== "route") return { latitude: +c.lat, longitude: +c.lon, label: c.label || "", heading: 0, speed: 0, fertig: false };
+    const p = (route && route.pts) || []; if (!p.length) return null;
+    const tot = len(p), m = c.modus || "einmal"; let d = strecke(c, now), runde = 0, fertig = false, back = false;
+    if (tot <= 0) d = 0;
+    else if (m === "runde") { runde = Math.floor(d / tot); d = d % tot; }
+    else if (m === "hin_zurueck") { runde = Math.floor(d / (2 * tot)); const q = d % (2 * tot); back = q > tot; d = back ? 2 * tot - q : q; }
+    else if (d >= tot) { d = tot; fertig = true; }
+    const [la, lo, h] = at(p, d);
+    return { latitude: la, longitude: lo, label: (route && route.name) || "", heading: back ? (h + 180) % 360 : h, speed: fertig || c.pause_t ? 0 : (+c.kmh || 0) / 3.6,
+      fertig, pause: !!c.pause_t, gelaufen: d, gesamt: tot, runde: runde + 1 };
+  }
+  const cur = () => { try { return me && me.an ? calc(me.cfg, me.route, Date.now() / 1000 + off) : null; } catch { return null; } };
+  const ghost = () => typeof GHOST !== "undefined" && GHOST.on;
+
+  /* ---- navigator.geolocation ersetzen, solange die Simulation an ist ---- */
+  const geo = navigator.geolocation;
+  const real = { get: geo && geo.getCurrentPosition && geo.getCurrentPosition.bind(geo), watch: geo && geo.watchPosition && geo.watchPosition.bind(geo), clear: geo && geo.clearWatch && geo.clearWatch.bind(geo) };
+  const watches = new Map(); let wid = 7000000;
+  const mk = p => ({ coords: { latitude: p.latitude, longitude: p.longitude, accuracy: 5, altitude: null, altitudeAccuracy: null, heading: p.speed ? p.heading : null, speed: p.speed }, timestamp: Date.now(), simuliert: true });
+  function sync(w) {
+    const p = cur();
+    if (p) {
+      if (w.real != null) { try { real.clear(w.real); } catch {} w.real = null; }
+      if (!w.t) { const f = () => { const q = cur(); if (q && !ghost()) try { w.ok(mk(q)); } catch {} }; f(); w.t = setInterval(f, 1000); }
+    } else {
+      if (w.t) { clearInterval(w.t); w.t = 0; }
+      if (w.real == null && real.watch) w.real = real.watch(w.ok, w.err, w.opt);
+    }
+  }
+  if (geo && real.get) {
+    try {
+      geo.getCurrentPosition = function (ok, err, opt) { const p = cur(); if (p) { setTimeout(() => { try { ok(mk(p)); } catch {} }, 0); return; } return real.get(ok, err, opt); };
+      geo.watchPosition = function (ok, err, opt) { const id = ++wid, w = { ok, err, opt, real: null, t: 0 }; watches.set(id, w); sync(w); return id; };
+      geo.clearWatch = function (id) { const w = watches.get(id); if (!w) { try { real.clear(id); } catch {} return; } if (w.real != null) try { real.clear(w.real); } catch {} clearInterval(w.t); watches.delete(id); };
+    } catch (e) { console.warn("[gsim] geolocation", e); }
+  }
+
+  /* ---- Systemweit am Handy (App, Entwickleroptionen) ---- */
+  const app = () => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 16 && JarvisApp.mockGps); } catch { return false; } };
+  let nativeState = "";
+  function native() {
+    if (!app()) return;
+    const on = !!(me && me.an && me.cfg && me.cfg.systemweit);
+    try { nativeState = JarvisApp.mockGps(on ? JSON.stringify({ ...me.cfg, pts: (me.route && me.route.pts) || [], name: (me.route && me.route.name) || me.cfg.label || "", off }) : "") || ""; } catch (e) { nativeState = "fehler: " + e.message; }
+  }
+
+  function changed(prev) {
+    const k = JSON.stringify([me && me.an, me && me.cfg, me && me.route && me.route.id]);
+    if (k === lastKey) return; lastKey = k;
+    for (const w of watches.values()) sync(w);
+    native();
+    const was = !!(prev && prev.an), now = !!(me && me.an);
+    try { if (was || now) { localStorage.removeItem("jarvis.lastLoc"); setTimeout(() => { try { loadWeather(); } catch {} }, 300); } } catch {}
+    try { if (typeof GSW !== "undefined") GSW.refresh(); } catch {}
+  }
+  async function load() {
+    try {
+      const prev = me;
+      const j = await (await fetch("/j/geosim/me", { cache: "no-store" })).json();
+      off = (+j.now || Date.now() / 1000) - Date.now() / 1000; j._off = off; me = j;
+      localStorage.setItem("jarvis.geosim", JSON.stringify(j));
+      changed(prev);
+    } catch {}
+  }
+  /* Simulierte Position regelmäßig an den Server melden (Wetter-Warnungen, "Wo bin ich", Regalblick …) */
+  function report() {
+    const p = cur(); if (!p || ghost() || typeof jpost === "undefined") return;
+    if (lastPost && Math.abs(lastPost[0] - p.latitude) < 0.0005 && Math.abs(lastPost[1] - p.longitude) < 0.0005 && Date.now() - lastPost[2] < 600000) return;
+    lastPost = [p.latitude, p.longitude, Date.now()];
+    jpost("/j/location", { lat: p.latitude, lon: p.longitude, label: p.label || "" }).catch(() => {});
+  }
+  setTimeout(() => { load(); }, 800);
+  setInterval(() => { if (!document.hidden) load(); }, 30000);
+  setInterval(report, 15000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+  if (me && me.an) setTimeout(() => changed(null), 0);
+  return {
+    load, cur, calc, dist, len, at,
+    on: () => !!cur(),
+    get me() { return me; }, get off() { return off; }, app, get nativeState() { return nativeState; },
+    /* Echter Standort (für "Route aufzeichnen"), an der Simulation vorbei */
+    realWatch: (ok, err, opt) => real.watch ? real.watch(ok, err, opt) : null,
+    realClear: id => { try { real.clear(id); } catch {} },
+    realGet: (ok, err, opt) => real.get ? real.get(ok, err, opt) : err && err({ code: 2, message: "Kein GPS" }),
+  };
+})();
 /* Nur ein HUD-Fenster am PC: ein zweites Fenster im selben Browser zeigt nur einen Hinweis
    (sonst hoeren zwei Fenster gleichzeitig aufs Wachwort). "Hier weitermachen" dort uebernimmt. */
 if (!DEVICE_ID.startsWith("handy-") && !window.JarvisApp && navigator.locks) {
@@ -4650,6 +4766,7 @@ const WMO = { 0: ["Klar", "☀"], 1: ["Überwiegend klar", "🌤"], 2: ["Teilwei
    (Freigabe "granted") oder noch nie ein Standort bekannt war. So fragt Jarvis nicht bei jedem Start. */
 async function permState(name) { try { return (await navigator.permissions.query({ name })).state; } catch { return "unknown"; } }
 function getPosition() {
+  const sp = GSIM.cur(); if (sp) return Promise.resolve(sp);   // Standort-Simulation an: das ist jetzt "GPS"
   let last = null; try { last = JSON.parse(localStorage.getItem("jarvis.pos") || "null"); } catch {}
   const fresh = () => new Promise((res, rej) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => {
     localStorage.setItem("jarvis.pos", JSON.stringify({ latitude: p.coords.latitude, longitude: p.coords.longitude, t: Date.now() })); res(p.coords);
@@ -4670,7 +4787,9 @@ async function reverseName(lat, lon) {
 async function loadWeather() {
   let pos = null, label = "";
   try {
-    if (settings.geo) { const c = await getPosition(); pos = { latitude: c.latitude, longitude: c.longitude }; label = await reverseName(c.latitude, c.longitude); }
+    const sp = GSIM.cur();
+    if (sp) { pos = { latitude: sp.latitude, longitude: sp.longitude }; label = sp.label || await reverseName(sp.latitude, sp.longitude); }
+    else if (settings.geo) { const c = await getPosition(); pos = { latitude: c.latitude, longitude: c.longitude }; label = await reverseName(c.latitude, c.longitude); }
   } catch {}
   try {
     if (!pos) { const g = await geocodeCity(settings.city || "Berlin"); pos = g; label = g.label + (settings.geo ? " (Ortung aus)" : ""); }
@@ -9712,6 +9831,7 @@ function showAnswer(j) {
   if (j.daten && typeof DXL !== "undefined") DXL.voice(j.daten);
   if (j.re && typeof REL !== "undefined") REL.voice(j.re);
   if (j.strix && typeof SX !== "undefined") SX.voice(j.strix);
+  if (j.geosim && typeof GSW !== "undefined") GSW.voice(j.geosim);
   if (j.discord && typeof DCB !== "undefined") DCB.voice(j.discord);
   if (j.avatar && typeof AVA !== "undefined") AVA.voice(j.avatar);
   if (j.deepfake && typeof DFP !== "undefined") DFP.voice(j.deepfake);
@@ -13515,6 +13635,7 @@ const ASSIST = {
     if (c.daten && typeof DXL !== "undefined") DXL.voice(c.daten);
     if (c.re && typeof REL !== "undefined") REL.voice(c.re);
     if (c.strix && typeof SX !== "undefined") SX.voice(c.strix);
+    if (c.geosim && typeof GSW !== "undefined") GSW.voice(c.geosim);
     if (c.discord && typeof DCB !== "undefined") DCB.voice(c.discord);
     if (c.avatar && typeof AVA !== "undefined") AVA.voice(c.avatar);
     if (c.deepfake && typeof DFP !== "undefined") DFP.voice(c.deepfake);
@@ -19934,6 +20055,395 @@ const SX = (() => {
 setTimeout(() => { if (vis("sx")) SX.tile(); }, 2400);
 setInterval(() => { if (!document.hidden && vis("sx")) SX.tile(); }, 90000);
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "sx", n: "Sicherheitstests", i: "i-sx", g: "tools", m: "sx" });
+
+/* ---------- Standort simulieren (Fenster): Karte, Gerät steuern, Orte, Routen, Route aufzeichnen ---------- */
+const GSW = (() => {
+  const E = s => escapeHtml(String(s ?? ""));
+  const TABS = [["geraet", "Gerät"], ["orte", "Orte"], ["routen", "Routen"], ["aufzeichnen", "Aufzeichnen"]];
+  const TEMPI = [["4", "Spazieren 4 km/h"], ["5", "Gehen 5 km/h"], ["10", "Joggen 10 km/h"], ["18", "Rad 18 km/h"], ["50", "Auto 50 km/h"], ["120", "Autobahn 120 km/h"]];
+  const S = { d: null, tab: "geraet", dev: "", pick: null, edit: { pts: [], weg: "fuss", way: null }, show: null, routes: new Map(), z: 13, c: [51.16, 10.45], rec: null, recId: null };
+  const km = m => m >= 1000 ? (m / 1000).toFixed(1).replace(".", ",") + " km" : Math.round(m || 0) + " m";
+  const fmt = (la, lo) => `${(+la).toFixed(5)}, ${(+lo).toFixed(5)}`;
+  const get = async () => { try { return await (await fetch("/j/geosim", { cache: "no-store" })).json(); } catch { return null; } };
+  const post = async b => { try { return await (await jpost("/j/geosim", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
+  const route = async id => { if (!id) return null; if (S.routes.has(id)) return S.routes.get(id); try { const r = await (await fetch("/j/geosim/route/" + encodeURIComponent(id), { cache: "no-store" })).json(); if (r && r.pts) { S.routes.set(id, r); return r; } } catch {} return null; };
+  const devOf = id => ((S.d || {}).devs || []).find(x => x.id === id);
+  const simOf = id => ((S.d || {}).geraete || []).find(x => x.id === id);
+  const isOpen = () => !!$("#gs-dlg") && !$("#gs-dlg").hidden;
+  /* Runde: Rückweg zum Start gehört dazu (wie _gs_path am Server) */
+  const path = (r, modus) => modus === "runde" && r.pts.length > 2 && GSIM.dist(r.pts[0], r.pts[r.pts.length - 1]) > 20 ? [...r.pts, r.pts[0]] : r.pts;
+
+  function css() {
+    if ($("#gs-css")) return;
+    const st = document.createElement("style"); st.id = "gs-css";
+    st.textContent = `
+  #gs-dlg { width: min(1040px, 96vw); }
+  #gs-dlg .gs-wrap { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 12px; }
+  #gs-dlg .gs-mapbox { position: relative; height: min(62vh, 560px); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #04070c; touch-action: none; }
+  #gs-dlg #gs-map { width: 100%; height: 100%; display: block; cursor: crosshair; }
+  #gs-dlg .gs-zoom { position: absolute; right: 8px; top: 8px; display: flex; flex-direction: column; gap: 4px; }
+  #gs-dlg .gs-zoom button { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--line); background: rgba(4,7,12,.8); color: var(--text); font: 600 16px var(--mono); cursor: pointer; }
+  #gs-dlg .gs-maphint { position: absolute; left: 8px; bottom: 8px; right: 50px; font-size: 11.5px; color: var(--muted); background: rgba(4,7,12,.72); border-radius: 8px; padding: 4px 8px; pointer-events: none; }
+  #gs-dlg .gs-attr { position: absolute; right: 6px; bottom: 4px; font-size: 9.5px; color: var(--muted); opacity: .7; pointer-events: none; }
+  #gs-dlg .gs-side { min-width: 0; max-height: min(62vh, 560px); overflow: auto; padding-right: 2px; }
+  #gs-dlg .gs-card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
+  #gs-dlg .gs-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
+  #gs-dlg .gs-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+  #gs-dlg .gs-row > input[type=text], #gs-dlg .gs-row > input[type=number] { flex: 1 1 140px; min-width: 0; }
+  #gs-dlg .gs-row > select { flex: 1 1 140px; min-width: 0; }
+  #gs-dlg .gs-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #gs-dlg .gs-it:last-child { border-bottom: none; }
+  #gs-dlg .gs-it .nm { flex: 1; min-width: 140px; display: flex; flex-direction: column; overflow-wrap: anywhere; cursor: pointer; }
+  #gs-dlg .gs-it small, #gs-dlg .gs-sub { color: var(--muted); font-size: 11.5px; }
+  #gs-dlg .gs-st { font-size: 13.5px; line-height: 1.45; }
+  #gs-dlg .gs-st b { color: var(--accent); }
+  #gs-dlg .gs-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
+  #gs-dlg .gs-bar i { display: block; height: 100%; background: var(--accent); }
+  #gs-dlg .gs-dev { display: inline-flex; align-items: center; gap: 6px; }
+  #gs-dlg .gs-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; flex: none; }
+  #gs-dlg .gs-dot.on { background: var(--ok, #5fd38d); }
+  #gs-dlg .gs-sim { color: #e5c07b; }
+  #gs-dlg .gs-steps { margin: 6px 0 0 18px; padding: 0; font-size: 12.5px; }
+  @media (max-width: 760px) {
+    #gs-dlg .gs-wrap { grid-template-columns: 1fr; }
+    #gs-dlg .gs-mapbox { height: 42vh; }
+    #gs-dlg .gs-side { max-height: none; overflow: visible; }
+  }`;
+    document.head.appendChild(st);
+  }
+  function ensure() {
+    if ($("#gs-dlg")) return;
+    css();
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "gs-bg"; bg.hidden = true; bg.dataset.act = "gs-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "gs-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Standort simulieren");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-gps"/></svg>Standort simulieren<span class="esp-sub" id="gs-sub"></span></h2><span class="am-sp" id="gs-head"></span>
+        <button class="icon-btn" data-act="gs-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="gs-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs" role="tablist" id="gs-tabs"></div>
+        <div class="gs-wrap"><div class="gs-mapbox"><canvas id="gs-map"></canvas>
+          <div class="gs-zoom"><button type="button" data-act="gs-zin" aria-label="Näher">+</button><button type="button" data-act="gs-zout" aria-label="Weiter weg">−</button><button type="button" data-act="gs-here" aria-label="Zum Gerät" title="Zum Gerät">◎</button></div>
+          <div class="gs-maphint" id="gs-maphint"></div><div class="gs-attr">© OpenStreetMap · © CARTO</div></div>
+        <div class="gs-side" id="gs-body"></div></div></div>`;
+    document.body.append(bg, d);
+    mapInit();
+  }
+
+  /* ================= Karte (Kacheln wie beim Regenradar, ziehen, zoomen, tippen) ================= */
+  const imgs = new Map();
+  const tile = u => { if (imgs.has(u)) return imgs.get(u); const im = new Image(); im.crossOrigin = "anonymous"; im.src = u; im.onload = () => draw(); imgs.set(u, im); if (imgs.size > 600) imgs.delete(imgs.keys().next().value); return im; };
+  const W = (la, lo, z) => { const n = 256 * 2 ** z, s = Math.sin(la * Math.PI / 180); return [(lo + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n]; };
+  const LL = (x, y, z) => { const n = 256 * 2 ** z, lo = x / n * 360 - 180, t = Math.PI - 2 * Math.PI * y / n; return [180 / Math.PI * Math.atan(0.5 * (Math.exp(t) - Math.exp(-t))), lo]; };
+  function view() { const cv = $("#gs-map"); return { cv, w: cv.clientWidth, h: cv.clientHeight, cx: W(S.c[0], S.c[1], S.z) }; }
+  const toPx = (v, la, lo) => { const p = W(la, lo, S.z); return [p[0] - v.cx[0] + v.w / 2, p[1] - v.cx[1] + v.h / 2]; };
+  const toLL = (v, x, y) => LL(v.cx[0] + x - v.w / 2, v.cx[1] + y - v.h / 2, S.z);
+  function fit(pts) {
+    if (!pts || !pts.length) return;
+    if (pts.length === 1) { S.c = [pts[0][0], pts[0][1]]; S.z = Math.max(S.z, 15); return draw(); }
+    const la = pts.map(p => p[0]), lo = pts.map(p => p[1]), cv = $("#gs-map");
+    const a = [Math.min(...la), Math.min(...lo)], b = [Math.max(...la), Math.max(...lo)];
+    S.c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    for (S.z = 18; S.z > 2; S.z--) { const p1 = W(a[0], a[1], S.z), p2 = W(b[0], b[1], S.z); if (Math.abs(p2[0] - p1[0]) < cv.clientWidth * .8 && Math.abs(p2[1] - p1[1]) < cv.clientHeight * .8) break; }
+    draw();
+  }
+  function line(g, v, pts, col, wdt, dash) {
+    if (!pts || pts.length < 2) return;
+    g.strokeStyle = col; g.lineWidth = wdt; g.lineJoin = g.lineCap = "round"; g.setLineDash(dash || []); g.beginPath();
+    pts.forEach((p, i) => { const [x, y] = toPx(v, p[0], p[1]); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); g.setLineDash([]);
+  }
+  function dot(g, v, la, lo, col, r, label, ring) {
+    const [x, y] = toPx(v, la, lo); if (x < -40 || y < -40 || x > v.w + 40 || y > v.h + 40) return;
+    if (ring) { g.strokeStyle = col; g.globalAlpha = .45; g.lineWidth = 2; g.beginPath(); g.arc(x, y, r + 7, 0, 7); g.stroke(); g.globalAlpha = 1; }
+    g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.strokeStyle = "#04070c"; g.lineWidth = 1.5; g.stroke();
+    if (label) { g.font = "600 11.5px system-ui, sans-serif"; const tw = g.measureText(label).width; g.fillStyle = "rgba(4,7,12,.78)"; g.fillRect(x + r + 4, y - 9, tw + 8, 17); g.fillStyle = "#e8eef7"; g.fillText(label, x + r + 8, y + 4); }
+  }
+  function draw() {
+    const cv = $("#gs-map"); if (!cv || !isOpen() || !cv.clientWidth) return;
+    const dpr = devicePixelRatio || 1, v = view(); cv.width = v.w * dpr; cv.height = v.h * dpr;
+    const g = cv.getContext("2d"); g.scale(dpr, dpr); g.fillStyle = "#04070c"; g.fillRect(0, 0, v.w, v.h);
+    const x0 = v.cx[0] - v.w / 2, y0 = v.cx[1] - v.h / 2, nT = 2 ** S.z;
+    for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + v.w) / 256); tx++) for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + v.h) / 256); ty++) {
+      if (ty < 0 || ty >= nT) continue;
+      const wx = ((tx % nT) + nT) % nT, im = tile(`https://${"abcd"[(tx + ty) & 3]}.basemaps.cartocdn.com/dark_all/${S.z}/${wx}/${ty}.png`);
+      if (im.complete && im.naturalWidth) g.drawImage(im, tx * 256 - x0, ty * 256 - y0);
+    }
+    const acc = getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#4fd1ff";
+    // gespeicherte Route (angezeigt) und Route im Editor
+    if (S.show && S.show.pts) line(g, v, S.show.pts, "rgba(229,192,123,.85)", 4);
+    if (S.tab === "routen") {
+      if (S.edit.way) line(g, v, S.edit.way, acc, 4);
+      else line(g, v, S.edit.pts, acc, 3, [8, 6]);
+      S.edit.pts.forEach((p, i) => dot(g, v, p[0], p[1], i === 0 ? "#5fd38d" : i === S.edit.pts.length - 1 ? "#ff7a45" : acc, 5, i === 0 ? "Start" : i === S.edit.pts.length - 1 && i ? "Ziel" : ""));
+    }
+    if (S.rec && S.rec.pts.length) { line(g, v, S.rec.pts, "#ff4d6d", 3); const z = S.rec.pts[S.rec.pts.length - 1]; dot(g, v, z[0], z[1], "#ff4d6d", 5, "Aufnahme"); }
+    // Orte
+    for (const o of (S.d || {}).orte || []) dot(g, v, o.lat, o.lon, "#9aa7ba", 4, S.z >= 11 ? o.name : "");
+    // echter Standort (letzte Meldung am Server)
+    const ech = (S.d || {}).echt; if (ech && ech.lat != null && !(S.d.geraete || []).length) dot(g, v, ech.lat, ech.lon, "#5fa8ff", 4, "zuletzt gemeldet");
+    // Geräte mit Simulation (live gerechnet)
+    const now = Date.now() / 1000 + GSIM.off;
+    for (const x of (S.d || {}).geraete || []) {
+      const r = x.cfg && x.cfg.art === "route" ? S.routes.get(x.cfg.route_id) : null;
+      if (x.cfg && x.cfg.art === "route" && !r) { route(x.cfg.route_id).then(() => draw()); continue; }
+      const pts = r && path(r, x.cfg.modus);
+      if (r && x.id === S.dev && !S.show) line(g, v, pts, "rgba(229,192,123,.55)", 3);
+      const p = GSIM.calc(x.cfg, r && { ...r, pts }, now);
+      if (p) dot(g, v, p.latitude, p.longitude, x.id === S.dev ? acc : "#e5c07b", x.id === S.dev ? 7 : 5, x.name, x.id === S.dev);
+    }
+    if (S.pick) dot(g, v, S.pick[0], S.pick[1], "#ff7a45", 6, S.pick[2] || "Auswahl", true);
+  }
+  function mapInit() {
+    const cv = $("#gs-map"); const ptr = new Map(); let drag = null, pinch = null;
+    cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.offsetX, e.offsetY]);
+      if (ptr.size === 1) drag = { x: e.offsetX, y: e.offsetY, c: W(S.c[0], S.c[1], S.z), moved: 0 };
+      if (ptr.size === 2) { const [a, b] = [...ptr.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: S.z }; drag = null; } });
+    cv.addEventListener("pointermove", e => {
+      if (!ptr.has(e.pointerId)) return; ptr.set(e.pointerId, [e.offsetX, e.offsetY]);
+      if (pinch && ptr.size === 2) { const [a, b] = [...ptr.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); const z = Math.max(3, Math.min(18, pinch.z + Math.round(Math.log2(d / pinch.d)))); if (z !== S.z) { S.z = z; draw(); } return; }
+      if (!drag) return; const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y; drag.moved = Math.max(drag.moved, Math.abs(dx) + Math.abs(dy));
+      S.c = LL(drag.c[0] - dx, drag.c[1] - dy, S.z); draw(); });
+    const up = e => { const wasDrag = drag; ptr.delete(e.pointerId); if (ptr.size < 2) pinch = null;
+      if (wasDrag && wasDrag.moved < 6 && e.type === "pointerup") tap(toLL(view(), e.offsetX, e.offsetY)); if (!ptr.size) drag = null; };
+    cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
+    cv.addEventListener("wheel", e => { e.preventDefault(); const v = view(), ll = toLL(v, e.offsetX, e.offsetY); const z = Math.max(3, Math.min(18, S.z + (e.deltaY < 0 ? 1 : -1))); if (z === S.z) return;
+      S.z = z; const p = W(ll[0], ll[1], z); S.c = LL(p[0] - e.offsetX + v.w / 2, p[1] - e.offsetY + v.h / 2, z); draw(); }, { passive: false });
+    window.addEventListener("resize", () => draw());
+  }
+  function tap(ll) {
+    const la = +ll[0].toFixed(6), lo = +ll[1].toFixed(6);
+    if (S.tab === "routen") { S.edit.pts.push([la, lo]); S.edit.way = null; draw(); return show(); }
+    if (S.tab === "aufzeichnen") return;
+    S.pick = [la, lo, ""]; draw(); show();
+  }
+  function hint() {
+    const t = { geraet: "Auf die Karte tippen = Ort wählen, dann „Hierhin setzen“.", orte: "Auf die Karte tippen, um einen Ort zu wählen und zu speichern.",
+      routen: "Auf die Karte tippen = Punkt anhängen (grün Start, orange Ziel).", aufzeichnen: "Rot = deine aufgezeichnete Strecke (echtes GPS)." }[S.tab] || "";
+    $("#gs-maphint").textContent = t;
+  }
+
+  /* ================= Fenster ================= */
+  async function open(on, o = {}) {
+    ensure(); $("#gs-dlg").hidden = $("#gs-bg").hidden = !on;
+    if (!on) { clearInterval(S.timer); return; }
+    openDrawer(false);
+    $("#gs-body").innerHTML = '<span class="hint">Lade…</span>';
+    S.d = await get();
+    if (!S.dev || !devOf(S.dev)) S.dev = (S.d && S.d.me) || DEVICE_ID;
+    if (o.tab && TABS.some(t => t[0] === o.tab)) S.tab = o.tab;
+    show(); center();
+    clearInterval(S.timer); S.timer = setInterval(() => { if (!isOpen()) return clearInterval(S.timer); draw(); live(); }, 1000);
+  }
+  function center() {
+    const x = simOf(S.dev), p = GSIM.cur(), ech = (S.d || {}).echt || {};
+    if (x && x.pos) { S.c = [x.pos.lat, x.pos.lon]; S.z = Math.max(S.z, 14); }
+    else if (S.dev === DEVICE_ID && p) { S.c = [p.latitude, p.longitude]; S.z = 14; }
+    else if (ech.lat != null) { S.c = [ech.lat, ech.lon]; S.z = 13; }
+    else if ((S.d.orte || []).length) { S.c = [S.d.orte[0].lat, S.d.orte[0].lon]; S.z = 12; }
+    else { S.c = [51.16, 10.45]; S.z = 6; }
+    draw();
+  }
+  async function reload() { S.d = await get(); S.routes.clear(); show(); draw(); }
+  function show(t) {
+    if (t) { S.tab = t; if (t !== "routen") S.show = null; }
+    $("#gs-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="gs-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+    const n = ((S.d || {}).geraete || []).length;
+    $("#gs-head").innerHTML = n ? `<span class="dv-pill mid">${n} ${n === 1 ? "Gerät simuliert" : "Geräte simuliert"}</span>` : '<span class="dv-pill ok">alle echt</span>';
+    $("#gs-sub").textContent = S.dev ? " · " + ((devOf(S.dev) || {}).name || "dieses Gerät") : "";
+    if (!S.d) { $("#gs-body").innerHTML = '<div class="gs-card"><span class="hint">Server nicht erreichbar.</span></div>'; return; }
+    ({ geraet: rGeraet, orte: rOrte, routen: rRouten, aufzeichnen: rRec }[S.tab] || rGeraet)($("#gs-body"));
+    hint(); draw();
+  }
+  const devSel = () => `<select id="gs-dev">${(S.d.devs || []).map(x => `<option value="${E(x.id)}"${x.id === S.dev ? " selected" : ""}>${E(x.name)}${x.id === S.d.me ? " (dieses Gerät)" : ""}${simOf(x.id) ? " · simuliert" : ""}${x.online ? "" : " · offline"}</option>`).join("")}</select>`;
+  function statusHtml() {
+    const x = simOf(S.dev);
+    if (!x || !x.cfg) return `<div class="gs-st"><span class="gs-dot"></span> Echter Standort. Keine Simulation an.</div>`;
+    return `<div class="gs-st" id="gs-live">${E(x.text)}</div>`;
+  }
+  function live() {
+    const el = $("#gs-live"); if (!el) return;
+    const x = simOf(S.dev); if (!x || !x.cfg) return;
+    const r = x.cfg.art === "route" ? S.routes.get(x.cfg.route_id) : null;
+    if (x.cfg.art === "route" && !r) { route(x.cfg.route_id); return; }
+    const p = GSIM.calc(x.cfg, r && { ...r, pts: path(r, x.cfg.modus) }, Date.now() / 1000 + GSIM.off); if (!p) return;
+    if (x.cfg.art !== "route") { el.innerHTML = `<span class="gs-dot on"></span> Steht in <b>${E(p.label || fmt(p.latitude, p.longitude))}</b><div class="gs-sub">${fmt(p.latitude, p.longitude)}</div>`; return; }
+    const z = p.fertig ? "angekommen" : p.pause ? "pausiert" : `läuft mit ${String(x.cfg.kmh).replace(".", ",")} km/h`;
+    el.innerHTML = `<span class="gs-dot on"></span> Route <b>${E(p.label)}</b> · ${z}${(x.cfg.modus !== "einmal" && p.runde > 1) ? ` · Runde ${p.runde}` : ""}
+      <div class="gs-sub">${km(p.gelaufen)} von ${km(p.gesamt)} · ${E(({ einmal: "einmal", runde: "im Kreis", hin_zurueck: "hin und zurück" })[x.cfg.modus] || "")} · ${fmt(p.latitude, p.longitude)}</div>
+      <div class="gs-bar"><i style="width:${p.gesamt ? Math.min(100, p.gelaufen / p.gesamt * 100).toFixed(1) : 0}%"></i></div>`;
+  }
+  function sysHtml() {
+    if (!String(S.dev).startsWith("handy-")) return "";
+    const x = simOf(S.dev), on = !!(x && x.cfg && x.cfg.systemweit), mine = S.dev === S.d.me;
+    let st = "";
+    if (mine && GSIM.app()) { const ns = GSIM.nativeState; st = ns.startsWith("ok") ? '<span class="dv-pill ok">Android-Standort wird gesetzt</span>' : ns.startsWith("nicht_freigegeben") ? '<span class="dv-pill bad">Jarvis ist noch nicht als App für simulierte Standorte gewählt</span>' : ns ? `<span class="dv-pill mid">${E(ns)}</span>` : ""; }
+    else if (mine && window.JarvisApp) st = '<span class="dv-pill mid">Dafür bitte die Jarvis-App aktualisieren</span>';
+    return `<div class="gs-card"><h4>Auch für andere Apps (Android)</h4>
+      <div class="gs-row"><label><input type="checkbox" data-act="gs-sys"${on ? " checked" : ""}> Simulierten Standort als echten Handy-Standort setzen</label></div>${st}
+      <div class="hint">Einmalig am Handy:</div><ol class="gs-steps"><li>Einstellungen → Telefoninfo → Softwareinformationen → 7× auf „Buildnummer“ tippen (Entwickleroptionen an).</li>
+      <li>Einstellungen → Entwickleroptionen → „App für simulierte Standorte“ → <b>Jarvis</b> wählen.</li><li>Hier den Haken setzen. Ohne Haken gilt der Standort nur in Jarvis.</li></ol></div>`;
+  }
+  function rGeraet(B) {
+    const x = simOf(S.dev), rs = S.d.routen || [], os = S.d.orte || [];
+    const run = x && x.cfg && x.cfg.art === "route";
+    B.innerHTML = `<div class="gs-card"><h4>Gerät</h4><div class="gs-row">${devSel()}</div>${statusHtml()}
+        ${x ? `<div class="gs-row">${run ? (x.cfg.pause_t ? '<button class="small-btn go" data-act="gs-weiter">Weiter</button>' : '<button class="small-btn" data-act="gs-pause">Pause</button>') : ""}
+          ${run ? `<select id="gs-tempo2">${TEMPI.map(([v, n]) => `<option value="${v}"${+v === +x.cfg.kmh ? " selected" : ""}>${n}</option>`).join("")}${TEMPI.some(t => +t[0] === +x.cfg.kmh) ? "" : `<option value="${x.cfg.kmh}" selected>${String(x.cfg.kmh).replace(".", ",")} km/h</option>`}</select><button class="small-btn" data-act="gs-tempo">Tempo</button>` : ""}
+          <button class="small-btn warn" data-act="gs-aus">Aus (echter Standort)</button></div>` : ""}</div>
+      <div class="gs-card"><h4>Auf einen Ort setzen</h4>
+        <div class="gs-row"><input type="text" id="gs-q" placeholder="Adresse, Stadt, Sehenswürdigkeit oder „52.52, 13.40“"><button class="small-btn" data-act="gs-search">Suchen</button></div>
+        ${os.length ? `<div class="gs-row"><select id="gs-ort"><option value="">Gespeicherter Ort …</option>${os.map(o => `<option value="${E(o.id)}">${E(o.name)}</option>`).join("")}</select></div>` : ""}
+        <div class="gs-row">${S.pick ? `<span class="gs-sub">Auswahl: ${E(S.pick[2] || fmt(S.pick[0], S.pick[1]))}</span>` : '<span class="gs-sub">Oder auf die Karte tippen.</span>'}</div>
+        <div class="gs-row"><button class="small-btn go" data-act="gs-set"${S.pick ? "" : " disabled"}>Hierhin setzen</button>${S.pick ? '<button class="small-btn" data-act="gs-pick-save">Als Ort merken</button>' : ""}</div></div>
+      <div class="gs-card"><h4>Route ablaufen</h4>${rs.length ? `
+        <div class="gs-row"><select id="gs-route">${rs.map(r => `<option value="${E(r.id)}">${E(r.name)} · ${km(r.m)}</option>`).join("")}</select></div>
+        <div class="gs-row"><select id="gs-tempo">${TEMPI.map(([v, n]) => `<option value="${v}"${v === "5" ? " selected" : ""}>${n}</option>`).join("")}<option value="x">Eigenes Tempo …</option></select>
+          <input type="number" id="gs-kmh" min="0.5" max="300" step="0.5" placeholder="km/h" hidden></div>
+        <div class="gs-row"><select id="gs-modus"><option value="einmal">Einmal bis zum Ziel</option><option value="runde">Im Kreis (Runde)</option><option value="hin_zurueck">Hin und zurück</option></select>
+          <button class="small-btn go" data-act="gs-start">Route starten</button></div>`
+        : '<div class="hint">Noch keine Route. Leg unter „Routen“ eine an oder zeichne unter „Aufzeichnen“ eine auf.</div>'}</div>
+      ${sysHtml()}
+      <div class="hint">Per Sprache: „Setz mich nach Paris“, „Simuliere meinen Standort in Hamburg auf dem Handy“, „Starte die Route Hunderunde mit 6 km/h im Kreis“, „Pausiere die Route“, „Wo bin ich?“, „Standort-Simulation aus“.</div>`;
+    const q = $("#gs-q"); if (q) q.addEventListener("keydown", e => { if (e.key === "Enter") act("gs-search", q); });
+    const ts = $("#gs-tempo"); if (ts) ts.onchange = () => { $("#gs-kmh").hidden = ts.value !== "x"; };
+    const os2 = $("#gs-ort"); if (os2) os2.onchange = () => { const o = (S.d.orte || []).find(y => y.id === os2.value); if (o) { S.pick = [o.lat, o.lon, o.name, o.id]; S.c = [o.lat, o.lon]; S.z = Math.max(S.z, 14); show(); } };
+    const dv = $("#gs-dev"); if (dv) dv.onchange = () => { S.dev = dv.value; S.show = null; show(); center(); };
+    const rsel = $("#gs-route"); if (rsel) rsel.onchange = async () => { const r = await route(rsel.value); if (r) { S.show = r; fit(r.pts); } };
+    live();
+  }
+  function rOrte(B) {
+    const os = S.d.orte || [];
+    B.innerHTML = `<div class="gs-card"><h4>Neuen Ort merken</h4>
+        <div class="gs-row"><input type="text" id="gs-q" placeholder="Adresse suchen oder auf die Karte tippen"><button class="small-btn" data-act="gs-search">Suchen</button></div>
+        <div class="gs-row"><input type="text" id="gs-oname" placeholder="Name, z. B. Büro, Oma, Fitnessstudio" value="${E(S.pick && S.pick[2] && !S.pick[3] ? S.pick[2].split(",")[0] : "")}"></div>
+        <div class="gs-row">${S.pick ? `<span class="gs-sub">Auswahl: ${E(S.pick[2] || fmt(S.pick[0], S.pick[1]))}</span>` : '<span class="gs-sub">Noch nichts gewählt.</span>'}</div>
+        <div class="gs-row"><button class="small-btn go" data-act="gs-osave"${S.pick ? "" : " disabled"}>Ort speichern</button><button class="small-btn" data-act="gs-ohere">Aktuellen Standort nehmen</button></div></div>
+      <div class="gs-card"><h4>Gespeicherte Orte (${os.length})</h4>${os.length ? os.map(o => `<div class="gs-it"><span class="nm" data-act="gs-ofly" data-id="${E(o.id)}"><b>${E(o.name)}</b><small>${E(o.adresse || "")}${o.adresse ? " · " : ""}${fmt(o.lat, o.lon)}</small></span>
+          <span><button class="small-btn go" data-act="gs-oset" data-id="${E(o.id)}" title="Gewähltes Gerät hierhin setzen">Hierhin</button><button class="small-btn warn" data-act="gs-odel" data-id="${E(o.id)}" title="Entfernen">✕</button></span></div>`).join("")
+        : '<div class="hint">Noch keine. Per Sprache: „Merk dir den Ort Oma: Hauptstraße 5, Kiel“.</div>'}</div>`;
+    const q = $("#gs-q"); if (q) q.addEventListener("keydown", e => { if (e.key === "Enter") act("gs-search", q); });
+  }
+  function rRouten(B) {
+    const rs = S.d.routen || [], ed = S.edit, n = ed.pts.length;
+    const m = ed.way ? GSIM.len(ed.way) : GSIM.len(ed.pts);
+    B.innerHTML = `<div class="gs-card"><h4>Neue Route</h4>
+        <div class="gs-sub">${n ? `${n} Punkt${n === 1 ? "" : "e"} · ${km(m)}${ed.way ? " · Weg berechnet" : ""}` : "Auf die Karte tippen: erster Punkt = Start, letzter = Ziel. Oder Punkte suchen:"}</div>
+        <div class="gs-row"><input type="text" id="gs-q" placeholder="Punkt suchen und anhängen (Adresse, Ort)"><button class="small-btn" data-act="gs-search">Anhängen</button></div>
+        <div class="gs-row"><select id="gs-weg">${[["fuss", "Fußweg folgen"], ["rad", "Radweg folgen"], ["auto", "Straße (Auto)"], ["gerade", "Gerade Linien"]].map(([k, t]) => `<option value="${k}"${k === ed.weg ? " selected" : ""}>${t}</option>`).join("")}</select>
+          <button class="small-btn" data-act="gs-way"${n >= 2 ? "" : " disabled"}>Weg berechnen</button></div>
+        <div class="gs-row"><button class="small-btn" data-act="gs-undo"${n ? "" : " disabled"}>Letzten Punkt weg</button><button class="small-btn" data-act="gs-clear"${n ? "" : " disabled"}>Leeren</button></div>
+        <div class="gs-row"><input type="text" id="gs-rname" placeholder="Name der Route, z. B. Hunderunde" value="${E(ed.name || "")}"><button class="small-btn go" data-act="gs-rsave"${n >= 2 ? "" : " disabled"}>Speichern</button></div>
+        <div class="gs-row"><label class="small-btn" style="cursor:pointer">GPX einlesen<input type="file" id="gs-gpx" accept=".gpx,application/gpx+xml" hidden></label></div></div>
+      <div class="gs-card"><h4>Routen (${rs.length})</h4>${rs.length ? rs.map(r => `<div class="gs-it"><span class="nm" data-act="gs-rshow" data-id="${E(r.id)}"><b>${E(r.name)}</b><small>${km(r.m)} · ${E(r.quelle || "")}</small></span>
+          <span><button class="small-btn go" data-act="gs-rstart" data-id="${E(r.id)}" title="Auf dem gewählten Gerät ablaufen (5 km/h)">Starten</button><a class="small-btn" href="/j/geosim/route/${encodeURIComponent(r.id)}/gpx" download title="Als GPX">GPX</a><button class="small-btn warn" data-act="gs-rdel" data-id="${E(r.id)}" title="Entfernen">✕</button></span></div>`).join("")
+        : '<div class="hint">Noch keine. Per Sprache: „Leg eine Route Bäcker an von Zuhause über Park nach Bäckerei“.</div>'}</div>`;
+    const q = $("#gs-q"); if (q) q.addEventListener("keydown", e => { if (e.key === "Enter") act("gs-search", q); });
+    $("#gs-weg").onchange = e => { ed.weg = e.target.value; ed.way = null; draw(); };
+    $("#gs-rname").oninput = e => { ed.name = e.target.value; };
+    $("#gs-gpx").onchange = async e => { const f = e.target.files[0]; if (!f) return; const txt = await f.text();
+      const j = await post({ aktion: "gpx", name: f.name.replace(/\.gpx$/i, ""), text: txt }); if (res(j)) { await reload(); const r = await route(j.route.id); if (r) { S.show = r; fit(r.pts); } } };
+  }
+  function rRec(B) {
+    const r = S.rec, n = r ? r.pts.length : 0, m = r ? GSIM.len(r.pts) : 0, sec = r ? Math.round(((r.stop || Date.now()) - r.t0) / 1000) : 0;
+    const dauer = sec >= 3600 ? `${Math.floor(sec / 3600)} Std. ${Math.floor(sec % 3600 / 60)} Min.` : `${Math.floor(sec / 60)} Min. ${sec % 60} s`;
+    B.innerHTML = `<div class="gs-card"><h4>Route selbst laufen und aufzeichnen</h4>
+        <div class="hint">Nimmt dein echtes GPS auf (auch wenn gerade eine Simulation an ist). Am besten am Handy, Jarvis dabei offen lassen.</div>
+        ${r ? `<div class="gs-st" style="margin-top:6px">${r.stop ? "Aufnahme beendet" : '<span class="gs-dot on"></span> Nimmt auf …'} · ${n} Punkte · ${km(m)} · ${dauer}${r.err ? `<div class="bad">${E(r.err)}</div>` : ""}</div>` : ""}
+        <div class="gs-row">${!r || r.stop ? '<button class="small-btn go" data-act="gs-recstart">Aufnahme starten</button>' : '<button class="small-btn warn" data-act="gs-recstop">Aufnahme beenden</button>'}
+          ${r && r.stop && n ? '<button class="small-btn" data-act="gs-recdrop">Verwerfen</button>' : ""}</div>
+        ${r && r.stop && n >= 2 ? `<div class="gs-row"><input type="text" id="gs-recname" placeholder="Name, z. B. Joggingrunde"><button class="small-btn go" data-act="gs-recsave">Als Route speichern</button></div>` : ""}</div>`;
+  }
+  /* Aufnahme mit echtem GPS (an der Simulation vorbei), Zwischenstand bleibt bei Neuladen erhalten */
+  const recSave = () => { try { localStorage.setItem("jarvis.geosim.rec", JSON.stringify(S.rec)); } catch {} };
+  try { S.rec = JSON.parse(localStorage.getItem("jarvis.geosim.rec") || "null"); } catch {}
+  function recWatch() {
+    if (S.recId != null || !S.rec || S.rec.stop) return;
+    S.recId = GSIM.realWatch(p => {
+      const c = p.coords, pt = [+c.latitude.toFixed(6), +c.longitude.toFixed(6)], last = S.rec.pts[S.rec.pts.length - 1];
+      if (c.accuracy > 60) return;   // ungenau (z. B. nur WLAN-Ortung) überspringen
+      if (!last || GSIM.dist(last, pt) >= 4) { S.rec.pts.push(pt); S.rec.err = ""; recSave(); if (isOpen()) { draw(); if (S.tab === "aufzeichnen") show(); } }
+    }, e => { S.rec.err = e.code === 1 ? "Standort-Freigabe fehlt (Browser/App fragt danach)." : "GPS gerade nicht verfügbar."; if (isOpen() && S.tab === "aufzeichnen") show(); },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  }
+  if (S.rec && !S.rec.stop) setTimeout(recWatch, 1500);
+
+  async function act(a, b) {
+    const id = b && b.dataset.id;
+    if (a === "gs-close") return open(false);
+    if (a === "gs-reload") return reload();
+    if (a === "gs-tab") return show(b.dataset.tab);
+    if (a === "gs-zin" || a === "gs-zout") { S.z = Math.max(3, Math.min(18, S.z + (a === "gs-zin" ? 1 : -1))); return draw(); }
+    if (a === "gs-here") return center();
+    if (a === "gs-search") {
+      const q = ($("#gs-q").value || "").trim(); if (!q) return toast("Bitte etwas eingeben.", "err");
+      const j = await post({ aktion: "suchen", q }); if (!res(j, " ")) return;
+      if (S.tab === "routen") { S.edit.pts.push([j.lat, j.lon]); S.edit.way = null; $("#gs-q").value = ""; S.c = [j.lat, j.lon]; S.z = Math.max(S.z, 13); return show(); }
+      S.pick = [j.lat, j.lon, j.label, j.ort_id || ""]; S.c = [j.lat, j.lon]; S.z = Math.max(S.z, 14); return show();
+    }
+    if (a === "gs-set" && S.pick) {
+      const body = S.pick[3] ? { aktion: "ort_setzen", geraet: S.dev, ort_id: S.pick[3] } : { aktion: "ort_setzen", geraet: S.dev, lat: S.pick[0], lon: S.pick[1], label: S.pick[2] || "" };
+      if (res(await post(body))) { S.pick = null; await reload(); GSIM.load(); } return;
+    }
+    if (a === "gs-pick-save" || a === "gs-osave") {
+      if (!S.pick) return;
+      const nm = a === "gs-osave" ? ($("#gs-oname").value || "").trim() : String((await jPrompt("Name für diesen Ort:", S.pick[2] ? S.pick[2].split(",")[0] : "", { title: "Ort merken" })) || "").trim();
+      if (!nm) return toast("Bitte einen Namen eingeben.", "err");
+      if (res(await post({ aktion: "ort_speichern", name: nm, lat: S.pick[0], lon: S.pick[1], adresse: S.pick[2] || "" }))) { S.pick = null; return reload(); } return;
+    }
+    if (a === "gs-ohere") {
+      const p = GSIM.cur();
+      const take = (la, lo, lb) => { S.pick = [+la.toFixed(6), +lo.toFixed(6), lb || ""]; S.c = [S.pick[0], S.pick[1]]; S.z = Math.max(S.z, 15); show(); };
+      if (p) return take(p.latitude, p.longitude, p.label);
+      return GSIM.realGet(q => take(q.coords.latitude, q.coords.longitude, ""), () => { const e = (S.d || {}).echt; if (e && e.lat != null) take(e.lat, e.lon, e.label); else toast("Kein Standort verfügbar.", "err"); }, { enableHighAccuracy: true, timeout: 15000 });
+    }
+    if (a === "gs-ofly") { const o = (S.d.orte || []).find(x => x.id === id); if (o) { S.c = [o.lat, o.lon]; S.z = Math.max(S.z, 15); S.pick = [o.lat, o.lon, o.name, o.id]; draw(); } return; }
+    if (a === "gs-oset") { if (res(await post({ aktion: "ort_setzen", geraet: S.dev, ort_id: id }))) { await reload(); GSIM.load(); } return; }
+    if (a === "gs-odel") { if (!(await jConfirm("Diesen Ort aus der Liste nehmen? Im Gedächtnis bleibt er.", { title: "Standort simulieren", ok: "Entfernen" }))) return; res(await post({ aktion: "ort_loeschen", id })); return reload(); }
+    if (a === "gs-start" || a === "gs-rstart") {
+      const rid = a === "gs-rstart" ? id : $("#gs-route").value;
+      let kmh = 5, modus = "einmal";
+      if (a === "gs-start") { const t = $("#gs-tempo").value; kmh = t === "x" ? +$("#gs-kmh").value : +t; modus = $("#gs-modus").value; if (!(kmh > 0)) return toast("Bitte ein Tempo in km/h eingeben.", "err"); }
+      const j = await post({ aktion: "route_starten", geraet: S.dev, route_id: rid, kmh, modus });
+      if (res(j)) { S.show = null; await reload(); GSIM.load(); if (a === "gs-rstart") show("geraet"); const r = await route(rid); if (r) fit(r.pts); } return;
+    }
+    if (a === "gs-pause" || a === "gs-weiter") { if (res(await post({ aktion: a === "gs-pause" ? "pause" : "weiter", geraet: S.dev }))) { await reload(); GSIM.load(); } return; }
+    if (a === "gs-tempo") { if (res(await post({ aktion: "tempo", geraet: S.dev, kmh: +$("#gs-tempo2").value }))) { await reload(); GSIM.load(); } return; }
+    if (a === "gs-aus") { if (res(await post({ aktion: "aus", geraet: S.dev }))) { await reload(); GSIM.load(); } return; }
+    if (a === "gs-sys") { await post({ aktion: "systemweit", geraet: S.dev, systemweit: b.checked }); await reload(); await GSIM.load(); setTimeout(show, 600); return; }
+    if (a === "gs-undo") { S.edit.pts.pop(); S.edit.way = null; return show(); }
+    if (a === "gs-clear") { S.edit = { pts: [], weg: S.edit.weg, way: null, name: S.edit.name }; return show(); }
+    if (a === "gs-way") {
+      if (S.edit.weg === "gerade") { S.edit.way = null; return show(); }
+      b.disabled = true; const j = await post({ aktion: "route_weg", pts: S.edit.pts, weg: S.edit.weg });
+      if (!res(j, " ")) { b.disabled = false; return; }
+      if (j.weg === "gerade") toast("Kein Weg gefunden – es bleiben gerade Linien.", "err"); else { S.edit.way = j.pts; toast(`Weg berechnet: ${km(j.m)}`, "ok"); }
+      fit(S.edit.way || S.edit.pts); return show();
+    }
+    if (a === "gs-rsave") {
+      const nm = ($("#gs-rname").value || "").trim(); if (!nm) return toast("Bitte der Route einen Namen geben.", "err");
+      const j = await post({ aktion: "route_speichern", name: nm, pts: S.edit.way || S.edit.pts, weg: "gerade", quelle: S.edit.way ? "Karte, " + ({ fuss: "Fußweg", rad: "Radweg", auto: "Straße" })[S.edit.weg] : "Karte" });
+      if (res(j)) { S.edit = { pts: [], weg: S.edit.weg, way: null }; await reload(); } return;
+    }
+    if (a === "gs-rshow") { const r = await route(id); if (r) { S.show = r; fit(r.pts); } return; }
+    if (a === "gs-rdel") { if (!(await jConfirm("Diese Route aus der Liste nehmen? Geräte, die sie gerade laufen, stoppen. Im Gedächtnis bleibt sie.", { title: "Standort simulieren", ok: "Entfernen" }))) return; res(await post({ aktion: "route_loeschen", id })); S.show = null; S.routes.delete(id); await reload(); GSIM.load(); return; }
+    if (a === "gs-recstart") { S.rec = { t0: Date.now(), pts: [], stop: 0, err: "" }; recSave(); recWatch(); toast("Aufnahme läuft. Jarvis offen lassen.", "ok"); return show(); }
+    if (a === "gs-recstop") { if (S.recId != null) GSIM.realClear(S.recId); S.recId = null; S.rec.stop = Date.now(); recSave(); if (S.rec.pts.length) fit(S.rec.pts); return show(); }
+    if (a === "gs-recdrop") { S.rec = null; recSave(); return show(); }
+    if (a === "gs-recsave") {
+      const nm = ($("#gs-recname").value || "").trim() || "Aufgezeichnet " + new Date(S.rec.t0).toLocaleDateString("de-DE");
+      if (res(await post({ aktion: "route_speichern", name: nm, pts: S.rec.pts, weg: "gerade", quelle: "aufgezeichnet" }))) { S.rec = null; recSave(); await reload(); show("routen"); } return;
+    }
+  }
+
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='gs-']"); if (b && b.closest("#gs-dlg, #gs-bg")) { if (b.dataset.act === "gs-sys") { act("gs-sys", b); return; } e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-act="gs-open-win"], [data-mact="gps"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && isOpen() && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+  return { open, voice(c) { if (c && c.quiet) { GSIM.load(); if (isOpen()) reload(); return; } open(true, c || {}); },
+    refresh() { if (isOpen()) reload(); }, get isOpen() { return isOpen(); } };
+})();
+{ const _gsEv = onServerEvent; onServerEvent = function (e) { _gsEv(e); if (e.type === "geosim") { GSIM.load(); if (GSW.isOpen) GSW.refresh(); } }; }
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "gps", n: "Standort simulieren", i: "i-gps", g: "tools", m: "gps" });
 /* ---------- Discord-Bots (mehrere eigene Bots: Musik im Sprachkanal, Spotify, Fragen an Jarvis, Rechte-Gruppen, devsven.de) ---------- */
 const DCB = (() => {
   const E = s => escapeHtml(String(s ?? ""));
@@ -27222,6 +27732,7 @@ const VIEWS = (() => {
     F("daten", "Daten-Labor", "i-chart", "#dx-dlg"),
     F("re", "RE-Labor", "i-re", "#re-dlg"),
     F("sx", "Sicherheitstests", "i-sx", "#sx-dlg"),
+    F("gps", "Standort simulieren", "i-gps", "#gs-dlg"),
     F("dcb", "Discord-Bots", "i-dcb", "#dcb-dlg"),
     F("cyber", "Sicherheit", "i-shield", "#cy-dlg"),
     F("cynetz", "Netz-Radar", "i-net", "#cyn-dlg"),
