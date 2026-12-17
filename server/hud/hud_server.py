@@ -74350,6 +74350,7 @@ def _dc_view(b: dict) -> dict:
             "geaendert": b.get("geaendert") or b.get("created") or 0, "quelle": b.get("quelle") or "jarvis",
             "frage_kanaele": b.get("frage_kanaele") or [], "standard_kanal": b.get("standard_kanal") or "",
             "bleiben_kanal": b.get("bleiben_kanal") or "", "status_text": b.get("status_text") or "",
+            "verifiziert_rolle": b.get("verifiziert_rolle") or "",
             "lautstaerke": int(b.get("lautstaerke") or 60), "app_id": b.get("app_id") or "", "avatar": b.get("avatar") or "",
             "nachrichten_intent": bool(b.get("nachrichten_intent")), "token_ende": "…" + str(b.get("token", ""))[-4:],
             "einladen": _dc_invite(b["app_id"]) if b.get("app_id") else "", "status": _dc_status(b["id"]), "fehler": r.get("fehler") or "",
@@ -75156,7 +75157,7 @@ def _dc_help(b: dict) -> str:
     if fr:
         out += ["❓ `/frage <Text>`, mich erwähnen (@" + str(b.get("name")) + ") oder per Direktnachricht."]
     out += ["🛡️ `/rolle geben|nehmen @Nutzer @Rolle`, `/aufraeumen <Anzahl>` – wenn deine Gruppe es darf · `/rechte` zeigt, was du darfst.",
-            "🔗 `/verknuepfen <Code>` – mit deinem devsven.de-Konto verbinden (Code auf devsven.de → Discord-Bots)."]
+            "✅ `/verifizieren` – mit deinem devsven.de-Konto verbinden (Link, einloggen oder registrieren) · `/verknuepfen <Code>` geht weiter."]
     return "\n".join(out)
 
 
@@ -75386,6 +75387,20 @@ def _dc_commands(cl, bid: str, discord, app_commands) -> None:
         await inter.response.defer(ephemeral=True)
         await inter.followup.send(await _dc_verknuepfen(code, inter.user.id, inter.user.display_name), ephemeral=True)
 
+    @tree.command(name="verifizieren", description="Discord mit deinem devsven.de-Konto verbinden (Link zum Einloggen oder Registrieren)")
+    async def verifizieren(inter):
+        link = _dc_links().get(str(inter.user.id))
+        if link:
+            _dc_rolle_done.clear()
+            asyncio.create_task(_dc_auto_rollen())
+            return await inter.response.send_message(f"✅ Du bist schon verifiziert: devsven.de-Konto **{link.get('benutzer')}** ({link.get('gruppe') or '–'}).", ephemeral=True)
+        url = _dc_verify_url()
+        if not url:
+            return await inter.response.send_message("devsven.de ist gerade nicht verbunden. Versuch es später nochmal.", ephemeral=True)
+        await inter.response.send_message("Klick auf den Knopf, log dich auf devsven.de mit Discord ein (oder registrier dich). "
+                                          "Danach bist du hier automatisch verifiziert und bekommst die Rechte deiner Gruppe.",
+                                          view=_dc_verify_view(discord, url), ephemeral=True)
+
     @tree.command(name="rolle", description="Rolle geben oder nehmen")
     @app_commands.choices(aktion=[app_commands.Choice(name="geben", value="geben"), app_commands.Choice(name="nehmen", value="nehmen")])
     async def rolle(inter, aktion: app_commands.Choice[str], nutzer: discord.Member, rolle: discord.Role):
@@ -75506,6 +75521,45 @@ def _dc_voice_by_id(cl, kanal: str):
 
 
 _dc_bleiben_lock: dict = {}
+DC_VERIFY_PATH = "/_scripts/php/Auth/discord.php?start=1&auto=1"  # devsven.de: eingeloggt → Discord verbinden, sonst Login/Registrierung mit Discord
+
+
+def _dc_verify_url() -> str:
+    x = _dsv_sys()
+    if not x:
+        return ""
+    return _re.sub(r"/_scripts/.*$", "", _sys_http_url(x["url"]).rstrip("/")) + DC_VERIFY_PATH
+
+
+def _dc_verify_view(discord, url: str):
+    v = discord.ui.View(timeout=None)
+    v.add_item(discord.ui.Button(label="Mit devsven.de verifizieren", url=url, emoji="✅"))
+    return v
+
+
+async def dc_verify_post(bot: str, kanal: str, text: str = "") -> dict:
+    """Verifizieren-Nachricht mit Link-Knopf in einen Textkanal schreiben (und anpinnen, wenn erlaubt)."""
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    k = _re.sub(r"\D", "", str(kanal or ""))
+    ch = cl.get_channel(int(k)) if k else None
+    if ch is None or not hasattr(ch, "send"):
+        return {"fehler": "Textkanal nicht gefunden."}
+    url = _dc_verify_url()
+    if not url:
+        return {"fehler": "devsven.de ist nicht verbunden."}
+    text = (text or "").strip()[:1500] or ("👋 **Willkommen!** Verbinde dein Discord mit deinem devsven.de-Konto, "
+                                           "dann bekommst du hier automatisch deine Rolle und Rechte. Neu? Einfach mit Discord registrieren.")
+    try:
+        msg = await ch.send(text, view=_dc_verify_view(_dc_lib(), url))
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": f"Senden ging nicht: {str(exc)[:150]}"}
+    try:
+        await msg.pin(reason="Verifizieren")
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "meldung": f"Verifizieren-Nachricht in #{ch.name} geschrieben."}
 
 
 async def _dc_bleiben(bid: str, warten: float = 0.0) -> None:
@@ -75780,6 +75834,8 @@ async def _dc_befehl(c: dict) -> dict:
             r = await dc_spitzname(bid, str(c.get("name") or ""), str(c.get("server") or ""))
         elif a == "aufraeumen":
             r = await dc_aufraeumen(bid, str(c.get("kanal") or ""), int(c.get("anzahl") or 0), str(c.get("von") or "devsven.de"))
+        elif a == "verifizieren_nachricht":
+            r = await dc_verify_post(bid, str(c.get("kanal") or ""), str(c.get("text") or ""))
         elif a == "verschieben":
             r = await dc_verschieben(bid, str(c.get("nutzer") or ""), str(c.get("kanal") or ""), str(c.get("von") or "devsven.de"))
         elif a == "loeschen":
@@ -75794,7 +75850,7 @@ async def _dc_befehl(c: dict) -> dict:
 
 
 async def _dc_auto_rollen() -> None:
-    """devsven-Gruppe → Bot-Gruppe → Discord-Rolle automatisch vergeben (für verknüpfte Konten)."""
+    """devsven-Gruppe → Bot-Gruppe → Discord-Rolle automatisch vergeben (für verknüpfte Konten), dazu die Rolle „verifiziert“."""
     links = list(_dc_links().values())
     if not links:
         return
@@ -75802,6 +75858,24 @@ async def _dc_auto_rollen() -> None:
         cl = (_dc_run.get(b["id"]) or {}).get("client")
         if not cl or _dc_status(b["id"]) != "online":
             continue
+        vr = str(b.get("verifiziert_rolle") or "")
+        if vr.isdigit():
+            for gu in cl.guilds:
+                role = gu.get_role(int(vr))
+                if not role:
+                    continue
+                for ln in links:
+                    key = (gu.id, str(ln.get("discord_id")), vr)
+                    if not str(ln.get("discord_id") or "").isdigit() or key in _dc_rolle_done:
+                        continue
+                    _dc_rolle_done.add(key)
+                    mem = await _dc_member(gu, ln["discord_id"])
+                    if mem and role not in mem.roles:
+                        try:
+                            await mem.add_roles(role, reason="mit devsven.de verifiziert")
+                            event(f"Discord: {mem.display_name} ist verifiziert ({role.name})")
+                        except Exception as exc:  # noqa: BLE001
+                            print(f"[Discord] Verifiziert-Rolle: {exc}", flush=True)
         for g in _dc_gruppen(b):
             if not g["rolle_geben"] or not g["devsven_gruppen"]:
                 continue
@@ -75951,7 +76025,7 @@ async def dc_add(token: str, name: str = "", rolle: str = "beides", persoenlichk
 
 
 DC_FELDER = ("name", "persoenlichkeit", "prefix", "standard_kanal", "rolle", "autostart", "jarvis", "lautstaerke", "frage_kanaele",
-             "gruppen", "standard_gruppe", "bleiben_kanal", "status_text")
+             "gruppen", "standard_gruppe", "bleiben_kanal", "status_text", "verifiziert_rolle")
 
 
 def _dc_apply(b: dict, d: dict) -> None:
@@ -75978,6 +76052,8 @@ def _dc_apply(b: dict, d: dict) -> None:
         b["frage_kanaele"] = [str(x) for x in (d["frage_kanaele"] or []) if str(x).isdigit()][:20]
     if "bleiben_kanal" in d:  # 24/7: Bot bleibt immer in diesem Sprachkanal ("" = aus)
         b["bleiben_kanal"] = _re.sub(r"\D", "", str(d["bleiben_kanal"] or ""))[:22]
+    if "verifiziert_rolle" in d:  # Rolle für alle, die ihr Discord mit devsven.de verbunden haben ("" = keine)
+        b["verifiziert_rolle"] = _re.sub(r"\D", "", str(d["verifiziert_rolle"] or ""))[:22]
     if "status_text" in d:  # Text unter dem Bot-Namen ("hört …")
         b["status_text"] = str(d["status_text"] or "").strip()[:120]
     if "gruppen" in d and isinstance(d["gruppen"], list):

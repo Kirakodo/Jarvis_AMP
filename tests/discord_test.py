@@ -317,6 +317,15 @@ async def main():
     check(r["ok"] and g7.voice_client is None, f"Verlassen von devsven.de: {r['meldung']}")
     r = await h._dc_befehl({"aktion": "beitreten", "bot": bid, "kanal": "999"})
     check(not r["ok"] and "nicht gefunden" in r["meldung"], "Unbekannter Kanal wird gemeldet")
+    h._dc_update(bid, {"verifiziert_rolle": "<@&123456789012345678>"})
+    check(h._dc_bot(bid)["verifiziert_rolle"] == "123456789012345678" and h._dc_view(h._dc_bot(bid))["verifiziert_rolle"] == "123456789012345678",
+          "Verifiziert-Rolle gespeichert (nur Ziffern)")
+    alt_sys = h._dsv_sys
+    h._dsv_sys = lambda sid="": {"url": "https://devsven.example/_scripts/php/interface/apps_jarvis.php"}
+    check(h._dc_verify_url() == "https://devsven.example/_scripts/php/Auth/discord.php?start=1&auto=1", f"Verifizieren-Link: {h._dc_verify_url()}")
+    h._dsv_sys = lambda sid="": None
+    check(h._dc_verify_url() == "", "Ohne devsven-Verbindung kein Verifizieren-Link")
+    h._dsv_sys = alt_sys
     h._dc_update(bid, {"bleiben_kanal": "", "status_text": ""})
     await h._dc_bleiben(bid)
     check(g7.voice_client is None and h._dc_bot(bid)["bleiben_kanal"] == "", "24/7 aus: Bot bleibt draußen")
