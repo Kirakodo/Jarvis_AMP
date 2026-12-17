@@ -1834,6 +1834,17 @@ Jarvis startet bis zu **32** kleine KIs, jede in ihrer eigenen kleinen Welt (Zim
 - **Alles per Sprache:** „Mach die Simulationen schneller“ / „Stell Simulation 2 auf Echtzeit“, „Mach Simulation 2 neugierig“, „Stell Simulation 3 auf Modell llama3.2:3b“, „Schalte bei Simulation 1 die Spielwerte ein“, „Nenne Simulation 2 Bob“, „Gib Simulation 2 in 2 Stunden den Befehl: Lies ein Buch“, „Starte 2 Simulationen ohne Aufgabe, nach 2 Stunden: Lies ein Buch“, „Starte 3 Simulationen: Sim 1 neugierig mit Modell llama3.2:3b, Sim 2 gemütlich mit dem Befehl Räum auf, Sim 3 kämpferisch“, „Starte 3 Simulationen mit verschiedenen Modellen qwen3.5:4b, llama3.2:3b und gemma3:1b“, „Schalte die Wärmekarte / den Laufweg aus“, „Lerne nicht mehr aus den Simulationen“, „Schick Simulation 1 ins Daten-Labor“, „Lösche alle beendeten Simulationen“ (fragt vorher).
 - **Werkzeuge:** Gruppe „Simulationen“ (`sim_starten`, `sim_status`, `sim_befehl`, `sim_steuern`, `sim_tempo`, `sim_aendern`, `sim_einstellungen`, `sim_daten`, `sim_loeschen`, `sim_zeigen`, `sim_auswerten`, `sim_welt_bauen`, `sim_welten`, `sim_welt_zeigen`, `sim_welt_verwalten`).
 
+### Von oben eingreifen (Gott-Modus) und Rucksack
+
+- **Knopf „⚡ Gott“** oben im Simulationsfenster. Reiter **Eingreifen**: Blitz, Feuer löschen, Regen, Unwetter, Wildes Tier, Erdbeben, Pflanzen reif, Heilen, Verletzen, Versetzen (dann Stelle antippen), Ding hinstellen (Name eingeben, dann Stelle antippen), Schenken, Stimme von oben.
+- **Ding antippen** (nur Live): Wegnehmen, Anzünden/Löschen, Blitz, Heil machen bzw. Fertig bauen, Anmalen (Farbe wählen), In den Rucksack. Verletzen, Wegnehmen und Rucksack leeren fragen vorher (zweimal tippen).
+- **Feuer:** Das Ding brennt sichtbar (Flammen, Rauch). Die KI merkt es sofort und löscht. Wird nicht gelöscht, verkohlt das Ding und das Feuer kann auf Nachbarn überspringen. Geht auch ohne Spielwerte (dann ohne Schaden). „Heil machen“ stellt Verkohltes wieder her.
+- **Rucksack:** Antippen von „🎒“ oder Reiter **Rucksack**: Anzahl mit − / + oder direkt eintippen, Namen antippen zum Umbenennen, ⤓ = in die Welt legen (Stelle antippen), 🗑 = herausnehmen, „Hineinlegen“, „Alles herausnehmen“.
+- **Die KI erlebt alles:** Jeder Eingriff steht im Protokoll (Art „Von oben“, gold) und im Gedächtnis aller KIs dieser Welt, die KI entscheidet sofort neu. Gezählt in der Auswertung.
+- **Formen:** Über 70 Dinge haben eigene Formen (Windmühle, Kirche, Pyramide, Kristall, Pilz, Fahrrad, Boot, Klavier, Schneemann …). Unbekannte Namen bekommen eine Form passend zu Wörtern wie rund, spitz, hoch, flach, lang. Unsinnige Namen („Leer“, „Ich beschließe“, „Weiterbauen“) entstehen nicht mehr und werden aus alten Läufen entfernt.
+- **Sprache:** „Zünde in Simulation 1 das Baumhaus an“, „Nimm Sim 2 die Gartenbank weg“, „Schick einen Blitz in Simulation 1“, „Lass es in Sim 1 regnen“, „Lösch das Feuer in Simulation 1“, „Erdbeben in Simulation 2“, „Stell in Sim 1 einen Brunnen hin“, „Mal in Sim 1 das Haus rot an“, „Gib Simulation 1 fünf Holz“, „Was hat Simulation 1 im Rucksack?“, „Leere den Rucksack von Sim 1“, „Nimm Simulation 1 das Holz aus dem Rucksack“.
+- **Werkzeuge:** `sim_gott`, `sim_rucksack`. **Endpunkt:** `/j/sim` POST `aktion=gott` (`was`, `ding`, `name`, `n`, `text`, `pos`) bzw. `aktion=rucksack` (`op` = setzen|plus|minus|raus|umbenennen|leeren|hinlegen).
+
 ### Welt-Designer (eigene Welten bauen)
 
 Im Fenster „Simulationen“ gibt es den Reiter **Welt-Designer**.
