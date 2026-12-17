@@ -82,13 +82,15 @@ async def main():
     c = httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app), base_url="http://test")
 
     # Namen: „leer“, Sätze und Verben sind keine Dinge
-    for n in ["leer", "Leer", "nichts", "Stück", "Ich beschließe", "Weiterbauen", "ich baue jetzt etwas Schönes für mich", "warten", ""]:
+    for n in ["leer", "Leer", "nichts", "Stück", "Ich beschließe", "Weiterbauen", "ich baue jetzt etwas Schönes für mich", "warten", "",
+              "✨ Ich beschließe", "Abstraktes Parts-Arrangement", "Neues Objekt", "STÜCK"]:
         check(h._sim_name_ok(n) == "", f"Kein Ding: {n!r}")
-    for n, w in [("Steinhaus", "Steinhaus"), ("runde Hütte", "Runde Hütte"), ("„Baumhaus“", "Baumhaus")]:
+    for n, w in [("Steinhaus", "Steinhaus"), ("runde Hütte", "Runde Hütte"), ("„Baumhaus“", "Baumhaus"), ("Baumhaus-Projekt", "Baumhaus"), ("Abstrakte Skulptur", "Abstrakte Skulptur")]:
         check(h._sim_name_ok(n) == w, f"Gutes Ding: {n!r} -> {h._sim_name_ok(n)!r}")
     Wx = {"dinge": [{"id": "werk_leer", "n": "Leer", "neu_t": 5.0, "x": 1, "y": 1}, {"id": "bau_x", "n": "Ich beschließe", "neu_t": 9.0, "x": 2, "y": 2},
-                    {"id": "werk_ok", "n": "Steinhaus", "neu_t": 7.0, "x": 3, "y": 3}, {"id": "sofa", "n": "Leer", "x": 4, "y": 4}]}
-    check(h._sim_welt_putzen(Wx) == 2 and [d["id"] for d in Wx["dinge"]] == ["werk_ok", "sofa"] and all(d["weg_t"] == d["neu_t"] for d in Wx["entfernt"]),
+                    {"id": "werk_ok", "n": "Steinhaus", "neu_t": 7.0, "x": 3, "y": 3}, {"id": "sofa", "n": "Leer", "x": 4, "y": 4},
+                    {"id": "d7", "n": "✨ Ich beschließe", "neu_t": 3.0, "x": 5, "y": 5}, {"id": "x9", "n": "Stück", "von_sim": "s1", "x": 6, "y": 6}]}
+    check(h._sim_welt_putzen(Wx) == 4 and [d["id"] for d in Wx["dinge"]] == ["werk_ok", "sofa"] and all(d["weg_t"] == d.get("neu_t", 0) for d in Wx["entfernt"]),
           "Alte Unsinn-Dinge verschwinden ganz (auch im Zeitraffer), echte bleiben")
     p = h._sim_prompt(h.sim_start(1, {"welt": "garten", "tempo": "echtzeit", "gehirn": "regeln"})[0])
     check("Name oder leer" not in p[0]["content"] + p[-1]["content"], "Prompt verlangt nicht mehr „Name oder leer“")
@@ -107,8 +109,10 @@ async def main():
     d = h._sim_pflicht(s, {"aktion": "warten"})
     check(d["aktion"] == "warten", "Bei Gefahr wird der Befehl nicht erzwungen")
     # nicht gelöscht -> verkohlt
-    s["gefahr"]["bis"] = s["t"]
-    h._sim_gefahr_tick(s, 1.0, "warten")
+    th = h._sim_thing(s, zuerst["id"])
+    check(th.get("brand") and abs(th["brand"]["bis"] - th["brand"]["t"] - 60) < .1, f"Jedes brennende Ding hat seine Brenndauer: {th.get('brand')}")
+    h._sim_patch(s, zuerst["id"], {"brand": {**th["brand"], "bis": s["t"], "kette": 3}})
+    h._sim_values_tick(s, 1.0)
     th = h._sim_thing(s, zuerst["id"])
     check(s["gefahr"] is None or s["gefahr"].get("ding") != zuerst["id"], "Feuer ist aus")
     check(th.get("verbrannt") and th["n"].startswith("Verkohlt: ") and not th.get("brennt") and ev(s, "verbrannt"), f"Nicht gelöscht: verkohlt ({th['n']})")
@@ -116,6 +120,41 @@ async def main():
     m = h.sim_gott(s, "reparieren", ding=th["n"])
     th = h._sim_thing(s, zuerst["id"])
     check(not th.get("verbrannt") and th["n"] == zuerst["n"], f"Heil machen stellt es wieder her: {m} / {th['n']}")
+
+    # Mehrere Feuer gleichzeitig (auch alte ohne Brenndauer): jedes endet sicher, die KI kümmert sich um das nächste
+    s["gefahr"] = None
+    brennbar = [d for d in W(s)["dinge"] if not any(d.get(k) for k in ("virtuell", "plattform", "treppe", "leiter", "muell", "verbrannt"))
+                and "teich" not in d["n"].lower() and d["id"] != zuerst["id"]][:3]
+    h._sim_feuer_start(s, brennbar[0], "Feuer 1")
+    h._sim_feuer_start(s, brennbar[1], "Feuer 2")            # überschreibt die Gefahr: Feuer 1 brennt trotzdem nur seine Zeit
+    h._sim_patch(s, brennbar[2]["id"], {"brennt": True})       # altes Feuer ohne Brenndauer (aus früheren Versionen)
+    t0 = s["t"]
+    for i in range(1, 30):
+        h._sim_values_tick(s, 5.0)
+        s["t"] = t0 + i * 5
+        s["figur"]["aktion"] = "warten"
+    check(not any(d.get("brennt") for d in W(s)["dinge"]), f"Nach 2,5 Std. brennt nichts mehr: {[d['n'] for d in W(s)['dinge'] if d.get('brennt')]}")
+    check(all(h._sim_thing(s, d["id"]).get("verbrannt") for d in brennbar), "Alle ungelöschten Feuer sind verkohlt")
+    check(s.get("gefahr") is None or s["gefahr"].get("art") != "feuer", f"Gefahr ist vorbei: {s.get('gefahr')}")
+    for d in brennbar:
+        h.sim_gott(s, "reparieren", ding=h._sim_thing(s, d["id"])["n"])
+    # Sprachmodell kennt das Feuer nicht (Blitz kam, während es dachte): Regel-KI löscht sofort
+    s["gefahr"] = None
+    h._sim_feuer_start(s, brennbar[0], "Blitz")
+    d = h._sim_pflicht(s, {"aktion": "umhergehen", "minuten": 60, "gedanke": "Ich genieße den Sonnentag.", "_g0": None})
+    check(d["aktion"] == "loeschen" and d.get("_von") == "gefahr", f"Alte Antwort ohne Feuer -> löschen: {d}")
+    # Modell kennt das Feuer und übergeht es: einmal kurz, dann löscht sie
+    g0 = s["gefahr"]["t"]
+    d1 = h._sim_pflicht(s, {"aktion": "umhergehen", "minuten": 60, "_g0": g0})
+    d2 = h._sim_pflicht(s, {"aktion": "lesen", "minuten": 60, "_g0": g0})
+    check(d1["aktion"] == "umhergehen" and d1["minuten"] <= 10 and d2["aktion"] == "loeschen", f"Einmal übergehen (kurz), dann löschen: {d1['minuten']} / {d2['aktion']}")
+    h._sim_apply(s, d2)
+    s["figur"]["pos"] = list(s["gefahr"]["pos"])
+    for i in range(4):
+        h._sim_values_tick(s, 5.0)
+        s["t"] += 5
+    check(not h._sim_thing(s, brennbar[0]["id"]).get("brennt") and not s.get("gefahr"), "Löschen beendet das Feuer")
+    check(ev(s, "gefahr_vorbei"), "Ende steht im Protokoll")
 
     # Gelöscht von oben
     h.sim_gott(s, "anzuenden", ding=zuerst["n"])

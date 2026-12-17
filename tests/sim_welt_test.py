@@ -202,7 +202,8 @@ async def main():
     s4["werte"].update({"hunger": 10.0, "leben": 100.0, "verteidigung": 0.0})
     s4["gefahr"] = {"art": "feuer", "text": "Feuer", "t": s4["t"], "bis": s4["t"] + 1, "schaden": 1, "hilft": ["loeschen"], "pos": [1, 1, 0], "ding": "bank"}
     s4["figur"]["aktion"] = "warten"
-    h._sim_spiel_tick(s4, 5)
+    h._sim_patch(s4, "bank", {"brennt": True, "brand": {"t": s4["t"], "bis": s4["t"] + 1, "kette": 3}})
+    h._sim_values_tick(s4, 5)
     bank = next(d for d in s4["welt_def"]["dinge"] if d["id"] == "bank")
     check(bank.get("verbrannt") and bank["n"].startswith("Verkohlt") and events(g2, "ereignis", "verbrannt"), "Ungelöschtes Feuer: Bank verkohlt")
 

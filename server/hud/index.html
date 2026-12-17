@@ -23456,6 +23456,8 @@ const SIMS = (() => {
   }
   const beben = st => st.note && st.note.art === "gott" && st.note.beben && st.T - st.note.t < 10;
   function scan(ctx, cw, ch) { ctx.fillStyle = "rgba(0,0,0,.2)"; for (let y = 0; y < ch; y += 3) ctx.fillRect(0, y, cw, 1); }
+  const frei = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];     // zwei Rechtecke überlappen
+  const kurzN = t => { t = String(t || ""); return t.length > 26 ? t.slice(0, 25).trim() + "…" : t; };
   const hex = (c, a) => { c = String(c || "#8ab"); if (c[0] !== "#") return c; if (c.length === 4) c = "#" + [...c.slice(1)].map(x => x + x).join(""); return c.slice(0, 7) + a; };
   function setup(cv) {
     const r = devicePixelRatio || 1, cw = cv.clientWidth, ch = cv.clientHeight; if (!cw || !ch) return null;
@@ -23583,7 +23585,10 @@ const SIMS = (() => {
         ctx.fillStyle = g; ctx.fillRect(cx - r, cy - r, r * 2, r * 2); }
     }
     const e = st.e, mono = `600 ${small ? 8.5 : 9.5}px ui-monospace, monospace`;
-    const label = (t, x, y, col) => { if (small && k < 9) return; ctx.font = mono; ctx.fillStyle = col; ctx.textBaseline = "bottom"; const T = t.toUpperCase(), cw = ctx.canvas.clientWidth || 9999; ctx.fillText(T, Math.max(2, Math.min(x, cw - ctx.measureText(T).width - 3)), y < 12 ? y + 13 + k * .2 : y); };
+    const placed = [];      // Beschriftungen überlappen nie: liegt schon eine da, eine Zeile tiefer versuchen, sonst weglassen (Antippen zeigt den Namen)
+    const label = (t, x, y, col) => { if (small && k < 9) return; ctx.font = mono; const T = kurzN(t).toUpperCase(), cw = ctx.canvas.clientWidth || 9999, tw = ctx.measureText(T).width;
+      const lx = Math.max(2, Math.min(x, cw - tw - 3)); let ly = y < 12 ? y + 13 + k * .2 : y;
+      for (const dy of [0, 12, -12, 24]) { const r = [lx - 1, ly + dy - 11, tw + 2, 12]; if (!placed.some(q => frei(q, r))) { placed.push(r); ctx.fillStyle = col; ctx.textBaseline = "bottom"; ctx.fillText(T, lx, ly + dy); return; } } };
     if (!side) {
       for (const d of [...Wd.dinge].sort((a, b) => (a.z || 0) - (b.z || 0))) {
         const on = e && e.objekt === d.id, x = X(d.x), y = Y(d.y), w = d.b * k, h = d.t * k;
@@ -24225,10 +24230,31 @@ const SIMS = (() => {
     }
     // Beschriftung mit Linie, Trefferflächen zum Antippen, sichtbare Tätigkeit am Ding
     for (const d of Wd.dinge) { if (d.leiter || d.muell || d.virtuell) continue; const p = P(d.x + d.b / 2, d.y + d.t / 2, (d.z || 0) + (d.hoehe || 0) * .5); view.hits.push({ x: p[0], y: p[1], r: Math.max(14, k * Math.max(d.b, d.t) * .55), d }); }
-    if (k > 5 && !small) for (const d of Wd.dinge) { if (d.leiter || d.treppe || d.muell || (d.beet_von && !(e && e.objekt === d.id)) || (d.b * d.t < 2 && k < 9 && !(d._bau < 100)) || (d.virtuell && side)) continue;
-      const p = P(d.x + d.b / 2, d.y + d.t / 2, (d.z || 0) + (d.hoehe || 0)), q = [p[0] + 16, p[1] - 20];
-      line(p, q, hex(d.farbe, "aa"), .8); line(q, [q[0] + 7, q[1]], hex(d.farbe, "aa"), .8);
-      ctx.font = "600 9.5px ui-monospace, monospace"; ctx.fillStyle = d.farbe; ctx.textBaseline = "middle"; ctx.fillText((d.n + (d._bau != null && d._bau < 100 ? ` · BAU ${Math.round(d._bau)} %` : d.pflanze && d.stufe === 4 && d.frucht ? ` · ${d.frucht} REIF` : abbF(st, d) ? ` · WIRD ABGEBAUT ${Math.round(abbF(st, d) * 100)} %` : "")).toUpperCase(), q[0] + 10, q[1]); }
+    /* Beschriftungen ohne Überlappung: Wichtiges zuerst (woran die KI gerade ist, was brennt, Baustellen, Großes), je Ding bis zu 6 Plätze probieren,
+       gleiche Namen nah beieinander nur einmal; was keinen Platz findet, zeigt Antippen */
+    if (k > 5 && !small) {
+      ctx.font = "600 9.5px ui-monospace, monospace";
+      const lab = [], belegt = [], cw0 = ctx.canvas.clientWidth || 9999, ch0 = ctx.canvas.clientHeight || 9999;
+      for (const d of Wd.dinge) { if (d.leiter || d.treppe || d.muell || (d.beet_von && !(e && e.objekt === d.id)) || (d.b * d.t < 2 && k < 9 && !(d._bau < 100)) || (d.virtuell && side)) continue;
+        const p = P(d.x + d.b / 2, d.y + d.t / 2, (d.z || 0) + (d.hoehe || 0));
+        if (p[0] < -40 || p[1] < -40 || p[0] > cw0 + 40 || p[1] > ch0 + 40) continue;
+        const t = (kurzN(d.n) + (d._bau != null && d._bau < 100 ? ` · BAU ${Math.round(d._bau)} %` : d.pflanze && d.stufe === 4 && d.frucht ? ` · ${d.frucht} REIF` : abbF(st, d) ? ` · WIRD ABGEBAUT ${Math.round(abbF(st, d) * 100)} %` : "")).toUpperCase();
+        const prio = (e && e.objekt === d.id ? 1000 : 0) + (d.brennt ? 500 : 0) + (d._bau != null && d._bau < 100 ? 200 : 0) + (d.b || 1) * (d.t || 1) + (d.hoehe || 0);
+        lab.push({ d, p, t, prio }); }
+      lab.sort((a, b) => b.prio - a.prio);
+      const gesetzt = [];
+      for (const L0 of lab) {
+        const { d, p, t } = L0, tw = ctx.measureText(t).width;
+        if (gesetzt.some(g => g.t === t && Math.hypot(g.p[0] - p[0], g.p[1] - p[1]) < 140)) continue;
+        for (const [dx, dy] of [[16, -20], [16, 18], [-16, -20], [-16, 18], [22, -34], [-22, -34]]) {
+          const q = [p[0] + dx, p[1] + dy], tx = dx > 0 ? q[0] + 10 : q[0] - 10 - tw, r = [tx - 2, q[1] - 7, tw + 4, 14];
+          if (r[0] < 2 || r[0] + r[2] > cw0 - 2 || r[1] < 30 || r[1] + r[3] > ch0 - 18 || belegt.some(b => frei(b, r))) continue;
+          belegt.push(r); gesetzt.push(L0);
+          line(p, q, hex(d.farbe, "aa"), .8); line(q, [q[0] + (dx > 0 ? 7 : -7), q[1]], hex(d.farbe, "aa"), .8);
+          ctx.fillStyle = d.farbe; ctx.textBaseline = "middle"; ctx.fillText(t, tx, q[1]); break;
+        }
+      }
+    }
     if (e && !st.walk && !st.tot && !o.nofig && ARBEIT.has(e.aktion)) { const d = Wd.dinge.find(x => x.id === e.objekt), p = d ? P(d.x + d.b / 2, d.y + d.t / 2, (d.z || 0) + Math.min(d.hoehe || 1, 2) * .6) : head || P(...P3(st.pos));
       wirkung(ctx, p[0], p[1], e.aktion, Math.max(14, k * 1.2), d && d.farbe); }
     if (st.gefahr && !st.tot) { const gp = P3(st.gefahr.pos || st.pos), g = P(gp[0], gp[1], gp[2]), pul = 1 + .25 * Math.sin(performance.now() / 180);
@@ -24307,13 +24333,15 @@ const SIMS = (() => {
     }
     function info(st) {
       const c = V.card || {}, e = st.e, w = (e && e.werte) || c.werte || {}, kat = KAT[(e || {}).kat] || KAT.warten;
-      $b(".smw-st").innerHTML = `<i class="smw-dot ${c.status === "laeuft" ? (c.denkt ? "think" : "on") : ""}"></i>${E(clock(st.T))}${d.zr ? "" : ` · ${E(stTxt(c))}`}`;
+      setHtml($b(".smw-st"), `<i class="smw-dot ${c.status === "laeuft" ? (c.denkt ? "think" : "on") : ""}"></i><span>${E(clock(st.T))}${d.zr ? "" : ` · ${E(stTxt(c))}`}</span>`);
       const bars = (c.gefuehle !== undefined ? `<span class="smw-vals${c.gefuehle ? "" : " off"}" title="${c.gefuehle ? "Gefühlswerte (die KI sieht sie)" : "Nur gemessen, die KI sieht diese Werte nicht"}">${[["energie", "E"], ["langeweile", "L"], ["neugier", "N"], ["stimmung", "S"]].map(([k, n]) => `<span title="${k}: ${w[k] ?? "–"}"><b>${n}</b><i style="--v:${(w[k] ?? 0)}%"></i></span>`).join("")}</span>` : "")
         + (Object.keys(c.inventar || {}).length || (!d.zr && c.status !== "fertig") ? `<button class="smw-inv" data-s="rucksack" title="Rucksack öffnen und bearbeiten (was die KI bei sich trägt)">🎒 ${Object.keys(c.inventar || {}).length ? E(Object.entries(c.inventar).map(([k, v]) => v + " " + k).join(" · ")) : "leer"}</button>` : "")
         + (c.spielwerte ? `<span class="smw-vals rpg" title="Spielwerte (die KI sieht sie)">${[["hunger", "Hunger", "#ffb74d"], ["leben", "Leben", "#ff5c7a"], ["verteidigung", "Verteidigung", "#5ce1e6"]].map(([k, n, col]) => `<span title="${n}: ${w[k] ?? "–"}"><b>${n.slice(0, 2)}</b><i style="--v:${(w[k] ?? 0)}%;--c:${col}"></i></span>`).join("")}</span>` : "");
-      $b(".smw-info").innerHTML = `<span class="smw-kat" style="--k:${kat[0]}">${E(kat[1])}</span><span class="smw-now">${E(e ? (st.walk ? "geht zu: " : "") + e.text : "startet …")}${e && e.aufgabe ? ` <small>für „${E(e.aufgabe)}“</small>` : ""}</span>${bars}
-        <small class="smw-meta">${E([c.charakter_n, c.welt_n, c.art_n, c.groesse ? c.groesse + " Blöcke" : "", (c.mitglieder || []).length ? `gemeinsame Welt (${c.mitglieder.length + 1})` : "", c.gehirn === "regeln" ? "Regel-KI" : (c.modell || "Sprachmodell")].filter(Boolean).join(" · "))}</small>`;
+      setHtml($b(".smw-info"), `<span class="smw-kat" style="--k:${kat[0]}">${E(kat[1])}</span><span class="smw-now">${E(e ? (st.walk ? "geht zu: " : "") + e.text : "startet …")}${e && e.aufgabe ? ` <small>für „${E(e.aufgabe)}“</small>` : ""}</span>${bars}
+        <small class="smw-meta">${E([c.charakter_n, c.welt_n, c.art_n, c.groesse ? c.groesse + " Blöcke" : "", (c.mitglieder || []).length ? `gemeinsame Welt (${c.mitglieder.length + 1})` : "", c.gehirn === "regeln" ? "Regel-KI" : (c.modell || "Sprachmodell")].filter(Boolean).join(" · "))}</small>`);
     }
+    /* Nur neu zeichnen, was sich geändert hat: sonst verschwinden Knöpfe (🎒) zwischen Antippen und Loslassen und der Tipp geht verloren */
+    function setHtml(el, h) { if (el._h !== h) { el._h = h; el.innerHTML = h; } }
     function text(T) {
       const f = d.filter || "alle", key = `${L.n}|${d.zr ? Math.floor(T) : "L"}|${f}`; if (key === V.logKey) return; V.logKey = key;
       const evs = L.all.filter(e => (!d.zr || e.t <= T) && (f === "alle" || (f === "wichtig" ? e.typ !== "aktion" : f === "gedanken" ? e.gedanke : true))).slice(-400);
@@ -24335,6 +24363,8 @@ const SIMS = (() => {
       if (d.zr) { if (V.play) { V.T += dt * d.speed; if (V.T >= tMax()) { V.T = tMax(); if (!V.card || V.card.status === "fertig") { V.play = false; seg(); } } } }
       else V.T = liveT();
       const st = stateAt(L, V.T);
+      /* Live: Meldungen oben verschwinden nach 12 echten Sekunden, auch wenn die Sim-Uhr steht (KI denkt nach) */
+      if (!d.zr && st.note) { const n = st.note; n._seen = n._seen || now; if (now - n._seen > 12000) st.note = null; }
       if (d.ansicht === "text") text(V.T); else (d.ansicht === "3d" ? draw3d : draw2d)(cv, L, st, d);
       if (d.zr) { const t1 = tMax(); scrub.max = t1; if (document.activeElement !== scrub) scrub.value = V.T; drawStrip(strip, L, V.T, 0, t1); $b(".smw-tt").textContent = `${clock(V.T)} / ${dauer(t1)}`; }
       if (!V.infoT || now - V.infoT > (d.zr && V.play ? 60 : 250)) { V.infoT = now; info(st); }
@@ -24350,7 +24380,7 @@ const SIMS = (() => {
       else if (s === "list") open(true, { tab: "laeuft" });
       else if (s === "pause" && V.card) { res(await post({ aktion: V.card.status === "pause" ? "weiter" : "pause", id: d.sid })); await loadCard(); seg(); }
       else if (s === "gott" || s === "rucksack") { if (d.zr) return; const P0 = $b(".smw-gott"), tab = s === "rucksack" ? "rucksack" : "welt";
-        if (!P0.hidden && V.gtab === tab) { P0.hidden = true; } else { V.gtab = tab; P0.hidden = false; gottUi(true); } seg(); }
+        if (!P0.hidden && V.gtab === tab) { P0.hidden = true; } else { V.gtab = tab; P0.hidden = false; $b(".smw-pick").hidden = true; gottUi(true); } seg(); }
     });
     /* ---------- Gott-Modus: von oben eingreifen, Rucksack bearbeiten ---------- */
     const gotte = async (was, ding, x = {}) => {
@@ -24968,7 +24998,8 @@ try { renderSheet(); } catch {}
   .smw-seg button + button { border-left: 1px solid var(--line); } .smw-seg button.on { color: var(--accent); background: rgba(var(--acc-rgb), .14); }
   .smw-b { background: transparent; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); padding: 2px 8px; font-size: 12px; cursor: pointer; min-width: 28px; }
   .smw-b:hover { color: var(--text); }
-  .smw-st { font: 12px var(--mono); color: var(--text); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .smw-st { font: 12px var(--mono); color: var(--text); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: 1 1 150px; min-width: 0; overflow: hidden; }
+  .smw-st > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }   /* feste Breite: „läuft“ ↔ „denkt …“ lässt die Leiste nicht mehr umbrechen (Bild sprang) */
   .smw-dot { width: 8px; height: 8px; border-radius: 50%; background: #5b6575; display: inline-block; flex: none; }
   .smw-dot.on { background: #5fd38d; box-shadow: 0 0 8px #5fd38d; } .smw-dot.think { background: #ffb547; box-shadow: 0 0 8px #ffb547; animation: smwp 1s infinite alternate; }
   @keyframes smwp { to { opacity: .35; } }
@@ -24993,7 +25024,7 @@ try { renderSheet(); } catch {}
   .smw-gb { color: #ffd54f; border-color: rgba(255,213,79,.45); } .smw-gb.on { color: #1a1300; background: #ffd54f; border-color: #ffd54f; }
   button.smw-inv { background: rgba(255,210,138,.08); border: 1px solid rgba(255,210,138,.35); border-radius: 999px; padding: 1px 9px; cursor: pointer; } button.smw-inv:hover { background: rgba(255,210,138,.2); }
   .smw-gott { position: absolute; left: 8px; right: 52px; bottom: 8px; max-height: calc(100% - 16px); overflow-y: auto; z-index: 4; padding: 8px 10px 10px; border-radius: 12px;
-    background: rgba(6,12,20,.95); border: 1px solid rgba(255,213,79,.45); box-shadow: 0 8px 30px rgba(0,0,0,.5), 0 0 18px rgba(255,213,79,.12); color: #e9f6ff; font-size: 12.5px; overscroll-behavior: contain; }
+    background: rgb(6,12,20); border: 1px solid rgba(255,213,79,.45); box-shadow: 0 8px 30px rgba(0,0,0,.5), 0 0 18px rgba(255,213,79,.12); color: #e9f6ff; font-size: 12.5px; overscroll-behavior: contain; }
   .smw-gh { display: flex; align-items: center; gap: 6px; position: sticky; top: -8px; background: rgba(6,12,20,.98); padding: 2px 0 6px; z-index: 1; } .smw-gh .sp { flex: 1; }
   .smw-gtip { margin: 2px 0 6px; color: #9fb7c9; font-size: 11.5px; line-height: 1.35; } .smw-gtip b { color: #ffd54f; font-weight: 600; }
   .smw-gl { font: 600 10.5px var(--mono); color: #ffd54f; text-transform: uppercase; letter-spacing: .06em; margin: 8px 0 4px; }
