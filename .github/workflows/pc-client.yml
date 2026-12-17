@@ -71,6 +71,8 @@ jobs:
         run: python tests/strix_test.py
       - name: "Discord-Bots (Musik, Spotify, Fragen, Rechte-Gruppen, devsven-Abgleich, Sprache)"
         run: python tests/discord_test.py
+      - name: "Discord-Automatik (Willkommen, Protokoll, Moderation, Geplant, Level, Hinweise, devsven-Abgleich, Sprache)"
+        run: python tests/discord_auto_test.py
       - name: WLAN-Sensor (RuView)
         run: python tests/ruview_test.py
       - name: Daten-Labor (Pandas, Tableau, Gephi)

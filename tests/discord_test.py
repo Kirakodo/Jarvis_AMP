@@ -245,6 +245,8 @@ async def main():
     a = await h.dc_frage(h._dc_bot(bid), "Hallo?", 111, "Gast", "k1", "Server", Mem(111))
     check("darf deine Gruppe" in a, "Ohne Recht Fragen -> abgelehnt")
     r = await h.tool_run("discord_einstellen", {"jarvis": "aus"}, ctx)
+    check(r.get("_needs_ok"), "Bot einstellen fragt vorher (Svens Regel: vor Änderungen Ja/Nein)")
+    r = await h.tool_run("discord_einstellen", {"jarvis": "aus"}, ctx, confirmed=True)
     check("Jarvis aus" in r.get("meldung", "") and h._dc_bot(bid)["jarvis"] is False, f"Werkzeug: Jarvis im Bot aus ({r.get('meldung')})")
     a = await h.dc_frage(h._dc_bot(bid), "Hallo?", 999, "Sven", "k1", "Server")
     check("ausgeschaltet" in a, "Jarvis aus -> auch Besitzer bekommt keine KI")
