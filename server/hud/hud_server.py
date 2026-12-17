@@ -74350,7 +74350,7 @@ def _dc_view(b: dict) -> dict:
             "geaendert": b.get("geaendert") or b.get("created") or 0, "quelle": b.get("quelle") or "jarvis",
             "frage_kanaele": b.get("frage_kanaele") or [], "standard_kanal": b.get("standard_kanal") or "",
             "bleiben_kanal": b.get("bleiben_kanal") or "", "status_text": b.get("status_text") or "",
-            "verifiziert_rolle": b.get("verifiziert_rolle") or "",
+            "verifiziert_rolle": b.get("verifiziert_rolle") or "", "rollen_sync": bool(b.get("rollen_sync")),
             "lautstaerke": int(b.get("lautstaerke") or 60), "app_id": b.get("app_id") or "", "avatar": b.get("avatar") or "",
             "nachrichten_intent": bool(b.get("nachrichten_intent")), "token_ende": "…" + str(b.get("token", ""))[-4:],
             "einladen": _dc_invite(b["app_id"]) if b.get("app_id") else "", "status": _dc_status(b["id"]), "fehler": r.get("fehler") or "",
@@ -75836,6 +75836,8 @@ async def _dc_befehl(c: dict) -> dict:
             r = await dc_aufraeumen(bid, str(c.get("kanal") or ""), int(c.get("anzahl") or 0), str(c.get("von") or "devsven.de"))
         elif a == "verifizieren_nachricht":
             r = await dc_verify_post(bid, str(c.get("kanal") or ""), str(c.get("text") or ""))
+        elif a == "rollen_sync":
+            r = await dc_rollen_sync(bid, von=str(c.get("von") or "devsven.de"))
         elif a == "verschieben":
             r = await dc_verschieben(bid, str(c.get("nutzer") or ""), str(c.get("kanal") or ""), str(c.get("von") or "devsven.de"))
         elif a == "loeschen":
@@ -75852,7 +75854,7 @@ async def _dc_befehl(c: dict) -> dict:
 async def _dc_auto_rollen() -> None:
     """devsven-Gruppe → Bot-Gruppe → Discord-Rolle automatisch vergeben (für verknüpfte Konten), dazu die Rolle „verifiziert“."""
     links = list(_dc_links().values())
-    if not links:
+    if not links and not any(b.get("rollen_sync") for b in _dc_bots()):
         return
     for b in _dc_bots():
         cl = (_dc_run.get(b["id"]) or {}).get("client")
@@ -75896,6 +75898,129 @@ async def _dc_auto_rollen() -> None:
                             event(f"Discord: {mem.display_name} bekommt {role.name} (devsven-Gruppe {ln.get('gruppe')})")
                         except Exception as exc:  # noqa: BLE001
                             print(f"[Discord] Auto-Rolle: {exc}", flush=True)
+        if b.get("rollen_sync"):
+            try:
+                await _dc_rollen_abgleich(b, cl)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Discord] Rollen-Sync: {exc!r}", flush=True)
+
+
+# --- Gruppen/Rollen-Sync (devsven.de → Discord) -------------------------------------------------------------------
+# Jede Bot-Gruppe, die an devsven-Gruppen gekoppelt ist, bekommt eine Discord-Rolle (vorhandene „Rolle geben“, sonst
+# gleichnamige Rolle, sonst wird sie ohne Rechte angelegt). Verknüpfte Konten bekommen genau die Rollen ihrer
+# devsven-Gruppe; Sync-Rollen anderer Gruppen und von getrennten Konten werden wieder entfernt. Andere Rollen bleiben.
+_dc_sync_stand: dict = {}
+
+
+def _dc_sync_gruppen(b: dict) -> list[dict]:
+    return [g for g in _dc_gruppen(b) if g["devsven_gruppen"]]
+
+
+async def _dc_sync_rolle(gu, g: dict, anlegen: bool):
+    """Discord-Rolle einer Bot-Gruppe auf einem Server: (Rolle, neu angelegt?)."""
+    rid = g["rolle_geben"]
+    role = gu.get_role(int(rid)) if rid.isdigit() else (_dc_role(gu, rid) if rid else None)
+    if not role:
+        role = next((r for r in gu.roles if not r.is_default() and not r.managed and _pc_norm(r.name) == _pc_norm(g["name"])), None)
+    if role or not anlegen:
+        return role, False
+    role = await gu.create_role(name=g["name"][:100], mentionable=False, hoist=False, reason="devsven.de: Gruppen-Sync")
+    return role, True
+
+
+async def _dc_rollen_abgleich(b: dict, cl, anlegen: bool = True) -> dict:
+    gl = _dc_sync_gruppen(b)
+    links = {str(x.get("discord_id")): x for x in _dc_links().values() if str(x.get("discord_id") or "").isdigit()}
+    gesehen = {str(x) for x in (_kv_get("discord_sync_gesehen", []) or [])}
+    st = {"neu": [], "gegeben": 0, "genommen": 0, "fehler": []}
+    neue_ids = {}
+    for gu in cl.guilds:
+        rollen = {}
+        for g in gl:
+            try:
+                role, neu = await _dc_sync_rolle(gu, g, anlegen)
+            except Exception as exc:  # noqa: BLE001
+                st["fehler"].append(f"{g['name']}: {str(exc)[:80]}")
+                continue
+            if role:
+                rollen[g["id"]] = role
+                if neu:
+                    st["neu"].append(role.name)
+                    event(f"Discord: Rolle „{role.name}“ für devsven-Gruppe angelegt ({gu.name})")
+                if g["rolle_geben"] != str(role.id) and g["id"] not in neue_ids:
+                    neue_ids[g["id"]] = str(role.id)
+        sync_ids = {r.id for r in rollen.values()}
+        for uid in set(links) | gesehen:
+            ln = links.get(uid)
+            dg = {str(ln.get("gruppe_id") or ""), _pc_norm(str(ln.get("gruppe") or ""))} - {""} if ln else set()
+            soll = {rollen[g["id"]].id for g in gl if g["id"] in rollen
+                    and dg & ({str(x) for x in g["devsven_gruppen"]} | {_pc_norm(x) for x in g["devsven_gruppen"]})}
+            key = (gu.id, uid)
+            if _dc_sync_stand.get(key) == (frozenset(soll), frozenset(sync_ids)):
+                continue
+            mem = gu.get_member(int(uid))
+            if mem is None:
+                try:
+                    mem = await gu.fetch_member(int(uid))
+                except Exception:  # noqa: BLE001 – nicht (mehr) auf dem Server
+                    mem = None
+            if not mem:
+                _dc_sync_stand[key] = (frozenset(soll), frozenset(sync_ids))
+                continue
+            hat = {r.id for r in mem.roles}
+            dazu = [gu.get_role(i) for i in soll - hat]
+            weg = [gu.get_role(i) for i in (sync_ids & hat) - soll]
+            try:
+                if dazu:
+                    await mem.add_roles(*[r for r in dazu if r], reason=f"devsven-Gruppe {ln.get('gruppe') if ln else '–'}")
+                    st["gegeben"] += len(dazu)
+                if weg:
+                    await mem.remove_roles(*[r for r in weg if r], reason="devsven.de: Gruppe geändert/Konto getrennt")
+                    st["genommen"] += len(weg)
+                if dazu or weg:
+                    event(f"Discord: {mem.display_name} Rollen abgeglichen (+{len(dazu)} −{len(weg)})")
+                _dc_sync_stand[key] = (frozenset(soll), frozenset(sync_ids))
+            except Exception as exc:  # noqa: BLE001
+                st["fehler"].append(f"{mem.display_name}: {str(exc)[:80]}")
+    _kv_set("discord_sync_gesehen", sorted(links))
+    if neue_ids:  # Rollen-ID in der Bot-Gruppe merken → geht beim nächsten Abgleich an devsven.de zurück
+        bl = _dc_bots()
+        lb = next((x for x in bl if x["id"] == b["id"]), None)
+        if lb:
+            lb["gruppen"] = [dict(g, rolle_geben=neue_ids.get(g["id"], g["rolle_geben"])) for g in _dc_gruppen(lb)]
+            lb["geaendert"] = time.time()
+            _dc_save_bots(bl)
+            b["gruppen"] = lb["gruppen"]
+    return st
+
+
+async def dc_rollen_sync(bot: str, von: str = "devsven.de") -> dict:
+    """Knopf „Gruppen synchronisieren“: einmal alles abgleichen und ab jetzt automatisch."""
+    b = _dc_bot(bot)
+    cl = (_dc_run.get(b["id"]) or {}).get("client") if b else None
+    if not b or not cl or _dc_status(b["id"]) != "online":
+        return {"fehler": "Bot ist nicht online."}
+    if not _dc_sync_gruppen(b):
+        return {"fehler": "Keine Bot-Gruppe ist mit einer devsven-Gruppe gekoppelt."}
+    if not b.get("rollen_sync"):
+        bl = _dc_bots()
+        lb = next((x for x in bl if x["id"] == b["id"]), None)
+        if lb:
+            lb.update(rollen_sync=True, geaendert=time.time())
+            _dc_save_bots(bl)
+            b = lb
+    _dc_sync_stand.clear()
+    st = await _dc_rollen_abgleich(b, cl)
+    t = f"Synchronisiert: {len(_dc_sync_gruppen(b))} Gruppen"
+    if st["neu"]:
+        t += ", neue Rollen: " + ", ".join(st["neu"][:10])
+    t += f", {st['gegeben']} vergeben, {st['genommen']} entfernt. Ab jetzt automatisch."
+    if st["fehler"]:
+        t += " Probleme: " + "; ".join(st["fehler"][:3]) + " (Bot-Rolle in Discord über die Gruppen-Rollen ziehen, Recht „Rollen verwalten“)."
+    event(f"Discord: Gruppen-Sync von {von}")
+    if st["fehler"] and not (st["gegeben"] or st["neu"] or st["genommen"]):
+        return {"fehler": t}
+    return {"ok": True, "meldung": t}
 
 
 async def _dc_verknuepfen(code: str, uid, name: str) -> str:
@@ -76025,7 +76150,8 @@ async def dc_add(token: str, name: str = "", rolle: str = "beides", persoenlichk
 
 
 DC_FELDER = ("name", "persoenlichkeit", "prefix", "standard_kanal", "rolle", "autostart", "jarvis", "lautstaerke", "frage_kanaele",
-             "gruppen", "standard_gruppe", "bleiben_kanal", "status_text", "verifiziert_rolle")
+             "gruppen", "standard_gruppe", "bleiben_kanal", "status_text", "verifiziert_rolle",
+             "rollen_sync")
 
 
 def _dc_apply(b: dict, d: dict) -> None:
@@ -76040,7 +76166,7 @@ def _dc_apply(b: dict, d: dict) -> None:
             b[k] = v if k != "prefix" else (v[:3] or "!")
     if d.get("rolle") in DC_ROLLEN:
         b["rolle"] = d["rolle"]
-    for k in ("autostart", "jarvis"):
+    for k in ("autostart", "jarvis", "rollen_sync"):  # rollen_sync: devsven-Gruppen → Discord-Rollen automatisch abgleichen
         if k in d:
             b[k] = bool(d[k]) if not isinstance(d[k], str) else d[k].lower() in ("1", "true", "ja", "an", "on")
     if "lautstaerke" in d:
