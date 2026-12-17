@@ -70,7 +70,9 @@ jobs:
       - name: "Sicherheitstests (Strix: Funde parsen, Behebungs-Prompt, Demo, Erlaubnis, Sprache)"
         run: python tests/strix_test.py
       - name: "Discord-Bots (Musik, Spotify, Fragen, Rechte-Gruppen, devsven-Abgleich, Sprache)"
-        run: python tests/discord_test.py
+        run: |
+          python -m pip install discord.py
+          python tests/discord_test.py
       - name: WLAN-Sensor (RuView)
         run: python tests/ruview_test.py
       - name: Daten-Labor (Pandas, Tableau, Gephi)
