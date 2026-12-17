@@ -28278,18 +28278,39 @@ const VIEWS = (() => {
    Wand-Ansichten, "Zuletzt offen" und "Als Fenster" laufen unverändert. Mitglieder tragen a.in = Gruppen-id, Gruppen a.hub.
    Sprache: "Öffne Labore", "Öffne die Server", "Öffne virtuelle Geräte" … (Gruppenname). Letzte Funktion je Gruppe: localStorage jarvis.hub.last. */
 const HUB = (() => {
+  /* Sven (17.12.): einmal logisch neu sortiert, höchstens 4 neue Gruppen (neu: Sicherheit, Kamera, Kommunikation;
+     "Virtuelle Geräte" heißt jetzt "Simulieren" und nimmt Standort + Simulationen dazu). */
   const DEF = [
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
     { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
     { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "cterm"], say: ["server", "meine server"] },
-    { id: "g-vm", n: "Virtuelle Geräte", i: "i-pc", g: "tools", hub: ["android", "windows", "linux"], say: ["virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
     { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "knoten", "r1", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
-    { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["daten", "re", "sx", "sim", "deepfake", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
-    { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "maildesign"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
+    { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "sx", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
+    { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
+    { id: "g-kamera", n: "Kamera", i: "i-cam", g: "tools", hub: ["camwin", "mimik", "vrules", "vxwin"], menu: true, noName: true, say: ["kamera-gruppe", "kamera-werkzeuge", "kamera-funktionen", "kamerawerkzeuge"] },
+    { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["dcb", "maildesign"], say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
+    { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["daten", "re", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
+    { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
     { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
   ];
+  /* Kamera-Funktionen (bisher nur über die Kamera-Kachel/Sprache) als Menüpunkte der Gruppe Kamera.
+     Mimik nur, wenn das Modul MIMIK da ist (Gesicht & Mimik). */
+  const CAM_ACTS = [
+    { id: "camwin", n: "Kamera-Fenster", i: "i-cam", run: () => CAMWIN.open() },
+    { id: "mimik", n: "Gesicht & Mimik", i: "i-user", need: () => typeof MIMIK !== "undefined", run: () => {
+        try { if (typeof ZOOM !== "undefined") ZOOM.open("camera"); } catch {}
+        Promise.resolve(MIMIK.load(true)).catch(() => {}).then(() => { MIMIK.panel(true); setTimeout(() => document.getElementById("mm-panel")?.scrollIntoView({ block: "center", behavior: "smooth" }), 300); }); } },
+    { id: "vrules", n: "Tätigkeiten", i: "i-think", run: () => CAMWIN.rules() },
+    { id: "vxwin", n: "Kamera-Analyse", i: "i-brain", run: () => VXWIN.open() },
+  ];
+  for (const c of CAM_ACTS) {
+    if (ACT(c.id) || (c.need && !c.need())) continue;
+    const at = ACTS.findIndex(a => a.id === "show");
+    ACTS.splice(at < 0 ? ACTS.length : at, 0, { id: c.id, n: c.n, i: c.i, g: "tools", m: c.id });
+  }
+  { const _ra = runAct; runAct = function (id) { const c = CAM_ACTS.find(c => c.id === id); if (c && ACT(id)) { try { c.run(); } catch (e) { toast("Geht gerade nicht: " + (e.message || e), "err"); } return; } return _ra.apply(this, arguments); }; }
   const LKEY = "jarvis.hub.last";
   const lastAll = () => { try { return JSON.parse(localStorage.getItem(LKEY) || "{}") || {}; } catch { return {}; } };
   const setLast = (hid, id) => { const a = lastAll(); if (a[hid] === id) return; a[hid] = id; try { localStorage.setItem(LKEY, JSON.stringify(a)); } catch {} };
@@ -28307,7 +28328,7 @@ const HUB = (() => {
       for (const id of ms) ACT(id).in = d.id;
     }
     // Werkzeuge in fester Reihenfolge: Gruppen wie in DEF (Weltblick steckt in Anzeige), Unbekanntes (neue Funktionen) dahinter
-    const ORD = ["cyber", "g-server", "g-vm", "g-geraete", "g-fern", "g-labor", "g-kreativ", "g-anzeige"];
+    const ORD = ["g-server", "g-geraete", "g-fern", "g-sicher", "g-vm", "g-kamera", "g-komm", "g-labor", "g-kreativ", "g-anzeige"];
     const tools = ACTS.filter(a => a.g === "tools"), rest = ACTS.filter(a => a.g !== "tools");
     const rank = a => { const i = ORD.indexOf(a.id); return i < 0 ? ORD.length : i; };
     const sorted = tools.map((a, i) => [a, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
@@ -28418,7 +28439,7 @@ const HUB = (() => {
   const nrm = s => String(s || "").toLowerCase().replace(/[„“"'‚‘.!?…]/g, "").replace(/\s+/g, " ").trim();
   function byName(t) {
     t = nrm(t).replace(/^(?:mir\s+)?(?:bitte\s+)?(?:das|die|den|der|meine|meinen)\s+/, "").replace(/[-\s]?(?:fenster|gruppe|bereich)$/, "").trim();
-    return ACTS.find(a => a.hub && members(a).length && (nrm(a.n) === t || (DEF.find(d => d.id === a.id)?.say || []).includes(t)));
+    return ACTS.find(a => { const d = DEF.find(d => d.id === a.id) || {}; return a.hub && members(a).length && ((!d.noName && nrm(a.n) === t) || (d.say || []).includes(t)); });
   }
   { const _ti = tryIntent;
     tryIntent = async function (text, full) {
