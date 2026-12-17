@@ -8271,28 +8271,75 @@ async def _vision_model_check() -> None:
     asyncio.create_task(later())
 
 
-async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: int = 2500, local_only: bool = False) -> tuple[str, str]:
-    """Bild beschreiben: zuerst lokales Bild-Modell (falls eingetragen), sonst externes Modell (nicht bei local_only)."""
-    s = {"vision_model": await _vision_model()}
-    b64 = base64.b64encode(raw).decode()
-    if s.get("vision_model"):
-        try:
-            async with httpx.AsyncClient(timeout=240.0) as c:
-                r = await c.post(OLLAMA + "/api/chat", json={"model": s["vision_model"], "stream": False, "think": False,
-                                                             "messages": [{"role": "user", "content": prompt or _VISION_PROMPT, "images": [b64]}]})
-            r.raise_for_status()
-            txt = _strip_think(r.json().get("message", {}).get("content", ""))
-            if len(txt) > 20:
-                return txt, "lokal:" + s["vision_model"]
-        except Exception as exc:  # noqa: BLE001
-            print(f"Lokales Bild-Modell: {exc}", flush=True)
+# Sven (17.12.): ein kleines Bild brauchte über 5 Minuten. Ursachen: das lokale Bild-Modell (CPU) bekam das Bild in voller
+# Größe (bis 2000 px = tausende Bild-Tokens), lief immer zuerst (auch wenn Claude in der KI-Reihenfolge vorne steht),
+# ohne Grenze für die Antwortlänge und bis 4 Minuten, bevor die externe KI drankam. Jetzt: Bild verkleinert,
+# KI-Reihenfolge gilt, Antwortlänge begrenzt, kürzere Wartezeit, gleiche Bilder aus dem Zwischenspeicher.
+VISION_PX_LOCAL = max(256, int(os.environ.get("JARVIS_VISION_PX", "1024") or 1024))  # lokales Bild-Modell (CPU)
+VISION_PX_DETAIL = max(VISION_PX_LOCAL, int(os.environ.get("JARVIS_VISION_PX_TEXT", "1600") or 1600))  # Text abschreiben
+VISION_PX_EXT = 1568  # externe Bild-KIs verkleinern selbst auf ~1568 px, größere Bilder kosten nur Upload-Zeit
+VISION_LOCAL_TOKENS = max(100, int(os.environ.get("JARVIS_VISION_TOKENS", "700") or 700))
+_vision_memo: dict[str, tuple[float, str, str]] = {}
+
+
+def _vision_fit(raw: bytes, mime: str, px: int) -> tuple[bytes, str]:
+    """Bild für die Bild-KI auf höchstens px (lange Seite) verkleinern, richtig gedreht (EXIF). Ohne Pillow unverändert."""
+    try:
+        from PIL import Image, ImageOps  # noqa: PLC0415
+        im = Image.open(io.BytesIO(raw))
+        if max(im.size) <= px and mime in _WEB_IMG and im.getexif().get(0x0112, 1) == 1:
+            return raw, mime
+        im.seek(0)
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im.thumbnail((px, px))
+        out = io.BytesIO()
+        im.save(out, "JPEG", quality=85)
+        return out.getvalue(), "image/jpeg"
+    except Exception:  # noqa: BLE001
+        return raw, mime
+
+
+def _vision_local_first(local_only: bool) -> bool:
+    """Lokales Bild-Modell zuerst, wenn "lokal" in der KI-Reihenfolge vor allen eingerichteten externen KIs steht
+    (oder keine externe KI eingerichtet ist / nur lokal erlaubt)."""
     if local_only:
+        return True
+    s = _secrets_load()
+    ready = {c["provider"] for c in _ai_confs() if c.get("model")}
+    if not ready:
+        return True
+    for p in _ai_order_full(s):
+        if p == "lokal":
+            return "lokal" not in _ai_off(s)
+        if p in ready:
+            return False
+    return False
+
+
+async def _vision_local(model: str, raw: bytes, mime: str, prompt: str, max_tokens: int, detail: bool, timeout: float) -> str:
+    img, _m = await asyncio.to_thread(_vision_fit, raw, mime, VISION_PX_DETAIL if detail else VISION_PX_LOCAL)
+    body = {"model": model, "stream": False, "think": False, "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "30m"),
+            "options": {"num_predict": min(max_tokens, VISION_LOCAL_TOKENS * (3 if detail else 1)), "temperature": 0.2},
+            "messages": [{"role": "user", "content": prompt, "images": [base64.b64encode(img).decode()]}]}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0)) as c:
+            r = await c.post(OLLAMA + "/api/chat", json=body)
+        r.raise_for_status()
+        return _strip_think(r.json().get("message", {}).get("content", ""))
+    except Exception as exc:  # noqa: BLE001
+        print(f"Lokales Bild-Modell ({model}): {type(exc).__name__} {exc}", flush=True)
+        return ""
+
+
+async def _vision_external(raw: bytes, mime: str, prompt: str, max_tokens: int) -> tuple[str, str]:
+    confs = [c for c in _ai_confs() if c.get("model")]
+    if not confs:
         return "", ""
-    for conf in _ai_confs():
-        if not conf["model"]:
-            continue
+    img, mime = await asyncio.to_thread(_vision_fit, raw, mime, VISION_PX_EXT)
+    b64 = base64.b64encode(img).decode()
+    for conf in confs:
         body = {"model": conf["model"], "max_tokens": max_tokens, "messages": [{"role": "user", "content": [
-            {"type": "text", "text": prompt or _VISION_PROMPT}, {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]}]}
+            {"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]}]}
         try:
             async with httpx.AsyncClient(timeout=120.0) as c:
                 r = await c.post(conf["url"] + "/chat/completions", json=body, headers=_ai_headers(conf))
@@ -8306,6 +8353,40 @@ async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: i
         except Exception as exc:  # noqa: BLE001
             print(f"Bild extern {conf['provider']}: {exc}", flush=True)
     return "", ""
+
+
+async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: int = 2500, local_only: bool = False,
+                          detail: bool = False) -> tuple[str, str]:
+    """Bild beschreiben. Reihenfolge wie die KI-Reihenfolge (Standard: externe KI zuerst, lokales Bild-Modell als Ersatz);
+    local_only = nur lokal. detail = Text abschreiben (Bild weniger stark verkleinern)."""
+    prompt = prompt or _VISION_PROMPT
+    key = _hashlib.sha1(raw + prompt.encode("utf-8") + (b"L" if local_only else b"")).hexdigest()
+    hit = _vision_memo.get(key)
+    if hit and time.time() - hit[0] < 1800:
+        return hit[1], hit[2]
+    t0 = time.time()
+    vm = await _vision_model()
+    local_first = _vision_local_first(local_only)
+    txt, how = "", ""
+    if vm and local_first:
+        # Mit externer KI als Ersatz nicht ewig auf die CPU warten
+        has_ext = not local_only and any(c.get("model") for c in _ai_confs())
+        t = await _vision_local(vm, raw, mime, prompt, max_tokens, detail, 90.0 if has_ext else 300.0)
+        if len(t) > 20:
+            txt, how = t, "lokal:" + vm
+    if not txt and not local_only:
+        txt, how = await _vision_external(raw, mime, prompt, max_tokens)
+    if not txt and vm and not local_first:
+        t = await _vision_local(vm, raw, mime, prompt, max_tokens, detail, 300.0)
+        if len(t) > 20:
+            txt, how = t, "lokal:" + vm
+    if txt:
+        print(f"Bild erkannt über {how} in {time.time() - t0:.1f} s", flush=True)
+        if len(_vision_memo) > 64:
+            for k in sorted(_vision_memo, key=lambda k: _vision_memo[k][0])[:16]:
+                _vision_memo.pop(k, None)
+        _vision_memo[key] = (time.time(), txt, how)
+    return txt, how
 
 
 SCAN_MAX_PAGES = int(os.environ.get("JARVIS_SCAN_PAGES", "300"))
@@ -8381,7 +8462,7 @@ async def _scan_page(img: bytes, mime: str) -> tuple[str, str]:
             img, mime = conv, "image/jpeg"
     txt, how = ("", "")
     if mime in _WEB_IMG:
-        txt, how = await vision_describe(img, mime, _SCAN_PROMPT, 4000)
+        txt, how = await vision_describe(img, mime, _SCAN_PROMPT, 4000, detail=True)
     if not txt:
         txt = await asyncio.to_thread(_ocr_bytes, img, ".jpg" if mime == "image/jpeg" else ".png")
         how = "Texterkennung" if txt else ""
@@ -8682,6 +8763,81 @@ _MEDIA_MIME = {".mp3": "audio/mp3", ".wav": "audio/wav", ".m4a": "audio/aac", ".
                ".mov": "video/mov", ".mkv": "video/x-matroska", ".avi": "video/avi", ".3gp": "video/3gpp"}
 
 
+MEDIA_FRAMES = max(4, min(16, int(os.environ.get("JARVIS_VIDEO_FRAMES", "8") or 8)))
+
+
+def _media_frames(path: Path, dauer: float, n: int, width: int = 448) -> list[bytes]:
+    """n Standbilder gleichmäßig über das Video (je ein schneller Sprung, nicht das ganze Video dekodieren)."""
+    out: list[bytes] = []
+    for i in range(n):
+        t = dauer * (i + 0.5) / n if dauer > 0 else i * 2.0
+        fr = _df_frames(path, t, 0.5, 1, width)
+        if fr:
+            out.append(fr[0])
+    return out
+
+
+def _media_transcribe(path: Path, limit_s: int = 1800) -> str:
+    """Gesprochenes aus Ton/Video mit dem lokalen Whisper abschreiben (Sprache automatisch), höchstens limit_s Sekunden."""
+    exe = _ffmpeg()
+    if not exe:
+        return ""
+    pr = _subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-i", str(path), "-t", str(limit_s), "-vn", "-ac", "1",
+                          "-ar", "16000", "-f", "s16le", "-"], capture_output=True, timeout=600)
+    pcm = pr.stdout or b""
+    if len(pcm) < 16000:
+        return ""
+    x = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+    with _stt_lock:
+        segs, _ = _stt_get().transcribe(x, beam_size=1, vad_filter=True, condition_on_previous_text=False)
+        return " ".join(sg.text.strip() for sg in segs).strip()
+
+
+async def _media_local(path: Path, kind: str) -> tuple[str, str]:
+    """Video/Audio ohne Gemini: Standbilder als ein Bildbogen an die Bild-KI (ein Aufruf statt vieler), Ton per Whisper.
+    Beides läuft gleichzeitig."""
+    info = await asyncio.to_thread(df_probe, path) if _ffmpeg() else {}
+    if not info:
+        return "", ""
+    hows: list[str] = []
+
+    async def bilder() -> str:
+        if not info.get("video"):
+            return ""
+        frames = await asyncio.to_thread(_media_frames, path, float(info.get("dauer") or 0), MEDIA_FRAMES)
+        if not frames:
+            return ""
+        d = float(info.get("dauer") or 0)
+        labels = [f"{int(d * (i + 0.5) / len(frames)) // 60}:{int(d * (i + 0.5) / len(frames)) % 60:02d}" for i in range(len(frames))]
+        sheet = await asyncio.to_thread(_df_sheet, frames, labels, 4)
+        txt, how = await vision_describe(sheet, "image/jpeg", (
+            "Das ist ein Bildbogen mit Standbildern aus einem Video (nummeriert, mit Zeit). Beschreibe auf Deutsch in höchstens "
+            "120 Wörtern, was im Video passiert (Personen, Ort, Handlung, Ablauf). Steht Text im Bild, gib ihn unter „Text:“ wieder."),
+            max_tokens=600)
+        if txt:
+            hows.append(f"Standbilder ({how})")
+        return txt
+
+    async def ton() -> str:
+        if not info.get("audio"):
+            return ""
+        _file_step(f"{kind}: Ton wird abgeschrieben")
+        try:
+            txt = await asyncio.to_thread(_media_transcribe, path)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Medien] Abschrift fehlgeschlagen: {exc}", flush=True)
+            return ""
+        if txt:
+            hows.append("Abschrift (Whisper)")
+        return txt
+
+    desc, abschrift = await asyncio.gather(bilder(), ton())
+    d = float(info.get("dauer") or 0)
+    head = f"{kind}, {int(d) // 60}:{int(d) % 60:02d} min" if d else kind
+    parts = [head] + ([desc] if desc else []) + ([f"Abschrift: {abschrift}"] if abschrift else [])
+    return ("\n\n".join(parts), f"{kind} ({' + '.join(hows)})") if (desc or abschrift) else ("", "")
+
+
 async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
     ext = path.suffix.lower()
     raw = path.read_bytes()
@@ -8739,7 +8895,8 @@ async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
         return (txt, how) if txt else ("", "gescanntes PDF: keine Bild-KI erreichbar (externe KI oder Bild-Modell einrichten)")
     if ext in IMG_EXT:
         mime = mime if mime.startswith("image/") else (_mimetypes.guess_type(name)[0] or "image/jpeg")
-        ocr = await asyncio.to_thread(_ocr, path)
+        _file_step("Bild wird angesehen")
+        ocr_task = asyncio.create_task(asyncio.to_thread(_ocr, path))  # Texterkennung läuft parallel zur Bild-KI
         img, img_mime = raw, mime
         if mime not in _WEB_IMG:
             conv = await asyncio.to_thread(_img_to_jpeg, raw)
@@ -8761,14 +8918,23 @@ async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
         else:  # z. B. HEIC ohne Pillow: Gemini kann es direkt
             desc = await _gemini_file_text(raw, "image/heic" if ext in (".heic", ".heif") else mime, vprompt)
             how = "Gemini" if desc else ""
+        try:
+            ocr = await asyncio.wait_for(ocr_task, timeout=60)
+        except Exception:  # noqa: BLE001
+            ocr = ""
         txt = ((meta_line + "\n\n" if meta_line else "") + desc + (f"\n\nErkannter Text: {ocr}" if ocr and ocr not in desc else "")).strip()
         return txt, " + ".join(x for x in (f"Bild ({how})" if how else "", "Texterkennung" if ocr else "") if x) or "Bild ohne Beschreibung"
     if ext in MEDIA_EXT:
         kind = "Video" if _MEDIA_MIME.get(ext, "").startswith("video") else "Audio"
+        _file_step(f"{kind} wird angesehen")
         txt = await _gemini_file_text(raw, _MEDIA_MIME.get(ext, mime), (
             f"Dies ist eine {kind}-Datei. Schreib zuerst eine kurze Beschreibung (worum geht es, wer spricht, was ist zu sehen), "
-            "dann unter „Abschrift:“ alles Gesprochene wörtlich auf Deutsch bzw. in der Originalsprache."))
-        return txt, f"{kind} (Gemini)" if txt else f"{kind}: braucht einen Gemini-Schlüssel (Einstellungen → Alle Geräte), höchstens 18 MB"
+            "dann unter „Abschrift:“ alles Gesprochene wörtlich auf Deutsch bzw. in der Originalsprache.")) if len(raw) <= 18 * 1048576 else ""
+        if txt:
+            return txt, f"{kind} (Gemini)"
+        # Ohne Gemini (oder zu groß): selbst ansehen und abhören (Standbilder als Bildbogen + Whisper)
+        txt, how = await _media_local(path, kind)
+        return (txt, how) if txt else ("", f"{kind}: nicht lesbar (ffmpeg fehlt oder keine Bild-KI erreichbar)")
     if _looks_text(raw):
         return _decode(raw), "text (erkannt)"
     if mime in ("application/pdf",) or mime.startswith(("image/", "audio/", "video/")):
@@ -8906,14 +9072,19 @@ async def _file_finish(f: dict, text: str, how: str) -> None:
         summary = (r.get("text") or "").strip()
     elif text:
         summary = text[:300]
-    if f.get("learned", 1):
-        _file_step("Jarvis lernt den Inhalt")
-        _file_learn(f, text, summary)
-        if text:
-            await _file_facts(f, text)
     st = "fertig" if text else "kein Text"
+    # Sofort "fertig" (Chat und Aufgaben können die Datei nutzen), Lernen ins Gedächtnis läuft danach im Hintergrund
     _q("UPDATE files SET status=?, how=?, summary=?, chars=? WHERE id=?", (st, how, summary[:1000], len(text), fid))
     emit("files", {"id": fid, "name": f["name"], "status": st, "summary": summary[:200]})
+    if f.get("learned", 1):
+        _file_learn(f, text, summary)
+        if text:
+            async def facts() -> None:
+                try:
+                    await _file_facts(f, text)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[Datei] Fakten aus {f['name']}: {exc}", flush=True)
+            asyncio.create_task(facts())
 
 
 def _os_replace(src: Path, dst: Path) -> None:
@@ -15842,7 +16013,7 @@ def _vx_json(txt: str) -> dict:
 
 async def vx_read(raw: bytes, mime: str, mode: str, cam_name: str = "") -> dict:
     mode = mode if mode in _VX_READ_PROMPTS else "text"
-    txt, how = await vision_describe(raw, mime, _VX_READ_PROMPTS[mode], max_tokens=700, local_only=_vx_local())
+    txt, how = await vision_describe(raw, mime, _VX_READ_PROMPTS[mode], max_tokens=700, local_only=_vx_local(), detail=mode == "text")
     if not txt:
         return {"fehler": "Kein Bild-Modell erreichbar" + (" (nur lokal erlaubt)" if _vx_local() else "")}
     d = _vx_json(txt)
@@ -72021,7 +72192,7 @@ async def ue_file_input(sid: str, raw: bytes, fname: str, dev: str) -> dict:
         mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
         txt, _src = await vision_describe(raw, mime, "Schreibe ALLEN Text, der im Bild steht, genau ab (Schilder, Speisekarte, Briefe, "
                                           "Bildschirme). Nur den Text, Zeile für Zeile, ohne Erklärungen. Steht kein Text im Bild: (kein Text)",
-                                          max_tokens=1500)
+                                          max_tokens=1500, detail=True)
         txt = (txt or "").strip()
         if not txt or "(kein text)" in txt.lower():
             raise RuntimeError("Im Bild habe ich keinen Text gefunden.")
