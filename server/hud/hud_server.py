@@ -24450,6 +24450,10 @@ async def j_chat_stream(request: Request):
     while recent and recent[0]["role"] != "user":
         older.append(recent.pop(0))
     system = await _chat_context(recent, text, dev)
+    try:  # Bilder/Dateien, die im Gespräch angehängt wurden: Inhalt mitgeben (Sven, 17.12.: "Das Bild wurde nicht mitgeschickt")
+        system += await _conv_files_ctx(raw_hist, text)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Dateien im Gespräch: {exc}", flush=True)
     summ = (_kv_get("convsum:" + dev, {}) or {}) if st["summary"] else {}
     if older and st["summary"]:
         asyncio.create_task(_conv_update(dev, older))
@@ -80663,6 +80667,36 @@ _FB_HINT = (
     "Kommen danach die Antworten (\"Meine Antworten zum Fragebogen …\"), mach direkt mit der eigentlichen Aufgabe weiter.")
 _FB_ASK = _re.compile(r"\b(frage(n)?bogen\w*|fragenkatalog\w*|umfrage\w*|formular\w*|checkliste\w*|quiz|interview\w*|"
                       r"stell\w* mir (\w+ ){0,3}fragen|frag\w* mich|fragen (an mich|stellen|vorher)|zum (ankreuzen|ausfüllen|ausfuellen|anklicken))\b", _re.I)
+
+_R_FILE_REF = _re.compile(r"\b(bild\w*|foto\w*|screenshot\w*|aufnahme\w*|datei\w*|anhang\w*|angehängt\w*|dokument\w*|karte|zettel|brief\w*|"
+                         r"pdf|scan\w*|seite|liste|punkte|stellungnahme|analysier\w*|lies|beigefügt\w*|darauf|drauf|darin|drin)\b", _re.I)
+
+
+async def _conv_files_ctx(raw_hist: list, text: str) -> str:
+    """Im Gespräch angehängte Dateien (neueste zuerst, max. 3): ihr gelesener Inhalt für die KI.
+    Die neueste kommt immer mit, wenn sie in den letzten 6 Nachrichten hing; ältere nur, wenn die Frage auf eine Datei zeigt."""
+    ids: list[int] = []
+    n = len(raw_hist)
+    for i, m in enumerate(reversed(raw_hist)):
+        for x in (m.get("files") or []) if isinstance(m, dict) else []:
+            if str(x).isdigit() and int(x) not in ids and (i < 6 or _R_FILE_REF.search(text or "")):
+                ids.append(int(x))
+    out = []
+    for fid in ids[:3]:
+        f = None
+        for _ in range(20):  # Bild wird evtl. gerade noch gelesen (kurz nach dem Hochladen)
+            f = _q("SELECT * FROM files WHERE id=?", (fid,), one=True)
+            if not f or f["status"] != "verarbeite":
+                break
+            await asyncio.sleep(1.5)
+        if not f:
+            continue
+        body = (await _file_text(f)).strip() if f["status"] != "verarbeite" else ""
+        out.append(f"Datei „{f['name']}“:\n" + (_doc_pick(body, text)[:6000] if body else "(wird noch gelesen, Inhalt folgt gleich)"))
+    if not out:
+        return ""
+    return ("\n\nDer Nutzer hat in diesem Gespräch diese Dateien/Bilder angehängt. Du SIEHST ihren Inhalt hier (aus dem Bild gelesen); "
+            "sag nie, es sei kein Bild mitgeschickt worden:\n\n" + "\n\n".join(out))
 
 _fb_prev_chat_context = _chat_context
 

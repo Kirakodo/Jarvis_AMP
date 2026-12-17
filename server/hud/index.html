@@ -13652,7 +13652,7 @@ const ASSIST = {
   async chat(bot, el, box, ctl) {
     ctl = ctl || abortCtl || new AbortController(); ctl.mode = "stream";
     const msgs = history.filter(m => !m.error && !m.greet && (m.role === "user" || m.role === "assistant")).slice(-40)
-      .map(m => ({ role: m.role, content: histContent(m), ts: m.ts || 0 }));
+      .map(m => ({ role: m.role, content: histContent(m), ts: m.ts || 0, ...(m.files && m.files.length ? { files: m.files.map(f => f.id) } : {}) }));
     let r;
     try {
       r = await fetch("/j/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ctl.signal,

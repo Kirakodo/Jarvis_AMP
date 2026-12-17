@@ -126,6 +126,13 @@ def run(c):
     proc = [m for m in seen if "einzelner Gedanke" in str(m[0].get("content", ""))]
     check(proc and "Krankheitsbild" in proc[-1][0]["content"], "auch das Lesen der Datei kennt das Gespräch")
 
+    # 4) Spätere Frage "Analysiere erstmal das Bild": der Chat bekommt den Inhalt des früher angehängten Bildes
+    hist = [{"role": "user", "content": "Hilf mir … das beigefügte Bild", "files": [fid]}, {"role": "assistant", "content": "Gern."},
+            {"role": "user", "content": "Analysiere erstmal das Bild"}]
+    ctx = asyncio.new_event_loop().run_until_complete(h._conv_files_ctx(hist, "Analysiere erstmal das Bild"))
+    check("karte.txt" in ctx and "Haushalt" in ctx and "nie, es sei kein Bild" in ctx, f"Bild aus dem Gespräch im Chat-Kontext: {ctx[:120]!r}")
+    check(asyncio.new_event_loop().run_until_complete(h._conv_files_ctx([{"role": "user", "content": "Hallo"}], "Hallo")) == "", "ohne Anhang nichts")
+
     # ohne Gespräch bleibt alles wie bisher
     t2 = c.post("/j/tasks", json={"text": "", "files": [fid], "messages": []}).json()
     check(t2.get("text", "").startswith("Lies die Dateien") and not any(x["kind"] == "zusammenführen" for x in t2.get("thoughts", [])),
