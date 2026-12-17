@@ -10238,7 +10238,7 @@ const DSV = {
   row(s) {
     const cls = s.ok == null ? "" : !s.ok ? "bad" : s.warn ? "pending" : "ok";
     const by = {}; (s.sub || []).forEach(x => (by[x.bereich || "Prüfungen"] = by[x.bereich || "Prüfungen"] || []).push(x));
-    const sub = Object.entries(by).map(([b, xs]) => `<div class="sys-sub dsv-sub"><b>${escapeHtml(b)}</b>${xs.map(x => `<span title="${escapeHtml(x.msg || "")}"><i class="dot ${x.off ? "" : !x.ok ? "bad" : x.warn ? "pending" : "ok"}"></i>${escapeHtml(x.name)}<em>${escapeHtml(x.msg || "")}</em></span>`).join("")}</div>`).join("");
+    const sub = Object.entries(by).map(([b, xs]) => `<div class="sys-sub dsv-sub"><b>${escapeHtml(b)}</b>${xs.map(x => `<span title="${escapeHtml((x.msg || "") + " · geprüft von " + (x.quelle === "jarvis" ? "Jarvis" : "devsven.de"))}"><i class="dot ${x.off ? "" : !x.ok ? "bad" : x.warn ? "pending" : "ok"}"></i>${escapeHtml(x.name)}<em>${escapeHtml(x.msg || "")}</em></span>`).join("")}</div>`).join("");
     const L = s.links || {}, a = (u, t) => u ? `<a href="${escapeHtml(u)}" target="_blank" rel="noopener">${t}</a>` : "";
     return `<div class="site-row dsv-row" data-dsv-app="${escapeHtml(s.app_id)}"><span class="dot ${cls}"></span>
     <span>${s.url ? `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${escapeHtml(s.name)}</a>` : escapeHtml(s.name)}

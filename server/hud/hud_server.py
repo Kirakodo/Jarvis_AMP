@@ -11934,6 +11934,7 @@ def _dsv_app_msg(a: dict) -> str:
 def _dsv_store(sid: str, j: dict) -> None:
     old = _dsv_cache.get(sid) or {}
     _dsv_cache[sid] = {"ts": time.time(), "apps": j.get("apps") or [], "pruefungen": j.get("pruefungen") or old.get("pruefungen") or [],
+                       "adsense_pub": j.get("adsense_pub") or old.get("adsense_pub") or "",
                        "arten": j.get("arten") or old.get("arten") or {}, "standard": j.get("standard") or old.get("standard") or {},
                        "db_apps": j.get("db_apps") or old.get("db_apps") or {}}
 
@@ -11972,15 +11973,241 @@ def _dsv_alarms(x: dict) -> None:
         alarm_clear(f"sys:{key}")
 
 
+# Sven (17.12.): Jarvis prüft selbst. Nur Datenbank und Werbe-/Login-Schalter (stehen in der App-DB auf Strato) kommen von devsven.
+DSV_OWN = ("online", "api", "ssl", "werbung_web", "adstxt", "login", "github", "store")
+_DSV_RANG = {"aus": 0, "ok": 1, "warn": 2, "err": 3}
+
+
+def _dsv_abs(base: str, pfad: str) -> str:
+    if not pfad:
+        return ""
+    if _re.match(r"^https?://", pfad, _re.I):
+        return pfad
+    return base.rstrip("/") + "/" + pfad.lstrip("/")
+
+
+async def _dsv_own_checks(a: dict, pub: str = "", dsv_checks: dict | None = None) -> dict:
+    """Prüft eine App von Jarvis aus (wie apps_ueberwachung.php, gleiche Texte). Rückgabe {key: [status, text]}."""
+    an = set(a.get("pruefungen") or [])
+    dc = dsv_checks or {}
+    r: dict[str, list] = {}
+    url = a.get("url") or ""
+    ms = None
+    page = None
+    wartung = False
+    hdr = {"User-Agent": "Mozilla/5.0 (Jarvis App-Ueberwachung)"}
+    async with httpx.AsyncClient(timeout=12, follow_redirects=True, headers=hdr) as c:
+        async def get(u, **kw):
+            try:
+                t0 = time.perf_counter()
+                resp = await c.get(u, **kw)
+                return resp.status_code, resp.text[:600000], int((time.perf_counter() - t0) * 1000), ""
+            except Exception as exc:  # noqa: BLE001
+                return 0, "", 0, _err_name(exc)
+
+        if "online" in an:
+            if not url:
+                r["online"] = ["warn", "keine Adresse eingetragen"]
+            else:
+                code, body, ms, err = await get(url)
+                page = (code, body)
+                if 200 <= code < 400:
+                    r["online"] = ["warn" if ms > 3000 else "ok", f"{code} · {ms} ms" + (" (langsam)" if ms > 3000 else "")]
+                elif code == 503:
+                    r["online"], wartung = ["warn", "503 · Wartung an?"], True
+                elif code == 0:
+                    r["online"], ms = ["err", "keine Antwort" + (f" ({err})" if err else "")], None
+                else:
+                    r["online"] = ["err", f"Code {code}"]
+        if "api" in an:
+            u = _dsv_abs(url, a.get("api_url") or "")
+            if not u:
+                r["api"] = ["warn", "keine Health-Adresse eingetragen"]
+            else:
+                code, _b, t, _e = await get(u)
+                r["api"] = ["warn", "Wartung an (503)"] if code == 503 and wartung else (["ok", f"{code} · {t} ms"] if 200 <= code < 300 else ["err", f"Code {code}" if code else "keine Antwort"])
+        if "ssl" in an:
+            host = _urlparse(url).hostname if url else None
+            if not host:
+                r["ssl"] = ["warn", "keine Adresse"]
+            else:
+                try:
+                    d = await asyncio.to_thread(_ssl_days, host, 443)
+                    if d is None:
+                        r["ssl"] = ["err", "Zertifikat nicht lesbar"]
+                    else:
+                        t = int(d)
+                        r["ssl"] = ["ok" if t >= 14 else "warn" if t >= 1 else "err", f"noch {t} Tage" if t >= 0 else "abgelaufen"]
+                except Exception as exc:  # noqa: BLE001
+                    r["ssl"] = ["err", "Zertifikat ungültig" if "CERTIFICATE" in str(exc).upper() else "Zertifikat nicht lesbar"]
+        if "werbung_web" in an:
+            alt = dc.get("werbung_web") or ["", ""]
+            if "in der App aus" in alt[1] or "lädt per Skript" in alt[1]:
+                r["werbung_web"] = list(alt)          # kommt aus der App-DB, das weiß nur devsven
+            else:
+                u = _dsv_abs(url, a.get("werbe_seite") or "") or url
+                if not u:
+                    r["werbung_web"] = ["warn", "keine Seite eingetragen"]
+                else:
+                    body = page[1] if page and u == url else (await get(u))[1]
+                    r["werbung_web"] = ["ok", "AdSense-Code auf der Seite"] if _re.search(r"adsbygoogle|pagead2\.googlesyndication\.com", body, _re.I) \
+                        else ["warn", "kein Werbe-Code auf der Seite gefunden"]
+        if "adstxt" in an:
+            host = _urlparse(url).hostname if url else ""
+            u = a.get("adstxt_url") or (f"https://{host}/ads.txt" if host else "")
+            if not u:
+                r["adstxt"] = ["warn", "keine Adresse"]
+            else:
+                code, body, _t, _e = await get(u)
+                if code == 503 and wartung:
+                    r["adstxt"] = ["warn", "Wartung an (503)"]
+                elif code != 200:
+                    r["adstxt"] = ["err", f"{u.rsplit('/', 1)[-1]} fehlt (Code {code})"]
+                elif pub and pub.lower() in body.lower():
+                    r["adstxt"] = ["ok", f"Eintrag passt ({pub})"]
+                elif not pub and "google.com" in body.lower():
+                    r["adstxt"] = ["ok", "Google-Eintrag vorhanden"]
+                else:
+                    r["adstxt"] = ["warn", "Datei da, aber ohne " + (pub or "Google-Eintrag")]
+        if "login" in an:
+            alt = dc.get("login") or ["", ""]
+            if alt[0] == "aus" or "Client-ID fehlt" in alt[1]:
+                r["login"] = list(alt)
+            elif not a.get("login_url"):
+                r["login"] = ["warn", "keine Rückruf-Adresse eingetragen"]
+            else:
+                code = (await get(a["login_url"]))[0]
+                r["login"] = ["warn", "Wartung an (503)"] if code == 503 and wartung else (["ok", f"Rückruf erreichbar ({code})"] if 0 < code < 500 and code != 404
+                                                                                          else ["err", "Rückruf " + (f"Code {code}" if code else "nicht erreichbar")])
+        if "github" in an:
+            repo = a.get("github") or ""
+            if not repo:
+                r["github"] = ["warn", "kein Repo eingetragen"]
+            else:
+                gh = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+                tok = _secrets_load().get("github_token")
+                if tok:
+                    gh["Authorization"] = f"Bearer {tok}"
+                code, body, _t, _e = await get(f"https://api.github.com/repos/{repo}/actions/runs?per_page=1", headers=gh)
+                try:
+                    run = (_json.loads(body).get("workflow_runs") or [None])[0] if code == 200 else None
+                except Exception:  # noqa: BLE001
+                    run = None
+                if code in (401, 403, 404):
+                    r["github"] = ["warn", "kein Zugriff (GitHub-Token in Jarvis?)"]
+                elif code != 200:
+                    r["github"] = ["warn", "GitHub nicht erreichbar"]
+                elif not run:
+                    r["github"] = ["aus", "noch keine Builds"]
+                else:
+                    rc, rb, _t, _e = await get(f"https://api.github.com/repos/{repo}/releases/latest", headers=gh)
+                    try:
+                        tag = _json.loads(rb).get("tag_name", "") if rc == 200 else ""
+                    except Exception:  # noqa: BLE001
+                        tag = ""
+                    try:
+                        wann = time.time() - _dt.datetime.fromisoformat(str(run.get("updated_at")).replace("Z", "+00:00")).timestamp()
+                        wann_t = "gerade eben" if wann < 90 else f"vor {round(wann / 60)} Min" if wann < 3600 else f"vor {round(wann / 3600)} Std" if wann < 172800 else f"vor {round(wann / 86400)} Tagen"
+                    except Exception:  # noqa: BLE001
+                        wann_t = ""
+                    zus = (f" · {tag}" if tag else "") + (f" · {wann_t}" if wann_t else "")
+                    if run.get("status") != "completed":
+                        r["github"] = ["ok", "läuft gerade" + zus]
+                    elif run.get("conclusion") == "success":
+                        r["github"] = ["ok", "grün" + zus]
+                    elif run.get("conclusion") in ("cancelled", "skipped"):
+                        r["github"] = ["warn", "abgebrochen" + zus]
+                    else:
+                        r["github"] = ["err", "fehlgeschlagen" + zus]
+        if "store" in an:
+            pkg = a.get("store") or ""
+            if not pkg:
+                r["store"] = ["warn", "kein Paket eingetragen"]
+            else:
+                code = (await get(f"https://play.google.com/store/apps/details?id={_urlquote(pkg)}&hl=de"))[0]
+                r["store"] = ["ok", "im Play Store"] if code == 200 else (["warn", "nicht (öffentlich) im Store"] if code == 404 else ["warn", "Store nicht erreichbar"])
+    r["_ms"] = ms
+    return r
+
+
+async def _dsv_own(x: dict, apps: list, pub: str, dsv_ok: bool) -> list:
+    """Eigene Prüfung je App, DB/Werbung-App von devsven übernehmen, Ergebnis wie devsven-„letzte“ + Quelle je Prüfung."""
+    async def one(a: dict) -> dict:
+        a = dict(a)
+        old = {c["key"]: [c["status"], c["text"]] for c in ((a.get("letzte") or {}).get("checks") or [])}
+        names = {c["key"]: (c["name"], c.get("bereich", "")) for c in ((a.get("letzte") or {}).get("checks") or [])}
+        try:
+            own = await asyncio.wait_for(_dsv_own_checks(a, pub, old), timeout=60)
+        except Exception as exc:  # noqa: BLE001
+            own = {"_ms": None}
+            print(f"App-Prüfung {a.get('name')}: {exc}", flush=True)
+        ms = own.pop("_ms", None)
+        checks = []
+        for k in a.get("pruefungen") or []:
+            if k in own:
+                st, txt, src = own[k][0], own[k][1], "jarvis"
+            elif k in old:
+                st, txt, src = old[k][0], old[k][1], "devsven"
+                if not dsv_ok:
+                    st, txt = ("warn" if st != "aus" else st), txt + " (Stand devsven, gerade nicht erreichbar)"
+            else:
+                st, txt, src = ("warn", "devsven nicht erreichbar", "devsven") if not dsv_ok else ("", "noch nicht geprüft", "devsven")
+            nm, ber = names.get(k) or _DSV_NAMES.get(k, (k, ""))
+            checks.append({"key": k, "name": nm, "bereich": ber, "status": st, "text": txt, "quelle": src})
+        ges = "ok"
+        for c in checks:
+            if c["status"] in _DSV_RANG and _DSV_RANG[c["status"]] > _DSV_RANG[ges]:
+                ges = c["status"]
+        a["letzte"] = {"zeit": int(time.time()), "gesamt": ges, "ms": ms, "checks": checks, "von": "jarvis"}
+        sid = f"{x['id']}:{a['id']}"
+        er = next((c["status"] for c in checks if c["key"] == "online"), None) or next((c["status"] for c in checks if c["key"] == "api"), None) or ges
+        _q("INSERT INTO system_checks(ts, sid, ok, ms, err) VALUES(?, ?, ?, ?, ?)", (time.time(), sid, int(er != "err"), ms or 0,
+                                                                                  "" if er != "err" else _dsv_app_msg(a)[:200]))
+        return a
+    return list(await asyncio.gather(*(one(a) for a in apps)))
+
+
+_DSV_NAMES = {"online": ("Webseite", "Erreichbarkeit"), "api": ("API", "Erreichbarkeit"), "db": ("Datenbank", "Erreichbarkeit"), "ssl": ("SSL", "Erreichbarkeit"),
+              "werbung_web": ("Werbung Web", "Werbung"), "werbung_app": ("Werbung App", "Werbung"), "adstxt": ("ads.txt", "Werbung"),
+              "login": ("Google-Login", "Anmeldung"), "github": ("GitHub-Build", "Technik"), "store": ("Play Store", "Technik")}
+
+
 async def _chk_devsven(x: dict) -> dict:
-    j = await _dsv_call(x, "liste", alt=1)
-    _dsv_store(x["id"], j)
-    apps = j.get("apps") or []
+    dsv_err = ""
+    try:
+        j = await _dsv_call(x, "liste")   # App-Liste + letzter Stand (DB-Werte, Werbung/Login an?)
+        _dsv_store(x["id"], j)
+    except Exception as exc:  # noqa: BLE001
+        dsv_err = str(exc) if isinstance(exc, DsvError) else _err_name(exc)
+        c = _dsv_cache.get(x["id"])
+        if not c or not c.get("apps"):
+            raise
+        j = c
+    apps = await _dsv_own(x, j.get("apps") or [], str(j.get("adsense_pub") or (_dsv_cache.get(x["id"]) or {}).get("adsense_pub") or ""), not dsv_err)
+    if not dsv_err:
+        # Ergebnisse an devsven geben: dort kommen DB + Werbung App dazu, Verlauf in /Interface/Apps läuft weiter (Sven 17.12.)
+        own = {a["id"]: {"ms": a["letzte"].get("ms"), "checks": {c["key"]: [c["status"], c["text"]] for c in a["letzte"]["checks"] if c["quelle"] == "jarvis"}}
+               for a in apps}
+        try:
+            back = {b["id"]: b for b in (await _dsv_call(x, "ergebnisse", ergebnisse=own)).get("apps") or []}
+            for i, a in enumerate(apps):
+                b = back.get(a["id"])
+                if b and b.get("letzte"):
+                    src = {c["key"]: c["quelle"] for c in a["letzte"]["checks"]}
+                    for c in b["letzte"].get("checks") or []:
+                        c["quelle"] = src.get(c["key"], "devsven")
+                    b["letzte"]["von"] = "jarvis"
+                    apps[i] = b
+        except Exception as exc:  # noqa: BLE001
+            print(f"devsven Ergebnisse senden: {exc}", flush=True)
+    _dsv_cache[x["id"]]["apps"] = apps
     _dsv_learn(apps)
     subs = [{"name": a["name"][:40], "ok": _dsv_app_ok(a) is not False, "msg": _dsv_app_msg(a) or (a.get("letzte") or {}).get("gesamt", "")} for a in apps]
     bad = [s["name"] for s in subs if not s["ok"]]
-    # Die Verbindung selbst ist ok, gestörte Apps melden sich einzeln (eigene Zeilen + Alarme)
-    return {"ok": True, "sub": subs, "detail": f"{len(apps) - len(bad)}/{len(apps)} Apps ok" + (" · gestört: " + ", ".join(bad) if bad else "")}
+    # Jarvis prüft selbst. Die Zeile „devsven.de“ zeigt nur, ob DB-Werte von devsven kommen; gestörte Apps melden sich einzeln.
+    if dsv_err:
+        return {"ok": False, "sub": subs, "err": f"devsven.de nicht erreichbar ({dsv_err}), Apps prüft Jarvis trotzdem selbst"}
+    return {"ok": True, "sub": subs, "detail": f"{len(apps) - len(bad)}/{len(apps)} Apps ok" + (" · gestört: " + ", ".join(bad) if bad else "") + " · Jarvis prüft selbst"}
 
 
 _SYS_CHECKS = {"http": _chk_http, "json": _chk_json, "tcp": _chk_tcp, "amp": _chk_amp, "webdav": _chk_webdav, "devsven": _chk_devsven}
@@ -12005,7 +12232,7 @@ async def _sys_check(x: dict) -> dict:
     res = await _sys_run(x)
     st.update(res, ts=time.time())
     st["fails"] = 0 if res["ok"] else st["fails"] + 1
-    if x["type"] == "devsven" and res["ok"]:
+    if x["type"] == "devsven" and (_dsv_cache.get(sid) or {}).get("apps"):
         _dsv_alarms(x)
     if x["type"] in ("http", "json", "amp", "webdav") and not x.get("insecure"):
         u = _urlparse(_sys_http_url(x["url"]))
@@ -12097,10 +12324,15 @@ def _sys_overview() -> dict:
 def _dsv_item(x: dict, a: dict) -> dict:
     l = a.get("letzte") or {}
     subs = [{"name": c["name"], "ok": c["status"] != "err", "warn": c["status"] == "warn", "off": c["status"] == "aus", "msg": c["text"],
-             "bereich": c.get("bereich", "")} for c in l.get("checks") or []]
-    h24 = [h for h in a.get("h24") or [] if h[1]]
-    now = time.time()
-    hist = [[int(now - (len(a.get("h24") or []) - 1 - i) * 1800), (-1 if h[1] == "err" else 100)] for i, h in enumerate(a.get("h24") or []) if h[1]]
+             "bereich": c.get("bereich", ""), "quelle": c.get("quelle", "devsven")} for c in l.get("checks") or []]
+    rows = _q("SELECT ts, ok, ms FROM system_checks WHERE sid=? AND ts>? ORDER BY ts", (f"{x['id']}:{a['id']}", time.time() - 86400))
+    if rows:   # eigene Messungen von Jarvis
+        h24 = [[0, "ok" if r["ok"] else "err"] for r in rows]
+        hist = [[int(r["ts"]), (r["ms"] or 1) if r["ok"] else -1] for r in rows][-288:]
+    else:      # noch keine: Verlauf von devsven
+        h24 = [h for h in a.get("h24") or [] if h[1]]
+        now = time.time()
+        hist = [[int(now - (len(a.get("h24") or []) - 1 - i) * 1800), (-1 if h[1] == "err" else 100)] for i, h in enumerate(a.get("h24") or []) if h[1]]
     bad = [c["name"] for c in subs if not c["ok"]]
     warn = [c["name"] for c in subs if c["warn"]]
     return {"id": f"{x['id']}:{a['id']}", "app_id": a["id"], "dsv": x["id"], "name": a["name"], "type": "devsven_app",
