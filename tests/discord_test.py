@@ -331,7 +331,13 @@ async def main():
     check(g7.voice_client is None and h._dc_bot(bid)["bleiben_kanal"] == "", "24/7 aus: Bot bleibt draußen")
     h._dc_update(bid, {"rolle": "fragen"})
     r = await h.dc_play("x", bid)
-    check("nur für Fragen" in r.get("fehler", ""), "Fragen-Bot spielt keine Musik")
+    check("spielt keine Musik" in r.get("fehler", ""), "Text-Bot spielt keine Musik")
+    h._dc_update(bid, {"rolle": "system"})
+    r = await h.dc_play("x", bid)
+    check("spielt keine Musik" in r.get("fehler", "") and "System" in h._dc_view(h._dc_bot(bid))["rolle_text"], f"System-Bot spielt keine Musik: {r.get('fehler')}")
+    check(not h._dc_kann_fragen(h._dc_bot(bid)) and "/frage" not in h._dc_help(h._dc_bot(bid)), "System-Bot beantwortet keine KI-Fragen")
+    h._dc_update(bid, {"rolle": "musik"})
+    check(h._dc_kann_musik(h._dc_bot(bid)) and not h._dc_kann_fragen(h._dc_bot(bid)), "Musik-Bot: nur Musik")
     h._dc_update(bid, {"rolle": "beides"})
 
     # ---------- Gruppen/Rollen-Sync devsven.de → Discord ----------

@@ -74204,7 +74204,19 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
 DC_DIR = DATA_DIR / "discord"
 _DCG = "Discord"
 DC_API = "https://discord.com/api/v10"
-DC_ROLLEN = {"beides": "Musik + Fragen", "musik": "Musik", "fragen": "Fragen"}
+DC_ROLLEN = {"beides": "Alles", "musik": "Musik", "fragen": "Text", "system": "System"}  # Bot-Typ (fragen = Text: KI-Fragen)
+
+
+def _dc_kann_musik(b: dict) -> bool:
+    return (b.get("rolle") or "beides") in ("beides", "musik")
+
+
+def _dc_kann_fragen(b: dict) -> bool:
+    return (b.get("rolle") or "beides") in ("beides", "fragen")
+
+
+def _dc_typ_text(b: dict) -> str:
+    return {"musik": "nur für Musik", "fragen": "nur für Text und Fragen", "system": "der System-Bot (Rollen, Automatik, Verwaltung)"}.get(b.get("rolle") or "", "für alles")
 # Rechte für den Einladungs-Link: Kanäle sehen, schreiben, Links/Dateien, Verlauf, Reaktionen, Threads,
 # Slash-Befehle, Sprachkanal verbinden + sprechen + Sprachaktivität.
 DC_PERMS = sum(1 << b for b in (6, 10, 11, 13, 14, 15, 16, 18, 20, 21, 24, 25, 26, 28, 31, 38))  # + Nachrichten/Rollen verwalten, Mitglieder verschieben, Spitzname
@@ -74870,8 +74882,8 @@ async def dc_play(query: str, bot: str = "", server: str = "", kanal: str = "", 
     b = _dc_bot(bot)
     if not b:
         return {"fehler": "Es gibt noch keinen Discord-Bot. Leg einen an: „Öffne Discord-Bots“."}
-    if b.get("rolle") == "fragen":
-        return {"fehler": f"„{b.get('name')}“ ist nur für Fragen eingestellt. Stell die Aufgabe auf Musik um (Discord-Bots → Einstellungen)."}
+    if not _dc_kann_musik(b):
+        return {"fehler": f"„{b.get('name')}“ ist ein {DC_ROLLEN.get(b.get('rolle') or '', 'Text')}-Bot und spielt keine Musik. Nimm einen Musik-Bot oder stell den Typ um (Discord-Bots → Einstellungen)."}
     r = _dc_run.get(b["id"]) or {}
     cl = r.get("client")
     if r.get("status") != "online" or not cl:
@@ -75087,7 +75099,7 @@ async def _dc_message_cmd(b: dict, msg, text: str) -> str | None:
         rest = rest.strip()
     else:
         m = _DC_PLAY_NL.match(t)
-        if m and b.get("rolle") != "fragen":
+        if m and _dc_kann_musik(b):
             cmd, rest = "play", m.group(1)
         else:
             low = _pc_norm(t).strip(" !.")
@@ -75095,8 +75107,8 @@ async def _dc_message_cmd(b: dict, msg, text: str) -> str | None:
                 cmd, rest = low, ""
             else:
                 return None
-    if b.get("rolle") == "fragen" and cmd in ("play", "p", "spotify", "skip", "pause", "stop", "queue"):
-        return "Ich bin nur für Fragen da. 🙂"
+    if not _dc_kann_musik(b) and cmd in ("play", "p", "spotify", "skip", "pause", "stop", "queue"):
+        return f"Ich bin {_dc_typ_text(b)} da. 🙂"
     mus = _dc_stufe(b, msg.author, "musik")
     if cmd in ("play", "p", "spiel", "spiele", "spotify", "sp", "queue", "q", "np", "jetzt") and mus < 1:
         return "Musik darf deine Gruppe hier nicht."
@@ -75150,8 +75162,8 @@ def _dc_queue_text(b: dict, gid: int) -> str:
 
 def _dc_help(b: dict) -> str:
     pre = b.get("prefix") or "!"
-    mus = b.get("rolle") != "fragen"
-    fr = b.get("rolle") != "musik" and b.get("jarvis", True)
+    mus = _dc_kann_musik(b)
+    fr = _dc_kann_fragen(b) and b.get("jarvis", True)
     out = [f"**{b.get('name')}** – gebaut von Jarvis"]
     if mus:
         out += ["🎵 `/play <Lied | YouTube-Link | Spotify-Link | Radio-Stream>`", "🟢 `/spotify [playlist X | lieblingssongs | album X]` – leer = was gerade auf Spotify läuft",
@@ -75272,9 +75284,9 @@ def _dc_make_client(b: dict, discord, intents_msg: bool):
                     return await msg.reply(ans[:1990], mention_author=False)
                 if (msg.content or "").startswith(pre):
                     return
-            if bb.get("rolle") == "musik":
+            if not _dc_kann_fragen(bb):
                 if dm or mention:
-                    await msg.reply("Ich bin für Musik da: `/play <Lied>` oder `/hilfe`.", mention_author=False)
+                    await msg.reply("Ich bin für Musik da: `/play <Lied>` oder `/hilfe`." if _dc_kann_musik(bb) else f"Ich bin {_dc_typ_text(bb)} da: `/hilfe`.", mention_author=False)
                 return
             async with msg.channel.typing():
                 ans = await dc_frage(bb, text, msg.author.id, msg.author.display_name, f"{bid}:{msg.channel.id}", msg.guild.name if msg.guild else "Direktnachricht", msg.author)
@@ -75294,8 +75306,8 @@ def _dc_commands(cl, bid: str, discord, app_commands) -> None:
 
     async def _musik_ok(inter, stufe: int = 1) -> bool:
         b = bot_()
-        if b.get("rolle") == "fragen":
-            await inter.response.send_message("Ich bin nur für Fragen da. 🙂", ephemeral=True)
+        if not _dc_kann_musik(b):
+            await inter.response.send_message(f"Ich bin {_dc_typ_text(b)} da. 🙂", ephemeral=True)
             return False
         if _dc_stufe(b, inter.user, "musik") < stufe:
             await inter.response.send_message("Musik steuern darf deine Gruppe nicht." if stufe > 1 else "Musik darf deine Gruppe hier nicht.", ephemeral=True)
@@ -75371,8 +75383,8 @@ def _dc_commands(cl, bid: str, discord, app_commands) -> None:
     @tree.command(name="frage", description="Frag Jarvis etwas")
     async def frage(inter, text: str):
         b = bot_()
-        if b.get("rolle") == "musik":
-            return await inter.response.send_message("Ich bin nur für Musik da. 🙂", ephemeral=True)
+        if not _dc_kann_fragen(b):
+            return await inter.response.send_message(f"Ich bin {_dc_typ_text(b)} da. 🙂", ephemeral=True)
         await inter.response.defer(thinking=True)
         ans = await dc_frage(b, text, inter.user.id, inter.user.display_name, f"{bid}:{inter.channel_id}", inter.guild.name if inter.guild else "Direktnachricht", inter.user)
         parts = _dc_split(f"> {text[:300]}\n{ans}")
