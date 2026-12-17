@@ -74601,10 +74601,81 @@ async def _dc_spotify(q: str, von: str = "") -> tuple[list[dict], str]:
     raise RuntimeError(f"Auf Spotify habe ich nichts zu „{q}“ gefunden.")
 
 
+_dc_js: dict = {}
+
+
+def _dc_js_runtimes() -> dict:
+    """YouTube braucht seit yt-dlp 2025.11 eine JS-Laufzeit (Deno/Node) + yt-dlp-ejs, sonst fehlen die Tonspuren.
+    Einmal je Start: yt-dlp-ejs und Deno (pip-Paket „deno“) nachinstallieren, Node nehmen, wenn vorhanden."""
+    if "rt" in _dc_js:
+        return _dc_js["rt"]
+    rt: dict = {}
+    try:
+        import importlib.util as _iu  # noqa: PLC0415
+        need = [p for p, m in (("yt-dlp-ejs", "yt_dlp_ejs"), ("deno", "deno")) if not _iu.find_spec(m)]
+        if need and not _shutil.which("deno"):
+            r = _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", *need], capture_output=True, timeout=180,
+                                creationflags=0x08000000 if os.name == "nt" else 0)
+            if r.returncode != 0:
+                print(f"[Discord] JS-Laufzeit für YouTube: {r.stderr.decode('utf-8', 'replace')[-200:]}", flush=True)
+            import importlib  # noqa: PLC0415
+            importlib.invalidate_caches()
+        deno = _shutil.which("deno")
+        if not deno:
+            try:
+                import deno as _deno  # noqa: PLC0415
+                deno = _deno.find_deno_bin()
+            except Exception:  # noqa: BLE001
+                deno = ""
+        if deno:
+            rt["deno"] = {"path": str(deno)}
+        node = _shutil.which("node")
+        if node:
+            rt["node"] = {"path": node}
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] JS-Laufzeit für YouTube: {exc!r}", flush=True)
+    _dc_js["rt"] = rt
+    return rt
+
+
+def _dc_grund(exc: BaseException | str) -> str:
+    """Technische Fehler von yt-dlp/ffmpeg in einen verständlichen Grund übersetzen."""
+    t = _re.sub(r"\x1b\[[0-9;]*m", "", str(exc or "")).strip()
+    lo = t.lower()
+    if "confirm you" in lo and "bot" in lo or "sign in to confirm" in lo:
+        return ("YouTube blockt den Server (Bot-Prüfung „Sign in to confirm you're not a bot“). Abhilfe: YouTube-Cookies als "
+                f"cookies.txt nach {DC_DIR} legen.")
+    if "requested format is not available" in lo or "javascript runtime" in lo or "n challenge" in lo or "only images are available" in lo:
+        return "YouTube liefert keine Tonspur (JS-Laufzeit Deno/yt-dlp-ejs fehlt oder yt-dlp ist veraltet)."
+    if "ffmpeg" in lo and ("not found" in lo or "no such file" in lo or "fehlt" in lo):
+        return "ffmpeg fehlt auf dem Server."
+    if "http error 403" in lo or "403: forbidden" in lo:
+        return "Zugriff verweigert (HTTP 403), die Quelle sperrt den Server."
+    if "http error 429" in lo or "too many requests" in lo:
+        return "Zu viele Anfragen (HTTP 429), die Quelle bremst den Server aus."
+    if "private video" in lo or "video unavailable" in lo or "not available in your country" in lo:
+        return "Video nicht verfügbar (privat, gelöscht oder im Land gesperrt)."
+    if "yt-dlp ließ sich nicht installieren" in lo:
+        return t[:200]
+    if "timed out" in lo or "timeout" in lo or "name resolution" in lo or "getaddrinfo" in lo:
+        return "Keine Verbindung zur Quelle (Zeitüberschreitung/Netz)."
+    t = _re.sub(r"^(?:ERROR:\s*)?(?:\[[^\]]+\]\s*(?:[\w-]+:\s*)?)?", "", t)
+    return t[:200] or "unbekannter Fehler"
+
+
+class _DcNichtAbspielbar(RuntimeError):
+    def __init__(self, titel: str, grund: str):
+        super().__init__(f"Nicht abspielbar: {titel} – Grund: {grund}")
+        self.grund = grund
+
+
 def _dc_ytdlp_info(src: str, flat: bool = False) -> dict:
     yt = _fx_ytdlp()
     opts = {"format": "bestaudio/best", "quiet": True, "no_warnings": True, "noprogress": True, "socket_timeout": 20,
             "noplaylist": not flat, "default_search": "ytsearch"}
+    rt = _dc_js_runtimes()
+    if rt:
+        opts["js_runtimes"] = rt
     if flat:
         opts.update(extract_flat="in_playlist", playlistend=150)
     ck = DC_DIR / "cookies.txt"
@@ -74642,9 +74713,9 @@ def _dc_stream_sync(t: dict) -> dict:
     if src and _re.search(r"\.(mp3|aac|ogg|opus|m3u8?|pls|flac|wav)(\?|$)|/(stream|listen|live)\b|icecast|shoutcast|radio", src, _re.I) \
             and not _re.search(r"youtu|soundcloud|bandcamp|twitch|vimeo", src, _re.I):
         return {"stream": src, "headers": {}, "titel": t.get("titel") or src.rsplit("/", 1)[-1], "dauer": 0, "url": src}
-    tries = [src] if src else [f"ytsearch1:{t.get('suche')}", f"scsearch1:{t.get('suche')}"]
-    last = None
-    for s in tries:
+    tries = [("", src)] if src else [("YouTube", f"ytsearch1:{t.get('suche')}"), ("SoundCloud", f"scsearch1:{t.get('suche')}")]
+    gruende = []
+    for wo, s in tries:
         try:
             info = _dc_ytdlp_info(s)
             if info.get("entries"):
@@ -74653,9 +74724,12 @@ def _dc_stream_sync(t: dict) -> dict:
                 return {"stream": info["url"], "headers": info.get("http_headers") or {}, "titel": info.get("title") or t.get("titel") or "",
                         "dauer": info.get("duration") or t.get("dauer") or 0, "url": info.get("webpage_url") or s,
                         "bild": info.get("thumbnail") or t.get("bild") or "", "live": bool(info.get("is_live"))}
+            g = "nichts gefunden" if not info else "keine Stream-Adresse"
         except Exception as exc:  # noqa: BLE001
-            last = exc
-    raise RuntimeError(f"Nicht abspielbar: {t.get('titel') or t.get('suche') or src}" + (f" ({str(last)[:120]})" if last else ""))
+            print(f"[Discord] yt-dlp {wo or 'Link'}: {str(exc)[:300]}", flush=True)
+            g = _dc_grund(exc)
+        gruende.append(f"{wo}: {g}" if wo else g)
+    raise _DcNichtAbspielbar(t.get("titel") or t.get("suche") or src, "; ".join(gruende))
 
 
 # ---------------- Wiedergabe ----------------
@@ -74705,24 +74779,38 @@ async def _dc_play_next(p: dict, nachricht: bool = True) -> None:
     elif prev and p.get("loop") == "liste":
         p["queue"].append(prev)
     p["_skip"] = False
+    p["fehler"] = ""
+    fehlversuche = 0
     while p["queue"]:
         t = p["queue"].pop(0)
         try:
             info = await asyncio.to_thread(_dc_stream_sync, t)
+            t.update(titel=t.get("titel") if t.get("spotify") else (info.get("titel") or t.get("titel")), dauer=info.get("dauer") or t.get("dauer"),
+                     url=info.get("url") or t.get("url"), bild=t.get("bild") or info.get("bild") or "")
+            t["_info"] = info
+            p["cur"], p["t0"], p["pause_t"] = t, time.time(), 0.0
+            await _dc_start_source(p, vc, info, 0.0)
         except Exception as exc:  # noqa: BLE001
-            await _dc_say(p, f"⚠️ {str(exc)[:180]}")
+            p["cur"] = None
+            grund = exc.grund if isinstance(exc, _DcNichtAbspielbar) else _dc_grund(exc)
+            msg = str(exc) if isinstance(exc, _DcNichtAbspielbar) else f"Nicht abspielbar: {t.get('titel') or t.get('suche') or ''} – Grund: {grund}"
+            p["fehler"] = grund
+            print(f"[Discord] {msg}", flush=True)
+            fehlversuche += 1
+            await _dc_say(p, f"⚠️ {msg[:400]}")
+            if fehlversuche >= 3 and p["queue"]:  # Ursache liegt am Server (z. B. YouTube blockt): nicht die ganze Playlist durchprobieren
+                n = len(p["queue"])
+                p["queue"].clear()
+                await _dc_say(p, f"⏹️ 3 Titel hintereinander gingen nicht, ich höre auf ({n} weitere übersprungen).")
+                break
             continue
-        t.update(titel=t.get("titel") if t.get("spotify") else (info.get("titel") or t.get("titel")), dauer=info.get("dauer") or t.get("dauer"),
-                 url=info.get("url") or t.get("url"), bild=t.get("bild") or info.get("bild") or "")
-        t["_info"] = info
-        p["cur"], p["t0"], p["pause_t"] = t, time.time(), 0.0
-        await _dc_start_source(p, vc, info, 0.0)
         if nachricht:
             await _dc_np_msg(p)
         event(f"Discord: {t.get('titel')} auf {(_dc_bot(p['bid']) or {}).get('name', 'Bot')}")
         return
     p["cur"] = None
-    await _dc_say(p, "Warteschlange ist leer. Sag `/play` für mehr Musik.")
+    if not p.get("fehler"):
+        await _dc_say(p, "Warteschlange ist leer. Sag `/play` für mehr Musik.")
 
 
 async def _dc_start_source(p: dict, vc, info: dict, start: float) -> None:
@@ -74927,7 +75015,8 @@ async def dc_play(query: str, bot: str = "", server: str = "", kanal: str = "", 
     await _dc_play_next(p)
     cur = p.get("cur") or {}
     if not cur:
-        return {"fehler": f"„{was}“ ließ sich nicht abspielen."}
+        grund = str(p.get("fehler") or "")
+        return {"fehler": f"„{was}“ ließ sich nicht abspielen" + (f". Grund: {grund}"[:400] if grund else ".")}
     extra = f" (+{len(p['queue'])} weitere)" if p["queue"] else ""
     return {"ok": True, "meldung": f"Spiele {cur.get('titel') or was}{extra} auf „{b.get('name')}“ in {g.name} › {ch.name}.", "titel": cur.get("titel") or was}
 
@@ -75906,7 +75995,7 @@ async def _dc_befehl(c: dict) -> dict:
             r = {"fehler": "Unbekannter Befehl."}
     except Exception as exc:  # noqa: BLE001
         r = {"fehler": str(exc)[:200]}
-    return {"ok": not r.get("fehler"), "meldung": str(r.get("meldung") or r.get("fehler") or "")[:300]}
+    return {"ok": not r.get("fehler"), "meldung": str(r.get("meldung") or r.get("fehler") or "")[:500]}
 
 
 async def _dc_auto_rollen() -> None:
@@ -77080,6 +77169,783 @@ async def _t_kamera_versteckt(a, ctx):
     o = _mimik_opts()
     return {"meldung": "Gerade ist nichts versteckt." + ("" if o["versteckt"] else " Versteckte Dinge verfolgen ist aus.")
             + " Tipp: Gegenstände wie einen Würfel vorher in der Kamera anlernen (Lernen), Becher/Tasse kennt die Kamera schon."}
+
+
+# Standort simulieren (Sven, 17.12.): auf jedem Gerät mit Jarvis (PC, Handy-App) einen Ort oder eine Route vorgeben.
+# Das Gerät ist dann dort "per GPS": das HUD ersetzt navigator.geolocation durch die simulierte Position (Wetter, Radar,
+# Weltblick, Regalblick, /j/location …). Die Handy-App kann sie zusätzlich systemweit als Android-Standort setzen
+# ("App für simulierte Standorte" in den Entwickleroptionen), dann sehen auch andere Apps die Position.
+# - Orte: gespeichert mit Name, Adresse, lat/lon (Suche über OpenStreetMap Nominatim, oder Punkt auf der Karte, oder "lat, lon").
+# - Routen: Punkte auf der Karte, "von A über B nach C" (echter Fuß-/Rad-/Autoweg über routing.openstreetmap.de), auf dem Handy
+#   selbst gelaufen und aufgezeichnet, oder als GPX eingelesen. Abspielen mit Tempo (km/h) und Modus einmal|runde|hin_zurueck.
+# - Pro Gerät eine Simulation (kv geosim.geraete[dev]). Die Position wird aus Startzeit + Tempo berechnet (Server und HUD rechnen
+#   gleich), so läuft eine Route weiter, auch wenn das Fenster zu ist. Pause/Weiter/Tempo setzen den Anker neu.
+# - Gelernt (Orte, Routen) kommt ins Gedächtnis (fact_add, Quelle "Standort simulieren").
+# =====================================================================
+_GSG = "Standort simulieren"
+GS_TEMPO = {"gehen": 5.0, "laufen": 5.0, "spazieren": 4.0, "wandern": 4.5, "joggen": 10.0, "rennen": 12.0, "rad": 18.0, "fahrrad": 18.0,
+            "radfahren": 18.0, "auto": 50.0, "fahren": 50.0, "autobahn": 120.0}
+GS_MODI = {"einmal": "einmal bis zum Ziel", "runde": "im Kreis (Runde)", "hin_zurueck": "hin und zurück"}
+GS_PROFIL = {"fuss": "foot", "rad": "bike", "auto": "car"}
+GS_ROUTING = os.environ.get("JARVIS_GS_ROUTING", "https://routing.openstreetmap.de").rstrip("/")
+GS_MAX_PTS = 4000
+
+
+def _gs_load() -> dict:
+    d = _kv_get("geosim", {}) or {}
+    d.setdefault("orte", [])
+    d.setdefault("routen", [])
+    d.setdefault("geraete", {})
+    return d
+
+
+def _gs_save(d: dict) -> None:
+    _kv_set("geosim", d)
+
+
+def _gs_id(prefix: str) -> str:
+    return prefix + "-" + _secrets.token_hex(4)
+
+
+def _gs_dist(a, b) -> float:
+    """Abstand in Metern (Haversine)."""
+    la1, lo1, la2, lo2 = map(_math.radians, (a[0], a[1], b[0], b[1]))
+    h = _math.sin((la2 - la1) / 2) ** 2 + _math.cos(la1) * _math.cos(la2) * _math.sin((lo2 - lo1) / 2) ** 2
+    return 2 * 6371000.0 * _math.asin(min(1.0, _math.sqrt(h)))
+
+
+def _gs_len(pts: list) -> float:
+    return sum(_gs_dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1))
+
+
+def _gs_clean_pts(pts) -> list:
+    out = []
+    for p in (pts or [])[:GS_MAX_PTS * 3]:
+        try:
+            la, lo = float(p[0]), float(p[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if -90 <= la <= 90 and -180 <= lo <= 180 and not (la == 0 and lo == 0):
+            if not out or _gs_dist(out[-1], (la, lo)) > 0.5:
+                out.append([round(la, 6), round(lo, 6)])
+    if len(out) > GS_MAX_PTS:  # gleichmäßig ausdünnen, Start und Ziel bleiben
+        step = len(out) / GS_MAX_PTS
+        out = [out[int(i * step)] for i in range(GS_MAX_PTS - 1)] + [out[-1]]
+    return out
+
+
+def _gs_path(route: dict, modus: str) -> list:
+    pts = route.get("pts") or []
+    if modus == "runde" and len(pts) > 2 and _gs_dist(pts[0], pts[-1]) > 20:
+        return [*pts, pts[0]]
+    return pts
+
+
+def _gs_at(pts: list, d: float) -> tuple[float, float, float]:
+    """Punkt nach d Metern auf dem Pfad (lat, lon, Richtung in Grad)."""
+    if not pts:
+        return 0.0, 0.0, 0.0
+    if len(pts) == 1:
+        return pts[0][0], pts[0][1], 0.0
+    for i in range(len(pts) - 1):
+        a, b = pts[i], pts[i + 1]
+        s = _gs_dist(a, b)
+        if d <= s or i == len(pts) - 2:
+            f = 0.0 if s <= 0 else max(0.0, min(1.0, d / s))
+            y = _math.sin(_math.radians(b[1] - a[1])) * _math.cos(_math.radians(b[0]))
+            x = _math.cos(_math.radians(a[0])) * _math.sin(_math.radians(b[0])) - _math.sin(_math.radians(a[0])) * _math.cos(_math.radians(b[0])) * _math.cos(_math.radians(b[1] - a[1]))
+            return a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, (_math.degrees(_math.atan2(y, x)) + 360) % 360
+        d -= s
+    return pts[-1][0], pts[-1][1], 0.0
+
+
+def _gs_strecke(c: dict, now: float | None = None) -> float:
+    """Gelaufene Meter (ohne Runden-Umbruch) seit dem Start dieser Simulation."""
+    t = c.get("pause_t") or (now if now is not None else time.time())
+    return float(c.get("start_m") or 0) + max(0.0, float(c.get("kmh") or 0)) / 3.6 * max(0.0, t - float(c.get("t0") or t))
+
+
+def _gs_pos(c: dict | None, route: dict | None = None, now: float | None = None) -> dict | None:
+    """Aktuelle simulierte Position eines Geräts (oder None)."""
+    if not c or not c.get("an"):
+        return None
+    if c.get("art") != "route":
+        return {"lat": c["lat"], "lon": c["lon"], "label": c.get("label", ""), "kmh": 0, "richtung": 0, "fertig": False}
+    pts = _gs_path(route or {}, c.get("modus", "einmal"))
+    if not pts:
+        return None
+    total = _gs_len(pts)
+    d = _gs_strecke(c, now)
+    runde, fertig = 0, False
+    m = c.get("modus", "einmal")
+    if total <= 0:
+        d = 0.0
+    elif m == "runde":
+        runde, d = int(d // total), d % total
+    elif m == "hin_zurueck":
+        runde = int(d // (2 * total))
+        p = d % (2 * total)
+        d = p if p <= total else 2 * total - p
+    elif d >= total:
+        d, fertig = total, True
+    la, lo, rt = _gs_at(pts, d)
+    if m == "hin_zurueck" and (_gs_strecke(c, now) % (2 * total or 1)) > total:
+        rt = (rt + 180) % 360
+    return {"lat": round(la, 6), "lon": round(lo, 6), "label": (route or {}).get("name", ""), "kmh": 0 if (fertig or c.get("pause_t")) else c.get("kmh", 0),
+            "richtung": round(rt), "fertig": fertig, "pause": bool(c.get("pause_t")), "gelaufen_m": round(d), "gesamt_m": round(total), "runde": runde + 1}
+
+
+def _gs_route(d: dict, rid: str) -> dict | None:
+    return next((r for r in d["routen"] if r["id"] == rid), None)
+
+
+def _gs_find(items: list, q: str) -> dict | None:
+    q = _pc_norm(q or "").strip()
+    if not q:
+        return None
+    for it in items:
+        if _pc_norm(it.get("name", "")) == q or it.get("id") == q:
+            return it
+    hits = [it for it in items if q in _pc_norm(it.get("name", "")) or _pc_norm(it.get("name", "")) in q]
+    return hits[0] if len(hits) == 1 else (sorted(hits, key=lambda x: len(x.get("name", "")))[0] if hits else None)
+
+
+def _gs_known_devs() -> list[dict]:
+    known = _kv_get("devices_known", {}) or {}
+    now = time.time()
+    ids = set(_devices) | {k for k, v in known.items() if now - float(v.get("seen", 0) or 0) < 30 * 86400}
+    out = []
+    for k in ids:
+        if not _DEVICE_RE.match(k or "") or k in ("telefon", "discord", "sms", "ha"):
+            continue
+        seen = (_devices.get(k) or {}).get("seen") or (known.get(k) or {}).get("seen") or 0
+        out.append({"id": k, "name": _dev_name(k), "online": now - float(seen) < 60, "seen": seen,
+                    "art": "handy" if k.startswith("handy-") else "pc" if k.startswith("pc-") else "gerät"})
+    return sorted(out, key=lambda x: -float(x["seen"] or 0))
+
+
+def _gs_dev(name: str, ctx_dev: str = "") -> str:
+    """Gerät aus Sprache/Argument: leer/hier = das fragende Gerät, "handy"/"pc" = zuletzt gesehenes, sonst Name."""
+    n = _pc_norm(name or "").strip()
+    devs = _gs_known_devs()
+    ids = {d["id"] for d in devs}
+    if not n or n in ("hier", "dieses", "dieses gerät", "dieses geraet", "mein gerät", "ich", "mich"):
+        if ctx_dev in ids or (ctx_dev and _DEVICE_RE.match(ctx_dev) and ctx_dev not in ("?", "telefon", "discord", "sms", "ha")):
+            return ctx_dev
+        return next((d["id"] for d in devs if d["art"] == "handy"), devs[0]["id"] if devs else "")
+    if n in ids:
+        return n
+    for d in devs:
+        if _pc_norm(d["name"]) == n:
+            return d["id"]
+    for d in devs:
+        if n in _pc_norm(d["name"]) or _pc_norm(d["name"]) in n:
+            return d["id"]
+    if _re.search(r"handy|telefon|smartphone|app", n):
+        return next((d["id"] for d in devs if d["art"] == "handy"), "")
+    if _re.search(r"\bpc\b|computer|rechner|laptop|surface", n):
+        return next((d["id"] for d in devs if d["art"] == "pc"), "")
+    return ""
+
+
+async def _gs_geocode(q: str) -> dict | None:
+    """Ortsname, Adresse, gespeicherter Ort oder "lat, lon" -> {lat, lon, label}."""
+    q = str(q or "").strip()
+    if not q:
+        return None
+    m = _re.match(r"^\s*(-?\d{1,2}(?:[.,]\d+)?)\s*[,;/ ]\s*(-?\d{1,3}(?:[.,]\d+)?)\s*$", q)
+    if m:
+        la, lo = float(m.group(1).replace(",", ".")), float(m.group(2).replace(",", "."))
+        if -90 <= la <= 90 and -180 <= lo <= 180:
+            return {"lat": la, "lon": lo, "label": f"{la:.5f}, {lo:.5f}"}
+    o = _gs_find(_gs_load()["orte"], q)
+    if o:
+        return {"lat": o["lat"], "lon": o["lon"], "label": o["name"], "ort_id": o["id"]}
+    key = "gs_geo:" + _pc_norm(q)[:120]
+    hit = _kv_get(key)
+    if hit:
+        return hit
+    res = None
+    try:
+        wait = 1.1 - (time.time() - _GEO_LAST[0])
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _GEO_LAST[0] = time.time()
+        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": "JarvisHUD/1.0"}) as c:
+            r = await c.get("https://nominatim.openstreetmap.org/search", params={"q": q, "format": "jsonv2", "limit": 1, "accept-language": "de"})
+        j = r.json() if r.status_code == 200 else []
+        if j:
+            nm = str(j[0].get("display_name") or q)
+            res = {"lat": round(float(j[0]["lat"]), 6), "lon": round(float(j[0]["lon"]), 6), "label": ", ".join(nm.split(", ")[:3])}
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Standort] Suche „{q}“: {exc}", flush=True)
+    if not res:
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as c:
+                r = await c.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": q, "count": 1, "language": "de"})
+            j = (r.json() or {}).get("results") or []
+            if j:
+                res = {"lat": j[0]["latitude"], "lon": j[0]["longitude"], "label": j[0]["name"] + (", " + j[0]["country"] if j[0].get("country") else "")}
+        except Exception:  # noqa: BLE001
+            pass
+    if res:
+        _kv_set(key, res)
+    return res
+
+
+async def _gs_weg(pts: list, profil: str = "fuss") -> tuple[list, str]:
+    """Echten Weg zwischen den Punkten suchen (OSRM von routing.openstreetmap.de). Sonst gerade Linien."""
+    if profil not in GS_PROFIL or len(pts) < 2:
+        return pts, "gerade"
+    coords = ";".join(f"{p[1]:.6f},{p[0]:.6f}" for p in pts[:25])
+    try:
+        async with httpx.AsyncClient(timeout=20.0, headers={"User-Agent": "JarvisHUD/1.0"}) as c:
+            r = await c.get(f"{GS_ROUTING}/routed-{GS_PROFIL[profil]}/route/v1/driving/{coords}", params={"overview": "full", "geometries": "geojson"})
+        j = r.json() if r.status_code == 200 else {}
+        g = (((j.get("routes") or [{}])[0]).get("geometry") or {}).get("coordinates") or []
+        if len(g) >= 2:
+            return _gs_clean_pts([[p[1], p[0]] for p in g]), profil
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Standort] Weg suchen: {exc}", flush=True)
+    return pts, "gerade"
+
+
+def _gs_gpx(text: str) -> list:
+    pts = _re.findall(r"<(?:trkpt|rtept|wpt)\b[^>]*?\blat=[\"']([-\d.]+)[\"'][^>]*?\blon=[\"']([-\d.]+)[\"']", text or "")
+    pts += [(b, a) for a, b in _re.findall(r"<(?:trkpt|rtept|wpt)\b[^>]*?\blon=[\"']([-\d.]+)[\"'][^>]*?\blat=[\"']([-\d.]+)[\"']", text or "")]
+    return _gs_clean_pts([[float(a), float(b)] for a, b in pts])
+
+
+def _gs_learn(text: str, ref: str) -> None:
+    try:
+        fact_add(text, "fakt", source=_GSG, ref=ref, unique_ref=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Standort] Gedächtnis: {exc}", flush=True)
+
+
+def _gs_km(m: float) -> str:
+    return f"{m / 1000:.1f}".replace(".", ",") + " km" if m >= 1000 else f"{round(m)} m"
+
+
+def gs_ort_speichern(name: str, lat: float, lon: float, adresse: str = "") -> dict:
+    d = _gs_load()
+    name = (name or adresse or f"{lat:.4f}, {lon:.4f}").strip()[:60]
+    o = _gs_find(d["orte"], name)
+    if o and _pc_norm(o["name"]) == _pc_norm(name):
+        o.update({"lat": round(lat, 6), "lon": round(lon, 6), "adresse": adresse[:160] or o.get("adresse", "")})
+    else:
+        o = {"id": _gs_id("o"), "name": name, "lat": round(lat, 6), "lon": round(lon, 6), "adresse": adresse[:160], "created": time.time()}
+        d["orte"].append(o)
+    _gs_save(d)
+    _gs_learn(f"Gespeicherter Ort „{o['name']}“{': ' + o['adresse'] if o.get('adresse') and o['adresse'] != o['name'] else ''} "
+              f"(GPS {o['lat']:.5f}, {o['lon']:.5f}).", "geosim:ort:" + o["id"])
+    emit("geosim", {"was": "orte"})
+    return o
+
+
+def gs_route_speichern(name: str, pts: list, quelle: str = "karte", rid: str = "") -> dict:
+    pts = _gs_clean_pts(pts)
+    if len(pts) < 2:
+        raise ValueError("Eine Route braucht mindestens zwei Punkte.")
+    d = _gs_load()
+    r = _gs_route(d, rid) if rid else None
+    name = (name or "").strip()[:60] or f"Route {len(d['routen']) + 1}"
+    if not r:
+        old = _gs_find(d["routen"], name)
+        r = old if old and _pc_norm(old["name"]) == _pc_norm(name) else None
+    if not r:
+        r = {"id": _gs_id("r"), "created": time.time()}
+        d["routen"].append(r)
+    r.update({"name": name, "pts": pts, "m": round(_gs_len(pts)), "quelle": quelle})
+    _gs_save(d)
+    _gs_learn(f"Route „{name}“ ({_gs_km(r['m'])}, {quelle}) von GPS {pts[0][0]:.4f}, {pts[0][1]:.4f} nach {pts[-1][0]:.4f}, {pts[-1][1]:.4f}.",
+              "geosim:route:" + r["id"])
+    emit("geosim", {"was": "routen"})
+    return r
+
+
+def _gs_set(dev: str, c: dict | None) -> None:
+    d = _gs_load()
+    if c is None:
+        d["geraete"].pop(dev, None)
+    else:
+        d["geraete"][dev] = c
+    _gs_save(d)
+    emit("geosim", {"dev": dev})
+
+
+def gs_ort_setzen(dev: str, lat: float, lon: float, label: str = "", systemweit: bool | None = None) -> dict:
+    old = _gs_load()["geraete"].get(dev) or {}
+    c = {"an": True, "art": "ort", "lat": round(float(lat), 6), "lon": round(float(lon), 6), "label": (label or "")[:80], "t0": time.time(),
+         "systemweit": old.get("systemweit", False) if systemweit is None else bool(systemweit)}
+    _gs_set(dev, c)
+    return c
+
+
+def gs_route_starten(dev: str, rid: str, kmh: float = 5.0, modus: str = "einmal", systemweit: bool | None = None) -> dict:
+    d = _gs_load()
+    r = _gs_route(d, rid)
+    if not r:
+        raise ValueError("Route nicht gefunden.")
+    old = d["geraete"].get(dev) or {}
+    c = {"an": True, "art": "route", "route_id": rid, "kmh": max(0.5, min(300.0, float(kmh or 5))), "modus": modus if modus in GS_MODI else "einmal",
+         "t0": time.time(), "start_m": 0.0, "pause_t": 0, "systemweit": old.get("systemweit", False) if systemweit is None else bool(systemweit)}
+    _gs_set(dev, c)
+    return c
+
+
+def gs_pause(dev: str, an: bool) -> dict | None:
+    c = (_gs_load()["geraete"].get(dev) or {}).copy()
+    if not c.get("an") or c.get("art") != "route":
+        return None
+    now = time.time()
+    if an and not c.get("pause_t"):
+        c["pause_t"] = now
+    elif not an and c.get("pause_t"):
+        c["start_m"], c["t0"], c["pause_t"] = _gs_strecke(c, now), now, 0
+    _gs_set(dev, c)
+    return c
+
+
+def gs_tempo(dev: str, kmh: float) -> dict | None:
+    c = (_gs_load()["geraete"].get(dev) or {}).copy()
+    if not c.get("an") or c.get("art") != "route":
+        return None
+    now = time.time()
+    c["start_m"], c["t0"] = _gs_strecke(c, now), now
+    if c.get("pause_t"):
+        c["pause_t"] = now
+    c["kmh"] = max(0.5, min(300.0, float(kmh)))
+    _gs_set(dev, c)
+    return c
+
+
+def gs_aus(dev: str) -> bool:
+    had = bool((_gs_load()["geraete"].get(dev) or {}).get("an"))
+    _gs_set(dev, None)
+    return had
+
+
+def gs_me(dev: str) -> dict:
+    """Was das HUD dieses Geräts braucht: Einstellung + Route (das HUD rechnet die Position jede Sekunde selbst)."""
+    d = _gs_load()
+    c = d["geraete"].get(dev)
+    r = _gs_route(d, c.get("route_id", "")) if c and c.get("art") == "route" else None
+    if c and c.get("art") == "route" and not r:
+        c = None
+    out = {"an": bool(c and c.get("an")), "cfg": c, "now": time.time(), "pos": _gs_pos(c, r)}
+    if r:
+        out["route"] = {"id": r["id"], "name": r["name"], "pts": _gs_path(r, c.get("modus", "einmal"))}
+    return out
+
+
+def _gs_status_text(dev: str) -> str:
+    d = _gs_load()
+    c = d["geraete"].get(dev)
+    nm = _dev_name(dev)
+    if not c or not c.get("an"):
+        return f"Auf „{nm}“ ist keine Standort-Simulation an, es gilt der echte Standort."
+    r = _gs_route(d, c.get("route_id", "")) if c.get("art") == "route" else None
+    p = _gs_pos(c, r)
+    if not p:
+        return f"Auf „{nm}“ läuft eine Simulation, aber die Route fehlt."
+    if c.get("art") != "route":
+        wo = p["label"] or "%.4f, %.4f" % (p["lat"], p["lon"])
+        return f"„{nm}“ steht simuliert in {wo}."
+    kmh = ("%g" % float(c.get("kmh") or 0)).replace(".", ",")
+    zust = "ist angekommen" if p["fertig"] else "pausiert" if p["pause"] else f"läuft mit {kmh} km/h"
+    rd = f", Runde {p['runde']}" if c.get("modus") in ("runde", "hin_zurueck") and p["runde"] > 1 else ""
+    return f"„{nm}“ {zust} auf der Route „{p['label']}“: {_gs_km(p['gelaufen_m'])} von {_gs_km(p['gesamt_m'])}{rd}."
+
+
+def gs_overview() -> dict:
+    d = _gs_load()
+    ger = []
+    for dev, c in d["geraete"].items():
+        r = _gs_route(d, c.get("route_id", "")) if c.get("art") == "route" else None
+        ger.append({"id": dev, "name": _dev_name(dev), "cfg": c, "pos": _gs_pos(c, r), "text": _gs_status_text(dev)})
+    routen = [{k: v for k, v in r.items() if k != "pts"} | {"n": len(r.get("pts") or []), "start": (r.get("pts") or [[0, 0]])[0],
+               "ziel": (r.get("pts") or [[0, 0]])[-1]} for r in d["routen"]]
+    return {"orte": d["orte"], "routen": routen, "geraete": ger, "devs": _gs_known_devs(), "tempo": GS_TEMPO, "modi": GS_MODI,
+            "now": time.time(), "echt": _kv_get("location") or {}}
+
+
+# ---------- HTTP ----------
+@app.get("/j/geosim")
+async def geosim_get(request: Request):
+    return JSONResponse({**gs_overview(), "me": _device_id(request)}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/geosim/me")
+async def geosim_me(request: Request):
+    return JSONResponse(gs_me(_device_id(request)), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/geosim/route/{rid}")
+async def geosim_route(rid: str):
+    r = _gs_route(_gs_load(), rid)
+    return JSONResponse(r or {"fehler": "Route nicht gefunden."}, status_code=200 if r else 404)
+
+
+@app.get("/j/geosim/route/{rid}/gpx")
+async def geosim_gpx(rid: str):
+    r = _gs_route(_gs_load(), rid)
+    if not r:
+        return JSONResponse({"fehler": "Route nicht gefunden."}, status_code=404)
+    nm = _html.escape(r["name"])
+    body = "".join(f'<trkpt lat="{p[0]}" lon="{p[1]}"/>' for p in r["pts"])
+    gpx = (f'<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Jarvis" xmlns="http://www.topografix.com/GPX/1/1">'
+           f"<trk><name>{nm}</name><trkseg>{body}</trkseg></trk></gpx>\n")
+    fn = _re.sub(r"[^\w.-]+", "_", r["name"]) or "route"
+    return Response(gpx, media_type="application/gpx+xml", headers={"Content-Disposition": f'attachment; filename="{fn}.gpx"'})
+
+
+@app.post("/j/geosim")
+async def geosim_post(request: Request):
+    me = _device_id(request)
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    a = str(d.get("aktion") or "")
+    dev = str(d.get("geraet") or "") or me
+    if not _DEVICE_RE.match(dev):
+        return JSONResponse({"fehler": "Ungültiges Gerät."}, status_code=400)
+    sw = d.get("systemweit")
+    sw = None if sw is None else bool(sw)
+    try:
+        if a == "suchen":
+            g = await _gs_geocode(str(d.get("q") or ""))
+            return JSONResponse(g or {"fehler": "Nichts gefunden."})
+        if a == "ort_setzen":
+            if d.get("ort_id"):
+                o = next((x for x in _gs_load()["orte"] if x["id"] == d["ort_id"]), None)
+                if not o:
+                    return JSONResponse({"fehler": "Ort nicht gefunden."})
+                lat, lon, label = o["lat"], o["lon"], o["name"]
+            else:
+                lat, lon, label = float(d["lat"]), float(d["lon"]), str(d.get("label") or "")
+                if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                    raise ValueError
+            gs_ort_setzen(dev, lat, lon, label, sw)
+            return JSONResponse({"ok": True, "meldung": _gs_status_text(dev)})
+        if a == "route_starten":
+            gs_route_starten(dev, str(d.get("route_id") or ""), float(d.get("kmh") or 5), str(d.get("modus") or "einmal"), sw)
+            return JSONResponse({"ok": True, "meldung": _gs_status_text(dev)})
+        if a in ("pause", "weiter"):
+            ok = gs_pause(dev, a == "pause")
+            return JSONResponse({"ok": True, "meldung": _gs_status_text(dev)} if ok else {"fehler": "Hier läuft keine Route."})
+        if a == "tempo":
+            ok = gs_tempo(dev, float(d.get("kmh") or 5))
+            return JSONResponse({"ok": True, "meldung": _gs_status_text(dev)} if ok else {"fehler": "Hier läuft keine Route."})
+        if a == "systemweit":
+            c = (_gs_load()["geraete"].get(dev) or {}).copy()
+            if c:
+                c["systemweit"] = bool(sw)
+                _gs_set(dev, c)
+            return JSONResponse({"ok": True})
+        if a == "aus":
+            if dev == "alle":
+                for k in list(_gs_load()["geraete"]):
+                    gs_aus(k)
+                return JSONResponse({"ok": True, "meldung": "Alle Standort-Simulationen sind aus."})
+            gs_aus(dev)
+            return JSONResponse({"ok": True, "meldung": f"„{_dev_name(dev)}“ nutzt wieder den echten Standort."})
+        if a == "ort_speichern":
+            lat, lon = float(d["lat"]), float(d["lon"])
+            o = gs_ort_speichern(str(d.get("name") or ""), lat, lon, str(d.get("adresse") or ""))
+            return JSONResponse({"ok": True, "ort": o, "meldung": f"Ort „{o['name']}“ gespeichert."})
+        if a == "ort_loeschen":
+            g = _gs_load()
+            g["orte"] = [x for x in g["orte"] if x["id"] != d.get("id")]
+            _gs_save(g)
+            return JSONResponse({"ok": True, "meldung": "Ort entfernt (im Gedächtnis bleibt er)."})
+        if a in ("route_speichern", "route_weg"):
+            pts = _gs_clean_pts(d.get("pts") or [])
+            profil = str(d.get("weg") or "gerade")
+            if a == "route_weg" or profil in GS_PROFIL:
+                pts, profil = await _gs_weg(pts, profil)
+            if a == "route_weg":
+                return JSONResponse({"ok": True, "pts": pts, "weg": profil, "m": round(_gs_len(pts))})
+            r = gs_route_speichern(str(d.get("name") or ""), pts, str(d.get("quelle") or ("weg: " + profil if profil != "gerade" else "karte")), str(d.get("id") or ""))
+            return JSONResponse({"ok": True, "route": {k: v for k, v in r.items() if k != "pts"}, "meldung": f"Route „{r['name']}“ gespeichert ({_gs_km(r['m'])})."})
+        if a == "gpx":
+            pts = _gs_gpx(str(d.get("text") or ""))
+            if len(pts) < 2:
+                return JSONResponse({"fehler": "In der Datei sind keine Wegpunkte."})
+            r = gs_route_speichern(str(d.get("name") or "GPX-Route"), pts, "gpx")
+            return JSONResponse({"ok": True, "route": {k: v for k, v in r.items() if k != "pts"}, "meldung": f"Route „{r['name']}“ eingelesen ({_gs_km(r['m'])})."})
+        if a == "route_loeschen":
+            g = _gs_load()
+            g["routen"] = [x for x in g["routen"] if x["id"] != d.get("id")]
+            for k, c in list(g["geraete"].items()):
+                if c.get("route_id") == d.get("id"):
+                    g["geraete"].pop(k)
+            _gs_save(g)
+            emit("geosim", {"was": "routen"})
+            return JSONResponse({"ok": True, "meldung": "Route entfernt (im Gedächtnis bleibt sie)."})
+    except (KeyError, TypeError, ValueError) as exc:
+        return JSONResponse({"fehler": str(exc) if isinstance(exc, ValueError) and str(exc) else "Angaben fehlen oder stimmen nicht."})
+    return JSONResponse({"fehler": "Unbekannte Aktion."}, status_code=400)
+
+
+# ---------- Werkzeuge ----------
+def _gs_kmh(v) -> float | None:
+    if v in (None, ""):
+        return None
+    s = _pc_norm(str(v))
+    if s in GS_TEMPO:
+        return GS_TEMPO[s]
+    m = _re.search(r"\d+(?:[.,]\d+)?", s)
+    return float(m.group(0).replace(",", ".")) if m else None
+
+
+def _gs_modus(v) -> str:
+    s = _pc_norm(str(v or ""))
+    if _re.search(r"zur(ü|ue)ck|hin\s*und", s):
+        return "hin_zurueck"
+    if _re.search(r"runde|kreis|schleife|endlos|immer", s):
+        return "runde"
+    return "einmal"
+
+
+def _gs_ctx_dev(a: dict, ctx: dict) -> tuple[str, str]:
+    dev = _gs_dev(str(a.get("geraet") or ""), ctx.get("dev", ""))
+    return (dev, "") if dev else ("", f"Ich finde kein Gerät „{a.get('geraet')}“. Geräte: " + ", ".join(x["name"] for x in _gs_known_devs()[:8]))
+
+
+@_tool("standort_sim_status", "Standort-Simulation: wo ein Gerät gerade (simuliert) ist, welche Orte und Routen gespeichert sind. "
+       "geraet leer = dieses Gerät, „alle“ = alle Geräte.", {"geraet": ("text", False, "")}, "lesen", group=_GSG)
+async def _t_gs_status(a, ctx):
+    g = _gs_load()
+    if _pc_norm(str(a.get("geraet") or "")) == "alle":
+        txt = " ".join(_gs_status_text(k) for k in g["geraete"]) or "Keine Standort-Simulation an."
+    else:
+        dev, err = _gs_ctx_dev(a, ctx)
+        if err:
+            return {"fehler": err}
+        txt = _gs_status_text(dev)
+    return {"meldung": txt, "orte": [o["name"] for o in g["orte"]], "routen": [f"{r['name']} ({_gs_km(r.get('m', 0))})" for r in g["routen"]]}
+
+
+@_tool("standort_sim_ort", "Standort eines Jarvis-Geräts auf einen Ort setzen (das Gerät ist dann per GPS dort). ort: gespeicherter Ort, "
+       "Adresse, Stadt oder „lat, lon“. geraet leer = dieses Gerät, sonst Name, „Handy“ oder „PC“.",
+       {"ort": ("text", True, ""), "geraet": ("text", False, "")}, "normal", group=_GSG)
+async def _t_gs_ort(a, ctx):
+    dev, err = _gs_ctx_dev(a, ctx)
+    if err:
+        return {"fehler": err}
+    g = await _gs_geocode(str(a.get("ort") or ""))
+    if not g:
+        return {"fehler": f"Den Ort „{a.get('ort')}“ finde ich nicht."}
+    gs_ort_setzen(dev, g["lat"], g["lon"], g["label"])
+    return {"meldung": f"„{_dev_name(dev)}“ ist jetzt simuliert in {g['label']}.", "_client": {"geosim": {"quiet": True}}}
+
+
+@_tool("standort_sim_route", "Eine gespeicherte Route auf einem Jarvis-Gerät ablaufen lassen (GPS bewegt sich). tempo: km/h oder "
+       "gehen|joggen|rad|auto. modus: einmal|runde|hin_zurueck. geraet leer = dieses Gerät.",
+       {"route": ("text", True, ""), "tempo": ("text", False, ""), "modus": ("text", False, ""), "geraet": ("text", False, "")}, "normal", group=_GSG)
+async def _t_gs_route(a, ctx):
+    dev, err = _gs_ctx_dev(a, ctx)
+    if err:
+        return {"fehler": err}
+    g = _gs_load()
+    r = _gs_find(g["routen"], str(a.get("route") or ""))
+    if not r:
+        return {"fehler": f"Keine Route „{a.get('route')}“. Gespeichert: " + (", ".join(x["name"] for x in g["routen"]) or "noch keine") + "."}
+    gs_route_starten(dev, r["id"], _gs_kmh(a.get("tempo")) or 5.0, _gs_modus(a.get("modus")))
+    return {"meldung": _gs_status_text(dev).replace(" läuft ", " läuft los ", 1), "_client": {"geosim": {"quiet": True}}}
+
+
+@_tool("standort_sim_steuern", "Laufende Route steuern: aktion pause|weiter|tempo (mit tempo in km/h oder gehen/joggen/rad/auto). geraet leer = dieses Gerät.",
+       {"aktion": ("text", True, "pause|weiter|tempo"), "tempo": ("text", False, ""), "geraet": ("text", False, "")}, "normal", group=_GSG)
+async def _t_gs_steuern(a, ctx):
+    dev, err = _gs_ctx_dev(a, ctx)
+    if err:
+        return {"fehler": err}
+    akt = _pc_norm(str(a.get("aktion") or ""))
+    if akt == "tempo":
+        k = _gs_kmh(a.get("tempo"))
+        ok = gs_tempo(dev, k) if k else None
+    else:
+        ok = gs_pause(dev, akt.startswith("pause") or akt in ("stopp", "halt", "anhalten"))
+    return {"meldung": _gs_status_text(dev)} if ok else {"fehler": f"Auf „{_dev_name(dev)}“ läuft keine Route."}
+
+
+@_tool("standort_sim_aus", "Standort-Simulation beenden, das Gerät nutzt wieder sein echtes GPS. geraet leer = dieses Gerät, „alle“ = alle.",
+       {"geraet": ("text", False, "")}, "normal", group=_GSG)
+async def _t_gs_aus(a, ctx):
+    if _pc_norm(str(a.get("geraet") or "")) == "alle":
+        n = sum(gs_aus(k) for k in list(_gs_load()["geraete"]))
+        return {"meldung": f"Alle Standort-Simulationen sind aus ({n})." if n else "Es war keine Standort-Simulation an."}
+    dev, err = _gs_ctx_dev(a, ctx)
+    if err:
+        return {"fehler": err}
+    had = gs_aus(dev)
+    return {"meldung": f"„{_dev_name(dev)}“ nutzt wieder den echten Standort." if had else f"Auf „{_dev_name(dev)}“ war keine Simulation an."}
+
+
+@_tool("standort_ort_speichern", "Einen Ort für die Standort-Simulation merken. name: wie er heißen soll (z. B. Büro). ort: Adresse/Stadt/„lat, lon“; "
+       "leer = aktueller Standort.", {"name": ("text", True, ""), "ort": ("text", False, "")}, "normal", group=_GSG)
+async def _t_gs_ort_speichern(a, ctx):
+    q = str(a.get("ort") or "").strip()
+    if q:
+        g = await _gs_geocode(q)
+    else:
+        me = gs_me(_gs_dev("", ctx.get("dev", "")))
+        loc = me.get("pos") or _kv_get("location") or {}
+        g = {"lat": loc.get("lat"), "lon": loc.get("lon"), "label": loc.get("label", "")} if loc.get("lat") is not None else None
+    if not g:
+        return {"fehler": "Den Ort finde ich nicht." if q else "Ich kenne den aktuellen Standort noch nicht."}
+    o = gs_ort_speichern(str(a.get("name") or ""), g["lat"], g["lon"], g.get("label", "") if q else g.get("label", ""))
+    return {"meldung": f"Ort „{o['name']}“ gespeichert ({o['lat']:.4f}, {o['lon']:.4f})."}
+
+
+@_tool("standort_route_anlegen", "Eine Route für die Standort-Simulation anlegen: punkte = Liste von Orten (Start, Zwischenziele, Ziel; Adressen, "
+       "gespeicherte Orte oder „lat, lon“). weg: fuss|rad|auto (echter Weg) oder gerade.",
+       {"name": ("text", True, ""), "punkte": ("liste", True, ""), "weg": ("text", False, "fuss|rad|auto|gerade")}, "normal", group=_GSG)
+async def _t_gs_route_anlegen(a, ctx):
+    pts, fehlt = [], []
+    for q in a.get("punkte") or []:
+        g = await _gs_geocode(q)
+        if g:
+            pts.append([g["lat"], g["lon"]])
+        else:
+            fehlt.append(q)
+    if fehlt:
+        return {"fehler": "Nicht gefunden: " + ", ".join(fehlt)}
+    if len(pts) < 2:
+        return {"fehler": "Eine Route braucht mindestens Start und Ziel."}
+    w = _pc_norm(str(a.get("weg") or "fuss"))
+    w = "gerade" if "gerade" in w or "luft" in w else "rad" if "rad" in w else "auto" if "auto" in w or "fahr" in w else "fuss"
+    pts2, prof = await _gs_weg(pts, w)
+    r = gs_route_speichern(str(a.get("name") or ""), pts2, "weg: " + prof if prof != "gerade" else "gerade Linien")
+    hinweis = "" if prof == w else " (kein Weg gefunden, gerade Linien)"
+    return {"meldung": f"Route „{r['name']}“ angelegt: {_gs_km(r['m'])}{hinweis}."}
+
+
+@_tool("standort_sim_zeigen", "Das Fenster „Standort simulieren“ öffnen (Karte, Orte, Routen, Geräte). tab: geraet|orte|routen|aufzeichnen",
+       {"tab": ("text", False, "")}, "lesen", group=_GSG)
+async def _t_gs_zeigen(a, ctx):
+    return {"meldung": "Ich öffne „Standort simulieren“.", "_client": {"geosim": {"tab": str(a.get("tab") or "")}}}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "geosim")
+TOOL_BEREICHE.append(("standort", _GSG, ("standort_",),
+                      ("standort", "gps", "ort ", "orte", "route", "routen", "simulier", "position", "wo bin ich", "fake gps", "versetz"),
+                      "Standort eines Jarvis-Geräts simulieren: auf einen Ort setzen, Route ablaufen (Tempo, Runde), Orte/Routen anlegen, Status."))
+_TB_NAME["standort"] = _GSG
+
+
+# ---------- Per Sprache ohne Fenster ----------
+def _gs_devp(n: int) -> str:
+    return rf"(?:\s+(?:auf|am|beim|für|fuer)\s+(?:dem\s+|meinem\s+|den\s+)?(?P<dev{n}>handy|telefon|smartphone|pc|computer|rechner|laptop|[\w-]+-(?:pc|handy)))?"
+
+
+_GS_OPEN = _re.compile(r"\b(?:öffne|zeig\w*)\b.*\bstandort[-\s]?simul\w*\b|^\s*(?:jarvis[\s,]*)?standort[-\s]?simul\w*\s*$|\bgps[-\s]?simul\w*\s+(?:öffnen|zeigen)\b", _re.I)
+_GS_AUS = _re.compile(rf"\b(?:standort[-\s]?simulation|gps[-\s]?simulation|simulierte[nr]?\s+standort)\b.*\b(?:aus|beenden|stopp?en?|ende)\b{_gs_devp(1)}"
+                      rf"|\b(?:echte[nr]?|richtige[nr]?)\s+(?:standort|gps)\b.*\b(?:wieder|zurück|benutzen|nutzen|an)\b"
+                      rf"|\b(?:beende|stopp?e?)\b.*\b(?:standort[-\s]?simulation|gps[-\s]?simulation)\b{_gs_devp(2)}", _re.I)
+_GS_ORT = _re.compile(rf"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:simulier\w*\s+(?:meinen\s+|den\s+)?(?:standort|gps|position)(?:{_gs_devp(3)})?\s+(?:in|nach|auf|bei|an|am)\s+"
+                      rf"|(?:setz\w*|versetz\w*|beam\w*|teleportier\w*|schick\w*)\s+(?:mich|das\s+handy|den\s+pc|mein\s+handy|meinen\s+pc)\s+(?:nach|in|an|auf|zu[mr]?)\s+"
+                      rf"|(?:setz\w*|stell\w*)\s+(?:meinen\s+|den\s+)?(?:standort|gps|position)(?:{_gs_devp(4)})?\s+(?:auf|nach|in|an)\s+)"
+                      rf"(?P<ort>.+?)(?:\s+(?:auf|am|beim)\s+(?:dem\s+|meinem\s+)?(?P<dev9>handy|telefon|pc|computer|rechner|laptop))?\s*[.!]?\s*$", _re.I)
+_GS_ROUTE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:starte?|lauf\w*|geh\w*|fahr\w*|spiel\w*\s+ab|simulier\w*)\s+(?:die\s+)?(?:route|runde|strecke)\s+[„\"']?(?P<route>.+?)[“\"']?"
+                        r"(?:\s+(?:mit|in|im)\s+(?P<tempo>\d+(?:[.,]\d+)?\s*(?:km/?h|kmh|stundenkilometer(?:n)?)|gehen|joggen|rad|fahrrad|auto|lauf)\w*(?:\s*tempo)?)?"
+                        r"(?P<modus>\s+(?:im\s+kreis|als\s+runde|in\s+runden|immer\s+wieder|hin\s+und\s+zurück|endlos))?"
+                        r"(?:\s+(?:ab\s+)?(?:auf|am|beim)\s+(?:dem\s+|meinem\s+)?(?P<dev8>handy|telefon|pc|computer|rechner|laptop))?\s*(?:ab)?\s*[.!]?\s*$", _re.I)
+_GS_RW = r"(?:route|runde|strecke|standort[-\s]?simulation|gps[-\s]?simulation)"
+_GS_PAUSE = _re.compile(rf"\b(?:pausier\w*|anhalten|halt\w*\s+an)\b.*\b{_GS_RW}\b|\b{_GS_RW}\b.*\b(?:pausieren|anhalten|pause)\b", _re.I)
+_GS_WEITER = _re.compile(rf"\b{_GS_RW}\b.*\b(?:weiter|fortsetzen)\b|\b(?:setz\w*|lauf\w*|geh\w*)\b.*\b{_GS_RW}\b.*\bfort\b", _re.I)
+_GS_TEMPO = _re.compile(rf"\b(?:tempo|geschwindigkeit)\b.*?\b{_GS_RW}\b.*?\b(?:auf|zu)\s+(?P<t>\d+(?:[.,]\d+)?|gehen|joggen|rad|fahrrad|auto)\b"
+                        rf"|\b{_GS_RW}\b.*?\b(?:tempo|geschwindigkeit)\b.*?\b(?:auf|zu)\s+(?P<t2>\d+(?:[.,]\d+)?|gehen|joggen|rad|fahrrad|auto)\b"
+                        rf"|\b{_GS_RW}\b.*\b(?:schneller|langsamer)\b", _re.I)
+_GS_WO = _re.compile(r"^\s*(?:jarvis[\s,]*)?wo\s+(?:bin\s+ich|ist\s+(?:mein|das)\s+(?P<dev7>handy|pc|computer|telefon))(?:\s+gerade|\s+jetzt|\s+simuliert)*\s*\??\s*$", _re.I)
+_GS_MERK = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:merk\w*\s+dir|speicher\w*)\s+(?:den\s+)?ort\s+[„\"']?(?P<name>[^„\"'“:]+?)[“\"']?(?:(?:\s*[:=]\s*|\s+(?:ist|als|bei|in|unter|an)\s+)(?P<ort>.+?))?\s*[.!]?\s*$", _re.I)
+_GS_NEU = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:leg\w*|erstell\w*|mach\w*|bau\w*)\s+(?:mir\s+)?(?:eine\s+)?(?:neue\s+)?route\s+[„\"']?(?P<name>[^„\"'“]+?)[“\"']?\s*(?:an\s*)?[:,]?\s*von\s+(?P<pts>.+?)"
+                      r"(?:\s+(?P<weg>zu\s+fuß|zu\s+fuss|mit\s+dem\s+(?:rad|fahrrad|auto)|per\s+(?:rad|auto)|luftlinie))?\s*[.!]?\s*$", _re.I)
+
+
+def _gs_dev_arg(m) -> dict:
+    v = next((x for k, x in m.groupdict().items() if k.startswith("dev") and x), "").strip()
+    return {"geraet": v} if v else {}
+
+
+def gs_nl(text: str) -> dict | str | None:
+    t = (text or "").strip()
+    if not t:
+        return None
+    if _GS_OPEN.search(t):
+        return {"tool": ("standort_sim_zeigen", {})}
+    m = _GS_WO.search(t)
+    if m:
+        return {"tool": ("standort_sim_status", _gs_dev_arg(m))}
+    if _GS_AUS.search(t):
+        m = _GS_AUS.search(t)
+        a = _gs_dev_arg(m)
+        if _re.search(r"\balle\b", t, _re.I):
+            a = {"geraet": "alle"}
+        return {"tool": ("standort_sim_aus", a)}
+    m = _GS_NEU.search(t)
+    if m:
+        pts = [p.strip(" ,.") for p in _re.split(r"\s+(?:über|ueber|nach|bis)\s+|\s*,\s*", m.group("pts")) if p.strip(" ,.")]
+        w = (m.group("weg") or "").lower()
+        weg = "rad" if "rad" in w else "auto" if "auto" in w else "gerade" if "luft" in w else "fuss"
+        return {"tool": ("standort_route_anlegen", {"name": m.group("name").strip(), "punkte": pts, "weg": weg})}
+    m = _GS_MERK.search(t)
+    if m:
+        return {"tool": ("standort_ort_speichern", {"name": m.group("name").strip(), "ort": (m.group("ort") or "").strip()})}
+    m = _GS_ROUTE.search(t)
+    if m:
+        a = {"route": m.group("route").strip(), **_gs_dev_arg(m)}
+        if m.group("tempo"):
+            a["tempo"] = m.group("tempo")
+        if m.group("modus"):
+            a["modus"] = m.group("modus").strip()
+        return {"tool": ("standort_sim_route", a)}
+    m = _GS_ORT.search(t)
+    if m:
+        return {"tool": ("standort_sim_ort", {"ort": m.group("ort").strip(), **_gs_dev_arg(m)})}
+    if _GS_PAUSE.search(t):
+        return {"tool": ("standort_sim_steuern", {"aktion": "pause"})}
+    if _GS_WEITER.search(t):
+        return {"tool": ("standort_sim_steuern", {"aktion": "weiter"})}
+    m = _GS_TEMPO.search(t)
+    if m:
+        if m.group("t") or m.group("t2"):
+            return {"tool": ("standort_sim_steuern", {"aktion": "tempo", "tempo": m.group("t") or m.group("t2")})}
+        c = _gs_load()["geraete"]
+        return None if not c else {"tool": ("standort_sim_steuern", {"aktion": "tempo", "tempo": "joggen" if "schneller" in t.lower() else "spazieren"})}
+    return None
+
+
+_gs_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Standort simulieren per Sprache ohne Fenster
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _gs_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 300 and _re.search(r"standort|gps|position|route|runde|strecke|wo (?:bin|ist)|ort\b|setz|versetz|beam|teleport|simulation|tempo|geschwindigkeit", t, _re.I):
+        try:
+            r = gs_nl(t)
+            if r and r.get("tool"):
+                name, args = r["tool"]
+                ctx = {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"}
+                res = await tool_run(name, args, ctx)
+                if res.get("_needs_ok"):
+                    return _ask_tool(dev, name, args, ctx, "{meldung}")
+                if res.get("fehler"):
+                    return {"handled": True, "say": str(res["fehler"]), "display": str(res["fehler"])}
+                say = str(res.get("meldung") or "Erledigt.")
+                out = {"handled": True, "say": say, "display": say}
+                cl = (res.get("_client") or {}).get("geosim")
+                if cl is not None and not cl.get("quiet"):
+                    out["geosim"] = cl
+                return out
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Standort] Sprache: {exc}", flush=True)
+    return await _gs_prev_phase2(text, dev)
 
 
 # ============================================================================
@@ -79921,7 +80787,7 @@ async def _dca_startup() -> None:
         return
     asyncio.create_task(_dca_loop())
 
-
+# ==============================================================
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
