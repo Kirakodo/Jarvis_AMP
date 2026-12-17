@@ -13,6 +13,10 @@ if printf '%s' "$cmd" | grep -qE '(^|[^[:alnum:]_-])git([[:space:]][^;&|"]*)?[[:
   block "git remote add/set-url/rename"
 fi
 
+if printf '%s' "$cmd" | grep -qE 'git([[:space:]][^;&|"]*)?[[:space:]]config[^;&|]*remote\.[^[:space:]]+\.(url|pushurl)'; then
+  block "Remote-URL per git config ändern"
+fi
+
 segs=$(printf '%s' "$cmd" | grep -oE '(^|[^[:alnum:]_-])git([[:space:]][^;&|"]*)?[[:space:]]push([[:space:]][^;&|"]*)?')
 [ -z "$segs" ] && exit 0
 while IFS= read -r seg; do
