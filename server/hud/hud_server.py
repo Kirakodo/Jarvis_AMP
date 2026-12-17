@@ -8278,28 +8278,75 @@ async def _vision_model_check() -> None:
     asyncio.create_task(later())
 
 
-async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: int = 2500, local_only: bool = False) -> tuple[str, str]:
-    """Bild beschreiben: zuerst lokales Bild-Modell (falls eingetragen), sonst externes Modell (nicht bei local_only)."""
-    s = {"vision_model": await _vision_model()}
-    b64 = base64.b64encode(raw).decode()
-    if s.get("vision_model"):
-        try:
-            async with httpx.AsyncClient(timeout=240.0) as c:
-                r = await c.post(OLLAMA + "/api/chat", json={"model": s["vision_model"], "stream": False, "think": False,
-                                                             "messages": [{"role": "user", "content": prompt or _VISION_PROMPT, "images": [b64]}]})
-            r.raise_for_status()
-            txt = _strip_think(r.json().get("message", {}).get("content", ""))
-            if len(txt) > 20:
-                return txt, "lokal:" + s["vision_model"]
-        except Exception as exc:  # noqa: BLE001
-            print(f"Lokales Bild-Modell: {exc}", flush=True)
+# Sven (17.12.): ein kleines Bild brauchte über 5 Minuten. Ursachen: das lokale Bild-Modell (CPU) bekam das Bild in voller
+# Größe (bis 2000 px = tausende Bild-Tokens), lief immer zuerst (auch wenn Claude in der KI-Reihenfolge vorne steht),
+# ohne Grenze für die Antwortlänge und bis 4 Minuten, bevor die externe KI drankam. Jetzt: Bild verkleinert,
+# KI-Reihenfolge gilt, Antwortlänge begrenzt, kürzere Wartezeit, gleiche Bilder aus dem Zwischenspeicher.
+VISION_PX_LOCAL = max(256, int(os.environ.get("JARVIS_VISION_PX", "1024") or 1024))  # lokales Bild-Modell (CPU)
+VISION_PX_DETAIL = max(VISION_PX_LOCAL, int(os.environ.get("JARVIS_VISION_PX_TEXT", "1600") or 1600))  # Text abschreiben
+VISION_PX_EXT = 1568  # externe Bild-KIs verkleinern selbst auf ~1568 px, größere Bilder kosten nur Upload-Zeit
+VISION_LOCAL_TOKENS = max(100, int(os.environ.get("JARVIS_VISION_TOKENS", "700") or 700))
+_vision_memo: dict[str, tuple[float, str, str]] = {}
+
+
+def _vision_fit(raw: bytes, mime: str, px: int) -> tuple[bytes, str]:
+    """Bild für die Bild-KI auf höchstens px (lange Seite) verkleinern, richtig gedreht (EXIF). Ohne Pillow unverändert."""
+    try:
+        from PIL import Image, ImageOps  # noqa: PLC0415
+        im = Image.open(io.BytesIO(raw))
+        if max(im.size) <= px and mime in _WEB_IMG and im.getexif().get(0x0112, 1) == 1:
+            return raw, mime
+        im.seek(0)
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im.thumbnail((px, px))
+        out = io.BytesIO()
+        im.save(out, "JPEG", quality=85)
+        return out.getvalue(), "image/jpeg"
+    except Exception:  # noqa: BLE001
+        return raw, mime
+
+
+def _vision_local_first(local_only: bool) -> bool:
+    """Lokales Bild-Modell zuerst, wenn "lokal" in der KI-Reihenfolge vor allen eingerichteten externen KIs steht
+    (oder keine externe KI eingerichtet ist / nur lokal erlaubt)."""
     if local_only:
+        return True
+    s = _secrets_load()
+    ready = {c["provider"] for c in _ai_confs() if c.get("model")}
+    if not ready:
+        return True
+    for p in _ai_order_full(s):
+        if p == "lokal":
+            return "lokal" not in _ai_off(s)
+        if p in ready:
+            return False
+    return False
+
+
+async def _vision_local(model: str, raw: bytes, mime: str, prompt: str, max_tokens: int, detail: bool, timeout: float) -> str:
+    img, _m = await asyncio.to_thread(_vision_fit, raw, mime, VISION_PX_DETAIL if detail else VISION_PX_LOCAL)
+    body = {"model": model, "stream": False, "think": False, "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE", "30m"),
+            "options": {"num_predict": min(max_tokens, VISION_LOCAL_TOKENS * (3 if detail else 1)), "temperature": 0.2},
+            "messages": [{"role": "user", "content": prompt, "images": [base64.b64encode(img).decode()]}]}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0)) as c:
+            r = await c.post(OLLAMA + "/api/chat", json=body)
+        r.raise_for_status()
+        return _strip_think(r.json().get("message", {}).get("content", ""))
+    except Exception as exc:  # noqa: BLE001
+        print(f"Lokales Bild-Modell ({model}): {type(exc).__name__} {exc}", flush=True)
+        return ""
+
+
+async def _vision_external(raw: bytes, mime: str, prompt: str, max_tokens: int) -> tuple[str, str]:
+    confs = [c for c in _ai_confs() if c.get("model")]
+    if not confs:
         return "", ""
-    for conf in _ai_confs():
-        if not conf["model"]:
-            continue
+    img, mime = await asyncio.to_thread(_vision_fit, raw, mime, VISION_PX_EXT)
+    b64 = base64.b64encode(img).decode()
+    for conf in confs:
         body = {"model": conf["model"], "max_tokens": max_tokens, "messages": [{"role": "user", "content": [
-            {"type": "text", "text": prompt or _VISION_PROMPT}, {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]}]}
+            {"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]}]}
         try:
             async with httpx.AsyncClient(timeout=120.0) as c:
                 r = await c.post(conf["url"] + "/chat/completions", json=body, headers=_ai_headers(conf))
@@ -8313,6 +8360,40 @@ async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: i
         except Exception as exc:  # noqa: BLE001
             print(f"Bild extern {conf['provider']}: {exc}", flush=True)
     return "", ""
+
+
+async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: int = 2500, local_only: bool = False,
+                          detail: bool = False) -> tuple[str, str]:
+    """Bild beschreiben. Reihenfolge wie die KI-Reihenfolge (Standard: externe KI zuerst, lokales Bild-Modell als Ersatz);
+    local_only = nur lokal. detail = Text abschreiben (Bild weniger stark verkleinern)."""
+    prompt = prompt or _VISION_PROMPT
+    key = _hashlib.sha1(raw + prompt.encode("utf-8") + (b"L" if local_only else b"")).hexdigest()
+    hit = _vision_memo.get(key)
+    if hit and time.time() - hit[0] < 1800:
+        return hit[1], hit[2]
+    t0 = time.time()
+    vm = await _vision_model()
+    local_first = _vision_local_first(local_only)
+    txt, how = "", ""
+    if vm and local_first:
+        # Mit externer KI als Ersatz nicht ewig auf die CPU warten
+        has_ext = not local_only and any(c.get("model") for c in _ai_confs())
+        t = await _vision_local(vm, raw, mime, prompt, max_tokens, detail, 90.0 if has_ext else 300.0)
+        if len(t) > 20:
+            txt, how = t, "lokal:" + vm
+    if not txt and not local_only:
+        txt, how = await _vision_external(raw, mime, prompt, max_tokens)
+    if not txt and vm and not local_first:
+        t = await _vision_local(vm, raw, mime, prompt, max_tokens, detail, 300.0)
+        if len(t) > 20:
+            txt, how = t, "lokal:" + vm
+    if txt:
+        print(f"Bild erkannt über {how} in {time.time() - t0:.1f} s", flush=True)
+        if len(_vision_memo) > 64:
+            for k in sorted(_vision_memo, key=lambda k: _vision_memo[k][0])[:16]:
+                _vision_memo.pop(k, None)
+        _vision_memo[key] = (time.time(), txt, how)
+    return txt, how
 
 
 SCAN_MAX_PAGES = int(os.environ.get("JARVIS_SCAN_PAGES", "300"))
@@ -8388,7 +8469,7 @@ async def _scan_page(img: bytes, mime: str) -> tuple[str, str]:
             img, mime = conv, "image/jpeg"
     txt, how = ("", "")
     if mime in _WEB_IMG:
-        txt, how = await vision_describe(img, mime, _SCAN_PROMPT, 4000)
+        txt, how = await vision_describe(img, mime, _SCAN_PROMPT, 4000, detail=True)
     if not txt:
         txt = await asyncio.to_thread(_ocr_bytes, img, ".jpg" if mime == "image/jpeg" else ".png")
         how = "Texterkennung" if txt else ""
@@ -8689,6 +8770,81 @@ _MEDIA_MIME = {".mp3": "audio/mp3", ".wav": "audio/wav", ".m4a": "audio/aac", ".
                ".mov": "video/mov", ".mkv": "video/x-matroska", ".avi": "video/avi", ".3gp": "video/3gpp"}
 
 
+MEDIA_FRAMES = max(4, min(16, int(os.environ.get("JARVIS_VIDEO_FRAMES", "8") or 8)))
+
+
+def _media_frames(path: Path, dauer: float, n: int, width: int = 448) -> list[bytes]:
+    """n Standbilder gleichmäßig über das Video (je ein schneller Sprung, nicht das ganze Video dekodieren)."""
+    out: list[bytes] = []
+    for i in range(n):
+        t = dauer * (i + 0.5) / n if dauer > 0 else i * 2.0
+        fr = _df_frames(path, t, 0.5, 1, width)
+        if fr:
+            out.append(fr[0])
+    return out
+
+
+def _media_transcribe(path: Path, limit_s: int = 1800) -> str:
+    """Gesprochenes aus Ton/Video mit dem lokalen Whisper abschreiben (Sprache automatisch), höchstens limit_s Sekunden."""
+    exe = _ffmpeg()
+    if not exe:
+        return ""
+    pr = _subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-i", str(path), "-t", str(limit_s), "-vn", "-ac", "1",
+                          "-ar", "16000", "-f", "s16le", "-"], capture_output=True, timeout=600)
+    pcm = pr.stdout or b""
+    if len(pcm) < 16000:
+        return ""
+    x = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+    with _stt_lock:
+        segs, _ = _stt_get().transcribe(x, beam_size=1, vad_filter=True, condition_on_previous_text=False)
+        return " ".join(sg.text.strip() for sg in segs).strip()
+
+
+async def _media_local(path: Path, kind: str) -> tuple[str, str]:
+    """Video/Audio ohne Gemini: Standbilder als ein Bildbogen an die Bild-KI (ein Aufruf statt vieler), Ton per Whisper.
+    Beides läuft gleichzeitig."""
+    info = await asyncio.to_thread(df_probe, path) if _ffmpeg() else {}
+    if not info:
+        return "", ""
+    hows: list[str] = []
+
+    async def bilder() -> str:
+        if not info.get("video"):
+            return ""
+        frames = await asyncio.to_thread(_media_frames, path, float(info.get("dauer") or 0), MEDIA_FRAMES)
+        if not frames:
+            return ""
+        d = float(info.get("dauer") or 0)
+        labels = [f"{int(d * (i + 0.5) / len(frames)) // 60}:{int(d * (i + 0.5) / len(frames)) % 60:02d}" for i in range(len(frames))]
+        sheet = await asyncio.to_thread(_df_sheet, frames, labels, 4)
+        txt, how = await vision_describe(sheet, "image/jpeg", (
+            "Das ist ein Bildbogen mit Standbildern aus einem Video (nummeriert, mit Zeit). Beschreibe auf Deutsch in höchstens "
+            "120 Wörtern, was im Video passiert (Personen, Ort, Handlung, Ablauf). Steht Text im Bild, gib ihn unter „Text:“ wieder."),
+            max_tokens=600)
+        if txt:
+            hows.append(f"Standbilder ({how})")
+        return txt
+
+    async def ton() -> str:
+        if not info.get("audio"):
+            return ""
+        _file_step(f"{kind}: Ton wird abgeschrieben")
+        try:
+            txt = await asyncio.to_thread(_media_transcribe, path)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Medien] Abschrift fehlgeschlagen: {exc}", flush=True)
+            return ""
+        if txt:
+            hows.append("Abschrift (Whisper)")
+        return txt
+
+    desc, abschrift = await asyncio.gather(bilder(), ton())
+    d = float(info.get("dauer") or 0)
+    head = f"{kind}, {int(d) // 60}:{int(d) % 60:02d} min" if d else kind
+    parts = [head] + ([desc] if desc else []) + ([f"Abschrift: {abschrift}"] if abschrift else [])
+    return ("\n\n".join(parts), f"{kind} ({' + '.join(hows)})") if (desc or abschrift) else ("", "")
+
+
 async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
     ext = path.suffix.lower()
     raw = path.read_bytes()
@@ -8746,7 +8902,8 @@ async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
         return (txt, how) if txt else ("", "gescanntes PDF: keine Bild-KI erreichbar (externe KI oder Bild-Modell einrichten)")
     if ext in IMG_EXT:
         mime = mime if mime.startswith("image/") else (_mimetypes.guess_type(name)[0] or "image/jpeg")
-        ocr = await asyncio.to_thread(_ocr, path)
+        _file_step("Bild wird angesehen")
+        ocr_task = asyncio.create_task(asyncio.to_thread(_ocr, path))  # Texterkennung läuft parallel zur Bild-KI
         img, img_mime = raw, mime
         if mime not in _WEB_IMG:
             conv = await asyncio.to_thread(_img_to_jpeg, raw)
@@ -8768,14 +8925,23 @@ async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
         else:  # z. B. HEIC ohne Pillow: Gemini kann es direkt
             desc = await _gemini_file_text(raw, "image/heic" if ext in (".heic", ".heif") else mime, vprompt)
             how = "Gemini" if desc else ""
+        try:
+            ocr = await asyncio.wait_for(ocr_task, timeout=60)
+        except Exception:  # noqa: BLE001
+            ocr = ""
         txt = ((meta_line + "\n\n" if meta_line else "") + desc + (f"\n\nErkannter Text: {ocr}" if ocr and ocr not in desc else "")).strip()
         return txt, " + ".join(x for x in (f"Bild ({how})" if how else "", "Texterkennung" if ocr else "") if x) or "Bild ohne Beschreibung"
     if ext in MEDIA_EXT:
         kind = "Video" if _MEDIA_MIME.get(ext, "").startswith("video") else "Audio"
+        _file_step(f"{kind} wird angesehen")
         txt = await _gemini_file_text(raw, _MEDIA_MIME.get(ext, mime), (
             f"Dies ist eine {kind}-Datei. Schreib zuerst eine kurze Beschreibung (worum geht es, wer spricht, was ist zu sehen), "
-            "dann unter „Abschrift:“ alles Gesprochene wörtlich auf Deutsch bzw. in der Originalsprache."))
-        return txt, f"{kind} (Gemini)" if txt else f"{kind}: braucht einen Gemini-Schlüssel (Einstellungen → Alle Geräte), höchstens 18 MB"
+            "dann unter „Abschrift:“ alles Gesprochene wörtlich auf Deutsch bzw. in der Originalsprache.")) if len(raw) <= 18 * 1048576 else ""
+        if txt:
+            return txt, f"{kind} (Gemini)"
+        # Ohne Gemini (oder zu groß): selbst ansehen und abhören (Standbilder als Bildbogen + Whisper)
+        txt, how = await _media_local(path, kind)
+        return (txt, how) if txt else ("", f"{kind}: nicht lesbar (ffmpeg fehlt oder keine Bild-KI erreichbar)")
     if _looks_text(raw):
         return _decode(raw), "text (erkannt)"
     if mime in ("application/pdf",) or mime.startswith(("image/", "audio/", "video/")):
@@ -8913,14 +9079,19 @@ async def _file_finish(f: dict, text: str, how: str) -> None:
         summary = (r.get("text") or "").strip()
     elif text:
         summary = text[:300]
-    if f.get("learned", 1):
-        _file_step("Jarvis lernt den Inhalt")
-        _file_learn(f, text, summary)
-        if text:
-            await _file_facts(f, text)
     st = "fertig" if text else "kein Text"
+    # Sofort "fertig" (Chat und Aufgaben können die Datei nutzen), Lernen ins Gedächtnis läuft danach im Hintergrund
     _q("UPDATE files SET status=?, how=?, summary=?, chars=? WHERE id=?", (st, how, summary[:1000], len(text), fid))
     emit("files", {"id": fid, "name": f["name"], "status": st, "summary": summary[:200]})
+    if f.get("learned", 1):
+        _file_learn(f, text, summary)
+        if text:
+            async def facts() -> None:
+                try:
+                    await _file_facts(f, text)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[Datei] Fakten aus {f['name']}: {exc}", flush=True)
+            asyncio.create_task(facts())
 
 
 def _os_replace(src: Path, dst: Path) -> None:
@@ -15878,7 +16049,7 @@ def _vx_json(txt: str) -> dict:
 
 async def vx_read(raw: bytes, mime: str, mode: str, cam_name: str = "") -> dict:
     mode = mode if mode in _VX_READ_PROMPTS else "text"
-    txt, how = await vision_describe(raw, mime, _VX_READ_PROMPTS[mode], max_tokens=700, local_only=_vx_local())
+    txt, how = await vision_describe(raw, mime, _VX_READ_PROMPTS[mode], max_tokens=700, local_only=_vx_local(), detail=mode == "text")
     if not txt:
         return {"fehler": "Kein Bild-Modell erreichbar" + (" (nur lokal erlaubt)" if _vx_local() else "")}
     d = _vx_json(txt)
@@ -65843,8 +66014,9 @@ TOOL_BEREICHE = [
      "Reverse Engineering: Programme/Apps/Firmware/Netzwerk-Mitschnitte laden, untersuchen, dekompilieren, Strings, 3D-Nachbau"),
     ("mail", "E-Mail", ("mail_",), ("mail", "e-mail", "email", "postfach", "posteingang", "newsletter", "werbung", "spam", "absender", "antwort an", "schreib"),
      "E-Mail-Konten: lesen, suchen, schreiben, senden, weiterleiten, ordnen, Papierkorb, Regeln, Wächter, Designs"),
-    ("kamera", "Kameras", ("kamera_", "kameras", "kennzeichen", "taetigkeit"), ("kamera", "kennzeichen", "zaehl", "zähl", "aufnahme", "gesicht", "schwenk", "ueberwach", "überwach", "taetigkeit", "tätigkeit"),
-     "Kameras: Regeln, Objekte, Zählen, Aufnahmen suchen, Kennzeichen, Text lesen, schwenken, neue Kamera aus Link"),
+    ("kamera", "Kameras", ("kamera_", "kameras", "kennzeichen", "taetigkeit"), ("kamera", "kennzeichen", "zaehl", "zähl", "aufnahme", "gesicht", "schwenk", "ueberwach", "überwach", "taetigkeit", "tätigkeit",
+                                                                                         "mimik", "lipp", "puls", "stress", "lueg", "lüg", "nervoes", "nervös", "muede", "müde", "blinz", "versteck", "becher", "huetchen", "hütchen", "gefuehl", "gefühl", "stift", "handschrift", "geschrieben"),
+     "Kameras: Regeln, Objekte, Zählen, Aufnahmen suchen, Kennzeichen, Text lesen, schwenken, neue Kamera aus Link, Mimik/Lippenlesen/Puls/Stress-Hinweis, versteckte Dinge"),
     ("esp", "ESP-Geräte & ThinkKira", ("geraet_status", "geraet_steuern", "geraet_update", "geraet_neustart", "geraet_einstellung", "geraet_anlegen",
                                       "geraet_entfernen", "geraete_liste", "geraete_suchen", "geraete_zeigen"),
      ("esp", "tasmota", "wled", "esphome", "espeasy", "meshtastic", "thinkkira", "lora", "firmware", "led", "steckdose", "geraet", "gerät"),
@@ -72087,7 +72259,7 @@ async def ue_file_input(sid: str, raw: bytes, fname: str, dev: str) -> dict:
         mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
         txt, _src = await vision_describe(raw, mime, "Schreibe ALLEN Text, der im Bild steht, genau ab (Schilder, Speisekarte, Briefe, "
                                           "Bildschirme). Nur den Text, Zeile für Zeile, ohne Erklärungen. Steht kein Text im Bild: (kein Text)",
-                                          max_tokens=1500)
+                                          max_tokens=1500, detail=True)
         txt = (txt or "").strip()
         if not txt or "(kein text)" in txt.lower():
             raise RuntimeError("Im Bild habe ich keinen Text gefunden.")
@@ -74270,10 +74442,22 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
 DC_DIR = DATA_DIR / "discord"
 _DCG = "Discord"
 DC_API = "https://discord.com/api/v10"
-DC_ROLLEN = {"beides": "Musik + Fragen", "musik": "Musik", "fragen": "Fragen"}
+DC_ROLLEN = {"beides": "Alles", "musik": "Musik", "fragen": "Text", "system": "System"}  # Bot-Typ (fragen = Text: KI-Fragen)
+
+
+def _dc_kann_musik(b: dict) -> bool:
+    return (b.get("rolle") or "beides") in ("beides", "musik")
+
+
+def _dc_kann_fragen(b: dict) -> bool:
+    return (b.get("rolle") or "beides") in ("beides", "fragen")
+
+
+def _dc_typ_text(b: dict) -> str:
+    return {"musik": "nur für Musik", "fragen": "nur für Text und Fragen", "system": "der System-Bot (Rollen, Automatik, Verwaltung)"}.get(b.get("rolle") or "", "für alles")
 # Rechte für den Einladungs-Link: Kanäle sehen, schreiben, Links/Dateien, Verlauf, Reaktionen, Threads,
 # Slash-Befehle, Sprachkanal verbinden + sprechen + Sprachaktivität.
-DC_PERMS = sum(1 << b for b in (6, 10, 11, 13, 14, 15, 16, 18, 20, 21, 24, 25, 26, 28, 31, 38))  # + Nachrichten/Rollen verwalten, Mitglieder verschieben, Spitzname
+DC_PERMS = sum(1 << b for b in (6, 10, 11, 13, 14, 15, 16, 18, 20, 21, 22, 23, 24, 25, 26, 28, 31, 38))  # + Nachrichten/Rollen verwalten, Mitglieder verschieben, Spitzname
 # Automatik (17.12.): + Kicken (1), Bannen (2), Kanäle verwalten (4), Server verwalten für AutoMod (5), Audit-Log (7),
 # Events verwalten (33), Threads verwalten (34), Timeout (40), Events erstellen (44), Umfragen (49)
 DC_PERMS |= sum(1 << b for b in (1, 2, 4, 5, 7, 33, 34, 40, 44, 49))
@@ -75023,6 +75207,11 @@ async def _dc_play_next(p: dict, nachricht: bool = True) -> None:
         p["cur"] = None
         return
     prev = p.get("cur")
+    if p.pop("_zurueck", False):  # „Zurück“: aktueller Titel steht schon wieder vorne in der Warteschlange
+        prev = None
+    elif prev:
+        p.setdefault("verlauf", []).append(prev)
+        del p["verlauf"][:-20]
     if prev and p.get("loop") == "titel" and not p.get("_skip"):
         p["queue"].insert(0, prev)
     elif prev and p.get("loop") == "liste":
@@ -75215,8 +75404,8 @@ async def dc_play(query: str, bot: str = "", server: str = "", kanal: str = "", 
     b = _dc_bot(bot)
     if not b:
         return {"fehler": "Es gibt noch keinen Discord-Bot. Leg einen an: „Öffne Discord-Bots“."}
-    if b.get("rolle") == "fragen":
-        return {"fehler": f"„{b.get('name')}“ ist nur für Fragen eingestellt. Stell die Aufgabe auf Musik um (Discord-Bots → Einstellungen)."}
+    if not _dc_kann_musik(b):
+        return {"fehler": f"„{b.get('name')}“ ist ein {DC_ROLLEN.get(b.get('rolle') or '', 'Text')}-Bot und spielt keine Musik. Nimm einen Musik-Bot oder stell den Typ um (Discord-Bots → Einstellungen)."}
     r = _dc_run.get(b["id"]) or {}
     cl = r.get("client")
     if r.get("status") != "online" or not cl:
@@ -75349,13 +75538,47 @@ async def dc_control(bot: str, aktion: str, wert: float | None = None, gid: int 
         else:
             p["loop"] = order[(order.index(p.get("loop") or "aus") + 1) % 3]
         return {"ok": True, "meldung": {"aus": "Wiederholen aus.", "titel": "Wiederhole diesen Titel.", "liste": "Wiederhole die Warteschlange."}[p["loop"]]}
+    if a in ("zurueck", "zuruck", "vorher", "previous", "prev"):
+        if not p.get("verlauf"):
+            return {"fehler": "Es gibt keinen vorherigen Titel."}
+        last = p["verlauf"].pop()
+        if p.get("cur"):
+            p["queue"].insert(0, p["cur"])
+        p["queue"].insert(0, last)
+        p["_zurueck"] = True
+        p["_skip"] = True
+        await _dc_play_next(p)
+        return {"ok": True, "meldung": f"Zurück: {(p.get('cur') or {}).get('titel') or 'nichts'}"}
+    if a in ("vorziehen", "nachoben", "alsnaechstes"):
+        i = int(wert or 0) - 1
+        if 0 <= i < len(p["queue"]):
+            t = p["queue"].pop(i)
+            p["queue"].insert(0, t)
+            return {"ok": True, "meldung": f"„{t.get('titel') or t.get('suche')}“ kommt als Nächstes."}
+        return {"fehler": "Diese Nummer gibt es in der Warteschlange nicht."}
+    if a in ("listeleeren", "warteschlangeleeren"):
+        n = len(p["queue"])
+        p["queue"].clear()
+        return {"ok": True, "meldung": f"Warteschlange geleert ({n} Titel), der aktuelle Titel läuft weiter."}
+    if a in ("spulen", "seek"):
+        cur = p.get("cur") or {}
+        info = cur.get("_info") or {}
+        if not cur or info.get("live"):
+            return {"fehler": "Bei diesem Titel kann ich nicht spulen."}
+        pos = (p.get("pause_t") or time.time()) - p["t0"]
+        neu = max(0.0, pos + float(wert or 0))
+        if cur.get("dauer"):
+            neu = min(neu, max(0.0, float(cur["dauer"]) - 2))
+        p["t0"], p["pause_t"] = time.time() - neu, 0.0
+        await _dc_start_source(p, vc, info, neu)
+        return {"ok": True, "meldung": f"Gespult auf {_dc_fmt_t(neu) or '0:00'}."}
     if a in ("entfernen", "remove"):
         i = int(wert or 0) - 1
         if 0 <= i < len(p["queue"]):
             t = p["queue"].pop(i)
             return {"ok": True, "meldung": f"„{t.get('titel') or t.get('suche')}“ entfernt."}
         return {"fehler": "Diese Nummer gibt es in der Warteschlange nicht."}
-    return {"fehler": f"Unbekannte Aktion „{aktion}“ (pause, weiter, skip, stop, lauter, leiser, lautstaerke, zufall, wiederholen, entfernen, verlassen)."}
+    return {"fehler": f"Unbekannte Aktion „{aktion}“ (pause, weiter, skip, zurueck, stop, lauter, leiser, lautstaerke, zufall, wiederholen, entfernen, vorziehen, liste_leeren, spulen, verlassen)."}
 
 
 def dc_now(bot: str = "") -> dict:
@@ -75432,7 +75655,7 @@ async def _dc_message_cmd(b: dict, msg, text: str) -> str | None:
         rest = rest.strip()
     else:
         m = _DC_PLAY_NL.match(t)
-        if m and b.get("rolle") != "fragen":
+        if m and _dc_kann_musik(b):
             cmd, rest = "play", m.group(1)
         else:
             low = _pc_norm(t).strip(" !.")
@@ -75440,8 +75663,8 @@ async def _dc_message_cmd(b: dict, msg, text: str) -> str | None:
                 cmd, rest = low, ""
             else:
                 return None
-    if b.get("rolle") == "fragen" and cmd in ("play", "p", "spotify", "skip", "pause", "stop", "queue"):
-        return "Ich bin nur für Fragen da. 🙂"
+    if not _dc_kann_musik(b) and cmd in ("play", "p", "spotify", "skip", "pause", "stop", "queue"):
+        return f"Ich bin {_dc_typ_text(b)} da. 🙂"
     mus = _dc_stufe(b, msg.author, "musik")
     if cmd in ("play", "p", "spiel", "spiele", "spotify", "sp", "queue", "q", "np", "jetzt") and mus < 1:
         return "Musik darf deine Gruppe hier nicht."
@@ -75495,8 +75718,8 @@ def _dc_queue_text(b: dict, gid: int) -> str:
 
 def _dc_help(b: dict) -> str:
     pre = b.get("prefix") or "!"
-    mus = b.get("rolle") != "fragen"
-    fr = b.get("rolle") != "musik" and b.get("jarvis", True)
+    mus = _dc_kann_musik(b)
+    fr = _dc_kann_fragen(b) and b.get("jarvis", True)
     out = [f"**{b.get('name')}** – gebaut von Jarvis"]
     if mus:
         out += ["🎵 `/play <Lied | Link>` – Links von YouTube, Spotify, SoundCloud, Deezer, Apple Music, Tidal, Bandcamp, Mixcloud, Twitch, Webradio",
@@ -75657,9 +75880,9 @@ def _dc_make_client(b: dict, discord, intents_msg: bool, intents_mem: bool = Fal
                     return await msg.reply(ans[:1990], mention_author=False)
                 if (msg.content or "").startswith(pre):
                     return
-            if bb.get("rolle") == "musik":
+            if not _dc_kann_fragen(bb):
                 if dm or mention:
-                    await msg.reply("Ich bin für Musik da: `/play <Lied>` oder `/hilfe`.", mention_author=False)
+                    await msg.reply("Ich bin für Musik da: `/play <Lied>` oder `/hilfe`." if _dc_kann_musik(bb) else f"Ich bin {_dc_typ_text(bb)} da: `/hilfe`.", mention_author=False)
                 return
             async with msg.channel.typing():
                 ans = await dc_frage(bb, text, msg.author.id, msg.author.display_name, f"{bid}:{msg.channel.id}", msg.guild.name if msg.guild else "Direktnachricht", msg.author)
@@ -75682,8 +75905,8 @@ def _dc_commands(cl, bid: str, discord, app_commands) -> None:
 
     async def _musik_ok(inter, stufe: int = 1) -> bool:
         b = bot_()
-        if b.get("rolle") == "fragen":
-            await inter.response.send_message("Ich bin nur für Fragen da. 🙂", ephemeral=True)
+        if not _dc_kann_musik(b):
+            await inter.response.send_message(f"Ich bin {_dc_typ_text(b)} da. 🙂", ephemeral=True)
             return False
         if _dc_stufe(b, inter.user, "musik") < stufe:
             await inter.response.send_message("Musik steuern darf deine Gruppe nicht." if stufe > 1 else "Musik darf deine Gruppe hier nicht.", ephemeral=True)
@@ -75764,8 +75987,8 @@ def _dc_commands(cl, bid: str, discord, app_commands) -> None:
     @tree.command(name="frage", description="Frag Jarvis etwas")
     async def frage(inter, text: str):
         b = bot_()
-        if b.get("rolle") == "musik":
-            return await inter.response.send_message("Ich bin nur für Musik da. 🙂", ephemeral=True)
+        if not _dc_kann_fragen(b):
+            return await inter.response.send_message(f"Ich bin {_dc_typ_text(b)} da. 🙂", ephemeral=True)
         await inter.response.defer(thinking=True)
         ans = await dc_frage(b, text, inter.user.id, inter.user.display_name, f"{bid}:{inter.channel_id}", inter.guild.name if inter.guild else "Direktnachricht", inter.user)
         parts = _dc_split(f"> {text[:300]}\n{ans}")
@@ -76054,6 +76277,121 @@ async def dc_spitzname(bot: str, name: str, server: str = "") -> dict:
     return {"ok": True, "meldung": (f"Spitzname „{name}“" if name else "Spitzname entfernt") + f" auf {', '.join(fertig) or 'keinem Server'}."}
 
 
+def _dc_bild(b64: str) -> bytes | None:
+    """Bild von devsven.de (Base64, auch data:-URL) → Bytes; nur PNG/JPG/GIF/WEBP bis 8 MB."""
+    x = str(b64 or "").strip()
+    if "," in x[:80] and x.startswith("data:"):
+        x = x.split(",", 1)[1]
+    try:
+        raw = base64.b64decode(x, validate=False)
+    except Exception:  # noqa: BLE001
+        return None
+    if not raw or len(raw) > 8 * 1024 * 1024:
+        return None
+    if raw[:8] == b"\x89PNG\r\n\x1a\n" or raw[:3] == b"\xff\xd8\xff" or raw[:6] in (b"GIF87a", b"GIF89a") or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"):
+        return raw
+    return None
+
+
+async def dc_profil(bot: str, name: str = "", avatar: str = "", banner: str = "", info: str | None = None,
+                    avatar_weg: bool = False, banner_weg: bool = False) -> dict:
+    """Profil des Bots bei Discord ändern: Name, Profilbild, Banner, Info-Text („Über mich“ = App-Beschreibung)."""
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    kw, teile = {}, []
+    name = (name or "").strip()[:32]
+    if name and name != cl.user.name:
+        if len(name) < 2:
+            return {"fehler": "Name: mindestens 2 Zeichen."}
+        kw["username"] = name
+        teile.append(f"Name „{name}“")
+    for feld, wert, weg, txt in (("avatar", avatar, avatar_weg, "Profilbild"), ("banner", banner, banner_weg, "Banner")):
+        if weg:
+            kw[feld] = None
+            teile.append(f"{txt} entfernt")
+        elif wert:
+            raw = _dc_bild(wert)
+            if raw is None:
+                return {"fehler": f"{txt}: nur PNG, JPG, GIF oder WEBP bis 8 MB."}
+            kw[feld] = raw
+            teile.append(txt)
+    if kw:
+        try:
+            await cl.user.edit(**kw)
+        except Exception as exc:  # noqa: BLE001
+            t = str(exc)
+            if "429" in t or "rate" in t.lower() or "too fast" in t.lower():
+                return {"fehler": "Discord bremst: Name/Bild nur etwa 2-mal pro Stunde änderbar. Bitte später nochmal."}
+            return {"fehler": f"Profil ging nicht ({t[:150]})."}
+    if info is not None:
+        try:
+            from discord.http import Route
+            await cl.http.request(Route("PATCH", "/applications/@me"), json={"description": str(info)[:400]})
+            teile.append("Info-Text")
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": f"Info-Text ging nicht ({str(exc)[:150]})."}
+    if not teile:
+        return {"ok": True, "meldung": "Nichts geändert."}
+    if kw.get("username"):
+        b["name"] = name
+        b["geaendert"] = time.time()
+        _dc_save_bots([b if x["id"] == b["id"] else x for x in _dc_bots()])
+    if "avatar" in kw:
+        b["avatar"] = str(cl.user.display_avatar.url) if cl.user.avatar else ""
+        _dc_save_bots([b if x["id"] == b["id"] else x for x in _dc_bots()])
+    return {"ok": True, "meldung": "Profil geändert: " + ", ".join(teile) + "."}
+
+
+DC_ROLLEN_DATEN = [  # Verknüpfte Rollen (Linked Roles): Bedingungen, die Server-Rollen verlangen können
+    {"type": 7, "key": "verifiziert", "name": "Verifiziert", "description": "Mit devsven.de verifiziert",
+     "name_localizations": {"de": "Verifiziert"}, "description_localizations": {"de": "Mit devsven.de verifiziert"}},
+    {"type": 3, "key": "gruppe", "name": "devsven group", "description": "devsven.de group ID equals",
+     "name_localizations": {"de": "devsven-Gruppe"}, "description_localizations": {"de": "devsven.de-Gruppe (ID) ist gleich"}},
+    {"type": 6, "key": "konto_seit", "name": "Account age (days)", "description": "devsven.de account for at least … days",
+     "name_localizations": {"de": "Konto seit (Tage)"}, "description_localizations": {"de": "devsven.de-Konto seit mindestens … Tagen"}},
+]
+
+
+async def dc_rollen_daten(bot: str) -> dict:
+    """Bedingungen für Verknüpfte Rollen bei Discord anmelden (einmalig je Bot, mit Bot-Token)."""
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    try:
+        from discord.http import Route
+        app = cl.application_id or b.get("app_id")
+        await cl.http.request(Route("PUT", "/applications/{a}/role-connections/metadata", a=app), json=DC_ROLLEN_DATEN)
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": f"Verknüpfte Rollen ging nicht ({str(exc)[:150]})."}
+    return {"ok": True, "meldung": "Verknüpfte Rollen angemeldet: Verifiziert, devsven-Gruppe, Konto seit. Jetzt in Discord unter Servereinstellungen › Rollen › Links eintragen."}
+
+
+async def dc_sprache(bot: str, nutzer: str, was: str, von: str = "devsven.de") -> dict:
+    """Moderation im Sprachkanal: stumm/laut (Mikro), taub/hoeren (Ton), trennen (aus dem Sprachkanal werfen)."""
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    was = _pc_norm(was).replace(" ", "")
+    kw = {"stumm": {"mute": True}, "laut": {"mute": False}, "taub": {"deafen": True}, "hoeren": {"deafen": False}, "trennen": {"voice_channel": None}}.get(was)
+    if kw is None:
+        return {"fehler": "Aktion: stumm, laut, taub, hoeren oder trennen."}
+    for g in cl.guilds:
+        mem = await _dc_member(g, nutzer)
+        if not mem:
+            continue
+        if not getattr(mem, "voice", None) or not mem.voice.channel:
+            return {"fehler": f"{mem.display_name} ist in keinem Sprachkanal."}
+        try:
+            await mem.edit(reason=f"devsven.de ({von})", **kw)
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": f"Ging nicht ({str(exc)[:120]}). Der Bot braucht „Mitglieder stummschalten/taub schalten/verschieben“ – einmal neu einladen."}
+        return {"ok": True, "meldung": {"stumm": f"{mem.display_name} ist stumm.", "laut": f"{mem.display_name} darf wieder sprechen.",
+                                        "taub": f"{mem.display_name} hört nichts mehr.", "hoeren": f"{mem.display_name} hört wieder.",
+                                        "trennen": f"{mem.display_name} aus dem Sprachkanal genommen."}[was]}
+    return {"fehler": "Person nicht gefunden."}
+
+
 async def dc_aufraeumen(bot: str, kanal: str, anzahl: int, von: str = "devsven.de") -> dict:
     b, cl = _dc_client(bot)
     if not cl:
@@ -76236,6 +76574,13 @@ async def _dc_befehl(c: dict) -> dict:
             r = await dc_aufraeumen(bid, str(c.get("kanal") or ""), int(c.get("anzahl") or 0), str(c.get("von") or "devsven.de"))
         elif a == "verifizieren_nachricht":
             r = await dc_verify_post(bid, str(c.get("kanal") or ""), str(c.get("text") or ""))
+        elif a == "profil":
+            r = await dc_profil(bid, str(c.get("name") or ""), str(c.get("avatar") or ""), str(c.get("banner") or ""),
+                                c.get("info") if isinstance(c.get("info"), str) else None, bool(c.get("avatar_weg")), bool(c.get("banner_weg")))
+        elif a == "rollen_daten":
+            r = await dc_rollen_daten(bid)
+        elif a == "sprache":
+            r = await dc_sprache(bid, str(c.get("nutzer") or ""), str(c.get("was") or ""), str(c.get("von") or "devsven.de"))
         elif a == "rollen_sync":
             r = await dc_rollen_sync(bid, von=str(c.get("von") or "devsven.de"))
         elif a == "verschieben":
@@ -76375,6 +76720,8 @@ async def _dc_rollen_abgleich(b: dict, cl, anlegen: bool = True) -> dict:
             hat = {r.id for r in mem.roles}
             dazu = [gu.get_role(i) for i in soll - hat]
             weg = [gu.get_role(i) for i in (sync_ids & hat) - soll]
+            if any(str(w.get("discord_id")) == uid for w in (_kv_get("dca_gruppen_wunsch", []) or [])):
+                weg = []  # Discord → devsven läuft gerade (Rolle in Discord bekommen): erst die neue Gruppe abwarten
             try:
                 if dazu:
                     await mem.add_roles(*[r for r in dazu if r], reason=f"devsven-Gruppe {ln.get('gruppe') if ln else '–'}")
@@ -77019,6 +77366,416 @@ async def _dc_shutdown() -> None:
             await asyncio.wait_for(dc_stop(bid), 3)
         except Exception:  # noqa: BLE001
             pass
+
+
+# =====================================================================
+# Kamera: Gesicht & Mimik (Sven 17.12.): Mimik/Gefühl, Lippenlesen, Puls per Kamera (rPPG), Blinzeln/Müdigkeit,
+# Blickrichtung, Sprecher, Stress-Hinweis ("Lügen erkennen" geht nicht zuverlässig -> nur Hinweise mit Gründen,
+# nie als Beweis) und versteckte Dinge verfolgen (Becher-Trick: Würfel unter dem Becher).
+# Die Live-Auswertung läuft im Browser (MIMIK in index.html, MediaPipe Face Landmarker: 478 Punkte + 52 Mimik-Werte).
+# Hier: Modell-Datei, Einstellungen (kv vision_mimik), letzter Stand je Kamera (für Sprache ohne Fenster),
+# Lippenlesen (eigener VSR-Dienst oder Bild-Modell), Müdigkeits-Meldung, Werkzeuge.
+# =====================================================================
+MP_FACE_MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+MIMIK_KEY = "vision_mimik"
+MIMIK_DEFAULT = {"on": False, "lippen": False, "puls": True, "stress": True, "versteckt": True, "muede_melden": False, "vsr_url": ""}
+MIMIK_BOOLS = ("on", "lippen", "puls", "stress", "versteckt", "muede_melden")
+MIMIK_NAMES = {"on": "Mimik", "lippen": "Lippenlesen", "puls": "Puls per Kamera", "stress": "Stress-Hinweis",
+               "versteckt": "Versteckte Dinge verfolgen", "muede_melden": "Müdigkeit melden"}
+MIMIK_EMO = ("neutral", "Freude", "Überraschung", "Ärger", "Traurigkeit", "Ekel", "Angst", "Verachtung")
+MIMIK_STRESS_HINWEIS = ("Nur ein Hinweis, kein Lügendetektor: Stress, Nervosität oder Konzentration sehen genauso aus. "
+                        "Lügen kann keine Kamera sicher erkennen.")
+_mimik_live: dict[str, dict] = {}
+_mimik_push_t: dict[str, float] = {}
+
+
+@app.get("/vision/mpm/face_landmarker.task")
+async def vision_mp_face_model() -> Response:
+    async def fetch() -> bytes:
+        async with httpx.AsyncClient(timeout=180.0, follow_redirects=True) as c:
+            r = await c.get(MP_FACE_MODEL)
+            r.raise_for_status()
+            return r.content
+
+    path = await _vision_cached("mpm/face_landmarker.task", fetch)
+    if not path:
+        return Response("Gesichts-Modell konnte nicht geladen werden", status_code=502)
+    return FileResponse(path, media_type="application/octet-stream", headers={"Cache-Control": "max-age=604800"})
+
+
+def _mimik_opts() -> dict:
+    o = _kv_get(MIMIK_KEY, {}) or {}
+    out = dict(MIMIK_DEFAULT)
+    if isinstance(o, dict):
+        for k in MIMIK_BOOLS:
+            if k in o:
+                out[k] = bool(o[k])
+        u = str(o.get("vsr_url") or "").strip()
+        out["vsr_url"] = u if u.startswith(("http://", "https://")) else ""
+    return out
+
+
+def _mimik_set(changes: dict) -> dict:
+    o = _mimik_opts()
+    for k, v in (changes or {}).items():
+        if k in MIMIK_BOOLS:
+            o[k] = bool(v)
+        elif k == "vsr_url":
+            u = str(v or "").strip()[:300]
+            if u and not u.startswith(("http://", "https://")):
+                raise ValueError("Die Adresse des Lippenlese-Dienstes muss mit http:// oder https:// beginnen")
+            o["vsr_url"] = u
+    if o["lippen"] and not o["on"]:  # Lippenlesen braucht die Gesichtspunkte
+        o["on"] = True
+    _kv_set(MIMIK_KEY, o)
+    emit("vision-mimik", {})
+    return o
+
+
+def _mimik_num(v, lo: float, hi: float, nd: int = 0):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    if x != x:  # NaN
+        return None
+    x = max(lo, min(hi, x))
+    return round(x, nd) if nd else int(round(x))
+
+
+def _mimik_face_clean(f) -> dict | None:
+    if not isinstance(f, dict):
+        return None
+    emo = str(f.get("emo") or "neutral")
+    out = {"nr": _mimik_num(f.get("nr"), 1, 20) or 1,
+           "wer": _clean_name(f.get("wer"), 40),
+           "emo": emo if emo in MIMIK_EMO else "neutral",
+           "emo_p": _mimik_num(f.get("emo_p"), 0, 1, 2) or 0.0,
+           "mimik": [_clean_name(x, 30) for x in (f.get("mimik") or [])[:6] if _clean_name(x, 30)],
+           "blink": _mimik_num(f.get("blink"), 0, 120),
+           "muede": _mimik_num(f.get("muede"), 0, 1, 2) or 0.0,
+           "puls": _mimik_num(f.get("puls"), 35, 220),
+           "puls_q": _mimik_num(f.get("puls_q"), 0, 1, 2) or 0.0,
+           "atem": _mimik_num(f.get("atem"), 4, 60),
+           "blick": _clean_name(f.get("blick"), 30),
+           "kopf": _clean_name(f.get("kopf"), 30),
+           "spricht": bool(f.get("spricht")),
+           "stress": _mimik_num(f.get("stress"), 0, 100),
+           "gruende": [_clean_name(x, 60) for x in (f.get("gruende") or [])[:6] if _clean_name(x, 60)],
+           "basis": bool(f.get("basis"))}
+    if out["puls_q"] < 0.35:  # zu unsicher: lieber nichts sagen
+        out["puls"] = None
+    return out
+
+
+@app.get("/j/vision/mimik")
+async def vision_mimik_get():
+    now = time.time()
+    live = {k: v for k, v in _mimik_live.items() if now - v["t"] < 30}
+    return JSONResponse({"opts": _mimik_opts(), "live": live, "hinweis": MIMIK_STRESS_HINWEIS}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/vision/mimik/opts")
+async def vision_mimik_opts(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gültiges JSON"}, status_code=400)
+    try:
+        o = _mimik_set(b if isinstance(b, dict) else {})
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    return JSONResponse({"ok": True, "opts": o})
+
+
+@app.post("/j/vision/mimik")
+async def vision_mimik_post(request: Request):
+    """Stand einer Kamera aus dem HUD (alle paar Sekunden): {cam, cam_name, faces:[…], versteckt:[{name, unter}]}"""
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gültiges JSON"}, status_code=400)
+    cam = _clean_name(b.get("cam"), 64)
+    if not cam:
+        return JSONResponse({"detail": "Kamera fehlt"}, status_code=400)
+    faces = [x for x in (_mimik_face_clean(f) for f in (b.get("faces") or [])[:8]) if x]
+    hid = []
+    for h in (b.get("versteckt") or [])[:10]:
+        if isinstance(h, dict) and _clean_name(h.get("name")):
+            hid.append({"name": _clean_name(h.get("name")), "unter": _clean_name(h.get("unter")) or "etwas",
+                        "seit": _mimik_num(h.get("seit"), 0, 86400) or 0, "info": _clean_name(h.get("info"), 60)})
+    if len(_mimik_live) > 40 and cam not in _mimik_live:
+        _mimik_live.pop(min(_mimik_live, key=lambda k: _mimik_live[k]["t"]))
+    _mimik_live[cam] = {"t": time.time(), "cam_name": _clean_name(b.get("cam_name")) or "Kamera", "faces": faces, "versteckt": hid}
+    pushed = False
+    o = _mimik_opts()
+    if o["muede_melden"] and any(f["muede"] >= 0.7 for f in faces) and time.time() - _mimik_push_t.get(cam, 0) > 600:
+        _mimik_push_t[cam] = time.time()
+        who = next((f["wer"] for f in faces if f["muede"] >= 0.7 and f["wer"]), "")
+        pushed, _ = await push(f"{_mimik_live[cam]['cam_name']}: {who or 'Jemand'} wirkt sehr müde (Augen oft/lange zu).",
+                               "Jarvis Kamera", "info", kind="kamera")
+    return JSONResponse({"ok": True, "pushed": pushed})
+
+
+def _mimik_true(v) -> bool:
+    if isinstance(v, bool):
+        return v
+    return _pc_norm(str(v or "")) in ("1", "true", "ja", "an", "ein", "einschalten", "yes", "on", "aktivieren")
+
+
+def _mimik_face_say(f: dict, stress: bool = True) -> str:
+    who = f["wer"] or f"Person {f['nr']}"
+    p = [f"{who}: {f['emo']}" + (f" ({round(f['emo_p'] * 100)} %)" if f["emo"] != "neutral" and f["emo_p"] else "")]
+    if f["mimik"]:
+        p.append(", ".join(f["mimik"]))
+    if f["blick"]:
+        p.append("Blick " + f["blick"])
+    if f["spricht"]:
+        p.append("spricht gerade")
+    if f["puls"]:
+        p.append(f"Puls etwa {f['puls']}")
+    if f["atem"]:
+        p.append(f"Atmung etwa {f['atem']}/min")
+    if f["blink"] is not None:
+        p.append(f"blinzelt {f['blink']}×/min")
+    if f["muede"] >= 0.5:
+        p.append("wirkt müde")
+    if stress and f["stress"] is not None:
+        lvl = "hoch" if f["stress"] >= 65 else "mittel" if f["stress"] >= 35 else "niedrig"
+        p.append(f"Stress-Hinweis {lvl} ({f['stress']}/100)" + (": " + ", ".join(f["gruende"]) if f["gruende"] else "")
+                 + ("" if f["basis"] else ", Vergleichswert wird noch gelernt"))
+    return "; ".join(p)
+
+
+_MIMIK_PROMPT = (
+    "Du siehst ein Kamerabild. Beschreibe für jedes deutlich sichtbare Gesicht kurz auf Deutsch: Gefühl/Mimik "
+    "(z. B. lächelt, runzelt die Stirn, überrascht, neutral), Blickrichtung, ob die Person müde wirkt und ob sichtbare "
+    "Anzeichen von Anspannung da sind (z. B. zusammengepresste Lippen, angespannter Kiefer). Behaupte nie, dass jemand lügt. "
+    "Erfinde nichts. Wenn kein Gesicht zu sehen ist, sag das. Höchstens 4 Sätze."
+)
+
+
+async def mimik_status(kamera: str, dev: str, frage_stress: bool = False) -> dict:
+    """Live-Stand aus dem HUD, sonst ein Bild der Kamera mit dem Bild-Modell ansehen."""
+    now = time.time()
+    live = {k: v for k, v in _mimik_live.items() if now - v["t"] < 30}
+    o = _mimik_opts()
+    cam = await _nf_cam_find(kamera) if kamera else None
+    if kamera and not cam and not any(_pc_norm(v["cam_name"]) == _pc_norm(kamera) for v in live.values()):
+        return {"fehler": f"Eine Kamera „{kamera}“ kenne ich nicht."}
+    pick = None
+    for k, v in sorted(live.items(), key=lambda kv: -kv[1]["t"]):
+        if not kamera or (cam and k == cam.get("id")) or _pc_norm(v["cam_name"]) == _pc_norm(kamera):
+            if v["faces"] or pick is None:
+                pick = v
+            if v["faces"]:
+                break
+    if pick and pick["faces"]:
+        out = {"kamera": pick["cam_name"], "quelle": "live", "gesichter": [_mimik_face_say(f, o["stress"] or frage_stress) for f in pick["faces"]]}
+        if frage_stress or any(f["stress"] is not None for f in pick["faces"]):
+            out["wichtig"] = MIMIK_STRESS_HINWEIS
+        return out
+    if not cam:
+        cams = await _cams_all() or await _cams_all(True)
+        cam = cams[0] if len(cams) == 1 else None
+        if not cam:
+            return {"fehler": "Gerade wertet keine Kamera Gesichter aus. Sag, welche Kamera ich ansehen soll, oder schalte Mimik ein "
+                              "(Kamera-Kachel: Mimik).", "mimik_an": o["on"]}
+    raw, mime, err = await _nf_cam_image(cam, dev)
+    if not raw:
+        return {"fehler": f"Kamera „{cam.get('name')}“: {err}"}
+    txt, how = await vision_describe(raw, mime, _MIMIK_PROMPT, max_tokens=500, local_only=_vx_local())
+    if not txt:
+        return {"fehler": "Kein Bild-Modell erreichbar (Einstellungen: lokales Bild-Modell oder externe KI)."}
+    out = {"kamera": cam.get("name", ""), "quelle": "Einzelbild (" + how + ")", "beschreibung": _strip_think(txt)[:700],
+           "tipp": "Für Puls, Blinzeln und Stress-Hinweis braucht es Mimik live (Kamera-Kachel: Mimik)."}
+    if frage_stress:
+        out["wichtig"] = MIMIK_STRESS_HINWEIS
+    return out
+
+
+# ---------------- Lippenlesen ----------------
+# Ohne Ton ist Lippenlesen auch für die besten Modelle schwer (englisch ~25-40 % Wortfehler, deutsch kaum Modelle).
+# Darum: eigener VSR-Dienst (z. B. Auto-AVSR im Docker, vsr_url) wenn eingetragen, sonst das Bild-Modell mit einer
+# Bildfolge des Mundes. Ergebnis immer als "Vermutung".
+_LIPPEN_PROMPT = (
+    "Das Bild zeigt {n} Ausschnitte eines sprechenden Mundes nacheinander (links oben beginnend, zeilenweise, etwa {fps} Bilder pro "
+    "Sekunde, zusammen {sek} Sekunden). Lies von den Lippen ab, was die Person vermutlich sagt. Sprache vermutlich {sprache}. "
+    "Antworte NUR mit JSON: {{\"text\":\"vermuteter Satz oder leer\",\"sicher\":0.0}}. Wenn du es nicht erkennen kannst, text leer lassen."
+)
+LIPPEN_MAX = 40
+
+
+@app.post("/j/vision/lippen")
+async def vision_lippen(request: Request):
+    """{image:'data:image/jpeg;base64,…' (Raster der Mund-Bilder), frames:[dataURL …] (für VSR-Dienst), n, fps, sek, cam, cam_name, wer}"""
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gültiges JSON"}, status_code=400)
+    img = str(b.get("image") or "")
+    m = _re.match(r"^data:(image/(?:jpeg|png|webp));base64,(.+)$", img, _re.S)
+    if not m or len(img) > 4_000_000:
+        return JSONResponse({"detail": "Bild fehlt"}, status_code=400)
+    n = _mimik_num(b.get("n"), 1, 64) or 1
+    fps = _mimik_num(b.get("fps"), 1, 30, 1) or 5
+    sek = _mimik_num(b.get("sek"), 0.2, 30, 1) or round(n / fps, 1)
+    o = _mimik_opts()
+    text, sure, how = "", 0.0, ""
+    if o["vsr_url"]:
+        frames = [str(f) for f in (b.get("frames") or [])[:120] if str(f).startswith("data:image/")]
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as c:
+                r = await c.post(o["vsr_url"], json={"frames": frames or [img], "fps": fps, "sprache": "de"})
+            r.raise_for_status()
+            j = r.json()
+            text = _clean_name(j.get("text"), 300)
+            sure = _mimik_num(j.get("sicher", j.get("confidence", 0.5)), 0, 1, 2) or 0.0
+            how = "VSR-Dienst"
+        except Exception as exc:  # noqa: BLE001
+            print(f"Lippenlesen VSR-Dienst: {exc!r}", flush=True)
+    if not how:
+        txt, how = await vision_describe(base64.b64decode(m.group(2)), m.group(1),
+                                         _LIPPEN_PROMPT.format(n=n, fps=fps, sek=sek, sprache="Deutsch"), max_tokens=300, local_only=_vx_local())
+        if not txt:
+            return JSONResponse({"detail": "Kein Bild-Modell erreichbar (Einstellungen: lokales Bild-Modell oder externe KI)"}, status_code=502)
+        j = _re.search(r"\{.*\}", txt, _re.S)
+        try:
+            d = _json.loads(j.group(0)) if j else {}
+        except Exception:  # noqa: BLE001
+            d = {}
+        text = _clean_name(d.get("text") if isinstance(d, dict) else "", 300)
+        sure = (_mimik_num(d.get("sicher"), 0, 1, 2) or 0.0) if isinstance(d, dict) else 0.0
+    e = {"t": time.time(), "cam": _clean_name(b.get("cam"), 64), "cam_name": _clean_name(b.get("cam_name")) or "Kamera",
+         "wer": _clean_name(b.get("wer")), "text": text, "sicher": sure, "how": how, "sek": sek}
+    if text:
+        log = _kv_get("vision_lippen", [])
+        _kv_set("vision_lippen", ((log if isinstance(log, list) else []) + [e])[-LIPPEN_MAX:])
+    return JSONResponse({"ok": True, **e})
+
+
+@app.get("/j/vision/lippen")
+async def vision_lippen_list(limit: int = 20):
+    log = _kv_get("vision_lippen", [])
+    return JSONResponse({"liste": (log if isinstance(log, list) else [])[-max(1, min(LIPPEN_MAX, limit)):]}, headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Stift-Spur (Sven 17.12., 2. Video): Text aus der Bewegung der Stiftspitze ----------------
+# Das HUD verfolgt die angetippte Stiftspitze und zeichnet ihre Spur. Hier liest das Bild-Modell die Spur als Text (Vermutung).
+_SCHRIFT_PROMPT = (
+    "Das Bild zeigt die Bewegungsspur einer Stiftspitze (schwarze Linie auf weiß), aufgenommen von einer Kamera, während jemand auf Papier "
+    "geschrieben hat. Absetzen des Stifts ist nicht erkannt: Verbindungslinien zwischen Buchstaben/Wörtern können dazukommen. "
+    "Lies den geschriebenen Text (vermutlich {sprache}). Antworte NUR mit JSON: {{\"text\":\"…\",\"sicher\":0.0}}. Wenn unlesbar, text leer."
+)
+
+
+@app.post("/j/vision/schrift")
+async def vision_schrift(request: Request):
+    """{image:'data:image/png;base64,…' (Spur), cam, cam_name, punkte}"""
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gültiges JSON"}, status_code=400)
+    img = str(b.get("image") or "")
+    m = _re.match(r"^data:(image/(?:jpeg|png|webp));base64,(.+)$", img, _re.S)
+    if not m or len(img) > 3_000_000:
+        return JSONResponse({"detail": "Bild fehlt"}, status_code=400)
+    txt, how = await vision_describe(base64.b64decode(m.group(2)), m.group(1), _SCHRIFT_PROMPT.format(sprache="Deutsch"),
+                                     max_tokens=300, local_only=_vx_local())
+    if not txt:
+        return JSONResponse({"detail": "Kein Bild-Modell erreichbar (Einstellungen: lokales Bild-Modell oder externe KI)"}, status_code=502)
+    j = _re.search(r"\{.*\}", txt, _re.S)
+    try:
+        d = _json.loads(j.group(0)) if j else {}
+    except Exception:  # noqa: BLE001
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    e = {"t": time.time(), "cam": _clean_name(b.get("cam"), 64), "cam_name": _clean_name(b.get("cam_name")) or "Kamera",
+         "text": _clean_name(d.get("text"), 300), "sicher": _mimik_num(d.get("sicher"), 0, 1, 2) or 0.0, "how": how}
+    if e["text"]:
+        log = _kv_get("vision_schrift", [])
+        _kv_set("vision_schrift", ((log if isinstance(log, list) else []) + [e])[-LIPPEN_MAX:])
+    return JSONResponse({"ok": True, **e})
+
+
+@_tool("kamera_schrift", "Was zuletzt aus einer Stift-Spur gelesen wurde (Text aus der Bewegung der Stiftspitze in der Kamera, Vermutung). "
+       "Spur starten: in der Kamera-Kachel „Stift-Spur“ und auf die Stiftspitze tippen.", {"anzahl": ("ganz", False, "Standard 3")}, "lesen", group="Kamera")
+async def _t_kamera_schrift(a, ctx):
+    log = _kv_get("vision_schrift", []) or []
+    if not log:
+        return {"meldung": "Noch keine Stift-Spur gelesen. In der Kamera-Kachel „Stift-Spur“ drücken und auf die Stiftspitze tippen."}
+    n = max(1, min(10, int(a.get("anzahl") or 3)))
+    return {"hinweis": "Vermutungen aus der Stiftbewegung", "liste": [f"{_nf_ago(e['t'])} {e['cam_name']}: „{e['text']}“ ({round(e.get('sicher', 0) * 100)} %)" for e in log[-n:]]}
+
+
+@_tool("kamera_mimik", "Gesicht & Mimik einer Kamera: Gefühl (Freude, Ärger, Überraschung …), Lächeln/Stirnrunzeln, Blickrichtung, "
+       "spricht gerade, Puls per Kamera, Atmung, Blinzeln/Müdigkeit und Stress-Hinweis mit Gründen. Auch für 'lügt er?', 'ist sie nervös?', "
+       "'wie guckt er?'. Lügen kann keine Kamera sicher erkennen: dann den Stress-Hinweis als Hinweis nennen, nie als Beweis.",
+       {"kamera": ("text", False, "leer = die Kamera, die gerade Gesichter auswertet"),
+        "luege": ("text", False, "ja, wenn nach Lügen/Wahrheit/Nervosität gefragt wurde")}, "lesen", group="Kamera")
+async def _t_kamera_mimik(a, ctx):
+    return await mimik_status(a.get("kamera", ""), ctx.get("dev", "?"), _mimik_true(a.get("luege")))
+
+
+@_tool("kamera_mimik_einstellen", "Gesicht & Mimik an den Kameras ein-/ausschalten (ohne Fenster). was: mimik, lippen (Lippenlesen), "
+       "puls, stress (Stress-/Lügen-Hinweis), versteckt (versteckte Dinge verfolgen, Becher-Trick), muede_melden (Push bei Müdigkeit), "
+       "alles. an: true/false",
+       {"was": ("text", True, ""), "an": ("text", True, "an oder aus")}, "normal", group="Kamera")
+async def _t_kamera_mimik_einstellen(a, ctx):
+    w = _pc_norm(a.get("was") or "")
+    key = {"mimik": "on", "gesicht": "on", "gefuehl": "on", "lippen": "lippen", "lippenlesen": "lippen", "puls": "puls", "herz": "puls",
+           "stress": "stress", "luegen": "stress", "luege": "stress", "versteckt": "versteckt", "becher": "versteckt",
+           "muede": "muede_melden", "muedigkeit": "muede_melden", "muede melden": "muede_melden"}.get(w)
+    if not key:
+        key = next((v for k, v in (("lipp", "lippen"), ("puls", "puls"), ("stress", "stress"), ("lueg", "stress"), ("versteck", "versteckt"),
+                                   ("muede", "muede_melden"), ("mimik", "on"), ("gesicht", "on")) if k in w), "")
+    on = _mimik_true(a.get("an"))
+    if w in ("alles", "alle", "komplett"):
+        o = _mimik_set({k: on for k in ("on", "lippen", "puls", "stress", "versteckt")})
+        return {"ok": True, "meldung": "Gesicht & Mimik komplett " + ("an" if on else "aus") + "."}
+    if not key:
+        return {"fehler": "was: mimik, lippen, puls, stress, versteckt, muede_melden oder alles"}
+    o = _mimik_set({key: on})
+    msg = f"{MIMIK_NAMES[key]} ist jetzt {'an' if on else 'aus'}."
+    if on and not o["on"]:
+        msg += " (Mimik selbst ist noch aus, sag „Mimik an“.)"
+    if key == "stress" and on:
+        msg += " " + MIMIK_STRESS_HINWEIS
+    if key == "lippen" and on:
+        msg += " Lippenlesen ohne Ton ist eine Vermutung und klappt nur bei gut sichtbarem Mund von vorn."
+    return {"ok": True, "meldung": msg}
+
+
+@_tool("kamera_lippen", "Was eine Person laut Lippenlesen (ohne Ton, Vermutung) zuletzt gesagt hat", {"anzahl": ("ganz", False, "Standard 5")},
+       "lesen", group="Kamera")
+async def _t_kamera_lippen(a, ctx):
+    log = _kv_get("vision_lippen", []) or []
+    n = max(1, min(20, int(a.get("anzahl") or 5)))
+    if not log:
+        o = _mimik_opts()
+        return {"meldung": "Noch nichts von den Lippen gelesen." + ("" if o["lippen"] else " Lippenlesen ist aus (sag „Lippenlesen an“).")}
+    return {"hinweis": "Vermutungen ohne Ton", "liste": [f"{_nf_ago(e['t'])} {e['cam_name']}" + (f" ({e['wer']})" if e.get("wer") else "")
+                                                         + f": „{e['text']}“ ({round(e.get('sicher', 0) * 100)} %)" for e in log[-n:]]}
+
+
+@_tool("kamera_versteckt", "Wo ist ein verstecktes/verdecktes Ding (Becher-Trick, Hütchenspiel: unter welchem Becher liegt der Würfel?). "
+       "Die Kamera merkt sich Dinge, die unter/hinter etwas verschwinden, und folgt dem, was sie verdeckt.",
+       {"ding": ("text", False, "z. B. Würfel")}, "lesen", group="Kamera")
+async def _t_kamera_versteckt(a, ctx):
+    now = time.time()
+    hits = []
+    for v in _mimik_live.values():
+        if now - v["t"] > 30:
+            continue
+        for h in v.get("versteckt") or []:
+            if not a.get("ding") or _pc_norm(a["ding"]) in _pc_norm(h["name"]) or _pc_norm(h["name"]) in _pc_norm(a["ding"]):
+                hits.append(f"{v['cam_name']}: {h['name']} ist unter/hinter {h['unter']}" + (f" ({h['info']})" if h.get("info") else "")
+                            + f", seit {h['seit']} s verdeckt")
+    if hits:
+        return {"liste": hits}
+    o = _mimik_opts()
+    return {"meldung": "Gerade ist nichts versteckt." + ("" if o["versteckt"] else " Versteckte Dinge verfolgen ist aus.")
+            + " Tipp: Gegenstände wie einen Würfel vorher in der Kamera anlernen (Lernen), Becher/Tasse kennt die Kamera schon."}
 
 
 # Standort simulieren (Sven, 17.12.): auf jedem Gerät mit Jarvis (PC, Handy-App) einen Ort oder eine Route vorgeben.

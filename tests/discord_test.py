@@ -6,6 +6,8 @@ devsven.de (neuer Bot mit Token, Änderungen, Befehle, Verknüpfungen) und die S
 Kein Netz, kein echtes Discord nötig. Aufruf: python tests/discord_test.py
 """
 import asyncio
+import re as _re
+import base64
 import os
 import shutil
 import sys
@@ -297,6 +299,21 @@ async def main():
     check(p["vol"] == 75 and len(played) == n_before + 1 and played[-1][1] >= 0, "Lauter ohne libopus: startet an gleicher Stelle neu")
     r = await h.dc_control(bid, "lautstaerke", 300)
     check(p["vol"] == 150, "Lautstärke begrenzt auf 150")
+    alt_q = list(p["queue"])
+    p["queue"][:] = [{"titel": "Q1", "suche": "Q1"}, {"titel": "Q2", "suche": "Q2"}, {"titel": "Q3", "suche": "Q3"}]
+    r = await h.dc_control(bid, "vorziehen", 3)
+    check(r.get("ok") and [t["titel"] for t in p["queue"]] == ["Q3", "Q1", "Q2"], f"Vorziehen: {r}")
+    r = await h.dc_control(bid, "liste_leeren")
+    check(r.get("ok") and not p["queue"] and p.get("cur"), f"Warteschlange leeren, aktueller Titel bleibt: {r}")
+    p["queue"][:] = alt_q
+    if p.get("verlauf"):
+        vor = p["verlauf"][-1].get("titel")
+        cur_alt = (p.get("cur") or {}).get("titel")
+        r = await h.dc_control(bid, "zurueck")
+        check(r.get("ok") and p["cur"].get("titel") == vor and p["queue"] and p["queue"][0].get("titel") == cur_alt, f"Zurück: {r}")
+        await h.dc_control(bid, "skip")
+    r = await h.dc_control(bid, "spulen", 30)
+    check(r.get("ok") or "spulen" in r.get("fehler", ""), f"Spulen: {r}")
     r = await h.tool_run("discord_laeuft", {}, ctx)
     check("Daft Punk - B" in r.get("meldung", "") or "B –" in r.get("meldung", ""), f"Werkzeug discord_laeuft: {r.get('meldung')}")
     r = await h.tool_run("discord_spotify_uebernehmen", {}, ctx)
@@ -470,7 +487,13 @@ async def main():
     check(g7.voice_client is None and h._dc_bot(bid)["bleiben_kanal"] == "", "24/7 aus: Bot bleibt draußen")
     h._dc_update(bid, {"rolle": "fragen"})
     r = await h.dc_play("x", bid)
-    check("nur für Fragen" in r.get("fehler", ""), "Fragen-Bot spielt keine Musik")
+    check("spielt keine Musik" in r.get("fehler", ""), "Text-Bot spielt keine Musik")
+    h._dc_update(bid, {"rolle": "system"})
+    r = await h.dc_play("x", bid)
+    check("spielt keine Musik" in r.get("fehler", "") and "System" in h._dc_view(h._dc_bot(bid))["rolle_text"], f"System-Bot spielt keine Musik: {r.get('fehler')}")
+    check(not h._dc_kann_fragen(h._dc_bot(bid)) and "/frage" not in h._dc_help(h._dc_bot(bid)), "System-Bot beantwortet keine KI-Fragen")
+    h._dc_update(bid, {"rolle": "musik"})
+    check(h._dc_kann_musik(h._dc_bot(bid)) and not h._dc_kann_fragen(h._dc_bot(bid)), "Musik-Bot: nur Musik")
     h._dc_update(bid, {"rolle": "beides"})
 
     # ---------- Gruppen/Rollen-Sync devsven.de → Discord ----------
@@ -632,6 +655,15 @@ async def main():
             await cl.close()
         except Exception as e:  # noqa: BLE001
             check(False, f"Bot-Start: {type(e).__name__}: {e}")
+
+    # Bot-Profil + Verknüpfte Rollen (von devsven.de)
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 20).decode()
+    check(h._dc_bild("data:image/png;base64," + png) is not None, "Profilbild: PNG als data:-URL erkannt")
+    check(h._dc_bild(base64.b64encode(b"<html>").decode()) is None, "Profilbild: Nicht-Bild abgelehnt")
+    check(all(_re.fullmatch(r"[a-z0-9_]{1,50}", x["key"]) and 1 <= x["type"] <= 8 for x in h.DC_ROLLEN_DATEN) and len(h.DC_ROLLEN_DATEN) <= 5,
+          "Verknüpfte Rollen: Schlüssel/Typen gültig")
+    r = await h._dc_befehl({"aktion": "profil", "bot": "gibtsnicht", "name": "X"})
+    check(not r["ok"] and "online" in r["meldung"], f"Profil: Bot offline sauber gemeldet {r}")
 
     await c.aclose()
     print("\nFEHLER:" if fehler else "\nAlles OK")
