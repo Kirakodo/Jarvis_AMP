@@ -3,7 +3,8 @@
     "context-mode": {
       "source": {
         "source": "github",
-        "repo": "mksglu/context-mode"
+        "repo": "mksglu/context-mode",
+        "ref": "88ecf757b255ca674a66520abca778826defa094"
       }
     }
   },

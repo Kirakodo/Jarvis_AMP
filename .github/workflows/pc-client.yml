@@ -135,6 +135,8 @@ jobs:
         run: python tests/maildesign_test.py
       - name: Selbst-Anpassung (Popups abbestellen, CSS, Code-Auftrag)
         run: python tests/anpassen_test.py
+      - name: Schutz vor versteckten Anweisungen (Prompt-Injection, git-Backup-Kampagne)
+        run: python tests/injektion_test.py
       - name: "Home Assistant als Brücke zu ESP-/ThinkKira-Geräten (Bluetooth, USB, WLAN)"
         run: |
           python -m pip install meshtastic
