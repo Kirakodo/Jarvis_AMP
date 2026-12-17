@@ -268,6 +268,7 @@ async def main():
 
     async def nothing(*a, **k):
         return None
+    stream_echt = h._dc_stream_sync
     h._dc_stream_sync, h._dc_start_source, h._dc_say, h._dc_np_msg = fake_stream, fake_src, nothing, nothing
     h._kv_set("discord_besitzer", [{"id": "555", "name": "Sven"}])  # Besitzer sitzt im Kanal „Musik“
     r = await h.dc_play("Get Lucky", bid)
@@ -337,6 +338,109 @@ async def main():
     check(r.get("fehler") and "ffmpeg fehlt" in r["fehler"], f"Fehler beim Starten wird gemeldet statt abzustürzen: {r.get('fehler')}")
     h._dc_start_source, h._dc_say = fake_src, nothing
     await h.dc_control(bid, "verlassen")
+
+    # ---------- weitere Musikquellen (Deezer, Apple Music, Tidal, Webradio, SoundCloud) ohne Netz ----------
+    qa = h._dc_quelle_aus_text
+    check(qa("lofi auf soundcloud") == ("soundcloud", "lofi"), f"„… auf soundcloud“: {qa('lofi auf soundcloud')}")
+    check(qa("Bayern 3 im Radio") == ("radio", "Bayern 3"), "„… im Radio“ -> Webradio")
+    check(qa("radio 1live") == ("radio?", "1live"), "„radio X“ -> erst Sender, sonst Lied")
+    check(qa("Radio Ga Ga") == ("", "Radio Ga Ga"), "„Radio Ga Ga“ bleibt ein Lied")
+    check(qa("youtube Daft Punk") == ("youtube", "Daft Punk") and qa("x", "deezer") == ("deezer", "x"), "Quelle vorn / als Angabe")
+    web = {}
+
+    class Resp:
+        def __init__(self, url, text=""):
+            self.url, self.text = url, text
+
+    async def fake_get(url, params=None, json_=True):
+        web.setdefault("urls", []).append(url)
+        if "radio-browser" in url:
+            n = (params or {}).get("name", "")
+            return [{"name": "BAYERN 3", "url_resolved": "https://dispatcher.rndfnk.com/br/br3/live/mp3/mid", "clickcount": 900, "favicon": "f.png"},
+                    {"name": "Bayern 3 Xmas", "url": "https://x/xmas.mp3", "clickcount": 5}] if "bayern" in n.lower() else []
+        if url == "https://api.deezer.com/playlist/908622995":
+            return {"title": "Chillmix", "cover_medium": "c.jpg"}
+        if url == "https://api.deezer.com/playlist/908622995/tracks":
+            return {"data": [{"title": "Sunset", "duration": 200, "artist": {"name": "Kygo"}, "album": {"cover_medium": "a.jpg"}},
+                             {"title": "Ocean", "duration": 180, "artist": {"name": "Lane"}, "album": {}}]}
+        if url == "https://api.deezer.com/track/3135556":
+            return {"title": "Harder Better Faster Stronger", "duration": 224, "artist": {"name": "Daft Punk"}, "album": {"cover_medium": "d.jpg"}}
+        if url == "https://api.deezer.com/search":
+            return {"data": [{"id": 3135556, "link": "https://www.deezer.com/track/3135556"}]}
+        if url == "https://itunes.apple.com/lookup":
+            if (params or {}).get("entity") == "song":
+                return {"results": [{"wrapperType": "collection", "collectionName": "Discovery"},
+                                    {"wrapperType": "track", "trackName": "One More Time", "artistName": "Daft Punk", "trackTimeMillis": 320000},
+                                    {"wrapperType": "track", "trackName": "Aerodynamic", "artistName": "Daft Punk", "trackTimeMillis": 212000}]}
+            return {"results": [{"wrapperType": "track", "trackName": "Song " + i, "artistName": "X", "trackTimeMillis": 1000} for i in params["id"].split(",")]}
+        if "music.apple.com" in url:
+            return Resp(url, '<meta property="og:title" content="Chill &amp; Co"><a href="https://music.apple.com/de/song/a/1111111">'
+                             '<a href="https://music.apple.com/de/song/b/2222222">')
+        if "tidal.com" in url:
+            return Resp(url, '<meta property="og:title" content="Blinding Lights by The Weeknd | TIDAL">')
+        raise AssertionError(url)
+    h._dc_get = fake_get
+    tr, was = await h._dc_resolve("https://www.deezer.com/de/playlist/908622995", "Sven")
+    check(len(tr) == 2 and tr[0]["suche"] == "Kygo - Sunset" and tr[0]["meta"] == "deezer" and "Chillmix" in was, f"Deezer-Playlist: {was} {len(tr)}")
+    tr, was = await h._dc_resolve("https://www.deezer.com/track/3135556")
+    check(tr[0]["suche"] == "Daft Punk - Harder Better Faster Stronger", f"Deezer-Titel: {tr[0]['suche']}")
+    tr, was = await h._dc_resolve("Harder Better auf Deezer")
+    check(tr and tr[0]["meta"] == "deezer", "Deezer-Suche per Text")
+    tr, was = await h._dc_resolve("https://music.apple.com/de/album/discovery/697194953")
+    check(len(tr) == 2 and tr[0]["suche"] == "Daft Punk - One More Time" and "Discovery" in was, f"Apple-Music-Album: {was}")
+    tr, was = await h._dc_resolve("https://music.apple.com/de/album/discovery/697194953?i=697195462")
+    check(len(tr) == 1 and tr[0]["titel"].startswith("Song 697195462"), "Apple-Music-Einzeltitel (?i=)")
+    tr, was = await h._dc_resolve("https://music.apple.com/de/playlist/chill/pl.u-abc123")
+    check(len(tr) == 2 and "Chill & Co" in was, f"Apple-Music-Playlist über Song-Links: {was}")
+    tr, was = await h._dc_resolve("https://tidal.com/browse/track/123")
+    check(tr[0]["suche"] == "Blinding Lights by The Weeknd", f"Tidal-Link über Seitentitel: {tr[0]['suche']}")
+    tr, was = await h._dc_resolve("radio Bayern 3")
+    check(tr[0].get("direkt") and "BAYERN 3" in was and tr[0]["url"].startswith("https://dispatcher"), f"Webradio per Name: {was}")
+    info = stream_echt(tr[0])
+    check(info["stream"] == tr[0]["url"] and info["live"], "Webradio ohne yt-dlp direkt abgespielt")
+    tr, was = await h._dc_resolve("radio unbekannt xyz")
+    check(tr[0].get("suche") == "radio unbekannt xyz", "Kein Sender gefunden -> als Lied suchen")
+    try:
+        await h._dc_resolve("xyz", quelle="radio")
+        check(False, "Unbekannter Sender mit quelle=radio meldet Fehler")
+    except RuntimeError as exc:
+        check("Radiosender" in str(exc), f"Unbekannter Sender: {exc}")
+    tr, was = await h._dc_resolve("lofi beats auf soundcloud")
+    check(tr[0].get("nur") == "soundcloud" and tr[0]["suche"] == "lofi beats", "SoundCloud-Suche gewählt")
+    gesucht = []
+    alt_info = h._dc_ytdlp_info
+    h._dc_ytdlp_info = lambda src, flat=False: gesucht.append(src) or {"url": "http://sc/1", "title": "lofi"}
+    h._dc_stream_sync = stream_echt
+    h._dc_stream_sync(tr[0])
+    check(gesucht == ["scsearch1:lofi beats"], f"Nur auf SoundCloud gesucht: {gesucht}")
+    h._dc_ytdlp_info, h._dc_stream_sync = alt_info, fake_stream
+    r = await h.tool_run("discord_abspielen", {"suche": "Bayern 3", "quelle": "radio"}, ctx)
+    check(r.get("meldung") and "BAYERN 3" in r["meldung"], f"Werkzeug mit quelle=radio: {r.get('meldung') or r.get('fehler')}")
+    await h.dc_control(bid, "verlassen")
+    check("radio" in h._dc_help(h._dc_bot(bid)).lower() and "Deezer" in h._dc_help(h._dc_bot(bid)), "Hilfe nennt die Quellen")
+
+    # ---------- Pakete im Server-venv ohne pip (uv) ----------
+    aufrufe = []
+
+    class R:
+        def __init__(self, code, err=b""):
+            self.returncode, self.stderr = code, err
+
+    def fake_run(cmd, **k):
+        aufrufe.append(cmd)
+        if cmd[1:3] == ["-m", "ensurepip"]:
+            aufrufe.append("ensurepip")
+            return R(0)
+        if cmd[1:3] == ["-m", "pip"] and "ensurepip" not in aufrufe:
+            return R(1, b"/AMP/jarvis/openjarvis/.venv/bin/python: No module named pip")
+        return R(0)
+    alt_run, alt_uv = h._subprocess.run, h._esp_uv
+    h._subprocess.run, h._esp_uv = fake_run, lambda: ""
+    check(h._pip_install("yt-dlp", upgrade=True) == "" and "ensurepip" in aufrufe, "venv ohne pip: ensurepip, dann klappt die Installation")
+    aufrufe.clear()
+    h._esp_uv = lambda: "/AMP/tools/bin/uv"
+    check(h._pip_install("yt-dlp") == "" and aufrufe[0][:3] == ["/AMP/tools/bin/uv", "pip", "install"], "uv wird zuerst genommen")
+    h._subprocess.run, h._esp_uv = alt_run, alt_uv
 
     # ---------- 24/7-Kanal + Steuern von devsven.de ----------
     h._dc_update(bid, {"bleiben_kanal": "71", "status_text": "Lofi rund um die Uhr"})

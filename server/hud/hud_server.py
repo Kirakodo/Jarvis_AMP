@@ -20697,12 +20697,9 @@ def _fx_ytdlp():
         return yt_dlp
     except ImportError:
         pass
-    r = _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "yt-dlp"], capture_output=True, timeout=120,
-                        creationflags=0x08000000 if os.name == "nt" else 0)
-    if r.returncode != 0:
-        raise RuntimeError("yt-dlp ließ sich nicht installieren: " + r.stderr.decode("utf-8", "replace")[-200:])
-    import importlib  # noqa: PLC0415
-    importlib.invalidate_caches()
+    err = _pip_install("yt-dlp", upgrade=True, timeout=180)
+    if err:
+        raise RuntimeError("yt-dlp ließ sich nicht installieren: " + err)
     import yt_dlp  # noqa: PLC0415
     return yt_dlp
 
@@ -42245,6 +42242,35 @@ def _esp_uv() -> str:
         if p.is_file():
             return str(p)
     return ""
+
+
+def _pip_install(*pkgs: str, upgrade: bool = False, timeout: int = 300) -> str:
+    """Pakete ins laufende Python installieren. Das Server-venv (uv) hat kein pip: dann uv, sonst ensurepip + pip.
+    Gibt "" zurück, wenn es geklappt hat, sonst den Fehlertext."""
+    import importlib  # noqa: PLC0415
+    flags = 0x08000000 if os.name == "nt" else 0
+    up = ["--upgrade"] if upgrade else []
+    tries, errs = [], []
+    uv = _esp_uv()
+    if uv:
+        tries.append([uv, "pip", "install", "--python", _sys.executable, "--quiet", *up, *pkgs])
+    tries.append([_sys.executable, "-m", "pip", "install", "--quiet", *up, *pkgs])
+    for cmd in tries:
+        try:
+            r = _subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=flags)
+        except (OSError, _subprocess.TimeoutExpired) as exc:
+            errs.append(str(exc)[-200:])
+            continue
+        err = r.stderr.decode("utf-8", "replace")
+        if r.returncode != 0 and "No module named pip" in err:  # venv ohne pip: pip nachrüsten, dann nochmal
+            _subprocess.run([_sys.executable, "-m", "ensurepip", "--upgrade"], capture_output=True, timeout=180, creationflags=flags)
+            r = _subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=flags)
+            err = r.stderr.decode("utf-8", "replace")
+        if r.returncode == 0:
+            importlib.invalidate_caches()
+            return ""
+        errs.append(err.strip()[-200:])
+    return errs[-1] if errs else "unbekannter Fehler"
 
 
 def _esp_pip(mod: str, pkg: str):
@@ -74412,12 +74438,9 @@ def _dc_lib():
             return discord
     except (ImportError, ValueError):
         pass
-    r = _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "discord.py[voice]>=2.7", "davey", "PyNaCl"],
-                        capture_output=True, timeout=300, creationflags=0x08000000 if os.name == "nt" else 0)
-    if r.returncode != 0:
-        raise RuntimeError("discord.py ließ sich nicht installieren: " + r.stderr.decode("utf-8", "replace")[-300:])
-    import importlib  # noqa: PLC0415
-    importlib.invalidate_caches()
+    err = _pip_install("discord.py[voice]>=2.7", "davey", "PyNaCl", upgrade=True)
+    if err:
+        raise RuntimeError("discord.py ließ sich nicht installieren: " + err)
     for m in [m for m in _sys.modules if m == "discord" or m.startswith("discord.")]:
         _sys.modules.pop(m, None)
     import discord  # noqa: PLC0415
@@ -74457,8 +74480,7 @@ async def _dc_install() -> dict:
         await asyncio.to_thread(_dc_lib)
         await asyncio.to_thread(_fx_ytdlp)
         if not _ffmpeg():
-            await asyncio.to_thread(lambda: _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", "imageio-ffmpeg"],
-                                                            capture_output=True, timeout=300))
+            await asyncio.to_thread(_pip_install, "imageio-ffmpeg")
         _dc_inst.update(status="fertig", text="Pakete sind da.")
         return {"meldung": "Discord-Pakete installiert."}
     except Exception as exc:  # noqa: BLE001
@@ -74613,12 +74635,9 @@ def _dc_js_runtimes() -> dict:
         import importlib.util as _iu  # noqa: PLC0415
         need = [p for p, m in (("yt-dlp-ejs", "yt_dlp_ejs"), ("deno", "deno")) if not _iu.find_spec(m)]
         if need and not _shutil.which("deno"):
-            r = _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", *need], capture_output=True, timeout=180,
-                                creationflags=0x08000000 if os.name == "nt" else 0)
-            if r.returncode != 0:
-                print(f"[Discord] JS-Laufzeit für YouTube: {r.stderr.decode('utf-8', 'replace')[-200:]}", flush=True)
-            import importlib  # noqa: PLC0415
-            importlib.invalidate_caches()
+            err = _pip_install(*need, timeout=180)
+            if err:
+                print(f"[Discord] JS-Laufzeit für YouTube: {err}", flush=True)
         deno = _shutil.which("deno")
         if not deno:
             try:
@@ -74684,6 +74703,162 @@ def _dc_ytdlp_info(src: str, flat: bool = False) -> dict:
         return ydl.extract_info(src, download=False) or {}
 
 
+# ---------------- weitere Musikquellen ----------------
+# Spielbar über yt-dlp: YouTube (+ Music), SoundCloud, Bandcamp, Mixcloud, Vimeo, Twitch, Audiomack u. v. m. (Links).
+# Nur Titelangaben, Ton dann über YouTube/SoundCloud: Spotify, Deezer, Apple Music, Tidal, Amazon Music.
+# Webradio: Sendername über radio-browser.info oder direkte Stream-Adresse.
+_DC_META_NAME = {"deezer": "Deezer", "apple": "Apple-Music", "link": "Link"}
+DC_QUELLEN = ("youtube", "soundcloud", "radio", "spotify", "deezer", "apple music", "tidal", "amazon music", "bandcamp", "mixcloud",
+              "vimeo", "twitch", "audiomack", "stream-link")
+_DC_Q_ALIAS = {"youtube": "youtube", "yt": "youtube", "youtube music": "youtube", "soundcloud": "soundcloud", "sc": "soundcloud",
+               "radio": "radio", "webradio": "radio", "internetradio": "radio", "sender": "radio", "radiosender": "radio",
+               "spotify": "spotify", "deezer": "deezer", "apple music": "apple", "apple": "apple", "itunes": "apple"}
+_DC_Q_PRE = _re.compile(r"^(?:(?:auf|von|bei|über|ueber|aus)\s+)?(youtube music|youtube|yt|soundcloud|webradio|internetradio|radiosender|sender|deezer|apple music|itunes)\b[\s:,-]*", _re.I)
+_DC_Q_RADIO = _re.compile(r"^(?:das\s+)?(?:radio|webradio|internetradio|radiosender|sender)\s+(?!ga\b)(.+)$", _re.I)
+_DC_Q_POST = _re.compile(r"\s+(?:auf|von|bei|über|ueber|aus|im|als)\s+(youtube music|youtube|soundcloud|webradio|internetradio|radio|deezer|apple music|itunes)\s*$", _re.I)
+_DC_DEEZER = _re.compile(r"deezer\.com/(?:[a-z]{2}/)?(track|album|playlist|artist)/(\d+)", _re.I)
+_DC_APPLE = _re.compile(r"music\.apple\.com/", _re.I)
+_DC_META_LINK = _re.compile(r"(?:tidal\.com|music\.amazon\.|amazon\.[a-z.]+/music|music\.youtube\.com/browse|qobuz\.com|napster\.com|music\.apple\.com)", _re.I)
+
+
+def _dc_quelle_aus_text(q: str, quelle: str = "") -> tuple[str, str]:
+    """„Bayern 3 im Radio“, „auf SoundCloud lofi“, „radio 1live“ -> (quelle, rest)."""
+    if quelle:
+        return _DC_Q_ALIAS.get(quelle.lower(), quelle.lower()), q
+    m = _DC_Q_POST.search(q)
+    if m and m.start() > 0:
+        return _DC_Q_ALIAS.get(m.group(1).lower(), "radio"), q[:m.start()].strip()
+    m = _DC_Q_PRE.match(q)
+    if m and q[m.end():].strip():
+        return _DC_Q_ALIAS.get(m.group(1).lower(), "radio"), q[m.end():].strip()
+    m = _DC_Q_RADIO.match(q)
+    if m:
+        return "radio?", m.group(1).strip()  # „?“: ohne Sender-Treffer als Lied suchen (z. B. „Radio Ga Ga“)
+    return "", q
+
+
+async def _dc_get(url: str, params: dict | None = None, json_: bool = True):
+    async with httpx.AsyncClient(timeout=15, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0 (Jarvis Discord-Bot)"}) as c:
+        r = await c.get(url, params=params)
+        r.raise_for_status()
+        return r.json() if json_ else r
+
+
+async def _dc_radio(name: str, von: str = "") -> list[dict]:
+    """Webradio-Sender per Name (radio-browser.info, frei, ohne Schlüssel)."""
+    for host in ("de1.api.radio-browser.info", "de2.api.radio-browser.info", "all.api.radio-browser.info"):
+        try:
+            js = await _dc_get(f"https://{host}/json/stations/search", {"name": name, "limit": 8, "hidebroken": "true",
+                                                                       "order": "clickcount", "reverse": "true"})
+            break
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Radio-Suche {host}: {exc!r}", flush=True)
+            js = None
+    if not js:
+        return []
+    st = sorted([x for x in js if x.get("url_resolved") or x.get("url")],
+                key=lambda x: (_pc_norm(x.get("name", "")) != _pc_norm(name), -(x.get("clickcount") or 0)))
+    if not st:
+        return []
+    x = st[0]
+    return [{"url": x.get("url_resolved") or x["url"], "titel": f"📻 {x.get('name', name).strip()}", "dauer": 0, "von": von,
+             "bild": x.get("favicon") or "", "direkt": True, "live": True}]
+
+
+def _dc_meta_track(titel: str, kuenstler: str, dauer: float = 0, bild: str = "", von: str = "", quelle: str = "") -> dict | None:
+    titel, kuenstler = (titel or "").strip(), (kuenstler or "").strip()
+    if not titel:
+        return None
+    return {"suche": f"{kuenstler} - {titel}" if kuenstler else titel, "titel": f"{titel} – {kuenstler}" if kuenstler else titel,
+            "dauer": round(dauer or 0), "von": von, "bild": bild or "", "meta": quelle}
+
+
+async def _dc_deezer(url: str, von: str = "") -> tuple[list[dict], str]:
+    if "deezer.page.link" in url or "link.deezer.com" in url:
+        url = str((await _dc_get(url, json_=False)).url)
+    m = _DC_DEEZER.search(url)
+    if not m:
+        raise RuntimeError("Den Deezer-Link verstehe ich nicht.")
+    kind, did = m.group(1).lower(), m.group(2)
+    api = "https://api.deezer.com"
+    if kind == "track":
+        t = await _dc_get(f"{api}/track/{did}")
+        x = _dc_meta_track(t.get("title"), (t.get("artist") or {}).get("name"), t.get("duration"), (t.get("album") or {}).get("cover_medium"), von, "deezer")
+        return [x] if x else [], t.get("title") or "der Deezer-Titel"
+    if kind == "artist":
+        a = await _dc_get(f"{api}/artist/{did}")
+        js = await _dc_get(f"{api}/artist/{did}/top", {"limit": 25})
+        name = a.get("name", "")
+    else:
+        a = await _dc_get(f"{api}/{kind}/{did}")
+        js = await _dc_get(f"{api}/{kind}/{did}/tracks", {"limit": 200})
+        name = a.get("title", "")
+    if a.get("error"):
+        raise RuntimeError(f"Deezer: {(a['error'] or {}).get('message', 'nicht gefunden')}")
+    cover = a.get("cover_medium") or a.get("picture_medium") or ""
+    out = [x for x in (_dc_meta_track(t.get("title"), (t.get("artist") or {}).get("name"), t.get("duration"),
+                                      (t.get("album") or {}).get("cover_medium") or cover, von, "deezer") for t in (js.get("data") or [])) if x]
+    return out, {"album": f"das Album {name}", "playlist": f"die Deezer-Playlist {name}", "artist": f"Musik von {name}"}[kind]
+
+
+async def _dc_apple(url: str, von: str = "") -> tuple[list[dict], str]:
+    """Apple Music: Titel/Album über die freie iTunes-Suche, Playlists über die Song-Links der Seite."""
+    from urllib.parse import parse_qs, urlparse  # noqa: PLC0415
+    u = urlparse(url)
+    land = (u.path.strip("/").split("/") or ["de"])[0][:2] or "de"
+    ids, name = [], ""
+    i = (parse_qs(u.query).get("i") or [""])[0]
+    m = _re.search(r"/(song|album|playlist|artist)/(?:[^/]+/)?((?:pl\.)?[\w.-]+)$", u.path)
+    kind = m.group(1) if m else ""
+    if i or kind == "song":
+        ids = [i or m.group(2)]
+    elif kind == "album":
+        js = await _dc_get("https://itunes.apple.com/lookup", {"id": m.group(2), "entity": "song", "country": land, "limit": 200})
+        res = js.get("results") or []
+        name = next((r.get("collectionName") for r in res if r.get("wrapperType") == "collection"), "")
+        out = [x for x in (_dc_meta_track(r.get("trackName"), r.get("artistName"), (r.get("trackTimeMillis") or 0) / 1000,
+                                          r.get("artworkUrl100"), von, "apple") for r in res if r.get("wrapperType") == "track") if x]
+        return out, f"das Album {name}".strip()
+    elif kind == "artist":
+        js = await _dc_get("https://itunes.apple.com/lookup", {"id": m.group(2), "entity": "song", "country": land, "limit": 25})
+        res = js.get("results") or []
+        name = next((r.get("artistName") for r in res), "")
+        return [x for x in (_dc_meta_track(r.get("trackName"), r.get("artistName"), (r.get("trackTimeMillis") or 0) / 1000,
+                                           r.get("artworkUrl100"), von, "apple") for r in res if r.get("wrapperType") == "track") if x], f"Musik von {name}"
+    else:  # Playlist: Seite lesen, Song-IDs einsammeln
+        html = (await _dc_get(url, json_=False)).text
+        ids = list(dict.fromkeys(_re.findall(r"music\.apple\.com/[a-z]{2}/song/[^\"'/]*/?(\d{5,})", html)))[:200]
+        mt = _re.search(r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"', html)
+        name = _html.unescape(mt.group(1)) if mt else ""
+        if not ids:
+            return await _dc_meta_link(url, von)
+    out = []
+    for k in range(0, len(ids), 150):
+        js = await _dc_get("https://itunes.apple.com/lookup", {"id": ",".join(ids[k:k + 150]), "country": land})
+        out += [x for x in (_dc_meta_track(r.get("trackName"), r.get("artistName"), (r.get("trackTimeMillis") or 0) / 1000,
+                                           r.get("artworkUrl100"), von, "apple") for r in (js.get("results") or [])) if x]
+    if not out:
+        raise RuntimeError("Zu dem Apple-Music-Link habe ich keine Titel gefunden.")
+    return out, (f"die Apple-Music-Playlist {name}" if kind == "playlist" or len(out) > 1 else out[0]["titel"])
+
+
+async def _dc_meta_link(url: str, von: str = "") -> tuple[list[dict], str]:
+    """Tidal, Amazon Music & Co.: Titel und Künstler aus der Seite (og:title), Ton dann über YouTube/SoundCloud."""
+    html = (await _dc_get(url, json_=False)).text
+    t = ""
+    for pat in (r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"', r'<meta[^>]+content="([^"]+)"[^>]+property="og:title"', r"<title>([^<]+)</title>"):
+        mm = _re.search(pat, html, _re.I)
+        if mm:
+            t = _html.unescape(mm.group(1)).strip()
+            break
+    t = _re.sub(r"\s*[|·–-]\s*(?:TIDAL|Amazon Music|Apple Music|Qobuz|Napster).*$", "", t, flags=_re.I)
+    t = _re.sub(r"^(?:Listen to|Hör dir|Höre)\s+", "", t, flags=_re.I).strip()
+    if not t:
+        raise RuntimeError("Zu dem Link finde ich keinen Titel. Schick mir den Liednamen.")
+    x = _dc_meta_track(t, "", 0, "", von, "link")
+    return [x], t
+
+
 async def _dc_resolve(query: str, von: str = "", quelle: str = "") -> tuple[list[dict], str]:
     """Wunsch -> Titelliste (noch ohne Stream-Adresse; die holt _dc_stream kurz vor dem Abspielen)."""
     q = (query or "").strip().strip("<>")
@@ -74695,7 +74870,13 @@ async def _dc_resolve(query: str, von: str = "", quelle: str = "") -> tuple[list
         q2 = _re.sub(r"^(?:meine\s+|von\s+|auf\s+)?spotify[\s:-]*(?:playlist\b)?", lambda mm: "playlist " if "playlist" in mm.group(0).lower() else "", q, flags=_re.I).strip()
         return await _dc_spotify(q2 if quelle == "spotify" or not _DC_SP_URL.search(q) else q, von)
     if _re.match(r"^https?://", q, _re.I):
-        if _re.search(r"[?&]list=|/playlist\b|/sets/", q):
+        if _DC_DEEZER.search(q) or _re.search(r"deezer\.page\.link|link\.deezer\.com", q, _re.I):
+            return await _dc_deezer(q, von)
+        if _DC_APPLE.search(q):
+            return await _dc_apple(q, von)
+        if _DC_META_LINK.search(q):
+            return await _dc_meta_link(q, von)
+        if _re.search(r"[?&]list=|/playlist\b|/sets/|bandcamp\.com/album/|mixcloud\.com/[^/]+/playlists/", q):
             info = await asyncio.to_thread(_dc_ytdlp_info, q, True)
             ents = [e for e in (info.get("entries") or []) if e]
             out = [{"url": e.get("url") or e.get("webpage_url") or "", "titel": e.get("title") or "", "dauer": e.get("duration") or 0, "von": von} for e in ents]
@@ -74703,16 +74884,45 @@ async def _dc_resolve(query: str, von: str = "", quelle: str = "") -> tuple[list
             if out:
                 return out, info.get("title") or "die Playlist"
         return [{"url": q, "titel": "", "von": von}], q
-    return [{"suche": q, "titel": q, "von": von}], q
+    wo, q = _dc_quelle_aus_text(q, quelle)
+    if wo in ("radio", "radio?"):
+        st = await _dc_radio(q, von)
+        if st:
+            return st, st[0]["titel"]
+        if wo == "radio":
+            raise RuntimeError(f"Einen Radiosender „{q}“ habe ich nicht gefunden.")
+        q = query.strip()
+        wo = ""
+    if wo == "deezer":
+        js = await _dc_get("https://api.deezer.com/search", {"q": q, "limit": 1})
+        t = (js.get("data") or [None])[0]
+        if not t:
+            raise RuntimeError(f"Auf Deezer habe ich nichts zu „{q}“ gefunden.")
+        return await _dc_deezer(t.get("link") or f"https://www.deezer.com/track/{t['id']}", von)
+    if wo == "apple":
+        js = await _dc_get("https://itunes.apple.com/search", {"term": q, "entity": "song", "limit": 1, "country": "de"})
+        r = (js.get("results") or [None])[0]
+        if not r:
+            raise RuntimeError(f"Auf Apple Music habe ich nichts zu „{q}“ gefunden.")
+        x = _dc_meta_track(r.get("trackName"), r.get("artistName"), (r.get("trackTimeMillis") or 0) / 1000, r.get("artworkUrl100"), von, "apple")
+        return [x], x["titel"]
+    t = {"suche": q, "titel": q, "von": von}
+    if wo in ("youtube", "soundcloud"):
+        t["nur"] = wo
+    return [t], q
 
 
 def _dc_stream_sync(t: dict) -> dict:
     """Stream-Adresse holen. Suche: YouTube, sonst SoundCloud. Direkte Audio-Adressen (Radio) gehen ohne yt-dlp."""
     src = t.get("url") or ""
+    if src and t.get("direkt"):
+        return {"stream": src, "headers": {}, "titel": t.get("titel") or src, "dauer": 0, "url": src, "bild": t.get("bild") or "", "live": True}
     if src and _re.search(r"\.(mp3|aac|ogg|opus|m3u8?|pls|flac|wav)(\?|$)|/(stream|listen|live)\b|icecast|shoutcast|radio", src, _re.I) \
             and not _re.search(r"youtu|soundcloud|bandcamp|twitch|vimeo", src, _re.I):
         return {"stream": src, "headers": {}, "titel": t.get("titel") or src.rsplit("/", 1)[-1], "dauer": 0, "url": src}
     tries = [("", src)] if src else [("YouTube", f"ytsearch1:{t.get('suche')}"), ("SoundCloud", f"scsearch1:{t.get('suche')}")]
+    if not src and t.get("nur"):
+        tries = [x for x in tries if x[0].lower() == t["nur"]]
     gruende = []
     for wo, s in tries:
         try:
@@ -74784,7 +74994,7 @@ async def _dc_play_next(p: dict, nachricht: bool = True) -> None:
         t = p["queue"].pop(0)
         try:
             info = await asyncio.to_thread(_dc_stream_sync, t)
-            t.update(titel=t.get("titel") if t.get("spotify") else (info.get("titel") or t.get("titel")), dauer=info.get("dauer") or t.get("dauer"),
+            t.update(titel=t.get("titel") if (t.get("spotify") or t.get("meta") or t.get("direkt")) else (info.get("titel") or t.get("titel")), dauer=info.get("dauer") or t.get("dauer"),
                      url=info.get("url") or t.get("url"), bild=t.get("bild") or info.get("bild") or "")
             t["_info"] = info
             p["cur"], p["t0"], p["pause_t"] = t, time.time(), 0.0
@@ -74845,7 +75055,9 @@ async def _dc_say(p: dict, text: str):
 def _dc_embed(discord, p: dict):
     cur = p.get("cur") or {}
     e = discord.Embed(title=(cur.get("titel") or "—")[:250], url=cur.get("url") or None, color=0x3FB6FF,
-                      description=("🟢 Spotify-Titel (über YouTube gespielt)\n" if cur.get("spotify") else "") + (f"Länge {_dc_fmt_t(cur.get('dauer'))}" if cur.get("dauer") else "Live"))
+                      description=("🟢 Spotify-Titel (über YouTube gespielt)\n" if cur.get("spotify") else
+                                   f"🎧 {_DC_META_NAME.get(cur.get('meta'), 'Link')}-Titel (über YouTube gespielt)\n" if cur.get("meta") else
+                                   "📻 Webradio\n" if cur.get("direkt") else "") + (f"Länge {_dc_fmt_t(cur.get('dauer'))}" if cur.get("dauer") else "Live"))
     if cur.get("bild"):
         e.set_thumbnail(url=cur["bild"])
     q = p.get("queue") or []
@@ -75247,7 +75459,9 @@ def _dc_help(b: dict) -> str:
     fr = b.get("rolle") != "musik" and b.get("jarvis", True)
     out = [f"**{b.get('name')}** – gebaut von Jarvis"]
     if mus:
-        out += ["🎵 `/play <Lied | YouTube-Link | Spotify-Link | Radio-Stream>`", "🟢 `/spotify [playlist X | lieblingssongs | album X]` – leer = was gerade auf Spotify läuft",
+        out += ["🎵 `/play <Lied | Link>` – Links von YouTube, Spotify, SoundCloud, Deezer, Apple Music, Tidal, Bandcamp, Mixcloud, Twitch, Webradio",
+                "📻 `/radio <Sender>` (z. B. Bayern 3, 1LIVE) · „lofi auf soundcloud“, „Radio Bayern 3“, „deezer …“ wählen die Quelle",
+                "🟢 `/spotify [playlist X | lieblingssongs | album X]` – leer = was gerade auf Spotify läuft",
                 "⏭️ `/skip` ⏸️ `/pause` ▶️ `/weiter` ⏹️ `/stop` 📜 `/queue` 🔊 `/lautstaerke` 🔁 `/wiederholen` 🔀 `/zufall` 🚪 `/verlassen`",
                 f"Auch als Text: `{pre}play …`, `{pre}skip` oder einfach „spiel …“ (an mich gerichtet)."]
     if fr:
@@ -75444,10 +75658,15 @@ def _dc_commands(cl, bid: str, discord, app_commands) -> None:
         r = await dc_play(suche, bid, von=inter.user.display_name, quelle=quelle, member=member, text_ch=inter.channel_id or 0)
         await inter.followup.send((r.get("meldung") or r.get("fehler") or "?")[:1990])
 
-    @tree.command(name="play", description="Musik abspielen: Lied, YouTube-Link, Spotify-Link oder Radio-Stream")
-    @app_commands.describe(suche="Lied, Künstler, YouTube-/Spotify-Link oder Stream-Adresse")
+    @tree.command(name="play", description="Musik: Lied oder Link (YouTube, Spotify, SoundCloud, Deezer, Apple Music, Tidal, Bandcamp, Radio)")
+    @app_commands.describe(suche="Lied, Künstler oder Link; „… auf soundcloud“, „radio Bayern 3“ wählt die Quelle")
     async def play(inter, suche: str):
         await _play(inter, suche)
+
+    @tree.command(name="radio", description="Webradio-Sender abspielen (Name wie 'Bayern 3' oder Stream-Adresse)")
+    @app_commands.describe(sender="Sendername oder Stream-Adresse")
+    async def radio(inter, sender: str):
+        await _play(inter, sender, "" if _re.match(r"^https?://", sender.strip(), _re.I) else "radio")
 
     @tree.command(name="spotify", description="Von Spotify: leer = was gerade läuft, sonst 'playlist X', 'lieblingssongs', 'album X' oder Link")
     @app_commands.describe(was="leer = was gerade auf Spotify läuft")
@@ -76520,14 +76739,16 @@ async def dc_send(text: str, bot: str = "", server: str = "", kanal: str = "") -
 
 
 # ---------------- Werkzeuge ----------------
-@_tool("discord_abspielen", "Musik auf einem Discord-Bot im Sprachkanal abspielen (Lied, Künstler, YouTube-/Spotify-Link, Radio-Stream). "
+@_tool("discord_abspielen", "Musik auf einem Discord-Bot im Sprachkanal abspielen (Lied, Künstler, Links von YouTube, Spotify, SoundCloud, "
+       "Deezer, Apple Music, Tidal, Amazon Music, Bandcamp, Mixcloud, Twitch, Webradio-Stream). quelle=radio spielt einen Webradio-Sender per Name, "
+       "quelle=soundcloud/youtube/deezer/apple sucht nur dort. "
        "quelle=spotify nutzt Svens Spotify (suche: 'jetzt' = was gerade läuft, 'lieblingssongs', 'playlist X', 'album X'). "
        "Ohne kanal: Kanal, in dem Sven gerade ist, sonst Standardkanal. sofort=ja spielt sofort statt anzustellen.",
-       {"suche": ("text", True, ""), "quelle": ("text", False, "auto|spotify|youtube"), "bot": ("text", False, "Name des Bots"),
+       {"suche": ("text", True, ""), "quelle": ("text", False, "auto|spotify|youtube|soundcloud|radio|deezer|apple"), "bot": ("text", False, "Name des Bots"),
         "server": ("text", False, ""), "kanal": ("text", False, "Sprachkanal"), "sofort": ("text", False, "ja/nein")}, "normal", group=_DCG)
 async def _t_dc_play(a, ctx):
     r = await dc_play(str(a.get("suche") or ""), str(a.get("bot") or ""), str(a.get("server") or ""), str(a.get("kanal") or ""),
-                      "Jarvis", "" if str(a.get("quelle") or "") in ("auto", "youtube") else str(a.get("quelle") or ""),
+                      "Jarvis", "" if str(a.get("quelle") or "").lower() in ("", "auto") else str(a.get("quelle") or ""),
                       sofort=str(a.get("sofort") or "").lower() in ("ja", "true", "1"))
     return r if r.get("fehler") else {"meldung": r["meldung"], "_client": {"discord": {"tab": "musik", "quiet": True}}}
 
