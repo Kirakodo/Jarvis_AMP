@@ -4366,6 +4366,10 @@ toast.log = [];
 toast.close = el => { clearTimeout(el._t); el.classList.add("out"); setTimeout(() => el.remove(), 220); };
 toast.ok = m => toast(m, "ok"); toast.err = m => toast(m, "err");
 
+/* Die HUD-Seite selbst scrollt nie (alles liegt in eigenen Scroll-Bereichen). Schiebt der Browser sie trotzdem weg
+   (Fokus auf ein Feld außerhalb, Tastatur am Handy), sofort zurück. Sonst wurde der Chat am Handy schwarz (Video 17.12.). */
+addEventListener("scroll", () => { if (scrollX || scrollY) scrollTo(0, 0); }, { passive: true });
+
 /* ================= Selbst-Anpassung (ANPASS) =================
    Jarvis ändert sich selbst, ohne Update: Popups abbestellen, Elemente ausblenden, eigenes CSS, kleine Skripte.
    Liegt auf dem Server (/j/anpassungen), gilt auf allen Geräten, wird beim Start und jede Minute geholt.
@@ -11592,6 +11596,16 @@ const UPLOAD = {
   },
 };
 const FILES = {
+  /* Dateien aus dem Ordner-Abgleich (PC lädt z. B. Fotos hoch): höchstens alle 2 Minuten ein Popup mit der Anzahl,
+     sonst kam bei jedem Foto „Gelernt: …jpg“ und verdeckte am Handy den Chat-Kopf. Fehler bleiben einzeln sichtbar. */
+  _bg: { n: 0, last: 0, t: 0 },
+  bgNote(d) {
+    if (d.status !== "fertig" && d.status !== "verarbeite") { toast(`„${d.name}“: ${d.status}`); return; }
+    if (d.status !== "fertig") return;
+    const b = this._bg; b.n++;
+    const show = () => { if (!b.n) return; toast(b.n === 1 ? `Gelernt aus dem Ordner-Abgleich: „${d.name}“` : `Gelernt aus dem Ordner-Abgleich: ${b.n} Dateien`, "ok"); b.n = 0; b.last = Date.now(); b.t = 0; };
+    if (Date.now() - b.last > 120000) show(); else if (!b.t) b.t = setTimeout(show, 120000 - (Date.now() - b.last));
+  },
   async upload(list) {
     for (const f of list) {
       const { blob, name } = await shrinkImage(f);
@@ -12176,7 +12190,8 @@ onServerEvent = function (e) {
   _p2OnEvent2(e);
   if (e.type === "mem") { if (!$("#mem-dlg").hidden && P3.mem.tab === "neu") MEM.load(); else MEM.count(); if (e.data.review) toast(`${e.data.review} neue Einträge im Gedächtnis zum Prüfen`); }
   else if (e.type === "files") {
-    if (e.data.status === "fertig") toast(`Gelernt: „${e.data.name}“`); else if (e.data.status !== "verarbeite") toast(`„${e.data.name}“: ${e.data.status}`);
+    if (e.data.origin === "ordner") FILES.bgNote(e.data);   // Ordner-Abgleich im Hintergrund: ein Sammel-Popup statt eins je Foto
+    else if (e.data.status === "fertig") toast(`Gelernt: „${e.data.name}“`); else if (e.data.status !== "verarbeite") toast(`„${e.data.name}“: ${e.data.status}`);
     if (!$("#mem-dlg").hidden && P3.mem.tab === "dateien") FILES.load();
   } else if (e.type === "suggestions") { toast("Neuer Vorschlag: " + e.data.title); loadSuggest(); }
 };
@@ -29237,8 +29252,10 @@ const CHLOG = (() => {
   .jfb-t { font-weight: 600; margin-bottom: 6px; overflow-wrap: anywhere; }
   .jfb-hint { font-size: 12px; color: var(--muted, #8aa); margin: -2px 0 6px; }
   .jfb-opts { display: flex; flex-wrap: wrap; gap: 6px; }
-  .jfb-o { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border: 1px solid var(--line, rgba(255,255,255,.15)); border-radius: 999px; cursor: pointer; user-select: none; font-size: 14px; max-width: 100%; }
-  .jfb-o input { position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px; }
+  .jfb-o { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border: 1px solid var(--line, rgba(255,255,255,.15)); border-radius: 999px; cursor: pointer; user-select: none; font-size: 14px; max-width: 100%; }
+  /* Unsichtbares Auswahlfeld bleibt IN seinem Knopf (position: relative oben). Sonst lag es außerhalb des Chat-Scrollbereichs,
+     und beim Antippen einer Antwort scrollte das Handy die ganze Seite weg -> schwarzer Schirm (Sven, Video 17.12.). */
+  .jfb-o input { position: absolute; left: 0; top: 0; margin: 0; opacity: 0; pointer-events: none; width: 1px; height: 1px; }
   .jfb-o span { overflow-wrap: anywhere; }
   .jfb-o:has(input:checked) { border-color: var(--accent, #22d3ee); background: var(--accent-dim, rgba(34,211,238,.15)); color: var(--accent, #22d3ee); }
   .jfb-o.on { border-color: var(--accent, #22d3ee); background: var(--accent-dim, rgba(34,211,238,.15)); color: var(--accent, #22d3ee); }
@@ -29307,15 +29324,23 @@ const JFB = (() => {
       return [...sel, ...txt];
     });
   }
-  function restore(box) {
-    const v = done[box.dataset.fb]; if (!v) return;
-    box.classList.add("done");
+  /* Angefangene Antworten merken (Handy: Chat geschlossen, Unterhaltung gewechselt, App neu geladen -> nichts geht verloren) */
+  const DKEY = "jarvis.fbDraft";
+  let drafts = {}; try { drafts = JSON.parse(localStorage.getItem(DKEY) || "{}") || {}; } catch { drafts = {}; }
+  const saveDrafts = () => { try { const ks = Object.keys(drafts); if (ks.length > 30) for (const k of ks.slice(0, ks.length - 30)) delete drafts[k]; localStorage.setItem(DKEY, JSON.stringify(drafts)); } catch {} };
+  function fill(box, v, lock) {
     box.querySelectorAll(".jfb-q").forEach((qd, i) => {
       const a = v[i] || []; let rest = [...a];
-      qd.querySelectorAll("input[type=radio], input[type=checkbox]").forEach(x => { if (a.includes(x.value)) { x.checked = true; x.closest(".jfb-o").classList.add("on"); rest = rest.filter(r => r !== x.value); } });
+      qd.querySelectorAll("input[type=radio], input[type=checkbox]").forEach(x => { const on = a.includes(x.value); x.checked = on; x.closest(".jfb-o").classList.toggle("on", on); if (on) rest = rest.filter(r => r !== x.value); });
       const t = qd.querySelector("textarea, input[type=date], input.jfb-own"); if (t && rest.length) t.value = rest.join(", ");
-      qd.querySelectorAll("input, textarea").forEach(x => x.disabled = true);
+      if (lock) qd.querySelectorAll("input, textarea").forEach(x => x.disabled = true);
     });
+  }
+  function restore(box) {
+    const v = done[box.dataset.fb];
+    if (!v) { const d = drafts[box.dataset.fb]; if (d) fill(box, d, false); return; }
+    box.classList.add("done");
+    fill(box, v, true);
     const f = box.querySelector(".jfb-f small"); if (f) f.textContent = "✓ Beantwortet und gesendet";
   }
   function hydrate(root) { (root || document).querySelectorAll(".jfb[data-fb]").forEach(b => { if (!b._jfb) { b._jfb = 1; restore(b); } }); }
@@ -29323,7 +29348,7 @@ const JFB = (() => {
     const id = box.dataset.fb, fb = defs[id]; if (!fb || box.classList.contains("done")) return;
     const v = values(box);
     if (!v.some(a => a.length)) { toast("Bitte mindestens eine Frage beantworten", "err"); return; }
-    done[id] = v; save(); hydrateDone(box);
+    done[id] = v; save(); delete drafts[id]; saveDrafts(); hydrateDone(box);
     const lines = fb.fragen.map((q, i) => `${i + 1}. ${q.frage}\n   → ${v[i].length ? v[i].join(", ") : "(keine Angabe)"}`);
     await send(`Meine Antworten zum Fragebogen „${fb.titel}“:\n${lines.join("\n")}`);
   }
@@ -29331,11 +29356,15 @@ const JFB = (() => {
   document.addEventListener("click", e => {
     const b = e.target.closest && e.target.closest(".jfb-send"); if (b) { e.preventDefault(); submit(b.closest(".jfb")); }
   });
+  let dT = 0;
+  const keepDraft = box => { const id = box && box.dataset.fb; if (!id || done[id]) return; clearTimeout(dT); dT = setTimeout(() => { const v = values(box); if (v.some(a => a.length)) drafts[id] = v; else delete drafts[id]; saveDrafts(); }, 300); };
   document.addEventListener("change", e => {
     const i = e.target; if (!i.closest || !i.closest(".jfb")) return;
     if (i.type === "radio") i.closest(".jfb-opts").querySelectorAll(".jfb-o").forEach(l => l.classList.toggle("on", l.querySelector("input").checked));
     else if (i.type === "checkbox") i.closest(".jfb-o").classList.toggle("on", i.checked);
+    keepDraft(i.closest(".jfb"));
   });
+  document.addEventListener("input", e => { const i = e.target; if (i.closest && i.closest(".jfb")) keepDraft(i.closest(".jfb")); });
 
   /* Fallback: nummerierte Fragen als Liste ("**1. Zweck**\nWofür …?\n- A\n- B") -> Fragebogen */
   const START = /^\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:frage\s*)?(\d{1,2})\s*[.):]\s*(?:\*\*)?\s*(.+?)\s*$/i;

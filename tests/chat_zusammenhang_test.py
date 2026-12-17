@@ -138,6 +138,20 @@ def run(c):
     check(t2.get("text", "").startswith("Lies die Dateien") and not any(x["kind"] == "zusammenführen" for x in t2.get("thoughts", [])),
           "ohne Gespräch: wie bisher")
 
+    # 5) Svens Video (17.12.): neuer Chat, Bild + "Erstelle gerne vorher einen Fragebogen" -> bisher nur Bildbeschreibung
+    q = ("Nachdem du schon soviel über mich weißt hilf mir einen Text zu schreiben, das beigefügte Bild sind Punkte. "
+         "Erstelle gerne vorher einen Fragebogen für mich")
+    t3 = c.post("/j/tasks", json={"text": q, "files": [fid], "messages": [{"role": "user", "content": q}]}).json()
+    check(any(x["kind"] == "zusammenführen" for x in t3.get("thoughts", [])), "Fragebogen-Wunsch mit einem Bild: wird zusammengeführt")
+    for _ in range(100):
+        v = c.get(f"/j/tasks/{t3['id']}").json()
+        if v.get("status") != "denkt":
+            break
+        time.sleep(0.2)
+    merge = [m for m in seen if "zu EINER Antwort" in str(m[0].get("content", ""))]
+    check(merge and "FRAGEBOGEN-REGEL" in merge[-1][0]["content"] and "will zuerst einen Fragebogen" in merge[-1][0]["content"],
+          "Zusammenführen kennt die Fragebogen-Regel und den Wunsch")
+
 
 from fastapi.testclient import TestClient  # noqa: E402
 
