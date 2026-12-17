@@ -419,6 +419,29 @@ async def main():
     await h.dc_control(bid, "verlassen")
     check("radio" in h._dc_help(h._dc_bot(bid)).lower() and "Deezer" in h._dc_help(h._dc_bot(bid)), "Hilfe nennt die Quellen")
 
+    # ---------- Pakete im Server-venv ohne pip (uv) ----------
+    aufrufe = []
+
+    class R:
+        def __init__(self, code, err=b""):
+            self.returncode, self.stderr = code, err
+
+    def fake_run(cmd, **k):
+        aufrufe.append(cmd)
+        if cmd[1:3] == ["-m", "ensurepip"]:
+            aufrufe.append("ensurepip")
+            return R(0)
+        if cmd[1:3] == ["-m", "pip"] and "ensurepip" not in aufrufe:
+            return R(1, b"/AMP/jarvis/openjarvis/.venv/bin/python: No module named pip")
+        return R(0)
+    alt_run, alt_uv = h._subprocess.run, h._esp_uv
+    h._subprocess.run, h._esp_uv = fake_run, lambda: ""
+    check(h._pip_install("yt-dlp", upgrade=True) == "" and "ensurepip" in aufrufe, "venv ohne pip: ensurepip, dann klappt die Installation")
+    aufrufe.clear()
+    h._esp_uv = lambda: "/AMP/tools/bin/uv"
+    check(h._pip_install("yt-dlp") == "" and aufrufe[0][:3] == ["/AMP/tools/bin/uv", "pip", "install"], "uv wird zuerst genommen")
+    h._subprocess.run, h._esp_uv = alt_run, alt_uv
+
     # ---------- 24/7-Kanal + Steuern von devsven.de ----------
     h._dc_update(bid, {"bleiben_kanal": "71", "status_text": "Lofi rund um die Uhr"})
     v = h._dc_view(h._dc_bot(bid))

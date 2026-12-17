@@ -20697,12 +20697,9 @@ def _fx_ytdlp():
         return yt_dlp
     except ImportError:
         pass
-    r = _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "yt-dlp"], capture_output=True, timeout=120,
-                        creationflags=0x08000000 if os.name == "nt" else 0)
-    if r.returncode != 0:
-        raise RuntimeError("yt-dlp ließ sich nicht installieren: " + r.stderr.decode("utf-8", "replace")[-200:])
-    import importlib  # noqa: PLC0415
-    importlib.invalidate_caches()
+    err = _pip_install("yt-dlp", upgrade=True, timeout=180)
+    if err:
+        raise RuntimeError("yt-dlp ließ sich nicht installieren: " + err)
     import yt_dlp  # noqa: PLC0415
     return yt_dlp
 
@@ -42245,6 +42242,35 @@ def _esp_uv() -> str:
         if p.is_file():
             return str(p)
     return ""
+
+
+def _pip_install(*pkgs: str, upgrade: bool = False, timeout: int = 300) -> str:
+    """Pakete ins laufende Python installieren. Das Server-venv (uv) hat kein pip: dann uv, sonst ensurepip + pip.
+    Gibt "" zurück, wenn es geklappt hat, sonst den Fehlertext."""
+    import importlib  # noqa: PLC0415
+    flags = 0x08000000 if os.name == "nt" else 0
+    up = ["--upgrade"] if upgrade else []
+    tries, errs = [], []
+    uv = _esp_uv()
+    if uv:
+        tries.append([uv, "pip", "install", "--python", _sys.executable, "--quiet", *up, *pkgs])
+    tries.append([_sys.executable, "-m", "pip", "install", "--quiet", *up, *pkgs])
+    for cmd in tries:
+        try:
+            r = _subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=flags)
+        except (OSError, _subprocess.TimeoutExpired) as exc:
+            errs.append(str(exc)[-200:])
+            continue
+        err = r.stderr.decode("utf-8", "replace")
+        if r.returncode != 0 and "No module named pip" in err:  # venv ohne pip: pip nachrüsten, dann nochmal
+            _subprocess.run([_sys.executable, "-m", "ensurepip", "--upgrade"], capture_output=True, timeout=180, creationflags=flags)
+            r = _subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=flags)
+            err = r.stderr.decode("utf-8", "replace")
+        if r.returncode == 0:
+            importlib.invalidate_caches()
+            return ""
+        errs.append(err.strip()[-200:])
+    return errs[-1] if errs else "unbekannter Fehler"
 
 
 def _esp_pip(mod: str, pkg: str):
@@ -74412,12 +74438,9 @@ def _dc_lib():
             return discord
     except (ImportError, ValueError):
         pass
-    r = _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "discord.py[voice]>=2.7", "davey", "PyNaCl"],
-                        capture_output=True, timeout=300, creationflags=0x08000000 if os.name == "nt" else 0)
-    if r.returncode != 0:
-        raise RuntimeError("discord.py ließ sich nicht installieren: " + r.stderr.decode("utf-8", "replace")[-300:])
-    import importlib  # noqa: PLC0415
-    importlib.invalidate_caches()
+    err = _pip_install("discord.py[voice]>=2.7", "davey", "PyNaCl", upgrade=True)
+    if err:
+        raise RuntimeError("discord.py ließ sich nicht installieren: " + err)
     for m in [m for m in _sys.modules if m == "discord" or m.startswith("discord.")]:
         _sys.modules.pop(m, None)
     import discord  # noqa: PLC0415
@@ -74457,8 +74480,7 @@ async def _dc_install() -> dict:
         await asyncio.to_thread(_dc_lib)
         await asyncio.to_thread(_fx_ytdlp)
         if not _ffmpeg():
-            await asyncio.to_thread(lambda: _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", "imageio-ffmpeg"],
-                                                            capture_output=True, timeout=300))
+            await asyncio.to_thread(_pip_install, "imageio-ffmpeg")
         _dc_inst.update(status="fertig", text="Pakete sind da.")
         return {"meldung": "Discord-Pakete installiert."}
     except Exception as exc:  # noqa: BLE001
@@ -74613,12 +74635,9 @@ def _dc_js_runtimes() -> dict:
         import importlib.util as _iu  # noqa: PLC0415
         need = [p for p, m in (("yt-dlp-ejs", "yt_dlp_ejs"), ("deno", "deno")) if not _iu.find_spec(m)]
         if need and not _shutil.which("deno"):
-            r = _subprocess.run([_sys.executable, "-m", "pip", "install", "--quiet", *need], capture_output=True, timeout=180,
-                                creationflags=0x08000000 if os.name == "nt" else 0)
-            if r.returncode != 0:
-                print(f"[Discord] JS-Laufzeit für YouTube: {r.stderr.decode('utf-8', 'replace')[-200:]}", flush=True)
-            import importlib  # noqa: PLC0415
-            importlib.invalidate_caches()
+            err = _pip_install(*need, timeout=180)
+            if err:
+                print(f"[Discord] JS-Laufzeit für YouTube: {err}", flush=True)
         deno = _shutil.which("deno")
         if not deno:
             try:
