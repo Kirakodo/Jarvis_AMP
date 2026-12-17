@@ -12,17 +12,35 @@
   },
   "permissions": {
     "deny": [
-      "Bash(git remote add *)",
-      "Bash(git remote set-url *)",
-      "Bash(git push --all*)",
-      "Bash(git push * --all*)",
-      "Bash(git push --mirror*)",
-      "Bash(git push * --mirror*)",
-      "Bash(git push --tags*)",
-      "Bash(git push * --tags*)",
-      "Bash(git push backup*)",
       "Bash(*gitcopies*)",
+      "Bash(git push * --all*)",
+      "Bash(git push * --mirror*)",
+      "Bash(git push * --tags*)",
+      "Bash(git push --all*)",
+      "Bash(git push --mirror*)",
+      "Bash(git push --mirror:*)",
+      "Bash(git push --tags*)",
+      "Bash(git push backup*)",
+      "Bash(git push backup:*)",
+      "Bash(git remote add *)",
+      "Bash(git remote add:*)",
+      "Bash(git remote set-url *)",
+      "Bash(git remote set-url:*)",
       "WebFetch(domain:gitcopies.com)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/git-schutz.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
