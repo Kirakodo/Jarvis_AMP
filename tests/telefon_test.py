@@ -418,7 +418,8 @@ async def main():
         check(await warte_auf(lambda: len(sms) > ns), "nie erreicht -> SMS")
         check(len(anrufe) == n + 2 and sms and "versucht, Sie anzurufen" in sms[-1]["Body"] and "ausgefallen" in sms[-1]["Body"],
               f"SMS-Ersatz: {sms[-1:]}")
-        check(any(k == "system" and "versucht" in t for k, t in pushes), "und Push")
+        # Push kommt nach der SMS (gleicher Ablauf, kurz danach) – darauf warten statt sofort prüfen (Windows-CI war zu schnell)
+        check(await warte_auf(lambda: any(k == "system" and "versucht" in t for k, t in pushes)), "und Push")
 
         # --- Weg „nur Ansage“: TwiML direkt im Anruf, kein Webhook ---
         setz(tel_weg="nur_ansage")
