@@ -298,6 +298,11 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .cam-box:fullscreen video { object-fit: contain; }
   .small-btn.on { color: var(--accent); border-color: var(--line-strong); background: var(--accent-dim); }
   .vis-teach { display: flex; gap: 6px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
+  .mm-panel { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: rgba(var(--acc-rgb),.04); display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; min-width: 0; }
+  .mm-panel .mm-opts { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .mm-panel .mm-opt { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--muted); }
+  .mm-panel .mm-face { line-height: 1.35; overflow-wrap: anywhere; }
+  .mm-panel .row { display: flex; gap: 6px; flex-wrap: wrap; }
   .vis-teach input { flex: 1; min-width: 120px; background: rgba(var(--dk-rgb),.6); border: 1px solid var(--line-strong); border-radius: 7px; padding: 4px 8px; }
   .vis-teach .hint { width: 100%; }
   .vis-list { margin-top: 8px; display: grid; gap: 6px; max-height: 260px; overflow: auto; }
@@ -2236,6 +2241,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
           <button class="cam-tool" data-act="vis-ki" id="vis-ki-btn" title="KI-Blick: das Bild-Modell sucht alle paar Sekunden ALLE Gegenstände, auch weit entfernte und solche, die die Live-Erkennung nicht kennt (z. B. Mülleimer)"><svg class="i"><use href="#i-search"/></svg><span>KI-Blick</span></button>
           <button class="cam-tool" data-act="vis-learn" id="vis-learn-btn" title="Neues Objekt anlernen"><svg class="i"><use href="#i-bulb"/></svg><span>Lernen</span></button>
           <button class="cam-tool" data-act="vis-list" id="vis-list-btn" title="Gelernte Objekte"><svg class="i"><use href="#i-star"/></svg><span>Gelernt</span><b class="cam-n" hidden></b></button>
+          <button class="cam-tool" data-act="mm-on" title="Gesicht &amp; Mimik: Gefühl, Blick, Blinzeln/Müdigkeit, spricht, Puls per Kamera, Stress-Hinweis (kein Lügendetektor)"><svg class="i"><use href="#i-avatar"/></svg><span>Mimik</span></button>
+          <button class="cam-tool" data-act="mm-lip" title="Lippenlesen: rät ohne Ton, was gesagt wird (Vermutung)"><svg class="i"><use href="#i-chat"/></svg><span>Lippen</span></button>
+          <button class="cam-tool" data-act="mm-pen" title="Stift-Spur: auf die Stiftspitze tippen, schreiben, nochmal drücken = Text aus der Bewegung lesen (Vermutung)"><svg class="i"><use href="#i-brush"/></svg><span>Stift-Spur</span></button>
+          <button class="cam-tool" data-act="mm-set" title="Gesicht &amp; Mimik: Einstellungen und Live-Werte (Puls, Stress-Hinweis, versteckte Dinge)"><svg class="i"><use href="#i-gear"/></svg><span>Gesicht</span></button>
         </div>
       </div>
       <div class="cam-grp cam-acts"><div class="cam-gh">Überwachen</div>
@@ -2256,6 +2265,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
           <button class="cam-tool" data-act="vx-read" title="Text im Bild lesen (Schilder, Verpackungen)"><svg class="i"><use href="#i-note"/></svg><span>Text lesen</span></button>
         </div>
       </div>
+      <div class="mm-panel" id="mm-panel" hidden></div>
       <div class="vis-teach" id="vis-teach" hidden>
         <span class="hint" id="vis-teach-hint">Tippe auf einen Rahmen oder zieh einen Rahmen um das Objekt.</span>
         <input id="vis-name" maxlength="40" placeholder="Wie heißt das?" autocomplete="off" enterkeyhint="done">
@@ -6243,6 +6253,478 @@ const VX = {
   };
 }
 VX.load();
+
+/* ================= Gesicht & Mimik (Sven 17.12.) =================
+   Mimik/Gefühl, Lippenlesen (Vermutung ohne Ton), Puls per Kamera (rPPG), Atmung, Blinzeln/Müdigkeit, Blickrichtung,
+   Sprecher, Stress-Hinweis (KEIN Lügendetektor: nur Abweichungen vom eigenen Vergleichswert mit Gründen) und
+   versteckte Dinge verfolgen (Becher-Trick). MediaPipe Face Landmarker (478 Punkte + 52 Mimik-Werte) im Browser;
+   hängt sich an VACT.apply (alle Quellen: Kachel + Kamera-Fenster) und an VISION.paint. Stand je Kamera geht alle
+   3 s an den Server (/j/vision/mimik), damit Jarvis per Sprache ohne Fenster antworten kann. */
+const MIMIK = {
+  opts: { on: false, lippen: false, puls: true, stress: true, versteckt: true, muede_melden: false, vsr_url: "" },
+  loaded: 0, fl: null, flLoading: null, S: {}, lipBusy: false,
+  EMO_COL: { neutral: "#9fb3c8", Freude: "#4be39a", "Überraschung": "#ffd166", "Ärger": "#ff5d5d", Traurigkeit: "#7aa2ff", Ekel: "#b5e48c", Angst: "#f0abfc", Verachtung: "#ffb547" },
+  async load(force) {
+    if (!force && Date.now() - this.loaded < 15000) return;
+    this.loaded = Date.now();
+    try { const j = await (await fetch("/j/vision/mimik")).json(); if (j.opts) this.opts = j.opts; this.hinweis = j.hinweis || ""; }
+    catch (e) { this.loaded = 0; }
+    this.buttons();
+  },
+  async setOpt(k, v) {
+    const r = await jpost("/j/vision/mimik/opts", { [k]: v }); const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || "Fehler"); this.opts = j.opts; this.buttons(); this.panel(); return this.opts;
+  },
+  buttons() {
+    document.querySelectorAll('[data-act="mm-on"]').forEach(b => b.classList.toggle("on", !!this.opts.on));
+    document.querySelectorAll('[data-act="mm-lip"]').forEach(b => b.classList.toggle("on", !!this.opts.lippen));
+  },
+  /* Modell einmal laden (Bibliothek wie bei den Handgesten), GPU wenn möglich */
+  model() {
+    if (this.fl || this.fl === false) return this.fl;
+    if (!this.flLoading) this.flLoading = (async () => {
+      try {
+        const mp = await import("/vision/mp/vision_bundle.mjs");
+        const fs = await mp.FilesetResolver.forVisionTasks("/vision/mp/wasm");
+        const opt = d => ({ baseOptions: { modelAssetPath: "/vision/mpm/face_landmarker.task", delegate: d }, runningMode: "IMAGE", numFaces: 4,
+          outputFaceBlendshapes: true, outputFacialTransformationMatrixes: false, minFaceDetectionConfidence: .5, minTrackingConfidence: .5 });
+        try { this.fl = await mp.FaceLandmarker.createFromOptions(fs, opt("GPU")); }
+        catch (e) { console.warn("[mimik] GPU geht nicht, nehme CPU", e); this.fl = await mp.FaceLandmarker.createFromOptions(fs, opt("CPU")); }
+      } catch (e) { console.warn("[mimik] Gesichts-Modell nicht verfügbar", e); this.fl = false; toast("Mimik: Gesichts-Modell konnte nicht geladen werden", "err"); }
+      return this.fl;
+    })();
+    return null;
+  },
+  /* ---------- Hilfen ---------- */
+  h(s) { return escapeHtml(String(s ?? "")); },
+  clamp(x, a = 0, b = 1) { return Math.max(a, Math.min(b, x)); },
+  mean(a) { return a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0; },
+  std(a) { if (a.length < 2) return 0; const m = this.mean(a); return Math.sqrt(this.mean(a.map(x => (x - m) ** 2))); },
+  /* Gefühle aus den 52 Mimik-Werten (Faustregeln nach FACS-Aktionseinheiten) */
+  emotions(bs) {
+    const g = n => bs[n] || 0, av = (a, b) => (g(a) + g(b)) / 2;
+    const smile = av("mouthSmileLeft", "mouthSmileRight"), frown = av("mouthFrownLeft", "mouthFrownRight"), browDown = av("browDownLeft", "browDownRight");
+    const browUp = (g("browInnerUp") + av("browOuterUpLeft", "browOuterUpRight")) / 2, wide = av("eyeWideLeft", "eyeWideRight"), sneer = av("noseSneerLeft", "noseSneerRight");
+    const press = av("mouthPressLeft", "mouthPressRight"), squint = av("cheekSquintLeft", "cheekSquintRight"), jaw = g("jawOpen");
+    return {
+      Freude: this.clamp(smile * (1 + squint * .6)),
+      "Überraschung": this.clamp(browUp * .55 + wide * .35 + jaw * .35 - smile * .3),
+      "Ärger": this.clamp(browDown * .75 + press * .3 + sneer * .25 - smile * .4),
+      Traurigkeit: this.clamp(frown * .7 + g("browInnerUp") * .35 * (1 - smile) - smile * .3),
+      Ekel: this.clamp(sneer * .75 + av("mouthUpperUpLeft", "mouthUpperUpRight") * .4 - smile * .2),
+      Angst: this.clamp(wide * .45 + g("browInnerUp") * .3 + av("mouthStretchLeft", "mouthStretchRight") * .45 - smile * .3),
+      Verachtung: this.clamp(Math.abs(g("mouthSmileLeft") - g("mouthSmileRight")) * 1.4 + Math.abs(g("mouthDimpleLeft") - g("mouthDimpleRight")) * .6 - .1),
+      _smile: smile, _browDown: browDown, _browUp: g("browInnerUp"), _jaw: jaw, _press: press,
+    };
+  },
+  /* Bild verkleinert für Farbwerte (Puls) */
+  pixels(v, W, H) {
+    const k = Math.min(1, 360 / W), c = this._pc || (this._pc = document.createElement("canvas")); c.width = Math.round(W * k); c.height = Math.round(H * k);
+    const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(v, 0, 0, c.width, c.height);
+    return { d: g.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height, k };
+  },
+  rgbAt(P, cx, cy, r) {  // Mittelwert eines kleinen Quadrats (Bildpunkte im verkleinerten Bild)
+    let R = 0, G = 0, B = 0, n = 0; const x0 = Math.max(0, Math.round(cx - r)), x1 = Math.min(P.w - 1, Math.round(cx + r)), y0 = Math.max(0, Math.round(cy - r)), y1 = Math.min(P.h - 1, Math.round(cy + r));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const i = (y * P.w + x) * 4; R += P.d[i]; G += P.d[i + 1]; B += P.d[i + 2]; n++; }
+    return n ? [R / n, G / n, B / n] : null;
+  },
+  /* Stärkste Frequenz (Hz) in [f0, f1] eines ungleichmäßig abgetasteten Signals: auf 10 Hz bringen, Trend weg, DFT */
+  peak(ts, xs, f0, f1, win = 1) {
+    if (ts.length < 8) return null;
+    const T0 = ts[0], T1 = ts[ts.length - 1], fs = 10, n = Math.floor((T1 - T0) / 1000 * fs); if (n < 40) return null;
+    const u = new Float64Array(n); let j = 0;
+    for (let i = 0; i < n; i++) { const t = T0 + i * 1000 / fs; while (j < ts.length - 2 && ts[j + 1] < t) j++; const a = ts[j], b = ts[j + 1] || a, k = b > a ? (t - a) / (b - a) : 0; u[i] = xs[j] + (xs[j + 1] - xs[j]) * this.clamp(k); }
+    const w = Math.max(1, Math.round(fs * win)), d = new Float64Array(n);  // gleitender Mittelwert als Trend
+    for (let i = 0; i < n; i++) { let s = 0, c = 0; for (let q = Math.max(0, i - w); q <= Math.min(n - 1, i + w); q++) { s += u[q]; c++; } d[i] = u[i] - s / c; }
+    let best = 0, bf = 0, tot = 0;
+    for (let f = f0; f <= f1; f += .01) { let re = 0, im = 0; for (let i = 0; i < n; i++) { const a = 2 * Math.PI * f * i / fs; re += d[i] * Math.cos(a); im -= d[i] * Math.sin(a); }
+      const p = re * re + im * im; tot += p; if (p > best) { best = p; bf = f; } }
+    const steps = Math.round((f1 - f0) / .01) + 1;
+    return { f: bf, q: tot ? this.clamp((best / tot) * steps / 12) : 0 };
+  },
+  /* Gesichter über Bilder verfolgen: nächstes Gesicht vom letzten Mal (Mitte) */
+  track(S, faces, now) {
+    const used = new Set();
+    for (const f of faces) {
+      let best = null, bd = 1e9; for (const p of S.people) { if (used.has(p)) continue; const d = Math.hypot(p.cx - f.cx, p.cy - f.cy); if (d < bd && d < f.w * .8) { bd = d; best = p; } }
+      if (!best) { best = { nr: S.nid++, first: now, hist: [], rg: [], blinks: [], closed: false, closedT: 0, mouth: [], emoS: {}, micro: [], yhist: [], lip: [], base: null, baseAcc: [] }; S.people.push(best); }
+      used.add(best); Object.assign(best, { cx: f.cx, cy: f.cy, w: f.w, t: now }); f.p = best;
+    }
+    S.people = S.people.filter(p => now - p.t < 4000);
+  },
+  state(key, name) {
+    const S = this.S[key] = this.S[key] || { key, name, people: [], nid: 1, faces: [], boxes: [], hide: { items: [], last: new Map() }, sendT: 0, sentEmpty: true };
+    S.name = name || S.name; S.t = Date.now(); return S;
+  },
+  /* Eigene Schleife für die Kamera-Kachel (~10 Bilder/s, unabhängig von der langsameren Objekterkennung) */
+  loop() {
+    if (this._lt) return;
+    const tick = () => {
+      this._lt = setTimeout(tick, document.hidden ? 1000 : 100);
+      if ((!this.opts.on && !this.pen.on) || !VISION.on || VISION.learnMode) return;
+      const v = VISION.video(); if (!v) return;
+      const now = Date.now(), key = VISION.srcKey(), [W, H] = VISION.dims(v), S = this.state(key, VISION.srcName());
+      try {
+        if (this.pen.on && this.pen.key === key) { this.penTrack(v, now); S.own = now; }
+        if (this.opts.on) { const fl = this.model(); if (fl) { this.faces(S, fl.detect(v), S.boxes || [], v, W, H, now); S.own = now; } }
+        if (S.own === now) { if (!VISION.busy) VISION.draw(); if (now - S.sendT > 3000 && (S.faces.length || S.hide.items.length || !S.sentEmpty)) this.report(S, now); }
+      } catch (e) { console.warn("[mimik] Schleife", e); }
+    };
+    tick();
+  },
+  /* ---------- je Bild ---------- */
+  apply(boxes, st, v, src) {
+    this.load();
+    if (this.pen.on && this.pen.key === src.key && !(this.S[src.key]?.own && Date.now() - this.S[src.key].own < 1500)) { try { this.penTrack(v, Date.now()); } catch (e) { console.warn("[stift]", e); } }
+    if (!this.opts.on && !this.opts.versteckt) return boxes;
+    const now = Date.now(), [W, H] = VISION.dims(v), key = src.key, S = this.state(key, src.name);
+    if (this.opts.versteckt) { try { this.hide(S, boxes, now); } catch (e) { console.warn("[mimik] versteckt", e); } }
+    S.boxes = boxes;
+    if (this.opts.on && !(S.own && now - S.own < 1500)) {  // die Kachel hat eine eigene, schnellere Schleife (Puls braucht ~10 Bilder/s)
+      const fl = this.model();
+      if (fl && now - (S.ft || 0) > 150) {
+        S.ft = now;
+        try { this.faces(S, fl.detect(v), boxes, v, W, H, now); } catch (e) { console.warn("[mimik]", e); }
+      }
+    } else S.faces = [];
+    if (now - S.sendT > 3000 && (S.faces.length || S.hide.items.length || !S.sentEmpty)) this.report(S, now);
+    return boxes;
+  },
+  faces(S, res, boxes, v, W, H, now) {
+    const lms = res.faceLandmarks || [], bss = res.faceBlendshapes || [];
+    const faces = lms.map((L, i) => {
+      const xs = L.map(p => p.x * W), ys = L.map(p => p.y * H), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const bs = {}; (bss[i]?.categories || []).forEach(c => bs[c.categoryName] = c.score);
+      return { L, bs, box: [x0, y0, x1 - x0, y1 - y0], cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
+    });
+    this.track(S, faces, now);
+    const P = (this.opts.puls || this.opts.stress) && faces.length ? this.pixels(v, W, H) : null;
+    for (const f of faces) {
+      const p = f.p, L = f.L, bs = f.bs, pt = i => ({ x: L[i].x * W, y: L[i].y * H });
+      // Gefühl (geglättet) + Mikro-Ausdrücke (kurzer Ausschlag gegenüber dem geglätteten Wert)
+      const e = this.emotions(bs); let top = "neutral", tv = 0;
+      for (const k of Object.keys(this.EMO_COL)) { if (k === "neutral") continue; const old = p.emoS[k] ?? e[k];
+        if (e[k] - old > .35) p.micro.push({ t: now, k }); p.emoS[k] = old * .6 + e[k] * .4; if (p.emoS[k] > tv) { tv = p.emoS[k]; top = k; } }
+      p.micro = p.micro.filter(m => now - m.t < 30000);
+      if (tv < .28) top = "neutral";
+      p.emo = top; p.emoP = top === "neutral" ? 1 - tv : tv;
+      const act = [];
+      if (e._smile > .4) act.push(Math.abs((bs.mouthSmileLeft || 0) - (bs.mouthSmileRight || 0)) > .25 ? "lächelt einseitig" : "lächelt");
+      if (e._browDown > .4) act.push("runzelt die Stirn");
+      if (e._browUp > .5) act.push("Augenbrauen hoch");
+      if (e._jaw > .45) act.push("Mund offen");
+      if (e._press > .4) act.push("Lippen gepresst");
+      const bl = bs.eyeBlinkLeft || 0, br = bs.eyeBlinkRight || 0;
+      if (Math.abs(bl - br) > .45 && Math.max(bl, br) > .6) act.push("zwinkert");
+      p.act = act;
+      // Blinzeln + Müdigkeit (Anteil Augen zu, lange Lidschlüsse)
+      const closed = (bl + br) / 2 > .5;
+      if (closed && !p.closed) { p.blinks.push(now); p.closedT = now; }
+      if (!closed && p.closed && now - p.closedT > 1200) p.longClose = (p.longClose || []).concat(now);
+      p.closed = closed;
+      p.hist.push({ t: now, c: closed ? 1 : 0 });
+      p.hist = p.hist.filter(h => now - h.t < 60000); p.blinks = p.blinks.filter(t => now - t < 60000); p.longClose = (p.longClose || []).filter(t => now - t < 120000);
+      const span = Math.max(10000, Math.min(60000, now - p.first));
+      p.blink = now - p.first > 10000 ? Math.round(p.blinks.length * 60000 / span) : null;
+      const perclos = this.mean(p.hist.map(h => h.c));
+      p.muede = this.clamp((perclos - .08) * 3 + p.longClose.length * .2 + (closed && now - p.closedT > 1500 ? .5 : 0));
+      // Kopf und Blick: Nase gegenüber den Augenwinkeln, dazu die Augen-Mimikwerte
+      const le = pt(33), re = pt(263), no = pt(1), ch = pt(152), fo = pt(10);
+      const yaw = ((no.x - le.x) / Math.max(1, re.x - le.x) - .5) * 2, pitch = ((no.y - fo.y) / Math.max(1, ch.y - fo.y) - .5) * 2;
+      const lookL = ((bs.eyeLookOutRight || 0) + (bs.eyeLookInLeft || 0)) / 2, lookR = ((bs.eyeLookOutLeft || 0) + (bs.eyeLookInRight || 0)) / 2;
+      const lookD = ((bs.eyeLookDownLeft || 0) + (bs.eyeLookDownRight || 0)) / 2, lookU = ((bs.eyeLookUpLeft || 0) + (bs.eyeLookUpRight || 0)) / 2;
+      const hx = yaw * 1.2 + (lookR - lookL) * .9, hy = pitch * 1.1 + (lookD - lookU) * .8;
+      p.away = Math.abs(hx) > .35 || Math.abs(hy) > .45;
+      p.blick = !p.away ? "in die Kamera" : Math.abs(hx) > Math.abs(hy) ? (hx > 0 ? "nach rechts (im Bild)" : "nach links (im Bild)") : (hy > 0 ? "nach unten" : "nach oben");
+      p.kopf = Math.abs(yaw) > .45 ? "seitlich" : "gerade";
+      // Spricht: Mundöffnung schwankt (Abstand Ober-/Unterlippe zur Gesichtshöhe)
+      const mo = Math.hypot(pt(13).x - pt(14).x, pt(13).y - pt(14).y) / Math.max(1, f.h);
+      p.mouth.push({ t: now, m: mo }); p.mouth = p.mouth.filter(q => now - q.t < 1500);
+      const wasSpeaking = p.spricht; p.spricht = p.mouth.length >= 4 && this.std(p.mouth.map(q => q.m)) > .012;
+      if (p.spricht) p.lastSpeak = now;
+      // Kopfbewegung (Unruhe) + Atmung aus dem langsamen Auf und Ab des Kinns
+      p.yhist.push({ t: now, y: ch.y / Math.max(1, f.h), x: no.x / Math.max(1, f.w) }); p.yhist = p.yhist.filter(q => now - q.t < 30000);
+      const recent = p.yhist.filter(q => now - q.t < 5000);
+      p.motion = recent.length > 3 ? this.std(recent.map(q => q.x)) + this.std(recent.map(q => q.y)) : 0;
+      if (now - (p.atemT || 0) > 3000 && now - p.first > 20000 && !p.spricht && p.yhist.length >= 60) {  // zu wenige Bilder: lieber nichts sagen
+        p.atemT = now; const r = this.peak(p.yhist.map(q => q.t), p.yhist.map(q => q.y), .13, .6, 3);
+        p.atem = r && r.q > .5 ? Math.round(r.f * 60) : null;
+      }
+      // Puls per Kamera (rPPG, POS-Verfahren): Hautfarbe an Stirn und Wangen schwankt mit dem Herzschlag
+      if (P) {
+        const r = Math.max(2, f.w * P.k * .06), smp = [151, 50, 280].map(i => this.rgbAt(P, L[i].x * P.w, L[i].y * P.h, r)).filter(Boolean);
+        if (smp.length) { p.rg.push({ t: now, c: [0, 1, 2].map(q => this.mean(smp.map(s => s[q]))) }); }
+        p.rg = p.rg.filter(q => now - q.t < 15000);
+        if (now - (p.pulsT || 0) > 2000 && p.rg.length >= 40 && now - p.rg[0].t > 8000 && p.rg.length / ((now - p.rg[0].t) / 1000) >= 3.5) {  // Puls braucht mind. ~4 Bilder/s
+          p.pulsT = now;
+          const m = [0, 1, 2].map(q => this.mean(p.rg.map(s => s.c[q])) || 1);
+          const s1 = p.rg.map(s => s.c[1] / m[1] - s.c[2] / m[2]), s2 = p.rg.map(s => s.c[1] / m[1] + s.c[2] / m[2] - 2 * s.c[0] / m[0]);
+          const a = this.std(s1) / (this.std(s2) || 1), h = s1.map((x, i) => x + a * s2[i]);
+          const pk = this.peak(p.rg.map(s => s.t), h, .75, 2.4, .8);
+          if (pk && pk.q > .35 && p.motion < .03) { const bpm = pk.f * 60; p.puls = p.puls ? Math.round(p.puls * .6 + bpm * .4) : Math.round(bpm); p.pulsQ = pk.q; }
+          else p.pulsQ = pk ? pk.q * .5 : 0;
+        }
+      }
+      // Wer: Gesicht liegt in einer Person, die die Gesichtserkennung kennt
+      const person = boxes.find(b => b.name === "Person" && b.vt?.who && VX.inBox({ x: f.cx, y: f.cy }, b.bbox)); p.wer = person ? person.vt.who : "";
+      if (this.opts.stress) this.stress(p, now);
+      if (this.opts.lippen) this.lips(S, p, f, v, W, H, now, wasSpeaking);
+      f.view = { box: f.box, nr: p.nr, wer: p.wer, emo: p.emo, emoP: p.emoP, act: p.act, blick: p.blick, spricht: p.spricht, puls: p.pulsQ > .35 ? p.puls : null,
+        muede: p.muede, stress: p.stress, gruende: p.gruende || [], basis: !!p.base, lip: p.lipText && now - p.lipText.t < 7000 ? p.lipText : null,
+        mouth: [pt(61), pt(291), pt(0), pt(17)] };
+    }
+    S.faces = faces.map(f => f.view);
+  },
+  /* Stress-Hinweis: Vergleich mit den ersten 30 s derselben Person (Vergleichswert). Nie "Lüge", nur Gründe. */
+  stress(p, now) {
+    const cur = { blink: p.blink ?? 0, puls: p.pulsQ > .35 ? p.puls : null, away: p.away ? 1 : 0, press: p.act.includes("Lippen gepresst") ? 1 : 0, motion: p.motion };
+    p.win = (p.win || []).concat({ t: now, ...cur }).filter(q => now - q.t < 20000);
+    if (!p.base) { p.baseAcc.push({ t: now, ...cur });
+      if (now - p.first > 30000 && p.baseAcc.length > 40) { const A = p.baseAcc;
+        p.base = { blink: p.blink ?? 15, puls: this.mean(A.filter(q => q.puls).map(q => q.puls)) || null, away: this.mean(A.map(q => q.away)), press: this.mean(A.map(q => q.press)),
+          motion: this.mean(A.map(q => q.motion)) || .005, micro: p.micro.length }; p.baseAcc = []; } }
+    const B = p.base || { blink: 17, puls: null, away: .25, press: .1, motion: .01, micro: 2 };
+    const w = p.win, aw = this.mean(w.map(q => q.away)), pr = this.mean(w.map(q => q.press)), mt = this.mean(w.map(q => q.motion));
+    const pv = w.filter(q => q.puls).map(q => q.puls), pu = pv.length ? this.mean(pv) : null;
+    let sc = 0; const why = [];
+    const bl = p.blink ?? 0; if (bl > B.blink * 1.5 && bl - B.blink >= 6) { sc += Math.min(25, (bl - B.blink) * 1.5); why.push("blinzelt mehr als sonst"); }
+    if (pu && B.puls && pu - B.puls >= 8) { sc += Math.min(30, (pu - B.puls) * 1.5); why.push(`Puls höher (+${Math.round(pu - B.puls)})`); }
+    else if (pu && !B.puls && pu > 100) { sc += 15; why.push("Puls hoch"); }
+    if (aw - B.away > .25) { sc += Math.min(20, (aw - B.away) * 50); why.push("schaut öfter weg"); }
+    if (pr - B.press > .2) { sc += 12; why.push("presst die Lippen"); }
+    if (mt > B.motion * 2 && mt > .012) { sc += 12; why.push("unruhiger Kopf"); }
+    const mic = p.micro.filter(m => now - m.t < 20000).length; if (mic >= 3) { sc += Math.min(15, mic * 4); why.push(`kurze Gesichtsregungen (${mic})`); }
+    if (p.act.includes("lächelt einseitig")) { sc += 6; why.push("einseitiges Lächeln"); }
+    p.stress = Math.round(this.clamp(sc, 0, 100)); p.gruende = why;
+  },
+  resetBase(key) { for (const S of Object.values(this.S)) if (!key || S.key === key) for (const p of S.people) { p.base = null; p.baseAcc = []; p.first = Date.now(); p.micro = []; } },
+  /* Lippenlesen: beim Sprechen Mund-Ausschnitte sammeln, nach dem Satz als Bildraster an den Server */
+  lips(S, p, f, v, W, H, now, wasSpeaking) {
+    if (p.spricht) {
+      const m = f.L, xs = [61, 291, 0, 17, 40, 270, 91, 321].map(i => m[i].x * W), ys = [61, 291, 0, 17, 40, 270, 91, 321].map(i => m[i].y * H);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2, sw = Math.max(...xs) - Math.min(...xs);
+      const w = sw * 1.6, h = w * .7, c = document.createElement("canvas"); c.width = 128; c.height = 90;
+      try { c.getContext("2d").drawImage(v, cx - w / 2, cy - h / 2, w, h, 0, 0, 128, 90); p.lip.push({ t: now, c }); } catch { }
+    }
+    const end = !p.spricht && p.lip.length && now - (p.lastSpeak || 0) > 700, full = p.lip.length >= 30;
+    if ((end || full) && p.lip.length) {
+      const seg = p.lip; p.lip = [];
+      if (seg.length >= 5 && !this.lipBusy) this.lipSend(S, p, seg);
+    }
+  },
+  async lipSend(S, p, seg) {
+    this.lipBusy = true;
+    try {
+      const n = Math.min(24, seg.length), pick = Array.from({ length: n }, (_, i) => seg[Math.floor(i * seg.length / n)]), cols = 6, rows = Math.ceil(n / cols);
+      const g = document.createElement("canvas"); g.width = cols * 128; g.height = rows * 90; const x = g.getContext("2d"); x.fillStyle = "#000"; x.fillRect(0, 0, g.width, g.height);
+      pick.forEach((s, i) => x.drawImage(s.c, (i % cols) * 128, Math.floor(i / cols) * 90));
+      const sek = Math.max(.2, (seg[seg.length - 1].t - seg[0].t) / 1000), fps = Math.round(n / sek * 10) / 10;
+      const body = { image: g.toDataURL("image/jpeg", .8), n, fps, sek: Math.round(sek * 10) / 10, cam: S.key, cam_name: S.name, wer: p.wer || "" };
+      if (this.opts.vsr_url) body.frames = seg.map(s => s.c.toDataURL("image/jpeg", .7));
+      const r = await jpost("/j/vision/lippen", body), j = await r.json();
+      if (r.ok && j.text) { p.lipText = { text: j.text, sicher: j.sicher || 0, t: Date.now() }; this.panel(); }
+    } catch (e) { console.warn("[mimik] Lippenlesen", e); }
+    finally { this.lipBusy = false; }
+  },
+  /* Versteckte Dinge (Becher-Trick): verschwindet etwas unter/hinter einem anderen Ding, merken und dem Verdeckenden folgen */
+  hide(S, boxes, now) {
+    const H = S.hide, cur = new Map(); boxes.forEach(b => { if (b.vt) cur.set(b.vt.id, b); });
+    const ov = (a, b) => { const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]), x2 = Math.min(a[0] + a[2], b[0] + b[2]), y2 = Math.min(a[1] + a[3], b[1] + b[3]);
+      return Math.max(0, x2 - x1) * Math.max(0, y2 - y1) / Math.max(1, a[2] * a[3]); };
+    // 1) wieder aufgetaucht? (gleicher Name nahe am Versteck)
+    H.items = H.items.filter(it => { const back = boxes.find(b => b.name === it.name && ov(b.bbox, it.box) > .2 || b.name === it.name && Math.hypot(b.bbox[0] - it.box[0], b.bbox[1] - it.box[1]) < it.box[2]);
+      if (back && now - it.since > 400) { it.found = now; S.reveal = { name: it.name, unter: it.unter, t: now }; return false; } return true; });
+    // 2) verschwunden: lag es zuletzt unter/hinter einem anderen, größeren Ding?
+    for (const [id, l] of H.last) {
+      if (cur.has(id) || now - l.t > 900 || H.items.some(i => i.tid === id)) continue;
+      const cover = boxes.filter(b => b.vt && b.name !== l.name && b.name !== "Person" && b.bbox[2] * b.bbox[3] >= l.bbox[2] * l.bbox[3] * .8 && ov(l.bbox, b.bbox) > .35)
+        .sort((a, b) => ov(l.bbox, b.bbox) - ov(l.bbox, a.bbox))[0];
+      if (cover) { H.items.push({ tid: id, name: l.name, under: cover.vt.id, unter: cover.name, box: cover.bbox.slice(), since: now, seen: now, info: (l.name.match(/\d+/) || [""])[0] ? "Zahl " + l.name.match(/\d+/)[0] : "" });
+        toast(`${S.name}: ${l.name} ist jetzt unter ${cover.name}`); }
+    }
+    // 3) dem Verdeckenden folgen (Becher werden vertauscht: Spur bleibt am selben Becher)
+    H.items = H.items.filter(it => { const c = cur.get(it.under); if (c) { it.box = c.bbox.slice(); it.seen = now; return true; }
+      const alt = boxes.filter(b => b.name === it.unter && b.vt && !H.items.some(o => o !== it && o.under === b.vt.id)).sort((a, b) => Math.hypot(a.bbox[0] - it.box[0], a.bbox[1] - it.box[1]) - Math.hypot(b.bbox[0] - it.box[0], b.bbox[1] - it.box[1]))[0];
+      if (alt && Math.hypot(alt.bbox[0] - it.box[0], alt.bbox[1] - it.box[1]) < alt.bbox[2] * 1.5) { it.under = alt.vt.id; it.box = alt.bbox.slice(); it.seen = now; return true; }
+      return now - it.seen < 4000; });
+    for (const b of boxes) if (b.vt) H.last.set(b.vt.id, { name: b.name, bbox: b.bbox.slice(), t: now });
+    for (const [id, l] of H.last) if (now - l.t > 5000) H.last.delete(id);
+  },
+  report(S, now) {
+    S.sendT = now; S.sentEmpty = !S.faces.length && !S.hide.items.length;
+    const faces = S.faces.map(f => { const p = S.people.find(q => q.nr === f.nr) || {};
+      return { nr: f.nr, wer: f.wer, emo: f.emo, emo_p: f.emoP, mimik: f.act, blink: p.blink, muede: f.muede, puls: p.puls, puls_q: p.pulsQ || 0, atem: p.atem, blick: f.blick,
+        kopf: p.kopf, spricht: f.spricht, stress: this.opts.stress ? f.stress : null, gruende: f.gruende, basis: f.basis }; });
+    jpost("/j/vision/mimik", { cam: S.key, cam_name: S.name, faces, versteckt: S.hide.items.map(i => ({ name: i.name, unter: i.unter, seit: Math.round((now - i.since) / 1000), info: i.info })) }).catch(() => { });
+    if (now - (this._panelT || 0) > 900) { this._panelT = now; this.panel(); }
+  },
+  /* ---------- Zeichnen ---------- */
+  paint(g, m, key) {
+    const S = this.S[key]; if (!S || Date.now() - (S.t || 0) > 3000) return;
+    const { s, ox, oy } = m;
+    const label = (t, X, Y, col) => { const tw = g.measureText(t).width + 8; const lx = Math.max(0, Math.min(X, m.r.width - tw)); g.fillStyle = col; g.fillRect(lx, Y, tw, 16); g.fillStyle = "#04121c"; g.fillText(t, lx + 4, Y + 3); };
+    g.font = "600 11px JetBrains Mono, monospace"; g.textBaseline = "top";
+    for (const f of S.faces) {
+      const [x, y, w, h] = f.box, X = ox + x * s, Y = oy + y * s, Wd = w * s, Hd = h * s, col = this.EMO_COL[f.emo] || "#9fb3c8";
+      g.strokeStyle = col; g.lineWidth = 2; g.setLineDash([]); g.strokeRect(X, Y, Wd, Hd);
+      if (f.spricht) { g.strokeStyle = "#22d3ee"; g.beginPath(); const [a, b2, c, d] = f.mouth; g.ellipse(ox + (a.x + b2.x) / 2 * s, oy + (c.y + d.y) / 2 * s, Math.abs(b2.x - a.x) * s * .7, Math.max(4, Math.abs(d.y - c.y) * s * .9), 0, 0, Math.PI * 2); g.stroke(); }
+      const top = [(f.wer || "P" + f.nr), f.emo === "neutral" ? "NEUTRAL" : f.emo.toUpperCase() + " " + Math.round(f.emoP * 100) + "%"].join(" · ");
+      label(top, X, Math.max(0, Y - 16), col);
+      const lines = [];
+      if (f.act.length) lines.push(f.act.join(", "));
+      lines.push("Blick " + f.blick + (f.spricht ? " · spricht" : ""));
+      if (this.opts.puls && f.puls) lines.push("Puls ~" + f.puls);
+      if (f.muede >= .5) lines.push("müde " + Math.round(f.muede * 100) + "%");
+      if (this.opts.stress && f.stress != null) lines.push("Stress-Hinweis " + f.stress + (f.basis ? "" : " (lernt)"));
+      lines.forEach((t, i) => label(t.toUpperCase(), X, Y + Hd + 2 + i * 17, i === lines.length - 1 && this.opts.stress && f.stress >= 50 ? "#ffb547" : "rgba(159,179,200,.92)"));
+      if (f.lip) { g.font = "600 13px Rajdhani, sans-serif"; const t = "„" + f.lip.text + "“ (Lippen, " + Math.round((f.lip.sicher || 0) * 100) + " %)";
+        const tw = g.measureText(t).width + 12, lx = Math.max(0, Math.min(X + Wd / 2 - tw / 2, m.r.width - tw)), ly = Math.min(m.r.height - 22, Y + Hd + 4 + lines.length * 17);
+        g.fillStyle = "rgba(4,18,28,.85)"; g.fillRect(lx, ly, tw, 20); g.fillStyle = "#e6f7ff"; g.fillText(t, lx + 6, ly + 3); g.font = "600 11px JetBrains Mono, monospace"; }
+    }
+    for (const it of S.hide.items) {
+      const [x, y, w, h] = it.box, X = ox + x * s, Y = oy + y * s;
+      g.strokeStyle = "#f0abfc"; g.lineWidth = 2; g.setLineDash([6, 4]); g.strokeRect(X - 3, Y - 3, w * s + 6, h * s + 6); g.setLineDash([]);
+      label((it.name + " versteckt").toUpperCase(), X, Y + h * s + 4, "#f0abfc");
+    }
+    if (S.reveal && Date.now() - S.reveal.t < 2500) label(`${S.reveal.name} wieder da`.toUpperCase(), 6, 6, "#4be39a");
+  },
+  /* ---------- Stift-Spur (2. Video): Stiftspitze antippen, Bewegung mitzeichnen, KI liest den Text ----------
+     Verfolgung ohne KI: kleines Graubild-Muster um die Spitze, je Bild in der Nähe die beste Stelle suchen (SAD). */
+  pen: { on: false, arm: false, key: "", pts: [], tpl: null, pos: null, res: null, busy: false },
+  penGray(v) {
+    const [W, H] = VISION.dims(v), k = Math.min(1, 320 / W), c = this._gc || (this._gc = document.createElement("canvas"));
+    c.width = Math.round(W * k); c.height = Math.round(H * k); const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(v, 0, 0, c.width, c.height);
+    const d = g.getImageData(0, 0, c.width, c.height).data, gr = new Float32Array(c.width * c.height);
+    for (let i = 0; i < gr.length; i++) gr[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11;
+    return { g: gr, w: c.width, h: c.height, k };
+  },
+  penStart(key) { this.pen = { on: false, arm: true, key, pts: [], tpl: null, pos: null, res: null, busy: false }; toast("Stift-Spur: tippe im Kamerabild auf die Stiftspitze"); },
+  penPick(v, vx, vy) {
+    const G = this.penGray(v), R = 7, x = Math.round(vx * G.k), y = Math.round(vy * G.k);
+    if (x < R || y < R || x >= G.w - R || y >= G.h - R) return toast("Bitte nicht ganz am Rand tippen");
+    const t = new Float32Array((2 * R + 1) ** 2); let i = 0;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) t[i++] = G.g[(y + dy) * G.w + x + dx];
+    Object.assign(this.pen, { arm: false, on: true, tpl: t, R, pos: { x, y }, pts: [{ x, y, t: Date.now() }], miss: 0, k: G.k });
+    toast("Stift-Spur läuft: schreib los. Fertig? „Stift-Spur“ nochmal drücken, dann lese ich den Text.");
+  },
+  penTrack(v, now) {
+    const P = this.pen, G = this.penGray(v), R = P.R, S = 18; let best = 1e18, bx = P.pos.x, by = P.pos.y;
+    for (let cy = Math.max(R, P.pos.y - S); cy <= Math.min(G.h - R - 1, P.pos.y + S); cy++)
+      for (let cx = Math.max(R, P.pos.x - S); cx <= Math.min(G.w - R - 1, P.pos.x + S); cx++) {
+        let sad = 0, i = 0;
+        for (let dy = -R; dy <= R && sad < best; dy++) { const row = (cy + dy) * G.w + cx; for (let dx = -R; dx <= R; dx++) sad += Math.abs(G.g[row + dx] - P.tpl[i++]); }
+        if (sad < best) { best = sad; bx = cx; by = cy; }
+      }
+    const avg = best / P.tpl.length;
+    if (avg > 38) { P.miss++; if (P.miss > 25) { toast("Stift-Spur: Spitze verloren, bitte neu antippen"); P.on = false; P.arm = true; } return; }
+    P.miss = 0; P.pos = { x: bx, y: by };
+    let i = 0; for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) { P.tpl[i] = P.tpl[i] * .9 + G.g[(by + dy) * G.w + bx + dx] * .1; i++; }
+    const last = P.pts[P.pts.length - 1]; if (!last || Math.hypot(last.x - bx, last.y - by) >= 1) P.pts.push({ x: bx, y: by, t: now, jump: last && Math.hypot(last.x - bx, last.y - by) > 14 });
+    if (P.pts.length > 4000) P.pts.shift();
+  },
+  penImage() {
+    const pts = this.pen.pts; if (pts.length < 8) return null;
+    const xs = pts.map(p => p.x), ys = pts.map(p => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const sc = Math.min(900 / Math.max(1, x1 - x0), 360 / Math.max(1, y1 - y0)), c = document.createElement("canvas");
+    c.width = Math.round((x1 - x0) * sc) + 60; c.height = Math.round((y1 - y0) * sc) + 60; const g = c.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.strokeStyle = "#000"; g.lineWidth = 4; g.lineCap = g.lineJoin = "round"; g.beginPath();
+    pts.forEach((p, i) => { const X = 30 + (p.x - x0) * sc, Y = 30 + (p.y - y0) * sc; if (!i || p.jump) g.moveTo(X, Y); else g.lineTo(X, Y); }); g.stroke();
+    return c;
+  },
+  async penRead(name) {
+    const P = this.pen, c = this.penImage(); P.on = false; P.arm = false;
+    if (!c) return toast("Stift-Spur: zu wenig Bewegung aufgezeichnet");
+    toast("Lese die Stift-Spur…"); P.busy = true;
+    try { const r = await jpost("/j/vision/schrift", { image: c.toDataURL("image/png"), cam: P.key, cam_name: name || "", punkte: P.pts.length }), j = await r.json();
+      if (!r.ok) throw new Error(j.detail || "Fehler"); P.res = { text: j.text, sicher: j.sicher, t: Date.now() };
+      if (typeof SHOW !== "undefined") SHOW.open({ type: "text", title: "Stift-Spur gelesen", text: j.text ? `„${j.text}“ (Vermutung, ${Math.round((j.sicher || 0) * 100)} %)` : "Nicht lesbar." });
+      else toast(j.text ? "„" + j.text + "“" : "Nicht lesbar"); return j.text || "";
+    } catch (e) { toast("Stift-Spur: " + e.message, "err"); return ""; } finally { P.busy = false; }
+  },
+  penPaint(g, m, key) {
+    const P = this.pen; if (P.key !== key || (!P.on && !P.pts.length) || !P.k) return; const { s, ox, oy } = m, f = 1 / P.k;
+    g.strokeStyle = "#f0abfc"; g.lineWidth = 2.5; g.lineCap = g.lineJoin = "round"; g.beginPath();
+    P.pts.forEach((p, i) => { const X = ox + p.x * f * s, Y = oy + p.y * f * s; if (!i || p.jump) g.moveTo(X, Y); else g.lineTo(X, Y); }); g.stroke();
+    if (P.on && P.pos) { g.strokeStyle = "#ffb547"; g.strokeRect(ox + (P.pos.x - P.R) * f * s, oy + (P.pos.y - P.R) * f * s, 2 * P.R * f * s, 2 * P.R * f * s); }
+  },
+  /* ---------- Einstellungen + Live-Werte (in der Kamera-Kachel) ---------- */
+  panel(show) {
+    const el = document.getElementById("mm-panel"); if (!el) return;
+    if (show !== undefined) el.hidden = !show; if (el.hidden) return;
+    const o = this.opts, chk = (k, n, t) => `<label class="mm-opt" title="${t || ""}"><input type="checkbox" data-mm="${k}"${o[k] ? " checked" : ""}> ${n}</label>`;
+    const S = VISION.st && this.S[VISION.st.key], faces = (S && Date.now() - S.t < 4000 && S.faces) || [];
+    const fl = faces.map(f => `<div class="mm-face"><b style="color:${this.EMO_COL[f.emo]}">${this.h(f.wer || "Person " + f.nr)}: ${this.h(f.emo)}</b> ${this.h([f.act.join(", "), "Blick " + f.blick, f.spricht ? "spricht" : "",
+      f.puls ? "Puls ~" + f.puls : "", f.muede >= .5 ? "müde" : ""].filter(Boolean).join(" · "))}${o.stress && f.stress != null ? `<div class="hint">Stress-Hinweis ${f.stress}/100${f.basis ? "" : " (Vergleichswert wird noch gelernt, ca. 30 s)"}${f.gruende.length ? ": " + this.h(f.gruende.join(", ")) : ""}</div>` : ""}${f.lip ? `<div>Lippen: „${this.h(f.lip.text)}“</div>` : ""}</div>`).join("");
+    const hid = S ? S.hide.items.map(i => `<div class="mm-face"><b style="color:#f0abfc">${this.h(i.name)}</b> ist unter ${this.h(i.unter)}</div>`).join("") : "";
+    el.innerHTML = `<div class="cam-gh">Gesicht &amp; Mimik</div><div class="mm-opts">${chk("on", "Mimik", "Gefühl, Blick, Blinzeln, spricht")}${chk("lippen", "Lippenlesen", "Vermutung ohne Ton")}${chk("puls", "Puls", "Puls per Kamera, grob; ruhig halten, gutes Licht")}
+      ${chk("stress", "Stress-Hinweis", "Kein Lügendetektor: Abweichungen vom eigenen Vergleichswert")}${chk("versteckt", "Versteckt verfolgen", "Becher-Trick: Dinge unter/hinter etwas merken")}${chk("muede_melden", "Müdigkeit melden", "Push aufs Handy")}</div>
+      ${fl || hid ? fl + hid : `<span class="hint">${o.on ? "Kein Gesicht im Bild." : "Mimik ist aus."}</span>`}
+      <div class="row"><button class="small-btn" data-act="mm-basis" title="Vergleichswert für den Stress-Hinweis neu lernen (30 s ruhig in die Kamera)">Vergleich neu</button>
+      <button class="small-btn" data-act="mm-lipslog">Gelesene Lippen</button><button class="small-btn" data-act="mm-close">Schließen</button></div>
+      <span class="hint">${this.h(this.hinweis || "")}</span>`;
+  },
+};
+/* Einbinden: nach Masken/Tätigkeiten/Analyse, Zeichnen obendrauf */
+{
+  const _apply = VACT.apply;
+  VACT.apply = function (boxes, st, v, src) {
+    const out = _apply.call(VACT, boxes, st, v, src);
+    try { return MIMIK.apply(out, st, v, src); } catch (e) { console.warn("[mimik]", e); return out; }
+  };
+  const _paint = VISION.paint;
+  VISION.paint = function (m, boxes, opt = {}) {
+    _paint.call(VISION, m, boxes, opt);
+    if (opt.frozen || !opt.key) return;
+    try { const g = m.c.getContext("2d"); g.setTransform(m.dpr, 0, 0, m.dpr, 0, 0); MIMIK.paint(g, m, opt.key); MIMIK.penPaint(g, m, opt.key); } catch (e) { console.warn("[mimik] zeichnen", e); }
+  };
+  const _act = VISION.act;
+  VISION.act = async function (a, b) {
+    if (a === "mm-on") { await MIMIK.load(true); const on = !MIMIK.opts.on;
+      try { await MIMIK.setOpt("on", on); } catch (e) { return toast(e.message, "err"); }
+      if (on) { if (!this.on) await this.toggle(true); MIMIK.model(); MIMIK.panel(true); toast("Mimik an: Gefühl, Blick, Blinzeln, Puls und Stress-Hinweis"); } else MIMIK.panel(false);
+      return; }
+    if (a === "mm-lip") { await MIMIK.load(true); const on = !MIMIK.opts.lippen;
+      try { await MIMIK.setOpt("lippen", on); } catch (e) { return toast(e.message, "err"); }
+      if (on) { if (!this.on) await this.toggle(true); MIMIK.model(); toast("Lippenlesen an: beim Sprechen rate ich ohne Ton, was gesagt wird (Vermutung)"); } else toast("Lippenlesen aus");
+      return; }
+    if (a === "mm-pen") { if (MIMIK.pen.on) return MIMIK.penRead(this.srcName()); if (MIMIK.pen.arm) { MIMIK.pen.arm = false; return toast("Stift-Spur abgebrochen"); }
+      if (!this.on) await this.toggle(true); if (!this.on || !this.video()) return; MIMIK.penStart(this.srcKey()); return; }
+    if (a === "mm-set") { await MIMIK.load(true); const el = document.getElementById("mm-panel"); MIMIK.panel(el ? el.hidden : true); return; }
+    if (a === "mm-close") return MIMIK.panel(false);
+    if (a === "mm-basis") { MIMIK.resetBase(this.st && this.st.key); return toast("Vergleichswert wird neu gelernt: 30 s ruhig in die Kamera schauen"); }
+    if (a === "mm-lipslog") { try { const j = await (await fetch("/j/vision/lippen?limit=30")).json(); const L = j.liste || [];
+      if (typeof SHOW !== "undefined") SHOW.open({ type: "text", title: "Lippenlesen (Vermutungen ohne Ton)", text: L.length ? L.slice().reverse().map(e => `${new Date(e.t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} ${e.cam_name}${e.wer ? " (" + e.wer + ")" : ""}: „${e.text}“ (${Math.round((e.sicher || 0) * 100)} %)`).join("\n") : "Noch nichts gelesen." });
+      else toast(L.length ? "„" + L[L.length - 1].text + "“" : "Noch nichts gelesen"); } catch (e) { toast("Lippenlesen: " + e.message, "err"); } return; }
+    return _act.call(this, a, b);
+  };
+  document.addEventListener("pointerdown", e => {
+    if (!MIMIK.pen.arm || e.target?.id !== "vis-layer") return; const v = VISION.video(); if (!v) return;
+    e.preventDefault(); e.stopPropagation(); const p = VISION.point(e); MIMIK.penPick(v, p.vx, p.vy);
+  }, true);
+  document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('[data-act^="mm-"]'); if (b) { e.preventDefault(); VISION.act(b.dataset.act, b); } });
+  document.addEventListener("change", async e => {
+    const k = e.target?.dataset?.mm; if (!k) return;
+    try { await MIMIK.setOpt(k, e.target.checked); if (k === "on" && e.target.checked) { if (!VISION.on) await VISION.toggle(true); MIMIK.model(); } }
+    catch (err) { toast(err.message, "err"); e.target.checked = !e.target.checked; }
+  });
+  const ON = /^(mimik|gesicht(?:s)?(?:analyse)?|lippen ?lesen|lippenleser|puls(?:messung)?|stress(?:-| )?hinweis|lügen ?(?:erkennen|test)|versteckte dinge(?: verfolgen)?|becher ?trick|müdigkeit(?: melden)?) (an|ein|aus|einschalten|ausschalten)$/i;
+  const _voice = VISION.voice;
+  VISION.voice = async function (text) {
+    const t = String(text || "").trim().replace(/^(jarvis[,\s]+)/i, "").replace(/[.!?]+$/, ""); const m = t.match(ON);
+    if (/^(stift ?-?spur|handschrift (?:mitlesen|lesen))(?: (an|starten|ein))?$/i.test(t)) { if (!this.on) await this.toggle(true); if (!this.video()) return "Dafür muss eine Kamera laufen."; MIMIK.penStart(this.srcKey()); return "Tippe im Kamerabild auf die Stiftspitze und schreib los."; }
+    if (/^(stift ?-?spur (?:aus|stopp|fertig|lesen)|lies (?:die|meine) (?:handschrift|schrift|stift ?-?spur)|was (?:habe|hab) ich geschrieben)$/i.test(t)) { if (!MIMIK.pen.pts.length) return "Es läuft keine Stift-Spur."; const x = await MIMIK.penRead(this.srcName()); return x ? `Ich lese: ${x}. Das ist eine Vermutung.` : "Das kann ich nicht lesen."; }
+    if (m) {
+      const w = m[1].toLowerCase(), on = /an|ein/.test(m[2].toLowerCase());
+      const k = /lippen/.test(w) ? "lippen" : /puls/.test(w) ? "puls" : /stress|lügen/.test(w) ? "stress" : /versteck|becher/.test(w) ? "versteckt" : /müdigkeit/.test(w) ? "muede_melden" : "on";
+      try { await MIMIK.setOpt(k, on); } catch (e) { return "Das ging nicht: " + e.message; }
+      if (on && (k === "on" || k === "lippen")) { if (!this.on) await this.toggle(true); MIMIK.model(); }
+      const N = { on: "Mimik", lippen: "Lippenlesen", puls: "Puls per Kamera", stress: "Der Stress-Hinweis", versteckt: "Versteckte Dinge verfolgen", muede_melden: "Müdigkeit melden" };
+      return `${N[k]} ist ${on ? "an" : "aus"}.` + (k === "stress" && on ? " Das ist kein Lügendetektor, nur ein Hinweis auf Anspannung." : k === "lippen" && on ? " Ohne Ton ist das nur eine Vermutung." : "");
+    }
+    return _voice.call(this, text);
+  };
+}
+MIMIK.load(); MIMIK.loop();
 
 
 /* ================= Kernstatus ================= */
@@ -11706,6 +12188,7 @@ document.addEventListener("drop", e => {
   setInterval(loadSuggest, 5 * 60000);
 })();
 /* Gedanken: Zähler oben aktuell halten (Ereignisse vom Server) */
+{ const _mmEv = onServerEvent; onServerEvent = function (e) { _mmEv(e); if (e.type === "vision-mimik" && typeof MIMIK !== "undefined") MIMIK.load(true); }; }
 { const _thEv = onServerEvent; onServerEvent = function (e) { _thEv(e); if ((e.type === "task" || e.type === "thought") && typeof TASKS !== "undefined") { clearTimeout(TASKS._ev); TASKS._ev = setTimeout(() => TASKS.load(), 300); } }; }
 /* ================= 3D-Scan: Objekt fotografieren -> 3D-Modell (STL/3MF/GLB) für Slicer und 3D-Drucker =================
    Fotos (1-4) gehen an den Server (/j/scan3d), der sie an Meshy schickt und das Ergebnis druckfertig macht. */

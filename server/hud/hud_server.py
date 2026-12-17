@@ -65777,8 +65777,9 @@ TOOL_BEREICHE = [
      "Reverse Engineering: Programme/Apps/Firmware/Netzwerk-Mitschnitte laden, untersuchen, dekompilieren, Strings, 3D-Nachbau"),
     ("mail", "E-Mail", ("mail_",), ("mail", "e-mail", "email", "postfach", "posteingang", "newsletter", "werbung", "spam", "absender", "antwort an", "schreib"),
      "E-Mail-Konten: lesen, suchen, schreiben, senden, weiterleiten, ordnen, Papierkorb, Regeln, Wächter, Designs"),
-    ("kamera", "Kameras", ("kamera_", "kameras", "kennzeichen", "taetigkeit"), ("kamera", "kennzeichen", "zaehl", "zähl", "aufnahme", "gesicht", "schwenk", "ueberwach", "überwach", "taetigkeit", "tätigkeit"),
-     "Kameras: Regeln, Objekte, Zählen, Aufnahmen suchen, Kennzeichen, Text lesen, schwenken, neue Kamera aus Link"),
+    ("kamera", "Kameras", ("kamera_", "kameras", "kennzeichen", "taetigkeit"), ("kamera", "kennzeichen", "zaehl", "zähl", "aufnahme", "gesicht", "schwenk", "ueberwach", "überwach", "taetigkeit", "tätigkeit",
+                                                                                         "mimik", "lipp", "puls", "stress", "lueg", "lüg", "nervoes", "nervös", "muede", "müde", "blinz", "versteck", "becher", "huetchen", "hütchen", "gefuehl", "gefühl", "stift", "handschrift", "geschrieben"),
+     "Kameras: Regeln, Objekte, Zählen, Aufnahmen suchen, Kennzeichen, Text lesen, schwenken, neue Kamera aus Link, Mimik/Lippenlesen/Puls/Stress-Hinweis, versteckte Dinge"),
     ("esp", "ESP-Geräte & ThinkKira", ("geraet_status", "geraet_steuern", "geraet_update", "geraet_neustart", "geraet_einstellung", "geraet_anlegen",
                                       "geraet_entfernen", "geraete_liste", "geraete_suchen", "geraete_zeigen"),
      ("esp", "tasmota", "wled", "esphome", "espeasy", "meshtastic", "thinkkira", "lora", "firmware", "led", "steckdose", "geraet", "gerät"),
@@ -76591,6 +76592,417 @@ async def _dc_shutdown() -> None:
             await asyncio.wait_for(dc_stop(bid), 3)
         except Exception:  # noqa: BLE001
             pass
+
+
+# =====================================================================
+# Kamera: Gesicht & Mimik (Sven 17.12.): Mimik/Gefühl, Lippenlesen, Puls per Kamera (rPPG), Blinzeln/Müdigkeit,
+# Blickrichtung, Sprecher, Stress-Hinweis ("Lügen erkennen" geht nicht zuverlässig -> nur Hinweise mit Gründen,
+# nie als Beweis) und versteckte Dinge verfolgen (Becher-Trick: Würfel unter dem Becher).
+# Die Live-Auswertung läuft im Browser (MIMIK in index.html, MediaPipe Face Landmarker: 478 Punkte + 52 Mimik-Werte).
+# Hier: Modell-Datei, Einstellungen (kv vision_mimik), letzter Stand je Kamera (für Sprache ohne Fenster),
+# Lippenlesen (eigener VSR-Dienst oder Bild-Modell), Müdigkeits-Meldung, Werkzeuge.
+# =====================================================================
+MP_FACE_MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+MIMIK_KEY = "vision_mimik"
+MIMIK_DEFAULT = {"on": False, "lippen": False, "puls": True, "stress": True, "versteckt": True, "muede_melden": False, "vsr_url": ""}
+MIMIK_BOOLS = ("on", "lippen", "puls", "stress", "versteckt", "muede_melden")
+MIMIK_NAMES = {"on": "Mimik", "lippen": "Lippenlesen", "puls": "Puls per Kamera", "stress": "Stress-Hinweis",
+               "versteckt": "Versteckte Dinge verfolgen", "muede_melden": "Müdigkeit melden"}
+MIMIK_EMO = ("neutral", "Freude", "Überraschung", "Ärger", "Traurigkeit", "Ekel", "Angst", "Verachtung")
+MIMIK_STRESS_HINWEIS = ("Nur ein Hinweis, kein Lügendetektor: Stress, Nervosität oder Konzentration sehen genauso aus. "
+                        "Lügen kann keine Kamera sicher erkennen.")
+_mimik_live: dict[str, dict] = {}
+_mimik_push_t: dict[str, float] = {}
+
+
+@app.get("/vision/mpm/face_landmarker.task")
+async def vision_mp_face_model() -> Response:
+    async def fetch() -> bytes:
+        async with httpx.AsyncClient(timeout=180.0, follow_redirects=True) as c:
+            r = await c.get(MP_FACE_MODEL)
+            r.raise_for_status()
+            return r.content
+
+    path = await _vision_cached("mpm/face_landmarker.task", fetch)
+    if not path:
+        return Response("Gesichts-Modell konnte nicht geladen werden", status_code=502)
+    return FileResponse(path, media_type="application/octet-stream", headers={"Cache-Control": "max-age=604800"})
+
+
+def _mimik_opts() -> dict:
+    o = _kv_get(MIMIK_KEY, {}) or {}
+    out = dict(MIMIK_DEFAULT)
+    if isinstance(o, dict):
+        for k in MIMIK_BOOLS:
+            if k in o:
+                out[k] = bool(o[k])
+        u = str(o.get("vsr_url") or "").strip()
+        out["vsr_url"] = u if u.startswith(("http://", "https://")) else ""
+    return out
+
+
+def _mimik_set(changes: dict) -> dict:
+    o = _mimik_opts()
+    for k, v in (changes or {}).items():
+        if k in MIMIK_BOOLS:
+            o[k] = bool(v)
+        elif k == "vsr_url":
+            u = str(v or "").strip()[:300]
+            if u and not u.startswith(("http://", "https://")):
+                raise ValueError("Die Adresse des Lippenlese-Dienstes muss mit http:// oder https:// beginnen")
+            o["vsr_url"] = u
+    if o["lippen"] and not o["on"]:  # Lippenlesen braucht die Gesichtspunkte
+        o["on"] = True
+    _kv_set(MIMIK_KEY, o)
+    emit("vision-mimik", {})
+    return o
+
+
+def _mimik_num(v, lo: float, hi: float, nd: int = 0):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    if x != x:  # NaN
+        return None
+    x = max(lo, min(hi, x))
+    return round(x, nd) if nd else int(round(x))
+
+
+def _mimik_face_clean(f) -> dict | None:
+    if not isinstance(f, dict):
+        return None
+    emo = str(f.get("emo") or "neutral")
+    out = {"nr": _mimik_num(f.get("nr"), 1, 20) or 1,
+           "wer": _clean_name(f.get("wer"), 40),
+           "emo": emo if emo in MIMIK_EMO else "neutral",
+           "emo_p": _mimik_num(f.get("emo_p"), 0, 1, 2) or 0.0,
+           "mimik": [_clean_name(x, 30) for x in (f.get("mimik") or [])[:6] if _clean_name(x, 30)],
+           "blink": _mimik_num(f.get("blink"), 0, 120),
+           "muede": _mimik_num(f.get("muede"), 0, 1, 2) or 0.0,
+           "puls": _mimik_num(f.get("puls"), 35, 220),
+           "puls_q": _mimik_num(f.get("puls_q"), 0, 1, 2) or 0.0,
+           "atem": _mimik_num(f.get("atem"), 4, 60),
+           "blick": _clean_name(f.get("blick"), 30),
+           "kopf": _clean_name(f.get("kopf"), 30),
+           "spricht": bool(f.get("spricht")),
+           "stress": _mimik_num(f.get("stress"), 0, 100),
+           "gruende": [_clean_name(x, 60) for x in (f.get("gruende") or [])[:6] if _clean_name(x, 60)],
+           "basis": bool(f.get("basis"))}
+    if out["puls_q"] < 0.35:  # zu unsicher: lieber nichts sagen
+        out["puls"] = None
+    return out
+
+
+@app.get("/j/vision/mimik")
+async def vision_mimik_get():
+    now = time.time()
+    live = {k: v for k, v in _mimik_live.items() if now - v["t"] < 30}
+    return JSONResponse({"opts": _mimik_opts(), "live": live, "hinweis": MIMIK_STRESS_HINWEIS}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/vision/mimik/opts")
+async def vision_mimik_opts(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gültiges JSON"}, status_code=400)
+    try:
+        o = _mimik_set(b if isinstance(b, dict) else {})
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+    return JSONResponse({"ok": True, "opts": o})
+
+
+@app.post("/j/vision/mimik")
+async def vision_mimik_post(request: Request):
+    """Stand einer Kamera aus dem HUD (alle paar Sekunden): {cam, cam_name, faces:[…], versteckt:[{name, unter}]}"""
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gültiges JSON"}, status_code=400)
+    cam = _clean_name(b.get("cam"), 64)
+    if not cam:
+        return JSONResponse({"detail": "Kamera fehlt"}, status_code=400)
+    faces = [x for x in (_mimik_face_clean(f) for f in (b.get("faces") or [])[:8]) if x]
+    hid = []
+    for h in (b.get("versteckt") or [])[:10]:
+        if isinstance(h, dict) and _clean_name(h.get("name")):
+            hid.append({"name": _clean_name(h.get("name")), "unter": _clean_name(h.get("unter")) or "etwas",
+                        "seit": _mimik_num(h.get("seit"), 0, 86400) or 0, "info": _clean_name(h.get("info"), 60)})
+    if len(_mimik_live) > 40 and cam not in _mimik_live:
+        _mimik_live.pop(min(_mimik_live, key=lambda k: _mimik_live[k]["t"]))
+    _mimik_live[cam] = {"t": time.time(), "cam_name": _clean_name(b.get("cam_name")) or "Kamera", "faces": faces, "versteckt": hid}
+    pushed = False
+    o = _mimik_opts()
+    if o["muede_melden"] and any(f["muede"] >= 0.7 for f in faces) and time.time() - _mimik_push_t.get(cam, 0) > 600:
+        _mimik_push_t[cam] = time.time()
+        who = next((f["wer"] for f in faces if f["muede"] >= 0.7 and f["wer"]), "")
+        pushed, _ = await push(f"{_mimik_live[cam]['cam_name']}: {who or 'Jemand'} wirkt sehr müde (Augen oft/lange zu).",
+                               "Jarvis Kamera", "info", kind="kamera")
+    return JSONResponse({"ok": True, "pushed": pushed})
+
+
+def _mimik_true(v) -> bool:
+    if isinstance(v, bool):
+        return v
+    return _pc_norm(str(v or "")) in ("1", "true", "ja", "an", "ein", "einschalten", "yes", "on", "aktivieren")
+
+
+def _mimik_face_say(f: dict, stress: bool = True) -> str:
+    who = f["wer"] or f"Person {f['nr']}"
+    p = [f"{who}: {f['emo']}" + (f" ({round(f['emo_p'] * 100)} %)" if f["emo"] != "neutral" and f["emo_p"] else "")]
+    if f["mimik"]:
+        p.append(", ".join(f["mimik"]))
+    if f["blick"]:
+        p.append("Blick " + f["blick"])
+    if f["spricht"]:
+        p.append("spricht gerade")
+    if f["puls"]:
+        p.append(f"Puls etwa {f['puls']}")
+    if f["atem"]:
+        p.append(f"Atmung etwa {f['atem']}/min")
+    if f["blink"] is not None:
+        p.append(f"blinzelt {f['blink']}×/min")
+    if f["muede"] >= 0.5:
+        p.append("wirkt müde")
+    if stress and f["stress"] is not None:
+        lvl = "hoch" if f["stress"] >= 65 else "mittel" if f["stress"] >= 35 else "niedrig"
+        p.append(f"Stress-Hinweis {lvl} ({f['stress']}/100)" + (": " + ", ".join(f["gruende"]) if f["gruende"] else "")
+                 + ("" if f["basis"] else ", Vergleichswert wird noch gelernt"))
+    return "; ".join(p)
+
+
+_MIMIK_PROMPT = (
+    "Du siehst ein Kamerabild. Beschreibe für jedes deutlich sichtbare Gesicht kurz auf Deutsch: Gefühl/Mimik "
+    "(z. B. lächelt, runzelt die Stirn, überrascht, neutral), Blickrichtung, ob die Person müde wirkt und ob sichtbare "
+    "Anzeichen von Anspannung da sind (z. B. zusammengepresste Lippen, angespannter Kiefer). Behaupte nie, dass jemand lügt. "
+    "Erfinde nichts. Wenn kein Gesicht zu sehen ist, sag das. Höchstens 4 Sätze."
+)
+
+
+async def mimik_status(kamera: str, dev: str, frage_stress: bool = False) -> dict:
+    """Live-Stand aus dem HUD, sonst ein Bild der Kamera mit dem Bild-Modell ansehen."""
+    now = time.time()
+    live = {k: v for k, v in _mimik_live.items() if now - v["t"] < 30}
+    o = _mimik_opts()
+    cam = await _nf_cam_find(kamera) if kamera else None
+    if kamera and not cam and not any(_pc_norm(v["cam_name"]) == _pc_norm(kamera) for v in live.values()):
+        return {"fehler": f"Eine Kamera „{kamera}“ kenne ich nicht."}
+    pick = None
+    for k, v in sorted(live.items(), key=lambda kv: -kv[1]["t"]):
+        if not kamera or (cam and k == cam.get("id")) or _pc_norm(v["cam_name"]) == _pc_norm(kamera):
+            if v["faces"] or pick is None:
+                pick = v
+            if v["faces"]:
+                break
+    if pick and pick["faces"]:
+        out = {"kamera": pick["cam_name"], "quelle": "live", "gesichter": [_mimik_face_say(f, o["stress"] or frage_stress) for f in pick["faces"]]}
+        if frage_stress or any(f["stress"] is not None for f in pick["faces"]):
+            out["wichtig"] = MIMIK_STRESS_HINWEIS
+        return out
+    if not cam:
+        cams = await _cams_all() or await _cams_all(True)
+        cam = cams[0] if len(cams) == 1 else None
+        if not cam:
+            return {"fehler": "Gerade wertet keine Kamera Gesichter aus. Sag, welche Kamera ich ansehen soll, oder schalte Mimik ein "
+                              "(Kamera-Kachel: Mimik).", "mimik_an": o["on"]}
+    raw, mime, err = await _nf_cam_image(cam, dev)
+    if not raw:
+        return {"fehler": f"Kamera „{cam.get('name')}“: {err}"}
+    txt, how = await vision_describe(raw, mime, _MIMIK_PROMPT, max_tokens=500, local_only=_vx_local())
+    if not txt:
+        return {"fehler": "Kein Bild-Modell erreichbar (Einstellungen: lokales Bild-Modell oder externe KI)."}
+    out = {"kamera": cam.get("name", ""), "quelle": "Einzelbild (" + how + ")", "beschreibung": _strip_think(txt)[:700],
+           "tipp": "Für Puls, Blinzeln und Stress-Hinweis braucht es Mimik live (Kamera-Kachel: Mimik)."}
+    if frage_stress:
+        out["wichtig"] = MIMIK_STRESS_HINWEIS
+    return out
+
+
+# ---------------- Lippenlesen ----------------
+# Ohne Ton ist Lippenlesen auch für die besten Modelle schwer (englisch ~25-40 % Wortfehler, deutsch kaum Modelle).
+# Darum: eigener VSR-Dienst (z. B. Auto-AVSR im Docker, vsr_url) wenn eingetragen, sonst das Bild-Modell mit einer
+# Bildfolge des Mundes. Ergebnis immer als "Vermutung".
+_LIPPEN_PROMPT = (
+    "Das Bild zeigt {n} Ausschnitte eines sprechenden Mundes nacheinander (links oben beginnend, zeilenweise, etwa {fps} Bilder pro "
+    "Sekunde, zusammen {sek} Sekunden). Lies von den Lippen ab, was die Person vermutlich sagt. Sprache vermutlich {sprache}. "
+    "Antworte NUR mit JSON: {{\"text\":\"vermuteter Satz oder leer\",\"sicher\":0.0}}. Wenn du es nicht erkennen kannst, text leer lassen."
+)
+LIPPEN_MAX = 40
+
+
+@app.post("/j/vision/lippen")
+async def vision_lippen(request: Request):
+    """{image:'data:image/jpeg;base64,…' (Raster der Mund-Bilder), frames:[dataURL …] (für VSR-Dienst), n, fps, sek, cam, cam_name, wer}"""
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gültiges JSON"}, status_code=400)
+    img = str(b.get("image") or "")
+    m = _re.match(r"^data:(image/(?:jpeg|png|webp));base64,(.+)$", img, _re.S)
+    if not m or len(img) > 4_000_000:
+        return JSONResponse({"detail": "Bild fehlt"}, status_code=400)
+    n = _mimik_num(b.get("n"), 1, 64) or 1
+    fps = _mimik_num(b.get("fps"), 1, 30, 1) or 5
+    sek = _mimik_num(b.get("sek"), 0.2, 30, 1) or round(n / fps, 1)
+    o = _mimik_opts()
+    text, sure, how = "", 0.0, ""
+    if o["vsr_url"]:
+        frames = [str(f) for f in (b.get("frames") or [])[:120] if str(f).startswith("data:image/")]
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as c:
+                r = await c.post(o["vsr_url"], json={"frames": frames or [img], "fps": fps, "sprache": "de"})
+            r.raise_for_status()
+            j = r.json()
+            text = _clean_name(j.get("text"), 300)
+            sure = _mimik_num(j.get("sicher", j.get("confidence", 0.5)), 0, 1, 2) or 0.0
+            how = "VSR-Dienst"
+        except Exception as exc:  # noqa: BLE001
+            print(f"Lippenlesen VSR-Dienst: {exc!r}", flush=True)
+    if not how:
+        txt, how = await vision_describe(base64.b64decode(m.group(2)), m.group(1),
+                                         _LIPPEN_PROMPT.format(n=n, fps=fps, sek=sek, sprache="Deutsch"), max_tokens=300, local_only=_vx_local())
+        if not txt:
+            return JSONResponse({"detail": "Kein Bild-Modell erreichbar (Einstellungen: lokales Bild-Modell oder externe KI)"}, status_code=502)
+        j = _re.search(r"\{.*\}", txt, _re.S)
+        try:
+            d = _json.loads(j.group(0)) if j else {}
+        except Exception:  # noqa: BLE001
+            d = {}
+        text = _clean_name(d.get("text") if isinstance(d, dict) else "", 300)
+        sure = (_mimik_num(d.get("sicher"), 0, 1, 2) or 0.0) if isinstance(d, dict) else 0.0
+    e = {"t": time.time(), "cam": _clean_name(b.get("cam"), 64), "cam_name": _clean_name(b.get("cam_name")) or "Kamera",
+         "wer": _clean_name(b.get("wer")), "text": text, "sicher": sure, "how": how, "sek": sek}
+    if text:
+        log = _kv_get("vision_lippen", [])
+        _kv_set("vision_lippen", ((log if isinstance(log, list) else []) + [e])[-LIPPEN_MAX:])
+    return JSONResponse({"ok": True, **e})
+
+
+@app.get("/j/vision/lippen")
+async def vision_lippen_list(limit: int = 20):
+    log = _kv_get("vision_lippen", [])
+    return JSONResponse({"liste": (log if isinstance(log, list) else [])[-max(1, min(LIPPEN_MAX, limit)):]}, headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Stift-Spur (Sven 17.12., 2. Video): Text aus der Bewegung der Stiftspitze ----------------
+# Das HUD verfolgt die angetippte Stiftspitze und zeichnet ihre Spur. Hier liest das Bild-Modell die Spur als Text (Vermutung).
+_SCHRIFT_PROMPT = (
+    "Das Bild zeigt die Bewegungsspur einer Stiftspitze (schwarze Linie auf weiß), aufgenommen von einer Kamera, während jemand auf Papier "
+    "geschrieben hat. Absetzen des Stifts ist nicht erkannt: Verbindungslinien zwischen Buchstaben/Wörtern können dazukommen. "
+    "Lies den geschriebenen Text (vermutlich {sprache}). Antworte NUR mit JSON: {{\"text\":\"…\",\"sicher\":0.0}}. Wenn unlesbar, text leer."
+)
+
+
+@app.post("/j/vision/schrift")
+async def vision_schrift(request: Request):
+    """{image:'data:image/png;base64,…' (Spur), cam, cam_name, punkte}"""
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gültiges JSON"}, status_code=400)
+    img = str(b.get("image") or "")
+    m = _re.match(r"^data:(image/(?:jpeg|png|webp));base64,(.+)$", img, _re.S)
+    if not m or len(img) > 3_000_000:
+        return JSONResponse({"detail": "Bild fehlt"}, status_code=400)
+    txt, how = await vision_describe(base64.b64decode(m.group(2)), m.group(1), _SCHRIFT_PROMPT.format(sprache="Deutsch"),
+                                     max_tokens=300, local_only=_vx_local())
+    if not txt:
+        return JSONResponse({"detail": "Kein Bild-Modell erreichbar (Einstellungen: lokales Bild-Modell oder externe KI)"}, status_code=502)
+    j = _re.search(r"\{.*\}", txt, _re.S)
+    try:
+        d = _json.loads(j.group(0)) if j else {}
+    except Exception:  # noqa: BLE001
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    e = {"t": time.time(), "cam": _clean_name(b.get("cam"), 64), "cam_name": _clean_name(b.get("cam_name")) or "Kamera",
+         "text": _clean_name(d.get("text"), 300), "sicher": _mimik_num(d.get("sicher"), 0, 1, 2) or 0.0, "how": how}
+    if e["text"]:
+        log = _kv_get("vision_schrift", [])
+        _kv_set("vision_schrift", ((log if isinstance(log, list) else []) + [e])[-LIPPEN_MAX:])
+    return JSONResponse({"ok": True, **e})
+
+
+@_tool("kamera_schrift", "Was zuletzt aus einer Stift-Spur gelesen wurde (Text aus der Bewegung der Stiftspitze in der Kamera, Vermutung). "
+       "Spur starten: in der Kamera-Kachel „Stift-Spur“ und auf die Stiftspitze tippen.", {"anzahl": ("ganz", False, "Standard 3")}, "lesen", group="Kamera")
+async def _t_kamera_schrift(a, ctx):
+    log = _kv_get("vision_schrift", []) or []
+    if not log:
+        return {"meldung": "Noch keine Stift-Spur gelesen. In der Kamera-Kachel „Stift-Spur“ drücken und auf die Stiftspitze tippen."}
+    n = max(1, min(10, int(a.get("anzahl") or 3)))
+    return {"hinweis": "Vermutungen aus der Stiftbewegung", "liste": [f"{_nf_ago(e['t'])} {e['cam_name']}: „{e['text']}“ ({round(e.get('sicher', 0) * 100)} %)" for e in log[-n:]]}
+
+
+@_tool("kamera_mimik", "Gesicht & Mimik einer Kamera: Gefühl (Freude, Ärger, Überraschung …), Lächeln/Stirnrunzeln, Blickrichtung, "
+       "spricht gerade, Puls per Kamera, Atmung, Blinzeln/Müdigkeit und Stress-Hinweis mit Gründen. Auch für 'lügt er?', 'ist sie nervös?', "
+       "'wie guckt er?'. Lügen kann keine Kamera sicher erkennen: dann den Stress-Hinweis als Hinweis nennen, nie als Beweis.",
+       {"kamera": ("text", False, "leer = die Kamera, die gerade Gesichter auswertet"),
+        "luege": ("text", False, "ja, wenn nach Lügen/Wahrheit/Nervosität gefragt wurde")}, "lesen", group="Kamera")
+async def _t_kamera_mimik(a, ctx):
+    return await mimik_status(a.get("kamera", ""), ctx.get("dev", "?"), _mimik_true(a.get("luege")))
+
+
+@_tool("kamera_mimik_einstellen", "Gesicht & Mimik an den Kameras ein-/ausschalten (ohne Fenster). was: mimik, lippen (Lippenlesen), "
+       "puls, stress (Stress-/Lügen-Hinweis), versteckt (versteckte Dinge verfolgen, Becher-Trick), muede_melden (Push bei Müdigkeit), "
+       "alles. an: true/false",
+       {"was": ("text", True, ""), "an": ("text", True, "an oder aus")}, "normal", group="Kamera")
+async def _t_kamera_mimik_einstellen(a, ctx):
+    w = _pc_norm(a.get("was") or "")
+    key = {"mimik": "on", "gesicht": "on", "gefuehl": "on", "lippen": "lippen", "lippenlesen": "lippen", "puls": "puls", "herz": "puls",
+           "stress": "stress", "luegen": "stress", "luege": "stress", "versteckt": "versteckt", "becher": "versteckt",
+           "muede": "muede_melden", "muedigkeit": "muede_melden", "muede melden": "muede_melden"}.get(w)
+    if not key:
+        key = next((v for k, v in (("lipp", "lippen"), ("puls", "puls"), ("stress", "stress"), ("lueg", "stress"), ("versteck", "versteckt"),
+                                   ("muede", "muede_melden"), ("mimik", "on"), ("gesicht", "on")) if k in w), "")
+    on = _mimik_true(a.get("an"))
+    if w in ("alles", "alle", "komplett"):
+        o = _mimik_set({k: on for k in ("on", "lippen", "puls", "stress", "versteckt")})
+        return {"ok": True, "meldung": "Gesicht & Mimik komplett " + ("an" if on else "aus") + "."}
+    if not key:
+        return {"fehler": "was: mimik, lippen, puls, stress, versteckt, muede_melden oder alles"}
+    o = _mimik_set({key: on})
+    msg = f"{MIMIK_NAMES[key]} ist jetzt {'an' if on else 'aus'}."
+    if on and not o["on"]:
+        msg += " (Mimik selbst ist noch aus, sag „Mimik an“.)"
+    if key == "stress" and on:
+        msg += " " + MIMIK_STRESS_HINWEIS
+    if key == "lippen" and on:
+        msg += " Lippenlesen ohne Ton ist eine Vermutung und klappt nur bei gut sichtbarem Mund von vorn."
+    return {"ok": True, "meldung": msg}
+
+
+@_tool("kamera_lippen", "Was eine Person laut Lippenlesen (ohne Ton, Vermutung) zuletzt gesagt hat", {"anzahl": ("ganz", False, "Standard 5")},
+       "lesen", group="Kamera")
+async def _t_kamera_lippen(a, ctx):
+    log = _kv_get("vision_lippen", []) or []
+    n = max(1, min(20, int(a.get("anzahl") or 5)))
+    if not log:
+        o = _mimik_opts()
+        return {"meldung": "Noch nichts von den Lippen gelesen." + ("" if o["lippen"] else " Lippenlesen ist aus (sag „Lippenlesen an“).")}
+    return {"hinweis": "Vermutungen ohne Ton", "liste": [f"{_nf_ago(e['t'])} {e['cam_name']}" + (f" ({e['wer']})" if e.get("wer") else "")
+                                                         + f": „{e['text']}“ ({round(e.get('sicher', 0) * 100)} %)" for e in log[-n:]]}
+
+
+@_tool("kamera_versteckt", "Wo ist ein verstecktes/verdecktes Ding (Becher-Trick, Hütchenspiel: unter welchem Becher liegt der Würfel?). "
+       "Die Kamera merkt sich Dinge, die unter/hinter etwas verschwinden, und folgt dem, was sie verdeckt.",
+       {"ding": ("text", False, "z. B. Würfel")}, "lesen", group="Kamera")
+async def _t_kamera_versteckt(a, ctx):
+    now = time.time()
+    hits = []
+    for v in _mimik_live.values():
+        if now - v["t"] > 30:
+            continue
+        for h in v.get("versteckt") or []:
+            if not a.get("ding") or _pc_norm(a["ding"]) in _pc_norm(h["name"]) or _pc_norm(h["name"]) in _pc_norm(a["ding"]):
+                hits.append(f"{v['cam_name']}: {h['name']} ist unter/hinter {h['unter']}" + (f" ({h['info']})" if h.get("info") else "")
+                            + f", seit {h['seit']} s verdeckt")
+    if hits:
+        return {"liste": hits}
+    o = _mimik_opts()
+    return {"meldung": "Gerade ist nichts versteckt." + ("" if o["versteckt"] else " Versteckte Dinge verfolgen ist aus.")
+            + " Tipp: Gegenstände wie einen Würfel vorher in der Kamera anlernen (Lernen), Becher/Tasse kennt die Kamera schon."}
+
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
