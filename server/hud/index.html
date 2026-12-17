@@ -225,7 +225,9 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   body:not(.chatonly) [data-panel="chat"] .panel-head .qc { order: 10; flex: 1 0 100%; justify-content: space-around; }
   body:not(.mobile) [data-panel="chat"] .panel-head .qc { justify-content: flex-start; gap: 8px; }
   body.mobile.chatonly [data-panel="chat"] .panel-head .title { display: none; }
-  body.mobile.chatonly .qc { margin-left: auto; } body.mobile.chatonly .qc ~ .co-list { margin-left: 6px; }
+  body.mobile.chatonly .qc { margin-left: auto; } body.mobile.chatonly .qc ~ .co-list, body.mobile.chatonly .qc ~ .co-exp { margin-left: 4px; } body.mobile.chatonly [data-panel="chat"] .panel-head { gap: 5px; padding: 8px 8px; }
+  body.mobile.chatonly .co-btn { flex: none; }
+  @media (max-width: 370px) { body.mobile.chatonly .qc-btn, body.mobile.chatonly .co-btn { width: 32px !important; height: 32px !important; } body.mobile.chatonly .qc { gap: 3px; } }
   body.mobile.typing .qc { display: none; }
   /* Sven 17.12.: Handy-Startansicht ohne Unterhaltung. Nur Kreis + schwebende Ton-Knöpfe; Chat per langem Druck aufs Mikro */
   .qc-float { display: none; }
@@ -1980,6 +1982,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-ear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
   <symbol id="i-kbd" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
   <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></symbol>
   <symbol id="i-mic-chat" viewBox="0 0 24 24"><rect x="4.5" y="3" width="6" height="10.5" rx="3"/><path d="M2 10.5a5.5 5.5 0 0 0 11 0M7.5 16v4M4.5 20h6"/><path d="M14.5 6.5h6a1.5 1.5 0 0 1 1.5 1.5v4.5a1.5 1.5 0 0 1-1.5 1.5H19l-2.2 2.2V14h-2.3"/><path d="M16.5 9.5h3.5M16.5 11.5h2"/></symbol>
   <symbol id="i-ear-off" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8M3 3l18 18"/></symbol>
   <symbol id="i-mute" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m22 9-6 6M16 9l6 6"/></symbol>
@@ -2394,6 +2397,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       <button class="small-btn" data-act="clear" title="Neue Unterhaltung beginnen (die alte bleibt unter Unterhaltungen)">Leeren</button>
       <button class="small-btn" data-act="convs-open" title="Frühere Unterhaltungen">Liste</button>
       <button class="small-btn" data-act="export" title="Unterhaltung als Textdatei speichern">Export</button>
+      <button class="small-btn co-btn co-exp" data-act="export" title="Unterhaltung exportieren (Datei speichern oder teilen)"><svg class="i"><use href="#i-export"/></svg></button>
       <button class="small-btn co-btn co-list" data-act="convs-open" title="Unterhaltungen"><svg class="i"><use href="#i-hist"/></svg></button>
       <button class="small-btn co-btn co-new" data-act="clear" title="Neue Unterhaltung"><svg class="i"><use href="#i-plus"/></svg></button>
       <button class="small-btn co-btn co-x" data-act="chatonly-off" title="Ganze Ansicht">✕</button>
