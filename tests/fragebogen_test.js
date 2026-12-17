@@ -81,6 +81,10 @@ ok(!FOLLOW.is("Wie spät ist es?"), "normale Frage bleibt");
   ok(sent.length === 1, "frischer Anhang + leeres Feld: wird gesendet");
   ATTACH.list = [{ id: 9, name: "x.png", t: Date.now() }]; CONV.fresh();
   ok(ATTACH.list.length === 0, "neue Unterhaltung: Anhänge weg");
+  // Video 17.12.: Antwort antippen schob die ganze Seite weg (schwarzer Chat). Auswahlfeld muss im Knopf bleiben, Seite scrollt nie.
+  ok(/\.jfb-o \{ position: relative;/.test(s) && /\.jfb-o input \{ position: absolute; left: 0; top: 0;/.test(s), "Auswahlfeld bleibt im Knopf");
+  ok(s.includes('addEventListener("scroll", () => { if (scrollX || scrollY) scrollTo(0, 0); }'), "HUD-Seite springt zurück, wenn der Browser sie wegscrollt");
+  ok(s.includes('"jarvis.fbDraft"'), "angefangene Antworten werden gemerkt");
   if (fehler.length) { console.log("FEHLER:\n" + fehler.join("\n")); process.exit(1); }
   console.log("Fragebogen OK");
 })();

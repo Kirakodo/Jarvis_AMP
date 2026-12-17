@@ -9082,7 +9082,7 @@ async def _file_finish(f: dict, text: str, how: str) -> None:
     st = "fertig" if text else "kein Text"
     # Sofort "fertig" (Chat und Aufgaben können die Datei nutzen), Lernen ins Gedächtnis läuft danach im Hintergrund
     _q("UPDATE files SET status=?, how=?, summary=?, chars=? WHERE id=?", (st, how, summary[:1000], len(text), fid))
-    emit("files", {"id": fid, "name": f["name"], "status": st, "summary": summary[:200]})
+    emit("files", {"id": fid, "name": f["name"], "status": st, "summary": summary[:200], "origin": f.get("origin") or ""})
     if f.get("learned", 1):
         _file_learn(f, text, summary)
         if text:
@@ -9116,7 +9116,7 @@ async def _file_process(fid: int) -> None:
         await _file_finish(f, text, how)
     except Exception as exc:  # noqa: BLE001
         _q("UPDATE files SET status=?, how=? WHERE id=?", ("Fehler", str(exc)[:200], fid))
-        emit("files", {"id": fid, "name": f["name"], "status": "Fehler"})
+        emit("files", {"id": fid, "name": f["name"], "status": "Fehler", "origin": f.get("origin") or ""})
     finally:
         _file_steps.pop(fid, None)
 
@@ -13862,7 +13862,9 @@ def _task_create(text: str, files: list[dict], steps: list[dict], device: str, c
         work = ids
     if ctx:
         _kv_set(f"taskctx:{tid}", ctx[:6000])
-    if len(work) > 1 or not files or ctx:  # mit laufendem Gespräch: Ergebnis immer als Antwort im Zusammenhang
+    # mit laufendem Gespräch oder Wunsch nach Fragebogen: Ergebnis immer als Antwort im Zusammenhang
+    # (Sven, 17.12.: Bild + "erstelle vorher einen Fragebogen" im neuen Chat -> nur Bildbeschreibung, kein Fragebogen)
+    if len(work) > 1 or not files or ctx or _FB_ASK.search(text or ""):
         add("zusammenführen", "Alles zusammenführen", text, work)
     task_log(tid, f"Aufgabe gestellt, aufgeteilt in {n} Gedanken" + (f" ({len(files)} Dateien)" if files else ""))
     _q("UPDATE tasks SET info=? WHERE id=?", ("Von dir gestellte Aufgabe. Jarvis teilt sie in Gedanken auf, die parallel arbeiten; "
@@ -13944,6 +13946,10 @@ async def _thought_do(t: dict, task: dict, mem: dict[int, str], names: dict[int,
     if tctx:
         system += ("\n\nDie Aufgabe gehört zu einem laufenden Gespräch. Antworte im Zusammenhang dieses Gesprächs "
                    "(beziehe die Dateien auf das, worum es gerade geht), nicht als losgelöste Zusammenfassung.\n\nBisheriges Gespräch:\n" + tctx)
+    system += _FB_HINT  # Rückfragen/Fragebogen auch hier als klickbares Formular
+    if _FB_ASK.search(task["text"] or ""):
+        system += ("\n\nJETZT: Der Nutzer will zuerst einen Fragebogen. Nutze die Dateien als Grundlage und antworte mit einem "
+                   "```fragebogen Block (siehe Regel), noch NICHT mit dem fertigen Text.")
     user = (f"Aufgabe: {task['text']}\n\n{prev[:60000]}"
             + (f"\n\nDiese Gedanken sind gescheitert: {', '.join(failed)}. Sag kurz, was fehlt." if failed else ""))
     r = await ai_chat([{"role": "system", "content": system}, {"role": "user", "content": user}],
