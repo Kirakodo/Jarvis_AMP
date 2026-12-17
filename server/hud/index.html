@@ -20979,7 +20979,7 @@ const DCB = (() => {
       .dcb-pb.warn span{border-color:rgba(255,120,90,.35);background:rgba(255,120,90,.07)}.dcb-pb.warn:hover span{background:rgba(255,120,90,.18)}
       .dcb-pb b.one{position:absolute;font-size:9px;margin:14px 0 0 14px}.dcb-pb span{position:relative}
       .dcb-vol{display:flex;align-items:center;gap:10px;margin:6px auto 0;max-width:460px}.dcb-vol input{flex:1;accent-color:rgb(var(--acc-rgb))}.dcb-vol svg.i{width:20px;height:20px;opacity:.85}
-      .dcb-seek{display:flex;gap:6px;margin-top:6px}.dcb-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#1db954;margin-left:6px;vertical-align:middle}
+      .dcb-seek{display:flex;gap:6px;margin-top:6px}.dcb-laden{margin-top:10px}.dcb-laden .am-bar{display:block;margin-top:4px}.dcb-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#1db954;margin-left:6px;vertical-align:middle}
       .dcb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}.dcb-grid label{display:flex;flex-direction:column;gap:3px;font-size:12.5px}
       .dcb-tbl{width:100%;border-collapse:collapse;font-size:12.5px}.dcb-tbl th,.dcb-tbl td{padding:5px 6px;border-bottom:1px solid rgba(255,255,255,.08);text-align:left;vertical-align:top}
       .dcb-tbl select{min-width:84px}.dcb-steps li{margin:4px 0}.dcb-q{display:flex;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.06)}
@@ -21085,6 +21085,8 @@ const DCB = (() => {
               .map(([a, ic, t, c]) => `<button class="dcb-pb ${c}" data-act="dcb-ctl" data-was="${a}" data-gid="${E(g.id)}" title="${t}" aria-label="${t}"><span><svg class="i"><use href="#i-${ic}"/></svg>${a === "wiederholen" && wd === "titel" ? '<b class="one">1</b>' : ""}</span><small>${t}</small></button>`).join("");
           })()}</div>
           <label class="dcb-vol"><svg class="i"><use href="#i-speaker"/></svg><input type="range" min="0" max="150" value="${np.lautstaerke}" data-act="dcb-vol" data-gid="${E(g.id)}"><span id="dcb-volv">${np.lautstaerke} %</span></label>
+          ${np.laden ? `<div class="dcb-laden"><div class="hint">📃 ${E(np.laden.was)} wird geladen: ${np.laden.n} / ${np.laden.gesamt} Titel</div><span class="am-bar"><i style="width:${Math.min(100, np.laden.n / Math.max(1, np.laden.gesamt) * 100)}%"></i></span></div>` : ""}
+          ${(() => { if (np.laden && !S.ladenT) S.ladenT = setTimeout(() => { S.ladenT = 0; const dl = $("#dcb-dlg"); if (dl && !dl.hidden) reload(); }, 2000); return ""; })()}
           <h4 style="margin-top:10px;display:flex;align-items:center;gap:8px">Warteschlange (${np.anzahl})${np.anzahl ? `<button class="small-btn warn" style="margin-left:auto" data-act="dcb-ctl" data-was="liste_leeren" data-gid="${E(g.id)}">Liste leeren</button>` : ""}</h4>${np.warteschlange.length ? np.warteschlange.map((t, i) => `<div class="dcb-q"><span>${i + 1}. ${E(t.titel)}${t.spotify ? '<i class="dcb-dot" title="Spotify"></i>' : ""}</span><small>${fmt(t.dauer)}</small>${i ? `<button class="small-btn" data-act="dcb-ctl" data-was="vorziehen" data-nr="${i + 1}" data-gid="${E(g.id)}" title="Als Nächstes spielen">↑</button>` : ""}<button class="small-btn warn" data-act="dcb-rm" data-nr="${i + 1}" data-gid="${E(g.id)}" title="Entfernen">✕</button></div>`).join("") : '<div class="hint">leer</div>'}`
         : '<div class="hint">Gerade läuft nichts. Oben etwas eingeben oder in Discord <b>/play</b>.</div>'}</div>
       <div class="hint">Per Sprache: „Spiel Daft Punk im Discord“, „Spiel meine Spotify-Playlist Chill im Discord“, „Übernimm Spotify im Discord“, „Discord nächstes Lied“, „Discord zurück“, „Spul 30 Sekunden vor im Discord“, „Leere die Warteschlange im Discord“, „Was läuft im Discord?“</div>`;
@@ -21292,7 +21294,7 @@ const DCB = (() => {
   async function doPlay(q, quelle = "", sofort = false) {
     const b = cur(); if (!b) return;
     const k = $("#dcb-kanal"), o = k && k.selectedOptions[0];
-    toast("Suche …", "ok");
+    toast(/playlist|album|spotify:|list=/i.test(q) ? "Lade die Liste … der erste Titel startet gleich" : "Suche …", "ok");
     const j = await post({ aktion: "play", id: b.id, suche: q, quelle, sofort, kanal: k ? k.value : "", server: o ? (o.dataset.server || "") : "" });
     if (res(j)) { const i = $("#dcb-q"); if (i) i.value = ""; }
     S.d = await get(); show();

@@ -147,6 +147,13 @@ async def main():
             off = (params or {}).get("offset", 0)
             names = ["P1", None, "P2", "P3", "P4", "P5"][off:off + 2]  # None = nicht mehr verfügbarer Titel
             return {"items": [{"item": tr_(n) if n else None} for n in names], "total": 6}
+        if path == "/playlists/FFFFFFFFFF":
+            return {"name": "Lang"}
+        if path == "/playlists/FFFFFFFFFF/items":  # 120 Titel, Seiten zu 50, etwas langsam
+            off = (params or {}).get("offset", 0)
+            if off:
+                await asyncio.sleep(0.05)
+            return {"items": [{"item": tr_(f"L{i}")} for i in range(off, min(120, off + 50))], "total": 120}
         if path == "/playlists/EEEEEEEEEE":
             return {"name": "Fremd"}
         if path == "/playlists/EEEEEEEEEE/items":
@@ -477,6 +484,29 @@ async def main():
     h._esp_uv = lambda: "/AMP/tools/bin/uv"
     check(h._pip_install("yt-dlp") == "" and aufrufe[0][:3] == ["/AMP/tools/bin/uv", "pip", "install"], "uv wird zuerst genommen")
     h._subprocess.run, h._esp_uv = alt_run, alt_uv
+
+    # ---------- lange Playlist: sofort los, Rest im Hintergrund mit Fortschritt ----------
+    h._dc_stream_sync, h._dc_start_source = fake_stream, fake_src
+    await h.dc_control(bid, "verlassen")
+    r = await h.dc_play("spotify:playlist:FFFFFFFFFF", bid)
+    pl = h._dc_find_player(bid)
+    v = h._dc_np_view(pl)
+    check(r.get("ok") and "noch 70 Titel" in r["meldung"], f"Lange Playlist startet sofort: {r.get('meldung') or r.get('fehler')}")
+    check(v["laden"] and v["laden"]["n"] == 50 and v["laden"]["gesamt"] == 120, f"Fortschritt in der Ansicht: {v['laden']}")
+    await h.dc_play("Get Lucky", bid, sofort=True)  # dazwischen sofort etwas anderes
+    for _ in range(100):
+        if not pl.get("laden"):
+            break
+        await asyncio.sleep(0.05)
+    titel = [t["titel"].split(" –")[0] for t in pl["queue"]]
+    check(not pl.get("laden") and titel[-1] == "L119" and len([x for x in titel if x.startswith("L")]) == 119,
+          f"Rest nachgeladen, Reihenfolge stimmt ({len(titel)} in der Warteschlange, letzter {titel[-1] if titel else '-'})")
+    check(titel.index("L49") + 1 == titel.index("L50"), "Nachgeladene Titel kommen direkt hinter die erste Seite")
+    r = await h.dc_play("spotify:playlist:FFFFFFFFFF", bid)
+    await h.dc_control(bid, "stop")
+    await asyncio.sleep(0.3)
+    check(not pl["queue"] and not pl.get("laden"), "Stopp beendet auch das Nachladen")
+    await h.dc_control(bid, "verlassen")
 
     # ---------- Abgleich: jede Aktion, die irgendwo gesendet wird, kennt der Bot ----------
     import re as _re2
