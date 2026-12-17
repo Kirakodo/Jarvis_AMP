@@ -44,11 +44,17 @@ final class MockGps {
             if ("runde".equals(c.optString("modus")) && p.length > 2 && dist(p[0], p[p.length - 1]) > 20) {
                 double[][] r = new double[p.length + 1][]; System.arraycopy(p, 0, r, 0, p.length); r[p.length] = p[0]; p = r;
             }
+            // Jeder Anbieter einzeln: manche Handys lehnen "fused"/"network" ab, GPS reicht dann
+            int okN = 0; SecurityException sec = null; String err = null;
             for (String pr : PROVIDERS) {
-                try { lm.removeTestProvider(pr); } catch (Exception ignored) { }
-                lm.addTestProvider(pr, false, false, false, false, true, true, true, Criteria.POWER_LOW, Criteria.ACCURACY_FINE);
-                lm.setTestProviderEnabled(pr, true);
+                try {
+                    try { lm.removeTestProvider(pr); } catch (Exception ignored) { }
+                    lm.addTestProvider(pr, false, false, false, false, true, true, true, Criteria.POWER_LOW, Criteria.ACCURACY_FINE);
+                    lm.setTestProviderEnabled(pr, true);
+                    okN++;
+                } catch (SecurityException e) { sec = e; } catch (Exception e) { err = pr + ": " + e.getMessage(); }
             }
+            if (okN == 0) { if (sec != null) throw sec; throw new IllegalStateException(err == null ? "kein Standort-Anbieter" : err); }
             cfg = c; pts = p; off = c.optDouble("off", 0);
             if (thread == null) { thread = new HandlerThread("jarvis-mockgps"); thread.start(); handler = new Handler(thread.getLooper()); }
             handler.removeCallbacksAndMessages(null);

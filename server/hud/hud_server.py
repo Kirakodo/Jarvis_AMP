@@ -78143,6 +78143,53 @@ async def geosim_get(request: Request):
     return JSONResponse({**gs_overview(), "me": _device_id(request)}, headers={"Cache-Control": "no-store"})
 
 
+# Kartenkacheln für alle HUD-Karten (Standort simulieren, Regenradar): freie OSM-Kacheln, über den Server geholt
+# und 14 Tage zwischengespeichert (data/karte). Carto verlangt seit Ende 2026 einen Schlüssel.
+_KARTE_DIR = DATA_DIR / "karte"
+_KARTE_SRC = ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"]
+_KARTE_LOCK: dict = {}
+
+
+@app.get("/j/karte/{z}/{x}/{y}.png")
+async def karte_tile(z: int, x: int, y: int):
+    if not (0 <= z <= 19) or not (0 <= y < 2 ** z):
+        return Response(status_code=404)
+    x %= 2 ** z
+    f = _KARTE_DIR / str(z) / str(x) / f"{y}.png"
+    hdr = {"Cache-Control": "public, max-age=604800"}
+    try:
+        if f.exists() and time.time() - f.stat().st_mtime < 14 * 86400:
+            return FileResponse(f, media_type="image/png", headers=hdr)
+    except Exception:
+        pass
+    key = f"{z}/{x}/{y}"
+    lk = _KARTE_LOCK.setdefault(key, asyncio.Lock())
+    async with lk:
+        try:
+            if f.exists() and time.time() - f.stat().st_mtime < 14 * 86400:
+                return FileResponse(f, media_type="image/png", headers=hdr)
+            async with httpx.AsyncClient(timeout=12.0, follow_redirects=True,
+                                         headers={"User-Agent": "JarvisHUD/1.0 (+https://github.com/Kirakodo/Jarvis_AMP)"}) as c:
+                for src in _KARTE_SRC:
+                    try:
+                        r = await c.get(src.format(z=z, x=x, y=y))
+                    except Exception:
+                        continue
+                    if r.status_code == 200 and r.content[:4] == b"\x89PNG":
+                        f.parent.mkdir(parents=True, exist_ok=True)
+                        tmp = f.with_suffix(".tmp")
+                        tmp.write_bytes(r.content)
+                        tmp.replace(f)
+                        return Response(r.content, media_type="image/png", headers=hdr)
+        except Exception as e:
+            print(f"[karte] {key}: {e}", flush=True)
+        finally:
+            _KARTE_LOCK.pop(key, None)
+    if f.exists():  # alte Kachel ist besser als keine
+        return FileResponse(f, media_type="image/png", headers=hdr)
+    return Response(status_code=502)
+
+
 @app.get("/j/geosim/me")
 async def geosim_me(request: Request):
     return JSONResponse(gs_me(_device_id(request)), headers={"Cache-Control": "no-store"})

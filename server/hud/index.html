@@ -2184,7 +2184,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       <div class="wx-hours" id="wx-hours"></div>
       <div class="wx-days" id="wx-days"></div>
       <div class="radar" id="wx-radar" hidden><canvas id="radar-cv"></canvas><span class="r-time" id="radar-time"></span>
-        <span class="r-attr">Radar: <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a> · Karte © OpenStreetMap, © CARTO</span></div>
+        <span class="r-attr">Radar: <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a> · Karte © OpenStreetMap</span></div>
     </div>
   </section>
 </template>
@@ -4142,6 +4142,12 @@ const DEVICE_ID = localStorage.getItem("jarvis.device") || (() => {
    einmal/Runde/hin und zurück). navigator.geolocation liefert dann die simulierte Position (Wetter, Radar, Weltblick, /j/location …).
    Die Position wird wie am Server aus Startzeit + Tempo berechnet (off = Uhr-Abstand zum Server). App: optional systemweit
    (JarvisApp.mockGps, "App für simulierte Standorte"), dann sehen auch andere Apps die Position. Fenster: GSW weiter unten. */
+/* Kartenkacheln für alle Karten: freie OSM-Kacheln über den eigenen Server (/j/karte, zwischengespeichert),
+   dunkel umgefärbt passend zum HUD. Carto-Kacheln verlangen inzwischen einen Schlüssel. */
+const MAPTILE = {
+  url: (z, x, y) => `/j/karte/${z}/${x}/${y}.png`,
+  draw(g, im, x, y) { const f = g.filter; g.filter = "invert(1) hue-rotate(200deg) brightness(.78) contrast(.92) saturate(.55)"; g.drawImage(im, x, y); g.filter = f || "none"; },
+};
 const GSIM = (() => {
   let me = null, off = 0, lastPost = null, lastKey = "";
   try { me = JSON.parse(localStorage.getItem("jarvis.geosim") || "null"); off = (me && me._off) || 0; } catch {}
@@ -4227,6 +4233,8 @@ const GSIM = (() => {
       off = (+j.now || Date.now() / 1000) - Date.now() / 1000; j._off = off; me = j;
       localStorage.setItem("jarvis.geosim", JSON.stringify(j));
       changed(prev);
+      // Freigabe in den Entwickleroptionen kann nachträglich kommen: solange nicht "ok", bei jedem Laden neu versuchen
+      if (app() && me && me.an && me.cfg && me.cfg.systemweit && !String(nativeState).startsWith("ok")) native();
     } catch {}
   }
   /* Simulierte Position regelmäßig an den Server melden (Wetter-Warnungen, "Wo bin ich", Regalblick …) */
@@ -4242,7 +4250,7 @@ const GSIM = (() => {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
   if (me && me.an) setTimeout(() => changed(null), 0);
   return {
-    load, cur, calc, dist, len, at,
+    load, cur, calc, dist, len, at, native,
     on: () => !!cur(),
     get me() { return me; }, get off() { return off; }, app, get nativeState() { return nativeState; },
     /* Echter Standort (für "Route aufzeichnen"), an der Simulation vorbei */
@@ -9966,8 +9974,8 @@ const RADAR = {
     try {
       const wn = this.wn && await this.loadWN(pos);
       const attr = box.querySelector(".r-attr");
-      if (attr) attr.innerHTML = wn ? "Radar: DWD über WeatherNow · Karte © OpenStreetMap, © CARTO"
-        : 'Radar: <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a> · Karte © OpenStreetMap, © CARTO';
+      if (attr) attr.innerHTML = wn ? "Radar: DWD über WeatherNow · Karte © OpenStreetMap"
+        : 'Radar: <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a> · Karte © OpenStreetMap';
       if (wn) { this.tick(); return; }
       if (this.mode === "wn") { this.mode = ""; this.frames = []; this.loaded = 0; }
       if (Date.now() - this.loaded > 10 * 60 * 1000) {
@@ -9990,9 +9998,9 @@ const RADAR = {
     const cx = (this.pos.longitude + 180) / 360 * n, cy = (1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2 * n;
     const x0 = cx - W / 2, y0 = cy - H / 2;
     for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + W) / 256); tx++) for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + H) / 256); ty++) {
-      const wx = ((tx % 2 ** z) + 2 ** z) % 2 ** z, sub = "abcd"[(tx + ty) & 3];
-      const base = this.img(`https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${wx}/${ty}.png`);
-      if (base.complete && base.naturalWidth) g.drawImage(base, tx * 256 - x0, ty * 256 - y0);
+      const wx = ((tx % 2 ** z) + 2 ** z) % 2 ** z;
+      const base = this.img(MAPTILE.url(z, wx, ty));
+      if (base.complete && base.naturalWidth) MAPTILE.draw(g, base, tx * 256 - x0, ty * 256 - y0);
       if (frame && !frame.wn) { const r = this.img(`${this.host}${frame.path}/256/${z}/${wx}/${ty}/2/1_1.png`); if (r.complete && r.naturalWidth) { g.globalAlpha = 0.75; g.drawImage(r, tx * 256 - x0, ty * 256 - y0); g.globalAlpha = 1; } }
     }
     if (frame && frame.wn) {  // Raster 1 km je Feld, Ort = Feld (mx, my) in der Mitte
@@ -20567,7 +20575,9 @@ const GSW = (() => {
   #gs-dlg #gs-map { width: 100%; height: 100%; display: block; cursor: crosshair; }
   #gs-dlg .gs-zoom { position: absolute; right: 8px; top: 8px; display: flex; flex-direction: column; gap: 4px; }
   #gs-dlg .gs-zoom button { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--line); background: rgba(4,7,12,.8); color: var(--text); font: 600 16px var(--mono); cursor: pointer; }
-  #gs-dlg .gs-maphint { position: absolute; left: 8px; bottom: 8px; right: 50px; font-size: 11.5px; color: var(--muted); background: rgba(4,7,12,.72); border-radius: 8px; padding: 4px 8px; pointer-events: none; }
+  #gs-dlg .gs-maphint { position: absolute; left: 8px; top: 8px; right: 50px; font-size: 11.5px; color: var(--muted); background: rgba(4,7,12,.72); border-radius: 8px; padding: 4px 8px; pointer-events: none; transition: opacity .6s; }
+  #gs-dlg .gs-maphint.weg, #gs-dlg .gs-maphint:empty { opacity: 0; }
+  #gs-dlg .dv-pill { white-space: normal; font-family: inherit; line-height: 1.35; border-radius: 10px; overflow: visible; text-overflow: clip; }
   #gs-dlg .gs-attr { position: absolute; right: 6px; bottom: 4px; font-size: 9.5px; color: var(--muted); opacity: .7; pointer-events: none; }
   #gs-dlg .gs-side { min-width: 0; max-height: min(62vh, 560px); overflow: auto; padding-right: 2px; }
   #gs-dlg .gs-card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
@@ -20606,7 +20616,7 @@ const GSW = (() => {
       <div class="dlg-body"><div class="tabs" role="tablist" id="gs-tabs"></div>
         <div class="gs-wrap"><div class="gs-mapbox"><canvas id="gs-map"></canvas>
           <div class="gs-zoom"><button type="button" data-act="gs-zin" aria-label="Näher">+</button><button type="button" data-act="gs-zout" aria-label="Weiter weg">−</button><button type="button" data-act="gs-here" aria-label="Zum Gerät" title="Zum Gerät">◎</button></div>
-          <div class="gs-maphint" id="gs-maphint"></div><div class="gs-attr">© OpenStreetMap · © CARTO</div></div>
+          <div class="gs-maphint" id="gs-maphint"></div><div class="gs-attr">© OpenStreetMap</div></div>
         <div class="gs-side" id="gs-body"></div></div></div>`;
     document.body.append(bg, d);
     mapInit();
@@ -20647,8 +20657,8 @@ const GSW = (() => {
     const x0 = v.cx[0] - v.w / 2, y0 = v.cx[1] - v.h / 2, nT = 2 ** S.z;
     for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + v.w) / 256); tx++) for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + v.h) / 256); ty++) {
       if (ty < 0 || ty >= nT) continue;
-      const wx = ((tx % nT) + nT) % nT, im = tile(`https://${"abcd"[(tx + ty) & 3]}.basemaps.cartocdn.com/dark_all/${S.z}/${wx}/${ty}.png`);
-      if (im.complete && im.naturalWidth) g.drawImage(im, tx * 256 - x0, ty * 256 - y0);
+      const wx = ((tx % nT) + nT) % nT, im = tile(MAPTILE.url(S.z, wx, ty));
+      if (im.complete && im.naturalWidth) MAPTILE.draw(g, im, tx * 256 - x0, ty * 256 - y0);
     }
     const acc = getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#4fd1ff";
     // gespeicherte Route (angezeigt) und Route im Editor
@@ -20701,7 +20711,8 @@ const GSW = (() => {
   function hint() {
     const t = { geraet: "Auf die Karte tippen = Ort wählen, dann „Hierhin setzen“.", orte: "Auf die Karte tippen, um einen Ort zu wählen und zu speichern.",
       routen: "Auf die Karte tippen = Punkt anhängen (grün Start, orange Ziel).", aufzeichnen: "Rot = deine aufgezeichnete Strecke (echtes GPS)." }[S.tab] || "";
-    $("#gs-maphint").textContent = t;
+    const h = $("#gs-maphint"); if (h.textContent === t) return;
+    h.textContent = t; h.classList.remove("weg"); clearTimeout(hint.t); hint.t = setTimeout(() => h.classList.add("weg"), 6000);
   }
 
   /* ================= Fenster ================= */
@@ -20733,6 +20744,7 @@ const GSW = (() => {
     $("#gs-head").innerHTML = n ? `<span class="dv-pill mid">${n} ${n === 1 ? "Gerät simuliert" : "Geräte simuliert"}</span>` : '<span class="dv-pill ok">alle echt</span>';
     $("#gs-sub").textContent = S.dev ? " · " + ((devOf(S.dev) || {}).name || "dieses Gerät") : "";
     if (!S.d) { $("#gs-body").innerHTML = '<div class="gs-card"><span class="hint">Server nicht erreichbar.</span></div>'; return; }
+    if (S.tab === "geraet" && GSIM.app() && !String(GSIM.nativeState).startsWith("ok")) try { GSIM.native(); } catch {}
     ({ geraet: rGeraet, orte: rOrte, routen: rRouten, aufzeichnen: rRec }[S.tab] || rGeraet)($("#gs-body"));
     hint(); draw();
   }
