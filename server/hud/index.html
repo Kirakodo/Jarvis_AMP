@@ -1987,6 +1987,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-dfcheck" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><circle cx="11.5" cy="11" r="2.8"/><path d="M13.6 13.1l2.4 2.4"/></symbol>
   <symbol id="i-avatar" viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/><path d="M18 3l.8 1.7L20.5 5.5l-1.7.8L18 8l-.8-1.7L15.5 5.5l1.7-.8z"/></symbol>
   <symbol id="i-re" viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="11" rx="1.5"/><path d="M6 1v2M11 1v2M6 14v2M1 6h2M1 11h2M14 6h2"/><circle cx="16.5" cy="16.5" r="3.5"/><path d="m19 19 3 3"/></symbol>
+  <symbol id="i-dcb" viewBox="0 0 24 24"><path d="M8.5 5.5C7 5.8 5.6 6.3 4.4 7 2.6 9.7 2 12.4 2.2 15c1.5 1.1 3 1.8 4.5 2.3l1-1.6M15.5 5.5c1.5.3 2.9.8 4.1 1.5 1.8 2.7 2.4 5.4 2.2 8-1.5 1.1-3 1.8-4.5 2.3l-1-1.6M7 16c3.3 1.3 6.7 1.3 10 0M7.5 7.5c3-1 6-1 9 0"/><circle cx="9" cy="12.2" r="1.2"/><circle cx="15" cy="12.2" r="1.2"/></symbol>
   <symbol id="i-sx" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 8.3 8 10 4.6-1.7 8-5 8-10V5z"/><path d="m9 11.5 2 2 4-4.5"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
 </svg>
@@ -2454,6 +2455,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   </section>
 </template>
 <template id="tpl-sx">
+  <section class="panel" data-panel="dcb">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title" style="cursor:pointer" data-act="dcbt-open"><svg class="i"><use href="#i-dcb"/></svg>Discord-Bots</span><button class="small-btn" data-act="dcbt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div id="dcbt-box" style="cursor:pointer" data-act="dcbt-open"><span class="hint">Lade…</span></div></div>
+  </section>
   <section class="panel" data-panel="sx">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title" style="cursor:pointer" data-act="sxt-open"><svg class="i"><use href="#i-sx"/></svg>Sicherheitstests</span><button class="small-btn" data-act="sxt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
     <div class="panel-body"><div id="sxt-box" style="cursor:pointer" data-act="sxt-open"><span class="hint">Lade…</span></div></div>
@@ -3865,6 +3870,17 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       <li>Steht hier nichts, nimmt Jarvis den AMP-Eintrag aus „Apps und Systeme überwachen“.</li>
       <li>Mehr per Sprache: „Sichere alle Instanzen“, „Beende Minecraft hart“ (wenn sie komplett hängt, per SSH), „Das Panel hängt“, „Lege den AMP-Benutzer Tom mit der Rolle Spieler an“, „Lege die AMP-Rolle Moderatoren mit der Vorlage Bediener für Minecraft an“. Benutzer, Rollen und Rechte gehen auch im AMP-Fenster unter Panel.</li></ol></details>
     </div>
+    <h3>Discord-Bots (Musik + Fragen)</h3>
+    <div class="conn-sec">
+      <div class="hint" style="font-size:12.5px">Jeder Bot hat einen eigenen Token aus dem Discord Developer Portal. Tokens bleiben nur in Jarvis (auch wenn der Bot auf devsven.de angelegt wurde).</div>
+      <div class="conn-actions"><button class="small-btn go" data-act="dcb-open-win">Discord-Bots öffnen</button><span class="st"></span></div>
+      <details><summary>So legst du einen Bot an (einmalig, 3 Minuten)</summary><ol>
+        <li>discord.com/developers/applications → <b>New Application</b> → Name → <b>Create</b>.</li>
+        <li>Links <b>Bot</b> → <b>Reset Token</b> → <b>Copy</b>. Darunter <b>Message Content Intent</b> einschalten → <b>Save Changes</b>.</li>
+        <li>„Discord-Bots öffnen“ → <b>Neuer Bot</b> → Token einfügen → „Bot anlegen und starten“.</li>
+        <li>„Auf meinen Discord schicken“ → Server wählen → <b>Autorisieren</b>. In Discord: <b>/hilfe</b>.</li>
+        <li>Per Sprache: „Spiel Daft Punk im Discord“, „Übernimm Spotify im Discord“, „Schalte Jarvis im Discord-Bot aus“.</li></ol></details>
+    </div>
     <h3>Root-Server (eigene Server per SSH)</h3>
     <div class="conn-sec">
       <div class="hint" id="rs-conn-sum" style="font-size:12.5px">Deine Server trägst du im Fenster Root-Server ein (Name, Adresse, Benutzer). Jarvis verbindet sich per SSH mit einem eigenen Schlüssel.</div>
@@ -4062,6 +4078,7 @@ const PANELS = {
   daten:   { name: "Daten-Labor", hide: true },
   re:      { name: "RE-Labor (Reverse Engineering)", hide: true },
   sx:      { name: "Sicherheitstests (Strix)", hide: true },
+  dcb:     { name: "Discord-Bots", hide: true },
   sim:     { name: "Simulationen", hide: true },
 };
 const DEFAULT_LAYOUT = {
@@ -9693,6 +9710,7 @@ function showAnswer(j) {
   if (j.daten && typeof DXL !== "undefined") DXL.voice(j.daten);
   if (j.re && typeof REL !== "undefined") REL.voice(j.re);
   if (j.strix && typeof SX !== "undefined") SX.voice(j.strix);
+  if (j.discord && typeof DCB !== "undefined") DCB.voice(j.discord);
   if (j.avatar && typeof AVA !== "undefined") AVA.voice(j.avatar);
   if (j.deepfake && typeof DFP !== "undefined") DFP.voice(j.deepfake);
   if (j.uebersetzer && typeof UE !== "undefined") UE.voice(j.uebersetzer);
@@ -13495,6 +13513,7 @@ const ASSIST = {
     if (c.daten && typeof DXL !== "undefined") DXL.voice(c.daten);
     if (c.re && typeof REL !== "undefined") REL.voice(c.re);
     if (c.strix && typeof SX !== "undefined") SX.voice(c.strix);
+    if (c.discord && typeof DCB !== "undefined") DCB.voice(c.discord);
     if (c.avatar && typeof AVA !== "undefined") AVA.voice(c.avatar);
     if (c.deepfake && typeof DFP !== "undefined") DFP.voice(c.deepfake);
     if (c.uebersetzer && typeof UE !== "undefined") UE.voice(c.uebersetzer);
@@ -15026,6 +15045,7 @@ const ZOOM = (() => {
     daten: [["Daten-Labor öffnen", "act:daten-open-win"], ["Einstellungen", "conn", "Daten-Labor"]],
     re: [["RE-Labor öffnen", "act:re-open-win"]],
     sx: [["Sicherheitstests öffnen", "act:sx-open-win"]],
+    dcb: [["Discord-Bots öffnen", "act:dcb-open-win"]],
     sim: [["Simulationen öffnen", "act:simt-open"]],
     github: [["GitHub-Zugang", "zd", "GitHub"]],
     news: [["Nachrichten und Briefing", "conn", "Nachrichten, Websuche"], ["Laufband", "drawer", "Laufband"]],
@@ -15161,6 +15181,7 @@ const ZOOM = (() => {
     daten: ["daten-labor", "datenlabor", "daten", "datenanalyse", "datensätze"],
     re: ["re-labor", "relabor", "reverse engineering", "reverse-engineering"],
     sx: ["sicherheitstest", "sicherheitstests", "pentest", "penetrationstest", "schwachstellen", "sicherheitslücken", "strix"],
+    dcb: ["discord-bots", "discord bots", "discord-bot", "discord bot", "musikbot", "musik-bot"],
     sim: ["simulationen", "simulation", "sim-kis"] };
   function find(low) {
     const c = [];
@@ -19911,6 +19932,307 @@ const SX = (() => {
 setTimeout(() => { if (vis("sx")) SX.tile(); }, 2400);
 setInterval(() => { if (!document.hidden && vis("sx")) SX.tile(); }, 90000);
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "sx", n: "Sicherheitstests", i: "i-sx", g: "tools", m: "sx" });
+/* ---------- Discord-Bots (mehrere eigene Bots: Musik im Sprachkanal, Spotify, Fragen an Jarvis, Rechte-Gruppen, devsven.de) ---------- */
+const DCB = (() => {
+  const E = s => escapeHtml(String(s ?? ""));
+  const $$ = (q, r = document) => [...r.querySelectorAll(q)];
+  const TABS = [["bots", "Bots"], ["musik", "Musik"], ["neu", "Neuer Bot"], ["rechte", "Rechte & Gruppen"], ["fragen", "Fragen"], ["devsven", "devsven.de"]];
+  const STUFE = ["aus", "Stufe 1", "Stufe 2"];
+  const S = { d: null, tab: "bots", bot: "", gid: "", sp: null, edit: null };
+  const get = async () => { try { return await (await fetch("/j/discord", { cache: "no-store" })).json(); } catch { return { bots: [], fehler: "Server nicht erreichbar." }; } };
+  const post = async b => { try { return await (await jpost("/j/discord", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m && m !== " ") toast(m, "ok"); return true; };
+  const bots = () => ((S.d || {}).bots || []);
+  const cur = () => bots().find(b => b.id === S.bot) || bots()[0] || null;
+  const fmt = s => { s = Math.max(0, Math.round(s || 0)); if (!s) return ""; const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
+  const stPill = b => b.status === "online" ? '<span class="dv-pill ok">online</span>' : b.status === "startet" ? '<span class="dv-pill mid">startet …</span>'
+    : b.status === "fehler" ? '<span class="dv-pill bad">Fehler</span>' : '<span class="dv-pill">aus</span>';
+  const av = b => b.avatar ? `<img src="${E(b.avatar)}" alt="" class="dcb-av">` : '<span class="dcb-av dcb-av0"><svg class="i"><use href="#i-dcb"/></svg></span>';
+  const ago = t => { if (!t) return "nie"; const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
+
+  function ensure() {
+    if ($("#dcb-dlg")) return;
+    const st = document.createElement("style");
+    st.textContent = `.dcb-av{width:34px;height:34px;border-radius:50%;flex:0 0 34px;object-fit:cover;display:inline-grid;place-items:center;background:rgba(88,101,242,.25)}
+      .dcb-av0 .i{width:18px;height:18px}.dcb-bot{display:flex;gap:10px;align-items:center}.dcb-bot b{display:block}.dcb-np{display:flex;gap:12px;align-items:center}
+      .dcb-np img{width:64px;height:64px;border-radius:8px;object-fit:cover}.dcb-ctl{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+      .dcb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}.dcb-grid label{display:flex;flex-direction:column;gap:3px;font-size:12.5px}
+      .dcb-tbl{width:100%;border-collapse:collapse;font-size:12.5px}.dcb-tbl th,.dcb-tbl td{padding:5px 6px;border-bottom:1px solid rgba(255,255,255,.08);text-align:left;vertical-align:top}
+      .dcb-tbl select{min-width:84px}.dcb-steps li{margin:4px 0}.dcb-q{display:flex;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+      .dcb-q small{opacity:.7;margin-left:auto}.dcb-sw{display:flex;align-items:center;gap:8px}`;
+    document.head.append(st);
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "dcb-bg"; bg.hidden = true; bg.dataset.act = "dcb-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "dcb-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Discord-Bots");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-dcb"/></svg>Discord-Bots<span class="esp-sub" id="dcb-sub"></span></h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="dcb-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="dcb-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs" role="tablist" id="dcb-tabs"></div><div id="dcb-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function open(on, o = {}) {
+    ensure(); $("#dcb-dlg").hidden = $("#dcb-bg").hidden = !on;
+    if (!on) { clearTimeout(timer); return; }
+    openDrawer(false);
+    $("#dcb-body").innerHTML = '<span class="hint">Lade…</span>';
+    S.d = await get();
+    if (o.bot) S.bot = o.bot;
+    const t = String(o.tab || "").toLowerCase();
+    if (t && TABS.some(x => x[0] === t)) S.tab = t; else if (!o.tab) S.tab = bots().length ? "bots" : "neu";
+    show(); tick();
+  }
+  function show(t) {
+    if (t) S.tab = t;
+    const b = cur(); if (b && !S.bot) S.bot = b.id;
+    $("#dcb-sub").textContent = bots().length ? ` · ${bots().filter(x => x.status === "online").length}/${bots().length} online` : "";
+    $("#dcb-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="dcb-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+    ({ bots: rBots, musik: rMusik, neu: rNeu, rechte: rRechte, fragen: rFragen, devsven: rDsv }[S.tab] || rBots)($("#dcb-body"));
+  }
+  const botSel = (id = "dcb-botsel") => bots().length > 1 ? `<select id="${id}" data-act="dcb-pickbot">${bots().map(b => `<option value="${E(b.id)}"${b.id === S.bot ? " selected" : ""}>${E(b.name)}</option>`).join("")}</select>` : "";
+  function pakete() {
+    const p = (S.d || {}).pakete || {}, i = (S.d || {}).install || {};
+    if (p.bereit) return "";
+    const pill = (ok, t) => `<span class="dv-pill ${ok ? "ok" : "bad"}">${t}</span>`;
+    return `<div class="am-card"><h4>Server vorbereiten</h4><div class="dx-stack">${pill(p.discord, "discord.py " + (p.discord || "fehlt"))} ${pill(p.davey, "DAVE (davey)")} ${pill(p.ffmpeg, "ffmpeg")} ${pill(p.ytdlp, "yt-dlp")}</div>
+      <div class="am-row" style="margin-top:6px"><button class="small-btn go" data-act="dcb-pakete"${i.status === "läuft" ? " disabled" : ""}>Jetzt installieren</button><span class="hint">${E(i.text || "Einmalig, ca. 1 Minute. Danach können die Bots in Sprachkanäle.")}</span></div></div>`;
+  }
+
+  /* ---------- Bots ---------- */
+  function rBots(B) {
+    const bl = bots();
+    if (!bl.length) { B.innerHTML = pakete() + `<div class="am-card"><h4>Noch kein Bot</h4><div class="hint">Leg deinen ersten Bot an. Das dauert 3 Minuten.</div><button class="small-btn go" data-act="dcb-tab" data-tab="neu">＋ Neuer Bot</button></div>`; return; }
+    const b = cur(), h = ((S.d || {}).hinweise || {})[b.id];
+    B.innerHTML = pakete() + `<div class="am-card"><div class="dx-list">${bl.map(x => `<div class="dx-ds${x.id === b.id ? " on" : ""}" data-act="dcb-pick" data-id="${E(x.id)}"><span class="dcb-bot">${av(x)}<span><b>${E(x.name)} ${stPill(x)}${x.jarvis ? "" : ' <span class="dv-pill mid">Jarvis aus</span>'}</b>
+        <small>${E(x.rolle_text)} · ${x.server.length ? x.server.map(g => E(g.name)).join(", ") : "noch auf keinem Server"}${x.quelle === "devsven" ? " · von devsven.de" : ""}</small></span></span></div>`).join("")}</div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn" data-act="dcb-tab" data-tab="neu">＋ Neuer Bot</button></div></div>
+      <div class="am-card"><h4 class="dcb-bot">${av(b)}<span>${E(b.name)} ${stPill(b)}</span></h4>
+        ${b.fehler ? `<div class="bad" style="margin:4px 0">${E(b.fehler)}</div>` : ""}${h ? `<div class="hint mid">${E(h)}</div>` : ""}
+        <div class="am-btns" style="margin:6px 0">${b.status === "online" || b.status === "startet" ? `<button class="small-btn warn" data-act="dcb-stop" data-id="${E(b.id)}">Stoppen</button><button class="small-btn" data-act="dcb-restart" data-id="${E(b.id)}">Neu starten</button>`
+          : `<button class="small-btn go" data-act="dcb-start" data-id="${E(b.id)}">Starten</button>`}
+          ${b.einladen ? `<a class="small-btn go" href="${E(b.einladen)}" target="_blank" rel="noopener">Auf meinen Discord schicken</a>` : ""}
+          <button class="small-btn" data-act="dcb-check" data-id="${E(b.id)}">Token prüfen</button></div>
+        <div class="dcb-sw" style="margin:8px 0"><input type="checkbox" class="switch" id="dcb-e-jarvis"${b.jarvis ? " checked" : ""}><b>Jarvis im Bot</b><span class="hint">${b.jarvis ? "an: beantwortet Fragen, bei Rechten auch mit Jarvis-Aktionen" : "aus: reiner Musik-Bot ohne KI"}</span></div>
+        <div class="dcb-grid">
+          <label>Name<input type="text" id="dcb-e-name" maxlength="32" value="${E(b.name)}"></label>
+          <label>Aufgabe<select id="dcb-e-rolle">${Object.entries((S.d || {}).rollen || {}).map(([k, v]) => `<option value="${k}"${k === b.rolle ? " selected" : ""}>${E(v)}</option>`).join("")}</select></label>
+          <label>Lautstärke (Start)<input type="range" id="dcb-e-vol" min="0" max="150" value="${b.lautstaerke}"></label>
+          <label>Text-Präfix<input type="text" id="dcb-e-prefix" maxlength="3" value="${E(b.prefix)}"></label>
+          <label>Standard-Sprachkanal<select id="dcb-e-std"><option value="">automatisch (wo du bist)</option>${b.server.map(g => g.sprach.map(c => `<option value="${E(c.id)}"${c.id === b.standard_kanal ? " selected" : ""}>${E(g.name)} › ${E(c.name)}</option>`).join("")).join("")}</select></label>
+          <label class="dcb-sw" style="flex-direction:row"><input type="checkbox" id="dcb-e-auto"${b.autostart ? " checked" : ""}> mit Jarvis starten</label>
+        </div>
+        <label style="display:block;margin-top:8px;font-size:12.5px">Persönlichkeit (wie der Bot antwortet)<textarea id="dcb-e-pers" rows="3" maxlength="800" placeholder="z. B. Locker, witzig, duzt alle, kennt sich mit Gaming aus.">${E(b.persoenlichkeit)}</textarea></label>
+        <div class="am-row" style="margin-top:6px"><span class="hint">Frage-Kanäle (dort beantwortet der Bot jede Nachricht${b.nachrichten_intent ? "" : ", braucht „Message Content Intent“ im Developer Portal"}):</span></div>
+        <div class="dx-stack">${b.server.map(g => g.text.map(c => `<label class="dv-pill"><input type="checkbox" class="dcb-fk" value="${E(c.id)}"${b.frage_kanaele.includes(c.id) ? " checked" : ""}> ${E(g.name)} › #${E(c.name)}</label>`).join(" ")).join(" ") || '<span class="hint">Erst den Bot auf einen Server schicken.</span>'}</div>
+        <div class="am-btns" style="margin-top:10px"><button class="small-btn go" data-act="dcb-save" data-id="${E(b.id)}">Speichern</button>
+          <button class="small-btn" data-act="dcb-token" data-id="${E(b.id)}">Neuen Token eintragen</button>
+          <button class="small-btn warn" data-act="dcb-del" data-id="${E(b.id)}">Entfernen</button></div>
+        <div class="hint" style="margin-top:6px">Token endet auf ${E(b.token_ende)} · Anwendungs-ID ${E(b.app_id)}</div></div>`;
+  }
+
+  /* ---------- Musik ---------- */
+  function rMusik(B) {
+    const b = cur();
+    if (!b) { B.innerHTML = '<div class="am-card"><div class="hint">Erst einen Bot anlegen.</div><button class="small-btn go" data-act="dcb-tab" data-tab="neu">＋ Neuer Bot</button></div>'; return; }
+    const gs = b.server.filter(g => g.laeuft && g.laeuft.titel), g = gs.find(x => x.id === S.gid) || gs[0], np = g ? g.laeuft : null;
+    const sp = S.sp || {};
+    B.innerHTML = pakete() + `<div class="am-card"><h4>Was soll laufen? ${botSel()}</h4>
+        <div class="am-row"><input type="text" id="dcb-q" placeholder="Lied, Künstler, YouTube-/Spotify-Link oder Radio-Stream"><button class="small-btn go" data-act="dcb-play">Abspielen</button><button class="small-btn" data-act="dcb-play" data-sofort="1" title="Sofort statt anstellen">Sofort</button></div>
+        <div class="am-row"><select id="dcb-kanal"><option value="">Sprachkanal: wo du gerade bist</option>${b.server.map(x => x.sprach.map(c => `<option value="${E(c.name)}" data-server="${E(x.name)}">${E(x.name)} › ${E(c.name)}${c.leute ? ` (${c.leute})` : ""}</option>`).join("")).join("")}</select></div>
+        ${(S.d || {}).spotify ? `<div class="am-btns" style="margin-top:6px"><button class="small-btn go" data-act="dcb-sptake">Spotify übernehmen${sp.jetzt && sp.jetzt.titel ? `: ${E(sp.jetzt.titel)}` : ""}</button>
+          <button class="small-btn" data-act="dcb-spq" data-q="lieblingssongs">Meine Lieblingssongs</button>
+          <select id="dcb-pl"><option value="">Meine Playlists …</option>${(sp.playlists || []).map(p => `<option value="${E(p.id)}">${E(p.name)}${p.n ? ` (${p.n})` : ""}</option>`).join("")}</select></div>
+          <div class="hint">Spotify-Titel spielt der Bot über YouTube ab (Spotify selbst lässt sich nicht in Discord streamen).</div>` : '<div class="hint">Spotify verbinden (Zugangsdaten → Spotify), dann gehen auch deine Playlists.</div>'}</div>
+      <div class="am-card"><h4>Läuft gerade${gs.length > 1 ? ` <select data-act="dcb-pickg">${gs.map(x => `<option value="${E(x.id)}"${g && x.id === g.id ? " selected" : ""}>${E(x.name)}</option>`).join("")}</select>` : ""}</h4>
+        ${np ? `<div class="dcb-np">${np.bild ? `<img src="${E(np.bild)}" alt="">` : ""}<div><b>${E(np.titel)}</b>${np.spotify ? ' <span class="dv-pill ok">Spotify</span>' : ""}
+            <div class="hint">${E(g.name)} › ${E(np.kanal)} · ${fmt(np.pos)}${np.dauer ? " / " + fmt(np.dauer) : " · live"}${np.von ? " · von " + E(np.von) : ""}${np.pause ? " · pausiert" : ""}</div>
+            ${np.dauer ? `<span class="am-bar"><i style="width:${Math.min(100, np.pos / np.dauer * 100)}%"></i></span>` : ""}</div></div>
+          <div class="dcb-ctl">${[["pause_weiter", np.pause ? "▶ Weiter" : "⏸ Pause"], ["skip", "⏭ Nächster"], ["stop", "⏹ Stopp"], ["zufall", "🔀 Mischen"], ["wiederholen", "🔁 " + np.wiederholen], ["verlassen", "🚪 Verlassen"]]
+            .map(([a, t]) => `<button class="small-btn" data-act="dcb-ctl" data-was="${a}" data-gid="${E(g.id)}">${t}</button>`).join("")}
+            <label class="dcb-sw">🔊<input type="range" min="0" max="150" value="${np.lautstaerke}" data-act="dcb-vol" data-gid="${E(g.id)}"><span id="dcb-volv">${np.lautstaerke} %</span></label></div>
+          <h4 style="margin-top:10px">Warteschlange (${np.anzahl})</h4>${np.warteschlange.length ? np.warteschlange.map((t, i) => `<div class="dcb-q"><span>${i + 1}. ${E(t.titel)}${t.spotify ? " 🟢" : ""}</span><small>${fmt(t.dauer)}</small><button class="small-btn warn" data-act="dcb-rm" data-nr="${i + 1}" data-gid="${E(g.id)}" title="Entfernen">✕</button></div>`).join("") : '<div class="hint">leer</div>'}`
+        : '<div class="hint">Gerade läuft nichts. Oben etwas eingeben oder in Discord <b>/play</b>.</div>'}</div>
+      <div class="hint">Per Sprache: „Spiel Daft Punk im Discord“, „Spiel meine Spotify-Playlist Chill im Discord“, „Übernimm Spotify im Discord“, „Discord nächstes Lied“, „Was läuft im Discord?“</div>`;
+    const q = $("#dcb-q"); if (q) q.addEventListener("keydown", e => { if (e.key === "Enter") act("dcb-play", q); });
+    const pl = $("#dcb-pl"); if (pl) pl.addEventListener("change", () => { if (pl.value) doPlay("spotify:playlist:" + pl.value, "spotify"); });
+    if ((S.d || {}).spotify && !S.sp) fetch("/j/discord/spotify", { cache: "no-store" }).then(r => r.json()).then(j => { S.sp = j; if (S.tab === "musik") show(); }).catch(() => {});
+  }
+
+  /* ---------- Neuer Bot ---------- */
+  function rNeu(B) {
+    const portal = (S.d || {}).portal || "https://discord.com/developers/applications";
+    B.innerHTML = pakete() + `<div class="am-card"><h4>So legst du einen Bot an (3 Minuten)</h4><ol class="dcb-steps">
+        <li><a class="small-btn go" href="${E(portal)}" target="_blank" rel="noopener">Discord Developer Portal öffnen</a> und mit deinem Discord-Konto anmelden.</li>
+        <li><b>New Application</b> → Namen eingeben (z. B. <b>Jarvis Musik</b>) → Bedingungen annehmen → <b>Create</b>.</li>
+        <li>Links <b>Bot</b> → <b>Reset Token</b> → <b>Yes, do it!</b> → <b>Copy</b>.</li>
+        <li>Auf derselben Seite unter <b>Privileged Gateway Intents</b>: <b>Message Content Intent</b> einschalten → <b>Save Changes</b> (für Frage-Kanäle und !-Befehle; ohne geht /play, /frage und @Bot trotzdem).</li>
+        <li>Den Token unten einfügen und „Bot anlegen“ tippen. Danach „Auf meinen Discord schicken“ → Server wählen → <b>Autorisieren</b>.</li></ol>
+        <div class="hint">Discord erlaubt nicht, Bots automatisch anzulegen. Alles andere (Name, Bild, Befehle, Rechte) macht Jarvis.</div></div>
+      <div class="am-card"><h4>Bot anlegen</h4><div class="dcb-grid">
+          <label>Token<input type="password" id="dcb-n-tok" autocomplete="off" placeholder="MTI…"></label>
+          <label>Name (leer = wie im Portal)<input type="text" id="dcb-n-name" maxlength="32"></label>
+          <label>Aufgabe<select id="dcb-n-rolle">${Object.entries((S.d || {}).rollen || {}).map(([k, v]) => `<option value="${k}">${E(v)}</option>`).join("")}</select></label></div>
+        <label style="display:block;margin-top:8px;font-size:12.5px">Persönlichkeit (optional)<textarea id="dcb-n-pers" rows="2" maxlength="800" placeholder="z. B. Freundlicher DJ, antwortet kurz und mit Emojis."></textarea></label>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="dcb-add">Bot anlegen und starten</button></div>
+        <div id="dcb-n-res"></div></div>
+      <div class="hint">Neue Bots kannst du auch auf devsven.de unter Inhalte → Discord-Bots anlegen. Jarvis übernimmt sie automatisch.</div>`;
+  }
+
+  /* ---------- Rechte & Gruppen ---------- */
+  function rRechte(B) {
+    const b = cur(), R = (S.d || {}).rechte || {};
+    if (!b) { B.innerHTML = '<div class="am-card"><div class="hint">Erst einen Bot anlegen.</div></div>'; return; }
+    const gl = S.edit && S.edit.id === b.id ? S.edit.gruppen : JSON.parse(JSON.stringify(b.gruppen || []));
+    S.edit = { id: b.id, gruppen: gl };
+    const rollen = b.server.flatMap(g => g.rollen.map(r => ({ id: r.id, name: `${g.name} › ${r.name}` })));
+    const dsg = (((S.d || {}).devsven || {}).gruppen || []);
+    const keys = Object.keys(R);
+    B.innerHTML = `<div class="am-card"><h4>Rechte-Gruppen ${botSel()}</h4>
+        <div class="hint">Wie im devsven-Dashboard: je Gruppe eine Stufe pro Recht. Wer keiner Gruppe zugeordnet ist, bekommt die Standard-Gruppe. Gekoppelte Besitzer (Reiter Fragen) dürfen immer alles.</div>
+        <div style="overflow:auto;margin-top:8px"><table class="dcb-tbl"><tr><th>Gruppe</th>${keys.map(k => `<th title="${E(R[k].text)}">${E(R[k].name)}</th>`).join("")}<th></th></tr>
+        ${gl.map((g, gi) => `<tr><td><input type="text" data-gi="${gi}" data-f="name" value="${E(g.name)}" style="width:110px"></td>
+          ${keys.map(k => `<td><select data-gi="${gi}" data-r="${k}">${[0, 1, 2].slice(0, R[k].max + 1).map(v => `<option value="${v}"${(g.rechte[k] || 0) === v ? " selected" : ""}>${v === 0 ? "aus" : R[k].max === 1 ? "an" : STUFE[v]}</option>`).join("")}</select></td>`).join("")}
+          <td><button class="small-btn warn" data-act="dcb-g-del" data-gi="${gi}" title="Gruppe entfernen">✕</button></td></tr>`).join("")}</table></div>
+        <div class="am-row" style="margin-top:6px"><button class="small-btn" data-act="dcb-g-add">＋ Gruppe</button>
+          <label>Standard-Gruppe <select id="dcb-stdg">${gl.map(g => `<option value="${E(g.id)}"${g.id === b.standard_gruppe ? " selected" : ""}>${E(g.name)}</option>`).join("")}</select></label></div>
+        <div class="hint" style="margin-top:4px">${keys.map(k => `<b>${E(R[k].name)}</b>: ${E(R[k].text)}`).join(" · ")}</div></div>
+      ${gl.map((g, gi) => `<div class="am-card"><h4>Wer ist in „${E(g.name)}“?</h4><div class="dcb-grid">
+          <label>Discord-Rollen<select multiple size="4" data-gi="${gi}" data-f="discord_rollen">${rollen.map(r => `<option value="${E(r.id)}"${g.discord_rollen.includes(r.id) ? " selected" : ""}>${E(r.name)}</option>`).join("")}</select></label>
+          <label>Discord-Nutzer (IDs, mit Komma)<input type="text" data-gi="${gi}" data-f="discord_nutzer" value="${E(g.discord_nutzer.join(", "))}" placeholder="123456789012345678"></label>
+          <label>devsven.de-Gruppen<select multiple size="4" data-gi="${gi}" data-f="devsven_gruppen">${dsg.map(x => `<option value="${E(x.id)}"${g.devsven_gruppen.includes(String(x.id)) || g.devsven_gruppen.includes(x.name) ? " selected" : ""}>${E(x.name)}</option>`).join("") || "<option disabled>devsven.de nicht verbunden</option>"}</select></label>
+          <label>Discord-Rolle automatisch geben<select data-gi="${gi}" data-f="rolle_geben"><option value="">– keine –</option>${rollen.map(r => `<option value="${E(r.id)}"${g.rolle_geben === r.id ? " selected" : ""}>${E(r.name)}</option>`).join("")}</select></label></div>
+          <div class="hint">Automatische Rolle: wer über devsven.de verknüpft ist und in einer der devsven-Gruppen steht, bekommt sie auf Discord.</div></div>`).join("")}
+      <div class="am-btns"><button class="small-btn go" data-act="dcb-g-save" data-id="${E(b.id)}">Rechte speichern</button><button class="small-btn" data-act="dcb-g-reset">Verwerfen</button></div>
+      <div class="hint">In Discord: <b>/rechte</b> zeigt jedem, was er darf. <b>/rolle</b> und <b>/aufraeumen</b> gehen mit „Discord verwalten“.</div>`;
+  }
+  function readGroups() {
+    const gl = S.edit.gruppen;
+    $$("#dcb-body [data-gi]").forEach(el => {
+      const g = gl[+el.dataset.gi]; if (!g) return;
+      if (el.dataset.r) g.rechte[el.dataset.r] = +el.value;
+      else if (el.dataset.f === "name") g.name = el.value.trim() || g.name;
+      else if (el.dataset.f === "discord_nutzer") g.discord_nutzer = el.value.split(/[\s,;]+/).filter(x => /^\d{5,}$/.test(x));
+      else if (el.dataset.f === "rolle_geben") g.rolle_geben = el.value;
+      else if (el.multiple) g[el.dataset.f] = [...el.selectedOptions].map(o => o.value);
+    });
+    return gl;
+  }
+
+  /* ---------- Fragen ---------- */
+  function rFragen(B) {
+    const d = S.d || {}, ow = d.besitzer || [], log = d.log || [];
+    B.innerHTML = `<div class="am-card"><h4>Besitzer koppeln</h4>
+        <div class="hint">Gekoppelte Besitzer bekommen im Bot den vollen Jarvis (mit Werkzeugen) und dürfen alles. Alle anderen nach ihren Rechte-Gruppen.</div>
+        ${ow.length ? `<div class="dx-list">${ow.map(o => `<div class="am-it"><span class="nm"><b>${E(o.name)}</b><small>Discord-ID ${E(o.id)}</small></span><button class="small-btn warn" data-act="dcb-ow-del" data-uid="${E(o.id)}">Entfernen</button></div>`).join("")}</div>` : '<div class="hint">Noch niemand gekoppelt.</div>'}
+        <div class="am-row" style="margin-top:6px"><button class="small-btn go" data-act="dcb-pair">Code erzeugen</button>${d.koppel ? `<span>In Discord eingeben: <b class="mono" style="user-select:all">/koppeln ${E(d.koppel)}</b> (15 Min. gültig)</span>` : ""}</div></div>
+      <div class="am-card"><h4>Letzte Fragen (${log.length})</h4>${log.length ? log.map(x => `<div class="am-it"><span class="nm"><b>${E(x.wer)}${x.besitzer ? " 👑" : x.voll ? " ⚡" : ""}</b><small>${E(x.bot)} · ${E(x.server)} · ${ago(x.t)}</small>
+          <small>❓ ${E(x.frage)}</small><small>💬 ${E(x.antwort)}</small></span></div>`).join("") + '<button class="small-btn" data-act="dcb-log-clear">Liste leeren</button>' : '<div class="hint">Noch keine Fragen.</div>'}</div>`;
+  }
+
+  /* ---------- devsven.de ---------- */
+  function rDsv(B) {
+    const v = (S.d || {}).devsven || {};
+    B.innerHTML = `<div class="am-card"><h4>devsven.de: Inhalte → Discord-Bots</h4>
+        <div class="dx-stack"><span class="dv-pill ${v.verbunden ? "ok" : "bad"}">${v.verbunden ? "verbunden" : "nicht verbunden"}</span>
+          ${v.verbunden ? `<span class="dv-pill ${v.ok ? "ok" : v.ok === false ? "bad" : ""}">Abgleich ${v.ok ? "ok" : v.ok === false ? "Fehler" : "noch nicht"} · ${ago(v.t)}</span>` : ""}</div>
+        ${v.fehler ? `<div class="bad" style="margin-top:4px">${E(v.fehler)}</div>` : ""}
+        <div class="hint" style="margin-top:6px">Auf devsven.de kannst du Bots anlegen, einstellen, Rechte vergeben, starten/stoppen und Musik abspielen. Jarvis gleicht alle 10 Sekunden ab. Tokens bleiben nur in Jarvis.</div>
+        <div class="am-btns" style="margin-top:6px">${v.verbunden ? '<button class="small-btn go" data-act="dcb-sync">Jetzt abgleichen</button>' : '<button class="small-btn go" data-act="dcb-dsv-conn">devsven.de verbinden</button>'}
+          <a class="small-btn" href="https://devsven.de/Interface/Discord" target="_blank" rel="noopener">Seite öffnen</a></div></div>
+      <div class="am-card"><h4>Verknüpfte Konten (${(v.links || []).length})</h4>${(v.links || []).length ? (v.links || []).map(l => `<div class="am-it"><span class="nm"><b>${E(l.discord_name || l.discord_id)}</b><small>devsven: ${E(l.benutzer)} · Gruppe ${E(l.gruppe || "–")}</small></span></div>`).join("")
+        : '<div class="hint">Noch keine. Auf devsven.de unter Discord-Bots „Mein Konto verknüpfen“ → Code → in Discord <b>/verknuepfen CODE</b>.</div>'}</div>`;
+  }
+
+  /* ---------- Aktionen ---------- */
+  let timer = 0;
+  async function tick() {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      if (!$("#dcb-dlg") || $("#dcb-dlg").hidden) return;
+      const typing = document.activeElement && $("#dcb-dlg").contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+      if (!typing && (S.tab === "musik" || S.tab === "bots" && bots().some(b => b.status === "startet"))) { S.d = await get(); show(); }
+      tick();
+    }, 4000);
+  }
+  async function reload() { S.d = await get(); show(); }
+  async function doPlay(q, quelle = "", sofort = false) {
+    const b = cur(); if (!b) return;
+    const k = $("#dcb-kanal"), o = k && k.selectedOptions[0];
+    toast("Suche …", "ok");
+    const j = await post({ aktion: "play", id: b.id, suche: q, quelle, sofort, kanal: k ? k.value : "", server: o ? (o.dataset.server || "") : "" });
+    if (res(j)) { const i = $("#dcb-q"); if (i) i.value = ""; }
+    S.d = await get(); show();
+  }
+  async function act(a, el) {
+    const id = el && el.dataset.id;
+    if (a === "dcb-close") return open(false);
+    if (a === "dcb-reload") { S.sp = null; return reload(); }
+    if (a === "dcb-tab") { S.edit = null; return show(el.dataset.tab); }
+    if (a === "dcb-pick") { S.bot = id; S.edit = null; return show(); }
+    if (a === "dcb-pakete") { el.disabled = true; toast("Installiere …", "ok"); res(await post({ aktion: "pakete" })); return reload(); }
+    if (a === "dcb-start" || a === "dcb-stop" || a === "dcb-restart") { el.disabled = true; res(await post({ aktion: { "dcb-start": "start", "dcb-stop": "stop", "dcb-restart": "neustart" }[a], id })); setTimeout(reload, 2500); return reload(); }
+    if (a === "dcb-check") { el.disabled = true; res(await post({ aktion: "pruefen", id })); return reload(); }
+    if (a === "dcb-save") {
+      const werte = { name: $("#dcb-e-name").value, rolle: $("#dcb-e-rolle").value, lautstaerke: +$("#dcb-e-vol").value, prefix: $("#dcb-e-prefix").value,
+        standard_kanal: $("#dcb-e-std").value, autostart: $("#dcb-e-auto").checked, jarvis: $("#dcb-e-jarvis").checked, persoenlichkeit: $("#dcb-e-pers").value,
+        frage_kanaele: $$("#dcb-body .dcb-fk:checked").map(x => x.value) };
+      res(await post({ aktion: "speichern", id, werte })); return reload();
+    }
+    if (a === "dcb-token") {
+      const t = await jPrompt("Neuen Bot-Token einfügen (Developer Portal → Bot → Reset Token):", "", { title: "Discord-Bot", ok: "Speichern" });
+      if (t) { res(await post({ aktion: "token", id, token: t })); return reload(); } return;
+    }
+    if (a === "dcb-del") { if (!(await jConfirm("Bot aus Jarvis entfernen? Im Developer Portal bleibt er bestehen.", { title: "Discord-Bots", ok: "Entfernen" }))) return; res(await post({ aktion: "loeschen", id })); S.bot = ""; return reload(); }
+    if (a === "dcb-add") {
+      const tok = $("#dcb-n-tok").value.trim(); if (!tok) return toast("Bitte den Token einfügen.", "err");
+      el.disabled = true; $("#dcb-n-res").innerHTML = '<span class="hint">Prüfe Token …</span>';
+      const j = await post({ aktion: "anlegen", token: tok, name: $("#dcb-n-name").value.trim(), rolle: $("#dcb-n-rolle").value, persoenlichkeit: $("#dcb-n-pers").value });
+      el.disabled = false;
+      if (!res(j)) { $("#dcb-n-res").innerHTML = ""; return; }
+      S.bot = j.bot.id; $("#dcb-n-tok").value = "";
+      $("#dcb-n-res").innerHTML = `<div class="am-card" style="margin-top:8px"><b>✓ ${E(j.bot.name)} ist angelegt.</b><div class="am-btns" style="margin-top:6px"><a class="small-btn go" href="${E(j.einladen)}" target="_blank" rel="noopener">Auf meinen Discord schicken</a><button class="small-btn" data-act="dcb-tab" data-tab="bots">Zum Bot</button></div></div>`;
+      S.d = await get(); return;
+    }
+    if (a === "dcb-play") { const q = ($("#dcb-q").value || "").trim(); if (!q) return toast("Was soll laufen?", "err"); return doPlay(q, "", !!el.dataset.sofort); }
+    if (a === "dcb-spq") return doPlay(el.dataset.q, "spotify");
+    if (a === "dcb-sptake") return doPlay("jetzt", "spotify", true);
+    if (a === "dcb-ctl" || a === "dcb-rm") { const j = await post({ aktion: "steuern", id: S.bot || (cur() || {}).id, was: a === "dcb-rm" ? "entfernen" : el.dataset.was, wert: el.dataset.nr || "", gid: el.dataset.gid }); res(j, " "); return reload(); }
+    if (a === "dcb-pair") { const j = await post({ aktion: "koppeln" }); if (res(j, " ")) { S.d = await get(); show(); } return; }
+    if (a === "dcb-ow-del") { res(await post({ aktion: "besitzer_weg", uid: el.dataset.uid }), " "); return reload(); }
+    if (a === "dcb-log-clear") { res(await post({ aktion: "log_leeren" }), " "); return reload(); }
+    if (a === "dcb-sync") { el.disabled = true; res(await post({ aktion: "abgleich" })); return reload(); }
+    if (a === "dcb-dsv-conn") { const c = document.createElement("button"); c.hidden = true; c.dataset.act = "conn-open"; c.dataset.head = "Apps von devsven.de"; document.body.append(c); c.click(); c.remove(); return; }
+    if (a === "dcb-g-add") { readGroups(); S.edit.gruppen.push({ id: "g" + Date.now().toString(36), name: "Neue Gruppe", rechte: { musik: 1, fragen: 1, aktionen: 0, verwalten: 0 }, discord_nutzer: [], discord_rollen: [], devsven_gruppen: [], rolle_geben: "" }); return show(); }
+    if (a === "dcb-g-del") { readGroups(); if (S.edit.gruppen.length < 2) return toast("Eine Gruppe muss bleiben.", "err"); S.edit.gruppen.splice(+el.dataset.gi, 1); return show(); }
+    if (a === "dcb-g-reset") { S.edit = null; return show(); }
+    if (a === "dcb-g-save") { const gruppen = readGroups(); res(await post({ aktion: "speichern", id, werte: { gruppen, standard_gruppe: $("#dcb-stdg").value } })); S.edit = null; return reload(); }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='dcb-']");
+    if (b && b.closest("#dcb-dlg, #dcb-bg") && !/^(SELECT|INPUT)$/.test(b.tagName)) { if (b.tagName === "A" && b.getAttribute("href")) return; e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    const t = e.target.closest("[data-act^='dcbt-']"); if (t) { e.preventDefault(); open(true); return; }
+    if (e.target.closest('[data-act="dcb-open-win"], [data-mact="dcb"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("change", e => {
+    const el = e.target; if (!el.closest || !el.closest("#dcb-dlg")) return;
+    if (el.dataset.act === "dcb-pickbot") { S.bot = el.value; S.edit = null; return show(); }
+    if (el.dataset.act === "dcb-pickg") { S.gid = el.value; return show(); }
+    if (el.dataset.act === "dcb-vol") post({ aktion: "steuern", id: S.bot || (cur() || {}).id, was: "lautstaerke", wert: el.value, gid: el.dataset.gid }).then(j => res(j, " "));
+  });
+  document.addEventListener("input", e => { if (e.target.dataset && e.target.dataset.act === "dcb-vol") { const v = $("#dcb-volv"); if (v) v.textContent = e.target.value + " %"; } });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#dcb-dlg") && !$("#dcb-dlg").hidden && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+
+  async function tile() {
+    const box = $("#dcbt-box"); if (!box) return;
+    const j = await get(), bl = j.bots || [];
+    if (!bl.length) { box.innerHTML = '<span class="hint">Antippen und eigenen Discord-Bot anlegen (Musik + Fragen).</span>'; return; }
+    box.innerHTML = bl.slice(0, 4).map(b => { const np = (b.server.find(g => g.laeuft && g.laeuft.titel) || {}).laeuft;
+      return `<div class="site-row" data-act="dcbt-open"><span class="dot ${b.status === "online" ? "ok" : b.status === "fehler" ? "bad" : ""}"></span><span>${E(b.name)}<small>${np ? "🎶 " + E(np.titel) : E(b.status === "online" ? (b.server.length ? b.server.length + " Server" : "auf keinem Server") : b.status)}</small></span></div>`; }).join("");
+  }
+  return { open, tile, voice(c) { open(true, c || {}); } };
+})();
+{ const _dcbPrev = refreshPanels; refreshPanels = function () { _dcbPrev(); if (vis("dcb")) DCB.tile(); }; }
+setTimeout(() => { if (vis("dcb")) DCB.tile(); }, 2500);
+setInterval(() => { if (!document.hidden && vis("dcb")) DCB.tile(); }, 30000);
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "dcb", n: "Discord-Bots", i: "i-dcb", g: "tools", m: "dcb" });
 
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "re", n: "RE-Labor", i: "i-re", g: "tools", m: "re" });
 { const st = document.createElement("style"); st.textContent = `
@@ -22164,7 +22486,7 @@ const SETX = (() => {
   /* Verbindungen: Abschnitte nach Themen sortieren */
   const CONN_GROUPS = [
     ["KI", ["externe ki", "claude"]],
-    ["Nachrichten und Telefon", ["whatsapp", "sms", "telefon"]],
+    ["Nachrichten und Telefon", ["whatsapp", "sms", "telefon", "discord"]],
     ["Mail und Kalender", ["e-mail-konten", "google kalender", "kalender (private"]],
     ["Smart Home", ["home assistant", "ruview"]],
     ["Internet und Dienste", ["weathernow", "regalblick", "github", "apps und systeme", "apps von devsven"]],
@@ -26774,6 +27096,7 @@ const VIEWS = (() => {
     F("daten", "Daten-Labor", "i-chart", "#dx-dlg"),
     F("re", "RE-Labor", "i-re", "#re-dlg"),
     F("sx", "Sicherheitstests", "i-sx", "#sx-dlg"),
+    F("dcb", "Discord-Bots", "i-dcb", "#dcb-dlg"),
     F("cyber", "Sicherheit", "i-shield", "#cy-dlg"),
     F("cynetz", "Netz-Radar", "i-net", "#cyn-dlg"),
     F("cysig", "Signal-Scanner", "i-wave", "#cys-dlg"),

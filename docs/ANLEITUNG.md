@@ -2306,6 +2306,17 @@ Jarvis prüft **eigene** Apps und Repos auf Sicherheitslücken mit dem offenen K
 - **Ablage:** `jarvis/data/strix/<id>/` (Lauf, Ausgabe, Ergebnisse). Werkzeuge: Gruppe „Sicherheitstests“ (`sicherheitstest`, `sicherheitsfunde`, `sicherheit_beheben`, `sicherheitstests_zeigen`).
 - **Per Sprache:** „Teste github.com/mein/projekt auf Sicherheitslücken, ist meins“, „Welche Funde hatte der letzte Test?“, „Mach mir einen Behebungs-Prompt daraus“, „Öffne die Sicherheitstests“.
 
+## Discord-Bots (Musik + Fragen)
+
+Mehrere eigene Discord-Bots, die in Jarvis laufen (discord.py, Sprach-Verschlüsselung DAVE). Fenster „Discord-Bots“ (Werkzeuge, Kachel `dcb`) oder per Sprache.
+
+- **Anlegen:** Discord erlaubt kein automatisches Anlegen. Im Fenster stehen 5 Schritte (Developer Portal → New Application → Bot → Reset Token → Message Content Intent), Token einfügen, fertig. „Auf meinen Discord schicken“ öffnet den Einladungs-Link.
+- **Musik:** `/play`, `!play`, „@Bot spiel …“ oder Jarvis per Sprache („Spiel Get Lucky im Discord“). YouTube, SoundCloud, Radio-Links. Spotify (Link, Playlist, Lieblingssongs, „was gerade läuft“) wird über die Spotify-Verbindung aufgelöst und über YouTube abgespielt (Spotify selbst lässt sich nicht streamen). „Übernimm Spotify im Discord“ pausiert Spotify und spielt dort weiter.
+- **Fragen:** @Erwähnung, `/frage` oder Frage-Kanäle. Nur KI ohne Zugriff auf Jarvis-Daten; der gekoppelte Besitzer (`/koppeln CODE`) und Gruppen mit „Jarvis-Aktionen“ bekommen den vollen Jarvis. „Jarvis in diesem Bot“ aus = nur Musik.
+- **Gruppen & Rechte** je Bot wie im devsven-Dashboard: Musik (Nutzen/Steuern), Fragen, Jarvis-Aktionen, Discord verwalten (Rollen, Aufräumen). Zuordnung über Discord-Rolle, Nutzer-ID oder verknüpftes devsven-Konto (`/verknuepfen CODE`), Rolle automatisch geben möglich.
+- **devsven.de:** Seite Inhalte → Discord-Bots (`discord_jarvis.php`, gleicher Schlüssel wie die App-Überwachung). Bots anlegen/einstellen/löschen, Abspielen, Nachrichten; Jarvis gleicht alle 10 s ab. Token gehen nie an devsven zurück.
+- **Installation:** `discord.py[voice]`, `davey`, `PyNaCl` (install.sh, sonst lädt Jarvis sie beim ersten Start nach). Nur auf dem Server, nicht auf PCs.
+
 ## Fehlersuche
 
 Logs liegen in der Instanz unter `jarvis/data/logs/`.
