@@ -294,6 +294,21 @@ async def main():
     check(p["vol"] == 75 and len(played) == n_before + 1 and played[-1][1] >= 0, "Lauter ohne libopus: startet an gleicher Stelle neu")
     r = await h.dc_control(bid, "lautstaerke", 300)
     check(p["vol"] == 150, "Lautstärke begrenzt auf 150")
+    alt_q = list(p["queue"])
+    p["queue"][:] = [{"titel": "Q1", "suche": "Q1"}, {"titel": "Q2", "suche": "Q2"}, {"titel": "Q3", "suche": "Q3"}]
+    r = await h.dc_control(bid, "vorziehen", 3)
+    check(r.get("ok") and [t["titel"] for t in p["queue"]] == ["Q3", "Q1", "Q2"], f"Vorziehen: {r}")
+    r = await h.dc_control(bid, "liste_leeren")
+    check(r.get("ok") and not p["queue"] and p.get("cur"), f"Warteschlange leeren, aktueller Titel bleibt: {r}")
+    p["queue"][:] = alt_q
+    if p.get("verlauf"):
+        vor = p["verlauf"][-1].get("titel")
+        cur_alt = (p.get("cur") or {}).get("titel")
+        r = await h.dc_control(bid, "zurueck")
+        check(r.get("ok") and p["cur"].get("titel") == vor and p["queue"] and p["queue"][0].get("titel") == cur_alt, f"Zurück: {r}")
+        await h.dc_control(bid, "skip")
+    r = await h.dc_control(bid, "spulen", 30)
+    check(r.get("ok") or "spulen" in r.get("fehler", ""), f"Spulen: {r}")
     r = await h.tool_run("discord_laeuft", {}, ctx)
     check("Daft Punk - B" in r.get("meldung", "") or "B –" in r.get("meldung", ""), f"Werkzeug discord_laeuft: {r.get('meldung')}")
     r = await h.tool_run("discord_spotify_uebernehmen", {}, ctx)

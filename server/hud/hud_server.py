@@ -74219,7 +74219,7 @@ def _dc_typ_text(b: dict) -> str:
     return {"musik": "nur für Musik", "fragen": "nur für Text und Fragen", "system": "der System-Bot (Rollen, Automatik, Verwaltung)"}.get(b.get("rolle") or "", "für alles")
 # Rechte für den Einladungs-Link: Kanäle sehen, schreiben, Links/Dateien, Verlauf, Reaktionen, Threads,
 # Slash-Befehle, Sprachkanal verbinden + sprechen + Sprachaktivität.
-DC_PERMS = sum(1 << b for b in (6, 10, 11, 13, 14, 15, 16, 18, 20, 21, 24, 25, 26, 28, 31, 38))  # + Nachrichten/Rollen verwalten, Mitglieder verschieben, Spitzname
+DC_PERMS = sum(1 << b for b in (6, 10, 11, 13, 14, 15, 16, 18, 20, 21, 22, 23, 24, 25, 26, 28, 31, 38))  # + Nachrichten/Rollen verwalten, Mitglieder verschieben, Spitzname
 DC_PORTAL = "https://discord.com/developers/applications"
 _DC_FLAG_MSG = (1 << 18) | (1 << 19)  # Application-Flags: Message Content Intent (eingeschränkt/an)
 _dc_run: dict[str, dict] = {}       # bot-id -> {"client", "task", "status", "fehler", "start"}
@@ -74704,6 +74704,11 @@ async def _dc_play_next(p: dict, nachricht: bool = True) -> None:
         p["cur"] = None
         return
     prev = p.get("cur")
+    if p.pop("_zurueck", False):  # „Zurück“: aktueller Titel steht schon wieder vorne in der Warteschlange
+        prev = None
+    elif prev:
+        p.setdefault("verlauf", []).append(prev)
+        del p["verlauf"][:-20]
     if prev and p.get("loop") == "titel" and not p.get("_skip"):
         p["queue"].insert(0, prev)
     elif prev and p.get("loop") == "liste":
@@ -75016,13 +75021,47 @@ async def dc_control(bot: str, aktion: str, wert: float | None = None, gid: int 
         else:
             p["loop"] = order[(order.index(p.get("loop") or "aus") + 1) % 3]
         return {"ok": True, "meldung": {"aus": "Wiederholen aus.", "titel": "Wiederhole diesen Titel.", "liste": "Wiederhole die Warteschlange."}[p["loop"]]}
+    if a in ("zurueck", "zuruck", "vorher", "previous", "prev"):
+        if not p.get("verlauf"):
+            return {"fehler": "Es gibt keinen vorherigen Titel."}
+        last = p["verlauf"].pop()
+        if p.get("cur"):
+            p["queue"].insert(0, p["cur"])
+        p["queue"].insert(0, last)
+        p["_zurueck"] = True
+        p["_skip"] = True
+        await _dc_play_next(p)
+        return {"ok": True, "meldung": f"Zurück: {(p.get('cur') or {}).get('titel') or 'nichts'}"}
+    if a in ("vorziehen", "nachoben", "alsnaechstes"):
+        i = int(wert or 0) - 1
+        if 0 <= i < len(p["queue"]):
+            t = p["queue"].pop(i)
+            p["queue"].insert(0, t)
+            return {"ok": True, "meldung": f"„{t.get('titel') or t.get('suche')}“ kommt als Nächstes."}
+        return {"fehler": "Diese Nummer gibt es in der Warteschlange nicht."}
+    if a in ("listeleeren", "warteschlangeleeren"):
+        n = len(p["queue"])
+        p["queue"].clear()
+        return {"ok": True, "meldung": f"Warteschlange geleert ({n} Titel), der aktuelle Titel läuft weiter."}
+    if a in ("spulen", "seek"):
+        cur = p.get("cur") or {}
+        info = cur.get("_info") or {}
+        if not cur or info.get("live"):
+            return {"fehler": "Bei diesem Titel kann ich nicht spulen."}
+        pos = (p.get("pause_t") or time.time()) - p["t0"]
+        neu = max(0.0, pos + float(wert or 0))
+        if cur.get("dauer"):
+            neu = min(neu, max(0.0, float(cur["dauer"]) - 2))
+        p["t0"], p["pause_t"] = time.time() - neu, 0.0
+        await _dc_start_source(p, vc, info, neu)
+        return {"ok": True, "meldung": f"Gespult auf {_dc_fmt_t(neu) or '0:00'}."}
     if a in ("entfernen", "remove"):
         i = int(wert or 0) - 1
         if 0 <= i < len(p["queue"]):
             t = p["queue"].pop(i)
             return {"ok": True, "meldung": f"„{t.get('titel') or t.get('suche')}“ entfernt."}
         return {"fehler": "Diese Nummer gibt es in der Warteschlange nicht."}
-    return {"fehler": f"Unbekannte Aktion „{aktion}“ (pause, weiter, skip, stop, lauter, leiser, lautstaerke, zufall, wiederholen, entfernen, verlassen)."}
+    return {"fehler": f"Unbekannte Aktion „{aktion}“ (pause, weiter, skip, zurueck, stop, lauter, leiser, lautstaerke, zufall, wiederholen, entfernen, vorziehen, liste_leeren, spulen, verlassen)."}
 
 
 def dc_now(bot: str = "") -> dict:
@@ -75673,6 +75712,31 @@ async def dc_spitzname(bot: str, name: str, server: str = "") -> dict:
     return {"ok": True, "meldung": (f"Spitzname „{name}“" if name else "Spitzname entfernt") + f" auf {', '.join(fertig) or 'keinem Server'}."}
 
 
+async def dc_sprache(bot: str, nutzer: str, was: str, von: str = "devsven.de") -> dict:
+    """Moderation im Sprachkanal: stumm/laut (Mikro), taub/hoeren (Ton), trennen (aus dem Sprachkanal werfen)."""
+    b, cl = _dc_client(bot)
+    if not cl:
+        return {"fehler": "Bot ist nicht online."}
+    was = _pc_norm(was).replace(" ", "")
+    kw = {"stumm": {"mute": True}, "laut": {"mute": False}, "taub": {"deafen": True}, "hoeren": {"deafen": False}, "trennen": {"voice_channel": None}}.get(was)
+    if kw is None:
+        return {"fehler": "Aktion: stumm, laut, taub, hoeren oder trennen."}
+    for g in cl.guilds:
+        mem = await _dc_member(g, nutzer)
+        if not mem:
+            continue
+        if not getattr(mem, "voice", None) or not mem.voice.channel:
+            return {"fehler": f"{mem.display_name} ist in keinem Sprachkanal."}
+        try:
+            await mem.edit(reason=f"devsven.de ({von})", **kw)
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": f"Ging nicht ({str(exc)[:120]}). Der Bot braucht „Mitglieder stummschalten/taub schalten/verschieben“ – einmal neu einladen."}
+        return {"ok": True, "meldung": {"stumm": f"{mem.display_name} ist stumm.", "laut": f"{mem.display_name} darf wieder sprechen.",
+                                        "taub": f"{mem.display_name} hört nichts mehr.", "hoeren": f"{mem.display_name} hört wieder.",
+                                        "trennen": f"{mem.display_name} aus dem Sprachkanal genommen."}[was]}
+    return {"fehler": "Person nicht gefunden."}
+
+
 async def dc_aufraeumen(bot: str, kanal: str, anzahl: int, von: str = "devsven.de") -> dict:
     b, cl = _dc_client(bot)
     if not cl:
@@ -75851,6 +75915,8 @@ async def _dc_befehl(c: dict) -> dict:
             r = await dc_aufraeumen(bid, str(c.get("kanal") or ""), int(c.get("anzahl") or 0), str(c.get("von") or "devsven.de"))
         elif a == "verifizieren_nachricht":
             r = await dc_verify_post(bid, str(c.get("kanal") or ""), str(c.get("text") or ""))
+        elif a == "sprache":
+            r = await dc_sprache(bid, str(c.get("nutzer") or ""), str(c.get("was") or ""), str(c.get("von") or "devsven.de"))
         elif a == "rollen_sync":
             r = await dc_rollen_sync(bid, von=str(c.get("von") or "devsven.de"))
         elif a == "verschieben":
@@ -75985,6 +76051,8 @@ async def _dc_rollen_abgleich(b: dict, cl, anlegen: bool = True) -> dict:
             hat = {r.id for r in mem.roles}
             dazu = [gu.get_role(i) for i in soll - hat]
             weg = [gu.get_role(i) for i in (sync_ids & hat) - soll]
+            if any(str(w.get("discord_id")) == uid for w in (_kv_get("dca_gruppen_wunsch", []) or [])):
+                weg = []  # Discord → devsven läuft gerade (Rolle in Discord bekommen): erst die neue Gruppe abwarten
             try:
                 if dazu:
                     await mem.add_roles(*[r for r in dazu if r], reason=f"devsven-Gruppe {ln.get('gruppe') if ln else '–'}")
