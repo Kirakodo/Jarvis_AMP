@@ -4573,7 +4573,13 @@ def _no_code(text: str) -> str:
     """Code-Bloecke und rohe JSON-Objekte aus einer Antwort nehmen (nur wenn nicht danach gefragt wurde)."""
     if not text or ("```" not in text and "{" not in text):
         return text
-    out = _re.sub(r"```[\s\S]*?(```|$)", "", text)
+    keep: list[str] = []
+
+    def _fb(m):
+        keep.append(m.group(0))
+        return f"\x00FB{len(keep) - 1}\x00"
+    out = _re.sub(r"```fragebogen[\s\S]*?(```|$)", _fb, text)
+    out = _re.sub(r"```[\s\S]*?(```|$)", "", out)
     dec = _json.JSONDecoder()
     i = 0
     while True:
@@ -4587,6 +4593,7 @@ def _no_code(text: str) -> str:
         except ValueError:
             i = m.end()
     out = _re.sub(r"\n{3,}", "\n\n", out).strip()
+    out = _re.sub(r"\x00FB(\d+)\x00", lambda m: keep[int(m.group(1))], out)
     return out or text
 
 
@@ -13647,7 +13654,23 @@ async def _task_plan(text: str, hist: list[dict]) -> list[dict]:
     return steps
 
 
-def _task_create(text: str, files: list[dict], steps: list[dict], device: str) -> int:
+def _task_ctx(hist: list[dict], text: str) -> str:
+    """Gesprächszusammenhang für Aufgaben mit Dateien: die letzten Nachrichten vor dieser (ohne die Aufgabe selbst)."""
+    prev = [m for m in hist if m.get("content")]
+    if prev and prev[-1]["role"] == "user" and prev[-1]["content"].strip().startswith((text or "").strip()[:200]):
+        prev = prev[:-1]
+    prev = prev[-8:]
+    if not prev:
+        return ""
+    return "\n".join(f"{'Nutzer' if m['role'] == 'user' else 'Jarvis'}: {m['content'][:700]}" for m in prev)
+
+
+def _task_ctx_line(task: dict) -> str:
+    c = _kv_get(f"taskctx:{task['id']}", "") or ""
+    return f"Worum es im Gespräch gerade geht (Auszug):\n{c[-2500:]}\n\n" if c else ""
+
+
+def _task_create(text: str, files: list[dict], steps: list[dict], device: str, ctx: str = "") -> int:
     tid = _q("INSERT INTO tasks(ts, device, text, files, status) VALUES(?, ?, ?, ?, ?)",
              (time.time(), device, text, _json.dumps([{"id": f["id"], "name": f["name"]} for f in files], ensure_ascii=False), "denkt"))
     n, work = 0, []
@@ -13666,7 +13689,9 @@ def _task_create(text: str, files: list[dict], steps: list[dict], device: str) -
             deps = [ids[a - 1] for a in s["after"] if 1 <= a <= i]
             ids.append(add("schritt", s["title"], s["prompt"], deps, web=s["web"]))
         work = ids
-    if len(work) > 1 or not files:
+    if ctx:
+        _kv_set(f"taskctx:{tid}", ctx[:6000])
+    if len(work) > 1 or not files or ctx:  # mit laufendem Gespräch: Ergebnis immer als Antwort im Zusammenhang
         add("zusammenführen", "Alles zusammenführen", text, work)
     task_log(tid, f"Aufgabe gestellt, aufgeteilt in {n} Gedanken" + (f" ({len(files)} Dateien)" if files else ""))
     _q("UPDATE tasks SET info=? WHERE id=?", ("Von dir gestellte Aufgabe. Jarvis teilt sie in Gedanken auf, die parallel arbeiten; "
@@ -13705,7 +13730,7 @@ async def _thought_do(t: dict, task: dict, mem: dict[int, str], names: dict[int,
             raise RuntimeError("Nichts zu verarbeiten, das Lesen hat nicht geklappt")
         r = await ai_chat([{"role": "system", "content": (
             "Du bist ein einzelner Gedanke von Jarvis. Jarvis hat eine Aufgabe in Gedanken aufgeteilt; du bearbeitest nur EINE Datei. "
-            f"Gesamtaufgabe des Nutzers: „{task['text']}“. Liefere alles aus dieser Datei, was für die Aufgabe wichtig ist, "
+            f"Gesamtaufgabe des Nutzers: „{task['text']}“. {_task_ctx_line(task)}Liefere alles aus dieser Datei, was für die Aufgabe wichtig ist, "
             "auf Deutsch, sachlich und vollständig (Zahlen, Daten, Namen genau übernehmen), ohne Einleitung. "
             "Steht nichts Passendes drin, sag das in einem Satz.")},
             {"role": "user", "content": f"Datei „{name}“:\n\n{_doc_pick(text, task['text'])[:DOC_FULL_CHARS]}"}],
@@ -13744,6 +13769,10 @@ async def _thought_do(t: dict, task: dict, mem: dict[int, str], names: dict[int,
         prof = ""
     if prof:
         system += "\n\n" + prof
+    tctx = _kv_get(f"taskctx:{task['id']}", "") or ""
+    if tctx:
+        system += ("\n\nDie Aufgabe gehört zu einem laufenden Gespräch. Antworte im Zusammenhang dieses Gesprächs "
+                   "(beziehe die Dateien auf das, worum es gerade geht), nicht als losgelöste Zusammenfassung.\n\nBisheriges Gespräch:\n" + tctx)
     user = (f"Aufgabe: {task['text']}\n\n{prev[:60000]}"
             + (f"\n\nDiese Gedanken sind gescheitert: {', '.join(failed)}. Sag kurz, was fehlt." if failed else ""))
     r = await ai_chat([{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -13829,6 +13858,13 @@ async def tasks_add(request: Request):
         jid = _wk_start(_re.sub(r"^\s*(jarvis[\s,]*)?(neue\s+funktion\s*:\s*)?", "", text, flags=_re.I).strip(), _device_id(request))
         tid = (_q("SELECT task FROM selfbuild WHERE id=?", (jid,), one=True) or {}).get("task")
         return JSONResponse({"ok": True, **(_task_view(tid) or {})})
+    hist_all = [{"role": m.get("role"), "content": str(m.get("content", ""))} for m in (data.get("messages") or [])
+                if isinstance(m, dict) and m.get("role") in ("user", "assistant") and m.get("content")]
+    tctx = _task_ctx(hist_all, text) if files else ""
+    if files and tctx and (not text or text.startswith("Lies die Dateien und fasse jede kurz zusammen")):
+        last = next((m["content"] for m in reversed(hist_all[:-1]) if m["role"] == "user"), "")
+        text = ("Lies die angehängten Dateien und beziehe sie auf das laufende Gespräch"
+                + (f" (letzte Bitte des Nutzers: „{last[:300]}“)" if last else "") + ". Mach mit genau dieser Bitte weiter.")
     text = text or _TASK_DEFAULT
     steps: list[dict] = []
     if not files:
@@ -13840,7 +13876,7 @@ async def tasks_add(request: Request):
             print(f"Gedanken-Plan: {exc}", flush=True)
         if len(steps) < 2:
             return JSONResponse({"ok": True, "simple": True})
-    tid = _task_create(text, files, steps, _device_id(request))
+    tid = _task_create(text, files, steps, _device_id(request), tctx)
     _task_jobs[tid] = asyncio.create_task(_task_run(tid))
     return JSONResponse({"ok": True, **(_task_view(tid) or {})})
 
@@ -16030,11 +16066,11 @@ async def weltblick_status():
 
 # ---------------- Jarvis fragt den Weltblick ----------------
 _WB_LIKELY = _re.compile(
-    r"\b(weltblick|globus|weltkarte|gods? ?eye|flug\w*|flieg\w*|flugzeug\w*|jet\w*|helikopter\w*|hubschrauber\w*|satellit\w*|starlink|"
-    r"iss|raumstation|erdbeben\w*|beben|tsunami|schiff\w*|frachter|tanker|containerschiff\w*|reederei|waldbr\w*|feuer\w*|"
+    r"\b(weltblick|globus|weltkarte|gods? ?eye|flug\w*|flieg\w*|flugzeug\w*|jets?|jetflug\w*|privatjet\w*|helikopter\w*|hubschrauber\w*|satellit\w*|starlink|"
+    r"(?-i:ISS)|raumstation|erdbeben\w*|beben|tsunami|schiff\w*|frachter|tanker|containerschiff\w*|reederei|waldbr\w*|feuer\w*|"
     r"wirbelst\w*|hurrikan\w*|taifun\w*|zyklon\w*|tropensturm\w*|raketenstart\w*|rakete\w*|webcam\w*|verkehrskamera\w*|livecam\w*|"
     r"unterseekabel\w*|seekabel\w*|rechenzentr\w*|staudamm\w*|staudämme\w*|militär\w*|luftraum|sperrgebiet\w*|drohne\w*|"
-    r"regenradar|blitz\w*|gewitter\w*|satellitenbild\w*|luftqualität|feinstaub|stau\w*|verkehrslage|radiosender\w*|tiersichtung\w*)\b|"
+    r"regenradar|blitze?|blitzen|blitzt|blitzeinschl\w*|gewitter\w*|satellitenbild\w*|luftqualität|feinstaub|staus?|staumeldung\w*|stauende|verkehrslage|radiosender\w*|tiersichtung\w*)\b|"
     r"\bbrennt es\b|\b(auf|in) (der|die|dem|den) (karte|globus|weltkarte)\b|\bvon oben\b|\baus dem all\b", _re.I)
 _WB_LAYERS = [  # Stichwort -> Ebene (ohne KI und als Hinweis)
     (r"flug|flieg|flugzeug|jet|helikopter|hubschrauber", "flights"), (r"milit", "military"), (r"satellit|starlink|iss|raumstation", "satellites"),
@@ -80602,6 +80638,42 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
 
+
+
+# ---------------- Klickbare Fragebögen im Chat (Sven, 17.12.) ----------------
+# Stellt Jarvis dem Nutzer mehrere Fragen (Fragebogen, Umfrage, Checkliste, "frag mich …"), schreibt er sie als Block
+# ```fragebogen {JSON}```. Der Chat zeigt daraus ein Formular zum Anklicken; "Antworten senden" schickt die Antworten
+# als normale Nachricht zurück. _no_code lässt diese Blöcke stehen.
+_FB_HINT = (
+    "\n\nFRAGEBOGEN-REGEL: Wenn du dem Nutzer zwei oder mehr Fragen stellst (Fragebogen, Umfrage, Formular, Checkliste zum "
+    "Ausfüllen, Rückfragen vor einem Text, \"frag mich …\", \"stell mir Fragen\" – egal wie er es nennt), dann schreib die Fragen "
+    "NICHT als Liste, sondern als EINEN Block, den der Chat als klickbaren Fragebogen zeigt. Davor höchstens ein kurzer Satz, "
+    "danach nichts. Format (gültiges JSON):\n"
+    "```fragebogen\n"
+    "{\"titel\": \"Kurzer Titel\", \"fragen\": [\n"
+    " {\"frage\": \"Wofür ist der Text gedacht?\", \"art\": \"einzeln\", \"optionen\": [\"Rentenantrag\", \"Schwerbehindertenausweis\", \"Krankenkasse\"], \"eigene\": true},\n"
+    " {\"frage\": \"Welche Bereiche betreffen dich?\", \"art\": \"mehrfach\", \"optionen\": [\"Haushalt\", \"Mobilität\"], \"eigene\": true},\n"
+    " {\"frage\": \"Soll die Ursache offen genannt werden?\", \"art\": \"ja_nein\"},\n"
+    " {\"frage\": \"Wie stark ist die Einschränkung?\", \"art\": \"skala\", \"von\": 1, \"bis\": 10},\n"
+    " {\"frage\": \"Was möchtest du noch ergänzen?\", \"art\": \"text\", \"hinweis\": \"z. B. Beispiele aus dem Alltag\"}\n"
+    "]}\n"
+    "```\n"
+    "art: einzeln (eine Option wählen), mehrfach (mehrere), ja_nein, skala, text, datum. Passende Antwort-Optionen selbst vorschlagen "
+    "(aus dem, was du über den Nutzer weißt), \"eigene\": true erlaubt eine eigene Antwort. Fragen passend zum bisherigen Gespräch. "
+    "Kommen danach die Antworten (\"Meine Antworten zum Fragebogen …\"), mach direkt mit der eigentlichen Aufgabe weiter.")
+_FB_ASK = _re.compile(r"\b(frage(n)?bogen\w*|fragenkatalog\w*|umfrage\w*|formular\w*|checkliste\w*|quiz|interview\w*|"
+                      r"stell\w* mir (\w+ ){0,3}fragen|frag\w* mich|fragen (an mich|stellen|vorher)|zum (ankreuzen|ausfüllen|ausfuellen|anklicken))\b", _re.I)
+
+_fb_prev_chat_context = _chat_context
+
+
+async def _chat_context(hist: list[dict], text: str, dev: str) -> str:  # noqa: F811 - Fragebogen-Regel immer dabei
+    system = await _fb_prev_chat_context(hist, text, dev)
+    system += _FB_HINT
+    if _FB_ASK.search(text or ""):
+        system += ("\n\nJETZT: Der Nutzer will einen Fragebogen. Antworte mit einem ```fragebogen Block (siehe Regel), "
+                   "die Fragen passend zum bisherigen Gespräch und zu dem, was du über ihn weißt.")
+    return system
 
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
