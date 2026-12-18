@@ -134,10 +134,17 @@ git("add", "."); git("commit", "-qm", "alt")
 (g / "version-basis.txt").write_text("2.0\n")
 git("add", "."); git("commit", "-qm", "Version 2.0")
 sh = str(ROOT / ".github" / "scripts" / "version.sh")
+BASH = "bash"
+if os.name == "nt":  # "bash" wäre dort WSL: Git-Bash neben git.exe nehmen (wie in GitHub Actions)
+    gitexe = Path(shutil.which("git") or "")
+    for cand in (gitexe.parent.parent / "bin" / "bash.exe", gitexe.parent / "bash.exe"):
+        if cand.is_file():
+            BASH = str(cand)
+            break
 
 
 def ver():
-    return subprocess.run(["bash", sh], cwd=g, capture_output=True, text=True, env=env).stdout.strip()
+    return subprocess.run([BASH, sh], cwd=g, capture_output=True, text=True, env=env).stdout.strip()
 
 
 check(ver() == "2.0.0", f"Merge mit neuer version-basis.txt = 2.0.0 ({ver()})")
