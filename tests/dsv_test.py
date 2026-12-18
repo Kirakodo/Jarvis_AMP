@@ -259,6 +259,13 @@ async def main():
     r = body(await h.dsv_zg_del(Req({"id": "n1"})))
     check(r["ok"] and not any(z["id"] == "n1" for z in ZG), "Zugang löschen")
 
+    # ads.txt fehlt: Fehler nur, wenn Werbung an ist; bei „Werbung in der App aus“ nur Warnung (Cronjob nicht rot)
+    a_ = {"url": URL + "/cm", "adstxt_url": URL + "/fehlt.txt", "pruefungen": ["adstxt"]}
+    r_ = await h._dsv_own_checks(a_, "pub-777", {})
+    check(r_["adstxt"][0] == "err", f"ads.txt fehlt, Werbung an: {r_['adstxt']}")
+    r_ = await h._dsv_own_checks(a_, "pub-777", {"werbung_app": ["warn", "Werbung in der App aus"]})
+    check(r_["adstxt"][0] == "warn" and "Werbung aus" in r_["adstxt"][1], f"ads.txt fehlt, Werbung aus: {r_['adstxt']}")
+
     # devsven weg: Kopie in Jarvis bleibt lesbar, Apps prüft Jarvis trotzdem (mit letztem Stand)
     srv.shutdown()
     srv.server_close()

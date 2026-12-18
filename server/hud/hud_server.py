@@ -12349,7 +12349,9 @@ async def _dsv_own_checks(a: dict, pub: str = "", dsv_checks: dict | None = None
                 if code == 503 and wartung:
                     r["adstxt"] = ["warn", "Wartung an (503)"]
                 elif code != 200:
-                    r["adstxt"] = ["err", f"{u.rsplit('/', 1)[-1]} fehlt (Code {code})"]
+                    # Werbung in der App aus (weiß nur devsven): fehlende ads.txt nur Warnung
+                    aus = any("in der App aus" in (dc.get(k) or ["", ""])[1] for k in ("werbung_web", "werbung_app"))
+                    r["adstxt"] = ["warn" if aus else "err", f"{u.rsplit('/', 1)[-1]} fehlt (Code {code})" + (" · Werbung aus" if aus else "")]
                 elif pub and pub.lower() in body.lower():
                     r["adstxt"] = ["ok", f"Eintrag passt ({pub})"]
                 elif not pub and "google.com" in body.lower():
