@@ -85276,6 +85276,972 @@ async def _chat_context(hist: list[dict], text: str, dev: str) -> str:  # noqa: 
                    "die Fragen passend zum bisherigen Gespräch und zu dem, was du über ihn weißt.")
     return system
 
+
+# =====================================================================
+# Minecraft-Netzwerk auf AMP (Sven, 18.12.): ein Proxy (Velocity, mit Geyser + Floodgate für Bedrock) und mindestens
+# drei Spiele-Server (Paper), einer davon der Hub. Alles sind normale AMP-Instanzen, die Jarvis selbst anlegt,
+# einstellt, verbindet und verwaltet.
+#  - Start immer: Proxy + Hub + 2 Spiele-Server (anzahl einstellbar, mind. 2 Spiele-Server).
+#  - Danach: weitere Server nachinstallieren, frei (Paper/Purpur) oder aus einer Vorlage. Vorlage = AMP-Bereitstellungs-
+#    vorlage (Deployment Template), die die Dateien eines bestehenden Servers kopiert ("Server als Vorlage speichern").
+#  - Sicherheit: Velocity "modern forwarding" mit geheimem Schlüssel in jedem Server (paper-global.yml), Spiele-Server
+#    im Offline-Modus, nur über den Proxy erreichbar. Proxy prüft die Mojang-Anmeldung.
+#  - Netz: Instanzen im Host-Netz (Container), damit der Proxy die Server über 127.0.0.1 erreicht und der Bedrock-Port
+#    (UDP 19132) ohne extra Port-Freigabe in AMP offen ist.
+#  - Was AMP-seitig je Version anders heißt (Server-Typ, Port-, Online-Modus-Einstellung), sucht Jarvis selbst in
+#    Core/GetSettingsSpec der Instanz. Gibt es Velocity nicht als Server-Typ, lädt Jarvis velocity.jar selbst (PaperMC).
+#  - Sprache ("Bau mir ein Minecraft-Netzwerk", "Starte das Minecraft-Netzwerk", "Füge den Server Skyblock zum
+#    Minecraft-Netzwerk hinzu aus Vorlage Survival", "Speichere Hub als Vorlage"), Konsole "amp netz …",
+#    Werkzeug amp_mc_netzwerk, Fenster AMP → Panel → Netzwerk. Lange Abläufe laufen als Gedanke weiter.
+# =====================================================================
+MCN_PROXY_PORT = 25565
+MCN_BEDROCK_PORT = 19132
+MCN_BACKEND_PORT = 30066
+MCN_RAM = {"proxy": "1 GB", "hub": "2 GB", "spiel": "3 GB"}
+MCN_TYPES = {"paper": "Paper", "purpur": "Purpur"}  # Spiele-Server ohne Vorlage (können Velocity-Forwarding)
+GEYSER_URLS = {
+    "Geyser-Velocity.jar": "https://download.geysermc.org/v2/projects/geyser/versions/latest/builds/latest/downloads/velocity",
+    "floodgate-velocity.jar": "https://download.geysermc.org/v2/projects/floodgate/versions/latest/builds/latest/downloads/velocity",
+}
+_mcn_job: dict = {"name": "", "titel": "", "schritt": "", "prozent": 0, "laeuft": False, "fehler": "", "ende": 0.0, "log": []}
+
+
+def _mcn_all() -> dict:
+    d = _kv_get("mc_netze", {})
+    return d if isinstance(d, dict) else {}
+
+
+def _mcn_store(n: dict) -> None:
+    d = _mcn_all()
+    d[n["name"]] = n
+    _kv_set("mc_netze", d)
+
+
+def _mcn_get(name: str = "") -> dict:
+    d = _mcn_all()
+    if not d:
+        raise AmpError("Es gibt noch kein Minecraft-Netzwerk. Sag „Bau mir ein Minecraft-Netzwerk“.")
+    w = str(name or "").strip()
+    if not w:
+        if len(d) == 1:
+            return next(iter(d.values()))
+        raise AmpError("Welches Netzwerk? " + ", ".join(d))
+    for k, v in d.items():
+        if _norm_de(k) == _norm_de(w):
+            return v
+    hit = [v for k, v in d.items() if _norm_de(w) in _norm_de(k)]
+    if len(hit) == 1:
+        return hit[0]
+    raise AmpError(f"Kein Minecraft-Netzwerk „{w}“. Vorhanden: " + ", ".join(d))
+
+
+def _mcn_short(name: str, taken: set) -> str:
+    """Name des Servers im Proxy (velocity.toml): klein, ohne Leerzeichen."""
+    s = _re.sub(r"[^a-z0-9_-]+", "-", _norm_de(str(name)).strip()).strip("-")[:24] or "server"
+    out, n = s, 2
+    while out in taken:
+        out, n = f"{s}-{n}", n + 1
+    return out
+
+
+def _mcn_iname(netz: str, rolle: str, taken: set) -> str:
+    base = _re.sub(r"[^A-Za-z0-9]+", "", _norm_de(netz).title()) or "Minecraft"
+    base = ("MC" + base) if not base[0].isalpha() else base
+    s = f"{base[:20]}_{_re.sub(r'[^A-Za-z0-9]+', '', _norm_de(rolle).title())[:20] or 'Server'}"
+    out, n = s, 2
+    while out.lower() in taken:
+        out, n = f"{s}{n}", n + 1
+    return out
+
+
+def _mcn_job_step(schritt: str, prozent: int | None = None) -> None:
+    _mcn_job["schritt"] = schritt
+    if prozent is not None:
+        _mcn_job["prozent"] = max(0, min(100, int(prozent)))
+    _mcn_job["log"] = (_mcn_job.get("log") or [])[-40:] + [f"{time.strftime('%H:%M:%S')} {schritt}"]
+    event(f"Minecraft-Netzwerk: {schritt}")
+
+
+async def _mcn_raw() -> list[dict]:
+    """GetInstances roh: Ziele (Targets) mit ihren Instanzen."""
+    tj = await amp_call("ADSModule/GetInstances", {"ForceIncludeSelf": True})
+    if not isinstance(tj, list) or not tj:
+        raise AmpError("Minecraft-Netzwerk braucht ein AMP-Panel mit Instanz-Verwaltung (ADS). Das Panel liefert keine Ziele.")
+    return [t for t in tj if isinstance(t, dict)]
+
+
+def _mcn_used(raw: list[dict]) -> tuple[set, set, set, int]:
+    """Belegte Spiel-Ports, Instanz-Namen, Anzeigenamen und der nächste freie AMP-Port."""
+    ports, inames, fnames, amp_ports = set(), set(), set(), set()
+    for t in raw:
+        for i in t.get("AvailableInstances") or []:
+            if not isinstance(i, dict):
+                continue
+            inames.add(str(i.get("InstanceName") or "").lower())
+            fnames.add(_norm_de(str(i.get("FriendlyName") or "")))
+            if str(i.get("Port") or "").isdigit():
+                amp_ports.add(int(i["Port"]))
+            for e in i.get("ApplicationEndpoints") or []:
+                m = _re.search(r":(\d+)$", str((e or {}).get("Endpoint") or ""))
+                if m:
+                    ports.add(int(m.group(1)))
+    for n in _mcn_all().values():  # eigene Netzwerke: auch wenn AMP die Ports noch nicht meldet
+        for s in [n.get("proxy") or {}] + list(n.get("server") or []):
+            if s.get("port"):
+                ports.add(int(s["port"]))
+    nxt = max(amp_ports | {8090}) + 1
+    return ports, inames, fnames, nxt
+
+
+def _mcn_free_port(used: set, start: int) -> int:
+    p = start
+    while p in used:
+        p += 1
+    used.add(p)
+    return p
+
+
+async def _mcn_wait_new(iname: str, fname: str, secs: int = 240) -> dict:
+    """Nach CreateInstance/DeployTemplate warten, bis AMP die neue Instanz listet."""
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        for i in await amp_instances(force=True):
+            if (iname and i["iname"].lower() == iname.lower()) or (fname and i["name"] == fname):
+                return i
+        await asyncio.sleep(4)
+    raise AmpError(f"AMP hat „{fname or iname}“ nach {secs // 60} Minuten noch nicht angelegt. In AMP unter Tasks nachsehen.")
+
+
+async def _mcn_create_instance(target: str, iname: str, fname: str, amp_port: int) -> dict:
+    args = {"TargetADSInstance": target, "NewInstanceId": "00000000-0000-0000-0000-000000000000", "Module": "Minecraft",
+            "InstanceName": iname, "FriendlyName": fname, "IPBinding": "0.0.0.0", "PortNumber": amp_port,
+            "AdminUsername": "admin", "AdminPassword": _secrets.token_urlsafe(18), "ProvisionSettings": {},
+            "AutoConfigure": True, "PostCreate": 0, "StartOnBoot": True, "DisplayImageSource": "", "TargetDatastore": -1}
+    known = await _amp_spec_params("ADSModule/CreateInstance")
+    if known:
+        args = {k: v for k, v in args.items() if k in known}
+    _amp_ar(await amp_call("ADSModule/CreateInstance", args, timeout=120), f"{fname} anlegen")
+    return await _mcn_wait_new(iname, fname)
+
+
+async def _mcn_instance_up(i: dict) -> None:
+    """Die AMP-Instanz (nicht das Spiel) starten, damit man sie einstellen kann."""
+    if not i.get("instanz_an"):
+        _amp_ar(await amp_call("ADSModule/StartInstance", {"InstanceName": i["iname"]}), i["name"])
+    if not await _amp_wait_instance(i, 120):
+        raise AmpError(f"Die Instanz {i['name']} antwortet nicht.")
+
+
+def _mcn_pick(lst: list[dict], rx: str, bad: str = "") -> dict | None:
+    r, b = _re.compile(rx, _re.I | _re.M), _re.compile(bad, _re.I) if bad else None
+    hit = [s for s in lst if r.search(s["node"] + "\n" + s["name"]) and not (b and b.search(s["node"] + " " + s["name"]))]
+    hit.sort(key=lambda s: len(s["node"]))
+    return hit[0] if hit else None
+
+
+async def _mcn_set(iid: str, s: dict | None, value) -> bool:
+    if not s or s.get("nur_lesen"):
+        return False
+    v = "true" if value is True else "false" if value is False else str(value)
+    if str(s.get("wert")) == v:
+        return True
+    _amp_ar(await amp_call("Core/SetConfig", {"node": s["node"], "value": v}, iid), s["name"])
+    return True
+
+
+def _mcn_enum(s: dict | None, want: str) -> str | None:
+    for k, lab in ((s or {}).get("werte") or {}).items():
+        if _re.search(want, f"{k} {lab}", _re.I):
+            return str(k)
+    return None
+
+
+async def _mcn_download(url: str, max_mb: int = 120) -> tuple[bytes, str]:
+    async with httpx.AsyncClient(timeout=120, follow_redirects=True, headers={"User-Agent": "Jarvis-AMP/1.0"}) as cl:
+        r = await cl.get(url)
+        if r.status_code >= 400:
+            raise AmpError(f"Download {url}: HTTP {r.status_code}")
+        if len(r.content) > max_mb * 1024 * 1024:
+            raise AmpError(f"Download {url} ist zu groß.")
+        m = _re.search(r'filename="?([^";]+)', r.headers.get("content-disposition", ""))
+        return r.content, (m.group(1) if m else url.rsplit("/", 1)[-1])
+
+
+async def _mcn_velocity_url() -> str:
+    """Neueste stabile velocity.jar von PaperMC (Fill-API v3, sonst API v2)."""
+    async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers={"User-Agent": "Jarvis-AMP/1.0"}) as cl:
+        try:
+            r = await cl.get("https://fill.papermc.io/v3/projects/velocity/versions")
+            vs = r.json().get("versions") if r.status_code < 400 else None
+            for v in vs or []:
+                ver = (v.get("version") or {}).get("id") if isinstance(v, dict) else str(v)
+                if not ver:
+                    continue
+                b = await cl.get(f"https://fill.papermc.io/v3/projects/velocity/versions/{ver}/builds/latest")
+                if b.status_code < 400:
+                    dl = (b.json().get("downloads") or {})
+                    u = (dl.get("server:default") or next(iter(dl.values()), {}) or {}).get("url")
+                    if u:
+                        return u
+        except Exception:  # noqa: BLE001
+            pass
+        r = await cl.get("https://api.papermc.io/v2/projects/velocity")
+        ver = (r.json().get("versions") or [None])[-1]
+        b = (await cl.get(f"https://api.papermc.io/v2/projects/velocity/versions/{ver}/builds")).json().get("builds") or []
+        if not ver or not b:
+            raise AmpError("PaperMC liefert keine Velocity-Version.")
+        last = b[-1]
+        return (f"https://api.papermc.io/v2/projects/velocity/versions/{ver}/builds/{last['build']}/downloads/"
+                f"{last['downloads']['application']['name']}")
+
+
+async def _mcn_put(iid: str, path: str, data: bytes) -> None:
+    import base64 as _b64
+    step, off = 512 * 1024, 0
+    while True:
+        part = data[off:off + step]
+        last = off + step >= len(data)
+        _amp_ar(await amp_call("FileManagerPlugin/WriteFileChunk", {"Filename": path, "Data": _b64.b64encode(part).decode(), "Offset": off,
+                                                                     "FinalChunk": last}, iid, timeout=90), path)
+        off += step
+        if last:
+            break
+
+
+async def _mcn_read(iid: str, path: str) -> str | None:
+    try:
+        r = await amp_file_read(iid, path)
+        return None if r.get("binaer") else r.get("inhalt")
+    except AmpError:
+        return None
+
+
+def mcn_velocity_toml(n: dict) -> str:
+    srv = "\n".join(f'{s["kurz"]} = "127.0.0.1:{s["port"]}"' for s in n["server"])
+    hub = [s["kurz"] for s in n["server"] if s["rolle"] == "hub"] or [n["server"][0]["kurz"]]
+    motd = _re.sub(r'["\\]', "", n.get("motd") or n["name"])
+    return f'''# Von Jarvis angelegt (Minecraft-Netzwerk "{n['name']}"). [servers] pflegt Jarvis, Rest darfst du ändern.
+config-version = "2.7"
+bind = "0.0.0.0:{n['proxy']['port']}"
+motd = "<#09add3>{motd}"
+show-max-players = {int(n.get('max_spieler') or 100)}
+online-mode = true
+force-key-authentication = true
+prevent-client-proxy-connections = false
+player-info-forwarding-mode = "modern"
+forwarding-secret-file = "forwarding.secret"
+announce-forge = false
+kick-existing-players = false
+ping-passthrough = "DISABLED"
+enable-player-address-logging = true
+
+[servers]
+{srv}
+try = [{", ".join(f'"{h}"' for h in hub)}]
+
+[forced-hosts]
+
+[advanced]
+compression-threshold = 256
+compression-level = -1
+login-ratelimit = 3000
+connection-timeout = 5000
+read-timeout = 30000
+haproxy-protocol = false
+tcp-fast-open = false
+bungee-plugin-message-channel = true
+show-ping-requests = false
+failover-on-unexpected-server-disconnect = true
+announce-proxy-commands = true
+log-command-executions = false
+log-player-connections = true
+accepts-transfers = false
+
+[query]
+enabled = false
+port = {n['proxy']['port']}
+map = "Velocity"
+show-plugins = false
+'''
+
+
+def mcn_patch_servers(toml: str, n: dict) -> str:
+    """Nur den Block [servers] einer bestehenden velocity.toml ersetzen (eigene Änderungen bleiben)."""
+    new = mcn_velocity_toml(n)
+    block = _re.search(r"(?ms)^\[servers\]\n.*?(?=^\[|\Z)", new).group(0)
+    if _re.search(r"(?m)^\[servers\]\s*$", toml or ""):
+        return _re.sub(r"(?ms)^\[servers\]\s*\n.*?(?=^\[|\Z)", lambda _m: block + "\n", toml, count=1)
+    return new
+
+
+def mcn_paper_global(text: str | None, secret: str) -> str:
+    """proxies.velocity in config/paper-global.yml einschalten (Rest der Datei bleibt)."""
+    want = ["    enabled: true", "    online-mode: true", f"    secret: '{secret}'"]
+    lines = (text or "").splitlines()
+    if not any(ln.strip() for ln in lines):
+        return "proxies:\n  velocity:\n" + "\n".join(want) + "\n"
+    try:
+        p = next(k for k, ln in enumerate(lines) if _re.match(r"^proxies:\s*$", ln))
+    except StopIteration:
+        return "\n".join(lines).rstrip("\n") + "\nproxies:\n  velocity:\n" + "\n".join(want) + "\n"
+    end = next((k for k in range(p + 1, len(lines)) if lines[k] and not lines[k].startswith(" ")), len(lines))
+    v = next((k for k in range(p + 1, end) if _re.match(r"^  velocity:\s*$", lines[k])), None)
+    if v is None:
+        lines[p + 1:p + 1] = ["  velocity:"] + want
+    else:
+        ve = next((k for k in range(v + 1, end) if lines[k].strip() and not lines[k].startswith("    ")), end)
+        keep = [ln for ln in lines[v + 1:ve] if ln.strip() and not _re.match(r"^\s+(enabled|online-mode|secret):", ln)]
+        lines[v + 1:ve] = want + keep
+    return "\n".join(lines) + "\n"
+
+
+async def _mcn_setup_member(n: dict, s: dict, rolle: str, art: str = "paper", aus_vorlage: bool = False) -> list[str]:
+    """Eine Instanz fürs Netzwerk einstellen: Server-Typ, Port, Online-Modus, Host-Netz, RAM. Gibt Hinweise zurück."""
+    notes: list[str] = []
+    i = await amp_find(s["id"])
+    await _mcn_instance_up(i)
+    _i, lst = await amp_settings(i["id"])
+    typ = _mcn_pick(lst, r"server\s*type|servertype|(^|\.)(server)?flavou?r|platform", r"jar|java|version")
+    if not aus_vorlage:
+        if rolle == "proxy":
+            v = _mcn_enum(typ, r"velocity")
+            if v is not None:
+                await _mcn_set(i["id"], typ, v)
+                s["velocity_eigen"] = False
+            else:
+                s["velocity_eigen"] = True  # AMP kennt Velocity nicht: eigene velocity.jar
+                c = _mcn_enum(typ, r"custom|eigene|jar")
+                if c is not None:
+                    await _mcn_set(i["id"], typ, c)
+                jar = _mcn_pick(lst, r"(server|custom)\s*jar|jar\s*(file|name|datei)|executable", r"java\s*path")
+                if jar:
+                    await _mcn_set(i["id"], jar, "velocity.jar")
+                else:
+                    notes.append(f"{i['name']}: AMP hat keine Einstellung für eine eigene JAR. In AMP den Server-Typ auf Velocity stellen.")
+        else:
+            v = _mcn_enum(typ, MCN_TYPES.get(art, "Paper")) if typ else None
+            if typ and v is None:
+                notes.append(f"{i['name']}: Server-Typ {MCN_TYPES.get(art, art)} gibt es in AMP nicht ({', '.join(map(str, (typ.get('werte') or {}).values()))}).")
+            elif typ:
+                await _mcn_set(i["id"], typ, v)
+            elif not typ:
+                notes.append(f"{i['name']}: Einstellung Server-Typ nicht gefunden, bitte in AMP auf {MCN_TYPES.get(art, art)} stellen.")
+    port = _mcn_pick(lst, r"(server|game|minecraft|java)\s*port|(^|\.)(server)?port(number)?$", r"rcon|query|sftp|web|bedrock|geyser|voice|amp|metrics")
+    if port:
+        await _mcn_set(i["id"], port, s["port"])
+    else:
+        notes.append(f"{i['name']}: Port-Einstellung nicht gefunden, bitte in AMP auf {s['port']} stellen.")
+    online = _mcn_pick(lst, r"online\s*-?\s*mode|authenticat\w*\s+(with\s+)?mojang|onlinemode")
+    if rolle != "proxy":
+        if not await _mcn_set(i["id"], online, False):
+            props = await _mcn_read(i["id"], "server.properties")
+            if props is not None:
+                props = _re.sub(r"(?m)^online-mode=.*$", "online-mode=false", props) if "online-mode=" in props else props + "\nonline-mode=false\n"
+                await _mcn_put(i["id"], "server.properties", props.encode())
+    try:
+        await amp_instance_set(i["id"], {"host_netz": True, "ram_mb": MCN_RAM.get(rolle, "2 GB")})
+    except AmpError as exc:
+        if "Container" in str(exc) or "container" in str(exc):
+            notes.append(f"{i['name']}: läuft nicht im Container, Host-Netz/RAM-Grenze nicht nötig.")
+        else:
+            notes.append(f"{i['name']}: Host-Netz/RAM nicht gesetzt ({exc}).")
+    return notes
+
+
+async def _mcn_update_app(i: dict, secs: int = 600) -> None:
+    """Server-Software laden (Update in AMP) und warten, bis AMP fertig ist."""
+    try:
+        _amp_ar(await amp_call("Core/UpdateApplication", {}, i["id"]), f"{i['name']} aktualisieren")
+    except AmpError as exc:
+        event(f"Minecraft-Netzwerk: Update {i['name']}: {exc}")
+        return
+    t0 = time.time()
+    await asyncio.sleep(3)
+    while time.time() - t0 < secs:
+        try:
+            st = await amp_call("Core/GetStatus", {}, i["id"], timeout=15)
+            if isinstance(st, dict) and st.get("State") not in (70, 75, 5, 7):
+                return
+        except AmpError:
+            pass
+        await asyncio.sleep(5)
+
+
+async def _mcn_write_proxy(n: dict, neu: bool = False) -> list[str]:
+    notes: list[str] = []
+    p = n["proxy"]
+    i = await amp_find(p["id"])
+    cur = None if neu else await _mcn_read(i["id"], "velocity.toml")
+    toml = mcn_velocity_toml(n) if not cur or "[servers]" not in cur else mcn_patch_servers(cur, n)
+    await _mcn_put(i["id"], "velocity.toml", toml.encode())
+    await _mcn_put(i["id"], "forwarding.secret", n["secret"].encode())
+    if p.get("velocity_eigen") and (neu or not p.get("jar_ok")):
+        data, _fn = await _mcn_download(await _mcn_velocity_url())
+        await _mcn_put(i["id"], "velocity.jar", data)
+        p["jar_ok"] = True
+    if n.get("bedrock") and (neu or not p.get("geyser_ok")):
+        try:
+            await amp_call("FileManagerPlugin/CreateDirectory", {"NewPath": "plugins"}, i["id"])
+        except AmpError:
+            pass
+        for fn, url in GEYSER_URLS.items():
+            data, _x = await _mcn_download(url)
+            await _mcn_put(i["id"], f"plugins/{fn}", data)
+        p["geyser_ok"] = True
+        notes.append(f"Bedrock: Port {MCN_BEDROCK_PORT} (UDP) am Proxy. Falls der Server eine Firewall hat, diesen Port freigeben.")
+    return notes
+
+
+async def _mcn_write_backend(n: dict, s: dict) -> None:
+    i = await amp_find(s["id"])
+    cur = await _mcn_read(i["id"], "config/paper-global.yml")
+    if cur is None:
+        try:
+            await amp_call("FileManagerPlugin/CreateDirectory", {"NewPath": "config"}, i["id"])
+        except AmpError:
+            pass
+    await _mcn_put(i["id"], "config/paper-global.yml", mcn_paper_global(cur, n["secret"]).encode())
+
+
+async def _mcn_proxy_reload(n: dict) -> None:
+    try:
+        i = await amp_find(n["proxy"]["id"])
+        if i["laeuft"]:
+            await amp_call("Core/SendConsoleMessage", {"message": "velocity reload"}, i["id"])
+    except AmpError:
+        pass
+
+
+def _mcn_progress(a: int, b: int, k: int, total: int) -> int:
+    return a + (b - a) * k // max(1, total)
+
+
+async def _mcn_run(titel: str, name: str, coro_fn) -> dict:
+    """Langen Ablauf als Gedanke starten. Nur einer gleichzeitig."""
+    if _mcn_job.get("laeuft"):
+        raise AmpError(f"Gerade läuft schon: {_mcn_job['titel']} ({_mcn_job['prozent']} %, {_mcn_job['schritt']}).")
+    _mcn_job.update(name=name, titel=titel, schritt="startet", prozent=0, laeuft=True, fehler="", ende=0.0, log=[], ergebnis=None)
+
+    async def run():
+        try:
+            r = await coro_fn()
+            _mcn_job.update(prozent=100, schritt="fertig", ergebnis=r)
+            event(f"Minecraft-Netzwerk: {titel} fertig.")
+            return (r or {}).get("meldung") or f"{titel}: fertig."
+        except Exception as exc:  # noqa: BLE001
+            _mcn_job.update(fehler=str(exc)[:400])
+            event(f"Minecraft-Netzwerk: {titel} abgebrochen: {exc}")
+            return f"{titel} abgebrochen: {exc}"
+        finally:
+            _mcn_job.update(laeuft=False, ende=time.time())
+    _bg_spawn(titel, run)
+    return {"ok": True, "laeuft": True, "meldung": f"{titel} läuft (dauert ein paar Minuten). Ich melde mich, wenn es fertig ist."}
+
+
+async def mcn_create(name: str = "", spiele: int = 2, bedrock: bool = True, art: str = "paper", motd: str = "") -> dict:
+    name = (str(name or "").strip(" .\"„“") or "Minecraft")[:30]
+    if name in _mcn_all():
+        raise AmpError(f"Das Netzwerk „{name}“ gibt es schon. Neue Server mit „Server hinzufügen“.")
+    spiele = max(2, min(12, int(spiele or 2)))
+    art = art if art in MCN_TYPES else "paper"
+    raw = await _mcn_raw()
+    ads = [t for t in raw if t.get("InstanceId") or t.get("InstanceID")]
+    if not ads:
+        raise AmpError("Kein AMP-Ziel (Target) gefunden.")
+
+    async def job():
+        target = str(ads[0].get("InstanceId") or ads[0].get("InstanceID"))
+        ports, inames, fnames, amp_port = _mcn_used(raw)
+        if MCN_PROXY_PORT in ports:
+            raise AmpError(f"Port {MCN_PROXY_PORT} ist schon belegt (anderer Minecraft-Server?). Den erst stoppen/umstellen.")
+        rollen = [("proxy", "Proxy"), ("hub", "Hub")] + [("spiel", f"Spiel {k}") for k in range(1, spiele + 1)]
+        n = {"name": name, "secret": _secrets.token_urlsafe(24), "bedrock": bool(bedrock), "art": art, "motd": motd or name,
+             "erstellt": time.time(), "proxy": {}, "server": [], "fertig": False}
+        taken: set = set()
+        for k, (rolle, label) in enumerate(rollen):
+            fname = f"{name} {label}"
+            if _norm_de(fname) in fnames:
+                raise AmpError(f"In AMP gibt es schon eine Instanz „{fname}“.")
+            iname = _mcn_iname(name, label, inames)
+            inames.add(iname.lower())
+            _mcn_job_step(f"Lege {fname} an ({k + 1}/{len(rollen)})", _mcn_progress(5, 40, k, len(rollen)))
+            i = await _mcn_create_instance(target, iname, fname, amp_port)
+            amp_port += 1
+            port = MCN_PROXY_PORT if rolle == "proxy" else _mcn_free_port(ports, MCN_BACKEND_PORT)
+            e = {"id": i["id"], "iname": i["iname"], "name": i["name"], "rolle": rolle, "port": port}
+            if rolle == "proxy":
+                n["proxy"] = e
+            else:
+                e["kurz"] = _mcn_short("hub" if rolle == "hub" else label, taken)
+                e["art"] = art
+                taken.add(e["kurz"])
+                n["server"].append(e)
+            _mcn_store(n)
+        notes: list[str] = []
+        alle = [n["proxy"]] + n["server"]
+        for k, s in enumerate(alle):
+            _mcn_job_step(f"Stelle {s['name']} ein", _mcn_progress(40, 60, k, len(alle)))
+            notes += await _mcn_setup_member(n, s, s["rolle"], art)
+            _mcn_store(n)
+        for k, s in enumerate(alle):
+            _mcn_job_step(f"Lade Server-Software für {s['name']}", _mcn_progress(60, 80, k, len(alle)))
+            if not (s["rolle"] == "proxy" and s.get("velocity_eigen")):
+                await _mcn_update_app(await amp_find(s["id"]))
+        _mcn_job_step("Verbinde Proxy und Server (Schlüssel, Serverliste" + (", Geyser" if bedrock else "") + ")", 82)
+        notes += await _mcn_write_proxy(n, neu=True)
+        for s in n["server"]:
+            await _mcn_write_backend(n, s)
+        n["fertig"], n["hinweise"] = True, notes
+        _mcn_store(n)
+        _mcn_job_step("Starte die Server (erst Hub und Spiele, dann Proxy)", 90)
+        await _mcn_power(n, "start")
+        host = _urlparse((_amp_conf() or {}).get("url", "")).hostname or "<Server>"
+        msg = (f"Minecraft-Netzwerk „{name}“ steht: Proxy, Hub und {spiele} Spiele-Server. Java: {host}:{MCN_PROXY_PORT}"
+               + (f", Bedrock: {host}:{MCN_BEDROCK_PORT}" if bedrock else "") + ".")
+        return {"ok": True, "meldung": msg + (" Hinweise: " + " ".join(notes) if notes else ""), "netz": n}
+    return await _mcn_run(f"Minecraft-Netzwerk „{name}“ anlegen", name, job)
+
+
+async def _mcn_power(n: dict, aktion: str) -> list[str]:
+    """Start: Spiele-Server zuerst, Proxy zuletzt. Stop: Proxy zuerst."""
+    order = n["server"] + [n["proxy"]] if aktion == "start" else [n["proxy"]] + n["server"]
+    out = []
+    for s in order:
+        try:
+            r = await amp_action(s["id"], aktion)
+            out.append(r.get("meldung", ""))
+        except AmpError as exc:
+            out.append(f"{s['name']}: {exc}")
+    return out
+
+
+async def mcn_power(name: str, aktion: str) -> dict:
+    n = _mcn_get(name)
+    a = _AMP_ACTS.get(_norm_de(str(aktion or "")).strip(), "")
+    if a not in ("start", "stop", "restart"):
+        raise AmpError("Aktion: start, stop oder neustart.")
+
+    async def job():
+        if a == "restart":
+            _mcn_job_step("Stoppe alles (Proxy zuerst)", 10)
+            await _mcn_power(n, "stop")
+            await asyncio.sleep(8)
+            _mcn_job_step("Starte alles (Proxy zuletzt)", 55)
+            r = await _mcn_power(n, "start")
+        else:
+            _mcn_job_step("Starte Hub und Spiele-Server, dann den Proxy" if a == "start" else "Stoppe Proxy, dann die Server", 20)
+            r = await _mcn_power(n, a)
+        bad = [x for x in r if ":" in x and "startet" not in x and "gestoppt" not in x and "neu" not in x]
+        word = {"start": "gestartet", "stop": "gestoppt", "restart": "neu gestartet"}[a]
+        return {"ok": not bad, "meldung": f"Minecraft-Netzwerk „{n['name']}“ {word}." + (" Probleme: " + "; ".join(bad) if bad else "")}
+    return await _mcn_run({"start": "Netzwerk starten", "stop": "Netzwerk stoppen", "restart": "Netzwerk neu starten"}[a] + f" ({n['name']})",
+                          n["name"], job)
+
+
+async def mcn_status(name: str = "") -> dict:
+    nets = [_mcn_get(name)] if name else list(_mcn_all().values())
+    lst = {i["id"]: i for i in await amp_instances(force=True)} if nets else {}
+    out = []
+    for n in nets:
+        def row(s, n=n):
+            i = lst.get(s["id"]) or {}
+            return {**s, "da": bool(i), "laeuft": bool(i.get("laeuft")), "zustand": i.get("zustand") or "in AMP nicht gefunden",
+                    "spieler": i.get("spieler"), "spieler_max": i.get("spieler_max"), "cpu": i.get("cpu"), "ram_mb": i.get("ram_mb")}
+        p = row(n["proxy"]) if n.get("proxy") else None
+        sv = [row(s) for s in n.get("server") or []]
+        host = _urlparse((_amp_conf() or {}).get("url", "")).hostname or ""
+        out.append({"name": n["name"], "proxy": p, "server": sv, "bedrock": n.get("bedrock"), "fertig": n.get("fertig"),
+                    "spieler": (p or {}).get("spieler") if p and p.get("spieler") is not None else sum(int(s.get("spieler") or 0) for s in sv),
+                    "adresse": f"{host}:{(n.get('proxy') or {}).get('port', MCN_PROXY_PORT)}" if host else "",
+                    "bedrock_adresse": f"{host}:{MCN_BEDROCK_PORT}" if host and n.get("bedrock") else "",
+                    "hinweise": n.get("hinweise") or []})
+    job = {k: _mcn_job.get(k) for k in ("name", "titel", "schritt", "prozent", "laeuft", "fehler", "log")} \
+        if _mcn_job.get("titel") and (_mcn_job.get("laeuft") or time.time() - float(_mcn_job.get("ende") or 0) < 600) else None
+    return {"netze": out, "job": job, "typen": list(MCN_TYPES)}
+
+
+def mcn_say(st: dict) -> str:
+    if not st["netze"]:
+        return "Es gibt noch kein Minecraft-Netzwerk. Sag „Bau mir ein Minecraft-Netzwerk“."
+    parts = []
+    for n in st["netze"]:
+        alle = ([n["proxy"]] if n["proxy"] else []) + n["server"]
+        on = [s for s in alle if s["laeuft"]]
+        s = f"Minecraft-Netzwerk „{n['name']}“: {len(on)} von {len(alle)} laufen, {n['spieler'] or 0} Spieler online."
+        off = [x["name"] for x in alle if not x["laeuft"]]
+        if off:
+            s += " Aus: " + ", ".join(off) + "."
+        if n["adresse"]:
+            s += f" Adresse: {n['adresse']}."
+        parts.append(s)
+    j = st.get("job")
+    if j and j.get("laeuft"):
+        parts.append(f"Läuft gerade: {j['titel']} ({j['prozent']} %, {j['schritt']}).")
+    return " ".join(parts)
+
+
+async def mcn_templates() -> list[dict]:
+    try:
+        j = await amp_call("ADSModule/GetDeploymentTemplates")
+    except AmpError:
+        return []
+    return [{"id": t.get("Id") if "Id" in t else t.get("id"), "name": str(t.get("Name") or t.get("name") or ""),
+             "beschreibung": str(t.get("Description") or t.get("description") or ""), "modul": str(t.get("Module") or t.get("module") or "")}
+            for t in (j if isinstance(j, list) else []) if isinstance(t, dict)]
+
+
+async def mcn_template_save(server: str, vorlage: str = "", beschreibung: str = "") -> dict:
+    i = await amp_find(server)
+    name = (str(vorlage or "").strip(" .\"„“") or f"{i['name']} Vorlage")[:40]
+    if any(_norm_de(t["name"]) == _norm_de(name) for t in await mcn_templates()):
+        raise AmpError(f"Eine Vorlage „{name}“ gibt es schon. Anderen Namen nehmen.")
+    _amp_ar(await amp_call("ADSModule/CreateDeploymentTemplate", {"Name": name}), "Vorlage anlegen")
+    raw = await amp_call("ADSModule/GetDeploymentTemplates")
+    t = next((x for x in raw if isinstance(x, dict) and _norm_de(str(x.get("Name") or x.get("name") or "")) == _norm_de(name)), None) \
+        if isinstance(raw, list) else None
+    if not t:
+        raise AmpError("AMP hat die Vorlage nicht angelegt.")
+    up = dict(t)
+    k = (lambda a, b: a if a in up else b)
+    up[k("Description", "description")] = beschreibung or f"Kopie von {i['name']} (von Jarvis für das Minecraft-Netzwerk)"
+    up[k("Module", "module")] = "Minecraft"
+    up[k("TemplateInstance", "template_instance")] = i["id"]
+    up[k("StartOnBoot", "start_on_boot")] = True
+    _amp_ar(await amp_call("ADSModule/UpdateDeploymentTemplate", {"templateToUpdate": up}), "Vorlage speichern")
+    return {"ok": True, "vorlage": name, "meldung": f"„{i['name']}“ ist jetzt die Vorlage „{name}“ (mit seinen Dateien und Plugins). "
+                                                     f"Neue Server daraus: „Füge Server X aus Vorlage {name} zum Minecraft-Netzwerk hinzu“."}
+
+
+async def mcn_server_add(netz: str, name: str, vorlage: str = "", hub: bool = False) -> dict:
+    n = _mcn_get(netz)
+    name = str(name or "").strip(" .\"„“")[:30]
+    if not name:
+        raise AmpError("Wie soll der neue Server heißen?")
+    fname = f"{n['name']} {name}"
+    v = _norm_de(str(vorlage or "").strip()) or n.get("art", "paper")
+    tpl = None
+    if v not in MCN_TYPES:
+        tl = await mcn_templates()
+        tpl = next((t for t in tl if _norm_de(t["name"]) == v or str(t["id"]) == v), None) \
+            or next((t for t in tl if v in _norm_de(t["name"])), None)
+        if not tpl:
+            raise AmpError(f"Keine Vorlage „{vorlage}“. Vorhanden: " + (", ".join(t["name"] for t in tl) or "keine") + ", oder paper/purpur.")
+    raw = await _mcn_raw()
+    ports, inames, fnames, amp_port = _mcn_used(raw)
+    if _norm_de(fname) in fnames:
+        raise AmpError(f"In AMP gibt es schon „{fname}“.")
+
+    async def job():
+        _mcn_job_step(f"Lege {fname} an" + (f" aus Vorlage {tpl['name']}" if tpl else ""), 10)
+        if tpl:
+            _amp_ar(await amp_call("ADSModule/DeployTemplate", {"TemplateID": tpl["id"], "FriendlyName": fname, "PostCreate": 0,
+                                                                "ExtraProvisionSettings": {}}, timeout=120), "Vorlage bereitstellen")
+            i = await _mcn_wait_new("", fname, 600)
+        else:
+            target = str(raw[0].get("InstanceId") or raw[0].get("InstanceID"))
+            i = await _mcn_create_instance(target, _mcn_iname(n["name"], name, inames), fname, amp_port)
+        e = {"id": i["id"], "iname": i["iname"], "name": i["name"], "rolle": "hub" if hub else "spiel",
+             "port": _mcn_free_port(ports, MCN_BACKEND_PORT), "kurz": _mcn_short(name, {s["kurz"] for s in n["server"]}),
+             "art": v if not tpl else "vorlage", "vorlage": tpl["name"] if tpl else ""}
+        if hub:
+            for s in n["server"]:
+                if s["rolle"] == "hub":
+                    s["rolle"] = "spiel"
+        n["server"].append(e)
+        _mcn_store(n)
+        _mcn_job_step(f"Stelle {fname} ein", 40)
+        notes = await _mcn_setup_member(n, e, e["rolle"], v if not tpl else "paper", aus_vorlage=bool(tpl))
+        if not tpl:
+            _mcn_job_step("Lade Server-Software", 55)
+            await _mcn_update_app(await amp_find(e["id"]))
+        _mcn_job_step("Verbinde mit dem Proxy", 75)
+        await _mcn_write_backend(n, e)
+        notes += await _mcn_write_proxy(n)
+        await _mcn_proxy_reload(n)
+        _mcn_store(n)
+        _mcn_job_step(f"Starte {fname}", 90)
+        await amp_action(e["id"], "start")
+        return {"ok": True, "meldung": f"„{fname}“ ist im Netzwerk „{n['name']}“ (im Proxy als „{e['kurz']}“, Port {e['port']})."
+                + (" Er ist jetzt der Hub." if hub else "") + (" Hinweise: " + " ".join(notes) if notes else "")}
+    return await _mcn_run(f"Server „{name}“ zum Netzwerk hinzufügen", n["name"], job)
+
+
+async def mcn_server_remove(netz: str, server: str, loeschen: bool = False) -> dict:
+    n = _mcn_get(netz)
+    w = _norm_de(str(server or "")).strip()
+    hit = [s for s in n["server"] if w in (_norm_de(s["name"]), _norm_de(s["kurz"]), s["id"].lower())] \
+        or [s for s in n["server"] if w and (w in _norm_de(s["name"]) or w == _norm_de(s["kurz"]))]
+    if len(hit) != 1:
+        raise AmpError("Welcher Server? " + ", ".join(s["name"] for s in (hit or n["server"])))
+    s = hit[0]
+    rest = [x for x in n["server"] if x is not s]
+    if s["rolle"] == "hub":
+        raise AmpError(f"„{s['name']}“ ist der Hub. Erst einen anderen Server zum Hub machen.")
+    if len([x for x in rest if x["rolle"] == "spiel"]) < 2:
+        raise AmpError("Das Netzwerk braucht mindestens Hub + 2 Spiele-Server.")
+    n["server"] = rest
+    _mcn_store(n)
+    try:
+        await _mcn_write_proxy(n)
+        await _mcn_proxy_reload(n)
+    except AmpError as exc:
+        event(f"Minecraft-Netzwerk: Proxy nicht aktualisiert: {exc}")
+    msg = f"„{s['name']}“ ist nicht mehr im Netzwerk „{n['name']}“."
+    if loeschen:
+        try:
+            await amp_action(s["id"], "inst_stop")
+        except AmpError:
+            pass
+        _amp_ar(await amp_call("ADSModule/DeleteInstance", {"InstanceName": s["iname"]}, timeout=120), "Löschen")
+        _amp_cache["t"] = 0
+        msg += " Die AMP-Instanz ist gelöscht."
+    else:
+        msg += " Die AMP-Instanz bleibt bestehen."
+    return {"ok": True, "meldung": msg}
+
+
+async def mcn_set_hub(netz: str, server: str) -> dict:
+    n = _mcn_get(netz)
+    w = _norm_de(str(server or "")).strip()
+    hit = [s for s in n["server"] if w in (_norm_de(s["name"]), _norm_de(s["kurz"]))] or [s for s in n["server"] if w and w in _norm_de(s["name"])]
+    if len(hit) != 1:
+        raise AmpError("Welcher Server? " + ", ".join(s["name"] for s in n["server"]))
+    for s in n["server"]:
+        s["rolle"] = "hub" if s is hit[0] else "spiel"
+    _mcn_store(n)
+    await _mcn_write_proxy(n)
+    await _mcn_proxy_reload(n)
+    return {"ok": True, "meldung": f"„{hit[0]['name']}“ ist jetzt der Hub. Neue Spieler landen dort."}
+
+
+async def mcn_repair(netz: str = "") -> dict:
+    """Alles nochmal einstellen und verbinden (z. B. nach Änderungen in AMP)."""
+    n = _mcn_get(netz)
+
+    async def job():
+        notes: list[str] = []
+        alle = [n["proxy"]] + n["server"]
+        for k, s in enumerate(alle):
+            _mcn_job_step(f"Prüfe {s['name']}", _mcn_progress(5, 60, k, len(alle)))
+            notes += await _mcn_setup_member(n, s, s["rolle"], s.get("art") if s.get("art") in MCN_TYPES else "paper",
+                                             aus_vorlage=s.get("art") == "vorlage")
+        _mcn_job_step("Schreibe Proxy- und Server-Einstellungen", 70)
+        notes += await _mcn_write_proxy(n)
+        for s in n["server"]:
+            await _mcn_write_backend(n, s)
+        n["fertig"], n["hinweise"] = True, notes
+        _mcn_store(n)
+        _mcn_job_step("Starte neu", 85)
+        await _mcn_power(n, "stop")
+        await _mcn_power(n, "start")
+        return {"ok": True, "meldung": f"Netzwerk „{n['name']}“ neu eingerichtet und gestartet." + (" Hinweise: " + " ".join(notes) if notes else "")}
+    return await _mcn_run(f"Netzwerk „{n['name']}“ reparieren", n["name"], job)
+
+
+async def mcn_do(aktion: str, d: dict) -> dict:
+    a = _norm_de(str(aktion or "status")).strip().replace(" ", "_")
+    netz = str(d.get("netz") or d.get("netzwerk") or "")
+    if a in ("status", "liste", "zeigen"):
+        st = await mcn_status(netz if netz and netz in _mcn_all() else "")
+        return {**st, "text": mcn_say(st)}
+    if a in ("anlegen", "bauen", "erstellen", "neu"):
+        bedrock = str(d.get("bedrock") if d.get("bedrock") is not None else "").strip().lower() not in ("false", "nein", "0", "aus")
+        return await mcn_create(netz or str(d.get("name") or ""), int(d.get("spiele") or 2), bedrock,
+                                str(d.get("art") or "paper").lower(), str(d.get("motd") or ""))
+    if a in ("start", "starten", "stop", "stoppen", "neustart", "restart", "neu_starten"):
+        return await mcn_power(netz, a.replace("neu_starten", "neustart"))
+    if a in ("server_hinzufuegen", "hinzufuegen", "server_neu", "nachinstallieren"):
+        return await mcn_server_add(netz, str(d.get("server") or d.get("name") or ""), str(d.get("vorlage") or ""), _amp_bool(d.get("hub")))
+    if a in ("server_entfernen", "entfernen"):
+        return await mcn_server_remove(netz, str(d.get("server") or ""), False)
+    if a in ("hub", "hub_setzen"):
+        return await mcn_set_hub(netz, str(d.get("server") or ""))
+    if a in ("vorlagen", "vorlagen_liste"):
+        tl = await mcn_templates()
+        return {"vorlagen": tl, "typen": list(MCN_TYPES),
+                "text": ("Vorlagen: " + ", ".join(t["name"] for t in tl) if tl else "Noch keine eigenen Vorlagen.") + " Ohne Vorlage: paper, purpur."}
+    if a in ("vorlage_speichern", "als_vorlage", "vorlage"):
+        return await mcn_template_save(str(d.get("server") or ""), str(d.get("vorlage") or ""), str(d.get("beschreibung") or ""))
+    if a in ("reparieren", "neu_einrichten", "verbinden"):
+        return await mcn_repair(netz)
+    raise AmpError("Aktion: status, anlegen, start, stop, neustart, server_hinzufuegen, server_entfernen, hub, vorlagen, vorlage_speichern, reparieren.")
+
+
+# ---------------- Werkzeuge ----------------
+@_tool("amp_mc_netzwerk", "Minecraft-Netzwerk auf AMP: Proxy (Velocity + Geyser für Bedrock) + Hub + Spiele-Server (Paper), alles AMP-Instanzen. "
+       "aktion: status | anlegen (netz = Name, spiele = Anzahl Spiele-Server, mind. 2, bedrock true/false) | start | stop | neustart "
+       "(richtige Reihenfolge) | server_hinzufuegen (server = Name, vorlage = AMP-Vorlage oder paper/purpur, hub=true) | server_entfernen "
+       "(Instanz bleibt) | hub (server) | vorlagen | vorlage_speichern (server, vorlage = Name der neuen Vorlage) | reparieren. "
+       "Anlegen/Hinzufügen läuft als Gedanke im Hintergrund.",
+       {"aktion": ("text", True, ""), "netz": ("text", False, "Name des Netzwerks, leer = das einzige / 'Minecraft'"),
+        "server": ("text", False, ""), "vorlage": ("text", False, ""), "spiele": ("text", False, "Anzahl Spiele-Server (Standard 2)"),
+        "bedrock": ("text", False, "true (Standard) = Geyser für Handy/Konsole"), "hub": ("text", False, "true = neuer Server wird Hub"),
+        "art": ("text", False, "paper (Standard) oder purpur")}, "normal", group=_AMPG)
+@_amp_tool
+async def _t_amp_mc_netzwerk(a, ctx):
+    r = await mcn_do(a.get("aktion") or "status", a)
+    if isinstance(r, dict) and "netze" in r:
+        return {"text": r["text"], "netze": r["netze"], "job": r["job"]}
+    return r
+
+
+@_tool("amp_mc_loeschen", "Server aus dem Minecraft-Netzwerk nehmen UND seine AMP-Instanz endgültig löschen",
+       {"server": ("text", True, ""), "netz": ("text", False, "")}, "kritisch", group=_AMPG)
+@_amp_tool
+async def _t_amp_mc_loeschen(a, ctx):
+    return await mcn_server_remove(str(a.get("netz") or ""), a["server"], True)
+
+
+TOOLS["amp_mc_loeschen"]["ask"] = lambda a: f"„{a.get('server')}“ aus dem Netzwerk nehmen und die AMP-Instanz endgültig löschen"
+
+
+# ---------------- Schnittstellen für das Fenster ----------------
+@app.get("/j/amp/mcnetz")
+@_amp_json
+async def amp_mcn_get():
+    st = await mcn_status()
+    st["vorlagen"] = await mcn_templates() if st["netze"] else []
+    return st
+
+
+@app.post("/j/amp/mcnetz")
+@_amp_json
+async def amp_mcn_post(request: Request):
+    d = await _amp_body(request)
+    if _norm_de(str(d.get("aktion") or "")) in ("loeschen",):
+        return await mcn_server_remove(str(d.get("netz") or ""), str(d.get("server") or ""), True)
+    return await mcn_do(str(d.get("aktion") or "status"), d)
+
+
+# ---------------- Sprache und Konsole ----------------
+_MCN_W = r"minecraft[- ]?(?:server[- ]?)?(?:netzwerk|network|netz)"
+_MCN_RX = [
+    ("create", _re.compile(r"^(?:bau|baue|erstell\w*|leg\w*|richte?|mach\w*|setz\w*)\s+(?:mir\s+)?(?:bitte\s+)?(?:ein(?:en)?\s+|das\s+)?(?:neues?\s+)?"
+                           + _MCN_W + r"(?:\s+(?:namens|mit\s+dem\s+namen)\s+(.+?))?(?:\s+mit\s+(\d+)\s+spiele?[- ]?servern?)?(?:\s+(?:an|auf|ein))?$", _re.I)),
+    ("power", _re.compile(r"^(starte|start|stoppe|stopp|stop|beende|fahre?)\s+(?:das\s+|mein\s+)?" + _MCN_W + r"(?:\s+(neu|herunter|runter|hoch))?$", _re.I)),
+    ("power2", _re.compile(r"^(?:das\s+)?" + _MCN_W + r"\s+(starten|stoppen|neu\s+starten|neustarten|beenden)$", _re.I)),
+    ("status", _re.compile(r"^(?:wie\s+(?:läuft|laeuft|geht\s+es)\s+(?:dem\s+|das\s+)?|status\s+(?:des\s+|vom\s+)?|zustand\s+(?:des\s+|vom\s+)?)" + _MCN_W + r"\w*$"
+                           r"|^(?:wer\s+spielt|wie\s+viele\s+(?:spieler|leute)\s+(?:sind|spielen))\s+(?:gerade\s+)?(?:im|auf\s+dem)\s+" + _MCN_W + r"$", _re.I)),
+    ("open", _re.compile(r"^(?:zeig\w*|öffne|oeffne)\s+(?:mir\s+)?(?:das\s+)?" + _MCN_W + r"$", _re.I)),
+    ("add", _re.compile(r"^(?:füg\w*|fueg\w*|leg\w*|erstell\w*|installier\w*|bau\w*)\s+(?:dem\s+" + _MCN_W + r"\s+|im\s+" + _MCN_W + r"\s+)?(?:noch\s+)?(?:(?:einen|den|ein)\s+)?(?:neuen\s+)?"
+                        r"(?:spiele?[- ]?)?server\s+(?:namens\s+|mit\s+dem\s+namen\s+)?(.+?)(?:\s+aus\s+(?:der\s+)?vorlage\s+(.+?))?(?:\s+(?:zum|ins|im|in\s+das|für\s+das|fuer\s+das)\s+"
+                        + _MCN_W + r")?(?:\s+aus\s+(?:der\s+)?vorlage\s+(.+?))?(?:\s+(?:hinzu|an|nach|dazu))?$", _re.I)),
+    ("save", _re.compile(r"^(?:speicher\w*|sicher\w*|nimm|mach\w*)\s+(?:den\s+)?(?:server\s+)?(.+?)\s+(?:als|zur|zu\s+einer)\s+vorlage(?:\s+(?:namens|unter\s+dem\s+namen|mit\s+dem\s+namen)\s+(.+?))?(?:\s+ab)?$", _re.I)),
+    ("templates", _re.compile(r"^(?:welche|zeig\w*(?:\s+mir)?)\s+(?:die\s+)?(?:minecraft[- ]?)?(?:server[- ]?)?vorlagen(?:\s+(?:gibt\s+es|habe\s+ich|hab\s+ich))?$", _re.I)),
+    ("remove", _re.compile(r"^(?:entfern\w*|nimm)\s+(?:den\s+)?(?:server\s+)?(.+?)\s+aus\s+dem\s+" + _MCN_W + r"(?:\s+(?:raus|heraus))?$", _re.I)),
+    ("hub", _re.compile(r"^(?:mach\w*|setz\w*)\s+(?:den\s+)?(?:server\s+)?(.+?)\s+(?:zum|als)\s+(?:neuen\s+)?hub$", _re.I)),
+    ("repair", _re.compile(r"^(?:repariere?|richte?)\s+(?:das\s+)?" + _MCN_W + r"(?:\s+neu\s+ein)?$", _re.I)),
+]
+
+
+async def mcn_nl(text: str) -> str | dict | None:
+    t = _re.sub(r"^\W*(?:jarvis\W+)?(?:bitte\s+|kannst\s+du\s+|mal\s+)*", "", (text or "").strip(), flags=_re.I).rstrip(" .!?")
+    t = _re.sub(r"\s+(?:bitte|mal|jetzt|sofort)$", "", t, flags=_re.I)
+    for kind, rx in _MCN_RX:
+        m = rx.match(t)
+        if not m:
+            continue
+        g = list(m.groups())
+        if kind in ("add", "hub", "save") and not _re.search(r"netz|vorlage|hub", t, _re.I):
+            continue
+        if kind == "hub" and not _mcn_all():
+            continue
+        if kind == "create":
+            return (await mcn_create(g[0] or "", int(g[1] or 2)))["meldung"]
+        if kind in ("power", "power2"):
+            w = _norm_de(" ".join(x for x in g if x))
+            a = "restart" if "neu" in w else "stop" if any(x in w for x in ("stop", "beend", "herunter", "runter")) else "start"
+            return (await mcn_power("", {"restart": "neustart"}.get(a, a)))["meldung"]
+        if kind == "status":
+            return mcn_say(await mcn_status())
+        if kind == "open":
+            return {"say": "Ich öffne das Minecraft-Netzwerk.", "amp": {"inst": "@panel", "tab": "mcn"}}
+        if kind == "add":
+            if not _re.search(r"netz", t, _re.I) and not _mcn_all():
+                continue
+            return (await mcn_server_add("", g[0].strip(" .\"„“"), (g[1] or g[2] or "").strip(" .\"„“")))["meldung"]
+        if kind == "save":
+            return (await mcn_template_save(g[0].strip(" .\"„“"), (g[1] or "").strip(" .\"„“")))["meldung"]
+        if kind == "templates":
+            return (await mcn_do("vorlagen", {}))["text"]
+        if kind == "remove":
+            return (await mcn_server_remove("", g[0].strip(" .\"„“")))["meldung"]
+        if kind == "hub":
+            return (await mcn_set_hub("", g[0].strip(" .\"„“")))["meldung"]
+        if kind == "repair":
+            return (await mcn_repair(""))["meldung"]
+    return None
+
+
+_mcn_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Minecraft-Netzwerk per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _mcn_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 200 and _amp_conf() and _re.search(r"minecraft|vorlage|\bhub\b", t, _re.I):
+        try:
+            r = await mcn_nl(t)
+            if r:
+                if isinstance(r, dict):
+                    out = {"handled": True, "say": r.get("say", ""), "display": r.get("display") or r.get("say", "")}
+                    if r.get("amp") is not None:
+                        out["amp"] = r["amp"]
+                    return out
+                return {"handled": True, "say": r, "display": r}
+        except AmpError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Minecraft-Netzwerk per Sprache: {exc}", flush=True)
+    return await _mcn_prev_phase2(text, dev)
+
+
+_mcn_prev_console = amp_console_cmd
+AMP_CONSOLE_HELP += (" | amp netz [status] | amp netz anlegen [name] [spiele] | amp netz start|stop|neustart | amp netz plus <name> [vorlage]"
+                     " | amp netz minus <server> | amp netz hub <server> | amp netz vorlagen | amp netz vorlage <server> [name] | amp netz reparieren")
+
+
+async def amp_console_cmd(rest: str) -> str:  # noqa: F811
+    p = rest.strip().split()
+    if not p or p[0].lower() not in ("netz", "netzwerk", "mc"):
+        return await _mcn_prev_console(rest)
+    sub, args = (p[1].lower() if len(p) > 1 else "status"), p[2:]
+    try:
+        if sub == "status":
+            return mcn_say(await mcn_status())
+        if sub in ("anlegen", "neu", "bauen"):
+            nm = " ".join(a for a in args if not a.isdigit())
+            sp = next((int(a) for a in args if a.isdigit()), 2)
+            return (await mcn_create(nm, sp))["meldung"]
+        if sub in ("start", "stop", "neustart"):
+            return (await mcn_power("", sub))["meldung"]
+        if sub in ("plus", "hinzufuegen", "add"):
+            if not args:
+                return "amp netz plus <name> [vorlage]"
+            return (await mcn_server_add("", args[0], " ".join(args[1:])))["meldung"]
+        if sub in ("minus", "entfernen"):
+            return (await mcn_server_remove("", " ".join(args)))["meldung"]
+        if sub == "hub":
+            return (await mcn_set_hub("", " ".join(args)))["meldung"]
+        if sub == "vorlagen":
+            return (await mcn_do("vorlagen", {}))["text"]
+        if sub == "vorlage":
+            if not args:
+                return "amp netz vorlage <server> [name]"
+            return (await mcn_template_save(args[0], " ".join(args[1:])))["meldung"]
+        if sub in ("reparieren", "repair"):
+            return (await mcn_repair(""))["meldung"]
+    except AmpError as exc:
+        return f"Minecraft-Netzwerk: {exc}"
+    return "amp netz status|anlegen|start|stop|neustart|plus|minus|hub|vorlagen|vorlage|reparieren"
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}

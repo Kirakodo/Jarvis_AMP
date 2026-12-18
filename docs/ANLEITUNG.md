@@ -1672,6 +1672,22 @@ Instanzen und Adressen landen im Gehirn (abschaltbar).
   Konsole: `amp ram`, `amp ram Minecraft 8gb`, `amp cpu Minecraft 2`, `amp verteilen [gleich]`, `amp verteilen anwenden [neu]`, `amp speicher`,
   `amp verschiebe Minecraft Platte2`, `amp setze Minecraft autostart=ja`.
 
+## Minecraft-Netzwerk (Proxy + Hub + Spiele-Server)
+
+Jarvis baut auf dem AMP-Server ein Minecraft-Netzwerk aus normalen AMP-Instanzen:
+**Proxy** (Velocity, mit Geyser + Floodgate für Bedrock), **Hub** und mindestens **2 Spiele-Server** (Paper).
+Jarvis verbindet alles selbst: geheimer Schlüssel (Velocity „modern forwarding“), Serverliste im Proxy, Hub als Startserver,
+Spiele-Server im Offline-Modus (nur über den Proxy erreichbar). Die Instanzen laufen im Host-Netz.
+
+- **Anlegen:** „Bau mir ein Minecraft-Netzwerk“ oder Fenster **AMP → Panel → Netzwerk**. Dauert ein paar Minuten, läuft als Gedanke weiter.
+- **Adressen:** Java `<Panel-Adresse>:25565`, Bedrock `<Panel-Adresse>:19132` (UDP). Hat der Server eine Firewall, diese Ports freigeben.
+- **Steuern:** „Starte / Stoppe das Minecraft-Netzwerk“, „Starte das Minecraft-Netzwerk neu“ (Spiele-Server zuerst, Proxy zuletzt).
+- **Vorlagen:** „Speichere den Server Spiel 1 als Vorlage namens Survival“ (AMP-Vorlage mit allen Dateien und Plugins).
+- **Nachinstallieren:** „Füge den Server Skyblock aus Vorlage Survival zum Minecraft-Netzwerk hinzu“ (ohne Vorlage: Paper, oder Purpur).
+- **Weiteres:** „Mach den Server Skyblock zum Hub“, „Entferne den Server Skyblock aus dem Minecraft-Netzwerk“ (Instanz bleibt),
+  Knopf **Löschen** (Instanz weg, fragt vorher), **Reparieren** (alles neu einstellen und verbinden).
+- Konsole: `amp netz status | anlegen | start | stop | neustart | plus <name> [vorlage] | minus <server> | hub <server> | vorlagen | vorlage <server> [name] | reparieren`.
+
 ## Jarvis-Knoten (Raspberry Pi ohne Bildschirm)
 
 Ein Raspberry Pi (oder ein anderer kleiner Linux-Rechner) ohne Bildschirm wird zur festen Brücke von Jarvis zu Hause: immer an,

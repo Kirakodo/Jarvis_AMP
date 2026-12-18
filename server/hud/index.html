@@ -17676,8 +17676,8 @@ const AMPW = (() => {
   const cur = () => insts().find(i => i.id === S.inst);
   const isPanel = () => S.inst === "@panel";
   const TABS_I = [["info", "Übersicht"], ["inst", "Instanz"], ["con", "Konsole"], ["bak", "Backups"], ["files", "Dateien"], ["sched", "Zeitplan"], ["set", "Einstellungen"], ["api", "API"]];
-  const TABS_P = [["pstatus", "Panel"], ["res", "Ressourcen"], ["users", "Benutzer"], ["roles", "Rollen & Rechte"], ["sess", "Sitzungen"], ["audit", "Protokoll"], ["api", "API"]];
-  const TAB_ALIAS = { konsole: "con", console: "con", backups: "bak", backup: "bak", dateien: "files", zeitplan: "sched", einstellungen: "set", panel: "pstatus", api: "api", uebersicht: "info", benutzer: "users", rollen: "roles", rechte: "roles", ressourcen: "res", ram: "res", speicher: "res", verteilen: "res", instanz: "inst", eigenschaften: "inst" };
+  const TABS_P = [["pstatus", "Panel"], ["res", "Ressourcen"], ["mcn", "Netzwerk"], ["users", "Benutzer"], ["roles", "Rollen & Rechte"], ["sess", "Sitzungen"], ["audit", "Protokoll"], ["api", "API"]];
+  const TAB_ALIAS = { konsole: "con", console: "con", backups: "bak", backup: "bak", dateien: "files", zeitplan: "sched", einstellungen: "set", panel: "pstatus", api: "api", uebersicht: "info", benutzer: "users", rollen: "roles", rechte: "roles", ressourcen: "res", ram: "res", speicher: "res", verteilen: "res", instanz: "inst", eigenschaften: "inst", netzwerk: "mcn", minecraft: "mcn", netz: "mcn" };
   const dot = i => i.laeuft ? '<i class="ok">●</i>' : i.instanz_an ? '<i class="mid">●</i>' : '<i class="hint">○</i>';
   /* Instanzleiste: Karten mit Zustand, CPU/RAM/Spieler; PC umbrechend, Handy wischbar */
   const gbTxt = mb => mb == null ? "" : mb >= 1024 ? (mb / 1024).toFixed(mb >= 10240 ? 0 : 1).replace(".", ",") + " GB" : Math.round(mb) + " MB";
@@ -18386,6 +18386,7 @@ const AMPX = (() => {
   /* ---------- Aktionen ---------- */
   async function act(a, b, i) {
     const w = W();
+    if (a.startsWith("am-x-mc-")) return mcnAct(a, b);
     if (a === "am-x-inst") { const id = b.closest("tr").dataset.id; w.S.inst = id; await w.status(); return w.show("inst"); }
     if (a === "am-x-save") {
       const tr = b.closest("tr"), x = allInst().find(z => z.id === tr.dataset.id), f = {};
@@ -18443,11 +18444,107 @@ const AMPX = (() => {
       return;
     }
   }
-  return { res, inst, act };
+  /* ---------- Minecraft-Netzwerk (Panel → Netzwerk) ---------- */
+  const M = { d: null, t: 0 };
+  const ROLE = { proxy: "Proxy", hub: "Hub", spiel: "Spiel" };
+  async function mcn(B) {
+    clearTimeout(M.t);
+    if (!M.d) B.innerHTML = '<span class="hint">Lade das Minecraft-Netzwerk…</span>';
+    const j = await W().get("/j/amp/mcnetz");
+    if (!$("#am-body") || W().S.tab !== "mcn") return;
+    if (j.fehler) { B.innerHTML = `<div class="dv-empty"><b>Netzwerk nicht lesbar</b>${E(j.fehler)}</div>`; return; }
+    M.d = j; mcnDraw(B);
+    if (j.job && j.job.laeuft) M.t = setTimeout(() => { if ($("#am-body") && W().S.tab === "mcn" && !$("#amp-dlg").hidden) mcn($("#am-body")); }, 3000);
+  }
+  function mcnJob(j) {
+    if (!j) return "";
+    return `<div class="am-card"><h4>${E(j.titel)}${j.laeuft ? "" : j.fehler ? " · abgebrochen" : " · fertig"}</h4>
+      <div class="am-bar"><i style="width:${j.fehler ? 100 : j.prozent}%;${j.fehler ? "background:var(--bad, #e5484d)" : ""}"></i></div>
+      <div class="hint" style="margin-top:6px">${E(j.fehler || j.schritt)}${j.laeuft ? ` · ${j.prozent} % · läuft auch weiter, wenn du das Fenster schließt` : ""}</div></div>`;
+  }
+  function mcnNew() {
+    return `<div class="am-card"><h4>Minecraft-Netzwerk anlegen</h4>
+      <div class="hint" style="margin-bottom:8px">Jarvis legt in AMP an: <b>Proxy</b> (Velocity), <b>Hub</b> und Spiele-Server (Paper). Alles wird verbunden und gesichert (geheimer Schlüssel), nur der Proxy ist der Eingang.</div>
+      <div class="ax-num"><label>Name<input type="text" id="am-x-mc-name" value="Minecraft" maxlength="30"></label>
+        <label>Spiele-Server<input type="number" id="am-x-mc-anz" value="2" min="2" max="12"></label>
+        <label>Server-Art<select id="am-x-mc-art"><option value="paper">Paper</option><option value="purpur">Purpur</option></select></label></div>
+      <div class="am-row"><label><input type="checkbox" id="am-x-mc-bed" checked> Bedrock (Handy/Konsole) über Geyser</label></div>
+      <div class="am-row"><button class="small-btn go" data-act="am-x-mc-create">Netzwerk anlegen</button><span class="hint">Dauert ein paar Minuten.</span></div></div>`;
+  }
+  function mcnDraw(B) {
+    const d = M.d, busy = d.job && d.job.laeuft;
+    let html = mcnJob(d.job);
+    if (!d.netze.length) { B.innerHTML = html + (busy ? "" : mcnNew()); return; }
+    const opts = ['<option value="">Paper (neu)</option><option value="purpur">Purpur (neu)</option>']
+      .concat((d.vorlagen || []).map(t => `<option value="${E(t.name)}">Vorlage: ${E(t.name)}</option>`)).join("");
+    d.netze.forEach(n => {
+      const all = (n.proxy ? [n.proxy] : []).concat(n.server);
+      const on = all.filter(s => s.laeuft).length;
+      html += `<div class="am-card" data-netz="${E(n.name)}"><h4>${E(n.name)} <span class="dv-pill ${on === all.length ? "ok ok" : on ? "mid" : "bad bad"}">${on}/${all.length} laufen · ${n.spieler || 0} Spieler</span></h4>
+        <div class="am-grid mc-adr"><div>Java-Adresse<b>${E(n.adresse || "–")}</b></div>${n.bedrock ? `<div>Bedrock-Adresse<b>${E(n.bedrock_adresse || "–")}</b></div>` : ""}</div>
+        <div class="am-row" style="margin-top:8px"><button class="small-btn go" data-act="am-x-mc-start" ${busy ? "disabled" : ""}>Starten</button><button class="small-btn" data-act="am-x-mc-stop" ${busy ? "disabled" : ""}>Stoppen</button>
+          <button class="small-btn" data-act="am-x-mc-neustart" ${busy ? "disabled" : ""}>Neu starten</button><button class="small-btn" data-act="am-x-mc-repair" ${busy ? "disabled" : ""} title="Alles nochmal einstellen und verbinden">Reparieren</button></div>
+        ${(n.hinweise || []).length ? `<div class="hint" style="margin-top:6px">${n.hinweise.map(E).join("<br>")}</div>` : ""}
+        <div class="ax-wrap"><table class="ax-tbl"><thead><tr><th>Server</th><th>Rolle</th><th>Port</th><th class="hm">Zustand</th><th>Spieler</th></tr></thead><tbody>
+        ${all.map(s => `<tr data-id="${E(s.id)}" data-name="${E(s.name)}"><td class="n"><button class="lnk" data-act="am-x-inst" style="background:none;border:none;color:inherit;padding:0;cursor:pointer;text-align:left;font:inherit">${s.laeuft ? '<i class="ok">●</i>' : '<i class="hint">○</i>'} <b>${E(s.name)}</b></button><small>${E(s.kurz ? "im Proxy: " + s.kurz : "Velocity" + (n.bedrock ? " + Geyser" : ""))}${s.vorlage ? " · aus " + E(s.vorlage) : ""}</small>
+          ${s.rolle !== "proxy" ? `<div class="mc-acts">${s.rolle === "spiel" ? `<button class="small-btn" data-act="am-x-mc-hub" ${busy ? "disabled" : ""}>Zum Hub</button>` : ""}
+            ${s.rolle !== "proxy" ? `<button class="small-btn" data-act="am-x-mc-tpl" title="Als Vorlage speichern (mit Dateien und Plugins)">Als Vorlage</button>` : ""}
+            ${s.rolle === "spiel" ? `<button class="small-btn" data-act="am-x-mc-rm" ${busy ? "disabled" : ""} title="Aus dem Netzwerk nehmen (Instanz bleibt)">Entfernen</button><button class="small-btn" data-act="am-x-mc-del" ${busy ? "disabled" : ""} title="Instanz löschen">Löschen</button>` : ""}</div>` : ""}</td>
+          <td>${ROLE[s.rolle] || E(s.rolle)}</td><td>${E(s.port)}</td><td class="hm">${E(s.zustand)}</td><td>${s.spieler ?? "–"}</td></tr>`).join("")}
+        </tbody></table></div>
+        <div class="am-row" style="margin-top:10px"><input type="text" class="am-x-mc-sn" placeholder="Name des neuen Servers, z. B. Skyblock" maxlength="30" style="flex:1 1 180px">
+          <select class="am-x-mc-tv">${opts}</select><label><input type="checkbox" class="am-x-mc-sh"> als Hub</label>
+          <button class="small-btn go" data-act="am-x-mc-add" ${busy ? "disabled" : ""}>Server hinzufügen</button></div></div>`;
+    });
+    const tl = d.vorlagen || [];
+    html += `<div class="am-card"><h4>Vorlagen</h4>${tl.length ? tl.map(t => `<div class="am-it"><b>${E(t.name)}</b> <span class="hint">${E(t.beschreibung)}</span></div>`).join("")
+      : '<div class="hint">Noch keine. Bei einem Server „Als Vorlage“ drücken, dann kannst du ihn beliebig oft nachinstallieren.</div>'}</div>`;
+    B.innerHTML = html;
+  }
+  async function mcnAct(a, b) {
+    const w = W(), card = b.closest("[data-netz]"), netz = card ? card.dataset.netz : "", tr = b.closest("tr"), srv = tr ? tr.dataset.name : "";
+    const go = async (body, msg) => { b.disabled = true; const j = await w.post("/j/amp/mcnetz", { netz, ...body }); b.disabled = false; w.res(j, msg); mcn($("#am-body")); return j; };
+    if (a === "am-x-mc-create") {
+      const name = $("#am-x-mc-name").value.trim() || "Minecraft";
+      return go({ aktion: "anlegen", netz: name, spiele: +$("#am-x-mc-anz").value || 2, bedrock: $("#am-x-mc-bed").checked, art: $("#am-x-mc-art").value });
+    }
+    if (a === "am-x-mc-start" || a === "am-x-mc-stop" || a === "am-x-mc-neustart") return go({ aktion: a.slice(8) });
+    if (a === "am-x-mc-repair") {
+      if (!(await jConfirm("Alle Server werden nochmal eingestellt, verbunden und neu gestartet. Spieler fliegen kurz raus.", { title: "Netzwerk reparieren?", ok: "Reparieren" }))) return;
+      return go({ aktion: "reparieren" });
+    }
+    if (a === "am-x-mc-hub") return go({ aktion: "hub", server: srv });
+    if (a === "am-x-mc-rm") return go({ aktion: "server_entfernen", server: srv });
+    if (a === "am-x-mc-del") {
+      if (!(await jConfirm(`„${srv}“ aus dem Netzwerk nehmen und die AMP-Instanz mit allen Dateien endgültig löschen?`, { title: "Server löschen?", ok: "Löschen", danger: true }))) return;
+      return go({ aktion: "loeschen", server: srv });
+    }
+    if (a === "am-x-mc-tpl") {
+      const td = b.closest("td");
+      td.innerHTML = `<input type="text" class="am-x-mc-tn" value="${E(srv.replace(/^.*?\s/, "") || srv)}" maxlength="40" style="width:140px" aria-label="Name der Vorlage"><button class="small-btn go" data-act="am-x-mc-tplok">Speichern</button>`;
+      const inp = td.querySelector("input"); inp.focus(); inp.select();
+      inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("am-x-mc-tplok", td.querySelector("button")); } else if (e.key === "Escape") mcnDraw($("#am-body")); };
+      return;
+    }
+    if (a === "am-x-mc-tplok") {
+      const name = tr.querySelector(".am-x-mc-tn").value.trim();
+      if (!name) return;
+      return go({ aktion: "vorlage_speichern", server: tr.dataset.id, vorlage: name });
+    }
+    if (a === "am-x-mc-add") {
+      const name = card.querySelector(".am-x-mc-sn").value.trim();
+      if (!name) { toast("Erst einen Namen eingeben.", "err"); return; }
+      return go({ aktion: "server_hinzufuegen", server: name, vorlage: card.querySelector(".am-x-mc-tv").value, hub: card.querySelector(".am-x-mc-sh").checked });
+    }
+  }
+  return { res, inst, act, mcn };
 })();
 </script>
 <style>
   #amp-dlg .am-it select.am-r-val, #amp-dlg .am-it select.am-u-add { width: auto; flex: none; min-width: 120px; }
+  #amp-dlg .am-grid.mc-adr > div > b { font-size: 15px !important; word-break: break-all; user-select: all; }
+  #amp-dlg .mc-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  #amp-dlg .mc-acts .small-btn { white-space: nowrap; }
   #rs-dlg .rs-term { height: min(48vh, 480px); }
   #rs-dlg .rs-term .cmd { color: var(--accent); }
   #rs-dlg .rs-key { font: 11.5px var(--mono); word-break: break-all; user-select: all; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
