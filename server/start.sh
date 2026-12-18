@@ -138,6 +138,7 @@ stop_services() {
   # Was dann noch laeuft (auch Kind-Prozesse wie Modell-Downloads), wird hart beendet
   kill_tree() { local c; for c in $(kids "$1"); do kill_tree "$c"; done; kill -KILL "$1" 2>/dev/null; }
   for c in $(kids $$); do kill_tree "$c"; done
+  pkill -KILL -f "main.ts --port 4416" 2>/dev/null   # YouTube-Token-Helfer der Musik-Bots (Deno), auch wenn er verwaist ist
   [[ -n $hud ]] && kill -KILL "$hud" 2>/dev/null
   kill_console_holders
   trap stop_all TERM INT
@@ -344,8 +345,9 @@ rm -f data/hud.pause
     while [[ -f data/hud.pause ]]; do sleep 1; done   # Zertifikat-Erneuerung braucht kurz den Port
     openjarvis/.venv/bin/python -I app/server/hud/hud_server.py >> data/logs/hud.log 2>&1 &
     echo $! > data/hud.pid
-    wait $!
+    wait $!; rc=$?
     [[ -f data/hud.stop ]] && break
+    [[ $rc == 137 || $rc == 143 ]] && { echo "HUD wurde von aussen beendet (Code $rc), kein Neustart."; break; }
     sleep 2
   done ) &
 PIDS+=($!); svc $! "HUD" data/logs/hud.log
