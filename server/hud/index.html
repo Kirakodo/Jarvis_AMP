@@ -413,6 +413,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   ol.jl > li::before, .msg ol > li::before, .am-card ol > li::before, ol.re-ul > li::before, ol.av-ul > li::before { content: counter(jl); position: absolute; left: 0; top: .12em; min-width: 18px; height: 18px; padding: 0 3px; box-sizing: border-box; border-radius: 9px; border: 1px solid rgba(var(--acc-rgb), .55); background: rgba(var(--acc-rgb), .12); color: var(--accent); font: 600 11px/16px var(--mono, monospace); text-align: center; }
   .jl li > b.jl-k, .msg li > b.jl-k, .am-card li > b.jl-k { color: var(--hi); font-weight: 600; }
   .jl-lead { margin: 0 0 6px; color: var(--muted); }
+  .jl-out > p { margin: 0 0 6px; } .jl-out > .jl { margin-top: 4px; } .jl-out li > b:first-child { color: var(--hi); white-space: nowrap; }
   .msg code { font: 12.5px var(--mono); background: rgba(0,0,0,.35); padding: 1px 4px; border-radius: 4px; }
   .msg pre { background: rgba(0,0,0,.4); padding: 8px; border-radius: 8px; overflow-x: auto; }
   .msg pre code { background: none; padding: 0; }
@@ -6946,6 +6947,7 @@ function cleanReply(s) { return s.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").t
 function jlSplit(s) {
   return s.split("\n").map(line => {
     if (/^\s*(\d+[.)]|[-*•])\s/.test(line)) return line;
+    const dl = jlDots(line); if (dl) return dl;
     const re = /(^|[\s:;.])(\d{1,2})\)\s+/g; const hits = []; let m;
     while ((m = re.exec(line))) hits.push({ i: m.index + m[1].length, n: +m[2], end: re.lastIndex });
     let k = hits.findIndex(h => h.n === 1); if (k < 0) return line;
@@ -6956,10 +6958,38 @@ function jlSplit(s) {
     return (lead ? lead + "\n" : "") + items.join("\n");
   }).join("\n");
 }
+/* Verläufe/Aufzählungen mit " · " (ab 3 Teilen) oder "Zuletzt: a; b; c" werden je Eintrag eine Zeile.
+   Einleitung = Text bis zum letzten "Wort: " vor dem ersten Eintrag ("… Zuletzt:"), Uhrzeiten (13:54) zählen nicht. */
+function jlDots(line) {
+  const parts = line.split(" · ");
+  if (parts.length >= 3 && parts.every(p => p.trim())) {
+    let lead = "", first = parts[0]; const re = /[A-Za-zÄÖÜäöüß)]:\s+/g; let m, cut = -1;
+    while ((m = re.exec(first))) cut = re.lastIndex;
+    if (cut > 0 && cut < first.length) { lead = first.slice(0, cut).trim(); parts[0] = first.slice(cut); }
+    return (lead ? lead + "\n" : "") + parts.map(p => "- " + p.trim()).join("\n");
+  }
+  const z = line.match(/^(.*?\b(?:Zuletzt|Verlauf|Letzte[a-zäöü ]{0,30}|Geplant|Ereignisse)\s*:)\s+(.+)$/);
+  if (z) { const it = z[2].split(/;\s+/).filter(x => x.trim()); if (it.length >= 3) return z[1].trim() + "\n" + it.map(x => "- " + x.trim()).join("\n"); }
+  return null;
+}
 /* Stichwort vor ":" am Punkt-Anfang hervorheben ("Statisch arbeiten: …") */
 function jlKey(t) { const m = t.match(/^([^:<>]{2,40}?):\s+(.+)$/); return m && !/https?$/.test(m[1]) ? `<b class="jl-k">${m[1]}:</b> ${m[2]}` : t; }
 /* Text (auch mit Aufzählung im Fließtext) als schöne Liste: erste Zeile als Einleitung, dann Punkte */
-function listHtml(src) { return renderMarkdown(String(src || "")).replace(/^<p>([^<]*:)<\/p>(?=<[ou]l)/, '<p class="jl-lead">$1</p>'); }
+function listHtml(src) { return renderMarkdown(String(src || "")).replace(/<p>([^<]*:)<\/p>(?=<[ou]l)/g, '<p class="jl-lead">$1</p>'); }
+/* Textfeld mit Verlauf/Aufzählung als Liste zeigen (sonst unverändert als Text) */
+function jlOut(el, txt) {
+  if (!el) return; txt = String(txt ?? ""); const h = listHtml(txt);
+  if (/<[ou]l class="jl">/.test(h)) { el.innerHTML = h; el.classList.add("jl-out"); } else { el.textContent = txt; el.classList.remove("jl-out"); }
+}
+/* Überall: Hinweis-/Status-Felder, in die ein langer Verlauf als Fließtext geschrieben wird, werden automatisch zur Liste */
+(function jlAuto() {
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+  const SEL = ".hint, .st, .jl-auto", seen = new Set(); let t = 0;
+  const run = () => { t = 0; for (const el of seen) { if (!el.isConnected || el.childElementCount || !el.matches(SEL)) continue; const x = el.textContent; if (x.length > 60 && (x.includes(" · ") || /\d\)\s|;\s/.test(x))) jlOut(el, x); } seen.clear(); };
+  const mo = new MutationObserver(ms => { for (const m of ms) { const el = m.type === "characterData" ? m.target.parentElement : m.target; if (el && el.nodeType === 1 && !el.childElementCount) seen.add(el); } if (seen.size && !t) t = setTimeout(run, 30); });
+  const go = () => mo.observe(document.body, { childList: true, characterData: true, subtree: true });
+  if (document.body) go(); else document.addEventListener("DOMContentLoaded", go);
+})();
 function renderMarkdown(src) {
   const blocks = []; let s = escapeHtml(src).replace(/```(\w*)\n?([\s\S]*?)```/g, (_, l, c) => { blocks.push(c); return `\u0000${blocks.length - 1}\u0000`; });
   s = s.replace(/\[([^\]\n]+)\]\((https:\/\/[^\s)"<]+)\)/g, '<a class="md-link" href="$2" target="_blank" rel="noopener">$1</a>');  // Links (z. B. Amazon-Warenkorb), nur https
@@ -25089,7 +25119,7 @@ try { renderSheet(); } catch {}
 
 <script>
 async function smsHook(){const o=document.getElementById('sms-sim-out');try{const d=await (await fetch('/j/sms')).json();o.textContent='Webhook-Adresse für Twilio (nur Weg „Webhook“): '+(d.webhook_adresse||'?')+(d.fehlt?' · Noch offen: '+d.fehlt:'')}catch(e){o.textContent='Fehler: '+e}}
-async function telAct(a){const o=document.getElementById('tel-out');const say=t=>{o.textContent=t};try{if(a==='status'){const d=await (await fetch('/j/tel')).json();const l=(d.log||[]).slice(-8).reverse().map(x=>new Date(x.t*1000).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' '+(x.r==='ein'?'⟵':'⟶')+' '+x.text+(x.info?' ('+x.info+')':'')).join(' · ');say((d.antwort||'')+(d.bruecke?' Brücke: '+d.bruecke+'.':'')+(d.bruecke_fehler?' Brücken-Fehler: '+d.bruecke_fehler+'.':'')+((d.geplant||[]).length?' Geplant: '+d.geplant.map(x=>x.um).join(', ')+'.':'')+(l?' Zuletzt: '+l:''));return}const body={aktion:a};if(a==='simulieren'){const t=(document.getElementById('tel-sim-text').value||'').trim();if(!t){say('Bitte zuerst eingeben, was du am Telefon sagen würdest.');return}body.text=t;say('Jarvis hört zu und antwortet …')}else if(a==='bruecke')say('Jarvis richtet die Brücke bei Twilio ein (ca. 1 Minute) …');else say('Moment …');const r=await fetch('/j/tel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();say(d.msg||d.detail||'Keine Antwort.')}catch(e){say('Fehler: '+e)}}
+async function telAct(a){const o=document.getElementById('tel-out');const say=t=>{o.textContent=t};try{if(a==='status'){const d=await (await fetch('/j/tel')).json();const l=(d.log||[]).slice(-8).reverse().map(x=>'- **'+new Date(x.t*1000).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+'** '+(x.r==='ein'?'⟵':'⟶')+' '+String(x.text||'').replace(/\s+/g,' ')+(x.info?' ('+x.info+')':'')).join('\n');jlOut(o,(d.antwort||'')+(d.bruecke?'\nBrücke: '+d.bruecke:'')+(d.bruecke_fehler?'\nBrücken-Fehler: '+d.bruecke_fehler:'')+((d.geplant||[]).length?'\nGeplant: '+d.geplant.map(x=>x.um).join(', '):'')+(l?'\n\nLetzte Anrufe:\n'+l:''));return}const body={aktion:a};if(a==='simulieren'){const t=(document.getElementById('tel-sim-text').value||'').trim();if(!t){say('Bitte zuerst eingeben, was du am Telefon sagen würdest.');return}body.text=t;say('Jarvis hört zu und antwortet …')}else if(a==='bruecke')say('Jarvis richtet die Brücke bei Twilio ein (ca. 1 Minute) …');else say('Moment …');const r=await fetch('/j/tel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();say(d.msg||d.detail||'Keine Antwort.')}catch(e){say('Fehler: '+e)}}
 async function smsSim(){const i=document.getElementById('sms-sim-text'),o=document.getElementById('sms-sim-out');const t=(i.value||'').trim();if(!t){o.textContent='Bitte zuerst einen SMS-Text eingeben.';return}o.textContent='Jarvis antwortet …';try{const r=await fetch('/j/sms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({aktion:'simulieren',text:t})});const d=await r.json();o.textContent=d.msg||d.detail||'Keine Antwort.'}catch(e){o.textContent='Fehler: '+e}}
 </script>
 <script>
