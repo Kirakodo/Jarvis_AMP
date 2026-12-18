@@ -68,7 +68,7 @@ import org.json.JSONObject;
  * Benachrichtigungen und Vibration (über window.JarvisApp).
  */
 public class MainActivity extends Activity {
-    private static final int REQ_PERMS = 1, REQ_FILES = 2, REQ_NOTIFY = 3, REQ_CAM = 4, REQ_LOCK = 5;
+    private static final int REQ_PERMS = 1, REQ_FILES = 2, REQ_NOTIFY = 3, REQ_CAM = 4, REQ_LOCK = 5, REQ_YT = 6;
 
     private WebView web;
     private String base = "";
@@ -490,6 +490,11 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
         if (code == REQ_LOCK) { lockResult(result == Activity.RESULT_OK ? "ok" : "nein"); return; }
+        if (code == REQ_YT) {
+            String t = result == RESULT_OK && data != null ? data.getStringExtra(YtLogin.EXTRA) : null;
+            web.evaluateJavascript("window.jarvisYtCookies&&window.jarvisYtCookies(" + (t == null ? "null" : org.json.JSONObject.quote(t)) + ")", null);
+            return;
+        }
         if (code != REQ_FILES || fileCb == null) return;
         Uri[] out = null;
         if (result == RESULT_OK && data != null) {
@@ -822,7 +827,9 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 16; }
+        @JavascriptInterface public int api() { return 17; }
+
+        @JavascriptInterface public void ytLogin() { ui.post(() -> startActivityForResult(new Intent(MainActivity.this, YtLogin.class), REQ_YT)); }
         /** api 16: Standort simulieren systemweit (Entwickleroptionen: App für simulierte Standorte). json leer = aus. */
         @JavascriptInterface public String mockGps(String json) { return MockGps.set(MainActivity.this, json); }
         /** api 15: Geräte-Sperre abfragen. Antwort kommt als HPW.devResult("ok"|"nein"|"none"). */

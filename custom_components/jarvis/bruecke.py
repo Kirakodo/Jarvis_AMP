@@ -9,6 +9,9 @@ Nur einfache Bausteine, die Logik (Protobuf, Auswertung) bleibt am Server:
 - tk_raw: Meshtastic-Rahmen per Bluetooth oder USB (Konfigurator, Designer, Befehle, Einstellungen)
 - ble_list: Meshtastic/ThinkKira-Geräte, die Home Assistant per Bluetooth sieht (z. B. ThinkKira GAT)
 - usb_list: USB-Anschlüsse am Home-Assistant-Rechner
+- yt_cookies: YouTube-Cookies aus /config/youtube_cookies.txt an Jarvis (für die Discord-Musik-Bots)
+- yt_ton: Heimweg für die Musik-Bots. YouTube sperrt Rechenzentrums-IPs, nicht die Heim-IP: HA holt den Ton
+  und lädt ihn Stück für Stück zu Jarvis hoch (/j/heim/daten/<auftrag>), der Bot spielt ihn von dort.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import hashlib
 import ipaddress
 import logging
 import os
@@ -44,6 +48,37 @@ MDNS_TYPES = ["_meshtastic._tcp.local.", "_http._tcp.local.", "_esphomelib._tcp.
 
 class BridgeError(Exception):
     """Fehler, der als Meldung an Jarvis zurückgeht."""
+
+
+YT_COOKIES_DATEI = "youtube_cookies.txt"
+YT_STUECK = 4 * 1024 * 1024
+# Clients ohne JavaScript-Laufzeit zuerst (Home Assistant OS hat kein Deno/Node)
+YT_CLIENTS = (None, ("android_vr",), ("tv_simply",), ("mweb",), ("tv",), ("web_safari",))
+
+
+def yt_info(quelle: str) -> dict:
+    """Stream-Adresse über die Heim-IP holen (läuft im Executor)."""
+    import yt_dlp  # noqa: PLC0415
+
+    fehler = ""
+    for cl in YT_CLIENTS:
+        opts = {"format": "bestaudio/18/best", "quiet": True, "no_warnings": True, "noprogress": True, "socket_timeout": 20,
+                "noplaylist": True, "default_search": "ytsearch", "cachedir": False}
+        if cl:
+            opts["extractor_args"] = {"youtube": {"player_client": list(cl)}}
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(quelle, download=False) or {}
+        except Exception as err:  # noqa: BLE001
+            fehler = str(err)[:200]
+            continue
+        if info.get("entries"):
+            info = next((e for e in info["entries"] if e), None) or {}
+        if info.get("url"):
+            return {"stream": info["url"], "headers": info.get("http_headers") or {}, "titel": info.get("title") or "",
+                    "dauer": info.get("duration") or 0, "url": info.get("webpage_url") or quelle,
+                    "bild": info.get("thumbnail") or "", "live": bool(info.get("is_live"))}
+    raise BridgeError(f"YouTube über Home Assistant: {fehler or 'nichts gefunden'}")
 
 
 def host_ok(host: str) -> bool:
@@ -339,7 +374,7 @@ class JarvisBridge:
     async def _handle(self, d: dict) -> None:
         action, args = str(d.get("action") or ""), d.get("args") or {}
         try:
-            fn = getattr(self, "_a_" + action, None) if re.match(r"^(lan|tk|ble|usb)_[a-z_]+$", action) else None
+            fn = getattr(self, "_a_" + action, None) if re.match(r"^(lan|tk|ble|usb|yt)_[a-z_]+$", action) else None
             result = await fn(args) if fn else {"fehler": f"Home Assistant kennt den Auftrag {action} nicht (Integration aktualisieren?)."}
         except BridgeError as err:
             result = {"fehler": str(err)}
@@ -350,6 +385,73 @@ class JarvisBridge:
             await self.client.post_json("/j/pc/result", {"id": d.get("id"), "result": result}, device=self.id)
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Ergebnis nicht übermittelt: %s", err)
+
+    # ----- YouTube für die Discord-Musik-Bots
+    async def _a_yt_cookies(self, a: dict) -> dict:
+        pfad = self.hass.config.path(YT_COOKIES_DATEI)
+
+        def lesen() -> str | None:
+            if not os.path.isfile(pfad):
+                return None
+            with open(pfad, encoding="utf-8", errors="replace") as f:
+                return f.read(1_000_000)
+
+        text = await self.hass.async_add_executor_job(lesen)
+        if text is None:
+            return {"da": False}
+        h = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+        return {"da": True, "hash": h} if str(a.get("hash") or "") == h else {"da": True, "hash": h, "text": text}
+
+    async def _a_yt_ton(self, a: dict) -> dict:
+        quelle = str(a.get("quelle") or "").strip()[:500]
+        job = re.sub(r"[^0-9a-f]", "", str(a.get("job") or ""))[:64]
+        if not quelle or len(job) < 16:
+            raise BridgeError("Quelle oder Auftrag fehlt")
+        if not (quelle.startswith(("ytsearch1:", "https://www.youtube.com/", "https://youtube.com/", "https://youtu.be/",
+                                    "https://music.youtube.com/", "https://m.youtube.com/"))):
+            raise BridgeError("Nur YouTube")
+        try:
+            import yt_dlp  # noqa: F401, PLC0415
+        except ImportError:
+            from homeassistant.requirements import async_process_requirements  # noqa: PLC0415
+            try:
+                await async_process_requirements(self.hass, "jarvis_yt", ["yt-dlp"])
+            except Exception as err:  # noqa: BLE001
+                raise BridgeError(f"yt-dlp ließ sich in Home Assistant nicht installieren ({err})") from err
+        info = await self.hass.async_add_executor_job(yt_info, quelle)
+        self.hass.async_create_background_task(self._yt_hochladen(job, info["stream"], info.get("headers") or {}), "jarvis_yt_ton")
+        return {k: info.get(k) for k in ("titel", "dauer", "bild", "url", "live")}
+
+    async def _yt_hochladen(self, job: str, url: str, headers: dict) -> None:
+        """Ton in Stücken (Range) laden, wie yt-dlp, sonst bremst YouTube, und an Jarvis weiterreichen."""
+        hd = {k: v for k, v in headers.items() if k.lower() in ("user-agent", "accept", "accept-language", "origin", "referer")}
+
+        async def stuecke():
+            pos, gesamt = 0, None
+            async with aiohttp.ClientSession(trust_env=False) as sess:
+                while gesamt is None or pos < gesamt:
+                    ende = pos + YT_STUECK - 1
+                    async with sess.get(url, headers={**hd, "Range": f"bytes={pos}-{ende}"},
+                                        timeout=aiohttp.ClientTimeout(total=None, sock_connect=15, sock_read=60)) as r:
+                        if r.status >= 400:
+                            raise BridgeError(f"YouTube HTTP {r.status}")
+                        m = re.search(r"/(\d+)$", r.headers.get("Content-Range", ""))
+                        if m:
+                            gesamt = int(m.group(1))
+                        n = 0
+                        async for chunk in r.content.iter_chunked(65536):
+                            n += len(chunk)
+                            yield chunk
+                        pos += n
+                        if r.status == 200 or n == 0:  # Server kann kein Range: alles kam in einem Stück
+                            return
+
+        try:
+            await self.client.post_stream(f"/j/heim/daten/{job}", stuecke(), device=self.id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Jarvis-Brücke: YouTube-Ton nicht weitergereicht (%s)", err)
 
     # ----- Netze und HTTP ins Heimnetz
     def _nets(self) -> list[dict]:

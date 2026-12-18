@@ -77,6 +77,13 @@ class JarvisClient:
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise JarvisError(str(err) or type(err).__name__) from err
 
+    async def post_stream(self, path: str, data, device: str = "homeassistant") -> int:
+        """Daten Stück für Stück hochladen (async-Generator, chunked), ohne Gesamt-Zeitlimit."""
+        async with self._session.post(self._url + path, data=data, auth=self._auth, ssl=self._ssl,
+                                      headers={"X-Jarvis-Device": device, "Content-Type": "application/octet-stream"},
+                                      timeout=aiohttp.ClientTimeout(total=None, sock_connect=15)) as r:
+            return r.status
+
     async def info(self) -> dict:
         d = await self._req("GET")
         if not d.get("ok"):

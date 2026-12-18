@@ -84,6 +84,11 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- YouTube-Anmeldung für die Discord-Musik-Bots (Cookies gehen an Jarvis) -->
+        <activity
+            android:name=".YtLogin"
+            android:exported="false"
+            android:label="YouTube anmelden" />
         <activity
             android:name=".SetupActivity"
             android:exported="true"

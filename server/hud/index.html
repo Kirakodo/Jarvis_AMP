@@ -21222,6 +21222,7 @@ const DCB = (() => {
       <div class="am-card"><h4>Läuft gerade${gs.length > 1 ? ` <select data-act="dcb-pickg">${gs.map(x => `<option value="${E(x.id)}"${g && x.id === g.id ? " selected" : ""}>${E(x.name)}</option>`).join("")}</select>` : ""}</h4>
         ${np ? `<div class="dcb-np">${np.bild ? `<img src="${E(np.bild)}" alt="">` : ""}<div><b>${E(np.titel)}</b>${np.spotify ? ' <span class="dv-pill ok">Spotify</span>' : ""}
             <div class="hint">${E(g.name)} › ${E(np.kanal)} · ${fmt(np.pos)}${np.dauer ? " / " + fmt(np.dauer) : " · live"}${np.von ? " · von " + E(np.von) : ""}${np.pause ? " · pausiert" : ""}</div>
+            ${np.fehler ? `<div class="hint" style="color:var(--bad,#ff6b6b)">🔇 ${E(np.fehler)}</div>` : ""}
             ${np.dauer ? `<span class="am-bar"><i style="width:${Math.min(100, np.pos / np.dauer * 100)}%"></i></span>
             <div class="dcb-seek"><button class="small-btn" data-act="dcb-ctl" data-was="spulen" data-nr="-15" data-gid="${E(g.id)}" title="15 Sekunden zurück">−15 s</button><button class="small-btn" data-act="dcb-ctl" data-was="spulen" data-nr="15" data-gid="${E(g.id)}" title="15 Sekunden vor">+15 s</button></div>` : ""}</div></div>
           <div class="dcb-bar">${(() => {
@@ -21487,12 +21488,38 @@ const DCB = (() => {
           ${on ? '<button class="small-btn" data-act="dcb-srv-back">Bots zurück in Jarvis holen</button>' : ""}
           ${v.verbunden ? '<button class="small-btn" data-act="dcb-srv-stat">Status prüfen</button>' : ""}
           ${v.verbunden && !on ? '<button class="small-btn warn" data-act="dcb-srv-off">Trennen</button>' : ""}</div></div>
+      ${rYt(v.youtube || {})}
       <div class="am-card"><h4>So geht's</h4><ol class="dcb-steps">
         <li>In AMP eine Instanz „Devsven Discord-Bots“ anlegen (Vorlage <b>Kirakodo/Devsven_DiscordBot_AMP:main</b>), Update, Start.</li>
         <li>In der Konsole der Instanz <b>schluessel</b> eingeben, Schlüssel kopieren.</li>
         <li>Hier Adresse (https://Server:Port) und Schlüssel eintragen, „Verbinden“.</li>
         <li>„Bots auf den Bot-Server umziehen“: Bots, Einstellungen, Automatik, devsven-Zugang und Spotify ziehen mit um.</li></ol>
         <div class="hint">Per Sprache: „Discord-Bot-Server Status“, „Zieh die Discord-Bots auf den Bot-Server um“, „Hol die Discord-Bots zurück“.</div></div>`;
+  }
+
+  const ytApp = () => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 17 && JarvisApp.ytLogin); } catch { return false; } };
+  function rYt(y) {
+    const st = (y.extern ? y.bot : y.lokal) || {};
+    const pill = (ok, t) => `<span class="dv-pill ${ok ? "ok" : ok === false ? "bad" : ""}">${E(t)}</span>`;
+    const block = st.sperre_t && st.sperre_t > (st.gut_t || 0);
+    return `<div class="am-card"><h4>YouTube für die Musik-Bots</h4>
+        <div class="dx-stack">${pill(!!st.token, st.token ? "Token-Helfer läuft" : "Token-Helfer startet …")}
+          ${pill(y.cookies ? true : false, y.cookies ? `Cookies hinterlegt (${y.quelle || "Jarvis"}${y.t ? ", " + ago(y.t) : ""})` : "keine Cookies")}
+          ${pill(y.ha ? true : null, y.ha ? "Home Assistant als Heimweg bereit" : "Home Assistant nicht verbunden")}
+          ${st.gut_t ? pill(true, "zuletzt ok " + ago(st.gut_t)) : ""}${block ? pill(false, "YouTube hat geblockt " + ago(st.sperre_t)) : ""}</div>
+        ${st.token_fehler && !st.token ? `<div class="hint" style="margin-top:4px">Token-Helfer: ${E(st.token_fehler)}</div>` : ""}
+        ${block && st.sperre_mit_cookies ? '<div class="bad" style="margin-top:4px">YouTube blockt trotz Cookies: bitte neue Cookies einfügen.</div>' : ""}
+        <div class="hint" style="margin-top:6px">Stufen: Token-Helfer + Cookies → andere YouTube-Zugänge → Home Assistant zuhause (Heim-IP) → Spiegel → SoundCloud. Fällt eine aus, greift die nächste. Jeder Bot-Server holt sich die Cookies selbst und behält eine Kopie.</div>
+
+        <div class="am-btns" style="margin-top:8px">${ytApp() ? '<button class="small-btn go" data-act="dcb-yt-app">Bei YouTube anmelden (hier am Handy)</button>' : ""}<button class="small-btn${ytApp() ? "" : " go"}" data-act="dcb-yt-login">Bei YouTube anmelden (am PC)</button></div>
+        <div class="hint" style="margin-top:4px">${ytApp() ? "Am Handy öffnet sich die YouTube-Anmeldung in der App. " : "Am PC öffnet sich ein eigenes Browserfenster mit der YouTube-Anmeldung. "}Du meldest dich nur an (am besten mit einem Zweit-Konto), Jarvis holt die Cookies selbst und schließt das Fenster.</div>
+        <details style="margin-top:6px"><summary class="hint">Cookies von Hand einfügen</summary>
+        <label style="display:block;margin-top:8px">Cookies (cookies.txt, Netscape-Format)<textarea id="dcb-yt-ck" rows="4" placeholder="${y.cookies ? "gespeichert (nur zum Ersetzen einfügen)" : "# Netscape HTTP Cookie File …"}" autocomplete="off" spellcheck="false" style="width:100%;font-family:monospace;font-size:11px"></textarea></label>
+        <div class="am-btns" style="margin-top:6px"><button class="small-btn" data-act="dcb-yt-save">Cookies speichern</button>
+          <label class="small-btn" style="cursor:pointer">Datei wählen<input type="file" id="dcb-yt-file" accept=".txt,.json,text/plain,application/json" hidden></label>
+          ${y.ha ? '<button class="small-btn" data-act="dcb-yt-ha">Aus Home Assistant holen</button>' : ""}
+          ${y.cookies ? '<button class="small-btn warn" data-act="dcb-yt-del">Cookies löschen</button>' : ""}</div>
+        <div class="hint" style="margin-top:4px">Oder als <b>youtube_cookies.txt</b> in den HA-Ordner /config legen, Jarvis holt sie sich.</div></details></div>`;
   }
 
   /* ---------- Aktionen ---------- */
@@ -21564,6 +21591,27 @@ const DCB = (() => {
       try { res(await (await jpost("/j/discord/server", b)).json()); } catch (e) { res({ fehler: e.message }); }
       el.disabled = false; return reload();
     }
+    if (a === "dcb-yt-app") {
+      window.jarvisYtCookies = async (text) => {
+        if (!text) return toast("YouTube-Anmeldung abgebrochen.", "err");
+        try { res(await (await jpost("/j/discord/server", { aktion: "yt_cookies", text })).json()); } catch (e) { res({ fehler: e.message }); }
+        reload();
+      };
+      try { JarvisApp.ytLogin(); } catch (e) { toast("Die App kann das noch nicht – bitte App aktualisieren.", "err"); }
+      return;
+    }
+    if (a === "dcb-yt-save" || a === "dcb-yt-del" || a === "dcb-yt-ha" || a === "dcb-yt-login") {
+      const b = { aktion: { "dcb-yt-save": "yt_cookies", "dcb-yt-del": "yt_cookies_weg", "dcb-yt-ha": "yt_ha", "dcb-yt-login": "yt_login" }[a] };
+      if (a === "dcb-yt-login") toast("Am PC öffnet sich jetzt die YouTube-Anmeldung. Einfach anmelden, den Rest mache ich.", "ok");
+      if (a === "dcb-yt-save") { b.text = ($("#dcb-yt-ck") || {}).value || ""; if (!b.text.trim()) return toast("Bitte erst die Cookies einfügen oder eine Datei wählen.", "err"); }
+      if (a === "dcb-yt-del" && el.dataset.armed !== "1") {
+        el.dataset.label = el.dataset.label || el.textContent; el.dataset.armed = "1"; el.textContent = "Wirklich? Nochmal tippen";
+        clearTimeout(el._t); el._t = setTimeout(() => { el.dataset.armed = ""; el.textContent = el.dataset.label; }, 5000); return;
+      }
+      el.disabled = true;
+      try { res(await (await jpost("/j/discord/server", b)).json()); } catch (e) { res({ fehler: e.message }); }
+      el.disabled = false; return reload();
+    }
     if (a === "dcb-sync") { el.disabled = true; res(await post({ aktion: "abgleich" })); return reload(); }
     if (a === "dcb-dsv-conn") { const c = document.createElement("button"); c.hidden = true; c.dataset.act = "conn-open"; c.dataset.head = "Apps von devsven.de"; document.body.append(c); c.click(); c.remove(); return; }
     if (a === "dcb-a-open") { S.ab = S.ab === el.dataset.b ? "" : el.dataset.b; return show(); }
@@ -21614,6 +21662,7 @@ const DCB = (() => {
     if (el.dataset.act === "dcb-a-pf") { S.pf = el.value; return show(); }
     if (el.dataset.act === "dcb-r-art") { const v = el.value, p = el.dataset.part, i = +el.dataset.i; readRegel(); if (p === "wenn") S.re.wenn = { art: v }; else S.re[p][i] = { art: v }; return show(); }
     if (el.dataset.act === "dcb-pickg") { S.gid = el.value; return show(); }
+    if (el.id === "dcb-yt-file" && el.files && el.files[0]) { const f = el.files[0]; f.text().then(t => { const ta = $("#dcb-yt-ck"); if (ta) ta.value = t; toast(`${f.name} geladen, jetzt „Cookies speichern“.`, "ok"); }); return; }
     if (el.dataset.act === "dcb-vol") post({ aktion: "steuern", id: S.bot || (cur() || {}).id, was: "lautstaerke", wert: el.value, gid: el.dataset.gid }).then(j => res(j, " "));
   });
   document.addEventListener("input", e => { if (e.target.dataset && e.target.dataset.act === "dcb-vol") { const v = $("#dcb-volv"); if (v) v.textContent = e.target.value + " %"; } });

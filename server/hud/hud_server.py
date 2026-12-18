@@ -74640,15 +74640,15 @@ def _dc_np_view(p: dict) -> dict:
     if not p:
         return {}
     cur = p.get("cur") or {}
-    pos = 0.0
-    if cur and p.get("t0"):
-        pos = (p.get("pause_t") or time.time()) - p["t0"]
+    pos = _dc_pos(p) if cur else 0.0
+    src = p.get("_src")
     return {"titel": cur.get("titel") or "", "url": cur.get("url") or "", "dauer": cur.get("dauer") or 0, "bild": cur.get("bild") or "",
             "von": cur.get("von") or "", "spotify": bool(cur.get("spotify")), "pos": round(max(0.0, pos)), "pause": bool(p.get("pause_t")),
             "lautstaerke": p.get("vol", 60), "wiederholen": p.get("loop") or "aus", "kanal": p.get("kanal_name") or "",
             "warteschlange": [{"titel": t.get("titel") or t.get("suche") or "", "dauer": t.get("dauer") or 0, "von": t.get("von") or "",
                                "spotify": bool(t.get("spotify"))} for t in (p.get("queue") or [])[:100]],
-            "anzahl": len(p.get("queue") or []), "laden": p.get("laden") or None}
+            "anzahl": len(p.get("queue") or []), "laden": p.get("laden") or None,
+            "ton": bool(src and src.frames), "fehler": p.get("fehler") or ""}
 
 
 def _dc_split(text: str, n: int = 1900) -> list[str]:
@@ -74902,10 +74902,24 @@ def _dc_js_runtimes() -> dict:
     try:
         import importlib.util as _iu  # noqa: PLC0415
         need = [p for p, m in (("yt-dlp-ejs", "yt_dlp_ejs"), ("deno", "deno")) if not _iu.find_spec(m)]
-        if need and not _shutil.which("deno"):
+        if _shutil.which("deno") and "deno" in need:
+            need.remove("deno")
+        try:
+            pot_da = bool(_iu.find_spec("yt_dlp_plugins.extractor.getpot_bgutil_http"))
+        except (ImportError, ValueError):
+            pot_da = False
+        if os.environ.get("JARVIS_DC_POT", "1") != "0" and not pot_da:
+            need.append(DC_POT_PAKET)  # PO-Token-Plugin (holt Tokens vom Token-Helfer, siehe _dc_pot_lauf)
+        if need:
             err = _pip_install(*need, timeout=180)
             if err:
-                print(f"[Discord] JS-Laufzeit für YouTube: {err}", flush=True)
+                print(f"[Discord] JS-Laufzeit/PO-Token für YouTube: {err}", flush=True)
+            else:
+                try:  # neu installierte yt-dlp-Plugins beim nächsten YoutubeDL laden
+                    from yt_dlp.globals import all_plugins_loaded as _apl  # noqa: PLC0415
+                    _apl.value = False
+                except Exception:  # noqa: BLE001
+                    pass
         deno = _shutil.which("deno")
         if not deno:
             try:
@@ -74921,7 +74935,107 @@ def _dc_js_runtimes() -> dict:
     except Exception as exc:  # noqa: BLE001
         print(f"[Discord] JS-Laufzeit für YouTube: {exc!r}", flush=True)
     _dc_js["rt"] = rt
+    _dc_pot_starten()
     return rt
+
+
+# PO-Token-Helfer (bgutil, so machen es andere Musik-Bots auf Servern): erzeugt „Proof of Origin“-Tokens, damit YouTube
+# die Rechenzentrums-IP nicht als Bot abweist. Läuft als eigener kleiner Dienst mit Deno auf 127.0.0.1:4416, das
+# yt-dlp-Plugin holt sich dort die Tokens. Alles automatisch: Quellcode laden, Pakete holen, starten, bei Absturz neu starten.
+DC_POT_PAKET = "bgutil-ytdlp-pot-provider"
+DC_POT_PORT = 4416
+DC_POT_QUELLE = "https://codeload.github.com/Brainicism/bgutil-ytdlp-pot-provider/tar.gz/refs/tags/{v}"
+_dc_pot_st: dict = {"gestartet": False, "an": False, "fehler": "", "version": "", "proc": None, "t": 0.0}
+
+
+def _dc_pot_ok() -> bool:
+    try:
+        return httpx.get(f"http://127.0.0.1:{DC_POT_PORT}/ping", timeout=3.0).status_code == 200
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _dc_pot_starten() -> None:
+    if _dc_pot_st["gestartet"] or os.environ.get("JARVIS_DC_POT", "1") == "0":
+        return
+    _dc_pot_st["gestartet"] = True
+    threading.Thread(target=_dc_pot_lauf, daemon=True, name="dc-pot").start()
+
+
+def _dc_pot_einrichten(deno: str) -> Path:
+    """Quellcode des Token-Helfers (passend zur Plugin-Version) laden und die Pakete mit Deno holen. Gibt den Ordner zurück."""
+    import importlib.metadata as _md  # noqa: PLC0415
+    import tarfile  # noqa: PLC0415
+    ver = _md.version(DC_POT_PAKET)
+    _dc_pot_st["version"] = ver
+    basis = DC_DIR / "pot" / ver
+    srv = basis / "server"
+    if (srv / "node_modules" / "bgutils-js").is_dir():
+        return srv
+    basis.mkdir(parents=True, exist_ok=True)
+    r = httpx.get(DC_POT_QUELLE.format(v=ver), timeout=120.0, follow_redirects=True)
+    r.raise_for_status()
+    tgz = basis / "quelle.tar.gz"
+    tgz.write_bytes(r.content)
+    with tarfile.open(tgz, "r:gz") as tar:
+        for m in tar.getmembers():
+            teile = m.name.split("/", 1)
+            if len(teile) < 2 or not teile[1].startswith("server/") or ".." in teile[1] or not (m.isfile() or m.isdir()):
+                continue
+            ziel = basis / teile[1]
+            if m.isdir():
+                ziel.mkdir(parents=True, exist_ok=True)
+                continue
+            ziel.parent.mkdir(parents=True, exist_ok=True)
+            f = tar.extractfile(m)
+            if f:
+                ziel.write_bytes(f.read())
+    tgz.unlink(missing_ok=True)
+    env = {**os.environ, "DENO_DIR": str(DC_DIR / "pot" / "deno-cache"), "NO_COLOR": "1"}
+    x = _subprocess.run([deno, "install", "--allow-scripts=npm:canvas", "--frozen"], cwd=srv, env=env,
+                        capture_output=True, timeout=900)
+    if not (srv / "node_modules" / "bgutils-js").is_dir():
+        raise RuntimeError("Pakete fehlen: " + x.stderr.decode("utf-8", "replace").strip()[-300:])
+    return srv
+
+
+def _dc_pot_lauf() -> None:
+    fehl = 0
+    while True:
+        try:
+            if _dc_pot_ok():
+                _dc_pot_st.update(an=True, fehler="", t=time.time())
+                fehl = 0
+            else:
+                _dc_pot_st["an"] = False
+                deno = ((_dc_js.get("rt") or {}).get("deno") or {}).get("path") or _shutil.which("deno") or ""
+                if not deno:
+                    raise RuntimeError("Deno fehlt (wird mit yt-dlp nachinstalliert)")
+                srv = _dc_pot_einrichten(deno)
+                pr = _dc_pot_st.get("proc")
+                if pr is not None and pr.poll() is None:
+                    pr.kill()
+                log = open(DC_DIR / "pot" / "token-helfer.log", "ab")  # noqa: SIM115 (bleibt offen, solange der Dienst läuft)
+                env = {**os.environ, "DENO_DIR": str(DC_DIR / "pot" / "deno-cache"), "NO_COLOR": "1"}
+                _dc_pot_st["proc"] = _subprocess.Popen(
+                    [deno, "run", "--allow-env", "--allow-net", "--allow-ffi=.", "--allow-read=.", "../src/main.ts",
+                     "--port", str(DC_POT_PORT), "--host", "127.0.0.1"],
+                    cwd=srv / "node_modules", env=env, stdout=log, stderr=_subprocess.STDOUT)
+                for _ in range(90):
+                    time.sleep(1)
+                    if _dc_pot_ok():
+                        break
+                if not _dc_pot_ok():
+                    raise RuntimeError("startet nicht (siehe pot/token-helfer.log)")
+                _dc_pot_st.update(an=True, fehler="", t=time.time())
+                print(f"[Discord] YouTube-Token-Helfer läuft (bgutil {_dc_pot_st['version']}, Port {DC_POT_PORT})", flush=True)
+                fehl = 0
+        except Exception as exc:  # noqa: BLE001
+            fehl += 1
+            _dc_pot_st.update(an=False, fehler=str(exc)[:300] or type(exc).__name__)
+            if fehl in (1, 5):
+                print(f"[Discord] YouTube-Token-Helfer: {_dc_pot_st['fehler']}", flush=True)
+        time.sleep(60 if fehl == 0 else min(1800, 60 * fehl))
 
 
 def _dc_grund(exc: BaseException | str) -> str:
@@ -74929,8 +75043,8 @@ def _dc_grund(exc: BaseException | str) -> str:
     t = _re.sub(r"\x1b\[[0-9;]*m", "", str(exc or "")).strip()
     lo = t.lower()
     if "confirm you" in lo and "bot" in lo or "sign in to confirm" in lo:
-        return ("YouTube blockt den Server (Bot-Prüfung „Sign in to confirm you're not a bot“). Abhilfe: YouTube-Cookies als "
-                f"cookies.txt nach {DC_DIR} legen.")
+        return ("YouTube blockt den Server (Bot-Prüfung „Sign in to confirm you're not a bot“). Abhilfe: in Jarvis am PC einmal bei "
+                "YouTube anmelden (Discord-Bots → Bot-Server → YouTube → „Bei YouTube anmelden“), Jarvis holt die Cookies selbst.")
     if "requested format is not available" in lo or "javascript runtime" in lo or "n challenge" in lo or "only images are available" in lo:
         return "YouTube liefert keine Tonspur (JS-Laufzeit Deno/yt-dlp-ejs fehlt oder yt-dlp ist veraltet)."
     if "ffmpeg" in lo and ("not found" in lo or "no such file" in lo or "fehlt" in lo):
@@ -74943,7 +75057,8 @@ def _dc_grund(exc: BaseException | str) -> str:
         return "Video nicht verfügbar (privat, gelöscht oder im Land gesperrt)."
     if "yt-dlp ließ sich nicht installieren" in lo:
         return t[:200]
-    if "timed out" in lo or "timeout" in lo or "name resolution" in lo or "getaddrinfo" in lo:
+    if "timed out" in lo or "timeout" in lo or "name resolution" in lo or "getaddrinfo" in lo or "connection refused" in lo \
+            or "connection reset" in lo or "network is unreachable" in lo or ("connection to tcp://" in lo and "failed" in lo):
         return "Keine Verbindung zur Quelle (Zeitüberschreitung/Netz)."
     t = _re.sub(r"^(?:ERROR:\s*)?(?:\[[^\]]+\]\s*(?:[\w-]+:\s*)?)?", "", t)
     return t[:200] or "unbekannter Fehler"
@@ -74955,10 +75070,12 @@ class _DcNichtAbspielbar(RuntimeError):
         self.grund = grund
 
 
-def _dc_ytdlp_info(src: str, flat: bool = False) -> dict:
+def _dc_ytdlp_info(src: str, flat: bool = False, fehler_ueberspringen: bool = False, clients: list | None = None) -> dict:
     yt = _fx_ytdlp()
     opts = {"format": "bestaudio/best", "quiet": True, "no_warnings": True, "noprogress": True, "socket_timeout": 20,
-            "noplaylist": not flat, "default_search": "ytsearch"}
+            "noplaylist": not flat, "default_search": "ytsearch", "ignoreerrors": fehler_ueberspringen}
+    if clients:
+        opts["extractor_args"] = {"youtube": {"player_client": list(clients)}}
     rt = _dc_js_runtimes()
     if rt:
         opts["js_runtimes"] = rt
@@ -75180,31 +75297,183 @@ async def _dc_resolve(query: str, von: str = "", quelle: str = "") -> tuple[list
     return [t], q
 
 
+# YouTube sperrt Rechenzentrums-IPs („Sign in to confirm you're not a bot“). Dann ohne Handarbeit weiter:
+# 1) andere YouTube-Clients (der zuletzt erfolgreiche zuerst), 2) Invidious-Spiegel, die den Ton selbst weiterreichen
+# (local=true, die Server-IP spricht nie mit YouTube), 3) SoundCloud (ohne DRM-Treffer).
+DC_YT_CLIENTS = (("tv", "web_safari"), ("mweb",), ("android_vr",), ("tv_simply",), ("web_embedded",))
+DC_INV_LISTE = "https://api.invidious.io/instances.json?sort_by=health"
+DC_INV_FEST = ("https://inv.nadeko.net", "https://invidious.nerdvpn.de", "https://yewtu.be", "https://invidious.f5.si")  # Ersatz, falls die Liste fehlt
+_dc_yt: dict = {"client": None, "inv": [], "inv_t": 0.0, "inv_gut": ""}
+_DC_YT_ID = _re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/|embed/)|youtu\.be/|music\.youtube\.com/watch\?(?:.*&)?v=)([\w-]{11})")
+
+
+def _dc_yt_gesperrt(exc) -> bool:
+    lo = str(exc or "").lower()
+    return ("confirm you" in lo or "not a bot" in lo or "sign in" in lo or "http error 403" in lo or "http error 429" in lo
+            or "requested format is not available" in lo or "po token" in lo or "unavailable" in lo and "youtube" in lo)
+
+
+def _dc_info_aus(info: dict, s: str, t: dict) -> dict | None:
+    if info.get("entries"):
+        info = next((e for e in info["entries"] if e), None) or {}
+    if not info.get("url"):
+        return None
+    return {"stream": info["url"], "headers": info.get("http_headers") or {}, "titel": info.get("title") or t.get("titel") or "",
+            "dauer": info.get("duration") or t.get("dauer") or 0, "url": info.get("webpage_url") or s,
+            "bild": info.get("thumbnail") or t.get("bild") or "", "live": bool(info.get("is_live"))}
+
+
+def _dc_inv_instanzen() -> list:
+    if _dc_yt["inv"] and time.time() - _dc_yt["inv_t"] < 3600:
+        liste = list(_dc_yt["inv"])
+    else:
+        liste = []
+        try:
+            rows = httpx.get(DC_INV_LISTE, timeout=10.0, headers={"User-Agent": "Mozilla/5.0"}).json()
+            for row in rows if isinstance(rows, list) else []:
+                d = row[1] if isinstance(row, list) and len(row) > 1 and isinstance(row[1], dict) else {}
+                if d.get("api") and d.get("type") == "https" and d.get("uri"):
+                    liste.append(str(d["uri"]).rstrip("/"))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Invidious-Liste: {exc!r}", flush=True)
+        liste = liste or list(DC_INV_FEST)
+        _dc_yt.update(inv=liste, inv_t=time.time())
+    gut = _dc_yt.get("inv_gut")
+    if gut in liste:
+        liste.remove(gut)
+        liste.insert(0, gut)
+    return liste
+
+
+def _dc_invidious(s: str, t: dict) -> dict | None:
+    m = _DC_YT_ID.search(s or "")
+    vid, q = (m.group(1) if m else ""), ("" if m else (t.get("suche") or t.get("titel") or ""))
+    if not vid and not q:
+        return None
+    for inst in _dc_inv_instanzen()[:6]:
+        try:
+            with httpx.Client(timeout=8.0, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"}) as c:
+                v = vid
+                if not v:
+                    items = [x for x in (c.get(inst + "/api/v1/search", params={"q": q, "type": "video"}).json() or [])
+                             if isinstance(x, dict) and x.get("videoId")]
+                    if not items:
+                        continue
+                    v = items[0]["videoId"]
+                j = c.get(f"{inst}/api/v1/videos/{v}", params={"local": "true"}).json()
+                fm = [f for f in (j.get("adaptiveFormats") or []) if str(f.get("type", "")).startswith("audio/") and f.get("url")]
+                if not fm:
+                    continue
+                fm.sort(key=lambda f: int(f.get("bitrate") or 0), reverse=True)
+                u = str(fm[0]["url"])
+                if u.startswith("/"):
+                    u = inst + u
+                if c.get(u, headers={"Range": "bytes=0-1"}).status_code >= 400:  # liefert der Spiegel wirklich Ton?
+                    continue
+                _dc_yt["inv_gut"] = inst
+                print(f"[Discord] YouTube über Spiegel {inst}: {j.get('title') or v}", flush=True)
+                bild = next((b.get("url") for b in (j.get("videoThumbnails") or []) if b.get("quality") in ("high", "medium")), "") or ""
+                return {"stream": u, "headers": {}, "titel": j.get("title") or t.get("titel") or "", "dauer": j.get("lengthSeconds") or t.get("dauer") or 0,
+                        "url": f"https://www.youtube.com/watch?v={v}", "bild": (inst + bild) if bild.startswith("/") else bild or t.get("bild") or "",
+                        "live": bool(j.get("liveNow")), "ueber": inst}
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Spiegel {inst}: {str(exc)[:150]}", flush=True)
+    return None
+
+
+# Heimweg: Home Assistant zuhause holt den Ton über die Heim-IP (die YouTube nicht sperrt) und reicht ihn über Jarvis
+# weiter. Jarvis setzt _dc_heim_fn auf die HA-Brücke, der Bot-Server auf die Brücke zu Jarvis. Fällt HA aus, geht es
+# ohne weiter (Spiegel, SoundCloud).
+_dc_heim_fn = None
+
+
+def _dc_heim(s: str, t: dict) -> dict | None:
+    if not _dc_heim_fn:
+        return None
+    try:
+        r = _dc_heim_fn(s)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Discord] Heimweg über Home Assistant: {str(exc)[:200]}", flush=True)
+        _dc_yt["heim_fehler"] = str(exc)[:200]
+        return None
+    if not r or not r.get("stream"):
+        return None
+    _dc_yt["heim_fehler"] = ""
+    print(f"[Discord] YouTube über Home Assistant zuhause: {r.get('titel') or s}", flush=True)
+    return {"stream": r["stream"], "headers": {}, "titel": r.get("titel") or t.get("titel") or "", "dauer": r.get("dauer") or t.get("dauer") or 0,
+            "url": r.get("url") or s, "bild": r.get("bild") or t.get("bild") or "", "live": bool(r.get("live")),
+            "ueber": "Home Assistant", "heim": s}
+
+
+def _dc_yt_sperre(grund: str) -> None:
+    """YouTube hat geblockt: merken (Anzeige, Hinweis „Cookies abgelaufen?“)."""
+    _dc_yt["sperre"] = {"t": time.time(), "grund": str(grund)[:200], "cookies": (DC_DIR / "cookies.txt").exists(),
+                        "token": bool(_dc_pot_st.get("an"))}
+
+
+def _dc_yt_status() -> dict:
+    ck = DC_DIR / "cookies.txt"
+    sp = _dc_yt.get("sperre") or {}
+    return {"cookies": ck.exists(), "cookies_t": int(ck.stat().st_mtime) if ck.exists() else 0,
+            "token": bool(_dc_pot_st.get("an")), "token_fehler": _dc_pot_st.get("fehler") or "",
+            "client": "/".join(_dc_yt.get("client") or ()), "heim_fehler": _dc_yt.get("heim_fehler") or "",
+            "sperre_t": int(sp.get("t") or 0), "sperre_mit_cookies": bool(sp.get("cookies")), "gut_t": int(_dc_yt.get("gut_t") or 0)}
+
+
+def _dc_yt_umweg(s: str, t: dict) -> dict | None:
+    """YouTube blockt: andere Clients, dann Home Assistant zuhause, dann Spiegel."""
+    reihe = list(DC_YT_CLIENTS)
+    if _dc_yt.get("client") in reihe:
+        reihe.remove(_dc_yt["client"])
+        reihe.insert(0, _dc_yt["client"])
+    for cl in reihe:
+        try:
+            out = _dc_info_aus(_dc_ytdlp_info(s, clients=list(cl)), s, t)
+            if out:
+                _dc_yt["client"] = cl
+                print(f"[Discord] YouTube über Client {'/'.join(cl)}", flush=True)
+                return out
+        except Exception as exc:  # noqa: BLE001
+            if not _dc_yt_gesperrt(exc):
+                break
+    return _dc_heim(s, t) or _dc_invidious(s, t)
+
+
 def _dc_stream_sync(t: dict) -> dict:
-    """Stream-Adresse holen. Suche: YouTube, sonst SoundCloud. Direkte Audio-Adressen (Radio) gehen ohne yt-dlp."""
+    """Stream-Adresse holen. Suche: YouTube (bei Sperre andere Wege), sonst SoundCloud. Direkte Audio-Adressen (Radio) gehen ohne yt-dlp."""
     src = t.get("url") or ""
     if src and t.get("direkt"):
         return {"stream": src, "headers": {}, "titel": t.get("titel") or src, "dauer": 0, "url": src, "bild": t.get("bild") or "", "live": True}
     if src and _re.search(r"\.(mp3|aac|ogg|opus|m3u8?|pls|flac|wav)(\?|$)|/(stream|listen|live)\b|icecast|shoutcast|radio", src, _re.I) \
             and not _re.search(r"youtu|soundcloud|bandcamp|twitch|vimeo", src, _re.I):
         return {"stream": src, "headers": {}, "titel": t.get("titel") or src.rsplit("/", 1)[-1], "dauer": 0, "url": src}
-    tries = [("", src)] if src else [("YouTube", f"ytsearch1:{t.get('suche')}"), ("SoundCloud", f"scsearch1:{t.get('suche')}")]
+    tries = [("", src)] if src else [("YouTube", f"ytsearch1:{t.get('suche')}"), ("SoundCloud", f"scsearch5:{t.get('suche')}")]
     if not src and t.get("nur"):
         tries = [x for x in tries if x[0].lower() == t["nur"]]
     gruende = []
     for wo, s in tries:
+        ist_yt = wo == "YouTube" or bool(_re.search(r"youtu\.?be", s, _re.I))
         try:
-            info = _dc_ytdlp_info(s)
-            if info.get("entries"):
-                info = next((e for e in info["entries"] if e), None) or {}
-            if info.get("url"):
-                return {"stream": info["url"], "headers": info.get("http_headers") or {}, "titel": info.get("title") or t.get("titel") or "",
-                        "dauer": info.get("duration") or t.get("dauer") or 0, "url": info.get("webpage_url") or s,
-                        "bild": info.get("thumbnail") or t.get("bild") or "", "live": bool(info.get("is_live"))}
+            # SoundCloud: viele Treffer sind DRM-geschützt (Go+) -> bis zu 5 Treffer, gesperrte überspringen
+            info = _dc_ytdlp_info(s, fehler_ueberspringen=s.startswith("scsearch"),
+                                  clients=list(_dc_yt["client"]) if ist_yt and _dc_yt.get("client") else None)
+            if s.startswith("scsearch") and "entries" in info and not any(info["entries"] or []):
+                raise RuntimeError("keine frei abspielbare Version (Treffer sind DRM-geschützt oder fehlen)")
+            out = _dc_info_aus(info, s, t)
+            if out:
+                if ist_yt:
+                    _dc_yt["gut_t"] = time.time()
+                return out
             g = "nichts gefunden" if not info else "keine Stream-Adresse"
         except Exception as exc:  # noqa: BLE001
             print(f"[Discord] yt-dlp {wo or 'Link'}: {str(exc)[:300]}", flush=True)
             g = _dc_grund(exc)
+            if ist_yt and _dc_yt_gesperrt(exc):
+                _dc_yt_sperre(g)
+                out = _dc_yt_umweg(s, t)
+                if out:
+                    return out
+                g += " Andere YouTube-Zugänge, Home Assistant und Spiegel gingen auch nicht."
         gruende.append(f"{wo}: {g}" if wo else g)
     raise _DcNichtAbspielbar(t.get("titel") or t.get("suche") or src, "; ".join(gruende))
 
@@ -75220,25 +75489,321 @@ def _dc_p(bid: str, gid: int) -> dict:
     return p
 
 
-def _dc_source(discord, info: dict, vol: int, start: float = 0.0):
+# Ton-Wächter: Der Player zählt die Ton-Frames, die wirklich an Discord gehen (20 ms je Frame). Die Position im Fenster
+# kommt daraus (nicht aus der Uhr), und nach DC_TON_PRUEF_S Sekunden ohne Frame gibt es einen Grund statt Stille.
+DC_TON_PRUEF_S = 8.0
+_DC_ZKL: dict = {}
+
+
+def _dc_zaehler_kl(discord):
+    kl = _DC_ZKL.get("k")
+    if kl is None:
+        class _DcZaehler(discord.AudioSource):
+            def __init__(self, inner, start: float, log_pfad, logf, proc=None):
+                self.inner, self.start, self.frames, self.log_pfad, self.logf, self.proc = inner, start, 0, log_pfad, logf, proc
+
+            def read(self) -> bytes:
+                d = self.inner.read()
+                if d:
+                    self.frames += 1
+                return d
+
+            def is_opus(self) -> bool:
+                return self.inner.is_opus()
+
+            @property
+            def volume(self):  # nur wenn die innere Quelle Lautstärke kann (PCMVolumeTransformer)
+                return self.inner.volume
+
+            @volume.setter
+            def volume(self, v):
+                self.inner.volume = v
+
+            def cleanup(self) -> None:
+                try:
+                    self.inner.cleanup()
+                finally:
+                    if self.proc and self.proc.poll() is None:
+                        try:
+                            self.proc.kill()
+                        except Exception:  # noqa: BLE001
+                            pass
+                    try:
+                        self.logf.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+        kl = _DC_ZKL["k"] = _DcZaehler
+    return kl
+
+
+def _dc_pos(p: dict) -> float:
+    """Wiedergabe-Position in Sekunden: aus den gesendeten Ton-Frames, sonst aus der Uhr."""
+    src = p.get("_src")
+    if src is not None and p.get("_src_gen") == p.get("gen"):
+        return src.start + src.frames * 0.02
+    if p.get("t0"):
+        return max(0.0, (p.get("pause_t") or time.time()) - p["t0"])
+    return 0.0
+
+
+def _dc_ff_log(src) -> str:
+    """Letzte Zeilen, die ffmpeg/yt-dlp für diese Wiedergabe geschrieben haben."""
+    try:
+        src.logf.flush()
+        t = Path(src.log_pfad).read_text(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return ""
+    zeilen = [z.strip() for z in t.splitlines() if z.strip()]
+    return " | ".join(zeilen[-4:])[:600]
+
+
+def _dc_source(discord, info: dict, vol: int, start: float = 0.0, key: str = "x"):
     ff = _ffmpeg() or "ffmpeg"
-    hdr = "".join(f"{k}: {v}\r\n" for k, v in (info.get("headers") or {}).items() if k.lower() in ("user-agent", "referer", "cookie", "origin"))
-    before = "-nostdin -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
-    if start > 1:
-        before += f" -ss {start:.1f}"
-    if hdr:
-        before += ' -headers "' + hdr.replace('"', "") + '"'
+    DC_DIR.mkdir(parents=True, exist_ok=True)
+    log_pfad = DC_DIR / f"ton-{_re.sub(r'[^0-9A-Za-z_-]', '', key)[:60] or 'x'}.log"
+    logf = open(log_pfad, "wb")  # noqa: SIM115 (schließt der Zähler)
     v = max(0, min(200, int(vol))) / 100
     try:
         if not discord.opus.is_loaded():
             discord.opus._load_default()
     except Exception:  # noqa: BLE001
         pass
+    proc = None
+    if info.get("pipe"):  # Ersatzweg: yt-dlp lädt selbst (Header, Cookies, JS-Laufzeit) und reicht den Ton an ffmpeg weiter
+        cmd = [_sys.executable, "-m", "yt_dlp", "-q", "--no-warnings", "--no-playlist", "-f", "bestaudio/best", "-o", "-"]
+        ck = DC_DIR / "cookies.txt"
+        if ck.exists():
+            cmd += ["--cookies", str(ck)]
+        for name, o in (_dc_js_runtimes() or {}).items():
+            cmd += ["--js-runtimes", f"{name}:{o.get('path')}" if o.get("path") else name]
+        proc = _subprocess.Popen(cmd + [info["pipe"]], stdout=_subprocess.PIPE, stderr=logf)
+        quelle, pipe = proc.stdout, True
+        before = "-hide_banner -loglevel warning"
+        ss = f" -ss {start:.1f}" if start > 1 else ""
+    else:
+        hdr = "".join(f"{k}: {v_}\r\n" for k, v_ in (info.get("headers") or {}).items() if k.lower() in ("user-agent", "referer", "cookie", "origin"))
+        before = "-nostdin -hide_banner -loglevel warning"
+        if str(info["stream"]).lower().startswith("http"):
+            before += " -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
+        if start > 1:
+            before += f" -ss {start:.1f}"
+        if hdr:
+            before += ' -headers "' + hdr.replace('"', "") + '"'
+        quelle, pipe, ss = info["stream"], False, ""
     if discord.opus.is_loaded():  # Lautstärke live ändern
-        src = discord.FFmpegPCMAudio(info["stream"], executable=ff, before_options=before, options="-vn")
-        return discord.PCMVolumeTransformer(src, volume=v)
-    # Ohne libopus: ffmpeg kodiert selbst (Lautstärke per Filter, Änderung startet an gleicher Stelle neu)
-    return discord.FFmpegOpusAudio(info["stream"], executable=ff, before_options=before, options=f"-vn -af volume={v:.2f}", bitrate=128)
+        inner = discord.PCMVolumeTransformer(discord.FFmpegPCMAudio(quelle, executable=ff, pipe=pipe, before_options=before,
+                                                                    options="-vn" + ss, stderr=logf), volume=v)
+    else:  # Ohne libopus: ffmpeg kodiert selbst (Lautstärke per Filter, Änderung startet an gleicher Stelle neu)
+        inner = discord.FFmpegOpusAudio(quelle, executable=ff, pipe=pipe, before_options=before,
+                                        options=f"-vn{ss} -af volume={v:.2f}", bitrate=128, stderr=logf)
+    return _dc_zaehler_kl(discord)(inner, start, log_pfad, logf, proc)
+
+
+class _DcKeinZutritt(RuntimeError):
+    """Discord lässt den Bot nicht in den Sprachkanal (Rechte, voll, Timeout, keine Bestätigung). Nicht sofort neu versuchen."""
+
+
+def _dc_kanal_hindernis(ch) -> str:
+    """Gründe, aus denen Discord den Beitritt stillschweigend ignoriert (dann kommt nur eine Zeitüberschreitung)."""
+    me = getattr(ch.guild, "me", None)
+    if not me:
+        return ""
+    try:
+        perms = ch.permissions_for(me)
+        if not perms.view_channel or not perms.connect:
+            fehlt = "Kanal ansehen" if not perms.view_channel else "Verbinden"
+            return (f"Dem Bot fehlt im Sprachkanal „{ch.name}“ das Recht „{fehlt}“. In Discord: Kanal bearbeiten → Berechtigungen → "
+                    f"Rolle des Bots → „Kanal ansehen“, „Verbinden“ und „Sprechen“ erlauben.")
+        lim = int(getattr(ch, "user_limit", 0) or 0)
+        if lim and len(getattr(ch, "members", []) or []) >= lim and not perms.move_members:
+            return f"Der Sprachkanal „{ch.name}“ ist voll ({lim} Plätze). Platz frei machen oder das Limit erhöhen."
+        if callable(getattr(me, "is_timed_out", None)) and me.is_timed_out():
+            return "Der Bot ist auf diesem Server gerade stummgeschaltet (Timeout). In Discord den Timeout aufheben."
+    except Exception:  # noqa: BLE001
+        return ""
+    return ""
+
+
+async def _dc_rechte_reparieren(ch) -> bool:
+    """Sven (18.12.): „Mach das selbst“. Fehlt dem Bot im Sprachkanal „Kanal ansehen“/„Verbinden“, gibt er sie sich selbst
+    (wenn er Rechte verwalten darf), sonst ein anderer eigener Bot im selben Server, der das darf. Nur Lese-/Sprechrechte
+    für genau diesen Bot in genau diesem Kanal."""
+    me = getattr(getattr(ch, "guild", None), "me", None)
+    me_id = getattr(me, "id", None)
+    if me is None or me_id is None:
+        return False
+    helfer = [ch]
+    for r in list(_dc_run.values()):
+        cl = r.get("client")
+        if not cl or getattr(getattr(cl, "user", None), "id", None) == me_id:
+            continue
+        try:
+            c2 = cl.get_channel(ch.id)
+        except Exception:  # noqa: BLE001
+            c2 = None
+        if c2 is not None:
+            helfer.append(c2)
+    for c in helfer:
+        try:
+            p = c.permissions_for(c.guild.me)
+            if not (p.manage_roles or p.administrator):
+                continue
+            ziel = c.guild.get_member(me_id) or await c.guild.fetch_member(me_id)
+            await c.set_permissions(ziel, view_channel=True, connect=True, speak=True,
+                                    reason="Jarvis: Bot braucht Zugang zu seinem Sprachkanal")
+            wer = "selbst" if c is ch else f"über {getattr(c.guild.me, 'display_name', 'anderen Bot')}"
+            print(f"[Discord] Rechte im Sprachkanal „{ch.name}“ für {getattr(me, 'display_name', 'Bot')} gesetzt ({wer}).", flush=True)
+            event(f"Discord: {getattr(me, 'display_name', 'Bot')} hat jetzt „Verbinden“ im Kanal {ch.name} ({wer})")
+            await asyncio.sleep(1.0)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Rechte setzen in „{ch.name}“: {str(exc)[:150]}", flush=True)
+    return False
+
+
+async def _dc_verbinden(ch):
+    """In den Sprachkanal: Verbindung, die nur noch halb da ist (Kanal gesetzt, aber nicht verbunden), erst ganz trennen.
+    Sonst hängt move_to() in denselben Kanal bis zur Zeitüberschreitung (TimeoutError im 24/7-Kanal)."""
+    _dc_voice_log()
+    vc = ch.guild.voice_client
+    if vc and vc.is_connected():
+        if vc.channel and vc.channel.id != ch.id:
+            await vc.move_to(ch)
+        return vc
+    grund = _dc_kanal_hindernis(ch)
+    if grund and "Recht" in grund and await _dc_rechte_reparieren(ch):
+        grund = _dc_kanal_hindernis(ch)
+    if grund:
+        raise _DcKeinZutritt(grund)
+    me = getattr(ch.guild, "me", None)
+    if vc:
+        try:
+            await vc.disconnect(force=True)
+        except Exception:  # noqa: BLE001
+            pass
+        await asyncio.sleep(1.0)
+    elif me is not None and getattr(getattr(me, "voice", None), "channel", None) is not None:
+        # Discord führt den Bot noch im Kanal (alter Prozess, Neustart, Update): erst abmelden, sonst bestätigt Discord den Beitritt nicht
+        try:
+            await ch.guild.change_voice_state(channel=None)
+        except Exception:  # noqa: BLE001
+            pass
+        await asyncio.sleep(1.5)
+    t0 = time.time()
+    try:
+        return await ch.connect(self_deaf=True, timeout=30.0)
+    except asyncio.TimeoutError:
+        if float(_dc_js.get("v_ok") or 0) >= t0:
+            raise  # Discord hat bestätigt, danach hing es (Sprachserver/UDP)
+        try:
+            await ch.guild.change_voice_state(channel=None)
+        except Exception:  # noqa: BLE001
+            pass
+        lat = ""
+        try:
+            l_ = float(ch.guild._state._get_client().latency)
+            lat = " Die Verbindung des Bots zu Discord ist gestört (keine Herzschläge)." if l_ != l_ or l_ > 5 else ""
+        except Exception:  # noqa: BLE001
+            pass
+        raise _DcKeinZutritt(f"Discord hat den Beitritt in „{ch.name}“ nicht bestätigt.{lat} Meist fehlen dem Bot dort Rechte "
+                             "(„Kanal ansehen“, „Verbinden“) oder der Kanal ist gesperrt.") from None
+
+
+def _dc_vgrund(exc: BaseException) -> str:
+    if isinstance(exc, _DcKeinZutritt):
+        return str(exc)
+    if isinstance(exc, asyncio.TimeoutError):
+        return ("Zeitüberschreitung beim Sprachserver: Discord hat den Beitritt bestätigt, aber der Sprachserver antwortet nicht "
+                "(UDP gesperrt? Firewall des Servers muss ausgehendes UDP erlauben). Genaueres in den Zeilen [Discord-Ton].")
+    return str(exc)[:200] or repr(exc)
+
+
+def _dc_voice_log() -> None:
+    """Meldungen der Sprachverbindung von discord.py (Schließ-Codes, Wiederverbinden) in der Konsole zeigen."""
+    if _dc_js.get("vlog"):
+        return
+    _dc_js["vlog"] = True
+    import logging as _logging  # noqa: PLC0415
+    hd = _logging.StreamHandler(_sys.stdout)
+    hd.setFormatter(_logging.Formatter("[Discord-Ton] %(message)s"))
+
+    def _merken(rec) -> bool:  # „Voice handshake complete“: Discord hat den Beitritt bestätigt (sonst: Rechte/Gateway)
+        if "handshake complete" in str(getattr(rec, "msg", "")):
+            _dc_js["v_ok"] = time.time()
+        return True
+
+    hd.addFilter(_merken)
+    for name in ("discord.voice_state", "discord.voice_client", "discord.player"):
+        lg = _logging.getLogger(name)
+        lg.setLevel(_logging.INFO)
+        lg.addHandler(hd)
+        lg.propagate = False
+
+
+def _dc_sprech_hinweis(g, ch) -> str:
+    """Discord-seitige Gründe, warum man den Bot nicht hört (Recht „Sprechen“, Server-Stumm, Stage-Zuhörer)."""
+    me = getattr(g, "me", None)
+    if not me or not ch:
+        return ""
+    try:
+        perms = ch.permissions_for(me)
+        if not perms.speak:
+            return (f"Mir fehlt im Sprachkanal „{ch.name}“ das Recht „Sprechen“. In Discord: Kanal → Kanal bearbeiten → "
+                    "Berechtigungen → Rolle des Bots → „Sprechen“ erlauben.")
+    except Exception:  # noqa: BLE001
+        pass
+    vs = getattr(me, "voice", None)
+    if vs and getattr(vs, "mute", False):
+        return "Ich bin auf dem Server stummgeschaltet. In Discord: Rechtsklick auf den Bot → „Server-Stummschaltung“ aufheben."
+    if vs and getattr(vs, "suppress", False):
+        return f"„{ch.name}“ ist eine Stage und ich bin nur Zuhörer. In Discord: den Bot zum Sprecher machen."
+    return ""
+
+
+async def _dc_sprechen_lassen(g, ch) -> None:
+    """In einer Stage selbst Sprecher werden (geht, wenn der Bot „Mitglieder stummschalten“ darf)."""
+    me = getattr(g, "me", None)
+    vs = getattr(me, "voice", None) if me else None
+    if vs and getattr(vs, "suppress", False):
+        try:
+            await me.edit(suppress=False)
+        except Exception:  # noqa: BLE001
+            try:
+                await me.request_to_speak()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+async def _dc_ton_waechter(p: dict, gen: int, src, info: dict, versuch: int) -> None:
+    await asyncio.sleep(DC_TON_PRUEF_S)
+    if p.get("gen") != gen or p.get("pause_t"):
+        return
+    cl = (_dc_run.get(p["bid"]) or {}).get("client")
+    g = cl.get_guild(p["gid"]) if cl else None
+    vc = g.voice_client if g else None
+    if not vc or not vc.is_connected() or vc.is_paused():
+        return
+    cur = p.get("cur") or {}
+    titel = cur.get("titel") or cur.get("suche") or "dieser Titel"
+    if not src.frames:
+        log = _dc_ff_log(src)
+        print(f"[Discord] Kein Ton nach {DC_TON_PRUEF_S:.0f} s ({titel}): {log or 'ffmpeg meldet nichts'}", flush=True)
+        seite = cur.get("url") or ""
+        if versuch == 0 and seite.startswith("http") and not info.get("live") and not cur.get("direkt") and not info.get("ueber"):
+            await _dc_say(p, f"🔇 Bei „{titel}“ kommt kein Ton an, ich versuche es auf einem anderen Weg …")
+            await _dc_start_source(p, vc, {**info, "pipe": seite}, src.start, versuch=1)
+            return
+        grund = _dc_grund(log) if log else "ffmpeg bekommt keine Daten von der Quelle."
+        p["fehler"] = f"Kein Ton: {grund}"
+        await _dc_say(p, f"🔇 Kein Ton bei „{titel}“ – Grund: {grund} Ich nehme den nächsten Titel.")
+        p["_skip"] = True
+        vc.stop()  # after() startet den nächsten Titel
+        return
+    hin = _dc_sprech_hinweis(g, vc.channel)
+    if hin:
+        p["fehler"] = hin
+        print(f"[Discord] Ton läuft, aber: {hin}", flush=True)
+        await _dc_say(p, f"🔇 {hin}")
 
 
 async def _dc_play_next(p: dict, nachricht: bool = True) -> None:
@@ -75295,7 +75860,7 @@ async def _dc_play_next(p: dict, nachricht: bool = True) -> None:
         await _dc_say(p, "Warteschlange ist leer. Sag `/play` für mehr Musik.")
 
 
-async def _dc_start_source(p: dict, vc, info: dict, start: float) -> None:
+async def _dc_start_source(p: dict, vc, info: dict, start: float, versuch: int = 0) -> None:
     discord = _dc_lib()
     p["gen"] += 1
     gen = p["gen"]
@@ -75311,7 +75876,16 @@ async def _dc_start_source(p: dict, vc, info: dict, start: float) -> None:
         p["gen"] += 1  # altes after() soll nichts mehr starten
         gen = p["gen"]
         vc.stop()
-    vc.play(_dc_source(discord, info, p["vol"], start), after=_after)
+    if info.get("heim"):
+        if info.get("_benutzt"):
+            neu = await asyncio.to_thread(_dc_heim, info["heim"], {})
+            if neu:
+                info["stream"] = neu["stream"]
+        info["_benutzt"] = True
+    src = _dc_source(discord, info, p["vol"], start, key=f"{p['bid']}-{p['gid']}")
+    p["_src"], p["_src_gen"] = src, gen
+    vc.play(src, after=_after)
+    asyncio.ensure_future(_dc_ton_waechter(p, gen, src, info, versuch))
 
 
 async def _dc_say(p: dict, text: str):
@@ -75516,13 +76090,13 @@ async def dc_play(query: str, bot: str = "", server: str = "", kanal: str = "", 
     if not tracks:
         return {"fehler": f"Zu „{query}“ habe ich nichts gefunden."}
     try:
-        vc = g.voice_client
-        if vc and vc.channel and vc.channel.id != ch.id:
-            await vc.move_to(ch)
-        elif not vc or not vc.is_connected():
-            vc = await ch.connect(self_deaf=True, timeout=20.0)
+        vc = await _dc_verbinden(ch)
     except Exception as exc:  # noqa: BLE001
-        return {"fehler": f"Ich komme nicht in den Sprachkanal „{ch.name}“: {str(exc)[:200]}"}
+        return {"fehler": f"Ich komme nicht in den Sprachkanal „{ch.name}“: {_dc_vgrund(exc)}"}
+    await _dc_sprechen_lassen(g, ch)
+    hin = _dc_sprech_hinweis(g, ch)
+    if hin:
+        return {"fehler": hin}
     p = _dc_p(b["id"], g.id)
     p["kanal_name"] = ch.name
     rest = merker.get("rest")
@@ -75640,7 +76214,7 @@ async def dc_control(bot: str, aktion: str, wert: float | None = None, gid: int 
         if hasattr(src, "volume"):
             src.volume = p["vol"] / 100
         elif p.get("cur") and p["cur"].get("_info") and not p["cur"]["_info"].get("live"):
-            pos = (p.get("pause_t") or time.time()) - p["t0"]
+            pos = _dc_pos(p)
             await _dc_start_source(p, vc, p["cur"]["_info"], pos)
         return {"ok": True, "meldung": f"Lautstärke {p['vol']} %.", "lautstaerke": p["vol"]}
     if a in ("zufall", "shuffle", "mischen"):
@@ -75684,7 +76258,7 @@ async def dc_control(bot: str, aktion: str, wert: float | None = None, gid: int 
         info = cur.get("_info") or {}
         if not cur or info.get("live"):
             return {"fehler": "Bei diesem Titel kann ich nicht spulen."}
-        pos = (p.get("pause_t") or time.time()) - p["t0"]
+        pos = _dc_pos(p)
         neu = max(0.0, pos + float(wert or 0))
         if cur.get("dauer"):
             neu = min(neu, max(0.0, float(cur["dauer"]) - 2))
@@ -76340,21 +76914,31 @@ async def _dc_bleiben(bid: str, warten: float = 0.0) -> None:
     lock = _dc_bleiben_lock.setdefault(b["id"], asyncio.Lock())
     if lock.locked():
         return
+    rz = _dc_run[b["id"]]
+    fz = rz.get("bleiben_fehler") or {}
+    if fz and time.time() < fz.get("bis", 0):
+        return  # nach Fehlschlag warten (wird länger: 1, 2, 4 … bis 15 Minuten)
     async with lock:
         vc = ch.guild.voice_client
         try:
             if vc and vc.channel and vc.channel.id == ch.id and vc.is_connected():
                 return
-            if vc and vc.channel:
+            if vc and vc.channel and vc.is_connected():
                 p = _dc_player.get((b["id"], ch.guild.id)) or {}
                 if p.get("cur") and (vc.is_playing() or vc.is_paused()):
                     return  # spielt gerade woanders: nach der Musik zurück
-                await vc.move_to(ch)
-            else:
-                await ch.connect(self_deaf=True, timeout=20.0)
+            await _dc_verbinden(ch)
+            rz.pop("bleiben_fehler", None)
             event(f"Discord: {b.get('name')} ist im 24/7-Kanal {ch.name}")
         except Exception as exc:  # noqa: BLE001
-            print(f"[Discord] 24/7-Kanal: {exc!r}", flush=True)
+            g = _dc_vgrund(exc)
+            n = int(fz.get("n") or 0) + 1
+            rz["bleiben_fehler"] = {"n": n, "grund": g, "t": time.time(), "bis": time.time() + min(900, 60 * 2 ** (n - 1))}
+            if g != fz.get("grund") or n in (1, 5) or n % 10 == 0:
+                print(f"[Discord] 24/7-Kanal {b.get('name')} › {ch.name}: {g}"
+                      + (f" (Versuch {n}, nächster in {int(min(900, 60 * 2 ** (n - 1)) / 60)} min)" if n > 1 else ""), flush=True)
+                if g != fz.get("grund"):
+                    event(f"Discord: {b.get('name')} kommt nicht in den 24/7-Kanal {ch.name}: {g[:160]}")
 
 
 async def dc_beitreten(bot: str, kanal: str) -> dict:
@@ -76364,15 +76948,10 @@ async def dc_beitreten(bot: str, kanal: str) -> dict:
     ch = _dc_voice_by_id(cl, kanal)
     if not ch:
         return {"fehler": "Sprachkanal nicht gefunden."}
-    vc = ch.guild.voice_client
     try:
-        if vc and vc.channel:
-            if vc.channel.id != ch.id:
-                await vc.move_to(ch)
-        else:
-            await ch.connect(self_deaf=True, timeout=20.0)
+        await _dc_verbinden(ch)
     except Exception as exc:  # noqa: BLE001
-        return {"fehler": f"Ich komme nicht in „{ch.name}“: {str(exc)[:160]}"}
+        return {"fehler": f"Ich komme nicht in „{ch.name}“: {_dc_vgrund(exc)}"}
     p = _dc_player.get((b["id"], ch.guild.id))
     if p:
         p["kanal_name"] = ch.name
@@ -76689,18 +77268,39 @@ async def dc_dsv_sync() -> dict:
         await dc_start(bid)
     for c in j.get("befehle") or []:
         if isinstance(c, dict):
-            _dc_sync["erledigt"].append({"id": c.get("id"), **(await _dc_befehl(c))})
+            _dc_sync["erledigt"].append({"id": c.get("id"), **(await _dc_befehl_kurz(c))})
     try:
         await _dc_auto_rollen()
     except Exception as exc:  # noqa: BLE001
         print(f"[Discord] Rollen: {exc!r}", flush=True)
     for b in _dc_bots():
         if _dc_status(b["id"]) == "online":
-            await _dc_bleiben(b["id"])
+            asyncio.create_task(_dc_bleiben(b["id"]))  # nicht warten: Sprachverbindung darf den Abgleich nicht aufhalten
             if time.time() - float((_dc_run.get(b["id"]) or {}).get("profil_t") or 0) > 300:  # Banner/Info alle 5 Min neu lesen
                 asyncio.create_task(_dc_profil_lesen(b["id"]))
     await _dca_sync_rein(j, raus)
     return {"ok": True, "bots": len(_dc_bots()), "befehle": len(j.get("befehle") or [])}
+
+
+DC_BEFEHL_WARTEN = 8.0
+
+
+async def _dc_befehl_kurz(c: dict) -> dict:
+    """Befehl von devsven.de: höchstens DC_BEFEHL_WARTEN Sekunden warten, dann im Hintergrund weiterlaufen lassen.
+    Abspielen kann dauern (YouTube-Umwege, Sprachverbindung) und darf den Abgleich nicht blockieren."""
+    task = asyncio.ensure_future(_dc_befehl(c))
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=DC_BEFEHL_WARTEN)
+    except asyncio.TimeoutError:
+        def _fertig(t):
+            try:
+                r = t.result()
+                if isinstance(r, dict) and r.get("fehler"):
+                    print(f"[Discord] Befehl {c.get('aktion') or c.get('was') or ''}: {r['fehler']}", flush=True)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Discord] Befehl im Hintergrund: {exc!r}", flush=True)
+        task.add_done_callback(_fertig)
+        return {"ok": True, "meldung": "Läuft, das dauert einen Moment."}
 
 
 async def _dc_befehl(c: dict) -> dict:
@@ -77536,11 +78136,17 @@ async def _dc_startup() -> None:
 
 @app.on_event("shutdown")
 async def _dc_shutdown() -> None:
-    for bid in list(_dc_run):
+    pr = _dc_pot_st.get("proc")
+    if pr is not None and pr.poll() is None:  # Token-Helfer mit beenden
+        pr.kill()
+
+    async def _eins(bid):
         try:
             await asyncio.wait_for(dc_stop(bid), 3)
         except Exception:  # noqa: BLE001
             pass
+
+    await asyncio.gather(*(_eins(bid) for bid in list(_dc_run)))  # alle Bots gleichzeitig, nicht nacheinander
 
 
 # =====================================================================
@@ -83171,7 +83777,7 @@ def dcs_info() -> dict:
     st = _dcs.get("status") or {}
     return {"verbunden": bool(c.get("url") and c.get("key")), "extern": _dc_extern(), "url": c.get("url", ""),
             "online": _dcs.get("online"), "fehler": _dcs.get("fehler", ""), "t": _dcs.get("t", 0), "ping": _dcs.get("ping", 0),
-            "version": st.get("version", ""), "umgezogen": _kv_get("dcs_umgezogen", 0) or 0}
+            "version": st.get("version", ""), "umgezogen": _kv_get("dcs_umgezogen", 0) or 0, "youtube": ytc_info()}
 
 
 async def _dcs_weiter(request: Request, path: str) -> Response:
@@ -83363,7 +83969,9 @@ async def dcs_post(request: Request):
         d = {}
     a = str(d.get("aktion") or "status")
     fn = {"verbinden": lambda: dcs_verbinden(d.get("url", ""), d.get("schluessel", "")), "umziehen": dcs_umziehen,
-          "zurueckholen": dcs_zurueckholen, "trennen": dcs_trennen, "status": dcs_status}.get(a)
+          "zurueckholen": dcs_zurueckholen, "trennen": dcs_trennen, "status": dcs_status, "youtube": ytc_status_text,
+          "yt_cookies": lambda: ytc_setzen_async(str(d.get("text") or ""), "Jarvis"), "yt_cookies_weg": ytc_loeschen,
+          "yt_ha": ytc_von_ha, "yt_login": lambda: ytc_anmelden_start(_device_id(request))}.get(a)
     if not fn:
         return JSONResponse({"fehler": "Unbekannte Aktion."})
     r = await fn()
@@ -83372,8 +83980,10 @@ async def dcs_post(request: Request):
 
 
 @_tool("discord_server", "Bot-Server der Discord-Bots (eigene AMP-Instanz): status | verbinden (url, schluessel) | umziehen (Bots von Jarvis auf "
-       "den Bot-Server) | zurueckholen (Bots wieder in Jarvis) | trennen",
-       {"was": ("text", False, "status|verbinden|umziehen|zurueckholen|trennen"), "url": ("text", False, "Adresse des Bot-Servers"),
+       "den Bot-Server) | zurueckholen (Bots wieder in Jarvis) | trennen | youtube (Stand YouTube-Zugang: Token-Helfer, Cookies, "
+       "Home Assistant) | cookies_von_ha (YouTube-Cookies jetzt aus Home Assistant holen) | youtube_anmelden (am PC öffnet sich die "
+       "YouTube-Anmeldung, nach dem Anmelden holt Jarvis die Cookies selbst)",
+       {"was": ("text", False, "status|verbinden|umziehen|zurueckholen|trennen|youtube|cookies_von_ha|youtube_anmelden"), "url": ("text", False, "Adresse des Bot-Servers"),
         "schluessel": ("text", False, "Schlüssel aus der AMP-Konsole")}, "kritisch", group=_DCG)
 async def _t_dcs(a, ctx):
     w = str(a.get("was") or "status").lower()
@@ -83385,10 +83995,16 @@ async def _t_dcs(a, ctx):
         return await dcs_zurueckholen()
     if w == "trennen":
         return await dcs_trennen()
+    if w in ("youtube", "yt", "cookies"):
+        return await ytc_status_text()
+    if w in ("cookies_von_ha", "yt_ha"):
+        return await ytc_von_ha()
+    if w in ("youtube_anmelden", "yt_login", "anmelden"):
+        return await ytc_anmelden_start(ctx.get("dev", "") if isinstance(ctx, dict) else "")
     return await dcs_status()
 
 
-TOOLS["discord_server"]["lesen_wenn"] = lambda a: str(a.get("was") or "status").lower() == "status"
+TOOLS["discord_server"]["lesen_wenn"] = lambda a: str(a.get("was") or "status").lower() in ("status", "youtube", "yt", "cookies")
 TOOLS["discord_server"]["ask"] = lambda a: {"umziehen": "Discord-Bots auf den Bot-Server umziehen? Jarvis stoppt dann seine eigenen Bots.",
                                             "zurueckholen": "Discord-Bots zurück in Jarvis holen? Auf dem Bot-Server werden sie gestoppt."}.get(
     str(a.get("was") or "").lower(), f"Bot-Server: {a.get('was')}")
@@ -83400,6 +84016,15 @@ def _dcs_nl(text: str) -> dict | None:
     t = str(text or "")
     um = _re.search(r"\b(?:umzieh\w*|umzug|zieh\w*\b.*\bum|auslager\w*|lager\w*\b.*\baus|verschieb\w*)\b", t, _re.I)
     zu = _re.search(r"\bzur(?:ü|ue)ck\s*hol\w*|\bhol\w*\b.*\bzur(?:ü|ue)ck\b", t, _re.I)
+    yt = _re.search(r"\byoutube[-\s]?(?:cookies?|zugang|sperre|status|stand|anmeldung|login)\b|\bcookies?\b.*\byoutube\b|\byoutube\b.*\bcookies?\b"
+                    r"|\b(?:meld\w*|logg?\w*)\b.*\byoutube\b.*\b(?:musik[-\s]?bots?|discord)\b.*\b(?:an|ein)\b"
+                    r"|\b(?:meld\w*|logg?\w*)\b.*\byoutube\b.*\b(?:an|ein)\b.*\b(?:musik[-\s]?bots?|discord)", t, _re.I)
+    if yt and not _DCS_NL.search(t):
+        if _re.search(r"\b(?:home\s*assistant|ha)\b", t, _re.I) and _re.search(r"\bhol\w*|lad\w*|übernimm|uebernimm", t, _re.I):
+            return {"tool": ("discord_server", {"was": "cookies_von_ha"})}
+        if _re.search(r"\banmeld\w*|\bmeld\w*\b.*\ban\b|\blogin\b|\beinlogg\w*|\berneuer\w*", t, _re.I):
+            return {"tool": ("discord_server", {"was": "youtube_anmelden"})}
+        return {"tool": ("discord_server", {"was": "youtube"})}
     if not _DCS_NL.search(t) and not (_re.search(r"\bdiscord[-\s]?bots?\b", t, _re.I) and (um or zu)):
         return None
     if zu:
@@ -83410,6 +84035,12 @@ def _dcs_nl(text: str) -> dict | None:
                    r"(?:.*?\b(?:schlüssel|schluessel|key)\s*[:=]?\s*(?P<key>\S{16,}))?", t, _re.I)
     if m:
         return {"tool": ("discord_server", {"was": "verbinden", "url": m.group("url"), "schluessel": m.group("key") or ""})}
+    if _re.search(r"\byoutube[-\s]?(?:cookies?|zugang|sperre|status|stand)\b|\bcookies?\b", t, _re.I):
+        if _re.search(r"\b(?:home\s*assistant|ha)\b", t, _re.I) and _re.search(r"\bhol\w*|lad\w*|übernimm|uebernimm", t, _re.I):
+            return {"tool": ("discord_server", {"was": "cookies_von_ha"})}
+        if _re.search(r"\banmeld\w*|\bmeld\w*\b.*\ban\b|\blogin\b|\beinlogg\w*|\berneuer\w*", t, _re.I):
+            return {"tool": ("discord_server", {"was": "youtube_anmelden"})}
+        return {"tool": ("discord_server", {"was": "youtube"})}
     if _re.search(r"\b(?:öffne|zeig\w*)\b", t, _re.I):
         return {"tool": ("discord_zeigen", {"tab": "server"})}
     return {"tool": ("discord_server", {"was": "status"})}
@@ -83438,7 +84069,16 @@ async def dcs_bruecke(request: Request):
     if art == "ping":
         if isinstance(d.get("status"), dict):
             _dcs["status"] = {**(_dcs.get("status") or {}), **d["status"]}
-        return JSONResponse({"ok": True, "extern": _dc_extern()})
+        out = {"ok": True, "extern": _dc_extern()}
+        ck = _ytc_text()
+        if ck and str(d.get("yt_hash") or "") != _ytc_hash(ck):  # Bot-Server (auch neu aufgesetzt) bekommt die Cookies
+            out.update(yt_cookies=ck, yt_hash=_ytc_hash(ck))
+        return JSONResponse(out)
+    if art == "heim_ton":
+        try:
+            return JSONResponse({"ok": True, **(await heim_ton_job(str(d.get("quelle") or "")[:500]))})
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"fehler": str(exc)[:200] or type(exc).__name__})
     if art == "ki":
         msgs = [m for m in (d.get("messages") or []) if isinstance(m, dict)][-30:]
         a = await ai_chat(msgs, int(d.get("max_tokens") or 600), float(d.get("temperature") or 0.6))
@@ -83521,6 +84161,481 @@ async def _dcs_startup() -> None:
     if IS_PC or os.environ.get("JARVIS_DISCORD_OFF"):
         return
     asyncio.create_task(_dcs_loop())
+
+
+# ============================================================================
+# YouTube-Zugang für die Musik-Bots (18.12.2026, Sven: „Das darf nie passieren, auch wenn ich den Server neu aufsetze
+# oder neue Bots anlege“, „ausfallsicher, auch wenn HA ausfällt“). Stufen, fällt eine aus, greift die nächste:
+# 1) PO-Token-Helfer auf jedem Server (automatisch, siehe _dc_pot_lauf) + YouTube-Cookies (einmal hinterlegen),
+# 2) andere YouTube-Clients, 3) Heimweg: Home Assistant zuhause holt den Ton über die Heim-IP, 4) Spiegel, 5) SoundCloud.
+# Cookies: einmal in Jarvis (Fenster Discord-Bots → Bot-Server) oder als /config/youtube_cookies.txt in Home Assistant.
+# Jarvis speichert sie (secrets „youtube_cookies“), schreibt sie nach DC_DIR/cookies.txt und gibt sie jedem Bot-Server beim
+# Abgleich mit (auch einem neu aufgesetzten). Der Bot-Server behält seine Kopie, wenn Jarvis oder HA ausfallen.
+# ============================================================================
+YTC_SECRET = "youtube_cookies"
+YTC_HA_DATEI = "youtube_cookies.txt"
+HEIM_TIMEOUT = 45.0
+_heim: dict = {"loop": None, "jobs": {}}
+
+
+def _ytc_text() -> str:
+    return str(_secrets_load().get(YTC_SECRET) or "")
+
+
+def _ytc_hash(t: str) -> str:
+    return _hashlib.sha256((t or "").encode("utf-8")).hexdigest()[:16] if t else ""
+
+
+def ytc_pruefen(text: str) -> tuple[str, str]:
+    """Cookies (Netscape-Format oder JSON-Export einer Browser-Erweiterung) prüfen -> (Netscape-Text, Fehler)."""
+    t = str(text or "").strip().lstrip("\ufeff")
+    if not t:
+        return "", "Keine Cookies eingefügt."
+    zeilen = []
+    if t[:1] in "[{":
+        try:
+            j = _json.loads(t)
+        except ValueError:
+            return "", "Das ist kein gültiger Cookie-Export (weder cookies.txt noch JSON)."
+        for c in (j.get("cookies") if isinstance(j, dict) else j) or []:
+            if not isinstance(c, dict) or not c.get("name") or not c.get("domain"):
+                continue
+            dom = str(c["domain"])
+            ab = int(float(c.get("expirationDate") or c.get("expires") or 0) or 0)
+            zeilen.append("\t".join([dom, "TRUE" if dom.startswith(".") else "FALSE", str(c.get("path") or "/"),
+                                     "TRUE" if c.get("secure") else "FALSE", str(max(0, ab)), str(c["name"]), str(c.get("value") or "")]))
+    else:
+        for z in t.replace("\r", "").split("\n"):
+            if z.startswith("#HttpOnly_"):
+                z = z[len("#HttpOnly_"):]
+            elif not z.strip() or z.startswith("#"):
+                continue
+            teile = z.split("\t")
+            if len(teile) == 7:
+                zeilen.append(z)
+    yt = [z for z in zeilen if _re.search(r"(^|\.)(youtube|google)\.com\t", z.split("\t", 1)[0] + "\t")]
+    if not yt:
+        return "", ("Keine YouTube-Cookies gefunden. Bitte im Browser auf youtube.com angemeldet exportieren "
+                    "(Erweiterung „Get cookies.txt LOCALLY“, Format Netscape).")
+    namen = {z.split("\t")[5] for z in yt}
+    if not namen & {"SID", "__Secure-1PSID", "__Secure-3PSID", "LOGIN_INFO", "SAPISID"}:
+        return "", "Die Cookies sind nicht angemeldet (Anmelde-Cookies fehlen). Bitte erst bei YouTube anmelden, dann exportieren."
+    return "# Netscape HTTP Cookie File\n# Jarvis: YouTube-Cookies für die Musik-Bots\n" + "\n".join(yt) + "\n", ""
+
+
+def ytc_lokal_schreiben() -> None:
+    """Gespeicherte Cookies für die eigenen Bots in Jarvis bereitlegen (nach Neuinstallation wieder da)."""
+    t = _ytc_text()
+    ck = DC_DIR / "cookies.txt"
+    try:
+        if t and (not ck.exists() or _kv_get("ytc_lokal", "") != _ytc_hash(t)):
+            DC_DIR.mkdir(parents=True, exist_ok=True)
+            ck.write_text(t, encoding="utf-8")
+            _kv_set("ytc_lokal", _ytc_hash(t))
+    except OSError as exc:
+        print(f"[Discord] YouTube-Cookies schreiben: {exc!r}", flush=True)
+
+
+def ytc_setzen(text: str, quelle: str) -> dict:
+    t, err = ytc_pruefen(text)
+    if err:
+        return {"fehler": err}
+    s = _secrets_load()
+    if s.get(YTC_SECRET) == t:
+        return {"ok": True, "meldung": "Die YouTube-Cookies sind schon hinterlegt.", "neu": False}
+    s[YTC_SECRET] = t
+    _secrets_save(s)
+    _kv_set("ytc_info", {"t": time.time(), "quelle": quelle, "n": t.count("\n") - 2})
+    _kv_set("ytc_push_t", 0)
+    ytc_lokal_schreiben()
+    event(f"YouTube-Cookies für die Musik-Bots hinterlegt ({quelle})")
+    return {"ok": True, "neu": True, "meldung": "YouTube-Cookies gespeichert. Jarvis und jeder Bot-Server nutzen sie ab sofort "
+                                                 "(der Bot-Server holt sie sich beim nächsten Abgleich, spätestens in einer Minute)."}
+
+
+async def ytc_setzen_async(text: str, quelle: str) -> dict:
+    return ytc_setzen(text, quelle)
+
+
+async def ytc_loeschen() -> dict:
+    s = _secrets_load()
+    s.pop(YTC_SECRET, None)
+    _secrets_save(s)
+    _kv_set("ytc_info", {})
+    (DC_DIR / "cookies.txt").unlink(missing_ok=True)
+    return {"ok": True, "meldung": "YouTube-Cookies in Jarvis gelöscht. Der Bot-Server behält seine Kopie, bis neue kommen."}
+
+
+def ytc_info() -> dict:
+    i = _kv_get("ytc_info", {}) or {}
+    bot = ((_dcs.get("status") or {}).get("yt") or {}) if _dc_extern() else {}
+    try:
+        lokal = _dc_yt_status()
+    except Exception:  # noqa: BLE001
+        lokal = {}
+    return {"cookies": bool(_ytc_text()), "t": i.get("t", 0), "quelle": i.get("quelle", ""), "ha": bool(_esp_ha_list()),
+            "ha_datei": _kv_get("ytc_ha_da", None), "bot": bot, "lokal": lokal, "extern": _dc_extern()}
+
+
+async def ytc_status_text() -> dict:
+    i = ytc_info()
+    st = i["bot"] if i["extern"] else i["lokal"]
+    teile = [f"Token-Helfer {'läuft' if st.get('token') else 'läuft nicht' + (' (' + st['token_fehler'][:80] + ')' if st.get('token_fehler') else '')}",
+             f"Cookies {'hinterlegt (' + (i['quelle'] or 'Jarvis') + ')' if i['cookies'] else 'fehlen'}",
+             f"Home Assistant {'verbunden' if i['ha'] else 'nicht verbunden'}"]
+    if st.get("sperre_t") and st.get("sperre_t", 0) > st.get("gut_t", 0):
+        teile.append("YouTube hat zuletzt geblockt" + (" (trotz Cookies, bitte neue hinterlegen)" if st.get("sperre_mit_cookies") else ""))
+    return {"ok": True, "meldung": "YouTube für die Musik-Bots: " + ", ".join(teile) + ".", "youtube": i}
+
+
+async def ytc_von_ha() -> dict:
+    """Cookies aus Home Assistant (/config/youtube_cookies.txt) holen."""
+    has = _esp_ha_list()
+    if not has:
+        return {"fehler": "Home Assistant ist gerade nicht mit Jarvis verbunden."}
+    for k in has:
+        try:
+            r = await pc_call("", "yt_cookies", {"hash": _kv_get("ytc_ha_hash", "") or ""}, timeout=20.0, target=k)
+        except Exception as exc:  # noqa: BLE001
+            r = {"fehler": str(exc)}
+        if r.get("fehler"):
+            if "kennt den Auftrag" in str(r["fehler"]):
+                return {"fehler": "Die Jarvis-Integration in Home Assistant ist zu alt. Bitte aktualisieren (HACS → Jarvis → Update) und HA neu starten."}
+            continue
+        _kv_set("ytc_ha_da", bool(r.get("da")))
+        if not r.get("da"):
+            return {"fehler": f"In Home Assistant liegt keine {YTC_HA_DATEI} im Ordner /config."}
+        if not r.get("text"):
+            return {"ok": True, "meldung": "Die Cookies aus Home Assistant sind schon übernommen."}
+        out = ytc_setzen(str(r["text"]), "Home Assistant")
+        if out.get("ok"):
+            _kv_set("ytc_ha_hash", str(r.get("hash") or ""))
+        return out
+    return {"fehler": "Home Assistant hat nicht geantwortet."}
+
+
+# ---------------- YouTube-Anmeldung am PC: Sven meldet sich nur an, Jarvis holt die Cookies selbst ----------------
+# Sven (18.12.): „Öffne die Seite selbst, da wo du die Datei dann auch zugreifen kannst, sodass ich mich nur anmelden muss.“
+# Am PC startet Jarvis Chrome/Edge mit eigenem Profil (DATA_DIR/youtube-anmeldung) und Fernsteuerungs-Port nur auf 127.0.0.1,
+# wartet, bis die Anmelde-Cookies da sind, liest sie über die DevTools-Schnittstelle (Storage.getCookies) und schließt das Fenster.
+# Das Profil bleibt: später erneuert Jarvis die Cookies unsichtbar (still=True, ohne Fenster), solange die Anmeldung gilt.
+YTL_URL = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F"
+YTL_LOGIN = {"LOGIN_INFO", "__Secure-3PSID", "__Secure-1PSID", "SID"}
+
+
+def _ytl_browser() -> str:
+    if os.name == "nt":
+        pf = [os.environ.get(k, "") for k in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
+        for base in pf:
+            for rel in (r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe",
+                        r"BraveSoftware\Brave-Browser\Application\brave.exe"):
+                if base and Path(base, rel).is_file():
+                    return str(Path(base, rel))
+        return ""
+    for n in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"):
+        if _shutil.which(n):
+            return _shutil.which(n)
+    mac = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    return mac if Path(mac).exists() else ""
+
+
+def _ytl_cookies(port: int) -> list:
+    try:
+        from websockets.sync.client import connect as _ws  # noqa: PLC0415
+    except ImportError:
+        _pip_install("websockets", timeout=180)
+        from websockets.sync.client import connect as _ws  # noqa: PLC0415
+    ws_url = httpx.get(f"http://127.0.0.1:{port}/json/version", timeout=3.0).json()["webSocketDebuggerUrl"]
+    with _ws(ws_url, open_timeout=5, max_size=None) as ws:
+        ws.send(_json.dumps({"id": 1, "method": "Storage.getCookies"}))
+        for _ in range(50):
+            m = _json.loads(ws.recv(timeout=10))
+            if m.get("id") == 1:
+                return (m.get("result") or {}).get("cookies") or []
+    return []
+
+
+def _ytl_schliessen(port: int, proc) -> None:
+    try:
+        from websockets.sync.client import connect as _ws  # noqa: PLC0415
+        ws_url = httpx.get(f"http://127.0.0.1:{port}/json/version", timeout=3.0).json()["webSocketDebuggerUrl"]
+        with _ws(ws_url, open_timeout=5) as ws:
+            ws.send(_json.dumps({"id": 2, "method": "Browser.close"}))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        proc.wait(timeout=8)
+    except Exception:  # noqa: BLE001
+        proc.kill()
+
+
+def _ytl_netscape(cookies: list) -> str:
+    z = []
+    for c in cookies:
+        dom = str(c.get("domain") or "")
+        if not _re.search(r"(^|\.)(youtube|google)\.com$", dom):
+            continue
+        ab = int(float(c.get("expires") or 0)) if float(c.get("expires") or 0) > 0 else 0
+        z.append("\t".join([dom, "TRUE" if dom.startswith(".") else "FALSE", str(c.get("path") or "/"),
+                             "TRUE" if c.get("secure") else "FALSE", str(ab), str(c.get("name") or ""), str(c.get("value") or "")]))
+    return "# Netscape HTTP Cookie File\n" + "\n".join(z) + "\n"
+
+
+def _ytl_pc_login(a: dict) -> dict:
+    """Läuft am PC (im HUD-Server dort)."""
+    import socket as _socket  # noqa: PLC0415
+    exe = _ytl_browser()
+    if not exe:
+        return {"fehler": "Auf diesem PC habe ich weder Chrome noch Edge gefunden."}
+    still = bool(a.get("still"))
+    prof = DATA_DIR / "youtube-anmeldung"
+    prof.mkdir(parents=True, exist_ok=True)
+    with _socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        port = so.getsockname()[1]
+    cmd = [exe, f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1", f"--user-data-dir={prof}",
+           "--no-first-run", "--no-default-browser-check", "--disable-sync"]
+    cmd += ["--headless=new", "https://www.youtube.com/"] if still else ["--new-window", YTL_URL]
+    proc = _subprocess.Popen(cmd, stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL)
+    ende = time.time() + (45 if still else float(a.get("warten") or 600))
+    gesehen = False
+    try:
+        while time.time() < ende:
+            time.sleep(2 if not still else 3)
+            if proc.poll() is not None:
+                return {"fehler": "Das Anmeldefenster wurde geschlossen, bevor die Anmeldung fertig war."}
+            try:
+                ck = _ytl_cookies(port)
+            except Exception:  # noqa: BLE001 (Browser startet noch)
+                continue
+            yt = {c.get("name") for c in ck if str(c.get("domain") or "").endswith("youtube.com")}
+            if "LOGIN_INFO" in yt or (yt & YTL_LOGIN and gesehen):
+                time.sleep(2)  # YouTube setzt nach der Weiterleitung noch ein paar Cookies
+                return {"ok": True, "text": _ytl_netscape(_ytl_cookies(port))}
+            gesehen = bool(yt & YTL_LOGIN)
+        return {"fehler": "Nicht angemeldet." if still else "Keine Anmeldung innerhalb von 10 Minuten."}
+    finally:
+        _ytl_schliessen(port, proc)
+
+
+_ytl_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, args: dict):  # noqa: F811 - am PC: YouTube-Anmeldung für die Musik-Bots
+    if action == "yt_login":
+        return _ytl_pc_login(args)
+    return _ytl_prev_pc_do(action, args)
+
+
+async def ytc_anmelden(dev: str = "", still: bool = False) -> dict:
+    """Server: Anmeldung am PC anstoßen, Cookies übernehmen."""
+    try:
+        r = await pc_call(dev, "yt_login", {"still": still}, timeout=75.0 if still else 660.0)
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": f"{exc}. Öffne Jarvis am PC, dann geht die YouTube-Anmeldung dort auf." if "kein Jarvis-HUD" in str(exc) else str(exc)}
+    if r.get("fehler") or not r.get("text"):
+        return {"fehler": r.get("fehler") or "Keine Cookies bekommen."}
+    out = ytc_setzen(str(r["text"]), "Anmeldung am PC")
+    if out.get("ok") and not still:
+        out["meldung"] = "Angemeldet. Die YouTube-Cookies sind gespeichert, alle Musik-Bots nutzen sie ab sofort."
+    return out
+
+
+_ytl_lauf: dict = {"task": None}
+
+
+async def ytc_anmelden_start(dev: str = "") -> dict:
+    """Anmeldung im Hintergrund (Fenster bleibt bis 10 Minuten offen), Ergebnis kommt als Push."""
+    t = _ytl_lauf.get("task")
+    if t and not t.done():
+        return {"ok": True, "meldung": "Die YouTube-Anmeldung am PC ist schon offen."}
+    if not _pc_target(dev):
+        return {"fehler": "Am PC läuft Jarvis gerade nicht. Am Handy geht es auch: Jarvis-App → Discord-Bots → Bot-Server → YouTube → „Bei YouTube anmelden (hier am Handy)“."}
+
+    async def lauf():
+        r = await ytc_anmelden(dev)
+        push_app(r.get("meldung") if r.get("ok") else f"YouTube-Anmeldung: {r.get('fehler')}", "Discord-Musik", kind="discord")
+
+    _ytl_lauf["task"] = asyncio.get_running_loop().create_task(lauf())
+    return {"ok": True, "meldung": "Am PC öffnet sich die YouTube-Anmeldung. Melde dich dort an, den Rest mache ich selbst."}
+
+
+# ---------------- Heimweg: Ton über Home Assistant zuhause ----------------
+def _heim_weg(tok: str) -> None:
+    _heim["jobs"].pop(tok, None)
+    PUBLIC_PATHS.discard(f"/j/heim/strom/{tok}")
+
+
+async def heim_ton_job(quelle: str) -> dict:
+    """HA zuhause holt den YouTube-Ton und lädt ihn zu /j/heim/daten/<tok> hoch, der Bot liest /j/heim/strom/<tok>."""
+    if not quelle:
+        raise RuntimeError("Keine Quelle")
+    for k, j in list(_heim["jobs"].items()):
+        if time.time() - j["t"] > 1800 or (j["ende"] and time.time() - j["t"] > 60):
+            _heim_weg(k)
+    has = _esp_ha_list()
+    if not has:
+        raise RuntimeError("Home Assistant ist nicht mit Jarvis verbunden")
+    tok = _secrets.token_hex(16)
+    _heim["jobs"][tok] = {"q": asyncio.Queue(maxsize=512), "t": time.time(), "ende": False, "leser": False}
+    PUBLIC_PATHS.add(f"/j/heim/strom/{tok}")
+    try:
+        r = await pc_call("", "yt_ton", {"quelle": quelle, "job": tok}, timeout=HEIM_TIMEOUT, target=has[0])
+    except Exception:
+        _heim_weg(tok)
+        raise
+    if not isinstance(r, dict) or r.get("fehler"):
+        _heim_weg(tok)
+        f = str((r or {}).get("fehler") or "keine Antwort")
+        raise RuntimeError("Integration in Home Assistant zu alt (bitte aktualisieren)" if "kennt den Auftrag" in f else f)
+    return {"pfad": f"/j/heim/strom/{tok}", **{k: r.get(k) for k in ("titel", "dauer", "bild", "url", "live")}}
+
+
+@app.post("/j/heim/daten/{tok}")
+async def heim_daten(tok: str, request: Request):
+    job = _heim["jobs"].get(tok)
+    if not job:
+        return JSONResponse({"fehler": "Unbekannter Auftrag"}, status_code=404)
+    try:
+        async for chunk in request.stream():
+            if job["ende"]:
+                break
+            if chunk:
+                await asyncio.wait_for(job["q"].put(chunk), 120)
+    except (asyncio.TimeoutError, Exception) as exc:  # noqa: BLE001
+        print(f"[Discord] Heimweg: Daten {type(exc).__name__}", flush=True)
+    finally:
+        try:
+            job["q"].put_nowait(None)
+        except asyncio.QueueFull:
+            job["ende"] = True
+    return JSONResponse({"ok": True})
+
+
+@app.get("/j/heim/strom/{tok}")
+async def heim_strom(tok: str):
+    job = _heim["jobs"].get(tok)
+    if not job or job["leser"]:
+        return Response("Unbekannt", status_code=404)
+    job["leser"] = True
+
+    async def gen():
+        try:
+            while not job["ende"] or not job["q"].empty():
+                try:
+                    c = await asyncio.wait_for(job["q"].get(), 60)
+                except asyncio.TimeoutError:
+                    break
+                if c is None:
+                    break
+                yield c
+        finally:
+            job["ende"] = True
+            PUBLIC_PATHS.discard(f"/j/heim/strom/{tok}")
+
+    return StreamingResponse(gen(), media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
+
+def _heim_dc_holen(quelle: str) -> dict | None:
+    """Für die eigenen Bots in Jarvis (läuft im Hilfs-Thread von _dc_stream_sync)."""
+    loop = _heim.get("loop")
+    if not loop or not _esp_ha_list():
+        return None
+    r = asyncio.run_coroutine_threadsafe(heim_ton_job(quelle), loop).result(HEIM_TIMEOUT + 5)
+    basis = f"{'https' if os.environ.get('JARVIS_HUD_CERT') else 'http'}://127.0.0.1:{PORT}"
+    return {**r, "stream": basis + r["pfad"]}
+
+
+_dc_heim_fn = _heim_dc_holen
+
+
+HA_INTEG_MIN = (1, 4, 0)  # Jarvis-Integration in HA: ab hier yt_cookies/yt_ton (Heimweg)
+
+
+def _ver_tupel(v: str) -> tuple:
+    return tuple(int(x) for x in _re.findall(r"\d+", str(v or ""))[:3]) or (0,)
+
+
+async def ha_integration_aktualisieren() -> dict:
+    """Sven (18.12.): „Mach das selbst“. Ist die Jarvis-Integration in HA älter als nötig: HACS-Update installieren, HA neu starten.
+    Höchstens einmal am Tag, mit Push."""
+    alt = ""
+    for k in _esp_ha_list():
+        v = str(((_devices.get(k) or {}).get("stats") or {}).get("integration_version") or "")
+        if v and _ver_tupel(v) < HA_INTEG_MIN:
+            alt = v
+    if not alt:
+        return {"ok": True, "meldung": "Die Jarvis-Integration in Home Assistant ist aktuell."}
+    if time.time() - float(_kv_get("ha_integ_upd_t", 0) or 0) < 86400:
+        return {"ok": True, "meldung": f"Integration {alt}: Update wurde heute schon angestoßen."}
+    try:
+        st = await ha_req("GET", "states") or []
+        ent = [x for x in st if str(x.get("entity_id", "")).startswith("update.")
+               and ("Jarvis_AMP" in str((x.get("attributes") or {}).get("release_url") or "")
+                    or str((x.get("attributes") or {}).get("title") or "").strip().lower() == "jarvis")]
+        if not ent:
+            return {"fehler": "In Home Assistant gibt es kein HACS-Update für die Jarvis-Integration."}
+        eid = ent[0]["entity_id"]
+        await ha_req("POST", "services/homeassistant/update_entity", {"entity_id": eid}, timeout=30)
+        await asyncio.sleep(5)
+        x = next((y for y in (await ha_req("GET", f"states/{eid}") or {},)), {})
+        if x.get("state") != "on":
+            return {"ok": True, "meldung": f"HACS kennt das Update für die Jarvis-Integration noch nicht ({alt})."}
+        _kv_set("ha_integ_upd_t", time.time())
+        await ha_req("POST", "services/update/install", {"entity_id": eid}, timeout=180)
+        await asyncio.sleep(10)
+        try:
+            await ha_req("POST", "services/homeassistant/restart", {}, timeout=20)
+        except Exception:  # noqa: BLE001 (HA geht beim Neustart weg)
+            pass
+        push_app(f"Jarvis-Integration in Home Assistant von {alt} aktualisiert, HA startet neu (Heimweg für die Musik-Bots).",
+                 "Home Assistant", kind="sonstiges", quiet=True)
+        return {"ok": True, "meldung": f"Jarvis-Integration aktualisiert ({alt} → neu), Home Assistant startet neu."}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": f"HA-Update ging nicht: {str(exc)[:160]}"}
+
+
+async def _ytc_loop() -> None:
+    await asyncio.sleep(30)
+    n = 0
+    while True:
+        try:
+            ytc_lokal_schreiben()
+            if n % 30 == 5 and _esp_ha_list():  # alle 30 Minuten: Integration in HA alt? selbst aktualisieren
+                r = await ha_integration_aktualisieren()
+                if r.get("fehler"):
+                    print(f"[Discord] {r['fehler']}", flush=True)
+            if n % 10 == 0 and _esp_ha_list():  # alle 10 Minuten: neue Cookies in Home Assistant?
+                r = await ytc_von_ha()
+                if r.get("neu"):
+                    push_app("Neue YouTube-Cookies aus Home Assistant übernommen.", "Discord-Musik", kind="discord", quiet=True)
+            i = ytc_info()
+            st = i["bot"] if i["extern"] else i["lokal"]
+            sp = float(st.get("sperre_t") or 0)
+            if sp > float(st.get("gut_t") or 0) and sp > float(_kv_get("ytc_push_t", 0) or 0) + 86400 and time.time() - sp < 3600:
+                _kv_set("ytc_push_t", time.time())
+                if st.get("sperre_mit_cookies") and _pc_target(""):  # erst still erneuern (Profil am PC ist noch angemeldet)
+                    r = await ytc_anmelden("", still=True)
+                    if r.get("ok"):
+                        print("[Discord] YouTube-Cookies still über den PC erneuert.", flush=True)
+                        st = {}
+                if st.get("sperre_t"):
+                    push_app(("YouTube blockt die Musik-Bots trotz Anmeldung. Sag am PC „Melde YouTube für die Musik-Bots an“ und melde dich neu an."
+                          if st.get("sperre_mit_cookies") else
+                          "YouTube blockt die Musik-Bots. Sag am PC „Melde YouTube für die Musik-Bots an“ und melde dich einmal an, dann hält es dauerhaft."),
+                         "Discord-Musik", kind="discord")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] YouTube-Zugang: {exc!r}", flush=True)
+        n += 1
+        await asyncio.sleep(60)
+
+
+@app.on_event("startup")
+async def _ytc_startup() -> None:
+    _heim["loop"] = asyncio.get_running_loop()
+    if IS_PC or os.environ.get("JARVIS_DISCORD_OFF"):
+        return
+    asyncio.create_task(_ytc_loop())
 
 
 # ==============================================================
