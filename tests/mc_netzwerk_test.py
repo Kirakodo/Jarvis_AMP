@@ -1,0 +1,372 @@
+"""Minecraft-Netzwerk auf AMP (Attrappe): Proxy (Velocity + Geyser) + Hub + 2 Spiele-Server anlegen, Schlüssel und
+Serverliste, Start/Stop in richtiger Reihenfolge, Server nachinstallieren (frei und aus Vorlage), Vorlage speichern,
+Server entfernen, Hub wechseln, Sprache, Konsole, Fenster-Schnittstelle. Zweiter Lauf: AMP kennt Velocity nicht
+(eigene velocity.jar).
+
+Aufruf: python tests/mc_netzwerk_test.py
+"""
+import asyncio
+import base64
+import os
+import re
+import shutil
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+ROOT = Path(__file__).resolve().parent.parent
+tmp = Path(tempfile.mkdtemp(prefix="hud-mcnetz-"))
+shutil.copy2(ROOT / "server" / "hud" / "hud_server.py", tmp / "hud_server.py")
+(tmp / "autoupdate.flag").write_text("0", encoding="ascii")
+for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_"))]:
+    os.environ.pop(k)
+os.environ.update({"JARVIS_DATA_DIR": str(tmp / "data"), "HF_HUB_OFFLINE": "1"})
+os.chdir(tmp)
+sys.path.insert(0, str(tmp))
+import hud_server as h  # noqa: E402
+
+h._db_init()
+fehler = []
+
+
+def check(ok, msg):
+    print(("ok   " if ok else "FEHL ") + msg)
+    if not ok:
+        fehler.append(msg)
+
+
+# ---------------- AMP-Attrappe ----------------
+class FakeAmp:
+    def __init__(self, velocity=True):
+        self.velocity = velocity
+        self.target = str(uuid.uuid4())
+        self.inst: dict[str, dict] = {}
+        self.files: dict[str, dict[str, bytes]] = {}
+        self.cfg: dict[str, dict[str, str]] = {}
+        self.tpl: list[dict] = []
+        self.calls: list[tuple] = []
+        self.console: list[tuple] = []
+        # eine fremde Instanz, die schon Ports belegt
+        self._add("Jarvis", "Jarvis01", "GenericModule", port=8081, ep=["0.0.0.0:8765"], running=True, app=20)
+
+    def _add(self, fname, iname, module="Minecraft", port=8090, ep=None, running=False, app=0):
+        iid = str(uuid.uuid4())
+        self.inst[iid] = {"InstanceID": iid, "InstanceName": iname, "FriendlyName": fname, "Module": module, "Running": running,
+                          "AppState": app, "Port": port, "ApplicationEndpoints": [{"DisplayName": "Application Address", "Endpoint": e} for e in ep or []],
+                          "IsContainerInstance": True, "ContainerMemoryMB": 0, "UseHostModeNetwork": False, "Metrics": {}}
+        self.files[iid], self.cfg[iid] = {}, {}
+        return iid
+
+    def spec(self, iid):
+        types = {"0": "Vanilla", "5": "Paper", "6": "Purpur", "8": "Spigot"}
+        if self.velocity:
+            types["20"] = "Velocity"
+        else:
+            types["99"] = "Custom JAR"
+        c = self.cfg[iid]
+        S = lambda node, name, typ="text", ev=None, val="": {"Node": node, "Name": name, "InputType": typ, "EnumValues": ev,  # noqa: E731
+                                                             "CurrentValue": c.get(node, val), "Category": "Minecraft:Server"}
+        lst = [S("MinecraftModule.Minecraft.ServerType", "Server Type", "enum", types, "0"),
+               S("MinecraftModule.Minecraft.PortNumber", "Server Port", "number", None, "25565"),
+               S("MinecraftModule.Minecraft.RconPort", "RCON Port", "number", None, "25575"),
+               S("MinecraftModule.Minecraft.QueryPort", "Query Port", "number", None, "25565"),
+               S("MinecraftModule.Game.OnlineMode", "Online Mode", "checkbox", None, "true"),
+               S("MinecraftModule.Java.MaxHeapSizeMB", "Max Java Heap", "number", None, "2048")]
+        if not self.velocity:
+            lst.append(S("MinecraftModule.Minecraft.CustomJar", "Custom Server JAR", "text", None, ""))
+        return {"Minecraft:Server": lst}
+
+    async def call(self, method, args=None, iid="", timeout=30.0):
+        a = args or {}
+        self.calls.append((method, iid, a))
+        m = method
+        if m == "ADSModule/GetInstances":
+            return [{"InstanceId": self.target, "FriendlyName": "Local", "AvailableInstances": list(self.inst.values())}]
+        if m == "Core/GetAPISpec":
+            return {}
+        if m == "ADSModule/CreateInstance":
+            assert a["Module"] == "Minecraft" and a["TargetADSInstance"] == self.target
+            assert re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", a["InstanceName"]), a["InstanceName"]
+            self._add(a["FriendlyName"], a["InstanceName"], port=a["PortNumber"])
+            return {"Status": True}
+        if m == "ADSModule/DeployTemplate":
+            t = next(x for x in self.tpl if x["Id"] == a["TemplateID"])
+            nid = self._add(a["FriendlyName"], "Tpl" + str(len(self.inst)))
+            src = t.get("TemplateInstance")
+            if src in self.files:
+                self.files[nid] = dict(self.files[src])
+                self.cfg[nid] = dict(self.cfg[src])
+            return {"Status": True, "Id": "task"}
+        if m in ("ADSModule/StartInstance", "ADSModule/StopInstance"):
+            i = next(x for x in self.inst.values() if x["InstanceName"] == a["InstanceName"])
+            i["Running"] = m.endswith("StartInstance")
+            return {"Status": True}
+        if m == "ADSModule/DeleteInstance":
+            iid2 = next(k for k, x in self.inst.items() if x["InstanceName"] == a["InstanceName"])
+            del self.inst[iid2]
+            return {"Status": True}
+        if m == "ADSModule/GetInstance":
+            return dict(self.inst[a["InstanceId"]])
+        if m == "ADSModule/UpdateInstanceInfo":
+            i = self.inst[a["InstanceId"]]
+            i["UseHostModeNetwork"] = a.get("UseHostModeNetwork", i["UseHostModeNetwork"])
+            i["ContainerMemoryMB"] = a.get("ContainerMemory", i["ContainerMemoryMB"])
+            return {"Status": True}
+        if m == "ADSModule/GetDeploymentTemplates":
+            return [dict(t) for t in self.tpl]
+        if m == "ADSModule/CreateDeploymentTemplate":
+            self.tpl.append({"Id": len(self.tpl) + 1, "Name": a["Name"], "Description": "", "Module": None, "TemplateInstance": None,
+                             "StartOnBoot": False, "SettingMappings": {}, "Tags": []})
+            return {"Status": True}
+        if m == "ADSModule/UpdateDeploymentTemplate":
+            t = a["templateToUpdate"]
+            for k, x in enumerate(self.tpl):
+                if x["Id"] == t["Id"]:
+                    self.tpl[k] = t
+            return {"Status": True}
+        # ---- Instanz-Aufrufe ----
+        assert iid in self.inst, (method, iid)
+        i = self.inst[iid]
+        if not i["Running"]:
+            raise h.AmpError("Instanz aus")
+        if m == "Core/GetStatus":
+            return {"State": i["AppState"], "Metrics": {}}
+        if m == "Core/GetSettingsSpec":
+            return self.spec(iid)
+        if m == "Core/SetConfig":
+            self.cfg[iid][a["node"]] = a["value"]
+            return {"Status": True}
+        if m == "Core/UpdateApplication":
+            return {"Status": True}
+        if m in ("Core/Start", "Core/Stop", "Core/Restart"):
+            i["AppState"] = 20 if m != "Core/Stop" else 0
+            self.console.append((i["FriendlyName"], m))
+            return {"Status": True}
+        if m == "Core/SendConsoleMessage":
+            self.console.append((i["FriendlyName"], a["message"]))
+            return {}
+        if m == "FileManagerPlugin/CreateDirectory":
+            return {"Status": True}
+        if m == "FileManagerPlugin/WriteFileChunk":
+            d = base64.b64decode(a["Data"])
+            f = self.files[iid]
+            f[a["Filename"]] = (f.get(a["Filename"], b"")[:a["Offset"]] if a["Offset"] else b"") + d
+            return {"Status": True}
+        if m == "FileManagerPlugin/GetFileChunk":
+            if a["Filename"] not in self.files[iid]:
+                return {"Status": False, "Reason": "Datei nicht gefunden"}
+            return {"Base64Data": base64.b64encode(self.files[iid][a["Filename"]]).decode()}
+        raise AssertionError("unerwartet " + method)
+
+    def v(self, iid, node):
+        return next(x["CurrentValue"] for lst in self.spec(iid).values() for x in lst if x["Node"] == node)
+
+    def by_name(self, fname):
+        return next(x for x in self.inst.values() if x["FriendlyName"] == fname)
+
+    def f(self, fname, path):
+        return self.files[self.by_name(fname)["InstanceID"]].get(path, b"").decode()
+
+
+downloads = []
+
+
+async def fake_download(url, max_mb=120):
+    downloads.append(url)
+    return b"JAR" + url.encode(), url.rsplit("/", 1)[-1]
+
+
+async def fake_vel_url():
+    return "https://fill-data.papermc.io/v1/objects/x/velocity-3.4.0.jar"
+
+
+async def no_sleep(_s=0):
+    await asyncio.sleep(0)
+
+
+def setup(velocity=True):
+    amp = FakeAmp(velocity)
+    h.amp_call = amp.call
+    h._amp_cache.update(t=0, list=[], ads=True)
+    h._amp_res_raw.clear()
+    h._kv_set("mc_netze", {})
+    h._mcn_job.update(laeuft=False, titel="")
+    return amp
+
+
+h._secrets_load = lambda: {"amp_url": "https://panel.example.de:8080", "amp_user": "jarvis", "amp_pass": "x"}
+h._mcn_download, h._mcn_velocity_url = fake_download, fake_vel_url
+_real_wait = h._amp_wait_instance
+
+
+async def fast_wait(i, secs=60):
+    try:
+        await h.amp_call("Core/GetStatus", {}, i["id"])
+        return True
+    except h.AmpError:
+        return False
+h._amp_wait_instance = fast_wait
+h.event = lambda msg: None
+
+
+async def wait_job(sec=30):
+    for _ in range(sec * 20):
+        if not h._mcn_job.get("laeuft"):
+            return
+        await asyncio.sleep(0.05)
+    raise TimeoutError(h._mcn_job)
+
+
+async def main():
+    amp = setup(True)
+    # ---------- Sprache: anlegen ----------
+    r = await h.mcn_nl("Bau mir ein Minecraft-Netzwerk")
+    check("läuft" in r, f"„Bau mir ein Minecraft-Netzwerk“ startet den Ablauf ({r[:80]})")
+    await wait_job()
+    check(not h._mcn_job["fehler"], f"Anlegen ohne Fehler ({h._mcn_job['fehler']})")
+    names = sorted(x["FriendlyName"] for x in amp.inst.values() if x["Module"] == "Minecraft")
+    check(names == ["Minecraft Hub", "Minecraft Proxy", "Minecraft Spiel 1", "Minecraft Spiel 2"], f"4 AMP-Instanzen angelegt ({names})")
+    n = h._mcn_get("")
+    pid, hid = n["proxy"]["id"], next(s["id"] for s in n["server"] if s["rolle"] == "hub")
+    check(amp.v(pid, "MinecraftModule.Minecraft.ServerType") == "20", "Proxy: Server-Typ Velocity")
+    check(all(amp.cfg[s["id"]]["MinecraftModule.Minecraft.ServerType"] == "5" for s in n["server"]), "Spiele-Server: Paper")
+    check(amp.v(pid, "MinecraftModule.Minecraft.PortNumber") == "25565", "Proxy auf Port 25565")
+    bports = [int(amp.cfg[s["id"]]["MinecraftModule.Minecraft.PortNumber"]) for s in n["server"]]
+    check(len(set(bports)) == 3 and all(p >= 30066 for p in bports), f"Spiele-Server je eigener interner Port ({bports})")
+    check(all(amp.cfg[s["id"]]["MinecraftModule.Game.OnlineMode"] == "false" for s in n["server"]), "Spiele-Server im Offline-Modus (Proxy prüft)")
+    check(amp.v(pid, "MinecraftModule.Game.OnlineMode") != "false", "Proxy bleibt online")
+    check(all(x["UseHostModeNetwork"] for x in amp.inst.values() if x["Module"] == "Minecraft"), "alle im Host-Netz")
+    check(amp.by_name("Minecraft Proxy")["ContainerMemoryMB"] == 1024 and amp.by_name("Minecraft Spiel 1")["ContainerMemoryMB"] == 3072,
+          "RAM: Proxy 1 GB, Spiel 3 GB")
+    toml = amp.f("Minecraft Proxy", "velocity.toml")
+    check('player-info-forwarding-mode = "modern"' in toml and 'online-mode = true' in toml, "velocity.toml: modern forwarding, online")
+    check('hub = "127.0.0.1:' in toml and 'try = ["hub"]' in toml, "velocity.toml: Hub ist Startserver")
+    check(toml.count('"127.0.0.1:') == 3, "velocity.toml: alle 3 Server eingetragen")
+    sec = amp.f("Minecraft Proxy", "forwarding.secret")
+    check(len(sec) >= 20 and sec == n["secret"], "forwarding.secret geschrieben")
+    pg = amp.f("Minecraft Hub", "config/paper-global.yml")
+    check("velocity:\n    enabled: true" in pg and f"secret: '{sec}'" in pg, "paper-global.yml: Velocity an, gleicher Schlüssel")
+    check("plugins/Geyser-Velocity.jar" in amp.files[pid] and "plugins/floodgate-velocity.jar" in amp.files[pid], "Geyser + Floodgate im Proxy")
+    starts = [x[0] for x in amp.console if x[1] == "Core/Start"]
+    check(starts and starts[-1] == "Minecraft Proxy" and len(starts) == 4, f"Start: Server zuerst, Proxy zuletzt ({starts})")
+    check("panel.example.de:25565" in h._mcn_job["ergebnis"]["meldung"] and "19132" in h._mcn_job["ergebnis"]["meldung"],
+          "Meldung nennt Java- und Bedrock-Adresse")
+
+    # ---------- Status ----------
+    st = await h.mcn_status()
+    check(len(st["netze"]) == 1 and st["netze"][0]["adresse"] == "panel.example.de:25565", "Status mit Adresse")
+    s = await h.mcn_nl("Wie läuft das Minecraft-Netzwerk?")
+    check("4 von 4 laufen" in s, f"Status per Sprache ({s[:80]})")
+
+    # ---------- doppelt anlegen ----------
+    try:
+        await h.mcn_create("Minecraft")
+        check(False, "zweites Netzwerk gleichen Namens abgelehnt")
+    except h.AmpError:
+        check(True, "zweites Netzwerk gleichen Namens abgelehnt")
+
+    # ---------- Stop/Start Reihenfolge ----------
+    amp.console.clear()
+    r = await h.mcn_nl("Stoppe das Minecraft-Netzwerk")
+    await wait_job()
+    stops = [x[0] for x in amp.console if x[1] == "Core/Stop"]
+    check(stops and stops[0] == "Minecraft Proxy" and len(stops) == 4, f"Stop: Proxy zuerst ({stops})")
+    amp.console.clear()
+    await h.mcn_nl("Starte das Minecraft-Netzwerk")
+    await wait_job()
+    starts = [x[0] for x in amp.console if x[1] == "Core/Start"]
+    check(starts and starts[-1] == "Minecraft Proxy", "Start per Sprache: Proxy zuletzt")
+
+    # ---------- Vorlage speichern + daraus nachinstallieren ----------
+    amp.files[amp.by_name("Minecraft Spiel 1")["InstanceID"]]["plugins/Survival.jar"] = b"plugin"
+    r = await h.mcn_nl("Speichere den Server Minecraft Spiel 1 als Vorlage namens Survival")
+    check("Vorlage „Survival“" in r, f"Vorlage per Sprache gespeichert ({r[:80]})")
+    t = amp.tpl[0]
+    check(t["TemplateInstance"] == amp.by_name("Minecraft Spiel 1")["InstanceID"] and t["Module"] == "Minecraft", "Vorlage kopiert die Instanz")
+    r = await h.mcn_nl("Füge den Server Skyblock aus Vorlage Survival zum Minecraft-Netzwerk hinzu")
+    check("läuft" in r, f"Server aus Vorlage per Sprache ({r[:80]})")
+    await wait_job()
+    check(not h._mcn_job["fehler"], f"ohne Fehler ({h._mcn_job['fehler']})")
+    sk = amp.by_name("Minecraft Skyblock")
+    check("plugins/Survival.jar" in amp.files[sk["InstanceID"]], "neuer Server hat die Dateien der Vorlage")
+    toml = amp.f("Minecraft Proxy", "velocity.toml")
+    check('skyblock = "127.0.0.1:' in toml and 'try = ["hub"]' in toml, "Proxy kennt Skyblock, Hub bleibt Start")
+    check(any(c == ("Minecraft Proxy", "velocity reload") for c in amp.console), "Proxy lädt die Serverliste neu")
+    skp = int(amp.cfg[sk["InstanceID"]]["MinecraftModule.Minecraft.PortNumber"])
+    check(skp not in bports and skp >= 30066, f"neuer freier Port ({skp})")
+
+    # ---------- frei nachinstallieren (Konsole) + eigene Änderung in velocity.toml bleibt ----------
+    vid = amp.by_name("Minecraft Proxy")["InstanceID"]
+    amp.files[vid]["velocity.toml"] = amp.files[vid]["velocity.toml"].replace(b'motd = "<#09add3>Minecraft"', b'motd = "Svens Welt"')
+    r = await h.amp_console_cmd("netz plus Kreativ purpur")
+    await wait_job()
+    cr = amp.by_name("Minecraft Kreativ")
+    check(amp.cfg[cr["InstanceID"]]["MinecraftModule.Minecraft.ServerType"] == "6", "Konsole „amp netz plus Kreativ purpur“: Purpur-Server")
+    toml = amp.f("Minecraft Proxy", "velocity.toml")
+    check('motd = "Svens Welt"' in toml and "kreativ = " in toml, "eigene Änderung in velocity.toml bleibt erhalten")
+
+    # ---------- Hub wechseln, entfernen ----------
+    r = await h.mcn_nl("Mach den Server Kreativ zum Hub")
+    check('try = ["kreativ"]' in amp.f("Minecraft Proxy", "velocity.toml"), f"Hub gewechselt ({r[:60]})")
+    try:
+        await h.mcn_server_remove("", "Kreativ")
+        check(False, "Hub kann nicht entfernt werden")
+    except h.AmpError:
+        check(True, "Hub kann nicht entfernt werden")
+    r = await h.mcn_nl("Entferne den Server Skyblock aus dem Minecraft-Netzwerk")
+    check("skyblock = " not in amp.f("Minecraft Proxy", "velocity.toml") and any(x["FriendlyName"] == "Minecraft Skyblock" for x in amp.inst.values()),
+          "entfernt aus Proxy, AMP-Instanz bleibt")
+    r = await h.TOOLS["amp_mc_loeschen"]["fn"]({"server": "Hub"}, {})
+    check(r.get("ok") and not any(x["FriendlyName"] == "Minecraft Hub" for x in amp.inst.values()), "Löschen-Werkzeug löscht Instanz")
+    check("aus dem Netzwerk nehmen" in h.TOOLS["amp_mc_loeschen"]["ask"]({"server": "Hub"}) and h.TOOLS["amp_mc_loeschen"]["risk"] == "kritisch",
+          "Löschen fragt vorher")
+    try:
+        await h.mcn_server_remove("", "Spiel 2")
+        check(False, "mindestens 2 Spiele-Server bleiben")
+    except h.AmpError as exc:
+        check("mindestens" in str(exc), "mindestens 2 Spiele-Server bleiben")
+
+    # ---------- Werkzeug, Fenster-Schnittstelle ----------
+    r = await h.TOOLS["amp_mc_netzwerk"]["fn"]({"aktion": "vorlagen"}, {})
+    check("Survival" in r.get("text", ""), "Werkzeug: Vorlagen")
+    from fastapi.testclient import TestClient
+    with TestClient(h.app) as cl:
+        j = cl.get("/j/amp/mcnetz").json()
+        check(j["netze"][0]["name"] == "Minecraft" and j["vorlagen"][0]["name"] == "Survival", "GET /j/amp/mcnetz: Netz + Vorlagen")
+        j = cl.post("/j/amp/mcnetz", json={"aktion": "hub", "server": "Spiel 1"}).json()
+        check(j.get("ok"), f"POST /j/amp/mcnetz hub ({j})")
+    o = await h.mcn_nl("Zeig mir das Minecraft-Netzwerk")
+    check(isinstance(o, dict) and o["amp"]["tab"] == "mcn", "„Zeig mir das Minecraft-Netzwerk“ öffnet den Reiter")
+    for q in ["Starte den Server Minecraft", "Wie viel RAM hat Minecraft Hub", "Mach das Licht an"]:
+        check(await h.mcn_nl(q) is None, f"nicht verwechselt: „{q}“")
+
+    # ---------- AMP ohne Velocity als Server-Typ ----------
+    amp = setup(False)
+    downloads.clear()
+    await h.mcn_create("Test", 3, bedrock=False)
+    await wait_job()
+    check(not h._mcn_job["fehler"], f"ohne Velocity-Typ: kein Fehler ({h._mcn_job['fehler']})")
+    p = amp.by_name("Test Proxy")["InstanceID"]
+    check(amp.v(p, "MinecraftModule.Minecraft.ServerType") == "99" and amp.v(p, "MinecraftModule.Minecraft.CustomJar") == "velocity.jar",
+          "eigene JAR eingestellt")
+    check(amp.files[p].get("velocity.jar", b"").startswith(b"JAR") and any("velocity" in u for u in downloads), "velocity.jar von PaperMC geladen")
+    check("plugins/Geyser-Velocity.jar" not in amp.files[p], "ohne Bedrock kein Geyser")
+    check(len([x for x in amp.inst.values() if x["FriendlyName"].startswith("Test Spiel")]) == 3, "3 Spiele-Server auf Wunsch")
+
+    # paper-global.yml: bestehende Datei wird nur ergänzt
+    old = "_version: 29\nproxies:\n  bungee-cord:\n    online-mode: true\n  velocity:\n    enabled: false\n    online-mode: false\n    secret: ''\n  proxy-protocol: false\nmisc:\n  x: 1\n"
+    new = h.mcn_paper_global(old, "abc")
+    check("enabled: true" in new and "secret: 'abc'" in new and "misc:\n  x: 1" in new and "bungee-cord" in new and new.count("velocity:") == 1,
+          "paper-global.yml: nur Velocity-Block geändert")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+    print("FERTIG" if not fehler else f"{len(fehler)} FEHLER")
+    sys.exit(1 if fehler else 0)
