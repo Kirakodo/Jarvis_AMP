@@ -21090,7 +21090,7 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "gps", n: "Standort s
 const DCB = (() => {
   const E = s => escapeHtml(String(s ?? ""));
   const $$ = (q, r = document) => [...r.querySelectorAll(q)];
-  const TABS = [["bots", "Bots"], ["musik", "Musik"], ["automatik", "Automatik"], ["protokoll", "Protokoll"], ["neu", "Neuer Bot"], ["rechte", "Rechte & Gruppen"], ["fragen", "Fragen"], ["devsven", "devsven.de"]];
+  const TABS = [["bots", "Bots"], ["musik", "Musik"], ["automatik", "Automatik"], ["protokoll", "Protokoll"], ["neu", "Neuer Bot"], ["rechte", "Rechte & Gruppen"], ["fragen", "Fragen"], ["devsven", "devsven.de"], ["server", "Bot-Server"]];
   const STUFE = ["aus", "Stufe 1", "Stufe 2"];
   const S = { d: null, tab: "bots", bot: "", gid: "", sp: null, edit: null, au: null, auBot: "", ab: "", ak: "", pf: "", re: null };
   const get = async () => { try { return await (await fetch("/j/discord", { cache: "no-store" })).json(); } catch { return { bots: [], fehler: "Server nicht erreichbar." }; } };
@@ -21163,7 +21163,7 @@ const DCB = (() => {
     const b = cur(); if (b && !S.bot) S.bot = b.id;
     $("#dcb-sub").textContent = bots().length ? ` · ${bots().filter(x => x.status === "online").length}/${bots().length} online` : "";
     $("#dcb-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="dcb-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
-    ({ bots: rBots, musik: rMusik, automatik: rAuto, protokoll: rProt, neu: rNeu, rechte: rRechte, fragen: rFragen, devsven: rDsv }[S.tab] || rBots)($("#dcb-body"));
+    ({ bots: rBots, musik: rMusik, automatik: rAuto, protokoll: rProt, neu: rNeu, rechte: rRechte, fragen: rFragen, devsven: rDsv, server: rSrv }[S.tab] || rBots)($("#dcb-body"));
   }
   const botSel = (id = "dcb-botsel") => bots().length > 1 ? `<select id="${id}" data-act="dcb-pickbot">${bots().map(b => `<option value="${E(b.id)}"${b.id === S.bot ? " selected" : ""}>${E(b.name)}</option>`).join("")}</select>` : "";
   function pakete() {
@@ -21471,6 +21471,30 @@ const DCB = (() => {
         : '<div class="hint">Noch keine. Auf devsven.de unter Discord-Bots „Mein Konto verknüpfen“ → Code → in Discord <b>/verknuepfen CODE</b>.</div>'}</div>`;
   }
 
+  function rSrv(B) {
+    const v = (S.d || {}).botserver || {};
+    const on = v.extern, st = on ? (v.online === false ? '<span class="dv-pill bad">nicht erreichbar</span>' : '<span class="dv-pill ok">Bots laufen dort</span>')
+      : v.verbunden ? '<span class="dv-pill mid">verbunden, Bots noch in Jarvis</span>' : '<span class="dv-pill">nicht verbunden</span>';
+    B.innerHTML = `<div class="am-card"><h4>Bot-Server (eigene AMP-Instanz)</h4>
+        <div class="dx-stack">${st}${v.version ? ` <span class="dv-pill">Version ${E(String(v.version).slice(0, 7))}</span>` : ""}${v.ping ? ` <span class="dv-pill">zuletzt gemeldet ${ago(v.ping)}</span>` : ""}</div>
+        ${v.fehler ? `<div class="bad" style="margin-top:4px">${E(v.fehler)}</div>` : ""}
+        <div class="hint" style="margin-top:6px">Auf dem Bot-Server laufen die Discord-Bots weiter, auch wenn Jarvis aus ist. Dieses Fenster, die Sprache und devsven.de steuern sie dann dort.</div>
+        <div class="dcb-grid" style="margin-top:8px">
+          <label>Adresse<input type="text" id="dcb-srv-url" placeholder="https://mein-server:8790" value="${E(v.url || "")}"></label>
+          <label>Schlüssel<input type="password" id="dcb-srv-key" placeholder="${v.verbunden ? "gespeichert (nur zum Ändern eingeben)" : "aus der AMP-Konsole: schluessel"}" autocomplete="off"></label></div>
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn${v.verbunden ? "" : " go"}" data-act="dcb-srv-conn">${v.verbunden ? "Neu verbinden" : "Verbinden"}</button>
+          ${v.verbunden && !on ? '<button class="small-btn go" data-act="dcb-srv-move">Bots auf den Bot-Server umziehen</button>' : ""}
+          ${on ? '<button class="small-btn" data-act="dcb-srv-back">Bots zurück in Jarvis holen</button>' : ""}
+          ${v.verbunden ? '<button class="small-btn" data-act="dcb-srv-stat">Status prüfen</button>' : ""}
+          ${v.verbunden && !on ? '<button class="small-btn warn" data-act="dcb-srv-off">Trennen</button>' : ""}</div></div>
+      <div class="am-card"><h4>So geht's</h4><ol class="dcb-steps">
+        <li>In AMP eine Instanz „Devsven Discord-Bots“ anlegen (Vorlage <b>Kirakodo/Devsven_DiscordBot_AMP:main</b>), Update, Start.</li>
+        <li>In der Konsole der Instanz <b>schluessel</b> eingeben, Schlüssel kopieren.</li>
+        <li>Hier Adresse (https://Server:Port) und Schlüssel eintragen, „Verbinden“.</li>
+        <li>„Bots auf den Bot-Server umziehen“: Bots, Einstellungen, Automatik, devsven-Zugang und Spotify ziehen mit um.</li></ol>
+        <div class="hint">Per Sprache: „Discord-Bot-Server Status“, „Zieh die Discord-Bots auf den Bot-Server um“, „Hol die Discord-Bots zurück“.</div></div>`;
+  }
+
   /* ---------- Aktionen ---------- */
   let timer = 0;
   async function tick() {
@@ -21528,6 +21552,18 @@ const DCB = (() => {
     if (a === "dcb-pair") { const j = await post({ aktion: "koppeln" }); if (res(j, " ")) { S.d = await get(); show(); } return; }
     if (a === "dcb-ow-del") { res(await post({ aktion: "besitzer_weg", uid: el.dataset.uid }), " "); return reload(); }
     if (a === "dcb-log-clear") { res(await post({ aktion: "log_leeren" }), " "); return reload(); }
+    if (a === "dcb-srv-conn" || a === "dcb-srv-move" || a === "dcb-srv-back" || a === "dcb-srv-stat" || a === "dcb-srv-off") {
+      const was = { "dcb-srv-conn": "verbinden", "dcb-srv-move": "umziehen", "dcb-srv-back": "zurueckholen", "dcb-srv-stat": "status", "dcb-srv-off": "trennen" }[a];
+      const b = { aktion: was };
+      if (was === "verbinden") { b.url = ($("#dcb-srv-url") || {}).value || ""; b.schluessel = ($("#dcb-srv-key") || {}).value || ""; }
+      if ((was === "umziehen" || was === "zurueckholen") && el.dataset.armed !== "1") {   // zweimal tippen statt Browser-Dialog
+        el.dataset.label = el.dataset.label || el.textContent; el.dataset.armed = "1"; el.textContent = "Wirklich? Nochmal tippen";
+        clearTimeout(el._t); el._t = setTimeout(() => { el.dataset.armed = ""; el.textContent = el.dataset.label; }, 5000); return;
+      }
+      el.disabled = true; toast(was === "umziehen" ? "Ziehe um …" : "Einen Moment …", "ok");
+      try { res(await (await jpost("/j/discord/server", b)).json()); } catch (e) { res({ fehler: e.message }); }
+      el.disabled = false; return reload();
+    }
     if (a === "dcb-sync") { el.disabled = true; res(await post({ aktion: "abgleich" })); return reload(); }
     if (a === "dcb-dsv-conn") { const c = document.createElement("button"); c.hidden = true; c.dataset.act = "conn-open"; c.dataset.head = "Apps von devsven.de"; document.body.append(c); c.click(); c.remove(); return; }
     if (a === "dcb-a-open") { S.ab = S.ab === el.dataset.b ? "" : el.dataset.b; return show(); }
