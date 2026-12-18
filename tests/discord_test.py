@@ -365,6 +365,8 @@ async def main():
     check(r.get("fehler") and "Grund:" in r["fehler"] and "Bot-Prüfung" in r["fehler"] and "YouTube anmelden" in r["fehler"],
           f"Grund steht in der Meldung: {r.get('fehler')}")
     check(len(versuche) == 3, f"Nach 3 Fehlschlägen hintereinander Schluss ({len(versuche)} versucht)")
+    au = h._dc_auftrag.get(bid) or {}
+    check(not au.get("laeuft") and "Grund:" in (au.get("fehler") or "") and au.get("schritt") == "Fehler", f"Fenster zeigt Stand + Grund des Wunschs ({au})")
     pf = h._dc_find_player(bid)
     check(not pf["queue"] and not pf["cur"], "Warteschlange danach leer")
     check(any("Bot-Prüfung" in x for x in gesagt) and not any("Warteschlange ist leer" in x for x in gesagt), "Discord-Kanal bekommt den Grund")

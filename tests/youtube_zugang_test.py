@@ -150,6 +150,13 @@ async def heimweg():
         check((await ac.post("/j/heim/daten/unbekannt", content=b"x")).status_code == 404, "unbekannter Auftrag -> 404")
         j = (await ac.post("/j/discord/bruecke", json={"art": "heim_ton", "quelle": "ytsearch1:x"}, headers=hd)).json()
         check(j.get("ok") and j.get("pfad", "").startswith("/j/heim/strom/"), "Bot-Server fragt über die Brücke nach dem Heimweg")
+        check(not h.ytc_info().get("heim_fehler") and h.ytc_info().get("heim_ok_t"), "Heimweg ok wird angezeigt")
+        r2 = await h.heim_ton_job("ytsearch1:Kaputt")
+        tok2 = r2["pfad"].rsplit("/", 1)[-1]
+        f = await ac.post(f"/j/heim/fehler/{tok2}", content=b'{"fehler": "YouTube HTTP 403"}', headers=hd)
+        check(f.status_code == 200 and "403" in h.ytc_info().get("heim_fehler", ""), f"HA meldet den Grund, Fenster zeigt ihn ({h.ytc_info().get('heim_fehler')})")
+        got2 = await ac.get(r2["pfad"])
+        check(got2.status_code == 200 and got2.content == b"", "Bot bekommt sofort Ende statt zu warten")
 
 
 asyncio.run(heimweg())
