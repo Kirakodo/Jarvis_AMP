@@ -1,0 +1,376 @@
+"""Amazon Echo Spot (1. Gen., rook) zum Jarvis-Gerät machen: kompletter Ablauf am PC/Knoten mit nachgebautem Spot.
+
+1. Am Gerät (spot_flash): Werkzeuge, LineageOS-Image laden + Prüfsumme, Entsperren (firebreak unlock --force), Sicherung
+   (firebreak backup), TWRP, Image per TWRP installieren (Daten neu), adb-Schlüssel, Neustart, Jarvis-Schicht per adb
+   (echo_service adb root, Kiosk-Installer aus, App, Startbildschirm, Assistent, WLAN, Server-Adresse, runde Ansicht).
+   adb, fastboot und firebreak sind kleine Nachbauten mit gemeinsamer Zustandsdatei.
+2. Sicherheit: falsche Prüfsumme des Images -> Abbruch VOR dem Entsperren; Abbrechen beim Laden geht, beim Entsperren nicht;
+   Hinweise von firebreak (Tasten-Geste) kommen auf Deutsch an.
+3. Zurück zu Alexa: aus der Sicherung (firebreak restore) oder frisch (firebreak stock).
+4. Server: Ziel-Wahl, Werkzeuge kritisch mit Warnung, Fenster per Sprache, Gehirn-Eintrag, Werkzeug-Bereich.
+Kein Netz, kein Spot nötig. Aufruf: python tests/spot_test.py
+"""
+import asyncio
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+ROOT = Path(__file__).resolve().parent.parent
+fehler = []
+
+
+def check(ok, msg):
+    print(("OK   " if ok else "FEHL ") + msg)
+    if not ok:
+        fehler.append(msg)
+
+
+tmp = Path(tempfile.mkdtemp(prefix="spot-test-"))
+fake = tmp / "fake"
+(fake / "bin").mkdir(parents=True)
+STATE = tmp / "spot-state.json"
+LOG = tmp / "spot-log.txt"
+SPOT_DIR = tmp / "spotdir"
+(SPOT_DIR / "fb" / "bin").mkdir(parents=True)
+
+
+def state(**kw):
+    s = json.loads(STATE.read_text()) if STATE.exists() else {}
+    if kw:
+        s.update(kw)
+        STATE.write_text(json.dumps(s))
+    return s
+
+
+COMMON = f"""import json, os, sys, time
+from pathlib import Path
+ST = Path({str(STATE)!r}); LOG = Path({str(LOG)!r})
+def st():
+    return json.loads(ST.read_text()) if ST.exists() else {{}}
+def put(**kw):
+    s = st(); s.update(kw); ST.write_text(json.dumps(s))
+def log(x):
+    with open(LOG, "a", encoding="utf-8") as f: f.write(x + "\\n")
+"""
+# mode: aus | fastboot | fireos (adb) | twrp (adb recovery) | lineage (adb)
+(fake / "bin" / "adb").write_text("#!" + sys.executable + "\n" + COMMON + """
+a = sys.argv[1:]
+log("adb " + " ".join(a))
+if a[:1] == ["-s"]:
+    a = a[2:]
+s = st()
+m = s.get("mode")
+if a[:1] == ["devices"]:
+    print("List of devices attached")
+    if m in ("fireos", "lineage"):
+        print("G0SPOT\\t" + ("unauthorized" if s.get("unauth") else "device"))
+    elif m == "twrp":
+        print("G0SPOT\\trecovery")
+    sys.exit(0)
+if m not in ("fireos", "lineage", "twrp"):
+    print("error: no devices/emulators found"); sys.exit(1)
+if a[:1] == ["root"]:
+    if m == "lineage" and not s.get("echo_root"):
+        print("adbd cannot run as root in production builds"); sys.exit(1)
+    put(root=True); print("restarting adbd as root"); sys.exit(0)
+if a[:1] == ["install"]:
+    print("Performing Streamed Install\\nSuccess"); sys.exit(0)
+if a[:1] == ["push"]:
+    put(pushed=a[2], pushed_size=Path(a[1]).stat().st_size); print("1 file pushed. 12.3 MB/s"); sys.exit(0)
+if a[:1] == ["reboot"]:
+    if m == "twrp" and s.get("installed"):
+        put(mode="lineage", root=False)
+    elif a[1:2] == ["recovery"]:
+        put(mode="twrp")
+    sys.exit(0)
+if a[:1] == ["shell"]:
+    c = a[1]
+    if "ro.product.device" in c:
+        print("rook\\nEcho Spot\\n" + ("3.7.0_9-0" if m == "twrp" else ""))
+    elif "ro.twrp.version" in c: print("3.7.0_9-0" if m == "twrp" else "")
+    elif c.startswith("twrp wipe"): put(wiped=st().get("wiped", []) + [c.split()[-1]]); print("Done processing script file")
+    elif c.startswith("twrp install"):
+        if not s.get("pushed"): print("Error installing zip file"); sys.exit(1)
+        put(installed=True); print("Installing zip file '/sdcard/update.zip'\\nScript succeeded: result was [1.000000]\\nDone processing script file")
+    elif "adb_keys" in c: put(adbkey=True); print("OK")
+    elif "sys.boot_completed" in c: print("1")
+    elif c.strip() == "echo_service adb root on": put(echo_root=True); print("adb root: on")
+    elif c.strip() == "id -u": print("0" if s.get("root") else "2000")
+    elif c.startswith("stat -c %u"): print("10123")
+    elif "shared_prefs" in c: print("OK")
+    sys.exit(0)
+""", encoding="utf-8")
+(fake / "bin" / "fastboot").write_text("#!" + sys.executable + "\n" + COMMON + """
+a = sys.argv[1:]
+log("fastboot " + " ".join(a))
+if a[:1] == ["devices"]:
+    if st().get("mode") == "fastboot": print("G0SPOT\\tfastboot")
+    sys.exit(0)
+print("OKAY", file=sys.stderr); sys.exit(0)
+""", encoding="utf-8")
+# Nachgebautes firebreak in der eigenen Umgebung (fb/bin/python -m firebreak …)
+(SPOT_DIR / "fb" / "bin" / "python").write_text("#!" + sys.executable + "\n" + COMMON + """
+a = sys.argv[1:]
+if a[:1] == ["-c"]:
+    sys.exit(0)
+assert a[:2] == ["-m", "firebreak"], a
+a = a[2:]
+log("firebreak " + " ".join(a))
+assert "--force" in a and "--device" in a and "rook" in a, a
+cmd = a[0]
+slow = float(os.environ.get("FAKE_FB_SLOW") or 0)
+if cmd == "unlock":
+    print("Unplug the USB cable and the power cable. Plug the power cable back in while you hold all three buttons on top: volume up,"
+          " volume down and mute. Let go when the screen shows FASTBOOT mode, then plug the USB cable back in."); sys.stdout.flush()
+    t0 = time.time()
+    while st().get("mode") != "fastboot" and time.time() - t0 < 20:
+        time.sleep(0.1)
+    for i, step in enumerate(["zero RPMB", "write the TEE", "write the bootloader", "write kaeru", "write the TEE payload", "write the preloader", "write TWRP"]):
+        print(f"[{i + 1}/7] {step}"); sys.stdout.flush(); time.sleep(slow)
+    put(mode="fireos", unlocked=True, rooted=True)
+    print("✓ Echo Spot rooted on Fire OS 5.5.6.9-9181"); sys.exit(0)
+if cmd == "twrp":
+    if not st().get("unlocked"): print("locked"); sys.exit(1)
+    put(mode="twrp"); print("✓ TWRP reached"); sys.exit(0)
+if cmd == "backup":
+    d = Path(a[1]); d.mkdir(parents=True, exist_ok=True)
+    for p in ("boot", "system", "lk", "tee1", "preloader"):
+        (d / (p + ".img.gz")).write_bytes(p.encode() * 100)
+        print(f"[{['boot','system','lk','tee1','preloader'].index(p) + 1}/5] read {p}"); sys.stdout.flush()
+    put(backup=str(d)); sys.exit(0)
+if cmd == "restore":
+    put(mode="fireos", restored=a[1], installed=False); print("✓ restored"); sys.exit(0)
+if cmd == "stock":
+    put(mode="fireos", stock=True, installed=False); print("✓ Fire OS 5.5.6.9-9181 installed"); sys.exit(0)
+print("unknown"); sys.exit(2)
+""", encoding="utf-8")
+for f in (fake / "bin" / "adb", fake / "bin" / "fastboot", SPOT_DIR / "fb" / "bin" / "python"):
+    f.chmod(0o755)
+os.environ["PATH"] = str(fake / "bin") + os.pathsep + os.environ.get("PATH", "")
+
+# --- Image und App über einen kleinen Webserver ---
+web = tmp / "web"
+web.mkdir()
+(web / "rook.zip").write_bytes(b"PK-lineage-rook" * 5000)
+(web / "jarvis.apk").write_bytes(b"PK-apk")
+
+
+class Q(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k):
+        super().__init__(*a, directory=str(web), **k)
+
+    def log_message(self, *a):
+        pass
+
+
+srv = ThreadingHTTPServer(("127.0.0.1", 0), Q)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+BASE = f"http://127.0.0.1:{srv.server_address[1]}"
+
+# --- HUD-Dienst laden ---
+hud = tmp / "hud"
+hud.mkdir()
+shutil.copy2(ROOT / "server" / "hud" / "hud_server.py", hud / "hud_server.py")
+(hud / "autoupdate.flag").write_text("0", encoding="ascii")
+for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_"))]:
+    os.environ.pop(k)
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["JARVIS_R1_DIR"] = str(tmp / "r1dir")
+os.environ["JARVIS_SPOT_DIR"] = str(SPOT_DIR)
+os.environ["HOME"] = str(tmp / "home")  # eigener adb-Schlüssel, den Jarvis in den Spot einträgt
+(tmp / "home" / ".android").mkdir(parents=True)
+(tmp / "home" / ".android" / "adbkey.pub").write_text("QUFBQQ== jarvis@test\n", encoding="ascii")
+os.chdir(hud)
+sys.path.insert(0, str(hud))
+import hud_server as h  # noqa: E402
+sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+h.SPOT_IMG_REPOS = []
+h.SPOT_IMG_FEST = {"tag": "rook-test", "url": BASE + "/rook.zip", "sha256": sha((web / "rook.zip").read_bytes()), "groesse": (web / "rook.zip").stat().st_size}
+h.R1_APK = BASE + "/jarvis.apk"
+h._rv_wlan_pc = lambda: {"ssid": "Heimnetz", "passwort": "geheim123", "kanal": 6}
+h._r1_free_gb = lambda p: 50.0
+
+
+def wait_job(timeout=60, on_step=None):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        j = h._pc_do("spot_job", {})
+        if on_step:
+            on_step(j)
+        if j.get("fertig"):
+            return j
+        time.sleep(0.1)
+    return h._pc_do("spot_job", {})
+
+
+def flog():
+    return LOG.read_text(encoding="utf-8") if LOG.exists() else ""
+
+
+def put_fastboot_when_asked(j):
+    if j.get("hinweis") and "FASTBOOT" in j["hinweis"] and state().get("mode") == "aus":
+        state(mode="fastboot")
+
+
+# ------------------------------------------------------------------ 1) kompletter Ablauf mit Sicherung
+c = h._pc_do("spot_check", {})
+check(c.get("adb") and c.get("fastboot") and c.get("firebreak") and not c.get("hinderung"), f"spot_check: Werkzeuge da, nichts hindert: {c}")
+check(c.get("zustand") == "keins", f"ohne Spot: zustand keins ({c.get('zustand')})")
+state(mode="aus")
+hints = set()
+r = h._pc_do("spot_flash", {"sicherung": True, "url": "https://jarvis.example:8765", "fp": "ab" * 32, "einmal": "TOKEN123"})
+check(bool(r.get("job")), f"Auftrag gestartet: {r}")
+j = wait_job(90, lambda x: (x.get("hinweis") and hints.add(x["hinweis"]), put_fastboot_when_asked(x)))
+check(j.get("ok") is True, f"Umflashen fertig: {j.get('meldung')}\n{j.get('log', '')[-2000:] if not j.get('ok') else ''}")
+check(any("Lauter, Leiser, Mute" in x and "FASTBOOT" in x for x in hints), f"Tasten-Geste kam auf Deutsch: {hints}")
+L = flog()
+i_unlock, i_backup, i_twrp, i_push, i_inst = (L.find("firebreak unlock"), L.find("firebreak backup"), L.find("firebreak twrp"),
+                                               L.find("adb push"), L.find("twrp install /sdcard/update.zip"))
+check(0 <= i_unlock < i_backup < i_push < i_inst, "erst entsperren, dann sichern, dann Image in TWRP installieren")
+check(i_twrp > 0, "TWRP über firebreak gestartet")
+check("--force" in L and "--no-update-check" in L and "--device rook" in L, "firebreak nicht interaktiv, fest auf rook")
+check("twrp wipe data" in L and "twrp wipe cache" in L, "Daten und Cache neu")
+check(state().get("pushed") == "/sdcard/update.zip" and state().get("pushed_size") == (web / "rook.zip").stat().st_size, "geprüftes Image auf den Spot kopiert")
+check(state().get("adbkey"), "adb-Schlüssel des PCs eingetragen (kein Zulassen am Spot nötig)")
+bd = sorted((SPOT_DIR / "sicherung").glob("*"))
+info = json.loads((bd[0] / "jarvis-info.json").read_text()) if bd else {}
+check(len(bd) == 1 and (bd[0] / "preloader.img.gz").is_file() and info.get("ok"), f"Sicherung liegt da: {info}")
+check(L.find("echo_service adb root on") < L.find("adb root") and state().get("root"), "adb root über echo_service freigeschaltet")
+check("setprop persist.echo.ks_install 0" in L, "Kiosk-Installer des Images ausgeschaltet")
+check(L.find("setprop persist.echo.ks_install 0") < L.find("cmd wifi connect-network"), "Kiosk-Installer aus, BEVOR WLAN da ist")
+check("adb install -r -g" in L and "pm enable de.devsven.jarvis/.R1Home" in L and "set-home-activity de.devsven.jarvis/.R1Home" in L,
+      "Jarvis-App installiert und Startbildschirm")
+check("android.app.role.ASSISTANT de.devsven.jarvis" in L, "Jarvis ist Sprachassistent")
+check("cmd wifi connect-network 'Heimnetz' wpa2 'geheim123'" in L, "WLAN vom PC eingetragen")
+check("shared_prefs/jarvis.xml" in L and "--es path '/login?einmal=TOKEN123'" in L, "Server-Adresse + Einmal-Anmeldung")
+check("Echo Spot" in (j.get("meldung") or "") and "Sicherung liegt" in (j.get("meldung") or ""), f"Meldung: {j.get('meldung')}")
+check(state().get("mode") == "lineage", "Spot läuft mit LineageOS")
+check(h._pc_do("spot_check", {}).get("zustand") == "adb", "danach erkannt: Spot läuft")
+
+# ------------------------------------------------------------------ 2) Sicherheit
+LOG.unlink()
+STATE.unlink()
+state(mode="aus")
+old = dict(h.SPOT_IMG_FEST)
+h.SPOT_IMG_FEST["sha256"] = "0" * 64
+shutil.rmtree(SPOT_DIR / "image")
+h._pc_do("spot_flash", {"sicherung": False})
+j = wait_job(30)
+h.SPOT_IMG_FEST = old
+check(j.get("ok") is False and "Prüfsumme" in j.get("meldung", "") and "firebreak" not in flog(), f"falsches Image: nichts entsperrt ({j.get('meldung')})")
+
+LOG.unlink(missing_ok=True)
+STATE.unlink()
+state(mode="aus")
+os.environ["FAKE_FB_SLOW"] = "0.4"
+h._pc_do("spot_flash", {"sicherung": False, "url": "https://x"})
+t0 = time.time()
+while "Entsperren" not in (h._pc_do("spot_job", {}).get("schritt") or "") and time.time() - t0 < 30:
+    time.sleep(0.05)
+x = h._pc_do("spot_cancel", {})
+check("nicht mehr abbrechen" in (x.get("fehler") or ""), f"beim Entsperren kein Abbrechen: {x}")
+state(mode="fastboot")
+j = wait_job(60)
+os.environ.pop("FAKE_FB_SLOW")
+check(j.get("ok") is True and "firebreak backup" not in flog(), f"ohne Sicherung: keine Sicherung, trotzdem fertig ({j.get('meldung')})")
+
+# ------------------------------------------------------------------ 3) Zurück zu Alexa
+LOG.unlink()
+state(mode="lineage")
+h._pc_do("spot_restore", {"sicherung": bd[0].name})
+j = wait_job(30)
+L = flog()
+check(j.get("ok") is True and "firebreak restore " + str(bd[0]) in L and "adb reboot recovery" in L, f"aus der Sicherung zurück: {j.get('meldung')}")
+LOG.unlink()
+state(mode="lineage")
+h._pc_do("spot_restore", {"sicherung": ""})
+j = wait_job(30)
+check(j.get("ok") is True and "firebreak stock" in flog() and state().get("stock"), f"frisch von Amazon zurück: {j.get('meldung')}")
+h._pc_do("spot_restore", {"sicherung": "../x"})
+check("Ungültig" in wait_job(10).get("meldung", ""), "Pfad im Namen abgelehnt")
+
+
+# ------------------------------------------------------------------ 4) Server
+async def server():
+    h._db_init()
+    h._p3_init()
+    now = time.time()
+    h._devices.clear()
+    h._devices.update({"pc-win": {"seen": now, "mode": "pc", "name": "Surface", "art": ""},
+                       "knoten-a1b2c3d4e5f6": {"seen": now, "mode": "pc", "name": "Keller-Pi", "art": "knoten"},
+                       "handy1": {"seen": now, "mode": "app", "name": "Handy"}})
+    calls = []
+
+    async def fake_pc_call(dev, action, args, timeout=25.0, target=""):
+        calls.append((target, action, dict(args)))
+        if action == "spot_check":
+            if target == "pc-win":
+                return {"os": "windows", "arch": "arm64", "hinderung": "ARM-Prozessor", "zustand": "keins", "sicherungen": []}
+            return {"os": "linux", "arch": "arm64", "knoten": True, "zustand": "fastboot", "frei_gb": 20, "hinderung": "",
+                    "sicherungen": [{"name": "2026-12-19_1000", "ok": True, "gb": 7.1}]}
+        if action in ("spot_flash", "spot_restore", "spot_einrichten"):
+            return {"job": "j1", "meldung": "läuft"}
+        if action == "spot_job":
+            return {"prozent": 100, "fertig": True, "ok": True, "meldung": "Fertig", "schritt": "Mit deinem Jarvis verbinden"}
+        return {}
+    h.pc_call = fake_pc_call
+    z = await h.spot_suchen("handy1")
+    check(len(z["ziele"]) == 2, f"PC und Knoten gefragt: {[x['name'] for x in z['ziele']]}")
+    h.PREFS_UPSTREAM = ""
+    h._kv_set("r1_url", "https://jarvis.example:8765")
+    r = await h.TOOLS["spot_umflashen"]["fn"]({"sicherung": "ja"}, {"dev": "handy1"})
+    fl = [c for c in calls if c[1] == "spot_flash"]
+    check(fl and fl[0][0] == "knoten-a1b2c3d4e5f6" and fl[0][2]["sicherung"] is True and fl[0][2]["url"] == "https://jarvis.example:8765",
+          f"Umflashen über den Knoten mit Sicherung: {fl}")
+    check("Keller-Pi" in r.get("meldung", "") and r.get("_client", {}).get("spot"), f"Antwort + Fenster: {r.get('meldung')}")
+    check(h.r1_once_use(fl[0][2]["einmal"]), "Einmal-Anmeldung für den Spot gilt")
+    for _ in range(30):
+        await asyncio.sleep(0.2)
+        if (h._spot_srv.get("job") or {}).get("fertig"):
+            break
+    await asyncio.sleep(3.5)
+    g = (h._kv_get("r1_geraete", {}) or {}).get("spot") or {}
+    check(g.get("jarvis") is True and g.get("ueber") == "Keller-Pi", f"Spot als Jarvis-Gerät gemerkt: {g}")
+    facts = h._q("SELECT text FROM facts WHERE ref='spot:zustand'")
+    check(bool(facts) and "Jarvis" in str(facts[0]), f"steht im Gehirn: {facts[:1]}")
+    check(h.TOOLS["spot_umflashen"]["risk"] == "kritisch" and "OHNE Sicherung" in h.TOOLS["spot_umflashen"]["ask"]({"sicherung": "nein"})
+          and "gelöscht" in h.TOOLS["spot_umflashen"]["ask"]({}), "Umflashen fragt nach, mit Warnung")
+    check(h.TOOLS["spot_wiederherstellen"]["risk"] == "kritisch", "Zurück zu Alexa fragt nach")
+    calls.clear()
+    h._spot_srv["job"]["fertig"] = True
+    await h.TOOLS["spot_wiederherstellen"]["fn"]({}, {"dev": "handy1"})
+    rs = [c for c in calls if c[1] == "spot_restore"]
+    check(rs and rs[0][2]["sicherung"] == "2026-12-19_1000", f"Zurück nimmt die neueste Sicherung: {rs}")
+    calls.clear()
+    h._spot_srv["job"]["fertig"] = True
+    await h.TOOLS["spot_wiederherstellen"]["fn"]({"sicherung": "neu"}, {"dev": "handy1"})
+    rs = [c for c in calls if c[1] == "spot_restore"]
+    check(rs and rs[0][2]["sicherung"] == "", f"„neu“ = frisches Fire OS: {rs}")
+    check("spot" in h._CLIENT_KEYS, "Fenster per Sprache öffnen (_client spot)")
+    check(all(h.TOOLS[n]["group"] == "Echo Spot" for n in h.TOOLS if n.startswith("spot_")), "alle Spot-Werkzeuge in einer Gruppe")
+    from fastapi.testclient import TestClient
+    with TestClient(h.app) as cl:
+        x = cl.get("/j/spot").json()
+        check("FASTBOOT" in x.get("geste", "") and "Alexa" in x.get("risiko", ""), "GET /j/spot liefert Geste und Risiko")
+
+
+asyncio.run(server())
+html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
+check('const SPOT = (() => {' in html and 'F("spot", "Echo Spot"' in html and '"spot", "ruview"' in html, "HUD: Fenster Echo Spot, Gruppe Geräte")
+check('classList.toggle("rund"' in html and "body.rund .dlg" in html, "HUD: runde Ansicht für 480×480")
+srv.shutdown()
+shutil.rmtree(tmp, ignore_errors=True)
+print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
+sys.exit(1 if fehler else 0)

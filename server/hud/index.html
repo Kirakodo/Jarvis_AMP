@@ -8777,6 +8777,11 @@ function applyMobile() {
   const m = sessionStorage.getItem("jarvis.pcview") ? "off" : (settings.mobile || "auto");
   const on = m === "on" || (m === "auto" && (DEVICE_ID.startsWith("handy-") || matchMedia("(max-width: 760px)").matches));
   document.body.classList.toggle("mobile", on);
+  // Runder Bildschirm (Echo Spot 480×480): Inhalt in den Kreis rücken. ?rund=1 merkt es sich, sonst: kleiner quadratischer Touch-Bildschirm
+  try { const q = new URLSearchParams(location.search).get("rund"); if (q !== null) localStorage.setItem("jarvis.rund", q === "0" ? "0" : "1"); } catch {}
+  const rs = localStorage.getItem("jarvis.rund");
+  const rund = rs === "1" || (rs !== "0" && screen.width === screen.height && screen.width <= 600 && matchMedia("(pointer: coarse)").matches);
+  document.body.classList.toggle("rund", on && rund);
   const back = $("#m-back"); if (back) back.hidden = on || !DEVICE_ID.startsWith("handy-");
   if (on && document.body.classList.contains("editing")) setEditing(false);
 }
@@ -10501,6 +10506,7 @@ function showAnswer(j) {
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
   if (j.knoten && typeof KNOT !== "undefined") KNOT.open(true);
   if (j.r1 && typeof R1 !== "undefined") R1.voice(j.r1);
+  if (j.spot && typeof SPOT !== "undefined") SPOT.voice(j.spot);
   if (j.diag && typeof DIAG !== "undefined") DIAG.voice(j.diag);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
@@ -14323,6 +14329,7 @@ const ASSIST = {
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
     if (c.knoten && typeof KNOT !== "undefined") KNOT.open(true);
     if (c.r1 && typeof R1 !== "undefined") R1.voice(c.r1);
+    if (c.spot && typeof SPOT !== "undefined") SPOT.voice(c.spot);
     if (c.diag && typeof DIAG !== "undefined") DIAG.voice(c.diag);
     if (c.hud) HUDCMD.run(c.hud);
   },
@@ -23287,6 +23294,186 @@ try { renderSheet(); } catch {}
   #r1-dlg .r1-ul { margin: 4px 0; padding-left: 18px; }
   #r1-dlg .r1-ul li { margin: 6px 0; overflow-wrap: anywhere; }
 </style>
+<script>
+/* ================= Amazon Echo Spot (1. Gen.) zum Jarvis-Gerät machen (USB am PC oder Jarvis-Knoten) ================= */
+const SPOT = (() => {
+  const S = { d: null, z: null, busy: false, sich: true, ziel: "", poll: 0 };
+  const E = s => escapeHtml(String(s ?? ""));
+  const post = async b => { try { return await (await jpost("/j/spot", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const ZU = { keins: "Spot nicht erkannt (normal, bis du ihn in den Fastboot-Modus bringst)", fastboot: "Spot im Fastboot-Modus", twrp: "Spot entsperrt (TWRP)",
+    adb: "Spot läuft (Fire OS oder LineageOS)", adb_gesperrt: "Spot läuft, USB-Debugging am Spot bestätigen" };
+  const SCHRITTE = ["Werkzeuge vorbereiten", "LineageOS laden und prüfen", "Entsperren (amonet-rook)", "Komplette Sicherung", "In TWRP starten",
+    "LineageOS aufspielen", "Warte auf den ersten Start", "Jarvis-Firmware einrichten", "Jarvis-App aufspielen", "Mit deinem Jarvis verbinden"];
+
+  function ensure() {
+    if ($("#spot-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "spot-bg"; bg.hidden = true; bg.dataset.act = "spot-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "spot-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Echo Spot");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-wave"/></svg>Echo Spot</h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="spot-reload" aria-label="Neu prüfen" title="Neu prüfen"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="spot-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body" id="spot-body"></div>`;
+    document.body.append(bg, d);
+  }
+  async function load(search = true) {
+    try { S.d = await (await fetch("/j/spot", { cache: "no-store" })).json(); } catch { S.d = { fehler: "Server nicht erreichbar." }; }
+    render();
+    if (search) { S.busy = true; render(); S.z = await post({ aktion: "suchen" }); S.busy = false; render(); }
+  }
+  const running = () => S.d && S.d.job && !S.d.job.fertig;
+  function jobCard(j) {
+    const cur = SCHRITTE.indexOf(j.schritt);
+    const steps = SCHRITTE.filter(s => s !== "Komplette Sicherung" || j.sicherung !== false || j.schritt === s);
+    return `<div class="r1-card r1-job ${j.fertig ? (j.ok ? "ok" : "bad") : ""}" id="spot-job"><h4>${E(j.titel || "Auftrag")}${j.ziel_name ? ` <small>über ${E(j.ziel_name)}</small>` : ""}</h4>
+      <div class="r1-bar"><i style="width:${+j.prozent || 0}%"></i></div><div class="r1-pct">${+j.prozent || 0} % · ${E(j.fertig ? (j.ok ? "fertig" : "abgebrochen") : (j.schritt || "…"))}</div>
+      ${j.hinweis ? `<div class="r1-do"><svg class="i"><use href="#i-warn"/></svg><b>${E(j.hinweis)}</b></div>` : ""}
+      ${j.fertig ? `<p class="${j.ok ? "ok" : "bad"}">${E(j.meldung || "")}</p>` : (j.art === "spot_flash" ? `<ol class="r1-steps">${steps.map(s => { const i = SCHRITTE.indexOf(s);
+        return `<li class="${i < cur ? "done" : i === cur ? "now" : ""}">${E(s)}</li>`; }).join("")}</ol>` : "")}
+      ${!j.fertig && j.abbrechbar !== false ? `<button class="small-btn" data-act="spot-cancel">Abbrechen</button>` : ""}
+      ${!j.fertig && j.abbrechbar === false ? `<p class="hint">Jetzt nicht abziehen: Der Spot wird gerade beschrieben.</p>` : ""}
+      ${j.log ? `<details><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
+  }
+  function zielCard(z) {
+    const sel = (S.ziel || pick()) === z.id;
+    const st = z.fehler ? `<span class="bad">${E(z.fehler)}</span>` : z.hinderung ? `<span class="bad">${E(z.hinderung)}</span>`
+      : `${E(ZU[z.zustand] || z.zustand)} · ${E(z.frei_gb)} GB frei`;
+    return `<label class="r1-ziel ${sel ? "sel" : ""} ${z.fehler || z.hinderung ? "off" : ""}"><input type="radio" name="spot-ziel" value="${E(z.id)}" ${sel ? "checked" : ""} ${z.fehler || z.hinderung ? "disabled" : ""} data-act="spot-ziel">
+      <span><b>${E(z.name)}</b> <small>${z.knoten ? "Jarvis-Knoten" : z.os === "windows" ? "Windows-PC" : "PC"}</small><br><small>${st}</small></span></label>`;
+  }
+  function pick() {
+    const l = ((S.z && S.z.ziele) || []).filter(z => !z.fehler && !z.hinderung);
+    const s = l.find(z => z.zustand && z.zustand !== "keins") || l.find(z => z.knoten) || l.find(z => z.os !== "windows") || l[0];
+    return s ? s.id : "";
+  }
+  function render() {
+    const B = $("#spot-body"); if (!B) return;
+    const d = S.d || {}, j = d.job, g = d.geraet;
+    let h = d.fehler ? `<p class="bad">${E(d.fehler)}</p>` : "";
+    if (j) h += jobCard(j);
+    if (g && !running()) h += `<p class="ok">${g.jarvis ? "Dein Echo Spot läuft mit Jarvis" : "Dein Echo Spot ist auf Alexa"} (seit ${E(new Date(g.t * 1000).toLocaleDateString("de-DE"))}).</p>`;
+    if (!running()) {
+      const zl = (S.z && S.z.ziele) || [];
+      h += `<div class="r1-card r1-risk"><h4><svg class="i"><use href="#i-warn"/></svg> Bevor du startest</h4><p>${E(d.risiko || "")}</p>
+        <p class="hint">Den Spot vorher <b>nicht ins WLAN</b> lassen (ein neues Amazon-Update könnte das Entsperren sperren). Ein Micro-USB-<b>Daten</b>kabel nehmen. Am besten über einen Jarvis-Knoten (Raspberry Pi) oder einen Linux-PC.</p></div>
+        <div class="r1-card"><h4>So kommt der Spot in den Fastboot-Modus</h4><p>${E(d.geste || "")}</p><p class="hint">Jarvis sagt dir genau, wann das dran ist.</p></div>
+        <h4 class="r1-h">Wo steckt der Spot?</h4>
+        ${S.busy ? '<p class="hint">Frage PC und Knoten…</p>' : S.z && S.z.fehler ? `<p class="bad">${E(S.z.fehler)}</p>` : zl.length ? `<div class="r1-ziele">${zl.map(zielCard).join("")}</div>` : '<p class="hint">…</p>'}
+        <label class="r1-chk"><input type="checkbox" id="spot-sich" ${S.sich ? "checked" : ""} data-act="spot-sich"> <span><b>Nach dem Entsperren alles sichern</b> (empfohlen, ca. 9 GB, ~20 Min.). Damit kommst du genau auf deinen alten Stand zurück.</span></label>
+        <details class="r1-wl"><summary>WLAN für den Spot (sonst nimmt Jarvis das WLAN des PCs/Knotens)</summary>
+          <div class="wn-row"><input type="text" id="spot-ssid" placeholder="WLAN-Name" autocomplete="off"><input type="password" id="spot-pw" placeholder="Passwort" autocomplete="off"></div>
+          <p class="hint">Das Passwort geht nur an das Gerät, an dem der Spot steckt, und wird nicht gespeichert.</p></details>
+        <div class="wn-row r1-go"><button class="small-btn go" data-act="spot-start" ${S.busy ? "disabled" : ""}>Echo Spot zum Jarvis-Gerät machen</button>
+          <button class="small-btn" data-act="spot-setup" title="Spot hat schon LineageOS: nur App, Startbildschirm, WLAN und Anmeldung">Nur Jarvis einrichten</button></div>
+        <p class="hint">Oder sagen: „Mach meinen Echo Spot zum Jarvis-Gerät“.</p>`;
+      const bs = zl.flatMap(z => (z.sicherungen || []).map(b => ({ ...b, ziel: z.id, zn: z.name })));
+      h += `<h4 class="r1-h">Zurück zu Alexa</h4><ul class="r1-ul">${bs.map(b => `<li><b>${E(b.datum || b.name)}</b> <small>${E(b.gb)} GB · auf ${E(b.zn)}</small>
+          <button class="small-btn" data-act="spot-restore" data-z="${E(b.ziel)}" data-n="${E(b.name)}">Diesen Stand zurück</button></li>`).join("")}
+          <li>Frisches Fire OS von Amazon <button class="small-btn" data-act="spot-restore" data-n="neu">Alexa neu aufspielen</button></li></ul>`;
+    }
+    B.innerHTML = h;
+  }
+  async function start(art) {
+    const ziel = S.ziel || pick();
+    if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Jarvis am PC öffnen oder Knoten einrichten.", "warn");
+    if (art === "start") {
+      const ok = await jConfirm(`${(S.d && S.d.risiko) || ""}\n\n${S.sich ? "Nach dem Entsperren wird alles gesichert." : "OHNE Sicherung: zurück geht dann nur mit frischem Fire OS."}\n\nJetzt umflashen?`,
+        { title: "Echo Spot umflashen", ok: "Umflashen", danger: true });
+      if (!ok) return;
+    }
+    const r = await post({ aktion: art, ziel, sicherung: S.sich, ssid: ($("#spot-ssid")?.value || "").trim(), passwort: $("#spot-pw")?.value || "" });
+    if (r.fehler) return toast(r.fehler, "err");
+    toast(r.meldung || "Läuft", "ok");
+    await load(false); tick();
+  }
+  function tick() {
+    clearTimeout(S.poll);
+    if (!$("#spot-dlg") || $("#spot-dlg").hidden || !running()) return;
+    S.poll = setTimeout(async () => { await load(false); tick(); }, 4000);
+  }
+  async function act(a, b) {
+    if (a === "spot-close") return open(false);
+    if (a === "spot-reload") return load(true);
+    if (a === "spot-ziel") { S.ziel = b.value; return render(); }
+    if (a === "spot-sich") { S.sich = b.checked; return; }
+    if (a === "spot-start") return start("start");
+    if (a === "spot-setup") return start("einrichten");
+    if (a === "spot-cancel") { const r = await post({ aktion: "abbrechen" }); toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return load(false); }
+    if (a === "spot-restore") {
+      const neu = b.dataset.n === "neu";
+      if (!(await jConfirm(neu ? "Fire OS mit Alexa frisch von Amazon auf den Spot spielen? Jarvis auf dem Spot wird dabei gelöscht. Dauert 20–40 Minuten."
+        : "Den Spot auf diesen gesicherten Stand (Fire OS mit Alexa) zurücksetzen? Jarvis auf dem Spot wird dabei gelöscht. Dauert 30–60 Minuten.", { title: "Echo Spot", ok: "Zurücksetzen", danger: true }))) return;
+      const r = await post({ aktion: "wiederherstellen", ziel: b.dataset.z || S.ziel || pick(), sicherung_name: b.dataset.n });
+      if (r.fehler) return toast(r.fehler, "err");
+      toast(r.meldung, "ok"); await load(false); tick();
+    }
+  }
+  async function open(on) {
+    ensure(); $("#spot-dlg").hidden = $("#spot-bg").hidden = !on;
+    if (!on) { clearTimeout(S.poll); return; }
+    openDrawer(false);
+    $("#spot-body").innerHTML = '<span class="hint">Lade…</span>';
+    await load(true); tick();
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='spot-']");
+    if (b && b.closest("#spot-dlg, #spot-bg")) { if (b.tagName !== "INPUT") e.preventDefault(); act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-mact="spot"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#spot-dlg") && !$("#spot-dlg").hidden) open(false); });
+  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "spot-job" && ev.data && S.d) {
+      S.d.job = { ...(S.d.job || {}), ...ev.data }; if ($("#spot-dlg") && !$("#spot-dlg").hidden) { const c = $("#spot-job"); if (c) c.outerHTML = jobCard(S.d.job); else render(); } } }; }
+  return { open, voice: c => open(!!(c && c.open !== false)) };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "spot", n: "Echo Spot", i: "i-wave", g: "tools", m: "spot" });
+try { renderSheet(); } catch {}
+</script>
+<style>
+  /* ================= Echo Spot (gleiches Aussehen wie Rabbit R1) ================= */
+  #spot-dlg .r1-card { padding: 10px 12px; margin: 8px 0; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: var(--radius, 12px); background: rgba(255,255,255,.03); min-width: 0; }
+  #spot-dlg .r1-card h4 { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  #spot-dlg .r1-card p { margin: 6px 0; overflow-wrap: anywhere; }
+  #spot-dlg .r1-risk { border-color: rgba(229, 192, 123, .55); }
+  #spot-dlg .r1-job.ok { border-color: rgba(80, 200, 120, .6); }
+  #spot-dlg .r1-job.bad { border-color: rgba(230, 90, 90, .6); }
+  #spot-dlg .r1-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
+  #spot-dlg .r1-bar i { display: block; height: 100%; background: var(--accent, #22d3ee); transition: width .4s; }
+  #spot-dlg .r1-pct { font-size: 12.5px; opacity: .8; margin-top: 4px; }
+  #spot-dlg .r1-do { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: rgba(229, 192, 123, .14); }
+  #spot-dlg .r1-do svg { flex: 0 0 auto; width: 20px; height: 20px; }
+  #spot-dlg .r1-do b { overflow-wrap: anywhere; }
+  #spot-dlg .r1-steps { margin: 6px 0; padding-left: 20px; font-size: 13px; }
+  #spot-dlg .r1-steps li { opacity: .55; margin: 2px 0; }
+  #spot-dlg .r1-steps li.done { opacity: .9; }
+  #spot-dlg .r1-steps li.done::marker { color: rgb(80, 200, 120); }
+  #spot-dlg .r1-steps li.now { opacity: 1; font-weight: 600; color: var(--accent, #22d3ee); }
+  #spot-dlg .r1-pre { margin: 6px 0; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+  #spot-dlg .r1-h { margin: 14px 0 6px; font-size: 13.5px; opacity: .85; }
+  #spot-dlg .r1-ziele { display: flex; flex-direction: column; gap: 6px; }
+  #spot-dlg .r1-ziel { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; cursor: pointer; min-width: 0; }
+  #spot-dlg .r1-ziel span { min-width: 0; overflow-wrap: anywhere; }
+  #spot-dlg .r1-ziel.sel { border-color: var(--accent, #22d3ee); }
+  #spot-dlg .r1-ziel.off { opacity: .6; cursor: default; }
+  #spot-dlg .r1-chk { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 6px; }
+  #spot-dlg .r1-chk span { min-width: 0; }
+  #spot-dlg details { margin: 8px 0; }
+  #spot-dlg summary { cursor: pointer; }
+  #spot-dlg .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+  #spot-dlg .wn-row input { flex: 1 1 140px; min-width: 0; }
+  #spot-dlg .r1-go { margin-top: 12px; }
+  #spot-dlg .r1-ul { margin: 4px 0; padding-left: 18px; }
+  #spot-dlg .r1-ul li { margin: 6px 0; overflow-wrap: anywhere; }
+  /* ================= Runde Bildschirme (Echo Spot 480×480): Inhalt im Kreis halten ================= */
+  body.rund { --rund: 13vmin; }
+  body.rund header { padding-left: calc(var(--rund) + 4px) !important; padding-right: calc(var(--rund) + 4px) !important; padding-top: calc(var(--rund) * .55) !important; }
+  body.rund #grid { padding-left: calc(var(--rund) * .8) !important; padding-right: calc(var(--rund) * .8) !important; }
+  body.rund #m-nav { left: var(--rund) !important; right: var(--rund) !important; bottom: calc(var(--rund) * .45) !important; border-radius: 22px; width: auto !important; }
+  body.rund:not(.chatonly):not(.m-tiles) .core { width: 56vmin !important; height: 56vmin !important; }
+  body.rund:not(.chatonly):not(.m-tiles) [data-panel="core"] { padding-bottom: 0 !important; }
+  body.rund .qc-float { bottom: calc(var(--rund) + 56px) !important; }
+  body.rund .dlg, body.rund .drawer { width: 74vmin !important; max-width: 74vmin !important; max-height: 74vmin !important; left: 50% !important; top: 50% !important;
+    right: auto !important; bottom: auto !important; transform: translate(-50%, -50%) !important; height: auto !important; border-radius: 22px !important; }
+  body.rund .dlg-body { padding: 4px 10px 12px; }
+</style>
 <style>
   /* ================= Fernsteuerung ================= */
   #fern-dlg .fn-list { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }
@@ -28857,6 +29044,7 @@ const VIEWS = (() => {
     F("assist", "KI-Werkzeuge", "i-bolt", "#as-dlg"),
     F("knoten", "Knoten", "i-plug", "#knot-dlg"),
     F("r1", "Rabbit R1", "i-phone", "#r1-dlg"),
+    F("spot", "Echo Spot", "i-wave", "#spot-dlg"),
     F("voice", "Stimme", "i-wave", "#lab", { isOpen: () => cls("lab-open"), close: () => openLab(false), bodyKey: "voice" }),
     F("settings", "Einstellungen", "i-gear", ".drawer", { isOpen: () => cls("drawer-open"), close: () => openDrawer(false), bodyKey: "settings" }),
     F("designer", "Designer", "i-brush", "#ds", { isOpen: () => cls("ds-open"), close: () => DS.open(false), dock: false }),
@@ -29307,7 +29495,7 @@ const VIEWS = (() => {
   const NAMES = { mem: ["gedächtnis"], think: ["gedanken"], hist: ["verlauf", "gesprächsverlauf"], kg: ["gehirn", "wissensnetz"], wb: ["weltblick"], scan3d: ["3d-scan", "3d scan"],
     sim: ["simulationen", "simulationsfenster"], amp: ["amp", "amp-steuerung", "amp-fenster"], rootsrv: ["root-server", "root server", "rootserver"], espdev: ["esp-geräte", "esp geräte", "geräte"],
     ruview: ["wlan-sensor", "wlan sensor", "ruview"], cyber: ["sicherheit", "cyber-protokoll", "cyber protokoll", "cyber"], cynetz: ["netz-radar", "netzradar", "netzwerk-radar"], cysig: ["signal-scanner", "signalscanner"], cyacu: ["acumen", "acumen-modus"], cyzw: ["digitaler zwilling", "digitalen zwilling", "zwilling"], cterm: ["hacker-terminal", "hacker terminal", "cyber-terminal", "jarvis-terminal"], daten: ["daten-labor", "datenlabor"], re: ["re-labor", "relabor", "reverse engineering"], fern: ["fernsteuerung"],
-    diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge", "ki-werkzeuge", "ki werkzeuge"], knoten: ["knoten", "jarvis-knoten"], r1: ["rabbit r1", "rabbit", "r1"], voice: ["stimme"], settings: ["einstellungen"] };
+    diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge", "ki-werkzeuge", "ki werkzeuge"], knoten: ["knoten", "jarvis-knoten"], r1: ["rabbit r1", "rabbit", "r1"], spot: ["echo spot", "echo-spot", "spot"], voice: ["stimme"], settings: ["einstellungen"] };
   const featByName = t => { t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "").replace(/[-\s]?fenster$/, ""); return FEATS.find(f => f.dock && ((NAMES[f.id] || []).includes(t) || norm(f.n) === t)); };
   async function addByName(t) {
     t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "");
@@ -29389,7 +29577,7 @@ const HUB = (() => {
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
     { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
     { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "mcn", "cterm"], say: ["server", "meine server"] },
-    { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "knoten", "r1", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
+    { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "knoten", "r1", "spot", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
     { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "sx", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },

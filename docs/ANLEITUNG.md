@@ -273,7 +273,7 @@ benutzte Funktion der Gruppe, oben im Fenster wechselst du mit Reitern:
 | Gedächtnis | Gedächtnis · Verlauf · Gehirn |
 | Server | AMP · Root-Server |
 | Virtuelle Geräte | Android · Windows · Linux |
-| Geräte | Geräte (ESP) · Knoten · Rabbit R1 · WLAN-Sensor |
+| Geräte | Geräte (ESP) · Knoten · Rabbit R1 · Echo Spot · WLAN-Sensor |
 | Fernwartung | Fernsteuerung · Diagnose |
 | Labore | Daten-Labor · RE-Labor · Simulationen |
 | Kreativ | 3D-Scan · Avatar-Modus · Mail-Designer |
@@ -1780,6 +1780,47 @@ Wiederherstellen geht nur von dort (Fenster Rabbit R1 → Sicherungen → „Ori
 - Windows mit ARM-Prozessor (z. B. Surface Pro X): geht nicht (kein UsbDk-Treiber), Knoten oder x64-PC nehmen.
 - Windows findet den R1 im Fastboot-Modus nicht: im Geräte-Manager den Fastboot-Treiber zuweisen oder den Knoten nehmen.
 
+
+## Echo Spot als Jarvis-Gerät
+
+Jarvis macht aus einem **Amazon Echo Spot (1. Generation, 2017)** ein Jarvis-Gerät: LineageOS 18.1 (Android 11) mit der
+Jarvis-App als Startbildschirm und Sprachassistent statt Alexa, mit runder Ansicht für den 480×480-Bildschirm.
+Mute-Taste lange drücken = mit Jarvis sprechen. Alles läuft über USB an einem Jarvis-Knoten (Raspberry Pi, empfohlen)
+oder an einem PC mit offenem Jarvis (Linux, Windows mit x64-Prozessor).
+
+> **Achtung:** Umflashen löscht alles auf dem Spot und ersetzt Fire OS/Alexa. Die Garantie erlischt. Beim Entsperren wird der
+> Startbereich neu geschrieben: Bricht es genau da ab (Kabel, Strom), kann der Spot unbrauchbar werden (meist per USB zu retten).
+> Zurück zu Alexa geht jederzeit (frisches Fire OS von Amazon), mit Sicherung auch genau der alte Stand.
+
+So geht es:
+
+1. Den Spot vorher **nicht ins WLAN** lassen (ein neues Amazon-Update könnte das Entsperren sperren).
+2. Ein Micro-USB-**Daten**kabel bereitlegen. Der Anschluss ist hinten unter der Abdeckung.
+3. Im HUD **Werkzeuge → Geräte → Echo Spot** öffnen oder sagen: „Mach meinen Echo Spot zum Jarvis-Gerät“.
+4. Gerät wählen (Knoten oder PC). **„Nach dem Entsperren alles sichern“** anlassen (ca. 9 GB).
+5. **„Echo Spot zum Jarvis-Gerät machen“** drücken und bestätigen.
+6. Wenn Jarvis es sagt (auch als Push): Spot vom Strom nehmen, **alle drei Tasten oben** (Lauter, Leiser, Mute) halten, Strom
+   wieder einstecken, loslassen, wenn „FASTBOOT“ auf dem Bildschirm steht, dann das USB-Kabel einstecken.
+   Kabel und Strom stecken lassen, bis Jarvis „Fertig“ meldet (40–60 Minuten).
+
+Was Jarvis dabei macht: Werkzeuge einrichten (adb/fastboot, [firebreak](https://github.com/bboe/firebreak) in eigener
+Python-3.12-Umgebung, unter Windows USB-Treiber mit Administrator-Abfrage), LineageOS-Image für den Spot
+(lineageos-echo-kiosk-satellite, Release `rook-…` von [jxlarrea](https://github.com/jxlarrea/lineageos-echo-kiosk-satellite) bzw. [jfarcher](https://github.com/jfarcher/lineageos-echo-kiosk-satellite)) laden und
+per Prüfsumme prüfen, mit amonet-rook (R0rt1z2) entsperren, optional sichern, LineageOS per TWRP aufspielen, danach Jarvis-App,
+Startbildschirm, Sprachassistent, WLAN, Deutsch, Server-Adresse und Anmeldung einrichten. Die Kiosk-App des Images wird
+ausgeschaltet.
+
+| Sprache | Was passiert |
+|---|---|
+| „Mach meinen Echo Spot zum Jarvis-Gerät“ | Umflashen mit Sicherung (Jarvis fragt vorher nach) |
+| „… ohne Sicherung“ | Umflashen ohne Sicherung |
+| „Wie weit ist der Echo Spot?“ | Fortschritt und was du gerade tun sollst |
+| „Setz den Echo Spot auf Alexa zurück“ | gesicherten Stand zurückschreiben (sonst frisches Fire OS) |
+| „Richte Jarvis auf dem Echo Spot neu ein“ | nur App, Startbildschirm, WLAN, Anmeldung (löscht nichts) |
+
+**Sicherung:** liegt auf dem Gerät, an dem der Spot beim Umflashen steckte, im Ordner `~/.openjarvis/spot/sicherung/`.
+
+**Runde Ansicht:** Jarvis erkennt den runden Bildschirm selbst. Von Hand: `?rund=1` (an) oder `?rund=0` (aus) an die Adresse hängen.
 ## ESP-Geräte und ThinkKira
 
 Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Meshtastic und die eigene Firmware ThinkKira (M5, SX, GAT).
