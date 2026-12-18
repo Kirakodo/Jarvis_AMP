@@ -201,6 +201,33 @@ async def main():
     leer.cleanup()
     h._dc_start_source = orig_start
 
+    # 1c) Quelle endet sofort ohne einen Ton (z. B. Heimweg liefert nichts): nicht still zum nächsten Titel, sondern Ersatzweg
+    gesagt.clear()
+    p, g = setup()
+    quellen, nach = [], []
+
+    class LeerSrc:
+        frames, start = 0, 0.0
+
+    alt_source, alt_next = h._dc_source, h._dc_play_next
+    h._dc_source = lambda discord_, info, vol, start=0.0, key="x": quellen.append(dict(info)) or LeerSrc()
+    h._dc_play_next = lambda p_, nachricht=True: nach.append(1) or asyncio.sleep(0)
+    alt_play = VC.play
+    VC.play = lambda self, src, after=None: self.played.append((src, after))
+    try:
+        await h._dc_start_source(p, g.voice_client, {"stream": "http://jarvis/j/heim/strom/t", "ueber": "Home Assistant", "heim": "s"}, 0.0)
+        g.voice_client.played[-1][1](None)  # ffmpeg endet sofort (Code 251), after() kommt
+        await asyncio.sleep(0.3)
+        check(len(quellen) == 2 and quellen[1].get("pipe") == "https://www.youtube.com/watch?v=x" and not nach,
+              f"sofort zu Ende ohne Ton -> Ersatzweg statt still weiter ({[q.get('pipe') or q.get('ueber') for q in quellen]}, weiter={len(nach)})")
+        g.voice_client.played[-1][1](None)  # Ersatzweg endet auch ohne Ton
+        await asyncio.sleep(0.3)
+        check(nach and p.get("fehler", "").startswith("Kein Ton") and any(t.startswith("🔇 Kein Ton") for t in gesagt),
+              f"zweimal kein Ton -> Grund + nächster Titel ({p.get('fehler')})")
+    finally:
+        p["gen"] += 1  # noch schlafende Wächter dieses Tests ohne Wirkung
+        h._dc_source, h._dc_play_next, VC.play = alt_source, alt_next, alt_play
+
     # 2) Ton fließt, aber der Bot darf nicht sprechen
     gesagt.clear()
     p, g = setup(speak=False)
@@ -208,7 +235,7 @@ async def main():
     lies(ok, 20)
     await h._dc_ton_waechter(p, 1, ok, {}, 0)
     ok.cleanup()
-    check("Sprechen" in p["fehler"] and g.voice_client.stopped == 0, "Ton fließt, Recht fehlt -> Hinweis, Titel läuft weiter")
+    check("Sprechen" in p["fehler"] and g.voice_client.stopped == 0, f"Ton fließt, Recht fehlt -> Hinweis, Titel läuft weiter ({p['fehler']!r}, {g.voice_client.stopped}, {ok.frames})")
 
     # 3) alles gut -> kein Hinweis, nichts gestoppt
     gesagt.clear()
