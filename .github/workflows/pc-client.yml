@@ -87,6 +87,10 @@ jobs:
         run: |
           python -m pip install imageio-ffmpeg
           python tests/discord_ton_test.py
+      - name: "Discord-Musik: YouTube ausfallsicher (Cookies, Abgleich, Heimweg über Home Assistant)"
+        run: |
+          python -m pip install aiohttp
+          python tests/youtube_zugang_test.py
       - name: "Standort simulieren (Orte, Routen, Tempo, Geräte, Sprache)"
         run: python tests/standort_sim_test.py
       - name: "Discord-Automatik (Willkommen, Protokoll, Moderation, Geplant, Level, Hinweise, devsven-Abgleich, Sprache)"

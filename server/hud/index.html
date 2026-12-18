@@ -21488,12 +21488,35 @@ const DCB = (() => {
           ${on ? '<button class="small-btn" data-act="dcb-srv-back">Bots zurück in Jarvis holen</button>' : ""}
           ${v.verbunden ? '<button class="small-btn" data-act="dcb-srv-stat">Status prüfen</button>' : ""}
           ${v.verbunden && !on ? '<button class="small-btn warn" data-act="dcb-srv-off">Trennen</button>' : ""}</div></div>
+      ${rYt(v.youtube || {})}
       <div class="am-card"><h4>So geht's</h4><ol class="dcb-steps">
         <li>In AMP eine Instanz „Devsven Discord-Bots“ anlegen (Vorlage <b>Kirakodo/Devsven_DiscordBot_AMP:main</b>), Update, Start.</li>
         <li>In der Konsole der Instanz <b>schluessel</b> eingeben, Schlüssel kopieren.</li>
         <li>Hier Adresse (https://Server:Port) und Schlüssel eintragen, „Verbinden“.</li>
         <li>„Bots auf den Bot-Server umziehen“: Bots, Einstellungen, Automatik, devsven-Zugang und Spotify ziehen mit um.</li></ol>
         <div class="hint">Per Sprache: „Discord-Bot-Server Status“, „Zieh die Discord-Bots auf den Bot-Server um“, „Hol die Discord-Bots zurück“.</div></div>`;
+  }
+
+  function rYt(y) {
+    const st = (y.extern ? y.bot : y.lokal) || {};
+    const pill = (ok, t) => `<span class="dv-pill ${ok ? "ok" : ok === false ? "bad" : ""}">${E(t)}</span>`;
+    const block = st.sperre_t && st.sperre_t > (st.gut_t || 0);
+    return `<div class="am-card"><h4>YouTube für die Musik-Bots</h4>
+        <div class="dx-stack">${pill(!!st.token, st.token ? "Token-Helfer läuft" : "Token-Helfer startet …")}
+          ${pill(y.cookies ? true : false, y.cookies ? `Cookies hinterlegt (${y.quelle || "Jarvis"}${y.t ? ", " + ago(y.t) : ""})` : "keine Cookies")}
+          ${pill(y.ha ? true : null, y.ha ? "Home Assistant als Heimweg bereit" : "Home Assistant nicht verbunden")}
+          ${st.gut_t ? pill(true, "zuletzt ok " + ago(st.gut_t)) : ""}${block ? pill(false, "YouTube hat geblockt " + ago(st.sperre_t)) : ""}</div>
+        ${st.token_fehler && !st.token ? `<div class="hint" style="margin-top:4px">Token-Helfer: ${E(st.token_fehler)}</div>` : ""}
+        ${block && st.sperre_mit_cookies ? '<div class="bad" style="margin-top:4px">YouTube blockt trotz Cookies: bitte neue Cookies einfügen.</div>' : ""}
+        <div class="hint" style="margin-top:6px">Stufen: Token-Helfer + Cookies → andere YouTube-Zugänge → Home Assistant zuhause (Heim-IP) → Spiegel → SoundCloud. Fällt eine aus, greift die nächste. Jeder Bot-Server holt sich die Cookies selbst und behält eine Kopie.</div>
+        <label style="display:block;margin-top:8px">Cookies (cookies.txt, Netscape-Format)<textarea id="dcb-yt-ck" rows="4" placeholder="${y.cookies ? "gespeichert (nur zum Ersetzen einfügen)" : "# Netscape HTTP Cookie File …"}" autocomplete="off" spellcheck="false" style="width:100%;font-family:monospace;font-size:11px"></textarea></label>
+        <div class="am-btns" style="margin-top:6px"><button class="small-btn go" data-act="dcb-yt-save">Cookies speichern</button>
+          <label class="small-btn" style="cursor:pointer">Datei wählen<input type="file" id="dcb-yt-file" accept=".txt,.json,text/plain,application/json" hidden></label>
+          ${y.ha ? '<button class="small-btn" data-act="dcb-yt-ha">Aus Home Assistant holen</button>' : ""}
+          ${y.cookies ? '<button class="small-btn warn" data-act="dcb-yt-del">Cookies löschen</button>' : ""}</div>
+        <ol class="dcb-steps" style="margin-top:6px"><li>Am PC ein privates Fenster öffnen, bei YouTube mit einem <b>Zweit-Konto</b> anmelden.</li>
+          <li>Erweiterung „Get cookies.txt LOCALLY“ → Export (Netscape), dann das private Fenster schließen.</li>
+          <li>Datei hier wählen und speichern. Oder als <b>youtube_cookies.txt</b> in den HA-Ordner /config legen, Jarvis holt sie sich.</li></ol></div>`;
   }
 
   /* ---------- Aktionen ---------- */
@@ -21565,6 +21588,17 @@ const DCB = (() => {
       try { res(await (await jpost("/j/discord/server", b)).json()); } catch (e) { res({ fehler: e.message }); }
       el.disabled = false; return reload();
     }
+    if (a === "dcb-yt-save" || a === "dcb-yt-del" || a === "dcb-yt-ha") {
+      const b = { aktion: { "dcb-yt-save": "yt_cookies", "dcb-yt-del": "yt_cookies_weg", "dcb-yt-ha": "yt_ha" }[a] };
+      if (a === "dcb-yt-save") { b.text = ($("#dcb-yt-ck") || {}).value || ""; if (!b.text.trim()) return toast("Bitte erst die Cookies einfügen oder eine Datei wählen.", "err"); }
+      if (a === "dcb-yt-del" && el.dataset.armed !== "1") {
+        el.dataset.label = el.dataset.label || el.textContent; el.dataset.armed = "1"; el.textContent = "Wirklich? Nochmal tippen";
+        clearTimeout(el._t); el._t = setTimeout(() => { el.dataset.armed = ""; el.textContent = el.dataset.label; }, 5000); return;
+      }
+      el.disabled = true;
+      try { res(await (await jpost("/j/discord/server", b)).json()); } catch (e) { res({ fehler: e.message }); }
+      el.disabled = false; return reload();
+    }
     if (a === "dcb-sync") { el.disabled = true; res(await post({ aktion: "abgleich" })); return reload(); }
     if (a === "dcb-dsv-conn") { const c = document.createElement("button"); c.hidden = true; c.dataset.act = "conn-open"; c.dataset.head = "Apps von devsven.de"; document.body.append(c); c.click(); c.remove(); return; }
     if (a === "dcb-a-open") { S.ab = S.ab === el.dataset.b ? "" : el.dataset.b; return show(); }
@@ -21615,6 +21649,7 @@ const DCB = (() => {
     if (el.dataset.act === "dcb-a-pf") { S.pf = el.value; return show(); }
     if (el.dataset.act === "dcb-r-art") { const v = el.value, p = el.dataset.part, i = +el.dataset.i; readRegel(); if (p === "wenn") S.re.wenn = { art: v }; else S.re[p][i] = { art: v }; return show(); }
     if (el.dataset.act === "dcb-pickg") { S.gid = el.value; return show(); }
+    if (el.id === "dcb-yt-file" && el.files && el.files[0]) { const f = el.files[0]; f.text().then(t => { const ta = $("#dcb-yt-ck"); if (ta) ta.value = t; toast(`${f.name} geladen, jetzt „Cookies speichern“.`, "ok"); }); return; }
     if (el.dataset.act === "dcb-vol") post({ aktion: "steuern", id: S.bot || (cur() || {}).id, was: "lautstaerke", wert: el.value, gid: el.dataset.gid }).then(j => res(j, " "));
   });
   document.addEventListener("input", e => { if (e.target.dataset && e.target.dataset.act === "dcb-vol") { const v = $("#dcb-volv"); if (v) v.textContent = e.target.value + " %"; } });
