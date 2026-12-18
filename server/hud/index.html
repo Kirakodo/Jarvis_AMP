@@ -225,8 +225,25 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   body:not(.chatonly) [data-panel="chat"] .panel-head .qc { order: 10; flex: 1 0 100%; justify-content: space-around; }
   body:not(.mobile) [data-panel="chat"] .panel-head .qc { justify-content: flex-start; gap: 8px; }
   body.mobile.chatonly [data-panel="chat"] .panel-head .title { display: none; }
-  body.mobile.chatonly .qc { margin-left: auto; } body.mobile.chatonly .qc ~ .co-list { margin-left: 6px; }
+  body.mobile.chatonly .qc { margin-left: auto; } body.mobile.chatonly .qc ~ .co-list, body.mobile.chatonly .qc ~ .co-exp { margin-left: 4px; } body.mobile.chatonly [data-panel="chat"] .panel-head { gap: 5px; padding: 8px 8px; }
+  body.mobile.chatonly .co-btn { flex: none; }
+  @media (max-width: 370px) { body.mobile.chatonly .qc-btn, body.mobile.chatonly .co-btn { width: 32px !important; height: 32px !important; } body.mobile.chatonly .qc { gap: 3px; } }
   body.mobile.typing .qc { display: none; }
+  /* Sven 17.12.: Handy-Startansicht ohne Unterhaltung. Nur Kreis + schwebende Ton-Knöpfe; Chat per langem Druck aufs Mikro */
+  .qc-float { display: none; }
+  body.mobile:not(.chatonly):not(.m-tiles) [data-panel="chat"] { display: none !important; }
+  body.mobile:not(.chatonly):not(.m-tiles) [data-panel="core"] { flex: 1 1 auto !important; justify-content: center; padding-bottom: 150px; }
+  body.mobile:not(.chatonly):not(.m-tiles) .core { width: min(46vh, 84vw) !important; height: min(46vh, 84vw) !important; }
+  body.mobile:not(.chatonly):not(.m-tiles):not(.typing) .qc-float { display: flex; position: fixed; left: 50%; transform: translateX(-50%); z-index: 31;
+    bottom: calc(100px + env(safe-area-inset-bottom)); gap: 16px; padding: 8px 14px; border-radius: 999px;
+    background: rgba(var(--dk-rgb), .55); border: 1px solid var(--line); backdrop-filter: blur(8px); box-shadow: 0 8px 26px rgba(0,0,0,.45); }
+  body.mobile .qc-float .qc-btn { width: 44px; height: 44px; background: rgba(var(--panel-rgb), .7); }
+  body.mobile .qc-float .qc-btn .i { width: 21px; height: 21px; }
+  body.mobile .m-mic { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+  .m-mic-ring { position: absolute; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); transform: rotate(-90deg); pointer-events: none; display: none; }
+  .m-mic-ring circle { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 220; stroke-dashoffset: 220; }
+  body.mobile .m-mic.lp .m-mic-ring { display: block; } body.mobile .m-mic.lp .m-mic-ring circle { animation: mlp .5s linear forwards; }
+  @keyframes mlp { to { stroke-dashoffset: 0; } }
 
   /* Layout-Bearbeitung */
   .drag-handle { display: none; cursor: grab; color: var(--muted); }
@@ -1965,6 +1982,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-ear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
   <symbol id="i-kbd" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
   <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></symbol>
+  <symbol id="i-mic-chat" viewBox="0 0 24 24"><rect x="4.5" y="3" width="6" height="10.5" rx="3"/><path d="M2 10.5a5.5 5.5 0 0 0 11 0M7.5 16v4M4.5 20h6"/><path d="M14.5 6.5h6a1.5 1.5 0 0 1 1.5 1.5v4.5a1.5 1.5 0 0 1-1.5 1.5H19l-2.2 2.2V14h-2.3"/><path d="M16.5 9.5h3.5M16.5 11.5h2"/></symbol>
   <symbol id="i-ear-off" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8M3 3l18 18"/></symbol>
   <symbol id="i-mute" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m22 9-6 6M16 9l6 6"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-6 16-3-7z"/></symbol>
@@ -2067,7 +2086,8 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 </div>
 <div class="ticker" id="ticker" hidden><span class="tk-label">NEWS</span><div class="tk-run" id="tk-run"></div></div>
 
-<button class="m-mic" id="m-mic" data-act="mic" title="Tippen zum Sprechen, nochmal tippen zum Senden"><svg class="i"><use href="#i-mic"/></svg></button>
+<button class="m-mic" id="m-mic" data-act="mic" title="Tippen: sprechen (nochmal tippen: senden). Lange drücken: Chat öffnen"><svg class="i"><use href="#i-mic-chat"/></svg><svg class="m-mic-ring" viewBox="0 0 76 76"><circle cx="38" cy="38" r="35"/></svg></button>
+<div class="qc qc-float" id="qc-float"><button class="qc-btn" data-act="voice" data-qc="voice" title="Stumm"><svg class="i"><use href="#i-speaker"/></svg></button><button class="qc-btn" data-act="qc-wake" data-qc="wake" title="Wachwort an/aus"><svg class="i"><use href="#i-ear-off"/></svg></button><button class="qc-btn" data-act="qc-sfx" data-qc="sfx" title="Töne an/aus"><svg class="i"><use href="#i-bell"/></svg></button><button class="qc-btn" data-act="listen" data-qc="listen" title="Zuhör-Modus"><svg class="i"><use href="#i-note"/></svg></button></div>
 
 <!-- ======= Handy: untere Leiste und Menü "Mehr" ======= -->
 <button id="m-back" hidden onclick="sessionStorage.removeItem('jarvis.pcview');settings.mobile='auto';saveSettings();applyMobile()">📱 Handy-Ansicht</button>
@@ -2377,6 +2397,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       <button class="small-btn" data-act="clear" title="Neue Unterhaltung beginnen (die alte bleibt unter Unterhaltungen)">Leeren</button>
       <button class="small-btn" data-act="convs-open" title="Frühere Unterhaltungen">Liste</button>
       <button class="small-btn" data-act="export" title="Unterhaltung als Textdatei speichern">Export</button>
+      <button class="small-btn co-btn co-exp" data-act="export" title="Unterhaltung exportieren (Datei speichern oder teilen)"><svg class="i"><use href="#i-export"/></svg></button>
       <button class="small-btn co-btn co-list" data-act="convs-open" title="Unterhaltungen"><svg class="i"><use href="#i-hist"/></svg></button>
       <button class="small-btn co-btn co-new" data-act="clear" title="Neue Unterhaltung"><svg class="i"><use href="#i-plus"/></svg></button>
       <button class="small-btn co-btn co-x" data-act="chatonly-off" title="Ganze Ansicht">✕</button>
@@ -6983,6 +7004,7 @@ function renderMessages() {
   if (typeof THOUGHTS !== "undefined" && THOUGHTS.liveEl) { const e = box.querySelector(".empty-chat"); if (e) e.remove(); box.appendChild(THOUGHTS.liveEl); }
   coHero(box);
   box.scrollTop = box.scrollHeight;
+  if (typeof MLP !== "undefined") MLP.reply();
 }
 const nowTime = () => new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 
@@ -7910,7 +7932,7 @@ function syncWakeUI() {
 }
 /* Schnellknöpfe im Chat-Kopf: Stumm (Vorlesen), Wachwort (dauerhaft zuhören), Zuhör-Modus.
    „Nicht mehr zuhören“ schaltet auch das Wachwort der Android-App im Hintergrund aus und merkt sich das fürs Wiedereinschalten. */
-const QC = {
+var QC = {  // var statt const: wird schon vor dieser Zeile per typeof geprüft
   bg() { try { return typeof APPF !== "undefined" && APPF.ok() && !!APPF.get().wakeBg; } catch { return false; } },
   hearing() { return !!wake.on || this.bg(); },
   async wake(on) {
@@ -9087,6 +9109,24 @@ window.jarvisListen = () => {
   }
   if (!$("#btn-mic")?.classList.contains("rec")) toggleMic();
 };
+/* Handy: langer Druck auf das Mikro öffnet den Chat (Nur-Chat-Ansicht), kurzer Tipp spricht wie bisher */
+var MLP = {  // var: renderMessages läuft schon vor dieser Zeile
+  fired: false, t: 0, n: -1,
+  init() {
+    const b = $("#m-mic"); if (!b) return;
+    const clear = () => { clearTimeout(this.t); b.classList.remove("lp"); };
+    b.addEventListener("pointerdown", () => { this.fired = false; clear(); b.classList.add("lp");
+      this.t = setTimeout(() => { b.classList.remove("lp"); this.fired = true; try { navigator.vibrate && navigator.vibrate(25); } catch {} this.open(); }, 500); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(e => b.addEventListener(e, clear));
+    b.addEventListener("contextmenu", e => e.preventDefault());
+    b.addEventListener("click", e => { if (this.fired) { this.fired = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  },
+  open() { setMobileTab("chat"); document.body.classList.add("chatonly"); $("#co-live")?.classList.toggle("on", !!wake.on); setTimeout(() => { const m = $("#messages"); if (m) m.scrollTop = m.scrollHeight; }, 60); },
+  hidden: () => document.body.classList.contains("mobile") && !document.body.classList.contains("chatonly") && !document.body.classList.contains("m-tiles"),
+  /* Stumm + Chat versteckt: neue Antwort wäre nirgends zu sehen -> Chat öffnen */
+  reply() { const n = history.length; if (n > this.n && history[n - 1]?.role === "assistant" && !settings.voice && this.hidden() && this.n >= 0) this.open(); this.n = n; },
+};
+MLP.init();
 new MutationObserver(() => { const r = !!$("#btn-mic")?.classList.contains("rec"); $("#m-mic").classList.toggle("rec", r); $("#co-mic")?.classList.toggle("rec", r); })
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
 
