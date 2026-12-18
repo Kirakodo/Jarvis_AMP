@@ -36073,6 +36073,17 @@ class AmpError(RuntimeError):
     pass
 
 
+class AmpSessionError(AmpError):
+    """AMP kennt die Sitzung nicht (mehr), auch nach neuer Anmeldung – meist startet die Instanz gerade neu."""
+
+
+def _amp_no_session(j) -> bool:
+    if not isinstance(j, dict):
+        return False
+    txt = " ".join(str(j.get(k) or "") for k in ("Reason", "Message", "Title", "result")).lower()
+    return "session.exists" in txt
+
+
 def _amp_conf(s: dict | None = None) -> dict | None:
     s = s if s is not None else _secrets_load()
     url, user, pw = str(s.get("amp_url") or "").strip(), str(s.get("amp_user") or "").strip(), str(s.get("amp_pass") or "")
@@ -36173,10 +36184,17 @@ async def amp_call(method: str, args: dict | None = None, iid: str = "", timeout
         except ValueError:
             j = None
         title = str(j.get("Title") or "") if isinstance(j, dict) else ""
-        unauth = r.status_code in (401, 403) or "unauthor" in title.lower() or "session" in title.lower()
+        # Sitzung weg (Instanz neu gestartet, AMP hat sie beendet): AMP antwortet dann oft mit HTTP 200 und einem
+        # ActionResult {Status: false, Reason: "... requires the Session.Exists permission."} statt mit 401.
+        nosess = _amp_no_session(j)
+        unauth = r.status_code in (401, 403) or "unauthor" in title.lower() or "session" in title.lower() or nosess
         if unauth and attempt == 0:
             _amp_sess.pop(key, None)
             continue
+        if nosess:
+            _amp_sess.pop(key, None)
+            raise AmpSessionError(f"AMP {method}: {'Die Instanz' if iid else 'Das Panel'} nimmt Jarvis' Anmeldung gerade nicht an "
+                                  "(Session.Exists) – meist startet die Instanz gerade neu.")
         if isinstance(j, dict) and title and "Message" in j and (r.status_code >= 400 or "StackTrace" in j or unauth):
             raise AmpError(f"AMP {method}: {title}: {str(j.get('Message') or '')[:240]}")
         if r.status_code >= 400:
@@ -85354,6 +85372,10 @@ def _mcn_iname(netz: str, rolle: str, taken: set) -> str:
     return out
 
 
+async def _mcn_sleep(sec: float) -> None:
+    await asyncio.sleep(sec)
+
+
 def _mcn_job_step(schritt: str, prozent: int | None = None) -> None:
     _mcn_job["schritt"] = schritt
     if prozent is not None:
@@ -85426,10 +85448,14 @@ async def _mcn_create_instance(target: str, iname: str, fname: str, amp_port: in
 
 async def _mcn_instance_up(i: dict) -> None:
     """Die AMP-Instanz (nicht das Spiel) starten, damit man sie einstellen kann."""
+    start_fehler = ""
     if not i.get("instanz_an"):
-        _amp_ar(await amp_call("ADSModule/StartInstance", {"InstanceName": i["iname"]}), i["name"])
-    if not await _amp_wait_instance(i, 120):
-        raise AmpError(f"Die Instanz {i['name']} antwortet nicht.")
+        try:  # läuft sie schon (z. B. gerade neu gestartet), lehnt AMP den Start ab – dann einfach warten
+            _amp_ar(await amp_call("ADSModule/StartInstance", {"InstanceName": i["iname"]}), i["name"])
+        except AmpError as exc:
+            start_fehler = str(exc)
+    if not await _amp_wait_instance(i, 180):
+        raise AmpError(f"Die Instanz {i['name']} antwortet nicht" + (f" ({start_fehler[:120]})." if start_fehler else ". In AMP prüfen, ob sie startet."))
 
 
 def _mcn_pick(lst: list[dict], rx: str, bad: str = "") -> dict | None:
@@ -85496,16 +85522,30 @@ async def _mcn_velocity_url() -> str:
 
 
 async def _mcn_put(iid: str, path: str, data: bytes) -> None:
+    """Datei in die Instanz schreiben. Startet die Instanz gerade neu (Sitzung weg), wird gewartet und neu angefangen."""
     import base64 as _b64
-    step, off = 512 * 1024, 0
-    while True:
-        part = data[off:off + step]
-        last = off + step >= len(data)
-        _amp_ar(await amp_call("FileManagerPlugin/WriteFileChunk", {"Filename": path, "Data": _b64.b64encode(part).decode(), "Offset": off,
-                                                                     "FinalChunk": last}, iid, timeout=90), path)
-        off += step
-        if last:
-            break
+    step = 512 * 1024
+    for versuch in range(6):
+        off = 0
+        try:
+            while True:
+                part = data[off:off + step]
+                last = off + step >= len(data)
+                _amp_ar(await amp_call("FileManagerPlugin/WriteFileChunk", {"Filename": path, "Data": _b64.b64encode(part).decode(),
+                                                                             "Offset": off, "FinalChunk": last}, iid, timeout=90), path)
+                off += step
+                if last:
+                    return
+        except AmpError as exc:
+            if versuch == 5 or not (isinstance(exc, AmpSessionError) or "session.exists" in str(exc).lower()):
+                raise
+            _amp_sess.pop(iid, None)
+            _mcn_job_step(f"{path}: Instanz startet neu, warte kurz (Versuch {versuch + 2}/6)", None)
+            await _mcn_sleep(5 + versuch * 5)
+            try:
+                await _mcn_instance_up(await amp_find(iid))
+            except AmpError:
+                pass
 
 
 async def _mcn_read(iid: str, path: str) -> str | None:
@@ -85639,7 +85679,19 @@ async def _mcn_setup_member(n: dict, s: dict, rolle: str, art: str = "paper", au
                 props = _re.sub(r"(?m)^online-mode=.*$", "online-mode=false", props) if "online-mode=" in props else props + "\nonline-mode=false\n"
                 await _mcn_put(i["id"], "server.properties", props.encode())
     try:
-        await amp_instance_set(i["id"], {"host_netz": True, "ram_mb": MCN_RAM.get(rolle, "2 GB")})
+        # Host-Netz/RAM gelten erst nach einem Neustart der Instanz: gleich neu starten, dann warten, bis sie wieder antwortet.
+        # Danach ist die alte Anmeldung an der Instanz ungültig (AMP: „Session.Exists“) – darum Sitzung verwerfen.
+        r = await amp_instance_set(i["id"], {"host_netz": True, "ram_mb": MCN_RAM.get(rolle, "2 GB")})
+        if r.get("geaendert"):
+            _mcn_job_step(f"{i['name']}: Instanz startet neu (Host-Netz/RAM)", None)
+            try:
+                _amp_ar(await amp_call("ADSModule/RestartInstance", {"InstanceName": i["iname"]}, timeout=60), i["name"])
+            except AmpError as exc:
+                notes.append(f"{i['name']}: Instanz-Neustart ging nicht ({str(exc)[:80]}), Host-Netz/RAM gelten nach dem nächsten Neustart.")
+            _amp_sess.pop(i["id"], None)
+            _amp_cache["t"] = 0
+            await _mcn_sleep(8)
+            await _mcn_instance_up(await amp_find(i["id"]))
     except AmpError as exc:
         if "Container" in str(exc) or "container" in str(exc):
             notes.append(f"{i['name']}: läuft nicht im Container, Host-Netz/RAM-Grenze nicht nötig.")
@@ -85648,29 +85700,40 @@ async def _mcn_setup_member(n: dict, s: dict, rolle: str, art: str = "paper", au
     return notes
 
 
-async def _mcn_update_app(i: dict, secs: int = 600) -> None:
-    """Server-Software laden (Update in AMP) und warten, bis AMP fertig ist."""
-    try:
-        _amp_ar(await amp_call("Core/UpdateApplication", {}, i["id"]), f"{i['name']} aktualisieren")
-    except AmpError as exc:
-        event(f"Minecraft-Netzwerk: Update {i['name']}: {exc}")
-        return
+async def _mcn_update_app(i: dict, secs: int = 600) -> str:
+    """Server-Software laden (Update in AMP) und warten, bis AMP fertig ist. Gibt einen Hinweis zurück, wenn es nicht ging."""
+    fehler = ""
+    for versuch in range(3):
+        try:
+            await _mcn_instance_up(await amp_find(i["id"]))
+            _amp_ar(await amp_call("Core/UpdateApplication", {}, i["id"]), f"{i['name']} aktualisieren")
+            fehler = ""
+            break
+        except AmpError as exc:
+            fehler = str(exc)
+            event(f"Minecraft-Netzwerk: Update {i['name']} (Versuch {versuch + 1}/3): {exc}")
+            _amp_sess.pop(i["id"], None)
+            await _mcn_sleep(5 + versuch * 10)
+    if fehler:
+        return f"{i['name']}: Server-Software nicht geladen ({fehler[:120]}). In AMP bei der Instanz „Update“ drücken oder „Reparieren“."
     t0 = time.time()
-    await asyncio.sleep(3)
+    await _mcn_sleep(3)
     while time.time() - t0 < secs:
         try:
             st = await amp_call("Core/GetStatus", {}, i["id"], timeout=15)
             if isinstance(st, dict) and st.get("State") not in (70, 75, 5, 7):
-                return
+                return ""
         except AmpError:
             pass
-        await asyncio.sleep(5)
+        await _mcn_sleep(5)
+    return f"{i['name']}: Server-Software lädt noch (über {secs // 60} Min.). Später „Reparieren“."
 
 
 async def _mcn_write_proxy(n: dict, neu: bool = False) -> list[str]:
     notes: list[str] = []
     p = n["proxy"]
     i = await amp_find(p["id"])
+    await _mcn_instance_up(i)
     cur = None if neu else await _mcn_read(i["id"], "velocity.toml")
     toml = mcn_velocity_toml(n) if not cur or "[servers]" not in cur else mcn_patch_servers(cur, n)
     await _mcn_put(i["id"], "velocity.toml", toml.encode())
@@ -85694,6 +85757,7 @@ async def _mcn_write_proxy(n: dict, neu: bool = False) -> list[str]:
 
 async def _mcn_write_backend(n: dict, s: dict) -> None:
     i = await amp_find(s["id"])
+    await _mcn_instance_up(i)
     cur = await _mcn_read(i["id"], "config/paper-global.yml")
     if cur is None:
         try:
@@ -85786,7 +85850,9 @@ async def mcn_create(name: str = "", spiele: int = 2, bedrock: bool = True, art:
         for k, s in enumerate(alle):
             _mcn_job_step(f"Lade Server-Software für {s['name']}", _mcn_progress(60, 80, k, len(alle)))
             if not (s["rolle"] == "proxy" and s.get("velocity_eigen")):
-                await _mcn_update_app(await amp_find(s["id"]))
+                h = await _mcn_update_app(await amp_find(s["id"]))
+                if h:
+                    notes.append(h)
         _mcn_job_step("Verbinde Proxy und Server (Schlüssel, Serverliste" + (", Geyser" if bedrock else "") + ")", 82)
         notes += await _mcn_write_proxy(n, neu=True)
         for s in n["server"]:
@@ -85976,7 +86042,9 @@ async def mcn_server_add(netz: str, name: str, vorlage: str = "", hub: bool = Fa
         notes = await _mcn_setup_member(n, e, e["rolle"], v if not tpl else "paper", aus_vorlage=bool(tpl))
         if not tpl:
             _mcn_job_step("Lade Server-Software", 55)
-            await _mcn_update_app(await amp_find(e["id"]))
+            h = await _mcn_update_app(await amp_find(e["id"]))
+            if h:
+                notes.append(h)
         _mcn_job_step("Verbinde mit dem Proxy", 75)
         await _mcn_write_backend(n, e)
         notes += await _mcn_write_proxy(n)
@@ -86048,6 +86116,13 @@ async def mcn_repair(netz: str = "") -> dict:
             _mcn_job_step(f"Prüfe {s['name']}", _mcn_progress(5, 60, k, len(alle)))
             notes += await _mcn_setup_member(n, s, s["rolle"], s.get("art") if s.get("art") in MCN_TYPES else "paper",
                                              aus_vorlage=s.get("art") == "vorlage")
+        if not n.get("fertig"):  # Anlegen war abgebrochen: Server-Software sicherheitshalber (nach)laden
+            for k, s in enumerate(alle):
+                _mcn_job_step(f"Lade Server-Software für {s['name']}", _mcn_progress(55, 68, k, len(alle)))
+                if not (s["rolle"] == "proxy" and s.get("velocity_eigen")):
+                    h = await _mcn_update_app(await amp_find(s["id"]))
+                    if h:
+                        notes.append(h)
         _mcn_job_step("Schreibe Proxy- und Server-Einstellungen", 70)
         notes += await _mcn_write_proxy(n)
         for s in n["server"]:

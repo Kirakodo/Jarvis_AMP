@@ -34,6 +34,7 @@ import hud_server as h  # noqa: E402
 
 h._db_init()
 fehler = []
+_real_amp_call = h.amp_call
 
 
 def check(ok, msg):
@@ -53,6 +54,9 @@ class FakeAmp:
         self.tpl: list[dict] = []
         self.calls: list[tuple] = []
         self.console: list[tuple] = []
+        self.restarts: list[str] = []
+        self.stale: set = set()        # Instanzen, deren Jarvis-Sitzung nach einem Neustart weg ist (echtes AMP: Session.Exists)
+        self.stale_hits = 0
         # eine fremde Instanz, die schon Ports belegt
         self._add("Jarvis", "Jarvis01", "GenericModule", port=8081, ep=["0.0.0.0:8765"], running=True, app=20)
 
@@ -104,6 +108,12 @@ class FakeAmp:
                 self.files[nid] = dict(self.files[src])
                 self.cfg[nid] = dict(self.cfg[src])
             return {"Status": True, "Id": "task"}
+        if m == "ADSModule/RestartInstance":
+            i = next(x for x in self.inst.values() if x["InstanceName"] == a["InstanceName"])
+            i["Running"] = True
+            self.restarts.append(i["FriendlyName"])
+            self.stale.add(i["InstanceID"])
+            return {"Status": True}
         if m in ("ADSModule/StartInstance", "ADSModule/StopInstance"):
             i = next(x for x in self.inst.values() if x["InstanceName"] == a["InstanceName"])
             i["Running"] = m.endswith("StartInstance")
@@ -155,6 +165,11 @@ class FakeAmp:
         if m == "FileManagerPlugin/CreateDirectory":
             return {"Status": True}
         if m == "FileManagerPlugin/WriteFileChunk":
+            if iid in self.stale:  # wie echtes AMP 2.8 nach Instanz-Neustart (einmal je Instanz)
+                self.stale.discard(iid)
+                self.stale_hits += 1
+                raise h.AmpSessionError("AMP FileManagerPlugin/WriteFileChunk: You do not have permission to use this method "
+                                        "(FileManagerPlugin.WriteFileChunk) at this time. This method requires the Session.Exists permission.")
             d = base64.b64decode(a["Data"])
             f = self.files[iid]
             f[a["Filename"]] = (f.get(a["Filename"], b"")[:a["Offset"]] if a["Offset"] else b"") + d
@@ -203,6 +218,7 @@ def setup(velocity=True):
 
 h._secrets_load = lambda: {"amp_url": "https://panel.example.de:8080", "amp_user": "jarvis", "amp_pass": "x"}
 h._mcn_download, h._mcn_velocity_url = fake_download, fake_vel_url
+h._mcn_sleep = no_sleep
 _real_wait = h._amp_wait_instance
 
 
@@ -256,6 +272,8 @@ async def main():
     check("plugins/Geyser-Velocity.jar" in amp.files[pid] and "plugins/floodgate-velocity.jar" in amp.files[pid], "Geyser + Floodgate im Proxy")
     starts = [x[0] for x in amp.console if x[1] == "Core/Start"]
     check(starts and starts[-1] == "Minecraft Proxy" and len(starts) == 4, f"Start: Server zuerst, Proxy zuletzt ({starts})")
+    check(len(amp.restarts) == 4, f"Instanzen nach Host-Netz/RAM neu gestartet ({amp.restarts})")
+    check(amp.stale_hits >= 1 and not h._mcn_job["fehler"], f"Session.Exists nach Neustart: neu versucht statt abgebrochen ({amp.stale_hits})")
     check("panel.example.de:25565" in h._mcn_job["ergebnis"]["meldung"] and "19132" in h._mcn_job["ergebnis"]["meldung"],
           "Meldung nennt Java- und Bedrock-Adresse")
 
@@ -395,6 +413,72 @@ async def main():
     new = h.mcn_paper_global(old, "abc")
     check("enabled: true" in new and "secret: 'abc'" in new and "misc:\n  x: 1" in new and "bungee-cord" in new and new.count("velocity:") == 1,
           "paper-global.yml: nur Velocity-Block geändert")
+
+    # ---------- Abbruch beim Anlegen, dann „Weitermachen (Reparieren)“ ----------
+    amp = setup(True)
+    orig = amp.call
+    kaputt = {"an": True}
+
+    async def call_kaputt(method, args=None, iid="", timeout=30.0):
+        if kaputt["an"] and method == "FileManagerPlugin/WriteFileChunk" and (args or {}).get("Filename") == "velocity.toml":
+            raise h.AmpSessionError("AMP FileManagerPlugin/WriteFileChunk: ... requires the Session.Exists permission.")
+        return await orig(method, args, iid, timeout)
+    h.amp_call = call_kaputt
+    await h.mcn_create("Devsven", 3)
+    await wait_job()
+    check("Session.Exists" in (h._mcn_job["fehler"] or "") and h._mcn_all()["Devsven"]["fertig"] is False,
+          f"dauerhaft keine Sitzung: abgebrochen, Netzwerk bleibt gespeichert ({h._mcn_job['fehler']})")
+    kaputt["an"] = False
+    amp.console.clear()
+    r = await h.mcn_do("reparieren", {"netz": "Devsven"})
+    await wait_job()
+    n = h._mcn_all()["Devsven"]
+    check(not h._mcn_job["fehler"] and n["fertig"] and "[servers]" in amp.f("Devsven Proxy", "velocity.toml"),
+          f"Reparieren macht weiter und wird fertig ({h._mcn_job['fehler']})")
+    check(len([x for x in amp.inst.values() if x["FriendlyName"].startswith("Devsven")]) == 5, "Reparieren legt keine neuen Instanzen an")
+
+    # ---------- echtes amp_call: Sitzung an der Instanz weg (HTTP 200 + Session.Exists) ----------
+    import httpx
+    IID = "11111111-2222-3333-4444-555555555555"
+    st = {"n": 0, "gueltig": set(), "logins": 0, "immer_weg": False}
+
+    def panel(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content or b"{}")
+        if req.url.path.endswith("/Core/Login"):
+            st["n"] += 1
+            st["logins"] += 1
+            sid = f"sid{st['n']}"
+            st["gueltig"].add(sid)
+            return httpx.Response(200, json={"success": True, "sessionID": sid, "result": 10})
+        if req.url.path.endswith("/FileManagerPlugin/WriteFileChunk"):
+            if st["immer_weg"] or body.get("SESSIONID") not in st["gueltig"]:
+                return httpx.Response(200, json={"Status": False, "Reason": "You do not have permission to use this method (FileManagerPlugin.WriteFileChunk) "
+                                                 "at this time. This method requires the Session.Exists permission."})
+            return httpx.Response(200, json={"Status": True})
+        return httpx.Response(200, json={})
+    _AC = httpx.AsyncClient
+
+    class MockClient(_AC):
+        def __init__(self, *a, **k):
+            k.pop("verify", None)
+            super().__init__(*a, transport=httpx.MockTransport(panel), **k)
+    h.httpx.AsyncClient = MockClient
+    h.amp_call = _real_amp_call
+    try:
+        h._amp_sess.clear()
+        r = await h.amp_call("FileManagerPlugin/WriteFileChunk", {"Filename": "a"}, IID)
+        check(r.get("Status") is True and st["logins"] == 1, "amp_call: erster Aufruf mit frischer Anmeldung")
+        st["gueltig"].clear()  # Instanz neu gestartet: alle Sitzungen weg, Jarvis hat noch die alte
+        r = await h.amp_call("FileManagerPlugin/WriteFileChunk", {"Filename": "a"}, IID)
+        check(r.get("Status") is True and st["logins"] == 2, f"amp_call: Session.Exists -> neu angemeldet, klappt ({r}, {st['logins']} Anmeldungen)")
+        st["immer_weg"] = True
+        try:
+            await h.amp_call("FileManagerPlugin/WriteFileChunk", {"Filename": "a"}, IID)
+            check(False, "amp_call: dauerhaft keine Sitzung -> AmpSessionError")
+        except h.AmpSessionError as exc:
+            check("Session.Exists" in str(exc), "amp_call: dauerhaft keine Sitzung -> AmpSessionError")
+    finally:
+        h.httpx.AsyncClient = _AC
 
 
 if __name__ == "__main__":
