@@ -89,6 +89,8 @@ jobs:
         run: python tests/discord_auto_test.py
       - name: "Discord eigene Automatisierungen (Wenn/Dann, Support, FAQ, Allgemein, Sprache)"
         run: python tests/discord_regeln_test.py
+      - name: "Discord-Bot-Server (Verbinden, Umziehen, Weiterleiten, Brücke, Zurückholen, Sprache)"
+        run: python tests/discord_botserver_test.py
       - name: WLAN-Sensor (RuView)
         run: python tests/ruview_test.py
       - name: Daten-Labor (Pandas, Tableau, Gephi)

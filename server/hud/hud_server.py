@@ -76954,7 +76954,7 @@ async def _dc_verknuepfen(code: str, uid, name: str) -> str:
 async def _dc_sync_loop() -> None:
     while True:
         await asyncio.sleep(10)
-        if time.time() < _dc_sync["naechst"] or not _dsv_sys():
+        if time.time() < _dc_sync["naechst"] or not _dsv_sys() or _dc_extern():
             continue
         try:
             await dc_dsv_sync()
@@ -76972,6 +76972,8 @@ async def dc_start(bid: str) -> dict:
         return {"fehler": "Bot nicht gefunden."}
     if IS_PC:
         return {"fehler": "Discord-Bots laufen auf dem Server."}
+    if _dc_extern():
+        return {"fehler": "Die Discord-Bots laufen auf dem Bot-Server (Discord-Bots → Bot-Server)."}
     r = _dc_run.get(b["id"]) or {}
     if r.get("status") in ("online", "startet"):
         return {"ok": True, "meldung": f"„{b.get('name')}“ läuft schon."}
@@ -77516,7 +77518,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Discord-Bots per S
 
 @app.on_event("startup")
 async def _dc_startup() -> None:
-    if IS_PC or os.environ.get("JARVIS_DISCORD_OFF"):
+    if IS_PC or os.environ.get("JARVIS_DISCORD_OFF") or _dc_extern():
         return
     DC_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -81612,7 +81614,7 @@ def dc_nl(text: str) -> dict | None:  # noqa: F811 - Automatik-Sätze zuerst, da
 
 @app.on_event("startup")
 async def _dca_startup() -> None:
-    if IS_PC or os.environ.get("JARVIS_DISCORD_OFF"):
+    if IS_PC or os.environ.get("JARVIS_DISCORD_OFF") or _dc_extern():
         return
     asyncio.create_task(_dca_loop())
 
@@ -82838,7 +82840,7 @@ async def _dcx_loop() -> None:
 
 @app.on_event("startup")
 async def _dcx_startup() -> None:
-    if IS_PC or os.environ.get("JARVIS_DISCORD_OFF"):
+    if IS_PC or os.environ.get("JARVIS_DISCORD_OFF") or _dc_extern():
         return
     asyncio.create_task(_dcx_loop())
 
@@ -83104,6 +83106,421 @@ _dcr_prev_nl = dc_nl
 
 def dc_nl(text: str) -> dict | None:  # noqa: F811 - eigene Automatisierungen zuerst
     return _dcr_nl(text) or _dcr_prev_nl(text)
+
+
+# ============================================================================
+# Bot-Server für die Discord-Bots (18.12.2026, Sven): Die Bots laufen auf einer eigenen AMP-Instanz
+# (Repo Kirakodo/Devsven_DiscordBot_AMP) und bleiben an, auch wenn Jarvis aus ist. Der Bot-Server hat den
+# Discord-Code von oben 1:1 übernommen. Ist er verbunden und „umgezogen“, startet Jarvis keine eigenen Bots mehr:
+# - Fenster Discord-Bots (/j/discord, /j/discord/spotify, /j/discord/auto) leitet an den Bot-Server weiter,
+# - Werkzeuge discord_* (Sprache, Chat) laufen dort (Rückfragen vor kritischen Aktionen stellt weiter Jarvis),
+# - devsven.de gleicht direkt mit dem Bot-Server ab (gleiche Schnittstelle, gleicher Schlüssel),
+# - Brücke /j/discord/bruecke: der Bot-Server fragt Jarvis (voller Jarvis für Besitzer, KI, Push, Gedächtnis).
+#   Ist Jarvis aus, antwortet der Bot-Server mit eigener KI und schickt Push/Gelerntes später nach.
+# Zugang in secrets „discord_server“ {url, key, an}. Zurückholen holt alles wieder in Jarvis.
+# ============================================================================
+DCS_WERKZEUG_LOKAL = {"discord_zeigen", "discord_server"}
+_dcs: dict = {"online": None, "t": 0.0, "fehler": "", "status": {}, "ping": 0.0}
+PUBLIC_PATHS.add("/j/discord/bruecke")
+
+
+def _dcs_conf() -> dict:
+    c = _secrets_load().get("discord_server") or {}
+    return c if isinstance(c, dict) else {}
+
+
+def _dc_extern() -> bool:
+    """Laufen die Bots auf dem Bot-Server? (dann startet Jarvis selbst keine)"""
+    c = _dcs_conf()
+    return bool(c.get("an") and c.get("url") and c.get("key")) and not IS_PC
+
+
+def _dcs_url(u: str) -> str:
+    u = str(u or "").strip().rstrip("/")
+    if u and not _re.match(r"^https?://", u, _re.I):
+        u = "https://" + u
+    return u
+
+
+async def _dcs_req(method: str, path: str, body=None, params=None, timeout: float = 30.0, conf: dict | None = None) -> httpx.Response:
+    c = conf or _dcs_conf()
+    async with httpx.AsyncClient(timeout=timeout, verify=False, follow_redirects=True) as hc:
+        r = await hc.request(method, _dcs_url(c.get("url")) + path, json=body, params=params,
+                             headers={"X-Bot-Key": str(c.get("key") or ""), "User-Agent": "Jarvis"})
+    _dcs.update(online=r.status_code != 401, t=time.time(), fehler="Schlüssel falsch" if r.status_code == 401 else "")
+    return r
+
+
+async def _dcs_json(method: str, path: str, body=None, params=None, timeout: float = 30.0, conf: dict | None = None) -> dict:
+    try:
+        r = await _dcs_req(method, path, body, params, timeout, conf)
+    except Exception as exc:  # noqa: BLE001
+        _dcs.update(online=False, t=time.time(), fehler=f"nicht erreichbar ({str(exc)[:120] or type(exc).__name__})")
+        return {"fehler": f"Bot-Server {_dcs['fehler']}", "_offline": True}
+    if r.status_code == 401:
+        return {"fehler": "Bot-Server: Schlüssel falsch (AMP → Bot-Server → Konsole „schluessel“)."}
+    try:
+        j = r.json()
+    except ValueError:
+        return {"fehler": f"Bot-Server: HTTP {r.status_code}"}
+    return j if isinstance(j, dict) else {"ergebnis": j}
+
+
+def dcs_info() -> dict:
+    c = _dcs_conf()
+    st = _dcs.get("status") or {}
+    return {"verbunden": bool(c.get("url") and c.get("key")), "extern": _dc_extern(), "url": c.get("url", ""),
+            "online": _dcs.get("online"), "fehler": _dcs.get("fehler", ""), "t": _dcs.get("t", 0), "ping": _dcs.get("ping", 0),
+            "version": st.get("version", ""), "umgezogen": _kv_get("dcs_umgezogen", 0) or 0}
+
+
+async def _dcs_weiter(request: Request, path: str) -> Response:
+    """Fenster-Anfrage an den Bot-Server durchreichen (gleiche Antwort wie vorher aus Jarvis)."""
+    body = None
+    if request.method == "POST":
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = {}
+    j = await _dcs_json(request.method, path, body, dict(request.query_params), timeout=120.0 if request.method == "POST" else 30.0)
+    if path == "/j/discord" and request.method == "GET":
+        if j.get("_offline") or "bots" not in j:
+            j = {"bots": [], "pakete": {}, "install": {}, "besitzer": [], "rollen": DC_ROLLEN, "rechte": {}, "log": [], "hinweise": {},
+                 "devsven": {}, "fehler": j.get("fehler") or "Bot-Server antwortet nicht."}
+        j["botserver"] = dcs_info()
+    return JSONResponse(j, headers={"Cache-Control": "no-store"})
+
+
+# Fenster-Endpunkte: im Bot-Server-Betrieb weiterleiten (Routen bleiben dieselben, das HUD merkt nichts)
+_dcs_alt_get, _dcs_alt_sp, _dcs_alt_post, _dcs_alt_aget, _dcs_alt_apost = dc_get, dc_sp_lists, dc_post, dca_get, dca_post
+
+
+async def _dcs_r_get(request: Request):
+    if _dc_extern():
+        return await _dcs_weiter(request, "/j/discord")
+    r = await _dcs_alt_get()
+    try:
+        j = _json.loads(r.body)
+        j["botserver"] = dcs_info()
+        return JSONResponse(j, headers={"Cache-Control": "no-store"})
+    except Exception:  # noqa: BLE001
+        return r
+
+
+async def _dcs_r_sp(request: Request):
+    return await _dcs_weiter(request, "/j/discord/spotify") if _dc_extern() else await _dcs_alt_sp()
+
+
+async def _dcs_r_post(request: Request):
+    return await _dcs_weiter(request, "/j/discord") if _dc_extern() else await _dcs_alt_post(request)
+
+
+async def _dcs_r_aget(request: Request, bot: str = "", stunden: float = 72):
+    return await _dcs_weiter(request, "/j/discord/auto") if _dc_extern() else await _dcs_alt_aget(bot, stunden)
+
+
+async def _dcs_r_apost(request: Request):
+    return await _dcs_weiter(request, "/j/discord/auto") if _dc_extern() else await _dcs_alt_apost(request)
+
+
+for _r in app.router.routes:
+    _ep = {("/j/discord", "GET"): _dcs_r_get, ("/j/discord/spotify", "GET"): _dcs_r_sp, ("/j/discord", "POST"): _dcs_r_post,
+           ("/j/discord/auto", "GET"): _dcs_r_aget, ("/j/discord/auto", "POST"): _dcs_r_apost}
+    for _m in sorted(getattr(_r, "methods", None) or ()):
+        _neu = _ep.get((getattr(_r, "path", ""), _m))
+        if _neu:
+            from fastapi.routing import APIRoute as _APIRoute  # noqa: PLC0415
+            _i = app.router.routes.index(_r)
+            app.router.routes[_i] = _APIRoute(_r.path, _neu, methods=[_m])
+            break
+
+
+# ---------------- Werkzeuge: discord_* laufen auf dem Bot-Server ----------------
+def _dcs_tool_wrap(name: str, fn):
+    async def _fn(a, ctx):
+        if not _dc_extern():
+            return await fn(a, ctx)
+        c = {k: v for k, v in (ctx or {}).items() if isinstance(v, (str, int, float, bool)) or v is None}
+        j = await _dcs_json("POST", "/api/werkzeug", {"name": name, "args": a, "ctx": c}, timeout=140.0)
+        if "ergebnis" in j:
+            return j["ergebnis"] if isinstance(j["ergebnis"], dict) else {"ergebnis": j["ergebnis"]}
+        return {"fehler": j.get("fehler") or "Bot-Server antwortet nicht."}
+    _fn.__name__ = getattr(fn, "__name__", name)
+    return _fn
+
+
+for _tn, _t in list(TOOLS.items()):
+    if _tn.startswith("discord_") and _tn not in DCS_WERKZEUG_LOKAL:
+        _t["fn"] = _dcs_tool_wrap(_tn, _t["fn"])
+
+
+# ---------------- Verbinden, Umziehen, Zurückholen ----------------
+async def dcs_verbinden(url: str, schluessel: str) -> dict:
+    url, schluessel = _dcs_url(url), str(schluessel or "").strip()
+    if not url or len(schluessel) < 16:
+        return {"fehler": "Adresse und Schlüssel (mindestens 16 Zeichen) nötig. Den Schlüssel zeigt die AMP-Konsole des Bot-Servers mit „schluessel“."}
+    conf = {"url": url, "key": schluessel}
+    j = await _dcs_json("GET", "/api/status", conf=conf, timeout=15.0)
+    if not j.get("ok"):
+        return {"fehler": j.get("fehler") or "Bot-Server antwortet nicht richtig."}
+    s = _secrets_load()
+    alt = s.get("discord_server") or {}
+    s["discord_server"] = {**conf, "an": bool(alt.get("an")) if alt.get("url") == url else False}
+    _secrets_save(s)
+    _dcs["status"] = j
+    event(f"Discord-Bot-Server verbunden: {url} (Version {j.get('version')})")
+    return {"ok": True, "meldung": f"Bot-Server verbunden (Version {str(j.get('version') or '?')[:7]}, {len(j.get('bots') or [])} Bots dort). "
+                                   + ("Läuft schon." if _dc_extern() else "Jetzt „Umziehen“, dann laufen die Bots dort.")}
+
+
+async def dcs_umziehen() -> dict:
+    c = _dcs_conf()
+    if not (c.get("url") and c.get("key")):
+        return {"fehler": "Erst den Bot-Server verbinden (Adresse + Schlüssel)."}
+    s = _secrets_load()
+    sec = {k: s[k] for k in ("discord_bots", "spotify_client_id", "spotify_refresh_token", "github_token") if s.get(k)}
+    sec["systems"] = [x for x in _sys_list(s) if x.get("type") == "devsven"]
+    try:
+        sec["ki"] = _ai_confs()
+    except Exception:  # noqa: BLE001
+        sec["ki"] = []
+    kv = {r["k"]: _kv_get(r["k"]) for r in _q("SELECT k FROM kv WHERE k LIKE 'discord%' OR k LIKE 'dca\\_%' ESCAPE '\\' OR k LIKE 'dcx\\_%' ESCAPE '\\' OR k = 'user_name'")}
+    j = await _dcs_json("POST", "/api/umzug", {"secrets": sec, "kv": kv, "jarvis": {"port": PORT, "url": c.get("jarvis_url", "")}}, timeout=60.0)
+    if not j.get("ok"):
+        return {"fehler": j.get("fehler") or "Umzug ging nicht."}
+    s = _secrets_load()
+    s["discord_server"] = {**(s.get("discord_server") or {}), "an": True}
+    _secrets_save(s)
+    for bid in list(_dc_run):   # eigene Bots aus, sonst laufen sie doppelt
+        try:
+            await asyncio.wait_for(dc_stop(bid), 10)
+        except Exception:  # noqa: BLE001
+            pass
+    _kv_set("dcs_umgezogen", time.time())
+    _kv_set("dcs_sp_gemeldet", s.get("spotify_refresh_token", ""))
+    event(f"Discord-Bots auf den Bot-Server umgezogen ({j.get('bots')} Bots)")
+    try:
+        fact_add(f"Svens Discord-Bots laufen seit {time.strftime('%d.%m.%Y')} auf einem eigenen Bot-Server (AMP-Instanz, {c.get('url')}); "
+                 "Jarvis steuert sie von dort, sie laufen auch, wenn Jarvis aus ist.", "fakt", _DCG, "discord:botserver", "ok", unique_ref=True)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "meldung": f"Umgezogen: {j.get('bots')} Bots laufen jetzt auf dem Bot-Server. Jarvis erreicht er unter {j.get('jarvis_url') or '?'}."}
+
+
+async def dcs_zurueckholen() -> dict:
+    if not _dcs_conf().get("url"):
+        return {"fehler": "Kein Bot-Server verbunden."}
+    j = await _dcs_json("GET", "/api/export", timeout=30.0)
+    if "secrets" not in j:
+        return {"fehler": j.get("fehler") or "Bot-Server antwortet nicht. Ohne ihn behält Jarvis seinen alten Stand."}
+    s = _secrets_load()
+    for k, v in (j.get("secrets") or {}).items():
+        if k in ("discord_bots", "spotify_refresh_token") and v:
+            s[k] = v
+    s["discord_server"] = {**(s.get("discord_server") or {}), "an": False}
+    _secrets_save(s)
+    for k, v in (j.get("kv") or {}).items():
+        if isinstance(k, str) and (k.startswith(("discord", "dca_", "dcx_"))):
+            _kv_set(k, v)
+    await _dcs_json("POST", "/api/bots/aus", {}, timeout=30.0)
+    for b in _dc_bots():
+        if b.get("autostart", True):
+            try:
+                await dc_start(b["id"])
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Discord] Start {b.get('name')}: {exc!r}", flush=True)
+    event("Discord-Bots zurück in Jarvis geholt")
+    return {"ok": True, "meldung": f"Zurückgeholt: {len(_dc_bots())} Bots laufen wieder in Jarvis, auf dem Bot-Server sind sie aus."}
+
+
+async def dcs_trennen() -> dict:
+    if _dc_extern():
+        return {"fehler": "Die Bots laufen gerade auf dem Bot-Server. Erst „Zurückholen“, dann trennen."}
+    s = _secrets_load()
+    s.pop("discord_server", None)
+    _secrets_save(s)
+    return {"ok": True, "meldung": "Bot-Server getrennt."}
+
+
+async def dcs_status() -> dict:
+    if not _dcs_conf().get("url"):
+        return {"meldung": "Kein Bot-Server verbunden. Die Discord-Bots laufen in Jarvis."}
+    j = await _dcs_json("GET", "/api/status", timeout=15.0)
+    if not j.get("ok"):
+        return {"fehler": j.get("fehler") or "Bot-Server antwortet nicht.", "botserver": dcs_info()}
+    _dcs["status"] = j
+    bl = j.get("bots") or []
+    return {"meldung": f"Bot-Server {str(j.get('version') or '?')[:7]}: {sum(b.get('status') == 'online' for b in bl)} von {len(bl)} Bots online"
+                       + ("" if _dc_extern() else " (noch nicht umgezogen, die Bots laufen in Jarvis)")
+                       + f", devsven {'ok' if (j.get('devsven') or {}).get('ok') else 'nicht verbunden'}.", "botserver": dcs_info(), "status": j}
+
+
+@app.post("/j/discord/server")
+async def dcs_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    a = str(d.get("aktion") or "status")
+    fn = {"verbinden": lambda: dcs_verbinden(d.get("url", ""), d.get("schluessel", "")), "umziehen": dcs_umziehen,
+          "zurueckholen": dcs_zurueckholen, "trennen": dcs_trennen, "status": dcs_status}.get(a)
+    if not fn:
+        return JSONResponse({"fehler": "Unbekannte Aktion."})
+    r = await fn()
+    r["botserver"] = dcs_info()
+    return JSONResponse(r)
+
+
+@_tool("discord_server", "Bot-Server der Discord-Bots (eigene AMP-Instanz): status | verbinden (url, schluessel) | umziehen (Bots von Jarvis auf "
+       "den Bot-Server) | zurueckholen (Bots wieder in Jarvis) | trennen",
+       {"was": ("text", False, "status|verbinden|umziehen|zurueckholen|trennen"), "url": ("text", False, "Adresse des Bot-Servers"),
+        "schluessel": ("text", False, "Schlüssel aus der AMP-Konsole")}, "kritisch", group=_DCG)
+async def _t_dcs(a, ctx):
+    w = str(a.get("was") or "status").lower()
+    if w == "verbinden":
+        return await dcs_verbinden(a.get("url", ""), a.get("schluessel", ""))
+    if w in ("umziehen", "umzug"):
+        return await dcs_umziehen()
+    if w in ("zurueckholen", "zurückholen", "zurueck"):
+        return await dcs_zurueckholen()
+    if w == "trennen":
+        return await dcs_trennen()
+    return await dcs_status()
+
+
+TOOLS["discord_server"]["lesen_wenn"] = lambda a: str(a.get("was") or "status").lower() == "status"
+TOOLS["discord_server"]["ask"] = lambda a: {"umziehen": "Discord-Bots auf den Bot-Server umziehen? Jarvis stoppt dann seine eigenen Bots.",
+                                            "zurueckholen": "Discord-Bots zurück in Jarvis holen? Auf dem Bot-Server werden sie gestoppt."}.get(
+    str(a.get("was") or "").lower(), f"Bot-Server: {a.get('was')}")
+
+_DCS_NL = _re.compile(r"\b(?:discord[-\s]?)?bot[-\s]?server\b", _re.I)
+
+
+def _dcs_nl(text: str) -> dict | None:
+    t = str(text or "")
+    um = _re.search(r"\b(?:umzieh\w*|umzug|zieh\w*\b.*\bum|auslager\w*|lager\w*\b.*\baus|verschieb\w*)\b", t, _re.I)
+    zu = _re.search(r"\bzur(?:ü|ue)ck\s*hol\w*|\bhol\w*\b.*\bzur(?:ü|ue)ck\b", t, _re.I)
+    if not _DCS_NL.search(t) and not (_re.search(r"\bdiscord[-\s]?bots?\b", t, _re.I) and (um or zu)):
+        return None
+    if zu:
+        return {"tool": ("discord_server", {"was": "zurueckholen"})}
+    if um:
+        return {"tool": ("discord_server", {"was": "umziehen"})}
+    m = _re.search(r"\bverbind\w*\b.*?(?P<url>https?://\S+|[\w.-]+\.[a-z]{2,}(?::\d+)?\S*|\d+\.\d+\.\d+\.\d+(?::\d+)?)"
+                   r"(?:.*?\b(?:schlüssel|schluessel|key)\s*[:=]?\s*(?P<key>\S{16,}))?", t, _re.I)
+    if m:
+        return {"tool": ("discord_server", {"was": "verbinden", "url": m.group("url"), "schluessel": m.group("key") or ""})}
+    if _re.search(r"\b(?:öffne|zeig\w*)\b", t, _re.I):
+        return {"tool": ("discord_zeigen", {"tab": "server"})}
+    return {"tool": ("discord_server", {"was": "status"})}
+
+
+_dcs_prev_nl = dc_nl
+
+
+def dc_nl(text: str) -> dict | None:  # noqa: F811 - Bot-Server zuerst
+    return _dcs_nl(text) or _dcs_prev_nl(text)
+
+
+# ---------------- Brücke: der Bot-Server fragt Jarvis ----------------
+@app.post("/j/discord/bruecke")
+async def dcs_bruecke(request: Request):
+    c = _dcs_conf()
+    k = request.headers.get("x-bot-key", "")
+    if not (c.get("key") and k and hmac.compare_digest(k.encode(), str(c["key"]).encode())):
+        return JSONResponse({"fehler": "Schlüssel falsch"}, status_code=401)
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    art = str(d.get("art") or "")
+    _dcs.update(online=True, ping=time.time(), fehler="")
+    if art == "ping":
+        if isinstance(d.get("status"), dict):
+            _dcs["status"] = {**(_dcs.get("status") or {}), **d["status"]}
+        return JSONResponse({"ok": True, "extern": _dc_extern()})
+    if art == "ki":
+        msgs = [m for m in (d.get("messages") or []) if isinstance(m, dict)][-30:]
+        a = await ai_chat(msgs, int(d.get("max_tokens") or 600), float(d.get("temperature") or 0.6))
+        return JSONResponse({"ok": True, "antwort": a})
+    if art == "assist":
+        hist = [{"role": m.get("role", "user"), "content": str(m.get("content", ""))} for m in (d.get("hist") or []) if isinstance(m, dict)][-14:]
+        r = await _ha_assist_run(str(d.get("text") or "")[:2000], hist, dev="discord", ua=str(d.get("ua") or "Discord")[:120])
+        return JSONResponse({"ok": True, "antwort": r})
+    if art == "paket":
+        for e in (d.get("eintraege") or [])[:100]:
+            try:
+                if e.get("art") == "push":
+                    push_app(str(e.get("text") or "")[:500], str(e.get("title") or "Discord")[:120], kind=str(e.get("kind") or "discord"))
+                elif e.get("art") == "fakt":
+                    fact_add(str(e.get("text") or "")[:1000], e.get("kind") or "fakt", e.get("source") or _DCG, e.get("ref") or "",
+                             e.get("status") or "ok", unique_ref=bool(e.get("unique_ref")))
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Discord] Brücke {e.get('art')}: {exc!r}", flush=True)
+        return JSONResponse({"ok": True})
+    if art == "spotify":
+        rt = str(d.get("spotify_refresh_token") or "")
+        if rt:
+            s = _secrets_load()
+            s["spotify_refresh_token"] = rt
+            _secrets_save(s)
+            _sptok.clear()
+            _kv_set("dcs_sp_gemeldet", rt)
+        return JSONResponse({"ok": True})
+    return JSONResponse({"fehler": "Unbekannt"})
+
+
+# App-Überwachung → Discord-Ankündigung: im Bot-Server-Betrieb an den Bot-Server melden
+_dcs_alarm_an: set = set()
+_dcs_prev_alarm_raise, _dcs_prev_alarm_clear = alarm_raise, alarm_clear
+
+
+def _dcs_task(coro) -> None:
+    try:
+        asyncio.get_running_loop().create_task(coro)
+    except RuntimeError:
+        coro.close()
+
+
+def alarm_raise(key: str, level: str, source: str, text: str) -> None:  # noqa: F811
+    _dcs_prev_alarm_raise(key, level, source, text)
+    if _dc_extern() and level == "rot" and key.startswith(("site:", "sys:")) and key not in _dcs_alarm_an:
+        _dcs_alarm_an.add(key)
+        _dcs_task(_dcs_json("POST", "/api/alarm", {"art": "raise", "key": key, "level": level, "source": source, "text": text}))
+
+
+def alarm_clear(key: str) -> None:  # noqa: F811
+    _dcs_prev_alarm_clear(key)
+    if key in _dcs_alarm_an:
+        _dcs_alarm_an.discard(key)
+        if _dc_extern():
+            _dcs_task(_dcs_json("POST", "/api/alarm", {"art": "clear", "key": key}))
+
+
+async def _dcs_loop() -> None:
+    """Spotify-Schlüssel gleich halten (Spotify tauscht ihn manchmal aus) und Status holen."""
+    await asyncio.sleep(20)
+    while True:
+        try:
+            if _dc_extern():
+                s = _secrets_load()
+                rt = s.get("spotify_refresh_token", "")
+                if rt and rt != (_kv_get("dcs_sp_gemeldet", "") or ""):
+                    j = await _dcs_json("POST", "/api/spotify", {"spotify_refresh_token": rt, "spotify_client_id": s.get("spotify_client_id", "")})
+                    if j.get("ok"):
+                        _kv_set("dcs_sp_gemeldet", rt)
+                if time.time() - float(_dcs.get("t") or 0) > 240:
+                    await dcs_status()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Discord] Bot-Server: {exc!r}", flush=True)
+        await asyncio.sleep(120)
+
+
+@app.on_event("startup")
+async def _dcs_startup() -> None:
+    if IS_PC or os.environ.get("JARVIS_DISCORD_OFF"):
+        return
+    asyncio.create_task(_dcs_loop())
 
 
 # ==============================================================
