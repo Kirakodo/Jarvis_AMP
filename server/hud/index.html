@@ -21513,7 +21513,7 @@ const DCB = (() => {
     const pill = (ok, t) => `<span class="dv-pill ${ok ? "ok" : ok === false ? "bad" : ""}">${E(t)}</span>`;
     const block = st.sperre_t && st.sperre_t > (st.gut_t || 0);
     return `<div class="am-card"><h4>YouTube für die Musik-Bots</h4>
-        <div class="dx-stack">${pill(!!st.token, st.token ? "Token-Helfer läuft" : "Token-Helfer startet …")}
+        <div class="dx-stack">${pill(st.token ? true : st.token_fehler ? false : null, st.token ? "Token-Helfer läuft" : "Token-Helfer " + (st.token_fehler ? "Fehler" : (st.token_schritt || "startet …")))}
           ${pill(y.cookies ? true : false, y.cookies ? `Cookies hinterlegt (${y.quelle || "Jarvis"}${y.t ? ", " + ago(y.t) : ""})` : "keine Cookies")}
           ${pill(y.ha ? true : null, y.ha ? "Home Assistant als Heimweg bereit" : "Home Assistant nicht verbunden")}
           ${st.gut_t ? pill(true, "zuletzt ok " + ago(st.gut_t)) : ""}${block ? pill(false, "YouTube hat geblockt " + ago(st.sperre_t)) : ""}</div>
