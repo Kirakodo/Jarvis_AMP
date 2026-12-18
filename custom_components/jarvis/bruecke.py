@@ -25,7 +25,9 @@ import ipaddress
 import logging
 import os
 import re
+import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 import aiohttp
@@ -54,7 +56,7 @@ class BridgeError(Exception):
 YT_COOKIES_DATEI = "youtube_cookies.txt"
 YT_STUECK = 4 * 1024 * 1024
 # Clients ohne JavaScript-Laufzeit zuerst (Home Assistant OS hat kein Deno/Node)
-YT_CLIENTS = (None, ("android_vr",), ("tv_simply",), ("mweb",), ("tv",), ("web_safari",))
+YT_CLIENTS = (("android_vr",), None, ("tv_simply",), ("mweb",), ("tv",), ("web_safari",))  # android_vr: ohne PO-Token/JS
 
 
 def yt_info(quelle: str) -> dict:
@@ -420,10 +422,11 @@ class JarvisBridge:
             except Exception as err:  # noqa: BLE001
                 raise BridgeError(f"yt-dlp ließ sich in Home Assistant nicht installieren ({err})") from err
         info = await self.hass.async_add_executor_job(yt_info, quelle)
-        self.hass.async_create_background_task(self._yt_hochladen(job, info["stream"], info.get("headers") or {}), "jarvis_yt_ton")
+        self.hass.async_create_background_task(
+            self._yt_hochladen(job, info["stream"], info.get("headers") or {}, seite=info.get("url") or ""), "jarvis_yt_ton")
         return {k: info.get(k) for k in ("titel", "dauer", "bild", "url", "live")}
 
-    async def _yt_hochladen(self, job: str, url: str, headers: dict) -> None:
+    async def _yt_hochladen(self, job: str, url: str, headers: dict, seite: str = "") -> None:
         """Ton in Stücken (Range) laden, wie yt-dlp, sonst bremst YouTube, und an Jarvis weiterreichen."""
         hd = {k: v for k, v in headers.items() if k.lower() in ("user-agent", "accept", "accept-language", "origin", "referer")}
 
@@ -447,16 +450,61 @@ class JarvisBridge:
                         if r.status == 200 or n == 0:  # Server kann kein Range: alles kam in einem Stück
                             return
 
+        async def datei():
+            """Ersatzweg: yt-dlp lädt selbst (Formate, Drosselung, Clients), dann die Datei weiterreichen."""
+            tmp = Path(tempfile.gettempdir()) / f"jarvis_yt_{job}.audio"
+            erg: dict = {}
+
+            def laden() -> None:
+                import yt_dlp  # noqa: PLC0415
+                for cl in YT_CLIENTS:
+                    opts = {"format": "bestaudio[ext=m4a]/bestaudio/18/best", "outtmpl": str(tmp), "nopart": True, "overwrites": True,
+                            "quiet": True, "no_warnings": True, "noprogress": True, "cachedir": False, "socket_timeout": 20,
+                            "noplaylist": True}
+                    if cl:
+                        opts["extractor_args"] = {"youtube": {"player_client": list(cl)}}
+                    try:
+                        with yt_dlp.YoutubeDL(opts) as ydl:
+                            ydl.download([seite])
+                        if tmp.exists() and tmp.stat().st_size:
+                            return
+                    except Exception as err:  # noqa: BLE001
+                        erg["fehler"] = str(err)[:200]
+                raise BridgeError(f"Download zuhause: {erg.get('fehler') or 'keine Datei'}")
+
+            try:
+                await self.hass.async_add_executor_job(laden)
+                with tmp.open("rb") as f:
+                    while True:
+                        c = f.read(65536)
+                        if not c:
+                            break
+                        yield c
+            finally:
+                tmp.unlink(missing_ok=True)
+
         fehler: list = []
 
         async def sicher():
+            n = 0
             try:
                 async for c in stuecke():
+                    n += len(c)
                     yield c
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001 - Grund an Jarvis melden (sonst sieht man nur „kein Ton“)
-                fehler.append(str(err)[:200] or type(err).__name__)
+                if n or not seite:
+                    fehler.append(str(err)[:200] or type(err).__name__)
+                    return
+                _LOGGER.info("Jarvis-Brücke: YouTube direkt ging nicht (%s), lade mit yt-dlp", err)
+                try:
+                    async for c in datei():
+                        yield c
+                except asyncio.CancelledError:
+                    raise
+                except Exception as err2:  # noqa: BLE001
+                    fehler.append(f"{str(err)[:90]}; {str(err2)[:110]}")
 
         try:
             await self.client.post_stream(f"/j/heim/daten/{job}", sicher(), device=self.id)

@@ -196,6 +196,12 @@ try:
     check(r.get("ueber") == "Home Assistant" and r.get("heim") == "ytsearch1:Sweet Dreams" and heim and not spiegel,
           f"alle Clients gesperrt -> Home Assistant vor den Spiegeln ({r.get('ueber')})")
     check(h._dc_yt_status().get("sperre_t") > 0, "Sperre wird gemerkt (Hinweis „Cookies abgelaufen?“)")
+    gefragt = []
+    h._dc_ytdlp_info = lambda src, **kw: gefragt.append(src) or gesperrt(src, **kw)
+    heim.clear()
+    r = h._dc_stream_sync({"suche": "Fart Beat"})
+    check(r.get("ueber") == "Home Assistant" and not gefragt, f"Frisch gesperrt -> gleich zuhause, YouTube nicht erst 6x fragen ({gefragt})")
+    h._dc_ytdlp_info = gesperrt
 
     def ha_weg(q):
         raise RuntimeError("Home Assistant ist nicht mit Jarvis verbunden")
@@ -272,7 +278,7 @@ class FakeYDL:
 
 sys.modules["yt_dlp"] = types.SimpleNamespace(YoutubeDL=FakeYDL)
 r = br.yt_info("ytsearch1:Sweet Dreams")
-check(r["stream"] == "https://rr.googlevideo.com/a" and yt_calls == [(), ("android_vr",), ("tv_simply",)],
+check(r["stream"] == "https://rr.googlevideo.com/a" and yt_calls == [("android_vr",), (), ("tv_simply",)],
       f"HA: Clients ohne JS nacheinander, bis einer Ton liefert ({yt_calls})")
 
 cfg = tmp / "haconfig"
@@ -298,8 +304,11 @@ hochgeladen = {}
 class FakeClient:
     async def post_stream(self, path, data, device=""):
         buf = b""
-        async for c in data:
-            buf += c
+        if isinstance(data, (bytes, bytearray)):  # aiohttp nimmt auch fertige Bytes
+            buf = bytes(data)
+        else:
+            async for c in data:
+                buf += c
         hochgeladen[path] = buf
         return 200
 
@@ -340,6 +349,52 @@ async def hochladen_test():
 
 asyncio.run(hochladen_test())
 check(hochgeladen.get("/j/heim/daten/" + "ab" * 16) == DATEN, f"HA lädt den Ton in Stücken komplett hoch ({len(hochgeladen.get('/j/heim/daten/' + 'ab' * 16, b''))} Bytes)")
+
+
+# Direkt geht nicht (YouTube 403 auf den Ton) -> HA lädt selbst mit yt-dlp und reicht die Datei weiter
+class LadeYDL:
+    def __init__(self, opts):
+        self.opts = opts
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def download(self, urls):
+        cl = tuple(((self.opts.get("extractor_args") or {}).get("youtube") or {}).get("player_client") or ())
+        lade_calls.append((cl, urls))
+        if cl != ("android_vr",):
+            raise RuntimeError("HTTP Error 403")
+        Path(self.opts["outtmpl"]).write_bytes(DATEN[:500000])
+
+
+lade_calls = []
+sys.modules["yt_dlp"] = types.SimpleNamespace(YoutubeDL=LadeYDL)
+
+
+async def ersatz_test():
+    app = web.Application()
+    app.router.add_get("/a", lambda r: web.Response(status=403))
+    run = web.AppRunner(app)
+    await run.setup()
+    site = web.TCPSite(run, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    await bridge._yt_hochladen("cd" * 16, f"http://127.0.0.1:{port}/a", {}, seite="https://www.youtube.com/watch?v=abcdefghijk")
+    await run.cleanup()
+
+
+asyncio.run(ersatz_test())
+check(hochgeladen.get("/j/heim/daten/" + "cd" * 16) == DATEN[:500000] and lade_calls and lade_calls[0][0] == ("android_vr",),
+      f"YouTube direkt 403 -> HA lädt mit yt-dlp (android_vr) und reicht weiter ({len(hochgeladen.get('/j/heim/daten/' + 'cd' * 16, b''))} Bytes)")
+check("/j/heim/fehler/" + "cd" * 16 not in hochgeladen, "kein Fehler gemeldet, wenn der Ersatzweg klappt")
+lade_calls.clear()
+LadeYDL.download = lambda self, urls: (_ for _ in ()).throw(RuntimeError("HTTP Error 403"))
+asyncio.run(ersatz_test())
+f = hochgeladen.get("/j/heim/fehler/" + "cd" * 16, b"")
+check(b"403" in f, f"geht beides nicht -> HA meldet den Grund an Jarvis ({f[:120]!r})")
 try:
     asyncio.run(bridge._a_yt_ton({"quelle": "https://evil.example/x", "job": "ab" * 16}))
     check(False, "fremde Quelle -> abgelehnt")
