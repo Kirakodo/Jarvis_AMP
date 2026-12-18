@@ -18468,9 +18468,10 @@ const AMPX = (() => {
   }
   function mcnJob(j) {
     if (!j) return "";
-    return `<div class="am-card"><h4>${E(j.titel)}${j.laeuft ? "" : j.fehler ? " · abgebrochen" : " · fertig"}</h4>
+    return `<div class="am-card" data-netz="${E(j.name || "")}"><h4>${E(j.titel)}${j.laeuft ? "" : j.fehler ? " · abgebrochen" : " · fertig"}</h4>
       <div class="am-bar"><i style="width:${j.fehler ? 100 : j.prozent}%;${j.fehler ? "background:var(--bad, #e5484d)" : ""}"></i></div>
-      <div class="hint" style="margin-top:6px">${E(j.fehler || j.schritt)}${j.laeuft ? ` · ${j.prozent} % · läuft auch weiter, wenn du das Fenster schließt` : ""}</div></div>`;
+      <div class="hint" style="margin-top:6px">${E(j.fehler || j.schritt)}${j.laeuft ? ` · ${j.prozent} % · läuft auch weiter, wenn du das Fenster schließt` : ""}</div>
+      ${j.fehler && !j.laeuft ? `<div class="am-row" style="margin-top:8px"><button class="small-btn go" data-act="am-x-mc-fix">Weitermachen (Reparieren)</button><span class="hint">Nimmt die schon angelegten Instanzen und macht dort weiter, wo es abgebrochen ist.</span></div>` : ""}</div>`;
   }
   function mcnNew() {
     return `<div class="am-card"><h4>Minecraft-Netzwerk anlegen</h4>
@@ -18519,6 +18520,7 @@ const AMPX = (() => {
       return go({ aktion: "anlegen", netz: name, spiele: +$("#am-x-mc-anz").value || 2, bedrock: $("#am-x-mc-bed").checked, art: $("#am-x-mc-art").value });
     }
     if (a === "am-x-mc-start" || a === "am-x-mc-stop" || a === "am-x-mc-neustart") return go({ aktion: a.slice(8) });
+    if (a === "am-x-mc-fix") return go({ aktion: "reparieren", netz });
     if (a === "am-x-mc-repair") {
       if (!(await jConfirm("Alle Server werden nochmal eingestellt, verbunden und neu gestartet. Spieler fliegen kurz raus.", { title: "Netzwerk reparieren?", ok: "Reparieren" }))) return;
       return go({ aktion: "reparieren" });
@@ -18942,7 +18944,7 @@ const MCNT = (() => {
     if (j.conf === false) { box.innerHTML = '<span class="hint">AMP-Steuerung noch nicht eingerichtet. Einstellungen → Zugangsdaten → AMP-Steuerung.</span>'; return; }
     const job = j.job, nets = j.netze || [];
     let h = job ? `<div class="mct-job"><div class="mct-jt">${job.laeuft ? "⏳" : job.fehler ? "⚠" : "✓"} ${E(job.titel)}<small>${E(job.fehler || job.schritt || "")}</small></div>
-      <div class="mct-bar"><i style="width:${Math.max(3, Math.min(100, +job.prozent || 0))}%"></i></div></div>` : "";
+      <div class="mct-bar"><i style="width:${Math.max(3, Math.min(100, +job.prozent || 0))}%"></i></div>${job.fehler && !job.laeuft ? `<div class="mct-btns"><button class="small-btn go" data-act="mct-fix" data-netz="${E(job.name || "")}">Weitermachen (Reparieren)</button></div>` : ""}</div>` : "";
     if (!nets.length) { box.innerHTML = h + `<span class="hint">Noch kein Minecraft-Netzwerk.</span><div class="mct-btns"><button class="small-btn go" data-act="mct-new">＋ Netzwerk anlegen</button></div>`; return; }
     const sp = O("spieler", true), lastOn = O("last", false), acts = !job || !job.laeuft;
     for (const n of nets) {
@@ -18994,6 +18996,7 @@ const MCNT = (() => {
     e.preventDefault(); e.stopPropagation();
     const a = b.dataset.act, net = (b.closest(".mct-net") || {}).dataset || {}, netz = net.netz || "";
     if (a === "mct-refresh") return tile(true);
+    if (a === "mct-fix") return post({ aktion: "reparieren", netz: b.dataset.netz || "" });
     if (a === "mct-win" || a === "mct-open" || a === "mct-new") return openWin();
     if (a === "mct-copy") { try { await navigator.clipboard.writeText(b.dataset.v); toast("Adresse kopiert: " + b.dataset.v, "ok"); } catch { toast(b.dataset.v); } return; }
     if (a === "mct-p") { const x = b.dataset.a;
