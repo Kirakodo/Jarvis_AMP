@@ -1,6 +1,7 @@
 """Sven (18.12.): AMP blieb bei „Stopping“ hängen, Kill half nicht – „Verhindere, dass so etwas nie wieder passiert“.
 Prüft, dass Jarvis keine Hilfsprozesse übrig lässt und ein Kill von außen nicht durch den Neustart-Wächter überstimmt wird.
 Der volle Start/Stop/Kill-Test mit echtem start.sh läuft im Bot-Server-Repo (tests/stop_test.sh)."""
+import os
 import re
 import subprocess
 import sys
@@ -32,7 +33,8 @@ check(re.search(r"\$rc == 137 \|\| \$rc == 143 \]\] && \{[^}]*break", sh) is not
 pot = py[py.index("def _dc_pot_lauf"):py.index("def _dc_grund")]
 check("stdin=_subprocess.DEVNULL" in pot, "Token-Helfer hält die AMP-Konsole nicht fest (stdin)")
 check('atexit").register' in pot, "Token-Helfer wird beim Beenden von Jarvis mit beendet")
-check(subprocess.run(["bash", "-n", str(ROOT / "server" / "start.sh")]).returncode == 0, "start.sh ist gültig")
+if os.name != "nt":  # Windows-Runner: „bash“ kann WSL sein und kennt den Windows-Pfad nicht
+    check(subprocess.run(["bash", "-n", str(ROOT / "server" / "start.sh")]).returncode == 0, "start.sh ist gültig")
 
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
 sys.exit(1 if fehler else 0)
