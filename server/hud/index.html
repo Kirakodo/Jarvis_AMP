@@ -21509,14 +21509,16 @@ const DCB = (() => {
         ${st.token_fehler && !st.token ? `<div class="hint" style="margin-top:4px">Token-Helfer: ${E(st.token_fehler)}</div>` : ""}
         ${block && st.sperre_mit_cookies ? '<div class="bad" style="margin-top:4px">YouTube blockt trotz Cookies: bitte neue Cookies einfügen.</div>' : ""}
         <div class="hint" style="margin-top:6px">Stufen: Token-Helfer + Cookies → andere YouTube-Zugänge → Home Assistant zuhause (Heim-IP) → Spiegel → SoundCloud. Fällt eine aus, greift die nächste. Jeder Bot-Server holt sich die Cookies selbst und behält eine Kopie.</div>
+
+        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="dcb-yt-login">Bei YouTube anmelden (am PC)</button></div>
+        <div class="hint" style="margin-top:4px">Am PC öffnet sich ein eigenes Browserfenster mit der YouTube-Anmeldung. Du meldest dich nur an (am besten mit einem Zweit-Konto), Jarvis holt die Cookies selbst und schließt das Fenster. Läuft die Anmeldung ab, erneuert Jarvis sie im Hintergrund.</div>
+        <details style="margin-top:6px"><summary class="hint">Cookies von Hand einfügen</summary>
         <label style="display:block;margin-top:8px">Cookies (cookies.txt, Netscape-Format)<textarea id="dcb-yt-ck" rows="4" placeholder="${y.cookies ? "gespeichert (nur zum Ersetzen einfügen)" : "# Netscape HTTP Cookie File …"}" autocomplete="off" spellcheck="false" style="width:100%;font-family:monospace;font-size:11px"></textarea></label>
-        <div class="am-btns" style="margin-top:6px"><button class="small-btn go" data-act="dcb-yt-save">Cookies speichern</button>
+        <div class="am-btns" style="margin-top:6px"><button class="small-btn" data-act="dcb-yt-save">Cookies speichern</button>
           <label class="small-btn" style="cursor:pointer">Datei wählen<input type="file" id="dcb-yt-file" accept=".txt,.json,text/plain,application/json" hidden></label>
           ${y.ha ? '<button class="small-btn" data-act="dcb-yt-ha">Aus Home Assistant holen</button>' : ""}
           ${y.cookies ? '<button class="small-btn warn" data-act="dcb-yt-del">Cookies löschen</button>' : ""}</div>
-        <ol class="dcb-steps" style="margin-top:6px"><li>Am PC ein privates Fenster öffnen, bei YouTube mit einem <b>Zweit-Konto</b> anmelden.</li>
-          <li>Erweiterung „Get cookies.txt LOCALLY“ → Export (Netscape), dann das private Fenster schließen.</li>
-          <li>Datei hier wählen und speichern. Oder als <b>youtube_cookies.txt</b> in den HA-Ordner /config legen, Jarvis holt sie sich.</li></ol></div>`;
+        <div class="hint" style="margin-top:4px">Oder als <b>youtube_cookies.txt</b> in den HA-Ordner /config legen, Jarvis holt sie sich.</div></details></div>`;
   }
 
   /* ---------- Aktionen ---------- */
@@ -21588,8 +21590,9 @@ const DCB = (() => {
       try { res(await (await jpost("/j/discord/server", b)).json()); } catch (e) { res({ fehler: e.message }); }
       el.disabled = false; return reload();
     }
-    if (a === "dcb-yt-save" || a === "dcb-yt-del" || a === "dcb-yt-ha") {
-      const b = { aktion: { "dcb-yt-save": "yt_cookies", "dcb-yt-del": "yt_cookies_weg", "dcb-yt-ha": "yt_ha" }[a] };
+    if (a === "dcb-yt-save" || a === "dcb-yt-del" || a === "dcb-yt-ha" || a === "dcb-yt-login") {
+      const b = { aktion: { "dcb-yt-save": "yt_cookies", "dcb-yt-del": "yt_cookies_weg", "dcb-yt-ha": "yt_ha", "dcb-yt-login": "yt_login" }[a] };
+      if (a === "dcb-yt-login") toast("Am PC öffnet sich jetzt die YouTube-Anmeldung. Einfach anmelden, den Rest mache ich.", "ok");
       if (a === "dcb-yt-save") { b.text = ($("#dcb-yt-ck") || {}).value || ""; if (!b.text.trim()) return toast("Bitte erst die Cookies einfügen oder eine Datei wählen.", "err"); }
       if (a === "dcb-yt-del" && el.dataset.armed !== "1") {
         el.dataset.label = el.dataset.label || el.textContent; el.dataset.armed = "1"; el.textContent = "Wirklich? Nochmal tippen";

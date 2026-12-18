@@ -342,5 +342,41 @@ check("(lan|tk|ble|usb|yt)_[a-z_]+$" in Path(br.__file__).read_text(encoding="ut
 man = json.loads((ROOT / "custom_components" / "jarvis" / "manifest.json").read_text(encoding="utf-8"))
 check(man["version"] != "1.3.0", f"Integrations-Version erhöht ({man['version']}), damit HACS das Update anbietet")
 
+# --- Anmeldung am PC: Jarvis öffnet die Seite, Sven meldet sich nur an
+ck = [{"domain": ".youtube.com", "name": "LOGIN_INFO", "value": "x", "path": "/", "secure": True, "expires": 1999999999},
+      {"domain": ".google.com", "name": "SID", "value": "s", "path": "/", "secure": True, "expires": 1999999999},
+      {"domain": ".evil.com", "name": "a", "value": "b", "path": "/", "secure": False, "expires": -1}]
+nt = h._ytl_netscape(ck)
+check("LOGIN_INFO" in nt and "\tSID\ts" in nt and "evil" not in nt, "Browser-Cookies -> cookies.txt (nur YouTube/Google)")
+for q in ["Melde YouTube für die Musik-Bots an", "melde dich bei youtube an für discord"]:
+    check(h._dcs_nl(q) == {"tool": ("discord_server", {"was": "youtube_anmelden"})}, f"Sprache: {q}")
+check(h._dcs_nl("Spiel Chill von YouTube auf dem Discord-Bot") is None, "Abspiel-Wunsch wird nicht zur Anmeldung")
+gerufen, pushes = [], []
+
+
+async def fake_pc_call(dev, action, args=None, timeout=30.0, target=None):
+    gerufen.append((action, args, timeout))
+    return {"ok": True, "text": nt}
+
+
+h.pc_call = fake_pc_call
+h.push_app = lambda *a, **k: pushes.append(a[0] if a else "")
+h._pc_target = lambda dev="": "pc1"
+
+
+async def anmelde_test():
+    r = await h.ytc_anmelden_start("pc1")
+    await h._ytl_lauf["task"]
+    return r
+
+
+r = asyncio.run(anmelde_test())
+check(r.get("ok") and gerufen and gerufen[0][0] == "yt_login" and gerufen[0][2] >= 600, f"Anmeldung läuft im Hintergrund am PC ({r}, {gerufen})")
+check(h.ytc_info().get("cookies") and h.ytc_info().get("quelle") == "Anmeldung am PC", f"Cookies nach Anmeldung gespeichert ({h.ytc_info()})")
+check(pushes and "Angemeldet" in pushes[-1], f"Push nach Anmeldung ({pushes})")
+h._pc_target = lambda dev="": None
+r = asyncio.run(h.ytc_anmelden_start(""))
+check(r.get("fehler") and "Jarvis am PC" in r["fehler"], "Kein PC offen -> klare Meldung")
+
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
 sys.exit(1 if fehler else 0)
