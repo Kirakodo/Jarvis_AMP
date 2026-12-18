@@ -16,7 +16,7 @@ jobs:
   start:
     name: Start (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35  # Windows braucht inzwischen ~20 Min. (lief ins Limit)
+    timeout-minutes: 60  # Windows braucht inzwischen ~35 Min. (lief auch auf main ins Limit)
     strategy:
       fail-fast: false
       matrix:
