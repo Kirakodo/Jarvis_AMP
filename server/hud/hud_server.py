@@ -85838,9 +85838,32 @@ async def mcn_power(name: str, aktion: str) -> dict:
                           n["name"], job)
 
 
-async def mcn_status(name: str = "") -> dict:
+def _mcn_member(n: dict, server: str) -> dict:
+    """Server oder Proxy eines Netzwerks nach Name (auch Kurzname, ohne Groß/Klein)."""
+    k = _norm_de(str(server or "")).strip()
+    if not k:
+        raise AmpError("Welcher Server?")
+    alle = ([n["proxy"]] if n.get("proxy") else []) + list(n.get("server") or [])
+    for s in alle:
+        if k in (_norm_de(s["name"]), _norm_de(s.get("kurz") or ""), str(s.get("id") or "").lower()) or (k == "proxy" and s is n.get("proxy")):
+            return s
+    raise AmpError(f"„{server}“ gehört nicht zum Netzwerk „{n['name']}“. Da sind: " + ", ".join(s["name"] for s in alle) + ".")
+
+
+async def mcn_server_power(netz: str, server: str, aktion: str) -> dict:
+    """Einen einzelnen Server (oder nur den Proxy) starten, stoppen, neu starten – für Kachel und Widget."""
+    n = _mcn_get(netz)
+    s = _mcn_member(n, server)
+    a = _AMP_ACTS.get(_norm_de(str(aktion or "")).replace("_", " ").strip(), "")
+    if a not in ("start", "stop", "restart"):
+        raise AmpError("Aktion: start, stop oder neustart.")
+    r = await amp_action(s["id"], a)
+    return {"ok": True, "meldung": r.get("meldung") or f"{s['name']}: {a}"}
+
+
+async def mcn_status(name: str = "", force: bool = True) -> dict:
     nets = [_mcn_get(name)] if name else list(_mcn_all().values())
-    lst = {i["id"]: i for i in await amp_instances(force=True)} if nets else {}
+    lst = {i["id"]: i for i in await amp_instances(force=force)} if nets else {}
     out = []
     for n in nets:
         def row(s, n=n):
@@ -86050,6 +86073,8 @@ async def mcn_do(aktion: str, d: dict) -> dict:
                                 str(d.get("art") or "paper").lower(), str(d.get("motd") or ""))
     if a in ("start", "starten", "stop", "stoppen", "neustart", "restart", "neu_starten"):
         return await mcn_power(netz, a.replace("neu_starten", "neustart"))
+    if a in ("server_start", "server_starten", "server_stop", "server_stoppen", "server_neustart", "server_neu_starten"):
+        return await mcn_server_power(netz, str(d.get("server") or ""), a.split("_", 1)[1])
     if a in ("server_hinzufuegen", "hinzufuegen", "server_neu", "nachinstallieren"):
         return await mcn_server_add(netz, str(d.get("server") or d.get("name") or ""), str(d.get("vorlage") or ""), _amp_bool(d.get("hub")))
     if a in ("server_entfernen", "entfernen"):
@@ -86064,7 +86089,8 @@ async def mcn_do(aktion: str, d: dict) -> dict:
         return await mcn_template_save(str(d.get("server") or ""), str(d.get("vorlage") or ""), str(d.get("beschreibung") or ""))
     if a in ("reparieren", "neu_einrichten", "verbinden"):
         return await mcn_repair(netz)
-    raise AmpError("Aktion: status, anlegen, start, stop, neustart, server_hinzufuegen, server_entfernen, hub, vorlagen, vorlage_speichern, reparieren.")
+    raise AmpError("Aktion: status, anlegen, start, stop, neustart, server_start, server_stop, server_neustart, server_hinzufuegen, "
+                   "server_entfernen, hub, vorlagen, vorlage_speichern, reparieren.")
 
 
 # ---------------- Werkzeuge ----------------
@@ -86098,7 +86124,11 @@ TOOLS["amp_mc_loeschen"]["ask"] = lambda a: f"„{a.get('server')}“ aus dem Ne
 # ---------------- Schnittstellen für das Fenster ----------------
 @app.get("/j/amp/mcnetz")
 @_amp_json
-async def amp_mcn_get():
+async def amp_mcn_get(kachel: int = 0):
+    if kachel:  # Kachel: alle 10–300 s, ohne Vorlagen und ohne AMP neu zu fragen, wenn es gerade erst geschah
+        st = await mcn_status("", force=False) if _amp_conf() else {"netze": [], "job": None, "conf": False}
+        st["conf"] = bool(_amp_conf())
+        return st
     st = await mcn_status()
     st["vorlagen"] = await mcn_templates() if st["netze"] else []
     return st
@@ -86118,6 +86148,8 @@ _MCN_W = r"minecraft[- ]?(?:server[- ]?)?(?:netzwerk|network|netz)"
 _MCN_RX = [
     ("create", _re.compile(r"^(?:bau|baue|erstell\w*|leg\w*|richte?|mach\w*|setz\w*)\s+(?:mir\s+)?(?:bitte\s+)?(?:ein(?:en)?\s+|das\s+)?(?:neues?\s+)?"
                            + _MCN_W + r"(?:\s+(?:namens|mit\s+dem\s+namen)\s+(.+?))?(?:\s+mit\s+(\d+)\s+spiele?[- ]?servern?)?(?:\s+(?:an|auf|ein))?$", _re.I)),
+    ("srvpower", _re.compile(r"^(starte|start|stoppe|stopp|stop|beende)\s+(?:den\s+|meinen\s+)?(?:server\s+|proxy\s*)?(.*?)\s*(?:im|vom|aus\s+dem|des)\s+"
+                             + _MCN_W + r"(?:\s+(neu))?$", _re.I)),
     ("power", _re.compile(r"^(starte|start|stoppe|stopp|stop|beende|fahre?)\s+(?:das\s+|mein\s+)?" + _MCN_W + r"(?:\s+(neu|herunter|runter|hoch))?$", _re.I)),
     ("power2", _re.compile(r"^(?:das\s+)?" + _MCN_W + r"\s+(starten|stoppen|neu\s+starten|neustarten|beenden)$", _re.I)),
     ("status", _re.compile(r"^(?:wie\s+(?:läuft|laeuft|geht\s+es)\s+(?:dem\s+|das\s+)?|status\s+(?:des\s+|vom\s+)?|zustand\s+(?:des\s+|vom\s+)?)" + _MCN_W + r"\w*$"
@@ -86148,6 +86180,10 @@ async def mcn_nl(text: str) -> str | dict | None:
             continue
         if kind == "create":
             return (await mcn_create(g[0] or "", int(g[1] or 2)))["meldung"]
+        if kind == "srvpower":
+            wer = (g[1] or "").strip(" .\"„“") or ("proxy" if _re.search(r"\bproxy\b", t, _re.I) else "")
+            a = "neustart" if g[2] else "stop" if _re.match(r"stop|beend", g[0], _re.I) else "start"
+            return (await mcn_server_power("", wer, a))["meldung"]
         if kind in ("power", "power2"):
             w = _norm_de(" ".join(x for x in g if x))
             a = "restart" if "neu" in w else "stop" if any(x in w for x in ("stop", "beend", "herunter", "runter")) else "start"
@@ -86235,6 +86271,44 @@ async def amp_console_cmd(rest: str) -> str:  # noqa: F811
     except AmpError as exc:
         return f"Minecraft-Netzwerk: {exc}"
     return "amp netz status|anlegen|start|stop|neustart|plus|minus|hub|vorlagen|vorlage|reparieren"
+
+
+# ---------------- Kachel und Handy-Widget ----------------
+def mcn_widget_rows(st: dict) -> list[dict]:
+    """Kurzform je Netzwerk für /j/widget (Handy-Widget) – Proxy zuerst, dann Hub, dann Spiele-Server."""
+    out = []
+    for n in st.get("netze") or []:
+        p = n.get("proxy") or {}
+        alle = ([{**p, "rolle": "proxy"}] if p else []) + sorted(n.get("server") or [], key=lambda s: (s.get("rolle") != "hub", _norm_de(s.get("name", ""))))
+        an = sum(1 for s in alle if s.get("laeuft"))
+        rows = []
+        for s in alle:
+            sp = "" if s.get("spieler") is None else f" · {s['spieler']}/{s.get('spieler_max') if s.get('spieler_max') is not None else '?'}"
+            rows.append({"name": s.get("name", ""), "rolle": s.get("rolle", ""), "ok": bool(s.get("laeuft")), "spieler": s.get("spieler"),
+                         "txt": {"proxy": "Proxy", "hub": "Hub"}.get(s.get("rolle"), "Spiel") + " · " + str(s.get("zustand") or "") + sp
+                         + (f" · CPU {s['cpu']} %" if s.get("cpu") is not None and s.get("laeuft") else ""),
+                         "cpu": s.get("cpu"), "ram_mb": s.get("ram_mb")})
+        out.append({"name": n["name"], "ok": bool(p.get("laeuft")), "an": an, "gesamt": len(alle), "spieler": n.get("spieler") or 0,
+                    "adresse": n.get("adresse") or "", "bedrock_adresse": n.get("bedrock_adresse") or "", "server": rows,
+                    "fertig": bool(n.get("fertig"))})
+    return out
+
+
+_mcn_prev_widget_more = _widget_more
+
+
+async def _widget_more(out: dict) -> None:  # noqa: F811 - Minecraft-Netzwerk fürs Handy-Widget
+    await _mcn_prev_widget_more(out)
+    if not (_amp_conf() and _mcn_all()):
+        return
+    try:
+        st = await mcn_status("", force=False)
+        out["mc"] = mcn_widget_rows(st)
+        j = st.get("job")
+        if j and j.get("laeuft"):
+            out["mc_job"] = {"titel": j.get("titel"), "schritt": j.get("schritt"), "prozent": j.get("prozent")}
+    except AmpError as exc:
+        out["mc"], out["mc_err"] = [], str(exc)[:120]
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:

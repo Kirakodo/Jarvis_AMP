@@ -1688,6 +1688,13 @@ Spiele-Server im Offline-Modus (nur über den Proxy erreichbar). Die Instanzen l
   Knopf **Löschen** (Instanz weg, fragt vorher), **Reparieren** (alles neu einstellen und verbinden).
 - Konsole: `amp netz status | anlegen | start | stop | neustart | plus <name> [vorlage] | minus <server> | hub <server> | vorlagen | vorlage <server> [name] | reparieren`.
 
+### Kachel und Handy-Widget
+
+- **Kachel „Minecraft-Netzwerk“** (Designer → Kacheln, oder „Jarvis, zeig Minecraft-Netzwerk groß“): Zustand, Spieler, Adressen (antippen = kopieren), Knöpfe Start/Stopp/Neustart fürs ganze Netzwerk und je Server, Fortschritt beim Anlegen.
+- Zahnrad an der Kachel: Teile ein/aus (Adressen, Knöpfe, Server-Liste …) und Optionen: Proxy zeigen, Spieler, CPU/RAM, Bedrock-Adresse, nur ausgeschaltete Server, Nachfragen vor Stopp, Sortierung, Höchstzahl, Aktualisieren alle 10 s – 5 Min., was beim Antippen eines Servers passiert.
+- **Handy-Widget „Minecraft-Netzwerk“**: Kopf mit „x/y an · Spieler“, Adresse, Knöpfe ▶ Start, ■ Stopp, ↻ Neu, ⚙ Öffnen und die Server-Zeilen. Einstellungen (Widget lange drücken → Einstellungen): Netzwerk, Knöpfe an/aus, Stopp erst nach zweitem Tippen, Adresse Java/Bedrock/beide/aus, Proxy-Zeile, Spieler, nur ausgeschaltete Server, Anzahl Zeilen, was Antippen tut, Server-Zeile antippen = Server starten/stoppen.
+- Einzelne Server per Sprache: „Starte den Server Skyblock im Minecraft-Netzwerk“, „Stoppe den Proxy im Minecraft-Netzwerk“, „Starte Skyblock im Minecraft-Netzwerk neu“.
+
 ## Jarvis-Knoten (Raspberry Pi ohne Bildschirm)
 
 Ein Raspberry Pi (oder ein anderer kleiner Linux-Rechner) ohne Bildschirm wird zur festen Brücke von Jarvis zu Hause: immer an,

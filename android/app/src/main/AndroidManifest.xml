@@ -173,6 +173,12 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_rootsrv" />
         </receiver>
+        <receiver android:name=".Widgets$Mc" android:exported="false" android:label="@string/w_mc">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mc" />
+        </receiver>
+        <!-- Knöpfe im Minecraft-Widget: Start/Stopp/Neustart im Hintergrund -->
+        <receiver android:name=".Widgets$McAction" android:exported="false" />
         <!-- Eigener Befehl aus dem Kurzbefehle-Widget: läuft im Hintergrund -->
         <receiver android:name=".Widgets$Command" android:exported="false" />
         <receiver android:name=".PushReply" android:exported="false" />

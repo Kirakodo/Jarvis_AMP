@@ -6,6 +6,7 @@ Server entfernen, Hub wechseln, Sprache, Konsole, Fenster-Schnittstelle. Zweiter
 Aufruf: python tests/mc_netzwerk_test.py
 """
 import asyncio
+import json
 import base64
 import os
 import re
@@ -282,6 +283,36 @@ async def main():
     await wait_job()
     starts = [x[0] for x in amp.console if x[1] == "Core/Start"]
     check(starts and starts[-1] == "Minecraft Proxy", "Start per Sprache: Proxy zuletzt")
+
+    # ---------- einzelner Server (Kachel, Widget, Sprache) ----------
+    amp.console.clear()
+    r = await h.mcn_do("server_stop", {"server": "Minecraft Spiel 2"})
+    check(r.get("ok") and [x[0] for x in amp.console if x[1] == "Core/Stop"] == ["Minecraft Spiel 2"], f"Einzelner Server gestoppt ({amp.console})")
+    amp.console.clear()
+    r = await h.mcn_nl("Starte den Server Minecraft Spiel 2 im Minecraft-Netzwerk")
+    check([x[0] for x in amp.console if x[1] == "Core/Start"] == ["Minecraft Spiel 2"], f"Server per Sprache gestartet ({r})")
+    amp.console.clear()
+    await h.mcn_nl("Stoppe den Proxy im Minecraft-Netzwerk")
+    check([x[0] for x in amp.console if x[1] == "Core/Stop"] == ["Minecraft Proxy"], "nur den Proxy gestoppt")
+    await h.mcn_do("server_start", {"server": "proxy"})
+    try:
+        await h.mcn_server_power("", "Gibtsnicht", "start")
+        check(False, "unbekannter Server abgelehnt")
+    except h.AmpError as exc:
+        check("gehört nicht" in str(exc), "unbekannter Server abgelehnt")
+
+    # ---------- Handy-Widget und Kachel ----------
+    out = {}
+    await h._widget_more(out)
+    w = (out.get("mc") or [{}])[0]
+    check(w.get("name") == "Minecraft" and w.get("gesamt") == 4 and w["server"][0]["rolle"] == "proxy" and w["server"][1]["rolle"] == "hub",
+          f"/j/widget: Netzwerk mit Proxy, dann Hub ({w})")
+    check(w.get("adresse") == "panel.example.de:25565" and w.get("bedrock_adresse") == "panel.example.de:19132", "/j/widget: Adressen")
+    j = json.loads((await h.amp_mcn_get(kachel=1)).body)
+    check(j.get("conf") is True and j["netze"][0]["name"] == "Minecraft" and "vorlagen" not in j, "Kachel: GET ?kachel=1 ohne Vorlagen")
+    amp.console.clear()
+    j = await h.mcn_do("server_neustart", {"server": "Minecraft Hub"})
+    check(j.get("ok") and ("Minecraft Hub", "Core/Restart") in [tuple(x[:2]) for x in amp.console], f"Kachel/Widget: server_neustart ({j})")
 
     # ---------- Vorlage speichern + daraus nachinstallieren ----------
     amp.files[amp.by_name("Minecraft Spiel 1")["InstanceID"]]["plugins/Survival.jar"] = b"plugin"
