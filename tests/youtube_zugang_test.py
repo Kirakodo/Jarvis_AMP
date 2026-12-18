@@ -178,7 +178,7 @@ except RuntimeError as exc:
 SPERRE = "ERROR: [youtube] abc: Sign in to confirm you're not a bot."
 
 
-def gesperrt(src, flat=False, fehler_ueberspringen=False, clients=None):
+def gesperrt(src, flat=False, fehler_ueberspringen=False, clients=None, netz=None):
     if src.startswith("scsearch"):
         return {"entries": [None]}
     raise RuntimeError(SPERRE)
@@ -193,14 +193,15 @@ heim = []
 h._dc_heim_fn = lambda q: heim.append(q) or {"stream": "https://jarvis/j/heim/strom/x", "titel": "Sweet Dreams", "dauer": 179}
 try:
     r = h._dc_stream_sync({"suche": "Sweet Dreams"})
-    check(r.get("ueber") == "Home Assistant" and r.get("heim") == "ytsearch1:Sweet Dreams" and heim and not spiegel,
-          f"alle Clients gesperrt -> Home Assistant vor den Spiegeln ({r.get('ueber')})")
+    check(r.get("ueber") == "Home Assistant" and r.get("heim") == "ytsearch1:Sweet Dreams" and heim and spiegel,
+          f"alles auf dem Server gesperrt -> erst eigene Wege + Spiegel, Home Assistant nur als Notfall ({r.get('ueber')}, {len(spiegel)} Spiegel-Anfragen)")
     check(h._dc_yt_status().get("sperre_t") > 0, "Sperre wird gemerkt (Hinweis „Cookies abgelaufen?“)")
     gefragt = []
     h._dc_ytdlp_info = lambda src, **kw: gefragt.append(src) or gesperrt(src, **kw)
     heim.clear()
     r = h._dc_stream_sync({"suche": "Fart Beat"})
-    check(r.get("ueber") == "Home Assistant" and not gefragt, f"Frisch gesperrt -> gleich zuhause, YouTube nicht erst 6x fragen ({gefragt})")
+    check(r.get("ueber") == "Home Assistant" and gefragt and gefragt[0] == "ytsearch1:Fart Beat",
+          f"Sven 18.12.: autark -> der Server versucht es auch bei Sperre erst selbst, HA zuletzt ({gefragt[:3]})")
     h._dc_ytdlp_info = gesperrt
 
     def ha_weg(q):
@@ -211,7 +212,7 @@ try:
         h._dc_stream_sync({"suche": "Sweet Dreams"})
         check(False, "HA weg + alles gesperrt -> Fehler")
     except h._DcNichtAbspielbar as exc:
-        check(spiegel and "Home Assistant" in exc.grund, f"HA fällt aus -> Spiegel werden trotzdem probiert ({len(spiegel)} Anfragen)")
+        check(spiegel and "Spiegel" in exc.grund, f"HA fällt aus -> Spiegel werden trotzdem probiert ({len(spiegel)} Anfragen)")
         check("nicht mit Jarvis verbunden" in h._dc_yt_status().get("heim_fehler", ""), "HA-Fehler steht im Status")
 finally:
     h.httpx.get, h.httpx.Client = alt_get, alt_client
