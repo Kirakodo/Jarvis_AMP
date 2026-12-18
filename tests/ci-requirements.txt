@@ -1,0 +1,22 @@
+# Pakete für tests/ci_tests.py (PC-Client-Starttest). Wird je Runner einmal installiert, pip-Cache über setup-python.
+# Basis wie am PC:
+fastapi
+uvicorn
+httpx
+psutil
+numpy
+faster-whisper
+python-multipart
+# Für einzelne Tests:
+pillow
+cryptography
+discord.py
+pandas
+networkx
+openpyxl
+pyarrow
+scipy
+meshtastic
+pyserial
+imageio-ffmpeg
+aiohttp

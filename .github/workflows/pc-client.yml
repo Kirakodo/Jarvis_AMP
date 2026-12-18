@@ -1,6 +1,12 @@
 # PC-Client (HUD) muss nach jedem Update starten: am PC (JARVIS_BACKEND gesetzt) und auf dem Server.
 # Hintergrund: am 09./11.12.2026 brach der HUD-Server am PC beim Start ab ("no such table: kv"),
 # das Auto-Update konnte sich danach nicht mehr selbst reparieren.
+#
+# Tempo (18.12.2026): früher liefen alle Tests nacheinander, Windows brauchte 35-60 Min.
+# Jetzt: Liste in tests/ci_tests.py, aufgeteilt auf 8 Windows- und 3 Linux-Runner, die gleichzeitig laufen
+# (je ~5 Min.), Pakete aus dem pip-Cache. Ändert ein PR nur android/, docs/ oder Texte/Bilder, laufen die
+# Tests gar nicht. Für den Branch-Schutz zählt der Check "PC-Client fertig" (sammelt alle Teile ein).
+# Neuer Test: in tests/ci_tests.py eintragen, nicht hier.
 name: PC-Client Starttest
 
 on:
@@ -11,176 +17,94 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
+
+concurrency:
+  # Neuer Push auf denselben PR bricht den alten Lauf ab (main läuft immer ganz durch).
+  group: pc-client-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  aenderungen:
+    name: Betroffen?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      testen: ${{ steps.pruefen.outputs.testen }}
+    steps:
+      - id: pruefen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "testen=ja" >> "$GITHUB_OUTPUT"; exit 0; fi
+          gh api "repos/${{ github.repository }}/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename' > dateien.txt
+          cat dateien.txt
+          # Nur wenn ALLE Dateien hierzu passen, werden die PC-Tests übersprungen (sie lesen diese Dateien nicht).
+          if [ -s dateien.txt ] && ! grep -vqE '^(android/|docs/|\.claude/)|\.(md|png|jpe?g|gif|webp|svg)$' dateien.txt; then
+            echo "Nur App/Doku/Bilder geändert: PC-Tests nicht nötig."; echo "testen=nein" >> "$GITHUB_OUTPUT"
+          else
+            echo "testen=ja" >> "$GITHUB_OUTPUT"
+          fi
+
   start:
-    name: Start (${{ matrix.os }})
+    name: Start (${{ matrix.os }}, Teil ${{ matrix.teil }}/${{ matrix.von }})
+    needs: aenderungen
+    if: needs.aenderungen.outputs.testen == 'ja'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60  # Windows braucht inzwischen ~35 Min. (lief ins Limit)
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        include:
+          - { os: windows-latest, von: 8, teil: 1 }
+          - { os: windows-latest, von: 8, teil: 2 }
+          - { os: windows-latest, von: 8, teil: 3 }
+          - { os: windows-latest, von: 8, teil: 4 }
+          - { os: windows-latest, von: 8, teil: 5 }
+          - { os: windows-latest, von: 8, teil: 6 }
+          - { os: windows-latest, von: 8, teil: 7 }
+          - { os: windows-latest, von: 8, teil: 8 }
+          - { os: ubuntu-latest, von: 3, teil: 1 }
+          - { os: ubuntu-latest, von: 3, teil: 2 }
+          - { os: ubuntu-latest, von: 3, teil: 3 }
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Pakete wie am PC
-        run: python -m pip install fastapi uvicorn httpx psutil numpy faster-whisper python-multipart
-      - name: HUD startet im PC-Betrieb und im Server-Betrieb
-        run: python tests/hud_start_test.py beide
-      - name: Auto-Update mit Rollback (kaputtes und gutes Update)
-        run: python tests/update_rollback_test.py
-      - name: Changelog „Was ist neu“ (Versionen, neu seit, Sprache)
-        run: python tests/changelog_test.py
-      - name: Gerätediagnose (Scan, Risiko-Hinweise, Papierkorb)
-        run: python tests/diag_test.py
-      - name: Gerätediagnose als Gedanke (Fenster zu, läuft weiter)
-        run: python tests/diag_gedanke_test.py
-      - name: Claude-Kosten (nachgebaute Admin-API)
-        run: python tests/claude_kosten_test.py
-      - name: Claude-Aufträge (nachgebaute Managed-Agents-API)
-        run: python tests/claude_auftraege_test.py
-      - name: Avatar-Modus (nur mit Zustimmung, KI-Markierung, Widerruf)
+          cache: pip
+          cache-dependency-path: tests/ci-requirements.txt
+      - name: Pakete (aus dem Cache)
         run: |
-          python -m pip install pillow
-          python tests/avatar_test.py
+          python -m pip install -r tests/ci-requirements.txt
+          python -m pip install tableauhyperapi || echo "tableauhyperapi nicht verfuegbar"
+          python -m pip install --pre "capstone>=6.0.0a5" || python -m pip install capstone
       - name: ffmpeg für den Deepfake-Prüfer (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get install -y ffmpeg >/dev/null || echo "ffmpeg nicht installiert, Video-Teil wird übersprungen"
-      - name: Deepfake-Prüfer + natürlicher Avatar (Metadaten, Ton, Bericht, Sprache)
-        run: python tests/deepfake_test.py
-      - name: HUD-Passwort anzeigen (Bestätigung, einmalig, Protokoll, kein Klartext in Logs)
-        run: python tests/hud_passwort_test.py
-      - name: HA-Wissen (Sicherung vor Änderung, entity_id, Rückfragen, Gehirn)
-        run: python tests/ha_wissen_test.py
-      - name: Cyber-Protokoll (Lockdown, stiller Alarm, Wache, Ghost, Stimm-Schlüssel, Dead-Man, Terminal)
-        run: python tests/cyber_test.py
-      - name: Cyber-Protokoll Netz (Radar, Sperren, Decoy, Signale, Bedrohungs-Feed, Datenleck)
-        run: python tests/cyber_netz_test.py
-      - name: Cyber-Protokoll Lage (Krypto, Biosignal, Acumen, Zwilling, Tresor, Einsatz-Briefing)
-        run: |
-          python -m pip install cryptography
-          python tests/cyber_lage_test.py
-      - name: Meeting-Modus (Themen, Info-Karten)
-        run: python tests/meeting_test.py
-      - name: Bild-, Video- und Datei-Analyse schneller (verkleinern, KI-Reihenfolge, sofort fertig)
-        run: |
-          python -m pip install pillow
-          python tests/bild_tempo_test.py
-      - name: Mikrofon-Empfindlichkeit (leise Sprache, Vortrag)
-        run: python tests/mikrofon_test.py
-      - name: Stumm / nicht mehr zuhören (Sprachbefehle, Knöpfe)
-        run: python tests/stumm_test.py
-      - name: Gesicht & Mimik (Lippenlesen, Puls, Stress-Hinweis, versteckte Dinge, Stift-Spur)
-        run: python tests/mimik_test.py
-      - name: Live-Übersetzer (Sprache, Dolmetscher, Echo, Link-Stream, Datei, Export)
-        run: python tests/uebersetzer_test.py
-      - name: "Sicherheitstests (Strix: Funde parsen, Behebungs-Prompt, Demo, Erlaubnis, Sprache)"
-        run: python tests/strix_test.py
-      - name: "Discord-Bots (Musik, Spotify, Fragen, Rechte-Gruppen, devsven-Abgleich, Sprache)"
-        run: |
-          python -m pip install discord.py
-          python tests/discord_test.py
-      - name: "Discord-Musik: Ton-Wächter (kein Ton -> Grund, Ersatzweg, Recht Sprechen)"
-        run: |
-          python -m pip install imageio-ffmpeg
-          python tests/discord_ton_test.py
-      - name: "Discord-Musik: YouTube ausfallsicher (Cookies, Abgleich, Heimweg über Home Assistant)"
-        run: |
-          python -m pip install aiohttp
-          python tests/youtube_zugang_test.py
-      - name: "Standort simulieren (Orte, Routen, Tempo, Geräte, Sprache)"
-        run: python tests/standort_sim_test.py
-      - name: "Discord-Automatik (Willkommen, Protokoll, Moderation, Geplant, Level, Hinweise, devsven-Abgleich, Sprache)"
-        run: python tests/discord_auto_test.py
-      - name: "Discord eigene Automatisierungen (Wenn/Dann, Support, FAQ, Allgemein, Sprache)"
-        run: python tests/discord_regeln_test.py
-      - name: "Discord-Bot-Server (Verbinden, Umziehen, Weiterleiten, Brücke, Zurückholen, Sprache)"
-        run: python tests/discord_botserver_test.py
-      - name: WLAN-Sensor (RuView)
-        run: python tests/ruview_test.py
-      - name: Daten-Labor (Pandas, Tableau, Gephi)
-        run: |
-          python -m pip install pandas networkx openpyxl pyarrow scipy
-          python -m pip install tableauhyperapi || echo "tableauhyperapi nicht verfuegbar"
-          python tests/daten_test.py
-      - name: SMS-Anbindung (Satelliten-SMS, Twilio-Attrappe)
-        run: python tests/sms_test.py
-      - name: Telefon (mit Jarvis telefonieren, Jarvis ruft an, Twilio-Brücke)
-        run: python tests/telefon_test.py
-      - name: Regalblick (Produktsuche, Einkaufsliste, Attrappe)
-        run: python tests/regalblick_test.py
-      - name: App-Überwachung devsven.de (Apps im Detail, Zugänge, Attrappe)
-        run: python tests/dsv_test.py
-      - name: Nemotron 3.5 (lokales Modell vor Claude, Selbsttest, Attrappe)
-        run: python tests/nemotron_test.py
-      - name: KI-Reihenfolge (alle KIs inkl. Nemotron, an/aus, Attrappe)
-        run: python tests/ki_reihenfolge_test.py
-      - name: "Android-Handys: Google Play als Option (HUD, Sprache, Umschalter)"
-        if: runner.os == 'Linux'
-        run: |
-          python tests/android_gplay_test.py
-          bash tests/android_gplay_ctl_test.sh
-      - name: Fragen zum Verlauf (gezielt suchen, kurzer Kontext, keine abgeschnittenen Antworten)
-        run: python tests/verlauf_test.py
-      - name: Gedächtnis findet Gelerntes (Synonyme, alle Einträge, Dokument-Volltext, andere Unterhaltungen, Chat-Dateien lernen)
-        run: python tests/gedaechtnis_suche_test.py
-      - name: Rabbit R1 umflashen (nachgebauter R1, Sicherung, Wiederherstellen, Einmal-Anmeldung)
-        if: runner.os == 'Linux'
-        run: python tests/r1_test.py
-      - name: Simulationen (isolierte KIs, Protokoll, Langeweile-Messung)
-        run: python tests/sim_test.py
-      - name: Simulationen verändern ihre Welt (Bauen, Pflanzen, Ernten, Zeitraffer)
-        run: |
-          python tests/sim_welt_test.py
-          node tests/simwelt_test.js
-          node tests/simform_test.js
-      - name: Simulationen Gott-Modus (Eingreifen, Rucksack, Feuer, Sprache)
-        run: python tests/sim_gott_test.py
-      - name: Listen schön (Aufzählungen im Fließtext werden echte Listen)
-        run: node tests/jlist_test.js
-      - name: Monitorwand (Wand-Ansichten speichern, Verlauf, Archiv)
-        run: python tests/wall_test.py
-      - name: Werkzeuge in Bereichen (kürzerer KI-Prompt, Nachladen, Namen bleiben)
-        run: python tests/werkzeuge_test.py
-      - name: Versandkonto + Mail-Designer
-        run: python tests/maildesign_test.py
-      - name: Selbst-Anpassung (Popups abbestellen, CSS, Code-Auftrag)
-        run: python tests/anpassen_test.py
-      - name: Schutz vor versteckten Anweisungen (Prompt-Injection, git-Backup-Kampagne)
-        run: python tests/injektion_test.py
-      - name: "Home Assistant als Brücke zu ESP-/ThinkKira-Geräten (Bluetooth, USB, WLAN)"
-        run: |
-          python -m pip install meshtastic
-          python tests/ha_bruecke_test.py
-      - name: "Home-Assistant-Werte ohne HUD (HA-API, Integration, Sprache)"
-        run: python tests/ha_werte_test.py
-      - name: "RE-Labor (Reverse Engineering: Firmware, PE, APK, PCAP, 3D)"
-        run: |
-          python -m pip install --pre "capstone>=6.0.0a5" || python -m pip install capstone
-          python tests/re_test.py
-      - name: "RE-Labor: Geräte anschließen, erkennen, zerlegen (nachgebaute Brücken)"
-        run: |
-          python -m pip install pyserial
-          python tests/re_geraete_test.py
-      - name: "HUD: jede Kachel hat ihre eigene Vorlage (sonst startet das HUD nicht)"
-        run: python tests/kachel_vorlagen_test.py
-      - name: Starter-Skript ohne Syntaxfehler
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          foreach ($f in 'client/start-jarvis-remote.ps1', 'client/install-shortcuts.ps1', 'server/hud/assets/jarvis-mini.ps1') {
-            $t = $null; $e = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$t, [ref]$e)
-            if ($e) { $e | ForEach-Object { Write-Host "$f : $_" }; exit 1 }
-            Write-Host "$f OK"
-          }
+      - name: Tests (Teil ${{ matrix.teil }}/${{ matrix.von }})
+        run: python tests/ci_tests.py --teil ${{ matrix.teil }} --von ${{ matrix.von }}
+
+  fertig:
+    # Ein einziger Check für den Branch-Schutz: grün, wenn alle Teile grün sind oder nichts zu testen war.
+    name: PC-Client fertig
+    needs: [aenderungen, start, gegenprobe]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "Betroffen: ${{ needs.aenderungen.outputs.testen }} | Tests: ${{ needs.start.result }} | Gegenprobe: ${{ needs.gegenprobe.result }}"
+          [ "${{ needs.aenderungen.result }}" = success ] || exit 1
+          case "${{ needs.start.result }}" in success|skipped) ;; *) exit 1 ;; esac
+          case "${{ needs.gegenprobe.result }}" in success|skipped) ;; *) exit 1 ;; esac
 
   gegenprobe:
     # Beweist, dass der Test den Fehler wirklich findet: der Stand f68d186 (vor der Korrektur) muss durchfallen.
     name: Gegenprobe (alter Stand f68d186 muss rot sein)
+    needs: aenderungen
+    if: needs.aenderungen.outputs.testen == 'ja'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
