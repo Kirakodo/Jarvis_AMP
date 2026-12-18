@@ -23297,7 +23297,7 @@ try { renderSheet(); } catch {}
 <script>
 /* ================= Amazon Echo Spot (1. Gen.) zum Jarvis-Gerät machen (USB am PC oder Jarvis-Knoten) ================= */
 const SPOT = (() => {
-  const S = { d: null, z: null, busy: false, sich: true, ziel: "", poll: 0 };
+  const S = { d: null, z: null, busy: false, sich: true, ziel: "", poll: 0, tab: "umflashen", cfg: null, face: null, ha: null, save: 0 };
   const E = s => escapeHtml(String(s ?? ""));
   const post = async b => { try { return await (await jpost("/j/spot", b)).json(); } catch (e) { return { fehler: e.message }; } };
   const ZU = { keins: "Spot nicht erkannt (normal, bis du ihn in den Fastboot-Modus bringst)", fastboot: "Spot im Fastboot-Modus", twrp: "Spot entsperrt (TWRP)",
@@ -23342,19 +23342,23 @@ const SPOT = (() => {
   }
   function pick() {
     const l = ((S.z && S.z.ziele) || []).filter(z => !z.fehler && !z.hinderung);
-    const s = l.find(z => z.zustand && z.zustand !== "keins") || l.find(z => z.knoten) || l.find(z => z.os !== "windows") || l[0];
+    const s = l.find(z => z.zustand && z.zustand !== "keins") || l.find(z => !z.knoten) || l[0];
     return s ? s.id : "";
   }
+  const TABS = [["umflashen", "Umflashen"], ["ansicht", "Ansicht"], ["tasten", "Tasten"]];
   function render() {
     const B = $("#spot-body"); if (!B) return;
+    const tabs = `<div class="spot-tabs">${TABS.map(([k, n]) => `<button class="small-btn ${S.tab === k ? "on" : ""}" data-act="spot-tab" data-t="${k}">${n}</button>`).join("")}</div>`;
+    if (S.tab === "ansicht") { B.innerHTML = tabs + ansichtHtml(); return; }
+    if (S.tab === "tasten") { B.innerHTML = tabs + tastenHtml(); return; }
     const d = S.d || {}, j = d.job, g = d.geraet;
-    let h = d.fehler ? `<p class="bad">${E(d.fehler)}</p>` : "";
+    let h = tabs + (d.fehler ? `<p class="bad">${E(d.fehler)}</p>` : "");
     if (j) h += jobCard(j);
     if (g && !running()) h += `<p class="ok">${g.jarvis ? "Dein Echo Spot läuft mit Jarvis" : "Dein Echo Spot ist auf Alexa"} (seit ${E(new Date(g.t * 1000).toLocaleDateString("de-DE"))}).</p>`;
     if (!running()) {
       const zl = (S.z && S.z.ziele) || [];
       h += `<div class="r1-card r1-risk"><h4><svg class="i"><use href="#i-warn"/></svg> Bevor du startest</h4><p>${E(d.risiko || "")}</p>
-        <p class="hint">Den Spot vorher <b>nicht ins WLAN</b> lassen (ein neues Amazon-Update könnte das Entsperren sperren). Ein Micro-USB-<b>Daten</b>kabel nehmen. Am besten über einen Jarvis-Knoten (Raspberry Pi) oder einen Linux-PC.</p></div>
+        <p class="hint">Den Spot vorher <b>nicht ins WLAN</b> lassen (ein neues Amazon-Update könnte das Entsperren sperren). Ein Micro-USB-<b>Daten</b>kabel nehmen. Geht am Windows-PC (Intel/AMD, nicht ARM wie das Surface), Linux-PC oder Jarvis-Knoten. Windows fragt beim ersten Mal einmal nach Administrator-Rechten für die USB-Treiber: „Ja“ klicken.</p></div>
         <div class="r1-card"><h4>So kommt der Spot in den Fastboot-Modus</h4><p>${E(d.geste || "")}</p><p class="hint">Jarvis sagt dir genau, wann das dran ist.</p></div>
         <h4 class="r1-h">Wo steckt der Spot?</h4>
         ${S.busy ? '<p class="hint">Frage PC und Knoten…</p>' : S.z && S.z.fehler ? `<p class="bad">${E(S.z.fehler)}</p>` : zl.length ? `<div class="r1-ziele">${zl.map(zielCard).join("")}</div>` : '<p class="hint">…</p>'}
@@ -23371,6 +23375,87 @@ const SPOT = (() => {
           <li>Frisches Fire OS von Amazon <button class="small-btn" data-act="spot-restore" data-n="neu">Alexa neu aufspielen</button></li></ul>`;
     }
     B.innerHTML = h;
+  }
+  // ---------- Reiter Ansicht/Tasten: was der Spot zeigt (mit runder Vorschau) und was die Tasten tun ----------
+  async function loadCfg() {
+    if (S.lc) return; S.lc = true;
+    try { S.cfg = await (await fetch("/j/spot/ansicht", { cache: "no-store" })).json(); } catch { S.cfg = { fehler: 1 }; }
+    try { S.face = await (await fetch("/j/spot/face", { cache: "no-store" })).json(); } catch { S.face = {}; }
+    S.lc = false; render();
+  }
+  const chk = (k, n, a) => `<label class="r1-chk spot-opt"><input type="checkbox" data-act="spot-a" data-k="${k}" ${a[k] ? "checked" : ""}> <span>${n}</span></label>`;
+  function ansichtHtml() {
+    if (!S.cfg) { loadCfg(); return '<p class="hint">Lade…</p>'; }
+    if (S.cfg.fehler) return '<p class="bad">Server nicht erreichbar.</p>';
+    const a = S.cfg.ansicht;
+    const opt = (k, list) => `<select data-act="spot-a" data-k="${k}">${list.map(([v, n]) => `<option value="${v}" ${String(a[k]) === v ? "selected" : ""}>${n}</option>`).join("")}</select>`;
+    const haList = (S.ha || []).map(e => `<option value="${E(e.id)}">${E(e.name || e.id)}</option>`).join("");
+    return `<div class="spot-ans"><div class="spot-prev-wrap"><div class="spot-prev">${SPOTFACE.html(a, S.face || {}, new Date(), true)}</div>
+        <p class="hint">Vorschau. Der Spot übernimmt jede Änderung sofort.</p></div>
+      <div class="spot-form">
+        <div class="wn-row"><span>Beim Start</span>${opt("start", [["zifferblatt", "Uhr-Ansicht (Tippen → Jarvis)"], ["jarvis", "Gleich Jarvis (Kreis + Chat)"]])}</div>
+        <div class="wn-row"><span>Uhr</span>${opt("uhr", [["digital", "Digital"], ["analog", "Analog (Zeiger)"], ["aus", "Keine Uhr"]])}</div>
+        ${chk("sekunden", "Sekunden", a)}${chk("datum", "Datum", a)}${chk("wetter", "Wetter", a)}
+        <label class="r1-chk spot-opt"><input type="checkbox" data-act="spot-a" data-k="termine" ${a.termine ? "checked" : ""}> <span>Termine, Anzahl</span>
+          <input type="number" min="1" max="6" value="${+a.termine_anzahl}" data-act="spot-a" data-k="termine_anzahl" class="spot-num"></label>
+        ${chk("aufgaben", "Offene Aufgaben", a)}${chk("meldungen", "Letzte Meldung von Jarvis", a)}${chk("kreis", "Jarvis-Kreis (Tippen = sprechen)", a)}
+        <div class="wn-row"><span>Werte aus Home Assistant</span><input type="text" list="spot-ha-list" data-act="spot-a" data-k="ha" value="${E((a.ha || []).join(", "))}"
+          placeholder="z. B. sensor.wohnzimmer_temperatur" autocomplete="off"><datalist id="spot-ha-list">${haList}</datalist></div>
+        <div class="wn-row"><span>Farbe</span><input type="color" data-act="spot-a" data-k="farbe" value="${E(a.farbe || "#22d3ee")}">
+          <button class="small-btn" data-act="spot-farbe-weg" ${a.farbe ? "" : "disabled"}>Wie Farbthema</button></div>
+        <label class="r1-chk spot-opt"><input type="checkbox" data-act="spot-a" data-k="nacht" ${a.nacht ? "checked" : ""}> <span>Nachtmodus (dunkel, rot) von</span>
+          <input type="time" data-act="spot-a" data-k="nacht_von" value="${E(a.nacht_von)}"> <span>bis</span> <input type="time" data-act="spot-a" data-k="nacht_bis" value="${E(a.nacht_bis)}"></label>
+        <div class="wn-row"><span>Zurück zur Uhr nach</span><input type="number" min="0" max="3600" class="spot-num" data-act="spot-a" data-k="zurueck_sek" value="${+a.zurueck_sek}"><span>Sek. (0 = nie)</span></div>
+        <div class="wn-row"><button class="small-btn" data-act="spot-reset">Alles zurücksetzen</button></div>
+        <p class="hint">Oder sagen: „Zeig auf dem Echo Spot die Uhr analog“, „Termine auf dem Spot aus“.</p></div></div>`;
+  }
+  function tastenHtml() {
+    if (!S.cfg) { loadCfg(); return '<p class="hint">Lade…</p>'; }
+    if (S.cfg.fehler) return '<p class="bad">Server nicht erreichbar.</p>';
+    const t = S.cfg.tasten, akt = S.cfg.aktionen || {}, nm = S.cfg.tasten_namen || {};
+    const row = k => { const v = t[k] || "nichts", bef = v.startsWith("befehl:"), base = bef ? "befehl" : v;
+      return `<div class="spot-key"><b>${E(nm[k] || k)}</b><select data-act="spot-t" data-k="${k}">${Object.entries(akt).map(([a, n]) => `<option value="${a}" ${a === base ? "selected" : ""}>${E(n)}</option>`).join("")}</select>
+        ${bef ? `<input type="text" data-act="spot-tb" data-k="${k}" value="${E(v.slice(7).trim())}" placeholder="z. B. Mach das Licht im Wohnzimmer an">` : ""}</div>`; };
+    return `<div class="spot-keys">${Object.keys(nm).map(row).join("")}</div>
+      <p class="hint">Kurz = einmal drücken, lang = über eine halbe Sekunde halten, doppelt = zweimal schnell. Mute: Meldet der Spot sie als Ein/Aus-Taste,
+        schaltet kurz immer den Bildschirm aus, lang geht trotzdem. Braucht die neue Jarvis-App (kommt beim Einrichten automatisch drauf).</p>
+      <p class="hint">Oder sagen: „Leiser lang am Spot soll das Licht ausmachen“.</p>`;
+  }
+  const post0 = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
+  function saveSoon(body) {
+    clearTimeout(S.save);
+    S.save = setTimeout(async () => {
+      const r = await post0("/j/spot/ansicht", body);
+      if (r.fehler) return toast(r.fehler, "err");
+      S.cfg = { ...S.cfg, ansicht: r.ansicht, tasten: r.tasten };
+      try { S.face = await (await fetch("/j/spot/face", { cache: "no-store" })).json(); } catch {}
+      const p = $("#spot-dlg .spot-prev"); if (p && S.tab === "ansicht") p.innerHTML = SPOTFACE.html(S.cfg.ansicht, S.face || {}, new Date(), true);
+    }, 350);
+  }
+  async function optAct(a, b) {
+    if (a === "spot-tab") {
+      S.tab = b.dataset.t; render();
+      if (S.tab === "umflashen" && !S.d) load(true);
+      if (S.tab === "ansicht" && !S.ha) { S.ha = []; try { S.ha = (await (await fetch("/j/ha?all=1")).json()).entities || []; render(); } catch {} }
+      return true;
+    }
+    if (a === "spot-a") {
+      const k = b.dataset.k, v = b.type === "checkbox" ? b.checked : b.value;
+      S.cfg.ansicht[k] = k === "ha" ? String(v).split(/[,\s]+/).filter(Boolean) : v;
+      saveSoon({ ansicht: { [k]: S.cfg.ansicht[k] } }); return true;
+    }
+    if (a === "spot-farbe-weg") { S.cfg.ansicht.farbe = ""; saveSoon({ ansicht: { farbe: "" } }); render(); return true; }
+    if (a === "spot-t") {
+      const k = b.dataset.k;
+      if (b.value === "befehl") { S.cfg.tasten[k] = "befehl: "; render(); const i = $(`#spot-dlg [data-act="spot-tb"][data-k="${k}"]`); if (i) i.focus(); return true; }
+      S.cfg.tasten[k] = b.value; saveSoon({ tasten: { [k]: b.value } }); render(); return true;
+    }
+    if (a === "spot-tb") { const v = b.value.trim(); if (v) { S.cfg.tasten[b.dataset.k] = "befehl:" + v; saveSoon({ tasten: { [b.dataset.k]: "befehl:" + v } }); } return true; }
+    if (a === "spot-reset") {
+      if (!(await jConfirm("Ansicht und Tasten des Echo Spot auf Standard zurücksetzen?", { title: "Echo Spot", ok: "Zurücksetzen" }))) return true;
+      const r = await post0("/j/spot/ansicht", { zuruecksetzen: true }); if (!r.fehler) S.cfg = { ...S.cfg, ansicht: r.ansicht, tasten: r.tasten }; render(); return true;
+    }
+    return false;
   }
   async function start(art) {
     const ziel = S.ziel || pick();
@@ -23391,6 +23476,7 @@ const SPOT = (() => {
     S.poll = setTimeout(async () => { await load(false); tick(); }, 4000);
   }
   async function act(a, b) {
+    if (await optAct(a, b)) return;
     if (a === "spot-close") return open(false);
     if (a === "spot-reload") return load(true);
     if (a === "spot-ziel") { S.ziel = b.value; return render(); }
@@ -23407,24 +23493,158 @@ const SPOT = (() => {
       toast(r.meldung, "ok"); await load(false); tick();
     }
   }
-  async function open(on) {
+  async function open(on, tab) {
     ensure(); $("#spot-dlg").hidden = $("#spot-bg").hidden = !on;
     if (!on) { clearTimeout(S.poll); return; }
     openDrawer(false);
+    if (tab && TABS.some(t => t[0] === tab)) S.tab = tab;
+    if (S.tab !== "umflashen") { S.cfg = null; render(); return; }
     $("#spot-body").innerHTML = '<span class="hint">Lade…</span>';
     await load(true); tick();
   }
+  const viaChange = b => b.tagName === "SELECT" || (b.tagName === "INPUT" && b.type !== "checkbox" && b.type !== "radio");
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-act^='spot-']");
-    if (b && b.closest("#spot-dlg, #spot-bg")) { if (b.tagName !== "INPUT") e.preventDefault(); act(b.dataset.act, b); return; }
+    if (b && b.closest("#spot-dlg, #spot-bg")) {
+      if (viaChange(b)) return;  // Auswahl, Text, Zahl, Zeit und Farbe melden sich über „change“
+      if (b.tagName !== "INPUT") e.preventDefault(); act(b.dataset.act, b); return; }
     if (e.target.closest('[data-mact="spot"]')) { e.preventDefault(); open(true); }
   });
+  document.addEventListener("change", e => { const b = e.target.closest && e.target.closest("#spot-dlg [data-act^='spot-']"); if (b && viaChange(b)) act(b.dataset.act, b); });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#spot-dlg") && !$("#spot-dlg").hidden) open(false); });
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "spot-job" && ev.data && S.d) {
       S.d.job = { ...(S.d.job || {}), ...ev.data }; if ($("#spot-dlg") && !$("#spot-dlg").hidden) { const c = $("#spot-job"); if (c) c.outerHTML = jobCard(S.d.job); else render(); } } }; }
-  return { open, voice: c => open(!!(c && c.open !== false)) };
+  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "spot-ansicht" && ev.data && S.cfg && !S.cfg.fehler) {
+      S.cfg = { ...S.cfg, ...ev.data }; if ($("#spot-dlg") && !$("#spot-dlg").hidden && S.tab !== "umflashen") render(); } }; }
+  return { open, voice: c => open(!!(c && c.open !== false), c && c.tab) };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "spot", n: "Echo Spot", i: "i-wave", g: "tools", m: "spot" });
+/* ================= Echo Spot: rundes Zifferblatt (Uhr, Datum, Wetter, Termine …) und Tasten-Belegung ================= */
+const SPOTFACE = (() => {
+  const F = { cfg: null, data: {}, on: false, shown: false, idle: 0, tick: 0, fetchT: 0, last: null, keys: {} };
+  const E = s => escapeHtml(String(s ?? ""));
+  const pad = n => String(n).padStart(2, "0");
+  const mins = hm => { const [h, m] = String(hm || "0:0").split(":").map(Number); return h * 60 + (m || 0); };
+  function nacht(a, d) {
+    if (!a.nacht) return false;
+    const n = d.getHours() * 60 + d.getMinutes(), v = mins(a.nacht_von), b = mins(a.nacht_bis);
+    return v <= b ? n >= v && n < b : n >= v || n < b;
+  }
+  function analog(d, sek) {
+    const h = (d.getHours() % 12) * 30 + d.getMinutes() / 2, m = d.getMinutes() * 6, s = d.getSeconds() * 6;
+    const ticks = Array.from({ length: 12 }, (_, i) => `<line x1="50" y1="${i % 3 ? 7 : 5}" x2="50" y2="${i % 3 ? 10 : 13}" transform="rotate(${i * 30} 50 50)"/>`).join("");
+    return `<svg class="sf-analog" viewBox="0 0 100 100" aria-hidden="true"><g class="sf-ticks">${ticks}</g>
+      <line class="sf-h" x1="50" y1="50" x2="50" y2="27" transform="rotate(${h} 50 50)"/><line class="sf-m" x1="50" y1="50" x2="50" y2="15" transform="rotate(${m} 50 50)"/>
+      ${sek ? `<line class="sf-s" x1="50" y1="56" x2="50" y2="12" transform="rotate(${s} 50 50)"/>` : ""}<circle cx="50" cy="50" r="2.4"/></svg>`;
+  }
+  function zeit(iso, allday) {
+    if (allday) return "ganztags";
+    try { const d = new Date(iso), h = new Date(); const t = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      return d.toDateString() === h.toDateString() ? t : d.toLocaleDateString("de-DE", { weekday: "short" }) + " " + t; } catch { return ""; }
+  }
+  /** Ein Zifferblatt als HTML: a = Einstellungen, j = Daten von /j/spot/face, d = Zeit. vorschau = im Fenster (ohne Knöpfe). */
+  function html(a, j, d, vorschau) {
+    a = a || {}; j = j || {}; d = d || new Date();
+    const w = j.wetter, ev = (j.termine || []).slice(0, a.termine_anzahl || 3), ha = j.ha || [];
+    const style = a.farbe ? ` style="--sf-acc:${E(a.farbe)}"` : "";
+    let h = `<div class="sf ${nacht(a, d) ? "sf-nacht" : ""} ${vorschau ? "sf-vor" : ""}"${style}><div class="sf-in">`;
+    if (a.uhr === "analog") h += analog(d, a.sekunden);
+    else if (a.uhr !== "aus") h += `<div class="sf-zeit">${pad(d.getHours())}:${pad(d.getMinutes())}${a.sekunden ? `<small>:${pad(d.getSeconds())}</small>` : ""}</div>`;
+    if (a.datum) h += `<div class="sf-datum">${E(d.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }))}</div>`;
+    if (a.wetter && w && w.temp != null) h += `<div class="sf-wetter"><span>${E(w.icon || "")}</span> ${E(w.temp)}° <small>${E(w.desc || "")}${w.max != null ? ` · ${E(w.min)}–${E(w.max)}°` : ""}</small></div>`;
+    if (ha.length) h += `<div class="sf-ha">${ha.map(x => `<span><small>${E(x.name)}</small> ${E(x.wert)}</span>`).join("")}</div>`;
+    if (a.termine) h += ev.length ? `<ul class="sf-ev">${ev.map(e => `<li><b>${E(zeit(e.start, e.allday))}</b> ${E(e.title)}</li>`).join("")}</ul>`
+      : `<div class="sf-leer">Keine Termine</div>`;
+    if (a.aufgaben && (j.aufgaben || []).length) h += `<ul class="sf-ev sf-auf">${j.aufgaben.map(t => `<li>☐ ${E(t)}</li>`).join("")}</ul>`;
+    if (a.meldungen && F.last && Date.now() - F.last.t < 6 * 3600e3) h += `<div class="sf-meld">${E(F.last.text)}</div>`;
+    if (a.kreis) h += `<button class="sf-kreis" ${vorschau ? "tabindex=-1" : 'data-sf="sprechen"'} aria-label="Mit Jarvis sprechen"><i></i></button>`;
+    return h + "</div></div>";
+  }
+  const isSpot = () => document.body.classList.contains("rund") || localStorage.getItem("jarvis.spotface") === "1";
+  const app = n => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= n); } catch { return false; } };
+  function el() {
+    let x = $("#spot-face");
+    if (!x) { x = document.createElement("div"); x.id = "spot-face"; x.hidden = true; document.body.append(x);
+      x.addEventListener("click", e => { const b = e.target.closest("[data-sf]"); e.preventDefault(); show(false); if (b) run(b.dataset.sf); }); }
+    return x;
+  }
+  function draw() { if (F.shown && F.cfg) el().innerHTML = html(F.cfg.ansicht, F.data, new Date(), false); }
+  async function fetchData() {
+    try { F.data = await (await fetch("/j/spot/face", { cache: "no-store" })).json(); F.fetchT = Date.now(); } catch {}
+    draw();
+  }
+  function show(on) {
+    if (!F.on) on = false;
+    F.shown = on; el().hidden = !on;
+    if (on) { if (Date.now() - F.fetchT > 5 * 60e3) fetchData(); draw(); }
+    arm();
+  }
+  function busy() {  // nicht zur Uhr wechseln, während Jarvis zuhört/spricht oder ein Fenster offen ist
+    try { if (typeof coreState !== "undefined" && coreState && coreState !== "idle") return true; } catch {}
+    return document.body.classList.contains("drawer-open") || !!document.querySelector(".dlg:not([hidden])");
+  }
+  function arm() {
+    clearTimeout(F.idle);
+    const a = F.cfg && F.cfg.ansicht;
+    if (!F.on || F.shown || !a || !(+a.zurueck_sek > 0)) return;
+    F.idle = setTimeout(function again() { if (busy()) { F.idle = setTimeout(again, 5000); return; } show(true); }, a.zurueck_sek * 1000);
+  }
+  function say(t) { try { send(t); } catch {} }
+  function run(act) {
+    act = String(act || "nichts");
+    if (act.startsWith("befehl:")) { show(false); return say(act.slice(7).trim()); }
+    switch (act) {
+      case "lauter": if (app(18)) JarvisApp.volume(1); return;
+      case "leiser": if (app(18)) JarvisApp.volume(-1); return;
+      case "stumm": if (app(18)) JarvisApp.volume(0); return;
+      case "sprechen": show(false); try { window.jarvisListen && window.jarvisListen(); } catch {} return;
+      case "ansicht": return show(!F.shown);
+      case "chat": return show(false);
+      case "termine": show(false); return say("Was steht heute und morgen in meinem Kalender?");
+      case "wetter": show(false); return say("Wie wird das Wetter heute?");
+    }
+  }
+  function fire(slot) { arm(); run(F.cfg && F.cfg.tasten && F.cfg.tasten[slot]); }
+  /** Von der App (api 18): Taste name = laut|leise|mute, down = gedrückt/losgelassen. Lang = ab 0,6 s, doppelt = zweimal in 0,35 s. */
+  function key(name, down) {
+    if (!F.on || !F.cfg) return false;
+    const k = F.keys[name] || (F.keys[name] = { c: 0 });
+    if (down) { clearTimeout(k.lt); k.long = false; k.lt = setTimeout(() => { k.long = true; k.c = 0; clearTimeout(k.t); fire(name + "_lang"); }, 600); return true; }
+    clearTimeout(k.lt); if (k.long) return true;
+    const dbl = F.cfg.tasten[name + "_doppelt"];
+    if (++k.c >= 2) { k.c = 0; clearTimeout(k.t); fire(name + "_doppelt"); return true; }
+    if (!dbl || dbl === "nichts") { k.c = 0; fire(name + "_kurz"); return true; }
+    clearTimeout(k.t); k.t = setTimeout(() => { k.c = 0; fire(name + "_kurz"); }, 350);
+    return true;
+  }
+  /** Assistent-Aufruf (Mute lang, wenn der Spot sie als Ein/Aus-Taste meldet). */
+  function assist() {
+    if (!F.on || !F.cfg) return false;
+    const v = F.cfg.tasten.mute_lang || "sprechen";
+    if (v === "sprechen") { show(false); return false; }  // App hört dann wie immer zu
+    run(v); return true;
+  }
+  async function init() {
+    const on = isSpot();
+    if (on === F.on && F.cfg) return;
+    F.on = on;
+    if (app(18)) { try { JarvisApp.keys(on); } catch {} }
+    clearInterval(F.tick);
+    if (!on) { show(false); return; }
+    try { F.cfg = await (await fetch("/j/spot/ansicht", { cache: "no-store" })).json(); } catch { setTimeout(init, 15000); F.on = false; return; }
+    await fetchData();
+    F.tick = setInterval(() => { if (F.shown && busy()) show(false); if (F.shown) draw(); if (Date.now() - F.fetchT > 5 * 60e3) fetchData(); }, 1000);
+    show(F.cfg.ansicht.start === "zifferblatt");
+  }
+  ["pointerdown", "keydown"].forEach(t => addEventListener(t, () => { if (F.on && !F.shown) arm(); }, { capture: true, passive: true }));
+  window.jarvisKey = key; window.jarvisAssistKey = assist;
+  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev);
+      if (ev.type === "spot-ansicht" && ev.data && F.cfg) { F.cfg = { ...F.cfg, ...ev.data }; if (F.on) { fetchData(); arm(); } }
+      if (ev.type === "announce" && ev.data && ev.data.text) { F.last = { text: String(ev.data.text).slice(0, 160), t: Date.now() }; draw(); } }; }
+  addEventListener("resize", () => setTimeout(init, 50));
+  setTimeout(init, 800);
+  return { html, show, init, key, run };
+})();
 try { renderSheet(); } catch {}
 </script>
 <style>
@@ -23473,6 +23693,48 @@ try { renderSheet(); } catch {}
   body.rund .dlg, body.rund .drawer { width: 74vmin !important; max-width: 74vmin !important; max-height: 74vmin !important; left: 50% !important; top: 50% !important;
     right: auto !important; bottom: auto !important; transform: translate(-50%, -50%) !important; height: auto !important; border-radius: 22px !important; }
   body.rund .dlg-body { padding: 4px 10px 12px; }
+  /* ================= Echo Spot: Fenster-Reiter, Vorschau, Zifferblatt ================= */
+  #spot-dlg .spot-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
+  #spot-dlg .spot-tabs .small-btn { white-space: nowrap; }
+  #spot-dlg .spot-tabs .small-btn.on { border-color: var(--accent, #22d3ee); color: var(--accent, #22d3ee); }
+  #spot-dlg .spot-ans { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+  #spot-dlg .spot-prev-wrap { flex: 0 0 auto; margin: 0 auto; text-align: center; }
+  #spot-dlg .spot-prev { width: 240px; height: 240px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 6px #111, 0 0 0 7px rgba(255,255,255,.15); position: relative; }
+  #spot-dlg .spot-form { flex: 1 1 260px; min-width: 0; }
+  #spot-dlg .spot-form .wn-row > span { white-space: nowrap; }
+  #spot-dlg .spot-form select, #spot-dlg .spot-form input[type=text] { flex: 1 1 160px; min-width: 0; }
+  #spot-dlg .spot-opt { margin: 6px 0; align-items: center; flex-wrap: wrap; }
+  #spot-dlg .spot-num { width: 64px; flex: 0 0 auto !important; }
+  #spot-dlg .spot-keys { display: flex; flex-direction: column; gap: 6px; }
+  #spot-dlg .spot-key { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 10px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; }
+  #spot-dlg .spot-key b { flex: 0 0 120px; white-space: nowrap; }
+  #spot-dlg .spot-key select { flex: 1 1 160px; min-width: 0; }
+  #spot-dlg .spot-key input { flex: 1 1 100%; min-width: 0; }
+  #spot-face { position: fixed; inset: 0; z-index: 9000; background: #000; }
+  .sf { --sf-acc: var(--accent, #22d3ee); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #e8f6ff;
+    font-family: var(--font, inherit); background: radial-gradient(circle at 50% 40%, rgba(34,211,238,.08), #000 70%); }
+  .sf-in { width: 76%; max-height: 84%; padding: 1vmin 0 3vmin; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 1.2vmin; text-align: center; overflow: hidden; }
+  .sf-zeit { font-size: 21vmin; font-weight: 300; line-height: 1; letter-spacing: -.02em; color: var(--sf-acc); font-variant-numeric: tabular-nums; }
+  .sf-zeit small { font-size: .35em; opacity: .7; }
+  .sf-analog { width: 44vmin; height: 44vmin; stroke: var(--sf-acc); fill: var(--sf-acc); stroke-linecap: round; }
+  .sf-ticks line { stroke-width: 1.6; opacity: .7; } .sf-h { stroke-width: 3.4; } .sf-m { stroke-width: 2.2; } .sf-s { stroke-width: .9; stroke: #ff6b6b; }
+  .sf-datum { font-size: 4.6vmin; opacity: .85; }
+  .sf-wetter { font-size: 6vmin; } .sf-wetter small { font-size: .62em; opacity: .75; }
+  .sf-ha { display: flex; flex-wrap: wrap; justify-content: center; gap: .6vmin 3vmin; font-size: 4.4vmin; } .sf-ha small { opacity: .65; }
+  .sf-ev { list-style: none; margin: 0; padding: 0; font-size: 4.2vmin; max-width: 100%; }
+  .sf-ev li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .sf-ev b { color: var(--sf-acc); font-weight: 500; }
+  .sf-leer { font-size: 3.8vmin; opacity: .5; }
+  .sf-meld { font-size: 3.8vmin; opacity: .8; max-width: 90%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .sf-kreis { width: 11vmin; height: 11vmin; border-radius: 50%; border: 2px solid var(--sf-acc); background: transparent; padding: 0; margin-top: .5vmin;
+    box-shadow: 0 0 18px var(--sf-acc); cursor: pointer; display: grid; place-items: center; }
+  .sf-kreis i { width: 45%; height: 45%; border-radius: 50%; background: var(--sf-acc); opacity: .75; animation: sf-puls 3s ease-in-out infinite; }
+  @keyframes sf-puls { 50% { transform: scale(.75); opacity: .4; } }
+  .sf-nacht { --sf-acc: #c0392b !important; color: #a33; filter: brightness(.55); background: #000; }
+  .sf-nacht .sf-s { stroke: #a33; }
+  /* Vorschau im Fenster: gleiche Verhältnisse auf 240 px */
+  .sf-vor .sf-zeit { font-size: 50px; } .sf-vor .sf-analog { width: 106px; height: 106px; } .sf-vor .sf-datum { font-size: 11px; }
+  .sf-vor .sf-wetter { font-size: 14px; } .sf-vor .sf-ha, .sf-vor .sf-ev { font-size: 10px; } .sf-vor .sf-leer, .sf-vor .sf-meld { font-size: 9px; }
+  .sf-vor .sf-in { gap: 3px; } .sf-vor .sf-kreis { width: 26px; height: 26px; box-shadow: 0 0 8px var(--sf-acc); }
 </style>
 <style>
   /* ================= Fernsteuerung ================= */

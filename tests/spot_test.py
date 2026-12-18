@@ -364,12 +364,50 @@ async def server():
     with TestClient(h.app) as cl:
         x = cl.get("/j/spot").json()
         check("FASTBOOT" in x.get("geste", "") and "Alexa" in x.get("risiko", ""), "GET /j/spot liefert Geste und Risiko")
+        # Ansicht + Tasten: Fenster und Sprache
+        x = cl.get("/j/spot/ansicht").json()
+        check(x["ansicht"]["uhr"] == "digital" and x["tasten"]["laut_kurz"] == "lauter" and "mute_lang" in x["tasten_namen"], f"Standard-Ansicht: {x['ansicht']}")
+        r = cl.post("/j/spot/ansicht", json={"ansicht": {"uhr": "analog", "termine_anzahl": 99, "farbe": "rot", "nacht_von": "21:30", "ha": "sensor.a, x y, light.flur",
+                                                          "wetter": False, "boese": 1},
+                                             "tasten": {"leise_lang": "befehl:Licht aus", "laut_kurz": "rm -rf", "quatsch": "lauter"}}).json()
+        a, t = r["ansicht"], r["tasten"]
+        check(a["uhr"] == "analog" and a["termine_anzahl"] == 6 and a["farbe"] == "" and a["nacht_von"] == "21:30" and a["ha"] == ["sensor.a", "light.flur"]
+              and a["wetter"] is False and "boese" not in a, f"Ansicht geprüft gespeichert: {a}")
+        check(t["leise_lang"] == "befehl:Licht aus" and t["laut_kurz"] == "lauter" and "quatsch" not in t, f"Tasten geprüft gespeichert: {t}")
+        ev = h._q("SELECT data FROM events WHERE type='spot-ansicht' ORDER BY id DESC LIMIT 1", one=True)
+        check(ev and '"analog"' in ev["data"], "Spot bekommt die Änderung sofort (Ereignis)")
+        f = h._q("SELECT text FROM facts WHERE ref='spot:ansicht'")
+        check(f and "Uhr analog" in f[0]["text"] and "Licht aus" in f[0]["text"], f"Ansicht steht im Gehirn: {f[:1]}")
+        fc = cl.get("/j/spot/face").json()
+        check(fc.get("wetter") is None and isinstance(fc.get("termine"), list) and isinstance(fc.get("ha"), list), f"Zifferblatt-Daten: {fc}")
+        r = cl.post("/j/spot/ansicht", json={"zuruecksetzen": True}).json()
+        check(r["ansicht"]["uhr"] == "digital" and r["tasten"]["leise_lang"] == "stumm", "Zurücksetzen")
+    r = await h.TOOLS["spot_ansicht"]["fn"]({"einstellung": "Uhr", "wert": "analog"}, {})
+    check(h.spot_ansicht_get()["ansicht"]["uhr"] == "analog" and "analog" in r["meldung"], f"per Sprache: Uhr analog ({r})")
+    await h.TOOLS["spot_ansicht"]["fn"]({"einstellung": "termine", "wert": "aus"}, {})
+    await h.TOOLS["spot_ansicht"]["fn"]({"einstellung": "nachtmodus", "wert": "an"}, {})
+    a = h.spot_ansicht_get()["ansicht"]
+    check(a["termine"] is False and a["nacht"] is True, f"per Sprache: Termine aus, Nachtmodus an ({a})")
+    r = await h.TOOLS["spot_taste"]["fn"]({"taste": "leiser", "art": "lang", "befehl": "Mach das Licht im Wohnzimmer aus"}, {})
+    check(h.spot_ansicht_get()["tasten"]["leise_lang"] == "befehl:Mach das Licht im Wohnzimmer aus" and "Wohnzimmer" in r["meldung"], f"per Sprache: Taste mit Befehl ({r})")
+    r = await h.TOOLS["spot_taste"]["fn"]({"taste": "plus", "art": "zweimal", "aktion": "wetter"}, {})
+    check(h.spot_ansicht_get()["tasten"]["laut_doppelt"] == "wetter", f"per Sprache: Lauter doppelt = Wetter ({r})")
+    r = await h.TOOLS["spot_taste"]["fn"]({"taste": "mute", "art": "kurz", "aktion": "fliegen"}, {})
+    check("fehler" in r, "unbekannte Aktion abgelehnt")
+    r = await h.TOOLS["spot_taste"]["fn"]({}, {})
+    check("Lauter kurz" in r.get("tasten", {}), "Belegung abfragen")
+    r = await h.TOOLS["spot_fenster"]["fn"]({"reiter": "tasten"}, {})
+    check(r["_client"]["spot"]["tab"] == "tasten", "Fenster direkt auf Reiter Tasten")
 
 
 asyncio.run(server())
 html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
 check('const SPOT = (() => {' in html and 'F("spot", "Echo Spot"' in html and '"spot", "ruview"' in html, "HUD: Fenster Echo Spot, Gruppe Geräte")
 check('classList.toggle("rund"' in html and "body.rund .dlg" in html, "HUD: runde Ansicht für 480×480")
+check("const SPOTFACE = (() => {" in html and "window.jarvisKey = key" in html and 'data-act="spot-tab"' in html, "HUD: Zifferblatt, Tasten, Reiter Ansicht/Tasten")
+java = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "MainActivity.java").read_text(encoding="utf-8")
+check("return 18;" in java and "dispatchKeyEvent" in java and "jarvisKey(" in java and "jarvisAssistKey" in java and "ADJUST_TOGGLE_MUTE" in java,
+      "App: Tasten ans HUD (api 18), Lautstärke, Assistent-Taste")
 srv.shutdown()
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))

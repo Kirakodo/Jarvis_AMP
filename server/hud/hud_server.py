@@ -64472,7 +64472,9 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
     elif spot:
         log("Hinweis: kein root auf dem Spot, die Kiosk-App des Images wird evtl. beim ersten WLAN nachinstalliert.")
     if spot:
-        cmds += ["settings put system accelerometer_rotation 0", "settings put system screen_off_timeout 600000"]
+        # Mute lang (falls als Ein/Aus-Taste gemeldet) = Sprachassistent statt Ausschalt-Menü (Android 11: 5 = Assistent, sonst wirkungslos)
+        cmds += ["settings put system accelerometer_rotation 0", "settings put system screen_off_timeout 600000",
+                 "settings put global power_button_long_press 5"]
     for c in cmds:
         log(f"· {c.split(' ', 3)[-1][:70]} {_r1_sh(c, 20)[-80:]}")
     ssid, pw = str(a.get("ssid") or ""), str(a.get("passwort") or "")
@@ -65614,9 +65616,215 @@ async def _t_spot_cancel(a, ctx):
         return {"fehler": str(exc)}
 
 
-@_tool("spot_fenster", "Fenster „Echo Spot“ öffnen (Umflashen, Fortschritt, Sicherungen, zurück zu Alexa)", {}, "lesen", group=_SPOTG)
+@_tool("spot_fenster", "Fenster „Echo Spot“ öffnen. reiter: umflashen (Fortschritt, Sicherungen, zurück zu Alexa), ansicht (Aussehen auf dem Spot: "
+       "Uhr, Termine, Wetter …) oder tasten (was welche Taste tut)", {"reiter": ("text", False, "umflashen|ansicht|tasten")}, "lesen", group=_SPOTG)
 async def _t_spot_fenster(a, ctx):
-    return {"meldung": "Ich öffne das Fenster Echo Spot.", "_client": {"spot": {"open": True}}}
+    r = str(a.get("reiter") or "").strip().lower()
+    r = r if r in ("ansicht", "tasten") else "umflashen"
+    return {"meldung": "Ich öffne das Fenster Echo Spot.", "_client": {"spot": {"open": True, "tab": r}}}
+
+
+# ----- Aussehen auf dem Spot (Zifferblatt) und was die Tasten tun: im Fenster „Echo Spot“ und per Sprache -----
+SPOT_ANSICHT_STD = {
+    "start": "zifferblatt",   # zifferblatt = runde Uhr-Ansicht, Tippen → Jarvis; jarvis = gleich Kreis + Chat
+    "uhr": "digital",         # digital | analog | aus
+    "sekunden": False, "datum": True, "wetter": True, "termine": True, "termine_anzahl": 3, "aufgaben": False,
+    "meldungen": True, "kreis": True, "ha": [],  # ha = bis zu 4 Entitäten aus Home Assistant (z. B. sensor.wohnzimmer_temperatur)
+    "farbe": "", "nacht": True, "nacht_von": "22:00", "nacht_bis": "07:00", "zurueck_sek": 30,
+}
+# Mute: meldet LineageOS sie als eigene Taste, ist sie wie Lauter/Leiser belegbar. Meldet sie sich als Ein/Aus-Taste, schaltet kurz
+# immer den Bildschirm aus und lang ruft den Sprachassistenten (= Jarvis, die App ist als Assistent eingetragen).
+SPOT_TASTEN = {"laut_kurz": "Lauter kurz", "laut_lang": "Lauter lang", "laut_doppelt": "Lauter doppelt",
+               "leise_kurz": "Leiser kurz", "leise_lang": "Leiser lang", "leise_doppelt": "Leiser doppelt",
+               "mute_kurz": "Mute kurz", "mute_lang": "Mute lang", "mute_doppelt": "Mute doppelt"}
+SPOT_TASTEN_STD = {"laut_kurz": "lauter", "laut_lang": "sprechen", "laut_doppelt": "ansicht", "leise_kurz": "leiser",
+                   "leise_lang": "stumm", "leise_doppelt": "termine", "mute_kurz": "stumm", "mute_lang": "sprechen", "mute_doppelt": "nichts"}
+SPOT_AKTIONEN = {"lauter": "Lauter", "leiser": "Leiser", "stumm": "Ton aus/an", "sprechen": "Mit Jarvis sprechen", "ansicht": "Uhr ↔ Jarvis wechseln",
+                 "chat": "Chat zeigen", "termine": "Termine vorlesen", "wetter": "Wetter sagen", "nichts": "Nichts",
+                 "befehl": "Eigener Befehl an Jarvis"}
+_SPOT_UHR = ("digital", "analog", "aus")
+_SPOT_ZEIT = _re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
+
+
+def _spot_ansicht_clean(a: dict | None, base: dict | None = None) -> dict:
+    out = dict(base or SPOT_ANSICHT_STD)
+    for k, v in (a or {}).items():
+        if k not in SPOT_ANSICHT_STD:
+            continue
+        std = SPOT_ANSICHT_STD[k]
+        if isinstance(std, bool):
+            out[k] = v if isinstance(v, bool) else str(v).strip().lower() in ("1", "ja", "an", "true", "ein", "on")
+        elif k == "start":
+            out[k] = "jarvis" if str(v).lower() in ("jarvis", "kreis", "chat") else "zifferblatt"
+        elif k == "uhr":
+            v = str(v).lower()
+            out[k] = v if v in _SPOT_UHR else ("aus" if v in ("keine", "nein") else "digital")
+        elif k in ("termine_anzahl", "zurueck_sek"):
+            try:
+                n = int(float(v))
+            except (TypeError, ValueError):
+                continue
+            out[k] = max(1, min(n, 6)) if k == "termine_anzahl" else (0 if n <= 0 else max(10, min(n, 3600)))
+        elif k in ("nacht_von", "nacht_bis"):
+            if _SPOT_ZEIT.match(str(v).strip()):
+                h, m = str(v).strip().split(":")
+                out[k] = f"{int(h):02d}:{m}"
+        elif k == "farbe":
+            v = str(v or "").strip()
+            out[k] = v if (v == "" or _re.fullmatch(r"#[0-9a-fA-F]{6}", v)) else out[k]
+        elif k == "ha":
+            items = v if isinstance(v, list) else _re.split(r"[,\s]+", str(v or ""))
+            out[k] = [x for x in (str(i).strip() for i in items) if _re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", x)][:4]
+    return out
+
+
+def _spot_tasten_clean(t: dict | None, base: dict | None = None) -> dict:
+    out = dict(base or SPOT_TASTEN_STD)
+    for k, v in (t or {}).items():
+        if k not in SPOT_TASTEN:
+            continue
+        v = str(v or "").strip()
+        a, _, txt = v.partition(":")
+        if a == "befehl" and txt.strip():
+            out[k] = "befehl:" + txt.strip()[:200]
+        elif a in SPOT_AKTIONEN and a != "befehl":
+            out[k] = a
+    return out
+
+
+def spot_ansicht_get() -> dict:
+    c = _kv_get("spot_ansicht", {}) or {}
+    return {"ansicht": _spot_ansicht_clean(c.get("ansicht")), "tasten": _spot_tasten_clean(c.get("tasten"))}
+
+
+def spot_ansicht_set(ansicht: dict | None = None, tasten: dict | None = None) -> dict:
+    cur = spot_ansicht_get()
+    neu = {"ansicht": _spot_ansicht_clean(ansicht, cur["ansicht"]), "tasten": _spot_tasten_clean(tasten, cur["tasten"])}
+    _kv_set("spot_ansicht", neu)
+    emit("spot-ansicht", neu)  # der Spot (und jedes offene Fenster) übernimmt sofort
+    try:
+        a, t = neu["ansicht"], neu["tasten"]
+        teile = [f"Start: {'Uhr-Ansicht' if a['start'] == 'zifferblatt' else 'Jarvis'}", f"Uhr {a['uhr']}"]
+        teile += [n for k, n in (("datum", "Datum"), ("wetter", "Wetter"), ("termine", "Termine"), ("aufgaben", "Aufgaben"),
+                                 ("meldungen", "Meldungen"), ("kreis", "Jarvis-Kreis")) if a.get(k)]
+        if a.get("nacht"):
+            teile.append(f"Nachtmodus {a['nacht_von']}–{a['nacht_bis']}")
+        tx = ", ".join(f"{SPOT_TASTEN[k]} = {SPOT_AKTIONEN.get(v.split(':')[0], v)}" + (f" „{v[7:]}“" if v.startswith("befehl:") else "")
+                       for k, v in t.items())
+        fact_add(f"Sven hat die Anzeige auf seinem Echo Spot so eingestellt: {', '.join(teile)}. Tasten am Spot: {tx}.",
+                 "fakt", "Echo Spot", "spot:ansicht", "ok", unique_ref=True)
+        _graph_cache["t"] = 0.0
+    except Exception:  # noqa: BLE001
+        pass
+    return neu
+
+
+@app.get("/j/spot/ansicht")
+async def spot_ansicht_api():
+    return JSONResponse({**spot_ansicht_get(), "tasten_namen": SPOT_TASTEN, "aktionen": SPOT_AKTIONEN, "std": {"ansicht": SPOT_ANSICHT_STD, "tasten": SPOT_TASTEN_STD}},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/spot/ansicht")
+async def spot_ansicht_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    if d.get("zuruecksetzen"):
+        _kv_set("spot_ansicht", {})
+        neu = spot_ansicht_set()
+    else:
+        neu = spot_ansicht_set(d.get("ansicht") if isinstance(d.get("ansicht"), dict) else None,
+                               d.get("tasten") if isinstance(d.get("tasten"), dict) else None)
+    return JSONResponse({**neu, "meldung": "Gespeichert. Der Spot zeigt es sofort."})
+
+
+@app.get("/j/spot/face")
+async def spot_face():
+    """Daten fürs Zifferblatt auf dem Spot: nur was eingeschaltet ist (Wetter, Termine, Aufgaben, HA-Werte)."""
+    a = spot_ansicht_get()["ansicht"]
+    out: dict = {"t": int(time.time()), "wetter": None, "termine": [], "aufgaben": [], "ha": []}
+    if a["wetter"]:
+        try:
+            w = await _widget_weather()
+            if w:
+                out["wetter"] = {k: w.get(k) for k in ("temp", "desc", "icon", "max", "min", "rain", "place")}
+        except Exception:  # noqa: BLE001
+            pass
+    if a["termine"]:
+        try:
+            now = _dt.datetime.now(_tz())
+            evs, _e = await calendar_events(3)
+            out["termine"] = [{"title": e.get("title", ""), "start": e.get("start", ""), "allday": bool(e.get("allday"))}
+                              for e in evs if _dt.datetime.fromisoformat(e["end"]) > now][:a["termine_anzahl"]]
+        except Exception:  # noqa: BLE001
+            pass
+    if a["aufgaben"]:
+        try:
+            out["aufgaben"] = [r["text"] for r in _q("SELECT text FROM notes WHERE kind='task' AND done=0 "
+                                                      "ORDER BY CASE WHEN due IS NULL THEN 1 ELSE 0 END, due, ts DESC LIMIT 3")]
+        except Exception:  # noqa: BLE001
+            pass
+    if a["ha"]:
+        try:
+            await ha_states()
+            for eid in a["ha"]:
+                st = _ha_state_of(eid)
+                if st:
+                    u = (st.get("attributes") or {}).get("unit_of_measurement") or ""
+                    out["ha"].append({"id": eid, "name": _ha_name(st), "wert": f"{st.get('state')}{(' ' + u) if u else ''}"})
+        except Exception:  # noqa: BLE001
+            pass
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+_SPOT_FELD = {"uhr": "uhr", "uhrzeit": "uhr", "sekunden": "sekunden", "datum": "datum", "wetter": "wetter", "termine": "termine", "kalender": "termine",
+              "aufgaben": "aufgaben", "meldungen": "meldungen", "kreis": "kreis", "jarvis-kreis": "kreis", "farbe": "farbe", "nachtmodus": "nacht",
+              "nacht": "nacht", "nacht_von": "nacht_von", "nacht_bis": "nacht_bis", "start": "start", "startansicht": "start",
+              "termine_anzahl": "termine_anzahl", "zurueck_sek": "zurueck_sek", "zurück": "zurueck_sek", "ha": "ha", "home assistant": "ha"}
+
+
+@_tool("spot_ansicht", "Aussehen von Jarvis auf dem Echo Spot ändern oder abfragen (rundes Zifferblatt). einstellung: uhr (digital|analog|aus), "
+       "sekunden, datum, wetter, termine, termine_anzahl (1–6), aufgaben, meldungen, kreis (Jarvis-Kreis), ha (HA-Entitäten, Komma), "
+       "farbe (#rrggbb, leer = Farbthema), nacht (Nachtmodus an/aus), nacht_von/nacht_bis (HH:MM), start (zifferblatt|jarvis), "
+       "zurueck_sek (nach wie vielen Sekunden zurück zur Uhr, 0 = nie). wert an/aus bzw. Wert. Ohne einstellung: aktuelle Ansicht sagen.",
+       {"einstellung": ("text", False, ""), "wert": ("text", False, "")}, "normal", group=_SPOTG)
+async def _t_spot_ansicht(a, ctx):
+    k = _SPOT_FELD.get(str(a.get("einstellung") or "").strip().lower())
+    if not k:
+        return {"ansicht": spot_ansicht_get()["ansicht"], "einstellungen": list(SPOT_ANSICHT_STD)}
+    neu = spot_ansicht_set({k: a.get("wert", "")})["ansicht"]
+    return {"meldung": f"Echo Spot: {k} ist jetzt {neu[k] if not isinstance(neu[k], bool) else ('an' if neu[k] else 'aus')}.", "ansicht": neu}
+
+
+_SPOT_TASTE_NAMEN = {"laut": "laut", "lauter": "laut", "plus": "laut", "+": "laut", "leise": "leise", "leiser": "leise", "minus": "leise", "-": "leise",
+                     "mute": "mute", "stumm": "mute", "aus": "mute", "power": "mute"}
+
+
+@_tool("spot_taste", "Festlegen, was eine Taste am Echo Spot tut. taste: lauter|leiser|mute, art: kurz|lang|doppelt, aktion: lauter|leiser|stumm|sprechen|ansicht|chat|termine|wetter|nichts|befehl. "
+       "Bei befehl steht in befehl der Satz, den Jarvis dann ausführt (z. B. „Mach das Licht im Wohnzimmer an“). Ohne taste: Belegung sagen.",
+       {"taste": ("text", False, ""), "art": ("text", False, "kurz"), "aktion": ("text", False, ""), "befehl": ("text", False, "")}, "normal", group=_SPOTG)
+async def _t_spot_taste(a, ctx):
+    t = _SPOT_TASTE_NAMEN.get(str(a.get("taste") or "").strip().lower())
+    if not t:
+        cur = spot_ansicht_get()["tasten"]
+        return {"tasten": {SPOT_TASTEN[k]: SPOT_AKTIONEN.get(v.split(":")[0], v) + (f" „{v[7:]}“" if v.startswith("befehl:") else "") for k, v in cur.items()}}
+    art = str(a.get("art") or "kurz").strip().lower()
+    art = {"lange": "lang", "gedrückt": "lang", "zweimal": "doppelt", "doppel": "doppelt", "einmal": "kurz"}.get(art, art)
+    if art not in ("kurz", "lang", "doppelt"):
+        return {"fehler": "art muss kurz, lang oder doppelt sein."}
+    key = f"{t}_{art}"
+    akt = str(a.get("aktion") or "").strip().lower()
+    bef = str(a.get("befehl") or "").strip()
+    if bef and akt in ("", "befehl"):
+        akt = "befehl:" + bef
+    if akt.split(":")[0] not in SPOT_AKTIONEN or akt == "befehl":
+        return {"fehler": "Unbekannte Aktion. Möglich: " + ", ".join(k for k in SPOT_AKTIONEN if k != "befehl") + " oder ein eigener Befehl."}
+    neu = spot_ansicht_set(tasten={key: akt})["tasten"]
+    v = neu[key]
+    return {"meldung": f"Echo Spot: {SPOT_TASTEN[key]} = " + (f"„{v[7:]}“" if v.startswith("befehl:") else SPOT_AKTIONEN[v]) + "."
+            + (" Hinweis: Meldet der Spot Mute als Ein/Aus-Taste, geht kurz nicht (Bildschirm aus)." if t == "mute" and art != "lang" else "")}
 
 
 _CLIENT_KEYS = (*_CLIENT_KEYS, "spot")

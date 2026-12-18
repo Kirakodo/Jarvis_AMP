@@ -53,6 +53,7 @@ async def main():
                               ("Installiere Firefox auf dem Linux-PC", "linux", "- linux_installieren("),
                               ("Flashe meinen Rabbit R1", "r1", "- r1_umflashen("),
                               ("Mach meinen Echo Spot zum Jarvis-Gerät statt Alexa", "spot", "- spot_umflashen("),
+    ("Zeig auf dem Echo Spot die Uhr analog", "spot", "- spot_ansicht("),
                               ("Öffne Notepad am PC", "pc", "- pc_oeffnen("),
                               ("Such in OneDrive nach der Rechnung", "onedrive", "- onedrive_suchen("),
                               ("Wie voll ist der Akku vom Handy?", "jgeraete", "- geraet_werte("),

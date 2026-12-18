@@ -1821,6 +1821,13 @@ ausgeschaltet.
 **Sicherung:** liegt auf dem Gerät, an dem der Spot beim Umflashen steckte, im Ordner `~/.openjarvis/spot/sicherung/`.
 
 **Runde Ansicht:** Jarvis erkennt den runden Bildschirm selbst. Von Hand: `?rund=1` (an) oder `?rund=0` (aus) an die Adresse hängen.
+
+**Aussehen und Tasten einstellen:** Menü → Echo Spot → Reiter **Ansicht** bzw. **Tasten**. Der Spot übernimmt jede Änderung sofort.
+
+- Ansicht: Start mit Uhr-Ansicht oder gleich Jarvis, Uhr digital/analog/aus, Sekunden, Datum, Wetter, Termine (Anzahl), Aufgaben, letzte Meldung, Jarvis-Kreis (Tippen = sprechen), Werte aus Home Assistant, Farbe, Nachtmodus mit Uhrzeit, nach wie vielen Sekunden zurück zur Uhr. Mit runder Vorschau.
+- Tasten: Lauter, Leiser und Mute je kurz, lang und doppelt. Möglich sind Lauter, Leiser, Ton aus/an, Mit Jarvis sprechen, Uhr ↔ Jarvis, Chat zeigen, Termine, Wetter, Nichts oder ein eigener Befehl (z. B. „Mach das Licht im Wohnzimmer an“).
+- Per Sprache: „Zeig auf dem Echo Spot die Uhr analog“, „Termine auf dem Spot aus“, „Leiser lang am Spot soll das Licht ausmachen“.
+- Meldet der Spot die Mute-Taste als Ein/Aus-Taste, schaltet kurz immer den Bildschirm aus. Lang geht trotzdem.
 ## ESP-Geräte und ThinkKira
 
 Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Meshtastic und die eigene Firmware ThinkKira (M5, SX, GAT).
