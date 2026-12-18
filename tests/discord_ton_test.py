@@ -192,6 +192,12 @@ async def main():
     check(g.voice_client.stopped == 1 and p.get("_skip"), "zweiter Versuch ohne Ton -> nächster Titel")
     check(p["fehler"] == "Kein Ton: Keine Verbindung zur Quelle (Zeitüberschreitung/Netz).", f"Grund im Fenster: {p['fehler']}")
     check(any(t.startswith("🔇 Kein Ton") for t in gesagt), "Grund steht im Discord-Textkanal")
+    # 1b) Heimweg über Home Assistant liefert nichts -> Server versucht es selbst (yt-dlp mit Cookies), nicht gleich überspringen
+    starts.clear()
+    await h._dc_ton_waechter(p, 1, leer, {"stream": "http://x/j/heim/strom/t", "ueber": "Home Assistant", "heim": "s"}, 0)
+    check(starts == [("https://www.youtube.com/watch?v=x", 0.0, 1)], f"Heimweg ohne Ton -> Ersatzweg auf dem Server ({starts})")
+    check("Home Assistant" in (h._dc_yt.get("heim_fehler") or ""), "Heimweg-Störung wird gemerkt")
+    h._dc_yt["heim_fehler"] = ""
     leer.cleanup()
     h._dc_start_source = orig_start
 

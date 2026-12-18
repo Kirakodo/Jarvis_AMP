@@ -21218,6 +21218,18 @@ const DCB = (() => {
   }
 
   /* ---------- Musik ---------- */
+  // Sven (18.12.): „Ich sehe nicht, ob der Bot was tut“ -> Stand des letzten Musikwunschs (angenommen, lädt, läuft, Fehler)
+  function auftrag(b) {
+    const srv = ((S.d || {}).auftrag || {})[b.id], lok = S.auftrag && S.auftrag.id === b.id ? S.auftrag : null;
+    const a = srv && srv.laeuft ? srv : lok || srv;
+    if (!a || (!a.laeuft && Date.now() / 1000 - (a.t || 0) > 600)) return "";
+    if (a.laeuft && !S.auftragT) S.auftragT = setTimeout(() => { S.auftragT = 0; const dl = $("#dcb-dlg"); if (dl && !dl.hidden) reload(); }, 1500);
+    const sek = Math.max(0, Math.round(Date.now() / 1000 - (a.t0 || a.t || 0)));
+    const kopf = a.laeuft ? `⏳ ${E(a.was)}` : a.fehler ? `❌ ${E(a.was)}` : `✅ ${E(a.was)}`;
+    const zeile = a.laeuft ? `${E(a.schritt || "angenommen")} … (${sek} s)` : E(a.fehler || a.meldung || "");
+    return `<div class="am-card"><h4>Dein letzter Wunsch</h4><div><b>${kopf}</b></div>
+      <div class="hint" style="${a.fehler ? "color:var(--bad,#ff6b6b)" : ""}">${zeile}</div>${a.laeuft ? '<span class="am-bar"><i class="dcb-lauf" style="width:35%"></i></span>' : ""}</div>`;
+  }
   function rMusik(B) {
     const b = cur();
     if (!b) { B.innerHTML = '<div class="am-card"><div class="hint">Erst einen Bot anlegen.</div><button class="small-btn go" data-act="dcb-tab" data-tab="neu">＋ Neuer Bot</button></div>'; return; }
@@ -21230,6 +21242,7 @@ const DCB = (() => {
           <button class="small-btn" data-act="dcb-spq" data-q="lieblingssongs">Meine Lieblingssongs</button>
           <select id="dcb-pl"><option value="">Meine Playlists …</option>${(sp.playlists || []).map(p => `<option value="${E(p.id)}">${E(p.name)}${p.n ? ` (${p.n})` : ""}</option>`).join("")}</select></div>
           <div class="hint">Spotify-Titel spielt der Bot über YouTube ab (Spotify selbst lässt sich nicht in Discord streamen).</div>` : '<div class="hint">Spotify verbinden (Zugangsdaten → Spotify), dann gehen auch deine Playlists.</div>'}</div>
+      ${auftrag(b)}
       <div class="am-card"><h4>Läuft gerade${gs.length > 1 ? ` <select data-act="dcb-pickg">${gs.map(x => `<option value="${E(x.id)}"${g && x.id === g.id ? " selected" : ""}>${E(x.name)}</option>`).join("")}</select>` : ""}</h4>
         ${np ? `<div class="dcb-np">${np.bild ? `<img src="${E(np.bild)}" alt="">` : ""}<div><b>${E(np.titel)}</b>${np.spotify ? ' <span class="dv-pill ok">Spotify</span>' : ""}
             <div class="hint">${E(g.name)} › ${E(np.kanal)} · ${fmt(np.pos)}${np.dauer ? " / " + fmt(np.dauer) : " · live"}${np.von ? " · von " + E(np.von) : ""}${np.pause ? " · pausiert" : ""}</div>
@@ -21516,9 +21529,10 @@ const DCB = (() => {
     return `<div class="am-card"><h4>YouTube für die Musik-Bots</h4>
         <div class="dx-stack">${pill(st.token ? true : st.token_fehler ? false : null, st.token ? "Token-Helfer läuft" : "Token-Helfer " + (st.token_fehler ? "Fehler" : (st.token_schritt || "startet …")))}
           ${pill(y.cookies ? true : false, y.cookies ? `Cookies hinterlegt (${y.quelle || "Jarvis"}${y.t ? ", " + ago(y.t) : ""})` : "keine Cookies")}
-          ${pill(y.ha ? true : null, y.ha ? "Home Assistant als Heimweg bereit" : "Home Assistant nicht verbunden")}
+          ${pill(y.ha ? (y.heim_fehler ? false : true) : null, y.ha ? (y.heim_fehler ? "Heimweg gestört" : y.heim_ok_t ? "Heimweg ok " + ago(y.heim_ok_t) : "Home Assistant als Heimweg bereit") : "Home Assistant nicht verbunden")}
           ${st.gut_t ? pill(true, "zuletzt ok " + ago(st.gut_t)) : ""}${block ? pill(false, "YouTube hat geblockt " + ago(st.sperre_t)) : ""}</div>
         ${st.token_fehler && !st.token ? `<div class="hint" style="margin-top:4px">Token-Helfer: ${E(st.token_fehler)}</div>` : ""}
+        ${y.heim_fehler ? `<div class="hint" style="margin-top:4px;color:var(--bad,#ff6b6b)">Heimweg: ${E(y.heim_fehler)}</div>` : ""}
         ${block && st.sperre_mit_cookies ? '<div class="bad" style="margin-top:4px">YouTube blockt trotz Cookies: bitte neue Cookies einfügen.</div>' : ""}
         <div class="hint" style="margin-top:6px">Stufen: Token-Helfer + Cookies → andere YouTube-Zugänge → Home Assistant zuhause (Heim-IP) → Spiegel → SoundCloud. Fällt eine aus, greift die nächste. Jeder Bot-Server holt sich die Cookies selbst und behält eine Kopie.</div>
 
@@ -21549,7 +21563,13 @@ const DCB = (() => {
     const b = cur(); if (!b) return;
     const k = $("#dcb-kanal"), o = k && k.selectedOptions[0];
     toast(/playlist|album|spotify:|list=/i.test(q) ? "Lade die Liste … der erste Titel startet gleich" : "Suche …", "ok");
+    const pl = $("#dcb-pl"), pln = pl && pl.value && q.startsWith("spotify:playlist:") ? pl.selectedOptions[0].textContent : "";
+    S.auftrag = { id: b.id, was: pln || q, laeuft: true, schritt: "wird gesendet", t0: Date.now() / 1000, t: Date.now() / 1000 };
+    show();
+    const tick = setInterval(() => { const dl = $("#dcb-dlg"); if (dl && !dl.hidden) reload(); }, 2000);
     const j = await post({ aktion: "play", id: b.id, suche: q, quelle, sofort, kanal: k ? k.value : "", server: o ? (o.dataset.server || "") : "" });
+    clearInterval(tick);
+    S.auftrag = { id: b.id, was: (j && j.titel) || pln || q, laeuft: false, ok: !!(j && j.ok), fehler: (j && j.fehler) || (j ? "" : "Keine Antwort vom Server"), meldung: (j && j.meldung) || "", t0: S.auftrag.t0, t: Date.now() / 1000 };
     if (res(j)) { const i = $("#dcb-q"); if (i) i.value = ""; }
     S.d = await get(); show();
   }

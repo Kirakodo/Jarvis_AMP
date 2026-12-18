@@ -20,6 +20,7 @@ import asyncio
 import base64
 import contextlib
 import hashlib
+import json
 import ipaddress
 import logging
 import os
@@ -446,12 +447,29 @@ class JarvisBridge:
                         if r.status == 200 or n == 0:  # Server kann kein Range: alles kam in einem Stück
                             return
 
+        fehler: list = []
+
+        async def sicher():
+            try:
+                async for c in stuecke():
+                    yield c
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:  # noqa: BLE001 - Grund an Jarvis melden (sonst sieht man nur „kein Ton“)
+                fehler.append(str(err)[:200] or type(err).__name__)
+
         try:
-            await self.client.post_stream(f"/j/heim/daten/{job}", stuecke(), device=self.id)
+            await self.client.post_stream(f"/j/heim/daten/{job}", sicher(), device=self.id)
         except asyncio.CancelledError:
             raise
         except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Jarvis-Brücke: YouTube-Ton nicht weitergereicht (%s)", err)
+            fehler.append(f"Hochladen zu Jarvis: {str(err)[:150]}")
+        if fehler:
+            _LOGGER.warning("Jarvis-Brücke: YouTube-Ton nicht weitergereicht (%s)", fehler[0])
+            try:
+                await self.client.post_stream(f"/j/heim/fehler/{job}", json.dumps({"fehler": fehler[0]}).encode(), device=self.id)
+            except Exception:  # noqa: BLE001
+                pass
 
     # ----- Netze und HTTP ins Heimnetz
     def _nets(self) -> list[dict]:
