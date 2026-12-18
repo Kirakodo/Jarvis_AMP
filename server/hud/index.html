@@ -23383,32 +23383,75 @@ const SPOT = (() => {
     try { S.face = await (await fetch("/j/spot/face", { cache: "no-store" })).json(); } catch { S.face = {}; }
     S.lc = false; render();
   }
-  const chk = (k, n, a) => `<label class="r1-chk spot-opt"><input type="checkbox" data-act="spot-a" data-k="${k}" ${a[k] ? "checked" : ""}> <span>${n}</span></label>`;
+  // Bezeichnungen der Einstellungen (Schlüssel und Auswahl kommen vom Server: /j/spot/ansicht → schema)
+  const L = {
+    start: "Beim Start", tippen: "Tippen aufs Zifferblatt", zurueck_sek: "Zurück zur Uhr nach (Sek., 0 = nie)", karussell: "Seiten automatisch wechseln",
+    karussell_sek: "Seite wechseln alle (Sek.)", farbe: "Akzentfarbe", text_farbe: "Textfarbe", hintergrund: "Hintergrund", hintergrund_farbe: "Hintergrundfarbe",
+    schrift: "Schriftart", schrift_groesse: "Textgröße (%)", helligkeit: "Helligkeit (%)", animation: "Animationen", pixel_schutz: "Einbrennschutz (Inhalt wandert leicht)",
+    rand: "Leuchtring am Rand", rand_dicke: "Ring-Dicke", uhr: "Uhr", uhr_stil: "Ziffern-Stil", uhr_groesse: "Uhr-Größe (%)", uhr_12h: "12-Stunden-Format",
+    sekunden: "Sekunden", blinken: "Doppelpunkt blinkt", analog_stil: "Zifferblatt (analog)", zeiger_farbe: "Zeigerfarbe", datum: "Datum", datum_format: "Datumsformat",
+    kw: "Kalenderwoche", gruss: "Begrüßung (Guten Morgen …)", gruss_name: "Name in der Begrüßung", countdown_name: "Countdown: Name (z. B. Urlaub)",
+    countdown_datum: "Countdown: Datum", text: "Eigener Text", wetter: "Wetter", wetter_details: "Wetter-Umfang", wetter_ort: "Ort zeigen", termine: "Termine",
+    termine_anzahl: "Anzahl Termine", termine_tage: "Termine der nächsten Tage", termine_ort: "Ort der Termine", termine_countdown: "„in 20 Min“ statt Uhrzeit",
+    termine_ganztags: "Ganztägige Termine", aufgaben: "Offene Aufgaben", aufgaben_anzahl: "Anzahl Aufgaben", meldungen: "Letzte Meldung von Jarvis",
+    meldung_min: "Meldung sichtbar (Min.)", kreis: "Jarvis-Kreis (Tippen = sprechen)", kreis_groesse: "Kreis-Größe (%)", kreis_puls: "Kreis pulsiert",
+    ha: "Werte aus Home Assistant", ha_namen: "Namen der HA-Werte", nacht: "Nachtmodus", nacht_von: "Nacht von", nacht_bis: "Nacht bis", nacht_farbe: "Nachtfarbe",
+    nacht_helligkeit: "Helligkeit nachts (%)", nacht_nur_uhr: "Nachts nur die Uhr", nacht_schwarz: "Nachts ganz schwarz (Tippen weckt)", reihenfolge: "Reihenfolge",
+  };
+  const O = { zifferblatt: "Uhr-Ansicht", jarvis: "Jarvis (Kreis + Chat)", sprechen: "Mit Jarvis sprechen", seite: "Nächste Seite", nichts: "Nichts",
+    schwarz: "Schwarz", verlauf: "Verlauf", farbe: "Eigene Farbe", sterne: "Sterne", aurora: "Polarlicht", ringe: "Ringe", standard: "Standard", schmal: "Schmal",
+    rund: "Rund", mono: "Mono", serif: "Serif", aus: "Aus", sekunden: "Sekunden-Lauf", minuten: "Minuten-Lauf", stunden: "Stunden-Lauf", leuchten: "Leuchtend",
+    digital: "Digital", analog: "Analog (Zeiger)", wort: "In Worten", duenn: "Dünn", normal: "Normal", fett: "Fett", segment: "Segment (Wecker)", umriss: "Umriss",
+    striche: "Striche", zahlen: "Zahlen", roemisch: "Römisch", punkte: "Punkte", minimal: "Ohne", lang: "Samstag, 19. Dezember", kurz: "Sa, 19.12.",
+    wochentag: "Samstag", zahl: "19.12.2026", voll: "Alles (gefühlt, Wind, Regen)", rot: "Rot", gedimmt: "Gedimmt grau", blau: "Blau", bernstein: "Bernstein",
+    gruss: "Begrüßung", uhr: "Uhr", datum: "Datum", countdown: "Countdown", wetter: "Wetter", ha: "HA-Werte", termine: "Termine", aufgaben: "Aufgaben", text: "Eigener Text",
+    meldung: "Meldung", kreis: "Jarvis-Kreis" };
+  const OPT_K = { wetter_details: { kurz: "Nur Temperatur", normal: "Mit Beschreibung", voll: "Alles (gefühlt, Wind, Regen)" }, tippen: { jarvis: "Jarvis zeigen" } };
+  const GRUPPEN = [
+    ["Vorlagen & Bedienung", ["start", "tippen", "zurueck_sek", "karussell", "karussell_sek"]],
+    ["Uhr", ["uhr", "uhr_stil", "uhr_groesse", "uhr_12h", "sekunden", "blinken", "analog_stil", "zeiger_farbe"]],
+    ["Farben & Schrift", ["farbe", "text_farbe", "hintergrund", "hintergrund_farbe", "schrift", "schrift_groesse", "helligkeit", "rand", "rand_dicke", "animation", "pixel_schutz"]],
+    ["Datum, Gruß & Text", ["datum", "datum_format", "kw", "gruss", "gruss_name", "countdown_name", "countdown_datum", "text"]],
+    ["Wetter", ["wetter", "wetter_details", "wetter_ort"]],
+    ["Termine & Aufgaben", ["termine", "termine_anzahl", "termine_tage", "termine_ort", "termine_countdown", "termine_ganztags", "aufgaben", "aufgaben_anzahl"]],
+    ["Jarvis, Meldungen & Home Assistant", ["kreis", "kreis_groesse", "kreis_puls", "meldungen", "meldung_min", "ha", "ha_namen"]],
+    ["Nacht", ["nacht", "nacht_von", "nacht_bis", "nacht_farbe", "nacht_helligkeit", "nacht_nur_uhr", "nacht_schwarz"]],
+    ["Reihenfolge", ["reihenfolge"]],
+  ];
+  function feld(k, a, sch) {
+    const f = sch[k]; if (!f) return "";
+    const v = a[k], lab = E(L[k] || k), da = `data-act="spot-a" data-k="${k}"`;
+    if (f.art === "bool") return `<label class="r1-chk spot-opt"><input type="checkbox" ${da} ${v ? "checked" : ""}> <span>${lab}</span></label>`;
+    if (f.art === "wahl") return `<div class="wn-row"><span>${lab}</span><select ${da}>${f.opts.map(o => `<option value="${o}" ${v === o ? "selected" : ""}>${E((OPT_K[k] || {})[o] || O[o] || o)}</option>`).join("")}</select></div>`;
+    if (f.art === "zahl") return `<div class="wn-row spot-zahl"><span>${lab}</span><input type="range" min="${f.min}" max="${f.max}" value="${+v}" ${da}><output>${+v}</output></div>`;
+    if (f.art === "farbe") return `<div class="wn-row"><span>${lab}</span><input type="color" ${da} value="${E(v || (k === "hintergrund_farbe" ? "#061018" : k === "text_farbe" ? "#e8f6ff" : "#22d3ee"))}">
+      <button class="small-btn" data-act="spot-leer" data-k="${k}" ${v ? "" : "disabled"}>${k === "farbe" ? "Wie Farbthema" : "Standard"}</button></div>`;
+    if (f.art === "zeit") return `<div class="wn-row"><span>${lab}</span><input type="time" ${da} value="${E(v)}"></div>`;
+    if (f.art === "datum") return `<div class="wn-row"><span>${lab}</span><input type="date" ${da} value="${E(v)}"></div>`;
+    if (f.art === "text") return `<div class="wn-row"><span>${lab}</span><input type="text" ${da} value="${E(v)}" maxlength="120" autocomplete="off"></div>`;
+    if (f.art === "ha") return `<div class="wn-row"><span>${lab}</span><input type="text" list="spot-ha-list" ${da} value="${E((v || []).join(", "))}" placeholder="z. B. sensor.wohnzimmer_temperatur" autocomplete="off">
+      <datalist id="spot-ha-list">${(S.ha || []).map(e => `<option value="${E(e.id)}">${E(e.name || e.id)}</option>`).join("")}</datalist></div>`;
+    if (f.art === "liste") return `<ol class="spot-order">${(v || []).map((b, i) => `<li><span>${E(O[b] || b)}</span>
+      <button class="icon-btn" data-act="spot-hoch" data-i="${i}" ${i ? "" : "disabled"} aria-label="Nach oben">▲</button>
+      <button class="icon-btn" data-act="spot-runter" data-i="${i}" ${i < v.length - 1 ? "" : "disabled"} aria-label="Nach unten">▼</button></li>`).join("")}</ol>`;
+    return "";
+  }
   function ansichtHtml() {
     if (!S.cfg) { loadCfg(); return '<p class="hint">Lade…</p>'; }
     if (S.cfg.fehler) return '<p class="bad">Server nicht erreichbar.</p>';
-    const a = S.cfg.ansicht;
-    const opt = (k, list) => `<select data-act="spot-a" data-k="${k}">${list.map(([v, n]) => `<option value="${v}" ${String(a[k]) === v ? "selected" : ""}>${n}</option>`).join("")}</select>`;
-    const haList = (S.ha || []).map(e => `<option value="${E(e.id)}">${E(e.name || e.id)}</option>`).join("");
-    return `<div class="spot-ans"><div class="spot-prev-wrap"><div class="spot-prev">${SPOTFACE.html(a, S.face || {}, new Date(), true)}</div>
+    const a = S.cfg.ansicht, sch = S.cfg.schema || {}, vl = S.cfg.vorlagen || {};
+    const vor = `<div class="spot-vorl">${Object.entries(vl).map(([k, n]) => `<button class="small-btn" data-act="spot-vorlage" data-v="${k}">${E(n)}</button>`).join("")}</div>`;
+    return `<div class="spot-ans"><div class="spot-prev-wrap"><div class="spot-prev">${SPOTFACE.html(a, S.face || {}, new Date(), true, S.prevPage || 0)}</div>
+        <div class="wn-row spot-prev-btns"><button class="small-btn" data-act="spot-prev-seite">Nächste Seite</button>
+          <label class="r1-chk"><input type="checkbox" data-act="spot-prev-nacht" ${S.prevNacht ? "checked" : ""}> <span>Nacht zeigen</span></label></div>
         <p class="hint">Vorschau. Der Spot übernimmt jede Änderung sofort.</p></div>
-      <div class="spot-form">
-        <div class="wn-row"><span>Beim Start</span>${opt("start", [["zifferblatt", "Uhr-Ansicht (Tippen → Jarvis)"], ["jarvis", "Gleich Jarvis (Kreis + Chat)"]])}</div>
-        <div class="wn-row"><span>Uhr</span>${opt("uhr", [["digital", "Digital"], ["analog", "Analog (Zeiger)"], ["aus", "Keine Uhr"]])}</div>
-        ${chk("sekunden", "Sekunden", a)}${chk("datum", "Datum", a)}${chk("wetter", "Wetter", a)}
-        <label class="r1-chk spot-opt"><input type="checkbox" data-act="spot-a" data-k="termine" ${a.termine ? "checked" : ""}> <span>Termine, Anzahl</span>
-          <input type="number" min="1" max="6" value="${+a.termine_anzahl}" data-act="spot-a" data-k="termine_anzahl" class="spot-num"></label>
-        ${chk("aufgaben", "Offene Aufgaben", a)}${chk("meldungen", "Letzte Meldung von Jarvis", a)}${chk("kreis", "Jarvis-Kreis (Tippen = sprechen)", a)}
-        <div class="wn-row"><span>Werte aus Home Assistant</span><input type="text" list="spot-ha-list" data-act="spot-a" data-k="ha" value="${E((a.ha || []).join(", "))}"
-          placeholder="z. B. sensor.wohnzimmer_temperatur" autocomplete="off"><datalist id="spot-ha-list">${haList}</datalist></div>
-        <div class="wn-row"><span>Farbe</span><input type="color" data-act="spot-a" data-k="farbe" value="${E(a.farbe || "#22d3ee")}">
-          <button class="small-btn" data-act="spot-farbe-weg" ${a.farbe ? "" : "disabled"}>Wie Farbthema</button></div>
-        <label class="r1-chk spot-opt"><input type="checkbox" data-act="spot-a" data-k="nacht" ${a.nacht ? "checked" : ""}> <span>Nachtmodus (dunkel, rot) von</span>
-          <input type="time" data-act="spot-a" data-k="nacht_von" value="${E(a.nacht_von)}"> <span>bis</span> <input type="time" data-act="spot-a" data-k="nacht_bis" value="${E(a.nacht_bis)}"></label>
-        <div class="wn-row"><span>Zurück zur Uhr nach</span><input type="number" min="0" max="3600" class="spot-num" data-act="spot-a" data-k="zurueck_sek" value="${+a.zurueck_sek}"><span>Sek. (0 = nie)</span></div>
+      <div class="spot-form"><h4 class="r1-h">Vorlagen</h4>${vor}
+        ${GRUPPEN.map(([n, ks], i) => `<details class="spot-grp" ${(S.open && n in S.open ? S.open[n] : i < 2) ? "open" : ""} data-g="${E(n)}"><summary>${E(n)}</summary>${ks.map(k => feld(k, a, sch)).join("")}</details>`).join("")}
         <div class="wn-row"><button class="small-btn" data-act="spot-reset">Alles zurücksetzen</button></div>
-        <p class="hint">Oder sagen: „Zeig auf dem Echo Spot die Uhr analog“, „Termine auf dem Spot aus“.</p></div></div>`;
+        <p class="hint">Oder sagen: „Zeig auf dem Echo Spot die Uhr analog“, „Spot-Hintergrund Sterne“, „Echo Spot Vorlage Nachttisch“.</p></div></div>`;
   }
+  function prevNow() { const d = new Date(); if (S.prevNacht && S.cfg) { const [h, m] = String(S.cfg.ansicht.nacht_von).split(":").map(Number); d.setHours(h, (m || 0) + 1); } return d; }
+  function redrawPrev() { const p = $("#spot-dlg .spot-prev"); if (p && S.tab === "ansicht" && S.cfg) p.innerHTML = SPOTFACE.html(S.cfg.ansicht, S.face || {}, prevNow(), true, S.prevPage || 0); }
   function tastenHtml() {
     if (!S.cfg) { loadCfg(); return '<p class="hint">Lade…</p>'; }
     if (S.cfg.fehler) return '<p class="bad">Server nicht erreichbar.</p>';
@@ -23429,7 +23472,7 @@ const SPOT = (() => {
       if (r.fehler) return toast(r.fehler, "err");
       S.cfg = { ...S.cfg, ansicht: r.ansicht, tasten: r.tasten };
       try { S.face = await (await fetch("/j/spot/face", { cache: "no-store" })).json(); } catch {}
-      const p = $("#spot-dlg .spot-prev"); if (p && S.tab === "ansicht") p.innerHTML = SPOTFACE.html(S.cfg.ansicht, S.face || {}, new Date(), true);
+      redrawPrev();
     }, 350);
   }
   async function optAct(a, b) {
@@ -23440,11 +23483,25 @@ const SPOT = (() => {
       return true;
     }
     if (a === "spot-a") {
-      const k = b.dataset.k, v = b.type === "checkbox" ? b.checked : b.value;
-      S.cfg.ansicht[k] = k === "ha" ? String(v).split(/[,\s]+/).filter(Boolean) : v;
-      saveSoon({ ansicht: { [k]: S.cfg.ansicht[k] } }); return true;
+      const k = b.dataset.k, f = (S.cfg.schema || {})[k] || {};
+      let v = b.type === "checkbox" ? b.checked : b.value;
+      if (f.art === "zahl") { v = +v; const o = b.parentElement && b.parentElement.querySelector("output"); if (o) o.textContent = v; }
+      if (f.art === "ha") v = String(v).split(/[,\s]+/).filter(Boolean);
+      S.cfg.ansicht[k] = v; redrawPrev();
+      saveSoon({ ansicht: { [k]: v } }); return true;
     }
-    if (a === "spot-farbe-weg") { S.cfg.ansicht.farbe = ""; saveSoon({ ansicht: { farbe: "" } }); render(); return true; }
+    if (a === "spot-leer") { S.cfg.ansicht[b.dataset.k] = ""; saveSoon({ ansicht: { [b.dataset.k]: "" } }); render(); return true; }
+    if (a === "spot-hoch" || a === "spot-runter") {
+      const l = [...S.cfg.ansicht.reihenfolge], i = +b.dataset.i, j = a === "spot-hoch" ? i - 1 : i + 1;
+      if (j < 0 || j >= l.length) return true;
+      [l[i], l[j]] = [l[j], l[i]]; S.cfg.ansicht.reihenfolge = l; render(); saveSoon({ ansicht: { reihenfolge: l } }); return true;
+    }
+    if (a === "spot-vorlage") {
+      const r = await post0("/j/spot/ansicht", { vorlage: b.dataset.v }); if (r.fehler) { toast(r.fehler, "err"); return true; }
+      S.cfg = { ...S.cfg, ansicht: r.ansicht, tasten: r.tasten }; S.prevPage = 0; render(); toast("Vorlage übernommen", "ok"); return true;
+    }
+    if (a === "spot-prev-seite") { S.prevPage = (S.prevPage || 0) + 1; redrawPrev(); return true; }
+    if (a === "spot-prev-nacht") { S.prevNacht = b.checked; redrawPrev(); return true; }
     if (a === "spot-t") {
       const k = b.dataset.k;
       if (b.value === "befehl") { S.cfg.tasten[k] = "befehl: "; render(); const i = $(`#spot-dlg [data-act="spot-tb"][data-k="${k}"]`); if (i) i.focus(); return true; }
@@ -23511,6 +23568,9 @@ const SPOT = (() => {
     if (e.target.closest('[data-mact="spot"]')) { e.preventDefault(); open(true); }
   });
   document.addEventListener("change", e => { const b = e.target.closest && e.target.closest("#spot-dlg [data-act^='spot-']"); if (b && viaChange(b)) act(b.dataset.act, b); });
+  document.addEventListener("input", e => { const b = e.target; if (b && b.type === "range" && b.dataset.act === "spot-a" && b.closest("#spot-dlg") && S.cfg) {
+    S.cfg.ansicht[b.dataset.k] = +b.value; const o = b.parentElement.querySelector("output"); if (o) o.textContent = b.value; redrawPrev(); } });
+  document.addEventListener("toggle", e => { const g = e.target; if (g && g.classList && g.classList.contains("spot-grp")) (S.open = S.open || {})[g.dataset.g] = g.open; }, true);
   document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#spot-dlg") && !$("#spot-dlg").hidden) open(false); });
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "spot-job" && ev.data && S.d) {
       S.d.job = { ...(S.d.job || {}), ...ev.data }; if ($("#spot-dlg") && !$("#spot-dlg").hidden) { const c = $("#spot-job"); if (c) c.outerHTML = jobCard(S.d.job); else render(); } } }; }
@@ -23521,54 +23581,147 @@ const SPOT = (() => {
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "spot", n: "Echo Spot", i: "i-wave", g: "tools", m: "spot" });
 /* ================= Echo Spot: rundes Zifferblatt (Uhr, Datum, Wetter, Termine …) und Tasten-Belegung ================= */
 const SPOTFACE = (() => {
-  const F = { cfg: null, data: {}, on: false, shown: false, idle: 0, tick: 0, fetchT: 0, last: null, keys: {} };
+  const F = { cfg: null, data: {}, on: false, shown: false, idle: 0, tick: 0, fetchT: 0, last: null, keys: {}, page: 0, pageT: 0 };
   const E = s => escapeHtml(String(s ?? ""));
   const pad = n => String(n).padStart(2, "0");
   const mins = hm => { const [h, m] = String(hm || "0:0").split(":").map(Number); return h * 60 + (m || 0); };
+  const ROEM = ["XII", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"];
+  const ZAHL = ["zwölf", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf"];
   function nacht(a, d) {
     if (!a.nacht) return false;
     const n = d.getHours() * 60 + d.getMinutes(), v = mins(a.nacht_von), b = mins(a.nacht_bis);
     return v <= b ? n >= v && n < b : n >= v || n < b;
   }
-  function analog(d, sek) {
-    const h = (d.getHours() % 12) * 30 + d.getMinutes() / 2, m = d.getMinutes() * 6, s = d.getSeconds() * 6;
-    const ticks = Array.from({ length: 12 }, (_, i) => `<line x1="50" y1="${i % 3 ? 7 : 5}" x2="50" y2="${i % 3 ? 10 : 13}" transform="rotate(${i * 30} 50 50)"/>`).join("");
-    return `<svg class="sf-analog" viewBox="0 0 100 100" aria-hidden="true"><g class="sf-ticks">${ticks}</g>
-      <line class="sf-h" x1="50" y1="50" x2="50" y2="27" transform="rotate(${h} 50 50)"/><line class="sf-m" x1="50" y1="50" x2="50" y2="15" transform="rotate(${m} 50 50)"/>
-      ${sek ? `<line class="sf-s" x1="50" y1="56" x2="50" y2="12" transform="rotate(${s} 50 50)"/>` : ""}<circle cx="50" cy="50" r="2.4"/></svg>`;
+  function wortuhr(d) {  // „Es ist fünf nach halb drei“
+    let m5 = Math.round(d.getMinutes() / 5) * 5, h = d.getHours();
+    if (m5 === 60) { m5 = 0; h++; }
+    if (m5 >= 25) h++;
+    const st = ZAHL[h % 12];
+    const t = { 0: `${st === "eins" ? "ein" : st} Uhr`, 5: `fünf nach ${st}`, 10: `zehn nach ${st}`, 15: `Viertel nach ${st}`, 20: `zwanzig nach ${st}`,
+      25: `fünf vor halb ${st}`, 30: `halb ${st}`, 35: `fünf nach halb ${st}`, 40: `zwanzig vor ${st}`, 45: `Viertel vor ${st}`, 50: `zehn vor ${st}`, 55: `fünf vor ${st}` }[m5];
+    return "Es ist " + t;
   }
-  function zeit(iso, allday) {
-    if (allday) return "ganztags";
-    try { const d = new Date(iso), h = new Date(); const t = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-      return d.toDateString() === h.toDateString() ? t : d.toLocaleDateString("de-DE", { weekday: "short" }) + " " + t; } catch { return ""; }
+  function kw(d) { const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); const n = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - n);
+    return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7); }
+  function analog(a, d) {
+    const h = (d.getHours() % 12) * 30 + d.getMinutes() / 2, m = d.getMinutes() * 6, s = d.getSeconds() * 6, st = a.analog_stil || "striche";
+    let dial = "";
+    if (st === "striche") dial = Array.from({ length: 60 }, (_, i) => i % 5 ? `<line class="sf-fein" x1="50" y1="5" x2="50" y2="7" transform="rotate(${i * 6} 50 50)"/>`
+      : `<line x1="50" y1="${i % 15 ? 5 : 4}" x2="50" y2="${i % 15 ? 11 : 13}" transform="rotate(${i * 6} 50 50)"/>`).join("");
+    else if (st === "zahlen" || st === "roemisch") dial = Array.from({ length: 12 }, (_, i) => { const w = (i * 30 - 90) * Math.PI / 180;
+      return `<text x="${(50 + 40 * Math.cos(w)).toFixed(1)}" y="${(50 + 40 * Math.sin(w)).toFixed(1)}">${st === "zahlen" ? (i || 12) : ROEM[i]}</text>`; }).join("");
+    else if (st === "punkte") dial = Array.from({ length: 12 }, (_, i) => { const w = (i * 30 - 90) * Math.PI / 180;
+      return `<circle cx="${(50 + 44 * Math.cos(w)).toFixed(1)}" cy="${(50 + 44 * Math.sin(w)).toFixed(1)}" r="${i % 3 ? 1.1 : 2}"/>`; }).join("");
+    const zf = a.zeiger_farbe ? ` style="stroke:${E(a.zeiger_farbe)};fill:${E(a.zeiger_farbe)}"` : "";
+    return `<svg class="sf-analog sf-an-${E(st)}" viewBox="0 0 100 100" aria-hidden="true"><g class="sf-ticks">${dial}</g><g${zf}>
+      <line class="sf-h" x1="50" y1="53" x2="50" y2="27" transform="rotate(${h} 50 50)"/><line class="sf-m" x1="50" y1="54" x2="50" y2="14" transform="rotate(${m} 50 50)"/>
+      ${a.sekunden ? `<line class="sf-s" x1="50" y1="58" x2="50" y2="10" transform="rotate(${s} 50 50)"/>` : ""}<circle cx="50" cy="50" r="2.4"/></g></svg>`;
   }
-  /** Ein Zifferblatt als HTML: a = Einstellungen, j = Daten von /j/spot/face, d = Zeit. vorschau = im Fenster (ohne Knöpfe). */
-  function html(a, j, d, vorschau) {
+  function digital(a, d) {
+    let h = d.getHours(), ap = "";
+    if (a.uhr_12h) { ap = h < 12 ? "AM" : "PM"; h = h % 12 || 12; }
+    const c = `<span class="${a.blinken ? "sf-blink" : ""}">:</span>`;
+    return `<div class="sf-zeit">${a.uhr_12h ? h : pad(h)}${c}${pad(d.getMinutes())}${a.sekunden ? `<small>:${pad(d.getSeconds())}</small>` : ""}${ap ? `<small class="sf-ap">${ap}</small>` : ""}</div>`;
+  }
+  function datum(a, d) {
+    const f = { lang: { weekday: "long", day: "numeric", month: "long" }, kurz: { weekday: "short", day: "2-digit", month: "2-digit" },
+      wochentag: { weekday: "long" }, zahl: { day: "2-digit", month: "2-digit", year: "numeric" } }[a.datum_format] || { weekday: "long", day: "numeric", month: "long" };
+    return d.toLocaleDateString("de-DE", f) + (a.kw ? ` · KW ${kw(d)}` : "");
+  }
+  function zeit(e, a, now) {
+    if (e.allday) return "ganztags";
+    try { const d = new Date(e.start), diff = (d - now) / 60000;
+      if (a.termine_countdown && diff >= 0 && diff < 120) return diff < 1 ? "jetzt" : `in ${Math.round(diff)} Min`;
+      if (a.termine_countdown && diff < 0) return "läuft";
+      const t = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      return d.toDateString() === now.toDateString() ? t : d.toLocaleDateString("de-DE", { weekday: "short" }) + " " + t; } catch { return ""; }
+  }
+  function gruss(a, d) { const h = d.getHours(); const g = h < 5 ? "Gute Nacht" : h < 11 ? "Guten Morgen" : h < 14 ? "Mahlzeit" : h < 18 ? "Guten Tag" : h < 22 ? "Guten Abend" : "Gute Nacht";
+    return g + (a.gruss_name ? `, ${a.gruss_name}` : ""); }
+  function countdown(a, d) {
+    if (!a.countdown_datum) return "";
+    const z = new Date(a.countdown_datum + "T00:00:00"), t = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const n = Math.round((z - t) / 864e5), w = a.countdown_name || "zum Ziel";
+    return n > 1 ? `Noch ${n} Tage bis ${w}` : n === 1 ? `Morgen: ${w}` : n === 0 ? `Heute: ${w}` : "";
+  }
+  /** Ein Baustein als HTML (leer, wenn aus oder ohne Inhalt). */
+  function block(b, a, j, d) {
+    const w = j.wetter, now = d;
+    switch (b) {
+      case "gruss": return a.gruss ? `<div class="sf-gruss">${E(gruss(a, d))}</div>` : "";
+      case "uhr": return a.uhr === "analog" ? analog(a, d) : a.uhr === "wort" ? `<div class="sf-wort">${E(wortuhr(d))}</div>` : a.uhr === "aus" ? "" : digital(a, d);
+      case "datum": return a.datum ? `<div class="sf-datum">${E(datum(a, d))}</div>` : "";
+      case "countdown": { const c = countdown(a, d); return c ? `<div class="sf-count">${E(c)}</div>` : ""; }
+      case "wetter": if (!a.wetter || !w || w.temp == null) return "";
+        return `<div class="sf-wetter"><span>${E(w.icon || "")}</span> ${E(w.temp)}°${a.wetter_details !== "kurz" ? ` <small>${E(w.desc || "")}${w.max != null ? ` · ${E(w.min)}–${E(w.max)}°` : ""}</small>` : ""}
+          ${a.wetter_details === "voll" ? `<div class="sf-wx2">${w.feel != null ? `gefühlt ${E(w.feel)}°` : ""}${w.wind != null ? ` · Wind ${E(w.wind)} km/h` : ""}${w.rain != null ? ` · Regen ${E(w.rain)} %` : ""}</div>` : ""}
+          ${a.wetter_ort && w.place ? `<div class="sf-ort">${E(w.place)}</div>` : ""}</div>`;
+      case "ha": return (j.ha || []).length ? `<div class="sf-ha">${j.ha.map(x => `<span>${a.ha_namen ? `<small>${E(x.name)}</small> ` : ""}${E(x.wert)}</span>`).join("")}</div>` : "";
+      case "termine": if (!a.termine) return "";
+        { const ev = (j.termine || []).slice(0, a.termine_anzahl || 3);
+          return ev.length ? `<ul class="sf-ev">${ev.map(e => `<li><b>${E(zeit(e, a, now))}</b> ${E(e.title)}${e.ort ? ` <small>· ${E(e.ort)}</small>` : ""}</li>`).join("")}</ul>`
+            : `<div class="sf-leer">Keine Termine</div>`; }
+      case "aufgaben": return a.aufgaben && (j.aufgaben || []).length ? `<ul class="sf-ev sf-auf">${j.aufgaben.slice(0, a.aufgaben_anzahl || 3).map(t => `<li>☐ ${E(t)}</li>`).join("")}</ul>` : "";
+      case "text": return a.text ? `<div class="sf-text">${E(a.text)}</div>` : "";
+      case "meldung": return a.meldungen && F.last && Date.now() - F.last.t < (a.meldung_min || 360) * 60e3 ? `<div class="sf-meld">${E(F.last.text)}</div>` : "";
+      case "kreis": return a.kreis ? `<button class="sf-kreis ${a.kreis_puls ? "" : "sf-still"}" data-sf="sprechen" aria-label="Mit Jarvis sprechen"><i></i></button>` : "";
+    }
+    return "";
+  }
+  const HAUPT = ["gruss", "uhr", "datum", "countdown", "kreis"];
+  /** Seiten fürs Karussell: Seite 1 = Uhr-Teil, danach je ein Baustein mit Inhalt. */
+  function seiten(a, j, d) {
+    const order = (a.reihenfolge && a.reihenfolge.length ? a.reihenfolge : ["gruss", "uhr", "datum", "countdown", "wetter", "ha", "termine", "aufgaben", "text", "meldung", "kreis"]);
+    if (!a.karussell) return [order];
+    const p = [order.filter(b => HAUPT.includes(b))];
+    order.filter(b => !HAUPT.includes(b) && block(b, a, j, d)).forEach(b => p.push(["mini", b]));
+    return p;
+  }
+  function ring(a, d) {
+    if (!a.rand || a.rand === "aus") return "";
+    const r = 50 - (a.rand_dicke || 4) / 2 * 0.42, u = 2 * Math.PI * r;
+    const f = { sekunden: (d.getSeconds() + d.getMilliseconds() / 1000) / 60, minuten: d.getMinutes() / 60, stunden: ((d.getHours() % 12) + d.getMinutes() / 60) / 12, leuchten: 1 }[a.rand] ?? 0;
+    return `<svg class="sf-ring sf-ring-${E(a.rand)}" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="${r.toFixed(2)}" class="sf-ring-bg" style="stroke-width:${(a.rand_dicke || 4) * .42}"/>
+      <circle cx="50" cy="50" r="${r.toFixed(2)}" style="stroke-width:${(a.rand_dicke || 4) * .42};stroke-dasharray:${(u * f).toFixed(2)} ${u.toFixed(2)}" transform="rotate(-90 50 50)"/></svg>`;
+  }
+  /** Ein Zifferblatt als HTML: a = Einstellungen, j = Daten von /j/spot/face, d = Zeit. vorschau = im Fenster. seite = Karussell-Seite. */
+  function html(a, j, d, vorschau, seite = 0) {
     a = a || {}; j = j || {}; d = d || new Date();
-    const w = j.wetter, ev = (j.termine || []).slice(0, a.termine_anzahl || 3), ha = j.ha || [];
-    const style = a.farbe ? ` style="--sf-acc:${E(a.farbe)}"` : "";
-    let h = `<div class="sf ${nacht(a, d) ? "sf-nacht" : ""} ${vorschau ? "sf-vor" : ""}"${style}><div class="sf-in">`;
-    if (a.uhr === "analog") h += analog(d, a.sekunden);
-    else if (a.uhr !== "aus") h += `<div class="sf-zeit">${pad(d.getHours())}:${pad(d.getMinutes())}${a.sekunden ? `<small>:${pad(d.getSeconds())}</small>` : ""}</div>`;
-    if (a.datum) h += `<div class="sf-datum">${E(d.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }))}</div>`;
-    if (a.wetter && w && w.temp != null) h += `<div class="sf-wetter"><span>${E(w.icon || "")}</span> ${E(w.temp)}° <small>${E(w.desc || "")}${w.max != null ? ` · ${E(w.min)}–${E(w.max)}°` : ""}</small></div>`;
-    if (ha.length) h += `<div class="sf-ha">${ha.map(x => `<span><small>${E(x.name)}</small> ${E(x.wert)}</span>`).join("")}</div>`;
-    if (a.termine) h += ev.length ? `<ul class="sf-ev">${ev.map(e => `<li><b>${E(zeit(e.start, e.allday))}</b> ${E(e.title)}</li>`).join("")}</ul>`
-      : `<div class="sf-leer">Keine Termine</div>`;
-    if (a.aufgaben && (j.aufgaben || []).length) h += `<ul class="sf-ev sf-auf">${j.aufgaben.map(t => `<li>☐ ${E(t)}</li>`).join("")}</ul>`;
-    if (a.meldungen && F.last && Date.now() - F.last.t < 6 * 3600e3) h += `<div class="sf-meld">${E(F.last.text)}</div>`;
-    if (a.kreis) h += `<button class="sf-kreis" ${vorschau ? "tabindex=-1" : 'data-sf="sprechen"'} aria-label="Mit Jarvis sprechen"><i></i></button>`;
-    return h + "</div></div>";
+    const n = nacht(a, d), sv = [];
+    if (a.farbe) sv.push(`--sf-acc:${a.farbe}`);
+    if (a.text_farbe) sv.push(`--sf-txt:${a.text_farbe}`);
+    if (a.hintergrund === "farbe" && a.hintergrund_farbe) sv.push(`--sf-bgc:${a.hintergrund_farbe}`);
+    sv.push(`--sf-scale:${(a.schrift_groesse || 100) / 100}`, `--sf-uhr:${(a.uhr_groesse || 100) / 100}`, `--sf-kreis:${(a.kreis_groesse || 100) / 100}`);
+    const hell = (n ? (a.nacht_helligkeit ?? 40) : (a.helligkeit ?? 100)) / 100;
+    if (hell < 1) sv.push(`--sf-hell:${hell}`);
+    if (a.pixel_schutz && !vorschau) { const m = d.getMinutes(); sv.push(`--sf-dx:${(m % 5 - 2) * 2}px`, `--sf-dy:${(Math.floor(m / 5) % 5 - 2) * 2}px`); }
+    const cls = ["sf", `sf-bg-${a.hintergrund || "verlauf"}`, `sf-font-${a.schrift || "standard"}`, `sf-st-${a.uhr_stil || "duenn"}`,
+      a.animation === false ? "sf-noanim" : "", n ? `sf-nacht sf-nacht-${a.nacht_farbe || "rot"}` : "", vorschau ? "sf-vor" : "", hell < 1 ? "sf-dim" : ""].filter(Boolean).join(" ");
+    let inner = "";
+    if (n && a.nacht_schwarz && !vorschau) inner = "";
+    else if (n && a.nacht_nur_uhr) inner = block("uhr", { ...a, uhr: a.uhr === "aus" ? "digital" : a.uhr }, j, d);
+    else {
+      const p = seiten(a, j, d), s = p[seite % p.length] || p[0];
+      if (s[0] === "mini") inner = `<div class="sf-mini">${pad(d.getHours())}:${pad(d.getMinutes())}</div>` + block(s[1], a, j, d);
+      else inner = s.map(b => block(b, a, j, d)).join("");
+      if (p.length > 1) inner += `<div class="sf-dots">${p.map((_, i) => `<i class="${i === seite % p.length ? "on" : ""}"></i>`).join("")}</div>`;
+    }
+    return `<div class="${cls}" style="${sv.join(";")}">${n && a.nacht_schwarz && !vorschau ? "" : ring(a, d)}<div class="sf-in">${inner}</div></div>`;
   }
   const isSpot = () => document.body.classList.contains("rund") || localStorage.getItem("jarvis.spotface") === "1";
   const app = n => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= n); } catch { return false; } };
   function el() {
     let x = $("#spot-face");
     if (!x) { x = document.createElement("div"); x.id = "spot-face"; x.hidden = true; document.body.append(x);
-      x.addEventListener("click", e => { const b = e.target.closest("[data-sf]"); e.preventDefault(); show(false); if (b) run(b.dataset.sf); }); }
+      x.addEventListener("click", e => { const b = e.target.closest("[data-sf]"); e.preventDefault();
+        if (b) { show(false); return run(b.dataset.sf); }
+        const t = (F.cfg && F.cfg.ansicht.tippen) || "jarvis";
+        if (t === "seite") { F.page++; F.pageT = Date.now(); return draw(); }
+        if (t === "nichts") return;
+        show(false); if (t === "sprechen") run("sprechen"); }); }
     return x;
   }
-  function draw() { if (F.shown && F.cfg) el().innerHTML = html(F.cfg.ansicht, F.data, new Date(), false); }
+  function draw() { if (F.shown && F.cfg) el().innerHTML = html(F.cfg.ansicht, F.data, new Date(), false, F.page); }
   async function fetchData() {
     try { F.data = await (await fetch("/j/spot/face", { cache: "no-store" })).json(); F.fetchT = Date.now(); } catch {}
     draw();
@@ -23599,6 +23752,7 @@ const SPOTFACE = (() => {
       case "stumm": if (app(18)) JarvisApp.volume(0); return;
       case "sprechen": show(false); try { window.jarvisListen && window.jarvisListen(); } catch {} return;
       case "ansicht": return show(!F.shown);
+      case "seite": if (!F.shown) return show(true); F.page++; F.pageT = Date.now(); return draw();
       case "chat": return show(false);
       case "termine": show(false); return say("Was steht heute und morgen in meinem Kalender?");
       case "wetter": show(false); return say("Wie wird das Wetter heute?");
@@ -23633,7 +23787,12 @@ const SPOTFACE = (() => {
     if (!on) { show(false); return; }
     try { F.cfg = await (await fetch("/j/spot/ansicht", { cache: "no-store" })).json(); } catch { setTimeout(init, 15000); F.on = false; return; }
     await fetchData();
-    F.tick = setInterval(() => { if (F.shown && busy()) show(false); if (F.shown) draw(); if (Date.now() - F.fetchT > 5 * 60e3) fetchData(); }, 1000);
+    F.tick = setInterval(() => {
+      const a = F.cfg.ansicht;
+      if (F.shown && busy()) show(false);
+      if (F.shown && a.karussell && Date.now() - F.pageT >= a.karussell_sek * 1000) { F.page++; F.pageT = Date.now(); }
+      if (F.shown) draw();
+      if (Date.now() - F.fetchT > 5 * 60e3) fetchData(); }, 1000);
     show(F.cfg.ansicht.start === "zifferblatt");
   }
   ["pointerdown", "keydown"].forEach(t => addEventListener(t, () => { if (F.on && !F.shown) arm(); }, { capture: true, passive: true }));
@@ -23710,31 +23869,79 @@ try { renderSheet(); } catch {}
   #spot-dlg .spot-key b { flex: 0 0 120px; white-space: nowrap; }
   #spot-dlg .spot-key select { flex: 1 1 160px; min-width: 0; }
   #spot-dlg .spot-key input { flex: 1 1 100%; min-width: 0; }
+  #spot-dlg .spot-vorl { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  #spot-dlg .spot-vorl .small-btn { white-space: nowrap; }
+  #spot-dlg .spot-grp { border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; padding: 4px 10px; margin: 6px 0; }
+  #spot-dlg .spot-grp > summary { font-weight: 600; padding: 4px 0; }
+  #spot-dlg .spot-zahl input[type=range] { flex: 1 1 120px; min-width: 0; }
+  #spot-dlg .spot-zahl output { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
+  #spot-dlg .spot-order { margin: 4px 0; padding-left: 22px; }
+  #spot-dlg .spot-order li { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+  #spot-dlg .spot-order li span { flex: 1 1 auto; min-width: 0; }
+  #spot-dlg .spot-order .icon-btn { width: 30px; height: 30px; font-size: 12px; }
+  #spot-dlg .spot-prev-btns { justify-content: center; margin-top: 8px; }
+  @media (min-width: 700px) { #spot-dlg .spot-prev-wrap { position: sticky; top: 0; z-index: 1; } }
   #spot-face { position: fixed; inset: 0; z-index: 9000; background: #000; }
-  .sf { --sf-acc: var(--accent, #22d3ee); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #e8f6ff;
-    font-family: var(--font, inherit); background: radial-gradient(circle at 50% 40%, rgba(34,211,238,.08), #000 70%); }
-  .sf-in { width: 76%; max-height: 84%; padding: 1vmin 0 3vmin; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 1.2vmin; text-align: center; overflow: hidden; }
-  .sf-zeit { font-size: 21vmin; font-weight: 300; line-height: 1; letter-spacing: -.02em; color: var(--sf-acc); font-variant-numeric: tabular-nums; }
-  .sf-zeit small { font-size: .35em; opacity: .7; }
-  .sf-analog { width: 44vmin; height: 44vmin; stroke: var(--sf-acc); fill: var(--sf-acc); stroke-linecap: round; }
-  .sf-ticks line { stroke-width: 1.6; opacity: .7; } .sf-h { stroke-width: 3.4; } .sf-m { stroke-width: 2.2; } .sf-s { stroke-width: .9; stroke: #ff6b6b; }
-  .sf-datum { font-size: 4.6vmin; opacity: .85; }
-  .sf-wetter { font-size: 6vmin; } .sf-wetter small { font-size: .62em; opacity: .75; }
-  .sf-ha { display: flex; flex-wrap: wrap; justify-content: center; gap: .6vmin 3vmin; font-size: 4.4vmin; } .sf-ha small { opacity: .65; }
-  .sf-ev { list-style: none; margin: 0; padding: 0; font-size: 4.2vmin; max-width: 100%; }
-  .sf-ev li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .sf-ev b { color: var(--sf-acc); font-weight: 500; }
-  .sf-leer { font-size: 3.8vmin; opacity: .5; }
-  .sf-meld { font-size: 3.8vmin; opacity: .8; max-width: 90%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .sf-kreis { width: 11vmin; height: 11vmin; border-radius: 50%; border: 2px solid var(--sf-acc); background: transparent; padding: 0; margin-top: .5vmin;
-    box-shadow: 0 0 18px var(--sf-acc); cursor: pointer; display: grid; place-items: center; }
+  .sf { --sf-acc: var(--accent, #22d3ee); --sf-txt: #e8f6ff; --sf-bgc: #061018; --sf-scale: 1; --sf-uhr: 1; --sf-kreis: 1; --sf-u: 1vmin;
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--sf-txt); overflow: hidden;
+    font-family: var(--font, system-ui, sans-serif); background: #000; }
+  .sf.sf-dim > * { filter: brightness(var(--sf-hell, 1)); }
+  .sf-bg-verlauf { background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--sf-acc) 14%, transparent), #000 70%); }
+  .sf-bg-farbe { background: var(--sf-bgc); }
+  .sf-bg-sterne { background: radial-gradient(1px 1px at 20% 30%, #fff8, transparent), radial-gradient(1px 1px at 70% 20%, #fff6, transparent),
+    radial-gradient(1.5px 1.5px at 40% 75%, #fff7, transparent), radial-gradient(1px 1px at 85% 60%, #fff5, transparent),
+    radial-gradient(1px 1px at 12% 65%, #fff6, transparent), radial-gradient(1px 1px at 58% 48%, #fff4, transparent), radial-gradient(circle at 50% 50%, #0a1424, #000 75%); }
+  .sf-bg-aurora { background: radial-gradient(ellipse at 30% 20%, color-mix(in srgb, var(--sf-acc) 30%, transparent), transparent 55%),
+    radial-gradient(ellipse at 75% 80%, rgba(140, 80, 255, .25), transparent 55%), #02060c; }
+  .sf-bg-aurora:not(.sf-noanim) { background-size: 160% 160%; animation: sf-aurora 30s ease-in-out infinite alternate; }
+  @keyframes sf-aurora { to { background-position: 100% 100%; } }
+  .sf-bg-ringe { background: repeating-radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--sf-acc) 10%, transparent) 0 1px, transparent 1px 7vmin), #000; }
+  .sf-font-schmal { font-stretch: condensed; font-family: "Roboto Condensed", "Arial Narrow", sans-serif; }
+  .sf-font-rund { font-family: "Nunito", "Varela Round", "Comfortaa", system-ui, sans-serif; }
+  .sf-font-mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .sf-font-serif { font-family: Georgia, "Times New Roman", serif; }
+  .sf-in { width: 76%; max-height: 84%; padding: 1vmin 0 3vmin; box-sizing: border-box; display: flex; flex-direction: column; align-items: center;
+    gap: calc(1.2 * var(--sf-u)); text-align: center; overflow: hidden; transform: translate(var(--sf-dx, 0), var(--sf-dy, 0)); font-size: calc(4.2 * var(--sf-u) * var(--sf-scale)); }
+  .sf-zeit { font-size: calc(21 * var(--sf-u) * var(--sf-uhr)); font-weight: 300; line-height: 1; letter-spacing: -.02em; color: var(--sf-acc); font-variant-numeric: tabular-nums; }
+  .sf-st-normal .sf-zeit { font-weight: 400; } .sf-st-fett .sf-zeit { font-weight: 800; letter-spacing: -.04em; }
+  .sf-st-segment .sf-zeit { font-family: ui-monospace, "DSEG7 Classic", Consolas, monospace; font-weight: 400; letter-spacing: .02em; text-shadow: 0 0 12px var(--sf-acc); }
+  .sf-st-umriss .sf-zeit { color: transparent; -webkit-text-stroke: 1.5px var(--sf-acc); font-weight: 700; }
+  .sf-zeit small { font-size: .35em; opacity: .7; } .sf-zeit .sf-ap { margin-left: .15em; font-size: .25em; }
+  .sf-blink { animation: sf-blink 1s steps(1) infinite; } @keyframes sf-blink { 50% { opacity: .15; } }
+  .sf-wort { font-size: calc(8 * var(--sf-u) * var(--sf-uhr)); line-height: 1.15; color: var(--sf-acc); font-weight: 300; max-width: 100%; }
+  .sf-analog { width: calc(44 * var(--sf-u) * var(--sf-uhr)); height: calc(44 * var(--sf-u) * var(--sf-uhr)); stroke: var(--sf-acc); fill: var(--sf-acc); stroke-linecap: round; flex: 0 0 auto; }
+  .sf-ticks line { stroke-width: 1.6; opacity: .75; } .sf-ticks .sf-fein { stroke-width: .6; opacity: .45; }
+  .sf-ticks text { font-size: 9px; text-anchor: middle; dominant-baseline: central; stroke: none; fill: var(--sf-txt); opacity: .85; }
+  .sf-an-roemisch .sf-ticks text { font-size: 7px; font-family: Georgia, serif; }
+  .sf-h { stroke-width: 3.4; } .sf-m { stroke-width: 2.2; } .sf-s { stroke-width: .9; stroke: #ff6b6b !important; }
+  .sf-gruss { font-size: 1.25em; color: var(--sf-acc); }
+  .sf-datum { font-size: 1.1em; opacity: .85; }
+  .sf-count { font-size: 1em; color: var(--sf-acc); opacity: .9; }
+  .sf-wetter { font-size: 1.45em; } .sf-wetter small { font-size: .62em; opacity: .75; } .sf-wx2, .sf-ort { font-size: .6em; opacity: .7; }
+  .sf-ha { display: flex; flex-wrap: wrap; justify-content: center; gap: .3em 1em; font-size: 1.05em; } .sf-ha small { opacity: .65; }
+  .sf-ev { list-style: none; margin: 0; padding: 0; max-width: 100%; }
+  .sf-ev li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .sf-ev b { color: var(--sf-acc); font-weight: 500; } .sf-ev small { opacity: .6; }
+  .sf-leer { font-size: .9em; opacity: .5; }
+  .sf-text { font-size: 1em; opacity: .9; max-width: 92%; }
+  .sf-meld { font-size: .9em; opacity: .8; max-width: 90%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .sf-mini { font-size: 1.2em; color: var(--sf-acc); opacity: .85; font-variant-numeric: tabular-nums; }
+  .sf-dots { display: flex; gap: 5px; margin-top: .3em; } .sf-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--sf-txt); opacity: .3; } .sf-dots i.on { opacity: .9; background: var(--sf-acc); }
+  .sf-kreis { width: calc(11 * var(--sf-u) * var(--sf-kreis)); height: calc(11 * var(--sf-u) * var(--sf-kreis)); border-radius: 50%; border: 2px solid var(--sf-acc);
+    background: transparent; padding: 0; margin-top: .5vmin; box-shadow: 0 0 18px var(--sf-acc); cursor: pointer; display: grid; place-items: center; flex: 0 0 auto; }
   .sf-kreis i { width: 45%; height: 45%; border-radius: 50%; background: var(--sf-acc); opacity: .75; animation: sf-puls 3s ease-in-out infinite; }
+  .sf-kreis.sf-still i, .sf-noanim .sf-kreis i { animation: none; }
   @keyframes sf-puls { 50% { transform: scale(.75); opacity: .4; } }
-  .sf-nacht { --sf-acc: #c0392b !important; color: #a33; filter: brightness(.55); background: #000; }
-  .sf-nacht .sf-s { stroke: #a33; }
-  /* Vorschau im Fenster: gleiche Verhältnisse auf 240 px */
-  .sf-vor .sf-zeit { font-size: 50px; } .sf-vor .sf-analog { width: 106px; height: 106px; } .sf-vor .sf-datum { font-size: 11px; }
-  .sf-vor .sf-wetter { font-size: 14px; } .sf-vor .sf-ha, .sf-vor .sf-ev { font-size: 10px; } .sf-vor .sf-leer, .sf-vor .sf-meld { font-size: 9px; }
-  .sf-vor .sf-in { gap: 3px; } .sf-vor .sf-kreis { width: 26px; height: 26px; box-shadow: 0 0 8px var(--sf-acc); }
+  .sf-ring { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: var(--sf-acc); pointer-events: none; }
+  .sf-ring .sf-ring-bg { stroke: var(--sf-txt); opacity: .08; stroke-dasharray: none !important; }
+  .sf-ring-leuchten { filter: drop-shadow(0 0 6px var(--sf-acc)); }
+  .sf-nacht { --sf-txt: #b33 !important; --sf-acc: #c0392b !important; background: #000 !important; }
+  .sf-nacht-gedimmt { --sf-txt: #889 !important; --sf-acc: #99a !important; }
+  .sf-nacht-blau { --sf-txt: #4a6fa5 !important; --sf-acc: #3b6fd1 !important; }
+  .sf-nacht-bernstein { --sf-txt: #b8860b !important; --sf-acc: #d4a017 !important; }
+  .sf-nacht .sf-s { stroke: currentColor !important; }
+  /* Vorschau im Fenster: gleiche Verhältnisse auf 240 px (1vmin am Spot = 4,8 px, hier 2,4 px) */
+  .sf-vor { --sf-u: 2.4px; } .sf-vor .sf-in { padding: 2px 0 7px; } .sf-vor .sf-kreis { box-shadow: 0 0 8px var(--sf-acc); }
+  .sf-vor .sf-bg-ringe, .sf-vor.sf-bg-ringe { background: repeating-radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--sf-acc) 10%, transparent) 0 1px, transparent 1px 17px), #000; }
 </style>
 <style>
   /* ================= Fernsteuerung ================= */

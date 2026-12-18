@@ -65625,12 +65625,57 @@ async def _t_spot_fenster(a, ctx):
 
 
 # ----- Aussehen auf dem Spot (Zifferblatt) und was die Tasten tun: im Fenster „Echo Spot“ und per Sprache -----
-SPOT_ANSICHT_STD = {
-    "start": "zifferblatt",   # zifferblatt = runde Uhr-Ansicht, Tippen → Jarvis; jarvis = gleich Kreis + Chat
-    "uhr": "digital",         # digital | analog | aus
-    "sekunden": False, "datum": True, "wetter": True, "termine": True, "termine_anzahl": 3, "aufgaben": False,
-    "meldungen": True, "kreis": True, "ha": [],  # ha = bis zu 4 Entitäten aus Home Assistant (z. B. sensor.wohnzimmer_temperatur)
-    "farbe": "", "nacht": True, "nacht_von": "22:00", "nacht_bis": "07:00", "zurueck_sek": 30,
+# Jede Einstellung: (Art, Standard, Auswahl bzw. (min, max)). Das Fenster baut sich daraus, Sprache und Prüfung auch.
+SPOT_BAUSTEINE = ("gruss", "uhr", "datum", "countdown", "wetter", "ha", "termine", "aufgaben", "text", "meldung", "kreis")
+SPOT_SCHEMA: dict[str, tuple] = {
+    # Bedienung
+    "start": ("wahl", "zifferblatt", ("zifferblatt", "jarvis")),
+    "tippen": ("wahl", "jarvis", ("jarvis", "sprechen", "seite", "nichts")),
+    "zurueck_sek": ("zahl", 30, (0, 3600)),
+    "karussell": ("bool", False), "karussell_sek": ("zahl", 12, (3, 300)),
+    "reihenfolge": ("liste", list(SPOT_BAUSTEINE), SPOT_BAUSTEINE),
+    # Darstellung
+    "farbe": ("farbe", ""), "text_farbe": ("farbe", ""),
+    "hintergrund": ("wahl", "verlauf", ("schwarz", "verlauf", "farbe", "sterne", "aurora", "ringe")), "hintergrund_farbe": ("farbe", "#061018"),
+    "schrift": ("wahl", "standard", ("standard", "schmal", "rund", "mono", "serif")), "schrift_groesse": ("zahl", 100, (70, 150)),
+    "helligkeit": ("zahl", 100, (10, 100)), "animation": ("bool", True), "pixel_schutz": ("bool", True),
+    "rand": ("wahl", "aus", ("aus", "sekunden", "minuten", "stunden", "leuchten")), "rand_dicke": ("zahl", 4, (1, 16)),
+    # Uhr
+    "uhr": ("wahl", "digital", ("digital", "analog", "wort", "aus")),
+    "uhr_stil": ("wahl", "duenn", ("duenn", "normal", "fett", "segment", "umriss")),
+    "uhr_groesse": ("zahl", 100, (50, 170)), "uhr_12h": ("bool", False), "sekunden": ("bool", False), "blinken": ("bool", False),
+    "analog_stil": ("wahl", "striche", ("striche", "zahlen", "roemisch", "punkte", "minimal")), "zeiger_farbe": ("farbe", ""),
+    # Datum & Gruß
+    "datum": ("bool", True), "datum_format": ("wahl", "lang", ("lang", "kurz", "wochentag", "zahl")), "kw": ("bool", False),
+    "gruss": ("bool", False), "gruss_name": ("text", "", 40),
+    "countdown_name": ("text", "", 40), "countdown_datum": ("datum", ""),
+    "text": ("text", "", 120),
+    # Wetter
+    "wetter": ("bool", True), "wetter_details": ("wahl", "normal", ("kurz", "normal", "voll")), "wetter_ort": ("bool", False),
+    # Termine
+    "termine": ("bool", True), "termine_anzahl": ("zahl", 3, (1, 8)), "termine_tage": ("zahl", 3, (1, 14)),
+    "termine_ort": ("bool", False), "termine_countdown": ("bool", True), "termine_ganztags": ("bool", True),
+    # Weitere Bausteine
+    "aufgaben": ("bool", False), "aufgaben_anzahl": ("zahl", 3, (1, 8)),
+    "meldungen": ("bool", True), "meldung_min": ("zahl", 360, (1, 1440)),
+    "kreis": ("bool", True), "kreis_groesse": ("zahl", 100, (40, 220)), "kreis_puls": ("bool", True),
+    "ha": ("ha", []), "ha_namen": ("bool", True),
+    # Nacht
+    "nacht": ("bool", True), "nacht_von": ("zeit", "22:00"), "nacht_bis": ("zeit", "07:00"),
+    "nacht_farbe": ("wahl", "rot", ("rot", "gedimmt", "blau", "bernstein")), "nacht_helligkeit": ("zahl", 40, (5, 100)),
+    "nacht_nur_uhr": ("bool", True), "nacht_schwarz": ("bool", False),
+}
+SPOT_ANSICHT_STD = {k: (list(v[1]) if isinstance(v[1], list) else v[1]) for k, v in SPOT_SCHEMA.items()}
+SPOT_VORLAGEN = {
+    "standard": ("Standard", {}),
+    "nachttisch": ("Nachttisch", {"uhr": "digital", "uhr_stil": "duenn", "uhr_groesse": 140, "wetter": False, "termine": False, "kreis": False,
+                                  "datum_format": "wochentag", "hintergrund": "schwarz", "helligkeit": 70, "nacht_nur_uhr": True, "nacht_helligkeit": 15}),
+    "kueche": ("Küche", {"uhr": "digital", "uhr_stil": "fett", "wetter_details": "voll", "termine_anzahl": 4, "aufgaben": True, "kreis": True}),
+    "minimal": ("Minimal", {"uhr": "digital", "uhr_stil": "duenn", "datum": False, "wetter": False, "termine": False, "meldungen": False, "kreis": False,
+                            "hintergrund": "schwarz", "rand": "aus"}),
+    "analog": ("Klassisch analog", {"uhr": "analog", "analog_stil": "zahlen", "sekunden": True, "rand": "aus", "termine_anzahl": 2}),
+    "info": ("Alles im Blick", {"karussell": True, "wetter_details": "voll", "termine_anzahl": 6, "aufgaben": True, "termine_ort": True, "kw": True}),
+    "smarthome": ("Smart Home", {"uhr_groesse": 80, "ha_namen": True, "termine_anzahl": 2, "rand": "minuten"}),
 }
 # Mute: meldet LineageOS sie als eigene Taste, ist sie wie Lauter/Leiser belegbar. Meldet sie sich als Ein/Aus-Taste, schaltet kurz
 # immer den Bildschirm aus und lang ruft den Sprachassistenten (= Jarvis, die App ist als Assistent eingetragen).
@@ -65639,43 +65684,69 @@ SPOT_TASTEN = {"laut_kurz": "Lauter kurz", "laut_lang": "Lauter lang", "laut_dop
                "mute_kurz": "Mute kurz", "mute_lang": "Mute lang", "mute_doppelt": "Mute doppelt"}
 SPOT_TASTEN_STD = {"laut_kurz": "lauter", "laut_lang": "sprechen", "laut_doppelt": "ansicht", "leise_kurz": "leiser",
                    "leise_lang": "stumm", "leise_doppelt": "termine", "mute_kurz": "stumm", "mute_lang": "sprechen", "mute_doppelt": "nichts"}
-SPOT_AKTIONEN = {"lauter": "Lauter", "leiser": "Leiser", "stumm": "Ton aus/an", "sprechen": "Mit Jarvis sprechen", "ansicht": "Uhr ↔ Jarvis wechseln",
+SPOT_AKTIONEN = {"lauter": "Lauter", "leiser": "Leiser", "stumm": "Ton aus/an", "sprechen": "Mit Jarvis sprechen", "ansicht": "Uhr ↔ Jarvis wechseln", "seite": "Nächste Seite (Zifferblatt)",
                  "chat": "Chat zeigen", "termine": "Termine vorlesen", "wetter": "Wetter sagen", "nichts": "Nichts",
                  "befehl": "Eigener Befehl an Jarvis"}
-_SPOT_UHR = ("digital", "analog", "aus")
 _SPOT_ZEIT = _re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
+_SPOT_JA = ("1", "ja", "an", "true", "ein", "on", "zeigen", "anzeigen", "yes")
+
+
+def _spot_wert(k: str, v):
+    """Einen Wert für Einstellung k prüfen. Gibt (ok, wert) zurück."""
+    art, std = SPOT_SCHEMA[k][0], SPOT_SCHEMA[k][1]
+    if art == "bool":
+        return True, v if isinstance(v, bool) else str(v).strip().lower() in _SPOT_JA
+    if art == "wahl":
+        v = str(v or "").strip().lower().replace("ü", "ue").replace("ö", "oe").replace("ä", "ae")
+        return (True, v) if v in SPOT_SCHEMA[k][2] else (False, None)
+    if art == "zahl":
+        try:
+            n = int(float(str(v).replace(",", ".").strip().rstrip("%s ").strip()))
+        except (TypeError, ValueError):
+            return False, None
+        lo, hi = SPOT_SCHEMA[k][2]
+        return True, 0 if (k == "zurueck_sek" and n <= 0) else max(lo, min(n, hi))
+    if art == "farbe":
+        v = str(v or "").strip()
+        return (True, v.lower()) if (v == "" or _re.fullmatch(r"#[0-9a-fA-F]{6}", v)) else (False, None)
+    if art == "zeit":
+        v = str(v or "").strip().replace(".", ":")
+        if _re.fullmatch(r"\d{1,2}", v):
+            v += ":00"
+        if not _SPOT_ZEIT.match(v):
+            return False, None
+        h, m = v.split(":")
+        return True, f"{int(h):02d}:{m}"
+    if art == "datum":
+        v = str(v or "").strip()
+        m = _re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", v)
+        if m:
+            v = f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
+        return (True, v) if (v == "" or _re.fullmatch(r"\d{4}-\d{2}-\d{2}", v)) else (False, None)
+    if art == "text":
+        return True, _re.sub(r"\s+", " ", str(v or "")).strip()[:SPOT_SCHEMA[k][2]]
+    if art == "ha":
+        items = v if isinstance(v, list) else _re.split(r"[,\s]+", str(v or ""))
+        return True, [x for x in (str(i).strip() for i in items) if _re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", x)][:6]
+    if art == "liste":
+        items = v if isinstance(v, list) else _re.split(r"[,\s]+", str(v or ""))
+        seen: list = []
+        for i in items:
+            i = str(i).strip().lower()
+            if i in SPOT_SCHEMA[k][2] and i not in seen:
+                seen.append(i)
+        return True, seen + [x for x in std if x not in seen]  # fehlende Bausteine hinten anhängen
+    return False, None
 
 
 def _spot_ansicht_clean(a: dict | None, base: dict | None = None) -> dict:
-    out = dict(base or SPOT_ANSICHT_STD)
+    out = {**SPOT_ANSICHT_STD, **(base or {})}
     for k, v in (a or {}).items():
-        if k not in SPOT_ANSICHT_STD:
-            continue
-        std = SPOT_ANSICHT_STD[k]
-        if isinstance(std, bool):
-            out[k] = v if isinstance(v, bool) else str(v).strip().lower() in ("1", "ja", "an", "true", "ein", "on")
-        elif k == "start":
-            out[k] = "jarvis" if str(v).lower() in ("jarvis", "kreis", "chat") else "zifferblatt"
-        elif k == "uhr":
-            v = str(v).lower()
-            out[k] = v if v in _SPOT_UHR else ("aus" if v in ("keine", "nein") else "digital")
-        elif k in ("termine_anzahl", "zurueck_sek"):
-            try:
-                n = int(float(v))
-            except (TypeError, ValueError):
-                continue
-            out[k] = max(1, min(n, 6)) if k == "termine_anzahl" else (0 if n <= 0 else max(10, min(n, 3600)))
-        elif k in ("nacht_von", "nacht_bis"):
-            if _SPOT_ZEIT.match(str(v).strip()):
-                h, m = str(v).strip().split(":")
-                out[k] = f"{int(h):02d}:{m}"
-        elif k == "farbe":
-            v = str(v or "").strip()
-            out[k] = v if (v == "" or _re.fullmatch(r"#[0-9a-fA-F]{6}", v)) else out[k]
-        elif k == "ha":
-            items = v if isinstance(v, list) else _re.split(r"[,\s]+", str(v or ""))
-            out[k] = [x for x in (str(i).strip() for i in items) if _re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", x)][:4]
-    return out
+        if k in SPOT_SCHEMA:
+            ok, w = _spot_wert(k, v)
+            if ok:
+                out[k] = w
+    return {k: out[k] for k in SPOT_SCHEMA}
 
 
 def _spot_tasten_clean(t: dict | None, base: dict | None = None) -> dict:
@@ -65704,7 +65775,10 @@ def spot_ansicht_set(ansicht: dict | None = None, tasten: dict | None = None) ->
     emit("spot-ansicht", neu)  # der Spot (und jedes offene Fenster) übernimmt sofort
     try:
         a, t = neu["ansicht"], neu["tasten"]
-        teile = [f"Start: {'Uhr-Ansicht' if a['start'] == 'zifferblatt' else 'Jarvis'}", f"Uhr {a['uhr']}"]
+        teile = [f"Start: {'Uhr-Ansicht' if a['start'] == 'zifferblatt' else 'Jarvis'}", f"Uhr {a['uhr']} ({a['uhr_stil']}, {a['uhr_groesse']} %)",
+                 f"Hintergrund {a['hintergrund']}", f"Schrift {a['schrift']}", f"Reihenfolge {', '.join(a['reihenfolge'])}"]
+        if a.get("karussell"):
+            teile.append(f"Seiten wechseln alle {a['karussell_sek']} s")
         teile += [n for k, n in (("datum", "Datum"), ("wetter", "Wetter"), ("termine", "Termine"), ("aufgaben", "Aufgaben"),
                                  ("meldungen", "Meldungen"), ("kreis", "Jarvis-Kreis")) if a.get(k)]
         if a.get("nacht"):
@@ -65719,9 +65793,21 @@ def spot_ansicht_set(ansicht: dict | None = None, tasten: dict | None = None) ->
     return neu
 
 
+def spot_ansicht_vorlage(name: str) -> dict:
+    """Vorlage = Standard + ihre Werte (HA-Werte, Farbe, Gruß und eigene Texte bleiben)."""
+    cur = spot_ansicht_get()["ansicht"]
+    keep = {k: cur[k] for k in ("ha", "farbe", "gruss_name", "text", "countdown_name", "countdown_datum", "nacht_von", "nacht_bis")}
+    c = _kv_get("spot_ansicht", {}) or {}
+    _kv_set("spot_ansicht", {**c, "ansicht": {}})
+    return spot_ansicht_set({**SPOT_VORLAGEN[name][1], **keep})
+
+
 @app.get("/j/spot/ansicht")
 async def spot_ansicht_api():
-    return JSONResponse({**spot_ansicht_get(), "tasten_namen": SPOT_TASTEN, "aktionen": SPOT_AKTIONEN, "std": {"ansicht": SPOT_ANSICHT_STD, "tasten": SPOT_TASTEN_STD}},
+    return JSONResponse({**spot_ansicht_get(), "tasten_namen": SPOT_TASTEN, "aktionen": SPOT_AKTIONEN, "std": {"ansicht": SPOT_ANSICHT_STD, "tasten": SPOT_TASTEN_STD},
+                         "schema": {k: {"art": v[0], "std": v[1], **({"opts": list(v[2])} if v[0] in ("wahl", "liste") else {}),
+                                        **({"min": v[2][0], "max": v[2][1]} if v[0] == "zahl" else {})} for k, v in SPOT_SCHEMA.items()},
+                         "vorlagen": {k: n for k, (n, _) in SPOT_VORLAGEN.items()}},
                         headers={"Cache-Control": "no-store"})
 
 
@@ -65734,6 +65820,10 @@ async def spot_ansicht_post(request: Request):
     if d.get("zuruecksetzen"):
         _kv_set("spot_ansicht", {})
         neu = spot_ansicht_set()
+    elif d.get("vorlage"):
+        if str(d["vorlage"]) not in SPOT_VORLAGEN:
+            return JSONResponse({"fehler": "Unbekannte Vorlage"})
+        neu = spot_ansicht_vorlage(str(d["vorlage"]))
     else:
         neu = spot_ansicht_set(d.get("ansicht") if isinstance(d.get("ansicht"), dict) else None,
                                d.get("tasten") if isinstance(d.get("tasten"), dict) else None)
@@ -65749,21 +65839,23 @@ async def spot_face():
         try:
             w = await _widget_weather()
             if w:
-                out["wetter"] = {k: w.get(k) for k in ("temp", "desc", "icon", "max", "min", "rain", "place")}
+                out["wetter"] = {k: w.get(k) for k in ("temp", "feel", "desc", "icon", "max", "min", "rain", "wind", "hum", "place")}
         except Exception:  # noqa: BLE001
             pass
     if a["termine"]:
         try:
             now = _dt.datetime.now(_tz())
-            evs, _e = await calendar_events(3)
-            out["termine"] = [{"title": e.get("title", ""), "start": e.get("start", ""), "allday": bool(e.get("allday"))}
-                              for e in evs if _dt.datetime.fromisoformat(e["end"]) > now][:a["termine_anzahl"]]
+            evs, _e = await calendar_events(a["termine_tage"])
+            out["termine"] = [{"title": e.get("title", ""), "start": e.get("start", ""), "allday": bool(e.get("allday")),
+                               "ort": e.get("location", "") if a["termine_ort"] else ""}
+                              for e in evs if _dt.datetime.fromisoformat(e["end"]) > now and (a["termine_ganztags"] or not e.get("allday"))
+                              ][:a["termine_anzahl"]]
         except Exception:  # noqa: BLE001
             pass
     if a["aufgaben"]:
         try:
             out["aufgaben"] = [r["text"] for r in _q("SELECT text FROM notes WHERE kind='task' AND done=0 "
-                                                      "ORDER BY CASE WHEN due IS NULL THEN 1 ELSE 0 END, due, ts DESC LIMIT 3")]
+                                                      "ORDER BY CASE WHEN due IS NULL THEN 1 ELSE 0 END, due, ts DESC LIMIT ?", (a["aufgaben_anzahl"],))]
         except Exception:  # noqa: BLE001
             pass
     if a["ha"]:
@@ -65779,30 +65871,66 @@ async def spot_face():
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 
-_SPOT_FELD = {"uhr": "uhr", "uhrzeit": "uhr", "sekunden": "sekunden", "datum": "datum", "wetter": "wetter", "termine": "termine", "kalender": "termine",
-              "aufgaben": "aufgaben", "meldungen": "meldungen", "kreis": "kreis", "jarvis-kreis": "kreis", "farbe": "farbe", "nachtmodus": "nacht",
-              "nacht": "nacht", "nacht_von": "nacht_von", "nacht_bis": "nacht_bis", "start": "start", "startansicht": "start",
-              "termine_anzahl": "termine_anzahl", "zurueck_sek": "zurueck_sek", "zurück": "zurueck_sek", "ha": "ha", "home assistant": "ha"}
+# Wörter, die man sagt -> Einstellung (zusätzlich gehen alle Schlüssel aus SPOT_SCHEMA direkt)
+_SPOT_FELD = {"uhrzeit": "uhr", "uhrstil": "uhr_stil", "ziffern": "uhr_stil", "uhrgröße": "uhr_groesse", "uhr größe": "uhr_groesse", "12 stunden": "uhr_12h",
+              "12h": "uhr_12h", "zifferblatt": "analog_stil", "zeiger": "zeiger_farbe", "kalender": "termine", "termin": "termine",
+              "kalenderwoche": "kw", "begrüßung": "gruss", "gruß": "gruss", "name": "gruss_name", "jarvis-kreis": "kreis", "kreisgröße": "kreis_groesse",
+              "nachtmodus": "nacht", "nachtfarbe": "nacht_farbe", "startansicht": "start", "zurück": "zurueck_sek", "home assistant": "ha",
+              "schriftart": "schrift", "schriftgröße": "schrift_groesse", "textgröße": "schrift_groesse", "akzentfarbe": "farbe", "textfarbe": "text_farbe",
+              "hintergrundfarbe": "hintergrund_farbe", "ring": "rand", "rahmen": "rand", "seiten": "karussell", "wechseln": "karussell",
+              "eigener text": "text", "notiz": "text", "countdown": "countdown_datum", "pixelschutz": "pixel_schutz", "einbrennschutz": "pixel_schutz",
+              "meldung": "meldungen", "animationen": "animation"}
 
 
-@_tool("spot_ansicht", "Aussehen von Jarvis auf dem Echo Spot ändern oder abfragen (rundes Zifferblatt). einstellung: uhr (digital|analog|aus), "
-       "sekunden, datum, wetter, termine, termine_anzahl (1–6), aufgaben, meldungen, kreis (Jarvis-Kreis), ha (HA-Entitäten, Komma), "
-       "farbe (#rrggbb, leer = Farbthema), nacht (Nachtmodus an/aus), nacht_von/nacht_bis (HH:MM), start (zifferblatt|jarvis), "
-       "zurueck_sek (nach wie vielen Sekunden zurück zur Uhr, 0 = nie). wert an/aus bzw. Wert. Ohne einstellung: aktuelle Ansicht sagen.",
-       {"einstellung": ("text", False, ""), "wert": ("text", False, "")}, "normal", group=_SPOTG)
+def _spot_feld(name: str) -> str:
+    n = str(name or "").strip().lower()
+    if n in SPOT_SCHEMA:
+        return n
+    n2 = n.replace("ü", "ue").replace("ö", "oe").replace("ä", "ae").replace(" ", "_").replace("-", "_")
+    return n2 if n2 in SPOT_SCHEMA else _SPOT_FELD.get(n, "")
+
+
+@_tool("spot_ansicht", "Aussehen von Jarvis auf dem Echo Spot ändern oder abfragen (rundes Zifferblatt, sehr viele Einstellungen). "
+       "einstellung = Schlüssel, wert = neuer Wert (an/aus, Zahl, Farbe #rrggbb, HH:MM, Auswahl). Wichtige Schlüssel: "
+       "uhr (digital|analog|wort|aus), uhr_stil (duenn|normal|fett|segment|umriss), uhr_groesse (50–170 %), uhr_12h, sekunden, blinken, "
+       "analog_stil (striche|zahlen|roemisch|punkte|minimal), zeiger_farbe, datum, datum_format (lang|kurz|wochentag|zahl), kw, gruss, gruss_name, "
+       "countdown_name + countdown_datum (TT.MM.JJJJ), text (eigener Text), wetter, wetter_details (kurz|normal|voll), wetter_ort, "
+       "termine, termine_anzahl, termine_tage, termine_ort, termine_countdown, termine_ganztags, aufgaben, aufgaben_anzahl, meldungen, meldung_min, "
+       "kreis, kreis_groesse, kreis_puls, ha (HA-Entitäten mit Komma), ha_namen, farbe, text_farbe, hintergrund (schwarz|verlauf|farbe|sterne|aurora|ringe), "
+       "hintergrund_farbe, schrift (standard|schmal|rund|mono|serif), schrift_groesse (70–150), helligkeit (10–100), animation, pixel_schutz, "
+       "rand (aus|sekunden|minuten|stunden|leuchten), rand_dicke, nacht, nacht_von, nacht_bis, nacht_farbe (rot|gedimmt|blau|bernstein), "
+       "nacht_helligkeit, nacht_nur_uhr, nacht_schwarz, start (zifferblatt|jarvis), tippen (jarvis|sprechen|seite|nichts), zurueck_sek, "
+       "karussell (Seiten wechseln), karussell_sek, reihenfolge (Bausteine mit Komma: gruss, uhr, datum, countdown, wetter, ha, termine, aufgaben, text, meldung, kreis). "
+       "vorlage = eine ganze Vorlage (standard|nachttisch|kueche|minimal|analog|info|smarthome). Ohne alles: aktuelle Ansicht sagen.",
+       {"einstellung": ("text", False, ""), "wert": ("text", False, ""), "vorlage": ("text", False, "")}, "normal", group=_SPOTG)
 async def _t_spot_ansicht(a, ctx):
-    k = _SPOT_FELD.get(str(a.get("einstellung") or "").strip().lower())
+    v = str(a.get("vorlage") or "").strip().lower().replace("ü", "ue")
+    if v:
+        if v not in SPOT_VORLAGEN:
+            return {"fehler": "Unbekannte Vorlage. Möglich: " + ", ".join(SPOT_VORLAGEN)}
+        spot_ansicht_vorlage(v)
+        return {"meldung": f"Echo Spot zeigt jetzt die Vorlage „{SPOT_VORLAGEN[v][0]}“."}
+    k = _spot_feld(a.get("einstellung"))
     if not k:
-        return {"ansicht": spot_ansicht_get()["ansicht"], "einstellungen": list(SPOT_ANSICHT_STD)}
+        if a.get("einstellung"):
+            return {"fehler": f"Die Einstellung „{a.get('einstellung')}“ kenne ich nicht.", "einstellungen": list(SPOT_SCHEMA)}
+        return {"ansicht": spot_ansicht_get()["ansicht"], "vorlagen": {x: n for x, (n, _) in SPOT_VORLAGEN.items()}}
+    ok, _w = _spot_wert(k, a.get("wert", ""))
+    if not ok:
+        sch = SPOT_SCHEMA[k]
+        return {"fehler": f"„{a.get('wert')}“ passt nicht zu {k}." + (f" Möglich: {', '.join(sch[2])}." if sch[0] == "wahl" else "")
+                + (f" Bereich {sch[2][0]}–{sch[2][1]}." if sch[0] == "zahl" else "")}
     neu = spot_ansicht_set({k: a.get("wert", "")})["ansicht"]
-    return {"meldung": f"Echo Spot: {k} ist jetzt {neu[k] if not isinstance(neu[k], bool) else ('an' if neu[k] else 'aus')}.", "ansicht": neu}
+    w = neu[k]
+    w = ("an" if w else "aus") if isinstance(w, bool) else (", ".join(w) if isinstance(w, list) else (w if w != "" else "Standard"))
+    return {"meldung": f"Echo Spot: {k} ist jetzt {w}.", "ansicht": neu}
 
 
 _SPOT_TASTE_NAMEN = {"laut": "laut", "lauter": "laut", "plus": "laut", "+": "laut", "leise": "leise", "leiser": "leise", "minus": "leise", "-": "leise",
                      "mute": "mute", "stumm": "mute", "aus": "mute", "power": "mute"}
 
 
-@_tool("spot_taste", "Festlegen, was eine Taste am Echo Spot tut. taste: lauter|leiser|mute, art: kurz|lang|doppelt, aktion: lauter|leiser|stumm|sprechen|ansicht|chat|termine|wetter|nichts|befehl. "
+@_tool("spot_taste", "Festlegen, was eine Taste am Echo Spot tut. taste: lauter|leiser|mute, art: kurz|lang|doppelt, aktion: lauter|leiser|stumm|sprechen|ansicht|seite|chat|termine|wetter|nichts|befehl. "
        "Bei befehl steht in befehl der Satz, den Jarvis dann ausführt (z. B. „Mach das Licht im Wohnzimmer an“). Ohne taste: Belegung sagen.",
        {"taste": ("text", False, ""), "art": ("text", False, "kurz"), "aktion": ("text", False, ""), "befehl": ("text", False, "")}, "normal", group=_SPOTG)
 async def _t_spot_taste(a, ctx):

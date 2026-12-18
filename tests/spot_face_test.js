@@ -17,8 +17,15 @@ global.localStorage = { getItem: () => null };
 global.addEventListener = () => {};
 global.onServerEvent = () => {};
 global.send = t => said.push(t);
-const cfg = { ansicht: { start: "zifferblatt", uhr: "digital", sekunden: false, datum: true, wetter: true, termine: true, termine_anzahl: 2, aufgaben: true,
-  meldungen: true, kreis: true, ha: ["sensor.t"], farbe: "#ff0000", nacht: true, nacht_von: "22:00", nacht_bis: "07:00", zurueck_sek: 30 },
+const STD = { start: "zifferblatt", tippen: "jarvis", zurueck_sek: 30, karussell: false, karussell_sek: 12,
+  reihenfolge: ["gruss", "uhr", "datum", "countdown", "wetter", "ha", "termine", "aufgaben", "text", "meldung", "kreis"], farbe: "", text_farbe: "",
+  hintergrund: "verlauf", hintergrund_farbe: "#061018", schrift: "standard", schrift_groesse: 100, helligkeit: 100, animation: true, pixel_schutz: true,
+  rand: "aus", rand_dicke: 4, uhr: "digital", uhr_stil: "duenn", uhr_groesse: 100, uhr_12h: false, sekunden: false, blinken: false, analog_stil: "striche",
+  zeiger_farbe: "", datum: true, datum_format: "lang", kw: false, gruss: false, gruss_name: "", countdown_name: "", countdown_datum: "", text: "",
+  wetter: true, wetter_details: "normal", wetter_ort: false, termine: true, termine_anzahl: 3, termine_tage: 3, termine_ort: false, termine_countdown: true,
+  termine_ganztags: true, aufgaben: false, aufgaben_anzahl: 3, meldungen: true, meldung_min: 360, kreis: true, kreis_groesse: 100, kreis_puls: true,
+  ha: [], ha_namen: true, nacht: true, nacht_von: "22:00", nacht_bis: "07:00", nacht_farbe: "rot", nacht_helligkeit: 40, nacht_nur_uhr: true, nacht_schwarz: false };
+const cfg = { ansicht: { ...STD, termine_anzahl: 2, aufgaben: true, ha: ["sensor.t"], farbe: "#ff0000", termine_countdown: false },
   tasten: { laut_kurz: "lauter", laut_lang: "sprechen", laut_doppelt: "ansicht", leise_kurz: "leiser", leise_lang: "stumm", leise_doppelt: "nichts",
     mute_kurz: "stumm", mute_lang: "befehl:Mach das Licht aus", mute_doppelt: "nichts" } };
 const face = { wetter: { temp: 7, desc: "bewölkt", icon: "☁", min: 2, max: 8 }, termine: [{ title: "Zahnarzt", start: "2026-12-19T09:30:00+01:00" }, { title: "B" }, { title: "C" }],
@@ -29,19 +36,38 @@ ok(a > 0, "Modul SPOTFACE gefunden");
 global.setTimeout = global.setTimeout; // echte Zeitgeber
 eval(s.slice(a, b).replace("const SPOTFACE", "global.SPOTFACE"));
 const tag = new Date(2026, 11, 19, 14, 5, 9), nacht = new Date(2026, 11, 19, 23, 10);
-const h = SPOTFACE.html(cfg.ansicht, face, tag, true);
-ok(h.includes("14:05") && !h.includes(":09"), "Digitaluhr ohne Sekunden: " + h.slice(0, 200));
-ok(h.includes("Samstag") && h.includes("Dezember"), "Datum deutsch");
-ok(h.includes("7°") && h.includes("bewölkt") && h.includes("2–8°"), "Wetter");
-ok(h.includes("Zahnarzt") && h.includes("B") && !h.includes(">C<") && !h.includes(" C</li>"), "Termine auf Anzahl 2 begrenzt");
-ok(h.includes("Müll raus") && h.includes("21.5 °C") && h.includes("Wohnzimmer"), "Aufgaben + HA-Werte");
+const txt = x => x.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const h = SPOTFACE.html(cfg.ansicht, face, tag, true), t = txt(h);
+ok(t.includes("14 : 05") && !t.includes(":09"), "Digitaluhr ohne Sekunden: " + t.slice(0, 120));
+ok(t.includes("Samstag") && t.includes("Dezember"), "Datum deutsch");
+ok(t.includes("7°") && t.includes("bewölkt") && t.includes("2–8°"), "Wetter");
+ok(t.includes("Zahnarzt") && t.includes(" B ") && !t.includes(" C "), "Termine auf Anzahl 2 begrenzt: " + t);
+ok(t.includes("Müll raus") && t.includes("21.5 °C") && t.includes("Wohnzimmer"), "Aufgaben + HA-Werte");
 ok(h.includes("--sf-acc:#ff0000") && h.includes("sf-kreis") && !h.includes("sf-nacht"), "Farbe + Kreis, tagsüber kein Nachtmodus");
-ok(SPOTFACE.html(cfg.ansicht, face, nacht, true).includes("sf-nacht"), "Nachtmodus 22–7 Uhr (über Mitternacht)");
-ok(SPOTFACE.html({ ...cfg.ansicht, uhr: "analog", sekunden: true }, face, tag, true).includes("sf-analog") &&
-   SPOTFACE.html({ ...cfg.ansicht, uhr: "analog", sekunden: true }, face, tag, true).includes("sf-s"), "Analoguhr mit Sekundenzeiger");
-const leer = SPOTFACE.html({ uhr: "aus", termine: false }, face, tag, true);
-ok(!leer.includes("sf-zeit") && !leer.includes("Zahnarzt") && !leer.includes("sf-kreis"), "ausgeschaltete Teile fehlen");
-ok(SPOTFACE.html({ ...cfg.ansicht }, { ha: [{ name: "<b>x</b>", wert: "1" }] }, tag, true).includes("&lt;b&gt;x"), "HA-Namen werden escaped");
+const hn = SPOTFACE.html(cfg.ansicht, face, nacht, true);
+ok(hn.includes("sf-nacht sf-nacht-rot") && !hn.includes("Zahnarzt") && hn.includes("--sf-hell:0.4"), "Nacht 22–7 Uhr: rot, nur Uhr, gedimmt");
+ok(SPOTFACE.html({ ...cfg.ansicht, nacht_nur_uhr: false }, face, nacht, true).includes("Zahnarzt"), "Nacht ohne „nur Uhr“ zeigt alles");
+const an = SPOTFACE.html({ ...cfg.ansicht, uhr: "analog", sekunden: true, analog_stil: "roemisch" }, face, tag, true);
+ok(an.includes("sf-analog") && an.includes("sf-s") && an.includes(">XII<"), "Analoguhr römisch mit Sekundenzeiger");
+ok(txt(SPOTFACE.html({ ...STD, uhr: "wort" }, {}, new Date(2026, 11, 19, 14, 33), true)).includes("Es ist fünf nach halb drei"), "Wortuhr 14:33");
+ok(txt(SPOTFACE.html({ ...STD, uhr: "wort" }, {}, new Date(2026, 11, 19, 0, 59), true)).includes("Es ist ein Uhr"), "Wortuhr 0:59 = ein Uhr");
+ok(txt(SPOTFACE.html({ ...STD, uhr_12h: true }, {}, new Date(2026, 11, 19, 15, 7), true)).includes("3 : 07 PM"), "12-Stunden-Format");
+ok(txt(SPOTFACE.html({ ...STD, datum_format: "zahl", kw: true }, {}, tag, true)).includes("19.12.2026 · KW 51"), "Datum als Zahl + KW");
+ok(txt(SPOTFACE.html({ ...STD, gruss: true, gruss_name: "Sven" }, {}, new Date(2026, 11, 19, 8, 0), true)).includes("Guten Morgen, Sven"), "Begrüßung mit Name");
+ok(txt(SPOTFACE.html({ ...STD, countdown_name: "Weihnachten", countdown_datum: "2026-12-24" }, {}, tag, true)).includes("Noch 5 Tage bis Weihnachten"), "Countdown");
+ok(txt(SPOTFACE.html({ ...STD, text: "Müll Dienstag" }, {}, tag, true)).includes("Müll Dienstag"), "Eigener Text");
+ok(txt(SPOTFACE.html({ ...STD, wetter_details: "voll", wetter_ort: true }, { wetter: { ...face.wetter, feel: 4, wind: 12, rain: 30, place: "Kiel" } }, tag, true)).includes("gefühlt 4° · Wind 12 km/h · Regen 30 %"), "Wetter voll");
+ok(txt(SPOTFACE.html({ ...STD, termine_countdown: true }, { termine: [{ title: "Call", start: new Date(tag.getTime() + 20 * 60e3).toISOString() }] }, tag, true)).includes("in 20 Min Call"), "Termin-Countdown");
+const ord = txt(SPOTFACE.html({ ...STD, reihenfolge: ["wetter", "uhr"] }, face, tag, true));
+ok(ord.indexOf("bewölkt") < ord.indexOf("14 : 05"), "Reihenfolge: Wetter vor Uhr");
+const k0 = SPOTFACE.html({ ...STD, karussell: true, aufgaben: true }, face, tag, true, 0), k1 = SPOTFACE.html({ ...STD, karussell: true }, face, tag, true, 1);
+ok(k0.includes("sf-zeit") && !k0.includes("Zahnarzt") && k0.includes("sf-dots") && k1.includes("sf-mini") && !k1.includes("sf-zeit"), "Karussell: Seite 1 Uhr, Seite 2 Baustein mit kleiner Uhr");
+ok(SPOTFACE.html({ ...STD, rand: "sekunden" }, {}, tag, true).includes("sf-ring-sekunden"), "Leuchtring");
+const st = SPOTFACE.html({ ...STD, hintergrund: "sterne", schrift: "mono", uhr_stil: "segment", helligkeit: 60, animation: false }, {}, tag, true);
+ok(["sf-bg-sterne", "sf-font-mono", "sf-st-segment", "sf-noanim", "--sf-hell:0.6"].every(c => st.includes(c)), "Hintergrund, Schrift, Stil, Helligkeit, Animation aus");
+const leer = SPOTFACE.html({ ...STD, uhr: "aus", termine: false, datum: false, wetter: false, kreis: false }, face, tag, true);
+ok(!leer.includes("sf-zeit") && !leer.includes("Zahnarzt") && !leer.includes("class=\"sf-kreis"), "ausgeschaltete Teile fehlen: " + leer);
+ok(SPOTFACE.html({ ...STD }, { ha: [{ name: "<b>x</b>", wert: "1" }] }, tag, true).includes("&lt;b&gt;x"), "HA-Namen werden escaped");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
   await SPOTFACE.init();
