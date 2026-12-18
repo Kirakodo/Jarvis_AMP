@@ -1474,7 +1474,7 @@ async def _latest_version(force: bool = False) -> str:
         except httpx.HTTPError:
             pass
     if _latest["sha"] and _latest["sha"] not in (_vtags["map"] or {}):
-        await _vtags_refresh()
+        await _vtags_refresh(_latest["sha"])
     return _latest["sha"]
 
 
@@ -1497,10 +1497,16 @@ def _vtags_map() -> dict:
     return _vtags["map"]
 
 
-async def _vtags_refresh() -> None:
-    """Tags vX.Y.N von GitHub holen (höchstens alle 5 Min, schont das GitHub-Limit)."""
-    _vtags_map()
-    if time.time() - _vtags["t"] < 300:
+async def _vtags_refresh(want: str = "") -> None:
+    """Tags vX.Y.N von GitHub holen (höchstens alle 5 Min, schont das GitHub-Limit).
+    want = Stand, der noch keine Nummer hat (neuer Stand auf main): sofort einmal fragen, danach alle 2 Min,
+    bis der Workflow das Tag gesetzt hat (dauert nach dem Merge meist unter 1 Min)."""
+    m = _vtags_map()
+    gap = 300
+    if want and want not in m:
+        gap = 0 if _vtags.get("want") != want else 120
+        _vtags["want"] = want
+    if time.time() - _vtags["t"] < gap:
         return
     _vtags["t"] = time.time()
     h = {"Accept": "application/vnd.github+json", "User-Agent": "jarvis-hud"}

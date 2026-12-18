@@ -88,6 +88,16 @@ h._vtags.update(map=None, t=0.0)
 h._vtags["t"] = h.time.time()  # „offline“: nur die Platte
 check(h._vname(sha(10)) == "2.0.0", "nach Neustart ohne Netz von der Platte")
 
+# 1b) neuer Stand auf main ohne Nummer: sofort nachfragen (nicht erst nach 5 Min), dann höchstens alle 2 Min
+refs.append({"ref": "refs/tags/v2.0.3", "object": {"sha": sha(13), "type": "commit"}})
+h._vtags["t"] = h.time.time()
+run(h._vtags_refresh(sha(13)))
+check(h._vname(sha(13)) == "2.0.3", f"neuer Stand sofort mit Nummer: {h._vname(sha(13))}")
+n = len(calls)
+run(h._vtags_refresh(sha(14)))
+run(h._vtags_refresh(sha(14)))
+check(len(calls) == n + 1, "ohne Tag: nur einmal sofort, dann Pause")
+
 # 2) /update/status: Kürzel bleiben (UPDALL in älteren HUDs vergleicht sie), Nummern zusätzlich
 vf = tmp / "VERSION"
 vf.write_text(sha(11), encoding="ascii")
