@@ -2487,6 +2487,13 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   </section>
 </template>
 
+<template id="tpl-mcn">
+  <section class="panel" data-panel="mcn">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-cube"/></svg>Minecraft-Netzwerk</span><button class="small-btn" data-act="mct-open" hidden></button><button class="small-btn" data-act="mct-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-body"><div id="mct-box"><span class="hint">Lade…</span></div></div>
+  </section>
+</template>
+
 <template id="tpl-daten">
   <section class="panel" data-panel="daten">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title" style="cursor:pointer" data-act="dxt-open"><svg class="i"><use href="#i-chart"/></svg>Daten-Labor</span><button class="small-btn" data-act="dxt-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
@@ -4139,6 +4146,7 @@ const PANELS = {
   suggest: { name: "Vorschläge", hide: true },
   amp:     { name: "AMP-Instanzen", hide: true },
   rootsrv: { name: "Root-Server", hide: true },
+  mcn:     { name: "Minecraft-Netzwerk", hide: true },
   esp:     { name: "ESP-Geräte", hide: true },
   ruview:  { name: "WLAN-Sensor (RuView)", hide: true },
   cyber:   { name: "Sicherheit", hide: true },
@@ -15841,6 +15849,7 @@ const ZOOM = (() => {
     apps: [["Apps und Systeme", "conn", "Apps und Systeme"]],
     amp: [["AMP-Zugang", "zd", "AMP-Steuerung"], ["AMP-Fenster", "act:amp-open-win"]],
     rootsrv: [["Root-Server", "act:rootsrv-open-win"]],
+    mcn: [["Netzwerk verwalten", "act:mct-open"], ["AMP-Zugang", "zd", "AMP-Steuerung"]],
     esp: [["Geräte-Fenster", "act:espdev-open-win"]],
     ruview: [["WLAN-Sensor-Fenster", "act:ruview-open-win"], ["RuView-Verbindung", "zd", "RuView"]],
     cyber: [["Sicherheit öffnen", "act:cyber-open-win"], ["Hacker-Terminal", "act:cterm-open-win"]],
@@ -15978,6 +15987,7 @@ const ZOOM = (() => {
     home: ["home assistant", "smart home", "haus"], mail: ["mails", "e-mails", "mail"], sites: ["websites", "webseiten"], apps: ["app-systeme", "app systeme", "apps"],
     github: ["github", "git hub"], news: ["nachrichten", "news"], suggest: ["vorschläge"],
     amp: ["amp", "amp-instanzen", "amp instanzen", "instanzen", "gameserver"], rootsrv: ["root-server", "root server", "rootserver", "meine server"],
+    mcn: ["minecraft-netzwerk", "minecraft netzwerk", "minecraft-kachel", "minecraft"],
     esp: ["esp-geräte", "esp geräte", "esp", "thinkkira", "tasmota", "wled"],
     ruview: ["wlan-sensor", "wlan sensor", "ruview", "raumsensor", "anwesenheit"], cyber: ["cyber-protokoll", "cyber protokoll", "lockdown", "sicherheit"],
     daten: ["daten-labor", "datenlabor", "daten", "datenanalyse", "datensätze"],
@@ -18545,6 +18555,27 @@ const AMPX = (() => {
   #amp-dlg .am-grid.mc-adr > div > b { font-size: 15px !important; word-break: break-all; user-select: all; }
   #amp-dlg .mc-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   #amp-dlg .mc-acts .small-btn { white-space: nowrap; }
+  [data-panel="mcn"] .mct-net { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 7px; margin-bottom: 8px; min-width: 0; }
+  [data-panel="mcn"] .mct-sum { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  [data-panel="mcn"] .mct-sum b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  [data-panel="mcn"] .mct-sum small { margin-left: auto; color: var(--muted); font: 500 11px var(--mono); white-space: nowrap; }
+  [data-panel="mcn"] .mct-adr { display: flex; flex-wrap: wrap; gap: 4px 12px; font: 500 11px var(--mono); color: var(--muted); }
+  [data-panel="mcn"] .mct-adr span { cursor: copy; min-width: 0; }
+  [data-panel="mcn"] .mct-adr b { color: var(--text); font-weight: 600; word-break: break-all; }
+  [data-panel="mcn"] .mct-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  [data-panel="mcn"] .mct-btns .small-btn { white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+  [data-panel="mcn"] .mct-btns .small-btn .i { width: 13px; height: 13px; }
+  [data-panel="mcn"] .mct-srv { display: grid; gap: 5px; min-width: 0; }
+  [data-panel="mcn"] .mct-row { cursor: pointer; }
+  [data-panel="mcn"] .mct-row > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  [data-panel="mcn"] .mct-sb { display: flex; gap: 4px; }
+  [data-panel="mcn"] .mct-sb .small-btn { min-width: 30px; padding: 3px 7px; white-space: nowrap; }
+  [data-panel="mcn"] .mct-job { display: grid; gap: 4px; margin-bottom: 8px; }
+  [data-panel="mcn"] .mct-jt { font-size: 13px; }
+  [data-panel="mcn"] .mct-jt small { display: block; color: var(--muted); font: 500 11px var(--mono); }
+  [data-panel="mcn"] .mct-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
+  [data-panel="mcn"] .mct-bar i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+  [data-panel="mcn"] .mct-hint { font-size: 11.5px; }
   #rs-dlg .rs-term { height: min(48vh, 480px); }
   #rs-dlg .rs-term .cmd { color: var(--accent); }
   #rs-dlg .rs-key { font: 11.5px var(--mono); word-break: break-all; user-select: all; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
@@ -18889,6 +18920,97 @@ const SRVT = (() => {
   refreshPanels = function () { _srvPrevRefresh(); if (vis("amp")) SRVT.amp(); if (vis("rootsrv")) SRVT.rs(false); }; }
 setTimeout(() => { if (vis("amp")) SRVT.amp(); if (vis("rootsrv")) SRVT.rs(false); }, 1500);
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "rootsrv", n: "Root-Server", i: "i-net", g: "tools", m: "rootsrv" });
+/* ---------- Kachel „Minecraft-Netzwerk“ (Proxy + Hub + Spiele-Server auf AMP) ----------
+   Knöpfe fürs ganze Netzwerk und je Server, Adressen zum Kopieren, Fortschritt beim Anlegen.
+   Einstellbar über das Zahnrad (Kachel einstellen): Teile ein/aus und Optionen (TC.OPTS.mcn). */
+const MCNT = (() => {
+  const E = s => escapeHtml(String(s ?? ""));
+  const O = (k, d) => tcOpt("mcn", k, d);
+  let last = null, busy = false, timer = 0, armed = "";
+  const ROLLE = { proxy: "Proxy", hub: "Hub", spiel: "Spiel" };
+  function rows(n) {
+    let l = [...(O("proxy", true) && n.proxy ? [{ ...n.proxy, rolle: "proxy" }] : []), ...(n.server || [])];
+    if (O("nuraus", false)) l = l.filter(s => !s.laeuft);
+    const sort = +O("sort", 0), rk = s => s.rolle === "proxy" ? 0 : s.rolle === "hub" ? 1 : 2;
+    l.sort((a, b) => sort === 1 ? String(a.name).localeCompare(b.name, "de") : sort === 2 ? (+b.spieler || 0) - (+a.spieler || 0) || rk(a) - rk(b)
+      : sort === 3 ? (+!!b.laeuft) - (+!!a.laeuft) || rk(a) - rk(b) : rk(a) - rk(b) || String(a.name).localeCompare(b.name, "de"));
+    const max = +O("max", 0); return max ? l.slice(0, max) : l;
+  }
+  function draw(j) {
+    const box = $("#mct-box"); if (!box) return;
+    if (j.fehler) { box.innerHTML = `<span class="hint bad">${E(j.fehler)}</span>`; return; }
+    if (j.conf === false) { box.innerHTML = '<span class="hint">AMP-Steuerung noch nicht eingerichtet. Einstellungen → Zugangsdaten → AMP-Steuerung.</span>'; return; }
+    const job = j.job, nets = j.netze || [];
+    let h = job ? `<div class="mct-job"><div class="mct-jt">${job.laeuft ? "⏳" : job.fehler ? "⚠" : "✓"} ${E(job.titel)}<small>${E(job.fehler || job.schritt || "")}</small></div>
+      <div class="mct-bar"><i style="width:${Math.max(3, Math.min(100, +job.prozent || 0))}%"></i></div></div>` : "";
+    if (!nets.length) { box.innerHTML = h + `<span class="hint">Noch kein Minecraft-Netzwerk.</span><div class="mct-btns"><button class="small-btn go" data-act="mct-new">＋ Netzwerk anlegen</button></div>`; return; }
+    const sp = O("spieler", true), lastOn = O("last", false), acts = !job || !job.laeuft;
+    for (const n of nets) {
+      const alle = [...(n.proxy ? [n.proxy] : []), ...(n.server || [])], an = alle.filter(s => s.laeuft).length;
+      const pOn = !!(n.proxy && n.proxy.laeuft), nm = E(n.name);
+      h += `<div class="mct-net" data-netz="${nm}">
+        <div class="mct-sum"><span class="dot ${pOn ? "ok" : an ? "" : "bad"}"></span><b>${nm}</b><small>${an}/${alle.length} an${sp ? ` · ${+n.spieler || 0} Spieler` : ""}${n.fertig === false ? " · unfertig" : ""}</small></div>
+        ${n.adresse ? `<div class="mct-adr"><span data-act="mct-copy" data-v="${E(n.adresse)}" title="Kopieren">Java <b>${E(n.adresse)}</b></span>${O("bedrock", true) && n.bedrock_adresse ? `<span data-act="mct-copy" data-v="${E(n.bedrock_adresse)}" title="Kopieren">Bedrock <b>${E(n.bedrock_adresse)}</b></span>` : ""}</div>` : ""}
+        <div class="mct-btns">
+          <button class="small-btn go" data-act="mct-p" data-a="start" ${acts ? "" : "disabled"}><svg class="i"><use href="#i-play"/></svg>Start</button>
+          <button class="small-btn" data-act="mct-p" data-a="stop" ${acts ? "" : "disabled"}><svg class="i"><use href="#i-stop"/></svg>Stopp</button>
+          <button class="small-btn" data-act="mct-p" data-a="neustart" ${acts ? "" : "disabled"}><svg class="i"><use href="#i-refresh"/></svg>Neustart</button>
+          <button class="small-btn" data-act="mct-win" title="Netzwerk-Fenster"><svg class="i"><use href="#i-gear"/></svg>Verwalten</button>
+        </div>
+        <div class="mct-srv">${rows(n).map(s => `<div class="site-row mct-row" data-act="mct-row" data-s="${E(s.name)}" data-id="${E(s.id)}"><span class="dot ${s.laeuft ? "ok" : s.da === false ? "bad" : ""}"></span>
+          <span>${E(s.name)}<small>${ROLLE[s.rolle] || ""} · ${E(s.zustand || "")}${sp && s.spieler != null ? ` · ${s.spieler}/${s.spieler_max ?? "?"}` : ""}${lastOn && s.laeuft ? `${s.cpu != null ? " · CPU " + s.cpu + " %" : ""}${s.ram_mb != null ? " · " + s.ram_mb + " MB" : ""}` : ""}</small></span>
+          <span class="mct-sb">${s.laeuft ? `<button class="small-btn" data-act="mct-s" data-a="neustart" title="Neu starten">↻</button><button class="small-btn" data-act="mct-s" data-a="stop" title="Stoppen">■</button>`
+            : `<button class="small-btn go" data-act="mct-s" data-a="start" title="Starten">▶</button>`}</span></div>`).join("") || '<span class="hint">Keine passenden Server.</span>'}</div>
+        ${(n.hinweise || []).length ? `<div class="mct-hint hint">${(n.hinweise || []).slice(-2).map(E).join("<br>")}</div>` : ""}
+      </div>`;
+    }
+    box.innerHTML = h;
+  }
+  async function tile(force) {
+    const box = $("#mct-box"); if (!box || busy) return;
+    busy = true;
+    try { last = await (await fetch("/j/amp/mcnetz?kachel=" + (force ? 0 : 1), { cache: "no-store" })).json(); } catch { last = { fehler: "Server nicht erreichbar." }; }
+    busy = false; draw(last); plan();
+  }
+  function plan() {
+    clearTimeout(timer);
+    const job = last && last.job && last.job.laeuft;
+    timer = setTimeout(() => { if (!document.hidden && vis("mcn")) tile(); else plan(); }, job ? 4000 : Math.max(10, +O("takt", 30)) * 1000);
+  }
+  async function post(body, ok) {
+    try { const j = await (await jpost("/j/amp/mcnetz", body)).json(); toast(j.meldung || j.fehler || ok || "Erledigt.", j.fehler ? "err" : "ok"); }
+    catch (err) { toast(err.message, "err"); }
+    setTimeout(() => tile(), 1200); setTimeout(() => tile(), 6000);
+  }
+  function openWin() { if (typeof AMPW !== "undefined") AMPW.open(true, "@panel", "mcn"); }
+  const WORT = { start: "starten", stop: "stoppen", neustart: "neu starten" };
+  async function sure(text, a) {
+    if (a === "start" || !O("frage", true)) return true;
+    return jConfirm(text, { title: "Minecraft-Netzwerk", ok: a === "stop" ? "Stoppen" : "Neu starten", danger: a === "stop" });
+  }
+  document.addEventListener("click", async e => {
+    if (e.target.closest('[data-mact="mcn"]')) { e.preventDefault(); return openWin(); }
+    const b = e.target.closest("[data-act^='mct-']"); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const a = b.dataset.act, net = (b.closest(".mct-net") || {}).dataset || {}, netz = net.netz || "";
+    if (a === "mct-refresh") return tile(true);
+    if (a === "mct-win" || a === "mct-open" || a === "mct-new") return openWin();
+    if (a === "mct-copy") { try { await navigator.clipboard.writeText(b.dataset.v); toast("Adresse kopiert: " + b.dataset.v, "ok"); } catch { toast(b.dataset.v); } return; }
+    if (a === "mct-p") { const x = b.dataset.a;
+      if (!(await sure(`Ganzes Netzwerk „${netz}“ ${WORT[x]}? Spieler werden getrennt.`, x))) return;
+      return post({ aktion: x, netz }); }
+    if (a === "mct-s") { const row = b.closest(".mct-row"), x = b.dataset.a, s = row.dataset.s;
+      if (!(await sure(`„${s}“ ${WORT[x]}?`, x))) return;
+      return post({ aktion: "server_" + x, netz, server: s }); }
+    if (a === "mct-row") { const k = +O("klick", 0);
+      if (k === 0) return openWin();
+      if (k === 1 && typeof AMPW !== "undefined") return AMPW.open(true, b.dataset.id, "info"); }
+  }, true);
+  return { tile, draw, get last() { return last; } };
+})();
+{ const _mcnPrev = refreshPanels; refreshPanels = function () { _mcnPrev(); if (vis("mcn")) MCNT.tile(); }; }
+setTimeout(() => { if (vis("mcn")) MCNT.tile(); }, 2000);
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "mcn", n: "Minecraft-Netzwerk", i: "i-cube", g: "tools", m: "mcn" });
 try { renderSheet(); } catch {}
 /* ================= Geräte: ESP (Tasmota, WLED, ESPHome, ESPEasy, Meshtastic) und ThinkKira ================= */
 const ESPDEV = (() => {
@@ -23286,7 +23408,7 @@ const SOLO = (() => {
   };
   /* Alle weiteren Fenster-Funktionen (Dialog mit eigener id) */
   const shown = sel => { const e = $(sel); return !!e && !e.hidden; };
-  for (const [id, sel] of [["amp", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["maildesign", "#mdes-dlg"],
+  for (const [id, sel] of [["amp", "#amp-dlg"], ["mcn", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["maildesign", "#mdes-dlg"],
     ["fern", "#fern-dlg"], ["diag", "#dg-dlg"], ["sim", "#sim-dlg"], ["android", "#and-dlg"], ["windows", "#win-dlg"], ["linux", "#lnx-dlg"], ["assist", "#as-dlg"],
     ["convs", "#convs"]]) FRAMES[id] = [sel, () => shown(sel)];
   FRAMES.sms = FRAMES.telefon = [".drawer", () => cls("drawer-open")];
@@ -23296,7 +23418,7 @@ const SOLO = (() => {
     meeting: () => { if (!(LISTEN.on && LISTEN.state && LISTEN.state.mode === "meeting")) { if (LISTEN.on) LISTEN.stop(); LISTEN.toggle("meeting"); } else if (typeof MEET !== "undefined" && MEET.show) MEET.show(); },
     claude: () => runAct("claude"), show: () => runAct("show"),
   };
-  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "news", "github", "apps", "sites", "amp", "rootsrv", "esp", "ruview", "daten", "re", "sim"])
+  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "news", "github", "apps", "sites", "amp", "rootsrv", "mcn", "esp", "ruview", "daten", "re", "sim"])
     WINS["k_" + k] = () => runAct("k_" + k);
   const OWN = {
     listen: { t: "Zuhören", r: listen },
@@ -24221,14 +24343,24 @@ const TC = (() => {
     notes: [["tabs", "Reiter", ".panel-body > .tabs", "reiter tabs"], ["add", "Eingabezeile", "#nt-add", "eingabe eingabezeile"]],
     mail: [["read", "Vorlesen-Knopf", '[data-act="ml-read"]', "vorlesen"]],
     news: [["topic", "Themen-Auswahl", "#nw-topic", "themen thema auswahl"], ["read", "Vorlesen-Knopf", '[data-act="nw-read"]', "vorlesen"]],
+    mcn: [["sum", "Kopfzeile je Netzwerk", ".mct-sum", "kopfzeile zusammenfassung"], ["adr", "Adressen (Java/Bedrock)", ".mct-adr", "adresse adressen ip"],
+      ["btns", "Netzwerk-Knöpfe (Start, Stopp, Neustart)", ".mct-btns", "knöpfe netzwerk start stopp neustart"], ["srv", "Server-Liste", ".mct-srv", "server liste"],
+      ["acts", "Knöpfe je Server", ".mct-sb", "server knöpfe einzeln"], ["job", "Fortschritt (Anlegen, Starten …)", ".mct-job", "fortschritt"], ["hint", "Hinweise", ".mct-hint", "hinweise"]],
   };
   /* Eigene Optionen je Kachel: [Schlüssel, Name, Art, Standard, Auswahl, Sprach-Wörter] */
   const OPTS = {
     clock: [["sec", "Sekunden anzeigen", "bool", true, null, "sekunden"]],
     calendar: [["days", "Termine für", "sel", 7, [[1, "Heute"], [3, "3 Tage"], [7, "7 Tage"], [14, "14 Tage"], [30, "30 Tage"]], "tage"],
       ["max", "Höchstens", "sel", 30, [[5, "5 Termine"], [10, "10 Termine"], [20, "20 Termine"], [30, "30 Termine"], [50, "50 Termine"]], "termine anzahl"]],
+    mcn: [["proxy", "Proxy in der Liste", "bool", true, null, "proxy"], ["spieler", "Spieler zeigen", "bool", true, null, "spieler"],
+      ["last", "CPU und RAM zeigen", "bool", false, null, "cpu ram last auslastung"], ["bedrock", "Bedrock-Adresse zeigen", "bool", true, null, "bedrock handy konsole"],
+      ["nuraus", "Nur Server zeigen, die nicht laufen", "bool", false, null, "nur aus gestoppt"], ["frage", "Vor Stoppen und Neustart nachfragen", "bool", true, null, "nachfragen fragen bestätigen"],
+      ["sort", "Sortierung", "sel", 0, [[0, "Proxy, Hub, dann Name"], [1, "Name"], [2, "Meiste Spieler"], [3, "Laufende zuerst"]], "sortierung sortieren reihenfolge"],
+      ["max", "Höchstens", "sel", 0, [[0, "Alle Server"], [3, "3 Server"], [5, "5 Server"], [8, "8 Server"]], "anzahl höchstens"],
+      ["takt", "Aktualisieren alle", "sel", 30, [[10, "10 Sekunden"], [30, "30 Sekunden"], [60, "1 Minute"], [300, "5 Minuten"]], "aktualisieren takt intervall"],
+      ["klick", "Server antippen öffnet", "sel", 0, [[0, "Netzwerk-Fenster"], [1, "AMP-Instanz"], [2, "Nichts"]], "klick antippen öffnet"]],
   };
-  const OPT_DO = { clock: () => { try { tick(); } catch {} }, calendar: () => { try { loadCalendar(); } catch {} } };
+  const OPT_DO = { clock: () => { try { tick(); } catch {} }, calendar: () => { try { loadCalendar(); } catch {} }, mcn: () => { try { MCNT.draw(MCNT.last || {}); } catch {} } };
   const COLORS = { rot: "#ff4d4d", hellrot: "#f87171", dunkelrot: "#b91c1c", orange: "#fb923c", gelb: "#facc15", gold: "#fbbf24", gruen: "#4ade80", hellgruen: "#86efac",
     dunkelgruen: "#16a34a", tuerkis: "#2dd4bf", cyan: "#22d3ee", blau: "#3b82f6", hellblau: "#7dd3fc", dunkelblau: "#1e40af", violett: "#a78bfa", lila: "#a855f7",
     pink: "#f472b6", magenta: "#e879f9", rosa: "#f9a8d4", weiss: "#e2e8f0", grau: "#94a3b8", silber: "#cbd5e1", braun: "#a16207", mint: "#6ee7b7", eisblau: "#a5f3fc" };
@@ -27539,7 +27671,7 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "uebersetzer", n: "Li
     telefon: () => ZOOM.goSet("conn", "Telefon"),
     convs: () => { setMobileTab("chat"); const b = $('[data-act="convs-open"]'); if (b) b.click(); },
   };
-  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "news", "github", "apps", "sites", "amp", "rootsrv", "esp", "ruview", "daten", "re", "sim"]) W["k_" + k] = big(k);
+  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "news", "github", "apps", "sites", "amp", "rootsrv", "mcn", "esp", "ruview", "daten", "re", "sim"]) W["k_" + k] = big(k);
   const _run = runAct;
   runAct = function (id) {
     if (!ACT(id) && W[id]) { try { return W[id](); } catch (e) { console.warn("Widget-Aktion", id, e); return; } }
@@ -29253,7 +29385,7 @@ const HUB = (() => {
   const DEF = [
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
     { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
-    { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "cterm"], say: ["server", "meine server"] },
+    { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "mcn", "cterm"], say: ["server", "meine server"] },
     { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "knoten", "r1", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
     { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "sx", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },

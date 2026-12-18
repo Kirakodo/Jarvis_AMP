@@ -39,7 +39,7 @@ public final class Widgets {
 
     // ---------- Arten ----------
     static final String KLEIN = "klein", LEISTE = "leiste", BEFEHLE = "befehle", WETTER = "wetter", TERMINE = "termine",
-            AUFGABEN = "aufgaben", SERVER = "server", ANTWORT = "antwort", AMP = "amp", ROOTSRV = "rootserver";
+            AUFGABEN = "aufgaben", SERVER = "server", ANTWORT = "antwort", AMP = "amp", ROOTSRV = "rootserver", MC = "mc";
 
     public abstract static class Base extends AppWidgetProvider {
         abstract String kind();
@@ -73,8 +73,9 @@ public final class Widgets {
     public static class Antwort extends Base { @Override String kind() { return ANTWORT; } }
     public static class Amp extends Base { @Override String kind() { return AMP; } }
     public static class RootServer extends Base { @Override String kind() { return ROOTSRV; } }
+    public static class Mc extends Base { @Override String kind() { return MC; } }
 
-    static final Class<?>[] ALL = {Klein.class, Leiste.class, Befehle.class, Wetter.class, Termine.class, Aufgaben.class, Server.class, Antwort.class, Amp.class, RootServer.class};
+    static final Class<?>[] ALL = {Klein.class, Leiste.class, Befehle.class, Wetter.class, Termine.class, Aufgaben.class, Server.class, Antwort.class, Amp.class, RootServer.class, Mc.class};
 
     static String kindOf(Context c, int id) {
         android.appwidget.AppWidgetProviderInfo info = AppWidgetManager.getInstance(c).getAppWidgetInfo(id);
@@ -125,6 +126,7 @@ public final class Widgets {
             new Act("Fenster", "sms", "SMS", R.drawable.w_sms),
             new Act("Werkzeuge", "amp", "AMP", R.drawable.w_cpu),
             new Act("Werkzeuge", "rootsrv", "Root-Server", R.drawable.w_server),
+            new Act("Werkzeuge", "mcn", "Minecraft-Netzwerk", R.drawable.w_cube),
             new Act("Werkzeuge", "espdev", "ESP-Geräte", R.drawable.w_plug),
             new Act("Werkzeuge", "ruview", "WLAN-Sensor", R.drawable.w_wifi),
             new Act("Werkzeuge", "daten", "Daten-Labor", R.drawable.w_chart),
@@ -144,6 +146,7 @@ public final class Widgets {
             new Act("Kacheln", "k_timers", "Timer", R.drawable.w_timer),
             new Act("Kacheln", "k_system", "Systeme", R.drawable.w_server),
             new Act("Kacheln", "k_news", "Nachrichten", R.drawable.w_news),
+            new Act("Kacheln", "k_mcn", "Minecraft", R.drawable.w_cube),
             new Act("Fragen", "q_tag", "Mein Tag", R.drawable.w_cal, "Was steht heute an? Termine, Aufgaben und Wetter kurz zusammengefasst."),
             new Act("Fragen", "q_mail", "Neue Mails?", R.drawable.w_mail, "Habe ich neue wichtige E-Mails?"),
             new Act("Fragen", "q_server", "Server-Check", R.drawable.w_server, "Wie geht es dem Server und den AMP-Instanzen?"),
@@ -287,6 +290,31 @@ public final class Widgets {
     static int count(Context c, int id) { return prefs(c).getInt("w" + id + "_count", 4); }
     static String tap(Context c, int id) { return prefs(c).getString("w" + id + "_tap", "mic"); }
 
+    // ---------- Minecraft-Widget: eigene Einstellungen ----------
+    /** Knöpfe Start/Stopp/Neustart/Öffnen zeigen. */
+    static boolean mcButtons(Context c, int id) { return prefs(c).getBoolean("w" + id + "_mc_btns", true); }
+    /** Adresse: 0 = Java, 1 = Bedrock, 2 = beide, 3 = aus. */
+    static int mcAdr(Context c, int id) { return prefs(c).getInt("w" + id + "_mc_adr", 0); }
+    static boolean mcProxy(Context c, int id) { return prefs(c).getBoolean("w" + id + "_mc_proxy", true); }
+    static boolean mcPlayers(Context c, int id) { return prefs(c).getBoolean("w" + id + "_mc_players", true); }
+    /** Stopp/Neustart erst nach zweitem Tippen. */
+    static boolean mcConfirm(Context c, int id) { return prefs(c).getBoolean("w" + id + "_mc_confirm", true); }
+    /** Welches Netzwerk ("" = das erste). */
+    static String mcNetz(Context c, int id) { return prefs(c).getString("w" + id + "_mc_netz", ""); }
+    /** Widget antippen: 0 = Netzwerk-Fenster, 1 = Kachel groß, 2 = neu laden. */
+    static int mcTap(Context c, int id) { return prefs(c).getInt("w" + id + "_mc_tap", 0); }
+    /** Server-Zeile antippen: 0 = wie Widget, 1 = Server starten/stoppen. */
+    static int mcRow(Context c, int id) { return prefs(c).getInt("w" + id + "_mc_row", 0); }
+    /** Nur Server zeigen, die nicht laufen. */
+    static boolean mcOnlyOff(Context c, int id) { return prefs(c).getBoolean("w" + id + "_mc_off", false); }
+    /** Namen der Netzwerke aus den letzten Daten (für die Einstellungen). */
+    static java.util.List<String> mcNetze(Context c) {
+        java.util.List<String> l = new java.util.ArrayList<>();
+        JSONArray a = data(c).optJSONArray("mc");
+        if (a != null) for (int i = 0; i < a.length(); i++) if (a.optJSONObject(i) != null) l.add(a.optJSONObject(i).optString("name"));
+        return l;
+    }
+
     static String[] buttons(Context c, int id, String kind) {
         String def = BEFEHLE.equals(kind) ? DEF_BEFEHLE : DEF_LEISTE;
         return prefs(c).getString("w" + id + "_buttons", def).split(",");
@@ -320,7 +348,7 @@ public final class Widgets {
     /** Gibt es ein Widget, das Daten vom Server braucht? */
     static boolean hasData(Context c) {
         AppWidgetManager m = AppWidgetManager.getInstance(c);
-        for (Class<?> k : new Class<?>[]{Wetter.class, Termine.class, Aufgaben.class, Server.class, Antwort.class})
+        for (Class<?> k : new Class<?>[]{Wetter.class, Termine.class, Aufgaben.class, Server.class, Antwort.class, Amp.class, RootServer.class, Mc.class})
             if (m.getAppWidgetIds(new ComponentName(c, k)).length > 0) return true;
         return false;
     }
@@ -365,7 +393,7 @@ public final class Widgets {
         e.apply();
     }
 
-    private static JSONObject data(Context c) {
+    static JSONObject data(Context c) {
         try { return new JSONObject(prefs(c).getString("data", "{}")); } catch (Exception e) { return new JSONObject(); }
     }
 
@@ -595,6 +623,7 @@ public final class Widgets {
                 v.setOnClickPendingIntent(R.id.w_click, open(c, amp ? "w_amp" : "w_rootsrv", "/?run=" + (amp ? "amp" : "rootsrv")));
                 return v;
             }
+            case MC: return buildMc(c, id, st, d, acc);
             case ANTWORT: {
                 v = new RemoteViews(pkg, R.layout.widget_antwort);
                 frame(v, c, id);
@@ -643,6 +672,144 @@ public final class Widgets {
         b.setContentDescription(R.id.w_cell, actName(c, a));
         b.setOnClickPendingIntent(R.id.w_cell, intentFor(c, a));
         return b;
+    }
+
+    private static final int[][] MROWS = {{R.id.w_m0, R.id.w_m0a, R.id.w_m0b}, {R.id.w_m1, R.id.w_m1a, R.id.w_m1b}, {R.id.w_m2, R.id.w_m2a, R.id.w_m2b},
+            {R.id.w_m3, R.id.w_m3a, R.id.w_m3b}, {R.id.w_m4, R.id.w_m4a, R.id.w_m4b}, {R.id.w_m5, R.id.w_m5a, R.id.w_m5b}};
+
+    /** Minecraft-Netzwerk: Kopf (Name, x/y an, Spieler), Adresse, Fortschritt, Knöpfe, Server-Zeilen. */
+    static RemoteViews buildMc(Context c, int id, int st, JSONObject d, int acc) {
+        RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_mc);
+        frame(v, c, id);
+        JSONArray l = d.optJSONArray("mc");
+        JSONObject n = null;
+        String want = mcNetz(c, id);
+        if (l != null) for (int i = 0; i < l.length(); i++) {
+            JSONObject o = l.optJSONObject(i);
+            if (o != null && (n == null && want.isEmpty() || o.optString("name").equals(want))) n = o;
+        }
+        if (n == null && l != null && l.length() > 0) n = l.optJSONObject(0);
+        String netz = n == null ? "" : n.optString("name");
+        boolean pl = mcPlayers(c, id);
+        head(v, c, id, n == null ? "MINECRAFT" : netz.toUpperCase(Locale.GERMANY),
+                n == null ? "" : n.optInt("an") + "/" + n.optInt("gesamt") + " an" + (pl ? " · " + n.optInt("spieler") + " Spieler" : ""));
+        if (n != null) v.setTextColor(R.id.w_sub, n.optBoolean("ok") ? MUTED : RED);
+        // Adresse
+        int am = mcAdr(c, id);
+        String adr = n == null ? "" : am == 0 ? n.optString("adresse") : am == 1 ? n.optString("bedrock_adresse")
+                : am == 2 ? (n.optString("adresse") + (n.optString("bedrock_adresse").isEmpty() ? "" : "\nBedrock " + n.optString("bedrock_adresse"))) : "";
+        v.setViewVisibility(R.id.w_adr, adr.isEmpty() ? View.GONE : View.VISIBLE);
+        v.setTextViewText(R.id.w_adr, adr);
+        // Fortschritt (Anlegen, Starten …)
+        JSONObject job = d.optJSONObject("mc_job");
+        String jt = job == null ? "" : "⏳ " + job.optString("titel") + " · " + job.optInt("prozent") + " %";
+        v.setViewVisibility(R.id.w_job, jt.isEmpty() ? View.GONE : View.VISIBLE);
+        v.setTextViewText(R.id.w_job, jt);
+        // Knöpfe
+        boolean btn = mcButtons(c, id) && n != null;
+        v.setViewVisibility(R.id.w_mbar, btn ? View.VISIBLE : View.GONE);
+        if (btn) {
+            int[] b = {R.id.w_mb0, R.id.w_mb1, R.id.w_mb2};
+            String[] a = {"start", "stop", "neustart"};
+            for (int i = 0; i < 3; i++) {
+                v.setOnClickPendingIntent(b[i], mcIntent(c, id, a[i], netz, ""));
+                v.setTextColor(b[i], i == 0 ? acc : TEXT);
+            }
+            v.setOnClickPendingIntent(R.id.w_mb3, open(c, "w_mcwin", "/?run=mcn"));
+        }
+        // Server-Zeilen
+        JSONArray sv = n == null ? null : n.optJSONArray("server");
+        java.util.List<JSONObject> rows = new java.util.ArrayList<>();
+        if (sv != null) for (int i = 0; i < sv.length(); i++) {
+            JSONObject o = sv.optJSONObject(i);
+            if (o == null) continue;
+            if (!mcProxy(c, id) && "proxy".equals(o.optString("rolle"))) continue;
+            if (mcOnlyOff(c, id) && o.optBoolean("ok")) continue;
+            rows.add(o);
+        }
+        int max = Math.min(count(c, id) + 1, MROWS.length);
+        for (int i = 0; i < MROWS.length; i++) {
+            JSONObject o = i < rows.size() && i < max ? rows.get(i) : null;
+            if (o == null) { v.setViewVisibility(MROWS[i][0], View.GONE); continue; }
+            v.setViewVisibility(MROWS[i][0], View.VISIBLE);
+            boolean ok = o.optBoolean("ok");
+            v.setTextViewText(MROWS[i][1], "● " + o.optString("name"));
+            v.setTextColor(MROWS[i][1], ok ? acc : RED);
+            String r = o.optString("rolle"), role = "proxy".equals(r) ? "Proxy" : "hub".equals(r) ? "Hub" : "Spiel";
+            v.setTextViewText(MROWS[i][2], role + (pl && !o.isNull("spieler") ? " · " + o.optInt("spieler") : "") + (ok ? "" : " · aus"));
+            if (mcRow(c, id) == 1) v.setOnClickPendingIntent(MROWS[i][0], mcIntent(c, id, ok ? "server_stop" : "server_start", netz, o.optString("name")));
+        }
+        String empty = "";
+        if (n == null) {
+            if (d.length() == 0) empty = stateText(c, st);
+            else if (d.has("mc_err")) empty = d.optString("mc_err");
+            else empty = "Noch kein Minecraft-Netzwerk. Sag: „Jarvis, bau mir ein Minecraft-Netzwerk.“";
+        } else if (rows.isEmpty()) empty = mcOnlyOff(c, id) ? "Alle Server laufen." : "Keine Server.";
+        v.setViewVisibility(R.id.w_empty, empty.isEmpty() ? View.GONE : View.VISIBLE);
+        v.setTextViewText(R.id.w_empty, empty);
+        int tap = mcTap(c, id);
+        v.setOnClickPendingIntent(R.id.w_click, tap == 1 ? open(c, "w_mck", "/?solo=k_mcn") : tap == 2 ? recheck(c) : open(c, "w_mcwin", "/?run=mcn"));
+        return v;
+    }
+
+    static PendingIntent mcIntent(Context c, int id, String aktion, String netz, String server) {
+        Intent i = new Intent(c, McAction.class).setAction("de.devsven.jarvis.MC")
+                .setData(Uri.parse("jarvis-mc://" + id + "/" + aktion + "/" + Uri.encode(server)))
+                .putExtra("id", id).putExtra("aktion", aktion).putExtra("netz", netz).putExtra("server", server);
+        return PendingIntent.getBroadcast(c, 2000 + Math.abs((id + aktion + server).hashCode() % 5000), i, FLAGS);
+    }
+
+    /** Knopf im Minecraft-Widget: POST /j/amp/mcnetz im Hintergrund, Ergebnis als kurze Meldung, danach neu laden. */
+    public static class McAction extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            Context app = c.getApplicationContext();
+            int id = i.getIntExtra("id", 0);
+            String a = i.getStringExtra("aktion"), netz = i.getStringExtra("netz"), server = i.getStringExtra("server");
+            if (a == null) return;
+            String key = a + "|" + server;
+            boolean risky = a.endsWith("stop") || a.endsWith("neustart");
+            if (risky && mcConfirm(app, id)) {
+                SharedPreferences p = prefs(app);
+                boolean armed = key.equals(p.getString("w" + id + "_mc_arm", "")) && System.currentTimeMillis() - p.getLong("w" + id + "_mc_arm_t", 0) < 6000;
+                if (!armed) {
+                    p.edit().putString("w" + id + "_mc_arm", key).putLong("w" + id + "_mc_arm_t", System.currentTimeMillis()).apply();
+                    String wer = server == null || server.isEmpty() ? "Netzwerk" : server;
+                    android.widget.Toast.makeText(app, "Nochmal tippen: " + wer + (a.endsWith("stop") ? " stoppen" : " neu starten"),
+                            android.widget.Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                p.edit().remove("w" + id + "_mc_arm").apply();
+            }
+            android.widget.Toast.makeText(app, "Minecraft: " + (a.endsWith("start") ? "starte" : a.endsWith("stop") ? "stoppe" : "starte neu") + " …",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            PendingResult pr = goAsync();
+            new Thread(() -> {
+                String msg;
+                try {
+                    JSONObject body = new JSONObject().put("aktion", a).put("netz", netz == null ? "" : netz);
+                    if (server != null && !server.isEmpty()) body.put("server", server);
+                    Net.Result r = Net.json(app, "/j/amp/mcnetz", body.toString(), 20000);
+                    int st = stateOf(r);
+                    save(app, st);
+                    if (st != 0) msg = st == 2 ? "Bitte in der Jarvis-App anmelden." : "Jarvis antwortet nicht (Fehler " + r.code + ").";
+                    else {
+                        JSONObject j = new JSONObject(r.body);
+                        msg = j.has("fehler") ? j.optString("fehler") : j.optString("meldung", "Erledigt.");
+                    }
+                } catch (Exception e) {
+                    save(app, 1);
+                    msg = "Keine Verbindung zum Jarvis-Server.";
+                }
+                final String m = msg;
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                        android.widget.Toast.makeText(app, m, android.widget.Toast.LENGTH_LONG).show());
+                try { Thread.sleep(4000); } catch (InterruptedException ignored) {}
+                fetch(app);
+                draw(app);
+                pr.finish();
+            }).start();
+        }
     }
 
     private static final int[][] ROWS = {{R.id.w_r0, R.id.w_r0a, R.id.w_r0b}, {R.id.w_r1, R.id.w_r1a, R.id.w_r1b},

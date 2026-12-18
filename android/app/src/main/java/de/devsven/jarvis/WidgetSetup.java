@@ -40,6 +40,10 @@ public class WidgetSetup extends Activity {
     private LinearLayout slotGrid;
     private final EditText[] cmdText = new EditText[Widgets.CMDS], cmdName = new EditText[Widgets.CMDS];
     private int interval;
+    // Minecraft-Widget
+    private boolean mcBtns, mcProxy, mcPlayers, mcConfirm, mcOff;
+    private int mcAdr, mcTap, mcRow;
+    private String mcNetz = "";
 
     private int dp(float v) { return (int) Hud.dp(this, v); }
 
@@ -62,6 +66,9 @@ public class WidgetSetup extends Activity {
             count = Widgets.count(this, id);
             tap = Widgets.tap(this, id);
             slots.addAll(Arrays.asList(Widgets.buttons(this, id, kind)));
+            mcBtns = Widgets.mcButtons(this, id); mcProxy = Widgets.mcProxy(this, id); mcPlayers = Widgets.mcPlayers(this, id);
+            mcConfirm = Widgets.mcConfirm(this, id); mcOff = Widgets.mcOnlyOff(this, id); mcAdr = Widgets.mcAdr(this, id);
+            mcTap = Widgets.mcTap(this, id); mcRow = Widgets.mcRow(this, id); mcNetz = Widgets.mcNetz(this, id);
         }
         interval = Widgets.interval(this);
 
@@ -95,11 +102,12 @@ public class WidgetSetup extends Activity {
             chips(new String[]{"An", "Aus"}, title ? 0 : 1, i -> title = i == 0);
             section("Rand");
             chips(new String[]{"An", "Aus"}, border ? 0 : 1, i -> border = i == 0);
-            if (kind.equals(Widgets.TERMINE) || kind.equals(Widgets.AUFGABEN) || kind.equals(Widgets.AMP) || kind.equals(Widgets.ROOTSRV)) {
-                section("Einträge");
+            if (kind.equals(Widgets.TERMINE) || kind.equals(Widgets.AUFGABEN) || kind.equals(Widgets.AMP) || kind.equals(Widgets.ROOTSRV) || kind.equals(Widgets.MC)) {
+                section(kind.equals(Widgets.MC) ? "Server-Zeilen" : "Einträge");
                 String[] n = {"2", "3", "4", "5"};
                 chips(n, Math.max(0, Math.min(3, count - 2)), i -> count = i + 2);
             }
+            if (kind.equals(Widgets.MC)) mcSettings();
             if (kind.equals(Widgets.KLEIN) || kind.equals(Widgets.BEFEHLE)) {
                 section(kind.equals(Widgets.BEFEHLE) ? "Jarvis-Kern antippen" : "Beim Tippen");
                 String[] ids = new String[Widgets.ACTS.length];
@@ -159,7 +167,7 @@ public class WidgetSetup extends Activity {
 
     private static boolean isData(String k) {
         return k.equals(Widgets.WETTER) || k.equals(Widgets.TERMINE) || k.equals(Widgets.AUFGABEN) || k.equals(Widgets.SERVER) || k.equals(Widgets.ANTWORT)
-                || k.equals(Widgets.AMP) || k.equals(Widgets.ROOTSRV);
+                || k.equals(Widgets.AMP) || k.equals(Widgets.ROOTSRV) || k.equals(Widgets.MC);
     }
 
     private static String name(String k) {
@@ -174,6 +182,7 @@ public class WidgetSetup extends Activity {
             case Widgets.ANTWORT: return "Antwort";
             case Widgets.AMP: return "AMP-Instanzen";
             case Widgets.ROOTSRV: return "Root-Server";
+            case Widgets.MC: return "Minecraft-Netzwerk";
             default: return k;
         }
     }
@@ -186,6 +195,10 @@ public class WidgetSetup extends Activity {
                     .putInt(w + "count", count).putString(w + "tap", tap == null ? "mic" : tap);
             if (colorSet) e.putInt(w + "color", color); else e.remove(w + "color");
             if (!slots.isEmpty()) e.putString(w + "buttons", String.join(",", slots));
+            if (kind.equals(Widgets.MC))
+                e.putBoolean(w + "mc_btns", mcBtns).putBoolean(w + "mc_proxy", mcProxy).putBoolean(w + "mc_players", mcPlayers)
+                        .putBoolean(w + "mc_confirm", mcConfirm).putBoolean(w + "mc_off", mcOff).putInt(w + "mc_adr", mcAdr)
+                        .putInt(w + "mc_tap", mcTap).putInt(w + "mc_row", mcRow).putString(w + "mc_netz", mcNetz);
         }
         for (int i = 0; i < Widgets.CMDS; i++) {
             if (cmdText[i] == null) continue;
@@ -199,6 +212,36 @@ public class WidgetSetup extends Activity {
         if (id != AppWidgetManager.INVALID_APPWIDGET_ID)
             setResult(RESULT_OK, new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id));
         finish();
+    }
+
+    /** Eigene Einstellungen des Minecraft-Widgets. */
+    private void mcSettings() {
+        List<String> nets = Widgets.mcNetze(this);
+        if (nets.size() > 1) {
+            section("Netzwerk");
+            String[] n = new String[nets.size() + 1];
+            n[0] = "Das erste";
+            int sel = 0;
+            for (int i = 0; i < nets.size(); i++) { n[i + 1] = nets.get(i); if (nets.get(i).equals(mcNetz)) sel = i + 1; }
+            chips(n, sel, i -> mcNetz = i == 0 ? "" : nets.get(i - 1));
+        }
+        section("Knöpfe Start · Stopp · Neustart · Öffnen");
+        chips(new String[]{"An", "Aus"}, mcBtns ? 0 : 1, i -> mcBtns = i == 0);
+        section("Stopp und Neustart");
+        chips(new String[]{"Zweimal tippen", "Sofort"}, mcConfirm ? 0 : 1, i -> mcConfirm = i == 0);
+        col.addView(text("„Zweimal tippen“ schützt vor versehentlichem Stoppen: Der erste Tipp fragt nur nach.", 12, Hud.MUTED));
+        section("Adresse");
+        chips(new String[]{"Java", "Bedrock", "Beide", "Aus"}, mcAdr, i -> mcAdr = i);
+        section("Proxy in der Liste");
+        chips(new String[]{"An", "Aus"}, mcProxy ? 0 : 1, i -> mcProxy = i == 0);
+        section("Spieler zeigen");
+        chips(new String[]{"An", "Aus"}, mcPlayers ? 0 : 1, i -> mcPlayers = i == 0);
+        section("Welche Server");
+        chips(new String[]{"Alle", "Nur ausgeschaltete"}, mcOff ? 1 : 0, i -> mcOff = i == 1);
+        section("Widget antippen");
+        chips(new String[]{"Netzwerk-Fenster", "Kachel groß", "Neu laden"}, mcTap, i -> mcTap = i);
+        section("Server-Zeile antippen");
+        chips(new String[]{"Wie Widget", "Server starten/stoppen"}, mcRow, i -> mcRow = i);
     }
 
     // ---------- Bausteine ----------
