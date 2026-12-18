@@ -39,6 +39,11 @@ cat > /etc/udev/rules.d/51-jarvis-knoten.rules <<'EOF'
 # Jarvis-Knoten: USB-Geräte ohne root ansprechen (MediaTek-Bootrom/Preloader, Google/Fastboot/ADB)
 SUBSYSTEM=="usb", ATTR{idVendor}=="0e8d", MODE="0666"
 SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", MODE="0666"
+# Amazon Echo (z. B. Echo Spot: Fire OS, Fastboot, TWRP) und MediaTek-Seriell für firebreak
+SUBSYSTEM=="usb", ATTR{idVendor}=="1949", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0bb4", ATTR{idProduct}=="0c01", MODE="0666"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0e8d", MODE="0666"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1949", MODE="0666"
 EOF
 
 say "Benutzer $U"

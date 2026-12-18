@@ -64125,7 +64125,7 @@ def _r1_state(quick: bool = False) -> dict:
                 continue
             c2, prod = _r1_run([adb, "-s", serial, "shell", "getprop ro.product.device; getprop ro.build.fingerprint"], 10)
             # Mehrere Android-Geräte am Kabel: nur den R1 nehmen. Ist nur eins da, ist es der R1.
-            if quick or len(devs) == 1 or _re.search(r"rabbit|\br1\b|gsi_r1", prod, _re.I):
+            if quick or len(devs) == 1 or _re.search(r"rabbit|\br1\b|gsi_r1|\brook\b", prod, _re.I):
                 return {"zustand": "adb", "geraet": serial, "info": prod.replace("\n", " · ")[:160]}
     return {"zustand": "keins"}
 
@@ -64149,13 +64149,14 @@ class _R1Stop(Exception):
     pass
 
 
-def _r1_job_start(titel: str, fn) -> dict:
-    j = _r1_pc.get("job")
+def _r1_job_start(titel: str, fn, store: dict | None = None, name: str = "R1") -> dict:
+    store = _r1_pc if store is None else store
+    j = store.get("job")
     if j and not j.get("fertig"):
-        raise RuntimeError("Am R1 läuft schon ein Auftrag: " + str(j.get("titel")))
+        raise RuntimeError(f"Am {name} läuft schon ein Auftrag: " + str(j.get("titel")))
     job = {"id": _secrets.token_hex(5), "titel": titel, "t": time.time(), "fertig": False, "ok": None, "prozent": 0,
            "schritt": "Vorbereiten", "hinweis": "", "meldung": "", "log": "", "abbrechen": False, "abbrechbar": True}
-    _r1_pc["job"] = job
+    store["job"] = job
 
     def log(s, pct=None):
         s = str(s).rstrip()
@@ -64171,7 +64172,7 @@ def _r1_job_start(titel: str, fn) -> dict:
             job["prozent"] = 100
         except _R1Stop:
             job["ok"] = False
-            job["meldung"] = "Abgebrochen. Am R1 wurde noch nichts verändert." if job.get("abbrechbar") else "Abgebrochen."
+            job["meldung"] = f"Abgebrochen. Am {name} wurde noch nichts verändert." if job.get("abbrechbar") else "Abgebrochen."
         except Exception as exc:  # noqa: BLE001
             job["ok"] = False
             job["meldung"] = str(exc)[:500]
@@ -64303,12 +64304,12 @@ def _r1_unxz(job: dict, log, src: Path, dest: Path, size: int, p0: float, p1: fl
     return dest
 
 
-def _r1_tools(job: dict, log, p0: float, p1: float) -> None:
-    """mtkclient, pyserial, pyusb, adb/fastboot und (Windows) UsbDk einrichten."""
+def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True) -> None:
+    """mtkclient, pyserial, pyusb, adb/fastboot und (Windows) UsbDk einrichten (mtk=False: ohne mtkclient, z. B. Echo Spot)."""
     c = _r1_check()
     if c["hinderung"]:
         raise RuntimeError(c["hinderung"])
-    if not _r1_mtk_ok():
+    if mtk and not _r1_mtk_ok():
         log("Installiere mtkclient (MediaTek-Werkzeug) …", p0)
         for args in (["--quiet", *R1_MTK_DEPS], ["--quiet", "--no-deps", R1_MTK]):
             code, out = _r1_run([_sys.executable, "-m", "pip", "install", *args], 600)
@@ -64427,26 +64428,35 @@ def _r1_prefs_xml(url: str, pin: str) -> str:
             f"    <string name=\"url\">{_x(url)}</string>\n    <string name=\"pin\">{_x(pin)}</string>\n</map>\n")
 
 
-def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float) -> str:
-    """Aus dem frischen Android die Jarvis-Firmware machen: App, Start, Assistent, WLAN, Sprache, Server, Anmeldung."""
-    _r1_step(job, log, "Warte auf den ersten Start", p0, "Der R1 startet zum ersten Mal neu (dauert 2–4 Minuten). Kabel stecken lassen.")
-    st = _r1_wait(job, log, "adb", 600, "Der R1 meldet sich nach dem Neustart nicht per USB. Steht etwas auf dem Bildschirm? "
-                                        "Sonst: abziehen, 10 s Seitentaste halten, wieder einstecken und „Jarvis einrichten“ wählen.")
+def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1") -> str:
+    """Aus dem frischen Android die Jarvis-Firmware machen: App, Start, Assistent, WLAN, Sprache, Server, Anmeldung.
+    art: "r1" (Rabbit R1) oder "spot" (Echo Spot mit LineageOS 18.1)."""
+    spot = art == "spot"
+    nm = "Spot" if spot else "R1"
+    _r1_step(job, log, "Warte auf den ersten Start", p0, "Der Spot startet zum ersten Mal mit LineageOS (dauert 3–6 Minuten). Kabel stecken lassen."
+             if spot else "Der R1 startet zum ersten Mal neu (dauert 2–4 Minuten). Kabel stecken lassen.")
+    st = _r1_wait(job, log, "adb", 900 if spot else 600, (
+        "Der Spot meldet sich nach dem Neustart nicht per USB. Steht etwas auf dem Bildschirm? Sonst: Strom kurz ab, wieder an "
+        "und „Nur Jarvis einrichten“ wählen.") if spot else (
+        "Der R1 meldet sich nach dem Neustart nicht per USB. Steht etwas auf dem Bildschirm? "
+        "Sonst: abziehen, 10 s Seitentaste halten, wieder einstecken und „Jarvis einrichten“ wählen."))
     if st.get("geraet"):
-        os.environ["ANDROID_SERIAL"] = st["geraet"]  # alle weiteren adb-Befehle nur an den R1 (falls noch ein Handy steckt)
+        os.environ["ANDROID_SERIAL"] = st["geraet"]  # alle weiteren adb-Befehle nur an dieses Gerät (falls noch ein Handy steckt)
     if st["zustand"] == "adb_gesperrt":
-        job["hinweis"] = "Am R1-Bildschirm „USB-Debugging zulassen“ bestätigen (Haken bei „Immer zulassen“, dann OK)."
-        st = _r1_wait(job, log, "adb", 300, "USB-Debugging wurde am R1 nicht zugelassen.")
+        job["hinweis"] = f"Am {nm}-Bildschirm „USB-Debugging zulassen“ bestätigen (Haken bei „Immer zulassen“, dann OK)."
+        st = _r1_wait(job, log, "adb", 300, f"USB-Debugging wurde am {nm} nicht zugelassen.")
         job["hinweis"] = ""
     for _ in range(90):
         if _r1_sh("getprop sys.boot_completed", 15).strip() == "1":
             break
         time.sleep(3)
     _r1_step(job, log, "Jarvis-Firmware einrichten", p0 + (p1 - p0) * 0.2)
+    if spot:  # LineageOS-Image für Echo-Geräte: adb root ist ab Werk aus und wird über echo_service freigegeben
+        log("echo_service: " + _r1_sh("echo_service adb root on", 20)[-120:])
     code, out = _r1_adb("root", timeout=30)
     log("adb root: " + out[-120:])
     time.sleep(4)
-    _r1_wait(job, log, "adb", 60, "Der R1 hat sich nach „adb root“ nicht wieder gemeldet.")
+    _r1_wait(job, log, "adb", 60, f"Der {nm} hat sich nach „adb root“ nicht wieder gemeldet.")
     root = _r1_sh("id -u", 15).strip() == "0"
     cmds = [
         "settings put global device_provisioned 1", "settings put secure user_setup_complete 1",
@@ -64457,6 +64467,14 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float) -> str:
     ]
     if root:
         cmds += ["setprop persist.sys.locale de-DE", "setprop persist.sys.timezone " + _r1_q(a.get("zeitzone") or "Europe/Berlin")]
+        if spot:  # Das Image würde sonst beim ersten WLAN die Kiosk-App eines anderen Projekts als Geräte-Besitzer installieren
+            cmds += ["setprop persist.echo.ks_install 0"]
+    elif spot:
+        log("Hinweis: kein root auf dem Spot, die Kiosk-App des Images wird evtl. beim ersten WLAN nachinstalliert.")
+    if spot:
+        # Mute lang (falls als Ein/Aus-Taste gemeldet) = Sprachassistent statt Ausschalt-Menü (Android 11: 5 = Assistent, sonst wirkungslos)
+        cmds += ["settings put system accelerometer_rotation 0", "settings put system screen_off_timeout 600000",
+                 "settings put global power_button_long_press 5"]
     for c in cmds:
         log(f"· {c.split(' ', 3)[-1][:70]} {_r1_sh(c, 20)[-80:]}")
     ssid, pw = str(a.get("ssid") or ""), str(a.get("passwort") or "")
@@ -64496,11 +64514,14 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float) -> str:
                        f"chown -R {uid}:{uid} {d}/shared_prefs && chmod 660 {d}/shared_prefs/jarvis.xml && restorecon -R {d}/shared_prefs && echo OK", 20)
             verbunden = r.strip().endswith("OK")
             log("Server-Adresse eingetragen." if verbunden else "Server-Adresse eintragen ging nicht: " + r[-120:])
-    path = f"/login?einmal={a['einmal']}" if a.get("einmal") and verbunden else "/"
+    path = f"/login?einmal={a['einmal']}" if a.get("einmal") and verbunden else ("/?rund=1" if spot else "/")
     log("Start: " + _r1_sh(f"am start -n {R1_PKG}/.MainActivity --es path {_r1_q(path)}", 20)[-120:])
     if not verbunden:
-        job["hinweis"] = f"Am R1 einmal die Jarvis-Adresse eingeben: {url}" + (f" (Fingerabdruck {fp[:16]}…)" if fp else "")
+        job["hinweis"] = f"Am {nm} einmal die Jarvis-Adresse eingeben: {url}" + (f" (Fingerabdruck {fp[:16]}…)" if fp else "")
         time.sleep(3)
+    if spot:
+        return "Fertig: Der Echo Spot startet jetzt direkt in Jarvis (runde Ansicht). Mute-Taste lange drücken = mit Jarvis sprechen." + (
+            "" if verbunden else " Die Jarvis-Adresse muss einmal am Spot eingegeben werden.") + ("" if ssid else " WLAN bitte am Spot einrichten (am PC war keins zu finden).")
     return "Fertig: Der R1 startet jetzt direkt in Jarvis. Seitentaste lange drücken = mit Jarvis sprechen, Rad = lauter/leiser." + (
         "" if verbunden else " Die Jarvis-Adresse muss einmal am R1 eingegeben werden.") + ("" if ssid else " WLAN bitte am R1 einrichten (am PC war keins zu finden).")
 
@@ -64923,6 +64944,890 @@ async def _t_r1_fenster(a, ctx):
 
 
 _CLIENT_KEYS = (*_CLIENT_KEYS, "r1")
+
+
+# ==================== Amazon Echo Spot (1. Gen., 2017, „rook“) zum Jarvis-Gerät machen (USB am PC oder Jarvis-Knoten) ====================
+# Der Spot ist innen ein Android-Gerät (MediaTek MT8163, 2 GB RAM, rundes 480×480-Display, 4 Mikrofone). Fire OS 5 (Android 5.1)
+# ist zu alt für die Jarvis-App (minSdk 26), deshalb kommt LineageOS 18.1 (Android 11) drauf. Ablauf, wie ihn die Community am
+# echten Gerät erprobt hat:
+#   1. firebreak (bboe, BSD-2, PyPI, feste Version) entsperrt mit amonet-rook (R0rt1z2) und legt TWRP an. Geht auf allen
+#      Fire-OS-Ständen bis 5.5.6.9-9181 (Okt. 2026). firebreak lädt und prüft alles selbst (feste Prüfsummen).
+#   2. Optional: firebreak sichert alle Partitionen aus TWRP (Weg zurück: firebreak restore). Ohne Sicherung geht der Weg zurück
+#      über „firebreak stock“ (frisches Fire OS von Amazon, mit Alexa).
+#   3. LineageOS-18.1-Image für den Spot (lineageos-echo-kiosk-satellite, Release „rook-…“, Prüfsumme aus dem Release) per TWRP.
+#   4. Jarvis-Schicht wie beim R1 (App als Startbildschirm/Assistent, WLAN, Server, Einmal-Anmeldung), Kiosk-Installer des Images aus.
+SPOT_FB = "firebreak==1.12.0"
+SPOT_IMG_REPOS = ["jxlarrea/lineageos-echo-kiosk-satellite", "jfarcher/lineageos-echo-kiosk-satellite"]
+SPOT_IMG_FEST = {"tag": "rook-2026.11.1",
+                 "url": "https://github.com/jfarcher/lineageos-echo-kiosk-satellite/releases/download/rook-2026.11.1/"
+                        "lineageos-echo-kiosk-satellite-2026.11.1-rook.zip",
+                 "sha256": "67df20195639415d9ef4394cbdae2279d9e93a2971897ed2efb0dde53de87ce2", "groesse": 411_000_000}
+SPOT_RISIKO = ("Umflashen löscht alles auf dem Echo Spot und ersetzt Fire OS/Alexa durch LineageOS mit Jarvis. Die Garantie erlischt. "
+               "Beim Entsperren wird der Startbereich (Preloader) neu geschrieben: Bricht es genau da ab (Kabel, Strom), kann der Spot "
+               "unbrauchbar werden; meist ist er per USB zu retten, im schlimmsten Fall muss das Gehäuse auf. "
+               "Zurück zu Alexa geht jederzeit (frisches Fire OS von Amazon), mit Sicherung auch genau der alte Stand.")
+SPOT_GESTE = ("Spot vom Strom nehmen. Alle drei Tasten oben (Lauter, Leiser, Mute) gedrückt halten und den Strom wieder einstecken. "
+              "Loslassen, wenn „FASTBOOT“ auf dem Bildschirm steht. Dann das Micro-USB-Kabel (hinten unter der Abdeckung) mit dem "
+              "PC/Knoten verbinden.")
+SPOT_UDEV = """SUBSYSTEM=="usb", ATTR{idVendor}=="1949", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0bb4", ATTR{idProduct}=="0c01", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0e8d", MODE="0666"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0e8d", MODE="0666"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1949", MODE="0666"
+"""
+# Windows: Treiber wie in firebreaks Anleitung (Fastboot WinUSB, MediaTek CDC, UsbDk, libusb) – ein Administrator-Schritt
+SPOT_WIN_SETUP = r"""$ErrorActionPreference = 'Stop'
+$t = Join-Path $env:TEMP 'jarvis-spot-treiber'; New-Item -ItemType Directory -Force $t | Out-Null; Set-Location $t
+curl.exe -fso fastboot.cab https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2016/10/20940218_0ae8695c01fb84d1fdea5c9a04baf336ec5b1ba7.cab
+curl.exe -fso mtk.cab https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2016/07/20896845_fdc6bb5aa9a9bac99adf85d931d6c21d1130a96e.cab
+New-Item -ItemType Directory -Force fastboot, mtk | Out-Null
+expand -F:* fastboot.cab fastboot | Out-Null
+expand -F:* mtk.cab mtk | Out-Null
+pnputil /add-driver fastboot\tplink_winusb.inf /install | Out-Null
+pnputil /add-driver mtk\cdc-acm.inf /install | Out-Null
+Set-Content -Path (Join-Path $t 'ok.txt') -Value 'ok'
+"""
+SPOT_LIBUSB = "https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.7z"
+_spot_pc: dict = {"job": None}
+
+
+def _spot_dir() -> Path:
+    d = Path(os.environ.get("JARVIS_SPOT_DIR") or (Path.home() / ".openjarvis" / "spot"))
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _spot_fb_py() -> Path:
+    """Python der eigenen firebreak-Umgebung (braucht Python ≥ 3.12, unabhängig vom Jarvis-Python)."""
+    v = _spot_dir() / "fb"
+    return v / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _spot_fb_ok() -> bool:
+    py = _spot_fb_py()
+    return py.is_file() and _r1_run([str(py), "-c", "import firebreak"], 30)[0] == 0
+
+
+def _spot_backups() -> list[dict]:
+    out = []
+    root = _spot_dir() / "sicherung"
+    for p in sorted(root.glob("*"), reverse=True) if root.is_dir() else []:
+        try:
+            info = _json.loads((p / "jarvis-info.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        out.append({"name": p.name, "datum": info.get("datum", ""), "gb": info.get("gb", 0), "ok": bool(info.get("ok"))})
+    return out[:20]
+
+
+def _spot_state() -> dict:
+    """keins | fastboot | twrp | adb | adb_gesperrt – was am Kabel hängt (Fire OS, TWRP oder LineageOS)."""
+    adb = _r1_tool("adb")
+    if adb:
+        c, out = _r1_run([adb, "devices"], 10)
+        devs = [ln.split()[:2] for ln in out.splitlines()[1:] if len(ln.split()) >= 2 and ln.split()[1] in ("device", "unauthorized", "recovery")]
+        for serial, mode in devs:
+            if mode == "unauthorized":
+                if len(devs) == 1:
+                    return {"zustand": "adb_gesperrt", "geraet": serial}
+                continue
+            c2, prod = _r1_run([adb, "-s", serial, "shell", "getprop ro.product.device; getprop ro.product.model; getprop ro.twrp.version"], 10)
+            if len(devs) == 1 or _re.search(r"\brook\b|echo spot|aeork", prod, _re.I):
+                lines = (prod.splitlines() + ["", "", ""])[:3]
+                return {"zustand": "twrp" if mode == "recovery" or lines[2].strip() else "adb", "geraet": serial,
+                        "info": " · ".join(x for x in lines if x.strip())[:160]}
+    fb = _r1_tool("fastboot")
+    if fb:
+        c, out = _r1_run([fb, "devices"], 8)
+        if c == 0 and out.strip():
+            return {"zustand": "fastboot", "geraet": out.split()[0]}
+    return {"zustand": "keins"}
+
+
+def _spot_check() -> dict:
+    """Was dieses Gerät (PC/Knoten) für den Spot kann und ob gerade einer steckt."""
+    d = _spot_dir()
+    arch, nt = _r1_arch(), os.name == "nt"
+    hinderung = ""
+    if nt and arch != "x64":
+        hinderung = ("Dieser Windows-PC hat einen ARM-Prozessor. Den USB-Treiber (UsbDk), den das Entsperren braucht, gibt es dafür nicht. "
+                     "Bitte den Spot an einen Jarvis-Knoten (Raspberry Pi) oder einen normalen x64-PC stecken.")
+    elif _sys.platform == "darwin":
+        hinderung = "Am Mac geht das Umflashen hier noch nicht. Bitte Jarvis-Knoten (Raspberry Pi) oder einen Linux-/Windows-PC nehmen."
+    st = _spot_state()
+    j = _spot_pc["job"]
+    return {"os": "windows" if nt else _sys.platform, "arch": arch,
+            "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
+            "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
+            "firebreak": _spot_fb_ok(), "usbdk": _r1_usbdk(), "hinderung": hinderung, "zustand": st["zustand"],
+            "geraet": st.get("info") or st.get("geraet", ""), "sicherungen": _spot_backups(),
+            "job": {k: j.get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung")} if j else None}
+
+
+def _spot_udev(log) -> None:
+    """Linux: USB-Rechte für Amazon/MediaTek/Fastboot setzen (Knoten darf sudo ohne Passwort; sonst Hinweis bei Fehler)."""
+    if os.name == "nt" or _sys.platform == "darwin" or Path("/etc/udev/rules.d/51-jarvis-spot.rules").is_file():
+        return
+    if not (os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()):
+        return  # normaler Linux-PC: nichts ungefragt mit sudo; fehlen Rechte, sagt firebreak die Befehle
+    try:
+        r = _subprocess.run(["sudo", "-n", "sh", "-c", "cat > /etc/udev/rules.d/51-jarvis-spot.rules && udevadm control --reload && udevadm trigger"],
+                            input=SPOT_UDEV.encode(), capture_output=True, timeout=30)
+        code, out = r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+    except (OSError, _subprocess.TimeoutExpired) as exc:
+        code, out = 1, str(exc)
+    log("USB-Rechte (udev) eingerichtet." if code == 0 else "USB-Rechte konnten nicht automatisch gesetzt werden: " + out[-160:])
+
+
+def _spot_win_drivers(job: dict, log, p0: float, p1: float) -> None:
+    """Windows x64: UsbDk (wie beim R1), Fastboot-/MediaTek-Treiber (Administrator) und libusb-1.0.dll für firebreak."""
+    if os.name != "nt":
+        return
+    lib = _spot_dir() / "libusb"
+    dll = lib / "VS2022" / "MS64" / "dll" / "libusb-1.0.dll"
+    if not dll.is_file():
+        z = _r1_download(job, log, SPOT_LIBUSB, _spot_dir() / "libusb.7z", "", 0, p0, p0 + (p1 - p0) * 0.3)
+        lib.mkdir(exist_ok=True)
+        code, out = _r1_run(["tar", "-xf", str(z), "-C", str(lib), "VS2022/MS64/dll/libusb-1.0.dll"], 120)
+        z.unlink(missing_ok=True)
+        if not dll.is_file():
+            raise RuntimeError("libusb ließ sich nicht entpacken: " + out[-160:])
+    mark = _spot_dir() / "treiber.ok"
+    if not mark.is_file():
+        job["hinweis"] = "Am PC erscheint eine Windows-Abfrage für die USB-Treiber (Fastboot, MediaTek): bitte mit „Ja“ bestätigen."
+        ps1 = _spot_dir() / "treiber.ps1"
+        ps1.write_text(SPOT_WIN_SETUP.replace("Join-Path $t 'ok.txt'", f"'{mark}'"), encoding="utf-8")
+        _r1_run(["powershell", "-NoProfile", "-Command",
+                 f"Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','\"{ps1}\"'"], 900)
+        job["hinweis"] = ""
+        if not mark.is_file():
+            raise RuntimeError("Die USB-Treiber sind nicht installiert (Abfrage abgelehnt?). Bitte nochmal starten und „Ja“ wählen.")
+    log("Windows-Treiber bereit.", p1)
+
+
+def _spot_env() -> dict:
+    env = {**os.environ, "NO_COLOR": "1", "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+    tools = [str(Path(_r1_tool(n)).parent) for n in ("adb", "fastboot") if _r1_tool(n)]
+    if os.name == "nt":
+        tools.append(str(_spot_dir() / "libusb" / "VS2022" / "MS64" / "dll"))
+    env["PATH"] = os.pathsep.join([*dict.fromkeys(tools), env.get("PATH", "")])
+    return env
+
+
+def _spot_tools(job: dict, log, p0: float, p1: float) -> None:
+    """adb/fastboot, USB-Rechte bzw. Windows-Treiber und eine eigene firebreak-Umgebung (Python 3.12 über uv)."""
+    _r1_tools(job, log, p0, p0 + (p1 - p0) * 0.4, mtk=False)
+    _spot_udev(log)
+    _spot_win_drivers(job, log, p0 + (p1 - p0) * 0.4, p0 + (p1 - p0) * 0.6)
+    if _spot_fb_ok():
+        log("firebreak bereit.", p1)
+        return
+    log("Richte firebreak ein (eigene Python-3.12-Umgebung) …", p0 + (p1 - p0) * 0.6)
+    uv = [_esp_uv()] if _esp_uv() else []
+    if not uv:
+        err = _pip_install("uv", timeout=600)
+        if err:
+            raise RuntimeError("uv (für firebreak) ließ sich nicht installieren: " + err[-200:])
+        uv = [_sys.executable, "-m", "uv"]
+    venv = _spot_dir() / "fb"
+    for cmd, t in (([*uv, "venv", "--python", "3.12", "--python-preference", "only-managed", "--allow-existing", str(venv)], 900),
+                   ([*uv, "pip", "install", "--python", str(_spot_fb_py()), "--quiet", SPOT_FB], 900)):
+        code, out = _r1_run(cmd, t)
+        if code != 0:
+            raise RuntimeError("firebreak ließ sich nicht einrichten: " + out[-240:])
+    if not _spot_fb_ok():
+        raise RuntimeError("firebreak ist installiert, startet aber nicht.")
+    log("firebreak bereit.", p1)
+
+
+# Englische Aufforderungen von firebreak -> klare Hinweise auf Deutsch für Fenster, Sprache und Push
+_SPOT_ASK = [
+    (r"hold all three buttons|FASTBOOT mode|button gesture", SPOT_GESTE),
+    (r"short|test point", "firebreak meldet, dass der Spot keinen Startmodus zeigt. Bitte Protokoll ansehen und mich fragen, bevor du ihn öffnest."),
+    (r"[Dd]ownloads|browser", "firebreak braucht die Datei amonet-rook-v2.0.0.zip von XDA. Sie öffnet sich im Browser: herunterladen, "
+                              "Jarvis findet sie im Download-Ordner selbst."),
+    (r"[Uu]nplug|power cycle|[Pp]lug .* back", "Spot kurz vom Strom nehmen und wieder einstecken (USB-Kabel stecken lassen)."),
+    (r"[Aa]llow|authori[sz]e|RSA", "Am Spot-Bildschirm „USB-Debugging zulassen“ bestätigen (Haken bei „Immer zulassen“, dann OK)."),
+]
+
+
+def _spot_fb(job: dict, log, args: list[str], p0: float, p1: float, timeout: float = 5400, fehler: str = "firebreak") -> str:
+    """firebreak laufen lassen (nicht interaktiv: --force), Aufforderungen als Hinweis, Ausgabe ins Protokoll."""
+    cmd = [str(_spot_fb_py()), "-m", "firebreak", *args, "--force", "--no-update-check", "--device", "rook"]
+    log("$ firebreak " + " ".join(args))
+    p = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, stdin=_subprocess.DEVNULL, cwd=str(_spot_dir()),
+                          creationflags=_r1_nw(), env=_spot_env())
+    import queue as _queue  # noqa: PLC0415
+    q: _queue.Queue = _queue.Queue()
+
+    def pump():
+        buf = b""
+        while ch := (p.stdout.read1(4096) if hasattr(p.stdout, "read1") else p.stdout.read(256)):
+            buf += ch
+            *lines, buf = _re.split(rb"[\r\n]", buf)
+            for ln in lines:
+                q.put(ln)
+        if buf:
+            q.put(buf)
+        q.put(None)
+    threading.Thread(target=pump, daemon=True).start()
+    t0, tail, steps = time.time(), [], 0
+    while True:
+        if job.get("abbrechen") and job.get("abbrechbar"):
+            p.kill()
+            raise _R1Stop()
+        if time.time() - t0 > timeout:
+            p.kill()
+            raise RuntimeError(fehler + " hängt (Zeitüberschreitung).")
+        try:
+            ln = q.get(timeout=1)
+        except _queue.Empty:
+            continue
+        if ln is None:
+            break
+        s = ln.decode("utf-8", "replace").strip()
+        if not s:
+            continue
+        tail = (tail + [s])[-30:]
+        for pat, hint in _SPOT_ASK:
+            if _re.search(pat, s):
+                job["hinweis"] = hint
+                break
+        else:
+            if job.get("hinweis") and _re.search(r"^(✓|OK|passed|verified|\[\d+/\d+\])|reached|found|wrote|written", s, _re.I):
+                job["hinweis"] = ""
+        m = _re.search(r"(\d{1,3}(?:\.\d+)?)\s?%", s)
+        m2 = _re.search(r"\[(\d{1,3})/(\d{1,3})\]", s)
+        if m2:
+            steps = int(m2.group(1)) / max(1, int(m2.group(2)))
+        frac = steps if m2 else (float(m.group(1)) / 100 if m else -1)
+        log(s[:300], p0 + (p1 - p0) * frac if 0 <= frac <= 1 else None)
+    code = p.wait(timeout=30)
+    job["hinweis"] = ""
+    if code != 0:
+        raise RuntimeError(f"{fehler}: " + (tail[-1][:240] if tail else f"Code {code}"))
+    return "\n".join(tail)
+
+
+def _spot_wait(job: dict, want: tuple, timeout: float, fehler: str) -> dict:
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if job.get("abbrechen") and job.get("abbrechbar"):
+            raise _R1Stop()
+        st = _spot_state()
+        if st["zustand"] in want:
+            return st
+        time.sleep(2)
+    raise RuntimeError(fehler)
+
+
+def _spot_image(job: dict, log, p0: float, p1: float) -> Path:
+    """Neuestes LineageOS-18.1-Image für den Spot (Release „rook-…“), Prüfsumme aus dem Release; sonst das fest hinterlegte."""
+    pick = None
+    for repo in SPOT_IMG_REPOS:
+        try:
+            req = _urlreq.Request(f"https://api.github.com/repos/{repo}/releases?per_page=30",
+                                  headers={"User-Agent": "Jarvis", "Accept": "application/vnd.github+json"})
+            with _urlreq.urlopen(req, timeout=30) as r:  # noqa: S310 - feste https-Adresse
+                rels = _json.loads(r.read().decode("utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            log(f"{repo}: Releases nicht lesbar ({type(exc).__name__}).")
+            continue
+        for rel in rels:
+            if not str(rel.get("tag_name", "")).startswith("rook-") or rel.get("draft") or rel.get("prerelease"):
+                continue
+            assets = {a.get("name", ""): a for a in rel.get("assets") or []}
+            z = next((a for n, a in assets.items() if n.endswith("-rook.zip")), None)
+            s = assets.get((z or {}).get("name", "") + ".sha256")
+            if not (z and s):
+                continue
+            try:
+                with _urlreq.urlopen(_urlreq.Request(s["browser_download_url"], headers={"User-Agent": "Jarvis"}), timeout=30) as r:  # noqa: S310
+                    sha = r.read().decode("ascii", "replace").split()[0].lower()
+            except Exception:  # noqa: BLE001
+                continue
+            if _re.fullmatch(r"[0-9a-f]{64}", sha):
+                pick = {"tag": rel["tag_name"], "url": z["browser_download_url"], "sha256": sha, "groesse": int(z.get("size") or 0)}
+                break
+        if pick:
+            break
+    pick = pick or SPOT_IMG_FEST
+    log(f"LineageOS für den Spot: {pick['tag']}")
+    dest = _spot_dir() / "image" / (pick["tag"] + ".zip")
+    for old in (dest.parent.glob("*.zip") if dest.parent.is_dir() else []):
+        if old != dest:
+            old.unlink(missing_ok=True)
+    return _r1_download(job, log, pick["url"], dest, pick["sha256"], pick["groesse"], p0, p1)
+
+
+def _spot_twrp(job: dict, log, p0: float, p1: float) -> dict:
+    """Spot in TWRP bringen (firebreak twrp schreibt nichts) und warten, bis adb im Recovery antwortet."""
+    if _spot_state()["zustand"] != "twrp":
+        _spot_fb(job, log, ["twrp"], p0, p1, timeout=900, fehler="TWRP starten")
+    st = _spot_wait(job, ("twrp",), 240, "Der Spot meldet sich nicht im TWRP (Recovery). Strom kurz ab und nochmal starten.")
+    if st.get("geraet"):
+        os.environ["ANDROID_SERIAL"] = st["geraet"]
+    return st
+
+
+def _spot_lineage(job: dict, log, img: Path, p0: float, p1: float) -> None:
+    """LineageOS aus TWRP aufspielen (Daten neu), Jarvis-Rechner als adb-Schlüssel eintragen, neu starten."""
+    sh = lambda c, t=120: _r1_sh(c, t)  # noqa: E731
+    ver = sh("getprop ro.twrp.version", 20).strip()
+    log("TWRP " + (ver or "?"))
+    for c in ("twrp wipe cache", "twrp wipe data"):
+        log(f"· {c}: {sh(c, 300)[-120:]}")
+    code, out = _r1_adb("push", str(img), "/sdcard/update.zip", timeout=1800)
+    log("adb push: " + out[-160:], p0 + (p1 - p0) * 0.4)
+    if code != 0:
+        raise RuntimeError("Das Image ließ sich nicht auf den Spot kopieren: " + out[-200:])
+    out = sh("twrp install /sdcard/update.zip", 1800)
+    log(out[-1200:], p0 + (p1 - p0) * 0.9)
+    if _re.search(r"\b(error|failed|fehler)\b", out, _re.I) and not _re.search(r"successful|done|erfolgreich", out, _re.I):
+        raise RuntimeError("TWRP konnte LineageOS nicht installieren: " + out.strip().splitlines()[-1][:200] if out.strip() else "unbekannt")
+    sh("rm -f /sdcard/update.zip", 30)
+    pub = Path.home() / ".android" / "adbkey.pub"
+    if pub.is_file():  # Spart das „USB-Debugging zulassen“ am runden Bildschirm (sonst fragt der Spot einmal)
+        enc = base64.b64encode(pub.read_bytes()).decode()
+        r = sh(f"mkdir -p /data/misc/adb && echo {enc} | base64 -d >> /data/misc/adb/adb_keys && chown 1000:2000 /data/misc/adb/adb_keys "
+               "&& chmod 640 /data/misc/adb/adb_keys && echo OK", 30)
+        log("adb-Schlüssel dieses Geräts eingetragen." if r.strip().endswith("OK") else "adb-Schlüssel eintragen ging nicht (Spot fragt einmal).")
+    _r1_adb("reboot", timeout=30)
+    log("LineageOS ist drauf, der Spot startet neu.", p1)
+
+
+def _spot_flash(job: dict, log, a: dict) -> str:
+    os.environ.pop("ANDROID_SERIAL", None)
+    d = _spot_dir()
+    backup = bool(a.get("sicherung"))
+    _r1_step(job, log, "Werkzeuge vorbereiten", 1)
+    _spot_tools(job, log, 1, 8)
+    need = 4.0 + (9 if backup else 0)
+    if _r1_free_gb(d) < need:
+        raise RuntimeError(f"Zu wenig Platz in {d}: {_r1_free_gb(d)} GB frei, gebraucht werden etwa {round(need)} GB"
+                           + (" (davon ~9 GB für die Sicherung)." if backup else "."))
+    _r1_step(job, log, "LineageOS laden und prüfen", 8)
+    img = _spot_image(job, log, 8, 18)
+    st = _spot_state()["zustand"]
+    if st == "twrp":
+        log("Der Spot ist schon entsperrt (TWRP läuft).", 50)
+    else:
+        _r1_step(job, log, "Entsperren (amonet-rook)", 19, SPOT_GESTE if st == "keins" else "")
+        job["abbrechbar"] = False  # firebreak schreibt den Startbereich: ab hier nicht mehr abbrechen
+        _spot_fb(job, log, ["unlock"], 19, 50, timeout=3 * 3600, fehler="Entsperren")
+    bdir = None
+    if backup:
+        _r1_step(job, log, "Komplette Sicherung", 51)
+        _spot_twrp(job, log, 51, 52)
+        bdir = d / "sicherung" / time.strftime("%Y-%m-%d_%H%M%S")
+        bdir.parent.mkdir(parents=True, exist_ok=True)
+        _spot_fb(job, log, ["backup", str(bdir)], 52, 68, timeout=3 * 3600, fehler="Sicherung")
+        gb = round(sum(f.stat().st_size for f in bdir.rglob("*") if f.is_file()) / 1e9, 1)
+        (bdir / "jarvis-info.json").write_text(_json.dumps({"datum": time.strftime("%d.%m.%Y %H:%M"), "gb": gb, "ok": True}), encoding="utf-8")
+        log(f"Sicherung fertig: {gb} GB in {bdir}", 69)
+    _r1_step(job, log, "In TWRP starten", 70)
+    _spot_twrp(job, log, 70, 72)
+    _r1_step(job, log, "LineageOS aufspielen", 72, "Kabel und Strom stecken lassen, bis der Spot neu startet.")
+    _spot_lineage(job, log, img, 72, 84)
+    job["hinweis"] = ""
+    msg = _r1_einrichten(job, log, a, 85, 99, art="spot")
+    if bdir:
+        msg += f" Die Sicherung liegt auf {'diesem Knoten' if _spot_check()['knoten'] else 'diesem PC'} unter {bdir}."
+    return msg
+
+
+def _spot_restore(job: dict, log, a: dict) -> str:
+    """Zurück zu Fire OS/Alexa: aus der Sicherung (genau der alte Stand) oder frisch von Amazon (firebreak stock)."""
+    name = str(a.get("sicherung") or "")
+    if name and not _re.match(r"^[0-9A-Za-z_-]{1,40}$", name):
+        raise RuntimeError("Ungültiger Name der Sicherung.")
+    os.environ.pop("ANDROID_SERIAL", None)
+    _r1_step(job, log, "Werkzeuge vorbereiten", 1)
+    _spot_tools(job, log, 1, 8)
+    if _spot_state()["zustand"] == "adb":
+        _r1_adb("reboot", "recovery", timeout=30)
+    job["abbrechbar"] = False
+    if name:
+        bdir = _spot_dir() / "sicherung" / name
+        if not (bdir / "jarvis-info.json").is_file():
+            raise RuntimeError("Diese Sicherung gibt es auf diesem Gerät nicht.")
+        _r1_step(job, log, "Sicherung zurückschreiben", 10, "Spot am Strom und per USB verbunden lassen.")
+        _spot_fb(job, log, ["restore", str(bdir)], 10, 98, timeout=4 * 3600, fehler="Wiederherstellen")
+        return "Der alte Stand ist zurück (Fire OS mit Alexa). Der Spot startet neu."
+    _r1_step(job, log, "Fire OS von Amazon aufspielen", 10, "Spot am Strom und per USB verbunden lassen.")
+    _spot_fb(job, log, ["stock"], 10, 98, timeout=4 * 3600, fehler="Fire OS aufspielen")
+    return "Fire OS mit Alexa ist wieder drauf (frisch, wie neu). Der Spot startet neu und will eingerichtet werden."
+
+
+def _spot_pc_do(action: str, a: dict) -> dict:
+    if action == "spot_check":
+        return _spot_check()
+    if action == "spot_flash":
+        return _r1_job_start("Echo Spot zum Jarvis-Gerät machen", lambda j, log: _spot_flash(j, log, a), _spot_pc, "Spot")
+    if action == "spot_einrichten":  # nur Jarvis-Schicht (Spot läuft schon mit LineageOS)
+        return _r1_job_start("Jarvis auf dem Spot einrichten", lambda j, log: (_r1_tools(j, log, 1, 10, mtk=False),
+                                                                              _r1_einrichten(j, log, a, 10, 99, art="spot"))[1], _spot_pc, "Spot")
+    if action == "spot_restore":
+        return _r1_job_start("Echo Spot auf Alexa zurücksetzen", lambda j, log: _spot_restore(j, log, a), _spot_pc, "Spot")
+    if action == "spot_job":
+        j = _spot_pc.get("job")
+        return {k: v for k, v in j.items()} if j else {"fehler": "Kein Auftrag"}
+    if action == "spot_cancel":
+        j = _spot_pc.get("job")
+        if not j or j.get("fertig"):
+            return {"meldung": "Es läuft nichts."}
+        if not j.get("abbrechbar"):
+            return {"fehler": "Jetzt nicht mehr abbrechen: Der Spot wird gerade beschrieben. Bitte Kabel und Strom stecken lassen, bis es fertig ist."}
+        j["abbrechen"] = True
+        return {"meldung": "Wird abgebrochen …"}
+    return {"fehler": f"Unbekannte Spot-Aktion {action}"}
+
+
+_spot_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - Echo Spot umflashen (am PC/Knoten)
+    if action.startswith("spot_"):
+        try:
+            return _spot_pc_do(action, args or {})
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": str(exc)[:400]}
+    return _spot_prev_pc_do(action, args)
+
+
+# ----- Server: Ziel wählen, Auftrag starten, beobachten, melden -----
+_spot_srv: dict = {"ziel": "", "job": None, "watch": False}
+
+
+async def spot_suchen(dev: str) -> dict:
+    ts = _r1_targets(dev)
+    if not ts:
+        raise RuntimeError("Dafür brauche ich einen PC mit offenem Jarvis oder einen Jarvis-Knoten (Raspberry Pi), an dem der Spot per USB steckt.")
+    rs = await asyncio.gather(*[_esp_pc_only(dev, "spot_check", {}, 45, target=t) for t, _n in ts], return_exceptions=True)
+    return {"ziele": [{"id": t, "name": n, **r} if isinstance(r, dict) else {"id": t, "name": n, "fehler": str(r)[:200]}
+                      for (t, n), r in zip(ts, rs)]}
+
+
+async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: str = "", ssid: str = "", passwort: str = "",
+                     name: str = "") -> dict:
+    j = _spot_srv.get("job")
+    if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 120:
+        raise RuntimeError(f"Am Spot läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
+    z = _r1_pick((await spot_suchen(dev))["ziele"], ziel)
+    if z.get("hinderung"):
+        raise RuntimeError(z["hinderung"])
+    if art == "restore":
+        if name == "neu":
+            name = ""
+        elif not name:
+            bs = [b for b in z.get("sicherungen") or [] if b.get("ok")]
+            name = bs[0]["name"] if bs else ""
+        args, action = {"sicherung": name}, "spot_restore"
+    else:
+        up = _kv_get("r1_url", "") or PREFS_UPSTREAM or ""
+        args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin",
+                "url": up, "fp": _r1_server_fp(up)}
+        action = "spot_flash" if art == "flash" else "spot_einrichten"
+    r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
+    if r.get("fehler"):
+        raise RuntimeError(r["fehler"])
+    titel = {"spot_flash": "Echo Spot umflashen", "spot_einrichten": "Jarvis auf dem Spot einrichten",
+             "spot_restore": "Echo Spot auf Alexa zurücksetzen"}[action]
+    _spot_srv.update(ziel=z["id"], job={"id": r.get("job"), "titel": titel, "t": time.time(), "seen": time.time(), "prozent": 0,
+                                        "fertig": False, "ziel_name": z["name"], "art": action,
+                                        "sicherung": bool(sicherung) if action == "spot_flash" else None})
+    asyncio.get_running_loop().create_task(_spot_watch(dev, z["id"]))
+    wo = z["name"] + (" (Jarvis-Knoten)" if z.get("knoten") else "")
+    if action == "spot_restore":
+        return {"meldung": f"Ich setze den Echo Spot über {wo} zurück auf Fire OS mit Alexa"
+                           + (f" (Sicherung {name})" if name else " (frisch von Amazon)") + ". Ich sage dir jeden Schritt.",
+                "job": r.get("job"), "ziel": z["id"]}
+    if action == "spot_einrichten":
+        return {"meldung": f"Ich richte Jarvis auf dem Spot über {wo} ein (App, Startbildschirm, WLAN, Anmeldung).", "job": r.get("job"), "ziel": z["id"]}
+    return {"meldung": f"Ich mache den Echo Spot über {wo} zum Jarvis-Gerät" + (" und sichere vorher alles" if sicherung else "")
+            + ". Das dauert etwa " + ("60" if sicherung else "40") + " Minuten. Ich sage dir, wann du welche Tasten drücken sollst.",
+            "job": r.get("job"), "ziel": z["id"]}
+
+
+async def _spot_watch(dev: str, target: str) -> None:
+    if _spot_srv.get("watch"):
+        return
+    _spot_srv["watch"] = True
+    last_hint, fails, last_snap = "", 0, {}
+    try:
+        while True:
+            await asyncio.sleep(3)
+            j = _spot_srv.get("job") or {}
+            try:
+                x = await _esp_pc_only(dev, "spot_job", {}, 20, target=target)
+                fails = 0
+            except ValueError:
+                fails += 1
+                if fails > 100:
+                    j.update(fertig=True, ok=False, meldung="Keine Antwort mehr vom PC/Knoten mit dem Spot.")
+                    announce("Echo Spot: Keine Antwort mehr vom Gerät, an dem der Spot steckt.", "warn", push_too=True, source="Echo Spot")
+                    return
+                continue
+            j.update({k: x.get(k) for k in ("prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar")},
+                     log=str(x.get("log") or "")[-4000:], seen=time.time())
+            snap = {k: j.get(k) for k in ("id", "titel", "prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar")}
+            if snap != last_snap:
+                last_snap = snap
+                emit("spot-job", snap)
+            if x.get("hinweis") and x["hinweis"] != last_hint:
+                announce("Echo Spot: " + x["hinweis"], "warn", push_too=True, source="Echo Spot")
+            last_hint = x.get("hinweis") or ""
+            if x.get("fertig"):
+                ok = bool(x.get("ok"))
+                announce(("Echo Spot: " if ok else "Echo Spot – Fehler: ") + str(x.get("meldung") or ""), "info" if ok else "warn",
+                         push_too=True, source="Echo Spot")
+                if ok:
+                    g = _kv_get("r1_geraete", {}) or {}
+                    jarvis = j.get("art") != "spot_restore"
+                    g["spot"] = {"name": "Echo Spot", "jarvis": jarvis, "t": time.time(), "ueber": j.get("ziel_name"), "sicherung": j.get("sicherung")}
+                    _kv_set("r1_geraete", g)
+                    try:
+                        fact_add(("Svens Amazon Echo Spot (1. Gen.) läuft jetzt mit LineageOS und der Jarvis-App als Startbildschirm und "
+                                  f"Sprachassistent statt Alexa (umgeflasht am {time.strftime('%d.%m.%Y')} über {j.get('ziel_name')}"
+                                  + (", Sicherung liegt dort)." if j.get("sicherung") else ").")) if jarvis else
+                                 f"Svens Amazon Echo Spot wurde am {time.strftime('%d.%m.%Y')} auf Fire OS mit Alexa zurückgesetzt.",
+                                 "fakt", "Echo Spot", "spot:zustand", "ok", unique_ref=True)
+                        _graph_cache["t"] = 0.0
+                    except Exception:  # noqa: BLE001
+                        pass
+                return
+    finally:
+        _spot_srv["watch"] = False
+
+
+def spot_status_text() -> str:
+    j = _spot_srv.get("job")
+    g = (_kv_get("r1_geraete", {}) or {}).get("spot")
+    if j and not j.get("fertig"):
+        return f"{j.get('titel')}: {j.get('prozent', 0)} %, Schritt „{j.get('schritt') or '…'}“." + (f" Bitte: {j['hinweis']}" if j.get("hinweis") else "")
+    if j and j.get("fertig"):
+        return ("Zuletzt: " + str(j.get("meldung") or "")) if j.get("ok") else ("Letzter Versuch fehlgeschlagen: " + str(j.get("meldung") or ""))
+    if g:
+        return ("Dein Echo Spot läuft mit Jarvis" if g.get("jarvis") else "Dein Echo Spot ist auf Alexa") + f" (seit {time.strftime('%d.%m.%Y', time.localtime(g['t']))})."
+    return "Der Echo Spot ist noch nicht umgeflasht."
+
+
+@app.get("/j/spot")
+async def spot_get():
+    j = _spot_srv.get("job")
+    return JSONResponse({"job": dict(j) if j else None, "geraet": (_kv_get("r1_geraete", {}) or {}).get("spot"),
+                         "risiko": SPOT_RISIKO, "geste": SPOT_GESTE, "text": spot_status_text()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/spot")
+async def spot_post(request: Request):
+    """aktion: suchen | start (sicherung, ziel, ssid, passwort) | einrichten | wiederherstellen (ziel, sicherung_name, leer/„neu“) | abbrechen | job"""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    dev = _device_id(request)
+    a = str(d.get("aktion") or "")
+    try:
+        if a == "suchen":
+            return JSONResponse(await spot_suchen(dev))
+        if a in ("start", "einrichten", "wiederherstellen"):
+            return JSONResponse(await spot_start(dev, {"start": "flash", "einrichten": "setup", "wiederherstellen": "restore"}[a],
+                                                 bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
+                                                 str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or "")))
+        if a == "abbrechen":
+            if not _spot_srv.get("ziel"):
+                return JSONResponse({"meldung": "Es läuft nichts."})
+            return JSONResponse(await _esp_pc_only(dev, "spot_cancel", {}, 20, target=_spot_srv["ziel"]))
+        if a == "job":
+            return JSONResponse({"job": _spot_srv.get("job")})
+        return JSONResponse({"fehler": "Unbekannte Aktion"})
+    except (ValueError, RuntimeError) as exc:
+        return JSONResponse({"fehler": str(exc)})
+
+
+# ----- Werkzeuge für den Agenten (alles auch per Sprache, ohne Fenster) -----
+_SPOTG = "Echo Spot"
+_SPOT_NEIN = ("nein", "false", "0", "aus", "ohne")
+
+
+@_tool("spot_umflashen", "Den Amazon Echo Spot (1. Gen., per USB am PC oder Jarvis-Knoten) vollautomatisch zum Jarvis-Gerät machen: entsperren "
+       "(amonet-rook über firebreak), optional komplette Sicherung, LineageOS 18.1 aufspielen, Jarvis-App als Startbildschirm/Sprachassistent, "
+       "WLAN und Anmeldung einrichten. LÖSCHT den Spot und ersetzt Fire OS/Alexa. sicherung=ja (Standard) sichert vorher alles (~9 GB). "
+       "ziel nur, wenn der Nutzer ein bestimmtes Gerät nennt (z. B. Knoten-Name).",
+       {"sicherung": ("text", False, "ja|nein, Standard ja"), "ziel": ("text", False, "")}, "kritisch", group=_SPOTG)
+async def _t_spot_umflashen(a, ctx):
+    sich = str(a.get("sicherung") or "ja").strip().lower() not in _SPOT_NEIN
+    try:
+        r = await spot_start((ctx or {}).get("dev", ""), "flash", sich, str(a.get("ziel") or ""))
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+    return {**r, "_client": {"spot": {"open": True}}}
+
+
+TOOLS["spot_umflashen"]["ask"] = lambda a: ("den Echo Spot zum Jarvis-Gerät umflashen"
+                                            + (" OHNE Sicherung" if str(a.get("sicherung") or "ja").lower() in _SPOT_NEIN else " (vorher komplette Sicherung)")
+                                            + ". Achtung: Alles auf dem Spot wird gelöscht, Alexa und Garantie sind weg, bei Abbruch mittendrin kann er unbrauchbar werden")
+
+
+@_tool("spot_status", "Echo Spot: Läuft gerade das Umflashen (Fortschritt, was zu tun ist)? Ist der Spot schon ein Jarvis-Gerät? Steckt er am PC/Knoten?",
+       {}, "lesen", group=_SPOTG)
+async def _t_spot_status(a, ctx):
+    out = {"antwort": spot_status_text()}
+    try:
+        z = (await spot_suchen((ctx or {}).get("dev", "")))["ziele"]
+        out["geraete"] = [{"name": x["name"], "spot": x.get("zustand"), "sicherungen": len(x.get("sicherungen") or []),
+                           "geht_nicht": x.get("hinderung") or x.get("fehler") or ""} for x in z]
+    except RuntimeError as exc:
+        out["hinweis"] = str(exc)
+    return out
+
+
+@_tool("spot_wiederherstellen", "Echo Spot zurück auf Fire OS mit Alexa: aus der Sicherung (sicherung = Name, leer = neueste, vom selben PC/Knoten) "
+       "oder frisch von Amazon (sicherung=neu).", {"sicherung": ("text", False, ""), "ziel": ("text", False, "")}, "kritisch", group=_SPOTG)
+async def _t_spot_restore(a, ctx):
+    try:
+        r = await spot_start((ctx or {}).get("dev", ""), "restore", True, str(a.get("ziel") or ""), name=str(a.get("sicherung") or ""))
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+    return {**r, "_client": {"spot": {"open": True}}}
+
+
+TOOLS["spot_wiederherstellen"]["ask"] = lambda a: "den Echo Spot zurück auf Fire OS mit Alexa setzen (Jarvis auf dem Spot wird gelöscht)"
+
+
+@_tool("spot_jarvis_einrichten", "Nur die Jarvis-Einrichtung auf einem Echo Spot wiederholen, der schon LineageOS hat (App neu, Startbildschirm, WLAN, "
+       "Anmeldung). Löscht nichts.", {"ziel": ("text", False, "")}, "normal", group=_SPOTG)
+async def _t_spot_setup(a, ctx):
+    try:
+        return await spot_start((ctx or {}).get("dev", ""), "setup", False, str(a.get("ziel") or ""))
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("spot_abbrechen", "Laufendes Umflashen des Echo Spot abbrechen (geht nur, solange noch nichts am Spot geschrieben wird)", {}, "normal", group=_SPOTG)
+async def _t_spot_cancel(a, ctx):
+    if not _spot_srv.get("ziel"):
+        return {"meldung": "Es läuft nichts."}
+    try:
+        return await _esp_pc_only((ctx or {}).get("dev", ""), "spot_cancel", {}, 20, target=_spot_srv["ziel"])
+    except ValueError as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("spot_fenster", "Fenster „Echo Spot“ öffnen. reiter: umflashen (Fortschritt, Sicherungen, zurück zu Alexa), ansicht (Aussehen auf dem Spot: "
+       "Uhr, Termine, Wetter …) oder tasten (was welche Taste tut)", {"reiter": ("text", False, "umflashen|ansicht|tasten")}, "lesen", group=_SPOTG)
+async def _t_spot_fenster(a, ctx):
+    r = str(a.get("reiter") or "").strip().lower()
+    r = r if r in ("ansicht", "tasten") else "umflashen"
+    return {"meldung": "Ich öffne das Fenster Echo Spot.", "_client": {"spot": {"open": True, "tab": r}}}
+
+
+# ----- Aussehen auf dem Spot (Zifferblatt) und was die Tasten tun: im Fenster „Echo Spot“ und per Sprache -----
+SPOT_ANSICHT_STD = {
+    "start": "zifferblatt",   # zifferblatt = runde Uhr-Ansicht, Tippen → Jarvis; jarvis = gleich Kreis + Chat
+    "uhr": "digital",         # digital | analog | aus
+    "sekunden": False, "datum": True, "wetter": True, "termine": True, "termine_anzahl": 3, "aufgaben": False,
+    "meldungen": True, "kreis": True, "ha": [],  # ha = bis zu 4 Entitäten aus Home Assistant (z. B. sensor.wohnzimmer_temperatur)
+    "farbe": "", "nacht": True, "nacht_von": "22:00", "nacht_bis": "07:00", "zurueck_sek": 30,
+}
+# Mute: meldet LineageOS sie als eigene Taste, ist sie wie Lauter/Leiser belegbar. Meldet sie sich als Ein/Aus-Taste, schaltet kurz
+# immer den Bildschirm aus und lang ruft den Sprachassistenten (= Jarvis, die App ist als Assistent eingetragen).
+SPOT_TASTEN = {"laut_kurz": "Lauter kurz", "laut_lang": "Lauter lang", "laut_doppelt": "Lauter doppelt",
+               "leise_kurz": "Leiser kurz", "leise_lang": "Leiser lang", "leise_doppelt": "Leiser doppelt",
+               "mute_kurz": "Mute kurz", "mute_lang": "Mute lang", "mute_doppelt": "Mute doppelt"}
+SPOT_TASTEN_STD = {"laut_kurz": "lauter", "laut_lang": "sprechen", "laut_doppelt": "ansicht", "leise_kurz": "leiser",
+                   "leise_lang": "stumm", "leise_doppelt": "termine", "mute_kurz": "stumm", "mute_lang": "sprechen", "mute_doppelt": "nichts"}
+SPOT_AKTIONEN = {"lauter": "Lauter", "leiser": "Leiser", "stumm": "Ton aus/an", "sprechen": "Mit Jarvis sprechen", "ansicht": "Uhr ↔ Jarvis wechseln",
+                 "chat": "Chat zeigen", "termine": "Termine vorlesen", "wetter": "Wetter sagen", "nichts": "Nichts",
+                 "befehl": "Eigener Befehl an Jarvis"}
+_SPOT_UHR = ("digital", "analog", "aus")
+_SPOT_ZEIT = _re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
+
+
+def _spot_ansicht_clean(a: dict | None, base: dict | None = None) -> dict:
+    out = dict(base or SPOT_ANSICHT_STD)
+    for k, v in (a or {}).items():
+        if k not in SPOT_ANSICHT_STD:
+            continue
+        std = SPOT_ANSICHT_STD[k]
+        if isinstance(std, bool):
+            out[k] = v if isinstance(v, bool) else str(v).strip().lower() in ("1", "ja", "an", "true", "ein", "on")
+        elif k == "start":
+            out[k] = "jarvis" if str(v).lower() in ("jarvis", "kreis", "chat") else "zifferblatt"
+        elif k == "uhr":
+            v = str(v).lower()
+            out[k] = v if v in _SPOT_UHR else ("aus" if v in ("keine", "nein") else "digital")
+        elif k in ("termine_anzahl", "zurueck_sek"):
+            try:
+                n = int(float(v))
+            except (TypeError, ValueError):
+                continue
+            out[k] = max(1, min(n, 6)) if k == "termine_anzahl" else (0 if n <= 0 else max(10, min(n, 3600)))
+        elif k in ("nacht_von", "nacht_bis"):
+            if _SPOT_ZEIT.match(str(v).strip()):
+                h, m = str(v).strip().split(":")
+                out[k] = f"{int(h):02d}:{m}"
+        elif k == "farbe":
+            v = str(v or "").strip()
+            out[k] = v if (v == "" or _re.fullmatch(r"#[0-9a-fA-F]{6}", v)) else out[k]
+        elif k == "ha":
+            items = v if isinstance(v, list) else _re.split(r"[,\s]+", str(v or ""))
+            out[k] = [x for x in (str(i).strip() for i in items) if _re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", x)][:4]
+    return out
+
+
+def _spot_tasten_clean(t: dict | None, base: dict | None = None) -> dict:
+    out = dict(base or SPOT_TASTEN_STD)
+    for k, v in (t or {}).items():
+        if k not in SPOT_TASTEN:
+            continue
+        v = str(v or "").strip()
+        a, _, txt = v.partition(":")
+        if a == "befehl" and txt.strip():
+            out[k] = "befehl:" + txt.strip()[:200]
+        elif a in SPOT_AKTIONEN and a != "befehl":
+            out[k] = a
+    return out
+
+
+def spot_ansicht_get() -> dict:
+    c = _kv_get("spot_ansicht", {}) or {}
+    return {"ansicht": _spot_ansicht_clean(c.get("ansicht")), "tasten": _spot_tasten_clean(c.get("tasten"))}
+
+
+def spot_ansicht_set(ansicht: dict | None = None, tasten: dict | None = None) -> dict:
+    cur = spot_ansicht_get()
+    neu = {"ansicht": _spot_ansicht_clean(ansicht, cur["ansicht"]), "tasten": _spot_tasten_clean(tasten, cur["tasten"])}
+    _kv_set("spot_ansicht", neu)
+    emit("spot-ansicht", neu)  # der Spot (und jedes offene Fenster) übernimmt sofort
+    try:
+        a, t = neu["ansicht"], neu["tasten"]
+        teile = [f"Start: {'Uhr-Ansicht' if a['start'] == 'zifferblatt' else 'Jarvis'}", f"Uhr {a['uhr']}"]
+        teile += [n for k, n in (("datum", "Datum"), ("wetter", "Wetter"), ("termine", "Termine"), ("aufgaben", "Aufgaben"),
+                                 ("meldungen", "Meldungen"), ("kreis", "Jarvis-Kreis")) if a.get(k)]
+        if a.get("nacht"):
+            teile.append(f"Nachtmodus {a['nacht_von']}–{a['nacht_bis']}")
+        tx = ", ".join(f"{SPOT_TASTEN[k]} = {SPOT_AKTIONEN.get(v.split(':')[0], v)}" + (f" „{v[7:]}“" if v.startswith("befehl:") else "")
+                       for k, v in t.items())
+        fact_add(f"Sven hat die Anzeige auf seinem Echo Spot so eingestellt: {', '.join(teile)}. Tasten am Spot: {tx}.",
+                 "fakt", "Echo Spot", "spot:ansicht", "ok", unique_ref=True)
+        _graph_cache["t"] = 0.0
+    except Exception:  # noqa: BLE001
+        pass
+    return neu
+
+
+@app.get("/j/spot/ansicht")
+async def spot_ansicht_api():
+    return JSONResponse({**spot_ansicht_get(), "tasten_namen": SPOT_TASTEN, "aktionen": SPOT_AKTIONEN, "std": {"ansicht": SPOT_ANSICHT_STD, "tasten": SPOT_TASTEN_STD}},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/spot/ansicht")
+async def spot_ansicht_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    if d.get("zuruecksetzen"):
+        _kv_set("spot_ansicht", {})
+        neu = spot_ansicht_set()
+    else:
+        neu = spot_ansicht_set(d.get("ansicht") if isinstance(d.get("ansicht"), dict) else None,
+                               d.get("tasten") if isinstance(d.get("tasten"), dict) else None)
+    return JSONResponse({**neu, "meldung": "Gespeichert. Der Spot zeigt es sofort."})
+
+
+@app.get("/j/spot/face")
+async def spot_face():
+    """Daten fürs Zifferblatt auf dem Spot: nur was eingeschaltet ist (Wetter, Termine, Aufgaben, HA-Werte)."""
+    a = spot_ansicht_get()["ansicht"]
+    out: dict = {"t": int(time.time()), "wetter": None, "termine": [], "aufgaben": [], "ha": []}
+    if a["wetter"]:
+        try:
+            w = await _widget_weather()
+            if w:
+                out["wetter"] = {k: w.get(k) for k in ("temp", "desc", "icon", "max", "min", "rain", "place")}
+        except Exception:  # noqa: BLE001
+            pass
+    if a["termine"]:
+        try:
+            now = _dt.datetime.now(_tz())
+            evs, _e = await calendar_events(3)
+            out["termine"] = [{"title": e.get("title", ""), "start": e.get("start", ""), "allday": bool(e.get("allday"))}
+                              for e in evs if _dt.datetime.fromisoformat(e["end"]) > now][:a["termine_anzahl"]]
+        except Exception:  # noqa: BLE001
+            pass
+    if a["aufgaben"]:
+        try:
+            out["aufgaben"] = [r["text"] for r in _q("SELECT text FROM notes WHERE kind='task' AND done=0 "
+                                                      "ORDER BY CASE WHEN due IS NULL THEN 1 ELSE 0 END, due, ts DESC LIMIT 3")]
+        except Exception:  # noqa: BLE001
+            pass
+    if a["ha"]:
+        try:
+            await ha_states()
+            for eid in a["ha"]:
+                st = _ha_state_of(eid)
+                if st:
+                    u = (st.get("attributes") or {}).get("unit_of_measurement") or ""
+                    out["ha"].append({"id": eid, "name": _ha_name(st), "wert": f"{st.get('state')}{(' ' + u) if u else ''}"})
+        except Exception:  # noqa: BLE001
+            pass
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+_SPOT_FELD = {"uhr": "uhr", "uhrzeit": "uhr", "sekunden": "sekunden", "datum": "datum", "wetter": "wetter", "termine": "termine", "kalender": "termine",
+              "aufgaben": "aufgaben", "meldungen": "meldungen", "kreis": "kreis", "jarvis-kreis": "kreis", "farbe": "farbe", "nachtmodus": "nacht",
+              "nacht": "nacht", "nacht_von": "nacht_von", "nacht_bis": "nacht_bis", "start": "start", "startansicht": "start",
+              "termine_anzahl": "termine_anzahl", "zurueck_sek": "zurueck_sek", "zurück": "zurueck_sek", "ha": "ha", "home assistant": "ha"}
+
+
+@_tool("spot_ansicht", "Aussehen von Jarvis auf dem Echo Spot ändern oder abfragen (rundes Zifferblatt). einstellung: uhr (digital|analog|aus), "
+       "sekunden, datum, wetter, termine, termine_anzahl (1–6), aufgaben, meldungen, kreis (Jarvis-Kreis), ha (HA-Entitäten, Komma), "
+       "farbe (#rrggbb, leer = Farbthema), nacht (Nachtmodus an/aus), nacht_von/nacht_bis (HH:MM), start (zifferblatt|jarvis), "
+       "zurueck_sek (nach wie vielen Sekunden zurück zur Uhr, 0 = nie). wert an/aus bzw. Wert. Ohne einstellung: aktuelle Ansicht sagen.",
+       {"einstellung": ("text", False, ""), "wert": ("text", False, "")}, "normal", group=_SPOTG)
+async def _t_spot_ansicht(a, ctx):
+    k = _SPOT_FELD.get(str(a.get("einstellung") or "").strip().lower())
+    if not k:
+        return {"ansicht": spot_ansicht_get()["ansicht"], "einstellungen": list(SPOT_ANSICHT_STD)}
+    neu = spot_ansicht_set({k: a.get("wert", "")})["ansicht"]
+    return {"meldung": f"Echo Spot: {k} ist jetzt {neu[k] if not isinstance(neu[k], bool) else ('an' if neu[k] else 'aus')}.", "ansicht": neu}
+
+
+_SPOT_TASTE_NAMEN = {"laut": "laut", "lauter": "laut", "plus": "laut", "+": "laut", "leise": "leise", "leiser": "leise", "minus": "leise", "-": "leise",
+                     "mute": "mute", "stumm": "mute", "aus": "mute", "power": "mute"}
+
+
+@_tool("spot_taste", "Festlegen, was eine Taste am Echo Spot tut. taste: lauter|leiser|mute, art: kurz|lang|doppelt, aktion: lauter|leiser|stumm|sprechen|ansicht|chat|termine|wetter|nichts|befehl. "
+       "Bei befehl steht in befehl der Satz, den Jarvis dann ausführt (z. B. „Mach das Licht im Wohnzimmer an“). Ohne taste: Belegung sagen.",
+       {"taste": ("text", False, ""), "art": ("text", False, "kurz"), "aktion": ("text", False, ""), "befehl": ("text", False, "")}, "normal", group=_SPOTG)
+async def _t_spot_taste(a, ctx):
+    t = _SPOT_TASTE_NAMEN.get(str(a.get("taste") or "").strip().lower())
+    if not t:
+        cur = spot_ansicht_get()["tasten"]
+        return {"tasten": {SPOT_TASTEN[k]: SPOT_AKTIONEN.get(v.split(":")[0], v) + (f" „{v[7:]}“" if v.startswith("befehl:") else "") for k, v in cur.items()}}
+    art = str(a.get("art") or "kurz").strip().lower()
+    art = {"lange": "lang", "gedrückt": "lang", "zweimal": "doppelt", "doppel": "doppelt", "einmal": "kurz"}.get(art, art)
+    if art not in ("kurz", "lang", "doppelt"):
+        return {"fehler": "art muss kurz, lang oder doppelt sein."}
+    key = f"{t}_{art}"
+    akt = str(a.get("aktion") or "").strip().lower()
+    bef = str(a.get("befehl") or "").strip()
+    if bef and akt in ("", "befehl"):
+        akt = "befehl:" + bef
+    if akt.split(":")[0] not in SPOT_AKTIONEN or akt == "befehl":
+        return {"fehler": "Unbekannte Aktion. Möglich: " + ", ".join(k for k in SPOT_AKTIONEN if k != "befehl") + " oder ein eigener Befehl."}
+    neu = spot_ansicht_set(tasten={key: akt})["tasten"]
+    v = neu[key]
+    return {"meldung": f"Echo Spot: {SPOT_TASTEN[key]} = " + (f"„{v[7:]}“" if v.startswith("befehl:") else SPOT_AKTIONEN[v]) + "."
+            + (" Hinweis: Meldet der Spot Mute als Ein/Aus-Taste, geht kurz nicht (Bildschirm aus)." if t == "mute" and art != "lang" else "")}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "spot")
 
 
 # =====================================================================
@@ -65955,6 +66860,8 @@ TOOL_BEREICHE = [
      "Jarvis-Knoten (Raspberry Pi ohne Bildschirm): Zustand, USB, WLAN, Bluetooth, GPIO, Befehl, Strom"),
     ("r1", "Rabbit R1", ("r1_", "adb", "fastboot"), ("rabbit", "r1", "adb", "fastboot", "flash"),
      "Rabbit R1 zum Jarvis-Gerät umflashen, Status, Wiederherstellen; adb/fastboot"),
+    ("spot", "Echo Spot", ("spot_",), ("echo spot", "echo-spot", "alexa", "lineage", "umflash"),
+     "Amazon Echo Spot zum Jarvis-Gerät umflashen (statt Alexa), Status, zurück zu Alexa"),
     ("raum", "WLAN-Sensor (RuView)", ("raum_",), ("raum", "ruview", "wlan-sensor", "anwesen", "jemand", "zuhause", "sturz", "atmung", "puls", "vital", "bewegung"),
      "WLAN als Raumsensor: Anwesenheit, Personen, Bewegung, Sturz, Atmung/Puls, Server/Knoten einrichten"),
     ("deepfake", "Deepfake-Prüfer", ("deepfake_",), ("deepfake", "deep fake", "fake", "gefälscht", "gefaelscht", "manipuliert", "faktencheck"),

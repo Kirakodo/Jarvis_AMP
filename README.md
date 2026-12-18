@@ -15,6 +15,7 @@ PC, Handy, Uhr und Home Assistant greifen alle auf denselben Jarvis zu.
 | Handy / Uhr | Android-App mit Widgets und schwebendem Kreis, Wear-OS-App |
 | Raspberry Pi (Knoten) | ohne Bildschirm, immer an: Brücke für USB, WLAN, Bluetooth, GPIO und Heimnetz |
 | Rabbit R1 | wird per USB vollautomatisch zum Jarvis-Gerät umgeflasht ([Anleitung](docs/ANLEITUNG.md#rabbit-r1-als-jarvis-gerät)) |
+| Echo Spot (2017) | statt Alexa: per USB vollautomatisch LineageOS + Jarvis, runde Ansicht ([Anleitung](docs/ANLEITUNG.md#echo-spot-als-jarvis-gerät)) |
 
 ## Was Jarvis kann
 

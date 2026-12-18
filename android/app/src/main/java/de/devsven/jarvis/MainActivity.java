@@ -11,6 +11,7 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.media.AudioManager;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.net.ConnectivityManager;
@@ -18,6 +19,7 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
+import android.view.KeyEvent;
 import android.view.View;
 import android.os.BatteryManager;
 import android.os.Bundle;
@@ -71,6 +73,8 @@ public class MainActivity extends Activity {
     private static final int REQ_PERMS = 1, REQ_FILES = 2, REQ_NOTIFY = 3, REQ_CAM = 4, REQ_LOCK = 5, REQ_YT = 6;
 
     private WebView web;
+    /** api 18: Echo Spot – Lauter/Leiser/Mute gehen ans HUD (kurz/lang/doppelt dort ausgewertet) statt an Android. */
+    private volatile boolean keysToHud = false;
     private String base = "";
     private String pin = "";
     private PermissionRequest pendingWebPerm;
@@ -233,6 +237,22 @@ public class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus && fullscreen) immersive(true);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int k = e.getKeyCode();
+        String name = k == KeyEvent.KEYCODE_VOLUME_UP ? "laut" : k == KeyEvent.KEYCODE_VOLUME_DOWN ? "leise"
+                : (k == KeyEvent.KEYCODE_VOLUME_MUTE || k == KeyEvent.KEYCODE_MUTE) ? "mute" : null;
+        if (keysToHud && name != null && web != null) {
+            int a = e.getAction();
+            if (a == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0 || a == KeyEvent.ACTION_UP) {
+                String js = "(function(){try{return window.jarvisKey&&jarvisKey(" + JSONObject.quote(name) + "," + (a == KeyEvent.ACTION_DOWN ? "true" : "false") + ")?1:0}catch(e){return 0}})()";
+                web.evaluateJavascript(js, null);
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
     }
 
     @Override
@@ -517,7 +537,7 @@ public class MainActivity extends Activity {
     private void handle(Intent in, boolean fresh) {
         String action = in == null ? null : in.getAction();
         if (Intent.ACTION_ASSIST.equals(action) || Intent.ACTION_VOICE_COMMAND.equals(action)) {
-            listen();
+            assist();
             return;
         }
         if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action)) {
@@ -551,6 +571,15 @@ public class MainActivity extends Activity {
         }
         web.evaluateJavascript("(function(q){if(window.jarvisOpen){return jarvisOpen(q)}return 0})(" + JSONObject.quote(path) + ")", r -> {
             if (!"1".equals(r) && !"/".equals(path)) web.loadUrl(url);
+        });
+    }
+
+    /** Assistent-Taste (z. B. Mute lang am Echo Spot): das HUD darf sie belegen, sonst wie immer zuhören. */
+    private void assist() {
+        String cur = web.getUrl();
+        if (cur == null || !Pin.sameHost(cur, base) || cur.contains("/login")) { listen(); return; }
+        web.evaluateJavascript("(function(){try{return window.jarvisAssistKey&&jarvisAssistKey()?1:0}catch(e){return 0}})()", r -> {
+            if (!"1".equals(r)) listen();
         });
     }
 
@@ -827,7 +856,17 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 17; }
+        @JavascriptInterface public int api() { return 18; }
+
+        /** api 18: Tasten (Lauter/Leiser/Mute) ans HUD geben (Echo Spot) oder wieder normal an Android. */
+        @JavascriptInterface public void keys(boolean on) { keysToHud = on; }
+        /** api 18: Lautstärke: 1 lauter, -1 leiser, 0 Ton aus/an. Zeigt den Android-Regler. */
+        @JavascriptInterface public void volume(int dir) {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am == null) return;
+            int adj = dir > 0 ? AudioManager.ADJUST_RAISE : dir < 0 ? AudioManager.ADJUST_LOWER : AudioManager.ADJUST_TOGGLE_MUTE;
+            ui.post(() -> { try { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, adj, AudioManager.FLAG_SHOW_UI); } catch (Exception ignored) { } });
+        }
 
         @JavascriptInterface public void ytLogin() { ui.post(() -> startActivityForResult(new Intent(MainActivity.this, YtLogin.class), REQ_YT)); }
         /** api 16: Standort simulieren systemweit (Entwickleroptionen: App für simulierte Standorte). json leer = aus. */
