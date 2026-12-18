@@ -1,0 +1,185 @@
+"""Alle CI-Tests des PC-Clients an einer Stelle, aufteilbar auf mehrere Runner (Teile).
+
+Warum: nacheinander brauchte Windows ~35 Min. (jeder Test ~30-60 s, vor allem der Start von hud_server.py).
+Aufgeteilt auf mehrere Runner läuft alles gleichzeitig: jeder Teil braucht nur wenige Minuten.
+
+Aufruf:
+  python tests/ci_tests.py --teil 1 --von 8      # Teil 1 von 8 (so in .github/workflows/pc-client.yml)
+  python tests/ci_tests.py                       # alles nacheinander (lokal)
+  python tests/ci_tests.py --liste --teil 2 --von 8   # nur zeigen, was Teil 2 machen würde
+
+Neuer Test: unten in TESTS eintragen (Name, Befehle, ungefähre Windows-Sekunden, optional nur Linux/Windows).
+Die Sekunden dienen nur dazu, die Teile gleich lang zu machen (fehlen sie, gelten 40 s).
+Zusätzliche pip-Pakete gehören in tests/ci-requirements.txt (wird einmal je Runner installiert und gecacht).
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PY = sys.executable
+WIN = platform.system() == "Windows"
+
+# (Name, [Befehle], Windows-Sekunden, Bedingung). Bedingung: None = überall, "linux", "windows".
+# Ein Befehl ist eine Liste; "py" wird durch den laufenden Python ersetzt.
+# Optional: optional=True heißt "nur wenn die Datei schon existiert" (für Tests aus noch offenen PRs).
+TESTS: list[dict] = [
+    dict(name="HUD startet im PC-Betrieb und im Server-Betrieb", cmd=[["py", "tests/hud_start_test.py", "beide"]], s=63),
+    dict(name="Auto-Update mit Rollback (kaputtes und gutes Update)", cmd=[["py", "tests/update_rollback_test.py"]], s=80),
+    dict(name="Changelog „Was ist neu“ (Versionen, neu seit, Sprache)", cmd=[["py", "tests/changelog_test.py"]], s=39),
+    dict(name="Versionsnummern (X.Y.N statt Commit-Kürzel)", cmd=[["py", "tests/versionen_test.py"]], s=35, optional=True),
+    dict(name="Gerätediagnose (Scan, Risiko-Hinweise, Papierkorb)", cmd=[["py", "tests/diag_test.py"]], s=29),
+    dict(name="Gerätediagnose als Gedanke (Fenster zu, läuft weiter)", cmd=[["py", "tests/diag_gedanke_test.py"]], s=47),
+    dict(name="Claude-Kosten (nachgebaute Admin-API)", cmd=[["py", "tests/claude_kosten_test.py"]], s=35),
+    dict(name="Claude-Aufträge (nachgebaute Managed-Agents-API)", cmd=[["py", "tests/claude_auftraege_test.py"]], s=34),
+    dict(name="Avatar-Modus (nur mit Zustimmung, KI-Markierung, Widerruf)", cmd=[["py", "tests/avatar_test.py"]], s=34),
+    dict(name="Deepfake-Prüfer + natürlicher Avatar (Metadaten, Ton, Bericht, Sprache)", cmd=[["py", "tests/deepfake_test.py"]], s=39),
+    dict(name="HUD-Passwort anzeigen (Bestätigung, einmalig, Protokoll, kein Klartext in Logs)", cmd=[["py", "tests/hud_passwort_test.py"]], s=85),
+    dict(name="HA-Wissen (Sicherung vor Änderung, entity_id, Rückfragen, Gehirn)", cmd=[["py", "tests/ha_wissen_test.py"]], s=34),
+    dict(name="Cyber-Protokoll (Lockdown, stiller Alarm, Wache, Ghost, Stimm-Schlüssel, Dead-Man, Terminal)", cmd=[["py", "tests/cyber_test.py"]], s=43),
+    dict(name="Cyber-Protokoll Netz (Radar, Sperren, Decoy, Signale, Bedrohungs-Feed, Datenleck)", cmd=[["py", "tests/cyber_netz_test.py"]], s=107),
+    dict(name="Cyber-Protokoll Lage (Krypto, Biosignal, Acumen, Zwilling, Tresor, Einsatz-Briefing)", cmd=[["py", "tests/cyber_lage_test.py"]], s=41),
+    dict(name="Meeting-Modus (Themen, Info-Karten)", cmd=[["py", "tests/meeting_test.py"]], s=31),
+    dict(name="Bild-, Video- und Datei-Analyse schneller (verkleinern, KI-Reihenfolge, sofort fertig)", cmd=[["py", "tests/bild_tempo_test.py"]], s=36),
+    dict(name="Mikrofon-Empfindlichkeit (leise Sprache, Vortrag)", cmd=[["py", "tests/mikrofon_test.py"]], s=29),
+    dict(name="Stumm / nicht mehr zuhören (Sprachbefehle, Knöpfe)", cmd=[["py", "tests/stumm_test.py"]], s=30),
+    dict(name="Gesicht & Mimik (Lippenlesen, Puls, Stress-Hinweis, versteckte Dinge, Stift-Spur)", cmd=[["py", "tests/mimik_test.py"]], s=30),
+    dict(name="Live-Übersetzer (Sprache, Dolmetscher, Echo, Link-Stream, Datei, Export)", cmd=[["py", "tests/uebersetzer_test.py"]], s=31),
+    dict(name="Sicherheitstests (Strix: Funde parsen, Behebungs-Prompt, Demo, Erlaubnis, Sprache)", cmd=[["py", "tests/strix_test.py"]], s=42),
+    dict(name="Discord-Bots (Musik, Spotify, Fragen, Rechte-Gruppen, devsven-Abgleich, Sprache)", cmd=[["py", "tests/discord_test.py"]], s=37),
+    dict(name="Discord-Musik: Ton-Wächter (kein Ton -> Grund, Ersatzweg, Recht Sprechen)", cmd=[["py", "tests/discord_ton_test.py"]], s=49, optional=True),
+    dict(name="Discord-Musik: YouTube ausfallsicher (Cookies, Abgleich, Heimweg über Home Assistant)", cmd=[["py", "tests/youtube_zugang_test.py"]], s=40, optional=True),
+    dict(name="Standort simulieren (Orte, Routen, Tempo, Geräte, Sprache)", cmd=[["py", "tests/standort_sim_test.py"]], s=33),
+    dict(name="Discord-Automatik (Willkommen, Protokoll, Moderation, Geplant, Level, Hinweise, devsven-Abgleich, Sprache)", cmd=[["py", "tests/discord_auto_test.py"]], s=31),
+    dict(name="Discord eigene Automatisierungen (Wenn/Dann, Support, FAQ, Allgemein, Sprache)", cmd=[["py", "tests/discord_regeln_test.py"]], s=32),
+    dict(name="Discord-Bot-Server (Verbinden, Umziehen, Weiterleiten, Brücke, Zurückholen, Sprache)", cmd=[["py", "tests/discord_botserver_test.py"]], s=32),
+    dict(name="WLAN-Sensor (RuView)", cmd=[["py", "tests/ruview_test.py"]], s=41),
+    dict(name="Daten-Labor (Pandas, Tableau, Gephi)", cmd=[["py", "tests/daten_test.py"]], s=66),
+    dict(name="SMS-Anbindung (Satelliten-SMS, Twilio-Attrappe)", cmd=[["py", "tests/sms_test.py"]], s=36),
+    dict(name="Telefon (mit Jarvis telefonieren, Jarvis ruft an, Twilio-Brücke)", cmd=[["py", "tests/telefon_test.py"]], s=60),
+    dict(name="Regalblick (Produktsuche, Einkaufsliste, Attrappe)", cmd=[["py", "tests/regalblick_test.py"]], s=34),
+    dict(name="App-Überwachung devsven.de (Apps im Detail, Zugänge, Attrappe)", cmd=[["py", "tests/dsv_test.py"]], s=46),
+    dict(name="Nemotron 3.5 (lokales Modell vor Claude, Selbsttest, Attrappe)", cmd=[["py", "tests/nemotron_test.py"]], s=61),
+    dict(name="KI-Reihenfolge (alle KIs inkl. Nemotron, an/aus, Attrappe)", cmd=[["py", "tests/ki_reihenfolge_test.py"]], s=31),
+    dict(name="Android-Handys: Google Play als Option (HUD, Sprache, Umschalter)", on="linux",
+         cmd=[["py", "tests/android_gplay_test.py"], ["bash", "tests/android_gplay_ctl_test.sh"]], s=10),
+    dict(name="Fragen zum Verlauf (gezielt suchen, kurzer Kontext, keine abgeschnittenen Antworten)", cmd=[["py", "tests/verlauf_test.py"]], s=42),
+    dict(name="Gedächtnis findet Gelerntes (Synonyme, alle Einträge, Dokument-Volltext, andere Unterhaltungen, Chat-Dateien lernen)",
+         cmd=[["py", "tests/gedaechtnis_suche_test.py"]], s=51),
+    dict(name="Rabbit R1 umflashen (nachgebauter R1, Sicherung, Wiederherstellen, Einmal-Anmeldung)", on="linux",
+         cmd=[["py", "tests/r1_test.py"]], s=25),
+    dict(name="Simulationen (isolierte KIs, Protokoll, Langeweile-Messung)", cmd=[["py", "tests/sim_test.py"]], s=54),
+    dict(name="Simulationen verändern ihre Welt (Bauen, Pflanzen, Ernten, Zeitraffer)",
+         cmd=[["py", "tests/sim_welt_test.py"], ["node", "tests/simwelt_test.js"], ["node", "tests/simform_test.js"]], s=45),
+    dict(name="Simulationen Gott-Modus (Eingreifen, Rucksack, Feuer, Sprache)", cmd=[["py", "tests/sim_gott_test.py"]], s=32),
+    dict(name="Listen schön (Aufzählungen im Fließtext werden echte Listen)", cmd=[["node", "tests/jlist_test.js"]], s=1),
+    dict(name="Monitorwand (Wand-Ansichten speichern, Verlauf, Archiv)", cmd=[["py", "tests/wall_test.py"]], s=30),
+    dict(name="Werkzeuge in Bereichen (kürzerer KI-Prompt, Nachladen, Namen bleiben)", cmd=[["py", "tests/werkzeuge_test.py"]], s=34),
+    dict(name="Versandkonto + Mail-Designer", cmd=[["py", "tests/maildesign_test.py"]], s=37),
+    dict(name="Selbst-Anpassung (Popups abbestellen, CSS, Code-Auftrag)", cmd=[["py", "tests/anpassen_test.py"]], s=32),
+    dict(name="Schutz vor versteckten Anweisungen (Prompt-Injection, git-Backup-Kampagne)", cmd=[["py", "tests/injektion_test.py"]], s=34),
+    dict(name="Home Assistant als Brücke zu ESP-/ThinkKira-Geräten (Bluetooth, USB, WLAN)", cmd=[["py", "tests/ha_bruecke_test.py"]], s=43),
+    dict(name="Home-Assistant-Werte ohne HUD (HA-API, Integration, Sprache)", cmd=[["py", "tests/ha_werte_test.py"]], s=34),
+    dict(name="RE-Labor (Reverse Engineering: Firmware, PE, APK, PCAP, 3D)", cmd=[["py", "tests/re_test.py"]], s=37),
+    dict(name="RE-Labor: Geräte anschließen, erkennen, zerlegen (nachgebaute Brücken)", cmd=[["py", "tests/re_geraete_test.py"]], s=40),
+    dict(name="HUD: jede Kachel hat ihre eigene Vorlage (sonst startet das HUD nicht)", cmd=[["py", "tests/kachel_vorlagen_test.py"]], s=1),
+    dict(name="Starter-Skript ohne Syntaxfehler", on="windows", s=1, cmd=[[
+        "pwsh", "-NoProfile", "-Command",
+        "foreach ($f in 'client/start-jarvis-remote.ps1', 'client/install-shortcuts.ps1', 'server/hud/assets/jarvis-mini.ps1') {"
+        " $t = $null; $e = $null;"
+        " [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$t, [ref]$e);"
+        " if ($e) { $e | ForEach-Object { Write-Host ($f + ' : ' + $_) }; exit 1 }; Write-Host ($f + ' OK') }"]]),
+]
+
+
+def passt(t: dict) -> bool:
+    on = t.get("on")
+    return on is None or (on == "windows") == WIN
+
+
+def datei(t: dict) -> Path:
+    c = t["cmd"][0]
+    return ROOT / (c[1] if c[0] in ("py", "node", "bash") else "")
+
+
+def verteilen(tests: list[dict], n: int) -> list[list[dict]]:
+    """Längste zuerst auf den gerade kürzesten Teil legen, damit alle Teile etwa gleich lang sind."""
+    teile: list[list[dict]] = [[] for _ in range(n)]
+    summe = [0] * n
+    for t in sorted(tests, key=lambda t: -t.get("s", 40)):
+        i = summe.index(min(summe))
+        teile[i].append(t)
+        summe[i] += t.get("s", 40)
+    reihenfolge = {id(t): k for k, t in enumerate(tests)}
+    return [sorted(p, key=lambda t: reihenfolge[id(t)]) for p in teile]
+
+
+def ausfuehren(t: dict) -> bool:
+    for c in t["cmd"]:
+        c = [PY if x == "py" else x for x in c]
+        if shutil.which(c[0]) is None and c[0] != PY:
+            print(f"::error::{c[0]} fehlt auf diesem Runner")
+            return False
+        r = subprocess.run(c, cwd=ROOT)
+        if r.returncode != 0:
+            return False
+    return True
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--teil", type=int, default=1)
+    ap.add_argument("--von", type=int, default=1)
+    ap.add_argument("--liste", action="store_true", help="nur anzeigen, nichts ausführen")
+    a = ap.parse_args()
+    if not 1 <= a.teil <= a.von:
+        print("--teil muss zwischen 1 und --von liegen")
+        return 2
+
+    fehlt = [t["name"] for t in TESTS if not t.get("optional") and t["cmd"][0][0] in ("py", "node", "bash") and not datei(t).exists()]
+    if fehlt:
+        print("::error::Test-Datei fehlt: " + "; ".join(fehlt))
+        return 1
+    aktiv = [t for t in TESTS if passt(t) and (not t.get("optional") or datei(t).exists())]
+    meine = verteilen(aktiv, a.von)[a.teil - 1]
+    print(f"Teil {a.teil}/{a.von} auf {platform.system()}: {len(meine)} von {len(aktiv)} Tests, "
+          f"geschätzt {sum(t.get('s', 40) for t in meine)} s (Windows-Werte)")
+    if a.liste:
+        for t in meine:
+            print(" -", t["name"])
+        return 0
+
+    os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+    rot, zeiten = [], []
+    for t in meine:
+        print(f"::group::{t['name']}", flush=True)
+        t0 = time.monotonic()
+        ok = ausfuehren(t)
+        dauer = time.monotonic() - t0
+        print("::endgroup::", flush=True)
+        zeiten.append((t["name"], dauer, ok))
+        if not ok:
+            print(f"::error::ROT: {t['name']}", flush=True)
+            rot.append(t["name"])
+
+    print("\nErgebnis:")
+    for name, dauer, ok in zeiten:
+        print(f"  {'OK ' if ok else 'ROT'} {dauer:6.1f} s  {name}")
+    zf = os.environ.get("GITHUB_STEP_SUMMARY")
+    if zf:
+        with open(zf, "a", encoding="utf-8") as f:
+            f.write(f"### Teil {a.teil}/{a.von} ({platform.system()})\n\n| | Test | Sekunden |\n|---|---|---|\n")
+            for name, dauer, ok in zeiten:
+                f.write(f"| {'✅' if ok else '❌'} | {name} | {dauer:.0f} |\n")
+    return 1 if rot else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
