@@ -1,5 +1,5 @@
-# Versionsnummer für jeden Stand auf main: setzt das Git-Tag vX.Y.N (X.Y aus der Datei VERSION,
-# N = Merges seit der letzten Änderung an VERSION, siehe .github/scripts/version.sh).
+# Versionsnummer für jeden Stand auf main: setzt das Git-Tag vX.Y.N (X.Y aus der Datei version-basis.txt,
+# N = Merges seit der letzten Änderung an version-basis.txt, siehe .github/scripts/version.sh).
 # Server, HUD, PC-Programm und App zeigen damit "Jarvis 2.0.14" statt eines Commit-Kürzels.
 name: Versionsnummer
 

@@ -1480,7 +1480,7 @@ async def _latest_version(force: bool = False) -> str:
 
 # ---------------- Versionsnummern ----------------
 # Sven (18.12.): überall vernünftige Versionsnummern statt Commit-Kürzeln. Jarvis X.Y.N: X.Y steht in der Datei
-# VERSION im Repo, N zählt jeden Stand auf main seit X.Y. Der Workflow version-tag.yml setzt dafür das Git-Tag vX.Y.N,
+# version-basis.txt im Repo, N zählt jeden Stand auf main seit X.Y. Der Workflow version-tag.yml setzt dafür das Git-Tag vX.Y.N,
 # hier wird Stand (SHA) -> Nummer über die Tags auf GitHub aufgelöst (Platte als Zwischenspeicher, geht auch offline).
 # Ohne Tag (sehr alter Stand, Testzweig): kurzes Commit-Kürzel wie bisher.
 VTAGS_CACHE = DATA_DIR / "version_tags.json"

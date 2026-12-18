@@ -131,7 +131,7 @@ def git(*a):
 git("init", "-q")
 (g / "a").write_text("1")
 git("add", "."); git("commit", "-qm", "alt")
-(g / "VERSION").write_text("2.0\n")
+(g / "version-basis.txt").write_text("2.0\n")
 git("add", "."); git("commit", "-qm", "Version 2.0")
 sh = str(ROOT / ".github" / "scripts" / "version.sh")
 
@@ -140,12 +140,12 @@ def ver():
     return subprocess.run(["bash", sh], cwd=g, capture_output=True, text=True, env=env).stdout.strip()
 
 
-check(ver() == "2.0.0", f"Merge mit neuer VERSION = 2.0.0 ({ver()})")
+check(ver() == "2.0.0", f"Merge mit neuer version-basis.txt = 2.0.0 ({ver()})")
 for i in range(3):
     (g / "a").write_text(str(i + 5))
     git("commit", "-qam", f"m{i}")
 check(ver() == "2.0.3", f"jeder weitere Merge +1 ({ver()})")
-(g / "VERSION").write_text("2.1\n")
+(g / "version-basis.txt").write_text("2.1\n")
 git("commit", "-qam", "2.1")
 check(ver() == "2.1.0", f"neue X.Y fängt bei 0 an ({ver()})")
 
