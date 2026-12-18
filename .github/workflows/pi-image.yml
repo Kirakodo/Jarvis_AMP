@@ -61,6 +61,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0  # für die Versionsnummer (.github/scripts/version.sh)
       - name: Werkzeuge
         run: sudo apt-get update -qq && sudo apt-get install -y -qq parted e2fsprogs xz-utils
       - name: Image bauen
@@ -78,7 +80,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTE="Jarvis-Knoten für Raspberry Pi 3, 4, 5 und Zero 2 W (ohne Bildschirm), Stand ${GITHUB_SHA:0:7}.
+          NOTE="Jarvis-Knoten für Raspberry Pi 3, 4, 5 und Zero 2 W (ohne Bildschirm), Version $(.github/scripts/version.sh) (Stand ${GITHUB_SHA:0:7}).
 
           1. jarvis-knoten-pi.img.xz herunterladen.
           2. Raspberry Pi Imager: Gerät wählen, Betriebssystem \"Eigenes Image verwenden\", diese Datei, SD-Karte, Schreiben (Einstellungen anpassen: Nein).

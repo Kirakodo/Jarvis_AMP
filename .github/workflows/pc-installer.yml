@@ -173,6 +173,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0  # für die Versionsnummer (.github/scripts/version.sh)
+      - name: Versionsnummer
+        shell: bash
+        run: echo "JARVIS_VERSION=$(.github/scripts/version.sh)" >> "$GITHUB_ENV"
 
       - name: Skripte ohne Syntaxfehler (PowerShell 5.1)
         shell: powershell
@@ -328,7 +333,8 @@ jobs:
             Sort-Object { $_.VersionInfo.FileVersionRaw } -Descending | Select-Object -First 1
           if (-not $iscc) { Write-Host 'Inno Setup fehlt'; exit 1 }
           Write-Host "Inno Setup: $($iscc.FullName) $($iscc.VersionInfo.ProductVersion)"
-          $ver = "1.2.$env:GITHUB_RUN_NUMBER"   # 1.2: Netzwerk/Downloads robust, E2E-Matrix (vorher 1.1.x, zuletzt 1.1.51)
+          $ver = $env:JARVIS_VERSION   # Jarvis-Version X.Y.N (vorher 1.2.<Laufnummer>)
+          if (-not $ver) { Write-Host 'Versionsnummer fehlt'; exit 1 }
           & $iscc.FullName "/DAppVersion=$ver" client\installer\jarvis-setup.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $vi = (Get-Item dist\jarvis-setup.exe).VersionInfo
@@ -418,7 +424,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          NOTE="Jarvis auf einem weiteren Windows-PC installieren: jarvis-setup.exe herunterladen und starten. Stand ${GITHUB_SHA::7}, Bau 1.2.${GITHUB_RUN_NUMBER}."
+          NOTE="Jarvis auf einem weiteren Windows-PC installieren: jarvis-setup.exe herunterladen und starten. Version ${JARVIS_VERSION} (Stand ${GITHUB_SHA::7})."
           if gh release view pc-client >/dev/null 2>&1; then
             gh release upload pc-client dist/jarvis-setup.exe --clobber
             gh release edit pc-client --notes "$NOTE" --prerelease

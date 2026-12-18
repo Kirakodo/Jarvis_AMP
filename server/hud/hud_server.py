@@ -1473,7 +1473,81 @@ async def _latest_version(force: bool = False) -> str:
                 _latest.update(sha=r.text.strip(), t=time.time())
         except httpx.HTTPError:
             pass
+    if _latest["sha"] and _latest["sha"] not in (_vtags["map"] or {}):
+        await _vtags_refresh()
     return _latest["sha"]
+
+
+# ---------------- Versionsnummern ----------------
+# Sven (18.12.): überall vernünftige Versionsnummern statt Commit-Kürzeln. Jarvis X.Y.N: X.Y steht in der Datei
+# version-basis.txt im Repo, N zählt jeden Stand auf main seit X.Y. Der Workflow version-tag.yml setzt dafür das Git-Tag vX.Y.N,
+# hier wird Stand (SHA) -> Nummer über die Tags auf GitHub aufgelöst (Platte als Zwischenspeicher, geht auch offline).
+# Ohne Tag (sehr alter Stand, Testzweig): kurzes Commit-Kürzel wie bisher.
+VTAGS_CACHE = DATA_DIR / "version_tags.json"
+_vtags: dict = {"map": None, "t": 0.0}
+
+
+def _vtags_map() -> dict:
+    if _vtags["map"] is None:
+        try:
+            m = _json.loads(VTAGS_CACHE.read_text(encoding="utf-8"))
+            _vtags["map"] = {k: v for k, v in (m.get("map") or {}).items() if isinstance(v, str)}
+        except (OSError, ValueError, AttributeError):
+            _vtags["map"] = {}
+    return _vtags["map"]
+
+
+async def _vtags_refresh() -> None:
+    """Tags vX.Y.N von GitHub holen (höchstens alle 5 Min, schont das GitHub-Limit)."""
+    _vtags_map()
+    if time.time() - _vtags["t"] < 300:
+        return
+    _vtags["t"] = time.time()
+    h = {"Accept": "application/vnd.github+json", "User-Agent": "jarvis-hud"}
+    tok = (_secrets_load() or {}).get("github_token")
+    if tok:
+        h["Authorization"] = f"Bearer {tok}"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as c:
+            r = await c.get(f"https://api.github.com/repos/{REPO}/git/matching-refs/tags/v", headers=h)
+        if r.status_code != 200:
+            return
+        m = {}
+        for x in r.json() or []:
+            name = str(x.get("ref", "")).rsplit("/", 1)[-1]
+            sha = str((x.get("object") or {}).get("sha", ""))
+            if _re.fullmatch(r"v\d+\.\d+\.\d+", name) and _re.fullmatch(r"[0-9a-f]{40}", sha):
+                m[sha] = name[1:]
+        if m:
+            _vtags["map"] = m
+            VTAGS_CACHE.parent.mkdir(parents=True, exist_ok=True)
+            VTAGS_CACHE.write_text(_json.dumps({"t": int(time.time()), "map": m}), encoding="utf-8")
+    except (httpx.HTTPError, ValueError, OSError):
+        pass
+
+
+def _vname(sha: str) -> str:
+    """Lesbare Version zu einem Stand: "2.0.14", sonst das Commit-Kürzel."""
+    sha = (sha or "").strip()
+    if not sha:
+        return ""
+    m = _vtags_map()
+    v = m.get(sha) or next((v for k, v in m.items() if len(sha) >= 7 and k.startswith(sha)), "")
+    return v or sha[:7]
+
+
+def _vlabel(sha: str) -> str:
+    """Für Texte: "Version 2.0.14" bzw. "Stand abc1234"."""
+    v = _vname(sha)
+    return "" if not v else (f"Version {v}" if _re.fullmatch(r"\d+\.\d+\.\d+", v) else f"Stand {v}")
+
+
+@app.on_event("startup")
+async def _vtags_start() -> None:
+    async def warm():
+        await asyncio.sleep(15)
+        await _vtags_refresh()
+    asyncio.create_task(warm())
 
 
 def _local_only(request: Request) -> JSONResponse | None:
@@ -1489,6 +1563,7 @@ def _local_only(request: Request) -> JSONResponse | None:
 async def update_status(force: int = 0):
     cur, latest = _current_version(), await _latest_version(bool(force))
     out = {"mode": "pc" if IS_PC else "server", "current": cur[:7], "latest": latest[:7], "latest_sha": latest,
+           "current_name": _vname(cur), "latest_name": _vname(latest),
            "available": bool(latest) and cur != latest}
     if IS_PC:
         out["bad"] = latest in _bad_shas() if latest else False  # dieser Stand ist beim letzten Versuch nicht gestartet
@@ -1496,6 +1571,7 @@ async def update_status(force: int = 0):
             import json as _json
             rb = _json.loads(UPDATE_ROLLBACK.read_text(encoding="utf-8"))
             out["rollback"] = {"bad": str(rb.get("bad", ""))[:7], "back_to": str(rb.get("back_to", ""))[:7],
+                               "back_to_name": _vname(str(rb.get("back_to", ""))),
                                "why": str(rb.get("why", ""))[:200], "t": rb.get("t")}
         except (OSError, ValueError):
             pass
@@ -1650,7 +1726,7 @@ def _apply_update(sha: str, why: str) -> int:
     Danach beendet sich dieser Prozess (der Waechter uebernimmt)."""
     old = _current_version()
     bdir = _backup_files(old)
-    _update_log(f"{why}: Sicherung {bdir.name} angelegt, installiere {sha[:7]} (vorher {old[:7] or '?'})")
+    _update_log(f"{why}: Sicherung {bdir.name} angelegt, installiere {_vname(sha)} (vorher {_vname(old) or '?'})")
     try:
         n = _install_update(sha)
     except Exception as exc:  # noqa: BLE001
@@ -1731,12 +1807,12 @@ async def update_install(request: Request):
     if not sha:
         return JSONResponse({"detail": "GitHub nicht erreichbar"}, status_code=502)
     if sha == _current_version():
-        return JSONResponse({"ok": True, "files": 0, "version": sha[:7], "aktuell": True})
+        return JSONResponse({"ok": True, "files": 0, "version": _vname(sha), "aktuell": True})
     try:
         n = await asyncio.to_thread(_apply_update, sha, "Update von Hand")
     except Exception as e:  # noqa: BLE001
         return JSONResponse({"detail": f"Update fehlgeschlagen: {e}"}, status_code=500)
-    return JSONResponse({"ok": True, "files": n, "version": sha[:7]})
+    return JSONResponse({"ok": True, "files": n, "version": _vname(sha)})
 
 
 # ---------------- Automatische Updates am PC ----------------
@@ -1801,7 +1877,7 @@ async def _autoupdate_loop() -> None:
                 sha = await _pc_follow_target()
                 if sha and sha != _current_version() and sha not in _bad_shas():
                     n = await asyncio.to_thread(_apply_update, sha, "automatisches Update")
-                    print(f"[update] automatisch installiert: {sha[:7]} ({n} Dateien), Waechter prueft den Neustart", flush=True)
+                    print(f"[update] automatisch installiert: {_vname(sha)} ({n} Dateien), Waechter prueft den Neustart", flush=True)
                     return
         except Exception as exc:  # noqa: BLE001
             print(f"[update] automatisches Update fehlgeschlagen: {exc}", flush=True)
@@ -1916,8 +1992,8 @@ def _srv_request(sha: str, why: str) -> bool:
         print(f"[update] Selbst-Update konnte nicht angefordert werden: {exc}", flush=True)
         return False
     _srv_upd.update(state="startet", why=why, t=time.time())
-    print(f"[update] Selbst-Update auf {sha[:7]} angefordert ({why}), Jarvis startet gleich neu", flush=True)
-    emit("server_update", {"sha": sha[:7], "why": why})
+    print(f"[update] Selbst-Update auf {_vname(sha)} angefordert ({why}), Jarvis startet gleich neu", flush=True)
+    emit("server_update", {"sha": sha[:7], "version": _vname(sha), "why": why})
     return True
 
 
@@ -1968,15 +2044,15 @@ async def _srv_update_result() -> None:
     if len(parts) < 2:
         return
     ok, sha = parts[0] == "ok", parts[1]
-    _kv_set("srv_upd_last", {"ok": ok, "sha": sha[:7], "t": time.time()})
+    _kv_set("srv_upd_last", {"ok": ok, "sha": sha[:7], "version": _vname(sha), "t": time.time()})
     if ok:
         _kv_set("srv_upd_failed", "")
         _kv_set("push_srv_sha", sha)
-        await push(f"Server hat sich selbst aktualisiert (Stand {sha[:7]}). PCs ziehen in den nächsten Minuten von selbst nach.",
+        await push(f"Server hat sich selbst aktualisiert ({_vlabel(sha)}). PCs ziehen in den nächsten Minuten von selbst nach.",
                    "Jarvis Update", kind="update")
     else:
         _kv_set("srv_upd_failed", sha)  # diesen Stand nicht automatisch nochmal versuchen
-        await push(f"Server-Update {sha[:7]} hat nicht geklappt, der alte Stand läuft weiter. "
+        await push(f"Server-Update auf {_vlabel(sha)} hat nicht geklappt, der alte Stand läuft weiter. "
                    "Details in der AMP-Konsole. Neuer Versuch: im HUD 'Server jetzt aktualisieren' oder in AMP Update.",
                    "Jarvis Update", level="warn", kind="update")
 
@@ -2021,10 +2097,10 @@ async def _srv_update_now() -> dict:
     if not sha:
         return {"fehler": "GitHub ist gerade nicht erreichbar."}
     if sha == cur:
-        return {"ok": True, "aktuell": True, "text": f"Der Server ist schon aktuell ({cur[:7]})."}
+        return {"ok": True, "aktuell": True, "text": f"Der Server ist schon aktuell ({_vlabel(cur)})."}
     if not _srv_request(sha, "von Hand"):
         return {"fehler": "Update konnte nicht angefordert werden."}
-    return {"ok": True, "text": f"Server aktualisiert sich jetzt auf {sha[:7]}. Jarvis ist dafür ein paar Minuten weg und meldet sich danach."}
+    return {"ok": True, "text": f"Server aktualisiert sich jetzt auf {_vlabel(sha)}. Jarvis ist dafür ein paar Minuten weg und meldet sich danach."}
 
 
 # ---------------- Mini-Modus am PC ----------------
@@ -2932,7 +3008,7 @@ async def status():
         "whatsapp": bool(s.get("whatsapp_phone") and s.get("whatsapp_key")),
         "calendars": len([u for u in (s.get("ical_urls") or "").split() if u.startswith("http")]) + len(_hacal_selected(await ha_calendars())),
         "location": bool(_kv_get("location")),
-        "version": _current_version()[:7],
+        "version": _vname(_current_version()),
         "title": USER_TITLE,
         "ha": _ha_ready(s), "gmail": _gmail_ready(), "mail_accounts": len(_mail_accounts(s)),
         "gcal": bool(s.get("gcal_refresh_token")), "github": bool(s.get("github_token")),
@@ -4489,7 +4565,7 @@ async def _update_push_loop() -> None:
                 if not auto and sha and cur and sha != cur and _kv_get("push_srv_sha", "") != sha and time.time() - float(_kv_get("push_srv_t", 0) or 0) > 12 * 3600:
                     _kv_set("push_srv_sha", sha)
                     _kv_set("push_srv_t", time.time())
-                    await push(f"Server-Update {sha[:7]} verfügbar. In AMP auf Update und dann Restart tippen.", "Jarvis Update", kind="update")
+                    await push(f"Server-Update auf {_vlabel(sha)} verfügbar. In AMP auf Update und dann Restart tippen.", "Jarvis Update", kind="update")
         except Exception as exc:  # noqa: BLE001
             print(f"[push] Update-Prüfung: {exc}", flush=True)
         await asyncio.sleep(APP_CHECK_EVERY)  # neue App schnell melden; Server-Meldung bleibt bei höchstens alle 12 h
@@ -23508,7 +23584,7 @@ async def _t_server_update(a, ctx):
     cur, latest = _current_version(), await _latest_version()
     info = _srv_status_info()
     b = info.get("bausteine") or {}
-    return {"installiert": cur[:7] or "unbekannt", "neuester": latest[:7] or "unbekannt",
+    return {"installiert": _vname(cur) or "unbekannt", "neuester": _vname(latest) or "unbekannt",
             "update_da": bool(latest) and cur != latest, "selbst_update": "an" if info["on"] else "aus",
             "möglich": info["supported"], "zustand": info["state"] or "bereit", "grund": info["why"], "zuletzt": info["last"],
             "bausteine": {x.get("name"): x.get("version") for x in b.get("bausteine", [])} or "unbekannt (erst nach dem nächsten Update)",
@@ -23577,7 +23653,7 @@ async def _t_alles_aktualisieren(a, ctx):
     if act in ("status", "stand", "prüfen", "pruefen"):
         cur, latest = _current_version(), await _latest_version(True)
         v = await _app_latest_version()
-        return {"server_installiert": cur[:7] or "unbekannt", "neuester_stand": latest[:7] or "unbekannt",
+        return {"server_installiert": _vname(cur) or "unbekannt", "neuester_stand": _vname(latest) or "unbekannt",
                 "server_update_da": bool(latest) and cur != latest, "neueste_app": v or "unbekannt",
                 "hinweis": "Den Stand von PC und App prüft das Gerät selbst (Einstellungen → Updates)."}
     return {"ok": True, "text": "Ich prüfe alles und aktualisiere der Reihe nach: erst den Server, dann dieses Gerät. "
@@ -25084,7 +25160,7 @@ async def _ha_assist_run(text: str, hist: list[dict], dev: str = HA_ASSIST_DEV,
 @app.get("/j/ha/assist")
 async def ha_assist_info():
     """Verbindungstest der Home-Assistant-Integration."""
-    return JSONResponse({"ok": True, "name": "Jarvis", "version": _current_version()[:12],
+    return JSONResponse({"ok": True, "name": "Jarvis", "version": _vname(_current_version()),
                          "ha": _ha_ready(), "ki": bool([c for c in _ai_confs() if c["model"]])})
 
 
@@ -84850,18 +84926,37 @@ def _chl_versions(commits: list[dict], cur: str, latest: str) -> list[dict]:
     return vers
 
 
+def _chl_named(v: dict) -> dict:
+    """Versionsnummern (Tags vX.Y.N) an Version und Einträge hängen: "Version 2.0.14 · 18.12.2026 14:02"."""
+    m = _vtags_map()
+    items = [dict(c, version=m[c["sha"]]) if c.get("sha") in m else c for c in v.get("items") or []]
+    v = dict(v, items=items)
+    n = items[0].get("version", "") if items else ""
+    if n:
+        v["version"] = n
+        if v.get("art") == "installiert":
+            v["label"] = f"Version {n} · " + _re.sub(r"^Stand #\d+ · ", "", v["label"])
+        elif v.get("art") == "tag":
+            v["label"] = f"Version {n} · " + v["label"].replace("Stand vom ", "")
+        else:
+            v["label"] += f" · Version {n}"
+    return v
+
+
 async def changelog_data(since: str = "", force: bool = False) -> dict:
     commits = await _chl_commits(force)
     cur = _current_version()
     latest = _latest["sha"] or ""
     vers = _chl_versions(commits, cur, latest) if commits else []
-    out = {"current": cur[:7], "current_sha": cur, "latest": latest[:7], "versions": vers, "repo": REPO,
+    vers = [_chl_named(v) for v in vers]
+    out = {"current": cur[:7], "current_sha": cur, "latest": latest[:7], "versions": vers,
+           "current_name": _vname(cur), "latest_name": _vname(latest), "repo": REPO,
            "ok": bool(commits)}
     if since:
         cpos, spos = _chl_pos(commits, cur), _chl_pos(commits, since)
         if cpos < 0:
             cpos = 0
-        out["new"] = commits[cpos:spos] if spos > cpos else (commits[cpos:cpos + 40] if spos < 0 else [])
+        out["new"] = _chl_named({"items": commits[cpos:spos] if spos > cpos else (commits[cpos:cpos + 40] if spos < 0 else [])})["items"]
     return out
 
 

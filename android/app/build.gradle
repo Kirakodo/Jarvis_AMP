@@ -1,7 +1,8 @@
 plugins { id "com.android.application" }
 
-// Versionsnummer kommt vom GitHub-Bau (Laufnummer), lokal 1
+// versionCode = Laufnummer des GitHub-Baus (steigt immer), versionName = Jarvis-Version X.Y.N (JARVIS_VERSION, siehe .github/scripts/version.sh)
 def run = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as int
+def jver = System.getenv("JARVIS_VERSION") ?: "0.0.${run}"
 def ks = System.getenv("JARVIS_KEYSTORE")
 
 android {
@@ -12,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 34  // bewusst 34: ab 35 zwingt Android randlose Anzeige, das verschiebt die Oberfläche
         versionCode = run
-        versionName = "1.0.${run}"
+        versionName = jver
     }
     signingConfigs {
         release {

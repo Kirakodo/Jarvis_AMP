@@ -9356,14 +9356,15 @@ async function checkUpdates(manual) {
   } catch { $("#upd-box").textContent = $("#srv-upd-box").textContent = "Update-Prüfung nicht möglich (GitHub nicht erreichbar)."; return; }
   const u = updInfo, srv = u.mode === "server" ? u : u.server;
   const lines = [], dev = [];
-  if (u.mode === "pc") dev.push(u.available ? `<span class="warn">PC: neue Version <b>${u.latest}</b> verfügbar</span> (installiert: <b>${u.current || "unbekannt"}</b>)` : `PC: aktuell (<b>${u.current}</b>)`);
+  const vn = (o, k) => escapeHtml(String((o && (o[k + "_name"] || o[k])) || ""));  // "2.0.14" (ältere Server: Commit-Kürzel)
+  if (u.mode === "pc") dev.push(u.available ? `<span class="warn">PC: neue Version <b>${vn(u, "latest")}</b> verfügbar</span> (installiert: <b>${vn(u, "current") || "unbekannt"}</b>)` : `PC: aktuell (<b>${vn(u, "current")}</b>)`);
   const sa = srv && srv.auto;
-  if (srv) lines.push(!srv.available ? `Server: aktuell (<b>${srv.current || "?"}</b>)`
-    : sa && sa.state === "startet" ? `<span class="warn">Server: aktualisiert sich gerade auf <b>${srv.latest}</b>.</span> Jarvis ist dafür ein paar Minuten weg.`
-    : sa && sa.supported && sa.on ? `<span class="warn">Server: neue Version <b>${srv.latest}</b>.</span> Wird automatisch installiert${sa.state === "wartet" && sa.why ? ` (wartet: ${escapeHtml(String(sa.why))})` : ", sobald Jarvis gerade nicht benutzt wird"}.`
-    : sa && sa.supported ? `<span class="warn">Server: neue Version <b>${srv.latest}</b> verfügbar.</span> Mit „Server jetzt aktualisieren“ installieren.`
-    : `<span class="warn">Server: neue Version <b>${srv.latest}</b> verfügbar.</span> In AMP in der Instanz auf <b>Update</b> und dann <b>Restart</b> klicken.`);
-  if (sa && sa.last) lines.push(`<span style="opacity:.7">Letztes Selbst-Update: ${sa.last.ok ? "erfolgreich" : "fehlgeschlagen"} (${escapeHtml(String(sa.last.sha || ""))}, ${new Date(sa.last.t * 1000).toLocaleString("de-DE")})</span>`);
+  if (srv) lines.push(!srv.available ? `Server: aktuell (<b>${vn(srv, "current") || "?"}</b>)`
+    : sa && sa.state === "startet" ? `<span class="warn">Server: aktualisiert sich gerade auf <b>${vn(srv, "latest")}</b>.</span> Jarvis ist dafür ein paar Minuten weg.`
+    : sa && sa.supported && sa.on ? `<span class="warn">Server: neue Version <b>${vn(srv, "latest")}</b>.</span> Wird automatisch installiert${sa.state === "wartet" && sa.why ? ` (wartet: ${escapeHtml(String(sa.why))})` : ", sobald Jarvis gerade nicht benutzt wird"}.`
+    : sa && sa.supported ? `<span class="warn">Server: neue Version <b>${vn(srv, "latest")}</b> verfügbar.</span> Mit „Server jetzt aktualisieren“ installieren.`
+    : `<span class="warn">Server: neue Version <b>${vn(srv, "latest")}</b> verfügbar.</span> In AMP in der Instanz auf <b>Update</b> und dann <b>Restart</b> klicken.`);
+  if (sa && sa.last) lines.push(`<span style="opacity:.7">Letztes Selbst-Update: ${sa.last.ok ? "erfolgreich" : "fehlgeschlagen"} (${escapeHtml(String(sa.last.version || sa.last.sha || ""))}, ${new Date(sa.last.t * 1000).toLocaleString("de-DE")})</span>`);
   else if (u.mode === "pc" && !srv) lines.push("Server: Stand nicht abrufbar.");
   const bs = sa && sa.bausteine;  // Versionen der Server-Bausteine (install.sh -> data/bausteine.json)
   if (bs && Array.isArray(bs.bausteine) && bs.bausteine.length) {
@@ -23693,7 +23694,7 @@ const UPDALL = (() => {
       await APPUPD.check(true); const i = APPUPD.info();
       if (i && i.available) steps.push({ k: "app", s: "offen", v: i.version });
     }
-    return { steps, notes, target: (srv && srv.latest_sha) || u.latest_sha || "", i: 0, t0: Date.now() };
+    return { steps, notes, target: (srv && srv.latest_sha) || u.latest_sha || "", tname: (srv && srv.latest_name) || u.latest_name || "", i: 0, t0: Date.now() };
   }
 
   async function start() {
@@ -23787,7 +23788,7 @@ const UPDALL = (() => {
   function finish() {
     const bad = st.steps.filter(x => x.s === "fehler");
     const txt = bad.length ? bad.map(x => `${NAMES[x.k]}: ${x.msg}`).join(" ")
-      : "Alles ist aktualisiert" + (st.steps.some(x => x.k !== "app") && t7() ? ` (Stand ${t7()})` : "") + "." + (st.notes && st.notes.length ? " " + st.notes.join(" ") : "");
+      : "Alles ist aktualisiert" + (st.steps.some(x => x.k !== "app") && t7() ? (/^\d+\.\d+\.\d+$/.test(st.tname || "") ? ` (Version ${st.tname})` : ` (Stand ${t7()})`) : "") + "." + (st.notes && st.notes.length ? " " + st.notes.join(" ") : "");
     render(txt, bad.length ? "bad" : "done");
     toast(bad.length ? "Update: " + txt : txt, bad.length ? "err" : undefined);
     st = null; save(); hideLater(bad.length ? 20000 : 8000);
@@ -29441,7 +29442,7 @@ const CHLOG = (() => {
   }
   const fmtDate = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" }); };
   const itemHtml = (c, repo) => `<li class="chl-it"><div class="chl-t">${esc(c.title)}${c.pr
-      ? ` <a class="chl-pr" href="https://github.com/${esc(repo)}/pull/${+c.pr}" target="_blank" rel="noopener" title="Pull Request ansehen">#${+c.pr}</a>` : ""}<span class="chl-d">${fmtDate(c.date)}</span></div>${
+      ? ` <a class="chl-pr" href="https://github.com/${esc(repo)}/pull/${+c.pr}" target="_blank" rel="noopener" title="Pull Request ansehen">#${+c.pr}</a>` : ""}<span class="chl-d">${c.version ? esc(c.version) + " · " : ""}${fmtDate(c.date)}</span></div>${
       (c.points || []).length ? `<ul class="chl-p">${c.points.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}</li>`;
   const artTxt = { neu: "noch nicht installiert", installiert: "installiert", tag: "ältere Änderungen", seit: "neu seit deinem letzten Start" };
 
@@ -29457,7 +29458,7 @@ const CHLOG = (() => {
       const v = list[i]; d.v = v.id; sel.value = v.id;
       body.querySelector(".chl-prev").disabled = i <= 0; body.querySelector(".chl-next").disabled = i >= list.length - 1;
       n.textContent = `${i + 1}/${list.length}`;
-      box.innerHTML = `<h3>${esc(v.label)}</h3><p class="hint">${v.art === "seit" ? "" : esc(artTxt[v.art] || "") + " · "}${v.items.length} Änderung${v.items.length === 1 ? "" : "en"}${v.sha ? " · Stand " + esc(v.sha) : ""}${
+      box.innerHTML = `<h3>${esc(v.label)}</h3><p class="hint">${v.art === "seit" ? "" : esc(artTxt[v.art] || "") + " · "}${v.items.length} Änderung${v.items.length === 1 ? "" : "en"}${v.version ? " · Version " + esc(v.version) : v.sha ? " · Stand " + esc(v.sha) : ""}${
         v.art === "neu" ? " · Einstellungen → Updates → „Alles aktualisieren“ holt sie" : ""}</p>
         ${v.items.length ? `<ol class="chl-list">${v.items.map(c => itemHtml(c, data.repo)).join("")}</ol>` : '<div class="sw-empty">Seit deinem letzten Start ist nichts Neues dazugekommen.</div>'}`;
       box.scrollTop = 0;
@@ -29466,7 +29467,7 @@ const CHLOG = (() => {
     const fill = async force => {
       try { data = await load(d.since || "", force); } catch (e) { box.innerHTML = `<div class="sw-empty">${esc(e.message)}</div>`; return; }
       list = (data.versions || []).slice();
-      if (d.since && Array.isArray(data.new)) list.unshift({ id: "seit", art: "seit", label: "Neu seit deinem letzten Start", sha: data.current, items: data.new });
+      if (d.since && Array.isArray(data.new)) list.unshift({ id: "seit", art: "seit", label: "Neu seit deinem letzten Start", sha: data.current, version: data.current_name, items: data.new });
       if (d.v === "auto" || !d.v) d.v = (list.find(v => v.art === "seit") || list.find(v => v.art === "installiert") || list.find(v => v.art !== "neu") || list[0] || {}).id;
       sel.innerHTML = list.map(v => `<option value="${esc(v.id)}">${esc(v.label)}${v.art === "neu" ? " (verfügbar)" : ""} · ${v.items.length}</option>`).join("");
       show();
