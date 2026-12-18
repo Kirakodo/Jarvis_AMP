@@ -1,5 +1,5 @@
 """App-Überwachung devsven.de in Jarvis: nachgebaute Schnittstelle apps_jarvis.php, Verbinden, Apps als eigene Zeilen
-(in der Gruppe der App, zusammen mit AMP/HiDrive), Alarm nach 2 Fehlern, neue App per Sprache, Zugänge (Kopie, ändern,
+(in der Gruppe der App, zusammen mit AMP/HiDrive), Jarvis liest nur (prüft nicht selbst, 18.12.), Alarm nach 2 Fehlern, neue App per Sprache, Zugänge (Kopie, ändern,
 Signatur-Schutz). Kein Netz nötig. Aufruf: python tests/dsv_test.py
 """
 import asyncio
@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -33,12 +34,13 @@ anfragen = []
 def app(aid, name, gesamt, checks, url=""):
     return {"id": aid, "name": name, "art": "webandroid", "art_name": "Web + Android", "url": url, "admin_url": "", "github": "Kirakodo/" + name,
             "store": "", "pruefungen": [c[0] for c in checks],
-            "letzte": {"zeit": 1, "gesamt": gesamt, "ms": 120, "checks": [{"key": c[0], "name": c[1], "bereich": c[2], "status": c[3], "text": c[4]} for c in checks]},
+            "letzte": {"zeit": int(time.time()) - 60, "gesamt": gesamt, "ms": 120, "checks": [{"key": c[0], "name": c[1], "bereich": c[2], "status": c[3], "text": c[4]} for c in checks]},
             "online_30": 99.5, "h24": [["10:00", "ok"], ["10:30", gesamt]], "t30": []}
 
 
 APPS = {}   # wird nach dem Start des Servers gefüllt (Adressen zeigen auf die Attrappe)
 ERGEBNISSE = []
+GETS = []    # Abrufe der App-Adressen (Jarvis darf seit 18.12. nicht mehr selbst prüfen)
 ZG = [{"id": "a1", "projekt": "ChallengeMe", "name": "ANDROID_KEYSTORE_PASSWORD", "wert": "keystore-geheim", "hinweis": "", "am": "", "von": "",
        "gh_repo": "challengeme", "gh_secret": "ANDROID_KEYSTORE_PASSWORD", "signatur": True},
       {"id": "a2", "projekt": "WeatherNow", "name": "OpenWeather-Schlüssel", "wert": "owm-123456", "hinweis": "für die App", "am": "", "von": "",
@@ -58,6 +60,7 @@ class FakeDevsven(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
+        GETS.append(self.path)
         if self.path == "/ads.txt":
             b = b"google.com, pub-777, DIRECT, f08c47fec0942fa0\n"
         elif self.path == "/cm":
@@ -126,11 +129,11 @@ class FakeDevsven(BaseHTTPRequestHandler):
 srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeDevsven)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 URL = f"http://127.0.0.1:{srv.server_address[1]}"
-# devsven-Stand vorher: ChallengeMe ads.txt Warnung (alt), Regalblick ok – Jarvis prüft selbst und findet: ads.txt passt, Regalblick 500
-APPS["challengeme"] = app("challengeme", "ChallengeMe", "warn", [("online", "Webseite", "Erreichbarkeit", "ok", "200 · 120 ms"), ("db", "Datenbank", "Erreichbarkeit", "ok", "verbunden"),
-                                                                ("adstxt", "ads.txt", "Werbung", "warn", "Datei da, aber ohne pub-1")], URL + "/cm")
+# devsven-Stand (Cronjobs auf devsven.de): ChallengeMe ads.txt ok, Regalblick 500. Jarvis liest nur, prüft nicht selbst (Sven 18.12.)
+APPS["challengeme"] = app("challengeme", "ChallengeMe", "ok", [("online", "Webseite", "Erreichbarkeit", "ok", "200 · 120 ms"), ("db", "Datenbank", "Erreichbarkeit", "ok", "verbunden"),
+                                                              ("adstxt", "ads.txt", "Werbung", "ok", "pub-777 eingetragen")], URL + "/cm")
 APPS["challengeme"]["adstxt_url"] = URL + "/ads.txt"
-APPS["regalblick"] = app("regalblick", "Regalblick", "ok", [("online", "Webseite", "Erreichbarkeit", "ok", "200"), ("db", "Datenbank", "Erreichbarkeit", "ok", "verbunden")],
+APPS["regalblick"] = app("regalblick", "Regalblick", "err", [("online", "Webseite", "Erreichbarkeit", "err", "Code 500"), ("db", "Datenbank", "Erreichbarkeit", "ok", "verbunden")],
                          URL + "/kaputt")
 os.chdir(tmp)
 sys.path.insert(0, str(tmp))
@@ -201,9 +204,12 @@ async def main():
     await h._sys_check(x)
     check(any("Regalblick gestört" in m and "Code 500" in m for _, m in alarme), f"Alarm nach 2 Fehlern: {alarme}")
     check(not any("ChallengeMe" in m for _, m in alarme), "ChallengeMe (nur Warnung) ohne Alarm")
-    check(ERGEBNISSE and set(ERGEBNISSE[-1]["challengeme"]["checks"]) == {"online", "adstxt"}, f"Jarvis prüft selbst und gibt nur eigene Prüfungen an devsven: {ERGEBNISSE[-1:]}")
-    check(ERGEBNISSE[-1]["regalblick"]["checks"]["online"] == ["err", "Code 500"], "Jarvis findet Regalblick 500 selbst")
-    check(h._q("SELECT COUNT(*) AS n FROM system_checks WHERE sid='devsven:regalblick'", one=True)["n"] == 2, "eigener Verlauf je App in Jarvis")
+    check(not ERGEBNISSE, f"Jarvis schickt keine eigenen Ergebnisse mehr: {ERGEBNISSE}")
+    check(not GETS, f"Jarvis ruft die Apps nicht selbst auf: {GETS}")
+    check(h._q("SELECT COUNT(*) AS n FROM system_checks WHERE sid='devsven:regalblick'", one=True)["n"] == 1, "gleiche devsven-Prüfung nur einmal im Verlauf")
+    APPS["regalblick"]["letzte"]["zeit"] += 300
+    await h._sys_check(x)
+    check(h._q("SELECT COUNT(*) AS n FROM system_checks WHERE sid='devsven:regalblick'", one=True)["n"] == 2, "neue devsven-Prüfung kommt in den Jarvis-Verlauf")
 
     ov = h._sys_overview()["groups"]
     g = {x["name"]: x for x in ov}
@@ -211,9 +217,9 @@ async def main():
     rb = next(i for i in g["Regalblick"]["items"] if i["type"] == "devsven_app")
     check(rb["ok"] is False and rb["err"] == "Webseite: Code 500" and len(rb["sub"]) == 2, f"Regalblick-Zeile im Detail: {rb['err']}")
     cm = next(i for i in g["ChallengeMe"]["items"] if i["type"] == "devsven_app")
-    check(cm["ok"] and not cm["warn"], f"ads.txt jetzt von Jarvis geprüft und ok: {cm['sub']}")
+    check(cm["ok"] and not cm["warn"], f"ChallengeMe ok laut devsven: {cm['sub']}")
     q = {x["name"]: x["quelle"] for x in cm["sub"]}
-    check(q.get("Datenbank") == "devsven" and q.get("ads.txt") == "jarvis", f"Quelle je Prüfung: {q}")
+    check(set(q.values()) == {"devsven"}, f"alles stammt von devsven: {q}")
     # devsven-Stand mit Warnung (für Anzeige-Test)
     APPS["challengeme"]["letzte"]["checks"].append({"key": "werbung_app", "name": "Werbung App", "bereich": "Werbung", "status": "warn", "text": "keine AdMob-ID"})
     APPS["challengeme"]["pruefungen"].append("werbung_app")
@@ -221,6 +227,13 @@ async def main():
     cm = next(i for g2 in h._sys_overview()["groups"] for i in g2["items"] if i.get("app_id") == "challengeme")
     check(cm["ok"] and cm["warn"] and "Werbung App" in cm["detail"], f"Warnung von devsven sichtbar: {cm['detail']}")
     check(g["Regalblick"]["bad"] == ["Regalblick"], "Gruppe Regalblick gestört")
+    # devsven prüft nicht mehr (Cronjobs stehen): Jarvis meldet es an der Zeile devsven.de
+    alt_zeit = APPS["regalblick"]["letzte"]["zeit"]
+    APPS["regalblick"]["letzte"]["zeit"] = int(time.time()) - 3600
+    st = await h._sys_check(x)
+    check(st["ok"] is False and "Keine frische Prüfung" in st["err"] and "Regalblick" in st["err"], f"alter Stand gemeldet: {st.get('err')}")
+    APPS["regalblick"]["letzte"]["zeit"] = alt_zeit
+    check(not GETS, f"auch danach keine eigenen Abrufe: {GETS}")
 
     # Sprache
     r = await h.phase2_intent("Läuft Regalblick?", dev)
@@ -259,13 +272,13 @@ async def main():
     r = body(await h.dsv_zg_del(Req({"id": "n1"})))
     check(r["ok"] and not any(z["id"] == "n1" for z in ZG), "Zugang löschen")
 
-    # devsven weg: Kopie in Jarvis bleibt lesbar, Apps prüft Jarvis trotzdem (mit letztem Stand)
+    # devsven weg: Kopie in Jarvis bleibt lesbar, Apps zeigen den letzten Stand
     srv.shutdown()
     srv.server_close()
     st = await h._sys_check(x)
-    check(st["ok"] is False and "prüft Jarvis trotzdem" in st["err"], f"devsven weg: {st.get('err')}")
+    check(st["ok"] is False and "letzten Stand" in st["err"], f"devsven weg: {st.get('err')}")
     rb = next(i for g2 in h._sys_overview()["groups"] for i in g2["items"] if i.get("app_id") == "regalblick")
-    check(rb["ok"] is False and any("nicht erreichbar" in s_["msg"] for s_ in rb["sub"]), f"Apps weiter geprüft, DB als Stand devsven: {rb['sub']}")
+    check(rb["ok"] is False, f"Regalblick behält letzten Stand: {rb['sub']}")
     r = body(await h.dsv_zg_get())
     check(not r["live"] and len(r["eintraege"]) == 2 and "Kopie" in r.get("msg", ""), f"offline Kopie: {r.get('msg')}")
     r = body(await h.dsv_conn_set(Req({"remove": True})))

@@ -12260,7 +12260,7 @@ def _dsv_alarms(x: dict) -> None:
         alarm_clear(f"sys:{key}")
 
 
-# Sven (17.12.): Jarvis prüft selbst. Nur Datenbank und Werbe-/Login-Schalter (stehen in der App-DB auf Strato) kommen von devsven.
+# Sven (17.12.): Jarvis prüfte selbst. Seit 18.12. stillgelegt (nur noch Daten von devsven.de, siehe _chk_devsven); _dsv_own* wird nicht mehr aufgerufen.
 DSV_OWN = ("online", "api", "ssl", "werbung_web", "adstxt", "login", "github", "store")
 _DSV_RANG = {"aus": 0, "ok": 1, "warn": 2, "err": 3}
 
@@ -12459,10 +12459,16 @@ _DSV_NAMES = {"online": ("Webseite", "Erreichbarkeit"), "api": ("API", "Erreichb
               "login": ("Google-Login", "Anmeldung"), "github": ("GitHub-Build", "Technik"), "store": ("Play Store", "Technik")}
 
 
+_dsv_last_t: dict[str, int] = {}   # je App: Zeit der letzten devsven-Prüfung, die schon im Jarvis-Verlauf steht
+DSV_ALT_MIN = 20                    # so alt darf die letzte Prüfung auf devsven höchstens sein (Cronjobs laufen alle 5 Min.)
+
+
 async def _chk_devsven(x: dict) -> dict:
+    """Sven (18.12.): Jarvis prüft die Apps NICHT mehr selbst. Er liest nur den Stand von devsven.de (Aktion „liste“).
+    Geprüft wird dort je App per Cronjob (System › Cronjobs, Bot-Server). Anzeige, Verlauf und Alarme in Jarvis laufen damit weiter."""
     dsv_err = ""
     try:
-        j = await _dsv_call(x, "liste")   # App-Liste + letzter Stand (DB-Werte, Werbung/Login an?)
+        j = await _dsv_call(x, "liste")   # App-Liste + letzter Stand je App
         _dsv_store(x["id"], j)
     except Exception as exc:  # noqa: BLE001
         dsv_err = str(exc) if isinstance(exc, DsvError) else _err_name(exc)
@@ -12470,31 +12476,32 @@ async def _chk_devsven(x: dict) -> dict:
         if not c or not c.get("apps"):
             raise
         j = c
-    apps = await _dsv_own(x, j.get("apps") or [], str(j.get("adsense_pub") or (_dsv_cache.get(x["id"]) or {}).get("adsense_pub") or ""), not dsv_err)
-    if not dsv_err:
-        # Ergebnisse an devsven geben: dort kommen DB + Werbung App dazu, Verlauf in /Interface/Apps läuft weiter (Sven 17.12.)
-        own = {a["id"]: {"ms": a["letzte"].get("ms"), "checks": {c["key"]: [c["status"], c["text"]] for c in a["letzte"]["checks"] if c["quelle"] == "jarvis"}}
-               for a in apps}
-        try:
-            back = {b["id"]: b for b in (await _dsv_call(x, "ergebnisse", ergebnisse=own)).get("apps") or []}
-            for i, a in enumerate(apps):
-                b = back.get(a["id"])
-                if b and b.get("letzte"):
-                    src = {c["key"]: c["quelle"] for c in a["letzte"]["checks"]}
-                    for c in b["letzte"].get("checks") or []:
-                        c["quelle"] = src.get(c["key"], "devsven")
-                    b["letzte"]["von"] = "jarvis"
-                    apps[i] = b
-        except Exception as exc:  # noqa: BLE001
-            print(f"devsven Ergebnisse senden: {exc}", flush=True)
+    apps = j.get("apps") or []
+    now = time.time()
+    alt = []
+    for a in apps:
+        l = a.get("letzte") or {}
+        for c in l.get("checks") or []:
+            c.setdefault("quelle", "devsven")
+        zeit = int(l.get("zeit") or 0)
+        if zeit and now - zeit > DSV_ALT_MIN * 60:
+            alt.append(a["name"])
+        sid = f"{x['id']}:{a['id']}"
+        if not dsv_err and zeit and _dsv_last_t.get(sid) != zeit:   # jede neue devsven-Prüfung einmal in den Jarvis-Verlauf
+            _dsv_last_t[sid] = zeit
+            er = next((c["status"] for c in l.get("checks") or [] if c["key"] == "online"), None) \
+                or next((c["status"] for c in l.get("checks") or [] if c["key"] == "api"), None) or l.get("gesamt")
+            _q("INSERT INTO system_checks(ts, sid, ok, ms, err) VALUES(?, ?, ?, ?, ?)", (zeit, sid, int(er != "err"), l.get("ms") or 0,
+                                                                                      "" if er != "err" else _dsv_app_msg(a)[:200]))
     _dsv_cache[x["id"]]["apps"] = apps
     _dsv_learn(apps)
     subs = [{"name": a["name"][:40], "ok": _dsv_app_ok(a) is not False, "msg": _dsv_app_msg(a) or (a.get("letzte") or {}).get("gesamt", "")} for a in apps]
     bad = [s["name"] for s in subs if not s["ok"]]
-    # Jarvis prüft selbst. Die Zeile „devsven.de“ zeigt nur, ob DB-Werte von devsven kommen; gestörte Apps melden sich einzeln.
     if dsv_err:
-        return {"ok": False, "sub": subs, "err": f"devsven.de nicht erreichbar ({dsv_err}), Apps prüft Jarvis trotzdem selbst"}
-    return {"ok": True, "sub": subs, "detail": f"{len(apps) - len(bad)}/{len(apps)} Apps ok" + (" · gestört: " + ", ".join(bad) if bad else "") + " · Jarvis prüft selbst"}
+        return {"ok": False, "sub": subs, "err": f"devsven.de nicht erreichbar ({dsv_err}), Apps zeigen den letzten Stand"}
+    if alt:
+        return {"ok": False, "sub": subs, "err": f"Keine frische Prüfung seit über {DSV_ALT_MIN} Min.: {', '.join(alt)} (Cronjobs auf devsven.de prüfen)"}
+    return {"ok": True, "sub": subs, "detail": f"{len(apps) - len(bad)}/{len(apps)} Apps ok" + (" · gestört: " + ", ".join(bad) if bad else "") + " · Stand von devsven.de"}
 
 
 _SYS_CHECKS = {"http": _chk_http, "json": _chk_json, "tcp": _chk_tcp, "amp": _chk_amp, "webdav": _chk_webdav, "devsven": _chk_devsven}
