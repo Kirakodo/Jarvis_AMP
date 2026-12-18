@@ -89,6 +89,7 @@ TESTS: list[dict] = [
     dict(name="Home-Assistant-Werte ohne HUD (HA-API, Integration, Sprache)", cmd=[["py", "tests/ha_werte_test.py"]], s=34),
     dict(name="RE-Labor (Reverse Engineering: Firmware, PE, APK, PCAP, 3D)", cmd=[["py", "tests/re_test.py"]], s=37),
     dict(name="RE-Labor: Geräte anschließen, erkennen, zerlegen (nachgebaute Brücken)", cmd=[["py", "tests/re_geraete_test.py"]], s=40),
+    dict(name="HUD: wiederhergestellte Fenster bleiben nicht leer (Was ist neu & Co.)", cmd=[["py", "tests/fenster_arten_test.py"]], s=1),
     dict(name="HUD: jede Kachel hat ihre eigene Vorlage (sonst startet das HUD nicht)", cmd=[["py", "tests/kachel_vorlagen_test.py"]], s=1),
     dict(name="Starter-Skript ohne Syntaxfehler", on="windows", s=1, cmd=[[
         "pwsh", "-NoProfile", "-Command",
