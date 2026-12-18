@@ -14946,7 +14946,7 @@ const SHOW = (() => {
     if (!quiet) sfx("close");
   }
   function minimize(id) { const W = S.wins.get(id); if (!W) return; W.min = true; W.el.hidden = true; renderTray(); save(); }
-  function restore(id) { const W = S.wins.get(id); if (!W) return; W.min = false; W.el.hidden = false; place(W); focus(W); renderTray(); save(); }
+  function restore(id) { const W = S.wins.get(id); if (!W) return; W.min = false; W.el.hidden = false; if (W.stale) render(W); place(W); focus(W); renderTray(); save(); }
   function renderTray() {
     if (!tray) return;
     const mins = [...S.wins.values()].filter(W => W.min);
@@ -14958,7 +14958,9 @@ const SHOW = (() => {
   function render(W) {
     setTitle(W); clearInterval(W.live); try { W.stop?.(); } catch { } W.stop = null;
     const body = W.el.querySelector(".sw-body"), d = W.data;
-    body.innerHTML = "";
+    body.innerHTML = ""; W.stale = false;
+    if (d.type && !R[d.type] && !d.text && !d.items && !d.html) { W.stale = true; body.innerHTML = '<p class="hint">Lädt …</p>';
+      setTimeout(() => { if (W.stale && !R[d.type] && S.wins.get(W.id) === W) body.innerHTML = '<div class="sw-empty">Diese Anzeige gibt es nicht mehr. Fenster schließen.</div>'; }, 15000); return; }
     try { (R[d.type] || R.text)(W, body, d); } catch (e) { body.innerHTML = `<div class="sw-empty">Anzeige nicht möglich: ${esc(e.message)}</div>`; }
   }
   const linksHtml = links => (links || []).length ? `<div class="sw-links"><b>Quellen</b>${links.map(l => safeUrl(l.link) ? `<a href="${esc(l.link)}" target="_blank" rel="noopener">${esc(l.title || l.link)}</a>` : "").join("")}</div>` : "";
@@ -15138,7 +15140,15 @@ const SHOW = (() => {
   }
   return {
     open, close, ask, minimize, restore, load, save, area, mob, focus: id => { const W = S.wins.get(id); if (W) focus(W); },
-    addType(name, fn, icon) { R[name] = fn; if (icon) ICON[name] = icon; },
+    /* Fenster-Arten, die erst nach SHOW.load (wiederhergestellte Fenster) dazukommen (chlog, sim, fn, recap …):
+       schon offene Fenster dieser Art waren leer (Rückfall R.text) und mit Bild-Symbol -> jetzt neu zeichnen. */
+    addType(name, fn, icon) {
+      R[name] = fn; if (icon) ICON[name] = icon;
+      S.wins.forEach(W => { if (W.data?.type !== name) return;
+        const u = W.el.querySelector(".sw-head use"); if (u) u.setAttribute("href", "#" + (ICON[name] || "i-img"));
+        if (!W.min) render(W); else W.stale = true; });
+      renderTray();
+    },
     list() { return [...S.wins.values()]; },
     get(id) { return S.wins.get(id); },
     setGeom(id, g, anim = true) { const W = S.wins.get(id); if (!W) return; W.dock = ""; W.g = { ...g }; if (W.min) { W.min = false; W.el.hidden = false; renderTray(); } place(W, anim); },
