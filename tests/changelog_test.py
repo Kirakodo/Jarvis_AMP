@@ -93,6 +93,13 @@ check([c["title"] for c in d["new"]] == ["Änderung 2", "Änderung 3", "Änderun
 d = run(h.changelog_data(since=sha(98)))
 check(d["new"] == [], "Neu seit dem aktuellen Stand = nichts")
 
+# Mit Versionsnummern (Tags vX.Y.N, PR #310): „neu seit“ stürzte ab (KeyError label -> 500, leeres Fenster 18.12.)
+h._vtags["map"] = {sha(98): "2.0.5", sha(96): "2.0.3", sha(93): "2.0.1"}
+d = run(h.changelog_data(since=sha(93)[:7]))
+check([c["title"] for c in d["new"]][:1] == ["Änderung 2"] and d["new"][0].get("version") == "2.0.5", "„Neu seit“ mit Versionsnummern")
+check(any(x.get("version") == "2.0.5" and "2.0.5" in x["label"] for x in d["versions"]), "Versionen tragen die Nummer im Namen")
+h._vtags["map"] = {}
+
 # 3) ohne gemerkte Stände (erste Version mit dieser Funktion): ältere je Tag
 h.CHL_HIST.unlink()
 vf.write_text(sha(97), encoding="ascii")
@@ -122,6 +129,18 @@ with TestClient(h.app) as cl:
 
     j = cl.get("/j/changelog", params={"since": sha(97)}, auth=("jarvis", "x")).json()
     check(j["ok"] and j["current"] == sha(97)[:7] and len(j["versions"]) >= 2 and j["new"] == [], f"GET /j/changelog ({len(j['versions'])} Versionen)")
+    h._vtags["map"] = {sha(97): "2.0.4", sha(93): "2.0.1"}
+    r = cl.get("/j/changelog", params={"since": sha(93)}, auth=("jarvis", "x"))
+    check(r.status_code == 200 and r.json().get("new") and r.json()["new"][0].get("version") == "2.0.4", f"GET /j/changelog?since=… mit Nummern ({r.status_code})")
+    _orig = h.changelog_data
+
+    async def _kaputt(*a, **k):
+        raise RuntimeError("Test")
+    h.changelog_data = _kaputt
+    r = cl.get("/j/changelog", params={"since": sha(93)}, auth=("jarvis", "x"))
+    check(r.status_code == 200 and r.json().get("ok") is False, f"Fehler im Changelog -> kein 500 ({r.status_code})")
+    h.changelog_data = _orig
+    h._vtags["map"] = {}
 
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
