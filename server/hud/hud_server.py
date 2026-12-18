@@ -84450,7 +84450,7 @@ async def ytc_anmelden_start(dev: str = "") -> dict:
     if t and not t.done():
         return {"ok": True, "meldung": "Die YouTube-Anmeldung am PC ist schon offen."}
     if not _pc_target(dev):
-        return {"fehler": "Öffne Jarvis am PC, dann geht dort die YouTube-Anmeldung auf."}
+        return {"fehler": "Am PC läuft Jarvis gerade nicht. Am Handy geht es auch: Jarvis-App → Discord-Bots → Bot-Server → YouTube → „Bei YouTube anmelden (hier am Handy)“."}
 
     async def lauf():
         r = await ytc_anmelden(dev)

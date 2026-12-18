@@ -376,7 +376,7 @@ check(h.ytc_info().get("cookies") and h.ytc_info().get("quelle") == "Anmeldung a
 check(pushes and "Angemeldet" in pushes[-1], f"Push nach Anmeldung ({pushes})")
 h._pc_target = lambda dev="": None
 r = asyncio.run(h.ytc_anmelden_start(""))
-check(r.get("fehler") and "Jarvis am PC" in r["fehler"], "Kein PC offen -> klare Meldung")
+check(r.get("fehler") and "Handy" in r["fehler"], "Kein PC offen -> klare Meldung")
 
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
 sys.exit(1 if fehler else 0)

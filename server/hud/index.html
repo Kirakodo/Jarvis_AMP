@@ -21497,6 +21497,7 @@ const DCB = (() => {
         <div class="hint">Per Sprache: „Discord-Bot-Server Status“, „Zieh die Discord-Bots auf den Bot-Server um“, „Hol die Discord-Bots zurück“.</div></div>`;
   }
 
+  const ytApp = () => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 17 && JarvisApp.ytLogin); } catch { return false; } };
   function rYt(y) {
     const st = (y.extern ? y.bot : y.lokal) || {};
     const pill = (ok, t) => `<span class="dv-pill ${ok ? "ok" : ok === false ? "bad" : ""}">${E(t)}</span>`;
@@ -21510,8 +21511,8 @@ const DCB = (() => {
         ${block && st.sperre_mit_cookies ? '<div class="bad" style="margin-top:4px">YouTube blockt trotz Cookies: bitte neue Cookies einfügen.</div>' : ""}
         <div class="hint" style="margin-top:6px">Stufen: Token-Helfer + Cookies → andere YouTube-Zugänge → Home Assistant zuhause (Heim-IP) → Spiegel → SoundCloud. Fällt eine aus, greift die nächste. Jeder Bot-Server holt sich die Cookies selbst und behält eine Kopie.</div>
 
-        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="dcb-yt-login">Bei YouTube anmelden (am PC)</button></div>
-        <div class="hint" style="margin-top:4px">Am PC öffnet sich ein eigenes Browserfenster mit der YouTube-Anmeldung. Du meldest dich nur an (am besten mit einem Zweit-Konto), Jarvis holt die Cookies selbst und schließt das Fenster. Läuft die Anmeldung ab, erneuert Jarvis sie im Hintergrund.</div>
+        <div class="am-btns" style="margin-top:8px">${ytApp() ? '<button class="small-btn go" data-act="dcb-yt-app">Bei YouTube anmelden (hier am Handy)</button>' : ""}<button class="small-btn${ytApp() ? "" : " go"}" data-act="dcb-yt-login">Bei YouTube anmelden (am PC)</button></div>
+        <div class="hint" style="margin-top:4px">${ytApp() ? "Am Handy öffnet sich die YouTube-Anmeldung in der App. " : "Am PC öffnet sich ein eigenes Browserfenster mit der YouTube-Anmeldung. "}Du meldest dich nur an (am besten mit einem Zweit-Konto), Jarvis holt die Cookies selbst und schließt das Fenster.</div>
         <details style="margin-top:6px"><summary class="hint">Cookies von Hand einfügen</summary>
         <label style="display:block;margin-top:8px">Cookies (cookies.txt, Netscape-Format)<textarea id="dcb-yt-ck" rows="4" placeholder="${y.cookies ? "gespeichert (nur zum Ersetzen einfügen)" : "# Netscape HTTP Cookie File …"}" autocomplete="off" spellcheck="false" style="width:100%;font-family:monospace;font-size:11px"></textarea></label>
         <div class="am-btns" style="margin-top:6px"><button class="small-btn" data-act="dcb-yt-save">Cookies speichern</button>
@@ -21589,6 +21590,15 @@ const DCB = (() => {
       el.disabled = true; toast(was === "umziehen" ? "Ziehe um …" : "Einen Moment …", "ok");
       try { res(await (await jpost("/j/discord/server", b)).json()); } catch (e) { res({ fehler: e.message }); }
       el.disabled = false; return reload();
+    }
+    if (a === "dcb-yt-app") {
+      window.jarvisYtCookies = async (text) => {
+        if (!text) return toast("YouTube-Anmeldung abgebrochen.", "err");
+        try { res(await (await jpost("/j/discord/server", { aktion: "yt_cookies", text })).json()); } catch (e) { res({ fehler: e.message }); }
+        reload();
+      };
+      try { JarvisApp.ytLogin(); } catch (e) { toast("Die App kann das noch nicht – bitte App aktualisieren.", "err"); }
+      return;
     }
     if (a === "dcb-yt-save" || a === "dcb-yt-del" || a === "dcb-yt-ha" || a === "dcb-yt-login") {
       const b = { aktion: { "dcb-yt-save": "yt_cookies", "dcb-yt-del": "yt_cookies_weg", "dcb-yt-ha": "yt_ha", "dcb-yt-login": "yt_login" }[a] };
