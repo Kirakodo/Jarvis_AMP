@@ -10,7 +10,7 @@ const el = () => ({ hidden: true, innerHTML: "", addEventListener() {}, classLis
 const faceEl = el();
 global.window = { jarvisListen: () => listened.push(1) };
 global.JarvisApp = window.JarvisApp = { api: () => 18, keys() {}, volume: d => vol.push(d) };
-global.document = { body: { classList: { contains: c => c === "rund" }, append() {} }, querySelector: () => null, createElement: () => (faceEl.created = true, faceEl) };
+global.document = { body: { classList: { contains: c => c === "rund" }, append() {} }, querySelector: () => null, createElement: t => t === "template" ? { set innerHTML(h) { this.h = h; }, content: { firstElementChild: null } } : (faceEl.created = true, faceEl), replaceChildren() {} };
 global.$ = q => (q === "#spot-face" && faceEl.created ? faceEl : null);
 faceEl.created = false;
 global.localStorage = { getItem: () => null };
@@ -18,7 +18,7 @@ global.addEventListener = () => {};
 global.onServerEvent = () => {};
 global.send = t => said.push(t);
 const STD = { start: "zifferblatt", tippen: "jarvis", zurueck_sek: 30, karussell: false, karussell_sek: 12,
-  reihenfolge: ["gruss", "uhr", "datum", "countdown", "wetter", "ha", "termine", "aufgaben", "text", "meldung", "kreis"], farbe: "", text_farbe: "",
+  reihenfolge: ["gruss", "uhr", "zone", "datum", "woche", "countdown", "wetter", "mond", "ha", "termine", "aufgaben", "text", "spruch", "jahr", "meldung", "kreis"], farbe: "", text_farbe: "",
   hintergrund: "verlauf", hintergrund_farbe: "#061018", schrift: "standard", schrift_groesse: 100, helligkeit: 100, animation: true, pixel_schutz: true,
   rand: "aus", rand_dicke: 4, uhr: "digital", uhr_stil: "duenn", uhr_groesse: 100, uhr_12h: false, sekunden: false, blinken: false, analog_stil: "striche",
   zeiger_farbe: "", datum: true, datum_format: "lang", kw: false, gruss: false, gruss_name: "", countdown_name: "", countdown_datum: "", text: "",
@@ -68,6 +68,31 @@ ok(["sf-bg-sterne", "sf-font-mono", "sf-st-segment", "sf-noanim", "--sf-hell:0.6
 const leer = SPOTFACE.html({ ...STD, uhr: "aus", termine: false, datum: false, wetter: false, kreis: false }, face, tag, true);
 ok(!leer.includes("sf-zeit") && !leer.includes("Zahnarzt") && !leer.includes("class=\"sf-kreis"), "ausgeschaltete Teile fehlen: " + leer);
 ok(SPOTFACE.html({ ...STD }, { ha: [{ name: "<b>x</b>", wert: "1" }] }, tag, true).includes("&lt;b&gt;x"), "HA-Namen werden escaped");
+// --- über 100 Einstellungen: Stichproben ---
+const Z = x => txt(SPOTFACE.html({ ...STD, ...x }, face, tag, true));
+ok(Z({ uhr_fuehrende_null: false }).includes("14 : 05") && txt(SPOTFACE.html({ ...STD, uhr_fuehrende_null: false }, {}, new Date(2026, 11, 19, 7, 5), true)).includes("7 : 05"), "ohne führende Null");
+ok(/New York \d\d:\d\d/.test(Z({ zone: "America/New_York", zone_name: "New York" })), "2. Zeitzone: " + Z({ zone: "America/New_York", zone_name: "New York" }));
+ok(SPOTFACE.html({ ...STD, woche: true }, {}, tag, true).includes('<span class="on">Sa</span>'), "Wochentage-Leiste, Samstag markiert");
+ok(/Vollmond|zunehmend|abnehmend|Neumond|Viertel/.test(Z({ mond: true })), "Mondphase");
+ok(Z({ jahr: true }).includes("Tag 353 von 365"), "Jahresfortschritt: " + Z({ jahr: true }));
+ok(/„.+“/.test(Z({ spruch: true })), "Spruch des Tages");
+ok(Z({ wetter_einheit: "f" }).includes("45°") && Z({ wetter_feuchte: true, wetter_details: "kurz" }) !== "", "Fahrenheit");
+ok(Z({ termine_zeichen: 10, termine_anzahl: 1 }).includes("Zahnarzt") && txt(SPOTFACE.html({ ...STD, termine_zeichen: 10 }, { termine: [{ title: "Sehr langer Termin-Titel", start: tag.toISOString() }] }, tag, true)).includes("Sehr lang…"), "Titel kürzen");
+const hb = SPOTFACE.html({ ...STD, datum_farbe: "#00ff00", datum_groesse: 150 }, {}, tag, true);
+ok(hb.includes('class="sf-b sf-b-datum" style="color:#00ff00;--sf-acc:#00ff00;font-size:1.5em"'), "Farbe + Größe je Baustein");
+ok(SPOTFACE.html({ ...STD, hintergrund: "bild", hintergrund_bild: "https://x.de/a.jpg", hintergrund_abdunkeln: 50 }, {}, tag, true).includes("url('https://x.de/a.jpg')") &&
+   !SPOTFACE.html({ ...STD, hintergrund: "bild", hintergrund_bild: "https://x.de/a.jpg');x:url('" }, {}, tag, true).includes("url("), "Hintergrundbild nur sicherer Link");
+const so = new Date(2026, 11, 20, 8, 0);  // Sonntag 8 Uhr: Nacht bis 9 am Wochenende
+ok(SPOTFACE.html({ ...STD, nacht_bis: "07:00", nacht_wochenende_bis: "09:00" }, {}, so, true).includes("sf-nacht") &&
+   !SPOTFACE.html({ ...STD, nacht_bis: "07:00", nacht_wochenende_bis: "09:00" }, {}, new Date(2026, 11, 21, 8, 0), true).includes("sf-nacht"), "Wochenende länger Nacht");
+ok(SPOTFACE.html({ ...STD, nacht_uhr_groesse: 160 }, {}, nacht, true).includes("--sf-uhr:1.6"), "Uhr-Größe nachts");
+ok(SPOTFACE.html({ ...STD, tageszeit_farbe: true, farbe: "#000000" }, {}, new Date(2026, 11, 19, 8, 0), true).includes("--sf-acc:#ffb347"), "Farbe nach Tageszeit");
+const ka = SPOTFACE.html({ ...STD, kreis_stil: "welle", kreis_farbe: "#123456", kreis_leuchten: false }, {}, tag, true);
+ok(ka.includes("sf-k-welle") && ka.includes("--sf-acc:#123456") && ka.includes("sf-nolicht"), "Kreis-Stil, Farbe, ohne Leuchten");
+const an2 = SPOTFACE.html({ ...STD, uhr: "analog", analog_rahmen: true, analog_datum: true, zeiger_stil: "breit" }, {}, tag, true);
+ok(an2.includes("sf-rahmen") && an2.includes(">19<") && an2.includes("stroke-width:5.78"), "Analog: Rahmen, Datum, breite Zeiger");
+const kl = SPOTFACE.html({ ...STD, uhr_verlauf: true, uhr_schatten: true, kontrast: true, trennlinien: true, schrift_dicke: "fett", ha_spalten: 2 }, {}, tag, true);
+ok(["sf-uverl", "sf-uschat", "sf-kontrast", "sf-linien", "sf-dicke-fett", "sf-hagrid", "--sf-hasp:2"].every(c => kl.includes(c)), "Feine Darstellung");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
   await SPOTFACE.init();

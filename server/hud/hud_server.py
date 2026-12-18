@@ -65626,7 +65626,8 @@ async def _t_spot_fenster(a, ctx):
 
 # ----- Aussehen auf dem Spot (Zifferblatt) und was die Tasten tun: im Fenster „Echo Spot“ und per Sprache -----
 # Jede Einstellung: (Art, Standard, Auswahl bzw. (min, max)). Das Fenster baut sich daraus, Sprache und Prüfung auch.
-SPOT_BAUSTEINE = ("gruss", "uhr", "datum", "countdown", "wetter", "ha", "termine", "aufgaben", "text", "meldung", "kreis")
+SPOT_BAUSTEINE = ("gruss", "uhr", "zone", "datum", "woche", "countdown", "wetter", "mond", "ha", "termine", "aufgaben", "text", "spruch", "jahr",
+                  "meldung", "kreis")
 SPOT_SCHEMA: dict[str, tuple] = {
     # Bedienung
     "start": ("wahl", "zifferblatt", ("zifferblatt", "jarvis")),
@@ -65636,13 +65637,13 @@ SPOT_SCHEMA: dict[str, tuple] = {
     "reihenfolge": ("liste", list(SPOT_BAUSTEINE), SPOT_BAUSTEINE),
     # Darstellung
     "farbe": ("farbe", ""), "text_farbe": ("farbe", ""),
-    "hintergrund": ("wahl", "verlauf", ("schwarz", "verlauf", "farbe", "sterne", "aurora", "ringe")), "hintergrund_farbe": ("farbe", "#061018"),
+    "hintergrund": ("wahl", "verlauf", ("schwarz", "verlauf", "farbe", "sterne", "aurora", "ringe", "raster", "sonnenuntergang", "ozean", "bild")), "hintergrund_farbe": ("farbe", "#061018"),
     "schrift": ("wahl", "standard", ("standard", "schmal", "rund", "mono", "serif")), "schrift_groesse": ("zahl", 100, (70, 150)),
     "helligkeit": ("zahl", 100, (10, 100)), "animation": ("bool", True), "pixel_schutz": ("bool", True),
     "rand": ("wahl", "aus", ("aus", "sekunden", "minuten", "stunden", "leuchten")), "rand_dicke": ("zahl", 4, (1, 16)),
     # Uhr
     "uhr": ("wahl", "digital", ("digital", "analog", "wort", "aus")),
-    "uhr_stil": ("wahl", "duenn", ("duenn", "normal", "fett", "segment", "umriss")),
+    "uhr_stil": ("wahl", "duenn", ("duenn", "normal", "fett", "segment", "umriss", "neon")),
     "uhr_groesse": ("zahl", 100, (50, 170)), "uhr_12h": ("bool", False), "sekunden": ("bool", False), "blinken": ("bool", False),
     "analog_stil": ("wahl", "striche", ("striche", "zahlen", "roemisch", "punkte", "minimal")), "zeiger_farbe": ("farbe", ""),
     # Datum & Gruß
@@ -65664,6 +65665,36 @@ SPOT_SCHEMA: dict[str, tuple] = {
     "nacht": ("bool", True), "nacht_von": ("zeit", "22:00"), "nacht_bis": ("zeit", "07:00"),
     "nacht_farbe": ("wahl", "rot", ("rot", "gedimmt", "blau", "bernstein")), "nacht_helligkeit": ("zahl", 40, (5, 100)),
     "nacht_nur_uhr": ("bool", True), "nacht_schwarz": ("bool", False),
+    "nacht_uhr_groesse": ("zahl", 100, (50, 170)), "nacht_sekunden": ("bool", False), "nacht_wochenende_bis": ("zeit", "09:00"), "nacht_rand": ("bool", False),
+    # Uhr (fein)
+    "uhr_farbe": ("farbe", ""), "uhr_verlauf": ("bool", False), "uhr_schatten": ("bool", False), "uhr_abstand": ("zahl", 0, (-10, 30)),
+    "uhr_fuehrende_null": ("bool", True), "zeiger_stil": ("wahl", "normal", ("schmal", "normal", "breit")), "analog_rahmen": ("bool", False),
+    "analog_ziffern_farbe": ("farbe", ""), "sekunden_farbe": ("farbe", ""), "analog_datum": ("bool", False),
+    "zone": ("zone", ""), "zone_name": ("text", "", 30),
+    # Weitere Bausteine
+    "woche": ("bool", False), "mond": ("bool", False), "jahr": ("bool", False), "spruch": ("bool", False),
+    # Farbe und Größe je Baustein (leer/100 = wie alles andere)
+    "gruss_farbe": ("farbe", ""), "gruss_groesse": ("zahl", 100, (50, 200)),
+    "datum_farbe": ("farbe", ""), "datum_groesse": ("zahl", 100, (50, 200)),
+    "countdown_farbe": ("farbe", ""), "countdown_groesse": ("zahl", 100, (50, 200)),
+    "wetter_farbe": ("farbe", ""), "wetter_groesse": ("zahl", 100, (50, 200)), "wetter_einheit": ("wahl", "c", ("c", "f")),
+    "wetter_symbol_groesse": ("zahl", 100, (50, 250)), "wetter_feuchte": ("bool", False),
+    "termine_farbe": ("farbe", ""), "termine_groesse": ("zahl", 100, (50, 200)), "termine_heute_fett": ("bool", True),
+    "termine_trenner": ("bool", False), "termine_zeichen": ("zahl", 40, (10, 80)),
+    "aufgaben_farbe": ("farbe", ""), "aufgaben_groesse": ("zahl", 100, (50, 200)),
+    "text_baustein_farbe": ("farbe", ""), "text_groesse": ("zahl", 100, (50, 250)),
+    "meldung_farbe": ("farbe", ""), "meldung_zeilen": ("zahl", 2, (1, 5)),
+    "ha_farbe": ("farbe", ""), "ha_groesse": ("zahl", 100, (50, 200)), "ha_spalten": ("zahl", 0, (0, 3)),
+    "kreis_farbe": ("farbe", ""), "kreis_stil": ("wahl", "punkt", ("punkt", "ring", "welle", "kern")), "kreis_leuchten": ("bool", True),
+    "woche_farbe": ("farbe", ""), "mond_farbe": ("farbe", ""), "jahr_farbe": ("farbe", ""), "spruch_farbe": ("farbe", ""), "zone_farbe": ("farbe", ""),
+    # Darstellung (fein)
+    "rand_farbe": ("farbe", ""), "hintergrund_bild": ("url", ""), "hintergrund_abdunkeln": ("zahl", 40, (0, 90)), "hintergrund_tempo": ("zahl", 30, (5, 120)),
+    "breite": ("zahl", 76, (50, 95)), "abstand": ("zahl", 100, (0, 300)), "textschatten": ("bool", False), "kontrast": ("bool", False),
+    "schrift_dicke": ("wahl", "normal", ("duenn", "normal", "fett")), "trennlinien": ("bool", False), "tageszeit_farbe": ("bool", False),
+    # Bedienung (fein)
+    "wischen": ("bool", True), "doppeltippen": ("wahl", "nichts", ("jarvis", "sprechen", "seite", "nacht", "nichts")),
+    "lange_druecken": ("wahl", "sprechen", ("jarvis", "sprechen", "seite", "nacht", "nichts")),
+    "karussell_effekt": ("wahl", "blende", ("keine", "blende", "schieben", "zoom")),
 }
 SPOT_ANSICHT_STD = {k: (list(v[1]) if isinstance(v[1], list) else v[1]) for k, v in SPOT_SCHEMA.items()}
 SPOT_VORLAGEN = {
@@ -65676,6 +65707,19 @@ SPOT_VORLAGEN = {
     "analog": ("Klassisch analog", {"uhr": "analog", "analog_stil": "zahlen", "sekunden": True, "rand": "aus", "termine_anzahl": 2}),
     "info": ("Alles im Blick", {"karussell": True, "wetter_details": "voll", "termine_anzahl": 6, "aufgaben": True, "termine_ort": True, "kw": True}),
     "smarthome": ("Smart Home", {"uhr_groesse": 80, "ha_namen": True, "termine_anzahl": 2, "rand": "minuten"}),
+    "wecker": ("Wecker", {"uhr_stil": "segment", "uhr_groesse": 150, "farbe": "#ff3b30", "hintergrund": "schwarz", "blinken": True, "wetter": False,
+                          "termine": False, "kreis": False, "datum_format": "wochentag", "nacht_farbe": "rot", "nacht_helligkeit": 25}),
+    "sternenhimmel": ("Sternenhimmel", {"hintergrund": "sterne", "uhr_stil": "duenn", "rand": "leuchten", "rand_dicke": 2, "farbe": "#9ecbff",
+                                        "termine_anzahl": 2, "nacht_farbe": "blau"}),
+    "polarlicht": ("Polarlicht", {"hintergrund": "aurora", "uhr_stil": "neon", "farbe": "#5cffb0", "rand": "sekunden", "rand_dicke": 2}),
+    "wortuhr": ("Wortuhr", {"uhr": "wort", "uhr_groesse": 120, "schrift": "rund", "hintergrund": "schwarz", "wetter_details": "kurz", "termine_anzahl": 2,
+                            "kreis": False}),
+    "buero": ("Büro", {"uhr_groesse": 80, "kw": True, "datum_format": "kurz", "termine_anzahl": 6, "termine_tage": 2, "termine_ort": True,
+                       "aufgaben": True, "aufgaben_anzahl": 4, "wetter_details": "kurz", "schrift": "schmal"}),
+    "retro": ("Retro", {"uhr_stil": "umriss", "hintergrund": "raster", "schrift": "mono", "farbe": "#ff9f1c", "rand": "stunden", "analog_stil": "punkte"}),
+    "familie": ("Familie", {"gruss": True, "termine_anzahl": 5, "termine_tage": 7, "aufgaben": True, "meldungen": True, "schrift": "rund",
+                            "schrift_groesse": 115, "farbe": "#ffb347", "hintergrund": "sonnenuntergang"}),
+    "ozean": ("Ozean", {"hintergrund": "ozean", "farbe": "#4dd0e1", "uhr": "analog", "analog_stil": "minimal", "sekunden": True, "rand": "aus"}),
 }
 # Mute: meldet LineageOS sie als eigene Taste, ist sie wie Lauter/Leiser belegbar. Meldet sie sich als Ein/Aus-Taste, schaltet kurz
 # immer den Bildschirm aus und lang ruft den Sprachassistenten (= Jarvis, die App ist als Assistent eingetragen).
@@ -65684,7 +65728,7 @@ SPOT_TASTEN = {"laut_kurz": "Lauter kurz", "laut_lang": "Lauter lang", "laut_dop
                "mute_kurz": "Mute kurz", "mute_lang": "Mute lang", "mute_doppelt": "Mute doppelt"}
 SPOT_TASTEN_STD = {"laut_kurz": "lauter", "laut_lang": "sprechen", "laut_doppelt": "ansicht", "leise_kurz": "leiser",
                    "leise_lang": "stumm", "leise_doppelt": "termine", "mute_kurz": "stumm", "mute_lang": "sprechen", "mute_doppelt": "nichts"}
-SPOT_AKTIONEN = {"lauter": "Lauter", "leiser": "Leiser", "stumm": "Ton aus/an", "sprechen": "Mit Jarvis sprechen", "ansicht": "Uhr ↔ Jarvis wechseln", "seite": "Nächste Seite (Zifferblatt)",
+SPOT_AKTIONEN = {"lauter": "Lauter", "leiser": "Leiser", "stumm": "Ton aus/an", "sprechen": "Mit Jarvis sprechen", "ansicht": "Uhr ↔ Jarvis wechseln", "seite": "Nächste Seite (Zifferblatt)", "nacht": "Nachtmodus an/aus (1 Std.)",
                  "chat": "Chat zeigen", "termine": "Termine vorlesen", "wetter": "Wetter sagen", "nichts": "Nichts",
                  "befehl": "Eigener Befehl an Jarvis"}
 _SPOT_ZEIT = _re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
@@ -65725,6 +65769,19 @@ def _spot_wert(k: str, v):
         return (True, v) if (v == "" or _re.fullmatch(r"\d{4}-\d{2}-\d{2}", v)) else (False, None)
     if art == "text":
         return True, _re.sub(r"\s+", " ", str(v or "")).strip()[:SPOT_SCHEMA[k][2]]
+    if art == "url":  # nur https, keine Zeichen, die aus url("…") ausbrechen
+        v = str(v or "").strip()
+        return (True, v) if (v == "" or _re.fullmatch(r"https://[^\s\"'()<>\\]{4,500}", v)) else (False, None)
+    if art == "zone":
+        v = str(v or "").strip()
+        if not v:
+            return True, ""
+        try:
+            from zoneinfo import ZoneInfo
+            ZoneInfo(v)
+            return True, v
+        except Exception:  # noqa: BLE001
+            return False, None
     if art == "ha":
         items = v if isinstance(v, list) else _re.split(r"[,\s]+", str(v or ""))
         return True, [x for x in (str(i).strip() for i in items) if _re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", x)][:6]
@@ -65879,7 +65936,11 @@ _SPOT_FELD = {"uhrzeit": "uhr", "uhrstil": "uhr_stil", "ziffern": "uhr_stil", "u
               "schriftart": "schrift", "schriftgröße": "schrift_groesse", "textgröße": "schrift_groesse", "akzentfarbe": "farbe", "textfarbe": "text_farbe",
               "hintergrundfarbe": "hintergrund_farbe", "ring": "rand", "rahmen": "rand", "seiten": "karussell", "wechseln": "karussell",
               "eigener text": "text", "notiz": "text", "countdown": "countdown_datum", "pixelschutz": "pixel_schutz", "einbrennschutz": "pixel_schutz",
-              "meldung": "meldungen", "animationen": "animation"}
+              "meldung": "meldungen", "animationen": "animation", "mondphase": "mond", "wochentage": "woche", "jahresfortschritt": "jahr",
+              "spruch des tages": "spruch", "zeitzone": "zone", "zweite zeitzone": "zone", "hintergrundbild": "hintergrund_bild", "bild": "hintergrund_bild",
+              "uhrfarbe": "uhr_farbe", "kreisfarbe": "kreis_farbe", "kreisstil": "kreis_stil", "einheit": "wetter_einheit", "luftfeuchte": "wetter_feuchte",
+              "kontrast": "kontrast", "schriftstärke": "schrift_dicke", "ringfarbe": "rand_farbe", "doppeltippen": "doppeltippen", "lange drücken": "lange_druecken",
+              "effekt": "karussell_effekt", "breite": "breite", "abstand": "abstand"}
 
 
 def _spot_feld(name: str) -> str:
@@ -65892,16 +65953,20 @@ def _spot_feld(name: str) -> str:
 
 @_tool("spot_ansicht", "Aussehen von Jarvis auf dem Echo Spot ändern oder abfragen (rundes Zifferblatt, sehr viele Einstellungen). "
        "einstellung = Schlüssel, wert = neuer Wert (an/aus, Zahl, Farbe #rrggbb, HH:MM, Auswahl). Wichtige Schlüssel: "
-       "uhr (digital|analog|wort|aus), uhr_stil (duenn|normal|fett|segment|umriss), uhr_groesse (50–170 %), uhr_12h, sekunden, blinken, "
+       "uhr (digital|analog|wort|aus), uhr_stil (duenn|normal|fett|segment|umriss|neon), uhr_groesse (50–170 %), uhr_12h, sekunden, blinken, "
        "analog_stil (striche|zahlen|roemisch|punkte|minimal), zeiger_farbe, datum, datum_format (lang|kurz|wochentag|zahl), kw, gruss, gruss_name, "
        "countdown_name + countdown_datum (TT.MM.JJJJ), text (eigener Text), wetter, wetter_details (kurz|normal|voll), wetter_ort, "
        "termine, termine_anzahl, termine_tage, termine_ort, termine_countdown, termine_ganztags, aufgaben, aufgaben_anzahl, meldungen, meldung_min, "
-       "kreis, kreis_groesse, kreis_puls, ha (HA-Entitäten mit Komma), ha_namen, farbe, text_farbe, hintergrund (schwarz|verlauf|farbe|sterne|aurora|ringe), "
+       "kreis, kreis_groesse, kreis_puls, ha (HA-Entitäten mit Komma), ha_namen, farbe, text_farbe, hintergrund (schwarz|verlauf|farbe|sterne|aurora|ringe|raster|sonnenuntergang|ozean), "
        "hintergrund_farbe, schrift (standard|schmal|rund|mono|serif), schrift_groesse (70–150), helligkeit (10–100), animation, pixel_schutz, "
        "rand (aus|sekunden|minuten|stunden|leuchten), rand_dicke, nacht, nacht_von, nacht_bis, nacht_farbe (rot|gedimmt|blau|bernstein), "
        "nacht_helligkeit, nacht_nur_uhr, nacht_schwarz, start (zifferblatt|jarvis), tippen (jarvis|sprechen|seite|nichts), zurueck_sek, "
-       "karussell (Seiten wechseln), karussell_sek, reihenfolge (Bausteine mit Komma: gruss, uhr, datum, countdown, wetter, ha, termine, aufgaben, text, meldung, kreis). "
-       "vorlage = eine ganze Vorlage (standard|nachttisch|kueche|minimal|analog|info|smarthome). Ohne alles: aktuelle Ansicht sagen.",
+       "karussell (Seiten wechseln), karussell_sek, karussell_effekt, reihenfolge (Bausteine mit Komma: gruss, uhr, zone, datum, woche, countdown, wetter, mond, ha, "
+       "termine, aufgaben, text, spruch, jahr, meldung, kreis). Weitere (über 100): woche, mond, jahr, spruch, zone (z. B. America/New_York), zone_name, "
+       "hintergrund_bild (https), hintergrund_abdunkeln, uhr_farbe, uhr_verlauf, uhr_schatten, zeiger_stil, analog_rahmen, analog_datum, kreis_stil (punkt|ring|welle|kern), "
+       "kreis_farbe, wetter_einheit (c|f), wetter_feuchte, termine_heute_fett, termine_zeichen, nacht_wochenende_bis, nacht_uhr_groesse, tageszeit_farbe, "
+       "kontrast, textschatten, breite, abstand, trennlinien, wischen, doppeltippen, lange_druecken; je Baustein <baustein>_farbe und <baustein>_groesse. "
+       "vorlage = eine ganze Vorlage (standard|nachttisch|kueche|minimal|analog|info|smarthome|wecker|sternenhimmel|polarlicht|wortuhr|buero|retro|familie|ozean). Ohne alles: aktuelle Ansicht sagen.",
        {"einstellung": ("text", False, ""), "wert": ("text", False, ""), "vorlage": ("text", False, "")}, "normal", group=_SPOTG)
 async def _t_spot_ansicht(a, ctx):
     v = str(a.get("vorlage") or "").strip().lower().replace("ü", "ue")
@@ -65930,7 +65995,7 @@ _SPOT_TASTE_NAMEN = {"laut": "laut", "lauter": "laut", "plus": "laut", "+": "lau
                      "mute": "mute", "stumm": "mute", "aus": "mute", "power": "mute"}
 
 
-@_tool("spot_taste", "Festlegen, was eine Taste am Echo Spot tut. taste: lauter|leiser|mute, art: kurz|lang|doppelt, aktion: lauter|leiser|stumm|sprechen|ansicht|seite|chat|termine|wetter|nichts|befehl. "
+@_tool("spot_taste", "Festlegen, was eine Taste am Echo Spot tut. taste: lauter|leiser|mute, art: kurz|lang|doppelt, aktion: lauter|leiser|stumm|sprechen|ansicht|seite|nacht|chat|termine|wetter|nichts|befehl. "
        "Bei befehl steht in befehl der Satz, den Jarvis dann ausführt (z. B. „Mach das Licht im Wohnzimmer an“). Ohne taste: Belegung sagen.",
        {"taste": ("text", False, ""), "art": ("text", False, "kurz"), "aktion": ("text", False, ""), "befehl": ("text", False, "")}, "normal", group=_SPOTG)
 async def _t_spot_taste(a, ctx):

@@ -416,6 +416,19 @@ async def server():
     r = await h.TOOLS["spot_ansicht"]["fn"]({"vorlage": "Nachttisch"}, {})
     a = h.spot_ansicht_get()["ansicht"]
     check(a["uhr_groesse"] == 140 and a["wetter"] is False and a["gruss_name"] == "Sven" and a["hintergrund"] == "schwarz", f"Vorlage Nachttisch, Name bleibt ({r})")
+    check(len(h.SPOT_VORLAGEN) > 10, f"über 10 Vorlagen ({len(h.SPOT_VORLAGEN)})")
+    check(len(h.SPOT_SCHEMA) > 100, f"über 100 Einstellungen ({len(h.SPOT_SCHEMA)})")
+    a = h._spot_ansicht_clean({"hintergrund_bild": "https://x.de/a.jpg", "zone": "America/New_York", "wetter_einheit": "F", "kreis_stil": "welle"})
+    check(a["hintergrund_bild"] == "https://x.de/a.jpg" and a["zone"] == "America/New_York" and a["wetter_einheit"] == "f" and a["kreis_stil"] == "welle",
+          f"Bild, Zeitzone, Einheit, Kreis-Stil: {a['zone']}")
+    a = h._spot_ansicht_clean({"hintergrund_bild": "javascript:alert(1)", "zone": "Mars/Olympus"})
+    check(a["hintergrund_bild"] == "" and a["zone"] == "", "unsichere Bild-Adresse und falsche Zeitzone abgelehnt")
+    check(h._spot_ansicht_clean({"hintergrund_bild": "https://x.de/a.jpg');}body{x:url('"})["hintergrund_bild"] == "", "Bild-Adresse kann nicht aus url() ausbrechen")
+    r = await h.TOOLS["spot_ansicht"]["fn"]({"einstellung": "Mondphase", "wert": "an"}, {})
+    check(h.spot_ansicht_get()["ansicht"]["mond"] is True, f"per Sprache: Mondphase ({r})")
+    for vn, (_n, vw) in h.SPOT_VORLAGEN.items():
+        bad = {k: v for k, v in vw.items() if k not in h.SPOT_SCHEMA or h._spot_wert(k, v) != (True, v)}
+        check(not bad, f"Vorlage {vn}: alle Werte gültig {bad}")
     from fastapi.testclient import TestClient as _TC
     with _TC(h.app) as cl:
         x = cl.get("/j/spot/ansicht").json()
