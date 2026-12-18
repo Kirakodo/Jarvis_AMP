@@ -3,6 +3,7 @@ plugins { id "com.android.application" }
 // Jarvis für Wear-OS-Uhren (Galaxy Watch 4+, Pixel Watch). Gleiche App-Kennung und gleicher Schlüssel wie die
 // Handy-App, sonst können Uhr und Handy nicht miteinander reden.
 def run = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as int
+def jver = System.getenv("JARVIS_VERSION") ?: "0.0.${run}"
 def ks = System.getenv("JARVIS_KEYSTORE")
 
 android {
@@ -13,7 +14,7 @@ android {
         minSdk = 30
         targetSdk = 34  // bewusst 34: ab 35 zwingt Android randlose Anzeige, das verschiebt die Oberfläche
         versionCode = run
-        versionName = "1.0.${run}"
+        versionName = jver
     }
     signingConfigs {
         release {
