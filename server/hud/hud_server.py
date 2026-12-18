@@ -85002,7 +85002,7 @@ def _chl_named(v: dict) -> dict:
             v["label"] = f"Version {n} · " + _re.sub(r"^Stand #\d+ · ", "", v["label"])
         elif v.get("art") == "tag":
             v["label"] = f"Version {n} · " + v["label"].replace("Stand vom ", "")
-        else:
+        elif v.get("label"):
             v["label"] += f" · Version {n}"
     return v
 
@@ -85040,7 +85040,12 @@ async def _chl_startup() -> None:
 async def j_changelog(since: str = "", force: int = 0):
     """Änderungen je Version (neueste zuerst). since=<sha>: zusätzlich "new" = alles, was seitdem dazukam."""
     since = since if _re.fullmatch(r"[0-9a-f]{7,40}", since or "") else ""
-    return JSONResponse(await changelog_data(since, bool(force)), headers={"Cache-Control": "no-store"})
+    try:
+        data = await changelog_data(since, bool(force))
+    except Exception as e:  # nie 500: das Fenster zeigt sonst nur „Server antwortet nicht“
+        print(f"[changelog] Fehler: {e!r}", flush=True)
+        data = {"ok": False, "versions": [], "new": [], "repo": REPO, "current": "", "current_sha": "", "error": str(e)[:200]}
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 
 def _chl_say(items: list[dict], n: int = 8) -> str:
