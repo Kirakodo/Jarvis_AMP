@@ -72,10 +72,13 @@ check(h._r1_usbdk(), "USB-Treiber UsbDk installiert")
 dll = Path(os.environ["JARVIS_SPOT_DIR"]) / "libusb" / "VS2022" / "MS64" / "dll" / "libusb-1.0.dll"
 check(dll.is_file(), "libusb-1.0.dll entpackt")
 check((Path(os.environ["JARVIS_SPOT_DIR"]) / "treiber.ok").is_file(), "Fastboot-/MediaTek-Treiber-Schritt fertig (treiber.ok)")
+tl = Path(os.environ["TEMP"]) / "jarvis-spot-treiber" / "treiber.log"
+print(tl.read_text(encoding="utf-8", errors="replace") if tl.is_file() else "(kein treiber.log)")
 drv = subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32" / "pnputil.exe"), "/enum-drivers"],
                      capture_output=True, text=True, errors="replace").stdout.lower()
-check("tplink_winusb.inf" in drv or "winusb" in drv and "tp-link" in drv, "Fastboot-Treiber (WinUSB) im Treiberspeicher")
-check("cdc-acm.inf" in drv or "mediatek" in drv, "MediaTek-Treiber (CDC) im Treiberspeicher")
+check("tplink_winusb.inf" in drv, "Fastboot-Treiber (WinUSB) im Treiberspeicher")
+check("cdc-acm.inf" in drv, "MediaTek-Treiber (CDC) im Treiberspeicher")
+print("\n".join(l for l in drv.splitlines() if "original" in l)[-2000:])
 check(h._spot_fb_ok(), "firebreak-Umgebung importiert firebreak")
 env = h._spot_env()
 r = subprocess.run([str(h._spot_fb_py()), "-m", "firebreak", "--help"], capture_output=True, text=True, errors="replace", env=env, timeout=120)
