@@ -21222,6 +21222,7 @@ const DCB = (() => {
       <div class="am-card"><h4>Läuft gerade${gs.length > 1 ? ` <select data-act="dcb-pickg">${gs.map(x => `<option value="${E(x.id)}"${g && x.id === g.id ? " selected" : ""}>${E(x.name)}</option>`).join("")}</select>` : ""}</h4>
         ${np ? `<div class="dcb-np">${np.bild ? `<img src="${E(np.bild)}" alt="">` : ""}<div><b>${E(np.titel)}</b>${np.spotify ? ' <span class="dv-pill ok">Spotify</span>' : ""}
             <div class="hint">${E(g.name)} › ${E(np.kanal)} · ${fmt(np.pos)}${np.dauer ? " / " + fmt(np.dauer) : " · live"}${np.von ? " · von " + E(np.von) : ""}${np.pause ? " · pausiert" : ""}</div>
+            ${np.fehler ? `<div class="hint" style="color:var(--bad,#ff6b6b)">🔇 ${E(np.fehler)}</div>` : ""}
             ${np.dauer ? `<span class="am-bar"><i style="width:${Math.min(100, np.pos / np.dauer * 100)}%"></i></span>
             <div class="dcb-seek"><button class="small-btn" data-act="dcb-ctl" data-was="spulen" data-nr="-15" data-gid="${E(g.id)}" title="15 Sekunden zurück">−15 s</button><button class="small-btn" data-act="dcb-ctl" data-was="spulen" data-nr="15" data-gid="${E(g.id)}" title="15 Sekunden vor">+15 s</button></div>` : ""}</div></div>
           <div class="dcb-bar">${(() => {
