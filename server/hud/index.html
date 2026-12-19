@@ -23182,7 +23182,7 @@ const R1 = (() => {
         return `<li class="${i < cur ? "done" : i === cur ? "now" : ""}">${E(s)}</li>`; }).join("")}</ol>` : "")}
       ${!j.fertig && j.abbrechbar !== false ? `<button class="small-btn" data-act="r1-cancel">Abbrechen</button>` : ""}
       ${!j.fertig && j.abbrechbar === false ? `<p class="hint">Jetzt nicht abziehen: Der R1 wird gerade beschrieben.</p>` : ""}
-      ${j.log ? `<details><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
+      ${j.log ? `<details class="r1-log"${(window.__r1Log || { open: true }).open ? " open" : ""}><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
   }
   function zielCard(z) {
     const sel = (S.ziel || pick()) === z.id;
@@ -23353,7 +23353,7 @@ const SPOT = (() => {
         return `<li class="${i < cur ? "done" : i === cur ? "now" : ""}">${E(s)}</li>`; }).join("")}</ol>` : "")}
       ${!j.fertig && j.abbrechbar !== false ? `<button class="small-btn" data-act="spot-cancel">Abbrechen</button>` : ""}
       ${!j.fertig && j.abbrechbar === false ? `<p class="hint">Jetzt nicht abziehen: Der Spot wird gerade beschrieben.</p>` : ""}
-      ${j.log ? `<details><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
+      ${j.log ? `<details class="r1-log"${(window.__r1Log || { open: true }).open ? " open" : ""}><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
   }
   function zielCard(z) {
     const sel = (S.ziel || pick()) === z.id;
@@ -31718,6 +31718,18 @@ for (const k of ["fresh", "pick"]) { const f = CONV[k]; if (typeof f === "functi
   const c = _hc(m);
   return m.role === "user" && m.files && m.files.length ? c + `\n\n[Angehängt: ${m.files.map(f => "„" + f.name + "“").join(", ")}. Inhalt bei Bedarf mit dem Werkzeug dokument_fragen (Dateiname) nachlesen.]` : c;
 }; }
+</script>
+<script>
+/* Umflash-Protokoll (R1, Echo Spot): bleibt offen, auch wenn das Fenster neu gezeichnet wird; Zuklappen wird gemerkt.
+   Scrollt mit, solange man unten ist. */
+window.__r1Log = window.__r1Log || { open: true, top: null, unten: true };
+document.addEventListener("toggle", e => { if (e.target.classList && e.target.classList.contains("r1-log")) window.__r1Log.open = e.target.open; }, true);
+document.addEventListener("scroll", e => { const p = e.target; if (p.classList && p.classList.contains("r1-pre")) {
+  window.__r1Log.top = p.scrollTop; window.__r1Log.unten = p.scrollTop + p.clientHeight >= p.scrollHeight - 8; } }, true);
+new MutationObserver(() => { document.querySelectorAll("details.r1-log > pre.r1-pre").forEach(p => {
+  if (p.dataset.pos) return; p.dataset.pos = "1";
+  p.scrollTop = window.__r1Log.unten || window.__r1Log.top == null ? p.scrollHeight : window.__r1Log.top; }); })
+  .observe(document.documentElement, { childList: true, subtree: true });
 </script>
 </body>
 
