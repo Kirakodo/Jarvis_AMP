@@ -3640,6 +3640,33 @@ _DISP_ERR = re.compile(r"underrun|underflow|vsync.*(timeout|miss)|ovl.*(err|fail
                        r"esd|te (timeout|miss)|dsi.*(err|fail|timeout)|lcm.*(err|fail)|hwc.*(err|fail)|fence.*timeout|gpu.*(fault|hang|reset)", re.I)
 
 
+# Flackern, das bleibt (Sven 19.12.: Echo Spot flackert schon im Amazon-Fastboot und weiter unter LineageOS): Die Beleuchtung wird
+# per PWM gedimmt (schnelles An/Aus). Bei 100 % Tastgrad gibt es kein An/Aus mehr. Mit Root setzt Jarvis die Beleuchtung direkt im
+# Kernel (sysfs) auf das Maximum und schaltet CABC (inhaltsabhängige Beleuchtung, „Adaptive Hintergrundbeleuchtung“) ab.
+_BL_ROOTS = ("/sys/class/leds/lcd-backlight", "/sys/class/backlight/*")
+_CABC = ("/sys/class/graphics/fb0/cabc", "/sys/class/lcd/panel/power_reduce", "/sys/devices/platform/mtk_disp_mgr.0/cabc",
+         "/sys/class/leds/lcd-backlight/cabc", "/sys/class/backlight/*/cabc")
+
+
+def _su(serial: str, cmd: str, timeout: float = 30) -> str:
+    """Befehl als root (LineageOS: Entwickler-Optionen › Root für ADB → adb root; sonst su)."""
+    q = cmd.replace("'", "'\\''")
+    out = _sh(serial, f"if [ \"$(id -u)\" = 0 ]; then sh -c '{q}'; else su -c '{q}' 2>/dev/null || su 0 sh -c '{q}'; fi", timeout)
+    return out
+
+
+def _bl_daten(serial: str) -> dict:
+    d = {"root": "uid=0" in _su(serial, "id")}
+    if not d["root"] and _adb(serial, "root", timeout=20)[0] == 0:   # LineageOS: „Root für ADB“ an
+        time.sleep(2)
+        d["root"] = "uid=0" in _su(serial, "id")
+    out = _sh(serial, "for b in " + " ".join(_BL_ROOTS) + "; do [ -e $b/brightness ] && echo \"BL $b $(cat $b/brightness 2>/dev/null) $(cat $b/max_brightness 2>/dev/null)\"; done")
+    d["bl"] = [{"pfad": m[0], "wert": int(m[1]), "max": int(m[2])} for m in re.findall(r"^BL (\S+) (\d+) (\d+)", out, re.M)]
+    out = _sh(serial, "for c in " + " ".join(_CABC) + "; do [ -e $c ] && echo \"CABC $c $(cat $c 2>/dev/null)\"; done")
+    d["cabc"] = [{"pfad": m[0], "wert": m[1].strip()} for m in re.findall(r"^CABC (\S+) ?(.*)$", out, re.M)]
+    return d
+
+
 def adb_daten(serial: str) -> dict:
     """Rohdaten eines Android-Geräts über adb (nur lesen)."""
     g = {}
@@ -3655,6 +3682,7 @@ def adb_daten(serial: str) -> dict:
     d["rates"] = sorted({round(float(x), 1) for x in re.findall(r"(?:refreshRate|fps)=([0-9.]+)", disp)})[:8]
     m = re.search(r"mBaseDisplayInfo=DisplayInfo\{[^}]*?(\d+) x (\d+)", disp)
     d["res"] = f"{m.group(1)}×{m.group(2)}" if m else ""
+    d.update(_bl_daten(serial))
     d["sf"] = "\n".join(ln for ln in _sh(serial, "dumpsys SurfaceFlinger", 40).splitlines() if re.search(r"overlay|HWC|hwcomposer|composition|refresh|vsync", ln, re.I))[:3000]
     kmsg = _sh(serial, "dmesg 2>/dev/null || su -c dmesg 2>/dev/null", 40)
     d["kmsg_ok"] = len(kmsg) > 200 and "Permission denied" not in kmsg[:200]
@@ -3713,6 +3741,8 @@ def adb_punkte(d: dict) -> list[dict]:
         why.append("Automatische Helligkeit ist an: der Lichtsensor lässt die Helligkeit springen.")
     if brpc < 25:
         why.append(f"Die Helligkeit ist sehr niedrig ({brpc} %): viele Displays dimmen dann mit PWM und flackern sichtbar.")
+    if any(str(c.get("wert", "")).strip() not in ("", "0", "off") for c in _lst(d.get("cabc"))):
+        why.append("Die adaptive Hintergrundbeleuchtung (CABC) ist an: sie regelt die Beleuchtung je Bildinhalt nach und kann dabei flackern.")
     if len(rates) > 1:
         why.append(f"Das Display kann zwischen {', '.join(str(r) for r in rates)} Hz wechseln.")
     if not d.get("present") and d.get("volt") and int(d["volt"]) < 4800 and d.get("ac"):
@@ -3727,13 +3757,37 @@ def adb_punkte(d: dict) -> list[dict]:
     if len(rates) > 1:
         fx.append(F("rate", f"Bildwiederholrate fest auf {max(rates):g} Hz", "gering", "Verhindert den Wechsel der Bildwiederholrate (peak/min_refresh_rate).",
                     "Minimal mehr Stromverbrauch.", "Rückgängig: Anzeige-Einstellungen › Bildwiederholrate."))
+    fx.append(F("maxbright", "Helligkeit 100 % (ohne Dimmen)", "gering",
+                "Stellt die Helligkeit fest auf das Maximum. Gedimmt wird per schnellem An/Aus (PWM), bei 100 % gibt es kein An/Aus mehr.",
+                "Das Display ist immer voll hell, etwas mehr Stromverbrauch.", "Rückgängig mit dem Helligkeitsregler."))
+    bl, cabc, root = _lst(d.get("bl")), _lst(d.get("cabc")), bool(d.get("root"))
+    if bl:
+        fx.append(F("blmax", "Beleuchtung direkt im Treiber auf Maximum (Root)", "gering",
+                    f"Schreibt den Höchstwert ({bl[0]['max']}) direkt in die Hintergrundbeleuchtung ({bl[0]['pfad']}). Umgeht die Dimmung von Android ganz.",
+                    "Voll hell. Gilt bis zum nächsten Neustart oder bis die Helligkeit verstellt wird." + ("" if root else " Braucht Root: LineageOS › Entwickler-Optionen › Root für ADB."),
+                    "Neustart oder Helligkeitsregler."))
+    if cabc:
+        fx.append(F("cabc", "Adaptive Hintergrundbeleuchtung (CABC) aus (Root)", "gering",
+                    "Schaltet die inhaltsabhängige Beleuchtung im Display ab. Sie regelt die Helligkeit je Bildinhalt nach und kann dabei pumpen und flackern.",
+                    "Dunkle Bilder brauchen minimal mehr Strom." + ("" if root else " Braucht Root: LineageOS › Entwickler-Optionen › Root für ADB."),
+                    "Neustart setzt es zurück."))
+    fx.append(F("alle", "Alles gegen Flackern auf einmal", "gering",
+                "Overlays aus, automatische Helligkeit aus, Helligkeit 100 %, Bildwiederholrate fest" + (", Beleuchtung direkt auf Maximum" if bl else "")
+                + (", CABC aus" if cabc else "") + ". Danach sagt Jarvis, was gegriffen hat.",
+                "Display immer voll hell. Overlays/CABC/Treiberwert gelten bis zum Neustart.", "Neustart und Helligkeitsregler."))
     fx.append(F("reboot", "Gerät neu starten", "mittel", "Startet das Android-Gerät neu (adb reboot).", "Das Gerät ist etwa 1 Minute weg. Hardware-Overlays sind danach wieder an.", "", manuell=True))
+    hw = ("Hilft nichts davon (und flackerte es schon vor Jarvis, z. B. im Amazon-Fastboot-Bild), ist es die Display-Beleuchtung bzw. die "
+          "Spannungsversorgung im Gerät selbst. Das ist ein bekannter Hardware-Fehler beim Echo Spot und geht nur mit einem Ersatz-Display "
+          "oder einem zweiten Spot als Teilespender.")
     pts.append(P("display", "hardware", "Bildschirm / Flackern", "fehler" if kd else "warn" if why else "ok",
                  f"{d.get('res') or '?'} · {brpc} % Helligkeit" + (" (automatisch)" if bm == "1" else "") + (f" · {len(kd)} Treiber-Fehler" if kd else ""),
-                 " ".join(why) or "Keine typische Flacker-Ursache gefunden. Flackert es trotzdem: Hardware-Overlays abschalten und Netzteil prüfen.",
+                 " ".join(why) or "Keine typische Flacker-Ursache gefunden. Flackert es trotzdem: „Alles gegen Flackern auf einmal“ probieren. " + hw,
                  [f"Kernel: {x}" for x in kd[-6:]] + [f"Android: {x}" for x in ld[-4:]]
                  + ([] if d.get("kmsg_ok") else ["Kernel-Protokoll (dmesg) nicht lesbar: braucht Root (LineageOS: Entwickler-Optionen › Root für ADB)."])
-                 + ([f"Bildwiederholraten: {rates}"] if rates else []), fx))
+                 + ([f"Bildwiederholraten: {rates}"] if rates else [])
+                 + [f"Beleuchtung: {b['pfad']} = {b['wert']} von {b['max']}" for b in bl[:2]]
+                 + [f"CABC: {c['pfad']} = {c['wert'] or '?'}" for c in cabc[:2]]
+                 + [f"Root: {'ja' if root else 'nein (LineageOS › Entwickler-Optionen › Root für ADB)'}"], fx, rat=hw))
     temps = [t / 1000 if t > 1000 else t for t in _lst(d.get("temps"))]
     if temps:
         mx = max(temps)
@@ -3811,6 +3865,40 @@ def adb_fix(serial: str, fid: str) -> dict:
         r = max([float(x) for x in re.findall(r"(?:refreshRate|fps)=([0-9.]+)", _sh(serial, "dumpsys display", 40))] or [60.0])
         _sh(serial, f"settings put system peak_refresh_rate {r:g}; settings put system min_refresh_rate {r:g}")
         return {"ok": True, "meldung": f"Bildwiederholrate steht fest auf {r:g} Hz."}
+    if fid == "maxbright":
+        _sh(serial, "settings put system screen_brightness_mode 0; settings put system screen_brightness 255; cmd display set-brightness 1.0 2>/dev/null")
+        return {"ok": True, "meldung": "Helligkeit steht fest auf 100 % (ohne Dimmen). Flackert es noch?"}
+    if fid == "blmax":
+        bl = _bl_daten(serial)
+        if not bl["bl"]:
+            return {"fehler": "Keine Hintergrundbeleuchtung im Kernel gefunden."}
+        if not bl["root"]:
+            return {"fehler": "Braucht Root. Am Spot: Einstellungen › System › Entwickler-Optionen › „Root für ADB“ einschalten, dann nochmal."}
+        b = bl["bl"][0]
+        _su(serial, f"echo {b['max']} > {b['pfad']}/brightness")
+        neu = _su(serial, f"cat {b['pfad']}/brightness").strip()
+        ok = neu == str(b["max"])
+        return {"ok": ok, "meldung": f"Beleuchtung steht direkt im Treiber auf {neu} von {b['max']}. Flackert es noch?" if ok else f"Der Treiber nimmt den Wert nicht an (steht auf {neu})."}
+    if fid == "cabc":
+        bl = _bl_daten(serial)
+        if not bl["cabc"]:
+            return {"fehler": "Dieses Display hat keinen CABC-Schalter im Kernel."}
+        if not bl["root"]:
+            return {"fehler": "Braucht Root. Am Spot: Einstellungen › System › Entwickler-Optionen › „Root für ADB“ einschalten, dann nochmal."}
+        for c in bl["cabc"]:
+            _su(serial, f"echo 0 > {c['pfad']}")
+        neu = [_su(serial, f"cat {c['pfad']}").strip() for c in bl["cabc"]]
+        ok = all(x in ("0", "off", "") for x in neu)
+        return {"ok": ok, "meldung": "CABC ist aus. Flackert es noch?" if ok else f"CABC ließ sich nicht abschalten ({', '.join(neu)})."}
+    if fid == "alle":
+        teile = []
+        for f_ in ("overlay", "autobright", "maxbright", "rate", "blmax", "cabc"):
+            try:
+                r = adb_fix(serial, f_)
+            except Exception as e:  # noqa: BLE001
+                r = {"fehler": str(e)}
+            teile.append(("✓ " if r.get("ok") else "– ") + (r.get("meldung") or r.get("fehler") or f_).replace(" Flackert es noch?", ""))
+        return {"ok": True, "meldung": "\n".join(teile) + "\nFlackert es noch? Wenn ja, ist es sehr wahrscheinlich die Hardware (Beleuchtung im Display)."}
     if fid == "reboot":
         code, out = _adb(serial, "reboot", timeout=30)
         return {"ok": code == 0, "meldung": "Das Gerät startet neu." if code == 0 else out[-160:]}

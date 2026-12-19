@@ -73,6 +73,48 @@ d.adb_fix, d.adb_scan = orig_fix, orig_scan
 check(ran == ["overlay", "rate"], "„Sichere Punkte beheben“ über USB: nacheinander, ohne Neustart")
 check(r.get("plan", {}).get("fertig") and [s["status"] for s in r["plan"]["schritte"]] == ["fertig", "fehler"], "Plan-Ergebnis je Schritt")
 
+# ---- Flackern, das bleibt (Sven 19.12.): Beleuchtung direkt im Treiber + CABC aus (Root), Helligkeit 100 %, alles auf einmal
+fl = dict(ok_dev, bl=[{"pfad": "/sys/class/leds/lcd-backlight", "wert": 120, "max": 255}],
+          cabc=[{"pfad": "/sys/class/graphics/fb0/cabc", "wert": "1"}], root=True)
+pf = {p["id"]: p for p in d.adb_punkte(fl)}["display"]
+fids = [f["id"] for f in pf["fixes"]]
+check({"maxbright", "blmax", "cabc", "alle"} <= set(fids), f"Flacker-Reparaturen mit Root angeboten ({', '.join(fids)})")
+check("CABC" in pf["text"] and pf["status"] == "warn", "CABC an als Ursache genannt")
+check("Ersatz-Display" in pf["rat"], "ehrlicher Hinweis auf Hardware/Ersatzteil")
+check("blmax" not in [f["id"] for f in d.adb_punkte(dict(ok_dev))[0]["fixes"]], "ohne Beleuchtungs-Knoten kein Treiber-Fix")
+sh_calls, state = [], {"/sys/class/leds/lcd-backlight/brightness": "120", "/sys/class/graphics/fb0/cabc": "1"}
+
+
+def fake_sh(serial, cmd, timeout=30):
+    sh_calls.append(cmd)
+    if "echo \"BL " in cmd:
+        return f"BL /sys/class/leds/lcd-backlight {state['/sys/class/leds/lcd-backlight/brightness']} 255\n"
+    if "echo \"CABC " in cmd:
+        return f"CABC /sys/class/graphics/fb0/cabc {state['/sys/class/graphics/fb0/cabc']}\n"
+    m = re.search(r"echo (\S+) > (\S+?)'", cmd)
+    if m and m.group(2) in state:
+        state[m.group(2)] = m.group(1)
+        return ""
+    m = re.search(r"cat (\S+?)'", cmd)
+    if m:
+        return state.get(m.group(1), "")
+    if "id -u" in cmd and "sh -c 'id'" in cmd:
+        return "uid=0(root)"
+    return "Parcel(00000000)" if "SurfaceFlinger 1008" in cmd else ""
+
+
+orig_sh = d._sh
+d._sh = fake_sh
+r = d.adb_fix("ABC123", "blmax")
+check(r.get("ok") and state["/sys/class/leds/lcd-backlight/brightness"] == "255", "Beleuchtung im Treiber auf Maximum gesetzt")
+r = d.adb_fix("ABC123", "cabc")
+check(r.get("ok") and state["/sys/class/graphics/fb0/cabc"] == "0", "CABC abgeschaltet")
+r = d.adb_fix("ABC123", "maxbright")
+check(r.get("ok") and any("screen_brightness 255" in c for c in sh_calls), "Helligkeit 100 % gesetzt")
+r = d.adb_fix("ABC123", "alle")
+check(r.get("ok") and r["meldung"].count("✓") >= 4, "Alles auf einmal: meldet jeden Schritt")
+d._sh = orig_sh
+
 d.ADB_FINDER = lambda: ""
 check(d.adb_liste() == [], "ohne adb: leere Liste statt Fehler")
 
