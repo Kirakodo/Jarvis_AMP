@@ -23218,9 +23218,9 @@ const R1 = (() => {
         <h4 class="r1-h">Wo steckt der R1?</h4>
         ${S.busy ? '<p class="hint">Frage PC und Knoten…</p>' : S.z && S.z.fehler ? `<p class="bad">${E(S.z.fehler)}</p>` : zl.length ? `<div class="r1-ziele">${zl.map(zielCard).join("")}</div>` : '<p class="hint">…</p>'}
         <label class="r1-chk"><input type="checkbox" id="r1-sich" ${S.sich ? "checked" : ""} data-act="r1-sich"> <span><b>Vorher komplett sichern</b> (empfohlen, ca. 11 GB, ~20 Min.). Nur damit kommst du zurück zum Original.</span></label>
-        <details class="r1-wl"><summary>WLAN für den R1 (sonst nimmt Jarvis das WLAN des PCs/Knotens)</summary>
+        <details class="r1-wl" ${!d.wlan_gemerkt && /WLAN bitte/.test((d.job && (d.job.ergebnis || d.job.meldung || d.job.text)) || "") ? "open" : ""}><summary>WLAN für den R1${d.wlan_gemerkt ? ": „" + E(d.wlan_gemerkt) + "“ (gemerkt)" : " (sonst nimmt Jarvis das WLAN des PCs/Knotens)"}</summary>
           <div class="wn-row"><input type="text" id="r1-ssid" placeholder="WLAN-Name" autocomplete="off"><input type="password" id="r1-pw" placeholder="Passwort" autocomplete="off"></div>
-          <p class="hint">Das Passwort geht nur an das Gerät, an dem der R1 steckt, und wird nicht gespeichert.</p></details>
+          <p class="hint">Einmal eintragen reicht: Jarvis merkt sich das WLAN (nur auf deinem Server) und nimmt es für alle weiteren Geräte. Leer lassen = gemerktes WLAN bzw. das WLAN des PCs.</p></details>
         <div class="wn-row r1-go"><button class="small-btn go" data-act="r1-start" ${S.busy ? "disabled" : ""}>R1 zum Jarvis-Gerät machen</button>
           <button class="small-btn" data-act="r1-setup" title="R1 hat schon Android: nur App, Startbildschirm, WLAN und Anmeldung">Nur Jarvis einrichten</button></div>
         <p class="hint">Oder sagen: „Mach meinen Rabbit R1 zum Jarvis-Gerät“. Jarvis sagt dir, wann du den R1 ausschalten und anstecken sollst.</p>`;
@@ -23415,9 +23415,9 @@ const SPOT = (() => {
         <h4 class="r1-h">Wo steckt der Echo?</h4>
         ${S.busy ? '<p class="hint">Frage PC und Knoten…</p>' : S.z && S.z.fehler ? `<p class="bad">${E(S.z.fehler)}</p>` : zl.length ? `<div class="r1-ziele">${zl.map(zielCard).join("")}</div>` : '<p class="hint">…</p>'}
         <label class="r1-chk"><input type="checkbox" id="spot-sich" ${S.sich ? "checked" : ""} data-act="spot-sich"> <span><b>Nach dem Entsperren alles sichern</b> (empfohlen, ca. 9 GB, ~20 Min.). Damit kommst du genau auf deinen alten Stand zurück.</span></label>
-        <details class="r1-wl"><summary>WLAN für den Spot (sonst nimmt Jarvis das WLAN des PCs/Knotens)</summary>
+        <details class="r1-wl" ${!d.wlan_gemerkt && /WLAN bitte/.test((d.job && (d.job.ergebnis || d.job.meldung || d.job.text)) || "") ? "open" : ""}><summary>WLAN für den Spot${d.wlan_gemerkt ? ": „" + E(d.wlan_gemerkt) + "“ (gemerkt)" : " (sonst nimmt Jarvis das WLAN des PCs/Knotens)"}</summary>
           <div class="wn-row"><input type="text" id="spot-ssid" placeholder="WLAN-Name" autocomplete="off"><input type="password" id="spot-pw" placeholder="Passwort" autocomplete="off"></div>
-          <p class="hint">Das Passwort geht nur an das Gerät, an dem der Spot steckt, und wird nicht gespeichert.</p></details>
+          <p class="hint">Einmal eintragen reicht: Jarvis merkt sich das WLAN (nur auf deinem Server) und nimmt es für alle weiteren Geräte. Leer lassen = gemerktes WLAN bzw. das WLAN des PCs.</p></details>
         <div class="wn-row r1-go"><button class="small-btn go" data-act="spot-start" ${S.busy ? "disabled" : ""}>${E(mod(d, zl).kurz || "Echo Spot")} ${mod(d, zl).weg === "root" ? "entsperren (ohne Jarvis-App)" : "zum Jarvis-Gerät machen"}</button>
           <button class="small-btn" data-act="spot-setup" title="Spot hat schon LineageOS: nur App, Startbildschirm, WLAN und Anmeldung">Nur Jarvis einrichten</button></div>
         <p class="hint">Oder sagen: „Mach meinen Echo Spot zum Jarvis-Gerät“.</p>`;

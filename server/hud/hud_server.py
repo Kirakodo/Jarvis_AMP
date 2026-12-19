@@ -65609,6 +65609,9 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
         log(f"· {c[:80]} {_r1_sh(c, 20)[-80:]}")
     _r1_step(job, log, "Mit deinem Jarvis verbinden", p0 + (p1 - p0) * 0.75)
     url, fp = str(a.get("url") or "").rstrip("/"), str(a.get("fp") or "")
+    if not url and PREFS_UPSTREAM:  # Der Server kennt seine öffentliche Adresse oft nicht, der PC schon (mit ihr ist er verbunden)
+        url, fp = PREFS_UPSTREAM.rstrip("/"), fp or _adb_pc_fp()
+        log(f"Server-Adresse vom PC übernommen: {url}")
     verbunden = False
     if url and root:
         _r1_sh(f"am force-stop {R1_PKG}", 15)
@@ -65847,6 +65850,27 @@ def _r1_server_fp(url: str) -> str:
         return ""
 
 
+def _geraete_wlan(ssid: str = "", passwort: str = "") -> tuple[str, str]:
+    """WLAN für neue Geräte (Spot, R1 …): einmal im Fenster eingetragen, merkt Jarvis es sich (secrets.json) für alle weiteren.
+    Leer = gemerktes WLAN (oder leer, dann nimmt der PC sein eigenes)."""
+    ssid, passwort = (ssid or "").strip(), passwort or ""
+    d = _secrets_load()
+    alt = d.get("geraete_wlan") if isinstance(d.get("geraete_wlan"), dict) else {}
+    if ssid:
+        if ssid == alt.get("ssid") and not passwort:
+            passwort = alt.get("passwort", "")
+        elif passwort or ssid != alt.get("ssid"):
+            d["geraete_wlan"] = {"ssid": ssid, "passwort": passwort}
+            _secrets_save(d)
+        return ssid, passwort
+    return str(alt.get("ssid") or ""), str(alt.get("passwort") or "")
+
+
+def _geraete_wlan_name() -> str:
+    w = _secrets_load().get("geraete_wlan")
+    return str(w.get("ssid") or "") if isinstance(w, dict) else ""
+
+
 async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: str = "", ssid: str = "", passwort: str = "",
                    url: str = "", name: str = "") -> dict:
     j = _r1_srv.get("job")
@@ -65866,6 +65890,7 @@ async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: s
         up = url or (_kv_get("r1_url", "") or "")
         if not up:
             up = PREFS_UPSTREAM or ""
+        ssid, passwort = _geraete_wlan(ssid, passwort)
         args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin"}
         args["url"] = up
         args["fp"] = _r1_server_fp(up)
@@ -65954,7 +65979,7 @@ def r1_status_text() -> str:
 @app.get("/j/r1")
 async def r1_get():
     j = _r1_srv.get("job")
-    return JSONResponse({"job": {k: v for k, v in j.items()} if j else None, "geraet": (_kv_get("r1_geraete", {}) or {}).get("r1"),
+    return JSONResponse({"wlan_gemerkt": _geraete_wlan_name(), "job": {k: v for k, v in j.items()} if j else None, "geraet": (_kv_get("r1_geraete", {}) or {}).get("r1"),
                          "risiko": R1_RISIKO, "text": r1_status_text()}, headers={"Cache-Control": "no-store"})
 
 
@@ -66756,6 +66781,7 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
         mx = ECHO_MODELLE.get(modell)
         if art == "flash" and mx and mx["weg"] == "selbst" and z.get("zustand") != "twrp":
             raise RuntimeError(echo_anleitung(modell))
+        ssid, passwort = _geraete_wlan(ssid, passwort)
         args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin",
                 "url": up, "fp": _r1_server_fp(up), "modell": modell}
         action = "spot_flash" if art == "flash" else "spot_einrichten"
@@ -66847,7 +66873,7 @@ def spot_status_text() -> str:
 @app.get("/j/spot")
 async def spot_get():
     j = _spot_srv.get("job")
-    return JSONResponse({"job": dict(j) if j else None, "geraet": (_kv_get("r1_geraete", {}) or {}).get("spot"),
+    return JSONResponse({"wlan_gemerkt": _geraete_wlan_name(), "job": dict(j) if j else None, "geraet": (_kv_get("r1_geraete", {}) or {}).get("spot"),
                          "risiko": SPOT_RISIKO, "geste": SPOT_GESTE, "text": spot_status_text(),
                          "modelle": {k: {f: v[f] for f in ("name", "kurz", "weg", "bild", "label", "usb", "start", "xda", "entsperren", "loeten") if f in v}
                                      for k, v in ECHO_MODELLE.items()}, "wege": ECHO_WEG, "nein": ECHO_NEIN},
