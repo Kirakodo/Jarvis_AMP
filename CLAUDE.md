@@ -11,4 +11,5 @@
 - Jarvis-Version `X.Y.N`: `X.Y` steht in der Datei `version-basis.txt`, `N` zählt jeden Merge auf `main` seit der letzten Änderung an `version-basis.txt` (`.github/scripts/version.sh`). Nicht `VERSION` nennen: `app/VERSION` ist auf dem Server der installierte Commit-Stand.
 - Workflow `version-tag.yml` setzt bei jedem Push auf `main` das Tag `vX.Y.N`. Server/HUD/PC lösen ihren Stand darüber in die Nummer auf, App/Uhr/PC-Installer/Pi-Image bekommen sie beim Bau.
 - `version-basis.txt` nur bei großen Schritten von Hand erhöhen (z. B. `2.0` → `2.1`), dann beginnt `N` wieder bei 0. Sonst nichts tun.
+- Android-App: nur `main` füllt das Release `android-app` (App-Updater, Push, Download-Link). Testzweige bauen ins Release `android-app-test` mit Nummer `X.Y.N-test` (Abzweig von main). Test-Link: `https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app-test/jarvis.apk`.
 - Die HA-Integration behält ihre eigene Nummer (`custom_components/jarvis/manifest.json`, Tags `ha-v…`).

@@ -4,6 +4,10 @@
 # Läuft von selbst, wenn sich etwas im Ordner android/ ändert, oder per Hand:
 # Actions -> Android-App -> Run workflow.
 #
+# Nur main füllt das Release "android-app" (das prüfen App-Updater, Push und HUD). Testzweige landen im eigenen
+# Release "android-app-test" (…/releases/download/android-app-test/jarvis.apk) mit Nummer "X.Y.N-test" = Stand von main,
+# von dem der Zweig abgeht. Sonst überschreibt ein Testbau die echte Version (Sven 19.12.: "Versionsnummer verstellt").
+#
 # Signatur: Damit sich neue Versionen über die alte installieren lassen, braucht es immer denselben Schlüssel.
 # Secret JARVIS_KEYSTORE_B64 (Settings -> Secrets and variables -> Actions) = Schlüsseldatei als Base64.
 # Fehlt das Secret, wird ein Wegwerf-Schlüssel benutzt (dann muss man vor dem nächsten Update deinstallieren).
@@ -37,7 +41,19 @@ jobs:
           fetch-depth: 0  # für die Versionsnummer (.github/scripts/version.sh)
 
       - name: Versionsnummer
-        run: echo "JARVIS_VERSION=$(.github/scripts/version.sh)" >> "$GITHUB_ENV"
+        run: |
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            V="$(.github/scripts/version.sh)"
+            REL=android-app
+          else
+            # Testzweig: Nummer vom Abzweig auf main + "-test" (zählt nie höher als die echte App, Update auf main kommt an)
+            git fetch -q origin main
+            V="$(.github/scripts/version.sh "$(git merge-base HEAD origin/main)")-test"
+            REL=android-app-test
+          fi
+          echo "Version $V -> Release $REL"
+          echo "JARVIS_VERSION=$V" >> "$GITHUB_ENV"
+          echo "APP_RELEASE=$REL" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v5
         with:
@@ -80,19 +96,27 @@ jobs:
             ${{ runner.temp }}/jarvis.apk
             ${{ runner.temp }}/jarvis-uhr.apk
 
-      - name: Als Download bereitstellen (Release "android-app")
+      - name: Als Download bereitstellen (Release "android-app", Testzweige "android-app-test")
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTE="Jarvis-App ${JARVIS_VERSION} (Branch ${GITHUB_REF_NAME}, $(date -u +%Y-%m-%d)). jarvis.apk am Handy öffnen und installieren. jarvis-uhr.apk ist für Wear-OS-Uhren (Galaxy Watch, Pixel Watch)."
-          if gh release view android-app >/dev/null 2>&1; then
-            gh release upload android-app "$RUNNER_TEMP/jarvis.apk" "$RUNNER_TEMP/jarvis-uhr.apk" --clobber
-            gh release edit android-app --notes "$NOTE" --prerelease  # Vorabversion: HACS nimmt sonst dieses Release statt main
+          if [ "$APP_RELEASE" = "android-app" ]; then
+            NOTE="Jarvis-App ${JARVIS_VERSION} (Branch ${GITHUB_REF_NAME}, $(date -u +%Y-%m-%d)). jarvis.apk am Handy öffnen und installieren. jarvis-uhr.apk ist für Wear-OS-Uhren (Galaxy Watch, Pixel Watch)."
+            TITLE="Jarvis Android-App"
           else
-            gh release create android-app "$RUNNER_TEMP/jarvis.apk" "$RUNNER_TEMP/jarvis-uhr.apk" --title "Jarvis Android-App" --notes "$NOTE" --target "$GITHUB_SHA" --prerelease
+            # bewusst ohne "Jarvis-App X.Y.N" am Anfang: der Server liest nur das Release android-app, so bleibt es auch beim Testbau
+            NOTE="Testbau ${JARVIS_VERSION} vom Zweig ${GITHUB_REF_NAME} ($(date -u +%Y-%m-%d)), noch nicht auf main. Nur zum Ausprobieren, das nächste App-Update von main ersetzt ihn."
+            TITLE="Jarvis Android-App (Test)"
+          fi
+          if gh release view "$APP_RELEASE" >/dev/null 2>&1; then
+            gh release upload "$APP_RELEASE" "$RUNNER_TEMP/jarvis.apk" "$RUNNER_TEMP/jarvis-uhr.apk" --clobber
+            gh release edit "$APP_RELEASE" --notes "$NOTE" --prerelease  # Vorabversion: HACS nimmt sonst dieses Release statt main
+          else
+            gh release create "$APP_RELEASE" "$RUNNER_TEMP/jarvis.apk" "$RUNNER_TEMP/jarvis-uhr.apk" --title "$TITLE" --notes "$NOTE" --target "$GITHUB_SHA" --prerelease
           fi
 
       - name: Auf die eigene Website hochladen (<Ordner>/downloads/jarvis.apk)
+        if: github.ref == 'refs/heads/main'  # Website bekommt nur echte Versionen von main
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}

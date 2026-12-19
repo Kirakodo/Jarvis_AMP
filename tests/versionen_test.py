@@ -166,6 +166,21 @@ check(ver() == "2.0.3", f"jeder weitere Merge +1 ({ver()})")
 git("commit", "-qam", "2.1")
 check(ver() == "2.1.0", f"neue X.Y fängt bei 0 an ({ver()})")
 
+# 5) Testzweige (Sven 19.12. "Versionsnummer verstellt"): Nummer für einen bestimmten Stand (Abzweig von main),
+#    und nur main füllt das App-Release "android-app" (Testbauten in "android-app-test" mit "-test").
+abzweig = subprocess.run(["git", "rev-parse", "HEAD"], cwd=g, capture_output=True, text=True, env=env).stdout.strip()
+for i in range(4):
+    (g / "a").write_text(f"zweig{i}")
+    git("commit", "-qam", f"z{i}")
+v_rev = subprocess.run([BASH, sh, abzweig], cwd=g, capture_output=True, text=True, env=env).stdout.strip()
+check(v_rev == "2.1.0", f"version.sh <Stand> zählt nur bis zu diesem Stand ({v_rev}, HEAD wäre {ver()})")
+wf = (ROOT / ".github" / "workflows" / "android-app.yml").read_text(encoding="utf-8")
+check('if [ "$GITHUB_REF" = "refs/heads/main" ]' in wf and "REL=android-app-test" in wf and '-test"' in wf,
+      "android-app.yml: Testzweige gehen ins Release android-app-test mit Nummer X.Y.N-test")
+check('gh release upload android-app ' not in wf and '"$APP_RELEASE"' in wf, "android-app.yml: kein fester Upload nach android-app mehr")
+check(h._ver_tuple("2.0.33-test") == (2, 0, 33) and h._ver_tuple("2.0.38") > h._ver_tuple("2.0.37-test"),
+      "Testbau-Nummer zählt nie höher als die nächste echte App")
+
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
 sys.exit(1 if fehler else 0)
