@@ -131,6 +131,13 @@ check("Du musst selbst" in html and "selbstCard" in html and "cmos:" in html, "F
 src = (ROOT / "server" / "hud" / "assets" / "jarvis_diag.py").read_text(encoding="utf-8")
 check("$o.svcall=" in src and "$o.corprof=" in src and "a=@($_.Properties" in src, "Windows-Scan liest Dienste, Profiler und Event-Parameter")
 
+# --- Alte Prüfung (vor dem Update) wird erkannt und neu geprüft (Sven 19.12.: sah weiter nur „Ereignisanzeige öffnen“)
+d._save(d.LAST_FILE, {"punkte": [{"id": "ev", "fixes": [{"id": "viewer"}]}], "version": d.VERSION - 1, "zeit": time.time()})
+check(d.handle({"aktion": "letzte"}).get("veraltet") is True, "Prüfung einer älteren Version gilt als veraltet")
+d._save(d.LAST_FILE, {"punkte": [{"id": "ev", "fixes": []}], "version": d.VERSION, "zeit": time.time()})
+check(not d.handle({"aktion": "letzte"}).get("veraltet"), "aktuelle Prüfung nicht veraltet")
+check("j.veraltet && !scan" in (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8"), "Fenster prüft bei veralteter Prüfung neu")
+
 print()
 print("Alles gut." if not fehler else f"{len(fehler)} Fehler:\n- " + "\n- ".join(fehler))
 sys.exit(1 if fehler else 0)
