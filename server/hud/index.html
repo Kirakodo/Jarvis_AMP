@@ -16668,7 +16668,7 @@ try { renderSheet(); } catch {}
   .devx .dv-pill { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--mono); padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: rgba(0,0,0,.25); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .devx .dv-pill.ok { border-color: rgba(95,211,141,.45); } .devx .dv-pill.bad { border-color: rgba(255,181,71,.5); }
   .devx .dv-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; flex: none; }
-  .devx .dv-dev { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 0 10px; padding: 2px 0; }
+  .devx .dv-dev { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; padding: 2px 0; }  /* Geräte umbrechen: alle immer sichtbar + klickbar */
   .devx .dv-dev::-webkit-scrollbar, .devx .tabs::-webkit-scrollbar { display: none; }
   .devx .dv-dev button { flex: none; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); background: rgba(var(--acc-rgb), .04); color: var(--text);
     border-radius: 10px; padding: 6px 12px; font: 500 12.5px var(--mono); cursor: pointer; }
@@ -31836,6 +31836,64 @@ new MutationObserver(() => { document.querySelectorAll("details.r1-log > pre.r1-
   if (p.dataset.pos) return; p.dataset.pos = "1";
   p.scrollTop = window.__r1Log.unten || window.__r1Log.top == null ? p.scrollHeight : window.__r1Log.top; }); })
   .observe(document.documentElement, { childList: true, subtree: true });
+</script>
+<style id="tk-hscr">
+  /* Leisten-Regel (HSCR): Pfeile an jeder Leiste, die waagerecht mehr Inhalt hat, als hineinpasst */
+  .hscr-a { position: fixed; z-index: 2147483000; display: none; align-items: center; justify-content: center; width: 30px; padding: 0; margin: 0;
+    border: 1px solid var(--accent, #4fd1ff); border-radius: 8px; color: var(--accent, #4fd1ff); cursor: pointer; font: 700 18px/1 system-ui, sans-serif;
+    background: rgba(var(--dk-rgb, 5, 11, 20), .92); box-shadow: 0 0 12px rgba(var(--acc-rgb, 79, 209, 255), .35); }
+  .hscr-a.an { display: flex; } .hscr-a:hover { background: rgba(var(--acc-rgb, 79, 209, 255), .22); }
+</style>
+<script id="hscr">
+/* Leisten-Regel (HSCR), gilt für ALLE waagerechten Leisten (Geräte, Reiter, Instanzen, Werkzeugleisten), auch künftige:
+   viele Leisten haben die Scrollleiste versteckt (scrollbar-width: none). Am PC kam man mit der Maus dann nicht an
+   die rechten Einträge. Jetzt: Mausrad scrollt die Leiste seitwärts, beim Drüberfahren erscheinen ‹ › an den Rändern,
+   per Tastatur angesteuerte Einträge werden sichtbar gescrollt. Am Handy wischt man wie bisher. Nichts pro Fenster nötig. */
+(() => {
+  let L, R, cur = null, raf = 0, weg = 0;
+  const MAXH = 96;  // nur Leisten, keine großen Inhaltsflächen (Code-Blöcke, Tabellen …)
+  const leiste = el => { if (!(el instanceof HTMLElement) || /^(PRE|CODE|TEXTAREA|TABLE|TBODY|TR|TD|CANVAS)$/.test(el.tagName)) return false;
+    if (el.scrollWidth <= el.clientWidth + 2 || el.clientHeight > MAXH) return false;
+    return /(auto|scroll)/.test(getComputedStyle(el).overflowX); };
+  const finde = t => { for (let el = t instanceof Element ? t : null, i = 0; el && el !== document.body && i < 14; el = el.parentElement, i++) if (leiste(el)) return el; return null; };
+  const mehr = (b, r) => r ? b.scrollLeft + b.clientWidth < b.scrollWidth - 2 : b.scrollLeft > 2;
+  /* Mausrad: senkrecht gedreht -> Leiste seitwärts, solange sie in die Richtung noch kann (sonst scrollt die Seite normal). */
+  document.addEventListener("wheel", e => {
+    if (e.ctrlKey || e.shiftKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    const b = e.target && e.target.classList && e.target.classList.contains("hscr-a") ? cur : finde(e.target); if (!b || !mehr(b, e.deltaY > 0)) return;
+    e.preventDefault(); b.scrollLeft += e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY; plane();
+  }, { passive: false, capture: true });
+  /* Tastatur (Tab): angesteuerten Eintrag in den sichtbaren Bereich holen. */
+  document.addEventListener("focusin", e => { const b = finde(e.target.parentElement); if (b) try { e.target.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (_) {} }, true);
+  /* Pfeile ‹ › für Maus/Touchpad. */
+  const fein = matchMedia("(hover: hover) and (pointer: fine)");
+  const mk = (r) => { const a = document.createElement("button"); a.type = "button"; a.className = "hscr-a"; a.tabIndex = -1;
+    a.textContent = r ? "›" : "‹"; a.setAttribute("aria-label", r ? "Leiste nach rechts" : "Leiste nach links");
+    a.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); if (cur) cur.scrollBy({ left: (r ? 1 : -1) * Math.max(80, cur.clientWidth * .75), behavior: "smooth" }); });
+    return a; };
+  const zeige = () => { raf = 0; if (!L) return;
+    if (!cur || !cur.isConnected || !leiste(cur)) { L.classList.remove("an"); R.classList.remove("an"); return; }
+    const r = cur.getBoundingClientRect(), h = Math.max(24, Math.min(r.height, 44)), top = r.top + (r.height - h) / 2;
+    if (r.bottom < 0 || r.top > innerHeight || r.width < 90) { L.classList.remove("an"); R.classList.remove("an"); return; }
+    for (const [a, rechts] of [[L, false], [R, true]]) {
+      a.style.top = top + "px"; a.style.height = h + "px";
+      a.style.left = (rechts ? Math.min(r.right, innerWidth) - 32 : Math.max(r.left, 0) + 2) + "px";
+      a.classList.toggle("an", mehr(cur, rechts)); }
+  };
+  const plane = () => { if (!raf) raf = requestAnimationFrame(zeige); };
+  const start = () => { if (L || !document.body) return; L = mk(false); R = mk(true); document.body.append(L, R);
+    document.addEventListener("pointermove", e => { if (e.pointerType !== "mouse" || !fein.matches) return;
+      if (e.target === L || e.target === R) { clearTimeout(weg); return; }
+      const b = finde(e.target);
+      if (b) { clearTimeout(weg); if (b !== cur) { cur = b; } plane(); }
+      else if (cur) { clearTimeout(weg); weg = setTimeout(() => { cur = null; plane(); }, 350); } }, { passive: true });
+    document.addEventListener("scroll", () => { if (cur) plane(); }, { passive: true, capture: true });
+    addEventListener("resize", plane, { passive: true });
+    document.addEventListener("pointerleave", () => { cur = null; plane(); });
+  };
+  if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
+  window.HSCR = { finde, zeige: plane };
+})();
 </script>
 </body>
 
