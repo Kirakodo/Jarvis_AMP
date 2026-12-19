@@ -64939,6 +64939,37 @@ def _r1_usbdk() -> bool:
     return (Path(pf) / "UsbDk Runtime Library" / "UsbDkController.exe").is_file()
 
 
+def _r1_usbdk_dienst() -> str:
+    """Zustand des UsbDk-Treiberdienstes (Windows): RUNNING, STOPPED, … oder "" wenn unbekannt."""
+    if os.name != "nt":
+        return "RUNNING"
+    c, out = _r1_run(["sc", "query", "UsbDk"], 15)
+    m = _re.search(r"STATE\s*:\s*\d+\s+(\w+)", out)
+    return m.group(1).upper() if m else ("FEHLT" if "1060" in out else "")
+
+
+def _r1_usb_diagnose() -> str:
+    """Klare Ursache, wenn mtkclient keine USB-Geräte aufzählen kann (libusb „Other error“)."""
+    if os.name != "nt":
+        return ("mtkclient kann keine USB-Geräte lesen (USB enumeration error). R1 abziehen, Kabel/Anschluss wechseln und nochmal starten.")
+    st = _r1_usbdk_dienst()
+    blockiert = ""
+    c, out = _r1_run(["powershell", "-NoProfile", "-Command",
+                      "Get-WinEvent -LogName 'Microsoft-Windows-CodeIntegrity/Operational' -MaxEvents 200 -ErrorAction SilentlyContinue "
+                      "| Where-Object { $_.Message -match 'UsbDk' } | Select-Object -First 1 -ExpandProperty Message"], 30)
+    if c == 0 and "usbdk" in out.lower():
+        blockiert = out.strip().splitlines()[0][:160]
+    if blockiert:
+        return ("Windows blockiert den USB-Treiber UsbDk (Speicherintegrität / Kernisolierung): " + blockiert +
+                " – Ohne UsbDk kann Jarvis den R1 an diesem PC nicht ansprechen. Bitte den Jarvis-Knoten (Raspberry Pi) nehmen.")
+    if st != "RUNNING":
+        return (f"Der USB-Treiber UsbDk ist installiert, läuft aber nicht (Zustand: {st or 'unbekannt'}). "
+                "Bitte den PC neu starten und den Auftrag dann nochmal starten.")
+    return ("UsbDk läuft, aber libusb kann die USB-Geräte nicht aufzählen (USB enumeration error). "
+            "Bitte R1 abziehen, PC neu starten, Kabel hinten direkt am PC einstecken und nochmal starten. "
+            "Hilft das nicht: den Jarvis-Knoten (Raspberry Pi) nehmen.")
+
+
 def _r1_mtk_ok() -> bool:
     import importlib.util as _iu  # noqa: PLC0415
     try:
@@ -65183,7 +65214,7 @@ def _r1_stream(job: dict, log, cmd: list[str], p0: float, p1: float, cwd: str | 
             q.put(buf)
         q.put(None)
     threading.Thread(target=pump, daemon=True).start()
-    t0, tail, last = time.time(), [], -1.0
+    t0, tail, last, enum_err = time.time(), [], -1.0, 0
     while True:
         if job.get("abbrechen") and job.get("abbrechbar"):
             p.kill()
@@ -65201,8 +65232,16 @@ def _r1_stream(job: dict, log, cmd: list[str], p0: float, p1: float, cwd: str | 
             continue
         if ln is None:
             break
-        s = ln.decode("utf-8", "replace").strip()
+        s = _re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", ln.decode("utf-8", "replace")).strip()
         if not s:
+            continue
+        if "usb enumeration error" in s.lower():
+            enum_err += 1
+            if enum_err == 1:
+                log(s[:300])
+            if enum_err >= 12:
+                p.kill()
+                raise RuntimeError(_r1_usb_diagnose())
             continue
         tail = (tail + [s])[-30:]
         m = _re.search(r"(\d{1,3}(?:\.\d+)?)\s?%", s)
@@ -65336,6 +65375,10 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True) -> None:
         job["hinweis"] = ""
         if not _r1_usbdk():
             raise RuntimeError("Der USB-Treiber UsbDk ist nicht installiert (Abfrage abgelehnt?). Bitte nochmal starten und „Ja“ wählen.")
+    if os.name == "nt" and mtk:
+        st = _r1_usbdk_dienst()
+        if st and st != "RUNNING":
+            log(f"Warnung: Der USB-Treiber UsbDk läuft nicht (Zustand: {st}). Meist hilft ein PC-Neustart.")
     if os.name == "nt":
         c, out = _r1_run(["pnputil", "/enum-drivers"], 30)
         if c == 0 and "usb2ser" in out.lower():
