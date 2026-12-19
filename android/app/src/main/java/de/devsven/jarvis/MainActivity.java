@@ -985,8 +985,8 @@ public class MainActivity extends Activity {
         /** api 8: Android-Einstellungen der Jarvis-Benachrichtigungen (Ton, Vibration je Art). */
         @JavascriptInterface public void openNotifySettings() { ui.post(MainActivity.this::openNotifySettings); }
         @JavascriptInterface public String version() { return BuildConfigLite.version(MainActivity.this); }
-        /** Welche App-Variante: handy, spot oder r1 (für das passende Update). */
-        @JavascriptInterface public String geraet() { return Geraet.art(MainActivity.this); }
+        /** Welche App-Variante: handy, spot oder r1 (für das passende Update). Eigener Name: geraet() (boolean) gibt es schon. */
+        @JavascriptInterface public String geraetArt() { return Geraet.art(MainActivity.this); }
         /** api 9: App-Update direkt in der App laden und installieren (ohne Browser/Downloads). */
         @JavascriptInterface public void installUpdate(String url, String version) { Updater.start(MainActivity.this, url, version, false); }
         @JavascriptInterface public String updateState() { return Updater.stateJson(MainActivity.this); }
