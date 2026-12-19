@@ -91,7 +91,9 @@ if a[:1] == ["install"]:
 if a[:1] == ["push"]:
     put(pushed=a[2], pushed_size=Path(a[1]).stat().st_size); print("1 file pushed. 12.3 MB/s"); sys.exit(0)
 if a[:1] == ["reboot"]:
-    if m == "twrp" and s.get("installed"):
+    if a[1:2] == ["recovery"] and m == "lineage" and s.get("update_test"):
+        put(mode="twrp", installed=False)
+    elif m == "twrp" and s.get("installed"):
         put(mode="lineage", root=False, kiosk=True)  # wie das Image: Kiosk Satellite als Geräte-Besitzer
     elif m == "lineage":
         put(root=False, echo_root=False, reboots=s.get("reboots", 0) + 1)
@@ -284,6 +286,25 @@ check("shared_prefs/jarvis.xml" in L and "--es path '/login?einmal=TOKEN123'" in
 check("Echo Spot" in (j.get("meldung") or "") and "Sicherung liegt" in (j.get("meldung") or ""), f"Meldung: {j.get('meldung')}")
 check(state().get("mode") == "lineage", "Spot läuft mit LineageOS")
 check(h._pc_do("spot_check", {}).get("zustand") == "adb", "danach erkannt: Spot läuft")
+
+# ------------------------------------------------------------------ 1b) System-Update (Daten bleiben)
+check(json.loads((SPOT_DIR / "image" / "installiert.json").read_text()).get("tag") == "rook-test", "installiertes Image gemerkt")
+LOG.unlink()
+h._pc_do("spot_update", {})
+j = wait_job(30)
+check(j.get("ok") is True and "ist aktuell" in (j.get("meldung") or "") and "Februar 2024" in (j.get("meldung") or "") and "twrp install" not in flog(),
+      f"kein neueres Image: ehrlich, nichts geflasht ({j.get('meldung')})")
+LOG.unlink()
+state(update_test=True)
+h.SPOT_IMG_FEST["tag"] = "rook-test2"
+h._pc_do("spot_update", {"url": "https://jarvis.example:8765", "fp": "ab" * 32})
+j = wait_job(60)
+L = flog()
+check(j.get("ok") is True and "rook-test2" in (j.get("meldung") or ""), f"Update eingespielt: {j.get('meldung')}\n{j.get('log', '')[-1500:] if not j.get('ok') else ''}")
+check("adb reboot recovery" in L and "twrp install /sdcard/update.zip" in L and "twrp wipe data" not in L and "twrp wipe cache" in L, "Update über TWRP, Daten bleiben")
+check(json.loads((SPOT_DIR / "image" / "installiert.json").read_text()).get("tag") == "rook-test2", "neues Image gemerkt")
+h.SPOT_IMG_FEST["tag"] = "rook-test"
+state(update_test=False)
 
 # ------------------------------------------------------------------ 2) Sicherheit
 LOG.unlink()
@@ -483,6 +504,8 @@ check(h._geraete_wlan("Heim", "geheim123") == ("Heim", "geheim123") and h._gerae
 check(h._geraete_wlan("Heim", "") == ("Heim", "geheim123") and h._geraete_wlan_name() == "Heim", "gleicher Name ohne Passwort nimmt das gemerkte")
 check("Server-Adresse vom PC übernommen" in src and "PREFS_UPSTREAM.rstrip" in src, "Server-Adresse kommt vom PC, wenn der Server sie nicht kennt")
 check("--es einrichten_url" in src and "SetupActivity" in src, "ohne root: Adresse per Start-Extra, danach geprüft")
+check("echo_update" in h.TOOLS and 'data-act="spot-update"' in html and '"img"' in src and "Update suchen und einspielen" in (ROOT / "android/app/src/main/java/de/devsven/jarvis/Diagnose.java").read_text(encoding="utf-8"),
+      "Update per Sprache, Fenster und Gerätediagnose")
 check("const ECHO = (() => {" in html and "window.jarvisVol = vol" in html and "echo-q" in html, "Echo-Modus: Lichtring, Lautstärke-Ring, Schnellmenü")
 check("ECHO.dnd()" in html and 'classList.contains("r1face") || (typeof ECHO' in html, "Nicht stören dämpft Ansagen, kein „Was ist neu“ auf Echo/R1")
 check(h.SPOT_TASTEN_STD["mute_kurz"] == "mikro" and {"mikro", "nicht_stoeren", "schnell"} <= set(h.SPOT_AKTIONEN), "Mute-Taste = Mikrofon aus wie bei Alexa")

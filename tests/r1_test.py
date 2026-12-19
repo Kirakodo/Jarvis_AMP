@@ -136,6 +136,12 @@ assert a[0] == "script", a
 lines = Path(a[1]).read_text(encoding="utf-8").splitlines()
 log("mtk " + " | ".join(lines))
 print("Preloader - Status: Waiting for PreLoader VCOM, please connect mobile")
+if os.environ.get("FAKE_MTK_COM"):
+    for _ in range(20):
+        print("DeviceClass - Detected 0xe8d:0x2000 device at: COM17")
+        print("Port - [LIB]: USB enumeration error: could not open port 'COM17': FileNotFoundError(2, 'nicht gefunden', None, 2) - retrying..."); sys.stdout.flush()
+        time.sleep(0.02)
+    time.sleep(30)
 if os.environ.get("FAKE_MTK_ENUM"):
     for _ in range(40):
         print("Port - [LIB]: \x1b[33mUSB enumeration error: [Errno None] Other error - retrying...\x1b[0m"); sys.stdout.flush()
@@ -485,6 +491,25 @@ except RuntimeError as e:
 os.environ.pop("FAKE_MTK_ENUM")
 check("enumeration" in m.lower() or "UsbDk" in m, f"Dauerschleife „USB enumeration error“ bricht ab, klare Meldung ({m[:120]})")
 check(sum("enumeration" in x for x in _jl) == 1 and not any("\x1b" in x for x in _jl), "Fehlerzeile nur einmal im Protokoll, ohne Farbcodes")
+
+
+# ------------------------------------------------------------------ COM-Anschluss da, aber nicht zu öffnen (alter Treiber usb2ser)
+os.environ["FAKE_MTK_COM"] = "1"
+_d = tmp / "com"
+_d.mkdir()
+(h._r1_dir() / "treiber-r1.ok").write_text("ok", encoding="utf-8")
+_sv = h._r1_com_treiber
+h._r1_com_treiber = lambda: [{"id": "USB\\VID_0E8D&PID_2000\\1", "dienst": "usb2ser", "inf": "oem12.inf", "problem": ""}]
+try:
+    h._r1_mtk({}, lambda m, p=None: None, ["reset"], _d, 0, 1, timeout=60)
+    m = ""
+except RuntimeError as e:
+    m = str(e)
+h._r1_com_treiber = _sv
+os.environ.pop("FAKE_MTK_COM")
+check("COM17" in m and "usb2ser" in m and "Installieren" in m and "UsbDk läuft" not in m,
+      f"COM-Anschluss nicht zu öffnen -> klare Ursache statt UsbDk-Meldung ({m[:140]})")
+check(not (h._r1_dir() / "treiber-r1.ok").is_file(), "Treiber-Marke gelöscht, damit Jarvis den Treiber beim nächsten Start austauscht")
 
 
 # ------------------------------------------------------------------ UsbDk: nur mit Zustimmung, stört er USB-Geräte -> sofort wieder weg
