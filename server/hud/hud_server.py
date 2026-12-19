@@ -64578,9 +64578,97 @@ def _r1_preloader_port() -> str:
     return ""
 
 
+_R1_USB_BE: dict = {"be": None, "t": 0.0, "msg": ""}
+
+
+def _r1_usb_backend():
+    """pyusb-Backend. Windows: libusb über UsbDk (wie mtkclient), damit kein COM-Treiber nötig ist.
+    Der alte MediaTek-Treiber usb2ser.sys wird von der Windows-Speicherintegrität blockiert, dann gibt es keinen COM-Port."""
+    if _R1_USB_BE["be"] is not None or time.time() - _R1_USB_BE["t"] < 60:
+        return _R1_USB_BE["be"]
+    _R1_USB_BE["t"] = time.time()
+    be = None
+    try:
+        import usb.backend.libusb1 as _lb  # noqa: PLC0415
+        if os.name == "nt":
+            import importlib.util as _iu  # noqa: PLC0415
+            sp = _iu.find_spec("mtkclient")
+            for root in [Path(x) for x in (sp.submodule_search_locations or [])] if sp else []:
+                dll = next(iter(root.rglob("libusb-1.0.dll")), None)
+                if dll:
+                    be = _lb.get_backend(find_library=lambda _n, d=str(dll): d)
+                    break
+            if be is None:
+                _esp_pip("libusb_package", "libusb-package")
+                import libusb_package as _lp  # noqa: PLC0415
+                be = _lp.get_libusb1_backend()
+            if be is not None:
+                import ctypes as _ct  # noqa: PLC0415
+                be.lib.libusb_set_option.argtypes = [_ct.c_void_p, _ct.c_int]
+                be.lib.libusb_set_option(be.ctx, 1)  # LIBUSB_OPTION_USE_USBDK
+        else:
+            be = _lb.get_backend()
+    except Exception as exc:  # noqa: BLE001
+        msg = f"{type(exc).__name__}: {exc}"
+        if msg != _R1_USB_BE["msg"]:
+            print(f"[r1] USB-Backend: {msg}", flush=True)
+        _R1_USB_BE["msg"] = msg
+        be = None
+    _R1_USB_BE["be"] = be
+    return be
+
+
+def _r1_preloader_usb():
+    """R1 im Preloader direkt per USB finden (ohne COM-Port/Treiber)."""
+    be = _r1_usb_backend()
+    if be is None:
+        return None
+    try:
+        import usb.core as _uc  # noqa: PLC0415
+        return _uc.find(idVendor=0x0E8D, idProduct=0x2000, backend=be)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _r1_usb_fastboot(dev) -> bool:
+    """FASTBOOT über die Bulk-Endpunkte der CDC-Datenschnittstelle senden (wartet auf READY)."""
+    import usb.util as _uu  # noqa: PLC0415
+    try:
+        cfg = dev.get_active_configuration()
+    except Exception:  # noqa: BLE001
+        dev.set_configuration()
+        cfg = dev.get_active_configuration()
+    intf = next((i for i in cfg if i.bInterfaceClass == 0x0A), None) or next(iter(cfg))
+    try:
+        if os.name != "nt" and dev.is_kernel_driver_active(intf.bInterfaceNumber):
+            dev.detach_kernel_driver(intf.bInterfaceNumber)
+    except Exception:  # noqa: BLE001
+        pass
+    _uu.claim_interface(dev, intf.bInterfaceNumber)
+    try:
+        ep_in = _uu.find_descriptor(intf, custom_match=lambda e: _uu.endpoint_direction(e.bEndpointAddress) == _uu.ENDPOINT_IN
+                                    and _uu.endpoint_type(e.bmAttributes) == _uu.ENDPOINT_TYPE_BULK)
+        ep_out = _uu.find_descriptor(intf, custom_match=lambda e: _uu.endpoint_direction(e.bEndpointAddress) == _uu.ENDPOINT_OUT
+                                     and _uu.endpoint_type(e.bmAttributes) == _uu.ENDPOINT_TYPE_BULK)
+        got = b""
+        t0 = time.time()
+        while b"READY" not in got and time.time() - t0 < 4:
+            try:
+                got += bytes(ep_in.read(64, timeout=1000))
+            except Exception:  # noqa: BLE001
+                pass
+        if b"READY" not in got:
+            return False
+        ep_out.write(b"FASTBOOT", timeout=2000)
+        return True
+    finally:
+        _uu.release_interface(dev, intf.bInterfaceNumber)
+        _uu.dispose_resources(dev)
+
+
 def _r1_state(quick: bool = False) -> dict:
     """keins | preloader | fastboot | fastbootd | adb | adb_gesperrt (am R1 „Zulassen“ tippen)"""
-    if _r1_preloader_port():
+    if _r1_preloader_port() or _r1_preloader_usb() is not None:
         return {"zustand": "preloader", "geraet": "R1 im Start-Modus (Preloader)"}
     fb = _r1_tool("fastboot")
     if fb:
@@ -64835,6 +64923,12 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True) -> None:
         job["hinweis"] = ""
         if not _r1_usbdk():
             raise RuntimeError("Der USB-Treiber UsbDk ist nicht installiert (Abfrage abgelehnt?). Bitte nochmal starten und „Ja“ wählen.")
+    if os.name == "nt":
+        c, out = _r1_run(["pnputil", "/enum-drivers"], 30)
+        if c == 0 and "usb2ser" in out.lower():
+            log("Hinweis: Auf diesem PC ist der alte MediaTek-Treiber usb2ser.sys installiert. Windows blockiert ihn "
+                "(Speicherintegrität) und zeigt beim Einstecken des R1 eine Meldung. Einfach „Abbrechen“ klicken: "
+                "Jarvis spricht den R1 direkt über UsbDk an und braucht diesen Treiber nicht.")
     log("Werkzeuge bereit.", p1)
 
 
@@ -64873,6 +64967,15 @@ def _r1_boot_fastboot(job: dict, log, wait: float = 600) -> None:
                         break
             except Exception as exc:  # noqa: BLE001
                 log(f"{dev}: {type(exc).__name__}")
+        else:
+            udev = _r1_preloader_usb()
+            if udev is not None:
+                try:
+                    if _r1_usb_fastboot(udev):
+                        log("FASTBOOT per USB gesendet (ohne COM-Treiber).")
+                        break
+                except Exception as exc:  # noqa: BLE001
+                    log(f"USB: {type(exc).__name__}: {str(exc)[:120]}")
         if not said and time.time() - t0 > 45:
             said = True
             job["hinweis"] = "Bitte das USB-Kabel am R1 kurz abziehen und wieder einstecken."
