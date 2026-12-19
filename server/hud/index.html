@@ -26723,7 +26723,7 @@ const DIAG = (() => {
     if (scan && hidden && j && !j.fehler && j.punkte) toast(`Gerätediagnose fertig: ${j.punktzahl} von 100 Punkten.`, "ok");
     if (dev !== S.dev) { S.busy = ""; S.busyDev = ""; return; }
     S.busy = ""; S.busyDev = ""; S.prog = null;
-    if (j && !j.fehler) { S.d = j.leer ? null : { ...j, geraet_id: dev }; S.plan = j.plan || null; if (j.leer && !scan) return load(true); }
+    if (j && !j.fehler) { S.d = j.leer ? null : { ...j, geraet_id: dev }; S.plan = j.plan || null; if (j.leer && !scan) return load(true); if (j.veraltet && !scan) { toast("Jarvis wurde aktualisiert: ich prüfe neu, damit alle neuen Behebungen erscheinen.", "info"); return load(true); } }
     else { toast((j && j.fehler) || "Diagnose fehlgeschlagen", "err"); S.d = { geraet_id: dev, punkte: [], fehler: (j && j.fehler) || "" }; }
     if (!scan && j && (j.auftraege || []).length) return attach(j.auftraege, dev);
     pollPlan();

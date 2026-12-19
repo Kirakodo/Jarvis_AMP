@@ -5039,6 +5039,8 @@ def handle(a: dict) -> dict:
             "lokal_oeffnen": a.get("lokal_oeffnen", True)}
     if akt == "letzte":
         r = last() or {"leer": True, "plan": plan_get(), "plattform": "windows" if IS_WIN else "linux"}
+        if r.get("punkte") and int(r.get("version") or 0) < VERSION:
+            r["veraltet"] = True   # Prüfung stammt von einer älteren Jarvis-Version: ihre Behebungen fehlen -> Fenster prüft neu (Sven 19.12.)
         if IS_WIN:
             try:  # immer den echten Stand zeigen, nicht den von der letzten Prüfung
                 r["adminhelfer"] = admin_status()
