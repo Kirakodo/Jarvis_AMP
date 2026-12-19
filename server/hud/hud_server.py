@@ -65007,7 +65007,9 @@ def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, t
     sc.write_text("\n".join(lines) + "\n", encoding="utf-8")
     # Der Preloader meldet sich nur ~1 s nach dem Einstecken. Kommt nach 45 s nichts: neu einstecken lassen.
     job["hinweis_spaeter"] = (45, "Noch keine Verbindung: USB-Kabel am R1 abziehen, warten bis der Bildschirm dunkel ist, wieder einstecken. "
-                                  "Lade-Animation zu sehen = zu spät erkannt, dann nochmal abziehen und einstecken.")
+                                  "Lade-Animation zu sehen = zu spät erkannt, dann nochmal abziehen und einstecken."
+                                  + (" Klappt es gar nicht: USB-Anschluss direkt hinten am PC nehmen und den PC einmal neu starten "
+                                     "(der USB-Treiber UsbDk greift oft erst nach einem Neustart)." if os.name == "nt" else ""))
     out = _r1_stream(job, log, [_sys.executable, "-m", "mtkclient.mtk", "script", sc.name], p0, p1, cwd=str(cwd), timeout=timeout,
                      fehler="mtkclient")
     sc.unlink(missing_ok=True)
