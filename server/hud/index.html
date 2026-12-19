@@ -25608,7 +25608,9 @@ const APPUPD = (() => {
   async function check(force) {
     if (!window.JarvisApp || !JarvisApp.version) return;
     let have = ""; try { have = JarvisApp.version(); } catch {}
-    try { info = await (await fetch(`/j/app/latest?have=${encodeURIComponent(have)}${force ? "&force=1" : ""}`, { cache: "no-store" })).json(); } catch { return; }
+    /* Eigene App je Gerät (Handy, Echo Spot, R1): ältere Apps ohne geraet() -> runder Bildschirm = Spot, sonst Handy */
+    let ger = ""; try { ger = JarvisApp.geraet ? JarvisApp.geraet() : (localStorage.getItem("jarvis.rund") === "1" ? "spot" : ""); } catch {}
+    try { info = await (await fetch(`/j/app/latest?have=${encodeURIComponent(have)}&geraet=${encodeURIComponent(ger)}${force ? "&force=1" : ""}`, { cache: "no-store" })).json(); } catch { return; }
     const box = $("#app-upd"), on = !!(info && info.available);
     $("#app-upd-t").textContent = on ? `App-Update ${info.version} verfügbar` : "";
     box.hidden = !on || localStorage.getItem(KEY) === info.version;

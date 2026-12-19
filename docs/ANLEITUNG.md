@@ -2353,6 +2353,27 @@ Start dauerte 1:45 min.
 - Downloads zeigen Menge und Prozent, Installationen zeigen „läuft noch“ mit Zeit.
 - Am Ende vom Update steht `Update fertig nach …`, am Ende vom Start `Jarvis ist bereit: …`.
 
+### Jedes Gerät nur bei eigenen Änderungen
+
+Ein neuer Stand auf GitHub heißt nicht mehr, dass alle Geräte updaten. Jedes Gerät schaut (GitHub „compare“), ob sich
+**seine** Dateien geändert haben. Wenn nicht, übernimmt es nur die neue Nummer: kein Download, kein Neustart.
+
+| Gerät | Update nur, wenn sich das ändert |
+| --- | --- |
+| Server (AMP) | `server/`, `extras/`, `jarvis*.json`, `jarvis.kvp` (nicht: `android/`, `client/`, `pi/`, `docs/`, `tests/`, HA-Integration) |
+| PC (Windows) | HUD (`hud_server.py`, `index.html`, `assets/`), `tts_server.py`, `client/*.ps1`, Starter |
+| Knoten / Linux-PC | HUD, `tts_server.py`, `client/*.sh`, `knoten*.py` |
+| Handy-App (`jarvis.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/handy` |
+| Echo-Spot-App (`jarvis-spot.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/spot` |
+| R1-App (`jarvis-r1.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/r1` |
+| Uhr (`jarvis-uhr.apk`) | `android/wear` |
+| HA-Integration, Pi-Image | wie bisher eigene Workflows |
+
+Handy, Echo Spot und R1 haben je eine eigene App mit eigener Nummer (Release-Text `Jarvis-App · Jarvis-Spot · Jarvis-R1 ·
+Jarvis-Uhr`). Alle haben dieselbe App-Kennung: ein Spot oder R1 mit der alten Handy-App erkennt sich selbst und holt beim
+nächsten Update seine eigene App, ohne Neuinstallieren. Code nur für ein Gerät gehört nach `android/app/src/<handy|spot|r1>`. Ist GitHub nicht erreichbar oder sind es über 300 Dateien, wird wie früher richtig
+aktualisiert. Im Log steht dann z. B. `2.0.41 betrifft dieses Gerät nicht …, nur Nummer übernommen, kein Neustart`.
+
 ### Update lädt nur Neues
 
 **Update** lädt nur, was sich wirklich geändert hat. Vorher fragt es GitHub nach dem neuesten Stand und vergleicht:

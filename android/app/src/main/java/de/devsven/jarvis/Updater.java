@@ -36,6 +36,12 @@ final class Updater {
     private Updater() {}
 
     static final String APK_URL = "https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis.apk";
+
+    /** Eigene App je Gerät: Handy jarvis.apk, Echo Spot jarvis-spot.apk, Rabbit R1 jarvis-r1.apk. */
+    static String apkUrl(Context c) {
+        String g = Geraet.art(c);
+        return "handy".equals(g) ? APK_URL : APK_URL.replace("jarvis.apk", "jarvis-" + g + ".apk");
+    }
     static final int NID = 4713;
     private static final String ACT_INSTALL = "de.devsven.jarvis.UPD_INSTALL";
     private static final String ACT_STATUS = "de.devsven.jarvis.UPD_STATUS";
@@ -131,7 +137,7 @@ final class Updater {
 
     private static boolean runOnce(Context c, String url, String version, boolean background) {
         ver = version == null ? "" : version;
-        String u = url == null || !url.startsWith("https://") ? APK_URL : url;
+        String u = url == null || !url.startsWith("https://") ? apkUrl(c) : url;
         File dir = new File(c.getCacheDir(), "update");
         File[] old = dir.listFiles();
         if (old != null) for (File f : old) f.delete();
@@ -283,7 +289,7 @@ final class Updater {
         try {
             PendingIntent again = PendingIntent.getBroadcast(c, NID + 1, new Intent(c, Status.class).setAction(ACT_INSTALL),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            PendingIntent web = PendingIntent.getActivity(c, NID + 2, new Intent(Intent.ACTION_VIEW, Uri.parse(APK_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent web = PendingIntent.getActivity(c, NID + 2, new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl(c))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             c.getSystemService(NotificationManager.class).notify(NID, base(c)
                     .setCategory(Notification.CATEGORY_STATUS)
@@ -347,7 +353,7 @@ final class Updater {
         public void onReceive(Context c, Intent i) {
             if (i == null) return;
             if (ACT_INSTALL.equals(i.getAction())) {
-                start(c, APK_URL, i.getStringExtra("ver"), true);
+                start(c, apkUrl(c), i.getStringExtra("ver"), true);
                 return;
             }
             int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
@@ -379,7 +385,7 @@ final class Updater {
                         abandonOld(c);
                         set("laden", 0, "Installation hing, versuche es nochmal …");
                         final Context ac = c.getApplicationContext();
-                        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> start(ac, APK_URL, ver, true), 3000);
+                        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> start(ac, apkUrl(ac), ver, true), 3000);
                         break;
                     }
                     sessionRetries = 0;

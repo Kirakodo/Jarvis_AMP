@@ -1561,6 +1561,116 @@ async def _vtags_start() -> None:
     asyncio.create_task(warm())
 
 
+# ---------------- Updates je Gerät getrennt (Sven, 19.12.) ----------------
+# "Nicht alles updaten, nur weil man am PC etwas ändert." Jedes Gerät holt ein Update nur, wenn sich SEINE Dateien
+# geändert haben. Sonst übernimmt es nur die neue Stand-Nummer (kein Download, kein Neustart).
+#   Server (AMP):  alles außer android/, pi/, client/, docs/, tests/, .github/, HA-Integration, Texte.
+#   PC (Windows):  hud_server.py, index.html, assets/, tts_server.py, client/*.ps1/.cs/.ico (wie _PC_FILES).
+#   Knoten/Linux:  dieselben HUD-Dateien + client/*.sh, knoten*.py (keine Windows-Dateien).
+#   App/Uhr:       eigene Releases, nur wenn android/app bzw. android/wear geändert (android-app.yml).
+# Welche Dateien sich geändert haben, sagt GitHub (compare). Geht das nicht (offline, > 300 Dateien): wie früher updaten.
+_chg_cache: dict = {}
+_SRV_FREMD = ("android/", "pi/", "client/", "docs/", "tests/", ".github/", ".claude/", "custom_components/")
+_SRV_FREMD_DATEIEN = {"hacs.json", "version-basis.txt"}
+
+
+async def _changed_files(old: str, new: str) -> list[str] | None:
+    """Dateien, die sich von Stand old bis new geändert haben. None = unbekannt (dann gilt: Update nötig)."""
+    if not (_re.fullmatch(r"[0-9a-f]{40}", old or "") and _re.fullmatch(r"[0-9a-f]{40}", new or "")):
+        return None
+    if old == new:
+        return []
+    key = f"{old}...{new}"
+    if key in _chg_cache:
+        return _chg_cache[key]
+    h = {"Accept": "application/vnd.github+json", "User-Agent": "jarvis-hud"}
+    tok = (_secrets_load() or {}).get("github_token")
+    if tok:
+        h["Authorization"] = f"Bearer {tok}"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as c:
+            r = await c.get(f"https://api.github.com/repos/{REPO}/compare/{key}", headers=h)
+        if r.status_code != 200:
+            return None
+        files = [str(f.get("filename") or "") for f in (r.json() or {}).get("files") or []]
+        files += [str(f.get("previous_filename") or "") for f in (r.json() or {}).get("files") or [] if f.get("previous_filename")]
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
+    if len(files) >= 300 or "" in files:
+        return None  # zu viele (GitHub zeigt höchstens 300) oder kaputt: lieber richtig updaten
+    if len(_chg_cache) > 50:
+        _chg_cache.clear()
+    _chg_cache[key] = files
+    return files
+
+
+def _teil_server(f: str) -> bool:
+    """Braucht der Server (AMP-Instanz) diese Datei?"""
+    if f.startswith(_SRV_FREMD) or f in _SRV_FREMD_DATEIEN:
+        return False
+    return not ("/" not in f and f.lower().endswith(".md"))  # README.md, CLAUDE.md …
+
+
+def _teil_pc(f: str, windows: bool | None = None) -> bool:
+    """Braucht dieses Gerät (PC oder Knoten) die Datei? Nur was _install_update wirklich hinlegt."""
+    win = (os.name == "nt") if windows is None else windows
+    if f.startswith("server/hud/assets/"):
+        return True
+    if f not in _PC_FILES:
+        return False
+    if f.endswith((".ps1", ".cs", ".ico")):
+        return win
+    if f.endswith(".sh") or f.startswith("client/knoten"):
+        return not win
+    return True
+
+
+async def _update_noetig(cur: str, latest: str) -> bool:
+    """True = dieses Gerät muss den Stand latest wirklich installieren. False = nur die Nummer übernehmen."""
+    if not latest or cur == latest:
+        return False
+    files = await _changed_files(cur, latest)
+    if files is None:
+        return True
+    teil = _teil_pc if IS_PC else _teil_server
+    return any(teil(f) for f in files)
+
+
+def _stand_uebernehmen(sha: str, why: str) -> bool:
+    """Neuer Stand betrifft dieses Gerät nicht: nur VERSION mitziehen (kein Download, kein Neustart)."""
+    if not _re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        return False
+    old = _current_version()
+    try:
+        tmp = VERSION_FILE.with_name(VERSION_FILE.name + ".neu")
+        tmp.write_text(sha, encoding="ascii")
+        tmp.replace(VERSION_FILE)
+    except OSError as exc:
+        print(f"[update] Stand {sha[:7]} konnte nicht übernommen werden: {exc}", flush=True)
+        return False
+    msg = f"{_vname(sha)} betrifft dieses Gerät nicht ({why}), nur Nummer übernommen (vorher {_vname(old) or '?'}), kein Neustart"
+    if IS_PC:
+        _update_log(msg)
+    else:
+        print(f"[update] {msg}", flush=True)
+        try:
+            _kv_set("srv_upd_last", {"ok": True, "sha": sha[:7], "version": _vname(sha), "t": time.time(), "nur_nummer": True})
+            globals().get("_chl_note_install", lambda: None)()
+        except Exception as exc:  # noqa: BLE001 - nur Anzeige, das Übernehmen hat geklappt
+            print(f"[update] Vermerk fehlgeschlagen: {exc}", flush=True)
+    return True
+
+
+async def _stand_pruefen(cur: str, latest: str, why: str) -> bool:
+    """Gemeinsamer Schritt vor jedem Update: braucht dieses Gerät den Stand nicht, Nummer übernehmen.
+    Rückgabe True = erledigt (nichts zu installieren)."""
+    if not latest or cur == latest:
+        return True
+    if await _update_noetig(cur, latest):
+        return False
+    return _stand_uebernehmen(latest, why)
+
+
 def _local_only(request: Request) -> JSONResponse | None:
     """Nur am PC (lokales HUD) und nur aus dem HUD selbst (eigener Header, blockt fremde Webseiten)."""
     if not IS_PC:
@@ -1573,6 +1683,8 @@ def _local_only(request: Request) -> JSONResponse | None:
 @app.get("/update/status")
 async def update_status(force: int = 0):
     cur, latest = _current_version(), await _latest_version(bool(force))
+    if latest and cur and cur != latest and await _stand_pruefen(cur, latest, "betrifft dieses Gerät nicht"):
+        cur = _current_version()  # Stand betrifft dieses Gerät nicht: Nummer übernommen, kein Update nötig
     out = {"mode": "pc" if IS_PC else "server", "current": cur[:7], "latest": latest[:7], "latest_sha": latest,
            "current_name": _vname(cur), "latest_name": _vname(latest),
            "available": bool(latest) and cur != latest}
@@ -1819,6 +1931,8 @@ async def update_install(request: Request):
         return JSONResponse({"detail": "GitHub nicht erreichbar"}, status_code=502)
     if sha == _current_version():
         return JSONResponse({"ok": True, "files": 0, "version": _vname(sha), "aktuell": True})
+    if await _stand_pruefen(_current_version(), sha, "Update von Hand"):
+        return JSONResponse({"ok": True, "files": 0, "version": _vname(sha), "aktuell": True, "nur_nummer": True})
     try:
         n = await asyncio.to_thread(_apply_update, sha, "Update von Hand")
     except Exception as e:  # noqa: BLE001
@@ -1886,7 +2000,8 @@ async def _autoupdate_loop() -> None:
         try:
             if _autoupdate_on() and time.time() - _last_activity["t"] > AUTOUPDATE_IDLE:
                 sha = await _pc_follow_target()
-                if sha and sha != _current_version() and sha not in _bad_shas():
+                if sha and sha != _current_version() and sha not in _bad_shas() \
+                        and not await _stand_pruefen(_current_version(), sha, "automatisch"):
                     n = await asyncio.to_thread(_apply_update, sha, "automatisches Update")
                     print(f"[update] automatisch installiert: {_vname(sha)} ({n} Dateien), Waechter prueft den Neustart", flush=True)
                     return
@@ -2030,7 +2145,9 @@ async def _srv_autoupdate_loop() -> None:
             if _srv_supported() and _srv_autoupdate_on() and _srv_upd["state"] != "startet":
                 sha, cur = await _latest_version(), _current_version()
                 failed = _kv_get("srv_upd_failed", "")
-                if sha and sha != cur and sha != failed:
+                if sha and sha != cur and sha != failed and await _stand_pruefen(cur, sha, "automatisch"):
+                    _srv_upd.update(state="", why="", t=time.time())
+                elif sha and sha != cur and sha != failed:
                     busy = _srv_busy()
                     if busy:
                         _srv_upd.update(state="wartet", why=busy, t=time.time())
@@ -2109,6 +2226,9 @@ async def _srv_update_now() -> dict:
         return {"fehler": "GitHub ist gerade nicht erreichbar."}
     if sha == cur:
         return {"ok": True, "aktuell": True, "text": f"Der Server ist schon aktuell ({_vlabel(cur)})."}
+    if await _stand_pruefen(cur, sha, "von Hand"):
+        return {"ok": True, "aktuell": True, "nur_nummer": True,
+                "text": f"{_vlabel(sha)} ändert nichts am Server, nur die Nummer ist jetzt aktuell. Kein Neustart nötig."}
     if not _srv_request(sha, "von Hand"):
         return {"fehler": "Update konnte nicht angefordert werden."}
     return {"ok": True, "text": f"Server aktualisiert sich jetzt auf {_vlabel(sha)}. Jarvis ist dafür ein paar Minuten weg und meldet sich danach."}
@@ -4550,7 +4670,24 @@ async def push_list():
 
 
 APP_APK_URL = f"https://github.com/{REPO}/releases/download/android-app/jarvis.apk"
-_app_latest = {"v": "", "t": 0.0, "etag": ""}
+_app_latest = {"v": "", "t": 0.0, "etag": "", "je": {}}
+# Eigene App je Gerät (Sven 19.12.): Release-Text "Jarvis-App X · Jarvis-Spot Y · Jarvis-R1 Z · Jarvis-Uhr W",
+# Dateien jarvis.apk (Handy), jarvis-spot.apk, jarvis-r1.apk. Fehlt eine Zeile (alter Release), gilt die Handy-App.
+APP_GERAETE = {"handy": ("Jarvis-App", "jarvis.apk"), "spot": ("Jarvis-Spot", "jarvis-spot.apk"), "r1": ("Jarvis-R1", "jarvis-r1.apk")}
+
+
+def _app_geraet(g: str) -> str:
+    g = _re.sub(r"[^a-z0-9]", "", (g or "").lower())
+    return {"echo": "spot", "echospot": "spot", "rook": "spot", "rabbit": "r1", "rabbitr1": "r1"}.get(g, g if g in APP_GERAETE else "handy")
+
+
+def _app_info(geraet: str = "handy") -> tuple[str, str]:
+    """(Version, Download-Link) der App für dieses Gerät."""
+    g = _app_geraet(geraet)
+    je = _app_latest.get("je") or {}
+    if g != "handy" and je.get(g):
+        return je[g], f"https://github.com/{REPO}/releases/download/android-app/{APP_GERAETE[g][1]}"
+    return _app_latest["v"], APP_APK_URL
 APP_CHECK_EVERY = 300  # alle 5 Min auf neue App prüfen (mit ETag: unveränderte Antworten zählen nicht gegen das GitHub-Limit)
 
 
@@ -4571,19 +4708,27 @@ async def _app_latest_version(force: bool = False) -> str:
                 _app_latest["t"] = time.time()
             elif r.status_code == 200:
                 _app_latest["etag"] = r.headers.get("etag", "")
-                m = _re.search(r"Jarvis-App\s+(\d+\.\d+\.\d+)", (r.json() or {}).get("body") or "")
+                body = (r.json() or {}).get("body") or ""
+                m = _re.search(r"Jarvis-App\s+(\d+\.\d+\.\d+)", body)
                 if m:
-                    _app_latest.update(v=m.group(1), t=time.time())
+                    je = {}
+                    for g, (name, _f) in APP_GERAETE.items():
+                        mg = _re.search(rf"{name}\s+(\d+\.\d+\.\d+)", body)
+                        if mg:
+                            je[g] = mg.group(1)
+                    _app_latest.update(v=m.group(1), t=time.time(), je=je)
         except (httpx.HTTPError, ValueError):
             pass
     return _app_latest["v"]
 
 
 @app.get("/j/app/latest")
-async def app_latest(force: int = 0, have: str = ""):
-    """Für die Update-Anzeige in der Android-App: neueste Version + Download-Link."""
-    v = await _app_latest_version(bool(force))
-    return JSONResponse({"version": v, "url": APP_APK_URL, "available": bool(v and have and _ver_tuple(v) > _ver_tuple(have)),
+async def app_latest(force: int = 0, have: str = "", geraet: str = ""):
+    """Für die Update-Anzeige in der Android-App: neueste Version + Download-Link der App für dieses Gerät
+    (geraet = handy, spot oder r1; alte Apps schicken nichts = Handy)."""
+    await _app_latest_version(bool(force))
+    v, url = _app_info(geraet)
+    return JSONResponse({"version": v, "url": url, "geraet": _app_geraet(geraet), "available": bool(v and have and _ver_tuple(v) > _ver_tuple(have)),
                          "notify": _push_kind_on(_secrets_load(), "update")},
                         headers={"Cache-Control": "no-store"})
 
@@ -4603,7 +4748,7 @@ async def _update_push_loop() -> None:
             if not IS_PC:
                 sha, cur = await _latest_version(), _current_version()
                 auto = _srv_supported() and _srv_autoupdate_on() and _kv_get("srv_upd_failed", "") != sha
-                if not auto and sha and cur and sha != cur and _kv_get("push_srv_sha", "") != sha and time.time() - float(_kv_get("push_srv_t", 0) or 0) > 12 * 3600:
+                if not auto and sha and cur and sha != cur and _kv_get("push_srv_sha", "") != sha and await _update_noetig(cur, sha) and time.time() - float(_kv_get("push_srv_t", 0) or 0) > 12 * 3600:
                     _kv_set("push_srv_sha", sha)
                     _kv_set("push_srv_t", time.time())
                     await push(f"Server-Update auf {_vlabel(sha)} verfügbar. In AMP auf Update und dann Restart tippen.", "Jarvis Update", kind="update")
