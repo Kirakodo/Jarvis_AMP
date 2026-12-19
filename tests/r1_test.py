@@ -453,6 +453,20 @@ finally:
 check("Kein Platz" in m and "GB frei" in m, f"Platte wirklich voll: Meldung nennt freien Platz ({m})")
 
 
+# ------------------------------------------------------------------ Preloader ohne COM-Port (usb2ser.sys von Windows blockiert)
+check(h._r1_usb_backend() is None and h._r1_preloader_usb() is None, "ohne pyusb-Backend: kein Absturz, kein Preloader")
+_pu, _uf, _st0 = h._r1_preloader_usb, h._r1_usb_fastboot, h._r1_state
+sent = []
+h._r1_preloader_usb = lambda: object()
+check(h._r1_state(quick=True)["zustand"] == "preloader", "Preloader wird auch ohne COM-Port erkannt (direkt per USB)")
+h._r1_usb_fastboot = lambda d: sent.append(d) or True
+h._r1_state = lambda quick=False: {"zustand": "fastboot" if sent else "preloader"}
+blog = []
+h._r1_boot_fastboot({}, lambda m, p=None: blog.append(m), wait=10)
+check(len(sent) == 1 and any("per USB" in m for m in blog), f"FASTBOOT geht per USB, wenn kein COM-Port da ist: {blog}")
+h._r1_preloader_usb, h._r1_usb_fastboot, h._r1_state = _pu, _uf, _st0
+
+
 asyncio.run(server())
 srv.shutdown()
 shutil.rmtree(tmp, ignore_errors=True)

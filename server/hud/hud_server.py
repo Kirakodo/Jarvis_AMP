@@ -42073,6 +42073,71 @@ import urllib.request as _urlreq
 import urllib.parse as _urlparse_mod
 import urllib.error as _urlerr
 
+
+# HTTPS für urllib: Windows-Zertifikatsspeicher + certifi zusammen. Python auf Windows lädt fehlende Stammzertifikate nicht
+# selbst nach (Windows macht das erst, wenn ein Windows-Programm die Seite öffnet) -> „unable to get issuer certificate“.
+_SSL_CTX = None
+
+
+def _ssl_ctx(neu: bool = False):
+    global _SSL_CTX
+    if _SSL_CTX is None or neu:
+        ctx = _ssl.create_default_context()
+        try:
+            import certifi  # noqa: PLC0415
+            ctx.load_verify_locations(certifi.where())
+        except Exception:  # noqa: BLE001
+            pass
+        _SSL_CTX = ctx
+        _urlreq.install_opener(_urlreq.build_opener(_urlreq.HTTPSHandler(context=ctx)))
+    return _SSL_CTX
+
+
+def _ssl_fehler(exc: BaseException) -> bool:
+    return isinstance(getattr(exc, "reason", exc), _ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(exc)
+
+
+def _ssl_heilen(url: str) -> None:
+    """Zertifikatsfehler selbst beheben: Windows die Seite einmal selbst öffnen lassen (curl.exe/PowerShell über Schannel holt
+    fehlende Stamm- und Zwischenzertifikate in den Windows-Speicher), dann Zertifikate neu laden."""
+    if os.name == "nt":
+        for cmd in (["curl.exe", "-sS", "-o", "NUL", "--max-time", "30", url],
+                    ["powershell", "-NoProfile", "-Command",
+                     f"try {{ Invoke-WebRequest -UseBasicParsing -Method Head -TimeoutSec 30 -Uri '{url}' | Out-Null }} catch {{}}"]):
+            try:
+                _subprocess.run(cmd, timeout=60, capture_output=True, creationflags=0x08000000)
+            except Exception:  # noqa: BLE001
+                pass
+    _ssl_ctx(neu=True)
+
+
+def _urlopen_heil(req, timeout: float = 30, log=None):
+    """urlopen mit Selbstheilung bei Zertifikatsfehlern (einmal beheben und neu versuchen, sonst klare Meldung)."""
+    _ssl_ctx()
+    try:
+        return _urlreq.urlopen(req, timeout=timeout)  # noqa: S310 - Aufrufer geben feste https-Adressen
+    except Exception as exc:  # noqa: BLE001
+        if not _ssl_fehler(exc):
+            raise
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if log:
+            log("Zertifikat der Download-Seite wurde nicht erkannt. Jarvis behebt das selbst (Zertifikate über Windows nachladen) …")
+        _ssl_heilen(url)
+        try:
+            r = _urlreq.urlopen(req, timeout=timeout)  # noqa: S310
+        except Exception as exc2:  # noqa: BLE001
+            if _ssl_fehler(exc2):
+                raise RuntimeError("Die sichere Verbindung zu " + _urlparse_mod.urlsplit(url).hostname + " wird auf diesem PC nicht "
+                                   "anerkannt. Meist prüft ein Virenschutz HTTPS (z. B. Avast, Kaspersky, ESET „Web-Schutz“). Diese "
+                                   "Prüfung kurz ausschalten oder Windows-Updates installieren, dann nochmal starten.") from exc2
+            raise
+        if log:
+            log("Selbst behoben: Zertifikate nachgeladen, Download läuft weiter.")
+        return r
+
+
+_ssl_ctx()
+
 ESP_TYPES = {"tasmota": "Tasmota", "wled": "WLED", "esphome": "ESPHome", "espeasy": "ESPEasy", "meshtastic": "Meshtastic",
              "thinkkira": "ThinkKira", "esp": "ESP"}
 ESP_MAX = 200
@@ -64578,9 +64643,97 @@ def _r1_preloader_port() -> str:
     return ""
 
 
+_R1_USB_BE: dict = {"be": None, "t": 0.0, "msg": ""}
+
+
+def _r1_usb_backend():
+    """pyusb-Backend. Windows: libusb über UsbDk (wie mtkclient), damit kein COM-Treiber nötig ist.
+    Der alte MediaTek-Treiber usb2ser.sys wird von der Windows-Speicherintegrität blockiert, dann gibt es keinen COM-Port."""
+    if _R1_USB_BE["be"] is not None or time.time() - _R1_USB_BE["t"] < 60:
+        return _R1_USB_BE["be"]
+    _R1_USB_BE["t"] = time.time()
+    be = None
+    try:
+        import usb.backend.libusb1 as _lb  # noqa: PLC0415
+        if os.name == "nt":
+            import importlib.util as _iu  # noqa: PLC0415
+            sp = _iu.find_spec("mtkclient")
+            for root in [Path(x) for x in (sp.submodule_search_locations or [])] if sp else []:
+                dll = next(iter(root.rglob("libusb-1.0.dll")), None)
+                if dll:
+                    be = _lb.get_backend(find_library=lambda _n, d=str(dll): d)
+                    break
+            if be is None:
+                _esp_pip("libusb_package", "libusb-package")
+                import libusb_package as _lp  # noqa: PLC0415
+                be = _lp.get_libusb1_backend()
+            if be is not None:
+                import ctypes as _ct  # noqa: PLC0415
+                be.lib.libusb_set_option.argtypes = [_ct.c_void_p, _ct.c_int]
+                be.lib.libusb_set_option(be.ctx, 1)  # LIBUSB_OPTION_USE_USBDK
+        else:
+            be = _lb.get_backend()
+    except Exception as exc:  # noqa: BLE001
+        msg = f"{type(exc).__name__}: {exc}"
+        if msg != _R1_USB_BE["msg"]:
+            print(f"[r1] USB-Backend: {msg}", flush=True)
+        _R1_USB_BE["msg"] = msg
+        be = None
+    _R1_USB_BE["be"] = be
+    return be
+
+
+def _r1_preloader_usb():
+    """R1 im Preloader direkt per USB finden (ohne COM-Port/Treiber)."""
+    be = _r1_usb_backend()
+    if be is None:
+        return None
+    try:
+        import usb.core as _uc  # noqa: PLC0415
+        return _uc.find(idVendor=0x0E8D, idProduct=0x2000, backend=be)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _r1_usb_fastboot(dev) -> bool:
+    """FASTBOOT über die Bulk-Endpunkte der CDC-Datenschnittstelle senden (wartet auf READY)."""
+    import usb.util as _uu  # noqa: PLC0415
+    try:
+        cfg = dev.get_active_configuration()
+    except Exception:  # noqa: BLE001
+        dev.set_configuration()
+        cfg = dev.get_active_configuration()
+    intf = next((i for i in cfg if i.bInterfaceClass == 0x0A), None) or next(iter(cfg))
+    try:
+        if os.name != "nt" and dev.is_kernel_driver_active(intf.bInterfaceNumber):
+            dev.detach_kernel_driver(intf.bInterfaceNumber)
+    except Exception:  # noqa: BLE001
+        pass
+    _uu.claim_interface(dev, intf.bInterfaceNumber)
+    try:
+        ep_in = _uu.find_descriptor(intf, custom_match=lambda e: _uu.endpoint_direction(e.bEndpointAddress) == _uu.ENDPOINT_IN
+                                    and _uu.endpoint_type(e.bmAttributes) == _uu.ENDPOINT_TYPE_BULK)
+        ep_out = _uu.find_descriptor(intf, custom_match=lambda e: _uu.endpoint_direction(e.bEndpointAddress) == _uu.ENDPOINT_OUT
+                                     and _uu.endpoint_type(e.bmAttributes) == _uu.ENDPOINT_TYPE_BULK)
+        got = b""
+        t0 = time.time()
+        while b"READY" not in got and time.time() - t0 < 4:
+            try:
+                got += bytes(ep_in.read(64, timeout=1000))
+            except Exception:  # noqa: BLE001
+                pass
+        if b"READY" not in got:
+            return False
+        ep_out.write(b"FASTBOOT", timeout=2000)
+        return True
+    finally:
+        _uu.release_interface(dev, intf.bInterfaceNumber)
+        _uu.dispose_resources(dev)
+
+
 def _r1_state(quick: bool = False) -> dict:
     """keins | preloader | fastboot | fastbootd | adb | adb_gesperrt (am R1 „Zulassen“ tippen)"""
-    if _r1_preloader_port():
+    if _r1_preloader_port() or _r1_preloader_usb() is not None:
         return {"zustand": "preloader", "geraet": "R1 im Start-Modus (Preloader)"}
     fb = _r1_tool("fastboot")
     if fb:
@@ -64729,7 +64882,7 @@ def _r1_download(job: dict, log, url: str, dest: Path, sha: str, groesse: int, p
     log(f"Lade {dest.name} ({round(groesse / 1e9, 2)} GB) …" if groesse > 5e7 else f"Lade {dest.name} …", p0)
     h = _hashlib.sha256()
     req = _urlreq.Request(url, headers={"User-Agent": "Jarvis"})
-    with _urlreq.urlopen(req, timeout=60) as r, open(tmp, "wb") as o:  # noqa: S310 - feste https-Adressen
+    with _urlopen_heil(req, 60, log) as r, open(tmp, "wb") as o:
         total = int(r.headers.get("Content-Length") or groesse or 0)
         got, last = 0, 0.0
         while chunk := r.read(1 << 20):
@@ -64835,6 +64988,12 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True) -> None:
         job["hinweis"] = ""
         if not _r1_usbdk():
             raise RuntimeError("Der USB-Treiber UsbDk ist nicht installiert (Abfrage abgelehnt?). Bitte nochmal starten und „Ja“ wählen.")
+    if os.name == "nt":
+        c, out = _r1_run(["pnputil", "/enum-drivers"], 30)
+        if c == 0 and "usb2ser" in out.lower():
+            log("Hinweis: Auf diesem PC ist der alte MediaTek-Treiber usb2ser.sys installiert. Windows blockiert ihn "
+                "(Speicherintegrität) und zeigt beim Einstecken des R1 eine Meldung. Einfach „Abbrechen“ klicken: "
+                "Jarvis spricht den R1 direkt über UsbDk an und braucht diesen Treiber nicht.")
     log("Werkzeuge bereit.", p1)
 
 
@@ -64873,6 +65032,15 @@ def _r1_boot_fastboot(job: dict, log, wait: float = 600) -> None:
                         break
             except Exception as exc:  # noqa: BLE001
                 log(f"{dev}: {type(exc).__name__}")
+        else:
+            udev = _r1_preloader_usb()
+            if udev is not None:
+                try:
+                    if _r1_usb_fastboot(udev):
+                        log("FASTBOOT per USB gesendet (ohne COM-Treiber).")
+                        break
+                except Exception as exc:  # noqa: BLE001
+                    log(f"USB: {type(exc).__name__}: {str(exc)[:120]}")
         if not said and time.time() - t0 > 45:
             said = True
             job["hinweis"] = "Bitte das USB-Kabel am R1 kurz abziehen und wieder einstecken."
@@ -65620,6 +65788,12 @@ def _spot_env() -> dict:
     if os.name == "nt":
         tools.append(str(_spot_dir() / "libusb" / "VS2022" / "MS64" / "dll"))
     env["PATH"] = os.pathsep.join([*dict.fromkeys(tools), env.get("PATH", "")])
+    if not env.get("SSL_CERT_FILE"):  # firebreak lädt selbst: certifi zusätzlich zum Windows-Speicher (wie bei Jarvis)
+        try:
+            import certifi  # noqa: PLC0415
+            env["SSL_CERT_FILE"] = certifi.where()
+        except Exception:  # noqa: BLE001
+            pass
     return env
 
 
@@ -65699,8 +65873,15 @@ def _spot_fb(job: dict, log, args: list[str], p0: float, p1: float, timeout: flo
     Lehnt firebreak eine Option ab (andere Version, geänderte Befehle), merkt Jarvis sich das, nimmt sie weg und startet
     den Befehl neu. Das ist sicher: argparse bricht ab, bevor firebreak irgendetwas schreibt."""
     opts = _spot_fb_opts(args[0])
-    for _versuch in range(len(SPOT_FB_OPTS) + 1):
+    ssl_geheilt = False
+    for _versuch in range(len(SPOT_FB_OPTS) + 2):
         code, tail = _spot_fb_lauf(job, log, args, opts, p0, p1, timeout, fehler)
+        if code != 0 and not ssl_geheilt and any("CERTIFICATE_VERIFY_FAILED" in t for t in tail):
+            ssl_geheilt = True  # firebreak lädt selbst: Zertifikate über Windows nachladen, einmal neu starten
+            log("firebreak erkennt ein Zertifikat nicht. Jarvis lädt die Zertifikate über Windows nach und startet neu …")
+            for u in ("https://github.com", "https://objects.githubusercontent.com", "https://xdaforums.com", "https://pypi.org"):
+                _ssl_heilen(u)
+            continue
         weg = _spot_fb_optfehler(tail, code, opts)
         if not weg:
             break
@@ -65799,10 +65980,10 @@ def _spot_image(job: dict, log, p0: float, p1: float) -> Path:
         try:
             req = _urlreq.Request(f"https://api.github.com/repos/{repo}/releases?per_page=30",
                                   headers={"User-Agent": "Jarvis", "Accept": "application/vnd.github+json"})
-            with _urlreq.urlopen(req, timeout=30) as r:  # noqa: S310 - feste https-Adresse
+            with _urlopen_heil(req, 30, log) as r:
                 rels = _json.loads(r.read().decode("utf-8"))
         except Exception as exc:  # noqa: BLE001
-            log(f"{repo}: Releases nicht lesbar ({type(exc).__name__}).")
+            log(f"{repo}: Releases nicht lesbar ({type(exc).__name__}: {str(exc)[:160]}).")
             continue
         for rel in rels:
             if not str(rel.get("tag_name", "")).startswith("rook-") or rel.get("draft") or rel.get("prerelease"):
@@ -65813,7 +65994,7 @@ def _spot_image(job: dict, log, p0: float, p1: float) -> Path:
             if not (z and s):
                 continue
             try:
-                with _urlreq.urlopen(_urlreq.Request(s["browser_download_url"], headers={"User-Agent": "Jarvis"}), timeout=30) as r:  # noqa: S310
+                with _urlopen_heil(_urlreq.Request(s["browser_download_url"], headers={"User-Agent": "Jarvis"}), 30, log) as r:
                     sha = r.read().decode("ascii", "replace").split()[0].lower()
             except Exception:  # noqa: BLE001
                 continue
