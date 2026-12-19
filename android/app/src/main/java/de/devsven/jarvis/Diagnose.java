@@ -6,6 +6,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
+import android.hardware.display.DisplayManager;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
+import android.view.Display;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -180,6 +186,12 @@ final class Diagnose {
         p.put(pt("sec", "system", "Sicherheit", adb ? "warn" : dev ? "info" : "ok", (dev ? "Entwickler-Optionen an" : "Entwickler-Optionen aus") + (adb ? " · USB-Debugging an" : ""),
                 adb ? "USB-Debugging erlaubt an fremden PCs/Ladesäulen Zugriff, wenn du es bestätigst. Nur einschalten, wenn du es brauchst." : "",
                 dev ? arr(fx("dev", "Entwickler-Optionen öffnen", "gering", "Öffnet die Entwickler-Optionen (dort USB-Debugging ausschalten).", "Keins.", "")) : null));
+        // Bildschirm (Sven 19.12.: Flackern am Echo Spot). Häufige Ursachen: automatische Helligkeit springt (Lichtsensor),
+        // sehr niedrige Helligkeit (PWM-Dimmung flackert sichtbar), wechselnde Bildwiederholrate, Hardware-Overlays im Grafiktreiber.
+        try { p.put(display(ctx)); } catch (Exception ignored) { }
+        try { JSONObject x = exits(ctx); if (x != null) p.put(x); } catch (Exception ignored) { }
+        try { JSONObject x = wlan(ctx); if (x != null) p.put(x); } catch (Exception ignored) { }
+        try { p.put(cpu()); } catch (Exception ignored) { }
         long up = SystemClock.elapsedRealtime() / 86400000L;
         p.put(pt("up", "system", "Laufzeit", up > 14 ? "info" : "ok", up + " Tage ohne Neustart", up > 14 ? "Ein Neustart ab und zu hält Android flott (am Handy: Ein/Aus-Taste lange drücken)." : "", null));
         int fe = 0, wa = 0, in = 0;
@@ -190,6 +202,98 @@ final class Diagnose {
                 .put("zaehler", new JSONObject().put("fehler", fe).put("warn", wa).put("info", in));
         last = out;
         return out;
+    }
+
+    static JSONObject display(Context ctx) throws Exception {
+        DisplayManager dmg = ctx.getSystemService(DisplayManager.class);
+        Display d = dmg == null ? null : dmg.getDisplay(Display.DEFAULT_DISPLAY);
+        int mode = Settings.System.getInt(ctx.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, 0);
+        int br = Settings.System.getInt(ctx.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128);
+        int brPc = Math.round(100f * br / 255f);
+        boolean auto = mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC;
+        JSONArray det = new JSONArray();
+        java.util.TreeSet<Float> rates = new java.util.TreeSet<>();
+        float rate = 0;
+        if (d != null) {
+            rate = d.getRefreshRate();
+            for (Display.Mode m : d.getSupportedModes()) rates.add(Math.round(m.getRefreshRate() * 10) / 10f);
+            android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+            d.getRealMetrics(m);
+            det.put("Auflösung: " + m.widthPixels + "×" + m.heightPixels + " · " + m.densityDpi + " dpi · " + String.format(Locale.GERMANY, "%.0f Hz", rate));
+            if (Build.VERSION.SDK_INT >= 26 && d.isHdr()) det.put("HDR-Bildschirm");
+        }
+        if (rates.size() > 1) det.put("Mögliche Bildwiederholraten: " + rates);
+        SensorManager sm = ctx.getSystemService(SensorManager.class);
+        boolean light = sm != null && sm.getDefaultSensor(Sensor.TYPE_LIGHT) != null;
+        det.put("Helligkeit: " + brPc + " %" + (auto ? " (automatisch" + (light ? ", Lichtsensor vorhanden)" : ", aber kein Lichtsensor!)") : " (fest)"));
+        float anim = Settings.Global.getFloat(ctx.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
+        det.put("Animationen: " + anim + "×");
+        boolean canWrite = Settings.System.canWrite(ctx);
+        if (!canWrite) det.put("Jarvis darf Systemeinstellungen noch nicht ändern (dann öffnet „Beheben“ die Freigabe).");
+        StringBuilder why = new StringBuilder();
+        if (auto) why.append("Automatische Helligkeit ist an: der Lichtsensor lässt die Helligkeit springen, das wirkt wie Flackern. ");
+        if (brPc < 25) why.append("Die Helligkeit ist sehr niedrig (" + brPc + " %). Viele Displays dimmen dann mit schnellem An/Aus (PWM), das flackert sichtbar. ");
+        if (rates.size() > 1) why.append("Das Display kann zwischen " + rates.size() + " Bildwiederholraten wechseln. Ein Wechsel kann kurz flackern. ");
+        String text = why.length() > 0 ? why.toString().trim() : "Keine typische Flacker-Ursache in den Einstellungen gefunden. Flackert es trotzdem: Hardware-Overlays abschalten (geht über USB am PC) oder Netzteil prüfen.";
+        JSONArray f = new JSONArray();
+        if (auto) f.put(fx("autobright", "Automatische Helligkeit ausschalten", "gering", "Stellt die Helligkeit auf fest, damit der Lichtsensor sie nicht mehr springen lässt.",
+                "Das Display passt sich nicht mehr an das Raumlicht an.", "Rückgängig in den Anzeige-Einstellungen."));
+        if (brPc < 25) f.put(fx("bright", "Helligkeit auf 50 % stellen", "gering", "Setzt die Helligkeit auf 50 %. Darüber dimmen die meisten Displays ohne Flackern.",
+                "Etwas mehr Stromverbrauch.", "Rückgängig mit dem Helligkeitsregler."));
+        if (anim != 1f) f.put(fx("anim", "Animationen auf normal stellen", "gering", "Setzt die Animationsgeschwindigkeit auf 1× (öffnet die Entwickler-Optionen).", "Keins.", ""));
+        f.put(fx("displayset", "Anzeige-Einstellungen öffnen", "gering", "Öffnet die Anzeige-Einstellungen am Gerät.", "Keins.", ""));
+        JSONObject o = pt("display", "hardware", "Bildschirm", why.length() > 0 ? "warn" : "ok",
+                brPc + " % Helligkeit" + (auto ? " (automatisch)" : "") + (rate > 0 ? String.format(Locale.GERMANY, " · %.0f Hz", rate) : ""), text, f);
+        o.put("details", det);
+        return o;
+    }
+
+    static JSONObject exits(Context ctx) throws Exception {
+        if (Build.VERSION.SDK_INT < 30) return null;
+        ActivityManager am = ctx.getSystemService(ActivityManager.class);
+        if (am == null) return null;
+        List<android.app.ApplicationExitInfo> l = am.getHistoricalProcessExitReasons(null, 0, 30);
+        int crash = 0, anr = 0, mem = 0;
+        JSONArray det = new JSONArray();
+        long since = System.currentTimeMillis() - 7L * 86400000L;
+        SimpleDateFormat df = new SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY);
+        for (android.app.ApplicationExitInfo e : l) {
+            if (e.getTimestamp() < since) continue;
+            int r = e.getReason();
+            String n = r == android.app.ApplicationExitInfo.REASON_CRASH || r == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE ? "Absturz"
+                    : r == android.app.ApplicationExitInfo.REASON_ANR ? "hing (ANR)" : r == android.app.ApplicationExitInfo.REASON_LOW_MEMORY ? "wegen Speichermangel beendet" : null;
+            if (n == null) continue;
+            if (n.startsWith("Abs")) crash++; else if (n.startsWith("hing")) anr++; else mem++;
+            if (det.length() < 8) det.put(df.format(new Date(e.getTimestamp())) + ": Jarvis " + n + (e.getDescription() != null ? " – " + e.getDescription() : ""));
+        }
+        int n = crash + anr + mem;
+        JSONObject o = pt("exits", "system", "Abstürze der Jarvis-App (7 Tage)", crash + anr > 2 ? "warn" : n > 0 ? "info" : "ok",
+                n == 0 ? "Keine" : crash + "× Absturz · " + anr + "× hing · " + mem + "× Speichermangel",
+                mem > 0 ? "Android beendet Jarvis wegen Speichermangel: andere Apps schließen oder Akku-Optimierung für Jarvis ausschalten." : "", null);
+        o.put("details", det);
+        return o;
+    }
+
+    static JSONObject wlan(Context ctx) throws Exception {
+        WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        if (wm == null || !wm.isWifiEnabled()) return null;
+        @SuppressWarnings("deprecation") WifiInfo wi = wm.getConnectionInfo();
+        if (wi == null || wi.getNetworkId() == -1) return null;
+        int rssi = wi.getRssi();
+        int ghz = wi.getFrequency();
+        return pt("wlan", "system", "WLAN", rssi < -80 ? "fehler" : rssi < -70 ? "warn" : "ok",
+                "Signal " + rssi + " dBm (" + (rssi >= -60 ? "gut" : rssi >= -70 ? "mittel" : "schwach") + ") · " + wi.getLinkSpeed() + " Mbit/s · " + (ghz > 4900 ? "5 GHz" : "2,4 GHz"),
+                rssi < -70 ? "Schwaches WLAN macht Sprache und Fernsteuerung langsam. Gerät näher an den Router oder 2,4 GHz nutzen." : "",
+                arr(fx("wifiset", "WLAN-Einstellungen öffnen", "gering", "Öffnet die WLAN-Einstellungen am Gerät.", "Keins.", "")));
+    }
+
+    static JSONObject cpu() throws Exception {
+        int n = Runtime.getRuntime().availableProcessors();
+        String max = "";
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"))) {
+            max = String.format(Locale.GERMANY, " · bis %.1f GHz", Long.parseLong(r.readLine().trim()) / 1e6);
+        } catch (Exception ignored) { }
+        return pt("cpu", "hardware", "Prozessor", "ok", n + " Kerne" + max + " · " + Build.HARDWARE + (Build.VERSION.SDK_INT >= 31 ? " (" + Build.SOC_MODEL + ")" : ""), "", null);
     }
 
     private static JSONObject withPlan(JSONObject d) throws Exception {
@@ -278,6 +382,22 @@ final class Diagnose {
             }
             case "app": open(ctx, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)); return ok("App-Einstellungen geöffnet.");
             case "dev": open(ctx, new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); return ok("Entwickler-Optionen geöffnet.");
+            case "anim": open(ctx, new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); return ok("Entwickler-Optionen geöffnet: dort die drei Animations-Werte auf 1× stellen.");
+            case "displayset": open(ctx, new Intent(Settings.ACTION_DISPLAY_SETTINGS)); return ok("Anzeige-Einstellungen geöffnet.");
+            case "wifiset": open(ctx, new Intent(Settings.ACTION_WIFI_SETTINGS)); return ok("WLAN-Einstellungen geöffnet.");
+            case "autobright":
+            case "bright": {
+                if (!Settings.System.canWrite(ctx)) {
+                    open(ctx, new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, pkg));
+                    return ok("Android fragt jetzt, ob Jarvis Systemeinstellungen ändern darf: bitte erlauben und danach nochmal „Beheben“.");
+                }
+                if ("autobright".equals(id)) {
+                    Settings.System.putInt(ctx.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+                    return ok("Automatische Helligkeit ist aus.");
+                }
+                Settings.System.putInt(ctx.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128);
+                return ok("Helligkeit steht auf 50 %.");
+            }
             case "cache":
                 if (!endgueltig) return new JSONObject().put("frage_endgueltig", true).put("grund", "Der Jarvis-Cache geht nicht in einen Papierkorb.");
                 long s = dirSize(ctx.getCacheDir()) + dirSize(ctx.getExternalCacheDir());

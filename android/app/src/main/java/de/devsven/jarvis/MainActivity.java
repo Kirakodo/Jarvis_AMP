@@ -113,6 +113,18 @@ public class MainActivity extends Activity {
         current = new java.lang.ref.WeakReference<>(this);
         base = Pin.base(this);
         pin = Pin.pin(this);
+        // Einrichtung vom PC aus (Sven 19.12.): Jarvis am PC startet die App per USB/adb mit Server-Adresse + Fingerabdruck.
+        // Nur solange noch kein Server eingetragen ist, damit keine andere App eine bestehende Verbindung umbiegen kann.
+        Intent in0 = getIntent();
+        String eu = in0 == null ? null : in0.getStringExtra("einrichten_url");
+        if (eu != null && base.isEmpty()) {
+            String nu = Pin.normalizeUrl(eu);
+            if (!nu.isEmpty()) {
+                Pin.save(this, nu, Pin.cleanFp(in0.getStringExtra("einrichten_fp")));
+                base = Pin.base(this);
+                pin = Pin.pin(this);
+            }
+        }
         if (base.isEmpty()) {
             startActivity(new Intent(this, SetupActivity.class).putExtra("first", true));
             finish();

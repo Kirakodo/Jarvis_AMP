@@ -1618,6 +1618,14 @@ Systemdateien und Virenschutz. Geht unter Windows, Linux, am Raspberry Pi und in
   Danach gibt es passende Aktionen: Gerät neu starten, Energiesparen aus, Treiber neu installieren, Treiber suchen,
   Druckwarteschlange leeren, Bluetooth-/Audiodienst neu starten. Per Sprache: „Was ist mit meinem Drucker los?“,
   „Warum geht mein Headset nicht?“, „Diagnostiziere die angeschlossenen Geräte“.
+- **Jedes Jarvis-Gerät:** Handys, Echo Spot und Rabbit R1 mit der Jarvis-App erscheinen in der Diagnose als eigenes Gerät
+  (Bildschirm, Helligkeit, Bildwiederholrate, Abstürze, WLAN, Speicher …). Steckt ein Android-Gerät per USB am PC mit Jarvis,
+  prüft Jarvis es auch ohne App über adb, viel tiefer: Grafiktreiber-Fehler im Kernel (Flackern), Spannung, Temperaturen, Protokolle.
+  Gegen Flackern: **Hardware-Overlays abschalten**, automatische Helligkeit aus, Helligkeit 50 %, Bildwiederholrate fest.
+  Per Sprache: „Warum flackert der Echo Spot?“, „Prüf den Spot gründlich auf Fehler“.
+- **Einrichtung vom PC:** Im Punkt **Einrichtung vom PC (WLAN, Server)** übernimmt **WLAN vom PC übernehmen** das WLAN des PCs
+  (das Passwort geht nur über das USB-Kabel), **Jarvis-App einrichten** installiert die App und trägt Server-Adresse, Port und
+  Fingerabdruck ein. Danach am Gerät nur noch mit dem Jarvis-Passwort anmelden.
 
 ## Fernsteuerung (wie TeamViewer)
 
@@ -1636,6 +1644,7 @@ Welche Geräte gehen:
 | Android-Handy/Tablet (ab Android 11) | Jarvis-App, dann Einstellungen → Bedienungshilfen → Installierte Apps → **Jarvis Fernsteuerung** → an. Ist der Schalter grau: App-Info von Jarvis → ⋮ → „Eingeschränkte Einstellungen zulassen“. |
 | Raspberry Pi / Linux mit Bildschirm | Im Fenster unter „Gerät hinzufügen“ den fertigen Befehl kopieren und am Gerät im Terminal einfügen (fragt nur nach dem Jarvis-Passwort). Startet danach mit dem Desktop. |
 | Simulierte Windows-/Linux-PCs | Erscheinen automatisch, solange sie laufen. |
+| Android per USB am PC (Echo Spot, Rabbit R1, Handy) | USB-Debugging am Gerät an, Kabel an den PC mit Jarvis. Erscheint als „… (USB am PC)“. Beim Spot/R1 öffnet 🎨 die **Ansicht** neben dem Live-Bild: jede Änderung siehst du sofort am Gerät. |
 
 Grenzen: Windows erlaubt keine Eingaben in Fenster mit Administratorrechten (z. B. Task-Manager als Admin) und zeigt den Sperrbildschirm/UAC nicht. Strg+Alt+Entf geht an echten PCs nicht (dafür „Sperren“). Android schickt höchstens etwa 3 Bilder pro Sekunde. Am Raspberry Pi mit Wayland besser auf X11 umstellen (`sudo raspi-config` → Advanced Options → Wayland → X11).
 

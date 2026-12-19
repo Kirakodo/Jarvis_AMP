@@ -46022,6 +46022,301 @@ async def _fern_pc_start() -> None:
         threading.Thread(target=_fern_pc_loop, daemon=True, name="fern-host").start()
 
 
+# ---- Android-Geräte am USB-Kabel des PCs (Echo Spot, Rabbit R1, Handy …): Diagnose, Fernsteuerung und Einrichtung über adb (Sven 19.12.)
+# Der PC meldet jedes Gerät, das per adb erreichbar ist, beim Server als eigenes Diagnose-Gerät (/j/diag/host/poll, Art "android")
+# und als fernsteuerbares Gerät (/j/fern/host/hello). So geht beides vom PC, vom Handy und vom HUD aus, auch ohne Jarvis-App am Gerät.
+_adb_pc_state: dict[str, dict] = {}
+_ADB_NAV = {"back": "4", "home": "3", "recents": "187", "power": "26", "lock": "223"}
+_ADB_KEYS = {"Backspace": "67", "Enter": "66", "Escape": "4", "Tab": "61", "ArrowUp": "19", "ArrowDown": "20", "ArrowLeft": "21", "ArrowRight": "22",
+             "Delete": "112", "Home": "122", "End": "123", "PageUp": "92", "PageDown": "93"}
+
+
+def _adb_pc() -> str:
+    return _r1_tool("adb") or _adb_path()
+
+
+def _adb_pc_run(serial: str, *args: str, timeout: float = 30) -> tuple[int, bytes]:
+    adb = _adb_pc()
+    if not adb:
+        return 127, b""
+    try:
+        p = _subprocess.run([adb, "-s", serial, *args], capture_output=True, timeout=timeout,
+                            creationflags=0x08000000 if os.name == "nt" else 0)
+        return p.returncode, p.stdout + (p.stderr if p.returncode else b"")
+    except (OSError, _subprocess.SubprocessError) as exc:
+        return 1, str(exc).encode()
+
+
+def _adb_input_events(e: dict, down: dict) -> list[list[str]]:
+    """Eine Fernsteuer-Eingabe (wie an die Jarvis-App) in adb-Befehle übersetzen. Reine Funktion (testbar)."""
+    t = str(e.get("t") or "")
+    i = lambda k, d=0: str(int(float(e.get(k, d) or 0)))  # noqa: E731
+    if t == "tap":
+        return [["shell", "input", "tap", i("x"), i("y")]]
+    if t == "long":
+        return [["shell", "input", "swipe", i("x"), i("y"), i("x"), i("y"), "800"]]
+    if t == "swipe":
+        ms = str(max(50, min(5000, int(float(e.get("ms", 300) or 300)))))
+        return [["shell", "input", "swipe", i("x"), i("y"), i("x2", e.get("x", 0)), i("y2", e.get("y", 0)), ms]]
+    if t == "nav":
+        a = str(e.get("a") or "")
+        if a == "notifications":
+            return [["shell", "cmd", "statusbar", "expand-notifications"]]
+        if a == "quick":
+            return [["shell", "cmd", "statusbar", "expand-settings"]]
+        return [["shell", "input", "keyevent", _ADB_NAV[a]]] if a in _ADB_NAV else []
+    if t == "text":
+        txt = str(e.get("s") or "")[:500]
+        if not txt:
+            return []
+        import shlex as _shlex  # noqa: PLC0415
+        return [["shell", "input text " + _shlex.quote(txt.replace(" ", "%s"))]]
+    if t == "key":
+        k = str(e.get("key") or "")
+        if k in _ADB_KEYS:
+            return [["shell", "input", "keyevent", _ADB_KEYS[k]]]
+        if len(k) == 1:
+            return _adb_input_events({"t": "text", "s": k}, down)
+    return []
+
+
+def _adb_screen_size(serial: str) -> tuple[int, int]:
+    _, out = _adb_pc_run(serial, "shell", "wm", "size", timeout=15)
+    m = _re.findall(r"(\d+)x(\d+)", out.decode(errors="ignore"))
+    return (int(m[-1][0]), int(m[-1][1])) if m else (0, 0)
+
+
+def _adb_pc_fp() -> str:
+    """Fingerabdruck des Server-Zertifikats, so wie dieser PC es festgepinnt hat (leer = offiziell gültiges Zertifikat)."""
+    fp = os.environ.get("JARVIS_BACKEND_FINGERPRINT", "").replace(":", "").strip().lower()
+    if fp:
+        return fp
+    pem = os.environ.get("JARVIS_BACKEND_CERT", "")
+    try:
+        import ssl as _ssl  # noqa: PLC0415
+        txt = Path(pem).read_text(encoding="ascii", errors="ignore") if pem else ""
+        m = _re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", txt, _re.S)
+        return _hashlib.sha256(_ssl.PEM_cert_to_DER_cert(m.group(0))).hexdigest() if m else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def _adb_wlan_cmd(ssid: str, pw: str) -> list[str]:
+    import shlex as _shlex  # noqa: PLC0415
+    return ["shell", "cmd wifi set-wifi-enabled enabled; cmd wifi connect-network " + _shlex.quote(ssid) + (" wpa2 " + _shlex.quote(pw) if pw else " open")]
+
+
+def _adb_einrichten(serial: str, fid: str) -> dict:
+    """Einrichtung vom PC aus: WLAN des PCs übernehmen bzw. Jarvis-App mit Server-Adresse + Port + Fingerabdruck einrichten."""
+    if fid == "wlan":
+        w = _rv_wlan_pc()
+        if not w.get("ssid"):
+            return {"ok": False, "meldung": "Dieser PC ist mit keinem WLAN verbunden. Bitte das WLAN am Gerät von Hand wählen."}
+        code, out = _adb_pc_run(serial, *_adb_wlan_cmd(w["ssid"], w.get("passwort", "")), timeout=40)
+        txt = out.decode(errors="ignore")
+        if code != 0 or _re.search(r"Unknown command|Exception|Error", txt):
+            return {"ok": False, "meldung": "Ging nicht (braucht Android 11 oder neuer): " + txt[-160:]}
+        for _ in range(15):
+            time.sleep(2)
+            _, o2 = _adb_pc_run(serial, "shell", "cmd wifi status", timeout=15)
+            if w["ssid"] in o2.decode(errors="ignore") and "connected" in o2.decode(errors="ignore").lower():
+                return {"ok": True, "meldung": f"Das Gerät ist jetzt im WLAN „{w['ssid']}“."}
+        return {"ok": True, "meldung": f"WLAN „{w['ssid']}“ ist eingetragen. Verbunden ist es noch nicht: stimmt das Passwort? Steht das Gerät in Reichweite?"}
+    if fid == "jarvis":
+        url = PREFS_UPSTREAM
+        if not url:
+            return {"ok": False, "meldung": "Dieser PC kennt die Server-Adresse nicht."}
+        fp = _adb_pc_fp()
+        _, o = _adb_pc_run(serial, "shell", "pm", "path", "de.devsven.jarvis", timeout=20)
+        if b"package:" not in o:
+            apk = _r1_dir() / "jarvis.apk"
+            try:
+                apk.parent.mkdir(parents=True, exist_ok=True)
+                with httpx.Client(timeout=120.0, follow_redirects=True) as c:
+                    r = c.get("https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis.apk")
+                    r.raise_for_status()
+                    apk.write_bytes(r.content)
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "meldung": f"Jarvis-App konnte nicht geladen werden: {exc}"[:200]}
+            code, o = _adb_pc_run(serial, "install", "-r", str(apk), timeout=240)
+            if code != 0:
+                return {"ok": False, "meldung": "Installieren ging nicht: " + o.decode(errors="ignore")[-160:]}
+        # Mit Root: Einstellungen der App direkt schreiben (ersetzt auch einen alten Server). Sonst: App mit Adresse starten (nur wenn noch leer).
+        xml = _r1_prefs_xml(url, fp)
+        import base64 as _b64  # noqa: PLC0415
+        b = _b64.b64encode(xml.encode()).decode()
+        root = _adb_pc_run(serial, "shell", "su -c id", timeout=15)[1].decode(errors="ignore")
+        if "uid=0" in root:
+            _adb_pc_run(serial, "shell", "am force-stop de.devsven.jarvis; su -c 'mkdir -p /data/data/de.devsven.jarvis/shared_prefs; "
+                        f"echo {b} | base64 -d > /data/data/de.devsven.jarvis/shared_prefs/jarvis.xml; "
+                        "chown $(stat -c %u:%g /data/data/de.devsven.jarvis) /data/data/de.devsven.jarvis/shared_prefs /data/data/de.devsven.jarvis/shared_prefs/jarvis.xml; "
+                        "restorecon -R /data/data/de.devsven.jarvis/shared_prefs'", timeout=30)
+            _adb_pc_run(serial, "shell", "am", "start", "-n", "de.devsven.jarvis/.MainActivity", timeout=20)
+            return {"ok": True, "meldung": f"Jarvis-App ist eingerichtet ({url}). Am Gerät jetzt mit deinem Jarvis-Passwort anmelden."}
+        import shlex as _shlex  # noqa: PLC0415
+        _adb_pc_run(serial, "shell", "am start -S -n de.devsven.jarvis/.MainActivity --es einrichten_url " + _shlex.quote(url)
+                    + " --es einrichten_fp " + _shlex.quote(fp or "-"), timeout=20)
+        return {"ok": True, "meldung": f"Jarvis-App ist gestartet und hat die Adresse {url} bekommen. Am Gerät mit deinem Jarvis-Passwort anmelden. "
+                                       "War schon ein anderer Server eingetragen, bleibt der (ohne Root): dann in der App „Verbindung ändern“."}
+    return {"ok": False, "meldung": "Unbekannte Einrichtung."}
+
+
+def _adb_pc_client():
+    return httpx.Client(base_url=PREFS_UPSTREAM, timeout=40.0, verify=_backend_verify()), {**_auth_headers(), "User-Agent": "Jarvis-USB-Android"}
+
+
+def _adb_diag_host(serial: str, info: dict, stop: threading.Event) -> None:
+    hid = "adb-" + _re.sub(r"[^A-Za-z0-9_.-]", "", serial)[:50]
+    cl, hdr = _adb_pc_client()
+    while not stop.is_set():
+        try:
+            r = cl.get("/j/diag/host/poll", params={"id": hid, "name": info["name"], "art": "android", "os": info["os"]}, headers=hdr, timeout=40)
+            if r.status_code in (404, 405):
+                stop.wait(300)
+                continue
+            if r.status_code != 200:
+                stop.wait(10)
+                continue
+            job = r.json() or {}
+            if not job.get("jid"):
+                continue
+            try:
+                m = _diag()
+                m.EINRICHTEN = _adb_einrichten
+                res = m.adb_handle(serial, job.get("args") or {})
+            except Exception as exc:  # noqa: BLE001
+                res = {"fehler": str(exc)[:300]}
+            cl.post("/j/diag/host/result", json={"jid": job["jid"], "result": res}, headers=hdr, timeout=30)
+        except Exception:  # noqa: BLE001
+            stop.wait(10)
+
+
+def _adb_fern_session(serial: str, cl, hdr: dict, sid: str, w: int, q: int, stop: threading.Event) -> None:
+    from PIL import Image  # noqa: PLC0415
+    st = {"stop": False, "w": w, "q": q, "kick": threading.Event()}
+    sw, sh = _adb_screen_size(serial)
+
+    def inputs():
+        down: dict = {}
+        while not st["stop"] and not stop.is_set():
+            try:
+                d = cl.get("/j/fern/host/input", params={"sid": sid}, headers=hdr, timeout=30).json()
+            except Exception:  # noqa: BLE001
+                time.sleep(1)
+                continue
+            for e in d.get("ev") or []:
+                for cmd in _adb_input_events(e, down):
+                    _adb_pc_run(serial, *cmd, timeout=15)
+                st["kick"].set()
+            if d.get("stop"):
+                st["stop"] = True
+    threading.Thread(target=inputs, daemon=True, name="adb-fern-input").start()
+    last = ""
+    try:
+        while not st["stop"] and not stop.is_set():
+            t0 = time.time()
+            code, png = _adb_pc_run(serial, "exec-out", "screencap", "-p", timeout=20)
+            raw, same = b"", True
+            if code == 0 and png[:4] == b"\x89PNG":
+                h = _hashlib.md5(png).hexdigest()  # noqa: S324 - nur Änderungs-Erkennung
+                if h != last:
+                    last, same = h, False
+                    im = Image.open(io.BytesIO(png)).convert("RGB")
+                    sw, sh = im.size
+                    if st["w"] and im.width > st["w"]:
+                        im = im.resize((st["w"], max(1, round(im.height * st["w"] / im.width))))
+                    buf = io.BytesIO()
+                    im.save(buf, "JPEG", quality=max(30, min(90, st["q"])))
+                    raw = buf.getvalue()
+            mons = _json.dumps([{"i": 0, "w": sw, "h": sh, "x": 0, "y": 0, "primary": True, "name": "Bildschirm"}])
+            try:
+                d = cl.post("/j/fern/host/frame", params={"sid": sid, "w": sw, "h": sh, "mon": 0, "same": int(same), "mons": mons}, content=raw,
+                            headers={**hdr, "Content-Type": "image/jpeg"}, timeout=30).json()
+            except Exception:  # noqa: BLE001
+                time.sleep(1)
+                continue
+            if d.get("stop"):
+                break
+            if d.get("w") and int(d["w"]) != st["w"]:
+                st["w"], last = int(d["w"]), ""
+            if d.get("q"):
+                st["q"] = int(d["q"])
+            if same:
+                st["kick"].wait(0.4)
+                st["kick"].clear()
+            elif time.time() - t0 < 0.1:
+                time.sleep(0.1)
+    finally:
+        st["stop"] = True
+
+
+def _adb_fern_host(serial: str, info: dict, stop: threading.Event) -> None:
+    hid = "usb-" + _re.sub(r"[^A-Za-z0-9_.-]", "", serial)[:50]
+    cl, hdr = _adb_pc_client()
+    try:
+        _esp_pip("PIL.Image", "pillow")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[adb-fern] Pillow fehlt: {exc}", flush=True)
+        return
+    while not stop.is_set():
+        try:
+            sw, sh = _adb_screen_size(serial)
+            r = cl.post("/j/fern/host/hello", json={"id": hid, "name": info["name"], "art": "android", "os": info["os"], "ver": "usb",
+                                                    "mons": [{"i": 0, "w": sw, "h": sh, "primary": True, "name": "Bildschirm"}],
+                                                    "hinweis": "über USB am PC"}, headers=hdr, timeout=40)
+            if r.status_code in (404, 405):
+                stop.wait(300)
+                continue
+            d = r.json() if r.status_code == 200 else {}
+            if d.get("sid"):
+                _adb_fern_session(serial, cl, hdr, d["sid"], int(d.get("w", 1280) or 1280), int(d.get("q", 62) or 62), stop)
+            elif r.status_code != 200:
+                stop.wait(10)
+        except Exception:  # noqa: BLE001
+            stop.wait(10)
+
+
+def _adb_hosts_loop() -> None:
+    """Am PC: alle 10 s nachsehen, welche Android-Geräte per USB (adb) da sind, und je Gerät Diagnose + Fernsteuerung anbieten."""
+    time.sleep(12)
+    import socket as _so  # noqa: PLC0415
+    pc = _so.gethostname() or "PC"
+    while True:
+        try:
+            if not _adb_pc() or not _fern_pc_allowed():
+                time.sleep(30)
+                continue
+            m = _diag()
+            m.ADB_FINDER = _adb_pc
+            da = {x["serial"]: x for x in m.adb_liste() if x["zustand"] == "device" and not x["serial"].startswith("emulator-")}
+            for ser, x in da.items():
+                if ser in _adb_pc_state and not _adb_pc_state[ser]["stop"].is_set():
+                    continue
+                _, pr = _adb_pc_run(ser, "shell", "getprop ro.product.model; getprop ro.build.version.release; getprop ro.lineage.version", timeout=15)
+                ln = (pr.decode(errors="ignore").splitlines() + ["", "", ""])[:3]
+                model = ln[0].strip() or x.get("modell") or ser
+                dev = (x.get("device") or "").lower()
+                nice = "Echo Spot" if dev == "rook" or "spot" in model.lower() else "Rabbit R1" if "r1" in model.lower() or "rabbit" in model.lower() else model
+                info = {"name": f"{nice} (USB am {pc})", "os": f"Android {ln[1].strip() or '?'}" + (f" · LineageOS {ln[2].strip()}" if ln[2].strip() else "")}
+                ev = threading.Event()
+                _adb_pc_state[ser] = {"stop": ev, **info}
+                threading.Thread(target=_adb_diag_host, args=(ser, info, ev), daemon=True, name=f"adb-diag-{ser}").start()
+                threading.Thread(target=_adb_fern_host, args=(ser, info, ev), daemon=True, name=f"adb-fern-{ser}").start()
+                print(f"[adb] {info['name']} per USB erkannt: Diagnose + Fernsteuerung bereit", flush=True)
+            for ser in list(_adb_pc_state):
+                if ser not in da:
+                    _adb_pc_state.pop(ser)["stop"].set()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[adb] {exc}", flush=True)
+        time.sleep(10)
+
+
+@app.on_event("startup")
+async def _adb_hosts_start() -> None:
+    if IS_PC and os.environ.get("JARVIS_ADB_HOSTS", "1") != "0":
+        threading.Thread(target=_adb_hosts_loop, daemon=True, name="adb-hosts").start()
+
+
 @app.get("/local/fern")
 async def local_fern_get(request: Request):
     if (err := _local_only(request)):
@@ -47248,7 +47543,9 @@ def diag_geraete(dev: str = "") -> list[dict]:
             out.append({"id": f"pc:{k}", "name": names.get(k) or v.get("name") or "PC", "art": "pc", "os": "", "online": True, "hier": k == dev})
     for hid, h in _diag_hosts.items():
         if now - h.get("seen", 0) < 60:
-            out.append({"id": f"pi:{hid}", "name": h.get("name") or hid, "art": "pi" if h.get("art") == "pi" else "linux", "os": h.get("os", ""), "online": True})
+            art = h.get("art") if h.get("art") in ("pi", "android") else "linux"
+            out.append({"id": f"pi:{hid}", "name": h.get("name") or hid, "art": art, "os": h.get("os", ""), "online": True,
+                        "usb": hid.startswith("adb-")})
     return out
 
 
@@ -47586,12 +47883,22 @@ def _diag_target(name: str, dev: str) -> str:
     if _re.search(r"\b(server|amp)\b", n):
         return "server"
     if _re.search(r"\b(pi|raspberry|linux)\b", n):
-        x = next((x for x in lst if x["id"].startswith("pi:")), None)
+        x = next((x for x in lst if x["id"].startswith("pi:") and x.get("art") in ("pi", "linux")), None)
         if not x:
             raise ValueError("Kein Raspberry Pi/Linux-Gerät mit Jarvis-Dienst erreichbar.")
         return x["id"]
+    andr = [x for x in lst if x.get("art") == "android"]
+    for pat in (r"\b(spot|echo)\b", r"\b(r1|rabbit)\b"):
+        if _re.search(pat, n):
+            hit = [x for x in andr if _re.search(pat, _pc_norm(x["name"] + " " + x.get("os", "")))]
+            if not hit:
+                raise ValueError("Das Gerät ist gerade nicht erreichbar. Es meldet sich, sobald die Jarvis-App darauf läuft oder es per USB am PC mit Jarvis steckt.")
+            return next((x["id"] for x in hit if not x.get("usb")), hit[0]["id"])   # lieber über die App (WLAN), sonst über USB
     if _re.search(r"\b(handy|telefon|smartphone|tablet)\b", n):
-        raise ValueError("Das Handy prüft die Jarvis-App selbst: sag es am Handy, dann öffnet sich die Diagnose dort.")
+        hit = [x for x in andr if not _re.search(r"spot|echo|r1|rabbit", _pc_norm(x["name"]))]
+        if not hit:
+            raise ValueError("Kein Handy mit Jarvis-App erreichbar. Am Handy selbst geht es immer: dort „Prüf dieses Gerät“ sagen.")
+        return hit[0]["id"]
     for x in lst:
         if _pc_norm(x["name"]) in n or n in _pc_norm(x["name"]):
             return x["id"]
@@ -47804,7 +48111,8 @@ TOOLS["diagnose_admin"]["ask"] = lambda a: ("den Admin-Helfer entfernen" if "ent
 _CLIENT_KEYS = (*_CLIENT_KEYS, "diag")
 
 _R_DIAG = _re.compile(r"\b(?:geräte?diagnose|systemdiagnose|diagnose|systemcheck|system-check|gerätecheck|tiefenscan|tiefen-scan)\b"
-                      r"|\b(?:prüf|scan|check|untersuch|durchsuch|analysier)\w*\b.*\b(?:pc|rechner|computer|laptop|system|gerät|server|pi|raspberry|bios|hardware)\b.*\b(?:fehler|probleme?|tief|gründlich|komplett|durch)\b"
+                      r"|\b(?:prüf|scan|check|untersuch|durchsuch|analysier)\w*\b.*\b(?:pc|rechner|computer|laptop|system|gerät|server|pi|raspberry|bios|hardware|spot|echo|r1|rabbit)\b.*\b(?:fehler|probleme?|tief|gründlich|komplett|durch)\b"
+                      r"|\b(?:spot|echo|r1|rabbit)\b.*\b(?:flacker\w*|flimmer\w*|hängt|spinnt|ruckelt)|\b(?:flacker\w*|flimmer\w*)\b.*\b(?:spot|echo|r1|rabbit)\b"
                       r"|\b(?:such|find)\w*\b.*\b(?:fehler|probleme?)\b.*\b(?:pc|rechner|computer|laptop|system|gerät|server|bios|hardware)\b", _re.I)
 _R_DIAG_FIX = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:behebe?|reparier\w*|repariere|fix\w*|räum\w*)\s+(?:bitte\s+)?(?:den\s+|die\s+|das\s+)?(?:punkt\s+)?(.+?)(?:\s+(?:auf|am|beim)\s+(?:dem\s+|meinem\s+)?(pc|server|pi|rechner|laptop))?[\s.!?]*$", _re.I)
 _R_DIAG_SAFE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:behebe?|reparier\w*|fix\w*)\s+(?:bitte\s+)?(?:alle\s+|die\s+)*(?:sicheren?\s+)(?:punkte|probleme|fehler|sachen)?"
@@ -47851,7 +48159,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Gerätediagnose pe
                 nm = ""
             return await _tool_say(dev, "diagnose_geraet", {"name": nm, "_g": _diag_target(sm.group(1) if sm else "", dev)}, "{meldung}")
         if len(t) < 200 and _R_DIAG.search(low):
-            tm = _re.search(r"\b(server|pi|raspberry|linux|handy|telefon|tablet|laptop|rechner|computer|pc)\b", low)
+            tm = _re.search(r"\b(server|pi|raspberry|linux|spot|echo|r1|rabbit|handy|telefon|tablet|laptop|rechner|computer|pc)\b", low)
             tief = bool(_re.search(r"\btief|gründlich|komplett|bios|firmware", low))
             if _R_DIAG_NOWIN.search(low):
                 return await _tool_say(dev, "diagnose", {"geraet": tm.group(1) if tm else "", "tief": "ja" if tief else ""}, "{meldung}")

@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 5
+VERSION = 6
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -3592,6 +3592,268 @@ def _do_geraete(key: str, pt: dict, fx: dict, opts: dict, raw: dict) -> dict | N
         _open_local({"gkam": "ms-settings:privacy-webcam", "gmik": "ms-settings:privacy-microphone", "ganzeige": "ms-settings:display", "gbtset": "ms-settings:bluetooth"}[fb])
         return {"ok": True, "meldung": "Einstellungen am PC geöffnet."}
     return None
+
+
+# ====================================================================== Android über USB (adb) vom PC aus (Sven 19.12.)
+# Echo Spot, Rabbit R1 & Co. hängen per USB am PC: Jarvis prüft sie tief über adb (Display/Flackern, Grafiktreiber-Fehler im
+# Kernel-Log, Abstürze, Temperatur, Strom, Speicher) und behebt per adb (Hardware-Overlays aus, Helligkeit, Bildwiederholrate,
+# Neustart). Der PC meldet jedes adb-Gerät als eigenes Diagnose-Gerät beim Server an (hud_server: _adb_hosts_loop).
+ADB_FINDER = None  # vom HUD gesetzt: Funktion -> Pfad zu adb
+
+
+def adb_path() -> str:
+    try:
+        p = ADB_FINDER() if ADB_FINDER else ""
+    except Exception:  # noqa: BLE001
+        p = ""
+    return p or os.environ.get("JARVIS_ADB") or _which("adb")
+
+
+def _adb(serial: str, *args: str, timeout: float = 30) -> tuple[int, str]:
+    adb = adb_path()
+    if not adb:
+        return 127, "adb fehlt"
+    return _run([adb, "-s", serial, *args], timeout)
+
+
+def _sh(serial: str, cmd: str, timeout: float = 30) -> str:
+    return _adb(serial, "shell", cmd, timeout=timeout)[1]
+
+
+def adb_liste() -> list[dict]:
+    """[{serial, zustand, modell, device}] aus „adb devices -l“."""
+    adb = adb_path()
+    if not adb:
+        return []
+    _, out = _run([adb, "devices", "-l"], 20)
+    res = []
+    for ln in out.splitlines()[1:]:
+        m = re.match(r"^(\S+)\s+(device|unauthorized|offline|recovery|sideload|bootloader)\b(.*)$", ln.strip())
+        if not m or not re.fullmatch(r"[A-Za-z0-9_.:\-]{2,64}", m.group(1)):
+            continue
+        kv = dict(re.findall(r"(\w+):(\S+)", m.group(3)))
+        res.append({"serial": m.group(1), "zustand": m.group(2), "modell": kv.get("model", "").replace("_", " "), "device": kv.get("device", "")})
+    return res
+
+
+_DISP_ERR = re.compile(r"underrun|underflow|vsync.*(timeout|miss)|ovl.*(err|fail|timeout)|ddp.*(err|fail|timeout)|disp.*(err|fail|timeout)|mtkfb.*(err|fail)|"
+                       r"esd|te (timeout|miss)|dsi.*(err|fail|timeout)|lcm.*(err|fail)|hwc.*(err|fail)|fence.*timeout|gpu.*(fault|hang|reset)", re.I)
+
+
+def adb_daten(serial: str) -> dict:
+    """Rohdaten eines Android-Geräts über adb (nur lesen)."""
+    g = {}
+    props = _sh(serial, "getprop", 30)
+    for k, v in re.findall(r"^\[([^\]]+)\]: \[([^\]]*)\]", props, re.M):
+        g[k] = v
+    d = {"prop": {k: g.get(k, "") for k in ("ro.product.model", "ro.product.device", "ro.product.manufacturer", "ro.build.version.release",
+                                             "ro.build.display.id", "ro.build.version.security_patch", "ro.boot.hardware", "ro.hardware", "ro.lineage.version")}}
+    d["bmode"] = _sh(serial, "settings get system screen_brightness_mode").strip()
+    d["bright"] = _sh(serial, "settings get system screen_brightness").strip()
+    d["peak"] = _sh(serial, "settings get system peak_refresh_rate").strip()
+    disp = _sh(serial, "dumpsys display", 40)
+    d["rates"] = sorted({round(float(x), 1) for x in re.findall(r"(?:refreshRate|fps)=([0-9.]+)", disp)})[:8]
+    m = re.search(r"mBaseDisplayInfo=DisplayInfo\{[^}]*?(\d+) x (\d+)", disp)
+    d["res"] = f"{m.group(1)}×{m.group(2)}" if m else ""
+    d["sf"] = "\n".join(ln for ln in _sh(serial, "dumpsys SurfaceFlinger", 40).splitlines() if re.search(r"overlay|HWC|hwcomposer|composition|refresh|vsync", ln, re.I))[:3000]
+    kmsg = _sh(serial, "dmesg 2>/dev/null || su -c dmesg 2>/dev/null", 40)
+    d["kmsg_ok"] = len(kmsg) > 200 and "Permission denied" not in kmsg[:200]
+    d["kdisp"] = [ln.strip()[:200] for ln in kmsg.splitlines() if _DISP_ERR.search(ln)][-30:]
+    log = _sh(serial, "logcat -d -t 4000 *:E", 60)
+    d["ldisp"] = [ln.strip()[:200] for ln in log.splitlines() if re.search(r"SurfaceFlinger|hwcomposer|HWComposer|display|Gralloc|mali|pvr|mtk.*disp", ln, re.I)][-30:]
+    tags: dict = {}
+    for ln in log.splitlines():
+        m = re.search(r"\sE\s+([^:]{1,40}):", ln)
+        if m:
+            tags[m.group(1).strip()] = tags.get(m.group(1).strip(), 0) + 1
+    d["etags"] = sorted(tags.items(), key=lambda x: -x[1])[:8]
+    d["crash"] = [ln.strip()[:200] for ln in _sh(serial, "logcat -d -b crash -t 200", 30).splitlines() if re.search(r"FATAL|Process:|signal", ln)][-12:]
+    d["temps"] = [t for t in (int(x) for x in re.findall(r"^(\d{4,6})$", _sh(serial, "cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null"), re.M)) if 0 < t < 150000]
+    bat = _sh(serial, "dumpsys battery")
+    d["ac"] = "AC powered: true" in bat or "USB powered: true" in bat
+    m = re.search(r"voltage: (\d+)", bat)
+    d["volt"] = int(m.group(1)) if m else 0
+    m = re.search(r"level: (\d+)", bat)
+    d["level"] = int(m.group(1)) if m else -1
+    d["present"] = "present: true" in bat
+    mi = _sh(serial, "cat /proc/meminfo")
+    t, a = re.search(r"MemTotal:\s+(\d+)", mi), re.search(r"MemAvailable:\s+(\d+)", mi)
+    d["mem"] = (int(t.group(1)), int(a.group(1))) if t and a else None
+    df = _sh(serial, "df /data").splitlines()
+    d["df"] = df[-1] if len(df) > 1 else ""
+    up = _sh(serial, "cat /proc/uptime").split()
+    d["up"] = float(up[0]) if up and re.fullmatch(r"[0-9.]+", up[0]) else 0
+    jv = re.search(r"versionName=(\S+)", _sh(serial, "dumpsys package de.devsven.jarvis | grep versionName"))
+    d["jarvis"] = jv.group(1) if jv else ""
+    d["acc"] = "de.devsven.jarvis" in _sh(serial, "settings get secure enabled_accessibility_services")
+    w = _sh(serial, "cmd wifi status 2>/dev/null; dumpsys wifi | grep -m 3 -E 'mWifiInfo|Wi-Fi is'", 30)
+    m = re.search(r'SSID: "?([^",]+)"?,', w) or re.search(r'connected to "([^"]+)"', w)
+    d["wlan"] = m.group(1).strip() if m and "<unknown ssid>" not in m.group(1) else ""
+    d["wlan_an"] = bool(re.search(r"Wifi is enabled|Wi-Fi is enabled", w))
+    xml = _sh(serial, "su -c 'cat /data/data/de.devsven.jarvis/shared_prefs/jarvis.xml' 2>/dev/null", 20) if d["jarvis"] else ""
+    m = re.search(r'<string name="url">([^<]*)</string>', xml)
+    d["jurl"] = m.group(1) if m else (None if "<map" not in xml else "")
+    return d
+
+
+def adb_punkte(d: dict) -> list[dict]:
+    """Prüfpunkte aus den adb-Rohdaten (reine Funktion, testbar)."""
+    pr = d.get("prop") or {}
+    pts = []
+    bm, br = str(d.get("bmode")), int(d.get("bright") or 128) if str(d.get("bright") or "").isdigit() else 128
+    brpc = round(100 * br / 255)
+    kd, ld = _lst(d.get("kdisp")), _lst(d.get("ldisp"))
+    rates = _lst(d.get("rates"))
+    why = []
+    if kd:
+        why.append(f"Der Grafiktreiber meldet {len(kd)} Fehler im Kernel-Protokoll (z. B. „{kd[-1][:90]}“). Solche Fehler (Underrun, VSync, Overlay) sind die typische Ursache für Flackern.")
+    if ld:
+        why.append(f"{len(ld)} Anzeige-Fehler im Android-Protokoll (SurfaceFlinger/HWComposer).")
+    if bm == "1":
+        why.append("Automatische Helligkeit ist an: der Lichtsensor lässt die Helligkeit springen.")
+    if brpc < 25:
+        why.append(f"Die Helligkeit ist sehr niedrig ({brpc} %): viele Displays dimmen dann mit PWM und flackern sichtbar.")
+    if len(rates) > 1:
+        why.append(f"Das Display kann zwischen {', '.join(str(r) for r in rates)} Hz wechseln.")
+    if not d.get("present") and d.get("volt") and int(d["volt"]) < 4800 and d.get("ac"):
+        why.append(f"Die Versorgungsspannung ist niedrig ({d['volt']} mV): schwaches Netzteil oder Kabel kann Flackern machen.")
+    fx = [F("overlay", "Hardware-Overlays abschalten", "gering",
+            "Lässt die Grafik das Bild selbst zusammensetzen statt über die Overlay-Hardware (Entwickler-Option „HW-Overlays deaktivieren“). Behebt Flackern bei vielen Custom-ROMs.",
+            "Etwas mehr Last auf der Grafik, minimal mehr Stromverbrauch. Gilt bis zum nächsten Neustart des Geräts.", "Ein Neustart des Geräts setzt es zurück.")]
+    if bm == "1":
+        fx.append(F("autobright", "Automatische Helligkeit ausschalten", "gering", "Stellt die Helligkeit auf fest.", "Das Display passt sich nicht mehr an das Raumlicht an.", "Rückgängig in den Anzeige-Einstellungen."))
+    if brpc < 25:
+        fx.append(F("bright", "Helligkeit auf 50 % stellen", "gering", "Setzt die Helligkeit auf 50 %.", "Etwas mehr Stromverbrauch.", "Rückgängig mit dem Helligkeitsregler."))
+    if len(rates) > 1:
+        fx.append(F("rate", f"Bildwiederholrate fest auf {max(rates):g} Hz", "gering", "Verhindert den Wechsel der Bildwiederholrate (peak/min_refresh_rate).",
+                    "Minimal mehr Stromverbrauch.", "Rückgängig: Anzeige-Einstellungen › Bildwiederholrate."))
+    fx.append(F("reboot", "Gerät neu starten", "mittel", "Startet das Android-Gerät neu (adb reboot).", "Das Gerät ist etwa 1 Minute weg. Hardware-Overlays sind danach wieder an.", "", manuell=True))
+    pts.append(P("display", "hardware", "Bildschirm / Flackern", "fehler" if kd else "warn" if why else "ok",
+                 f"{d.get('res') or '?'} · {brpc} % Helligkeit" + (" (automatisch)" if bm == "1" else "") + (f" · {len(kd)} Treiber-Fehler" if kd else ""),
+                 " ".join(why) or "Keine typische Flacker-Ursache gefunden. Flackert es trotzdem: Hardware-Overlays abschalten und Netzteil prüfen.",
+                 [f"Kernel: {x}" for x in kd[-6:]] + [f"Android: {x}" for x in ld[-4:]]
+                 + ([] if d.get("kmsg_ok") else ["Kernel-Protokoll (dmesg) nicht lesbar: braucht Root (LineageOS: Entwickler-Optionen › Root für ADB)."])
+                 + ([f"Bildwiederholraten: {rates}"] if rates else []), fx))
+    temps = [t / 1000 if t > 1000 else t for t in _lst(d.get("temps"))]
+    if temps:
+        mx = max(temps)
+        pts.append(P("temp", "hardware", "Temperaturen", "fehler" if mx >= 85 else "warn" if mx >= 70 else "ok", " · ".join(f"{t:.0f} °C" for t in temps[:5]),
+                     "Das Gerät wird sehr warm: Luft lassen, nicht in die Sonne stellen." if mx >= 70 else ""))
+    pts.append(P("strom", "hardware", "Stromversorgung", "warn" if d.get("volt") and int(d["volt"]) < 4800 and not d.get("present") else "ok",
+                 ("Akku " + str(d.get("level")) + " %" if d.get("present") else "Netzteil") + (f" · {d['volt']} mV" if d.get("volt") else "")))
+    mem = d.get("mem")
+    if mem:
+        used = 100 - round(100 * mem[1] / max(1, mem[0]))
+        pts.append(P("ram", "hardware", f"Arbeitsspeicher {mem[0] / 1024 / 1024:.1f} GB", "warn" if used >= 90 else "ok", f"{used} % belegt"))
+    crash = _lst(d.get("crash"))
+    et = _lst(d.get("etags"))
+    pts.append(P("logs", "system", "Abstürze und Fehler (Android-Protokoll)", "warn" if crash else "info" if et else "ok",
+                 (f"{len([c for c in crash if 'FATAL' in c])} Abstürze" if crash else "Keine Abstürze") + (" · häufigste Fehler: " + ", ".join(f"{t} ({n}×)" for t, n in et[:3]) if et else ""),
+                 "", crash[-8:]))
+    pts.append(P("app", "software", "Jarvis-App", "ok" if d.get("jarvis") else "warn", f"Version {d['jarvis']}" if d.get("jarvis") else "nicht installiert",
+                 "" if d.get("jarvis") else "Ohne Jarvis-App ist das Gerät nur über USB erreichbar.",
+                 [f"Bedienungshilfe (Fernsteuerung ohne USB): {'an' if d.get('acc') else 'aus'}"]))
+    # Einrichtung vom PC aus (Sven 19.12.): WLAN und Server-Adresse immer per USB vom PC setzen können
+    jurl = d.get("jurl")
+    ew = [] if d.get("wlan") else ["Das Gerät ist mit keinem WLAN verbunden."]
+    if not d.get("jarvis"):
+        ew.append("Die Jarvis-App fehlt.")
+    elif jurl == "":
+        ew.append("In der Jarvis-App ist noch kein Server eingetragen.")
+    efx = [F("wlan", "WLAN vom PC übernehmen", "gering",
+             "Verbindet das Gerät mit dem WLAN, in dem dieser PC gerade ist (Name und Passwort vom PC, nur über das USB-Kabel).",
+             "Das Passwort wird an das Gerät übergeben (bleibt dort gespeichert wie bei Eingabe von Hand). Ein bestehendes WLAN wird ersetzt.",
+             "Rückgängig in den WLAN-Einstellungen des Geräts."),
+           F("jarvis", "Jarvis-App einrichten (Server-Adresse + Port)", "gering",
+             "Installiert die Jarvis-App, falls sie fehlt, und trägt Server-Adresse, Port und Zertifikat-Fingerabdruck dieses Jarvis ein.",
+             "Ist schon ein anderer Server eingetragen, ändert Jarvis ihn nur mit Root (sonst bitte in der App „Verbindung ändern“).",
+             "In der App unter Einstellungen › Verbindung ändern.")]
+    pts.append(P("einrichten", "system", "Einrichtung vom PC (WLAN, Server)", "warn" if ew else "ok",
+                 (f"WLAN „{d['wlan']}“" if d.get("wlan") else "kein WLAN") + " · " + (("Server " + jurl) if jurl else "Jarvis-App " + ("da" if d.get("jarvis") else "fehlt")),
+                 " ".join(ew) or "WLAN und Jarvis lassen sich hier jederzeit vom PC aus neu setzen.", [], efx))
+    pts.append(P("os", "system", f"{pr.get('ro.product.manufacturer', '')} {pr.get('ro.product.model', '')} ({pr.get('ro.product.device', '')})".strip(), "ok",
+                 f"Android {pr.get('ro.build.version.release', '?')}" + (f" · LineageOS {pr['ro.lineage.version']}" if pr.get("ro.lineage.version") else "")
+                 + f" · {(d.get('up') or 0) / 86400:.1f} Tage an", "", [f"Build: {pr.get('ro.build.display.id', '')}", f"Sicherheitspatch: {pr.get('ro.build.version.security_patch', '')}",
+                                                                     f"Speicher /data: {d.get('df', '')}"]))
+    return pts
+
+
+def adb_scan(serial: str) -> dict:
+    d = adb_daten(serial)
+    pts = adb_punkte(d)
+    pr = d.get("prop") or {}
+    c = {k: sum(1 for p in pts if p["status"] == k) for k in ("fehler", "warn", "info", "ok")}
+    r = {"titel": f"{pr.get('ro.product.model') or serial} (USB)", "os": f"Android {pr.get('ro.build.version.release', '?')} · über USB", "admin": False,
+         "plattform": "android-usb", "punkte": pts, "zeit": time.time(), "punktzahl": max(5, 100 - c["fehler"] * 8 - c["warn"] * 3 - c["info"]), "zaehler": c}
+    _save(BASE / f"adb-{re.sub(r'[^A-Za-z0-9]', '_', serial)}.json", r)
+    return r
+
+
+EINRICHTEN = None  # vom HUD am PC gesetzt: Funktion (serial, "wlan"|"jarvis") -> {"ok", "meldung"} (WLAN/Server kennt nur der PC)
+
+
+def adb_fix(serial: str, fid: str) -> dict:
+    if fid in ("wlan", "jarvis"):
+        if not EINRICHTEN:
+            return {"fehler": "Das geht nur, wenn das Gerät am PC mit Jarvis steckt."}
+        return EINRICHTEN(serial, fid)
+    if fid == "overlay":
+        out = _sh(serial, "service call SurfaceFlinger 1008 i32 1")
+        ok = "Parcel" in out and "Error" not in out
+        return {"ok": ok, "meldung": "Hardware-Overlays sind aus (bis zum nächsten Neustart). Flackert es noch?" if ok else "Ging nicht: " + out[-160:]}
+    if fid == "autobright":
+        _sh(serial, "settings put system screen_brightness_mode 0")
+        return {"ok": True, "meldung": "Automatische Helligkeit ist aus."}
+    if fid == "bright":
+        _sh(serial, "settings put system screen_brightness_mode 0; settings put system screen_brightness 128")
+        return {"ok": True, "meldung": "Helligkeit steht auf 50 %."}
+    if fid == "rate":
+        r = max([float(x) for x in re.findall(r"(?:refreshRate|fps)=([0-9.]+)", _sh(serial, "dumpsys display", 40))] or [60.0])
+        _sh(serial, f"settings put system peak_refresh_rate {r:g}; settings put system min_refresh_rate {r:g}")
+        return {"ok": True, "meldung": f"Bildwiederholrate steht fest auf {r:g} Hz."}
+    if fid == "reboot":
+        code, out = _adb(serial, "reboot", timeout=30)
+        return {"ok": code == 0, "meldung": "Das Gerät startet neu." if code == 0 else out[-160:]}
+    return {"fehler": "Diese Reparatur gibt es hier nicht."}
+
+
+def adb_handle(serial: str, a: dict) -> dict:
+    """Wie handle(), aber für ein Android-Gerät am USB (Diagnose-Fenster: letzte | scan | beheben)."""
+    if not re.fullmatch(r"[A-Za-z0-9_.:\-]{2,64}", serial or ""):
+        return {"fehler": "Ungültiges Gerät"}
+    akt = str(a.get("aktion") or "letzte")
+    f = BASE / f"adb-{re.sub(r'[^A-Za-z0-9]', '_', serial)}.json"
+    if akt == "letzte":
+        return _load(f) or adb_scan(serial)
+    if akt == "scan":
+        return adb_scan(serial)
+    if akt == "beheben":
+        r = adb_fix(serial, str(a.get("fix") or ""))
+        if r.get("ok") and str(a.get("fix")) != "reboot":
+            try:
+                last_ = adb_scan(serial)
+                r["punkt"] = next((p for p in last_["punkte"] if p["id"] == a.get("punkt")), None)
+            except Exception:  # noqa: BLE001
+                pass
+        return r
+    if akt == "plan":   # „Sichere Punkte beheben“: nacheinander, dann neu prüfen
+        done = []
+        for st in (a.get("schritte") or [])[:20]:
+            fx = str((st or {}).get("fix") or "")
+            if fx == "reboot":
+                continue
+            r = adb_fix(serial, fx)
+            done.append({"punkt": st.get("punkt"), "fix": fx, "name": fx, "titel": str(st.get("punkt") or ""), "ok": bool(r.get("ok")),
+                         "status": "fertig" if r.get("ok") else "fehler", "ergebnis": r.get("meldung") or r.get("fehler", "")})
+        res = adb_scan(serial)
+        res["plan"] = {"fertig": True, "schritte": done}
+        res["meldung"] = f"{sum(1 for x in done if x['ok'])} von {len(done)} Reparaturen erledigt."
+        return res
+    if akt in ("sicherungen",):
+        return {"sicherungen": []}
+    if akt == "admin":
+        return {"admin": False, "helfer": False}
+    return {"fehler": f"Diese Aktion gibt es über USB nicht: {akt}"}
 
 
 def scan(tief: bool = False) -> dict:

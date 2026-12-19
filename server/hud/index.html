@@ -22544,6 +22544,13 @@ const FERN = (() => {
   const app = n => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= n); } catch { return false; } };
   const isAndroid = () => S.cur && S.cur.art === "android";
   const isSim = () => S.cur && S.cur.sim;
+  // Echo Spot / Rabbit R1: Ansicht live neben dem Bild einstellen (Sven 19.12.)
+  const ansG = x => { const t = `${(x && x.name) || ""} ${(x && x.os) || ""}`; return /spot|echo|rook/i.test(t) ? "spot" : /\br1\b|rabbit/i.test(t) ? "r1" : ""; };
+  function side(on) {
+    document.body.classList.toggle("fern-side", !!on); const lb = $("#fv-look"); if (lb) lb.classList.toggle("on", !!on);
+    try { if (on) SPOT.open(true, "ansicht", ansG(S.cur)); else if ($("#spot-dlg") && !$("#spot-dlg").hidden) SPOT.open(false); } catch {}
+    setTimeout(place, 80);
+  }
   const get = async () => { try { return await (await fetch("/j/fern", { cache: "no-store" })).json(); } catch { return { geraete: [], fehler: "Server nicht erreichbar." }; } };
   const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
 
@@ -22558,6 +22565,7 @@ const FERN = (() => {
     const v = document.createElement("section"); v.id = "fern-view"; v.hidden = true; v.setAttribute("aria-label", "Ferngesteuerter Bildschirm");
     v.innerHTML = `<div class="fv-bar"><button class="fv-b" data-act="fern-back" title="Zurück zur Liste">‹</button><b id="fv-name"></b><span id="fv-st" class="fv-st"></span>
         <span class="fv-mons" id="fv-mons"></span><span class="am-sp"></span>
+        <button class="fv-b" data-act="fern-look" id="fv-look" hidden title="Ansicht live einstellen (Änderungen erscheinen sofort im Bild)">🎨</button>
         <button class="fv-b" data-act="fern-kbd" title="Tastatur">⌨</button><button class="fv-b" data-act="fern-keys" title="Sondertasten">⌥</button>
         <button class="fv-b" data-act="fern-pad" id="fv-pad" title="Touchpad-Modus: Finger bewegt den Mauszeiger, Tippen klickt">🖱</button>
         <select id="fv-q" title="Bildqualität"><option value="schnell">Schnell</option><option value="normal">Normal</option><option value="scharf">Scharf</option></select>
@@ -22656,7 +22664,7 @@ const FERN = (() => {
     }
     $("#fern-dlg").hidden = $("#fern-bg").hidden = true;
     $("#fern-view").hidden = false; document.body.classList.add("fern-on");
-    $("#fv-name").textContent = x.name; $("#fv-pad").hidden = isAndroid(); S.pad = false; $("#fv-pad").classList.remove("on");
+    $("#fv-name").textContent = x.name; $("#fv-look").hidden = !ansG(x); $("#fv-pad").hidden = isAndroid(); S.pad = false; $("#fv-pad").classList.remove("on");
     msg("Verbinde mit " + x.name + "…"); monBar(); keysBar(); place();
     try { if (app(4) && JarvisApp.keepScreenOn) JarvisApp.keepScreenOn(true); } catch {}
     loop();
@@ -22665,7 +22673,7 @@ const FERN = (() => {
     S.live = false; if (S.ac) { try { S.ac.abort(); } catch {} S.ac = null; }
     if (S.sid) { const sid = S.sid; S.sid = ""; fetch(`/j/fern/s/${sid}/stop`, { method: "POST" }).catch(() => {}); }
     S.src = null;
-    if (!silent) { $("#fern-view").hidden = true; document.body.classList.remove("fern-on"); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); try { if (app(4) && JarvisApp.keepScreenOn) JarvisApp.keepScreenOn(false); } catch {} }
+    if (!silent) { if (document.body.classList.contains("fern-side")) side(false); $("#fern-view").hidden = true; document.body.classList.remove("fern-on"); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); try { if (app(4) && JarvisApp.keepScreenOn) JarvisApp.keepScreenOn(false); } catch {} }
   }
   function msg(t) { const m = $("#fv-msg"); if (!m) return; m.hidden = !t; m.textContent = t || ""; }
   function want() {
@@ -22935,6 +22943,7 @@ const FERN = (() => {
     if (a === "fern-keys") { const k = $("#fv-keys"); k.hidden = !k.hidden; b.classList.toggle("on", !k.hidden); setTimeout(place, 50); return; }
     if (a === "fern-k") return key(b.dataset.k);
     if (a === "fern-kbd") return kbd();
+    if (a === "fern-look") return side(!document.body.classList.contains("fern-side") || !$("#spot-dlg") || $("#spot-dlg").hidden);
     if (a === "fern-pad") { S.pad = !S.pad; b.classList.toggle("on", S.pad); if (S.pad && !S.cx) { S.cx = S.fw / 2 | 0; S.cy = S.fh / 2 | 0; } cursor(); toast(S.pad ? "Touchpad: Finger bewegt den Zeiger, Tippen klickt, lang drücken = Rechtsklick." : "Direkt: Tippen klickt dort, wo du tippst.", "info"); return; }
     if (a === "fern-full") return full();
   }
@@ -24936,6 +24945,13 @@ try { renderSheet(); } catch {}
   #fern-dlg .fn-how { margin: 8px 0; line-height: 1.45; }
   #fern-dlg .fn-how b { display: block; }
   #fern-dlg .fn-cmd { flex: 1 1 200px; min-width: 0; display: block; padding: 6px 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 11.5px; overflow-wrap: anywhere; user-select: all; }
+  body.fern-side:not(:has(#spot-dlg[hidden])) #fern-view { right: min(440px, 42vw); }
+  body.fern-side #spot-dlg { left: auto; right: 0; top: 0; transform: none; width: min(440px, 42vw); height: 100vh; max-height: 100vh; border-radius: 0; z-index: 61; }
+  body.fern-side #spot-bg { display: none; }
+  @media (max-width: 700px) {
+    body.fern-side:not(:has(#spot-dlg[hidden])) #fern-view { right: 0; bottom: 52vh; }
+    body.fern-side #spot-dlg { top: auto; bottom: 0; width: 100vw; height: 52vh; max-height: 52vh; }
+  }
   #fern-view { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: #000; color: var(--text, #e2e8f0); touch-action: none; }
   #fern-view[hidden] { display: none; }
   body.fern-on { overflow: hidden; }

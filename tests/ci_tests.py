@@ -39,6 +39,7 @@ TESTS: list[dict] = [
     dict(name="Gerätediagnose als Gedanke (Fenster zu, läuft weiter)", cmd=[["py", "tests/diag_gedanke_test.py"]], s=47),
     dict(name="Gerätediagnose: Windows-Start (UEFI-Startmenü) + Taskleiste/Desktop-Symbole", cmd=[["py", "tests/diag_start_test.py"]], s=20),
     dict(name="Gerätediagnose: angeschlossene Geräte untersuchen (USB, Bluetooth, Drucker, Audio, Kamera …)", cmd=[["py", "tests/diag_geraete_test.py"]], s=25),
+    dict(name="Diagnose auf jedem Jarvis-Gerät: Spot/R1/Handy per USB prüfen, fernsteuern, WLAN/Server vom PC", cmd=[["py", "tests/diag_usb_test.py"]], s=10),
     dict(name="Claude-Kosten (nachgebaute Admin-API)", cmd=[["py", "tests/claude_kosten_test.py"]], s=35),
     dict(name="Claude-Aufträge (nachgebaute Managed-Agents-API)", cmd=[["py", "tests/claude_auftraege_test.py"]], s=34),
     dict(name="Avatar-Modus (nur mit Zustimmung, KI-Markierung, Widerruf)", cmd=[["py", "tests/avatar_test.py"]], s=34),
