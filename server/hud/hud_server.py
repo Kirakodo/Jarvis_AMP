@@ -65127,7 +65127,16 @@ def _r1_usbdk() -> bool:
     if os.name != "nt":
         return True
     pf = os.environ.get("ProgramFiles", r"C:\Program Files")
-    return (Path(pf) / "UsbDk Runtime Library" / "UsbDkController.exe").is_file()
+    if not (Path(pf) / "UsbDk Runtime Library" / "UsbDkController.exe").is_file():
+        return False
+    try:  # nach „UsbDkController -u“ + „sc delete UsbDk“ bleibt die exe liegen, der Dienst ist aber weg
+        import winreg as _wr  # noqa: PLC0415
+        _wr.CloseKey(_wr.OpenKey(_wr.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\UsbDk"))
+        return True
+    except OSError:
+        return False
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def _r1_usbdk_dienst() -> str:
@@ -65143,6 +65152,9 @@ def _r1_usb_diagnose() -> str:
     """Klare Ursache, wenn mtkclient keine USB-Geräte aufzählen kann (libusb „Other error“)."""
     if os.name != "nt":
         return ("mtkclient kann keine USB-Geräte lesen (USB enumeration error). R1 abziehen, Kabel/Anschluss wechseln und nochmal starten.")
+    if not _r1_usbdk():
+        return ("mtkclient kann den R1 nicht ansprechen (USB enumeration error). R1 ausschalten, Kabel ab und wieder an. "
+                "Hilft das nicht: PC neu starten und nochmal umflashen.")
     st = _r1_usbdk_dienst()
     blockiert = ""
     c, out = _r1_run(["powershell", "-NoProfile", "-Command",
@@ -65182,7 +65194,7 @@ def _r1_check() -> dict:
     st = _r1_state(quick=True)
     return {"os": "windows" if nt else _sys.platform, "arch": arch, "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
             "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
-            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": _r1_win_treiber_ok() if nt else True, "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
+            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": (_r1_win_treiber_ok() and not _r1_usbdk()) if nt else True, "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
             "basis_da": (d / "base" / "system.img").is_file(), "sicherungen": _r1_backups(),
             "job": {k: (_r1_pc["job"] or {}).get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung")}
             if _r1_pc["job"] else None}
@@ -65344,6 +65356,10 @@ class _R1Stop(Exception):
     pass
 
 
+class _R1ComFehler(Exception):
+    """mtkclient findet den Preloader als COM-Anschluss, kann ihn aber nicht öffnen (falscher/blockierter Treiber)."""
+
+
 def _r1_job_start(titel: str, fn, store: dict | None = None, name: str = "R1") -> dict:
     store = _r1_pc if store is None else store
     j = store.get("job")
@@ -65405,7 +65421,7 @@ def _r1_stream(job: dict, log, cmd: list[str], p0: float, p1: float, cwd: str | 
             q.put(buf)
         q.put(None)
     threading.Thread(target=pump, daemon=True).start()
-    t0, tail, last, enum_err = time.time(), [], -1.0, 0
+    t0, tail, last, enum_err, com_err = time.time(), [], -1.0, 0, 0
     while True:
         if job.get("abbrechen") and job.get("abbrechbar"):
             p.kill()
@@ -65425,6 +65441,14 @@ def _r1_stream(job: dict, log, cmd: list[str], p0: float, p1: float, cwd: str | 
             break
         s = _re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", ln.decode("utf-8", "replace")).strip()
         if not s:
+            continue
+        if "could not open port" in s.lower():
+            com_err += 1
+            if com_err == 1:
+                log(s[:300])
+            if com_err >= 3:
+                p.kill()
+                raise _R1ComFehler(_re.search(r"'(COM\d+)'", s).group(1) if _re.search(r"'(COM\d+)'", s) else "")
             continue
         if "usb enumeration error" in s.lower():
             enum_err += 1
@@ -65628,9 +65652,24 @@ R1_WIN_SETUP = r"""$ErrorActionPreference = 'Stop'
 $t = Join-Path $env:TEMP 'jarvis-r1-treiber'; New-Item -ItemType Directory -Force $t | Out-Null; Set-Location $t
 $log = Join-Path $t 'treiber.log'; Set-Content -Path $log -Value "R1-Treiber $(Get-Date -Format s)"
 $pnp = "$env:SystemRoot\System32\pnputil.exe"
+# 0) UsbDk (frühere Versuche) restlos entfernen: er stört hier USB-Geräte und wird nicht mehr gebraucht
+$ErrorActionPreference = 'Continue'
+if (Get-Service UsbDk -ErrorAction SilentlyContinue) {
+  $uc = Join-Path $env:ProgramFiles 'UsbDk Runtime Library\UsbDkController.exe'
+  if (Test-Path $uc) { & $uc -u 2>&1 | Add-Content $log }
+  $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{36FC9E60-C465-11CF-8056-444553540000}'
+  $f = @((Get-ItemProperty $k -ErrorAction SilentlyContinue).UpperFilters | Where-Object { $_ -and $_ -ne 'UsbDk' })
+  if ($f.Count) { Set-ItemProperty $k UpperFilters $f -Type MultiString } else { Remove-ItemProperty $k UpperFilters -ErrorAction SilentlyContinue }
+  & sc.exe delete UsbDk 2>&1 | Add-Content $log; Add-Content $log "UsbDk entfernt (Neustart empfohlen)" }
 # 1) alte MediaTek-Pakete mit usb2ser.sys entfernen (Speicherintegrität blockiert sie, sie verdrängen den guten Treiber)
-Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { Select-String -Path $_.FullName -Pattern 'usb2ser.sys' -Quiet } | ForEach-Object {
+$altHash = @(Get-ChildItem "$env:SystemRoot\System32\DriverStore\FileRepository" -Recurse -Filter 'usb2ser.sys' -ErrorAction SilentlyContinue |
+  ForEach-Object { Get-ChildItem $_.DirectoryName -Filter '*.inf' } | ForEach-Object { (Get-FileHash $_.FullName).Hash })
+Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'usb2ser' -Quiet) -or ($altHash -contains (Get-FileHash $_.FullName).Hash) } | ForEach-Object {
   & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Add-Content $log; Add-Content $log "alt entfernt: $($_.Name) ($LASTEXITCODE)" }
+# 1b) gemerkte Preloader-Anschlüsse (COM…) vergessen, damit Windows beim nächsten Einstecken den neuen Treiber nimmt
+Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_200[0-9A-F]' | ForEach-Object {
+  & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "Anschluss vergessen: $($_.FriendlyName)" }
+$ErrorActionPreference = 'Stop'
 # 2) MediaTek-CDC-Treiber von Windows Update (nutzt usbser.sys von Windows)
 $cab = 'mtk.cab'; Remove-Item -Recurse -Force $cab, 'mtk' -ErrorAction SilentlyContinue
 & "$env:SystemRoot\System32\curl.exe" -fsSLo $cab 'https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2016/07/20896845_fdc6bb5aa9a9bac99adf85d931d6c21d1130a96e.cab' 2>&1 | Add-Content $log
@@ -65651,6 +65690,40 @@ R1_WIN_ZURUECK = r"""$pnp = "$env:SystemRoot\System32\pnputil.exe"
 foreach ($n in (Get-Content (Join-Path (Join-Path $env:TEMP 'jarvis-r1-treiber') 'neu.txt') -ErrorAction SilentlyContinue)) {
   if ($n -match '^oem\d+\.inf$') { & $pnp /delete-driver $n /uninstall /force } }
 """
+
+
+def _r1_com_treiber() -> list[dict]:
+    """Windows: welcher Treiber hängt am MediaTek-Preloader (0E8D:2000)? [{id, dienst, inf, problem}]"""
+    if os.name != "nt":
+        return []
+    c, out = _r1_run(["powershell", "-NoProfile", "-Command",
+                      "Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_2000' | ForEach-Object { $d=$_; "
+                      "$pr = $d | Get-PnpDeviceProperty DEVPKEY_Device_Service,DEVPKEY_Device_DriverInfPath -ErrorAction SilentlyContinue; "
+                      "[pscustomobject]@{id=$d.InstanceId; dienst=[string]($pr | ? KeyName -eq 'DEVPKEY_Device_Service').Data; "
+                      "inf=[string]($pr | ? KeyName -eq 'DEVPKEY_Device_DriverInfPath').Data; problem=[string]$d.Problem} } | ConvertTo-Json -Compress"], 60)
+    try:
+        d = _json.loads(out.strip() or "[]")
+    except Exception:  # noqa: BLE001
+        return []
+    return [x for x in (d if isinstance(d, list) else [d]) if isinstance(x, dict)]
+
+
+def _r1_com_ursache(port: str, neu_installiert: bool) -> str:
+    """Klare Meldung, wenn der COM-Anschluss des Preloaders nicht aufgeht. Löscht die Treiber-Marke, damit Jarvis neu installiert."""
+    (_r1_dir() / "treiber-r1.ok").unlink(missing_ok=True)
+    ds = _r1_com_treiber()
+    alt = [d for d in ds if "usb2ser" in (d.get("dienst") or "").lower()]
+    info = "; ".join(f"{d.get('dienst') or 'kein Treiber'} ({d.get('inf') or '?'})" for d in ds[:3])
+    p = f"Der R1 ist als {port or 'COM-Anschluss'} da, Windows kann ihn aber nicht öffnen"
+    if alt:
+        p += " – daran hängt noch der alte, von Windows blockierte Treiber usb2ser"
+    p += (f" [{info}]. " if info else ". ")
+    if usbdk := _r1_usbdk():
+        p += "UsbDk ist auch noch eingetragen. "
+    if neu_installiert:
+        return p + ("Jarvis hat den Treiber eben neu eingerichtet. Bitte den PC einmal neu starten und dann nochmal umflashen"
+                    + (" (UsbDk wird dabei mit entfernt)." if usbdk else "."))
+    return p + "Bitte nochmal „Umflashen“ starten und die Treiber-Abfrage mit „Installieren“ bestätigen: Jarvis tauscht den Treiber dann aus."
 
 
 def _r1_win_treiber_ok() -> bool:
@@ -65723,14 +65796,14 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok
             f = _r1_dir() / "platform-tools" / n
             if f.is_file():
                 f.chmod(0o755)
-    if os.name == "nt" and mtk and not _r1_usbdk() and not _r1_win_treiber_ok():
+    job["treiber_ok"] = treiber_ok
+    if os.name == "nt" and mtk and (_r1_usbdk() or not _r1_win_treiber_ok()):
         if not treiber_ok:
             raise RuntimeError("Für diesen Schritt braucht Jarvis am Windows-PC den MediaTek-USB-Treiber (von Windows Update, nutzt den "
                                "Windows-eigenen Treiber usbser, kein UsbDk). Jarvis installiert Treiber nur nach deiner Zustimmung: "
                                "im Fenster „R1 zum Jarvis-Gerät machen“ wählen und die Treiber-Abfrage bestätigen.")
         _r1_win_treiber(job, log, p0 + (p1 - p0) * 0.75, p0 + (p1 - p0) * 0.95)
-    if os.name == "nt" and mtk and _r1_usbdk():
-        log("Hinweis: UsbDk ist noch installiert. Jarvis braucht ihn nicht mehr; entfernen geht im R1-Fenster oder per „Entferne UsbDk“.")
+        job["treiber_neu"] = True
     log("Werkzeuge bereit.", p1)
 
 
@@ -65743,10 +65816,13 @@ def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, t
                                   "Lade-Animation zu sehen = zu spät erkannt, dann nochmal abziehen und einstecken."
                                   + (" Klappt es gar nicht: im Geräte-Manager unter „Anschlüsse (COM & LPT)“ schauen, ob beim Einstecken "
                                      "kurz ein MediaTek-Anschluss auftaucht, und mir den Namen sagen." if os.name == "nt" else ""))
-    # Windows ohne UsbDk: über den COM-Anschluss (MediaTek-Treiber mit Windows-eigenem usbser), mtkclient --serialport
-    seriell = ["--serialport=DETECT"] if os.name == "nt" and not _r1_usbdk() else []
-    out = _r1_stream(job, log, [_sys.executable, "-m", "mtkclient.mtk", *seriell, "script", sc.name], p0, p1, cwd=str(cwd), timeout=timeout,
-                     fehler="mtkclient")
+    # Windows: immer über den COM-Anschluss (MediaTek-Treiber mit Windows-eigenem usbser), mtkclient --serialport. Kein UsbDk.
+    seriell = ["--serialport=DETECT"] if os.name == "nt" else []
+    try:
+        out = _r1_stream(job, log, [_sys.executable, "-m", "mtkclient.mtk", *seriell, "script", sc.name], p0, p1, cwd=str(cwd), timeout=timeout,
+                         fehler="mtkclient")
+    except _R1ComFehler as e:
+        raise RuntimeError(_r1_com_ursache(str(e), bool(job.get("treiber_neu")))) from None
     sc.unlink(missing_ok=True)
     low = out.lower()
     if any(x in low for x in ("access denied", "insufficient permissions", "errno 13", "no backend available")):
