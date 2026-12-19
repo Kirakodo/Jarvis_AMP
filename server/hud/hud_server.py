@@ -65669,6 +65669,102 @@ Teil 'mtk' 'https://catalog.s.download.windowsupdate.com/d/msdownload/update/dri
 Set-Content -Path (Join-Path $t 'ok.txt') -Value 'ok'
 """
 SPOT_LIBUSB = "https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.7z"
+
+# ----- Alle Echos (Sven, 19.12.): welche gehen, wie man an USB kommt, wie der Start-Modus geht -----
+# weg: auto   = Jarvis entsperrt selbst (firebreak) und spielt LineageOS 18.1 + Jarvis-App auf
+#      selbst = einmal selbst entsperren (XDA-Paket, Anleitung), ab TWRP macht Jarvis den Rest (LineageOS + App)
+#      root   = firebreak entsperrt/rootet, aber es gibt kein LineageOS-Image -> die Jarvis-App läuft dort nicht
+# Quellen: firebreak 1.12.0 (Geräte, Start-Gesten), lineageos-echo-kiosk-satellite (Images, docs/unlocking.md), AFTVnews/iFixit (Spot).
+_XDA = "https://xdaforums.com/t/"
+ECHO_MODELLE: dict[str, dict] = {
+    "rook": {"name": "Echo Spot (1. Gen., 2017)", "kurz": "Echo Spot", "erkennen": ("AEORK", "ROOK"), "weg": "auto", "bild": "rund",
+             "label": "Rund, mit Kamera. Modell AEORK.",
+             "usb": "Micro-USB hinten, genau zwischen Strombuchse und Audio-Buchse, unter einer kleinen aufgeklebten Plastikabdeckung "
+                    "(ca. 1 cm). Mit Taschenlampe schräg den feinen Spalt suchen und mit einem kleinen Schlitzschraubendreher abhebeln. "
+                    "Nicht unten suchen, die Torx-Schrauben bleiben zu.",
+             "start": "Spot vom Strom nehmen. Alle drei Tasten oben (Lauter, Leiser, Mute) gedrückt halten und den Strom wieder einstecken. "
+                      "Loslassen, wenn „FASTBOOT“ auf dem Bildschirm steht. Dann das Micro-USB-Kabel mit dem PC/Knoten verbinden.",
+             "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-spot-2017-rook.4754878/"},
+    "cronos": {"name": "Echo Show 5 (2. Gen., 2021)", "kurz": "Echo Show 5", "erkennen": ("AEOCN", "CRONOS"), "weg": "auto", "bild": "breit",
+               "label": "Modell C76N8S (steht unten). Nicht die 1. Gen. (H23K37) oder 3. Gen.",
+               "usb": "Micro-USB-Buchse hinten neben der Strombuchse, frei zugänglich. Ein Micro-USB-Datenkabel nehmen.",
+               "start": "Show vom Strom nehmen. Lauter, Leiser und die Mikrofon-aus-Taste oben gedrückt halten und den Strom wieder einstecken. "
+                        "Loslassen, wenn „FASTBOOT“ im Bild steht. Dann das USB-Kabel mit dem PC/Knoten verbinden.",
+               "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-show-5-2nd-gen-2021-cronos.4772596/"},
+    "biscuit": {"name": "Echo Dot (2. Gen., 2016)", "kurz": "Echo Dot 2", "erkennen": ("AEOBC", "BISCUIT"), "weg": "auto", "bild": "keins",
+                "label": "Modell RS03QR. Flach, Tasten oben, Micro-USB hinten.",
+                "usb": "Die Micro-USB-Buchse hinten (die Strombuchse) ist auch die Datenbuchse. Mit einem Micro-USB-Datenkabel direkt an den "
+                       "PC/Knoten, ohne Hub. Der Dot bekommt darüber auch Strom.",
+                "start": "USB-Kabel abziehen. Die Aktionstaste (die mit dem Punkt) gedrückt halten, das Kabel wieder einstecken und loslassen, "
+                         "wenn der Ring grün wird. Bleibt er blau: anderes Kabel (eins für Daten) oder anderen USB-Port nehmen.",
+                "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/"},
+    "donut": {"name": "Echo Dot (3. Gen., 2018)", "kurz": "Echo Dot 3", "erkennen": ("AEODN", "DONUT"), "weg": "auto", "bild": "keins", "loeten": True,
+              "label": "NUR Modell D9N29T (steht unten). Der spätere Dot 3 (C78MP8, „crumpet“) geht nicht.",
+              "usb": "Hat keine USB-Buchse. Gehäuse öffnen und ein USB-Kabel an die Testpunkte auf der Platine löten (Fotos im XDA-Thread). "
+                     "Lötkolben und etwas Übung nötig. Das Kabel danach drin lassen, TWRP geht nur über USB.",
+              "start": "Kabel abziehen und wieder einstecken. ERST 1–2 Sekunden danach die Aktionstaste (Kreis oben) gedrückt halten, bis der "
+                       "Ring grün wird. Zu früh gedrückt landet er im falschen Modus: dann einfach nochmal.",
+              "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-dot-3rd-gen-2018-donut.4801400/"},
+    "radar": {"name": "Echo (2. Gen., 2017)", "kurz": "Echo 2", "erkennen": ("AEORD", "RADAR"), "weg": "root", "bild": "keins",
+              "label": "Modell XC56PY (Stoff-Hülle, Ring oben).",
+              "usb": "firebreak entsperrt ihn per USB-Kabel. Wo die Buchse genau sitzt, ist nicht sicher belegt: schick mir ein Foto der "
+                     "Rück- und Unterseite, dann sage ich es dir.",
+              "start": "USB-Kabel abziehen. Die Aktionstaste (die mit dem Punkt) gedrückt halten, das Kabel wieder einstecken und loslassen, "
+                       "wenn der Ring grün wird.",
+              "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-2nd-gen-2017-radar.4801290/"},
+    "checkers": {"name": "Echo Show 5 (1. Gen., 2019)", "kurz": "Echo Show 5 (1. Gen.)", "erkennen": ("AEOCH", "CHECKERS"), "weg": "selbst", "bild": "breit",
+                 "label": "Modell H23K37 (steht unten).",
+                 "usb": "Micro-USB-Buchse hinten neben der Strombuchse, frei zugänglich.",
+                 "start": "Strom ab. Leiser, Lauter und Mikrofon-aus gedrückt halten, Strom einstecken, halten bis „=> FASTBOOT mode...“ im Bild steht.",
+                 "entsperren": "Einmal selbst: amonet-checkers-v2.0.2.zip aus dem XDA-Thread laden und entpacken (NUR dieses Paket, die der anderen "
+                               "Shows heißen gleich und hängen sie auf). Show in Fastboot, dann fastbrick.bat starten und „YES“ tippen. Vorher "
+                               "prüfen: Bootloader von 2019 (lk_build_desc beginnt mit 2019…) geht nicht per USB. Danach startet die Show in "
+                               "TWRP, ab da macht Jarvis den Rest.",
+                 "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-show-5-1st-gen-2019-checkers.4762900/"},
+    "crown": {"name": "Echo Show 8 (1. Gen., 2019)", "kurz": "Echo Show 8", "erkennen": ("AEOCW", "CROWN"), "weg": "selbst", "bild": "breit",
+              "label": "Modell C7H6N3 (steht unten).",
+              "usb": "Micro-USB-Buchse hinten neben der Strombuchse, frei zugänglich.",
+              "start": "Strom ab. Leiser, Lauter und die Mikrofon-aus-Taste gedrückt halten, Strom einstecken, halten bis der Fastboot-Bildschirm kommt.",
+              "entsperren": "Einmal selbst: das amonet-2-Paket für die Show 8 (1. Gen.) aus dem XDA-Thread laden und entpacken. Show in Fastboot, "
+                            "dann fastbrick.bat starten. Bekannt gut auf Fire OS 6.5.7.4. Danach startet die Show in TWRP, ab da macht Jarvis den Rest.",
+              "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-show-8-1st-gen-2019-crown.4766687/"},
+    "athena": {"name": "Echo Show 8 (2. Gen., 2021)", "kurz": "Echo Show 8 (2. Gen.)", "erkennen": ("AEOAT", "ATHENA"), "weg": "selbst", "bild": "breit",
+               "label": "Modell A8H3N2 (steht unten).",
+               "usb": "Micro-USB-Buchse hinten, frei zugänglich. Direkt an den PC, ohne Hub.",
+               "start": "Nach dem Entsperren: Lauter halten und Strom einstecken = TWRP, Leiser halten = Fastboot.",
+               "entsperren": "Einmal selbst: saiyaku-athena-v1.1.1.zip aus dem XDA-Thread. Vorher die Fire-OS-Version prüfen (Einstellungen > "
+                             "Geräteoptionen > Info), nur gelistete Versionen gehen. Dann meta-step.bat starten. Danach startet die Show in TWRP, "
+                             "ab da macht Jarvis den Rest.",
+               "xda": _XDA + "unlock-root-twrp-unbrick-amazon-echo-show-8-2nd-gen-2021-athena.4804958/"},
+}
+# Ehrlich: für diese Echos gibt es (Stand Dez. 2026) kein Entsperren bzw. kein Android-Image, mit dem Jarvis drauf könnte
+ECHO_NEIN = ("Echo (1. Gen.)", "Echo (3. und 4. Gen.)", "Echo Plus (1. und 2. Gen.)", "Echo Dot (3. Gen., ab 2019, Modell C78MP8)",
+             "Echo Dot mit Uhr", "Echo Dot (4. und 5. Gen.)", "Echo Dot Max", "Echo Pop", "Echo Flex", "Echo Input", "Echo Studio",
+             "Echo Link / Link Amp / Sub", "Echo Show (1. und 2. Gen.)", "Echo Show 5 (3. Gen.)", "Echo Show 8 (3. und 4. Gen.)",
+             "Echo Show 10, 11, 15, 21", "Echo Spot (2. Gen., 2024)", "Echo Hub")
+ECHO_WEG = {"auto": "Jarvis macht alles selbst (entsperren, LineageOS, Jarvis-App)",
+            "selbst": "Einmal selbst entsperren (Anleitung), danach macht Jarvis den Rest",
+            "root": "Nur entsperren/Root – kein Android-Image, die Jarvis-App läuft darauf nicht"}
+
+
+def echo_modell(code: str) -> str:
+    """Codename aus ro.product.device, fastboot-product oder Modellnummer (rook, AEORK, ROOK, biscuit_puffin …)."""
+    c = str(code or "").strip()
+    for k, m in ECHO_MODELLE.items():
+        if _re.search(rf"\b({k}|{'|'.join(m['erkennen'])})(_puffin)?\b", c, _re.I):
+            return k
+    return ""
+
+
+def echo_anleitung(m: str) -> str:
+    x = ECHO_MODELLE.get(m)
+    if not x:
+        return ""
+    t = (f"{x['name']} ({x['label']}) – {ECHO_WEG[x['weg']]}.\n1. USB: {x['usb']}\n"
+         + (f"2. Entsperren: {x['entsperren']}\n3. Start-Modus: {x['start']}\n" if x.get("entsperren") else f"2. Start-Modus: {x['start']}\n"))
+    if x["bild"] == "keins" and x["weg"] != "root":
+        t += "Ohne Bildschirm läuft Jarvis dort als Sprach-Lautsprecher (noch nicht am echten Gerät getestet).\n"
+    return t + f"Mehr: {x['xda']}"
 _spot_pc: dict = {"job": None}
 
 
@@ -65713,15 +65809,17 @@ def _spot_state() -> dict:
                     return {"zustand": "adb_gesperrt", "geraet": serial}
                 continue
             c2, prod = _r1_run([adb, "-s", serial, "shell", "getprop ro.product.device; getprop ro.product.model; getprop ro.twrp.version"], 10)
-            if len(devs) == 1 or _re.search(r"\brook\b|echo spot|aeork", prod, _re.I):
+            m = echo_modell(prod)
+            if len(devs) == 1 or m:
                 lines = (prod.splitlines() + ["", "", ""])[:3]
-                return {"zustand": "twrp" if mode == "recovery" or lines[2].strip() else "adb", "geraet": serial,
+                return {"zustand": "twrp" if mode == "recovery" or lines[2].strip() else "adb", "geraet": serial, "modell": m,
                         "info": " · ".join(x for x in lines if x.strip())[:160]}
     fb = _r1_tool("fastboot")
     if fb:
         c, out = _r1_run([fb, "devices"], 8)
         if c == 0 and out.strip():
-            return {"zustand": "fastboot", "geraet": out.split()[0]}
+            c3, pr = _r1_run([fb, "getvar", "product"], 8)
+            return {"zustand": "fastboot", "geraet": out.split()[0], "modell": echo_modell(pr)}
     return {"zustand": "keins"}
 
 
@@ -65740,7 +65838,7 @@ def _spot_check() -> dict:
     return {"os": "windows" if nt else _sys.platform, "arch": arch,
             "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
             "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
-            "firebreak": _spot_fb_ok(), "usbdk": _r1_usbdk(), "hinderung": hinderung, "zustand": st["zustand"],
+            "firebreak": _spot_fb_ok(), "usbdk": _r1_usbdk(), "hinderung": hinderung, "zustand": st["zustand"], "modell": st.get("modell", ""),
             "geraet": st.get("info") or st.get("geraet", ""), "sicherungen": _spot_backups(),
             "job": {k: j.get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung")} if j else None}
 
@@ -65835,9 +65933,9 @@ def _spot_tools(job: dict, log, p0: float, p1: float) -> None:
 
 # Englische Aufforderungen von firebreak -> klare Hinweise auf Deutsch für Fenster, Sprache und Push
 _SPOT_ASK = [
-    (r"hold all three buttons|FASTBOOT mode|button gesture", SPOT_GESTE),
+    (r"hold all three buttons|FASTBOOT mode|button gesture|action button|ring turns green", SPOT_GESTE),
     (r"short|test point", "firebreak meldet, dass der Spot keinen Startmodus zeigt. Bitte Protokoll ansehen und mich fragen, bevor du ihn öffnest."),
-    (r"[Dd]ownloads|browser", "firebreak braucht die Datei amonet-rook-v2.0.0.zip von XDA. Sie öffnet sich im Browser: herunterladen, "
+    (r"[Dd]ownloads|browser", "firebreak braucht ein amonet-Paket (zip) von XDA. Es öffnet sich im Browser: herunterladen, "
                               "Jarvis findet sie im Download-Ordner selbst."),
     (r"[Uu]nplug|power cycle|[Pp]lug .* back", "Spot kurz vom Strom nehmen und wieder einstecken (USB-Kabel stecken lassen)."),
     (r"[Aa]llow|authori[sz]e|RSA", "Am Spot-Bildschirm „USB-Debugging zulassen“ bestätigen (Haken bei „Immer zulassen“, dann OK)."),
@@ -65955,7 +66053,7 @@ def _spot_fb_lauf(job: dict, log, args: list[str], opts: list[str], p0: float, p
         tail = (tail + [s])[-30:]
         for pat, hint in _SPOT_ASK:
             if _re.search(pat, s):
-                job["hinweis"] = hint
+                job["hinweis"] = (job.get("geste") or hint) if hint is SPOT_GESTE else hint
                 break
         else:
             if job.get("hinweis") and _re.search(r"^(✓|OK|passed|verified|\[\d+/\d+\])|reached|found|wrote|written", s, _re.I):
@@ -65983,8 +66081,9 @@ def _spot_wait(job: dict, want: tuple, timeout: float, fehler: str) -> dict:
     raise RuntimeError(fehler)
 
 
-def _spot_image(job: dict, log, p0: float, p1: float) -> Path:
-    """Neuestes LineageOS-18.1-Image für den Spot (Release „rook-…“), Prüfsumme aus dem Release; sonst das fest hinterlegte."""
+def _spot_image(job: dict, log, p0: float, p1: float, modell: str = "rook") -> Path:
+    """Neuestes LineageOS-18.1-Image für das Echo-Modell (Release „<codename>-…“), Prüfsumme aus dem Release; beim Spot sonst das
+    fest hinterlegte."""
     pick = None
     for repo in SPOT_IMG_REPOS:
         try:
@@ -65996,10 +66095,10 @@ def _spot_image(job: dict, log, p0: float, p1: float) -> Path:
             log(f"{repo}: Releases nicht lesbar ({type(exc).__name__}: {str(exc)[:160]}).")
             continue
         for rel in rels:
-            if not str(rel.get("tag_name", "")).startswith("rook-") or rel.get("draft") or rel.get("prerelease"):
+            if not str(rel.get("tag_name", "")).startswith(modell + "-") or rel.get("draft") or rel.get("prerelease"):
                 continue
             assets = {a.get("name", ""): a for a in rel.get("assets") or []}
-            z = next((a for n, a in assets.items() if n.endswith("-rook.zip")), None)
+            z = next((a for n, a in assets.items() if n.endswith(f"-{modell}.zip")), None)
             s = assets.get((z or {}).get("name", "") + ".sha256")
             if not (z and s):
                 continue
@@ -66013,8 +66112,11 @@ def _spot_image(job: dict, log, p0: float, p1: float) -> Path:
                 break
         if pick:
             break
-    pick = pick or SPOT_IMG_FEST
-    log(f"LineageOS für den Spot: {pick['tag']}")
+    pick = pick or (SPOT_IMG_FEST if modell == "rook" else None)
+    if not pick:
+        raise RuntimeError(f"Für {ECHO_MODELLE.get(modell, {}).get('name', modell)} finde ich gerade kein LineageOS-Image "
+                           "(Releases nicht erreichbar). Bitte später nochmal starten.")
+    log(f"LineageOS für {ECHO_MODELLE.get(modell, {}).get('kurz', 'den Spot')}: {pick['tag']}")
     dest = _spot_dir() / "image" / (pick["tag"] + ".zip")
     for old in (dest.parent.glob("*.zip") if dest.parent.is_dir() else []):
         if old != dest:
@@ -66064,19 +66166,36 @@ def _spot_flash(job: dict, log, a: dict) -> str:
     backup = bool(a.get("sicherung"))
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
     _spot_tools(job, log, 1, 8)
+    st0 = _spot_state()
+    m = str(a.get("modell") or "") or st0.get("modell") or "rook"
+    if m not in ECHO_MODELLE:
+        raise RuntimeError("Dieses Echo-Modell kenne ich nicht. Geht: " + ", ".join(x["name"] for x in ECHO_MODELLE.values()) + ".")
+    if st0.get("modell") and st0["modell"] != m:
+        log(f"Am Kabel steckt ein {ECHO_MODELLE[st0['modell']]['name']}, nicht {ECHO_MODELLE[m]['name']}. Ich nehme den erkannten.")
+        m = st0["modell"]
+    x = ECHO_MODELLE[m]
+    job["modell"], job["geste"] = m, x["start"]
+    log(f"Gerät: {x['name']} – {ECHO_WEG[x['weg']]}.")
+    if x["weg"] == "selbst" and st0["zustand"] != "twrp":
+        raise RuntimeError(f"{x['name']} entsperrst du einmal selbst: {x['entsperren']} Anleitung im Fenster (Gerät wählen).")
     need = 4.0 + (9 if backup else 0)
     if _r1_free_gb(d) < need:
         raise RuntimeError(f"Zu wenig Platz in {d}: {_r1_free_gb(d)} GB frei, gebraucht werden etwa {round(need)} GB"
                            + (" (davon ~9 GB für die Sicherung)." if backup else "."))
-    _r1_step(job, log, "LineageOS laden und prüfen", 8)
-    img = _spot_image(job, log, 8, 18)
+    img = None
+    if x["weg"] != "root":
+        _r1_step(job, log, "LineageOS laden und prüfen", 8)
+        img = _spot_image(job, log, 8, 18, m)
     st = _spot_state()["zustand"]
     if st == "twrp":
-        log("Der Spot ist schon entsperrt (TWRP läuft).", 50)
+        log(f"{x['kurz']} ist schon entsperrt (TWRP läuft).", 50)
     else:
-        _r1_step(job, log, "Entsperren (amonet-rook)", 19, SPOT_GESTE if st == "keins" else "")
+        _r1_step(job, log, "Entsperren (amonet-rook)" if m == "rook" else "Entsperren (firebreak)", 19, x["start"] if st == "keins" else "")
         job["abbrechbar"] = False  # firebreak schreibt den Startbereich: ab hier nicht mehr abbrechen
         _spot_fb(job, log, ["unlock"], 19, 50, timeout=3 * 3600, fehler="Entsperren")
+    if img is None:
+        return (f"{x['name']} ist entsperrt und gerootet. Für dieses Modell gibt es kein LineageOS-Image, deshalb läuft die Jarvis-App "
+                "dort nicht. Zurück zu Alexa geht jederzeit (Fenster: Alexa neu aufspielen).")
     bdir = None
     if backup:
         _r1_step(job, log, "Komplette Sicherung", 51)
@@ -66089,7 +66208,7 @@ def _spot_flash(job: dict, log, a: dict) -> str:
         log(f"Sicherung fertig: {gb} GB in {bdir}", 69)
     _r1_step(job, log, "In TWRP starten", 70)
     _spot_twrp(job, log, 70, 72)
-    _r1_step(job, log, "LineageOS aufspielen", 72, "Kabel und Strom stecken lassen, bis der Spot neu startet.")
+    _r1_step(job, log, "LineageOS aufspielen", 72, f"Kabel und Strom stecken lassen, bis {x['kurz']} neu startet.")
     _spot_lineage(job, log, img, 72, 84)
     job["hinweis"] = ""
     msg = _r1_einrichten(job, log, a, 85, 99, art="spot")
@@ -66171,7 +66290,7 @@ async def spot_suchen(dev: str) -> dict:
 
 
 async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: str = "", ssid: str = "", passwort: str = "",
-                     name: str = "") -> dict:
+                     name: str = "", modell: str = "") -> dict:
     j = _spot_srv.get("job")
     if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 120:
         raise RuntimeError(f"Am Spot läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
@@ -66187,16 +66306,21 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
         args, action = {"sicherung": name}, "spot_restore"
     else:
         up = _kv_get("r1_url", "") or PREFS_UPSTREAM or ""
+        modell = echo_modell(modell) or z.get("modell") or ""
+        mx = ECHO_MODELLE.get(modell)
+        if art == "flash" and mx and mx["weg"] == "selbst" and z.get("zustand") != "twrp":
+            raise RuntimeError(echo_anleitung(modell))
         args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin",
-                "url": up, "fp": _r1_server_fp(up)}
+                "url": up, "fp": _r1_server_fp(up), "modell": modell}
         action = "spot_flash" if art == "flash" else "spot_einrichten"
     r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
     if r.get("fehler"):
         raise RuntimeError(r["fehler"])
-    titel = {"spot_flash": "Echo Spot umflashen", "spot_einrichten": "Jarvis auf dem Spot einrichten",
-             "spot_restore": "Echo Spot auf Alexa zurücksetzen"}[action]
+    gn = (ECHO_MODELLE.get(args.get("modell") or z.get("modell") or "") or {}).get("kurz") or "Echo Spot"
+    titel = {"spot_flash": f"{gn} umflashen", "spot_einrichten": f"Jarvis auf dem {gn} einrichten",
+             "spot_restore": f"{gn} auf Alexa zurücksetzen"}[action]
     _spot_srv.update(ziel=z["id"], job={"id": r.get("job"), "titel": titel, "t": time.time(), "seen": time.time(), "prozent": 0,
-                                        "fertig": False, "ziel_name": z["name"], "art": action,
+                                        "fertig": False, "ziel_name": z["name"], "art": action, "geraet_name": gn,
                                         "sicherung": bool(sicherung) if action == "spot_flash" else None})
     asyncio.get_running_loop().create_task(_spot_watch(dev, z["id"]))
     wo = z["name"] + (" (Jarvis-Knoten)" if z.get("knoten") else "")
@@ -66206,7 +66330,7 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
                 "job": r.get("job"), "ziel": z["id"]}
     if action == "spot_einrichten":
         return {"meldung": f"Ich richte Jarvis auf dem Spot über {wo} ein (App, Startbildschirm, WLAN, Anmeldung).", "job": r.get("job"), "ziel": z["id"]}
-    return {"meldung": f"Ich mache den Echo Spot über {wo} zum Jarvis-Gerät" + (" und sichere vorher alles" if sicherung else "")
+    return {"meldung": f"Ich mache den {gn} über {wo} zum Jarvis-Gerät" + (" und sichere vorher alles" if sicherung else "")
             + ". Das dauert etwa " + ("60" if sicherung else "40") + " Minuten. Ich sage dir, wann du welche Tasten drücken sollst.",
             "job": r.get("job"), "ziel": z["id"]}
 
@@ -66249,7 +66373,7 @@ async def _spot_watch(dev: str, target: str) -> None:
                     g["spot"] = {"name": "Echo Spot", "jarvis": jarvis, "t": time.time(), "ueber": j.get("ziel_name"), "sicherung": j.get("sicherung")}
                     _kv_set("r1_geraete", g)
                     try:
-                        fact_add(("Svens Amazon Echo Spot (1. Gen.) läuft jetzt mit LineageOS und der Jarvis-App als Startbildschirm und "
+                        fact_add((f"Svens Amazon {j.get('geraet_name') or 'Echo Spot'} läuft jetzt mit LineageOS und der Jarvis-App als Startbildschirm und "
                                   f"Sprachassistent statt Alexa (umgeflasht am {time.strftime('%d.%m.%Y')} über {j.get('ziel_name')}"
                                   + (", Sicherung liegt dort)." if j.get("sicherung") else ").")) if jarvis else
                                  f"Svens Amazon Echo Spot wurde am {time.strftime('%d.%m.%Y')} auf Fire OS mit Alexa zurückgesetzt.",
@@ -66278,7 +66402,10 @@ def spot_status_text() -> str:
 async def spot_get():
     j = _spot_srv.get("job")
     return JSONResponse({"job": dict(j) if j else None, "geraet": (_kv_get("r1_geraete", {}) or {}).get("spot"),
-                         "risiko": SPOT_RISIKO, "geste": SPOT_GESTE, "text": spot_status_text()}, headers={"Cache-Control": "no-store"})
+                         "risiko": SPOT_RISIKO, "geste": SPOT_GESTE, "text": spot_status_text(),
+                         "modelle": {k: {f: v[f] for f in ("name", "kurz", "weg", "bild", "label", "usb", "start", "xda", "entsperren", "loeten") if f in v}
+                                     for k, v in ECHO_MODELLE.items()}, "wege": ECHO_WEG, "nein": ECHO_NEIN},
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.post("/j/spot")
@@ -66296,7 +66423,8 @@ async def spot_post(request: Request):
         if a in ("start", "einrichten", "wiederherstellen"):
             return JSONResponse(await spot_start(dev, {"start": "flash", "einrichten": "setup", "wiederherstellen": "restore"}[a],
                                                  bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
-                                                 str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or "")))
+                                                 str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or ""),
+                                                 modell=str(d.get("modell") or "")[:20]))
         if a == "abbrechen":
             if not _spot_srv.get("ziel"):
                 return JSONResponse({"meldung": "Es läuft nichts."})
@@ -66317,19 +66445,36 @@ _SPOT_NEIN = ("nein", "false", "0", "aus", "ohne")
        "(amonet-rook über firebreak), optional komplette Sicherung, LineageOS 18.1 aufspielen, Jarvis-App als Startbildschirm/Sprachassistent, "
        "WLAN und Anmeldung einrichten. LÖSCHT den Spot und ersetzt Fire OS/Alexa. sicherung=ja (Standard) sichert vorher alles (~9 GB). "
        "ziel nur, wenn der Nutzer ein bestimmtes Gerät nennt (z. B. Knoten-Name).",
-       {"sicherung": ("text", False, "ja|nein, Standard ja"), "ziel": ("text", False, "")}, "kritisch", group=_SPOTG)
+       {"sicherung": ("text", False, "ja|nein, Standard ja"), "ziel": ("text", False, ""),
+        "modell": ("text", False, "rook|cronos|biscuit|donut|radar|checkers|crown|athena, leer = am Kabel erkennen (Echo Spot, Show 5, Dot …)")},
+       "kritisch", group=_SPOTG)
 async def _t_spot_umflashen(a, ctx):
     sich = str(a.get("sicherung") or "ja").strip().lower() not in _SPOT_NEIN
     try:
-        r = await spot_start((ctx or {}).get("dev", ""), "flash", sich, str(a.get("ziel") or ""))
+        r = await spot_start((ctx or {}).get("dev", ""), "flash", sich, str(a.get("ziel") or ""), modell=str(a.get("modell") or ""))
     except (RuntimeError, ValueError) as exc:
         return {"fehler": str(exc)}
     return {**r, "_client": {"spot": {"open": True}}}
 
 
-TOOLS["spot_umflashen"]["ask"] = lambda a: ("den Echo Spot zum Jarvis-Gerät umflashen"
+TOOLS["spot_umflashen"]["ask"] = lambda a: (f"den {(ECHO_MODELLE.get(echo_modell(a.get('modell') or '')) or {}).get('kurz') or 'Echo'} zum Jarvis-Gerät umflashen"
                                             + (" OHNE Sicherung" if str(a.get("sicherung") or "ja").lower() in _SPOT_NEIN else " (vorher komplette Sicherung)")
                                             + ". Achtung: Alles auf dem Spot wird gelöscht, Alexa und Garantie sind weg, bei Abbruch mittendrin kann er unbrauchbar werden")
+
+
+@_tool("echo_anleitung", "Welche Amazon Echos sich zum Jarvis-Gerät umflashen lassen (Spot, Show 5/8, Dot 2/3 …) und welche nicht, und je "
+       "Modell genau: wo die USB-Buchse ist und wie man sie freilegt, wie der Fastboot-/Start-Modus geht, was man selbst tun muss. "
+       "modell leer = Übersicht aller.", {"modell": ("text", False, "z. B. Echo Show 5, Dot 3, rook")}, "lesen", group=_SPOTG)
+async def _t_echo_anleitung(a, ctx):
+    q = str(a.get("modell") or "").strip()
+    m = echo_modell(q)
+    if not m and q:
+        ql = q.lower().replace("echo", "").strip()
+        m = next((k for k, v in ECHO_MODELLE.items() if ql and (ql in v["name"].lower() or ql in v["kurz"].lower())), "")
+    if m:
+        return {"antwort": echo_anleitung(m), "_client": {"spot": {"open": True, "modell": m}}}
+    return {"geht": {v["name"]: ECHO_WEG[v["weg"]] for v in ECHO_MODELLE.values()}, "geht_nicht": list(ECHO_NEIN),
+            "hinweis": "Nach einem Modell fragen, dann gibt es die genaue Anleitung (USB, Start-Modus)."}
 
 
 @_tool("spot_status", "Echo Spot: Läuft gerade das Umflashen (Fortschritt, was zu tun ist)? Ist der Spot schon ein Jarvis-Gerät? Steckt er am PC/Knoten?",

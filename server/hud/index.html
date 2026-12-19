@@ -23322,8 +23322,8 @@ const SPOT = (() => {
   const E = s => escapeHtml(String(s ?? ""));
   const post = async b => { try { return await (await jpost("/j/spot", b)).json(); } catch (e) { return { fehler: e.message }; } };
   const GN = () => S.geraet === "r1" ? "Rabbit R1" : "Echo Spot";   // gleiche Ansicht-/Tasten-Einstellungen für Spot und R1
-  const ZU = { keins: "Spot nicht erkannt (normal, bis du ihn in den Fastboot-Modus bringst)", fastboot: "Spot im Fastboot-Modus", twrp: "Spot entsperrt (TWRP)",
-    adb: "Spot läuft (Fire OS oder LineageOS)", adb_gesperrt: "Spot läuft, USB-Debugging am Spot bestätigen" };
+  const ZU = { keins: "Echo nicht erkannt (normal, bis du ihn in den Fastboot-Modus bringst)", fastboot: "Echo im Fastboot-Modus", twrp: "Echo entsperrt (TWRP)",
+    adb: "Echo läuft (Fire OS oder LineageOS)", adb_gesperrt: "Echo läuft, USB-Debugging am Gerät bestätigen" };
   const SCHRITTE = ["Werkzeuge vorbereiten", "LineageOS laden und prüfen", "Entsperren (amonet-rook)", "Komplette Sicherung", "In TWRP starten",
     "LineageOS aufspielen", "Warte auf den ersten Start", "Jarvis-Firmware einrichten", "Jarvis-App aufspielen", "Mit deinem Jarvis verbinden"];
 
@@ -23358,7 +23358,7 @@ const SPOT = (() => {
   function zielCard(z) {
     const sel = (S.ziel || pick()) === z.id;
     const st = z.fehler ? `<span class="bad">${E(z.fehler)}</span>` : z.hinderung ? `<span class="bad">${E(z.hinderung)}</span>`
-      : `${E(ZU[z.zustand] || z.zustand)} · ${E(z.frei_gb)} GB frei`;
+      : `${E(ZU[z.zustand] || z.zustand)}${z.modell && S.d && S.d.modelle && S.d.modelle[z.modell] ? ` (${E(S.d.modelle[z.modell].kurz)})` : ""} · ${E(z.frei_gb)} GB frei`;
     return `<label class="r1-ziel ${sel ? "sel" : ""} ${z.fehler || z.hinderung ? "off" : ""}"><input type="radio" name="spot-ziel" value="${E(z.id)}" ${sel ? "checked" : ""} ${z.fehler || z.hinderung ? "disabled" : ""} data-act="spot-ziel">
       <span><b>${E(z.name)}</b> <small>${z.knoten ? "Jarvis-Knoten" : z.os === "windows" ? "Windows-PC" : "PC"}</small><br><small>${st}</small></span></label>`;
   }
@@ -23366,6 +23366,24 @@ const SPOT = (() => {
     const l = ((S.z && S.z.ziele) || []).filter(z => !z.fehler && !z.hinderung);
     const s = l.find(z => z.zustand && z.zustand !== "keins") || l.find(z => !z.knoten) || l[0];
     return s ? s.id : "";
+  }
+  // Welcher Echo (Spot, Show 5/8, Dot 2/3 …): am Kabel erkannt oder gewählt, mit genauer Anleitung (USB, Start-Modus)
+  const erkannt = zl => ((zl || []).find(z => z.modell) || {}).modell || "";
+  const modK = (d, zl) => S.modell || erkannt(zl) || "rook";
+  const mod = (d, zl) => ((d && d.modelle) || {})[modK(d, zl)] || {};
+  function modellHtml(d, zl) {
+    const MO = d.modelle || {}, k = modK(d, zl), x = MO[k] || {}, det = erkannt(zl);
+    if (!Object.keys(MO).length) return `<div class="r1-card"><h4>So kommt der Spot in den Fastboot-Modus</h4><p>${E(d.geste || "")}</p></div>`;
+    return `<h4 class="r1-h">Welcher Echo?</h4><select id="spot-modell" data-act="spot-modell">${Object.entries(MO).map(([c, v]) =>
+        `<option value="${E(c)}" ${c === k ? "selected" : ""}>${E(v.name)}${c === det ? " – erkannt" : ""}</option>`).join("")}</select>
+      <div class="r1-card echo-anl"><h4>${E(x.name || "")}</h4><p class="hint">${E(x.label || "")}</p>
+        <p class="${x.weg === "auto" ? "ok" : "bad"}"><b>${E((d.wege || {})[x.weg] || "")}</b></p>
+        <ol class="echo-steps"><li><b>An die USB-Buchse kommen:</b> ${E(x.usb || "")}${x.loeten ? ' <b class="bad">(Löten nötig)</b>' : ""}</li>
+          ${x.entsperren ? `<li><b>Einmal selbst entsperren:</b> ${E(x.entsperren)}</li>` : ""}
+          <li><b>Start-Modus (Fastboot):</b> ${E(x.start || "")}</li>
+          <li>${x.entsperren ? "Wenn TWRP läuft: unten auf „zum Jarvis-Gerät machen“." : "Unten starten. Jarvis sagt dir genau, wann du die Tasten drücken sollst."}</li></ol>
+        ${x.xda ? `<p class="hint">Fotos und Details: <a href="${E(x.xda)}" target="_blank" rel="noopener">XDA-Thread</a></p>` : ""}</div>
+      <details class="r1-wl"><summary>Diese Echos gehen (noch) nicht</summary><p class="hint">${E((d.nein || []).join(" · "))}</p></details>`;
   }
   const TABS = [["umflashen", "Umflashen"], ["ansicht", "Ansicht"], ["tasten", "Tasten"]];
   const tabsFor = () => S.geraet === "r1" ? TABS.slice(1) : TABS;
@@ -23384,14 +23402,14 @@ const SPOT = (() => {
       const zl = (S.z && S.z.ziele) || [];
       h += `<div class="r1-card r1-risk"><h4><svg class="i"><use href="#i-warn"/></svg> Bevor du startest</h4><p>${E(d.risiko || "")}</p>
         <p class="hint">Den Spot vorher <b>nicht ins WLAN</b> lassen (ein neues Amazon-Update könnte das Entsperren sperren). Ein Micro-USB-<b>Daten</b>kabel nehmen. Geht am Windows-PC (Intel/AMD, nicht ARM wie das Surface), Linux-PC oder Jarvis-Knoten. Windows fragt beim ersten Mal einmal nach Administrator-Rechten für die USB-Treiber: „Ja“ klicken.</p></div>
-        <div class="r1-card"><h4>So kommt der Spot in den Fastboot-Modus</h4><p>${E(d.geste || "")}</p><p class="hint">Jarvis sagt dir genau, wann das dran ist.</p></div>
-        <h4 class="r1-h">Wo steckt der Spot?</h4>
+        ${modellHtml(d, zl)}
+        <h4 class="r1-h">Wo steckt der Echo?</h4>
         ${S.busy ? '<p class="hint">Frage PC und Knoten…</p>' : S.z && S.z.fehler ? `<p class="bad">${E(S.z.fehler)}</p>` : zl.length ? `<div class="r1-ziele">${zl.map(zielCard).join("")}</div>` : '<p class="hint">…</p>'}
         <label class="r1-chk"><input type="checkbox" id="spot-sich" ${S.sich ? "checked" : ""} data-act="spot-sich"> <span><b>Nach dem Entsperren alles sichern</b> (empfohlen, ca. 9 GB, ~20 Min.). Damit kommst du genau auf deinen alten Stand zurück.</span></label>
         <details class="r1-wl"><summary>WLAN für den Spot (sonst nimmt Jarvis das WLAN des PCs/Knotens)</summary>
           <div class="wn-row"><input type="text" id="spot-ssid" placeholder="WLAN-Name" autocomplete="off"><input type="password" id="spot-pw" placeholder="Passwort" autocomplete="off"></div>
           <p class="hint">Das Passwort geht nur an das Gerät, an dem der Spot steckt, und wird nicht gespeichert.</p></details>
-        <div class="wn-row r1-go"><button class="small-btn go" data-act="spot-start" ${S.busy ? "disabled" : ""}>Echo Spot zum Jarvis-Gerät machen</button>
+        <div class="wn-row r1-go"><button class="small-btn go" data-act="spot-start" ${S.busy ? "disabled" : ""}>${E(mod(d, zl).kurz || "Echo Spot")} ${mod(d, zl).weg === "root" ? "entsperren (ohne Jarvis-App)" : "zum Jarvis-Gerät machen"}</button>
           <button class="small-btn" data-act="spot-setup" title="Spot hat schon LineageOS: nur App, Startbildschirm, WLAN und Anmeldung">Nur Jarvis einrichten</button></div>
         <p class="hint">Oder sagen: „Mach meinen Echo Spot zum Jarvis-Gerät“.</p>`;
       const bs = zl.flatMap(z => (z.sicherungen || []).map(b => ({ ...b, ziel: z.id, zn: z.name })));
@@ -23587,10 +23605,10 @@ const SPOT = (() => {
     if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Jarvis am PC öffnen oder Knoten einrichten.", "warn");
     if (art === "start") {
       const ok = await jConfirm(`${(S.d && S.d.risiko) || ""}\n\n${S.sich ? "Nach dem Entsperren wird alles gesichert." : "OHNE Sicherung: zurück geht dann nur mit frischem Fire OS."}\n\nJetzt umflashen?`,
-        { title: "Echo Spot umflashen", ok: "Umflashen", danger: true });
+        { title: (mod(S.d, (S.z && S.z.ziele) || []).kurz || "Echo") + " umflashen", ok: "Umflashen", danger: true });
       if (!ok) return;
     }
-    const r = await post({ aktion: art, ziel, sicherung: S.sich, ssid: ($("#spot-ssid")?.value || "").trim(), passwort: $("#spot-pw")?.value || "" });
+    const r = await post({ aktion: art, ziel, sicherung: S.sich, modell: modK(S.d, (S.z && S.z.ziele) || []), ssid: ($("#spot-ssid")?.value || "").trim(), passwort: $("#spot-pw")?.value || "" });
     if (r.fehler) return toast(r.fehler, "err");
     toast(r.meldung || "Läuft", "ok");
     await load(false); tick();
@@ -23605,6 +23623,7 @@ const SPOT = (() => {
     if (a === "spot-close") return open(false);
     if (a === "spot-reload") return load(true);
     if (a === "spot-ziel") { S.ziel = b.value; return render(); }
+    if (a === "spot-modell") { S.modell = b.value; return render(); }
     if (a === "spot-sich") { S.sich = b.checked; return; }
     if (a === "spot-start") return start("start");
     if (a === "spot-setup") return start("einrichten");
@@ -23618,7 +23637,8 @@ const SPOT = (() => {
       toast(r.meldung, "ok"); await load(false); tick();
     }
   }
-  async function open(on, tab, geraet) {
+  async function open(on, tab, geraet, modell) {
+    if (modell) { S.modell = modell; tab = tab || "umflashen"; }
     ensure(); $("#spot-dlg").hidden = $("#spot-bg").hidden = !on;
     if (!on) { clearTimeout(S.poll); return; }
     openDrawer(false);
@@ -23647,7 +23667,7 @@ const SPOT = (() => {
       S.d.job = { ...(S.d.job || {}), ...ev.data }; if ($("#spot-dlg") && !$("#spot-dlg").hidden) { const c = $("#spot-job"); if (c) c.outerHTML = jobCard(S.d.job); else render(); } } }; }
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "spot-ansicht" && ev.data && S.cfg && !S.cfg.fehler && (ev.data.geraet || "spot") === S.geraet) {
       S.cfg = { ...S.cfg, ...ev.data }; if ($("#spot-dlg") && !$("#spot-dlg").hidden && S.tab !== "umflashen") render(); } }; }
-  return { open, voice: c => open(!!(c && c.open !== false), c && c.tab, c && c.geraet) };
+  return { open, voice: c => open(!!(c && c.open !== false), c && c.tab, c && c.geraet, c && c.modell) };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "spot", n: "Echo Spot", i: "i-wave", g: "tools", m: "spot" });
 /* ================= Audio: Tonausgabe, Toneingang, Lautstärken, Pegel, Programme (PC) und Lautstärken am Handy/Echo Spot =================
@@ -24739,6 +24759,8 @@ try { renderSheet(); } catch {}
   #spot-dlg .r1-do b { overflow-wrap: anywhere; }
   #spot-dlg .r1-steps { margin: 6px 0; padding-left: 20px; font-size: 13px; }
   #spot-dlg .r1-steps li { opacity: .55; margin: 2px 0; }
+  #spot-dlg .echo-steps { padding-left: 20px; margin: 6px 0; } #spot-dlg .echo-steps li { margin: 6px 0; line-height: 1.4; }
+  #spot-dlg #spot-modell { width: 100%; max-width: 420px; margin: 4px 0 8px; }
   #spot-dlg .r1-steps li.done { opacity: .9; }
   #spot-dlg .r1-steps li.done::marker { color: rgb(80, 200, 120); }
   #spot-dlg .r1-steps li.now { opacity: 1; font-weight: 600; color: var(--accent, #22d3ee); }
