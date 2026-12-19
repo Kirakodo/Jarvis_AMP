@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 6
+VERSION = 7
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -207,6 +207,13 @@ def _dir_size(paths, limit_s: float = 6.0, older_days: float = 0) -> tuple[int, 
 def F(fid: str, name: str, gefahr: str, was: str, risiko: str, sicherung: str = "", **kw) -> dict:
     """Eine Reparatur. gefahr: gering | mittel | hoch. kw: admin, neustart, dauer, endgueltig."""
     return {"id": fid, "name": name, "gefahr": gefahr, "was": was, "risiko": risiko, "sicherung": sicherung, **kw}
+
+
+def selbst(fid: str, name: str, bild: str, schritte: list[str], ort: str = "", url: str = "") -> dict:
+    """Etwas, das Sven selbst tun muss (Hardware, BIOS …): wird im Fenster deutlich als „Du musst selbst“ mit Schritten, Ort und Bild gezeigt.
+    bild: cmos | strom | bios | kabel | usb (Grafiken im HUD)."""
+    return F(fid, name, "gering", " ".join(schritte[:1]), "Nur Handgriffe, Jarvis ändert dabei nichts.", "", selbst=True, manuell=True, bild=bild,
+             schritte=schritte, ort=ort, **({"url": url} if url else {}))
 
 
 def P(pid: str, bereich: str, titel: str, status: str, wert: str = "", text: str = "", details=None, fixes=None, rat: str = "") -> dict:
@@ -461,6 +468,14 @@ def restore(bid: str) -> dict:
         r = admin_call("bcd_import", {"datei": str(d / "start.bcd")}, 120)
         if not r.get("ok"):
             return {"fehler": r.get("fehler") or r.get("meldung") or "Startkonfiguration ließ sich nicht zurückholen."}
+    elif art == "kuehl":
+        r = admin_call("cool", {"wert": dat.get("wert", "0")}, 60)
+        if not r.get("ok"):
+            return {"fehler": r.get("fehler") or r.get("meldung") or "Ließ sich nicht zurückholen."}
+    elif art == "svc" and dat.get("name") and dat.get("mode"):
+        r = admin_call("svc_cfg", {"name": dat["name"], "mode": dat["mode"], "zurueck": True}, 120)
+        if not r.get("ok"):
+            return {"fehler": r.get("fehler") or r.get("meldung") or "Starteinstellung ließ sich nicht zurückholen."}
     elif art == "powerplan" and dat.get("guid"):
         code, out = _run(["powercfg", "/setactive", dat["guid"]], 20)
         if code:
@@ -1022,6 +1037,9 @@ $o.batfull=@(Get-CimInstance -Namespace root\wmi BatteryFullChargedCapacity | %{
 $o.batdesign=@(Get-CimInstance -Namespace root\wmi BatteryStaticData | %{$_.DesignedCapacity})
 $o.batcycle=@(Get-CimInstance -Namespace root\wmi BatteryCycleCount | %{$_.CycleCount})
 $o.ac=@(Get-CimInstance -Namespace root\wmi BatteryStatus | %{$_.PowerOnline})
+$o.lhm=@(foreach($ns in 'root\LibreHardwareMonitor','root\OpenHardwareMonitor'){ Get-CimInstance -Namespace $ns -ClassName Sensor -EA 0 | ?{ $_.SensorType -in 'Voltage','Fan','Temperature' } | %{@{t="$($_.SensorType)";n="$($_.Name)";v=[double]$_.Value;mn=[double]$_.Min;mx=[double]$_.Max;hw="$($_.Parent)"}} })
+$o.lhmexe=(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\LibreHardwareMonitor*\LibreHardwareMonitor.exe","$env:ProgramFiles\LibreHardwareMonitor\LibreHardwareMonitor.exe" -EA 0 | select -First 1).FullName
+$o.kuehl="$(powercfg /qh scheme_current sub_processor SYSCOOLPOL)"
 $o.temp=@(Get-CimInstance -Namespace root\wmi MSAcpi_ThermalZoneTemperature | %{@{name=$_.InstanceName;c=[math]::Round($_.CurrentTemperature/10-273.15,1)}})
 $o.fw=$env:firmware_type
 try{ $o.sb = Confirm-SecureBootUEFI }catch{ $o.sb = "$($_.Exception.Message)" }
@@ -1035,7 +1053,9 @@ $appr=@{}
 foreach($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run','HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32'){ $p=Get-ItemProperty $k; if($p){ $p.PSObject.Properties | ?{$_.Name -notlike 'PS*'} | %{ $appr[$_.Name]=[int]($_.Value[0]) } } }
 $o.appr=$appr
 $st=(Get-Date).AddDays(-7)
-$o.ev=@(Get-WinEvent -FilterHashtable @{LogName='System','Application';Level=1,2;StartTime=$st} -MaxEvents 600 | %{@{p=$_.ProviderName;id=$_.Id;lv=$_.Level;t=(D $_.TimeCreated);log=$_.LogName;m=("$($_.Message)" -split "`n")[0].Trim()}})
+$o.ev=@(Get-WinEvent -FilterHashtable @{LogName='System','Application';Level=1,2;StartTime=$st} -MaxEvents 600 | %{@{p=$_.ProviderName;id=$_.Id;lv=$_.Level;t=(D $_.TimeCreated);log=$_.LogName;m=("$($_.Message)" -split "`n")[0].Trim();a=@($_.Properties | select -First 4 | %{ "$($_.Value)".Substring(0,[math]::Min(120,"$($_.Value)".Length)) })}})
+$o.svcall=@(Get-CimInstance Win32_Service | %{ $x="$($_.PathName)"; $e=if($x -match '^"([^"]+)"'){$matches[1]}elseif($x -match '^(.+?\.exe)'){$matches[1]}else{$x}; @{n=$_.Name;d=$_.DisplayName;s=$_.StartMode;st=$_.State;p=$x.Substring(0,[math]::Min(200,$x.Length));ex=[bool]($e -and (Test-Path -LiteralPath ([Environment]::ExpandEnvironmentVariables($e)) -EA 0))} })
+$o.corprof=@{}; foreach($sc in 'Machine','User'){ foreach($v in 'COR_ENABLE_PROFILING','COR_PROFILER','COR_PROFILER_PATH','COR_PROFILER_PATH_32','COR_PROFILER_PATH_64'){ $w=[Environment]::GetEnvironmentVariable($v,$sc); if($w){ $o.corprof["$sc|$v"]=$w } } }
 $o.whea=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-WHEA-Logger';StartTime=(Get-Date).AddDays(-30)} -MaxEvents 50 | %{@{id=$_.Id;lv=$_.Level;t=(D $_.TimeCreated);m=("$($_.Message)" -split "`n")[0].Trim()}})
 $o.memres=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-MemoryDiagnostics-Results'} -MaxEvents 1 | %{@{id=$_.Id;t=(D $_.TimeCreated);m=("$($_.Message)" -split "`n")[0].Trim()}})
 $o.chk=@(Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Wininit','Chkdsk'} -MaxEvents 1 | %{@{id=$_.Id;t=(D $_.TimeCreated);m="$($_.Message)".Substring(0,[math]::Min(900,"$($_.Message)".Length))}})
@@ -1455,22 +1475,9 @@ def _win_scan(tief: bool) -> dict:
                  [F("empty", f"Papierkorb leeren ({_gb(binsz)})", "hoch", "Leert den Papierkorb auf allen Laufwerken.",
                     "Endgültig: Alles im Papierkorb ist danach weg und lässt sich nicht zurückholen. Schau vorher hinein, ob noch etwas Wichtiges drin ist.", "Keine Sicherung möglich.", endgueltig=True)] if binsz > 0 else []))
 
-    # --- Fehlerprotokolle
+    # --- Fehlerprotokolle (je Fehlerart passende Reparaturen, Sven 19.12.)
     ev = _lst(d.get("ev"))
-    groups: dict = {}
-    for e in ev:
-        key = (e.get("p"), int(e.get("id") or 0))
-        if key in _EV_NAMES and _EV_NAMES[key] is None:
-            continue
-        groups.setdefault(key, []).append(e)
-    crit_keys = {k for k in groups if k in _EV_NAMES and _EV_NAMES[k] and k[0] in ("Microsoft-Windows-Kernel-Power", "EventLog", "BugCheck", "disk", "Ntfs", "Microsoft-Windows-Ntfs",
-                                                                                     "Microsoft-Windows-WHEA-Logger", "Microsoft-Windows-WER-SystemErrorReporting")}
-    ordered = sorted(groups.items(), key=lambda kv: (kv[0] not in crit_keys, -len(kv[1])))
-    det = [f"{len(v)}× {_EV_NAMES.get(k) or k[0]} ({k[0]} {k[1]})" + (f": {v[0].get('m')[:140]}" if not _EV_NAMES.get(k) and v[0].get("m") else "") for k, v in ordered[:14]]
-    pts.append(P("ev", "system", "Fehlerprotokolle (7 Tage)", "fehler" if crit_keys else "warn" if len(ev) > 50 else "info" if ev else "ok",
-                 (" · ".join(f"{len(groups[k])}× {_EV_NAMES[k]}" for k in list(crit_keys)[:2]) if crit_keys else f"{len(ev)} Fehler-Einträge" if ev else "Keine Fehler"),
-                 "Diese Einträge deuten auf Hardware- oder Stromprobleme hin." if crit_keys else "", det,
-                 [F("viewer", "Ereignisanzeige öffnen", "gering", "Öffnet die Windows-Ereignisanzeige.", "Keins.", "")]))
+    pts.append(ev_punkt(ev, _lst(d.get("svcall")), d.get("corprof") or {}, _load(EV_FIXED) or {}))
 
     # --- Dienste
     svc = [s for s in _lst(d.get("svc")) if s.get("wichtig") or (not s.get("trig") and int(s.get("exit") or 0) not in (0, 1077))]
@@ -1515,7 +1522,10 @@ def _win_scan(tief: bool) -> dict:
                  + (f" · letzter Wiederherstellungspunkt: {sr[0].get('n')}" if sr else " · keine Wiederherstellungspunkte gefunden"),
                  "", [f"Prozessor: {cpu.get('name')} ({cpu.get('cores')} Kerne / {cpu.get('threads')} Threads)", f"Gerät: {cs.get('herst')} {cs.get('modell')}"]))
     # --- Start (UEFI-Startmenü) und Taskleiste/Desktop (Sven 19.12.)
-    sbd = d.get("_sb") or {}
+    sbd = {**(d.get("_sb") or {}), "board": f"{board.get('herst') or ''} {board.get('prod') or ''}".strip(), "lap": is_lap}
+    kq = re.findall(r"(?:Index|index)[^:]*:\s*0x0*([0-9a-f]+)", str(d.get("kuehl") or ""), re.I)
+    pts.append(komponenten_punkt(_lst(d.get("lhm")), str(d.get("lhmexe") or ""), _lst(d.get("rel")), len(whea_bad), sbd["board"], is_lap,
+                                 ({"1": "aktiv", "0": "passiv"}.get(kq[0], "") if kq else "")))
     for fn in (lambda: _start_point(sbd, d.get("_boot")), lambda: _shell_point(sbd)):
         try:
             pts.append(fn())
@@ -2042,6 +2052,9 @@ def _do_fix(pt: dict, fx: dict, opts: dict, raw: dict) -> dict:
     fb = fid.split(":", 1)[0].split("-", 1)[0]
     end = bool(opts.get("endgueltig"))
     key = f"{base}.{fb}"
+    if fx.get("selbst"):   # Handgriffe, die Sven selbst machen muss: Anleitung zurückgeben, nichts ausführen
+        return {"ok": True, "manuell": True, "meldung": "Das musst du selbst machen: " + " ".join(f"{i + 1}. {t}" for i, t in enumerate(fx.get("schritte") or []))
+                + (f" Wo: {fx['ort']}." if fx.get("ort") else "")}
     # --- überall gleich
     if key in ("bios.site",):
         if opts.get("lokal_oeffnen", True):
@@ -2055,6 +2068,12 @@ def _do_fix(pt: dict, fx: dict, opts: dict, raw: dict) -> dict:
     if more is not None:
         return more
     more = _do_geraete(key, pt, fx, opts, raw)
+    if more is not None:
+        return more
+    more = _do_komp(key, pt, fx, opts, raw)
+    if more is not None:
+        return more
+    more = _do_ev(key, pt, fx, opts, raw)
     if more is not None:
         return more
     if IS_WIN:
@@ -2908,9 +2927,15 @@ def _start_point(b: dict, adm: dict | None) -> dict:
                     "Keins (nur lesen). Windows fragt evtl. einmal nach Administrator-Rechten.", "", admin=True))
     fx.append(F("uefi", "Neustart ins BIOS-Setup", "mittel", "Startet den PC direkt ins UEFI/BIOS-Setup. Dort unter „Boot“ den Windows Boot Manager auf Platz 1 setzen und speichern (F10).",
                 "Offene Programme werden geschlossen, Ungespeichertes geht verloren. Falsch gesetzte BIOS-Werte können den Start verhindern.", "", admin=True, neustart=True))
+    # Was Sven selbst tun muss: deutlich als „Du musst selbst …“ mit Schritten, Ort und Bild (Sven 19.12.)
+    brd = str(b.get("board") or "").strip()
+    if uhr:
+        fx.append(_selbst_batterie(brd, bool(b.get("lap"))))
+    if kp and not any(int(x.get("bc") or 0) for x in kp):
+        fx.append(_selbst_strom())
     rat = []
     if uhr:
-        rat.append("BIOS-Batterie (CR2032 auf dem Mainboard) tauschen, danach im BIOS Uhrzeit und Startreihenfolge neu setzen.")
+        rat.append("BIOS-Batterie (CR2032 auf dem Mainboard) tauschen, danach im BIOS Uhrzeit und Startreihenfolge neu setzen. Anleitung unten bei „Du musst selbst“.")
     if usb:
         rat.append("USB-Sticks und Speicherkarten vor dem Start abziehen.")
     if kp and not any(int(x.get("bc") or 0) for x in kp):
@@ -3106,10 +3131,33 @@ def _adm_boot_first(a):
     return {"ok": code == 0, "meldung": "Windows Boot Manager steht jetzt an erster Stelle." if code == 0 else "Ging nicht: " + out[-200:]}
 
 
+_BCDBOOT_OK = re.compile(r"erfolgreich|successfully", re.I)
+
+
+def _bcdboot_cmds(win: str, letter: str) -> list[list[str]]:
+    """Richtige bcdboot-Aufrufe (Sven 19.12.: „/f UEFI“ ohne „/s“ ist ungültig, bcdboot zeigte nur seine Hilfe).
+    1. ohne Angaben: Windows nimmt die aktive EFI-Startpartition selbst. 2. EFI-Partition kurz als Laufwerk einbinden und gezielt schreiben."""
+    return [["bcdboot", win], ["bcdboot", win, "/s", f"{letter}:", "/f", "UEFI"]]
+
+
 def _adm_bcdboot(a):
     win = os.environ.get("SystemRoot", r"C:\Windows")
-    code, out = _run(["bcdboot", win, "/f", "UEFI"], 300)
-    return {"ok": code == 0, "meldung": "Startdateien neu geschrieben." if code == 0 else "bcdboot meldet: " + out[-200:]}
+    letter = next((c for c in "SRQPOTUVWXYZ" if not Path(f"{c}:\\").exists()), "S")
+    c1, a1 = _bcdboot_cmds(win, letter)
+    code, out = _run(c1, 300)
+    if code == 0 or _BCDBOOT_OK.search(out):
+        return {"ok": True, "meldung": "Windows-Startdateien sind neu geschrieben. Beim nächsten Start sollte direkt Windows kommen."}
+    first = out
+    mc, mo = _run(["mountvol", f"{letter}:", "/s"], 60)
+    try:
+        code, out = _run(a1, 300) if mc == 0 else (1, mo)
+    finally:
+        if mc == 0:
+            _run(["mountvol", f"{letter}:", "/d"], 60)
+    if code == 0 or _BCDBOOT_OK.search(out):
+        return {"ok": True, "meldung": "Windows-Startdateien sind neu in die EFI-Startpartition geschrieben. Beim nächsten Start sollte direkt Windows kommen."}
+    msg = next((ln.strip() for ln in (out + "\n" + first).splitlines() if re.search(r"fehler|failure|failed|zugriff|denied|nicht", ln, re.I)), "") or out.strip()[:160]
+    return {"ok": False, "meldung": "Startdateien ließen sich nicht schreiben: " + msg}
 
 
 def _adm_fast_off(a):
@@ -3854,6 +3902,434 @@ def adb_handle(serial: str, a: dict) -> dict:
     if akt == "admin":
         return {"admin": False, "helfer": False}
     return {"fehler": f"Diese Aktion gibt es über USB nicht: {akt}"}
+
+
+# ---- Fehlerprotokolle: je Fehlerart eine echte Behebung statt nur „Ereignisanzeige öffnen“ (Sven 19.12.)
+EV_FIXED = BASE / "ev-behoben.json"   # {"Provider|Id": Zeitpunkt der Behebung}: ältere Einträge zählen danach nicht mehr
+_EV_HARMLOS = {("Service Control Manager", 7043): "Ein Dienst brauchte beim Herunterfahren zu lange. Einzeln harmlos, Windows beendet ihn dann selbst.",
+               ("OVRServiceLauncher", 0): "Meldung des Oculus/Meta-Quest-Dienstes. Stört nur, wenn du die Brille nutzt."}
+_SVC_IDS = {7000, 7001, 7009, 7011, 7022, 7023, 7024, 7031, 7034, 7038, 7043}
+
+
+def _ev_key(e: dict) -> str:
+    return f"{e.get('p')}|{int(e.get('id') or 0)}"
+
+
+def _ev_svc(e: dict, svcmap: dict) -> dict | None:
+    """Welcher Dienst ist gemeint? Aus den Event-Parametern oder dem Text, abgeglichen mit der Dienstliste."""
+    cands = [str(x) for x in _lst(e.get("a"))]
+    cands += re.findall(r'["„“]([^"„“”]{2,80})["”“]', str(e.get("m") or "")) + re.findall(r"\(([A-Za-z0-9_.\-]{2,60})\)", str(e.get("m") or ""))
+    for c in cands:
+        x = svcmap.get(c.strip().lower())
+        if x:
+            return x
+    return None
+
+
+def _svc_win(x: dict) -> bool:
+    """Gehört der Dienst zu Windows selbst? Die werden nie abgeschaltet."""
+    pth = str(x.get("p") or "").lower()
+    return not pth or "\\windows\\" in pth or "svchost" in pth or pth.startswith("system32") or pth.startswith("\\systemroot")
+
+
+def ev_punkt(ev: list, svcall: list, corprof: dict, behoben: dict) -> dict:
+    """Punkt „Fehlerprotokolle“ mit passenden Reparaturen je Fehlerart (reine Funktion, testbar)."""
+    svcmap: dict = {}
+    for x in svcall or []:
+        svcmap[str(x.get("n") or "").lower()] = x
+        svcmap[str(x.get("d") or "").lower()] = x
+    seit = {k: time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(float(v))) for k, v in (behoben or {}).items() if isinstance(v, (int, float))}
+    ev = [e for e in ev or [] if not (_ev_key(e) in seit and str(e.get("t") or "") <= seit[_ev_key(e)])]
+    groups: dict = {}
+    for e in ev:
+        key = (e.get("p"), int(e.get("id") or 0))
+        if key in _EV_NAMES and _EV_NAMES[key] is None:
+            continue
+        groups.setdefault(key, []).append(e)
+    crit_keys = {k for k in groups if k in _EV_NAMES and _EV_NAMES[k] and k[0] in ("Microsoft-Windows-Kernel-Power", "EventLog", "BugCheck", "disk", "Ntfs", "Microsoft-Windows-Ntfs",
+                                                                                     "Microsoft-Windows-WHEA-Logger", "Microsoft-Windows-WER-SystemErrorReporting")}
+    ordered = sorted(groups.items(), key=lambda kv: (kv[0] not in crit_keys, -len(kv[1])))
+    det = [f"{len(v)}× {_EV_NAMES.get(k) or k[0]} ({k[0]} {k[1]})" + (f": {v[0].get('m')[:140]}" if not _EV_NAMES.get(k) and v[0].get("m") else "") for k, v in ordered[:14]]
+    fx: list = []
+    why: list = []
+    ids: set = set()
+
+    def add(f):
+        if f["id"] not in ids and len(fx) < 18:
+            ids.add(f["id"])
+            fx.append(f)
+    svcs: dict = {}   # Dienstname -> (Dienst, Event-Ids, Zahl, Keys)
+    for (prov, eid), lst in ordered:
+        key = f"{prov}|{eid}"
+        if (prov, eid) in _EV_HARMLOS:
+            why.append(f"{prov} {eid}: {_EV_HARMLOS[(prov, eid)]}")
+        if (prov == "Service Control Manager" and eid in _SVC_IDS and eid != 7043) or (prov == "Microsoft-Windows-DistributedCOM" and eid == 10005):
+            for e in lst:
+                x = _ev_svc(e, svcmap)
+                if prov == "Microsoft-Windows-DistributedCOM" and len(_lst(e.get("a"))) > 1:
+                    nm = str(_lst(e.get("a"))[1])
+                    if nm.lower() == "gamingservices" or "gaming" in str(e.get("m") or "").lower():
+                        add(F("gaming", "Xbox Gaming Services neu installieren", "mittel",
+                              "Installiert die Microsoft-App „Gaming Services“ frisch aus dem Microsoft Store (winget). Behebt DCOM-Fehler 10005 mit „GamingServices“, "
+                              "wenn der Dienst kaputt oder nur halb deinstalliert ist.",
+                              "Spiele aus dem Game Pass/Xbox-App starten während der Installation nicht. Dauert 1–3 Minuten, braucht Internet.",
+                              "Rückgängig: Einstellungen › Apps › Gaming Services deinstallieren.", evkey=key, dauer="1–3 Minuten"))
+                        why.append("DCOM 10005 (GamingServices): Windows wollte den Xbox-Dienst „Gaming Services“ starten, der kaputt oder nicht (mehr) installiert ist.")
+                if x:
+                    v = svcs.setdefault(x["n"], [x, set(), 0, set()])
+                    v[1].add(eid)
+                    v[2] += 1
+                    v[3].add(key)
+        if prov == ".NET Runtime" and eid == 1022:
+            if corprof:
+                add(F("netprof", "Verwaiste .NET-Profiler-Einträge entfernen", "mittel",
+                      "Löscht die Umgebungsvariablen COR_ENABLE_PROFILING/COR_PROFILER… (" + ", ".join(sorted(k.split("|")[1] for k in corprof)) + "). "
+                      "Sie gehören zu einem Mess-/Überwachungsprogramm, dessen Profiler-DLL fehlt, und lassen .NET-Programme Fehler 1022 melden.",
+                      "Nutzt du ein Programm, das .NET-Programme überwacht (z. B. Dynatrace, New Relic, AppDynamics), misst es danach nicht mehr.",
+                      "Die Umgebungsvariablen werden vorher gesichert (Reiter Sicherungen, zurückholbar).", admin=any(k.startswith("Machine|") for k in corprof), evkey=key))
+                why.append(".NET 1022: Ein Profiler (Umgebungsvariable COR_PROFILER) ist eingetragen, lässt sich aber nicht laden.")
+            else:
+                why.append(".NET 1022: Ein Programm hat einen .NET-Profiler angefordert, der fehlt. Kommt das selten, ist es harmlos.")
+        if prov == "Microsoft-Windows-TPM-WMI" and eid in (1801, 1796, 1795):
+            add(F("sbcert", "Secure-Boot-Zertifikate aktualisieren (Microsoft-Weg)", "hoch",
+                  "Startet die offizielle Windows-Aktualisierung der Secure-Boot-Zertifikate (Microsoft 2023 CA, AvailableUpdates = 0x5944, Aufgabe "
+                  "„Secure-Boot-Update“). Die alten Zertifikate laufen 2026 ab, danach bekommt der Start keine Sicherheits-Updates mehr.",
+                  "Schreibt in die Secure-Boot-Datenbank der Firmware. Danach zweimal neu starten. Ist BitLocker an, kann einmal der Wiederherstellungsschlüssel "
+                  "gefragt werden: vorher bereitlegen (aka.ms/myrecoverykey). Sehr alte Firmware kann das Schreiben ablehnen (dann BIOS-Update).",
+                  "Lässt sich nicht zurücknehmen (Firmware). Windows legt den Stand im Ereignisprotokoll ab (Ereignis 1808 = fertig).",
+                  admin=True, neustart=True, evkey=key))
+            why.append("TPM-WMI 1801: Die Secure-Boot-Zertifikate in der Firmware sind noch nicht auf dem neuen Stand (Microsoft 2023 CA).")
+        if prov == "IntelHaxm" or (prov or "").lower().startswith("intelhaxm"):
+            add(F("haxm", "Intel HAXM abschalten", "gering",
+                  "Schaltet den Treiber-Dienst „IntelHaxm“ ab. HAXM ist veraltet (Intel hat es 2023 eingestellt) und meldet bei jedem Start Fehler, "
+                  "weil die Virtualisierung (VT-x) fehlt oder Hyper-V sie belegt. Android-Emulatoren nutzen heute die Windows-Hypervisor-Plattform.",
+                  "Ein sehr alter Android-Emulator, der nur HAXM kann, startet danach nicht mehr.",
+                  "Rückgängig: Dienst „IntelHaxm“ wieder auf „System“ stellen (Sicherung im Reiter Sicherungen).", admin=True, svc="IntelHaxm", evkey=key))
+            add(selbst("vtbios", "Virtualisierung (VT-x) im BIOS einschalten", "bios", [
+                "Alles speichern. Dann in Jarvis unter „Windows-Start“ auf „Neustart ins BIOS-Setup“ (oder beim Start die Entf-Taste drücken).",
+                "Im BIOS (Gigabyte: Reiter „Tweaker“ › „Advanced CPU Settings“, sonst „Advanced“ › „CPU Configuration“) den Punkt "
+                "„Intel Virtualization Technology“ bzw. „VT-x“ auf „Enabled“ stellen.",
+                "Mit F10 speichern und neu starten. Sonst im BIOS nichts ändern."], ort="Im BIOS-Setup, Bereich CPU"))
+            why.append("IntelHaxm 3/6: HAXM kann ohne VT-x nicht arbeiten.")
+    for n, (x, eids, cnt, keys) in sorted(svcs.items(), key=lambda kv: -kv[1][2])[:4]:
+        kk = ",".join(sorted(keys))
+        win = _svc_win(x)
+        nm = x.get("d") or n
+        if str(x.get("s")) != "Disabled" and str(x.get("st")) != "Running" and x.get("ex") is not False:
+            add(F(f"svcstart:{n}", f"Dienst „{nm}“ jetzt starten", "gering", f"Startet den Dienst {n} sofort.", "Keins.", "", admin=True, svc=n, evkey=kk))
+        if eids & {7009, 7011, 7000, 7022}:
+            add(F(f"svcdelay:{n}", f"„{nm}“ verzögert starten", "gering",
+                  f"Stellt {n} auf „Automatisch (verzögerter Start)“. Hilft bei Zeitlimit-Fehlern (7009/7000/7022): der Dienst startet erst, wenn Windows fertig ist.",
+                  "Der Dienst ist nach dem Anmelden 1–2 Minuten später da.", "Die alte Starteinstellung wird gesichert (Reiter Sicherungen).", admin=True, svc=n, evkey=kk))
+        if str(x.get("s")) == "Disabled":
+            add(F(f"svcman:{n}", f"„{nm}“ wieder erlauben (Manuell)", "gering",
+                  f"Der Dienst {n} ist deaktiviert, wird aber gebraucht. Stellt ihn auf „Manuell“ (startet nur bei Bedarf).", "Keins.",
+                  "Die alte Starteinstellung wird gesichert.", admin=True, svc=n, evkey=kk))
+        elif not win and x.get("ex") is False:
+            add(F(f"svcoff:{n}", f"Verwaisten Dienst „{nm}“ abschalten", "gering",
+                  f"Das Programm des Dienstes fehlt ({str(x.get('p'))[:80]}). Er ist ein Rest eines deinstallierten Programms und schlägt bei jedem Start fehl.",
+                  "Keins, das Programm ist schon weg.", "Die alte Starteinstellung wird gesichert.", admin=True, svc=n, evkey=kk))
+        elif not win and str(x.get("s")) != "Manual":
+            add(F(f"svcman:{n}", f"„{nm}“ nur bei Bedarf starten", "mittel",
+                  f"Stellt den Zusatz-Dienst {n} (nicht von Windows) auf „Manuell“. Er startet dann nur, wenn sein Programm ihn braucht.",
+                  "Das zugehörige Programm braucht beim ersten Start etwas länger oder meldet sich, falls es den Dienst im Hintergrund braucht (z. B. Update-Dienste).",
+                  "Die alte Starteinstellung wird gesichert (Reiter Sicherungen).", admin=True, svc=n, evkey=kk))
+        why.append(f"{nm}: {cnt}× Dienst-Fehler ({', '.join(str(i) for i in sorted(eids))})"
+                   + ("" if win else " · kein Windows-Dienst") + (" · Programm fehlt" if x.get("ex") is False else ""))
+    covered = {"Service Control Manager", "Microsoft-Windows-DistributedCOM", ".NET Runtime", "Microsoft-Windows-TPM-WMI", "IntelHaxm"}
+    n_s = 0
+    for (prov, eid), lst in ordered:
+        if prov in covered or (prov, eid) in _EV_HARMLOS or (prov, eid) in crit_keys or n_s >= 3:
+            continue
+        n_s += 1
+        add(F(f"such:{n_s}", f"Lösung suchen: {prov} {eid}", "gering", f"Sucht im Netz nach bewährten Lösungen für „{prov}“ Ereignis {eid} und zeigt sie mit Quelle.",
+              "Keins (nur lesen).", "", suche=f"Windows Ereignis {eid} {prov} {str(lst[0].get('m') or '')[:80]} Lösung", evkey=f"{prov}|{eid}"))
+    if ev:
+        add(F("gesehen", "Alte Einträge als erledigt markieren", "gering",
+              "Blendet die jetzigen Einträge aus. Kommt ein Fehler danach wieder, erscheint er neu: so siehst du, ob eine Behebung gewirkt hat.",
+              "Keins (das Windows-Protokoll bleibt unverändert).", "", evkey=",".join(sorted({_ev_key(e) for e in ev}))))
+    add(F("viewer", "Ereignisanzeige öffnen", "gering", "Öffnet die Windows-Ereignisanzeige.", "Keins.", ""))
+    st = "fehler" if crit_keys else "warn" if len(ev) > 50 else "info" if ev else "ok"
+    return P("ev", "system", "Fehlerprotokolle (7 Tage)", st,
+             (" · ".join(f"{len(groups[k])}× {_EV_NAMES[k]}" for k in list(crit_keys)[:2]) if crit_keys else f"{len(ev)} Fehler-Einträge" if ev else "Keine Fehler"),
+             ("Diese Einträge deuten auf Hardware- oder Stromprobleme hin. " if crit_keys else "") + " ".join(why[:6]), det + [f"Bedeutung: {w}" for w in why[6:10]], fx)
+
+
+def _ev_mark(keys: str) -> None:
+    d = _load(EV_FIXED) or {}
+    now = time.time()
+    for k in str(keys or "").split(","):
+        if k and len(d) < 2000:
+            d[k] = now
+    _save(EV_FIXED, d)
+
+
+def _svc_mode(name: str) -> str:
+    code, out = _run(["sc.exe", "qc", name], 30)
+    m = re.search(r"START_TYPE\s*:\s*\d+\s+(\w+)", out)
+    delayed = "DELAYED" in out.upper()
+    return ("delayed-auto" if delayed else {"AUTO_START": "auto", "DEMAND_START": "demand", "DISABLED": "disabled", "BOOT_START": "boot",
+                                            "SYSTEM_START": "system"}.get(m.group(1).upper(), "")) if m else ""
+
+
+def _adm_svc_cfg(a):
+    """Starteinstellung eines Dienstes ändern. Windows-Dienste werden nie abgeschaltet oder auf Manuell gesetzt (außer aus „Deaktiviert“ heraus)."""
+    n, mode = str(a.get("name") or ""), str(a.get("mode") or "")
+    if not _NAME_RE.match(n) or mode not in ("auto", "delayed-auto", "demand", "disabled", "system", "boot"):
+        raise ValueError("Ungültiger Dienst oder Modus")
+    if mode in ("system", "boot") and not (n.lower() == "intelhaxm" and a.get("zurueck")):
+        raise ValueError("Nicht erlaubt")
+    code, out = _run(["sc.exe", "qc", n], 30)
+    if code:
+        return {"ok": False, "meldung": f"Dienst {n} gibt es nicht."}
+    m = re.search(r"BINARY_PATH_NAME\s*:\s*(.+)", out)
+    win = _svc_win({"p": (m.group(1).strip() if m else "")})
+    old = _svc_mode(n)
+    if not a.get("zurueck") and (win and mode == "disabled" or (win and mode == "demand" and old != "disabled")):
+        return {"ok": False, "meldung": f"{n} gehört zu Windows und wird nicht abgeschaltet."}
+    code, out = _run(["sc.exe", "config", n, "start=", mode], 30)
+    if mode == "disabled":
+        _run(["sc.exe", "stop", n], 30)
+    return {"ok": code == 0, "alt": old, "meldung": (f"Dienst {n}: Start jetzt „{ {'auto': 'Automatisch', 'delayed-auto': 'Automatisch (verzögert)', 'demand': 'Manuell', 'disabled': 'Deaktiviert'}.get(mode, mode)}“."
+                                                     if code == 0 else out[-200:])}
+
+
+def _adm_net_prof(a):
+    bad = []
+    for v in ("COR_ENABLE_PROFILING", "COR_PROFILER", "COR_PROFILER_PATH", "COR_PROFILER_PATH_32", "COR_PROFILER_PATH_64"):
+        c, o = _run(["reg", "delete", r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment", "/v", v, "/f"], 20)
+        if c and "nicht" not in o.lower() and "unable" not in o.lower() and "not" not in o.lower():
+            bad.append(v)
+    return {"ok": not bad, "meldung": "Profiler-Einträge (System) entfernt." if not bad else "Nicht entfernt: " + ", ".join(bad)}
+
+
+def _adm_sb_cert(a):
+    c1, o1 = _run(["reg", "add", r"HKLM\SYSTEM\CurrentControlSet\Control\Secureboot", "/v", "AvailableUpdates", "/t", "REG_DWORD", "/d", "0x5944", "/f"], 20)
+    if c1:
+        return {"ok": False, "meldung": "Eintrag ging nicht: " + o1[-160:]}
+    c2, o2 = _ps(r"Start-ScheduledTask -TaskPath '\Microsoft\Windows\PI\' -TaskName 'Secure-Boot-Update'; 'ok'", 60)
+    ok = "ok" in o2
+    return {"ok": True, "neustart": True, "meldung": "Secure-Boot-Update ist angestoßen" + ("" if ok else " (die Aufgabe läuft beim nächsten Start)")
+            + ". Jetzt zweimal neu starten. Fertig ist es, wenn die Diagnose danach keinen TPM-WMI-1801-Fehler mehr zeigt (Windows meldet 1808)."}
+
+
+ADMIN_OK.update({"svc_cfg": _adm_svc_cfg, "net_prof": _adm_net_prof, "sb_cert": _adm_sb_cert})
+
+
+def _do_ev(key: str, pt: dict, fx: dict, opts: dict, raw: dict) -> dict | None:
+    """Reparaturen am Punkt „ev“ (Fehlerprotokolle). None = nicht zuständig."""
+    if not key.startswith("ev.") or key == "ev.viewer":
+        return None
+    fb = key.split(".", 1)[1]
+    n = str(fx.get("svc") or "")
+    mark = lambda r: (_ev_mark(fx.get("evkey", "")) if r.get("ok") else None) or r  # noqa: E731
+    if fb == "gesehen":
+        _ev_mark(fx.get("evkey", ""))
+        return {"ok": True, "meldung": "Die jetzigen Einträge sind ausgeblendet. Was neu kommt, zeigt die nächste Prüfung."}
+    if fb == "such":
+        return {"ok": True, "suche": fx.get("suche"), "meldung": "Suche nach Lösungen…"}
+    if fb in ("svcstart", "svcdelay", "svcman", "svcoff", "haxm"):
+        if not _NAME_RE.match(n):
+            raise RuntimeError("Dienst unbekannt. Bitte neu prüfen.")
+        if fb == "svcstart":
+            return mark(_need(admin_call("svc_start", {"namen": [n]})))
+        mode = {"svcdelay": "delayed-auto", "svcman": "demand", "svcoff": "disabled", "haxm": "disabled"}[fb]
+        old = _svc_mode(n) if IS_WIN else ""
+        r = _need(admin_call("svc_cfg", {"name": n, "mode": mode}))
+        if r.get("ok"):
+            bid = _backup_new(f"Dienst {n}: Starteinstellung", "svc", {"name": n, "mode": r.get("alt") or old})
+            r["meldung"] = r.get("meldung", "") + f" Alte Einstellung gesichert ({bid})."
+        return mark(r)
+    if fb == "netprof":
+        bid = _backup_new(".NET-Profiler-Umgebungsvariablen", "registry", {})
+        _reg_export(r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment", BACKUP_DIR / bid, 1)
+        _reg_export(r"HKCU\Environment", BACKUP_DIR / bid, 2)
+        for v in ("COR_ENABLE_PROFILING", "COR_PROFILER", "COR_PROFILER_PATH", "COR_PROFILER_PATH_32", "COR_PROFILER_PATH_64"):
+            _run(["reg", "delete", r"HKCU\Environment", "/v", v, "/f"], 20)
+        r = _need(admin_call("net_prof", {})) if fx.get("admin") else {"ok": True, "meldung": "Profiler-Einträge entfernt."}
+        r["meldung"] = r.get("meldung", "") + " Programme, die schon laufen, merken es erst nach dem Neustart."
+        return mark(r)
+    if fb == "sbcert":
+        r = _need(admin_call("sb_cert", {}))
+        return mark(r)
+    if fb == "gaming":
+        code, out = _run(["winget", "install", "--id", "9MWPM2CQNLHN", "-s", "msstore", "--accept-package-agreements", "--accept-source-agreements",
+                          "--force"], 600)
+        ok = code == 0 or "installiert" in out.lower() or "installed" in out.lower()
+        return mark({"ok": ok, "meldung": "Gaming Services sind frisch installiert." if ok else "Installation ging nicht: " + out[-200:]})
+    if fb == "vtbios":
+        return {"ok": True, "manuell": True, "meldung": "Beim nächsten Start ins BIOS: „Intel Virtualization Technology“ auf Enabled, mit F10 speichern. "
+                                                         "Den Neustart ins BIOS kann Jarvis unter „Windows-Start“ auslösen."}
+    return None
+
+
+def _selbst_batterie(brd: str, lap: bool) -> dict:
+    if lap:
+        return selbst("batterie", "BIOS-Batterie tauschen lassen (Laptop)", "cmos", [
+            "Bei Laptops sitzt die BIOS-Batterie innen, oft unter Tastatur oder Kühler, manchmal fest verlötet.",
+            "Am besten vom Hersteller-Service oder einer Werkstatt tauschen lassen (dauert meist 15 Minuten).",
+            "Danach im BIOS Uhrzeit und Startreihenfolge neu setzen (Jarvis: „Neustart ins BIOS-Setup“)."], ort="Im Laptop, Lage je nach Modell")
+    return selbst("batterie", "BIOS-Batterie (CR2032) tauschen", "cmos", [
+        "Neue Knopfzelle CR2032 besorgen (3 V, Drogerie/Baumarkt, ca. 2 €).",
+        "PC herunterfahren, Schalter hinten am Netzteil auf 0 stellen, Stromkabel ziehen. 10 Sekunden den Einschaltknopf drücken (Reststrom).",
+        "Seitenwand links abnehmen (meist 2 Schrauben hinten). Vorher ein Heizungsrohr anfassen (statische Ladung).",
+        "Die runde silberne Batterie auf dem Mainboard suchen (Aufdruck BAT, meist unter oder zwischen den Grafikkarten-Steckplätzen). "
+        "Liegt die Grafikkarte darüber, die Karte vorher ausbauen.",
+        "Mit dem Fingernagel oder einem kleinen Plastikteil die Haltefeder zur Seite drücken, die Batterie springt heraus.",
+        "Neue Batterie mit dem Plus (+, Schrift) nach oben einsetzen, bis sie einrastet.",
+        "Seitenwand zu, Strom an, PC starten. Im BIOS (Entf-Taste beim Start) Uhrzeit, Datum und Startreihenfolge setzen (Windows Boot Manager auf 1), mit F10 speichern."],
+        ort=(f"Mainboard {brd}: Bauteil „BAT“, genaue Stelle im Handbuch (Kapitel Board-Layout)" if brd else "Auf dem Mainboard, Bauteil „BAT“"),
+        url=("https://www.google.com/search?q=" + re.sub(r"\s+", "+", f"{brd} manual board layout BAT battery")) if brd else "")
+
+
+def _selbst_strom() -> dict:
+    return selbst("strom", "Stromversorgung prüfen", "strom", [
+        "Stromkabel des PCs direkt in eine Wandsteckdose stecken (ohne Mehrfachsteckdose/Verlängerung), zum Test ein paar Tage so lassen.",
+        "Kabel am Netzteil hinten fest eindrücken, Schalter am Netzteil auf I.",
+        "Geht der PC trotzdem plötzlich aus, vor allem bei Spielen/Last: Netzteil ist zu schwach oder alt (Fachhändler prüfen lassen).",
+        "Hängt der PC an einer Steckdosenleiste mit Schalter/Überspannungsschutz: diese tauschen."], ort="Hinten am PC (Netzteil) und an der Steckdose")
+
+
+def _selbst_luefterkurve(brd: str) -> dict:
+    gb = "gigabyte" in brd.lower() or "aorus" in brd.lower()
+    return selbst("kurve", "Lüfterkurve im BIOS anpassen", "luefter", [
+        "Alles speichern. In Jarvis „Windows-Start“ › „Neustart ins BIOS-Setup“ (oder beim Start Entf drücken).",
+        ("Gigabyte: F6 drücken (Smart Fan 6) bzw. Reiter „Smart Fan“." if gb else "Den Bereich „Smart Fan“, „Q-Fan“ oder „Hardware Monitor › Fan Control“ öffnen."),
+        "CPU-Lüfter: Modus „PWM“ (4-Pin-Kabel) bzw. „Voltage“ (3-Pin). Kurve z. B. 30 % bis 40 °C, 50 % bei 60 °C, 80 % bei 75 °C, 100 % ab 85 °C.",
+        "Gehäuselüfter (SYS_FAN): Quelle „CPU“ oder „Mainboard/PCH“, ähnliche Kurve, etwas leiser.",
+        "„Fan Fail Warning“ für den CPU-Lüfter einschalten. Mit F10 speichern, danach in Jarvis neu prüfen."],
+        ort="Im BIOS-Setup, Bereich Lüfter")
+
+
+_RAILS = [("12 V", re.compile(r"(?<![\d.])\+?12\s*v|12v", re.I), 12.0), ("5 V", re.compile(r"(?<![\d.])\+?5\s*v(?!sb)", re.I), 5.0),
+          ("3,3 V", re.compile(r"\+?3[.,]3\s*v(?!sb)", re.I), 3.3)]
+_NICHT_MESSBAR = ("Nicht per Software messbar: Netzteil-Qualität bei kurzen Lastspitzen (Welligkeit), gealterte Kondensatoren, lockere Kabel/Stecker, "
+                  "Lager der Lüfter (nur die Drehzahl), BIOS-Batterie auf Boards ohne VBAT-Sensor. Dafür braucht es ein Messgerät oder einen Tausch-Test.")
+
+
+def komponenten_punkt(lhm: list, exe: str, rel: list, whea_bad: int, brd: str = "", lap: bool = False, kuehl: str = "") -> dict:
+    """Tiefenscan „Bauteile“: BIOS-Batterie, Netzteil-Spannungen, Lüfter, Temperaturen, Laufwerke, RAM (reine Funktion, testbar).
+    Spannungen/Lüfter liefert Windows nicht selbst: dafür liest Jarvis LibreHardwareMonitor (Open Source) über WMI, wenn es läuft.
+    kuehl: Windows-Kühlrichtlinie (SYSCOOLPOL) „aktiv“/„passiv“/""."""
+    sens = [x for x in lhm or [] if isinstance(x, dict)]
+    det, bad, warn, fx = [], [], [], []
+    volt = [x for x in sens if x.get("t") == "Voltage"]
+    fans = [x for x in sens if x.get("t") == "Fan"]
+    temps = [x for x in sens if x.get("t") == "Temperature"]
+    for x in volt:
+        n, v, mn = str(x.get("n")), float(x.get("v") or 0), float(x.get("mn") or 0)
+        if re.search(r"vbat|cmos|battery|batterie", n, re.I) and v > 0:
+            det.append(f"BIOS-Batterie: {v:.2f} V (neu ca. 3,0–3,3 V)")
+            if v < 2.5:
+                bad.append(f"BIOS-Batterie ist leer ({v:.2f} V)")
+            elif v < 2.8:
+                warn.append(f"BIOS-Batterie wird schwach ({v:.2f} V)")
+            if v < 2.8:
+                fx.append(_selbst_batterie(brd, lap))
+            continue
+        for nm, rx, soll in _RAILS:
+            if rx.search(n) and v > soll * 0.5:
+                low = min(v, mn) if mn > soll * 0.5 else v
+                abw = max(abs(v - soll), abs(low - soll)) / soll
+                det.append(f"Netzteil {nm}: {v:.2f} V" + (f" (tiefster Wert {low:.2f} V)" if low < v - 0.01 else "") + f" · Abweichung {abw * 100:.1f} % (erlaubt ±5 %)")
+                if abw > 0.08:
+                    bad.append(f"Netzteil-Spannung {nm} weicht {abw * 100:.0f} % ab")
+                elif abw > 0.05:
+                    warn.append(f"Netzteil-Spannung {nm} am Rand ({abw * 100:.0f} %)")
+                break
+    if any("Netzteil" in t for t in bad + warn):
+        fx.append(_selbst_strom())
+    fan_issue = False
+    for x in fans:
+        n, v = str(x.get("n")), float(x.get("v") or 0)
+        det.append(f"Lüfter {n}: {v:.0f} U/min")
+        if re.search(r"cpu", n, re.I) and v < 100 and float(x.get("mx") or 0) > 200:
+            bad.append(f"CPU-Lüfter steht ({n})")
+            fan_issue = True
+            fx.append(selbst("luefter", "CPU-Lüfter prüfen", "luefter", [
+                "PC aus, Stromkabel ziehen, Seitenwand ab.", "Steckt das Lüfterkabel im Anschluss „CPU_FAN“ am Mainboard? Fest eindrücken.",
+                "Lüfter mit dem Finger drehen: läuft er schwer oder schleift, Staub entfernen oder Lüfter tauschen.",
+                "Wieder einschalten und in der Diagnose neu prüfen."], ort="Auf dem Prozessor-Kühler, Kabel zum Anschluss CPU_FAN"))
+    tmax: dict = {}
+    for x in temps:
+        n, v = str(x.get("n")), float(x.get("v") or 0)
+        key = "CPU" if re.search(r"package|cpu|tctl|core max", n, re.I) else "Grafik" if re.search(r"gpu|hot ?spot", n, re.I) else ""
+        if key and v > tmax.get(key, 0):
+            tmax[key] = v
+    for k, v in tmax.items():
+        det.append(f"{k}-Temperatur: {v:.0f} °C")
+        if v >= 100:
+            bad.append(f"{k} wird zu heiß ({v:.0f} °C)")
+            fan_issue = True
+        elif v >= 88:
+            warn.append(f"{k} sehr warm ({v:.0f} °C)")
+            fan_issue = True
+    # Lüftersteuerung optimieren, wenn etwas auffällt (Sven 19.12.)
+    if kuehl:
+        det.append(f"Windows-Kühlrichtlinie: {kuehl} (aktiv = erst Lüfter hochdrehen, dann Prozessor bremsen)")
+    if fan_issue and kuehl != "aktiv":
+        fx.append(F("cool", "Windows-Kühlung auf „aktiv“ stellen", "gering",
+                    "Stellt im Energiesparplan die Systemkühlung auf „Aktiv“: Windows dreht bei Wärme zuerst die Lüfter hoch, statt den Prozessor zu bremsen.",
+                    "Lüfter werden unter Last etwas lauter. Bei Laptops etwas mehr Stromverbrauch.", "Der Energiesparplan wird vorher gesichert (Reiter Sicherungen).",
+                    admin=True))
+    if fan_issue:
+        fx.append(_selbst_luefterkurve(brd))
+    for r_ in rel or []:
+        if int(r_.get("rerr") or 0) or int(r_.get("werr") or 0):
+            bad.append(f"Laufwerk {r_.get('id')}: {int(r_.get('rerr') or 0) + int(r_.get('werr') or 0)} nicht korrigierbare Lese-/Schreibfehler")
+        if int(r_.get("wear") or 0) >= 90:
+            warn.append(f"Laufwerk {r_.get('id')}: {r_.get('wear')} % verschlissen")
+    if whea_bad:
+        bad.append(f"{whea_bad} schwere Hardware-Fehler (WHEA: CPU/RAM/PCIe) in 30 Tagen")
+    if not sens:
+        det.insert(0, "Spannungen, Lüfter und BIOS-Batterie liefert Windows nicht selbst. Jarvis liest sie aus LibreHardwareMonitor, sobald es läuft.")
+        fx.append(F("lhm", "LibreHardwareMonitor starten" if exe else "Sensor-Programm einrichten (LibreHardwareMonitor)", "mittel",
+                    ("Startet LibreHardwareMonitor. " if exe else "Installiert LibreHardwareMonitor (Open Source, über winget) und startet es. ")
+                    + "Damit sieht Jarvis BIOS-Batterie, Netzteil-Spannungen (12/5/3,3 V), Lüfter und Temperaturen.",
+                    "Beim ersten Start fragt Windows nach Administrator-Rechten und das Programm richtet einen Treiber für die Sensoren ein. "
+                    "Das Programm muss laufen, solange Jarvis misst (Symbol unten rechts).", "Deinstallieren: Einstellungen › Apps › LibreHardwareMonitor.",
+                    exe=exe or "", dauer="1–2 Minuten"))
+    st = "fehler" if bad else "warn" if warn else "ok" if sens else "info"
+    wert = "; ".join((bad + warn)[:3]) or ("Alle gemessenen Bauteile in Ordnung" if sens else "Spannungen/Lüfter noch nicht messbar")
+    return P("komp", "hardware", "Bauteile (Batterie, Netzteil, Lüfter, Laufwerke, RAM)", st, wert,
+             " ".join(bad + warn) + (" " if bad or warn else "") + _NICHT_MESSBAR, det, fx)
+
+
+def _adm_cool(a):
+    w = "0" if str(a.get("wert", "1")) == "0" else "1"
+    code, out = _run(["powercfg", "/setacvalueindex", "scheme_current", "sub_processor", "SYSCOOLPOL", w], 30)
+    _run(["powercfg", "/setdcvalueindex", "scheme_current", "sub_processor", "SYSCOOLPOL", w], 30)
+    _run(["powercfg", "/setactive", "scheme_current"], 30)
+    txt = "Kühlung steht auf „aktiv“: bei Wärme drehen zuerst die Lüfter hoch." if w == "1" else "Kühlung steht wieder auf „passiv“."
+    return {"ok": code == 0, "meldung": txt if code == 0 else out[-200:]}
+
+
+def _do_komp(key: str, pt: dict, fx: dict, opts: dict, raw: dict) -> dict | None:
+    if not key.startswith("komp."):
+        return None
+    fb = key.split(".", 1)[1]
+    if fb == "cool":
+        _, out = _run(["powercfg", "/qh", "scheme_current", "sub_processor", "SYSCOOLPOL"], 20)
+        kq = re.findall(r"Index[^:]*:\s*0x0*([0-9a-f]+)", out, re.I)
+        r = _need(admin_call("cool", {"wert": "1"}))
+        if r.get("ok"):
+            _backup_new("Windows-Kühlung vor „aktiv“", "kuehl", {"wert": kq[0] if kq else "0"})
+        return r
+    if fb == "lhm":
+        exe = str(fx.get("exe") or "")
+        if not exe or not Path(exe).exists():
+            code, out = _run(["winget", "install", "--id", "LibreHardwareMonitor.LibreHardwareMonitor", "-e", "--accept-package-agreements",
+                              "--accept-source-agreements"], 600)
+            cands = sorted(Path(os.environ.get("LOCALAPPDATA", "")).glob("Microsoft/WinGet/Packages/LibreHardwareMonitor*/LibreHardwareMonitor.exe"))
+            exe = str(cands[0]) if cands else ""
+            if not exe:
+                return {"ok": False, "meldung": "Installation ging nicht: " + out[-200:]}
+        _open_local(exe)
+        return {"ok": True, "meldung": "LibreHardwareMonitor startet. Windows fragt einmal nach Erlaubnis: mit Ja bestätigen. Danach in der Diagnose „Neu prüfen“."}
+    return None
+
+
+ADMIN_OK.update({"cool": _adm_cool})
 
 
 def scan(tief: bool = False) -> dict:

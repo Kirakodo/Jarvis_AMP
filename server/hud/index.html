@@ -26780,8 +26780,39 @@ const DIAG = (() => {
         <span class="dg-t"><b>${E(p.titel)}</b><small>${E(p.wert || "")}</small></span><span class="dg-st ${sc}">${sn}</span><span class="dg-chev">›</span></button>
       ${isOpen ? `<div class="dg-more">${p.text ? `<p>${E(p.text)}</p>` : ""}${(p.details || []).length ? `<ul class="dg-det">${p.details.map(x => `<li>${E(x)}</li>`).join("")}</ul>` : ""}
         ${p.rat && p.status !== "ok" ? `<p class="hint">Tipp: ${E(p.rat)}</p>` : ""}
-        ${(p.fixes || []).length ? `<div class="dg-fixes">${p.fixes.map(f => { const [gn, gc] = GEF[f.gefahr] || GEF.mittel; return `<button class="small-btn dg-fix ${gc}" data-act="dg-ask" data-id="${E(p.id)}" data-f="${E(f.id)}" ${S.busy ? "disabled" : ""}>${f.admin ? "🛡 " : ""}${f.neustart ? "⟳ " : ""}${E(f.name)}<small class="${gc}">${gn}</small></button>`; }).join("")}</div>` : p.status !== "ok" && p.status !== "info" ? `<p class="hint">Dafür gibt es keine automatische Reparatur.</p>` : ""}
+        ${(p.fixes || []).filter(f => f.selbst).map(f => selbstCard(f)).join("")}
+        ${(p.fixes || []).some(f => !f.selbst) ? `<div class="dg-fixes">${p.fixes.filter(f => !f.selbst).map(f => { const [gn, gc] = GEF[f.gefahr] || GEF.mittel; return `<button class="small-btn dg-fix ${gc}" data-act="dg-ask" data-id="${E(p.id)}" data-f="${E(f.id)}" ${S.busy ? "disabled" : ""}>${f.admin ? "🛡 " : ""}${f.neustart ? "⟳ " : ""}${E(f.name)}<small class="${gc}">${gn}</small></button>`; }).join("")}</div>` : p.status !== "ok" && p.status !== "info" ? `<p class="hint">Dafür gibt es keine automatische Reparatur.</p>` : ""}
         ${S.ask && S.ask.p === p.id ? askCard(p) : ""}${extra(p)}</div>` : ""}</div>`;
+  }
+  /* „Du musst selbst“: Handgriffe (Batterie, Kabel, BIOS) deutlich mit Schritten, Ort und Bild (Sven 19.12.) */
+  const BILD = {
+    cmos: `<svg viewBox="0 0 160 120" aria-label="Mainboard mit BIOS-Batterie"><rect x="4" y="4" width="152" height="112" rx="6" fill="#0d2a1f" stroke="#2f6b4f"/>
+      <rect x="18" y="14" width="34" height="34" rx="3" fill="#1d3b2f" stroke="#5fa57f"/><text x="35" y="35" font-size="8" fill="#9fd" text-anchor="middle">CPU</text>
+      ${[0, 1, 2, 3].map(i => `<rect x="${70 + i * 9}" y="12" width="5" height="44" fill="#26473a" stroke="#4c8"/>`).join("")}<text x="84" y="64" font-size="7" fill="#9fd" text-anchor="middle">RAM</text>
+      <rect x="14" y="70" width="110" height="7" fill="#26473a" stroke="#4c8"/><rect x="14" y="98" width="110" height="7" fill="#26473a" stroke="#4c8"/><text x="18" y="92" font-size="7" fill="#9fd">PCIe (Grafikkarte)</text>
+      <circle cx="98" cy="88" r="8" fill="#cfd8dc" stroke="#fff"/><text x="98" y="91" font-size="7" fill="#333" text-anchor="middle">+</text>
+      <circle cx="98" cy="88" r="13" fill="none" stroke="var(--accent,#ffb300)" stroke-width="2"><animate attributeName="r" values="11;15;11" dur="1.6s" repeatCount="indefinite"/></circle>
+      <text x="116" y="86" font-size="8" fill="var(--accent,#ffb300)">BAT</text><text x="116" y="94" font-size="6" fill="#9fd">CR2032</text></svg>`,
+    strom: `<svg viewBox="0 0 160 120" aria-label="Netzteil und Steckdose"><rect x="10" y="10" width="60" height="100" rx="4" fill="#1b2430" stroke="#5a6b80"/>
+      <rect x="16" y="16" width="48" height="26" fill="#283447" stroke="#8aa"/><circle cx="30" cy="29" r="7" fill="none" stroke="#8aa"/><rect x="46" y="24" width="10" height="10" fill="#0e1520" stroke="var(--accent,#ffb300)" stroke-width="2"/>
+      <text x="51" y="50" font-size="7" fill="var(--accent,#ffb300)" text-anchor="middle">I / 0</text><text x="40" y="70" font-size="7" fill="#9ab" text-anchor="middle">Netzteil hinten</text>
+      <path d="M30 29 C 70 30, 90 80, 128 82" fill="none" stroke="#ddd" stroke-width="3"/><rect x="118" y="66" width="34" height="34" rx="6" fill="#eceff1" stroke="var(--accent,#ffb300)" stroke-width="2"/>
+      <circle cx="129" cy="83" r="2.5" fill="#555"/><circle cx="141" cy="83" r="2.5" fill="#555"/><text x="135" y="112" font-size="7" fill="#9ab" text-anchor="middle">Wandsteckdose</text></svg>`,
+    luefter: `<svg viewBox="0 0 160 120" aria-label="CPU-Lüfter"><rect x="40" y="10" width="80" height="80" rx="8" fill="#1b2430" stroke="#5a6b80"/>
+      <g transform="translate(80 50)"><g><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="2s" repeatCount="indefinite"/>
+      ${[0, 72, 144, 216, 288].map(a => `<path d="M0 0 C 8 -6, 26 -10, 30 -2 C 22 2, 10 4, 0 0" fill="#7fa7c9" transform="rotate(${a})"/>`).join("")}</g><circle r="7" fill="#33475b"/></g>
+      <path d="M80 92 L80 104 L118 104" fill="none" stroke="var(--accent,#ffb300)" stroke-width="2"/><rect x="118" y="98" width="30" height="12" rx="2" fill="#0e1520" stroke="var(--accent,#ffb300)"/>
+      <text x="133" y="107" font-size="6" fill="var(--accent,#ffb300)" text-anchor="middle">CPU_FAN</text></svg>`,
+    bios: `<svg viewBox="0 0 160 120" aria-label="BIOS-Setup"><rect x="8" y="10" width="144" height="90" rx="4" fill="#0b1a33" stroke="#4a6fa5"/>
+      <rect x="8" y="10" width="144" height="14" fill="#1c3a6b"/><text x="14" y="20" font-size="7" fill="#cfe">BIOS-Setup · Entf beim Start</text>
+      ${["Boot", "Smart Fan", "Tweaker / CPU", "Settings", "Save & Exit (F10)"].map((t, i) => `<rect x="14" y="${30 + i * 13}" width="132" height="10" fill="${i === 1 || i === 2 ? "rgba(255,179,0,.18)" : "transparent"}"/><text x="18" y="${38 + i * 13}" font-size="7" fill="${i === 1 || i === 2 ? "var(--accent,#ffb300)" : "#9bb"}">${t}</text>`).join("")}
+      <rect x="60" y="104" width="40" height="8" fill="#2a3d55"/></svg>`,
+  };
+  function selbstCard(f) {
+    return `<div class="dg-selbst"><div class="dg-sb-h">✋ <b>Du musst selbst:</b> ${E(f.name)}</div>
+      <div class="dg-sb-b">${BILD[f.bild] ? `<div class="dg-sb-img">${BILD[f.bild]}</div>` : ""}<ol>${(f.schritte || []).map(x => `<li>${E(x)}</li>`).join("")}</ol></div>
+      ${f.ort ? `<div class="dg-sb-ort">📍 <b>Wo:</b> ${E(f.ort)}</div>` : ""}
+      <div class="wn-row">${f.url ? `<a class="small-btn" href="${E(f.url)}" target="_blank" rel="noopener noreferrer">Bild/Handbuch zu deinem Gerät</a>` : ""}<button class="small-btn go" data-act="dg-scan">Erledigt, neu prüfen</button></div></div>`;
   }
   function askCard(p) {
     const f = (p.fixes || []).find(x => x.id === S.ask.f); if (!f) return "";
@@ -26822,7 +26853,7 @@ const DIAG = (() => {
   const find = id => pts().find(p => p.id === id);
   /* Sichere Reparaturen in Anzeige-Reihenfolge; dieselbe Reparatur (z. B. „Nach System-Updates suchen“ an zwei Punkten) nur einmal. */
   const safeList = () => { const seen = new Set();
-    return ordered().filter(p => p.status !== "ok").map(p => [p, (p.fixes || []).find(f => f.gefahr === "gering" && !f.neustart && !f.endgueltig && !f.manuell && !f.url && !f.suche && !/zeigen|öffnen/i.test(f.name))])
+    return ordered().filter(p => p.status !== "ok").map(p => [p, (p.fixes || []).find(f => f.gefahr === "gering" && !f.neustart && !f.endgueltig && !f.manuell && !f.url && !f.suche && !/zeigen|öffnen|markieren/i.test(f.name))])
       .filter(([, f]) => f && !seen.has(f.id + "|" + f.name) && seen.add(f.id + "|" + f.name)); };
 
   async function result(pid, j, dev, opts) {
@@ -27008,6 +27039,12 @@ try { renderSheet(); } catch {}
   .dg-more p { margin: 0 0 8px; color: var(--text); }
   .dg-det { margin: 0 0 10px; padding: 0 0 0 16px; font: 12px/1.6 var(--mono); color: var(--muted); }
   .dg-fixes { display: flex; flex-wrap: wrap; gap: 6px; }
+  .dg-selbst { margin: 10px 0; padding: 10px 12px; border: 2px solid var(--accent, #ffb300); border-radius: 10px; background: rgba(255, 179, 0, .07); }
+  .dg-sb-h { font-size: 1.02em; margin-bottom: 6px; }
+  .dg-sb-b { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+  .dg-sb-img { flex: 0 0 180px; max-width: 100%; } .dg-sb-img svg { width: 100%; height: auto; display: block; }
+  .dg-sb-b ol { flex: 1 1 260px; margin: 0; padding-left: 20px; } .dg-sb-b li { margin: 3px 0; }
+  .dg-sb-ort { margin: 6px 0; }
   .dg-fix { display: inline-flex; flex-direction: column; align-items: flex-start; padding: 6px 12px !important; font-size: 13px !important; color: var(--text) !important; }
   .dg-fix small { font: 500 10px var(--mono); }
   .dg-fix.ok { border-color: rgba(75,227,154,.4); } .dg-fix.mid { border-color: rgba(255,181,71,.45); } .dg-fix.bad { border-color: rgba(255,107,107,.5); }
