@@ -23253,9 +23253,10 @@ const R1 = (() => {
   /* Treiber nur nach Zustimmung: Windows-PC ohne MediaTek-Treiber -> deutliche Warnung. null = abgebrochen */
   async function treiberFrage(ziel, art) {
     const z = ((S.z && S.z.ziele) || []).find(x => x.id === ziel);
-    if (!z || z.os !== "windows" || z.treiber || z.usbdk || art === "einrichten") return false;
+    if (!z || z.os !== "windows" || z.treiber || art === "einrichten") return false;
     const ok = await jConfirm("Für das Umflashen am Windows-PC installiert Jarvis den MediaTek-USB-Treiber von Windows Update "
-      + "(nutzt den Windows-eigenen Treiber usbser, KEIN UsbDk). Der alte, von Windows blockierte Treiber usb2ser wird dabei entfernt.\n\n"
+      + "(nutzt den Windows-eigenen Treiber usbser, KEIN UsbDk). Der alte, von Windows blockierte Treiber usb2ser wird dabei entfernt"
+      + (z.usbdk ? ", UsbDk von früheren Versuchen ebenfalls" : "") + ".\n\n"
       + "Jarvis prüft vorher und nachher alle USB-Geräte und nimmt den Treiber sofort wieder heraus, wenn etwas gestört ist.\n\nTreiber installieren?",
       { title: "USB-Treiber installieren?", ok: "Installieren", danger: true });
     return ok ? true : null;
