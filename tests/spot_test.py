@@ -371,7 +371,7 @@ async def server():
                                                           "wetter": False, "boese": 1},
                                              "tasten": {"leise_lang": "befehl:Licht aus", "laut_kurz": "rm -rf", "quatsch": "lauter"}}).json()
         a, t = r["ansicht"], r["tasten"]
-        check(a["uhr"] == "analog" and a["termine_anzahl"] == 6 and a["farbe"] == "" and a["nacht_von"] == "21:30" and a["ha"] == ["sensor.a", "light.flur"]
+        check(a["uhr"] == "analog" and a["termine_anzahl"] == 8 and a["farbe"] == "" and a["nacht_von"] == "21:30" and a["ha"] == ["sensor.a", "light.flur"]
               and a["wetter"] is False and "boese" not in a, f"Ansicht geprüft gespeichert: {a}")
         check(t["leise_lang"] == "befehl:Licht aus" and t["laut_kurz"] == "lauter" and "quatsch" not in t, f"Tasten geprüft gespeichert: {t}")
         ev = h._q("SELECT data FROM events WHERE type='spot-ansicht' ORDER BY id DESC LIMIT 1", one=True)
@@ -396,6 +396,49 @@ async def server():
     check("fehler" in r, "unbekannte Aktion abgelehnt")
     r = await h.TOOLS["spot_taste"]["fn"]({}, {})
     check("Lauter kurz" in r.get("tasten", {}), "Belegung abfragen")
+    # viele Einstellungen: Schema, Prüfung, Vorlagen, Sprache
+    check(len(h.SPOT_SCHEMA) >= 50 and set(h.SPOT_ANSICHT_STD) == set(h.SPOT_SCHEMA), f"über 50 Einstellungen ({len(h.SPOT_SCHEMA)})")
+    a = h._spot_ansicht_clean({"reihenfolge": "wetter, uhr, quatsch, uhr", "hintergrund": "Sterne", "schrift_groesse": "500", "countdown_datum": "24.12.2026",
+                               "nacht_von": "21", "uhr_stil": "kursiv", "text": "  Müll   raus  "})
+    check(a["reihenfolge"][:2] == ["wetter", "uhr"] and len(a["reihenfolge"]) == len(h.SPOT_BAUSTEINE) and "quatsch" not in a["reihenfolge"],
+          f"Reihenfolge geprüft und ergänzt: {a['reihenfolge']}")
+    check(a["hintergrund"] == "sterne" and a["schrift_groesse"] == 150 and a["countdown_datum"] == "2026-12-24" and a["nacht_von"] == "21:00"
+          and a["uhr_stil"] == "duenn" and a["text"] == "Müll raus", f"Werte geprüft: {a}")
+    r = await h.TOOLS["spot_ansicht"]["fn"]({"einstellung": "Hintergrund", "wert": "aurora"}, {})
+    check(h.spot_ansicht_get()["ansicht"]["hintergrund"] == "aurora", f"per Sprache: Hintergrund ({r})")
+    r = await h.TOOLS["spot_ansicht"]["fn"]({"einstellung": "Schriftgröße", "wert": "120 %"}, {})
+    check(h.spot_ansicht_get()["ansicht"]["schrift_groesse"] == 120, f"per Sprache: Schriftgröße ({r})")
+    r = await h.TOOLS["spot_ansicht"]["fn"]({"einstellung": "uhr_stil", "wert": "kursiv"}, {})
+    check("fehler" in r and "segment" in r["fehler"], f"falscher Wert wird erklärt: {r}")
+    r = await h.TOOLS["spot_ansicht"]["fn"]({"einstellung": "Bildschirmfarbe Lila"}, {})
+    check("fehler" in r, "unbekannte Einstellung")
+    await h.TOOLS["spot_ansicht"]["fn"]({"einstellung": "gruss_name", "wert": "Sven"}, {})
+    r = await h.TOOLS["spot_ansicht"]["fn"]({"vorlage": "Nachttisch"}, {})
+    a = h.spot_ansicht_get()["ansicht"]
+    check(a["uhr_groesse"] == 140 and a["wetter"] is False and a["gruss_name"] == "Sven" and a["hintergrund"] == "schwarz", f"Vorlage Nachttisch, Name bleibt ({r})")
+    check(len(h.SPOT_VORLAGEN) > 10, f"über 10 Vorlagen ({len(h.SPOT_VORLAGEN)})")
+    check(len(h.SPOT_SCHEMA) > 100, f"über 100 Einstellungen ({len(h.SPOT_SCHEMA)})")
+    a = h._spot_ansicht_clean({"hintergrund_bild": "https://x.de/a.jpg", "zone": "America/New_York", "wetter_einheit": "F", "kreis_stil": "welle"})
+    check(a["hintergrund_bild"] == "https://x.de/a.jpg" and a["zone"] == "America/New_York" and a["wetter_einheit"] == "f" and a["kreis_stil"] == "welle",
+          f"Bild, Zeitzone, Einheit, Kreis-Stil: {a['zone']}")
+    a = h._spot_ansicht_clean({"hintergrund_bild": "javascript:alert(1)", "zone": "Mars/Olympus"})
+    check(a["hintergrund_bild"] == "" and a["zone"] == "", "unsichere Bild-Adresse und falsche Zeitzone abgelehnt")
+    check(h._spot_ansicht_clean({"hintergrund_bild": "https://x.de/a.jpg');}body{x:url('"})["hintergrund_bild"] == "", "Bild-Adresse kann nicht aus url() ausbrechen")
+    r = await h.TOOLS["spot_ansicht"]["fn"]({"einstellung": "Mondphase", "wert": "an"}, {})
+    check(h.spot_ansicht_get()["ansicht"]["mond"] is True, f"per Sprache: Mondphase ({r})")
+    for vn, (_n, vw) in h.SPOT_VORLAGEN.items():
+        bad = {k: v for k, v in vw.items() if k not in h.SPOT_SCHEMA or h._spot_wert(k, v) != (True, v)}
+        check(not bad, f"Vorlage {vn}: alle Werte gültig {bad}")
+    from fastapi.testclient import TestClient as _TC
+    with _TC(h.app) as cl:
+        x = cl.get("/j/spot/ansicht").json()
+        check(x["schema"]["uhr"]["opts"] == ["digital", "analog", "wort", "aus"] and x["schema"]["uhr_groesse"]["max"] == 170 and "kueche" in x["vorlagen"],
+              "Fenster bekommt Schema + Vorlagen")
+        r = cl.post("/j/spot/ansicht", json={"vorlage": "info"}).json()
+        check(r["ansicht"]["karussell"] is True, "Vorlage übers Fenster")
+        check("fehler" in cl.post("/j/spot/ansicht", json={"vorlage": "gibtsnicht"}).json(), "unbekannte Vorlage abgelehnt")
+    r = await h.TOOLS["spot_taste"]["fn"]({"taste": "lauter", "art": "doppelt", "aktion": "seite"}, {})
+    check(h.spot_ansicht_get()["tasten"]["laut_doppelt"] == "seite", f"Taste: nächste Seite ({r})")
     r = await h.TOOLS["spot_fenster"]["fn"]({"reiter": "tasten"}, {})
     check(r["_client"]["spot"]["tab"] == "tasten", "Fenster direkt auf Reiter Tasten")
 
