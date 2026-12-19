@@ -136,6 +136,11 @@ assert a[0] == "script", a
 lines = Path(a[1]).read_text(encoding="utf-8").splitlines()
 log("mtk " + " | ".join(lines))
 print("Preloader - Status: Waiting for PreLoader VCOM, please connect mobile")
+if os.environ.get("FAKE_MTK_ENUM"):
+    for _ in range(40):
+        print("Port - [LIB]: \x1b[33mUSB enumeration error: [Errno None] Other error - retrying...\x1b[0m"); sys.stdout.flush()
+        time.sleep(0.02)
+    time.sleep(30)
 time.sleep(0.6)
 while st().get("mode") not in ("aus", "preloader"):
     time.sleep(0.1)
@@ -465,6 +470,21 @@ blog = []
 h._r1_boot_fastboot({}, lambda m, p=None: blog.append(m), wait=10)
 check(len(sent) == 1 and any("per USB" in m for m in blog), f"FASTBOOT geht per USB, wenn kein COM-Port da ist: {blog}")
 h._r1_preloader_usb, h._r1_usb_fastboot, h._r1_state = _pu, _uf, _st0
+
+
+# ------------------------------------------------------------------ mtkclient findet keine USB-Geräte (UsbDk läuft nicht)
+os.environ["FAKE_MTK_ENUM"] = "1"
+_d = tmp / "enum"
+_d.mkdir()
+_jl = []
+try:
+    h._r1_mtk({}, lambda m, p=None: _jl.append(m), ["reset"], _d, 0, 1, timeout=60)
+    m = ""
+except RuntimeError as e:
+    m = str(e)
+os.environ.pop("FAKE_MTK_ENUM")
+check("enumeration" in m.lower() or "UsbDk" in m, f"Dauerschleife „USB enumeration error“ bricht ab, klare Meldung ({m[:120]})")
+check(sum("enumeration" in x for x in _jl) == 1 and not any("\x1b" in x for x in _jl), "Fehlerzeile nur einmal im Protokoll, ohne Farbcodes")
 
 
 asyncio.run(server())
