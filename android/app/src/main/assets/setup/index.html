@@ -109,6 +109,50 @@
   .fp-cap { font: 500 11px "JetBrains Mono", monospace; color: var(--muted); letter-spacing: .12em; text-transform: uppercase; }
   footer { text-align: center; color: #3e5b6c; font: 500 11px "JetBrains Mono", monospace; letter-spacing: .14em; margin-top: 18px; text-transform: uppercase; }
   footer i { color: var(--ok); font-style: normal; }
+  /* Eigene Jarvis-Tastatur: nur die Zeichen, die im Feld gehen (Sven 19.12.) */
+  input.kb, textarea.kb { cursor: pointer; }
+  input.kb.on, textarea.kb.on { border-color: var(--glow); box-shadow: 0 0 0 3px rgba(34, 211, 238, .15), 0 0 22px rgba(34, 211, 238, .18); }
+  #kp {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; padding: 10px 12px max(12px, env(safe-area-inset-bottom));
+    background: linear-gradient(180deg, rgba(8, 24, 42, .96), rgba(5, 11, 20, .99)); border-top: 1px solid var(--line2);
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, .6); transform: translateY(105%); transition: transform .22s ease;
+  }
+  #kp.show { transform: none; }
+  #kp .kph { display: flex; align-items: center; gap: 8px; max-width: 480px; margin: 0 auto 8px; font: 600 11px "Orbitron"; letter-spacing: .14em; color: var(--cyan); text-transform: uppercase; }
+  #kp .kph span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 15px "JetBrains Mono", monospace; letter-spacing: .02em; color: var(--text); text-transform: none; text-align: right; }
+  #kp .keys { display: grid; grid-template-columns: repeat(var(--cols, 4), 1fr); gap: 7px; max-width: 480px; margin: 0 auto; }
+  #kp button {
+    font: 600 21px "JetBrains Mono", monospace; color: var(--text); padding: 12px 0; border: 1px solid var(--line2); border-radius: 3px;
+    background: rgba(34, 211, 238, .06); white-space: nowrap; touch-action: manipulation;
+  }
+  #kp button:active { background: rgba(34, 211, 238, .28); transform: scale(.96); }
+  #kp button.fn { font: 700 12px "Orbitron"; letter-spacing: .12em; color: var(--cyan); }
+  #kp button.go { background: linear-gradient(90deg, #18b8d6, var(--glow)); color: #02121c; border: 0; font: 700 13px "Orbitron"; letter-spacing: .16em; }
+  body.kpon { padding-bottom: 330px; }
+
+  /* Runder / kleiner Bildschirm (Echo Spot, R1): alles innerhalb des Kreises, nichts am Rand abgeschnitten */
+  body.rund { font-size: 15px; padding: 12vmin 19vmin 16vmin; background-size: auto, 100% 22px, 22px 100%, auto; }
+  body.rund .logo { width: 78px; height: 78px; margin: 0 auto 2px; }
+  body.rund h1 { font-size: 18px; letter-spacing: .16em; }
+  body.rund .sub { font-size: 9px; letter-spacing: .2em; }
+  body.rund .intro, body.rund footer, body.rund .hint, body.rund .opt { display: none; }
+  body.rund header { margin-bottom: 10px; }
+  body.rund .panel { padding: 10px 10px 12px; margin-bottom: 10px; }
+  body.rund .label { font-size: 11px; }
+  body.rund .num { width: 20px; height: 20px; }
+  body.rund input, body.rund textarea { padding: 9px 10px; font-size: 15px; text-align: center; }
+  body.rund textarea { min-height: 38px; font-size: 12px; }
+  body.rund .btn { padding: 12px; font-size: 12px; }
+  body.rund .fp { grid-template-columns: repeat(4, 1fr); gap: 3px; } body.rund .fp div { font-size: 10px; padding: 4px 0; }
+  body.rund #kp { left: 50%; right: auto; bottom: 50%; width: 86vmin; height: 86vmin; max-width: 86vmin; display: flex; flex-direction: column; justify-content: center; transform: translate(-50%, 50%) scale(.6); opacity: 0;
+    pointer-events: none; border: 1px solid var(--line2); border-radius: 50%; padding: 0 13vmin; transition: transform .2s, opacity .2s; }
+  body.rund #kp.show { transform: translate(-50%, 50%); opacity: 1; pointer-events: auto; }
+  body.rund #kp .kph { margin-bottom: 5px; font-size: 9px; }
+  body.rund #kp .kph span { font-size: 13px; }
+  body.rund #kp .keys, body.rund #kp .kph { width: 100%; } body.rund #kp .keys { gap: 5px; }
+  body.rund #kp button { font-size: 18px; padding: 9px 0; }
+  body.rund #kp button.fn, body.rund #kp button.go { font-size: 9px; letter-spacing: .06em; }
+  body.rund.kpon { padding-bottom: 18vmin; }
 </style>
 </head>
 <body>
@@ -146,13 +190,13 @@
   <section class="panel">
     <div class="label"><div class="num"><span>1</span></div>Server-Adresse</div>
     <div class="hint">IP und Port aus der AMP-Konsole</div>
-    <input id="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="203.0.113.5:8765">
+    <input id="url" class="kb" data-kb="adresse" inputmode="none" readonly autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="203.0.113.5:8765">
   </section>
 
   <section class="panel">
     <div class="label"><div class="num"><span>2</span></div>Fingerabdruck<span class="opt">optional</span></div>
-    <div class="hint">Einfügen, dann prüft die App selbst. Leer lassen geht auch.</div>
-    <textarea id="fp" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="AB:CD:EF:… (Zertifikat-Fingerabdruck SHA-256)"></textarea>
+    <div class="hint">Eintippen oder einfügen, dann prüft die App selbst. Leer lassen geht auch.</div>
+    <textarea id="fp" class="kb" data-kb="hex" inputmode="none" readonly autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="AB:CD:EF:… (Zertifikat-Fingerabdruck SHA-256)"></textarea>
   </section>
 
   <button class="btn" id="check">Prüfen</button>
@@ -166,6 +210,11 @@
   </section>
 
   <footer><i>●</i> Privat · per Fingerabdruck geprüft</footer>
+</div>
+
+<div id="kp" aria-hidden="true">
+  <div class="kph"><b id="kpT"></b><span id="kpV"></span></div>
+  <div class="keys" id="kpK"></div>
 </div>
 
 <script>
@@ -231,6 +280,54 @@
   function save() { if (found) S.save(found.url, found.official ? "" : found.fp); }
   $("save").onclick = save;
   $("url").addEventListener("keydown", e => { if (e.key === "Enter") $("check").click(); });
+  // ---- Jarvis-Tastatur: statt der Android-Tastatur nur die Zeichen, die im Feld möglich sind ----
+  const KB = {
+    adresse: { titel: "Adresse", cols: 4, keys: ["1", "2", "3", "⌫", "4", "5", "6", ".", "7", "8", "9", ":", "ABC", "0", "✕", "OK"],
+               ok: c => /[0-9.:]/.test(c) },
+    hex: { titel: "Fingerabdruck", cols: 5, keys: ["1", "2", "3", "4", "⌫", "5", "6", "7", "8", "9", "0", "A", "B", "C", "D", "E", "F", "EINF", "✕", "OK"],
+           ok: c => /[0-9A-F]/i.test(c) }
+  };
+  let kbFeld = null;
+  if (new URLSearchParams(location.search).has("rund")) { document.body.classList.add("rund"); $("fp").placeholder = "optional"; }
+  const fmtHex = v => clean(v).toUpperCase().slice(0, 64).replace(/(..)(?=.)/g, "$1:");
+  function kbZeig(el) {
+    kbFeld = el; const k = KB[el.dataset.kb];
+    document.querySelectorAll(".kb").forEach(x => x.classList.toggle("on", x === el));
+    $("kpT").textContent = k.titel; $("kpK").style.setProperty("--cols", k.cols);
+    $("kpK").innerHTML = k.keys.map(t => `<button type="button" data-k="${t}" class="${t === "OK" ? "go" : t.length > 1 || "⌫✕".includes(t) ? "fn" : ""}">${t === "✕" ? "ZU" : t}</button>`).join("");
+    kbWert(); $("kp").classList.add("show"); document.body.classList.add("kpon");
+    setTimeout(() => el.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+  }
+  function kbZu() {
+    $("kp").classList.remove("show"); document.body.classList.remove("kpon");
+    document.querySelectorAll(".kb").forEach(x => x.classList.remove("on")); kbFeld = null;
+  }
+  function kbWert() { if (kbFeld) $("kpV").textContent = kbFeld.value || " "; }
+  function kbTaste(t) {
+    const el = kbFeld; if (!el) return;
+    const hex = el.dataset.kb === "hex";
+    if (t === "⌫") el.value = hex ? fmtHex(clean(el.value).slice(0, -1)) : el.value.slice(0, -1);
+    else if (t === "✕") return kbZu();
+    else if (t === "OK") { kbZu(); if (el.id === "url") $("check").click(); return; }
+    else if (t === "ABC") {  // Ausnahme: Name statt IP (eigene Domain) -> normale Tastatur
+      kbZu(); el.readOnly = false; el.setAttribute("inputmode", "url"); el.classList.remove("kb"); el.focus(); return;
+    } else if (t === "EINF") {
+      const n = navigator.clipboard && navigator.clipboard.readText ? navigator.clipboard.readText() : Promise.reject();
+      n.then(x => { el.value = fmtHex(x); kbWert(); }).catch(() => { kbZu(); el.readOnly = false; el.setAttribute("inputmode", "text"); el.classList.remove("kb"); el.focus(); });
+      return;
+    } else if (KB[el.dataset.kb].ok(t)) el.value = hex ? fmtHex(el.value + t) : (el.value + t).slice(0, 60);
+    if (navigator.vibrate) try { navigator.vibrate(8); } catch {}
+    kbWert();
+  }
+  document.querySelectorAll(".kb").forEach(el => el.addEventListener("click", () => { if (el.classList.contains("kb")) kbZeig(el); }));
+  $("kpK").addEventListener("click", e => { const b = e.target.closest("button"); if (b) kbTaste(b.dataset.k); });
+  document.addEventListener("keydown", e => {  // Hardware-Tastatur / Fernbedienung geht weiterhin
+    if (!kbFeld) return;
+    if (e.key === "Backspace") kbTaste("⌫"); else if (e.key === "Enter") kbTaste("OK"); else if (e.key === "Escape") kbTaste("✕");
+    else if (e.key.length === 1) kbTaste(e.key.toUpperCase() === e.key.toLowerCase() ? e.key : e.key.toUpperCase());
+    else return; e.preventDefault();
+  });
+  $("check").addEventListener("click", kbZu, true);
 </script>
 </body>
 </html>

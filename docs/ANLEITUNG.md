@@ -1827,6 +1827,12 @@ ausgeschaltet.
 | „Setz den Echo Spot auf Alexa zurück“ | gesicherten Stand zurückschreiben (sonst frisches Fire OS) |
 | „Richte Jarvis auf dem Echo Spot neu ein“ | nur App, Startbildschirm, WLAN, Anmeldung (löscht nichts) |
 
+### Nach dem Flashen: nichts mehr am Gerät eintippen
+
+- Der PC trägt beim Flashen alles selbst ein: WLAN des PCs, Server-Adresse + Port, Fingerabdruck und die Anmeldung (Einmal-Link). Mit root direkt, ohne root übernimmt die App die Adresse beim ersten Start. Jarvis prüft danach, ob es geklappt hat.
+- Echo-Images bringen eine fremde Kiosk-App als Geräte-Besitzer mit. Jarvis entfernt sie beim Einrichten (braucht root), Jarvis ist dann das System.
+- Muss doch etwas am Gerät eingegeben werden: Die Einrichtung läuft im Vollbild, auf runden Bildschirmen im Kreis-Layout, mit eigener Jarvis-Tastatur (nur Ziffern, Punkt, Doppelpunkt; beim Fingerabdruck 0–9 und A–F). „ABC“ holt für eigene Domains die normale Tastatur.
+
 ### Andere Echos
 
 Im Fenster oben **„Welcher Echo?“** wählen (am Kabel erkennt Jarvis das Modell selbst). Darunter steht für jedes Modell genau,
