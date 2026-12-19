@@ -186,6 +186,35 @@ cl.post("/update/install", json={"sha": D}, auth=auth)
 check(applied == [D], "PC: unbekannt -> richtiges Update wie früher")
 
 h._latest_version = _lv
+
+# 5) Eigene App je Gerät: Release-Text -> Version + Link je Gerät
+h.IS_PC = False
+body = ("Jarvis-App 2.0.50 · Jarvis-Spot 2.0.47 · Jarvis-R1 2.0.44 · Jarvis-Uhr 2.0.38 (2026-12-20).\n"
+        "<!-- app:" + A + " spot:" + B + " r1:" + C + " uhr:" + D + " -->")
+
+
+class RelClient(FakeClient):
+    async def get(self, url, **k):
+        if url.endswith("/releases/tags/android-app"):
+            return FakeResp(200, {"body": body})
+        return await FakeClient.get(self, url, **k)
+
+
+h.httpx.AsyncClient = RelClient
+h._app_latest.update(v="", t=0.0, etag="", je={})
+j = cl.get("/j/app/latest", params={"have": "2.0.40", "geraet": "spot", "force": 1}, auth=auth).json()
+check(j["version"] == "2.0.47" and j["url"].endswith("/android-app/jarvis-spot.apk") and j["available"], f"Spot bekommt eigene App ({j})")
+j = cl.get("/j/app/latest", params={"have": "2.0.47", "geraet": "spot"}, auth=auth).json()
+check(not j["available"], "Spot aktuell, obwohl die Handy-App neuer ist")
+j = cl.get("/j/app/latest", params={"have": "2.0.44", "geraet": "r1"}, auth=auth).json()
+check(j["version"] == "2.0.44" and j["url"].endswith("/jarvis-r1.apk") and not j["available"], "R1: eigene Version, kein Update")
+j = cl.get("/j/app/latest", params={"have": "2.0.44"}, auth=auth).json()
+check(j["version"] == "2.0.50" and j["url"].endswith("/android-app/jarvis.apk") and j["available"], "ohne Gerät (alte App) = Handy-App")
+check(h._app_geraet("Echo Spot") == "spot" and h._app_geraet("Rabbit") == "r1" and h._app_geraet("quatsch") == "handy", "Gerätenamen")
+body = "Jarvis-App 2.0.38 (Branch main, 2026-12-19). jarvis.apk am Handy öffnen"
+h._app_latest.update(v="", t=0.0, etag="", je={})
+j = cl.get("/j/app/latest", params={"have": "2.0.30", "geraet": "spot", "force": 1}, auth=auth).json()
+check(j["version"] == "2.0.38" and j["url"].endswith("/jarvis.apk"), "alter Release ohne Spot-Zeile: Spot nimmt Handy-App")
 print()
 if fehler:
     print(f"{len(fehler)} FEHLER")

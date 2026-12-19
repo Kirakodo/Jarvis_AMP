@@ -4670,7 +4670,24 @@ async def push_list():
 
 
 APP_APK_URL = f"https://github.com/{REPO}/releases/download/android-app/jarvis.apk"
-_app_latest = {"v": "", "t": 0.0, "etag": ""}
+_app_latest = {"v": "", "t": 0.0, "etag": "", "je": {}}
+# Eigene App je Gerät (Sven 19.12.): Release-Text "Jarvis-App X · Jarvis-Spot Y · Jarvis-R1 Z · Jarvis-Uhr W",
+# Dateien jarvis.apk (Handy), jarvis-spot.apk, jarvis-r1.apk. Fehlt eine Zeile (alter Release), gilt die Handy-App.
+APP_GERAETE = {"handy": ("Jarvis-App", "jarvis.apk"), "spot": ("Jarvis-Spot", "jarvis-spot.apk"), "r1": ("Jarvis-R1", "jarvis-r1.apk")}
+
+
+def _app_geraet(g: str) -> str:
+    g = _re.sub(r"[^a-z0-9]", "", (g or "").lower())
+    return {"echo": "spot", "echospot": "spot", "rook": "spot", "rabbit": "r1", "rabbitr1": "r1"}.get(g, g if g in APP_GERAETE else "handy")
+
+
+def _app_info(geraet: str = "handy") -> tuple[str, str]:
+    """(Version, Download-Link) der App für dieses Gerät."""
+    g = _app_geraet(geraet)
+    je = _app_latest.get("je") or {}
+    if g != "handy" and je.get(g):
+        return je[g], f"https://github.com/{REPO}/releases/download/android-app/{APP_GERAETE[g][1]}"
+    return _app_latest["v"], APP_APK_URL
 APP_CHECK_EVERY = 300  # alle 5 Min auf neue App prüfen (mit ETag: unveränderte Antworten zählen nicht gegen das GitHub-Limit)
 
 
@@ -4691,19 +4708,27 @@ async def _app_latest_version(force: bool = False) -> str:
                 _app_latest["t"] = time.time()
             elif r.status_code == 200:
                 _app_latest["etag"] = r.headers.get("etag", "")
-                m = _re.search(r"Jarvis-App\s+(\d+\.\d+\.\d+)", (r.json() or {}).get("body") or "")
+                body = (r.json() or {}).get("body") or ""
+                m = _re.search(r"Jarvis-App\s+(\d+\.\d+\.\d+)", body)
                 if m:
-                    _app_latest.update(v=m.group(1), t=time.time())
+                    je = {}
+                    for g, (name, _f) in APP_GERAETE.items():
+                        mg = _re.search(rf"{name}\s+(\d+\.\d+\.\d+)", body)
+                        if mg:
+                            je[g] = mg.group(1)
+                    _app_latest.update(v=m.group(1), t=time.time(), je=je)
         except (httpx.HTTPError, ValueError):
             pass
     return _app_latest["v"]
 
 
 @app.get("/j/app/latest")
-async def app_latest(force: int = 0, have: str = ""):
-    """Für die Update-Anzeige in der Android-App: neueste Version + Download-Link."""
-    v = await _app_latest_version(bool(force))
-    return JSONResponse({"version": v, "url": APP_APK_URL, "available": bool(v and have and _ver_tuple(v) > _ver_tuple(have)),
+async def app_latest(force: int = 0, have: str = "", geraet: str = ""):
+    """Für die Update-Anzeige in der Android-App: neueste Version + Download-Link der App für dieses Gerät
+    (geraet = handy, spot oder r1; alte Apps schicken nichts = Handy)."""
+    await _app_latest_version(bool(force))
+    v, url = _app_info(geraet)
+    return JSONResponse({"version": v, "url": url, "geraet": _app_geraet(geraet), "available": bool(v and have and _ver_tuple(v) > _ver_tuple(have)),
                          "notify": _push_kind_on(_secrets_load(), "update")},
                         headers={"Cache-Control": "no-store"})
 

@@ -15,6 +15,15 @@ android {
         versionCode = run
         versionName = jver
     }
+    // Eigene App je Gerät (Sven 19.12.): gleiche Kennung de.devsven.jarvis (Update über die alte App, kein Neuinstallieren),
+    // aber eigene APK + eigene Versionsnummer. Gemeinsamer Code in src/main, nur für ein Gerät in src/<geraet>.
+    // android-app.yml baut eine Variante nur, wenn sich src/main, src/<geraet> oder die Gradle-Dateien geändert haben.
+    flavorDimensions = ["geraet"]
+    productFlavors {
+        handy { dimension = "geraet" }   // jarvis.apk (Handy, Tablet)
+        spot { dimension = "geraet" }    // jarvis-spot.apk (Echo Spot)
+        r1 { dimension = "geraet" }      // jarvis-r1.apk (Rabbit R1)
+    }
     signingConfigs {
         release {
             if (ks) {

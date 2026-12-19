@@ -2349,12 +2349,15 @@ Ein neuer Stand auf GitHub heißt nicht mehr, dass alle Geräte updaten. Jedes G
 | Server (AMP) | `server/`, `extras/`, `jarvis*.json`, `jarvis.kvp` (nicht: `android/`, `client/`, `pi/`, `docs/`, `tests/`, HA-Integration) |
 | PC (Windows) | HUD (`hud_server.py`, `index.html`, `assets/`), `tts_server.py`, `client/*.ps1`, Starter |
 | Knoten / Linux-PC | HUD, `tts_server.py`, `client/*.sh`, `knoten*.py` |
-| App (Handy, Echo Spot, Rabbit R1) | `android/app` (eigenes Release, Text `Jarvis-App X.Y.N`) |
-| Uhr | `android/wear` (`Jarvis-Uhr X.Y.N` im selben Release) |
+| Handy-App (`jarvis.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/handy` |
+| Echo-Spot-App (`jarvis-spot.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/spot` |
+| R1-App (`jarvis-r1.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/r1` |
+| Uhr (`jarvis-uhr.apk`) | `android/wear` |
 | HA-Integration, Pi-Image | wie bisher eigene Workflows |
 
-Echo Spot, R1 und Handy nutzen dieselbe App. Was nur für ein Gerät gilt (Spot-Zifferblatt, R1-Fenster …), kommt vom
-Server und braucht kein App-Update. Ist GitHub nicht erreichbar oder sind es über 300 Dateien, wird wie früher richtig
+Handy, Echo Spot und R1 haben je eine eigene App mit eigener Nummer (Release-Text `Jarvis-App · Jarvis-Spot · Jarvis-R1 ·
+Jarvis-Uhr`). Alle haben dieselbe App-Kennung: ein Spot oder R1 mit der alten Handy-App erkennt sich selbst und holt beim
+nächsten Update seine eigene App, ohne Neuinstallieren. Code nur für ein Gerät gehört nach `android/app/src/<handy|spot|r1>`. Ist GitHub nicht erreichbar oder sind es über 300 Dateien, wird wie früher richtig
 aktualisiert. Im Log steht dann z. B. `2.0.41 betrifft dieses Gerät nicht …, nur Nummer übernommen, kein Neustart`.
 
 ### Update lädt nur Neues
