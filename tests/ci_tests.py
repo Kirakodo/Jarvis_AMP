@@ -58,6 +58,8 @@ TESTS: list[dict] = [
     dict(name="Discord-Musik: Ton-Wächter (kein Ton -> Grund, Ersatzweg, Recht Sprechen)", cmd=[["py", "tests/discord_ton_test.py"]], s=49, optional=True),
     dict(name="Discord-Musik: YouTube ausfallsicher (Cookies, Abgleich, Heimweg über Home Assistant)", cmd=[["py", "tests/youtube_zugang_test.py"]], s=40, optional=True),
     dict(name="AMP-Stop hängt nie (Token-Helfer, Kill von außen)", cmd=[["py", "tests/stop_absicherung_test.py"]], s=2),
+    dict(name="HUD-Wächter (Absturz/Kill/Hängen melden + neu starten, App-Zugang bleibt)", on="linux",
+         cmd=[["bash", "tests/hud_waechter_test.sh"]], s=40),
     dict(name="Visi: Gesicht statt Kreis (eingebaut, Einstellungen, Gefühle an alle Geräte, Sprache, Echo Spot)", cmd=[["py", "tests/visi_test.py"]], s=35),
     dict(name="Minecraft-Netzwerk auf AMP (Proxy, Hub, Spiele-Server, Vorlagen, Sprache, Attrappe)", cmd=[["py", "tests/mc_netzwerk_test.py"]], s=45),
     dict(name="Standort simulieren (Orte, Routen, Tempo, Geräte, Sprache)", cmd=[["py", "tests/standort_sim_test.py"]], s=33),

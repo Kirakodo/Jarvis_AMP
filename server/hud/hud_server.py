@@ -49,6 +49,10 @@ OLLAMA = os.environ.get("JARVIS_OLLAMA", "http://127.0.0.1:11434")
 # PC-Betrieb: Passwort des Server-HUDs, wenn JARVIS_BACKEND auf den Server zeigt
 BACKEND_PASSWORD = os.environ.get("JARVIS_BACKEND_PASSWORD", "")
 
+# Hinweis "on_event is deprecated" fuellt sonst data/logs/hud.log und verdeckt echte Fehler (start.sh zeigt die letzten Zeilen)
+import warnings as _warnings
+_warnings.filterwarnings("ignore", message=r".*on_event is deprecated", category=DeprecationWarning)
+
 app = FastAPI(title="Jarvis HUD", docs_url=None, redoc_url=None)
 
 
@@ -4436,6 +4440,36 @@ def push_app(text: str, title: str = "Jarvis", level: str = "info", url: str = "
     if apps:
         return True, f"An die Jarvis-App gesendet ({len(apps)} Gerät{'e' if len(apps) != 1 else ''})."
     return False, "Keine Jarvis-App verbunden. Die Meldung kommt an, sobald die App wieder online ist (bis 6 Stunden)."
+
+
+# Ausfall des HUDs (App-Zugang) nach dem Wiederanlauf melden: start.sh schreibt data/hud.ausfall
+# (Zeile 1: Zeitpunkt, Zeile 2: Grund), wenn das HUD abstuerzt, gekillt wird oder haengt.
+HUD_AUSFALL_FILE = DATA_DIR / "hud.ausfall"
+
+
+@app.on_event("startup")
+async def _hud_ausfall_melden() -> None:
+    async def run() -> None:
+        await asyncio.sleep(20)
+        try:
+            zeilen = HUD_AUSFALL_FILE.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return
+        HUD_AUSFALL_FILE.unlink(missing_ok=True)
+        try:
+            seit = int(float(zeilen[0]))
+        except (IndexError, ValueError):
+            seit = int(time.time())
+        grund = (zeilen[1] if len(zeilen) > 1 else "").strip() or "unbekannt"
+        dauer = _fmt_dur(max(0, int(time.time()) - seit))
+        text = (f"Der App-Zugang war etwa {dauer} nicht erreichbar ({grund}). Jarvis hat ihn selbst neu gestartet, "
+                "alles läuft wieder. Details: AMP-Konsole bzw. data/logs/hud.log.")
+        print(f"[hud] {text}", flush=True)
+        try:
+            push_app(text, "Jarvis wieder erreichbar", level="warn", kind="system")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[hud] Ausfall-Meldung nicht gesendet: {exc}", flush=True)
+    asyncio.create_task(run())
 
 
 @app.get("/j/push/wait")

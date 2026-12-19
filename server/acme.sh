@@ -73,6 +73,7 @@ acme_renew_loop() {  # alle 12 Stunden pruefen; bei neuem Zertifikat HUD neu sta
     after=$(stat -c %Y "$JARVIS_HUD_CERT" 2>/dev/null)
     if [[ "$before" != "$after" ]]; then
       echo "[Jarvis] Zertifikat erneuert, HUD startet neu"
+      touch "$R/data/hud.neustart"
       kill "$(cat "$R/data/hud.pid" 2>/dev/null)" 2>/dev/null
     fi
   done
