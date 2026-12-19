@@ -1632,7 +1632,7 @@ Systemdateien und Virenschutz. Geht unter Windows, Linux, am Raspberry Pi und in
   (Bildschirm, Helligkeit, Bildwiederholrate, Abstürze, WLAN, Speicher …). Steckt ein Android-Gerät per USB am PC mit Jarvis,
   prüft Jarvis es auch ohne App über adb, viel tiefer: Grafiktreiber-Fehler im Kernel (Flackern), Spannung, Temperaturen, Protokolle.
   Gegen Flackern: **Hardware-Overlays abschalten**, automatische Helligkeit aus, Helligkeit 50 %, Bildwiederholrate fest.
-  Flackert es weiter: **Helligkeit 100 %** (kein PWM-Dimmen), mit Root (LineageOS › Entwickler-Optionen › Root für ADB) **Beleuchtung direkt im Treiber auf Maximum** und **adaptive Hintergrundbeleuchtung (CABC) aus**, oder **Alles gegen Flackern auf einmal**. Hilft nichts davon und flackerte es schon im Amazon-Fastboot-Bild, ist es die Display-Beleuchtung (Hardware).
+  Flackert es weiter: **Helligkeit 100 %** (kein PWM-Dimmen), mit Root (schaltet Jarvis über USB selbst ein) **Beleuchtung direkt im Treiber auf Maximum** und **adaptive Hintergrundbeleuchtung (CABC) aus**, oder **Alles gegen Flackern auf einmal**. Hilft nichts davon und flackerte es schon im Amazon-Fastboot-Bild, ist es die Display-Beleuchtung (Hardware).
   Per Sprache: „Warum flackert der Echo Spot?“, „Prüf den Spot gründlich auf Fehler“.
 - **Einrichtung vom PC:** Im Punkt **Einrichtung vom PC (WLAN, Server)** übernimmt **WLAN vom PC übernehmen** das WLAN des PCs
   (das Passwort geht nur über das USB-Kabel), **Jarvis-App einrichten** installiert die App und trägt Server-Adresse, Port und

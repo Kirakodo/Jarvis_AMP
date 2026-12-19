@@ -3705,9 +3705,15 @@ def _su(serial: str, cmd: str, timeout: float = 30) -> str:
 
 def _bl_daten(serial: str) -> dict:
     d = {"root": "uid=0" in _su(serial, "id")}
-    if not d["root"] and _adb(serial, "root", timeout=20)[0] == 0:   # LineageOS: „Root für ADB“ an
-        time.sleep(2)
-        d["root"] = "uid=0" in _su(serial, "id")
+    if not d["root"]:
+        # Echo-LineageOS-Image: Root für ADB ist ab Werk aus und hat keine Entwickler-Optionen im Menü (Sven 19.12.).
+        # echo_service gibt es frei; sonst Root-für-ADB per Einstellung (LineageOS: persist.sys.root_access 2 = nur ADB).
+        _sh(serial, "echo_service adb root on 2>/dev/null; settings put global development_settings_enabled 1; "
+                    "setprop persist.sys.root_access 2 2>/dev/null", 20)
+        if _adb(serial, "root", timeout=20)[0] == 0:
+            _adb(serial, "wait-for-device", timeout=20)
+            time.sleep(2)
+            d["root"] = "uid=0" in _su(serial, "id")
     out = _sh(serial, "for b in " + " ".join(_BL_ROOTS) + "; do [ -e $b/brightness ] && echo \"BL $b $(cat $b/brightness 2>/dev/null) $(cat $b/max_brightness 2>/dev/null)\"; done")
     d["bl"] = [{"pfad": m[0], "wert": int(m[1]), "max": int(m[2])} for m in re.findall(r"^BL (\S+) (\d+) (\d+)", out, re.M)]
     out = _sh(serial, "for c in " + " ".join(_CABC) + "; do [ -e $c ] && echo \"CABC $c $(cat $c 2>/dev/null)\"; done")
@@ -3812,12 +3818,12 @@ def adb_punkte(d: dict) -> list[dict]:
     if bl:
         fx.append(F("blmax", "Beleuchtung direkt im Treiber auf Maximum (Root)", "gering",
                     f"Schreibt den Höchstwert ({bl[0]['max']}) direkt in die Hintergrundbeleuchtung ({bl[0]['pfad']}). Umgeht die Dimmung von Android ganz.",
-                    "Voll hell. Gilt bis zum nächsten Neustart oder bis die Helligkeit verstellt wird." + ("" if root else " Braucht Root: LineageOS › Entwickler-Optionen › Root für ADB."),
+                    "Voll hell. Gilt bis zum nächsten Neustart oder bis die Helligkeit verstellt wird." + ("" if root else " Root schaltet Jarvis über USB selbst ein (geht das nicht, fehlt es im Image)."),
                     "Neustart oder Helligkeitsregler."))
     if cabc:
         fx.append(F("cabc", "Adaptive Hintergrundbeleuchtung (CABC) aus (Root)", "gering",
                     "Schaltet die inhaltsabhängige Beleuchtung im Display ab. Sie regelt die Helligkeit je Bildinhalt nach und kann dabei pumpen und flackern.",
-                    "Dunkle Bilder brauchen minimal mehr Strom." + ("" if root else " Braucht Root: LineageOS › Entwickler-Optionen › Root für ADB."),
+                    "Dunkle Bilder brauchen minimal mehr Strom." + ("" if root else " Root schaltet Jarvis über USB selbst ein (geht das nicht, fehlt es im Image)."),
                     "Neustart setzt es zurück."))
     fx.append(F("alle", "Alles gegen Flackern auf einmal", "gering",
                 "Overlays aus, automatische Helligkeit aus, Helligkeit 100 %, Bildwiederholrate fest" + (", Beleuchtung direkt auf Maximum" if bl else "")
@@ -3921,7 +3927,7 @@ def adb_fix(serial: str, fid: str) -> dict:
         if not bl["bl"]:
             return {"fehler": "Keine Hintergrundbeleuchtung im Kernel gefunden."}
         if not bl["root"]:
-            return {"fehler": "Braucht Root. Am Spot: Einstellungen › System › Entwickler-Optionen › „Root für ADB“ einschalten, dann nochmal."}
+            return {"fehler": "Root ließ sich über USB nicht einschalten. Bitte Spot neu starten und nochmal; hilft das nicht, kann dieses Image kein Root."}
         b = bl["bl"][0]
         _su(serial, f"echo {b['max']} > {b['pfad']}/brightness")
         neu = _su(serial, f"cat {b['pfad']}/brightness").strip()
@@ -3932,7 +3938,7 @@ def adb_fix(serial: str, fid: str) -> dict:
         if not bl["cabc"]:
             return {"fehler": "Dieses Display hat keinen CABC-Schalter im Kernel."}
         if not bl["root"]:
-            return {"fehler": "Braucht Root. Am Spot: Einstellungen › System › Entwickler-Optionen › „Root für ADB“ einschalten, dann nochmal."}
+            return {"fehler": "Root ließ sich über USB nicht einschalten. Bitte Spot neu starten und nochmal; hilft das nicht, kann dieses Image kein Root."}
         for c in bl["cabc"]:
             _su(serial, f"echo 0 > {c['pfad']}")
         neu = [_su(serial, f"cat {c['pfad']}").strip() for c in bl["cabc"]]
