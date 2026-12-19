@@ -2980,13 +2980,13 @@ def _known_touch(dev: str, force: bool = False, **extra) -> None:
 
 
 @app.get("/j/poll")
-async def poll(request: Request, since: int = 0, wake: int = 0, name: str = "", mode: str = "", art: str = "", ab: int = 0):
+async def poll(request: Request, since: int = 0, wake: int = 0, name: str = "", mode: str = "", art: str = "", ab: int = 0, aud: int = 0):
     dev = _device_id(request)
     old = _devices.get(dev) or {}
     name = _clean_dev_name(name)
     _devices[dev] = {**old, "seen": time.time(), "wake": bool(wake), "name": name[:40], "mode": mode[:10], "art": art[:12],
                      "ip": _client_ip(request), "ua": request.headers.get("user-agent", "")[:200],
-                     "since": old.get("since") or time.time()}
+                     "since": old.get("since") or time.time(), "aud": bool(aud)}
     _known_touch(dev)
     if since <= 0 and not ab:  # ab=1: "since" gilt auch bei 0 (Knoten an einem Server, der noch kein Ereignis hatte)
         r = _q("SELECT MAX(id) AS m FROM events", one=True)
@@ -20742,10 +20742,12 @@ def _pc_media(action: str, steps: int = 0) -> dict:
 
 
 def _pc_volume(percent: float) -> dict:
-    if os.name != "nt":
-        return {"fehler": "Lautstärke geht nur unter Windows"}
-    import ctypes  # noqa: PLC0415
     pct = max(0, min(100, int(percent)))
+    if os.name != "nt" or AUDIO_SCRIPT.is_file():  # genau über Core Audio (sonst Medientasten in 2-%-Schritten)
+        r = _pc_audio("lautstaerke", {"art": "ausgabe", "prozent": pct})
+        if not r.get("fehler") or os.name != "nt":
+            return {"ok": True, "lautstaerke": r.get("lautstaerke", pct)} if not r.get("fehler") else r
+    import ctypes  # noqa: PLC0415
     for _ in range(50):  # ganz leise, dann in 2-%-Schritten hoch
         ctypes.windll.user32.keybd_event(0xAE, 0, 0, 0)
         ctypes.windll.user32.keybd_event(0xAE, 0, 2, 0)
@@ -20753,6 +20755,135 @@ def _pc_volume(percent: float) -> dict:
         ctypes.windll.user32.keybd_event(0xAF, 0, 0, 0)
         ctypes.windll.user32.keybd_event(0xAF, 0, 2, 0)
     return {"ok": True, "lautstaerke": pct}
+
+
+# ---------------- PC: Audio (Ausgabe/Eingabe wählen, Lautstärke, Mikro-Pegel, Balance, Apps) ----------------
+# Sven (19.12.): Tonausgabe, Toneingang, Pegel usw. am PC über Jarvis einstellen (Fenster „Audio“ + Sprache).
+# Windows: assets/jarvis-audio.ps1 (Core Audio per C#) läuft dauerhaft (-Serve), je Zeile ein Auftrag -> schnell genug
+# für die Pegel-Anzeige. Linux-PCs: pactl (PulseAudio/PipeWire). Handy/Echo Spot: Jarvis-App (Brücke api 19, im HUD).
+AUDIO_SCRIPT = HERE / "assets" / "jarvis-audio.ps1"
+_aud = {"p": None, "q": None, "lock": threading.Lock()}
+AUDIO_OPS = ("liste", "standard", "lautstaerke", "stumm", "balance", "app", "pegel", "ducking", "systemsteuerung")
+DUCKING = {0: "Andere Töne stummschalten", 1: "Andere Töne um 80 % senken", 2: "Andere Töne um 50 % senken", 3: "Nichts tun"}
+
+
+def _aud_win(op: str, args: dict, timeout: float = 12.0) -> dict:
+    import queue as _queue  # noqa: PLC0415
+    with _aud["lock"]:
+        p = _aud["p"]
+        if not p or p.poll() is not None:
+            if not AUDIO_SCRIPT.is_file():
+                return {"fehler": "Audio-Helfer fehlt am PC (assets/jarvis-audio.ps1). Bitte Jarvis am PC aktualisieren."}
+            p = _subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(AUDIO_SCRIPT), "-Serve"],
+                                  stdin=_subprocess.PIPE, stdout=_subprocess.PIPE, stderr=_subprocess.DEVNULL, cwd=str(HERE))
+            q = _queue.Queue()
+
+            def _rd(proc=p, qq=q):
+                for raw in iter(proc.stdout.readline, b""):
+                    qq.put(raw)
+                qq.put(None)
+            threading.Thread(target=_rd, daemon=True).start()
+            _aud.update(p=p, q=q)
+            timeout = max(timeout, 40.0)  # erster Start übersetzt den C#-Teil (einige Sekunden)
+        q = _aud["q"]
+        while not q.empty():  # alte, verspätete Antworten verwerfen
+            q.get_nowait()
+        try:
+            p.stdin.write((_json.dumps({"op": op, "args": args}, ensure_ascii=True) + "\n").encode("ascii"))
+            p.stdin.flush()
+            raw = q.get(timeout=timeout)
+        except _queue.Empty:
+            p.kill()
+            _aud["p"] = None
+            return {"fehler": "Der Audio-Helfer am PC hat nicht geantwortet."}
+        except OSError as exc:
+            _aud["p"] = None
+            return {"fehler": f"Audio-Helfer: {exc}"}
+        if raw is None:
+            _aud["p"] = None
+            return {"fehler": "Der Audio-Helfer am PC ist abgestürzt."}
+        try:
+            return _json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            return {"fehler": "Audio-Helfer: ungültige Antwort"}
+
+
+def _pactl(*a: str, timeout: float = 6.0) -> str:
+    import shutil as _sh  # noqa: PLC0415
+    if not _sh.which("pactl"):
+        raise RuntimeError("Audio am Linux-PC braucht pactl (PulseAudio oder PipeWire).")
+    r = _subprocess.run(["pactl", *a], capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout or "pactl-Fehler").strip()[:200])
+    return r.stdout
+
+
+def _aud_linux(op: str, a: dict) -> dict:
+    def vol(o):
+        v = [int(str(c.get("value_percent", "0")).rstrip("%") or 0) for c in (o.get("volume") or {}).values()]
+        return round(sum(v) / len(v)) if v else 0
+
+    def lst(kind):
+        d = _json.loads(_pactl("-f", "json", "list", kind) or "[]")
+        dflt = _pactl("get-default-" + ("sink" if kind == "sinks" else "source")).strip()
+        return [{"id": o.get("name", ""), "name": o.get("description") or o.get("name", ""), "art": "ausgabe" if kind == "sinks" else "eingabe",
+                 "standard": o.get("name") == dflt, "standard_komm": o.get("name") == dflt, "lautstaerke": vol(o), "stumm": bool(o.get("mute")),
+                 "kanaele": len(o.get("volume") or {}), "balance": 0, "pegel": 0}
+                for o in d if not (kind == "sources" and str(o.get("name", "")).endswith(".monitor"))]
+
+    kind = "source" if a.get("art") == "eingabe" else "sink"
+    dev_id = str(a.get("id") or "") or ("@DEFAULT_SOURCE@" if kind == "source" else "@DEFAULT_SINK@")
+    if op == "liste":
+        apps = []
+        for o in _json.loads(_pactl("-f", "json", "list", "sink-inputs") or "[]"):
+            pr = o.get("properties") or {}
+            apps.append({"pid": int(o.get("index", 0)), "name": pr.get("application.name") or pr.get("media.name") or "?", "lautstaerke": vol(o),
+                         "stumm": bool(o.get("mute")), "pegel": 0, "aktiv": not o.get("corked")})
+        return {"ausgabe": lst("sinks"), "eingabe": lst("sources"), "apps": apps, "ducking": None}
+    if op == "standard":
+        is_src = any(x["id"] == a.get("id") for x in lst("sources"))
+        _pactl("set-default-" + ("source" if is_src else "sink"), str(a.get("id")))
+        return {"ok": True}
+    if op == "lautstaerke":
+        v = f"{float(a['delta']):+.0f}%" if a.get("delta") not in (None, "") else f"{max(0, min(100, float(a.get('prozent', 50)))):.0f}%"
+        _pactl(f"set-{kind}-volume", dev_id, v)
+        return {"ok": True}
+    if op == "stumm":
+        an = a.get("an")
+        _pactl(f"set-{kind}-mute", dev_id, "toggle" if an is None else ("1" if an in (True, 1, "1", "an", "true") else "0"))
+        return {"ok": True}
+    if op == "app":
+        hits = [x for x in _aud_linux("liste", {})["apps"] if (a.get("pid") and x["pid"] == int(a["pid"])) or
+                (a.get("name") and str(a["name"]).lower() in x["name"].lower())]
+        if not hits:
+            return {"fehler": f"Kein Programm mit Ton gefunden: {a.get('name') or a.get('pid')}"}
+        for x in hits:
+            if a.get("prozent") not in (None, "") or a.get("delta") not in (None, ""):
+                v = f"{float(a['delta']):+.0f}%" if a.get("delta") not in (None, "") else f"{float(a['prozent']):.0f}%"
+                _pactl("set-sink-input-volume", str(x["pid"]), v)
+            if a.get("stumm") is not None:
+                _pactl("set-sink-input-mute", str(x["pid"]), "1" if a["stumm"] in (True, 1, "1", "an", "true") else "0")
+        return {"ok": True, "apps": hits}
+    if op == "pegel":
+        return {"ausgabe": 0, "eingabe": 0}
+    return {"fehler": "Das geht am Linux-PC nicht (nur Windows): " + op}
+
+
+def _pc_audio(op: str, a: dict) -> dict:
+    op = str(op or "liste")
+    if op not in AUDIO_OPS:
+        return {"fehler": f"Unbekannte Audio-Aktion „{op}“ ({', '.join(AUDIO_OPS)})"}
+    args = {k: v for k, v in (a or {}).items() if k != "op"}
+    if os.name == "nt":
+        r = _aud_win(op, args)
+    else:
+        try:
+            r = _aud_linux(op, args)
+        except Exception as exc:  # noqa: BLE001
+            r = {"fehler": str(exc)[:300]}
+    if isinstance(r, dict) and op == "liste" and not r.get("fehler"):
+        r["system"] = "windows" if os.name == "nt" else "linux"
+    return r if isinstance(r, dict) else {"fehler": "keine Antwort"}
 
 
 # ---------------- PC: Musik im FXChainPlayer ----------------
@@ -20997,6 +21128,8 @@ def _pc_do(action: str, a: dict) -> dict:
         return _pc_media(str(a.get("aktion", "")), int(a.get("schritte") or 0))
     if action == "volume":
         return _pc_volume(float(a.get("prozent", 30)))
+    if action == "audio":
+        return _pc_audio(str(a.get("op", "liste")), a)
     if action == "music":
         return _pc_music(str(a.get("suche", "")), str(a.get("dienst", "spotify")), str(a.get("qualitaet", "beste")))
     if action == "scripts":
@@ -23177,6 +23310,278 @@ _pc_tool("pc_status", "CPU, RAM, Akku und größte Programme am PC", {}, "lesen"
 _pc_tool("pc_sperren", "PC sperren (Anmeldebildschirm)", {}, "normal", "lock")
 
 
+# ---------------- Audio-Ziele: PCs (Windows/Linux) und Jarvis-App-Geräte (Handy, Echo Spot) ----------------
+def _audio_targets(dev: str = "") -> list[dict]:
+    """Geräte, deren Ton Jarvis gerade einstellen kann: PCs mit offenem HUD und die Jarvis-App ab api 19 (aud=1)."""
+    now, out = time.time(), []
+    for k, v in sorted(_devices.items(), key=lambda kv: -kv[1].get("seen", 0)):
+        if now - v.get("seen", 0) >= 20:
+            continue
+        if v.get("mode") == "pc" and v.get("art") != "knoten":
+            out.append({"id": k, "name": _dev_name(k), "art": "pc", "selbst": k == dev})
+        elif v.get("aud"):
+            out.append({"id": k, "name": _dev_name(k), "art": "app", "selbst": k == dev})
+    return out
+
+
+def _audio_pick(dev: str, geraet: str = "") -> dict | None:
+    ts = _audio_targets(dev)
+    if not ts:
+        return None
+    g = _pc_norm(geraet or "")
+    if g:
+        if g in ("pc", "computer", "rechner", "laptop", "am pc"):
+            pcs = [t for t in ts if t["art"] == "pc"]
+            return next((t for t in pcs if t["selbst"]), pcs[0] if pcs else None)
+        if g in ("hier", "dieses gerat", "dieses geraet", "selbst"):
+            return next((t for t in ts if t["selbst"]), None)
+        for t in ts:
+            if g == t["id"] or g in _pc_norm(t["name"]) or _pc_norm(t["name"]) in g:
+                return t
+        if "spot" in g or "handy" in g or "app" in g:
+            return next((t for t in ts if t["art"] == "app"), None)
+        return None
+    own = next((t for t in ts if t["selbst"]), None)
+    if own:
+        return own
+    pc = _pc_target(dev)
+    return next((t for t in ts if t["id"] == pc), ts[0])
+
+
+async def audio_call(dev: str, op: str, args: dict | None = None, geraet: str = "", timeout: float = 25.0) -> dict:
+    t = _audio_pick(dev, geraet)
+    if not t:
+        return {"fehler": f"„{geraet}“ ist gerade nicht mit Jarvis verbunden." if geraet else
+                "Kein Gerät für Ton erreichbar: am PC das Jarvis-HUD öffnen oder am Handy/Echo Spot die Jarvis-App."}
+    try:
+        r = await pc_call(dev, "audio", {"op": op, **(args or {})}, timeout=timeout if op != "liste" else max(timeout, 45.0), target=t["id"])
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    if isinstance(r, dict):
+        r.setdefault("geraet", t["name"])
+        r.setdefault("geraet_id", t["id"])
+    return r if isinstance(r, dict) else {"fehler": "keine Antwort"}
+
+
+def _aud_find(items: list, name: str) -> dict | None:
+    n = _pc_norm(name or "")
+    if not n or not items:
+        return None
+    for it in items:
+        if n == _pc_norm(it.get("name", "")):
+            return it
+    hits = [it for it in items if n in _pc_norm(it.get("name", ""))]
+    if hits:
+        return hits[0]
+    syn = {"kopfhorer": ("kopfh", "headphone", "headset", "airpods", "buds", "earphone"), "lautsprecher": ("lautspr", "speaker", "boxen"),
+           "headset": ("headset", "kopfh"), "bildschirm": ("monitor", "display", "hdmi", "displayport", "nvidia", "amd high definition"),
+           "monitor": ("monitor", "display", "hdmi", "nvidia", "amd high definition"),
+           "bluetooth": ("bluetooth", "bt", "hands-free", "freisprech"), "usb": ("usb",), "webcam": ("webcam", "kamera", "camera", "cam")}
+    for key, words in syn.items():
+        if key in n or n in key:
+            for it in items:
+                if any(w in _pc_norm(it.get("name", "")) for w in words):
+                    return it
+    import difflib  # noqa: PLC0415
+    best = difflib.get_close_matches(n, [_pc_norm(it.get("name", "")) for it in items], n=1, cutoff=0.5)
+    return next((it for it in items if _pc_norm(it.get("name", "")) == best[0]), None) if best else None
+
+
+@app.get("/j/audio/ziele")
+async def audio_ziele(request: Request):
+    return JSONResponse({"ziele": _audio_targets(_device_id(request)), "ducking": DUCKING})
+
+
+@app.post("/j/audio")
+async def audio_api(request: Request):
+    """Fenster „Audio“ von einem anderen Gerät aus: Auftrag an das gewählte Gerät (PC oder Jarvis-App) weiterreichen."""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    dev = _device_id(request)
+    op = str(d.get("op") or "liste")
+    args = d.get("args") if isinstance(d.get("args"), dict) else {}
+    ziel = str(d.get("ziel") or "")
+    ts = _audio_targets(dev)
+    t = next((x for x in ts if x["id"] == ziel), None) if ziel else _audio_pick(dev)
+    if not t:
+        return JSONResponse({"fehler": "Dieses Gerät ist gerade nicht mit Jarvis verbunden." if ziel else "Kein Gerät für Ton erreichbar.", "ziele": ts})
+    return JSONResponse(await audio_call(dev, op, args, geraet=t["id"], timeout=8.0 if op == "pegel" else 25.0))
+
+
+# ---------------- Werkzeuge: Audio ----------------
+def _aud_an(v) -> bool | None:
+    s = _pc_norm(str(v if v is not None else ""))
+    if s in ("", "umschalten", "toggle", "wechseln"):
+        return None
+    return s in ("an", "ein", "ja", "1", "true", "stumm", "aus und stumm")
+
+
+def _aud_art(v) -> str:
+    s = _pc_norm(str(v or ""))
+    return "eingabe" if any(w in s for w in ("eingabe", "eingang", "mikro", "aufnahme", "input")) else "ausgabe"
+
+
+async def _aud_resolve(dev: str, a: dict, art: str) -> tuple[dict | None, str, dict | None]:
+    """Gerätename -> Audio-Gerät des Ziels. Rückgabe (Gerät, Fehler, ganze Liste)."""
+    lst = await audio_call(dev, "liste", {}, a.get("geraet", ""))
+    if lst.get("fehler"):
+        return None, lst["fehler"], None
+    items = lst.get(art) or []
+    if not a.get("name"):
+        return next((x for x in items if x.get("standard")), None), "", lst
+    hit = _aud_find(items, str(a["name"]))
+    if not hit:
+        names = ", ".join(x.get("name", "") for x in items) or "keine"
+        return None, f"„{a['name']}“ nicht gefunden. {'Ausgaben' if art == 'ausgabe' else 'Eingänge'} auf {lst.get('geraet')}: {names}.", lst
+    return hit, "", lst
+
+
+_AUD_GER = ("geraet", ("text", False, "welches Jarvis-Gerät: leer = dieses Gerät bzw. der PC, sonst 'pc', 'Echo Spot', 'Handy' …"))
+
+
+@_tool("audio_status", "Ton-Übersicht eines Geräts: Tonausgaben (Lautsprecher, Kopfhörer …) und Toneingänge (Mikrofone) mit Lautstärke, "
+                       "stumm, Standard; Programme mit Ton; am Handy/Echo Spot die Lautstärken (Medien, Wecker, Klingeln …)",
+       dict([_AUD_GER]), "lesen", "server", group="Audio")
+async def _t_audio_status(a, ctx):
+    r = await audio_call(ctx.get("dev", "?"), "liste", {}, a.get("geraet", ""))
+    if r.get("fehler"):
+        return r
+    if "ausgabe" in r:
+        def zeile(x):
+            return f"{x.get('name')}: {x.get('lautstaerke')} %{' stumm' if x.get('stumm') else ''}{' (Standard)' if x.get('standard') else ''}"
+        return {"geraet": r.get("geraet"), "ausgaben": [zeile(x) for x in r.get("ausgabe", [])], "eingaenge": [zeile(x) for x in r.get("eingabe", [])],
+                "programme": [f"{x.get('name')}: {x.get('lautstaerke')} %{' stumm' if x.get('stumm') else ''}" for x in r.get("apps", [])],
+                "andere_toene_bei_anrufen": DUCKING.get(r.get("ducking")) if r.get("ducking") is not None else None}
+    return r
+
+
+@_tool("audio_ausgabe", "Tonausgabe wechseln: Standard-Lautsprecher/Kopfhörer/Headset/Monitor eines Geräts festlegen (Name oder Teil davon)",
+       dict([("name", ("text", True, "z. B. Kopfhörer, Lautsprecher, Headset, Monitor oder der genaue Gerätename")), _AUD_GER]), "normal", "server", group="Audio")
+async def _t_audio_ausgabe(a, ctx):
+    return await _aud_set_default(a, ctx, "ausgabe")
+
+
+@_tool("audio_eingabe", "Toneingang wechseln: Standard-Mikrofon eines Geräts festlegen (Name oder Teil davon)",
+       dict([("name", ("text", True, "z. B. Headset, Webcam, USB-Mikrofon oder der genaue Name")), _AUD_GER]), "normal", "server", group="Audio")
+async def _t_audio_eingabe(a, ctx):
+    return await _aud_set_default(a, ctx, "eingabe")
+
+
+async def _aud_set_default(a, ctx, art):
+    dev = ctx.get("dev", "?")
+    hit, err, lst = await _aud_resolve(dev, a, art)
+    if err:
+        return {"fehler": err}
+    if lst.get("system") is None and "ausgabe" not in lst:
+        return {"fehler": "Am Handy/Echo Spot wählt Android den Ausgang selbst (z. B. Bluetooth-Kopfhörer verbinden)."}
+    r = await audio_call(dev, "standard", {"id": hit["id"], "komm": True}, a.get("geraet", ""))
+    if r.get("fehler"):
+        return r
+    return {"ok": True, "meldung": f"{'Tonausgabe' if art == 'ausgabe' else 'Mikrofon'} auf {lst.get('geraet')}: {hit['name']}."}
+
+
+@_tool("audio_lautstaerke", "Lautstärke einer Tonausgabe oder Pegel eines Mikrofons setzen (prozent) oder ändern (delta, z. B. +10/-10). "
+                           "art: ausgabe (Standard) oder eingabe (Mikrofon-Pegel). Am Handy/Echo Spot: art = medien, wecker, klingeln, anruf, benachrichtigung, system",
+       dict([("prozent", ("zahl", False, "0-100")), ("delta", ("zahl", False, "+/- Prozentpunkte")), ("art", ("text", False, "ausgabe | eingabe | medien …")),
+             ("name", ("text", False, "bestimmtes Gerät, leer = Standard")), _AUD_GER]), "normal", "server", group="Audio")
+async def _t_audio_lautstaerke(a, ctx):
+    dev = ctx.get("dev", "?")
+    if a.get("prozent") is None and a.get("delta") is None:
+        return {"fehler": "prozent oder delta angeben"}
+    t = _audio_pick(dev, a.get("geraet", ""))
+    if t and t["art"] == "app":
+        art = _pc_norm(a.get("art") or "medien")
+        art = "eingabe" if _aud_art(art) == "eingabe" else ("medien" if art in ("ausgabe", "") else art)
+        r = await audio_call(dev, "lautstaerke", {"art": art, "prozent": a.get("prozent"), "delta": a.get("delta")}, t["id"])
+        if not r.get("fehler"):
+            r.setdefault("meldung", f"Lautstärke {art} auf {t['name']}: {r.get('lautstaerke', a.get('prozent'))} %.")
+        return r
+    art = _aud_art(a.get("art"))
+    args = {"art": art}
+    if a.get("name"):
+        hit, err, _l = await _aud_resolve(dev, a, art)
+        if err:
+            return {"fehler": err}
+        args["id"] = hit["id"]
+    if a.get("delta") is not None:
+        args["delta"] = a["delta"]
+    else:
+        args["prozent"] = a["prozent"]
+    r = await audio_call(dev, "lautstaerke", args, a.get("geraet", ""))
+    if r.get("fehler"):
+        return r
+    return {"ok": True, "meldung": f"{'Mikrofon-Pegel' if art == 'eingabe' else 'Lautstärke'} {r.get('lautstaerke', a.get('prozent'))} %."}
+
+
+@_tool("audio_stumm", "Tonausgabe oder Mikrofon eines Geräts stumm schalten / wieder an. an: an (stumm), aus (wieder Ton), leer = umschalten",
+       dict([("art", ("text", False, "ausgabe oder eingabe (Mikrofon)")), ("an", ("text", False, "an | aus | umschalten")),
+             ("name", ("text", False, "bestimmtes Gerät")), _AUD_GER]), "normal", "server", group="Audio")
+async def _t_audio_stumm(a, ctx):
+    dev = ctx.get("dev", "?")
+    art = _aud_art(a.get("art"))
+    args = {"art": art, "an": _aud_an(a.get("an"))}
+    if a.get("name"):
+        hit, err, _l = await _aud_resolve(dev, a, art)
+        if err:
+            return {"fehler": err}
+        args["id"] = hit["id"]
+    r = await audio_call(dev, "stumm", args, a.get("geraet", ""))
+    if r.get("fehler"):
+        return r
+    st = r.get("stumm")
+    return {"ok": True, "meldung": f"{'Mikrofon' if art == 'eingabe' else 'Ton'} {'stumm' if st else 'wieder an' if st is False else 'umgeschaltet'}."}
+
+
+@_tool("audio_app", "Lautstärke eines Programms am PC (Lautstärkemixer): z. B. Spotify leiser, Discord stumm. prozent/delta/stumm",
+       dict([("name", ("text", True, "Programm, z. B. Spotify, Discord, Chrome")), ("prozent", ("zahl", False, "0-100")), ("delta", ("zahl", False, "+/-")),
+             ("stumm", ("text", False, "an | aus")), _AUD_GER]), "normal", "server", group="Audio")
+async def _t_audio_app(a, ctx):
+    args = {"name": a["name"]}
+    for k in ("prozent", "delta"):
+        if a.get(k) is not None:
+            args[k] = a[k]
+    if a.get("stumm"):
+        args["stumm"] = bool(_aud_an(a["stumm"]))
+    r = await audio_call(ctx.get("dev", "?"), "app", args, a.get("geraet", ""))
+    if r.get("fehler"):
+        return r
+    x = (r.get("apps") or [{}])[0]
+    return {"ok": True, "meldung": f"{x.get('name', a['name'])}: {x.get('lautstaerke')} %{', stumm' if x.get('stumm') else ''}."}
+
+
+@_tool("audio_balance", "Balance links/rechts einer Tonausgabe am PC (-100 = nur links, 0 = Mitte, 100 = nur rechts)",
+       dict([("wert", ("ganz", True, "-100 … 100")), ("name", ("text", False, "bestimmtes Gerät")), _AUD_GER]), "normal", "server", group="Audio")
+async def _t_audio_balance(a, ctx):
+    dev = ctx.get("dev", "?")
+    args = {"art": "ausgabe", "wert": int(a["wert"])}
+    if a.get("name"):
+        hit, err, _l = await _aud_resolve(dev, a, "ausgabe")
+        if err:
+            return {"fehler": err}
+        args["id"] = hit["id"]
+    r = await audio_call(dev, "balance", args, a.get("geraet", ""))
+    return r if r.get("fehler") else {"ok": True, "meldung": f"Balance {r.get('balance')}."}
+
+
+@_tool("audio_ducking", "Windows: was mit anderen Tönen passiert, wenn am PC telefoniert wird (0 stumm, 1 um 80 % senken, 2 um 50 % senken, 3 nichts tun)",
+       dict([("wert", ("ganz", True, "0-3")), _AUD_GER]), "normal", "server", group="Audio")
+async def _t_audio_ducking(a, ctx):
+    r = await audio_call(ctx.get("dev", "?"), "ducking", {"wert": int(a["wert"])}, a.get("geraet", ""))
+    return r if r.get("fehler") else {"ok": True, "meldung": DUCKING.get(r.get("ducking"), "gespeichert") + "."}
+
+
+@_tool("audio_fenster", "Das Fenster „Audio“ öffnen (Tonausgabe, Toneingang, Lautstärken, Pegel, Programme, Jarvis-Ton)",
+       dict([_AUD_GER]), "lesen", "server", group="Audio")
+async def _t_audio_fenster(a, ctx):
+    t = _audio_pick(ctx.get("dev", "?"), a.get("geraet", ""))
+    return {"meldung": "Ich öffne das Fenster Audio.", "_client": {"audio": {"open": True, "ziel": t["id"] if t else ""}}}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "audio")
+
+
 @_tool("pc_bildschirm", "Bildschirm am PC erfassen und beschreiben oder zusammenfassen; frage = worauf achten",
        {"frage": ("text", False, "")}, "normal", "pc", group="PC")
 async def _t_screen(a, ctx):
@@ -24362,6 +24767,70 @@ async def _as_intent(text: str, low: str, dev: str) -> dict | None:
     return None
 
 
+# ---------------- Sprachbefehle: Audio (ohne KI, schnell) ----------------
+_AUD_ARTW = (r"(ton(?:ausgabe)?|audio(?:ausgabe)?|ausgabe|sound(?:ausgabe)?|wiedergabe|lautsprecher|"
+             r"toneingang|tonaufnahme|eingang|eingabe|aufnahme|mikrofon|mikro)")
+_AUD_GERW = r"(?:\s+(?:am|vom|des|beim|auf dem)\s+(pc|computer|rechner|echo[ -]?spot|spot|handy))?"
+_R_AUD_SET = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:stell\w*|schalt\w*|wechsl\w*|wechsel\w*|setz\w*|nimm|nutz\w*|benutz\w*|mach\w*)\s+(?:die\s+|den\s+|das\s+)?"
+                         + _AUD_ARTW + _AUD_GERW + r"\s+(?:auf|zu|um auf)\s+(?:die\s+|den\s+|das\s+|mein(?:e|en)?\s+)?(.+?)(?:\s+um)?[\s.!]*$", _re.I)
+_R_AUD_MICPCT = _re.compile(r"\b(?:mikrofon|mikro|toneingang|aufnahme)(?:-?pegel|-?lautstärke|-?empfindlichkeit)?\b" + _AUD_GERW + r".*?\b(\d{1,3})\s*(?:%|prozent)", _re.I)
+_R_AUD_MICMUTE = _re.compile(r"\b(?:mikrofon|mikro|toneingang)\b" + _AUD_GERW + r".*?\b(stumm(?:schalten)?|lautlos|wieder an|nicht mehr stumm|stummschaltung aufheben)\b", _re.I)
+_R_AUD_OPEN = _re.compile(r"\b(?:öffne|zeig\w*|mach\w*)\b.*\b(?:audio(?:-?einstellungen|-?fenster)?|ton-?einstellungen|sound-?einstellungen|lautstärkemixer|"
+                          r"lautstärke-?mixer|tonausgabe und toneingang)\b(?:\s+auf)?[\s.!]*$", _re.I)
+_R_AUD_APP = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:stell\w*|setz\w*|mach\w*|schalt\w*)\s+(?:die\s+lautstärke\s+(?:von|vom|der|des)\s+)?(?:den\s+|die\s+|das\s+)?(.+?)"
+                         r"(?:\s+am pc)?\s+(?:auf\s+(\d{1,3})\s*(?:%|prozent)|(leiser|lauter|stumm|wieder laut|wieder an))[\s.!]*$", _re.I)
+_AUD_NOT_APP = _re.compile(r"\b(lautstärke|ton|pc|computer|mikro\w*|eingang|ausgabe|licht\w*|lampe\w*|heizung|thermostat|rollo\w*|jalousie\w*|helligkeit|"
+                           r"musik|spotify-?lautstärke|fernseher|tv|dich|jarvis|alles|alle)\b", _re.I)
+
+
+async def _audio_intent(text: str, low: str, dev: str) -> dict | None:
+    if not _audio_targets(dev):
+        return None
+    if _R_AUD_OPEN.search(low):
+        t = _audio_pick(dev, "")
+        return {"handled": True, "say": "Ich öffne das Fenster Audio.", "audio": {"open": True, "ziel": t["id"] if t else ""}}
+    m = _R_AUD_SET.match(text)
+    if m:
+        art = _aud_art(m.group(1))
+        ger, ziel = (m.group(2) or ""), m.group(3).strip()
+        pm = _re.match(r"^(\d{1,3})\s*(?:%|prozent)$", ziel, _re.I)
+        if pm:
+            return await _tool_say(dev, "audio_lautstaerke", {"art": art, "prozent": float(pm.group(1)), "geraet": ger}, "{meldung}")
+        if _re.match(r"^(stumm|lautlos|aus)$", ziel, _re.I):
+            return await _tool_say(dev, "audio_stumm", {"art": art, "an": "an", "geraet": ger}, "{meldung}")
+        return await _tool_say(dev, "audio_ausgabe" if art == "ausgabe" else "audio_eingabe", {"name": ziel, "geraet": ger}, "{meldung}")
+    m = _R_AUD_MICPCT.search(text)
+    if m:
+        return await _tool_say(dev, "audio_lautstaerke", {"art": "eingabe", "prozent": float(m.group(2)), "geraet": m.group(1) or ""}, "{meldung}")
+    m = _R_AUD_MICMUTE.search(text)
+    if m:
+        an = "an" if _re.match(r"stumm|lautlos", m.group(2), _re.I) and "nicht" not in m.group(2).lower() else "aus"
+        return await _tool_say(dev, "audio_stumm", {"art": "eingabe", "an": an, "geraet": m.group(1) or ""}, "{meldung}")
+    m = _R_AUD_APP.match(text)
+    if m and not _AUD_NOT_APP.search(m.group(1)) and len(m.group(1)) <= 40:
+        name = m.group(1).strip()
+        t = _audio_pick(dev, "pc")
+        if not t:
+            return None
+        lst = await audio_call(dev, "liste", {}, t["id"])
+        hit = _aud_find(lst.get("apps") or [], name) if not lst.get("fehler") else None
+        if not hit:
+            return None  # kein Programm mit Ton -> andere Befehle/KI
+        a = {"name": hit["name"], "geraet": t["id"]}
+        w = (m.group(3) or "").lower()
+        if m.group(2):
+            a["prozent"] = float(m.group(2))
+        elif w == "lauter":
+            a["delta"] = 15
+        elif w == "leiser":
+            a["delta"] = -15
+        else:
+            a["stumm"] = "an" if w == "stumm" else "aus"
+        return await _tool_say(dev, "audio_app", a, "{meldung}")
+    return None
+
+
+
 async def _pc_intent(text: str, low: str, dev: str) -> dict | None:
     """Nach allen anderen Befehlen: PC-Steuerung (nur wenn ein PC mit Jarvis online ist)."""
     if not _pc_target(dev):
@@ -24454,6 +24923,12 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Personen, Routinen
     r = await _as_prev_phase2(text, dev)
     if r or PREFS_UPSTREAM or _listen_active(dev):
         return r
+    try:
+        r = await _audio_intent(text, low, dev)
+        if r:
+            return r
+    except Exception as exc:  # noqa: BLE001
+        print(f"Sprachbefehl (Audio): {exc}", flush=True)
     try:
         return await _pc_intent(text, low, dev)
     except Exception as exc:  # noqa: BLE001
@@ -67442,6 +67917,9 @@ TOOL_BEREICHE = [
     ("pc", "PC-Steuerung", ("pc_",), ("pc", "computer", "rechner", "laptop", "browser", "programm", "lautstärke", "lauter", "leiser",
                                     "medien", "skript", "sperr", "bildschirm", "öffne", "starte", "schließ", "beende"),
      "Den PC steuern: Programme öffnen/schließen, Links, Medien, Lautstärke, Musik, Skripte, Status, sperren, Bildschirm, Browserverlauf"),
+    ("audio", "Audio & Ton", ("audio_",), ("audio", "ton", "sound", "lautsprecher", "kopfhörer", "kopfhoerer", "headset", "mikrofon", "mikro",
+                                         "eingang", "ausgabe", "pegel", "balance", "lautstärke", "lauter", "leiser", "stumm", "boxen", "mixer"),
+     "Ton an PC, Handy und Echo Spot: Tonausgabe/Toneingang wählen, Lautstärke, Mikrofon-Pegel, stumm, Balance, Programme, Fenster Audio"),
     ("onedrive", "OneDrive", ("onedrive",), ("onedrive", "one drive", "cloud", "datei", "ordner"),
      "OneDrive: Stand, abgleichen, Dateien suchen, Datei einlesen und lernen"),
     ("jgeraete", "Jarvis-Geräte", ("geraete", "geraet_werte", "geraet_umbenennen"), ("gerät", "geraet", "handy", "akku", "online", "verbunden",

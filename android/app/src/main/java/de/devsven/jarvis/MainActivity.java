@@ -856,7 +856,11 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 18; }
+        @JavascriptInterface public int api() { return 19; }
+
+        /** api 19: Ton fürs Fenster „Audio“ (Lautstärken je Art, stumm, Mikrofon stumm, Ein-/Ausgänge). */
+        @JavascriptInterface public String audioState() { return AudioCtl.state(MainActivity.this); }
+        @JavascriptInterface public String setAudio(String json) { return AudioCtl.set(MainActivity.this, json); }
 
         /** api 18: Tasten (Lauter/Leiser/Mute) ans HUD geben (Echo Spot) oder wieder normal an Android. */
         @JavascriptInterface public void keys(boolean on) { keysToHud = on; }

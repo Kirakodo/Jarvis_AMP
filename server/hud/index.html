@@ -231,6 +231,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   body.mobile.typing .qc { display: none; }
   /* Sven 17.12.: Handy-Startansicht ohne Unterhaltung. Nur Kreis + schwebende Ton-Knöpfe; Chat per langem Druck aufs Mikro */
   .qc-float { display: none; }
+  .qc.qc-core { display: none; }  /* Sven 19.12.: am PC unter dem Kreis (Modul AUD macht sie sichtbar) */
   body.mobile:not(.chatonly):not(.m-tiles) [data-panel="chat"] { display: none !important; }
   body.mobile:not(.chatonly):not(.m-tiles) [data-panel="core"] { flex: 1 1 auto !important; justify-content: center; padding-bottom: 150px; }
   body.mobile:not(.chatonly):not(.m-tiles) .core { width: min(46vh, 84vw) !important; height: min(46vh, 84vw) !important; }
@@ -1982,6 +1983,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <symbol id="i-leave" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
   <symbol id="i-ear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
   <symbol id="i-kbd" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+  <symbol id="i-eq" viewBox="0 0 24 24"><path d="M4 21v-6M4 11V3M12 21v-9M12 8V3M20 21v-4M20 13V3M1 15h6M9 8h6M17 17h6"/></symbol>
   <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
   <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></symbol>
   <symbol id="i-mic-chat" viewBox="0 0 24 24"><rect x="4.5" y="3" width="6" height="10.5" rx="3"/><path d="M2 10.5a5.5 5.5 0 0 0 11 0M7.5 16v4M4.5 20h6"/><path d="M14.5 6.5h6a1.5 1.5 0 0 1 1.5 1.5v4.5a1.5 1.5 0 0 1-1.5 1.5H19l-2.2 2.2V14h-2.3"/><path d="M16.5 9.5h3.5M16.5 11.5h2"/></symbol>
@@ -2088,7 +2090,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 <div class="ticker" id="ticker" hidden><span class="tk-label">NEWS</span><div class="tk-run" id="tk-run"></div></div>
 
 <button class="m-mic" id="m-mic" data-act="mic" title="Tippen: sprechen (nochmal tippen: senden). Lange drücken: Chat öffnen"><svg class="i"><use href="#i-mic-chat"/></svg><svg class="m-mic-ring" viewBox="0 0 76 76"><circle cx="38" cy="38" r="35"/></svg></button>
-<div class="qc qc-float" id="qc-float"><button class="qc-btn" data-act="voice" data-qc="voice" title="Stumm"><svg class="i"><use href="#i-speaker"/></svg></button><button class="qc-btn" data-act="qc-wake" data-qc="wake" title="Wachwort an/aus"><svg class="i"><use href="#i-ear-off"/></svg></button><button class="qc-btn" data-act="qc-sfx" data-qc="sfx" title="Töne an/aus"><svg class="i"><use href="#i-bell"/></svg></button><button class="qc-btn" data-act="listen" data-qc="listen" title="Zuhör-Modus"><svg class="i"><use href="#i-note"/></svg></button></div>
+<div class="qc qc-float" id="qc-float"><button class="qc-btn" data-act="voice" data-qc="voice" title="Stumm"><svg class="i"><use href="#i-speaker"/></svg></button><button class="qc-btn" data-act="qc-wake" data-qc="wake" title="Wachwort an/aus"><svg class="i"><use href="#i-ear-off"/></svg></button><button class="qc-btn" data-act="qc-sfx" data-qc="sfx" title="Töne an/aus"><svg class="i"><use href="#i-bell"/></svg></button><button class="qc-btn" data-act="listen" data-qc="listen" title="Zuhör-Modus"><svg class="i"><use href="#i-note"/></svg></button><button class="qc-btn" data-act="aud-open" data-qc="audio" title="Audio: Tonausgabe, Mikrofon, Lautstärken. Sprachbefehl: „Öffne die Audio-Einstellungen“"><svg class="i"><use href="#i-eq"/></svg></button></div>
 
 <!-- ======= Handy: untere Leiste und Menü "Mehr" ======= -->
 <button id="m-back" hidden onclick="sessionStorage.removeItem('jarvis.pcview');settings.mobile='auto';saveSettings();applyMobile()">📱 Handy-Ansicht</button>
@@ -2383,6 +2385,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       </div>
       <span class="chip core-status" id="core-status"><span class="dot"></span><span id="core-status-text">Bereit</span></span>
       <button class="small-btn" id="wt-false" data-act="wt-false" hidden title="Jarvis hat sich verhört: daraus lernen">Das war kein Jarvis</button>
+      <div class="qc qc-core" id="qc-core"><button class="qc-btn" data-act="voice" data-qc="voice" title="Stumm: Jarvis spricht nicht mehr (Vorlesen an/aus). Sprachbefehl: „Sei stumm“ / „Sprich wieder“"><svg class="i"><use href="#i-speaker"/></svg></button><button class="qc-btn" data-act="qc-wake" data-qc="wake" title="Wachwort an/aus: Jarvis hört dauerhaft auf „Jarvis“ oder gar nicht mehr. Sprachbefehl: „Hör nicht mehr zu“"><svg class="i"><use href="#i-ear-off"/></svg></button><button class="qc-btn" data-act="qc-sfx" data-qc="sfx" title="Töne an/aus (Soundeffekte). Sprachbefehl: „Töne aus“"><svg class="i"><use href="#i-bell"/></svg></button><button class="qc-btn" data-act="listen" data-qc="listen" title="Zuhör-Modus: nur mitschreiben, beim Beenden Notizen oder Aufgaben. Sprachbefehl: „Hör nur zu“"><svg class="i"><use href="#i-note"/></svg></button><button class="qc-btn" data-act="aud-open" data-qc="audio" title="Audio: Tonausgabe, Mikrofon, Lautstärken. Sprachbefehl: „Öffne die Audio-Einstellungen“"><svg class="i"><use href="#i-eq"/></svg></button></div>
       <div class="core-controls">
         <button class="round-btn" data-act="wake" id="btn-wake" title="Wachwort „Jarvis“ an/aus"><svg class="i"><use href="#i-ear"/></svg></button>
         <button class="round-btn" data-act="mic" id="btn-mic" title="Einmal sprechen (Strg+Leertaste)"><svg class="i"><use href="#i-mic"/></svg></button>
@@ -2397,7 +2400,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 <template id="tpl-chat">
   <section class="panel chat" data-panel="chat">
     <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-chat"/></svg>Unterhaltung</span>
-      <span class="qc" id="qc"><button class="qc-btn" data-act="voice" data-qc="voice" title="Stumm: Jarvis spricht nicht mehr (Vorlesen an/aus). Sprachbefehl: „Sei stumm“ / „Sprich wieder“"><svg class="i"><use href="#i-speaker"/></svg></button><button class="qc-btn" data-act="qc-wake" data-qc="wake" title="Wachwort an/aus: Jarvis hört dauerhaft auf „Jarvis“ oder gar nicht mehr. Sprachbefehl: „Hör nicht mehr zu“"><svg class="i"><use href="#i-ear-off"/></svg></button><button class="qc-btn" data-act="qc-sfx" data-qc="sfx" title="Töne an/aus (Soundeffekte). Sprachbefehl: „Töne aus“"><svg class="i"><use href="#i-bell"/></svg></button><button class="qc-btn" data-act="listen" data-qc="listen" title="Zuhör-Modus: nur mitschreiben, beim Beenden Notizen oder Aufgaben. Sprachbefehl: „Hör nur zu“"><svg class="i"><use href="#i-note"/></svg></button></span>
+      <span class="qc" id="qc"><button class="qc-btn" data-act="voice" data-qc="voice" title="Stumm: Jarvis spricht nicht mehr (Vorlesen an/aus). Sprachbefehl: „Sei stumm“ / „Sprich wieder“"><svg class="i"><use href="#i-speaker"/></svg></button><button class="qc-btn" data-act="qc-wake" data-qc="wake" title="Wachwort an/aus: Jarvis hört dauerhaft auf „Jarvis“ oder gar nicht mehr. Sprachbefehl: „Hör nicht mehr zu“"><svg class="i"><use href="#i-ear-off"/></svg></button><button class="qc-btn" data-act="qc-sfx" data-qc="sfx" title="Töne an/aus (Soundeffekte). Sprachbefehl: „Töne aus“"><svg class="i"><use href="#i-bell"/></svg></button><button class="qc-btn" data-act="listen" data-qc="listen" title="Zuhör-Modus: nur mitschreiben, beim Beenden Notizen oder Aufgaben. Sprachbefehl: „Hör nur zu“"><svg class="i"><use href="#i-note"/></svg></button><button class="qc-btn" data-act="aud-open" data-qc="audio" title="Audio: Tonausgabe, Mikrofon, Lautstärken. Sprachbefehl: „Öffne die Audio-Einstellungen“"><svg class="i"><use href="#i-eq"/></svg></button></span>
       <button class="small-btn" data-act="clear" title="Neue Unterhaltung beginnen (die alte bleibt unter Unterhaltungen)">Leeren</button>
       <button class="small-btn" data-act="convs-open" title="Frühere Unterhaltungen">Liste</button>
       <button class="small-btn" data-act="export" title="Unterhaltung als Textdatei speichern">Export</button>
@@ -7286,6 +7289,7 @@ function makeImpulse(ctx, secs = 2.4, decay = 3.2) {
 function ensureOut() {
   if (out.ctx) { if (out.ctx.state === "suspended") out.ctx.resume(); return; }
   const c = out.ctx = new AudioContext();
+  if (typeof AUD !== "undefined") AUD.sinkOf(c);
   const n = out.nodes = {};
   n.input = c.createGain();
   n.low = c.createBiquadFilter(); n.low.type = "lowshelf"; n.low.frequency.value = 220;
@@ -7554,7 +7558,7 @@ const MIC = (() => {
   function cur() { return typeof LISTEN !== "undefined" && LISTEN.on ? (LISTEN.mode === "meeting" ? "meeting" : "listen") : "wake"; }
   function constraints(use) {
     const far = get(use).far;
-    return { audio: { echoCancellation: !far, noiseSuppression: !far, autoGainControl: true, channelCount: 1 } };
+    return { audio: { echoCancellation: !far, noiseSuppression: !far, autoGainControl: true, channelCount: 1, ...(settings.audIn ? { deviceId: settings.audIn } : {}) } };
   }
   /* Schwelle für die Spracherkennung im Gerät: höhere Empfindlichkeit = leiser reicht, aber nie unter dem Grundrauschen */
   const threshold = (use, noise, base = 0.012, mul = 3.2) => { const s = get(use).sens; return Math.max(base / s, noise * Math.max(1.4, mul / s)); };
@@ -9525,7 +9529,7 @@ const isMobileDev = () => document.body.classList.contains("mobile");
 const SFX = (() => {
   let ctx = null, master = null;
   function ac() {
-    if (!ctx) { ctx = new AudioContext(); master = ctx.createGain(); master.connect(ctx.destination); }
+    if (!ctx) { ctx = new AudioContext(); master = ctx.createGain(); master.connect(ctx.destination); if (typeof AUD !== "undefined") AUD.sinkOf(ctx); }
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
     master.gain.value = settings.sfxVol ?? 0.6;
     return ctx;
@@ -9567,6 +9571,7 @@ const SFX = (() => {
   return {
     play(name) { if (!settings.sfx) return; try { S[name] && S[name](); } catch {} },
     unlocked: () => !!ctx && ctx.state === "running",
+    ctx: () => ctx,
     unlock() { try { ac(); } catch {} },
   };
 })();
@@ -9596,7 +9601,7 @@ function audioReady(timeoutMs = 45000) {
 const J = { last: 0, items: [], alarms: [], devices: [], ok: false, skew: 0, polled: false };
 async function poll() {
   try {
-    const q = new URLSearchParams({ since: J.last, wake: wake.on && !wake.quiet ? 1 : 0, name: settings.deviceName || "", mode: MODE });
+    const q = new URLSearchParams({ since: J.last, wake: wake.on && !wake.quiet ? 1 : 0, name: settings.deviceName || "", mode: MODE, aud: typeof APPAUD !== "undefined" && APPAUD.ok() ? 1 : 0 });
     const r = await fetch("/j/poll?" + q, { cache: "no-store" });
     if (r.status === 403 || r.status === 401) { deviceBlocked(r); throw 0; }
     if (!r.ok) throw 0;
@@ -10510,6 +10515,7 @@ function showAnswer(j) {
   if (j.knoten && typeof KNOT !== "undefined") KNOT.open(true);
   if (j.r1 && typeof R1 !== "undefined") R1.voice(j.r1);
   if (j.spot && typeof SPOT !== "undefined") SPOT.voice(j.spot);
+  if (j.audio && typeof AUD !== "undefined") AUD.voice(j.audio);
   if (j.diag && typeof DIAG !== "undefined") DIAG.voice(j.diag);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
@@ -14338,6 +14344,7 @@ const ASSIST = {
     if (c.knoten && typeof KNOT !== "undefined") KNOT.open(true);
     if (c.r1 && typeof R1 !== "undefined") R1.voice(c.r1);
     if (c.spot && typeof SPOT !== "undefined") SPOT.voice(c.spot);
+    if (c.audio && typeof AUD !== "undefined") AUD.voice(c.audio);
     if (c.diag && typeof DIAG !== "undefined") DIAG.voice(c.diag);
     if (c.hud) HUDCMD.run(c.hud);
   },
@@ -23643,6 +23650,261 @@ const SPOT = (() => {
   return { open, voice: c => open(!!(c && c.open !== false), c && c.tab, c && c.geraet) };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "spot", n: "Echo Spot", i: "i-wave", g: "tools", m: "spot" });
+/* ================= Audio: Tonausgabe, Toneingang, Lautstärken, Pegel, Programme (PC) und Lautstärken am Handy/Echo Spot =================
+   Sven (19.12.): Audio-Einstellungen am PC über Jarvis anpassen (Ausgabe, Eingang, Intensität …), im Fenster und per Sprache.
+   Ziel = ein Jarvis-Gerät: PC mit HUD (Windows: assets/jarvis-audio.ps1, Linux: pactl) oder die Jarvis-App ab api 19 (Handy, Echo Spot).
+   Am PC selbst direkt über /local/pc (schnell, Live-Pegel), sonst über den Server (/j/audio -> pc-call an das Gerät).
+   Abschnitt „Jarvis auf diesem Gerät“: Stimme/Töne-Lautstärke, eigenes Mikrofon und eigener Lautsprecher fürs HUD (settings.audIn/audOut). */
+const APPAUD = {
+  ok() { try { return typeof JarvisApp !== "undefined" && JarvisApp.api && JarvisApp.api() >= 19 && !!JarvisApp.audioState; } catch { return false; } },
+  parse(s) { try { return JSON.parse(s || "{}"); } catch { return { fehler: "Ton: ungültige Antwort" }; } },
+  run(op, a = {}) {
+    if (!this.ok()) return { fehler: "Die Jarvis-App ist zu alt für Ton-Einstellungen. Bitte die App aktualisieren." };
+    const st = () => this.parse(JarvisApp.audioState());
+    const art = a.art === "ausgabe" || !a.art ? "medien" : a.art;
+    const an = v => v == null ? null : (v === true || v === 1 || /^(1|true|an|ja)$/i.test(String(v)));
+    if (op === "liste" || op === "pegel") { const s = st(); return op === "pegel" ? { ausgabe: 0, eingabe: 0 } : s; }
+    if (op === "lautstaerke") {
+      if (art === "eingabe") return { fehler: "Android hat keinen Mikrofon-Pegel. Stell dafür die Mikrofon-Empfindlichkeit von Jarvis ein (Fenster Audio, unten)." };
+      const r = this.parse(JarvisApp.setAudio(JSON.stringify({ art, prozent: a.prozent ?? null, delta: a.delta ?? null })));
+      if (r.fehler) return r; const x = (r.streams || []).find(s => s.art === art) || {};
+      return { ok: true, lautstaerke: x.lautstaerke, meldung: `${x.name || art}: ${x.lautstaerke} %.` };
+    }
+    if (op === "stumm") {
+      const s = st();
+      if (art === "eingabe") { const v = an(a.an) ?? !s.mikro_stumm; const r = this.parse(JarvisApp.setAudio(JSON.stringify({ mikro_stumm: v }))); return r.fehler ? r : { ok: true, stumm: v }; }
+      const cur = ((s.streams || []).find(x => x.art === art) || {}).stumm; const v = an(a.an) ?? !cur;
+      const r = this.parse(JarvisApp.setAudio(JSON.stringify({ art, stumm: v }))); return r.fehler ? r : { ok: true, stumm: v };
+    }
+    if (op === "setzen") return this.parse(JarvisApp.setAudio(JSON.stringify(a)));
+    return { fehler: "Das geht am Handy/Echo Spot nicht (nur am PC)." };
+  },
+  async call(d) {
+    if (!d || d.target !== DEVICE_ID || d.action !== "audio" || MODE === "pc" || !this.ok()) return;
+    try { const c = await (await jpost("/j/pc/claim", { id: d.id })).json(); if (!c.ok) return; } catch { return; }
+    let result; try { const a = { ...(d.args || {}) }; const op = a.op; delete a.op; result = this.run(op, a); } catch (e) { result = { fehler: "Handy: " + e.message }; }
+    try { await jpost("/j/pc/result", { id: d.id, result }); } catch {}
+    if (typeof AUD !== "undefined") AUD.changed();
+  },
+};
+{ const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "pc-call") APPAUD.call(e.data); }; }
+
+const AUD = (() => {
+  const S = { ziele: [], ziel: "", d: null, busy: false, meterT: 0, meter: null, fehler: "", devs: { in: [], out: [] }, drag: 0 };
+  const E = s => escapeHtml(String(s ?? ""));
+  const DUCK = { 0: "Andere Töne stummschalten", 1: "Andere Töne um 80 % senken", 2: "Andere Töne um 50 % senken", 3: "Nichts tun" };
+  const isOpen = () => !!$("#aud-dlg") && !$("#aud-dlg").hidden;
+  const local = () => S.ziel === DEVICE_ID && MODE === "pc";
+  const app = () => S.ziel === DEVICE_ID && MODE !== "pc" && APPAUD.ok();
+  async function call(op, args = {}) {
+    if (local()) {
+      try { return await (await fetch("/local/pc", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "audio", args: { op, ...args } }) })).json(); }
+      catch (e) { return { fehler: "PC: " + e.message }; }
+    }
+    if (app()) return APPAUD.run(op, args);
+    try { return await (await jpost("/j/audio", { ziel: S.ziel, op, args })).json(); } catch (e) { return { fehler: e.message }; }
+  }
+  function css() {
+    if ($("#aud-css")) return;
+    const st = document.createElement("style"); st.id = "aud-css";
+    st.textContent = `
+      #aud-dlg .aud-ziele { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
+      #aud-dlg .aud-ziele .small-btn { white-space: nowrap; } #aud-dlg .aud-ziele .small-btn.on { color: var(--accent); border-color: var(--accent); background: rgba(var(--acc-rgb), .12); }
+      #aud-dlg .aud-sec { margin: 0 0 14px; } #aud-dlg .aud-sec > h4 { margin: 0 0 6px; font-size: 13px; letter-spacing: .03em; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+      #aud-dlg .aud-dev { border: 1px solid var(--line); border-radius: var(--radius, 12px); padding: 9px 11px; margin: 6px 0; background: rgba(255,255,255,.03); min-width: 0; }
+      #aud-dlg .aud-dev.std { border-color: rgba(var(--acc-rgb), .6); background: rgba(var(--acc-rgb), .07); }
+      #aud-dlg .aud-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+      #aud-dlg .aud-name { flex: 1 1 160px; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #aud-dlg .aud-pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid rgba(var(--acc-rgb), .6); color: var(--accent); white-space: nowrap; }
+      #aud-dlg .aud-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; min-width: 0; }
+      #aud-dlg .aud-row > span:first-child { flex: 0 0 auto; min-width: 74px; color: var(--muted); font-size: 12px; }
+      #aud-dlg .aud-row input[type=range] { flex: 1 1 120px; min-width: 0; accent-color: var(--accent); }
+      #aud-dlg .aud-row output { min-width: 4.2ch; text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; }
+      #aud-dlg .aud-meter { position: relative; height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; flex: 1 1 120px; }
+      #aud-dlg .aud-meter i { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, var(--accent), #ffd166 75%, #ff6b6b); transition: width .12s linear; }
+      #aud-dlg .icon-btn.aud-mute.off { color: var(--bad); border-color: rgba(255,107,107,.55); }
+      #aud-dlg .aud-btns { display: flex; flex-wrap: wrap; gap: 6px; } #aud-dlg .aud-btns .small-btn { white-space: nowrap; }
+      #aud-dlg select { max-width: 100%; }
+      #aud-dlg .aud-err { color: var(--bad); }
+      .qc.qc-core { display: none; }
+      body:not(.mobile) .qc.qc-core { display: flex; justify-content: center; gap: 12px; margin: 10px auto 0; padding: 7px 14px; border-radius: 999px;
+        background: rgba(var(--dk-rgb), .45); border: 1px solid var(--line); width: max-content; max-width: 100%; flex-wrap: wrap; }
+      body:not(.mobile) .qc-core .qc-btn { width: 40px; height: 40px; background: rgba(var(--panel-rgb), .6); }
+      body:not(.mobile) .qc-core .qc-btn .i { width: 19px; height: 19px; }
+      body.mobile .qc .qc-btn[data-qc="audio"] { display: none; } body.mobile .qc-float .qc-btn[data-qc="audio"] { display: inline-flex; }`;
+    document.head.append(st);
+  }
+  function ensure() {
+    css();
+    if ($("#aud-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "aud-bg"; bg.hidden = true; bg.dataset.act = "aud-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "aud-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Audio");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-eq"/></svg>Audio</h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="aud-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="aud-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body" id="aud-body"></div>`;
+    document.body.append(bg, d);
+  }
+  async function loadZiele() {
+    let z = [];
+    try { z = (await (await fetch("/j/audio/ziele", { cache: "no-store" })).json()).ziele || []; } catch {}
+    if ((MODE === "pc" || APPAUD.ok()) && !z.some(t => t.id === DEVICE_ID)) z.unshift({ id: DEVICE_ID, name: settings.deviceName || (MODE === "pc" ? "Dieser PC" : "Dieses Gerät"), art: MODE === "pc" ? "pc" : "app", selbst: true });
+    S.ziele = z;
+    if (!z.some(t => t.id === S.ziel)) S.ziel = (z.find(t => t.selbst) || z.find(t => t.art === "pc") || z[0] || {}).id || "";
+  }
+  async function load() {
+    S.busy = true; render();
+    S.d = S.ziel ? await call("liste") : null; S.busy = false;
+    await jarvisDevs(); render(); meter();
+  }
+  async function jarvisDevs() {
+    try { const l = await navigator.mediaDevices.enumerateDevices();
+      S.devs = { in: l.filter(x => x.kind === "audioinput"), out: l.filter(x => x.kind === "audiooutput") }; } catch { S.devs = { in: [], out: [] }; }
+  }
+  const pct = v => Math.max(0, Math.min(100, Math.round(+v || 0)));
+  function devCard(x, art) {
+    const id = E(x.id), mute = x.stumm;
+    return `<div class="aud-dev ${x.standard ? "std" : ""}" data-id="${id}" data-art="${art}">
+      <div class="aud-top"><span class="aud-name" title="${E(x.name)}">${E(x.name || "Gerät")}</span>
+        ${x.standard ? `<span class="aud-pill">Standard</span>` : `<button class="small-btn" data-act="aud-std" data-id="${id}">Als Standard</button>`}
+        ${x.standard && !x.standard_komm ? `<button class="small-btn" data-act="aud-std" data-id="${id}" title="Auch für Anrufe/Teams/Discord">auch für Anrufe</button>` : ""}
+        <button class="icon-btn aud-mute ${mute ? "off" : ""}" data-act="aud-mute" data-id="${id}" data-art="${art}" title="${mute ? "Stumm – wieder an" : "Stumm schalten"}"><svg class="i"><use href="#${mute ? "i-mute" : art === "eingabe" ? "i-mic" : "i-speaker"}"/></svg></button></div>
+      <div class="aud-row"><span>${art === "eingabe" ? "Pegel" : "Lautstärke"}</span><input type="range" min="0" max="100" value="${pct(x.lautstaerke)}" data-act="aud-vol" data-id="${id}" data-art="${art}"><output>${pct(x.lautstaerke)} %</output></div>
+      ${x.kanaele === 2 && art === "ausgabe" ? `<div class="aud-row"><span>Balance</span><input type="range" min="-100" max="100" step="5" value="${+x.balance || 0}" data-act="aud-bal" data-id="${id}"><output>${balTxt(x.balance)}</output></div>` : ""}
+      ${x.standard ? `<div class="aud-row"><span>Live</span><div class="aud-meter" data-meter="${art}"><i></i></div></div>` : ""}</div>`;
+  }
+  const balTxt = v => { v = +v || 0; return v === 0 ? "Mitte" : v < 0 ? `L ${-v}` : `R ${v}`; };
+  function appCard(x) {
+    return `<div class="aud-dev" data-pid="${x.pid}"><div class="aud-top"><span class="aud-name" title="${E(x.name)}">${E(x.name)}</span>
+        <button class="icon-btn aud-mute ${x.stumm ? "off" : ""}" data-act="aud-amute" data-pid="${x.pid}" title="${x.stumm ? "Wieder an" : "Stumm"}"><svg class="i"><use href="#${x.stumm ? "i-mute" : "i-speaker"}"/></svg></button></div>
+      <div class="aud-row"><span>Lautstärke</span><input type="range" min="0" max="100" value="${pct(x.lautstaerke)}" data-act="aud-avol" data-pid="${x.pid}"><output>${pct(x.lautstaerke)} %</output></div></div>`;
+  }
+  function pcHtml(d) {
+    const aus = d.ausgabe || [], ein = d.eingabe || [], apps = d.apps || [];
+    const sortStd = l => l.slice().sort((a, b) => (b.standard - a.standard));
+    return `<div class="aud-sec"><h4><svg class="i"><use href="#i-speaker"/></svg>Tonausgabe</h4>${sortStd(aus).map(x => devCard(x, "ausgabe")).join("") || '<span class="hint">Keine Tonausgabe gefunden.</span>'}</div>
+      <div class="aud-sec"><h4><svg class="i"><use href="#i-mic"/></svg>Toneingang (Mikrofon)</h4>${sortStd(ein).map(x => devCard(x, "eingabe")).join("") || '<span class="hint">Kein Mikrofon gefunden.</span>'}</div>
+      <div class="aud-sec"><h4><svg class="i"><use href="#i-apps"/></svg>Programme (Lautstärkemixer)</h4>${apps.map(appCard).join("") || '<span class="hint">Gerade spielt kein Programm Ton ab.</span>'}</div>
+      ${d.ducking != null ? `<div class="aud-sec"><h4><svg class="i"><use href="#i-phone"/></svg>Wenn am PC telefoniert wird</h4>
+        <select data-act="aud-duck">${Object.entries(DUCK).map(([k, n]) => `<option value="${k}" ${+k === +d.ducking ? "selected" : ""}>${n}</option>`).join("")}</select></div>` : ""}
+      ${d.system === "windows" ? `<div class="aud-sec"><h4><svg class="i"><use href="#i-gear"/></svg>Windows</h4><div class="aud-btns">
+        <button class="small-btn" data-act="aud-sys" data-s="sound">Sound-Einstellungen öffnen</button><button class="small-btn" data-act="aud-sys" data-s="mixer">Lautstärkemixer öffnen</button>
+        <button class="small-btn" data-act="aud-sys" data-s="klassisch">Klassische Sound-Systemsteuerung</button></div></div>` : ""}`;
+  }
+  function appHtml(d) {
+    return `<div class="aud-sec"><h4><svg class="i"><use href="#i-speaker"/></svg>Lautstärken</h4>${(d.streams || []).map(s => `<div class="aud-dev" data-art="${E(s.art)}">
+        <div class="aud-top"><span class="aud-name">${E(s.name)}</span><button class="icon-btn aud-mute ${s.stumm ? "off" : ""}" data-act="aud-smute" data-art="${E(s.art)}" title="${s.stumm ? "Wieder an" : "Stumm"}"><svg class="i"><use href="#${s.stumm ? "i-mute" : "i-speaker"}"/></svg></button></div>
+        <div class="aud-row"><span>Lautstärke</span><input type="range" min="0" max="100" value="${pct(s.lautstaerke)}" data-act="aud-svol" data-art="${E(s.art)}"><output>${pct(s.lautstaerke)} %</output></div></div>`).join("")}</div>
+      <div class="aud-sec"><h4><svg class="i"><use href="#i-mic"/></svg>Mikrofon</h4><div class="aud-dev"><div class="aud-top"><span class="aud-name">${d.mikro_stumm ? "Mikrofon ist stumm" : "Mikrofon ist an"}</span>
+        <button class="small-btn" data-act="aud-micmute">${d.mikro_stumm ? "Wieder an" : "Stumm schalten"}</button></div>
+        ${(d.eingaenge || []).length ? `<div class="hint">Eingänge: ${(d.eingaenge || []).map(x => E(x.name)).join(", ")}</div>` : ""}</div></div>
+      <div class="aud-sec"><h4><svg class="i"><use href="#i-plug"/></svg>Ausgänge</h4><div class="hint">${(d.ausgaenge || []).map(x => E(x.name)).join(", ") || "–"}.
+        Android wählt den Ausgang selbst: Bluetooth-Kopfhörer verbinden, dann spielt der Ton dort.</div></div>`;
+  }
+  /* Jarvis selbst auf DIESEM Gerät (Browser/App): eigene Lautstärken, eigenes Mikrofon/Lautsprecher, Empfindlichkeit */
+  function jarvisHtml() {
+    const fx = settings.fx || {}, sink = typeof AudioContext !== "undefined" && "setSinkId" in AudioContext.prototype;
+    const lbl = (x, i, k) => E(x.label || `${k} ${i + 1}`);
+    return `<div class="aud-sec"><h4><svg class="i"><use href="#i-core"/></svg>Jarvis auf diesem Gerät</h4><div class="aud-dev">
+      <div class="aud-row"><span>Stimme</span><input type="range" min="0" max="150" step="5" value="${Math.round((fx.volume ?? 0.9) * 100)}" data-act="aud-jvol"><output>${Math.round((fx.volume ?? 0.9) * 100)} %</output></div>
+      <div class="aud-row"><span>Töne</span><input type="range" min="0" max="100" step="5" value="${Math.round((settings.sfxVol ?? 0.6) * 100)}" data-act="aud-jsfx"><output>${Math.round((settings.sfxVol ?? 0.6) * 100)} %</output></div>
+      <div class="aud-row"><span>Mikrofon</span><select data-act="aud-jin"><option value="">Wie das System (Standard)</option>${S.devs.in.filter(x => x.deviceId && x.deviceId !== "default" && x.deviceId !== "communications").map((x, i) => `<option value="${E(x.deviceId)}" ${settings.audIn === x.deviceId ? "selected" : ""}>${lbl(x, i, "Mikrofon")}</option>`).join("")}</select></div>
+      ${sink ? `<div class="aud-row"><span>Lautsprecher</span><select data-act="aud-jout"><option value="">Wie das System (Standard)</option>${S.devs.out.filter(x => x.deviceId && x.deviceId !== "default" && x.deviceId !== "communications").map((x, i) => `<option value="${E(x.deviceId)}" ${settings.audOut === x.deviceId ? "selected" : ""}>${lbl(x, i, "Ausgang")}</option>`).join("")}</select></div>` : ""}
+      <div class="aud-row"><span>Empfindlichkeit</span><div id="aud-micctl" style="flex:1;min-width:0">${typeof MIC !== "undefined" ? MIC.ctl("wake") : ""}</div></div>
+      <div class="aud-row"><span>Schnell</span><div class="qc">${QC_BTNS(false)}</div></div></div></div>`;
+  }
+  function render() {
+    const B = $("#aud-body"); if (!B) return;
+    const zt = S.ziele.length > 1 || (S.ziele[0] && !S.ziele[0].selbst) ? `<div class="aud-ziele">${S.ziele.map(t => `<button class="small-btn ${t.id === S.ziel ? "on" : ""}" data-act="aud-ziel" data-z="${E(t.id)}">
+        <svg class="i"><use href="#${t.art === "pc" ? "i-pc" : "i-phone"}"/></svg> ${E(t.name)}${t.selbst ? " (hier)" : ""}</button>`).join("")}</div>` : "";
+    const d = S.d;
+    let main;
+    if (!S.ziel) main = `<div class="hint">Kein Gerät für Ton erreichbar. Am PC das Jarvis-HUD öffnen oder am Handy/Echo Spot die Jarvis-App (ab dieser Version).</div>`;
+    else if (S.busy && !d) main = `<span class="hint">Lade… (beim ersten Mal am PC einige Sekunden)</span>`;
+    else if (d && d.fehler) main = `<div class="aud-err">${E(d.fehler)}</div><div class="aud-btns"><button class="small-btn" data-act="aud-reload">Nochmal versuchen</button></div>`;
+    else if (d && d.android) main = appHtml(d);
+    else if (d) main = pcHtml(d);
+    else main = "";
+    B.innerHTML = zt + main + jarvisHtml();
+    if (typeof QC !== "undefined") { QC._st = null; QC.sync(); }
+  }
+  function changed() { if (isOpen()) { clearTimeout(S.chT); S.chT = setTimeout(() => { if (!S.drag) load(); }, 400); } }
+  /* Live-Pegel: am PC selbst 5× pro Sekunde, über den Server einmal pro Sekunde */
+  function meter() {
+    clearTimeout(S.meterT);
+    if (!isOpen() || !S.d || S.d.fehler || S.d.android || !S.d.ausgabe) return;
+    S.meterT = setTimeout(async () => {
+      const r = await call("pegel");
+      if (!r.fehler) for (const [k, v] of [["ausgabe", r.ausgabe], ["eingabe", r.eingabe]]) { const m = $(`#aud-dlg [data-meter="${k}"] i`); if (m) m.style.width = Math.min(100, Math.sqrt(+v || 0) * 100) + "%"; }
+      meter();
+    }, local() ? 200 : 1000);
+  }
+  const deb = {};
+  function later(key, fn, ms = 160) { clearTimeout(deb[key]); deb[key] = setTimeout(fn, ms); }
+  async function act(a, b) {
+    if (a === "aud-close") return open(false);
+    if (a === "aud-reload") return load();
+    if (a === "aud-ziel") { S.ziel = b.dataset.z; S.d = null; return load(); }
+    if (a === "aud-std") { const r = await call("standard", { id: b.dataset.id, komm: true }); if (r.fehler) return toast(r.fehler, "err"); toast("Standard gewechselt", "ok"); return load(); }
+    if (a === "aud-mute") { const r = await call("stumm", { id: b.dataset.id, art: b.dataset.art }); if (r.fehler) return toast(r.fehler, "err"); return load(); }
+    if (a === "aud-amute") { const x = (S.d.apps || []).find(x => String(x.pid) === b.dataset.pid); const r = await call("app", { pid: +b.dataset.pid, stumm: !(x && x.stumm) }); if (r.fehler) return toast(r.fehler, "err"); return load(); }
+    if (a === "aud-smute") { const r = await call("stumm", { art: b.dataset.art }); if (r.fehler) return toast(r.fehler, "err"); return load(); }
+    if (a === "aud-micmute") { const r = await call("stumm", { art: "eingabe" }); if (r.fehler) return toast(r.fehler, "err"); return load(); }
+    if (a === "aud-sys") { const r = await call("systemsteuerung", { seite: b.dataset.s }); if (r.fehler) toast(r.fehler, "err"); return; }
+    if (a === "aud-duck") { const r = await call("ducking", { wert: +b.value }); if (r.fehler) return toast(r.fehler, "err"); toast(DUCK[+b.value], "ok"); S.d.ducking = +b.value; return; }
+    if (a === "aud-jin") { settings.audIn = b.value || ""; saveSettings(); toast("Jarvis-Mikrofon gespeichert", "ok"); try { if (typeof wake !== "undefined" && wake.on) wake.restart(); } catch {} return; }
+    if (a === "aud-jout") { settings.audOut = b.value || ""; saveSettings(); sinkAll(); toast("Jarvis-Lautsprecher gespeichert", "ok"); return; }
+  }
+  /* Schieberegler: beim Ziehen Zahl zeigen, kurz nach dem Loslassen/Stoppen setzen */
+  function slide(b, done) {
+    const o = b.parentElement.querySelector("output"), v = +b.value, a = b.dataset.act;
+    if (o) o.textContent = a === "aud-bal" ? balTxt(v) : v + " %";
+    if (a === "aud-jvol") { settings.fx = { ...(settings.fx || {}), volume: v / 100 }; if (typeof applyFx === "function") applyFx(); if (done) saveSettings(); return; }
+    if (a === "aud-jsfx") { settings.sfxVol = v / 100; if (done) { saveSettings(); try { SFX.play("confirm"); } catch {} } return; }
+    const key = a + (b.dataset.id || b.dataset.pid || b.dataset.art || "");
+    later(key, async () => {
+      let r;
+      if (a === "aud-vol") r = await call("lautstaerke", { id: b.dataset.id, art: b.dataset.art, prozent: v });
+      else if (a === "aud-bal") r = await call("balance", { id: b.dataset.id, art: "ausgabe", wert: v });
+      else if (a === "aud-avol") r = await call("app", { pid: +b.dataset.pid, prozent: v });
+      else if (a === "aud-svol") r = await call("lautstaerke", { art: b.dataset.art, prozent: v });
+      if (r && r.fehler) toast(r.fehler, "err");
+    }, done ? 0 : (local() ? 60 : 250));
+  }
+  async function open(on, ziel) {
+    ensure(); $("#aud-dlg").hidden = $("#aud-bg").hidden = !on;
+    if (!on) { clearTimeout(S.meterT); return; }
+    if (typeof openDrawer === "function") openDrawer(false);
+    if (ziel) S.ziel = ziel;
+    S.d = null; render(); await loadZiele(); await load();
+  }
+  /* Jarvis-Lautsprecher (setSinkId) auf alle eigenen Tonquellen anwenden */
+  function sinkOf(ctx) { if (!ctx || !ctx.setSinkId) return; const id = settings.audOut || ""; if (ctx._aud === id) return; ctx._aud = id; ctx.setSinkId(id).catch(() => { ctx._aud = null; }); }
+  function sinkAll() { try { if (typeof out !== "undefined") sinkOf(out.ctx); } catch {} try { SFX.ctx && sinkOf(SFX.ctx()); } catch {} }
+  const viaChange = b => b.tagName === "SELECT";
+  document.addEventListener("click", e => {
+    const q = e.target.closest('[data-act="aud-open"]'); if (q) { e.preventDefault(); open(true); return; }
+    const b = e.target.closest("[data-act^='aud-']");
+    if (b && b.closest("#aud-dlg, #aud-bg")) { if (viaChange(b) || b.type === "range") return; e.preventDefault(); act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-mact="audio"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("change", e => { const b = e.target.closest && e.target.closest("#aud-dlg [data-act^='aud-']"); if (!b) return;
+    if (b.type === "range") { S.drag = 0; slide(b, true); } else if (viaChange(b)) act(b.dataset.act, b); });
+  document.addEventListener("input", e => { const b = e.target; if (b && b.type === "range" && b.closest && b.closest("#aud-dlg") && String(b.dataset.act || "").startsWith("aud-")) { S.drag = 1; slide(b, false); } });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && isOpen()) open(false); });
+  navigator.mediaDevices && navigator.mediaDevices.addEventListener && navigator.mediaDevices.addEventListener("devicechange", () => { if (isOpen()) { jarvisDevs().then(() => { if (!S.drag) load(); }); } });
+  css();  // gleich beim Start: Knöpfe unter dem Kreis nur am PC
+  return { open, voice: c => open(!!(c && c.open !== false), c && c.ziel), changed, sinkOf, sinkAll, isOpen };
+})();
+/* Schnellknöpfe Stumm/Wachwort/Töne/Zuhören/Audio – dieselben wie im Chat-Kopf und am Handy */
+function QC_BTNS(audio = true) {
+  return `<button class="qc-btn" data-act="voice" data-qc="voice" title="Stumm: Jarvis spricht nicht mehr (Vorlesen an/aus). Sprachbefehl: „Sei stumm“"><svg class="i"><use href="#i-speaker"/></svg></button>`
+    + `<button class="qc-btn" data-act="qc-wake" data-qc="wake" title="Wachwort an/aus. Sprachbefehl: „Hör nicht mehr zu“"><svg class="i"><use href="#i-ear-off"/></svg></button>`
+    + `<button class="qc-btn" data-act="qc-sfx" data-qc="sfx" title="Töne an/aus. Sprachbefehl: „Töne aus“"><svg class="i"><use href="#i-bell"/></svg></button>`
+    + `<button class="qc-btn" data-act="listen" data-qc="listen" title="Zuhör-Modus. Sprachbefehl: „Hör nur zu“"><svg class="i"><use href="#i-note"/></svg></button>`
+    + (audio ? `<button class="qc-btn" data-act="aud-open" data-qc="audio" title="Audio: Tonausgabe, Mikrofon, Lautstärken. Sprachbefehl: „Öffne die Audio-Einstellungen“"><svg class="i"><use href="#i-eq"/></svg></button>` : "");
+}
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "audio", n: "Audio", i: "i-eq", g: "setup", m: "audio" });
 /* ================= Echo Spot: rundes Zifferblatt (Uhr, Datum, Wetter, Termine …) und Tasten-Belegung ================= */
 const SPOTFACE = (() => {
   const F = { cfg: null, data: {}, on: false, shown: false, idle: 0, tick: 0, fetchT: 0, last: null, keys: {}, page: 0, pageT: 0 };
@@ -30228,6 +30490,7 @@ const VIEWS = (() => {
     F("knoten", "Knoten", "i-plug", "#knot-dlg"),
     F("r1", "Rabbit R1", "i-phone", "#r1-dlg"),
     F("spot", "Echo Spot", "i-wave", "#spot-dlg"),
+    F("audio", "Audio", "i-eq", "#aud-dlg"),
     F("voice", "Stimme", "i-wave", "#lab", { isOpen: () => cls("lab-open"), close: () => openLab(false), bodyKey: "voice" }),
     F("settings", "Einstellungen", "i-gear", ".drawer", { isOpen: () => cls("drawer-open"), close: () => openDrawer(false), bodyKey: "settings" }),
     F("designer", "Designer", "i-brush", "#ds", { isOpen: () => cls("ds-open"), close: () => DS.open(false), dock: false }),
@@ -30678,7 +30941,7 @@ const VIEWS = (() => {
   const NAMES = { mem: ["gedächtnis"], think: ["gedanken"], hist: ["verlauf", "gesprächsverlauf"], kg: ["gehirn", "wissensnetz"], wb: ["weltblick"], scan3d: ["3d-scan", "3d scan"],
     sim: ["simulationen", "simulationsfenster"], amp: ["amp", "amp-steuerung", "amp-fenster"], rootsrv: ["root-server", "root server", "rootserver"], espdev: ["esp-geräte", "esp geräte", "geräte"],
     ruview: ["wlan-sensor", "wlan sensor", "ruview"], cyber: ["sicherheit", "cyber-protokoll", "cyber protokoll", "cyber"], cynetz: ["netz-radar", "netzradar", "netzwerk-radar"], cysig: ["signal-scanner", "signalscanner"], cyacu: ["acumen", "acumen-modus"], cyzw: ["digitaler zwilling", "digitalen zwilling", "zwilling"], cterm: ["hacker-terminal", "hacker terminal", "cyber-terminal", "jarvis-terminal"], daten: ["daten-labor", "datenlabor"], re: ["re-labor", "relabor", "reverse engineering"], fern: ["fernsteuerung"],
-    diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge", "ki-werkzeuge", "ki werkzeuge"], knoten: ["knoten", "jarvis-knoten"], r1: ["rabbit r1", "rabbit", "r1"], spot: ["echo spot", "echo-spot", "spot"], voice: ["stimme"], settings: ["einstellungen"] };
+    diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge", "ki-werkzeuge", "ki werkzeuge"], knoten: ["knoten", "jarvis-knoten"], r1: ["rabbit r1", "rabbit", "r1"], spot: ["echo spot", "echo-spot", "spot"], audio: ["audio", "audio-einstellungen", "ton", "toneinstellungen", "ton-einstellungen", "sound", "lautstärkemixer"], voice: ["stimme"], settings: ["einstellungen"] };
   const featByName = t => { t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "").replace(/[-\s]?fenster$/, ""); return FEATS.find(f => f.dock && ((NAMES[f.id] || []).includes(t) || norm(f.n) === t)); };
   async function addByName(t) {
     t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "");
