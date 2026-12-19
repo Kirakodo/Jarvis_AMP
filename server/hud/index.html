@@ -23198,7 +23198,9 @@ const R1 = (() => {
     const st = z.fehler ? `<span class="bad">${E(z.fehler)}</span>` : z.hinderung ? `<span class="bad">${E(z.hinderung)}</span>`
       : `${E(ZU[z.zustand] || z.zustand)} · ${E(z.frei_gb)} GB frei`;
     return `<label class="r1-ziel ${sel ? "sel" : ""} ${z.fehler || z.hinderung ? "off" : ""}"><input type="radio" name="r1-ziel" value="${E(z.id)}" ${sel ? "checked" : ""} ${z.fehler || z.hinderung ? "disabled" : ""} data-act="r1-ziel">
-      <span><b>${E(z.name)}</b> <small>${z.knoten ? "Jarvis-Knoten" : z.os === "windows" ? "Windows-PC" : "PC"}</small><br><small>${st}</small></span></label>`;
+      <span><b>${E(z.name)}</b> <small>${z.knoten ? "Jarvis-Knoten" : z.os === "windows" ? "Windows-PC" : "PC"}</small><br><small>${st}</small>
+      ${z.usbdk_stoert && z.usbdk_stoert.length ? `<br><small class="bad">UsbDk stört hier USB-Geräte (${E(z.usbdk_stoert.slice(0, 3).join(", "))}). Bitte entfernen.</small>` : ""}
+      ${z.os === "windows" && z.usbdk ? `<br><button class="small-btn" data-act="r1-usbdk-weg" data-z="${E(z.id)}">USB-Treiber UsbDk entfernen</button>` : ""}</span></label>`;
   }
   function pick() {
     const l = ((S.z && S.z.ziele) || []).filter(z => !z.fehler && !z.hinderung);
@@ -23241,10 +23243,24 @@ const R1 = (() => {
         { title: "Rabbit R1 umflashen", ok: "Umflashen", danger: true });
       if (!ok) return;
     }
-    const r = await post({ aktion: art, ziel, sicherung: S.sich, ssid: ($("#r1-ssid")?.value || "").trim(), passwort: $("#r1-pw")?.value || "" });
+    const usbdk_ok = await usbdkFrage(ziel, art);
+    if (usbdk_ok === null) return;
+    const r = await post({ aktion: art, ziel, sicherung: S.sich, ssid: ($("#r1-ssid")?.value || "").trim(), passwort: $("#r1-pw")?.value || "", usbdk_ok });
     if (r.fehler) return toast(r.fehler, "err");
     toast(r.meldung || "Läuft", "ok");
     await load(false); tick();
+  }
+  /* Treiber nur nach Zustimmung: Windows-PC ohne UsbDk -> deutliche Warnung. null = abgebrochen */
+  async function usbdkFrage(ziel, art) {
+    const z = ((S.z && S.z.ziele) || []).find(x => x.id === ziel);
+    if (!z || z.os !== "windows" || z.usbdk || art === "einrichten") return false;
+    const ok = await jConfirm("Für das Umflashen am Windows-PC muss Jarvis den USB-Treiber UsbDk installieren.\n\n"
+      + "Achtung: UsbDk hängt sich in alle USB-Anschlüsse. Auf manchen PCs gehen danach andere USB-Geräte nicht mehr.\n"
+      + "Jarvis prüft vorher und nachher alle USB-Geräte und entfernt UsbDk sofort wieder, wenn etwas gestört ist. "
+      + "Entfernen geht auch jederzeit per Knopf hier oder „Entferne UsbDk“.\n\n"
+      + "Sicherer: den R1 an einem Jarvis-Knoten (Raspberry Pi) umflashen, dort braucht es keinen Treiber.\n\nUsbDk installieren?",
+      { title: "USB-Treiber installieren?", ok: "Installieren", danger: true });
+    return ok ? true : null;
   }
   function tick() {
     clearTimeout(S.poll);
@@ -23258,10 +23274,17 @@ const R1 = (() => {
     if (a === "r1-sich") { S.sich = b.checked; return; }
     if (a === "r1-start") return start("start");
     if (a === "r1-setup") return start("einrichten");
+    if (a === "r1-usbdk-weg") {
+      if (!(await jConfirm("Den USB-Treiber UsbDk von diesem PC entfernen? Am PC kommt eine Windows-Abfrage. Danach den PC neu starten.", { title: "UsbDk entfernen", ok: "Entfernen" }))) return;
+      const r = await post({ aktion: "usbdk_entfernen", ziel: b.dataset.z });
+      toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return load(true);
+    }
     if (a === "r1-cancel") { const r = await post({ aktion: "abbrechen" }); toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return load(false); }
     if (a === "r1-restore") {
       if (!(await jConfirm("Den R1 auf das Original-rabbitOS aus dieser Sicherung zurücksetzen? Jarvis auf dem R1 wird dabei gelöscht. Dauert 30–60 Minuten.", { title: "Rabbit R1", ok: "Wiederherstellen", danger: true }))) return;
-      const r = await post({ aktion: "wiederherstellen", ziel: b.dataset.z, sicherung_name: b.dataset.n });
+      const usbdk_ok = await usbdkFrage(b.dataset.z, "wiederherstellen");
+      if (usbdk_ok === null) return;
+      const r = await post({ aktion: "wiederherstellen", ziel: b.dataset.z, sicherung_name: b.dataset.n, usbdk_ok });
       if (r.fehler) return toast(r.fehler, "err");
       toast(r.meldung, "ok"); await load(false); tick();
     }

@@ -65029,7 +65029,7 @@ def _r1_check() -> dict:
     st = _r1_state(quick=True)
     return {"os": "windows" if nt else _sys.platform, "arch": arch, "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
             "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
-            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
+            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
             "basis_da": (d / "base" / "system.img").is_file(), "sicherungen": _r1_backups(),
             "job": {k: (_r1_pc["job"] or {}).get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung")}
             if _r1_pc["job"] else None}
@@ -65376,7 +65376,102 @@ def _r1_unxz(job: dict, log, src: Path, dest: Path, size: int, p0: float, p1: fl
     return dest
 
 
-def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True) -> None:
+def _r1_usb_stand() -> dict:
+    """Windows: alle angeschlossenen USB-Geräte mit Zustand {InstanceId: Status}."""
+    if os.name != "nt":
+        return {}
+    c, out = _r1_run(["powershell", "-NoProfile", "-Command",
+                      "Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'USB*' } "
+                      "| ForEach-Object { $_.InstanceId + '|' + $_.Status + '|' + $_.FriendlyName }"], 60)
+    r = {}
+    for ln in out.splitlines() if c == 0 else []:
+        p = ln.strip().split("|")
+        if len(p) >= 2 and p[0]:
+            r[p[0]] = {"status": p[1].strip(), "name": (p[2] if len(p) > 2 else "").strip()}
+    return r
+
+
+def _r1_usb_gestoert(vorher: dict, nachher: dict) -> list[str]:
+    """Geräte, die vorher OK waren und jetzt (noch angeschlossen) einen Fehler haben, oder die ganz verschwunden sind."""
+    bad = []
+    for iid, v in vorher.items():
+        if v.get("status") != "OK":
+            continue
+        n = nachher.get(iid)
+        if n is None or n.get("status") != "OK":
+            bad.append(v.get("name") or iid)
+    return bad
+
+
+def _r1_usbdk_msi(job: dict, log, p0: float, p1: float) -> Path:
+    return _r1_download(job, log, R1_USBDK, _r1_dir() / "UsbDk_x64.msi", "", 0, p0, p1)
+
+
+def _r1_usbdk_installieren(job: dict, log, p0: float, p1: float) -> None:
+    """UsbDk nur mit Zustimmung; vorher/nachher alle USB-Geräte prüfen, bei Störung sofort wieder entfernen."""
+    vorher = _r1_usb_stand()
+    (_r1_dir() / "usb-vorher.json").write_text(_json.dumps(vorher), encoding="utf-8")
+    log(f"USB-Geräte vor dem Treiber: {sum(1 for v in vorher.values() if v.get('status') == 'OK')} in Ordnung.", p0)
+    log("Installiere den USB-Treiber UsbDk (Windows fragt gleich nach Administrator-Rechten) …", p0)
+    job["hinweis"] = "Am PC erscheint eine Windows-Abfrage für den USB-Treiber UsbDk: bitte mit „Ja“ bestätigen."
+    msi = _r1_usbdk_msi(job, log, p0, p0 + (p1 - p0) * 0.3)
+    _r1_run(["powershell", "-NoProfile", "-Command",
+             f"Start-Process msiexec -Verb RunAs -Wait -ArgumentList '/i','\"{msi}\"','/qb','/norestart'"], 600)
+    job["hinweis"] = ""
+    if not _r1_usbdk():
+        raise RuntimeError("Der USB-Treiber UsbDk ist nicht installiert (Abfrage abgelehnt?). Bitte nochmal starten und „Ja“ wählen.")
+    log("Prüfe, ob alle anderen USB-Geräte noch gehen …", p0 + (p1 - p0) * 0.6)
+    bad: list[str] = []
+    for _ in range(6):  # Controller starten nach der Installation kurz neu
+        time.sleep(5)
+        bad = _r1_usb_gestoert(vorher, _r1_usb_stand())
+        if not bad:
+            break
+    if bad:
+        log("UsbDk stört andere USB-Geräte: " + ", ".join(bad[:6]) + ". Entferne ihn sofort wieder …")
+        _r1_usbdk_entfernen(job, log)
+        raise RuntimeError("Der USB-Treiber UsbDk hat andere USB-Geräte gestört (" + ", ".join(bad[:4]) + "). Jarvis hat ihn sofort wieder "
+                           "entfernt. Bitte den PC neu starten. Den R1 dann über den Jarvis-Knoten (Raspberry Pi) umflashen.")
+    log("Alle USB-Geräte gehen weiter.", p1)
+
+
+def _r1_usbdk_entfernen(job: dict | None = None, log=None) -> dict:
+    """UsbDk wieder deinstallieren (Windows fragt nach Administrator-Rechten)."""
+    log = log or (lambda *_a, **_k: None)
+    if os.name != "nt":
+        return {"meldung": "UsbDk gibt es nur unter Windows."}
+    if not _r1_usbdk():
+        return {"meldung": "UsbDk ist nicht installiert."}
+    msi = _r1_dir() / "UsbDk_x64.msi"
+    if not msi.is_file():
+        msi = _r1_usbdk_msi(job or {}, log, 0, 0)
+    if job is not None:
+        job["hinweis"] = "Am PC erscheint eine Windows-Abfrage zum Entfernen von UsbDk: bitte mit „Ja“ bestätigen."
+    _r1_run(["powershell", "-NoProfile", "-Command",
+             f"Start-Process msiexec -Verb RunAs -Wait -ArgumentList '/x','\"{msi}\"','/qb','/norestart'"], 600)
+    if job is not None:
+        job["hinweis"] = ""
+    if _r1_usbdk():
+        return {"fehler": "UsbDk ist noch installiert (Abfrage abgelehnt?). Sonst: Einstellungen › Apps › „UsbDk Runtime Libraries“ › Deinstallieren."}
+    (_r1_dir() / "usb-vorher.json").unlink(missing_ok=True)
+    log("UsbDk entfernt. Bitte den PC neu starten.")
+    return {"meldung": "UsbDk ist entfernt. Bitte den PC einmal neu starten, dann gehen alle USB-Geräte wie vorher."}
+
+
+def _r1_usbdk_stoert() -> list[str]:
+    """Ist UsbDk installiert und sind Geräte, die vor der Installation gingen, jetzt gestört?"""
+    f = _r1_dir() / "usb-vorher.json"
+    if os.name != "nt" or not _r1_usbdk() or not f.is_file():
+        return []
+    try:
+        vorher = _json.loads(f.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return []
+    jetzt = _r1_usb_stand()
+    return [v.get("name") or k for k, v in vorher.items() if v.get("status") == "OK" and k in jetzt and jetzt[k].get("status") != "OK"]
+
+
+def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, usbdk_ok: bool = False) -> None:
     """mtkclient, pyserial, pyusb, adb/fastboot und (Windows) UsbDk einrichten (mtk=False: ohne mtkclient, z. B. Echo Spot)."""
     c = _r1_check()
     if c["hinderung"]:
@@ -65404,15 +65499,12 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True) -> None:
             f = _r1_dir() / "platform-tools" / n
             if f.is_file():
                 f.chmod(0o755)
-    if os.name == "nt" and not _r1_usbdk():
-        log("Installiere den USB-Treiber UsbDk (Windows fragt gleich nach Administrator-Rechten) …", p0 + (p1 - p0) * 0.8)
-        job["hinweis"] = "Am PC erscheint eine Windows-Abfrage für den USB-Treiber UsbDk: bitte mit „Ja“ bestätigen."
-        msi = _r1_download(job, log, R1_USBDK, _r1_dir() / "UsbDk_x64.msi", "", 0, p0 + (p1 - p0) * 0.8, p0 + (p1 - p0) * 0.85)
-        _r1_run(["powershell", "-NoProfile", "-Command",
-                 f"Start-Process msiexec -Verb RunAs -Wait -ArgumentList '/i','\"{msi}\"','/qb','/norestart'"], 600)
-        job["hinweis"] = ""
-        if not _r1_usbdk():
-            raise RuntimeError("Der USB-Treiber UsbDk ist nicht installiert (Abfrage abgelehnt?). Bitte nochmal starten und „Ja“ wählen.")
+    if os.name == "nt" and mtk and not _r1_usbdk():
+        if not usbdk_ok:
+            raise RuntimeError("Für diesen Schritt braucht Jarvis am Windows-PC den USB-Treiber UsbDk. Er ist nicht installiert, und Jarvis "
+                               "installiert Treiber nur nach deiner Zustimmung. Im Fenster „R1 zum Jarvis-Gerät machen“ wählen und die "
+                               "Treiber-Abfrage bestätigen, oder den Jarvis-Knoten (Raspberry Pi) nehmen.")
+        _r1_usbdk_installieren(job, log, p0 + (p1 - p0) * 0.8, p0 + (p1 - p0) * 0.9)
     if os.name == "nt" and mtk:
         st = _r1_usbdk_dienst()
         if st and st != "RUNNING":
@@ -65689,7 +65781,7 @@ def _r1_flash(job: dict, log, a: dict) -> str:
     d = _r1_dir()
     backup = bool(a.get("sicherung"))
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
-    _r1_tools(job, log, 1, 6)
+    _r1_tools(job, log, 1, 6, usbdk_ok=bool(a.get("usbdk_ok")))
     need = 5.0 + (R1_BACKUP_GB if backup else 0) - (3.5 if (d / "base" / "system.img").is_file() else 0)
     if _r1_free_gb(d) < need:
         raise RuntimeError(f"Zu wenig Platz in {d}: {_r1_free_gb(d)} GB frei, gebraucht werden etwa {round(need)} GB"
@@ -65755,7 +65847,7 @@ def _r1_restore(job: dict, log, a: dict) -> str:
     if not (bdir / "SHA256SUMS.txt").is_file():
         raise RuntimeError("Diese Sicherung gibt es auf diesem Gerät nicht.")
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
-    _r1_tools(job, log, 1, 5)
+    _r1_tools(job, log, 1, 5, usbdk_ok=bool(a.get("usbdk_ok")))
     _r1_step(job, log, "Sicherung prüfen", 5)
     want = {ln.split()[1]: ln.split()[0] for ln in (bdir / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines() if len(ln.split()) == 2}
     parts = [p for p in R1_RESTORE if f"{p}.img" in want]
@@ -65787,6 +65879,11 @@ def _r1_pc_do(action: str, a: dict) -> dict:
         return _r1_job_start("Jarvis auf dem R1 einrichten", lambda j, log: (_r1_tools(j, log, 1, 10), _r1_einrichten(j, log, a, 10, 99))[1])
     if action == "r1_restore":
         return _r1_job_start("R1 auf Original zurücksetzen", lambda j, log: _r1_restore(j, log, a))
+    if action == "r1_usbdk_entfernen":
+        if os.name != "nt" or not _r1_usbdk():
+            return _r1_usbdk_entfernen()
+        threading.Thread(target=_r1_usbdk_entfernen, daemon=True).start()
+        return {"meldung": "Am PC erscheint gleich eine Windows-Abfrage zum Entfernen von UsbDk. Bitte mit „Ja“ bestätigen und danach den PC neu starten."}
     if action == "r1_job":
         j = _r1_pc.get("job")
         return {k: v for k, v in j.items()} if j else {"fehler": "Kein Auftrag"}
@@ -65910,7 +66007,7 @@ def _geraete_wlan_name() -> str:
 
 
 async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: str = "", ssid: str = "", passwort: str = "",
-                   url: str = "", name: str = "") -> dict:
+                   url: str = "", name: str = "", usbdk_ok: bool = False) -> dict:
     j = _r1_srv.get("job")
     if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 120:
         raise RuntimeError(f"Am R1 läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
@@ -65923,13 +66020,14 @@ async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: s
             if not bs:
                 raise RuntimeError(f"Auf {z['name']} liegt keine R1-Sicherung. Wiederherstellen geht nur von dem Gerät, auf dem gesichert wurde.")
             name = bs[0]["name"]
-        args, action = {"sicherung": name}, "r1_restore"
+        args, action = {"sicherung": name, "usbdk_ok": usbdk_ok}, "r1_restore"
     else:
         up = url or (_kv_get("r1_url", "") or "")
         if not up:
             up = PREFS_UPSTREAM or ""
         ssid, passwort = _geraete_wlan(ssid, passwort)
-        args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin"}
+        args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin",
+                "usbdk_ok": bool(usbdk_ok)}
         args["url"] = up
         args["fp"] = _r1_server_fp(up)
         action = "r1_flash" if art == "flash" else "r1_einrichten"
@@ -66036,7 +66134,10 @@ async def r1_post(request: Request):
         if a in ("start", "einrichten", "wiederherstellen"):
             return JSONResponse(await r1_start(dev, {"start": "flash", "einrichten": "setup", "wiederherstellen": "restore"}[a],
                                                bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
-                                               str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or "")))
+                                               str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or ""),
+                                               usbdk_ok=d.get("usbdk_ok") is True))
+        if a == "usbdk_entfernen":
+            return JSONResponse(await _esp_pc_only(dev, "r1_usbdk_entfernen", {}, 30, target=str(d.get("ziel") or "")))
         if a == "abbrechen":
             if not _r1_srv.get("ziel"):
                 return JSONResponse({"meldung": "Es läuft nichts."})
@@ -66051,6 +66152,23 @@ async def r1_post(request: Request):
 
 # ----- Werkzeuge für den Agenten (alles auch per Sprache, ohne Fenster) -----
 _R1G = "Rabbit R1"
+
+
+@_tool("r1_usbdk_entfernen", "Den USB-Treiber UsbDk (für das R1-Umflashen am Windows-PC) wieder entfernen, z. B. wenn danach andere "
+       "USB-Geräte nicht mehr gehen. ziel = PC-Name, sonst der PC, an dem zuletzt umgeflasht wurde.", {"ziel": ("text", False, "")},
+       "normal", group="Rabbit R1")
+async def _t_r1_usbdk_entfernen(a, ctx):
+    dev = (ctx or {}).get("dev", "")
+    ziel = str(a.get("ziel") or "")
+    try:
+        if not ziel:
+            z = [x for x in (await r1_suchen(dev))["ziele"] if x.get("usbdk") and x.get("os") == "windows"]
+            ziel = next((x["id"] for x in z if x["id"] == _r1_srv.get("ziel")), z[0]["id"] if z else "")
+        if not ziel:
+            return {"meldung": "Auf keinem verbundenen PC ist UsbDk installiert."}
+        return await _esp_pc_only(dev, "r1_usbdk_entfernen", {}, 30, target=ziel)
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
 
 
 @_tool("r1_umflashen", "Den Rabbit R1 (per USB am PC oder Jarvis-Knoten) vollautomatisch zum Jarvis-Gerät machen: optional komplette "
