@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 3
+VERSION = 4
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -453,6 +453,14 @@ def restore(bid: str) -> dict:
                 bad.append(out[:200])
         if bad:
             return {"fehler": "Zurückholen teilweise fehlgeschlagen: " + "; ".join(bad)[:300]}
+    elif art == "desktop":
+        r = _shell_restore(bid)
+        if r.get("fehler"):
+            return r
+    elif art == "bcd":
+        r = admin_call("bcd_import", {"datei": str(d / "start.bcd")}, 120)
+        if not r.get("ok"):
+            return {"fehler": r.get("fehler") or r.get("meldung") or "Startkonfiguration ließ sich nicht zurückholen."}
     elif art == "powerplan" and dat.get("guid"):
         code, out = _run(["powercfg", "/setactive", dat["guid"]], 20)
         if code:
@@ -790,7 +798,9 @@ ADMIN_OK = {
     "wu_install": _adm_wu_install, "restore_point": _adm_restore_point, "win_temp": _adm_win_temp, "wu_cache": _adm_wu_cache,
     "cleanmgr": _adm_cleanmgr, "memtest": _adm_memtest, "uefi": _adm_uefi, "defender": _adm_defender, "reg_import": _adm_reg_import,
     "reg_delete": _adm_reg_delete, "startup_off": _adm_startup_off, "bitlocker": _adm_bitlocker, "bios_vendor": _adm_bios_vendor,
-    "reboot": _adm_reboot,
+    "reboot": _adm_reboot, "boot_info": lambda a: _adm_boot_info(a), "bcd_export": lambda a: _adm_bcd_export(a),
+    "bcd_import": lambda a: _adm_bcd_import(a), "boot_first": lambda a: _adm_boot_first(a), "bcdboot": lambda a: _adm_bcdboot(a),
+    "fast_off": lambda a: _adm_fast_off(a), "re_on": lambda a: _adm_re_on(a), "zeit": lambda a: _adm_zeit(a),
 }
 
 
@@ -1163,10 +1173,19 @@ def _win_collect(tief: bool) -> tuple[dict, dict, dict]:
     def wu():
         res["wu"] = _psj(_WU_SEARCH, 150 if tief else 75) or {}
 
+    def sb():
+        res["sb"] = _psj(_SB_PS, 120) or {}
+
     t = threading.Thread(target=wu, daemon=True)
     t.start()
+    t2 = threading.Thread(target=sb, daemon=True)
+    t2.start()
     _prog("Lese Hardware, BIOS, Treiber und Ereignisse…", 10)
     d = _psj(_WIN_PS, 150) or {}
+    _prog("Lese Startreihenfolge, Bildschirme und Taskleiste…", 50)
+    t2.join(130)
+    d["_sb"] = res.get("sb") or {}
+    d["_boot"] = _boot_admin_info(bool(d.get("admin")))
     _prog("Messe Datenmüll…", 55)
     junk = {}
     for k, (name, paths, adm, older) in _win_junk_sets().items():
@@ -1493,13 +1512,20 @@ def _win_scan(tief: bool) -> dict:
                  "warn" if act and 1 not in act else "ok", ("Aktiviert" if 1 in act else "Nicht aktiviert" if act else "Aktivierung ?") + f" · {os_.get('arch')}"
                  + (f" · letzter Wiederherstellungspunkt: {sr[0].get('n')}" if sr else " · keine Wiederherstellungspunkte gefunden"),
                  "", [f"Prozessor: {cpu.get('name')} ({cpu.get('cores')} Kerne / {cpu.get('threads')} Threads)", f"Gerät: {cs.get('herst')} {cs.get('modell')}"]))
+    # --- Start (UEFI-Startmenü) und Taskleiste/Desktop (Sven 19.12.)
+    sbd = d.get("_sb") or {}
+    for fn in (lambda: _start_point(sbd, d.get("_boot")), lambda: _shell_point(sbd)):
+        try:
+            pts.append(fn())
+        except Exception as exc:  # noqa: BLE001 - ein Zusatzpunkt darf die Prüfung nie kaputt machen
+            print(f"[diag] Start/Taskleiste: {exc}", flush=True)
     return {"titel": socket.gethostname(), "os": f"{os_.get('cap', 'Windows')} · {cpu.get('name', '')} · {ram_gb} GB".replace("Microsoft ", ""),
             "admin": admin, "punkte": pts, "laptop": is_lap, "_raw": {"pnp": pnp, "orph": orph, "startup": sts, "fixed": [v["lw"] for v in fixed], "svc": [s["name"] for s in svc[:10]],
                                                                          "url": url, "fw_upd": bool(fw_upd), "vend": vend, "bios": f"{herst} {board.get('prod') or cs.get('modell')} {bios.get('ver')}",
                                                                          "ac": _lst(d.get("ac")), "bat": [b.get("proz") for b in _lst(d.get("bat"))],
                                                                          "fw_off": fw_off, "def": bool(df), "def_an": bool(df.get("an")), "def_rt": bool(df.get("rt")), "av_other": others,
                                                                          "act": 1 in act if act else None, "sr": len(sr), "tpm_off": bool(tpm) and not tpm.get("an"),
-                                                                         "upd_fehlt": bool(wu.get("fehlt")), "upd_kb": sorted({str(k) for u in sw for k in _lst(u.get("kb"))}), "vols": [{"lw": v["lw"], "frei": float(v.get("frei") or 0), "size": float(v["size"])} for v in vols]}}
+                                                                         "upd_fehlt": bool(wu.get("fehlt")), "sb": sbd, "upd_kb": sorted({str(k) for u in sw for k in _lst(u.get("kb"))}), "vols": [{"lw": v["lw"], "frei": float(v.get("frei") or 0), "size": float(v["size"])} for v in vols]}}
 
 
 # ====================================================================== Linux (Server, Linux-PC, Raspberry Pi): Prüfpunkte
@@ -2026,6 +2052,10 @@ def _do_fix(pt: dict, fx: dict, opts: dict, raw: dict) -> dict:
     more = _do_more(key, pt, fx, opts, raw, end)
     if more is not None:
         return more
+    if IS_WIN:
+        more = _do_start_shell(key, pt, fx, opts, raw)
+        if more is not None:
+            return more
     if key == "bin.empty":
         if not end:
             raise Frage("Papierkorb leeren löscht endgültig.")
@@ -2256,7 +2286,7 @@ def _do_fix_lx(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) -
 
 
 # ====================================================================== Mehr Aktionen: zu jedem Problem etwas, das Jarvis selbst tun kann
-_MULTI = ("space", "ev", "sfc", "ram", "temp", "bat", "av", "os", "upd", "sb")
+_MULTI = ("space", "ev", "sfc", "ram", "temp", "bat", "av", "os", "upd", "sb", "start", "shell")
 _CACHE_DIRS = {".cache", ".npm", ".nuget", ".gradle", ".m2", ".yarn", ".pnpm-store", ".cargo", ".rustup", ".conda", ".p2", ".vscode-server",
                "npm-cache", "pip", "cache", "caches", "temp", "tmp", "crashdumps", "code cache", "gpucache"}
 # Bekannte Windows-Ordner, die sich sauber auf ein anderes Laufwerk umziehen lassen (Wert in „User Shell Folders“)
@@ -2685,6 +2715,497 @@ ADMIN_OK.update({"hiber_off": _adm_hiber_off, "fw_on": _adm_fw_on, "defender_rt"
 
 
 # ====================================================================== Diagnose, Plan, Aufträge
+# ====================================================================== Start (Boot) und Taskleiste/Desktop (Windows)
+# Sven (19.12.): PC bleibt manchmal im UEFI-Startmenü hängen (Start von Hand auswählen), Taskleiste und
+# Desktop-Symbole verschieben sich immer wieder. Beides hier gezielt prüfen und beheben.
+_SB_PS = r"""
+$o=@{}
+function D($x){ if($x){ try{ return ([datetime]$x).ToString('yyyy-MM-ddTHH:mm:ss') }catch{ return "$x" } } }
+$s=(Get-Date).AddDays(-30)
+$o.fast=(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power').HiberbootEnabled
+$o.esp=@(Get-Partition | ?{ "$($_.GptType)" -eq '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' } | %{@{disk=$_.DiskNumber;nr=$_.PartitionNumber;size=$_.Size}})
+$o.dsk=@(Get-Disk | %{@{nr=$_.Number;name="$($_.FriendlyName)".Trim();boot=$_.IsBoot;sys=$_.IsSystem;bus="$($_.BusType)";stil="$($_.PartitionStyle)"}})
+$o.kp41=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-Kernel-Power';Id=41;StartTime=$s} -MaxEvents 40 | %{@{t=(D $_.TimeCreated);bc=$_.Properties[0].Value;pb=$_.Properties[2].Value}})
+$o.e6008=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='EventLog';Id=6008;StartTime=$s} -MaxEvents 40 | %{@{t=(D $_.TimeCreated)}})
+$o.bt=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-Kernel-Boot';Id=27;StartTime=$s} -MaxEvents 80 | %{@{t=(D $_.TimeCreated);typ=$_.Properties[0].Value}})
+$o.uhr=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-Kernel-General';Id=1;StartTime=$s} -MaxEvents 300 | %{@{t=(D $_.TimeCreated);neu=(D $_.Properties[0].Value);alt=(D $_.Properties[1].Value)}})
+$o.bp=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Diagnostics-Performance/Operational';Id=100;StartTime=$s} -MaxEvents 10 | %{@{t=(D $_.TimeCreated);ms=$_.Properties[5].Value}})
+$o.mon=@(Get-CimInstance -Namespace root\wmi WmiMonitorID | %{@{name=(($_.UserFriendlyName | ?{$_ -ne 0} | %{[char]$_}) -join '');inst="$($_.InstanceName)";aktiv=$_.Active}})
+$o.conn=@(Get-CimInstance -Namespace root\wmi WmiMonitorConnectionParams | %{@{inst="$($_.InstanceName)";tech=[int64]$_.VideoOutputTechnology}})
+try{ Add-Type -AssemblyName System.Windows.Forms; $o.scr=@([System.Windows.Forms.Screen]::AllScreens | %{@{name=$_.DeviceName;prim=$_.Primary;x=$_.Bounds.X;y=$_.Bounds.Y;w=$_.Bounds.Width;h=$_.Bounds.Height}}) }catch{}
+$o.gpu=@(Get-CimInstance Win32_VideoController | %{@{name=$_.Name;ver=$_.DriverVersion;datum=(D $_.DriverDate)}})
+$o.tdr=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Display';Id=4101;StartTime=$s} -MaxEvents 40 | %{@{t=(D $_.TimeCreated)}})
+$o.gpuerr=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='nvlddmkm','amdkmdag','amdkmdap','igfx','igfxn';Level=1,2;StartTime=$s} -MaxEvents 40 | %{@{t=(D $_.TimeCreated);p=$_.ProviderName;id=$_.Id}})
+$o.exp=@(Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error','Application Hang';Id=1000,1002;StartTime=$s} -MaxEvents 300 | ?{ "$($_.Properties[0].Value)" -ieq 'explorer.exe' } | %{@{t=(D $_.TimeCreated);id=$_.Id;mod="$($_.Properties[3].Value)"}})
+$dk=Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop'
+$o.ffl=$dk.FFlags
+$o.mm=(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced').MMTaskbarEnabled
+$o.dpi=@(Get-ChildItem 'HKCU:\Control Panel\Desktop\PerMonitorSettings' | %{ (Get-ItemProperty $_.PSPath).DpiValue })
+$apps=@()
+foreach($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'){ $apps+=@(Get-ItemProperty $k | ?{ $_.DisplayName -match 'ExplorerPatcher|StartAllBack|StartIsBack|Start11|Fences|DisplayFusion|Windhawk|WindowBlinds|Open-Shell|Classic Shell|TranslucentTB|RoundedTB|Actual Window|Dual Monitor|MultiMonitor|Rainmeter|Seelen|Nexus|ObjectDock|TaskbarX|Taskbar ?Tweaker|Stardock' } | %{ $_.DisplayName }) }
+$o.tools=@($apps | Select-Object -Unique)
+$o | ConvertTo-Json -Depth 4 -Compress
+"""
+
+_FW_GUID = re.compile(r"\{[0-9A-Za-z\-]+\}")
+_ANSCHLUSS = {-2: "unbekannt", -1: "anderer", 0: "VGA", 4: "DVI", 5: "HDMI", 10: "DisplayPort", 11: "DisplayPort (eingebaut)", 13: "eingebaut (Laptop)",
+             14: "UDI", 15: "eingebaut", 16: "USB-C/Thunderbolt", 2147483648: "eingebaut (Laptop)"}
+
+
+def _bcd_blocks(txt: str) -> list[dict]:
+    """bcdedit-Ausgabe (deutsch oder englisch) in Blöcke {kopf, feld: [werte]}."""
+    out = []
+    for b in re.split(r"\r?\n[ \t]*\r?\n", str(txt or "")):
+        lines = [ln.rstrip() for ln in b.splitlines() if ln.strip() and not re.fullmatch(r"\s*-{3,}\s*", ln)]
+        if not lines:
+            continue
+        e: dict = {"kopf": lines[0].strip()}
+        cur = ""
+        for ln in lines[1:]:
+            m = re.match(r"^(\S+)\s+(\S.*)$", ln)
+            if m and not ln.startswith((" ", "\t")):
+                cur = m.group(1).lower()
+                e.setdefault(cur, []).append(m.group(2).strip())
+            elif cur:
+                e[cur].append(ln.strip())
+        out.append(e)
+    return out
+
+
+def _bcd_get(e: dict, *keys) -> list:
+    for k in keys:
+        if k in e:
+            return e[k]
+    return []
+
+
+def bcd_firmware(txt: str) -> list[dict]:
+    """Startreihenfolge des UEFI aus „bcdedit /enum firmware“: [{id, name, windows}] in Reihenfolge."""
+    bl = _bcd_blocks(txt)
+    ident = ("identifier", "bezeichner", "kennung")
+    desc = {}
+    for e in bl:
+        ids = _bcd_get(e, *ident)
+        if ids:
+            desc[ids[0].split()[0]] = (_bcd_get(e, "description", "beschreibung") or ["?"])[0]
+    mgr = next((e for e in bl if "{fwbootmgr}" in " ".join(_bcd_get(e, *ident))), None)
+    order = []
+    for v in _bcd_get(mgr or {}, "displayorder", "anzeigereihenfolge"):
+        order += _FW_GUID.findall(v)
+    res = []
+    for g in order:
+        n = desc.get(g, "?")
+        res.append({"id": g, "name": n, "windows": g == "{bootmgr}" or "windows boot manager" in n.lower()})
+    return res
+
+
+def _re_status(txt: str) -> str:
+    """WinRE-Zustand aus „reagentc /info“: an/aus/?"""
+    m = re.search(r"RE[\s-]*(?:status|Status)[^:\r\n]*:\s*(\S+)", str(txt or ""), re.I)
+    if not m:
+        return "?"
+    v = m.group(1).lower()
+    return "an" if v.startswith(("enabled", "aktiv")) else "aus" if v.startswith(("disabled", "deaktiv")) else "?"
+
+
+def _uhr_sprung(uhr: list) -> list[dict]:
+    """Zeit beim Start um mehr als 1 Tag falsch -> BIOS-Uhr (CMOS-Batterie) verliert Stand."""
+    out = []
+    for u in _lst(uhr):
+        a, n = _date(u.get("alt")), _date(u.get("neu"))
+        if a and n and abs((n - a).total_seconds()) > 86400:
+            out.append({"t": u.get("t"), "alt": a, "neu": n})
+    return out
+
+
+def _start_point(b: dict, adm: dict | None) -> dict:
+    """Prüfpunkt „Windows-Start“: warum der PC im UEFI-Startmenü landet."""
+    fw = bcd_firmware((adm or {}).get("fw", "")) if adm and adm.get("fw") else []
+    re_st = _re_status((adm or {}).get("re", "")) if adm else "?"
+    kp = _lst(b.get("kp41"))
+    e6008 = _lst(b.get("e6008"))
+    uhr = _uhr_sprung(b.get("uhr"))
+    esp = _lst(b.get("esp"))
+    dsk = _lst(b.get("dsk"))
+    esp_disks = sorted({int(e.get("disk") or 0) for e in esp})
+    usb = [x for x in dsk if str(x.get("bus")).upper() in ("USB", "SD", "MMC") and not x.get("boot")]
+    fast = int(b.get("fast") or 0) == 1
+    bt = _lst(b.get("bt"))
+    hybrid = sum(1 for x in bt if int(x.get("typ") or 0) == 1)
+    bp = [int(x.get("ms") or 0) for x in _lst(b.get("bp")) if x.get("ms")]
+    win_fw = [x for x in fw if x["windows"]]
+    first_ok = bool(fw) and fw[0]["windows"]
+    gruende, det = [], []
+    if fw:
+        det.append("Startreihenfolge im UEFI: " + " → ".join(f"{i + 1}. {x['name']}" for i, x in enumerate(fw[:8])))
+        if not first_ok:
+            gruende.append(f"„Windows Boot Manager“ steht nicht an erster Stelle (zuerst kommt „{fw[0]['name']}“). Dann bleibt der PC im Startmenü oder versucht andere Geräte.")
+        if len(win_fw) > 1:
+            gruende.append(f"Es gibt {len(win_fw)} Einträge „Windows Boot Manager“ (z. B. von einer alten Platte). Das UEFI nimmt manchmal den falschen.")
+        if not win_fw:
+            gruende.append("Im UEFI fehlt der Eintrag „Windows Boot Manager“. Windows startet dann nur, wenn du es von Hand auswählst.")
+    else:
+        det.append("UEFI-Startreihenfolge: braucht Administrator-Rechte (Admin-Helfer einrichten, dann neu prüfen).")
+    if uhr:
+        u = uhr[0]
+        gruende.append(f"Die PC-Uhr stand beim Start {len(uhr)}× falsch (z. B. {u['alt'].strftime('%d.%m.%Y %H:%M')} statt {u['neu'].strftime('%d.%m.%Y %H:%M')}). "
+                       "Das ist das typische Zeichen für eine leere BIOS-Batterie (CR2032): Das BIOS vergisst dann auch die Startreihenfolge.")
+    if len(esp_disks) > 1:
+        names = {int(x.get("nr") or 0): x.get("name") for x in dsk}
+        gruende.append("Mehrere Laufwerke haben eine eigene EFI-Startpartition (" + ", ".join(f"Laufwerk {n}: {names.get(n) or '?'}" for n in esp_disks)
+                       + "). Das UEFI kann von der falschen starten.")
+    if usb:
+        gruende.append("Beim Start stecken USB-/Speicherkarten-Laufwerke (" + ", ".join(str(x.get("name")) for x in usb[:3]) + "). Manche BIOS bleiben daran hängen.")
+    if len(kp) + len(e6008):
+        gruende.append(f"{len(kp)}× „PC war plötzlich aus“ und {len(e6008)}× „unerwartet heruntergefahren“ in 30 Tagen. "
+                       "Nach so einem Aus geht der PC oft ins Start-/Reparaturmenü.")
+        det += [f"Plötzlich aus: {_de(_date(x.get('t')))}" + (f" (Bluescreen-Code {int(x['bc']):#x})" if int(x.get("bc") or 0) else " (kein Bluescreen: Strom/Netzteil/Ausschalten)")
+                for x in kp[:6]]
+    if re_st == "aus":
+        gruende.append("Die Windows-Wiederherstellung (WinRE) ist aus. Bei einem Startproblem kann Windows sich dann nicht selbst reparieren.")
+    if fast:
+        det.append("Windows-Schnellstart ist an" + (f" ({hybrid} von {len(bt)} Starts in 30 Tagen waren Schnellstarts)" if bt else "")
+                   + ". Er lässt das System halb im Ruhezustand: das verträgt sich oft schlecht mit BIOS-Änderungen, Dual-Boot und USB-Geräten.")
+    if bp:
+        det.append(f"Startdauer zuletzt: {bp[0] / 1000:.0f} s" + (f" (Schnitt {sum(bp) / len(bp) / 1000:.0f} s)" if len(bp) > 1 else ""))
+    det.append(f"EFI-Startpartitionen: {len(esp)} auf {len(esp_disks)} Laufwerk(en)")
+    if re_st != "?":
+        det.append(f"Windows-Wiederherstellung (WinRE): {re_st}")
+    schwer = bool(uhr) or (fw and (not first_ok or not win_fw)) or len(kp) >= 3
+    st = "fehler" if schwer else "warn" if gruende else "info" if not fw or fast else "ok"
+    fx = []
+    if fw and (not first_ok or len(win_fw) > 1):
+        fx.append(F("first", "Windows Boot Manager an die erste Stelle", "mittel",
+                    "Setzt im UEFI den Windows Boot Manager auf Platz 1 der Startreihenfolge (bcdedit /set {fwbootmgr} displayorder {bootmgr} /addfirst).",
+                    "Andere Starteinträge (USB, Linux, Netzwerk) rutschen nach hinten. Manche BIOS setzen die Reihenfolge beim nächsten Start selbst zurück, dann hilft nur die Einstellung im BIOS-Setup.",
+                    "Die Startkonfiguration wird vorher komplett gesichert (Reiter Sicherungen, zurückholen).", admin=True))
+    if fw and not win_fw or uhr or kp or re_st == "aus":
+        fx.append(F("bcdboot", "Windows-Startdateien neu schreiben", "mittel",
+                    "Schreibt die Startdateien von Windows neu in die EFI-Startpartition und trägt den Windows Boot Manager wieder ins UEFI ein (bcdboot).",
+                    "Eigene Einträge im Windows-Startmenü (z. B. ein zweites Windows) können verschwinden. Bricht der Vorgang ab, startet Windows evtl. erst nach einer Starthilfe vom USB-Stick.",
+                    "Die Startkonfiguration wird vorher komplett gesichert (Reiter Sicherungen, zurückholen).", admin=True, manuell=True))
+    if fast:
+        fx.append(F("fast", "Schnellstart ausschalten", "gering",
+                    "Schaltet den Windows-Schnellstart aus: Beim Herunterfahren wird Windows dann ganz beendet und startet jedes Mal frisch.",
+                    "Der Start dauert ein paar Sekunden länger. Ruhezustand und Energiesparen funktionieren weiter.",
+                    "Die Einstellung wird vorher gesichert (Reiter Sicherungen, rückgängig).", admin=True))
+    if re_st == "aus":
+        fx.append(F("reon", "Windows-Wiederherstellung einschalten", "gering", "Schaltet die Windows-Wiederherstellungsumgebung wieder ein (reagentc /enable).",
+                    "Keins. Klappt es nicht, fehlt die Datei Winre.wim: dann hilft ein Windows-Update oder ein Installations-USB-Stick.", "", admin=True))
+    if uhr:
+        fx.append(F("zeit", "Uhrzeit jetzt abgleichen", "gering", "Gleicht die PC-Uhr sofort mit dem Internet ab. Das behebt nicht die Ursache (Batterie), sondern nur die falsche Zeit.",
+                    "Keins.", "", admin=True))
+    if kp:
+        fx.append(F("memtest", "Speichertest beim nächsten Neustart", "mittel", "Plant die Windows-Speicherdiagnose: defekter RAM ist eine häufige Ursache für plötzliches Aus.",
+                    "Offene Programme werden geschlossen, Ungespeichertes geht verloren. Der Test dauert 15–30 Minuten.", "", admin=True, neustart=True, dauer="15–30 Minuten"))
+    if not fw:
+        fx.append(F("lesen", "UEFI-Startreihenfolge auslesen", "gering", "Liest die Starteinträge des UEFI aus (bcdedit /enum firmware, nur lesen).",
+                    "Keins (nur lesen). Windows fragt evtl. einmal nach Administrator-Rechten.", "", admin=True))
+    fx.append(F("uefi", "Neustart ins BIOS-Setup", "mittel", "Startet den PC direkt ins UEFI/BIOS-Setup. Dort unter „Boot“ den Windows Boot Manager auf Platz 1 setzen und speichern (F10).",
+                "Offene Programme werden geschlossen, Ungespeichertes geht verloren. Falsch gesetzte BIOS-Werte können den Start verhindern.", "", admin=True, neustart=True))
+    rat = []
+    if uhr:
+        rat.append("BIOS-Batterie (CR2032 auf dem Mainboard) tauschen, danach im BIOS Uhrzeit und Startreihenfolge neu setzen.")
+    if usb:
+        rat.append("USB-Sticks und Speicherkarten vor dem Start abziehen.")
+    if kp and not any(int(x.get("bc") or 0) for x in kp):
+        rat.append("Plötzliches Aus ohne Bluescreen: Netzteil, Steckdosenleiste und Stromkabel prüfen.")
+    if len(esp_disks) > 1:
+        rat.append("Alte Platte mit eigener Startpartition testweise abklemmen oder im BIOS ganz nach hinten setzen.")
+    return P("start", "firmware", "Windows-Start (UEFI-Startmenü)", st,
+             (f"{len(gruende)} mögliche Ursache(n) gefunden" if gruende else "Keine Ursache gefunden") + (" · Startreihenfolge ok" if first_ok and len(win_fw) == 1 else ""),
+             " ".join(gruende) if gruende else ("Bleibt der PC trotzdem im Startmenü hängen: im BIOS-Setup den Windows Boot Manager auf Platz 1 setzen und Schnellstart ausschalten."
+                                                if fw else "Für die volle Prüfung braucht Jarvis die UEFI-Startreihenfolge (Administrator-Rechte)."),
+             det, fx, " ".join(rat))
+
+
+def _shell_point(b: dict) -> dict:
+    """Prüfpunkt „Taskleiste und Desktop-Symbole“: warum sie sich verschieben."""
+    mons = [m for m in _lst(b.get("mon")) if m.get("aktiv") is not False]
+    conn = {str(c.get("inst")): int(c.get("tech") or -2) for c in _lst(b.get("conn"))}
+    scr = _lst(b.get("scr"))
+    gpu = _lst(b.get("gpu"))
+    tdr = _lst(b.get("tdr"))
+    gerr = _lst(b.get("gpuerr"))
+    exp = _lst(b.get("exp"))
+    tools = [str(t) for t in _lst(b.get("tools")) if t]
+    ffl = int(b.get("ffl") or 0)
+    auto = bool(ffl & 0x1)
+    dpis = {int(x) for x in _lst(b.get("dpi")) if x is not None}
+    dp = [m for m in mons if conn.get(str(m.get("inst"))) in (10, 11, 16)]
+    n = max(len(mons), len(scr))
+    alt_gpu = [g for g in gpu if (_date(g.get("datum")) or _dt.datetime.now()) < _dt.datetime.now() - _dt.timedelta(days=365 * 2)]
+    gruende, det = [], []
+    if n > 1:
+        gruende.append(f"{n} Bildschirme angeschlossen" + (f", davon {len(dp)} über DisplayPort/USB-C" if dp else "") + ". "
+                       "Schaltet sich ein Bildschirm ab (Energiesparen, Umschalten, langsames Aufwachen), meldet Windows ihn kurz ab und schiebt Symbole und Taskleiste auf den anderen. Das ist die häufigste Ursache.")
+    if tdr or gerr:
+        gruende.append(f"Der Grafiktreiber ist in 30 Tagen {len(tdr) + len(gerr)}× abgestürzt oder hat sich neu gestartet. Dabei ordnet Windows den Desktop neu an.")
+    if exp:
+        mods = sorted({x.get("mod") for x in exp if x.get("mod")})
+        gruende.append(f"Der Windows-Explorer (Taskleiste + Desktop) ist in 30 Tagen {len(exp)}× abgestürzt oder hing" + (f" (Auslöser: {', '.join(mods[:3])})" if mods else "")
+                       + ". Nach einem Neustart des Explorers liegen die Symbole oft anders.")
+    if tools:
+        gruende.append("Diese Programme verändern Taskleiste/Desktop: " + ", ".join(tools[:5]) + ". Nach Windows-Updates passen sie oft nicht mehr zusammen.")
+    if auto:
+        gruende.append("„Symbole automatisch anordnen“ ist an: Windows sortiert die Desktop-Symbole dann selbst um.")
+    if len(dpis) > 1:
+        gruende.append("Die Bildschirme haben unterschiedliche Skalierung. Wechselt der Hauptbildschirm, springen die Symbole.")
+    for i, s in enumerate(scr[:4]):
+        det.append(f"Bildschirm {i + 1}: {s.get('w')}×{s.get('h')} bei ({s.get('x')}, {s.get('y')})" + (" · Hauptbildschirm" if s.get("prim") else ""))
+    for m in mons[:4]:
+        det.append(f"Monitor {m.get('name') or '?'}: Anschluss {_ANSCHLUSS.get(conn.get(str(m.get('inst')), -2), 'anderer')}")
+    for g in gpu[:2]:
+        det.append(f"Grafik: {g.get('name')} · Treiber {g.get('ver')} vom {_de(_date(g.get('datum')))}" + (" (älter als 2 Jahre)" if g in alt_gpu else ""))
+    det += [f"Grafiktreiber-Neustart: {_de(_date(x.get('t')))}" for x in tdr[:4]]
+    det += [f"Explorer {'abgestürzt' if int(x.get('id') or 0) == 1000 else 'hing'}: {_de(_date(x.get('t')))}" + (f" ({x.get('mod')})" if x.get("mod") else "") for x in exp[:4]]
+    det.append(f"Taskleiste auf allen Bildschirmen: {'an' if int(b.get('mm') or 0) else 'aus'} · Automatisch anordnen: {'an' if auto else 'aus'}")
+    sich = [x for x in backups() if x.get("art") == "desktop"]
+    if sich:
+        det.append(f"Letzte gesicherte Anordnung: {sich[0]['wann_text']}")
+    st = "warn" if tdr or gerr or exp or (n > 1 and auto) else "info" if gruende else "ok"
+    fx = [F("save", "Anordnung jetzt sichern", "gering",
+            "Merkt sich die aktuelle Lage der Desktop-Symbole und der Taskleiste (Position, angeheftete Programme). Danach lässt sie sich mit einem Klick zurückholen.",
+            "Die Taskleiste verschwindet dafür 1–2 Sekunden (Explorer wird sauber neu gestartet). Offene Explorer-Ordnerfenster schließen sich.", "", manuell=True)]
+    if sich:
+        fx.append(F("load", f"Gesicherte Anordnung zurückholen ({sich[0]['wann_text']})", "gering",
+                    "Stellt Desktop-Symbole und Taskleiste so wieder her, wie sie beim Sichern waren.",
+                    "Die Taskleiste verschwindet kurz, offene Explorer-Ordnerfenster schließen sich. Symbole, die es beim Sichern noch nicht gab, landen am Rand.",
+                    "Die Anordnung von jetzt wird vorher ebenfalls gesichert.", bid=sich[0]["id"], manuell=True))
+    if auto:
+        fx.append(F("auto", "„Automatisch anordnen“ ausschalten", "gering", "Schaltet das automatische Anordnen der Desktop-Symbole aus, sie bleiben dann, wo du sie hinlegst.",
+                    "Die Taskleiste verschwindet kurz (Explorer-Neustart).", "Die Anordnung wird vorher gesichert (rückgängig unter „Sicherungen“).", manuell=True))
+    fx.append(F("explorer", "Explorer neu starten", "gering", "Startet Taskleiste und Desktop neu (hilft, wenn die Taskleiste hängt oder falsch sitzt).",
+                "Offene Explorer-Ordnerfenster schließen sich. Programme laufen weiter.", "", manuell=True))
+    if tdr or gerr or alt_gpu:
+        fx.append(F("gpu", "Grafiktreiber über Windows Update aktualisieren", "mittel", "Sucht über Windows Update nach neueren Treibern (auch Grafik) und installiert sie.",
+                    "Ein neuer Treiber kann sich anders verhalten, der Bildschirm wird beim Einspielen kurz schwarz.",
+                    "Jarvis legt vorher einen Wiederherstellungspunkt an. Im Geräte-Manager lässt sich der Treiber zurücksetzen.", admin=True, dauer="5–20 Minuten"))
+    if exp:
+        fx.append(F("sfc", "Systemdateien prüfen und reparieren", "mittel", "Startet DISM und sfc: ersetzt beschädigte Windows-Dateien, die Explorer-Abstürze machen können.",
+                    "Selten werden absichtlich angepasste Systemdateien zurückgesetzt.", "Jarvis legt vorher einen Wiederherstellungspunkt an.", admin=True, dauer="10–25 Minuten"))
+    fx.append(F("display", "Anzeige-Einstellungen öffnen", "gering", "Öffnet am PC Einstellungen › Anzeige (Hauptbildschirm, Anordnung, Skalierung).", "Keins.", "", manuell=True))
+    rat = []
+    if n > 1:
+        rat.append("Im Menü des Monitors „DP Deep Sleep“/„Auto-Standby“/„Energiesparen“ ausschalten oder testweise HDMI statt DisplayPort nehmen.")
+    if tools:
+        rat.append(f"{tools[0]} testweise beenden oder aktualisieren.")
+    rat.append("Wenn alles richtig liegt: „Anordnung jetzt sichern“, dann lässt sie sich nach dem nächsten Verschieben zurückholen.")
+    return P("shell", "system", "Taskleiste und Desktop-Symbole", st,
+             (f"{len(gruende)} mögliche Ursache(n)" if gruende else "Keine Ursache gefunden") + f" · {n} Bildschirm(e)" + (f" · {len(exp)}× Explorer-Absturz" if exp else ""),
+             " ".join(gruende), det, fx, " ".join(rat))
+
+
+_SHELL_KEYS = [r"HKCU\Software\Microsoft\Windows\Shell\Bags\1\Desktop", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband",
+               r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\MMStuckRects3"]
+
+
+def _explorer_running() -> bool:
+    code, out = _run(["tasklist", "/fi", "imagename eq explorer.exe", "/nh"], 15)
+    return "explorer.exe" in out.lower()
+
+
+def _explorer_stop(sauber: bool) -> None:
+    """Explorer beenden. sauber=True: wie „Explorer beenden“ im Taskleisten-Menü, dann speichert er die Symbol-Lage vorher."""
+    if sauber:
+        try:
+            import ctypes  # noqa: PLC0415
+            u = ctypes.windll.user32
+            h = u.FindWindowW("Shell_TrayWnd", None)
+            if h:
+                u.PostMessageW(h, 0x5B4, 0, 0)
+            for _ in range(40):
+                time.sleep(0.2)
+                if not _explorer_running():
+                    break
+        except Exception:  # noqa: BLE001
+            pass
+    if _explorer_running():
+        _run(["taskkill", "/f", "/im", "explorer.exe"], 20)
+        time.sleep(0.5)
+
+
+def _explorer_start() -> None:
+    if not _explorer_running():
+        subprocess.Popen([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "explorer.exe")])  # noqa: S603
+        time.sleep(1.5)
+
+
+def _shell_save(name: str = "Anordnung Desktop-Symbole + Taskleiste") -> str:
+    bid = _backup_new(name, "desktop", {"keys": _SHELL_KEYS})
+    _explorer_stop(True)
+    try:
+        n = sum(1 for i, k in enumerate(_SHELL_KEYS, 1) if _reg_export(k, BACKUP_DIR / bid, i))
+    finally:
+        _explorer_start()
+    if not n:
+        shutil.rmtree(BACKUP_DIR / bid, ignore_errors=True)
+        raise RuntimeError("Die Anordnung ließ sich nicht sichern (Registry-Export ging nicht).")
+    return bid
+
+
+def _shell_restore(bid: str) -> dict:
+    d = BACKUP_DIR / bid
+    files = sorted(d.glob("reg*.reg"))
+    if not files:
+        return {"fehler": "In der Sicherung ist keine Anordnung."}
+    _explorer_stop(False)  # nicht sauber: sonst schreibt der Explorer die falsche Lage über die Sicherung
+    bad = []
+    try:
+        for f in files:
+            code, out = _run(["reg", "import", str(f)], 30)
+            if code:
+                bad.append(out[:160])
+    finally:
+        _explorer_start()
+    return {"fehler": "Teilweise nicht zurückgeholt: " + "; ".join(bad)} if bad else {"ok": True}
+
+
+def _bcd_backup(name: str) -> str:
+    bid = _backup_new(name, "bcd", {})
+    r = _need(admin_call("bcd_export", {"datei": str(BACKUP_DIR / bid / "start.bcd")}, 120))
+    if not r.get("ok"):
+        shutil.rmtree(BACKUP_DIR / bid, ignore_errors=True)
+        raise RuntimeError("Startkonfiguration ließ sich nicht sichern, darum ändert Jarvis nichts: " + str(r.get("meldung") or ""))
+    return bid
+
+
+def _arg_backup_file(a, suffix: str) -> Path:
+    f = Path(str(a.get("datei", ""))).resolve()
+    if BACKUP_DIR.resolve() not in f.parents or f.suffix != suffix:
+        raise ValueError("Nur Jarvis-Sicherungen")
+    return f
+
+
+def _adm_boot_info(a):
+    _, fw = _run(["bcdedit", "/enum", "firmware"], 30)
+    _, re_ = _run(["reagentc", "/info"], 60)
+    return {"ok": True, "fw": fw[-15000:], "re": re_[-3000:]}
+
+
+def _adm_bcd_export(a):
+    f = _arg_backup_file(a, ".bcd")
+    f.parent.mkdir(parents=True, exist_ok=True)
+    code, out = _run(["bcdedit", "/export", str(f)], 60)
+    return {"ok": code == 0 and f.exists(), "meldung": out[-200:]}
+
+
+def _adm_bcd_import(a):
+    f = _arg_backup_file(a, ".bcd")
+    code, out = _run(["bcdedit", "/import", str(f)], 60)
+    return {"ok": code == 0, "meldung": "Startkonfiguration zurückgeholt." if code == 0 else out[-200:]}
+
+
+def _adm_boot_first(a):
+    code, out = _run(["bcdedit", "/set", "{fwbootmgr}", "displayorder", "{bootmgr}", "/addfirst"], 60)
+    return {"ok": code == 0, "meldung": "Windows Boot Manager steht jetzt an erster Stelle." if code == 0 else "Ging nicht: " + out[-200:]}
+
+
+def _adm_bcdboot(a):
+    win = os.environ.get("SystemRoot", r"C:\Windows")
+    code, out = _run(["bcdboot", win, "/f", "UEFI"], 300)
+    return {"ok": code == 0, "meldung": "Startdateien neu geschrieben." if code == 0 else "bcdboot meldet: " + out[-200:]}
+
+
+def _adm_fast_off(a):
+    code, out = _run(["reg", "add", r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power", "/v", "HiberbootEnabled", "/t", "REG_DWORD", "/d", "0", "/f"], 30)
+    return {"ok": code == 0, "meldung": "Schnellstart ist aus." if code == 0 else out[-200:]}
+
+
+def _adm_re_on(a):
+    code, out = _run(["reagentc", "/enable"], 300)
+    return {"ok": code == 0, "meldung": "Windows-Wiederherstellung ist an." if code == 0 else "reagentc meldet: " + out[-200:]}
+
+
+def _adm_zeit(a):
+    _run(["net", "start", "w32time"], 60)
+    code, out = _run(["w32tm", "/resync", "/force"], 120)
+    return {"ok": code == 0, "meldung": "Uhrzeit abgeglichen." if code == 0 else "Abgleich ging nicht: " + out[-200:]}
+
+
+def _boot_admin_info(admin: bool) -> dict | None:
+    """UEFI-Startreihenfolge nur lesen, wenn das ohne Windows-Abfrage geht (Admin oder fertiger Admin-Helfer)."""
+    try:
+        if admin:
+            return _adm_boot_info({})
+        st = admin_status()
+        if st.get("helfer") and st.get("aktuell"):
+            r = admin_call("boot_info", {}, 90)
+            return r if r.get("ok") else None
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _do_start_shell(key: str, pt: dict, fx: dict, opts: dict, raw: dict) -> dict | None:
+    """Aktionen der Punkte „start“ und „shell“. None = nicht zuständig."""
+    if key == "start.lesen":
+        r = _need(admin_call("boot_info", {}, 120))
+        p = _start_point(raw.get("sb") or {}, r)
+        return {"ok": True, "meldung": "UEFI-Startreihenfolge gelesen.", "punkt": p, "details": p.get("details")}
+    if key == "start.first":
+        bid = _bcd_backup("Startkonfiguration vor „Windows Boot Manager zuerst“")
+        r = _need(admin_call("boot_first", {}))
+        return {**r, "meldung": r.get("meldung", "") + f" Sicherung: „Sicherungen“ ({bid})."}
+    if key == "start.bcdboot":
+        bid = _bcd_backup("Startkonfiguration vor „Startdateien neu schreiben“")
+        rp = _restore_point("Startdateien neu schreiben")
+        r = _need(admin_call("bcdboot", {}))
+        return {**r, "meldung": r.get("meldung", "") + rp + f" Sicherung: „Sicherungen“ ({bid})."}
+    if key == "start.fast":
+        k = r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power"
+        bid = _backup_new("Schnellstart ausgeschaltet", "registry", {"key": k})
+        _reg_export(k, BACKUP_DIR / bid, 1)
+        return _need(admin_call("fast_off", {}))
+    if key == "start.reon":
+        return _need(admin_call("re_on", {}))
+    if key == "start.zeit":
+        return _need(admin_call("zeit", {}))
+    if key == "start.memtest":
+        return {**_need(admin_call("memtest", {})), "neustart": True}
+    if key == "start.uefi":
+        return {**_need(admin_call("uefi", {})), "neustart": True, "_rebooting": True}
+    if key == "shell.save":
+        _shell_save()
+        return {"ok": True, "meldung": "Anordnung gesichert. Verschiebt sich etwas, holt „Gesicherte Anordnung zurückholen“ sie zurück (auch per Sprache)."}
+    if key == "shell.load":
+        bid = str(fx.get("bid") or "")
+        if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", bid):
+            raise RuntimeError("Keine gesicherte Anordnung. Bitte neu prüfen.")
+        _shell_save("Anordnung vor dem Zurückholen")
+        r = _shell_restore(bid)
+        if r.get("fehler"):
+            raise RuntimeError(r["fehler"])
+        return {"ok": True, "meldung": "Desktop-Symbole und Taskleiste sind zurückgeholt."}
+    if key == "shell.auto":
+        _shell_save("Anordnung vor „Automatisch anordnen aus“")
+        _explorer_stop(True)
+        try:
+            code, out = _ps(r"$k='HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop';$f=[int](Get-ItemProperty $k).FFlags;"
+                            r"Set-ItemProperty $k -Name FFlags -Value ($f -band (-bnot 1)) -Type DWord -ErrorAction Stop", 30)
+        finally:
+            _explorer_start()
+        if code:
+            raise RuntimeError("Die Einstellung ließ sich nicht ändern.")
+        return {"ok": True, "meldung": "„Automatisch anordnen“ ist aus. Die Symbole bleiben jetzt, wo du sie hinlegst."}
+    if key == "shell.explorer":
+        _explorer_stop(True)
+        _explorer_start()
+        return {"ok": True, "meldung": "Explorer neu gestartet."}
+    if key == "shell.gpu":
+        rp = _restore_point("Grafiktreiber-Update")
+        r = _need(admin_call("wu_install", {"art": "treiber"}))
+        return {**r, "meldung": r.get("meldung", "") + rp}
+    if key == "shell.sfc":
+        rp = _restore_point("Systemdateien reparieren")
+        r = _need(admin_call("sfc", {}))
+        return {**r, "meldung": r.get("meldung", "") + rp}
+    if key == "shell.display":
+        _open_local("ms-settings:display")
+        return {"ok": True, "meldung": "Anzeige-Einstellungen am PC geöffnet."}
+    return None
+
+
 def scan(tief: bool = False) -> dict:
     t0 = time.time()
     _prog("Starte Prüfung…", 3)
