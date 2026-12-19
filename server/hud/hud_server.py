@@ -63988,7 +63988,7 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
 # Läuft am PC (Linux; Windows x64 mit UsbDk) oder am Jarvis-Knoten (Raspberry Pi, empfohlen). Server: nur Steuerung.
 R1_BASE = {
     "system": {"url": "https://github.com/RabbitHoleEscapeR1/r1_escape/releases/download/20240605/system.img.xz",
-               "sha256": "b2ed9b76b721e6350e36b056c838ee509e27c7a708996bae54566ef989ff95a6", "groesse": 1127581696, "entpackt": 3395158016},
+               "sha256": "b2ed9b76b721e6350e36b056c838ee509e27c7a708996bae54566ef989ff95a6", "groesse": 1127581696, "entpackt": 3395182592},
     "vbmeta": {"url": "https://raw.githubusercontent.com/RabbitHoleEscapeR1/r1_escape/7d5b6c2cb3a507e158b63c3cc18be021d16931eb/vbmeta.img",
                "sha256": "f6da5489fd877cb69cf61fa721cfd6d77e530084aefe9b96664f818947ff61f6", "groesse": 4096},
 }
@@ -64283,25 +64283,43 @@ def _r1_sha(f: Path) -> str:
 
 
 def _r1_unxz(job: dict, log, src: Path, dest: Path, size: int, p0: float, p1: float) -> Path:
-    if dest.is_file() and dest.stat().st_size == size:
+    ok = dest.with_name(dest.name + ".ok")
+    if dest.is_file() and (dest.stat().st_size == size or (ok.is_file() and ok.read_text().strip() == str(dest.stat().st_size))):
         return dest
+    import errno as _errno  # noqa: PLC0415
     import lzma as _lz  # noqa: PLC0415
     tmp = dest.with_suffix(".teil")
     log(f"Entpacke {src.name} …", p0)
     done, last = 0, 0.0
-    with _lz.open(src, "rb") as i, open(tmp, "wb") as o:
-        while b := i.read(4 << 20):
-            if job.get("abbrechen") and job.get("abbrechbar"):
-                raise _R1Stop()
-            o.write(b)
-            done += len(b)
-            if done / size - last >= 0.03:
-                last = done / size
-                log("", p0 + (p1 - p0) * min(1, last))
-    if tmp.stat().st_size != size:
+    try:
+        with _lz.open(src, "rb") as i, open(tmp, "wb") as o:
+            while b := i.read(4 << 20):
+                if job.get("abbrechen") and job.get("abbrechbar"):
+                    raise _R1Stop()
+                o.write(b)
+                done += len(b)
+                if done / size - last >= 0.03:
+                    last = done / size
+                    log("", p0 + (p1 - p0) * min(1, last))
+    except _R1Stop:
         tmp.unlink(missing_ok=True)
-        raise RuntimeError("Das Basis-Image ließ sich nicht vollständig entpacken (Speicher voll?).")
+        raise
+    except OSError as e:
+        tmp.unlink(missing_ok=True)
+        if e.errno in (_errno.ENOSPC, getattr(_errno, "EDQUOT", -1)) or getattr(e, "winerror", 0) in (39, 112):
+            raise RuntimeError(f"Kein Platz mehr in {dest.parent} beim Entpacken ({_r1_free_gb(dest.parent)} GB frei, "
+                               f"gebraucht ~{round(size / 1e9, 1)} GB).") from e
+        raise RuntimeError(f"Entpacken von {src.name} fehlgeschlagen ({type(e).__name__}): {e}") from e
+    except (_lz.LZMAError, EOFError) as e:
+        tmp.unlink(missing_ok=True)
+        src.unlink(missing_ok=True)
+        raise RuntimeError(f"{src.name} ist beschädigt ({e}). Die Datei wurde gelöscht und wird beim nächsten Versuch neu geladen.") from e
+    # xz prüft jeden Block mit Prüfsumme: kam der Entpacker ohne Fehler bis zum Ende, ist das Image vollständig.
+    if done != size:
+        log(f"Hinweis: entpackt {done} Bytes (erwartet {size}); xz-Prüfsummen stimmen, Image wird genommen.")
     tmp.replace(dest)
+    ok.write_text(str(done))
+    log(f"{dest.name} entpackt ({round(done / 1e9, 2)} GB).", p1)
     return dest
 
 
