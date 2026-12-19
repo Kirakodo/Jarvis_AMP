@@ -449,7 +449,7 @@ check('const SPOT = (() => {' in html and 'F("spot", "Echo Spot"' in html and '"
 check('classList.toggle("rund"' in html and "body.rund .dlg" in html, "HUD: runde Ansicht für 480×480")
 check("const SPOTFACE = (() => {" in html and "window.jarvisKey = key" in html and 'data-act="spot-tab"' in html, "HUD: Zifferblatt, Tasten, Reiter Ansicht/Tasten")
 java = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "MainActivity.java").read_text(encoding="utf-8")
-check("return 18;" in java and "dispatchKeyEvent" in java and "jarvisKey(" in java and "jarvisAssistKey" in java and "ADJUST_TOGGLE_MUTE" in java,
+check(("return 18;" in java or "return 19;" in java) and "dispatchKeyEvent" in java and "jarvisKey(" in java and "jarvisAssistKey" in java and "ADJUST_TOGGLE_MUTE" in java,
       "App: Tasten ans HUD (api 18), Lautstärke, Assistent-Taste")
 srv.shutdown()
 shutil.rmtree(tmp, ignore_errors=True)

@@ -82,6 +82,7 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/spot_test.py"], ["node", "tests/spot_face_test.js"]], s=25),
     dict(name="Echo Spot am Windows-PC: Werkzeuge + USB-Treiber wirklich einrichten (adb/fastboot, UsbDk, Fastboot/MediaTek, libusb, firebreak)",
          on="windows", cmd=[["py", "tests/spot_windows_test.py"]], s=120),
+    dict(name="Audio am PC/Handy/Echo Spot (Ausgabe/Eingang wählen, Pegel, Programme, Sprache, Fenster)", cmd=[["py", "tests/audio_test.py"]], s=20),
     dict(name="Simulationen (isolierte KIs, Protokoll, Langeweile-Messung)", cmd=[["py", "tests/sim_test.py"]], s=54),
     dict(name="Simulationen verändern ihre Welt (Bauen, Pflanzen, Ernten, Zeitraffer)",
          cmd=[["py", "tests/sim_welt_test.py"], ["node", "tests/simwelt_test.js"], ["node", "tests/simform_test.js"]], s=45),
@@ -100,7 +101,7 @@ TESTS: list[dict] = [
     dict(name="HUD: jede Kachel hat ihre eigene Vorlage (sonst startet das HUD nicht)", cmd=[["py", "tests/kachel_vorlagen_test.py"]], s=1),
     dict(name="Starter-Skript ohne Syntaxfehler", on="windows", s=1, cmd=[[
         "pwsh", "-NoProfile", "-Command",
-        "foreach ($f in 'client/start-jarvis-remote.ps1', 'client/install-shortcuts.ps1', 'server/hud/assets/jarvis-mini.ps1') {"
+        "foreach ($f in 'client/start-jarvis-remote.ps1', 'client/install-shortcuts.ps1', 'server/hud/assets/jarvis-mini.ps1', 'server/hud/assets/jarvis-audio.ps1') {"
         " $t = $null; $e = $null;"
         " [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$t, [ref]$e);"
         " if ($e) { $e | ForEach-Object { Write-Host ($f + ' : ' + $_) }; exit 1 }; Write-Host ($f + ' OK') }"]]),
