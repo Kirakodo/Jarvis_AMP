@@ -47925,7 +47925,7 @@ def _diag_safe(pts: list) -> list[tuple[dict, dict]]:
         if p.get("status") == "ok":
             continue
         f = next((f for f in p.get("fixes") or [] if f.get("gefahr") == "gering" and not f.get("neustart") and not f.get("endgueltig") and not f.get("manuell")
-                  and not f.get("url") and not f.get("suche") and not _re.search(r"zeigen|öffnen", str(f.get("name") or ""), _re.I)), None)
+                  and not f.get("url") and not f.get("suche") and not _re.search(r"zeigen|öffnen|markieren", str(f.get("name") or ""), _re.I)), None)
         if f and (f.get("id"), f.get("name")) not in seen:
             seen.add((f.get("id"), f.get("name")))
             out.append((p, f))

@@ -1618,6 +1618,16 @@ Systemdateien und Virenschutz. Geht unter Windows, Linux, am Raspberry Pi und in
   Danach gibt es passende Aktionen: Gerät neu starten, Energiesparen aus, Treiber neu installieren, Treiber suchen,
   Druckwarteschlange leeren, Bluetooth-/Audiodienst neu starten. Per Sprache: „Was ist mit meinem Drucker los?“,
   „Warum geht mein Headset nicht?“, „Diagnostiziere die angeschlossenen Geräte“.
+- **Fehlerprotokolle:** Jarvis erkennt die Fehlerart und bietet die passende Behebung an, z. B. Dienst starten, verzögert starten,
+  Zusatz-Dienst nur bei Bedarf, verwaisten Dienst abschalten (Windows-Dienste nie), Xbox Gaming Services neu installieren (DCOM 10005),
+  verwaiste .NET-Profiler entfernen (.NET 1022), Secure-Boot-Zertifikate aktualisieren (TPM-WMI 1801, Risiko hoch), Intel HAXM abschalten
+  oder VT-x im BIOS einschalten. Unbekanntes: **Lösung suchen**. **Alte Einträge als erledigt markieren** blendet die jetzigen aus:
+  kommt ein Fehler danach wieder, hat die Behebung nicht gewirkt.
+- **Bauteile:** BIOS-Batterie, Netzteil-Spannungen (12/5/3,3 V), Lüfter und Temperaturen misst Jarvis über LibreHardwareMonitor
+  (einmal über die Diagnose einrichten, muss laufen), dazu Laufwerksfehler und RAM-/CPU-Fehler (WHEA). Fällt Wärme oder ein Lüfter auf:
+  **Windows-Kühlung auf „aktiv“** (zurückholbar) und Anleitung für die Lüfterkurve im BIOS. Was Software nicht messen kann, steht dabei.
+- **Du musst selbst:** Handgriffe (Batterie tauschen, Kabel, BIOS) stehen deutlich als gelber Kasten mit Schritten, Ort und Bild,
+  dazu „Erledigt, neu prüfen“.
 - **Jedes Jarvis-Gerät:** Handys, Echo Spot und Rabbit R1 mit der Jarvis-App erscheinen in der Diagnose als eigenes Gerät
   (Bildschirm, Helligkeit, Bildwiederholrate, Abstürze, WLAN, Speicher …). Steckt ein Android-Gerät per USB am PC mit Jarvis,
   prüft Jarvis es auch ohne App über adb, viel tiefer: Grafiktreiber-Fehler im Kernel (Flackern), Spannung, Temperaturen, Protokolle.
