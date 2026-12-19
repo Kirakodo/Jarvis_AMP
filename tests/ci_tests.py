@@ -79,6 +79,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/r1_test.py"]], s=25),
     dict(name="Echo Spot umflashen (nachgebauter Spot, firebreak, LineageOS, zurück zu Alexa) + Zifferblatt/Tasten", on="linux",
          cmd=[["py", "tests/spot_test.py"], ["node", "tests/spot_face_test.js"]], s=25),
+    dict(name="Echo Spot am Windows-PC: Werkzeuge + USB-Treiber wirklich einrichten (adb/fastboot, UsbDk, Fastboot/MediaTek, libusb, firebreak)",
+         on="windows", cmd=[["py", "tests/spot_windows_test.py"]], s=120),
     dict(name="Simulationen (isolierte KIs, Protokoll, Langeweile-Messung)", cmd=[["py", "tests/sim_test.py"]], s=54),
     dict(name="Simulationen verändern ihre Welt (Bauen, Pflanzen, Ernten, Zeitraffer)",
          cmd=[["py", "tests/sim_welt_test.py"], ["node", "tests/simwelt_test.js"], ["node", "tests/simform_test.js"]], s=45),

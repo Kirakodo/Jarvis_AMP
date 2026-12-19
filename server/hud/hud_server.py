@@ -64979,13 +64979,21 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="1949", MODE="0666"
 # Windows: Treiber wie in firebreaks Anleitung (Fastboot WinUSB, MediaTek CDC, UsbDk, libusb) – ein Administrator-Schritt
 SPOT_WIN_SETUP = r"""$ErrorActionPreference = 'Stop'
 $t = Join-Path $env:TEMP 'jarvis-spot-treiber'; New-Item -ItemType Directory -Force $t | Out-Null; Set-Location $t
-curl.exe -fso fastboot.cab https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2016/10/20940218_0ae8695c01fb84d1fdea5c9a04baf336ec5b1ba7.cab
-curl.exe -fso mtk.cab https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2016/07/20896845_fdc6bb5aa9a9bac99adf85d931d6c21d1130a96e.cab
-New-Item -ItemType Directory -Force fastboot, mtk | Out-Null
-expand -F:* fastboot.cab fastboot | Out-Null
-expand -F:* mtk.cab mtk | Out-Null
-pnputil /add-driver fastboot\tplink_winusb.inf /install | Out-Null
-pnputil /add-driver mtk\cdc-acm.inf /install | Out-Null
+$log = Join-Path $t 'treiber.log'; Set-Content -Path $log -Value "Treiber $(Get-Date -Format s)"
+function Teil($name, $url, $inf) {
+  $cab = "$name.cab"; Remove-Item -Recurse -Force $cab, $name -ErrorAction SilentlyContinue
+  & "$env:SystemRoot\System32\curl.exe" -fsSLo $cab $url 2>&1 | Add-Content $log
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $cab)) { Add-Content $log "${name}: Download fehlgeschlagen ($LASTEXITCODE)"; exit 2 }
+  New-Item -ItemType Directory -Force $name | Out-Null
+  & "$env:SystemRoot\System32\expand.exe" -F:* $cab $name 2>&1 | Add-Content $log
+  $f = Get-ChildItem -Recurse -Path $name -Filter $inf | Select-Object -First 1
+  if (-not $f) { Add-Content $log "${name}: $inf fehlt im Paket"; exit 3 }
+  & "$env:SystemRoot\System32\pnputil.exe" /add-driver $f.FullName /install 2>&1 | Add-Content $log
+  $c = $LASTEXITCODE; Add-Content $log "${name}: pnputil $c"
+  if ($c -ne 0 -and $c -ne 259 -and $c -ne 3010) { exit 4 }
+}
+Teil 'fastboot' 'https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2016/10/20940218_0ae8695c01fb84d1fdea5c9a04baf336ec5b1ba7.cab' 'tplink_winusb.inf'
+Teil 'mtk' 'https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2016/07/20896845_fdc6bb5aa9a9bac99adf85d931d6c21d1130a96e.cab' 'cdc-acm.inf'
 Set-Content -Path (Join-Path $t 'ok.txt') -Value 'ok'
 """
 SPOT_LIBUSB = "https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.7z"
@@ -65098,11 +65106,17 @@ def _spot_win_drivers(job: dict, log, p0: float, p1: float) -> None:
         job["hinweis"] = "Am PC erscheint eine Windows-Abfrage für die USB-Treiber (Fastboot, MediaTek): bitte mit „Ja“ bestätigen."
         ps1 = _spot_dir() / "treiber.ps1"
         ps1.write_text(SPOT_WIN_SETUP.replace("Join-Path $t 'ok.txt'", f"'{mark}'"), encoding="utf-8")
-        _r1_run(["powershell", "-NoProfile", "-Command",
-                 f"Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','\"{ps1}\"'"], 900)
+        ps = str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+        _r1_run([ps, "-NoProfile", "-Command",
+                 f"Start-Process '{ps}' -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','\"{ps1}\"'"], 900)
         job["hinweis"] = ""
+        tlog = Path(os.environ.get("TEMP") or _tempfile.gettempdir()) / "jarvis-spot-treiber" / "treiber.log"
+        for z in (tlog.read_text(encoding="utf-8", errors="replace").splitlines() if tlog.is_file() else [])[-12:]:
+            if z.strip():
+                log("  " + z.strip())
         if not mark.is_file():
-            raise RuntimeError("Die USB-Treiber sind nicht installiert (Abfrage abgelehnt?). Bitte nochmal starten und „Ja“ wählen.")
+            raise RuntimeError("Die USB-Treiber (Fastboot, MediaTek) sind nicht installiert (Abfrage abgelehnt oder Download fehlgeschlagen, "
+                               "siehe Protokoll). Bitte nochmal starten und „Ja“ wählen.")
     log("Windows-Treiber bereit.", p1)
 
 
