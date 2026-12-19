@@ -93,6 +93,34 @@ check(r and "Speichertest" in r["meldung"] and (d._load(d.MEMTEST_FILE) or {}).g
 check(d._do_bsod("bsod.such", p, {"suche": "x"}, {}, {}).get("suche") == "x", "bsod.such liefert Suche")
 check(d._do_bsod("ram.memtest", p, {}, {}, {}) is None, "fremde Schlüssel bleiben unberührt")
 
+# --- 0x9F: Absturzdatei auswerten + Energiesparen (Sven 19.12.: DRIVER_POWER_STATE_FAILURE)
+bs9 = [{"t": "2026-12-19T19:00:00", "a": ["0x0000009f"], "m": ""}]
+dm = [{"n": "121926-8687-01.dmp", "t": "2026-12-19T19:00:05", "kb": 2951}]
+p9 = d.bsod_punkt(bs9, [], dm, [], "Gigabyte Z390 AORUS PRO-CF", 0)
+ids9 = [f["id"] for f in p9["fixes"]]
+check("dump:121926-8687-01.dmp" in ids9, f"Absturzdatei auswerten angeboten: {ids9}")
+check({"energie:pcie", "energie:usb", "treiber"} <= set(ids9), "PCIe-/USB-Energiesparen aus + Treiber-Updates bei 0x9F")
+out = """BUGCHECK_CODE:  9f
+DRVPOWERSTATE_SUBCODE:  3
+IMAGE_NAME:  nvlddmkm.sys
+MODULE_NAME: nvlddmkm
+FAILURE_BUCKET_ID:  0x9F_3_POWER_DOWN_nvlddmkm!unknown_function
+"""
+t = d.dump_text(out)
+check(t["treiber"] == "NVIDIA-Grafiktreiber" and t["bild"] == "nvlddmkm.sys" and "nvidia.com" in t["text"], f"cdb-Ausgabe verstanden: {t['text']}")
+check(d.dump_text("IMAGE_NAME:  pci.sys\n")["treiber"].startswith("PCI"), "pci.sys erkannt")
+check(d.dump_text("IMAGE_NAME:  foo123.sys\n")["treiber"] == "Treiber foo123.sys", "unbekannter Treiber mit Dateiname")
+p9b = d.bsod_punkt(bs9, [], dm, [], "", 0, {"121926-8687-01.dmp": t})
+check("NVIDIA" in p9b["text"] and not any(f["id"].startswith("dump:") for f in p9b["fixes"]), "Ergebnis steht im Punkt, Auswerten nicht doppelt")
+check(d._adm_dump_analyse({"n": "../../x.dmp"})["ok"] is False, "Dateiname wird geprüft")
+check(d._adm_energie({"key": "x"})["ok"] is False and d._adm_energie({"key": "pcie", "ac": "9"})["ok"] is False, "Energie-Werte werden geprüft")
+check("dump_analyse" in d.ADMIN_OK and "energie" in d.ADMIN_OK, "Admin-Aktionen eingetragen")
+sb = d._do_bsod("bsod.such", p, {"suche": "x"}, {}, {})
+check(sb.get("suche_art") == "fehler", "Lösungssuche als Fehler-Suche, nicht BIOS")
+hs_ = (ROOT / "server" / "hud" / "hud_server.py").read_text(encoding="utf-8")
+check('if art != "bios":' in hs_ and "Keine inoffiziellen BIOS-Versionen" in hs_, "Server sucht Fehler-Lösungen ohne BIOS-Mods")
+check('art: bios ? "bios"' in (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8"), "Fenster schickt die Such-Art")
+
 # --- HUD: Bild für RAM-Riegel
 html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
 check("RAM-Riegel mit Halteclips" in html, "HUD hat Bild „ram“")
