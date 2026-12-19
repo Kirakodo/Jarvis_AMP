@@ -8787,8 +8787,11 @@ function applyMobile() {
   // Runder Bildschirm (Echo Spot 480×480): Inhalt in den Kreis rücken. ?rund=1 merkt es sich, sonst: kleiner quadratischer Touch-Bildschirm
   try { const q = new URLSearchParams(location.search).get("rund"); if (q !== null) localStorage.setItem("jarvis.rund", q === "0" ? "0" : "1"); } catch {}
   const rs = localStorage.getItem("jarvis.rund");
-  const rund = rs === "1" || (rs !== "0" && screen.width === screen.height && screen.width <= 600 && matchMedia("(pointer: coarse)").matches);
-  document.body.classList.toggle("rund", on && rund);
+  // Jarvis-Gerät (App meldet Echo/R1, api 20): immer Echo-Ansicht, auch wenn die Adresse ohne ?rund=1 geöffnet wurde
+  let ga = false; try { ga = !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 20 && JarvisApp.geraet()); } catch {}
+  const rund = rs === "1" || (rs !== "0" && (ga && screen.width === screen.height || screen.width === screen.height && screen.width <= 600 && matchMedia("(pointer: coarse)").matches));
+  document.body.classList.toggle("rund", (on || ga) && rund);
+  document.body.classList.toggle("echo", ga || document.body.classList.contains("rund") || document.body.classList.contains("r1face"));
   const back = $("#m-back"); if (back) back.hidden = on || !DEVICE_ID.startsWith("handy-");
   if (on && document.body.classList.contains("editing")) setEditing(false);
 }
@@ -24395,6 +24398,7 @@ const ECHO = (() => {
         else if (a === "uhr") { qZu(); try { SPOTFACE.run("nacht"); SPOTFACE.show(true); } catch {} }
         else if (a === "sprech") { qZu(); try { SPOTFACE.run("sprechen"); } catch {} }
         else if (a === "einst") { qZu(); try { SPOT.open(true, "ansicht", document.body.classList.contains("r1face") ? "r1" : "spot"); } catch {} }
+        else if (a === "jset") { qZu(); try { openDrawer(true); } catch {} }
       });
       x.addEventListener("input", e => {
         const r = e.target;
@@ -24414,7 +24418,7 @@ const ECHO = (() => {
       const d = new Date(), b = (k, l, a, cls) => `<button data-eq="${a}" class="${cls || ""}">${ic(k)}${l}</button>`;
       x.innerHTML = `<div class="eq-zeit">${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}</div>
         <div class="eq-g">${b("heim", "Startseite", "heim")}${b("mond", "Nicht stören", "dnd", settings.echoDnd ? "on" : "")}${b("mic", settings.echoMikroAus ? "Mikro aus" : "Mikrofon", "mic", "rot" + (settings.echoMikroAus ? " on" : ""))}
-          ${b("uhr", "Nachtuhr", "uhr")}${b("sprech", "Sprechen", "sprech")}${b("zahn", "Einstellungen", "einst")}</div>
+          ${b("uhr", "Nachtuhr", "uhr")}${b("sprech", "Sprechen", "sprech")}${b("zahn", "Echo", "einst")}${b("zahn", "Jarvis", "jset")}</div>
         ${app(20) ? `<label>☀<input type="range" id="eq-hell" min="5" max="100" value="${settings.echoHell || 80}"></label>` : ""}
         ${app(19) ? `<label>🔊<input type="range" id="eq-vol" min="0" max="100" value="${audioMedien()}"></label>` : ""}<div class="eq-zu"></div>`;
     }
@@ -24434,13 +24438,14 @@ const ECHO = (() => {
     if (!K.on || !g.rand || Date.now() - g.t > 900) return;
     const dx = e.clientX - g.x, dy = e.clientY - g.y;
     if (g.rand === "oben" && dy > 60 && Math.abs(dy) > Math.abs(dx) && !K.q) q(true);
-    else if (g.rand === "links" && dx > 60 && Math.abs(dx) > Math.abs(dy)) { if (K.q) qZu(); else { try { if (!(window.jarvisBack && window.jarvisBack())) SPOTFACE.show(true); } catch {} } }
+    else if (g.rand === "links" && dx > 60 && Math.abs(dx) > Math.abs(dy)) { if (K.q) qZu(); else if (document.body.classList.contains("drawer-open")) openDrawer(false); else { try { if (!(window.jarvisBack && window.jarvisBack())) SPOTFACE.show(true); } catch {} } }
     g.rand = "";
   }, { capture: true, passive: true });
   function init() {
     const on = aktiv();
     if (on === K.on) return;
     K.on = on; ov().hidden = !on;
+    document.body.classList.toggle("echo", on);
     if (!on) { qZu(); return; }
     if (settings.echoMikroAus) setTimeout(() => { try { if (wake.on) wake.stop(); syncWakeUI(); } catch {} }, 1500);
     try { if (app(20) && settings.echoHell) JarvisApp.brightness(settings.echoHell / 100); } catch {}
@@ -24975,7 +24980,7 @@ try { renderSheet(); } catch {}
     box-shadow: 0 10px 40px rgba(0, 0, 0, .7); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3.2vmin; padding: 14vmin 16vmin 16vmin; }
   #echo-q.on { transform: translate(-50%, 0); }
   #echo-q .eq-zeit { font: 700 7vmin "Orbitron", sans-serif; color: #e6fdff; letter-spacing: .08em; }
-  #echo-q .eq-g { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.6vmin; width: 100%; }
+  #echo-q .eq-g { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2.6vmin; width: 100%; }
   #echo-q button { display: flex; flex-direction: column; align-items: center; gap: 1vmin; padding: 2.4vmin 0; border-radius: 4vmin; border: 1px solid rgba(34, 211, 238, .35);
     background: rgba(34, 211, 238, .07); color: #e6fdff; font: 600 3vmin "Rajdhani", sans-serif; white-space: nowrap; }
   #echo-q button svg { width: 6vmin; height: 6vmin; }
@@ -24999,6 +25004,30 @@ try { renderSheet(); } catch {}
   body.rund .dlg, body.rund .drawer { width: 74vmin !important; max-width: 74vmin !important; max-height: 74vmin !important; left: 50% !important; top: 50% !important;
     right: auto !important; bottom: auto !important; transform: translate(-50%, -50%) !important; height: auto !important; border-radius: 22px !important; }
   body.rund .dlg-body { padding: 4px 10px 12px; }
+  /* ================= Echo-Modus: keine PC-/Handy-Bedienteile, jedes Fenster passt in den Kreis =================
+     Sven 19.12.: Fenster (Einstellungen, „Was ist neu“, untere Leiste) waren am Spot abgeschnitten und nicht bedienbar.
+     Am Echo bedient man über das Schnellmenü (von oben wischen) und die Sprache, Fenster sitzen mittig im Innenquadrat des Kreises. */
+  body.echo { --eq: 70vmin; }
+  body.echo #m-nav, body.echo header, body.echo .qc, body.echo #qc-core, body.echo #sw-tray, body.echo .chl-open-btn, body.echo #opt-chlog-auto,
+  body.echo .edit-banner, body.echo .qc-float, body.echo #m-back, body.echo .sw-snap, body.echo .sw-dockmenu, body.echo .sw-rz, body.echo .sw [data-sw="dock"],
+  body.echo .sw [data-sw="wall"], body.echo .sw [data-sw="max"], body.echo .sw [data-sw="clear"], body.echo .sw-op { display: none !important; }
+  body.echo .dlg, body.echo .lab, body.echo .ds, body.echo .doc-dlg, body.echo .att-sheet, body.echo .up-box, body.echo .apps-pop,
+  body.echo .hub-pop, body.echo .wl-pop, body.echo .jsel, body.echo .sw {
+    position: fixed !important; left: 50% !important; top: 50% !important; right: auto !important; bottom: auto !important; transform: translate(-50%, -50%) !important;
+    width: var(--eq) !important; max-width: var(--eq) !important; min-width: 0 !important; height: auto !important; max-height: var(--eq) !important; min-height: 0 !important;
+    border-radius: 18px !important; overflow: auto !important; overscroll-behavior: contain; font-size: 13px; }
+  body.echo .sw { height: var(--eq) !important; z-index: 70; }
+  /* Einstellungen: nur offen sichtbar (vorher stand die Schublade am runden Bildschirm immer im Bild) */
+  body.rund:not(.drawer-open) .drawer, body.echo:not(.drawer-open) .drawer { display: none !important; }
+  body.echo.drawer-open .drawer { left: 50% !important; top: 50% !important; right: auto !important; bottom: auto !important; transform: translate(-50%, -50%) !important;
+    width: var(--eq) !important; max-width: var(--eq) !important; height: var(--eq) !important; max-height: var(--eq) !important; border-radius: 18px !important; border: 1px solid var(--line-strong); font-size: 13px; }
+  body.echo .drawer-body { overflow: auto; min-height: 0; flex: 1; }
+  body.echo .sw-body, body.echo .drawer > *, body.echo .dlg-body { min-width: 0 !important; }
+  body.echo .jd { width: var(--eq) !important; max-height: var(--eq); overflow: auto; }
+  body.echo .drawer-head, body.echo .dlg-head, body.echo .sw-head { position: sticky; top: 0; z-index: 2; }
+  body.echo .drawer-head .icon-btn, body.echo .dlg-head .icon-btn, body.echo .sw-head button { min-width: 40px; min-height: 40px; }
+  body.echo button, body.echo .small-btn, body.echo select { min-height: 36px; }
+  body.echo .set-tools .seg, body.echo .set-tabs { flex-wrap: wrap; }
   /* ================= Echo Spot: Fenster-Reiter, Vorschau, Zifferblatt ================= */
   #spot-dlg .spot-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
   #spot-dlg .spot-tabs .small-btn { white-space: nowrap; }

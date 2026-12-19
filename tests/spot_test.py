@@ -114,6 +114,9 @@ if a[:1] == ["shell"]:
     elif c.strip() == "dumpsys device_policy":
         print("Device Owner: \\n  admin=ComponentInfo{com.kiosksatellite.app/.Admin}" if s.get("kiosk") and not s.get("owner_rm") else "No device owner")
     elif "device_owner_2.xml" in c: put(owner_rm=bool(s.get("root")))
+    elif c.startswith("dpm set-device-owner"):  # wie Android: nur ohne anderen Besitzer
+        if s.get("kiosk") and not s.get("owner_rm"): print("java.lang.IllegalStateException: Trying to set the device owner, but device owner is already set.")
+        else: put(jarvis_owner=c.split()[-1]); print("Success: Device owner set to package " + c.split()[-1])
     elif c.startswith("pm uninstall"):
         if s.get("owner_rm"): put(kiosk=False); print("Success")
         else: print("Failure [DELETE_FAILED_DEVICE_POLICY_MANAGER]")
@@ -275,6 +278,9 @@ bd = sorted((SPOT_DIR / "sicherung").glob("*"))
 info = json.loads((bd[0] / "jarvis-info.json").read_text()) if bd else {}
 check(len(bd) == 1 and (bd[0] / "preloader.img.gz").is_file() and info.get("ok"), f"Sicherung liegt da: {info}")
 check(L.find("echo_service adb root on") < L.find("adb root") and state().get("root"), "adb root über echo_service freigeschaltet")
+check(state().get("jarvis_owner") == "de.devsven.jarvis/.Besitzer", "Jarvis ist Geräte-Besitzer (Android gesperrt, Lock-Task)")
+check(L.find("pm uninstall") < L.find("dpm set-device-owner") < L.find("am start -n de.devsven.jarvis/.MainActivity"), "Besitzer erst nach Kiosk-Entfernen, vor dem App-Start")
+check("Android ließ sich nicht" not in (j.get("meldung") or ""), "keine Sperr-Warnung, wenn es geklappt hat")
 check("setprop persist.echo.ks_install 0" in L, "Kiosk-Installer des Images ausgeschaltet")
 check(L.find("setprop persist.echo.ks_install 0") < L.find("cmd wifi connect-network"), "Kiosk-Installer aus, BEVOR WLAN da ist")
 check("adb install -r -g" in L and "pm enable de.devsven.jarvis/.R1Home" in L and "set-home-activity de.devsven.jarvis/.R1Home" in L,
@@ -506,6 +512,14 @@ check("--es einrichten_url" in src and "SetupActivity" in src, "ohne root: Adres
 check("echo_update" in h.TOOLS and 'data-act="spot-update"' in html and '"img"' in src and "Update suchen und einspielen" in (ROOT / "android/app/src/main/java/de/devsven/jarvis/Diagnose.java").read_text(encoding="utf-8"),
       "Update per Sprache, Fenster und Gerätediagnose")
 check("const ECHO = (() => {" in html and "window.jarvisVol = vol" in html and "echo-q" in html, "Echo-Modus: Lichtring, Lautstärke-Ring, Schnellmenü")
+check('body.echo #m-nav' in html and 'body.rund:not(.drawer-open) .drawer' in html and 'body.echo.drawer-open .drawer' in html and 'document.body.classList.toggle("echo", on)' in html,
+      "Echo: keine Handy-Leiste/Knöpfe, Einstellungen nur offen sichtbar und im Kreis")
+check('data-eq="${a}"' in html and '"Jarvis", "jset"' in html, "Schnellmenü öffnet Jarvis-Einstellungen")
+bes = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "Besitzer.java").read_text(encoding="utf-8")
+man = (ROOT / "android" / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
+check("LOCK_TASK_FEATURE_NONE" in bes and "setStatusBarDisabled" in bes and "startLockTask" in bes and "setSystemGestureExclusionRects" in bes
+      and 'android:name=".Besitzer"' in man and "BIND_DEVICE_ADMIN" in man and "Besitzer.sperren(this)" in java,
+      "App sperrt Android als Geräte-Besitzer (Lock-Task, Statusleiste, Ränder)")
 check("ECHO.dnd()" in html and 'classList.contains("r1face") || (typeof ECHO' in html, "Nicht stören dämpft Ansagen, kein „Was ist neu“ auf Echo/R1")
 check(h.SPOT_TASTEN_STD["mute_kurz"] == "mikro" and {"mikro", "nicht_stoeren", "schnell"} <= set(h.SPOT_AKTIONEN), "Mute-Taste = Mikrofon aus wie bei Alexa")
 check("boolean geraet()" in java and "volumeStill(" in java and "brightness(float v)" in java and "fullscreen && !geraet()" in java, "App: Jarvis-Gerät ohne Android-Leisten/-Regler")

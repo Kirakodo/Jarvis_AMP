@@ -135,6 +135,7 @@ public class MainActivity extends Activity {
         web.setSoundEffectsEnabled(false);  // kein Android-Klickton beim Tippen (Sven 17.12.: nervt)
         setContentView(web);
         if (geraet()) immersive(true);  // Spot/R1: nie Android-Leisten
+        if (geraet()) { Besitzer.sperren(this); Besitzer.raender(web); }  // und kein Android am Rand (Lock-Task als Geräte-Besitzer)
         setup();
         if (state != null) web.restoreState(state);
         if (state == null || web.getUrl() == null) handle(getIntent(), true);
@@ -152,7 +153,7 @@ public class MainActivity extends Activity {
             web.loadUrl(base + "/?app=1");
         }
         if (web != null) web.onResume();
-        if (geraet()) immersive(true);
+        if (geraet()) { immersive(true); Besitzer.sperren(this); Besitzer.raender(web); }
         PushJob.schedule(this);  // unsichtbare Prüfung auf Benachrichtigungen/Updates, auch wenn die App zu ist
         Widgets.refresh(this); // Widgets: Verbindung neu prüfen (z. B. nach Anmeldung)
         visible = true;
@@ -598,6 +599,10 @@ public class MainActivity extends Activity {
             getSharedPreferences("jarvis_geraet", MODE_PRIVATE).edit().putBoolean("an", true).apply();
             immersive(true);
         }
+        // Notausgang vom PC: --ez android_frei true hebt die Sperre bis zum nächsten Einrichten auf (--ez geraet true sperrt wieder)
+        if (in != null && in.hasExtra("android_frei")) Besitzer.setFrei(this, in.getBooleanExtra("android_frei", false));
+        else if (in != null && in.getBooleanExtra("geraet", false)) Besitzer.setFrei(this, false);
+        if (geraet()) Besitzer.sperren(this);
         if (path != null && path.startsWith("/")) open(path, fresh);
         else if (fresh) web.loadUrl(base + "/?app=1");
         else if (Intent.ACTION_MAIN.equals(action)) open("/", false);  // App-Symbol: zurück in den normalen Jarvis-Modus

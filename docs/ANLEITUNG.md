@@ -1868,11 +1868,12 @@ ausgeschaltet.
 
 ### Bedienung wie Alexa (Echo-Modus)
 
-- Von Android ist nichts zu sehen: keine Leisten, kein Android-Lautstärkeregler, kein „Was ist neu“.
+- Von Android ist nichts zu sehen: keine Leisten, kein Android-Lautstärkeregler, kein „Was ist neu“. Beim Einrichten macht Jarvis die App zum Geräte-Besitzer und sperrt das Gerät auf Jarvis. Tippen oder Wischen am Rand öffnet dann nichts mehr von Android. Nach einem App-Update einmal **Nur Jarvis einrichten** wählen, damit die Sperre greift.
+- Keine Handy-Leiste und keine Knöpfe vom PC oder Handy. Jedes Fenster (auch die Einstellungen) sitzt mittig im Kreis und lässt sich darin scrollen.
 - Lichtring am Rand: Cyan = Jarvis hört zu, denkt oder spricht. Rot = Mikrofon aus. Gelb = neue Meldung (antippen löscht sie).
 - Lautstärke: Die Tasten zeigen den Pegel als weißen Ring und eine Zahl von 0 bis 10.
-- Von oben wischen öffnet das Schnellmenü: Startseite, Nicht stören, Mikrofon, Nachtuhr, Sprechen, Einstellungen, Helligkeit und Lautstärke.
-- Vom linken Rand wischen = zurück.
+- Von oben wischen öffnet das Schnellmenü: Startseite, Nicht stören, Mikrofon, Nachtuhr, Sprechen, Echo (Ansicht und Tasten), Jarvis (alle Einstellungen), Helligkeit und Lautstärke.
+- Vom linken Rand wischen = zurück (schließt auch die Einstellungen).
 - Mute-Taste kurz = Mikrofon aus/an (wie bei Alexa), doppelt = Schnellmenü. Lässt sich unter Echo Spot → Tasten ändern.
 - Nicht stören: keine Töne und keine Ansagen. Wecker und Timer klingeln trotzdem. Ein laufender Timer steht oben am Rand.
 - Die Uhrzeit des Geräts wird beim Einrichten fest auf Europe/Berlin gestellt.
