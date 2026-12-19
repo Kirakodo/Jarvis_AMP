@@ -181,6 +181,20 @@ try:
 finally:
     d.IS_WIN, d.admin_status, d._psj, d._wu_uso, d._setup_admin_elevated, d._run_job_dir = _echt
 
+# --- Fortschritt mit Prozent + Restzeit
+if abs(d._dauer_s("10–25 Minuten") - 1050) > 1 or abs(d._dauer_s("30 Minuten bis 3 Stunden") - 6300) > 1:
+    fehler.append(f"Dauer schätzen: {d._dauer_s('10–25 Minuten')} {d._dauer_s('30 Minuten bis 3 Stunden')}")
+_jv = d._job_view({"start": time.time() - 600, "dauer_s": 1050, "p": 0})
+if not (40 <= _jv["p"] <= 60 and 400 <= (_jv["rest"] or 0) <= 500):
+    fehler.append(f"Schätzung Prozent/Restzeit: {_jv}")
+_jv = d._job_view({"start": time.time() - 600, "dauer_s": 1050, "p": 40})
+if _jv["p"] != 40 or not 850 <= (_jv["rest"] or 0) <= 950:
+    fehler.append(f"Echter Fortschritt: {_jv}")
+_pz = []
+d._run_pct([sys.executable, "-c", "import sys,time\nfor v in (10,45.5,100):\n print(f'[== {v}% ==]', end='\\r', flush=True); time.sleep(0.1)"], 30, _pz.append)
+if _pz[-1:] != [100.0]:
+    fehler.append(f"Prozent mitlesen: {_pz}")
+
 if fehler:
     print("FEHLER:\n  " + "\n  ".join(fehler))
     sys.exit(1)

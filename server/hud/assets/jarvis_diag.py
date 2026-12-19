@@ -506,9 +506,47 @@ def _adm_chkdsk_fix(a):
     return {"ok": True, "meldung": "Die Prüfung läuft beim nächsten Neustart vor Windows.", "ausgabe": out[-800:]}
 
 
+def _run_pct(cmd, timeout: float, on_pct) -> tuple[int, str]:
+    """Wie _run, liest aber laufend mit und meldet die letzte Prozentzahl (DISM, sfc, chkdsk)."""
+    try:
+        pr = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NOWIN)  # noqa: S603
+    except FileNotFoundError:
+        return 127, "nicht installiert"
+    buf = bytearray()
+    t0, last = time.time(), -1.0
+    try:
+        while True:
+            ch = pr.stdout.read1(4096) if hasattr(pr.stdout, "read1") else pr.stdout.read(4096)
+            if not ch:
+                break
+            buf += ch
+            tail = bytes(buf[-400:]).replace(b"\x00", b"").decode("utf-8", "ignore")
+            m = re.findall(r"(\d{1,3}(?:[.,]\d)?)\s*%", tail)
+            if m:
+                v = min(100.0, float(m[-1].replace(",", ".")))
+                if v != last:
+                    last = v
+                    on_pct(v)
+            if time.time() - t0 > timeout:
+                pr.kill()
+                break
+        pr.wait(30)
+    except Exception as exc:  # noqa: BLE001
+        return 1, str(exc)
+    for enc in ("utf-8", "cp850", "cp1252"):
+        try:
+            return pr.returncode or 0, bytes(buf).decode(enc).strip()
+        except UnicodeDecodeError:
+            continue
+    return pr.returncode or 0, bytes(buf).decode("utf-8", "replace").strip()
+
+
 def _adm_sfc(a):
-    c1, o1 = _run(["DISM.exe", "/Online", "/Cleanup-Image", "/RestoreHealth"], 3600)
-    c2, o2 = _run(["sfc.exe", "/scannow"], 3600)
+    _prog("DISM: Windows-Abbild prüfen und reparieren", 1)
+    c1, o1 = _run_pct(["DISM.exe", "/Online", "/Cleanup-Image", "/RestoreHealth"], 3600,
+                      lambda v: _prog(f"DISM: Windows-Abbild prüfen ({v:.0f} %)", int(v * 0.5)))
+    _prog("sfc: Systemdateien prüfen", 50)
+    c2, o2 = _run_pct(["sfc.exe", "/scannow"], 3600, lambda v: _prog(f"sfc: Systemdateien prüfen ({v:.0f} %)", 50 + int(v * 0.5)))
     o2 = o2.replace("\x00", "")
     if re.search(r"keine Integrit|did not find any integrity", o2, re.I):
         msg = "Systemdateien sind in Ordnung."
@@ -873,14 +911,27 @@ def _setup_admin_elevated(user: str, entfernen: bool = False) -> dict:
 
 def _run_job_dir(folder: Path) -> None:
     """Im Admin-Kontext: alle Aufträge im Ordner abarbeiten (nur ADMIN_OK)."""
+    global PROGRESS
     for f in sorted(folder.glob("*.auftrag.json")):
         try:
             job = json.loads(f.read_text(encoding="utf-8"))
             f.unlink()
         except Exception:  # noqa: BLE001
             continue
-        res = _admin_exec(str(job.get("aktion", "")), job.get("args") if isinstance(job.get("args"), dict) else {})
         jid = re.sub(r"[^a-f0-9]", "", str(job.get("id", "")))[:32] or uuid.uuid4().hex
+        pf = folder / f"{jid}.fortschritt.json"
+
+        def _fw(text, pr, pf=pf):  # Fortschritt für das Fenster (Jarvis liest die Datei mit)
+            try:
+                pf.write_text(json.dumps({"schritt": str(text)[:120], "p": int(pr)}), encoding="utf-8")
+            except OSError:
+                pass
+        PROGRESS = _fw
+        try:
+            res = _admin_exec(str(job.get("aktion", "")), job.get("args") if isinstance(job.get("args"), dict) else {})
+        finally:
+            PROGRESS = None
+            pf.unlink(missing_ok=True)
         (folder / f"{jid}.ergebnis.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
 
 
@@ -910,8 +961,15 @@ def admin_call(action: str, args: dict, timeout: float = 4 * 3600) -> dict:
         if rc == 1223:
             return {"fehler": "Die Windows-Abfrage wurde abgelehnt. Tipp: einmal „Admin-Helfer einrichten“, dann fragt Windows nicht mehr."}
     res_f = folder / f"{jid}.ergebnis.json"
+    prog_f = folder / f"{jid}.fortschritt.json"
     t0 = time.time()
     while time.time() - t0 < timeout:
+        try:
+            pr = json.loads(prog_f.read_text(encoding="utf-8")) if prog_f.exists() else None
+            if pr:
+                _prog(str(pr.get("schritt") or ""), int(pr.get("p") or 0))
+        except (OSError, ValueError):
+            pass
         if res_f.exists():
             time.sleep(0.2)
             try:
@@ -2692,6 +2750,9 @@ def fix(punkt: str, fid: str, opts: dict | None = None) -> dict:
     if fx.get("neustart") and not opts.get("_im_plan"):
         plan_set([{"punkt": punkt, "fix": fid}])
         return plan_run(opts)
+    j = getattr(_tl, "job", None)
+    if j is not None:  # für Prozent + Restzeit im Fenster (bei Plänen je Schritt neu)
+        j.update(t_schritt=time.time(), dauer_s=_dauer_s(fx.get("dauer") or "") or 20, p=0, schritt=fx.get("name") or "")
     try:
         r = _do_fix(pt, fx, opts, raw)
     except Frage as q:
@@ -2711,6 +2772,41 @@ def fix_async(punkt: str, fid: str, opts: dict | None = None, wait: float = 20) 
     return _bg(lambda: fix(punkt, fid, opts), wait, "beheben", f"{punkt}/{fid}")
 
 
+def _dauer_s(txt: str) -> float:
+    """„10–25 Minuten“, „30 Minuten bis 3 Stunden“, „5–15 Minuten, nicht ausschalten“ -> geschätzte Sekunden (Mitte)."""
+    t = str(txt or "").lower()
+    vals, pend = [], []
+    for num, unit in re.findall(r"(\d+(?:[.,]\d+)?)\s*(sekunde\w*|minute\w*|min\b|stunde\w*|std\b)?", t):
+        pend.append(float(num.replace(",", ".")))
+        if unit:
+            f = 1 if unit.startswith("sek") else 3600 if unit.startswith(("stu", "std")) else 60
+            vals += [x * f for x in pend]
+            pend = []
+    vals += [x * 60 for x in pend]
+    return sum(vals) / len(vals) if vals else 0.0
+
+
+def _job_view(j: dict, now: float | None = None) -> dict:
+    """Fortschritt in Prozent + ungefähre Restzeit. Echte Prozente (DISM, sfc, Prüfung), sonst aus der geschätzten Dauer."""
+    now = now or time.time()
+    t0 = j.get("t_schritt") or j["start"]
+    el = max(0.0, now - t0)
+    p = float(j.get("p") or 0)
+    exp = float(j.get("dauer_s") or 0)
+    rest, geschaetzt = None, False
+    if 3 <= p < 100:
+        rest = el * (100 - p) / p
+    elif exp > 0:
+        geschaetzt = True
+        if el < exp:
+            p = max(p, el / exp * 90)
+            rest = exp - el
+        else:  # dauert länger als geschätzt: langsam gegen 99 %
+            p = max(p, min(99.0, 90 + 9 * (1 - exp / el)))
+    return {"p": int(p), "rest": int(rest) if rest is not None else None, "geschaetzt": geschaetzt,
+            "ueberzogen": bool(exp and el > exp and p < 100 and rest is None)}
+
+
 def job(jid: str) -> dict:
     """Stand eines Auftrags. Fertige bleiben 15 Minuten abrufbar (Fenster und Gedanke fragen beide nach)."""
     _jobs_prune()
@@ -2720,7 +2816,7 @@ def job(jid: str) -> dict:
     if j["fertig"]:
         return j["ergebnis"] or {"ok": True}
     return {"laeuft": True, "job": jid, "art": j.get("art", ""), "sekunden": round(time.time() - j["start"]),
-            "schritt": j.get("schritt", ""), "p": j.get("p", 0)}
+            "schritt": j.get("schritt", ""), **_job_view(j)}
 
 
 def _jobs_prune() -> None:
@@ -2734,7 +2830,7 @@ def running() -> list[dict]:
     """Laufende Aufträge (Prüfung, Reparatur, Plan): ein neu geöffnetes Fenster hängt sich daran, statt neu zu starten."""
     now = time.time()
     return [{"job": j["id"], "art": j.get("art", ""), "was": j.get("was", ""), "tief": j.get("tief", False),
-             "sekunden": round(now - j["start"]), "schritt": j.get("schritt", ""), "p": j.get("p", 0)}
+             "sekunden": round(now - j["start"]), "schritt": j.get("schritt", ""), **_job_view(j, now)}
             for j in list(_jobs.values()) if not j["fertig"]]
 
 
@@ -2913,7 +3009,7 @@ def _bg(fn, wait: float = 20.0, art: str = "", was: str = "", **extra) -> dict:
     if j["fertig"]:
         _jobs.pop(jid, None)
         return j["ergebnis"]
-    return {"laeuft": True, "job": jid, "art": art, "plan": plan_get(), "schritt": j.get("schritt", ""), "p": j.get("p", 0)}
+    return {"laeuft": True, "job": jid, "art": art, "plan": plan_get(), "schritt": j.get("schritt", ""), **_job_view(j)}
 
 
 def handle(a: dict) -> dict:
