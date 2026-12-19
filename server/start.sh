@@ -297,26 +297,7 @@ for m in ${EXTRA//,/ }; do
     (pull_model "$m" 30 && echo "Zusatzmodell $m geladen." || echo "WARNUNG: Zusatzmodell $m nicht geladen.") &
   fi
 done
-# Modell schon beim Start in den Speicher laden, damit die erste Antwort nicht warten muss
-step 2/5 "Modell $MODEL in den Arbeitsspeicher laden"
-preload() { openjarvis/.venv/bin/python -I -c "
-import json, sys, urllib.request
-d = json.dumps({'model': sys.argv[2], 'prompt': '', 'keep_alive': sys.argv[3]}).encode()
-urllib.request.urlopen(urllib.request.Request(sys.argv[1] + '/api/generate', d, {'Content-Type': 'application/json'}), timeout=300).read()
-" "$OLLAMA_HOST" "$MODEL" "$OLLAMA_KEEP_ALIVE" >/dev/null 2>&1; }
-busy "Modell $MODEL vorladen" preload && echo "Modell $MODEL geladen." || echo "WARNUNG: Modell konnte nicht vorgeladen werden."
-
-# 2) OpenJarvis-Server (nur lokal)
-step 3/5 "OpenJarvis (Kern) und Piper (Stimme) starten"
-(cd openjarvis && exec .venv/bin/jarvis serve --host 127.0.0.1 --port 8000 \
-   --engine ollama --model "$MODEL" --agent "$AGENT") >> data/logs/openjarvis.log 2>&1 &
-PIDS+=($!); svc $! "OpenJarvis (Kern)" data/logs/openjarvis.log
-
-# 3) Piper-Sprachdienst (nur lokal)
-tts/.venv/bin/python -I app/server/tts/tts_server.py >> data/logs/tts.log 2>&1 &
-PIDS+=($!); svc $! "Piper (Stimme)" data/logs/tts.log
-
-# 4a) Weltblick (God's Eye View): nur lokal, das HUD leitet /weltblick/ dorthin weiter.
+# 1b) Weltblick (God's Eye View): nur lokal, das HUD leitet /weltblick/ dorthin weiter.
 # Faellt er aus, startet er neu; Jarvis selbst laeuft auch ohne ihn weiter.
 WB_PORT="$(opt JARVIS_WELTBLICK_PORT 4173)"
 case "$WB_PORT" in ''|*[!0-9]*) WB_PORT=4173 ;; esac
@@ -337,21 +318,103 @@ elif [[ "${JARVIS_WELTBLICK:-1}" != "0" ]]; then
   echo "Hinweis: Weltblick ist noch nicht installiert. 'Update' klicken (dauert beim ersten Mal einige Minuten)."
 fi
 
-# 4) HUD (von aussen: HTTPS + Passwort), startet bei Absturz oder neuem Zertifikat neu
-step 4/5 "HUD starten"
+# 2) HUD (von aussen: HTTPS + Passwort) gleich nach Ollama, damit App und PC sofort verbinden koennen
+# (Antworten kommen, sobald das Modell geladen ist). Startet bei Absturz, Kill (z. B. Speicher voll) oder
+# neuem Zertifikat neu und meldet jeden Ausfall mit den letzten Log-Zeilen in der AMP-Konsole.
+step 2/5 "HUD starten (App-Zugang, Port $HUD_PORT)"
 rm -f data/hud.stop
-rm -f data/hud.pause
-( while :; do
+rm -f data/hud.pause data/hud.neustart
+hud_tail() { # letzte aussagekraeftige Zeilen aus data/logs/hud.log (ohne FastAPI-Hinweise)
+  grep -avE 'DeprecationWarning|on_event is deprecated|Read more about it|FastAPI docs for Lifespan|register = _orig|^[[:space:]]*$' \
+    data/logs/hud.log 2>/dev/null | tail -n "${1:-15}" | cut -c1-220 | sed 's/^/  | /'
+}
+hud_mark() { # Ausfall fuer die Push-Meldung nach dem Wiederanlauf merken (HUD liest data/hud.ausfall beim Start)
+  [[ -f data/hud.ausfall ]] || printf '%s\n%s\n' "$(date +%s)" "$1" > data/hud.ausfall
+}
+SCRIPT_PID=$$
+( n=0
+  while :; do
     while [[ -f data/hud.pause ]]; do sleep 1; done   # Zertifikat-Erneuerung braucht kurz den Port
+    t0=$SECONDS
     openjarvis/.venv/bin/python -I app/server/hud/hud_server.py >> data/logs/hud.log 2>&1 &
     echo $! > data/hud.pid
     wait $!; rc=$?
     [[ -f data/hud.stop ]] && break
-    [[ $rc == 137 || $rc == 143 ]] && { echo "HUD wurde von aussen beendet (Code $rc), kein Neustart."; break; }
-    sleep 2
+    if [[ $rc == 137 || $rc == 143 ]]; then
+      # Kill von aussen: Bei einem AMP-Stopp legt stop_services sofort data/hud.stop an. Kommt das nicht,
+      # war es kein Stopp (z. B. Speicher voll / Zertifikat neu) -> HUD wieder starten statt Jarvis zu beenden.
+      for _ in 1 2 3 4 5; do sleep 1; [[ -f data/hud.stop ]] && break 2; kill -0 "$SCRIPT_PID" 2>/dev/null || break 2; done
+      [[ -f data/hud.pause ]] && continue
+    fi
+    (( rc == 0 )) && { sleep 2; continue; }   # gewollter Neustart (Update der Oberflaeche)
+    up=$((SECONDS - t0))
+    if (( up < 60 )); then n=$((n + 1)); else n=1; fi
+    why="Code $rc"; [[ $rc == 137 ]] && why="Code 137, hart beendet - oft Arbeitsspeicher voll"
+    if [[ -f data/hud.neustart ]]; then rm -f data/hud.neustart; sleep 2; continue; fi   # gewollt (Waechter hat schon gemeldet / neues Zertifikat)
+    if (( n <= 3 || n % 10 == 0 )); then
+      if (( up < 60 )); then echo "FEHLER: HUD (App-Zugang) ist beim Start abgestuerzt ($why, ${n}. Mal). Letzte Zeilen aus data/logs/hud.log:"
+      else echo "FEHLER: HUD (App-Zugang) wurde nach $(_dur "$up") beendet ($why). Neustart. Letzte Zeilen aus data/logs/hud.log:"; fi
+      hud_tail 15
+    fi
+    hud_mark "$why"
+    w=$(( n < 2 ? 2 : (n * 3 > 30 ? 30 : n * 3) )); sleep "$w"
   done ) &
 PIDS+=($!); svc $! "HUD" data/logs/hud.log
+
+# Waechter: antwortet das HUD 3 Minuten lang nicht (haengt), klar melden und neu starten.
+hud_ok() { "$R/openjarvis/.venv/bin/python" -c "
+import ssl, sys, urllib.request, urllib.error
+try: urllib.request.urlopen(sys.argv[1], timeout=10, context=ssl._create_unverified_context())
+except urllib.error.HTTPError: pass" "https://127.0.0.1:$HUD_PORT/" >/dev/null 2>&1; }
+hud_watch() {
+  local bad=0 kills=0 pid cur="" since=0 seen=0
+  sleep "${HUD_WATCH_DELAY:-90}"
+  while :; do
+    sleep "${HUD_WATCH_EVERY:-30}"
+    [[ -f data/hud.stop ]] && return 0
+    [[ -f data/hud.pause ]] && { bad=0; continue; }
+    pid=$(cat data/hud.pid 2>/dev/null)
+    [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null || { bad=0; continue; }   # laeuft gerade nicht: meldet die Neustart-Schleife
+    [[ $pid != "$cur" ]] && { cur=$pid; since=$SECONDS; seen=0; bad=0; }
+    if hud_ok; then
+      (( kills )) && echo "[Jarvis] HUD antwortet wieder, App-Zugang ist da."
+      bad=0; kills=0; seen=1; continue
+    fi
+    # Frisch gestartet und noch nie geantwortet: bis zu 5 Minuten Zeit lassen (grosse Datenmengen beim Start)
+    (( ! seen && SECONDS - since < ${HUD_WATCH_GRACE:-300} )) && continue
+    bad=$((bad + 1))
+    (( bad < 6 )) && continue
+    bad=0; kills=$((kills + 1))
+    if (( kills <= 3 || kills % 10 == 0 )); then
+      echo "FEHLER: Das HUD (App-Zugang, Port $HUD_PORT) antwortet seit 3 Minuten nicht (${kills}. Mal). Jarvis startet es neu. Letzte Zeilen aus data/logs/hud.log:"
+      hud_tail 15
+    fi
+    hud_mark "HUD antwortete nicht mehr (haengt)"
+    touch data/hud.neustart
+    kill -KILL "$pid" 2>/dev/null
+  done
+}
+hud_watch &
 if [[ $REAL_CERT == 1 ]]; then acme_renew_loop & PIDS+=($!); svc $! "Zertifikat-Erneuerung" ""; fi
+
+# Modell schon beim Start in den Speicher laden, damit die erste Antwort nicht warten muss
+step 3/5 "Modell $MODEL in den Arbeitsspeicher laden"
+preload() { openjarvis/.venv/bin/python -I -c "
+import json, sys, urllib.request
+d = json.dumps({'model': sys.argv[2], 'prompt': '', 'keep_alive': sys.argv[3]}).encode()
+urllib.request.urlopen(urllib.request.Request(sys.argv[1] + '/api/generate', d, {'Content-Type': 'application/json'}), timeout=300).read()
+" "$OLLAMA_HOST" "$MODEL" "$OLLAMA_KEEP_ALIVE" >/dev/null 2>&1; }
+busy "Modell $MODEL vorladen" preload && echo "Modell $MODEL geladen." || echo "WARNUNG: Modell konnte nicht vorgeladen werden."
+
+# 4) OpenJarvis-Server (nur lokal)
+step 4/5 "OpenJarvis (Kern) und Piper (Stimme) starten"
+(cd openjarvis && exec .venv/bin/jarvis serve --host 127.0.0.1 --port 8000 \
+   --engine ollama --model "$MODEL" --agent "$AGENT") >> data/logs/openjarvis.log 2>&1 &
+PIDS+=($!); svc $! "OpenJarvis (Kern)" data/logs/openjarvis.log
+
+# 5) Piper-Sprachdienst (nur lokal)
+tts/.venv/bin/python -I app/server/tts/tts_server.py >> data/logs/tts.log 2>&1 &
+PIDS+=($!); svc $! "Piper (Stimme)" data/logs/tts.log
 
 # Waechter fuer das Selbst-Update (endet, sobald das HUD ein Update anfordert)
 upd_watch() {
@@ -364,7 +427,11 @@ upd_watch
 
 step 5/5 "Warten, bis alles antwortet"
 wait_url "http://127.0.0.1:8000/health" 180 "Jarvis-Server (OpenJarvis)" || echo "WARNUNG: Jarvis-Server antwortet nicht, siehe data/logs/openjarvis.log"
-wait_url "https://127.0.0.1:$HUD_PORT/" 30 HUD || true
+if ! wait_url "https://127.0.0.1:$HUD_PORT/" 60 HUD; then
+  echo "FEHLER: Das HUD (App-Zugang, Port $HUD_PORT) antwortet nicht. App und PC koennen sich nicht verbinden."
+  echo "  Jarvis versucht es weiter und meldet sich hier. Letzte Zeilen aus data/logs/hud.log:"
+  hud_tail 20
+fi
 echo "Start dauerte $(_dur $((SECONDS - START_T)))."
 
 echo "Modell: $MODEL | Agent: $AGENT | Stimme: $JARVIS_VOICE | Kontext: $OLLAMA_CONTEXT_LENGTH"

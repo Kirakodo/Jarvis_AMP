@@ -2517,6 +2517,13 @@ Logs liegen in der Instanz unter `jarvis/data/logs/`.
 **Stoppen dauert lange:** Seit dem Update vom 07.12. wartet Jarvis beim Stoppen höchstens 8 Sekunden auf Dienste und
 offene Verbindungen (z. B. Handy-App) und beendet den Rest dann hart. In der Konsole steht am Ende „Jarvis ist beendet.“
 
+**App meldet „Connection refused“ / „Keine Verbindung“:** Auf dem Port (z. B. 8765) läuft gerade nichts.
+1. In AMP nachsehen, ob die Instanz **Running** ist. Wenn nicht: **Start**.
+2. Das HUD (App-Zugang) startet direkt nach Ollama, also meist nach unter einer Minute, noch bevor das Modell geladen ist.
+3. Stürzt das HUD ab, wird es hart beendet (z. B. Arbeitsspeicher voll) oder hängt es 3 Minuten, startet Jarvis es selbst
+   neu. In der Konsole steht dann eine Zeile mit **FEHLER: HUD …** und darunter die letzten Zeilen aus
+   `jarvis/data/logs/hud.log`. Ist es wieder da, kommt eine Push-Meldung „wieder erreichbar“ mit der Ausfallzeit.
+
 ## HUD-Passwort anzeigen
 
 Auf einem Gerät, auf dem du schon angemeldet bist, z. B. um ein weiteres Gerät einzurichten.

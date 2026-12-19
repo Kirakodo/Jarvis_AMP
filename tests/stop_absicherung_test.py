@@ -29,7 +29,12 @@ check('pkill -KILL -f "main.ts --port 4416"' in stop, "Stop beendet den Token-He
 check("kill_tree" in stop and "kill_console_holders" in stop, "Stop beendet Kind-Prozesse und Konsolen-Reste hart")
 m = re.search(r"for _ in \$\(seq (\d+)\); do\s+local alive", stop)
 check(bool(m) and int(m.group(1)) * 0.5 <= 10, f"Stop wartet höchstens 10 s auf sauberes Ende ({m and int(m.group(1)) * 0.5} s)")
-check(re.search(r"\$rc == 137 \|\| \$rc == 143 \]\] && \{[^}]*break", sh) is not None, "HUD-Wächter startet nach Kill/TERM von außen nicht neu")
+hud = sh[sh.index("SCRIPT_PID=$$"):sh.index("hud_ok() {")]
+# 19.12.: Kill von außen beendet das HUD nur bei echtem Stopp (hud.stop) endgültig, sonst (Speicher voll) Neustart.
+check(re.search(r"\$rc == 137 \|\| \$rc == 143 \]\]; then.*?hud\.stop \]\] && break 2", hud, re.S) is not None,
+      "HUD-Wächter: nach Kill/TERM von außen kein Neustart, wenn Jarvis gestoppt wird (hud.stop)")
+check("tests/hud_waechter_test.sh" in (ROOT / "tests" / "ci_tests.py").read_text(encoding="utf-8"),
+      "Neustart nach Kill (Speicher voll) wird in tests/hud_waechter_test.sh geprüft")
 pot = py[py.index("def _dc_pot_lauf"):py.index("def _dc_grund")]
 check("stdin=_subprocess.DEVNULL" in pot, "Token-Helfer hält die AMP-Konsole nicht fest (stdin)")
 check('atexit").register' in pot, "Token-Helfer wird beim Beenden von Jarvis mit beendet")
