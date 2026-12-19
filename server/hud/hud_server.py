@@ -3279,6 +3279,11 @@ async def devices_all():
                     "mode": live.get("mode") or k.get("mode", ""), "wake": bool(live.get("wake")) and online,
                     "stats": st or {}, "stats_ago": int(now - st_ts) if st_ts else None,
                     "banned": dev in _mod()["banned"]})
+    for d in out:  # Knöpfe Neustart/Update/… je Gerät (Abschnitt "Geräte-Fenster: Befehle je Gerät")
+        try:
+            d["befehle"] = _devb_list(d)
+        except Exception:  # noqa: BLE001
+            d["befehle"] = []
     out.sort(key=lambda d: (not d["online"], -(d["seen"] or 0)))
     return JSONResponse({"devices": out}, headers={"Cache-Control": "no-store"})
 
@@ -68948,9 +68953,11 @@ TOOL_BEREICHE = [
      "Ton an PC, Handy und Echo Spot: Tonausgabe/Toneingang wählen, Lautstärke, Mikrofon-Pegel, stumm, Balance, Programme, Fenster Audio"),
     ("onedrive", "OneDrive", ("onedrive",), ("onedrive", "one drive", "cloud", "datei", "ordner"),
      "OneDrive: Stand, abgleichen, Dateien suchen, Datei einlesen und lernen"),
-    ("jgeraete", "Jarvis-Geräte", ("geraete", "geraet_werte", "geraet_umbenennen"), ("gerät", "geraet", "handy", "akku", "online", "verbunden",
-                                                                                 "umbenenn", "home assistant", "ha "),
-     "Mit Jarvis verbundene Geräte (PC, Handy, Uhr, HA): wer ist online, Werte (CPU, RAM, Akku …), umbenennen"),
+    ("jgeraete", "Jarvis-Geräte", ("geraete", "geraet_werte", "geraet_umbenennen", "geraet_befehl", "geraet_neustart"),
+     ("gerät", "geraet", "handy", "akku", "online", "verbunden", "umbenenn", "home assistant", "ha ", "neu start", "neustart", "neu starten",
+      "aktualisier", "update", "herunterfahr", "ausschalt", "energiespar", "reboot"),
+     "Mit Jarvis verbundene Geräte (PC, Handy, Uhr, HA): wer ist online, Werte (CPU, RAM, Akku …), umbenennen, "
+     "neu starten, aktualisieren, beides, herunterfahren, Energiesparen, HA-Updates/Neustart"),
     ("visi", "Visi (Gesicht)", ("visi_",), ("visi", "gesicht", "gefühl", "gefuehl", "fühl", "fuehl", "stimmung", "laune", "figur", "aussehen",
                                          "fröhlich", "froehlich", "traurig", "wütend", "wuetend", "freust", "lächel", "laechel"),
      "Jarvis als Visi-Gesicht: Gefühl zeigen, Aussehen (Figur, Kopf, Körper, Farben), wo Visi statt Kreis erscheint"),
@@ -89347,6 +89354,410 @@ async def _widget_more(out: dict) -> None:  # noqa: F811 - Minecraft-Netzwerk f�
     except AmpError as exc:
         out["mc"], out["mc_err"] = [], str(exc)[:120]
 
+
+# ---------------- Geräte-Fenster: Befehle je Gerät (Neustart, Update, beides …) ----------------
+# Sven (19.12.): Unter Geräte bei den Geräten, wo es geht, einen Neustart, ein Update oder beides und ähnliche Befehle anstoßen.
+# Welche Befehle ein Gerät hat, hängt von seiner Art ab (PC, Jarvis-Knoten, Android-App, Browser, Home Assistant).
+# PC/Knoten/App/Browser bekommen den Auftrag über die PC-Brücke (pc-call mit target = Gerät), HA direkt über die HA-API.
+_DEVB = {  # id: (Knopf, Erklärung, kritisch = vorher fragen)
+    "update": ("Jarvis aktualisieren", "Holt den Jarvis-Stand des Servers und startet Jarvis dort neu (ca. 30 s).", False),
+    "neustart": ("Neu starten", "Startet das ganze Gerät neu (in 1 Minute, bis dahin abbrechbar).", True),
+    "update_neustart": ("Aktualisieren + Neustart", "Erst Jarvis aktualisieren, dann das Gerät neu starten.", True),
+    "jarvis_neustart": ("Jarvis neu starten", "Startet nur Jarvis auf dem Gerät neu, nicht das Gerät.", False),
+    "herunterfahren": ("Herunterfahren", "Schaltet das Gerät aus (in 1 Minute, bis dahin abbrechbar). Einschalten geht danach nur am Gerät.", True),
+    "abbrechen": ("Abbrechen", "Bricht einen geplanten Neustart oder ein Herunterfahren ab.", False),
+    "energiesparen": ("Energiesparen", "Schickt das Gerät in den Energiesparmodus. Aufwecken geht nur am Gerät.", True),
+    "sperren": ("Sperren", "Sperrt den Bildschirm.", False),
+    "windows_update": ("Windows-Update", "Öffnet Windows Update am PC und sucht nach Updates.", False),
+    "app_update": ("App aktualisieren", "Lädt die neueste Jarvis-App und installiert sie (Android fragt einmal nach).", False),
+    "app_neustart": ("App neu starten", "Beendet die Jarvis-App und startet sie neu.", False),
+    "neu_laden": ("Jarvis neu laden", "Lädt die Jarvis-Oberfläche auf dem Gerät neu.", False),
+    "ha_update": ("Updates installieren", "Installiert alle offenen Updates in Home Assistant (mit Sicherung, wo HA das kann).", False),
+    "ha_neu_laden": ("YAML neu laden", "Lädt die YAML-Konfiguration von Home Assistant neu, ohne Neustart.", False),
+    "host_neustart": ("Host neu starten", "Startet den ganzen Rechner von Home Assistant neu (nicht nur HA).", True),
+}
+_DEVB_HA_LAST = ("home_assistant_core", "home_assistant_operating_system", "home_assistant_supervisor")
+
+
+def _devb_art(d: dict) -> str:
+    """Art eines Geräts aus der Geräteliste: ha, knoten, pc, app, web."""
+    s = d.get("stats") or {}
+    if d.get("is_ha") or _is_ha_dev(d.get("id", "")) or s.get("app") == "ha":
+        return "ha"
+    if _KNOTEN_RE.match(d.get("id", "")) or (_devices.get(d.get("id", "")) or {}).get("art") == "knoten":
+        return "knoten"
+    if d.get("mode") == "pc" or s.get("app") == "pc":
+        return "pc"
+    if s.get("app") in ("android", "android-alt") or "JarvisApp" in (d.get("ua") or ""):
+        return "app"
+    return "web"
+
+
+def _devb_list(d: dict) -> list[dict]:
+    """Befehle, die bei diesem Gerät gehen (für Knöpfe, Sprache und KI)."""
+    art, s = _devb_art(d), d.get("stats") or {}
+    if art == "ha":
+        if not _ha_ready():
+            return []
+        ids = ["ha_update", "update_neustart", "neustart", "ha_neu_laden"]
+        if "Supervised" in str(s.get("installation", "")) or "OS" in str(s.get("installation", "")):
+            ids.append("host_neustart")
+    elif not d.get("online"):
+        return []
+    elif art in ("pc", "knoten"):
+        ids = ["update", "neustart", "update_neustart", "jarvis_neustart", "herunterfahren", "abbrechen"]
+        if art == "pc":
+            ids.append("energiesparen")
+            if "windows" in str(s.get("os", "")).lower() or "windows" in str(d.get("ua", "")).lower():
+                ids += ["sperren", "windows_update"]
+    elif art == "app":
+        api = int(s.get("app_api") or 0)
+        ids = ["app_update"] + (["app_neustart"] if api >= 20 else []) + (["neustart"] if api >= 20 and s.get("root") else []) + ["neu_laden"]
+    else:
+        ids = ["neu_laden"]
+    out = []
+    for i in ids:
+        n, h, k = _DEVB[i]
+        if art == "ha" and i == "neustart":
+            n, h = "HA neu starten", "Startet Home Assistant neu (ca. 1–2 Minuten nicht erreichbar)."
+        elif art == "ha" and i == "update_neustart":
+            n, h = "Updates + Neustart", "Installiert alle offenen Updates und startet Home Assistant danach neu."
+        elif art == "app" and i == "neustart":
+            h = "Startet das Android-Gerät neu (geht nur mit Root, z. B. umgeflashter Echo Spot)."
+        out.append({"id": i, "n": n, "hint": h, "kritisch": k})
+    return out
+
+
+def _devb_pick(q: str) -> dict | None:
+    """Gerät per Name, ID oder Art finden (für Sprache/KI)."""
+    ds = nf_devices()
+    for d in ds:
+        d["is_ha"] = _is_ha_dev(d["id"])
+    if not q:
+        return None
+    if _re.search(r"home\s*assistant|\bha\b|hassio", q, _re.I):
+        return next((d for d in ds if d["is_ha"]), {"id": HA_ASSIST_DEV, "name": "Home Assistant", "is_ha": True, "online": True, "stats": {}})
+    hit = next((d for d in ds if d["id"] == q), None) or _nf_pick(q, ds)
+    if hit:
+        return hit
+    qn = _pc_norm(q)
+    want = "knoten" if "knoten" in qn else "pc" if qn in ("pc", "computer", "rechner", "laptop") else "app" if qn in ("handy", "app", "telefon") else ""
+    if want:
+        return next((d for d in ds if d["online"] and _devb_art(d) == want), None)
+    return None
+
+
+def _devb_ids(q: str) -> str:
+    """Gesprochenen Befehl auf eine Befehls-ID bringen."""
+    t = _pc_norm(q)
+    if t in _DEVB:
+        return t
+    if "abbrech" in t or "stopp" in t and "neustart" in t:
+        return "abbrechen"
+    upd, neu = bool(_re.search(r"aktualis|update|upgrade", t)), bool(_re.search(r"neu ?start|reboot|restart|neu hochfahren", t))
+    if "windows" in t and upd:
+        return "windows_update"
+    if upd and neu:
+        return "update_neustart"
+    if "app" in t and upd:
+        return "app_update"
+    if "app" in t and neu:
+        return "app_neustart"
+    if "host" in t and neu:
+        return "host_neustart"
+    if "jarvis" in t and neu:
+        return "jarvis_neustart"
+    if "yaml" in t or "neu lad" in t or "reload" in t:
+        return "neu_laden"
+    if upd:
+        return "update"
+    if neu:
+        return "neustart"
+    if "herunter" in t or "ausschalt" in t or "shutdown" in t or t in ("aus", "ausmachen"):
+        return "herunterfahren"
+    if "energie" in t or "standby" in t or "schlaf" in t:
+        return "energiesparen"
+    if "sperr" in t:
+        return "sperren"
+    return ""
+
+
+def _devb_fit(art: str, bef: str) -> str:
+    """Allgemeinen Befehl auf die passende Variante der Geräteart bringen (z. B. Update am Handy = App-Update)."""
+    if art == "ha":
+        return {"update": "ha_update", "neu_laden": "ha_neu_laden", "jarvis_neustart": "neustart"}.get(bef, bef)
+    if art == "app":
+        return {"update": "app_update", "jarvis_neustart": "app_neustart", "update_neustart": "app_update"}.get(bef, bef)
+    if art == "web":
+        return {"jarvis_neustart": "neu_laden", "update": "neu_laden"}.get(bef, bef)
+    return {"app_update": "update", "app_neustart": "jarvis_neustart", "neu_laden": "jarvis_neustart"}.get(bef, bef)
+
+
+async def _devb_ha(bef: str, name: str) -> dict:
+    if not _ha_ready():
+        return {"fehler": "Home Assistant ist in Jarvis nicht eingerichtet (Einstellungen → Zugangsdaten → Home Assistant)."}
+
+    async def restart() -> None:
+        try:
+            await ha_req("POST", "services/homeassistant/restart", {}, timeout=20)
+        except (httpx.HTTPError, RuntimeError) as exc:  # HA trennt beim Neustart oft gleich die Verbindung
+            if "401" in str(exc) or "nicht eingerichtet" in str(exc):
+                raise
+    if bef == "neustart":
+        await restart()
+        return {"ok": True, "meldung": f"{name} startet neu (ca. 1–2 Minuten nicht erreichbar)."}
+    if bef == "ha_neu_laden":
+        await ha_req("POST", "services/homeassistant/reload_all", {}, timeout=60)
+        return {"ok": True, "meldung": f"{name}: YAML-Konfiguration neu geladen."}
+    if bef == "host_neustart":
+        try:
+            await ha_ws({"type": "supervisor/api", "endpoint": "/host/reboot", "method": "post"}, timeout=20)
+        except Exception as exc:  # noqa: BLE001
+            if "supervisor" in str(exc).lower() or "unknown" in str(exc).lower():
+                return {"fehler": f"Den Host kann ich nicht neu starten (nur bei Home Assistant OS/Supervised): {exc}"[:300]}
+        return {"ok": True, "meldung": f"Der Rechner von {name} startet neu (einige Minuten nicht erreichbar)."}
+    if bef in ("ha_update", "update_neustart"):
+        states = await ha_states(force=True)
+        ups = [s for s in states if s.get("entity_id", "").startswith("update.") and s.get("state") == "on"
+               and not (s.get("attributes") or {}).get("in_progress")]
+        if not ups:
+            if bef == "update_neustart":
+                await restart()
+                return {"ok": True, "meldung": f"Keine Updates offen. {name} startet neu."}
+            return {"ok": True, "meldung": f"{name} ist aktuell, keine Updates offen."}
+        ups.sort(key=lambda s: next((i + 1 for i, k in enumerate(_DEVB_HA_LAST) if k in s["entity_id"]), 0))
+        namen = [_ha_name(s) for s in ups]
+        core = any(k in s["entity_id"] for s in ups for k in _DEVB_HA_LAST[:2])
+
+        async def run() -> None:
+            ok, bad = [], []
+            for s in ups:
+                body = {"entity_id": s["entity_id"]}
+                if int((s.get("attributes") or {}).get("supported_features") or 0) & 8:  # UpdateEntityFeature.BACKUP
+                    body["backup"] = True
+                try:
+                    await ha_req("POST", "services/update/install", body, timeout=1800)
+                    ok.append(_ha_name(s))
+                except Exception as exc:  # noqa: BLE001
+                    # Core/OS-Update startet HA neu: Verbindungsabbruch heißt hier meist "läuft"
+                    (ok if isinstance(exc, httpx.HTTPError) and any(k in s["entity_id"] for k in _DEVB_HA_LAST) else bad).append(
+                        _ha_name(s) if isinstance(exc, httpx.HTTPError) else f"{_ha_name(s)} ({str(exc)[:80]})")
+            if bef == "update_neustart" and not core:
+                try:
+                    await restart()
+                except Exception as exc:  # noqa: BLE001
+                    bad.append(f"Neustart ({str(exc)[:80]})")
+            txt = f"{name}: {len(ok)} Update(s) installiert" + (f", nicht geklappt: {', '.join(bad)}" if bad else "") + \
+                  (", startet neu." if bef == "update_neustart" else ".")
+            event(txt)
+            try:
+                await push(txt, "Home Assistant", kind="update")
+            except Exception:  # noqa: BLE001
+                pass
+        asyncio.create_task(run())
+        return {"ok": True, "laeuft": True, "meldung": f"{name}: {len(ups)} Update(s) werden installiert: {', '.join(namen[:8])}"
+                + (" …" if len(namen) > 8 else "") + (". Danach Neustart." if bef == "update_neustart" else ".")
+                + " Ich melde mich, wenn alles fertig ist."}
+    return {"fehler": "Diesen Befehl kennt Home Assistant nicht."}
+
+
+async def geraet_befehl(geraet: str, befehl: str, by: str = "?") -> dict:
+    """Befehl an ein Gerät aus dem Geräte-Fenster (oder per Sprache/KI)."""
+    d = None
+    if _DEVICE_RE.match(geraet or ""):
+        d = next((x for x in (await _devb_devices()) if x["id"] == geraet), None)
+    if not d:
+        p = _devb_pick(geraet)
+        if p:
+            d = next((x for x in (await _devb_devices()) if x["id"] == p["id"]), p)
+    if not d:
+        return {"fehler": f"Ein Gerät „{geraet}“ kenne ich nicht."}
+    art = _devb_art(d)
+    bef = _devb_fit(art, befehl if befehl in _DEVB else _devb_ids(befehl))
+    erlaubt = {b["id"]: b for b in _devb_list(d)}
+    if not erlaubt:
+        return {"fehler": f"{d['name']} ist offline. Befehle gehen nur, solange Jarvis dort läuft." if art != "ha"
+                else "Home Assistant ist in Jarvis nicht eingerichtet."}
+    if bef not in erlaubt:
+        return {"fehler": f"„{_DEVB.get(bef, (befehl,))[0]}“ geht bei {d['name']} nicht. Möglich: {', '.join(b['n'] for b in erlaubt.values())}."}
+    label = erlaubt[bef]["n"]
+    event(f"Gerät {d['name']}: {label} (angestoßen von {_dev_name(by) if by != '?' else 'Jarvis'})")
+    if art == "ha":
+        try:
+            return await _devb_ha(bef, d["name"])
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": f"Home Assistant: {exc}"[:300]}
+    args = {"befehl": bef, "name": d["name"]}
+    if bef in ("update", "update_neustart"):
+        cur = _current_version()
+        if _re.fullmatch(r"[0-9a-f]{40}", cur or ""):
+            args["sha"] = cur  # Gerät folgt dem Server (wie "Alles aktualisieren")
+    try:
+        r = await pc_call(by, "geraet_befehl", args, timeout=30, target=d["id"])
+    except RuntimeError as exc:
+        return {"fehler": f"{d['name']} hat nicht geantwortet ({exc}). Ist Jarvis dort noch offen?"}
+    if isinstance(r, dict) and r.get("fehler") and "Unbekannte PC-Aktion" in r["fehler"]:
+        return {"fehler": f"Jarvis auf {d['name']} ist zu alt dafür. Einmal dort aktualisieren, dann geht es."}
+    return r if isinstance(r, dict) else {"fehler": "leere Antwort"}
+
+
+async def _devb_devices() -> list[dict]:
+    try:
+        return _json.loads((await devices_all()).body).get("devices") or []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+@app.post("/j/geraet-befehl")
+async def geraet_befehl_api(request: Request):
+    try:
+        a = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    if not isinstance(a, dict) or not a.get("geraet") or not a.get("befehl"):
+        return JSONResponse({"fehler": "geraet und befehl fehlen"}, status_code=400)
+    return JSONResponse(await geraet_befehl(str(a["geraet"])[:80], str(a["befehl"])[:60], _device_id(request)))
+
+
+_DEVB_SAFE = "update, jarvis_neustart, abbrechen, sperren, windows_update, app_update, app_neustart, neu_laden, ha_update, ha_neu_laden"
+_DEVB_RISKY = "neustart, update_neustart, herunterfahren, energiesparen, host_neustart"
+
+
+@_tool("geraet_befehl", "Befehl an ein mit Jarvis verbundenes Gerät (PC, Jarvis-Knoten, Handy-App, Browser, Home Assistant): "
+       f"befehl = {_DEVB_SAFE}. Update am Handy = App-Update, bei HA = HA-Updates. Neustart/Herunterfahren: Werkzeug geraet_neustart",
+       {"geraet": ("text", True, "Name des Geräts, 'Home Assistant', 'PC' oder 'Handy'"), "befehl": ("text", True, _DEVB_SAFE)}, "normal")
+async def _t_geraet_befehl(a, ctx):
+    bef = a["befehl"] if a["befehl"] in _DEVB else _devb_ids(a["befehl"])
+    if bef and _DEVB.get(bef, ("", "", False))[2]:
+        return {"fehler": "Dafür das Werkzeug geraet_neustart nehmen (fragt vorher nach).", "_intern": True}
+    r = await geraet_befehl(a["geraet"], bef or a["befehl"], ctx.get("dev", "?"))
+    return r if r.get("fehler") else {"ergebnis": r.get("meldung") or "erledigt"}
+
+
+@_tool("geraet_neustart", "Ein mit Jarvis verbundenes Gerät neu starten, herunterfahren, in den Energiesparmodus schicken, "
+       f"aktualisieren und neu starten oder (HA) den Host neu starten. befehl = {_DEVB_RISKY}",
+       {"geraet": ("text", True, "Name des Geräts, 'Home Assistant', 'PC' oder 'Handy'"), "befehl": ("text", True, _DEVB_RISKY)}, "kritisch")
+async def _t_geraet_neustart(a, ctx):
+    r = await geraet_befehl(a["geraet"], a["befehl"], ctx.get("dev", "?"))
+    return r if r.get("fehler") else {"ergebnis": r.get("meldung") or "erledigt"}
+
+
+# Am Gerät selbst (PC/Knoten): Befehl ausführen
+def _devb_run(cmd: list[str], wait: bool = True) -> tuple[int, str]:
+    flags = 0x08000000 if os.name == "nt" else 0
+    try:
+        if not wait:
+            _subprocess.Popen(cmd, stdin=_subprocess.DEVNULL, stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL,
+                              creationflags=flags, start_new_session=(os.name != "nt"))
+            return 0, ""
+        p = _subprocess.run(cmd, capture_output=True, text=True, timeout=20, creationflags=flags)
+        return p.returncode, ((p.stdout or "") + (p.stderr or "")).strip()[:300]
+    except (OSError, _subprocess.SubprocessError) as exc:
+        return 1, str(exc)[:300]
+
+
+def _devb_power(what: str, sek: int = 60) -> dict:
+    """Neustart/Herunterfahren mit Vorlauf (abbrechbar), Energiesparen, Abbrechen."""
+    win = os.name == "nt"
+    sudo = [] if win or os.geteuid() == 0 else ["sudo", "-n"]
+    if what == "abbrechen":
+        rc, out = _devb_run(["shutdown", "/a"] if win else sudo + ["shutdown", "-c"])
+        return {"ok": True, "meldung": "Abgebrochen."} if rc == 0 else {"fehler": "Da war nichts geplant." if win and "1116" in out else f"Abbrechen ging nicht: {out}"}
+    if what == "energiesparen":
+        if win:
+            threading.Timer(2.0, lambda: _devb_run(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], False)).start()
+        else:
+            threading.Timer(2.0, lambda: _devb_run(sudo + ["systemctl", "suspend"], False)).start()
+        return {"ok": True, "meldung": "Geht in 2 Sekunden in den Energiesparmodus."}
+    neu = what == "neustart"
+    if win:
+        rc, out = _devb_run(["shutdown", "/r" if neu else "/s", "/t", str(sek), "/c",
+                             f"Jarvis: {'Neustart' if neu else 'Herunterfahren'} in {sek} Sekunden (abbrechen im Geräte-Fenster)."])
+    else:
+        rc, out = _devb_run(sudo + ["shutdown", "-r" if neu else "-h", f"+{max(1, sek // 60)}"])
+        if rc != 0:  # kein shutdown-Befehl oder keine Rechte: wie beim Knoten über systemctl
+            _devb_run(["sh", "-c", f"sleep {sek}; {' '.join(sudo)} systemctl {'reboot' if neu else 'poweroff'}"], False)
+            rc, out = 0, ""
+    if rc != 0:
+        return {"fehler": f"{'Neustart' if neu else 'Herunterfahren'} ging nicht: {out}"}
+    return {"ok": True, "meldung": f"{'Startet' if neu else 'Fährt'} in {sek} Sekunden {'neu' if neu else 'herunter'}. Abbrechen: Knopf „Abbrechen“."}
+
+
+def _devb_update(a: dict, dann_neustart: bool = False) -> dict:
+    sha = str(a.get("sha") or "")
+    if not _re.fullmatch(r"[0-9a-f]{40}", sha):
+        sha = asyncio.run(_latest_version(True))
+    if not sha:
+        return {"fehler": "GitHub nicht erreichbar, kein Update gefunden."}
+    pre = ""
+    if dann_neustart:
+        r = _devb_power("neustart", 120)
+        if r.get("fehler"):
+            return r
+        pre = " Danach (in 2 Minuten) startet das Gerät neu."
+    if sha == _current_version():
+        return {"ok": True, "meldung": f"Jarvis ist schon aktuell ({_vlabel(sha)})." + (" Das Gerät startet in 2 Minuten neu." if dann_neustart else "")}
+
+    def go():
+        try:
+            _apply_update(sha, "Update aus dem Geräte-Fenster")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[geraete] Update fehlgeschlagen: {exc}", flush=True)
+    threading.Timer(1.5, go).start()
+    return {"ok": True, "meldung": f"Jarvis wird auf {_vlabel(sha)} aktualisiert und startet dort neu (ca. 30 s).{pre}"}
+
+
+_devb_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, args: dict):  # noqa: F811 - Befehle aus dem Geräte-Fenster (Neustart, Update …)
+    if action != "geraet_befehl":
+        return _devb_prev_pc_do(action, args)
+    b = str((args or {}).get("befehl") or "")
+    if b in ("neustart", "herunterfahren", "abbrechen", "energiesparen"):
+        return _devb_power(b)
+    if b == "update":
+        return _devb_update(args)
+    if b == "update_neustart":
+        return _devb_update(args, True)
+    if b == "jarvis_neustart":
+        threading.Timer(1.0, _restart_self).start()
+        return {"ok": True, "meldung": "Jarvis startet dort neu (ca. 10 s)."}
+    if b == "sperren":
+        return _pc_lock()
+    if b == "windows_update":
+        if os.name != "nt":
+            return {"fehler": "Windows-Update gibt es nur unter Windows."}
+        _devb_run(["cmd", "/c", "start", "", "ms-settings:windowsupdate-action"], False)
+        _devb_run(["UsoClient.exe", "StartInteractiveScan"], False)
+        return {"ok": True, "meldung": "Windows Update ist offen und sucht nach Updates."}
+    return {"fehler": f"Unbekannter Gerätebefehl {b}"}
+
+
+_devb_prev_phase2 = phase2_intent
+_R_DEVB_NEU = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:starte|start)\s+(?:bitte\s+)?(?:den\s+|die\s+|das\s+|mein(?:en|e)?\s+)?(.{2,40}?)\s+neu[\s.!]*$", _re.I)
+_R_DEVB_UPD = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:aktualisiere|update|mach\s+ein\s+update\s+(?:von|für|auf))\s+(?:bitte\s+)?(?:den\s+|die\s+|das\s+|mein(?:en|e)?\s+)?(.{2,40}?)"
+                          r"(?:\s+und\s+starte?\s+(?:ihn|sie|es)\s+(neu))?[\s.!]*$", _re.I)
+_R_DEVB_AUS = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:fahre?|schalte?)\s+(?:bitte\s+)?(?:den\s+|die\s+|das\s+|mein(?:en|e)?\s+)?(.{2,40}?)\s+(herunter|runter|aus)[\s.!]*$", _re.I)
+_DEVB_NICHT = _re.compile(r"^(jarvis|weltblick|server|hud|pc|alles|alle|routine.*|musik|licht.*|lampe.*|instanz.*|amp.*|minecraft.*|windows.*pc.*|linux.*pc.*)$", _re.I)
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Geräte neu starten/aktualisieren/herunterfahren per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _devb_prev_phase2(text, dev)
+    t = (text or "").strip()
+    for rx, kind in ((_R_DEVB_NEU, "neustart"), (_R_DEVB_UPD, "update"), (_R_DEVB_AUS, "herunterfahren")):
+        m = rx.match(t)
+        if not m or _DEVB_NICHT.match(m.group(1).strip()):
+            continue
+        d = _devb_pick(m.group(1).strip())
+        if not d:
+            continue  # kein bekanntes Gerät: andere Befehle (z. B. AMP, simulierte PCs) entscheiden
+        bef = "update_neustart" if kind == "update" and m.lastindex and m.lastindex >= 2 and m.group(2) else kind
+        bef = _devb_fit(_devb_art(d), bef)
+        tool = "geraet_neustart" if _DEVB.get(bef, ("", "", False))[2] else "geraet_befehl"
+        return await _tool_say(dev, tool, {"geraet": d["name"], "befehl": bef}, "{ergebnis}")
+    return await _devb_prev_phase2(text, dev)
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)

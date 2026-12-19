@@ -868,7 +868,11 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 19; }
+        @JavascriptInterface public int api() { return 20; }
+
+        /** api 20: Befehle aus dem Geräte-Fenster: Gerät neu starten (nur mit Root) und App neu starten. */
+        @JavascriptInterface public String reboot() { return DeviceInfo.reboot(); }
+        @JavascriptInterface public void restartApp() { ui.post(MainActivity.this::recreate); }
 
         /** api 19: Ton fürs Fenster „Audio“ (Lautstärken je Art, stumm, Mikrofon stumm, Ein-/Ausgänge). */
         @JavascriptInterface public String audioState() { return AudioCtl.state(MainActivity.this); }
