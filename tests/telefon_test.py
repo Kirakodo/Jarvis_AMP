@@ -315,7 +315,11 @@ async def main():
     await asyncio.sleep(0.2)
     box = h._kv_get("tel_attrappe", [])
     check(len(box) == n + 1 and "Sturz" in box[-1]["text"] and box[-1]["text"].startswith("WLAN-Sensor:"), f"Sturz -> Anruf: {box[-1:]}")
-    setz(tel_ruhe="eigene", tel_ruhe_von="00:00", tel_ruhe_bis="23:59", tel_k_kamera=True, tel_abstand="0")
+    # Ruhezeit um "jetzt" herum (vorher fest 00:00-23:59: um 23:59 Ortszeit keine Ruhezeit -> Test rot)
+    _jetzt = h._dt.datetime.now(h._tz())
+    _hm = lambda d: d.strftime("%H:%M")
+    setz(tel_ruhe="eigene", tel_ruhe_von=_hm(_jetzt - h._dt.timedelta(hours=2)), tel_ruhe_bis=_hm(_jetzt + h._dt.timedelta(hours=2)),
+         tel_k_kamera=True, tel_abstand="0")
     h.push_app("Bewegung an der Haustür", "Jarvis Kamera", "info", kind="kamera")
     await asyncio.sleep(0.2)
     check(len(h._kv_get("tel_attrappe", [])) == n + 1, "Ruhezeit: Kamera ruft nicht an")
