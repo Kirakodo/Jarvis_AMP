@@ -23497,7 +23497,7 @@ const SPOT = (() => {
     if (S.cfg.fehler) return '<p class="bad">Server nicht erreichbar.</p>';
     const a = S.cfg.ansicht, sch = S.cfg.schema || {}, vl = S.cfg.vorlagen || {};
     const vor = `<div class="spot-vorl">${Object.entries(vl).map(([k, n]) => `<button class="small-btn" data-act="spot-vorlage" data-v="${k}">${E(n)}</button>`).join("")}</div>`;
-    return `<div class="spot-ans"><div class="spot-prev-wrap"><div class="spot-prev">${SPOTFACE.html(a, S.face || {}, new Date(), true, S.prevPage || 0)}</div>
+    return `<div class="spot-ans"><div class="spot-prev-wrap"><div class="spot-prev">${SPOTFACE.html(a, S.face || {}, new Date(), true, S.prevPage || 0, S.geraet === "r1")}</div>
         <div class="wn-row spot-prev-btns"><button class="small-btn" data-act="spot-prev-seite">Nächste Seite</button>
           <label class="r1-chk"><input type="checkbox" data-act="spot-prev-nacht" ${S.prevNacht ? "checked" : ""}> <span>Nacht zeigen</span></label></div>
         <p class="hint">Vorschau. Der ${GN()} übernimmt jede Änderung sofort.</p></div>
@@ -23508,7 +23508,7 @@ const SPOT = (() => {
           : "Oder sagen: „Zeig auf dem Echo Spot die Uhr analog“, „Spot-Hintergrund Sterne“, „Echo Spot Vorlage Nachttisch“, „Zeig auf dem Spot Visi groß“."}</p></div></div>`;
   }
   function prevNow() { const d = new Date(); if (S.prevNacht && S.cfg) { const [h, m] = String(S.cfg.ansicht.nacht_von).split(":").map(Number); d.setHours(h, (m || 0) + 1); } return d; }
-  function redrawPrev() { const p = $("#spot-dlg .spot-prev"); if (p && S.tab === "ansicht" && S.cfg) { SPOTFACE.patch(p, SPOTFACE.html(S.cfg.ansicht, S.face || {}, prevNow(), true, S.prevPage || 0)); prevVisi(); } }
+  function redrawPrev() { const p = $("#spot-dlg .spot-prev"); if (p && S.tab === "ansicht" && S.cfg) { SPOTFACE.patch(p, SPOTFACE.html(S.cfg.ansicht, S.face || {}, prevNow(), true, S.prevPage || 0, S.geraet === "r1")); prevVisi(); } }
   function prevVisi() { const p = $("#spot-dlg .spot-prev"); if (typeof VISI !== "undefined") { try { VISI.slots(p, "spotvor"); } catch {} } }
   function tastenHtml() {
     if (!S.cfg) { loadCfg(); return '<p class="hint">Lade…</p>'; }
@@ -23776,16 +23776,26 @@ const SPOTFACE = (() => {
     return `<div class="sf-b sf-b-${b}"${st.length ? ` style="${st.join(";")}"` : ""}>${x}</div>`;
   }
   /** Seiten fürs Karussell: Seite 1 = Uhr-Teil, danach je ein Baustein mit Inhalt. */
-  function seiten(a, j, d) {
+  function seiten(a, j, d, eckig) {
     const order = (a.reihenfolge && a.reihenfolge.length ? a.reihenfolge : ["gruss", "uhr", "datum", "countdown", "wetter", "ha", "termine", "aufgaben", "text", "meldung", "kreis"]);
     if (!a.karussell) return [order];
     const p = [order.filter(b => HAUPT.includes(b))];
-    order.filter(b => !HAUPT.includes(b) && block(b, a, j, d)).forEach(b => p.push(["mini", b]));
+    const rest = order.filter(b => !HAUPT.includes(b) && block(b, a, j, d));
+    if (eckig) { const mit = rest.splice(0, 2); p[0] = order.filter(b => p[0].includes(b) || mit.includes(b)); }  // R1: hoher Bildschirm, 2 Bausteine mehr auf Seite 1
+    rest.forEach(b => p.push(["mini", b]));
     if (p[0].every(b => !block(b, a, j, d)) && p.length > 1) p.shift();
     return p;
   }
-  function ring(a, d) {
+  function ring(a, d, eckig) {
     if (!a.rand || a.rand === "aus") return "";
+    if (eckig) {  // Rabbit R1: Rand als abgerundetes Rechteck (Hochformat 3:4), beginnt oben in der Mitte
+      const f = { sekunden: (d.getSeconds() + d.getMilliseconds() / 1000) / 60, minuten: d.getMinutes() / 60, stunden: ((d.getHours() % 12) + d.getMinutes() / 60) / 12, leuchten: 1 }[a.rand] ?? 0;
+      const m = 2, r = 9, W = 75, H = 100;
+      const pfad = `M37.5 ${m}H${W - m - r}A${r} ${r} 0 0 1 ${W - m} ${m + r}V${H - m - r}A${r} ${r} 0 0 1 ${W - m - r} ${H - m}H${m + r}A${r} ${r} 0 0 1 ${m} ${H - m - r}V${m + r}A${r} ${r} 0 0 1 ${m + r} ${m}Z`;
+      const sw = `vector-effect:non-scaling-stroke;stroke-width:calc(${((a.rand_dicke || 4) * .42).toFixed(2)} * var(--sf-u))`;
+      return `<svg class="sf-ring sf-ring-${E(a.rand)}"${a.rand_farbe ? ` style="stroke:${E(a.rand_farbe)};--sf-acc:${E(a.rand_farbe)}"` : ""} viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path d="${pfad}" class="sf-ring-bg" style="${sw}"/>
+      <path d="${pfad}" pathLength="100" style="${sw};stroke-dasharray:${(100 * f).toFixed(2)} 100"/></svg>`;
+    }
     const r = 50 - (a.rand_dicke || 4) / 2 * 0.42, u = 2 * Math.PI * r;
     const f = { sekunden: (d.getSeconds() + d.getMilliseconds() / 1000) / 60, minuten: d.getMinutes() / 60, stunden: ((d.getHours() % 12) + d.getMinutes() / 60) / 12, leuchten: 1 }[a.rand] ?? 0;
     return `<svg class="sf-ring sf-ring-${E(a.rand)}"${a.rand_farbe ? ` style="stroke:${E(a.rand_farbe)};--sf-acc:${E(a.rand_farbe)}"` : ""} viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="${r.toFixed(2)}" class="sf-ring-bg" style="stroke-width:${(a.rand_dicke || 4) * .42}"/>
@@ -23807,7 +23817,7 @@ const SPOTFACE = (() => {
     return `<div class="sf-visi-bg sf-vp-${E(pl)}">${visiSlot(a)}</div>`;
   }
   function tagesFarbe(d) { const h = d.getHours(); return h < 6 ? "#5b6cff" : h < 10 ? "#ffb347" : h < 17 ? "#22d3ee" : h < 21 ? "#ff7e5f" : "#9b59ff"; }
-  function html(a, j, d, vorschau, seite = 0) {
+  function html(a, j, d, vorschau, seite = 0, eckig = !vorschau && geraet() === "r1") {
     a = a || {}; j = j || {}; d = d || new Date();
     const n = nacht(a, d), sv = [];
     if (n) a = { ...a, uhr_groesse: a.nacht_uhr_groesse || a.uhr_groesse, sekunden: a.sekunden && !!a.nacht_sekunden, rand: a.nacht_rand ? a.rand : "aus" };
@@ -23831,21 +23841,21 @@ const SPOTFACE = (() => {
     const cls = ["sf", `sf-bg-${a.hintergrund || "verlauf"}`, `sf-font-${a.schrift || "standard"}`, `sf-st-${a.uhr_stil || "duenn"}`,
       a.animation === false ? "sf-noanim" : "", a.uhr_verlauf ? "sf-uverl" : "", a.uhr_schatten ? "sf-uschat" : "", a.textschatten ? "sf-tschat" : "",
       a.kontrast ? "sf-kontrast" : "", a.schrift_dicke && a.schrift_dicke !== "normal" ? `sf-dicke-${a.schrift_dicke}` : "", a.trennlinien ? "sf-linien" : "",
-      a.ha_spalten ? "sf-hagrid" : "", n ? `sf-nacht sf-nacht-${a.nacht_farbe || "rot"}` : "", vorschau ? "sf-vor" : "", hell < 1 ? "sf-dim" : ""].filter(Boolean).join(" ");
+      a.ha_spalten ? "sf-hagrid" : "", n ? `sf-nacht sf-nacht-${a.nacht_farbe || "rot"}` : "", vorschau ? "sf-vor" : "", hell < 1 ? "sf-dim" : "", eckig ? "sf-eckig" : ""].filter(Boolean).join(" ");
     let inner = "";
     if (n && a.nacht_schwarz && !vorschau) inner = "";
     else if (n && a.nacht_nur_uhr) inner = hull("uhr", { ...a, uhr: a.uhr === "aus" ? "digital" : a.uhr }, j, d);
     else {
-      const p = seiten(a, j, d), s = p[seite % p.length] || p[0];
+      const p = seiten(a, j, d, eckig), s = p[seite % p.length] || p[0];
       if (s[0] === "mini") inner = `<div class="sf-mini">${pad(d.getHours())}:${pad(d.getMinutes())}</div>` + hull(s[1], a, j, d);
       else inner = s.map(b => hull(b, a, j, d)).join("");
       if (p.length > 1) inner += `<div class="sf-dots">${p.map((_, i) => `<i class="${i === seite % p.length ? "on" : ""}"></i>`).join("")}</div>`;
     }
-    return `<div class="${cls}" style="${sv.join(";")}">${n && a.nacht_schwarz && !vorschau ? "" : ring(a, d)}${visiBg(a, n, vorschau)}<div class="sf-in" data-seite="${seite}">${inner}</div></div>`;
+    return `<div class="${cls}" style="${sv.join(";")}">${n && a.nacht_schwarz && !vorschau ? "" : ring(a, d, eckig)}${visiBg(a, n, vorschau)}<div class="sf-in" data-seite="${seite}">${inner}</div></div>`;
   }
   /** Rabbit R1: ?r1=1 (setzt der Umbau beim Start) merkt es sich. Dann gelten Ansicht/Tasten des R1 statt des Echo Spot. */
   try { const q = new URLSearchParams(location.search).get("r1"); if (q !== null) localStorage.setItem("jarvis.r1face", q === "0" ? "0" : "1"); } catch {}
-  const geraet = () => localStorage.getItem("jarvis.r1face") === "1" ? "r1" : "spot";
+  function geraet() { try { return localStorage.getItem("jarvis.r1face") === "1" ? "r1" : "spot"; } catch { return "spot"; } }
   const isSpot = () => document.body.classList.contains("rund") || localStorage.getItem("jarvis.spotface") === "1" || geraet() === "r1";
   const app = n => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= n); } catch { return false; } };
   function tap(t) {  // Aktion fürs Zifferblatt (Tippen, Doppeltippen, lange drücken)
@@ -24525,7 +24535,9 @@ try { renderSheet(); } catch {}
   #spot-dlg .spot-order li { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
   #spot-dlg .spot-order li span { flex: 1 1 auto; min-width: 0; }
   #spot-dlg .spot-order .icon-btn { width: 30px; height: 30px; font-size: 12px; }
-  #spot-dlg .spot-prev-btns { justify-content: center; margin-top: 8px; }
+  #spot-dlg .spot-prev-btns { justify-content: center; align-items: center; margin-top: 8px; }
+  #spot-dlg .spot-prev-btns .r1-chk { margin: 0; align-items: center; white-space: nowrap; }
+  #spot-dlg .spot-prev-btns .r1-chk input { width: auto; flex: 0 0 auto; margin: 0; }
   @media (min-width: 700px) { #spot-dlg .spot-prev-wrap { position: sticky; top: 0; z-index: 1; } }
   #spot-face { position: fixed; inset: 0; z-index: 9000; background: #000; }
   .sf { --sf-acc: var(--accent, #22d3ee); --sf-txt: #e8f6ff; --sf-bgc: #061018; --sf-scale: 1; --sf-uhr: 1; --sf-kreis: 1; --sf-u: 1vmin;
@@ -24633,7 +24645,16 @@ try { renderSheet(); } catch {}
   .sf-fx-schieben { animation: sf-fx-schieben .45s ease; } @keyframes sf-fx-schieben { from { opacity: 0; transform: translateX(18%); } }
   .sf-fx-zoom { animation: sf-fx-zoom .45s ease; } @keyframes sf-fx-zoom { from { opacity: 0; transform: scale(.85); } }
   /* Vorschau im Fenster: gleiche Verhältnisse auf 240 px (1vmin am Spot = 4,8 px, hier 2,4 px) */
-  .sf-vor { --sf-u: 2.4px; } .sf-vor .sf-in { padding: 2px 0 7px; } .sf-vor .sf-kreis { box-shadow: 0 0 8px var(--sf-acc); }
+  .sf-vor { --sf-u: 2.4px; }
+  /* Rabbit R1: eckiges Hochformat (3:4). Breite statt Kreis-Innenmaß, mehr Höhe nutzen. */
+  .sf-eckig { --sf-u: 1vw; }
+  .sf-eckig.sf-vor { --sf-u: 1.8px; }
+  .sf-eckig .sf-in { width: var(--sf-breite, 90%) !important; max-height: 94%; }
+  .sf-eckig .sf-ring { inset: 0; }
+  .sf-eckig.sf-bg-verlauf { background: radial-gradient(ellipse 80% 60% at 50% 38%, color-mix(in srgb, var(--sf-acc) 14%, transparent), #000 75%); }
+  .sf-eckig .sf-vp-gross { inset: 4% 6%; }
+  .sf-eckig .sf-vp-unten { left: 20%; right: 20%; bottom: 2%; height: 34%; }
+  .sf-eckig .sf-vp-ecke { right: 6%; bottom: 4%; width: 30%; height: 24%; } .sf-vor .sf-in { padding: 2px 0 7px; } .sf-vor .sf-kreis { box-shadow: 0 0 8px var(--sf-acc); }
   .sf-vor .sf-bg-ringe, .sf-vor.sf-bg-ringe { background: repeating-radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--sf-acc) 10%, transparent) 0 1px, transparent 1px 17px), #000; }
 </style>
 <style>
