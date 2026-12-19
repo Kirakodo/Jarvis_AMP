@@ -2126,7 +2126,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 <aside class="ds" id="ds" hidden>
   <div class="ds-head"><h2><svg class="i"><use href="#i-brush"/></svg> HUD-Designer</h2><button class="icon-btn" id="ds-close" title="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
   <nav class="ds-tabs">
-    <button data-dstab="tiles" class="on">Kacheln</button><button data-dstab="add">Hinzufügen</button><button data-dstab="bar">Leiste</button><button data-dstab="look">Aussehen</button><button data-dstab="presets">Vorlagen</button>
+    <button data-dstab="tiles" class="on">Kacheln</button><button data-dstab="add">Hinzufügen</button><button data-dstab="bar">Leiste</button><button data-dstab="look">Aussehen</button><button data-dstab="visi">Visi</button><button data-dstab="presets">Vorlagen</button>
   </nav>
   <div class="ds-body">
     <section data-dspane="tiles">
@@ -2148,6 +2148,9 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <section data-dspane="bar" hidden>
       <p class="hint" id="ds-bar-hint"></p>
       <div id="ds-bar"></div>
+    </section>
+    <section data-dspane="visi" hidden>
+      <div id="ds-visi"></div>
     </section>
     <section data-dspane="look" hidden>
       <h3>Farbthema</h3>
@@ -10296,7 +10299,7 @@ const CORE_FX = (() => {
   function refreshColor() { const core = $("#core"); if (core) col = getComputedStyle(core).getPropertyValue("--c").trim() || col; }
   function setMicAnalyser(an) { micAn = an; micBuf = an ? new Uint8Array(an.fftSize) : null; }
   function frame() {
-    if (!ensure() || cv.offsetParent === null) return;
+    if (!ensure() || cv.offsetParent === null || document.body.classList.contains("visi-kern")) return;
     const dpr = Math.min(2, devicePixelRatio || 1), S = cv.clientWidth; if (!S) return;
     if (cv.width !== Math.round(S * dpr)) { cv.width = cv.height = Math.round(S * dpr); }
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, S, S);
@@ -12285,7 +12288,8 @@ void main(){ float ang=t*(0.22+think*0.9); float c=cos(ang), n=sin(ang);
 void main(){ vec2 d=gl_PointCoord-0.5; float r=dot(d,d); if(r>0.25) discard; gl_FragColor=vec4(col, a*(1.0-r*4.0)); }`;
   function mode() { return settings.core3d || "auto"; }
   function want() {
-    if (failed) return false; const m = mode(); if (m === "aus") return false; if (m === "an") return true;
+    if (failed) return false; if (document.body.classList.contains("visi-kern")) return false;  // Visi statt Kreis: 3D-Kern ruht
+    const m = mode(); if (m === "aus") return false; if (m === "an") return true;
     return !isMobileDev() && (navigator.hardwareConcurrency || 4) >= 4 && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
   function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
@@ -13760,6 +13764,7 @@ const ACTS = [
   { id: "screen", n: "Bildschirm", i: "i-screen", g: "tools", m: "screen" },
   { id: "voice", n: "Stimme", i: "i-wave", g: "setup", pc: '[data-act="voice-lab"]', m: "voice" },
   { id: "designer", n: "Designer", i: "i-brush", g: "setup", m: "designer" },
+  { id: "visi", n: "Visi (Gesicht)", i: "i-user", g: "setup", m: "visi" },
   { id: "settings", n: "Einstellungen", i: "i-gear", g: "setup", m: "settings" },
 ];
 const ACT_GROUPS = [["jarvis", "Jarvis"], ["tools", "Werkzeuge"], ["setup", "Anpassen"]];
@@ -13772,6 +13777,7 @@ function barList(key = barKey()) { const b = Array.isArray(settings[key]) ? sett
 function runAct(id) {
   const a = ACT(id); if (!a) return;
   if (id === "designer") return DS.open(true);
+  if (id === "visi") return DS.open(true, "visi");
   if (id === "show") return SHOW.palette();
   if (id === "screen" && !isMob()) return startMedia("screen");
   let px = $("#act-proxy"); if (!px) { px = document.createElement("div"); px.id = "act-proxy"; px.hidden = true; document.body.appendChild(px); }
@@ -14127,6 +14133,7 @@ const DS = (() => {
     document.querySelectorAll("#ds [data-dstab]").forEach(b => b.classList.toggle("on", b.dataset.dstab === t));
     document.querySelectorAll("#ds [data-dspane]").forEach(p => p.hidden = p.dataset.dspane !== t);
     if (t === "tiles") renderTiles(); else if (t === "add") { if (!keepForm) renderAdd(); } else if (t === "bar") renderBar(); else if (t === "look") { syncLookUI(); try { syncSettingsUI(); } catch {} } else if (t === "presets") renderPresets();
+    if (typeof VISI !== "undefined") { if (t === "visi") VISI.designer(); else VISI.zu(); }
   }
   document.querySelector("#ds .ds-tabs").addEventListener("click", e => { const b = e.target.closest("[data-dstab]"); if (b) setTab(b.dataset.dstab); });
   function open(on, tab) {
@@ -14135,6 +14142,7 @@ const DS = (() => {
     if (!isMob() && on !== was) setEditing(on);
     $("#btn-layout").classList.toggle("active", on);
     if (on) { mSheet(false); setTab(tab || S.tab); }
+    else if (typeof VISI !== "undefined") VISI.zu();
   }
   $("#ds-close").onclick = $("#ds-bg").onclick = () => open(false);
   return {
@@ -14362,8 +14370,8 @@ const ASSIST = {
           let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
           if (ctl.bg) voice = false;   // läuft jetzt als Gedanke: nichts mehr vorlesen, Kern gehört der neuen Frage
           if (ev.t === "detached") { try { ctl.abort(); } catch {} return { done: true }; }   // der Server reicht die Antwort nach
-          if (ev.t === "delta") { raw += ev.text; status = ""; show(); if (voice) SPQ.push(ev.text); if (!ctl.bg && coreState !== "speaking") setCore("thinking", "Antwortet…"); }
-          else if (ev.t === "status") { status = ev.text; show(); if (!ctl.bg) setCore("thinking", ev.text); }
+          if (ev.t === "delta") { if (!ctl.bg && typeof VISI !== "undefined") VISI.arbeit(false); raw += ev.text; status = ""; show(); if (voice) SPQ.push(ev.text); if (!ctl.bg && coreState !== "speaking") setCore("thinking", "Antwortet…"); }
+          else if (ev.t === "status") { status = ev.text; show(); if (!ctl.bg) { if (typeof VISI !== "undefined") VISI.arbeit(true); setCore("thinking", ev.text); } }
           else if (ev.t === "local") { if (voice) SPQ.abort(); return { local: true, system: ev.system }; }
           else if (ev.t === "error") { if (!raw) { if (voice) SPQ.abort(); return null; } }
           else if (ev.t === "done") fin = ev;
@@ -14389,6 +14397,7 @@ const ASSIST = {
     if (typeof mirrorMsg !== "undefined") mirrorMsg(bot);
     if (fin.confirm) CONFIRM.show(fin.confirm); else CONFIRM.hide();
     this.client(fin.client);
+    if (typeof VISI !== "undefined") { try { VISI.arbeit(false); VISI.antwort(fin.say || bot.content); } catch {} }
     const said = fin.say || bot.content;
     if (voice) { if (streamed) SPQ.end(); else { SPQ.abort(); speak(said); } }
     else { miniPush({ text: said }); setCore(""); if (lastVoice) startFollowup(); }
@@ -23423,7 +23432,7 @@ const SPOT = (() => {
     wochentag: "Samstag", zahl: "19.12.2026", voll: "Alles (gefühlt, Wind, Regen)", rot: "Rot", gedimmt: "Gedimmt grau", blau: "Blau", bernstein: "Bernstein",
     gruss: "Begrüßung", uhr: "Uhr", datum: "Datum", countdown: "Countdown", wetter: "Wetter", ha: "HA-Werte", termine: "Termine", aufgaben: "Aufgaben", text: "Eigener Text",
     meldung: "Meldung", kreis: "Jarvis-Kreis", zone: "2. Zeitzone", woche: "Wochentage", mond: "Mondphase", jahr: "Jahresfortschritt", spruch: "Spruch",
-    bild: "Eigenes Bild", c: "°C", f: "°F", schmal_z: "Schmal", breit: "Breit", punkt: "Punkt", welle: "Welle", kern: "Großer Kern", keine: "Keiner",
+    bild: "Eigenes Bild", c: "°C", f: "°F", schmal_z: "Schmal", breit: "Breit", punkt: "Punkt", welle: "Welle", kern: "Großer Kern", visi: "Visi (Gesicht)", keine: "Keiner",
     blende: "Überblenden", schieben: "Schieben", zoom: "Zoom", nacht: "Nachtmodus an/aus" };
   const OPT_K = { zeiger_stil: { schmal: "Schmal", normal: "Normal", breit: "Breit" }, schrift_dicke: { duenn: "Dünn", normal: "Normal", fett: "Fett" },
     kreis_stil: { ring: "Ring" }, doppeltippen: { jarvis: "Jarvis zeigen" }, lange_druecken: { jarvis: "Jarvis zeigen" }, wetter_details: { kurz: "Nur Temperatur", normal: "Mit Beschreibung", voll: "Alles (gefühlt, Wind, Regen)" }, tippen: { jarvis: "Jarvis zeigen" } };
@@ -23715,7 +23724,8 @@ const SPOTFACE = (() => {
       case "aufgaben": return a.aufgaben && (j.aufgaben || []).length ? `<ul class="sf-ev sf-auf">${j.aufgaben.slice(0, a.aufgaben_anzahl || 3).map(t => `<li>☐ ${E(t)}</li>`).join("")}</ul>` : "";
       case "text": return a.text ? `<div class="sf-text">${E(a.text)}</div>` : "";
       case "meldung": return a.meldungen && F.last && Date.now() - F.last.t < (a.meldung_min || 360) * 60e3 ? `<div class="sf-meld">${E(F.last.text)}</div>` : "";
-      case "kreis": return a.kreis ? `<button class="sf-kreis sf-k-${E(a.kreis_stil || "punkt")} ${a.kreis_puls ? "" : "sf-still"} ${a.kreis_leuchten === false ? "sf-nolicht" : ""}" data-sf="sprechen" aria-label="Mit Jarvis sprechen"${a.kreis_farbe ? ` style="--sf-acc:${E(a.kreis_farbe)}"` : ""}><i></i><i></i><i></i></button>` : "";
+      case "kreis": if (a.kreis && a.kreis_stil === "visi") return `<button class="sf-kreis sf-k-visi" data-sf="sprechen" aria-label="Mit Jarvis sprechen"${a.kreis_farbe ? ` style="--sf-acc:${E(a.kreis_farbe)}"` : ""}><span class="sf-visi-slot"></span><i></i></button>`;
+        return a.kreis ? `<button class="sf-kreis sf-k-${E(a.kreis_stil || "punkt")} ${a.kreis_puls ? "" : "sf-still"} ${a.kreis_leuchten === false ? "sf-nolicht" : ""}" data-sf="sprechen" aria-label="Mit Jarvis sprechen"${a.kreis_farbe ? ` style="--sf-acc:${E(a.kreis_farbe)}"` : ""}><i></i><i></i><i></i></button>` : "";
       case "zone": { if (!a.zone) return "";
         try { const t = d.toLocaleTimeString("de-DE", { timeZone: a.zone, hour: "2-digit", minute: "2-digit" });
           return `<div class="sf-zone">${E(a.zone_name || a.zone.split("/").pop().replace(/_/g, " "))} <b>${E(t)}</b></div>`; } catch { return ""; } }
@@ -23842,7 +23852,9 @@ const SPOTFACE = (() => {
     const neueSeite = oi.dataset.seite !== ni.dataset.seite;
     oi.dataset.seite = ni.dataset.seite;
     const nk = [...ni.children], ok = [...oi.children];
-    nk.forEach((c, i) => { if (!ok[i]) oi.append(c); else if (ok[i].outerHTML !== c.outerHTML) ok[i].replaceWith(c); });
+    const bare = x => { if (!x.querySelector || !x.querySelector("canvas.visi-cv")) return x.outerHTML; const k = x.cloneNode(true); k.querySelectorAll("canvas.visi-cv").forEach(c => c.remove());
+      k.querySelectorAll(".visi-da").forEach(c => c.classList.remove("visi-da")); return k.outerHTML; };  // Visi-Leinwand nicht jede Sekunde neu
+    nk.forEach((c, i) => { if (!ok[i]) oi.append(c); else if (bare(ok[i]) !== c.outerHTML) ok[i].replaceWith(c); });
     ok.slice(nk.length).forEach(c => c.remove());
     if (neueSeite) { const ef = (F.cfg && F.cfg.ansicht.karussell_effekt) || "blende"; oi.classList.remove("sf-fx-blende", "sf-fx-schieben", "sf-fx-zoom");
       if (ef !== "keine") { void oi.offsetWidth; oi.classList.add("sf-fx-" + ef); } }
@@ -23852,6 +23864,7 @@ const SPOTFACE = (() => {
     let a = F.cfg.ansicht;
     if (F.nachtT && Date.now() - F.nachtT < 3600e3) a = { ...a, nacht: true, nacht_von: "00:00", nacht_bis: "23:59", nacht_wochenende_bis: "23:59" };
     patch(el(), html(a, F.data, new Date(), false, F.page));
+    if (typeof VISI !== "undefined") VISI.slots(el());
   }
   async function fetchData() {
     try { F.data = await (await fetch("/j/spot/face", { cache: "no-store" })).json(); F.fetchT = Date.now(); } catch {}
@@ -23936,8 +23949,407 @@ const SPOTFACE = (() => {
   setTimeout(init, 800);
   return { html, show, init, key, run, patch };
 })();
+/* ================= Visi: Jarvis als Gesicht statt Kreis (Sven 19.12.) =================
+   Figur aus github.com/joshkim456/visi (MIT), fest eingebaut: /assets/visi/visi.js (Bau: extras/visi/bauen.sh).
+   Aussehen für alle Geräte (GET/POST /j/visi). Wo der Kreis zu Visi wird: alle Geräte, Auswahl oder aus.
+   Gefühle wählt Visi selbst: aus dem Gespräch (Frage + Antwort), dem Zustand (Fehler, keine Verbindung), der Tageszeit
+   und einer Laune, die sich langsam verschiebt. Mit „Gleich auf allen Geräten“ zeigt der Echo Spot dasselbe Gefühl. */
+const VISI = (() => {
+  const V = { cfg: null, meta: null, lib: null, laden: null, ok: false, store: null, sig: "", views: {}, akt: "", arbeit: false, thinkT: 0,
+    zustandK: "", restSig: "", teilT: 0, offen: false, saveT: 0, frageG: null };
+  const DE = { calm: "Ruhig", warm: "Herzlich", curious: "Neugierig", unsure: "Unsicher", delighted: "Begeistert", startled: "Erschrocken",
+    angry: "Wütend", deflated: "Geknickt", docile: "Sanft", disdainful: "Herablassend", neutral: "Neutral" };
+  const FIG = { keeper: "Hüter", visitor: "Besucher", sprout: "Spross", sentinel: "Wächter", lantern: "Laterne", flame: "Flamme", warden: "Aufseher" };
+  const KOPF = { small: "Klein", capsule: "Kapsel", big: "Groß", block: "Block", pebble: "Kiesel", drop: "Tropfen", dome: "Kuppel", loaf: "Laib" };
+  const KOERPER = { mountain: "Berg", column: "Säule", square: "Eckig", longneck: "Langer Hals", slight: "Schmal", shrug: "Schultern", taper: "Spitz" };
+  const STD = { an: "aus", geraete: [], figur: "visitor", kopf: "", koerper: "", grundstimmung: "warm", stacheln: 30, farbe_drehen: 0, toenung: "akzent",
+    toenung_farbe: "", gefuehl_farben: {}, ausschnitt: "bust", groesse: 100, ringe: false, blick: true, kugel: true, selbst: true, staerke: 80, gesten: true,
+    tageszeit: true, laune: true, zustand: true, gleich: true, dauer: 8 };
+  const C = () => Object.assign({}, STD, V.cfg || {});
+  const E = s => escapeHtml(String(s ?? ""));
+  const clamp = x => Math.max(-1, Math.min(1, x));
+
+  /* ---- Laden ---- */
+  function lib() {
+    if (V.lib) return Promise.resolve(V.lib);
+    if (window.VisiCore) return Promise.resolve(V.lib = window.VisiCore);
+    if (!V.laden) V.laden = new Promise((ok, no) => {
+      const s = document.createElement("script"); s.src = "/assets/visi/visi.js?v=1";
+      s.onload = () => window.VisiCore ? ok(V.lib = window.VisiCore) : no(new Error("visi"));
+      s.onerror = () => { V.laden = null; s.remove(); no(new Error("visi.js nicht geladen")); };
+      document.head.append(s);
+    });
+    return V.laden;
+  }
+  let _gl = null;
+  function webgl() { if (_gl === null) { try { _gl = !!document.createElement("canvas").getContext("webgl"); } catch { _gl = false; } } return _gl; }
+  async function cfgLaden() {
+    try { const j = await (await fetch("/j/visi", { cache: "no-store" })).json(); if (j && j.visi) { V.meta = j; V.cfg = j.visi; } } catch {}
+    await apply();
+  }
+  const aktiv = () => { const c = V.cfg; return !!c && (c.an === "alle" || (c.an === "auswahl" && (c.geraete || []).includes(DEVICE_ID))); };
+  const gebraucht = () => aktiv() || V.offen || !!document.querySelector(".sf-visi-slot");
+
+  /* ---- Figur bauen ---- */
+  function akzent() { try { const L = look(); return (rgba(L.accent, 1) ? L.accent : jTheme(L.theme).accent); } catch { return "#22d3ee"; } }
+  function toenung(c) {
+    if (c.toenung === "akzent") return akzent();
+    if (c.toenung === "status") { try { return STATUS.color("idle"); } catch { return akzent(); } }
+    if (c.toenung === "eigene" && /^#[0-9a-f]{6}$/i.test(c.toenung_farbe || "")) return c.toenung_farbe;
+    return "";
+  }
+  function optionen(c) {
+    const o = { figure: c.figur || "visitor", restingMood: c.grundstimmung || "warm", spikiness: (+c.stacheln || 0) / 100, followPointer: c.blick !== false,
+      ballWhileWorking: c.kugel !== false, colours: {} };
+    if (c.kopf) o.head = c.kopf;
+    if (c.koerper) o.body = c.koerper;
+    const t = toenung(c); if (t) o.colours.tint = t;
+    if (+c.farbe_drehen) o.colours.turn = +c.farbe_drehen;
+    if (c.gefuehl_farben && Object.keys(c.gefuehl_farben).length) o.colours.feelings = c.gefuehl_farben;
+    return o;
+  }
+  /** Passt der Kopf auf den Körper? (Sonst nimmt visi die Figur.) */
+  function passt(c) {
+    if (!V.lib || !V.lib.allowed || (!c.kopf && !c.koerper)) return true;
+    const F = { keeper: ["small", "mountain"], visitor: ["capsule", "slight"], sprout: ["big", "slight"], sentinel: ["block", "square"], lantern: ["pebble", "column"],
+      flame: ["drop", "taper"], warden: ["dome", "square"] }[c.figur] || ["capsule", "slight"];
+    try { return V.lib.allowed(c.kopf || F[0], c.koerper || F[1]); } catch { return false; }
+  }
+  function neu(c) {
+    const o = optionen(c);
+    if (!passt(c)) { delete o.head; delete o.body; }
+    try { return V.lib.createVisi(o); } catch (e) { console.warn("visi:", e); }
+    delete o.head; delete o.body; o.colours = {};
+    try { return V.lib.createVisi(o); } catch (e) { console.warn("visi:", e); }
+    return V.lib.createVisi({ figure: "visitor" });
+  }
+  function store() {
+    if (!V.ok) return null;
+    const c = C(), sig = JSON.stringify([c.figur, c.kopf, c.koerper, c.grundstimmung, c.stacheln, c.farbe_drehen, c.gefuehl_farben, c.blick, c.kugel, toenung(c)]);
+    if (V.store && sig === V.sig) return V.store;
+    const alt = V.store; V.sig = sig; V.store = neu(c); V.restSig = "";
+    if (alt) { try { const s = alt.state; if (s.feeling) V.store.feel({ pleasure: s.feeling.pleasure, arousal: s.feeling.arousal, dominance: s.feeling.dominance }, { over: .3 }); } catch {} }
+    V.akt = ""; zustand();
+    for (const k of Object.keys(V.views)) { const v = V.views[k]; if (v.cv.parentNode) zeige(k, v.cv.parentNode, v.opts); }
+    return V.store;
+  }
+  /** Eine Ansicht (Kern, Spot-Zifferblatt, Vorschau): eigene Leinwand, gleiche Figur. */
+  function zeige(key, host, opts = {}) {
+    const s = store(); if (!s || !host) return;
+    let v = V.views[key];
+    if (!v) { const cv = document.createElement("canvas"); cv.className = "visi-cv"; cv.setAttribute("role", "img"); cv.setAttribute("aria-label", "Jarvis als Visi");
+      v = V.views[key] = { cv, m: null, st: null, opts }; }
+    v.opts = opts;
+    if (v.cv.parentNode !== host) host.append(v.cv);
+    const mo = { framing: opts.framing || "bust", still: !!opts.still };
+    if (v.st !== s) { try { v.m && v.m.destroy(); } catch {} v.m = null; v.st = s;
+      try { v.m = V.lib.mount(v.cv, s, mo); } catch (e) { console.warn("visi: kein WebGL", e); } }
+    else if (v.m) { try { v.m.update(mo); } catch {} }
+  }
+  function weg(key) { const v = V.views[key]; if (!v) return; try { v.m && v.m.destroy(); } catch {} v.cv.remove(); delete V.views[key]; }
+
+  /* ---- Kreis -> Visi ---- */
+  function kern() {
+    const core = $("#core"), c = C(), on = aktiv() && V.ok && !!core;
+    document.body.classList.toggle("visi-kern", on);
+    document.body.classList.toggle("visi-ringe", on && !!c.ringe);
+    if (!on) { weg("kern"); return; }
+    let h = core.querySelector(":scope > .visi-host");
+    if (!h) { h = document.createElement("div"); h.className = "visi-host"; core.append(h); }
+    h.style.setProperty("--visi-g", String((+c.groesse || 100) / 100));
+    zeige("kern", h, { framing: c.ausschnitt });
+  }
+  /** Echo-Spot-Zifferblatt: Platzhalter .sf-visi-slot bekommen die Figur. */
+  function slots(root) {
+    const list = (root || document).querySelectorAll(".sf-visi-slot");
+    if (!list.length) { if (V.views.spot && !document.contains(V.views.spot.cv)) weg("spot"); return; }
+    if (!V.ok) { apply(); return; }
+    const host = list[0];
+    zeige("spot", host, { framing: "face" }); host.parentNode && host.parentNode.classList.add("visi-da");
+  }
+  async function apply() {
+    if (!gebraucht()) { kern(); return; }
+    if (!webgl()) { V.ok = false; kern(); return; }
+    try { await lib(); V.ok = true; } catch (e) { V.ok = false; console.warn(e); kern(); return; }
+    store(); kern(); slots(); ruhe(true); zustand();
+  }
+
+  /* ---- Was Jarvis gerade tut ---- */
+  function zustand() {
+    const s = V.store; if (!s) return;
+    const k = typeof coreState !== "undefined" ? coreState : "";
+    const a = k === "listening" ? "listen" : k === "speaking" ? "speak" : k === "thinking" ? (V.arbeit ? "work" : "think") : "idle";
+    if (a === V.akt) return;
+    const vor = V.akt; V.akt = a;
+    try { s[a](); } catch {}
+    if (a === "think") V.thinkT = Date.now();
+    if (a === "idle") V.arbeit = false;
+    if (a === "listen" && C().gesten && vor !== "listen") setTimeout(() => geste("soft-nod"), 700);
+    if (a === "think" && V.frageG) { fuehle(V.frageG.g, { halten: 0, geste: "", teilen: true }); }
+  }
+  function geste(n) {
+    const s = V.store; if (!s || !n || !C().gesten) return;
+    try { s.accent(n); } catch {}
+  }
+  function pad(g) {
+    if (!g) return null;
+    if (typeof g === "string") { const p = V.lib && V.lib.PAD_POINTS[g]; return p ? { ...p } : null; }
+    return { pleasure: clamp(+g.pleasure || 0), arousal: clamp(+g.arousal || 0), dominance: clamp(+g.dominance || 0) };
+  }
+  /** Ein Gefühl zeigen. g = Name, Punkt {pleasure, arousal, dominance} oder null (zurück zur Grundstimmung). */
+  function fuehle(g, o = {}) {
+    const c = C();
+    if (o.teilen && c.gleich && c.an !== "aus" && Date.now() - V.teilT > 1200) {
+      V.teilT = Date.now();
+      jpost("/j/visi/gefuehl", { gefuehl: g === null ? "null" : typeof g === "string" ? g : "", pad: g && typeof g === "object" ? g : null,
+        halten: o.halten ?? c.dauer, geste: o.geste || "" }).catch(() => {});
+    }
+    const s = V.store; if (!s) return;
+    if (g === null) { try { s.feel(null, { over: .8 }); } catch {} return; }
+    let p = pad(g); if (!p) return;
+    const k = (+c.staerke || 80) / 100; p = { pleasure: p.pleasure * k, arousal: p.arousal * k, dominance: p.dominance * k };
+    const h = o.halten === undefined ? +c.dauer || 8 : +o.halten;
+    try { s.feel(p, { over: o.over || .6, settleMotion: true, ...(h > 0 ? { hold: h } : {}) }); } catch (e) { console.warn(e); }
+    if (o.geste) setTimeout(() => geste(o.geste), 250);
+    if (c.laune && !o.ohneLaune) laune(p);
+  }
+
+  /* ---- Laune: verschiebt sich langsam mit jedem Gefühl und kehrt in ~1 Stunde zur Grundstimmung zurück ---- */
+  function launeHol() { try { const l = JSON.parse(localStorage.getItem("jarvis.visi.laune") || "null"); if (l && l.t) return l; } catch {} return { p: 0, a: 0, d: 0, t: Date.now() }; }
+  function launeJetzt() { const l = launeHol(), f = Math.pow(.5, (Date.now() - l.t) / 1800e3); return { p: l.p * f, a: l.a * f, d: l.d * f }; }
+  function laune(p) {
+    const l = launeJetzt(), w = .15;
+    const n = { p: l.p + (p.pleasure - l.p) * w, a: l.a + (p.arousal - l.a) * w, d: l.d + (p.dominance - l.d) * w, t: Date.now() };
+    try { localStorage.setItem("jarvis.visi.laune", JSON.stringify(n)); } catch {}
+    ruhe();
+  }
+  /** Grundstimmung + Laune + Tageszeit = worauf Visi zurückfällt. */
+  function ruhe(force) {
+    const s = V.store; if (!s || !V.lib) return;
+    const c = C(), g = pad(c.grundstimmung) || { pleasure: 0, arousal: 0, dominance: 0 };
+    let p = { ...g };
+    if (c.laune) { const l = launeJetzt(); p = { pleasure: g.pleasure * .7 + l.p * .3, arousal: g.arousal * .7 + l.a * .3, dominance: g.dominance * .7 + l.d * .3 }; }
+    if (c.tageszeit) { const h = new Date().getHours();
+      if (h >= 23 || h < 6) p.arousal -= .45; else if (h < 9) { p.arousal -= .15; p.pleasure += .1; } else if (h >= 21) p.arousal -= .25; }
+    const k = (+c.staerke || 80) / 100;
+    p = { pleasure: clamp(p.pleasure * k), arousal: clamp(p.arousal * k), dominance: clamp(p.dominance * k) };
+    const sig = [p.pleasure, p.arousal, p.dominance].map(x => x.toFixed(2)).join();
+    if (!force && sig === V.restSig) return;
+    V.restSig = sig; try { s.setRestingMood(p); } catch {}
+  }
+
+  /* ---- Gefühle aus dem Gespräch ---- */
+  const RX = {
+    alarm: /\b(notfall|hilfe!|feuer|brand|einbruch|alarm|unfall|rauch)\b/i,
+    boese: /\b(dumm|blöd|bloed|idiot|scheiß|scheiss|nervst|halt die klappe|nutzlos|versager|du kannst nichts)\b/i,
+    traurig: /\b(traurig|krank|schmerz|tut weh|müde|muede|einsam|gestresst|stress|angst|sorgen|schlecht geschlafen|geht mir schlecht)\b/i,
+    dank: /\b(danke|dankeschön|vielen dank|super|toll|klasse|perfekt|genial|spitze|gut gemacht|bist (der |die )?(beste|toll|super)|lieb von dir)\b/i,
+    witz: /\b(witz|haha\w*|lol|lustig)\b|😂|🤣|😄/i,
+    gruss: /^(hallo|hi|hey|moin|servus|guten (morgen|tag|abend)|gute nacht|na,? (du|jarvis))\b/i,
+    frage: /\?\s*$|^(wie|was|warum|wieso|weshalb|wer|wo|wann|welche[rsmn]?|kannst|könntest|hast|gibt es|erklär)\b/i,
+  };
+  const AX = {
+    warnung: /\b(achtung|vorsicht|warnung|gefahr|dringend|alarm)\b|⚠/i,
+    fehler: /\b(leider|fehler|fehlgeschlagen|nicht (möglich|erreichbar|gefunden|geklappt|verbunden)|konnte (ich )?(das )?nicht|kein(en)? zugriff|geht (gerade )?nicht|ausgefallen)\b/i,
+    unsicher: /\b(vielleicht|vermutlich|wahrscheinlich|nicht (ganz )?sicher|unklar|keine ahnung|weiß ich nicht|weiss ich nicht)\b/i,
+    fertig: /\b(erledigt|fertig|geschafft|gespeichert|eingetragen|ist (jetzt|nun) (an|aus|eingeschaltet|ausgeschaltet|offen|zu)|habe ich (es |das )?(gemacht|gestellt|gespeichert|eingetragen|geschickt))\b|✅/i,
+    freude: /\b(großartig|grossartig|wunderbar|freut mich|sehr gerne|gern geschehen|glückwunsch|herzlichen|hervorragend)\b|🎉|😊|😀|🙂/i,
+    mitgefuehl: /\b(gute besserung|tut mir leid|das klingt (anstrengend|schwer|nicht gut)|ich bin für (sie|dich) da)\b/i,
+  };
+  /** Was der Nutzer sagt -> Gefühl, während Jarvis nachdenkt. */
+  function frage(t) {
+    const c = C(); V.frageG = null; if (!c.selbst || !t) return;
+    t = String(t);
+    let g = null;
+    if (RX.alarm.test(t)) g = { g: "startled", geste: "take", halten: 3 };
+    else if (RX.boese.test(t)) g = { g: "deflated", geste: "look-away" };
+    else if (RX.traurig.test(t)) g = { g: { pleasure: .35, arousal: -.55, dominance: -.3 }, geste: "lean-in" };
+    else if (RX.witz.test(t)) g = { g: "delighted" };
+    else if (RX.dank.test(t)) g = { g: "delighted", geste: "up-nod" };
+    else if (RX.gruss.test(t.trim())) g = { g: "warm", geste: "up-nod" };
+    else if (RX.frage.test(t.trim())) g = { g: "curious", geste: "tilt" };
+    V.frageG = g;
+    if (g) fuehle(g.g, { halten: g.halten ?? 0, geste: g.geste, teilen: true });
+  }
+  /** Antwort von Jarvis -> Gefühl, während er spricht. */
+  function antwort(t) {
+    const c = C(); if (!c.selbst || !t) return;
+    t = String(t).slice(0, 1500);
+    const f = V.frageG; V.frageG = null;
+    let g = null;
+    if (AX.warnung.test(t)) g = { g: "startled", geste: "take", halten: 4 };
+    else if (AX.fehler.test(t)) g = { g: "deflated", geste: "shake" };
+    else if (AX.mitgefuehl.test(t)) g = { g: { pleasure: .4, arousal: -.5, dominance: -.25 }, geste: "soft-nod" };
+    else if (AX.unsicher.test(t)) g = { g: "unsure", geste: "tilt" };
+    else if (AX.fertig.test(t)) g = { g: "delighted", geste: "hard-nod", halten: 5 };
+    else if (f && f.g === "delighted") g = { g: "warm", geste: "soft-nod" };
+    else if (AX.freude.test(t) || /!\s*$/.test(t.trim())) g = { g: "delighted", geste: "up-nod" };
+    else if (/\?\s*$/.test(t.trim())) g = { g: "curious", geste: "tilt" };
+    else if (f && f.g === "curious") g = { g: "calm", geste: "soft-nod" };
+    else g = { g: { pleasure: .45, arousal: .1, dominance: .2 } };
+    fuehle(g.g, { halten: g.halten, geste: g.geste, teilen: true });
+  }
+  /** Werkzeug läuft (Statuszeile im Chat) -> beim Nachdenken zur Kugel. */
+  function arbeit(on) { V.arbeit = !!on; zustand(); }
+
+  /* ---- Takt: Stimme, langes Nachdenken, Zustand (Fehler, keine Verbindung), Tageszeit ---- */
+  function takt() {
+    const s = V.store; if (!s) return;
+    const c = C();
+    if (c.zustand && typeof STATUS !== "undefined") {
+      const k = STATUS.key || "";
+      if (k !== V.zustandK) {
+        const vor = V.zustandK; V.zustandK = k;
+        if (k === "offline") fuehle("deflated", { halten: 0, ohneLaune: true });
+        else if (k === "error") fuehle("unsure", { halten: 4, geste: "shake", ohneLaune: true });
+        else if (k === "limited") fuehle({ pleasure: -.2, arousal: -.2, dominance: -.3 }, { halten: 0, ohneLaune: true });
+        else if (vor === "offline" || vor === "limited") fuehle("delighted", { halten: 3, geste: "up-nod" });
+      }
+    }
+    if (c.selbst && V.akt === "think" && V.thinkT && Date.now() - V.thinkT > 15000) { V.thinkT = 0; fuehle({ pleasure: -.1, arousal: .2, dominance: -.3 }, { halten: 0, geste: "look-away", ohneLaune: true }); }
+    ruhe();
+    if (V.views.kern && !document.contains(V.views.kern.cv)) kern();
+    else if (aktiv() && V.ok && !V.views.kern && $("#core")) kern();
+  }
+  (function stimme() {
+    try { const s = V.store; if (s && V.akt === "speak" && typeof out !== "undefined" && out.playing) s.voice(Math.min(1, speechLevel() * 4.5)); } catch {}
+    requestAnimationFrame(stimme);
+  })();
+  setInterval(() => { try { zustand(); } catch {} }, 400);
+  setInterval(() => { try { takt(); } catch {} }, 2000);
+
+  /* ---- Server: neues Aussehen / Gefühl von einem anderen Gerät oder vom Werkzeug ---- */
+  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev);
+      if (ev.type === "visi" && ev.data) { V.cfg = ev.data; apply(); if (V.offen) designer(true); }
+      if (ev.type === "visi-gefuehl" && ev.data && ev.data.quelle !== DEVICE_ID) {
+        const d = ev.data; if (!V.store) return;
+        if (d.gefuehl === "null") fuehle(null); else fuehle(d.gefuehl || d.pad, { halten: d.halten || 0, geste: d.geste });
+      } }; }
+
+  /* ================= Visi-Designer (Reiter im HUD-Designer) ================= */
+  const opt = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${E(k)}"${k === v ? " selected" : ""}>${E(n)}</option>`).join("");
+  const sw = (id, lab, on) => `<div class="row"><label for="${id}">${lab}</label><input type="checkbox" class="switch" id="${id}"${on ? " checked" : ""}></div>`;
+  const rng = (id, lab, v, lo, hi, st, unit) => `<div class="row"><label for="${id}">${lab}</label><input type="range" id="${id}" min="${lo}" max="${hi}" step="${st}" value="${v}"><span class="ds-val" id="${id}-v">${v}${unit}</span></div>`;
+  const sel = (id, lab, o, v) => `<div class="row"><label for="${id}">${lab}</label><select id="${id}">${opt(o, v)}</select></div>`;
+  function designer(nurWerte) {
+    const box = $("#ds-visi"); if (!box) return;
+    V.offen = true;
+    const c = C(), hier = (c.geraete || []).includes(DEVICE_ID);
+    if (nurWerte && box.dataset.built) { /* von außen geändert: neu aufbauen, Vorschau bleibt */ }
+    const vorl = (V.meta && V.meta.vorlagen) || { jarvis: "Jarvis (Standard)" };
+    box.innerHTML = `
+      <p class="hint">Jarvis als Figur mit Gesicht statt Kreis. Das Aussehen gilt auf allen Geräten. Geht auch per Sprache, z. B. „Jarvis, werde zur Flamme“ oder „Jarvis, zeig dich überall als Visi“.</p>
+      <div class="visi-vor-wrap"><div class="visi-vor" id="visi-vor"></div>
+        <div class="visi-try"><div class="visi-try-row">${Object.entries(DE).map(([k, n]) => `<button class="small-btn" data-vfeel="${k}">${n}</button>`).join("")}</div>
+          <div class="visi-try-row"><button class="small-btn" data-vakt="listen">Zuhören</button><button class="small-btn" data-vakt="think">Denken</button><button class="small-btn" data-vakt="speak">Sprechen</button><button class="small-btn" data-vakt="work">Arbeiten</button><button class="small-btn" data-vakt="idle">Ruhe</button><button class="small-btn" data-vfeel="">Gefühl zurück</button></div></div></div>
+      <p class="hint" id="visi-hinweis" hidden></p>
+      <h3>Wo</h3>
+      ${sel("vs-an", "Kreis wird zu Visi", { aus: "Nirgends (Kreis bleibt)", alle: "Auf allen Geräten", auswahl: "Nur auf ausgewählten Geräten" }, c.an)}
+      <div class="row" id="vs-hier-row"${c.an === "auswahl" ? "" : " hidden"}><label for="vs-hier">Auf diesem Gerät</label><input type="checkbox" class="switch" id="vs-hier"${hier ? " checked" : ""}></div>
+      <p class="hint" id="vs-geraete-n"${c.an === "auswahl" ? "" : " hidden"}>${(c.geraete || []).length} Gerät(e) ausgewählt. Auf jedem Gerät hier „Auf diesem Gerät“ einschalten (am Echo Spot genauso).</p>
+      <div class="row"><label>Echo-Spot-Zifferblatt</label><button class="small-btn" id="vs-spot">Visi aufs Zifferblatt</button></div>
+      <h3>Vorlagen</h3>
+      <div class="visi-vorl">${Object.entries(vorl).map(([k, n]) => `<button class="small-btn" data-vvorl="${E(k)}">${E(n)}</button>`).join("")}</div>
+      <h3>Figur</h3>
+      ${sel("vs-figur", "Figur", FIG, c.figur)}
+      ${sel("vs-kopf", "Kopf", { "": "Wie die Figur", ...KOPF }, c.kopf)}
+      ${sel("vs-koerper", "Körper", { "": "Wie die Figur", ...KOERPER }, c.koerper)}
+      ${rng("vs-stacheln", "Stacheln", c.stacheln, 0, 100, 5, " %")}
+      ${rng("vs-groesse", "Größe", c.groesse, 50, 150, 5, " %")}
+      ${sel("vs-ausschnitt", "Ausschnitt", { bust: "Kopf und Oberkörper", face: "Nur Gesicht" }, c.ausschnitt)}
+      ${sw("vs-ringe", "Kreis-Ringe um Visi behalten", c.ringe)}
+      <h3>Farben</h3>
+      ${sel("vs-toenung", "Tönung", { aus: "Keine (eigene Gefühlsfarben)", akzent: "Akzentfarbe des HUD", status: "Statusfarbe des Kreises", eigene: "Eigene Farbe" }, c.toenung)}
+      <div class="row" id="vs-tf-row"${c.toenung === "eigene" ? "" : " hidden"}><label for="vs-toenung-farbe">Eigene Farbe</label><input type="color" id="vs-toenung-farbe" value="${E(c.toenung_farbe || "#22d3ee")}"></div>
+      ${rng("vs-drehen", "Farben drehen", c.farbe_drehen, -180, 180, 10, "°")}
+      <details class="visi-farben"><summary>Eigene Farben je Gefühl</summary>
+        <p class="hint">Oben = Kopf, unten = Körper. Haken setzen, um die Farben für dieses Gefühl zu ersetzen.</p>
+        ${Object.entries(DE).map(([k, n]) => { const f = (c.gefuehl_farben || {})[k]; const ls = f || ["#9fd8ff", "#3b6cff", "#1b2a6b"];
+          return `<div class="row visi-gf"><label><input type="checkbox" data-vgf="${k}"${f ? " checked" : ""}> ${n}</label><span>${[0, 1, 2].map(i => `<input type="color" data-vgfc="${k}" data-i="${i}" value="${E(ls[i] || ls[ls.length - 1])}">`).join("")}</span></div>`; }).join("")}
+      </details>
+      <h3>Gefühle</h3>
+      ${sw("vs-selbst", "Gefühle selbst wählen (Gespräch, Zustand)", c.selbst)}
+      ${sel("vs-grund", "Grundstimmung", DE, c.grundstimmung)}
+      ${rng("vs-staerke", "Stärke der Gefühle", c.staerke, 10, 100, 5, " %")}
+      ${rng("vs-dauer", "Gefühl hält", c.dauer, 2, 60, 1, " s")}
+      ${sw("vs-gesten", "Gesten (nicken, Kopf neigen …)", c.gesten)}
+      ${sw("vs-zustand", "Zeigt Fehler und „keine Verbindung“", c.zustand)}
+      ${sw("vs-tageszeit", "Nachts ruhiger, morgens freundlich", c.tageszeit)}
+      ${sw("vs-laune", "Laune merken (verschiebt sich langsam)", c.laune)}
+      ${sw("vs-gleich", "Gleiches Gefühl auf allen Geräten", c.gleich)}
+      ${sw("vs-blick", "Schaut zur Maus / zum Finger", c.blick)}
+      ${sw("vs-kugel", "Wird beim Arbeiten zur Kugel", c.kugel)}
+      <div class="row"><label>Alles zurücksetzen</label><button class="small-btn" id="vs-reset">Zurücksetzen</button></div>`;
+    box.dataset.built = "1";
+    const hin = $("#visi-hinweis");
+    if (!webgl()) { hin.hidden = false; hin.textContent = "Dieses Gerät kann kein WebGL: hier bleibt der Kreis. Einstellen geht trotzdem."; }
+    apply().then(() => { const v = $("#visi-vor"); if (v && V.ok) zeige("vor", v, { framing: C().ausschnitt }); else if (!V.ok && webgl()) { hin.hidden = false; hin.textContent = "Visi konnte nicht geladen werden (Server-Update nötig?)."; } });
+    const set = (k, v) => { V.cfg = Object.assign(C(), { [k]: v }); apply(); const p = $("#visi-vor"); if (p && V.ok) zeige("vor", p, { framing: C().ausschnitt }); speichern(); };
+    const on = (id, ev, fn) => { const x = $("#" + id); if (x) x[ev] = fn; };
+    on("vs-an", "onchange", e => { const v = e.target.value; let g = C().geraete || [];
+      if (v === "auswahl" && !g.includes(DEVICE_ID)) g = [...g, DEVICE_ID];
+      V.cfg = Object.assign(C(), { an: v, geraete: g }); $("#vs-hier-row").hidden = $("#vs-geraete-n").hidden = v !== "auswahl"; $("#vs-hier").checked = g.includes(DEVICE_ID);
+      $("#vs-geraete-n").textContent = `${g.length} Gerät(e) ausgewählt. Auf jedem Gerät hier „Auf diesem Gerät“ einschalten (am Echo Spot genauso).`;
+      apply(); speichern(); });
+    on("vs-hier", "onchange", e => { let g = (C().geraete || []).filter(x => x !== DEVICE_ID); if (e.target.checked) g.push(DEVICE_ID); set("geraete", g);
+      $("#vs-geraete-n").textContent = `${g.length} Gerät(e) ausgewählt. Auf jedem Gerät hier „Auf diesem Gerät“ einschalten (am Echo Spot genauso).`; });
+    on("vs-spot", "onclick", async () => { try { const r = await jpost("/j/spot/ansicht", { ansicht: { kreis: true, kreis_stil: "visi" } }); toast(r.ok ? "Echo Spot zeigt Visi jetzt auf dem Zifferblatt" : "Ging nicht"); } catch { toast("Ging nicht"); } });
+    for (const [id, k] of [["vs-figur", "figur"], ["vs-kopf", "kopf"], ["vs-koerper", "koerper"], ["vs-ausschnitt", "ausschnitt"], ["vs-grund", "grundstimmung"]])
+      on(id, "onchange", e => { set(k, e.target.value); if (k !== "ausschnitt" && k !== "grundstimmung" && !passt(C())) toast("Dieser Kopf passt nicht auf den Körper: Visi zeigt die Figur."); });
+    on("vs-toenung", "onchange", e => { $("#vs-tf-row").hidden = e.target.value !== "eigene"; set("toenung", e.target.value); });
+    on("vs-toenung-farbe", "oninput", e => set("toenung_farbe", e.target.value));
+    for (const [id, k, u] of [["vs-stacheln", "stacheln", " %"], ["vs-groesse", "groesse", " %"], ["vs-drehen", "farbe_drehen", "°"], ["vs-staerke", "staerke", " %"], ["vs-dauer", "dauer", " s"]])
+      on(id, "oninput", e => { $("#" + id + "-v").textContent = e.target.value + u; set(k, +e.target.value); });
+    for (const [id, k] of [["vs-ringe", "ringe"], ["vs-selbst", "selbst"], ["vs-gesten", "gesten"], ["vs-zustand", "zustand"], ["vs-tageszeit", "tageszeit"], ["vs-laune", "laune"],
+      ["vs-gleich", "gleich"], ["vs-blick", "blick"], ["vs-kugel", "kugel"]]) on(id, "onchange", e => set(k, e.target.checked));
+    const farben = () => { const o = {};
+      box.querySelectorAll("[data-vgf]").forEach(cb => { if (cb.checked) o[cb.dataset.vgf] = [...box.querySelectorAll(`[data-vgfc="${cb.dataset.vgf}"]`)].map(x => x.value); });
+      set("gefuehl_farben", o); };
+    box.querySelectorAll("[data-vgf]").forEach(cb => cb.onchange = () => { farben(); if (cb.checked) fuehle(cb.dataset.vgf, { halten: 3 }); });
+    box.querySelectorAll("[data-vgfc]").forEach(x => x.onchange = () => { const cb = box.querySelector(`[data-vgf="${x.dataset.vgfc}"]`); if (cb) cb.checked = true; farben(); fuehle(x.dataset.vgfc, { halten: 3 }); });
+    box.querySelectorAll("[data-vfeel]").forEach(b => b.onclick = () => fuehle(b.dataset.vfeel || null, { halten: b.dataset.vfeel ? 4 : 0, ohneLaune: true, geste: b.dataset.vfeel ? "tilt" : "" }));
+    box.querySelectorAll("[data-vakt]").forEach(b => b.onclick = () => { const s = V.store; if (!s) return; try { s[b.dataset.vakt](); V.akt = b.dataset.vakt; if (b.dataset.vakt === "speak") setTimeout(() => geste(), 400); } catch {}
+      clearTimeout(V.probeT); V.probeT = setTimeout(() => { V.akt = ""; zustand(); }, 5000); });
+    box.querySelectorAll("[data-vvorl]").forEach(b => b.onclick = async () => { try { const j = await (await jpost("/j/visi", { vorlage: b.dataset.vvorl })).json();
+      if (j.visi) { V.cfg = j.visi; await apply(); designer(); toast("Vorlage geladen"); } } catch { toast("Ging nicht"); } });
+    on("vs-reset", "onclick", async () => { if (!(await jConfirm("Visi ganz zurücksetzen (Aussehen und wo es erscheint)?", { ok: "Zurücksetzen" }))) return;
+      try { const j = await (await jpost("/j/visi", { zuruecksetzen: true })).json(); if (j.visi) { V.cfg = j.visi; await apply(); designer(); } } catch {} });
+  }
+  function speichern() {
+    clearTimeout(V.saveT);
+    V.saveT = setTimeout(() => jpost("/j/visi", { visi: C() }).then(r => r.ok ? toast("Visi gespeichert") : toast("Speichern ging nicht")).catch(() => toast("Speichern ging nicht")), 900);
+  }
+  function zu() { V.offen = false; weg("vor"); }
+
+  { const _sc = setCore; setCore = function (s, t) { _sc(s, t); try { zustand(); } catch {} }; }
+  { const _al = applyLook; applyLook = function () { _al(); if (V.store) store(); }; }
+  setTimeout(cfgLaden, 600);
+  return { fuehle, frage, antwort, arbeit, geste, slots, designer, zu, apply, aktiv, get store() { return V.store; }, get cfg() { return C(); } };
+})();
+{ const _send = send; send = function (t, o) { try { if (t && !(o && o.silent)) VISI.frage(t); } catch {} return _send(t, o); }; }
 try { renderSheet(); } catch {}
 </script>
+<style>
+  /* ================= Visi: Gesicht statt Kreis ================= */
+  .core .visi-host { position: absolute; inset: calc((1 - var(--visi-g, 1)) * 50% - 4%); z-index: 2; pointer-events: none; }
+  .core .visi-host::before { content: ""; position: absolute; inset: 14%; border-radius: 50%; background: radial-gradient(circle, rgba(var(--c), .16) 0%, rgba(var(--c), .05) 55%, transparent 72%); }
+  .visi-cv { position: relative; display: block; width: 100%; height: 100%; touch-action: none; }
+  body.visi-kern .core > svg, body.visi-kern .core > .core-fx, body.visi-kern .core > .core-3d { opacity: 0; transition: opacity .4s; }
+  body.visi-kern.visi-ringe .core > svg { opacity: .45; }
+  body.visi-kern.visi-ringe .core > svg .glow-core, body.visi-kern.visi-ringe .core > svg .label, body.visi-kern.visi-ringe .core > svg .sublabel { display: none; }
+  .sf-k-visi { width: calc(26 * var(--sf-u) * var(--sf-kreis)) !important; height: calc(26 * var(--sf-u) * var(--sf-kreis)) !important; border: none !important; background: none !important;
+    box-shadow: none !important; padding: 0 !important; position: relative; display: flex !important; align-items: center; justify-content: center; }
+  .sf-k-visi .sf-visi-slot { position: absolute; inset: 0; }
+  .sf-k-visi.visi-da i { display: none !important; }
+  #ds-visi .visi-vor-wrap { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; margin: 6px 0 10px; }
+  #ds-visi .visi-vor { width: 200px; height: 200px; flex: 0 0 auto; border-radius: 50%; background: radial-gradient(circle, rgba(var(--acc-rgb, 34, 211, 238), .12), transparent 70%); }
+  #ds-visi .visi-try { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  #ds-visi .visi-try-row, #ds-visi .visi-vorl { display: flex; flex-wrap: wrap; gap: 5px; }
+  #ds-visi .small-btn { white-space: nowrap; }
+  #ds-visi .visi-farben summary { cursor: pointer; margin: 6px 0; }
+  #ds-visi .visi-gf label { display: flex; align-items: center; gap: 6px; }
+  #ds-visi .visi-gf input[type=color] { width: 30px; height: 24px; padding: 0; border: none; background: none; margin-left: 3px; }
+</style>
 <style>
   /* ================= Echo Spot (gleiches Aussehen wie Rabbit R1) ================= */
   #spot-dlg .r1-card { padding: 10px 12px; margin: 8px 0; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: var(--radius, 12px); background: rgba(255,255,255,.03); min-width: 0; }

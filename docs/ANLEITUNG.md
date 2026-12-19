@@ -2441,6 +2441,21 @@ Reiter **Automatik** → Karte **Eigene Automatisierungen** (auch auf devsven.de
 - Text-Automatik braucht den **Message Content Intent**. Neue Rechte (Threads, Nachrichten verwalten, Reaktionen): Bot mit dem Einladungs-Link neu einladen.
 - **Test:** `python tests/discord_regeln_test.py`.
 
+## Visi: Jarvis als Gesicht statt Kreis
+
+Jarvis kann statt des Kreises eine Figur mit Gesicht zeigen ([visi](https://github.com/joshkim456/visi), MIT, fest eingebaut, braucht kein Internet).
+
+1. **Designer** öffnen → Reiter **Visi** (oder Menü **Visi (Gesicht)**).
+2. Bei **Kreis wird zu Visi** wählen: *Auf allen Geräten* oder *Nur auf ausgewählten Geräten* (dann auf jedem Gerät „Auf diesem Gerät“ einschalten).
+3. Aussehen einstellen: Figur, Kopf, Körper, Stacheln, Größe, Farben (Tönung, Farben drehen, eigene Farben je Gefühl). Die Vorschau zeigt alles sofort, die Knöpfe darunter probieren Gefühle aus.
+4. **Echo Spot:** Knopf „Visi aufs Zifferblatt“ (oder im Fenster Echo Spot → Ansicht → Kreis-Stil „Visi“).
+
+Gefühle wählt Visi selbst: aus dem Gespräch (Dank, Fragen, Fehler, Erledigtes …), dem Zustand (Fehler, keine Verbindung), der Tageszeit und einer Laune, die sich langsam verschiebt. Beim Zuhören nickt er, beim Arbeiten wird er zur Kugel, beim Sprechen bewegt er sich mit der Stimme. Mit „Gleiches Gefühl auf allen Geräten“ zeigt der Echo Spot dasselbe Gefühl.
+
+Per Sprache, z. B. „Jarvis, zeig dich überall als Visi“, „Jarvis, werde zur Flamme“, „Jarvis, sei mal begeistert“.
+
+Hinweis: Visi braucht WebGL. Ohne WebGL bleibt auf dem Gerät der Kreis.
+
 ## Fehlersuche
 
 Logs liegen in der Instanz unter `jarvis/data/logs/`.
