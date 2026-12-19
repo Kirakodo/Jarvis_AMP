@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -485,7 +486,7 @@ check('const SPOT = (() => {' in html and 'F("spot", "Echo Spot"' in html and '"
 check('classList.toggle("rund"' in html and "body.rund .dlg" in html, "HUD: runde Ansicht für 480×480")
 check("const SPOTFACE = (() => {" in html and "window.jarvisKey = key" in html and 'data-act="spot-tab"' in html, "HUD: Zifferblatt, Tasten, Reiter Ansicht/Tasten")
 java = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "MainActivity.java").read_text(encoding="utf-8")
-check(("return 18;" in java or "return 19;" in java) and "dispatchKeyEvent" in java and "jarvisKey(" in java and "jarvisAssistKey" in java and "ADJUST_TOGGLE_MUTE" in java,
+check(int((re.search(r"int api\(\) \{ return (\d+);", java) or [0, 0])[1]) >= 18 and "dispatchKeyEvent" in java and "jarvisKey(" in java and "jarvisAssistKey" in java and "ADJUST_TOGGLE_MUTE" in java,
       "App: Tasten ans HUD (api 18), Lautstärke, Assistent-Taste")
 # Alle Echos: Modell erkennen, Anleitung je Modell, ehrliche „geht nicht“-Liste, Werkzeug
 check(h.echo_modell("rook\nEcho Spot\n") == "rook" and h.echo_modell("product: AEOCN") == "cronos" and h.echo_modell("biscuit_puffin") == "biscuit"

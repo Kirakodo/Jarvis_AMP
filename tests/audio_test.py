@@ -4,6 +4,7 @@ Aufruf: python tests/audio_test.py
 """
 import asyncio
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -193,7 +194,7 @@ for frag in ("IPolicyConfig", "SetDefaultEndpoint", "IAudioEndpointVolume", "IAu
     check(frag in ps, "Windows-Helfer enthält " + frag)
 java = (ROOT / "android/app/src/main/java/de/devsven/jarvis/MainActivity.java").read_text(encoding="utf-8")
 ac = (ROOT / "android/app/src/main/java/de/devsven/jarvis/AudioCtl.java").read_text(encoding="utf-8")
-check("return 19;" in java and "audioState()" in java and "setAudio(String json)" in java, "App: api 19 mit audioState/setAudio")
+check(int((re.search(r"int api\(\) \{ return (\d+);", java) or [0, 0])[1]) >= 19 and "audioState()" in java and "setAudio(String json)" in java, "App: api 19 mit audioState/setAudio")
 check("setMicrophoneMute" in ac and "setStreamVolume" in ac and "ADJUST_MUTE" in ac, "App: Lautstärken, stumm, Mikrofon stumm")
 
 print("\nFEHLER: " + str(len(FAIL)) if FAIL else "\nAlles ok")
