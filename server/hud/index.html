@@ -26896,8 +26896,9 @@ const DIAG = (() => {
     }
     if (j.fehler) { S.extra[pid] = { fehler: j.fehler }; toast(j.fehler, "err"); try { sfx("error"); } catch {} render(); return false; }
     if (j.suche) {
-      S.extra[pid] = { laeuft: true, text: "Suche inoffizielle BIOS-Versionen…" }; render();
-      let r; try { r = await (await jpost("/j/diag/suche", { q: j.suche })).json(); } catch (e) { r = { fehler: e.message }; }
+      const bios = String(pid).startsWith("bios") && !j.suche_art;
+      S.extra[pid] = { laeuft: true, text: bios ? "Suche inoffizielle BIOS-Versionen…" : "Suche Lösungen…" }; render();
+      let r; try { r = await (await jpost("/j/diag/suche", { q: j.suche, art: bios ? "bios" : (j.suche_art || "fehler") })).json(); } catch (e) { r = { fehler: e.message }; }
       S.extra[pid] = r.fehler ? { fehler: r.fehler } : { text: r.text, quellen: r.quellen, warnung: r.warnung }; render(); return true;
     }
     if (j.url && dev !== "lokal") { try { window.open(j.url, "_blank", "noopener"); } catch {} }

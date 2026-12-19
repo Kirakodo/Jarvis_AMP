@@ -1632,6 +1632,8 @@ Systemdateien und Virenschutz. Geht unter Windows, Linux, am Raspberry Pi und in
   und das Ergebnis der Windows-Speicherdiagnose. Passend dazu: XMP testweise aus, RAM-Riegel einzeln testen, Treiber-Updates,
   Systemdateien, Laufwerk prüfen. Nach einem Neustart (auch nach einem Bluescreen) macht Jarvis an derselben Stelle weiter;
   das Protokoll steht in `fortsetzen.log` im Diagnose-Ordner.
+  „Absturzdatei auswerten“ zeigt mit dem Microsoft-Debugger, welcher Treiber den Bluescreen ausgelöst hat. Bei 0x9F
+  (Treiber hing beim Energiesparen) lassen sich PCIe- und USB-Energiesparen ausschalten (gesichert, rückgängig).
 - **Jedes Jarvis-Gerät:** Handys, Echo Spot und Rabbit R1 mit der Jarvis-App erscheinen in der Diagnose als eigenes Gerät
   (Bildschirm, Helligkeit, Bildwiederholrate, Abstürze, WLAN, Speicher …). Steckt ein Android-Gerät per USB am PC mit Jarvis,
   prüft Jarvis es auch ohne App über adb, viel tiefer: Grafiktreiber-Fehler im Kernel (Flackern), Spannung, Temperaturen, Protokolle.

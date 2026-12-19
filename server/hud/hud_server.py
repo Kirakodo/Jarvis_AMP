@@ -47797,11 +47797,19 @@ def _diag_log(geraet: str, a: dict, r: dict) -> None:
 async def diag_suche(request: Request):
     """Inoffizielle BIOS-Versionen suchen (nur Links + Warnung, nichts wird eingespielt)."""
     try:
-        q = str((await request.json()).get("q") or "")[:200]
+        body = await request.json()
+        q, art = str(body.get("q") or "")[:200], str(body.get("art") or "bios")
     except Exception:  # noqa: BLE001
-        q = ""
+        q, art = "", "bios"
     if not q:
         return JSONResponse({"fehler": "Suchbegriff fehlt"})
+    if art != "bios":   # Fehler/Bluescreen/Ereignis: Lösungen suchen, nichts mit BIOS-Mods (Sven 19.12.)
+        r = await web_search(f"Ursache und bewährte Lösung für dieses Windows-Problem: {q}",
+                             "Antworte auf Deutsch: 1 Satz Ursache, dann höchstens 5 nummerierte, konkrete Schritte zum Beheben, "
+                             "einfachste zuerst. Keine inoffiziellen BIOS-Versionen. Nenne die Quellen.")
+        if not r:
+            return JSONResponse({"fehler": "Websuche geht gerade nicht (keine KI mit Websuche eingerichtet)."})
+        return JSONResponse({"text": r.get("text", ""), "quellen": (r.get("sources") or [])[:8]})
     r = await web_search(f"Inoffizielle bzw. Community-modifizierte BIOS/UEFI-Versionen für: {q}. Welche Projekte/Foren bieten sie an "
                          f"(z. B. Win-Raid-Forum, GitHub), was ändern sie, und wie vertrauenswürdig sind die Quellen?",
                          "Antworte auf Deutsch in höchstens 6 kurzen Sätzen. Nenne die Quellen. Keine Anleitung zum Einspielen.")

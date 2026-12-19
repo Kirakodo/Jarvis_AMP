@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 7
+VERSION = 8
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -474,6 +474,10 @@ def restore(bid: str) -> dict:
         r = admin_call("bcd_import", {"datei": str(d / "start.bcd")}, 120)
         if not r.get("ok"):
             return {"fehler": r.get("fehler") or r.get("meldung") or "Startkonfiguration ließ sich nicht zurückholen."}
+    elif art == "energie" and dat.get("key"):
+        r = admin_call("energie", {"key": dat["key"], "ac": dat.get("ac", "1"), "dc": dat.get("dc", "1")}, 60)
+        if not r.get("ok"):
+            return {"fehler": r.get("fehler") or r.get("meldung") or "Ließ sich nicht zurückholen."}
     elif art == "kuehl":
         r = admin_call("cool", {"wert": dat.get("wert", "0")}, 60)
         if not r.get("ok"):
@@ -1538,7 +1542,7 @@ def _win_scan(tief: bool) -> dict:
                                  ({"1": "aktiv", "0": "passiv"}.get(kq[0], "") if kq else "")))
     try:
         pts.append(bsod_punkt(_lst(d.get("bsod")), _lst(sbd.get("kp41")), _lst(d.get("dumps")), _lst(d.get("memres")), sbd["board"],
-                              float((_load(MEMTEST_FILE) or {}).get("t") or 0)))
+                              float((_load(MEMTEST_FILE) or {}).get("t") or 0), _load(DUMP_FILE) or {}))
     except Exception as exc:  # noqa: BLE001
         print(f"[diag] Bluescreens: {exc}", flush=True)
     for fn in (lambda: _start_point(sbd, d.get("_boot")), lambda: _shell_point(sbd)):
@@ -4496,7 +4500,7 @@ def _selbst_riegel() -> dict:
         "Der Riegel, bei dem Fehler oder Bluescreens kommen, ist defekt: ersetzen (Garantie prüfen)."], ort="Neben dem Prozessor, die langen Steckplätze")
 
 
-def bsod_punkt(bsods: list, kp41: list, dumps: list, memres: list, brd: str = "", memtest_t: float = 0) -> dict:
+def bsod_punkt(bsods: list, kp41: list, dumps: list, memres: list, brd: str = "", memtest_t: float = 0, analysen: dict | None = None) -> dict:
     """Punkt „Bluescreens“ (reine Funktion, testbar): Stop-Codes erklären, Absturzdateien, Speichertest-Ergebnis, passende Behebungen."""
     ev = []
     for b in bsods or []:
@@ -4538,6 +4542,27 @@ def bsod_punkt(bsods: list, kp41: list, dumps: list, memres: list, brd: str = ""
                 fx.append(F("memtest", "Speichertest beim nächsten Neustart (erneut)", "mittel",
                             "Plant die Windows-Speicherdiagnose erneut. Jarvis wertet das Ergebnis und einen Bluescreen danach automatisch aus.",
                             "Offene Programme werden geschlossen. Gibt es wieder einen Bluescreen, startet der PC einfach neu.", "", admin=True, neustart=True, dauer="15–30 Minuten"))
+        ana = (analysen or {})
+        for x in (dumps or [])[:3]:
+            a_ = ana.get(str(x.get("n")))
+            if a_:
+                det.insert(0, f"Absturzdatei {x.get('n')}: {a_.get('text')}")
+                if a_.get("treiber"):
+                    why.insert(0, f"Ausgelöst hat den Bluescreen: {a_['treiber']}" + (f" ({a_['bild']})" if a_.get("bild") else "") + ".")
+        if dumps:
+            n0 = str(dumps[0].get("n") or "")
+            if n0 not in ana:
+                fx.append(F(f"dump:{n0}", "Absturzdatei auswerten: welcher Treiber war es?", "gering",
+                            f"Wertet {n0} mit dem Microsoft-Debugger (cdb, kostenlos) aus und zeigt den Treiber, der den Bluescreen ausgelöst hat. "
+                            "Fehlt der Debugger, installiert Jarvis „WinDbg“ von Microsoft (winget).",
+                            "Keins (nur lesen). Braucht Internet für die Symbol-Dateien, dauert 1–5 Minuten.", "", admin=True, dauer="1–5 Minuten"))
+        if any(e["c"] == 0x9F for e in ev):
+            fx.append(F("energie:pcie", "PCIe-Energiesparen ausschalten", "gering",
+                        "Stellt „PCI Express › Verbindungszustand-Energieverwaltung“ im aktiven Energieplan auf „Aus“. Bei 0x9F hängt oft eine Karte (Grafik, SSD, WLAN) beim Aufwachen.",
+                        "Der PC braucht im Leerlauf ein paar Watt mehr.", "Die alte Einstellung wird gesichert (Reiter Sicherungen).", admin=True))
+            fx.append(F("energie:usb", "USB-Energiesparen ausschalten", "gering",
+                        "Stellt „USB › Selektives Energiesparen“ auf „Deaktiviert“. Hilft, wenn ein USB-Gerät beim Schlafen/Aufwachen hängt.",
+                        "Der PC braucht im Leerlauf etwas mehr Strom, Laptop-Akku hält etwas kürzer.", "Die alte Einstellung wird gesichert (Reiter Sicherungen).", admin=True))
         if top in ("treiber", "grafik") or "treiber" in arten:
             fx.append(F("treiber", "Treiber-Updates von Windows Update installieren", "mittel", "Sucht und installiert Treiber-Updates (Windows Update, Kategorie Treiber).",
                         "Ein neuer Treiber kann selten neue Probleme bringen. Jarvis legt vorher einen Wiederherstellungspunkt an.", "Wiederherstellungspunkt.", admin=True, dauer="5–20 Minuten"))
@@ -4572,8 +4597,117 @@ def _do_bsod(key: str, pt: dict, fx: dict, opts: dict, raw: dict) -> dict | None
     if fb == "chk":
         return _need(admin_call("chkdsk_scan", {"lw": "C"}))
     if fb == "such":
-        return {"ok": True, "suche": fx.get("suche"), "meldung": "Suche nach Lösungen…"}
+        return {"ok": True, "suche": fx.get("suche"), "suche_art": "fehler", "meldung": "Suche nach Lösungen…"}
+    if fb == "dump":
+        n = fx["id"].split(":", 1)[1]
+        r = _need(admin_call("dump_analyse", {"n": n}, 900))
+        if r.get("ok") and r.get("analyse"):
+            d_ = _load(DUMP_FILE) or {}
+            d_[n] = r["analyse"]
+            _save(DUMP_FILE, d_)
+        return r
+    if fb == "energie":
+        k = fx["id"].split(":", 1)[1]
+        if k not in _ENERGIE:
+            raise RuntimeError("Unbekannte Einstellung.")
+        alt = _energie_lesen(k)
+        r = _need(admin_call("energie", {"key": k, "ac": "0", "dc": "0"}, 60))
+        if r.get("ok"):
+            _backup_new(f"Energieplan vor „{_ENERGIE[k][2]} aus“", "energie", {"key": k, **alt})
+        return r
     return None
+
+
+DUMP_FILE = BASE / "dumps.json"   # {Dateiname: {treiber, bild, code, text}}
+_ENERGIE = {"pcie": ("sub_pciexpress", "ee12f906-d277-404b-b6da-e5fa1a576df5", "PCIe-Energiesparen"),
+            "usb": ("2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226", "USB-Energiesparen")}
+_DRV = [  # Treiber-Datei -> verständlicher Name + Rat
+    (r"^nvlddmkm|^nvhda", "NVIDIA-Grafiktreiber", "Grafiktreiber von nvidia.com neu installieren (Option „Neuinstallation“)."),
+    (r"^atikmdag|^amdkmdag|^amdkmpfd|^atikmpag", "AMD-Grafiktreiber", "Grafiktreiber von amd.com neu installieren."),
+    (r"^igdkmd|^igfx", "Intel-Grafiktreiber", "Intel-Grafiktreiber vom Mainboard-Hersteller oder intel.de aktualisieren."),
+    (r"^iastor|^iaVROC|^iaStorAC", "Intel-Speichertreiber (RST)", "Intel Rapid Storage vom Mainboard-Hersteller aktualisieren."),
+    (r"^stornvme|^storport|^nvme|^samsung|^secnvme", "SSD-/NVMe-Treiber", "SSD-Firmware mit dem Hersteller-Programm (z. B. Samsung Magician) aktualisieren."),
+    (r"^netwtw|^netwbw|^netwlv", "Intel-WLAN-Treiber", "Intel-WLAN-Treiber aktualisieren (Intel Driver & Support Assistant)."),
+    (r"^e1[a-z]\d|^e1d|^e1r|^iansw", "Intel-Netzwerktreiber", "Intel-LAN-Treiber vom Mainboard-Hersteller aktualisieren."),
+    (r"^rt\d+|^rtwlan|^rtkvhd|^rtux", "Realtek-Treiber (Netzwerk/Ton)", "Realtek-Treiber vom Mainboard-Hersteller aktualisieren."),
+    (r"^bth|^ibtusb|^btfilter", "Bluetooth-Treiber", "Bluetooth-Treiber aktualisieren, testweise den Bluetooth-Stick abziehen."),
+    (r"^usbxhci|^usbhub|^ucx01000|^usbport", "USB-Treiber", "Chipsatz-Treiber aktualisieren, USB-Geräte einzeln abziehen und testen."),
+    (r"^pci\.sys$|^acpi\.sys$", "PCI/ACPI (ein Gerät hat beim Energiesparen nicht geantwortet)", "PCIe-Energiesparen aus, Chipsatz-Treiber und BIOS aktualisieren."),
+    (r"^ntoskrnl|^hal\.dll", "Windows-Kern (kein einzelner Treiber erkennbar)", "Oft RAM, Netzteil oder BIOS: Speichertest, XMP aus, BIOS aktualisieren."),
+]
+
+
+def dump_text(out: str) -> dict:
+    """Ausgabe von „cdb -z … -c !analyze -v“ verstehen (reine Funktion, testbar)."""
+    g = lambda k: (re.search(rf"^\s*{k}:\s*(\S[^\r\n]*)", out, re.M) or [None, ""])[1].strip()  # noqa: E731
+    bild = g("IMAGE_NAME") or g("MODULE_NAME")
+    code = g("BUGCHECK_CODE") or g("BUGCHECK_STR")
+    name, rat = "", ""
+    for rx, nm, rt in _DRV:
+        if bild and re.search(rx, bild, re.I):
+            name, rat = nm, rt
+            break
+    if bild and not name:
+        name, rat = f"Treiber {bild}", f"Hersteller von {bild} suchen und diesen Treiber aktualisieren oder das Gerät testweise abziehen/deinstallieren."
+    eimer = g("FAILURE_BUCKET_ID")
+    txt = (f"{name} ({bild}). {rat}" if bild else "Kein einzelner Treiber erkennbar.") + (f" Kennung: {eimer}." if eimer else "")
+    return {"treiber": name, "bild": bild, "code": code, "eimer": eimer, "rat": rat, "text": txt}
+
+
+def _cdb() -> str:
+    pf = [os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), os.environ.get("ProgramFiles", r"C:\Program Files")]
+    for base in pf:
+        c = Path(base) / "Windows Kits/10/Debuggers/x64/cdb.exe"
+        if c.exists():
+            return str(c)
+    for c in sorted(Path(pf[1], "WindowsApps").glob("Microsoft.WinDbg_*_x64__*/amd64/cdb.exe"), reverse=True):
+        return str(c)
+    return ""
+
+
+def _adm_dump_analyse(a):
+    n = str(a.get("n") or "")
+    if not re.fullmatch(r"[\w\-]{1,60}\.dmp", n):
+        return {"ok": False, "meldung": "Ungültiger Dateiname."}
+    f = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Minidump" / n
+    if not f.exists():
+        return {"ok": False, "meldung": f"{n} gibt es nicht mehr."}
+    cdb = _cdb()
+    if not cdb:
+        _run(["winget", "install", "--id", "Microsoft.WinDbg", "-e", "--silent", "--accept-package-agreements", "--accept-source-agreements"], 900)
+        cdb = _cdb()
+    if not cdb:
+        return {"ok": False, "meldung": "Der Microsoft-Debugger ließ sich nicht installieren. Von Hand: Microsoft Store › „WinDbg“, danach erneut auswerten."}
+    sym = Path(os.environ.get("TEMP", r"C:\Windows\Temp")) / "jarvis-symbole"
+    code, out = _run([cdb, "-z", str(f), "-y", f"srv*{sym}*https://msdl.microsoft.com/download/symbols", "-c", "!analyze -v; q"], 900)
+    d = dump_text(out)
+    if not d["bild"] and not d["code"]:
+        return {"ok": False, "meldung": "Die Absturzdatei ließ sich nicht auswerten: " + out[-200:]}
+    return {"ok": True, "analyse": d, "meldung": d["text"]}
+
+
+def _energie_lesen(k: str) -> dict:
+    sub, st, _ = _ENERGIE[k]
+    _, out = _run(["powercfg", "/qh", "scheme_current", sub, st], 20)
+    v = re.findall(r":\s*0x0*([0-9a-f]+)\s*$", out, re.I | re.M)
+    return {"ac": str(int(v[-2], 16)) if len(v) >= 2 else "1", "dc": str(int(v[-1], 16)) if v else "1"}
+
+
+def _adm_energie(a):
+    k = str(a.get("key") or "")
+    if k not in _ENERGIE:
+        return {"ok": False, "meldung": "Unbekannte Einstellung."}
+    ac, dc = str(a.get("ac", "0")), str(a.get("dc", "0"))
+    if not (ac.isdigit() and dc.isdigit() and int(ac) <= 3 and int(dc) <= 3):
+        return {"ok": False, "meldung": "Ungültiger Wert."}
+    sub, st, nm = _ENERGIE[k]
+    code, out = _run(["powercfg", "/setacvalueindex", "scheme_current", sub, st, ac], 30)
+    _run(["powercfg", "/setdcvalueindex", "scheme_current", sub, st, dc], 30)
+    _run(["powercfg", "/setactive", "scheme_current"], 30)
+    return {"ok": code == 0, "meldung": (f"{nm} ist aus." if ac == "0" else f"{nm} wieder wie vorher.") if code == 0 else out[-200:]}
+
+
+ADMIN_OK.update({"dump_analyse": _adm_dump_analyse, "energie": _adm_energie})
 
 
 # ---- Speichertest merken und auswerten (auch wenn danach ein Bluescreen kam)
