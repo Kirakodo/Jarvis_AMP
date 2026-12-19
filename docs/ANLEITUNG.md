@@ -1877,6 +1877,11 @@ ausgeschaltet.
 - Nicht stören: keine Töne und keine Ansagen. Wecker und Timer klingeln trotzdem. Ein laufender Timer steht oben am Rand.
 - Die Uhrzeit des Geräts wird beim Einrichten fest auf Europe/Berlin gestellt.
 
+### Updates am Echo
+
+- Am Echo gibt es keine Android-Updates. Jarvis spielt stattdessen das neueste Image für das Modell auf. Dazu: Echo per USB an den PC, dann im Fenster Echo Spot **Update suchen** tippen, in der Gerätediagnose **Update suchen und einspielen** tippen oder sagen „Aktualisiere den Echo“. Daten und Einstellungen bleiben.
+- Gibt es kein neueres Image, ändert sich nichts und Jarvis sagt es dir. Für Android 11 (LineageOS 18.1) gibt Google seit Februar 2024 keine Sicherheitsupdates mehr heraus, deshalb bleibt der Sicherheitsstand 2024-02-05 stehen.
+
 ### Andere Echos
 
 Im Fenster oben **„Welcher Echo?“** wählen (am Kabel erkennt Jarvis das Modell selbst). Darunter steht für jedes Modell genau,

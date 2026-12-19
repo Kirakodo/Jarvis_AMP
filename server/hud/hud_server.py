@@ -47708,6 +47708,15 @@ _diag_call_raw = diag_call
 
 async def diag_call(geraet: str, args: dict, dev: str = "?", timeout: float = 240) -> dict:  # noqa: F811 - laufende Aufträge als Gedanke verfolgen
     akt = str(args.get("aktion") or "")
+    if akt == "beheben" and str(args.get("fix") or "") == "img" and not IS_PC:
+        # Echo/R1 mit Jarvis: das Update kann das Gerät nicht selbst, der PC spielt das neueste Image per USB auf
+        try:
+            if "r1" in str(geraet).lower():
+                return {"ok": False, "meldung": "Beim Rabbit R1 kann Jarvis noch kein System-Update aufspielen. Echo-Geräte gehen über den PC."}
+            r = await spot_start(dev, "update")
+            return {"ok": True, "meldung": r.get("meldung") or "Update läuft über den PC. Fortschritt im Fenster Echo Spot."}
+        except (ValueError, RuntimeError) as exc:
+            return {"ok": False, "meldung": str(exc)[:300]}
     if akt in ("scan", "beheben", "plan", "weiter") and not IS_PC:
         # Nur kurz warten: läuft es länger, wird sofort ein Gedanke daraus (Fenster zu = läuft weiter).
         # Wer länger auf das Ergebnis warten wollte (z. B. per Sprache), wartet hier weiter.
@@ -66784,7 +66793,7 @@ def _spot_wait(job: dict, want: tuple, timeout: float, fehler: str) -> dict:
     raise RuntimeError(fehler)
 
 
-def _spot_image(job: dict, log, p0: float, p1: float, modell: str = "rook") -> Path:
+def _spot_image(job: dict, log, p0: float, p1: float, modell: str = "rook", nur_info: bool = False):
     """Neuestes LineageOS-18.1-Image für das Echo-Modell (Release „<codename>-…“), Prüfsumme aus dem Release; beim Spot sonst das
     fest hinterlegte."""
     pick = None
@@ -66811,7 +66820,8 @@ def _spot_image(job: dict, log, p0: float, p1: float, modell: str = "rook") -> P
             except Exception:  # noqa: BLE001
                 continue
             if _re.fullmatch(r"[0-9a-f]{64}", sha):
-                pick = {"tag": rel["tag_name"], "url": z["browser_download_url"], "sha256": sha, "groesse": int(z.get("size") or 0)}
+                pick = {"tag": rel["tag_name"], "url": z["browser_download_url"], "sha256": sha, "groesse": int(z.get("size") or 0),
+                        "datum": str(rel.get("published_at") or "")}
                 break
         if pick:
             break
@@ -66820,6 +66830,9 @@ def _spot_image(job: dict, log, p0: float, p1: float, modell: str = "rook") -> P
         raise RuntimeError(f"Für {ECHO_MODELLE.get(modell, {}).get('name', modell)} finde ich gerade kein LineageOS-Image "
                            "(Releases nicht erreichbar). Bitte später nochmal starten.")
     log(f"LineageOS für {ECHO_MODELLE.get(modell, {}).get('kurz', 'den Spot')}: {pick['tag']}")
+    if nur_info:
+        return pick
+    job["image_tag"] = pick["tag"]
     dest = _spot_dir() / "image" / (pick["tag"] + ".zip")
     for old in (dest.parent.glob("*.zip") if dest.parent.is_dir() else []):
         if old != dest:
@@ -66837,12 +66850,12 @@ def _spot_twrp(job: dict, log, p0: float, p1: float) -> dict:
     return st
 
 
-def _spot_lineage(job: dict, log, img: Path, p0: float, p1: float) -> None:
-    """LineageOS aus TWRP aufspielen (Daten neu), Jarvis-Rechner als adb-Schlüssel eintragen, neu starten."""
+def _spot_lineage(job: dict, log, img: Path, p0: float, p1: float, daten_neu: bool = True) -> None:
+    """LineageOS aus TWRP aufspielen (Daten neu, beim Update: Daten bleiben), Jarvis-Rechner als adb-Schlüssel eintragen, neu starten."""
     sh = lambda c, t=120: _r1_sh(c, t)  # noqa: E731
     ver = sh("getprop ro.twrp.version", 20).strip()
     log("TWRP " + (ver or "?"))
-    for c in ("twrp wipe cache", "twrp wipe data"):
+    for c in (("twrp wipe cache", "twrp wipe data") if daten_neu else ("twrp wipe cache",)):
         log(f"· {c}: {sh(c, 300)[-120:]}")
     code, out = _r1_adb("push", str(img), "/sdcard/update.zip", timeout=1800)
     log("adb push: " + out[-160:], p0 + (p1 - p0) * 0.4)
@@ -66861,6 +66874,73 @@ def _spot_lineage(job: dict, log, img: Path, p0: float, p1: float) -> None:
         log("adb-Schlüssel dieses Geräts eingetragen." if r.strip().endswith("OK") else "adb-Schlüssel eintragen ging nicht (Spot fragt einmal).")
     _r1_adb("reboot", timeout=30)
     log("LineageOS ist drauf, der Spot startet neu.", p1)
+
+
+ANDROID11_ENDE = "Für Android 11 (LineageOS 18.1) gibt Google seit Februar 2024 keine Sicherheitsupdates mehr heraus. " \
+    "Das angezeigte Datum (2024-02-05) bleibt deshalb stehen, auch wenn LineageOS einzelne Fehler noch nachreicht. " \
+    "Ein neueres Android gibt es für dieses Gerät nicht."
+
+
+def _spot_img_merken(tag: str, modell: str) -> None:
+    if tag:
+        f = _spot_dir() / "image" / "installiert.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(_json.dumps({"tag": tag, "modell": modell, "datum": time.strftime("%Y-%m-%d %H:%M")}), encoding="utf-8")
+
+
+def _spot_img_installiert() -> str:
+    try:
+        return str(_json.loads((_spot_dir() / "image" / "installiert.json").read_text(encoding="utf-8")).get("tag") or "")
+    except (OSError, ValueError):
+        return ""
+
+
+def _spot_update(job: dict, log, a: dict) -> str:
+    """System-Update für ein Echo mit Jarvis: neuestes LineageOS-Image des Modells über TWRP drüber spielen, Daten bleiben.
+    Gibt es kein neueres Image, sagt Jarvis das ehrlich (Android 11 bekommt seit 02/2024 keine Google-Patches mehr)."""
+    os.environ.pop("ANDROID_SERIAL", None)
+    _r1_step(job, log, "Werkzeuge vorbereiten", 1)
+    _spot_tools(job, log, 1, 6)
+    st = _spot_state()
+    if st["zustand"] not in ("adb", "twrp"):
+        raise RuntimeError("Der Echo ist nicht per USB am PC zu sehen. Micro-USB-Kabel anstecken (Daten-Kabel) und nochmal starten.")
+    if st.get("geraet"):
+        os.environ["ANDROID_SERIAL"] = st["geraet"]
+    m = st.get("modell") or str(a.get("modell") or "") or "rook"
+    x = ECHO_MODELLE.get(m) or ECHO_MODELLE["rook"]
+    _r1_step(job, log, "Neuestes Image suchen", 6)
+    pick = _spot_image(job, log, 6, 8, m, nur_info=True)
+    drauf = _spot_img_installiert()
+    utc = _r1_sh("getprop ro.build.date.utc", 15).strip() if st["zustand"] == "adb" else ""
+    patch = _r1_sh("getprop ro.build.version.security_patch", 15).strip() if st["zustand"] == "adb" else ""
+    neuer = pick["tag"] != drauf if drauf else True
+    if not drauf and utc.isdigit() and pick.get("datum"):
+        try:
+            pub = time.mktime(time.strptime(pick["datum"][:19], "%Y-%m-%dT%H:%M:%S"))
+            neuer = pub > int(utc) + 2 * 86400  # Image auf dem Gerät ist nicht älter als das neueste Release
+        except ValueError:
+            pass
+    if not neuer and not a.get("erzwingen"):
+        _spot_img_merken(pick["tag"], m)
+        return (f"{x['kurz']} ist aktuell: Das neueste Jarvis-Image ({pick['tag']}) ist schon drauf"
+                + (f", Sicherheitsstand {patch}" if patch else "") + ". " + ANDROID11_ENDE)
+    log(f"Neueres Image gefunden: {pick['tag']} (drauf: {drauf or 'älteres'}). Daten und Einstellungen bleiben.")
+    _r1_step(job, log, "Image laden und prüfen", 8)
+    img = _spot_image(job, log, 8, 40, m)
+    _r1_step(job, log, "In TWRP starten", 41, "Kabel und Strom stecken lassen.")
+    if _spot_state()["zustand"] != "twrp":
+        _r1_adb("reboot", "recovery", timeout=30)
+    st2 = _spot_wait(job, ("twrp",), 240, f"{x['kurz']} meldet sich nicht im TWRP. Strom kurz ab, dann nochmal „Update“.")
+    if st2.get("geraet"):
+        os.environ["ANDROID_SERIAL"] = st2["geraet"]
+    job["abbrechbar"] = False
+    _r1_step(job, log, "Update aufspielen", 45, f"Kabel und Strom stecken lassen, bis {x['kurz']} neu startet.")
+    _spot_lineage(job, log, img, 45, 80, daten_neu=False)
+    _spot_img_merken(pick["tag"], m)
+    _r1_step(job, log, "Neustart abwarten", 80)
+    _spot_wait(job, ("adb",), 600, f"{x['kurz']} startet nicht wieder. Strom kurz ab und neu einstecken.")
+    msg = _r1_einrichten(job, log, a, 85, 99, art="spot")
+    return f"Update auf {pick['tag']} ist drauf. " + msg
 
 
 def _spot_flash(job: dict, log, a: dict) -> str:
@@ -66913,6 +66993,7 @@ def _spot_flash(job: dict, log, a: dict) -> str:
     _spot_twrp(job, log, 70, 72)
     _r1_step(job, log, "LineageOS aufspielen", 72, f"Kabel und Strom stecken lassen, bis {x['kurz']} neu startet.")
     _spot_lineage(job, log, img, 72, 84)
+    _spot_img_merken(job.get("image_tag") or "", m)
     job["hinweis"] = ""
     msg = _r1_einrichten(job, log, a, 85, 99, art="spot")
     if bdir:
@@ -66953,6 +67034,8 @@ def _spot_pc_do(action: str, a: dict) -> dict:
                                                                               _r1_einrichten(j, log, a, 10, 99, art="spot"))[1], _spot_pc, "Spot")
     if action == "spot_restore":
         return _r1_job_start("Echo Spot auf Alexa zurücksetzen", lambda j, log: _spot_restore(j, log, a), _spot_pc, "Spot")
+    if action == "spot_update":
+        return _r1_job_start("Echo aktualisieren", lambda j, log: _spot_update(j, log, a), _spot_pc, "Spot")
     if action == "spot_job":
         j = _spot_pc.get("job")
         return {k: v for k, v in j.items()} if j else {"fehler": "Kein Auftrag"}
@@ -67016,13 +67099,13 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
         ssid, passwort = _geraete_wlan(ssid, passwort)
         args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin",
                 "url": up, "fp": _r1_server_fp(up), "modell": modell}
-        action = "spot_flash" if art == "flash" else "spot_einrichten"
+        action = {"flash": "spot_flash", "update": "spot_update"}.get(art, "spot_einrichten")
     r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
     if r.get("fehler"):
         raise RuntimeError(r["fehler"])
     gn = (ECHO_MODELLE.get(args.get("modell") or z.get("modell") or "") or {}).get("kurz") or "Echo Spot"
     titel = {"spot_flash": f"{gn} umflashen", "spot_einrichten": f"Jarvis auf dem {gn} einrichten",
-             "spot_restore": f"{gn} auf Alexa zurücksetzen"}[action]
+             "spot_restore": f"{gn} auf Alexa zurücksetzen", "spot_update": f"{gn} aktualisieren"}[action]
     _spot_srv.update(ziel=z["id"], job={"id": r.get("job"), "titel": titel, "t": time.time(), "seen": time.time(), "prozent": 0,
                                         "fertig": False, "ziel_name": z["name"], "art": action, "geraet_name": gn,
                                         "sicherung": bool(sicherung) if action == "spot_flash" else None})
@@ -67031,6 +67114,9 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
     if action == "spot_restore":
         return {"meldung": f"Ich setze den Echo Spot über {wo} zurück auf Fire OS mit Alexa"
                            + (f" (Sicherung {name})" if name else " (frisch von Amazon)") + ". Ich sage dir jeden Schritt.",
+                "job": r.get("job"), "ziel": z["id"]}
+    if action == "spot_update":
+        return {"meldung": f"Ich suche über {wo} das neueste Image für den {gn} und spiele es auf, wenn es neuer ist (Daten bleiben).",
                 "job": r.get("job"), "ziel": z["id"]}
     if action == "spot_einrichten":
         return {"meldung": f"Ich richte Jarvis auf dem Spot über {wo} ein (App, Startbildschirm, WLAN, Anmeldung).", "job": r.get("job"), "ziel": z["id"]}
@@ -67124,8 +67210,8 @@ async def spot_post(request: Request):
     try:
         if a == "suchen":
             return JSONResponse(await spot_suchen(dev))
-        if a in ("start", "einrichten", "wiederherstellen"):
-            return JSONResponse(await spot_start(dev, {"start": "flash", "einrichten": "setup", "wiederherstellen": "restore"}[a],
+        if a in ("start", "einrichten", "wiederherstellen", "update"):
+            return JSONResponse(await spot_start(dev, {"start": "flash", "einrichten": "setup", "wiederherstellen": "restore", "update": "update"}[a],
                                                  bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
                                                  str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or ""),
                                                  modell=str(d.get("modell") or "")[:20]))
@@ -67164,6 +67250,18 @@ async def _t_spot_umflashen(a, ctx):
 TOOLS["spot_umflashen"]["ask"] = lambda a: (f"den {(ECHO_MODELLE.get(echo_modell(a.get('modell') or '')) or {}).get('kurz') or 'Echo'} zum Jarvis-Gerät umflashen"
                                             + (" OHNE Sicherung" if str(a.get("sicherung") or "ja").lower() in _SPOT_NEIN else " (vorher komplette Sicherung)")
                                             + ". Achtung: Alles auf dem Spot wird gelöscht, Alexa und Garantie sind weg, bei Abbruch mittendrin kann er unbrauchbar werden")
+
+
+@_tool("echo_update", "System-Update für einen Echo mit Jarvis (Spot, Show …, per USB am PC/Knoten): sucht das neueste LineageOS-Image "
+       "für das Modell und spielt es über TWRP auf, Daten und Einstellungen bleiben. Gibt es kein neueres, sagt Jarvis das ehrlich "
+       "(Android 11 bekommt seit 02/2024 keine Google-Patches mehr). „Aktualisiere den Echo“, „Spiel das Sicherheitsupdate auf dem Spot ein“.",
+       {"ziel": ("text", False, "")}, "mittel", group=_SPOTG)
+async def _t_echo_update(a, ctx):
+    try:
+        r = await spot_start((ctx or {}).get("dev", ""), "update", True, str(a.get("ziel") or ""))
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+    return {**r, "_client": {"spot": {"open": True}}}
 
 
 @_tool("echo_anleitung", "Welche Amazon Echos sich zum Jarvis-Gerät umflashen lassen (Spot, Show 5/8, Dot 2/3 …) und welche nicht, und je "

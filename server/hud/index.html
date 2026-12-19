@@ -23440,7 +23440,8 @@ const SPOT = (() => {
           <div class="wn-row"><input type="text" id="spot-ssid" placeholder="WLAN-Name" autocomplete="off"><input type="password" id="spot-pw" placeholder="Passwort" autocomplete="off"></div>
           <p class="hint">Einmal eintragen reicht: Jarvis merkt sich das WLAN (nur auf deinem Server) und nimmt es für alle weiteren Geräte. Leer lassen = gemerktes WLAN bzw. das WLAN des PCs.</p></details>
         <div class="wn-row r1-go"><button class="small-btn go" data-act="spot-start" ${S.busy ? "disabled" : ""}>${E(mod(d, zl).kurz || "Echo Spot")} ${mod(d, zl).weg === "root" ? "entsperren (ohne Jarvis-App)" : "zum Jarvis-Gerät machen"}</button>
-          <button class="small-btn" data-act="spot-setup" title="Spot hat schon LineageOS: nur App, Startbildschirm, WLAN und Anmeldung">Nur Jarvis einrichten</button></div>
+          <button class="small-btn" data-act="spot-setup" title="Spot hat schon LineageOS: nur App, Startbildschirm, WLAN und Anmeldung">Nur Jarvis einrichten</button>
+          <button class="small-btn" data-act="spot-update" title="Neuestes Image für dieses Gerät suchen und per TWRP aufspielen (Daten bleiben)">Update suchen</button></div>
         <p class="hint">Oder sagen: „Mach meinen Echo Spot zum Jarvis-Gerät“.</p>`;
       const bs = zl.flatMap(z => (z.sicherungen || []).map(b => ({ ...b, ziel: z.id, zn: z.name })));
       h += `<h4 class="r1-h">Zurück zu Alexa</h4><ul class="r1-ul">${bs.map(b => `<li><b>${E(b.datum || b.name)}</b> <small>${E(b.gb)} GB · auf ${E(b.zn)}</small>
@@ -23657,6 +23658,7 @@ const SPOT = (() => {
     if (a === "spot-sich") { S.sich = b.checked; return; }
     if (a === "spot-start") return start("start");
     if (a === "spot-setup") return start("einrichten");
+    if (a === "spot-update") return start("update");
     if (a === "spot-cancel") { const r = await post({ aktion: "abbrechen" }); toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return load(false); }
     if (a === "spot-restore") {
       const neu = b.dataset.n === "neu";

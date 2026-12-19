@@ -164,6 +164,14 @@ final class Diagnose {
             Date d = new SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(patch);
             if (d != null) days = (System.currentTimeMillis() - d.getTime()) / 86400000L;
         } catch (Exception ignored) { }
+        boolean geraet = ctx.getSharedPreferences("jarvis_geraet", Context.MODE_PRIVATE).getBoolean("an", false);
+        if (geraet) {  // Echo/R1 mit Jarvis: Android-Updates gibt es dort nicht, Jarvis spielt das neueste Image über den PC auf
+            p.put(pt("upd", "software", "Android-Sicherheitsupdate", days > 90 ? "warn" : "ok", "Android " + Build.VERSION.RELEASE + " · Patch " + patch
+                            + (days >= 0 ? " (vor " + days + " Tagen)" : ""),
+                    "Auf diesem Jarvis-Gerät gibt es keine Android-Updates. Jarvis prüft das neueste Image für dieses Gerät und spielt es über den PC auf (Daten bleiben).",
+                    arr(fx("img", "Update suchen und einspielen (über den PC)", "mittel", "Jarvis sucht das neueste Image für dieses Gerät und spielt es per USB über TWRP auf. Daten und Einstellungen bleiben.",
+                            "Das Gerät startet ein paar Mal neu. Kabel und Strom bis zum Ende stecken lassen.", "Gibt es kein neueres Image, ändert sich nichts."))));
+        } else
         p.put(pt("upd", "software", "Android-Sicherheitsupdate", days > 180 ? "fehler" : days > 90 ? "warn" : "ok", "Android " + Build.VERSION.RELEASE + " · Patch " + patch
                         + (days >= 0 ? " (vor " + days + " Tagen)" : ""), days > 90 ? "Das Sicherheitsupdate ist alt. Nach Updates suchen." : "",
                 arr(fx("sys", "Nach System-Updates suchen", "gering", "Öffnet die Android-Systemupdates.", "Ein Update startet das Handy neu (erst nach deiner Bestätigung dort).", ""))));
@@ -372,6 +380,7 @@ final class Diagnose {
         switch (id) {
             case "storage": open(ctx, new Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)); return ok("Speicher-Einstellungen geöffnet.");
             case "sys": open(ctx, new Intent("android.settings.SYSTEM_UPDATE_SETTINGS")); return ok("System-Updates geöffnet.");
+            case "img": return ok("Das Update spielt Jarvis über den PC auf: Gerät per USB an den PC, dann im Fenster Gerätediagnose „Update suchen und einspielen“.");
             case "overlay": open(ctx, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg)); return ok("Einstellung geöffnet.");
             case "battery": {
                 PowerManager pm = ctx.getSystemService(PowerManager.class);
