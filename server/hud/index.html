@@ -1029,6 +1029,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .devd-list i.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
   .devd-name { display: flex; gap: 8px; align-items: center; }
   .devd-rings { display: flex; gap: 12px; flex-wrap: wrap; margin: 6px 0; }
+  .devd-cmds { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 8px 0 4px; }
+  .devd-cmds .small-btn { white-space: nowrap; }
+  .devd-cmds .small-btn.k { border-color: var(--warn, #ffb44a); }
+  .devd-cmds .small-btn[disabled] { opacity: .5; }
+  .devd-cmds b { font-size: 12px; color: var(--muted); font-weight: 500; margin-right: 2px; }
+  .devd-cmd-msg { font-size: 12px; margin: 2px 0 6px; }
   .devd-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
   .devd-tbl td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
   .devd-tbl td:first-child { color: var(--muted); width: 38%; white-space: nowrap; }
@@ -9993,7 +9999,7 @@ const DEVD = {
     box.innerHTML = `<div class="devd-name"><input type="text" id="devd-newname" maxlength="40" value="${E(d.custom_name || d.own_name || "")}" placeholder="${E(d.name)}" aria-label="Name">
       <button class="small-btn" data-act="devd-rename">Umbenennen</button>${d.id === DEVICE_ID ? "" : d.banned ? `<button class="small-btn" data-act="devd-mod" data-mod="unban">Entsperren</button>`
         : `${d.online ? `<button class="small-btn" data-act="devd-mod" data-mod="kick" title="Abmelden: muss das Passwort neu eingeben">Kick</button>` : ""}<button class="small-btn" data-act="devd-mod" data-mod="ban" title="Sperren, bis du es wieder freigibst">Sperren</button>`}${d.online ? "" : `<button class="small-btn" data-act="devd-forget" title="Aus der Liste entfernen">Vergessen</button>`}</div>
-      ${rings}<table class="devd-tbl">${rows.join("")}</table>`;
+      ${this.cmdsHTML(d)}${rings}<table class="devd-tbl">${rows.join("")}</table>`;
     if (rings) {
       const cpu = s.cpu !== undefined ? s.cpu : s.cpu_freq_percent;
       [["dd-cpu", cpu], ["dd-ram", s.ram_percent], ["dd-disk", s.disk_percent]].forEach(([id, v]) => {
@@ -10001,6 +10007,25 @@ const DEVD = {
       });
       if (s.cpu === undefined) { const l = document.querySelector("#devd-info .ring small"); if (l) l.textContent = "Takt"; }
     }
+  },
+  /* Sven (19.12.): Neustart, Update, beides und ähnliche Befehle direkt am Gerät (nur was dort geht, kommt vom Server) */
+  busy: "", msg: {},
+  cmdsHTML(d) {
+    const bs = d.befehle || [], m = this.msg[d.id];
+    const note = m ? `<div class="devd-cmd-msg" style="color:${m.f ? "var(--bad,#ff5a6a)" : "var(--ok)"}">${escapeHtml(m.t)}</div>` : "";
+    if (!bs.length) return (d.online || d.is_ha ? "" : '<div class="devd-cmd-msg hint">Befehle (Neustart, Update …) gehen, sobald das Gerät online ist.</div>') + note;
+    return `<div class="devd-cmds"><b>Befehle:</b>${bs.map(b => `<button class="small-btn${b.kritisch ? " k" : ""}" data-act="devd-cmd" data-cmd="${escapeHtml(b.id)}" title="${escapeHtml(b.hint)}"${this.busy === d.id + ":" + b.id ? " disabled" : ""}>${escapeHtml(b.n)}</button>`).join("")}</div>${note}`;
+  },
+  async cmd(id) {
+    const d = this.list.find(x => x.id === this.sel); if (!d) return;
+    const b = (d.befehle || []).find(x => x.id === id); if (!b) return;
+    if (b.kritisch && !(await jConfirm(`${d.name}: ${b.n}?\n\n${b.hint}`, { ok: b.n, danger: true }))) return;
+    this.busy = d.id + ":" + id; this.msg[d.id] = { t: `${b.n} …` }; this.show();
+    let j; try { j = await (await jpost("/j/geraet-befehl", { geraet: d.id, befehl: id })).json(); } catch (e) { j = { fehler: "Server nicht erreichbar" }; }
+    this.busy = "";
+    const t = j.fehler || j.meldung || `${b.n}: erledigt`;
+    this.msg[d.id] = { t, f: !!j.fehler }; toast(t);
+    this.show();
   },
   async rename() {
     const name = $("#devd-newname").value.trim().slice(0, 40);
@@ -10029,12 +10054,46 @@ document.addEventListener("click", e => {
   else if (a === "devd-rename") DEVD.rename();
   else if (a === "devd-forget") DEVD.forget();
   else if (a === "devd-mod") DEVD.mod(b.dataset.mod);
+  else if (a === "devd-cmd") DEVD.cmd(b.dataset.cmd);
   else if (a === "dev-sel") selectSysDevice(b.dataset.id);
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !$("#devd").hidden) DEVD.open(false);
   if (e.key === "Enter" && e.target.id === "devd-newname") DEVD.rename();
 });
+
+/* Befehl aus dem Geräte-Fenster an DIESES Gerät (Handy-App, Browser). PC/Knoten erledigen es im HUD-Server (_pc_do). */
+const DEVCMD = {
+  app(min) { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= min); } catch { return false; } },
+  run(b) {
+    if (b === "neu_laden") return { ok: true, meldung: "Jarvis wird dort neu geladen.", _reload: true };
+    if (b === "app_update") {
+      if (!this.app(9)) return { fehler: "Die App ist zu alt für Fern-Updates. Einmal am Gerät aktualisieren." };
+      try { if (typeof APPUPD !== "undefined") APPUPD.voice("go"); } catch (e) { return { fehler: "App-Update: " + e.message }; }
+      return { ok: true, meldung: "App-Update läuft dort (Android fragt einmal „Aktualisieren“, falls nötig)." };
+    }
+    if (b === "app_neustart") {
+      if (!this.app(21) || !JarvisApp.restartApp) return { fehler: "Die App ist zu alt dafür. Erst „App aktualisieren“." };
+      setTimeout(() => { try { JarvisApp.restartApp(); } catch {} }, 900);
+      return { ok: true, meldung: "Die App startet dort neu." };
+    }
+    if (b === "neustart") {
+      if (!this.app(21) || !JarvisApp.reboot) return { fehler: "Die App ist zu alt dafür. Erst „App aktualisieren“." };
+      try { const r = JSON.parse(JarvisApp.reboot() || "{}"); return r.fehler ? r : { ok: true, meldung: r.meldung || "Das Gerät startet neu." }; }
+      catch (e) { return { fehler: "Neustart: " + e.message }; }
+    }
+    return { fehler: "Das geht auf diesem Gerät nicht." };
+  },
+  async call(d) {
+    if (!d || d.target !== DEVICE_ID || d.action !== "geraet_befehl" || MODE === "pc") return;
+    try { const c = await (await jpost("/j/pc/claim", { id: d.id })).json(); if (!c.ok) return; } catch { return; }
+    let r; try { r = this.run((d.args || {}).befehl); } catch (e) { r = { fehler: e.message }; }
+    const reload = r._reload; delete r._reload;
+    try { await jpost("/j/pc/result", { id: d.id, result: r }); } catch {}
+    if (reload) setTimeout(() => location.reload(), 800);
+  },
+};
+{ const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "pc-call") DEVCMD.call(e.data); }; }
 
 /* ================= Termine (iCal) ================= */
 let calEvents = [];
@@ -25611,8 +25670,8 @@ const APPUPD = (() => {
   async function check(force) {
     if (!window.JarvisApp || !JarvisApp.version) return;
     let have = ""; try { have = JarvisApp.version(); } catch {}
-    /* Eigene App je Gerät (Handy, Echo Spot, R1): ältere Apps ohne geraet() -> runder Bildschirm = Spot, sonst Handy */
-    let ger = ""; try { ger = JarvisApp.geraet ? JarvisApp.geraet() : (localStorage.getItem("jarvis.rund") === "1" ? "spot" : ""); } catch {}
+    /* Eigene App je Gerät (Handy, Echo Spot, R1): ältere Apps ohne geraetArt() -> runder Bildschirm = Spot, sonst Handy */
+    let ger = ""; try { ger = JarvisApp.geraetArt ? JarvisApp.geraetArt() : (localStorage.getItem("jarvis.rund") === "1" ? "spot" : ""); } catch {}
     try { info = await (await fetch(`/j/app/latest?have=${encodeURIComponent(have)}&geraet=${encodeURIComponent(ger)}${force ? "&force=1" : ""}`, { cache: "no-store" })).json(); } catch { return; }
     const box = $("#app-upd"), on = !!(info && info.available);
     $("#app-upd-t").textContent = on ? `App-Update ${info.version} verfügbar` : "";

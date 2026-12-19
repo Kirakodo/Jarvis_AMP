@@ -898,7 +898,7 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 20; }
+        @JavascriptInterface public int api() { return 21; }
         /** api 20: läuft die App als Jarvis-Gerät (Spot/R1)? Dann kein „Was ist neu“, eigene Lautstärke-Anzeige. */
         @JavascriptInterface public boolean geraet() { return MainActivity.this.geraet(); }
         /** api 20: Bildschirm-Helligkeit 0,05…1 (nur dieses Fenster, Jarvis ist auf dem Gerät ja immer vorne). */
@@ -906,6 +906,10 @@ public class MainActivity extends Activity {
             ui.post(() -> { android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
                 lp.screenBrightness = Math.max(0.05f, Math.min(1f, v)); getWindow().setAttributes(lp); });
         }
+
+        /** api 21: Befehle aus dem Geräte-Fenster: Gerät neu starten (nur mit Root) und App neu starten. */
+        @JavascriptInterface public String reboot() { return DeviceInfo.reboot(); }
+        @JavascriptInterface public void restartApp() { ui.post(MainActivity.this::recreate); }
 
         /** api 19: Ton fürs Fenster „Audio“ (Lautstärken je Art, stumm, Mikrofon stumm, Ein-/Ausgänge). */
         @JavascriptInterface public String audioState() { return AudioCtl.state(MainActivity.this); }
@@ -981,8 +985,8 @@ public class MainActivity extends Activity {
         /** api 8: Android-Einstellungen der Jarvis-Benachrichtigungen (Ton, Vibration je Art). */
         @JavascriptInterface public void openNotifySettings() { ui.post(MainActivity.this::openNotifySettings); }
         @JavascriptInterface public String version() { return BuildConfigLite.version(MainActivity.this); }
-        /** Welche App-Variante: handy, spot oder r1 (für das passende Update). */
-        @JavascriptInterface public String geraet() { return Geraet.art(MainActivity.this); }
+        /** Welche App-Variante: handy, spot oder r1 (für das passende Update). Eigener Name: geraet() (boolean) gibt es schon. */
+        @JavascriptInterface public String geraetArt() { return Geraet.art(MainActivity.this); }
         /** api 9: App-Update direkt in der App laden und installieren (ohne Browser/Downloads). */
         @JavascriptInterface public void installUpdate(String url, String version) { Updater.start(MainActivity.this, url, version, false); }
         @JavascriptInterface public String updateState() { return Updater.stateJson(MainActivity.this); }

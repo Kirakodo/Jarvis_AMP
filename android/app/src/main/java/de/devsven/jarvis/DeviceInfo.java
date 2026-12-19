@@ -82,7 +82,34 @@ final class DeviceInfo {
             }
             o.put("uptime_s", SystemClock.elapsedRealtime() / 1000);
             o.put("app_version", BuildConfigLite.version(ctx));
+            o.put("app_api", 21);          // Geräte-Fenster: welche Befehle die App kann
+            o.put("root", hasRoot());      // Neustart des ganzen Geräts geht nur mit Root (z. B. umgeflashter Echo Spot)
         } catch (Exception ignored) { }
+        return o.toString();
+    }
+
+    private static final String[] SU = {"/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su", "/system_ext/bin/su",
+            "/debug_ramdisk/su", "/data/adb/ksu/bin/su", "/data/adb/ap/bin/su"};
+
+    static boolean hasRoot() {
+        for (String p : SU) { if (new java.io.File(p).exists()) return true; }
+        return false;
+    }
+
+    /** Ganzes Gerät neu starten. Apps dürfen das nur mit Root (su); sonst ehrliche Meldung. */
+    static String reboot() {
+        JSONObject o = new JSONObject();
+        try {
+            if (!hasRoot()) { o.put("fehler", "Neustart geht hier nur mit Root. Ohne Root bitte am Gerät neu starten."); return o.toString(); }
+            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "reboot"});
+            if (p.waitFor(4, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() != 0) {
+                o.put("fehler", "Root hat den Neustart abgelehnt (Root-Freigabe für Jarvis erteilen).");
+            } else {
+                o.put("meldung", "Das Gerät startet neu.");
+            }
+        } catch (Exception e) {
+            try { o.put("fehler", "Neustart ging nicht: " + e.getMessage()); } catch (Exception ignored) { }
+        }
         return o.toString();
     }
 }
