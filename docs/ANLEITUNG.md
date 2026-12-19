@@ -1863,6 +1863,17 @@ ausgeschaltet.
 - Echo-Images bringen eine fremde Kiosk-App als Geräte-Besitzer mit. Jarvis entfernt sie beim Einrichten (braucht root), Jarvis ist dann das System.
 - Muss doch etwas am Gerät eingegeben werden: Die Einrichtung läuft im Vollbild, auf runden Bildschirmen im Kreis-Layout, mit eigener Jarvis-Tastatur (nur Ziffern, Punkt, Doppelpunkt; beim Fingerabdruck 0–9 und A–F). „ABC“ holt für eigene Domains die normale Tastatur.
 
+### Bedienung wie Alexa (Echo-Modus)
+
+- Von Android ist nichts zu sehen: keine Leisten, kein Android-Lautstärkeregler, kein „Was ist neu“.
+- Lichtring am Rand: Cyan = Jarvis hört zu, denkt oder spricht. Rot = Mikrofon aus. Gelb = neue Meldung (antippen löscht sie).
+- Lautstärke: Die Tasten zeigen den Pegel als weißen Ring und eine Zahl von 0 bis 10.
+- Von oben wischen öffnet das Schnellmenü: Startseite, Nicht stören, Mikrofon, Nachtuhr, Sprechen, Einstellungen, Helligkeit und Lautstärke.
+- Vom linken Rand wischen = zurück.
+- Mute-Taste kurz = Mikrofon aus/an (wie bei Alexa), doppelt = Schnellmenü. Lässt sich unter Echo Spot → Tasten ändern.
+- Nicht stören: keine Töne und keine Ansagen. Wecker und Timer klingeln trotzdem. Ein laufender Timer steht oben am Rand.
+- Die Uhrzeit des Geräts wird beim Einrichten fest auf Europe/Berlin gestellt.
+
 ### Andere Echos
 
 Im Fenster oben **„Welcher Echo?“** wählen (am Kabel erkennt Jarvis das Modell selbst). Darunter steht für jedes Modell genau,
