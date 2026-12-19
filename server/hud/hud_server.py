@@ -65707,7 +65707,9 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
         "settings put global device_provisioned 1", "settings put secure user_setup_complete 1",
         "settings put system screen_off_timeout 300000", "settings put global stay_on_while_plugged_in 7",
         "settings put global power_button_long_press 5", "settings put system system_locales de-DE",
-        "settings put global auto_time_zone 1", "cmd wifi set-wifi-enabled enabled",
+        # Zeitzone fest (ohne SIM/Standort bleibt „automatisch“ auf UTC, Uhr ging 1 h nach). IAlarmManager.setTimeZone = 3, geht ohne root
+        "settings put global auto_time_zone 0", "service call alarm 3 s16 " + _r1_q(a.get("zeitzone") or "Europe/Berlin"),
+        "cmd wifi set-wifi-enabled enabled",
         "pm disable-user --user 0 com.google.android.setupwizard", "pm disable-user --user 0 com.android.provision",
     ]
     if root:
@@ -65767,7 +65769,7 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
         _r1_sh(f"am force-stop {R1_PKG}", 15)
     path = f"/login?einmal={a['einmal']}" if a.get("einmal") and (verbunden or ohne_root) else ("/?rund=1" if spot else "/?r1=1")
     extra = f" --es einrichten_url {_r1_q(url)}" + (f" --es einrichten_fp {_r1_q(fp)}" if fp else "") if ohne_root else ""
-    log("Start: " + _r1_sh(f"am start -n {R1_PKG}/.MainActivity --es path {_r1_q(path)}{extra}", 20)[-120:])
+    log("Start: " + _r1_sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true --es path {_r1_q(path)}{extra}", 20)[-120:])
     if ohne_root:  # Prüfen statt hoffen: steht danach noch die Einrichtung vorne, hat die App die Adresse nicht übernommen
         time.sleep(4)
         vorne = _r1_sh("dumpsys activity activities | grep -i -E 'mResumedActivity|topResumedActivity' | head -2", 15)
@@ -67273,9 +67275,10 @@ SPOT_TASTEN = {"laut_kurz": "Lauter kurz", "laut_lang": "Lauter lang", "laut_dop
                "leise_kurz": "Leiser kurz", "leise_lang": "Leiser lang", "leise_doppelt": "Leiser doppelt",
                "mute_kurz": "Mute kurz", "mute_lang": "Mute lang", "mute_doppelt": "Mute doppelt"}
 SPOT_TASTEN_STD = {"laut_kurz": "lauter", "laut_lang": "sprechen", "laut_doppelt": "ansicht", "leise_kurz": "leiser",
-                   "leise_lang": "stumm", "leise_doppelt": "termine", "mute_kurz": "stumm", "mute_lang": "sprechen", "mute_doppelt": "nichts"}
+                   "leise_lang": "stumm", "leise_doppelt": "termine", "mute_kurz": "mikro", "mute_lang": "sprechen", "mute_doppelt": "schnell"}
 SPOT_AKTIONEN = {"lauter": "Lauter", "leiser": "Leiser", "stumm": "Ton aus/an", "sprechen": "Mit Jarvis sprechen", "ansicht": "Uhr ↔ Jarvis wechseln", "seite": "Nächste Seite (Zifferblatt)", "nacht": "Nachtmodus an/aus (1 Std.)",
                  "chat": "Chat zeigen", "termine": "Termine vorlesen", "wetter": "Wetter sagen", "nichts": "Nichts",
+                 "mikro": "Mikrofon aus/an (roter Ring, wie Alexa)", "nicht_stoeren": "Nicht stören an/aus", "schnell": "Schnellmenü (wie von oben wischen)",
                  "befehl": "Eigener Befehl an Jarvis"}
 _SPOT_ZEIT = _re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
 _SPOT_JA = ("1", "ja", "an", "true", "ein", "on", "zeigen", "anzeigen", "yes")

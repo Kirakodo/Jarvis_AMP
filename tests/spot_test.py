@@ -471,6 +471,7 @@ async def server():
 asyncio.run(server())
 html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
 src = (ROOT / "server" / "hud" / "hud_server.py").read_text(encoding="utf-8")
+java = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "MainActivity.java").read_text(encoding="utf-8")
 setup = (ROOT / "android/app/src/main/assets/setup/index.html").read_text(encoding="utf-8")
 setup_java = (ROOT / "android/app/src/main/java/de/devsven/jarvis/SetupActivity.java").read_text(encoding="utf-8")
 check('inputmode="none" readonly' in setup and "const KB = {" in setup and '"ABC"' in setup and "fmtHex" in setup, "Einrichtung: eigene Jarvis-Tastatur (nur erlaubte Zeichen)")
@@ -481,11 +482,16 @@ check(h._geraete_wlan("Heim", "geheim123") == ("Heim", "geheim123") and h._gerae
 check(h._geraete_wlan("Heim", "") == ("Heim", "geheim123") and h._geraete_wlan_name() == "Heim", "gleicher Name ohne Passwort nimmt das gemerkte")
 check("Server-Adresse vom PC übernommen" in src and "PREFS_UPSTREAM.rstrip" in src, "Server-Adresse kommt vom PC, wenn der Server sie nicht kennt")
 check("--es einrichten_url" in src and "SetupActivity" in src, "ohne root: Adresse per Start-Extra, danach geprüft")
+check("const ECHO = (() => {" in html and "window.jarvisVol = vol" in html and "echo-q" in html, "Echo-Modus: Lichtring, Lautstärke-Ring, Schnellmenü")
+check("ECHO.dnd()" in html and 'classList.contains("r1face") || (typeof ECHO' in html, "Nicht stören dämpft Ansagen, kein „Was ist neu“ auf Echo/R1")
+check(h.SPOT_TASTEN_STD["mute_kurz"] == "mikro" and {"mikro", "nicht_stoeren", "schnell"} <= set(h.SPOT_AKTIONEN), "Mute-Taste = Mikrofon aus wie bei Alexa")
+check("boolean geraet()" in java and "volumeStill(" in java and "brightness(float v)" in java and "fullscreen && !geraet()" in java, "App: Jarvis-Gerät ohne Android-Leisten/-Regler")
+check("service call alarm 3 s16" in src and "auto_time_zone 0" in src and "--ez geraet true" in src, "Zeitzone ohne root fest, App startet als Jarvis-Gerät")
 check('const SPOT = (() => {' in html and 'F("spot", "Echo Spot"' in html and '"spot", "ruview"' in html, "HUD: Fenster Echo Spot, Gruppe Geräte")
 check('classList.toggle("rund"' in html and "body.rund .dlg" in html, "HUD: runde Ansicht für 480×480")
 check("const SPOTFACE = (() => {" in html and "window.jarvisKey = key" in html and 'data-act="spot-tab"' in html, "HUD: Zifferblatt, Tasten, Reiter Ansicht/Tasten")
 java = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "MainActivity.java").read_text(encoding="utf-8")
-check(("return 18;" in java or "return 19;" in java) and "dispatchKeyEvent" in java and "jarvisKey(" in java and "jarvisAssistKey" in java and "ADJUST_TOGGLE_MUTE" in java,
+check(("return 18;" in java or "return 19;" in java or "return 20;" in java) and "dispatchKeyEvent" in java and "jarvisKey(" in java and "jarvisAssistKey" in java and "ADJUST_TOGGLE_MUTE" in java,
       "App: Tasten ans HUD (api 18), Lautstärke, Assistent-Taste")
 # Alle Echos: Modell erkennen, Anleitung je Modell, ehrliche „geht nicht“-Liste, Werkzeug
 check(h.echo_modell("rook\nEcho Spot\n") == "rook" and h.echo_modell("product: AEOCN") == "cronos" and h.echo_modell("biscuit_puffin") == "biscuit"
