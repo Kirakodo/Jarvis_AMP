@@ -1612,6 +1612,12 @@ Systemdateien und Virenschutz. Geht unter Windows, Linux, am Raspberry Pi und in
   Grafiktreiber und Explorer, Zusatzprogramme (Fences, StartAllBack …), „automatisch anordnen“ und Skalierung.
   **Anordnung jetzt sichern** merkt sich Symbole und Taskleiste, **Gesicherte Anordnung zurückholen** stellt sie wieder her
   (auch per Sprache: „Behebe Taskleiste, Anordnung zurückholen“).
+- **Angeschlossene Geräte:** Jedes Gerät am PC (USB, Bluetooth, Drucker, Audio, Kamera, Bildschirm, Maus, Tastatur, Controller,
+  Sticks, Handys, COM-Ports/ESP …) lässt sich einzeln **untersuchen**: Zustand und Fehlercode, Treiber, wie oft es sich getrennt hat,
+  Fehler der letzten 30 Tage, Energiesparen, Datenschutz-Sperren (Kamera/Mikrofon), Druckwarteschlange, Bluetooth-Dienst.
+  Danach gibt es passende Aktionen: Gerät neu starten, Energiesparen aus, Treiber neu installieren, Treiber suchen,
+  Druckwarteschlange leeren, Bluetooth-/Audiodienst neu starten. Per Sprache: „Was ist mit meinem Drucker los?“,
+  „Warum geht mein Headset nicht?“, „Diagnostiziere die angeschlossenen Geräte“.
 
 ## Fernsteuerung (wie TeamViewer)
 

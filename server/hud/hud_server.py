@@ -47766,6 +47766,35 @@ async def _t_diagnose_admin(a, ctx):
     return {"meldung": r.get("meldung") or "Erledigt."}
 
 
+@_tool("diagnose_geraet", "Ein angeschlossenes Gerät am PC/Server untersuchen, was los ist (USB, Bluetooth, Drucker, Audio, Kamera, Monitor, Maus, "
+                         "Tastatur, Controller, Stick, Handy, COM-Port/ESP …): Zustand, Treiber, Trennungen, Fehler, Energiesparen, danach Aktionen in der Diagnose. "
+                         "name = Gerät in Worten (z. B. 'Drucker', 'Logitech Maus', 'Headset'), leer = Liste aller angeschlossenen Geräte.",
+       {"name": ("text", False, ""), "geraet": ("text", False, "PC/Server, leer = dieses Gerät")}, "lesen", group=_DIAGG)
+async def _t_diagnose_geraet(a, ctx):
+    g = a.get("_g") or _diag_target(a.get("geraet") or "", ctx.get("dev", "?"))
+    name = str(a.get("name") or "").strip()
+    if not name:
+        r = await diag_call(g, {"aktion": "geraete"}, ctx.get("dev", "?"), timeout=90)
+        if r.get("fehler"):
+            raise ValueError(r["fehler"])
+        gl = r.get("geraete") or []
+        return {"meldung": (f"{len(gl)} Geräte angeschlossen: " + ", ".join(f"{x['name']} ({x['art']})" for x in gl[:25])
+                            + (". Mit Problem: " + ", ".join(x["name"] for x in gl if x.get("problem")) if any(x.get("problem") for x in gl) else ""))
+                if gl else "Ich finde keine angeschlossenen Geräte."}
+    r = await diag_call(g, {"aktion": "geraet", "name": name, "warten": 75}, ctx.get("dev", "?"), timeout=120)
+    if r.get("fehler"):
+        raise ValueError(r["fehler"])
+    if r.get("laeuft"):
+        return {"meldung": f"Ich untersuche „{name}“ im Hintergrund und sage Bescheid, wenn ich fertig bin."}
+    akt = r.get("aktionen") or []
+    return {"meldung": (r.get("meldung") or "Untersucht.") + (" Ich kann: " + ", ".join(akt[:5]) + ". Sag z. B. „Behebe angeschlossene Geräte, " + akt[0] + "“." if akt and r.get("zustand") != "ok" else "")}
+
+
+_R_DIAG_DEV = _re.compile(r"\b(?:was ist (?:los )?mit|was hat|warum (?:geht|funktioniert|erkennt)\w*|untersuch\w*|diagnos\w*|prüf\w*|check\w*)\b.*?"
+                          r"\b(?:meine[mnrs]?|de[mnrs]|die|das|mein)\s+((?:\w+\s+){0,2}?(?:drucker|maus|tastatur|headset|kopfhörer|kamera|webcam|monitor|bildschirm|controller|gamepad|"
+                          r"usb[- ]?stick|stick|festplatte|mikrofon|lautsprecher|bluetooth\w*|dock\w*|hub|scanner|handy|esp\w*|com[- ]?port|soundkarte|"
+                          r"audio\w*|(?<=angeschlossenen )gerät\w*|(?<=angeschlossene )gerät\w*|wlan[- ]?stick|netzwerkkarte|fernbedienung|tablet|pad|uhr))\b", _re.I)
+
 TOOLS["diagnose_beheben"]["ask"] = _diag_ask
 TOOLS["diagnose_sicher"]["ask"] = _diag_safe_ask
 TOOLS["diagnose_weiter"]["ask"] = lambda a: "den angefangenen Reparatur-Plan der Gerätediagnose fortsetzen (kann einen Neustart auslösen)"
@@ -47814,6 +47843,13 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Gerätediagnose pe
             g = _diag_target(m.group(2) or "", dev)
             args = {"punkt": m.group(1), "_g": g, "endgueltig": "ja" if "endgültig" in low else ""}
             return await _tool_say(dev, "diagnose_beheben", args, "{meldung}")
+        dm = _R_DIAG_DEV.search(t) if len(t) < 160 and not app_here else None
+        if dm and not _re.search(r"\b(?:diagnose|tiefenscan)\b", low) or (dm and _re.search(r"\bangeschlossen", low)):
+            sm = _re.search(r"\b(?:auf|am|beim)\s+(?:dem\s+|meinem\s+)?(pc|server|rechner|laptop)\b", low)
+            nm = _re.sub(r"\b(?:angeschlossene[nsm]?|alle)\b", "", dm.group(1), flags=_re.I).strip()
+            if _re.fullmatch(r"geräte?\w*", nm, _re.I):
+                nm = ""
+            return await _tool_say(dev, "diagnose_geraet", {"name": nm, "_g": _diag_target(sm.group(1) if sm else "", dev)}, "{meldung}")
         if len(t) < 200 and _R_DIAG.search(low):
             tm = _re.search(r"\b(server|pi|raspberry|linux|handy|telefon|tablet|laptop|rechner|computer|pc)\b", low)
             tief = bool(_re.search(r"\btief|gründlich|komplett|bios|firmware", low))

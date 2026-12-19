@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 4
+VERSION = 5
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -801,6 +801,8 @@ ADMIN_OK = {
     "reboot": _adm_reboot, "boot_info": lambda a: _adm_boot_info(a), "bcd_export": lambda a: _adm_bcd_export(a),
     "bcd_import": lambda a: _adm_bcd_import(a), "boot_first": lambda a: _adm_boot_first(a), "bcdboot": lambda a: _adm_bcdboot(a),
     "fast_off": lambda a: _adm_fast_off(a), "re_on": lambda a: _adm_re_on(a), "zeit": lambda a: _adm_zeit(a),
+    "dev_reinstall": lambda a: _adm_dev_reinstall(a), "dev_power": lambda a: _adm_dev_power(a), "dev_scan": lambda a: _adm_dev_scan(a),
+    "svc_restart": lambda a: _adm_svc_restart(a),
 }
 
 
@@ -2052,6 +2054,9 @@ def _do_fix(pt: dict, fx: dict, opts: dict, raw: dict) -> dict:
     more = _do_more(key, pt, fx, opts, raw, end)
     if more is not None:
         return more
+    more = _do_geraete(key, pt, fx, opts, raw)
+    if more is not None:
+        return more
     if IS_WIN:
         more = _do_start_shell(key, pt, fx, opts, raw)
         if more is not None:
@@ -2286,7 +2291,7 @@ def _do_fix_lx(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) -
 
 
 # ====================================================================== Mehr Aktionen: zu jedem Problem etwas, das Jarvis selbst tun kann
-_MULTI = ("space", "ev", "sfc", "ram", "temp", "bat", "av", "os", "upd", "sb", "start", "shell")
+_MULTI = ("space", "ev", "sfc", "ram", "temp", "bat", "av", "os", "upd", "sb", "start", "shell", "geraete")
 _CACHE_DIRS = {".cache", ".npm", ".nuget", ".gradle", ".m2", ".yarn", ".pnpm-store", ".cargo", ".rustup", ".conda", ".p2", ".vscode-server",
                "npm-cache", "pip", "cache", "caches", "temp", "tmp", "crashdumps", "code cache", "gpucache"}
 # Bekannte Windows-Ordner, die sich sauber auf ein anderes Laufwerk umziehen lassen (Wert in „User Shell Folders“)
@@ -3206,11 +3211,401 @@ def _do_start_shell(key: str, pt: dict, fx: dict, opts: dict, raw: dict) -> dict
     return None
 
 
+# ====================================================================== Angeschlossene Geräte (Sven 19.12.)
+# „Angeschlossene Geräte jeglicher Art diagnostizieren, was los ist“: USB, Bluetooth, Drucker, Audio, Kamera, Monitor,
+# Tastatur/Maus, Controller, Sticks/Platten, Handys, COM-Ports (ESP) … Liste im Punkt „geraete“, je Gerät „untersuchen“
+# (nur lesen) und danach passende Aktionen. Per Sprache: „Was ist mit meinem Drucker los?“ (handle aktion=geraet).
+_DEV_KLASSEN = ("Bluetooth", "Printer", "Camera", "Image", "Monitor", "AudioEndpoint", "Media", "Keyboard", "Mouse", "DiskDrive", "WPD",
+                "Ports", "Net", "XnaComposite", "XboxComposite", "Biometric", "SmartCardReader", "USBDevice", "HIDClass", "USB", "SoftwareDevice",
+                "Sensor", "Modem", "Volume", "CDROM", "Battery", "Extension")
+_DEV_ART = {"Bluetooth": "Bluetooth", "Printer": "Drucker", "Camera": "Kamera", "Image": "Kamera/Scanner", "Monitor": "Bildschirm",
+            "AudioEndpoint": "Audio", "Media": "Audio", "Keyboard": "Tastatur", "Mouse": "Maus", "DiskDrive": "Laufwerk", "WPD": "Handy/Speicher",
+            "Ports": "COM-Port", "Net": "Netzwerk", "XnaComposite": "Controller", "XboxComposite": "Controller", "Biometric": "Fingerabdruck",
+            "SmartCardReader": "Kartenleser", "USBDevice": "USB-Gerät", "HIDClass": "Eingabegerät", "USB": "USB-Gerät", "Sensor": "Sensor",
+            "Modem": "Modem", "CDROM": "Laufwerk"}
+# Innere/abstrakte Einträge, die kein „angeschlossenes Gerät“ sind
+_DEV_SKIP = re.compile(r"root ?hub|stammhub|host ?controller|hostcontroller|generic (usb )?hub|usb-hub \(generisch\)|^usb-verbundgerät$|composite device|"
+                       r"enumerator|enumerat|microsoft bluetooth (le )?enumerator|bluetooth device \(rfcomm|bluetooth device \(personal|"
+                       r"wan miniport|wi-?fi direct|microsoft kernel debug|teredo|isatap|6to4|virtual|virtuell|hyper-v|loopback|"
+                       r"hid-konforme[s]? (system|consumer|herstellerdefiniert|vendor)|hid-compliant (system|consumer|vendor)|"
+                       r"^hid-konformes gerät$|^hid-compliant device$|^usb-eingabegerät$|^usb input device$|"
+                       r"volume manager|volumemanager|generic volume|^volume$|microsoft streaming|ms_|remote desktop|rdp|"
+                       r"intel\(r\) (management|serial io)|amd (psp|smbus)|acpi|pci-|pci express|smbus|lpc controller", re.I)
+
+_DEV_PS = r"""
+$o=@()
+$k=@(%KLASSEN%)
+Get-PnpDevice -PresentOnly | ?{ ($k -contains "$($_.Class)") -or ($_.Status -eq 'Error') -or ("$($_.InstanceId)" -match '^(USB|USBSTOR|BTHENUM|BTHLE|BTHLEDEVICE|SWD\\PRINTENUM|DISPLAY|HID)\\') } | %{
+ $o+=@{id="$($_.InstanceId)";name="$($_.FriendlyName)";klasse="$($_.Class)";status="$($_.Status)";problem=[int]$_.Problem;herst="$($_.Manufacturer)"} }
+@($o) | ConvertTo-Json -Depth 3 -Compress
+"""
+
+_DEV1_PS = r"""
+$id='%ID%'
+$o=@{}
+function D($x){ if($x){ try{ return ([datetime]$x).ToString('yyyy-MM-ddTHH:mm:ss') }catch{ return "$x" } } }
+$d=Get-PnpDevice -InstanceId $id
+if($d){ $o.dev=@{name="$($d.FriendlyName)";klasse="$($d.Class)";status="$($d.Status)";problem=[int]$d.Problem;present=$d.Present} }
+$p=@{}
+Get-PnpDeviceProperty -InstanceId $id -KeyName DEVPKEY_Device_DriverVersion,DEVPKEY_Device_DriverDate,DEVPKEY_Device_DriverProvider,DEVPKEY_Device_LastArrivalDate,DEVPKEY_Device_LastRemovalDate,DEVPKEY_Device_Parent,DEVPKEY_Device_BusReportedDeviceDesc,DEVPKEY_Device_LocationInfo,DEVPKEY_Device_Manufacturer,DEVPKEY_Device_DriverInfPath,DEVPKEY_Device_HardwareIds,DEVPKEY_Device_InstallDate,DEVPKEY_Device_ProblemStatus | %{
+ $n=$_.KeyName -replace '^DEVPKEY_Device_',''; if($_.Data -is [datetime]){ $p[$n]=(D $_.Data) }elseif($_.Data -is [array]){ $p[$n]=@($_.Data | %{"$_"}) }else{ $p[$n]="$($_.Data)" } }
+$o.prop=$p
+if($p.Parent){ $pa=Get-PnpDevice -InstanceId $p.Parent; if($pa){ $o.parent=@{name="$($pa.FriendlyName)";id="$($pa.InstanceId)";status="$($pa.Status)"} } }
+$s=(Get-Date).AddDays(-30)
+$o.ev=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Kernel-PnP/Configuration';StartTime=$s} -MaxEvents 1500 | ?{ "$($_.Message)".Contains($id) } | Select-Object -First 80 | %{@{t=(D $_.TimeCreated);id=$_.Id;lv=$_.Level;m=("$($_.Message)" -split "`n")[0].Trim()}})
+$o.sys=@(Get-WinEvent -FilterHashtable @{LogName='System';Level=1,2,3;StartTime=$s} -MaxEvents 1500 | ?{ "$($_.Message)".Contains($id) } | Select-Object -First 20 | %{@{t=(D $_.TimeCreated);p=$_.ProviderName;id=$_.Id;m=("$($_.Message)" -split "`n")[0].Trim()}})
+$o.strom=@(Get-CimInstance -Namespace root\wmi MSPower_DeviceEnable | ?{ "$($_.InstanceName)".ToUpper().StartsWith($id.ToUpper()) } | %{ [bool]$_.Enable })
+if("$($o.dev.klasse)" -in 'Camera','Image'){ $o.kam=(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam').Value }
+if("$($o.dev.klasse)" -in 'AudioEndpoint','Media'){ $o.mik=(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone').Value }
+if("$($o.dev.klasse)" -eq 'Printer'){ $o.spool=(Get-Service Spooler).Status.ToString(); $o.jobs=@(Get-Printer | ?{ $_.Name -eq $o.dev.name } | %{ @(Get-PrintJob -PrinterName $_.Name | %{@{n=$_.DocumentName;st="$($_.JobStatus)"}}) }); $o.prn=@(Get-Printer | ?{ $_.Name -eq $o.dev.name } | %{@{st="$($_.PrinterStatus)";port=$_.PortName;offline=$_.WorkOffline}}) }
+if("$($o.dev.klasse)" -eq 'Bluetooth' -or $id -match '^BTH'){ $o.bt=(Get-Service bthserv).Status.ToString() }
+$o | ConvertTo-Json -Depth 5 -Compress
+"""
+
+
+def _dev_id_ok(dev: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z0-9\\&_.\-{}#]{3,250}", dev or ""))
+
+
+def geraete_liste() -> list[dict]:
+    """Angeschlossene Geräte: [{id, name, art, klasse, status, problem}] (Windows: PnP, Linux: USB/Bluetooth aus /sys)."""
+    out = []
+    if IS_WIN:
+        raw = _psj(_DEV_PS.replace("%KLASSEN%", ",".join(f"'{k}'" for k in _DEV_KLASSEN)), 60)
+        seen = set()
+        for x in _lst(raw):
+            name = str(x.get("name") or "").strip()
+            iid = str(x.get("id") or "")
+            if not name or not _dev_id_ok(iid):
+                continue
+            prob = int(x.get("problem") or 0)
+            if _DEV_SKIP.search(name) and not prob:
+                continue
+            if str(x.get("klasse")) == "Net" and not iid.upper().startswith(("PCI\\", "USB\\")):
+                continue
+            key = (name.lower(), x.get("klasse"))
+            if key in seen and not prob:
+                continue
+            seen.add(key)
+            out.append({"id": iid, "name": name, "klasse": str(x.get("klasse") or ""), "art": _DEV_ART.get(str(x.get("klasse")), "Gerät"),
+                        "status": str(x.get("status") or ""), "problem": prob, "herst": str(x.get("herst") or "")})
+    else:
+        for p in sorted(Path("/sys/bus/usb/devices").glob("*")) if Path("/sys/bus/usb/devices").is_dir() else []:
+            prod = _rd(str(p / "product"))
+            if not prod or ":" in p.name or re.search(r"host controller|hub", prod, re.I):
+                continue
+            out.append({"id": p.name, "name": (_rd(str(p / "manufacturer")) + " " + prod).strip(), "klasse": "USB", "art": "USB-Gerät",
+                        "status": "OK", "problem": 0, "vid": _rd(str(p / "idVendor")), "pid": _rd(str(p / "idProduct"))})
+    out.sort(key=lambda g: (not g["problem"], g["art"], g["name"].lower()))
+    return out[:80]
+
+
+def _geraete_point(liste: list[dict]) -> dict:
+    prob = [g for g in liste if g["problem"] or g["status"] not in ("OK", "")]
+    arten: dict = {}
+    for g in liste:
+        arten[g["art"]] = arten.get(g["art"], 0) + 1
+    fx = [F(f"pruef:{i}", f"„{g['name'][:38]}“ untersuchen", "gering",
+            f"Untersucht {g['art']} „{g['name']}“: Zustand, Treiber, wie oft es sich getrennt hat, Fehler der letzten 30 Tage, Energiesparen. Danach zeigt Jarvis passende Aktionen.",
+            "Keins (nur lesen).", "", manuell=True, dev=g["id"]) for i, g in enumerate(liste[:25])]
+    if IS_WIN:
+        fx.append(F("scan", "Nach neuen Geräten suchen", "gering", "Lässt Windows alle Anschlüsse neu abfragen (wie „Nach geänderter Hardware suchen“ im Geräte-Manager).",
+                    "Keins. Geräte melden sich dabei evtl. kurz neu an.", "", admin=True, manuell=True))
+        fx.append(F("devmgmt", "Geräte-Manager öffnen", "gering", "Öffnet den Geräte-Manager am PC.", "Keins.", "", manuell=True))
+    return P("geraete", "hardware", "Angeschlossene Geräte", "warn" if prob else "ok" if liste else "info",
+             (f"{len(liste)} Geräte" + (f" · {len(prob)} mit Problem: " + ", ".join(g["name"] for g in prob[:2]) if prob else "")) if liste else "Keine Geräte gefunden",
+             "Tippe bei einem Gerät auf „untersuchen“ oder frag: „Was ist mit meinem Drucker los?“" if liste else "",
+             [", ".join(f"{n}× {a}" for a, n in sorted(arten.items(), key=lambda x: -x[1]))]
+             + [f"{g['art']}: {g['name']}" + (f" · Problem: {_PNP_CODES.get(g['problem'], 'Code %d' % g['problem'])}" if g["problem"] else "") for g in liste[:40]], fx)
+
+
+def _geraet_befund(g: dict, d: dict) -> tuple[str, list[str], list[str], list[dict]]:
+    """Wertet die Daten eines Geräts aus: (zustand, befunde, details, aktionen). Reine Funktion (testbar)."""
+    dev = d.get("dev") or {}
+    pr = d.get("prop") or {}
+    kl = str(dev.get("klasse") or g.get("klasse") or "")
+    name = g.get("name") or dev.get("name") or "Gerät"
+    prob = int(dev.get("problem") or g.get("problem") or 0)
+    ev = _lst(d.get("ev"))
+    sysev = _lst(d.get("sys"))
+    starts = [e for e in ev if int(e.get("id") or 0) in (400, 410)]
+    fails = [e for e in ev if int(e.get("id") or 0) in (411, 412) or int(e.get("lv") or 4) <= 2]
+    strom = _lst(d.get("strom"))
+    usb = str(g.get("id", "")).upper().startswith(("USB\\", "USBSTOR\\", "HID\\")) or "USB" in str(pr.get("LocationInfo") or "").upper()
+    bt = str(g.get("id", "")).upper().startswith(("BTH", "BTHENUM", "BTHLE")) or kl == "Bluetooth"
+    befund, det = [], []
+    if prob:
+        befund.append(f"Windows meldet ein Problem: {_PNP_CODES.get(prob, 'Fehlercode %d' % prob)} (Code {prob}).")
+    if str(dev.get("status")) not in ("OK", "") and not prob:
+        befund.append(f"Zustand laut Windows: {dev.get('status')}.")
+    if dev and dev.get("present") is False:
+        befund.append("Das Gerät ist gerade nicht verbunden.")
+    if len(starts) >= 6:
+        befund.append(f"Es hat sich in 30 Tagen {len(starts)}× neu angemeldet. Das deutet auf Wackelkontakt, Kabel, zu wenig Strom am Anschluss oder Energiesparen hin.")
+    if fails:
+        befund.append(f"{len(fails)} Fehler beim Starten des Geräts in 30 Tagen (zuletzt: {fails[0].get('m', '')[:120]}).")
+    if sysev:
+        befund.append(f"{len(sysev)} Warnungen/Fehler im Systemprotokoll zu diesem Gerät (z. B. {sysev[0].get('p')} {sysev[0].get('id')}).")
+    if usb and any(strom) and (len(starts) >= 3 or prob or fails):
+        befund.append("Windows darf das Gerät zum Stromsparen abschalten. Bei Geräten, die sich trennen, ist das oft die Ursache.")
+    pa = d.get("parent") or {}
+    if pa.get("status") and pa.get("status") != "OK":
+        befund.append(f"Der Anschluss davor („{pa.get('name')}“) hat selbst ein Problem.")
+    dd = _date(pr.get("DriverDate"))
+    if dd and dd < _dt.datetime.now() - _dt.timedelta(days=365 * 5):
+        befund.append(f"Der Treiber ist alt ({_de(dd)}).")
+    if kl in ("Camera", "Image") and str(d.get("kam") or "").lower() == "deny":
+        befund.append("Der Kamera-Zugriff für Apps ist in den Windows-Datenschutz-Einstellungen gesperrt.")
+    if kl in ("AudioEndpoint", "Media") and str(d.get("mik") or "").lower() == "deny":
+        befund.append("Der Mikrofon-Zugriff für Apps ist in den Windows-Datenschutz-Einstellungen gesperrt.")
+    if kl == "Printer":
+        if str(d.get("spool") or "Running") != "Running":
+            befund.append("Der Druckdienst (Druckwarteschlange) läuft nicht.")
+        jobs = _lst(d.get("jobs"))
+        if jobs:
+            befund.append(f"{len(jobs)} Druckauftrag/-aufträge hängen in der Warteschlange (z. B. „{jobs[0].get('n')}“).")
+        for p_ in _lst(d.get("prn")):
+            if p_.get("offline"):
+                befund.append("Der Drucker steht auf „offline verwenden“.")
+            elif str(p_.get("st") or "Normal") not in ("Normal", "0", "Idle", "Printing"):
+                befund.append(f"Druckerstatus: {p_.get('st')}.")
+    if bt and str(d.get("bt") or "Running") != "Running":
+        befund.append("Der Bluetooth-Dienst läuft nicht.")
+    det.append(f"Art: {g.get('art') or kl} · Klasse: {kl} · Zustand: {dev.get('status') or g.get('status') or '?'}")
+    if pr.get("BusReportedDeviceDesc") and pr.get("BusReportedDeviceDesc") != name:
+        det.append(f"Meldet sich als: {pr['BusReportedDeviceDesc']}")
+    if pr.get("Manufacturer"):
+        det.append(f"Hersteller: {pr['Manufacturer']}")
+    if pr.get("DriverVersion"):
+        det.append(f"Treiber: {pr.get('DriverProvider') or '?'} {pr['DriverVersion']} vom {_de(dd)} ({pr.get('DriverInfPath') or '?'})")
+    if pr.get("LocationInfo"):
+        det.append(f"Anschluss: {pr['LocationInfo']}" + (f" über „{pa.get('name')}“" if pa.get("name") else ""))
+    if pr.get("LastArrivalDate"):
+        det.append(f"Zuletzt angeschlossen: {_de(_date(pr['LastArrivalDate']))} {(_date(pr['LastArrivalDate']) or _dt.datetime.now()).strftime('%H:%M')}")
+    if pr.get("LastRemovalDate"):
+        det.append(f"Zuletzt getrennt: {_de(_date(pr['LastRemovalDate']))} {(_date(pr['LastRemovalDate']) or _dt.datetime.now()).strftime('%H:%M')}")
+    det.append(f"Anmeldungen in 30 Tagen: {len(starts)}" + (f" · Energiesparen darf abschalten: {'ja' if any(strom) else 'nein'}" if strom else ""))
+    hw = _lst(pr.get("HardwareIds"))
+    if hw:
+        det.append(f"Hardware-ID: {hw[0]}")
+    det += [f"Fehler {_de(_date(e.get('t')))}: {e.get('m', '')[:140]}" for e in fails[:3]]
+    det += [f"Protokoll {_de(_date(e.get('t')))}: {e.get('p')} {e.get('id')}: {e.get('m', '')[:120]}" for e in sysev[:3]]
+    zustand = "fehler" if prob or fails else "warn" if befund else "ok"
+    fx = []
+    if True:  # noqa: SIM108 - Grundaktionen gibt es für jedes Gerät
+        fx.append(F("neustart", f"„{name[:30]}“ neu starten", "gering", "Startet das Gerät neu (deaktivieren und wieder aktivieren) und sucht nach Hardware-Änderungen.",
+                    "Das Gerät ist für ein paar Sekunden weg (z. B. Maus/Tastatur reagieren kurz nicht, Ton bricht ab).", "", admin=True))
+        if usb and any(strom):
+            fx.append(F("strom", "Energiesparen für das Gerät ausschalten", "gering",
+                        "Verbietet Windows, das Gerät zum Stromsparen abzuschalten (wie im Geräte-Manager unter Energieverwaltung).",
+                        "Bei Laptops etwas mehr Stromverbrauch.", "Rückgängig im Geräte-Manager › Gerät › Energieverwaltung.", admin=True))
+        fx.append(F("neu", "Treiber neu installieren", "mittel",
+                    "Entfernt das Gerät samt Treiberzuordnung und lässt Windows es sofort neu erkennen und den Treiber neu einrichten.",
+                    "Findet Windows keinen passenden Treiber, bleibt das Gerät ohne Treiber, bis du ihn vom Hersteller installierst. Eigene Einstellungen des Geräts können verloren gehen.",
+                    "Der Treiber selbst bleibt im Windows-Treiberspeicher, es wird nichts gelöscht.", admin=True))
+        fx.append(F("wu", "Treiber über Windows Update suchen", "mittel", "Sucht über Windows Update nach neueren Treibern und installiert sie.",
+                    "Ein neuer Treiber kann sich anders verhalten.", "Jarvis legt vorher einen Wiederherstellungspunkt an. Im Geräte-Manager lässt sich der Treiber zurücksetzen.",
+                    admin=True, dauer="5–20 Minuten"))
+        fx.append(F("suche", "Treiber und Hilfe im Netz suchen", "gering", "Sucht nach dem passenden Treiber und bekannten Problemen zu genau diesem Gerät.", "Keins (nur suchen).", "",
+                    suche=f"{name} {hw[0] if hw else ''} Treiber Windows 11 Problem".strip()))
+    if kl == "Printer":
+        fx.append(F("spool", "Druckwarteschlange leeren und Druckdienst neu starten", "mittel",
+                    "Hält den Druckdienst an, legt hängende Druckaufträge in den Papierkorb und startet den Dienst neu.",
+                    "Alle wartenden Druckaufträge (auch von anderen Druckern) werden abgebrochen und müssen neu gedruckt werden.", "Die Auftragsdateien landen im Papierkorb.", admin=True))
+    if bt:
+        fx.append(F("bt", "Bluetooth-Dienst neu starten", "gering", "Startet den Bluetooth-Unterstützungsdienst neu.",
+                    "Alle Bluetooth-Geräte trennen sich kurz und verbinden sich danach neu.", "", admin=True))
+    if kl in ("AudioEndpoint", "Media"):
+        fx.append(F("audio", "Audiodienst neu starten", "gering", "Startet den Windows-Audiodienst neu (hilft bei fehlendem Ton oder Mikrofon).",
+                    "Ton bricht für ein paar Sekunden ab.", "", admin=True))
+    if kl in ("Camera", "Image"):
+        fx.append(F("kam", "Kamera-Datenschutz öffnen", "gering", "Öffnet Einstellungen › Datenschutz › Kamera am PC, dort den Zugriff erlauben.", "Keins.", ""))
+    if kl in ("AudioEndpoint", "Media"):
+        fx.append(F("mik", "Mikrofon-Datenschutz öffnen", "gering", "Öffnet Einstellungen › Datenschutz › Mikrofon am PC.", "Keins.", ""))
+    if kl == "Monitor":
+        fx.append(F("anzeige", "Anzeige-Einstellungen öffnen", "gering", "Öffnet Einstellungen › Anzeige am PC.", "Keins.", ""))
+    if bt:
+        fx.append(F("btset", "Bluetooth-Einstellungen öffnen", "gering", "Öffnet Einstellungen › Bluetooth am PC (Gerät entfernen und neu koppeln).", "Keins.", ""))
+    rat = []
+    if len(starts) >= 6 and usb:
+        rat.append("Anderes Kabel oder einen anderen USB-Anschluss direkt am PC (hinten) testen, keinen passiven Hub.")
+    if bt and len(starts) >= 6:
+        rat.append("Bluetooth-Gerät näher an den PC, USB-3-Geräte/Funk-Dongles in der Nähe stören Bluetooth.")
+    if not befund:
+        befund.append("Windows meldet keine Probleme mit diesem Gerät.")
+    return zustand, befund, det + ([f"Tipp: {' '.join(rat)}"] if rat else []), fx
+
+
+def geraet_pruefen(g: dict) -> dict:
+    """Ein Gerät untersuchen (nur lesen)."""
+    if IS_WIN:
+        if not _dev_id_ok(g.get("id", "")):
+            raise RuntimeError("Ungültige Geräte-ID")
+        d = _psj(_DEV1_PS.replace("%ID%", g["id"].replace("'", "''")), 90) or {}
+    else:
+        base = Path("/sys/bus/usb/devices") / g.get("id", "")
+        drv = sorted({os.path.basename(os.path.realpath(p)) for p in glob.glob(str(base) + "/*:*/driver")})
+        ev = []
+        for e in _journal(["-k", "--since", "-30d"], 20):
+            m = str(e.get("MESSAGE") or "")
+            if f"usb {g.get('id')}:" in m or f"usb {g.get('id')} " in m:
+                try:
+                    t = _dt.datetime.fromtimestamp(int(e.get("__REALTIME_TIMESTAMP") or 0) / 1e6).strftime("%Y-%m-%dT%H:%M:%S")
+                except (TypeError, ValueError, OSError):
+                    t = ""
+                ev.append({"t": t, "m": m})
+        d = {"dev": {"name": g.get("name"), "klasse": "USB", "status": "OK"}, "prop": {"DriverProvider": ", ".join(drv) or "kein Treiber", "DriverVersion": "-"},
+             "ev": [{"id": 410, "t": e.get("t"), "m": e.get("m")} for e in ev if "new" in str(e.get("m")).lower()][:80],
+             "sys": [{"p": "kernel", "id": "", "t": e.get("t"), "m": e.get("m")} for e in ev if re.search(r"error|fail|disconnect|reset", str(e.get("m")), re.I)][:20]}
+    zustand, befund, det, fx = _geraet_befund(g, d)
+    if not IS_WIN:
+        fx = [f for f in fx if f["id"] in ("suche",)]
+    return {"zustand": zustand, "befund": befund, "details": det, "fixes": fx, "geraet": g}
+
+
+def _geraet_finden(name: str, liste: list[dict]) -> dict | None:
+    n = re.sub(r"[^a-z0-9äöüß ]", " ", (name or "").lower()).strip()
+    if not n:
+        return None
+    syn = {"drucker": "Drucker", "kamera": "Kamera", "webcam": "Kamera", "monitor": "Bildschirm", "bildschirm": "Bildschirm", "maus": "Maus",
+           "tastatur": "Tastatur", "controller": "Controller", "gamepad": "Controller", "handy": "Handy/Speicher", "stick": "Laufwerk", "festplatte": "Laufwerk",
+           "lautsprecher": "Audio", "kopfhörer": "Audio", "headset": "Audio", "mikrofon": "Audio", "bluetooth": "Bluetooth", "esp": "COM-Port", "com": "COM-Port"}
+    best, score = None, 0
+    for g in liste:
+        gn = g["name"].lower()
+        s = 0
+        if n in gn or gn in n:
+            s = 10
+        else:
+            s = sum(3 for w in n.split() if len(w) > 2 and w in gn)
+        for w, art in syn.items():
+            if w in n and g["art"] == art:
+                s += 5
+        if "mikrofon" in n and ("mikro" in gn or "microphone" in gn):
+            s += 3
+        s += 1 if g["problem"] else 0
+        if s > score:
+            best, score = g, s
+    return best if score >= 3 else None
+
+
+def geraet_frage(name: str) -> dict:
+    """Per Sprache: „Was ist mit meinem Drucker los?“ -> Gerät suchen, untersuchen, Antwort + Punkt mit Aktionen."""
+    liste = geraete_liste()
+    g = _geraet_finden(name, liste)
+    if not g:
+        return {"fehler": f"Ich finde kein angeschlossenes Gerät zu „{name}“. Angeschlossen sind: " + ", ".join(x["name"] for x in liste[:12]) + "."}
+    r = geraet_pruefen(g)
+    pt = _geraet_dyn(g, r)
+    return {"ok": True, "meldung": f"{g['art']} „{g['name']}“: " + " ".join(r["befund"]), "details": r["details"], "punkt": pt, "zustand": r["zustand"],
+            "aktionen": [f["name"] for f in r["fixes"]]}
+
+
+def _geraet_dyn(g: dict, r: dict) -> dict | None:
+    """Befund + Aktionen an den Punkt „geraete“ der letzten Prüfung hängen (Aktionen merken sich das Gerät)."""
+    fx = [{**f, "id": f"g{f['id']}:1", "dev": g["id"], "devname": g["name"], "name": f["name"] if g["name"][:20] in f["name"] else f"{f['name']} ({g['name'][:28]})"} for f in r["fixes"]]
+    return _set_dyn("geraete", fx, [f"Untersucht: {g['art']} „{g['name']}“ – " + ("Problem gefunden" if r["zustand"] != "ok" else "in Ordnung")] + r["befund"] + r["details"])
+
+
+def _adm_dev_reinstall(a):
+    dev = str(a.get("id", ""))
+    if not _dev_id_ok(dev):
+        raise ValueError("Ungültige Geräte-ID")
+    c1, o1 = _run(["pnputil", "/remove-device", dev], 90)
+    _run(["pnputil", "/scan-devices"], 120)
+    return {"ok": c1 == 0, "meldung": "Gerät entfernt und neu erkannt, Windows richtet den Treiber neu ein." if c1 == 0 else "Ging nicht: " + o1[-200:]}
+
+
+def _adm_dev_power(a):
+    dev = str(a.get("id", ""))
+    if not _dev_id_ok(dev):
+        raise ValueError("Ungültige Geräte-ID")
+    code, out = _ps("$id='" + dev.replace("'", "''") + "';$n=0;Get-CimInstance -Namespace root\\wmi MSPower_DeviceEnable | ?{ \"$($_.InstanceName)\".ToUpper().StartsWith($id.ToUpper()) } | %{ "
+                    "Set-CimInstance -InputObject $_ -Property @{Enable=$false} -ErrorAction Stop; $n++ }; \"n=$n\"", 60)
+    ok = code == 0 and "n=0" not in out
+    return {"ok": ok, "meldung": "Windows schaltet das Gerät nicht mehr zum Stromsparen ab." if ok else "Ging nicht: " + out[-200:]}
+
+
+def _adm_dev_scan(a):
+    code, out = _run(["pnputil", "/scan-devices"], 120)
+    return {"ok": code == 0, "meldung": "Windows hat nach neuen Geräten gesucht." if code == 0 else out[-200:]}
+
+
+def _adm_svc_restart(a):
+    erlaubt = {"bt": ["bthserv"], "audio": ["AudioEndpointBuilder", "Audiosrv"], "spool": ["Spooler"]}
+    namen = erlaubt.get(str(a.get("art")))
+    if not namen:
+        raise ValueError("Unbekannter Dienst")
+    for n in reversed(namen):
+        _run(["net", "stop", n, "/y"], 90)
+    moved = 0
+    if a.get("art") == "spool":
+        jobs = [str(p) for p in Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "spool", "PRINTERS").glob("*")]
+        moved = len(jobs)
+        if jobs:
+            recycle(jobs)
+    bad = []
+    for n in namen:
+        code, out = _run(["net", "start", n], 90)
+        if code and "2182" not in out:
+            bad.append(n)
+    if bad:
+        return {"ok": False, "meldung": "Dienst startete nicht wieder: " + ", ".join(bad)}
+    return {"ok": True, "meldung": "Dienst neu gestartet." + (f" {moved} hängende Druckaufträge in den Papierkorb gelegt." if moved else "")}
+
+
+def _do_geraete(key: str, pt: dict, fx: dict, opts: dict, raw: dict) -> dict | None:
+    """Aktionen am Punkt „geraete“. None = nicht zuständig."""
+    if not key.startswith("geraete."):
+        return None
+    fb = key.split(".", 1)[1]
+    if fb == "pruef":
+        g = next((x for x in raw.get("geraete") or [] if x["id"] == fx.get("dev")), None) or {"id": fx.get("dev"), "name": str(fx.get("dev")), "art": "Gerät", "klasse": "", "problem": 0}
+        r = geraet_pruefen(g)
+        pt2 = _geraet_dyn(g, r)
+        return {"ok": True, "meldung": f"{g['art']} „{g['name']}“: " + " ".join(r["befund"]), "details": r["details"], "punkt": pt2}
+    if fb == "scan":
+        return _need(admin_call("dev_scan", {}))
+    if fb == "devmgmt":
+        _open_local("devmgmt.msc")
+        return {"ok": True, "meldung": "Geräte-Manager am PC geöffnet."}
+    dev = str(fx.get("dev") or "")
+    if fb.startswith("g") and not _dev_id_ok(dev):
+        raise RuntimeError("Gerät unbekannt. Bitte das Gerät neu untersuchen.")
+    if fb == "gneustart":
+        return _need(admin_call("pnp", {"id": dev}))
+    if fb == "gstrom":
+        return _need(admin_call("dev_power", {"id": dev}))
+    if fb == "gneu":
+        rp = _restore_point(f"Treiber neu: {fx.get('devname') or dev}"[:60])
+        r = _need(admin_call("dev_reinstall", {"id": dev}))
+        return {**r, "meldung": r.get("meldung", "") + rp}
+    if fb == "gwu":
+        rp = _restore_point("Treiber-Updates")
+        r = _need(admin_call("wu_install", {"art": "treiber"}))
+        return {**r, "meldung": r.get("meldung", "") + rp}
+    if fb == "gsuche":
+        return {"ok": True, "suche": fx.get("suche") or fx.get("devname") or dev, "meldung": "Suche Treiber und Hilfe…"}
+    if fb in ("gspool", "gbt", "gaudio"):
+        return _need(admin_call("svc_restart", {"art": fb[1:]}))
+    if fb in ("gkam", "gmik", "ganzeige", "gbtset"):
+        _open_local({"gkam": "ms-settings:privacy-webcam", "gmik": "ms-settings:privacy-microphone", "ganzeige": "ms-settings:display", "gbtset": "ms-settings:bluetooth"}[fb])
+        return {"ok": True, "meldung": "Einstellungen am PC geöffnet."}
+    return None
+
+
 def scan(tief: bool = False) -> dict:
     t0 = time.time()
     _prog("Starte Prüfung…", 3)
     d = _win_scan(tief) if IS_WIN else _lx_scan(tief)
     pts = d["punkte"]
+    try:  # angeschlossene Geräte (Sven 19.12.)
+        _prog("Lese angeschlossene Geräte…", 92)
+        gl = geraete_liste()
+        d.setdefault("_raw", {})["geraete"] = gl
+        pts.append(_geraete_point(gl))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[diag] Geräte: {exc}", flush=True)
     try:
         _more_fixes(pts, d.get("_raw") or {})
     except Exception as exc:  # noqa: BLE001 - Zusatz-Aktionen dürfen die Prüfung nie kaputt machen
@@ -3534,7 +3929,7 @@ def _bg(fn, wait: float = 20.0, art: str = "", was: str = "", **extra) -> dict:
 
 
 def handle(a: dict) -> dict:
-    """aktion: letzte | scan | beheben | job | plan | weiter | plan_stop | sicherungen | zurueck | admin | admin_setup"""
+    """aktion: letzte | scan | beheben | geraete | geraet | job | plan | weiter | plan_stop | sicherungen | zurueck | admin | admin_setup"""
     akt = str(a.get("aktion") or "letzte")
     opts = {"bestaetigt": bool(a.get("bestaetigt")), "endgueltig": bool(a.get("endgueltig")), "ueberspringen": bool(a.get("ueberspringen")),
             "lokal_oeffnen": a.get("lokal_oeffnen", True)}
@@ -3573,6 +3968,11 @@ def handle(a: dict) -> dict:
         return {"sicherungen": backups(), "hinweis": "Gelöschte Dateien liegen im Papierkorb des Geräts."}
     if akt == "zurueck":
         return restore(str(a.get("id", "")))
+    if akt == "geraete":
+        return {"geraete": geraete_liste()}
+    if akt == "geraet":
+        name = str(a.get("name") or "")
+        return _bg(lambda: geraet_frage(name), float(a.get("warten") or 60), "geraet", f"Gerät „{name}“ untersuchen")
     if akt == "admin":
         return admin_status()
     if akt == "admin_setup":
