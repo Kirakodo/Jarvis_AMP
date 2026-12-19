@@ -8,6 +8,13 @@
 # Release "android-app-test" (…/releases/download/android-app-test/jarvis.apk) mit Nummer "X.Y.N-test" = Stand von main,
 # von dem der Zweig abgeht. Sonst überschreibt ein Testbau die echte Version (Sven 19.12.: "Versionsnummer verstellt").
 #
+# Eigene App je Gerät (Sven 19.12.: "nicht alles updaten, nur weil man etwas ändert"): gleiche App-Kennung, aber
+# eigene APK + Nummer: jarvis.apk (Handy), jarvis-spot.apk (Echo Spot), jarvis-r1.apk (Rabbit R1), jarvis-uhr.apk (Uhr).
+# Eine APK wird nur neu gebaut, wenn sich ihr Teil geändert hat: android/app/src/main (gemeinsam, dann alle drei),
+# android/app/src/<handy|spot|r1> (nur dieses Gerät), android/app/build.gradle + Gradle-Dateien, bzw. android/wear.
+# Der Stand jedes Baus steht unsichtbar im Release-Text (<!-- app:SHA spot:SHA r1:SHA uhr:SHA -->).
+# Änderungen nur an dieser Workflow-Datei bringen kein neues App-Update (Actions -> Run workflow baut alles neu).
+#
 # Signatur: Damit sich neue Versionen über die alte installieren lassen, braucht es immer denselben Schlüssel.
 # Secret JARVIS_KEYSTORE_B64 (Settings -> Secrets and variables -> Actions) = Schlüsseldatei als Base64.
 # Fehlt das Secret, wird ein Wegwerf-Schlüssel benutzt (dann muss man vor dem nächsten Update deinstallieren).
@@ -55,6 +62,53 @@ jobs:
           echo "JARVIS_VERSION=$V" >> "$GITHUB_ENV"
           echo "APP_RELEASE=$REL" >> "$GITHUB_ENV"
 
+      - name: Was hat sich geändert (Handy, Echo Spot, R1 und Uhr getrennt)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Teile: handy (jarvis.apk), spot (jarvis-spot.apk), r1 (jarvis-r1.apk), uhr (jarvis-uhr.apk)
+          BODY=""
+          if [ "$APP_RELEASE" = "android-app" ] && [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            BODY="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/android-app" -q .body 2>/dev/null || true)"
+          fi
+          marke() { printf '%s' "$BODY" | grep -o "$1:[0-9a-f]\{40\}" | head -1 | cut -d: -f2 || true; }
+          nummer() { printf '%s' "$BODY" | grep -o "$1 [0-9][0-9.]*" | head -1 | cut -d' ' -f2 || true; }
+          geaendert() {  # geaendert <ab-Stand> <Pfade…>: 0 = ja (oder unbekannt), 1 = nein
+            local from="$1"; shift
+            [ -n "$from" ] && git cat-file -e "${from}^{commit}" 2>/dev/null || return 0
+            [ -n "$(git diff --name-only "$from" HEAD -- "$@")" ]
+          }
+          NULL=0000000000000000000000000000000000000000
+          GEMEINSAM="android/build.gradle android/settings.gradle android/gradle.properties"
+          APP_ALT="$(nummer Jarvis-App)"
+          for T in handy spot r1 uhr; do
+            case $T in
+              handy) NAME=Jarvis-App;  MK=app;  PFADE="android/app/src/main android/app/src/handy android/app/build.gradle" ;;
+              spot)  NAME=Jarvis-Spot; MK=spot; PFADE="android/app/src/main android/app/src/spot android/app/build.gradle" ;;
+              r1)    NAME=Jarvis-R1;   MK=r1;   PFADE="android/app/src/main android/app/src/r1 android/app/build.gradle" ;;
+              uhr)   NAME=Jarvis-Uhr;  MK=uhr;  PFADE="android/wear" ;;
+            esac
+            BAU=1; FROM=""; V_ALT=""
+            if [ -n "$BODY" ]; then
+              FROM="$(marke $MK)"; V_ALT="$(nummer $NAME)"
+              # Ohne Marke (erster Lauf nach der Trennung): Stand vor diesem Push; Uhr hieß vorher wie die App
+              if [ -z "$FROM" ] && [ "$BEFORE" != "$NULL" ]; then FROM="$BEFORE"; fi
+              [ -n "$V_ALT" ] || [ "$T" = spot ] || [ "$T" = r1 ] || V_ALT="$APP_ALT"
+              # Spot/R1 hatten noch nie eine eigene APK: einmal bauen
+              if [ -z "$(nummer $NAME)" ] && [ "$T" != uhr ] && [ "$T" != handy ]; then FROM=""; fi
+              # shellcheck disable=SC2086
+              geaendert "$FROM" $PFADE $GEMEINSAM && BAU=1 || BAU=0
+            fi
+            if [ "$BAU" = 1 ]; then V="$JARVIS_VERSION"; FROM="$GITHUB_SHA"; else V="$V_ALT"; fi
+            echo "$NAME: $([ "$BAU" = 1 ] && echo "neu $V" || echo "unverändert $V")"
+            U=$(echo "$T" | tr a-z A-Z)
+            { echo "BAU_$U=$BAU"; echo "V_$U=$V"; echo "FROM_$U=$FROM"; } >> "$GITHUB_ENV"
+            [ "$BAU" = 0 ] || ETWAS=1
+          done
+          echo "BAU_ETWAS=${ETWAS:-0}" >> "$GITHUB_ENV"
+          [ -n "${ETWAS:-}" ] || echo "::notice::Nichts an Handy-, Spot-, R1- oder Uhr-App geändert, kein neues Update."
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -78,30 +132,44 @@ jobs:
           fi
           echo "JARVIS_KEYSTORE=$RUNNER_TEMP/jarvis.jks" >> "$GITHUB_ENV"
 
-      - name: APK bauen
+      - name: APK bauen (nur geänderte Geräte)
+        if: env.BAU_ETWAS == '1'
         working-directory: android
         env:
           JARVIS_KEYSTORE_PASS: ${{ secrets.JARVIS_KEYSTORE_PASS }}
         run: |
           [ -n "$JARVIS_KEYSTORE_PASS" ] || unset JARVIS_KEYSTORE_PASS
-          gradle --no-daemon assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/jarvis.apk"
-          cp wear/build/outputs/apk/release/wear-release.apk "$RUNNER_TEMP/jarvis-uhr.apk"
-          ls -la "$RUNNER_TEMP/jarvis.apk" "$RUNNER_TEMP/jarvis-uhr.apk"
+          TASKS=""
+          [ "$BAU_HANDY" = 1 ] && TASKS="$TASKS :app:assembleHandyRelease"
+          [ "$BAU_SPOT" = 1 ] && TASKS="$TASKS :app:assembleSpotRelease"
+          [ "$BAU_R1" = 1 ] && TASKS="$TASKS :app:assembleR1Release"
+          [ "$BAU_UHR" = 1 ] && TASKS="$TASKS :wear:assembleRelease"
+          echo "Baue:$TASKS"
+          # shellcheck disable=SC2086
+          gradle --no-daemon $TASKS
+          mkdir -p "$RUNNER_TEMP/apk"
+          [ "$BAU_HANDY" = 1 ] && cp app/build/outputs/apk/handy/release/app-handy-release.apk "$RUNNER_TEMP/apk/jarvis.apk"
+          [ "$BAU_SPOT" = 1 ] && cp app/build/outputs/apk/spot/release/app-spot-release.apk "$RUNNER_TEMP/apk/jarvis-spot.apk"
+          [ "$BAU_R1" = 1 ] && cp app/build/outputs/apk/r1/release/app-r1-release.apk "$RUNNER_TEMP/apk/jarvis-r1.apk"
+          [ "$BAU_UHR" = 1 ] && cp wear/build/outputs/apk/release/wear-release.apk "$RUNNER_TEMP/apk/jarvis-uhr.apk"
+          ls -la "$RUNNER_TEMP/apk"
 
       - uses: actions/upload-artifact@v6
+        if: env.BAU_ETWAS == '1'
         with:
           name: jarvis-apk
-          path: |
-            ${{ runner.temp }}/jarvis.apk
-            ${{ runner.temp }}/jarvis-uhr.apk
+          path: ${{ runner.temp }}/apk/*.apk
 
       - name: Als Download bereitstellen (Release "android-app", Testzweige "android-app-test")
+        if: env.BAU_ETWAS == '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$APP_RELEASE" = "android-app" ]; then
-            NOTE="Jarvis-App ${JARVIS_VERSION} (Branch ${GITHUB_REF_NAME}, $(date -u +%Y-%m-%d)). jarvis.apk am Handy öffnen und installieren. jarvis-uhr.apk ist für Wear-OS-Uhren (Galaxy Watch, Pixel Watch)."
+            # "Jarvis-App X.Y.N" (Handy) und "Jarvis-Spot"/"Jarvis-R1" liest der Server (App-Update je Gerät),
+            # Marken app:/spot:/r1:/uhr: = Stand des letzten Baus je Gerät (unsichtbar)
+            NOTE="Jarvis-App ${V_HANDY} · Jarvis-Spot ${V_SPOT} · Jarvis-R1 ${V_R1} · Jarvis-Uhr ${V_UHR} ($(date -u +%Y-%m-%d)). Jedes Gerät hat seine eigene App: jarvis.apk (Handy), jarvis-spot.apk (Echo Spot), jarvis-r1.apk (Rabbit R1), jarvis-uhr.apk (Wear-OS-Uhr). Jede bekommt nur ein Update, wenn sich ihr eigener Teil geändert hat.
+          <!-- app:${FROM_HANDY} spot:${FROM_SPOT} r1:${FROM_R1} uhr:${FROM_UHR} -->"
             TITLE="Jarvis Android-App"
           else
             # bewusst ohne "Jarvis-App X.Y.N" am Anfang: der Server liest nur das Release android-app, so bleibt es auch beim Testbau
@@ -109,14 +177,14 @@ jobs:
             TITLE="Jarvis Android-App (Test)"
           fi
           if gh release view "$APP_RELEASE" >/dev/null 2>&1; then
-            gh release upload "$APP_RELEASE" "$RUNNER_TEMP/jarvis.apk" "$RUNNER_TEMP/jarvis-uhr.apk" --clobber
+            gh release upload "$APP_RELEASE" "$RUNNER_TEMP"/apk/*.apk --clobber
             gh release edit "$APP_RELEASE" --notes "$NOTE" --prerelease  # Vorabversion: HACS nimmt sonst dieses Release statt main
           else
-            gh release create "$APP_RELEASE" "$RUNNER_TEMP/jarvis.apk" "$RUNNER_TEMP/jarvis-uhr.apk" --title "$TITLE" --notes "$NOTE" --target "$GITHUB_SHA" --prerelease
+            gh release create "$APP_RELEASE" "$RUNNER_TEMP"/apk/*.apk --title "$TITLE" --notes "$NOTE" --target "$GITHUB_SHA" --prerelease
           fi
 
-      - name: Auf die eigene Website hochladen (<Ordner>/downloads/jarvis.apk)
-        if: github.ref == 'refs/heads/main'  # Website bekommt nur echte Versionen von main
+      - name: Auf die eigene Website hochladen (<Ordner>/downloads/jarvis*.apk)
+        if: github.ref == 'refs/heads/main' && env.BAU_ETWAS == '1'  # nur echte Versionen von main
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
@@ -131,10 +199,13 @@ jobs:
           sudo apt-get install -y -qq sshpass >/dev/null
           SSH="sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30"
           R="$SSH_USER@$SSH_HOST"
-          $SSH "$R" "mkdir -p ~/$D/downloads && cat > ~/$D/downloads/jarvis.apk.neu && mv ~/$D/downloads/jarvis.apk.neu ~/$D/downloads/jarvis.apk" < "$RUNNER_TEMP/jarvis.apk"
-          $SSH "$R" "cat > ~/$D/downloads/jarvis-uhr.apk.neu && mv ~/$D/downloads/jarvis-uhr.apk.neu ~/$D/downloads/jarvis-uhr.apk" < "$RUNNER_TEMP/jarvis-uhr.apk"
+          $SSH "$R" "mkdir -p ~/$D/downloads"
+          for f in "$RUNNER_TEMP"/apk/*.apk; do
+            n=$(basename "$f")
+            $SSH "$R" "cat > ~/$D/downloads/$n.neu && mv ~/$D/downloads/$n.neu ~/$D/downloads/$n" < "$f"
+            echo "hochgeladen: ~/$D/downloads/$n"
+          done
           printf '%s\n' '# APK-Download: richtiger Dateityp, damit Android die Datei als App erkennt' 'Options -Indexes' \
             'AddType application/vnd.android.package-archive .apk' '<FilesMatch "\.apk$">' '  Header set Content-Disposition "attachment"' '</FilesMatch>' \
             | $SSH "$R" "cat > ~/$D/downloads/.htaccess"
           echo "${GITHUB_RUN_NUMBER}" | $SSH "$R" "cat > ~/$D/downloads/version.txt"
-          echo "APK hochgeladen nach ~/$D/downloads/jarvis.apk"

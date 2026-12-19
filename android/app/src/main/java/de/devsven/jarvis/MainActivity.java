@@ -134,6 +134,7 @@ public class MainActivity extends Activity {
         web.setBackgroundColor(Color.parseColor("#050B14"));
         web.setSoundEffectsEnabled(false);  // kein Android-Klickton beim Tippen (Sven 17.12.: nervt)
         setContentView(web);
+        if (geraet()) immersive(true);  // Spot/R1: nie Android-Leisten
         setup();
         if (state != null) web.restoreState(state);
         if (state == null || web.getUrl() == null) handle(getIntent(), true);
@@ -151,6 +152,7 @@ public class MainActivity extends Activity {
             web.loadUrl(base + "/?app=1");
         }
         if (web != null) web.onResume();
+        if (geraet()) immersive(true);
         PushJob.schedule(this);  // unsichtbare Prüfung auf Benachrichtigungen/Updates, auch wenn die App zu ist
         Widgets.refresh(this); // Widgets: Verbindung neu prüfen (z. B. nach Anmeldung)
         visible = true;
@@ -221,7 +223,26 @@ public class MainActivity extends Activity {
             fullView = null;
             if (fullCb != null) { WebChromeClient.CustomViewCallback c = fullCb; fullCb = null; c.onCustomViewHidden(); }
         }
-        immersive(false);
+        immersive(geraet());
+    }
+
+    /**
+     * Jarvis-Gerät (Echo Spot, Rabbit R1, runder Bildschirm): Jarvis ist das System, von Android ist nichts zu sehen
+     * (keine Leisten, kein Lautstärke-Regler). Gemerkt, sobald die App mit ?rund=1 / ?r1=1 gestartet wurde.
+     */
+    boolean geraet() {
+        if (Build.VERSION.SDK_INT >= 23 && getResources().getConfiguration().isScreenRound()) return true;
+        return getSharedPreferences("jarvis_geraet", MODE_PRIVATE).getBoolean("an", false);
+    }
+
+    /** Lautstärke ohne Android-Regler ändern, das HUD zeigt seine eigene Anzeige (window.jarvisVol). */
+    void volumeStill(int adj) {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null) return;
+        try { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, adj, 0); } catch (Exception ignored) { }
+        int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), v = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        boolean stumm = Build.VERSION.SDK_INT >= 23 && am.isStreamMute(AudioManager.STREAM_MUSIC);
+        if (web != null) web.evaluateJavascript("window.jarvisVol&&jarvisVol(" + (v * 100 / max) + "," + stumm + ")", null);
     }
 
     /** System-Leisten aus/an (Wischen vom Rand holt sie kurz zurück). */
@@ -248,7 +269,7 @@ public class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && fullscreen) immersive(true);
+        if (hasFocus && (fullscreen || geraet())) immersive(true);
     }
 
     @Override
@@ -264,12 +285,17 @@ public class MainActivity extends Activity {
             }
             return true;
         }
+        if (name != null && geraet()) {  // Jarvis-Gerät: Tasten nie an Android (kein Regler), Lautstärke still + HUD-Anzeige
+            if (e.getAction() == KeyEvent.ACTION_DOWN)
+                volumeStill(name.equals("laut") ? AudioManager.ADJUST_RAISE : name.equals("leise") ? AudioManager.ADJUST_LOWER : AudioManager.ADJUST_TOGGLE_MUTE);
+            return true;
+        }
         return super.dispatchKeyEvent(e);
     }
 
     @Override
     public void onBackPressed() {
-        if (fullView != null || fullscreen) { leaveFullscreen(); web.evaluateJavascript("document.fullscreenElement&&document.exitFullscreen().catch(()=>{});window.dispatchEvent(new Event('jarvisfull'))", null); return; }
+        if (fullView != null || fullscreen && !geraet()) { leaveFullscreen(); web.evaluateJavascript("document.fullscreenElement&&document.exitFullscreen().catch(()=>{});window.dispatchEvent(new Event('jarvisfull'))", null); return; }
         if (web == null) { super.onBackPressed(); return; }
         // Erst fragt die App das HUD: offenes Fenster, Menü oder Rückfrage schließen, sonst zurück zum Chat
         web.evaluateJavascript("(function(){try{return !!(window.jarvisBack&&window.jarvisBack())}catch(e){return false}})()", r -> {
@@ -568,6 +594,10 @@ public class MainActivity extends Activity {
             return;
         }
         String path = in == null ? null : in.getStringExtra("path");
+        if (in != null && in.getBooleanExtra("geraet", false) || path != null && (path.contains("rund=1") || path.contains("r1=1"))) {
+            getSharedPreferences("jarvis_geraet", MODE_PRIVATE).edit().putBoolean("an", true).apply();
+            immersive(true);
+        }
         if (path != null && path.startsWith("/")) open(path, fresh);
         else if (fresh) web.loadUrl(base + "/?app=1");
         else if (Intent.ACTION_MAIN.equals(action)) open("/", false);  // App-Symbol: zurück in den normalen Jarvis-Modus
@@ -868,9 +898,16 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 20; }
+        @JavascriptInterface public int api() { return 21; }
+        /** api 20: läuft die App als Jarvis-Gerät (Spot/R1)? Dann kein „Was ist neu“, eigene Lautstärke-Anzeige. */
+        @JavascriptInterface public boolean geraet() { return MainActivity.this.geraet(); }
+        /** api 20: Bildschirm-Helligkeit 0,05…1 (nur dieses Fenster, Jarvis ist auf dem Gerät ja immer vorne). */
+        @JavascriptInterface public void brightness(float v) {
+            ui.post(() -> { android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.screenBrightness = Math.max(0.05f, Math.min(1f, v)); getWindow().setAttributes(lp); });
+        }
 
-        /** api 20: Befehle aus dem Geräte-Fenster: Gerät neu starten (nur mit Root) und App neu starten. */
+        /** api 21: Befehle aus dem Geräte-Fenster: Gerät neu starten (nur mit Root) und App neu starten. */
         @JavascriptInterface public String reboot() { return DeviceInfo.reboot(); }
         @JavascriptInterface public void restartApp() { ui.post(MainActivity.this::recreate); }
 
@@ -885,6 +922,7 @@ public class MainActivity extends Activity {
             AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
             if (am == null) return;
             int adj = dir > 0 ? AudioManager.ADJUST_RAISE : dir < 0 ? AudioManager.ADJUST_LOWER : AudioManager.ADJUST_TOGGLE_MUTE;
+            if (geraet()) { ui.post(() -> volumeStill(adj)); return; }
             ui.post(() -> { try { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, adj, AudioManager.FLAG_SHOW_UI); } catch (Exception ignored) { } });
         }
 
@@ -947,6 +985,8 @@ public class MainActivity extends Activity {
         /** api 8: Android-Einstellungen der Jarvis-Benachrichtigungen (Ton, Vibration je Art). */
         @JavascriptInterface public void openNotifySettings() { ui.post(MainActivity.this::openNotifySettings); }
         @JavascriptInterface public String version() { return BuildConfigLite.version(MainActivity.this); }
+        /** Welche App-Variante: handy, spot oder r1 (für das passende Update). */
+        @JavascriptInterface public String geraet() { return Geraet.art(MainActivity.this); }
         /** api 9: App-Update direkt in der App laden und installieren (ohne Browser/Downloads). */
         @JavascriptInterface public void installUpdate(String url, String version) { Updater.start(MainActivity.this, url, version, false); }
         @JavascriptInterface public String updateState() { return Updater.stateJson(MainActivity.this); }

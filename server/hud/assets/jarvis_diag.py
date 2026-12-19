@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 7
+VERSION = 8
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -474,6 +474,10 @@ def restore(bid: str) -> dict:
         r = admin_call("bcd_import", {"datei": str(d / "start.bcd")}, 120)
         if not r.get("ok"):
             return {"fehler": r.get("fehler") or r.get("meldung") or "Startkonfiguration ließ sich nicht zurückholen."}
+    elif art == "energie" and dat.get("key"):
+        r = admin_call("energie", {"key": dat["key"], "ac": dat.get("ac", "1"), "dc": dat.get("dc", "1")}, 60)
+        if not r.get("ok"):
+            return {"fehler": r.get("fehler") or r.get("meldung") or "Ließ sich nicht zurückholen."}
     elif art == "kuehl":
         r = admin_call("cool", {"wert": dat.get("wert", "0")}, 60)
         if not r.get("ok"):
@@ -1538,7 +1542,7 @@ def _win_scan(tief: bool) -> dict:
                                  ({"1": "aktiv", "0": "passiv"}.get(kq[0], "") if kq else "")))
     try:
         pts.append(bsod_punkt(_lst(d.get("bsod")), _lst(sbd.get("kp41")), _lst(d.get("dumps")), _lst(d.get("memres")), sbd["board"],
-                              float((_load(MEMTEST_FILE) or {}).get("t") or 0)))
+                              float((_load(MEMTEST_FILE) or {}).get("t") or 0), _load(DUMP_FILE) or {}))
     except Exception as exc:  # noqa: BLE001
         print(f"[diag] Bluescreens: {exc}", flush=True)
     for fn in (lambda: _start_point(sbd, d.get("_boot")), lambda: _shell_point(sbd)):
@@ -3702,6 +3706,34 @@ def adb_liste() -> list[dict]:
     return res
 
 
+_AUDIO_ERR = re.compile(r"\bpcm|i2s|\bafe\b|audio|\bsnd|asoc|xrun", re.I)
+# Fehler-Katalog (Sven 19.12.: „Diagnose soll angezeigte Fehler gezielt beheben, egal ob offiziell oder inoffiziell“):
+# Muster einer Fehlermeldung -> passende Reparatur. offiziell=False: Weg, den Android/Hersteller nicht vorsieht (Root, Treiberwerte).
+_FEHLER_KAT = [
+    (re.compile(r"pcm.*(underflow|underrun)|i2s.*(underflow|underrun)|xrun|afe.*(underflow|underrun)", re.I), "ton",
+     "audiorestart", "Ton-Dienst neu starten", False),
+    (re.compile(r"ovl.*(underflow|underrun|err|fail)|ddp.*(underflow|underrun|err|timeout)|disp.*(underflow|underrun)", re.I), "display",
+     "overlay", "Hardware-Overlays abschalten", True),
+    (re.compile(r"fence.*timeout|hwc.*(err|fail)|HWComposer.*(error|fail)|SurfaceFlinger.*(error|timeout)", re.I), "display",
+     "sfrestart", "Bild-Dienst (SurfaceFlinger) neu starten", False),
+    (re.compile(r"esd|te (timeout|miss)|vsync.*(timeout|miss)|dsi.*(err|fail|timeout)|lcm.*(err|fail)", re.I), "display",
+     "dispinfo", "Display-Treiber auslesen (für Treiber-Fix)", False),
+    (re.compile(r"gpu.*(fault|hang|reset)|mali.*(fault|hang)|pvr.*(fault|hang)", re.I), "display",
+     "sfrestart", "Bild-Dienst (SurfaceFlinger) neu starten", False),
+]
+
+
+def _katalog(zeilen: list, punkt: str) -> list[tuple[str, str, bool]]:
+    """[(fix_id, name, offiziell)] für die Zeilen eines Prüfpunkts, jede Reparatur einmal."""
+    out, seen = [], set()
+    for ln in zeilen:
+        for rx, pk, fid, name, off in _FEHLER_KAT:
+            if pk == punkt and rx.search(str(ln)) and fid not in seen:
+                seen.add(fid)
+                out.append((fid, name, off))
+    return out
+
+
 _DISP_ERR = re.compile(r"underrun|underflow|vsync.*(timeout|miss)|ovl.*(err|fail|timeout)|ddp.*(err|fail|timeout)|disp.*(err|fail|timeout)|mtkfb.*(err|fail)|"
                        r"esd|te (timeout|miss)|dsi.*(err|fail|timeout)|lcm.*(err|fail)|hwc.*(err|fail)|fence.*timeout|gpu.*(fault|hang|reset)", re.I)
 
@@ -3758,7 +3790,9 @@ def adb_daten(serial: str) -> dict:
     d["sf"] = "\n".join(ln for ln in _sh(serial, "dumpsys SurfaceFlinger", 40).splitlines() if re.search(r"overlay|HWC|hwcomposer|composition|refresh|vsync", ln, re.I))[:3000]
     kmsg = _sh(serial, "dmesg 2>/dev/null || su -c dmesg 2>/dev/null", 40)
     d["kmsg_ok"] = len(kmsg) > 200 and "Permission denied" not in kmsg[:200]
-    d["kdisp"] = [ln.strip()[:200] for ln in kmsg.splitlines() if _DISP_ERR.search(ln)][-30:]
+    d["kdisp"] = [ln.strip()[:200] for ln in kmsg.splitlines() if _DISP_ERR.search(ln) and not _AUDIO_ERR.search(ln)][-30:]
+    d["kaudio"] = [ln.strip()[:200] for ln in kmsg.splitlines() if _AUDIO_ERR.search(ln) and re.search(r"underflow|underrun|xrun|err|fail|timeout", ln, re.I)][-30:]
+    d["lcm"] = [ln.strip()[:160] for ln in kmsg.splitlines() if re.search(r"\blcm\b|lcm_|\[LCM\]|panel", ln, re.I)][:6]
     log = _sh(serial, "logcat -d -t 4000 *:E", 60)
     d["ldisp"] = [ln.strip()[:200] for ln in log.splitlines() if re.search(r"SurfaceFlinger|hwcomposer|HWComposer|display|Gralloc|mali|pvr|mtk.*disp", ln, re.I)][-30:]
     tags: dict = {}
@@ -3815,6 +3849,10 @@ def adb_punkte(d: dict) -> list[dict]:
         why.append(f"Die Helligkeit ist sehr niedrig ({brpc} %): viele Displays dimmen dann mit PWM und flackern sichtbar.")
     if any(str(c.get("wert", "")).strip() not in ("", "0", "off") for c in _lst(d.get("cabc"))):
         why.append("Die adaptive Hintergrundbeleuchtung (CABC) ist an: sie regelt die Beleuchtung je Bildinhalt nach und kann dabei flackern.")
+    low = [r for r in rates if 0 < float(r) < 55]
+    if low and len(rates) == 1:
+        why.append(f"Das Display läuft nur mit {low[0]:g} Hz. Viele LCD-Displays flackern bei so niedriger Rate sichtbar mit der halben Frequenz "
+                   f"(hier etwa {float(low[0]) / 2:.0f} Hz). Normal sind 60 Hz.")
     if len(rates) > 1:
         why.append(f"Das Display kann zwischen {', '.join(str(r) for r in rates)} Hz wechseln.")
     if not d.get("present") and d.get("volt") and int(d["volt"]) < 4800 and d.get("ac"):
@@ -3829,6 +3867,19 @@ def adb_punkte(d: dict) -> list[dict]:
     if len(rates) > 1:
         fx.append(F("rate", f"Bildwiederholrate fest auf {max(rates):g} Hz", "gering", "Verhindert den Wechsel der Bildwiederholrate (peak/min_refresh_rate).",
                     "Minimal mehr Stromverbrauch.", "Rückgängig: Anzeige-Einstellungen › Bildwiederholrate."))
+    if low and len(rates) == 1:
+        fx.append(F("hz60", "Bildwiederholrate auf 60 Hz erzwingen (inoffiziell)", "mittel",
+                    "Versucht 60 Hz: erst über Android (Anzeigemodus), dann mit Root über den Display-Treiber. Danach misst Jarvis neu und sagt ehrlich, ob es geklappt hat.",
+                    "Kann das Bild kurz schwarz machen. Verträgt das Display 60 Hz nicht, bleibt es schwarz bis zum Neustart (dann ist alles wie vorher).",
+                    "Neustart des Geräts."))
+    for fid, name, off in _katalog(kd + ld, "display"):
+        if fid not in [f["id"] for f in fx]:
+            fx.append(F(fid, name + ("" if off else " (inoffiziell)"), "gering" if fid != "sfrestart" else "mittel",
+                        {"sfrestart": "Startet den Android-Dienst neu, der das Bild zusammensetzt. Behebt hängende Bildpuffer (Fence-Timeouts) und Grafik-Hänger.",
+                         "dispinfo": "Liest mit Root Treiber, Panel und Taktung aus und legt einen Bericht an. Damit kann ein passender Treiber-Fix (anderer Kernel) gebaut werden."
+                         }.get(fid, "Gezielte Reparatur für die angezeigte Fehlermeldung."),
+                        {"sfrestart": "Bildschirm ist 2–3 Sekunden schwarz, offene Apps laden neu.", "dispinfo": "Nur lesen, ändert nichts."}.get(fid, "Gering."),
+                        "Neustart des Geräts."))
     fx.append(F("maxbright", "Helligkeit 100 % (ohne Dimmen)", "gering",
                 "Stellt die Helligkeit fest auf das Maximum. Gedimmt wird per schnellem An/Aus (PWM), bei 100 % gibt es kein An/Aus mehr.",
                 "Das Display ist immer voll hell, etwas mehr Stromverbrauch.", "Rückgängig mit dem Helligkeitsregler."))
@@ -3855,11 +3906,20 @@ def adb_punkte(d: dict) -> list[dict]:
                  f"{d.get('res') or '?'} · {brpc} % Helligkeit" + (" (automatisch)" if bm == "1" else "") + (f" · {len(kd)} Treiber-Fehler" if kd else ""),
                  " ".join(why) or "Keine typische Flacker-Ursache gefunden. Flackert es trotzdem: „Alles gegen Flackern auf einmal“ probieren. " + hw,
                  [f"Kernel: {x}" for x in kd[-6:]] + [f"Android: {x}" for x in ld[-4:]]
+                 + [f"Panel: {x}" for x in _lst(d.get("lcm"))[:3]]
                  + ([] if d.get("kmsg_ok") else ["Kernel-Protokoll (dmesg) nicht lesbar: braucht Root (LineageOS: Entwickler-Optionen › Root für ADB)."])
                  + ([f"Bildwiederholraten: {rates}"] if rates else [])
                  + [f"Beleuchtung: {b['pfad']} = {b['wert']} von {b['max']}" for b in bl[:2]]
                  + [f"CABC: {c['pfad']} = {c['wert'] or '?'}" for c in cabc[:2]]
                  + [f"Root: {'ja' if root else 'nein (LineageOS › Entwickler-Optionen › Root für ADB)'}"], fx, rat=hw))
+    ka = _lst(d.get("kaudio"))
+    if ka:
+        afx = [F(fid, name + ("" if off else " (inoffiziell)"), "gering",
+                 "Startet den Ton-Dienst neu. Ein Pufferunterlauf (underflow) heißt: der Ton-Treiber bekam kurz keine Daten, das knackt oder setzt aus.",
+                 "Laufender Ton bricht kurz ab.", "Nicht nötig.") for fid, name, off in _katalog(ka, "ton")]
+        pts.append(P("ton", "hardware", "Ton-Treiber", "warn", f"{len(ka)} Fehler im Kernel-Protokoll",
+                     "Der Ton-Treiber meldet Pufferunterläufe. Das hat nichts mit dem Bild oder dem Flackern zu tun, kann aber Knacken oder Aussetzer machen.",
+                     [f"Kernel: {x}" for x in ka[-6:]], afx))
     temps = [t / 1000 if t > 1000 else t for t in _lst(d.get("temps"))]
     if temps:
         mx = max(temps)
@@ -3918,6 +3978,11 @@ def adb_scan(serial: str) -> dict:
 EINRICHTEN = None  # vom HUD am PC gesetzt: Funktion (serial, "wlan"|"jarvis") -> {"ok", "meldung"} (WLAN/Server kennt nur der PC)
 
 
+def _rate(serial: str) -> float:
+    r = re.findall(r"(?:refreshRate|fps)=([0-9.]+)", _sh(serial, "dumpsys display | grep -m 3 -E 'mActiveSfDisplayMode|mBaseDisplayInfo|refreshRate'", 30))
+    return float(r[0]) if r else 0.0
+
+
 def adb_fix(serial: str, fid: str) -> dict:
     if fid in ("wlan", "jarvis"):
         if not EINRICHTEN:
@@ -3937,6 +4002,44 @@ def adb_fix(serial: str, fid: str) -> dict:
         r = max([float(x) for x in re.findall(r"(?:refreshRate|fps)=([0-9.]+)", _sh(serial, "dumpsys display", 40))] or [60.0])
         _sh(serial, f"settings put system peak_refresh_rate {r:g}; settings put system min_refresh_rate {r:g}")
         return {"ok": True, "meldung": f"Bildwiederholrate steht fest auf {r:g} Hz."}
+    if fid == "audiorestart":
+        _su(serial, "setprop ctl.restart audioserver 2>/dev/null || killall audioserver")
+        return {"ok": True, "meldung": "Ton-Dienst neu gestartet. Kommt der Fehler wieder, ist es meist harmlos (nur bei Aussetzern wichtig)."}
+    if fid == "sfrestart":
+        _su(serial, "setprop ctl.restart surfaceflinger 2>/dev/null || (stop surfaceflinger; start surfaceflinger)")
+        time.sleep(4)
+        return {"ok": True, "meldung": "Bild-Dienst neu gestartet. Flackert es noch?"}
+    if fid == "dispinfo":
+        rep = _su(serial, "cat /proc/cmdline; echo ---; ls /sys/kernel/debug 2>/dev/null | grep -iE 'mtkfb|disp|ddp|dri|lcm|dsi'; echo ---; "
+                          "ls /sys/class/graphics/fb0 2>/dev/null; echo ---; cat /sys/class/graphics/fb0/modes 2>/dev/null; echo ---; "
+                          "dmesg | grep -iE 'lcm|lcd|dsi|panel|fps|vfp|hfp' | head -60", 60)
+        f = BASE / f"adb-display-{re.sub(r'[^A-Za-z0-9]', '_', serial)}.txt"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(rep, encoding="utf-8")
+        kurz = [ln for ln in rep.splitlines() if re.search(r"lcm|panel|fps", ln, re.I)][:3]
+        return {"ok": bool(rep.strip()), "meldung": f"Display-Treiber ausgelesen, Bericht: {f}" + ("\n" + "\n".join(kurz) if kurz else "")}
+    if fid == "hz60":
+        vorher = _rate(serial)
+        disp = _sh(serial, "dumpsys display", 40)
+        modes = re.findall(r"\{id=(\d+), width=\d+, height=\d+, fps=([0-9.]+)", disp)
+        schritte = []
+        m60 = [i for i, f_ in modes if abs(float(f_) - 60) < 2]
+        if m60:
+            _sh(serial, f"settings put system min_refresh_rate 60; settings put system peak_refresh_rate 60; service call SurfaceFlinger 1035 i32 {m60[0]}")
+            schritte.append("Android-Anzeigemodus 60 Hz gesetzt")
+        else:
+            schritte.append(f"Android kennt nur {', '.join(f_ for _, f_ in modes) or '?'} Hz, keinen 60-Hz-Modus")
+        # MediaTek-Treiber (inoffiziell): dynamische Bildrate, falls der Kernel sie anbietet
+        for node, val in (("/sys/kernel/debug/mtkfb", "dynfps:60"), ("/sys/kernel/debug/mtkfb", "fps:60"),
+                          ("/sys/class/graphics/fb0/dynamic_fps", "60"), ("/sys/devices/platform/mtkfb/fps", "60")):
+            if _su(serial, f"[ -w {node} ] && echo {val} > {node} && echo OK").strip().endswith("OK"):
+                schritte.append(f"Treiber: {val} → {node}")
+        time.sleep(2)
+        nachher = _rate(serial)
+        ok = nachher >= 58
+        return {"ok": ok, "meldung": (f"Bildwiederholrate jetzt {nachher:g} Hz (vorher {vorher:g} Hz). Flackert es noch?" if ok else
+                                      f"60 Hz ließ sich ohne anderen Kernel nicht einstellen (weiter {nachher:g} Hz). " + "; ".join(schritte)
+                                      + ". Nächster Schritt: „Display-Treiber auslesen“, damit ein Kernel mit 60 Hz gebaut werden kann.")}
     if fid == "maxbright":
         _sh(serial, "settings put system screen_brightness_mode 0; settings put system screen_brightness 255; cmd display set-brightness 1.0 2>/dev/null")
         return {"ok": True, "meldung": "Helligkeit steht fest auf 100 % (ohne Dimmen). Flackert es noch?"}
@@ -4496,7 +4599,7 @@ def _selbst_riegel() -> dict:
         "Der Riegel, bei dem Fehler oder Bluescreens kommen, ist defekt: ersetzen (Garantie prüfen)."], ort="Neben dem Prozessor, die langen Steckplätze")
 
 
-def bsod_punkt(bsods: list, kp41: list, dumps: list, memres: list, brd: str = "", memtest_t: float = 0) -> dict:
+def bsod_punkt(bsods: list, kp41: list, dumps: list, memres: list, brd: str = "", memtest_t: float = 0, analysen: dict | None = None) -> dict:
     """Punkt „Bluescreens“ (reine Funktion, testbar): Stop-Codes erklären, Absturzdateien, Speichertest-Ergebnis, passende Behebungen."""
     ev = []
     for b in bsods or []:
@@ -4538,6 +4641,27 @@ def bsod_punkt(bsods: list, kp41: list, dumps: list, memres: list, brd: str = ""
                 fx.append(F("memtest", "Speichertest beim nächsten Neustart (erneut)", "mittel",
                             "Plant die Windows-Speicherdiagnose erneut. Jarvis wertet das Ergebnis und einen Bluescreen danach automatisch aus.",
                             "Offene Programme werden geschlossen. Gibt es wieder einen Bluescreen, startet der PC einfach neu.", "", admin=True, neustart=True, dauer="15–30 Minuten"))
+        ana = (analysen or {})
+        for x in (dumps or [])[:3]:
+            a_ = ana.get(str(x.get("n")))
+            if a_:
+                det.insert(0, f"Absturzdatei {x.get('n')}: {a_.get('text')}")
+                if a_.get("treiber"):
+                    why.insert(0, f"Ausgelöst hat den Bluescreen: {a_['treiber']}" + (f" ({a_['bild']})" if a_.get("bild") else "") + ".")
+        if dumps:
+            n0 = str(dumps[0].get("n") or "")
+            if n0 not in ana:
+                fx.append(F(f"dump:{n0}", "Absturzdatei auswerten: welcher Treiber war es?", "gering",
+                            f"Wertet {n0} mit dem Microsoft-Debugger (cdb, kostenlos) aus und zeigt den Treiber, der den Bluescreen ausgelöst hat. "
+                            "Fehlt der Debugger, installiert Jarvis „WinDbg“ von Microsoft (winget).",
+                            "Keins (nur lesen). Braucht Internet für die Symbol-Dateien, dauert 1–5 Minuten.", "", admin=True, dauer="1–5 Minuten"))
+        if any(e["c"] == 0x9F for e in ev):
+            fx.append(F("energie:pcie", "PCIe-Energiesparen ausschalten", "gering",
+                        "Stellt „PCI Express › Verbindungszustand-Energieverwaltung“ im aktiven Energieplan auf „Aus“. Bei 0x9F hängt oft eine Karte (Grafik, SSD, WLAN) beim Aufwachen.",
+                        "Der PC braucht im Leerlauf ein paar Watt mehr.", "Die alte Einstellung wird gesichert (Reiter Sicherungen).", admin=True))
+            fx.append(F("energie:usb", "USB-Energiesparen ausschalten", "gering",
+                        "Stellt „USB › Selektives Energiesparen“ auf „Deaktiviert“. Hilft, wenn ein USB-Gerät beim Schlafen/Aufwachen hängt.",
+                        "Der PC braucht im Leerlauf etwas mehr Strom, Laptop-Akku hält etwas kürzer.", "Die alte Einstellung wird gesichert (Reiter Sicherungen).", admin=True))
         if top in ("treiber", "grafik") or "treiber" in arten:
             fx.append(F("treiber", "Treiber-Updates von Windows Update installieren", "mittel", "Sucht und installiert Treiber-Updates (Windows Update, Kategorie Treiber).",
                         "Ein neuer Treiber kann selten neue Probleme bringen. Jarvis legt vorher einen Wiederherstellungspunkt an.", "Wiederherstellungspunkt.", admin=True, dauer="5–20 Minuten"))
@@ -4572,8 +4696,117 @@ def _do_bsod(key: str, pt: dict, fx: dict, opts: dict, raw: dict) -> dict | None
     if fb == "chk":
         return _need(admin_call("chkdsk_scan", {"lw": "C"}))
     if fb == "such":
-        return {"ok": True, "suche": fx.get("suche"), "meldung": "Suche nach Lösungen…"}
+        return {"ok": True, "suche": fx.get("suche"), "suche_art": "fehler", "meldung": "Suche nach Lösungen…"}
+    if fb == "dump":
+        n = fx["id"].split(":", 1)[1]
+        r = _need(admin_call("dump_analyse", {"n": n}, 900))
+        if r.get("ok") and r.get("analyse"):
+            d_ = _load(DUMP_FILE) or {}
+            d_[n] = r["analyse"]
+            _save(DUMP_FILE, d_)
+        return r
+    if fb == "energie":
+        k = fx["id"].split(":", 1)[1]
+        if k not in _ENERGIE:
+            raise RuntimeError("Unbekannte Einstellung.")
+        alt = _energie_lesen(k)
+        r = _need(admin_call("energie", {"key": k, "ac": "0", "dc": "0"}, 60))
+        if r.get("ok"):
+            _backup_new(f"Energieplan vor „{_ENERGIE[k][2]} aus“", "energie", {"key": k, **alt})
+        return r
     return None
+
+
+DUMP_FILE = BASE / "dumps.json"   # {Dateiname: {treiber, bild, code, text}}
+_ENERGIE = {"pcie": ("sub_pciexpress", "ee12f906-d277-404b-b6da-e5fa1a576df5", "PCIe-Energiesparen"),
+            "usb": ("2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226", "USB-Energiesparen")}
+_DRV = [  # Treiber-Datei -> verständlicher Name + Rat
+    (r"^nvlddmkm|^nvhda", "NVIDIA-Grafiktreiber", "Grafiktreiber von nvidia.com neu installieren (Option „Neuinstallation“)."),
+    (r"^atikmdag|^amdkmdag|^amdkmpfd|^atikmpag", "AMD-Grafiktreiber", "Grafiktreiber von amd.com neu installieren."),
+    (r"^igdkmd|^igfx", "Intel-Grafiktreiber", "Intel-Grafiktreiber vom Mainboard-Hersteller oder intel.de aktualisieren."),
+    (r"^iastor|^iaVROC|^iaStorAC", "Intel-Speichertreiber (RST)", "Intel Rapid Storage vom Mainboard-Hersteller aktualisieren."),
+    (r"^stornvme|^storport|^nvme|^samsung|^secnvme", "SSD-/NVMe-Treiber", "SSD-Firmware mit dem Hersteller-Programm (z. B. Samsung Magician) aktualisieren."),
+    (r"^netwtw|^netwbw|^netwlv", "Intel-WLAN-Treiber", "Intel-WLAN-Treiber aktualisieren (Intel Driver & Support Assistant)."),
+    (r"^e1[a-z]\d|^e1d|^e1r|^iansw", "Intel-Netzwerktreiber", "Intel-LAN-Treiber vom Mainboard-Hersteller aktualisieren."),
+    (r"^rt\d+|^rtwlan|^rtkvhd|^rtux", "Realtek-Treiber (Netzwerk/Ton)", "Realtek-Treiber vom Mainboard-Hersteller aktualisieren."),
+    (r"^bth|^ibtusb|^btfilter", "Bluetooth-Treiber", "Bluetooth-Treiber aktualisieren, testweise den Bluetooth-Stick abziehen."),
+    (r"^usbxhci|^usbhub|^ucx01000|^usbport", "USB-Treiber", "Chipsatz-Treiber aktualisieren, USB-Geräte einzeln abziehen und testen."),
+    (r"^pci\.sys$|^acpi\.sys$", "PCI/ACPI (ein Gerät hat beim Energiesparen nicht geantwortet)", "PCIe-Energiesparen aus, Chipsatz-Treiber und BIOS aktualisieren."),
+    (r"^ntoskrnl|^hal\.dll", "Windows-Kern (kein einzelner Treiber erkennbar)", "Oft RAM, Netzteil oder BIOS: Speichertest, XMP aus, BIOS aktualisieren."),
+]
+
+
+def dump_text(out: str) -> dict:
+    """Ausgabe von „cdb -z … -c !analyze -v“ verstehen (reine Funktion, testbar)."""
+    g = lambda k: (re.search(rf"^\s*{k}:\s*(\S[^\r\n]*)", out, re.M) or [None, ""])[1].strip()  # noqa: E731
+    bild = g("IMAGE_NAME") or g("MODULE_NAME")
+    code = g("BUGCHECK_CODE") or g("BUGCHECK_STR")
+    name, rat = "", ""
+    for rx, nm, rt in _DRV:
+        if bild and re.search(rx, bild, re.I):
+            name, rat = nm, rt
+            break
+    if bild and not name:
+        name, rat = f"Treiber {bild}", f"Hersteller von {bild} suchen und diesen Treiber aktualisieren oder das Gerät testweise abziehen/deinstallieren."
+    eimer = g("FAILURE_BUCKET_ID")
+    txt = (f"{name} ({bild}). {rat}" if bild else "Kein einzelner Treiber erkennbar.") + (f" Kennung: {eimer}." if eimer else "")
+    return {"treiber": name, "bild": bild, "code": code, "eimer": eimer, "rat": rat, "text": txt}
+
+
+def _cdb() -> str:
+    pf = [os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), os.environ.get("ProgramFiles", r"C:\Program Files")]
+    for base in pf:
+        c = Path(base) / "Windows Kits/10/Debuggers/x64/cdb.exe"
+        if c.exists():
+            return str(c)
+    for c in sorted(Path(pf[1], "WindowsApps").glob("Microsoft.WinDbg_*_x64__*/amd64/cdb.exe"), reverse=True):
+        return str(c)
+    return ""
+
+
+def _adm_dump_analyse(a):
+    n = str(a.get("n") or "")
+    if not re.fullmatch(r"[\w\-]{1,60}\.dmp", n):
+        return {"ok": False, "meldung": "Ungültiger Dateiname."}
+    f = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Minidump" / n
+    if not f.exists():
+        return {"ok": False, "meldung": f"{n} gibt es nicht mehr."}
+    cdb = _cdb()
+    if not cdb:
+        _run(["winget", "install", "--id", "Microsoft.WinDbg", "-e", "--silent", "--accept-package-agreements", "--accept-source-agreements"], 900)
+        cdb = _cdb()
+    if not cdb:
+        return {"ok": False, "meldung": "Der Microsoft-Debugger ließ sich nicht installieren. Von Hand: Microsoft Store › „WinDbg“, danach erneut auswerten."}
+    sym = Path(os.environ.get("TEMP", r"C:\Windows\Temp")) / "jarvis-symbole"
+    code, out = _run([cdb, "-z", str(f), "-y", f"srv*{sym}*https://msdl.microsoft.com/download/symbols", "-c", "!analyze -v; q"], 900)
+    d = dump_text(out)
+    if not d["bild"] and not d["code"]:
+        return {"ok": False, "meldung": "Die Absturzdatei ließ sich nicht auswerten: " + out[-200:]}
+    return {"ok": True, "analyse": d, "meldung": d["text"]}
+
+
+def _energie_lesen(k: str) -> dict:
+    sub, st, _ = _ENERGIE[k]
+    _, out = _run(["powercfg", "/qh", "scheme_current", sub, st], 20)
+    v = re.findall(r":\s*0x0*([0-9a-f]+)\s*$", out, re.I | re.M)
+    return {"ac": str(int(v[-2], 16)) if len(v) >= 2 else "1", "dc": str(int(v[-1], 16)) if v else "1"}
+
+
+def _adm_energie(a):
+    k = str(a.get("key") or "")
+    if k not in _ENERGIE:
+        return {"ok": False, "meldung": "Unbekannte Einstellung."}
+    ac, dc = str(a.get("ac", "0")), str(a.get("dc", "0"))
+    if not (ac.isdigit() and dc.isdigit() and int(ac) <= 3 and int(dc) <= 3):
+        return {"ok": False, "meldung": "Ungültiger Wert."}
+    sub, st, nm = _ENERGIE[k]
+    code, out = _run(["powercfg", "/setacvalueindex", "scheme_current", sub, st, ac], 30)
+    _run(["powercfg", "/setdcvalueindex", "scheme_current", sub, st, dc], 30)
+    _run(["powercfg", "/setactive", "scheme_current"], 30)
+    return {"ok": code == 0, "meldung": (f"{nm} ist aus." if ac == "0" else f"{nm} wieder wie vorher.") if code == 0 else out[-200:]}
+
+
+ADMIN_OK.update({"dump_analyse": _adm_dump_analyse, "energie": _adm_energie})
 
 
 # ---- Speichertest merken und auswerten (auch wenn danach ein Bluescreen kam)

@@ -1561,6 +1561,116 @@ async def _vtags_start() -> None:
     asyncio.create_task(warm())
 
 
+# ---------------- Updates je Gerät getrennt (Sven, 19.12.) ----------------
+# "Nicht alles updaten, nur weil man am PC etwas ändert." Jedes Gerät holt ein Update nur, wenn sich SEINE Dateien
+# geändert haben. Sonst übernimmt es nur die neue Stand-Nummer (kein Download, kein Neustart).
+#   Server (AMP):  alles außer android/, pi/, client/, docs/, tests/, .github/, HA-Integration, Texte.
+#   PC (Windows):  hud_server.py, index.html, assets/, tts_server.py, client/*.ps1/.cs/.ico (wie _PC_FILES).
+#   Knoten/Linux:  dieselben HUD-Dateien + client/*.sh, knoten*.py (keine Windows-Dateien).
+#   App/Uhr:       eigene Releases, nur wenn android/app bzw. android/wear geändert (android-app.yml).
+# Welche Dateien sich geändert haben, sagt GitHub (compare). Geht das nicht (offline, > 300 Dateien): wie früher updaten.
+_chg_cache: dict = {}
+_SRV_FREMD = ("android/", "pi/", "client/", "docs/", "tests/", ".github/", ".claude/", "custom_components/")
+_SRV_FREMD_DATEIEN = {"hacs.json", "version-basis.txt"}
+
+
+async def _changed_files(old: str, new: str) -> list[str] | None:
+    """Dateien, die sich von Stand old bis new geändert haben. None = unbekannt (dann gilt: Update nötig)."""
+    if not (_re.fullmatch(r"[0-9a-f]{40}", old or "") and _re.fullmatch(r"[0-9a-f]{40}", new or "")):
+        return None
+    if old == new:
+        return []
+    key = f"{old}...{new}"
+    if key in _chg_cache:
+        return _chg_cache[key]
+    h = {"Accept": "application/vnd.github+json", "User-Agent": "jarvis-hud"}
+    tok = (_secrets_load() or {}).get("github_token")
+    if tok:
+        h["Authorization"] = f"Bearer {tok}"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as c:
+            r = await c.get(f"https://api.github.com/repos/{REPO}/compare/{key}", headers=h)
+        if r.status_code != 200:
+            return None
+        files = [str(f.get("filename") or "") for f in (r.json() or {}).get("files") or []]
+        files += [str(f.get("previous_filename") or "") for f in (r.json() or {}).get("files") or [] if f.get("previous_filename")]
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
+    if len(files) >= 300 or "" in files:
+        return None  # zu viele (GitHub zeigt höchstens 300) oder kaputt: lieber richtig updaten
+    if len(_chg_cache) > 50:
+        _chg_cache.clear()
+    _chg_cache[key] = files
+    return files
+
+
+def _teil_server(f: str) -> bool:
+    """Braucht der Server (AMP-Instanz) diese Datei?"""
+    if f.startswith(_SRV_FREMD) or f in _SRV_FREMD_DATEIEN:
+        return False
+    return not ("/" not in f and f.lower().endswith(".md"))  # README.md, CLAUDE.md …
+
+
+def _teil_pc(f: str, windows: bool | None = None) -> bool:
+    """Braucht dieses Gerät (PC oder Knoten) die Datei? Nur was _install_update wirklich hinlegt."""
+    win = (os.name == "nt") if windows is None else windows
+    if f.startswith("server/hud/assets/"):
+        return True
+    if f not in _PC_FILES:
+        return False
+    if f.endswith((".ps1", ".cs", ".ico")):
+        return win
+    if f.endswith(".sh") or f.startswith("client/knoten"):
+        return not win
+    return True
+
+
+async def _update_noetig(cur: str, latest: str) -> bool:
+    """True = dieses Gerät muss den Stand latest wirklich installieren. False = nur die Nummer übernehmen."""
+    if not latest or cur == latest:
+        return False
+    files = await _changed_files(cur, latest)
+    if files is None:
+        return True
+    teil = _teil_pc if IS_PC else _teil_server
+    return any(teil(f) for f in files)
+
+
+def _stand_uebernehmen(sha: str, why: str) -> bool:
+    """Neuer Stand betrifft dieses Gerät nicht: nur VERSION mitziehen (kein Download, kein Neustart)."""
+    if not _re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        return False
+    old = _current_version()
+    try:
+        tmp = VERSION_FILE.with_name(VERSION_FILE.name + ".neu")
+        tmp.write_text(sha, encoding="ascii")
+        tmp.replace(VERSION_FILE)
+    except OSError as exc:
+        print(f"[update] Stand {sha[:7]} konnte nicht übernommen werden: {exc}", flush=True)
+        return False
+    msg = f"{_vname(sha)} betrifft dieses Gerät nicht ({why}), nur Nummer übernommen (vorher {_vname(old) or '?'}), kein Neustart"
+    if IS_PC:
+        _update_log(msg)
+    else:
+        print(f"[update] {msg}", flush=True)
+        try:
+            _kv_set("srv_upd_last", {"ok": True, "sha": sha[:7], "version": _vname(sha), "t": time.time(), "nur_nummer": True})
+            globals().get("_chl_note_install", lambda: None)()
+        except Exception as exc:  # noqa: BLE001 - nur Anzeige, das Übernehmen hat geklappt
+            print(f"[update] Vermerk fehlgeschlagen: {exc}", flush=True)
+    return True
+
+
+async def _stand_pruefen(cur: str, latest: str, why: str) -> bool:
+    """Gemeinsamer Schritt vor jedem Update: braucht dieses Gerät den Stand nicht, Nummer übernehmen.
+    Rückgabe True = erledigt (nichts zu installieren)."""
+    if not latest or cur == latest:
+        return True
+    if await _update_noetig(cur, latest):
+        return False
+    return _stand_uebernehmen(latest, why)
+
+
 def _local_only(request: Request) -> JSONResponse | None:
     """Nur am PC (lokales HUD) und nur aus dem HUD selbst (eigener Header, blockt fremde Webseiten)."""
     if not IS_PC:
@@ -1573,6 +1683,8 @@ def _local_only(request: Request) -> JSONResponse | None:
 @app.get("/update/status")
 async def update_status(force: int = 0):
     cur, latest = _current_version(), await _latest_version(bool(force))
+    if latest and cur and cur != latest and await _stand_pruefen(cur, latest, "betrifft dieses Gerät nicht"):
+        cur = _current_version()  # Stand betrifft dieses Gerät nicht: Nummer übernommen, kein Update nötig
     out = {"mode": "pc" if IS_PC else "server", "current": cur[:7], "latest": latest[:7], "latest_sha": latest,
            "current_name": _vname(cur), "latest_name": _vname(latest),
            "available": bool(latest) and cur != latest}
@@ -1819,6 +1931,8 @@ async def update_install(request: Request):
         return JSONResponse({"detail": "GitHub nicht erreichbar"}, status_code=502)
     if sha == _current_version():
         return JSONResponse({"ok": True, "files": 0, "version": _vname(sha), "aktuell": True})
+    if await _stand_pruefen(_current_version(), sha, "Update von Hand"):
+        return JSONResponse({"ok": True, "files": 0, "version": _vname(sha), "aktuell": True, "nur_nummer": True})
     try:
         n = await asyncio.to_thread(_apply_update, sha, "Update von Hand")
     except Exception as e:  # noqa: BLE001
@@ -1886,7 +2000,8 @@ async def _autoupdate_loop() -> None:
         try:
             if _autoupdate_on() and time.time() - _last_activity["t"] > AUTOUPDATE_IDLE:
                 sha = await _pc_follow_target()
-                if sha and sha != _current_version() and sha not in _bad_shas():
+                if sha and sha != _current_version() and sha not in _bad_shas() \
+                        and not await _stand_pruefen(_current_version(), sha, "automatisch"):
                     n = await asyncio.to_thread(_apply_update, sha, "automatisches Update")
                     print(f"[update] automatisch installiert: {_vname(sha)} ({n} Dateien), Waechter prueft den Neustart", flush=True)
                     return
@@ -2030,7 +2145,9 @@ async def _srv_autoupdate_loop() -> None:
             if _srv_supported() and _srv_autoupdate_on() and _srv_upd["state"] != "startet":
                 sha, cur = await _latest_version(), _current_version()
                 failed = _kv_get("srv_upd_failed", "")
-                if sha and sha != cur and sha != failed:
+                if sha and sha != cur and sha != failed and await _stand_pruefen(cur, sha, "automatisch"):
+                    _srv_upd.update(state="", why="", t=time.time())
+                elif sha and sha != cur and sha != failed:
                     busy = _srv_busy()
                     if busy:
                         _srv_upd.update(state="wartet", why=busy, t=time.time())
@@ -2109,6 +2226,9 @@ async def _srv_update_now() -> dict:
         return {"fehler": "GitHub ist gerade nicht erreichbar."}
     if sha == cur:
         return {"ok": True, "aktuell": True, "text": f"Der Server ist schon aktuell ({_vlabel(cur)})."}
+    if await _stand_pruefen(cur, sha, "von Hand"):
+        return {"ok": True, "aktuell": True, "nur_nummer": True,
+                "text": f"{_vlabel(sha)} ändert nichts am Server, nur die Nummer ist jetzt aktuell. Kein Neustart nötig."}
     if not _srv_request(sha, "von Hand"):
         return {"fehler": "Update konnte nicht angefordert werden."}
     return {"ok": True, "text": f"Server aktualisiert sich jetzt auf {_vlabel(sha)}. Jarvis ist dafür ein paar Minuten weg und meldet sich danach."}
@@ -4555,7 +4675,24 @@ async def push_list():
 
 
 APP_APK_URL = f"https://github.com/{REPO}/releases/download/android-app/jarvis.apk"
-_app_latest = {"v": "", "t": 0.0, "etag": ""}
+_app_latest = {"v": "", "t": 0.0, "etag": "", "je": {}}
+# Eigene App je Gerät (Sven 19.12.): Release-Text "Jarvis-App X · Jarvis-Spot Y · Jarvis-R1 Z · Jarvis-Uhr W",
+# Dateien jarvis.apk (Handy), jarvis-spot.apk, jarvis-r1.apk. Fehlt eine Zeile (alter Release), gilt die Handy-App.
+APP_GERAETE = {"handy": ("Jarvis-App", "jarvis.apk"), "spot": ("Jarvis-Spot", "jarvis-spot.apk"), "r1": ("Jarvis-R1", "jarvis-r1.apk")}
+
+
+def _app_geraet(g: str) -> str:
+    g = _re.sub(r"[^a-z0-9]", "", (g or "").lower())
+    return {"echo": "spot", "echospot": "spot", "rook": "spot", "rabbit": "r1", "rabbitr1": "r1"}.get(g, g if g in APP_GERAETE else "handy")
+
+
+def _app_info(geraet: str = "handy") -> tuple[str, str]:
+    """(Version, Download-Link) der App für dieses Gerät."""
+    g = _app_geraet(geraet)
+    je = _app_latest.get("je") or {}
+    if g != "handy" and je.get(g):
+        return je[g], f"https://github.com/{REPO}/releases/download/android-app/{APP_GERAETE[g][1]}"
+    return _app_latest["v"], APP_APK_URL
 APP_CHECK_EVERY = 300  # alle 5 Min auf neue App prüfen (mit ETag: unveränderte Antworten zählen nicht gegen das GitHub-Limit)
 
 
@@ -4576,19 +4713,27 @@ async def _app_latest_version(force: bool = False) -> str:
                 _app_latest["t"] = time.time()
             elif r.status_code == 200:
                 _app_latest["etag"] = r.headers.get("etag", "")
-                m = _re.search(r"Jarvis-App\s+(\d+\.\d+\.\d+)", (r.json() or {}).get("body") or "")
+                body = (r.json() or {}).get("body") or ""
+                m = _re.search(r"Jarvis-App\s+(\d+\.\d+\.\d+)", body)
                 if m:
-                    _app_latest.update(v=m.group(1), t=time.time())
+                    je = {}
+                    for g, (name, _f) in APP_GERAETE.items():
+                        mg = _re.search(rf"{name}\s+(\d+\.\d+\.\d+)", body)
+                        if mg:
+                            je[g] = mg.group(1)
+                    _app_latest.update(v=m.group(1), t=time.time(), je=je)
         except (httpx.HTTPError, ValueError):
             pass
     return _app_latest["v"]
 
 
 @app.get("/j/app/latest")
-async def app_latest(force: int = 0, have: str = ""):
-    """Für die Update-Anzeige in der Android-App: neueste Version + Download-Link."""
-    v = await _app_latest_version(bool(force))
-    return JSONResponse({"version": v, "url": APP_APK_URL, "available": bool(v and have and _ver_tuple(v) > _ver_tuple(have)),
+async def app_latest(force: int = 0, have: str = "", geraet: str = ""):
+    """Für die Update-Anzeige in der Android-App: neueste Version + Download-Link der App für dieses Gerät
+    (geraet = handy, spot oder r1; alte Apps schicken nichts = Handy)."""
+    await _app_latest_version(bool(force))
+    v, url = _app_info(geraet)
+    return JSONResponse({"version": v, "url": url, "geraet": _app_geraet(geraet), "available": bool(v and have and _ver_tuple(v) > _ver_tuple(have)),
                          "notify": _push_kind_on(_secrets_load(), "update")},
                         headers={"Cache-Control": "no-store"})
 
@@ -4608,7 +4753,7 @@ async def _update_push_loop() -> None:
             if not IS_PC:
                 sha, cur = await _latest_version(), _current_version()
                 auto = _srv_supported() and _srv_autoupdate_on() and _kv_get("srv_upd_failed", "") != sha
-                if not auto and sha and cur and sha != cur and _kv_get("push_srv_sha", "") != sha and time.time() - float(_kv_get("push_srv_t", 0) or 0) > 12 * 3600:
+                if not auto and sha and cur and sha != cur and _kv_get("push_srv_sha", "") != sha and await _update_noetig(cur, sha) and time.time() - float(_kv_get("push_srv_t", 0) or 0) > 12 * 3600:
                     _kv_set("push_srv_sha", sha)
                     _kv_set("push_srv_t", time.time())
                     await push(f"Server-Update auf {_vlabel(sha)} verfügbar. In AMP auf Update und dann Restart tippen.", "Jarvis Update", kind="update")
@@ -47802,11 +47947,19 @@ def _diag_log(geraet: str, a: dict, r: dict) -> None:
 async def diag_suche(request: Request):
     """Inoffizielle BIOS-Versionen suchen (nur Links + Warnung, nichts wird eingespielt)."""
     try:
-        q = str((await request.json()).get("q") or "")[:200]
+        body = await request.json()
+        q, art = str(body.get("q") or "")[:200], str(body.get("art") or "bios")
     except Exception:  # noqa: BLE001
-        q = ""
+        q, art = "", "bios"
     if not q:
         return JSONResponse({"fehler": "Suchbegriff fehlt"})
+    if art != "bios":   # Fehler/Bluescreen/Ereignis: Lösungen suchen, nichts mit BIOS-Mods (Sven 19.12.)
+        r = await web_search(f"Ursache und bewährte Lösung für dieses Windows-Problem: {q}",
+                             "Antworte auf Deutsch: 1 Satz Ursache, dann höchstens 5 nummerierte, konkrete Schritte zum Beheben, "
+                             "einfachste zuerst. Keine inoffiziellen BIOS-Versionen. Nenne die Quellen.")
+        if not r:
+            return JSONResponse({"fehler": "Websuche geht gerade nicht (keine KI mit Websuche eingerichtet)."})
+        return JSONResponse({"text": r.get("text", ""), "quellen": (r.get("sources") or [])[:8]})
     r = await web_search(f"Inoffizielle bzw. Community-modifizierte BIOS/UEFI-Versionen für: {q}. Welche Projekte/Foren bieten sie an "
                          f"(z. B. Win-Raid-Forum, GitHub), was ändern sie, und wie vertrauenswürdig sind die Quellen?",
                          "Antworte auf Deutsch in höchstens 6 kurzen Sätzen. Nenne die Quellen. Keine Anleitung zum Einspielen.")
@@ -65034,7 +65187,7 @@ def _r1_check() -> dict:
     st = _r1_state(quick=True)
     return {"os": "windows" if nt else _sys.platform, "arch": arch, "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
             "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
-            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
+            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": _r1_win_treiber_ok() if nt else True, "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
             "basis_da": (d / "base" / "system.img").is_file(), "sicherungen": _r1_backups(),
             "job": {k: (_r1_pc["job"] or {}).get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung")}
             if _r1_pc["job"] else None}
@@ -65476,7 +65629,78 @@ def _r1_usbdk_stoert() -> list[str]:
     return [v.get("name") or k for k, v in vorher.items() if v.get("status") == "OK" and k in jetzt and jetzt[k].get("status") != "OK"]
 
 
-def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, usbdk_ok: bool = False) -> None:
+R1_WIN_SETUP = r"""$ErrorActionPreference = 'Stop'
+$t = Join-Path $env:TEMP 'jarvis-r1-treiber'; New-Item -ItemType Directory -Force $t | Out-Null; Set-Location $t
+$log = Join-Path $t 'treiber.log'; Set-Content -Path $log -Value "R1-Treiber $(Get-Date -Format s)"
+$pnp = "$env:SystemRoot\System32\pnputil.exe"
+# 1) alte MediaTek-Pakete mit usb2ser.sys entfernen (Speicherintegrität blockiert sie, sie verdrängen den guten Treiber)
+Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { Select-String -Path $_.FullName -Pattern 'usb2ser.sys' -Quiet } | ForEach-Object {
+  & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Add-Content $log; Add-Content $log "alt entfernt: $($_.Name) ($LASTEXITCODE)" }
+# 2) MediaTek-CDC-Treiber von Windows Update (nutzt usbser.sys von Windows)
+$cab = 'mtk.cab'; Remove-Item -Recurse -Force $cab, 'mtk' -ErrorAction SilentlyContinue
+& "$env:SystemRoot\System32\curl.exe" -fsSLo $cab 'https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2016/07/20896845_fdc6bb5aa9a9bac99adf85d931d6c21d1130a96e.cab' 2>&1 | Add-Content $log
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $cab)) { Add-Content $log "Download fehlgeschlagen ($LASTEXITCODE)"; exit 2 }
+New-Item -ItemType Directory -Force 'mtk' | Out-Null
+& "$env:SystemRoot\System32\expand.exe" -F:* $cab 'mtk' 2>&1 | Add-Content $log
+$f = Get-ChildItem -Recurse -Path 'mtk' -Filter 'cdc-acm.inf' | Select-Object -First 1
+if (-not $f) { Add-Content $log "cdc-acm.inf fehlt im Paket"; exit 3 }
+$vorher = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name)
+& $pnp /add-driver $f.FullName /install 2>&1 | Add-Content $log
+$c = $LASTEXITCODE; Add-Content $log "pnputil $c"
+if ($c -ne 0 -and $c -ne 259 -and $c -ne 3010) { exit 4 }
+$neu = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name | Where-Object { $vorher -notcontains $_ })
+Set-Content -Path (Join-Path $t 'neu.txt') -Value ($neu -join "`n")
+Set-Content -Path (Join-Path $t 'ok.txt') -Value 'ok'
+"""
+R1_WIN_ZURUECK = r"""$pnp = "$env:SystemRoot\System32\pnputil.exe"
+foreach ($n in (Get-Content (Join-Path (Join-Path $env:TEMP 'jarvis-r1-treiber') 'neu.txt') -ErrorAction SilentlyContinue)) {
+  if ($n -match '^oem\d+\.inf$') { & $pnp /delete-driver $n /uninstall /force } }
+"""
+
+
+def _r1_win_treiber_ok() -> bool:
+    return (_r1_dir() / "treiber-r1.ok").is_file()
+
+
+def _r1_ps_admin(script: str, name: str, timeout: float = 900) -> None:
+    ps1 = _r1_dir() / name
+    ps1.write_text(script, encoding="utf-8")
+    ps = str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+    _r1_run([ps, "-NoProfile", "-Command",
+             f"Start-Process '{ps}' -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','\"{ps1}\"'"], timeout)
+
+
+def _r1_win_treiber(job: dict, log, p0: float, p1: float) -> None:
+    """Windows ohne UsbDk: MediaTek-COM-Treiber (Windows Update, usbser.sys) nur mit Zustimmung, mit USB-Gegenprüfung und Rückbau."""
+    vorher = _r1_usb_stand()
+    log(f"USB-Geräte vor dem Treiber: {sum(1 for v in vorher.values() if v.get('status') == 'OK')} in Ordnung.", p0)
+    job["hinweis"] = "Am PC erscheint eine Windows-Abfrage für den MediaTek-USB-Treiber: bitte mit „Ja“ bestätigen."
+    log("Installiere den MediaTek-USB-Treiber (Windows Update) und entferne den alten blockierten usb2ser-Treiber …", p0)
+    _r1_ps_admin(R1_WIN_SETUP.replace("Join-Path $t 'ok.txt'", f"'{_r1_dir() / 'treiber-r1.ok'}'"), "treiber-r1.ps1")
+    job["hinweis"] = ""
+    tlog = Path(os.environ.get("TEMP") or _tempfile.gettempdir()) / "jarvis-r1-treiber" / "treiber.log"
+    for z in (tlog.read_text(encoding="utf-8", errors="replace").splitlines() if tlog.is_file() else [])[-10:]:
+        if z.strip():
+            log("  " + z.strip())
+    if not _r1_win_treiber_ok():
+        raise RuntimeError("Der MediaTek-USB-Treiber ist nicht installiert (Abfrage abgelehnt oder Download fehlgeschlagen, siehe Protokoll). "
+                           "Bitte nochmal starten und „Ja“ wählen.")
+    bad: list[str] = []
+    for _ in range(6):
+        time.sleep(5)
+        bad = _r1_usb_gestoert(vorher, _r1_usb_stand())
+        if not bad:
+            break
+    if bad:
+        log("Der Treiber stört andere USB-Geräte: " + ", ".join(bad[:6]) + ". Nehme ihn sofort wieder heraus …")
+        _r1_ps_admin(R1_WIN_ZURUECK, "treiber-r1-zurueck.ps1")
+        (_r1_dir() / "treiber-r1.ok").unlink(missing_ok=True)
+        raise RuntimeError("Der MediaTek-Treiber hat andere USB-Geräte gestört (" + ", ".join(bad[:4]) + "). Jarvis hat ihn wieder entfernt. "
+                           "Bitte den PC neu starten.")
+    log("Treiber bereit, alle USB-Geräte gehen weiter.", p1)
+
+
+def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok: bool = False) -> None:
     """mtkclient, pyserial, pyusb, adb/fastboot und (Windows) UsbDk einrichten (mtk=False: ohne mtkclient, z. B. Echo Spot)."""
     c = _r1_check()
     if c["hinderung"]:
@@ -65504,22 +65728,14 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, usbdk_ok: 
             f = _r1_dir() / "platform-tools" / n
             if f.is_file():
                 f.chmod(0o755)
-    if os.name == "nt" and mtk and not _r1_usbdk():
-        if not usbdk_ok:
-            raise RuntimeError("Für diesen Schritt braucht Jarvis am Windows-PC den USB-Treiber UsbDk. Er ist nicht installiert, und Jarvis "
-                               "installiert Treiber nur nach deiner Zustimmung. Im Fenster „R1 zum Jarvis-Gerät machen“ wählen und die "
-                               "Treiber-Abfrage bestätigen, oder den Jarvis-Knoten (Raspberry Pi) nehmen.")
-        _r1_usbdk_installieren(job, log, p0 + (p1 - p0) * 0.8, p0 + (p1 - p0) * 0.9)
-    if os.name == "nt" and mtk:
-        st = _r1_usbdk_dienst()
-        if st and st != "RUNNING":
-            log(f"Warnung: Der USB-Treiber UsbDk läuft nicht (Zustand: {st}). Meist hilft ein PC-Neustart.")
-    if os.name == "nt":
-        c, out = _r1_run(["pnputil", "/enum-drivers"], 30)
-        if c == 0 and "usb2ser" in out.lower():
-            log("Hinweis: Auf diesem PC ist der alte MediaTek-Treiber usb2ser.sys installiert. Windows blockiert ihn "
-                "(Speicherintegrität) und zeigt beim Einstecken des R1 eine Meldung. Einfach „Abbrechen“ klicken: "
-                "Jarvis spricht den R1 direkt über UsbDk an und braucht diesen Treiber nicht.")
+    if os.name == "nt" and mtk and not _r1_usbdk() and not _r1_win_treiber_ok():
+        if not treiber_ok:
+            raise RuntimeError("Für diesen Schritt braucht Jarvis am Windows-PC den MediaTek-USB-Treiber (von Windows Update, nutzt den "
+                               "Windows-eigenen Treiber usbser, kein UsbDk). Jarvis installiert Treiber nur nach deiner Zustimmung: "
+                               "im Fenster „R1 zum Jarvis-Gerät machen“ wählen und die Treiber-Abfrage bestätigen.")
+        _r1_win_treiber(job, log, p0 + (p1 - p0) * 0.75, p0 + (p1 - p0) * 0.95)
+    if os.name == "nt" and mtk and _r1_usbdk():
+        log("Hinweis: UsbDk ist noch installiert. Jarvis braucht ihn nicht mehr; entfernen geht im R1-Fenster oder per „Entferne UsbDk“.")
     log("Werkzeuge bereit.", p1)
 
 
@@ -65530,16 +65746,19 @@ def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, t
     # Der Preloader meldet sich nur ~1 s nach dem Einstecken. Kommt nach 45 s nichts: neu einstecken lassen.
     job["hinweis_spaeter"] = (45, "Noch keine Verbindung: USB-Kabel am R1 abziehen, warten bis der Bildschirm dunkel ist, wieder einstecken. "
                                   "Lade-Animation zu sehen = zu spät erkannt, dann nochmal abziehen und einstecken."
-                                  + (" Klappt es gar nicht: USB-Anschluss direkt hinten am PC nehmen und den PC einmal neu starten "
-                                     "(der USB-Treiber UsbDk greift oft erst nach einem Neustart)." if os.name == "nt" else ""))
-    out = _r1_stream(job, log, [_sys.executable, "-m", "mtkclient.mtk", "script", sc.name], p0, p1, cwd=str(cwd), timeout=timeout,
+                                  + (" Klappt es gar nicht: im Geräte-Manager unter „Anschlüsse (COM & LPT)“ schauen, ob beim Einstecken "
+                                     "kurz ein MediaTek-Anschluss auftaucht, und mir den Namen sagen." if os.name == "nt" else ""))
+    # Windows ohne UsbDk: über den COM-Anschluss (MediaTek-Treiber mit Windows-eigenem usbser), mtkclient --serialport
+    seriell = ["--serialport=DETECT"] if os.name == "nt" and not _r1_usbdk() else []
+    out = _r1_stream(job, log, [_sys.executable, "-m", "mtkclient.mtk", *seriell, "script", sc.name], p0, p1, cwd=str(cwd), timeout=timeout,
                      fehler="mtkclient")
     sc.unlink(missing_ok=True)
     low = out.lower()
     if any(x in low for x in ("access denied", "insufficient permissions", "errno 13", "no backend available")):
         raise RuntimeError("Kein Zugriff auf den USB-Anschluss. " + (
             "Linux: einmal ausführen: echo 'SUBSYSTEM==\"usb\", ATTR{idVendor}==\"0e8d\", MODE=\"0666\"' | sudo tee /etc/udev/rules.d/51-r1.rules "
-            "&& sudo udevadm control --reload, dann R1 neu einstecken." if os.name != "nt" else "Windows: UsbDk neu installieren und PC neu starten."))
+            "&& sudo udevadm control --reload, dann R1 neu einstecken." if os.name != "nt" else
+            "Windows: anderes Programm benutzt den COM-Anschluss? Andere Flash-Programme schließen und nochmal starten."))
     return out
 
 
@@ -65704,7 +65923,9 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
         "settings put global device_provisioned 1", "settings put secure user_setup_complete 1",
         "settings put system screen_off_timeout 300000", "settings put global stay_on_while_plugged_in 7",
         "settings put global power_button_long_press 5", "settings put system system_locales de-DE",
-        "settings put global auto_time_zone 1", "cmd wifi set-wifi-enabled enabled",
+        # Zeitzone fest (ohne SIM/Standort bleibt „automatisch“ auf UTC, Uhr ging 1 h nach). IAlarmManager.setTimeZone = 3, geht ohne root
+        "settings put global auto_time_zone 0", "service call alarm 3 s16 " + _r1_q(a.get("zeitzone") or "Europe/Berlin"),
+        "cmd wifi set-wifi-enabled enabled",
         "pm disable-user --user 0 com.google.android.setupwizard", "pm disable-user --user 0 com.android.provision",
     ]
     if root:
@@ -65764,7 +65985,7 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
         _r1_sh(f"am force-stop {R1_PKG}", 15)
     path = f"/login?einmal={a['einmal']}" if a.get("einmal") and (verbunden or ohne_root) else ("/?rund=1" if spot else "/?r1=1")
     extra = f" --es einrichten_url {_r1_q(url)}" + (f" --es einrichten_fp {_r1_q(fp)}" if fp else "") if ohne_root else ""
-    log("Start: " + _r1_sh(f"am start -n {R1_PKG}/.MainActivity --es path {_r1_q(path)}{extra}", 20)[-120:])
+    log("Start: " + _r1_sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true --es path {_r1_q(path)}{extra}", 20)[-120:])
     if ohne_root:  # Prüfen statt hoffen: steht danach noch die Einrichtung vorne, hat die App die Adresse nicht übernommen
         time.sleep(4)
         vorne = _r1_sh("dumpsys activity activities | grep -i -E 'mResumedActivity|topResumedActivity' | head -2", 15)
@@ -65786,7 +66007,7 @@ def _r1_flash(job: dict, log, a: dict) -> str:
     d = _r1_dir()
     backup = bool(a.get("sicherung"))
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
-    _r1_tools(job, log, 1, 6, usbdk_ok=bool(a.get("usbdk_ok")))
+    _r1_tools(job, log, 1, 6, treiber_ok=bool(a.get("treiber_ok")))
     need = 5.0 + (R1_BACKUP_GB if backup else 0) - (3.5 if (d / "base" / "system.img").is_file() else 0)
     if _r1_free_gb(d) < need:
         raise RuntimeError(f"Zu wenig Platz in {d}: {_r1_free_gb(d)} GB frei, gebraucht werden etwa {round(need)} GB"
@@ -65852,7 +66073,7 @@ def _r1_restore(job: dict, log, a: dict) -> str:
     if not (bdir / "SHA256SUMS.txt").is_file():
         raise RuntimeError("Diese Sicherung gibt es auf diesem Gerät nicht.")
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
-    _r1_tools(job, log, 1, 5, usbdk_ok=bool(a.get("usbdk_ok")))
+    _r1_tools(job, log, 1, 5, treiber_ok=bool(a.get("treiber_ok")))
     _r1_step(job, log, "Sicherung prüfen", 5)
     want = {ln.split()[1]: ln.split()[0] for ln in (bdir / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines() if len(ln.split()) == 2}
     parts = [p for p in R1_RESTORE if f"{p}.img" in want]
@@ -66012,7 +66233,7 @@ def _geraete_wlan_name() -> str:
 
 
 async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: str = "", ssid: str = "", passwort: str = "",
-                   url: str = "", name: str = "", usbdk_ok: bool = False) -> dict:
+                   url: str = "", name: str = "", treiber_ok: bool = False) -> dict:
     j = _r1_srv.get("job")
     if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 120:
         raise RuntimeError(f"Am R1 läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
@@ -66025,14 +66246,14 @@ async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: s
             if not bs:
                 raise RuntimeError(f"Auf {z['name']} liegt keine R1-Sicherung. Wiederherstellen geht nur von dem Gerät, auf dem gesichert wurde.")
             name = bs[0]["name"]
-        args, action = {"sicherung": name, "usbdk_ok": usbdk_ok}, "r1_restore"
+        args, action = {"sicherung": name, "treiber_ok": treiber_ok}, "r1_restore"
     else:
         up = url or (_kv_get("r1_url", "") or "")
         if not up:
             up = PREFS_UPSTREAM or ""
         ssid, passwort = _geraete_wlan(ssid, passwort)
         args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin",
-                "usbdk_ok": bool(usbdk_ok)}
+                "treiber_ok": bool(treiber_ok)}
         args["url"] = up
         args["fp"] = _r1_server_fp(up)
         action = "r1_flash" if art == "flash" else "r1_einrichten"
@@ -66140,7 +66361,7 @@ async def r1_post(request: Request):
             return JSONResponse(await r1_start(dev, {"start": "flash", "einrichten": "setup", "wiederherstellen": "restore"}[a],
                                                bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
                                                str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or ""),
-                                               usbdk_ok=d.get("usbdk_ok") is True))
+                                               treiber_ok=d.get("treiber_ok") is True))
         if a == "usbdk_entfernen":
             return JSONResponse(await _esp_pc_only(dev, "r1_usbdk_entfernen", {}, 30, target=str(d.get("ziel") or "")))
         if a == "abbrechen":
@@ -67270,9 +67491,10 @@ SPOT_TASTEN = {"laut_kurz": "Lauter kurz", "laut_lang": "Lauter lang", "laut_dop
                "leise_kurz": "Leiser kurz", "leise_lang": "Leiser lang", "leise_doppelt": "Leiser doppelt",
                "mute_kurz": "Mute kurz", "mute_lang": "Mute lang", "mute_doppelt": "Mute doppelt"}
 SPOT_TASTEN_STD = {"laut_kurz": "lauter", "laut_lang": "sprechen", "laut_doppelt": "ansicht", "leise_kurz": "leiser",
-                   "leise_lang": "stumm", "leise_doppelt": "termine", "mute_kurz": "stumm", "mute_lang": "sprechen", "mute_doppelt": "nichts"}
+                   "leise_lang": "stumm", "leise_doppelt": "termine", "mute_kurz": "mikro", "mute_lang": "sprechen", "mute_doppelt": "schnell"}
 SPOT_AKTIONEN = {"lauter": "Lauter", "leiser": "Leiser", "stumm": "Ton aus/an", "sprechen": "Mit Jarvis sprechen", "ansicht": "Uhr ↔ Jarvis wechseln", "seite": "Nächste Seite (Zifferblatt)", "nacht": "Nachtmodus an/aus (1 Std.)",
                  "chat": "Chat zeigen", "termine": "Termine vorlesen", "wetter": "Wetter sagen", "nichts": "Nichts",
+                 "mikro": "Mikrofon aus/an (roter Ring, wie Alexa)", "nicht_stoeren": "Nicht stören an/aus", "schnell": "Schnellmenü (wie von oben wischen)",
                  "befehl": "Eigener Befehl an Jarvis"}
 _SPOT_ZEIT = _re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
 _SPOT_JA = ("1", "ja", "an", "true", "ein", "on", "zeigen", "anzeigen", "yes")
@@ -89412,7 +89634,7 @@ def _devb_list(d: dict) -> list[dict]:
                 ids += ["sperren", "windows_update"]
     elif art == "app":
         api = int(s.get("app_api") or 0)
-        ids = ["app_update"] + (["app_neustart"] if api >= 20 else []) + (["neustart"] if api >= 20 and s.get("root") else []) + ["neu_laden"]
+        ids = ["app_update"] + (["app_neustart"] if api >= 21 else []) + (["neustart"] if api >= 21 and s.get("root") else []) + ["neu_laden"]
     else:
         ids = ["neu_laden"]
     out = []

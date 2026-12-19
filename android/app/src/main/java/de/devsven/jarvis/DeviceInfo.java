@@ -82,7 +82,7 @@ final class DeviceInfo {
             }
             o.put("uptime_s", SystemClock.elapsedRealtime() / 1000);
             o.put("app_version", BuildConfigLite.version(ctx));
-            o.put("app_api", 20);          // Geräte-Fenster: welche Befehle die App kann
+            o.put("app_api", 21);          // Geräte-Fenster: welche Befehle die App kann
             o.put("root", hasRoot());      // Neustart des ganzen Geräts geht nur mit Root (z. B. umgeflashter Echo Spot)
         } catch (Exception ignored) { }
         return o.toString();

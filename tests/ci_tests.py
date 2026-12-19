@@ -34,6 +34,7 @@ TESTS: list[dict] = [
     dict(name="HUD startet im PC-Betrieb und im Server-Betrieb", cmd=[["py", "tests/hud_start_test.py", "beide"]], s=63),
     dict(name="Auto-Update mit Rollback (kaputtes und gutes Update)", cmd=[["py", "tests/update_rollback_test.py"]], s=80),
     dict(name="Changelog „Was ist neu“ (Versionen, neu seit, Sprache)", cmd=[["py", "tests/changelog_test.py"]], s=39),
+    dict(name="Updates je Gerät getrennt (Server/PC/Knoten nur bei eigenen Dateien, sonst nur Nummer)", cmd=[["py", "tests/update_teile_test.py"]], s=30),
     dict(name="Versionsnummern (X.Y.N statt Commit-Kürzel)", cmd=[["py", "tests/versionen_test.py"]], s=35, optional=True),
     dict(name="Gerätediagnose (Scan, Risiko-Hinweise, Papierkorb)", cmd=[["py", "tests/diag_test.py"]], s=29),
     dict(name="Gerätediagnose als Gedanke (Fenster zu, läuft weiter)", cmd=[["py", "tests/diag_gedanke_test.py"]], s=47),

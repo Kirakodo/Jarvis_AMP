@@ -76,7 +76,7 @@ public class PushJob extends JobService {
         }
         // App-Update: einmal je Version melden (auch wenn der Server die Meldung schon geschickt hat, nicht doppelt)
         String have = BuildConfigLite.version(c);
-        Net.Result u = Net.get(c, "/j/app/latest?have=" + Uri.encode(have), 20000);
+        Net.Result u = Net.get(c, "/j/app/latest?have=" + Uri.encode(have) + "&geraet=" + Uri.encode(Geraet.art(c)), 20000);
         if (u.code != 200) return;
         JSONObject j = new JSONObject(u.body);
         String v = j.optString("version", "");

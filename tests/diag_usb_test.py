@@ -115,6 +115,19 @@ r = d.adb_fix("ABC123", "alle")
 check(r.get("ok") and r["meldung"].count("✓") >= 4, "Alles auf einmal: meldet jeden Schritt")
 d._sh = orig_sh
 
+# ---- Fehler gezielt beheben (Sven 19.12.): Ton-Unterlauf ist kein Display-Fehler, 50 Hz als Flacker-Ursache, Katalog je Meldung
+s50 = dict(ok_dev, rates=[50.2], kdisp=[], kaudio=["[ 4006.6] mtk_pcm_I2S0dl1_pointer underflow"] * 3, root=True,
+           bl=[{"pfad": "/sys/class/leds/lcd-backlight", "wert": 255, "max": 255}])
+p5 = {p["id"]: p for p in d.adb_punkte(s50)}
+check(p5["display"]["status"] == "warn" and "50.2 Hz" in p5["display"]["text"] and "25 Hz" in p5["display"]["text"], "50 Hz als Flacker-Ursache (halbe Frequenz) genannt")
+check("hz60" in [f["id"] for f in p5["display"]["fixes"]], "Reparatur: 60 Hz erzwingen angeboten")
+check(p5.get("ton") and [f["id"] for f in p5["ton"]["fixes"]] == ["audiorestart"], "Ton-Unterlauf: eigener Punkt mit Ton-Dienst-Neustart")
+check(not d._DISP_ERR.search("x") and d._AUDIO_ERR.search("mtk_pcm_I2S0dl1_pointer underflow"), "pcm/I2S-Meldung wird als Ton erkannt")
+kat = [x[0] for x in d._katalog(["DISP/OVL ovl0 underflow", "fence timeout on fd 12", "mtkfb esd check fail"], "display")]
+check(kat == ["overlay", "sfrestart", "dispinfo"], f"Katalog: jede Meldung bekommt ihre Reparatur ({kat})")
+pk = {p["id"]: p for p in d.adb_punkte(dict(s50, kdisp=["fence timeout on fd 12"]))}["display"]
+check("sfrestart" in [f["id"] for f in pk["fixes"]], "Fence-Timeout -> Bild-Dienst neu starten angeboten")
+
 d.ADB_FINDER = lambda: ""
 check(d.adb_liste() == [], "ohne adb: leere Liste statt Fehler")
 

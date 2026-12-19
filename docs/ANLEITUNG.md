@@ -1632,11 +1632,14 @@ Systemdateien und Virenschutz. Geht unter Windows, Linux, am Raspberry Pi und in
   und das Ergebnis der Windows-Speicherdiagnose. Passend dazu: XMP testweise aus, RAM-Riegel einzeln testen, Treiber-Updates,
   Systemdateien, Laufwerk prüfen. Nach einem Neustart (auch nach einem Bluescreen) macht Jarvis an derselben Stelle weiter;
   das Protokoll steht in `fortsetzen.log` im Diagnose-Ordner.
+  „Absturzdatei auswerten“ zeigt mit dem Microsoft-Debugger, welcher Treiber den Bluescreen ausgelöst hat. Bei 0x9F
+  (Treiber hing beim Energiesparen) lassen sich PCIe- und USB-Energiesparen ausschalten (gesichert, rückgängig).
 - **Jedes Jarvis-Gerät:** Handys, Echo Spot und Rabbit R1 mit der Jarvis-App erscheinen in der Diagnose als eigenes Gerät
   (Bildschirm, Helligkeit, Bildwiederholrate, Abstürze, WLAN, Speicher …). Steckt ein Android-Gerät per USB am PC mit Jarvis,
   prüft Jarvis es auch ohne App über adb, viel tiefer: Grafiktreiber-Fehler im Kernel (Flackern), Spannung, Temperaturen, Protokolle.
   Gegen Flackern: **Hardware-Overlays abschalten**, automatische Helligkeit aus, Helligkeit 50 %, Bildwiederholrate fest.
   Flackert es weiter: **Helligkeit 100 %** (kein PWM-Dimmen), mit Root (schaltet Jarvis über USB selbst ein) **Beleuchtung direkt im Treiber auf Maximum** und **adaptive Hintergrundbeleuchtung (CABC) aus**, oder **Alles gegen Flackern auf einmal**. Hilft nichts davon und flackerte es schon im Amazon-Fastboot-Bild, ist es die Display-Beleuchtung (Hardware).
+  Jede angezeigte Fehlermeldung bekommt ihre passende Reparatur, auch inoffizielle Wege (Root, Treiberwerte): Ton-Unterlauf → Ton-Dienst neu, Overlay-Unterlauf → Overlays aus, Fence-Timeout → Bild-Dienst neu, Display-Treiberfehler → Treiber auslesen. Läuft das Display unter 55 Hz (Echo Spot: 50 Hz), versucht **„60 Hz erzwingen“** es umzustellen.
   Per Sprache: „Warum flackert der Echo Spot?“, „Prüf den Spot gründlich auf Fehler“.
 - **Einrichtung vom PC:** Im Punkt **Einrichtung vom PC (WLAN, Server)** übernimmt **WLAN vom PC übernehmen** das WLAN des PCs
   (das Passwort geht nur über das USB-Kabel), **Jarvis-App einrichten** installiert die App und trägt Server-Adresse, Port und
@@ -1862,6 +1865,17 @@ ausgeschaltet.
 - Der PC trägt beim Flashen alles selbst ein: WLAN des PCs, Server-Adresse + Port, Fingerabdruck und die Anmeldung (Einmal-Link). Mit root direkt, ohne root übernimmt die App die Adresse beim ersten Start. Jarvis prüft danach, ob es geklappt hat.
 - Echo-Images bringen eine fremde Kiosk-App als Geräte-Besitzer mit. Jarvis entfernt sie beim Einrichten (braucht root), Jarvis ist dann das System.
 - Muss doch etwas am Gerät eingegeben werden: Die Einrichtung läuft im Vollbild, auf runden Bildschirmen im Kreis-Layout, mit eigener Jarvis-Tastatur (nur Ziffern, Punkt, Doppelpunkt; beim Fingerabdruck 0–9 und A–F). „ABC“ holt für eigene Domains die normale Tastatur.
+
+### Bedienung wie Alexa (Echo-Modus)
+
+- Von Android ist nichts zu sehen: keine Leisten, kein Android-Lautstärkeregler, kein „Was ist neu“.
+- Lichtring am Rand: Cyan = Jarvis hört zu, denkt oder spricht. Rot = Mikrofon aus. Gelb = neue Meldung (antippen löscht sie).
+- Lautstärke: Die Tasten zeigen den Pegel als weißen Ring und eine Zahl von 0 bis 10.
+- Von oben wischen öffnet das Schnellmenü: Startseite, Nicht stören, Mikrofon, Nachtuhr, Sprechen, Einstellungen, Helligkeit und Lautstärke.
+- Vom linken Rand wischen = zurück.
+- Mute-Taste kurz = Mikrofon aus/an (wie bei Alexa), doppelt = Schnellmenü. Lässt sich unter Echo Spot → Tasten ändern.
+- Nicht stören: keine Töne und keine Ansagen. Wecker und Timer klingeln trotzdem. Ein laufender Timer steht oben am Rand.
+- Die Uhrzeit des Geräts wird beim Einrichten fest auf Europe/Berlin gestellt.
 
 ### Andere Echos
 
@@ -2338,6 +2352,27 @@ Start dauerte 1:45 min.
 
 - Downloads zeigen Menge und Prozent, Installationen zeigen „läuft noch“ mit Zeit.
 - Am Ende vom Update steht `Update fertig nach …`, am Ende vom Start `Jarvis ist bereit: …`.
+
+### Jedes Gerät nur bei eigenen Änderungen
+
+Ein neuer Stand auf GitHub heißt nicht mehr, dass alle Geräte updaten. Jedes Gerät schaut (GitHub „compare“), ob sich
+**seine** Dateien geändert haben. Wenn nicht, übernimmt es nur die neue Nummer: kein Download, kein Neustart.
+
+| Gerät | Update nur, wenn sich das ändert |
+| --- | --- |
+| Server (AMP) | `server/`, `extras/`, `jarvis*.json`, `jarvis.kvp` (nicht: `android/`, `client/`, `pi/`, `docs/`, `tests/`, HA-Integration) |
+| PC (Windows) | HUD (`hud_server.py`, `index.html`, `assets/`), `tts_server.py`, `client/*.ps1`, Starter |
+| Knoten / Linux-PC | HUD, `tts_server.py`, `client/*.sh`, `knoten*.py` |
+| Handy-App (`jarvis.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/handy` |
+| Echo-Spot-App (`jarvis-spot.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/spot` |
+| R1-App (`jarvis-r1.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/r1` |
+| Uhr (`jarvis-uhr.apk`) | `android/wear` |
+| HA-Integration, Pi-Image | wie bisher eigene Workflows |
+
+Handy, Echo Spot und R1 haben je eine eigene App mit eigener Nummer (Release-Text `Jarvis-App · Jarvis-Spot · Jarvis-R1 ·
+Jarvis-Uhr`). Alle haben dieselbe App-Kennung: ein Spot oder R1 mit der alten Handy-App erkennt sich selbst und holt beim
+nächsten Update seine eigene App, ohne Neuinstallieren. Code nur für ein Gerät gehört nach `android/app/src/<handy|spot|r1>`. Ist GitHub nicht erreichbar oder sind es über 300 Dateien, wird wie früher richtig
+aktualisiert. Im Log steht dann z. B. `2.0.41 betrifft dieses Gerät nicht …, nur Nummer übernommen, kein Neustart`.
 
 ### Update lädt nur Neues
 
