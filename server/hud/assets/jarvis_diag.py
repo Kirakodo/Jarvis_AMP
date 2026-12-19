@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 2
+VERSION = 3
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -506,9 +506,47 @@ def _adm_chkdsk_fix(a):
     return {"ok": True, "meldung": "Die Prüfung läuft beim nächsten Neustart vor Windows.", "ausgabe": out[-800:]}
 
 
+def _run_pct(cmd, timeout: float, on_pct) -> tuple[int, str]:
+    """Wie _run, liest aber laufend mit und meldet die letzte Prozentzahl (DISM, sfc, chkdsk)."""
+    try:
+        pr = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NOWIN)  # noqa: S603
+    except FileNotFoundError:
+        return 127, "nicht installiert"
+    buf = bytearray()
+    t0, last = time.time(), -1.0
+    try:
+        while True:
+            ch = pr.stdout.read1(4096) if hasattr(pr.stdout, "read1") else pr.stdout.read(4096)
+            if not ch:
+                break
+            buf += ch
+            tail = bytes(buf[-400:]).replace(b"\x00", b"").decode("utf-8", "ignore")
+            m = re.findall(r"(\d{1,3}(?:[.,]\d)?)\s*%", tail)
+            if m:
+                v = min(100.0, float(m[-1].replace(",", ".")))
+                if v != last:
+                    last = v
+                    on_pct(v)
+            if time.time() - t0 > timeout:
+                pr.kill()
+                break
+        pr.wait(30)
+    except Exception as exc:  # noqa: BLE001
+        return 1, str(exc)
+    for enc in ("utf-8", "cp850", "cp1252"):
+        try:
+            return pr.returncode or 0, bytes(buf).decode(enc).strip()
+        except UnicodeDecodeError:
+            continue
+    return pr.returncode or 0, bytes(buf).decode("utf-8", "replace").strip()
+
+
 def _adm_sfc(a):
-    c1, o1 = _run(["DISM.exe", "/Online", "/Cleanup-Image", "/RestoreHealth"], 3600)
-    c2, o2 = _run(["sfc.exe", "/scannow"], 3600)
+    _prog("DISM: Windows-Abbild prüfen und reparieren", 1)
+    c1, o1 = _run_pct(["DISM.exe", "/Online", "/Cleanup-Image", "/RestoreHealth"], 3600,
+                      lambda v: _prog(f"DISM: Windows-Abbild prüfen ({v:.0f} %)", int(v * 0.5)))
+    _prog("sfc: Systemdateien prüfen", 50)
+    c2, o2 = _run_pct(["sfc.exe", "/scannow"], 3600, lambda v: _prog(f"sfc: Systemdateien prüfen ({v:.0f} %)", 50 + int(v * 0.5)))
     o2 = o2.replace("\x00", "")
     if re.search(r"keine Integrit|did not find any integrity", o2, re.I):
         msg = "Systemdateien sind in Ordnung."
@@ -534,32 +572,106 @@ def _adm_pnp(a):
 
 
 _WU_PS = r"""
-$s=New-Object -ComObject Microsoft.Update.Session;$q=$s.CreateUpdateSearcher()
-$r=$q.Search("IsInstalled=0 and IsHidden=0 and Type='%TYPE%'");$c=New-Object -ComObject Microsoft.Update.UpdateColl
-foreach($u in $r.Updates){ if(%FILTER%){ if(-not $u.EulaAccepted){$u.AcceptEula()}; [void]$c.Add($u)} }
-if($c.Count -eq 0){ @{n=0}|ConvertTo-Json; exit }
-$d=$s.CreateUpdateDownloader();$d.Updates=$c;[void]$d.Download()
-$i=$s.CreateUpdateInstaller();$i.Updates=$c;$res=$i.Install()
-@{n=$c.Count;code=$res.ResultCode;reboot=$res.RebootRequired;titel=@($c|%{$_.Title})}|ConvertTo-Json -Compress
+$o=@{n=0}
+try{
+ $kb=@(%KBS%)
+ $s=New-Object -ComObject Microsoft.Update.Session;$s.ClientApplicationID='Jarvis Diagnose'
+ $q=$s.CreateUpdateSearcher();$q.Online=$true
+ $crit= if($kb.Count){"IsInstalled=0 and IsHidden=0"}else{"IsInstalled=0 and IsHidden=0 and Type='%TYPE%'"}
+ $r=$q.Search($crit);$o.gefunden=$r.Updates.Count
+ $c=New-Object -ComObject Microsoft.Update.UpdateColl
+ foreach($u in $r.Updates){
+  $hit= if($kb.Count){ @(@($u.KBArticleIDs) | ?{ $kb -contains "$_" }).Count -gt 0 }else{ %FILTER% }
+  if($hit){ if(-not $u.EulaAccepted){$u.AcceptEula()}; [void]$c.Add($u)} }
+ if($c.Count -gt 0){
+  $d=$s.CreateUpdateDownloader();$d.Updates=$c;[void]$d.Download()
+  $i=$s.CreateUpdateInstaller();$i.Updates=$c;$res=$i.Install()
+  $o.n=$c.Count;$o.code=[int]$res.ResultCode;$o.reboot=[bool]$res.RebootRequired;$o.titel=@($c|%{$_.Title})
+  $o.einzeln=@(for($k=0;$k -lt $c.Count;$k++){ $ur=$res.GetUpdateResult($k); @{t=$c.Item($k).Title;code=[int]$ur.ResultCode;hr=('0x{0:X8}' -f $ur.HResult)} })
+ }
+}catch{ $o.err="$($_.Exception.Message)".Trim();$o.hr=('0x{0:X8}' -f $_.Exception.HResult) }
+$o|ConvertTo-Json -Depth 4 -Compress
 """
+
+_WU_PENDING = r"""
+$o=@{kb=@()}
+try{ $kb=@(%KBS%);$q=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher();$q.Online=$true
+ $r=$q.Search("IsInstalled=0 and IsHidden=0")
+ foreach($u in $r.Updates){ foreach($id in @($u.KBArticleIDs)){ if($kb -contains "$id"){ $o.kb+="$id" } } } }catch{ $o.err="$($_.Exception.Message)".Trim() }
+$o|ConvertTo-Json -Compress
+"""
+
+
+def _kbs(a: dict) -> list[str]:
+    """KB-Nummern aus den Argumenten (nur Ziffern, höchstens 30)."""
+    return [k for k in (re.sub(r"\D", "", str(x)) for x in (a.get("kbs") or []) if x) if k][:30]
+
+
+def _kb_ps(kbs: list[str]) -> str:
+    return ",".join(f"'{k}'" for k in kbs)
+
+
+def _wu_pending(kbs: list[str]) -> list[str] | None:
+    """Welche dieser KBs Windows noch als „nicht installiert“ anbietet (None = Suche ging nicht)."""
+    j = _psj(_WU_PENDING.replace("%KBS%", _kb_ps(kbs)), 600) or {}
+    return None if j.get("err") or "kb" not in j else sorted(set(_lst(j.get("kb"))))
+
+
+def _wu_uso(kbs: list[str], wait: float = 25 * 60) -> dict:
+    """Ausweichweg: Windows Update selbst suchen, laden und installieren lassen (UsoClient), dann nachsehen."""
+    uso = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "UsoClient.exe"
+    if not uso.exists():
+        return {"ok": False, "meldung": "Windows Update lässt sich hier nicht direkt anstoßen (UsoClient fehlt)."}
+    for step in ("StartScan", "StartDownload", "StartInstall"):
+        _run([str(uso), step], 120)
+        time.sleep(5)
+    if not kbs:
+        return {"ok": True, "meldung": "Windows Update installiert jetzt im Hintergrund. Fortschritt unter Einstellungen › Windows Update."}
+    t0 = time.time()
+    left = kbs
+    while time.time() - t0 < wait:
+        time.sleep(60)
+        left = _wu_pending(kbs)
+        if left == []:
+            return {"ok": True, "meldung": "Windows Update hat das Update installiert.", "weg": "windows_update"}
+    return {"ok": False, "meldung": "Windows Update ist noch dabei (" + ", ".join(f"KB{k}" for k in (left or kbs)) + " noch offen). "
+            "Fortschritt unter Einstellungen › Windows Update, später neu prüfen."}
 
 
 def _adm_wu_install(a):
     art = a.get("art", "software")
+    kbs = _kbs(a) if art == "software" else []
     if art == "firmware":
         ps = _WU_PS.replace("%TYPE%", "Driver").replace("%FILTER%", "$u.DriverClass -match 'Firmware' -or $u.Title -match 'BIOS|UEFI|Firmware'")
     elif art == "treiber":
         ps = _WU_PS.replace("%TYPE%", "Driver").replace("%FILTER%", "$true")
     else:
         ps = _WU_PS.replace("%TYPE%", "Software").replace("%FILTER%", "$true")
-    j = _psj(ps, 3 * 3600) or {}
+    ps = ps.replace("%KBS%", _kb_ps(kbs))
+    j = _psj(ps, 3 * 3600)
+    if j is None:
+        j = {"err": "Keine Antwort von der Windows-Update-Schnittstelle."}
     n = int(j.get("n") or 0)
-    if not n:
+    if j.get("err") or not n:
+        why = (f"Windows Update meldet einen Fehler: {j['err'][:160]} ({j.get('hr')})" if j.get("err")
+               else "Die Windows-Update-Schnittstelle hat das Update nicht gefunden.")
+        if kbs:
+            r = _wu_uso(kbs)
+            r["meldung"] = (why + " Darum über Windows Update selbst: " if not r.get("ok") else "") + r["meldung"]
+            return r
+        if j.get("err"):
+            return {"ok": False, "meldung": why}
         return {"ok": True, "meldung": "Keine passenden Updates gefunden."}
     ok = int(j.get("code") or 0) in (2, 3)
+    bad = [e for e in _lst(j.get("einzeln")) if int(e.get("code") or 0) not in (2, 3)]
     return {"ok": ok, "neustart_noetig": bool(j.get("reboot")),
-            "meldung": (f"{n} Update(s) installiert" if ok else f"Installation mit Fehlern (Code {j.get('code')})") + (", Neustart nötig." if j.get("reboot") else "."),
+            "meldung": (f"{n} Update(s) installiert" if ok else f"Installation mit Fehlern (Code {j.get('code')})") + (", Neustart nötig." if j.get("reboot") else ".")
+            + ("".join(f" {e.get('t')}: Fehler {e.get('hr')}." for e in bad[:3]) if bad else ""),
             "details": _lst(j.get("titel"))}
+
+
+def _adm_wu_uso(a):
+    return _wu_uso(_kbs(a))
 
 
 def _adm_restore_point(a):
@@ -703,8 +815,19 @@ def admin_status() -> dict:
     if have:
         m = re.search(r"^VERSION = (\d+)", (ADMIN_DIR / "jarvis_diag.py").read_text(encoding="utf-8", errors="ignore"), re.M)
         ver = int(m.group(1)) if m else 0
-    code, _ = _run(["schtasks", "/query", "/tn", ADMIN_TASK], 20)
-    return {"admin": _is_admin(), "helfer": have and code == 0, "aktuell": ver == VERSION, "version": ver}
+    code, _ = _run(["schtasks", "/query", "/tn", ADMIN_TASK], 20) if have else (1, "")
+    py = (_load(ADMIN_DIR / "helfer.json") or {}).get("python") if have else None
+    py_ok = not py or Path(py).exists()
+    return {"admin": _is_admin(), "helfer": have and code == 0, "aktuell": ver == VERSION and py_ok, "version": ver}
+
+
+def _status_merken(st: dict) -> None:
+    """Admin-Helfer-Stand auch in der gespeicherten letzten Prüfung nachziehen (sonst zeigt das Fenster alten Stand)."""
+    with _lock:
+        d = _load(LAST_FILE)
+        if d:
+            d["adminhelfer"] = st
+            _save(LAST_FILE, d)
 
 
 def _uac_run(argv: list[str], wait: bool = True, timeout: float = 600) -> int:
@@ -746,10 +869,13 @@ def admin_setup(entfernen: bool = False) -> dict:
         if rc == 1223:
             return {"fehler": "Die Windows-Abfrage wurde abgelehnt."}
         st = admin_status()
+        _status_merken(st)
         if entfernen:
             return {"ok": True, "meldung": "Admin-Helfer entfernt. Admin-Reparaturen fragen wieder jedes Mal nach."} if not st["helfer"] else {"fehler": "Entfernen ging nicht."}
         return {"ok": True, "meldung": "Admin-Helfer eingerichtet. Ab jetzt reicht ein Klick."} if st["helfer"] else {"fehler": "Einrichten ging nicht (Code %d)." % rc}
-    return _setup_admin_elevated(os.environ.get("USERNAME", ""), entfernen)
+    r = _setup_admin_elevated(os.environ.get("USERNAME", ""), entfernen)
+    _status_merken(admin_status())
+    return r
 
 
 def _setup_admin_elevated(user: str, entfernen: bool = False) -> dict:
@@ -776,19 +902,36 @@ def _setup_admin_elevated(user: str, entfernen: bool = False) -> dict:
     xf.write_text(xml, encoding="utf-16")
     code, out = _run(["schtasks", "/create", "/tn", ADMIN_TASK, "/xml", str(xf), "/f"], 30)
     xf.unlink(missing_ok=True)
+    try:
+        (ADMIN_DIR / "helfer.json").write_text(json.dumps({"python": _py_exe(), "version": VERSION, "zeit": time.time()}), encoding="utf-8")
+    except OSError:
+        pass
     return {"ok": code == 0, "meldung": out[-200:]}
 
 
 def _run_job_dir(folder: Path) -> None:
     """Im Admin-Kontext: alle Aufträge im Ordner abarbeiten (nur ADMIN_OK)."""
+    global PROGRESS
     for f in sorted(folder.glob("*.auftrag.json")):
         try:
             job = json.loads(f.read_text(encoding="utf-8"))
             f.unlink()
         except Exception:  # noqa: BLE001
             continue
-        res = _admin_exec(str(job.get("aktion", "")), job.get("args") if isinstance(job.get("args"), dict) else {})
         jid = re.sub(r"[^a-f0-9]", "", str(job.get("id", "")))[:32] or uuid.uuid4().hex
+        pf = folder / f"{jid}.fortschritt.json"
+
+        def _fw(text, pr, pf=pf):  # Fortschritt für das Fenster (Jarvis liest die Datei mit)
+            try:
+                pf.write_text(json.dumps({"schritt": str(text)[:120], "p": int(pr)}), encoding="utf-8")
+            except OSError:
+                pass
+        PROGRESS = _fw
+        try:
+            res = _admin_exec(str(job.get("aktion", "")), job.get("args") if isinstance(job.get("args"), dict) else {})
+        finally:
+            PROGRESS = None
+            pf.unlink(missing_ok=True)
         (folder / f"{jid}.ergebnis.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
 
 
@@ -811,12 +954,22 @@ def admin_call(action: str, args: dict, timeout: float = 4 * 3600) -> dict:
     else:
         folder = Path(tempfile.mkdtemp(prefix="jarvis-diag-"))
         (folder / f"{jid}.auftrag.json").write_text(json.dumps({"id": jid, "aktion": action, "args": args}), encoding="utf-8")
-        rc = _uac_run([_py_exe(), os.path.abspath(__file__), "--admin-job", str(folder)], False)
+        # Helfer war schon eingerichtet, ist aber veraltet: dieselbe eine Windows-Abfrage erneuert ihn gleich mit,
+        # danach fragt Windows wieder nicht mehr.
+        pre = ["--setup-admin", os.environ.get("USERNAME", "")] if st["helfer"] else []
+        rc = _uac_run([_py_exe(), os.path.abspath(__file__), *pre, "--admin-job", str(folder)], False)
         if rc == 1223:
             return {"fehler": "Die Windows-Abfrage wurde abgelehnt. Tipp: einmal „Admin-Helfer einrichten“, dann fragt Windows nicht mehr."}
     res_f = folder / f"{jid}.ergebnis.json"
+    prog_f = folder / f"{jid}.fortschritt.json"
     t0 = time.time()
     while time.time() - t0 < timeout:
+        try:
+            pr = json.loads(prog_f.read_text(encoding="utf-8")) if prog_f.exists() else None
+            if pr:
+                _prog(str(pr.get("schritt") or ""), int(pr.get("p") or 0))
+        except (OSError, ValueError):
+            pass
         if res_f.exists():
             time.sleep(0.2)
             try:
@@ -894,7 +1047,7 @@ _WU_SEARCH = r"""
 $s=New-Object -ComObject Microsoft.Update.Session;$q=$s.CreateUpdateSearcher();$out=@()
 foreach($typ in 'Software','Driver'){ try{ $r=$q.Search("IsInstalled=0 and IsHidden=0 and Type='$typ'")
  foreach($u in $r.Updates){ $sec=@($u.Categories | ?{ $_.Name -match 'Security|Sicherheit|Critical|Kritisch' }).Count -gt 0
-  $out+=@{t=$u.Title;typ=$typ;sec=$sec;fw=("$($u.DriverClass)" -match 'Firmware' -or $u.Title -match 'BIOS|UEFI|Firmware');mb=[math]::Round($u.MaxDownloadSize/1MB);neu=$u.RebootRequired} } }catch{} }
+  $out+=@{t=$u.Title;typ=$typ;sec=$sec;kb=@($u.KBArticleIDs|%{"$_"});fw=("$($u.DriverClass)" -match 'Firmware' -or $u.Title -match 'BIOS|UEFI|Firmware');mb=[math]::Round($u.MaxDownloadSize/1MB);neu=$u.RebootRequired} } }catch{} }
 $h=$q.QueryHistory(0,1)|%{ ([datetime]$_.Date).ToString('yyyy-MM-ddTHH:mm:ss') }
 @{u=$out;last=$h}|ConvertTo-Json -Depth 4 -Compress
 """
@@ -1346,7 +1499,7 @@ def _win_scan(tief: bool) -> dict:
                                                                          "ac": _lst(d.get("ac")), "bat": [b.get("proz") for b in _lst(d.get("bat"))],
                                                                          "fw_off": fw_off, "def": bool(df), "def_an": bool(df.get("an")), "def_rt": bool(df.get("rt")), "av_other": others,
                                                                          "act": 1 in act if act else None, "sr": len(sr), "tpm_off": bool(tpm) and not tpm.get("an"),
-                                                                         "upd_fehlt": bool(wu.get("fehlt")), "vols": [{"lw": v["lw"], "frei": float(v.get("frei") or 0), "size": float(v["size"])} for v in vols]}}
+                                                                         "upd_fehlt": bool(wu.get("fehlt")), "upd_kb": sorted({str(k) for u in sw for k in _lst(u.get("kb"))}), "vols": [{"lw": v["lw"], "frei": float(v.get("frei") or 0), "size": float(v["size"])} for v in vols]}}
 
 
 # ====================================================================== Linux (Server, Linux-PC, Raspberry Pi): Prüfpunkte
@@ -1925,7 +2078,10 @@ def _do_fix_win(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) 
         return {**r, "neustart": True, "_rebooting": True}
     if key == "upd.install":
         rp = _restore_point("Windows-Updates")
-        r = _need(admin_call("wu_install", {"art": "software"}))
+        r = _need(admin_call("wu_install", {"art": "software", "kbs": raw.get("upd_kb") or []}))
+        if not r.get("ok"):
+            raise RuntimeError((r.get("meldung") or "Updates ließen sich nicht installieren.")
+                               + " Weitere Wege am Punkt: „Update-Cache leeren und neu versuchen“ oder „Windows Update öffnen“.")
         return {**r, "neustart": bool(r.get("neustart_noetig")), "meldung": r.get("meldung", "") + rp}
     if key == "auto.orphans":
         orph = _orphans(raw.get("startup") or [])
@@ -2182,6 +2338,16 @@ def _more_fixes(pts: list[dict], raw: dict) -> None:
             _fx_add(p, F("install", "Updates suchen und installieren", "mittel", "Sucht jetzt in Ruhe nach Windows-Updates und installiert sie. Braucht ein Update einen Neustart, macht Jarvis danach weiter.",
                          "Ein Update kann selten Probleme machen (Treiber, Programme). Während der Installation den PC nicht ausschalten.",
                          "Jarvis legt vorher einen Wiederherstellungspunkt an.", admin=True, neustart=True, dauer="10–40 Minuten"))
+        if IS_WIN and p.get("status") in ("warn", "fehler"):
+            _fx_add(p, F("uso", "Von Windows Update selbst installieren lassen", "mittel",
+                         "Stößt Windows Update an (suchen, laden, installieren), wie in den Einstellungen. Jarvis wartet bis 25 Minuten und meldet das Ergebnis.",
+                         "Wie bei jedem Update: selten Probleme mit Treibern oder Programmen. Den PC währenddessen nicht ausschalten.",
+                         "Updates lassen sich in den Einstellungen wieder deinstallieren.", admin=True, dauer="5–30 Minuten", manuell=True))
+            _fx_add(p, F("cache", "Update-Cache leeren und neu versuchen", "mittel",
+                         "Leert den Download-Ordner von Windows Update (kaputte Downloads) und installiert die Updates danach neu.",
+                         "Windows lädt die Updates neu herunter. Der Update-Dienst wird kurz angehalten.",
+                         "Alte Downloads landen im Papierkorb.", admin=True, dauer="10–40 Minuten", manuell=True))
+            _fx_add(p, F("open", "Windows Update öffnen", "gering", "Öffnet am PC Einstellungen › Windows Update, dort lässt sich alles von Hand anstoßen.", "Keins.", "", manuell=True))
     for p in by.get("sb", []):
         if IS_WIN and raw.get("tpm_off"):
             _fx_add(p, F("uefi", "Neustart ins BIOS-Setup", "mittel", "Startet den PC ins UEFI-Setup, dort lässt sich das TPM (fTPM/PTT) einschalten.",
@@ -2466,6 +2632,21 @@ def _do_more(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) -> 
         return _need(admin_call("defender_rt", {}))
     if key == "av.quick":
         return _need(admin_call("defender_scan", {}))
+    if key == "upd.open":
+        _open_local("ms-settings:windowsupdate")
+        return {"ok": True, "meldung": "Windows Update am PC geöffnet."}
+    if key == "upd.uso":
+        r = _need(admin_call("wu_uso", {"kbs": raw.get("upd_kb") or []}, 40 * 60))
+        if not r.get("ok"):
+            raise RuntimeError(r.get("meldung") or "Windows Update hat nicht geantwortet.")
+        return r
+    if key == "upd.cache":
+        c = _need(admin_call("wu_cache", {"endgueltig": end}))
+        rp = _restore_point("Windows-Updates")
+        r = _need(admin_call("wu_install", {"art": "software", "kbs": raw.get("upd_kb") or []}))
+        if not r.get("ok"):
+            raise RuntimeError("Cache geleert (" + _recycled_msg(c) + "), aber: " + (r.get("meldung") or "Installation ging nicht."))
+        return {**r, "neustart": bool(r.get("neustart_noetig")), "meldung": "Cache geleert. " + r.get("meldung", "") + rp}
     if key == "os.act":
         _open_local("ms-settings:activation")
         return {"ok": True, "meldung": "Aktivierung am PC geöffnet."}
@@ -2499,6 +2680,7 @@ def _adm_defender_scan(a):
     return {"ok": code == 0, "meldung": (f"Schnellscan fertig: {n[-1]} Fund(e)." if n and n[-1] != "0" else "Schnellscan fertig: nichts gefunden.") if code == 0 else out[-200:]}
 
 
+ADMIN_OK.update({"wu_uso": _adm_wu_uso})
 ADMIN_OK.update({"hiber_off": _adm_hiber_off, "fw_on": _adm_fw_on, "defender_rt": _adm_defender_rt, "defender_scan": _adm_defender_scan})
 
 
@@ -2568,6 +2750,9 @@ def fix(punkt: str, fid: str, opts: dict | None = None) -> dict:
     if fx.get("neustart") and not opts.get("_im_plan"):
         plan_set([{"punkt": punkt, "fix": fid}])
         return plan_run(opts)
+    j = getattr(_tl, "job", None)
+    if j is not None:  # für Prozent + Restzeit im Fenster (bei Plänen je Schritt neu)
+        j.update(t_schritt=time.time(), dauer_s=_dauer_s(fx.get("dauer") or "") or 20, p=0, schritt=fx.get("name") or "")
     try:
         r = _do_fix(pt, fx, opts, raw)
     except Frage as q:
@@ -2587,6 +2772,41 @@ def fix_async(punkt: str, fid: str, opts: dict | None = None, wait: float = 20) 
     return _bg(lambda: fix(punkt, fid, opts), wait, "beheben", f"{punkt}/{fid}")
 
 
+def _dauer_s(txt: str) -> float:
+    """„10–25 Minuten“, „30 Minuten bis 3 Stunden“, „5–15 Minuten, nicht ausschalten“ -> geschätzte Sekunden (Mitte)."""
+    t = str(txt or "").lower()
+    vals, pend = [], []
+    for num, unit in re.findall(r"(\d+(?:[.,]\d+)?)\s*(sekunde\w*|minute\w*|min\b|stunde\w*|std\b)?", t):
+        pend.append(float(num.replace(",", ".")))
+        if unit:
+            f = 1 if unit.startswith("sek") else 3600 if unit.startswith(("stu", "std")) else 60
+            vals += [x * f for x in pend]
+            pend = []
+    vals += [x * 60 for x in pend]
+    return sum(vals) / len(vals) if vals else 0.0
+
+
+def _job_view(j: dict, now: float | None = None) -> dict:
+    """Fortschritt in Prozent + ungefähre Restzeit. Echte Prozente (DISM, sfc, Prüfung), sonst aus der geschätzten Dauer."""
+    now = now or time.time()
+    t0 = j.get("t_schritt") or j["start"]
+    el = max(0.0, now - t0)
+    p = float(j.get("p") or 0)
+    exp = float(j.get("dauer_s") or 0)
+    rest, geschaetzt = None, False
+    if 3 <= p < 100:
+        rest = el * (100 - p) / p
+    elif exp > 0:
+        geschaetzt = True
+        if el < exp:
+            p = max(p, el / exp * 90)
+            rest = exp - el
+        else:  # dauert länger als geschätzt: langsam gegen 99 %
+            p = max(p, min(99.0, 90 + 9 * (1 - exp / el)))
+    return {"p": int(p), "rest": int(rest) if rest is not None else None, "geschaetzt": geschaetzt,
+            "ueberzogen": bool(exp and el > exp and p < 100 and rest is None)}
+
+
 def job(jid: str) -> dict:
     """Stand eines Auftrags. Fertige bleiben 15 Minuten abrufbar (Fenster und Gedanke fragen beide nach)."""
     _jobs_prune()
@@ -2596,7 +2816,7 @@ def job(jid: str) -> dict:
     if j["fertig"]:
         return j["ergebnis"] or {"ok": True}
     return {"laeuft": True, "job": jid, "art": j.get("art", ""), "sekunden": round(time.time() - j["start"]),
-            "schritt": j.get("schritt", ""), "p": j.get("p", 0)}
+            "schritt": j.get("schritt", ""), **_job_view(j)}
 
 
 def _jobs_prune() -> None:
@@ -2610,7 +2830,7 @@ def running() -> list[dict]:
     """Laufende Aufträge (Prüfung, Reparatur, Plan): ein neu geöffnetes Fenster hängt sich daran, statt neu zu starten."""
     now = time.time()
     return [{"job": j["id"], "art": j.get("art", ""), "was": j.get("was", ""), "tief": j.get("tief", False),
-             "sekunden": round(now - j["start"]), "schritt": j.get("schritt", ""), "p": j.get("p", 0)}
+             "sekunden": round(now - j["start"]), "schritt": j.get("schritt", ""), **_job_view(j, now)}
             for j in list(_jobs.values()) if not j["fertig"]]
 
 
@@ -2789,7 +3009,7 @@ def _bg(fn, wait: float = 20.0, art: str = "", was: str = "", **extra) -> dict:
     if j["fertig"]:
         _jobs.pop(jid, None)
         return j["ergebnis"]
-    return {"laeuft": True, "job": jid, "art": art, "plan": plan_get(), "schritt": j.get("schritt", ""), "p": j.get("p", 0)}
+    return {"laeuft": True, "job": jid, "art": art, "plan": plan_get(), "schritt": j.get("schritt", ""), **_job_view(j)}
 
 
 def handle(a: dict) -> dict:
@@ -2799,6 +3019,11 @@ def handle(a: dict) -> dict:
             "lokal_oeffnen": a.get("lokal_oeffnen", True)}
     if akt == "letzte":
         r = last() or {"leer": True, "plan": plan_get(), "plattform": "windows" if IS_WIN else "linux"}
+        if IS_WIN:
+            try:  # immer den echten Stand zeigen, nicht den von der letzten Prüfung
+                r["adminhelfer"] = admin_status()
+            except Exception:  # noqa: BLE001
+                pass
         r["auftraege"] = running()
         return r
     if akt == "laufend":
@@ -2844,7 +3069,10 @@ def _main(argv: list[str]) -> int:
         _run_job_dir(Path(argv[1]))
         return 0
     if argv[0] in ("--setup-admin", "--remove-admin"):
-        r = _setup_admin_elevated(argv[1] if len(argv) > 1 else os.environ.get("USERNAME", ""), argv[0] == "--remove-admin")
+        user = argv[1] if len(argv) > 1 and not argv[1].startswith("--") else os.environ.get("USERNAME", "")
+        r = _setup_admin_elevated(user, argv[0] == "--remove-admin")
+        if "--admin-job" in argv and argv.index("--admin-job") + 1 < len(argv):
+            _run_job_dir(Path(argv[argv.index("--admin-job") + 1]))
         return 0 if r.get("ok") else 1
     if argv[0] == "scan":
         print(json.dumps(scan("--tief" in argv), ensure_ascii=False, indent=1))

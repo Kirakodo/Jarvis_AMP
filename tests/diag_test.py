@@ -148,6 +148,53 @@ if schlaf.poll() is None:
     schlaf.kill()
     fehler.append(f"Programm wurde nicht beendet: {rk}")
 
+# --- Admin-Helfer merkt sich die Einrichtung + Windows-Update installiert die angezeigten Updates wirklich
+_echt = (d.IS_WIN, d.admin_status, d._psj, d._wu_uso, d._setup_admin_elevated, d._run_job_dir)
+try:
+    d.IS_WIN = True
+    d.admin_status = lambda: {"admin": False, "helfer": True, "aktuell": True, "version": d.VERSION}
+    lz = d.handle({"aktion": "letzte"})
+    if not (lz.get("adminhelfer") or {}).get("helfer"):
+        fehler.append(f"letzte zeigt alten Admin-Helfer-Stand: {lz.get('adminhelfer')}")
+    d._status_merken(d.admin_status())
+    if not (d._load(d.LAST_FILE) or {}).get("adminhelfer", {}).get("helfer"):
+        fehler.append("Admin-Helfer-Stand wird nicht in letzte.json nachgezogen")
+    if d._kbs({"kbs": ["890830", "KB5034441", "x; rm", ""]}) != ["890830", "5034441"]:
+        fehler.append(f"KB-Filter: {d._kbs({'kbs': ['890830', 'KB5034441', 'x; rm', '']})}")
+    gesehen = {}
+    d._psj = lambda ps, t=60: (gesehen.setdefault("ps", ps), {"n": 0, "gefunden": 0})[1]
+    d._wu_uso = lambda kbs, wait=0: (gesehen.setdefault("uso", kbs), {"ok": True, "meldung": "Windows Update hat das Update installiert."})[1]
+    w = d._adm_wu_install({"art": "software", "kbs": ["890830"]})
+    if "'890830'" not in gesehen.get("ps", "") or gesehen.get("uso") != ["890830"] or not w.get("ok"):
+        fehler.append(f"Update nicht gezielt/kein Ausweichweg: {w} {gesehen.get('uso')}")
+    d._psj = lambda ps, t=60: {"n": 0, "err": "Zugriff verweigert", "hr": "0x80070005"}
+    w = d._adm_wu_install({"art": "software"})
+    if w.get("ok") or "0x80070005" not in w.get("meldung", ""):
+        fehler.append(f"Update-Fehler wird verschluckt: {w}")
+    aufrufe = []
+    d._setup_admin_elevated = lambda u, e=False: (aufrufe.append(("setup", u)), {"ok": True})[1]
+    d._run_job_dir = lambda f: aufrufe.append(("job", str(f)))
+    d._main(["--setup-admin", "sven", "--admin-job", "ordner"])
+    if aufrufe != [("setup", "sven"), ("job", "ordner")]:
+        fehler.append(f"Erneuern + Auftrag in einer Abfrage: {aufrufe}")
+    print("Admin-Helfer/Updates: geprüft")
+finally:
+    d.IS_WIN, d.admin_status, d._psj, d._wu_uso, d._setup_admin_elevated, d._run_job_dir = _echt
+
+# --- Fortschritt mit Prozent + Restzeit
+if abs(d._dauer_s("10–25 Minuten") - 1050) > 1 or abs(d._dauer_s("30 Minuten bis 3 Stunden") - 6300) > 1:
+    fehler.append(f"Dauer schätzen: {d._dauer_s('10–25 Minuten')} {d._dauer_s('30 Minuten bis 3 Stunden')}")
+_jv = d._job_view({"start": time.time() - 600, "dauer_s": 1050, "p": 0})
+if not (40 <= _jv["p"] <= 60 and 400 <= (_jv["rest"] or 0) <= 500):
+    fehler.append(f"Schätzung Prozent/Restzeit: {_jv}")
+_jv = d._job_view({"start": time.time() - 600, "dauer_s": 1050, "p": 40})
+if _jv["p"] != 40 or not 850 <= (_jv["rest"] or 0) <= 950:
+    fehler.append(f"Echter Fortschritt: {_jv}")
+_pz = []
+d._run_pct([sys.executable, "-c", "import sys,time\nfor v in (10,45.5,100):\n print(f'[== {v}% ==]', end='\\r', flush=True); time.sleep(0.1)"], 30, _pz.append)
+if _pz[-1:] != [100.0]:
+    fehler.append(f"Prozent mitlesen: {_pz}")
+
 if fehler:
     print("FEHLER:\n  " + "\n  ".join(fehler))
     sys.exit(1)

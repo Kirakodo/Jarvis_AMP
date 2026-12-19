@@ -26575,10 +26575,12 @@ const DIAG = (() => {
     jpost("/j/diag/folgen", { geraet: S.me, job: r.job, art: r.art || "" }).catch(() => {});
   }
   /* Lange Aufträge (Scan, Updates, SFC …) laufen im Hintergrund weiter: bis zum Ende nachfragen. */
-  async function wait(r, dev = S.dev) {
+  async function wait(r, dev = S.dev, onTick) {
     let n = 0;
     while (r && r.laeuft && r.job && n++ < 2400) {
       if (r.plan !== undefined) { S.plan = r.plan; top(); }
+      if (S.busy === "plan" && dev === S.dev) { S.live = r; top(); }
+      if (onTick && dev === S.dev) { try { onTick(r); } catch {} }
       if (r.schritt && S.busy === "scan" && dev === S.dev) { S.prog = { schritt: r.schritt, p: Math.max(r.p || 0, (S.prog && S.prog.p) || 0), echt: true }; top(); }
       await sleep(3000);
       const j = await call({ aktion: "job", id: r.job }, dev);
@@ -26636,8 +26638,11 @@ const DIAG = (() => {
     if (sc) return load(true, !!sc.tief, sc);
     if (!other) return;
     if (dev === "lokal") follow({ laeuft: true, ...other });
-    S.busy = other.art === "plan" ? "plan" : "fix"; S.busyDev = dev; render();
-    const j = await wait({ laeuft: true, ...other }, dev);
+    S.busy = other.art === "plan" ? "plan" : "fix"; S.busyDev = dev;
+    const pid = other.art !== "plan" ? String(other.was || "").split("/")[0] : "";
+    if (pid) S.extra[pid] = { laeuft: true, text: "Läuft…", live: other };
+    render();
+    const j = await wait({ laeuft: true, ...other }, dev, t => { const x = pid && S.extra[pid]; if (x && x.laeuft) { x.live = t; render(); } });
     S.busy = ""; S.busyDev = "";
     if (other.art === "plan") return planDone(j);
     if (j && j.fehler) toast(j.fehler, "err"); else if (j && j.meldung) toast(j.meldung, "ok");
@@ -26687,7 +26692,7 @@ const DIAG = (() => {
         <div class="dg-cnt"><span class="bad">${c.fehler} Fehler</span><span class="mid">${c.warn} Achtung</span><span class="info">${c.info} Hinweise</span><span class="ok">${c.ok} in Ordnung</span></div></div>
       <div class="dg-heroact">${fixable ? `<button class="small-btn go" data-act="dg-safe">Sichere Punkte beheben (${fixable})</button>` : ""}<button class="small-btn" data-act="dg-scan" data-tief="1">Tiefenscan</button></div></div>
       ${S.d.plattform === "windows" && !S.d.admin && !ah.helfer ? `<div class="dg-note"><svg class="i"><use href="#i-warn"/></svg><span>Jarvis läuft hier ohne Administrator-Rechte. Manche Werte (SMART-Details, Temperaturen) fehlen, und Reparaturen mit 🛡 fragen jedes Mal am PC nach. Einmal den <b>Admin-Helfer</b> einrichten, dann reicht ein Klick.</span><button class="small-btn go" data-act="dg-admin">Admin-Helfer einrichten</button></div>` : ""}
-      ${S.d.plattform === "windows" && ah.helfer && ah.aktuell === false ? `<div class="dg-note"><svg class="i"><use href="#i-warn"/></svg><span>Der Admin-Helfer ist veraltet und muss einmal aktualisiert werden (eine Windows-Abfrage).</span><button class="small-btn go" data-act="dg-admin">Aktualisieren</button></div>` : ""}
+      ${S.d.plattform === "windows" && ah.helfer && ah.aktuell === false ? `<div class="dg-note"><svg class="i"><use href="#i-warn"/></svg><span>Der Admin-Helfer ist nach einem Update veraltet. Er erneuert sich beim nächsten Admin-Schritt selbst (eine Windows-Abfrage, danach wieder ohne). Oder jetzt erneuern:</span><button class="small-btn go" data-act="dg-admin">Aktualisieren</button></div>` : ""}
       ${S.d.container ? `<div class="dg-note"><svg class="i"><use href="#i-warn"/></svg><span>Jarvis läuft hier in einem Container (AMP). Hardware, Dienste und Updates des eigentlichen Servers sieht Jarvis nur teilweise.</span></div>` : ""}
       ${planCard()}`;
   }
@@ -26698,6 +26703,8 @@ const DIAG = (() => {
     const wait = !!p.wartet && !ask;
     return `<div class="dg-plan ${wait || ask ? "wait" : ""}"><b>${p.fertig ? "Plan erledigt" : run && !p.wartet ? "Reparatur läuft" : wait ? "Weitermachen" : "Reparatur-Plan"}</b><span class="hint">${done} von ${p.schritte.length} Schritten erledigt${p.wartet ? " · " + E(p.wartet) : ""}</span>
       <ol>${p.schritte.map(s => `<li class="${s.status}"><i>${s.status === "fertig" ? "✓" : s.status === "fehler" ? "!" : s.status === "laeuft" ? "…" : s.status === "frage" ? "?" : s.status === "uebersprungen" ? "–" : "○"}</i>${E(s.name)}${s.neustart ? ' <small class="hint">⟳ Neustart</small>' : ""}${s.ergebnis ? `<small>${E(s.ergebnis)}</small>` : ""}</li>`).join("")}</ol>
+      ${run && !p.wartet && S.busy === "plan" && S.live ? progBar(S.live, `Schritt ${done + 1} von ${p.schritte.length}: ${run.name}`)
+        + `<small class="hint">Gesamt: ${Math.round((done + ((S.live.p || 0) / 100)) / p.schritte.length * 100)} %</small>` : ""}
       ${ask ? `<div class="wn-row"><button class="small-btn go bad" data-act="dg-resume" data-end="1">Endgültig löschen</button><button class="small-btn" data-act="dg-resume" data-skip="1">Überspringen</button></div>`
         : open && !run ? `<div class="wn-row"><button class="small-btn go" data-act="dg-resume">${wait ? "Jetzt fortsetzen" : "Weiter"}</button><button class="small-btn" data-act="dg-plan-stop">Plan abbrechen</button></div>`
         : !open || p.fertig ? `<div class="wn-row"><button class="small-btn" data-act="dg-plan-stop">Plan schließen</button></div>` : ""}</div>`;
@@ -26707,9 +26714,22 @@ const DIAG = (() => {
     $("#dg-tabs").innerHTML = BER.map(([k, n]) => `<button data-act="dg-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}${k !== "alle" && k !== "sicherung" && c(k) ? ` <em>${c(k)}</em>` : ""}</button>`).join("");
     $("#dg-tabs").hidden = !pts().length && S.tab !== "sicherung";
   }
+  /* Ungefähre Restzeit lesbar: „noch ca. 12 Min“ */
+  function restTxt(j) {
+    if (!j) return "";
+    if (j.rest != null) { const m = Math.round(j.rest / 60); return j.rest < 60 ? "gleich fertig" : m < 60 ? `noch ca. ${m} Min` : `noch ca. ${Math.floor(m / 60)} Std ${m % 60} Min`; }
+    return j.ueberzogen ? "dauert länger als geschätzt" : "";
+  }
+  /* Fortschrittsbalken mit Prozent und ungefährer Restzeit (für jede laufende Reparatur) */
+  function progBar(j, label) {
+    const pc = Math.max(1, Math.min(100, Math.round((j && j.p) || 0))), r = restTxt(j);
+    return `<div class="dg-pg"><div class="dg-pg-t"><span><span class="dg-spin"></span>${E(label)}</span><b>${pc} %</b></div>
+      <div class="dg-bar"><i style="width:${pc}%"></i></div>
+      <small class="hint">${j && j.schritt && j.schritt !== label ? E(j.schritt) + " · " : ""}${E(r || "Restzeit wird geschätzt …")}${j && j.geschaetzt ? " (geschätzt)" : ""}</small></div>`;
+  }
   function extra(p) {
     const x = S.extra[p.id]; if (!x) return "";
-    if (x.laeuft) return `<div class="dg-res"><span class="dg-spin"></span>${E(x.text || "Läuft…")}</div>`;
+    if (x.laeuft) return `<div class="dg-res">${progBar(x.live || { p: 1 }, x.text || "Läuft…")}</div>`;
     let h = `<div class="dg-res ${x.fehler ? "bad" : ""}">${E(x.fehler || x.text || "")}`;
     if (x.details && x.details.length) h += `<ul class="dg-det">${x.details.map(d => `<li>${E(d)}</li>`).join("")}</ul>`;
     if (x.warnung) h += `<p class="dg-warnbox"><svg class="i"><use href="#i-warn"/></svg>${E(x.warnung)}</p>`;
@@ -26793,7 +26813,7 @@ const DIAG = (() => {
     const dev = S.dev;
     S.busy = "fix"; S.busyDev = dev; S.extra[pid] = { laeuft: true, text: `${f.name} läuft…${f.dauer ? " (" + f.dauer + ")" : ""}` }; render();
     let j = await call({ aktion: "beheben", punkt: pid, fix: fid, bestaetigt: true, ...more }, dev);
-    j = await wait(j, dev);
+    j = await wait(j, dev, t => { const x = S.extra[pid]; if (x && x.laeuft) { x.live = t; render(); } });
     S.busy = "";
     return result(pid, j, dev, { retry: o => doFix(pid, fid, o) });
   }
@@ -26811,6 +26831,7 @@ const DIAG = (() => {
     await planDone(j);
   }
   async function planDone(j) {
+    S.live = null;
     if (j && j.plan !== undefined) S.plan = j.plan;
     if (S.dev === "app" && j && j.plan && j.plan.fertig) { S.recheck = true; toast(j.meldung || "Erledigt", "ok"); render(); return; }
     if (j && j.frage_endgueltig) toast(j.grund || "Rückfrage im Plan", "info");
@@ -26914,6 +26935,11 @@ try { renderSheet(); } catch {}
   .dg-cnt .ok, .dg-st.ok, small.ok { color: var(--ok); } .dg-cnt .info, .dg-st.info { color: var(--accent); }
   .dg-heroact { display: flex; flex-direction: column; gap: 6px; }
   .dg-heroact .small-btn { padding: 6px 12px; font-size: 12.5px; }
+  .dg-pg { display: flex; flex-direction: column; gap: 2px; width: 100%; }
+  .dg-pg-t { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .dg-pg-t > span { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .dg-pg-t b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dg-pg .dg-bar { margin-top: 4px; height: 6px; }
   .dg-bar { height: 4px; border-radius: 4px; background: rgba(var(--acc-rgb), .14); margin-top: 8px; overflow: hidden; }
   .dg-bar i { display: block; height: 100%; background: var(--accent); box-shadow: 0 0 8px var(--accent); transition: width .4s; }
   .dg-note { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; color: var(--warn); border: 1px solid rgba(255,181,71,.35); border-radius: 10px; padding: 8px 10px; margin: -4px 0 12px; background: rgba(255,181,71,.06); }
