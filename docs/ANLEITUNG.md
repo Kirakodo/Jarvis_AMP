@@ -1818,6 +1818,23 @@ ausgeschaltet.
 | „Setz den Echo Spot auf Alexa zurück“ | gesicherten Stand zurückschreiben (sonst frisches Fire OS) |
 | „Richte Jarvis auf dem Echo Spot neu ein“ | nur App, Startbildschirm, WLAN, Anmeldung (löscht nichts) |
 
+### Andere Echos
+
+Im Fenster oben **„Welcher Echo?“** wählen (am Kabel erkennt Jarvis das Modell selbst). Darunter steht für jedes Modell genau,
+wie du an die USB-Buchse kommst und wie der Start-Modus geht. Per Sprache: „Wie flashe ich meinen Echo Show 5?“
+
+| Echo | Was geht | USB | Start-Modus |
+|---|---|---|---|
+| Echo Spot (1. Gen., 2017) | alles automatisch | Micro-USB hinten zwischen Strom- und Audio-Buchse unter aufgeklebter Abdeckung (abhebeln) | Strom ab, 3 Tasten oben halten, Strom an |
+| Echo Show 5 (2. Gen., C76N8S) | alles automatisch | Micro-USB hinten neben Strom | Strom ab, Lauter + Leiser + Mikrofon-aus halten, Strom an |
+| Echo Dot (2. Gen., RS03QR) | alles automatisch, ohne Bildschirm als Sprach-Lautsprecher (ungetestet) | Micro-USB hinten (= Strombuchse) | Kabel ab, Punkt-Taste halten, Kabel an, los bei grünem Ring |
+| Echo Dot (3. Gen., nur D9N29T) | automatisch, aber **USB-Kabel anlöten** | keine Buchse, Testpunkte auf der Platine | Kabel an, 1–2 s später Aktionstaste bis Ring grün |
+| Echo Show 5 (1. Gen.), Show 8 (1. und 2. Gen.) | einmal selbst entsperren (XDA-Paket), ab TWRP macht Jarvis den Rest | Micro-USB hinten | siehe Fenster |
+| Echo (2. Gen.) | nur entsperren/Root, kein Image → keine Jarvis-App | siehe Fenster | Punkt-Taste wie Dot 2 |
+
+Nicht möglich (kein Entsperren oder kein Image): Echo 1./3./4. Gen., Echo Plus, Dot 3 ab 2019 (C78MP8), Dot mit Uhr, Dot 4/5,
+Pop, Flex, Input, Studio, Link, Sub, Show 1./2. Gen., Show 5 (3. Gen.), Show 8 (3./4. Gen.), Show 10/11/15/21, Spot (2. Gen., 2024), Hub.
+
 **Sicherung:** liegt auf dem Gerät, an dem der Spot beim Umflashen steckte, im Ordner `~/.openjarvis/spot/sicherung/`.
 
 **Runde Ansicht:** Jarvis erkennt den runden Bildschirm selbst. Von Hand: `?rund=1` (an) oder `?rund=0` (aus) an die Adresse hängen.

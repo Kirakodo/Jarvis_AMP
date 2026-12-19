@@ -118,6 +118,8 @@ log("fastboot " + " ".join(a))
 if a[:1] == ["devices"]:
     if st().get("mode") == "fastboot": print("G0SPOT\\tfastboot")
     sys.exit(0)
+if a[:2] == ["getvar", "product"]:  # wie echtes fastboot: Ausgabe auf stderr
+    print("product: ROOK\\nFinished. Total time: 0.001s", file=sys.stderr); sys.exit(0)
 print("OKAY", file=sys.stderr); sys.exit(0)
 """, encoding="utf-8")
 # Nachgebautes firebreak in der eigenen Umgebung (fb/bin/python -m firebreak …)
@@ -248,6 +250,7 @@ i_unlock, i_backup, i_twrp, i_push, i_inst = (L.find("firebreak unlock"), L.find
                                                L.find("adb push"), L.find("twrp install /sdcard/update.zip"))
 check(0 <= i_unlock < i_backup < i_push < i_inst, "erst entsperren, dann sichern, dann Image in TWRP installieren")
 check(i_twrp > 0, "TWRP über firebreak gestartet")
+check("Gerät: Echo Spot (1. Gen., 2017)" in j.get("log", ""), "Modell beim Umflashen erkannt (Spot)")
 check("--force" in L and "--no-update-check" in L and "--device" not in L, "firebreak nicht interaktiv, ohne --device (liest rook selbst)")
 check("Selbst behoben: firebreak backup kennt --no-update-check nicht" in j.get("log", ""), "abgelehnte Option selbst erkannt + neu gestartet")
 check(L.count("firebreak backup") == 2, "backup nach dem Beheben genau einmal neu gestartet")
@@ -461,6 +464,26 @@ check("const SPOTFACE = (() => {" in html and "window.jarvisKey = key" in html a
 java = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "MainActivity.java").read_text(encoding="utf-8")
 check(("return 18;" in java or "return 19;" in java) and "dispatchKeyEvent" in java and "jarvisKey(" in java and "jarvisAssistKey" in java and "ADJUST_TOGGLE_MUTE" in java,
       "App: Tasten ans HUD (api 18), Lautstärke, Assistent-Taste")
+# Alle Echos: Modell erkennen, Anleitung je Modell, ehrliche „geht nicht“-Liste, Werkzeug
+check(h.echo_modell("rook\nEcho Spot\n") == "rook" and h.echo_modell("product: AEOCN") == "cronos" and h.echo_modell("biscuit_puffin") == "biscuit"
+      and h.echo_modell("product: CROWN") == "crown" and h.echo_modell("sdm845 Pixel") == "", "Echo-Modell aus getprop/fastboot erkannt")
+check(all(set(("name", "kurz", "weg", "usb", "start", "xda", "label", "bild")) <= set(v) and v["weg"] in h.ECHO_WEG for v in h.ECHO_MODELLE.values())
+      and all(v.get("entsperren") for v in h.ECHO_MODELLE.values() if v["weg"] == "selbst"), "jedes Modell: USB-Weg, Start-Modus, Quelle")
+check("zwischen Strombuchse und Audio-Buchse" in h.ECHO_MODELLE["rook"]["usb"] and "löten" in h.ECHO_MODELLE["donut"]["usb"]
+      and h.ECHO_MODELLE["radar"]["weg"] == "root", "Spot-USB hinten unter Abdeckung, Dot 3 löten, Echo 2 nur Root")
+check(any("Echo Dot (4." in x for x in h.ECHO_NEIN) and any("Spot (2." in x for x in h.ECHO_NEIN), "ehrlich: was nicht geht")
+t = h.echo_anleitung("cronos")
+check("USB:" in t and "Start-Modus" in t and "Mikrofon-aus" in t, f"Anleitung Show 5: {t[:120]}")
+async def _anl():
+    r1 = await h.TOOLS["echo_anleitung"]["fn"]({"modell": "Echo Show 8"}, {})
+    r2 = await h.TOOLS["echo_anleitung"]["fn"]({}, {})
+    return r1, r2
+r1, r2 = asyncio.run(_anl())
+check(r1.get("_client", {}).get("spot", {}).get("modell") == "crown" and "entsperren" in r1["antwort"].lower(), f"Werkzeug: Show 8 → Anleitung ({r1})")
+check(len(r2.get("geht", {})) == len(h.ECHO_MODELLE) and r2.get("geht_nicht"), "Werkzeug: Übersicht geht/geht nicht")
+check('id="spot-modell"' in html and "modellHtml(d, zl)" in html and "An die USB-Buchse kommen" in html and "modell: modK(" in html,
+      "HUD: Echo-Auswahl mit Anleitung, Modell geht an den Server")
+
 # Zertifikatsfehler beim Download (Windows ohne nachgeladenes Stammzertifikat): selbst beheben und neu versuchen
 import ssl as _ssl_t  # noqa: E402
 import urllib.error as _ue  # noqa: E402
