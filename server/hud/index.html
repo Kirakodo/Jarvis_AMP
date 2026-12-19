@@ -23792,8 +23792,8 @@ const SPOTFACE = (() => {
       const f = { sekunden: (d.getSeconds() + d.getMilliseconds() / 1000) / 60, minuten: d.getMinutes() / 60, stunden: ((d.getHours() % 12) + d.getMinutes() / 60) / 12, leuchten: 1 }[a.rand] ?? 0;
       const m = 2, r = 9, W = 75, H = 100;
       const pfad = `M37.5 ${m}H${W - m - r}A${r} ${r} 0 0 1 ${W - m} ${m + r}V${H - m - r}A${r} ${r} 0 0 1 ${W - m - r} ${H - m}H${m + r}A${r} ${r} 0 0 1 ${m} ${H - m - r}V${m + r}A${r} ${r} 0 0 1 ${m + r} ${m}Z`;
-      const sw = `vector-effect:non-scaling-stroke;stroke-width:calc(${((a.rand_dicke || 4) * .42).toFixed(2)} * var(--sf-u))`;
-      return `<svg class="sf-ring sf-ring-${E(a.rand)}"${a.rand_farbe ? ` style="stroke:${E(a.rand_farbe)};--sf-acc:${E(a.rand_farbe)}"` : ""} viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path d="${pfad}" class="sf-ring-bg" style="${sw}"/>
+      const sw = `stroke-width:${((a.rand_dicke || 4) * .42 * .75).toFixed(2)}`;
+      return `<svg class="sf-ring sf-ring-${E(a.rand)}"${a.rand_farbe ? ` style="stroke:${E(a.rand_farbe)};--sf-acc:${E(a.rand_farbe)}"` : ""} viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path d="${pfad}" class="sf-ring-bg" style="${sw}"/>
       <path d="${pfad}" pathLength="100" style="${sw};stroke-dasharray:${(100 * f).toFixed(2)} 100"/></svg>`;
     }
     const r = 50 - (a.rand_dicke || 4) / 2 * 0.42, u = 2 * Math.PI * r;
@@ -30877,21 +30877,23 @@ const HUB = (() => {
   function strip(el, id, h) {
     let s = el.querySelector(":scope > .hub-tabs");
     const ms = members(h);
-    const html = ms.map(m => { const a = ACT(m); return `<button type="button" data-hubtab="${m}" class="${m === id ? "on" : ""}" title="${esc(a.n)}"><svg class="i"><use href="#${a.i}"/></svg><span>${esc(a.n)}</span></button>`; }).join("");
+    const vid = id === "spot" && el.classList.contains("geraet-r1") && ms.includes("r1") ? "r1" : id;  // Spot-Fenster zeigt gerade die R1-Ansicht
+    const html = ms.map(m => { const a = ACT(m); return `<button type="button" data-hubtab="${m}" class="${m === vid ? "on" : ""}" title="${esc(a.n)}"><svg class="i"><use href="#${a.i}"/></svg><span>${esc(a.n)}</span></button>`; }).join("");
     if (el.matches("section.dlg")) el.classList.add("hub-win");   // PC: alle Fenster einer Gruppe gleich groß, kein Springen beim Laden/Wechseln
-    if (s && s.dataset.k === id + "|" + ms.join(",")) return;
+    if (s && s.dataset.k === vid + "|" + ms.join(",")) return;
     if (!s) {
       const head = headOf(el); if (!head) return;
       s = document.createElement("div"); s.className = "hub-tabs"; s.setAttribute("aria-label", h.n);
       head.after(s);
     }
-    s.dataset.k = id + "|" + ms.join(","); s.dataset.from = id; s.innerHTML = html;
+    s.dataset.k = vid + "|" + ms.join(","); s.dataset.from = id; s.innerHTML = html;
   }
   document.addEventListener("click", e => {
     const b = e.target.closest(".hub-tabs [data-hubtab]"); if (!b) return;
     e.preventDefault(); e.stopPropagation();
     const s = b.closest(".hub-tabs"), to = b.dataset.hubtab, from = s.dataset.from, h = hubOf(to);
     if (h) setLast(h.id, to);
+    if (from === "spot" && to === "spot" && s.closest(".geraet-r1")) { try { SPOT.open(true, "ansicht", "spot"); } catch {} return; }  // aus der R1-Ansicht zurück zum Echo Spot
     swap(from, to);
   }, true);
   function scan() {
