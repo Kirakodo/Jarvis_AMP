@@ -164,6 +164,7 @@ public class BackgroundService extends Service {
         wake = new WakeListener(this);
         foreground(false, false);
         Push.start(this);  // Benachrichtigungen vom eigenen Server (Long-Poll)
+        DiagHost.start(this);  // Diagnose aus der Ferne (vom PC/Handy/HUD)
         PushJob.schedule(this);
     }
 
