@@ -65167,10 +65167,74 @@ _SPOT_ASK = [
 ]
 
 
+# Optionen, die Jarvis firebreak mitgibt. --device gibt es nur bei „short“ (firebreak liest das Gerät sonst selbst vom Echo).
+SPOT_FB_OPTS = ("--force", "--no-update-check")
+# Bedienfehler von argparse (Exit 2, vor jedem Schreiben): Option, die der Befehl nicht kennt
+_SPOT_FB_OPTFEHLER = (_re.compile(r"takes no (--[\w-]+)"), _re.compile(r"unrecognized arguments?: (.+)$"))
+
+
+def _spot_fb_weg() -> dict:
+    """Gelernt: welche Optionen welcher firebreak-Befehl nicht annimmt (Datei neben firebreak, gilt nur für diese Version)."""
+    try:
+        d = _json.loads((_spot_dir() / "fb-optionen.json").read_text(encoding="utf-8"))
+        return d.get("weg", {}) if d.get("version") == SPOT_FB else {}
+    except Exception:
+        return {}
+
+
+def _spot_fb_opts(cmd: str) -> list[str]:
+    """Optionen für einen firebreak-Befehl ohne die, die Jarvis schon als „kennt er nicht“ gelernt hat."""
+    weg = set(_spot_fb_weg().get(cmd) or [])
+    return [o for o in SPOT_FB_OPTS if o not in weg]
+
+
+def _spot_fb_optfehler(tail: list[str], code: int, opts: list[str]) -> list[str]:
+    """Erkennt eine abgelehnte Option in firebreaks Ausgabe (argparse, Exit 2): Liste der Optionen, die weg müssen."""
+    if code != 2 or not any("usage: firebreak" in t or "firebreak: error" in t for t in tail):
+        return []
+    weg: list[str] = []
+    for t in tail:
+        for rx in _SPOT_FB_OPTFEHLER:
+            m = rx.search(t)
+            if m:
+                weg += [w for w in m.group(1).split() if w.startswith("--")]
+    return [w for w in dict.fromkeys(weg) if w in opts]
+
+
 def _spot_fb(job: dict, log, args: list[str], p0: float, p1: float, timeout: float = 5400, fehler: str = "firebreak") -> str:
-    """firebreak laufen lassen (nicht interaktiv: --force), Aufforderungen als Hinweis, Ausgabe ins Protokoll."""
-    cmd = [str(_spot_fb_py()), "-m", "firebreak", *args, "--force", "--no-update-check", "--device", "rook"]
-    log("$ firebreak " + " ".join(args))
+    """firebreak laufen lassen (nicht interaktiv: --force), Aufforderungen als Hinweis, Ausgabe ins Protokoll.
+    Lehnt firebreak eine Option ab (andere Version, geänderte Befehle), merkt Jarvis sich das, nimmt sie weg und startet
+    den Befehl neu. Das ist sicher: argparse bricht ab, bevor firebreak irgendetwas schreibt."""
+    opts = _spot_fb_opts(args[0])
+    for _versuch in range(len(SPOT_FB_OPTS) + 1):
+        code, tail = _spot_fb_lauf(job, log, args, opts, p0, p1, timeout, fehler)
+        weg = _spot_fb_optfehler(tail, code, opts)
+        if not weg:
+            break
+        opts = [o for o in opts if o not in weg]
+        gel = _spot_fb_weg()
+        gel[args[0]] = sorted(set(gel.get(args[0]) or []) | set(weg))
+        try:
+            (_spot_dir() / "fb-optionen.json").write_text(_json.dumps({"version": SPOT_FB, "weg": gel}), encoding="utf-8")
+        except OSError:
+            pass
+        log(f"Selbst behoben: firebreak {args[0]} kennt {', '.join(weg)} nicht. Jarvis nimmt das weg und startet neu "
+            "(es wurde noch nichts geschrieben).")
+        try:
+            fact_add(f"firebreak ({SPOT_FB}) nimmt beim Befehl „{args[0]}“ die Option {', '.join(weg)} nicht an. Jarvis lässt sie "
+                     "beim Echo-Spot-Umflashen weg (selbst erkannt und behoben).", "fakt", "Echo Spot",
+                     f"spot:fb:{args[0]}", "ok", unique_ref=True)
+        except Exception:
+            pass
+    if code != 0:
+        raise RuntimeError(f"{fehler}: " + (tail[-1][:240] if tail else f"Code {code}"))
+    return "\n".join(tail)
+
+
+def _spot_fb_lauf(job: dict, log, args: list[str], opts: list[str], p0: float, p1: float, timeout: float,
+                  fehler: str) -> tuple[int, list[str]]:
+    cmd = [str(_spot_fb_py()), "-m", "firebreak", *args, *opts]
+    log("$ firebreak " + " ".join([*args, *opts]))
     p = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, stdin=_subprocess.DEVNULL, cwd=str(_spot_dir()),
                           creationflags=_r1_nw(), env=_spot_env())
     import queue as _queue  # noqa: PLC0415
@@ -65220,9 +65284,7 @@ def _spot_fb(job: dict, log, args: list[str], p0: float, p1: float, timeout: flo
         log(s[:300], p0 + (p1 - p0) * frac if 0 <= frac <= 1 else None)
     code = p.wait(timeout=30)
     job["hinweis"] = ""
-    if code != 0:
-        raise RuntimeError(f"{fehler}: " + (tail[-1][:240] if tail else f"Code {code}"))
-    return "\n".join(tail)
+    return code, tail
 
 
 def _spot_wait(job: dict, want: tuple, timeout: float, fehler: str) -> dict:
