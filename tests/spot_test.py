@@ -91,7 +91,9 @@ if a[:1] == ["push"]:
     put(pushed=a[2], pushed_size=Path(a[1]).stat().st_size); print("1 file pushed. 12.3 MB/s"); sys.exit(0)
 if a[:1] == ["reboot"]:
     if m == "twrp" and s.get("installed"):
-        put(mode="lineage", root=False)
+        put(mode="lineage", root=False, kiosk=True)  # wie das Image: Kiosk Satellite als Geräte-Besitzer
+    elif m == "lineage":
+        put(root=False, echo_root=False, reboots=s.get("reboots", 0) + 1)
     elif a[1:2] == ["recovery"]:
         put(mode="twrp")
     sys.exit(0)
@@ -105,6 +107,14 @@ if a[:1] == ["shell"]:
         if not s.get("pushed"): print("Error installing zip file"); sys.exit(1)
         put(installed=True); print("Installing zip file '/sdcard/update.zip'\\nScript succeeded: result was [1.000000]\\nDone processing script file")
     elif "adb_keys" in c: put(adbkey=True); print("OK")
+    elif c.strip() == "pm list packages":
+        print("package:android\\npackage:de.devsven.jarvis" + ("\\npackage:com.kiosksatellite.app" if s.get("kiosk") else ""))
+    elif c.strip() == "dumpsys device_policy":
+        print("Device Owner: \\n  admin=ComponentInfo{com.kiosksatellite.app/.Admin}" if s.get("kiosk") and not s.get("owner_rm") else "No device owner")
+    elif "device_owner_2.xml" in c: put(owner_rm=bool(s.get("root")))
+    elif c.startswith("pm uninstall"):
+        if s.get("owner_rm"): put(kiosk=False); print("Success")
+        else: print("Failure [DELETE_FAILED_DEVICE_POLICY_MANAGER]")
     elif "sys.boot_completed" in c: print("1")
     elif c.strip() == "echo_service adb root on": put(echo_root=True); print("adb root: on")
     elif c.strip() == "id -u": print("0" if s.get("root") else "2000")
@@ -255,6 +265,8 @@ check("--force" in L and "--no-update-check" in L and "--device" not in L, "fire
 check("Selbst behoben: firebreak backup kennt --no-update-check nicht" in j.get("log", ""), "abgelehnte Option selbst erkannt + neu gestartet")
 check(L.count("firebreak backup") == 2, "backup nach dem Beheben genau einmal neu gestartet")
 check("twrp wipe data" in L and "twrp wipe cache" in L, "Daten und Cache neu")
+check(state().get("kiosk") is False and state().get("owner_rm") and state().get("reboots") == 1 and "Kiosk-App entfernt" in (j.get("meldung") or ""),
+      f"Kiosk Satellite (Geräte-Besitzer) entfernt, Jarvis ist das System ({j.get('meldung')})")
 check(state().get("pushed") == "/sdcard/update.zip" and state().get("pushed_size") == (web / "rook.zip").stat().st_size, "geprüftes Image auf den Spot kopiert")
 check(state().get("adbkey"), "adb-Schlüssel des PCs eingetragen (kein Zulassen am Spot nötig)")
 bd = sorted((SPOT_DIR / "sicherung").glob("*"))
@@ -458,6 +470,13 @@ async def server():
 
 asyncio.run(server())
 html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
+src = (ROOT / "server" / "hud" / "hud_server.py").read_text(encoding="utf-8")
+setup = (ROOT / "android/app/src/main/assets/setup/index.html").read_text(encoding="utf-8")
+setup_java = (ROOT / "android/app/src/main/java/de/devsven/jarvis/SetupActivity.java").read_text(encoding="utf-8")
+check('inputmode="none" readonly' in setup and "const KB = {" in setup and '"ABC"' in setup and "fmtHex" in setup, "Einrichtung: eigene Jarvis-Tastatur (nur erlaubte Zeichen)")
+check("body.rund #kp" in setup and "?rund=1" in setup_java and "isScreenRound" in setup_java, "Einrichtung: runde Ansicht für Spot/R1")
+check("immersive()" in setup_java and "onWindowFocusChanged" in setup_java, "Einrichtung im Vollbild ohne Android-Leisten")
+check("--es einrichten_url" in src and "SetupActivity" in src, "ohne root: Adresse per Start-Extra, danach geprüft")
 check('const SPOT = (() => {' in html and 'F("spot", "Echo Spot"' in html and '"spot", "ruview"' in html, "HUD: Fenster Echo Spot, Gruppe Geräte")
 check('classList.toggle("rund"' in html and "body.rund .dlg" in html, "HUD: runde Ansicht für 480×480")
 check("const SPOTFACE = (() => {" in html and "window.jarvisKey = key" in html and 'data-act="spot-tab"' in html, "HUD: Zifferblatt, Tasten, Reiter Ansicht/Tasten")

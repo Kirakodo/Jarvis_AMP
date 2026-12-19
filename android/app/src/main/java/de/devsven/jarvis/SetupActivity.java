@@ -6,6 +6,9 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Build;
+import android.util.DisplayMetrics;
+import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
@@ -37,7 +40,40 @@ public class SetupActivity extends Activity {
             }
         });
         setContentView(web);
-        web.loadUrl("file:///android_asset/setup/index.html");
+        immersive();
+        web.loadUrl("file:///android_asset/setup/index.html" + (rund() ? "?rund=1" : ""));
+    }
+
+    /** Rund (Echo Spot) oder fast quadratisch und klein (R1, Uhr): die Seite nimmt dann das Kreis-Layout. */
+    private boolean rund() {
+        if (Build.VERSION.SDK_INT >= 23 && getResources().getConfiguration().isScreenRound()) return true;
+        DisplayMetrics m = getResources().getDisplayMetrics();
+        float w = m.widthPixels / m.density, h = m.heightPixels / m.density;
+        return Math.max(w, h) <= 640 && Math.abs(w - h) / Math.max(w, h) < 0.2f;
+    }
+
+    /** Einrichtung im Vollbild wie Jarvis selbst: keine Android-Leisten (Wischen vom Rand holt sie kurz zurück). */
+    @SuppressWarnings("deprecation")
+    private void immersive() {
+        View d = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            android.view.WindowInsetsController c = d.getWindowInsetsController();
+            if (c != null) {
+                c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(android.view.WindowInsets.Type.systemBars());
+            }
+        } else {
+            d.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) immersive();
     }
 
     private void reply(JSONObject o) {

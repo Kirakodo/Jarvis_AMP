@@ -65099,6 +65099,49 @@ def _r1_prefs_xml(url: str, pin: str) -> str:
             f"    <string name=\"url\">{_x(url)}</string>\n    <string name=\"pin\">{_x(pin)}</string>\n</map>\n")
 
 
+def _echo_root(log, nm: str = "Spot") -> bool:
+    """LineageOS-Image für Echos: adb root ist ab Werk aus und wird über echo_service freigegeben."""
+    log("echo_service: " + _r1_sh("echo_service adb root on", 20)[-120:])
+    code, out = _r1_adb("root", timeout=30)
+    log("adb root: " + out[-120:])
+    time.sleep(4)
+    return True
+
+
+def _echo_kiosk_weg(job: dict, log, nm: str = "Spot") -> str:
+    """Kiosk Satellite (HA-App des Images) entfernen: Jarvis ist das System, nicht die Kiosk-App. Das Image macht sie beim
+    ersten WLAN zum Geräte-Besitzer (device owner) und Startbildschirm; als Besitzer lässt sie sich nicht einfach löschen.
+    Mit root: Installer aus, Besitzer-Eintrag entfernen, neu starten, App deinstallieren. Rückgabe: was passiert ist."""
+    _r1_sh("setprop persist.echo.ks_install 0", 15)
+    pk = [ln.split(":", 1)[1].strip() for ln in _r1_sh("pm list packages", 30).splitlines()
+          if ln.startswith("package:") and "kiosk" in ln.lower() and ln.split(":", 1)[1].strip() != R1_PKG]
+    if not pk:
+        return ""
+    log("Kiosk-App des Images gefunden: " + ", ".join(pk) + ". Jarvis soll das System sein, ich entferne sie.")
+    dp = _r1_sh("dumpsys device_policy", 30)
+    if any(p in dp for p in pk):
+        log("Sie ist Geräte-Besitzer. Besitzer-Eintrag entfernen und neu starten …")
+        _r1_sh("rm -f /data/system/device_owner_2.xml /data/system/device_policies.xml; sync", 20)
+        _r1_adb("reboot", timeout=30)
+        time.sleep(8)
+        _r1_wait(job, log, "adb", 300, f"Der {nm} meldet sich nach dem Neustart nicht wieder per USB. Strom kurz ab und „Nur Jarvis einrichten“ wählen.")
+        for _ in range(90):
+            if _r1_sh("getprop sys.boot_completed", 15).strip() == "1":
+                break
+            time.sleep(3)
+        _echo_root(log, nm)
+        _r1_wait(job, log, "adb", 60, f"Der {nm} hat sich nach „adb root“ nicht wieder gemeldet.")
+    weg = []
+    for p in pk:
+        r = _r1_sh(f"pm uninstall {p} || pm uninstall --user 0 {p}", 60)
+        log(f"· Kiosk-App {p} entfernen: {r[-80:]}")
+        if "Success" in r:
+            weg.append(p)
+        else:
+            log("· " + _r1_sh(f"pm disable-user --user 0 {p}", 20)[-80:])
+    return "Kiosk-App entfernt" if weg else "Kiosk-App abgeschaltet"
+
+
 def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1") -> str:
     """Aus dem frischen Android die Jarvis-Firmware machen: App, Start, Assistent, WLAN, Sprache, Server, Anmeldung.
     art: "r1" (Rabbit R1) oder "spot" (Echo Spot mit LineageOS 18.1)."""
@@ -65123,12 +65166,18 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
         time.sleep(3)
     _r1_step(job, log, "Jarvis-Firmware einrichten", p0 + (p1 - p0) * 0.2)
     if spot:  # LineageOS-Image für Echo-Geräte: adb root ist ab Werk aus und wird über echo_service freigegeben
-        log("echo_service: " + _r1_sh("echo_service adb root on", 20)[-120:])
-    code, out = _r1_adb("root", timeout=30)
-    log("adb root: " + out[-120:])
-    time.sleep(4)
+        _echo_root(log, nm)
+    else:
+        code, out = _r1_adb("root", timeout=30)
+        log("adb root: " + out[-120:])
+        time.sleep(4)
     _r1_wait(job, log, "adb", 60, f"Der {nm} hat sich nach „adb root“ nicht wieder gemeldet.")
     root = _r1_sh("id -u", 15).strip() == "0"
+    kiosk = ""
+    if spot and root:  # vor allem anderen: die Kiosk-App des Images darf nicht das System sein
+        kiosk = _echo_kiosk_weg(job, log, nm)
+    elif spot and "kiosk" in _r1_sh("pm list packages", 30).lower():
+        log("Kiosk-App gefunden, aber kein root: sie lässt sich nicht entfernen. Jarvis wird trotzdem Startbildschirm.")
     cmds = [
         "settings put global device_provisioned 1", "settings put secure user_setup_complete 1",
         "settings put system screen_off_timeout 300000", "settings put global stay_on_while_plugged_in 7",
@@ -65185,13 +65234,23 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
                        f"chown -R {uid}:{uid} {d}/shared_prefs && chmod 660 {d}/shared_prefs/jarvis.xml && restorecon -R {d}/shared_prefs && echo OK", 20)
             verbunden = r.strip().endswith("OK")
             log("Server-Adresse eingetragen." if verbunden else "Server-Adresse eintragen ging nicht: " + r[-120:])
-    path = f"/login?einmal={a['einmal']}" if a.get("einmal") and verbunden else ("/?rund=1" if spot else "/?r1=1")
-    log("Start: " + _r1_sh(f"am start -n {R1_PKG}/.MainActivity --es path {_r1_q(path)}", 20)[-120:])
+    ohne_root = bool(url) and not verbunden
+    if ohne_root:  # Ohne root: die App übernimmt Adresse + Fingerabdruck beim Start (Extras, nur solange noch kein Server drin ist)
+        _r1_sh(f"am force-stop {R1_PKG}", 15)
+    path = f"/login?einmal={a['einmal']}" if a.get("einmal") and (verbunden or ohne_root) else ("/?rund=1" if spot else "/?r1=1")
+    extra = f" --es einrichten_url {_r1_q(url)}" + (f" --es einrichten_fp {_r1_q(fp)}" if fp else "") if ohne_root else ""
+    log("Start: " + _r1_sh(f"am start -n {R1_PKG}/.MainActivity --es path {_r1_q(path)}{extra}", 20)[-120:])
+    if ohne_root:  # Prüfen statt hoffen: steht danach noch die Einrichtung vorne, hat die App die Adresse nicht übernommen
+        time.sleep(4)
+        vorne = _r1_sh("dumpsys activity activities | grep -i -E 'mResumedActivity|topResumedActivity' | head -2", 15)
+        verbunden = R1_PKG in vorne and "SetupActivity" not in vorne
+        log("Server-Adresse über die App eingetragen." if verbunden else "Die App hat die Adresse nicht übernommen (ältere App?).")
     if not verbunden:
         job["hinweis"] = f"Am {nm} einmal die Jarvis-Adresse eingeben: {url}" + (f" (Fingerabdruck {fp[:16]}…)" if fp else "")
         time.sleep(3)
     if spot:
         return "Fertig: Der Echo Spot startet jetzt direkt in Jarvis (runde Ansicht). Mute-Taste lange drücken = mit Jarvis sprechen." + (
+            f" {kiosk} (Jarvis ist jetzt das System)." if kiosk else "") + (
             "" if verbunden else " Die Jarvis-Adresse muss einmal am Spot eingegeben werden.") + ("" if ssid else " WLAN bitte am Spot einrichten (am PC war keins zu finden).")
     return "Fertig: Der R1 startet jetzt direkt in Jarvis. Seitentaste lange drücken = mit Jarvis sprechen, Rad = lauter/leiser." + (
         "" if verbunden else " Die Jarvis-Adresse muss einmal am R1 eingegeben werden.") + ("" if ssid else " WLAN bitte am R1 einrichten (am PC war keins zu finden).")
