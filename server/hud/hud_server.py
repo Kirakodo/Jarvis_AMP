@@ -653,7 +653,8 @@ async def ui_version() -> JSONResponse:
 
 
 ASSETS = (HERE / "assets").resolve()
-ASSET_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
+ASSET_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
+               ".js": "text/javascript; charset=utf-8"}
 
 
 @app.get("/assets/{name:path}")
@@ -64514,7 +64515,7 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
                        f"chown -R {uid}:{uid} {d}/shared_prefs && chmod 660 {d}/shared_prefs/jarvis.xml && restorecon -R {d}/shared_prefs && echo OK", 20)
             verbunden = r.strip().endswith("OK")
             log("Server-Adresse eingetragen." if verbunden else "Server-Adresse eintragen ging nicht: " + r[-120:])
-    path = f"/login?einmal={a['einmal']}" if a.get("einmal") and verbunden else ("/?rund=1" if spot else "/")
+    path = f"/login?einmal={a['einmal']}" if a.get("einmal") and verbunden else ("/?rund=1" if spot else "/?r1=1")
     log("Start: " + _r1_sh(f"am start -n {R1_PKG}/.MainActivity --es path {_r1_q(path)}", 20)[-120:])
     if not verbunden:
         job["hinweis"] = f"Am {nm} einmal die Jarvis-Adresse eingeben: {url}" + (f" (Fingerabdruck {fp[:16]}…)" if fp else "")
@@ -65699,7 +65700,11 @@ SPOT_SCHEMA: dict[str, tuple] = {
     "text_baustein_farbe": ("farbe", ""), "text_groesse": ("zahl", 100, (50, 250)),
     "meldung_farbe": ("farbe", ""), "meldung_zeilen": ("zahl", 2, (1, 5)),
     "ha_farbe": ("farbe", ""), "ha_groesse": ("zahl", 100, (50, 200)), "ha_spalten": ("zahl", 0, (0, 3)),
-    "kreis_farbe": ("farbe", ""), "kreis_stil": ("wahl", "punkt", ("punkt", "ring", "welle", "kern")), "kreis_leuchten": ("bool", True),
+    "kreis_farbe": ("farbe", ""), "kreis_stil": ("wahl", "punkt", ("punkt", "ring", "welle", "kern", "visi")), "kreis_leuchten": ("bool", True),
+    # Visi auf dem Zifferblatt (kreis_stil = visi)
+    "visi_platz": ("wahl", "baustein", ("baustein", "gross", "unten", "ecke")), "visi_ausschnitt": ("wahl", "face", ("face", "bust")),
+    "visi_aussehen": ("wahl", "wie_hud", ("wie_hud", "natuerlich", "mensch_klein", "mensch_ruhig", "jarvis", "waechter", "flamme", "laterne", "spross", "huter", "aufseher", "eis", "glut", "nacht")),
+    "visi_gefuehle": ("bool", True), "visi_nacht": ("bool", True), "visi_blick": ("bool", True), "visi_deckkraft": ("zahl", 100, (20, 100)),
     "woche_farbe": ("farbe", ""), "mond_farbe": ("farbe", ""), "jahr_farbe": ("farbe", ""), "spruch_farbe": ("farbe", ""), "zone_farbe": ("farbe", ""),
     # Darstellung (fein)
     "rand_farbe": ("farbe", ""), "hintergrund_bild": ("url", ""), "hintergrund_abdunkeln": ("zahl", 40, (0, 90)), "hintergrund_tempo": ("zahl", 30, (5, 120)),
@@ -65755,7 +65760,9 @@ def _spot_wert(k: str, v):
     if art == "bool":
         return True, v if isinstance(v, bool) else str(v).strip().lower() in _SPOT_JA
     if art == "wahl":
-        v = str(v or "").strip().lower().replace("ü", "ue").replace("ö", "oe").replace("ä", "ae")
+        v = str(v or "").strip().lower().replace("ü", "ue").replace("ö", "oe").replace("ä", "ae").replace("ß", "ss")
+        if v not in SPOT_SCHEMA[k][2] and v.replace(" ", "_") in SPOT_SCHEMA[k][2]:
+            v = v.replace(" ", "_")
         return (True, v) if v in SPOT_SCHEMA[k][2] else (False, None)
     if art == "zahl":
         try:
@@ -65834,16 +65841,34 @@ def _spot_tasten_clean(t: dict | None, base: dict | None = None) -> dict:
     return out
 
 
-def spot_ansicht_get() -> dict:
-    c = _kv_get("spot_ansicht", {}) or {}
+# Sven (19.12.): alle Zifferblatt-Einstellungen auch für den Rabbit R1 (eigene Werte, gleiche Einstellungen)
+ANSICHT_GERAETE = {"spot": ("spot_ansicht", "Echo Spot"), "r1": ("r1_ansicht", "Rabbit R1")}
+R1_TASTEN = {"laut_kurz": "Rad hoch", "laut_lang": "Rad hoch lang", "laut_doppelt": "Rad hoch doppelt",
+             "leise_kurz": "Rad runter", "leise_lang": "Rad runter lang", "leise_doppelt": "Rad runter doppelt",
+             "mute_kurz": "Seitentaste kurz", "mute_lang": "Seitentaste lang", "mute_doppelt": "Seitentaste doppelt"}
+
+
+def _ag(geraet: str | None) -> str:
+    g = str(geraet or "spot").strip().lower().replace(" ", "")
+    return "r1" if g in ("r1", "rabbit", "rabbitr1", "rabbit-r1") else "spot"
+
+
+def _tasten_namen(geraet: str = "spot") -> dict:
+    return R1_TASTEN if _ag(geraet) == "r1" else SPOT_TASTEN
+
+
+def spot_ansicht_get(geraet: str = "spot") -> dict:
+    c = _kv_get(ANSICHT_GERAETE[_ag(geraet)][0], {}) or {}
     return {"ansicht": _spot_ansicht_clean(c.get("ansicht")), "tasten": _spot_tasten_clean(c.get("tasten"))}
 
 
-def spot_ansicht_set(ansicht: dict | None = None, tasten: dict | None = None) -> dict:
-    cur = spot_ansicht_get()
+def spot_ansicht_set(ansicht: dict | None = None, tasten: dict | None = None, geraet: str = "spot") -> dict:
+    g = _ag(geraet)
+    cur = spot_ansicht_get(g)
     neu = {"ansicht": _spot_ansicht_clean(ansicht, cur["ansicht"]), "tasten": _spot_tasten_clean(tasten, cur["tasten"])}
-    _kv_set("spot_ansicht", neu)
-    emit("spot-ansicht", neu)  # der Spot (und jedes offene Fenster) übernimmt sofort
+    _kv_set(ANSICHT_GERAETE[g][0], neu)
+    emit("spot-ansicht", {**neu, "geraet": g})  # das Gerät (und jedes offene Fenster) übernimmt sofort
+    gname, tn = ANSICHT_GERAETE[g][1], _tasten_namen(g)
     try:
         a, t = neu["ansicht"], neu["tasten"]
         teile = [f"Start: {'Uhr-Ansicht' if a['start'] == 'zifferblatt' else 'Jarvis'}", f"Uhr {a['uhr']} ({a['uhr_stil']}, {a['uhr_groesse']} %)",
@@ -65854,28 +65879,33 @@ def spot_ansicht_set(ansicht: dict | None = None, tasten: dict | None = None) ->
                                  ("meldungen", "Meldungen"), ("kreis", "Jarvis-Kreis")) if a.get(k)]
         if a.get("nacht"):
             teile.append(f"Nachtmodus {a['nacht_von']}–{a['nacht_bis']}")
-        tx = ", ".join(f"{SPOT_TASTEN[k]} = {SPOT_AKTIONEN.get(v.split(':')[0], v)}" + (f" „{v[7:]}“" if v.startswith("befehl:") else "")
+        if a.get("kreis") and a.get("kreis_stil") == "visi":
+            teile.append(f"Jarvis als Visi ({a.get('visi_platz')}, Aussehen {a.get('visi_aussehen')})")
+        tx = ", ".join(f"{tn[k]} = {SPOT_AKTIONEN.get(v.split(':')[0], v)}" + (f" „{v[7:]}“" if v.startswith("befehl:") else "")
                        for k, v in t.items())
-        fact_add(f"Sven hat die Anzeige auf seinem Echo Spot so eingestellt: {', '.join(teile)}. Tasten am Spot: {tx}.",
-                 "fakt", "Echo Spot", "spot:ansicht", "ok", unique_ref=True)
+        fact_add(f"Sven hat die Anzeige auf seinem {gname} so eingestellt: {', '.join(teile)}. Tasten am {gname}: {tx}.",
+                 "fakt", gname, f"{g}:ansicht" if g != "spot" else "spot:ansicht", "ok", unique_ref=True)
         _graph_cache["t"] = 0.0
     except Exception:  # noqa: BLE001
         pass
     return neu
 
 
-def spot_ansicht_vorlage(name: str) -> dict:
+def spot_ansicht_vorlage(name: str, geraet: str = "spot") -> dict:
     """Vorlage = Standard + ihre Werte (HA-Werte, Farbe, Gruß und eigene Texte bleiben)."""
-    cur = spot_ansicht_get()["ansicht"]
+    g = _ag(geraet)
+    cur = spot_ansicht_get(g)["ansicht"]
     keep = {k: cur[k] for k in ("ha", "farbe", "gruss_name", "text", "countdown_name", "countdown_datum", "nacht_von", "nacht_bis")}
-    c = _kv_get("spot_ansicht", {}) or {}
-    _kv_set("spot_ansicht", {**c, "ansicht": {}})
-    return spot_ansicht_set({**SPOT_VORLAGEN[name][1], **keep})
+    c = _kv_get(ANSICHT_GERAETE[g][0], {}) or {}
+    _kv_set(ANSICHT_GERAETE[g][0], {**c, "ansicht": {}})
+    return spot_ansicht_set({**SPOT_VORLAGEN[name][1], **keep}, geraet=g)
 
 
 @app.get("/j/spot/ansicht")
-async def spot_ansicht_api():
-    return JSONResponse({**spot_ansicht_get(), "tasten_namen": SPOT_TASTEN, "aktionen": SPOT_AKTIONEN, "std": {"ansicht": SPOT_ANSICHT_STD, "tasten": SPOT_TASTEN_STD},
+async def spot_ansicht_api(geraet: str = "spot"):
+    g = _ag(geraet)
+    return JSONResponse({**spot_ansicht_get(g), "geraet": g, "geraet_name": ANSICHT_GERAETE[g][1], "tasten_namen": _tasten_namen(g), "aktionen": SPOT_AKTIONEN,
+                         "std": {"ansicht": SPOT_ANSICHT_STD, "tasten": SPOT_TASTEN_STD},
                          "schema": {k: {"art": v[0], "std": v[1], **({"opts": list(v[2])} if v[0] in ("wahl", "liste") else {}),
                                         **({"min": v[2][0], "max": v[2][1]} if v[0] == "zahl" else {})} for k, v in SPOT_SCHEMA.items()},
                          "vorlagen": {k: n for k, (n, _) in SPOT_VORLAGEN.items()}},
@@ -65888,23 +65918,26 @@ async def spot_ansicht_post(request: Request):
         d = await request.json()
     except Exception:  # noqa: BLE001
         return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    if not isinstance(d, dict):
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    g = _ag(d.get("geraet"))
     if d.get("zuruecksetzen"):
-        _kv_set("spot_ansicht", {})
-        neu = spot_ansicht_set()
+        _kv_set(ANSICHT_GERAETE[g][0], {})
+        neu = spot_ansicht_set(geraet=g)
     elif d.get("vorlage"):
         if str(d["vorlage"]) not in SPOT_VORLAGEN:
             return JSONResponse({"fehler": "Unbekannte Vorlage"})
-        neu = spot_ansicht_vorlage(str(d["vorlage"]))
+        neu = spot_ansicht_vorlage(str(d["vorlage"]), g)
     else:
         neu = spot_ansicht_set(d.get("ansicht") if isinstance(d.get("ansicht"), dict) else None,
-                               d.get("tasten") if isinstance(d.get("tasten"), dict) else None)
-    return JSONResponse({**neu, "meldung": "Gespeichert. Der Spot zeigt es sofort."})
+                               d.get("tasten") if isinstance(d.get("tasten"), dict) else None, g)
+    return JSONResponse({**neu, "ok": True, "geraet": g, "meldung": f"Gespeichert. Der {ANSICHT_GERAETE[g][1]} zeigt es sofort."})
 
 
 @app.get("/j/spot/face")
-async def spot_face():
-    """Daten fürs Zifferblatt auf dem Spot: nur was eingeschaltet ist (Wetter, Termine, Aufgaben, HA-Werte)."""
-    a = spot_ansicht_get()["ansicht"]
+async def spot_face(geraet: str = "spot"):
+    """Daten fürs Zifferblatt auf dem Spot/R1: nur was eingeschaltet ist (Wetter, Termine, Aufgaben, HA-Werte)."""
+    a = spot_ansicht_get(geraet)["ansicht"]
     out: dict = {"t": int(time.time()), "wetter": None, "termine": [], "aufgaben": [], "ha": []}
     if a["wetter"]:
         try:
@@ -65943,7 +65976,7 @@ async def spot_face():
 
 
 # Wörter, die man sagt -> Einstellung (zusätzlich gehen alle Schlüssel aus SPOT_SCHEMA direkt)
-_SPOT_FELD = {"uhrzeit": "uhr", "uhrstil": "uhr_stil", "ziffern": "uhr_stil", "uhrgröße": "uhr_groesse", "uhr größe": "uhr_groesse", "12 stunden": "uhr_12h",
+_SPOT_FELD = {"visi": "visi_platz", "visi platz": "visi_platz", "visi aussehen": "visi_aussehen", "visi figur": "visi_aussehen", "visi transparenz": "visi_deckkraft", "uhrzeit": "uhr", "uhrstil": "uhr_stil", "ziffern": "uhr_stil", "uhrgröße": "uhr_groesse", "uhr größe": "uhr_groesse", "12 stunden": "uhr_12h",
               "12h": "uhr_12h", "zifferblatt": "analog_stil", "zeiger": "zeiger_farbe", "kalender": "termine", "termin": "termine",
               "kalenderwoche": "kw", "begrüßung": "gruss", "gruß": "gruss", "name": "gruss_name", "jarvis-kreis": "kreis", "kreisgröße": "kreis_groesse",
               "nachtmodus": "nacht", "nachtfarbe": "nacht_farbe", "startansicht": "start", "zurück": "zurueck_sek", "home assistant": "ha",
@@ -65965,58 +65998,65 @@ def _spot_feld(name: str) -> str:
     return n2 if n2 in SPOT_SCHEMA else _SPOT_FELD.get(n, "")
 
 
-@_tool("spot_ansicht", "Aussehen von Jarvis auf dem Echo Spot ändern oder abfragen (rundes Zifferblatt, sehr viele Einstellungen). "
+@_tool("spot_ansicht", "Aussehen von Jarvis auf dem Echo Spot oder Rabbit R1 (geraet=r1) ändern oder abfragen (rundes Zifferblatt, sehr viele Einstellungen). "
        "einstellung = Schlüssel, wert = neuer Wert (an/aus, Zahl, Farbe #rrggbb, HH:MM, Auswahl). Wichtige Schlüssel: "
        "uhr (digital|analog|wort|aus), uhr_stil (duenn|normal|fett|segment|umriss|neon), uhr_groesse (50–170 %), uhr_12h, sekunden, blinken, "
        "analog_stil (striche|zahlen|roemisch|punkte|minimal), zeiger_farbe, datum, datum_format (lang|kurz|wochentag|zahl), kw, gruss, gruss_name, "
        "countdown_name + countdown_datum (TT.MM.JJJJ), text (eigener Text), wetter, wetter_details (kurz|normal|voll), wetter_ort, "
        "termine, termine_anzahl, termine_tage, termine_ort, termine_countdown, termine_ganztags, aufgaben, aufgaben_anzahl, meldungen, meldung_min, "
-       "kreis, kreis_groesse, kreis_puls, ha (HA-Entitäten mit Komma), ha_namen, farbe, text_farbe, hintergrund (schwarz|verlauf|farbe|sterne|aurora|ringe|raster|sonnenuntergang|ozean), "
+       "kreis, kreis_groesse, kreis_puls, kreis_stil visi = Jarvis als Visi-Gesicht mit visi_platz (baustein|gross|unten|ecke), visi_ausschnitt (face|bust), "
+       "visi_aussehen (wie_hud|natuerlich|mensch_klein|mensch_ruhig|flamme|…), visi_gefuehle, visi_nacht (schläft nachts), visi_blick, visi_deckkraft (20–100), "
+       "ha (HA-Entitäten mit Komma), ha_namen, farbe, text_farbe, hintergrund (schwarz|verlauf|farbe|sterne|aurora|ringe|raster|sonnenuntergang|ozean), "
        "hintergrund_farbe, schrift (standard|schmal|rund|mono|serif), schrift_groesse (70–150), helligkeit (10–100), animation, pixel_schutz, "
        "rand (aus|sekunden|minuten|stunden|leuchten), rand_dicke, nacht, nacht_von, nacht_bis, nacht_farbe (rot|gedimmt|blau|bernstein), "
        "nacht_helligkeit, nacht_nur_uhr, nacht_schwarz, start (zifferblatt|jarvis), tippen (jarvis|sprechen|seite|nichts), zurueck_sek, "
        "karussell (Seiten wechseln), karussell_sek, karussell_effekt, reihenfolge (Bausteine mit Komma: gruss, uhr, zone, datum, woche, countdown, wetter, mond, ha, "
        "termine, aufgaben, text, spruch, jahr, meldung, kreis). Weitere (über 100): woche, mond, jahr, spruch, zone (z. B. America/New_York), zone_name, "
-       "hintergrund_bild (https), hintergrund_abdunkeln, uhr_farbe, uhr_verlauf, uhr_schatten, zeiger_stil, analog_rahmen, analog_datum, kreis_stil (punkt|ring|welle|kern), "
+       "hintergrund_bild (https), hintergrund_abdunkeln, uhr_farbe, uhr_verlauf, uhr_schatten, zeiger_stil, analog_rahmen, analog_datum, kreis_stil (punkt|ring|welle|kern|visi = Jarvis als Gesicht), "
        "kreis_farbe, wetter_einheit (c|f), wetter_feuchte, termine_heute_fett, termine_zeichen, nacht_wochenende_bis, nacht_uhr_groesse, tageszeit_farbe, "
        "kontrast, textschatten, breite, abstand, trennlinien, wischen, doppeltippen, lange_druecken; je Baustein <baustein>_farbe und <baustein>_groesse. "
        "vorlage = eine ganze Vorlage (standard|nachttisch|kueche|minimal|analog|info|smarthome|wecker|sternenhimmel|polarlicht|wortuhr|buero|retro|familie|ozean). Ohne alles: aktuelle Ansicht sagen.",
-       {"einstellung": ("text", False, ""), "wert": ("text", False, ""), "vorlage": ("text", False, "")}, "normal", group=_SPOTG)
+       {"einstellung": ("text", False, ""), "wert": ("text", False, ""), "vorlage": ("text", False, ""),
+        "geraet": ("text", False, "spot (Echo Spot, Standard) oder r1 (Rabbit R1): gleiche Einstellungen, eigene Werte")}, "normal", group=_SPOTG)
 async def _t_spot_ansicht(a, ctx):
+    g = _ag(a.get("geraet")); gn = ANSICHT_GERAETE[g][1]
     v = str(a.get("vorlage") or "").strip().lower().replace("ü", "ue")
     if v:
         if v not in SPOT_VORLAGEN:
             return {"fehler": "Unbekannte Vorlage. Möglich: " + ", ".join(SPOT_VORLAGEN)}
-        spot_ansicht_vorlage(v)
-        return {"meldung": f"Echo Spot zeigt jetzt die Vorlage „{SPOT_VORLAGEN[v][0]}“."}
+        spot_ansicht_vorlage(v, g)
+        return {"meldung": f"{gn} zeigt jetzt die Vorlage „{SPOT_VORLAGEN[v][0]}“."}
     k = _spot_feld(a.get("einstellung"))
     if not k:
         if a.get("einstellung"):
             return {"fehler": f"Die Einstellung „{a.get('einstellung')}“ kenne ich nicht.", "einstellungen": list(SPOT_SCHEMA)}
-        return {"ansicht": spot_ansicht_get()["ansicht"], "vorlagen": {x: n for x, (n, _) in SPOT_VORLAGEN.items()}}
+        return {"geraet": gn, "ansicht": spot_ansicht_get(g)["ansicht"], "vorlagen": {x: n for x, (n, _) in SPOT_VORLAGEN.items()}}
     ok, _w = _spot_wert(k, a.get("wert", ""))
     if not ok:
         sch = SPOT_SCHEMA[k]
         return {"fehler": f"„{a.get('wert')}“ passt nicht zu {k}." + (f" Möglich: {', '.join(sch[2])}." if sch[0] == "wahl" else "")
                 + (f" Bereich {sch[2][0]}–{sch[2][1]}." if sch[0] == "zahl" else "")}
-    neu = spot_ansicht_set({k: a.get("wert", "")})["ansicht"]
+    neu = spot_ansicht_set({k: a.get("wert", "")}, geraet=g)["ansicht"]
     w = neu[k]
     w = ("an" if w else "aus") if isinstance(w, bool) else (", ".join(w) if isinstance(w, list) else (w if w != "" else "Standard"))
-    return {"meldung": f"Echo Spot: {k} ist jetzt {w}.", "ansicht": neu}
+    return {"meldung": f"{gn}: {k} ist jetzt {w}.", "ansicht": neu}
 
 
-_SPOT_TASTE_NAMEN = {"laut": "laut", "lauter": "laut", "plus": "laut", "+": "laut", "leise": "leise", "leiser": "leise", "minus": "leise", "-": "leise",
+_SPOT_TASTE_NAMEN = {"rad hoch": "laut", "rad rauf": "laut", "rad runter": "leise", "seitentaste": "mute", "ptt": "mute", "knopf": "mute",
+                     "laut": "laut", "lauter": "laut", "plus": "laut", "+": "laut", "leise": "leise", "leiser": "leise", "minus": "leise", "-": "leise",
                      "mute": "mute", "stumm": "mute", "aus": "mute", "power": "mute"}
 
 
-@_tool("spot_taste", "Festlegen, was eine Taste am Echo Spot tut. taste: lauter|leiser|mute, art: kurz|lang|doppelt, aktion: lauter|leiser|stumm|sprechen|ansicht|seite|nacht|chat|termine|wetter|nichts|befehl. "
+@_tool("spot_taste", "Festlegen, was eine Taste am Echo Spot oder Rabbit R1 (geraet=r1) tut. taste: lauter|leiser|mute, art: kurz|lang|doppelt, aktion: lauter|leiser|stumm|sprechen|ansicht|seite|nacht|chat|termine|wetter|nichts|befehl. "
        "Bei befehl steht in befehl der Satz, den Jarvis dann ausführt (z. B. „Mach das Licht im Wohnzimmer an“). Ohne taste: Belegung sagen.",
-       {"taste": ("text", False, ""), "art": ("text", False, "kurz"), "aktion": ("text", False, ""), "befehl": ("text", False, "")}, "normal", group=_SPOTG)
+       {"taste": ("text", False, ""), "art": ("text", False, "kurz"), "aktion": ("text", False, ""), "befehl": ("text", False, ""),
+        "geraet": ("text", False, "spot oder r1 (Rabbit R1: Rad hoch = lauter, Rad runter = leiser, Seitentaste = mute)")}, "normal", group=_SPOTG)
 async def _t_spot_taste(a, ctx):
+    g = _ag(a.get("geraet")); gn, tn = ANSICHT_GERAETE[g][1], _tasten_namen(g)
     t = _SPOT_TASTE_NAMEN.get(str(a.get("taste") or "").strip().lower())
     if not t:
-        cur = spot_ansicht_get()["tasten"]
-        return {"tasten": {SPOT_TASTEN[k]: SPOT_AKTIONEN.get(v.split(":")[0], v) + (f" „{v[7:]}“" if v.startswith("befehl:") else "") for k, v in cur.items()}}
+        cur = spot_ansicht_get(g)["tasten"]
+        return {"geraet": gn, "tasten": {tn[k]: SPOT_AKTIONEN.get(v.split(":")[0], v) + (f" „{v[7:]}“" if v.startswith("befehl:") else "") for k, v in cur.items()}}
     art = str(a.get("art") or "kurz").strip().lower()
     art = {"lange": "lang", "gedrückt": "lang", "zweimal": "doppelt", "doppel": "doppelt", "einmal": "kurz"}.get(art, art)
     if art not in ("kurz", "lang", "doppelt"):
@@ -66028,10 +66068,10 @@ async def _t_spot_taste(a, ctx):
         akt = "befehl:" + bef
     if akt.split(":")[0] not in SPOT_AKTIONEN or akt == "befehl":
         return {"fehler": "Unbekannte Aktion. Möglich: " + ", ".join(k for k in SPOT_AKTIONEN if k != "befehl") + " oder ein eigener Befehl."}
-    neu = spot_ansicht_set(tasten={key: akt})["tasten"]
+    neu = spot_ansicht_set(tasten={key: akt}, geraet=g)["tasten"]
     v = neu[key]
-    return {"meldung": f"Echo Spot: {SPOT_TASTEN[key]} = " + (f"„{v[7:]}“" if v.startswith("befehl:") else SPOT_AKTIONEN[v]) + "."
-            + (" Hinweis: Meldet der Spot Mute als Ein/Aus-Taste, geht kurz nicht (Bildschirm aus)." if t == "mute" and art != "lang" else "")}
+    return {"meldung": f"{gn}: {tn[key]} = " + (f"„{v[7:]}“" if v.startswith("befehl:") else SPOT_AKTIONEN[v]) + "."
+            + (" Hinweis: Meldet der Spot Mute als Ein/Aus-Taste, geht kurz nicht (Bildschirm aus)." if g == "spot" and t == "mute" and art != "lang" else "")}
 
 
 _CLIENT_KEYS = (*_CLIENT_KEYS, "spot")
@@ -67032,6 +67072,289 @@ async def _df_start_up() -> None:
                     r.update(status="fehler", fehler="Abgebrochen (Server-Neustart). „Noch einmal prüfen“ drücken.", fortschritt="")
             _kv_set(_DF_KEY, rs)
 
+# ---------------- Visi: Jarvis als Gesicht statt Kreis (Sven 19.12.) ----------------
+# github.com/joshkim456/visi (MIT), fest eingebaut als /assets/visi/visi.js (Bau: extras/visi/bauen.sh, kein Internet nötig).
+# Aussehen gilt für alle Geräte (kv "visi"); wo der Kreis zu Visi wird: überall, nur ausgewählte Geräte oder aus.
+# Gefühle: das HUD wählt sie selbst (Gespräch, Zustand, Tageszeit, Laune) und meldet sie hierher, damit alle Geräte
+# (auch der Echo Spot) dasselbe Gefühl zeigen. Per Sprache: visi_gefuehl und visi_aussehen.
+_VISIG = "Visi"
+VISI_FIGUREN = {"keeper": "Hüter", "visitor": "Besucher", "sprout": "Spross", "sentinel": "Wächter", "lantern": "Laterne", "flame": "Flamme", "warden": "Aufseher"}
+VISI_KOEPFE = {"small": "Klein", "capsule": "Kapsel", "big": "Groß", "block": "Block", "pebble": "Kiesel", "drop": "Tropfen", "dome": "Kuppel", "loaf": "Laib"}
+VISI_KOERPER = {"mountain": "Berg", "column": "Säule", "square": "Eckig", "longneck": "Langer Hals", "slight": "Schmal", "shrug": "Schultern", "taper": "Spitz"}
+VISI_GEFUEHLE = {"calm": "ruhig", "warm": "herzlich", "curious": "neugierig", "unsure": "unsicher", "delighted": "begeistert", "startled": "erschrocken",
+                 "angry": "wütend", "deflated": "geknickt", "docile": "sanft", "disdainful": "herablassend", "neutral": "neutral"}
+VISI_GESTEN = ("up-nod", "hard-nod", "soft-nod", "small-beat", "eye-lead", "body-lift", "reverse", "gap", "hold", "take", "shake", "tilt",
+               "look-away", "glance", "lean-in")
+_VISI_GESTE_DE = {"nicken": "soft-nod", "nick": "soft-nod", "kopfschütteln": "shake", "schütteln": "shake", "kopf schütteln": "shake",
+                  "neigen": "tilt", "kopf neigen": "tilt", "zur seite schauen": "glance", "blick": "glance", "wegschauen": "look-away",
+                  "vorbeugen": "lean-in", "erschrecken": "take", "fest nicken": "hard-nod", "hochnicken": "up-nod"}
+VISI_SCHEMA: dict[str, tuple] = {
+    "an": ("wahl", "aus", ("aus", "alle", "auswahl")),
+    "geraete": ("geraete", []),
+    "figur": ("wahl", "visitor", tuple(VISI_FIGUREN)),
+    "kopf": ("wahl", "big", ("",) + tuple(VISI_KOEPFE)),
+    "koerper": ("wahl", "shrug", ("",) + tuple(VISI_KOERPER)),
+    "grundstimmung": ("wahl", "warm", tuple(VISI_GEFUEHLE)),
+    "stacheln": ("zahl", 0, (0, 100)),
+    "farbe_drehen": ("zahl", 0, (-180, 180)),
+    "toenung": ("wahl", "jarvis", ("jarvis", "aus", "akzent", "status", "eigene")),
+    "gefuehl_farbton": ("zahl", 20, (0, 60)),
+    "toenung_farbe": ("farbe", ""),
+    "gefuehl_farben": ("farben", {}),
+    "ausschnitt": ("wahl", "bust", ("bust", "face")),
+    "groesse": ("zahl", 100, (50, 150)),
+    "ringe": ("bool", False),
+    "blick": ("bool", True),
+    "kugel": ("bool", True),
+    "selbst": ("bool", True),
+    "staerke": ("zahl", 80, (10, 100)),
+    "gesten": ("bool", True),
+    "tageszeit": ("bool", True),
+    "laune": ("bool", True),
+    "zustand": ("bool", True),
+    "gleich": ("bool", True),
+    "dauer": ("zahl", 8, (2, 60)),
+}
+VISI_STD = {k: (list(v[1]) if isinstance(v[1], list) else dict(v[1]) if isinstance(v[1], dict) else v[1]) for k, v in VISI_SCHEMA.items()}
+VISI_VORLAGEN: dict[str, tuple[str, dict]] = {
+    "natuerlich": ("Natürlich (Standard)", {"figur": "visitor", "kopf": "big", "koerper": "shrug", "toenung": "jarvis", "farbe_drehen": 0, "stacheln": 0,
+                                            "grundstimmung": "warm", "gefuehl_farbton": 20}),
+    "mensch_klein": ("Mensch, schmal", {"figur": "visitor", "kopf": "small", "koerper": "shrug", "toenung": "jarvis", "stacheln": 0, "grundstimmung": "warm"}),
+    "mensch_ruhig": ("Mensch, ruhig", {"figur": "visitor", "kopf": "pebble", "koerper": "shrug", "toenung": "jarvis", "stacheln": 0, "grundstimmung": "calm",
+                                       "gefuehl_farbton": 10}),
+    "jarvis": ("Klassisch Visi", {"figur": "visitor", "kopf": "", "koerper": "", "toenung": "akzent", "farbe_drehen": 0, "stacheln": 30, "grundstimmung": "warm"}),
+    "waechter": ("Wächter", {"figur": "sentinel", "kopf": "", "koerper": "", "toenung": "akzent", "stacheln": 10, "grundstimmung": "calm"}),
+    "flamme": ("Flamme", {"figur": "flame", "kopf": "", "koerper": "", "toenung": "aus", "stacheln": 55, "grundstimmung": "curious"}),
+    "laterne": ("Laterne", {"figur": "lantern", "kopf": "", "koerper": "", "toenung": "status", "stacheln": 20, "grundstimmung": "calm"}),
+    "spross": ("Spross", {"figur": "sprout", "kopf": "", "koerper": "", "toenung": "aus", "stacheln": 15, "grundstimmung": "warm"}),
+    "huter": ("Hüter", {"figur": "keeper", "kopf": "", "koerper": "", "toenung": "akzent", "stacheln": 25, "grundstimmung": "calm"}),
+    "aufseher": ("Aufseher", {"figur": "warden", "kopf": "", "koerper": "", "toenung": "akzent", "stacheln": 35, "grundstimmung": "neutral"}),
+    "eis": ("Eisblau", {"figur": "visitor", "toenung": "eigene", "toenung_farbe": "#7dd3fc", "farbe_drehen": 0, "stacheln": 60}),
+    "glut": ("Glut", {"figur": "flame", "toenung": "eigene", "toenung_farbe": "#fb923c", "farbe_drehen": 20, "stacheln": 70}),
+    "nacht": ("Nachttisch", {"figur": "lantern", "toenung": "eigene", "toenung_farbe": "#ef4444", "grundstimmung": "calm", "stacheln": 0, "ausschnitt": "face"}),
+}
+_VISI_FELD = {"figur": "figur", "figure": "figur", "kopf": "kopf", "head": "kopf", "körper": "koerper", "koerper": "koerper", "body": "koerper",
+              "stimmung": "grundstimmung", "grundstimmung": "grundstimmung", "laune": "laune", "stacheln": "stacheln", "stachel": "stacheln",
+              "farbe drehen": "farbe_drehen", "tönung": "toenung", "toenung": "toenung", "farbe": "toenung_farbe",
+              "tönungsfarbe": "toenung_farbe", "gefühlsfarbe": "gefuehl_farbton", "farbton": "gefuehl_farbton", "ausschnitt": "ausschnitt", "größe": "groesse", "groesse": "groesse", "ringe": "ringe",
+              "blick": "blick", "kugel": "kugel", "selbst": "selbst", "gefühle selbst": "selbst", "stärke": "staerke", "staerke": "staerke",
+              "gesten": "gesten", "tageszeit": "tageszeit", "zustand": "zustand", "gleich": "gleich", "dauer": "dauer", "an": "an", "kreis": "an"}
+_VISI_JETZT: dict = {"gefuehl": "", "pad": None, "halten": 0, "geste": "", "ts": 0, "quelle": ""}
+
+
+def _visi_rueck(gruppe: dict, v) -> str:
+    """Name (englisch oder deutsch) -> Schlüssel."""
+    s = str(v or "").strip().lower()
+    if s in gruppe:
+        return s
+    for k, n in gruppe.items():
+        if n.lower() == s:
+            return k
+    return ""
+
+
+def _visi_wert(k: str, v):
+    art, std, *rest = VISI_SCHEMA[k]
+    if art == "bool":
+        if isinstance(v, bool):
+            return True, v
+        s = str(v).strip().lower()
+        return (True, s in ("1", "true", "an", "ja", "ein", "on")) if s in ("1", "0", "true", "false", "an", "aus", "ja", "nein", "ein", "on", "off") else (False, None)
+    if art == "zahl":
+        try:
+            n = int(round(float(str(v).replace(",", ".").replace("%", "").strip())))
+        except (TypeError, ValueError):
+            return False, None
+        lo, hi = rest[0]
+        return True, max(lo, min(hi, n))
+    if art == "wahl":
+        s = str(v if v is not None else "").strip().lower()
+        if k == "figur":
+            s = _visi_rueck(VISI_FIGUREN, s) or s
+        elif k == "kopf":
+            s = "" if s in ("", "standard", "wie figur") else (_visi_rueck(VISI_KOEPFE, s) or s)
+        elif k == "koerper":
+            s = "" if s in ("", "standard", "wie figur") else (_visi_rueck(VISI_KOERPER, s) or s)
+        elif k == "grundstimmung":
+            s = _visi_rueck(VISI_GEFUEHLE, s) or s
+        elif k == "an":
+            s = {"ein": "alle", "ja": "alle", "überall": "alle", "ueberall": "alle", "nein": "aus", "true": "alle", "false": "aus"}.get(s, s)
+        return (True, s) if s in rest[0] else (False, None)
+    if art == "farbe":
+        s = str(v or "").strip()
+        return (True, s.lower()) if s == "" or _re.fullmatch(r"#[0-9a-fA-F]{6}", s) else (False, None)
+    if art == "geraete":
+        if not isinstance(v, list):
+            return False, None
+        out = []
+        for x in v:
+            x = str(x or "").strip()[:60]
+            if x and x not in out:
+                out.append(x)
+        return True, out[:50]
+    if art == "farben":
+        if not isinstance(v, dict):
+            return False, None
+        out = {}
+        for g, liste in v.items():
+            if g in VISI_GEFUEHLE and isinstance(liste, list):
+                ls = [str(c).lower() for c in liste if isinstance(c, str) and _re.fullmatch(r"#[0-9a-fA-F]{6}", c)][:4]
+                if len(ls) >= 2:
+                    out[g] = ls
+        return True, out
+    return False, None
+
+
+def _visi_clean(d: dict | None, base: dict | None = None) -> dict:
+    out = dict(base or VISI_STD)
+    for k, v in (d or {}).items():
+        if k in VISI_SCHEMA:
+            ok, w = _visi_wert(k, v)
+            if ok:
+                out[k] = w
+    return {k: out.get(k, VISI_STD[k]) for k in VISI_SCHEMA}
+
+
+def visi_get() -> dict:
+    return _visi_clean(_kv_get("visi", {}) or {})
+
+
+def visi_set(d: dict | None, lernen: bool = True) -> dict:
+    neu = _visi_clean(d, visi_get())
+    _kv_set("visi", neu)
+    emit("visi", neu)
+    if lernen:
+        try:
+            teile = [f"Figur {VISI_FIGUREN.get(neu['figur'], neu['figur'])}"]
+            if neu["kopf"]:
+                teile.append(f"Kopf {VISI_KOEPFE[neu['kopf']]}")
+            if neu["koerper"]:
+                teile.append(f"Körper {VISI_KOERPER[neu['koerper']]}")
+            teile += [f"Grundstimmung {VISI_GEFUEHLE[neu['grundstimmung']]}", f"Stacheln {neu['stacheln']} %",
+                      {"jarvis": "in Jarvis-Farben", "aus": "ohne Tönung", "akzent": "in Akzentfarbe getönt", "status": "in Statusfarbe getönt",
+                       "eigene": f"getönt in {neu['toenung_farbe'] or 'eigener Farbe'}"}[neu["toenung"]],
+                      "Gefühle wählt Jarvis selbst" if neu["selbst"] else "Gefühle nur auf Zuruf"]
+            wo = {"aus": "nirgends (Kreis bleibt)", "alle": "auf allen Geräten", "auswahl": f"auf {len(neu['geraete'])} ausgewählten Geräten"}[neu["an"]]
+            fact_add(f"Sven hat Jarvis' Gesicht (Visi) so gestaltet: {', '.join(teile)}. Visi statt Kreis: {wo}.",
+                     "fakt", "Visi", "visi:aussehen", "ok", unique_ref=True)
+            _graph_cache["t"] = 0.0
+        except Exception:  # noqa: BLE001
+            pass
+    return neu
+
+
+def visi_fuehlen(gefuehl: str = "", pad: dict | None = None, halten: float = 0, geste: str = "", quelle: str = "") -> dict:
+    """Gefühl an alle Geräte (Echo Spot, Handy, PC). gefuehl = Name (de/en) oder leer mit pad."""
+    g = _visi_rueck(VISI_GEFUEHLE, gefuehl) if gefuehl else ""
+    if gefuehl in ("zurück", "zurueck", "normal", "aus", "null"):
+        g = "null"
+    p = None
+    if not g and isinstance(pad, dict):
+        try:
+            p = {a: max(-1.0, min(1.0, float(pad.get(a, 0)))) for a in ("pleasure", "arousal", "dominance")}
+        except (TypeError, ValueError):
+            p = None
+    if not g and not p:
+        return {"fehler": "Gefühl fehlt. Möglich: " + ", ".join(VISI_GEFUEHLE.values())}
+    ge = str(geste or "").strip().lower()
+    ge = ge if ge in VISI_GESTEN else _VISI_GESTE_DE.get(ge, "")
+    try:
+        h = max(0.0, min(600.0, float(halten or 0)))
+    except (TypeError, ValueError):
+        h = 0.0
+    _VISI_JETZT.update(gefuehl=g, pad=p, halten=h, geste=ge, ts=int(time.time() * 1000), quelle=str(quelle or "")[:40])
+    emit("visi-gefuehl", dict(_VISI_JETZT))
+    return dict(_VISI_JETZT)
+
+
+@app.get("/j/visi")
+async def visi_api():
+    return JSONResponse({"visi": visi_get(), "std": VISI_STD, "jetzt": _VISI_JETZT, "vorlagen_werte": {k: w for k, (_n, w) in VISI_VORLAGEN.items()},
+                         "schema": {k: {"art": v[0], "std": v[1], **({"opts": list(v[2])} if v[0] == "wahl" else {}),
+                                        **({"min": v[2][0], "max": v[2][1]} if v[0] == "zahl" else {})} for k, v in VISI_SCHEMA.items()},
+                         "namen": {"figur": VISI_FIGUREN, "kopf": VISI_KOEPFE, "koerper": VISI_KOERPER, "gefuehl": VISI_GEFUEHLE},
+                         "vorlagen": {k: n for k, (n, _) in VISI_VORLAGEN.items()}}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/visi")
+async def visi_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    if not isinstance(d, dict):
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    if d.get("zuruecksetzen"):
+        _kv_set("visi", {})
+        return JSONResponse({"ok": True, "visi": visi_set({})})
+    if d.get("vorlage"):
+        v = str(d["vorlage"])
+        if v not in VISI_VORLAGEN:
+            return JSONResponse({"fehler": "Unbekannte Vorlage"})
+        return JSONResponse({"ok": True, "visi": visi_set(VISI_VORLAGEN[v][1])})
+    return JSONResponse({"ok": True, "visi": visi_set(d.get("visi") if isinstance(d.get("visi"), dict) else {}, lernen=not d.get("still"))})
+
+
+@app.post("/j/visi/gefuehl")
+async def visi_gefuehl_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    if not isinstance(d, dict):
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    r = visi_fuehlen(str(d.get("gefuehl") or ""), d.get("pad"), d.get("halten") or 0, str(d.get("geste") or ""),
+                     request.headers.get("x-jarvis-device", "") or str(d.get("quelle") or ""))
+    return JSONResponse(r if "fehler" in r else {"ok": True, **r})
+
+
+@_tool("visi_gefuehl", "Jarvis' Gesicht (Visi) ein Gefühl zeigen lassen, auf allen Geräten (Echo Spot, Handy, PC). "
+       "gefuehl: ruhig|herzlich|neugierig|unsicher|begeistert|erschrocken|wütend|geknickt|sanft|herablassend|neutral|zurück. "
+       "halten = Sekunden (0 = bis zum nächsten Gefühl), geste: nicken|kopfschütteln|neigen|zur seite schauen|vorbeugen|erschrecken. "
+       "Nutze es auch von selbst, wenn dich etwas freut, wundert oder ärgert.",
+       {"gefuehl": ("text", True, ""), "halten": ("zahl", False, "Sekunden"), "geste": ("text", False, "")}, "normal", group=_VISIG)
+async def _t_visi_gefuehl(a, ctx):
+    r = visi_fuehlen(str(a.get("gefuehl") or ""), None, a.get("halten") or 0, str(a.get("geste") or ""), "Jarvis")
+    if "fehler" in r:
+        return r
+    name = VISI_GEFUEHLE.get(r["gefuehl"], "wie immer")
+    return {"meldung": f"Visi zeigt jetzt: {name}" + (f" für {int(r['halten'])} s" if r["halten"] else "") + "."}
+
+
+@_tool("visi_aussehen", "Jarvis als Visi (Gesicht statt Kreis) einstellen oder abfragen. einstellung = Schlüssel, wert = neuer Wert. "
+       "Schlüssel: an (aus|alle|auswahl = Kreis wird zu Visi), figur (Hüter|Besucher|Spross|Wächter|Laterne|Flamme|Aufseher), "
+       "kopf (Klein|Kapsel|Groß|Block|Kiesel|Tropfen|Kuppel|Laib|standard), koerper (Berg|Säule|Eckig|Langer Hals|Schmal|Schultern|Spitz|standard), "
+       "grundstimmung (ruhig|herzlich|neugierig|unsicher|begeistert|…), stacheln (0–100), farbe_drehen (-180–180 Grad), "
+       "toenung (jarvis = Jarvis-Farben|aus|akzent|status|eigene), toenung_farbe (#rrggbb), gefuehl_farbton (0–60 % Gefühlsfarbe in den Jarvis-Farben), ausschnitt (bust|face), groesse (50–150 %), ringe (Kreis-Ringe um Visi), "
+       "blick (folgt Maus/Finger), kugel (beim Arbeiten zur Kugel), selbst (Gefühle selbst wählen), staerke (10–100), gesten, tageszeit, laune, zustand, "
+       "gleich (alle Geräte gleiches Gefühl), dauer (Sekunden je Gefühl). vorlage = natuerlich|mensch_klein|mensch_ruhig|jarvis|waechter|flamme|laterne|spross|huter|aufseher|eis|glut|nacht. "
+       "Ohne alles: aktuelles Aussehen sagen.",
+       {"einstellung": ("text", False, ""), "wert": ("text", False, ""), "vorlage": ("text", False, "")}, "normal", group=_VISIG)
+async def _t_visi_aussehen(a, ctx):
+    v = str(a.get("vorlage") or "").strip().lower().replace("ü", "u").replace("ä", "ae")
+    if v:
+        if v not in VISI_VORLAGEN:
+            return {"fehler": "Unbekannte Vorlage. Möglich: " + ", ".join(VISI_VORLAGEN)}
+        visi_set(VISI_VORLAGEN[v][1])
+        return {"meldung": f"Visi sieht jetzt aus wie die Vorlage „{VISI_VORLAGEN[v][0]}“."}
+    e = str(a.get("einstellung") or "").strip().lower()
+    k = e if e in VISI_SCHEMA else _VISI_FELD.get(e, "")
+    if not k:
+        if e:
+            return {"fehler": f"Die Einstellung „{e}“ kenne ich nicht.", "einstellungen": list(VISI_SCHEMA)}
+        return {"visi": visi_get(), "vorlagen": {x: n for x, (n, _) in VISI_VORLAGEN.items()}}
+    if VISI_SCHEMA[k][0] in ("geraete", "farben"):
+        return {"fehler": f"{k} bitte im Visi-Designer einstellen."}
+    ok, _w = _visi_wert(k, a.get("wert", ""))
+    if not ok:
+        sch = VISI_SCHEMA[k]
+        return {"fehler": f"„{a.get('wert')}“ passt nicht zu {k}." + (f" Möglich: {', '.join(x for x in sch[2] if x)}." if sch[0] == "wahl" else "")}
+    neu = visi_set({k: a.get("wert", "")})
+    w = neu[k]
+    w = ("an" if w else "aus") if isinstance(w, bool) else (w if w != "" else "Standard")
+    return {"meldung": f"Visi: {k} ist jetzt {w}.", "visi": neu}
+
+
 # ---------------- Werkzeuge in Bereichen (kürzerer Prompt) ----------------
 # Sven (14.12.): Werkzeuge aufräumen. Bisher gingen bei JEDER Frage alle ~300 Werkzeuge mit Beschreibung an die KI (~18.000 Tokens).
 # Jetzt: Kern-Werkzeuge immer ganz, große Familien als "Bereich" in einer Zeile. Passt die Frage (oder die letzten Fragen)
@@ -67067,7 +67390,7 @@ TOOL_BEREICHE = [
      "Jarvis-Knoten (Raspberry Pi ohne Bildschirm): Zustand, USB, WLAN, Bluetooth, GPIO, Befehl, Strom"),
     ("r1", "Rabbit R1", ("r1_", "adb", "fastboot"), ("rabbit", "r1", "adb", "fastboot", "flash"),
      "Rabbit R1 zum Jarvis-Gerät umflashen, Status, Wiederherstellen; adb/fastboot"),
-    ("spot", "Echo Spot", ("spot_",), ("echo spot", "echo-spot", "alexa", "lineage", "umflash"),
+    ("spot", "Echo Spot", ("spot_",), ("echo spot", "echo-spot", "alexa", "lineage", "umflash", "zifferblatt", "rabbit", "r1 "),
      "Amazon Echo Spot zum Jarvis-Gerät umflashen (statt Alexa), Status, zurück zu Alexa"),
     ("raum", "WLAN-Sensor (RuView)", ("raum_",), ("raum", "ruview", "wlan-sensor", "anwesen", "jemand", "zuhause", "sturz", "atmung", "puls", "vital", "bewegung"),
      "WLAN als Raumsensor: Anwesenheit, Personen, Bewegung, Sturz, Atmung/Puls, Server/Knoten einrichten"),
@@ -67106,6 +67429,9 @@ TOOL_BEREICHE = [
     ("jgeraete", "Jarvis-Geräte", ("geraete", "geraet_werte", "geraet_umbenennen"), ("gerät", "geraet", "handy", "akku", "online", "verbunden",
                                                                                  "umbenenn", "home assistant", "ha "),
      "Mit Jarvis verbundene Geräte (PC, Handy, Uhr, HA): wer ist online, Werte (CPU, RAM, Akku …), umbenennen"),
+    ("visi", "Visi (Gesicht)", ("visi_",), ("visi", "gesicht", "gefühl", "gefuehl", "fühl", "fuehl", "stimmung", "laune", "figur", "aussehen",
+                                         "fröhlich", "froehlich", "traurig", "wütend", "wuetend", "freust", "lächel", "laechel"),
+     "Jarvis als Visi-Gesicht: Gefühl zeigen, Aussehen (Figur, Kopf, Körper, Farben), wo Visi statt Kreis erscheint"),
     ("gpflege", "Gedächtnis pflegen", ("gedaechtnis_",), ("gedächtnis", "gedaechtnis", "erinnerung", "vergiss", "lösch", "loesch", "übernehm",
                                                          "uebernehm", "bestätig", "aufräum", "aufraeum", "filter"),
      "Gedächtnis aufräumen: prüfen, Einträge auswählen, nach Filter sammeln löschen/übernehmen/ablehnen"),
