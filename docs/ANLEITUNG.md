@@ -1603,6 +1603,15 @@ Systemdateien und Virenschutz. Geht unter Windows, Linux, am Raspberry Pi und in
 - Muss der PC neu starten, macht Jarvis danach an derselben Stelle weiter.
 - BIOS/UEFI-Updates nur über offizielle Wege (Windows Update, Hersteller-Tools, fwupd, rpi-eeprom), mit Prüfung von Strom und BitLocker.
   Für alte Geräte ohne Support sucht Jarvis inoffizielle Versionen nur heraus und zeigt sie mit Quelle und Warnung.
+- **Windows-Start (UEFI-Startmenü):** Bleibt der PC im Startmenü hängen und du musst Windows von Hand auswählen, sucht Jarvis die Ursache:
+  Startreihenfolge im UEFI (Windows Boot Manager nicht vorne oder doppelt), leere BIOS-Batterie (Uhr stand beim Start falsch),
+  mehrere EFI-Startpartitionen, USB-Sticks beim Start, plötzliches Aus (Kernel-Power 41), Schnellstart, Windows-Wiederherstellung aus.
+  Beheben: Windows Boot Manager nach vorne, Startdateien neu schreiben, Schnellstart aus, Wiederherstellung an, Uhr abgleichen,
+  Neustart ins BIOS-Setup. Die Startkonfiguration wird vorher gesichert (Reiter **Sicherungen**).
+- **Taskleiste und Desktop-Symbole:** Verschieben sie sich, prüft Jarvis Bildschirme und Anschlüsse (DisplayPort), Abstürze von
+  Grafiktreiber und Explorer, Zusatzprogramme (Fences, StartAllBack …), „automatisch anordnen“ und Skalierung.
+  **Anordnung jetzt sichern** merkt sich Symbole und Taskleiste, **Gesicherte Anordnung zurückholen** stellt sie wieder her
+  (auch per Sprache: „Behebe Taskleiste, Anordnung zurückholen“).
 
 ## Fernsteuerung (wie TeamViewer)
 

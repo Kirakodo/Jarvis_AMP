@@ -39,7 +39,7 @@ for p in punkte:
 if len(punkte) < 6:
     fehler.append(f"nur {len(punkte)} Punkte")
 ids = {p.get("id") for p in punkte}
-for muss in ("ram", "space", "junk", "upd", "os") + (("bios", "disk:", "drv", "sfc") if os.name == "nt" else ()):
+for muss in ("ram", "space", "junk", "upd", "os") + (("bios", "disk:", "drv", "sfc", "start", "shell") if os.name == "nt" else ()):
     if muss.endswith(":"):
         if not any(i.startswith(muss) for i in ids):
             fehler.append(f"Punkt {muss}* fehlt")
