@@ -461,6 +461,31 @@ check("const SPOTFACE = (() => {" in html and "window.jarvisKey = key" in html a
 java = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "MainActivity.java").read_text(encoding="utf-8")
 check(("return 18;" in java or "return 19;" in java) and "dispatchKeyEvent" in java and "jarvisKey(" in java and "jarvisAssistKey" in java and "ADJUST_TOGGLE_MUTE" in java,
       "App: Tasten ans HUD (api 18), Lautstärke, Assistent-Taste")
+# Zertifikatsfehler beim Download (Windows ohne nachgeladenes Stammzertifikat): selbst beheben und neu versuchen
+import ssl as _ssl_t  # noqa: E402
+import urllib.error as _ue  # noqa: E402
+_orig_open, _orig_heil, calls, geheilt = h._urlreq.urlopen, h._ssl_heilen, [], []
+
+
+def _fake_open(req, timeout=None):
+    calls.append(1)
+    if not geheilt:
+        raise _ue.URLError(_ssl_t.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] unable to get issuer certificate"))
+    return "OFFEN"
+
+
+h._urlreq.urlopen, h._ssl_heilen = _fake_open, (lambda u: geheilt.append(u))
+logs = []
+check(h._urlopen_heil(h._urlreq.Request("https://api.github.com/x"), 5, logs.append) == "OFFEN" and geheilt == ["https://api.github.com/x"]
+      and len(calls) == 2 and any("Selbst behoben" in x for x in logs), f"Zertifikatsfehler selbst behoben ({logs})")
+geheilt.clear()
+h._ssl_heilen = lambda u: None
+try:
+    h._urlopen_heil(h._urlreq.Request("https://api.github.com/x"), 5)
+    check(False, "bleibender Zertifikatsfehler meldet sich")
+except RuntimeError as e:
+    check("Virenschutz" in str(e) and "api.github.com" in str(e), "bleibender Zertifikatsfehler: klare Meldung mit Hinweis")
+h._urlreq.urlopen, h._ssl_heilen = _orig_open, _orig_heil
 srv.shutdown()
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))

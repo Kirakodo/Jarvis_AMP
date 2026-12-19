@@ -42073,6 +42073,71 @@ import urllib.request as _urlreq
 import urllib.parse as _urlparse_mod
 import urllib.error as _urlerr
 
+
+# HTTPS für urllib: Windows-Zertifikatsspeicher + certifi zusammen. Python auf Windows lädt fehlende Stammzertifikate nicht
+# selbst nach (Windows macht das erst, wenn ein Windows-Programm die Seite öffnet) -> „unable to get issuer certificate“.
+_SSL_CTX = None
+
+
+def _ssl_ctx(neu: bool = False):
+    global _SSL_CTX
+    if _SSL_CTX is None or neu:
+        ctx = _ssl.create_default_context()
+        try:
+            import certifi  # noqa: PLC0415
+            ctx.load_verify_locations(certifi.where())
+        except Exception:  # noqa: BLE001
+            pass
+        _SSL_CTX = ctx
+        _urlreq.install_opener(_urlreq.build_opener(_urlreq.HTTPSHandler(context=ctx)))
+    return _SSL_CTX
+
+
+def _ssl_fehler(exc: BaseException) -> bool:
+    return isinstance(getattr(exc, "reason", exc), _ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(exc)
+
+
+def _ssl_heilen(url: str) -> None:
+    """Zertifikatsfehler selbst beheben: Windows die Seite einmal selbst öffnen lassen (curl.exe/PowerShell über Schannel holt
+    fehlende Stamm- und Zwischenzertifikate in den Windows-Speicher), dann Zertifikate neu laden."""
+    if os.name == "nt":
+        for cmd in (["curl.exe", "-sS", "-o", "NUL", "--max-time", "30", url],
+                    ["powershell", "-NoProfile", "-Command",
+                     f"try {{ Invoke-WebRequest -UseBasicParsing -Method Head -TimeoutSec 30 -Uri '{url}' | Out-Null }} catch {{}}"]):
+            try:
+                _subprocess.run(cmd, timeout=60, capture_output=True, creationflags=0x08000000)
+            except Exception:  # noqa: BLE001
+                pass
+    _ssl_ctx(neu=True)
+
+
+def _urlopen_heil(req, timeout: float = 30, log=None):
+    """urlopen mit Selbstheilung bei Zertifikatsfehlern (einmal beheben und neu versuchen, sonst klare Meldung)."""
+    _ssl_ctx()
+    try:
+        return _urlreq.urlopen(req, timeout=timeout)  # noqa: S310 - Aufrufer geben feste https-Adressen
+    except Exception as exc:  # noqa: BLE001
+        if not _ssl_fehler(exc):
+            raise
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if log:
+            log("Zertifikat der Download-Seite wurde nicht erkannt. Jarvis behebt das selbst (Zertifikate über Windows nachladen) …")
+        _ssl_heilen(url)
+        try:
+            r = _urlreq.urlopen(req, timeout=timeout)  # noqa: S310
+        except Exception as exc2:  # noqa: BLE001
+            if _ssl_fehler(exc2):
+                raise RuntimeError("Die sichere Verbindung zu " + _urlparse_mod.urlsplit(url).hostname + " wird auf diesem PC nicht "
+                                   "anerkannt. Meist prüft ein Virenschutz HTTPS (z. B. Avast, Kaspersky, ESET „Web-Schutz“). Diese "
+                                   "Prüfung kurz ausschalten oder Windows-Updates installieren, dann nochmal starten.") from exc2
+            raise
+        if log:
+            log("Selbst behoben: Zertifikate nachgeladen, Download läuft weiter.")
+        return r
+
+
+_ssl_ctx()
+
 ESP_TYPES = {"tasmota": "Tasmota", "wled": "WLED", "esphome": "ESPHome", "espeasy": "ESPEasy", "meshtastic": "Meshtastic",
              "thinkkira": "ThinkKira", "esp": "ESP"}
 ESP_MAX = 200
@@ -64729,7 +64794,7 @@ def _r1_download(job: dict, log, url: str, dest: Path, sha: str, groesse: int, p
     log(f"Lade {dest.name} ({round(groesse / 1e9, 2)} GB) …" if groesse > 5e7 else f"Lade {dest.name} …", p0)
     h = _hashlib.sha256()
     req = _urlreq.Request(url, headers={"User-Agent": "Jarvis"})
-    with _urlreq.urlopen(req, timeout=60) as r, open(tmp, "wb") as o:  # noqa: S310 - feste https-Adressen
+    with _urlopen_heil(req, 60, log) as r, open(tmp, "wb") as o:
         total = int(r.headers.get("Content-Length") or groesse or 0)
         got, last = 0, 0.0
         while chunk := r.read(1 << 20):
@@ -65620,6 +65685,12 @@ def _spot_env() -> dict:
     if os.name == "nt":
         tools.append(str(_spot_dir() / "libusb" / "VS2022" / "MS64" / "dll"))
     env["PATH"] = os.pathsep.join([*dict.fromkeys(tools), env.get("PATH", "")])
+    if not env.get("SSL_CERT_FILE"):  # firebreak lädt selbst: certifi zusätzlich zum Windows-Speicher (wie bei Jarvis)
+        try:
+            import certifi  # noqa: PLC0415
+            env["SSL_CERT_FILE"] = certifi.where()
+        except Exception:  # noqa: BLE001
+            pass
     return env
 
 
@@ -65699,8 +65770,15 @@ def _spot_fb(job: dict, log, args: list[str], p0: float, p1: float, timeout: flo
     Lehnt firebreak eine Option ab (andere Version, geänderte Befehle), merkt Jarvis sich das, nimmt sie weg und startet
     den Befehl neu. Das ist sicher: argparse bricht ab, bevor firebreak irgendetwas schreibt."""
     opts = _spot_fb_opts(args[0])
-    for _versuch in range(len(SPOT_FB_OPTS) + 1):
+    ssl_geheilt = False
+    for _versuch in range(len(SPOT_FB_OPTS) + 2):
         code, tail = _spot_fb_lauf(job, log, args, opts, p0, p1, timeout, fehler)
+        if code != 0 and not ssl_geheilt and any("CERTIFICATE_VERIFY_FAILED" in t for t in tail):
+            ssl_geheilt = True  # firebreak lädt selbst: Zertifikate über Windows nachladen, einmal neu starten
+            log("firebreak erkennt ein Zertifikat nicht. Jarvis lädt die Zertifikate über Windows nach und startet neu …")
+            for u in ("https://github.com", "https://objects.githubusercontent.com", "https://xdaforums.com", "https://pypi.org"):
+                _ssl_heilen(u)
+            continue
         weg = _spot_fb_optfehler(tail, code, opts)
         if not weg:
             break
@@ -65799,10 +65877,10 @@ def _spot_image(job: dict, log, p0: float, p1: float) -> Path:
         try:
             req = _urlreq.Request(f"https://api.github.com/repos/{repo}/releases?per_page=30",
                                   headers={"User-Agent": "Jarvis", "Accept": "application/vnd.github+json"})
-            with _urlreq.urlopen(req, timeout=30) as r:  # noqa: S310 - feste https-Adresse
+            with _urlopen_heil(req, 30, log) as r:
                 rels = _json.loads(r.read().decode("utf-8"))
         except Exception as exc:  # noqa: BLE001
-            log(f"{repo}: Releases nicht lesbar ({type(exc).__name__}).")
+            log(f"{repo}: Releases nicht lesbar ({type(exc).__name__}: {str(exc)[:160]}).")
             continue
         for rel in rels:
             if not str(rel.get("tag_name", "")).startswith("rook-") or rel.get("draft") or rel.get("prerelease"):
@@ -65813,7 +65891,7 @@ def _spot_image(job: dict, log, p0: float, p1: float) -> Path:
             if not (z and s):
                 continue
             try:
-                with _urlreq.urlopen(_urlreq.Request(s["browser_download_url"], headers={"User-Agent": "Jarvis"}), timeout=30) as r:  # noqa: S310
+                with _urlopen_heil(_urlreq.Request(s["browser_download_url"], headers={"User-Agent": "Jarvis"}), 30, log) as r:
                     sha = r.read().decode("ascii", "replace").split()[0].lower()
             except Exception:  # noqa: BLE001
                 continue
