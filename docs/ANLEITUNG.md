@@ -2339,6 +2339,24 @@ Start dauerte 1:45 min.
 - Downloads zeigen Menge und Prozent, Installationen zeigen „läuft noch“ mit Zeit.
 - Am Ende vom Update steht `Update fertig nach …`, am Ende vom Start `Jarvis ist bereit: …`.
 
+### Jedes Gerät nur bei eigenen Änderungen
+
+Ein neuer Stand auf GitHub heißt nicht mehr, dass alle Geräte updaten. Jedes Gerät schaut (GitHub „compare“), ob sich
+**seine** Dateien geändert haben. Wenn nicht, übernimmt es nur die neue Nummer: kein Download, kein Neustart.
+
+| Gerät | Update nur, wenn sich das ändert |
+| --- | --- |
+| Server (AMP) | `server/`, `extras/`, `jarvis*.json`, `jarvis.kvp` (nicht: `android/`, `client/`, `pi/`, `docs/`, `tests/`, HA-Integration) |
+| PC (Windows) | HUD (`hud_server.py`, `index.html`, `assets/`), `tts_server.py`, `client/*.ps1`, Starter |
+| Knoten / Linux-PC | HUD, `tts_server.py`, `client/*.sh`, `knoten*.py` |
+| App (Handy, Echo Spot, Rabbit R1) | `android/app` (eigenes Release, Text `Jarvis-App X.Y.N`) |
+| Uhr | `android/wear` (`Jarvis-Uhr X.Y.N` im selben Release) |
+| HA-Integration, Pi-Image | wie bisher eigene Workflows |
+
+Echo Spot, R1 und Handy nutzen dieselbe App. Was nur für ein Gerät gilt (Spot-Zifferblatt, R1-Fenster …), kommt vom
+Server und braucht kein App-Update. Ist GitHub nicht erreichbar oder sind es über 300 Dateien, wird wie früher richtig
+aktualisiert. Im Log steht dann z. B. `2.0.41 betrifft dieses Gerät nicht …, nur Nummer übernommen, kein Neustart`.
+
 ### Update lädt nur Neues
 
 **Update** lädt nur, was sich wirklich geändert hat. Vorher fragt es GitHub nach dem neuesten Stand und vergleicht:
