@@ -1753,7 +1753,7 @@ So geht es:
 2. Im HUD **Werkzeuge → Rabbit R1** öffnen oder sagen: „Mach meinen Rabbit R1 zum Jarvis-Gerät“.
 3. Gerät wählen (Knoten oder PC). **„Vorher komplett sichern“** anlassen (ca. 11 GB, nur damit geht es zurück).
 4. **„R1 zum Jarvis-Gerät machen“** drücken und bestätigen.
-5. Jarvis sagt (auch als Push), wann du den R1 **ausschalten** (Seitentaste ca. 10 s halten) und **anstecken** sollst.
+5. Jarvis sagt (auch als Push), wann du den R1 **ausschalten** (Einstellungen › Ausschalten) und **neu anstecken** sollst: Kabel abziehen, bis der Bildschirm dunkel ist, wieder einstecken. Siehst du nur die Lade-Animation, Kabel nochmal abziehen und einstecken. Jarvis erkennt den R1 nur in der ersten Sekunde nach dem Einstecken.
    Kabel dann stecken lassen, bis Jarvis „Fertig“ meldet (20–40 Minuten).
 
 Was Jarvis dabei macht: Werkzeuge einrichten (mtkclient, adb/fastboot, unter Windows den USB-Treiber UsbDk mit

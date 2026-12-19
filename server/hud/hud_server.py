@@ -64850,6 +64850,10 @@ def _r1_stream(job: dict, log, cmd: list[str], p0: float, p1: float, cwd: str | 
         try:
             ln = q.get(timeout=1)
         except _queue.Empty:
+            sp = job.get("hinweis_spaeter")
+            if sp and last < 0 and time.time() - t0 > sp[0]:
+                job["hinweis"] = sp[1]
+                job["hinweis_spaeter"] = None
             continue
         if ln is None:
             break
@@ -65001,6 +65005,9 @@ def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, t
     """mtkclient mit mehreren Befehlen in EINER Sitzung (wartet selbst, bis der R1 im Start-Modus ist)."""
     sc = cwd / "jarvis-r1.mtk"
     sc.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # Der Preloader meldet sich nur ~1 s nach dem Einstecken. Kommt nach 45 s nichts: neu einstecken lassen.
+    job["hinweis_spaeter"] = (45, "Noch keine Verbindung: USB-Kabel am R1 abziehen, warten bis der Bildschirm dunkel ist, wieder einstecken. "
+                                  "Lade-Animation zu sehen = zu spät erkannt, dann nochmal abziehen und einstecken.")
     out = _r1_stream(job, log, [_sys.executable, "-m", "mtkclient.mtk", "script", sc.name], p0, p1, cwd=str(cwd), timeout=timeout,
                      fehler="mtkclient")
     sc.unlink(missing_ok=True)
@@ -65101,7 +65108,7 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
         "Der Spot meldet sich nach dem Neustart nicht per USB. Steht etwas auf dem Bildschirm? Sonst: Strom kurz ab, wieder an "
         "und „Nur Jarvis einrichten“ wählen.") if spot else (
         "Der R1 meldet sich nach dem Neustart nicht per USB. Steht etwas auf dem Bildschirm? "
-        "Sonst: abziehen, 10 s Seitentaste halten, wieder einstecken und „Jarvis einrichten“ wählen."))
+        "Sonst: abziehen, R1 ausschalten, wieder einstecken und „Jarvis einrichten“ wählen."))
     if st.get("geraet"):
         os.environ["ANDROID_SERIAL"] = st["geraet"]  # alle weiteren adb-Befehle nur an dieses Gerät (falls noch ein Handy steckt)
     if st["zustand"] == "adb_gesperrt":
@@ -65203,7 +65210,8 @@ def _r1_flash(job: dict, log, a: dict) -> str:
                       R1_BASE["system"]["groesse"], 6, 20)
     img = _r1_unxz(job, log, xz, d / "base" / "system.img", R1_BASE["system"]["entpackt"], 20, 26)
     vb = _r1_download(job, log, R1_BASE["vbmeta"]["url"], d / "base" / "vbmeta.img", R1_BASE["vbmeta"]["sha256"], 4096, 26, 27)
-    an = "R1 ausschalten (Seitentaste ca. 10 s halten, bis der Bildschirm dunkel ist), dann per USB-Datenkabel anstecken."
+    an = ("R1 ausschalten (Einstellungen › Ausschalten), USB-Kabel abziehen, bis der Bildschirm ganz dunkel ist, dann wieder einstecken. "
+          "Zeigt er nur die Lade-Animation: Kabel nochmal abziehen und neu einstecken (Jarvis fängt ihn in der ersten Sekunde ab).")
     bdir = None
     if backup:
         _r1_step(job, log, "Komplette Sicherung", 28, an)
@@ -65268,7 +65276,7 @@ def _r1_restore(job: dict, log, a: dict) -> str:
         if _r1_sha(bdir / f"{p}.img") != want[f"{p}.img"]:
             raise RuntimeError(f"{p}.img ist beschädigt (Prüfsumme). Wiederherstellen abgebrochen, am R1 wurde nichts verändert.")
         log("", 5 + 15 * (i + 1) / (len(parts) + 1))
-    _r1_step(job, log, "Original zurückschreiben", 21, "R1 ausschalten (Seitentaste ca. 10 s halten), dann per USB-Datenkabel anstecken. "
+    _r1_step(job, log, "Original zurückschreiben", 21, "R1 ausschalten (Einstellungen › Ausschalten), USB-Kabel abziehen und wieder einstecken, sobald der Bildschirm dunkel ist. "
              "Ist er gerade in Jarvis: einfach anstecken, Jarvis schaltet ihn um.")
     if _r1_state(quick=True)["zustand"] == "adb":
         _r1_adb("reboot", "-p", timeout=20)
