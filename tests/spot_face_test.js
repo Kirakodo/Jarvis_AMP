@@ -47,6 +47,9 @@ ok(h.includes("--sf-acc:#ff0000") && h.includes("sf-kreis") && !h.includes("sf-n
 const hn = SPOTFACE.html(cfg.ansicht, face, nacht, true);
 ok(hn.includes("sf-nacht sf-nacht-rot") && !hn.includes("Zahnarzt") && hn.includes("--sf-hell:0.4"), "Nacht 22–7 Uhr: rot, nur Uhr, gedimmt");
 ok(SPOTFACE.html({ ...cfg.ansicht, nacht_nur_uhr: false }, face, nacht, true).includes("Zahnarzt"), "Nacht ohne „nur Uhr“ zeigt alles");
+const r1 = SPOTFACE.html({ ...cfg.ansicht, rand: "minuten" }, face, tag, true, 0, true);
+ok(r1.includes("sf-eckig") && r1.includes('viewBox="0 0 75 100"') && !r1.includes("<circle"), "Rabbit R1: eckiges Zifferblatt mit eckigem Rand");
+ok(!SPOTFACE.html({ ...cfg.ansicht, rand: "minuten" }, face, tag, true).includes("sf-eckig"), "Echo Spot bleibt rund");
 const an = SPOTFACE.html({ ...cfg.ansicht, uhr: "analog", sekunden: true, analog_stil: "roemisch" }, face, tag, true);
 ok(an.includes("sf-analog") && an.includes("sf-s") && an.includes(">XII<"), "Analoguhr römisch mit Sekundenzeiger");
 ok(txt(SPOTFACE.html({ ...STD, uhr: "wort" }, {}, new Date(2026, 11, 19, 14, 33), true)).includes("Es ist fünf nach halb drei"), "Wortuhr 14:33");
