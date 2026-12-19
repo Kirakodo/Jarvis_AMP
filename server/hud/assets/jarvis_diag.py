@@ -3702,6 +3702,34 @@ def adb_liste() -> list[dict]:
     return res
 
 
+_AUDIO_ERR = re.compile(r"\bpcm|i2s|\bafe\b|audio|\bsnd|asoc|xrun", re.I)
+# Fehler-Katalog (Sven 19.12.: „Diagnose soll angezeigte Fehler gezielt beheben, egal ob offiziell oder inoffiziell“):
+# Muster einer Fehlermeldung -> passende Reparatur. offiziell=False: Weg, den Android/Hersteller nicht vorsieht (Root, Treiberwerte).
+_FEHLER_KAT = [
+    (re.compile(r"pcm.*(underflow|underrun)|i2s.*(underflow|underrun)|xrun|afe.*(underflow|underrun)", re.I), "ton",
+     "audiorestart", "Ton-Dienst neu starten", False),
+    (re.compile(r"ovl.*(underflow|underrun|err|fail)|ddp.*(underflow|underrun|err|timeout)|disp.*(underflow|underrun)", re.I), "display",
+     "overlay", "Hardware-Overlays abschalten", True),
+    (re.compile(r"fence.*timeout|hwc.*(err|fail)|HWComposer.*(error|fail)|SurfaceFlinger.*(error|timeout)", re.I), "display",
+     "sfrestart", "Bild-Dienst (SurfaceFlinger) neu starten", False),
+    (re.compile(r"esd|te (timeout|miss)|vsync.*(timeout|miss)|dsi.*(err|fail|timeout)|lcm.*(err|fail)", re.I), "display",
+     "dispinfo", "Display-Treiber auslesen (für Treiber-Fix)", False),
+    (re.compile(r"gpu.*(fault|hang|reset)|mali.*(fault|hang)|pvr.*(fault|hang)", re.I), "display",
+     "sfrestart", "Bild-Dienst (SurfaceFlinger) neu starten", False),
+]
+
+
+def _katalog(zeilen: list, punkt: str) -> list[tuple[str, str, bool]]:
+    """[(fix_id, name, offiziell)] für die Zeilen eines Prüfpunkts, jede Reparatur einmal."""
+    out, seen = [], set()
+    for ln in zeilen:
+        for rx, pk, fid, name, off in _FEHLER_KAT:
+            if pk == punkt and rx.search(str(ln)) and fid not in seen:
+                seen.add(fid)
+                out.append((fid, name, off))
+    return out
+
+
 _DISP_ERR = re.compile(r"underrun|underflow|vsync.*(timeout|miss)|ovl.*(err|fail|timeout)|ddp.*(err|fail|timeout)|disp.*(err|fail|timeout)|mtkfb.*(err|fail)|"
                        r"esd|te (timeout|miss)|dsi.*(err|fail|timeout)|lcm.*(err|fail)|hwc.*(err|fail)|fence.*timeout|gpu.*(fault|hang|reset)", re.I)
 
@@ -3758,7 +3786,9 @@ def adb_daten(serial: str) -> dict:
     d["sf"] = "\n".join(ln for ln in _sh(serial, "dumpsys SurfaceFlinger", 40).splitlines() if re.search(r"overlay|HWC|hwcomposer|composition|refresh|vsync", ln, re.I))[:3000]
     kmsg = _sh(serial, "dmesg 2>/dev/null || su -c dmesg 2>/dev/null", 40)
     d["kmsg_ok"] = len(kmsg) > 200 and "Permission denied" not in kmsg[:200]
-    d["kdisp"] = [ln.strip()[:200] for ln in kmsg.splitlines() if _DISP_ERR.search(ln)][-30:]
+    d["kdisp"] = [ln.strip()[:200] for ln in kmsg.splitlines() if _DISP_ERR.search(ln) and not _AUDIO_ERR.search(ln)][-30:]
+    d["kaudio"] = [ln.strip()[:200] for ln in kmsg.splitlines() if _AUDIO_ERR.search(ln) and re.search(r"underflow|underrun|xrun|err|fail|timeout", ln, re.I)][-30:]
+    d["lcm"] = [ln.strip()[:160] for ln in kmsg.splitlines() if re.search(r"\blcm\b|lcm_|\[LCM\]|panel", ln, re.I)][:6]
     log = _sh(serial, "logcat -d -t 4000 *:E", 60)
     d["ldisp"] = [ln.strip()[:200] for ln in log.splitlines() if re.search(r"SurfaceFlinger|hwcomposer|HWComposer|display|Gralloc|mali|pvr|mtk.*disp", ln, re.I)][-30:]
     tags: dict = {}
@@ -3815,6 +3845,10 @@ def adb_punkte(d: dict) -> list[dict]:
         why.append(f"Die Helligkeit ist sehr niedrig ({brpc} %): viele Displays dimmen dann mit PWM und flackern sichtbar.")
     if any(str(c.get("wert", "")).strip() not in ("", "0", "off") for c in _lst(d.get("cabc"))):
         why.append("Die adaptive Hintergrundbeleuchtung (CABC) ist an: sie regelt die Beleuchtung je Bildinhalt nach und kann dabei flackern.")
+    low = [r for r in rates if 0 < float(r) < 55]
+    if low and len(rates) == 1:
+        why.append(f"Das Display läuft nur mit {low[0]:g} Hz. Viele LCD-Displays flackern bei so niedriger Rate sichtbar mit der halben Frequenz "
+                   f"(hier etwa {float(low[0]) / 2:.0f} Hz). Normal sind 60 Hz.")
     if len(rates) > 1:
         why.append(f"Das Display kann zwischen {', '.join(str(r) for r in rates)} Hz wechseln.")
     if not d.get("present") and d.get("volt") and int(d["volt"]) < 4800 and d.get("ac"):
@@ -3829,6 +3863,19 @@ def adb_punkte(d: dict) -> list[dict]:
     if len(rates) > 1:
         fx.append(F("rate", f"Bildwiederholrate fest auf {max(rates):g} Hz", "gering", "Verhindert den Wechsel der Bildwiederholrate (peak/min_refresh_rate).",
                     "Minimal mehr Stromverbrauch.", "Rückgängig: Anzeige-Einstellungen › Bildwiederholrate."))
+    if low and len(rates) == 1:
+        fx.append(F("hz60", "Bildwiederholrate auf 60 Hz erzwingen (inoffiziell)", "mittel",
+                    "Versucht 60 Hz: erst über Android (Anzeigemodus), dann mit Root über den Display-Treiber. Danach misst Jarvis neu und sagt ehrlich, ob es geklappt hat.",
+                    "Kann das Bild kurz schwarz machen. Verträgt das Display 60 Hz nicht, bleibt es schwarz bis zum Neustart (dann ist alles wie vorher).",
+                    "Neustart des Geräts."))
+    for fid, name, off in _katalog(kd + ld, "display"):
+        if fid not in [f["id"] for f in fx]:
+            fx.append(F(fid, name + ("" if off else " (inoffiziell)"), "gering" if fid != "sfrestart" else "mittel",
+                        {"sfrestart": "Startet den Android-Dienst neu, der das Bild zusammensetzt. Behebt hängende Bildpuffer (Fence-Timeouts) und Grafik-Hänger.",
+                         "dispinfo": "Liest mit Root Treiber, Panel und Taktung aus und legt einen Bericht an. Damit kann ein passender Treiber-Fix (anderer Kernel) gebaut werden."
+                         }.get(fid, "Gezielte Reparatur für die angezeigte Fehlermeldung."),
+                        {"sfrestart": "Bildschirm ist 2–3 Sekunden schwarz, offene Apps laden neu.", "dispinfo": "Nur lesen, ändert nichts."}.get(fid, "Gering."),
+                        "Neustart des Geräts."))
     fx.append(F("maxbright", "Helligkeit 100 % (ohne Dimmen)", "gering",
                 "Stellt die Helligkeit fest auf das Maximum. Gedimmt wird per schnellem An/Aus (PWM), bei 100 % gibt es kein An/Aus mehr.",
                 "Das Display ist immer voll hell, etwas mehr Stromverbrauch.", "Rückgängig mit dem Helligkeitsregler."))
@@ -3855,11 +3902,20 @@ def adb_punkte(d: dict) -> list[dict]:
                  f"{d.get('res') or '?'} · {brpc} % Helligkeit" + (" (automatisch)" if bm == "1" else "") + (f" · {len(kd)} Treiber-Fehler" if kd else ""),
                  " ".join(why) or "Keine typische Flacker-Ursache gefunden. Flackert es trotzdem: „Alles gegen Flackern auf einmal“ probieren. " + hw,
                  [f"Kernel: {x}" for x in kd[-6:]] + [f"Android: {x}" for x in ld[-4:]]
+                 + [f"Panel: {x}" for x in _lst(d.get("lcm"))[:3]]
                  + ([] if d.get("kmsg_ok") else ["Kernel-Protokoll (dmesg) nicht lesbar: braucht Root (LineageOS: Entwickler-Optionen › Root für ADB)."])
                  + ([f"Bildwiederholraten: {rates}"] if rates else [])
                  + [f"Beleuchtung: {b['pfad']} = {b['wert']} von {b['max']}" for b in bl[:2]]
                  + [f"CABC: {c['pfad']} = {c['wert'] or '?'}" for c in cabc[:2]]
                  + [f"Root: {'ja' if root else 'nein (LineageOS › Entwickler-Optionen › Root für ADB)'}"], fx, rat=hw))
+    ka = _lst(d.get("kaudio"))
+    if ka:
+        afx = [F(fid, name + ("" if off else " (inoffiziell)"), "gering",
+                 "Startet den Ton-Dienst neu. Ein Pufferunterlauf (underflow) heißt: der Ton-Treiber bekam kurz keine Daten, das knackt oder setzt aus.",
+                 "Laufender Ton bricht kurz ab.", "Nicht nötig.") for fid, name, off in _katalog(ka, "ton")]
+        pts.append(P("ton", "hardware", "Ton-Treiber", "warn", f"{len(ka)} Fehler im Kernel-Protokoll",
+                     "Der Ton-Treiber meldet Pufferunterläufe. Das hat nichts mit dem Bild oder dem Flackern zu tun, kann aber Knacken oder Aussetzer machen.",
+                     [f"Kernel: {x}" for x in ka[-6:]], afx))
     temps = [t / 1000 if t > 1000 else t for t in _lst(d.get("temps"))]
     if temps:
         mx = max(temps)
@@ -3918,6 +3974,11 @@ def adb_scan(serial: str) -> dict:
 EINRICHTEN = None  # vom HUD am PC gesetzt: Funktion (serial, "wlan"|"jarvis") -> {"ok", "meldung"} (WLAN/Server kennt nur der PC)
 
 
+def _rate(serial: str) -> float:
+    r = re.findall(r"(?:refreshRate|fps)=([0-9.]+)", _sh(serial, "dumpsys display | grep -m 3 -E 'mActiveSfDisplayMode|mBaseDisplayInfo|refreshRate'", 30))
+    return float(r[0]) if r else 0.0
+
+
 def adb_fix(serial: str, fid: str) -> dict:
     if fid in ("wlan", "jarvis"):
         if not EINRICHTEN:
@@ -3937,6 +3998,44 @@ def adb_fix(serial: str, fid: str) -> dict:
         r = max([float(x) for x in re.findall(r"(?:refreshRate|fps)=([0-9.]+)", _sh(serial, "dumpsys display", 40))] or [60.0])
         _sh(serial, f"settings put system peak_refresh_rate {r:g}; settings put system min_refresh_rate {r:g}")
         return {"ok": True, "meldung": f"Bildwiederholrate steht fest auf {r:g} Hz."}
+    if fid == "audiorestart":
+        _su(serial, "setprop ctl.restart audioserver 2>/dev/null || killall audioserver")
+        return {"ok": True, "meldung": "Ton-Dienst neu gestartet. Kommt der Fehler wieder, ist es meist harmlos (nur bei Aussetzern wichtig)."}
+    if fid == "sfrestart":
+        _su(serial, "setprop ctl.restart surfaceflinger 2>/dev/null || (stop surfaceflinger; start surfaceflinger)")
+        time.sleep(4)
+        return {"ok": True, "meldung": "Bild-Dienst neu gestartet. Flackert es noch?"}
+    if fid == "dispinfo":
+        rep = _su(serial, "cat /proc/cmdline; echo ---; ls /sys/kernel/debug 2>/dev/null | grep -iE 'mtkfb|disp|ddp|dri|lcm|dsi'; echo ---; "
+                          "ls /sys/class/graphics/fb0 2>/dev/null; echo ---; cat /sys/class/graphics/fb0/modes 2>/dev/null; echo ---; "
+                          "dmesg | grep -iE 'lcm|lcd|dsi|panel|fps|vfp|hfp' | head -60", 60)
+        f = BASE / f"adb-display-{re.sub(r'[^A-Za-z0-9]', '_', serial)}.txt"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(rep, encoding="utf-8")
+        kurz = [ln for ln in rep.splitlines() if re.search(r"lcm|panel|fps", ln, re.I)][:3]
+        return {"ok": bool(rep.strip()), "meldung": f"Display-Treiber ausgelesen, Bericht: {f}" + ("\n" + "\n".join(kurz) if kurz else "")}
+    if fid == "hz60":
+        vorher = _rate(serial)
+        disp = _sh(serial, "dumpsys display", 40)
+        modes = re.findall(r"\{id=(\d+), width=\d+, height=\d+, fps=([0-9.]+)", disp)
+        schritte = []
+        m60 = [i for i, f_ in modes if abs(float(f_) - 60) < 2]
+        if m60:
+            _sh(serial, f"settings put system min_refresh_rate 60; settings put system peak_refresh_rate 60; service call SurfaceFlinger 1035 i32 {m60[0]}")
+            schritte.append("Android-Anzeigemodus 60 Hz gesetzt")
+        else:
+            schritte.append(f"Android kennt nur {', '.join(f_ for _, f_ in modes) or '?'} Hz, keinen 60-Hz-Modus")
+        # MediaTek-Treiber (inoffiziell): dynamische Bildrate, falls der Kernel sie anbietet
+        for node, val in (("/sys/kernel/debug/mtkfb", "dynfps:60"), ("/sys/kernel/debug/mtkfb", "fps:60"),
+                          ("/sys/class/graphics/fb0/dynamic_fps", "60"), ("/sys/devices/platform/mtkfb/fps", "60")):
+            if _su(serial, f"[ -w {node} ] && echo {val} > {node} && echo OK").strip().endswith("OK"):
+                schritte.append(f"Treiber: {val} → {node}")
+        time.sleep(2)
+        nachher = _rate(serial)
+        ok = nachher >= 58
+        return {"ok": ok, "meldung": (f"Bildwiederholrate jetzt {nachher:g} Hz (vorher {vorher:g} Hz). Flackert es noch?" if ok else
+                                      f"60 Hz ließ sich ohne anderen Kernel nicht einstellen (weiter {nachher:g} Hz). " + "; ".join(schritte)
+                                      + ". Nächster Schritt: „Display-Treiber auslesen“, damit ein Kernel mit 60 Hz gebaut werden kann.")}
     if fid == "maxbright":
         _sh(serial, "settings put system screen_brightness_mode 0; settings put system screen_brightness 255; cmd display set-brightness 1.0 2>/dev/null")
         return {"ok": True, "meldung": "Helligkeit steht fest auf 100 % (ohne Dimmen). Flackert es noch?"}
