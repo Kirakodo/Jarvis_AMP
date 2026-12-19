@@ -128,8 +128,16 @@ if a[:1] == ["-c"]:
 assert a[:2] == ["-m", "firebreak"], a
 a = a[2:]
 log("firebreak " + " ".join(a))
-assert "--force" in a and "--device" in a and "rook" in a, a
 cmd = a[0]
+# wie das echte firebreak 1.12.0: --device nur bei „short“, sonst argparse-Fehler (Exit 2) vor jedem Schreiben
+if "--device" in a and cmd != "short":
+    print("usage: firebreak [-h] [--credits] [--no-update-check] [--verbose] [--version] COMMAND ...")
+    print(f"firebreak: error: {cmd} takes no --device"); sys.exit(2)
+# Selbstheilung testen: „backup“ kennt hier --no-update-check nicht (wie eine geänderte firebreak-Version)
+if cmd == "backup" and "--no-update-check" in a:
+    print("usage: firebreak [-h] [--credits] [--no-update-check] [--verbose] [--version] COMMAND ...")
+    print("firebreak: error: unrecognized arguments: --no-update-check"); sys.exit(2)
+assert "--force" in a, a
 slow = float(os.environ.get("FAKE_FB_SLOW") or 0)
 if cmd == "unlock":
     print("Unplug the USB cable and the power cable. Plug the power cable back in while you hold all three buttons on top: volume up,"
@@ -240,7 +248,9 @@ i_unlock, i_backup, i_twrp, i_push, i_inst = (L.find("firebreak unlock"), L.find
                                                L.find("adb push"), L.find("twrp install /sdcard/update.zip"))
 check(0 <= i_unlock < i_backup < i_push < i_inst, "erst entsperren, dann sichern, dann Image in TWRP installieren")
 check(i_twrp > 0, "TWRP über firebreak gestartet")
-check("--force" in L and "--no-update-check" in L and "--device rook" in L, "firebreak nicht interaktiv, fest auf rook")
+check("--force" in L and "--no-update-check" in L and "--device" not in L, "firebreak nicht interaktiv, ohne --device (liest rook selbst)")
+check("Selbst behoben: firebreak backup kennt --no-update-check nicht" in j.get("log", ""), "abgelehnte Option selbst erkannt + neu gestartet")
+check(L.count("firebreak backup") == 2, "backup nach dem Beheben genau einmal neu gestartet")
 check("twrp wipe data" in L and "twrp wipe cache" in L, "Daten und Cache neu")
 check(state().get("pushed") == "/sdcard/update.zip" and state().get("pushed_size") == (web / "rook.zip").stat().st_size, "geprüftes Image auf den Spot kopiert")
 check(state().get("adbkey"), "adb-Schlüssel des PCs eingetragen (kein Zulassen am Spot nötig)")
