@@ -2449,6 +2449,13 @@ Jarvis kann statt des Kreises eine Figur mit Gesicht zeigen ([visi](https://gith
 2. Bei **Kreis wird zu Visi** wählen: *Auf allen Geräten* oder *Nur auf ausgewählten Geräten* (dann auf jedem Gerät „Auf diesem Gerät“ einschalten).
 3. Aussehen einstellen: Figur, Kopf, Körper, Stacheln, Größe, Farben (Tönung, Farben drehen, eigene Farben je Gefühl). Die Vorschau zeigt alles sofort, die Knöpfe darunter probieren Gefühle aus.
 4. **Echo Spot:** Knopf „Visi aufs Zifferblatt“ (oder im Fenster Echo Spot → Ansicht → Kreis-Stil „Visi“).
+   Unter **Visi (Jarvis als Gesicht)** gibt es mehr Auswahl nur für das Zifferblatt: Platz (Baustein, groß hinter der Uhr, unten, Ecke),
+   eigenes Aussehen (Vorlage), Ausschnitt, Deckkraft, Gefühle an/aus, Blick, Visi auch nachts.
+5. **Rabbit R1:** Fenster Rabbit R1 → **Ansicht einstellen** / **Tasten belegen**. Alle Einstellungen wie beim Echo Spot, aber getrennt
+   (Rad hoch/runter, Seitentaste). Der R1 nimmt seine Ansicht, wenn Jarvis mit `?r1=1` startet (macht das Umflashen von selbst).
+
+Standard-Aussehen ist **Natürlich**: großer Kopf, Schultern, glatt, in den eingestellten Jarvis-Farben (Akzentfarbe).
+Der Regler **Gefühlsfarbe** mischt je Gefühl etwas Farbe dazu (0 % = nur Jarvis-Farbe).
 
 Gefühle wählt Visi selbst: aus dem Gespräch (Dank, Fragen, Fehler, Erledigtes …), dem Zustand (Fehler, keine Verbindung), der Tageszeit und einer Laune, die sich langsam verschiebt. Beim Zuhören nickt er, beim Arbeiten wird er zur Kugel, beim Sprechen bewegt er sich mit der Stimme. Mit „Gleiches Gefühl auf allen Geräten“ zeigt der Echo Spot dasselbe Gefühl.
 

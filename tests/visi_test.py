@@ -56,6 +56,8 @@ check(h.ASSET_TYPES.get(".js", "").startswith("text/javascript"), "Server liefer
 # 2. Einstellungen
 std = h.visi_get()
 check(std["an"] == "aus" and std["figur"] == "visitor" and std["selbst"] is True, "Standard: Kreis bleibt, Besucher, Gefühle selbst")
+check(std["kopf"] == "big" and std["koerper"] == "shrug" and std["stacheln"] == 0 and std["toenung"] == "jarvis" and std["gefuehl_farbton"] == 20,
+      "Standard: natürlich (großer Kopf, Schultern, glatt) in Jarvis-Farben")
 a = h._visi_clean({"an": "überall", "figur": "Flamme", "kopf": "Kuppel", "koerper": "Langer Hals", "grundstimmung": "neugierig",
                    "stacheln": "250", "farbe_drehen": -999, "toenung": "eigene", "toenung_farbe": "#AABBCC", "geraete": ["pc-1", "pc-1", "handy-2"],
                    "gefuehl_farben": {"calm": ["#111111", "#222222", "#333333"], "wut": ["#ffffff", "#000000"], "angry": ["#fff"]}, "unbekannt": 1})
@@ -68,6 +70,7 @@ check(h._visi_clean({"figur": "drache", "toenung_farbe": "rot"})["figur"] == "vi
 # 3. API
 r = c.get("/j/visi").json()
 check(r["visi"]["an"] == "aus" and len(r["vorlagen"]) >= 10 and r["namen"]["gefuehl"]["delighted"] == "begeistert", "GET /j/visi")
+check(r["vorlagen_werte"]["natuerlich"]["toenung"] == "jarvis" and "mensch_ruhig" in r["vorlagen"], "Vorlagen Natürlich/Mensch mit Werten")
 r = c.post("/j/visi", json={"visi": {"an": "alle", "figur": "sentinel"}}).json()
 check(r["ok"] and h.visi_get()["an"] == "alle" and h.visi_get()["figur"] == "sentinel", "POST /j/visi speichert")
 check(any(t == "visi" and d["figur"] == "sentinel" for t, d in events), "Ereignis visi an alle Geräte")
@@ -107,12 +110,33 @@ check(not h._tb_match("Hallo, wie geht's?"), "Smalltalk klappt nichts aus")
 a = h._spot_ansicht_clean({"kreis_stil": "visi"})
 check(a["kreis_stil"] == "visi", "Echo-Spot-Zifferblatt: Kreis-Stil visi")
 
+for k, w, soll in [("visi_platz", "groß", "gross"), ("visi_aussehen", "natürlich", "natuerlich"), ("visi_ausschnitt", "bust", "bust"),
+                  ("visi_deckkraft", "5", 20), ("visi_gefuehle", "aus", False), ("visi_nacht", "an", True), ("visi_blick", "nein", False)]:
+    check(h._spot_ansicht_clean({k: w})[k] == soll, f"Echo Spot: {k} = {w}")
+check(h._spot_feld("Visi") == "visi_platz", "„Visi“ heißt Visi-Platz")
+
+# 6b. Rabbit R1: eigene Ansicht + Tasten, alle Einstellungen wie beim Spot
+h.spot_ansicht_set({"uhr": "analog"}, geraet="spot")
+r = c.post("/j/spot/ansicht", json={"geraet": "r1", "ansicht": {"uhr": "wort", "kreis": True, "kreis_stil": "visi", "visi_platz": "ecke"}}).json()
+check(r.get("ok") and h.spot_ansicht_get("r1")["ansicht"]["visi_platz"] == "ecke", "R1-Ansicht speichern")
+check(h.spot_ansicht_get("spot")["ansicht"]["uhr"] == "analog" and h.spot_ansicht_get("r1")["ansicht"]["uhr"] == "wort", "R1 und Spot getrennt")
+g = c.get("/j/spot/ansicht?geraet=r1").json()
+check(g["geraet"] == "r1" and g["geraet_name"] == "Rabbit R1" and "Rad hoch" in g["tasten_namen"]["laut_kurz"], "GET R1 mit Tasten-Namen")
+check(set(g["schema"]) == set(c.get("/j/spot/ansicht").json()["schema"]), "R1 hat alle Einstellungen des Spot")
+ts, tt = h.TOOLS["spot_ansicht"], h.TOOLS["spot_taste"]
+m = run(ts, {"geraet": "r1", "einstellung": "visi", "wert": "groß"})
+check("Rabbit R1" in m.get("meldung", "") and h.spot_ansicht_get("r1")["ansicht"]["visi_platz"] == "gross", "„Zeig auf dem R1 Visi groß“")
+m = run(tt, {"geraet": "r1", "taste": "rad hoch", "art": "lang", "aktion": "sprechen"})
+check(h.spot_ansicht_get("r1")["tasten"]["laut_lang"] == "sprechen" and "Rad hoch" in m["meldung"], "R1-Taste per Sprache")
+
 # 7. HUD enthält alles
 html = (hud / "index.html").read_text(encoding="utf-8")
 for teil, name in [('data-dstab="visi"', "Designer-Reiter Visi"), ('id="ds-visi"', "Designer-Bereich"), ("const VISI = (() =>", "Modul VISI"),
                    ('a.kreis_stil === "visi"', "Zifferblatt-Platzhalter"), ("VISI.antwort(", "Antwort -> Gefühl"), ("VISI.arbeit(true)", "Werkzeug läuft -> Kugel"),
                    ('{ id: "visi", n: "Visi (Gesicht)"', "Menüpunkt Visi"), ('"/assets/visi/visi.js', "lädt eingebaute Datei"),
-                   ('classList.contains("visi-kern")) return false', "3D-Kern ruht bei Visi")]:
+                   ('classList.contains("visi-kern")) return false', "3D-Kern ruht bei Visi"), ("function jarvisFarben(", "Jarvis-Farben je Gefühl"),
+                   ("function storeFuer(", "eigene Figur je Zifferblatt"), ('class="sf-visi-bg sf-vp-', "Visi groß/unten/Ecke"),
+                   ('jarvis.r1face', "R1 erkennt sich"), ('data-act="r1-ansicht"', "R1-Fenster: Ansicht"), ('"/j/spot/ansicht?geraet=" + geraet()', "Zifferblatt lädt je Gerät")]:
     check(teil in html, name)
 
 shutil.rmtree(tmp, ignore_errors=True)
