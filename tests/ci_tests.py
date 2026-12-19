@@ -40,6 +40,7 @@ TESTS: list[dict] = [
     dict(name="Gerätediagnose: Windows-Start (UEFI-Startmenü) + Taskleiste/Desktop-Symbole", cmd=[["py", "tests/diag_start_test.py"]], s=20),
     dict(name="Gerätediagnose: angeschlossene Geräte untersuchen (USB, Bluetooth, Drucker, Audio, Kamera …)", cmd=[["py", "tests/diag_geraete_test.py"]], s=25),
     dict(name="Gerätediagnose: Fehlerprotokolle mit echten Behebungen je Fehlerart (DCOM, .NET, Dienste, Secure Boot, HAXM)", cmd=[["py", "tests/diag_ev_test.py"]], s=5),
+    dict(name="Gerätediagnose: Bluescreens erklären + nach Bluescreen weitermachen (Speichertest)", cmd=[["py", "tests/diag_bsod_test.py"]], s=5),
     dict(name="Diagnose auf jedem Jarvis-Gerät: Spot/R1/Handy per USB prüfen, fernsteuern, WLAN/Server vom PC", cmd=[["py", "tests/diag_usb_test.py"]], s=10),
     dict(name="Claude-Kosten (nachgebaute Admin-API)", cmd=[["py", "tests/claude_kosten_test.py"]], s=35),
     dict(name="Claude-Aufträge (nachgebaute Managed-Agents-API)", cmd=[["py", "tests/claude_auftraege_test.py"]], s=34),

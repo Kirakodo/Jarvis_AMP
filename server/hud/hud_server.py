@@ -47890,17 +47890,21 @@ def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - Gerätediagnose die
 async def _diag_startup():
     """Nach einem Neustart: Reparatur-Plan an derselben Stelle fortsetzen (am PC und am Server)."""
     async def later():
-        await asyncio.sleep(25)
-        try:
-            r = await asyncio.to_thread(_diag().resume_after_boot)
+        # Mehrere Versuche: nach einem Bluescreen startet der PC langsamer (Absturzdatei, Prüfung), ein Versuch reichte nicht
+        for warte in (25, 65, 210, 600):
+            await asyncio.sleep(warte)
+            try:
+                r = await asyncio.to_thread(_diag().resume_after_boot)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[diag] Fortsetzen nach Neustart: {exc}", flush=True)
+                continue
             if r:
                 say = "Gerätediagnose: Ich habe nach dem Neustart weitergemacht. " + (r.get("meldung") or (r.get("plan") or {}).get("wartet") or "")
                 emit("diag-plan", {"geraet": DIAG_SELF, "plan": r.get("plan"), "meldung": say[:300]})
                 print(f"[diag] {say}", flush=True)
                 if not IS_PC:
                     fact_add(say[:500], "fakt", "Gerätediagnose", f"diag:resume:{time.time():.0f}")
-        except Exception as exc:  # noqa: BLE001
-            print(f"[diag] Fortsetzen nach Neustart: {exc}", flush=True)
+                return
     asyncio.create_task(later())
 
 

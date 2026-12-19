@@ -1628,6 +1628,10 @@ Systemdateien und Virenschutz. Geht unter Windows, Linux, am Raspberry Pi und in
   **Windows-Kühlung auf „aktiv“** (zurückholbar) und Anleitung für die Lüfterkurve im BIOS. Was Software nicht messen kann, steht dabei.
 - **Du musst selbst:** Handgriffe (Batterie tauschen, Kabel, BIOS) stehen deutlich als gelber Kasten mit Schritten, Ort und Bild,
   dazu „Erledigt, neu prüfen“.
+- **Bluescreens und Speichertest:** Jarvis liest die Bluescreens der letzten 30 Tage (Stop-Code mit Erklärung, Absturzdateien)
+  und das Ergebnis der Windows-Speicherdiagnose. Passend dazu: XMP testweise aus, RAM-Riegel einzeln testen, Treiber-Updates,
+  Systemdateien, Laufwerk prüfen. Nach einem Neustart (auch nach einem Bluescreen) macht Jarvis an derselben Stelle weiter;
+  das Protokoll steht in `fortsetzen.log` im Diagnose-Ordner.
 - **Jedes Jarvis-Gerät:** Handys, Echo Spot und Rabbit R1 mit der Jarvis-App erscheinen in der Diagnose als eigenes Gerät
   (Bildschirm, Helligkeit, Bildwiederholrate, Abstürze, WLAN, Speicher …). Steckt ein Android-Gerät per USB am PC mit Jarvis,
   prüft Jarvis es auch ohne App über adb, viel tiefer: Grafiktreiber-Fehler im Kernel (Flackern), Spannung, Temperaturen, Protokolle.
