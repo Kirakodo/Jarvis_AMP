@@ -402,6 +402,57 @@ async def server():
         check(x.status_code == 200 and "jarvis_session" not in x.headers.get("set-cookie", ""), "zweites Mal: nur Anmeldeseite")
 
 
+# ------------------------------------------------------------------ Entpacken: falsche Größe / beschädigt / Platz voll
+ux = tmp / "unxz"
+ux.mkdir()
+data = os.urandom(300_000)
+(ux / "a.img.xz").write_bytes(lzma.compress(data))
+ulog = []
+lg = lambda m, p=None: ulog.append(m)  # noqa: E731
+out = h._r1_unxz({}, lg, ux / "a.img.xz", ux / "a.img", len(data) - 4096, 0, 1)
+check(out.read_bytes() == data, "Entpacken klappt auch, wenn die erwartete Größe nicht genau stimmt (xz-Prüfsummen gelten)")
+check(h._r1_unxz({}, lg, ux / "a.img.xz", ux / "a.img", len(data) - 4096, 0, 1) == out and len([m for m in ulog if "Entpacke" in m]) == 1,
+      "zweiter Lauf nimmt das schon entpackte Image (Merker .ok)")
+bad = bytearray(lzma.compress(data))
+bad[len(bad) // 2] ^= 0xFF
+(ux / "b.img.xz").write_bytes(bytes(bad))
+try:
+    h._r1_unxz({}, lg, ux / "b.img.xz", ux / "b.img", len(data), 0, 1)
+    m = ""
+except RuntimeError as e:
+    m = str(e)
+check("beschädigt" in m and not (ux / "b.img.xz").exists() and not (ux / "b.teil").exists(),
+      f"beschädigte xz: klare Meldung, Datei gelöscht -> wird neu geladen ({m})")
+import builtins as _bi  # noqa: E402
+import errno as _er  # noqa: E402
+_open = _bi.open
+
+
+class _Voll:
+    def __init__(self, f):
+        self.f = f
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.f.close()
+
+    def write(self, b):
+        raise OSError(_er.ENOSPC, "No space left on device")
+
+
+_bi.open = lambda f, mode="r", *a, **k: _Voll(_open(f, mode, *a, **k)) if str(f).endswith("c.teil") else _open(f, mode, *a, **k)
+try:
+    h._r1_unxz({}, lg, ux / "a.img.xz", ux / "c.img", len(data), 0, 1)
+    m = ""
+except RuntimeError as e:
+    m = str(e)
+finally:
+    _bi.open = _open
+check("Kein Platz" in m and "GB frei" in m, f"Platte wirklich voll: Meldung nennt freien Platz ({m})")
+
+
 asyncio.run(server())
 srv.shutdown()
 shutil.rmtree(tmp, ignore_errors=True)
