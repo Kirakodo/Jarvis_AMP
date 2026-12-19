@@ -26786,6 +26786,14 @@ const DIAG = (() => {
   }
   /* „Du musst selbst“: Handgriffe (Batterie, Kabel, BIOS) deutlich mit Schritten, Ort und Bild (Sven 19.12.) */
   const BILD = {
+    ram: `<svg viewBox="0 0 160 120" aria-label="RAM-Riegel mit Halteclips"><rect x="4" y="4" width="152" height="112" rx="6" fill="#0d2a1f" stroke="#2f6b4f"/>
+      <rect x="10" y="40" width="20" height="20" rx="2" fill="#1d3b2f" stroke="#5fa57f"/><text x="20" y="53" font-size="6" fill="#9fd" text-anchor="middle">CPU</text>
+      ${[0, 1, 2, 3].map(i => `<rect x="40" y="${18 + i * 22}" width="104" height="6" fill="#26473a" stroke="#4c8"/>`).join("")}
+      <rect x="44" y="34" width="96" height="16" rx="2" fill="#1e2b3a" stroke="var(--accent,#ffb300)" stroke-width="2"/>
+      ${[0, 1, 2, 3, 4, 5, 6, 7].map(i => `<rect x="${49 + i * 11}" y="38" width="7" height="8" fill="#455"/>`).join("")}
+      <rect x="36" y="32" width="6" height="20" fill="#cfd8dc"/><rect x="142" y="32" width="6" height="20" fill="#cfd8dc"/>
+      <path d="M92 28 v-10 m-5 5 l5 -5 l5 5" stroke="var(--accent,#ffb300)" stroke-width="2" fill="none"/>
+      <text x="92" y="112" font-size="7" fill="#9fd" text-anchor="middle">Clips aufdrücken · einzeln testen</text></svg>`,
     cmos: `<svg viewBox="0 0 160 120" aria-label="Mainboard mit BIOS-Batterie"><rect x="4" y="4" width="152" height="112" rx="6" fill="#0d2a1f" stroke="#2f6b4f"/>
       <rect x="18" y="14" width="34" height="34" rx="3" fill="#1d3b2f" stroke="#5fa57f"/><text x="35" y="35" font-size="8" fill="#9fd" text-anchor="middle">CPU</text>
       ${[0, 1, 2, 3].map(i => `<rect x="${70 + i * 9}" y="12" width="5" height="44" fill="#26473a" stroke="#4c8"/>`).join("")}<text x="84" y="64" font-size="7" fill="#9fd" text-anchor="middle">RAM</text>

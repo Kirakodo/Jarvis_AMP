@@ -225,7 +225,13 @@ def P(pid: str, bereich: str, titel: str, status: str, wert: str = "", text: str
 def _save(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    with open(tmp, "w", encoding="utf-8") as f:   # bis auf die Platte schreiben: ein Bluescreen danach darf die Datei nicht leer lassen
+        f.write(json.dumps(data, ensure_ascii=False, indent=1))
+        f.flush()
+        try:
+            os.fsync(f.fileno())
+        except OSError:
+            pass
     os.replace(tmp, path)
 
 
@@ -1057,7 +1063,9 @@ $o.ev=@(Get-WinEvent -FilterHashtable @{LogName='System','Application';Level=1,2
 $o.svcall=@(Get-CimInstance Win32_Service | %{ $x="$($_.PathName)"; $e=if($x -match '^"([^"]+)"'){$matches[1]}elseif($x -match '^(.+?\.exe)'){$matches[1]}else{$x}; @{n=$_.Name;d=$_.DisplayName;s=$_.StartMode;st=$_.State;p=$x.Substring(0,[math]::Min(200,$x.Length));ex=[bool]($e -and (Test-Path -LiteralPath ([Environment]::ExpandEnvironmentVariables($e)) -EA 0))} })
 $o.corprof=@{}; foreach($sc in 'Machine','User'){ foreach($v in 'COR_ENABLE_PROFILING','COR_PROFILER','COR_PROFILER_PATH','COR_PROFILER_PATH_32','COR_PROFILER_PATH_64'){ $w=[Environment]::GetEnvironmentVariable($v,$sc); if($w){ $o.corprof["$sc|$v"]=$w } } }
 $o.whea=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-WHEA-Logger';StartTime=(Get-Date).AddDays(-30)} -MaxEvents 50 | %{@{id=$_.Id;lv=$_.Level;t=(D $_.TimeCreated);m=("$($_.Message)" -split "`n")[0].Trim()}})
-$o.memres=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-MemoryDiagnostics-Results'} -MaxEvents 1 | %{@{id=$_.Id;t=(D $_.TimeCreated);m=("$($_.Message)" -split "`n")[0].Trim()}})
+$o.memres=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-MemoryDiagnostics-Results'} -MaxEvents 4 | %{@{id=$_.Id;t=(D $_.TimeCreated);m=("$($_.Message)" -split "`n")[0].Trim()}})
+$o.bsod=@(Get-WinEvent -FilterHashtable @{LogName='System';Id=1001;StartTime=(Get-Date).AddDays(-30)} -MaxEvents 20 -EA 0 | ?{$_.ProviderName -match 'WER-SystemErrorReporting|BugCheck'} | %{@{t=(D $_.TimeCreated);m=("$($_.Message)" -split "`n")[0].Trim();a=@($_.Properties | select -First 2 | %{"$($_.Value)"})}})
+$o.dumps=@(Get-ChildItem "$env:SystemRoot\Minidump\*.dmp" -EA 0 | sort LastWriteTime -Desc | select -First 6 | %{@{n=$_.Name;t=(D $_.LastWriteTime);kb=[int]($_.Length/1KB)}})
 $o.chk=@(Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Wininit','Chkdsk'} -MaxEvents 1 | %{@{id=$_.Id;t=(D $_.TimeCreated);m="$($_.Message)".Substring(0,[math]::Min(900,"$($_.Message)".Length))}})
 $rb=@()
 if(Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'){ $rb+='Windows-Komponenten' }
@@ -1295,12 +1303,14 @@ def _win_scan(tief: bool) -> dict:
     memres = (_lst(d.get("memres")) or [None])[0]
     free_gb = float(os_.get("free") or 0) / 1024 / 1024
     used = 100 - round(100 * float(os_.get("free") or 0) / max(1.0, float(os_.get("ram") or 1)))
-    st = "fehler" if whea_bad else "warn" if used >= 90 else "ok"
+    mt_bad = bool(memres) and int(memres.get("id") or 0) in (1102, 1202)
+    st = "fehler" if whea_bad or mt_bad else "warn" if used >= 90 else "ok"
     det = [f"{len(sticks)} Riegel: " + ", ".join(f"{round(int(s.get('cap') or 0) / 1024 ** 3)} GB {s.get('speed') or '?'} MHz {s.get('teil') or ''}".strip() for s in sticks)] if sticks else []
     if memres:
         det.append(f"Letzter Speichertest {_de(_date(memres.get('t')))}: {memres.get('m')}")
     det += [f"Hardware-Fehler {_de(_date(w.get('t')))}: {w.get('m')}" for w in whea_bad[:5]]
     pts.append(P("ram", "hardware", f"Arbeitsspeicher {ram_gb} GB", st, f"{used} % belegt · {free_gb:.1f} GB frei · {'%d schwere Hardware-Fehler' % len(whea_bad) if whea_bad else 'keine Speicherfehler'} in 30 Tagen",
+                 "Der letzte Speichertest hat Fehler im Arbeitsspeicher gefunden." if mt_bad else
                  "Windows hat schwere Hardware-Fehler gemeldet. Das kann am RAM, am Prozessor oder an Übertaktung (XMP/EXPO) liegen." if whea_bad else "",
                  det, [F("memtest", "Speichertest beim nächsten Neustart", "mittel", "Plant die Windows-Speicherdiagnose und startet den PC neu. Der Test läuft vor Windows, etwa 15–30 Minuten. Danach zeigt Jarvis das Ergebnis.",
                          "Offene Programme werden geschlossen, Ungespeichertes geht verloren. Während des Tests ist der PC nicht nutzbar.", "", admin=True, neustart=True, dauer="15–30 Minuten")],
@@ -1526,6 +1536,11 @@ def _win_scan(tief: bool) -> dict:
     kq = re.findall(r"(?:Index|index)[^:]*:\s*0x0*([0-9a-f]+)", str(d.get("kuehl") or ""), re.I)
     pts.append(komponenten_punkt(_lst(d.get("lhm")), str(d.get("lhmexe") or ""), _lst(d.get("rel")), len(whea_bad), sbd["board"], is_lap,
                                  ({"1": "aktiv", "0": "passiv"}.get(kq[0], "") if kq else "")))
+    try:
+        pts.append(bsod_punkt(_lst(d.get("bsod")), _lst(sbd.get("kp41")), _lst(d.get("dumps")), _lst(d.get("memres")), sbd["board"],
+                              float((_load(MEMTEST_FILE) or {}).get("t") or 0)))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[diag] Bluescreens: {exc}", flush=True)
     for fn in (lambda: _start_point(sbd, d.get("_boot")), lambda: _shell_point(sbd)):
         try:
             pts.append(fn())
@@ -2076,6 +2091,9 @@ def _do_fix(pt: dict, fx: dict, opts: dict, raw: dict) -> dict:
     more = _do_ev(key, pt, fx, opts, raw)
     if more is not None:
         return more
+    more = _do_bsod(key, pt, fx, opts, raw)
+    if more is not None:
+        return more
     if IS_WIN:
         more = _do_start_shell(key, pt, fx, opts, raw)
         if more is not None:
@@ -2107,7 +2125,7 @@ def _do_fix_win(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) 
         r = _need(admin_call("chkdsk_fix", {"lw": pt["id"].split(":", 1)[1]}))
         return {**r, "neustart": True, "meldung": r.get("meldung", "") + rp}
     if key == "ram.memtest":
-        return {**_need(admin_call("memtest", {})), "neustart": True}
+        return {**_memtest_planen(), "neustart": True}
     if key == "drv.pnp":
         dev = fid.split(":", 1)[1]
         if dev not in [p.get("id") for p in raw.get("pnp") or []]:
@@ -2310,7 +2328,7 @@ def _do_fix_lx(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) -
 
 
 # ====================================================================== Mehr Aktionen: zu jedem Problem etwas, das Jarvis selbst tun kann
-_MULTI = ("space", "ev", "sfc", "ram", "temp", "bat", "av", "os", "upd", "sb", "start", "shell", "geraete")
+_MULTI = ("space", "ev", "bsod", "sfc", "ram", "temp", "bat", "av", "os", "upd", "sb", "start", "shell", "geraete")
 _CACHE_DIRS = {".cache", ".npm", ".nuget", ".gradle", ".m2", ".yarn", ".pnpm-store", ".cargo", ".rustup", ".conda", ".p2", ".vscode-server",
                "npm-cache", "pip", "cache", "caches", "temp", "tmp", "crashdumps", "code cache", "gpucache"}
 # Bekannte Windows-Ordner, die sich sauber auf ein anderes Laufwerk umziehen lassen (Wert in „User Shell Folders“)
@@ -3215,7 +3233,7 @@ def _do_start_shell(key: str, pt: dict, fx: dict, opts: dict, raw: dict) -> dict
     if key == "start.zeit":
         return _need(admin_call("zeit", {}))
     if key == "start.memtest":
-        return {**_need(admin_call("memtest", {})), "neustart": True}
+        return {**_memtest_planen(), "neustart": True}
     if key == "start.uefi":
         return {**_need(admin_call("uefi", {})), "neustart": True, "_rebooting": True}
     if key == "shell.save":
@@ -4420,6 +4438,215 @@ def _do_komp(key: str, pt: dict, fx: dict, opts: dict, raw: dict) -> dict | None
 ADMIN_OK.update({"cool": _adm_cool})
 
 
+# ---- Bluescreens: Ursache aus Stop-Code, Absturzdateien und Speichertest (Sven 19.12.: Bluescreen nach dem Speichertest)
+_STOP = {  # Code: (Name, Erklärung, Art)  Art: ram | cpu | treiber | grafik | platte | system | strom
+    0x1A: ("MEMORY_MANAGEMENT", "Fehler in der Speicherverwaltung", "ram"), 0x50: ("PAGE_FAULT_IN_NONPAGED_AREA", "Zugriff auf ungültigen Speicher", "ram"),
+    0x4E: ("PFN_LIST_CORRUPT", "Speicherliste beschädigt", "ram"), 0x19: ("BAD_POOL_HEADER", "Speicherbereich beschädigt", "ram"),
+    0x0A: ("IRQL_NOT_LESS_OR_EQUAL", "Ein Treiber griff zur falschen Zeit auf Speicher zu", "treiber"),
+    0xD1: ("DRIVER_IRQL_NOT_LESS_OR_EQUAL", "Ein Treiber griff zur falschen Zeit auf Speicher zu", "treiber"),
+    0x3B: ("SYSTEM_SERVICE_EXCEPTION", "Fehler in einem Treiber oder Systemdienst", "treiber"),
+    0x7E: ("SYSTEM_THREAD_EXCEPTION_NOT_HANDLED", "Ein Treiber ist abgestürzt", "treiber"), 0x1E: ("KMODE_EXCEPTION_NOT_HANDLED", "Ein Treiber ist abgestürzt", "treiber"),
+    0xC2: ("BAD_POOL_CALLER", "Ein Treiber hat Speicher falsch benutzt", "treiber"), 0x9F: ("DRIVER_POWER_STATE_FAILURE", "Ein Treiber hing beim Energiesparen/Aufwachen", "treiber"),
+    0x133: ("DPC_WATCHDOG_VIOLATION", "Ein Treiber (oft SSD/Chipsatz) hat zu lange gebraucht", "treiber"),
+    0x139: ("KERNEL_SECURITY_CHECK_FAILURE", "Beschädigte Daten im Kern (Treiber oder RAM)", "treiber"),
+    0x124: ("WHEA_UNCORRECTABLE_ERROR", "Hardware-Fehler (Prozessor, RAM oder Übertaktung)", "cpu"), 0x101: ("CLOCK_WATCHDOG_TIMEOUT", "Ein Prozessorkern reagierte nicht", "cpu"),
+    0x116: ("VIDEO_TDR_FAILURE", "Grafiktreiber reagierte nicht", "grafik"), 0x117: ("VIDEO_TDR_TIMEOUT_DETECTED", "Grafiktreiber reagierte nicht", "grafik"),
+    0x10E: ("VIDEO_MEMORY_MANAGEMENT_INTERNAL", "Fehler im Grafiktreiber", "grafik"), 0x119: ("VIDEO_SCHEDULER_INTERNAL_ERROR", "Fehler im Grafiktreiber", "grafik"),
+    0x7A: ("KERNEL_DATA_INPAGE_ERROR", "Daten konnten nicht von der Platte gelesen werden", "platte"), 0x77: ("KERNEL_STACK_INPAGE_ERROR", "Lesefehler der Platte", "platte"),
+    0xF4: ("CRITICAL_OBJECT_TERMINATION", "Wichtiger Prozess beendet (oft Platte/SSD)", "platte"), 0x7B: ("INACCESSIBLE_BOOT_DEVICE", "Startlaufwerk nicht erreichbar", "platte"),
+    0xEF: ("CRITICAL_PROCESS_DIED", "Ein wichtiger Windows-Prozess ist abgestürzt", "system"), 0x154: ("UNEXPECTED_STORE_EXCEPTION", "Fehler im Speicher-Cache (oft SSD)", "platte"),
+}
+_STOP_RAT = {
+    "ram": "Typisch für Arbeitsspeicher: XMP/Speicher-Übertaktung im BIOS, ein defekter Riegel oder ein lockerer Riegel.",
+    "cpu": "Typisch für Übertaktung, zu wenig Spannung oder Hitze am Prozessor.",
+    "treiber": "Meist ein Treiber. Treiber-Updates helfen oft; seltener steckt RAM dahinter.",
+    "grafik": "Grafiktreiber oder Grafikkarte (Treiber neu, Übertaktung der Karte aus, Strom der Karte prüfen).",
+    "platte": "Laufwerk oder dessen Kabel/Treiber (SSD-Firmware, SATA-Kabel, Dateisystem).",
+    "system": "Beschädigte Windows-Dateien oder ein Treiber.",
+}
+
+
+def _stop_code(x) -> int:
+    m = re.search(r"0x0*([0-9a-f]{1,8})\b", str(x or ""), re.I)
+    return int(m.group(1), 16) if m else 0
+
+
+def _selbst_xmp(brd: str) -> dict:
+    gb = "gigabyte" in brd.lower() or "aorus" in brd.lower()
+    return selbst("xmp", "Speicher-Übertaktung (XMP) testweise ausschalten", "bios", [
+        "Alles speichern. In Jarvis „Windows-Start“ › „Neustart ins BIOS-Setup“ (oder beim Start Entf drücken).",
+        ("Gigabyte: Reiter „Tweaker“ › „Extreme Memory Profile (X.M.P.)“ auf „Disabled“." if gb else "Den Punkt „XMP“, „DOCP“ oder „EXPO“ (Bereich Speicher/Overclocking) auf „Disabled“/„Auto“."),
+        "Mit F10 speichern. Der RAM läuft dann langsamer, aber mit sicheren Standardwerten.",
+        "Ein paar Tage normal arbeiten. Kommen keine Bluescreens mehr, war XMP zu viel: im BIOS ein langsameres Profil oder etwas mehr RAM-Spannung probieren."],
+        ort="Im BIOS-Setup, Bereich Speicher (Tweaker)")
+
+
+def _selbst_riegel() -> dict:
+    return selbst("riegel", "RAM-Riegel einzeln testen", "ram", [
+        "PC aus, Stromkabel ziehen, Seitenwand ab, Heizungsrohr anfassen.",
+        "Alle RAM-Riegel bis auf einen herausnehmen (Clips an den Enden aufdrücken).",
+        "Den einen Riegel in den Steckplatz stecken, den das Handbuch für einen Riegel nennt (meist der zweite vom Prozessor aus), fest eindrücken bis beide Clips einrasten.",
+        "PC starten, in Jarvis „Speichertest beim nächsten Neustart“. Dann mit dem nächsten Riegel wiederholen.",
+        "Der Riegel, bei dem Fehler oder Bluescreens kommen, ist defekt: ersetzen (Garantie prüfen)."], ort="Neben dem Prozessor, die langen Steckplätze")
+
+
+def bsod_punkt(bsods: list, kp41: list, dumps: list, memres: list, brd: str = "", memtest_t: float = 0) -> dict:
+    """Punkt „Bluescreens“ (reine Funktion, testbar): Stop-Codes erklären, Absturzdateien, Speichertest-Ergebnis, passende Behebungen."""
+    ev = []
+    for b in bsods or []:
+        c = _stop_code((_lst(b.get("a")) or [""])[0]) or _stop_code(b.get("m"))
+        ev.append({"t": str(b.get("t") or ""), "c": c})
+    for k in kp41 or []:
+        c = int(k.get("bc") or 0)
+        if c and not any(e["c"] == c and e["t"][:16] == str(k.get("t") or "")[:16] for e in ev):
+            ev.append({"t": str(k.get("t") or ""), "c": c})
+    ev.sort(key=lambda e: e["t"], reverse=True)
+    arten: dict = {}
+    for e in ev:
+        a = _STOP.get(e["c"], ("", "", "system"))[2]
+        arten[a] = arten.get(a, 0) + 1
+    det = [f"{_de(_date(e['t']))}: Stop-Code {e['c']:#x} {_STOP.get(e['c'], ('',))[0]}".rstrip() + (f" – {_STOP[e['c']][1]}" if e["c"] in _STOP and _STOP[e['c']][1] else "") for e in ev[:8]]
+    det += [f"Absturzdatei: {x.get('n')} ({_de(_date(x.get('t')))}, {x.get('kb')} KB)" for x in (dumps or [])[:4]]
+    mr = [m for m in memres or [] if m]
+    mres = ""
+    if mr:
+        m0 = mr[0]
+        ok = int(m0.get("id") or 0) in (1101, 1201)
+        bad_ = int(m0.get("id") or 0) in (1102, 1202)
+        mres = "ok" if ok else "fehler" if bad_ else ""
+        det.insert(0, f"Speichertest {_de(_date(m0.get('t')))}: " + ("keine Fehler gefunden" if ok else "FEHLER im Arbeitsspeicher gefunden" if bad_ else str(m0.get("m") or "?")))
+    nach_test = [e for e in ev if memtest_t and (_date(e["t"]) or _dt.datetime.min).timestamp() > memtest_t]
+    why, fx = [], []
+    if mres == "fehler":
+        why.append("Der Speichertest hat Fehler im Arbeitsspeicher gefunden: ein RAM-Riegel ist sehr wahrscheinlich defekt (oder XMP zu hoch eingestellt).")
+    if nach_test:
+        why.append(f"Nach dem geplanten Speichertest gab es einen Bluescreen (Stop-Code {nach_test[0]['c']:#x}). "
+                   + ("Der Test selbst lief, das Ergebnis steht oben." if mr else "Ein Ergebnis des Tests hat Windows nicht gespeichert: der Absturz kam vermutlich während oder direkt nach dem Test, das spricht für RAM oder XMP."))
+    if ev:
+        top = max(arten, key=arten.get)
+        why.append(f"{len(ev)} Bluescreen(s) in 30 Tagen. {_STOP_RAT.get(top, '')}")
+        if top in ("ram", "cpu") or mres == "fehler" or nach_test:
+            fx.append(_selbst_xmp(brd))
+            fx.append(_selbst_riegel())
+            if not mres:
+                fx.append(F("memtest", "Speichertest beim nächsten Neustart (erneut)", "mittel",
+                            "Plant die Windows-Speicherdiagnose erneut. Jarvis wertet das Ergebnis und einen Bluescreen danach automatisch aus.",
+                            "Offene Programme werden geschlossen. Gibt es wieder einen Bluescreen, startet der PC einfach neu.", "", admin=True, neustart=True, dauer="15–30 Minuten"))
+        if top in ("treiber", "grafik") or "treiber" in arten:
+            fx.append(F("treiber", "Treiber-Updates von Windows Update installieren", "mittel", "Sucht und installiert Treiber-Updates (Windows Update, Kategorie Treiber).",
+                        "Ein neuer Treiber kann selten neue Probleme bringen. Jarvis legt vorher einen Wiederherstellungspunkt an.", "Wiederherstellungspunkt.", admin=True, dauer="5–20 Minuten"))
+        if top in ("system", "platte"):
+            fx.append(F("sfc", "Windows-Systemdateien prüfen und reparieren", "gering", "Startet sfc /scannow (und DISM bei Bedarf).", "Dauert 10–30 Minuten.", "Wiederherstellungspunkt.",
+                        admin=True, dauer="10–30 Minuten"))
+        if top == "platte":
+            fx.append(F("chk", "Laufwerk C: prüfen (nur lesen)", "gering", "chkdsk C: /scan", "Kein Datenrisiko.", "", admin=True, dauer="5–40 Minuten"))
+        fx.append(F(f"such:{ev[0]['c']:x}", f"Lösung suchen: Stop-Code {ev[0]['c']:#x}", "gering", "Sucht bewährte Lösungen für diesen Stop-Code (mit Mainboard).", "Keins.", "",
+                    suche=f"Bluescreen {_STOP.get(ev[0]['c'], ('',))[0]} {ev[0]['c']:#x} {brd} Lösung"))
+    elif mres == "fehler":
+        fx += [_selbst_riegel(), _selbst_xmp(brd)]
+    st = "fehler" if (len(ev) >= 2 or mres == "fehler" or nach_test) else "warn" if ev else "ok"
+    wert = (f"{len(ev)} Bluescreen(s) in 30 Tagen" if ev else "Keine Bluescreens") + (" · Speichertest: Fehler" if mres == "fehler" else " · Speichertest ok" if mres == "ok" else "")
+    return P("bsod", "hardware", "Bluescreens und Speichertest", st, wert, " ".join(why), det, fx)
+
+
+def _do_bsod(key: str, pt: dict, fx: dict, opts: dict, raw: dict) -> dict | None:
+    if not key.startswith("bsod."):
+        return None
+    fb = key.split(".", 1)[1]
+    if fb == "memtest":
+        return {**_memtest_planen(), "neustart": True}
+    if fb == "treiber":
+        rp = _restore_point("Treiber-Updates")
+        r = _need(admin_call("wu_install", {"art": "treiber"}))
+        return {**r, "meldung": r.get("meldung", "") + rp}
+    if fb == "sfc":
+        rp = _restore_point("Systemdateien reparieren")
+        r = _need(admin_call("sfc", {}))
+        return {**r, "meldung": r.get("meldung", "") + rp}
+    if fb == "chk":
+        return _need(admin_call("chkdsk_scan", {"lw": "C"}))
+    if fb == "such":
+        return {"ok": True, "suche": fx.get("suche"), "meldung": "Suche nach Lösungen…"}
+    return None
+
+
+# ---- Speichertest merken und auswerten (auch wenn danach ein Bluescreen kam)
+MEMTEST_FILE = BASE / "memtest.json"
+
+
+def _memtest_planen() -> dict:
+    r = _need(admin_call("memtest", {}))
+    if r.get("ok", True):
+        _save(MEMTEST_FILE, {"t": time.time(), "boot": _boot_time(), "fertig": False})
+    return r
+
+
+def _memtest_offen() -> float:
+    """Zeitpunkt eines geplanten, noch nicht ausgewerteten Speichertests, sobald seither neu gestartet wurde (sonst 0)."""
+    j = _load(MEMTEST_FILE) or {}
+    if j.get("fertig") or not j.get("t"):
+        return 0.0
+    if _boot_time() > float(j.get("boot") or j["t"]) + 30 and time.time() - float(j["t"]) < 14 * 86400:
+        return float(j["t"])
+    return 0.0
+
+
+def _memtest_fertig(msg: str) -> None:
+    j = _load(MEMTEST_FILE) or {}
+    if j:
+        _save(MEMTEST_FILE, {**j, "fertig": True, "ergebnis": msg[:400]})
+
+
+def memtest_text(memres: list, bsods: list, seit: float) -> str:
+    """Ergebnis des Speichertests + Bluescreens seit dem Planen in Worten (reine Funktion, testbar)."""
+    neu = [m for m in memres or [] if m and (not seit or (_date(m.get("t")) or _dt.datetime.max).timestamp() >= seit - 60)]
+    teile = []
+    if neu:
+        i = int(neu[0].get("id") or 0)
+        teile.append("Keine Speicherfehler gefunden." if i in (1101, 1201) else
+                     "FEHLER im Arbeitsspeicher gefunden: ein RAM-Riegel ist wahrscheinlich defekt (oder XMP zu hoch)." if i in (1102, 1202) else
+                     str(neu[0].get("m") or "Ergebnis unklar."))
+    else:
+        teile.append("Windows hat kein Ergebnis gespeichert.")
+    bs = [b for b in bsods or [] if b and (not seit or (_date(b.get("t")) or _dt.datetime.min).timestamp() >= seit)]
+    if bs:
+        c = _stop_code((_lst(bs[0].get("a")) or [""])[0]) or _stop_code(bs[0].get("m")) or int(bs[0].get("bc") or 0)
+        n = _STOP.get(c, ("", "", ""))
+        teile.append(f"Danach gab es einen Bluescreen (Stop-Code {c:#x} {n[0]}{' – ' + n[1] if n[1] else ''})." if c else "Danach gab es einen Bluescreen.")
+        if not neu:
+            teile.append("Das spricht für RAM oder XMP. Details im Punkt „Bluescreens und Speichertest“.")
+    return " ".join(teile)
+
+
+def memtest_auswerten(seit: float) -> str:
+    if not IS_WIN:
+        return "Nach dem Neustart erledigt."
+    ps = ("$o=@{};$s=[datetime]'" + _dt.datetime.fromtimestamp(max(0.0, seit - 120)).strftime("%Y-%m-%dT%H:%M:%S") + "';"
+          "$o.mr=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-MemoryDiagnostics-Results'} -MaxEvents 4 -EA 0 | %{@{id=$_.Id;t=$_.TimeCreated.ToString('yyyy-MM-ddTHH:mm:ss');m=(\"$($_.Message)\" -split \"`n\")[0].Trim()}});"
+          "$o.bs=@(Get-WinEvent -FilterHashtable @{LogName='System';Id=1001;StartTime=$s} -MaxEvents 5 -EA 0 | ?{$_.ProviderName -match 'WER-SystemErrorReporting|BugCheck'} | %{@{t=$_.TimeCreated.ToString('yyyy-MM-ddTHH:mm:ss');m=\"$($_.Message)\";a=@($_.Properties | select -First 2 | %{\"$($_.Value)\"})}});"
+          "$o.kp=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-Kernel-Power';Id=41;StartTime=$s} -MaxEvents 5 -EA 0 | ?{$_.Properties[0].Value -ne 0} | %{@{t=$_.TimeCreated.ToString('yyyy-MM-ddTHH:mm:ss');bc=$_.Properties[0].Value}});"
+          "$o | ConvertTo-Json -Depth 4")
+    j = _psj(ps, 90) or {}
+    return memtest_text(_lst(j.get("mr")), _lst(j.get("bs")) + _lst(j.get("kp")), seit)
+
+
+def _resume_faellig() -> bool:
+    if _RESUME_LOCK.locked():
+        return False
+    p = plan_get()
+    if p and not p.get("fertig") and any(s["status"] == "laeuft" and s.get("neustart") and s.get("boot") and _boot_time() > float(s["boot"]) + 30 for s in p["schritte"]):
+        return True
+    return bool(_memtest_offen())
+
+
+def _safe(fn):
+    try:
+        return fn()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[diag] {exc}", flush=True)
+        return None
+
+
 def scan(tief: bool = False) -> dict:
     t0 = time.time()
     _prog("Starte Prüfung…", 3)
@@ -4585,9 +4812,15 @@ def stop_job(jid: str) -> dict:
 
 
 # ---- Plan: mehrere Reparaturen nacheinander, übersteht Neustarts
+PLAN_BAK = BASE / "plan-kopie.json"   # Zweitkopie: überlebt auch einen Absturz mitten im Schreiben
+
+
 def plan_get() -> dict | None:
-    p = _load(PLAN_FILE)
-    return p if p and p.get("schritte") else None
+    for f in (PLAN_FILE, PLAN_BAK):
+        p = _load(f)
+        if p and p.get("schritte"):
+            return p
+    return None
 
 
 def plan_set(schritte: list[dict]) -> dict:
@@ -4603,14 +4836,16 @@ def plan_set(schritte: list[dict]) -> dict:
     out.sort(key=lambda s: s["neustart"])
     plan = {"id": uuid.uuid4().hex[:8], "t": time.time(), "schritte": out, "wartet": ""}
     _save(PLAN_FILE, plan)
+    _save(PLAN_BAK, plan)
     return plan
 
 
 def plan_stop() -> None:
-    try:
-        PLAN_FILE.unlink()
-    except OSError:
-        pass
+    for f in (PLAN_FILE, PLAN_BAK):
+        try:
+            f.unlink()
+        except OSError:
+            pass
 
 
 PLAN_EVENT = None  # optional: Funktion(plan) bei jeder Änderung
@@ -4618,6 +4853,7 @@ PLAN_EVENT = None  # optional: Funktion(plan) bei jeder Änderung
 
 def _plan_save(plan: dict) -> None:
     _save(PLAN_FILE, plan)
+    _save(PLAN_BAK, plan)
     if PLAN_EVENT:
         try:
             PLAN_EVENT(plan)
@@ -4685,10 +4921,8 @@ def plan_run(opts: dict | None = None, auto: bool = False) -> dict:
 
 def _after_boot_result(s: dict) -> str:
     base = s["punkt"].split(":")[0] + "." + s["fix"].split(":")[0].split("-")[0]
-    if IS_WIN and base == "ram.memtest":
-        j = _psj("Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-MemoryDiagnostics-Results'} -MaxEvents 1 | "
-                 "%{@{id=$_.Id;m=(\"$($_.Message)\" -split \"`n\")[0]}} | ConvertTo-Json", 60) or {}
-        return "Keine Speicherfehler gefunden." if str(j.get("id")) == "1201" else (j.get("m") or "Ergebnis noch nicht im Protokoll.")
+    if base.endswith(".memtest"):
+        return memtest_auswerten(float(s.get("t") or 0))
     if IS_WIN and base == "dirty.fix":
         j = _psj("Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Wininit'} -MaxEvents 1 | %{@{m=\"$($_.Message)\"}} | ConvertTo-Json", 60) or {}
         m = str(j.get("m") or "")
@@ -4700,16 +4934,54 @@ def _after_boot_result(s: dict) -> str:
     return "Nach dem Neustart erledigt."
 
 
+_RESUME_LOCK = threading.Lock()
+RESUME_LOG = BASE / "fortsetzen.log"
+
+
+def _resume_log(text: str) -> None:
+    try:
+        BASE.mkdir(parents=True, exist_ok=True)
+        with open(RESUME_LOG, "a", encoding="utf-8") as f:
+            f.write(f"{_dt.datetime.now():%d.%m. %H:%M:%S} {text}\n")
+    except OSError:
+        pass
+
+
 def resume_after_boot() -> dict | None:
-    """Beim Start von Jarvis aufrufen: einen über den Neustart gelaufenen Schritt abschließen und den Plan fortsetzen."""
+    """Beim Start von Jarvis aufrufen (mehrfach erlaubt, z. B. nach 25 s, 90 s, 5 min und beim Öffnen des Fensters):
+    einen über den Neustart gelaufenen Schritt abschließen und den Plan fortsetzen. Auch nach einem Bluescreen."""
+    if not _RESUME_LOCK.acquire(blocking=False):
+        return None
+    try:
+        return _resume_after_boot()
+    except Exception as exc:  # noqa: BLE001
+        _resume_log(f"Fehler: {exc}")
+        raise
+    finally:
+        _RESUME_LOCK.release()
+
+
+def _resume_after_boot() -> dict | None:
     plan = plan_get()
     if not plan or plan.get("fertig"):
+        mt = _memtest_offen()   # Speichertest ohne Plan (z. B. Plan-Datei durch Bluescreen verloren)
+        if mt:
+            msg = memtest_auswerten(mt)
+            _memtest_fertig(msg)
+            _resume_log("Speichertest ausgewertet (ohne Plan): " + msg)
+            return {"plan": plan, "meldung": "Speichertest: " + msg}
         return None
     changed = False
     for s in plan["schritte"]:
         if s["status"] == "laeuft" and s.get("neustart") and s.get("boot") and _boot_time() > float(s["boot"]) + 30:
+            try:
+                s["ergebnis"] = _after_boot_result(s)
+            except Exception as exc:  # noqa: BLE001 - ein Fehler beim Auswerten darf das Fortsetzen nie verhindern
+                s["ergebnis"] = f"Neustart erledigt (Auswertung ging nicht: {str(exc)[:120]})"
             s["status"] = "fertig"
-            s["ergebnis"] = _after_boot_result(s)
+            if s["fix"].split(":")[0].split("-")[0] == "memtest":
+                _memtest_fertig(s["ergebnis"])
+            _resume_log(f"Schritt „{s.get('name')}“ nach Neustart abgeschlossen: {s['ergebnis']}")
             changed = True
         elif s["status"] == "laeuft" and not s.get("neustart"):
             s["status"], s["ergebnis"] = "offen", "Wurde unterbrochen, läuft erneut"  # z. B. Jarvis wurde beendet
@@ -4767,6 +5039,9 @@ def handle(a: dict) -> dict:
             except Exception:  # noqa: BLE001
                 pass
         r["auftraege"] = running()
+        if _resume_faellig():
+            threading.Thread(target=lambda: _safe(resume_after_boot), daemon=True).start()
+            r["fortsetzen"] = True
         return r
     if akt == "laufend":
         return {"auftraege": running()}
