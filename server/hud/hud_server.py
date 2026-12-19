@@ -66486,7 +66486,7 @@ def _spot_udev(log) -> None:
 
 
 def _spot_win_drivers(job: dict, log, p0: float, p1: float) -> None:
-    """Windows x64: UsbDk (wie beim R1), Fastboot-/MediaTek-Treiber (Administrator) und libusb-1.0.dll für firebreak."""
+    """Windows x64: Fastboot-/MediaTek-Treiber (Administrator) und libusb-1.0.dll für firebreak (kein UsbDk)."""
     if os.name != "nt":
         return
     lib = _spot_dir() / "libusb"
