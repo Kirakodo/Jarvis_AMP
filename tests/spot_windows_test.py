@@ -68,7 +68,7 @@ except Exception as e:  # noqa: BLE001
 check(bool(h._r1_tool("adb")) and bool(h._r1_tool("fastboot")), "adb.exe und fastboot.exe von Google da")
 code, out = h._r1_run([h._r1_tool("fastboot") or "fastboot", "--version"], 30)
 check(code == 0, f"fastboot startet ({out.splitlines()[0] if out else code})")
-check(h._r1_usbdk(), "USB-Treiber UsbDk installiert")
+check(not h._r1_usbdk(), "Echo Spot installiert den USB-Treiber UsbDk nicht (braucht ihn nicht, nur nach Zustimmung beim R1)")
 dll = Path(os.environ["JARVIS_SPOT_DIR"]) / "libusb" / "VS2022" / "MS64" / "dll" / "libusb-1.0.dll"
 check(dll.is_file(), "libusb-1.0.dll entpackt")
 check((Path(os.environ["JARVIS_SPOT_DIR"]) / "treiber.ok").is_file(), "Fastboot-/MediaTek-Treiber-Schritt fertig (treiber.ok)")

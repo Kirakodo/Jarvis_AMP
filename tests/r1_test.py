@@ -487,6 +487,32 @@ check("enumeration" in m.lower() or "UsbDk" in m, f"Dauerschleife „USB enumera
 check(sum("enumeration" in x for x in _jl) == 1 and not any("\x1b" in x for x in _jl), "Fehlerzeile nur einmal im Protokoll, ohne Farbcodes")
 
 
+# ------------------------------------------------------------------ UsbDk: nur mit Zustimmung, stört er USB-Geräte -> sofort wieder weg
+vor = {"USB\\A": {"status": "OK", "name": "Tastatur"}, "USB\\B": {"status": "OK", "name": "ESP32"}, "USB\\C": {"status": "Error", "name": "alt"}}
+check(h._r1_usb_gestoert(vor, {"USB\\A": {"status": "OK"}, "USB\\B": {"status": "OK"}}) == [], "keine Störung erkannt, wenn alles OK bleibt")
+check(h._r1_usb_gestoert(vor, {"USB\\A": {"status": "OK"}, "USB\\B": {"status": "Error"}}) == ["ESP32"], "gestörtes Gerät wird erkannt")
+_save = {k: getattr(h, k) for k in ("_r1_usb_stand", "_r1_run", "_r1_usbdk", "_r1_usbdk_entfernen", "_r1_usbdk_msi")}
+_t_sleep = h.time.sleep
+inst = {"da": False, "weg": 0}
+stand = iter([vor] + [{"USB\\A": {"status": "OK"}, "USB\\B": {"status": "Error"}}] * 10)
+h._r1_usb_stand = lambda: next(stand)
+h._r1_run = lambda cmd, *a, **k: (inst.__setitem__("da", True), (0, ""))[1]
+h._r1_usbdk = lambda: inst["da"]
+h._r1_usbdk_entfernen = lambda job=None, log=None: (inst.__setitem__("weg", inst["weg"] + 1), inst.__setitem__("da", False), {})[2]
+h._r1_usbdk_msi = lambda *a, **k: tmp / "x.msi"
+h.time.sleep = lambda s: None
+try:
+    h._r1_usbdk_installieren({}, lambda m, p=None: None, 0, 1)
+    m = ""
+except RuntimeError as e:
+    m = str(e)
+h.time.sleep = _t_sleep
+for k, v in _save.items():
+    setattr(h, k, v)
+check(inst["weg"] == 1 and not inst["da"] and "gestört" in m and "ESP32" in m, f"UsbDk stört -> sofort entfernt, klare Meldung ({m[:90]})")
+check(h._pc_do("r1_usbdk_entfernen", {}).get("meldung"), "Entfernen-Aktion antwortet (hier: kein Windows)")
+
+
 asyncio.run(server())
 srv.shutdown()
 shutil.rmtree(tmp, ignore_errors=True)
