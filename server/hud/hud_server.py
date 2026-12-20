@@ -48719,6 +48719,487 @@ def _diag_target(name: str, dev: str) -> str:
     raise ValueError(f"„{name}“ finde ich nicht. Prüfen kann ich: " + ", ".join(x["name"] for x in lst) + ".")
 
 
+# ---- Beheben auf jedem Gerät (Sven 20.12.: „Die Diagnose gibt mir keine Fehlerbehebung. Baue sie gründlich aus, dass ich damit alles
+# bis ins kleinste Detail auf jedem Gerät beheben kann.“)
+# 1. Jeder Punkt mit Problem bekommt mindestens eine Aktion: „Schritt-für-Schritt-Lösung von Jarvis“ (KI mit Websuche, kennt Gerät,
+#    Befund und die eigenen Reparaturen). Läuft am Server (Fix-IDs mit „_“), gleich für PC, Server, Pi/Knoten, Handy, Echo, R1, HA.
+# 2. Echo Spot / R1 / Handy: Die App darf wenig (unter Lock-Task gehen nicht einmal Einstellungs-Seiten auf). Steckt dasselbe Gerät per
+#    USB an einem PC mit Jarvis, hängt Jarvis die tiefe USB-Prüfung (Root, Kernel, Display-Treiber) mit an: Punkte „usb:…“, deren
+#    Reparaturen der PC per adb ausführt. Erkannt über die Geräte-ID der App (adb liest sie aus jarvis.xml).
+# 3. Home Assistant ist ein eigenes Diagnose-Gerät „ha“ (Integrationen, nicht erreichbare Geräte, Updates, Reparatur-Hinweise,
+#    Sicherung, Konfiguration, Fehlerprotokoll) mit echten Reparaturen (neu laden, Update mit Sicherung, Neustart …).
+# 4. Alles auch per Sprache (diagnose_* Werkzeuge, „Prüf Home Assistant“, „Behebe Punkt 3“), lange Abläufe als Gedanke wie bisher.
+_DIAG_LOESUNG = {"id": "_loesung", "name": "Schritt-für-Schritt-Lösung von Jarvis", "gefahr": "gering", "manuell": True,
+                 "was": "Jarvis sucht zu genau diesem Befund (Gerät, Werte, Fehlertexte) Ursache und Lösung und zeigt dir nummerierte Schritte. "
+                        "Passt eine der Jarvis-Reparaturen, steht sie als erster Schritt dabei.",
+                 "risiko": "Keins (nur lesen, es wird nichts geändert).", "sicherung": ""}
+
+
+def _diag_hid(s: str) -> str:
+    return _re.sub(r"[^A-Za-z0-9_-]", "", str(s or ""))
+
+
+def _diag_ha_ok() -> bool:
+    try:
+        return _ha_ready(_secrets_load())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+_diag_geraete_v1 = diag_geraete
+
+
+def diag_geraete(dev: str = "") -> list[dict]:  # noqa: F811 - Home Assistant als eigenes Gerät
+    out = _diag_geraete_v1(dev)
+    if not IS_PC and _diag_ha_ok():
+        out.append({"id": "ha", "name": "Home Assistant", "art": "ha", "os": "Integrationen · Geräte · Updates", "online": True})
+    return out
+
+
+_diag_target_v1 = _diag_target
+
+
+def _diag_target(name: str, dev: str) -> str:  # noqa: F811
+    n = _pc_norm(name or "")
+    if _re.search(r"\b(home ?assistant|ha|hass)\b", n):
+        if not _diag_ha_ok():
+            raise ValueError("Home Assistant ist in Jarvis nicht eingerichtet (Einstellungen › Alle Geräte › Home Assistant).")
+        return "ha"
+    if _re.search(r"\b(uhr|watch)\b", n):   # Die Uhr hängt am Handy: ihr Zustand ist ein Punkt der Handy-Diagnose
+        return _diag_target_v1("handy", dev)
+    return _diag_target_v1(name, dev)
+
+
+def _diag_zaehlen(r: dict) -> dict:
+    pts = r.get("punkte") or []
+    c = {k: sum(1 for p in pts if p.get("status") == k) for k in ("fehler", "warn", "info", "ok")}
+    r["zaehler"] = c
+    r["punktzahl"] = max(5, 100 - c["fehler"] * 8 - c["warn"] * 3 - c["info"])
+    return r
+
+
+async def _diag_twin(geraet: str, holen: bool = True) -> str:
+    """USB-Zwilling (pi:adb-<serial>) einer App-Prüfung (pi:and-<device>): dasselbe Gerät, per USB an einem PC mit Jarvis."""
+    if not str(geraet).startswith("pi:and-"):
+        return ""
+    want = geraet[7:]
+    now = time.time()
+    online = [h for h, v in list(_diag_hosts.items()) if h.startswith("adb-") and now - v.get("seen", 0) < 60]
+    for h in online:
+        if _diag_hid((_diag_cache.get("pi:" + h) or {}).get("jdevice")) == want:
+            return "pi:" + h
+    if holen:
+        for h in online:
+            if ("pi:" + h) in _diag_cache:
+                continue
+            try:
+                r = await _diag_call_v2("pi:" + h, {"aktion": "letzte"}, "?", 90)
+            except (ValueError, RuntimeError):
+                continue
+            if _diag_hid((r or {}).get("jdevice")) == want:
+                return "pi:" + h
+    return ""
+
+
+def _diag_usb_punkt(p: dict) -> dict:
+    q = {**p, "id": "usb:" + str(p.get("id")), "titel": f"{p.get('titel')} · USB-Tiefenprüfung"}
+    q["fixes"] = [{**f, "name": "🔌 " + str(f.get("name") or "")} for f in p.get("fixes") or []]
+    return q
+
+
+async def _diag_anreichern(geraet: str, r: dict, dev: str = "?") -> dict:
+    if not isinstance(r, dict) or not r.get("punkte"):
+        return r
+    pts = [p for p in r["punkte"] if not str(p.get("id", "")).startswith("usb:") and p.get("id") != "usbtief"]
+    if str(geraet).startswith("pi:and-"):
+        tw = await _diag_twin(geraet)
+        tr = _diag_cache.get(tw) if tw else None
+        if tr:
+            pts += [_diag_usb_punkt(p) for p in tr.get("punkte") or [] if p.get("status") != "ok" or p.get("fixes")]
+            r["usb"] = {"geraet": tw, "titel": tr.get("titel"), "zeit": tr.get("zeit")}
+        elif str(r.get("geraet_art") or "") in ("spot", "r1"):
+            pts.append({"id": "usbtief", "bereich": "system", "titel": "Tiefe Reparatur über USB", "status": "info",
+                        "wert": "Gerät steckt gerade an keinem PC mit Jarvis",
+                        "text": "Die App darf auf diesem Gerät nur wenig ändern. Display-Treiber, Bildwiederholrate (60-Hz-Kernel gegen das Flackern), "
+                                "Root-Einstellungen, System-Update und Protokolle repariert Jarvis über USB vom PC aus. Dann erscheinen hier "
+                                "zusätzliche Punkte mit 🔌, die du genauso mit einem Klick oder per Sprache behebst.",
+                        "details": [], "rat": "", "fixes": [
+                            {"id": "_usb_suchen", "name": "USB-Verbindung jetzt suchen", "gefahr": "gering", "was": "Prüft, ob das Gerät per USB an einem PC mit Jarvis steckt, und holt die tiefe Prüfung dazu.",
+                             "risiko": "Keins (nur lesen).", "sicherung": ""},
+                            {"id": "_usb_selbst", "selbst": True, "name": "Gerät per USB an den PC stecken", "bild": "strom", "schritte": [
+                                "Micro-USB-Kabel (Daten, nicht nur Laden) hinten in das Gerät stecken, das andere Ende in den PC, auf dem Jarvis läuft.",
+                                "Am PC muss das Jarvis-Fenster offen sein. Jarvis erkennt das Gerät nach etwa 10 Sekunden.",
+                                "Hier „USB-Verbindung jetzt suchen“ antippen oder „Prüf den Echo“ sagen."], "ort": "Buchse hinten unter der Abdeckung"}]})
+    for p in pts:
+        if p.get("status") in ("warn", "fehler") or (p.get("status") == "info" and not p.get("fixes")):
+            fx = p.setdefault("fixes", [])
+            if not any(f.get("id") == "_loesung" for f in fx):
+                fx.append(dict(_DIAG_LOESUNG))
+    r["punkte"] = pts
+    return _diag_zaehlen(r)
+
+
+def _diag_point(geraet: str, pid: str) -> tuple[dict, dict]:
+    d = _diag_cache.get(geraet) or {}
+    return next((p for p in d.get("punkte") or [] if p.get("id") == pid), {}), d
+
+
+async def _diag_loesung(geraet: str, pid: str, dev: str = "?") -> dict:
+    p, d = _diag_point(geraet, pid)
+    if not p:
+        return {"fehler": "Den Punkt finde ich nicht mehr. Bitte neu prüfen."}
+    eigene = [f["name"] for f in p.get("fixes") or [] if not str(f.get("id", "")).startswith("_") and not f.get("selbst")]
+    befund = (f"Gerät: {d.get('titel') or geraet} ({d.get('os', '')}). Prüfpunkt: {p.get('titel')}. Wert: {p.get('wert', '')}. "
+              f"Befund: {p.get('text', '')} Details: {'; '.join(p.get('details') or [])[:900]}")
+    r = await web_search(f"Wie behebe ich dieses Geräteproblem? {befund}",
+                         "Antworte auf Deutsch, einfache Wörter. Zeile 1: Ursache in einem Satz. Danach höchstens 7 nummerierte, konkrete Schritte "
+                         "(Ort/Menü genau benennen, einfachste zuerst). "
+                         + (f"Jarvis kann selbst: {', '.join(eigene)}. Passt davon etwas, ist Schritt 1 „In Jarvis: <Name> antippen“. " if eigene else "")
+                         + "Riskante Schritte mit „Achtung:“ kennzeichnen. Keine inoffiziellen BIOS-Versionen. Kein Markdown.")
+    if not r or not r.get("text"):
+        steps = [f"In Jarvis: „{n}“ antippen." for n in eigene[:3]] + ([p["rat"]] if p.get("rat") else [])
+        if not steps:
+            return {"fehler": "Gerade ist keine KI mit Websuche erreichbar. Sag es später nochmal oder frag mich im Chat."}
+        return {"ok": True, "meldung": f"{p.get('titel')}: {p.get('text') or p.get('wert') or ''}".strip(), "details": steps}
+    lines = [x.strip() for x in str(r["text"]).splitlines() if x.strip()]
+    head = next((x for x in lines if not _re.match(r"^\d+[.)]", x)), lines[0] if lines else "")
+    steps = [_re.sub(r"^\d+[.)]\s*", "", x) for x in lines if _re.match(r"^\d+[.)]", x)]
+    if not steps:
+        steps = [x for x in lines if x != head]
+    return {"ok": True, "meldung": head, "details": steps[:9], "quellen": (r.get("sources") or [])[:6]}
+
+
+async def _diag_server_fix(geraet: str, pid: str, fid: str, dev: str = "?") -> dict:
+    if fid == "_loesung":
+        return await _diag_loesung(geraet, pid, dev)
+    if fid == "_usb_suchen":
+        tw = await _diag_twin(geraet)
+        if not tw:
+            return {"ok": False, "meldung": "Das Gerät steckt an keinem PC mit Jarvis (oder Jarvis ist dort nicht offen). Kabel prüfen: es muss ein Datenkabel sein."}
+        r = await _diag_anreichern(geraet, dict(_diag_cache.get(geraet) or {}), dev)
+        if r.get("punkte"):
+            _diag_cache[geraet] = r
+        return {"ok": True, "meldung": "Gefunden: die USB-Tiefenprüfung ist jetzt dabei (Punkte mit 🔌). Bitte die Diagnose neu laden.", "neu_laden": True}
+    return {"fehler": "Diese Reparatur kenne ich nicht."}
+
+
+# ---- Home Assistant als Diagnose-Gerät
+_HA_BAD = {"setup_error": "Einrichtung fehlgeschlagen", "setup_retry": "versucht es immer wieder", "not_loaded": "nicht geladen",
+           "failed_unload": "hängt beim Entladen", "migration_error": "Umstellung fehlgeschlagen"}
+
+
+def _hp(pid, bereich, titel, status, wert="", text="", details=None, fixes=None, rat=""):
+    return {"id": pid, "bereich": bereich, "titel": titel, "status": status, "wert": wert, "text": text,
+            "details": [str(x) for x in (details or []) if x][:40], "fixes": fixes or [], "rat": rat}
+
+
+def _hf(fid, name, gefahr, was, risiko, sicherung="", **kw):
+    return {"id": fid, "name": name, "gefahr": gefahr, "was": was, "risiko": risiko, "sicherung": sicherung, **kw}
+
+
+async def _ha_safe(coro, default=None):
+    try:
+        return await coro
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def ha_diag_punkte(cfg: dict, check: dict | None, entries: list, states: list, reg: list, issues: list, log: str, backup: dict | None,
+                   ha_url: str = "") -> list[dict]:
+    """Prüfpunkte für Home Assistant aus den Rohdaten (reine Funktion, testbar)."""
+    pts = []
+    base = (ha_url or "").rstrip("/")
+    restart = _hf("restart", "Home Assistant neu starten", "mittel", "Startet Home Assistant neu (dauert 1–3 Minuten).",
+                  "Automationen und Geräte sind währenddessen nicht erreichbar. Ist die Konfiguration fehlerhaft, startet HA im abgesicherten Modus.",
+                  "Vorher prüft Jarvis die Konfiguration.", neustart=False)
+    # Kern
+    ver, st = str(cfg.get("version") or "?"), str(cfg.get("state") or "")
+    ok_cfg = (check or {}).get("result") != "invalid"
+    pts.append(_hp("ha_core", "system", "Home Assistant", "fehler" if not ok_cfg or cfg.get("safe_mode") or cfg.get("recovery_mode") else "warn" if st and st != "RUNNING" else "ok",
+                   f"Version {ver} · {st or 'läuft'}" + (" · abgesicherter Modus" if cfg.get("safe_mode") or cfg.get("recovery_mode") else ""),
+                   "" if ok_cfg else "Die Konfiguration hat Fehler: beim nächsten Neustart startet HA nicht richtig.",
+                   [f"Konfigurationsfehler: {(check or {}).get('errors')}"] if not ok_cfg else [f"Ort: {cfg.get('location_name', '')}", f"Zeitzone: {cfg.get('time_zone', '')}"],
+                   [_hf("check", "Konfiguration prüfen", "gering", "Lässt HA die Konfiguration prüfen und zeigt Fehler mit Datei/Zeile.", "Keins (nur lesen)."), restart]))
+    # Integrationen
+    bad = [e for e in entries if e.get("state") in _HA_BAD and not e.get("disabled_by")]
+    pts.append(_hp("ha_int", "software", "Integrationen", "fehler" if any(e.get("state") == "setup_error" for e in bad) else "warn" if bad else "ok",
+                   f"{len(entries)} eingerichtet" + (f" · {len(bad)} mit Problem" if bad else ""),
+                   "Diese Integrationen laufen nicht. Oft hilft Neuladen (z. B. nach WLAN-Ausfall des Geräts), sonst Zugangsdaten/Gerät prüfen." if bad else "",
+                   [f"{e.get('title') or e.get('domain')} ({e.get('domain')}): {_HA_BAD.get(e.get('state'), e.get('state'))}"
+                    + (f" – {e.get('reason')}" if e.get("reason") else "") for e in bad],
+                   [_hf(f"reload:{e.get('entry_id')}", f"„{e.get('title') or e.get('domain')}“ neu laden", "gering",
+                        f"Lädt die Integration {e.get('domain')} neu, ohne HA neu zu starten.", "Ihre Geräte sind ein paar Sekunden nicht erreichbar.")
+                    for e in bad[:8]] + ([_hf("url:integrations", "Integrationen in HA öffnen", "gering", "Öffnet die Integrationen-Seite in HA.", "Keins.", url=f"{base}/config/integrations")] if bad and base else [])))
+    # Nicht erreichbare Geräte/Entitäten
+    regmap = {x.get("entity_id"): x for x in reg if isinstance(x, dict)}
+    una = [s for s in states if s.get("state") in ("unavailable",) and not (regmap.get(s.get("entity_id")) or {}).get("disabled_by")]
+    by_entry: dict = {}
+    for s in una:
+        ce = (regmap.get(s.get("entity_id")) or {}).get("config_entry_id")
+        if ce:
+            by_entry.setdefault(ce, []).append(s.get("entity_id"))
+    names = {e.get("entry_id"): e.get("title") or e.get("domain") for e in entries}
+    top = sorted(by_entry.items(), key=lambda kv: -len(kv[1]))[:6]
+    pts.append(_hp("ha_unav", "hardware", "Nicht erreichbare Geräte", "warn" if len(una) > 0 else "ok",
+                   f"{len(una)} von {len(states)} Entitäten nicht erreichbar" if una else f"Alle {len(states)} Entitäten erreichbar",
+                   "Nicht erreichbar heißt meist: Gerät ohne Strom/WLAN, Batterie leer oder die Integration hängt. Neuladen der Integration holt viele zurück." if una else "",
+                   [f"{names.get(ce, ce)}: {len(ids)} ({', '.join(ids[:4])}{' …' if len(ids) > 4 else ''})" for ce, ids in top]
+                   + [f"ohne Integration: {s.get('entity_id')}" for s in una if not (regmap.get(s.get('entity_id')) or {}).get('config_entry_id')][:6],
+                   [_hf(f"reload:{ce}", f"„{names.get(ce, ce)}“ neu laden ({len(ids)} Geräte)", "gering",
+                        "Lädt die Integration neu, damit sie ihre Geräte neu verbindet.", "Ihre Geräte sind ein paar Sekunden nicht erreichbar.") for ce, ids in top]
+                   + ([_hf("unav_all", "Alle betroffenen Integrationen neu laden", "gering", "Lädt jede Integration mit nicht erreichbaren Geräten nacheinander neu.",
+                           "Die betroffenen Geräte sind kurz nicht erreichbar.")] if len(top) > 1 else [])))
+    # Updates
+    ups = [s for s in states if str(s.get("entity_id", "")).startswith("update.") and s.get("state") == "on"]
+    def _ugef(s):
+        e = s.get("entity_id", "")
+        return "hoch" if e in ("update.home_assistant_core_update", "update.home_assistant_operating_system_update") or "operating_system" in e else "mittel"
+    pts.append(_hp("ha_upd", "software", "Updates", "warn" if ups else "ok", f"{len(ups)} Update(s) verfügbar" if ups else "Alles aktuell",
+                   "Updates schließen Fehler und Lücken. Jarvis spielt sie einzeln ein und legt vorher eine Sicherung an, wo HA das kann." if ups else "",
+                   [f"{(s.get('attributes') or {}).get('title') or s.get('entity_id')}: {(s.get('attributes') or {}).get('installed_version')} → "
+                    f"{(s.get('attributes') or {}).get('latest_version')}" for s in ups],
+                   [_hf(f"upd:{s.get('entity_id')}", f"„{(s.get('attributes') or {}).get('title') or s.get('entity_id')}“ auf {(s.get('attributes') or {}).get('latest_version')}",
+                        _ugef(s), "Installiert das Update in HA" + (" mit Sicherung vorher." if int((s.get('attributes') or {}).get('supported_features') or 0) & 8 else "."),
+                        "Neue Versionen können Einstellungen ändern oder Automationen brechen. Kern/Betriebssystem starten HA neu.",
+                        "HA-Sicherung vor dem Update" if int((s.get('attributes') or {}).get('supported_features') or 0) & 8 else "Vorher „Jetzt sichern“ (Punkt Sicherung).")
+                    for s in ups[:8]]))
+    # Reparatur-Hinweise
+    act = [i for i in issues if not i.get("ignored") and not i.get("dismissed_version")]
+    pts.append(_hp("ha_rep", "system", "Reparatur-Hinweise", "fehler" if any(i.get("severity") in ("error", "critical") for i in act) else "warn" if act else "ok",
+                   f"{len(act)} offen" if act else "Keine", "HA meldet diese Probleme selbst." if act else "",
+                   [f"{i.get('domain')}: {i.get('translation_key') or i.get('issue_id')} ({i.get('severity')})" for i in act],
+                   [_hf(f"ign:{i.get('domain')}|{i.get('issue_id')}", f"Hinweis {i.get('domain')} ausblenden", "gering",
+                        "Blendet den Hinweis in HA aus (er kommt wieder, wenn das Problem neu auftritt).", "Das Problem selbst bleibt.") for i in act[:6]]
+                   + ([_hf("url:repairs", "Reparaturen in HA öffnen", "gering", "Öffnet Einstellungen › Reparaturen in HA (dort mit „Beheben“ den Assistenten starten).", "Keins.",
+                           url=f"{base}/config/repairs")] if act and base else [])))
+    # Sicherung
+    if backup is not None:
+        last = backup.get("last") or 0
+        age = (time.time() - last) / 86400 if last else 999
+        pts.append(_hp("ha_backup", "system", "Sicherung", "fehler" if age > 30 else "warn" if age > 7 else "ok",
+                       ("letzte vor %d Tagen" % age if last else "keine gefunden"), "Ohne frische Sicherung ist ein Update oder Defekt riskant." if age > 7 else "", [],
+                       [_hf("backup", "Jetzt sichern", "gering", "Legt in HA eine vollständige Sicherung an.", "Braucht Speicherplatz, HA ist kurz langsamer.")]))
+    # Fehlerprotokoll
+    if log:
+        errs = [ln for ln in log.splitlines() if " ERROR " in ln or " CRITICAL " in ln]
+        cnt: dict = {}
+        for ln in errs:
+            m = _re.search(r"\[([\w.]+)\]", ln)
+            k = m.group(1) if m else "?"
+            cnt[k] = cnt.get(k, 0) + 1
+        topl = sorted(cnt.items(), key=lambda kv: -kv[1])[:8]
+        pts.append(_hp("ha_log", "software", "Fehlerprotokoll", "warn" if len(errs) > 20 else "info" if errs else "ok", f"{len(errs)} Fehler seit dem Start",
+                       "Die häufigsten Quellen stehen unten. „Schritt-für-Schritt-Lösung“ sucht die Ursache." if errs else "",
+                       [f"{k}: {v}×" for k, v in topl] + [errs[-1][:200]] if errs else [],
+                       ([_hf("url:logs", "Protokoll in HA öffnen", "gering", "Öffnet Einstellungen › System › Protokolle.", "Keins.", url=f"{base}/config/logs")] if base else [])))
+    return pts
+
+
+async def ha_diag_scan() -> dict:
+    t0 = time.time()
+    s = _secrets_load()
+    cfg = await _ha_safe(ha_req("GET", "config"), {}) or {}
+    if not cfg:
+        return {"fehler": "Home Assistant antwortet nicht (Adresse/Token prüfen: Einstellungen › Alle Geräte › Home Assistant)."}
+    check = await _ha_safe(ha_req("POST", "config/core/check_config", {}, timeout=60), None)
+    entries = await _ha_safe(ha_ws({"type": "config_entries/get"}), []) or []
+    states = await _ha_safe(ha_req("GET", "states", timeout=30), []) or []
+    reg = await _ha_safe(ha_ws({"type": "config/entity_registry/list"}, timeout=40), []) or []
+    issues = ((await _ha_safe(ha_ws({"type": "repairs/list_issues"}), {})) or {}).get("issues") or []
+    log = ""
+    try:
+        async with httpx.AsyncClient(timeout=20) as c:
+            base = s["ha_url"].rstrip("/")
+            base = base[:-4] if base.endswith("/api") else base
+            rr = await c.get(f"{base}/api/error_log", headers={"Authorization": f"Bearer {s['ha_token']}"})
+            if rr.status_code == 200:
+                log = rr.text[-200_000:]
+    except Exception:  # noqa: BLE001
+        pass
+    backup = None
+    bi = await _ha_safe(ha_ws({"type": "backup/info"}), None)
+    if isinstance(bi, dict):
+        ts = [b.get("date") for b in bi.get("backups") or [] if b.get("date")]
+        last = 0.0
+        for x in ts:
+            try:
+                last = max(last, _dt.datetime.fromisoformat(str(x).replace("Z", "+00:00")).timestamp())
+            except ValueError:
+                pass
+        backup = {"last": last}
+    base = s.get("ha_url", "").rstrip("/")
+    pts = ha_diag_punkte(cfg, check, entries, states, reg, issues, log, backup, base[:-4] if base.endswith("/api") else base)
+    r = {"titel": f"Home Assistant {cfg.get('version', '')}", "os": f"{cfg.get('location_name', '')} · {len(states)} Entitäten", "admin": True,
+         "plattform": "ha", "punkte": pts, "zeit": time.time(), "dauer": round(time.time() - t0)}
+    return _diag_zaehlen(r)
+
+
+async def ha_diag_fix(pid: str, fid: str) -> dict:
+    if fid == "check":
+        r = await ha_req("POST", "config/core/check_config", {}, timeout=90) or {}
+        return {"ok": r.get("result") == "valid", "meldung": "Konfiguration ist in Ordnung." if r.get("result") == "valid" else f"Fehler: {r.get('errors')}"}
+    if fid == "restart":
+        r = await ha_req("POST", "config/core/check_config", {}, timeout=90) or {}
+        if r.get("result") == "invalid":
+            return {"ok": False, "meldung": f"Nicht neu gestartet: die Konfiguration hat Fehler ({r.get('errors')}). Erst beheben."}
+        await _ha_safe(ha_req("POST", "services/homeassistant/restart", {}, timeout=20))
+        return {"ok": True, "meldung": "Home Assistant startet neu (1–3 Minuten)."}
+    if fid.startswith("reload:") or fid == "unav_all":
+        ids = [fid[7:]] if fid.startswith("reload:") else [x["id"][7:] for x in next((p for p in (_diag_cache.get("ha") or {}).get("punkte") or [] if p["id"] == "ha_unav"), {}).get("fixes", []) if x["id"].startswith("reload:")]
+        done, bad = 0, []
+        for eid in ids:
+            if not _re.fullmatch(r"[A-Za-z0-9_]{6,64}", eid):
+                continue
+            try:
+                await ha_req("POST", f"config/config_entries/entry/{eid}/reload", {}, timeout=60)
+                done += 1
+            except Exception as exc:  # noqa: BLE001
+                bad.append(f"{eid}: {str(exc)[:80]}")
+        return {"ok": not bad, "meldung": f"{done} Integration(en) neu geladen." + (" Ging nicht: " + "; ".join(bad) if bad else "")}
+    if fid.startswith("upd:"):
+        eid = fid[4:]
+        if not _re.fullmatch(r"update\.[a-z0-9_]{1,120}", eid):
+            return {"fehler": "Unbekanntes Update"}
+        stv = await _ha_safe(ha_req("GET", f"states/{eid}"), {}) or {}
+        body = {"entity_id": eid}
+        if int((stv.get("attributes") or {}).get("supported_features") or 0) & 8:
+            body["backup"] = True
+        title = (stv.get("attributes") or {}).get("title") or eid
+
+        async def run():
+            try:
+                await ha_req("POST", "services/update/install", body, timeout=1800)
+            except httpx.TimeoutException:
+                pass
+            new = await _ha_safe(ha_diag_scan(), {})
+            if new.get("punkte"):
+                _diag_cache["ha"] = await _diag_anreichern("ha", new)
+            return f"Home Assistant: {title} ist aktualisiert" + (" (mit Sicherung vorher)." if body.get("backup") else ".")
+        _bg_spawn(f"Gerätediagnose: HA-Update {title}", run)
+        return {"ok": True, "meldung": f"Das Update für {title} läuft" + (" (mit Sicherung vorher)" if body.get("backup") else "")
+                + ". Es läuft als Gedanke weiter, auch wenn du das Fenster schließt. Ich sage Bescheid, wenn es fertig ist."}
+    if fid.startswith("ign:"):
+        dom, _, iid = fid[4:].partition("|")
+        await ha_ws({"type": "repairs/ignore_issue", "domain": dom, "issue_id": iid, "ignore": True})
+        return {"ok": True, "meldung": "Hinweis ausgeblendet."}
+    if fid == "backup":
+        try:
+            await ha_ws({"type": "backup/generate_with_automatic_settings"}, timeout=60)
+        except Exception:  # noqa: BLE001 - ältere HA-Versionen
+            await ha_req("POST", "services/backup/create", {}, timeout=600)
+        return {"ok": True, "meldung": "Sicherung läuft in Home Assistant."}
+    if fid.startswith("url:"):
+        p, _ = _diag_point("ha", pid)
+        f = next((x for x in p.get("fixes") or [] if x.get("id") == fid), {})
+        return {"ok": True, "url": f.get("url", ""), "meldung": "Geöffnet."}
+    return {"fehler": "Diese Reparatur kenne ich bei Home Assistant nicht."}
+
+
+async def _diag_ha(args: dict) -> dict:
+    akt = str(args.get("aktion") or "letzte")
+    if akt == "letzte":
+        return _diag_cache.get("ha") or await ha_diag_scan()
+    if akt == "scan":
+        return await ha_diag_scan()
+    if akt == "beheben":
+        r = await ha_diag_fix(str(args.get("punkt") or ""), str(args.get("fix") or ""))
+        if r.get("ok") and not str(args.get("fix")).startswith(("url:", "check")):
+            new = await _ha_safe(ha_diag_scan(), {})
+            if new.get("punkte"):
+                _diag_cache["ha"] = new
+                r["punkt"] = next((p for p in new["punkte"] if p["id"] == args.get("punkt")), None)
+        return r
+    if akt == "plan":
+        done = []
+        for st in (args.get("schritte") or [])[:20]:
+            fx = str((st or {}).get("fix") or "")
+            try:
+                r = await ha_diag_fix(str(st.get("punkt") or ""), fx)
+            except Exception as exc:  # noqa: BLE001
+                r = {"fehler": str(exc)[:200]}
+            done.append({"punkt": st.get("punkt"), "fix": fx, "name": fx, "status": "fertig" if r.get("ok") else "fehler",
+                         "ergebnis": r.get("meldung") or r.get("fehler", "")})
+        res = await ha_diag_scan()
+        res["plan"] = {"fertig": True, "schritte": done}
+        res["meldung"] = f"{sum(1 for x in done if x['status'] == 'fertig')} von {len(done)} Reparaturen erledigt."
+        return res
+    if akt in ("sicherungen",):
+        return {"sicherungen": []}
+    if akt in ("admin", "laufend"):
+        return {"admin": True, "helfer": False, "auftraege": []}
+    return {"fehler": f"Diese Aktion gibt es bei Home Assistant nicht: {akt}"}
+
+
+_diag_call_v2 = diag_call
+
+
+async def diag_call(geraet: str, args: dict, dev: str = "?", timeout: float = 240) -> dict:  # noqa: F811 - Beheben auf jedem Gerät
+    geraet = geraet or "server"
+    akt = str(args.get("aktion") or "")
+    pid, fid = str(args.get("punkt") or ""), str(args.get("fix") or "")
+    if geraet == "ha":
+        try:
+            r = await _diag_ha(args)
+        except Exception as exc:  # noqa: BLE001
+            r = {"fehler": f"Home Assistant: {str(exc)[:250]}"}
+        if isinstance(r, dict) and r.get("punkte"):
+            r = await _diag_anreichern("ha", r, dev)
+            _diag_cache["ha"] = r
+        return r
+    if akt == "beheben" and fid.startswith("_"):
+        return await _diag_server_fix(geraet, pid, fid, dev)
+    if akt == "beheben" and pid.startswith("usb:"):
+        tw = await _diag_twin(geraet)
+        if not tw:
+            return {"fehler": "Das Gerät steckt gerade an keinem PC mit Jarvis. USB-Kabel einstecken, Jarvis am PC offen lassen, dann nochmal."}
+        r = await _diag_call_v2(tw, {**args, "punkt": pid[4:]}, dev, timeout)
+        if isinstance(r, dict) and isinstance(r.get("punkt"), dict):
+            r["punkt"] = _diag_usb_punkt(r["punkt"])
+            p, d = _diag_point(geraet, pid)
+            if p and d:
+                d["punkte"] = [r["punkt"] if x is p else x for x in d["punkte"]]
+                await _diag_anreichern(geraet, d, dev)
+        return r
+    if akt == "plan":
+        steps = [s for s in (args.get("schritte") or []) if isinstance(s, dict)]
+        usb = [s for s in steps if str(s.get("punkt", "")).startswith("usb:")]
+        srv = [s for s in steps if str(s.get("fix", "")).startswith("_")]
+        rest = [s for s in steps if s not in usb and s not in srv]
+        if usb:
+            tw = await _diag_twin(geraet)
+            ru = await _diag_call_v2(tw, {**args, "schritte": [{**s, "punkt": s["punkt"][4:]} for s in usb], "warten": 600}, dev, timeout) if tw else \
+                {"plan": {"schritte": [{"punkt": s["punkt"], "fix": s.get("fix"), "status": "fehler", "ergebnis": "Gerät steckt nicht per USB am PC."} for s in usb]}}
+            r = await diag_call(geraet, {**args, "schritte": rest}, dev, timeout) if rest else {"ok": True}
+            pl = (r.get("plan") or {}) if isinstance(r, dict) else {}
+            sch = list(pl.get("schritte") or []) + [{**x, "punkt": "usb:" + str(x.get("punkt"))} for x in ((ru or {}).get("plan") or {}).get("schritte") or []]
+            r = {**(r if isinstance(r, dict) else {}), "plan": {**pl, "schritte": sch, "fertig": pl.get("fertig", True) if rest else True}}
+            ok = sum(1 for x in sch if x.get("status") == "fertig")
+            r["meldung"] = f"{ok} von {len(sch)} Reparaturen erledigt (davon {len(usb)} über USB)."
+            return r
+        args = {**args, "schritte": rest}
+    r = await _diag_call_v2(geraet, args, dev, timeout)
+    if isinstance(r, dict) and r.get("punkte") and not r.get("laeuft"):
+        r = await _diag_anreichern(geraet, r, dev)
+        _diag_cache[geraet] = r
+    return r
+
+
+@app.post("/j/diag/anreichern")
+async def diag_anreichern_ep(request: Request):
+    """Die Diagnose im Fenster der App (Echo, R1, Handy) läuft direkt in der App. Das Fenster schickt das Ergebnis hierher:
+    der Server hängt die USB-Tiefenprüfung desselben Geräts und die Lösungs-Aktionen an (wie bei /j/diag)."""
+    try:
+        a = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    g, r = "pi:and-" + _diag_hid(a.get("host") or ""), a.get("result")
+    if len(g) < 9 or not isinstance(r, dict) or not r.get("punkte"):
+        return JSONResponse({"fehler": "Ergebnis fehlt"}, status_code=400)
+    r = await _diag_anreichern(g, r, _device_id(request))
+    _diag_cache[g] = r
+    return JSONResponse({**r, "geraet_server": g})
+
+
 _DIAG_ORD = {"fehler": 0, "warn": 1, "info": 2, "ok": 3}
 
 
@@ -48760,8 +49241,10 @@ def _diag_summary(d: dict, name: str) -> str:
 
 
 @_tool("diagnose", "Tiefe Gerätediagnose (Hardware, SMART, RAM, Temperaturen, Akku, Treiber, BIOS/Firmware, Updates, Autostart, Speicher, "
-                   "Datenmüll, Fehlerprotokolle, Dienste) für ein Gerät: PC, Server, Raspberry Pi. Ohne Fenster: liefert eine Zusammenfassung mit Punkt-Nummern.",
-       {"geraet": ("text", False, "z. B. 'PC', 'Server', 'Pi', leer = dieses Gerät"), "tief": ("text", False, "ja für Tiefenscan"),
+                   "Datenmüll, Fehlerprotokolle, Dienste) für ein Gerät: PC, Server, Raspberry Pi/Knoten, Handy, Echo Spot, R1, Uhr (über das Handy), "
+                   "Home Assistant (Integrationen, nicht erreichbare Geräte, Updates, Reparatur-Hinweise). Jeder Punkt mit Problem hat Reparaturen. "
+                   "Ohne Fenster: liefert eine Zusammenfassung mit Punkt-Nummern.",
+       {"geraet": ("text", False, "z. B. 'PC', 'Server', 'Pi', 'Echo', 'Handy', 'Home Assistant', leer = dieses Gerät"), "tief": ("text", False, "ja für Tiefenscan"),
         "neu": ("text", False, "ja = neu prüfen statt letzter Diagnose")}, "lesen", group=_DIAGG)
 async def _t_diagnose(a, ctx):
     g = _diag_target(a.get("geraet") or "", ctx.get("dev", "?"))
@@ -48799,7 +49282,10 @@ def _diag_pick(g: str, punkt: str, rep: str) -> tuple[dict, dict]:
         f = fx[int(mm.group(0)) - 1] if mm and 1 <= int(mm.group(0)) <= len(fx) else next((x for x in fx if rn in _pc_norm(x["name"])), None)
     if not f:
         order = {"gering": 0, "mittel": 1, "hoch": 2}
-        f = sorted(fx, key=lambda x: order.get(x.get("gefahr"), 1))[0]
+        # Echte Reparaturen vor „Schritt-für-Schritt-Lösung“, Handgriffe („Du musst selbst“) kann Jarvis nicht ausführen
+        f = sorted([x for x in fx if not x.get("selbst")] or fx, key=lambda x: (str(x.get("id", "")).startswith("_"), order.get(x.get("gefahr"), 1)))[0]
+    if f.get("selbst"):
+        raise ValueError(f"Das musst du selbst machen: {f['name']}. " + " ".join(f"{i + 1}. {x}" for i, x in enumerate(f.get("schritte") or [])))
     return p, f
 
 
@@ -48832,7 +49318,7 @@ async def _t_diagnose_beheben(a, ctx):
         return {"meldung": f"„{f['name']}“ läuft im Hintergrund. Ich sage Bescheid, wenn es fertig ist."}
     if r.get("suche"):
         return {"meldung": "Öffne die Diagnose, dort zeige ich die inoffiziellen Versionen mit Quellen und Warnungen.", "_client": {"diag": {"geraet": g, "punkt": p["id"]}}}
-    return {"meldung": (r.get("meldung") or "Erledigt.") + (" " + "; ".join(r.get("details") or [])[:400] if r.get("details") else "")}
+    return {"meldung": (r.get("meldung") or "Erledigt.") + (" " + " ".join(f"{i + 1}. {x}" for i, x in enumerate(r.get("details") or []))[:1500] if r.get("details") else "")}
 
 
 @_tool("diagnose_sicher", "Alle sicheren Punkte der Gerätediagnose nacheinander beheben (nur geringes Risiko, ohne Neustart, nichts endgültig Gelöschtes), "

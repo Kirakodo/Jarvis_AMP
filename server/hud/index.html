@@ -28017,7 +28017,7 @@ const DIAG = (() => {
   const BER = [["alle", "Alle"], ["hardware", "Hardware"], ["firmware", "BIOS & Firmware"], ["software", "Software"], ["system", "System"], ["sicherung", "Sicherungen"]];
   const ST = { fehler: ["Fehler", "bad"], warn: ["Achtung", "mid"], info: ["Hinweis", "info"], ok: ["In Ordnung", "ok"] };
   const GEF = { gering: ["Geringes Risiko", "ok"], mittel: ["Mittleres Risiko", "mid"], hoch: ["Hohes Risiko", "bad"] };
-  const ART = { pc: ["PC", "i-pc"], server: ["Server", "i-net"], android: ["Handy", "i-phone"], pi: ["Raspberry Pi", "i-plug"], linux: ["Linux", "i-screen"] };
+  const ART = { pc: ["PC", "i-pc"], server: ["Server", "i-net"], android: ["Handy", "i-phone"], pi: ["Raspberry Pi", "i-plug"], linux: ["Linux", "i-screen"], ha: ["Home Assistant", "i-home"] };
   const app = n => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= n); } catch { return false; } };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   /* Eine Aktion auf dem gewählten Gerät: dieser PC direkt (/local/diag), dieses Handy über die App, sonst über den Server. */
@@ -28025,7 +28025,27 @@ const DIAG = (() => {
     if (S.demo) return S.demo(args, dev);
     try {
       if (dev === "lokal") { const r = await (await jpost("/local/diag", args)).json(); follow(r); return r; }
-      if (dev === "app") return JSON.parse(JarvisApp.diag(JSON.stringify(args)) || "{}");
+      if (dev === "app") {
+        /* Echo/R1/Handy: Lösungs-Aktionen („_…“) und die USB-Tiefenprüfung („usb:…“) führt der Server aus (PC per adb),
+           den Rest die App. Ergebnisse der App reichert der Server an (USB-Punkte desselben Geräts, Lösung zu jedem Problem). */
+        const host = (S.d && S.d.host_id) || "";
+        const steps = args.aktion === "plan" ? (args.schritte || []) : [];
+        const srv = s => String(s.punkt || "").startsWith("usb:") || String(s.fix || "").startsWith("_");
+        if (host && args.aktion === "beheben" && srv(args)) return await (await jpost("/j/diag", { geraet: "pi:and-" + host, ...args })).json();
+        let r;
+        if (host && steps.some(srv)) {
+          const mine = steps.filter(s => !srv(s)), theirs = steps.filter(srv);
+          const a = mine.length ? JSON.parse(JarvisApp.diag(JSON.stringify({ ...args, schritte: mine })) || "{}") : { plan: { schritte: [], fertig: true } };
+          const b = await (await jpost("/j/diag", { geraet: "pi:and-" + host, ...args, schritte: theirs })).json().catch(() => ({}));
+          const sch = [...((a.plan || {}).schritte || []), ...((b.plan || {}).schritte || [])];
+          const ok = sch.filter(x => x.status === "fertig").length;
+          r = { ...a, plan: { ...(a.plan || {}), schritte: sch, fertig: true }, meldung: `${ok} von ${sch.length} Schritten erledigt.` + (a.meldung && /Android zeigt/.test(a.meldung) ? " " + a.meldung.replace(/^[^.]*\.\s*/, "") : "") };
+        } else r = JSON.parse(JarvisApp.diag(JSON.stringify(args)) || "{}");
+        if (r && r.punkte && r.host_id) {
+          try { const e = await (await jpost("/j/diag/anreichern", { host: r.host_id, result: r })).json(); if (e && e.punkte) r = { ...r, ...e }; } catch {}
+        }
+        return r;
+      }
       return await (await jpost("/j/diag", { geraet: dev, ...args })).json();
     } catch (e) { return { fehler: "Nicht erreichbar: " + e.message }; }
   }
@@ -28304,7 +28324,8 @@ const DIAG = (() => {
     if (j.url && dev !== "lokal") { try { window.open(j.url, "_blank", "noopener"); } catch {} }
     if (j.plan !== undefined) S.plan = j.plan;
     if (j.punkt) { const k = pts().findIndex(x => x.id === pid); if (k >= 0) S.d.punkte[k] = j.punkt; }
-    S.extra[pid] = { text: j.meldung || "Erledigt.", details: j.details };
+    S.extra[pid] = { text: j.meldung || "Erledigt.", details: j.details, quellen: j.quellen };
+    if (j.neu_laden) { await load(false); S.extra[pid] = { text: j.meldung }; }
     if (dev === "app") S.recheck = true;
     toast(j.neustart ? (j.meldung || "Das Gerät startet neu. Jarvis macht danach weiter.") : (j.meldung || "Erledigt"), j.neustart ? "info" : "ok");
     S.ask = null; render(); pollPlan(); return true;
