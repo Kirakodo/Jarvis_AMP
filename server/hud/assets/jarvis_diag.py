@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 9
+VERSION = 10
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -3907,7 +3907,10 @@ def adb_punkte(d: dict) -> list[dict]:
                     "Versucht 60 Hz: erst über Android (Anzeigemodus), dann mit Root über den Display-Treiber. Danach misst Jarvis neu und sagt ehrlich, ob es geklappt hat.",
                     "Kann das Bild kurz schwarz machen. Verträgt das Display 60 Hz nicht, bleibt es schwarz bis zum Neustart (dann ist alles wie vorher).",
                     "Neustart des Geräts."))
-    if pr.get("ro.product.device") == "rook" and low and len(rates) == 1:
+    spot50 = pr.get("ro.product.device") == "rook" and (not rates or (low and len(rates) == 1))   # Rate nicht lesbar: trotzdem anbieten
+    if spot50 and not low:
+        why.append("Die Bildwiederholrate ließ sich nicht lesen. Der Echo Spot (INX-Panel) läuft ab Werk mit 50 Hz, das flackert sichtbar.")
+    if spot50:
         fx.append(F("kernel60", "Kernel mit 60 Hz einspielen (inoffiziell)", "hoch",
                     "Amazon stellt dein Panel (INX) im Treiber fest auf 50 Hz. Jarvis spielt denselben Kernel wie dein Spot-System ein, "
                     "nur mit 60 Hz (Release spot-kernel). Vorher wird der alte Kernel auf diesem PC gesichert, danach startet der Spot neu und Jarvis misst.",
@@ -3951,7 +3954,7 @@ def adb_punkte(d: dict) -> list[dict]:
     hw = ("Hilft nichts davon (und flackerte es schon vor Jarvis, z. B. im Amazon-Fastboot-Bild), ist es die Display-Beleuchtung bzw. die "
           "Spannungsversorgung im Gerät selbst. Das ist ein bekannter Hardware-Fehler beim Echo Spot und geht nur mit einem Ersatz-Display "
           "oder einem zweiten Spot als Teilespender.")
-    pts.append(P("display", "hardware", "Bildschirm / Flackern", "fehler" if kd else "warn" if why else "ok",
+    pts.append(P("display", "hardware", "Bildschirm / Flackern", "fehler" if kd or spot50 else "warn" if why else "ok",
                  f"{d.get('res') or '?'} · {brpc} % Helligkeit" + (" (automatisch)" if bm == "1" else "") + (f" · {len(kd)} Treiber-Fehler" if kd else ""),
                  " ".join(why) or "Keine typische Flacker-Ursache gefunden. Flackert es trotzdem: „Alles gegen Flackern auf einmal“ probieren. " + hw,
                  [f"Kernel: {x}" for x in kd[-6:]] + [f"Android: {x}" for x in ld[-4:]]
@@ -4030,7 +4033,7 @@ def adb_scan(serial: str) -> dict:
     pr = d.get("prop") or {}
     c = {k: sum(1 for p in pts if p["status"] == k) for k in ("fehler", "warn", "info", "ok")}
     r = {"titel": f"{pr.get('ro.product.model') or serial} (USB)", "os": f"Android {pr.get('ro.build.version.release', '?')} · über USB", "admin": False,
-         "plattform": "android-usb", "punkte": pts, "zeit": time.time(), "punktzahl": max(5, 100 - c["fehler"] * 8 - c["warn"] * 3 - c["info"]), "zaehler": c,
+         "plattform": "android-usb", "punkte": pts, "zeit": time.time(), "version": VERSION, "punktzahl": max(5, 100 - c["fehler"] * 8 - c["warn"] * 3 - c["info"]), "zaehler": c,
          "jdevice": d.get("jdevice") or "", "modell": pr.get("ro.product.model") or "", "geraet_art": pr.get("ro.product.device") or ""}
     _save(BASE / f"adb-{re.sub(r'[^A-Za-z0-9]', '_', serial)}.json", r)
     return r
@@ -4360,7 +4363,10 @@ def adb_handle(serial: str, a: dict) -> dict:
     akt = str(a.get("aktion") or "letzte")
     f = BASE / f"adb-{re.sub(r'[^A-Za-z0-9]', '_', serial)}.json"
     if akt == "letzte":
-        return _load(f) or adb_scan(serial)
+        # Sven 20.12.: „Diagnose gibt mir keine Fehlerbehebung“: das Fenster zeigte die alte Prüfung von vor dem Update, ohne die
+        # neuen Behebungen (z. B. Kernel mit 60 Hz). Ältere Prüfung -> neu prüfen (wie am PC, PR #354).
+        alt = _load(f)
+        return alt if alt and int(alt.get("version") or 0) >= VERSION else adb_scan(serial)
     if akt == "scan":
         return adb_scan(serial)
     if akt == "beheben":
