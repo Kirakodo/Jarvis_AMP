@@ -66,6 +66,7 @@ TESTS: list[dict] = [
     dict(name="HUD-Wächter (Absturz/Kill/Hängen melden + neu starten, App-Zugang bleibt)", on="linux",
          cmd=[["bash", "tests/hud_waechter_test.sh"]], s=40),
     dict(name="Visi: Gesicht statt Kreis (eingebaut, Einstellungen, Gefühle an alle Geräte, Sprache, Echo Spot)", cmd=[["py", "tests/visi_test.py"]], s=35),
+    dict(name="Jarvis-Kreis-Stil je Gerät (Auge, Glut-Kugel, Gyroskop, Designer, Sprache)", cmd=[["py", "tests/kern_test.py"]], s=30),
     dict(name="Minecraft-Netzwerk auf AMP (Proxy, Hub, Spiele-Server, Vorlagen, Sprache, Attrappe)", cmd=[["py", "tests/mc_netzwerk_test.py"]], s=45),
     dict(name="Standort simulieren (Orte, Routen, Tempo, Geräte, Sprache)", cmd=[["py", "tests/standort_sim_test.py"]], s=33),
     dict(name="Discord-Automatik (Willkommen, Protokoll, Moderation, Geplant, Level, Hinweise, devsven-Abgleich, Sprache)", cmd=[["py", "tests/discord_auto_test.py"]], s=31),

@@ -1601,6 +1601,18 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   @keyframes thPulse { 50% { transform: scale(.6); opacity: .5; } }
   .composer .clip-btn { background: none; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); width: 38px; display: inline-flex; align-items: center; justify-content: center; }
   .composer .clip-btn:hover { color: var(--accent); border-color: var(--accent); }
+  /* 3D-Kreis-Stile (KERN3D): Canvas etwas größer als der Kreis (Ton-Balken außen), alte Ringe aus, Schrift bleibt */
+  .core .core-k3d { position: absolute; left: -12%; top: -12%; width: 124%; height: 124%; display: none; touch-action: none; cursor: grab; }
+  body.k3d .core .core-k3d { display: block; }
+  body.k3d .core > svg { filter: none; pointer-events: none; position: relative; }
+  body.k3d .core > svg > :not(defs):not(.label):not(.sublabel) { display: none; }
+  body.k3d .core > .core-fx, body.k3d .core > .core-3d { display: none; }
+  body.k3d.k3d-auge .core > svg .label { opacity: .55; }
+  body.k3d .core > svg .sublabel { opacity: .8; }
+  body.visi-kern .core > .core-k3d { opacity: 0; pointer-events: none; }
+  .ds-k3d-pv-box { display: flex; align-items: center; gap: 14px; margin: 6px 0 4px; }
+  .ds-k3d-pv-box canvas { width: 150px; height: 150px; flex: none; }
+  .ds-k3d-pv-box .hint { margin: 0; }
   .core .core-3d { position: absolute; left: 50%; top: 50%; width: 47%; height: 47%; transform: translate(-50%, -50%); pointer-events: none; }
   body.core3d .core .glow-core { opacity: .28; }
   #wt-false { position: relative; z-index: 3; }
@@ -2173,6 +2185,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       <div id="ds-status"></div>
       <div class="row"><label for="ds-st-pulse">Kreis pulsiert bei Fehler und ohne Verbindung</label><input type="checkbox" class="switch" id="ds-st-pulse"></div>
       <div class="row"><label for="ds-st-tint">Ganzes HUD in Statusfarbe färben</label><input type="checkbox" class="switch" id="ds-st-tint"></div>
+      <h3>Jarvis-Kreis: Stil</h3>
+      <p class="hint">Wie der Kreis aussieht, je Gerät. Die 3D-Stile reagieren auf deine Stimme und Jarvis' Antwort, lassen sich drehen und antippen. Geht auch per Sprache, z. B. „Jarvis, stell den Kreis auf Glut-Kugel“ oder „… auf dem Handy auf Jarvis-Auge“.</p>
+      <div class="row"><label for="ds-k3d-ger">Gerät</label><select id="ds-k3d-ger" data-noset></select></div>
+      <div class="row"><label for="ds-k3d-stil">Kreis-Stil</label><select id="ds-k3d-stil" data-noset></select></div>
+      <div class="row"><label for="ds-k3d-glut">Glut-Kugel in Glutfarben (orange)</label><input type="checkbox" class="switch" id="ds-k3d-glut" data-noset></div>
+      <div class="ds-k3d-pv-box"><canvas id="ds-k3d-pv" aria-hidden="true"></canvas><p class="hint"><b id="ds-k3d-st">Bereit</b><br><span id="ds-k3d-pvh" hidden>Klassisch: die Ringe wie bisher.<br></span><span id="ds-k3d-info"></span></p></div>
       <h3>Darstellung</h3>
       <div class="row"><label>Größe</label><input type="range" id="ds-zoom" min="80" max="130" step="5"><span class="ds-val" id="ds-zoom-v"></span></div>
       <div class="row"><label>Kacheln deckend</label><input type="range" id="ds-alpha" min="35" max="100" step="5"><span class="ds-val" id="ds-alpha-v"></span></div>
@@ -10367,6 +10385,7 @@ const CORE_FX = (() => {
   function setMicAnalyser(an) { micAn = an; micBuf = an ? new Uint8Array(an.fftSize) : null; }
   function frame() {
     if (!ensure() || cv.offsetParent === null || document.body.classList.contains("visi-kern")) return;
+    if (document.body.classList.contains("k3d")) { if (cv.width) { cv.width = 0; parts.length = 0; } return; }  // 3D-Kreis zeichnet selbst
     const dpr = Math.min(2, devicePixelRatio || 1), S = cv.clientWidth; if (!S) return;
     if (cv.width !== Math.round(S * dpr)) { cv.width = cv.height = Math.round(S * dpr); }
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, S, S);
@@ -10393,7 +10412,7 @@ const CORE_FX = (() => {
       g.fillStyle = `rgba(${col},${Math.min(.9, p.r / R - .2)})`; g.beginPath(); g.arc(c + Math.cos(p.a) * p.r, c + Math.sin(p.a) * p.r, p.z, 0, 7); g.fill();
     }
   }
-  return { frame, refreshColor, setMicAnalyser };
+  return { frame, refreshColor, setMicAnalyser, mic: () => micAn };
 })();
 (function fxLoop() { try { CORE_FX.frame(); } catch {} requestAnimationFrame(fxLoop); })();
 
@@ -12357,6 +12376,7 @@ void main(){ vec2 d=gl_PointCoord-0.5; float r=dot(d,d); if(r>0.25) discard; gl_
   function mode() { return settings.core3d || "auto"; }
   function want() {
     if (failed) return false; if (document.body.classList.contains("visi-kern")) return false;  // Visi statt Kreis: 3D-Kern ruht
+    if (document.body.classList.contains("k3d")) return false;  // 3D-Kreis-Stil (Auge, Glut-Kugel, Gyroskop) zeichnet selbst
     const m = mode(); if (m === "aus") return false; if (m === "an") return true;
     return !isMobileDev() && (navigator.hardwareConcurrency || 4) >= 4 && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
@@ -14793,6 +14813,291 @@ $("#ds-st-pulse").onchange = e => setLook("stPulse", e.target.checked);
 $("#ds-st-tint").onchange = e => setLook("stTint", e.target.checked);
 syncLookUI(); STATUS.apply();
 
+/* ================= Jarvis-Kreis in 3D: Jarvis-Auge, Glut-Kugel, HUD-Gyroskop =================
+   Sven (20.12.): aus den Entwürfen Auge, Glut-Kugel und HUD-Gyroskop einbauen, im Designer je Gerät als Standard wählbar.
+   Server kv "kern" = {std, geraete: {id: stil}, glut}; Ereignis "kern" an alle Geräte; per Sprache Werkzeug kreis_stil.
+   Zeichnung: Canvas 2D mit eigener 3D-Projektion, additiv + Weichzeichner-Leuchten. Reagiert auf echten Ton
+   (Sprachausgabe beim Sprechen, Mikrofon beim Zuhören). Ziehen dreht, Zeiger schiebt Teilchen weg, Tippen = Schockwelle. */
+const KERN3D = (() => {
+  const STILE = { klassisch: "Klassisch (Ringe wie bisher)", auge: "Jarvis-Auge", glut: "Glut-Kugel", gyro: "HUD-Gyroskop" };
+  const GLUT = { idle: "#ff9b30", wake: "#ffad45", listening: "#ffd27a", thinking: "#ff7a2e", speaking: "#ffc04d", error: "#ff5a3c" };
+  const SPEED = { idle: .25, wake: .32, listening: .35, thinking: 1.5, speaking: .45, quiet: .07, error: .5, limited: .15, offline: .05 };
+  let cfg = { std: "klassisch", geraete: {}, glut: true };
+  try { const s = JSON.parse(localStorage.getItem("jarvis.kern") || "null"); if (s && typeof s === "object") cfg = { ...cfg, ...s }; } catch {}
+  const hex = h => { const n = parseInt(String(h || "#5fd4f0").slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+  const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
+  const colOf = (k, stil) => hex(stil === "glut" && cfg.glut !== false && GLUT[k] ? GLUT[k] : STATUS.color(k));
+
+  /* ---- Mathe ---- */
+  function rng(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  const norm = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = r => { const z = 2 * r() - 1, p = 6.283 * r(), q = Math.sqrt(1 - z * z); return [q * Math.cos(p), z, q * Math.sin(p)]; };
+  const tang = (p, r) => norm(cross(p, unit(r)));
+  const gauss = r => (r() + r() + r() - 1.5) / 1.5;
+  function rotAx(v, k, a) { const c = Math.cos(a), s = Math.sin(a), d = k[0] * v[0] + k[1] * v[1] + k[2] * v[2], x = cross(k, v); return [v[0] * c + x[0] * s + k[0] * d * (1 - c), v[1] * c + x[1] * s + k[1] * d * (1 - c), v[2] * c + x[2] * s + k[2] * d * (1 - c)]; }
+
+  /* ---- Formen: Segmente {a, b, w, al, s, g, hot} ---- */
+  function loops(r, n, rad, g, out) {
+    for (let i = 0; i < n; i++) {
+      let p = unit(r).map(x => x * rad * (.7 + .6 * r())), d = tang(p, r), prev = p;
+      for (let j = 0; j < 34; j++) {
+        d = norm(d.map(x => x + gauss(r) * .55)); const np = prev.map((x, k) => x + d[k] * rad * .18);
+        const L = Math.hypot(...np), lim = rad * 1.25, q = L > lim ? np.map(x => x * lim / L) : np;
+        out.push({ a: prev, b: q, w: 1.2, al: .55 + .45 * r(), s: r(), g, hot: 1 }); prev = q;
+      }
+    }
+  }
+  function ring(n, rad, gap, al, w, g, out, dash) {
+    const u = norm(cross(n, [.3, .9, .1])), v = cross(n, u), N = 150;
+    for (let i = 0; i < N; i++) {
+      const f = i / N; if (f > 1 - gap) continue; if (dash && ((i % dash[0]) >= dash[1])) continue;
+      const P = a => u.map((x, k) => (x * Math.cos(a) + v[k] * Math.sin(a)) * rad);
+      out.push({ a: P(f * 6.283), b: P((i + 1) / N * 6.283), w, al, s: f, g });
+    }
+  }
+  function shell(r, N, out, opt = {}) {
+    const r0 = opt.r0 || .78;
+    for (let i = 0; i < N; i++) {
+      const u = unit(r), rad = r0 + (1 - r0) * (1 - r() ** 2), p = u.map(x => x * rad), t = tang(u, r), l = (.012 + .07 * r() ** 3) * (opt.l || 1), band = 1 - Math.abs(u[1]) * .4;
+      out.push({ a: p.map((x, k) => x - t[k] * l), b: p.map((x, k) => x + t[k] * l), w: 1, al: (.18 + .82 * r() ** 1.4) * band, s: r() });
+    }
+  }
+  const BUILD = {
+    glut(q, r) {
+      const seg = []; shell(r, 1900 * q, seg);
+      for (let i = 0; i < 140 * q; i++) { const u = unit(r), a = .55 + .15 * r(); seg.push({ a: u.map(x => x * a), b: u.map(x => x * (a + .12 * r())), w: .8, al: .25, s: r() }); }
+      ring(norm([.35, .75, .55]), .58, .3, .75, 1.8, 1, seg); ring(norm([-.5, .4, .7]), .66, .55, .4, 1, 2, seg); loops(r, 11, .22, 3, seg);
+      return { seg, groups: [null, { ax: norm([.35, .75, .55]), sp: -.7 }, { ax: norm([-.5, .4, .7]), sp: .5 }, { ax: norm([.3, 1, .2]), sp: 2 }], core: .34 };
+    },
+    gyro(q, r) {
+      const seg = [], groups = [null];
+      [[.98, [1, 0], .9, 2.2], [.9, [6, 4], .55, 1], [.82, [2, 1], .7, 3.2], [.72, [14, 10], .6, 1.2], [.6, [1, 0], .5, .8], [.5, [3, 2], .8, 2.4], [.4, [10, 3], .6, 1]].forEach(([rad, dash, al, w], i) => {
+        const n = norm([gauss(r), 1 + r(), gauss(r)]); ring(n, rad, i % 3 ? .18 : 0, al, w, groups.length, seg, dash);
+        groups.push({ ax: i % 2 ? n : norm(cross(n, [1, 0, 0])), sp: (i % 2 ? 1.2 : .45) * (r() < .5 ? -1 : 1) * (1 + i * .12) });
+      });
+      shell(r, 650 * q, seg, { r0: .85, l: .8 }); loops(r, 6, .16, groups.length, seg); groups.push({ ax: [0, 1, 0], sp: 2 });
+      return { seg, groups, core: .3 };
+    },
+    auge(q, r) {
+      const seg = [];
+      for (let i = 0; i < 800 * q; i++) {
+        const a = r() * 6.2832, r0 = .24 + .03 * r(), r1 = .6 + .14 * r(); let prev = null;
+        for (let j = 0; j <= 3; j++) { const rr = r0 + (r1 - r0) * j / 3, aa = a + gauss(r) * .05 * j, p = [Math.cos(aa) * rr, Math.sin(aa) * rr, .32 * (1 - rr * rr)]; if (prev) seg.push({ a: prev, b: p, w: 1, al: (.35 + .65 * r()) * (1 - j * .15), s: r(), hot: j === 0 ? 1 : 0 }); prev = p; }
+      }
+      const ringZ = (rr, al, gap, hot) => { const z = .32 * (1 - rr * rr); for (let i = 0; i < 120; i++) { if (gap && i % 3 === 2) continue; const a = i / 120 * 6.2832, b = (i + 1) / 120 * 6.2832; seg.push({ a: [Math.cos(a) * rr, Math.sin(a) * rr, z], b: [Math.cos(b) * rr, Math.sin(b) * rr, z], w: 1, al, s: r(), hot }); } };
+      ringZ(.41, .8, 1, 1); ringZ(.76, .9, 0, 0); ringZ(.24, .9, 0, 1);
+      shell(r, 700 * q, seg, { r0: .96, l: .5 });
+      return { seg, core: .1, eye: 1 };
+    },
+  };
+
+  /* ---- Ton: Sprachausgabe (out.analyser) beim Sprechen, Mikrofon beim Zuhören, sonst sanfte Ersatz-Stimme ---- */
+  const AU = { bands: new Float32Array(16), wave: new Float32Array(128), level: 0, bass: 0, avg: 0, peak: 0, lpT: 0, tc: -1, fd: null, td: null,
+    src(st) {
+      try {
+        if (st === "speaking" && out.analyser && out.playing) return out.analyser;
+        if (st === "listening") return CORE_FX.mic();
+      } catch {}
+      return null;
+    },
+    get(t, st) {
+      if (this.tc === t) return this; this.tc = t;
+      const an = this.src(st);
+      if (an) {
+        const nb = an.frequencyBinCount; if (!this.fd || this.fd.length !== nb) this.fd = new Uint8Array(nb);
+        if (!this.td || this.td.length !== an.fftSize) this.td = new Uint8Array(an.fftSize);
+        an.getByteFrequencyData(this.fd); an.getByteTimeDomainData(this.td);
+        const top = Math.max(18, nb * .43); let lo = 1;
+        for (let i = 0; i < 16; i++) { const hi = Math.max(lo + 1, Math.round(Math.pow(top, (i + 1) / 16))); let s = 0; for (let j = lo; j < hi; j++) s += this.fd[j] || 0; this.bands[i] = Math.min(1, Math.pow(s / Math.max(1, hi - lo) / 255, 1.25) * 1.5); lo = hi; }
+        let q = 0; for (let i = 0; i < this.td.length; i++) { const v = (this.td[i] - 128) / 128; q += v * v; }
+        this.level = Math.min(1, Math.sqrt(q / this.td.length) * 4);
+        const step = this.td.length / 128; for (let i = 0; i < 128; i++) this.wave[i] = (this.td[Math.floor(i * step)] - 128) / 128 * 1.8;
+      } else {
+        const v = Math.max(0, Math.sin(t * 9.1) * .5 + Math.sin(t * 3.7) * .35 + Math.sin(t * 15.3) * .25) * (Math.sin(t * .9) > -.6 ? 1 : .15) * (st === "listening" ? .35 : .8);
+        this.level = v; for (let i = 0; i < 16; i++) this.bands[i] = Math.max(0, v * (.55 + .45 * Math.sin(t * (3 + i * .7) + i)) * (1 - i / 22));
+        for (let i = 0; i < 128; i++) this.wave[i] = Math.sin(i * .45 + t * 19) * Math.sin(i * .11 + t * 3) * v * .8;
+      }
+      this.bass = (this.bands[0] + this.bands[1] + this.bands[2]) / 3; this.avg += (this.level - this.avg) * .05;
+      if (this.level > .22 && this.level > this.avg * 1.45 && t - this.lpT > .2) { this.peak++; this.lpT = t; }
+      return this;
+    } };
+
+  /* ---- Eine Kugel ---- */
+  class Orb {
+    constructor(cv, big) { this.cv = cv; this.g = cv.getContext("2d"); this.big = big; this.off = document.createElement("canvas"); this.og = this.off.getContext("2d"); this.yaw = 0; this.pitch = -.28; this.vy = 0; this.vp = 0; this.ptr = null; this.look = null; this.shocks = []; this.sp = []; this.ga = []; this.stil = ""; }
+    setStil(s) {
+      if (s === this.stil || !BUILD[s]) return; this.stil = s;
+      const q = (this.big ? 1 : .45) * (isMobileDev() || document.body.classList.contains("echo") ? .55 : 1);
+      this.m = BUILD[s](q, rng(7 + Object.keys(BUILD).indexOf(s))); this.ga = []; this.sp = []; this.pitch = -.28; this.yaw = 0;
+    }
+    frame(t, dt, st) {
+      const cv = this.cv, m = this.m, W = cv.clientWidth; if (!W || !m) return;
+      const dpr = Math.min(isMobileDev() ? 1.5 : 2, devicePixelRatio || 1), px = Math.round(W * dpr);
+      if (cv.width !== px) { cv.width = cv.height = px; this.off.width = this.off.height = px; }
+      const g = this.og, C = W / 2, R = W * .36, c = colOf(st, this.stil), hot = mix(c, [255, 255, 255], .55), wh = mix(c, [255, 255, 255], .85);
+      g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, W); g.globalCompositeOperation = "lighter"; g.lineCap = "round";
+      this.vy *= .94; this.vp *= .94;
+      if (m.eye) {
+        let ty = Math.sin(t * .37) * .35, tp = Math.sin(t * .23) * .2; const L = this.ptr || this.look;
+        if (L) { ty = Math.max(-1, Math.min(1, (L[0] - C) / R)) * .7; tp = -Math.max(-1, Math.min(1, (L[1] - C) / R)) * .55; }
+        if (st === "offline") tp = -.55; if (st === "quiet") tp = -.3;
+        const kk = Math.min(1, dt * 7); this.yaw += (ty - this.yaw) * kk; this.pitch += (tp - this.pitch) * kk;
+      } else { this.yaw += ((SPEED[st] || .25) + this.vy) * dt; this.pitch = Math.max(-1.3, Math.min(1.3, this.pitch + this.vp * dt)); }
+      const bt = t % 5.3, bl = m.eye ? (bt < .16 ? Math.abs(1 - bt / .08) * .95 + .05 : 1) * (st === "quiet" ? .35 : st === "offline" ? .5 : 1) : 1;
+      const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+      const au = (st === "speaking" || st === "listening") ? AU.get(t, st) : null, lv = au ? au.level : 0, scat = st === "offline" ? .5 + .5 * Math.sin(t * .8) : 0;
+      const gm = (st === "thinking" ? 3 : st === "quiet" ? .25 : st === "offline" ? .1 : 1) * (1 + lv * 3.5);
+      const gs = (m.groups || []).map((gr, i) => { if (!gr) return null; this.ga[i] = (this.ga[i] || 0) + dt * gr.sp * gm; return { ax: gr.ax, a: this.ga[i] }; });
+      const amul = st === "quiet" ? .42 : 1, breath = 1 + .018 * Math.sin(t * 1.7);
+      const cr = R * m.core * (1 + (au ? au.bass * .9 : 0) + (st === "thinking" ? .08 * Math.sin(t * 28) : 0)) * (st === "offline" ? .6 : 1) * breath;
+      if (m.core) { const gr = g.createRadialGradient(C, C, 0, C, C, cr * 2.2); gr.addColorStop(0, `rgba(${wh},${.75 * amul})`); gr.addColorStop(.18, `rgba(${hot},${.32 * amul})`); gr.addColorStop(.5, `rgba(${c},${.08 * amul})`); gr.addColorStop(1, `rgba(${c},0)`); g.fillStyle = gr; g.beginPath(); g.arc(C, C, cr * 2.2, 0, 6.283); g.fill(); }
+      const B = Array.from({ length: 16 }, () => []), ptr = this.ptr, shocks = this.shocks;
+      const proj = (p, s) => {
+        let k = breath;
+        if (au) { const L = Math.hypot(p[0], p[1], p[2]) || 1, b = Math.min(15, Math.max(0, (Math.asin(p[1] / L) / 3.1416 + .5) * 16 | 0)); k += (st === "listening" ? -.1 : .24) * au.bands[b] * (.55 + .45 * Math.sin(s * 23 + t * 5)); }
+        if (st === "listening") { const L = Math.hypot(p[0], p[1], p[2]) || 1; k += .05 * Math.sin(Math.acos(p[2] / L) * 6 + t * 7); }
+        if (st === "thinking") k += .018 * Math.sin(s * 61 + t * 31); if (st === "error") k += .025 * Math.sin(t * 27 + s * 9); if (scat) k += .45 * scat * (.15 + s * s);
+        const x = p[0] * k, y = p[1] * k, z = p[2] * k; const X = x * cy + z * sy; let Z = -x * sy + z * cy; const Y = y * cp - Z * sp; Z = y * sp + Z * cp; const f = 3.2 / (3.2 - Z);
+        return [C + X * R * f, C + Y * R * f * bl, Z];
+      };
+      const push = e => {
+        let b = 0;
+        if (ptr) { const dx = e[0] - ptr[0], dy = e[1] - ptr[1], d = Math.hypot(dx, dy) || 1, rr = R * .42; if (d < rr) { const f = (1 - d / rr) ** 2; e[0] += dx / d * f * R * .18; e[1] += dy / d * f * R * .18; b += f; } }
+        for (const sh of shocks) { const dx = e[0] - sh.x, dy = e[1] - sh.y, d = Math.hypot(dx, dy) || 1, w = (t - sh.t) * R * 1.6, q = 1 - Math.abs(d - w) / (R * .18); if (q > 0) { const fa = Math.max(0, 1 - (t - sh.t) / 1.4) * q; e[0] += dx / d * fa * R * .12; e[1] += dy / d * fa * R * .12; b += fa; } }
+        return b;
+      };
+      const add = (a, b, al, w, s, hotf) => {
+        const A = proj(a, s), Bp = proj(b, s), dep = ((A[2] + Bp[2]) / 2 + 1.3) / 2.3; const br = Math.max(push(A), push(Bp));
+        let alpha = al * (.18 + .82 * Math.max(0, Math.min(1, dep))) * amul;
+        if (st === "limited" && s < .45) alpha *= .12 + .25 * (Math.sin(t * 9 + s * 40) > .6); if (st === "offline") alpha *= .55 + .45 * (Math.sin(t * 13 + s * 77) > -.2);
+        alpha = Math.min(1, alpha + br * .6); B[Math.min(7, alpha * 8 | 0) + ((hotf || br > .3) ? 8 : 0)].push(A[0], A[1], Bp[0], Bp[1]);
+      };
+      for (const sg of m.seg) { let a = sg.a, b = sg.b; const G = sg.g && gs[sg.g]; if (G) { a = rotAx(a, G.ax, G.a); b = rotAx(b, G.ax, G.a); } add(a, b, sg.al, sg.w, sg.s, sg.hot); }
+      if (au && au.peak !== this.lp) { this.lp = au.peak; const n = this.big ? 34 : 12; for (let i = 0; i < n; i++) this.sp.push({ d: unit(Math.random), v: .6 + 1.4 * Math.random(), t0: t }); }
+      this.sp = this.sp.filter(x => t - x.t0 < .9 && t >= x.t0);
+      for (const x of this.sp) { const a = t - x.t0, r1 = .35 + a * x.v, r0 = Math.max(.3, r1 - .1); add(x.d.map(v => v * r0), x.d.map(v => v * r1), 1 - a / .9, 2, .5, 1); }
+      const lw = this.big ? 1.25 : .9;
+      for (let k = 0; k < 16; k++) { const arr = B[k]; if (!arr.length) continue; g.strokeStyle = `rgba(${k > 7 ? hot : c},${((k % 8) + .5) / 8})`; g.lineWidth = lw * (k > 7 ? 1.25 : 1); g.beginPath(); for (let i = 0; i < arr.length; i += 4) { g.moveTo(arr[i], arr[i + 1]); g.lineTo(arr[i + 2], arr[i + 3]); } g.stroke(); }
+      if (au) {
+        const W2 = au.wave, N = W2.length, rb = R * (st === "listening" ? .93 : 1.1), amp = R * (st === "listening" ? .1 : .17);
+        for (const [al, rot, lwm, cc] of [[.85, 0, 1.4, hot], [.35, 3.1416, 1, c]]) { g.strokeStyle = `rgba(${cc},${al})`; g.lineWidth = lw * lwm; g.beginPath(); for (let i = 0; i <= N; i++) { const j = i % N, a = j / N * 6.283 + rot + t * .3, rr = rb + W2[j] * amp * (1 + lv), x = C + Math.cos(a) * rr, y = C + Math.sin(a) * rr; i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }
+        g.lineWidth = lw * (this.big ? 1.8 : 1.3); g.strokeStyle = `rgba(${c},.6)`; g.beginPath();
+        for (let i = 0; i < 96; i++) { const b = i < 48 ? i / 3 | 0 : (95 - i) / 3 | 0, a = i / 96 * 6.283 - 1.5708, v = au.bands[b]; if (v < .04 || Math.abs(a - 1.5708) < .5) continue; const r0 = R * 1.2, r1 = r0 + v * R * (st === "listening" ? -.14 : .2); g.moveTo(C + Math.cos(a) * r0, C + Math.sin(a) * r0); g.lineTo(C + Math.cos(a) * r1, C + Math.sin(a) * r1); }
+        g.stroke();
+        const fl = R * (.4 + lv * 2.6), fg = g.createLinearGradient(C - fl, 0, C + fl, 0); fg.addColorStop(0, `rgba(${c},0)`); fg.addColorStop(.5, `rgba(${wh},${Math.min(.9, .25 + lv)})`); fg.addColorStop(1, `rgba(${c},0)`); g.fillStyle = fg; g.fillRect(C - fl, C - 1.2 * lw - lv * 2, fl * 2, 2.4 * lw + lv * 4);
+      }
+      g.lineWidth = lw;
+      if (st === "wake") { g.setLineDash([2, 6]); g.strokeStyle = `rgba(${c},${.35 + .3 * Math.sin(t * 2.6)})`; g.beginPath(); g.arc(C, C, R * 1.2, 0, 6.283); g.stroke(); g.setLineDash([]); }
+      if (st === "listening") for (let i = 0; i < 3; i++) { const f = ((t * .7 + i / 3) % 1); g.strokeStyle = `rgba(${c},${.5 * Math.sin(f * 3.14)})`; g.beginPath(); g.arc(C, C, R * (1.35 - f * .95), 0, 6.283); g.stroke(); }
+      if (st === "speaking") for (let i = 0; i < 2; i++) { const f = ((t * .9 + i / 2) % 1); g.strokeStyle = `rgba(${c},${.55 * (1 - f)})`; g.beginPath(); g.arc(C, C, R * (.5 + f * .85), 0, 6.283); g.stroke(); }
+      shocks.forEach(sh => { const f = (t - sh.t) / 1.4; if (f < 1 && f >= 0) { g.strokeStyle = `rgba(${hot},${.5 * (1 - f)})`; g.beginPath(); g.arc(sh.x, sh.y, (t - sh.t) * R * 1.6, 0, 6.283); g.stroke(); } });
+      this.shocks = shocks.filter(sh => t - sh.t < 1.4 && t >= sh.t);
+      // auf die sichtbare Fläche: Leuchten (Weichzeichner) + Störungen bei Fehler/ohne Verbindung
+      const G2 = this.g; G2.setTransform(1, 0, 0, 1, 0, 0); G2.clearRect(0, 0, px, px); G2.globalCompositeOperation = "lighter";
+      const ox = st === "error" && (t % 1.1) < .3 ? Math.sin(t * 70) * 3 * dpr : 0;
+      if (this.bloom !== false) { G2.filter = `blur(${(this.big ? 9 : 5) * dpr}px)`; G2.globalAlpha = .85; G2.drawImage(this.off, ox, 0); G2.filter = "none"; G2.globalAlpha = 1; }
+      if (st === "offline" && (t % 1.7) < .16) { const h = px / 9; for (let i = 0; i < 9; i++) { const o = (Math.sin(i * 12.9 + Math.floor(t * 20)) * .5) * px * .06; G2.drawImage(this.off, 0, i * h, px, h, o, i * h, px, h); } }
+      else G2.drawImage(this.off, ox, 0);
+    }
+    bind() {
+      const cv = this.cv; let drag = null;
+      const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.clientWidth / (r.width || 1), (e.clientY - r.top) * cv.clientWidth / (r.height || 1)]; };
+      cv.addEventListener("pointermove", e => { const p = pos(e); this.ptr = p; if (drag && !this.m?.eye) { this.vy += (p[0] - drag[0]) * .02; this.vp += (p[1] - drag[1]) * .02; drag = p; } });
+      cv.addEventListener("pointerleave", () => { this.ptr = null; drag = null; });
+      cv.addEventListener("pointerdown", e => { drag = pos(e); this.shocks.push({ x: drag[0], y: drag[1], t: CLOCK.t }); });
+      cv.addEventListener("pointerup", () => { drag = null; if (matchMedia("(pointer: coarse)").matches) this.ptr = null; });
+      window.addEventListener("pointermove", e => { if (!this.m?.eye || e.pointerType === "touch") return; const r = cv.getBoundingClientRect(); if (!r.width) return; this.look = [(e.clientX - r.left) * cv.clientWidth / r.width, (e.clientY - r.top) * cv.clientWidth / r.height]; }, { passive: true });
+      return this;
+    }
+  }
+
+  const CLOCK = { t: 0, last: performance.now() };
+  let main = null, pv = null, pvState = 0, pvT = 0, lastDraw = 0, an = false;
+  function stil() { const s = (cfg.geraete || {})[DEVICE_ID] || cfg.std; return STILE[s] ? s : "klassisch"; }
+  function apply() {
+    const s = stil(), on = s !== "klassisch" && !document.body.classList.contains("visi-kern");
+    document.body.classList.toggle("k3d", on); document.body.classList.toggle("k3d-auge", on && s === "auge");
+    an = on;
+    if (on) {
+      const core = $("#core");
+      if (core) {
+        let cv = core.querySelector(".core-k3d");
+        if (!cv) { cv = document.createElement("canvas"); cv.className = "core-k3d"; cv.setAttribute("aria-hidden", "true"); core.insertBefore(cv, core.firstChild); main = new Orb(cv, true).bind(); }
+        else if (!main || main.cv !== cv) main = new Orb(cv, true).bind();
+        main.setStil(s);
+      }
+    }
+  }
+  function store(k) { cfg = { std: "klassisch", geraete: {}, glut: true, ...(k || {}) }; try { localStorage.setItem("jarvis.kern", JSON.stringify(cfg)); } catch {} apply(); syncUI(); }
+  async function load() { try { const r = await (await fetch("/j/kern", { cache: "no-store" })).json(); if (r && r.kern) { store(r.kern); return r; } } catch {} return null; }
+  async function set(geraet, s, extra) {
+    const r = await (await jpost("/j/kern", { geraet: geraet || "", stil: s || "", ...(extra || {}) })).json().catch(() => ({}));
+    if (r && r.kern) store(r.kern); return r;
+  }
+  function loop(now) {
+    requestAnimationFrame(loop);
+    const dt = Math.min(.05, (now - CLOCK.last) / 1000); CLOCK.last = now;
+    if (document.hidden) return;
+    const slow = isMobileDev() || document.body.classList.contains("echo") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    CLOCK.t += dt;
+    if (slow && now - lastDraw < 32) return; lastDraw = now;
+    const d = slow ? Math.max(dt, .032) : dt;
+    try {
+      if (an && main && main.cv.isConnected && main.cv.offsetParent !== null) main.frame(CLOCK.t, d, STATUS.key || STATUS.compute());
+      if (pv && pv.cv.isConnected && pv.cv.offsetParent !== null) {
+        if (now - pvT > 2600) { pvT = now; pvState = (pvState + 1) % PV_ST.length; const l = $("#ds-k3d-st"); if (l) l.textContent = STATUS.DEF[PV_ST[pvState]][0]; }
+        pv.frame(CLOCK.t, d, PV_ST[pvState]);
+      }
+    } catch (e) { console.warn("3D-Kreis:", e); }
+  }
+  const PV_ST = ["idle", "listening", "thinking", "speaking", "wake", "quiet", "error", "limited", "offline"];
+  requestAnimationFrame(loop);
+
+  /* ---- Designer: Gerät wählen, Stil als Standard setzen ---- */
+  let geraete = [];
+  function syncUI() {
+    const gs = $("#ds-k3d-ger"), ss = $("#ds-k3d-stil"); if (!gs || !ss) return;
+    const g = gs.value || "", eigen = g ? (cfg.geraete || {})[g] : "";
+    const want = g ? (eigen || "") : cfg.std;
+    ss.innerHTML = (g ? `<option value="">Wie Standard (${STILE[cfg.std]})</option>` : "") + Object.entries(STILE).map(([k, n]) => `<option value="${k}">${n}</option>`).join("");
+    ss.value = want;
+    const gl = $("#ds-k3d-glut"); if (gl) gl.checked = cfg.glut !== false;
+    const zeig = g ? (eigen || cfg.std) : cfg.std;
+    if (pv) { if (zeig === "klassisch") { pv.cv.hidden = true; } else { pv.cv.hidden = false; pv.setStil(zeig); } }
+    const ph = $("#ds-k3d-pvh"); if (ph) ph.hidden = zeig !== "klassisch";
+    const info = $("#ds-k3d-info");
+    if (info) info.textContent = Object.keys(cfg.geraete || {}).length
+      ? "Eigene Stile: " + Object.entries(cfg.geraete).map(([id, s]) => `${(geraete.find(x => x.id === id) || {}).name || id}: ${STILE[s]}`).join(" · ")
+      : "Alle Geräte nutzen den Standard.";
+  }
+  async function fillDevices() {
+    const gs = $("#ds-k3d-ger"); if (!gs) return;
+    const r = await load(); geraete = (r && r.geraete) || geraete;
+    const keep = gs.dataset.v ?? DEVICE_ID;
+    if (!geraete.some(x => x.id === DEVICE_ID)) geraete.unshift({ id: DEVICE_ID, name: "Dieses Gerät", online: true });
+    gs.innerHTML = `<option value="">Standard für alle Geräte</option>` + geraete.map(x => `<option value="${escapeHtml(x.id)}">${escapeHtml(String(x.name ?? ""))}${x.id === DEVICE_ID ? " (dieses Gerät)" : x.online ? "" : " (offline)"}</option>`).join("");
+    gs.value = geraete.some(x => x.id === keep) || keep === "" ? keep : DEVICE_ID; syncUI();
+  }
+  function initUI() {
+    const gs = $("#ds-k3d-ger"), ss = $("#ds-k3d-stil"), cv = $("#ds-k3d-pv"); if (!gs || !ss) return;
+    if (cv && !pv) { pv = new Orb(cv, false).bind(); }
+    gs.onchange = () => { gs.dataset.v = gs.value; syncUI(); };
+    ss.onchange = async () => {
+      const g = gs.value || "", s = ss.value || "";
+      const r = await set(g, s);
+      if (typeof toast === "function") toast(r && r.ok ? (g ? `${gs.selectedOptions[0]?.textContent || "Gerät"}: ${s ? STILE[s] : "wie Standard"}` : `Standard für alle Geräte: ${STILE[s]}`) : (r && r.fehler) || "Speichern ging nicht");
+    };
+    const gl = $("#ds-k3d-glut"); if (gl) gl.onchange = () => set("", "", { glut: gl.checked });
+    fillDevices();
+  }
+  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev && ev.type === "kern" && ev.data) store(ev.data); }; }
+  { const _sl = syncLookUI; syncLookUI = function () { _sl(); if ($("#ds-k3d-ger") && !$("#ds-k3d-ger").dataset.init) { $("#ds-k3d-ger").dataset.init = "1"; initUI(); } else fillDevices(); }; }
+  new MutationObserver(() => { const on = stil() !== "klassisch" && !document.body.classList.contains("visi-kern"); if (on !== an) apply(); }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  apply(); load();
+  return { STILE, stil, apply, load, set, get cfg() { return cfg; } };
+})();
+
 /* ================= Einstellungen per Sprache =================
    Das HUD beschreibt seine Einstellungen (aus den Einstellungen, dem Designer und der Stimme) und schickt die Liste
    mit jeder Anfrage. Jarvis' Werkzeug "einstellung" sucht die passende aus und schickt {set: [{k, v}]} zurück. */
@@ -14815,7 +15120,7 @@ const VSET = {
     for (const [sel, def] of this.ROOTS) {
       const root = document.querySelector(sel); if (!root) continue;
       for (const el of root.querySelectorAll("input[id], select[id]")) {
-        if (seen.has(el.id) || ["radio", "button", "file", "hidden"].includes(el.type) || el.id === "lab-text" || el.closest(".row[hidden], .conn-in")) continue;   // Zugangsdaten: eigene Werkzeuge, kein Speichern per change
+        if (seen.has(el.id) || ["radio", "button", "file", "hidden"].includes(el.type) || el.id === "lab-text" || el.hasAttribute("data-noset") || el.closest(".row[hidden], .conn-in")) continue;   // Zugangsdaten: eigene Werkzeuge, kein Speichern per change
         seen.add(el.id);
         const sec = this.section(el, def), lab = this.label(el), scope = el.closest(".set-sec[data-scope]"),
           n = (sec && !lab.startsWith(sec) ? sec + ": " : "") + lab + (scope ? (scope.dataset.scope === "all" ? " (alle Geräte)" : " (nur dieses Gerät)") : "");
