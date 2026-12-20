@@ -6992,7 +6992,7 @@ function setCore(state, text) {
   coreState = state || "";
   if (!text) text = wake.on ? (wake.quiet ? "Ruhezeit: Wachwort pausiert" : `Sag „${settings.wakeWord || "Jarvis"} …“`) : "Bereit";
   const core = $("#core");
-  if (core) { core.className = "core " + coreState + (wake.on ? " wake" : ""); }
+  if (core) { const cn = "core " + coreState + (wake.on ? " wake" : ""); if (core.className !== cn) core.className = cn; }
   const sub = $("#core-sub"); if (sub) sub.textContent = ({ thinking: "VERARBEITE", speaking: "SPRICHT", listening: "HÖRT ZU" })[coreState] || (wake.on ? (wake.quiet ? "RUHEZEIT" : "WACHWORT AKTIV") : "BEREIT");
   const st = $("#core-status"); if (st) { st.className = "chip core-status " + (coreState || wake.on ? "on" : ""); $("#core-status-text").textContent = text; }
   if (typeof CORE_FX !== "undefined") CORE_FX.refreshColor();
@@ -7002,15 +7002,21 @@ const sfx = n => { if (typeof SFX !== "undefined") SFX.play(n); };
 
 /* Pegel fuer die Ringe: echtes Mikrofon beim Zuhoeren, simuliert beim Sprechen */
 let micLevel = 0;
+let _lvlAlt = -1, _lvlT = 0;
 function animateLevel() {
   const core = $("#core");
-  if (core) {
+  // Sven (20.12.): „Der Echo ist ziemlich langsam“. --lvl jedes Bild neu setzen ließ das ganze Kern-SVG jedes Bild neu berechnen.
+  // Nur bei echter Änderung setzen, am Echo/R1 höchstens 15-mal pro Sekunde.
+  const spar = document.body.classList.contains("echo") && !document.body.classList.contains("echo-schoen"), jetzt = performance.now();
+  if (core && !(spar && jetzt - _lvlT < 66)) {
+    _lvlT = jetzt;
     let lvl = 0;
     if (coreState === "listening") lvl = Math.min(1, micLevel * 6);
     else if (coreState === "speaking") lvl = out.playing ? Math.min(1, speechLevel() * 4.5) : 0.25 + 0.35 * Math.abs(Math.sin(Date.now() / 110)) * Math.abs(Math.sin(Date.now() / 370));
-    else if (wake.on) lvl = Math.min(.3, micLevel * 3);
-    core.style.setProperty("--lvl", lvl.toFixed(3));
+    else if (wake.on) lvl = spar ? 0 : Math.min(.3, micLevel * 3);  // Echo: im Ruhezustand nicht dauernd zappeln
+    if (Math.abs(lvl - _lvlAlt) > .015 || (lvl === 0 && _lvlAlt !== 0)) { _lvlAlt = lvl; core.style.setProperty("--lvl", lvl.toFixed(3)); }
   }
+  if (spar && !coreState) { setTimeout(() => requestAnimationFrame(animateLevel), 200); return; }
   requestAnimationFrame(animateLevel);
 }
 
@@ -10412,7 +10418,7 @@ const CONN = {
 
 /* ================= Kern: Wellenform-Ring und Partikel ================= */
 const CORE_FX = (() => {
-  let cv = null, g = null, col = "95,212,240", parts = [], micAn = null, micBuf = null;
+  let cv = null, g = null, col = "95,212,240", parts = [], micAn = null, micBuf = null, leer = false;
   function ensure() {
     const core = $("#core"); if (!core) return false;
     if (!cv || !core.contains(cv)) { cv = document.createElement("canvas"); cv.className = "core-fx"; core.appendChild(cv); g = cv.getContext("2d"); }
@@ -10424,12 +10430,16 @@ const CORE_FX = (() => {
     if (!ensure() || cv.offsetParent === null || document.body.classList.contains("visi-kern")) return;
     if (document.body.classList.contains("k3d")) { if (cv.width) { cv.width = 0; parts.length = 0; } return; }  // 3D-Kreis zeichnet selbst
     const dpr = Math.min(2, devicePixelRatio || 1), S = cv.clientWidth; if (!S) return;
-    if (cv.width !== Math.round(S * dpr)) { cv.width = cv.height = Math.round(S * dpr); }
-    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, S, S);
+    if (cv.width !== Math.round(S * dpr)) { cv.width = cv.height = Math.round(S * dpr); leer = false; }
     const c = S / 2, R = S * 0.36;
     let data = null;
+    const spar = document.body.classList.contains("echo") && !document.body.classList.contains("echo-schoen");
     if (coreState === "speaking" && out.analyser && out.playing) { data = new Uint8Array(out.analyser.fftSize); out.analyser.getByteTimeDomainData(data); }
-    else if ((coreState === "listening" || wake.on) && micAn) { micAn.getByteTimeDomainData(micBuf); data = micBuf; }
+    else if ((coreState === "listening" || (wake.on && !spar)) && micAn) { micAn.getByteTimeDomainData(micBuf); data = micBuf; }
+    // Nichts zu zeichnen und schon leer: Leinwand nicht jedes Bild neu löschen (spart am Echo/R1 dauernd Rechenzeit)
+    if (!data && !parts.length && coreState !== "thinking") { if (!leer) { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); leer = true; } return "ruhe"; }
+    leer = false;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, S, S);
     if (data) {
       const N = 128, amp = coreState ? S * 0.11 : S * 0.05;
       g.beginPath();
@@ -10451,7 +10461,10 @@ const CORE_FX = (() => {
   }
   return { frame, refreshColor, setMicAnalyser, mic: () => micAn };
 })();
-(function fxLoop() { try { CORE_FX.frame(); } catch {} requestAnimationFrame(fxLoop); })();
+// Im Ruhezustand am Echo/R1 nur 5-mal pro Sekunde nachsehen statt jedes Bild (jede Bild-Anfrage hält die schwache Grafik wach)
+(function fxLoop() { let r; try { r = CORE_FX.frame(); } catch {}
+  if (r === "ruhe" && document.body.classList.contains("echo") && !document.body.classList.contains("echo-schoen")) setTimeout(() => requestAnimationFrame(fxLoop), 200);
+  else requestAnimationFrame(fxLoop); })();
 
 /* ================= Start-Sequenz und Begrüßung ================= */
 function bootMode() { const b = settings.boot || "auto"; return b === "auto" ? (isMobileDev() ? "kurz" : "lang") : b; }
@@ -12470,9 +12483,9 @@ void main(){ vec2 d=gl_PointCoord-0.5; float r=dot(d,d); if(r>0.25) discard; gl_
   }
   function frame(now) {
     const on = want(); document.body.classList.toggle("core3d", on && !!cv);
-    if (!on) { if (cv) cv.hidden = true; return; }
-    if (!init() || cv.offsetParent === null || document.hidden) return;
-    cv.hidden = false;
+    if (!on) { if (cv && !cv.hidden) cv.hidden = true; return "aus"; }
+    if (!init() || cv.offsetParent === null || document.hidden) return "aus";
+    if (cv.hidden) cv.hidden = false;
     // Auto-Modus: zu langsames Gerät -> einfache Version
     if (mode() === "auto" && lastT) {
       const dt = now - lastT;
@@ -12488,7 +12501,9 @@ void main(){ vec2 d=gl_PointCoord-0.5; float r=dot(d,d); if(r>0.25) discard; gl_
     gl.uniform1f(u.t, now / 1000); gl.uniform1f(u.lvl, lvl); gl.uniform1f(u.think, think); gl.uniform1f(u.size, 2.2 * dpr * (S / dpr / 180)); gl.uniform3fv(u.col, col);
     gl.drawArrays(gl.POINTS, 0, N);
   }
-  (function loop(t) { try { frame(t); } catch (e) { failed = true; console.warn("3D-Kern:", e); } requestAnimationFrame(loop); })(0);
+  // Aus (Normalfall): nur 4-mal pro Sekunde nachsehen statt jedes Bild (spart Strom/Rechenzeit, Echo langsam, Sven 20.12.)
+  (function loop(t) { let r; try { r = frame(t); } catch (e) { failed = true; console.warn("3D-Kern:", e); }
+    if (r === "aus") setTimeout(() => requestAnimationFrame(loop), 250); else requestAnimationFrame(loop); })(0);
   return { reset() { failed = false; slowSince = 0; lastT = 0; } };
 })();
 
@@ -15090,6 +15105,8 @@ const KERN3D = (() => {
     if (r && r.kern) store(r.kern); return r;
   }
   function loop(now) {
+    // Kein 3D-Kreis und keine Vorschau offen: nur 4-mal pro Sekunde nachsehen statt jedes Bild
+    if (!an && !pv) { CLOCK.last = now; setTimeout(() => requestAnimationFrame(loop), 250); return; }
     requestAnimationFrame(loop);
     const dt = Math.min(.05, (now - CLOCK.last) / 1000); CLOCK.last = now;
     if (document.hidden) return;
@@ -24820,7 +24837,7 @@ const ECHO = (() => {
     const f = r1() ? "r1" : "rund";
     if (K.form !== f) {
       K.form = f;
-      x.innerHTML = `<svg class="er" viewBox="0 0 100 100" preserveAspectRatio="none">${form()}</svg><div class="ei"></div><div class="evol"></div>`;
+      x.innerHTML = `<svg class="er" viewBox="0 0 100 100" preserveAspectRatio="none">${form()}</svg><div class="ei"></div><div class="evol"></div>`; K.eiZ = null;
     }
     return x;
   }
@@ -24866,11 +24883,12 @@ const ECHO = (() => {
     let cls = vol ? "vol" : st === "listening" ? "hoert" : st === "thinking" ? "denkt" : st === "speaking" ? "spricht" : mikroAus() ? "mikro" : meld ? "meldung" : "ruhe";
     if (meld && cls !== "meldung") cls += " meldung";
     const c = `${cls} st-${r.stil}${r.glanz ? "" : " kein-glanz"}${r.anim ? "" : " kein-anim"}`;
-    x.hidden = !r.an && !vol && cls !== "mikro" ? !r.zeile : false;
-    x.querySelector(".er").style.display = r.an || vol || cls === "mikro" ? "" : "none";
+    // Nur bei Änderung schreiben: sonst baute jeder Takt die Zeile neu (innerHTML liest sich nie gleich zurück) und weckte den Fenster-Beobachter
+    const hid = !r.an && !vol && cls !== "mikro" ? !r.zeile : false; if (x.hidden !== hid) x.hidden = hid;
+    const er = x.querySelector(".er"), disp = r.an || vol || cls === "mikro" ? "" : "none"; if (er.style.display !== disp) er.style.display = disp;
     if (x.className !== c) x.className = c;
     const z = r.zeile ? zeile() : "", ei = x.querySelector(".ei");
-    if (ei.innerHTML !== z) ei.innerHTML = z;
+    if (K.eiZ !== z) { K.eiZ = z; ei.innerHTML = z; }
     griff();
   }
   /** Griff oben im Kreis (Sven 20.12.: Wischen von oben holt evtl. Android statt Jarvis): Tippen = Schnellmenü.
@@ -25018,6 +25036,7 @@ const ECHO = (() => {
         else if (k === "ruhe") merk({ ring_ruhe: nx(RUHE, a.ring_ruhe || "aus") });
         else if (k === "start") merk({ start: (a.start || "zifferblatt") === "zifferblatt" ? "jarvis" : "zifferblatt" });
         else if (k === "nacht") merk({ nacht: a.nacht === false });
+        else if (k === "schoen") { settings.echoSchoen = !settings.echoSchoen; saveSettings(); document.body.classList.toggle("echo-schoen", !!settings.echoSchoen); es(true); }
         else if (k === "stimme") { try { QC.voice(!settings.voice); } catch { settings.voice = !settings.voice; saveSettings(); } es(true); }
         else if (k === "uhr") { esZu(); try { SPOTFACE.run("nacht"); SPOTFACE.show(true); } catch {} }
         else if (k === "alle") { esZu(); try { openDrawer(true); } catch {} }
@@ -25053,6 +25072,7 @@ const ECHO = (() => {
       ${app(20) ? sl("hell", "Helligkeit", "sonne", "#fbbf24", wert("echo_helligkeit", settings.echoHell || 80), 5, 100) : ""}
       ${app(19) ? sl("vol", "Lautstärke", "laut", "#34d399", audioMedien(), 0, 100) : ""}
       ${z("stimme", "Jarvis spricht", "stimme", "#60a5fa", sw(!!settings.voice))}
+      ${z("schoen", "Effekte (langsamer)", "stil", "#a78bfa", sw(!!settings.echoSchoen), settings.echoSchoen ? "Leuchten und Drehen immer an" : "Sparmodus: flüssiger")}
       <div class="es-g">Lichtring</div>
       ${z("ring", "Lichtring", "ring", "#22d3ee", sw(a.ring !== false))}
       ${z("stil", "Stil", "stil", "#22d3ee", wv(STIL_N[a.ring_stil || "jarvis"] || "Jarvis"), "Tippen = nächster")}
@@ -25102,6 +25122,7 @@ const ECHO = (() => {
   function init() {
     const on = aktiv();
     document.body.classList.toggle("echo", on);
+    document.body.classList.toggle("echo-schoen", on && !!settings.echoSchoen);
     if (on === K.on) { if (on) ov(); return; }
     K.on = on; ov().hidden = !on;
     if (!on) { qZu(); esZu(); return; }
@@ -25204,7 +25225,9 @@ const WKURVE = (() => {
       const ziel = el && el.closest("button, a, label, [data-act], [data-es], .row, summary"); if (ziel) { ziel.click(); e.preventDefault(); }
     }
   }, true);
-  setInterval(() => { if (echo()) jetzt(); else if (document.querySelector("[data-wk]")) for (const c of document.querySelectorAll("[data-wk]")) { c.style.transform = ""; c.style.opacity = ""; delete c.dataset.wk; } }, 450);
+  // Nur nachrechnen, wenn überhaupt eine Liste offen ist (sonst suchte das alle 450 ms das ganze HUD ab, Echo langsam, Sven 20.12.)
+  const offen = () => { const b = document.body.classList; return b.contains("pg-on") || b.contains("drawer-open") || !!document.getElementById("echo-s")?.classList.contains("on") || document.getElementsByClassName("jsel-list").length > 0; };
+  setInterval(() => { if (echo()) { if (offen()) jetzt(); } else if (document.querySelector("[data-wk]")) for (const c of document.querySelectorAll("[data-wk]")) { c.style.transform = ""; c.style.opacity = ""; delete c.dataset.wk; } }, 450);
   return { jetzt, zeilen, vorne };
 })();
 /* ================= Visi: Jarvis als Gesicht statt Kreis (Sven 19.12.) =================
@@ -25555,7 +25578,8 @@ const VISI = (() => {
     let l = 0;
     try { if (V.store && V.akt === "speak" && typeof out !== "undefined" && out.playing) { l = Math.min(1, speechLevel() * 4.5); alle(x => x.voice(l)); } } catch {}
     const r = Math.round(l * 20) / 20; if (r !== _fxV) { _fxV = r; document.documentElement.style.setProperty("--vfx-v", String(r)); }
-    requestAnimationFrame(stimme);
+    // Spricht Visi gerade nicht: 5-mal pro Sekunde reicht (statt jedes Bild)
+    if (r === 0 && !(V.store && V.akt === "speak")) setTimeout(() => requestAnimationFrame(stimme), 200); else requestAnimationFrame(stimme);
   })();
   setInterval(() => { try { zustand(); } catch {} }, 400);
   setInterval(() => { try { takt(); } catch {} }, 2000);
@@ -25990,6 +26014,15 @@ try { renderSheet(); } catch {}
   :is(#echo-ov, .echo-pv) .er .s { stroke: var(--r-c); opacity: .55; stroke-width: calc(var(--r-b) * .55); stroke-dasharray: 1.2 2.2; }
   :is(#echo-ov, .echo-pv) .er .i { stroke: var(--r-c); opacity: .35; stroke-width: 1.5; }
   :is(#echo-ov, .echo-pv).kein-glanz .er > * { filter: none !important; }
+  /* Sparmodus am Echo/R1 (Sven 20.12.: „Der Echo ist ziemlich langsam“): Leucht-Filter (drop-shadow) auf drehenden SVGs zwangen die
+     schwache Grafik (MT8163) jedes Bild alles neu zu malen. Ohne Filter, Ringe im Ruhezustand still, Leuchten als festes Bild dahinter.
+     Mit „Effekte (langsamer)“ in den Echo-Einstellungen wieder wie am PC. */
+  body.echo:not(.echo-schoen) #echo-ov .er > * { filter: none !important; }
+  body.echo:not(.echo-schoen) .core svg { filter: none; }
+  body.echo:not(.echo-schoen) .core::before { content: ""; position: absolute; inset: 4%; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(circle, rgba(var(--c), .16) 0 38%, rgba(var(--c), .07) 52%, transparent 70%); }
+  body.echo:not(.echo-schoen) .core:not(.thinking):not(.speaking):not(.listening) svg * { animation-play-state: paused !important; }
+  body.echo:not(.echo-schoen) .core .reactive, body.echo:not(.echo-schoen) .core .glow-core { transition: none; }
   /* Stil jarvis: Segmente drehen gegenläufig, Hauptring atmet */
   :is(#echo-ov, .echo-pv).st-jarvis.hoert .er .a { animation: echo-puls calc(1.2s / var(--r-t)) ease-in-out infinite; }
   :is(#echo-ov, .echo-pv).st-jarvis.hoert .er .s, :is(#echo-ov, .echo-pv).st-jarvis.spricht .er .s { animation: var(--r-dreh, echo-dreh) calc(6s / var(--r-t)) linear infinite; }
@@ -32126,7 +32159,16 @@ const VIEWS = (() => {
     body.classList.toggle("pg-on", any && mob());
   }
   let q = false;
-  new MutationObserver(() => { if (q) return; q = true; requestAnimationFrame(() => { q = false; scan(); }); })
+  // Reine Text-Änderungen (Uhr, Zähler, Werte) öffnen/schließen nie ein Fenster: dafür nicht das ganze HUD absuchen (Echo langsam, Sven 20.12.)
+  const nurText = m => m.type === "childList" && [...m.addedNodes, ...m.removedNodes].every(n => n.nodeType === 3);
+  let scanT = 0;
+  new MutationObserver(l => {
+    if (q || l.every(nurText)) return; q = true;
+    // Am Echo/R1 höchstens alle 300 ms (schwacher Prozessor), sonst im nächsten Bild
+    const w = body.classList.contains("echo") ? Math.max(0, 300 - (performance.now() - scanT)) : 0;
+    const los = () => requestAnimationFrame(() => { q = false; scanT = performance.now(); scan(); });
+    w ? setTimeout(los, w) : los();
+  })
     .observe(body, { subtree: true, attributes: true, attributeFilter: ["hidden", "class"], childList: true });
   setTimeout(scan, 500);
   /* Menü/Leiste öffnet eine Funktion: letzten Stand wieder herstellen */
@@ -32307,11 +32349,13 @@ const VIEWS = (() => {
   function bar() {
     ensureBar();
     const n = WALL.wins().length;
-    barEl.hidden = !n; if (!n) popEl.hidden = true;
+    // Nur bei echter Änderung schreiben: gleiche Werte lösten sonst laufend den Fenster-Beobachter aus (Echo langsam, Sven 20.12.)
+    const hid = (el, v) => { if (el && el.hidden !== v) el.hidden = v; };
+    if (!n) hid(popEl, true);
     if (n) EMPTY = false;
-    const vis = EMPTY || WALL.wins().some(W => !W.min); $("#wall-bg").hidden = !vis; barEl.hidden = !vis;
-    barEl.querySelector(".wl-n").textContent = n ? String(n) : "";
-    const l = layoutNow(); barEl.querySelectorAll(".wl-seg button").forEach(b => b.classList.toggle("on", b.dataset.wl === l));
+    const vis = EMPTY || WALL.wins().some(W => !W.min); hid($("#wall-bg"), !vis); hid(barEl, !vis);
+    const nt = n ? String(n) : "", ne = barEl.querySelector(".wl-n"); if (ne.textContent !== nt) ne.textContent = nt;
+    const l = layoutNow(); barEl.querySelectorAll(".wl-seg button").forEach(b => { const on = b.dataset.wl === l; if (b.classList.contains("on") !== on) b.classList.toggle("on", on); });
   }
   setInterval(bar, 900); setTimeout(bar, 800);
   const simList = async () => { try { return await (await fetch("/j/sim", { cache: "no-store" })).json(); } catch { return { sims: [], versuche: [] }; } };
@@ -32650,7 +32694,8 @@ const HUB = (() => {
     }
   }
   let q = false;
-  new MutationObserver(() => { if (q) return; q = true; requestAnimationFrame(() => { q = false; scan(); }); })
+  const nurText = m => m.type === "childList" && [...m.addedNodes, ...m.removedNodes].every(n => n.nodeType === 3);
+  new MutationObserver(l => { if (q || l.every(nurText)) return; q = true; requestAnimationFrame(() => { q = false; scan(); }); })
     .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden", "class"], childList: true });
 
   /* ---- Menü/Leiste/Widget: Gruppen-id öffnet die Gruppe ---- */
