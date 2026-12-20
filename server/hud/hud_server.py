@@ -4812,16 +4812,23 @@ async def _alarm_side_effects(level: str, text: str) -> None:
     s = _secrets_load()
     lights = _lines(s.get("ha_alarm_light"))
     if level in ("orange", "rot") and not quiet and lights and _ha_ready(s):
-        for ent in lights:
-            body = {"entity_id": ent, "flash": "long", "color_name": "red" if level == "rot" else "orange"}
+        with _licht_als("alarm"):
+            await _alarm_licht(lights, level)
+
+
+async def _alarm_licht(lights: list[str], level: str) -> None:
+    for ent in lights:
+        body = {"entity_id": ent, "flash": "long", "color_name": "red" if level == "rot" else "orange"}
+        try:
+            await ha_req("POST", "services/light/turn_on", body)
+        except LichtGesperrt as exc:
+            print(f"Alarm-Licht {ent}: {exc}", flush=True)
+        except Exception:  # noqa: BLE001
             try:
+                body.pop("color_name")
                 await ha_req("POST", "services/light/turn_on", body)
-            except Exception:  # noqa: BLE001
-                try:
-                    body.pop("color_name")
-                    await ha_req("POST", "services/light/turn_on", body)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"Alarm-Licht {ent}: {exc}", flush=True)
+            except Exception as exc:  # noqa: BLE001
+                print(f"Alarm-Licht {ent}: {exc}", flush=True)
 
 
 # ---------------- Rueckfragen: Aktionen erst nach OK ----------------
@@ -4924,12 +4931,233 @@ async def ha_req(method: str, path: str, body=None, timeout: float = 15.0):
     url = s["ha_url"].rstrip("/")
     if url.endswith("/api"):
         url = url[:-4]
+    if method.upper() == "POST" and path.startswith("services/"):
+        body = await _licht_tor(path, body, s)  # Licht-Regeln: wann Jarvis Licht schalten darf (wirft LichtGesperrt)
     async with httpx.AsyncClient(timeout=timeout) as c:
         r = await c.request(method, f"{url}/api/{path}", json=body, headers={"Authorization": f"Bearer {s['ha_token']}"})
     if r.status_code == 401:
         raise RuntimeError("Token ungültig (401)")
     r.raise_for_status()
     return r.json() if r.content else None
+
+
+# ---------------- Licht-Regeln: wann Jarvis über HA Licht schalten darf ----------------
+# Sven (20.12.): „Gib mir Einstellungen, wann Jarvis über HA Beleuchtung steuert.“
+# Jeder Licht-Befehl an HA läuft durch ha_req -> _licht_tor. Die Quelle (wer schaltet) steht in _licht_quelle:
+# befehl = du (Sprache, Chat, Klick, Routine, Geste), alarm = Alarm-Blinken, bio = Biosignal beruhigt,
+# kamera = Kamera-Regel, selbst = Jarvis von sich aus (Ziele). Ausschalten darf Jarvis immer, außer bei „nie“/Ausnahmen.
+_licht_quelle: contextvars.ContextVar[str] = contextvars.ContextVar("jarvis_licht_quelle", default="befehl")
+LICHT_QUELLEN = {"alarm": "Alarm (Licht blinkt)", "bio": "Biosignal (Licht dimmen bei Stress)",
+                 "kamera": "Kamera-Regeln (z. B. Licht bei Bewegung)", "selbst": "Jarvis von sich aus (Ziele, Gedanken)"}
+LICHT_FELDER = {"licht_jarvis", "licht_befehl", "licht_von", "licht_bis", "licht_dunkel", "licht_anwesend", "licht_ruhe",
+                "licht_ruhe_max", "licht_ausnahmen"} | {f"licht_q_{k}" for k in LICHT_QUELLEN}
+PLAIN_FIELDS |= LICHT_FELDER
+
+
+class _licht_als:
+    """with _licht_als("kamera"): … -> Licht-Befehle darin zählen als diese Quelle."""
+    def __init__(self, q: str):
+        self.q = q
+
+    def __enter__(self):
+        self.t = _licht_quelle.set(self.q)
+
+    def __exit__(self, *a):
+        _licht_quelle.reset(self.t)
+
+
+class LichtGesperrt(RuntimeError):
+    """Licht-Regel verbietet das Schalten gerade. Text ist für Sven gedacht (wird so gesagt)."""
+
+
+def _licht_ids(body) -> list[str]:
+    if not isinstance(body, dict):
+        return []
+    v = body.get("entity_id")
+    if v is None and isinstance(body.get("target"), dict):
+        v = body["target"].get("entity_id")
+    if isinstance(v, str):
+        return [x.strip() for x in v.split(",") if x.strip()]
+    return [str(x) for x in v] if isinstance(v, list) else []
+
+
+def _licht_set_ids(body: dict, ids: list[str]) -> dict:
+    body = dict(body)
+    if "entity_id" in body or not isinstance(body.get("target"), dict):
+        body["entity_id"] = ids[0] if len(ids) == 1 else ids
+    else:
+        body["target"] = {**body["target"], "entity_id": ids[0] if len(ids) == 1 else ids}
+    return body
+
+
+def _licht_im_fenster(von: str, bis: str, now: _dt.datetime) -> bool:
+    a, b = _hm(von), _hm(bis)
+    if a is None or b is None or a == b:
+        return True
+    m = now.hour * 60 + now.minute
+    return a <= m < b if a < b else (m >= a or m < b)
+
+
+def licht_conf(s: dict | None = None) -> dict:
+    s = s if s is not None else _secrets_load()
+    return {"jarvis": _flag(s, "licht_jarvis", True),
+            "befehl": str(s.get("licht_befehl") or "immer") if str(s.get("licht_befehl") or "immer") in ("immer", "regeln", "nie") else "immer",
+            "von": str(s.get("licht_von") or "").strip(), "bis": str(s.get("licht_bis") or "").strip(),
+            "dunkel": _flag(s, "licht_dunkel", False), "anwesend": _flag(s, "licht_anwesend", False),
+            "ruhe": str(s.get("licht_ruhe") or "normal") if str(s.get("licht_ruhe") or "normal") in ("normal", "gedimmt", "aus") else "normal",
+            "ruhe_max": max(1, min(100, int(_num_or(s.get("licht_ruhe_max"), 20)))),
+            "ausnahmen": _lines(s.get("licht_ausnahmen")),
+            "quellen": {k: _flag(s, f"licht_q_{k}", True) for k in LICHT_QUELLEN}}
+
+
+def _num_or(v, d: float) -> float:
+    try:
+        return float(str(v).replace(",", "."))
+    except (TypeError, ValueError):
+        return d
+
+
+def licht_pruefen(quelle: str, an: bool, c: dict, now: _dt.datetime, states: list[dict], ruhe: bool) -> str:
+    """Leer = erlaubt, sonst der Grund (ein Satz). an = einschalten/umschalten/heller."""
+    if not c["jarvis"]:
+        return "Licht schalten ist für Jarvis ausgeschaltet (Einstellungen → Licht-Regeln)."
+    if quelle == "befehl":
+        if c["befehl"] == "nie":
+            return "Licht per Befehl ist in den Licht-Regeln ausgeschaltet."
+        if c["befehl"] == "immer":
+            return ""
+    elif not c["quellen"].get(quelle, True):
+        return f"In den Licht-Regeln ist „{LICHT_QUELLEN.get(quelle, quelle)}“ ausgeschaltet."
+    if not an:
+        return ""  # Ausschalten geht immer (sonst bleibt Licht ungewollt an)
+    if not _licht_im_fenster(c["von"], c["bis"], now):
+        return f"Jarvis schaltet Licht nur zwischen {c['von']} und {c['bis']} Uhr."
+    if ruhe and c["ruhe"] == "aus":
+        return "In der Ruhezeit schaltet Jarvis kein Licht ein."
+    if c["dunkel"]:
+        sun = next((x for x in states if x.get("entity_id") == "sun.sun"), None)
+        if sun and sun.get("state") == "above_horizon":
+            return "Jarvis schaltet Licht nur ein, wenn es draußen dunkel ist."
+    if c["anwesend"]:
+        pers = [x for x in states if str(x.get("entity_id", "")).startswith("person.")]
+        if pers and not any(x.get("state") == "home" for x in pers):
+            return "Jarvis schaltet Licht nur ein, wenn jemand zu Hause ist."
+    return ""
+
+
+async def _licht_tor(path: str, body, s: dict):
+    """Prüft Licht-Befehle an HA gegen die Licht-Regeln. Gibt den (evtl. angepassten) body zurück oder wirft LichtGesperrt."""
+    parts = path.split("/")
+    if len(parts) < 3:
+        return body
+    dom, svc = parts[1], parts[2]
+    ids = _licht_ids(body)
+    if dom == "light":
+        licht = ids or ["*"]
+    elif dom in ("homeassistant",):
+        licht = [i for i in ids if i.startswith("light.")]
+    else:
+        return body
+    if not licht:
+        return body
+    c = licht_conf(s)
+    if c["ausnahmen"] and ids:
+        rest = [i for i in ids if i not in c["ausnahmen"]]
+        if not rest:
+            raise LichtGesperrt("Dieses Licht schaltet Jarvis nie (Ausnahme in den Licht-Regeln).")
+        if len(rest) < len(ids):
+            body = _licht_set_ids(body, rest)
+            licht = [i for i in licht if i in rest]
+            if not licht:
+                return body
+    an = svc != "turn_off"
+    states = _ha_cache.get("states") or []
+    if an and (c["dunkel"] or c["anwesend"]):
+        try:
+            states = await ha_states()
+        except Exception:  # noqa: BLE001
+            pass
+    ruhe = _in_quiet()
+    grund = licht_pruefen(_licht_quelle.get(), an, c, _dt.datetime.now(_tz()), states, ruhe)
+    if grund:
+        print(f"Licht-Regel ({_licht_quelle.get()}): {grund} [{', '.join(licht)}]", flush=True)
+        raise LichtGesperrt(grund)
+    if an and ruhe and c["ruhe"] == "gedimmt" and dom == "light" and svc in ("turn_on", "toggle") and isinstance(body, dict):
+        body = dict(body)
+        for k in ("brightness", "brightness_step", "brightness_step_pct"):
+            body.pop(k, None)
+        body["brightness_pct"] = min(int(_num_or(body.get("brightness_pct"), 100)), c["ruhe_max"])
+    return body
+
+
+def licht_status() -> dict:
+    c = licht_conf()
+    now = _dt.datetime.now(_tz())
+    states = _ha_cache.get("states") or []
+    ruhe = _in_quiet()
+    darf = {q: licht_pruefen(q, True, c, now, states, ruhe) for q in ("befehl", *LICHT_QUELLEN)}
+    return {"conf": c, "ruhe": ruhe, "jetzt": {q: (not g, g) for q, g in darf.items()}}
+
+
+def licht_status_text() -> str:
+    st = licht_status()
+    c = st["conf"]
+    if not c["jarvis"]:
+        return f"Ich schalte gerade gar kein Licht, {USER_TITLE}. Das ist in den Licht-Regeln ausgeschaltet."
+    t = []
+    t.append({"immer": "Deine Befehle führe ich immer aus.", "regeln": "Für deine Befehle gelten dieselben Regeln.",
+              "nie": "Auf Befehl schalte ich kein Licht."}[c["befehl"]])
+    if c["von"] and c["bis"]:
+        t.append(f"Von selbst schalte ich Licht nur zwischen {c['von']} und {c['bis']} Uhr ein.")
+    if c["dunkel"]:
+        t.append("Nur wenn es draußen dunkel ist.")
+    if c["anwesend"]:
+        t.append("Nur wenn jemand zu Hause ist.")
+    if c["ruhe"] != "normal":
+        t.append("In der Ruhezeit " + ("gar nicht." if c["ruhe"] == "aus" else f"höchstens {c['ruhe_max']} % hell."))
+    aus = [LICHT_QUELLEN[k] for k, v in c["quellen"].items() if not v]
+    if aus:
+        t.append("Aus: " + ", ".join(aus) + ".")
+    if c["ausnahmen"]:
+        t.append(f"Nie: {', '.join(c['ausnahmen'])}.")
+    jetzt = st["jetzt"]["alarm"] if c["quellen"].get("alarm") else st["jetzt"]["kamera"]
+    t.append("Gerade darf ich von selbst Licht einschalten." if jetzt[0] else f"Gerade nicht: {jetzt[1]}")
+    return " ".join(t)
+
+
+_LICHT_SET_MAP = {"jarvis": "licht_jarvis", "befehl": "licht_befehl", "von": "licht_von", "bis": "licht_bis", "dunkel": "licht_dunkel",
+                  "anwesend": "licht_anwesend", "ruhe": "licht_ruhe", "ruhe_max": "licht_ruhe_max", "ausnahmen": "licht_ausnahmen"}
+
+
+def licht_set(**kw) -> dict:
+    """Licht-Regeln ändern (Werkzeug/Sprache). Leere Werte bleiben, von/bis = "" -> Zeitfenster aus (mit fenster_aus)."""
+    sec = _secrets_load()
+    for k, v in kw.items():
+        if v is None:
+            continue
+        if k in LICHT_QUELLEN:
+            sec[f"licht_q_{k}"] = "1" if v else "0"
+        elif k in ("jarvis", "dunkel", "anwesend"):
+            sec[_LICHT_SET_MAP[k]] = "1" if v else "0"
+        elif k in ("von", "bis"):
+            mm = _re.fullmatch(r"\s*(\d{1,2})(?::(\d{2}))?\s*(?:uhr)?\s*", str(v or ""), _re.I)
+            if v and (not mm or int(mm.group(1)) > 23 or int(mm.group(2) or 0) > 59):
+                raise ValueError(f"Uhrzeit „{v}“ verstehe ich nicht (z. B. 18:00).")
+            sec[_LICHT_SET_MAP[k]] = f"{int(mm.group(1)):02d}:{int(mm.group(2) or 0):02d}" if v else ""
+        elif k == "befehl":
+            if v not in ("immer", "regeln", "nie"):
+                raise ValueError("befehl: immer, regeln oder nie")
+            sec["licht_befehl"] = v
+        elif k == "ruhe":
+            if v not in ("normal", "gedimmt", "aus"):
+                raise ValueError("ruhe: normal, gedimmt oder aus")
+            sec["licht_ruhe"] = v
+        elif k == "ruhe_max":
+            sec["licht_ruhe_max"] = str(max(1, min(100, int(_num_or(v, 20)))))
+        elif k == "ausnahmen":
+            sec["licht_ausnahmen"] = ", ".join(_lines(v))
+    _secrets_save(sec)
+    return licht_conf(sec)
 
 
 async def ha_states(force: bool = False) -> list[dict]:
@@ -5103,6 +5331,8 @@ async def _ha_intent(text: str, low: str, dev: str) -> dict | None:
         return _ask(dev, "ha", {"domain": dsvc, "service": svc, "entity_id": st["entity_id"]}, f"Soll ich {name} wirklich {verb}, {USER_TITLE}?")
     try:
         await ha_req("POST", f"services/{dsvc}/{svc}", {"entity_id": st["entity_id"]})
+    except LichtGesperrt as exc:
+        return {"handled": True, "say": f"{exc} ({name}), {USER_TITLE}."}
     except Exception as exc:  # noqa: BLE001
         return {"handled": True, "say": f"Home Assistant meldet einen Fehler: {exc}"}
     _ha_cache["t"] = 0.0
@@ -11882,7 +12112,10 @@ async def _agent_tool(tool: str, args: dict):
         dom, svc = str(args.get("domain") or ""), str(args.get("service") or "")
         if not _re.fullmatch(r"[a-z0-9_]+", dom) or not _re.fullmatch(r"[a-z0-9_]+", svc):
             return {"fehler": "ungültiger Dienst"}
-        r = await ha_req("POST", f"services/{dom}/{svc}", args.get("data") or {}, timeout=30)
+        try:
+            r = await ha_req("POST", f"services/{dom}/{svc}", args.get("data") or {}, timeout=30)
+        except LichtGesperrt as exc:
+            return {"fehler": str(exc), "hinweis": "Licht-Regel des Nutzers. Nicht umgehen (keine Szene/kein Skript), genau so sagen."}
         _ha_cache["t"] = 0.0
         if dom == "calendar":
             _cal_flush()
@@ -15763,7 +15996,8 @@ async def vx_rule_action(rule: dict, cam_key: str) -> str:
     _vx_last_ha[key] = time.time()
     dom, svc = rule["ha_service"].split(".", 1)
     try:
-        await ha_req("POST", f"services/{dom}/{svc}", {"entity_id": rule["ha_entity"]})
+        with _licht_als("kamera"):
+            await ha_req("POST", f"services/{dom}/{svc}", {"entity_id": rule["ha_entity"]})
         return f"{rule['ha_service']} {rule['ha_entity']}"
     except Exception as exc:  # noqa: BLE001
         return f"Home Assistant: {exc}"[:200]
@@ -75455,7 +75689,8 @@ async def cy_bio_tick() -> None:
         txt += f", Puls {round(b['puls'])})." if b.get("puls") else ")."
         if c.get("auto") and c.get("licht"):
             try:
-                txt += " " + await cy_bio_beruhigen()
+                with _licht_als("bio"):
+                    txt += " " + await cy_bio_beruhigen()
             except Exception:  # noqa: BLE001
                 pass
         push_app(txt, "Jarvis Biosignal", "info", kind="cyber",
@@ -91858,7 +92093,8 @@ async def agk_ziel_pruefen(z: dict) -> dict:
                 "\"nachricht\": \"kurze Push-Nachricht an den Nutzer\", \"erreicht\": true|false}. melden nur, wenn sich seit dem letzten "
                 "Stand etwas Wichtiges geändert hat oder das Ziel erreicht ist.")
     ctx = {"dev": "jarvis", "origin": "ziel", "person": None, "text": z["text"], "_agk": True}
-    r = await agent_collect([{"role": "user", "content": prompt}], ctx)
+    with _licht_als("selbst"):
+        r = await agent_collect([{"role": "user", "content": prompt}], ctx)
     d = _agent_json(r.get("text") or "")
     stand = str(d.get("stand") or r.get("text") or "")[:400].strip()
     now = time.time()
@@ -92056,6 +92292,67 @@ async def j_agent_kern_set(request: Request):
     for k, v in (body.get("schalter") or {}).items():
         agk_set(k, bool(v))
     return {"ok": True, "schalter": agk_cfg()}
+
+# ---------------- Licht-Regeln per Sprache, Werkzeug und Fenster ----------------
+@_tool("licht_regeln", "Licht-Regeln: wann Jarvis über Home Assistant Licht schalten darf. Ohne Argumente: Regeln + ob gerade erlaubt sagen. "
+       "jarvis an|aus (Licht überhaupt), befehl immer|regeln|nie (gelten die Regeln auch für Befehle des Nutzers), von/bis HH:MM "
+       "(Zeitfenster zum Einschalten, fenster_aus=ja entfernt es), dunkel an|aus (nur wenn draußen dunkel), anwesend an|aus "
+       "(nur wenn jemand zu Hause), ruhe normal|gedimmt|aus (in der Ruhezeit), ruhe_max Prozent, ausnahmen (light.…, nie schalten), "
+       "alarm/bio/kamera/selbst an|aus (wer von selbst schalten darf).",
+       {"jarvis": ("text", False, "an|aus"), "befehl": ("text", False, "immer|regeln|nie"), "von": ("text", False, "HH:MM"),
+        "bis": ("text", False, "HH:MM"), "fenster_aus": ("text", False, "ja"), "dunkel": ("text", False, "an|aus"),
+        "anwesend": ("text", False, "an|aus"), "ruhe": ("text", False, "normal|gedimmt|aus"), "ruhe_max": ("text", False, "1-100"),
+        "ausnahmen": ("text", False, "light.a, light.b"), "alarm": ("text", False, "an|aus"), "bio": ("text", False, "an|aus"),
+        "kamera": ("text", False, "an|aus"), "selbst": ("text", False, "an|aus")}, "normal", group="Smart Home")
+async def _t_licht_regeln(a, ctx):
+    def b(v):
+        return None if v in (None, "") else str(v).strip().lower() in ("an", "ein", "true", "1", "ja")
+    kw = {k: b(a.get(k)) for k in ("jarvis", "dunkel", "anwesend", *LICHT_QUELLEN)}
+    kw.update({k: (a.get(k) or None) for k in ("befehl", "ruhe", "ruhe_max", "ausnahmen", "von", "bis")})
+    if b(a.get("fenster_aus")):
+        kw.update(von="", bis="")
+    if any(v is not None for v in kw.values()):
+        try:
+            licht_set(**kw)
+        except ValueError as exc:
+            return {"fehler": str(exc)}
+        return {"meldung": "Gespeichert. " + licht_status_text(), "regeln": licht_conf()}
+    return {"meldung": licht_status_text(), "regeln": licht_conf()}
+
+
+@app.get("/j/licht/regeln")
+async def j_licht_regeln():
+    try:
+        await ha_states()
+    except Exception:  # noqa: BLE001
+        pass
+    return {**licht_status(), "text": licht_status_text(), "quellen": LICHT_QUELLEN}
+
+
+_R_LICHT_STATUS = _re.compile(r"\b(?:licht-?regeln?|lichtregeln?)\b|\bdarfst\s+du\s+(?:gerade\s+|jetzt\s+)?(?:das\s+)?licht\b|"
+                              r"\bwann\s+(?:schaltest|steuerst)\s+du\s+(?:das\s+)?licht\b", _re.I)
+_R_LICHT_FENSTER = _re.compile(r"\b(?:schalte|steuere|schalt|steuer)\s+(?:das\s+)?licht\s+nur\s+(?:noch\s+)?(?:zwischen|von)\s+(\d{1,2}(?::\d{2})?)"
+                               r"\s*(?:uhr)?\s*(?:und|bis)\s+(\d{1,2}(?::\d{2})?)", _re.I)
+_licht_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Licht-Regeln per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _licht_prev_phase2(text, dev)
+    t = (text or "").strip()
+    try:
+        m = _R_LICHT_FENSTER.search(t)
+        if m and len(t) < 160:
+            licht_set(von=m.group(1), bis=m.group(2))
+            s = f"Gut, {USER_TITLE}. " + licht_status_text()
+            return {"handled": True, "say": s, "display": s}
+        if len(t) < 120 and _R_LICHT_STATUS.search(t) and not _re.search(r"\b(stell|änder|aender|setz)\w*", t, _re.I):
+            s = licht_status_text()
+            return {"handled": True, "say": s, "display": s}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Licht-Regeln Sprache: {exc}", flush=True)
+    return await _licht_prev_phase2(text, dev)
+
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)

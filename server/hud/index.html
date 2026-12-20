@@ -3089,6 +3089,37 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     </div>
     </section>
 
+    <section class="set-sec conn-in" data-scope="all" data-sec="c-licht-regeln">
+    <h3>Licht-Regeln (wann Jarvis Licht schaltet)</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div class="row" style="margin:0"><label>Jarvis darf Licht über Home Assistant schalten</label><input type="checkbox" class="switch" data-f="licht_jarvis" data-default="1"></div>
+        <div class="row" style="margin:0"><label>Deine Befehle (Sprache, Chat, Klick)</label><select data-f="licht_befehl" data-default="immer" style="width:auto"><option value="immer">Immer ausführen</option><option value="regeln">Regeln unten gelten auch</option><option value="nie">Nie</option></select></div>
+        <div><label>Licht einschalten nur ab (leer = immer)</label><input type="text" data-f="licht_von" placeholder="17:00"></div>
+        <div><label>bis</label><input type="text" data-f="licht_bis" placeholder="23:30"></div>
+        <div class="row" style="margin:0"><label>Nur wenn es draußen dunkel ist (sun.sun)</label><input type="checkbox" class="switch" data-f="licht_dunkel" data-default="0"></div>
+        <div class="row" style="margin:0"><label>Nur wenn jemand zu Hause ist (person.…)</label><input type="checkbox" class="switch" data-f="licht_anwesend" data-default="0"></div>
+        <div class="row" style="margin:0"><label>In der Ruhezeit des Servers</label><select data-f="licht_ruhe" data-default="normal" style="width:auto"><option value="normal">Wie sonst</option><option value="gedimmt">Nur gedimmt</option><option value="aus">Kein Licht einschalten</option></select></div>
+        <div><label>Gedimmt auf höchstens (%)</label><input type="text" data-f="licht_ruhe_max" placeholder="20"></div>
+      </div>
+      <label>Von selbst schalten darf Jarvis bei:</label>
+      <div class="conn-grid">
+        <div class="row" style="margin:0"><label>Alarm (Licht blinkt)</label><input type="checkbox" class="switch" data-f="licht_q_alarm" data-default="1"></div>
+        <div class="row" style="margin:0"><label>Biosignal (Licht dimmen bei Stress)</label><input type="checkbox" class="switch" data-f="licht_q_bio" data-default="1"></div>
+        <div class="row" style="margin:0"><label>Kamera-Regeln (z. B. Licht bei Bewegung)</label><input type="checkbox" class="switch" data-f="licht_q_kamera" data-default="1"></div>
+        <div class="row" style="margin:0"><label>Eigenen Zielen und Gedanken</label><input type="checkbox" class="switch" data-f="licht_q_selbst" data-default="1"></div>
+      </div>
+      <label>Diese Lichter schaltet Jarvis nie (light.…, mehrere mit Komma)</label>
+      <input type="text" data-f="licht_ausnahmen" placeholder="light.schlafzimmer">
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" type="button" data-toast="aus" onclick="lichtJetzt(this)">Darf Jarvis gerade?</button><span class="st"></span></div>
+      <details><summary>So funktioniert es</summary><ol>
+        <li>Die Regeln gelten für jedes Licht, das Jarvis über Home Assistant schaltet. Ausschalten geht immer, außer bei „Nie“ und bei den Lichtern ganz unten.</li>
+        <li>Zeitfenster über Mitternacht geht auch (z. B. 18:00 bis 06:00).</li>
+        <li>Per Sprache: „Jarvis, wie sind die Licht-Regeln?“, „Schalte Licht nur zwischen 18 und 23 Uhr“, „Licht bei Alarm aus“, „Nachts nur gedimmt“.</li>
+        <li>Automationen in Home Assistant selbst sind davon nicht betroffen.</li></ol></details>
+    </div>
+    </section>
+
     <section class="set-sec conn-in" data-scope="all" data-sec="c-home-assistant-aufgabenliste-und-automat">
     <h3>Home Assistant: Aufgabenliste und Automationen</h3>
     <div class="conn-sec">
@@ -11344,6 +11375,15 @@ function refreshPanels() { loadNotes(); loadNews(); if (vis("home")) loadHA(); i
 const _p1RenderLayout = renderLayout;
 renderLayout = function () { _p1RenderLayout(); clearTimeout(renderLayout._t); renderLayout._t = setTimeout(refreshPanels, 80); };
 
+/* ---------- Licht-Regeln: „Darf Jarvis gerade?“ ---------- */
+async function lichtJetzt(btn) {
+  const st = btn.closest(".conn-sec").querySelector(".st");
+  try {
+    const r = await fetch("/j/licht/regeln", { credentials: "same-origin" });
+    const d = await r.json();
+    st.className = "st ok"; st.textContent = d.text || "";
+  } catch (e) { st.className = "st err"; st.textContent = "Nicht erreichbar."; }
+}
 /* ---------- Verbindungen: weitere Dienste ---------- */
 const CONN2 = {
   async load() {
@@ -27221,7 +27261,7 @@ const SETX = (() => {
     ["KI", ["externe ki", "claude"]],
     ["Nachrichten und Telefon", ["whatsapp", "sms", "telefon", "discord"]],
     ["Mail und Kalender", ["e-mail-konten", "google kalender", "kalender (private"]],
-    ["Smart Home", ["home assistant", "ruview"]],
+    ["Smart Home", ["home assistant", "licht-regeln", "ruview"]],
     ["Internet und Dienste", ["weathernow", "regalblick", "github", "apps und systeme", "apps von devsven"]],
     ["Medien und Kreatives", ["spotify", "filme", "onedrive", "3d-scan", "avatar"]],
     ["Server", ["amp-steuerung", "root-server"]],
