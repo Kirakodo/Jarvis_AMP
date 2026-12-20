@@ -20534,6 +20534,8 @@ def _hud_shared_clean(vals: dict) -> dict:
         out["greet"] = vals["greet"]
     if isinstance(vals.get("followup"), (int, float)) and not isinstance(vals.get("followup"), bool):
         out["followup"] = max(0, min(20, int(vals["followup"])))
+    if isinstance(vals.get("stille"), (int, float)) and not isinstance(vals.get("stille"), bool):
+        out["stille"] = max(0, min(30, int(vals["stille"])))  # Aufhören zuzuhören, wenn niemand spricht (0 = nur per Klick)
     for k in ("barge", "bargeWake"):
         if isinstance(vals.get(k), bool):
             out[k] = vals[k]
