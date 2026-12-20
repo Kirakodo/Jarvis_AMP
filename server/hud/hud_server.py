@@ -69290,6 +69290,139 @@ async def _t_visi_aussehen(a, ctx):
     return {"meldung": f"Visi: {k} ist jetzt {w}.", "visi": neu}
 
 
+# ---------------- Jarvis-Kreis: Stil (3D-Kern) je Gerät ----------------
+# Sven (20.12.): Aus den Entwürfen "Jarvis-Auge", "Glut-Kugel" und "HUD-Gyroskop" einbauen und im Designer
+# als Standard für das gewählte Gerät einstellen. kv "kern" = {"std": Stil für alle, "geraete": {geraet_id: Stil}}.
+# Ereignis "kern" geht an alle HUDs, jedes Gerät nimmt seinen Eintrag, sonst den Standard. Per Sprache: kreis_stil.
+KERN_STILE = {"klassisch": "Klassisch (Ringe wie bisher)", "auge": "Jarvis-Auge", "glut": "Glut-Kugel", "gyro": "HUD-Gyroskop"}
+_KERN_WORT = {"klassisch": "klassisch", "normal": "klassisch", "standard": "klassisch", "ringe": "klassisch", "alt": "klassisch", "heute": "klassisch",
+              "auge": "auge", "jarvis-auge": "auge", "jarvis auge": "auge", "glut": "glut", "glut-kugel": "glut", "glutkugel": "glut",
+              "glut kugel": "glut", "kugel": "glut", "gyro": "gyro", "gyroskop": "gyro", "hud-gyroskop": "gyro", "hud gyroskop": "gyro"}
+
+
+def kern_get() -> dict:
+    k = _kv_get("kern", {}) or {}
+    std = k.get("std") if k.get("std") in KERN_STILE else "klassisch"
+    ger = k.get("geraete") if isinstance(k.get("geraete"), dict) else {}
+    return {"std": std, "geraete": {str(g)[:80]: s for g, s in ger.items() if s in KERN_STILE}, "glut": k.get("glut") is not False}
+
+
+def _kern_stil(wort) -> str:
+    w = str(wort or "").strip().lower().replace("„", "").replace("“", "").replace('"', "")
+    if w in KERN_STILE:
+        return w
+    if w in _KERN_WORT:
+        return _KERN_WORT[w]
+    for k, v in _KERN_WORT.items():
+        if k in w:
+            return v
+    return ""
+
+
+def kern_set(geraet: str = "", stil: str = "", glut: bool | None = None) -> dict:
+    """geraet "" = Standard für alle; stil "" = Gerät folgt wieder dem Standard. glut = Glut-Kugel in Glutfarben (orange)."""
+    k = kern_get()
+    if glut is not None:
+        k["glut"] = bool(glut)
+    if geraet:
+        if stil:
+            k["geraete"][geraet[:80]] = stil
+        else:
+            k["geraete"].pop(geraet, None)
+    elif stil:
+        k["std"] = stil
+    _kv_set("kern", k)
+    emit("kern", k)
+    try:
+        teile = [f"Standard für alle Geräte: {KERN_STILE[k['std']]}"]
+        teile += [f"{_dev_name(g)}: {KERN_STILE[s]}" for g, s in k["geraete"].items()]
+        fact_add(f"Sven hat den Stil des Jarvis-Kreises so eingestellt: {'; '.join(teile)}.", "fakt", "Jarvis-Kreis", "kern:stil", "ok", unique_ref=True)
+        _graph_cache["t"] = 0.0
+    except Exception:  # noqa: BLE001
+        pass
+    return k
+
+
+def _kern_geraete() -> list[dict]:
+    known = _kv_get("devices_known", {}) or {}
+    online = {d["id"] for d in _devices_list()}
+    ids = list(dict.fromkeys([*online, *known.keys(), *(_kv_get("device_names", {}) or {}).keys(), *kern_get()["geraete"].keys()]))
+    return [{"id": i, "name": _dev_name(i), "online": i in online} for i in ids if i and i != "?"]
+
+
+@app.get("/j/kern")
+async def kern_api():
+    return JSONResponse({"kern": kern_get(), "stile": KERN_STILE, "geraete": _kern_geraete()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/kern")
+async def kern_post(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    if not isinstance(d, dict):
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    geraet = str(d.get("geraet") or "").strip()
+    if geraet and not _DEVICE_RE.match(geraet):
+        return JSONResponse({"fehler": "Unbekanntes Gerät"}, status_code=400)
+    roh = str(d.get("stil") or "").strip()
+    stil = _kern_stil(roh) if roh else ""
+    if roh and not stil:
+        return JSONResponse({"fehler": "Unbekannter Stil. Möglich: " + ", ".join(KERN_STILE)}, status_code=400)
+    glut = d.get("glut") if isinstance(d.get("glut"), bool) else None
+    if not geraet and not stil and glut is None:
+        return JSONResponse({"fehler": "Stil fehlt"}, status_code=400)
+    return JSONResponse({"ok": True, "kern": kern_set(geraet, stil, glut)})
+
+
+def _kern_geraet_finden(wort: str, dev: str) -> tuple[str, str]:
+    """-> (geraet_id oder "" für alle, Fehler)."""
+    w = str(wort or "").strip().lower()
+    if w in ("", "dieses", "hier", "dieses gerät", "dieses geraet", "mein gerät", "das"):
+        return (dev if dev and dev != "?" else ""), ""
+    if w in ("alle", "standard", "überall", "ueberall", "alle geräte", "alle geraete"):
+        return "", ""
+    gs = _kern_geraete()
+    for g in gs:
+        if g["id"].lower() == w or g["name"].lower() == w:
+            return g["id"], ""
+    treffer = [g for g in gs if w in g["name"].lower()]
+    if len(treffer) == 1:
+        return treffer[0]["id"], ""
+    if treffer:
+        return "", "Mehrere Geräte passen: " + ", ".join(g["name"] for g in treffer)
+    return "", "Gerät nicht gefunden. Bekannt: " + ", ".join(g["name"] for g in gs)
+
+
+@_tool("kreis_stil", "Stil des Jarvis-Kreises einstellen oder abfragen: klassisch (Ringe wie bisher), auge (Jarvis-Auge, folgt dem Blick), "
+       "glut (Glut-Kugel aus glühenden Teilchen), gyro (HUD-Gyroskop mit drehenden Ringen). Die 3D-Stile reagieren auf Sprache. "
+       "geraet = dieses (Standard) | alle (Standard für alle Geräte) | Gerätename. stil leer + geraet Name = Gerät folgt wieder dem Standard. "
+       "Ohne alles: aktuelle Einstellung sagen.",
+       {"stil": ("text", False, "klassisch|auge|glut|gyro"), "geraet": ("text", False, "dieses|alle|Name"),
+        "zuruecksetzen": ("text", False, "ja = Gerät folgt dem Standard")}, "normal", group=_VISIG)
+async def _t_kreis_stil(a, ctx):
+    roh = str(a.get("stil") or "").strip()
+    zur = str(a.get("zuruecksetzen") or "").strip().lower() in ("ja", "true", "1", "an")
+    if not roh and not zur and not str(a.get("geraet") or "").strip():
+        k = kern_get()
+        return {"meldung": f"Standard: {KERN_STILE[k['std']]}." + "".join(f" {_dev_name(g)}: {KERN_STILE[s]}." for g, s in k["geraete"].items()),
+                "stile": KERN_STILE}
+    g, f = _kern_geraet_finden(a.get("geraet") or "", str((ctx or {}).get("dev") or ""))
+    if f:
+        return {"fehler": f}
+    stil = _kern_stil(roh) if roh else ""
+    if roh and not stil:
+        return {"fehler": "Den Stil kenne ich nicht. Möglich: klassisch, auge, glut, gyro."}
+    if not stil and not (g and zur):
+        return {"fehler": "Welcher Stil? klassisch, auge, glut oder gyro."}
+    k = kern_set(g, stil)
+    wer = _dev_name(g) if g else "alle Geräte (Standard)"
+    if g and g not in k["geraete"]:
+        return {"meldung": f"{wer} folgt wieder dem Standard: {KERN_STILE[k['std']]}."}
+    return {"meldung": f"Jarvis-Kreis für {wer}: {KERN_STILE[stil]}."}
+
+
 # ---------------- Werkzeuge in Bereichen (kürzerer Prompt) ----------------
 # Sven (14.12.): Werkzeuge aufräumen. Bisher gingen bei JEDER Frage alle ~300 Werkzeuge mit Beschreibung an die KI (~18.000 Tokens).
 # Jetzt: Kern-Werkzeuge immer ganz, große Familien als "Bereich" in einer Zeile. Passt die Frage (oder die letzten Fragen)
@@ -69369,9 +69502,9 @@ TOOL_BEREICHE = [
       "aktualisier", "update", "herunterfahr", "ausschalt", "energiespar", "reboot"),
      "Mit Jarvis verbundene Geräte (PC, Handy, Uhr, HA): wer ist online, Werte (CPU, RAM, Akku …), umbenennen, "
      "neu starten, aktualisieren, beides, herunterfahren, Energiesparen, HA-Updates/Neustart"),
-    ("visi", "Visi (Gesicht)", ("visi_",), ("visi", "gesicht", "gefühl", "gefuehl", "fühl", "fuehl", "stimmung", "laune", "figur", "aussehen",
+    ("visi", "Visi & Jarvis-Kreis", ("visi_", "kreis_"), ("visi", "kreis", "kugel", "gyroskop", "glut", "auge", "gesicht", "gefühl", "gefuehl", "fühl", "fuehl", "stimmung", "laune", "figur", "aussehen",
                                          "fröhlich", "froehlich", "traurig", "wütend", "wuetend", "freust", "lächel", "laechel"),
-     "Jarvis als Visi-Gesicht: Gefühl zeigen, Aussehen (Figur, Kopf, Körper, Farben), wo Visi statt Kreis erscheint"),
+     "Jarvis als Visi-Gesicht: Gefühl zeigen, Aussehen (Figur, Kopf, Körper, Farben), wo Visi statt Kreis erscheint; Stil des Jarvis-Kreises je Gerät (klassisch, Auge, Glut-Kugel, Gyroskop)"),
     ("gpflege", "Gedächtnis pflegen", ("gedaechtnis_",), ("gedächtnis", "gedaechtnis", "erinnerung", "vergiss", "lösch", "loesch", "übernehm",
                                                          "uebernehm", "bestätig", "aufräum", "aufraeum", "filter"),
      "Gedächtnis aufräumen: prüfen, Einträge auswählen, nach Filter sammeln löschen/übernehmen/ablehnen"),
