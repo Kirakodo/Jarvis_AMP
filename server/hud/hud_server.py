@@ -67507,23 +67507,23 @@ def _r1_treiber_zustimmung() -> bool:
 # WinUSB für den R1-Preloader (0E8D:2000), wie Zadig/libwdi: INF nutzt den Windows-eigenen, von Microsoft signierten winusb.sys
 # (läuft mit Speicherintegrität). Der Katalog wird mit einem nur auf diesem PC gültigen Zertifikat signiert; dessen privater
 # Schlüssel wird sofort wieder gelöscht. Vorher: UsbDk-Reste und blockierte MediaTek-Pakete für 0E8D:2000 entfernen.
-R1_WIN_WINUSB = r"""$ErrorActionPreference = 'Stop'
+R1_WIN_WINUSB = r"""trap { Add-Content (Join-Path (Join-Path $env:TEMP 'jarvis-r1-winusb') 'treiber.log') "Fehler: $_"; continue }
+$ErrorActionPreference = 'Continue'
 $t = Join-Path $env:TEMP 'jarvis-r1-winusb'; Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $t | Out-Null; Set-Location $t
 $log = Join-Path $t 'treiber.log'; Set-Content -Path $log -Value "R1-WinUSB $(Get-Date -Format s)"
 $sdk = '__SDK__'; $pnp = "$env:SystemRoot\System32\pnputil.exe"
-$ErrorActionPreference = 'Continue'
 if (Get-Service UsbDk -ErrorAction SilentlyContinue) {
   $uc = Join-Path $env:ProgramFiles 'UsbDk Runtime Library\UsbDkController.exe'
-  if (Test-Path $uc) { & $uc -u 2>&1 | Add-Content $log }
+  if (Test-Path $uc) { & $uc -u 2>&1 | ForEach-Object { "$_" } | Add-Content $log }
   $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{36FC9E60-C465-11CF-8056-444553540000}'
   $f = @((Get-ItemProperty $k -ErrorAction SilentlyContinue).UpperFilters | Where-Object { $_ -and $_ -ne 'UsbDk' })
   if ($f.Count) { Set-ItemProperty $k UpperFilters $f -Type MultiString } else { Remove-ItemProperty $k UpperFilters -ErrorAction SilentlyContinue }
-  & sc.exe delete UsbDk 2>&1 | Add-Content $log; Add-Content $log "UsbDk entfernt" }
+  & sc.exe delete UsbDk 2>&1 | ForEach-Object { "$_" } | Add-Content $log; Add-Content $log "UsbDk entfernt" }
 Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','usb2ser' -Quiet) } | ForEach-Object {
   & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Out-Null; Add-Content $log "alter Treiber entfernt: $($_.Name)" }
 Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_2000' | ForEach-Object { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null }
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
 $inf = @'
 [Version]
 Signature   = "$Windows NT$"
@@ -67564,19 +67564,20 @@ Set-Content -Path (Join-Path $t 'jarvis_r1_winusb.inf') -Value $inf -Encoding AS
 $os = '2:6.1,2:6.2,2:6.3,2:10.0'
 $cdf = "[CatalogHeader]`r`nName=jarvis_r1_winusb.cat`r`nResultDir=$t`r`nPublicVersion=0x0000001`r`nEncodingType=0x00010001`r`nCATATTR1=0x10010001:OSAttr:$os`r`n`r`n[CatalogFiles]`r`n<hash>jarvis_r1_winusb.inf=$t\jarvis_r1_winusb.inf`r`n<hash>jarvis_r1_winusb.infATTR1=0x10010001:OSAttr:$os`r`n"
 Set-Content -Path (Join-Path $t 'r1.cdf') -Value $cdf -Encoding ASCII
-& (Join-Path $sdk 'makecat.exe') -v (Join-Path $t 'r1.cdf') 2>&1 | Add-Content $log
+& (Join-Path $sdk 'makecat.exe') -v (Join-Path $t 'r1.cdf') 2>&1 | ForEach-Object { "$_" } | Add-Content $log
 if (-not (Test-Path (Join-Path $t 'jarvis_r1_winusb.cat'))) { Add-Content $log "makecat fehlgeschlagen"; exit 2 }
 $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Jarvis R1 USB (nur dieser PC)' -CertStoreLocation Cert:\LocalMachine\My -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddYears(20)
+if (-not $cert) { Add-Content $log "Zertifikat nicht erstellt: $($Error[0])"; exit 5 }
 $cer = Join-Path $t 'jarvis-r1.cer'; Export-Certificate -Cert $cert -FilePath $cer | Out-Null
 Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
-& (Join-Path $sdk 'signtool.exe') sign /sm /s My /sha1 $cert.Thumbprint /fd sha256 (Join-Path $t 'jarvis_r1_winusb.cat') 2>&1 | Add-Content $log
+& (Join-Path $sdk 'signtool.exe') sign /sm /s My /sha1 $cert.Thumbprint /fd sha256 (Join-Path $t 'jarvis_r1_winusb.cat') 2>&1 | ForEach-Object { "$_" } | Add-Content $log
 $sc = $LASTEXITCODE
 Remove-Item -Path "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
 Set-Content -Path (Join-Path $t 'zert.txt') -Value $cert.Thumbprint
 if ($sc -ne 0) { Add-Content $log "signtool $sc"; exit 3 }
 $vorher = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name)
-& $pnp /add-driver (Join-Path $t 'jarvis_r1_winusb.inf') /install 2>&1 | Add-Content $log
+& $pnp /add-driver (Join-Path $t 'jarvis_r1_winusb.inf') /install 2>&1 | ForEach-Object { "$_" } | Add-Content $log
 $c = $LASTEXITCODE; Add-Content $log "pnputil $c"
 if ($c -ne 0 -and $c -ne 259 -and $c -ne 3010) { exit 4 }
 $neu = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name | Where-Object { $vorher -notcontains $_ })
