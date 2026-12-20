@@ -69008,6 +69008,31 @@ VISI_GESTEN = ("up-nod", "hard-nod", "soft-nod", "small-beat", "eye-lead", "body
 _VISI_GESTE_DE = {"nicken": "soft-nod", "nick": "soft-nod", "kopfschütteln": "shake", "schütteln": "shake", "kopf schütteln": "shake",
                   "neigen": "tilt", "kopf neigen": "tilt", "zur seite schauen": "glance", "blick": "glance", "wegschauen": "look-away",
                   "vorbeugen": "lean-in", "erschrecken": "take", "fest nicken": "hard-nod", "hochnicken": "up-nod"}
+# Sven (20.12.): mehr coole, moderne, krasse Vorlagen -> Farbverläufe (Paletten) und Effekte rund um die Figur (Leuchten, Neon, Hologramm …).
+# Palette = Farben vom Scheitel bis zum Fuß (wie visi colours.feelings), je Gefühl ein Hauch Gefühlsfarbe (gefuehl_farbton).
+VISI_PALETTEN: dict[str, tuple[str, list[str]]] = {
+    "neon": ("Neon", ["#ff2bd6", "#b026ff", "#2de2e6", "#0b3d91"]),
+    "synthwave": ("Synthwave", ["#ffd319", "#ff901f", "#ff2975", "#f222ff", "#8c1eff"]),
+    "aurora": ("Nordlicht", ["#b8fff1", "#3bf7a2", "#12c2e9", "#7b2ff7", "#2a0845"]),
+    "matrix": ("Matrix", ["#d7ffd9", "#39ff14", "#00c853", "#00591f", "#001a09"]),
+    "plasma": ("Plasma", ["#fdf0ff", "#ff5ef7", "#9d4edd", "#3a0ca3", "#10002b"]),
+    "lava": ("Lava", ["#fff3b0", "#ffb703", "#fb5607", "#c1121f", "#3d0000"]),
+    "gold": ("Gold", ["#fff8dc", "#ffd700", "#d4a017", "#8b6508", "#3b2a05"]),
+    "chrom": ("Chrom", ["#ffffff", "#d9dee5", "#9aa5b1", "#5c6773", "#1f262e"]),
+    "frost": ("Frost", ["#ffffff", "#e0f7ff", "#8fd3fe", "#3a86ff", "#0b2545"]),
+    "void": ("Schwarzes Loch", ["#e0c3fc", "#8e44ad", "#3c096c", "#10002b", "#000000"]),
+    "toxic": ("Toxic", ["#f4ff61", "#b6ff00", "#39ff14", "#0f9d58", "#052e16"]),
+    "galaxie": ("Galaxie", ["#ffd6ff", "#c77dff", "#7b2cbf", "#3c096c", "#0d1b4c"]),
+    "ozean": ("Ozean", ["#caf0f8", "#48cae4", "#0096c7", "#023e8a", "#03045e"]),
+    "sakura": ("Sakura", ["#fff0f5", "#ffc8dd", "#ffafcc", "#cdb4db", "#6d597a"]),
+    "sonne": ("Sonnenuntergang", ["#fffbe6", "#ffe066", "#ff9f1c", "#ff6b6b", "#5f0f40"]),
+    "bernstein": ("Bernstein", ["#ffe8b0", "#ffb000", "#c77700", "#6b3d00", "#1f1100"]),
+    "stealth": ("Stealth", ["#c9d1d9", "#6e7681", "#30363d", "#161b22", "#0d1117"]),
+    "eis_feuer": ("Feuer & Eis", ["#e0fbff", "#4cc9f0", "#7209b7", "#f72585", "#ff8800"]),
+    "regenbogen": ("Regenbogen", ["#ff595e", "#ffca3a", "#8ac926", "#1982c4", "#6a4c93"]),
+}
+VISI_EFFEKTE = {"aus": "Kein Effekt", "leuchten": "Leuchten", "neon": "Neon", "holo": "Hologramm", "glitch": "Glitch", "aura": "Aura",
+                "prisma": "Prisma", "orbit": "Orbit", "spiegel": "Spiegelung", "puls": "Puls"}
 VISI_SCHEMA: dict[str, tuple] = {
     "an": ("wahl", "aus", ("aus", "alle", "auswahl")),
     "geraete": ("geraete", []),
@@ -69017,7 +69042,14 @@ VISI_SCHEMA: dict[str, tuple] = {
     "grundstimmung": ("wahl", "warm", tuple(VISI_GEFUEHLE)),
     "stacheln": ("zahl", 0, (0, 100)),
     "farbe_drehen": ("zahl", 0, (-180, 180)),
-    "toenung": ("wahl", "jarvis", ("jarvis", "aus", "akzent", "status", "eigene")),
+    "toenung": ("wahl", "jarvis", ("jarvis", "palette", "aus", "akzent", "status", "eigene")),
+    "palette": ("wahl", "neon", tuple(VISI_PALETTEN) + ("eigen",)),
+    "palette_eigen": ("verlauf", []),
+    "effekt": ("wahl", "aus", tuple(VISI_EFFEKTE)),
+    "effekt_staerke": ("zahl", 60, (10, 100)),
+    "effekt_farbe": ("farbe", ""),
+    "effekt_stimme": ("bool", True),
+    "effekt_geraete": ("bool", True),
     "gefuehl_farbton": ("zahl", 20, (0, 60)),
     "toenung_farbe": ("farbe", ""),
     "gefuehl_farben": ("farben", {}),
@@ -69052,13 +69084,74 @@ VISI_VORLAGEN: dict[str, tuple[str, dict]] = {
     "eis": ("Eisblau", {"figur": "visitor", "toenung": "eigene", "toenung_farbe": "#7dd3fc", "farbe_drehen": 0, "stacheln": 60}),
     "glut": ("Glut", {"figur": "flame", "toenung": "eigene", "toenung_farbe": "#fb923c", "farbe_drehen": 20, "stacheln": 70}),
     "nacht": ("Nachttisch", {"figur": "lantern", "toenung": "eigene", "toenung_farbe": "#ef4444", "grundstimmung": "calm", "stacheln": 0, "ausschnitt": "face"}),
+    # Krass
+    "cyber": ("Cyberpunk", {"figur": "visitor", "kopf": "capsule", "koerper": "slight", "toenung": "palette", "palette": "neon", "stacheln": 35,
+                            "effekt": "glitch", "effekt_staerke": 60, "grundstimmung": "curious"}),
+    "synthwave": ("Synthwave", {"figur": "visitor", "kopf": "big", "koerper": "shrug", "toenung": "palette", "palette": "synthwave", "stacheln": 10,
+                                "effekt": "neon", "effekt_staerke": 70, "grundstimmung": "warm"}),
+    "hologramm": ("Hologramm", {"figur": "sentinel", "kopf": "", "koerper": "", "toenung": "palette", "palette": "frost", "stacheln": 10,
+                                "effekt": "holo", "effekt_staerke": 75, "effekt_farbe": "#5eead4", "grundstimmung": "calm"}),
+    "matrix": ("Matrix", {"figur": "warden", "kopf": "", "koerper": "", "toenung": "palette", "palette": "matrix", "stacheln": 25,
+                          "effekt": "holo", "effekt_staerke": 60, "grundstimmung": "neutral"}),
+    "plasma": ("Plasma", {"figur": "flame", "kopf": "", "koerper": "", "toenung": "palette", "palette": "plasma", "stacheln": 75,
+                          "effekt": "neon", "effekt_staerke": 80, "grundstimmung": "curious"}),
+    "lava": ("Lava", {"figur": "flame", "kopf": "", "koerper": "", "toenung": "palette", "palette": "lava", "stacheln": 85,
+                      "effekt": "leuchten", "effekt_staerke": 80, "grundstimmung": "curious"}),
+    "schwarzes_loch": ("Schwarzes Loch", {"figur": "keeper", "kopf": "", "koerper": "", "toenung": "palette", "palette": "void", "stacheln": 20,
+                                          "effekt": "aura", "effekt_staerke": 85, "effekt_farbe": "#a855f7", "grundstimmung": "calm"}),
+    "toxic": ("Toxic", {"figur": "warden", "kopf": "dome", "koerper": "square", "toenung": "palette", "palette": "toxic", "stacheln": 50,
+                        "effekt": "glitch", "effekt_staerke": 40, "grundstimmung": "curious"}),
+    "galaxie": ("Galaxie", {"figur": "visitor", "kopf": "big", "koerper": "shrug", "toenung": "palette", "palette": "galaxie", "stacheln": 15,
+                            "effekt": "orbit", "effekt_staerke": 70, "grundstimmung": "warm"}),
+    "feuer_eis": ("Feuer & Eis", {"figur": "sentinel", "kopf": "", "koerper": "", "toenung": "palette", "palette": "eis_feuer", "stacheln": 45,
+                                  "effekt": "neon", "effekt_staerke": 60, "grundstimmung": "curious"}),
+    "beat": ("Beat", {"figur": "visitor", "kopf": "capsule", "koerper": "shrug", "toenung": "palette", "palette": "plasma", "stacheln": 40,
+                      "effekt": "puls", "effekt_staerke": 85, "grundstimmung": "delighted"}),
+    # Modern
+    "chrom": ("Chrom", {"figur": "visitor", "kopf": "big", "koerper": "shrug", "toenung": "palette", "palette": "chrom", "stacheln": 0,
+                        "gefuehl_farbton": 15, "effekt": "spiegel", "effekt_staerke": 60, "grundstimmung": "calm"}),
+    "gold": ("Gold", {"figur": "keeper", "kopf": "", "koerper": "", "toenung": "palette", "palette": "gold", "stacheln": 5,
+                      "gefuehl_farbton": 10, "effekt": "leuchten", "effekt_staerke": 60, "grundstimmung": "warm"}),
+    "kristall": ("Kristall", {"figur": "sentinel", "kopf": "block", "koerper": "square", "toenung": "palette", "palette": "frost", "stacheln": 90,
+                              "effekt": "leuchten", "effekt_staerke": 50, "grundstimmung": "calm"}),
+    "prisma": ("Prisma", {"figur": "visitor", "kopf": "big", "koerper": "shrug", "toenung": "palette", "palette": "regenbogen", "stacheln": 20,
+                          "effekt": "prisma", "effekt_staerke": 60, "grundstimmung": "delighted"}),
+    "nordlicht": ("Nordlicht", {"figur": "lantern", "kopf": "", "koerper": "", "toenung": "palette", "palette": "aurora", "stacheln": 15,
+                                "effekt": "aura", "effekt_staerke": 60, "grundstimmung": "calm"}),
+    "ozean": ("Ozean", {"figur": "visitor", "kopf": "pebble", "koerper": "shrug", "toenung": "palette", "palette": "ozean", "stacheln": 0,
+                        "effekt": "aura", "effekt_staerke": 45, "grundstimmung": "calm"}),
+    "sonne": ("Sonnenuntergang", {"figur": "sprout", "kopf": "", "koerper": "", "toenung": "palette", "palette": "sonne", "stacheln": 10,
+                                  "effekt": "leuchten", "effekt_staerke": 40, "grundstimmung": "warm"}),
+    "sakura": ("Sakura", {"figur": "sprout", "kopf": "big", "koerper": "slight", "toenung": "palette", "palette": "sakura", "stacheln": 0,
+                          "effekt": "aura", "effekt_staerke": 35, "grundstimmung": "docile"}),
+    # Ruhig
+    "terminal": ("Retro-Terminal", {"figur": "lantern", "kopf": "pebble", "koerper": "column", "toenung": "palette", "palette": "bernstein", "stacheln": 0,
+                                    "effekt": "holo", "effekt_staerke": 45, "grundstimmung": "calm"}),
+    "stealth": ("Stealth", {"figur": "warden", "kopf": "", "koerper": "", "toenung": "palette", "palette": "stealth", "stacheln": 5,
+                            "gefuehl_farbton": 30, "grundstimmung": "neutral"}),
+    "geist": ("Geist", {"figur": "visitor", "kopf": "small", "koerper": "slight", "toenung": "palette", "palette": "chrom", "stacheln": 0,
+                        "effekt": "holo", "effekt_staerke": 30, "effekt_farbe": "#e2e8f0", "grundstimmung": "calm"}),
 }
+SPOT_SCHEMA["visi_aussehen"] = ("wahl", "wie_hud", ("wie_hud",) + tuple(VISI_VORLAGEN))  # neue Vorlagen auch am Echo Spot / R1
+VISI_VORLAGE_GRUPPE = {**{k: "natuerlich" for k in ("natuerlich", "mensch_klein", "mensch_ruhig")},
+                       **{k: "klassisch" for k in ("jarvis", "waechter", "flamme", "laterne", "spross", "huter", "aufseher", "eis", "glut")},
+                       **{k: "krass" for k in ("cyber", "synthwave", "hologramm", "matrix", "plasma", "lava", "schwarzes_loch", "toxic", "galaxie", "feuer_eis", "beat")},
+                       **{k: "modern" for k in ("chrom", "gold", "kristall", "prisma", "nordlicht", "ozean", "sonne", "sakura")},
+                       **{k: "ruhig" for k in ("nacht", "terminal", "stealth", "geist")}}
+VISI_GRUPPEN = {"krass": "Krass", "modern": "Modern", "natuerlich": "Natürlich", "klassisch": "Klassisch", "ruhig": "Ruhig", "eigen": "Eigene"}
+# Was eine Vorlage festlegt: alles am Aussehen. Wo Visi erscheint, Gefühle und Größe bleiben.
+VISI_AUSSEHEN = ("figur", "kopf", "koerper", "stacheln", "farbe_drehen", "toenung", "toenung_farbe", "gefuehl_farbton", "gefuehl_farben", "palette",
+                 "palette_eigen", "effekt", "effekt_staerke", "effekt_farbe", "grundstimmung")
 _VISI_FELD = {"figur": "figur", "figure": "figur", "kopf": "kopf", "head": "kopf", "körper": "koerper", "koerper": "koerper", "body": "koerper",
               "stimmung": "grundstimmung", "grundstimmung": "grundstimmung", "laune": "laune", "stacheln": "stacheln", "stachel": "stacheln",
               "farbe drehen": "farbe_drehen", "tönung": "toenung", "toenung": "toenung", "farbe": "toenung_farbe",
               "tönungsfarbe": "toenung_farbe", "gefühlsfarbe": "gefuehl_farbton", "farbton": "gefuehl_farbton", "ausschnitt": "ausschnitt", "größe": "groesse", "groesse": "groesse", "ringe": "ringe",
               "blick": "blick", "kugel": "kugel", "selbst": "selbst", "gefühle selbst": "selbst", "stärke": "staerke", "staerke": "staerke",
-              "gesten": "gesten", "tageszeit": "tageszeit", "zustand": "zustand", "gleich": "gleich", "dauer": "dauer", "an": "an", "kreis": "an"}
+              "gesten": "gesten", "tageszeit": "tageszeit", "zustand": "zustand", "gleich": "gleich", "dauer": "dauer", "an": "an", "kreis": "an",
+              "palette": "palette", "verlauf": "palette", "farbverlauf": "palette", "farbpalette": "palette", "effekt": "effekt", "effect": "effekt",
+              "effektstärke": "effekt_staerke", "effekt stärke": "effekt_staerke", "effekt_staerke": "effekt_staerke", "effektfarbe": "effekt_farbe",
+              "effekt farbe": "effekt_farbe", "effekt_farbe": "effekt_farbe", "effekt stimme": "effekt_stimme", "effekt_stimme": "effekt_stimme",
+              "effekt geräte": "effekt_geraete", "effekt_geraete": "effekt_geraete"}
 _VISI_JETZT: dict = {"gefuehl": "", "pad": None, "halten": 0, "geste": "", "ts": 0, "quelle": ""}
 
 
@@ -69097,6 +69190,13 @@ def _visi_wert(k: str, v):
             s = "" if s in ("", "standard", "wie figur") else (_visi_rueck(VISI_KOERPER, s) or s)
         elif k == "grundstimmung":
             s = _visi_rueck(VISI_GEFUEHLE, s) or s
+        elif k == "palette":
+            s = "eigen" if s in ("eigen", "eigene", "eigener verlauf") else (_visi_rueck({x: n for x, (n, _f) in VISI_PALETTEN.items()}, s) or s.replace(" ", "_"))
+        elif k == "effekt":
+            s = {"kein": "aus", "keiner": "aus", "ohne": "aus", "nein": "aus", "hologram": "holo", "glühen": "leuchten", "gluehen": "leuchten",
+                 "regenbogen": "prisma", "teilchen": "orbit", "spiegeln": "spiegel", "pulsieren": "puls"}.get(s, _visi_rueck(VISI_EFFEKTE, s) or s)
+        elif k == "toenung":
+            s = {"verlauf": "palette", "farbverlauf": "palette"}.get(s, s)
         elif k == "an":
             s = {"ein": "alle", "ja": "alle", "überall": "alle", "ueberall": "alle", "nein": "aus", "true": "alle", "false": "aus"}.get(s, s)
         return (True, s) if s in rest[0] else (False, None)
@@ -69112,6 +69212,11 @@ def _visi_wert(k: str, v):
             if x and x not in out:
                 out.append(x)
         return True, out[:50]
+    if art == "verlauf":
+        if not isinstance(v, list):
+            return False, None
+        ls = [str(c).lower() for c in v if isinstance(c, str) and _re.fullmatch(r"#[0-9a-fA-F]{6}", c)][:5]
+        return (True, ls) if len(ls) >= 2 or not ls else (False, None)
     if art == "farben":
         if not isinstance(v, dict):
             return False, None
@@ -69139,6 +69244,45 @@ def visi_get() -> dict:
     return _visi_clean(_kv_get("visi", {}) or {})
 
 
+def visi_eigene() -> dict:
+    """Eigene Vorlagen (im Designer gespeichert): {schlüssel: {"name", "werte"}}."""
+    d = _kv_get("visi_eigene", {}) or {}
+    return {k: v for k, v in d.items() if isinstance(v, dict) and isinstance(v.get("werte"), dict)} if isinstance(d, dict) else {}
+
+
+def visi_vorlagen() -> dict:
+    """Alle Vorlagen: eingebaute + eigene -> {schlüssel: (name, gruppe, werte)}."""
+    out = {k: (n, VISI_VORLAGE_GRUPPE.get(k, "klassisch"), w) for k, (n, w) in VISI_VORLAGEN.items()}
+    for k, v in visi_eigene().items():
+        out[k] = (str(v.get("name") or k)[:40], "eigen", v["werte"])
+    return out
+
+
+def visi_vorlage_werte(w: dict) -> dict:
+    """Werte einer Vorlage, vollständig: alles am Aussehen, was sie nicht nennt, wird Standard (kein Effekt von vorher bleibt hängen)."""
+    w = {k: v for k, v in (w or {}).items() if k in VISI_SCHEMA and k not in ("an", "geraete")}
+    c = _visi_clean({**{k: VISI_STD[k] for k in VISI_AUSSEHEN}, **w})
+    return {k: c[k] for k in (*VISI_AUSSEHEN, *(x for x in w if x not in VISI_AUSSEHEN))}
+
+
+def _visi_vorlage_finden(v: str) -> str:
+    """Schlüssel oder Name (auch deutsch, mit Umlauten/Leerzeichen) -> Schlüssel."""
+    s = str(v or "").strip().lower()
+    alle = visi_vorlagen()
+    if s in alle:
+        return s
+    norm = lambda x: _re.sub(r"[^a-z0-9]", "", x.lower().replace("ü", "u").replace("ä", "ae").replace("ö", "oe").replace("ß", "ss").replace("&", "und"))  # noqa: E731
+    for k, (n, _g, _w) in alle.items():
+        if norm(k) == norm(s) or norm(n) == norm(s) or norm(n.split(" (")[0]) == norm(s):
+            return k
+    return ""
+
+
+def visi_vorlage_anwenden(v: str) -> dict | None:
+    k = _visi_vorlage_finden(v)
+    return visi_set(visi_vorlage_werte(visi_vorlagen()[k][2])) if k else None
+
+
 def visi_set(d: dict | None, lernen: bool = True) -> dict:
     neu = _visi_clean(d, visi_get())
     _kv_set("visi", neu)
@@ -69152,7 +69296,9 @@ def visi_set(d: dict | None, lernen: bool = True) -> dict:
                 teile.append(f"Körper {VISI_KOERPER[neu['koerper']]}")
             teile += [f"Grundstimmung {VISI_GEFUEHLE[neu['grundstimmung']]}", f"Stacheln {neu['stacheln']} %",
                       {"jarvis": "in Jarvis-Farben", "aus": "ohne Tönung", "akzent": "in Akzentfarbe getönt", "status": "in Statusfarbe getönt",
-                       "eigene": f"getönt in {neu['toenung_farbe'] or 'eigener Farbe'}"}[neu["toenung"]],
+                       "eigene": f"getönt in {neu['toenung_farbe'] or 'eigener Farbe'}",
+                       "palette": "im Farbverlauf " + (VISI_PALETTEN[neu["palette"]][0] if neu["palette"] in VISI_PALETTEN else "(eigener Verlauf)")}[neu["toenung"]],
+                      f"Effekt {VISI_EFFEKTE[neu['effekt']]}" + (f" ({neu['effekt_staerke']} %)" if neu["effekt"] != "aus" else ""),
                       "Gefühle wählt Jarvis selbst" if neu["selbst"] else "Gefühle nur auf Zuruf"]
             wo = {"aus": "nirgends (Kreis bleibt)", "alle": "auf allen Geräten", "auswahl": f"auf {len(neu['geraete'])} ausgewählten Geräten"}[neu["an"]]
             fact_add(f"Sven hat Jarvis' Gesicht (Visi) so gestaltet: {', '.join(teile)}. Visi statt Kreis: {wo}.",
@@ -69189,11 +69335,14 @@ def visi_fuehlen(gefuehl: str = "", pad: dict | None = None, halten: float = 0, 
 
 @app.get("/j/visi")
 async def visi_api():
-    return JSONResponse({"visi": visi_get(), "std": VISI_STD, "jetzt": _VISI_JETZT, "vorlagen_werte": {k: w for k, (_n, w) in VISI_VORLAGEN.items()},
+    alle = visi_vorlagen()
+    return JSONResponse({"visi": visi_get(), "std": VISI_STD, "jetzt": _VISI_JETZT, "vorlagen_werte": {k: visi_vorlage_werte(w) for k, (_n, _g, w) in alle.items()},
+                         "gruppen": VISI_GRUPPEN, "vorlagen_gruppe": {k: g for k, (_n, g, _w) in alle.items()},
+                         "paletten": {k: {"name": n, "farben": f} for k, (n, f) in VISI_PALETTEN.items()}, "effekte": VISI_EFFEKTE,
                          "schema": {k: {"art": v[0], "std": v[1], **({"opts": list(v[2])} if v[0] == "wahl" else {}),
                                         **({"min": v[2][0], "max": v[2][1]} if v[0] == "zahl" else {})} for k, v in VISI_SCHEMA.items()},
                          "namen": {"figur": VISI_FIGUREN, "kopf": VISI_KOEPFE, "koerper": VISI_KOERPER, "gefuehl": VISI_GEFUEHLE},
-                         "vorlagen": {k: n for k, (n, _) in VISI_VORLAGEN.items()}}, headers={"Cache-Control": "no-store"})
+                         "vorlagen": {k: n for k, (n, _g, _w) in alle.items()}}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/j/visi")
@@ -69208,10 +69357,28 @@ async def visi_post(request: Request):
         _kv_set("visi", {})
         return JSONResponse({"ok": True, "visi": visi_set({})})
     if d.get("vorlage"):
-        v = str(d["vorlage"])
-        if v not in VISI_VORLAGEN:
-            return JSONResponse({"fehler": "Unbekannte Vorlage"})
-        return JSONResponse({"ok": True, "visi": visi_set(VISI_VORLAGEN[v][1])})
+        neu = visi_vorlage_anwenden(str(d["vorlage"]))
+        return JSONResponse({"ok": True, "visi": neu} if neu else {"fehler": "Unbekannte Vorlage"})
+    if d.get("vorlage_speichern"):
+        name = _re.sub(r"\s+", " ", str(d["vorlage_speichern"])).strip()[:40]
+        if not name:
+            return JSONResponse({"fehler": "Name fehlt"})
+        eig = visi_eigene()
+        key = "e_" + (_re.sub(r"[^a-z0-9]+", "_", name.lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")).strip("_") or "vorlage")[:30]
+        if key not in eig and len(eig) >= 40:
+            return JSONResponse({"fehler": "Höchstens 40 eigene Vorlagen. Bitte erst eine löschen."})
+        quelle = visi_get() if not isinstance(d.get("visi"), dict) else _visi_clean(d["visi"], visi_get())
+        eig[key] = {"name": name, "werte": {k: quelle[k] for k in VISI_AUSSEHEN} | {"ausschnitt": quelle["ausschnitt"]}}
+        _kv_set("visi_eigene", eig)
+        emit("visi", visi_get())
+        return JSONResponse({"ok": True, "vorlage": key})
+    if d.get("vorlage_loeschen"):
+        eig = visi_eigene()
+        if eig.pop(str(d["vorlage_loeschen"]), None) is None:
+            return JSONResponse({"fehler": "Diese eigene Vorlage gibt es nicht"})
+        _kv_set("visi_eigene", eig)
+        emit("visi", visi_get())
+        return JSONResponse({"ok": True})
     return JSONResponse({"ok": True, "visi": visi_set(d.get("visi") if isinstance(d.get("visi"), dict) else {}, lernen=not d.get("still"))})
 
 
@@ -69245,25 +69412,28 @@ async def _t_visi_gefuehl(a, ctx):
        "Schlüssel: an (aus|alle|auswahl = Kreis wird zu Visi), figur (Hüter|Besucher|Spross|Wächter|Laterne|Flamme|Aufseher), "
        "kopf (Klein|Kapsel|Groß|Block|Kiesel|Tropfen|Kuppel|Laib|standard), koerper (Berg|Säule|Eckig|Langer Hals|Schmal|Schultern|Spitz|standard), "
        "grundstimmung (ruhig|herzlich|neugierig|unsicher|begeistert|…), stacheln (0–100), farbe_drehen (-180–180 Grad), "
-       "toenung (jarvis = Jarvis-Farben|aus|akzent|status|eigene), toenung_farbe (#rrggbb), gefuehl_farbton (0–60 % Gefühlsfarbe in den Jarvis-Farben), ausschnitt (bust|face), groesse (50–150 %), ringe (Kreis-Ringe um Visi), "
+       "toenung (jarvis = Jarvis-Farben|palette = Farbverlauf|aus|akzent|status|eigene), toenung_farbe (#rrggbb), palette (Farbverlauf: " + "|".join(n for n, _f in VISI_PALETTEN.values()) + "), "
+       "effekt (" + "|".join(VISI_EFFEKTE.values()) + "), effekt_staerke (10–100), effekt_farbe (#rrggbb, leer = passend), effekt_stimme (Effekt geht mit der Stimme), "
+       "gefuehl_farbton (0–60 % Gefühlsfarbe), ausschnitt (bust|face), groesse (50–150 %), ringe (Kreis-Ringe um Visi), "
        "blick (folgt Maus/Finger), kugel (beim Arbeiten zur Kugel), selbst (Gefühle selbst wählen), staerke (10–100), gesten, tageszeit, laune, zustand, "
-       "gleich (alle Geräte gleiches Gefühl), dauer (Sekunden je Gefühl). vorlage = natuerlich|mensch_klein|mensch_ruhig|jarvis|waechter|flamme|laterne|spross|huter|aufseher|eis|glut|nacht. "
+       "gleich (alle Geräte gleiches Gefühl), dauer (Sekunden je Gefühl). vorlage = Name oder Schlüssel: " + ", ".join(n for n, _w in VISI_VORLAGEN.values()) + " (oder eine eigene). "
        "Ohne alles: aktuelles Aussehen sagen.",
        {"einstellung": ("text", False, ""), "wert": ("text", False, ""), "vorlage": ("text", False, "")}, "normal", group=_VISIG)
 async def _t_visi_aussehen(a, ctx):
-    v = str(a.get("vorlage") or "").strip().lower().replace("ü", "u").replace("ä", "ae")
+    v = str(a.get("vorlage") or "").strip()
     if v:
-        if v not in VISI_VORLAGEN:
-            return {"fehler": "Unbekannte Vorlage. Möglich: " + ", ".join(VISI_VORLAGEN)}
-        visi_set(VISI_VORLAGEN[v][1])
-        return {"meldung": f"Visi sieht jetzt aus wie die Vorlage „{VISI_VORLAGEN[v][0]}“."}
+        k = _visi_vorlage_finden(v)
+        if not k:
+            return {"fehler": "Unbekannte Vorlage. Möglich: " + ", ".join(n for n, _g, _w in visi_vorlagen().values())}
+        visi_vorlage_anwenden(k)
+        return {"meldung": f"Visi sieht jetzt aus wie die Vorlage „{visi_vorlagen()[k][0]}“."}
     e = str(a.get("einstellung") or "").strip().lower()
     k = e if e in VISI_SCHEMA else _VISI_FELD.get(e, "")
     if not k:
         if e:
             return {"fehler": f"Die Einstellung „{e}“ kenne ich nicht.", "einstellungen": list(VISI_SCHEMA)}
-        return {"visi": visi_get(), "vorlagen": {x: n for x, (n, _) in VISI_VORLAGEN.items()}}
-    if VISI_SCHEMA[k][0] in ("geraete", "farben"):
+        return {"visi": visi_get(), "vorlagen": {x: n for x, (n, _g, _w) in visi_vorlagen().items()}}
+    if VISI_SCHEMA[k][0] in ("geraete", "farben", "verlauf"):
         return {"fehler": f"{k} bitte im Visi-Designer einstellen."}
     ok, _w = _visi_wert(k, a.get("wert", ""))
     if not ok:
