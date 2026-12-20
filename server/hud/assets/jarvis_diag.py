@@ -2055,6 +2055,37 @@ def _power_ok(raw: dict) -> str:
     return ""
 
 
+def _jarvis_start_cmd() -> str:
+    """Befehl, der Jarvis am PC startet (wie die Verknüpfung „Jarvis HUD“)."""
+    ld = HOME / ".openjarvis" / "launcher"
+    if (ld / "jarvis.exe").exists():
+        return f'"{ld / "jarvis.exe"}"'
+    st = ld / "start-jarvis-remote.ps1"
+    if st.exists():
+        sr = os.environ.get("SystemRoot", r"C:\Windows")
+        return (f'"{sr}\\System32\\conhost.exe" --headless "{sr}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" '
+                f'-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{st}"')
+    return ""
+
+
+def nach_neustart_starten() -> bool:
+    """Jarvis nach dem nächsten Anmelden einmal starten (RunOnce), damit es weitermachen kann,
+    auch ohne Autostart (Sven 20.12.: nach dem Speichertest war Jarvis nicht offen)."""
+    if not IS_WIN:
+        return False
+    cmd = _jarvis_start_cmd()
+    if not cmd:
+        return False
+    try:
+        import winreg  # noqa: PLC0415
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\RunOnce") as k:
+            winreg.SetValueEx(k, "JarvisDiagnoseWeiter", 0, winreg.REG_SZ, cmd)
+        return True
+    except OSError as exc:
+        print(f"[diag] RunOnce: {exc}", flush=True)
+        return False
+
+
 def _reboot_soon(delay: float = 4.0) -> None:
     def go():
         if IS_WIN:
@@ -4817,6 +4848,7 @@ def _memtest_planen() -> dict:
     r = _need(admin_call("memtest", {}))
     if r.get("ok", True):
         _save(MEMTEST_FILE, {"t": time.time(), "boot": _boot_time(), "fertig": False})
+        nach_neustart_starten()
     return r
 
 
@@ -5142,6 +5174,7 @@ def plan_run(opts: dict | None = None, auto: bool = False) -> dict:
                 continue
             if r.get("neustart"):
                 s["boot"] = _boot_time()
+                nach_neustart_starten()
                 s["alt"] = r.get("alt", "")
                 s["ergebnis"] = (r.get("meldung") or "")[:300]
                 plan["wartet"] = f"Neustart für „{s['name']}“. Jarvis macht danach an dieser Stelle weiter."
