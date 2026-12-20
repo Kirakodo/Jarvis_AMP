@@ -1868,10 +1868,12 @@ ausgeschaltet.
 
 ### Bedienung wie Alexa (Echo-Modus)
 
-- Von Android ist nichts zu sehen: keine Leisten, kein Android-Lautstärkeregler, kein „Was ist neu“. Beim Einrichten macht Jarvis die App zum Geräte-Besitzer und sperrt das Gerät auf Jarvis. Tippen oder Wischen am Rand öffnet dann nichts mehr von Android. Nach einem App-Update einmal **Nur Jarvis einrichten** wählen, damit die Sperre greift.
+- Von Android ist nichts zu sehen: keine Leisten, kein Android-Lautstärkeregler, kein „Was ist neu“. Jarvis macht die App zum Geräte-Besitzer und sperrt das Gerät auf Jarvis. Tippen oder Wischen am Rand öffnet dann nichts mehr von Android.
+- **Am Gerät musst du nichts tun:** Steckst du Echo Spot oder R1 per USB an den PC mit Jarvis, spielt Jarvis bei Bedarf die passende App auf, sperrt Android und startet Jarvis, ganz ohne Klick (abschalten mit `JARVIS_ECHO_AUTO=0`). Nur wenn eine andere App (z. B. die Kiosk-App des Images) die Sperre blockiert, einmal **Nur Jarvis einrichten** im Fenster wählen.
 - Keine Handy-Leiste und keine Knöpfe vom PC oder Handy. Jedes Fenster füllt den Kreis (beim R1 den ganzen Bildschirm), der Inhalt steht mittig mit großen Knöpfen und lässt sich scrollen.
 - Die App schaltet sich selbst in den Geräte-Modus, sobald sie den runden Bildschirm erkennt. Ein neues Einrichten ist dafür nicht nötig.
-- Einstellungen am Gerät (Schnellmenü → Einstellungen) sind eine runde Liste wie bei Alexa: Nicht stören, Mikrofon, Helligkeit, Lautstärke, Jarvis spricht, Lichtring (an/aus, Stil, Verhalten beim Warten, Helligkeit), Startbild, Nachtmodus und ganz unten „Alle Jarvis-Einstellungen“.
+- Einstellungen am Gerät (Schnellmenü → Einstellungen) sehen aus wie bei der Galaxy Watch: runde Liste, Zeilen mit farbigem Symbol und Schalter, oben und unten werden die Zeilen kleiner und blasser, am rechten Rand zeigt ein Bogen beim Blättern, wo du bist. Inhalt: Nicht stören, Mikrofon, Helligkeit, Lautstärke, Jarvis spricht, Lichtring (an/aus, Stil, Verhalten beim Warten, Helligkeit), Startbild, Nachtmodus und ganz unten „Alle Einstellungen“.
+- Alle Listen am Echo (auch „Alle Einstellungen“ und Fenster) werden zum Rand kleiner. Am R1 blättert das Drehrad Zeile für Zeile wie die Lünette einer Uhr, Drücken (Enter) tippt die Zeile in der Mitte an.
 
 ### Lichtring und alles am PC einstellen
 
@@ -1882,7 +1884,7 @@ Am PC im Fenster **Echo Spot** (bzw. **Rabbit R1**) → Reiter **Ansicht**. Jede
 - Per Sprache geht es auch, z. B. „Mach den Ring am Echo rot, wenn er zuhört“ oder „Stell den Ring auf Alexa-Stil“.
 - Lichtring am Rand im Jarvis-Stil: Cyan = Jarvis hört zu, denkt oder spricht. Rot = Mikrofon aus. Gelb = neue Meldung (antippen löscht sie). Farben und Stil stellst du am PC ein (siehe unten).
 - Lautstärke: Die Tasten zeigen den Pegel als weißen Ring und eine Zahl von 0 bis 10.
-- Von oben wischen öffnet das Schnellmenü: Startseite, Nicht stören, Mikrofon, Nachtuhr, Sprechen, Einstellungen, Helligkeit und Lautstärke.
+- Von oben wischen öffnet das Schnellmenü wie bei der Uhr: Uhrzeit und Datum, sechs runde Knöpfe (Nicht stören, Mikrofon, Sprechen, Start, Nachtuhr, Einstellungen) und Helligkeit/Lautstärke als breite Pillen (irgendwo antippen oder ziehen).
 - Vom linken Rand wischen = zurück (schließt auch die Einstellungen).
 - Mute-Taste kurz = Mikrofon aus/an (wie bei Alexa), doppelt = Schnellmenü. Lässt sich unter Echo Spot → Tasten ändern.
 - Nicht stören: keine Töne und keine Ansagen. Wecker und Timer klingeln trotzdem. Ein laufender Timer steht oben am Rand.
