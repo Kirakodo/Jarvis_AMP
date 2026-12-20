@@ -165,6 +165,7 @@ check(k60["gefahr"] == "hoch" and "TWRP" in k60["risiko"], "Kernel-Tausch: Risik
 check("kernel60" not in [f["id"] for f in d.adb_punkte(dict(rk, prop={"ro.product.device": "andere"}))[0]["fixes"]], "anderes Gerät: kein Spot-Kernel")
 wf = (ROOT / ".github" / "workflows" / "spot-kernel.yml").read_text(encoding="utf-8")
 check("3e46726afcbe2972733296cbcbee36a4c0adf60f" in wf and "-kiosksatellite-rook-2026.11.1" in wf, "Kernel-Bau: gleicher Stand + Version wie das Spot-Image")
+check("GH_REPO: ${{ github.repository }}" in wf, "Release-Schritt kennt das Repo (gh läuft außerhalb des Checkouts)")
 pt = (ROOT / "spot-kernel" / "0002-lcm-hx8379c-rook-INX-60Hz.patch").read_text(encoding="utf-8")
 check("-\t\tparams->dsi.vertical_frontporch = 108;" in pt and "+\t\tparams->dsi.vertical_frontporch = 9;" in pt, "Patch ändert nur den Front-Porch (50 -> 60 Hz)")
 
