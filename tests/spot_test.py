@@ -10,6 +10,7 @@
 4. Server: Ziel-Wahl, Werkzeuge kritisch mit Warnung, Fenster per Sprache, Gehirn-Eintrag, Werkzeug-Bereich.
 Kein Netz, kein Spot nötig. Aufruf: python tests/spot_test.py
 """
+import re
 import asyncio
 import hashlib
 import json
@@ -512,9 +513,20 @@ check("--es einrichten_url" in src and "SetupActivity" in src, "ohne root: Adres
 check("echo_update" in h.TOOLS and 'data-act="spot-update"' in html and '"img"' in src and "Update suchen und einspielen" in (ROOT / "android/app/src/main/java/de/devsven/jarvis/Diagnose.java").read_text(encoding="utf-8"),
       "Update per Sprache, Fenster und Gerätediagnose")
 check("const ECHO = (() => {" in html and "window.jarvisVol = vol" in html and "echo-q" in html, "Echo-Modus: Lichtring, Lautstärke-Ring, Schnellmenü")
-check('body.echo #m-nav' in html and 'body.rund:not(.drawer-open) .drawer' in html and 'body.echo.drawer-open .drawer' in html and 'document.body.classList.toggle("echo", on)' in html,
+check('body.echo #m-nav' in html and 'body.rund:not(.drawer-open) .drawer' in html and 'html body.echo.drawer-open:not(.solo):not(.x-kein) .drawer.drawer' in html
+      and '.pg:not(.in-sw))[hidden]' in html and 'document.body.classList.toggle("echo", on)' in html,
       "Echo: keine Handy-Leiste/Knöpfe, Einstellungen nur offen sichtbar und im Kreis")
-check('data-eq="${a}"' in html and '"Jarvis", "jset"' in html, "Schnellmenü öffnet Jarvis-Einstellungen")
+check('x.id = "echo-s"' in html and 'z("alle", "Alle Jarvis-Einstellungen"' in html and "#echo-s .es-z" in html, "Einstellungen am Gerät: runde Liste wie Alexa, führt zu allen Jarvis-Einstellungen")
+check(all(k in h.SPOT_SCHEMA for k in ("ring", "ring_stil", "ring_ruhe", "ring_breite", "ring_hell", "ring_tempo", "ring_farbe_hoert", "ring_farbe_mikro",
+                                        "echo_dnd", "echo_mikro_aus", "echo_helligkeit", "echo_lautstaerke"))
+      and '["Lichtring (Rand)"' in html and '["Gerät (wie Alexa)"' in html and "st-jarvis" in html and "--r-hoert" in html,
+      "Lichtring im Jarvis-Stil: Stil, Farben je Zustand, Breite, Helligkeit, Tempo am PC einstellbar")
+r = h.spot_ansicht_set({"ring_stil": "segmente", "ring_farbe_mikro": "#ff00ff", "echo_dnd": True, "ring_breite": 999}, geraet="r1")
+check(r["ansicht"]["ring_stil"] == "segmente" and r["ansicht"]["ring_farbe_mikro"] == "#ff00ff" and r["ansicht"]["echo_dnd"] is True
+      and r["ansicht"]["ring_breite"] != 999 and h.spot_ansicht_get("spot")["ansicht"]["ring_stil"] == "jarvis",
+      f"Ring/Gerät je Gerät (R1 eigene Werte), Grenzen geprüft ({r['ansicht']['ring_breite']})")
+check('form()' in html and '<rect class="a"' in html and "body.echo.r1face { --eq-w: 100vw" in html, "R1: eckiger Ring und Fenster in voller Größe")
+check("JarvisApp.setGeraet(true)" in html and "public void setGeraet(boolean on)" in java and "geraetArt()" in java, "HUD schaltet die App in den Geräte-Modus (api 21)")
 bes = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "Besitzer.java").read_text(encoding="utf-8")
 man = (ROOT / "android" / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
 check("LOCK_TASK_FEATURE_NONE" in bes and "setStatusBarDisabled" in bes and "startLockTask" in bes and "setSystemGestureExclusionRects" in bes
@@ -528,7 +540,7 @@ check('const SPOT = (() => {' in html and 'F("spot", "Echo Spot"' in html and '"
 check('classList.toggle("rund"' in html and "body.rund .dlg" in html, "HUD: runde Ansicht für 480×480")
 check("const SPOTFACE = (() => {" in html and "window.jarvisKey = key" in html and 'data-act="spot-tab"' in html, "HUD: Zifferblatt, Tasten, Reiter Ansicht/Tasten")
 java = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "MainActivity.java").read_text(encoding="utf-8")
-check(("return 18;" in java or "return 19;" in java or "return 20;" in java) and "dispatchKeyEvent" in java and "jarvisKey(" in java and "jarvisAssistKey" in java and "ADJUST_TOGGLE_MUTE" in java,
+check(bool(re.search(r"return (1[89]|2\d);", java)) and "dispatchKeyEvent" in java and "jarvisKey(" in java and "jarvisAssistKey" in java and "ADJUST_TOGGLE_MUTE" in java,
       "App: Tasten ans HUD (api 18), Lautstärke, Assistent-Taste")
 # Alle Echos: Modell erkennen, Anleitung je Modell, ehrliche „geht nicht“-Liste, Werkzeug
 check(h.echo_modell("rook\nEcho Spot\n") == "rook" and h.echo_modell("product: AEOCN") == "cronos" and h.echo_modell("biscuit_puffin") == "biscuit"

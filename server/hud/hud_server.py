@@ -67634,6 +67634,15 @@ SPOT_SCHEMA: dict[str, tuple] = {
     "wischen": ("bool", True), "doppeltippen": ("wahl", "nichts", ("jarvis", "sprechen", "seite", "nacht", "nichts")),
     "lange_druecken": ("wahl", "sprechen", ("jarvis", "sprechen", "seite", "nacht", "nichts")),
     "karussell_effekt": ("wahl", "blende", ("keine", "blende", "schieben", "zoom")),
+    # Lichtring am Rand (Echo-Modus, Sven 19.12.: „Gib mir Kontrolle über den Ring, im Jarvis-Stil, alles am PC einstellbar“)
+    "ring": ("bool", True), "ring_stil": ("wahl", "jarvis", ("jarvis", "alexa", "segmente", "welle", "punkte")),
+    "ring_ruhe": ("wahl", "aus", ("aus", "dezent", "an")), "ring_breite": ("zahl", 100, (40, 250)), "ring_hell": ("zahl", 100, (10, 100)),
+    "ring_tempo": ("zahl", 100, (25, 300)), "ring_glanz": ("bool", True), "ring_animation": ("bool", True), "ring_meldungen": ("bool", True),
+    "ring_farbe_hoert": ("farbe", ""), "ring_farbe_denkt": ("farbe", ""), "ring_farbe_spricht": ("farbe", ""), "ring_farbe_mikro": ("farbe", ""),
+    "ring_farbe_meldung": ("farbe", ""), "ring_farbe_ruhe": ("farbe", ""), "ring_farbe_lautstaerke": ("farbe", ""),
+    # Gerät (am PC einstellbar, das Gerät übernimmt es sofort; am Gerät geändert, steht es auch hier)
+    "echo_dnd": ("bool", False), "echo_mikro_aus": ("bool", False), "echo_helligkeit": ("zahl", 80, (5, 100)), "echo_lautstaerke": ("zahl", 50, (0, 100)),
+    "echo_statuszeile": ("bool", True), "echo_schnellmenue": ("bool", True), "echo_zurueck_wischen": ("bool", True),
 }
 SPOT_ANSICHT_STD = {k: (list(v[1]) if isinstance(v[1], list) else v[1]) for k, v in SPOT_SCHEMA.items()}
 SPOT_VORLAGEN = {

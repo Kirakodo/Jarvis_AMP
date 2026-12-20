@@ -903,9 +903,15 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 20; }
+        @JavascriptInterface public int api() { return 21; }
         /** api 20: läuft die App als Jarvis-Gerät (Spot/R1)? Dann kein „Was ist neu“, eigene Lautstärke-Anzeige. */
         @JavascriptInterface public boolean geraet() { return MainActivity.this.geraet(); }
+        /** api 21: Das HUD erkennt den runden Echo-Bildschirm selbst und schaltet den Geräte-Modus ein (ohne neues Einrichten):
+         *  keine Android-Leisten, Lautstärke still, als Geräte-Besitzer gesperrt. Ausschalten nur auf nicht runden Bildschirmen. */
+        @JavascriptInterface public void setGeraet(boolean on) {
+            getSharedPreferences("jarvis_geraet", MODE_PRIVATE).edit().putBoolean("an", on).apply();
+            ui.post(() -> { immersive(on || geraet()); if (geraet()) { Besitzer.sperren(MainActivity.this); Besitzer.raender(web); } });
+        }
         /** api 20: Bildschirm-Helligkeit 0,05…1 (nur dieses Fenster, Jarvis ist auf dem Gerät ja immer vorne). */
         @JavascriptInterface public void brightness(float v) {
             ui.post(() -> { android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -987,7 +993,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void openNotifySettings() { ui.post(MainActivity.this::openNotifySettings); }
         @JavascriptInterface public String version() { return BuildConfigLite.version(MainActivity.this); }
         /** Welche App-Variante: handy, spot oder r1 (für das passende Update). */
-        @JavascriptInterface public String geraet() { return Geraet.art(MainActivity.this); }
+        /** Welche App-Variante: handy, spot oder r1 (für das passende Update). Eigener Name: geraet() (boolean) gibt es schon. */
+        @JavascriptInterface public String geraetArt() { return Geraet.art(MainActivity.this); }
         /** api 9: App-Update direkt in der App laden und installieren (ohne Browser/Downloads). */
         @JavascriptInterface public void installUpdate(String url, String version) { Updater.start(MainActivity.this, url, version, false); }
         @JavascriptInterface public String updateState() { return Updater.stateJson(MainActivity.this); }
