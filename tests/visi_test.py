@@ -129,6 +129,42 @@ check("Rabbit R1" in m.get("meldung", "") and h.spot_ansicht_get("r1")["ansicht"
 m = run(tt, {"geraet": "r1", "taste": "rad hoch", "art": "lang", "aktion": "sprechen"})
 check(h.spot_ansicht_get("r1")["tasten"]["laut_lang"] == "sprechen" and "Rad hoch" in m["meldung"], "R1-Taste per Sprache")
 
+# 6c. Mehr Vorlagen (Sven 20.12.): Farbverläufe, Effekte, Gruppen, eigene Vorlagen
+r = c.get("/j/visi").json()
+check(len(r["vorlagen"]) >= 35 and len(r["paletten"]) >= 15 and set(r["effekte"]) >= {"neon", "glitch", "holo", "aura", "orbit", "prisma", "puls", "spiegel"},
+      "viele Vorlagen, Farbverläufe und Effekte")
+check(all(r["vorlagen_gruppe"][k] in r["gruppen"] for k in r["vorlagen"]) and list(r["vorlagen_gruppe"].values()).count("krass") >= 8, "Vorlagen in Gruppen (Krass …)")
+check(all(len(p["farben"]) >= 2 for p in r["paletten"].values()), "jeder Verlauf hat Farben")
+for k, (_n, w) in h.VISI_VORLAGEN.items():
+    cw = h._visi_clean(w)
+    check(all(cw[x] == h._visi_clean({x: w[x]})[x] for x in w), f"Vorlage {k}: alle Werte gültig")
+h.visi_set({"effekt": "glitch", "palette_eigen": ["#111111", "#222222"], "an": "alle"})
+r = c.post("/j/visi", json={"vorlage": "chrom"}).json()
+check(r["visi"]["effekt"] == "spiegel" and r["visi"]["palette"] == "chrom" and r["visi"]["an"] == "alle", "Vorlage Chrom: Effekt + Verlauf, Ort bleibt")
+r = c.post("/j/visi", json={"vorlage": "natuerlich"}).json()
+check(r["visi"]["effekt"] == "aus" and r["visi"]["toenung"] == "jarvis", "Vorlage ohne Effekt setzt alten Effekt zurück")
+check(c.post("/j/visi", json={"vorlage": "Feuer & Eis"}).json()["visi"]["palette"] == "eis_feuer", "Vorlage auch über den Namen")
+a = h._visi_clean({"palette": "Nordlicht", "effekt": "Hologramm", "palette_eigen": ["#ff0000", "rot", "#00ff00", "#0000ff"], "effekt_staerke": 500, "toenung": "verlauf"})
+check(a["palette"] == "aurora" and a["effekt"] == "holo" and a["palette_eigen"] == ["#ff0000", "#00ff00", "#0000ff"] and a["effekt_staerke"] == 100 and a["toenung"] == "palette",
+      "Verlauf/Effekt mit deutschen Namen, eigener Verlauf geprüft")
+check(h._visi_clean({"palette_eigen": ["#ff0000"]})["palette_eigen"] == [], "eigener Verlauf braucht 2 Farben")
+h.visi_set({"figur": "flame", "palette": "lava", "toenung": "palette", "effekt": "neon"})
+r = c.post("/j/visi", json={"vorlage_speichern": "Mein Feuer"}).json()
+check(r.get("ok") and r["vorlage"] == "e_mein_feuer", "eigene Vorlage speichern")
+g = c.get("/j/visi").json()
+check(g["vorlagen"]["e_mein_feuer"] == "Mein Feuer" and g["vorlagen_gruppe"]["e_mein_feuer"] == "eigen" and g["vorlagen_werte"]["e_mein_feuer"]["effekt"] == "neon",
+      "eigene Vorlage in der Liste (Gruppe Eigene)")
+h.visi_set({"figur": "visitor", "effekt": "aus"})
+check("Mein Feuer" in run(ta, {"vorlage": "mein feuer"})["meldung"] and h.visi_get()["figur"] == "flame", "eigene Vorlage per Sprache")
+check(c.post("/j/visi", json={"vorlage_loeschen": "e_mein_feuer"}).json().get("ok") and "e_mein_feuer" not in c.get("/j/visi").json()["vorlagen"], "eigene Vorlage löschen")
+check(c.post("/j/visi", json={"vorlage_speichern": "  "}).json().get("fehler"), "eigene Vorlage ohne Namen abgelehnt")
+check("Cyberpunk" in run(ta, {"vorlage": "Cyberpunk"})["meldung"] and h.visi_get()["effekt"] == "glitch", "„Nimm die Vorlage Cyberpunk“")
+check(run(ta, {"einstellung": "effekt", "wert": "Neon"})["visi"]["effekt"] == "neon", "Effekt per Sprache")
+check(run(ta, {"einstellung": "verlauf", "wert": "Galaxie"})["visi"]["palette"] == "galaxie", "Farbverlauf per Sprache")
+check(h._spot_ansicht_clean({"visi_aussehen": "cyber"})["visi_aussehen"] == "cyber" and h._spot_ansicht_clean({"visi_aussehen": "galaxie"})["visi_aussehen"] == "galaxie",
+      "neue Vorlagen auch am Echo Spot / R1")
+c.post("/j/visi", json={"zuruecksetzen": True})
+
 # 7. HUD enthält alles
 html = (hud / "index.html").read_text(encoding="utf-8")
 for teil, name in [('data-dstab="visi"', "Designer-Reiter Visi"), ('id="ds-visi"', "Designer-Bereich"), ("const VISI = (() =>", "Modul VISI"),
@@ -136,7 +172,9 @@ for teil, name in [('data-dstab="visi"', "Designer-Reiter Visi"), ('id="ds-visi"
                    ('{ id: "visi", n: "Visi (Gesicht)"', "Menüpunkt Visi"), ('"/assets/visi/visi.js', "lädt eingebaute Datei"),
                    ('classList.contains("visi-kern")) return false', "3D-Kern ruht bei Visi"), ("function jarvisFarben(", "Jarvis-Farben je Gefühl"),
                    ("function storeFuer(", "eigene Figur je Zifferblatt"), ('class="sf-visi-bg sf-vp-', "Visi groß/unten/Ecke"),
-                   ('jarvis.r1face', "R1 erkennt sich"), ('data-act="r1-ansicht"', "R1-Fenster: Ansicht"), ('"/j/spot/ansicht?geraet=" + geraet()', "Zifferblatt lädt je Gerät")]:
+                   ('jarvis.r1face', "R1 erkennt sich"), ("function paletteFarben(", "Farbverlauf je Gefühl"), ("function fx(host", "Effekte um die Figur"),
+                   ('.vfx-glitch >', "Effekt-CSS"), ('data-vdtab="${k}"', "Designer-Reiter"), ("function bild(c", "Vorschaubilder der Vorlagen"),
+                   ('id="vd-zufall"', "Zufall"), ('id="vd-undo"', "Rückgängig"), ("vorlage_speichern", "eigene Vorlage speichern"), ('data-vform="${k}"', "Vorschau rund/eckig"), ('data-act="r1-ansicht"', "R1-Fenster: Ansicht"), ('"/j/spot/ansicht?geraet=" + geraet()', "Zifferblatt lädt je Gerät")]:
     check(teil in html, name)
 
 shutil.rmtree(tmp, ignore_errors=True)

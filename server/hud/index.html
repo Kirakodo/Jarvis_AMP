@@ -23572,7 +23572,10 @@ const SPOT = (() => {
   const OPT_K = { visi_platz: { baustein: "Als Baustein (Reihenfolge)", gross: "Groß hinter allem", unten: "Unten in der Mitte", ecke: "Klein in der Ecke" },
     visi_ausschnitt: { face: "Nur Gesicht", bust: "Kopf und Oberkörper" },
     visi_aussehen: { wie_hud: "Wie im HUD (Visi-Designer)", natuerlich: "Natürlich", mensch_klein: "Mensch, schmal", mensch_ruhig: "Mensch, ruhig", jarvis: "Klassisch Visi",
-      waechter: "Wächter", flamme: "Flamme", laterne: "Laterne", spross: "Spross", huter: "Hüter", aufseher: "Aufseher", eis: "Eisblau", glut: "Glut", nacht: "Nachttisch (rot)" },
+      waechter: "Wächter", flamme: "Flamme", laterne: "Laterne", spross: "Spross", huter: "Hüter", aufseher: "Aufseher", eis: "Eisblau", glut: "Glut", nacht: "Nachttisch (rot)",
+      cyber: "Cyberpunk", synthwave: "Synthwave", hologramm: "Hologramm", matrix: "Matrix", plasma: "Plasma", lava: "Lava", schwarzes_loch: "Schwarzes Loch", toxic: "Toxic",
+      galaxie: "Galaxie", feuer_eis: "Feuer & Eis", beat: "Beat", chrom: "Chrom", gold: "Gold", kristall: "Kristall", prisma: "Prisma", nordlicht: "Nordlicht", ozean: "Ozean",
+      sonne: "Sonnenuntergang", sakura: "Sakura", terminal: "Retro-Terminal", stealth: "Stealth", geist: "Geist" },
     zeiger_stil: { schmal: "Schmal", normal: "Normal", breit: "Breit" }, schrift_dicke: { duenn: "Dünn", normal: "Normal", fett: "Fett" },
     ring_stil: { jarvis: "Jarvis (HUD-Segmente, drehend)", alexa: "Alexa (glatter Ring)", segmente: "Nur Segmente", welle: "Welle", punkte: "Lichtpunkte" },
     ring_ruhe: { aus: "Aus (nur wenn Jarvis etwas tut)", dezent: "Dezent sichtbar", an: "Immer an" },
@@ -24705,7 +24708,8 @@ const VISI = (() => {
   const KOERPER = { mountain: "Berg", column: "Säule", square: "Eckig", longneck: "Langer Hals", slight: "Schmal", shrug: "Schultern", taper: "Spitz" };
   const STD = { an: "aus", geraete: [], figur: "visitor", kopf: "big", koerper: "shrug", grundstimmung: "warm", stacheln: 0, farbe_drehen: 0, toenung: "jarvis",
     toenung_farbe: "", gefuehl_farbton: 20, gefuehl_farben: {}, ausschnitt: "bust", groesse: 100, ringe: false, blick: true, kugel: true, selbst: true, staerke: 80, gesten: true,
-    tageszeit: true, laune: true, zustand: true, gleich: true, dauer: 8 };
+    tageszeit: true, laune: true, zustand: true, gleich: true, dauer: 8, palette: "neon", palette_eigen: [], effekt: "aus", effekt_staerke: 60, effekt_farbe: "",
+    effekt_stimme: true, effekt_geraete: true };
   const C = () => Object.assign({}, STD, V.cfg || {});
   const E = s => escapeHtml(String(s ?? ""));
   const clamp = x => Math.max(-1, Math.min(1, x));
@@ -24752,6 +24756,36 @@ const VISI = (() => {
     }
     return o;
   }
+  /* Farbverlauf (Palette): Farben vom Scheitel bis zum Fuß, je Gefühl ein Hauch Gefühlsfarbe. */
+  function palFarben(c) {
+    if (c.palette === "eigen") return (c.palette_eigen || []).filter(x => /^#[0-9a-f]{6}$/i.test(x));
+    const p = V.meta && V.meta.paletten && V.meta.paletten[c.palette];
+    return p ? p.farben : [];
+  }
+  function paletteFarben(c) {
+    const ls = palFarben(c); if (ls.length < 2) return null;
+    const t = Math.max(0, Math.min(60, +(c.gefuehl_farbton ?? 20))) / 100, o = {};
+    for (const f of Object.keys(DE)) o[f] = HAUCH[f] && t ? ls.map(x => mix(x, HAUCH[f], t * .8)) : ls.slice();
+    return o;
+  }
+  /* Effekt rund um die Figur (CSS auf der Leinwand): Farbe = eigene, sonst aus dem Verlauf, der Tönung oder der Akzentfarbe. */
+  function fxFarbe(c) {
+    if (/^#[0-9a-f]{6}$/i.test(c.effekt_farbe || "")) return c.effekt_farbe;
+    if (c.toenung === "palette") { const ls = palFarben(c); if (ls.length) return ls[Math.round((ls.length - 1) / 2)]; }
+    return toenung(c) || akzent();
+  }
+  const FX_SCHICHT = { aura: 1, orbit: 1, puls: 1 };
+  function fx(host, c, klein) {
+    if (!host) return;
+    const e = c.effekt && c.effekt !== "aus" && !(klein && c.effekt_geraete === false) ? c.effekt : "";
+    [...host.classList].forEach(k => { if (k.startsWith("vfx")) host.classList.remove(k); });
+    let L = host.querySelector(":scope > .vfx-l");
+    if (!e) { if (L) L.remove(); return; }
+    host.classList.add("vfx", "vfx-" + e); if (c.effekt_stimme !== false) host.classList.add("vfx-stimme");
+    host.style.setProperty("--vfx-c", fxFarbe(c)); host.style.setProperty("--vfx-s", ((+c.effekt_staerke || 60) / 100).toFixed(2));
+    if (FX_SCHICHT[e]) { if (!L) { L = document.createElement("i"); L.className = "vfx-l"; L.setAttribute("aria-hidden", "true"); host.prepend(L); } }
+    else if (L) L.remove();
+  }
   function optionen(c) {
     const o = { figure: c.figur || "visitor", restingMood: c.grundstimmung || "warm", spikiness: (+c.stacheln || 0) / 100, followPointer: c.blick !== false,
       ballWhileWorking: c.kugel !== false, colours: {} };
@@ -24761,6 +24795,7 @@ const VISI = (() => {
     if (+c.farbe_drehen) o.colours.turn = +c.farbe_drehen;
     const eig = c.gefuehl_farben && Object.keys(c.gefuehl_farben).length ? c.gefuehl_farben : null;
     if (c.toenung === "jarvis") o.colours.feelings = { ...jarvisFarben(c), ...(eig || {}) };
+    else if (c.toenung === "palette" && paletteFarben(c)) o.colours.feelings = { ...paletteFarben(c), ...(eig || {}) };
     else if (eig) o.colours.feelings = eig;
     return o;
   }
@@ -24780,7 +24815,7 @@ const VISI = (() => {
     return V.lib.createVisi({ figure: "visitor" });
   }
   const sigVon = c => JSON.stringify([c.figur, c.kopf, c.koerper, c.grundstimmung, c.stacheln, c.farbe_drehen, c.gefuehl_farben, c.blick, c.kugel, toenung(c),
-    c.toenung, c.gefuehl_farbton, c.toenung === "jarvis" ? akzent() : ""]);
+    c.toenung, c.gefuehl_farbton, c.toenung === "jarvis" ? akzent() : "", c.toenung === "palette" ? palFarben(c) : ""]);
   function gefuehlVon(alt, s) { try { const f = alt && alt.state && alt.state.feeling; if (f) s.feel({ pleasure: f.pleasure, arousal: f.arousal, dominance: f.dominance }, { over: .3 }); } catch {} }
   function store() {
     if (!V.ok) return null;
@@ -24824,6 +24859,7 @@ const VISI = (() => {
       v = V.views[key] = { cv, m: null, st: null, opts }; }
     v.opts = opts;
     if (v.cv.parentNode !== host) host.append(v.cv);
+    { const w = opts.vorlage && V.meta && V.meta.vorlagen_werte && V.meta.vorlagen_werte[opts.vorlage]; fx(host, w ? { ...C(), ...w } : C(), key === "spot" || key === "spotvor"); }
     const mo = { framing: opts.framing || "bust", still: !!opts.still };
     if (v.st !== s) { try { v.m && v.m.destroy(); } catch {} v.m = null; v.st = s;
       try { v.m = V.lib.mount(v.cv, s, mo); } catch (e) { console.warn("visi: kein WebGL", e); } }
@@ -25000,8 +25036,11 @@ const VISI = (() => {
     if (V.views.kern && !document.contains(V.views.kern.cv)) kern();
     else if (aktiv() && V.ok && !V.views.kern && $("#core")) kern();
   }
+  let _fxV = -1;
   (function stimme() {
-    try { if (V.store && V.akt === "speak" && typeof out !== "undefined" && out.playing) { const l = Math.min(1, speechLevel() * 4.5); alle(x => x.voice(l)); } } catch {}
+    let l = 0;
+    try { if (V.store && V.akt === "speak" && typeof out !== "undefined" && out.playing) { l = Math.min(1, speechLevel() * 4.5); alle(x => x.voice(l)); } } catch {}
+    const r = Math.round(l * 20) / 20; if (r !== _fxV) { _fxV = r; document.documentElement.style.setProperty("--vfx-v", String(r)); }
     requestAnimationFrame(stimme);
   })();
   setInterval(() => { try { zustand(); } catch {} }, 400);
@@ -25009,73 +25048,198 @@ const VISI = (() => {
 
   /* ---- Server: neues Aussehen / Gefühl von einem anderen Gerät oder vom Werkzeug ---- */
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev);
-      if (ev.type === "visi" && ev.data) { V.cfg = ev.data; apply(); if (V.offen) designer(true); }
+      if (ev.type === "visi" && ev.data) {
+        const alt = C(), gleich = Object.keys(ev.data).every(k => JSON.stringify(ev.data[k]) === JSON.stringify(alt[k])), n = Object.keys((V.meta && V.meta.vorlagen) || {}).length;
+        V.cfg = ev.data; apply();
+        if (V.offen) cfgMeta().then(() => { if (gleich && n === Object.keys((V.meta && V.meta.vorlagen) || {}).length) return;
+          const y = $("#ds-visi") && $("#ds-visi").closest(".ds-body"), t = y ? y.scrollTop : 0; designer(true); if (y) y.scrollTop = t; });
+      }
       if (ev.type === "visi-gefuehl" && ev.data && ev.data.quelle !== DEVICE_ID) {
         const d = ev.data; if (!V.store) return;
         if (d.gefuehl === "null") fuehle(null); else fuehle(d.gefuehl || d.pad, { halten: d.halten || 0, geste: d.geste });
       } }; }
 
-  /* ================= Visi-Designer (Reiter im HUD-Designer) ================= */
+  /* ================= Visi-Designer (Reiter im HUD-Designer) =================
+     Sven (20.12.): Vorschau oben bleibt stehen, Reiter Vorlagen/Form/Farben/Effekte/Gefühle/Wo, Vorlagen als Galerie mit Vorschaubildern,
+     Zufall, Rückgängig, eigene Vorlagen, Vorschau rund (Echo Spot) / eckig (R1). */
   const opt = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${E(k)}"${k === v ? " selected" : ""}>${E(n)}</option>`).join("");
   const sw = (id, lab, on) => `<div class="row"><label for="${id}">${lab}</label><input type="checkbox" class="switch" id="${id}"${on ? " checked" : ""}></div>`;
   const rng = (id, lab, v, lo, hi, st, unit) => `<div class="row"><label for="${id}">${lab}</label><input type="range" id="${id}" min="${lo}" max="${hi}" step="${st}" value="${v}"><span class="ds-val" id="${id}-v">${v}${unit}</span></div>`;
   const sel = (id, lab, o, v) => `<div class="row"><label for="${id}">${lab}</label><select id="${id}">${opt(o, v)}</select></div>`;
+  const FX_TXT = { aus: "Nur die Figur", leuchten: "Weiches Glühen", neon: "Grelle Neonröhre", holo: "Streifen + Flackern", glitch: "Bildfehler, Farbversatz",
+    aura: "Atmender Schein", prisma: "Farben laufen durch", orbit: "Teilchen kreisen", spiegel: "Spiegelt sich unten", puls: "Wellen im Takt der Stimme" };
+  const FIG_TEILE = { keeper: ["small", "mountain"], visitor: ["capsule", "slight"], sprout: ["big", "slight"], sentinel: ["block", "square"], lantern: ["pebble", "column"],
+    flame: ["drop", "taper"], warden: ["dome", "square"] };
+  const AUSSEHEN = ["figur", "kopf", "koerper", "stacheln", "farbe_drehen", "toenung", "toenung_farbe", "gefuehl_farbton", "gefuehl_farben", "palette", "palette_eigen",
+    "effekt", "effekt_staerke", "effekt_farbe", "grundstimmung", "ausschnitt"];
+
+  /* Vorschaubilder: eine versteckte Leinwand, Figur still zeichnen, Bild merken (je Aussehen einmal). */
+  const TH = { q: Promise.resolve(), cache: new Map(), cv: null };
+  function bild(c, px = 112) {
+    const sig = sigVon(c) + "|" + px;
+    if (TH.cache.has(sig)) return Promise.resolve(TH.cache.get(sig));
+    return TH.q = TH.q.then(() => new Promise(ok => {
+      if (!V.lib || !V.ok) return ok("");
+      if (!TH.cv) { TH.cv = document.createElement("canvas"); TH.cv.setAttribute("aria-hidden", "true"); document.body.append(TH.cv); }
+      TH.cv.style.cssText = `position:fixed;left:-10000px;top:0;width:${px}px;height:${px}px;pointer-events:none`;
+      let m = null;
+      try { m = V.lib.mount(TH.cv, neu(c), { framing: "bust", still: true }); } catch { return ok(""); }
+      let n = 0, fertig = false;
+      const ende = url => { if (fertig) return; fertig = true; try { m.destroy(); } catch {} if (url) TH.cache.set(sig, url); ok(url); };
+      const f = () => { if (++n < 3) { requestAnimationFrame(f); return; }
+        let url = ""; try { const o = document.createElement("canvas"); o.width = TH.cv.width; o.height = TH.cv.height; o.getContext("2d").drawImage(TH.cv, 0, 0); url = o.toDataURL("image/png"); } catch {}
+        ende(url); };
+      requestAnimationFrame(f); setTimeout(() => ende(""), 2500);
+    }));
+  }
+  /** Füllt alle <img data-vbild> in box nacheinander (nur sichtbare Reiter). */
+  function bilderFuellen(box) {
+    box.querySelectorAll("img[data-vbild]").forEach(img => {
+      let c; try { c = JSON.parse(img.dataset.vbild); } catch { return; }
+      img.removeAttribute("data-vbild");
+      const cc = { ...C(), ...c };
+      bild(cc).then(u => { if (u) { img.src = u; img.classList.add("da"); fx(img.parentNode, cc); } });
+    });
+  }
+  function rueck() {  // Rückgängig: Zustand vor der letzten Änderung (Regler-Ziehen zählt als eine)
+    const u = V.undo || (V.undo = []);
+    if (Date.now() - (V.undoT || 0) > 900) { const c = C(), o = {}; for (const k of AUSSEHEN) o[k] = c[k]; u.push(JSON.stringify(o)); if (u.length > 30) u.shift(); }
+    V.undoT = Date.now();
+  }
+  function zufall() {
+    const L = V.lib, figs = Object.keys(FIG), kp = Object.keys(KOPF), kr = Object.keys(KOERPER), r = a => a[Math.floor(Math.random() * a.length)];
+    const pal = Object.keys((V.meta && V.meta.paletten) || {}), eff = Object.keys(FX_TXT);
+    const c = { figur: r(figs), kopf: "", koerper: "", toenung: pal.length ? "palette" : "jarvis", palette: r(pal.length ? pal : ["neon"]), stacheln: r([0, 0, 10, 20, 35, 50, 70, 90]),
+      effekt: Math.random() < .2 ? "aus" : r(eff), effekt_staerke: 40 + Math.round(Math.random() * 5) * 10, effekt_farbe: "", farbe_drehen: 0, gefuehl_farben: {},
+      grundstimmung: r(["calm", "warm", "curious", "delighted", "docile"]) };
+    if (Math.random() < .6 && L && L.allowed) for (let i = 0; i < 25; i++) { const a = r(kp), b = r(kr); try { if (L.allowed(a, b)) { c.kopf = a; c.koerper = b; break; } } catch { break; } }
+    return c;
+  }
+
   function designer(nurWerte) {
     const box = $("#ds-visi"); if (!box) return;
     V.offen = true;
-    const c = C(), hier = (c.geraete || []).includes(DEVICE_ID);
-    if (nurWerte && box.dataset.built) { /* von außen geändert: neu aufbauen, Vorschau bleibt */ }
-    const vorl = (V.meta && V.meta.vorlagen) || { jarvis: "Jarvis (Standard)" };
+    const c = C(), hier = (c.geraete || []).includes(DEVICE_ID), M = V.meta || {};
+    const reiter = V.reiter || (V.reiter = (() => { try { return localStorage.getItem("jarvis.visi.reiter") || "vorlagen"; } catch { return "vorlagen"; } })());
+    const form = V.form || "frei";
+    const vorl = M.vorlagen || {}, gr = M.vorlagen_gruppe || {}, gruppen = M.gruppen || {}, werte = M.vorlagen_werte || {};
+    const filt = V.filter || "alle", such = (V.such || "").toLowerCase();
+    const aktuell = k => { const w = werte[k]; return !!w && Object.keys(w).every(x => JSON.stringify(w[x]) === JSON.stringify(c[x])); };
+    const karten = Object.entries(vorl).filter(([k, n]) => (filt === "alle" || gr[k] === filt) && (!such || n.toLowerCase().includes(such)))
+      .sort((a, b) => Object.keys(gruppen).indexOf(gr[a[0]]) - Object.keys(gruppen).indexOf(gr[b[0]]));
+    const pal = M.paletten || {}, eff = M.effekte || { aus: "Kein Effekt" };
+    const kopfOk = k => !k || passt({ ...c, kopf: k }), koerperOk = k => !k || passt({ ...c, koerper: k });
+    const optD = (o, v, ok) => Object.entries(o).map(([k, n]) => `<option value="${E(k)}"${k === v ? " selected" : ""}${ok(k) ? "" : " disabled"}>${E(n)}${ok(k) ? "" : " (passt nicht)"}</option>`).join("");
+    const fxBox = (k, n) => `<button class="vd-fx${c.effekt === k ? " on" : ""}" data-vfx="${E(k)}" title="${E(FX_TXT[k] || n)}"><span class="vd-fx-p"><i class="vd-fx-d vfx vfx-${E(k)}" style="--vfx-c:${E(fxFarbe(c))};--vfx-s:.8">${FX_SCHICHT[k] ? '<i class="vfx-l"></i>' : ""}<b></b></i></span><span class="vd-fx-n">${E(n)}</span><span class="vd-fx-t">${E(FX_TXT[k] || "")}</span></button>`;
+    const pe = (c.palette_eigen && c.palette_eigen.length >= 2 ? c.palette_eigen : ["#ff2bd6", "#2de2e6", "#0b3d91"]);
     box.innerHTML = `
-      <p class="hint">Jarvis als Figur mit Gesicht statt Kreis. Das Aussehen gilt auf allen Geräten. Geht auch per Sprache, z. B. „Jarvis, werde zur Flamme“ oder „Jarvis, zeig dich überall als Visi“.</p>
-      <div class="visi-vor-wrap"><div class="visi-vor" id="visi-vor"></div>
-        <div class="visi-try"><div class="visi-try-row">${Object.entries(DE).map(([k, n]) => `<button class="small-btn" data-vfeel="${k}">${n}</button>`).join("")}</div>
-          <div class="visi-try-row"><button class="small-btn" data-vakt="listen">Zuhören</button><button class="small-btn" data-vakt="think">Denken</button><button class="small-btn" data-vakt="speak">Sprechen</button><button class="small-btn" data-vakt="work">Arbeiten</button><button class="small-btn" data-vakt="idle">Ruhe</button><button class="small-btn" data-vfeel="">Gefühl zurück</button></div></div></div>
+      <div class="vd-top">
+        <div class="vd-buehne vd-form-${E(form)}"><div class="visi-vor" id="visi-vor"></div></div>
+        <div class="vd-steuer">
+          <div class="vd-zeile"><button class="small-btn" id="vd-undo"${(V.undo || []).length ? "" : " disabled"} title="Letzte Änderung zurücknehmen">↶ Rückgängig</button><button class="small-btn" id="vd-zufall" title="Zufälliges Aussehen">🎲 Zufall</button><button class="small-btn" id="vd-save" title="Aktuelles Aussehen als eigene Vorlage speichern">★ Speichern</button></div>
+          <div class="vd-zeile vd-formen" role="group" aria-label="Vorschau-Form">${[["frei", "Frei"], ["rund", "Echo (rund)"], ["eckig", "R1 (eckig)"]].map(([k, n]) => `<button class="small-btn${form === k ? " on" : ""}" data-vform="${k}">${n}</button>`).join("")}</div>
+          <details class="vd-probe"><summary>Ausprobieren</summary>
+            <div class="visi-try-row">${Object.entries(DE).map(([k, n]) => `<button class="small-btn" data-vfeel="${k}"><i class="vd-dot" style="background:${HAUCH[k] || "#9ca3af"}"></i>${n}</button>`).join("")}<button class="small-btn" data-vfeel="">Gefühl zurück</button></div>
+            <div class="visi-try-row"><button class="small-btn" data-vakt="listen">Zuhören</button><button class="small-btn" data-vakt="think">Denken</button><button class="small-btn" data-vakt="speak">Sprechen</button><button class="small-btn" data-vakt="work">Arbeiten</button><button class="small-btn" data-vakt="idle">Ruhe</button></div>
+          </details>
+        </div>
+      </div>
       <p class="hint" id="visi-hinweis" hidden></p>
-      <h3>Wo</h3>
-      ${sel("vs-an", "Kreis wird zu Visi", { aus: "Nirgends (Kreis bleibt)", alle: "Auf allen Geräten", auswahl: "Nur auf ausgewählten Geräten" }, c.an)}
-      <div class="row" id="vs-hier-row"${c.an === "auswahl" ? "" : " hidden"}><label for="vs-hier">Auf diesem Gerät</label><input type="checkbox" class="switch" id="vs-hier"${hier ? " checked" : ""}></div>
-      <p class="hint" id="vs-geraete-n"${c.an === "auswahl" ? "" : " hidden"}>${(c.geraete || []).length} Gerät(e) ausgewählt. Auf jedem Gerät hier „Auf diesem Gerät“ einschalten (am Echo Spot genauso).</p>
-      <div class="row"><label>Echo-Spot-Zifferblatt</label><button class="small-btn" id="vs-spot">Visi aufs Zifferblatt</button></div>
-      <h3>Vorlagen</h3>
-      <div class="visi-vorl">${Object.entries(vorl).map(([k, n]) => `<button class="small-btn" data-vvorl="${E(k)}">${E(n)}</button>`).join("")}</div>
-      <h3>Figur</h3>
-      ${sel("vs-figur", "Figur", FIG, c.figur)}
-      ${sel("vs-kopf", "Kopf", { "": "Wie die Figur", ...KOPF }, c.kopf)}
-      ${sel("vs-koerper", "Körper", { "": "Wie die Figur", ...KOERPER }, c.koerper)}
-      ${rng("vs-stacheln", "Stacheln", c.stacheln, 0, 100, 5, " %")}
-      ${rng("vs-groesse", "Größe", c.groesse, 50, 150, 5, " %")}
-      ${sel("vs-ausschnitt", "Ausschnitt", { bust: "Kopf und Oberkörper", face: "Nur Gesicht" }, c.ausschnitt)}
-      ${sw("vs-ringe", "Kreis-Ringe um Visi behalten", c.ringe)}
-      <h3>Farben</h3>
-      ${sel("vs-toenung", "Farben", { jarvis: "Jarvis-Farben (Standard)", akzent: "Akzentfarbe als Tönung", status: "Statusfarbe des Kreises", eigene: "Eigene Farbe", aus: "Visi-Farben (bunt je Gefühl)" }, c.toenung)}
-      <div class="row" id="vs-ft-row"${c.toenung === "jarvis" ? "" : " hidden"}><label for="vs-farbton">Gefühlsfarbe</label><input type="range" id="vs-farbton" min="0" max="60" step="5" value="${+(c.gefuehl_farbton ?? 20)}"><span class="ds-val" id="vs-farbton-v">${+(c.gefuehl_farbton ?? 20)} %</span></div>
-      <div class="row" id="vs-tf-row"${c.toenung === "eigene" ? "" : " hidden"}><label for="vs-toenung-farbe">Eigene Farbe</label><input type="color" id="vs-toenung-farbe" value="${E(c.toenung_farbe || "#22d3ee")}"></div>
-      ${rng("vs-drehen", "Farben drehen", c.farbe_drehen, -180, 180, 10, "°")}
-      <details class="visi-farben"><summary>Eigene Farben je Gefühl</summary>
-        <p class="hint">Oben = Kopf, unten = Körper. Haken setzen, um die Farben für dieses Gefühl zu ersetzen.</p>
-        ${Object.entries(DE).map(([k, n]) => { const f = (c.gefuehl_farben || {})[k]; const ls = f || ["#9fd8ff", "#3b6cff", "#1b2a6b"];
-          return `<div class="row visi-gf"><label><input type="checkbox" data-vgf="${k}"${f ? " checked" : ""}> ${n}</label><span>${[0, 1, 2].map(i => `<input type="color" data-vgfc="${k}" data-i="${i}" value="${E(ls[i] || ls[ls.length - 1])}">`).join("")}</span></div>`; }).join("")}
-      </details>
-      <h3>Gefühle</h3>
-      ${sw("vs-selbst", "Gefühle selbst wählen (Gespräch, Zustand)", c.selbst)}
-      ${sel("vs-grund", "Grundstimmung", DE, c.grundstimmung)}
-      ${rng("vs-staerke", "Stärke der Gefühle", c.staerke, 10, 100, 5, " %")}
-      ${rng("vs-dauer", "Gefühl hält", c.dauer, 2, 60, 1, " s")}
-      ${sw("vs-gesten", "Gesten (nicken, Kopf neigen …)", c.gesten)}
-      ${sw("vs-zustand", "Zeigt Fehler und „keine Verbindung“", c.zustand)}
-      ${sw("vs-tageszeit", "Nachts ruhiger, morgens freundlich", c.tageszeit)}
-      ${sw("vs-laune", "Laune merken (verschiebt sich langsam)", c.laune)}
-      ${sw("vs-gleich", "Gleiches Gefühl auf allen Geräten", c.gleich)}
-      ${sw("vs-blick", "Schaut zur Maus / zum Finger", c.blick)}
-      ${sw("vs-kugel", "Wird beim Arbeiten zur Kugel", c.kugel)}
-      <div class="row"><label>Alles zurücksetzen</label><button class="small-btn" id="vs-reset">Zurücksetzen</button></div>`;
+      <nav class="vd-tabs" role="tablist">${[["vorlagen", "Vorlagen"], ["form", "Form"], ["farben", "Farben"], ["effekte", "Effekte"], ["gefuehle", "Gefühle"], ["wo", "Wo"]]
+        .map(([k, n]) => `<button role="tab" data-vdtab="${k}"${reiter === k ? ' class="on" aria-selected="true"' : ""}>${n}</button>`).join("")}</nav>
+
+      <section data-vdpane="vorlagen"${reiter === "vorlagen" ? "" : " hidden"}>
+        <div class="vd-filter"><input type="text" id="vd-such" autocomplete="off" placeholder="Vorlage suchen …" value="${E(V.such || "")}">
+          <div class="vd-chips">${[["alle", "Alle"], ...Object.entries(gruppen).filter(([g]) => Object.values(gr).includes(g))].map(([g, n]) => `<button class="small-btn${filt === g ? " on" : ""}" data-vfilt="${E(g)}">${E(n)}</button>`).join("")}</div></div>
+        <div class="vd-gal">${karten.map(([k, n]) => `<button class="vd-karte${aktuell(k) ? " on" : ""}" data-vvorl="${E(k)}" title="${E(n)}">
+            <span class="vd-bild"><img alt="" data-vbild="${E(JSON.stringify(werte[k] || {}))}"></span><span class="vd-name">${E(n)}</span>
+            ${gr[k] === "eigen" ? `<span class="vd-weg" data-vweg="${E(k)}" role="button" title="Eigene Vorlage löschen">×</span>` : `<span class="vd-gr vd-gr-${E(gr[k] || "")}">${E(gruppen[gr[k]] || "")}</span>`}</button>`).join("") || '<p class="hint">Keine Vorlage gefunden.</p>'}</div>
+        <p class="hint">Antippen übernimmt die Vorlage auf allen Geräten (Rückgängig geht oben). Per Sprache: „Jarvis, nimm die Vorlage Cyberpunk“.</p>
+      </section>
+
+      <section data-vdpane="form"${reiter === "form" ? "" : " hidden"}>
+        <div class="vd-gal vd-figuren">${Object.entries(FIG).map(([k, n]) => `<button class="vd-karte${c.figur === k ? " on" : ""}" data-vfig="${k}"><span class="vd-bild"><img alt="" data-vbild="${E(JSON.stringify({ figur: k, kopf: "", koerper: "" }))}"></span><span class="vd-name">${E(n)}</span></button>`).join("")}</div>
+        <div class="row"><label for="vs-kopf">Kopf</label><select id="vs-kopf"><option value="">Wie die Figur</option>${optD(KOPF, c.kopf, kopfOk)}</select></div>
+        <div class="row"><label for="vs-koerper">Körper</label><select id="vs-koerper"><option value="">Wie die Figur</option>${optD(KOERPER, c.koerper, koerperOk)}</select></div>
+        ${rng("vs-stacheln", "Stacheln", c.stacheln, 0, 100, 5, " %")}
+        ${rng("vs-groesse", "Größe", c.groesse, 50, 150, 5, " %")}
+        ${sel("vs-ausschnitt", "Ausschnitt", { bust: "Kopf und Oberkörper", face: "Nur Gesicht" }, c.ausschnitt)}
+        ${sw("vs-ringe", "Kreis-Ringe um Visi behalten", c.ringe)}
+      </section>
+
+      <section data-vdpane="farben"${reiter === "farben" ? "" : " hidden"}>
+        ${sel("vs-toenung", "Farben", { jarvis: "Jarvis-Farben (Standard)", palette: "Farbverlauf", akzent: "Akzentfarbe als Tönung", status: "Statusfarbe des Kreises", eigene: "Eigene Farbe", aus: "Visi-Farben (bunt je Gefühl)" }, c.toenung)}
+        <div id="vs-pal-box"${c.toenung === "palette" ? "" : " hidden"}>
+          <div class="vd-pals">${Object.entries(pal).map(([k, p]) => `<button class="vd-pal${c.palette === k ? " on" : ""}" data-vpal="${E(k)}" title="${E(p.name)}"><i style="background:linear-gradient(180deg,${p.farben.map(E).join(",")})"></i><span>${E(p.name)}</span></button>`).join("")}
+            <button class="vd-pal${c.palette === "eigen" ? " on" : ""}" data-vpal="eigen"><i style="background:linear-gradient(180deg,${pe.map(E).join(",")})"></i><span>Eigener</span></button></div>
+          <div class="row" id="vs-pe-row"${c.palette === "eigen" ? "" : " hidden"}><label>Eigener Verlauf (oben → unten)</label><span class="vd-pe">${[0, 1, 2, 3, 4].map(i => `<input type="color" data-vpe="${i}" value="${E(pe[i] || pe[pe.length - 1])}"${i >= pe.length ? ' class="aus"' : ""}>`).join("")}<button class="small-btn" id="vs-pe-plus" title="Farbe dazu / weg">${pe.length < 5 ? "+" : "−"}</button></span></div>
+        </div>
+        <div class="row" id="vs-ft-row"${c.toenung === "jarvis" || c.toenung === "palette" ? "" : " hidden"}><label for="vs-farbton">Gefühlsfarbe</label><input type="range" id="vs-farbton" min="0" max="60" step="5" value="${+(c.gefuehl_farbton ?? 20)}"><span class="ds-val" id="vs-farbton-v">${+(c.gefuehl_farbton ?? 20)} %</span></div>
+        <div class="row" id="vs-tf-row"${c.toenung === "eigene" ? "" : " hidden"}><label for="vs-toenung-farbe">Eigene Farbe</label><input type="color" id="vs-toenung-farbe" value="${E(c.toenung_farbe || "#22d3ee")}"></div>
+        ${rng("vs-drehen", "Farben drehen", c.farbe_drehen, -180, 180, 10, "°")}
+        <details class="visi-farben"><summary>Eigene Farben je Gefühl</summary>
+          <p class="hint">Oben = Kopf, unten = Körper. Haken setzen, um die Farben für dieses Gefühl zu ersetzen.</p>
+          ${Object.entries(DE).map(([k, n]) => { const f = (c.gefuehl_farben || {})[k]; const ls = f || ["#9fd8ff", "#3b6cff", "#1b2a6b"];
+            return `<div class="row visi-gf"><label><input type="checkbox" data-vgf="${k}"${f ? " checked" : ""}> ${n}</label><span>${[0, 1, 2].map(i => `<input type="color" data-vgfc="${k}" data-i="${i}" value="${E(ls[i] || ls[ls.length - 1])}">`).join("")}</span></div>`; }).join("")}
+        </details>
+      </section>
+
+      <section data-vdpane="effekte"${reiter === "effekte" ? "" : " hidden"}>
+        <div class="vd-fxs">${Object.entries(eff).map(([k, n]) => fxBox(k, n)).join("")}</div>
+        ${rng("vs-fx-staerke", "Stärke", c.effekt_staerke, 10, 100, 5, " %")}
+        <div class="row"><label for="vs-fx-farbe">Effekt-Farbe</label><span class="vd-pe"><input type="color" id="vs-fx-farbe" value="${E(/^#[0-9a-f]{6}$/i.test(c.effekt_farbe || "") ? c.effekt_farbe : (/^#[0-9a-f]{6}$/i.test(fxFarbe(c)) ? fxFarbe(c) : "#22d3ee"))}"><button class="small-btn" id="vs-fx-auto"${c.effekt_farbe ? "" : " disabled"}>Passend</button></span></div>
+        ${sw("vs-fx-stimme", "Effekt geht mit der Stimme mit", c.effekt_stimme)}
+        ${sw("vs-fx-geraete", "Effekt auch am Echo Spot / R1", c.effekt_geraete)}
+        <p class="hint">Effekte brauchen etwas Rechenkraft. Ist der Echo Spot oder R1 zu langsam, den Schalter darüber ausmachen.</p>
+      </section>
+
+      <section data-vdpane="gefuehle"${reiter === "gefuehle" ? "" : " hidden"}>
+        ${sw("vs-selbst", "Gefühle selbst wählen (Gespräch, Zustand)", c.selbst)}
+        ${sel("vs-grund", "Grundstimmung", DE, c.grundstimmung)}
+        ${rng("vs-staerke", "Stärke der Gefühle", c.staerke, 10, 100, 5, " %")}
+        ${rng("vs-dauer", "Gefühl hält", c.dauer, 2, 60, 1, " s")}
+        ${sw("vs-gesten", "Gesten (nicken, Kopf neigen …)", c.gesten)}
+        ${sw("vs-zustand", "Zeigt Fehler und „keine Verbindung“", c.zustand)}
+        ${sw("vs-tageszeit", "Nachts ruhiger, morgens freundlich", c.tageszeit)}
+        ${sw("vs-laune", "Laune merken (verschiebt sich langsam)", c.laune)}
+        ${sw("vs-gleich", "Gleiches Gefühl auf allen Geräten", c.gleich)}
+        ${sw("vs-blick", "Schaut zur Maus / zum Finger", c.blick)}
+        ${sw("vs-kugel", "Wird beim Arbeiten zur Kugel", c.kugel)}
+      </section>
+
+      <section data-vdpane="wo"${reiter === "wo" ? "" : " hidden"}>
+        <p class="hint">Jarvis als Figur mit Gesicht statt Kreis. Das Aussehen gilt auf allen Geräten. Geht auch per Sprache, z. B. „Jarvis, werde zur Flamme“ oder „Jarvis, zeig dich überall als Visi“.</p>
+        ${sel("vs-an", "Kreis wird zu Visi", { aus: "Nirgends (Kreis bleibt)", alle: "Auf allen Geräten", auswahl: "Nur auf ausgewählten Geräten" }, c.an)}
+        <div class="row" id="vs-hier-row"${c.an === "auswahl" ? "" : " hidden"}><label for="vs-hier">Auf diesem Gerät</label><input type="checkbox" class="switch" id="vs-hier"${hier ? " checked" : ""}></div>
+        <p class="hint" id="vs-geraete-n"${c.an === "auswahl" ? "" : " hidden"}>${(c.geraete || []).length} Gerät(e) ausgewählt. Auf jedem Gerät hier „Auf diesem Gerät“ einschalten (am Echo Spot genauso).</p>
+        <div class="row"><label>Echo-Spot-Zifferblatt</label><button class="small-btn" id="vs-spot">Visi aufs Zifferblatt</button></div>
+        <div class="row"><label>Rabbit R1</label><button class="small-btn" id="vs-r1">Visi auf den R1</button></div>
+        <div class="row"><label>Alles zurücksetzen</label><button class="small-btn" id="vs-reset">Zurücksetzen</button></div>
+      </section>`;
     box.dataset.built = "1";
     const hin = $("#visi-hinweis");
     if (!webgl()) { hin.hidden = false; hin.textContent = "Dieses Gerät kann kein WebGL: hier bleibt der Kreis. Einstellen geht trotzdem."; }
-    apply().then(() => { const v = $("#visi-vor"); if (v && V.ok) zeige("vor", v, { framing: C().ausschnitt }); else if (!V.ok && webgl()) { hin.hidden = false; hin.textContent = "Visi konnte nicht geladen werden (Server-Update nötig?)."; } });
-    const set = (k, v) => { V.cfg = Object.assign(C(), { [k]: v }); apply(); const p = $("#visi-vor"); if (p && V.ok) zeige("vor", p, { framing: C().ausschnitt }); speichern(); };
+    const vor = () => { const p = $("#visi-vor"); if (p && V.ok) zeige("vor", p, { framing: (V.form || "frei") === "frei" ? C().ausschnitt : "face" }); };
+    apply().then(() => { vor(); if (V.ok) bilderFuellen(box.querySelector("section:not([hidden])") || box); else if (webgl()) { hin.hidden = false; hin.textContent = "Visi konnte nicht geladen werden (Server-Update nötig?)."; } });
+    const set = (k, v) => { rueck(); V.cfg = Object.assign(C(), typeof k === "object" ? k : { [k]: v }); apply(); vor(); speichern(); const u = $("#vd-undo"); if (u) u.disabled = false; };
+    const neuBauen = () => { const y = box.closest(".ds-body"), t = y ? y.scrollTop : 0; designer(); if (y) y.scrollTop = t; };
     const on = (id, ev, fn) => { const x = $("#" + id); if (x) x[ev] = fn; };
+    box.querySelectorAll("[data-vdtab]").forEach(b => b.onclick = () => { V.reiter = b.dataset.vdtab; try { localStorage.setItem("jarvis.visi.reiter", V.reiter); } catch {}
+      box.querySelectorAll("[data-vdtab]").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", x === b ? "true" : "false"); });
+      box.querySelectorAll("[data-vdpane]").forEach(p => p.hidden = p.dataset.vdpane !== V.reiter);
+      if (V.ok) bilderFuellen(box.querySelector(`[data-vdpane="${V.reiter}"]`)); });
+    box.querySelectorAll("[data-vform]").forEach(b => b.onclick = () => { V.form = b.dataset.vform; box.querySelectorAll("[data-vform]").forEach(x => x.classList.toggle("on", x === b));
+      const bu = box.querySelector(".vd-buehne"); bu.className = "vd-buehne vd-form-" + V.form; vor(); });
+    on("vd-undo", "onclick", () => { const u = V.undo || []; const s = u.pop(); if (!s) return; V.undoT = 0;
+      V.cfg = Object.assign(C(), JSON.parse(s)); apply(); speichern(); neuBauen(); toast("Zurückgenommen"); });
+    on("vd-zufall", "onclick", () => { set(zufall()); neuBauen(); });
+    on("vd-save", "onclick", async () => { const name = await jPrompt("Name für die eigene Vorlage", "", { ok: "Speichern" }).catch(() => null);
+      if (!name || !String(name).trim()) return;
+      try { const j = await (await jpost("/j/visi", { vorlage_speichern: String(name).trim(), visi: C() })).json(); if (!j.ok) return toast(j.fehler || "Ging nicht");
+        await cfgMeta(); V.filter = "eigen"; V.reiter = "vorlagen"; neuBauen(); toast("Vorlage gespeichert"); } catch { toast("Ging nicht"); } });
+    on("vd-such", "oninput", e => { V.such = e.target.value; clearTimeout(V.suchT); V.suchT = setTimeout(() => { neuBauen(); const x = $("#vd-such"); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 250); });
+    box.querySelectorAll("[data-vfilt]").forEach(b => b.onclick = () => { V.filter = b.dataset.vfilt; neuBauen(); });
+    box.querySelectorAll("[data-vfig]").forEach(b => b.onclick = () => { set({ figur: b.dataset.vfig, kopf: "", koerper: "" }); neuBauen(); });
     on("vs-an", "onchange", e => { const v = e.target.value; let g = C().geraete || [];
       if (v === "auswahl" && !g.includes(DEVICE_ID)) g = [...g, DEVICE_ID];
       V.cfg = Object.assign(C(), { an: v, geraete: g }); $("#vs-hier-row").hidden = $("#vs-geraete-n").hidden = v !== "auswahl"; $("#vs-hier").checked = g.includes(DEVICE_ID);
@@ -25083,15 +25247,26 @@ const VISI = (() => {
       apply(); speichern(); });
     on("vs-hier", "onchange", e => { let g = (C().geraete || []).filter(x => x !== DEVICE_ID); if (e.target.checked) g.push(DEVICE_ID); set("geraete", g);
       $("#vs-geraete-n").textContent = `${g.length} Gerät(e) ausgewählt. Auf jedem Gerät hier „Auf diesem Gerät“ einschalten (am Echo Spot genauso).`; });
-    on("vs-spot", "onclick", async () => { try { const r = await jpost("/j/spot/ansicht", { ansicht: { kreis: true, kreis_stil: "visi" } }); toast(r.ok ? "Echo Spot zeigt Visi jetzt auf dem Zifferblatt" : "Ging nicht"); } catch { toast("Ging nicht"); } });
-    for (const [id, k] of [["vs-figur", "figur"], ["vs-kopf", "kopf"], ["vs-koerper", "koerper"], ["vs-ausschnitt", "ausschnitt"], ["vs-grund", "grundstimmung"]])
-      on(id, "onchange", e => { set(k, e.target.value); if (k !== "ausschnitt" && k !== "grundstimmung" && !passt(C())) toast("Dieser Kopf passt nicht auf den Körper: Visi zeigt die Figur."); });
-    on("vs-toenung", "onchange", e => { $("#vs-tf-row").hidden = e.target.value !== "eigene"; $("#vs-ft-row").hidden = e.target.value !== "jarvis"; set("toenung", e.target.value); });
+    for (const [id, g] of [["vs-spot", ""], ["vs-r1", "r1"]]) on(id, "onclick", async () => { try { const r = await jpost("/j/spot/ansicht", { ...(g ? { geraet: g } : {}), ansicht: { kreis: true, kreis_stil: "visi" } });
+      toast(r.ok ? (g ? "Der R1 zeigt Visi jetzt" : "Echo Spot zeigt Visi jetzt auf dem Zifferblatt") : "Ging nicht"); } catch { toast("Ging nicht"); } });
+    for (const [id, k] of [["vs-kopf", "kopf"], ["vs-koerper", "koerper"], ["vs-ausschnitt", "ausschnitt"], ["vs-grund", "grundstimmung"]])
+      on(id, "onchange", e => { set(k, e.target.value); if (k === "kopf" || k === "koerper") neuBauen(); });
+    on("vs-toenung", "onchange", e => { const v = e.target.value; $("#vs-tf-row").hidden = v !== "eigene"; $("#vs-ft-row").hidden = v !== "jarvis" && v !== "palette"; $("#vs-pal-box").hidden = v !== "palette"; set("toenung", v); });
     on("vs-toenung-farbe", "oninput", e => set("toenung_farbe", e.target.value));
-    for (const [id, k, u] of [["vs-stacheln", "stacheln", " %"], ["vs-groesse", "groesse", " %"], ["vs-drehen", "farbe_drehen", "°"], ["vs-farbton", "gefuehl_farbton", " %"], ["vs-staerke", "staerke", " %"], ["vs-dauer", "dauer", " s"]])
+    box.querySelectorAll("[data-vpal]").forEach(b => b.onclick = () => { const k = b.dataset.vpal, o = { toenung: "palette", palette: k };
+      if (k === "eigen" && !(C().palette_eigen || []).length) o.palette_eigen = [...box.querySelectorAll("[data-vpe]:not(.aus)")].map(x => x.value);
+      set(o); neuBauen(); });
+    const peLesen = () => [...box.querySelectorAll("[data-vpe]:not(.aus)")].map(x => x.value);
+    box.querySelectorAll("[data-vpe]").forEach(x => x.oninput = () => { x.classList.remove("aus"); set({ toenung: "palette", palette: "eigen", palette_eigen: peLesen() }); });
+    on("vs-pe-plus", "onclick", () => { const ls = peLesen(); const neuLs = ls.length < 5 ? [...ls, ls[ls.length - 1]] : ls.slice(0, 2); set({ palette: "eigen", palette_eigen: neuLs }); neuBauen(); });
+    box.querySelectorAll("[data-vfx]").forEach(b => b.onclick = () => { set("effekt", b.dataset.vfx); box.querySelectorAll("[data-vfx]").forEach(x => x.classList.toggle("on", x === b)); });
+    on("vs-fx-farbe", "oninput", e => { set("effekt_farbe", e.target.value); const a = $("#vs-fx-auto"); if (a) a.disabled = false; });
+    on("vs-fx-auto", "onclick", () => { set("effekt_farbe", ""); neuBauen(); });
+    for (const [id, k, u] of [["vs-stacheln", "stacheln", " %"], ["vs-groesse", "groesse", " %"], ["vs-drehen", "farbe_drehen", "°"], ["vs-farbton", "gefuehl_farbton", " %"],
+      ["vs-staerke", "staerke", " %"], ["vs-dauer", "dauer", " s"], ["vs-fx-staerke", "effekt_staerke", " %"]])
       on(id, "oninput", e => { $("#" + id + "-v").textContent = e.target.value + u; set(k, +e.target.value); });
     for (const [id, k] of [["vs-ringe", "ringe"], ["vs-selbst", "selbst"], ["vs-gesten", "gesten"], ["vs-zustand", "zustand"], ["vs-tageszeit", "tageszeit"], ["vs-laune", "laune"],
-      ["vs-gleich", "gleich"], ["vs-blick", "blick"], ["vs-kugel", "kugel"]]) on(id, "onchange", e => set(k, e.target.checked));
+      ["vs-gleich", "gleich"], ["vs-blick", "blick"], ["vs-kugel", "kugel"], ["vs-fx-stimme", "effekt_stimme"], ["vs-fx-geraete", "effekt_geraete"]]) on(id, "onchange", e => set(k, e.target.checked));
     const farben = () => { const o = {};
       box.querySelectorAll("[data-vgf]").forEach(cb => { if (cb.checked) o[cb.dataset.vgf] = [...box.querySelectorAll(`[data-vgfc="${cb.dataset.vgf}"]`)].map(x => x.value); });
       set("gefuehl_farben", o); };
@@ -25100,11 +25275,18 @@ const VISI = (() => {
     box.querySelectorAll("[data-vfeel]").forEach(b => b.onclick = () => fuehle(b.dataset.vfeel || null, { halten: b.dataset.vfeel ? 4 : 0, ohneLaune: true, geste: b.dataset.vfeel ? "tilt" : "" }));
     box.querySelectorAll("[data-vakt]").forEach(b => b.onclick = () => { const s = V.store; if (!s) return; try { s[b.dataset.vakt](); V.akt = b.dataset.vakt; if (b.dataset.vakt === "speak") setTimeout(() => geste(), 400); } catch {}
       clearTimeout(V.probeT); V.probeT = setTimeout(() => { V.akt = ""; zustand(); }, 5000); });
-    box.querySelectorAll("[data-vvorl]").forEach(b => b.onclick = async () => { try { const j = await (await jpost("/j/visi", { vorlage: b.dataset.vvorl })).json();
-      if (j.visi) { V.cfg = j.visi; await apply(); designer(); toast("Vorlage geladen"); } } catch { toast("Ging nicht"); } });
+    box.querySelectorAll("[data-vvorl]").forEach(b => b.onclick = async e => {
+      if (e.target.closest("[data-vweg]")) return;
+      rueck();
+      try { const j = await (await jpost("/j/visi", { vorlage: b.dataset.vvorl })).json();
+        if (j.visi) { V.cfg = j.visi; await apply(); neuBauen(); toast(`Vorlage „${(vorl[b.dataset.vvorl] || "")}“ geladen`); } } catch { toast("Ging nicht"); } });
+    box.querySelectorAll("[data-vweg]").forEach(x => x.onclick = async e => { e.stopPropagation();
+      if (!(await jConfirm(`Eigene Vorlage „${vorl[x.dataset.vweg] || ""}“ löschen?`, { ok: "Löschen" }))) return;
+      try { await jpost("/j/visi", { vorlage_loeschen: x.dataset.vweg }); await cfgMeta(); neuBauen(); } catch {} });
     on("vs-reset", "onclick", async () => { if (!(await jConfirm("Visi ganz zurücksetzen (Aussehen und wo es erscheint)?", { ok: "Zurücksetzen" }))) return;
-      try { const j = await (await jpost("/j/visi", { zuruecksetzen: true })).json(); if (j.visi) { V.cfg = j.visi; await apply(); designer(); } } catch {} });
+      rueck(); try { const j = await (await jpost("/j/visi", { zuruecksetzen: true })).json(); if (j.visi) { V.cfg = j.visi; await apply(); neuBauen(); } } catch {} });
   }
+  async function cfgMeta() { try { const j = await (await fetch("/j/visi", { cache: "no-store" })).json(); if (j && j.visi) { V.meta = j; V.cfg = j.visi; } } catch {} }
   function speichern() {
     clearTimeout(V.saveT);
     V.saveT = setTimeout(() => jpost("/j/visi", { visi: C() }).then(r => r.ok ? toast("Visi gespeichert") : toast("Speichern ging nicht")).catch(() => toast("Speichern ging nicht")), 900);
@@ -25138,14 +25320,107 @@ try { renderSheet(); } catch {}
   .sf-vp-unten { left: 26%; right: 26%; bottom: 3%; height: 40%; }
   .sf-vp-ecke { right: 13%; bottom: 13%; width: 25%; height: 25%; }
   .sf-visi-bg + .sf-in { position: relative; z-index: 1; }
-  #ds-visi .visi-vor-wrap { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; margin: 6px 0 10px; }
-  #ds-visi .visi-vor { width: 200px; height: 200px; flex: 0 0 auto; border-radius: 50%; background: radial-gradient(circle, rgba(var(--acc-rgb, 34, 211, 238), .12), transparent 70%); }
-  #ds-visi .visi-try { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-  #ds-visi .visi-try-row, #ds-visi .visi-vorl { display: flex; flex-wrap: wrap; gap: 5px; }
+  #ds-visi .visi-vor { width: 100%; height: 100%; position: relative; }
+  #ds-visi .vd-top { position: sticky; top: -8px; z-index: 3; display: flex; gap: 12px; align-items: flex-start; margin: 0 -14px 8px; padding: 10px 14px 8px;
+    background: var(--surf); border-bottom: 1px solid var(--line); }
+  #ds-visi .vd-buehne { width: 150px; height: 150px; flex: 0 0 auto; position: relative; overflow: visible;
+    background: radial-gradient(circle, rgba(var(--acc-rgb, 34, 211, 238), .13), transparent 70%); border-radius: 18px; }
+  #ds-visi .vd-buehne.vd-form-rund { border-radius: 50%; background: #000; box-shadow: 0 0 0 5px #1b1b1f, 0 0 0 6px rgba(255,255,255,.12); overflow: hidden; }
+  #ds-visi .vd-buehne.vd-form-eckig { width: 124px; height: 150px; border-radius: 14px; background: #000; box-shadow: 0 0 0 5px #ff5a1f, 0 0 0 6px rgba(0,0,0,.4); overflow: hidden; }
+  #ds-visi .vd-steuer { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  #ds-visi .vd-zeile, #ds-visi .visi-try-row, #ds-visi .vd-chips { display: flex; flex-wrap: wrap; gap: 5px; }
   #ds-visi .small-btn { white-space: nowrap; }
+  #ds-visi .small-btn.on { border-color: var(--accent); color: var(--accent); }
+  #ds-visi .small-btn:disabled { opacity: .4; }
+  #ds-visi .vd-probe summary { cursor: pointer; font-size: 12.5px; color: var(--muted); margin: 2px 0 4px; }
+  #ds-visi .vd-probe .visi-try-row { margin-bottom: 5px; }
+  #ds-visi .vd-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+  #ds-visi .vd-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); margin: 0 0 10px; }
+  #ds-visi .vd-tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 8px; color: var(--muted); font-size: 13px; white-space: nowrap; cursor: pointer; }
+  #ds-visi .vd-tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+  #ds-visi .vd-filter { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+  #ds-visi .vd-filter input { width: 100%; box-sizing: border-box; background: rgba(255,255,255,.04); border: 1px solid var(--line); border-radius: 10px; color: inherit; padding: 7px 10px; font: inherit; font-size: 13.5px; }
+  #ds-visi .vd-filter input:focus { outline: none; border-color: var(--accent); }
+  #ds-visi .vd-gal { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 8px; margin: 4px 0 10px; }
+  #ds-visi .vd-karte { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px 5px; min-width: 0; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.025); color: inherit; transition: border-color .15s, transform .15s; }
+  #ds-visi .vd-karte:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+  #ds-visi .vd-karte.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  #ds-visi .vd-bild { width: 100%; aspect-ratio: 1; display: flex; position: relative; border-radius: 9px; background: radial-gradient(circle, rgba(255,255,255,.06), transparent 70%); }
+  #ds-visi .vd-bild img { width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .3s; max-width: none; width: 122%; height: 122%; margin: -14% -11% -8%; }
+  #ds-visi .vd-bild img.da { opacity: 1; }
+  #ds-visi .vd-name { font-size: 12px; line-height: 1.2; text-align: center; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ds-visi .vd-gr { position: absolute; top: 4px; left: 4px; font-size: 9.5px; padding: 1px 5px; border-radius: 6px; background: rgba(0,0,0,.55); color: #cbd5e1; letter-spacing: .03em; }
+  #ds-visi .vd-gr-krass { color: #f0abfc; } #ds-visi .vd-gr-modern { color: #7dd3fc; } #ds-visi .vd-gr-ruhig { color: #a7f3d0; }
+  #ds-visi .vd-weg { position: absolute; top: 2px; right: 4px; font-size: 16px; line-height: 1; padding: 2px 5px; border-radius: 6px; background: rgba(0,0,0,.55); }
+  #ds-visi .vd-weg:hover { color: #f87171; }
+  #ds-visi .vd-pals { display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 6px; margin: 6px 0 8px; }
+  #ds-visi .vd-pal { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: none; color: inherit; cursor: pointer; min-width: 0; }
+  #ds-visi .vd-pal.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  #ds-visi .vd-pal i { width: 100%; height: 34px; border-radius: 7px; display: block; }
+  #ds-visi .vd-pal span { font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ds-visi .vd-pe { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  #ds-visi .vd-pe input[type=color] { width: 30px; height: 26px; padding: 0; border: none; background: none; }
+  #ds-visi .vd-pe input.aus { display: none; }
+  #ds-visi .vd-fxs { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 7px; margin: 4px 0 10px; }
+  #ds-visi .vd-fx { display: grid; grid-template-columns: 34px 1fr; grid-template-rows: auto auto; column-gap: 7px; align-items: center; text-align: left; padding: 6px 7px;
+    border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.025); color: inherit; cursor: pointer; min-width: 0; }
+  #ds-visi .vd-fx.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  #ds-visi .vd-fx-p { grid-row: 1 / 3; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; }
+  #ds-visi .vd-fx-d { position: relative; width: 26px; height: 26px; display: block; }
+  #ds-visi .vd-fx-d > b { position: relative; z-index: 1; display: block; width: 100%; height: 100%; border-radius: 50% 50% 42% 42%; background: linear-gradient(180deg, #fff, var(--vfx-c)); }
+  #ds-visi .vd-fx-n { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ds-visi .vd-fx-t { font-size: 10.5px; color: var(--muted); line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   #ds-visi .visi-farben summary { cursor: pointer; margin: 6px 0; }
   #ds-visi .visi-gf label { display: flex; align-items: center; gap: 6px; }
   #ds-visi .visi-gf input[type=color] { width: 30px; height: 24px; padding: 0; border: none; background: none; margin-left: 3px; }
+  body.mobile #ds-visi .vd-buehne { width: 116px; height: 116px; }
+  body.mobile #ds-visi .vd-buehne.vd-form-eckig { width: 96px; height: 116px; }
+  @media (max-width: 380px) { #ds-visi .vd-top { gap: 8px; } #ds-visi .vd-buehne { width: 100px !important; height: 100px !important; } }
+
+  /* ---- Visi-Effekte (Sven 20.12.): wirken auf die Leinwand (.visi-cv), Vorschaubilder (img) und die Effekt-Knöpfe (b).
+     --vfx-c = Farbe, --vfx-s = Stärke 0..1, --vfx-v = Stimme 0..1 (nur mit „geht mit der Stimme“). ---- */
+  .vfx { --vfx-c: #22d3ee; --vfx-s: .6; }
+  .vfx:not(.vfx-stimme) { --vfx-v: 0; }
+  .vfx > .vfx-l { position: absolute; inset: 0; pointer-events: none; z-index: 0; display: block; }
+  .vfx > :is(.visi-cv, img, b) { position: relative; z-index: 1; }
+  .vfx-leuchten > :is(.visi-cv, img, b) { filter: drop-shadow(0 0 calc(2px + 9px * var(--vfx-s) + 12px * var(--vfx-v, 0)) var(--vfx-c)) drop-shadow(0 0 calc(10px * var(--vfx-s)) var(--vfx-c)); }
+  .vfx-neon > :is(.visi-cv, img, b) { filter: saturate(1.5) contrast(1.12) drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 calc(4px + 6px * var(--vfx-s)) var(--vfx-c))
+      drop-shadow(0 0 calc(10px + 18px * var(--vfx-s) + 16px * var(--vfx-v, 0)) var(--vfx-c)); animation: vfx-flimmern 5s steps(1) infinite; }
+  .vfx-holo > :is(.visi-cv, img, b) { opacity: calc(1 - .3 * var(--vfx-s)); filter: brightness(1.15) drop-shadow(0 0 calc(3px + 8px * var(--vfx-s)) var(--vfx-c));
+      -webkit-mask-image: repeating-linear-gradient(180deg, #000 0 2px, rgba(0,0,0,.35) 2px 4px); mask-image: repeating-linear-gradient(180deg, #000 0 2px, rgba(0,0,0,.35) 2px 4px);
+      animation: vfx-zeilen 3s linear infinite, vfx-holo-zucken 6s steps(1) infinite; }
+  .vfx-glitch > :is(.visi-cv, img, b) { filter: drop-shadow(calc(-1px - 3px * var(--vfx-s)) 0 0 rgba(255, 0, 90, .75)) drop-shadow(calc(1px + 3px * var(--vfx-s)) 0 0 rgba(0, 235, 255, .75));
+      animation: vfx-glitch calc(4.5s - 2.5s * var(--vfx-s)) steps(1) infinite; }
+  .vfx-aura > .vfx-l { inset: -6%; border-radius: 50%; background: radial-gradient(circle, var(--vfx-c) 0%, transparent 64%);
+      opacity: calc(.2 + .45 * var(--vfx-s) + .3 * var(--vfx-v, 0)); filter: blur(calc(4px + 10px * var(--vfx-s))); animation: vfx-atmen 4.5s ease-in-out infinite; }
+  .vfx-aura > .vfx-l::after { content: ""; position: absolute; inset: 8%; border-radius: 50%; background: conic-gradient(from 0deg, transparent, var(--vfx-c), transparent 35%, var(--vfx-c) 60%, transparent 80%);
+      -webkit-mask-image: radial-gradient(circle, transparent 56%, #000 60%, transparent 70%); mask-image: radial-gradient(circle, transparent 56%, #000 60%, transparent 70%); animation: vfx-drehen 9s linear infinite; }
+  .vfx-aura > :is(.visi-cv, img, b) { filter: drop-shadow(0 0 calc(6px * var(--vfx-s)) var(--vfx-c)); }
+  .vfx-prisma > :is(.visi-cv, img, b) { animation: vfx-prisma calc(16s - 10s * var(--vfx-s)) linear infinite; }
+  .vfx-orbit > .vfx-l { inset: 4%; transform: perspective(300px) rotateX(66deg); }
+  .vfx-orbit > .vfx-l::before, .vfx-orbit > .vfx-l::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,.12);
+      background: radial-gradient(circle at 50% 0, #fff 0 2px, var(--vfx-c) 3px 4px, transparent 6px), radial-gradient(circle at 50% 100%, var(--vfx-c) 0 2.5px, transparent 5px);
+      filter: drop-shadow(0 0 4px var(--vfx-c)); animation: vfx-drehen calc(7s - 4s * var(--vfx-s)) linear infinite; }
+  .vfx-orbit > .vfx-l::after { inset: 14%; animation-direction: reverse; animation-duration: calc(5s - 3s * var(--vfx-s)); opacity: .8; }
+  .vfx-orbit > :is(.visi-cv, img, b) { filter: drop-shadow(0 0 calc(4px + 6px * var(--vfx-s)) var(--vfx-c)); }
+  .vfx-spiegel > :is(.visi-cv, img, b) { -webkit-box-reflect: below -8% linear-gradient(transparent 58%, rgba(255, 255, 255, .32)); filter: drop-shadow(0 0 calc(3px * var(--vfx-s)) var(--vfx-c)) contrast(1.05) brightness(1.05); }
+  .vfx-puls > :is(.visi-cv, img, b) { transform: scale(calc(1 + .1 * var(--vfx-s) * var(--vfx-v, 0))); transition: transform .08s;
+      filter: drop-shadow(0 0 calc(3px + 6px * var(--vfx-s) + 20px * var(--vfx-s) * var(--vfx-v, 0)) var(--vfx-c)); }
+  .vfx-puls > .vfx-l { inset: 18%; border-radius: 50%; border: 2px solid var(--vfx-c); box-shadow: 0 0 10px var(--vfx-c); opacity: 0; animation: vfx-welle calc(2.6s - 1.2s * var(--vfx-s)) ease-out infinite; }
+  .vfx-puls > .vfx-l::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--vfx-c); opacity: 0; animation: inherit; animation-delay: .6s; }
+  @keyframes vfx-flimmern { 0%, 100% { opacity: 1; } 71% { opacity: .82; } 72% { opacity: 1; } 74% { opacity: .9; } 75% { opacity: 1; } }
+  @keyframes vfx-zeilen { to { -webkit-mask-position: 0 40px; mask-position: 0 40px; } }
+  @keyframes vfx-holo-zucken { 0%, 100% { transform: none; } 47% { transform: translateX(2%) skewX(-4deg); } 48% { transform: translateX(-1%); } 49% { transform: none; } 82% { opacity: .55; } 83% { opacity: 1; } }
+  @keyframes vfx-glitch { 0%, 100% { transform: none; clip-path: none; } 86% { transform: translate(-3%, 1%) skewX(-7deg); clip-path: inset(18% 0 52% 0); }
+    88% { transform: translate(3%, -1%); clip-path: inset(58% 0 12% 0); } 90% { transform: translate(-1%, 0) scaleY(1.04); clip-path: inset(0 0 70% 0); } 92% { transform: none; clip-path: none; }
+    95% { transform: translateX(2%); } 96% { transform: none; } }
+  @keyframes vfx-atmen { 0%, 100% { transform: scale(.92); } 50% { transform: scale(1.06); } }
+  @keyframes vfx-drehen { to { transform: rotate(360deg); } }
+  @keyframes vfx-prisma { from { filter: hue-rotate(0deg) saturate(1.35) drop-shadow(0 0 calc(4px + 8px * var(--vfx-s)) var(--vfx-c)); }
+    to { filter: hue-rotate(360deg) saturate(1.35) drop-shadow(0 0 calc(4px + 8px * var(--vfx-s)) var(--vfx-c)); } }
+  @keyframes vfx-welle { 0% { transform: scale(.75); opacity: .75; } 100% { transform: scale(1.45); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .vfx > *, .vfx > .vfx-l::before, .vfx > .vfx-l::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; } }
 </style>
 <style>
   /* ================= Echo Spot (gleiches Aussehen wie Rabbit R1) ================= */

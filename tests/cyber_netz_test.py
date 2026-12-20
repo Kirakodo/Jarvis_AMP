@@ -187,6 +187,12 @@ with TestClient(h.app) as cl:
     KOEDER_TR.append({"t": time.time(), "ip": "192.168.178.40", "port": 2323, "art": "telnet", "daten": "root"})
     h._devices["pc1"]["seen"] = time.time()  # „Köder an“ kann am Windows-CI über 20 s dauern
     run(h.cy_koeder_sync("pc1"))
+    # Der Hintergrund-Abgleich (_cy2_start, alle 60 s im TestClient-Thread) kann den Treffer gleichzeitig abholen;
+    # dann kommt der Push von dort, ggf. etwas später. Kurz warten statt Wettlauf (war auf CI zufällig rot).
+    for _ in range(50):
+        if any(p[1] == "Jarvis Decoy" and "Handy Gast" in p[0] for p in PUSH):
+            break
+        time.sleep(0.2)
     check(any(p[1] == "Jarvis Decoy" and "Handy Gast" in p[0] for p in PUSH), "Köder-Treffer -> Alarm-Push mit Gerätename")
     r = run(say("Hat jemand die Köder angefasst?"))
     check("1 Zugriff" in r.get("say", ""), "Sprache: Zugriffe")
