@@ -278,6 +278,16 @@ public class MainActivity extends Activity {
         int k = e.getKeyCode();
         String name = k == KeyEvent.KEYCODE_VOLUME_UP ? "laut" : k == KeyEvent.KEYCODE_VOLUME_DOWN ? "leise"
                 : (k == KeyEvent.KEYCODE_VOLUME_MUTE || k == KeyEvent.KEYCODE_MUTE) ? "mute" : null;
+        // Echo Spot hat nur drei Tasten (lauter, leiser, Mute). Meldet das LineageOS-Image Mute unter einem anderen Code
+        // (z. B. F-Taste, Medien, Assistent), ist jede andere eingebaute Taste die Mute-Taste. Der Code geht mit, damit Jarvis ihn lernt.
+        if (name == null && geraet() && "spot".equals(Geraet.art(this)) && e.getDevice() != null && !e.getDevice().isVirtual()
+                && (Build.VERSION.SDK_INT < 29 || !e.getDevice().isExternal()) && k != KeyEvent.KEYCODE_BACK && k != KeyEvent.KEYCODE_POWER
+                && k != KeyEvent.KEYCODE_HOME && !KeyEvent.isModifierKey(k) && (k < KeyEvent.KEYCODE_DPAD_UP || k > KeyEvent.KEYCODE_DPAD_CENTER)
+                && k != KeyEvent.KEYCODE_ENTER) {
+            name = "mute";
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0 && web != null)
+                web.evaluateJavascript("window.jarvisKeyCode&&jarvisKeyCode(" + k + "," + JSONObject.quote(KeyEvent.keyCodeToString(k)) + ")", null);
+        }
         if (keysToHud && name != null && web != null) {
             int a = e.getAction();
             if (a == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0 || a == KeyEvent.ACTION_UP) {
@@ -903,7 +913,7 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 21; }
+        @JavascriptInterface public int api() { return 22; }
         /** api 20: läuft die App als Jarvis-Gerät (Spot/R1)? Dann kein „Was ist neu“, eigene Lautstärke-Anzeige. */
         @JavascriptInterface public boolean geraet() { return MainActivity.this.geraet(); }
         /** api 21: Das HUD erkennt den runden Echo-Bildschirm selbst und schaltet den Geräte-Modus ein (ohne neues Einrichten):
