@@ -67791,8 +67791,21 @@ def _spot_fb(job: dict, log, args: list[str], p0: float, p1: float, timeout: flo
         except Exception:
             pass
     if code != 0:
-        raise RuntimeError(f"{fehler}: " + (tail[-1][:240] if tail else f"Code {code}"))
+        raise RuntimeError(f"{fehler}: " + _spot_fb_klartext(tail, code))
     return "\n".join(tail)
+
+
+def _spot_fb_klartext(tail: list[str], code: int) -> str:
+    """firebreak-Fehler verständlich machen (die letzte Zeile allein war oft ein halber Satz, z. B. „the boot image and remove root“)."""
+    txt = " ".join(tail[-6:])
+    if "software.ota" in txt and "not hidden" in txt:
+        return ("Fire OS will sich gerade selbst aktualisieren (Amazon-Update-Dienst läuft noch). Es wurde nichts geschrieben. "
+                "Spot vom Strom nehmen, wieder einstecken, 2 Minuten warten (nicht mit WLAN verbinden) und nochmal „Umflashen“.")
+    err = [t for t in tail if t.strip().upper().startswith("ERROR")]
+    if err:
+        i = tail.index(err[-1])
+        return " ".join(t.strip() for t in tail[i:i + 3])[6:].strip(" :")[:300]
+    return tail[-1][:240] if tail else f"Code {code}"
 
 
 def _spot_fb_lauf(job: dict, log, args: list[str], opts: list[str], p0: float, p1: float, timeout: float,
@@ -68039,9 +68052,20 @@ def _spot_flash(job: dict, log, a: dict) -> str:
     if x["weg"] != "root":
         _r1_step(job, log, "LineageOS laden und prüfen", 8)
         img = _spot_image(job, log, 8, 18, m)
-    st = _spot_state()["zustand"]
+    st1 = _spot_state()
+    st = st1["zustand"]
+    lin = ""
+    if st == "adb" and st1.get("geraet"):
+        os.environ["ANDROID_SERIAL"] = st1["geraet"]
+        lin = _r1_sh("getprop ro.lineage.version", 15).strip()
     if st == "twrp":
         log(f"{x['kurz']} ist schon entsperrt (TWRP läuft).", 50)
+    elif lin:
+        # Sven (20.12.): Umflashen am schon umgeflashten Spot brach bei 19 % ab („software.ota is not hidden“). LineageOS läuft nur
+        # auf einem entsperrten Gerät: Entsperren überspringen und direkt über TWRP neu aufspielen.
+        log(f"{x['kurz']} läuft schon mit LineageOS {lin}, ist also längst entsperrt. Entsperren wird übersprungen, "
+            "Jarvis spielt das System neu auf.", 50)
+        _r1_adb("reboot", "recovery", timeout=30)
     else:
         _r1_step(job, log, "Entsperren (amonet-rook)" if m == "rook" else "Entsperren (firebreak)", 19, x["start"] if st == "keins" else "")
         job["abbrechbar"] = False  # firebreak schreibt den Startbereich: ab hier nicht mehr abbrechen

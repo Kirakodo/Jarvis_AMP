@@ -93,7 +93,7 @@ if a[:1] == ["install"]:
 if a[:1] == ["push"]:
     put(pushed=a[2], pushed_size=Path(a[1]).stat().st_size); print("1 file pushed. 12.3 MB/s"); sys.exit(0)
 if a[:1] == ["reboot"]:
-    if a[1:2] == ["recovery"] and m == "lineage" and s.get("update_test"):
+    if a[1:2] == ["recovery"] and m == "lineage":
         put(mode="twrp", installed=False)
     elif m == "twrp" and s.get("installed"):
         put(mode="lineage", root=False, kiosk=True)  # wie das Image: Kiosk Satellite als Geräte-Besitzer
@@ -107,6 +107,7 @@ if a[:1] == ["shell"]:
     if "ro.product.device" in c:
         print("rook\\nEcho Spot\\n" + ("3.7.0_9-0" if m == "twrp" else ""))
     elif "ro.twrp.version" in c: print("3.7.0_9-0" if m == "twrp" else "")
+    elif "ro.lineage.version" in c: print("18.1-20261202-UNOFFICIAL-rook" if m == "lineage" else "")
     elif c.startswith("twrp wipe"): put(wiped=st().get("wiped", []) + [c.split()[-1]]); print("Done processing script file")
     elif c.startswith("twrp install"):
         if not s.get("pushed"): print("Error installing zip file"); sys.exit(1)
@@ -323,6 +324,19 @@ check("adb reboot recovery" in L and "twrp install /sdcard/update.zip" in L and 
 check(json.loads((SPOT_DIR / "image" / "installiert.json").read_text()).get("tag") == "rook-test2", "neues Image gemerkt")
 h.SPOT_IMG_FEST["tag"] = "rook-test"
 state(update_test=False)
+
+# ------------------------------------------------------------------ 1c) Umflashen am schon umgeflashten Spot (Sven 20.12.: Abbruch bei 19 %)
+LOG.unlink()
+check(state().get("mode") == "lineage", "Spot läuft vor dem erneuten Umflashen mit LineageOS")
+h._pc_do("spot_flash", {"sicherung": False, "url": "https://jarvis.example:8765", "fp": "ab" * 32})
+j = wait_job(60)
+L = flog()
+check(j.get("ok") is True and "firebreak unlock" not in L and "längst entsperrt" in j.get("log", "") and "adb reboot recovery" in L
+      and "twrp install /sdcard/update.zip" in L, f"schon LineageOS: Entsperren übersprungen, neu aufgespielt ({j.get('meldung')})\n{j.get('log', '')[-1200:] if not j.get('ok') else ''}")
+_kt = h._spot_fb_klartext(["com.amazon.device.software.ota is not hidden yet.", "ERROR: com.amazon.device.software.ota is not hidden; an update would replace",
+                           "the boot image and remove root"], 1)
+check("Fire OS will sich gerade selbst aktualisieren" in _kt and "nochmal" in _kt, f"firebreak-OTA-Fehler verständlich: {_kt}")
+check(h._spot_fb_klartext(["x", "ERROR: kaputt beim", "Schreiben"], 1) == "kaputt beim Schreiben", "ERROR-Zeile ganz statt halbem Satz")
 
 # ------------------------------------------------------------------ 2) Sicherheit
 LOG.unlink()
