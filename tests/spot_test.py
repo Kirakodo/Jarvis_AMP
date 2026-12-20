@@ -115,6 +115,23 @@ if a[:1] == ["shell"]:
         if not s.get("pushed"): print("Error installing zip file"); sys.exit(1)
         put(installed=True); print("Installing zip file '/sdcard/update.zip'\\nScript succeeded: result was [1.000000]\\nDone processing script file")
     elif "adb_keys" in c: put(adbkey=True); print("OK")
+    elif c.strip() == "pm list packages -e":
+        aus = set(s.get("aus_pkgs", []))
+        print("\\n".join("package:" + p for p in ["android", "com.android.webview", "org.lineageos.jelly", "org.lineageos.trebuchet",
+                                                   "com.android.deskclock", "de.devsven.jarvis", "com.wyoming.satellite"] if p not in aus))
+    elif c.strip() == "pm list packages -3 -e":
+        aus = set(s.get("aus_pkgs", []))
+        print("\\n".join("package:" + p for p in ["de.devsven.jarvis", "com.wyoming.satellite"] if p not in aus))
+    elif c.startswith("settings get "): print(s.get("set", {}).get(c.split()[3], "1"))
+    elif c.startswith("settings put "): z = s.get("set", {}); z[c.split()[3]] = c.split()[4]; put(set=z)
+    elif c.startswith("pm disable-user --user 0 ") and "systemui" not in c:
+        pk = c.split()[-1]
+        if pk == "org.lineageos.trebuchet" and not s.get("root"): print("java.lang.SecurityException: Shell cannot change component state"); sys.exit(1)
+        put(aus_pkgs=sorted(set(s.get("aus_pkgs", [])) | {pk})); print("Package " + pk + " new state: disabled-user")
+    elif c.startswith("pm enable ") and "systemui" not in c:
+        put(aus_pkgs=[p for p in s.get("aus_pkgs", []) if p != c.split()[-1]]); print("Package new state: enabled")
+    elif c.startswith("dumpsys webviewupdate"): print("Current WebView package (name, version): (com.android.webview, 83.0)")
+    elif c.startswith("cmd package compile"): put(compiled=s.get("compiled", []) + [c.split()[-1]]); print("Success")
     elif c.strip() == "pm list packages":
         print("package:android\\npackage:de.devsven.jarvis" + ("\\npackage:com.kiosksatellite.app" if s.get("kiosk") else ""))
     elif c.strip() == "dumpsys device_policy":
@@ -623,6 +640,7 @@ try:
 except RuntimeError as e:
     check("Virenschutz" in str(e) and "api.github.com" in str(e), "bleibender Zertifikatsfehler: klare Meldung mit Hinweis")
 hud_src_all = (ROOT / "server/hud/hud_server.py").read_text(encoding="utf-8")
+_main_java2 = (ROOT / "android/app/src/main/java/de/devsven/jarvis/MainActivity.java").read_text(encoding="utf-8")
 # Sven (20.12.): „nichts am Gerät machen“ – steckt der Spot am PC, sperrt Jarvis Android selbst (alte App -> neue App, dann Besitzer)
 state(mode="lineage", jarvis_owner="", alte_app=True, kiosk=False, gestartet="")
 _ap, _uo = h._adb_pc, h._urlopen_heil
@@ -638,6 +656,27 @@ check(r["ok"] and sx.get("jarvis_owner") == "de.devsven.jarvis/.Besitzer" and "a
       and "--ez geraet true" in sx.get("gestartet", ""), f"Spot am PC: neue App + Sperre ohne Klick ({r})")
 r2 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
 check(r2["ok"] and r2.get("meldung") == "schon gesperrt", "schon gesperrt: nichts doppelt")
+# Sven (20.12.): „Mach Android so klein, dass nur das läuft, was zwingend benötigt wird“ – PC verschlankt den gesperrten Spot selbst
+state(aus_pkgs=[], set={}, compiled=[], root=False, echo_root=False)
+rs = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+sx = state()
+check({"org.lineageos.jelly", "org.lineageos.trebuchet", "com.android.deskclock", "com.wyoming.satellite"} <= set(sx.get("aus_pkgs", []))
+      and "de.devsven.jarvis" not in sx["aus_pkgs"] and "com.android.webview" not in sx["aus_pkgs"] and "android" not in sx["aus_pkgs"],
+      f"unnötige Apps aus (auch fremde), Jarvis/WebView/System bleiben ({sx.get('aus_pkgs')})")
+check(sx.get("set", {}).get("window_animation_scale") == "0" and sx["set"].get("wifi_scan_always_enabled") == "0" and sx["set"].get("location_mode") == "0",
+      "Animationen, Hintergrund-Suchen, Standort aus")
+check({"de.devsven.jarvis", "com.android.webview"} <= set(sx.get("compiled", [])) and "verschlankt" in (rs.get("schlank") or ""),
+      f"Jarvis + WebView vorkompiliert, Meldung ({rs.get('schlank')})")
+rs2 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(not rs2.get("schlank") and len(state().get("compiled", [])) == 2, "schon schlank: nichts doppelt")
+h._adb_pc_state["G0SPOT"] = {"name": "Echo Spot (USB am Test-PC)", "stop": h.threading.Event()}
+_slp0 = h.time.sleep; h.time.sleep = lambda *_: None
+rz = h.echo_leisten_alle(False)
+check(not state().get("aus_pkgs") and "wieder an" in rz["meldung"], f"Notausgang „Android zurück“ holt auch die Apps zurück ({rz['meldung'][-80:]})")
+h.echo_leisten_alle(True)
+check("org.lineageos.jelly" in state().get("aus_pkgs", []), "„Android-Leisten weg“ verschlankt wieder")
+h.time.sleep = _slp0
+h._adb_pc_state.pop("G0SPOT", None)
 # Sven (20.12.): „Das Android-Menü geht immer noch auf“ – gesperrter Spot mit alter App: PC spielt die neue still auf
 _al = dict(h._app_latest)
 h._app_latest.update(v="2.0.61", t=time.time(), je={"spot": "2.0.61"})
@@ -692,6 +731,11 @@ check("setApplicationHidden(ad, SYSUI, weg)" in _bes and "leistenPflegen(a, dpm,
       and 'k === "leisten"' not in html and "setAndroidLeisten" not in _main_java and '"android_leisten"' in _main_java
       and "--ez android_leisten true" in hud_src, "App blendet Android-Oberfläche als Besitzer selbst aus, kein Schalter am Gerät, zurück nur vom PC")
 check('lv === "warn" ? "warn"' in html, "Meldungen nach Server-Stufe gefärbt (\"ist aktuell\" nicht rot)")
+# Sven (20.12.): „Die Echo-Tasten funktionieren nicht mit Jarvis“ – Lauter/Leiser sofort (kein Warten auf Doppeldruck), Halten regelt
+# weiter, ohne Belegung Standard, App regelt selbst, wenn das HUD die Taste nicht annimmt
+check("if (LAUT[kurz]) {" in html and "k.rep = setInterval(() => run(kurz), 220)" in html and 'mute_kurz: "mikro" }' in html
+      and '!"1".equals(r) && !"mute".equals(n)' in _main_java2, "Echo-Tasten: Lautstärke sofort, Halten, Rückfall in der App")
+check("_statsN++ % 10" in html, "Systemwerte am Echo nur alle 30 s")
 # Sven (20.12.): „Der Echo ist ziemlich langsam“ – Sparmodus: keine Leucht-Filter auf drehenden SVGs, Ringe im Ruhezustand still,
 # keine Bild-Schleifen ohne Arbeit, Fenster-Beobachter nicht bei reinem Text, Echo-Zeile nur bei Änderung
 check("body.echo:not(.echo-schoen) .core svg { filter: none; }" in html and "animation-play-state: paused !important" in html

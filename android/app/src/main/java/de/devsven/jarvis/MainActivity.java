@@ -292,7 +292,13 @@ public class MainActivity extends Activity {
             int a = e.getAction();
             if (a == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0 || a == KeyEvent.ACTION_UP) {
                 String js = "(function(){try{return window.jarvisKey&&jarvisKey(" + JSONObject.quote(name) + "," + (a == KeyEvent.ACTION_DOWN ? "true" : "false") + ")?1:0}catch(e){return 0}})()";
-                web.evaluateJavascript(js, null);
+                final String n = name;
+                // Sven (20.12.): „Die Echo-Tasten funktionieren nicht mit Jarvis.“ Nimmt das HUD die Taste nicht an (noch nicht geladen,
+                // keine Verbindung), regelt die App selbst: Lauter/Leiser still, Jarvis zeigt den Lautstärke-Ring.
+                web.evaluateJavascript(js, r -> {
+                    if (a == KeyEvent.ACTION_DOWN && !"1".equals(r) && !"mute".equals(n))
+                        volumeStill(n.equals("laut") ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER);
+                });
             }
             return true;
         }
