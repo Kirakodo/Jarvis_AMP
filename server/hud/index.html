@@ -24251,11 +24251,21 @@ const SPOT = (() => {
     return `<div class="r1-card r1-job ${j.fertig ? (j.ok ? "ok" : "bad") : ""}" id="spot-job"><h4>${E(j.titel || "Auftrag")}${j.ziel_name ? ` <small>über ${E(j.ziel_name)}</small>` : ""}</h4>
       <div class="r1-bar"><i style="width:${+j.prozent || 0}%"></i></div><div class="r1-pct">${+j.prozent || 0} % · ${E(j.fertig ? (j.ok ? "fertig" : "abgebrochen") : (j.schritt || "…"))}</div>
       ${j.hinweis ? `<div class="r1-do"><svg class="i"><use href="#i-warn"/></svg><b>${E(j.hinweis)}</b></div>` : ""}
+      ${!j.fertig && j.teil ? teilZeile(j.teil) : ""}
       ${j.fertig ? `<p class="${j.ok ? "ok" : "bad"}">${E(j.meldung || "")}</p>` : (j.art === "spot_flash" ? `<ol class="r1-steps">${steps.map(s => { const i = SCHRITTE.indexOf(s);
         return `<li class="${i < cur ? "done" : i === cur ? "now" : ""}">${E(s)}</li>`; }).join("")}</ol>` : "")}
       ${!j.fertig && j.abbrechbar !== false ? `<button class="small-btn" data-act="spot-cancel">Abbrechen</button>` : ""}
       ${!j.fertig && j.abbrechbar === false ? `<p class="hint">Jetzt nicht abziehen: Der Spot wird gerade beschrieben.</p>` : ""}
       ${j.log ? `<details class="r1-log"${(window.__r1Log || { open: true }).open ? " open" : ""}><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
+  }
+  /* Sven (20.12.): „hängt oder ich sehe keinen Fortschritt mehr“ (Sicherung userdata ~6 min ohne Anzeige). Laufender Teil live. */
+  function teilZeile(t) {
+    const mm = x => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, "0")}`;
+    const was = { record: "Sicherung", flash: "Schreiben", write: "Schreiben", read: "Lesen", backup: "Sicherung", restore: "Zurückspielen" }[t.was] || "Teil";
+    const zeit = t.laenger ? `${mm(t.sek)} (dauert länger als geschätzt ${mm(t.schaetz)}, läuft aber noch)` : `${mm(t.sek)} von ca. ${mm(t.schaetz)} · noch ca. ${mm(t.rest)}`;
+    const mb = t.mb ? ` · ${t.mb >= 1000 ? (t.mb / 1000).toFixed(1) + " GB" : t.mb + " MB"}${t.mbs ? ` (${t.mbs} MB/s)` : ""}` : "";
+    return `<div class="r1-teil"><div class="r1-pct"><span class="r1-puls"></span>Läuft noch: ${E(was)} „${E(t.name)}“ (Teil ${t.n} von ${t.von}) · ${t.prozent} %</div>
+      <div class="r1-bar r1-bar-k"><i style="width:${+t.prozent || 0}%"></i></div><div class="hint">${E(zeit + mb)}. Nicht abstecken.</div></div>`;
   }
   function zielCard(z) {
     const sel = (S.ziel || pick()) === z.id;
@@ -26617,6 +26627,9 @@ try { renderSheet(); } catch {}
   /* Zustand steht schon im Kreis (BEREIT/HÖRT ZU …) und im Lichtring: die Zeile darunter fällt am Echo weg (wie Alexa) */
   html body.echo:not(.solo):not(.chatonly):not(.m-tiles) .core-wrap #core-status { display: none !important; }
   /* Gebogene Bildlaufleiste am Rand (wie Galaxy Watch) */
+  .r1-teil { margin: 6px 0 8px; } .r1-bar-k { height: 5px; margin: 4px 0; }
+  .r1-puls { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #22d3ee; margin-right: 6px; animation: r1puls 1.2s ease-in-out infinite; }
+  @keyframes r1puls { 50% { opacity: .25; transform: scale(.7); } }
   #wk-arc { position: fixed; inset: 0; z-index: 9990; pointer-events: none; opacity: 0; transition: opacity .35s; }
   #wk-arc.on { opacity: 1; }
   #wk-arc path { fill: none; stroke-linecap: round; stroke-width: 1.3; }
