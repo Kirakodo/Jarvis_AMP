@@ -23617,27 +23617,41 @@ const R1 = (() => {
   async function start(art) {
     const ziel = S.ziel || pick();
     if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Jarvis am PC öffnen oder Knoten einrichten.", "warn");
-    if (art === "start") {
-      const ok = await jConfirm(`${(S.d && S.d.risiko) || ""}\n\n${S.sich ? "Vorher wird alles gesichert." : "OHNE Sicherung: kein Zurück zum Original!"}\n\nJetzt umflashen?`,
+    const tz = await treiberBedarf(ziel, art);
+    let treiber_ok = false;
+    if (art === "start") {  // eine Abfrage für alles: Umflashen + (falls nötig) Treiber
+      const ok = await jConfirm(`${(S.d && S.d.risiko) || ""}\n\n${S.sich ? "Vorher wird alles gesichert." : "OHNE Sicherung: kein Zurück zum Original!"}`
+        + (tz ? "\n\n" + treiberText(tz) : "") + "\n\nJetzt umflashen?",
         { title: "Rabbit R1 umflashen", ok: "Umflashen", danger: true });
       if (!ok) return;
+      treiber_ok = !!tz;
+    } else {
+      treiber_ok = await treiberFrage(ziel, art, tz);
+      if (treiber_ok === null) return;
     }
-    const treiber_ok = await treiberFrage(ziel, art);
-    if (treiber_ok === null) return;
     const r = await post({ aktion: art, ziel, sicherung: S.sich, ssid: ($("#r1-ssid")?.value || "").trim(), passwort: $("#r1-pw")?.value || "", treiber_ok });
     if (r.fehler) return toast(r.fehler, "err");
     toast(r.meldung || "Läuft", "ok");
     await load(false); tick();
   }
   /* Treiber nur nach Zustimmung: Windows-PC ohne MediaTek-Treiber -> deutliche Warnung. null = abgebrochen */
-  async function treiberFrage(ziel, art) {
-    const z = ((S.z && S.z.ziele) || []).find(x => x.id === ziel);
-    if (!z || z.os !== "windows" || z.treiber || art === "einrichten") return false;
-    const ok = await jConfirm("Für das Umflashen am Windows-PC installiert Jarvis den MediaTek-USB-Treiber von Windows Update "
+  /* frischer Stand vom PC (der Treiber kann seit dem Öffnen des Fensters weggefallen sein): Ziel, wenn Treiber nötig, sonst null */
+  async function treiberBedarf(ziel, art) {
+    if (art === "einrichten") return null;
+    let z = ((S.z && S.z.ziele) || []).find(x => x.id === ziel);
+    if (!z || z.os !== "windows") return null;
+    const f = await post({ aktion: "suchen" });
+    if (f && f.ziele) { S.z = f; z = f.ziele.find(x => x.id === ziel) || z; }
+    return z.treiber || z.treiber_zustimmung ? null : z;
+  }
+  const treiberText = z => "Am Windows-PC installiert Jarvis dafür einmalig den MediaTek-USB-Treiber von Windows Update "
       + "(nutzt den Windows-eigenen Treiber usbser, KEIN UsbDk). Der alte, von Windows blockierte Treiber usb2ser wird dabei entfernt"
-      + (z.usbdk ? ", UsbDk von früheren Versuchen ebenfalls" : "") + ".\n\n"
-      + "Jarvis prüft vorher und nachher alle USB-Geräte und nimmt den Treiber sofort wieder heraus, wenn etwas gestört ist.\n\nTreiber installieren?",
-      { title: "USB-Treiber installieren?", ok: "Installieren", danger: true });
+      + (z.usbdk ? ", UsbDk von früheren Versuchen ebenfalls" : "") + ". "
+      + "Jarvis prüft vorher und nachher alle USB-Geräte und nimmt den Treiber sofort wieder heraus, wenn etwas gestört ist.";
+  async function treiberFrage(ziel, art, z) {
+    if (z === undefined) z = await treiberBedarf(ziel, art);
+    if (!z) return false;
+    const ok = await jConfirm(treiberText(z) + "\n\nTreiber installieren?", { title: "USB-Treiber installieren?", ok: "Installieren", danger: true });
     return ok ? true : null;
   }
   function tick() {
