@@ -65898,7 +65898,7 @@ def _r1_check() -> dict:
     st = _r1_state(quick=True)
     return {"os": "windows" if nt else _sys.platform, "arch": arch, "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
             "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
-            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": (_r1_win_treiber_ok() and not _r1_usbdk()) if nt else True, "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
+            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": (_r1_win_treiber_ok() and not _r1_usbdk()) if nt else True, "treiber_zustimmung": _r1_treiber_zustimmung(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
             "basis_da": (d / "base" / "system.img").is_file(), "sicherungen": _r1_backups(),
             "job": {k: (_r1_pc["job"] or {}).get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung")}
             if _r1_pc["job"] else None}
@@ -66427,7 +66427,12 @@ def _r1_com_ursache(port: str, neu_installiert: bool) -> str:
     if neu_installiert:
         return p + ("Jarvis hat den Treiber eben neu eingerichtet. Bitte den PC einmal neu starten und dann nochmal umflashen"
                     + (" (UsbDk wird dabei mit entfernt)." if usbdk else "."))
-    return p + "Bitte nochmal „Umflashen“ starten und die Treiber-Abfrage mit „Installieren“ bestätigen: Jarvis tauscht den Treiber dann aus."
+    return p + "Bitte nochmal „Umflashen“ starten und mit „Umflashen“ bestätigen (Treiber-Hinweis steht dabei): Jarvis tauscht den Treiber dann aus."
+
+
+def _r1_treiber_zustimmung() -> bool:
+    """Sven hat dem MediaTek-Treiber an diesem PC einmal zugestimmt -> Jarvis darf ihn ohne neue Abfrage wieder einrichten/austauschen."""
+    return os.name == "nt" and (_r1_dir() / "treiber-zustimmung.ok").is_file()
 
 
 def _r1_win_treiber_ok() -> bool:
@@ -66500,12 +66505,16 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok
             f = _r1_dir() / "platform-tools" / n
             if f.is_file():
                 f.chmod(0o755)
+    if treiber_ok and os.name == "nt" and mtk:
+        (_r1_dir() / "treiber-zustimmung.ok").write_text(time.strftime("%Y-%m-%d %H:%M"), encoding="utf-8")
+    treiber_ok = treiber_ok or (mtk and _r1_treiber_zustimmung())
     job["treiber_ok"] = treiber_ok
     if os.name == "nt" and mtk and (_r1_usbdk() or not _r1_win_treiber_ok()):
         if not treiber_ok:
-            raise RuntimeError("Für diesen Schritt braucht Jarvis am Windows-PC den MediaTek-USB-Treiber (von Windows Update, nutzt den "
+            raise RuntimeError("Für diesen Schritt braucht Jarvis am Windows-PC einmalig den MediaTek-USB-Treiber (von Windows Update, nutzt den "
                                "Windows-eigenen Treiber usbser, kein UsbDk). Jarvis installiert Treiber nur nach deiner Zustimmung: "
-                               "im Fenster „R1 zum Jarvis-Gerät machen“ wählen und die Treiber-Abfrage bestätigen.")
+                               "im Fenster „R1 zum Jarvis-Gerät machen“ wählen und mit „Umflashen“ bestätigen (der Treiber-Hinweis steht dabei). "
+                               "Danach fragt Jarvis an diesem PC nicht mehr.")
         _r1_win_treiber(job, log, p0 + (p1 - p0) * 0.75, p0 + (p1 - p0) * 0.95)
         job["treiber_neu"] = True
     log("Werkzeuge bereit.", p1)
@@ -66526,6 +66535,14 @@ def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, t
         out = _r1_stream(job, log, [_sys.executable, "-m", "mtkclient.mtk", *seriell, "script", sc.name], p0, p1, cwd=str(cwd), timeout=timeout,
                          fehler="mtkclient")
     except _R1ComFehler as e:
+        # Mit Zustimmung: alten Treiber am Anschluss sofort austauschen und einmal neu versuchen (keine Extra-Klicks)
+        if os.name == "nt" and job.get("treiber_ok") and not job.get("com_heil"):
+            job["com_heil"] = True
+            log(f"Windows kann {e} nicht öffnen (alter Treiber). Jarvis tauscht den Treiber jetzt aus …")
+            (_r1_dir() / "treiber-r1.ok").unlink(missing_ok=True)
+            _r1_win_treiber(job, log, p0, p0)
+            job["treiber_neu"] = True
+            return _r1_mtk(job, log, lines, cwd, p0, p1, timeout)
         raise RuntimeError(_r1_com_ursache(str(e), bool(job.get("treiber_neu")))) from None
     sc.unlink(missing_ok=True)
     low = out.lower()

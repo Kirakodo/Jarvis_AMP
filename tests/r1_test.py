@@ -507,7 +507,7 @@ except RuntimeError as e:
     m = str(e)
 h._r1_com_treiber = _sv
 os.environ.pop("FAKE_MTK_COM")
-check("COM17" in m and "usb2ser" in m and "Installieren" in m and "UsbDk läuft" not in m,
+check("COM17" in m and "usb2ser" in m and "Umflashen" in m and "UsbDk läuft" not in m,
       f"COM-Anschluss nicht zu öffnen -> klare Ursache statt UsbDk-Meldung ({m[:140]})")
 check(not (h._r1_dir() / "treiber-r1.ok").is_file(), "Treiber-Marke gelöscht, damit Jarvis den Treiber beim nächsten Start austauscht")
 
