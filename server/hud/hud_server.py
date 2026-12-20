@@ -46497,6 +46497,11 @@ def _echo_sysui_aus(sh) -> bool:
     return f"package:{ECHO_SYSUI}" in [ln.strip() for ln in sh(f"pm list packages -d {ECHO_SYSUI}", 20).splitlines()]
 
 
+def _echo_sysui_laeuft(sh) -> bool:
+    """Läuft der Prozess der System-Oberfläche noch (zeichnet die Leisten), obwohl das Paket abgeschaltet ist?"""
+    return bool(sh(f"pidof {ECHO_SYSUI}", 15).strip().split())
+
+
 def _echo_leisten_flag() -> Path:
     """Gibt es diese Datei am PC, hat Sven die Android-Leisten bewusst zurückgeholt: dann blendet Jarvis sie nicht selbst wieder aus."""
     return _spot_dir() / "android-leisten-an"
@@ -46514,8 +46519,10 @@ def _echo_leisten(ser: str, weg: bool = True) -> str:
     weg; Jarvis bringt eigene mit). Rückgängig mit weg=False (`pm enable`). Braucht root (Echo-Image: echo_service adb root on)."""
     sh = lambda c, t=30: _adb_pc_run(ser, "shell", c, timeout=t)[1].decode(errors="ignore")  # noqa: E731
     aus = _echo_sysui_aus(sh)
-    if weg == aus:
-        return "Android-Leisten sind schon weg." if weg else "Android-Leisten sind schon da."
+    if weg and aus and not _echo_sysui_laeuft(sh):
+        return "Android-Leisten sind schon weg."
+    if not weg and not aus:
+        return "Android-Leisten sind schon da."
     if sh("id -u", 15).strip() != "0":
         sh("echo_service adb root on", 20)  # LineageOS-Image für Echos: adb root ist ab Werk aus
         _adb_pc_run(ser, "root", timeout=30)
@@ -46527,10 +46534,28 @@ def _echo_leisten(ser: str, weg: bool = True) -> str:
     if weg:
         sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true --ez android_leisten false", 20)  # Jarvis vorne, App blendet sie selbst auch aus
         time.sleep(1)
-        r = sh(f"pm disable-user --user 0 {ECHO_SYSUI}", 30)
+        r = sh(f"pm disable-user --user 0 {ECHO_SYSUI}", 30) if not aus else ""
         ok = _echo_sysui_aus(sh)
-        sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true", 20)
-        return "Android-Leisten sind ganz weg (keine Statusleiste, kein Zurück-Pfeil)." if ok else "Android-Leisten ließen sich nicht entfernen: " + r.strip()[-120:]
+        if not ok:
+            return "Android-Leisten ließen sich nicht entfernen: " + r.strip()[-120:]
+        # Sven (20.12.): „wurde angewendet, aber Leisten sind noch da und kommen bei jedem Tippen wieder“. Abgeschaltet heißt nicht
+        # beendet: die laufende System-Oberfläche zeichnet weiter. Darum beenden und prüfen; lebt sie weiter, Neustart (startet nicht mehr).
+        sh(f"am force-stop {ECHO_SYSUI}; pkill -f {ECHO_SYSUI}; killall {ECHO_SYSUI}", 20)
+        time.sleep(2)
+        neu = ""
+        if _echo_sysui_laeuft(sh):
+            _adb_pc_run(ser, "reboot", timeout=30)
+            time.sleep(5)
+            _adb_pc_run(ser, "wait-for-device", timeout=180)
+            for _ in range(60):
+                if sh("getprop sys.boot_completed", 10).strip() == "1":
+                    break
+                time.sleep(2)
+            neu = " Der Echo wurde dafür neu gestartet."
+        sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true --ez android_leisten false", 20)
+        if _echo_sysui_laeuft(sh):
+            return "System-Oberfläche ist abgeschaltet, läuft aber noch weiter." + neu + " Bitte Echo kurz vom Strom nehmen."
+        return "Android-Leisten sind ganz weg (keine Statusleiste, kein Zurück-Pfeil)." + neu
     sh(f"am start -n {R1_PKG}/.MainActivity --ez android_leisten true", 20)  # App (api 23) gibt die System-Oberfläche frei
     time.sleep(1)
     r = sh(f"pm enable {ECHO_SYSUI}", 30)
@@ -46614,7 +46639,7 @@ def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
             out["app"] = _echo_app_aktuell(ser, art, sh)
             if out["app"]:
                 _echo_auto_log(name, out["app"])
-            if not _echo_leisten_flag().is_file() and not _echo_sysui_aus(sh):
+            if not _echo_leisten_flag().is_file() and (not _echo_sysui_aus(sh) or _echo_sysui_laeuft(sh)):
                 out["leisten"] = _echo_leisten(ser, True)
                 _echo_auto_log(name, out["leisten"])
             _adb_pc_state.get(ser, {})["pflege"] = out

@@ -93,6 +93,7 @@ if a[:1] == ["install"]:
 if a[:1] == ["push"]:
     put(pushed=a[2], pushed_size=Path(a[1]).stat().st_size); print("1 file pushed. 12.3 MB/s"); sys.exit(0)
 if a[:1] == ["reboot"]:
+    put(sysui_lebt=not s.get("sysui_aus"))
     if a[1:2] == ["recovery"] and m == "lineage":
         put(mode="twrp", installed=False)
     elif m == "twrp" and s.get("installed"):
@@ -135,9 +136,12 @@ if a[:1] == ["shell"]:
     elif c.strip() == "id -u": print("0" if s.get("root") else "2000")
     elif c.startswith("pm list packages -d"): print("package:com.android.systemui" if s.get("sysui_aus") else "")
     elif c.startswith("pm disable-user --user 0 com.android.systemui"):
-        if s.get("root"): put(sysui_aus=True); print("Package com.android.systemui new state: disabled-user")
+        if s.get("root"): put(sysui_aus=True, sysui_lebt=True); print("Package com.android.systemui new state: disabled-user")
         else: print("java.lang.SecurityException: Shell cannot change component state for com.android.systemui"); sys.exit(1)
-    elif c.startswith("pm enable com.android.systemui"): put(sysui_aus=False); print("Package com.android.systemui new state: enabled")
+    elif c.startswith("pidof com.android.systemui"): print("1234" if s.get("sysui_lebt", not s.get("sysui_aus")) else "")
+    elif c.startswith("am force-stop com.android.systemui"):
+        if s.get("root") and not s.get("kill_fest"): put(sysui_lebt=False)
+    elif c.startswith("pm enable com.android.systemui"): put(sysui_aus=False, sysui_lebt=True); print("Package com.android.systemui new state: enabled")
     elif c.startswith("stat -c %u"): print("10123")
     elif "shared_prefs" in c: print("OK")
     sys.exit(0)
@@ -655,6 +659,15 @@ h._echo_leisten_flag().unlink(missing_ok=True)
 state(jarvis_owner="de.devsven.jarvis/.Besitzer", kiosk=False, root=False, echo_root=False, sysui_aus=False)
 r4 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
 check(state().get("sysui_aus") and "ganz weg" in r4.get("leisten", ""), f"Spot am PC: Android-Leisten ganz weg ohne Klick, root selbst geholt ({r4})")
+check(not state().get("sysui_lebt"), "abgeschaltete System-Oberfläche auch beendet (zeichnet keine Leisten mehr)")
+# Sven (20.12.): „wurde angewendet, aber Leisten sind noch da und kommen bei jedem Tippen wieder“ – abgeschaltet, Prozess lebt weiter
+state(sysui_aus=True, sysui_lebt=True, root=False, echo_root=False)
+rl = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(not state().get("sysui_lebt") and "ganz weg" in (rl.get("leisten") or ""), f"abgeschaltet, aber lief noch: jetzt beendet ({rl.get('leisten')})")
+state(sysui_lebt=True, kill_fest=True, root=False, echo_root=False)
+rk = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(not state().get("sysui_lebt") and "neu gestartet" in (rk.get("leisten") or ""), f"lässt sich nicht beenden: Echo neu gestartet ({rk.get('leisten')})")
+state(kill_fest=False)
 h._adb_pc_state["G0SPOT"] = {"name": "Echo Spot (USB am Test-PC)", "stop": h.threading.Event()}
 r5 = h._spot_pc_do("spot_leisten", {"an": True})
 check(not state().get("sysui_aus") and h._echo_leisten_flag().is_file() and "wieder da" in r5["meldung"], f"Android-Leisten zurückholen ({r5['meldung']})")
