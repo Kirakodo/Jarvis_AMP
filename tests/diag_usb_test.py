@@ -119,7 +119,7 @@ d._sh = orig_sh
 s50 = dict(ok_dev, rates=[50.2], kdisp=[], kaudio=["[ 4006.6] mtk_pcm_I2S0dl1_pointer underflow"] * 3, root=True,
            bl=[{"pfad": "/sys/class/leds/lcd-backlight", "wert": 255, "max": 255}])
 p5 = {p["id"]: p for p in d.adb_punkte(s50)}
-check(p5["display"]["status"] == "warn" and "50.2 Hz" in p5["display"]["text"] and "25 Hz" in p5["display"]["text"], "50 Hz als Flacker-Ursache (halbe Frequenz) genannt")
+check(p5["display"]["status"] == "fehler" and "50.2 Hz" in p5["display"]["text"] and "25 Hz" in p5["display"]["text"], "50 Hz als Flacker-Ursache (halbe Frequenz) genannt")
 check("hz60" in [f["id"] for f in p5["display"]["fixes"]], "Reparatur: 60 Hz erzwingen angeboten")
 check(p5.get("ton") and [f["id"] for f in p5["ton"]["fixes"]] == ["audiorestart"], "Ton-Unterlauf: eigener Punkt mit Ton-Dienst-Neustart")
 check(not d._DISP_ERR.search("x") and d._AUDIO_ERR.search("mtk_pcm_I2S0dl1_pointer underflow"), "pcm/I2S-Meldung wird als Ton erkannt")
@@ -163,6 +163,18 @@ check("kernel60" in ids and "kernelalt" in ids, "Spot mit 50 Hz: Kernel 60 Hz + 
 k60 = next(f for f in {p["id"]: p for p in d.adb_punkte(rk)}["display"]["fixes"] if f["id"] == "kernel60")
 check(k60["gefahr"] == "hoch" and "TWRP" in k60["risiko"], "Kernel-Tausch: Risiko hoch, Rückweg über TWRP genannt")
 check("kernel60" not in [f["id"] for f in d.adb_punkte(dict(rk, prop={"ro.product.device": "andere"}))[0]["fixes"]], "anderes Gerät: kein Spot-Kernel")
+# Sven 20.12.: „keine Fehlerbehebung“: Rate nicht lesbar -> Spot-Kernel trotzdem anbieten; alte Prüfung (vor dem Update) -> neu prüfen
+pn = {p["id"]: p for p in d.adb_punkte(dict(rk, rates=[]))}["display"]
+check("kernel60" in [f["id"] for f in pn["fixes"]] and pn["status"] == "fehler", "Spot ohne lesbare Rate: Kernel 60 Hz trotzdem angeboten, Punkt rot")
+check("kernel60" not in [f["id"] for f in {p["id"]: p for p in d.adb_punkte(dict(rk, rates=[60.0]))}["display"]["fixes"]], "Spot mit 60 Hz: kein Kernel-Tausch mehr")
+_alt_f = d.BASE / "adb-STALE1.json"
+d._save(_alt_f, {"punkte": [], "zeit": 1, "version": d.VERSION - 1})
+_o_scan, _n = d.adb_scan, []
+d.adb_scan = lambda s: _n.append(s) or {"punkte": [], "zeit": 2, "version": d.VERSION}
+check(d.adb_handle("STALE1", {"aktion": "letzte"})["zeit"] == 2 and _n == ["STALE1"], "alte USB-Prüfung von vor dem Update: Fenster prüft neu")
+d._save(_alt_f, {"punkte": [], "zeit": 3, "version": d.VERSION})
+check(d.adb_handle("STALE1", {"aktion": "letzte"})["zeit"] == 3 and _n == ["STALE1"], "aktuelle USB-Prüfung: wird gezeigt")
+d.adb_scan = _o_scan
 wf = (ROOT / ".github" / "workflows" / "spot-kernel.yml").read_text(encoding="utf-8")
 check("3e46726afcbe2972733296cbcbee36a4c0adf60f" in wf and "-kiosksatellite-rook-2026.11.1" in wf, "Kernel-Bau: gleicher Stand + Version wie das Spot-Image")
 check("GH_REPO: ${{ github.repository }}" in wf, "Release-Schritt kennt das Repo (gh läuft außerhalb des Checkouts)")
