@@ -94454,6 +94454,1273 @@ TOOLS["gedaechtnis_pflege"]["desc"] = (TOOLS["gedaechtnis_pflege"].get("desc", "
                                        ", saeubern (Gehirn von Schein-Einträgen säubern und Themen in Rubriken ordnen)")
 
 
+# =====================================================================
+# Programmier-KI (Sven 20.12.): Jarvis soll Code schreiben, erklären, Fehler finden und beheben, überarbeiten,
+# prüfen (auch Sicherheitslücken), den Projektkontext verstehen (Sprachen, Frameworks, Stil, Tests, mehrere Dateien)
+# und selbstständig mit Dateien, Befehlen und Tests arbeiten, große Ziele in Schritte zerlegen und Pull Requests öffnen.
+# Aufbau: Projekte liegen auf dem Server unter data/code/<name> (GitHub-Repos von Sven oder eigene Ordner).
+# Werkzeuge code_* (auch per Sprache), Programmier-Auftrag als Gedanke (eigene Schleife, läuft mit jeder KI,
+# auch nur lokal), Fenster /j/code/fenster, MCP-Anschluss /j/code/mcp für VS Code / JetBrains.
+# Sicherheit: nur innerhalb des Projektordners, keine Geheimnis-Dateien (.env, config.php, token.php, Schlüssel),
+# nie „git remote add/set-url“, nie „git push“ per Befehl. Hochladen nur über code_pr (eigener Branch jarvis/…,
+# nur origin, nie main, mit Rückfrage). Rückgängig = git stash (nichts geht verloren).
+# Datenschutz: Schalter „nur lokale KI“ (Code verlässt den Server nicht), Schrittgrenze je Auftrag (Kosten).
+# =====================================================================
+import fnmatch  # noqa: E402
+CODE_DIR = DATA_DIR / "code"
+PUSH_KINDS["code"] = "Programmieren (Aufträge fertig, Rückfragen)"
+FACT_KINDS.setdefault("projekt", "Projekt")
+_CODE_CFG_DEF = {"ki": "auto", "max_schritte": 30, "befehle": "tests_frei", "pruefen": True, "fremde_repos": False}
+_CODE_SKIP_DIRS = {".git", "node_modules", "venv", ".venv", "env", "__pycache__", "dist", "build", ".gradle", ".idea", ".vscode",
+                   ".pio", "target", ".next", ".cache", "vendor", "Pods", ".mypy_cache", ".pytest_cache", ".ruff_cache", "coverage"}
+_CODE_GEHEIM = _re.compile(r"(?:^|/)(?:\.env(?:\.[\w.-]+)?|config\.php|token\.php|secrets?\.(?:json|ya?ml|toml|txt)|id_(?:rsa|ed25519|ecdsa)"
+                           r"|[^/]*\.(?:jks|keystore|pem|p12|pfx|key)|[^/]*_B64\.txt)$", _re.I)
+# Immer verboten (CLAUDE.md: nur origin, kein fremdes Ziel, keine Backups woandershin)
+_CODE_VERBOTEN = _re.compile(r"\bgit\s+(?:-c\s+\S+\s+)*(?:remote\s+(?:add|set-url|rename)|push)\b|--mirror\b|gitcopies|"
+                             r"\brm\s+-[a-z]*r[a-z]*f?\s+(?:/|~|\$HOME)(?:\s|$)|\bmkfs\b|\bdd\s+if=|\b(?:shutdown|reboot|poweroff)\b|"
+                             r"(?:curl|wget)\b[^|]*\|\s*(?:ba|z)?sh\b|:\(\)\s*\{", _re.I)
+# Ohne Rückfrage (Tests, Prüfen, Bauen, Lesen) – einzelner Befehl, keine Verkettung
+_CODE_SICHER = _re.compile(
+    r"^\s*(?:pytest\b|py(?:thon3?)?\s+(?:-m\s+(?:pytest|unittest|py_compile|compileall|ruff|flake8|mypy|pyflakes)\b|-I\s+)?"
+    r"(?:-m\s+(?:pytest|unittest|py_compile|compileall)\b|[\w./-]*tests?[\w./-]*\.py\b|[\w./-]+_test\.py\b)|"
+    r"npm\s+(?:test|run\s+(?:test|lint|build|check|typecheck)\w*)\b|npx\s+(?:tsc|eslint|vitest|jest|prettier\s+--check)\b|"
+    r"node\s+(?:--check\s+\S+|[\w./-]*tests?/\S+)|go\s+(?:test|build|vet)\b|cargo\s+(?:test|build|check|clippy|fmt\s+--check)\b|"
+    r"pio\s+(?:run|test|check)\b|make(?:\s+(?:test|check|lint|build))?\s*$|ruff\b|eslint\b|tsc\b|mvn\s+(?:test|compile)\b|"
+    r"(?:\./)?gradlew?\s+(?:test|build|lint|assembleDebug)\b|php\s+-l\b|(?:ba)?sh\s+-n\b|ls\b|cat\b|head\b|tail\b|wc\b|"
+    r"git\s+(?:status|diff|log|show|branch)\b)", _re.I)
+_CODE_KETTE = _re.compile(r"[;&|`<>]|\$\(")
+# Erzeugtes (nicht in Diff/Pull Request): Python-Zwischenspeicher, Abhängigkeiten, Bau-Ausgaben
+_CODE_MUELL = _re.compile(r"(?:^|/)(?:__pycache__|node_modules|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.pio|\.gradle|dist|build)/|\.py[co]$|\.DS_Store$")
+_CODE_MUELL_PATHSPEC = (":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.pyc", ":(exclude,glob)**/node_modules/**",
+                        ":(exclude,glob)**/.pytest_cache/**", ":(exclude,glob)**/.env", ":(exclude,glob)**/.env.*", ":(exclude,glob)**/config.php",
+                        ":(exclude,glob)**/token.php", ":(exclude,glob)**/*.jks", ":(exclude,glob)**/*.keystore", ":(exclude,glob)**/*.pem",
+                        ":(exclude,glob)**/*.key")
+_code_runs: dict = {}  # id -> {"stop": bool}
+
+
+def code_cfg() -> dict:
+    s = _kv_get("code_cfg", {}) or {}
+    out = {**_CODE_CFG_DEF, **{k: v for k, v in s.items() if k in _CODE_CFG_DEF}}
+    out["max_schritte"] = max(5, min(80, int(out.get("max_schritte") or 30)))
+    out["ki"] = out["ki"] if out["ki"] in ("auto", "lokal") else "auto"
+    out["befehle"] = out["befehle"] if out["befehle"] in ("tests_frei", "fragen") else "tests_frei"
+    return out
+
+
+def code_cfg_set(**kw) -> dict:
+    s = code_cfg()
+    for k, v in kw.items():
+        if k in _CODE_CFG_DEF and v is not None:
+            s[k] = v
+    _kv_set("code_cfg", s)
+    return code_cfg()
+
+
+def _code_extern() -> bool:
+    return code_cfg()["ki"] != "lokal"
+
+
+def _code_projekte() -> dict:
+    return _kv_get("code_projekte", {}) or {}
+
+
+def _code_save_projekte(p: dict) -> None:
+    _kv_set("code_projekte", p)
+
+
+def _code_aktiv_name() -> str:
+    p = _code_projekte()
+    a = str(_kv_get("code_aktiv", "") or "")
+    return a if a in p else (next(iter(p), "") if p else "")
+
+
+def _code_slug(s: str) -> str:
+    s = _re.sub(r"[^a-z0-9._-]+", "-", _norm_de(str(s or "")).lower()).strip("-.")
+    return s[:60] or "projekt"
+
+
+def _code_projekt(name: str = "") -> tuple[str, dict]:
+    p = _code_projekte()
+    if not p:
+        raise RuntimeError("Noch kein Programmier-Projekt. Sag z. B. „hol das Repo Jarvis_AMP zum Programmieren“.")
+    n = str(name or "").strip()
+    if n:
+        k = _code_slug(n.split("/")[-1])
+        hit = k if k in p else next((x for x in p if k in x or _code_slug(p[x].get("repo", "")).endswith(k)), "")
+        if not hit:
+            raise RuntimeError(f"Projekt „{n}“ kenne ich nicht. Vorhanden: {', '.join(p)}")
+        return hit, p[hit]
+    a = _code_aktiv_name()
+    return a, p[a]
+
+
+def _code_root(info: dict) -> Path:
+    return Path(info["pfad"])
+
+
+def _code_path(root: Path, rel: str, schreiben: bool = False) -> Path:
+    rel = str(rel or "").strip().replace("\\", "/").lstrip("/")
+    p = (root / rel).resolve()
+    r = root.resolve()
+    if p != r and r not in p.parents:
+        raise RuntimeError("Pfad liegt außerhalb des Projekts")
+    relp = p.relative_to(r).as_posix() if p != r else ""
+    if relp == ".git" or relp.startswith(".git/"):
+        raise RuntimeError("Der .git-Ordner ist tabu")
+    if relp and _CODE_GEHEIM.search(relp):
+        raise RuntimeError("Geheimnis-Datei (Passwörter/Schlüssel): lese und ändere ich nicht")
+    return p
+
+
+def _code_env(token: bool = False) -> dict:
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "CI": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    for k in [k for k in env if (k.startswith(("JARVIS_", "OPENJARVIS_")) or _SECRET_ARG.search(k)) and not k.startswith("GIT_CONFIG_")]:
+        env.pop(k, None)  # Geheimnisse von Jarvis nicht an Projekt-Befehle weitergeben
+    tok = _secrets_load().get("github_token") if token else ""
+    if tok:  # Token nur als Kopfzeile (nicht in .git/config, nicht in der Prozessliste)
+        i = int(env.get("GIT_CONFIG_COUNT") or 0) if str(env.get("GIT_CONFIG_COUNT") or "0").isdigit() else 0
+        env.update({"GIT_CONFIG_COUNT": str(i + 1), f"GIT_CONFIG_KEY_{i}": "http.https://github.com/.extraheader",
+                    f"GIT_CONFIG_VALUE_{i}": "AUTHORIZATION: basic " + base64.b64encode(f"x-access-token:{tok}".encode()).decode()})
+    return env
+
+
+async def _code_exec(args: list | str, cwd: Path, timeout: float = 120, token: bool = False, shell: bool = False) -> tuple[int, str]:
+    env = _code_env(token)
+    if shell:
+        proc = await asyncio.create_subprocess_shell(str(args), cwd=str(cwd), stdout=asyncio.subprocess.PIPE,
+                                                     stderr=asyncio.subprocess.STDOUT, stdin=asyncio.subprocess.DEVNULL, env=env)
+    else:
+        proc = await asyncio.create_subprocess_exec(*args, cwd=str(cwd), stdout=asyncio.subprocess.PIPE,
+                                                    stderr=asyncio.subprocess.STDOUT, stdin=asyncio.subprocess.DEVNULL, env=env)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+        return 124, f"Abgebrochen nach {int(timeout)} s (zu lange)."
+    return proc.returncode or 0, (out or b"").decode("utf-8", "replace")
+
+
+async def _code_git(root: Path, *args: str, timeout: float = 120, token: bool = False) -> tuple[int, str]:
+    return await _code_exec(["git", "-c", "user.name=Jarvis", "-c", "user.email=jarvis@localhost", *args], root, timeout, token)
+
+
+def _code_tail(s: str, n: int = 6000) -> str:
+    s = str(s or "")
+    return s if len(s) <= n else "… (gekürzt)\n" + s[-n:]
+
+
+# ---------------- Projektkontext erkennen ----------------
+_CODE_SPRACHEN = {".py": "Python", ".js": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript", ".ts": "TypeScript", ".tsx": "TypeScript",
+                  ".jsx": "JavaScript", ".java": "Java", ".kt": "Kotlin", ".kts": "Kotlin", ".c": "C", ".h": "C/C++", ".cpp": "C++", ".cc": "C++",
+                  ".hpp": "C++", ".ino": "Arduino", ".cs": "C#", ".go": "Go", ".rs": "Rust", ".php": "PHP", ".rb": "Ruby", ".swift": "Swift",
+                  ".dart": "Dart", ".lua": "Lua", ".sh": "Shell", ".ps1": "PowerShell", ".bat": "Batch", ".html": "HTML", ".css": "CSS",
+                  ".scss": "CSS", ".vue": "Vue", ".svelte": "Svelte", ".sql": "SQL", ".yaml": "YAML", ".yml": "YAML", ".r": "R", ".m": "Objective-C",
+                  ".scala": "Scala", ".ex": "Elixir", ".hs": "Haskell", ".zig": "Zig", ".iss": "Inno Setup", ".gradle": "Gradle", ".proto": "Protobuf"}
+
+
+def _code_walk(root: Path, limit: int = 20000):
+    n = 0
+    for dp, dns, fns in os.walk(root):
+        dns[:] = [d for d in dns if d not in _CODE_SKIP_DIRS and not d.startswith(".") or d in (".github",)]
+        for f in fns:
+            n += 1
+            if n > limit:
+                return
+            yield Path(dp) / f
+
+
+def _code_kontext(root: Path) -> dict:
+    cnt: dict[str, int] = {}
+    zeilen: dict[str, int] = {}
+    files = 0
+    tabs = spaces = sq = dq = 0
+    maxlen: list[int] = []
+    for f in _code_walk(root):
+        files += 1
+        sp = _CODE_SPRACHEN.get(f.suffix.lower())
+        if not sp:
+            continue
+        cnt[sp] = cnt.get(sp, 0) + 1
+        if len(maxlen) < 60 and sp in ("Python", "JavaScript", "TypeScript", "Java", "Kotlin", "C++", "C", "Go", "Rust", "PHP"):
+            try:
+                t = f.read_text("utf-8", "ignore")[:60000]
+            except Exception:  # noqa: BLE001
+                continue
+            ls = t.splitlines()
+            zeilen[sp] = zeilen.get(sp, 0) + len(ls)
+            tabs += sum(1 for x in ls if x.startswith("\t"))
+            spaces += sum(1 for x in ls if x.startswith("    ") or x.startswith("  "))
+            sq += t.count("'")
+            dq += t.count('"')
+            if ls:
+                maxlen.append(max(len(x) for x in ls))
+    def has(*names):
+        return any((root / n).exists() for n in names)
+
+    def read(n):
+        try:
+            return (root / n).read_text("utf-8", "ignore")
+        except Exception:  # noqa: BLE001
+            return ""
+    fw: list[str] = []
+    tests: list[str] = []
+    pj = read("package.json")
+    if pj:
+        try:
+            d = _json.loads(pj)
+        except Exception:  # noqa: BLE001
+            d = {}
+        deps = {**(d.get("dependencies") or {}), **(d.get("devDependencies") or {})}
+        for k, nm in (("react", "React"), ("vue", "Vue"), ("svelte", "Svelte"), ("next", "Next.js"), ("vite", "Vite"), ("electron", "Electron"),
+                      ("express", "Express"), ("@capacitor/core", "Capacitor"), ("expo", "Expo"), ("react-native", "React Native"),
+                      ("typescript", "TypeScript"), ("jest", "Jest"), ("vitest", "Vitest"), ("discord.js", "discord.js"), ("tailwindcss", "Tailwind")):
+            if k in deps:
+                fw.append(nm)
+        if (d.get("scripts") or {}).get("test"):
+            tests.append("npm test")
+        for s in ("lint", "build"):
+            if (d.get("scripts") or {}).get(s):
+                tests.append(f"npm run {s}")
+    py = read("requirements.txt") + read("pyproject.toml") + read("setup.py") + "".join(read(p.relative_to(root).as_posix()) for p in list(root.glob("*/requirements*.txt"))[:5])
+    for k, nm in (("fastapi", "FastAPI"), ("flask", "Flask"), ("django", "Django"), ("uvicorn", "Uvicorn"), ("pytest", "pytest"),
+                  ("pandas", "pandas"), ("torch", "PyTorch"), ("discord.py", "discord.py"), ("homeassistant", "Home Assistant")):
+        if k in py.lower():
+            fw.append(nm)
+    if has("custom_components"):
+        fw.append("Home-Assistant-Integration")
+    if has("platformio.ini"):
+        fw.append("PlatformIO (ESP32)")
+        tests.append("pio run")
+    if has("build.gradle", "build.gradle.kts", "android/build.gradle", "android/app/build.gradle", "android/app/build.gradle.kts"):
+        fw.append("Android (Gradle)")
+    if has("Cargo.toml"):
+        fw.append("Cargo")
+        tests.append("cargo test")
+    if has("go.mod"):
+        tests.append("go test ./...")
+    if has("composer.json"):
+        fw.append("Composer (PHP)")
+    if has("pom.xml"):
+        fw.append("Maven")
+        tests.append("mvn test")
+    if has("Dockerfile", "docker-compose.yml", "compose.yaml"):
+        fw.append("Docker")
+    if has(".github/workflows"):
+        fw.append("GitHub Actions")
+    if has("pytest.ini", "conftest.py") or "[tool.pytest" in py:
+        tests.insert(0, "pytest -q")
+    elif has("tests/ci_tests.py"):
+        tests.insert(0, "python tests/ci_tests.py")
+    elif "Python" in cnt and (has("tests") or list(root.glob("test_*.py"))):
+        tests.insert(0, "pytest -q")
+    if has("bin/run-tests.sh"):
+        tests.insert(0, "./bin/run-tests.sh")
+    regeln = ""
+    for n in ("CLAUDE.md", "AGENTS.md", ".github/copilot-instructions.md", "CONTRIBUTING.md"):
+        t = read(n)
+        if t:
+            regeln += f"--- {n} ---\n{t[:2500]}\n"
+    readme = next((read(n) for n in ("README.md", "readme.md", "README") if read(n)), "")
+    stil = []
+    if tabs or spaces:
+        stil.append("Einrückung mit Tabs" if tabs > spaces else "Einrückung mit Leerzeichen")
+    if sq or dq:
+        stil.append("eher doppelte Anführungszeichen" if dq >= sq else "eher einfache Anführungszeichen")
+    if maxlen:
+        ml = sorted(maxlen)[len(maxlen) // 2]
+        stil.append(f"Zeilen meist bis ~{max(80, min(160, (ml // 10 + 1) * 10))} Zeichen")
+    sprachen = sorted(cnt, key=lambda k: -cnt[k])
+    return {"sprachen": sprachen[:8], "dateien": files, "frameworks": list(dict.fromkeys(fw)), "tests": list(dict.fromkeys(tests))[:4],
+            "stil": stil, "regeln": regeln[:6000], "readme": readme[:1500], "ts": time.time()}
+
+
+def _code_kontext_text(name: str, info: dict, lang: bool = False) -> str:
+    k = info.get("kontext") or {}
+    s = (f"Projekt {name}" + (f" ({info['repo']})" if info.get("repo") else " (eigener Ordner)")
+         + f": {k.get('dateien', 0)} Dateien, Sprachen {', '.join(k.get('sprachen') or []) or 'unbekannt'}"
+         + (f", Frameworks {', '.join(k['frameworks'])}" if k.get("frameworks") else "")
+         + (f", Tests mit „{k['tests'][0]}“" if k.get("tests") else ", keine Tests erkannt")
+         + (f", Stil: {', '.join(k['stil'])}" if k.get("stil") else "") + ".")
+    if lang and k.get("regeln"):
+        s += "\nProjekt-Regeln:\n" + k["regeln"][:3000]
+    return s
+
+
+def _code_kontext_lernen(name: str, info: dict) -> None:
+    try:  # Alles Gelernte ins Gehirn (Sven 09.12.)
+        fact_add(_code_kontext_text(name, info), kind="projekt", source="Programmieren", ref=f"code:projekt:{name}", unique_ref=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Code] Gehirn: {exc}", flush=True)
+
+
+# ---------------- Projekte ----------------
+def _code_repo_ok(repo: str) -> str:
+    repo = str(repo or "").strip().removeprefix("https://github.com/").removesuffix(".git").strip("/")
+    owner = REPO.split("/")[0]
+    if "/" not in repo:
+        repo = f"{owner}/{repo}"
+    if not _re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise RuntimeError("Repository bitte als besitzer/name angeben")
+    if repo.split("/")[0].lower() != owner.lower() and not code_cfg()["fremde_repos"]:
+        raise RuntimeError(f"Ich hole nur deine eigenen Repositories ({owner}/…). Fremde erlaubst du in den Programmier-Einstellungen.")
+    return repo
+
+
+async def code_projekt_holen(repo: str) -> dict:
+    repo = _code_repo_ok(repo)
+    name = _code_slug(repo.split("/")[1])
+    root = CODE_DIR / name
+    p = _code_projekte()
+    CODE_DIR.mkdir(parents=True, exist_ok=True)
+    if (root / ".git").exists():
+        rc, out = await _code_git(root, "pull", "--ff-only", timeout=300, token=True)
+        msg = "aktualisiert" if rc == 0 else "konnte nicht aktualisiert werden (lokale Änderungen?): " + out[-300:]
+    else:
+        rc, out = await _code_exec(["git", "clone", "--depth", "50", f"https://github.com/{repo}.git", str(root)], CODE_DIR, 900, token=True)
+        if rc != 0:
+            raise RuntimeError("Holen ging nicht: " + out[-400:].strip())
+        msg = "geholt"
+    rc, br = await _code_git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    info = {**p.get(name, {}), "repo": repo, "pfad": str(root), "branch": br.strip() if rc == 0 else "main", "ts": time.time()}
+    info["kontext"] = await asyncio.to_thread(_code_kontext, root)
+    p[name] = info
+    _code_save_projekte(p)
+    _kv_set("code_aktiv", name)
+    _code_kontext_lernen(name, info)
+    return {"ok": True, "name": name, "meldung": f"{repo} {msg}. " + _code_kontext_text(name, info)}
+
+
+async def code_projekt_neu(name: str) -> dict:
+    name = _code_slug(name)
+    root = CODE_DIR / name
+    root.mkdir(parents=True, exist_ok=True)
+    if not (root / ".git").exists():
+        await _code_git(root, "init", "-q", "-b", "main")
+    p = _code_projekte()
+    p[name] = {**p.get(name, {}), "repo": "", "pfad": str(root), "branch": "main", "ts": time.time(), "kontext": await asyncio.to_thread(_code_kontext, root)}
+    _code_save_projekte(p)
+    _kv_set("code_aktiv", name)
+    return {"ok": True, "name": name, "meldung": f"Neues Projekt „{name}“ angelegt und ausgewählt."}
+
+
+# ---------------- Einzelne Arbeitsschritte (für Werkzeuge, Auftrag und MCP) ----------------
+def code_dateien(name: str = "", pfad: str = "", muster: str = "") -> str:
+    n, info = _code_projekt(name)
+    root = _code_root(info)
+    base = _code_path(root, pfad)
+    out = []
+    pat = str(muster or "").strip()
+    for f in _code_walk(base, 40000):
+        rel = f.relative_to(root).as_posix()
+        if _CODE_GEHEIM.search(rel):
+            continue
+        if pat and not (fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(f.name, pat) or pat.lower() in rel.lower()):
+            continue
+        out.append(rel)
+        if len(out) >= 300:
+            out.append("… (mehr, bitte mit pfad/muster eingrenzen)")
+            break
+    return "\n".join(out) or "keine Dateien gefunden"
+
+
+def code_suchen(name: str = "", muster: str = "", pfad: str = "", gross_klein: bool = False) -> str:
+    n, info = _code_projekt(name)
+    root = _code_root(info)
+    base = _code_path(root, pfad)
+    if not str(muster or "").strip():
+        raise RuntimeError("Suchmuster fehlt")
+    try:
+        rx = _re.compile(muster, 0 if gross_klein else _re.I)
+    except _re.error:
+        rx = _re.compile(_re.escape(muster), 0 if gross_klein else _re.I)
+    hits = []
+    for f in (_code_walk(base) if base.is_dir() else [base]):
+        rel = f.relative_to(root).as_posix()
+        if _CODE_GEHEIM.search(rel) or f.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".zip", ".apk", ".bin", ".jar", ".so", ".dll", ".exe", ".pdf", ".woff", ".woff2", ".ttf", ".mp3", ".mp4"):
+            continue
+        try:
+            if f.stat().st_size > 3_000_000:
+                continue
+            with open(f, encoding="utf-8", errors="ignore") as fh:
+                for i, line in enumerate(fh, 1):
+                    if rx.search(line):
+                        hits.append(f"{rel}:{i}: {line.rstrip()[:200]}")
+                        if len(hits) >= 80:
+                            return "\n".join(hits) + "\n… (mehr Treffer, Suche eingrenzen)"
+        except Exception:  # noqa: BLE001
+            continue
+    return "\n".join(hits) or "keine Treffer"
+
+
+def code_lesen(name: str = "", pfad: str = "", von: int = 1, bis: int = 0) -> str:
+    n, info = _code_projekt(name)
+    f = _code_path(_code_root(info), pfad)
+    if not f.is_file():
+        raise RuntimeError(f"Datei „{pfad}“ gibt es nicht")
+    ls = f.read_text("utf-8", "replace").splitlines()
+    von = max(1, int(von or 1))
+    bis = int(bis or 0) or min(len(ls), von + 399)
+    bis = min(len(ls), bis, von + 599)
+    body = "\n".join(f"{i:>5}  {ls[i - 1]}" for i in range(von, bis + 1))
+    return f"{pfad} (Zeilen {von}-{bis} von {len(ls)})\n{body}" + (f"\n… weiter mit von={bis + 1}" if bis < len(ls) else "")
+
+
+def _code_log(name: str, was: str) -> None:
+    p = _code_projekte()
+    if name in p:
+        lg = (p[name].get("protokoll") or [])[-79:]
+        lg.append({"t": time.time(), "was": was[:300]})
+        p[name]["protokoll"] = lg
+        _code_save_projekte(p)
+
+
+def code_aendern(name: str = "", pfad: str = "", alt: str = "", neu: str = "", inhalt: str | None = None, alle: bool = False) -> str:
+    """alt -> neu ersetzen (alt muss genau einmal vorkommen, außer alle=True) oder mit inhalt die ganze Datei schreiben."""
+    n, info = _code_projekt(name)
+    f = _code_path(_code_root(info), pfad, schreiben=True)
+    if inhalt is not None:
+        neu_datei = not f.exists()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(str(inhalt), "utf-8")
+        _code_log(n, f"{'neu' if neu_datei else 'geschrieben'}: {pfad}")
+        return f"{'Neue Datei' if neu_datei else 'Datei geschrieben'}: {pfad} ({len(str(inhalt).splitlines())} Zeilen)"
+    if not f.is_file():
+        raise RuntimeError(f"Datei „{pfad}“ gibt es nicht (für neue Dateien inhalt angeben)")
+    t = f.read_text("utf-8", "replace")
+    if not alt:
+        raise RuntimeError("alt (der zu ersetzende Text) fehlt")
+    k = t.count(alt)
+    if k == 0:
+        raise RuntimeError("Der alte Text kommt in der Datei nicht vor. Erst lesen, dann genau kopieren (mit Einrückung).")
+    if k > 1 and not alle:
+        raise RuntimeError(f"Der alte Text kommt {k}× vor. Mehr Umgebung mitgeben oder alle=true.")
+    f.write_text(t.replace(alt, neu) if alle else t.replace(alt, neu, 1), "utf-8")
+    _code_log(n, f"geändert: {pfad}")
+    return f"Geändert: {pfad} ({k if alle else 1} Stelle)"
+
+
+def _code_befehl_sicher(cmd: str) -> bool:
+    return bool(_CODE_SICHER.match(cmd or "")) and not _CODE_KETTE.search(cmd or "")
+
+
+async def code_befehl(name: str = "", befehl: str = "", zeit: int = 300) -> dict:
+    n, info = _code_projekt(name)
+    cmd = str(befehl or "").strip()
+    if not cmd:
+        raise RuntimeError("Befehl fehlt")
+    if _CODE_VERBOTEN.search(cmd):
+        raise RuntimeError("Dieser Befehl ist gesperrt (kein git push/remote, nichts Zerstörerisches). Hochladen nur über einen Pull Request.")
+    rc, out = await _code_exec(cmd, _code_root(info), max(10, min(1800, int(zeit or 300))), shell=True)
+    _code_log(n, f"Befehl ({rc}): {cmd}")
+    return {"rc": rc, "ausgabe": _code_tail(out)}
+
+
+async def code_tests(name: str = "", befehl: str = "") -> dict:
+    n, info = _code_projekt(name)
+    cmd = str(befehl or "").strip() or next(iter((info.get("kontext") or {}).get("tests") or []), "")
+    if not cmd:
+        return {"rc": -1, "ausgabe": "Keine Tests erkannt. Sag mir den Testbefehl (z. B. „pytest“ oder „npm test“)."}
+    r = await code_befehl(n, cmd, 1200)
+    r["befehl"] = cmd
+    r["ok"] = r["rc"] == 0
+    return r
+
+
+async def code_diff(name: str = "", nur_stat: bool = False) -> dict:
+    n, info = _code_projekt(name)
+    root = _code_root(info)
+    rc, stat = await _code_git(root, "diff", "--stat")
+    stat = stat.rstrip()
+    rc, neu = await _code_git(root, "ls-files", "--others", "--exclude-standard")
+    neu_files = [f for f in neu.splitlines() if f.strip() and not _CODE_MUELL.search(f) and not _CODE_GEHEIM.search(f)]
+    if neu_files:
+        stat = (stat + "\n" if stat else "") + "\n".join(f" {f} | neu" for f in neu_files[:50])
+    if nur_stat:
+        return {"stat": stat.strip(), "diff": ""}
+    rc, diff = await _code_git(root, "diff")
+    for f in neu_files[:20]:  # neue Dateien als Diff gegen leer (ohne den Index anzufassen)
+        rc, d = await _code_git(root, "diff", "--no-index", "--", os.devnull, f)
+        diff += ("\n" if diff else "") + d
+    return {"stat": stat.strip(), "diff": _code_tail(diff, 40000) if diff.strip() else ""}
+
+
+async def code_rueckgaengig(name: str = "", wiederherstellen: bool = False) -> str:
+    n, info = _code_projekt(name)
+    root = _code_root(info)
+    if wiederherstellen:
+        rc, out = await _code_git(root, "stash", "pop")
+        _code_log(n, "Änderungen wiederhergestellt")
+        return "Zurückgeholt." if rc == 0 else "Nichts zum Zurückholen: " + out[-200:]
+    rc, st = await _code_git(root, "status", "--porcelain")
+    if not st.strip():
+        return "Es gibt keine offenen Änderungen."
+    rc, out = await _code_git(root, "stash", "push", "-u", "-m", f"jarvis {time.strftime('%d.%m. %H:%M')}")
+    _code_log(n, "Änderungen zurückgelegt (git stash)")
+    return ("Änderungen rückgängig gemacht. Sie sind nicht weg: „hol die Änderungen zurück“ stellt sie wieder her."
+            if rc == 0 else "Ging nicht: " + out[-300:])
+
+
+async def code_pr(name: str = "", titel: str = "", beschreibung: str = "") -> dict:
+    n, info = _code_projekt(name)
+    root = _code_root(info)
+    if not info.get("repo"):
+        raise RuntimeError("Dieses Projekt hat kein GitHub-Repository. Erst ein Repo holen.")
+    if not _secrets_load().get("github_token"):
+        raise RuntimeError("Kein GitHub-Token eingetragen (Einstellungen → Zugangsdaten → GitHub, Contents + Pull requests: Read and write).")
+    rc, url = await _code_git(root, "remote", "get-url", "origin")
+    if url.strip().removesuffix(".git").lower() != f"https://github.com/{info['repo']}".lower():
+        raise RuntimeError("Das Ziel (origin) stimmt nicht mit dem Repository überein. Ich lade nirgendwo anders hoch.")
+    rc, st = await _code_git(root, "status", "--porcelain")
+    if not st.strip():
+        raise RuntimeError("Es gibt keine Änderungen für einen Pull Request.")
+    base = info.get("branch") or "main"
+    titel = (str(titel or "").strip() or "Änderungen von Jarvis")[:100]
+    branch = f"jarvis/{_code_slug(titel)[:40]}-{int(time.time()) % 100000}"
+    if branch in (base, "main", "master"):
+        raise RuntimeError("Ungültiger Branch")
+    for args in (("checkout", "-q", "-b", branch), ("add", "-A", "--", ".", *_CODE_MUELL_PATHSPEC), ("commit", "-q", "-m", titel, "-m", "Von Jarvis (Programmier-KI) erstellt.")):
+        rc, out = await _code_git(root, *args)
+        if rc != 0:
+            await _code_git(root, "checkout", "-q", base)
+            raise RuntimeError(f"git {args[0]}: {out[-300:]}")
+    rc, out = await _code_git(root, "push", "-q", "origin", f"{branch}:{branch}", timeout=300, token=True)
+    if rc != 0:
+        await _code_git(root, "checkout", "-q", base)
+        raise RuntimeError("Hochladen ging nicht: " + out[-300:].strip() + " (Token braucht Contents: Read and write)")
+    tok = _secrets_load().get("github_token")
+    body = (str(beschreibung or "").strip() + "\n\n---\n_Von Jarvis (Programmier-KI) erstellt. Bitte prüfen, bevor du mergst._").strip()
+    async with httpx.AsyncClient(timeout=30.0) as c:
+        r = await c.post(f"https://api.github.com/repos/{info['repo']}/pulls",
+                         headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
+                         json={"title": titel, "head": branch, "base": base, "body": body})
+    await _code_git(root, "checkout", "-q", base)  # Arbeitsordner wieder sauber auf dem Hauptzweig
+    if r.status_code >= 300:
+        raise RuntimeError(f"Pull Request ging nicht: HTTP {r.status_code} {r.text[:200]} (Branch {branch} ist hochgeladen)")
+    pr = r.json()
+    _code_log(n, f"Pull Request #{pr.get('number')}: {titel}")
+    fact_add(f"Jarvis hat im Projekt {n} den Pull Request #{pr.get('number')} „{titel}“ geöffnet: {pr.get('html_url')}", kind="projekt",
+             source="Programmieren", ref=f"code:pr:{info['repo']}#{pr.get('number')}", unique_ref=True)
+    return {"ok": True, "url": pr.get("html_url", ""), "nummer": pr.get("number"), "branch": branch}
+
+
+# ---------------- Erklären, Review, Sicherheit, Refactoring ----------------
+_CODE_PRUEF_ARTEN = {
+    "erklaeren": "Erkläre den Code Schritt für Schritt in einfachen Worten: was er tut, wie die Teile zusammenspielen, worauf man achten muss.",
+    "review": "Mach ein gründliches Code-Review: Fehler, Randfälle, Lesbarkeit, Stil passend zum Projekt, fehlende Tests. "
+              "Nenne je Fund Datei:Zeile, warum es ein Problem ist und einen konkreten Verbesserungsvorschlag. Wichtigstes zuerst.",
+    "sicherheit": "Prüfe auf Sicherheitslücken: Einschleusung (SQL, Befehle, Pfade), XSS, fehlende Prüfung von Eingaben, Rechte, "
+                  "Geheimnisse im Code, unsichere Krypto, SSRF, unsichere Abhängigkeiten. Je Fund: Datei:Zeile, Schwere (hoch/mittel/niedrig), "
+                  "wie man es ausnutzen könnte, wie man es behebt. Erfinde keine Funde.",
+    "refactor": "Schlage Refactorings vor, die den Code einfacher, lesbarer und wartbarer machen, ohne das Verhalten zu ändern. "
+                "Zeig kurz vorher/nachher als Code.",
+    "fehler": "Finde die wahrscheinliche Ursache des beschriebenen Fehlers. Denk Schritt für Schritt, nenne die Stelle (Datei:Zeile), "
+              "warum es passiert und den konkreten Fix als Code.",
+}
+
+
+def _code_art(a: str) -> str:
+    a = _pc_norm(a or "review")
+    for k, keys in (("erklaeren", ("erklaer", "erkla", "verstehen", "was macht")), ("sicherheit", ("sicher", "luecke", "lucke", "security", "schwach")),
+                    ("refactor", ("refactor", "refaktor", "ueberarbeit", "aufraeum", "vereinfach")), ("fehler", ("fehler", "bug", "debug", "warum geht"))):
+        if any(x in a for x in keys):
+            return k
+    return "review"
+
+
+async def code_pruefen(name: str = "", art: str = "review", pfad: str = "", frage: str = "", von: int = 1, bis: int = 0, code: str = "") -> str:
+    art = _code_art(art)
+    kontext = ""
+    if code:
+        stueck = str(code)[:30000]
+        wo = "eingefügter Code"
+    else:
+        n, info = _code_projekt(name)
+        kontext = _code_kontext_text(n, info)
+        if pfad and pfad not in ("aenderungen", "änderungen", "diff"):
+            stueck = code_lesen(n, pfad, von, bis or 0)
+            wo = pfad
+        else:
+            d = await code_diff(n)
+            if not d["diff"]:
+                raise RuntimeError("Keine offenen Änderungen. Sag mir eine Datei (pfad) oder füge Code ein.")
+            stueck, wo = d["diff"][:30000], "offene Änderungen (Diff)"
+    msgs = [{"role": "system", "content": "Du bist ein sehr erfahrener Software-Entwickler und erklärst auf Deutsch in einfachen Worten. "
+                                          "Sei konkret und ehrlich, erfinde nichts. " + _CODE_PRUEF_ARTEN[art]},
+            {"role": "user", "content": (kontext + "\n\n" if kontext else "") + (f"Frage/Fehlerbeschreibung: {frage}\n\n" if frage else "")
+                                        + f"Code ({wo}):\n```\n{stueck}\n```"}]
+    r = await ai_chat(msgs, max_tokens=2200, temperature=0.2, external=_code_extern(), timeout=240)
+    txt = str((r or {}).get("text") or "").strip()
+    if not txt:
+        raise RuntimeError("Keine KI erreichbar" + (" (nur lokal eingestellt)" if not _code_extern() else ""))
+    return txt
+
+
+# ---------------- Programmier-Auftrag (Agent, läuft als Gedanke) ----------------
+_CODE_AGENT_SYS = """Du bist Jarvis' Programmier-Agent. Du arbeitest selbstständig in einem Software-Projekt auf dem Server.
+Antworte IMMER mit genau EINEM JSON-Objekt, sonst nichts:
+{"gedanke": "kurz, was du als Nächstes tust und warum", "werkzeug": "<name>", "args": {...}}
+Werkzeuge:
+- plan {"schritte": ["…", "…"]}  – zuerst: Ziel in 2-8 Schritte zerlegen
+- dateien {"pfad": "", "muster": "*.py"}  – Dateien auflisten
+- suchen {"muster": "regex", "pfad": ""}  – im Code suchen (Datei:Zeile)
+- lesen {"pfad": "…", "von": 1, "bis": 200}  – Datei mit Zeilennummern lesen
+- aendern {"pfad": "…", "alt": "genauer alter Text", "neu": "neuer Text"}  – Stelle ersetzen (alt muss genau einmal vorkommen)
+- schreiben {"pfad": "…", "inhalt": "ganze Datei"}  – neue Datei anlegen oder ganz neu schreiben
+- befehl {"befehl": "…"}  – Befehl im Projektordner (nur Tests, Prüfen, Bauen, Lesen; kein git push, keine Verkettung)
+- tests {}  – erkannte Tests laufen lassen
+- diff {}  – deine bisherigen Änderungen ansehen
+- frage {"text": "…"}  – Rückfrage an den Nutzer, wenn du ohne seine Entscheidung nicht weiterkommst (beendet den Auftrag)
+- fertig {"zusammenfassung": "was du geändert hast, in 2-4 Sätzen"}
+Regeln: Erst verstehen (suchen/lesen), dann ändern. Kleine, gezielte Änderungen im Stil des Projekts (Einrückung, Namen, Bibliotheken).
+Mehrere Dateien einbeziehen, wenn nötig. Nach Änderungen testen (tests oder passender befehl) und Fehler selbst beheben.
+Nichts erfinden: Funktionen/Dateien erst nachsehen. Keine Geheimnisse (Passwörter, Tokens) in den Code. Nie hochladen (das macht der Nutzer per Pull Request).
+Halte die Projekt-Regeln ein."""
+
+
+def _code_auftraege() -> list:
+    return _kv_get("code_auftraege", []) or []
+
+
+def _code_auftrag_save(a: dict) -> None:
+    lst = [x for x in _code_auftraege() if x.get("id") != a["id"]]
+    lst.append(a)
+    _kv_set("code_auftraege", lst[-30:])
+
+
+def _code_auftrag_get(ref: str = "") -> dict | None:
+    lst = _code_auftraege()
+    if not lst:
+        return None
+    r = str(ref or "").strip()
+    if not r:
+        return lst[-1]
+    if r.isdigit() and 1 <= int(r) <= len(lst):
+        return lst[-int(r)]
+    k = _pc_norm(r)
+    return next((x for x in reversed(lst) if x["id"] == r or k in _pc_norm(x.get("ziel", ""))), None)
+
+
+async def _code_do(n: str, w: str, a: dict, agent: bool = True) -> str:
+    w = _pc_norm(w).replace(" ", "_")
+    if w == "dateien":
+        return code_dateien(n, a.get("pfad") or "", a.get("muster") or "")
+    if w == "suchen":
+        return code_suchen(n, a.get("muster") or a.get("text") or "", a.get("pfad") or "")
+    if w == "lesen":
+        return code_lesen(n, a.get("pfad") or "", int(a.get("von") or 1), int(a.get("bis") or 0))
+    if w in ("aendern", "ersetzen"):
+        return code_aendern(n, a.get("pfad") or "", str(a.get("alt") or ""), str(a.get("neu") or ""), alle=bool(a.get("alle")))
+    if w == "schreiben":
+        return code_aendern(n, a.get("pfad") or "", inhalt=str(a.get("inhalt") or ""))
+    if w == "befehl":
+        cmd = str(a.get("befehl") or "")
+        if agent and not _code_befehl_sicher(cmd):
+            return ("Nicht erlaubt im Auftrag: nur einzelne Test-/Prüf-/Bau-/Lese-Befehle (pytest, npm test, go test, ls, git diff …), "
+                    "keine Verkettung. Nimm einen anderen Weg oder stell eine frage.")
+        r = await code_befehl(n, cmd, int(a.get("zeit") or 300))
+        return f"Rückgabe {r['rc']}\n{r['ausgabe']}"
+    if w == "tests":
+        if agent and a.get("befehl") and not _code_befehl_sicher(str(a["befehl"])):
+            return "Testbefehl nicht erlaubt (nur einzelne Testbefehle)."
+        r = await code_tests(n, str(a.get("befehl") or ""))
+        return f"{r.get('befehl', '')}: Rückgabe {r['rc']}\n{r['ausgabe']}"
+    if w == "diff":
+        d = await code_diff(n)
+        return (d["stat"] + "\n" + d["diff"][:12000]) if d["diff"] else "Noch keine Änderungen."
+    raise RuntimeError(f"unbekanntes Werkzeug „{w}“")
+
+
+def _code_kurz(w: str, a: dict) -> str:
+    for k in ("pfad", "muster", "befehl", "text"):
+        if a.get(k):
+            return f"{w}: {str(a[k])[:80]}"
+    return w
+
+
+async def _code_agent(aid: str) -> dict:
+    a = next((x for x in _code_auftraege() if x["id"] == aid), None)
+    if not a:
+        return {}
+    run = _code_runs.setdefault(aid, {"stop": False})
+    cfg = code_cfg()
+    n, info = _code_projekt(a["projekt"])
+    sysmsg = _CODE_AGENT_SYS + "\n\n" + _code_kontext_text(n, info, lang=True)
+    try:
+        er = agk_erfahrungen(a["ziel"], n=3)  # Gelerntes aus früheren Fehlern (Agenten-Kern)
+        if er:
+            sysmsg += "\nFrüher gelernt: " + " ".join(r["text"] for r in er)
+    except Exception:  # noqa: BLE001
+        pass
+    msgs = [{"role": "system", "content": sysmsg},
+            {"role": "user", "content": f"Ziel: {a['ziel']}\nFang mit plan an."}]
+    fehl = 0
+    a["status"] = "laeuft"
+    _code_auftrag_save(a)
+    try:
+        for i in range(cfg["max_schritte"]):
+            if run.get("stop"):
+                a["status"] = "gestoppt"
+                break
+            r = await ai_chat(msgs, max_tokens=2500, temperature=0.2, external=_code_extern(), timeout=240, json_mode=True)
+            raw = str((r or {}).get("text") or "")
+            d = _agent_json(raw)
+            w = _pc_norm(str(d.get("werkzeug") or d.get("tool") or "")).replace(" ", "_")
+            args = d.get("args") if isinstance(d.get("args"), dict) else {}
+            if not w:
+                fehl += 1
+                if fehl >= 3 or not raw.strip():
+                    raise RuntimeError("Die KI antwortet nicht im richtigen Format" + ("" if raw.strip() else " (keine KI erreichbar)"))
+                msgs += [{"role": "assistant", "content": raw[:2000]}, {"role": "user", "content": "Bitte nur EIN JSON-Objekt mit werkzeug und args."}]
+                continue
+            fehl = 0
+            if d.get("gedanke"):
+                bg_note(str(d["gedanke"])[:120])
+            if w == "plan":
+                a["plan"] = [str(s)[:160] for s in (args.get("schritte") or [])][:10]
+                res = "Plan gespeichert. Arbeite ihn jetzt Schritt für Schritt ab."
+            elif w == "fertig":
+                a["zusammenfassung"] = str(args.get("zusammenfassung") or d.get("gedanke") or "")[:1200]
+                a["status"] = "fertig"
+                break
+            elif w == "frage":
+                a["frage"] = str(args.get("text") or "")[:600]
+                a["status"] = "frage"
+                break
+            else:
+                try:
+                    res = await _code_do(n, w, args, agent=True)
+                except Exception as exc:  # noqa: BLE001
+                    res = f"FEHLER: {exc}"
+            a.setdefault("schritte", []).append({"t": time.time(), "w": w, "kurz": _code_kurz(w, args), "ok": not str(res).startswith(("FEHLER", "Nicht erlaubt"))})
+            a["schritte"] = a["schritte"][-120:]
+            _code_auftrag_save(a)
+            msgs += [{"role": "assistant", "content": _json.dumps(d, ensure_ascii=False)[:4000]},
+                     {"role": "user", "content": "Ergebnis:\n" + _code_tail(str(res), 7000)}]
+            if len(msgs) > 26:  # Kontext klein halten: System + Ziel + die letzten Schritte
+                msgs = msgs[:2] + [{"role": "user", "content": "(Ältere Schritte gekürzt. Plan: " + " | ".join(a.get("plan") or []) + ")"},
+                                   {"role": "assistant", "content": "{\"gedanke\": \"weiter\"}"}] + msgs[-20:]
+        else:
+            a["status"] = "grenze"
+            a["zusammenfassung"] = a.get("zusammenfassung") or f"Schrittgrenze ({cfg['max_schritte']}) erreicht. Bisheriges bleibt als Änderung liegen."
+    except Exception as exc:  # noqa: BLE001
+        a["status"] = "fehler"
+        a["fehler"] = str(exc)[:400]
+    # Abschluss: Tests, Änderungen, kurzer Sicherheits-Blick
+    try:
+        d = await code_diff(n, nur_stat=True)
+        a["diffstat"] = d["stat"][-1500:]
+        if d["stat"] and a["status"] in ("fertig", "grenze"):
+            if (info.get("kontext") or {}).get("tests"):
+                t = await code_tests(n)
+                a["tests"] = {"befehl": t.get("befehl"), "ok": t.get("ok"), "ausgabe": t["ausgabe"][-1500:]}
+            if cfg["pruefen"]:
+                try:
+                    a["pruefung"] = (await code_pruefen(n, "sicherheit"))[:2500]
+                except Exception as exc:  # noqa: BLE001
+                    a["pruefung"] = f"Prüfung ging nicht: {exc}"
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Code] Abschluss: {exc}", flush=True)
+    a["ende"] = time.time()
+    _code_auftrag_save(a)
+    _code_runs.pop(aid, None)
+    txt = _code_auftrag_text(a)
+    try:
+        push_app(txt, title="Jarvis Programmieren", kind="code", level="warn" if a["status"] in ("fehler", "frage") else "info", url="/j/code/fenster")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        fact_add(f"Programmier-Auftrag „{a['ziel'][:200]}“ im Projekt {n}: {a.get('zusammenfassung') or a['status']}", kind="projekt",
+                 source="Programmieren", ref=f"code:auftrag:{aid}", unique_ref=True)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": a["status"] == "fertig", "text": txt}
+
+
+_CODE_STATUS = {"laeuft": "läuft", "fertig": "fertig", "fehler": "Fehler", "gestoppt": "gestoppt", "frage": "Rückfrage", "grenze": "Schrittgrenze erreicht",
+                "unterbrochen": "unterbrochen (Neustart)"}
+
+
+def _code_auftrag_text(a: dict) -> str:
+    s = f"Programmier-Auftrag „{a['ziel'][:120]}“ ({a['projekt']}): {_CODE_STATUS.get(a.get('status'), a.get('status'))}."
+    if a.get("status") == "laeuft":
+        s += f" {len(a.get('schritte') or [])} Schritte bisher" + (f", Plan: {' → '.join(a['plan'][:6])}" if a.get("plan") else "") + "."
+    if a.get("zusammenfassung"):
+        s += " " + a["zusammenfassung"]
+    if a.get("frage"):
+        s += " Rückfrage: " + a["frage"]
+    if a.get("fehler"):
+        s += " Fehler: " + a["fehler"]
+    if a.get("tests"):
+        s += " Tests: " + ("bestanden." if a["tests"].get("ok") else "FEHLGESCHLAGEN.")
+    if a.get("diffstat"):
+        last = a["diffstat"].strip().splitlines()[-1] if a["diffstat"].strip() else ""
+        s += f" Änderungen: {last.strip()}." + (" Sag „zeig mir die Änderungen“ oder „öffne einen Pull Request“." if a.get("status") in ("fertig", "grenze") else "")
+    return s
+
+
+def code_auftrag_start(ziel: str, projekt: str = "") -> dict:
+    ziel = str(ziel or "").strip()
+    if len(ziel) < 5:
+        raise RuntimeError("Was genau soll ich programmieren?")
+    n, info = _code_projekt(projekt)
+    if any(x.get("status") == "laeuft" and x.get("projekt") == n for x in _code_auftraege()):
+        raise RuntimeError(f"Im Projekt {n} läuft schon ein Auftrag. Erst abwarten oder „stopp den Programmier-Auftrag“.")
+    aid = f"c{int(time.time() * 1000) % 10**10}"
+    _code_auftrag_save({"id": aid, "projekt": n, "ziel": ziel[:2000], "status": "laeuft", "start": time.time(), "schritte": [], "plan": []})
+    _code_runs[aid] = {"stop": False}
+    _bg_spawn(f"Programmieren: {ziel[:60]}", lambda: _code_agent(aid), stop=lambda: _code_runs.get(aid, {}).__setitem__("stop", True))
+    return {"id": aid, "projekt": n}
+
+
+@app.on_event("startup")
+async def _code_start() -> None:
+    if PREFS_UPSTREAM:
+        return
+    lst = _code_auftraege()
+    if any(x.get("status") == "laeuft" for x in lst):
+        for x in lst:
+            if x.get("status") == "laeuft":
+                x["status"] = "unterbrochen"
+        _kv_set("code_auftraege", lst)
+
+
+# ---------------- Werkzeuge für Jarvis (alles auch per Sprache, ohne Fenster) ----------------
+def _code_show() -> dict:
+    return {"type": "web", "title": "Programmieren", "url": "/j/code/fenster"}
+
+
+@_tool("code_projekt", "Programmieren: Projekte verwalten. aktion liste|holen (GitHub-Repo auf den Server holen/aktualisieren)|neu (leerer Ordner)"
+       "|waehlen|kontext (Sprachen, Frameworks, Stil, Tests, Projekt-Regeln neu erkennen)|einstellungen|fenster. "
+       "Einstellungen: ki auto|lokal (lokal = Code verlässt den Server nie), max_schritte (Kosten-Grenze je Auftrag), "
+       "befehle tests_frei|fragen, pruefen an|aus (Sicherheits-Blick nach jedem Auftrag), fremde_repos an|aus.",
+       {"aktion": ("text", True, "liste|holen|neu|waehlen|kontext|einstellungen|fenster"),
+        "name": ("text", False, "Projekt- oder Repo-Name (z. B. Jarvis_AMP oder Kirakodo/WeatherNow)"),
+        "ki": ("text", False, "auto|lokal"), "max_schritte": ("ganz", False, "5-80"), "befehle": ("text", False, "tests_frei|fragen"),
+        "pruefen": ("text", False, "an|aus"), "fremde_repos": ("text", False, "an|aus")}, "normal", group="Programmieren")
+async def _t_code_projekt(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "liste")
+    try:
+        if akt.startswith(("hol", "klon", "aktualis", "pull")):
+            return await code_projekt_holen(a.get("name") or (_code_projekte().get(_code_aktiv_name(), {}).get("repo") or ""))
+        if akt.startswith("neu"):
+            return await code_projekt_neu(a.get("name") or "projekt")
+        if akt.startswith(("wae", "wa", "wechs", "nimm")):
+            n, info = _code_projekt(a.get("name") or "")
+            _kv_set("code_aktiv", n)
+            return {"ok": True, "meldung": "Ausgewählt. " + _code_kontext_text(n, info)}
+        if akt.startswith("kontext"):
+            n, info = _code_projekt(a.get("name") or "")
+            p = _code_projekte()
+            p[n]["kontext"] = await asyncio.to_thread(_code_kontext, _code_root(info))
+            _code_save_projekte(p)
+            _code_kontext_lernen(n, p[n])
+            return {"ok": True, "meldung": _code_kontext_text(n, p[n], lang=True)[:3000]}
+        if akt.startswith("einst"):
+            b = lambda v: None if v in (None, "") else _pc_norm(str(v)) in ("an", "ein", "ja", "true", "1")  # noqa: E731
+            c = code_cfg_set(ki=(_pc_norm(a["ki"]) if a.get("ki") else None), max_schritte=a.get("max_schritte"),
+                             befehle=(a.get("befehle") or None), pruefen=b(a.get("pruefen")), fremde_repos=b(a.get("fremde_repos")))
+            return {"ok": True, "meldung": _code_cfg_text(c), "einstellungen": c}
+        if akt.startswith(("fenst", "zeig", "oeffn")):
+            return {"ok": True, "meldung": "Fenster Programmieren geöffnet.", "_show": _code_show()}
+        p = _code_projekte()
+        if not p:
+            return {"ok": True, "meldung": "Noch keine Projekte. Sag z. B. „hol das Repo WeatherNow zum Programmieren“."}
+        akn = _code_aktiv_name()
+        return {"ok": True, "meldung": " ".join(("→ " if k == akn else "") + _code_kontext_text(k, v) for k, v in p.items()) + " " + _code_cfg_text(code_cfg())}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+def _code_cfg_text(c: dict) -> str:
+    return (f"Einstellungen: KI {'nur lokal (Code bleibt auf dem Server)' if c['ki'] == 'lokal' else 'automatisch (KI-Reihenfolge)'}, "
+            f"höchstens {c['max_schritte']} Schritte je Auftrag, Befehle {'Tests/Prüfen ohne Rückfrage' if c['befehle'] == 'tests_frei' else 'immer fragen'}, "
+            f"Sicherheits-Blick {'an' if c['pruefen'] else 'aus'}.")
+
+
+@_tool("code_lesen", "Programmieren: im aktiven Projekt Dateien auflisten (was=dateien), Code suchen (was=suchen, muster als Regex) "
+       "oder eine Datei mit Zeilennummern lesen (was=lesen, pfad, von, bis).",
+       {"was": ("text", True, "dateien|suchen|lesen"), "pfad": ("text", False, "Pfad im Projekt"), "muster": ("text", False, "Suchmuster/Dateimuster"),
+        "von": ("ganz", False, "erste Zeile"), "bis": ("ganz", False, "letzte Zeile"), "projekt": ("text", False, "anderes Projekt")}, "lesen", group="Programmieren")
+async def _t_code_lesen(a, ctx):
+    try:
+        w = _pc_norm(a.get("was") or "lesen")
+        w = "dateien" if w.startswith(("datei", "list")) else "suchen" if w.startswith("such") else "lesen"
+        return {"ok": True, "ergebnis": _code_tail(await _code_do(a.get("projekt") or "", w, a, agent=False), 12000)}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+@_tool("code_aendern", "Programmieren: Datei im aktiven Projekt ändern (alt -> neu, alt muss genau einmal vorkommen) oder mit inhalt neu schreiben. "
+       "Vorher mit code_lesen lesen. Änderungen bleiben lokal, bis der Nutzer einen Pull Request will.",
+       {"pfad": ("text", True, "Pfad im Projekt"), "alt": ("text", False, "genauer alter Text"), "neu": ("text", False, "neuer Text"),
+        "inhalt": ("text", False, "ganze Datei (neu/ersetzen)"), "projekt": ("text", False, "anderes Projekt")}, "normal", group="Programmieren")
+async def _t_code_aendern(a, ctx):
+    try:
+        w = "schreiben" if a.get("inhalt") not in (None, "") else "aendern"
+        return {"ok": True, "ergebnis": await _code_do(a.get("projekt") or "", w, a, agent=False)}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+@_tool("code_befehl", "Programmieren: Befehl im Projektordner auf dem Server ausführen (Tests, Bauen, Linter, Skripte). was=tests startet die "
+       "erkannten Tests. Ausgabe kommt zurück. git push und git remote sind gesperrt (Hochladen nur per code_pr).",
+       {"befehl": ("text", False, "Befehl, z. B. pytest -q oder npm run build"), "was": ("text", False, "tests = erkannte Tests"),
+        "projekt": ("text", False, "anderes Projekt")}, "kritisch", group="Programmieren")
+async def _t_code_befehl(a, ctx):
+    try:
+        if _pc_norm(a.get("was") or "").startswith("test") or not a.get("befehl"):
+            r = await code_tests(a.get("projekt") or "", a.get("befehl") or "")
+            return {"ok": r["rc"] == 0, "befehl": r.get("befehl"), "rueckgabe": r["rc"], "ausgabe": r["ausgabe"][-5000:],
+                    "meldung": ("Tests bestanden." if r["rc"] == 0 else "Tests fehlgeschlagen.") if r["rc"] != -1 else r["ausgabe"]}
+        r = await code_befehl(a.get("projekt") or "", a["befehl"])
+        return {"ok": r["rc"] == 0, "rueckgabe": r["rc"], "ausgabe": r["ausgabe"][-5000:]}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+TOOLS["code_befehl"]["lesen_wenn"] = lambda a: (code_cfg()["befehle"] == "tests_frei"
+                                                 and (not a.get("befehl") or _code_befehl_sicher(str(a.get("befehl") or ""))))
+TOOLS["code_befehl"]["ask"] = lambda a: f"Im Projekt den Befehl ausführen: „{str(a.get('befehl') or 'Tests')[:160]}“"
+
+
+@_tool("code_aenderungen", "Programmieren: offene Änderungen im Projekt zeigen (aktion diff, nachvollziehbar mit Zeilen), rückgängig machen "
+       "(aktion rueckgaengig, per git stash, nichts geht verloren) oder zurückholen (aktion zurueckholen). fenster=ja zeigt sie im Fenster.",
+       {"aktion": ("text", False, "diff|rueckgaengig|zurueckholen"), "fenster": ("text", False, "ja = im Fenster zeigen"),
+        "projekt": ("text", False, "anderes Projekt")}, "normal", group="Programmieren")
+async def _t_code_aenderungen(a, ctx):
+    try:
+        akt = _pc_norm(a.get("aktion") or "diff")
+        if akt.startswith(("rueck", "verwerf", "undo")):
+            return {"ok": True, "meldung": await code_rueckgaengig(a.get("projekt") or "")}
+        if akt.startswith(("zurueckh", "wiederh")):
+            return {"ok": True, "meldung": await code_rueckgaengig(a.get("projekt") or "", wiederherstellen=True)}
+        d = await code_diff(a.get("projekt") or "")
+        out = {"ok": True, "meldung": ("Änderungen:\n" + d["stat"]) if d["diff"] else "Keine offenen Änderungen.", "diff": d["diff"][:8000]}
+        if _pc_norm(a.get("fenster") or "") in ("ja", "an", "true", "1"):
+            out["_show"] = _code_show()
+        return out
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+@_tool("code_pr", "Programmieren: offene Änderungen als Pull Request auf GitHub öffnen (eigener Branch jarvis/…, nur ins eigene Repo, "
+       "nie direkt main). Der Nutzer prüft und merged selbst.",
+       {"titel": ("text", True, "kurzer Titel"), "beschreibung": ("text", False, "was und warum"), "projekt": ("text", False, "anderes Projekt")},
+       "kritisch", group="Programmieren")
+async def _t_code_pr(a, ctx):
+    try:
+        r = await code_pr(a.get("projekt") or "", a.get("titel") or "", a.get("beschreibung") or "")
+        return {"ok": True, "meldung": f"Pull Request #{r['nummer']} ist offen: {r['url']}", "url": r["url"]}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+TOOLS["code_pr"]["ask"] = lambda a: f"Pull Request „{str(a.get('titel') or '')[:100]}“ auf GitHub öffnen"
+
+
+@_tool("code_pruefen", "Programmieren: Code erklären (art erklaeren), Review (review), auf Sicherheitslücken prüfen (sicherheit), "
+       "Refactoring vorschlagen (refactor) oder Ursache eines Fehlers finden (fehler, frage = Fehlermeldung/Beschreibung). "
+       "Ziel: pfad (Datei im Projekt), leer = offene Änderungen, oder code = eingefügter Code.",
+       {"art": ("text", True, "erklaeren|review|sicherheit|refactor|fehler"), "pfad": ("text", False, "Datei im Projekt"),
+        "code": ("text", False, "eingefügter Code"), "frage": ("text", False, "Frage oder Fehlermeldung"),
+        "von": ("ganz", False, "erste Zeile"), "bis": ("ganz", False, "letzte Zeile"), "projekt": ("text", False, "anderes Projekt")}, "lesen", group="Programmieren")
+async def _t_code_pruefen(a, ctx):
+    try:
+        t = await code_pruefen(a.get("projekt") or "", a.get("art") or "review", a.get("pfad") or "", a.get("frage") or "",
+                               int(a.get("von") or 1), int(a.get("bis") or 0), a.get("code") or "")
+        return {"ok": True, "ergebnis": t}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+@_tool("code_auftrag", "Programmieren: größere Aufgabe selbstständig erledigen lassen (Feature bauen, Fehler beheben, umbauen, Tests schreiben). "
+       "Jarvis plant die Schritte, sucht/liest/ändert Dateien, testet und meldet sich per Push mit Ergebnis und Diff. Läuft als Gedanke. "
+       "aktion start (ziel)|stand|stopp.",
+       {"aktion": ("text", False, "start|stand|stopp"), "ziel": ("text", False, "start: die Aufgabe, vollständig formuliert"),
+        "projekt": ("text", False, "Projekt (leer = aktives)"), "auftrag": ("text", False, "stand/stopp: Nummer oder Stichwort")}, "normal", group="Programmieren")
+async def _t_code_auftrag(a, ctx):
+    akt = _pc_norm(a.get("aktion") or ("start" if a.get("ziel") else "stand"))
+    try:
+        if akt.startswith(("start", "neu", "mach")):
+            r = code_auftrag_start(a.get("ziel") or "", a.get("projekt") or "")
+            c = code_cfg()
+            return {"ok": True, "meldung": f"Ich arbeite im Projekt {r['projekt']} daran (höchstens {c['max_schritte']} Schritte"
+                                           f"{', nur lokale KI' if c['ki'] == 'lokal' else ''}) und melde mich mit dem Ergebnis."}
+        x = _code_auftrag_get(a.get("auftrag") or "")
+        if not x:
+            return {"ok": True, "meldung": "Es gibt noch keine Programmier-Aufträge."}
+        if akt.startswith(("stop", "abbr", "beend")):
+            if x.get("status") != "laeuft":
+                return {"ok": True, "meldung": "Dieser Auftrag läuft nicht mehr. " + _code_auftrag_text(x)}
+            _code_runs.setdefault(x["id"], {})["stop"] = True
+            return {"ok": True, "meldung": "Ich stoppe nach dem laufenden Schritt. Bisherige Änderungen bleiben liegen."}
+        return {"ok": True, "meldung": _code_auftrag_text(x)}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+TOOL_BEREICHE.append(("code", "Programmieren", ("code_",),
+                      ("programmier", "code", "quellcode", "repo", "repository", "bug", "debug", "refactor", "review", "pull request",
+                       "commit", "branch", "funktion", "skript", "script", "python", "javascript", "typescript", "kotlin", "php", "html",
+                       "css", "c++", "compil", "kompil", "stacktrace", "exception", "traceback", "unittest", "testfall", "tests", "diff",
+                       "sicherheitslück", "framework", "bibliothek", "library", "api", "feature", "codebasis"),
+                      "Programmier-KI: Projekte (GitHub-Repos) holen, Code suchen/lesen/ändern, Befehle und Tests, Diff/rückgängig, "
+                      "Pull Request, erklären/Review/Sicherheit/Refactoring, selbstständige Programmier-Aufträge"))
+_TB_NAME["code"] = "Programmieren"
+
+_CODE_PROMPT = ("\n\nPROGRAMMIEREN: Bei Code-Fragen zu Svens Projekten zuerst mit code_lesen nachsehen statt zu raten (Projektkontext: "
+                "code_projekt). Kleine Änderungen selbst mit code_aendern + code_befehl was=tests, große Aufgaben mit code_auftrag. "
+                "Änderungen immer nachvollziehbar zeigen (code_aenderungen). Hochladen nur per code_pr, wenn der Nutzer es will. "
+                "Code ohne Projekt (Beispiel, Skript) direkt im Chat als Codeblock schreiben und erklären.")
+_code_prev_agent2_system = _agent2_system
+
+
+def _agent2_system(base: str, dev: str, text: str | None = None) -> str:  # noqa: F811
+    s = _code_prev_agent2_system(base, dev, text)
+    t = (text or "").lower()
+    return s + _CODE_PROMPT if not text or any(k in t for k in ("code", "programm", "repo", "bug", "funktion", "skript", "script", "test", "pull request", "fehler")) else s
+
+
+# ---------------- Per Sprache (ohne KI) ----------------
+_R_CODE_FENSTER = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:öffne|oeffne|zeig\w*(?:\s+mir)?)\s+(?:das\s+|die\s+)?(?:programmier(?:en|-?fenster|-?ki)?|code-?(?:fenster|labor))\s*[.!]?\s*$", _re.I)
+_R_CODE_DIFF = _re.compile(r"\b(?:zeig\w*\s+(?:mir\s+)?(?:die\s+)?(?:code-?)?änderungen|was\s+hast\s+du\s+(?:im\s+code\s+)?geändert)\b", _re.I)
+_R_CODE_STAND = _re.compile(r"\b(?:programmier-?auftr(?:ag|äge)|wie\s+weit\s+(?:ist|bist\s+du\s+mit)\s+(?:dem|deinem)\s+programmier)", _re.I)
+_R_CODE_STOPP = _re.compile(r"\b(?:stopp?e?|beende|brich)\w*\s+(?:den\s+)?programmier-?auftrag", _re.I)
+_code_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Programmieren per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _code_prev_phase2(text, dev)
+    t = (text or "").strip()
+    try:
+        if len(t) < 120:
+            if _R_CODE_FENSTER.match(t):
+                s = f"Hier ist das Programmier-Fenster, {USER_TITLE}."
+                return {"handled": True, "say": s, "display": s, "show": _code_show()}
+            if _R_CODE_STOPP.search(t):
+                x = _code_auftrag_get()
+                if x and x.get("status") == "laeuft":
+                    _code_runs.setdefault(x["id"], {})["stop"] = True
+                    s = "Ich stoppe den Programmier-Auftrag nach dem laufenden Schritt."
+                else:
+                    s = "Es läuft gerade kein Programmier-Auftrag."
+                return {"handled": True, "say": s, "display": s}
+            if _R_CODE_STAND.search(t) and not _re.search(r"\b(start|mach|bau|schreib|programmier\w*\s+mir)\b", t, _re.I):
+                x = _code_auftrag_get()
+                s = _code_auftrag_text(x) if x else "Es gibt noch keine Programmier-Aufträge."
+                return {"handled": True, "say": s, "display": s}
+            if _R_CODE_DIFF.search(t) and _code_projekte():
+                d = await code_diff()
+                s = ("Offene Änderungen:\n" + d["stat"]) if d["diff"] else "Im Projekt gibt es keine offenen Änderungen."
+                return {"handled": True, "say": s.split("\n")[0], "display": s, "show": _code_show() if d["diff"] else None}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Programmieren Sprache: {exc}", flush=True)
+    return await _code_prev_phase2(text, dev)
+
+
+# ---------------- HTTP: Fenster-Daten und Aktionen ----------------
+@app.get("/j/code/stand")
+async def j_code_stand(projekt: str = ""):
+    p = _code_projekte()
+    out = {"projekte": {k: {kk: vv for kk, vv in v.items() if kk != "protokoll"} | {"protokoll": (v.get("protokoll") or [])[-30:]} for k, v in p.items()},
+           "aktiv": _code_aktiv_name(), "einstellungen": code_cfg(), "auftraege": list(reversed(_code_auftraege()))[:15],
+           "github": bool(_secrets_load().get("github_token"))}
+    if p:
+        try:
+            out["diff"] = await code_diff(projekt or "")
+        except Exception as exc:  # noqa: BLE001
+            out["diff"] = {"stat": "", "diff": "", "fehler": str(exc)}
+    return out
+
+
+@app.post("/j/code/aktion")
+async def j_code_aktion(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    akt = str(b.get("aktion") or "")
+    try:
+        if akt == "holen":
+            return await code_projekt_holen(b.get("repo") or "")
+        if akt == "neu":
+            return await code_projekt_neu(b.get("name") or "")
+        if akt == "waehlen":
+            n, _i = _code_projekt(b.get("name") or "")
+            _kv_set("code_aktiv", n)
+            return {"ok": True}
+        if akt == "auftrag":
+            return {"ok": True, **code_auftrag_start(b.get("ziel") or "", b.get("projekt") or "")}
+        if akt == "stopp":
+            _code_runs.setdefault(str(b.get("id") or ""), {})["stop"] = True
+            return {"ok": True}
+        if akt == "tests":
+            return await code_tests(b.get("projekt") or "")
+        if akt == "rueckgaengig":
+            return {"ok": True, "meldung": await code_rueckgaengig(b.get("projekt") or "")}
+        if akt == "zurueckholen":
+            return {"ok": True, "meldung": await code_rueckgaengig(b.get("projekt") or "", wiederherstellen=True)}
+        if akt == "pruefen":
+            return {"ok": True, "text": await code_pruefen(b.get("projekt") or "", b.get("art") or "review", b.get("pfad") or "")}
+        if akt == "pr":  # Knopf im Fenster = ausdrückliche Freigabe des Nutzers
+            return await code_pr(b.get("projekt") or "", b.get("titel") or "", b.get("beschreibung") or "")
+        if akt == "einstellungen":
+            return {"ok": True, "einstellungen": code_cfg_set(**{k: b.get(k) for k in _CODE_CFG_DEF if k in b})}
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": str(exc)[:400]}, status_code=400)
+    return JSONResponse({"fehler": "unbekannte Aktion"}, status_code=400)
+
+
+# ---------------- MCP: Jarvis' Programmier-Werkzeuge in VS Code / JetBrains / Claude Code ----------------
+# Streamable HTTP (JSON-Antworten). Adresse: https://<jarvis>/j/code/mcp, Anmeldung wie das HUD (Basic jarvis:<Passwort>).
+# Nur Lesen, Ändern, Tests, Prüfen und Aufträge. Befehle und Pull Requests bleiben bei Jarvis (mit Rückfrage).
+_CODE_MCP_TOOLS = ("code_projekt", "code_lesen", "code_aendern", "code_aenderungen", "code_pruefen", "code_auftrag")
+_MCP_TYP = {"text": "string", "zahl": "number", "ganz": "integer", "liste": "array", "objekt": "object"}
+
+
+def _code_mcp_list() -> list:
+    out = []
+    for n in _CODE_MCP_TOOLS + ("code_tests",):
+        if n == "code_tests":
+            out.append({"name": n, "description": "Erkannte Tests des aktiven Projekts auf dem Jarvis-Server ausführen.",
+                        "inputSchema": {"type": "object", "properties": {"projekt": {"type": "string"}}}})
+            continue
+        t = TOOLS[n]
+        out.append({"name": n, "description": t["desc"],
+                    "inputSchema": {"type": "object", "properties": {k: {"type": _MCP_TYP.get(v[0], "string"), "description": v[2]} for k, v in t["params"].items()},
+                                    "required": [k for k, v in t["params"].items() if v[1]]}})
+    return out
+
+
+@app.post("/j/code/mcp")
+async def j_code_mcp(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
+    if isinstance(b, list):
+        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Batches nicht unterstützt"}}, status_code=400)
+    mid, meth, par = b.get("id"), str(b.get("method") or ""), b.get("params") or {}
+    if mid is None:
+        return Response(status_code=202)  # Benachrichtigung (z. B. notifications/initialized)
+
+    def ok(res):
+        return JSONResponse({"jsonrpc": "2.0", "id": mid, "result": res})
+    if meth == "initialize":
+        return ok({"protocolVersion": str(par.get("protocolVersion") or "2025-06-18"), "capabilities": {"tools": {}},
+                   "serverInfo": {"name": "jarvis-programmieren", "version": "1.0"},
+                   "instructions": "Jarvis' Programmier-Werkzeuge für Svens Projekte auf dem Jarvis-Server."})
+    if meth == "ping":
+        return ok({})
+    if meth == "tools/list":
+        return ok({"tools": _code_mcp_list()})
+    if meth == "tools/call":
+        name, args = str(par.get("name") or ""), par.get("arguments") or {}
+        try:
+            if name == "code_tests":
+                r = await code_tests(str(args.get("projekt") or ""))
+                res = {"ok": r["rc"] == 0, "befehl": r.get("befehl"), "ausgabe": r["ausgabe"][-6000:]}
+            elif name in _CODE_MCP_TOOLS:
+                t = TOOLS[name]
+                chk, err = _tool_check(t, args)
+                if chk is None:
+                    raise RuntimeError(err)
+                res = await t["fn"](chk, {"dev": "mcp"})
+                res = {k: v for k, v in (res or {}).items() if not str(k).startswith("_")}
+            else:
+                return JSONResponse({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"Unbekanntes Werkzeug {name}"}})
+        except Exception as exc:  # noqa: BLE001
+            res = {"fehler": str(exc)[:400]}
+        txt = res.get("ergebnis") or res.get("meldung") or _json.dumps(res, ensure_ascii=False)
+        return ok({"content": [{"type": "text", "text": str(txt)}], "isError": bool(res.get("fehler"))})
+    return JSONResponse({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"Methode {meth} gibt es nicht"}})
+
+
+@app.get("/j/code/mcp")
+async def j_code_mcp_get():
+    return Response(status_code=405)  # kein Server-Stream nötig
+
+
+_CODE_HTML = r"""<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Programmieren</title><style>
+:root{--bg:#070b12;--pan:#0d1522;--line:#1d2b40;--txt:#d8e6f5;--mut:#7f93ab;--acc:#3ad1ff;--ok:#3ddc97;--bad:#ff5c7a;--warn:#ffc65c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:12px;display:grid;gap:12px}
+.card{background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
+h2{margin:0 0 8px;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--acc)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.mut{color:var(--mut);font-size:12px}
+input,textarea,select{background:#0a111c;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit;min-width:0}
+textarea{width:100%;min-height:64px;resize:vertical}input.grow{flex:1 1 180px}
+button{background:#11233a;color:var(--txt);border:1px solid #24496e;border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--acc)}button.pri{background:#0f3b55;border-color:var(--acc)}
+.pj{display:flex;gap:8px;flex-wrap:wrap}.pj button.on{border-color:var(--acc);background:#0f3b55}
+pre{background:#050910;border:1px solid var(--line);border-radius:8px;padding:8px;overflow:auto;max-height:420px;margin:6px 0 0;font:12px/1.4 ui-monospace,Consolas,monospace;white-space:pre}
+.add{color:var(--ok)}.del{color:var(--bad)}.hunk{color:var(--acc)}
+.au{border-top:1px solid var(--line);padding:8px 0}.au:first-child{border-top:0}
+.st{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line)}.st.laeuft{color:var(--acc)}.st.fertig{color:var(--ok)}
+.st.fehler,.st.frage,.st.grenze,.st.unterbrochen{color:var(--warn)}ol{margin:4px 0 0 18px;padding:0}
+.steps{font:12px ui-monospace,Consolas,monospace;color:var(--mut);max-height:150px;overflow:auto}
+.ok{color:var(--ok)}.bad{color:var(--bad)}@media(min-width:900px){main{grid-template-columns:1fr 1fr}.wide{grid-column:1/-1}}
+</style></head><body><main>
+<section class="card wide"><h2>Projekte</h2><div class="pj" id="pj"></div>
+<div class="row" style="margin-top:8px"><input class="grow" id="repo" placeholder="Repo holen, z. B. WeatherNow oder Kirakodo/Regalblick"><button id="b-holen">Holen</button>
+<input class="grow" id="neu" placeholder="oder neues leeres Projekt"><button id="b-neu">Anlegen</button></div>
+<div class="mut" id="kx" style="margin-top:8px"></div></section>
+<section class="card"><h2>Auftrag</h2><textarea id="ziel" placeholder="Was soll Jarvis programmieren? z. B. „Behebe den Fehler beim Speichern der Einstellungen und schreib einen Test dazu“"></textarea>
+<div class="row" style="margin-top:6px"><button class="pri" id="b-start">Starten</button><button id="b-tests">Tests laufen lassen</button>
+<select id="art"><option value="review">Review</option><option value="sicherheit">Sicherheitslücken</option><option value="erklaeren">Erklären</option><option value="refactor">Refactoring</option></select><button id="b-pruef">Änderungen prüfen</button></div>
+<pre id="out" hidden></pre><div id="au" style="margin-top:8px"></div></section>
+<section class="card"><h2>Änderungen</h2><div class="row"><button id="b-undo">Rückgängig</button><button id="b-redo">Zurückholen</button>
+<input class="grow" id="prt" placeholder="Titel für den Pull Request"><button class="pri" id="b-pr">Pull Request öffnen</button></div><pre id="diff">Lädt…</pre></section>
+<section class="card wide"><h2>Einstellungen</h2><div class="row">
+<label>KI <select id="c-ki"><option value="auto">automatisch (KI-Reihenfolge)</option><option value="lokal">nur lokal (Code bleibt auf dem Server)</option></select></label>
+<label>Schritte je Auftrag <input id="c-max" type="number" min="5" max="80" style="width:70px"></label>
+<label>Befehle <select id="c-bef"><option value="tests_frei">Tests/Prüfen ohne Rückfrage</option><option value="fragen">immer fragen</option></select></label>
+<label><input type="checkbox" id="c-pr"> Sicherheits-Blick nach Aufträgen</label><button id="b-cfg">Speichern</button></div>
+<div class="mut" style="margin-top:8px">Auch in VS Code/JetBrains: MCP-Server <code id="mcp"></code> (HTTP, Anmeldung wie Jarvis). Hochladen nur per Pull Request, nie direkt main.</div></section>
+</main><script>
+const $=s=>document.querySelector(s);let S={},sel="";
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const say=(t,e)=>{try{parent.toast&&parent.toast(t,e?"err":"")}catch{}};
+async function post(b){const r=await fetch("/j/code/aktion",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({projekt:sel,...b})});const j=await r.json().catch(()=>({}));if(!r.ok||j.fehler){say(j.fehler||"Fehler",1);throw new Error(j.fehler||"Fehler")}return j}
+function diffHtml(d){return esc(d).split("\n").map(l=>l.startsWith("+")&&!l.startsWith("+++")?`<span class="add">${l}</span>`:l.startsWith("-")&&!l.startsWith("---")?`<span class="del">${l}</span>`:l.startsWith("@@")?`<span class="hunk">${l}</span>`:l).join("\n")}
+async function load(){const r=await fetch("/j/code/stand"+(sel?"?projekt="+encodeURIComponent(sel):""));S=await r.json();sel=sel||S.aktiv;
+ const P=S.projekte||{};$("#pj").innerHTML=Object.keys(P).map(k=>`<button data-p="${esc(k)}" class="${k===sel?"on":""}">${esc(k)}</button>`).join("")||'<span class="mut">Noch keine Projekte.</span>';
+ const p=P[sel];const k=(p&&p.kontext)||{};$("#kx").innerHTML=p?`${esc(p.repo||"eigener Ordner")} · ${k.dateien||0} Dateien · ${esc((k.sprachen||[]).join(", "))}${k.frameworks&&k.frameworks.length?" · "+esc(k.frameworks.join(", ")):""} · Tests: ${esc((k.tests||[])[0]||"keine erkannt")}${k.stil&&k.stil.length?" · "+esc(k.stil.join(", ")):""}`:"";
+ const d=S.diff||{};$("#diff").innerHTML=d.diff?esc(d.stat)+"\n\n"+diffHtml(d.diff):(d.fehler?esc(d.fehler):"Keine offenen Änderungen.");
+ $("#au").innerHTML=(S.auftraege||[]).filter(a=>!sel||a.projekt===sel).map(a=>`<div class="au"><div class="row"><b style="flex:1">${esc(a.ziel.slice(0,140))}</b><span class="st ${a.status}">${esc({laeuft:"läuft",fertig:"fertig",fehler:"Fehler",frage:"Rückfrage",grenze:"Schrittgrenze",gestoppt:"gestoppt",unterbrochen:"unterbrochen"}[a.status]||a.status)}</span>${a.status==="laeuft"?`<button data-stop="${a.id}">Stopp</button>`:""}</div>
+ ${a.plan&&a.plan.length?`<ol>${a.plan.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>`:""}${a.zusammenfassung?`<div>${esc(a.zusammenfassung)}</div>`:""}${a.frage?`<div class="bad">Rückfrage: ${esc(a.frage)}</div>`:""}${a.fehler?`<div class="bad">${esc(a.fehler)}</div>`:""}
+ ${a.tests?`<div class="${a.tests.ok?"ok":"bad"}">Tests (${esc(a.tests.befehl)}): ${a.tests.ok?"bestanden":"fehlgeschlagen"}</div>`:""}
+ <details><summary class="mut">${(a.schritte||[]).length} Schritte${a.pruefung?" · Sicherheits-Blick":""}</summary><div class="steps">${(a.schritte||[]).map(s=>`${s.ok?"✓":"✗"} ${esc(s.kurz)}`).join("<br>")}</div>${a.pruefung?`<pre>${esc(a.pruefung)}</pre>`:""}</details></div>`).join("")||'<div class="mut">Noch keine Aufträge.</div>';
+ const c=S.einstellungen||{};$("#c-ki").value=c.ki;$("#c-max").value=c.max_schritte;$("#c-bef").value=c.befehle;$("#c-pr").checked=!!c.pruefen;}
+$("#mcp").textContent=location.origin+"/j/code/mcp";
+document.addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;try{
+ if(b.dataset.p){sel=b.dataset.p;await post({aktion:"waehlen",name:sel});}
+ else if(b.dataset.stop){await post({aktion:"stopp",id:b.dataset.stop});say("Stoppt nach dem laufenden Schritt");}
+ else if(b.id==="b-holen"){b.disabled=true;say("Hole Repo…");const j=await post({aktion:"holen",repo:$("#repo").value});sel=j.name;say(j.meldung);}
+ else if(b.id==="b-neu"){const j=await post({aktion:"neu",name:$("#neu").value});sel=j.name;}
+ else if(b.id==="b-start"){await post({aktion:"auftrag",ziel:$("#ziel").value});$("#ziel").value="";say("Auftrag läuft als Gedanke");}
+ else if(b.id==="b-tests"){b.disabled=true;const j=await post({aktion:"tests"});$("#out").hidden=false;$("#out").textContent=(j.befehl?j.befehl+" → "+(j.rc===0?"bestanden":"fehlgeschlagen")+"\n\n":"")+j.ausgabe;}
+ else if(b.id==="b-pruef"){b.disabled=true;$("#out").hidden=false;$("#out").textContent="Prüft…";const j=await post({aktion:"pruefen",art:$("#art").value});$("#out").textContent=j.text;}
+ else if(b.id==="b-undo"){const j=await post({aktion:"rueckgaengig"});say(j.meldung);}
+ else if(b.id==="b-redo"){const j=await post({aktion:"zurueckholen"});say(j.meldung);}
+ else if(b.id==="b-pr"){b.disabled=true;const j=await post({aktion:"pr",titel:$("#prt").value});say("Pull Request offen");$("#out").hidden=false;$("#out").textContent=j.url;}
+ else if(b.id==="b-cfg"){await post({aktion:"einstellungen",ki:$("#c-ki").value,max_schritte:+$("#c-max").value,befehle:$("#c-bef").value,pruefen:$("#c-pr").checked});say("Gespeichert");}
+ }catch(x){}finally{b.disabled=false;load();}});
+load();setInterval(()=>{if(!document.hidden)load()},8000);
+</script></body></html>"""
+
+
+@app.get("/j/code/fenster")
+async def j_code_fenster():
+    return HTMLResponse(_CODE_HTML)
+
+
+
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
