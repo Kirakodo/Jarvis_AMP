@@ -66048,6 +66048,11 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
               f"cmd deviceidle whitelist +{R1_PKG}", f"cmd appops set {R1_PKG} SYSTEM_ALERT_WINDOW allow",
               f"cmd appops set {R1_PKG} REQUEST_INSTALL_PACKAGES allow", f"pm grant {R1_PKG} android.permission.POST_NOTIFICATIONS"):
         log(f"· {c[:80]} {_r1_sh(c, 20)[-80:]}")
+    # Jarvis ist das System (Sven 19.12.): App wird Geräte-Besitzer und sperrt das Gerät auf sich (Lock-Task: keine Android-Leisten,
+    # kein Herunterziehen, kein Home/Übersicht, auch nicht beim Tippen/Wischen am Rand). Geht nur ohne Konten und ohne anderen Besitzer.
+    besitzer = _r1_sh(f"dpm set-device-owner {R1_PKG}/.Besitzer", 30)
+    gesperrt = "Success" in besitzer or "already" in besitzer.lower() or f"{R1_PKG}/.Besitzer" in _r1_sh("dumpsys device_policy | grep -i -A2 'Device Owner'", 20)
+    log("Jarvis ist Geräte-Besitzer: Android ist gesperrt." if gesperrt else "Geräte-Besitzer ging nicht: " + besitzer[-160:])
     _r1_step(job, log, "Mit deinem Jarvis verbinden", p0 + (p1 - p0) * 0.75)
     url, fp = str(a.get("url") or "").rstrip("/"), str(a.get("fp") or "")
     if not url and PREFS_UPSTREAM:  # Der Server kennt seine öffentliche Adresse oft nicht, der PC schon (mit ihr ist er verbunden)
@@ -66082,7 +66087,8 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
     if spot:
         return "Fertig: Der Echo Spot startet jetzt direkt in Jarvis (runde Ansicht). Mute-Taste lange drücken = mit Jarvis sprechen." + (
             f" {kiosk} (Jarvis ist jetzt das System)." if kiosk else "") + (
-            "" if verbunden else " Die Jarvis-Adresse muss einmal am Spot eingegeben werden.") + ("" if ssid else " WLAN bitte am Spot einrichten (am PC war keins zu finden).")
+            "" if verbunden else " Die Jarvis-Adresse muss einmal am Spot eingegeben werden.") + ("" if ssid else " WLAN bitte am Spot einrichten (am PC war keins zu finden).") + (
+            "" if gesperrt else " Android ließ sich nicht ganz sperren (ein anderes Konto oder eine andere Besitzer-App ist drauf), Einzelheiten im Protokoll.")
     return "Fertig: Der R1 startet jetzt direkt in Jarvis. Seitentaste lange drücken = mit Jarvis sprechen, Rad = lauter/leiser." + (
         "" if verbunden else " Die Jarvis-Adresse muss einmal am R1 eingegeben werden.") + ("" if ssid else " WLAN bitte am R1 einrichten (am PC war keins zu finden).")
 
@@ -67633,6 +67639,15 @@ SPOT_SCHEMA: dict[str, tuple] = {
     "wischen": ("bool", True), "doppeltippen": ("wahl", "nichts", ("jarvis", "sprechen", "seite", "nacht", "nichts")),
     "lange_druecken": ("wahl", "sprechen", ("jarvis", "sprechen", "seite", "nacht", "nichts")),
     "karussell_effekt": ("wahl", "blende", ("keine", "blende", "schieben", "zoom")),
+    # Lichtring am Rand (Echo-Modus, Sven 19.12.: „Gib mir Kontrolle über den Ring, im Jarvis-Stil, alles am PC einstellbar“)
+    "ring": ("bool", True), "ring_stil": ("wahl", "jarvis", ("jarvis", "alexa", "segmente", "welle", "punkte")),
+    "ring_ruhe": ("wahl", "aus", ("aus", "dezent", "an")), "ring_breite": ("zahl", 100, (40, 250)), "ring_hell": ("zahl", 100, (10, 100)),
+    "ring_tempo": ("zahl", 100, (25, 300)), "ring_glanz": ("bool", True), "ring_animation": ("bool", True), "ring_meldungen": ("bool", True),
+    "ring_farbe_hoert": ("farbe", ""), "ring_farbe_denkt": ("farbe", ""), "ring_farbe_spricht": ("farbe", ""), "ring_farbe_mikro": ("farbe", ""),
+    "ring_farbe_meldung": ("farbe", ""), "ring_farbe_ruhe": ("farbe", ""), "ring_farbe_lautstaerke": ("farbe", ""),
+    # Gerät (am PC einstellbar, das Gerät übernimmt es sofort; am Gerät geändert, steht es auch hier)
+    "echo_dnd": ("bool", False), "echo_mikro_aus": ("bool", False), "echo_helligkeit": ("zahl", 80, (5, 100)), "echo_lautstaerke": ("zahl", 50, (0, 100)),
+    "echo_statuszeile": ("bool", True), "echo_schnellmenue": ("bool", True), "echo_zurueck_wischen": ("bool", True),
 }
 SPOT_ANSICHT_STD = {k: (list(v[1]) if isinstance(v[1], list) else v[1]) for k, v in SPOT_SCHEMA.items()}
 SPOT_VORLAGEN = {

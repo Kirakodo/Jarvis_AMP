@@ -8793,8 +8793,11 @@ function applyMobile() {
   // Runder Bildschirm (Echo Spot 480×480): Inhalt in den Kreis rücken. ?rund=1 merkt es sich, sonst: kleiner quadratischer Touch-Bildschirm
   try { const q = new URLSearchParams(location.search).get("rund"); if (q !== null) localStorage.setItem("jarvis.rund", q === "0" ? "0" : "1"); } catch {}
   const rs = localStorage.getItem("jarvis.rund");
-  const rund = rs === "1" || (rs !== "0" && screen.width === screen.height && screen.width <= 600 && matchMedia("(pointer: coarse)").matches);
-  document.body.classList.toggle("rund", on && rund);
+  // Jarvis-Gerät (App meldet Echo/R1, api 20): immer Echo-Ansicht, auch wenn die Adresse ohne ?rund=1 geöffnet wurde
+  let ga = false; try { ga = !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 20 && JarvisApp.geraet()); } catch {}
+  const rund = rs === "1" || (rs !== "0" && (ga && screen.width === screen.height || screen.width === screen.height && screen.width <= 600 && matchMedia("(pointer: coarse)").matches));
+  document.body.classList.toggle("rund", (on || ga) && rund);
+  document.body.classList.toggle("echo", ga || document.body.classList.contains("rund") || document.body.classList.contains("r1face"));
   const back = $("#m-back"); if (back) back.hidden = on || !DEVICE_ID.startsWith("handy-");
   if (on && document.body.classList.contains("editing")) setEditing(false);
 }
@@ -23482,7 +23485,7 @@ const SPOT = (() => {
     const h2 = $("#spot-dlg .drawer-head h2"); if (h2) h2.lastChild.textContent = GN();
     $("#spot-dlg").classList.toggle("geraet-r1", S.geraet === "r1");
     const tabs = `<div class="spot-tabs">${tabsFor().map(([k, n]) => `<button class="small-btn ${S.tab === k ? "on" : ""}" data-act="spot-tab" data-t="${k}">${n}</button>`).join("")}</div>`;
-    if (S.tab === "ansicht") { B.innerHTML = tabs + ansichtHtml(); prevVisi(); return; }
+    if (S.tab === "ansicht") { B.innerHTML = tabs + ansichtHtml(); prevVisi(); prevRing(); return; }
     if (S.tab === "tasten") { B.innerHTML = tabs + tastenHtml(); return; }
     const d = S.d || {}, j = d.job, g = d.geraet;
     let h = tabs + (d.fehler ? `<p class="bad">${E(d.fehler)}</p>` : "");
@@ -23543,7 +23546,13 @@ const SPOT = (() => {
     termine_groesse: "Größe Termine (%)", termine_heute_fett: "Heutige Termine fett", termine_trenner: "Linien zwischen Terminen", termine_zeichen: "Titel kürzen nach (Zeichen)",
     aufgaben_farbe: "Farbe Aufgaben", aufgaben_groesse: "Größe Aufgaben (%)", text_baustein_farbe: "Farbe eigener Text", text_groesse: "Größe eigener Text (%)",
     meldung_farbe: "Farbe Meldung", meldung_zeilen: "Zeilen der Meldung", ha_farbe: "Farbe HA-Werte", ha_groesse: "Größe HA-Werte (%)", ha_spalten: "HA-Spalten (0 = fließend)",
-    kreis_farbe: "Kreisfarbe", kreis_stil: "Kreis-Stil", kreis_leuchten: "Kreis leuchtet", woche_farbe: "Farbe Wochentage", mond_farbe: "Farbe Mondphase",
+    kreis_farbe: "Kreisfarbe", kreis_stil: "Kreis-Stil", kreis_leuchten: "Kreis leuchtet",
+    ring: "Lichtring am Rand", ring_stil: "Ring-Stil", ring_ruhe: "Ring, wenn Jarvis wartet", ring_breite: "Ring-Breite (%)", ring_hell: "Ring-Helligkeit (%)",
+    ring_tempo: "Ring-Tempo (%)", ring_glanz: "Ring leuchtet (Glühen)", ring_animation: "Ring bewegt sich", ring_meldungen: "Neue Meldung = gelber Ring",
+    ring_farbe_hoert: "Farbe: hört zu", ring_farbe_denkt: "Farbe: denkt", ring_farbe_spricht: "Farbe: spricht", ring_farbe_mikro: "Farbe: Mikrofon aus",
+    ring_farbe_meldung: "Farbe: neue Meldung", ring_farbe_ruhe: "Farbe: wartet", ring_farbe_lautstaerke: "Farbe: Lautstärke",
+    echo_dnd: "Nicht stören", echo_mikro_aus: "Mikrofon aus", echo_helligkeit: "Bildschirm-Helligkeit (%)", echo_lautstaerke: "Lautstärke (%)",
+    echo_statuszeile: "Statuszeile oben (Timer, Nicht stören)", echo_schnellmenue: "Von oben wischen = Schnellmenü", echo_zurueck_wischen: "Vom linken Rand wischen = zurück", woche_farbe: "Farbe Wochentage", mond_farbe: "Farbe Mondphase",
     jahr_farbe: "Farbe Jahresfortschritt", spruch_farbe: "Farbe Spruch", zone_farbe: "Farbe Zeitzone", rand_farbe: "Ringfarbe",
     hintergrund_bild: "Hintergrundbild (https-Link)", hintergrund_abdunkeln: "Bild abdunkeln (%)", hintergrund_tempo: "Hintergrund-Bewegung (Sek.)",
     breite: "Breite des Inhalts (%)", abstand: "Abstand zwischen Teilen (%)", textschatten: "Schatten hinter Text", kontrast: "Hoher Kontrast",
@@ -23565,6 +23574,8 @@ const SPOT = (() => {
     visi_aussehen: { wie_hud: "Wie im HUD (Visi-Designer)", natuerlich: "Natürlich", mensch_klein: "Mensch, schmal", mensch_ruhig: "Mensch, ruhig", jarvis: "Klassisch Visi",
       waechter: "Wächter", flamme: "Flamme", laterne: "Laterne", spross: "Spross", huter: "Hüter", aufseher: "Aufseher", eis: "Eisblau", glut: "Glut", nacht: "Nachttisch (rot)" },
     zeiger_stil: { schmal: "Schmal", normal: "Normal", breit: "Breit" }, schrift_dicke: { duenn: "Dünn", normal: "Normal", fett: "Fett" },
+    ring_stil: { jarvis: "Jarvis (HUD-Segmente, drehend)", alexa: "Alexa (glatter Ring)", segmente: "Nur Segmente", welle: "Welle", punkte: "Lichtpunkte" },
+    ring_ruhe: { aus: "Aus (nur wenn Jarvis etwas tut)", dezent: "Dezent sichtbar", an: "Immer an" },
     kreis_stil: { ring: "Ring" }, doppeltippen: { jarvis: "Jarvis zeigen" }, lange_druecken: { jarvis: "Jarvis zeigen" }, wetter_details: { kurz: "Nur Temperatur", normal: "Mit Beschreibung", voll: "Alles (gefühlt, Wind, Regen)" }, tippen: { jarvis: "Jarvis zeigen" } };
   const GRUPPEN = [
     ["Bedienung", ["start", "tippen", "doppeltippen", "lange_druecken", "wischen", "zurueck_sek", "karussell", "karussell_sek", "karussell_effekt"]],
@@ -23585,6 +23596,9 @@ const SPOT = (() => {
     ["Home Assistant", ["ha", "ha_namen", "ha_spalten", "ha_farbe", "ha_groesse"]],
     ["Nacht", ["nacht", "nacht_von", "nacht_bis", "nacht_wochenende_bis", "nacht_farbe", "nacht_helligkeit", "nacht_uhr_groesse", "nacht_nur_uhr", "nacht_sekunden",
       "nacht_rand", "nacht_schwarz"]],
+    ["Lichtring (Rand)", ["ring", "ring_stil", "ring_ruhe", "ring_breite", "ring_hell", "ring_tempo", "ring_glanz", "ring_animation", "ring_meldungen",
+      "ring_farbe_hoert", "ring_farbe_denkt", "ring_farbe_spricht", "ring_farbe_mikro", "ring_farbe_meldung", "ring_farbe_ruhe", "ring_farbe_lautstaerke"]],
+    ["Gerät (wie Alexa)", ["echo_dnd", "echo_mikro_aus", "echo_helligkeit", "echo_lautstaerke", "echo_statuszeile", "echo_schnellmenue", "echo_zurueck_wischen"]],
     ["Reihenfolge", ["reihenfolge"]],
   ];
   function feld(k, a, sch) {
@@ -23593,7 +23607,7 @@ const SPOT = (() => {
     if (f.art === "bool") return `<label class="r1-chk spot-opt"><input type="checkbox" ${da} ${v ? "checked" : ""}> <span>${lab}</span></label>`;
     if (f.art === "wahl") return `<div class="wn-row"><span>${lab}</span><select ${da}>${f.opts.map(o => `<option value="${o}" ${v === o ? "selected" : ""}>${E((OPT_K[k] || {})[o] || O[o] || o)}</option>`).join("")}</select></div>`;
     if (f.art === "zahl") return `<div class="wn-row spot-zahl"><span>${lab}</span><input type="range" min="${f.min}" max="${f.max}" value="${+v}" ${da}><output>${+v}</output></div>`;
-    if (f.art === "farbe") return `<div class="wn-row"><span>${lab}</span><input type="color" ${da} value="${E(v || (k === "hintergrund_farbe" ? "#061018" : k === "text_farbe" ? "#e8f6ff" : "#22d3ee"))}">
+    if (f.art === "farbe") return `<div class="wn-row"><span>${lab}</span><input type="color" ${da} value="${E(v || ({ hintergrund_farbe: "#061018", text_farbe: "#e8f6ff", ring_farbe_hoert: "#7df9ff", ring_farbe_mikro: "#ff3b3b", ring_farbe_meldung: "#ffc531", ring_farbe_lautstaerke: "#ffffff" })[k] || "#22d3ee")}">
       <button class="small-btn" data-act="spot-leer" data-k="${k}" ${v ? "" : "disabled"}>${k === "farbe" ? "Wie Farbthema" : "Standard"}</button></div>`;
     if (f.art === "zeit") return `<div class="wn-row"><span>${lab}</span><input type="time" ${da} value="${E(v)}"></div>`;
     if (f.art === "datum") return `<div class="wn-row"><span>${lab}</span><input type="date" ${da} value="${E(v)}"></div>`;
@@ -23613,9 +23627,11 @@ const SPOT = (() => {
     if (S.cfg.fehler) return '<p class="bad">Server nicht erreichbar.</p>';
     const a = S.cfg.ansicht, sch = S.cfg.schema || {}, vl = S.cfg.vorlagen || {};
     const vor = `<div class="spot-vorl">${Object.entries(vl).map(([k, n]) => `<button class="small-btn" data-act="spot-vorlage" data-v="${k}">${E(n)}</button>`).join("")}</div>`;
-    return `<div class="spot-ans"><div class="spot-prev-wrap"><div class="spot-prev">${SPOTFACE.html(a, S.face || {}, new Date(), true, S.prevPage || 0, S.geraet === "r1")}</div>
+    return `<div class="spot-ans"><div class="spot-prev-wrap"><div class="spot-prev-box"><div class="spot-prev">${SPOTFACE.html(a, S.face || {}, new Date(), true, S.prevPage || 0, S.geraet === "r1")}</div><div class="echo-pv"></div></div>
         <div class="wn-row spot-prev-btns"><button class="small-btn" data-act="spot-prev-seite">Nächste Seite</button>
           <label class="r1-chk"><input type="checkbox" data-act="spot-prev-nacht" ${S.prevNacht ? "checked" : ""}> <span>Nacht zeigen</span></label></div>
+        <div class="wn-row spot-prev-btns"><span>Ring zeigen</span><select data-act="spot-prev-ring">${[["hoert", "hört zu"], ["denkt", "denkt"], ["spricht", "spricht"], ["mikro", "Mikrofon aus"],
+          ["meldung", "neue Meldung"], ["ruhe", "wartet"], ["vol", "Lautstärke"]].map(([k, n]) => `<option value="${k}" ${(S.prevRing || "hoert") === k ? "selected" : ""}>${n}</option>`).join("")}</select></div>
         <p class="hint">Vorschau. Der ${GN()} übernimmt jede Änderung sofort.</p></div>
       <div class="spot-form"><h4 class="r1-h">Vorlagen</h4>${vor}
         ${GRUPPEN.map(([n, ks], i) => `<details class="spot-grp" ${(S.open && n in S.open ? S.open[n] : i < 2) ? "open" : ""} data-g="${E(n)}"><summary>${E(n)}</summary>${ks.map(k => feld(k, a, sch)).join("")}</details>`).join("")}
@@ -23624,7 +23640,9 @@ const SPOT = (() => {
           : "Oder sagen: „Zeig auf dem Echo Spot die Uhr analog“, „Spot-Hintergrund Sterne“, „Echo Spot Vorlage Nachttisch“, „Zeig auf dem Spot Visi groß“."}</p></div></div>`;
   }
   function prevNow() { const d = new Date(); if (S.prevNacht && S.cfg) { const [h, m] = String(S.cfg.ansicht.nacht_von).split(":").map(Number); d.setHours(h, (m || 0) + 1); } return d; }
-  function redrawPrev() { const p = $("#spot-dlg .spot-prev"); if (p && S.tab === "ansicht" && S.cfg) { SPOTFACE.patch(p, SPOTFACE.html(S.cfg.ansicht, S.face || {}, prevNow(), true, S.prevPage || 0, S.geraet === "r1")); prevVisi(); } }
+  function redrawPrev() { const p = $("#spot-dlg .spot-prev"); if (p && S.tab === "ansicht" && S.cfg) { SPOTFACE.patch(p, SPOTFACE.html(S.cfg.ansicht, S.face || {}, prevNow(), true, S.prevPage || 0, S.geraet === "r1")); prevVisi(); prevRing(); } }
+  /** Lichtring in der Vorschau, genau wie am Gerät (gleiche Darstellung aus dem Modul ECHO). */
+  function prevRing() { const r = $("#spot-dlg .echo-pv"); if (r && S.cfg) { try { ECHO.pv(r, S.cfg.ansicht, S.prevRing || "hoert", S.geraet === "r1"); } catch {} } }
   function prevVisi() { const p = $("#spot-dlg .spot-prev"); if (typeof VISI !== "undefined") { try { VISI.slots(p, "spotvor"); } catch {} } }
   function tastenHtml() {
     if (!S.cfg) { loadCfg(); return '<p class="hint">Lade…</p>'; }
@@ -23679,6 +23697,7 @@ const SPOT = (() => {
     }
     if (a === "spot-prev-seite") { S.prevPage = (S.prevPage || 0) + 1; redrawPrev(); return true; }
     if (a === "spot-prev-nacht") { S.prevNacht = b.checked; redrawPrev(); return true; }
+    if (a === "spot-prev-ring") { S.prevRing = b.value; prevRing(); return true; }
     if (a === "spot-t") {
       const k = b.dataset.k;
       if (b.value === "befehl") { S.cfg.tasten[k] = "befehl: "; render(); const i = $(`#spot-dlg [data-act="spot-tb"][data-k="${k}"]`); if (i) i.focus(); return true; }
@@ -24327,8 +24346,8 @@ const SPOTFACE = (() => {
       case "seite": if (!F.shown) return show(true); F.page++; F.pageT = Date.now(); return draw();
       case "nacht": F.nachtT = F.nachtT ? 0 : Date.now(); return draw();
       case "chat": return show(false);
-      case "mikro": return ECHO.setMikro(!settings.echoMikroAus);
-      case "nicht_stoeren": return ECHO.setDnd(!settings.echoDnd);
+      case "mikro": return ECHO.setMikro(!ECHO.mikroAus());
+      case "nicht_stoeren": return ECHO.setDnd(!ECHO.dnd());
       case "schnell": return ECHO.q(true);
       case "termine": show(false); return say("Was steht heute und morgen in meinem Kalender?");
       case "wetter": show(false); return say("Wie wird das Wetter heute?");
@@ -24379,7 +24398,7 @@ const SPOTFACE = (() => {
       if (ev.type === "announce" && ev.data && ev.data.text) { F.last = { text: String(ev.data.text).slice(0, 160), t: Date.now() }; draw(); } }; }
   addEventListener("resize", () => setTimeout(init, 50));
   setTimeout(init, 800);
-  return { html, show, init, key, run, patch };
+  return { html, show, init, key, run, patch, cfg: () => (F.cfg && F.cfg.ansicht) || null };
 })();
 
 /* ================= Echo-Modus (Modul ECHO) =================
@@ -24388,21 +24407,64 @@ const SPOTFACE = (() => {
    Statuszeile (Timer, Nicht stören, Mikro aus, offline), von oben wischen = Schnellmenü (Startseite, Nicht stören, Mikrofon,
    Helligkeit, Lautstärke, Einstellungen), vom linken Rand wischen = zurück. Nicht stören: keine Töne/Ansagen, Wecker klingeln trotzdem. */
 const ECHO = (() => {
-  const K = { on: false, vt: 0, meld: false, q: false };
+  const K = { on: false, vt: 0, meld: false, q: false, s: false, hell: null, vol: null, form: "" };
   const app = n => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= n); } catch { return false; } };
   const geraetApp = () => { try { return app(20) && !!JarvisApp.geraet(); } catch { return false; } };
-  const aktiv = () => document.body.classList.contains("rund") || document.body.classList.contains("r1face") || geraetApp();
-  const dnd = () => !!(K.on && settings.echoDnd);
-  const mikroAus = () => !!(K.on && settings.echoMikroAus);
+  const r1 = () => document.body.classList.contains("r1face");
+  const aktiv = () => document.body.classList.contains("rund") || r1() || geraetApp();
+  /** Ansicht vom Server (Fenster Echo Spot / R1 am PC, live). Fehlt sie noch: die lokalen Werte von früher. */
+  const A = () => { try { return (typeof SPOTFACE !== "undefined" && SPOTFACE.cfg && SPOTFACE.cfg()) || {}; } catch { return {}; } };
+  const wert = (k, alt) => { const a = A(); return a[k] === undefined || a[k] === null ? alt : a[k]; };
+  const dnd = () => !!(K.on && wert("echo_dnd", !!settings.echoDnd));
+  const mikroAus = () => !!(K.on && wert("echo_mikro_aus", !!settings.echoMikroAus));
+  /** Änderung am Gerät geht an den Server: dann zeigt das Fenster am PC denselben Stand (und umgekehrt). */
+  async function merk(patch) {
+    try { await fetch("/j/spot/ansicht", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ansicht: patch, geraet: r1() ? "r1" : "spot", leise: true }) }); } catch {}
+  }
+  function form(eckig = r1()) {
+    return eckig
+      ? `<rect class="a" x="1.2" y="1.2" width="97.6" height="97.6" rx="5"/><rect class="s" x="3.4" y="3.4" width="93.2" height="93.2" rx="4" pathLength="100"/><rect class="i" x="5.2" y="5.2" width="89.6" height="89.6" rx="3.4"/>
+         <rect class="v" x="1.2" y="1.2" width="97.6" height="97.6" rx="5" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="100"/>`
+      : `<circle class="a" cx="50" cy="50" r="48.6"/><circle class="s" cx="50" cy="50" r="46.2" pathLength="100"/><circle class="i" cx="50" cy="50" r="44.4"/>
+         <circle class="v" cx="50" cy="50" r="48.6" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="100"/>`;
+  }
   function ov() {
     let x = document.getElementById("echo-ov");
     if (!x) {
       x = document.createElement("div"); x.id = "echo-ov"; x.hidden = true;
-      x.innerHTML = `<svg class="er" viewBox="0 0 100 100" preserveAspectRatio="none"><circle class="a" cx="50" cy="50" r="48.6"/>
-        <circle class="v" cx="50" cy="50" r="48.6" pathLength="100" stroke-dasharray="100 100" stroke-dashoffset="100"/></svg><div class="ei"></div><div class="evol"></div>`;
       document.body.append(x);
     }
+    const f = r1() ? "r1" : "rund";
+    if (K.form !== f) {
+      K.form = f;
+      x.innerHTML = `<svg class="er" viewBox="0 0 100 100" preserveAspectRatio="none">${form()}</svg><div class="ei"></div><div class="evol"></div>`;
+    }
     return x;
+  }
+  /** Ring-Einstellungen aus der Ansicht auf das Overlay legen (Farben, Breite, Helligkeit, Tempo, Stil). */
+  function ringStil(x = ov(), a = A()) {
+    const F = { hoert: "#7df9ff", denkt: "#22d3ee", spricht: "#22d3ee", mikro: "#ff3b3b", meldung: "#ffc531", ruhe: "#22d3ee", lautstaerke: "#ffffff" };
+    const st = x.style;
+    st.setProperty("--r-hoert", a.ring_farbe_hoert || F.hoert); st.setProperty("--r-denkt", a.ring_farbe_denkt || F.denkt);
+    st.setProperty("--r-spricht", a.ring_farbe_spricht || F.spricht); st.setProperty("--r-mikro", a.ring_farbe_mikro || F.mikro);
+    st.setProperty("--r-meld", a.ring_farbe_meldung || F.meldung); st.setProperty("--r-ruhe", a.ring_farbe_ruhe || a.farbe || F.ruhe);
+    st.setProperty("--r-vol", a.ring_farbe_lautstaerke || F.lautstaerke);
+    st.setProperty("--r-b", String(9 * (+(a.ring_breite ?? 100)) / 100));
+    st.setProperty("--r-op", String(Math.max(.1, Math.min(1, (+(a.ring_hell ?? 100)) / 100))));
+    st.setProperty("--r-t", String(Math.max(.25, (+(a.ring_tempo ?? 100)) / 100)));
+    st.setProperty("--r-ruhe-op", { aus: "0", dezent: ".28", an: "1" }[a.ring_ruhe || "aus"] || "0");
+    return { stil: a.ring_stil || "jarvis", an: a.ring !== false, glanz: a.ring_glanz !== false, anim: a.ring_animation !== false,
+      meld: a.ring_meldungen !== false, zeile: a.echo_statuszeile !== false };
+  }
+  /** Vorschau im Fenster am PC: derselbe Ring mit den Einstellungen a im Zustand z (hoert, denkt, spricht, mikro, meldung, ruhe, vol). */
+  function pv(el, a, z, eckig) {
+    const f = eckig ? "r1" : "rund";
+    if (el.dataset.form !== f) { el.dataset.form = f; el.innerHTML = `<svg class="er" viewBox="0 0 100 100" preserveAspectRatio="none">${form(eckig)}</svg>`; }
+    const r = ringStil(el, a || {});
+    if (z === "vol") el.querySelector(".v").setAttribute("stroke-dashoffset", "40");
+    el.className = `echo-pv ${z || "hoert"} st-${r.stil}${r.glanz ? "" : " kein-glanz"}${r.anim ? "" : " kein-anim"}`;
+    el.querySelector(".er").style.display = r.an || z === "vol" || z === "mikro" ? "" : "none";
   }
   function zeile() {
     const t = [];
@@ -24416,12 +24478,16 @@ const ECHO = (() => {
   }
   function tick() {
     if (!K.on) return;
-    const x = ov(), st = typeof coreState !== "undefined" ? coreState : "";
+    const x = ov(), st = typeof coreState !== "undefined" ? coreState : "", r = ringStil();
     const vol = Date.now() < K.vt;
-    const cls = vol ? "vol" : st === "listening" ? "hoert" : st === "thinking" ? "denkt" : st === "speaking" ? "spricht" : mikroAus() ? "mikro" : K.meld && !dnd() ? "meldung" : "";
-    const c = cls + (K.meld && !dnd() ? " meldung" : "");
+    const meld = K.meld && !dnd() && r.meld;
+    let cls = vol ? "vol" : st === "listening" ? "hoert" : st === "thinking" ? "denkt" : st === "speaking" ? "spricht" : mikroAus() ? "mikro" : meld ? "meldung" : "ruhe";
+    if (meld && cls !== "meldung") cls += " meldung";
+    const c = `${cls} st-${r.stil}${r.glanz ? "" : " kein-glanz"}${r.anim ? "" : " kein-anim"}`;
+    x.hidden = !r.an && !vol && cls !== "mikro" ? !r.zeile : false;
+    x.querySelector(".er").style.display = r.an || vol || cls === "mikro" ? "" : "none";
     if (x.className !== c) x.className = c;
-    const z = zeile(), ei = x.querySelector(".ei");
+    const z = r.zeile ? zeile() : "", ei = x.querySelector(".ei");
     if (ei.innerHTML !== z) ei.innerHTML = z;
   }
   /** Von der App (api 20): Lautstärke geändert, ohne Android-Regler. p = 0…100. */
@@ -24434,11 +24500,41 @@ const ECHO = (() => {
   }
   async function setMikro(aus) {
     settings.echoMikroAus = !!aus; saveSettings();
+    try { const a = A(); if (a) a.echo_mikro_aus = !!aus; } catch {}
     try { await setWake(!aus); } catch {}
-    if (aus) sfx("off"); tick(); q(K.q);
+    if (aus) sfx("off"); tick(); q(K.q); es(K.s);
+    merk({ echo_mikro_aus: !!aus });
   }
-  function setDnd(an) { settings.echoDnd = !!an; saveSettings(); if (an) K.meld = false; toast(an ? "Nicht stören an. Wecker klingeln trotzdem." : "Nicht stören aus"); tick(); q(K.q); }
-  function heim() { qZu(); try { window.jarvisBack && window.jarvisBack(); } catch {} try { SPOTFACE.show(true); } catch {} }
+  function setDnd(an) {
+    settings.echoDnd = !!an; saveSettings(); if (an) K.meld = false;
+    try { const a = A(); if (a) a.echo_dnd = !!an; } catch {}
+    toast(an ? "Nicht stören an. Wecker klingeln trotzdem." : "Nicht stören aus"); tick(); q(K.q); es(K.s);
+    merk({ echo_dnd: !!an });
+  }
+  function hell(p, merken) {
+    p = Math.max(5, Math.min(100, +p || 80)); settings.echoHell = p;
+    try { if (app(20)) JarvisApp.brightness(p / 100); } catch {}
+    if (merken) { saveSettings(); merk({ echo_helligkeit: p }); }
+  }
+  function laut(p, merken) {
+    p = Math.max(0, Math.min(100, +p || 0));
+    try { if (app(19)) JarvisApp.setAudio(JSON.stringify({ art: "medien", prozent: p })); } catch {}
+    if (merken) merk({ echo_lautstaerke: p });
+  }
+  /** Werte, die am PC geändert wurden, am Gerät anwenden (nur wenn sie sich wirklich geändert haben). */
+  function uebernehmen() {
+    if (!K.on) return;
+    const a = A();
+    if (a.echo_helligkeit !== undefined && a.echo_helligkeit !== K.hell) { const erst = K.hell === null; K.hell = a.echo_helligkeit; if (!erst || app(20)) hell(a.echo_helligkeit, false); }
+    if (a.echo_lautstaerke !== undefined && a.echo_lautstaerke !== K.vol) { const erst = K.vol === null; K.vol = a.echo_lautstaerke; if (!erst) laut(a.echo_lautstaerke, false); }
+    if (a.echo_mikro_aus !== undefined && !!a.echo_mikro_aus !== !!settings.echoMikroAus) {
+      settings.echoMikroAus = !!a.echo_mikro_aus; saveSettings();
+      try { setWake(!a.echo_mikro_aus); } catch {}
+    }
+    if (a.echo_dnd !== undefined && !!a.echo_dnd !== !!settings.echoDnd) { settings.echoDnd = !!a.echo_dnd; saveSettings(); }
+    tick(); q(K.q); es(K.s);
+  }
+  function heim() { qZu(); esZu(); try { window.jarvisBack && window.jarvisBack(); } catch {} try { SPOTFACE.show(true); } catch {} }
   const IC = { heim: "M3 11l9-8 9 8v10h-6v-6H9v6H3z", mond: "M20 15A8 8 0 019 4a8 8 0 1011 11z", mic: "M12 2a3 3 0 013 3v6a3 3 0 01-6 0V5a3 3 0 013-3zM5 11a7 7 0 0014 0M12 18v4",
     zahn: "M12 8a4 4 0 100 8 4 4 0 000-8zm8.5 4l2-1.5-2-3.5-2.4.8a7 7 0 00-1.6-.9L16 4h-4l-.5 2.9a7 7 0 00-1.6.9L7.5 7 5.5 10.5l2 1.5a7 7 0 000 1.9l-2 1.6 2 3.4 2.4-.8a7 7 0 001.6.9L12 22h4l.5-2.9a7 7 0 001.6-.9l2.4.8 2-3.4-2-1.6a7 7 0 000-1.9z",
     uhr: "M12 2a10 10 0 100 20 10 10 0 000-20zm0 4v6l4 2", sprech: "M21 12a8 8 0 01-11.6 7.1L3 21l1.9-6.4A8 8 0 1121 12z" };
@@ -24450,15 +24546,20 @@ const ECHO = (() => {
       x.addEventListener("click", e => {
         const b = e.target.closest("button[data-eq]"); if (!b) return;
         const a = b.dataset.eq;
-        if (a === "heim") heim(); else if (a === "dnd") setDnd(!settings.echoDnd); else if (a === "mic") setMikro(!settings.echoMikroAus);
+        if (a === "heim") heim(); else if (a === "dnd") setDnd(!dnd()); else if (a === "mic") setMikro(!mikroAus());
         else if (a === "uhr") { qZu(); try { SPOTFACE.run("nacht"); SPOTFACE.show(true); } catch {} }
         else if (a === "sprech") { qZu(); try { SPOTFACE.run("sprechen"); } catch {} }
-        else if (a === "einst") { qZu(); try { SPOT.open(true, "ansicht", document.body.classList.contains("r1face") ? "r1" : "spot"); } catch {} }
+        else if (a === "einst") { qZu(); es(true); }
+      });
+      x.addEventListener("change", e => {
+        const r = e.target;
+        if (r.id === "eq-hell") { K.hell = +r.value; hell(+r.value, true); }
+        if (r.id === "eq-vol") { K.vol = +r.value; laut(+r.value, true); }
       });
       x.addEventListener("input", e => {
         const r = e.target;
-        if (r.id === "eq-hell") { settings.echoHell = +r.value; saveSettings(); try { if (app(20)) JarvisApp.brightness(+r.value / 100); } catch {} }
-        if (r.id === "eq-vol") { try { if (app(19)) JarvisApp.setAudio(JSON.stringify({ art: "medien", prozent: +r.value })); } catch {} }
+        if (r.id === "eq-hell") hell(+r.value, false);
+        if (r.id === "eq-vol") laut(+r.value, false);
       });
       let y0 = null;
       x.addEventListener("pointerdown", e => { y0 = e.clientY; });
@@ -24468,18 +24569,86 @@ const ECHO = (() => {
   }
   function audioMedien() { try { const a = JSON.parse(JarvisApp.audioState()); const m = (a.streams || []).find(x => x.art === "medien"); return m ? +m.lautstaerke : 50; } catch { return 50; } }
   function q(on) {
+    if (on && wert("echo_schnellmenue", true) === false) on = false;
     K.q = !!on; const x = qEl();
     if (on) {
       const d = new Date(), b = (k, l, a, cls) => `<button data-eq="${a}" class="${cls || ""}">${ic(k)}${l}</button>`;
       x.innerHTML = `<div class="eq-zeit">${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}</div>
-        <div class="eq-g">${b("heim", "Startseite", "heim")}${b("mond", "Nicht stören", "dnd", settings.echoDnd ? "on" : "")}${b("mic", settings.echoMikroAus ? "Mikro aus" : "Mikrofon", "mic", "rot" + (settings.echoMikroAus ? " on" : ""))}
+        <div class="eq-g">${b("heim", "Startseite", "heim")}${b("mond", "Nicht stören", "dnd", dnd() ? "on" : "")}${b("mic", mikroAus() ? "Mikro aus" : "Mikrofon", "mic", "rot" + (mikroAus() ? " on" : ""))}
           ${b("uhr", "Nachtuhr", "uhr")}${b("sprech", "Sprechen", "sprech")}${b("zahn", "Einstellungen", "einst")}</div>
-        ${app(20) ? `<label>☀<input type="range" id="eq-hell" min="5" max="100" value="${settings.echoHell || 80}"></label>` : ""}
+        ${app(20) ? `<label>☀<input type="range" id="eq-hell" min="5" max="100" value="${wert("echo_helligkeit", settings.echoHell || 80)}"></label>` : ""}
         ${app(19) ? `<label>🔊<input type="range" id="eq-vol" min="0" max="100" value="${audioMedien()}"></label>` : ""}<div class="eq-zu"></div>`;
     }
     x.classList.toggle("on", K.q);
   }
   function qZu() { q(false); }
+  /* ---------- Einstellungen am Gerät wie bei Alexa: runde Liste in der Mitte, große Zeilen. Alles davon geht auch am PC (Fenster Echo Spot). ---------- */
+  const STILE = ["jarvis", "alexa", "segmente", "welle", "punkte"], STIL_N = { jarvis: "Jarvis", alexa: "Alexa", segmente: "Segmente", welle: "Welle", punkte: "Punkte" };
+  const RUHE = ["aus", "dezent", "an"], RUHE_N = { aus: "Aus", dezent: "Dezent", an: "Immer an" };
+  function esEl() {
+    let x = document.getElementById("echo-s");
+    if (!x) {
+      x = document.createElement("div"); x.id = "echo-s"; document.body.append(x);
+      x.addEventListener("click", e => {
+        const b = e.target.closest("[data-es]"); if (!b || b.tagName === "LABEL") return;
+        const k = b.dataset.es, a = A(), nx = (l, v) => l[(l.indexOf(v) + 1) % l.length];
+        if (k === "zu") esZu();
+        else if (k === "dnd") setDnd(!dnd());
+        else if (k === "mic") setMikro(!mikroAus());
+        else if (k === "ring") merk({ ring: a.ring === false });
+        else if (k === "stil") merk({ ring_stil: nx(STILE, a.ring_stil || "jarvis") });
+        else if (k === "ruhe") merk({ ring_ruhe: nx(RUHE, a.ring_ruhe || "aus") });
+        else if (k === "start") merk({ start: (a.start || "zifferblatt") === "zifferblatt" ? "jarvis" : "zifferblatt" });
+        else if (k === "nacht") merk({ nacht: a.nacht === false });
+        else if (k === "stimme") { try { QC.voice(!settings.voice); } catch { settings.voice = !settings.voice; saveSettings(); } es(true); }
+        else if (k === "uhr") { esZu(); try { SPOTFACE.run("nacht"); SPOTFACE.show(true); } catch {} }
+        else if (k === "alle") { esZu(); try { openDrawer(true); } catch {} }
+      });
+      x.addEventListener("change", e => {
+        const r = e.target;
+        if (r.dataset.es === "hell") { K.hell = +r.value; hell(+r.value, true); }
+        if (r.dataset.es === "vol") { K.vol = +r.value; laut(+r.value, true); }
+        if (r.dataset.es === "rhell") merk({ ring_hell: +r.value });
+      });
+      x.addEventListener("input", e => {
+        const r = e.target;
+        if (r.dataset.es === "hell") hell(+r.value, false);
+        if (r.dataset.es === "vol") laut(+r.value, false);
+      });
+    }
+    return x;
+  }
+  function es(on) {
+    K.s = !!on; const x = esEl();
+    x.classList.toggle("on", K.s);
+    if (!on) return;
+    const a = A(), ver = (typeof J !== "undefined" && (J.version || J.ver)) || "";
+    const z = (k, t, i, cls, sub) => `<button class="es-z ${cls || ""}" data-es="${k}"><span>${t}${sub ? `<small>${sub}</small>` : ""}</span><i>${i}</i></button>`;
+    const sl = (k, t, v, min, max) => `<label class="es-z" data-es="${k}l"><span>${t}<input type="range" data-es="${k}" min="${min}" max="${max}" value="${v}"></span></label>`;
+    const l = x.querySelector(".es-l"), top = l ? l.scrollTop : 0;
+    x.innerHTML = `<div class="es-k"><div class="es-kopf"><button data-es="zu" aria-label="Zurück">‹</button><b>Einstellungen</b></div><div class="es-l">
+      <div class="es-g">Gerät</div>
+      ${z("dnd", "Nicht stören", dnd() ? "An" : "Aus", dnd() ? "an" : "", "Keine Töne und Ansagen, Wecker klingeln")}
+      ${z("mic", "Mikrofon", mikroAus() ? "Aus" : "An", "rot" + (mikroAus() ? " an" : ""), "Aus = roter Ring, Jarvis hört nicht zu")}
+      ${app(20) ? sl("hell", "Helligkeit", wert("echo_helligkeit", settings.echoHell || 80), 5, 100) : ""}
+      ${app(19) ? sl("vol", "Lautstärke", audioMedien(), 0, 100) : ""}
+      ${z("stimme", "Jarvis spricht", settings.voice ? "An" : "Stumm", settings.voice ? "an" : "")}
+      <div class="es-g">Lichtring</div>
+      ${z("ring", "Lichtring", a.ring === false ? "Aus" : "An", a.ring === false ? "" : "an")}
+      ${z("stil", "Stil", STIL_N[a.ring_stil || "jarvis"] || "Jarvis", "", "Tippen = nächster Stil")}
+      ${z("ruhe", "Wenn Jarvis wartet", RUHE_N[a.ring_ruhe || "aus"] || "Aus", "", "Ring im Ruhezustand")}
+      ${sl("rhell", "Ring-Helligkeit", a.ring_hell ?? 100, 10, 100)}
+      <div class="es-g">Anzeige</div>
+      ${z("start", "Startbild", (a.start || "zifferblatt") === "zifferblatt" ? "Uhr" : "Jarvis")}
+      ${z("nacht", "Nachtmodus", a.nacht === false ? "Aus" : `${a.nacht_von || "22:00"}–${a.nacht_bis || "07:00"}`, a.nacht === false ? "" : "an")}
+      ${z("uhr", "Nachtuhr jetzt", "›")}
+      <div class="es-g">Mehr</div>
+      ${z("alle", "Alle Jarvis-Einstellungen", "›")}
+      <p class="es-g" style="text-transform:none;letter-spacing:0">Alles hier und viel mehr (Farben, Ring, Tasten) stellst du am PC ein: Fenster ${r1() ? "Rabbit R1" : "Echo Spot"}.${ver ? " Version " + escapeHtml(String(ver)) : ""}</p>
+    </div></div>`;
+    const nl = x.querySelector(".es-l"); if (nl) nl.scrollTop = top;
+  }
+  function esZu() { es(false); }
   /* Wischgesten wie beim Echo: von oben = Schnellmenü, vom linken Rand = zurück */
   const g = { x: 0, y: 0, t: 0, rand: "" };
   addEventListener("pointerdown", e => {
@@ -24492,24 +24661,34 @@ const ECHO = (() => {
   addEventListener("pointerup", e => {
     if (!K.on || !g.rand || Date.now() - g.t > 900) return;
     const dx = e.clientX - g.x, dy = e.clientY - g.y;
-    if (g.rand === "oben" && dy > 60 && Math.abs(dy) > Math.abs(dx) && !K.q) q(true);
-    else if (g.rand === "links" && dx > 60 && Math.abs(dx) > Math.abs(dy)) { if (K.q) qZu(); else { try { if (!(window.jarvisBack && window.jarvisBack())) SPOTFACE.show(true); } catch {} } }
+    if (g.rand === "oben" && dy > 60 && Math.abs(dy) > Math.abs(dx) && !K.q && !K.s) q(true);
+    else if (g.rand === "links" && dx > 60 && Math.abs(dx) > Math.abs(dy) && wert("echo_zurueck_wischen", true) !== false) {
+      if (K.q) qZu(); else if (K.s) esZu(); else if (document.body.classList.contains("drawer-open")) openDrawer(false);
+      else { try { if (!(window.jarvisBack && window.jarvisBack())) SPOTFACE.show(true); } catch {} }
+    }
     g.rand = "";
   }, { capture: true, passive: true });
   function init() {
     const on = aktiv();
-    if (on === K.on) return;
+    document.body.classList.toggle("echo", on);
+    if (on === K.on) { if (on) ov(); return; }
     K.on = on; ov().hidden = !on;
-    if (!on) { qZu(); return; }
-    if (settings.echoMikroAus) setTimeout(() => { try { if (wake.on) wake.stop(); syncWakeUI(); } catch {} }, 1500);
-    try { if (app(20) && settings.echoHell) JarvisApp.brightness(settings.echoHell / 100); } catch {}
+    if (!on) { qZu(); esZu(); return; }
+    // Die App selbst in den Geräte-Modus schalten (keine Android-Leisten, als Geräte-Besitzer gesperrt), auch ohne neues Einrichten
+    try { if (app(21) && !JarvisApp.geraet()) JarvisApp.setGeraet(true); } catch {}
+    try { if (app(20)) JarvisApp.setFullscreen(true); } catch {}
+    if (mikroAus()) setTimeout(() => { try { if (wake.on) wake.stop(); syncWakeUI(); } catch {} }, 1500);
+    hell(wert("echo_helligkeit", settings.echoHell || 80), false);
+    setTimeout(uebernehmen, 1500);
   }
-  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (K.on && ev.type === "announce" && ev.data && ev.data.text && !dnd()) { K.meld = true; tick(); } }; }
+  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev);
+      if (K.on && ev.type === "announce" && ev.data && ev.data.text && !dnd()) { K.meld = true; tick(); }
+      if (K.on && ev.type === "spot-ansicht") setTimeout(uebernehmen, 50); }; }
   setInterval(tick, 200);
   addEventListener("resize", () => setTimeout(init, 80));
   setTimeout(init, 1200);
   window.jarvisVol = vol;
-  return { aktiv: () => K.on, dnd, mikroAus, setMikro, setDnd, q, vol, geraetApp };
+  return { aktiv: () => K.on, dnd, mikroAus, setMikro, setDnd, q, es, vol, pv, geraetApp };
 })();
 /* ================= Visi: Jarvis als Gesicht statt Kreis (Sven 19.12.) =================
    Figur aus github.com/joshkim456/visi (MIT), fest eingebaut: /assets/visi/visi.js (Bau: extras/visi/bauen.sh).
@@ -25008,18 +25187,49 @@ try { renderSheet(); } catch {}
   /* ================= Echo-Modus (Modul ECHO): Jarvis wie Alexa auf dem Echo, ohne Android ================= */
   #echo-ov { position: fixed; inset: 0; z-index: 9800; pointer-events: none; }
   #echo-ov[hidden] { display: none; }
-  #echo-ov .er { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .35s; }
-  #echo-ov .er circle { fill: none; stroke-width: 9; vector-effect: non-scaling-stroke; }
-  #echo-ov.hoert .er, #echo-ov.denkt .er, #echo-ov.spricht .er, #echo-ov.mikro .er, #echo-ov.meldung .er, #echo-ov.vol .er { opacity: 1; }
-  #echo-ov .er .a { stroke: #22d3ee; filter: drop-shadow(0 0 8px #22d3ee); }
-  #echo-ov.hoert .er .a { stroke: #7df9ff; animation: echo-puls 1.2s ease-in-out infinite; }
-  #echo-ov.denkt .er .a { stroke-dasharray: 40 22; animation: echo-dreh 1.1s linear infinite; transform-origin: 50% 50%; }
-  #echo-ov.spricht .er .a { animation: echo-puls .55s ease-in-out infinite; }
-  #echo-ov.mikro .er .a { stroke: #ff3b3b; filter: drop-shadow(0 0 10px #ff3b3b); animation: none; stroke-dasharray: none; }
-  #echo-ov.meldung:not(.hoert):not(.denkt):not(.spricht) .er .a { stroke: #ffc531; filter: drop-shadow(0 0 10px #ffc531); animation: echo-puls 2s ease-in-out infinite; }
-  #echo-ov .er .v { stroke: #fff; opacity: 0; transition: stroke-dashoffset .2s, opacity .2s; transform: rotate(90deg); transform-origin: 50% 50%; }
-  #echo-ov.vol .er .v { opacity: .95; }
-  #echo-ov.vol .er .a { opacity: .25; animation: none; }
+  /* Lichtring im Jarvis-Stil: Hauptring + Segment-Ring (HUD-Striche) + feiner Innenring. Farben, Breite, Helligkeit, Tempo, Stil und
+     Ruhe-Verhalten kommen aus der Ansicht (Fenster Echo Spot am PC → Lichtring), live ohne Update. */
+  :is(#echo-ov, .echo-pv) { --r-hoert: #7df9ff; --r-denkt: #22d3ee; --r-spricht: #22d3ee; --r-mikro: #ff3b3b; --r-meld: #ffc531; --r-ruhe: #22d3ee; --r-vol: #ffffff;
+    --r-b: 9; --r-op: 1; --r-t: 1; --r-c: var(--r-ruhe); --r-ruhe-op: 0; }
+  :is(#echo-ov, .echo-pv) .er { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .35s; }
+  :is(#echo-ov, .echo-pv) .er > * { fill: none; stroke-width: var(--r-b); vector-effect: non-scaling-stroke; transform-origin: 50% 50%; }
+  :is(#echo-ov, .echo-pv).hoert .er, :is(#echo-ov, .echo-pv).denkt .er, :is(#echo-ov, .echo-pv).spricht .er, :is(#echo-ov, .echo-pv).mikro .er, :is(#echo-ov, .echo-pv).meldung .er, :is(#echo-ov, .echo-pv).vol .er { opacity: var(--r-op); }
+  :is(#echo-ov, .echo-pv).ruhe .er { opacity: calc(var(--r-op) * var(--r-ruhe-op)); }
+  :is(#echo-ov, .echo-pv).hoert { --r-c: var(--r-hoert); } :is(#echo-ov, .echo-pv).denkt { --r-c: var(--r-denkt); } :is(#echo-ov, .echo-pv).spricht { --r-c: var(--r-spricht); }
+  :is(#echo-ov, .echo-pv).mikro { --r-c: var(--r-mikro); } :is(#echo-ov, .echo-pv).meldung:not(.hoert):not(.denkt):not(.spricht) { --r-c: var(--r-meld); }
+  :is(#echo-ov, .echo-pv) .er .a { stroke: var(--r-c); filter: drop-shadow(0 0 8px var(--r-c)); }
+  :is(#echo-ov, .echo-pv) .er .s { stroke: var(--r-c); opacity: .55; stroke-width: calc(var(--r-b) * .55); stroke-dasharray: 1.2 2.2; }
+  :is(#echo-ov, .echo-pv) .er .i { stroke: var(--r-c); opacity: .35; stroke-width: 1.5; }
+  :is(#echo-ov, .echo-pv).kein-glanz .er > * { filter: none !important; }
+  /* Stil jarvis: Segmente drehen gegenläufig, Hauptring atmet */
+  :is(#echo-ov, .echo-pv).st-jarvis.hoert .er .a { animation: echo-puls calc(1.2s / var(--r-t)) ease-in-out infinite; }
+  :is(#echo-ov, .echo-pv).st-jarvis.hoert .er .s, :is(#echo-ov, .echo-pv).st-jarvis.spricht .er .s { animation: var(--r-dreh, echo-dreh) calc(6s / var(--r-t)) linear infinite; }
+  :is(#echo-ov, .echo-pv).st-jarvis.denkt .er .a { stroke-dasharray: 40 22; animation: var(--r-dreh, echo-dreh) calc(1.1s / var(--r-t)) linear infinite; }
+  :is(#echo-ov, .echo-pv).st-jarvis.denkt .er .s { animation: var(--r-dreh, echo-dreh) calc(2.2s / var(--r-t)) linear infinite reverse; opacity: .8; }
+  :is(#echo-ov, .echo-pv).st-jarvis.spricht .er .a { animation: echo-puls calc(.55s / var(--r-t)) ease-in-out infinite; }
+  :is(#echo-ov, .echo-pv).st-jarvis.ruhe .er .s { animation: var(--r-dreh, echo-dreh) calc(30s / var(--r-t)) linear infinite; }
+  /* Stil alexa: ein glatter Ring, nur Puls/Lauflicht */
+  :is(#echo-ov, .echo-pv).st-alexa .er .s, :is(#echo-ov, .echo-pv).st-alexa .er .i { display: none; }
+  :is(#echo-ov, .echo-pv).st-alexa.hoert .er .a, :is(#echo-ov, .echo-pv).st-alexa.spricht .er .a { animation: echo-puls calc(.9s / var(--r-t)) ease-in-out infinite; }
+  :is(#echo-ov, .echo-pv).st-alexa.denkt .er .a { stroke-dasharray: 30 70; animation: var(--r-dreh, echo-dreh) calc(1.3s / var(--r-t)) linear infinite; }
+  /* Stil segmente: nur HUD-Striche */
+  :is(#echo-ov, .echo-pv).st-segmente .er .a { opacity: .15; } :is(#echo-ov, .echo-pv).st-segmente .er .s { opacity: 1; stroke-width: var(--r-b); stroke-dasharray: 3 1.6; }
+  :is(#echo-ov, .echo-pv).st-segmente:not(.ruhe):not(.vol):not(.mikro) .er .s { animation: var(--r-dreh, echo-dreh) calc(3s / var(--r-t)) linear infinite; }
+  /* Stil welle: Hauptring wandert als Welle */
+  :is(#echo-ov, .echo-pv).st-welle .er .s { display: none; }
+  :is(#echo-ov, .echo-pv).st-welle:not(.ruhe):not(.mikro):not(.vol) .er .a { stroke-dasharray: 18 7; animation: var(--r-dreh, echo-dreh) calc(2.4s / var(--r-t)) linear infinite, echo-puls calc(1.2s / var(--r-t)) ease-in-out infinite; }
+  /* Stil punkte: Lichtpunkte */
+  :is(#echo-ov, .echo-pv).st-punkte .er .a { stroke-dasharray: .1 4.5; stroke-linecap: round; stroke-width: calc(var(--r-b) * 1.6); }
+  :is(#echo-ov, .echo-pv).st-punkte .er .s { display: none; }
+  :is(#echo-ov, .echo-pv).st-punkte:not(.ruhe):not(.mikro):not(.vol) .er .a { animation: var(--r-dreh, echo-dreh) calc(4s / var(--r-t)) linear infinite; }
+  :is(#echo-ov, .echo-pv).mikro .er .a { animation: none !important; stroke-dasharray: none; }
+  :is(#echo-ov, .echo-pv).meldung:not(.hoert):not(.denkt):not(.spricht) .er .a { animation: echo-puls calc(2s / var(--r-t)) ease-in-out infinite; }
+  :is(#echo-ov, .echo-pv).kein-anim .er > * { animation: none !important; }
+  :is(#echo-ov, .echo-pv) .er .v { stroke: var(--r-vol); opacity: 0; transition: stroke-dashoffset .2s, opacity .2s; transform: rotate(90deg); transform-origin: 50% 50%; }
+  :is(#echo-ov, .echo-pv).vol .er .v { opacity: .95; }
+  :is(#echo-ov, .echo-pv).vol .er .a, :is(#echo-ov, .echo-pv).vol .er .s { opacity: .25; animation: none; }
+  /* R1 (eckig): Segmente drehen nicht (ein gedrehtes Rechteck ragt aus dem Bild), sie pulsieren */
+  body.r1face :is(#echo-ov, .echo-pv) { --r-dreh: echo-puls; }
   @keyframes echo-puls { 50% { opacity: .45; } }
   @keyframes echo-dreh { to { transform: rotate(360deg); } }
   #echo-ov .ei { position: absolute; top: 5vmin; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center;
@@ -25058,6 +25268,64 @@ try { renderSheet(); } catch {}
   body.rund .dlg, body.rund .drawer { width: 74vmin !important; max-width: 74vmin !important; max-height: 74vmin !important; left: 50% !important; top: 50% !important;
     right: auto !important; bottom: auto !important; transform: translate(-50%, -50%) !important; height: auto !important; border-radius: 22px !important; }
   body.rund .dlg-body { padding: 4px 10px 12px; }
+  /* ================= Echo-Modus: keine PC-/Handy-Bedienteile, jedes Fenster passt in den Kreis =================
+     Sven 19.12.: Fenster (Einstellungen, „Was ist neu“, untere Leiste) waren am Spot abgeschnitten und nicht bedienbar.
+     Am Echo bedient man über das Schnellmenü (von oben wischen) und die Sprache, Fenster sitzen mittig im Innenquadrat des Kreises. */
+  /* Jedes Fenster füllt den ganzen Kreis; der Inhalt bleibt im Innenquadrat (Rand 14,6 %), Liste mittig, große Bedienelemente. */
+  body.echo { --eq-w: 100vmin; --eq-h: 100vmin; --ein: 14.6vmin; --erad: 50%; }
+  /* Rabbit R1: hochkant und eckig. Fenster füllen den Bildschirm mit kleinem Rand */
+  body.echo.r1face { --eq-w: 100vw; --eq-h: 100vh; --ein: 4vmin; --erad: 14px; }
+  body.echo #m-nav, body.echo header, body.echo .qc, body.echo #qc-core, body.echo #sw-tray, body.echo .chl-open-btn, body.echo #opt-chlog-auto,
+  body.echo .edit-banner, body.echo .qc-float, body.echo #m-back, body.echo .sw-snap, body.echo .sw-dockmenu, body.echo .sw-rz, body.echo .sw [data-sw="dock"],
+  body.echo .sw [data-sw="wall"], body.echo .sw [data-sw="max"], body.echo .sw [data-sw="clear"], body.echo .sw-op, body.echo .chl-pill { display: none !important; }
+  /* stärker als die Handy-Seitenansicht (.pg), die Fenster sonst über den ganzen Bildschirm mit Leiste unten legt */
+  html body.echo:not(.solo):not(.x-kein) :is(.dlg, .lab, .ds, .doc-dlg, .att-sheet, .up-box, .apps-pop, .hub-pop, .wl-pop, .jsel, .sw, .pg:not(.in-sw)),
+  html body.echo.drawer-open:not(.solo):not(.x-kein) .drawer.drawer {
+    position: fixed !important; left: 50% !important; top: 50% !important; right: auto !important; bottom: auto !important; transform: translate(-50%, -50%) !important;
+    width: var(--eq-w) !important; max-width: 100vw !important; min-width: 0 !important; height: var(--eq-h) !important; max-height: 100vh !important; min-height: 0 !important;
+    border-radius: var(--erad) !important; border: 0 !important; overflow: hidden !important; padding: var(--ein) calc(var(--ein) - 2vmin) !important;
+    display: flex !important; flex-direction: column !important; background: radial-gradient(circle, rgba(10, 26, 42, .99) 60%, rgba(3, 8, 15, .99)) !important;
+    font-size: 4.4vmin !important; z-index: 9700 !important; }
+  html body.echo:not(.solo):not(.x-kein) :is(.dlg, .lab, .ds, .doc-dlg, .att-sheet, .up-box, .apps-pop, .hub-pop, .wl-pop, .jsel, .sw, .pg:not(.in-sw))[hidden] { display: none !important; }
+  html body.echo:not(.solo):not(.x-kein):not(.lab-open) .lab.lab.lab { display: none !important; }
+  html body.echo:not(.solo):not(.x-kein):not(.ds-open) .ds.ds.ds { display: none !important; }
+  body.rund:not(.drawer-open) .drawer, html body.echo:not(.solo):not(.x-kein):not(.drawer-open) .drawer.drawer.drawer { display: none !important; }
+  body.echo .drawer-body, body.echo .dlg-body, body.echo .sw-body, body.echo .lab-body { flex: 1 1 auto; min-height: 0 !important; min-width: 0 !important; overflow-y: auto !important; overflow-x: hidden !important;
+    overscroll-behavior: contain; padding: 1vmin 1vmin 8vmin !important; }
+  body.echo .drawer-head, body.echo .dlg-head, body.echo .sw-head { flex: 0 0 auto; justify-content: center; text-align: center; gap: 3vmin; padding: 0 0 2vmin !important;
+    background: none !important; border: 0 !important; }
+  body.echo .drawer-head h2, body.echo .dlg-head h2, body.echo .dlg-head h3, body.echo .sw-head .sw-t { font-size: 5vmin !important; }
+  body.echo .drawer-head .icon-btn, body.echo .dlg-head .icon-btn, body.echo .sw-head button { min-width: 11vmin; min-height: 11vmin; border-radius: 50%; }
+  body.echo .drawer button, body.echo .dlg button, body.echo .sw button, body.echo .drawer select, body.echo .dlg select, body.echo .drawer input:not([type=checkbox]):not([type=range]),
+  body.echo .dlg input:not([type=checkbox]):not([type=range]) { min-height: 10vmin; font-size: 4.2vmin !important; }
+  body.echo .drawer .row, body.echo .dlg .row, body.echo .wn-row { flex-wrap: wrap; gap: 2vmin; padding: 2.4vmin 0; text-align: left; }
+  body.echo .drawer .switch, body.echo .dlg .switch { transform: scale(1.35); margin: 0 2vmin; }
+  body.echo .set-tools { flex: 0 0 auto; padding: 0 0 1vmin !important; }
+  body.echo .set-tools .seg, body.echo .set-tabs { flex-wrap: wrap; }
+  body.echo .jd-bg { padding: 0; } body.echo .jd { width: var(--eq-w) !important; height: var(--eq-h); border-radius: var(--erad); padding: calc(var(--ein) + 4vmin) calc(var(--ein) + 2vmin); display: flex; flex-direction: column;
+    justify-content: center; text-align: center; font-size: 4.6vmin; overflow: hidden; }
+  body.echo .jd button { min-height: 11vmin; font-size: 4.4vmin; }
+  /* Echo-Einstellungen wie bei Alexa: eine runde Liste in der Mitte, große Zeilen */
+  #echo-s { position: fixed; inset: 0; z-index: 9840; display: none; align-items: center; justify-content: center; background: #02060c; }
+  #echo-s.on { display: flex; }
+  #echo-s .es-k { width: 100vmin; height: 100vmin; border-radius: 50%; overflow: hidden; display: flex; flex-direction: column; padding: 13vmin 15vmin 0;
+    max-width: 100vw; max-height: 100vh;
+    background: radial-gradient(circle, rgba(10, 26, 42, 1) 60%, rgba(3, 8, 15, 1)); }
+  #echo-s .es-kopf { display: flex; align-items: center; justify-content: center; gap: 3vmin; padding-bottom: 2vmin; }
+  #echo-s .es-kopf b { font: 700 5.4vmin "Rajdhani", sans-serif; color: #e6fdff; }
+  #echo-s .es-kopf button { width: 10vmin; height: 10vmin; border-radius: 50%; border: 1px solid rgba(34, 211, 238, .4); background: rgba(34, 211, 238, .1); color: #e6fdff; font-size: 5vmin; }
+  #echo-s .es-l { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 1vmin 0 24vmin; scrollbar-width: none; }
+  #echo-s .es-l::-webkit-scrollbar { display: none; }
+  #echo-s .es-z { display: flex; align-items: center; gap: 3vmin; width: 100%; min-height: 13vmin; padding: 2vmin 4vmin; margin: 0 0 2vmin; border-radius: 6.5vmin;
+    border: 1px solid rgba(34, 211, 238, .25); background: rgba(34, 211, 238, .07); color: #e6fdff; font: 600 4.8vmin "Rajdhani", sans-serif; text-align: left; }
+  #echo-s .es-z span { flex: 1; min-width: 0; } #echo-s .es-z small { display: block; color: #8fb3c4; font-size: 3.4vmin; font-weight: 500; }
+  #echo-s .es-z i { font-style: normal; color: #7df9ff; font-size: 4vmin; white-space: nowrap; }
+  #echo-s .es-z.an i { color: #22d3ee; } #echo-s .es-z.rot.an { border-color: #ff5b5b; } #echo-s .es-z.rot.an i { color: #ff8a8a; }
+  #echo-s .es-z input[type=range] { width: 100%; accent-color: #22d3ee; height: 7vmin; }
+  body.r1face #echo-s .es-k { width: 100vw; height: 100vh; border-radius: 0; padding: 4vmin 5vmin 0; }
+  body.r1face #echo-s .es-z { min-height: 15vmin; border-radius: 3vmin; }
+  body.r1face #echo-q { width: 100vw; height: auto; min-height: 70vh; border-radius: 0 0 16px 16px; padding: 6vmin 5vmin; }
+  #echo-s .es-g { margin: 3vmin 0 1.5vmin; text-align: center; font: 600 3.2vmin "Rajdhani", sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #5f8ea3; }
   /* ================= Echo Spot: Fenster-Reiter, Vorschau, Zifferblatt ================= */
   #spot-dlg .spot-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
   #spot-dlg .spot-tabs .small-btn { white-space: nowrap; }
@@ -25066,6 +25334,10 @@ try { renderSheet(); } catch {}
   #spot-dlg .spot-prev-wrap { flex: 0 0 auto; margin: 0 auto; text-align: center; }
   #spot-dlg .spot-prev { width: 240px; height: 240px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 6px #111, 0 0 0 7px rgba(255,255,255,.15); position: relative; }
   #spot-dlg.geraet-r1 .spot-prev { width: 180px; height: 240px; border-radius: 14px; }
+  #spot-dlg .spot-prev-box { position: relative; display: inline-block; }
+  .echo-pv { position: absolute; inset: 0; pointer-events: none; border-radius: 50%; overflow: hidden; }
+  #spot-dlg.geraet-r1 .echo-pv { border-radius: 14px; }
+  .echo-pv .er { position: absolute; inset: 0; width: 100%; height: 100%; }
   #spot-dlg .spot-form { flex: 1 1 260px; min-width: 0; }
   #spot-dlg .spot-form .wn-row > span { white-space: nowrap; }
   #spot-dlg .spot-form select, #spot-dlg .spot-form input[type=text] { flex: 1 1 160px; min-width: 0; }

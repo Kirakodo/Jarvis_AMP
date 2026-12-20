@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Jarvis-Gerät (Echo Spot, R1): Geräte-Besitzer, damit Jarvis das Gerät auf sich sperren kann (kein Android sichtbar) -->
+<device-admin>
+    <uses-policies />
+</device-admin>
