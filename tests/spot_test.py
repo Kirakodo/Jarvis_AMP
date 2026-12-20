@@ -692,6 +692,12 @@ check("setApplicationHidden(ad, SYSUI, weg)" in _bes and "leistenPflegen(a, dpm,
       and 'k === "leisten"' not in html and "setAndroidLeisten" not in _main_java and '"android_leisten"' in _main_java
       and "--ez android_leisten true" in hud_src, "App blendet Android-Oberfläche als Besitzer selbst aus, kein Schalter am Gerät, zurück nur vom PC")
 check('lv === "warn" ? "warn"' in html, "Meldungen nach Server-Stufe gefärbt (\"ist aktuell\" nicht rot)")
+# Sven (20.12.): „Der Echo ist ziemlich langsam“ – Sparmodus: keine Leucht-Filter auf drehenden SVGs, Ringe im Ruhezustand still,
+# keine Bild-Schleifen ohne Arbeit, Fenster-Beobachter nicht bei reinem Text, Echo-Zeile nur bei Änderung
+check("body.echo:not(.echo-schoen) .core svg { filter: none; }" in html and "animation-play-state: paused !important" in html
+      and 'z("schoen", "Effekte (langsamer)"' in html and 'r === "ruhe" && document.body.classList.contains("echo")' in html
+      and 'if (r === "aus") setTimeout(() => requestAnimationFrame(loop), 250)' in html and "if (!an && !pv) { CLOCK.last = now; setTimeout" in html
+      and html.count("l.every(nurText)") == 2 and "if (K.eiZ !== z)" in html and "if (spar && !coreState)" in html, "Echo-Sparmodus (flüssiger, Effekte abschaltbar)")
 check(".core-wrap .core.core { position: fixed !important; left: 50% !important; top: 50% !important;" in html, "Jarvis-Kreis genau mittig im runden Bildschirm")
 check("window.jarvisKeyCode" in html and "jarvisKeyCode(" in (ROOT / "android/app/src/main/java/de/devsven/jarvis/MainActivity.java").read_text(encoding="utf-8"),
       "unbekannte Spot-Taste = Mute, Code wird gemerkt")
