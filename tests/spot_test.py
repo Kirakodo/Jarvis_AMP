@@ -207,9 +207,14 @@ if cmd == "twrp":
     put(mode="twrp"); print("✓ TWRP reached"); sys.exit(0)
 if cmd == "backup":
     d = Path(a[1]); d.mkdir(parents=True, exist_ok=True)
-    for p in ("boot", "system", "lk", "tee1", "preloader"):
-        (d / (p + ".img.gz")).write_bytes(p.encode() * 100)
-        print(f"[{['boot','system','lk','tee1','preloader'].index(p) + 1}/5] read {p}"); sys.stdout.flush()
+    for i, p in enumerate(("boot", "system", "lk", "tee1", "preloader")):
+        # wie firebreak 1.12: „[ 2/5] record system   ~3s“, danach dieselbe Zeile mit ✅ und „total“
+        lang = p == "system"
+        print(f"[{i + 1}/5] record {p:<12} ~{3 if lang else 1}s"); sys.stdout.flush()
+        with open(d / (p + ".img.gz"), "wb") as f:
+            for _k in range(12 if lang else 1):
+                f.write(p.encode() * 100000); f.flush(); time.sleep(0.25 if lang else 0)
+        print(f"[{i + 1}/5] record {p:<12} ~{3 if lang else 1}s ✅  3s  4s total"); sys.stdout.flush()
     put(backup=str(d)); sys.exit(0)
 if cmd == "restore":
     put(mode="fireos", restored=a[1], installed=False); print("✓ restored"); sys.exit(0)
@@ -751,6 +756,23 @@ check('el.setAttribute("inputmode", "none")' in html and "FLAG_ALT_FOCUSABLE_IM"
       and "com.android.inputmethod.latin" in h.ECHO_SCHLANK_WEG, "Echo/R1: nie eine Android-Tastatur (HUD, App, Tastatur-App aus)")
 check("const ECHO_KEIN_CHAT" in html and 'html body.echo [data-panel="chat"]' in html and 'attributeFilter: ["class"]' in html
       and h.SPOT_AKTIONEN["chat"] == "Jarvis zeigen (Uhr aus)", "Echo/R1: kein Chat (Ansicht schließt sich sofort, Bereich ausgeblendet)")
+# Sven (20.12.): Sicherung „[16/17] record userdata ~365s“ zeigte minutenlang nichts. Laufender Teil jetzt live (Sekunden, %, MB, Rest).
+_tj = {"prozent": 0, "hinweis": "", "abbrechen": False, "abbrechbar": True, "log": ""}
+_tdir = tmp / "teil-test"
+_tt = threading.Thread(target=lambda: h._spot_fb_lauf(_tj, lambda *a_: None, ["backup", str(_tdir)], ["--force"], 50, 70, 60, "Sicherung"), daemon=True)
+_tt.start()
+_seen = []
+for _i in range(60):
+    time.sleep(0.2)
+    if _tj.get("teil"):
+        _seen.append(dict(_tj["teil"]))
+    if not _tt.is_alive():
+        break
+_tt.join(10)
+_sys = [t for t in _seen if t["name"] == "system"]
+check(_sys and _sys[-1]["mb"] > 0 and _sys[-1]["sek"] >= 1 and _sys[-1]["schaetz"] == 3 and _sys[-1]["n"] == 2 and _sys[-1]["von"] == 5
+      and 50 < _tj["prozent"] <= 70 and _tj.get("teil") is None, f"Sicherung: laufender Teil live (Sekunden, MB, Teil 2/5) ({_sys[-1:] if _sys else _seen[-2:]}, {_tj['prozent']} %)")
+check("function teilZeile(t)" in html and "Läuft noch: " in html and "j.teil ? teilZeile(j.teil)" in html, "Fenster zeigt den laufenden Teil mit Balken und Restzeit")
 check(h._hud_shared_clean({"stille": 99})["stille"] == 30 and h._hud_shared_clean({"stille": 0})["stille"] == 0, "Stille-Zeit für alle Geräte gespeichert (0–30 s)")
 check(".core-wrap .core.core { position: fixed !important; left: 50% !important; top: 50% !important;" in html, "Jarvis-Kreis genau mittig im runden Bildschirm")
 check("window.jarvisKeyCode" in html and "jarvisKeyCode(" in (ROOT / "android/app/src/main/java/de/devsven/jarvis/MainActivity.java").read_text(encoding="utf-8"),

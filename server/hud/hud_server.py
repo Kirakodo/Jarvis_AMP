@@ -68775,6 +68775,28 @@ def _spot_fb_klartext(tail: list[str], code: int) -> str:
     return tail[-1][:240] if tail else f"Code {code}"
 
 
+def _spot_dir_bytes(d: Path | None) -> int:
+    if not d or not d.is_dir():
+        return 0
+    try:
+        return sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+    except OSError:
+        return 0
+
+
+def _spot_teil_tick(job: dict, teil: dict, ziel_dir: Path | None) -> float:
+    """Live-Stand des laufenden Teils (job["teil"] fürs Fenster): Sekunden, geschätzte Dauer, %, MB geschrieben, Restzeit.
+    Gibt den Gesamt-Anteil dieses firebreak-Laufs zurück (0…1)."""
+    sek = time.time() - teil["t0"]
+    sch = max(1, teil["schaetz"])
+    anteil = min(0.97, sek / sch) if sek < sch else min(0.99, 0.97 + (sek - sch) / (sch * 20))
+    mb = max(0, _spot_dir_bytes(ziel_dir) - teil["bytes0"]) / 1e6 if ziel_dir else 0
+    job["teil"] = {"name": teil["name"], "n": teil["n"], "von": teil["von"], "was": teil["was"], "sek": int(sek), "schaetz": sch,
+                   "prozent": int(anteil * 100), "rest": max(0, int(sch - sek)), "mb": round(mb), "laenger": sek > sch,
+                   "mbs": round(mb / sek, 1) if sek > 3 and mb else 0}
+    return (teil["n"] - 1 + anteil) / max(1, teil["von"])
+
+
 def _spot_fb_lauf(job: dict, log, args: list[str], opts: list[str], p0: float, p1: float, timeout: float,
                   fehler: str) -> tuple[int, list[str]]:
     cmd = [str(_spot_fb_py()), "-m", "firebreak", *args, *opts]
@@ -68796,6 +68818,9 @@ def _spot_fb_lauf(job: dict, log, args: list[str], opts: list[str], p0: float, p
         q.put(None)
     threading.Thread(target=pump, daemon=True).start()
     t0, tail, steps = time.time(), [], 0
+    ziel_dir = Path(args[1]) if args[0] == "backup" and len(args) > 1 else None
+    teil: dict = {}
+    job["teil"] = None
     while True:
         if job.get("abbrechen") and job.get("abbrechbar"):
             p.kill()
@@ -68806,6 +68831,9 @@ def _spot_fb_lauf(job: dict, log, args: list[str], opts: list[str], p0: float, p
         try:
             ln = q.get(timeout=1)
         except _queue.Empty:
+            if teil:
+                frac = _spot_teil_tick(job, teil, ziel_dir)
+                job["prozent"] = max(job["prozent"], min(100, int(p0 + (p1 - p0) * frac)))
             continue
         if ln is None:
             break
@@ -68813,6 +68841,14 @@ def _spot_fb_lauf(job: dict, log, args: list[str], opts: list[str], p0: float, p
         if not s:
             continue
         tail = (tail + [s])[-30:]
+        # Sven (20.12.): „[16/17] record userdata ~365s“ stand minutenlang still („hängt?“). Lange Teile live zeigen.
+        mt = _re.search(r"\[\s*(\d+)/(\d+)\]\s+(record|flash|write|read|backup|restore)\s+(\S+)\s+~(\d+)s\s*$", s, _re.I)
+        if mt:
+            teil = {"n": int(mt.group(1)), "von": int(mt.group(2)), "was": mt.group(3).lower(), "name": mt.group(4),
+                    "schaetz": int(mt.group(5)), "t0": time.time(), "bytes0": _spot_dir_bytes(ziel_dir)}
+            _spot_teil_tick(job, teil, ziel_dir)
+        elif teil and _re.search(r"\[\s*%d/%d\]" % (teil["n"], teil["von"]), s) and _re.search(r"total|✅|✔|done|ok\b", s, _re.I):
+            teil, job["teil"] = {}, None
         for pat, hint in _SPOT_ASK:
             if _re.search(pat, s):
                 job["hinweis"] = (job.get("geste") or hint) if hint is SPOT_GESTE else hint
@@ -68828,6 +68864,7 @@ def _spot_fb_lauf(job: dict, log, args: list[str], opts: list[str], p0: float, p
         log(s[:300], p0 + (p1 - p0) * frac if 0 <= frac <= 1 else None)
     code = p.wait(timeout=30)
     job["hinweis"] = ""
+    job["teil"] = None
     return code, tail
 
 
