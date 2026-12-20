@@ -913,7 +913,7 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 22; }
+        @JavascriptInterface public int api() { return 23; }
         /** api 20: läuft die App als Jarvis-Gerät (Spot/R1)? Dann kein „Was ist neu“, eigene Lautstärke-Anzeige. */
         @JavascriptInterface public boolean geraet() { return MainActivity.this.geraet(); }
         /** api 21: Das HUD erkennt den runden Echo-Bildschirm selbst und schaltet den Geräte-Modus ein (ohne neues Einrichten):
@@ -1007,6 +1007,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void openNotifySettings() { ui.post(MainActivity.this::openNotifySettings); }
         @JavascriptInterface public String version() { return BuildConfigLite.version(MainActivity.this); }
         /** Welche App-Variante: handy, spot oder r1 (für das passende Update). Eigener Name: geraet() (boolean) gibt es schon. */
+        /** api 23: Android-Leisten (System-Oberfläche) am Echo/R1: Stand und an/aus. Standard aus (ganz weg). */
+        @JavascriptInterface public String androidLeisten() { return Besitzer.leistenStand(MainActivity.this); }
+        @JavascriptInterface public void setAndroidLeisten(boolean an) {
+            getSharedPreferences("jarvis_geraet", MODE_PRIVATE).edit().putBoolean("leisten_an", an).apply();
+            ui.post(() -> { if (geraet()) Besitzer.sperren(MainActivity.this); });
+        }
         @JavascriptInterface public String geraetArt() { return Geraet.art(MainActivity.this); }
         /** api 9: App-Update direkt in der App laden und installieren (ohne Browser/Downloads). */
         @JavascriptInterface public void installUpdate(String url, String version) { Updater.start(MainActivity.this, url, version, false); }

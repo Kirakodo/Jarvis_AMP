@@ -24950,7 +24950,7 @@ const ECHO = (() => {
       const d = new Date(), b = (k, l, a, cls) => `<button data-eq="${a}" class="eq-b ${cls || ""}" aria-label="${l}"><span class="eq-i">${ic(k)}</span>${l}</button>`;
       x.innerHTML = `<div class="eq-zeit">${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}</div>
         <div class="eq-dat">${TAGE[d.getDay()]} ${d.getDate()}. ${MON[d.getMonth()]}</div>
-        <div class="eq-g">${b("mond", "Nicht stören", "dnd", dnd() ? "on" : "")}${b("mic", mikroAus() ? "Mikro aus" : "Mikrofon", "mic", "rot" + (mikroAus() ? " on" : ""))}${b("laut", settings.voice ? "Spricht" : "Stumm", "stumm", "rot" + (settings.voice ? "" : " on"))}
+        <div class="eq-g">${b("mond", "Nicht stören", "dnd", dnd() ? "on" : "")}${b("mic", mikroAus() ? "Hört nicht zu" : "Zuhören", "mic", "rot" + (mikroAus() ? " on" : ""))}${b("laut", settings.voice ? "Spricht" : "Stumm", "stumm", "rot" + (settings.voice ? "" : " on"))}
           ${b("heim", "Start", "heim")}${b("uhr", "Nachtuhr", "uhr")}${b("zahn", "Einstellungen", "einst")}</div>
         <div class="eq-ps">${app(20) ? pille("eq-hell", "id", "sonne", wert("echo_helligkeit", settings.echoHell || 80), 5, 100) : ""}
         ${app(19) ? pille("eq-vol", "id", "laut", audioMedien(), 0, 100) : ""}</div><div class="eq-zu"></div>`;
@@ -24971,6 +24971,7 @@ const ECHO = (() => {
         if (k === "zu") esZu();
         else if (k === "dnd") setDnd(!dnd());
         else if (k === "mic") setMikro(!mikroAus());
+        else if (k === "leisten") { let an = false; try { an = String(JarvisApp.androidLeisten()) === "an"; JarvisApp.setAndroidLeisten(!an); } catch {} toast(an ? "Android-Leisten sind weg" : "Android-Leisten sind wieder da"); setTimeout(() => es(true), 600); }
         else if (k === "ring") merk({ ring: a.ring === false });
         else if (k === "stil") merk({ ring_stil: nx(STILE, a.ring_stil || "jarvis") });
         else if (k === "ruhe") merk({ ring_ruhe: nx(RUHE, a.ring_ruhe || "aus") });
@@ -25007,10 +25008,12 @@ const ECHO = (() => {
     const html = `<div class="es-k"><button class="es-zu" data-es="zu" aria-label="Zurück">${ic("zurueck")}</button><div class="es-l">
       <h2 class="es-titel">Einstellungen</h2>
       ${z("dnd", "Nicht stören", "mond", "#a78bfa", sw(dnd()), "Keine Töne, Wecker klingeln")}
-      ${z("mic", "Mikrofon", "mic", "#ff7b7b", sw(!mikroAus()), mikroAus() ? "Aus: roter Ring" : "Jarvis hört zu")}
+      ${z("mic", "Zuhören (Mikrofon)", "mic", "#ff7b7b", sw(!mikroAus()), mikroAus() ? "Aus: Jarvis hört nicht zu, roter Ring" : "Jarvis hört auf „Jarvis“")}
       ${app(20) ? sl("hell", "Helligkeit", "sonne", "#fbbf24", wert("echo_helligkeit", settings.echoHell || 80), 5, 100) : ""}
       ${app(19) ? sl("vol", "Lautstärke", "laut", "#34d399", audioMedien(), 0, 100) : ""}
       ${z("stimme", "Jarvis spricht", "stimme", "#60a5fa", sw(!!settings.voice))}
+      ${app(23) ? (() => { let st = ""; try { st = String(JarvisApp.androidLeisten() || ""); } catch {} const an = st === "an";
+        return z("leisten", "Android-Leisten", "zahn", "#94a3b8", sw(an), an ? "sichtbar (zur Fehlersuche)" : st === "weg" ? "ganz weg" : st ? escapeHtml(st) : "weg, sobald Jarvis gesperrt ist"); })() : ""}
       <div class="es-g">Lichtring</div>
       ${z("ring", "Lichtring", "ring", "#22d3ee", sw(a.ring !== false))}
       ${z("stil", "Stil", "stil", "#22d3ee", wv(STIL_N[a.ring_stil || "jarvis"] || "Jarvis"), "Tippen = nächster")}

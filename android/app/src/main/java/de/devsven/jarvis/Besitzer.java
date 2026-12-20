@@ -52,6 +52,7 @@ public class Besitzer extends DeviceAdminReceiver {
             f.addCategory(Intent.CATEGORY_DEFAULT);
             dpm.addPersistentPreferredActivity(ad, f, new ComponentName(a, MainActivity.class));
         } catch (Exception ignored) { }
+        leistenPflegen(a, dpm, ad, frei);
         try {
             if (frei) { a.stopLockTask(); return false; }
             android.app.ActivityManager am = (android.app.ActivityManager) a.getSystemService(Context.ACTIVITY_SERVICE);
@@ -60,6 +61,34 @@ public class Besitzer extends DeviceAdminReceiver {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    static final String SYSUI = "com.android.systemui";
+
+    /** Sven will die Android-Leisten sehen (zur Fehlersuche)? Standard: nein. */
+    static boolean leistenAn(Context c) { return c.getSharedPreferences("jarvis_geraet", Context.MODE_PRIVATE).getBoolean("leisten_an", false); }
+
+    static String leistenStand(Context c) { return c.getSharedPreferences("jarvis_geraet", Context.MODE_PRIVATE).getString("leisten_stand", ""); }
+
+    /**
+     * Sven (20.12.): „Der Echo zeigt beim Wischen immer noch Android, schalte es endlich komplett ab.“ Immersiv ausgeblendete Leisten
+     * holt Android beim Wischen am Rand zurück, im Sperrmodus bleibt der Zurück-Pfeil. Ganz weg sind sie nur ohne System-Oberfläche.
+     * Als Geräte-Besitzer blendet die App sie selbst aus (setApplicationHidden), ganz ohne PC/USB. Nur auf Echo/R1, nie auf Handys.
+     * Klappt das auf einem Gerät nicht, macht es der PC per USB mit root (pm disable-user). Zurück: setLeisten(true) oder android_frei.
+     */
+    static void leistenPflegen(Context c, DevicePolicyManager dpm, ComponentName ad, boolean frei) {
+        String art = Geraet.art(c);
+        if (!"spot".equals(art) && !"r1".equals(art)) return;
+        boolean weg = !frei && !leistenAn(c);
+        String stand;
+        try {
+            boolean ist = dpm.isApplicationHidden(ad, SYSUI);
+            boolean ok = ist == weg || dpm.setApplicationHidden(ad, SYSUI, weg);
+            stand = ok ? (weg ? "weg" : "an") : (weg ? "ging nicht (Android erlaubt es nicht)" : "zurückholen ging nicht");
+        } catch (Exception e) {
+            stand = "Fehler: " + e.getClass().getSimpleName() + " " + e.getMessage();
+        }
+        c.getSharedPreferences("jarvis_geraet", Context.MODE_PRIVATE).edit().putString("leisten_stand", stand).apply();
     }
 
     /** Wischen an linkem/rechtem Rand gehört Jarvis (zurück-Wischen im HUD), nicht der Android-Geste. */
