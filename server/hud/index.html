@@ -24761,11 +24761,14 @@ const SPOTFACE = (() => {
     const k = F.keys[name] || (F.keys[name] = { c: 0 });
     // Sven (20.12.): „Die Echo-Tasten funktionieren nicht“. Lauter/Leiser warteten auf einen möglichen Doppeldruck, zweimal schnell
     // drücken wechselte zur Uhr bzw. las Termine vor statt lauter/leiser. Ist kurz = lauter/leiser, regelt jetzt jeder Druck sofort
-    // (wie Alexa), Halten regelt weiter, Doppel/Lang gelten dann für diese Taste nicht.
+    // (wie Alexa). Halten: eigene Lang-Belegung (z. B. „sprechen“), sonst regelt es weiter. Doppel gilt für diese Taste nicht.
     const kurz = cfgT[name + "_kurz"];
     if (LAUT[kurz]) {
-      if (down) { arm(); run(kurz); clearInterval(k.rep); clearTimeout(k.lt); k.lt = setTimeout(() => { k.rep = setInterval(() => run(kurz), 220); }, 500); }
-      else { clearTimeout(k.lt); clearInterval(k.rep); }
+      const lang = cfgT[name + "_lang"];
+      if (down) {
+        arm(); run(kurz); clearInterval(k.rep); clearTimeout(k.lt);
+        k.lt = setTimeout(() => { if (lang && lang !== "nichts" && !LAUT[lang]) fire(name + "_lang"); else k.rep = setInterval(() => run(kurz), 220); }, 600);
+      } else { clearTimeout(k.lt); clearInterval(k.rep); }
       return true;
     }
     if (!F.cfg) { if (down) { arm(); run(kurz || "nichts"); } return true; }
