@@ -87,7 +87,7 @@ if a[:1] == ["root"]:
         print("adbd cannot run as root in production builds"); sys.exit(1)
     put(root=True); print("restarting adbd as root"); sys.exit(0)
 if a[:1] == ["install"]:
-    print("Performing Streamed Install\\nSuccess"); sys.exit(0)
+    put(alte_app=False, installiert=a[-1]); print("Performing Streamed Install\\nSuccess"); sys.exit(0)
 if a[:1] == ["push"]:
     put(pushed=a[2], pushed_size=Path(a[1]).stat().st_size); print("1 file pushed. 12.3 MB/s"); sys.exit(0)
 if a[:1] == ["reboot"]:
@@ -115,8 +115,13 @@ if a[:1] == ["shell"]:
     elif c.strip() == "dumpsys device_policy":
         print("Device Owner: \\n  admin=ComponentInfo{com.kiosksatellite.app/.Admin}" if s.get("kiosk") and not s.get("owner_rm") else "No device owner")
     elif "device_owner_2.xml" in c: put(owner_rm=bool(s.get("root")))
+    elif c.startswith("pm path "): print("package:/data/app/de.devsven.jarvis/base.apk")
+    elif "dumpsys device_policy | grep" in c:
+        if s.get("jarvis_owner"): print("Device Owner: \\n  admin=ComponentInfo{" + s["jarvis_owner"] + "}")
+    elif c.startswith("am start"): put(gestartet=c)
     elif c.startswith("dpm set-device-owner"):  # wie Android: nur ohne anderen Besitzer
         if s.get("kiosk") and not s.get("owner_rm"): print("java.lang.IllegalStateException: Trying to set the device owner, but device owner is already set.")
+        elif s.get("alte_app"): print("java.lang.IllegalArgumentException: Unknown admin: ComponentInfo{" + c.split()[-1] + "}")
         else: put(jarvis_owner=c.split()[-1]); print("Success: Device owner set to package " + c.split()[-1])
     elif c.startswith("pm uninstall"):
         if s.get("owner_rm"): put(kiosk=False); print("Success")
@@ -516,7 +521,12 @@ check("const ECHO = (() => {" in html and "window.jarvisVol = vol" in html and "
 check('body.echo #m-nav' in html and 'body.rund:not(.drawer-open) .drawer' in html and 'html body.echo.drawer-open:not(.solo):not(.x-kein) .drawer.drawer' in html
       and '.pg:not(.in-sw))[hidden]' in html and 'document.body.classList.toggle("echo", on)' in html,
       "Echo: keine Handy-Leiste/Knöpfe, Einstellungen nur offen sichtbar und im Kreis")
-check('x.id = "echo-s"' in html and 'z("alle", "Alle Jarvis-Einstellungen"' in html and "#echo-s .es-z" in html, "Einstellungen am Gerät: runde Liste wie Alexa, führt zu allen Jarvis-Einstellungen")
+check('x.id = "echo-s"' in html and 'z("alle", "Alle Einstellungen"' in html and "#echo-s .es-z" in html, "Einstellungen am Gerät: runde Liste wie Alexa, führt zu allen Jarvis-Einstellungen")
+check("const WKURVE = (() => {" in html and "#wk-arc" in html and 'k === "ArrowDown"' in html and 'body.echo .drawer-body' in html,
+      "Galaxy-Watch-Listen: zum Rand kleiner, gebogene Bildlaufleiste, Drehrad/Pfeile blättern (alle Listen am Echo)")
+check('class="eq-b' in html and "function pille(" in html and ".eq-p::before" in html and "#echo-s .es-sw" in html,
+      "Schnellmenü mit runden Knöpfen, Regler als Pille, Schalter in der Liste")
+check("K.pend" in html and "K.esHtml === html" in html, "schnelles Tippen wird nicht von alter Server-Meldung zurückgedreht, Liste springt nicht")
 check(all(k in h.SPOT_SCHEMA for k in ("ring", "ring_stil", "ring_ruhe", "ring_breite", "ring_hell", "ring_tempo", "ring_farbe_hoert", "ring_farbe_mikro",
                                         "echo_dnd", "echo_mikro_aus", "echo_helligkeit", "echo_lautstaerke"))
       and '["Lichtring (Rand)"' in html and '["Gerät (wie Alexa)"' in html and "st-jarvis" in html and "--r-hoert" in html,
@@ -586,6 +596,25 @@ try:
     check(False, "bleibender Zertifikatsfehler meldet sich")
 except RuntimeError as e:
     check("Virenschutz" in str(e) and "api.github.com" in str(e), "bleibender Zertifikatsfehler: klare Meldung mit Hinweis")
+# Sven (20.12.): „nichts am Gerät machen“ – steckt der Spot am PC, sperrt Jarvis Android selbst (alte App -> neue App, dann Besitzer)
+state(mode="lineage", jarvis_owner="", alte_app=True, kiosk=False, gestartet="")
+_ap, _uo = h._adb_pc, h._urlopen_heil
+h._adb_pc = lambda: shutil.which("adb") or ""
+class _Apk:
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def read(self): return b"A" * 200_000
+h._urlopen_heil = lambda req, timeout=30, log=None: _Apk()
+r = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+sx = state()
+check(r["ok"] and sx.get("jarvis_owner") == "de.devsven.jarvis/.Besitzer" and "auto-jarvis-spot.apk" in sx.get("installiert", "")
+      and "--ez geraet true" in sx.get("gestartet", ""), f"Spot am PC: neue App + Sperre ohne Klick ({r})")
+r2 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(r2["ok"] and r2.get("meldung") == "schon gesperrt", "schon gesperrt: nichts doppelt")
+state(jarvis_owner="", kiosk=True, owner_rm=False, alte_app=False)
+r3 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(not r3["ok"] and "Nur Jarvis einrichten" in r3.get("meldung", ""), f"andere Besitzer-App: ehrlicher Hinweis ({r3.get('meldung')})")
+h._adb_pc, h._urlopen_heil = _ap, _uo
 h._urlreq.urlopen, h._ssl_heilen = _orig_open, _orig_heil
 srv.shutdown()
 shutil.rmtree(tmp, ignore_errors=True)

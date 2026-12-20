@@ -46460,6 +46460,63 @@ def _adb_fern_host(serial: str, info: dict, stop: threading.Event) -> None:
             stop.wait(10)
 
 
+def _echo_auto_log(name: str, text: str) -> None:
+    print(f"[echo] {name}: {text}", flush=True)
+    try:
+        event(f"{name}: {text}")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
+    """Sven (20.12.): „Ich will nichts am Gerät direkt machen müssen.“ Steckt ein Echo/R1 mit Jarvis per USB am PC, bringt Jarvis
+    ihn selbst auf Stand, ohne Klick: fehlt die Sperre (Geräte-Besitzer), erst die neueste App aufspielen (falls sie .Besitzer noch
+    nicht kennt), dann `dpm set-device-owner` und die App im Geräte-Modus starten. Einmal je Anstecken, still wenn alles passt."""
+    out: dict = {"ok": False, "schritte": []}
+    sch = out["schritte"]
+    sh = lambda c, t=30: _adb_pc_run(ser, "shell", c, timeout=t)[1].decode(errors="ignore")  # noqa: E731
+    try:
+        if "package:" not in sh(f"pm path {R1_PKG}", 20):
+            out["meldung"] = "Jarvis-App nicht drauf (erst umflashen)"
+            return out
+        if f"{R1_PKG}/" in sh("dumpsys device_policy | grep -i -A3 'Device Owner'", 20):
+            out.update(ok=True, meldung="schon gesperrt")
+            return out
+        r = sh(f"dpm set-device-owner {R1_PKG}/.Besitzer", 40)
+        sch.append("Besitzer: " + r.strip()[-160:])
+        if "Success" not in r and ("Unknown admin" in r or "not found" in r.lower() or "ComponentInfo" in r):
+            datei = APP_GERAETE.get(art, APP_GERAETE["handy"])[1]
+            ziel = _r1_dir() / f"auto-{datei}"
+            for url in (R1_APK.rsplit("/", 1)[0] + "/" + datei, R1_APK):
+                try:
+                    with _urlopen_heil(_urlreq.Request(url, headers={"User-Agent": "Jarvis"}), 120) as resp, open(ziel, "wb") as f:
+                        f.write(resp.read())
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    sch.append(f"Laden {url.rsplit('/', 1)[-1]}: {exc}")
+            if ziel.is_file() and ziel.stat().st_size > 100_000:
+                code, o = _adb_pc_run(ser, "install", "-r", "-g", str(ziel), timeout=300)
+                sch.append("App: " + o.decode(errors="ignore").strip()[-120:])
+                r = sh(f"dpm set-device-owner {R1_PKG}/.Besitzer", 40)
+                sch.append("Besitzer: " + r.strip()[-160:])
+        ok = "Success" in r or f"{R1_PKG}/" in sh("dumpsys device_policy | grep -i -A3 'Device Owner'", 20)
+        sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true", 20)
+        out["ok"] = ok
+        if ok:
+            out["meldung"] = "Android ist jetzt gesperrt, Jarvis ist das System."
+        elif "already" in r.lower() or "accounts" in r.lower():
+            out["meldung"] = ("Eine andere App (z. B. die Kiosk-App des Images) oder ein Konto blockiert die Sperre. "
+                              "Einmal „Nur Jarvis einrichten“ im Fenster Echo Spot entfernt sie.")
+        else:
+            out["meldung"] = "Sperre ging nicht: " + r.strip()[-160:]
+        _echo_auto_log(name, out["meldung"])
+    except Exception as exc:  # noqa: BLE001
+        out["meldung"] = f"Fehler: {exc}"
+        _echo_auto_log(name, out["meldung"])
+    _adb_pc_state.get(ser, {})["pflege"] = out
+    return out
+
+
 def _adb_hosts_loop() -> None:
     """Am PC: alle 10 s nachsehen, welche Android-Geräte per USB (adb) da sind, und je Gerät Diagnose + Fernsteuerung anbieten."""
     time.sleep(12)
@@ -46486,6 +46543,9 @@ def _adb_hosts_loop() -> None:
                 _adb_pc_state[ser] = {"stop": ev, **info}
                 threading.Thread(target=_adb_diag_host, args=(ser, info, ev), daemon=True, name=f"adb-diag-{ser}").start()
                 threading.Thread(target=_adb_fern_host, args=(ser, info, ev), daemon=True, name=f"adb-fern-{ser}").start()
+                if nice in ("Echo Spot", "Rabbit R1") and os.environ.get("JARVIS_ECHO_AUTO", "1") != "0":
+                    threading.Thread(target=_echo_auto_pflege, args=(ser, "r1" if nice == "Rabbit R1" else "spot", info["name"]),
+                                     daemon=True, name=f"echo-auto-{ser}").start()
                 print(f"[adb] {info['name']} per USB erkannt: Diagnose + Fernsteuerung bereit", flush=True)
             for ser in list(_adb_pc_state):
                 if ser not in da:

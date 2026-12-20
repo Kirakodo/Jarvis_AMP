@@ -24419,6 +24419,9 @@ const ECHO = (() => {
   const mikroAus = () => !!(K.on && wert("echo_mikro_aus", !!settings.echoMikroAus));
   /** Änderung am Gerät geht an den Server: dann zeigt das Fenster am PC denselben Stand (und umgekehrt). */
   async function merk(patch) {
+    // sofort am Gerät zeigen (nicht erst auf die Antwort des Servers warten), dann speichern
+    K.pend = Object.assign(K.pend || {}, patch); K.pendT = Date.now();
+    try { const c = SPOTFACE.cfg(); if (c) { Object.assign(c, patch); setTimeout(uebernehmen, 0); } } catch {}
     try { await fetch("/j/spot/ansicht", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ansicht: patch, geraet: r1() ? "r1" : "spot", leise: true }) }); } catch {}
   }
@@ -24472,7 +24475,7 @@ const ECHO = (() => {
     const tm = (typeof J !== "undefined" && J.items || []).filter(i => i.kind === "timer" && i.due * 1000 > now).sort((a, b) => a.due - b.due)[0];
     if (tm) t.push(`<b>⏱ ${fmtLeft(tm.due * 1000 - now)}</b>`);
     if (dnd()) t.push("☾");
-    if (mikroAus()) t.push('<span class="mic">🎙̸</span>');
+    if (mikroAus()) t.push('<span class="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2a3 3 0 013 3v6a3 3 0 01-6 0V5a3 3 0 013-3zM5 11a7 7 0 0014 0M12 18v4M3 3l18 18"/></svg></span>');
     if (typeof J !== "undefined" && J.ok === false) t.push("⚠ offline");
     return t.join(" ");
   }
@@ -24525,6 +24528,8 @@ const ECHO = (() => {
   function uebernehmen() {
     if (!K.on) return;
     const a = A();
+    // Eine ältere Server-Meldung darf eine gerade getippte Änderung nicht zurückdrehen (schnelles Tippen)
+    if (K.pend && Date.now() - K.pendT < 4000) Object.assign(a, K.pend); else K.pend = null;
     if (a.echo_helligkeit !== undefined && a.echo_helligkeit !== K.hell) { const erst = K.hell === null; K.hell = a.echo_helligkeit; if (!erst || app(20)) hell(a.echo_helligkeit, false); }
     if (a.echo_lautstaerke !== undefined && a.echo_lautstaerke !== K.vol) { const erst = K.vol === null; K.vol = a.echo_lautstaerke; if (!erst) laut(a.echo_lautstaerke, false); }
     if (a.echo_mikro_aus !== undefined && !!a.echo_mikro_aus !== !!settings.echoMikroAus) {
@@ -24537,7 +24542,10 @@ const ECHO = (() => {
   function heim() { qZu(); esZu(); try { window.jarvisBack && window.jarvisBack(); } catch {} try { SPOTFACE.show(true); } catch {} }
   const IC = { heim: "M3 11l9-8 9 8v10h-6v-6H9v6H3z", mond: "M20 15A8 8 0 019 4a8 8 0 1011 11z", mic: "M12 2a3 3 0 013 3v6a3 3 0 01-6 0V5a3 3 0 013-3zM5 11a7 7 0 0014 0M12 18v4",
     zahn: "M12 8a4 4 0 100 8 4 4 0 000-8zm8.5 4l2-1.5-2-3.5-2.4.8a7 7 0 00-1.6-.9L16 4h-4l-.5 2.9a7 7 0 00-1.6.9L7.5 7 5.5 10.5l2 1.5a7 7 0 000 1.9l-2 1.6 2 3.4 2.4-.8a7 7 0 001.6.9L12 22h4l.5-2.9a7 7 0 001.6-.9l2.4.8 2-3.4-2-1.6a7 7 0 000-1.9z",
-    uhr: "M12 2a10 10 0 100 20 10 10 0 000-20zm0 4v6l4 2", sprech: "M21 12a8 8 0 01-11.6 7.1L3 21l1.9-6.4A8 8 0 1121 12z" };
+    uhr: "M12 2a10 10 0 100 20 10 10 0 000-20zm0 4v6l4 2", sprech: "M21 12a8 8 0 01-11.6 7.1L3 21l1.9-6.4A8 8 0 1121 12z",
+    ring: "M12 3a9 9 0 100 18 9 9 0 000-18zm0 4a5 5 0 100 10 5 5 0 000-10z", sonne: "M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+    laut: "M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 010 7M19 5a10 10 0 010 14", stil: "M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z", zurueck: "M15 18l-6-6 6-6",
+    stimme: "M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2", mehr: "M5 12h.01M12 12h.01M19 12h.01" };
   const ic = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${IC[k]}"/></svg>`;
   function qEl() {
     let x = document.getElementById("echo-q");
@@ -24568,16 +24576,29 @@ const ECHO = (() => {
     return x;
   }
   function audioMedien() { try { const a = JSON.parse(JarvisApp.audioState()); const m = (a.streams || []).find(x => x.art === "medien"); return m ? +m.lautstaerke : 50; } catch { return 50; } }
+  const pillPct = r => Math.round((+r.value - +r.min) / ((+r.max - +r.min) || 1) * 100);
+  /** Regler als Pille (Galaxy Watch): Symbol links, Wert rechts, die Fläche füllt sich. */
+  function pille(id, attr, ico, v, min, max) {
+    const pct = Math.round((v - min) / ((max - min) || 1) * 100);
+    return `<span class="eq-p" style="--v:${pct}%">${ic(ico)}<b>${pct}%</b><input type="range" ${attr}="${id}" min="${min}" max="${max}" value="${v}" aria-label="${id}"></span>`;
+  }
+  addEventListener("input", e => {
+    const r = e.target, p = r && r.parentElement;
+    if (!p || !p.classList || !p.classList.contains("eq-p")) return;
+    const v = pillPct(r); p.style.setProperty("--v", v + "%"); const b = p.querySelector("b"); if (b) b.textContent = v + "%";
+  }, true);
+  const TAGE = ["So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."], MON = ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez."];
   function q(on) {
     if (on && wert("echo_schnellmenue", true) === false) on = false;
     K.q = !!on; const x = qEl();
     if (on) {
-      const d = new Date(), b = (k, l, a, cls) => `<button data-eq="${a}" class="${cls || ""}">${ic(k)}${l}</button>`;
+      const d = new Date(), b = (k, l, a, cls) => `<button data-eq="${a}" class="eq-b ${cls || ""}" aria-label="${l}"><span class="eq-i">${ic(k)}</span>${l}</button>`;
       x.innerHTML = `<div class="eq-zeit">${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}</div>
-        <div class="eq-g">${b("heim", "Startseite", "heim")}${b("mond", "Nicht stören", "dnd", dnd() ? "on" : "")}${b("mic", mikroAus() ? "Mikro aus" : "Mikrofon", "mic", "rot" + (mikroAus() ? " on" : ""))}
-          ${b("uhr", "Nachtuhr", "uhr")}${b("sprech", "Sprechen", "sprech")}${b("zahn", "Einstellungen", "einst")}</div>
-        ${app(20) ? `<label>☀<input type="range" id="eq-hell" min="5" max="100" value="${wert("echo_helligkeit", settings.echoHell || 80)}"></label>` : ""}
-        ${app(19) ? `<label>🔊<input type="range" id="eq-vol" min="0" max="100" value="${audioMedien()}"></label>` : ""}<div class="eq-zu"></div>`;
+        <div class="eq-dat">${TAGE[d.getDay()]} ${d.getDate()}. ${MON[d.getMonth()]}</div>
+        <div class="eq-g">${b("mond", "Nicht stören", "dnd", dnd() ? "on" : "")}${b("mic", mikroAus() ? "Mikro aus" : "Mikrofon", "mic", "rot" + (mikroAus() ? " on" : ""))}${b("sprech", "Sprechen", "sprech")}
+          ${b("heim", "Start", "heim")}${b("uhr", "Nachtuhr", "uhr")}${b("zahn", "Einstellungen", "einst")}</div>
+        <div class="eq-ps">${app(20) ? pille("eq-hell", "id", "sonne", wert("echo_helligkeit", settings.echoHell || 80), 5, 100) : ""}
+        ${app(19) ? pille("eq-vol", "id", "laut", audioMedien(), 0, 100) : ""}</div><div class="eq-zu"></div>`;
     }
     x.classList.toggle("on", K.q);
   }
@@ -24623,30 +24644,35 @@ const ECHO = (() => {
     x.classList.toggle("on", K.s);
     if (!on) return;
     const a = A(), ver = (typeof J !== "undefined" && (J.version || J.ver)) || "";
-    const z = (k, t, i, cls, sub) => `<button class="es-z ${cls || ""}" data-es="${k}"><span>${t}${sub ? `<small>${sub}</small>` : ""}</span><i>${i}</i></button>`;
-    const sl = (k, t, v, min, max) => `<label class="es-z" data-es="${k}l"><span>${t}<input type="range" data-es="${k}" min="${min}" max="${max}" value="${v}"></span></label>`;
+    // Zeile wie Galaxy Watch: rundes farbiges Symbol, Text (+ Unterzeile), rechts Schalter oder Wert
+    const z = (k, t, ico, col, rechts, sub) => `<button class="es-z" data-es="${k}"><span class="es-ic" style="--c:${col}">${ic(ico)}</span><span class="es-t">${t}${sub ? `<small>${sub}</small>` : ""}</span>${rechts}</button>`;
+    const sw = (an, rot) => `<i class="es-sw${an ? " an" : ""}${rot ? " rot" : ""}"></i>`, wv = v => `<i class="es-v">${v}</i>`;
+    const sl = (k, t, ico, col, v, min, max) => `<label class="es-z es-sl" data-es="${k}l"><span class="es-ic" style="--c:${col}">${ic(ico)}</span><span class="es-t">${t}${pille(k, "data-es", ico, v, min, max)}</span></label>`;
     const l = x.querySelector(".es-l"), top = l ? l.scrollTop : 0;
-    x.innerHTML = `<div class="es-k"><div class="es-kopf"><button data-es="zu" aria-label="Zurück">‹</button><b>Einstellungen</b></div><div class="es-l">
-      <div class="es-g">Gerät</div>
-      ${z("dnd", "Nicht stören", dnd() ? "An" : "Aus", dnd() ? "an" : "", "Keine Töne und Ansagen, Wecker klingeln")}
-      ${z("mic", "Mikrofon", mikroAus() ? "Aus" : "An", "rot" + (mikroAus() ? " an" : ""), "Aus = roter Ring, Jarvis hört nicht zu")}
-      ${app(20) ? sl("hell", "Helligkeit", wert("echo_helligkeit", settings.echoHell || 80), 5, 100) : ""}
-      ${app(19) ? sl("vol", "Lautstärke", audioMedien(), 0, 100) : ""}
-      ${z("stimme", "Jarvis spricht", settings.voice ? "An" : "Stumm", settings.voice ? "an" : "")}
+    const html = `<div class="es-k"><button class="es-zu" data-es="zu" aria-label="Zurück">${ic("zurueck")}</button><div class="es-l">
+      <h2 class="es-titel">Einstellungen</h2>
+      ${z("dnd", "Nicht stören", "mond", "#a78bfa", sw(dnd()), "Keine Töne, Wecker klingeln")}
+      ${z("mic", "Mikrofon", "mic", "#ff7b7b", sw(!mikroAus()), mikroAus() ? "Aus: roter Ring" : "Jarvis hört zu")}
+      ${app(20) ? sl("hell", "Helligkeit", "sonne", "#fbbf24", wert("echo_helligkeit", settings.echoHell || 80), 5, 100) : ""}
+      ${app(19) ? sl("vol", "Lautstärke", "laut", "#34d399", audioMedien(), 0, 100) : ""}
+      ${z("stimme", "Jarvis spricht", "stimme", "#60a5fa", sw(!!settings.voice))}
       <div class="es-g">Lichtring</div>
-      ${z("ring", "Lichtring", a.ring === false ? "Aus" : "An", a.ring === false ? "" : "an")}
-      ${z("stil", "Stil", STIL_N[a.ring_stil || "jarvis"] || "Jarvis", "", "Tippen = nächster Stil")}
-      ${z("ruhe", "Wenn Jarvis wartet", RUHE_N[a.ring_ruhe || "aus"] || "Aus", "", "Ring im Ruhezustand")}
-      ${sl("rhell", "Ring-Helligkeit", a.ring_hell ?? 100, 10, 100)}
+      ${z("ring", "Lichtring", "ring", "#22d3ee", sw(a.ring !== false))}
+      ${z("stil", "Stil", "stil", "#22d3ee", wv(STIL_N[a.ring_stil || "jarvis"] || "Jarvis"), "Tippen = nächster")}
+      ${z("ruhe", "Wenn Jarvis wartet", "ring", "#38bdf8", wv(RUHE_N[a.ring_ruhe || "aus"] || "Aus"))}
+      ${sl("rhell", "Ring-Helligkeit", "sonne", "#22d3ee", a.ring_hell ?? 100, 10, 100)}
       <div class="es-g">Anzeige</div>
-      ${z("start", "Startbild", (a.start || "zifferblatt") === "zifferblatt" ? "Uhr" : "Jarvis")}
-      ${z("nacht", "Nachtmodus", a.nacht === false ? "Aus" : `${a.nacht_von || "22:00"}–${a.nacht_bis || "07:00"}`, a.nacht === false ? "" : "an")}
-      ${z("uhr", "Nachtuhr jetzt", "›")}
+      ${z("start", "Startbild", "heim", "#f472b6", wv((a.start || "zifferblatt") === "zifferblatt" ? "Uhr" : "Jarvis"))}
+      ${z("nacht", "Nachtmodus", "mond", "#818cf8", sw(a.nacht !== false), a.nacht === false ? "" : `${a.nacht_von || "22:00"}–${a.nacht_bis || "07:00"}`)}
+      ${z("uhr", "Nachtuhr jetzt", "uhr", "#818cf8", wv("›"))}
       <div class="es-g">Mehr</div>
-      ${z("alle", "Alle Jarvis-Einstellungen", "›")}
-      <p class="es-g" style="text-transform:none;letter-spacing:0">Alles hier und viel mehr (Farben, Ring, Tasten) stellst du am PC ein: Fenster ${r1() ? "Rabbit R1" : "Echo Spot"}.${ver ? " Version " + escapeHtml(String(ver)) : ""}</p>
+      ${z("alle", "Alle Einstellungen", "zahn", "#94a3b8", wv("›"))}
+      <p class="es-fuss">Mehr (Farben, Ring, Tasten) am PC: Fenster ${r1() ? "Rabbit R1" : "Echo Spot"}.${ver ? "<br>Version " + escapeHtml(String(ver)) : ""}</p>
     </div></div>`;
+    if (l && K.esHtml === html) return;  // nichts geändert: nicht neu zeichnen (sonst springt laufendes Blättern zurück)
+    K.esHtml = html; x.innerHTML = html;
     const nl = x.querySelector(".es-l"); if (nl) nl.scrollTop = top;
+    try { WKURVE.jetzt(); } catch {}
   }
   function esZu() { es(false); }
   /* Wischgesten wie beim Echo: von oben = Schnellmenü, vom linken Rand = zurück */
@@ -24689,6 +24715,90 @@ const ECHO = (() => {
   setTimeout(init, 1200);
   window.jarvisVol = vol;
   return { aktiv: () => K.on, dnd, mikroAus, setMikro, setDnd, q, es, vol, pv, geraetApp };
+})();
+/* ================= WKURVE: Listen auf runden Bildschirmen wie bei der Galaxy Watch (Sven 20.12.) =================
+   Auf dem Echo Spot (rund) werden Zeilen zum oberen/unteren Rand kleiner und blasser, die Mitte ist groß. Am rechten Rand
+   zeigt eine gebogene Leiste beim Blättern, wo man ist. Drehrad/Pfeiltasten (Rabbit R1, Tastatur) blättern Zeile für Zeile
+   wie die Lünette der Uhr, Enter tippt die Zeile in der Mitte an. Gilt für alle Listen: Echo-Einstellungen, Einstellungen,
+   Fenster, Dialoge. Auf dem R1 (eckig) gibt es nur das Blättern mit dem Rad, keine Krümmung. */
+const WKURVE = (() => {
+  const SEL = "#echo-s.on .es-l, body.echo .drawer-body, body.echo .dlg-body, body.echo .sw-body, body.echo .lab-body, body.echo .jsel-list";
+  const W = { arcT: 0, raf: 0, offen: new Set() };
+  const echo = () => document.body.classList.contains("echo");
+  const rund = () => echo() && !document.body.classList.contains("r1face");
+  const sichtbar = el => !!(el && el.isConnected && el.getClientRects().length && el.clientHeight > 40);
+  /** Zeilen eines Bereichs: direkte Kinder; ist ein Kind höher als die halbe Fläche, zählen dessen Kinder (bis 3 Ebenen). */
+  function zeilen(sc) {
+    const h = sc.clientHeight, out = [];
+    (function lauf(el, tiefe) {
+      for (const c of el.children) {
+        if (c.hidden || c.id === "wk-arc") continue;
+        const ch = c.offsetHeight; if (!ch) continue;
+        if (ch > h * .5 && tiefe < 3 && c.children.length) lauf(c, tiefe + 1); else out.push(c);
+      }
+    })(sc, 0);
+    return out;
+  }
+  function leeren(sc) { for (const c of sc.querySelectorAll("[data-wk]")) { c.style.transform = ""; c.style.opacity = ""; delete c.dataset.wk; } }
+  function krumm(sc) {
+    if (!rund()) { leeren(sc); return; }
+    const r = sc.getBoundingClientRect(), mid = r.top + r.height / 2, half = Math.max(1, r.height / 2);
+    for (const c of zeilen(sc)) {
+      const b = c.getBoundingClientRect(), d = Math.min(1, Math.abs(b.top + b.height / 2 - mid) / half);
+      if (d < .3) { if (c.dataset.wk) { c.style.transform = ""; c.style.opacity = ""; } continue; }
+      const k = (d - .3) / .7, s = 1 - .2 * k * k, o = 1 - .6 * k * k;
+      c.style.transform = `scale(${s.toFixed(3)})`; c.style.opacity = o.toFixed(2); c.dataset.wk = "1";
+    }
+  }
+  function arcEl() {
+    let a = document.getElementById("wk-arc");
+    if (!a) {
+      a = document.createElementNS("http://www.w3.org/2000/svg", "svg"); a.id = "wk-arc"; a.setAttribute("viewBox", "0 0 100 100");
+      a.setAttribute("preserveAspectRatio", "xMidYMid meet");
+      a.innerHTML = `<path class="t" stroke="rgba(255,255,255,.16)"/><path class="d" stroke="#22d3ee"/>`; document.body.append(a);
+    }
+    return a;
+  }
+  const P = g => { const w = g * Math.PI / 180; return `${(50 + 47.5 * Math.cos(w)).toFixed(2)} ${(50 + 47.5 * Math.sin(w)).toFixed(2)}`; };
+  const bogen = (g1, g2) => `M${P(g1)}A47.5 47.5 0 0 1 ${P(g2)}`;
+  function arc(sc) {
+    if (!rund() || sc.scrollHeight <= sc.clientHeight + 4) return;
+    const a = arcEl(), span = 56, von = -span / 2;
+    const len = Math.max(9, span * sc.clientHeight / sc.scrollHeight), pos = sc.scrollTop / Math.max(1, sc.scrollHeight - sc.clientHeight);
+    const g1 = von + (span - len) * pos;
+    a.querySelector(".t").setAttribute("d", bogen(von, von + span)); a.querySelector(".d").setAttribute("d", bogen(g1, g1 + len));
+    a.classList.add("on"); clearTimeout(W.arcT); W.arcT = setTimeout(() => a.classList.remove("on"), 900);
+  }
+  function aktive() { return [...document.querySelectorAll(SEL)].filter(sichtbar); }
+  /** Oberste sichtbare Liste (für Drehrad/Pfeile): Echo-Einstellungen vor Dialog vor Fenster vor Einstellungen. */
+  function vorne() {
+    const l = aktive(); if (!l.length) return null;
+    const z = el => { let n = el, m = 0; while (n && n !== document.body) { const v = parseInt(getComputedStyle(n).zIndex, 10); if (v > m) m = v; n = n.parentElement; } return m; };
+    return l.sort((x, y) => z(y) - z(x))[0];
+  }
+  function jetzt() { if (!echo()) return; for (const sc of aktive()) krumm(sc); }
+  document.addEventListener("scroll", e => {
+    const sc = e.target; if (!echo() || !sc || !sc.matches || !sc.matches(SEL)) return;
+    if (W.raf) return; W.raf = requestAnimationFrame(() => { W.raf = 0; krumm(sc); arc(sc); });
+  }, { capture: true, passive: true });
+  /** Drehrad (R1) / Pfeiltasten wie die Lünette: eine Zeile weiter, Enter = Zeile in der Mitte antippen. */
+  addEventListener("keydown", e => {
+    if (!echo() || e.defaultPrevented) return;
+    const t = e.target; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && t.type !== "range")) return;
+    const k = e.key, sc = vorne(); if (!sc) return;
+    if (k === "ArrowDown" || k === "ArrowUp" || k === "PageDown" || k === "PageUp") {
+      const z = zeilen(sc), r = sc.getBoundingClientRect(), mid = r.top + r.height / 2;
+      let i = z.findIndex(c => { const b = c.getBoundingClientRect(); return b.bottom > mid; }); if (i < 0) i = z.length - 1;
+      const schritt = k === "ArrowDown" || k === "PageDown" ? 1 : -1, n = z[Math.max(0, Math.min(z.length - 1, i + schritt))];
+      if (n) { const b = n.getBoundingClientRect(); sc.scrollBy({ top: b.top + b.height / 2 - mid, behavior: "smooth" }); }
+      e.preventDefault();
+    } else if (k === "Enter" && (!t || t === document.body || sc.contains(t) === false)) {
+      const r = sc.getBoundingClientRect(), el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const ziel = el && el.closest("button, a, label, [data-act], [data-es], .row, summary"); if (ziel) { ziel.click(); e.preventDefault(); }
+    }
+  }, true);
+  setInterval(() => { if (echo()) jetzt(); else if (document.querySelector("[data-wk]")) for (const c of document.querySelectorAll("[data-wk]")) { c.style.transform = ""; c.style.opacity = ""; delete c.dataset.wk; } }, 450);
+  return { jetzt, zeilen, vorne };
 })();
 /* ================= Visi: Jarvis als Gesicht statt Kreis (Sven 19.12.) =================
    Figur aus github.com/joshkim456/visi (MIT), fest eingebaut: /assets/visi/visi.js (Bau: extras/visi/bauen.sh).
@@ -25239,20 +25349,34 @@ try { renderSheet(); } catch {}
   #echo-ov .evol { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 700 13vmin "Orbitron", sans-serif; color: #fff;
     text-shadow: 0 0 20px #22d3ee; opacity: 0; transition: opacity .2s; }
   #echo-ov.vol .evol { opacity: .92; }
+  /* Schnellmenü wie Galaxy Watch (One UI): runde Knöpfe, Uhrzeit oben, Regler als breite Pillen */
   #echo-q { position: fixed; z-index: 9850; left: 50%; top: 0; width: 100vmin; max-width: 100vw; height: 100vmin; transform: translate(-50%, -102%);
-    transition: transform .28s ease; border-radius: 0 0 50% 50%; background: radial-gradient(circle at 50% 30%, rgba(11, 34, 56, .98), rgba(3, 8, 15, .98));
-    box-shadow: 0 10px 40px rgba(0, 0, 0, .7); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3.2vmin; padding: 14vmin 16vmin 16vmin; }
+    transition: transform .3s cubic-bezier(.2, .8, .2, 1); border-radius: 50%; background: radial-gradient(circle at 50% 18%, #11283a, #03080e 72%);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, .7), inset 0 0 0 1px rgba(34, 211, 238, .18); display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2vmin; padding: 7vmin 12vmin 8vmin; }
   #echo-q.on { transform: translate(-50%, 0); }
-  #echo-q .eq-zeit { font: 700 7vmin "Orbitron", sans-serif; color: #e6fdff; letter-spacing: .08em; }
-  #echo-q .eq-g { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.6vmin; width: 100%; }
-  #echo-q button { display: flex; flex-direction: column; align-items: center; gap: 1vmin; padding: 2.4vmin 0; border-radius: 4vmin; border: 1px solid rgba(34, 211, 238, .35);
-    background: rgba(34, 211, 238, .07); color: #e6fdff; font: 600 3vmin "Rajdhani", sans-serif; white-space: nowrap; }
-  #echo-q button svg { width: 6vmin; height: 6vmin; }
-  #echo-q button.on { background: rgba(34, 211, 238, .3); border-color: #7df9ff; }
-  #echo-q button.rot.on { background: rgba(255, 59, 59, .3); border-color: #ff5b5b; }
-  #echo-q label { display: flex; align-items: center; gap: 2vmin; width: 100%; font: 600 3vmin "Rajdhani", sans-serif; color: #9fc3d2; }
-  #echo-q input[type=range] { flex: 1; accent-color: #22d3ee; height: 5vmin; }
-  #echo-q .eq-zu { width: 12vmin; height: 1.4vmin; border-radius: 1vmin; background: rgba(255, 255, 255, .35); margin-top: 1vmin; }
+  #echo-q .eq-zeit { font: 700 8vmin "Orbitron", sans-serif; color: #e6fdff; letter-spacing: .06em; line-height: 1; }
+  #echo-q .eq-dat { font: 600 3.4vmin "Rajdhani", sans-serif; color: #8fb3c4; margin-top: -.6vmin; }
+  #echo-q .eq-g { display: grid; grid-template-columns: repeat(3, 15vmin); gap: 1.6vmin 6vmin; justify-content: center; margin: .6vmin 0; }
+  #echo-q .eq-b { display: flex; flex-direction: column; align-items: center; gap: .6vmin; padding: 0; border: 0; background: none; color: #cfe3ec;
+    font: 600 2.8vmin "Rajdhani", sans-serif; white-space: nowrap; -webkit-tap-highlight-color: transparent; }
+  #echo-q .eq-i { width: 15vmin; height: 15vmin; border-radius: 50%; display: grid; place-items: center; background: #1a2d3a; color: #e6fdff; transition: background .15s, transform .1s; }
+  #echo-q .eq-b:active .eq-i { transform: scale(.9); }
+  #echo-q .eq-i svg { width: 6.6vmin; height: 6.6vmin; }
+  #echo-q .eq-b.on .eq-i { background: #22d3ee; color: #031018; }
+  #echo-q .eq-b.rot.on .eq-i { background: #ff5b5b; color: #fff; }
+  #echo-q .eq-ps { display: flex; flex-direction: column; gap: 1.8vmin; width: 60vmin; }
+  #echo-q .eq-zu { width: 12vmin; height: 1.2vmin; border-radius: 1vmin; background: rgba(255, 255, 255, .35); margin-top: .6vmin; }
+  /* Regler als Pille (Galaxy Watch): Fläche füllt sich, Tippen oder Ziehen irgendwo auf der Pille */
+  .eq-p { position: relative; display: flex; align-items: center; height: 9vmin; border-radius: 4.5vmin; background: rgba(255, 255, 255, .1); overflow: hidden; }
+  .eq-p::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: var(--v, 50%); background: linear-gradient(90deg, #0e7490, #22d3ee); }
+  .eq-p svg { position: relative; z-index: 1; width: 5vmin; height: 5vmin; margin-left: 3vmin; color: #e6fdff; pointer-events: none; }
+  .eq-p b { position: relative; z-index: 1; margin-left: auto; margin-right: 3.4vmin; font: 700 3.4vmin "Rajdhani", sans-serif; color: #e6fdff; pointer-events: none; }
+  .eq-p input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  /* Gebogene Bildlaufleiste am Rand (wie Galaxy Watch) */
+  #wk-arc { position: fixed; inset: 0; z-index: 9990; pointer-events: none; opacity: 0; transition: opacity .35s; }
+  #wk-arc.on { opacity: 1; }
+  #wk-arc path { fill: none; stroke-linecap: round; stroke-width: 1.3; }
   /* Wecker/Timer klingelt: groß und rund wie beim Echo */
   body.rund .ring-ov .ring-box { width: 78vmin; height: 78vmin; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 8vmin; }
   body.rund .ring-ov .row-btn { flex-direction: column; gap: 2vmin; width: 70%; }
@@ -25305,27 +25429,50 @@ try { renderSheet(); } catch {}
   body.echo .jd-bg { padding: 0; } body.echo .jd { width: var(--eq-w) !important; height: var(--eq-h); border-radius: var(--erad); padding: calc(var(--ein) + 4vmin) calc(var(--ein) + 2vmin); display: flex; flex-direction: column;
     justify-content: center; text-align: center; font-size: 4.6vmin; overflow: hidden; }
   body.echo .jd button { min-height: 11vmin; font-size: 4.4vmin; }
-  /* Echo-Einstellungen wie bei Alexa: eine runde Liste in der Mitte, große Zeilen */
-  #echo-s { position: fixed; inset: 0; z-index: 9840; display: none; align-items: center; justify-content: center; background: #02060c; }
+  /* Echo-Einstellungen wie Galaxy Watch: Liste im Kreis, Zeilen werden zum Rand kleiner, runde farbige Symbole, Schalter */
+  #echo-s { position: fixed; inset: 0; z-index: 9840; display: none; align-items: center; justify-content: center; background: #000; }
   #echo-s.on { display: flex; }
-  #echo-s .es-k { width: 100vmin; height: 100vmin; border-radius: 50%; overflow: hidden; display: flex; flex-direction: column; padding: 13vmin 15vmin 0;
-    max-width: 100vw; max-height: 100vh;
-    background: radial-gradient(circle, rgba(10, 26, 42, 1) 60%, rgba(3, 8, 15, 1)); }
-  #echo-s .es-kopf { display: flex; align-items: center; justify-content: center; gap: 3vmin; padding-bottom: 2vmin; }
-  #echo-s .es-kopf b { font: 700 5.4vmin "Rajdhani", sans-serif; color: #e6fdff; }
-  #echo-s .es-kopf button { width: 10vmin; height: 10vmin; border-radius: 50%; border: 1px solid rgba(34, 211, 238, .4); background: rgba(34, 211, 238, .1); color: #e6fdff; font-size: 5vmin; }
-  #echo-s .es-l { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 1vmin 0 24vmin; scrollbar-width: none; }
+  #echo-s .es-k { position: relative; width: 100vmin; height: 100vmin; max-width: 100vw; max-height: 100vh; border-radius: 50%; overflow: hidden;
+    background: radial-gradient(circle at 50% 30%, #0b1c2a, #02060c 72%); }
+  #echo-s .es-zu { position: absolute; z-index: 2; top: 2.6vmin; left: 50%; transform: translateX(-50%); width: 11vmin; height: 11vmin; border-radius: 50%; border: 0;
+    background: rgba(26, 45, 58, .92); color: #e6fdff; display: grid; place-items: center; }
+  #echo-s .es-zu svg { width: 5.4vmin; height: 5.4vmin; }
+  #echo-s .es-l { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; padding: 15vmin 11vmin 42vmin; scrollbar-width: none; scroll-snap-type: y proximity; }
   #echo-s .es-l::-webkit-scrollbar { display: none; }
-  #echo-s .es-z { display: flex; align-items: center; gap: 3vmin; width: 100%; min-height: 13vmin; padding: 2vmin 4vmin; margin: 0 0 2vmin; border-radius: 6.5vmin;
-    border: 1px solid rgba(34, 211, 238, .25); background: rgba(34, 211, 238, .07); color: #e6fdff; font: 600 4.8vmin "Rajdhani", sans-serif; text-align: left; }
-  #echo-s .es-z span { flex: 1; min-width: 0; } #echo-s .es-z small { display: block; color: #8fb3c4; font-size: 3.4vmin; font-weight: 500; }
-  #echo-s .es-z i { font-style: normal; color: #7df9ff; font-size: 4vmin; white-space: nowrap; }
-  #echo-s .es-z.an i { color: #22d3ee; } #echo-s .es-z.rot.an { border-color: #ff5b5b; } #echo-s .es-z.rot.an i { color: #ff8a8a; }
-  #echo-s .es-z input[type=range] { width: 100%; accent-color: #22d3ee; height: 7vmin; }
-  body.r1face #echo-s .es-k { width: 100vw; height: 100vh; border-radius: 0; padding: 4vmin 5vmin 0; }
-  body.r1face #echo-s .es-z { min-height: 15vmin; border-radius: 3vmin; }
-  body.r1face #echo-q { width: 100vw; height: auto; min-height: 70vh; border-radius: 0 0 16px 16px; padding: 6vmin 5vmin; }
-  #echo-s .es-g { margin: 3vmin 0 1.5vmin; text-align: center; font: 600 3.2vmin "Rajdhani", sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #5f8ea3; }
+  #echo-s .es-titel { margin: 0 0 3vmin; text-align: center; font: 700 6.4vmin "Rajdhani", sans-serif; color: #e6fdff; }
+  #echo-s .es-z { display: flex; align-items: center; gap: 3vmin; width: 100%; min-height: 15vmin; padding: 2.2vmin 4vmin 2.2vmin 2.4vmin; margin: 0 0 2vmin;
+    border-radius: 7.5vmin; border: 0; background: #13232f; color: #e6fdff; font: 600 4.6vmin "Rajdhani", sans-serif; text-align: left; scroll-snap-align: center;
+    transform-origin: 50% 50%; -webkit-tap-highlight-color: transparent; }
+  #echo-s .es-z:active { background: #1f3a4b; }
+  #echo-s .es-ic { flex: 0 0 auto; width: 10vmin; height: 10vmin; border-radius: 50%; background: var(--c, #22d3ee); color: #031018; display: grid; place-items: center; }
+  #echo-s .es-ic svg { width: 5.4vmin; height: 5.4vmin; }
+  #echo-s .es-t { flex: 1; min-width: 0; line-height: 1.15; }
+  #echo-s .es-t small { display: block; color: #8fb3c4; font-size: 3.2vmin; font-weight: 500; margin-top: .4vmin; }
+  #echo-s .es-v { font-style: normal; color: #7df9ff; font-size: 4vmin; white-space: nowrap; }
+  #echo-s .es-sw { flex: 0 0 auto; position: relative; width: 11vmin; height: 6.4vmin; border-radius: 3.2vmin; background: #3a4b57; transition: background .2s; }
+  #echo-s .es-sw::after { content: ""; position: absolute; top: .8vmin; left: .8vmin; width: 4.8vmin; height: 4.8vmin; border-radius: 50%; background: #cfe3ec; transition: transform .2s; }
+  #echo-s .es-sw.an { background: #22d3ee; } #echo-s .es-sw.an::after { transform: translateX(4.6vmin); background: #fff; }
+  #echo-s .es-sw.rot.an { background: #ff5b5b; }
+  #echo-s .es-sl .eq-p { margin-top: 1.4vmin; height: 8vmin; }
+  #echo-s .es-g { margin: 3.4vmin 0 1.6vmin; text-align: center; font: 600 3.2vmin "Rajdhani", sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #5f8ea3; }
+  #echo-s .es-fuss { margin: 3vmin 2vmin 0; text-align: center; font: 500 3.2vmin "Rajdhani", sans-serif; color: #6f97a9; }
+  body.r1face #echo-s .es-k { width: 100vw; height: 100vh; border-radius: 0; }
+  /* Liste blendet oben und unten weich aus (wie Galaxy Watch) */
+  #echo-s .es-l { -webkit-mask-image: linear-gradient(transparent 0, #000 13vmin, #000 calc(100% - 12vmin), transparent); mask-image: linear-gradient(transparent 0, #000 13vmin, #000 calc(100% - 12vmin), transparent); }
+  /* Meldungen (Toast) rund und mittig im Kreis statt eckig am Rand */
+  html body.echo .toast { top: 12vmin; left: 50%; right: auto; width: 68vmin; transform: translateX(-50%); }
+  html body.echo .toast .tp { border-radius: 7vmin; border-left-width: 0; padding: 2.4vmin 4.4vmin; font-size: 3.6vmin; align-items: center; text-align: center; }
+  html body.echo .toast .tp b { display: none; }
+  html body.echo.r1face .toast { top: 3vmin; width: 92vw; }
+  /* Einstellungs-Abschnitte als runde Pillen wie in der Uhr */
+  html body.echo :is(.drawer, .dlg, .lab, .ds) .set-sec { border: 0; border-radius: 7vmin; margin: 2vmin 0; padding: 0 4vmin; background: #13232f; }
+  html body.echo :is(.drawer, .dlg, .lab, .ds) .set-sec > h3 { margin: 0 -4vmin; padding: 4.2vmin 5.4vmin; font-size: 4vmin; }
+  html body.echo :is(.drawer, .dlg, .lab, .ds) .set-sec.open { background: #0f1d27; }
+  #echo-ov .ei .mic svg { width: 3.6vmin; height: 3.6vmin; vertical-align: -.5vmin; }
+  body.r1face #echo-s .es-l { padding: 15vmin 5vmin 30vmin; }
+  body.r1face #echo-s .es-z { min-height: 16vmin; border-radius: 8vmin; }
+  body.r1face #echo-q { width: 100vw; height: auto; min-height: 82vh; border-radius: 0 0 18px 18px; padding: 6vmin 5vmin; }
+  body.r1face #echo-q .eq-ps { width: 84vw; }
   /* ================= Echo Spot: Fenster-Reiter, Vorschau, Zifferblatt ================= */
   #spot-dlg .spot-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
   #spot-dlg .spot-tabs .small-btn { white-space: nowrap; }
