@@ -7896,7 +7896,11 @@ const wake = {
     try {
       this.use = MIC.cur(); this.far = MIC.get(this.use).far;
       this.stream = await navigator.mediaDevices.getUserMedia(MIC.constraints(this.use));
-    } catch (e) { dlog("mikrofon-fehler", String(e)); if (typeof BARGE !== "undefined" && BARGE.temp) return; toast("Mikrofon nicht erlaubt – Wachwort-Modus aus"); settings.wake = false; saveSettings(); syncWakeUI(); return; }
+    } catch (e) { dlog("mikrofon-fehler", String(e)); this.fehler = String(e && e.name || e); if (typeof BARGE !== "undefined" && BARGE.temp) return;
+      // Echo/R1: das Wachwort ist das einzige Ohr. Nie still abschalten, der Ohr-Wächter (ECHO_OHR) versucht es gleich wieder.
+      if (document.body.classList.contains("echo")) { if (!this._ft || Date.now() - this._ft > 60000) { this._ft = Date.now(); toast("Mikrofon noch nicht bereit, ich versuche es gleich wieder"); } return; }
+      toast("Mikrofon nicht erlaubt – Wachwort-Modus aus"); settings.wake = false; saveSettings(); syncWakeUI(); return; }
+    this.fehler = "";
     this.ctx = new AudioContext();
     const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: "text/javascript" }));
     await this.ctx.audioWorklet.addModule(url);
@@ -7938,6 +7942,7 @@ const wake = {
   onChunk(buf) {
     let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
     const rms = Math.sqrt(sum / buf.length);
+    if (sum > 1e-12) this._lebt = Date.now();
     micLevel = micLevel * 0.6 + rms * 0.4; this._n = (this._n || 0) + 1;
     const lst = typeof LISTEN !== "undefined" && LISTEN.on;
     const barge = !lst && typeof BARGE !== "undefined" && BARGE.armed();   // Jarvis spricht/denkt: Dazwischenreden erlaubt
@@ -12561,6 +12566,7 @@ void main(){ vec2 d=gl_PointCoord-0.5; float r=dot(d,d); if(r>0.25) discard; gl_
   function want() {
     if (failed) return false; if (document.body.classList.contains("visi-kern")) return false;  // Visi statt Kreis: 3D-Kern ruht
     if (document.body.classList.contains("k3d")) return false;  // 3D-Kreis-Stil (Auge, Glut-Kugel, Gyroskop) zeichnet selbst
+    if (document.body.classList.contains("echo") && !document.body.classList.contains("echo-schoen")) return false;  // Echo-Sparmodus: kein WebGL
     const m = mode(); if (m === "aus") return false; if (m === "an") return true;
     return !isMobileDev() && (navigator.hardwareConcurrency || 4) >= 4 && !matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
@@ -15500,7 +15506,9 @@ const KERN3D = (() => {
 
   const CLOCK = { t: 0, last: performance.now() };
   let main = null, pv = null, pvState = 0, pvT = 0, lastDraw = 0, an = false;
-  function stil() { const s = (cfg.geraete || {})[DEVICE_ID] || cfg.std; return STILE[s] ? s : "klassisch"; }
+  // Echo im Sparmodus (Sven 20.12.: „stürzt ab, ist warm“): der allgemeine Standard-Stil gilt dort nicht, nur ein extra für den Echo gewählter
+  const spar = () => document.body.classList.contains("echo") && !document.body.classList.contains("echo-schoen");
+  function stil() { const g = (cfg.geraete || {})[DEVICE_ID], s = g || (spar() ? "klassisch" : cfg.std); return STILE[s] ? s : "klassisch"; }
   function apply() {
     const s = stil(), on = s !== "klassisch" && !document.body.classList.contains("visi-kern");
     document.body.classList.toggle("k3d", on); document.body.classList.toggle("k3d-auge", on && s === "auge");
@@ -15529,8 +15537,10 @@ const KERN3D = (() => {
     if (document.hidden) return;
     const slow = isMobileDev() || document.body.classList.contains("echo") || matchMedia("(prefers-reduced-motion: reduce)").matches;
     CLOCK.t += dt;
-    if (slow && now - lastDraw < 32) return; lastDraw = now;
-    const d = slow ? Math.max(dt, .032) : dt;
+    const sp = spar();   // Echo sparsam: 15 Bilder/s ohne Weichzeichner-Leuchten (das kostet auf dem Echo am meisten)
+    if (slow && now - lastDraw < (sp ? 66 : 32)) return; lastDraw = now;
+    const d = slow ? Math.max(dt, sp ? .066 : .032) : dt;
+    if (main) main.bloom = !sp;
     try {
       if (an && main && main.cv.isConnected && main.cv.offsetParent !== null) main.frame(CLOCK.t, d, STATUS.key || STATUS.compute());
       if (pv && pv.cv.isConnected && pv.cv.offsetParent !== null) {
@@ -24048,6 +24058,14 @@ const R1 = (() => {
       ${!j.fertig && j.abbrechbar === false ? `<p class="hint">Jetzt nicht abziehen: Der R1 wird gerade beschrieben.</p>` : ""}
       ${j.log ? `<details class="r1-log"${(window.__r1Log || { open: true }).open ? " open" : ""}><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
   }
+  /** Absturz-Bericht vom Echo (PC holt ihn per USB): Befunde mit Ampel und Behebung, Datei für Claude/Jarvis. */
+  function berichtHtml(r) {
+    if (r.fehler) return `<div class="r1-card"><p class="bad">${E(r.fehler)}</p></div>`;
+    const farbe = { ok: "ok", info: "hint", warn: "warn", bad: "bad" };
+    return (r.berichte || []).map(b => `<div class="r1-card"><h4>Bericht: ${E(b.geraet)}</h4><ul class="r1-ul">${(b.befunde || []).map(x =>
+      `<li class="${farbe[x.stufe] || ""}"><b>${E(x.text)}</b>${x.rat ? `<br><small>${E(x.rat)}</small>` : ""}</li>`).join("") || "<li>Nichts Auffälliges.</li>"}</ul>
+      <p class="hint">Alle Rohdaten: ${E(b.datei || "")}</p></div>`).join("");
+  }
   function zielCard(z) {
     const sel = (S.ziel || pick()) === z.id;
     const st = z.fehler ? `<span class="bad">${E(z.fehler)}</span>` : z.hinderung ? `<span class="bad">${E(z.hinderung)}</span>`
@@ -24326,7 +24344,9 @@ const SPOT = (() => {
           <button class="small-btn" data-act="spot-setup" title="Spot hat schon LineageOS: nur App, Startbildschirm, WLAN und Anmeldung">Nur Jarvis einrichten</button>
           <button class="small-btn" data-act="spot-update" title="Neuestes Image für dieses Gerät suchen und per TWRP aufspielen (Daten bleiben)">Update suchen</button></div>
         <div class="wn-row"><button class="small-btn" data-act="spot-leisten" data-an="0" title="Statusleiste und Zurück-Pfeil von Android ganz entfernen (System-Oberfläche aus, braucht root). Macht Jarvis beim Anstecken auch selbst.">Android-Leisten weg</button>
-          <button class="small-btn" data-act="spot-leisten" data-an="1" title="Android-Leisten wieder anzeigen (z. B. zur Fehlersuche). Jarvis blendet sie dann nicht mehr selbst aus.">Android-Leisten zurück</button></div>
+          <button class="small-btn" data-act="spot-leisten" data-an="1" title="Android-Leisten wieder anzeigen (z. B. zur Fehlersuche). Jarvis blendet sie dann nicht mehr selbst aus.">Android-Leisten zurück</button>
+          <button class="small-btn" data-act="spot-bericht" ${S.berB ? "disabled" : ""} title="Stürzt Jarvis am Echo ab, hört nicht oder wird warm? Der PC holt Absturz-Gründe, Speicher, Temperatur und Mikrofon-Stand per USB.">${S.berB ? "Prüfe…" : "Abstürze prüfen"}</button></div>
+        ${S.ber ? berichtHtml(S.ber) : ""}
         <p class="hint">Oder sagen: „Mach meinen Echo Spot zum Jarvis-Gerät“.</p>`;
       const bs = zl.flatMap(z => (z.sicherungen || []).map(b => ({ ...b, ziel: z.id, zn: z.name })));
       h += `<h4 class="r1-h">Zurück zu Alexa</h4><ul class="r1-ul">${bs.map(b => `<li><b>${E(b.datum || b.name)}</b> <small>${E(b.gb)} GB · auf ${E(b.zn)}</small>
@@ -24622,6 +24642,8 @@ const SPOT = (() => {
     if (a === "spot-start") return start("start");
     if (a === "spot-setup") return start("einrichten");
     if (a === "spot-update") return start("update");
+    if (a === "spot-bericht") { S.berB = true; render(); const r = await post({ aktion: "bericht" }); S.berB = false; S.ber = r; render();
+      return r.fehler ? toast(r.fehler, "err") : null; }
     if (a === "spot-leisten") { const r = await post({ aktion: "leisten", an: b.dataset.an === "1" }); return toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); }
     if (a === "spot-cancel") { const r = await post({ aktion: "abbrechen" }); toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return load(false); }
     if (a === "spot-restore") {
@@ -25669,6 +25691,42 @@ const ECHO = (() => {
   /** App api 22: unbekannte eingebaute Taste am Spot = Mute. Den Code merken und in den Einstellungen zeigen (für die Fehlersuche). */
   window.jarvisKeyCode = (code, name) => { try { localStorage.setItem("jarvis.echo.mutecode", `${name} (${code})`); } catch {} };
   return { aktiv: () => K.on, dnd, mikroAus, setMikro, setDnd, q, es, vol, pv, geraetApp };
+})();
+/* ================= ECHO_OHR: am Echo/R1 hört Jarvis immer (Sven 20.12.: „Jarvis hört mich auf dem Echo nicht“) =================
+   Das Wachwort-Mikrofon ist am Echo das einzige Ohr. Alle 5 s prüfen: läuft es, kommen Töne an (nicht nur Nullen, die Android
+   bei doppelt belegtem Mikrofon liefert), hängt es nicht in „pausiert“/„beschäftigt“? Sonst neu starten. Nach einem Absturz
+   oder neuem Laden schaltet es sich so auch wieder ein. „Mikro aus“ (Mute) bleibt aus. Stand für das Geräte-Fenster: ECHO_OHR.stand(). */
+const ECHO_OHR = (() => {
+  const O = { n: -1, t: Date.now(), neu: 0, laeuft: false, pauseT: 0, busyT: 0, letzter: "" };
+  function grund() {
+    if (!wake.on || !wake.stream) return "aus";
+    const tr = wake.stream.getAudioTracks();
+    if (!tr.length || tr.every(t => t.readyState === "ended")) return "beendet";
+    if (wake.ctx && wake.ctx.state === "closed") return "zu";
+    if (Date.now() - O.t > 9000) return "keine Töne";
+    if (wake._n > 200 && Date.now() - (wake._lebt || 0) > 15000) return "nur Stille (Mikro belegt?)";
+    return "";
+  }
+  async function pruef() {
+    const n = wake._n || 0; if (n !== O.n) { O.n = n; O.t = Date.now(); }
+    if (typeof ECHO === "undefined" || !ECHO.aktiv() || ECHO.mikroAus() || document.visibilityState !== "visible" || O.laeuft || wake._rs) { O.t = Date.now(); return; }
+    if (!settings.wake) { settings.wake = true; saveSettings(); }
+    if (wake.ctx && wake.ctx.state === "suspended") { try { await wake.ctx.resume(); } catch {} }
+    // hängt „pausiert“ (Sprechen-Ende verpasst) oder „beschäftigt“ (Spracherkennung antwortet nicht)? lösen
+    const spricht = typeof isSpeaking === "function" && isSpeaking();
+    if (wake.paused && !spricht && !abortCtl) { O.pauseT = O.pauseT || Date.now(); if (Date.now() - O.pauseT > 20000) { wake.paused = false; wake.reset(); O.pauseT = 0; } } else O.pauseT = 0;
+    if (wake.busy) { O.busyT = O.busyT || Date.now(); if (Date.now() - O.busyT > 45000) { wake.busy = false; O.busyT = 0; } } else O.busyT = 0;
+    const g = grund(); if (!g) { O.fehl = 0; return; }
+    if (Date.now() < (O.warte || 0)) return;   // klappt der Start gerade nicht: seltener versuchen (bis 1 Min)
+    O.laeuft = true; O.neu++; O.letzter = g;
+    dlog("ohr-neustart", { grund: g, mal: O.neu, fehler: wake.fehler || "" });
+    try { clearInterval(wake._stat); wake.stop(); } catch {}
+    try { await wake.start(); } catch (e) { wake.fehler = String(e); }
+    finally { O.laeuft = false; O.n = wake._n || 0; O.t = Date.now(); syncWakeUI();
+      if (!wake.on) { O.fehl = (O.fehl || 0) + 1; O.warte = Date.now() + Math.min(60000, 5000 * O.fehl); } else O.fehl = 0; }
+  }
+  setInterval(pruef, 5000);
+  return { pruef, stand: () => ({ an: !!wake.on, grund: grund(), neustarts: O.neu, letzter: O.letzter, fehler: wake.fehler || "" }) };
 })();
 /* ================= WKURVE: Listen auf runden Bildschirmen wie bei der Galaxy Watch (Sven 20.12.) =================
    Auf dem Echo Spot (rund) werden Zeilen zum oberen/unteren Rand kleiner und blasser, die Mitte ist groß. Am rechten Rand

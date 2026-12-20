@@ -63,6 +63,21 @@ public class Besitzer extends DeviceAdminReceiver {
         }
     }
 
+    /**
+     * Sven (20.12.): „Jarvis hört mich am Echo nicht.“ Im gesperrten Modus kann Android die Frage nach dem Mikrofon nicht zeigen
+     * (keine System-Oberfläche, Lock-Task nur für Jarvis). Als Geräte-Besitzer gibt sich die App das Mikrofon selbst frei.
+     */
+    static void mikroFrei(Context c) {
+        if (!aktiv(c)) return;
+        try {
+            DevicePolicyManager dpm = (DevicePolicyManager) c.getSystemService(Context.DEVICE_POLICY_SERVICE);
+            dpm.setPermissionGrantState(admin(c), c.getPackageName(), android.Manifest.permission.RECORD_AUDIO,
+                    DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+        } catch (Exception e) {
+            android.util.Log.w("JarvisAbsturz", "Mikro-Freigabe: " + e);
+        }
+    }
+
     static final String SYSUI = "com.android.systemui";
 
     /** Leisten zur Fehlersuche zurück? Nur der PC setzt das (Intent android_leisten), am Gerät gibt es keinen Schalter. Standard: nein. */

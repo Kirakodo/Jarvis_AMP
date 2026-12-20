@@ -46741,6 +46741,10 @@ def _adb_fern_host(serial: str, info: dict, stop: threading.Event) -> None:
 
 def _echo_auto_log(name: str, text: str) -> None:
     print(f"[echo] {name}: {text}", flush=True)
+    for z in _adb_pc_state.values():  # für den Echo-Bericht: was die Pflege am PC gemacht hat (Neustarts, App-Updates …)
+        if z.get("name") == name:
+            z.setdefault("pflege_log", []).append(time.strftime("%d.%m. %H:%M ") + str(text)[:200])
+            del z["pflege_log"][:-40]
     try:
         event(f"{name}: {text}")
     except Exception:  # noqa: BLE001
@@ -46748,6 +46752,8 @@ def _echo_auto_log(name: str, text: str) -> None:
 
 
 ECHO_SYSUI = "com.android.systemui"
+_echo_neustart_t: dict[str, float] = {}  # Seriennummer -> letzter Neustart durch die Pflege (Bremse gegen Neustart-Schleifen)
+ECHO_NEUSTART_MIN_ABSTAND = 6 * 3600
 
 
 def _echo_sysui_aus(sh) -> bool:
@@ -46801,7 +46807,11 @@ def _echo_leisten(ser: str, weg: bool = True) -> str:
         sh(f"am force-stop {ECHO_SYSUI}; pkill -f {ECHO_SYSUI}; killall {ECHO_SYSUI}", 20)
         time.sleep(2)
         neu = ""
+        if _echo_sysui_laeuft(sh) and time.time() - _echo_neustart_t.get(ser, 0) < ECHO_NEUSTART_MIN_ABSTAND:
+            # Sven (20.12.): „stürzt immer wieder ab“. Nie in einer Schleife neu starten: höchstens 1× in 6 Stunden
+            return "System-Oberfläche ist abgeschaltet, läuft aber noch (kein erneuter Neustart, der letzte ist unter 6 Std. her)."
         if _echo_sysui_laeuft(sh):
+            _echo_neustart_t[ser] = time.time()
             _adb_pc_run(ser, "reboot", timeout=30)
             time.sleep(5)
             _adb_pc_run(ser, "wait-for-device", timeout=180)
@@ -46999,6 +47009,8 @@ def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
         if "package:" not in sh(f"pm path {R1_PKG}", 20):
             out["meldung"] = "Jarvis-App nicht drauf (erst umflashen)"
             return out
+        # Sven (20.12.): „hört mich nicht“. Mikrofon immer freigeben (Android kann im gesperrten Modus nicht nachfragen)
+        sh(f"pm grant {R1_PKG} android.permission.RECORD_AUDIO", 15)
         if f"{R1_PKG}/" in sh("dumpsys device_policy | grep -i -A3 'Device Owner'", 20):
             out.update(ok=True, meldung="schon gesperrt")
             out["app"] = _echo_app_aktuell(ser, art, sh)
@@ -47048,6 +47060,135 @@ def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
         _echo_auto_log(name, out["meldung"])
     _adb_pc_state.get(ser, {})["pflege"] = out
     return out
+
+
+# Sven (20.12.): „Jarvis hört mich auf dem Echo nicht und stürzt immer wieder ab (ist auch relativ warm).“ Der PC holt per USB
+# alles, was die Ursache zeigt, ohne dass am Gerät etwas zu tun ist: Absturz-Gründe von Android, Absturz-Puffer, eigene Absturz-Liste
+# der App, Speicher, Temperatur, Last, Mikrofon-Freigabe, Neustarts. Daraus eine kurze Deutung mit Behebung; Rohdaten als Datei.
+ECHO_BERICHT_BEFEHLE = (
+    ("Laufzeit", "cat /proc/uptime; getprop sys.boot_completed; getprop ro.build.version.release"),
+    ("Temperatur", "for z in /sys/class/thermal/thermal_zone*; do echo \"$(cat $z/type 2>/dev/null) $(cat $z/temp 2>/dev/null)\"; done"),
+    ("Speicher", "head -5 /proc/meminfo"),
+    ("Jarvis-Speicher", "dumpsys meminfo {pkg} | head -30"),
+    ("Last", "top -b -n 1 -m 12 2>/dev/null | head -22"),
+    ("App-Version + Mikro", "dumpsys package {pkg} | grep -E 'versionName|RECORD_AUDIO'"),
+    ("Android-Gründe", "dumpsys activity exit-info {pkg} | grep -E 'timestamp=|reason=|description=|subreason=|pss=' | head -80"),
+    ("Absturz-Puffer", "logcat -b crash -d -t 120"),
+    ("Jarvis-Zeilen", "logcat -d -t 4000 | grep -E 'JarvisAbsturz|\\[wake\\]|ohr-neustart|mikrofon-fehler|lowmemorykiller|chromium.*(FATAL|crash)|AudioRecord.*(error|fail)|Render process' | tail -120"),
+    ("Ereignisse", "logcat -b events -d | grep -E 'am_crash|am_anr|am_proc_died|am_kill|am_low_memory' | grep -E 'jarvis|webview|sandboxed' | tail -60"),
+    ("Mikro-Belegung", "dumpsys audio | grep -i -E 'rec|capture' | head -25"),
+)
+
+
+def _echo_bericht_deuten(roh: dict, pflege: list[str]) -> list[dict]:
+    """Rohdaten → Befunde [{stufe: ok|info|warn|bad, text, rat}] in Svens Worten (kurz, mit Behebung)."""
+    out: list[dict] = []
+    t = roh.get("Temperatur", "")
+    temps = []
+    for ln in t.splitlines():
+        m = _re.search(r"(-?\d+)\s*$", ln)
+        if m:
+            v = int(m.group(1))
+            v = v / 1000 if v > 1000 else v
+            if 0 < v < 150:
+                temps.append((ln.rsplit(" ", 1)[0].strip() or "?", v))
+    if temps:
+        name, mx = max(temps, key=lambda x: x[1])
+        out.append({"stufe": "bad" if mx >= 75 else "warn" if mx >= 62 else "ok", "text": f"Wärmste Stelle: {mx:.0f} °C ({name})",
+                    "rat": "Zu warm: Echo frei hinstellen, Sparmodus lassen (Effekte aus). Jarvis drosselt Kreis/3D am Echo." if mx >= 62 else ""})
+    up = roh.get("Laufzeit", "").split()
+    if up:
+        try:
+            sek = float(up[0])
+            out.append({"stufe": "warn" if sek < 900 else "ok", "text": f"Echo läuft seit {int(sek // 3600)} h {int(sek % 3600 // 60)} min",
+                        "rat": "Kurz nach einem Neustart. Startet er immer wieder neu, steht unten warum." if sek < 900 else ""})
+        except ValueError:
+            pass
+    neu = [p for p in pflege if "neu gestartet" in p]
+    if len(neu) >= 2:
+        out.append({"stufe": "bad", "text": f"Jarvis am PC hat den Echo {len(neu)}× neu gestartet (Android-Leisten)",
+                    "rat": "Behoben: höchstens 1 Neustart in 6 Stunden, danach nur noch melden."})
+    gr = roh.get("Android-Gründe", "")
+    zaehl = {}
+    for m in _re.finditer(r"reason=\d+\s*\((.+)\)\s*$", gr, _re.M):
+        zaehl[m.group(1)] = zaehl.get(m.group(1), 0) + 1
+    if zaehl:
+        schlimm = sum(v for k, v in zaehl.items() if any(x in k.upper() for x in ("CRASH", "ANR", "LOW MEMORY", "LOW_MEMORY", "SIGNALED", "DEPENDENCY")))
+        out.append({"stufe": "bad" if schlimm >= 3 else "warn" if schlimm else "info",
+                    "text": "Jarvis-App beendet: " + ", ".join(f"{v}× {k}" for k, v in sorted(zaehl.items(), key=lambda x: -x[1])),
+                    "rat": ("Speichermangel: Jarvis lädt die Oberfläche jetzt neu statt abzustürzen, Kreis/3D am Echo sparsam."
+                            if any("MEMORY" in k.upper() for k in zaehl) else
+                            "WebView-Absturz wird jetzt abgefangen (neue App), Ursache steht im Absturz-Puffer." if schlimm else "")})
+    cb = roh.get("Absturz-Puffer", "")
+    if "FATAL" in cb or "Exception" in cb:
+        m = _re.search(r"(?:FATAL EXCEPTION[^\n]*\n(?:[^\n]*\n){0,2}[^\n]*?(\w+(?:\.\w+)*(?:Exception|Error)[^\n]{0,140}))", cb)
+        out.append({"stufe": "bad", "text": "Absturz-Puffer: " + (m.group(1).strip() if m else "Absturz gefunden"), "rat": "Steht in der Datei, Claude/Jarvis kann damit gezielt beheben."})
+    mk = roh.get("App-Version + Mikro", "")
+    if "RECORD_AUDIO" in mk and "granted=false" in mk:
+        out.append({"stufe": "bad", "text": "Mikrofon ist für Jarvis nicht freigegeben", "rat": "Jarvis gibt es jetzt selbst frei (pm grant bzw. als Geräte-Besitzer)."})
+    elif "granted=true" in mk:
+        out.append({"stufe": "ok", "text": "Mikrofon für Jarvis freigegeben", "rat": ""})
+    jz = roh.get("Jarvis-Zeilen", "")
+    on = jz.count("ohr-neustart")
+    if on:
+        out.append({"stufe": "warn", "text": f"Mikrofon {on}× neu gestartet (lieferte nichts)", "rat": "Macht Jarvis am Echo jetzt selbst (Ohr-Wächter)."})
+    if "mikrofon-fehler" in jz:
+        out.append({"stufe": "warn", "text": "Mikrofon ließ sich nicht öffnen: " + (jz.split("mikrofon-fehler", 1)[1].splitlines()[0].strip()[:100]), "rat": ""})
+    if "lowmemorykiller" in jz:
+        out.append({"stufe": "warn", "text": "Android musste wegen Speichermangel Apps beenden", "rat": "Unnötige Apps sind abgeschaltet (Verschlanken); Effekte am Echo aus lassen."})
+    ms = _re.search(r"MemAvailable:\s+(\d+)", roh.get("Speicher", ""))
+    if ms:
+        mb = int(ms.group(1)) // 1024
+        out.append({"stufe": "warn" if mb < 250 else "ok", "text": f"Freier Speicher: {mb} MB", "rat": "Knapp." if mb < 250 else ""})
+    return out
+
+
+def _echo_bericht(ser: str) -> dict:
+    sh = lambda c, t=40: _adb_pc_run(ser, "shell", c, timeout=t)[1].decode(errors="ignore")  # noqa: E731
+    roh = {n: sh(c.replace("{pkg}", R1_PKG)).strip() for n, c in ECHO_BERICHT_BEFEHLE}
+    if sh("id -u", 15).strip() == "0":  # mit root auch die eigene Absturz-Liste der App (Java-Fehler mit Stapel, WebView-Tode)
+        roh["App-Absturzliste"] = sh(f"cat /data/data/{R1_PKG}/shared_prefs/jarvis_absturz.xml", 20).strip()[:6000]
+    z = _adb_pc_state.get(ser) or {}
+    pflege = list(z.get("pflege_log") or [])
+    befunde = _echo_bericht_deuten(roh, pflege)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    f = _spot_dir() / f"echo-bericht-{stamp}.txt"
+    try:
+        f.write_text(f"Echo-Bericht {z.get('name', ser)} {time.strftime('%d.%m.%Y %H:%M:%S')}\n\n"
+                     + "\n".join(f"[{b['stufe']}] {b['text']}" + (f" → {b['rat']}" if b["rat"] else "") for b in befunde)
+                     + "\n\n== Pflege am PC ==\n" + "\n".join(pflege)
+                     + "".join(f"\n\n== {n} ==\n{v}" for n, v in roh.items()), encoding="utf-8")
+        for alt in sorted(_spot_dir().glob("echo-bericht-*.txt"))[:-10]:
+            alt.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return {"geraet": z.get("name", ser), "befunde": befunde, "datei": str(f), "pflege": pflege[-12:]}
+
+
+def _echo_bericht_server(r: dict) -> dict:
+    """Was nur der Jarvis-Server weiß (nicht das Gerät): steht am Echo „Mikro aus“ (Mute)? Dann hört Jarvis absichtlich nicht."""
+    try:
+        for b in r.get("berichte") or []:
+            art = "r1" if "R1" in str(b.get("geraet")) else "spot"
+            if (spot_ansicht_get(art).get("ansicht") or {}).get("echo_mikro_aus"):
+                b.setdefault("befunde", []).insert(0, {"stufe": "bad", "text": "Mikrofon ist am Echo auf „aus“ (Mute, roter Griff oben)",
+                                                       "rat": "Mute-Taste kurz drücken oder „Mikro an“ im Schnellmenü. Jarvis hört dann wieder."})
+                r["meldung"] = "Mikro steht auf aus (Mute). " + str(r.get("meldung") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    return r
+
+
+def echo_bericht_alle() -> dict:
+    geraete = {s: x for s, x in _adb_pc_state.items() if x.get("echo_art")}
+    if not geraete:
+        return {"fehler": "Kein Echo/R1 per USB an diesem PC. Bitte das USB-Kabel vom Echo am PC einstecken."}
+    out = [_echo_bericht(s) for s in geraete]
+    kurz = []
+    for b in out:
+        schlecht = [x for x in b["befunde"] if x["stufe"] in ("bad", "warn")]
+        kurz.append(f"{b['geraet']}: " + ("; ".join(x["text"] for x in schlecht[:4]) if schlecht else "nichts Auffälliges"))
+    return {"meldung": " · ".join(kurz), "berichte": out}
 
 
 ECHO_PFLEGE_ALLE = 600
@@ -69288,6 +69429,8 @@ def _spot_pc_do(action: str, a: dict) -> dict:
         return _r1_job_start("Echo aktualisieren", lambda j, log: _spot_update(j, log, a), _spot_pc, "Spot")
     if action == "spot_leisten":
         return echo_leisten_alle(not bool(a.get("an")))
+    if action == "spot_bericht":
+        return echo_bericht_alle()
     if action == "spot_job":
         j = _spot_pc.get("job")
         return {k: v for k, v in j.items()} if j else {"fehler": "Kein Auftrag"}
@@ -69473,6 +69616,8 @@ async def spot_post(request: Request):
             return JSONResponse(await _esp_pc_only(dev, "spot_cancel", {}, 20, target=_spot_srv["ziel"]))
         if a == "job":
             return JSONResponse({"job": _spot_srv.get("job")})
+        if a == "bericht":  # Absturz-/Mikro-/Wärme-Bericht vom Echo/R1 über den PC mit dem USB-Gerät
+            return JSONResponse(_echo_bericht_server(await _esp_pc_only(dev, "spot_bericht", {}, 150, target=str(d.get("ziel") or ""))))
         if a == "leisten":  # Android-Leisten am Echo/R1 ganz entfernen (an=false) oder zurückholen (an=true), über den PC mit dem USB-Gerät
             return JSONResponse(await _esp_pc_only(dev, "spot_leisten", {"an": bool(d.get("an"))}, 120, target=str(d.get("ziel") or "")))
         return JSONResponse({"fehler": "Unbekannte Aktion"})
@@ -69513,6 +69658,17 @@ async def _t_echo_android_leisten(a, ctx):
     an = str(a.get("an") or "nein").strip().lower() in ("ja", "true", "1", "an", "zurück", "zurueck")
     try:
         return await _esp_pc_only((ctx or {}).get("dev", ""), "spot_leisten", {"an": an}, 120)
+    except ValueError as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("echo_bericht", "Echo/R1 untersuchen, wenn Jarvis dort abstürzt, nicht hört, hängt oder warm wird: der PC mit dem USB-Gerät holt "
+       "Absturz-Gründe, Absturz-Puffer, Speicher, Temperatur, Last und Mikrofon-Freigabe per adb und deutet sie (mit Behebung). "
+       "„Warum stürzt Jarvis am Echo ab?“, „Prüf den Spot“, „Echo hört mich nicht“.",
+       {}, "lesen", group=_SPOTG)
+async def _t_echo_bericht(a, ctx):
+    try:
+        return _echo_bericht_server(await _esp_pc_only((ctx or {}).get("dev", ""), "spot_bericht", {}, 150))
     except ValueError as exc:
         return {"fehler": str(exc)}
 

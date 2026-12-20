@@ -108,6 +108,17 @@ if a[:1] == ["shell"]:
     if "ro.product.device" in c:
         print("rook\\nEcho Spot\\n" + ("3.7.0_9-0" if m == "twrp" else ""))
     elif "ro.twrp.version" in c: print("3.7.0_9-0" if m == "twrp" else "")
+    elif "RECORD_AUDIO" in c and "versionName" in c:  # Echo-Bericht: Version + Mikro-Freigabe
+        print("    versionName=" + s.get("app_ver", "2.0.50") + "\\n      android.permission.RECORD_AUDIO: granted=" + ("true" if s.get("mic_grant") else "false"))
+    elif c.startswith("pm grant de.devsven.jarvis android.permission.RECORD_AUDIO"): put(mic_grant=True)
+    elif c.startswith("cat /proc/uptime"): print("300.25 200.1\\n1\\n11")
+    elif "thermal_zone" in c: print("mtktscpu 78000\\nmtktspmic 51000")
+    elif c.startswith("head -5 /proc/meminfo"): print("MemTotal: 1900000 kB\\nMemFree: 90000 kB\\nMemAvailable: 180000 kB")
+    elif "exit-info" in c:
+        print("      timestamp=2026-12-20 18:01:02.123 pid=123 realUid=10123 packageUid=10123 definingUid=10123 user=0\\n      reason=3 (LOW MEMORY)\\n"
+              "      timestamp=2026-12-20 18:05:02.123\\n      reason=4 (APP CRASH(EXCEPTION))\\n      timestamp=2026-12-20 18:09:02.123\\n      reason=4 (APP CRASH(EXCEPTION))")
+    elif c.startswith("logcat -b crash"): print("--------- beginning of crash\\nE AndroidRuntime: FATAL EXCEPTION: main\\nE AndroidRuntime: Process: de.devsven.jarvis, PID: 123\\nE AndroidRuntime: java.lang.IllegalStateException: WebView renderer gone")
+    elif c.startswith("logcat -d -t 4000"): print("I chromium: [INFO:CONSOLE] [wake] ohr-neustart {grund: keine Töne}\\nI chromium: [wake] ohr-neustart {grund: aus}")
     elif "versionName" in c: print("    versionName=" + s.get("app_ver", "2.0.50"))
     elif "ro.lineage.version" in c: print("18.1-20261202-UNOFFICIAL-rook" if m == "lineage" else "")
     elif c.startswith("twrp wipe"): put(wiped=st().get("wiped", []) + [c.split()[-1]]); print("Done processing script file")
@@ -712,8 +723,27 @@ check(not state().get("sysui_lebt") and "ganz weg" in (rl.get("leisten") or ""),
 state(sysui_lebt=True, kill_fest=True, root=False, echo_root=False)
 rk = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
 check(not state().get("sysui_lebt") and "neu gestartet" in (rk.get("leisten") or ""), f"lässt sich nicht beenden: Echo neu gestartet ({rk.get('leisten')})")
-state(kill_fest=False)
-h._adb_pc_state["G0SPOT"] = {"name": "Echo Spot (USB am Test-PC)", "stop": h.threading.Event()}
+# Sven (20.12.): „stürzt immer wieder ab“ – nie in einer Neustart-Schleife: höchstens 1 Neustart in 6 Stunden
+_rb = state().get("reboots", 0)
+state(sysui_lebt=True, kill_fest=True, root=False, echo_root=False)
+rk2 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(state().get("reboots", 0) == _rb and "kein erneuter Neustart" in (rk2.get("leisten") or ""), f"kein zweiter Neustart innerhalb 6 Std. ({rk2.get('leisten')})")
+check(state().get("mic_grant"), "Pflege gibt das Mikrofon für Jarvis frei (pm grant)")
+state(kill_fest=False, sysui_lebt=False)
+h._adb_pc_state["G0SPOT"] = {"name": "Echo Spot (USB am Test-PC)", "stop": h.threading.Event(), "echo_art": "spot",
+                             "pflege_log": ["20.12. 18:00 Android-Leisten … Der Echo wurde dafür neu gestartet.", "20.12. 18:10 … neu gestartet."]}
+state(mic_grant=False)
+rb_ = h._spot_pc_do("spot_bericht", {})
+_bf = " | ".join(x["text"] for x in rb_["berichte"][0]["befunde"])
+check("78 °C" in _bf and "LOW MEMORY" in _bf and "APP CRASH" in _bf and "nicht freigegeben" in _bf and "IllegalStateException" in _bf
+      and "2× neu gestartet" in _bf and "175 MB" in _bf and "neu gestartet (lieferte nichts)" in _bf and Path(rb_["berichte"][0]["datei"]).is_file(),
+      f"Echo-Bericht: Wärme, Abstürze, Speicher, Mikro, Neustarts gedeutet ({_bf})")
+h.spot_ansicht_set({"echo_mikro_aus": True}, geraet="spot")
+_rs_ = h._echo_bericht_server({"meldung": "x", "berichte": [{"geraet": "Echo Spot (USB)", "befunde": []}]})
+check("Mute" in _rs_["berichte"][0]["befunde"][0]["text"] and _rs_["meldung"].startswith("Mikro steht auf aus"), "Bericht nennt „Mikro aus“ (Mute) als Grund")
+h.spot_ansicht_set({"echo_mikro_aus": False}, geraet="spot")
+check("Echo Spot" in rb_["meldung"] and "echo_bericht" in h.TOOLS and 'data-act="spot-bericht"' in html and "function berichtHtml(" in html,
+      "Bericht per Sprache und im Fenster Echo Spot")
 r5 = h._spot_pc_do("spot_leisten", {"an": True})
 check(not state().get("sysui_aus") and h._echo_leisten_flag().is_file() and "wieder da" in r5["meldung"], f"Android-Leisten zurückholen ({r5['meldung']})")
 r6 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
@@ -742,6 +772,18 @@ check('lv === "warn" ? "warn"' in html, "Meldungen nach Server-Stufe gefärbt (\
 check("if (LAUT[kurz]) {" in html and "k.rep = setInterval(() => run(kurz), 220)" in html and 'mute_kurz: "mikro" }' in html
       and '!"1".equals(r) && !"mute".equals(n)' in _main_java2, "Echo-Tasten: Lautstärke sofort, Halten, Rückfall in der App")
 check("_statsN++ % 10" in html, "Systemwerte am Echo nur alle 30 s")
+# Sven (20.12.): „Jarvis hört mich auf dem Echo nicht und stürzt immer wieder ab (ist auch relativ warm)“
+_abs = (ROOT / "android/app/src/main/java/de/devsven/jarvis/Absturz.java").read_text(encoding="utf-8")
+_bgs = (ROOT / "android/app/src/main/java/de/devsven/jarvis/BackgroundService.java").read_text(encoding="utf-8")
+check("onRenderProcessGone" in _main_java2 and "neuesWeb();" in _main_java2 and "return true;  // App lebt weiter" in _main_java2
+      and "setDefaultUncaughtExceptionHandler" in _abs and "getHistoricalProcessExitReasons" in _abs and "Absturz.installieren(this)" in _main_java2,
+      "App: gestorbene WebView neu statt App-Ende, Abstürze gemerkt")
+check("setPermissionGrantState" in _bes and "Besitzer.mikroFrei(this)" in _main_java2 and "!Diagnose.jarvisGeraet(this)" in _bgs,
+      "App: Mikro als Geräte-Besitzer selbst frei, am Echo hört nur das HUD (nicht doppelt)")
+check("const ECHO_OHR = (() => {" in html and '"nur Stille (Mikro belegt?)"' in html and 'if (document.body.classList.contains("echo")) { if (!this._ft' in html
+      and "this._lebt = Date.now()" in html, "HUD: Ohr-Wächter startet das Mikro am Echo selbst neu, schaltet das Wachwort nie still ab")
+check('s = g || (spar() ? "klassisch" : cfg.std)' in html and "main.bloom = !sp" in html and 'contains("echo") && !document.body.classList.contains("echo-schoen")) return false;  // Echo-Sparmodus: kein WebGL' in html,
+      "HUD: am Echo kein 3D-Standard-Kreis, kein Leuchten, kein WebGL (Wärme)")
 # Sven (20.12.): „Der Echo ist ziemlich langsam“ – Sparmodus: keine Leucht-Filter auf drehenden SVGs, Ringe im Ruhezustand still,
 # keine Bild-Schleifen ohne Arbeit, Fenster-Beobachter nicht bei reinem Text, Echo-Zeile nur bei Änderung
 check("body.echo:not(.echo-schoen) .core svg { filter: none; }" in html and "animation-play-state: paused !important" in html

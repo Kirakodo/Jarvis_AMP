@@ -107,6 +107,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        Absturz.installieren(this);  // jeder Absturz wird mit Grund gemerkt (Bericht am PC/HUD)
         // App wird (wieder) geöffnet: ein früheres "Beenden" ist damit aufgehoben
         quitting = false;
         Pin.prefs(this).edit().remove("quit").apply();
@@ -130,13 +131,9 @@ public class MainActivity extends Activity {
             finish();
             return;
         }
-        web = new WebView(this);
-        web.setBackgroundColor(Color.parseColor("#050B14"));
-        web.setSoundEffectsEnabled(false);  // kein Android-Klickton beim Tippen (Sven 17.12.: nervt)
-        setContentView(web);
+        neuesWeb();
         if (geraet()) immersive(true);  // Spot/R1: nie Android-Leisten
-        if (geraet()) { Besitzer.sperren(this); Besitzer.raender(web); }  // und kein Android am Rand (Lock-Task als Geräte-Besitzer)
-        setup();
+        if (geraet()) { Besitzer.sperren(this); Besitzer.mikroFrei(this); Besitzer.raender(web); }  // kein Android am Rand, Mikro ohne Nachfrage
         if (state != null) web.restoreState(state);
         if (state == null || web.getUrl() == null) handle(getIntent(), true);
     }
@@ -153,7 +150,7 @@ public class MainActivity extends Activity {
             web.loadUrl(base + "/?app=1");
         }
         if (web != null) web.onResume();
-        if (geraet()) { immersive(true); Besitzer.sperren(this); Besitzer.raender(web); }
+        if (geraet()) { immersive(true); Besitzer.sperren(this); Besitzer.mikroFrei(this); Besitzer.raender(web); }
         PushJob.schedule(this);  // unsichtbare Prüfung auf Benachrichtigungen/Updates, auch wenn die App zu ist
         Widgets.refresh(this); // Widgets: Verbindung neu prüfen (z. B. nach Anmeldung)
         visible = true;
@@ -339,6 +336,32 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** WebView anlegen (beim Start und nachdem ihr Zeichen-Prozess gestorben ist). */
+    private void neuesWeb() {
+        web = new WebView(this);
+        web.setBackgroundColor(Color.parseColor("#050B14"));
+        web.setSoundEffectsEnabled(false);  // kein Android-Klickton beim Tippen (Sven 17.12.: nervt)
+        setContentView(web);
+        setup();
+    }
+
+    /**
+     * Sven (20.12.): „Jarvis stürzt am Echo immer wieder ab (ist auch warm).“ Stirbt der Zeichen-Prozess der WebView
+     * (Speichermangel auf dem 2-GB-Echo, Absturz in Chromium), beendet Android ohne diese Behandlung die ganze App.
+     * Jetzt: alte WebView weg, neue anlegen, HUD neu laden. Gemerkt für den Absturz-Bericht (PC liest es per adb, HUD per api 24).
+     */
+    private void renderTot(WebView alt, boolean absturz, int prio) {
+        String grund = absturz ? "Zeichen-Prozess abgestürzt" : "Zeichen-Prozess von Android beendet (Speicher, Priorität " + prio + ")";
+        android.util.Log.e("JarvisAbsturz", "WebView: " + grund);
+        Absturz.merken(this, "webview", grund);
+        try { if (alt != null) { ((android.view.ViewGroup) alt.getParent()).removeView(alt); alt.destroy(); } } catch (Exception ignored) { }
+        if (alt != web || isFinishing() || isDestroyed()) return;
+        neuesWeb();  // sofort, damit nie eine tote WebView benutzt wird
+        if (geraet()) { immersive(true); Besitzer.raender(web); }
+        WebView neu = web;
+        ui.postDelayed(() -> { if (neu == web) neu.loadUrl(base + "/?app=1"); }, absturz ? 1500 : 300);
+    }
+
     private void setup() {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -353,6 +376,12 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "JarvisApp");
 
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail d) {
+                renderTot(v, d != null && d.didCrash(), d == null ? -1 : d.rendererPriorityAtExit());
+                return true;  // App lebt weiter
+            }
+
             @Override
             public void onReceivedSslError(WebView v, SslErrorHandler h, SslError err) {
                 X509Certificate c = Pin.fromWebView(err.getCertificate());
@@ -937,7 +966,9 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 23; }
+        @JavascriptInterface public int api() { return 24; }
+        /** api 24: Abstürze der letzten 7 Tage (App, WebView, Android-Gründe) als JSON für das Geräte-Fenster am Echo. */
+        @JavascriptInterface public String abstuerze() { return Absturz.bericht(MainActivity.this).toString(); }
         /** api 20: läuft die App als Jarvis-Gerät (Spot/R1)? Dann kein „Was ist neu“, eigene Lautstärke-Anzeige. */
         @JavascriptInterface public boolean geraet() { return MainActivity.this.geraet(); }
         /** api 21: Das HUD erkennt den runden Echo-Bildschirm selbst und schaltet den Geräte-Modus ein (ohne neues Einrichten):
