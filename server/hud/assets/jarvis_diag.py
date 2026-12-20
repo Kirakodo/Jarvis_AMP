@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 9
+VERSION = 10
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -3799,7 +3799,28 @@ def _bl_daten(serial: str) -> dict:
     d["bl"] = [{"pfad": m[0], "wert": int(m[1]), "max": int(m[2])} for m in re.findall(r"^BL (\S+) (\d+) (\d+)", out, re.M)]
     out = _sh(serial, "for c in " + " ".join(_CABC) + "; do [ -e $c ] && echo \"CABC $c $(cat $c 2>/dev/null)\"; done")
     d["cabc"] = [{"pfad": m[0], "wert": m[1].strip()} for m in re.findall(r"^CABC (\S+) ?(.*)$", out, re.M)]
+    d.update(_waerme_daten(serial))
     return d
+
+
+def _waerme_daten(serial: str) -> dict:
+    """Wärme-Drossel der Beleuchtung + Temperaturen. Echo Spot (Sven 20.12.): der Kernel hat einen „lcd-backlight“-Kühler
+    (virtual_sensor_cooler_backlight), der bei Wärme die Höchst-Helligkeit senkt (Stufen 200/165/90 von 255). Pendelt die Temperatur
+    um eine Schwelle, springt die Beleuchtung hin und her. Im Netz: Spot-Flackern wird nach dem Aufwärmen besser oder schlechter."""
+    out = _sh(serial, "for c in /sys/class/thermal/cooling_device*; do t=$(cat $c/type 2>/dev/null); case \"$t\" in *acklight*) "
+                      "echo \"COOL $c $t $(cat $c/cur_state 2>/dev/null) $(cat $c/max_state 2>/dev/null)\"; "
+                      "cat $c/levels 2>/dev/null | sed \"s|^|LVL $c |\";; esac; done; "
+                      "for z in /sys/class/thermal/thermal_zone*; do echo \"TZ $(cat $z/type 2>/dev/null) $(cat $z/temp 2>/dev/null)\"; done", 20)
+    cool = []
+    for m in re.findall(r"^COOL (\S+) (\S+) (\d+) (\d+)", out, re.M):
+        lv = [int(x) for x in re.findall(rf"^LVL {re.escape(m[0])} \d+ (\d+)", out, re.M)]
+        cool.append({"pfad": m[0], "typ": m[1], "stufe": int(m[2]), "max_stufe": int(m[3]), "stufen": lv})
+    temps = []
+    for t, v in re.findall(r"^TZ (\S+) (-?\d+)", out, re.M):
+        c = int(v) / 1000 if abs(int(v)) > 1000 else int(v)
+        if -20 < c < 150:
+            temps.append({"zone": t, "grad": round(c, 1)})
+    return {"blcool": cool, "tzonen": temps}
 
 
 def adb_daten(serial: str) -> dict:
@@ -3918,6 +3939,41 @@ def adb_punkte(d: dict) -> list[dict]:
     if d.get("kbak"):
         fx.append(F("kernelalt", "Alten Kernel zurückspielen", "mittel", "Schreibt den gesicherten Original-Kernel zurück und startet neu.",
                     "Der Spot ist 2–4 Minuten weg, danach wieder 50 Hz.", "Die Sicherung bleibt auf dem PC."))
+    bc = _lst(d.get("blcool"))
+    gedrosselt = [c for c in bc if int(c.get("stufe") or 0) > 0]
+    tief = sorted({x for c in bc for x in (c.get("stufen") or []) if 0 < x < 255})
+    if gedrosselt:
+        why.append(f"Die Wärme-Drossel der Beleuchtung ist gerade aktiv (Stufe {gedrosselt[0]['stufe']}): der Kernel senkt bei Wärme die Höchst-Helligkeit. "
+                   "Pendelt die Temperatur um die Schwelle, springt die Beleuchtung hin und her.")
+    elif tief:
+        why.append(f"Bei Wärme senkt der Kernel die Beleuchtung stufenweise (auf {', '.join(map(str, tief))} von 255). Pendelt die Temperatur, pumpt das Bild.")
+    heiss = max([t["grad"] for t in _lst(d.get("tzonen"))] + [t / 1000 if t > 1000 else t for t in _lst(d.get("temps")) if isinstance(t, (int, float))], default=0)
+    if heiss >= 55:
+        why.append(f"Das Gerät ist warm (bis {heiss:g} °C). Wärme verstärkt Display-Fehler und lässt die Wärme-Drossel eingreifen.")
+    if bc:
+        fx.append(F("blcool", "Wärme-Drossel der Beleuchtung aus (Root)", "mittel",
+                    "Stellt alle Stufen des Beleuchtungs-Kühlers auf volle Helligkeit (255) und setzt ihn auf Stufe 0. Damit springt die Beleuchtung "
+                    "bei Wärme nicht mehr hin und her.",
+                    "Die Beleuchtung wird bei Hitze nicht mehr gedimmt. Der Spot hat noch die normale Überhitzungs-Abschaltung. Gilt bis zum Neustart."
+                    + ("" if d.get("root") else " Root schaltet Jarvis über USB selbst ein."), "Neustart setzt es zurück."))
+    if pr.get("ro.product.device") == "rook":
+        # Was andere mit flackernden Echo Spots berichten (iFixit, XDA LineageOS-18.1-Thread, Amazon-Forum, Dez. 2026). Kann Jarvis nicht selbst.
+        fx.append(selbst("spotkalt", "Kalt-Test: Spot länger vom Strom", "strom", [
+            "Stecker vom Spot ziehen und mindestens 2 Stunden, besser über Nacht, vom Strom lassen.",
+            "Wieder einstecken und beobachten: Flackert es direkt nach dem Start, wird es nach 1–2 Minuten besser oder schlechter?",
+            "Hilft das für Tage oder Wochen, ist es fast sicher die Hardware (Kondensatoren/Spannung der Beleuchtung). Viele Spot-Besitzer "
+            "lassen ihn deshalb über eine Zeitschaltuhr oder smarte Steckdose nachts ein paar Stunden aus.",
+            "Sag Jarvis, was du gesehen hast."], "Stecker am Spot / Steckdose"))
+        fx.append(selbst("spotnetz", "Netzteil-Test: Original oder Echo-Show-Netzteil", "strom", [
+            "Nur das Original-Netzteil vom Echo Spot nutzen, keine USB-Ladegeräte, keine Verlängerung oder Mehrfachdose mit anderen Geräten.",
+            "Hast du ein Netzteil von einem Echo Show mit gleichem Stecker und gleicher Spannung, damit testen: bei einigen Spots war das Flackern danach weg.",
+            "Andere Steckdose (anderer Stromkreis) probieren."], "Netzteil-Buchse hinten am Spot"))
+        fx.append(selbst("spotwarm", "Wärme-Test zur Eingrenzung (vorsichtig)", "kabel", [
+            "Nur zur Eingrenzung: Föhn auf lauwarm, 20–30 cm Abstand, etwa 5 Minuten rundum über den Rand des Displays.",
+            "Nie heiß und nie nah: das Glas und der Kunststoff können Schaden nehmen.",
+            "Wird das Flackern dadurch deutlich besser, sitzt der Fehler im Display-Anschluss oder an der Beleuchtung im Gerät: "
+            "dann hilft nur Ersatz-Display oder ein Spot als Teilespender. Wird es schlechter, sag Jarvis Bescheid (dann Wärme-Drossel aus probieren)."],
+            "Rand des runden Displays"))
     kj = d.get("kjob") or {}
     if kj.get("status"):
         why.append({"laeuft": f"Kernel-Tausch läuft: {kj.get('schritt', '')} ({kj.get('prozent', 0)} %).",
@@ -3961,6 +4017,8 @@ def adb_punkte(d: dict) -> list[dict]:
                  + ([f"Bildwiederholraten: {rates}"] if rates else [])
                  + [f"Beleuchtung: {b['pfad']} = {b['wert']} von {b['max']}" for b in bl[:2]]
                  + [f"CABC: {c['pfad']} = {c['wert'] or '?'}" for c in cabc[:2]]
+                 + [f"Wärme-Drossel: {c['typ']} Stufe {c['stufe']}/{c['max_stufe']}" + (f", Stufen {c['stufen'][:6]}" if c.get("stufen") else "") for c in bc[:2]]
+                 + ([f"Temperatur max.: {heiss:g} °C"] if heiss else [])
                  + [f"Root: {'ja' if root else 'nein (LineageOS › Entwickler-Optionen › Root für ADB)'}"], fx, rat=hw))
     ka = _lst(d.get("kaudio"))
     if ka:
@@ -4283,6 +4341,20 @@ def adb_fix(serial: str, fid: str) -> dict:
         neu = [_su(serial, f"cat {c['pfad']}").strip() for c in bl["cabc"]]
         ok = all(x in ("0", "off", "") for x in neu)
         return {"ok": ok, "meldung": "CABC ist aus. Flackert es noch?" if ok else f"CABC ließ sich nicht abschalten ({', '.join(neu)})."}
+    if fid == "blcool":
+        bl = _bl_daten(serial)
+        if not bl.get("blcool"):
+            return {"fehler": "Dieses Gerät hat keine Wärme-Drossel für die Beleuchtung."}
+        if not bl["root"]:
+            return {"fehler": "Root ließ sich über USB nicht einschalten. Bitte Gerät neu starten und nochmal; hilft das nicht, kann dieses Image kein Root."}
+        for c in bl["blcool"]:
+            # levels: „Index Helligkeit“, Index 0–11 (THERMAL_MAX_TRIPS, der Treiber prüft die Grenze)
+            _su(serial, "; ".join(f"echo \"{i} 255\" > {c['pfad']}/levels" for i in range(12)) + f"; echo 0 > {c['pfad']}/cur_state")
+        neu = _waerme_daten(serial)["blcool"]
+        rest = sorted({x for c in neu for x in (c.get("stufen") or []) if x < 255})
+        ok = not rest
+        return {"ok": ok, "meldung": "Wärme-Drossel der Beleuchtung ist aus (alle Stufen 255). Flackert es noch?" if ok
+                else f"Der Kernel nimmt nicht alle Stufen an (noch {rest})."}
     if fid == "alle":
         teile = []
         for f_ in ("overlay", "autobright", "maxbright", "rate", "blmax", "cabc"):

@@ -115,6 +115,40 @@ r = d.adb_fix("ABC123", "alle")
 check(r.get("ok") and r["meldung"].count("✓") >= 4, "Alles auf einmal: meldet jeden Schritt")
 d._sh = orig_sh
 
+# ---- Wärme-Drossel der Beleuchtung (Sven 20.12.: Flackern weiter angehen, Netz-Berichte: besser/schlechter nach Aufwärmen)
+cool = {"stufe": 2, "levels": {i: (200 if i == 0 else 165 if i == 1 else 255) for i in range(12)}}
+CD = "/sys/class/thermal/cooling_device3"
+
+
+def fake_sh2(serial, cmd, timeout=30):
+    if "echo \"COOL " in cmd:
+        return (f"COOL {CD} lcd-backlight0 {cool['stufe']} 12\n" + "".join(f"LVL {CD} {i + 1} {v}\n" for i, v in cool["levels"].items())
+                + "TZ mtktscpu 61000\nTZ battery 30\n")
+    for i, v in re.findall(r'echo "(\d+) (\d+)" > ' + re.escape(CD) + "/levels", cmd):
+        cool["levels"][int(i)] = int(v)
+    if f"echo 0 > {CD}/cur_state" in cmd:
+        cool["stufe"] = 0
+    if "sh -c 'id'" in cmd:
+        return "uid=0(root)"
+    return ""
+
+
+d._sh = fake_sh2
+w = d._waerme_daten("ABC123")
+check(w["blcool"] and w["blcool"][0]["stufe"] == 2 and 165 in w["blcool"][0]["stufen"], f"Wärme-Drossel erkannt: {w['blcool'][:1]}")
+check({"zone": "mtktscpu", "grad": 61.0} in w["tzonen"] and {"zone": "battery", "grad": 30} in w["tzonen"], f"Temperaturen je Zone: {w['tzonen']}")
+pw = {p["id"]: p for p in d.adb_punkte(dict(ok_dev, **w, root=True))}["display"]
+check("Wärme-Drossel" in pw["text"] and "61 °C" in pw["text"] and pw["status"] != "ok", "Wärme-Drossel + Hitze als Flacker-Ursache genannt")
+check("blcool" in [f["id"] for f in pw["fixes"]] and next(f for f in pw["fixes"] if f["id"] == "blcool")["gefahr"] == "mittel", "Wärme-Drossel aus: angeboten, Risiko mittel")
+r = d.adb_fix("ABC123", "blcool")
+check(r.get("ok") and cool["stufe"] == 0 and set(cool["levels"].values()) == {255}, f"Wärme-Drossel aus: alle Stufen 255 ({r})")
+d._sh = orig_sh
+sf = {f["id"]: f for f in {p["id"]: p for p in d.adb_punkte(dict(ok_dev, prop={"ro.product.device": "rook"}))}["display"]["fixes"]}
+check({"spotkalt", "spotnetz", "spotwarm"} <= set(sf) and all(sf[k].get("selbst") and sf[k].get("schritte") for k in ("spotkalt", "spotnetz", "spotwarm")),
+      "Echo Spot: Kalt-, Netzteil- und Wärme-Test als „Du musst selbst“ mit Schritten")
+check(not any(f.get("selbst") for f in {p["id"]: p for p in d.adb_punkte(dict(ok_dev, prop={"ro.product.device": "andere"}))}["display"]["fixes"]),
+      "andere Geräte: keine Spot-Handgriffe")
+
 # ---- Fehler gezielt beheben (Sven 19.12.): Ton-Unterlauf ist kein Display-Fehler, 50 Hz als Flacker-Ursache, Katalog je Meldung
 s50 = dict(ok_dev, rates=[50.2], kdisp=[], kaudio=["[ 4006.6] mtk_pcm_I2S0dl1_pointer underflow"] * 3, root=True,
            bl=[{"pfad": "/sys/class/leds/lcd-backlight", "wert": 255, "max": 255}])
