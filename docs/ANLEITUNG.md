@@ -761,6 +761,34 @@ Alles geht per Sprache; das Fenster **Programmieren** (Gruppe Labore) zeigt Proj
 - **Berechtigungen:** *Erlaubte* und *verbotene* Befehle (Anfänge, `*` am Ende), *Befehle ohne Netz (Sandbox)*.
   Rechte erweitern oder Hooks setzen fragt immer nach und geht nicht über MCP.
 
+### Projekt verstehen, ehrlich arbeiten, Wissen und Repos (Teil 3)
+
+- **Systemkarte:** „Zeig mir die Systemkarte von WeatherNow“: Bereiche, zentrale Module, Einstiegspunkte, Abhängigkeiten und Kreise.
+  Grundlage ist ein Code-Index (Python, JS/TS, PHP, Java/Kotlin, Go, Rust, C/C++), der nur Geändertes neu liest – auch für große Monorepos.
+- **Fragen ans Repo:** „Wo wird der Wetter-Cache geleert?“ Antwort mit Quellen *Datei:Zeile*. „Wo ist `ladeWetter` definiert?“,
+  „Wer benutzt api/client.py?“. Gibt es etwas nicht, sagt Jarvis das statt es zu erfinden.
+- **Aufträge finden selbst die passenden Dateien,** kennen die Bibliotheks-Versionen des Projekts und halten Entscheidungen fest.
+  Notizen merken sich die Dateien: ändern die sich, gilt die Notiz als „vielleicht veraltet“.
+- **Ehrlichkeits-Prüfungen:** Tests laufen vor und nach dem Auftrag. Jarvis darf nicht „fertig“ melden, solange Tests rot sind,
+  Tests abgeschwächt wurden (gelöschte Prüfungen, `skip`, `__eq__`-Tricks, Test-Hooks, CI-Änderungen) oder ein Geheimnis im Diff steht.
+  Nach jeder Änderung prüft er die Syntax und ob importierte Namen wirklich existieren. Im Ergebnis stehen *Offen*, *Unsicher* (je Stelle),
+  *Absicht*, Warnungen und ein Beleg-Block, der auch in den PR kommt.
+- **Riskante Befehle:** Jeder Befehl bekommt ein Risiko (hoch/mittel/niedrig). Im Auftrag sind hohe Risiken gesperrt, sonst fragt Jarvis mit Begründung.
+- **Pakete:** Vor `pip/npm install` prüft Jarvis, ob es das Paket gibt, wie alt es ist, wie viele Versionen und ob der Name einem
+  bekannten Paket ähnelt (Tippfehler-Falle). „Welche Abhängigkeiten sind veraltet?“ zeigt große Sprünge extra.
+- **Prüfen & Erzeugen:** Fehler, Sicherheit, Tests schreiben, Doku, Übersetzen in andere Sprache, Migrationshinweise,
+  Zusammenfassung für MR/PR, Architektur, Performance, Nebenläufigkeit.
+- **App beobachten:** URL und Log-Datei im Projekt eintragen, dann „Beobachte die App von WeatherNow“: Antwortzeiten, Fehler im Log, Einschätzung.
+- **Wissens-Datenbank:** Alles, was Jarvis beim Programmieren lernt (Schnipsel, Notizen, Entscheidungen, Erfahrungen, Aufträge mit Diff,
+  Reviews, Systemkarten) steht im Reiter **Wissen** – mit Suche, Filtern, Kopieren, Bearbeiten (alte Fassung bleibt) und Archiv statt Löschen.
+  Per Sprache: „Speicher den Schnipsel …“, „Such im Code-Wissen nach Retry“.
+- **Repos:** Reiter **Repos** zeigt deine GitHub-Repos. *Verbinden* holt ein Repo als Projekt, *Aktualisieren* holt den neuesten Stand.
+  Im Projekt unter *Git & GitHub*: Branches, Commits, Issues, PRs, Checks, Releases. „Bearbeite Issue 5 in WeatherNow“ startet einen Auftrag.
+  Archivieren blendet ein Projekt aus, der Ordner bleibt.
+- **Oberfläche:** Reiter *Projekt* (Übersicht, Dateien, Aufträge, Änderungen, Git & GitHub, Einstellungen), *Repos*, *Wissen*, *Einstellungen*.
+- **Vervollständigen im Editor:** `POST /j/code/vervollstaendigen` mit `{"vor": "…", "nach": "…", "pfad": "x.py", "projekt": "…"}`.
+  Über MCP gibt es dazu `code_verstehen` und `code_wissen`.
+
 ## Zuhör-Modus (nur mitschreiben, danach Notizen oder Aufgaben)
 
 Knopf **Zuhören** oben im HUD, unter dem Jarvis-Kreis oder am Handy unter **Mehr**. Oder sag/tippe „Jarvis, hör nur zu“ bzw. „Schreib mit“.
