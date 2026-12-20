@@ -9,7 +9,8 @@
 # von dem der Zweig abgeht. Sonst überschreibt ein Testbau die echte Version (Sven 19.12.: "Versionsnummer verstellt").
 #
 # Eigene App je Gerät (Sven 19.12.: "nicht alles updaten, nur weil man etwas ändert"): gleiche App-Kennung, aber
-# eigene APK + Nummer: jarvis.apk (Handy), jarvis-spot.apk (Echo Spot), jarvis-r1.apk (Rabbit R1), jarvis-uhr.apk (Uhr).
+# eigene APK + Nummer: jarvis.apk (nur Handy), jarvis_echo.apk (Echo Spot), jarvis_r1.apk (Rabbit R1), jarvis-uhr.apk (Uhr).
+# Übergang (20.12.): Echo/R1 zusätzlich unter den alten Namen jarvis-spot.apk/jarvis-r1.apk, damit ältere Apps ihr Update finden.
 # Eine APK wird nur neu gebaut, wenn sich ihr Teil geändert hat: android/app/src/main (gemeinsam, dann alle drei),
 # android/app/src/<handy|spot|r1> (nur dieses Gerät), android/app/build.gradle + Gradle-Dateien, bzw. android/wear.
 # Der Stand jedes Baus steht unsichtbar im Release-Text (<!-- app:SHA spot:SHA r1:SHA uhr:SHA -->).
@@ -67,7 +68,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
         run: |
-          # Teile: handy (jarvis.apk), spot (jarvis-spot.apk), r1 (jarvis-r1.apk), uhr (jarvis-uhr.apk)
+          # Teile: handy (jarvis.apk), spot (jarvis_echo.apk), r1 (jarvis_r1.apk), uhr (jarvis-uhr.apk)
           BODY=""
           if [ "$APP_RELEASE" = "android-app" ] && [ "$GITHUB_EVENT_NAME" = "push" ]; then
             BODY="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/android-app" -q .body 2>/dev/null || true)"
@@ -149,8 +150,14 @@ jobs:
           gradle --no-daemon $TASKS
           mkdir -p "$RUNNER_TEMP/apk"
           [ "$BAU_HANDY" = 1 ] && cp app/build/outputs/apk/handy/release/app-handy-release.apk "$RUNNER_TEMP/apk/jarvis.apk"
-          [ "$BAU_SPOT" = 1 ] && cp app/build/outputs/apk/spot/release/app-spot-release.apk "$RUNNER_TEMP/apk/jarvis-spot.apk"
-          [ "$BAU_R1" = 1 ] && cp app/build/outputs/apk/r1/release/app-r1-release.apk "$RUNNER_TEMP/apk/jarvis-r1.apk"
+          if [ "$BAU_SPOT" = 1 ]; then
+            cp app/build/outputs/apk/spot/release/app-spot-release.apk "$RUNNER_TEMP/apk/jarvis_echo.apk"
+            cp "$RUNNER_TEMP/apk/jarvis_echo.apk" "$RUNNER_TEMP/apk/jarvis-spot.apk"  # alter Name, Übergang
+          fi
+          if [ "$BAU_R1" = 1 ]; then
+            cp app/build/outputs/apk/r1/release/app-r1-release.apk "$RUNNER_TEMP/apk/jarvis_r1.apk"
+            cp "$RUNNER_TEMP/apk/jarvis_r1.apk" "$RUNNER_TEMP/apk/jarvis-r1.apk"  # alter Name, Übergang
+          fi
           [ "$BAU_UHR" = 1 ] && cp wear/build/outputs/apk/release/wear-release.apk "$RUNNER_TEMP/apk/jarvis-uhr.apk"
           ls -la "$RUNNER_TEMP/apk"
 
@@ -168,7 +175,7 @@ jobs:
           if [ "$APP_RELEASE" = "android-app" ]; then
             # "Jarvis-App X.Y.N" (Handy) und "Jarvis-Spot"/"Jarvis-R1" liest der Server (App-Update je Gerät),
             # Marken app:/spot:/r1:/uhr: = Stand des letzten Baus je Gerät (unsichtbar)
-            NOTE="Jarvis-App ${V_HANDY} · Jarvis-Spot ${V_SPOT} · Jarvis-R1 ${V_R1} · Jarvis-Uhr ${V_UHR} ($(date -u +%Y-%m-%d)). Jedes Gerät hat seine eigene App: jarvis.apk (Handy), jarvis-spot.apk (Echo Spot), jarvis-r1.apk (Rabbit R1), jarvis-uhr.apk (Wear-OS-Uhr). Jede bekommt nur ein Update, wenn sich ihr eigener Teil geändert hat.
+            NOTE="Jarvis-App ${V_HANDY} · Jarvis-Spot ${V_SPOT} · Jarvis-R1 ${V_R1} · Jarvis-Uhr ${V_UHR} ($(date -u +%Y-%m-%d)). Jedes Gerät hat seine eigene App: jarvis.apk (nur Handy), jarvis_echo.apk (Echo Spot), jarvis_r1.apk (Rabbit R1), jarvis-uhr.apk (Wear-OS-Uhr). Jede bekommt nur ein Update, wenn sich ihr eigener Teil geändert hat.
           <!-- app:${FROM_HANDY} spot:${FROM_SPOT} r1:${FROM_R1} uhr:${FROM_UHR} -->"
             TITLE="Jarvis Android-App"
           else

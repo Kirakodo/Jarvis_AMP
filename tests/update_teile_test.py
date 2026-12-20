@@ -203,18 +203,20 @@ class RelClient(FakeClient):
 h.httpx.AsyncClient = RelClient
 h._app_latest.update(v="", t=0.0, etag="", je={})
 j = cl.get("/j/app/latest", params={"have": "2.0.40", "geraet": "spot", "force": 1}, auth=auth).json()
-check(j["version"] == "2.0.47" and j["url"].endswith("/android-app/jarvis-spot.apk") and j["available"], f"Spot bekommt eigene App ({j})")
+check(j["version"] == "2.0.47" and j["url"].endswith("/android-app/jarvis_echo.apk") and j["available"], f"Spot bekommt eigene App ({j})")
 j = cl.get("/j/app/latest", params={"have": "2.0.47", "geraet": "spot"}, auth=auth).json()
 check(not j["available"], "Spot aktuell, obwohl die Handy-App neuer ist")
 j = cl.get("/j/app/latest", params={"have": "2.0.44", "geraet": "r1"}, auth=auth).json()
-check(j["version"] == "2.0.44" and j["url"].endswith("/jarvis-r1.apk") and not j["available"], "R1: eigene Version, kein Update")
+check(j["version"] == "2.0.44" and j["url"].endswith("/jarvis_r1.apk") and not j["available"], "R1: eigene Version, kein Update")
 j = cl.get("/j/app/latest", params={"have": "2.0.44"}, auth=auth).json()
 check(j["version"] == "2.0.50" and j["url"].endswith("/android-app/jarvis.apk") and j["available"], "ohne Gerät (alte App) = Handy-App")
 check(h._app_geraet("Echo Spot") == "spot" and h._app_geraet("Rabbit") == "r1" and h._app_geraet("quatsch") == "handy", "Gerätenamen")
 body = "Jarvis-App 2.0.38 (Branch main, 2026-12-19). jarvis.apk am Handy öffnen"
 h._app_latest.update(v="", t=0.0, etag="", je={})
 j = cl.get("/j/app/latest", params={"have": "2.0.30", "geraet": "spot", "force": 1}, auth=auth).json()
-check(j["version"] == "2.0.38" and j["url"].endswith("/jarvis.apk"), "alter Release ohne Spot-Zeile: Spot nimmt Handy-App")
+check(j["version"] == "2.0.38" and j["url"].endswith("/jarvis_echo.apk"), f"alter Release ohne Spot-Zeile: Spot-Datei, nie jarvis.apk ({j})")
+check(h._app_apk_urls("spot")[-1].endswith("/jarvis-spot.apk") and all(not u.endswith("/jarvis.apk") for g in ("spot", "r1") for u in h._app_apk_urls(g)),
+      "Echo/R1: alter Name als Rückfall, nie die Handy-App")
 print()
 if fehler:
     print(f"{len(fehler)} FEHLER")

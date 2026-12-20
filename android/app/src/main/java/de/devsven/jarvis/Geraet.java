@@ -7,7 +7,7 @@ import android.os.Build;
 
 /**
  * Welche Jarvis-App gehört auf dieses Gerät: "handy", "spot" (Echo Spot) oder "r1" (Rabbit R1).
- * Jede hat ihre eigene APK und Versionsnummer (Release android-app: jarvis.apk, jarvis-spot.apk, jarvis-r1.apk).
+ * Jede hat ihre eigene APK und Versionsnummer (Release android-app: jarvis.apk, jarvis_echo.apk, jarvis_r1.apk).
  * Die Handy-App erkennt einen Spot oder R1 selbst und holt beim nächsten Update die passende App (gleiche Kennung,
  * also ohne Neuinstallieren).
  */

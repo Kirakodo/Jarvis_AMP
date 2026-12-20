@@ -37,10 +37,12 @@ final class Updater {
 
     static final String APK_URL = "https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis.apk";
 
-    /** Eigene App je Gerät: Handy jarvis.apk, Echo Spot jarvis-spot.apk, Rabbit R1 jarvis-r1.apk. */
+    /** Eigene App je Gerät: Handy jarvis.apk, Echo Spot jarvis_echo.apk, Rabbit R1 jarvis_r1.apk (jarvis.apk nur Handy). */
     static String apkUrl(Context c) {
         String g = Geraet.art(c);
-        return "handy".equals(g) ? APK_URL : APK_URL.replace("jarvis.apk", "jarvis-" + g + ".apk");
+        if ("spot".equals(g)) return APK_URL.replace("jarvis.apk", "jarvis_echo.apk");
+        if ("r1".equals(g)) return APK_URL.replace("jarvis.apk", "jarvis_r1.apk");
+        return APK_URL;
     }
     static final int NID = 4713;
     private static final String ACT_INSTALL = "de.devsven.jarvis.UPD_INSTALL";
