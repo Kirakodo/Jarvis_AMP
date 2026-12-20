@@ -273,7 +273,7 @@ async def main():
     # ---- Werkzeuge + Sprache ----
     ctx = {"dev": "handy1", "origin": "test"}
     res = await h.tool_run("re_geraete", {}, ctx)
-    check("Geheimnisbox" in res.get("meldung", "") and "Typ wählen" in res.get("meldung", ""), f"Werkzeug re_geraete: {res.get('meldung', '')[:160]}")
+    check("Geheimnisbox" in res.get("meldung", "") and "Typ wählen" in res.get("meldung", ""), f"Werkzeug re_geraete: {res.get('meldung') or res.get('fehler') or res}"[:300])
     res = await h.tool_run("re_geraet_zerlegen", {"geraet": "ESP32-S3"}, ctx)
     check("eigenes Gerät" in res.get("fehler", ""), "Werkzeug fragt nach eigenem Gerät")
     res = await h.tool_run("re_geraet_status", {}, ctx)
