@@ -64,6 +64,7 @@ TESTS: list[dict] = [
     dict(name="Discord-Bots (Musik, Spotify, Fragen, Rechte-Gruppen, devsven-Abgleich, Sprache)", cmd=[["py", "tests/discord_test.py"]], s=37),
     dict(name="Discord-Musik: Ton-Wächter (kein Ton -> Grund, Ersatzweg, Recht Sprechen)", cmd=[["py", "tests/discord_ton_test.py"]], s=49, optional=True),
     dict(name="Discord-Musik: YouTube ausfallsicher (Cookies, Abgleich, Heimweg über Home Assistant)", cmd=[["py", "tests/youtube_zugang_test.py"]], s=40, optional=True),
+    dict(name="Discord-Musik: YouTube-Suche ohne 403-Schleife (Ergebnis-Seite, yt-dlp aktuell)", cmd=[["py", "tests/youtube_suche_test.py"]], s=5),
     dict(name="AMP-Stop hängt nie (Token-Helfer, Kill von außen)", cmd=[["py", "tests/stop_absicherung_test.py"]], s=2),
     dict(name="HUD-Wächter (Absturz/Kill/Hängen melden + neu starten, App-Zugang bleibt)", on="linux",
          cmd=[["bash", "tests/hud_waechter_test.sh"]], s=40),
