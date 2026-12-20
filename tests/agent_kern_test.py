@@ -83,7 +83,7 @@ async def fake_inner(convo, ctx, stream=True):
     yield {"t": "delta", "text": runde["text"]}
     yield {"t": "done", "text": runde["text"], "client": {}, "via": "Test", "tools": used}
 
-h._kern_prev_agent_events = fake_inner
+h._agk_prev_agent_events = fake_inner
 
 
 async def run(text, prev=None):
@@ -99,7 +99,7 @@ async def main():
     h._p3_init()
     h._as_init()
     h._thoughts_init()
-    h._kern_init()
+    h._agk_init()
 
     # Prompt
     s = h._agent2_system("Basis", "handy", "mach das licht an")
@@ -139,7 +139,7 @@ async def main():
     DREH[:] = [{"tools": ["test_kaputt", "test_ok"], "text": "Lampe ist an."}]
     evs, _ = await run("Schalte die Lampe an")
     await asyncio.sleep(0.2)
-    er = h.kern_erfahrungen(n=10)
+    er = h.agk_erfahrungen(n=10)
     check(any("Raum suchen" in r["text"] and r["tool"] == "test_kaputt" for r in er), f"Lehre aus Fehler gespeichert: {er}")
     check(h._q("SELECT id FROM facts WHERE kind='erfahrung'"), "Erfahrung steht im Gehirn")
     check("Raum suchen" in h._agent2_system("Basis", "handy", "lampe im raum an"), "Erfahrung im Prompt")
@@ -148,9 +148,9 @@ async def main():
     await run("Lampe an")
     await asyncio.sleep(0.1)
     check(tipps and "Früher gelernt" in tipps[0] and "Raum suchen" in tipps[0], f"Tipp beim nächsten Fehler: {tipps}")
-    n = len(h.kern_erfahrungen(n=50))
-    h.kern_erfahrung_add("Bei Lampen erst den Raum suchen, nicht raten.")
-    check(len(h.kern_erfahrungen(n=50)) == n, "gleiche Lehre nicht doppelt")
+    n = len(h.agk_erfahrungen(n=50))
+    h.agk_erfahrung_add("Bei Lampen erst den Raum suchen, nicht raten.")
+    check(len(h.agk_erfahrungen(n=50)) == n, "gleiche Lehre nicht doppelt")
 
     # 4. Korrektur des Nutzers -> Lehre
     KI["lehre"] = "Termine immer im Jarvis-Kalender eintragen, nicht im Familienkalender."
@@ -158,7 +158,7 @@ async def main():
     await run("Nein, ich meinte den Jarvis-Kalender", [{"role": "user", "content": "Trag Zahnarzt ein"},
                                                        {"role": "assistant", "content": "Im Familienkalender eingetragen."}])
     await asyncio.sleep(0.2)
-    check(any("Jarvis-Kalender" in r["text"] for r in h.kern_erfahrungen(n=20)), "Lehre aus Korrektur")
+    check(any("Jarvis-Kalender" in r["text"] for r in h.agk_erfahrungen(n=20)), "Lehre aus Korrektur")
 
     # 5. Abläufe: zwei verschiedene erfolgreiche Werkzeuge -> gemerkt, beim ähnlichen Auftrag vorgeschlagen
     @h._tool("test_zwei", "Test", {}, "lesen")
@@ -166,7 +166,7 @@ async def main():
         return {"ok": True}
     DREH[:] = [{"tools": ["test_ok", "test_zwei"], "text": "Bericht verschickt."}]
     await run("Schick mir den Stromverbrauch Bericht")
-    ab = h.kern_ablaeufe("Stromverbrauch Bericht schicken")
+    ab = h.agk_ablaeufe("Stromverbrauch Bericht schicken")
     check(ab and ab[0]["schritte"] == ["test_ok", "test_zwei"], f"Ablauf gemerkt: {ab}")
     check("test_ok → test_zwei" in h._agent2_system("Basis", "handy", "schick mir den stromverbrauch bericht"), "Ablauf im Prompt")
 
@@ -183,24 +183,24 @@ async def main():
     async def fake_collect(convo_tail, ctx, system=""):
         return {"text": json.dumps({"stand": "Jetzt 1449 Euro", "melden": True, "nachricht": "RTX 5090 für 1449 €", "erreicht": True})}
     h.push, h.agent_collect = fake_push, fake_collect
-    z = h.kern_ziel_finden("RTX 5090")
-    res = await h.kern_ziel_pruefen(z)
-    z2 = h.kern_ziel_finden(str(z["id"]))
+    z = h.agk_ziel_finden("RTX 5090")
+    res = await h.agk_ziel_pruefen(z)
+    z2 = h.agk_ziel_finden(str(z["id"]))
     check(res["erreicht"] and pushes and pushes[0][2] == "ziel" and "1449" in pushes[0][1], f"Ziel geprüft + Push: {pushes}")
     check(z2["aktiv"] == 0 and z2["stand"] == "Jetzt 1449 Euro", f"erreichtes Ziel bleibt als Verlauf: {z2}")
     r = await h.tool_run("agent_ziel", {"aktion": "an", "text": "RTX"}, ctx)
-    check(r.get("ok") and h.kern_ziele(), "Ziel wieder an")
+    check(r.get("ok") and h.agk_ziele(), "Ziel wieder an")
     r = await h.tool_run("agent_ziel", {"aktion": "aus", "text": "1"}, ctx)
-    check(r.get("ok") and not h.kern_ziele() and h.kern_ziele(alle=True), "Ziel aus (nicht gelöscht)")
+    check(r.get("ok") and not h.agk_ziele() and h.agk_ziele(alle=True), "Ziel aus (nicht gelöscht)")
 
     # 7. Per Sprache
     for satz, muss in (("Was kannst du als Agent?", "Selbstprüfung an"), ("Was hast du gelernt?", "Raum suchen"),
                        ("Welche Ziele verfolgst du?", "keine Ziele"), ("Selbstprüfung aus", "Selbstprüfung ist jetzt aus")):
         a = await h.phase2_intent(satz, "handy")
         check(a and a.get("handled") and muss in a["say"], f"Sprache „{satz}“: {a and a.get('say')}")
-    check(h.kern_cfg()["pruefen"] is False, "Schalter gespeichert")
+    check(h.agk_cfg()["pruefen"] is False, "Schalter gespeichert")
     r = await h.tool_run("agent_kern", {"aktion": "schalten", "text": "Selbstprüfung", "an": "ja"}, ctx)
-    check(r.get("ok") and h.kern_cfg()["pruefen"], "Schalter per Werkzeug")
+    check(r.get("ok") and h.agk_cfg()["pruefen"], "Schalter per Werkzeug")
     r = await h.tool_run("agent_kern", {"aktion": "erfahrung_aus", "text": "1"}, ctx)
     check(r.get("ok") and h._q("SELECT COUNT(*) n FROM agent_erfahrung WHERE aktiv=0", one=True)["n"] == 1, f"Erfahrung abgeschaltet, nicht gelöscht: {r}")
     r = await h.tool_run("agent_kern", {"aktion": "lehre_neu", "text": "Bei Mails an Kunden immer den Mail-Designer nutzen."}, ctx)
