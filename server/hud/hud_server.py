@@ -67507,7 +67507,10 @@ def _r1_treiber_zustimmung() -> bool:
 # WinUSB für den R1-Preloader (0E8D:2000), wie Zadig/libwdi: INF nutzt den Windows-eigenen, von Microsoft signierten winusb.sys
 # (läuft mit Speicherintegrität). Der Katalog wird mit einem nur auf diesem PC gültigen Zertifikat signiert; dessen privater
 # Schlüssel wird sofort wieder gelöscht. Vorher: UsbDk-Reste und blockierte MediaTek-Pakete für 0E8D:2000 entfernen.
-R1_WIN_WINUSB = r"""Import-Module Microsoft.PowerShell.Security, PKI -ErrorAction SilentlyContinue  # Laufwerk Cert: + New-SelfSignedCertificate
+R1_WIN_WINUSB = r"""# Windows PowerShell 5.1 mit eigenen Modulpfaden (ein geerbter PowerShell-7-Pfad versteckt PKI und das Laufwerk Cert:)
+$env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
+Import-Module "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules\Microsoft.PowerShell.Security" -ErrorAction SilentlyContinue
+Import-Module "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules\PKI" -ErrorAction SilentlyContinue
 trap { Add-Content (Join-Path (Join-Path $env:TEMP 'jarvis-r1-winusb') 'treiber.log') "Fehler: $_"; continue }
 $ErrorActionPreference = 'Continue'
 $t = Join-Path $env:TEMP 'jarvis-r1-winusb'; Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue
@@ -67654,6 +67657,7 @@ def _r1_ps_admin(script: str, name: str, timeout: float = 900) -> None:
     ps1.write_text(script, encoding="utf-8")
     ps = str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
     _r1_run([ps, "-NoProfile", "-Command",
+             "$env:PSModulePath = \"$env:ProgramFiles\\WindowsPowerShell\\Modules;$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\Modules\"; "
              f"Start-Process '{ps}' -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','\"{ps1}\"'"], timeout)
 
 
