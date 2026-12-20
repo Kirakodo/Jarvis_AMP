@@ -94465,12 +94465,27 @@ TOOLS["gedaechtnis_pflege"]["desc"] = (TOOLS["gedaechtnis_pflege"].get("desc", "
 # nie „git remote add/set-url“, nie „git push“ per Befehl. Hochladen nur über code_pr (eigener Branch jarvis/…,
 # nur origin, nie main, mit Rückfrage). Rückgängig = git stash (nichts geht verloren).
 # Datenschutz: Schalter „nur lokale KI“ (Code verlässt den Server nicht), Schrittgrenze je Auftrag (Kosten).
+# Teil 2 (Sven 20.12., Arbeitsweise wie Claude Code): Plan-Modus, Checkpoints/Rewind, Regeln (AGENTS.md, .claude/rules
+# auch je Pfad, eigene Jarvis-Regeln), Projekt-Gedächtnis, Compaction, Aufwand/Schnell, Skills, Slash-Befehle
+# (.claude/commands), Subagents, Hooks, @Dateien, Notebooks, Sitzungen (fortsetzen/verzweigen/benennen/export),
+# parallele Aufträge in Git-Worktrees, Zeitpläne + Auslöser per API, PR-Review mit Schweregraden + REVIEW.md,
+# PR-Wächter (rote Checks melden, auf Wunsch reparieren), Berechtigungsregeln, Sandbox ohne Netz.
 # =====================================================================
 import fnmatch  # noqa: E402
+import shlex  # noqa: E402
+import shutil  # noqa: E402
 CODE_DIR = DATA_DIR / "code"
 PUSH_KINDS["code"] = "Programmieren (Aufträge fertig, Rückfragen)"
 FACT_KINDS.setdefault("projekt", "Projekt")
-_CODE_CFG_DEF = {"ki": "auto", "max_schritte": 30, "befehle": "tests_frei", "pruefen": True, "fremde_repos": False}
+_CODE_CFG_DEF = {"ki": "auto", "max_schritte": 30, "befehle": "tests_frei", "pruefen": True, "fremde_repos": False,
+                 "aufwand": "mittel", "plan_modus": False, "regeln": "", "erlaubt": [], "verboten": [], "sandbox": False,
+                 "pr_waechter": True, "pr_autofix": False}
+# Aufwand: Faktor für die Schrittgrenze, Antwortlänge, Sicherheits-Blick am Ende
+_CODE_AUFWAND = {"schnell": {"f": 0.5, "tok": 1500, "pruefen": False, "name": "schnell"},
+                 "niedrig": {"f": 0.6, "tok": 1800, "pruefen": False, "name": "niedrig"},
+                 "mittel": {"f": 1.0, "tok": 2500, "pruefen": True, "name": "mittel"},
+                 "hoch": {"f": 2.0, "tok": 4000, "pruefen": True, "name": "hoch"}}
+_CODE_CP = contextvars.ContextVar("code_cp", default=None)  # Checkpoint-Ziel der laufenden Arbeit {"sid", "schritt"}
 _CODE_SKIP_DIRS = {".git", "node_modules", "venv", ".venv", "env", "__pycache__", "dist", "build", ".gradle", ".idea", ".vscode",
                    ".pio", "target", ".next", ".cache", "vendor", "Pods", ".mypy_cache", ".pytest_cache", ".ruff_cache", "coverage"}
 _CODE_GEHEIM = _re.compile(r"(?:^|/)(?:\.env(?:\.[\w.-]+)?|config\.php|token\.php|secrets?\.(?:json|ya?ml|toml|txt)|id_(?:rsa|ed25519|ecdsa)"
@@ -94504,6 +94519,13 @@ def code_cfg() -> dict:
     out["max_schritte"] = max(5, min(80, int(out.get("max_schritte") or 30)))
     out["ki"] = out["ki"] if out["ki"] in ("auto", "lokal") else "auto"
     out["befehle"] = out["befehle"] if out["befehle"] in ("tests_frei", "fragen") else "tests_frei"
+    out["aufwand"] = out["aufwand"] if out["aufwand"] in _CODE_AUFWAND else "mittel"
+    for k in ("erlaubt", "verboten"):
+        v = out.get(k) or []
+        out[k] = [x.strip() for x in (v.split(",") if isinstance(v, str) else v) if str(x).strip()][:40]
+    for k in ("plan_modus", "sandbox", "pr_waechter", "pr_autofix", "pruefen", "fremde_repos"):
+        out[k] = bool(out.get(k))
+    out["regeln"] = str(out.get("regeln") or "")[:4000]
     return out
 
 
@@ -94544,6 +94566,8 @@ def _code_projekt(name: str = "") -> tuple[str, dict]:
     if not p:
         raise RuntimeError("Noch kein Programmier-Projekt. Sag z. B. „hol das Repo Jarvis_AMP zum Programmieren“.")
     n = str(name or "").strip()
+    if n in p:
+        return n, p[n]
     if n:
         k = _code_slug(n.split("/")[-1])
         hit = k if k in p else next((x for x in p if k in x or _code_slug(p[x].get("repo", "")).endswith(k)), "")
@@ -94860,12 +94884,55 @@ def code_lesen(name: str = "", pfad: str = "", von: int = 1, bis: int = 0) -> st
     f = _code_path(_code_root(info), pfad)
     if not f.is_file():
         raise RuntimeError(f"Datei „{pfad}“ gibt es nicht")
+    if f.suffix.lower() == ".ipynb":
+        return _code_nb_text(f, pfad)
     ls = f.read_text("utf-8", "replace").splitlines()
     von = max(1, int(von or 1))
     bis = int(bis or 0) or min(len(ls), von + 399)
     bis = min(len(ls), bis, von + 599)
     body = "\n".join(f"{i:>5}  {ls[i - 1]}" for i in range(von, bis + 1))
     return f"{pfad} (Zeilen {von}-{bis} von {len(ls)})\n{body}" + (f"\n… weiter mit von={bis + 1}" if bis < len(ls) else "")
+
+
+def _code_nb_text(f: Path, pfad: str) -> str:
+    try:
+        nb = _json.loads(f.read_text("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"Notebook nicht lesbar: {exc}") from exc
+    out = [f"{pfad} (Jupyter-Notebook, {len(nb.get('cells') or [])} Zellen; ändern mit zelle nr)"]
+    for i, c in enumerate(nb.get("cells") or [], 1):
+        src = "".join(c.get("source") or []) if isinstance(c.get("source"), list) else str(c.get("source") or "")
+        out.append(f"--- Zelle {i} [{c.get('cell_type', '?')}] ---\n{src[:4000]}")
+        for o in (c.get("outputs") or [])[:2]:
+            t = "".join(o.get("text") or []) if isinstance(o.get("text"), list) else str(o.get("text") or (o.get("data") or {}).get("text/plain") or "")
+            if t:
+                out.append(f"  (Ausgabe) {str(t)[:400]}")
+    return _code_tail("\n".join(out), 20000)
+
+
+def code_zelle(name: str = "", pfad: str = "", nr: int = 0, inhalt: str = "", art: str = "") -> str:
+    """Zelle eines Jupyter-Notebooks ersetzen (nr ab 1) oder mit nr=0 anhängen."""
+    n, info = _code_projekt(name)
+    f = _code_path(_code_root(info), pfad)
+    nb = _json.loads(f.read_text("utf-8")) if f.is_file() else {"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}
+    cells = nb.setdefault("cells", [])
+    zeilen = [z + "\n" for z in str(inhalt).split("\n")]
+    if zeilen:
+        zeilen[-1] = zeilen[-1].rstrip("\n")
+    nr = int(nr or 0)
+    if 1 <= nr <= len(cells):
+        c = cells[nr - 1]
+        c["source"] = zeilen
+        if art in ("code", "markdown"):
+            c["cell_type"] = art
+        if c.get("cell_type") == "code":
+            c["outputs"], c["execution_count"] = [], None
+    else:
+        t = art if art in ("code", "markdown") else "code"
+        cells.append({"cell_type": t, "metadata": {}, "source": zeilen, **({"outputs": [], "execution_count": None} if t == "code" else {})})
+        nr = len(cells)
+    code_aendern(n, pfad, inhalt=_json.dumps(nb, ensure_ascii=False, indent=1) + "\n")
+    return f"Notebook {pfad}: Zelle {nr} gesetzt"
 
 
 def _code_log(name: str, was: str) -> None:
@@ -94881,6 +94948,7 @@ def code_aendern(name: str = "", pfad: str = "", alt: str = "", neu: str = "", i
     """alt -> neu ersetzen (alt muss genau einmal vorkommen, außer alle=True) oder mit inhalt die ganze Datei schreiben."""
     n, info = _code_projekt(name)
     f = _code_path(_code_root(info), pfad, schreiben=True)
+    _code_cp_merken(n, _code_root(info), f)
     if inhalt is not None:
         neu_datei = not f.exists()
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -94902,8 +94970,32 @@ def code_aendern(name: str = "", pfad: str = "", alt: str = "", neu: str = "", i
     return f"Geändert: {pfad} ({k if alle else 1} Stelle)"
 
 
+def _code_regel_trifft(cmd: str, regeln: list) -> str:
+    c = " ".join(str(cmd or "").split()).lower()
+    return next((r for r in regeln if c == r.lower() or c.startswith(r.lower().rstrip("*").rstrip() + (" " if not r.endswith("*") else ""))
+                 or (r.endswith("*") and c.startswith(r[:-1].lower()))), "")
+
+
 def _code_befehl_sicher(cmd: str) -> bool:
-    return bool(_CODE_SICHER.match(cmd or "")) and not _CODE_KETTE.search(cmd or "")
+    if _CODE_KETTE.search(cmd or "") or _code_regel_trifft(cmd, code_cfg()["verboten"]):
+        return False
+    return bool(_CODE_SICHER.match(cmd or "")) or bool(_code_regel_trifft(cmd, code_cfg()["erlaubt"]))
+
+
+_code_sandbox_ok: dict = {}
+
+
+async def _code_sandbox_cmd(cmd: str, cwd: Path) -> tuple[str, str]:
+    """Sandbox ohne Netz (unshare -rn), wenn der Server es kann. Gibt (Befehl, Hinweis) zurück."""
+    if "ok" not in _code_sandbox_ok:
+        ok = False
+        if shutil.which("unshare"):
+            rc, _o = await _code_exec(["unshare", "-rn", "true"], cwd, 10)
+            ok = rc == 0
+        _code_sandbox_ok["ok"] = ok
+    if not _code_sandbox_ok["ok"]:
+        return cmd, "(Sandbox auf diesem Server nicht verfügbar, Befehl lief normal.)\n"
+    return "unshare -rn sh -c " + shlex.quote(cmd), ""
 
 
 async def code_befehl(name: str = "", befehl: str = "", zeit: int = 300) -> dict:
@@ -94913,7 +95005,14 @@ async def code_befehl(name: str = "", befehl: str = "", zeit: int = 300) -> dict
         raise RuntimeError("Befehl fehlt")
     if _CODE_VERBOTEN.search(cmd):
         raise RuntimeError("Dieser Befehl ist gesperrt (kein git push/remote, nichts Zerstörerisches). Hochladen nur über einen Pull Request.")
+    r = _code_regel_trifft(cmd, code_cfg()["verboten"])
+    if r:
+        raise RuntimeError(f"Dieser Befehl ist in deinen Berechtigungsregeln verboten („{r}“).")
+    hinweis = ""
+    if code_cfg()["sandbox"]:
+        cmd, hinweis = await _code_sandbox_cmd(cmd, _code_root(info))
     rc, out = await _code_exec(cmd, _code_root(info), max(10, min(1800, int(zeit or 300))), shell=True)
+    out = hinweis + out
     _code_log(n, f"Befehl ({rc}): {cmd}")
     return {"rc": rc, "ausgabe": _code_tail(out)}
 
@@ -94976,19 +95075,20 @@ async def code_pr(name: str = "", titel: str = "", beschreibung: str = "") -> di
     rc, st = await _code_git(root, "status", "--porcelain")
     if not st.strip():
         raise RuntimeError("Es gibt keine Änderungen für einen Pull Request.")
-    base = info.get("branch") or "main"
+    heim = info.get("branch") or "main"
+    base = info.get("pr_base") or heim
     titel = (str(titel or "").strip() or "Änderungen von Jarvis")[:100]
     branch = f"jarvis/{_code_slug(titel)[:40]}-{int(time.time()) % 100000}"
-    if branch in (base, "main", "master"):
+    if branch in (base, heim, "main", "master"):
         raise RuntimeError("Ungültiger Branch")
     for args in (("checkout", "-q", "-b", branch), ("add", "-A", "--", ".", *_CODE_MUELL_PATHSPEC), ("commit", "-q", "-m", titel, "-m", "Von Jarvis (Programmier-KI) erstellt.")):
         rc, out = await _code_git(root, *args)
         if rc != 0:
-            await _code_git(root, "checkout", "-q", base)
+            await _code_git(root, "checkout", "-q", heim)
             raise RuntimeError(f"git {args[0]}: {out[-300:]}")
     rc, out = await _code_git(root, "push", "-q", "origin", f"{branch}:{branch}", timeout=300, token=True)
     if rc != 0:
-        await _code_git(root, "checkout", "-q", base)
+        await _code_git(root, "checkout", "-q", heim)
         raise RuntimeError("Hochladen ging nicht: " + out[-300:].strip() + " (Token braucht Contents: Read and write)")
     tok = _secrets_load().get("github_token")
     body = (str(beschreibung or "").strip() + "\n\n---\n_Von Jarvis (Programmier-KI) erstellt. Bitte prüfen, bevor du mergst._").strip()
@@ -94996,11 +95096,15 @@ async def code_pr(name: str = "", titel: str = "", beschreibung: str = "") -> di
         r = await c.post(f"https://api.github.com/repos/{info['repo']}/pulls",
                          headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
                          json={"title": titel, "head": branch, "base": base, "body": body})
-    await _code_git(root, "checkout", "-q", base)  # Arbeitsordner wieder sauber auf dem Hauptzweig
+    await _code_git(root, "checkout", "-q", heim)  # Arbeitsordner wieder sauber auf seinem Zweig
     if r.status_code >= 300:
         raise RuntimeError(f"Pull Request ging nicht: HTTP {r.status_code} {r.text[:200]} (Branch {branch} ist hochgeladen)")
     pr = r.json()
     _code_log(n, f"Pull Request #{pr.get('number')}: {titel}")
+    prs = [x for x in (_kv_get("code_prs", []) or []) if not (x.get("repo") == info["repo"] and x.get("nummer") == pr.get("number"))]
+    prs.append({"repo": info["repo"], "nummer": pr.get("number"), "branch": branch, "projekt": info.get("worktree_von") or n,
+                "titel": titel, "url": pr.get("html_url", ""), "status": "offen", "t": time.time()})
+    _kv_set("code_prs", prs[-40:])
     fact_add(f"Jarvis hat im Projekt {n} den Pull Request #{pr.get('number')} „{titel}“ geöffnet: {pr.get('html_url')}", kind="projekt",
              source="Programmieren", ref=f"code:pr:{info['repo']}#{pr.get('number')}", unique_ref=True)
     return {"ok": True, "url": pr.get("html_url", ""), "nummer": pr.get("number"), "branch": branch}
@@ -95021,6 +95125,49 @@ _CODE_PRUEF_ARTEN = {
 }
 
 
+_CODE_SCHWERE = (" Markiere jeden Fund mit Schweregrad: 🔴 wichtig (Fehler/Lücke, muss behoben werden), 🟡 mittel (sollte behoben werden), "
+                 "⚪ klein (Kleinigkeit). Sortiere nach Schwere. Halte dich an die Review-Regeln des Projekts, falls angegeben. "
+                 "Gibt es nichts zu beanstanden, sag das in einem Satz.")
+
+
+async def code_pr_review(repo: str, nummer: int, kommentieren: bool = False, art: str = "review") -> dict:
+    """GitHub-PR prüfen (Diff von GitHub, REVIEW.md des Repos), Funde mit Schweregraden; auf Wunsch als Kommentar in den PR."""
+    repo = _code_repo_ok(repo or (_code_projekte().get(_code_aktiv_name(), {}) or {}).get("repo") or REPO)
+    tok = _secrets_load().get("github_token")
+    h = {"Accept": "application/vnd.github+json", **({"Authorization": f"Bearer {tok}"} if tok else {})}
+    async with httpx.AsyncClient(timeout=40.0, headers=h) as c:
+        pr = await c.get(f"https://api.github.com/repos/{repo}/pulls/{int(nummer)}")
+        if pr.status_code != 200:
+            raise RuntimeError(f"PR #{nummer} in {repo} nicht gefunden (HTTP {pr.status_code})")
+        pr = pr.json()
+        d = await c.get(f"https://api.github.com/repos/{repo}/pulls/{int(nummer)}", headers={"Accept": "application/vnd.github.diff"})
+        diff = d.text if d.status_code == 200 else ""
+        rv = await c.get(f"https://api.github.com/repos/{repo}/contents/REVIEW.md", params={"ref": pr["base"]["ref"]},
+                         headers={"Accept": "application/vnd.github.raw"})
+        regeln = rv.text[:4000] if rv.status_code == 200 else ""
+    if not diff.strip():
+        raise RuntimeError("Der PR hat keinen Diff.")
+    art = "sicherheit" if _code_art(art) == "sicherheit" else "review"
+    msgs = [{"role": "system", "content": "Du bist ein sehr erfahrener Software-Entwickler. Antworte auf Deutsch, konkret, erfinde nichts. "
+                                          + _CODE_PRUEF_ARTEN[art] + _CODE_SCHWERE},
+            {"role": "user", "content": f"Pull Request #{nummer} in {repo}: {pr.get('title')}\n{(pr.get('body') or '')[:1500]}\n\n"
+                                        + (f"Review-Regeln (REVIEW.md):\n{regeln}\n\n" if regeln else "")
+                                        + f"Diff:\n```diff\n{diff[:40000]}\n```"}]
+    r = await ai_chat(msgs, max_tokens=2500, temperature=0.2, external=_code_extern(), timeout=240)
+    txt = str((r or {}).get("text") or "").strip()
+    if not txt:
+        raise RuntimeError("Keine KI erreichbar")
+    out = {"text": txt, "url": pr.get("html_url", ""), "kommentiert": False}
+    if kommentieren:
+        if not tok:
+            raise RuntimeError("Kein GitHub-Token eingetragen")
+        body = f"**Review von Jarvis**\n\n{txt}\n\n---\n_Von Jarvis (Programmier-KI) erstellt._"
+        async with httpx.AsyncClient(timeout=30.0, headers=h) as c:
+            k = await c.post(f"https://api.github.com/repos/{repo}/pulls/{int(nummer)}/reviews", json={"event": "COMMENT", "body": body})
+        out["kommentiert"] = k.status_code < 300
+    return out
+
+
 def _code_art(a: str) -> str:
     a = _pc_norm(a or "review")
     for k, keys in (("erklaeren", ("erklaer", "erkla", "verstehen", "was macht")), ("sicherheit", ("sicher", "luecke", "lucke", "security", "schwach")),
@@ -95039,6 +95186,10 @@ async def code_pruefen(name: str = "", art: str = "review", pfad: str = "", frag
     else:
         n, info = _code_projekt(name)
         kontext = _code_kontext_text(n, info)
+        if art in ("review", "sicherheit"):
+            rv = _code_root(info) / "REVIEW.md"
+            if rv.is_file():
+                kontext += "\nReview-Regeln des Projekts (REVIEW.md):\n" + rv.read_text("utf-8", "ignore")[:4000]
         if pfad and pfad not in ("aenderungen", "änderungen", "diff"):
             stueck = code_lesen(n, pfad, von, bis or 0)
             wo = pfad
@@ -95048,7 +95199,8 @@ async def code_pruefen(name: str = "", art: str = "review", pfad: str = "", frag
                 raise RuntimeError("Keine offenen Änderungen. Sag mir eine Datei (pfad) oder füge Code ein.")
             stueck, wo = d["diff"][:30000], "offene Änderungen (Diff)"
     msgs = [{"role": "system", "content": "Du bist ein sehr erfahrener Software-Entwickler und erklärst auf Deutsch in einfachen Worten. "
-                                          "Sei konkret und ehrlich, erfinde nichts. " + _CODE_PRUEF_ARTEN[art]},
+                                          "Sei konkret und ehrlich, erfinde nichts. " + _CODE_PRUEF_ARTEN[art]
+                                          + (_CODE_SCHWERE if art in ("review", "sicherheit") else "")},
             {"role": "user", "content": (kontext + "\n\n" if kontext else "") + (f"Frage/Fehlerbeschreibung: {frage}\n\n" if frage else "")
                                         + f"Code ({wo}):\n```\n{stueck}\n```"}]
     r = await ai_chat(msgs, max_tokens=2200, temperature=0.2, external=_code_extern(), timeout=240)
@@ -95060,24 +95212,34 @@ async def code_pruefen(name: str = "", art: str = "review", pfad: str = "", frag
 
 # ---------------- Programmier-Auftrag (Agent, läuft als Gedanke) ----------------
 _CODE_AGENT_SYS = """Du bist Jarvis' Programmier-Agent. Du arbeitest selbstständig in einem Software-Projekt auf dem Server.
+Arbeitsweise wie ein guter Entwickler: planen, ausführen, prüfen.
 Antworte IMMER mit genau EINEM JSON-Objekt, sonst nichts:
 {"gedanke": "kurz, was du als Nächstes tust und warum", "werkzeug": "<name>", "args": {...}}
 Werkzeuge:
 - plan {"schritte": ["…", "…"]}  – zuerst: Ziel in 2-8 Schritte zerlegen
 - dateien {"pfad": "", "muster": "*.py"}  – Dateien auflisten
 - suchen {"muster": "regex", "pfad": ""}  – im Code suchen (Datei:Zeile)
-- lesen {"pfad": "…", "von": 1, "bis": 200}  – Datei mit Zeilennummern lesen
+- lesen {"pfad": "…", "von": 1, "bis": 200}  – Datei mit Zeilennummern lesen (Notebooks: Zellen)
 - aendern {"pfad": "…", "alt": "genauer alter Text", "neu": "neuer Text"}  – Stelle ersetzen (alt muss genau einmal vorkommen)
 - schreiben {"pfad": "…", "inhalt": "ganze Datei"}  – neue Datei anlegen oder ganz neu schreiben
+- zelle {"pfad": "x.ipynb", "nr": 3, "inhalt": "…", "art": "code|markdown"}  – Notebook-Zelle ersetzen (nr 0 = anhängen)
 - befehl {"befehl": "…"}  – Befehl im Projektordner (nur Tests, Prüfen, Bauen, Lesen; kein git push, keine Verkettung)
 - tests {}  – erkannte Tests laufen lassen
 - diff {}  – deine bisherigen Änderungen ansehen
-- frage {"text": "…"}  – Rückfrage an den Nutzer, wenn du ohne seine Entscheidung nicht weiterkommst (beendet den Auftrag)
+- unteragent {"aufgaben": ["…", "…"]}  – Recherche-Helfer mit eigenem Kontext (nur lesen/suchen), laufen parallel, geben Zusammenfassungen zurück. Gut für „wo wird X benutzt“, „wie funktioniert Modul Y“.
+- skill {"name": "…"}  – eine der unten genannten Projekt-Skills (Wissen/Arbeitsablauf) laden
+- merken {"text": "…"}  – etwas Dauerhaftes über dieses Projekt merken (für spätere Aufträge)
+- frage {"text": "…"}  – Rückfrage an den Nutzer, wenn du ohne seine Entscheidung nicht weiterkommst (pausiert den Auftrag)
 - fertig {"zusammenfassung": "was du geändert hast, in 2-4 Sätzen"}
 Regeln: Erst verstehen (suchen/lesen), dann ändern. Kleine, gezielte Änderungen im Stil des Projekts (Einrückung, Namen, Bibliotheken).
 Mehrere Dateien einbeziehen, wenn nötig. Nach Änderungen testen (tests oder passender befehl) und Fehler selbst beheben.
 Nichts erfinden: Funktionen/Dateien erst nachsehen. Keine Geheimnisse (Passwörter, Tokens) in den Code. Nie hochladen (das macht der Nutzer per Pull Request).
 Halte die Projekt-Regeln ein."""
+_CODE_PLAN_SYS = ("\n\nPLAN-MODUS: Du darfst noch NICHTS ändern (kein aendern/schreiben/zelle/befehl außer Lesen). Untersuche das Projekt "
+                  "gründlich, dann gib mit plan einen genauen Plan (welche Dateien, was genau, wie getestet wird) und beende mit fertig "
+                  "(zusammenfassung = der Plan in Worten). Der Nutzer gibt den Plan frei, erst dann wird umgesetzt.")
+_CODE_AENDERND = ("aendern", "ersetzen", "schreiben", "zelle", "befehl", "tests")
+_CODE_NUR_LESEN = _re.compile(r"^\s*(?:ls|cat|head|tail|wc|git\s+(?:status|diff|log|show|branch))\b")
 
 
 def _code_auftraege() -> list:
@@ -95087,7 +95249,7 @@ def _code_auftraege() -> list:
 def _code_auftrag_save(a: dict) -> None:
     lst = [x for x in _code_auftraege() if x.get("id") != a["id"]]
     lst.append(a)
-    _kv_set("code_auftraege", lst[-30:])
+    _kv_set("code_auftraege", lst[-40:])
 
 
 def _code_auftrag_get(ref: str = "") -> dict | None:
@@ -95100,7 +95262,199 @@ def _code_auftrag_get(ref: str = "") -> dict | None:
     if r.isdigit() and 1 <= int(r) <= len(lst):
         return lst[-int(r)]
     k = _pc_norm(r)
-    return next((x for x in reversed(lst) if x["id"] == r or k in _pc_norm(x.get("ziel", ""))), None)
+    return next((x for x in reversed(lst) if x["id"] == r or k in _pc_norm(x.get("name", "")) or k in _pc_norm(x.get("ziel", ""))), None)
+
+
+# ---------------- Checkpoints (Rewind) ----------------
+def _code_cp_file(sid: str) -> Path:
+    return CODE_DIR / ".checkpoints" / f"{_code_slug(sid)}.json"
+
+
+def _code_cp_load(sid: str) -> list:
+    try:
+        return _json.loads(_code_cp_file(sid).read_text("utf-8"))
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _code_cp_merken(n: str, root: Path, f: Path, sid: str = "", schritt: int = 0) -> None:
+    """Vor jeder Änderung den alten Inhalt sichern (je Auftrag/Schritt), damit „geh zurück zu Schritt 3“ geht."""
+    cp = _CODE_CP.get()
+    sid = sid or (cp or {}).get("sid") or f"chat-{n}"
+    schritt = schritt or (cp or {}).get("schritt") or 0
+    lst = _code_cp_load(sid)
+    if not schritt:
+        schritt = (max((e["schritt"] for e in lst), default=0) + 1)
+    rel = f.resolve().relative_to(root.resolve()).as_posix()
+    if any(e["schritt"] == schritt and e["pfad"] == rel for e in lst):
+        return
+    try:
+        alt = f.read_text("utf-8") if f.is_file() else None
+    except Exception:  # noqa: BLE001
+        return
+    if alt is not None and len(alt) > 2_000_000:
+        return
+    lst.append({"schritt": schritt, "projekt": n, "pfad": rel, "alt": alt, "t": time.time()})
+    p = _code_cp_file(sid)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(_json.dumps(lst[-400:], ensure_ascii=False), "utf-8")
+
+
+def code_rewind(sid: str, schritt: int) -> str:
+    """Stand von vor Schritt <schritt> wiederherstellen. Der aktuelle Stand wird vorher selbst gesichert (Rewind ist umkehrbar)."""
+    lst = _code_cp_load(sid)
+    sel = [e for e in lst if e["schritt"] >= int(schritt)]
+    if not sel:
+        return f"Ab Schritt {schritt} wurde nichts geändert."
+    neu = max(e["schritt"] for e in lst) + 1
+    erste: dict[tuple, dict] = {}
+    for e in sorted(sel, key=lambda e: e["schritt"]):
+        erste.setdefault((e["projekt"], e["pfad"]), e)
+    namen = []
+    for (proj, rel), e in erste.items():
+        n, info = _code_projekt(proj)
+        root = _code_root(info)
+        f = _code_path(root, rel)
+        _code_cp_merken(n, root, f, sid=sid, schritt=neu)
+        if e["alt"] is None:
+            if f.exists():
+                f.unlink()
+        else:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(e["alt"], "utf-8")
+        namen.append(rel)
+        _code_log(n, f"Rewind auf vor Schritt {schritt}: {rel}")
+    return (f"Zurück auf den Stand vor Schritt {schritt}: {', '.join(namen[:8])}{' …' if len(namen) > 8 else ''}. "
+            f"Rückgängig machen: „geh zurück zu Schritt {neu}“.")
+
+
+# ---------------- Regeln, Skills, Slash-Befehle, Projekt-Gedächtnis ----------------
+def _code_frontmatter(t: str) -> tuple[dict, str]:
+    m = _re.match(r"^---\s*\n(.*?)\n---\s*\n?", t, _re.S)
+    if not m:
+        return {}, t
+    fm: dict = {}
+    key = ""
+    for line in m.group(1).splitlines():
+        kv = _re.match(r"^([\w-]+)\s*:\s*(.*)$", line)
+        if kv:
+            key, v = kv.group(1).lower(), kv.group(2).strip()
+            fm[key] = [x.strip(" '\"") for x in v.strip("[]").split(",") if x.strip()] if v.startswith("[") else v.strip("'\"")
+        elif key and _re.match(r"^\s*-\s+", line):
+            fm[key] = (fm[key] if isinstance(fm.get(key), list) else ([fm[key]] if fm.get(key) else [])) + [line.split("-", 1)[1].strip(" '\"")]
+    return fm, t[m.end():]
+
+
+def _code_regeln(root: Path) -> list[dict]:
+    """.claude/rules/**/*.md: ohne paths = immer, mit paths (Globs) = nur bei passenden Dateien."""
+    out = []
+    d = root / ".claude" / "rules"
+    if d.is_dir():
+        for f in sorted(d.rglob("*.md"))[:40]:
+            try:
+                fm, body = _code_frontmatter(f.read_text("utf-8", "ignore"))
+            except Exception:  # noqa: BLE001
+                continue
+            paths = fm.get("paths") or fm.get("globs") or []
+            paths = [paths] if isinstance(paths, str) else paths
+            out.append({"name": f.relative_to(d).as_posix(), "paths": [p for p in paths if p], "text": body.strip()[:3000]})
+    return out
+
+
+def _code_regel_passt(r: dict, rel: str) -> bool:
+    return any(fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(rel, g.replace("**/", "")) for g in r["paths"])
+
+
+def _code_skills(root: Path) -> dict:
+    out = {}
+    for base in (root / ".claude" / "skills", DATA_DIR / "code_skills"):
+        if base.is_dir():
+            for f in sorted(base.glob("*/SKILL.md"))[:60]:
+                try:
+                    fm, _b = _code_frontmatter(f.read_text("utf-8", "ignore"))
+                except Exception:  # noqa: BLE001
+                    continue
+                out.setdefault(str(fm.get("name") or f.parent.name), {"desc": str(fm.get("description") or "")[:200], "pfad": str(f)})
+    return out
+
+
+def _code_slash(root: Path) -> dict:
+    out = {}
+    for base in (root / ".claude" / "commands", DATA_DIR / "code_commands"):
+        if base.is_dir():
+            for f in sorted(base.rglob("*.md"))[:80]:
+                out.setdefault(f.relative_to(base).with_suffix("").as_posix().replace("/", ":"), str(f))
+    return out
+
+
+def _code_slash_ziel(ziel: str, root: Path) -> str:
+    m = _re.match(r"^\s*/([\w:.-]+)\s*(.*)$", ziel, _re.S)
+    if not m:
+        return ziel
+    cmds = _code_slash(root)
+    f = cmds.get(m.group(1))
+    if not f:
+        raise RuntimeError(f"Befehl /{m.group(1)} gibt es nicht. Vorhanden: {', '.join('/' + k for k in cmds) or 'keine (.claude/commands/*.md)'}")
+    _fm, body = _code_frontmatter(Path(f).read_text("utf-8", "ignore"))
+    args = m.group(2).strip()
+    body = body.replace("$ARGUMENTS", args)
+    for i, w in enumerate(args.split(), 1):
+        body = body.replace(f"${i}", w)
+    return body.strip()
+
+
+def _code_haupt(n: str) -> str:
+    return (_code_projekte().get(n) or {}).get("worktree_von") or n
+
+
+def _code_notizen(n: str) -> list:
+    return (_code_projekte().get(_code_haupt(n)) or {}).get("notizen") or []
+
+
+def code_merken(n: str, text: str) -> str:
+    text = " ".join(str(text or "").split())[:400]
+    if len(text) < 5:
+        raise RuntimeError("Was soll ich mir merken?")
+    h = _code_haupt(n)
+    p = _code_projekte()
+    lst = [x for x in (p[h].get("notizen") or []) if x.get("text") != text]
+    lst.append({"text": text, "t": time.time()})
+    p[h]["notizen"] = lst[-60:]
+    _code_save_projekte(p)
+    try:  # alles Gelernte ins Gehirn
+        fact_add(f"Projekt {h}: {text}", kind="projekt", source="Programmieren")
+    except Exception:  # noqa: BLE001
+        pass
+    return "Gemerkt."
+
+
+def _code_kontext_prompt(n: str, info: dict) -> str:
+    root = _code_root(info)
+    s = _code_kontext_text(n, info, lang=True)
+    g = code_cfg()["regeln"]
+    if g:
+        s += "\nJarvis-Regeln für alle Projekte (vom Nutzer):\n" + g
+    immer = [r for r in _code_regeln(root) if not r["paths"]]
+    if immer:
+        s += "\nRegeln (.claude/rules):\n" + "\n".join(f"[{r['name']}] {r['text']}" for r in immer)[:4000]
+    nz = _code_notizen(n)
+    if nz:
+        s += "\nGemerkt zu diesem Projekt:\n" + "\n".join("- " + x["text"] for x in nz[-25:])
+    sk = _code_skills(root)
+    if sk:
+        s += "\nSkills (mit skill laden, wenn passend):\n" + "\n".join(f"- {k}: {v['desc']}" for k, v in sk.items())
+    return s
+
+
+def _code_at_dateien(ziel: str, n: str) -> str:
+    """@pfad im Auftrag: Datei gleich mitgeben."""
+    out = []
+    for m in list(_re.finditer(r"(?<![\w@])@([\w./-]+[\w/])", ziel))[:5]:
+        try:
+            out.append(code_lesen(n, m.group(1), 1, 300))
+        except Exception:  # noqa: BLE001
+            continue
+    return ("\n\nMitgegebene Dateien:\n" + "\n\n".join(out)) if out else ""
 
 
 async def _code_do(n: str, w: str, a: dict, agent: bool = True) -> str:
@@ -95115,11 +95469,13 @@ async def _code_do(n: str, w: str, a: dict, agent: bool = True) -> str:
         return code_aendern(n, a.get("pfad") or "", str(a.get("alt") or ""), str(a.get("neu") or ""), alle=bool(a.get("alle")))
     if w == "schreiben":
         return code_aendern(n, a.get("pfad") or "", inhalt=str(a.get("inhalt") or ""))
+    if w == "zelle":
+        return code_zelle(n, a.get("pfad") or "", int(a.get("nr") or 0), str(a.get("inhalt") or ""), str(a.get("art") or ""))
     if w == "befehl":
         cmd = str(a.get("befehl") or "")
         if agent and not _code_befehl_sicher(cmd):
-            return ("Nicht erlaubt im Auftrag: nur einzelne Test-/Prüf-/Bau-/Lese-Befehle (pytest, npm test, go test, ls, git diff …), "
-                    "keine Verkettung. Nimm einen anderen Weg oder stell eine frage.")
+            return ("Nicht erlaubt im Auftrag: nur einzelne Test-/Prüf-/Bau-/Lese-Befehle (pytest, npm test, go test, ls, git diff …) "
+                    "oder was der Nutzer erlaubt hat, keine Verkettung. Nimm einen anderen Weg oder stell eine frage.")
         r = await code_befehl(n, cmd, int(a.get("zeit") or 300))
         return f"Rückgabe {r['rc']}\n{r['ausgabe']}"
     if w == "tests":
@@ -95133,38 +95489,131 @@ async def _code_do(n: str, w: str, a: dict, agent: bool = True) -> str:
     raise RuntimeError(f"unbekanntes Werkzeug „{w}“")
 
 
+async def _code_hook(n: str, art: str, datei: str = "") -> str:
+    """Hooks des Projekts (vom Nutzer eingestellt): nach jeder Änderung / nach jedem Auftrag ein Befehl, z. B. eslint --fix {datei}."""
+    cmd = str(((_code_projekte().get(_code_haupt(n)) or {}).get("hooks") or {}).get(art) or "").strip()
+    if not cmd:
+        return ""
+    cmd = cmd.replace("{datei}", shlex.quote(datei) if datei else "")
+    try:
+        r = await code_befehl(n, cmd, 300)
+        return f"\nHook ({art}) „{cmd}“: Rückgabe {r['rc']}\n{_code_tail(r['ausgabe'], 2500)}"
+    except Exception as exc:  # noqa: BLE001
+        return f"\nHook ({art}) ging nicht: {exc}"
+
+
 def _code_kurz(w: str, a: dict) -> str:
-    for k in ("pfad", "muster", "befehl", "text"):
+    for k in ("pfad", "muster", "befehl", "text", "name"):
         if a.get(k):
             return f"{w}: {str(a[k])[:80]}"
+    if a.get("aufgaben"):
+        return f"{w}: {len(a['aufgaben'])} Aufgabe(n)"
     return w
 
 
+# ---------------- Subagents: Recherche mit eigenem Kontext ----------------
+_CODE_SUB_SYS = """Du bist ein Recherche-Helfer in einem Software-Projekt. Du darfst nur lesen.
+Antworte IMMER mit genau EINEM JSON-Objekt: {"werkzeug": "<name>", "args": {...}}
+Werkzeuge: dateien {"pfad","muster"}, suchen {"muster","pfad"}, lesen {"pfad","von","bis"},
+fertig {"zusammenfassung": "Ergebnis kurz und genau, mit Datei:Zeile"}."""
+
+
+async def _code_unteragent(n: str, aufgabe: str, max_schritte: int = 10) -> str:
+    msgs = [{"role": "system", "content": _CODE_SUB_SYS}, {"role": "user", "content": "Aufgabe: " + str(aufgabe)[:1500]}]
+    for _ in range(max_schritte):
+        r = await ai_chat(msgs, max_tokens=1200, temperature=0.1, external=_code_extern(), timeout=180, json_mode=True)
+        d = _agent_json(str((r or {}).get("text") or ""))
+        w = _pc_norm(str(d.get("werkzeug") or "")).replace(" ", "_")
+        args = d.get("args") if isinstance(d.get("args"), dict) else {}
+        if w == "fertig" or not w:
+            return str(args.get("zusammenfassung") or d.get("zusammenfassung") or "(keine Antwort)")[:3000]
+        try:
+            res = await _code_do(n, w, args, agent=True) if w in ("dateien", "suchen", "lesen") else "Nur lesen erlaubt."
+        except Exception as exc:  # noqa: BLE001
+            res = f"FEHLER: {exc}"
+        msgs += [{"role": "assistant", "content": _json.dumps(d, ensure_ascii=False)[:2000]},
+                 {"role": "user", "content": "Ergebnis:\n" + _code_tail(str(res), 5000)}]
+        if len(msgs) > 16:
+            msgs = msgs[:2] + msgs[-12:]
+    return "Schrittgrenze erreicht, kein Ergebnis."
+
+
+async def _code_unteragenten(n: str, aufgaben: list) -> str:
+    aufgaben = [str(x) for x in (aufgaben or []) if str(x).strip()][:4]
+    if not aufgaben:
+        return "aufgaben fehlt"
+    res = await asyncio.gather(*[_code_unteragent(n, x) for x in aufgaben], return_exceptions=True)
+    return "\n\n".join(f"[{i + 1}] {x}\n→ {r if not isinstance(r, Exception) else 'Fehler: ' + str(r)}" for i, (x, r) in enumerate(zip(aufgaben, res)))
+
+
+# ---------------- Compaction ----------------
+async def _code_compact(msgs: list, a: dict) -> list:
+    alt = msgs[2:-12]
+    text = "\n".join(f"{m['role']}: {str(m['content'])[:700]}" for m in alt)[:20000]
+    s = ""
+    try:
+        r = await ai_chat([{"role": "system", "content": "Fasse den bisherigen Arbeitsverlauf eines Programmier-Agenten knapp zusammen: "
+                                                         "was er gefunden hat (Dateien, Stellen), was er geändert hat, was getestet ist, was noch offen ist. "
+                                                         "Höchstens 15 Zeilen, Fakten mit Datei:Zeile."},
+                           {"role": "user", "content": text}], max_tokens=700, temperature=0.1, external=_code_extern(), timeout=120)
+        s = str((r or {}).get("text") or "").strip()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Code] Zusammenfassen: {exc}", flush=True)
+    if not s:
+        s = "Bisherige Schritte: " + "; ".join(x["kurz"] for x in (a.get("schritte") or [])[-30:])
+    a["verlauf"] = s[:3000]
+    first = dict(msgs[1])
+    first["content"] = str(first["content"]).split("\n\nBisheriger Verlauf (zusammengefasst):")[0] + "\n\nBisheriger Verlauf (zusammengefasst):\n" + s \
+        + ("\nPlan: " + " | ".join(a.get("plan") or []) if a.get("plan") else "")
+    return [msgs[0], first] + msgs[-12:]
+
+
+# ---------------- Programmier-Auftrag (Agent, läuft als Gedanke) ----------------
 async def _code_agent(aid: str) -> dict:
     a = next((x for x in _code_auftraege() if x["id"] == aid), None)
     if not a:
         return {}
     run = _code_runs.setdefault(aid, {"stop": False})
     cfg = code_cfg()
+    auf = _CODE_AUFWAND[a.get("aufwand") or cfg["aufwand"]]
     n, info = _code_projekt(a["projekt"])
-    sysmsg = _CODE_AGENT_SYS + "\n\n" + _code_kontext_text(n, info, lang=True)
+    nur_plan = a.get("modus") == "plan"
+    root = _code_root(info)
+    sysmsg = _CODE_AGENT_SYS + (_CODE_PLAN_SYS if nur_plan else "") + "\n\n" + _code_kontext_prompt(n, info)
     try:
         er = agk_erfahrungen(a["ziel"], n=3)  # Gelerntes aus früheren Fehlern (Agenten-Kern)
         if er:
             sysmsg += "\nFrüher gelernt: " + " ".join(r["text"] for r in er)
     except Exception:  # noqa: BLE001
         pass
-    msgs = [{"role": "system", "content": sysmsg},
-            {"role": "user", "content": f"Ziel: {a['ziel']}\nFang mit plan an."}]
+    erst = f"Ziel: {a['ziel']}" + _code_at_dateien(a["ziel"], n)
+    if a.get("fortsetzung") is not None:
+        erst += ("\n\nDas ist die Fortsetzung eines früheren Laufs." + (f"\nBisheriger Plan: {' | '.join(a['plan'])}" if a.get("plan") else "")
+                 + (f"\nBisheriger Verlauf: {a['verlauf']}" if a.get("verlauf") else "")
+                 + ("\nBisherige Schritte: " + "; ".join(x["kurz"] for x in (a.get("schritte") or [])[-25:]) if a.get("schritte") else "")
+                 + (f"\nErgebnis damals: {a['zusammenfassung']}" if a.get("zusammenfassung") else "")
+                 + (f"\nDeine Rückfrage damals: {a['frage']}" if a.get("frage") else "")
+                 + f"\nDer Nutzer sagt jetzt: {a['fortsetzung'] or 'Mach weiter.'}"
+                 + ("\nDer Plan ist freigegeben: setze ihn jetzt um." if a.get("freigegeben") and not nur_plan else ""))
+    elif not a.get("plan"):
+        erst += "\nFang mit plan an."
+    msgs = [{"role": "system", "content": sysmsg}, {"role": "user", "content": erst}]
+    for k in ("frage", "fehler", "zusammenfassung", "tests", "pruefung"):
+        a.pop(k, None)
+    regeln_pfad = [r for r in _code_regeln(root) if r["paths"]]
+    gezeigt: set = set()
     fehl = 0
     a["status"] = "laeuft"
     _code_auftrag_save(a)
+    cp = {"sid": aid, "schritt": 0}
+    tok = _CODE_CP.set(cp)
+    grenze = max(4, int(cfg["max_schritte"] * auf["f"]))
     try:
-        for i in range(cfg["max_schritte"]):
+        for _i in range(grenze):
             if run.get("stop"):
                 a["status"] = "gestoppt"
                 break
-            r = await ai_chat(msgs, max_tokens=2500, temperature=0.2, external=_code_extern(), timeout=240, json_mode=True)
+            r = await ai_chat(msgs, max_tokens=auf["tok"], temperature=0.2, external=_code_extern(), timeout=240, json_mode=True)
             raw = str((r or {}).get("text") or "")
             d = _agent_json(raw)
             w = _pc_norm(str(d.get("werkzeug") or d.get("tool") or "")).replace(" ", "_")
@@ -95178,49 +95627,79 @@ async def _code_agent(aid: str) -> dict:
             fehl = 0
             if d.get("gedanke"):
                 bg_note(str(d["gedanke"])[:120])
+            cp["schritt"] = len(a.get("schritte") or []) + 1
             if w == "plan":
-                a["plan"] = [str(s)[:160] for s in (args.get("schritte") or [])][:10]
-                res = "Plan gespeichert. Arbeite ihn jetzt Schritt für Schritt ab."
+                a["plan"] = [str(s)[:200] for s in (args.get("schritte") or [])][:12]
+                res = "Plan gespeichert." + (" Untersuche weiter, wenn nötig, dann fertig." if nur_plan else " Arbeite ihn jetzt Schritt für Schritt ab.")
             elif w == "fertig":
-                a["zusammenfassung"] = str(args.get("zusammenfassung") or d.get("gedanke") or "")[:1200]
-                a["status"] = "fertig"
+                a["zusammenfassung"] = str(args.get("zusammenfassung") or d.get("gedanke") or "")[:1500]
+                a["status"] = "plan_wartet" if nur_plan else "fertig"
                 break
             elif w == "frage":
                 a["frage"] = str(args.get("text") or "")[:600]
                 a["status"] = "frage"
                 break
+            elif nur_plan and w in _CODE_AENDERND and not (w == "befehl" and _CODE_NUR_LESEN.match(str(args.get("befehl") or ""))
+                                                       and not _CODE_KETTE.search(str(args.get("befehl") or ""))):
+                res = "PLAN-MODUS: noch nichts ändern. Erst plan, dann fertig; der Nutzer gibt frei."
+            elif w == "merken":
+                res = code_merken(n, str(args.get("text") or ""))
+            elif w == "skill":
+                sk = _code_skills(root).get(str(args.get("name") or ""))
+                res = Path(sk["pfad"]).read_text("utf-8", "ignore")[:8000] if sk else "Diesen Skill gibt es nicht."
+            elif w == "unteragent":
+                bg_note(f"{len(args.get('aufgaben') or [])} Recherche-Helfer laufen")
+                res = await _code_unteragenten(n, args.get("aufgaben") or ([args["aufgabe"]] if args.get("aufgabe") else []))
             else:
                 try:
                     res = await _code_do(n, w, args, agent=True)
+                    pf = str(args.get("pfad") or "")
+                    if w in ("lesen", "aendern", "ersetzen", "schreiben", "zelle") and pf:
+                        neu = [r_ for r_ in regeln_pfad if r_["name"] not in gezeigt and _code_regel_passt(r_, pf)]
+                        for r_ in neu:
+                            gezeigt.add(r_["name"])
+                        if neu:
+                            res += "\n\nRegeln für diesen Pfad:\n" + "\n".join(f"[{r_['name']}] {r_['text']}" for r_ in neu)
+                    if w in ("aendern", "ersetzen", "schreiben", "zelle") and pf:
+                        res += await _code_hook(n, "aenderung", pf)
                 except Exception as exc:  # noqa: BLE001
                     res = f"FEHLER: {exc}"
-            a.setdefault("schritte", []).append({"t": time.time(), "w": w, "kurz": _code_kurz(w, args), "ok": not str(res).startswith(("FEHLER", "Nicht erlaubt"))})
-            a["schritte"] = a["schritte"][-120:]
+            a.setdefault("schritte", []).append({"t": time.time(), "w": w, "kurz": _code_kurz(w, args),
+                                                 "ok": not str(res).startswith(("FEHLER", "Nicht erlaubt", "PLAN-MODUS"))})
+            a["schritte"] = a["schritte"][-150:]
             _code_auftrag_save(a)
             msgs += [{"role": "assistant", "content": _json.dumps(d, ensure_ascii=False)[:4000]},
                      {"role": "user", "content": "Ergebnis:\n" + _code_tail(str(res), 7000)}]
-            if len(msgs) > 26:  # Kontext klein halten: System + Ziel + die letzten Schritte
-                msgs = msgs[:2] + [{"role": "user", "content": "(Ältere Schritte gekürzt. Plan: " + " | ".join(a.get("plan") or []) + ")"},
-                                   {"role": "assistant", "content": "{\"gedanke\": \"weiter\"}"}] + msgs[-20:]
+            if len(msgs) > 28:  # Compaction: ältere Schritte zusammenfassen statt wegwerfen
+                bg_note("Fasst die bisherigen Schritte zusammen")
+                msgs = await _code_compact(msgs, a)
         else:
             a["status"] = "grenze"
-            a["zusammenfassung"] = a.get("zusammenfassung") or f"Schrittgrenze ({cfg['max_schritte']}) erreicht. Bisheriges bleibt als Änderung liegen."
+            a["zusammenfassung"] = a.get("zusammenfassung") or f"Schrittgrenze ({grenze}) erreicht. Bisheriges bleibt als Änderung liegen; „mach weiter“ setzt fort."
     except Exception as exc:  # noqa: BLE001
         a["status"] = "fehler"
         a["fehler"] = str(exc)[:400]
-    # Abschluss: Tests, Änderungen, kurzer Sicherheits-Blick
+    finally:
+        _CODE_CP.reset(tok)
+    a["verlauf"] = a.get("verlauf") or ("Schritte: " + "; ".join(x["kurz"] for x in (a.get("schritte") or [])[-30:]))
+    # Abschluss: Hook, Tests, Änderungen, Sicherheits-Blick, ggf. Branch des PRs aktualisieren
     try:
         d = await code_diff(n, nur_stat=True)
         a["diffstat"] = d["stat"][-1500:]
         if d["stat"] and a["status"] in ("fertig", "grenze"):
+            h = await _code_hook(n, "auftrag")
+            if h:
+                a["hook"] = h.strip()[-1500:]
             if (info.get("kontext") or {}).get("tests"):
                 t = await code_tests(n)
                 a["tests"] = {"befehl": t.get("befehl"), "ok": t.get("ok"), "ausgabe": t["ausgabe"][-1500:]}
-            if cfg["pruefen"]:
+            if cfg["pruefen"] and auf["pruefen"]:
                 try:
                     a["pruefung"] = (await code_pruefen(n, "sicherheit"))[:2500]
                 except Exception as exc:  # noqa: BLE001
                     a["pruefung"] = f"Prüfung ging nicht: {exc}"
+            if a.get("push_branch") and a["status"] == "fertig" and (a.get("tests") or {}).get("ok", True):
+                a["push"] = await _code_push_branch(n, a["push_branch"], "Jarvis: " + (a.get("zusammenfassung") or "CI-Fehler behoben")[:90])
     except Exception as exc:  # noqa: BLE001
         print(f"[Code] Abschluss: {exc}", flush=True)
     a["ende"] = time.time()
@@ -95228,51 +95707,183 @@ async def _code_agent(aid: str) -> dict:
     _code_runs.pop(aid, None)
     txt = _code_auftrag_text(a)
     try:
-        push_app(txt, title="Jarvis Programmieren", kind="code", level="warn" if a["status"] in ("fehler", "frage") else "info", url="/j/code/fenster")
+        push_app(txt, title="Jarvis Programmieren", kind="code", level="warn" if a["status"] in ("fehler", "frage", "plan_wartet") else "info",
+                 url="/j/code/fenster")
     except Exception:  # noqa: BLE001
         pass
     try:
-        fact_add(f"Programmier-Auftrag „{a['ziel'][:200]}“ im Projekt {n}: {a.get('zusammenfassung') or a['status']}", kind="projekt",
+        fact_add(f"Programmier-Auftrag „{a['ziel'][:200]}“ im Projekt {_code_haupt(n)}: {a.get('zusammenfassung') or a['status']}", kind="projekt",
                  source="Programmieren", ref=f"code:auftrag:{aid}", unique_ref=True)
     except Exception:  # noqa: BLE001
         pass
-    return {"ok": a["status"] == "fertig", "text": txt}
+    w_ = a.get("_warte")
+    if isinstance(w_, str) and w_ in _code_warte:
+        _code_warte[w_].set()
+    return {"ok": a["status"] in ("fertig", "plan_wartet"), "text": txt}
 
 
+_code_warte: dict = {}  # Auftrag-ID -> Event (für Aufrufe per API, die auf das Ergebnis warten)
 _CODE_STATUS = {"laeuft": "läuft", "fertig": "fertig", "fehler": "Fehler", "gestoppt": "gestoppt", "frage": "Rückfrage", "grenze": "Schrittgrenze erreicht",
-                "unterbrochen": "unterbrochen (Neustart)"}
+                "unterbrochen": "unterbrochen (Neustart)", "plan_wartet": "Plan wartet auf Freigabe"}
 
 
 def _code_auftrag_text(a: dict) -> str:
-    s = f"Programmier-Auftrag „{a['ziel'][:120]}“ ({a['projekt']}): {_CODE_STATUS.get(a.get('status'), a.get('status'))}."
+    s = f"Programmier-Auftrag „{(a.get('name') or a['ziel'])[:120]}“ ({a['projekt']}): {_CODE_STATUS.get(a.get('status'), a.get('status'))}."
     if a.get("status") == "laeuft":
         s += f" {len(a.get('schritte') or [])} Schritte bisher" + (f", Plan: {' → '.join(a['plan'][:6])}" if a.get("plan") else "") + "."
+    if a.get("status") == "plan_wartet" and a.get("plan"):
+        s += " Plan: " + " → ".join(a["plan"][:8]) + ". Sag „setz den Plan um“, dann lege ich los."
     if a.get("zusammenfassung"):
         s += " " + a["zusammenfassung"]
     if a.get("frage"):
-        s += " Rückfrage: " + a["frage"]
+        s += " Rückfrage: " + a["frage"] + " (Antwort: „antworte dem Programmier-Auftrag: …“)"
     if a.get("fehler"):
         s += " Fehler: " + a["fehler"]
     if a.get("tests"):
         s += " Tests: " + ("bestanden." if a["tests"].get("ok") else "FEHLGESCHLAGEN.")
+    if a.get("push"):
+        s += " " + a["push"]
     if a.get("diffstat"):
         last = a["diffstat"].strip().splitlines()[-1] if a["diffstat"].strip() else ""
         s += f" Änderungen: {last.strip()}." + (" Sag „zeig mir die Änderungen“ oder „öffne einen Pull Request“." if a.get("status") in ("fertig", "grenze") else "")
     return s
 
 
+async def _code_worktree(n: str, info: dict, aid: str, branch: str = "", start: str = "HEAD") -> str:
+    """Paralleler Auftrag: eigener Git-Worktree (eigener Ordner + Branch), registriert als Projekt „name~id“."""
+    root = _code_root(info)
+    if not (root / ".git").exists():
+        raise RuntimeError("Parallel geht nur in Git-Projekten")
+    h = _code_haupt(n)
+    wt = CODE_DIR / ".wt" / f"{h}-{aid}"
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    b = branch or f"jarvis/wt-{aid}"
+    rc, out = await _code_git(root, "worktree", "add", "-B", b, str(wt), start, timeout=300)
+    if rc != 0:
+        raise RuntimeError("Worktree ging nicht: " + out[-300:])
+    p = _code_projekte()
+    name = f"{h}~{aid}"
+    hp = p.get(h) or info
+    p[name] = {"repo": hp.get("repo", ""), "pfad": str(wt), "branch": b, "pr_base": hp.get("pr_base") or hp.get("branch") or "main",
+               "kontext": hp.get("kontext") or {}, "worktree_von": h, "ts": time.time()}
+    _code_save_projekte(p)
+    return name
+
+
+async def code_auftrag_start_async(ziel: str, projekt: str = "", modus: str = "", parallel: bool | None = None, name: str = "",
+                                   aufwand: str = "", push_branch: str = "", worktree_branch: str = "", worktree_start: str = "HEAD",
+                                   warten: bool = False) -> dict:
+    ziel = str(ziel or "").strip()
+    if len(ziel) < 2:
+        raise RuntimeError("Was genau soll ich programmieren?")
+    n, info = _code_projekt(projekt)
+    ziel = _code_slash_ziel(ziel, _code_root(info))
+    if len(ziel) < 5:
+        raise RuntimeError("Was genau soll ich programmieren?")
+    aid = f"c{int(time.time() * 1000) % 10**10}"
+    belegt = any(x.get("status") == "laeuft" and x.get("projekt") == n for x in _code_auftraege())
+    if parallel or belegt or worktree_branch:
+        n = await _code_worktree(n, info, aid, worktree_branch, worktree_start)
+    cfg = code_cfg()
+    modus = "plan" if (modus == "plan" or (not modus and cfg["plan_modus"])) else "direkt"
+    a = {"id": aid, "projekt": n, "ziel": ziel[:4000], "status": "laeuft", "start": time.time(), "schritte": [], "plan": [], "modus": modus,
+         "name": str(name or "")[:80], "aufwand": aufwand if aufwand in _CODE_AUFWAND else ""}
+    if push_branch:
+        a["push_branch"] = push_branch
+    if warten:
+        a["_warte"] = aid
+        _code_warte[aid] = asyncio.Event()
+    _code_auftrag_save(a)
+    _code_runs[aid] = {"stop": False}
+    _bg_spawn(f"Programmieren: {(name or ziel)[:60]}", lambda: _code_agent(aid), stop=lambda: _code_runs.get(aid, {}).__setitem__("stop", True))
+    return {"id": aid, "projekt": n, "modus": modus, "parallel": n != _code_haupt(n)}
+
+
 def code_auftrag_start(ziel: str, projekt: str = "") -> dict:
+    """Alte Form (ohne Worktree): startet sofort im Projektordner."""
     ziel = str(ziel or "").strip()
     if len(ziel) < 5:
         raise RuntimeError("Was genau soll ich programmieren?")
     n, info = _code_projekt(projekt)
     if any(x.get("status") == "laeuft" and x.get("projekt") == n for x in _code_auftraege()):
-        raise RuntimeError(f"Im Projekt {n} läuft schon ein Auftrag. Erst abwarten oder „stopp den Programmier-Auftrag“.")
+        raise RuntimeError(f"Im Projekt {n} läuft schon ein Auftrag. Erst abwarten, parallel starten oder „stopp den Programmier-Auftrag“.")
     aid = f"c{int(time.time() * 1000) % 10**10}"
-    _code_auftrag_save({"id": aid, "projekt": n, "ziel": ziel[:2000], "status": "laeuft", "start": time.time(), "schritte": [], "plan": []})
+    _code_auftrag_save({"id": aid, "projekt": n, "ziel": ziel[:2000], "status": "laeuft", "start": time.time(), "schritte": [], "plan": [],
+                        "modus": "plan" if code_cfg()["plan_modus"] else "direkt"})
     _code_runs[aid] = {"stop": False}
     _bg_spawn(f"Programmieren: {ziel[:60]}", lambda: _code_agent(aid), stop=lambda: _code_runs.get(aid, {}).__setitem__("stop", True))
     return {"id": aid, "projekt": n}
+
+
+def code_auftrag_fortsetzen(ref: str = "", text: str = "", freigeben: bool = False) -> dict:
+    a = _code_auftrag_get(ref)
+    if not a:
+        raise RuntimeError("Diesen Programmier-Auftrag finde ich nicht.")
+    if a.get("status") == "laeuft":
+        raise RuntimeError("Der Auftrag läuft noch.")
+    if freigeben:
+        if a.get("status") != "plan_wartet":
+            raise RuntimeError("Dieser Auftrag hat keinen Plan, der auf Freigabe wartet.")
+        a["modus"], a["freigegeben"] = "direkt", True
+    a["fortsetzung"] = str(text or "")[:2000]
+    a["status"] = "laeuft"
+    _code_auftrag_save(a)
+    _code_runs[a["id"]] = {"stop": False}
+    aid = a["id"]
+    _bg_spawn(f"Programmieren: {(a.get('name') or a['ziel'])[:60]}", lambda: _code_agent(aid),
+              stop=lambda: _code_runs.get(aid, {}).__setitem__("stop", True))
+    return a
+
+
+async def code_auftrag_verzweigen(ref: str = "", ziel: str = "", name: str = "") -> dict:
+    """Fork: neuer Auftrag mit dem Wissen des alten, in eigenem Worktree (der alte Stand bleibt unberührt)."""
+    a = _code_auftrag_get(ref)
+    if not a:
+        raise RuntimeError("Diesen Programmier-Auftrag finde ich nicht.")
+    n, info = _code_projekt(a["projekt"])
+    r = await code_auftrag_start_async(ziel or a["ziel"], _code_haupt(n), modus=a.get("modus") or "", parallel=True,
+                                       name=name or f"Zweig von {(a.get('name') or a['ziel'])[:50]}", worktree_start="HEAD")
+    b = next(x for x in _code_auftraege() if x["id"] == r["id"])
+    b["plan"], b["verlauf"], b["fortsetzung"] = list(a.get("plan") or []), a.get("verlauf") or "", "Abzweig: " + (ziel or "gleiches Ziel, anderer Weg")
+    b["von"] = a["id"]
+    _code_auftrag_save(b)
+    return r
+
+
+def code_auftrag_export(ref: str = "") -> str:
+    a = _code_auftrag_get(ref)
+    if not a:
+        raise RuntimeError("Diesen Programmier-Auftrag finde ich nicht.")
+    z = [f"# Programmier-Auftrag: {a.get('name') or a['ziel'][:80]}", "",
+         f"- Projekt: {a['projekt']}", f"- Status: {_CODE_STATUS.get(a.get('status'), a.get('status'))}",
+         f"- Start: {time.strftime('%d.%m.%Y %H:%M', time.localtime(a.get('start') or 0))}", "", "## Ziel", "", a["ziel"], ""]
+    if a.get("plan"):
+        z += ["## Plan", ""] + [f"{i + 1}. {s}" for i, s in enumerate(a["plan"])] + [""]
+    z += ["## Schritte", ""] + [f"{i + 1}. {'✓' if s.get('ok') else '✗'} {s['kurz']}" for i, s in enumerate(a.get("schritte") or [])] + [""]
+    for k, t in (("zusammenfassung", "Ergebnis"), ("frage", "Rückfrage"), ("fehler", "Fehler"), ("diffstat", "Änderungen"), ("pruefung", "Sicherheits-Blick")):
+        if a.get(k):
+            z += [f"## {t}", "", str(a[k]), ""]
+    if a.get("tests"):
+        z += ["## Tests", "", f"{a['tests'].get('befehl')}: {'bestanden' if a['tests'].get('ok') else 'fehlgeschlagen'}", "",
+              "```", str(a["tests"].get("ausgabe") or ""), "```", ""]
+    return "\n".join(z)
+
+
+async def _code_push_branch(n: str, branch: str, nachricht: str) -> str:
+    """Nur für den PR-Wächter: Korrektur auf den eigenen PR-Branch (jarvis/…, nur origin) hochladen."""
+    if not branch.startswith("jarvis/"):
+        return "Nicht hochgeladen: nur eigene jarvis/-Branches."
+    n, info = _code_projekt(n)
+    root = _code_root(info)
+    rc, url = await _code_git(root, "remote", "get-url", "origin")
+    if url.strip().removesuffix(".git").lower() != f"https://github.com/{info.get('repo', '')}".lower():
+        return "Nicht hochgeladen: Ziel stimmt nicht."
+    for args in (("add", "-A", "--", ".", *_CODE_MUELL_PATHSPEC), ("commit", "-q", "-m", nachricht)):
+        rc, out = await _code_git(root, *args)
+        if rc != 0:
+            return "Nicht hochgeladen: " + out[-200:]
+    rc, out = await _code_git(root, "push", "-q", "origin", f"HEAD:{branch}", timeout=300, token=True)
+    return f"Korrektur auf {branch} hochgeladen." if rc == 0 else "Hochladen ging nicht: " + out[-200:]
 
 
 @app.on_event("startup")
@@ -95292,14 +95903,23 @@ def _code_show() -> dict:
     return {"type": "web", "title": "Programmieren", "url": "/j/code/fenster"}
 
 
-@_tool("code_projekt", "Programmieren: Projekte verwalten. aktion liste|holen (GitHub-Repo auf den Server holen/aktualisieren)|neu (leerer Ordner)"
-       "|waehlen|kontext (Sprachen, Frameworks, Stil, Tests, Projekt-Regeln neu erkennen)|einstellungen|fenster. "
-       "Einstellungen: ki auto|lokal (lokal = Code verlässt den Server nie), max_schritte (Kosten-Grenze je Auftrag), "
-       "befehle tests_frei|fragen, pruefen an|aus (Sicherheits-Blick nach jedem Auftrag), fremde_repos an|aus.",
-       {"aktion": ("text", True, "liste|holen|neu|waehlen|kontext|einstellungen|fenster"),
+@_tool("code_projekt", "Programmieren: Projekte verwalten. aktion liste|holen (GitHub-Repo holen/aktualisieren)|neu (leerer Ordner)"
+       "|waehlen|kontext (Sprachen, Frameworks, Stil, Tests, Regeln neu erkennen)|merken (text: Dauerhaftes zum Projekt)|notizen"
+       "|regeln (text: eigene Jarvis-Regeln für ALLE Projekte, leer = zeigen)|hook (art aenderung|auftrag, befehl; {datei} = geänderte Datei, leer = aus)"
+       "|skills|befehle (Slash-Befehle aus .claude/commands)|einstellungen|fenster. "
+       "Einstellungen: ki auto|lokal (lokal = Code verlässt den Server nie), max_schritte, aufwand schnell|niedrig|mittel|hoch, "
+       "plan_modus an|aus (Aufträge erst planen, dann nach Freigabe ändern), befehle tests_frei|fragen, erlaubt/verboten (Befehls-Anfänge, "
+       "Komma-getrennt, z. B. „npm run dev, make*“), sandbox an|aus (Befehle ohne Netz), pruefen an|aus, pr_waechter an|aus, "
+       "pr_autofix an|aus (rote Checks bei Jarvis-PRs selbst reparieren und hochladen), fremde_repos an|aus.",
+       {"aktion": ("text", True, "liste|holen|neu|waehlen|kontext|merken|notizen|regeln|hook|skills|befehle|einstellungen|fenster"),
         "name": ("text", False, "Projekt- oder Repo-Name (z. B. Jarvis_AMP oder Kirakodo/WeatherNow)"),
-        "ki": ("text", False, "auto|lokal"), "max_schritte": ("ganz", False, "5-80"), "befehle": ("text", False, "tests_frei|fragen"),
-        "pruefen": ("text", False, "an|aus"), "fremde_repos": ("text", False, "an|aus")}, "normal", group="Programmieren")
+        "text": ("text", False, "merken/regeln: der Text"), "art": ("text", False, "hook: aenderung|auftrag"),
+        "befehl": ("text", False, "hook: Befehl"),
+        "ki": ("text", False, "auto|lokal"), "max_schritte": ("ganz", False, "5-80"), "aufwand": ("text", False, "schnell|niedrig|mittel|hoch"),
+        "plan_modus": ("text", False, "an|aus"), "befehle": ("text", False, "tests_frei|fragen"), "erlaubt": ("text", False, "Befehle, Komma-getrennt"),
+        "verboten": ("text", False, "Befehle, Komma-getrennt"), "sandbox": ("text", False, "an|aus"), "pruefen": ("text", False, "an|aus"),
+        "pr_waechter": ("text", False, "an|aus"), "pr_autofix": ("text", False, "an|aus"), "fremde_repos": ("text", False, "an|aus")},
+       "kritisch", group="Programmieren")
 async def _t_code_projekt(a, ctx):
     akt = _pc_norm(a.get("aktion") or "liste")
     try:
@@ -95317,11 +95937,52 @@ async def _t_code_projekt(a, ctx):
             p[n]["kontext"] = await asyncio.to_thread(_code_kontext, _code_root(info))
             _code_save_projekte(p)
             _code_kontext_lernen(n, p[n])
-            return {"ok": True, "meldung": _code_kontext_text(n, p[n], lang=True)[:3000]}
+            return {"ok": True, "meldung": _code_kontext_prompt(n, p[n])[:4000]}
+        if akt.startswith("merk"):
+            n, _i = _code_projekt(a.get("name") or "")
+            return {"ok": True, "meldung": code_merken(n, a.get("text") or "")}
+        if akt.startswith("notiz"):
+            n, _i = _code_projekt(a.get("name") or "")
+            nz = _code_notizen(n)
+            return {"ok": True, "meldung": ("Gemerkt zu " + _code_haupt(n) + ": " + " · ".join(x["text"] for x in nz[-20:])) if nz else "Noch nichts gemerkt."}
+        if akt.startswith("regel"):
+            if a.get("text"):
+                code_cfg_set(regeln=str(a["text"])[:4000])
+                return {"ok": True, "meldung": "Regeln für alle Projekte gespeichert."}
+            n, info = _code_projekt(a.get("name") or "")
+            rr = _code_regeln(_code_root(info))
+            return {"ok": True, "meldung": ("Jarvis-Regeln: " + (code_cfg()["regeln"] or "keine")) + ". Projekt-Regeln: "
+                                           + (", ".join(r["name"] + (f" (nur {', '.join(r['paths'])})" if r["paths"] else "") for r in rr) or "keine .claude/rules")}
+        if akt.startswith("hook"):
+            n, _i = _code_projekt(a.get("name") or "")
+            h = _code_haupt(n)
+            art = "auftrag" if _pc_norm(a.get("art") or "").startswith("auftr") else "aenderung"
+            p = _code_projekte()
+            hooks = p[h].setdefault("hooks", {})
+            cmd = str(a.get("befehl") or a.get("text") or "").strip()
+            if cmd and _CODE_VERBOTEN.search(cmd):
+                return {"fehler": "Dieser Befehl ist gesperrt."}
+            hooks[art] = cmd
+            _code_save_projekte(p)
+            wann = "nach jeder Änderung" if art == "aenderung" else "nach jedem Auftrag"
+            return {"ok": True, "meldung": f"Hook {wann}: „{cmd}“." if cmd else f"Hook {wann} ist aus."}
+        if akt.startswith("skill"):
+            n, info = _code_projekt(a.get("name") or "")
+            sk = _code_skills(_code_root(info))
+            return {"ok": True, "meldung": ("Skills: " + "; ".join(f"{k} ({v['desc']})" for k, v in sk.items())) if sk else "Keine Skills (.claude/skills/*/SKILL.md)."}
+        if akt.startswith("befehl"):
+            n, info = _code_projekt(a.get("name") or "")
+            sl = _code_slash(_code_root(info))
+            return {"ok": True, "meldung": ("Slash-Befehle: " + ", ".join("/" + k for k in sl) + ". Start z. B. mit Auftrag „/" + next(iter(sl)) + " …“")
+                    if sl else "Keine Slash-Befehle (.claude/commands/*.md)."}
         if akt.startswith("einst"):
             b = lambda v: None if v in (None, "") else _pc_norm(str(v)) in ("an", "ein", "ja", "true", "1")  # noqa: E731
             c = code_cfg_set(ki=(_pc_norm(a["ki"]) if a.get("ki") else None), max_schritte=a.get("max_schritte"),
-                             befehle=(a.get("befehle") or None), pruefen=b(a.get("pruefen")), fremde_repos=b(a.get("fremde_repos")))
+                             aufwand=(_pc_norm(a["aufwand"]) if a.get("aufwand") else None), plan_modus=b(a.get("plan_modus")),
+                             befehle=(a.get("befehle") or None), erlaubt=(a.get("erlaubt") if a.get("erlaubt") is not None and a.get("erlaubt") != "" else None),
+                             verboten=(a.get("verboten") if a.get("verboten") not in (None, "") else None), sandbox=b(a.get("sandbox")),
+                             pruefen=b(a.get("pruefen")), pr_waechter=b(a.get("pr_waechter")), pr_autofix=b(a.get("pr_autofix")),
+                             fremde_repos=b(a.get("fremde_repos")))
             return {"ok": True, "meldung": _code_cfg_text(c), "einstellungen": c}
         if akt.startswith(("fenst", "zeig", "oeffn")):
             return {"ok": True, "meldung": "Fenster Programmieren geöffnet.", "_show": _code_show()}
@@ -95329,15 +95990,29 @@ async def _t_code_projekt(a, ctx):
         if not p:
             return {"ok": True, "meldung": "Noch keine Projekte. Sag z. B. „hol das Repo WeatherNow zum Programmieren“."}
         akn = _code_aktiv_name()
-        return {"ok": True, "meldung": " ".join(("→ " if k == akn else "") + _code_kontext_text(k, v) for k, v in p.items()) + " " + _code_cfg_text(code_cfg())}
+        return {"ok": True, "meldung": " ".join(("→ " if k == akn else "") + _code_kontext_text(k, v) for k, v in p.items() if "~" not in k)
+                + " " + _code_cfg_text(code_cfg())}
     except Exception as exc:  # noqa: BLE001
         return {"fehler": str(exc)[:400]}
 
 
+# Rückfrage nur, wenn Jarvis sich selbst mehr Rechte gäbe (Hook-Befehl, erlaubte Befehle, fremde Repos, Selbst-Reparatur, Sandbox, KI)
+_CODE_PROJ_HEIKEL = ("erlaubt", "fremde_repos", "pr_autofix", "sandbox", "befehle", "ki")
+TOOLS["code_projekt"]["lesen_wenn"] = lambda a: not (
+    (_pc_norm(a.get("aktion") or "").startswith("hook") and str(a.get("befehl") or a.get("text") or "").strip())
+    or (_pc_norm(a.get("aktion") or "").startswith("einst") and any(a.get(k) not in (None, "") for k in _CODE_PROJ_HEIKEL)))
+TOOLS["code_projekt"]["ask"] = lambda a: ("Programmier-Hook setzen: " + str(a.get("befehl") or a.get("text") or "")[:120]
+                                          if _pc_norm(a.get("aktion") or "").startswith("hook") else "Programmier-Rechte ändern ("
+                                          + ", ".join(f"{k}={a[k]}" for k in _CODE_PROJ_HEIKEL if a.get(k) not in (None, "")) + ")")
+
+
 def _code_cfg_text(c: dict) -> str:
     return (f"Einstellungen: KI {'nur lokal (Code bleibt auf dem Server)' if c['ki'] == 'lokal' else 'automatisch (KI-Reihenfolge)'}, "
-            f"höchstens {c['max_schritte']} Schritte je Auftrag, Befehle {'Tests/Prüfen ohne Rückfrage' if c['befehle'] == 'tests_frei' else 'immer fragen'}, "
-            f"Sicherheits-Blick {'an' if c['pruefen'] else 'aus'}.")
+            f"höchstens {c['max_schritte']} Schritte je Auftrag, Aufwand {c['aufwand']}, Plan-Modus {'an' if c['plan_modus'] else 'aus'}, "
+            f"Befehle {'Tests/Prüfen ohne Rückfrage' if c['befehle'] == 'tests_frei' else 'immer fragen'}"
+            + (f", erlaubt: {', '.join(c['erlaubt'])}" if c["erlaubt"] else "") + (f", verboten: {', '.join(c['verboten'])}" if c["verboten"] else "")
+            + f", Sandbox {'an' if c['sandbox'] else 'aus'}, Sicherheits-Blick {'an' if c['pruefen'] else 'aus'}, "
+            f"PR-Wächter {'an' if c['pr_waechter'] else 'aus'}{' mit Selbst-Reparatur' if c['pr_autofix'] else ''}.")
 
 
 @_tool("code_lesen", "Programmieren: im aktiven Projekt Dateien auflisten (was=dateien), Code suchen (was=suchen, muster als Regex) "
@@ -95360,7 +96035,9 @@ async def _t_code_lesen(a, ctx):
 async def _t_code_aendern(a, ctx):
     try:
         w = "schreiben" if a.get("inhalt") not in (None, "") else "aendern"
-        return {"ok": True, "ergebnis": await _code_do(a.get("projekt") or "", w, a, agent=False)}
+        n, _i = _code_projekt(a.get("projekt") or "")
+        res = await _code_do(n, w, a, agent=False)
+        return {"ok": True, "ergebnis": res + await _code_hook(n, "aenderung", str(a.get("pfad") or ""))}
     except Exception as exc:  # noqa: BLE001
         return {"fehler": str(exc)[:400]}
 
@@ -95437,18 +96114,32 @@ async def _t_code_pruefen(a, ctx):
 
 
 @_tool("code_auftrag", "Programmieren: größere Aufgabe selbstständig erledigen lassen (Feature bauen, Fehler beheben, umbauen, Tests schreiben). "
-       "Jarvis plant die Schritte, sucht/liest/ändert Dateien, testet und meldet sich per Push mit Ergebnis und Diff. Läuft als Gedanke. "
-       "aktion start (ziel)|stand|stopp.",
-       {"aktion": ("text", False, "start|stand|stopp"), "ziel": ("text", False, "start: die Aufgabe, vollständig formuliert"),
-        "projekt": ("text", False, "Projekt (leer = aktives)"), "auftrag": ("text", False, "stand/stopp: Nummer oder Stichwort")}, "normal", group="Programmieren")
+       "Jarvis plant, sucht/liest/ändert Dateien (mit Checkpoints), testet und meldet sich per Push. Läuft als Gedanke. "
+       "aktion start (ziel; modus plan = erst nur planen; parallel ja = eigener Git-Worktree; ziel „/befehl args“ = Slash-Befehl; @pfad bindet Dateien ein)"
+       "|stand|liste|stopp|freigeben (Plan umsetzen)|fortsetzen (text = Antwort/Weisung)|verzweigen (ziel = neue Richtung)|zurueck (schritt = Stand vor "
+       "diesem Schritt wiederherstellen)|export|umbenennen (name).",
+       {"aktion": ("text", False, "start|stand|liste|stopp|freigeben|fortsetzen|verzweigen|zurueck|export|umbenennen"),
+        "ziel": ("text", False, "start/verzweigen: die Aufgabe, vollständig formuliert"), "modus": ("text", False, "start: plan|direkt"),
+        "parallel": ("text", False, "start: ja = in eigenem Worktree"), "aufwand": ("text", False, "schnell|niedrig|mittel|hoch"),
+        "text": ("text", False, "fortsetzen: Antwort/Weisung"), "schritt": ("ganz", False, "zurueck: Schrittnummer"),
+        "name": ("text", False, "Name für den Auftrag"), "projekt": ("text", False, "Projekt (leer = aktives)"),
+        "auftrag": ("text", False, "Nummer (1 = neuester), Name oder Stichwort")}, "normal", group="Programmieren")
 async def _t_code_auftrag(a, ctx):
     akt = _pc_norm(a.get("aktion") or ("start" if a.get("ziel") else "stand"))
+    ja = lambda v: _pc_norm(str(v or "")) in ("ja", "an", "true", "1", "parallel")  # noqa: E731
     try:
         if akt.startswith(("start", "neu", "mach")):
-            r = code_auftrag_start(a.get("ziel") or "", a.get("projekt") or "")
+            r = await code_auftrag_start_async(a.get("ziel") or "", a.get("projekt") or "", modus=_pc_norm(a.get("modus") or ""),
+                                               parallel=ja(a.get("parallel")), name=a.get("name") or "", aufwand=_pc_norm(a.get("aufwand") or ""))
             c = code_cfg()
-            return {"ok": True, "meldung": f"Ich arbeite im Projekt {r['projekt']} daran (höchstens {c['max_schritte']} Schritte"
+            wie = "erstelle erst einen Plan zur Freigabe" if r["modus"] == "plan" else "arbeite daran"
+            return {"ok": True, "meldung": f"Ich {wie} im Projekt {r['projekt']}{' (eigener Worktree, parallel)' if r['parallel'] else ''} "
+                                           f"(Aufwand {c['aufwand'] if not a.get('aufwand') else a['aufwand']}, höchstens {c['max_schritte']} Schritte"
                                            f"{', nur lokale KI' if c['ki'] == 'lokal' else ''}) und melde mich mit dem Ergebnis."}
+        if akt.startswith("list"):
+            lst = list(reversed(_code_auftraege()))[:10]
+            return {"ok": True, "meldung": " ".join(f"{i + 1}. {(x.get('name') or x['ziel'])[:60]} ({x['projekt']}): {_CODE_STATUS.get(x.get('status'), x.get('status'))}."
+                                                    for i, x in enumerate(lst)) or "Noch keine Aufträge."}
         x = _code_auftrag_get(a.get("auftrag") or "")
         if not x:
             return {"ok": True, "meldung": "Es gibt noch keine Programmier-Aufträge."}
@@ -95457,6 +96148,25 @@ async def _t_code_auftrag(a, ctx):
                 return {"ok": True, "meldung": "Dieser Auftrag läuft nicht mehr. " + _code_auftrag_text(x)}
             _code_runs.setdefault(x["id"], {})["stop"] = True
             return {"ok": True, "meldung": "Ich stoppe nach dem laufenden Schritt. Bisherige Änderungen bleiben liegen."}
+        if akt.startswith(("freig", "umsetz", "los")):
+            code_auftrag_fortsetzen(x["id"], a.get("text") or "", freigeben=True)
+            return {"ok": True, "meldung": "Plan freigegeben, ich setze ihn jetzt um."}
+        if akt.startswith(("fortsetz", "weiter", "antwort", "resume")):
+            code_auftrag_fortsetzen(x["id"], a.get("text") or "")
+            return {"ok": True, "meldung": "Ich mache an dem Auftrag weiter."}
+        if akt.startswith(("verzweig", "fork", "abzweig")):
+            r = await code_auftrag_verzweigen(x["id"], a.get("ziel") or a.get("text") or "", a.get("name") or "")
+            return {"ok": True, "meldung": f"Abzweig gestartet (eigener Worktree {r['projekt']}). Der alte Stand bleibt unberührt."}
+        if akt.startswith(("zurueck", "rewind", "checkpoint")):
+            if not a.get("schritt"):
+                return {"fehler": "Zu welchem Schritt? (schritt = Nummer; Stand vor diesem Schritt)"}
+            return {"ok": True, "meldung": code_rewind(x["id"], int(a["schritt"]))}
+        if akt.startswith("export"):
+            return {"ok": True, "meldung": f"Export: /j/code/auftrag/{x['id']}/export (Markdown).", "ergebnis": code_auftrag_export(x["id"])[:6000]}
+        if akt.startswith(("umbenenn", "benenn", "name")):
+            x["name"] = str(a.get("name") or a.get("text") or "")[:80]
+            _code_auftrag_save(x)
+            return {"ok": True, "meldung": f"Heißt jetzt „{x['name']}“."}
         return {"ok": True, "meldung": _code_auftrag_text(x)}
     except Exception as exc:  # noqa: BLE001
         return {"fehler": str(exc)[:400]}
@@ -95466,7 +96176,9 @@ TOOL_BEREICHE.append(("code", "Programmieren", ("code_",),
                       ("programmier", "code", "quellcode", "repo", "repository", "bug", "debug", "refactor", "review", "pull request",
                        "commit", "branch", "funktion", "skript", "script", "python", "javascript", "typescript", "kotlin", "php", "html",
                        "css", "c++", "compil", "kompil", "stacktrace", "exception", "traceback", "unittest", "testfall", "tests", "diff",
-                       "sicherheitslück", "framework", "bibliothek", "library", "api", "feature", "codebasis"),
+                       "sicherheitslück", "framework", "bibliothek", "library", "api", "feature", "codebasis", "notebook", "jupyter",
+                       "worktree", "checkpoint", "zurück zu schritt", "zurück auf schritt", "plan frei", "plan um", "rote checks",
+                       "checks rot", "pr-wächter", "claude.md", "agents.md", "slash-befehl", "skills"),
                       "Programmier-KI: Projekte (GitHub-Repos) holen, Code suchen/lesen/ändern, Befehle und Tests, Diff/rückgängig, "
                       "Pull Request, erklären/Review/Sicherheit/Refactoring, selbstständige Programmier-Aufträge"))
 _TB_NAME["code"] = "Programmieren"
@@ -95474,6 +96186,8 @@ _TB_NAME["code"] = "Programmieren"
 _CODE_PROMPT = ("\n\nPROGRAMMIEREN: Bei Code-Fragen zu Svens Projekten zuerst mit code_lesen nachsehen statt zu raten (Projektkontext: "
                 "code_projekt). Kleine Änderungen selbst mit code_aendern + code_befehl was=tests, große Aufgaben mit code_auftrag. "
                 "Änderungen immer nachvollziehbar zeigen (code_aenderungen). Hochladen nur per code_pr, wenn der Nutzer es will. "
+                "Plan freigeben/Rückfrage beantworten/zurück zu Schritt/verzweigen: code_auftrag. PR prüfen: code_pr_review. "
+                "Wiederkehrend: code_zeitplan. Rote Checks: code_prs. "
                 "Code ohne Projekt (Beispiel, Skript) direkt im Chat als Codeblock schreiben und erklären.")
 _code_prev_agent2_system = _agent2_system
 
@@ -95489,6 +96203,10 @@ _R_CODE_FENSTER = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:öffne|oeffne|zeig\w*(?:
 _R_CODE_DIFF = _re.compile(r"\b(?:zeig\w*\s+(?:mir\s+)?(?:die\s+)?(?:code-?)?änderungen|was\s+hast\s+du\s+(?:im\s+code\s+)?geändert)\b", _re.I)
 _R_CODE_STAND = _re.compile(r"\b(?:programmier-?auftr(?:ag|äge)|wie\s+weit\s+(?:ist|bist\s+du\s+mit)\s+(?:dem|deinem)\s+programmier)", _re.I)
 _R_CODE_STOPP = _re.compile(r"\b(?:stopp?e?|beende|brich)\w*\s+(?:den\s+)?programmier-?auftrag", _re.I)
+_R_CODE_FREI = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:setz|führ|fuehr)\w*\s+(?:den\s+)?(?:programmier-?)?plan\s+(?:jetzt\s+)?(?:um|aus)|"
+                           r"(?:programmier-?)?plan\s+(?:ist\s+)?(?:freigegeben|ok|gut)|gib\s+(?:den\s+)?(?:programmier-?)?plan\s+frei)\b", _re.I)
+_R_CODE_REWIND = _re.compile(r"\b(?:geh\w*|spring\w*|setz\w*)\s+(?:\w+\s+){0,3}zur(?:ü|ue)ck\s+(?:zu|auf|vor)\s+(?:den\s+)?schritt\s+(\d{1,3})\b|"
+                             r"\bzur(?:ü|ue)ck\s+(?:zu|auf|vor)\s+schritt\s+(\d{1,3})\b", _re.I)
 _code_prev_phase2 = phase2_intent
 
 
@@ -95501,6 +96219,19 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Programmieren per 
             if _R_CODE_FENSTER.match(t):
                 s = f"Hier ist das Programmier-Fenster, {USER_TITLE}."
                 return {"handled": True, "say": s, "display": s, "show": _code_show()}
+            if _R_CODE_FREI.search(t):
+                x = next((y for y in reversed(_code_auftraege()) if y.get("status") == "plan_wartet"), None)
+                if x:
+                    code_auftrag_fortsetzen(x["id"], "", freigeben=True)
+                    s = f"Plan freigegeben, ich setze ihn jetzt um, {USER_TITLE}."
+                else:
+                    s = "Es wartet gerade kein Programmier-Plan auf Freigabe."
+                return {"handled": True, "say": s, "display": s}
+            m = _R_CODE_REWIND.search(t)
+            if m and _code_auftraege():
+                x = _code_auftrag_get()
+                s = code_rewind(x["id"], int(m.group(1) or m.group(2)))
+                return {"handled": True, "say": s.split(":")[0] + ".", "display": s}
             if _R_CODE_STOPP.search(t):
                 x = _code_auftrag_get()
                 if x and x.get("status") == "laeuft":
@@ -95522,12 +96253,265 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Programmieren per 
     return await _code_prev_phase2(text, dev)
 
 
+# ---------------- PR-Review, PR-Wächter, Zeitpläne, Auslöser ----------------
+@_tool("code_pr_review", "Programmieren: Pull Request auf GitHub prüfen (Review mit Schweregraden 🔴/🟡/⚪, beachtet REVIEW.md des Repos; "
+       "art sicherheit = auf Lücken). kommentieren=ja schreibt das Review als Kommentar in den PR.",
+       {"nummer": ("ganz", True, "PR-Nummer"), "repo": ("text", False, "besitzer/name oder Name (leer = aktives Projekt)"),
+        "art": ("text", False, "review|sicherheit"), "kommentieren": ("text", False, "ja = als Kommentar in den PR")}, "kritisch", group="Programmieren")
+async def _t_code_pr_review(a, ctx):
+    try:
+        r = await code_pr_review(a.get("repo") or "", int(a["nummer"]), _pc_norm(a.get("kommentieren") or "") in ("ja", "an", "true", "1"),
+                                 a.get("art") or "review")
+        return {"ok": True, "ergebnis": r["text"] + (f"\n\n(Als Kommentar im PR: {r['url']})" if r["kommentiert"] else ""), "url": r["url"]}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+TOOLS["code_pr_review"]["lesen_wenn"] = lambda a: _pc_norm(a.get("kommentieren") or "") not in ("ja", "an", "true", "1")
+TOOLS["code_pr_review"]["ask"] = lambda a: f"Review als Kommentar in PR #{a.get('nummer')} schreiben"
+
+
+async def _code_pr_fehler(c: httpx.AsyncClient, repo: str, rot: list) -> str:
+    teile = []
+    for x in rot[:3]:
+        o = x.get("output") or {}
+        t = f"[{x.get('name')}] {o.get('title') or ''}\n{(o.get('summary') or '')[:800]}\n{(o.get('text') or '')[:800]}".strip()
+        try:
+            an = await c.get(f"https://api.github.com/repos/{repo}/check-runs/{x['id']}/annotations", params={"per_page": 10})
+            if an.status_code == 200:
+                t += "\n" + "\n".join(f"{y.get('path')}:{y.get('start_line')}: {str(y.get('message') or '')[:300]}" for y in an.json()[:10])
+        except Exception:  # noqa: BLE001
+            pass
+        teile.append(t)
+    return "\n\n".join(teile)[:5000]
+
+
+async def _code_pr_fix(pr: dict, namen: str, details: str) -> dict:
+    n, info = _code_projekt(pr["projekt"])
+    root = _code_root(info)
+    rc, out = await _code_git(root, "fetch", "-q", "origin", pr["branch"], timeout=300, token=True)
+    if rc != 0:
+        raise RuntimeError("Branch holen ging nicht: " + out[-200:])
+    ziel = (f"Die Checks im Pull Request #{pr['nummer']} („{pr.get('titel', '')}“) sind rot: {namen}.\nFehlermeldungen:\n{details or '(keine Details)'}\n"
+            "Finde die Ursache und behebe sie. Ändere nur, was dafür nötig ist, und lass die Tests laufen.")
+    return await code_auftrag_start_async(ziel, n, modus="direkt", name=f"CI-Fix PR #{pr['nummer']}", push_branch=pr["branch"],
+                                          worktree_branch=pr["branch"], worktree_start="FETCH_HEAD")
+
+
+async def _code_pr_check_once() -> list:
+    cfg = code_cfg()
+    tok = _secrets_load().get("github_token")
+    if not cfg["pr_waechter"] or not tok:
+        return []
+    prs = _kv_get("code_prs", []) or []
+    meldungen = []
+    h = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"}
+    async with httpx.AsyncClient(timeout=30.0, headers=h) as c:
+        for pr in prs:
+            if pr.get("status") != "offen":
+                continue
+            try:
+                r = await c.get(f"https://api.github.com/repos/{pr['repo']}/pulls/{pr['nummer']}")
+                if r.status_code != 200:
+                    continue
+                j = r.json()
+                if j.get("merged_at") or j.get("state") == "closed":
+                    pr["status"] = "gemergt" if j.get("merged_at") else "geschlossen"
+                    continue
+                sha = j["head"]["sha"]
+                cr = (await c.get(f"https://api.github.com/repos/{pr['repo']}/commits/{sha}/check-runs", params={"per_page": 100})).json().get("check_runs") or []
+                if not cr or any(x.get("status") != "completed" for x in cr):
+                    pr["checks"] = "laufen"
+                    continue
+                rot = [x for x in cr if x.get("conclusion") in ("failure", "timed_out", "action_required", "startup_failure")]
+                pr["checks"] = "rot" if rot else "grün"
+                if not rot or pr.get("rot_sha") == sha:
+                    continue
+                pr["rot_sha"] = sha
+                namen = ", ".join(x.get("name", "?") for x in rot[:5])
+                details = await _code_pr_fehler(c, pr["repo"], rot)
+                if cfg["pr_autofix"] and int(pr.get("fixes") or 0) < 2:
+                    pr["fixes"] = int(pr.get("fixes") or 0) + 1
+                    try:
+                        await _code_pr_fix(pr, namen, details)
+                        m = f"Checks rot bei PR #{pr['nummer']} ({namen}). Ich repariere das und lade die Korrektur auf den PR-Branch."
+                    except Exception as exc:  # noqa: BLE001
+                        m = f"Checks rot bei PR #{pr['nummer']} ({namen}). Selbst-Reparatur ging nicht: {exc}"
+                else:
+                    m = f"Checks rot bei PR #{pr['nummer']} ({namen}). Sag „repariere den PR {pr['nummer']}“, dann behebe ich es."
+                pr["fehler_details"] = details[:3000]
+                meldungen.append(m)
+                push_app(m, title="Jarvis Programmieren", kind="code", level="warn", url=pr.get("url") or "/j/code/fenster")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Code] PR-Wächter {pr.get('repo')}#{pr.get('nummer')}: {exc}", flush=True)
+    _kv_set("code_prs", prs)
+    return meldungen
+
+
+@_tool("code_prs", "Programmieren: von Jarvis geöffnete Pull Requests und ihre Checks (aktion liste|pruefen|reparieren nummer = rote Checks "
+       "beheben und Korrektur auf den PR-Branch hochladen).",
+       {"aktion": ("text", False, "liste|pruefen|reparieren"), "nummer": ("ganz", False, "PR-Nummer")}, "kritisch", group="Programmieren")
+async def _t_code_prs(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "liste")
+    try:
+        if akt.startswith("pruef"):
+            m = await _code_pr_check_once()
+            return {"ok": True, "meldung": " ".join(m) or "Keine neuen roten Checks."}
+        prs = _kv_get("code_prs", []) or []
+        if akt.startswith("repar"):
+            pr = next((x for x in prs if x.get("nummer") == int(a.get("nummer") or 0)), None) or next((x for x in reversed(prs) if x.get("checks") == "rot"), None)
+            if not pr:
+                return {"fehler": "Diesen Jarvis-PR finde ich nicht (nur PRs, die Jarvis selbst geöffnet hat)."}
+            r = await _code_pr_fix(pr, "rote Checks", pr.get("fehler_details") or "")
+            _kv_set("code_prs", prs)
+            return {"ok": True, "meldung": f"Ich repariere PR #{pr['nummer']} (Worktree {r['projekt']}) und lade die Korrektur auf {pr['branch']}."}
+        return {"ok": True, "meldung": " ".join(f"#{x['nummer']} {x.get('titel', '')[:50]} ({x['repo']}): {x.get('status')}"
+                                                + (f", Checks {x['checks']}" if x.get("checks") else "") + "." for x in prs[-10:]) or "Jarvis hat noch keine PRs geöffnet."}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+TOOLS["code_prs"]["lesen_wenn"] = lambda a: not _pc_norm(a.get("aktion") or "").startswith("repar")
+TOOLS["code_prs"]["ask"] = lambda a: f"Rote Checks in PR #{a.get('nummer') or '?'} reparieren und die Korrektur auf den PR-Branch hochladen"
+
+
+def _code_plaene() -> list:
+    return _kv_get("code_plaene", []) or []
+
+
+def _code_naechste(uhrzeit: str = "", alle_min: int = 0, ab: float | None = None) -> float:
+    now = ab or time.time()
+    if uhrzeit:
+        hh, mm = (int(x) for x in uhrzeit.split(":")[:2])
+        lt = time.localtime(now)
+        t = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hh, mm, 0, 0, 0, -1))
+        return t if t > now + 30 else t + 86400
+    return now + max(10, int(alle_min or 60)) * 60
+
+
+@_tool("code_zeitplan", "Programmieren: wiederkehrende Programmier-Aufträge (wie /loop bzw. Routinen), z. B. „prüf jeden Morgen um 7 die Abhängigkeiten "
+       "von WeatherNow auf Sicherheitslücken“. aktion neu (ziel, uhrzeit HH:MM täglich oder alle_minuten)|liste|aus|an.",
+       {"aktion": ("text", True, "neu|liste|aus|an"), "ziel": ("text", False, "neu: der Auftrag"), "projekt": ("text", False, "Projekt"),
+        "uhrzeit": ("text", False, "HH:MM (täglich)"), "alle_minuten": ("ganz", False, "Abstand in Minuten (mind. 10)"),
+        "modus": ("text", False, "plan|direkt"), "plan": ("text", False, "aus/an: Nummer oder Stichwort")}, "normal", group="Programmieren")
+async def _t_code_zeitplan(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "liste")
+    pl = _code_plaene()
+    try:
+        if akt == "neu":
+            ziel = str(a.get("ziel") or "").strip()
+            if len(ziel) < 5:
+                return {"fehler": "ziel fehlt"}
+            n, _i = _code_projekt(a.get("projekt") or "")
+            uz = str(a.get("uhrzeit") or "").strip()
+            if uz and not _re.fullmatch(r"\d{1,2}:\d{2}", uz):
+                return {"fehler": "uhrzeit als HH:MM"}
+            am = int(a.get("alle_minuten") or (0 if uz else 1440))
+            x = {"id": f"p{int(time.time()) % 10**8}", "ziel": ziel[:2000], "projekt": _code_haupt(n), "uhrzeit": uz, "alle_min": am,
+                 "modus": _pc_norm(a.get("modus") or ""), "aktiv": True, "naechste": _code_naechste(uz, am)}
+            pl.append(x)
+            _kv_set("code_plaene", pl[-30:])
+            wann = f"täglich um {uz}" if uz else f"alle {am} Minuten"
+            return {"ok": True, "meldung": f"Geplant {wann} im Projekt {x['projekt']}: {ziel[:120]}"}
+        if akt == "liste" or not pl:
+            return {"ok": True, "meldung": " ".join(f"{i + 1}. {'' if x['aktiv'] else '(aus) '}{x['ziel'][:70]} ({x['projekt']}, "
+                                                    + (f"täglich {x['uhrzeit']}" if x.get("uhrzeit") else f"alle {x['alle_min']} min") + ")."
+                                                    for i, x in enumerate(pl)) or "Keine geplanten Programmier-Aufträge."}
+        k = str(a.get("plan") or a.get("ziel") or "").strip()
+        x = pl[int(k) - 1] if k.isdigit() and 1 <= int(k) <= len(pl) else next((p for p in pl if _pc_norm(k) in _pc_norm(p["ziel"])), None)
+        if not x:
+            return {"fehler": "Diesen Plan finde ich nicht."}
+        x["aktiv"] = akt != "aus"
+        if x["aktiv"]:
+            x["naechste"] = _code_naechste(x.get("uhrzeit", ""), x.get("alle_min", 60))
+        _kv_set("code_plaene", pl)
+        return {"ok": True, "meldung": f"{'An' if x['aktiv'] else 'Aus'}: {x['ziel'][:100]}"}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+async def _code_plaene_once() -> None:
+    pl = _code_plaene()
+    now = time.time()
+    ch = False
+    for x in pl:
+        if not x.get("aktiv") or float(x.get("naechste") or 0) > now:
+            continue
+        x["naechste"] = _code_naechste(x.get("uhrzeit", ""), x.get("alle_min", 60), now)
+        ch = True
+        try:
+            await code_auftrag_start_async(x["ziel"], x["projekt"], modus=x.get("modus") or "", name=f"Geplant: {x['ziel'][:50]}")
+        except Exception as exc:  # noqa: BLE001
+            push_app(f"Geplanter Programmier-Auftrag ging nicht: {exc}", title="Jarvis Programmieren", kind="code", level="warn")
+    if ch:
+        _kv_set("code_plaene", pl)
+
+
+@app.on_event("startup")
+async def _code_loops() -> None:
+    if PREFS_UPSTREAM:
+        return
+
+    async def run():
+        await asyncio.sleep(90)
+        k = 0
+        while True:
+            try:
+                await _code_plaene_once()
+                if k % 10 == 0:
+                    await _code_pr_check_once()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Code] Wächter: {exc}", flush=True)
+            k += 1
+            await asyncio.sleep(60)
+    asyncio.create_task(run())
+
+
+@app.post("/j/code/ausfuehren")
+async def j_code_ausfuehren(request: Request):
+    """Auslöser per API (auch ohne Rückfragen, wie „claude -p“): {"ziel", "projekt", "modus", "parallel", "warten", "zeit"}.
+    warten=true wartet aufs Ergebnis (höchstens zeit Sekunden, Standard 1800) und gibt Text + Markdown-Bericht zurück."""
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    try:
+        warten = bool(b.get("warten"))
+        r = await code_auftrag_start_async(str(b.get("ziel") or ""), str(b.get("projekt") or ""), modus=str(b.get("modus") or ""),
+                                           parallel=bool(b.get("parallel")), name=str(b.get("name") or ""), warten=warten)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": str(exc)[:400]}, status_code=400)
+    if not warten:
+        return {"ok": True, **r}
+    ev = _code_warte.get(r["id"])
+    try:
+        await asyncio.wait_for(ev.wait(), max(10, min(3600, int(b.get("zeit") or 1800))))
+    except asyncio.TimeoutError:
+        return {"ok": False, **r, "status": "laeuft", "text": "Läuft noch (Zeit abgelaufen). Stand: GET /j/code/stand"}
+    finally:
+        _code_warte.pop(r["id"], None)
+    a = _code_auftrag_get(r["id"]) or {}
+    return {"ok": a.get("status") in ("fertig", "plan_wartet"), **r, "status": a.get("status"), "text": _code_auftrag_text(a),
+            "bericht": code_auftrag_export(r["id"])}
+
+
+@app.get("/j/code/auftrag/{aid}/export")
+async def j_code_export(aid: str):
+    try:
+        md = code_auftrag_export(aid)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": str(exc)}, status_code=404)
+    return Response(md, media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="programmier-auftrag-{_code_slug(aid)}.md"'})
+
+
 # ---------------- HTTP: Fenster-Daten und Aktionen ----------------
 @app.get("/j/code/stand")
 async def j_code_stand(projekt: str = ""):
     p = _code_projekte()
     out = {"projekte": {k: {kk: vv for kk, vv in v.items() if kk != "protokoll"} | {"protokoll": (v.get("protokoll") or [])[-30:]} for k, v in p.items()},
            "aktiv": _code_aktiv_name(), "einstellungen": code_cfg(), "auftraege": list(reversed(_code_auftraege()))[:15],
+           "prs": list(reversed(_kv_get("code_prs", []) or []))[:10], "plaene": _code_plaene(),
            "github": bool(_secrets_load().get("github_token"))}
     if p:
         try:
@@ -95554,10 +96538,19 @@ async def j_code_aktion(request: Request):
             _kv_set("code_aktiv", n)
             return {"ok": True}
         if akt == "auftrag":
-            return {"ok": True, **code_auftrag_start(b.get("ziel") or "", b.get("projekt") or "")}
+            return {"ok": True, **(await code_auftrag_start_async(b.get("ziel") or "", b.get("projekt") or "", modus=str(b.get("modus") or "")))}
         if akt == "stopp":
             _code_runs.setdefault(str(b.get("id") or ""), {})["stop"] = True
             return {"ok": True}
+        if akt in ("freigeben", "fortsetzen"):
+            code_auftrag_fortsetzen(str(b.get("id") or ""), str(b.get("text") or ""), freigeben=akt == "freigeben")
+            return {"ok": True}
+        if akt == "verzweigen":
+            return {"ok": True, **(await code_auftrag_verzweigen(str(b.get("id") or ""), str(b.get("ziel") or "")))}
+        if akt == "zurueck":
+            return {"ok": True, "meldung": code_rewind(str(b.get("id") or ""), int(b.get("schritt") or 1))}
+        if akt == "parallel":
+            return {"ok": True, **(await code_auftrag_start_async(b.get("ziel") or "", b.get("projekt") or "", parallel=True))}
         if akt == "tests":
             return await code_tests(b.get("projekt") or "")
         if akt == "rueckgaengig":
@@ -95570,6 +96563,12 @@ async def j_code_aktion(request: Request):
             return await code_pr(b.get("projekt") or "", b.get("titel") or "", b.get("beschreibung") or "")
         if akt == "einstellungen":
             return {"ok": True, "einstellungen": code_cfg_set(**{k: b.get(k) for k in _CODE_CFG_DEF if k in b})}
+        if akt == "prs":  # Knopf im Fenster = Freigabe (auch für „reparieren“)
+            r = await _t_code_prs({"aktion": b.get("unter") or "liste", "nummer": b.get("nummer")}, None)
+            return JSONResponse(r, status_code=400) if r.get("fehler") else r
+        if akt == "zeitplan":
+            r = await _t_code_zeitplan({k: b.get(k) for k in ("ziel", "uhrzeit", "alle_minuten", "modus", "plan")} | {"aktion": b.get("unter") or "liste", "projekt": b.get("projekt") or ""}, None)
+            return JSONResponse(r, status_code=400) if r.get("fehler") else r
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"fehler": str(exc)[:400]}, status_code=400)
     return JSONResponse({"fehler": "unbekannte Aktion"}, status_code=400)
@@ -95629,6 +96628,8 @@ async def j_code_mcp(request: Request):
                 chk, err = _tool_check(t, args)
                 if chk is None:
                     raise RuntimeError(err)
+                if callable(t.get("lesen_wenn")) and t.get("risk") == "kritisch" and not t["lesen_wenn"](chk):
+                    raise RuntimeError("Das geht nur in Jarvis selbst (mit Rückfrage), nicht über MCP.")
                 res = await t["fn"](chk, {"dev": "mcp"})
                 res = {k: v for k, v in (res or {}).items() if not str(k).startswith("_")}
             else:
@@ -95662,7 +96663,7 @@ pre{background:#050910;border:1px solid var(--line);border-radius:8px;padding:8p
 .add{color:var(--ok)}.del{color:var(--bad)}.hunk{color:var(--acc)}
 .au{border-top:1px solid var(--line);padding:8px 0}.au:first-child{border-top:0}
 .st{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line)}.st.laeuft{color:var(--acc)}.st.fertig{color:var(--ok)}
-.st.fehler,.st.frage,.st.grenze,.st.unterbrochen{color:var(--warn)}ol{margin:4px 0 0 18px;padding:0}
+.st.fehler,.st.frage,.st.grenze,.st.unterbrochen,.st.plan_wartet{color:var(--warn)}.sev{font-size:11px;padding:1px 6px;border-radius:6px;border:1px solid var(--line)}ol{margin:4px 0 0 18px;padding:0}
 .steps{font:12px ui-monospace,Consolas,monospace;color:var(--mut);max-height:150px;overflow:auto}
 .ok{color:var(--ok)}.bad{color:var(--bad)}@media(min-width:900px){main{grid-template-columns:1fr 1fr}.wide{grid-column:1/-1}}
 </style></head><body><main>
@@ -95671,16 +96672,22 @@ pre{background:#050910;border:1px solid var(--line);border-radius:8px;padding:8p
 <input class="grow" id="neu" placeholder="oder neues leeres Projekt"><button id="b-neu">Anlegen</button></div>
 <div class="mut" id="kx" style="margin-top:8px"></div></section>
 <section class="card"><h2>Auftrag</h2><textarea id="ziel" placeholder="Was soll Jarvis programmieren? z. B. „Behebe den Fehler beim Speichern der Einstellungen und schreib einen Test dazu“"></textarea>
-<div class="row" style="margin-top:6px"><button class="pri" id="b-start">Starten</button><button id="b-tests">Tests laufen lassen</button>
+<div class="row" style="margin-top:6px"><button class="pri" id="b-start">Starten</button><button id="b-plan">Erst planen</button><button id="b-par">Parallel (eigener Worktree)</button><button id="b-tests">Tests laufen lassen</button>
 <select id="art"><option value="review">Review</option><option value="sicherheit">Sicherheitslücken</option><option value="erklaeren">Erklären</option><option value="refactor">Refactoring</option></select><button id="b-pruef">Änderungen prüfen</button></div>
 <pre id="out" hidden></pre><div id="au" style="margin-top:8px"></div></section>
 <section class="card"><h2>Änderungen</h2><div class="row"><button id="b-undo">Rückgängig</button><button id="b-redo">Zurückholen</button>
 <input class="grow" id="prt" placeholder="Titel für den Pull Request"><button class="pri" id="b-pr">Pull Request öffnen</button></div><pre id="diff">Lädt…</pre></section>
+<section class="card"><h2>Pull Requests</h2><div class="row"><button id="b-prck">Checks prüfen</button></div><div id="prs" style="margin-top:6px"></div></section>
+<section class="card"><h2>Zeitpläne</h2><div class="row"><input class="grow" id="z-ziel" placeholder="z. B. Abhängigkeiten auf Sicherheitslücken prüfen"><input id="z-uhr" type="time" style="width:110px"><button id="b-zplan">Planen</button></div><div id="plaene" style="margin-top:6px"></div></section>
 <section class="card wide"><h2>Einstellungen</h2><div class="row">
 <label>KI <select id="c-ki"><option value="auto">automatisch (KI-Reihenfolge)</option><option value="lokal">nur lokal (Code bleibt auf dem Server)</option></select></label>
 <label>Schritte je Auftrag <input id="c-max" type="number" min="5" max="80" style="width:70px"></label>
 <label>Befehle <select id="c-bef"><option value="tests_frei">Tests/Prüfen ohne Rückfrage</option><option value="fragen">immer fragen</option></select></label>
-<label><input type="checkbox" id="c-pr"> Sicherheits-Blick nach Aufträgen</label><button id="b-cfg">Speichern</button></div>
+<label>Aufwand <select id="c-auf"><option value="schnell">schnell</option><option value="niedrig">niedrig</option><option value="mittel">mittel</option><option value="hoch">hoch</option></select></label>
+<label><input type="checkbox" id="c-pr"> Sicherheits-Blick nach Aufträgen</label><label><input type="checkbox" id="c-plan"> Immer erst Plan zeigen</label>
+<label><input type="checkbox" id="c-sb"> Befehle ohne Netz (Sandbox)</label><label><input type="checkbox" id="c-pw"> PR-Wächter</label><label><input type="checkbox" id="c-af"> Rote Checks selbst reparieren</label></div>
+<div class="row" style="margin-top:8px"><input class="grow" id="c-erl" placeholder="Erlaubte Befehle (Komma, z. B. npm run e2e*)"><input class="grow" id="c-ver" placeholder="Verbotene Befehle (Komma, z. B. docker*)"></div>
+<textarea id="c-reg" placeholder="Eigene Regeln für alle Projekte (wie eine globale CLAUDE.md)" style="margin-top:8px"></textarea><div class="row" style="margin-top:6px"><button id="b-cfg">Speichern</button></div>
 <div class="mut" style="margin-top:8px">Auch in VS Code/JetBrains: MCP-Server <code id="mcp"></code> (HTTP, Anmeldung wie Jarvis). Hochladen nur per Pull Request, nie direkt main.</div></section>
 </main><script>
 const $=s=>document.querySelector(s);let S={},sel="";
@@ -95692,24 +96699,38 @@ async function load(){const r=await fetch("/j/code/stand"+(sel?"?projekt="+encod
  const P=S.projekte||{};$("#pj").innerHTML=Object.keys(P).map(k=>`<button data-p="${esc(k)}" class="${k===sel?"on":""}">${esc(k)}</button>`).join("")||'<span class="mut">Noch keine Projekte.</span>';
  const p=P[sel];const k=(p&&p.kontext)||{};$("#kx").innerHTML=p?`${esc(p.repo||"eigener Ordner")} · ${k.dateien||0} Dateien · ${esc((k.sprachen||[]).join(", "))}${k.frameworks&&k.frameworks.length?" · "+esc(k.frameworks.join(", ")):""} · Tests: ${esc((k.tests||[])[0]||"keine erkannt")}${k.stil&&k.stil.length?" · "+esc(k.stil.join(", ")):""}`:"";
  const d=S.diff||{};$("#diff").innerHTML=d.diff?esc(d.stat)+"\n\n"+diffHtml(d.diff):(d.fehler?esc(d.fehler):"Keine offenen Änderungen.");
- $("#au").innerHTML=(S.auftraege||[]).filter(a=>!sel||a.projekt===sel).map(a=>`<div class="au"><div class="row"><b style="flex:1">${esc(a.ziel.slice(0,140))}</b><span class="st ${a.status}">${esc({laeuft:"läuft",fertig:"fertig",fehler:"Fehler",frage:"Rückfrage",grenze:"Schrittgrenze",gestoppt:"gestoppt",unterbrochen:"unterbrochen"}[a.status]||a.status)}</span>${a.status==="laeuft"?`<button data-stop="${a.id}">Stopp</button>`:""}</div>
+ $("#au").innerHTML=(S.auftraege||[]).filter(a=>!sel||a.projekt===sel).map(a=>`<div class="au"><div class="row"><b style="flex:1">${esc(a.ziel.slice(0,140))}</b><span class="st ${a.status}">${esc({laeuft:"läuft",fertig:"fertig",fehler:"Fehler",frage:"Rückfrage",grenze:"Schrittgrenze",gestoppt:"gestoppt",unterbrochen:"unterbrochen",plan_wartet:"Plan wartet"}[a.status]||a.status)}</span>${a.status==="laeuft"?`<button data-stop="${a.id}">Stopp</button>`:""}${a.status==="plan_wartet"?`<button class="pri" data-frei="${a.id}">Plan freigeben</button>`:""}${["frage","grenze","unterbrochen","gestoppt","fehler"].includes(a.status)?`<button data-fort="${a.id}">Fortsetzen</button>`:""}${a.status!=="laeuft"?`<button data-fork="${a.id}">Verzweigen</button>`:""}<a href="/j/code/auftrag/${a.id}/export" target="_blank"><button>Export</button></a></div>
  ${a.plan&&a.plan.length?`<ol>${a.plan.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>`:""}${a.zusammenfassung?`<div>${esc(a.zusammenfassung)}</div>`:""}${a.frage?`<div class="bad">Rückfrage: ${esc(a.frage)}</div>`:""}${a.fehler?`<div class="bad">${esc(a.fehler)}</div>`:""}
  ${a.tests?`<div class="${a.tests.ok?"ok":"bad"}">Tests (${esc(a.tests.befehl)}): ${a.tests.ok?"bestanden":"fehlgeschlagen"}</div>`:""}
- <details><summary class="mut">${(a.schritte||[]).length} Schritte${a.pruefung?" · Sicherheits-Blick":""}</summary><div class="steps">${(a.schritte||[]).map(s=>`${s.ok?"✓":"✗"} ${esc(s.kurz)}`).join("<br>")}</div>${a.pruefung?`<pre>${esc(a.pruefung)}</pre>`:""}</details></div>`).join("")||'<div class="mut">Noch keine Aufträge.</div>';
- const c=S.einstellungen||{};$("#c-ki").value=c.ki;$("#c-max").value=c.max_schritte;$("#c-bef").value=c.befehle;$("#c-pr").checked=!!c.pruefen;}
+ <details><summary class="mut">${(a.schritte||[]).length} Schritte${a.pruefung?" · Sicherheits-Blick":""}</summary><div class="steps">${(a.schritte||[]).map((s,i)=>`${s.ok?"✓":"✗"} ${i+1}. ${esc(s.kurz)} <a href="#" data-rw="${a.id}" data-n="${i+1}" class="mut">zurück</a>`).join("<br>")}</div>${a.pruefung?`<pre>${esc(a.pruefung)}</pre>`:""}</details></div>`).join("")||'<div class="mut">Noch keine Aufträge.</div>';
+ $("#prs").innerHTML=(S.prs||[]).map(x=>`<div class="au"><div class="row"><a href="${esc(x.url)}" target="_blank" style="flex:1;color:var(--txt)">#${x.nummer} ${esc(x.titel)}</a><span class="st">${esc(x.status)}</span>${x.checks?`<span class="st ${x.checks==="rot"?"fehler":x.checks==="grün"?"fertig":"laeuft"}">Checks ${esc(x.checks)}</span>`:""}${x.checks==="rot"&&x.status==="offen"?`<button data-fix="${x.nummer}">Reparieren</button>`:""}</div><div class="mut">${esc(x.repo)} · ${esc(x.branch)}</div></div>`).join("")||'<div class="mut">Jarvis hat noch keine PRs geöffnet.</div>';
+ $("#plaene").innerHTML=(S.plaene||[]).map((x,i)=>`<div class="row au"><span style="flex:1">${esc(x.ziel.slice(0,90))} <span class="mut">(${esc(x.projekt)}, ${x.uhrzeit?"täglich "+esc(x.uhrzeit):"alle "+x.alle_min+" min"})</span></span><button data-pl="${i+1}" data-an="${x.aktiv?"aus":"an"}">${x.aktiv?"Aus":"An"}</button></div>`).join("")||'<div class="mut">Keine Zeitpläne.</div>';
+ const c=S.einstellungen||{};$("#c-ki").value=c.ki;$("#c-max").value=c.max_schritte;$("#c-bef").value=c.befehle;$("#c-pr").checked=!!c.pruefen;
+ $("#c-auf").value=c.aufwand;$("#c-plan").checked=!!c.plan_modus;$("#c-sb").checked=!!c.sandbox;$("#c-pw").checked=!!c.pr_waechter;$("#c-af").checked=!!c.pr_autofix;
+ if(document.activeElement.tagName!=="INPUT"&&document.activeElement.tagName!=="TEXTAREA"){$("#c-erl").value=(c.erlaubt||[]).join(", ");$("#c-ver").value=(c.verboten||[]).join(", ");$("#c-reg").value=c.regeln||"";}}
 $("#mcp").textContent=location.origin+"/j/code/mcp";
-document.addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;try{
+document.addEventListener("click",async e=>{const rw=e.target.closest("a[data-rw]");if(rw){e.preventDefault();try{const j=await post({aktion:"zurueck",id:rw.dataset.rw,schritt:+rw.dataset.n});say(j.meldung)}catch(x){}load();return}
+ const b=e.target.closest("button");if(!b)return;try{
  if(b.dataset.p){sel=b.dataset.p;await post({aktion:"waehlen",name:sel});}
  else if(b.dataset.stop){await post({aktion:"stopp",id:b.dataset.stop});say("Stoppt nach dem laufenden Schritt");}
  else if(b.id==="b-holen"){b.disabled=true;say("Hole Repo…");const j=await post({aktion:"holen",repo:$("#repo").value});sel=j.name;say(j.meldung);}
  else if(b.id==="b-neu"){const j=await post({aktion:"neu",name:$("#neu").value});sel=j.name;}
+ else if(b.dataset.frei){await post({aktion:"freigeben",id:b.dataset.frei});say("Plan freigegeben");}
+ else if(b.dataset.fort){const t=prompt("Antwort oder Hinweis (leer = einfach weiter)")??"";await post({aktion:"fortsetzen",id:b.dataset.fort,text:t});say("Läuft weiter");}
+ else if(b.dataset.fork){const t=prompt("Neues Ziel für den Zweig");if(t){await post({aktion:"verzweigen",id:b.dataset.fork,ziel:t});say("Zweig läuft als Gedanke");}}
+ else if(b.dataset.fix){const j=await post({aktion:"prs",unter:"reparieren",nummer:+b.dataset.fix});say(j.meldung);}
+ else if(b.dataset.pl){await post({aktion:"zeitplan",unter:b.dataset.an,plan:b.dataset.pl});}
+ else if(b.id==="b-plan"){await post({aktion:"auftrag",modus:"plan",ziel:$("#ziel").value});$("#ziel").value="";say("Jarvis plant, du gibst frei");}
+ else if(b.id==="b-par"){await post({aktion:"parallel",ziel:$("#ziel").value});$("#ziel").value="";say("Läuft parallel im eigenen Worktree");}
+ else if(b.id==="b-prck"){b.disabled=true;const j=await post({aktion:"prs",unter:"pruefen"});say(j.meldung);}
+ else if(b.id==="b-zplan"){const j=await post({aktion:"zeitplan",unter:"neu",ziel:$("#z-ziel").value,uhrzeit:$("#z-uhr").value||"07:00"});$("#z-ziel").value="";say(j.meldung);}
  else if(b.id==="b-start"){await post({aktion:"auftrag",ziel:$("#ziel").value});$("#ziel").value="";say("Auftrag läuft als Gedanke");}
  else if(b.id==="b-tests"){b.disabled=true;const j=await post({aktion:"tests"});$("#out").hidden=false;$("#out").textContent=(j.befehl?j.befehl+" → "+(j.rc===0?"bestanden":"fehlgeschlagen")+"\n\n":"")+j.ausgabe;}
  else if(b.id==="b-pruef"){b.disabled=true;$("#out").hidden=false;$("#out").textContent="Prüft…";const j=await post({aktion:"pruefen",art:$("#art").value});$("#out").textContent=j.text;}
  else if(b.id==="b-undo"){const j=await post({aktion:"rueckgaengig"});say(j.meldung);}
  else if(b.id==="b-redo"){const j=await post({aktion:"zurueckholen"});say(j.meldung);}
  else if(b.id==="b-pr"){b.disabled=true;const j=await post({aktion:"pr",titel:$("#prt").value});say("Pull Request offen");$("#out").hidden=false;$("#out").textContent=j.url;}
- else if(b.id==="b-cfg"){await post({aktion:"einstellungen",ki:$("#c-ki").value,max_schritte:+$("#c-max").value,befehle:$("#c-bef").value,pruefen:$("#c-pr").checked});say("Gespeichert");}
+ else if(b.id==="b-cfg"){await post({aktion:"einstellungen",ki:$("#c-ki").value,max_schritte:+$("#c-max").value,befehle:$("#c-bef").value,pruefen:$("#c-pr").checked,aufwand:$("#c-auf").value,plan_modus:$("#c-plan").checked,sandbox:$("#c-sb").checked,pr_waechter:$("#c-pw").checked,pr_autofix:$("#c-af").checked,erlaubt:$("#c-erl").value,verboten:$("#c-ver").value,regeln:$("#c-reg").value});say("Gespeichert");}
  }catch(x){}finally{b.disabled=false;load();}});
 load();setInterval(()=>{if(!document.hidden)load()},8000);
 </script></body></html>"""

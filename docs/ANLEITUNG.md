@@ -734,6 +734,33 @@ Alles geht per Sprache; das Fenster **Programmieren** (Gruppe Labore) zeigt Proj
 
 Über MCP gibt es Lesen, Suchen, Ändern, Tests, Prüfen und Aufträge. Befehle und Pull Requests bleiben bei Jarvis (mit Rückfrage).
 
+### Mehr für Aufträge (wie Claude Code)
+
+- **Erst planen:** „Plane erst: …“ oder Knopf **Erst planen**. Jarvis liest nur und legt einen Plan vor. „Gib den Plan frei“ setzt ihn um.
+  Dauerhaft: Einstellung *Immer erst Plan zeigen*.
+- **Zurückspulen:** Jede Änderung im Auftrag ist ein Checkpoint. „Geh zurück zu Schritt 4“ (oder *zurück* neben dem Schritt im Fenster).
+  Auch das lässt sich wieder zurückdrehen.
+- **Weitermachen, verzweigen, exportieren:** „Mach am Programmier-Auftrag weiter“ (auch nach Rückfrage, Schrittgrenze oder Neustart),
+  **Verzweigen** probiert einen anderen Weg in eigenem Ordner (Git-Worktree), **Export** gibt den Verlauf als Markdown.
+- **Parallel:** Knopf **Parallel** oder ein zweiter Auftrag im selben Projekt läuft in eigenem Worktree, ohne den ersten zu stören.
+- **Projekt-Wissen:** `.claude/rules/*.md` (mit `paths:` nur für passende Dateien), `.claude/skills/<name>/SKILL.md`,
+  `.claude/commands/<name>.md` als Slash-Befehl („/fix datei.py“, `$ARGUMENTS`), `@datei` im Auftrag gibt die Datei gleich mit.
+  „Merk dir für das Projekt: …“ bleibt für spätere Aufträge. Eigene Regeln für alle Projekte unter Einstellungen.
+- **Hooks:** „Setz einen Programmier-Hook nach jeder Änderung: ruff check {datei}“ (fragt vorher). Auch „nach jedem Auftrag“.
+- **Aufwand:** schnell, niedrig, mittel, hoch (mehr Schritte und längere Antworten, Sicherheits-Blick ab mittel).
+- **Recherche-Helfer:** Bei großen Projekten schickt Jarvis Helfer los, die parallel nur lesen und zusammenfassen. Lange Aufträge
+  werden zwischendurch zusammengefasst statt abgeschnitten.
+- **Notebooks:** `.ipynb` werden als Zellen gelesen und zellweise geändert.
+- **Zeitpläne:** „Prüf jeden Morgen um 7 die Abhängigkeiten von WeatherNow auf Sicherheitslücken“ (Fenster: *Zeitpläne*).
+- **Per API (wie `claude -p`):** `POST /j/code/ausfuehren` mit `{"ziel": "…", "projekt": "…", "warten": true}` wartet auf das Ergebnis
+  und gibt Text + Markdown-Bericht zurück.
+- **PR-Review:** „Mach ein Review vom PR 12 in WeatherNow“ mit Schweregraden 🔴 🟡 🔵. Liegt im Repo eine `REVIEW.md`, gelten ihre Regeln.
+  „… und schreib es als Kommentar in den PR“ fragt vorher.
+- **PR-Wächter:** Jarvis schaut alle 10 Minuten nach seinen PRs und meldet rote Checks per Push. „Repariere den PR 12“ behebt es
+  auf dem PR-Branch. Selbst reparieren ohne Nachfrage: Einstellung *Rote Checks selbst reparieren* (Standard aus).
+- **Berechtigungen:** *Erlaubte* und *verbotene* Befehle (Anfänge, `*` am Ende), *Befehle ohne Netz (Sandbox)*.
+  Rechte erweitern oder Hooks setzen fragt immer nach und geht nicht über MCP.
+
 ## Zuhör-Modus (nur mitschreiben, danach Notizen oder Aufgaben)
 
 Knopf **Zuhören** oben im HUD, unter dem Jarvis-Kreis oder am Handy unter **Mehr**. Oder sag/tippe „Jarvis, hör nur zu“ bzw. „Schreib mit“.
