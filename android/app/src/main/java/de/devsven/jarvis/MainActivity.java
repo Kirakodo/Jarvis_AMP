@@ -236,6 +236,20 @@ public class MainActivity extends Activity {
         return getSharedPreferences("jarvis_geraet", MODE_PRIVATE).getBoolean("an", false);
     }
 
+    /** Sven (20.12., Foto): Beim Zuhören klappte am Echo die Android-Tastatur auf. Am Jarvis-Gerät (Echo/R1) wird nie getippt:
+     *  das Fenster spricht nicht mit der Tastatur (FLAG_ALT_FOCUSABLE_IM), eine offene wird sofort geschlossen. */
+    void keineTastatur(boolean an) {
+        try {
+            if (an) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            if (an) {
+                getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+                android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (im != null && web != null) im.hideSoftInputFromWindow(web.getWindowToken(), 0);
+            }
+        } catch (Exception ignored) {}
+    }
+
     /** Lautstärke ohne Android-Regler ändern, das HUD zeigt seine eigene Anzeige (window.jarvisVol). */
     void volumeStill(int adj) {
         AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
@@ -250,6 +264,7 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     private void immersive(boolean on) {
         fullscreen = on;
+        keineTastatur(geraet());
         View d = getWindow().getDecorView();
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(!on);

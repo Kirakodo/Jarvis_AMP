@@ -2843,6 +2843,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="row"><label for="opt-greet">Begrüßung beim Öffnen</label>
       <select id="opt-greet"><option value="tageszeit">Einmal je Tageszeit</option><option value="immer">Bei jedem Öffnen</option><option value="aus">Aus</option></select></div>
     <div class="row"><label for="opt-followup">Nachfragen ohne Wachwort (Sekunden, 0 = aus)</label><input type="range" id="opt-followup" min="0" max="20" step="1"></div>
+    <div class="row"><label for="opt-stille">Aufhören zuzuhören, wenn niemand spricht (Sekunden, 0 = nur per Klick)</label><input type="range" id="opt-stille" min="0" max="30" step="1"></div>
     <div class="row"><label for="opt-barge">Unterbrechen, während Jarvis spricht</label><input type="checkbox" class="switch" id="opt-barge"></div>
     <div class="row"><label for="opt-barge-wake">Unterbrechen nur mit Wachwort oder „Stopp“</label><input type="checkbox" class="switch" id="opt-barge-wake"></div>
     <p class="hint">Jarvis hört weiter zu, während er spricht. Redest du dazwischen, wird er leiser; ist es eine Zwischenfrage oder ein Einwand („Nein, das stimmt nicht …“), hört er auf und geht darauf ein. „Stopp“ oder „Halt“ beendet nur das Sprechen. Seine eigene Stimme erkennt er und ignoriert sie.</p>
@@ -4231,7 +4232,7 @@ const DEFAULT_LAYOUT = {
   widthLeft: 300, widthRight: 400,
 };
 const DEFAULT_SETTINGS = { wake: true, voice: true, voiceName: "", rate: 1.05, autosend: true, geo: true, city: "Berlin", model: "", kiosk: false, mobile: "auto",
-  greet: "tageszeit", boot: "auto", sfx: true, sfxVol: 0.6, uiClick: false, wakeWord: "Jarvis", wakeSens: 1, followup: 8, barge: true, bargeWake: false, quietFrom: "", quietTo: "", deviceName: "", ticker: true, briefing: true,
+  greet: "tageszeit", boot: "auto", sfx: true, sfxVol: 0.6, uiClick: false, wakeWord: "Jarvis", wakeSens: 1, followup: 8, stille: 6, barge: true, bargeWake: false, quietFrom: "", quietTo: "", deviceName: "", ticker: true, briefing: true,
   wx: { forecast: true, radar: true, warn: true } };
 let TITLE = "Sir";
 
@@ -7729,11 +7730,13 @@ async function toggleMic() {
     return toast("Mikrofon nicht verfügbar oder nicht erlaubt");
   }
   recorder.ondataavailable = e => e.data.size && recChunks.push(e.data);
-  let actx = null;
-  try { actx = new AudioContext(); const an = actx.createAnalyser(); an.fftSize = 1024; actx.createMediaStreamSource(stream).connect(an); if (typeof CORE_FX !== "undefined") CORE_FX.setMicAnalyser(an); } catch {}
+  let actx = null, an = null;
+  try { actx = new AudioContext(); an = actx.createAnalyser(); an.fftSize = 1024; actx.createMediaStreamSource(stream).connect(an); if (typeof CORE_FX !== "undefined") CORE_FX.setMicAnalyser(an); } catch {}
+  const rec = recorder, ende = STILLE.watch(an, why => { if (rec.state === "recording") { rec._ende = why; rec.stop(); } });
   recorder.onstop = async () => {
-    stream.getTracks().forEach(t => t.stop()); $("#btn-mic")?.classList.remove("rec"); sfx("listenEnd");
+    ende(); stream.getTracks().forEach(t => t.stop()); $("#btn-mic")?.classList.remove("rec"); sfx("listenEnd");
     if (actx) { actx.close().catch(() => {}); if (typeof CORE_FX !== "undefined") CORE_FX.setMicAnalyser(wake.an || null); }
+    if (rec._ende === "leer") { setCore("", "Niemand spricht, ich höre auf"); setTimeout(() => { if (coreState === "") setCore(""); }, 2500); wake.resumeAfterSpeech(); return; }
     setCore("thinking", "Verstehe…");
     try {
       const fd = new FormData(); fd.append("file", new Blob(recChunks, { type: "audio/webm" }), "aufnahme.webm"); fd.append("language", "de"); MIC.fd(fd, "button");
@@ -7745,8 +7748,37 @@ async function toggleMic() {
       if (settings.autosend) send(text, { voice: true }); else { const i = $("#input"); if (i) { i.value = text; i.focus(); autoGrow(); } setCore(""); wake.resumeAfterSpeech(); }
     } catch (e) { setCore("", "Spracherkennung fehlgeschlagen"); toast("Spracherkennung fehlgeschlagen"); wake.resumeAfterSpeech(); }
   };
-  recorder.start(); $("#btn-mic")?.classList.add("rec"); sfx("listen"); setCore("listening", "Hört zu… (nochmal klicken zum Beenden)");
+  recorder.start(); $("#btn-mic")?.classList.add("rec"); sfx("listen");
+  setCore("listening", STILLE.sek() ? "Hört zu…" : "Hört zu… (nochmal klicken zum Beenden)");
 }
+/* Sven (20.12.): „Jarvis soll aufhören zuzuhören, wenn er merkt, keiner redet mit ihm“ (vor allem am Echo: dort gibt es keinen
+   zweiten Klick). Mikro-Aufnahme (Knopf, „Jarvis“ allein, Echo-Taste „sprechen“) endet von selbst:
+   - spricht niemand innerhalb von settings.stille Sekunden: aufhören, nichts schicken;
+   - nach dem Satz 1,5 s Ruhe: fertig, Satz geht an Jarvis; höchstens 60 s am Stück.
+   settings.stille = 0: wie früher, Ende nur per Klick. Gilt auch für „Ich höre“ nach dem bloßen Wachwort. */
+const STILLE = {
+  sek() { const v = settings.stille ?? 6; return Math.max(0, Math.min(30, +v || 0)); },
+  ms(def) { return (this.sek() || def / 1000) * 1000; },
+  watch(an, stop) {
+    const lim = this.sek(); if (!lim) return () => {};
+    const t0 = Date.now(), buf = an ? new Float32Array(an.fftSize) : null;
+    // Grundrauschen vom Wachwort-Mikro (läuft schon länger); nicht aus den ersten Takten, da redet man oft schon
+    let noise = Math.min(0.01, (wake.on && wake.noise) || 0.003), voiced = 0, ruhig = 0, last = t0;
+    const iv = setInterval(() => {
+      const now = Date.now(), dt = now - last; last = now;
+      if (!an) { if (now - t0 > 30000) stop("max"); return; }
+      an.getFloatTimeDomainData(buf); let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      const rms = Math.sqrt(sum / buf.length);
+      const thr = Math.max(noise * 2.5, 0.01 / (MIC.get("button").sens || 1));
+      STILLE.rms = rms;
+      if (rms > thr) { voiced += dt; ruhig = 0; } else { ruhig += dt; noise = Math.min(0.01, noise * 0.95 + rms * 0.05); }
+      if (voiced < 300 && now - t0 >= lim * 1000) stop("leer");            // niemand redet mit Jarvis
+      else if (voiced >= 300 && ruhig >= 1500) stop("fertig");             // Satz zu Ende
+      else if (now - t0 >= 60000) stop("max");
+    }, 100);
+    return () => clearInterval(iv);
+  },
+};
 
 /* ================= Wachwort-Modus „Jarvis …“ (alles lokal) =================
    Das Mikrofon läuft dauerhaft. Eine einfache Sprach-Erkennung (Lautstärke) schneidet
@@ -7910,10 +7942,11 @@ const wake = {
     let cmd = m ? (text.slice(0, m.index) + " " + text.slice(m.index + m.length)) : text;
     cmd = cmd.replace(/^[\s,.!?:;-]+|[\s,]+$/g, "").trim();
     if (cmd.replace(/[^\p{L}\p{N}]/gu, "").length < 2) {   // nur „Jarvis“ gesagt
-      this.awaitUntil = Date.now() + 8000;
+      const warte = STILLE.ms(8000);   // spricht danach niemand, hört Jarvis wieder nur aufs Wachwort
+      this.awaitUntil = Date.now() + warte + (settings.voice ? 1500 : 0);
       setCore("listening", "Ich höre, Sir…");
       if (settings.voice) { this.pause(); speak("Ja, " + TITLE + "?"); } else setCore("listening", "Ich höre, " + TITLE + "…");
-      setTimeout(() => { if (Date.now() >= this.awaitUntil && coreState === "listening") setCore(""); }, 8200);
+      setTimeout(() => { if (Date.now() >= this.awaitUntil && coreState === "listening") setCore(""); }, warte + (settings.voice ? 1700 : 200));
       return;
     }
     this.awaitUntil = 0;
@@ -8865,6 +8898,15 @@ function applyMobile() {
   if (on && document.body.classList.contains("editing")) setEditing(false);
 }
 applyMobile(); addEventListener("resize", applyMobile);
+/* Sven (20.12., Foto): Beim Zuhören am Echo klappte die Android-Tastatur auf (Chat-Feld bekam den Fokus). Am Echo/R1 wird nie
+   getippt: kein Eingabefeld darf die Bildschirm-Tastatur rufen (inputmode=none) und keins behält den Fokus. */
+document.addEventListener("focusin", e => {
+  const el = e.target;
+  if (!document.body.classList.contains("echo") || !el || !el.matches || !el.matches("input, textarea, [contenteditable]")) return;
+  if (["checkbox", "radio", "range", "button", "color"].includes(el.type)) return;
+  el.setAttribute("inputmode", "none");
+  setTimeout(() => { try { if (document.activeElement === el) el.blur(); } catch {} }, 0);
+}, true);
 
 /* Untere Leiste: Reiter "Jarvis" (Kern + Unterhaltung) und "Kacheln" (alle eingeschalteten Kacheln) */
 function setMobileTab(tab) {
@@ -10545,7 +10587,7 @@ function syncP1Settings() {
   $("#opt-greet").value = settings.greet || "tageszeit"; $("#opt-boot").value = settings.boot || "auto";
   $("#opt-sfx").checked = settings.sfx !== false; $("#opt-uiclick").checked = !!settings.uiClick; $("#opt-sfxvol").value = settings.sfxVol ?? 0.6;
   $("#opt-wakeword").value = settings.wakeWord || ""; $("#opt-wakesens").value = settings.wakeSens || 1;
-  $("#opt-followup").value = settings.followup ?? 8; $("#opt-barge").checked = settings.barge !== false; $("#opt-barge-wake").checked = !!settings.bargeWake; $("#opt-quietfrom").value = settings.quietFrom || ""; $("#opt-quietto").value = settings.quietTo || "";
+  $("#opt-followup").value = settings.followup ?? 8; $("#opt-stille").value = settings.stille ?? 6; $("#opt-barge").checked = settings.barge !== false; $("#opt-barge-wake").checked = !!settings.bargeWake; $("#opt-quietfrom").value = settings.quietFrom || ""; $("#opt-quietto").value = settings.quietTo || "";
   const wx = settings.wx || {}; $("#opt-wx-forecast").checked = wx.forecast !== false; $("#opt-wx-radar").checked = wx.radar !== false; $("#opt-wx-warn").checked = wx.warn !== false;
   $("#opt-devname").value = settings.deviceName || "";
   MIC.sync();
@@ -10553,7 +10595,7 @@ function syncP1Settings() {
 const bindSet = (id, key, conv = v => v, after) => { $(id).onchange = e => { settings[key] = conv(e.target.type === "checkbox" ? e.target.checked : e.target.value); saveSettings(); after && after(); }; };
 bindSet("#opt-greet", "greet"); bindSet("#opt-boot", "boot"); bindSet("#opt-sfx", "sfx", v => v, () => QC.sync()); bindSet("#opt-uiclick", "uiClick"); bindSet("#opt-sfxvol", "sfxVol", Number, () => SFX.play("confirm"));
 bindSet("#opt-wakeword", "wakeWord", v => v.trim().slice(0, 30), () => { buildWakeMatcher(); toast("Wachwort: „" + (settings.wakeWord || "Jarvis") + "“"); });
-bindSet("#opt-wakesens", "wakeSens", Number, () => { MIC.sync(); try { APPF.push(); } catch {} }); bindSet("#opt-followup", "followup", Number);
+bindSet("#opt-wakesens", "wakeSens", Number, () => { MIC.sync(); try { APPF.push(); } catch {} }); bindSet("#opt-followup", "followup", Number); bindSet("#opt-stille", "stille", Number);
 bindSet("#opt-barge", "barge"); bindSet("#opt-barge-wake", "bargeWake");
 bindSet("#opt-quietfrom", "quietFrom", v => v.trim()); bindSet("#opt-quietto", "quietTo", v => v.trim());
 bindSet("#opt-devname", "deviceName", v => v.trim().slice(0, 40), () => { jpost("/j/device-name", { name: settings.deviceName }, "PUT").catch(() => {}); poll(); });
@@ -25054,6 +25096,11 @@ const ECHO = (() => {
         else if (k === "ruhe") merk({ ring_ruhe: nx(RUHE, a.ring_ruhe || "aus") });
         else if (k === "start") merk({ start: (a.start || "zifferblatt") === "zifferblatt" ? "jarvis" : "zifferblatt" });
         else if (k === "nacht") merk({ nacht: a.nacht === false });
+        else if (k === "stille") {  // 4 → 6 → 10 → 15 → 30 → aus → 4 …
+          const W = [4, 6, 10, 15, 30, 0], i = W.indexOf(STILLE.sek()); settings.stille = W[(i + 1) % W.length]; saveSettings();
+          try { if (typeof SHARED !== "undefined" && SHARED.push) SHARED.push(); } catch {}
+          es(true);
+        }
         else if (k === "schoen") { settings.echoSchoen = !settings.echoSchoen; saveSettings(); document.body.classList.toggle("echo-schoen", !!settings.echoSchoen); es(true); }
         else if (k === "stimme") { try { QC.voice(!settings.voice); } catch { settings.voice = !settings.voice; saveSettings(); } es(true); }
         else if (k === "uhr") { esZu(); try { SPOTFACE.run("nacht"); SPOTFACE.show(true); } catch {} }
@@ -25090,6 +25137,7 @@ const ECHO = (() => {
       ${app(20) ? sl("hell", "Helligkeit", "sonne", "#fbbf24", wert("echo_helligkeit", settings.echoHell || 80), 5, 100) : ""}
       ${app(19) ? sl("vol", "Lautstärke", "laut", "#34d399", audioMedien(), 0, 100) : ""}
       ${z("stimme", "Jarvis spricht", "stimme", "#60a5fa", sw(!!settings.voice))}
+      ${z("stille", "Aufhören zuzuhören", "mic", "#fb923c", wv(STILLE.sek() ? STILLE.sek() + " s" : "Aus"), "wenn niemand spricht · Tippen = ändern")}
       ${z("schoen", "Effekte (langsamer)", "stil", "#a78bfa", sw(!!settings.echoSchoen), settings.echoSchoen ? "Leuchten und Drehen immer an" : "Sparmodus: flüssiger")}
       <div class="es-g">Lichtring</div>
       ${z("ring", "Lichtring", "ring", "#22d3ee", sw(a.ring !== false))}
@@ -27256,7 +27304,7 @@ const SETUI = (() => {
 
 /* Werte für alle Geräte (Reiter „Alle Geräte“), die im HUD in settings stehen */
 const SHARED = (() => {
-  const KEYS = ["wakeWord", "greet", "followup", "barge", "bargeWake", "quietFrom", "quietTo", "city", "wx", "model", "modelPicked"], TS = "jarvis.sharedTs";
+  const KEYS = ["wakeWord", "greet", "followup", "stille", "barge", "bargeWake", "quietFrom", "quietTo", "city", "wx", "model", "modelPicked"], TS = "jarvis.sharedTs";
   let ts = +(localStorage.getItem(TS) || 0), timer = null;
   const pick = () => { const o = {}; for (const k of KEYS) if (settings[k] !== undefined) o[k] = settings[k]; return o; };
   function push() {
