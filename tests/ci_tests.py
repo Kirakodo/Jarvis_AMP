@@ -90,6 +90,8 @@ TESTS: list[dict] = [
     dict(name="Fragen zum Verlauf (gezielt suchen, kurzer Kontext, keine abgeschnittenen Antworten)", cmd=[["py", "tests/verlauf_test.py"]], s=42),
     dict(name="Gedächtnis findet Gelerntes (Synonyme, alle Einträge, Dokument-Volltext, andere Unterhaltungen, Chat-Dateien lernen)",
          cmd=[["py", "tests/gedaechtnis_suche_test.py"]], s=51),
+    dict(name="Gehirn ohne Schein-Einträge (Bild-Infos, Lese-Aufgaben) + Rubriken (Tiere, Orte, Firmen, Ereignisse, Gesundheit …)",
+         cmd=[["py", "tests/gehirn_saubern_test.py"]], s=40),
     dict(name="Rabbit R1 umflashen (nachgebauter R1, Sicherung, Wiederherstellen, Einmal-Anmeldung)", on="linux",
          cmd=[["py", "tests/r1_test.py"]], s=25),
     dict(name="Echo Spot umflashen (nachgebauter Spot, firebreak, LineageOS, zurück zu Alexa) + Zifferblatt/Tasten", on="linux",

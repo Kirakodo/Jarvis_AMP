@@ -1045,7 +1045,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .kg-search { background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px; width: 210px; color: var(--text); }
   .kg-search:focus { outline: none; border-color: var(--line-strong); }
   .kg-filters { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
-  .kg-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.03); font-size: 13px; color: var(--text); }
+  .kg-chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; padding: 4px 11px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.03); font-size: 13px; color: var(--text); }
   .kg-chip i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 8px var(--c); }
   .kg-chip b { font: 500 11px var(--mono); color: var(--muted); }
   .kg-chip.off { opacity: .4; } .kg-chip.off i { box-shadow: none; }
@@ -8488,8 +8488,16 @@ function initPanel(id, node) {
 const KG = (() => {
   const TYPES = {
     person:     { one: "Person", name: "Personen",     color: "#7DF9FF" },
+    tier:       { one: "Tier", name: "Tiere",         color: "#A3E635" },
+    ort:        { one: "Ort", name: "Orte",           color: "#F472B6" },
+    firma:      { one: "Firma", name: "Firmen",       color: "#C4B5FD" },
+    ereignis:   { one: "Ereignis", name: "Ereignisse", color: "#FB923C" },
+    gesundheit: { one: "Gesundheit", name: "Gesundheit", color: "#F87171" },
+    projekt:    { one: "Projekt", name: "Projekte",   color: "#60A5FA" },
     thema:      { one: "Thema", name: "Themen",       color: "#22D3EE" },
     ding:       { one: "Ding", name: "Dinge",        color: "#FFB547" },
+    bild:       { one: "Bilder", name: "Bilder",      color: "#FDE68A" },
+    dokument:   { one: "Dokument", name: "Dokumente", color: "#94A3B8" },
     quelle:     { one: "Quelle", name: "Quellen",      color: "#4BE39A" },
     erinnerung: { one: "Erinnerung", name: "Erinnerungen", color: "#6E9FB8" },
   };
@@ -8708,6 +8716,8 @@ const KG = (() => {
     temporal:    { n: "Schläfenlappen", t: "Langzeitgedächtnis", c: [-.12, .34], r: [.46, .17] },
     hippocampus: { n: "Hippocampus", t: "Kurzzeitgedächtnis (2 Tage)", c: [.3, .07], r: [.27, .12] },
     orte:        { n: "Entorhinaler Cortex", t: "Orte", c: [.6, .3], r: [.17, .1] },
+    insula:      { n: "Insula", t: "Gesundheit · Körper", c: [-.44, .08], r: [.15, .08] },
+    cingulum:    { n: "Gyrus cinguli", t: "Ereignisse · Erlebtes", c: [-.02, -.2], r: [.2, .07] },
     thalamus:    { n: "Thalamus", t: "Du", c: [-.12, -.04], r: [.09, .07] },
     kleinhirn:   { n: "Kleinhirn", t: "Vorlieben · Gewohnheiten", c: [.62, .63], r: [.25, .13] },
     stamm:       { n: "Hirnstamm", t: "Quellen", c: [.24, .86], r: [.07, .2] },
@@ -8717,8 +8727,12 @@ const KG = (() => {
     if (n.zone && ZONES[n.zone]) return n.zone;  // Server weiß es genauer
     if (n.id === "me") return "thalamus";
     if (n.type === "quelle") return "stamm";
-    if (n.type === "person") return "sozial";
-    if (n.type === "thema") return "praefrontal";
+    if (n.type === "person" || n.type === "firma") return "sozial";
+    if (n.type === "thema" || n.type === "projekt") return "praefrontal";
+    if (n.type === "ort") return "orte";
+    if (n.type === "gesundheit") return "insula";
+    if (n.type === "ereignis") return "cingulum";
+    if (n.type === "bild") return "okzipital";
     if (n.kind === "foto" || IMG.test(n.label)) return "okzipital";
     if (n.kind === "vorliebe") return "kleinhirn";
     if (n.type === "ding") return "parietal";
