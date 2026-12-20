@@ -1,0 +1,79 @@
+# Echo-Spot-Kernel (rook) mit 60 Hz statt 50 Hz bauen (Sven 20.12.: Display flackert mit 50 Hz).
+# Ergebnis: https://github.com/Kirakodo/Jarvis_AMP/releases/download/spot-kernel/Image.gz-dtb
+# Gleicher Stand wie im Spot-Image rook-2026.11.1 (Kernel-Commit, Toolchain, LOCALVERSION), damit die Module passen.
+# Veröffentlicht wird nur von main.
+name: Spot-Kernel
+
+on:
+  push:
+    branches: [main]
+    paths: ["spot-kernel/**", ".github/workflows/spot-kernel.yml"]
+  pull_request:
+    paths: ["spot-kernel/**", ".github/workflows/spot-kernel.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  KERNEL_REPO: https://github.com/amazon-oss/android_kernel_amazon_mt8163
+  KERNEL_REV: 3e46726afcbe2972733296cbcbee36a4c0adf60f
+  TC_REPO: https://github.com/mt8163/android_prebuilts_linaro
+  TC_REV: 26fb0788e9e9702ea907f80d68d4b6107ffb4e76
+  LOCALVERSION: -kiosksatellite-rook-2026.11.1
+
+jobs:
+  build:
+    name: Kernel bauen
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Werkzeuge
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq bc bison flex libssl-dev lz4 >/dev/null
+      - name: Quellen holen (feste Stände)
+        run: |
+          set -e
+          for x in "k $KERNEL_REPO $KERNEL_REV" "tc $TC_REPO $TC_REV"; do
+            set -- $x
+            git init -q "$RUNNER_TEMP/$1" && git -C "$RUNNER_TEMP/$1" fetch -q --depth 1 "$2" "$3" && git -C "$RUNNER_TEMP/$1" checkout -q FETCH_HEAD
+          done
+      - name: Patches
+        run: |
+          set -e
+          cd "$RUNNER_TEMP/k"
+          for p in "$GITHUB_WORKSPACE"/spot-kernel/*.patch; do echo "== $p"; git apply "$p"; done
+          grep -n "vertical_frontporch = 9" drivers/misc/mediatek/lcm/hx8379c_dsi_wvga_vdo_rook/hx8379c_wvga_dsi_vdo_rook.c
+      - name: Bauen
+        run: |
+          set -e
+          export PATH="$RUNNER_TEMP/tc/linux-x86/aarch64/aarch64-linux-gnu/bin:$PATH"
+          cd "$RUNNER_TEMP/k"
+          A="O=$RUNNER_TEMP/out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- LOCALVERSION=$LOCALVERSION KBUILD_BUILD_VERSION=1"
+          make -s $A rook_defconfig
+          make -s -j"$(nproc)" $A Image.gz-dtb
+          make -s $A kernelrelease | tee "$RUNNER_TEMP/kernel-version.txt"
+          cp "$RUNNER_TEMP/out/arch/arm64/boot/Image.gz-dtb" "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP" && sha256sum Image.gz-dtb | cut -d' ' -f1 > Image.gz-dtb.sha256 && ls -la Image.gz-dtb && cat Image.gz-dtb.sha256
+          grep -qF -- "$LOCALVERSION" kernel-version.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spot-kernel
+          path: |
+            ${{ runner.temp }}/Image.gz-dtb
+            ${{ runner.temp }}/Image.gz-dtb.sha256
+            ${{ runner.temp }}/kernel-version.txt
+      - name: Release spot-kernel
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          cd "$RUNNER_TEMP"
+          NOTE="Echo-Spot-Kernel $(cat kernel-version.txt) mit 60 Hz (INX-Panel). Stand $GITHUB_SHA. Einspielen über die Jarvis-Diagnose."
+          if gh release view spot-kernel >/dev/null 2>&1; then
+            gh release upload spot-kernel Image.gz-dtb Image.gz-dtb.sha256 kernel-version.txt --clobber
+            gh release edit spot-kernel --notes "$NOTE" --prerelease
+          else
+            gh release create spot-kernel Image.gz-dtb Image.gz-dtb.sha256 kernel-version.txt --title "Echo-Spot-Kernel 60 Hz" --notes "$NOTE" --target "$GITHUB_SHA" --prerelease
+          fi

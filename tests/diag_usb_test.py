@@ -128,6 +128,46 @@ check(kat == ["overlay", "sfrestart", "dispinfo"], f"Katalog: jede Meldung bekom
 pk = {p["id"]: p for p in d.adb_punkte(dict(s50, kdisp=["fence timeout on fd 12"]))}["display"]
 check("sfrestart" in [f["id"] for f in pk["fixes"]], "Fence-Timeout -> Bild-Dienst neu starten angeboten")
 
+# ---- Spot-Kernel mit 60 Hz (Sven 20.12.): Boot-Image umbauen, Angebot nur am rook mit 50 Hz
+import hashlib, struct  # noqa: E401,E402
+
+
+def mkboot(kernel, ramdisk, second=b"", page=2048):
+    hdr = bytearray(page)
+    hdr[:8] = b"ANDROID!"
+    struct.pack_into("<10I", hdr, 8, len(kernel), 0x40080000, len(ramdisk), 0x69178000, len(second), 0x40f00000, 0x48000000, page, 0, 0)
+    hdr[64:86] = b"bootopt=64S3,32N2,64N2"
+    rnd = lambda b: b.ljust((len(b) + page - 1) // page * page, b"\0")  # noqa: E731
+    sha = hashlib.sha1()
+    for blob in (kernel, ramdisk, second):
+        sha.update(blob)
+        sha.update(struct.pack("<I", len(blob)))
+    hdr[576:608] = sha.digest().ljust(32, b"\0")
+    return bytes(hdr) + rnd(kernel) + rnd(ramdisk) + (rnd(second) if second else b"")
+
+
+alt = mkboot(b"K" * 5000, b"R" * 3000)
+neu = d.bootimg_kernel_tauschen(alt, b"N" * 9000)
+check(neu == mkboot(b"N" * 9000, b"R" * 3000), "Boot-Image: Kernel getauscht, Ramdisk/Befehlszeile gleich, Prüf-ID wie mkbootimg")
+mtk = struct.pack("<II", 0x58881688, 5000) + b"KERNEL".ljust(504, b"\xff")
+neu2 = d.bootimg_kernel_tauschen(mkboot(mtk + b"K" * 5000, b"R" * 10), b"N" * 100)
+check(struct.unpack_from("<I", neu2, 2048 + 4)[0] == 100 and neu2[2048 + 512:2048 + 612] == b"N" * 100, "MediaTek-Kopf bleibt, mit neuer Größe")
+try:
+    d.bootimg_kernel_tauschen(b"kaputt" * 100, b"x")
+    check(False, "kaputtes Boot-Image abgelehnt")
+except ValueError:
+    check(True, "kaputtes Boot-Image abgelehnt")
+rk = dict(s50, prop={"ro.product.device": "rook"}, kjob={}, kbak=True)
+ids = [f["id"] for f in {p["id"]: p for p in d.adb_punkte(rk)}["display"]["fixes"]]
+check("kernel60" in ids and "kernelalt" in ids, "Spot mit 50 Hz: Kernel 60 Hz + Zurückspielen angeboten")
+k60 = next(f for f in {p["id"]: p for p in d.adb_punkte(rk)}["display"]["fixes"] if f["id"] == "kernel60")
+check(k60["gefahr"] == "hoch" and "TWRP" in k60["risiko"], "Kernel-Tausch: Risiko hoch, Rückweg über TWRP genannt")
+check("kernel60" not in [f["id"] for f in d.adb_punkte(dict(rk, prop={"ro.product.device": "andere"}))[0]["fixes"]], "anderes Gerät: kein Spot-Kernel")
+wf = (ROOT / ".github" / "workflows" / "spot-kernel.yml").read_text(encoding="utf-8")
+check("3e46726afcbe2972733296cbcbee36a4c0adf60f" in wf and "-kiosksatellite-rook-2026.11.1" in wf, "Kernel-Bau: gleicher Stand + Version wie das Spot-Image")
+pt = (ROOT / "spot-kernel" / "0002-lcm-hx8379c-rook-INX-60Hz.patch").read_text(encoding="utf-8")
+check("-\t\tparams->dsi.vertical_frontporch = 108;" in pt and "+\t\tparams->dsi.vertical_frontporch = 9;" in pt, "Patch ändert nur den Front-Porch (50 -> 60 Hz)")
+
 d.ADB_FINDER = lambda: ""
 check(d.adb_liste() == [], "ohne adb: leere Liste statt Fehler")
 

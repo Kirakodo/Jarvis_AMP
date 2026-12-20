@@ -43296,6 +43296,23 @@ def _tk_apply_info(r: dict, rr: dict) -> None:
         r["version"] = md["firmware"]
 
 
+def _diag_holen(url: str) -> bytes:
+    """Download für die Diagnose (Spot-Kernel): https, Zertifikatsfehler heilt Jarvis selbst (wie beim Umflashen)."""
+    if not url.startswith("https://github.com/Kirakodo/"):
+        raise RuntimeError("Nur Dateien aus Jarvis-Releases.")
+    _ssl_ctx()
+    req = _urlreq.Request(url, headers={"User-Agent": "Jarvis"})
+    try:
+        with _urlreq.urlopen(req, timeout=180) as r:  # noqa: S310 - nur https/GitHub
+            return r.read()
+    except Exception as exc:  # noqa: BLE001
+        if not _ssl_fehler(exc):
+            raise
+        _ssl_heilen(url)
+        with _urlreq.urlopen(req, timeout=180) as r:  # noqa: S310
+            return r.read()
+
+
 def _esp_download(url: str) -> Path:
     if not _re.match(r"^https://", url or ""):
         raise RuntimeError("Firmware-Adresse muss mit https:// beginnen")
@@ -46370,6 +46387,7 @@ def _adb_diag_host(serial: str, info: dict, stop: threading.Event) -> None:
             try:
                 m = _diag()
                 m.EINRICHTEN = _adb_einrichten
+                m.HOLEN = _diag_holen
                 res = m.adb_handle(serial, job.get("args") or {})
             except Exception as exc:  # noqa: BLE001
                 res = {"fehler": str(exc)[:300]}
