@@ -650,7 +650,7 @@ async def main():
 
         # --- Jarvis ruft an mit Jarvis' Stimme: Begrüßung vorab gesprochen ---
         n, np0 = len(anrufe), len(piper)
-        call_status[f"CA{n:032d}"] = [("in-progress", "", 0), ("completed", "human", 20)]
+        call_status[f"CA{n:032d}"] = [("in-progress", "", 0)]   # bleibt im Gespräch (sonst neuer Versuch, wenn der Runner langsam ist)
         ok, msg = await h.tel_anrufen("Der Drucker ist fertig.", "sonstiges", "manuell")
         jid = parse_qs(urlparse(anrufe[n]["Url"]).query)["jid"][0]
         job = h._tel_job(jid)
