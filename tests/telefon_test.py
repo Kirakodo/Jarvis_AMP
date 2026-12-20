@@ -1,11 +1,15 @@
 """Telefon: mit Jarvis telefonieren und Jarvis ruft an. Attrappe, nachgebaute Twilio-API (Anrufe, Nummer, Serverless-Brücke),
 Gespräch über die Brücke und direkt (Signatur), Mailbox, Wiederholen, SMS-Ersatz, Ruhezeit, Arten, geplante Anrufe,
 Sprache ohne Fenster, Jarvis-Stimme, und die Brücken-Function selbst in Node (Zertifikat pinnen).
+Dazu (20.12.): keine Stille beim Abnehmen (Mailbox-Erkennung parallel, Begrüßung vorab gesprochen), Jarvis' Stimme wie im HUD
+fürs Telefon abgemischt (8 kHz), Text sprechbar (Uhrzeiten, Einheiten), je Art „sofort / erst Push / nie“, Bündeln, Abstand
+nachholen, Pause, Wochenend-Ruhezeit, Meldungen während eines Anrufs, „Warum hast du nicht angerufen?“.
 
 Kein Netz und keine echte Nummer nötig. Aufruf: python tests/telefon_test.py
 """
 import asyncio
 import base64
+import io
 import hashlib
 import hmac
 import json
@@ -17,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -42,7 +47,22 @@ MEIN_NR = "+4917000000002"
 FREMD_NR = "+4916000000003"
 anrufe, sms, nummer_upd, sl = [], [], [], {"services": [], "envs": [], "fns": [], "vers": [], "vars": {}, "builds": [], "deps": []}
 call_status: dict = {}   # CallSid -> Liste von (status, answered_by, duration), wird nacheinander abgegeben
-wav = b"RIFF" + b"\0" * 40
+def _wav(sr=22050, sek=0.6):
+    import io
+    import math
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(b"".join(int(8000 * math.sin(2 * math.pi * 220 * i / sr) * (0.3 + 0.7 * ((i // 2000) % 2))).to_bytes(2, "little", signed=True)
+                               for i in range(int(sr * sek))))
+    return b.getvalue()
+
+
+wav = _wav()
+piper = []   # was an Piper ging (Stimme, Tempo …)
+call_upd = []   # Änderungen an laufenden Anrufen (Mailbox: Nachricht/Auflegen)
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -67,7 +87,7 @@ class Fake(BaseHTTPRequestHandler):
     def _handle(self):
         u = urlparse(self.path)
         if u.path == "/synthesize":  # Piper
-            self._body()
+            piper.append(json.loads(self._body() or b"{}"))
             return self._send(200, wav, "audio/wav")
         ok = self.headers.get("Authorization") == "Basic " + base64.b64encode(f"{SID}:{TOKEN}".encode()).decode()
         if not ok:
@@ -88,6 +108,9 @@ class Fake(BaseHTTPRequestHandler):
             d["sid"] = f"CA{len(anrufe):032d}"
             anrufe.append(d)
             return self._send(201, {"sid": d["sid"], "status": "queued"})
+        if u.path.startswith(base + "/Calls/") and self.command == "POST":
+            call_upd.append((u.path.rsplit("/", 1)[1][:-5], self._form(raw)))
+            return self._send(200, {"sid": u.path.rsplit("/", 1)[1][:-5]})
         if u.path.startswith(base + "/Calls/"):
             cs = u.path.rsplit("/", 1)[1][:-5]
             q = call_status.get(cs) or [("completed", "human", 30)]
@@ -242,7 +265,52 @@ async def main():
     # --- Standard: aus, Attrappe ---
     c = h._tel_conf()
     check(not c["an"] and c["anbieter"] == "attrappe" and c["weg"] == "bruecke", f"Standard: aus, Attrappe, Brücke ({c['an']}, {c['anbieter']})")
-    check(c["arten"] == {"alarm", "raum"}, f"Standard-Arten: Alarm + Sturz ({c['arten']})")
+    check(c["arten"] == {"alarm", "raum"} and c["modus"]["alarm"] == "sofort" and c["modus"]["mail"] == "aus",
+          f"Standard-Arten: Alarm + Sturz sofort ({c['arten']})")
+    check(c["stimme"] == "jarvis" and c["tempo"] == "normal", f"Standard-Stimme: Jarvis, etwas ruhiger ({c['stimme']}, {c['tempo']})")
+
+    # --- Umstellen alter Einstellungen (einmalig) ---
+    setz(tel_wann="ohne_app", tel_k_mail=True, tel_k_alarm=True, tel_stimme="Polly.Daniel-Neural")
+    h._tel_migrieren()
+    c = h._tel_conf()
+    check(c["modus"]["mail"] == "spaeter" and c["modus"]["alarm"] == "sofort" and c["stimme"] == "jarvis",
+          f"alt „nur ohne App“ -> erst Push (Alarm bleibt sofort), Daniel -> Jarvis-Stimme ({c['modus']['mail']}, {c['stimme']})")
+    setz(tel_stimme="Polly.Vicki-Neural")
+    h._tel_migrieren()
+    check(h._tel_conf()["stimme"] == "Polly.Vicki-Neural", "bewusst gewählte Stimme bleibt (nur einmal umgestellt)")
+    setz(tel_k_mail=False, tel_k_alarm="", tel_stimme="", tel_buendeln="0")
+    check(h._tel_conf()["modus"]["mail"] == "aus" and h._tel_conf()["modus"]["alarm"] == "sofort", "alte Schalter an/aus gelten weiter")
+
+    # --- Sprechbarer Text ---
+    n = h._tel_sprech_norm("Um 18:30 Uhr sind es 4 °C, z. B. 20% Regen 😀 und 7:00 → Wecker")
+    check(n == "Um 18 Uhr 30 sind es 4 Grad, zum Beispiel 20 Prozent Regen und 7 Uhr zu Wecker", f"Text sprechbar: {n}")
+    t = h._tel_say_tag({"stimme": "Polly.Daniel-Neural", "tempo": "normal"}, "Hallo")
+    check('<prosody rate="93%">Hallo</prosody>' in t and 'voice="Polly.Daniel-Neural"' in t, f"Polly etwas ruhiger: {t}")
+    t = h._tel_say_tag({"stimme": "jarvis", "tempo": "schnell"}, "Hallo")
+    check('voice="Polly.Daniel-Neural"' in t, f"Ersatzstimme für Jarvis: {t}")
+
+    # --- Jarvis' Stimme fürs Telefon abmischen ---
+    import io
+    out = h._tel_klang(wav, metal=0.22, pitch=0.94)
+    with wave.open(io.BytesIO(out)) as w:
+        fr, ch, sw, nf = w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getnframes()
+        pcm = w.readframes(nf)
+    lauf = max(abs(int.from_bytes(pcm[i:i + 2], "little", signed=True)) for i in range(0, len(pcm), 2))
+    check(fr == 8000 and ch == 1 and sw == 2 and 0.8 < nf / 8000 < 1.2 and lauf > 8000,
+          f"Telefon-Ton: 8 kHz mono 16 Bit, Tonhöhe wie HUD (länger), laut genug ({fr} Hz, {nf / 8000:.2f} s, Spitze {lauf})")
+    (Path("data") / "devices").mkdir(parents=True, exist_ok=True)
+    (Path("data") / "devices" / "pc-alt.json").write_text(json.dumps({"settings": {"engine": "browser", "fx": {"pitch": 1.2}}}))
+    time.sleep(0.02)
+    (Path("data") / "devices" / "pc-svens.json").write_text(json.dumps({"settings": {"engine": "piper", "piperVoice": "de_DE-thorsten_emotional-medium",
+                                                                       "piperSpeaker": "neutral", "fx": {"tempo": 1.1, "pitch": 0.9, "metal": 0.4}}}))
+    h._tel_state.pop("stimm_cfg", None)
+    cfg = h._tel_stimm_cfg()
+    check(cfg["voice"] == "de_DE-thorsten_emotional-medium" and cfg["speaker"] == "neutral" and cfg["fx"]["pitch"] == 0.9,
+          f"Stimme wie im HUD (Gerät mit Piper): {cfg}")
+    await h._tel_piper("Test", {"tempo": "normal"})
+    b = piper[-1]
+    check(b["voice"] == "de_DE-thorsten_emotional-medium" and b["speaker"] == "neutral" and abs(b["length_scale"] - round(0.9 / (1.1 * 0.93), 3)) < 1e-6,
+          f"Piper mit HUD-Stimme, Telefon-Tempo: {b}")
     ok, msg = await h.tel_anrufen("x")
     check(not ok and "aus" in msg, f"Anrufen, solange aus: {msg}")
     r = await h.phase2_intent("Ist das Telefon eingerichtet?", dev)
@@ -335,11 +403,120 @@ async def main():
     ok, msg = await h.tel_anrufen("x")
     check(not ok and "Grenze" in msg, f"Tagesgrenze: {msg}")
     setz(tel_limit="50", tel_k_kamera=False)
+    check(h._kv_get("tel_wartend", []) and "Abstand" in h._kv_get("tel_wartend", [])[-1].get("gemerkt", ""),
+          f"Abstand: Meldung wartet (wird nachgeholt, nicht weggeworfen): {h._kv_get('tel_wartend', [])[-1:]}")
+    n = len(h._kv_get("tel_attrappe", []))
+    h._tel_state["last_auto"] = time.time() - 700
+    await h._tel_wartend_tick()
+    box = h._kv_get("tel_attrappe", [])
+    check(len(box) == n + 1 and "Noch eine Bewegung" in box[-1]["text"] and not h._kv_get("tel_wartend", []), f"Abstand um: nachgeholt {box[-1:]}")
+
+    # --- Je Art „erst Push“: Anruf nur ohne Reaktion ---
+    setz(tel_k_mail="spaeter", tel_warte="5", tel_abstand="0")
+    n = len(h._kv_get("tel_attrappe", []))
+    h.push_app("Rechnung von Strato", "Jarvis Mail", "info", kind="mail")
+    w = h._kv_get("tel_wartend", [])
+    p = h._push_state["q"][-1]
+    check(len(w) == 1 and w[0]["modus"] == "spaeter" and 290 < w[0]["ab"] - time.time() < 310 and p["actions"][-1]["l"] == "Gesehen",
+          f"erst Push: wartet 5 Min, Knopf „Gesehen“: {w} {p['actions']}")
+    await h._tel_wartend_tick()
+    check(len(h._kv_get("tel_attrappe", [])) == n, "vor Ablauf kein Anruf")
+    tr0 = httpx.ASGITransport(app=h.app, client=("127.0.0.1", 0))
+    async with httpx.AsyncClient(transport=tr0, base_url="http://127.0.0.1") as cl0:
+        r = await cl0.post("/j/push/act", json={"id": p["id"], "i": len(p["actions"]) - 1},
+                           headers={"Authorization": "Basic " + base64.b64encode(b"jarvis:geheimes-passwort-123").decode()})
+    check(r.json().get("ok") and "nicht an" in r.json().get("text", ""), f"„Gesehen“ getippt: {r.json()}")
+    w = h._kv_get("tel_wartend", [])
+    w[0]["ab"] = time.time() - 1
+    h._kv_set("tel_wartend", w)
+    await h._tel_wartend_tick()
+    log = h._kv_get("tel_log", [])
+    check(len(h._kv_get("tel_attrappe", [])) == n and not h._kv_get("tel_wartend", []) and "reagiert" in log[-1]["info"],
+          f"gesehen -> kein Anruf: {log[-1]}")
+    h.push_app("Noch eine Rechnung", "Jarvis Mail", "info", kind="mail")
+    h._tel_aktiv()
+    h._tel_user["t"] = time.time() + 5
+    w = h._kv_get("tel_wartend", [])
+    w[0]["ab"] = time.time() - 1
+    h._kv_set("tel_wartend", w)
+    await h._tel_wartend_tick()
+    check(len(h._kv_get("tel_attrappe", [])) == n and "gesprochen" in h._kv_get("tel_log", [])[-1]["info"], "mit Jarvis gesprochen -> kein Anruf")
+    h._tel_user["t"] = 0.0
+    h.push_app("Mahnung!", "Jarvis Mail", "warn", kind="mail")
+    w = h._kv_get("tel_wartend", [])
+    w[0]["ab"] = time.time() - 1
+    h._kv_set("tel_wartend", w)
+    await h._tel_wartend_tick()
+    box = h._kv_get("tel_attrappe", [])
+    check(len(box) == n + 1 and "Mahnung" in box[-1]["text"], f"keine Reaktion -> Anruf: {box[-1:]}")
+    setz(tel_k_mail="aus")
+
+    # --- Bündeln: mehrere Meldungen kurz hintereinander = ein Anruf ---
+    setz(tel_k_kamera="sofort", tel_buendeln="20")
+    n = len(h._kv_get("tel_attrappe", []))
+    h.push_app("Bewegung an der Haustür", "Jarvis Kamera", kind="kamera")
+    h.push_app("Bewegung im Garten", "Jarvis Kamera", kind="kamera")
+    await h._tel_wartend_tick()
+    check(len(h._kv_get("tel_attrappe", [])) == n and len(h._kv_get("tel_wartend", [])) == 2, "Bündeln: wartet noch")
+    w = h._kv_get("tel_wartend", [])
+    for x in w:
+        x["ab"] = time.time() - 1
+    h._kv_set("tel_wartend", w)
+    await h._tel_wartend_tick()
+    box = h._kv_get("tel_attrappe", [])
+    check(len(box) == n + 1 and box[-1]["text"].startswith("Ich habe 2 Meldungen. Erstens: Kamera: Bewegung an der Haustür.")
+          and "Zweitens: Kamera: Bewegung im Garten." in box[-1]["text"], f"ein Anruf für beide: {box[-1:]}")
+
+    # --- Ruhezeit: nachholen oder nur Push ---
+    setz(tel_buendeln="0", tel_ruhe="eigene", tel_ruhe_von=_hm(_jetzt - h._dt.timedelta(hours=2)), tel_ruhe_bis=_hm(_jetzt + h._dt.timedelta(hours=2)),
+         tel_ruhe_nachholen=True)
+    n = len(h._kv_get("tel_attrappe", []))
+    h.push_app("Bewegung in der Nacht", "Jarvis Kamera", kind="kamera")
+    await asyncio.sleep(0.1)
+    await h._tel_wartend_tick()
+    w = h._kv_get("tel_wartend", [])
+    check(len(h._kv_get("tel_attrappe", [])) == n and len(w) == 1 and "danach" in w[0]["gemerkt"], f"Ruhezeit + nachholen: wartet {w}")
+    setz(tel_ruhe="aus")
+    await h._tel_wartend_tick()
+    check(len(h._kv_get("tel_attrappe", [])) == n + 1 and not h._kv_get("tel_wartend", []), "nach der Ruhezeit angerufen")
+
+    # --- Wochenend-Ruhezeit ---
+    cz = {"ruhe": "eigene", "ruhe_von": "22:00", "ruhe_bis": "07:00", "ruhe_we_von": "23:30", "ruhe_we_bis": "09:30"}
+    D = lambda s: h._dt.datetime.fromisoformat(s)  # noqa: E731  2026-12-18 = Freitag
+    for zeit, soll, was in (("2026-12-17T22:30", True, "Do 22:30"), ("2026-12-18T08:00", False, "Fr 8:00"), ("2026-12-18T22:30", False, "Fr 22:30 (Wochenende ab 23:30)"),
+                            ("2026-12-18T23:45", True, "Fr 23:45"), ("2026-12-19T09:00", True, "Sa 9:00"), ("2026-12-19T10:00", False, "Sa 10:00"),
+                            ("2026-12-20T22:30", True, "So 22:30 (Montag ist Werktag)"), ("2026-12-21T08:00", False, "Mo 8:00")):
+        check(h._tel_ruhe_jetzt(cz, D(zeit)) == soll, f"Ruhezeit {was}: {soll}")
+
+    # --- Pause per Sprache ---
+    r = await h.phase2_intent("Ruf mich die nächsten 2 Stunden nicht an", dev)
+    bis = h._tel_pause_bis()
+    check(7100 < bis - time.time() < 7300 and "nicht an" in r.get("say", ""), f"Pause 2 Stunden: {r.get('say')}")
+    n = len(h._kv_get("tel_attrappe", []))
+    h.push_app("Bewegung", "Jarvis Kamera", kind="kamera")
+    await asyncio.sleep(0.1)
+    h.push_app("Wasser im Keller!", "Jarvis", "alarm", kind="alarm")
+    await asyncio.sleep(0.2)
+    box = h._kv_get("tel_attrappe", [])
+    check(len(box) == n + 1 and "Wasser" in box[-1]["text"], f"Pause: Kamera nicht, Alarm schon: {box[-1:]}")
+    r = await h.phase2_intent("Warum hast du mich nicht angerufen?", dev)
+    check("Pause" in r.get("say", ""), f"„Warum nicht angerufen?“: {r.get('say')}")
+    r = await h.phase2_intent("Du darfst mich wieder anrufen", dev)
+    check(not h._tel_pause_bis(), f"Pause aufgehoben: {r.get('say')}")
+    r = await h.phase2_intent("Ruf mich bis 18 Uhr nicht an", dev)
+    check(h._tel_pause_bis() > 0 and "18:00" in r.get("say", ""), f"Pause bis 18 Uhr: {r.get('say')}")
+    r = await h.phase2_intent("Ruf mich heute nicht mehr an", dev)
+    check(h._tel_pause_bis() > time.time() + 60 and "morgen" in r.get("say", ""), f"heute nicht mehr: {r.get('say')}")
+    h.tel_pausieren(aus=True)
+    r = await h.phase2_intent("Ruf mich bei Mails erst an, wenn ich nicht reagiere", dev)
+    check(h._tel_conf()["modus"]["mail"] == "spaeter", f"per Sprache „erst Push“: {r.get('say')}")
+    setz(tel_k_mail="aus", tel_k_kamera="aus")
+    h._kv_set("tel_wartend", [])
     facts = h._q("SELECT text FROM facts WHERE ref='tel:anbindung'")
     check(facts and "per Telefon erreichbar" in facts[0]["text"], "Telefon steht im Gehirn")
 
     # --- Twilio: Brücke einrichten ---
-    setz(tel_anbieter="twilio", sms_sid=SID, sms_token=TOKEN, sms_nummer=JARVIS_NR)
+    setz(tel_anbieter="twilio", sms_sid=SID, sms_token=TOKEN, sms_nummer=JARVIS_NR, tel_stimme="Polly.Daniel-Neural")
     check(h._tel_veraltet if hasattr(h, "_tel_veraltet") else h._tel_bruecke_veraltet(h._tel_conf()), "Brücke fehlt anfangs")
     r = await h.tel_bruecke_einrichten()
     check(r["ok"] and "twil.io" in r["msg"], f"Brücke eingerichtet: {r['msg']}")
@@ -400,12 +577,16 @@ async def main():
         call_status[f"CA{n + 1:032d}"] = [("in-progress", "human", 0), ("completed", "human", 40)]
         ok, msg = await h.tel_anrufen("Die Waschmaschine ist fertig.", "sonstiges", "manuell")
         check(ok and anrufe[n]["To"] == MEIN_NR and anrufe[n]["From"] == JARVIS_NR and "jid=" in anrufe[n]["Url"]
-              and anrufe[n]["MachineDetection"] == "Enable", f"Anruf gestartet: {msg}")
+              and anrufe[n]["MachineDetection"] == "DetectMessageEnd" and anrufe[n].get("AsyncAmd") == "true"
+              and "s=amd" in anrufe[n].get("AsyncAmdStatusCallback", ""), f"Anruf gestartet, Mailbox-Erkennung parallel: {msg} {anrufe[n]}")
         jid = parse_qs(urlparse(anrufe[n]["Url"]).query)["jid"][0]
         check(await warte_auf(lambda: len(anrufe) == n + 2), "nicht abgenommen -> zweiter Versuch")
         r = await bruecke(cl, {"AccountSid": SID, "CallSid": anrufe[n + 1]["sid"], "From": JARVIS_NR, "To": MEIN_NR,
                                "Direction": "outbound-api", "AnsweredBy": "human", "jid": jid}, key)
-        check("Waschmaschine" in says(r.text) and "<Gather" in r.text, f"abgenommen: {says(r.text)}")
+        check("Waschmaschine" in says(r.text) and "<Gather" in r.text and "<Pause" not in r.text.split("<Gather")[0],
+              f"abgenommen: Jarvis spricht sofort: {says(r.text)}")
+        r2 = await bruecke(cl, {"AccountSid": SID, "CallSid": anrufe[n + 1]["sid"], "AnsweredBy": "human", "jid": jid, "s": "amd"}, key)
+        check(r2.status_code == 200 and not call_upd and h._tel_job(jid).get("amd") == "human", "Erkennung: Mensch -> nichts tun")
         r = await bruecke(cl, {"AccountSid": SID, "CallSid": anrufe[n + 1]["sid"], "SpeechResult": "Welches Programm lief?"}, key)
         check(fragen[-1][2] >= 2 and "Antwort auf" in says(r.text), f"Rückfrage im Anruf mit Vorgeschichte: {fragen[-1]}")
         check(await warte_auf(lambda: (h._tel_job(jid) or {}).get("status") == "erreicht"), f"Anruf erreicht: {h._tel_job(jid)}")
@@ -417,8 +598,16 @@ async def main():
         call_status[f"CA{n + 1:032d}"] = [("busy", "", 0)]
         ok, msg = await h.tel_anrufen("Der Server ist ausgefallen.", "system", "manuell")
         jid = parse_qs(urlparse(anrufe[n]["Url"]).query)["jid"][0]
-        r = await bruecke(cl, {"AccountSid": SID, "CallSid": anrufe[n]["sid"], "AnsweredBy": "machine_start", "jid": jid}, key)
-        check("<Hangup/>" in r.text and "Server ist ausgefallen" in says(r.text), f"Mailbox: kurze Nachricht: {says(r.text)}")
+        pa = {"AccountSid": SID, "CallSid": anrufe[n]["sid"], "From": JARVIS_NR, "To": MEIN_NR, "Direction": "outbound-api", "jid": jid}
+        r = await bruecke(cl, pa, key)
+        check("Server ist ausgefallen" in says(r.text), "Mailbox nimmt ab: Begrüßung läuft schon")
+        r = await bruecke(cl, {**pa, "SpeechResult": ""}, key)
+        r = await bruecke(cl, {**pa, "SpeechResult": ""}, key)
+        check("<Hangup/>" not in r.text and "Hier ist Jarvis" in says(r.text), "Stille, Erkennung läuft noch: nicht auflegen")
+        r = await bruecke(cl, {**pa, "AnsweredBy": "machine_end_beep", "s": "amd"}, key)
+        check(r.status_code == 200 and await warte_auf(lambda: any(u[0] == anrufe[n]["sid"] for u in call_upd)), "Mailbox erkannt")
+        upd = [u for u in call_upd if u[0] == anrufe[n]["sid"]][-1][1]
+        check("Server ist ausgefallen" in upd.get("Twiml", "") and "<Hangup/>" in upd["Twiml"], f"Mailbox: Nachricht nach dem Piepton: {upd}")
         check(await warte_auf(lambda: len(sms) > ns), "nie erreicht -> SMS")
         check(len(anrufe) == n + 2 and sms and "versucht, Sie anzurufen" in sms[-1]["Body"] and "ausgefallen" in sms[-1]["Body"],
               f"SMS-Ersatz: {sms[-1:]}")
@@ -431,6 +620,8 @@ async def main():
         call_status[f"CA{n:032d}"] = [("completed", "human", 20)]
         ok, msg = await h.tel_anrufen("Paket ist da.", "sonstiges", "manuell")
         check(ok and "Twiml" in anrufe[n] and "Url" not in anrufe[n] and "Paket ist da." in anrufe[n]["Twiml"], "nur Ansage: Twiml im Anruf")
+        check("MachineDetection" not in anrufe[n] and not anrufe[n]["Twiml"].startswith('<?xml version="1.0" encoding="UTF-8"?><Response><Pause'),
+              "nur Ansage: ohne Erkennung, ohne Pause vorn (keine Stille)")
         r = await bruecke(cl, p, key)
         check(r.status_code == 404, "nur Ansage: Brücke aus")
 
@@ -446,9 +637,47 @@ async def main():
         check(r.status_code == 200 and "<Play>" in r.text and "/j/tel/ton/" in r.text, f"direkt + Jarvis-Stimme: {r.text[:200]}")
         ton = r.text.split("<Play>")[1].split("</Play>")[0].split("/j/tel/ton/")[1]
         r = await cl.get(f"/j/tel/ton/{ton}")
-        check(r.status_code == 200 and r.content == wav, f"Stimme ohne Passwort abrufbar ({r.status_code})")
+        with wave.open(io.BytesIO(r.content)) as w:
+            fr = w.getframerate()
+        check(r.status_code == 200 and fr == 8000, f"Stimme ohne Passwort abrufbar, fürs Telefon abgemischt ({r.status_code}, {fr} Hz)")
         r = await cl.get("/j/tel/ton/gibtsnicht")
         check(r.status_code == 401, "unbekanntes Ton-Token: Anmeldung nötig")
+        np0 = len(piper)
+        r = await cl.post("/j/tel/eingang", content=urlencode({**pd, "CallSid": "CAdirekt2"}),
+                          headers={**hdr, "X-Twilio-Signature": base64.b64encode(hmac.new(TOKEN.encode(), (url + "".join(
+                              k + {**pd, "CallSid": "CAdirekt2"}[k] for k in sorted(pd))).encode(), hashlib.sha1).digest()).decode()})
+        check("<Play>" in r.text and len(piper) == np0, "gleicher Satz: Ton aus dem Zwischenspeicher (sofort da)")
+
+        # --- Jarvis ruft an mit Jarvis' Stimme: Begrüßung vorab gesprochen ---
+        n, np0 = len(anrufe), len(piper)
+        call_status[f"CA{n:032d}"] = [("in-progress", "", 0), ("completed", "human", 20)]
+        ok, msg = await h.tel_anrufen("Der Drucker ist fertig.", "sonstiges", "manuell")
+        jid = parse_qs(urlparse(anrufe[n]["Url"]).query)["jid"][0]
+        job = h._tel_job(jid)
+        check(job.get("intro", "").startswith("Hier ist Jarvis") and len(piper) > np0, f"vor dem Wählen vorbereitet: {job.get('intro')}")
+        await warte_auf(lambda: all(h._tel_stimm_key(h._tel_conf(), h._tel_sprech_norm(x)) in h._tel_audio_key for x in h._tel_saetze()))
+        check(all(h._tel_stimm_key(h._tel_conf(), h._tel_sprech_norm(x)) in h._tel_audio_key for x in h._tel_saetze()),
+              "während es klingelt: feste Sätze mit Jarvis' Stimme bereit")
+        np1 = len(piper)
+        pd3 = {"AccountSid": SID, "CallSid": anrufe[n]["sid"], "From": JARVIS_NR, "To": MEIN_NR, "Direction": "outbound-api"}
+        q = f"jid={jid}"
+        sig = base64.b64encode(hmac.new(TOKEN.encode(), (url + "?" + q + "".join(k + pd3[k] for k in sorted(pd3))).encode(), hashlib.sha1).digest()).decode()
+        t0 = time.time()
+        r = await cl.post("/j/tel/eingang?" + q, content=urlencode(pd3), headers={**hdr, "X-Twilio-Signature": sig})
+        check("<Play>" in r.text and len(piper) == np1 and time.time() - t0 < 1.0,
+              f"abgenommen: Jarvis' Stimme sofort, nichts neu gesprochen ({time.time() - t0:.2f} s)")
+        # Meldung im laufenden Gespräch: Jarvis sagt sie beim nächsten Satz mit
+        h._tel_job_set(jid, grund="meldung")
+        h._kv_set("tel_wartend", [{"id": "x1", "t": time.time(), "ab": time.time() - 1, "text": "Kamera: Paketbote an der Tür",
+                                   "kind": "kamera", "dringend": False, "modus": "sofort", "pid": 0, "gemerkt": ""}])
+        setz(tel_use=True)
+        await h._tel_wartend_tick()
+        st = next(v for v in h._tel_calls.values() if v.get("jid") == jid)
+        check(st.get("neu") == ["Kamera: Paketbote an der Tür"] and not h._kv_get("tel_wartend", []), "neue Meldung im Gespräch vorgemerkt")
+        check("Paketbote" in h._tel_nachtrag(st) and not st.get("neu"), "und beim nächsten Satz gesagt")
+        setz(tel_stimme="jarvis")
+        r = await cl.get("/j/tel/probe", headers={"Authorization": "Basic " + base64.b64encode(b"jarvis:geheimes-passwort-123").decode()})
+        check(r.status_code == 200 and r.content[:4] == b"RIFF", f"Stimme anhören (Einstellungen): {r.status_code}")
 
     paket = next(j for j in h._tel_jobs() if j["text"] == "Paket ist da.")
     check(await warte_auf(lambda: (h._tel_job(paket["jid"]) or {}).get("status") == "erreicht"),

@@ -2775,6 +2775,8 @@ async def j_chat(request: Request):
     while hist and hist[0]["role"] != "user":  # Claude verlangt: erste Nachricht vom Nutzer
         hist.pop(0)
     text = next((m["content"] for m in reversed(hist) if m["role"] == "user"), "")
+    if text and "_tel_aktiv" in globals():
+        _tel_aktiv()   # du sprichst/schreibst mit Jarvis: zählt als Reaktion auf Meldungen (Telefon „erst Push“)
     if PASSWORD and text:
         _stats["requests"] += 1
         dev = request.headers.get("x-jarvis-device", "?")
@@ -4636,6 +4638,7 @@ async def push_act(request: Request):
     acts = (it or {}).get("actions") or []
     if not it or not 0 <= i < len(acts):
         return JSONResponse({"ok": False, "text": "Diese Meldung ist nicht mehr da."})
+    it["geklickt"] = time.time()   # Reaktion auf die Meldung (Telefon: „erst Push, dann Anruf“ ruft dann nicht an)
     a = acts[i]
     if a.get("url"):
         return JSONResponse({"ok": True, "url": a["url"]})
@@ -51356,18 +51359,27 @@ TEL_ARTEN = {"alarm": "Alarme und Warnungen", "raum": "Sturz und Anwesenheit (WL
              "einkauf": "Einkauf", "antwort": "Fertige Antworten", "sonstiges": "Sonstiges"}
 TEL_K_DEFAULT = {"alarm", "raum"}
 TEL_DRINGEND = {"alarm", "raum", "cyber"}
-TEL_STIMMEN = {"Polly.Daniel-Neural": "Daniel (Mann, natürlich)", "Polly.Vicki-Neural": "Vicki (Frau, natürlich)",
-               "Polly.Hans": "Hans (Mann)", "Polly.Marlene": "Marlene (Frau)", "jarvis": "Jarvis' eigene Stimme (Piper)"}
+TEL_STIMMEN = {"jarvis": "Jarvis-Stimme (wie im HUD, fürs Telefon abgemischt)", "Polly.Daniel-Neural": "Daniel (Mann, natürlich)",
+               "Polly.Vicki-Neural": "Vicki (Frau, natürlich)", "Google.de-DE-Neural2-B": "Google (Mann, natürlich)",
+               "Polly.Hans": "Hans (Mann)", "Polly.Marlene": "Marlene (Frau)"}
+TEL_STIMME_ERSATZ = "Polly.Daniel-Neural"   # wenn Jarvis' Stimme gerade nicht geht (kein Ton-Weg, Sprachdienst aus/zu langsam)
 TEL_PIPER = os.environ.get("JARVIS_TEL_PIPER", "de_DE-thorsten-high")
+# Wann anrufen, je Art: aus | sofort | spaeter (erst Push, Anruf nur, wenn du in tel_warte Minuten nicht reagierst)
+TEL_MODI = {"aus": "nicht anrufen", "sofort": "sofort anrufen", "spaeter": "erst Push, Anruf nur ohne Reaktion"}
+TEL_TEMPO = {"langsam": 0.85, "normal": 0.93, "schnell": 1.02}   # am Telefon etwas ruhiger als im HUD: besser zu verstehen
+# Wie die HUD-Voreinstellung „Jarvis“ (index.html VOICE_PRESETS.jarvis), falls kein Gerät eigene Werte hat
+TEL_FX_JARVIS = {"tempo": 1.05, "pitch": 0.94, "expr": 0.55, "pause": 0.12, "metal": 0.22}
+TEL_PIPER_MAX_S = float(os.environ.get("JARVIS_TEL_PIPER_MAX", "6"))   # länger: diesmal Ersatzstimme (Twilio wartet nicht ewig)
 SECRET_FIELDS |= {"tel_key"}
 PLAIN_FIELDS |= {"tel_use", "tel_anbieter", "tel_nummer", "tel_weg", "tel_url", "tel_stimme", "tel_wann", "tel_ruhe", "tel_ruhe_von",
                  "tel_ruhe_bis", "tel_ruhe_alarm", "tel_wiederholen", "tel_limit", "tel_abstand", "tel_mailbox", "tel_sms_ersatz",
-                 "tel_max_min"} | {f"tel_k_{k}" for k in TEL_ARTEN}
+                 "tel_max_min", "tel_tempo", "tel_warte", "tel_buendeln", "tel_ruhe_we_von", "tel_ruhe_we_bis",
+                 "tel_ruhe_nachholen"} | {f"tel_k_{k}" for k in TEL_ARTEN}
 PUBLIC_PATHS |= {"/j/tel/eingang", "/j/tel/bruecke"}
 TEL_DEV = "telefon"
 TEL_SERVERLESS = os.environ.get("JARVIS_TWILIO_SERVERLESS", "https://serverless.twilio.com").rstrip("/")
 TEL_UPLOAD = os.environ.get("JARVIS_TWILIO_UPLOAD", "https://serverless-upload.twilio.com").rstrip("/")
-TEL_INLINE_WAIT = float(os.environ.get("JARVIS_TEL_INLINE_WAIT", "5"))   # Twilio wartet 15 s, die Function 10 s: darunter bleiben
+TEL_INLINE_WAIT = float(os.environ.get("JARVIS_TEL_INLINE_WAIT", "2.5"))  # so lange schweigt Jarvis höchstens, dann „Einen Moment“
 TEL_MAX_WAIT = 150                    # länger: Antwort kommt in die App, das Gespräch geht weiter
 TEL_POLL_S = float(os.environ.get("JARVIS_TEL_POLL", "8"))
 TEL_RETRY_S = float(os.environ.get("JARVIS_TEL_RETRY", "120"))
@@ -51375,7 +51387,8 @@ TEL_SPRECH_MAX = 600                  # Zeichen pro Antwort am Telefon, Längere
 _TELG = "Telefon"
 _tel_calls: dict[str, dict] = {}      # CallSid -> Gespräch
 _tel_audio: dict[str, tuple[float, bytes]] = {}
-_tel_state: dict = {"learned": "", "deploy": "", "deploy_busy": False, "last_auto": 0.0, "watch": set()}
+_tel_audio_key: dict[str, str] = {}   # Text+Stimme -> Token (gleiche Sätze nicht neu sprechen, „Einen Moment“ kommt sofort)
+_tel_state: dict = {"learned": "", "deploy": "", "deploy_busy": False, "last_auto": 0.0, "watch": set(), "lock": None}
 _TEL_RT = '<?xml version="1.0" encoding="UTF-8"?><Response>{}</Response>'
 _TEL_ENDE = _re.compile(r"^\s*(?:(?:ok(?:ay)?|gut|danke(?:\s+schön)?|alles\s+klar)[\s,.!]*)?(?:tschüss|tschüs|ciao|auf\s+wieder(?:hören|sehen)|"
                         r"bye|leg\s+(?:jetzt\s+)?auf|auflegen|ende|beenden|das\s+war'?s|das\s+wars|das\s+ist\s+alles|nichts\s+mehr|"
@@ -51398,19 +51411,55 @@ def _tel_conf(s: dict | None = None) -> dict:
             return d
     anb = str(s.get("tel_anbieter") or "attrappe").strip().lower()
     weg = str(s.get("tel_weg") or "bruecke").strip().lower()
-    st = str(s.get("tel_stimme") or "Polly.Daniel-Neural").strip()
+    st = str(s.get("tel_stimme") or "jarvis").strip()
     ruhe = str(s.get("tel_ruhe") or "server").strip().lower()
+    tempo = str(s.get("tel_tempo") or "normal").strip().lower()
+    modus = {k: _tel_modus(s, k) for k in TEL_ARTEN}
     return {"an": _flag(s, "tel_use", False), "anbieter": anb if anb in ("twilio", "attrappe") else "attrappe",
             "sid": sc["sid"], "token": sc["token"], "nummer": _sms_norm(s.get("tel_nummer") or "") or sc["nummer"],
             "erlaubt": sc["erlaubt"], "weg": weg if weg in ("bruecke", "direkt", "nur_ansage") else "bruecke",
-            "url": str(s.get("tel_url") or "").strip().rstrip("/"), "stimme": st if st in TEL_STIMMEN else "Polly.Daniel-Neural",
+            "url": str(s.get("tel_url") or "").strip().rstrip("/"), "stimme": st if st in TEL_STIMMEN else "jarvis",
+            "tempo": tempo if tempo in TEL_TEMPO else "normal",
             "wann": "ohne_app" if str(s.get("tel_wann") or "").strip().lower() == "ohne_app" else "sofort",
             "ruhe": ruhe if ruhe in ("aus", "server", "eigene") else "server", "ruhe_von": str(s.get("tel_ruhe_von") or "22:00"),
             "ruhe_bis": str(s.get("tel_ruhe_bis") or "07:00"), "ruhe_alarm": _flag(s, "tel_ruhe_alarm", True),
+            "ruhe_we_von": str(s.get("tel_ruhe_we_von") or "").strip(), "ruhe_we_bis": str(s.get("tel_ruhe_we_bis") or "").strip(),
+            "nachholen": _flag(s, "tel_ruhe_nachholen", False), "warte": num("tel_warte", 5, 1, 120),
+            "buendeln": num("tel_buendeln", 20, 0, 300),
             "wiederholen": num("tel_wiederholen", 2, 0, 5), "limit": num("tel_limit", 10, 1, 100), "abstand": num("tel_abstand", 10, 0, 240),
             "mailbox": "auflegen" if str(s.get("tel_mailbox") or "").strip().lower() == "auflegen" else "nachricht",
             "sms_ersatz": _flag(s, "tel_sms_ersatz", True), "max_min": num("tel_max_min", 15, 2, 60),
-            "arten": {k for k in TEL_ARTEN if _flag(s, f"tel_k_{k}", k in TEL_K_DEFAULT)}}
+            "modus": modus, "arten": {k for k, m in modus.items() if m != "aus"}}
+
+
+def _tel_modus(s: dict, k: str) -> str:
+    """aus | sofort | spaeter. Alte Einstellungen (Schalter an/aus) gelten weiter: an = sofort."""
+    v = s.get(f"tel_k_{k}")
+    if v is None or v == "":
+        return "sofort" if k in TEL_K_DEFAULT else "aus"
+    if isinstance(v, str) and v.strip().lower() in TEL_MODI:
+        return v.strip().lower()
+    return "sofort" if _flag(s, f"tel_k_{k}", False) else "aus"
+
+
+def _tel_migrieren() -> None:
+    """Einmalig: alte Einstellung „Nur wenn die App offline ist“ -> je Art „erst Push“ (Alarme bleiben sofort).
+    Und die Stimme: Bisher stand nach jedem Speichern Daniel (erste Auswahl) drin, Sven will Jarvis' Stimme."""
+    s = _secrets_load()
+    neu = False
+    if str(s.get("tel_wann") or "").strip().lower() == "ohne_app":
+        for k in TEL_ARTEN:
+            if k not in TEL_DRINGEND and _tel_modus(s, k) == "sofort":
+                s[f"tel_k_{k}"] = "spaeter"
+        s["tel_wann"] = ""
+        neu = True
+    if not _kv_get("tel_mig_stimme", False):
+        _kv_set("tel_mig_stimme", True)
+        if str(s.get("tel_stimme") or "") in ("", "Polly.Daniel-Neural"):
+            s["tel_stimme"] = "jarvis"
+            neu = True
+    if neu:
+        _secrets_save(s)
 
 
 def tel_problem(c: dict | None = None) -> str:
@@ -51438,17 +51487,60 @@ def _tel_hm(v: str):
     return _hm(str(v or "").replace(".", ":"))
 
 
+def _tel_nacht(c: dict, tag: _dt.date) -> tuple:
+    """Ruhezeit der Nacht, die am Morgen von `tag` endet: (von, bis) in Minuten. Endet sie an einem Samstag oder Sonntag,
+    gelten die Wochenend-Zeiten (falls eingetragen): Fr/Sa-Abend „von“, Sa/So-Morgen „bis“."""
+    we = tag.weekday() >= 5
+    von = _tel_hm((c["ruhe_we_von"] if we and c.get("ruhe_we_von") else "") or c["ruhe_von"])
+    bis = _tel_hm((c["ruhe_we_bis"] if we and c.get("ruhe_we_bis") else "") or c["ruhe_bis"])
+    return von, bis
+
+
 def _tel_ruhe_jetzt(c: dict, now: _dt.datetime | None = None) -> bool:
     if c["ruhe"] == "aus":
         return False
     if c["ruhe"] == "server":
         return _in_quiet(now)
-    a, b = _tel_hm(c["ruhe_von"]), _tel_hm(c["ruhe_bis"])
-    if a is None or b is None or a == b:
-        return False
     now = now or _dt.datetime.now(_tz())
     m = now.hour * 60 + now.minute
-    return a <= m < b if a < b else (m >= a or m < b)
+    a, b = _tel_nacht(c, now.date())                         # Nacht, die heute Morgen endet (oder Ruhe am Tag, a < b)
+    if a is not None and b is not None and a != b:
+        if (a > b and m < b) or (a < b and a <= m < b):
+            return True
+    a, b = _tel_nacht(c, now.date() + _dt.timedelta(days=1))  # Nacht, die heute Abend beginnt
+    return a is not None and b is not None and a > b and m >= a
+
+
+def _tel_pause_bis() -> float:
+    """Anrufe pausiert („Ruf mich die nächsten 2 Stunden nicht an“): bis wann (0 = keine Pause)."""
+    t = float((_kv_get("tel_pause", {}) or {}).get("bis") or 0)
+    return t if t > time.time() else 0.0
+
+
+def tel_pausieren(minuten: float | None = None, bis: str = "", aus: bool = False) -> dict:
+    if aus:
+        _kv_set("tel_pause", {})
+        return {"ok": True, "meldung": "In Ordnung, ich darf Sie wieder anrufen."}
+    now = _dt.datetime.now(_tz())
+    ziel = None
+    if minuten:
+        ziel = now + _dt.timedelta(minutes=max(1.0, min(float(minuten), 7 * 24 * 60)))
+    elif bis:
+        b = str(bis).strip().lower()
+        if "morgen" in b and not _re.search(r"\d", b):
+            c = _tel_conf()
+            hm = _tel_nacht(c, (now + _dt.timedelta(days=1)).date())[1] if c["ruhe"] == "eigene" else None
+            hm = hm if hm is not None else 7 * 60
+            ziel = (now + _dt.timedelta(days=1)).replace(hour=hm // 60, minute=hm % 60, second=0, microsecond=0)
+        else:
+            ziel = _tel_zeit(b, None, now)
+    if not ziel:
+        return {"fehler": "Wie lange soll ich nicht anrufen? Zum Beispiel „2 Stunden“ oder „bis 18 Uhr“."}
+    _kv_set("tel_pause", {"bis": ziel.timestamp(), "seit": time.time()})
+    c = _tel_conf()
+    tag = "morgen " if ziel.date() > now.date() else ""
+    alarm = " Nur Alarme, Sturz und Cyber kommen trotzdem durch." if c["ruhe_alarm"] else " Auch Alarme rufen solange nicht an."
+    return {"ok": True, "meldung": f"In Ordnung, ich rufe Sie bis {tag}{ziel.strftime('%H:%M')} Uhr nicht an.{alarm}"}
 
 
 def _tel_base(c: dict | None = None) -> str:
@@ -51526,35 +51618,199 @@ async def _tel_sprechbar(text: str) -> tuple[str, bool]:
     return _tel_fit(t, TEL_SPRECH_MAX), True
 
 
-async def _tel_piper(text: str) -> bytes:
+_TEL_ABK = [(r"\bz\.\s?B\.", "zum Beispiel"), (r"\bca\.", "circa"), (r"\bbzw\.", "beziehungsweise"), (r"\bu\.\s?a\.", "unter anderem"),
+            (r"\bd\.\s?h\.", "das heißt"), (r"\busw\.", "und so weiter"), (r"\bggf\.", "gegebenenfalls"), (r"\bNr\.", "Nummer"),
+            (r"\bStd\.", "Stunden"), (r"\bMin\.", "Minuten"), (r"\binkl\.", "inklusive"), (r"\bevtl\.", "eventuell"),
+            (r"(\d)\s?°C\b", r"\1 Grad"), (r"(\d)\s?°", r"\1 Grad"), (r"(\d)\s?%", r"\1 Prozent"), (r"(\d)\s?€", r"\1 Euro"),
+            (r"€\s?(\d)", r"\1 Euro"), (r"\bkm/h\b", "Kilometer pro Stunde"), (r"(\d)\s?km\b", r"\1 Kilometer"),
+            (r"(\d)\s?kWh\b", r"\1 Kilowattstunden"), (r"(\d)\s?mm\b", r"\1 Millimeter"), (r"\s&\s", " und "), (r"\s*(?:->|→|=>)\s*", " zu ")]
+
+
+def _tel_sprech_norm(text: str) -> str:
+    """Text so, dass er am Telefon gut klingt: keine Emojis/Zeichen, Uhrzeiten und Abkürzungen ausgeschrieben."""
+    t = _re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]", "", str(text or ""))
+    t = _re.sub(r"\b([01]?\d|2[0-4]):([0-5]\d)(?:\s?Uhr\b)?",
+                lambda m: f"{int(m.group(1))} Uhr" + ("" if m.group(2) == "00" else f" {int(m.group(2))}"), t)
+    for rx, ers in _TEL_ABK:
+        t = _re.sub(rx, ers, t)
+    t = _re.sub(r"[*_`#|~^]+", " ", t)
+    return _re.sub(r"\s{2,}", " ", t).strip()
+
+
+def _tel_stimm_cfg() -> dict:
+    """Jarvis' Stimme so, wie sie im HUD eingestellt ist (Piper-Stimme, Stimmung, Klang). Quelle: die zuletzt gespeicherten
+    Einstellungen eines Geräts (data/devices/<id>.json), bevorzugt eins mit Piper. Ohne Gerät: Voreinstellung „Jarvis“."""
+    jetzt = time.time()
+    c = _tel_state.get("stimm_cfg")
+    if c and jetzt - c["_t"] < 60:
+        return c
+    best, best_key = None, (-1, 0.0)
+    try:
+        for f in (DATA_DIR / "devices").glob("*.json"):
+            try:
+                st = (_json.loads(f.read_text(encoding="utf-8")) or {}).get("settings") or {}
+            except (OSError, ValueError):
+                continue
+            if not isinstance(st, dict) or not isinstance(st.get("fx"), dict):
+                continue
+            key = (1 if st.get("engine", "piper") == "piper" else 0, f.stat().st_mtime)
+            if key > best_key:
+                best, best_key = st, key
+    except OSError:
+        pass
+    fx = dict(TEL_FX_JARVIS)
+    for k in TEL_FX_JARVIS:
+        try:
+            if best and best["fx"].get(k) is not None:
+                fx[k] = float(best["fx"][k])
+        except (TypeError, ValueError):
+            pass
+    voice = str((best or {}).get("piperVoice") or "") or TEL_PIPER
+    c = {"voice": voice if _re.fullmatch(r"[A-Za-z_]+-[\w]+-[\w]+", voice) else TEL_PIPER, "speaker": str((best or {}).get("piperSpeaker") or ""),
+         "fx": fx, "_t": jetzt}
+    _tel_state["stimm_cfg"] = c
+    return c
+
+
+def _tel_klang(raw: bytes, metal: float = 0.0, pitch: float = 1.0, ziel: int = 8000) -> bytes:
+    """Piper-WAV fürs Telefon abmischen: Tonhöhe wie im HUD (playbackRate), metallischer Jarvis-Klang (Kammfilter, am Telefon
+    schwächer), ohne Hall/Chorus (macht Sprache am Telefon matschig), Band 250-3400 Hz mit etwas Präsenz, leise Silben lauter,
+    sauber auf 8 kHz (Telefon-Rate, Twilio muss nichts umrechnen) und 16 Bit mono."""
+    import wave as _wave  # noqa: PLC0415
+    with _wave.open(io.BytesIO(raw)) as w:
+        sr, ch, sw, n = w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getnframes()
+        frames = w.readframes(n)
+    if sw != 2 or sr < 4000:
+        raise ValueError("unerwartetes Tonformat")
+    x = np.frombuffer(frames, "<i2").astype(np.float32) / 32768.0
+    if ch > 1:
+        x = x.reshape(-1, ch).mean(axis=1)
+    if x.size < 16:
+        raise ValueError("leerer Ton")
+    m = max(0.0, min(1.0, float(metal))) * 0.6
+    if m > 0.01:  # c[n] = x[n-D] + g*c[n-D], blockweise (D Werte auf einmal)
+        d = max(1, int(round(0.0075 * sr)))
+        g = 0.25 + 0.5 * m
+        xd = np.concatenate([np.zeros(d, np.float32), x[:-d]]) if x.size > d else np.zeros_like(x)
+        comb = np.zeros_like(x)
+        for i in range(0, x.size, d):
+            seg = xd[i:i + d]
+            comb[i:i + seg.size] = seg + (g * comb[i - d:i - d + seg.size] if i >= d else 0.0)
+        x = x * (1 - 0.35 * m) + comb * (m * 0.9)
+    sr_eff = sr * max(0.7, min(1.3, float(pitch)))
+    n_out = max(16, int(round(x.size * ziel / sr_eff)))
+    X = np.fft.rfft(x)
+    f = np.fft.rfftfreq(x.size, 1.0 / sr_eff)
+    gain = 1.0 / (1.0 + (250.0 / np.maximum(f, 1.0)) ** 4)                       # unten: Brummen/Dröhnen weg
+    gain *= np.where(f <= 3300, 1.0, np.where(f >= 3800, 0.0, 0.5 + 0.5 * np.cos(np.pi * (f - 3300) / 500)))
+    gain *= 1.0 + 0.4 * np.exp(-((f - 2500.0) / 900.0) ** 2)                      # Präsenz: Konsonanten klarer
+    X = X * gain
+    keep = n_out // 2 + 1
+    Y = X[:keep] if X.size >= keep else np.concatenate([X, np.zeros(keep - X.size, X.dtype)])
+    y = np.fft.irfft(Y, n_out) * (n_out / x.size)
+    fr = 160                                                                     # 20 ms: leise Silben anheben
+    k = int(np.ceil(y.size / fr))
+    pad = np.concatenate([y, np.zeros(k * fr - y.size, y.dtype)]).reshape(k, fr)
+    rms = np.sqrt((pad ** 2).mean(axis=1)) + 1e-6
+    ref = float(np.percentile(rms, 90))
+    g = np.where(rms > ref * 0.08, np.clip((ref / rms) ** 0.45, 0.6, 3.0), 1.0)
+    g = np.convolve(g, np.ones(5) / 5, mode="same")
+    y = y * np.interp(np.arange(y.size), np.arange(k) * fr + fr / 2, g)
+    peak = float(np.percentile(np.abs(y), 99.7)) + 1e-9
+    y = np.tanh(1.5 * y / peak * 0.8) / np.tanh(1.5)                           # sanft begrenzen, laut genug fürs Handy
+    y = np.concatenate([np.zeros(int(0.12 * ziel)), y, np.zeros(int(0.2 * ziel))])
+    pcm = (np.clip(y, -1, 1) * 30000).astype("<i2").tobytes()
+    out = io.BytesIO()
+    with _wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(ziel)
+        w.writeframes(pcm)
+    return out.getvalue()
+
+
+async def _tel_piper(text: str, c: dict | None = None) -> bytes:
+    """Jarvis' Stimme (Piper wie im HUD) fürs Telefon: Stimme/Stimmung/Tempo/Tonhöhe aus dem HUD, abgemischt mit _tel_klang."""
+    c = c or _tel_conf()
+    cfg = _tel_stimm_cfg()
+    fx = cfg["fx"]
+    pitch = max(0.7, min(1.3, fx["pitch"]))
+    tempo = max(0.6, min(1.6, fx["tempo"] * TEL_TEMPO.get(c.get("tempo") or "normal", 0.93)))
+    body = {"text": text, "voice": cfg["voice"], "length_scale": round(pitch / tempo, 3), "noise_scale": max(0.3, min(1.0, fx["expr"])),
+            "noise_w_scale": 0.8, "sentence_silence": max(0.22, min(0.6, fx["pause"] + 0.1))}
+    if cfg["speaker"]:
+        body["speaker"] = cfg["speaker"]
     async with httpx.AsyncClient(base_url=TTS, timeout=30.0) as cl:
-        r = await cl.post("/synthesize", json={"text": text, "voice": TEL_PIPER, "sentence_silence": 0.15})
+        r = await cl.post("/synthesize", json=body)
     if r.status_code != 200 or not r.content:
         raise RuntimeError(f"Sprachdienst {r.status_code}")
-    return r.content
+    try:
+        return await asyncio.to_thread(_tel_klang, r.content, fx["metal"], pitch)
+    except Exception as exc:  # noqa: BLE001 - lieber unbearbeitet als gar nicht
+        print(f"[Telefon] Abmischen: {exc}", flush=True)
+        return r.content
+
+
+def _tel_stimm_key(c: dict, text: str) -> str:
+    cfg = _tel_stimm_cfg()
+    return _hashlib.sha1(_json.dumps([text, cfg["voice"], cfg["speaker"], cfg["fx"], c.get("tempo")], sort_keys=True).encode()).hexdigest()
+
+
+async def _tel_ton_token(c: dict, text: str) -> str:
+    """Token für Jarvis' Stimme zu diesem Satz (fertig gesprochen, im Zwischenspeicher). Gleicher Satz = gleicher Ton."""
+    now = time.time()
+    for k in [k for k, (t, _b) in _tel_audio.items() if now - t > 900]:
+        _tel_audio.pop(k, None)
+        PUBLIC_PATHS.discard(f"/j/tel/ton/{k}")
+    for k in [k for k, tok in _tel_audio_key.items() if tok not in _tel_audio]:
+        _tel_audio_key.pop(k, None)
+    key = _tel_stimm_key(c, text)
+    tok = _tel_audio_key.get(key)
+    if tok and tok in _tel_audio:
+        _tel_audio[tok] = (now, _tel_audio[tok][1])
+        return tok
+    wav = await asyncio.wait_for(_tel_piper(text, c), timeout=TEL_PIPER_MAX_S)
+    tok = _secrets.token_urlsafe(18)
+    _tel_audio[tok] = (time.time(), wav)
+    _tel_audio_key[key] = tok
+    PUBLIC_PATHS.add(f"/j/tel/ton/{tok}")
+    return tok
+
+
+async def _tel_vorsprechen(c: dict, *texte: str) -> None:
+    """Sätze vorab mit Jarvis' Stimme sprechen, damit sie beim Abnehmen sofort da sind (keine Stille)."""
+    if c["stimme"] != "jarvis" or not _tel_ton_url(c, "x"):
+        return
+    for t in texte:
+        t = _tel_sprech_norm(t)
+        if t:
+            try:
+                await _tel_ton_token(c, t)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Telefon] Vorsprechen: {exc}", flush=True)
 
 
 async def _tel_say(c: dict, text: str, sim: bool = False) -> str:
-    """<Say> mit Polly oder <Play> mit Jarvis' eigener Stimme (fällt bei Problemen auf Polly zurück)."""
-    text = str(text or "").strip()
+    """<Play> mit Jarvis' eigener Stimme oder <Say> (Polly/Google). Jarvis' Stimme fällt bei Problemen auf Daniel zurück."""
+    text = _tel_sprech_norm(text)
     if not text:
         return ""
-    if c["stimme"] == "jarvis" and not sim:
-        now = time.time()
-        for k in [k for k, (t, _b) in _tel_audio.items() if now - t > 900]:
-            _tel_audio.pop(k, None)
-            PUBLIC_PATHS.discard(f"/j/tel/ton/{k}")
-        tok = _secrets.token_urlsafe(18)
-        url = _tel_ton_url(c, tok)
-        if url:
-            try:
-                _tel_audio[tok] = (now, await _tel_piper(text))
-                PUBLIC_PATHS.add(f"/j/tel/ton/{tok}")
-                return f"<Play>{_tel_x(url)}</Play>"
-            except Exception as exc:  # noqa: BLE001
-                print(f"[Telefon] Piper: {exc}, nehme Polly", flush=True)
-    voice = c["stimme"] if c["stimme"] != "jarvis" else "Polly.Daniel-Neural"
-    return f'<Say language="de-DE" voice="{voice}">{_tel_x(text)}</Say>'
+    if c["stimme"] == "jarvis" and not sim and _tel_ton_url(c, "x"):
+        try:
+            return f"<Play>{_tel_x(_tel_ton_url(c, await _tel_ton_token(c, text)))}</Play>"
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Telefon] Jarvis-Stimme: {exc!r}, nehme {TEL_STIMME_ERSATZ}", flush=True)
+            _tel_state["stimme_fehler"] = f"{time.strftime('%d.%m. %H:%M')}: {exc!r}"[:200]
+    return _tel_say_tag(c, text)
+
+
+def _tel_say_tag(c: dict, text: str) -> str:
+    voice = c["stimme"] if c["stimme"] != "jarvis" else TEL_STIMME_ERSATZ
+    inner = _tel_x(text)
+    rate = int(round(TEL_TEMPO.get(c.get("tempo") or "normal", 0.93) * 100))
+    if voice.startswith("Polly.") and rate != 100:
+        inner = f'<prosody rate="{rate}%">{inner}</prosody>'
+    return f'<Say language="de-DE" voice="{voice}">{inner}</Say>'
 
 
 def _tel_gather(url: str, inner: str) -> str:
@@ -51593,10 +51849,19 @@ async def _tel_frage(st: dict, text: str) -> str:
     return gesagt
 
 
+def _tel_nachtrag(st: dict) -> str:
+    """Meldungen, die während des Gesprächs kamen: werden beim nächsten Satz gleich mit gesagt (statt eines zweiten Anrufs)."""
+    neu = st.pop("neu", None) or []
+    if not neu:
+        return ""
+    st["hist"].append({"role": "assistant", "content": "Neue Meldung: " + " | ".join(neu)})
+    return " Übrigens, gerade kam noch: " + " Und: ".join(_tel_fit(x, 300) for x in neu)
+
+
 async def _tel_warten(st: dict, c: dict, base: str, erst: bool = False) -> str:
     task = st.get("task")
     if task is None:
-        return _TEL_RT.format(_tel_gather(base, await _tel_say(c, "Was kann ich noch für Sie tun?", st["sim"])))
+        return _TEL_RT.format(_tel_gather(base, await _tel_say(c, ("Was kann ich noch für Sie tun?" + _tel_nachtrag(st)).strip(), st["sim"])))
     try:
         await asyncio.wait_for(asyncio.shield(task), timeout=TEL_INLINE_WAIT)
     except asyncio.TimeoutError:
@@ -51619,6 +51884,7 @@ async def _tel_warten(st: dict, c: dict, base: str, erst: bool = False) -> str:
         gesagt = task.result()
     except Exception:  # noqa: BLE001
         gesagt = f"Da ist etwas schiefgegangen, {USER_TITLE}."
+    gesagt += _tel_nachtrag(st)
     st["letzte"] = gesagt
     return _TEL_RT.format(_tel_gather(base, await _tel_say(c, gesagt, st["sim"])))
 
@@ -51632,6 +51898,9 @@ async def tel_schritt(p: dict, base: str, sim: bool = False) -> str:
     now = time.time()
     for k in [k for k, v in _tel_calls.items() if now - v["seen"] > 3600]:
         _tel_calls.pop(k, None)
+    if s == "amd":  # Twilio meldet nachträglich, ob ein Mensch oder die Mailbox abgenommen hat (AsyncAmd)
+        _tel_amd(c, p, sim)
+        return _TEL_RT.format("")
     st = _tel_calls.get(sid)
     if st is None:
         jid = str(p.get("jid") or "")
@@ -51640,25 +51909,26 @@ async def tel_schritt(p: dict, base: str, sim: bool = False) -> str:
             if not job:
                 return _TEL_RT.format("<Hangup/>")
             wer = str(p.get("AnsweredBy") or "")
-            if wer.startswith("machine") or wer == "fax":
+            if wer.startswith("machine") or wer == "fax":  # nur bei alter, wartender Erkennung (kommt jetzt über s=amd)
                 _tel_job_set(jid, mailbox=True)
                 _tel_log("aus", job["to"], "(Mailbox)", False, "Mailbox hat abgenommen")
                 if c["mailbox"] == "nachricht" and wer != "fax":
-                    kurz, _g = await _tel_sprechbar(job["text"])
+                    kurz = job.get("kurz") or (await _tel_sprechbar(job["text"]))[0]
                     return _TEL_RT.format(await _tel_say(c, f"Hier ist Jarvis, {USER_TITLE}. {kurz} Mehr in der Jarvis-App.") + "<Hangup/>")
                 return _TEL_RT.format("<Hangup/>")
-            _tel_job_set(jid, abgenommen=True)
+            _tel_job_set(jid, abgenommen=True, t_ab=now)
             st = _tel_calls[sid] = {"nummer": job["to"], "richtung": "aus", "t0": now, "seen": now, "hist": [], "task": None,
                                     "still": 0, "letzte": "", "sim": sim, "jid": jid}
-            kurz, _g = await _tel_sprechbar(job["text"])
+            if job.get("intro") and job.get("intro_fuer") == job["text"]:
+                kurz, intro = job["kurz"], job["intro"]   # vor dem Wählen vorbereitet (und schon gesprochen): sofort da
+            else:  # Text kam nach dem Wählen dazu: schnell kürzen, keine KI (Twilio wartet)
+                kurz = _tel_fit(job["text"], TEL_SPRECH_MAX)
+                intro = _tel_intro(job, kurz)
             st["hist"].append({"role": "assistant", "content": job["text"]})
             st["letzte"] = kurz
-            _tel_log("aus", job["to"], kurz, True, "abgenommen")
-            if job.get("kind") == "test":
-                intro = f"Hier ist Jarvis, {USER_TITLE}. {kurz} Sagen Sie etwas, um das Gespräch auszuprobieren, oder legen Sie auf."
-            else:
-                intro = f"Hier ist Jarvis, {USER_TITLE}. {kurz} Möchten Sie etwas dazu wissen? Sonst einfach auflegen."
-            return _TEL_RT.format(_tel_gather(base, await _tel_say(c, intro, sim)))
+            twiml = _TEL_RT.format(_tel_gather(base, await _tel_say(c, intro, sim)))
+            _tel_log("aus", job["to"], kurz, True, f"abgenommen, Jarvis spricht nach {time.time() - now:.1f} s")
+            return twiml
         von = _sms_norm(str(p.get("From") or ""))
         if (not sim and (not c["an"] or c["weg"] == "nur_ansage")) or not von or von not in c["erlaubt"]:
             _tel_log("ein", von or "?", "(abgewiesen)", False, "Nummer nicht erlaubt" if c["an"] else "Telefon ist aus")
@@ -51668,7 +51938,7 @@ async def tel_schritt(p: dict, base: str, sim: bool = False) -> str:
                                 "letzte": "", "sim": sim, "jid": ""}
         _tel_log("ein", von, "(Anruf angenommen)")
         event(f"Anruf von {_sms_mask(von)} angenommen")
-        gruss = f"Jarvis hier. Was kann ich für Sie tun, {USER_TITLE}?"
+        gruss = _tel_saetze()[0]
         st["letzte"] = gruss
         return _TEL_RT.format(_tel_gather(base, await _tel_say(c, gruss, sim)))
     st["seen"] = now
@@ -51684,10 +51954,14 @@ async def tel_schritt(p: dict, base: str, sim: bool = False) -> str:
         return _TEL_RT.format(_tel_gather(base, await _tel_say(c, st["letzte"] or "Was kann ich für Sie tun?", sim)))
     if not text:
         st["still"] += 1
+        job = _tel_job(st["jid"]) if st.get("jid") else None
+        if job and job.get("hook") and not job.get("amd") and now - st["t0"] < 45 and ziffer not in ("0", "#", "*"):
+            # Mailbox-Erkennung läuft noch: nicht auflegen, bevor klar ist, ob eine Mailbox dran ist (sonst keine Nachricht)
+            return _TEL_RT.format(_tel_gather(base, await _tel_say(c, f"Hallo, {USER_TITLE}? Hier ist Jarvis.", sim)))
         if st["still"] >= 2 or ziffer in ("0", "#", "*"):
             _tel_calls.pop(sid, None)
             return _TEL_RT.format(await _tel_say(c, f"Auf Wiederhören, {USER_TITLE}.", sim) + "<Hangup/>")
-        return _TEL_RT.format(_tel_gather(base, await _tel_say(c, "Sind Sie noch da? Was kann ich für Sie tun?", sim)))
+        return _TEL_RT.format(_tel_gather(base, await _tel_say(c, ("Sind Sie noch da? Was kann ich für Sie tun?" + _tel_nachtrag(st)).strip(), sim)))
     st["still"] = 0
     _tel_log("ein", st["nummer"], text)
     if st.get("jid"):
@@ -51698,6 +51972,50 @@ async def tel_schritt(p: dict, base: str, sim: bool = False) -> str:
     st["task"] = asyncio.get_running_loop().create_task(_tel_frage(st, text))
     st["warte_t"], st["warten_n"] = time.time(), 0
     return await _tel_warten(st, c, base, erst=True)
+
+
+def _tel_intro(job: dict, kurz: str) -> str:
+    if job.get("kind") == "test":
+        return f"Hier ist Jarvis, {USER_TITLE}. {kurz} Sagen Sie etwas, um das Gespräch auszuprobieren, oder legen Sie auf."
+    return f"Hier ist Jarvis, {USER_TITLE}. {kurz} Möchten Sie etwas dazu wissen? Sonst einfach auflegen."
+
+
+def _tel_amd(c: dict, p: dict, sim: bool = False) -> None:
+    """Ergebnis der Mailbox-Erkennung (läuft parallel, das Gespräch hat schon begonnen). Mailbox: Nachricht nach dem Piepton
+    hinterlassen oder auflegen, je nach Einstellung."""
+    jid, sid = str(p.get("jid") or ""), str(p.get("CallSid") or "")
+    job = _tel_job(jid)
+    wer = str(p.get("AnsweredBy") or "unknown")
+    if not job:
+        return
+    _tel_job_set(jid, amd=wer)
+    if not (wer.startswith("machine") or wer == "fax"):
+        return
+    _tel_job_set(jid, mailbox=True)
+    st = _tel_calls.pop(sid, None)
+    if st and st.get("task"):
+        st["task"].cancel()
+    nachricht = c["mailbox"] == "nachricht" and wer != "fax"
+    _tel_log("aus", job["to"], "(Mailbox)", False, "Mailbox: Nachricht hinterlassen" if nachricht else "Mailbox: aufgelegt")
+    if sim or c["anbieter"] != "twilio" or not sid:
+        return
+    try:
+        asyncio.get_running_loop().create_task(_tel_mailbox(c, job, sid, nachricht))
+    except RuntimeError:
+        pass
+
+
+async def _tel_mailbox(c: dict, job: dict, sid: str, nachricht: bool) -> None:
+    try:
+        if nachricht:
+            kurz = job.get("kurz") or _tel_fit(job["text"], TEL_SPRECH_MAX)
+            tw = _TEL_RT.format('<Pause length="1"/>' + await _tel_say(c, f"Hier ist Jarvis, {USER_TITLE}. {kurz} Mehr in der Jarvis-App. "
+                                                                         "Auf Wiederhören.") + "<Hangup/>")
+            await _twilio("POST", f"/Calls/{sid}.json", c, data={"Twiml": tw})
+        else:
+            await _twilio("POST", f"/Calls/{sid}.json", c, data={"Status": "completed"})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Telefon] Mailbox: {exc}", flush=True)
 
 
 @app.post("/j/tel/eingang")
@@ -51748,6 +52066,21 @@ async def tel_ton(tok: str):
     return Response(x[1], media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/j/tel/probe")
+async def tel_probe():
+    """Probe: Jarvis' Telefonstimme anhören (genau so abgemischt wie im Anruf)."""
+    c = _tel_conf()
+    if c["stimme"] != "jarvis":
+        return JSONResponse({"detail": f"Am Telefon spricht {TEL_STIMMEN[c['stimme']]} (Twilio). Anhören geht mit einem Testanruf."},
+                            status_code=409)
+    try:
+        wav = await _tel_piper(_tel_sprech_norm(f"Hier ist Jarvis, {USER_TITLE}. So klinge ich am Telefon. Es ist 18:30 Uhr, draußen sind "
+                                                f"es 4 °C."), c)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": f"Sprachdienst: {exc}"}, status_code=502)
+    return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
 # ---------- Jarvis ruft an ----------
 def _tel_jobs() -> list[dict]:
     return _kv_get("tel_jobs", []) or []
@@ -51776,8 +52109,10 @@ def _tel_zaehlen() -> int:
     return int(z.get(_tel_heute()) or 0)
 
 
-async def tel_anrufen(text: str, kind: str = "sonstiges", grund: str = "manuell", force: bool = False, to: str = "") -> tuple[bool, str]:
-    """Jarvis ruft dich an. grund: manuell | geplant | meldung | test. Meldungen beachten Ruhezeit und Abstand."""
+async def tel_anrufen(text: str, kind: str = "sonstiges", grund: str = "manuell", force: bool = False, to: str = "",
+                      geprueft: bool = False) -> tuple[bool, str]:
+    """Jarvis ruft dich an. grund: manuell | geplant | meldung | test. Meldungen beachten Ruhezeit und Abstand
+    (geprueft=True: hat die Warteschlange der Meldungen schon getan)."""
     c = _tel_conf()
     to = _sms_norm(to) or (c["erlaubt"][0] if c["erlaubt"] else "")
     text = str(text or "").strip()[:1500] or "Sie wollten, dass ich Sie anrufe."
@@ -51789,8 +52124,8 @@ async def tel_anrufen(text: str, kind: str = "sonstiges", grund: str = "manuell"
     if to not in c["erlaubt"]:
         return False, "Anrufen darf ich nur deine eingetragenen Nummern."
     dringend = kind in TEL_DRINGEND
-    if grund == "meldung":
-        if _tel_ruhe_jetzt(c) and not (dringend and c["ruhe_alarm"]):
+    if grund == "meldung" and not geprueft:
+        if (_tel_ruhe_jetzt(c) or _tel_pause_bis()) and not (dringend and c["ruhe_alarm"]):
             _tel_log("aus", to, text, False, "Ruhezeit: nicht angerufen")
             return False, "Ruhezeit: kein Anruf."
         if not dringend and time.time() - _tel_state["last_auto"] < c["abstand"] * 60:
@@ -51819,12 +52154,33 @@ async def tel_anrufen(text: str, kind: str = "sonstiges", grund: str = "manuell"
 
 
 async def _tel_ansage(c: dict, text: str) -> str:
-    """TwiML ohne Webhook (Weg „nur Ansage“): Meldung zweimal ansagen."""
+    """TwiML ohne Webhook (Weg „nur Ansage“): Meldung zweimal ansagen. Ohne Webhook gibt es keinen Ton-Link: Ersatzstimme."""
     kurz, _g = await _tel_sprechbar(text)
-    v = c["stimme"] if c["stimme"] != "jarvis" else "Polly.Daniel-Neural"
-    say = lambda t: f'<Say language="de-DE" voice="{v}">{_tel_x(t)}</Say>'  # noqa: E731
-    return _TEL_RT.format('<Pause length="1"/>' + say(f"Hier ist Jarvis, {USER_TITLE}. {kurz}") + '<Pause length="1"/>'
+    say = lambda t: _tel_say_tag(c, _tel_sprech_norm(t))  # noqa: E731
+    return _TEL_RT.format(say(f"Hier ist Jarvis, {USER_TITLE}. {kurz}") + '<Pause length="1"/>'
                           + say(f"Ich wiederhole: {kurz}") + say("Mehr dazu in der Jarvis-App. Auf Wiederhören."))
+
+
+async def _tel_vorbereiten(c: dict, jid: str) -> None:
+    """Vor dem Wählen: Text kürzen (darf die KI dauern, es klingelt ja noch nicht) und Begrüßung schon sprechen.
+    So redet Jarvis sofort, wenn du abnimmst."""
+    job = _tel_job(jid)
+    if not job:
+        return
+    if job.get("intro_fuer") != job["text"]:
+        if job.get("kind") in TEL_DRINGEND:  # Alarm: keine Sekunde mit Kürzen per KI verlieren
+            kurz = _tel_fit(job["text"], TEL_SPRECH_MAX)
+        else:
+            kurz, _g = await _tel_sprechbar(job["text"])
+        _tel_job_set(jid, kurz=kurz, intro=_tel_intro(job, kurz), intro_fuer=job["text"])
+        job = _tel_job(jid) or job
+    await _tel_vorsprechen(c, job["intro"])
+
+
+def _tel_saetze() -> tuple:
+    """Feste Sätze im Gespräch: liegen mit Jarvis' Stimme bereit (Takt hält sie warm), damit nie Stille entsteht."""
+    return (f"Jarvis hier. Was kann ich für Sie tun, {USER_TITLE}?", "Einen Moment, bitte.", "Ich bin noch dabei.",
+            f"Hallo, {USER_TITLE}? Hier ist Jarvis.", "Sind Sie noch da? Was kann ich für Sie tun?", "Was kann ich noch für Sie tun?")
 
 
 async def _tel_start(jid: str, watch: bool = True) -> tuple[bool, str]:
@@ -51832,7 +52188,7 @@ async def _tel_start(jid: str, watch: bool = True) -> tuple[bool, str]:
     job = _tel_job(jid)
     if not job:
         return False, "Anruf nicht gefunden."
-    job = _tel_job_set(jid, versuch=job["versuch"] + 1, abgenommen=False, mailbox=False, t=time.time())
+    job = _tel_job_set(jid, versuch=job["versuch"] + 1, abgenommen=False, mailbox=False, amd="", t=time.time())
     if c["anbieter"] == "attrappe":
         box = _kv_get("tel_attrappe", []) or []
         box.append({"t": time.time(), "an": job["to"], "text": job["text"], "kind": job["kind"], "versuch": job["versuch"]})
@@ -51841,11 +52197,15 @@ async def _tel_start(jid: str, watch: bool = True) -> tuple[bool, str]:
         _tel_log("aus", job["to"], job["text"], True, "Attrappe: nicht wirklich angerufen")
         return True, f"Attrappe: Anruf an {_sms_mask(job['to'])} „gestartet“ (es klingelt nicht wirklich)."
     hook = _tel_hook(c)
-    data = {"To": job["to"], "From": c["nummer"], "Timeout": "25", "MachineDetection": "Enable"}
+    data = {"To": job["to"], "From": c["nummer"], "Timeout": "25"}
     if hook:
-        data.update(Url=_tel_u(hook, jid=jid), Method="POST")
+        await _tel_vorbereiten(c, jid)
+        # Mailbox-Erkennung parallel (AsyncAmd): Jarvis spricht sofort beim Abnehmen. Vorher wartete Twilio bis zu 30 s
+        # auf das Ergebnis der Erkennung, und solange war Stille in der Leitung.
+        data.update(Url=_tel_u(hook, jid=jid), Method="POST", AsyncAmd="true", AsyncAmdStatusCallback=_tel_u(hook, jid=jid, s="amd"),
+                    AsyncAmdStatusCallbackMethod="POST", MachineDetection="DetectMessageEnd" if c["mailbox"] == "nachricht" else "Enable")
     else:
-        data["Twiml"] = await _tel_ansage(c, job["text"])
+        data["Twiml"] = await _tel_ansage(c, job["text"])  # ohne Erkennung: sonst wieder Stille beim Abnehmen
     try:
         d = await _twilio("POST", "/Calls.json", c, data=data)
     except RuntimeError as exc:
@@ -51853,6 +52213,8 @@ async def _tel_start(jid: str, watch: bool = True) -> tuple[bool, str]:
         _tel_log("aus", job["to"], job["text"], False, str(exc))
         return False, str(exc)
     _tel_job_set(jid, status="klingelt", call_sid=d.get("sid") or "", hook=bool(hook))
+    if hook and c["stimme"] == "jarvis":  # während es klingelt: feste Sätze bereitlegen
+        asyncio.get_running_loop().create_task(_tel_vorsprechen(c, *_tel_saetze()))
     _tel_log("aus", job["to"], job["text"], True, f"Anruf {job['versuch']}/{job['max']}")
     event(f"Jarvis ruft {_sms_mask(job['to'])} an ({job['kind']})")
     if watch and jid not in _tel_state["watch"]:
@@ -51971,6 +52333,7 @@ def tel_geplant_loeschen(gid: str = "") -> dict:
 
 
 async def _tel_tick() -> None:
+    await _tel_wartend_tick()
     g = _kv_get("tel_geplant", []) or []
     faellig = [x for x in g if x["t"] <= time.time()]
     if not faellig:
@@ -51987,15 +52350,22 @@ async def _tel_start_loop() -> None:
     if PREFS_UPSTREAM:
         return
 
+    try:
+        _tel_migrieren()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Telefon] Umstellen: {exc}", flush=True)
+
     async def loop():
         n = 0
         while True:
-            await asyncio.sleep(15)
+            await asyncio.sleep(5)
             n += 1
             try:
                 await _tel_tick()
                 c = _tel_conf()
-                if n % 240 == 1 and c["an"] and c["anbieter"] == "twilio" and c["weg"] == "bruecke" and not tel_problem(c) \
+                if n % 120 == 3 and c["an"] and c["stimme"] == "jarvis" and c["anbieter"] == "twilio":
+                    await _tel_vorsprechen(c, *_tel_saetze())  # Ton-Zwischenspeicher warm halten (läuft 15 Min ab)
+                if n % 720 == 1 and c["an"] and c["anbieter"] == "twilio" and c["weg"] == "bruecke" and not tel_problem(c) \
                         and _tel_bruecke_veraltet(c):
                     await tel_bruecke_einrichten()  # Selbstheilung: Adresse/Zertifikat/Stimme geändert -> Brücke neu
             except Exception as exc:  # noqa: BLE001
@@ -52004,25 +52374,174 @@ async def _tel_start_loop() -> None:
     asyncio.create_task(loop())
 
 
-# ---------- Meldungen -> Anruf (Arten einstellbar) ----------
+# ---------- Meldungen -> Anruf (je Art: aus | sofort | erst Push, dann Anruf) ----------
+# Jede Meldung einer gewählten Art kommt in die Warteschlange kv tel_wartend. Der Takt (5 s) entscheidet:
+# - „erst Push“: Anruf nur, wenn du in tel_warte Minuten nicht reagierst (Knopf „Gesehen“, irgendein Knopf der Meldung,
+#   oder du sprichst/schreibst mit Jarvis).
+# - Bündeln: Meldungen, die kurz nacheinander kommen, werden ein Anruf („Ich habe 3 Meldungen …“). Dringende sofort.
+# - Abstand: nicht mehr wegwerfen, sondern warten, bis der Abstand um ist.
+# - Ruhezeit/Pause: dringende (wenn erlaubt) trotzdem, andere nachholen (Einstellung) oder nur in der App lassen.
+# - Läuft schon ein Anruf: noch nicht abgenommen -> Text anhängen; im Gespräch -> Jarvis sagt es dort gleich mit.
 _tel_prev_push_app = push_app
+_tel_user = {"t": 0.0}   # zuletzt mit Jarvis gesprochen/geschrieben (Reaktion auf „erst Push“)
+
+
+def _tel_aktiv() -> None:
+    _tel_user["t"] = time.time()
 
 
 def push_app(text: str, title: str = "Jarvis", level: str = "info", url: str = "", kind: str = "sonstiges", quiet: bool = False,  # noqa: F811
              actions: list | None = None) -> tuple[bool, str]:
-    r = _tel_prev_push_app(text, title, level, url, kind, quiet, actions)
+    mod, c, wid = "aus", None, ""
     try:
         c = _tel_conf()
-        if c["an"] and not quiet and kind in c["arten"] and kind not in ("test", "update") and not tel_problem(c):
-            if not (c["wann"] == "ohne_app" and _push_apps() and kind not in TEL_DRINGEND):
-                t = (title or "Jarvis").strip()
-                t = t[6:].lstrip(" :-–") if t.startswith("Jarvis") else t
-                asyncio.get_running_loop().create_task(tel_anrufen(f"{t}: {text}" if t else str(text), kind, "meldung"))
-    except RuntimeError:
-        pass  # kein laufender Event-Loop
+        if c["an"] and not quiet and kind not in ("test", "update") and not tel_problem(c):
+            mod = c["modus"].get(kind, "aus")
     except Exception as exc:  # noqa: BLE001
         print(f"[Telefon] Meldung -> Anruf: {exc}", flush=True)
+    if mod == "spaeter":  # Knopf „Gesehen“: dann ruft Jarvis nicht an
+        wid = _secrets.token_hex(5)
+        acts = list(actions if actions is not None else _push_default_actions(text, kind if kind in PUSH_KINDS else "sonstiges", url or ""))
+        if len(acts) < 3:
+            acts.append({"l": "Gesehen", "tool": "tel_gesehen", "args": {"id": wid}})
+        actions = acts
+    r = _tel_prev_push_app(text, title, level, url, kind, quiet, actions)
+    if mod != "aus" and c:
+        try:
+            t = (title or "Jarvis").strip()
+            t = t[6:].lstrip(" :-–") if t.startswith("Jarvis") else t
+            _tel_melden(f"{t}: {text}" if t else str(text), kind, mod, _push_state.get("seq", 0), wid, c)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Telefon] Meldung -> Anruf: {exc}", flush=True)
     return r
+
+
+def _tel_melden(text: str, kind: str, mod: str, pid: int, wid: str, c: dict) -> None:
+    now = time.time()
+    dringend = kind in TEL_DRINGEND
+    ab = now + (c["warte"] * 60 if mod == "spaeter" else 0 if dringend else c["buendeln"])
+    it = {"id": wid or _secrets.token_hex(5), "t": now, "ab": ab, "text": str(text)[:900], "kind": kind, "dringend": dringend,
+          "modus": mod, "pid": pid, "gemerkt": ""}
+    w = _kv_get("tel_wartend", []) or []
+    w.append(it)
+    _kv_set("tel_wartend", w[-40:])
+    if mod == "spaeter":
+        _tel_log("aus", (c["erlaubt"] or ["?"])[0], it["text"], True,
+                 f"erst Push: Anruf um {_dt.datetime.fromtimestamp(ab, _tz()).strftime('%H:%M')}, wenn Sie nicht reagieren")
+    if ab <= now:
+        try:
+            asyncio.get_running_loop().create_task(_tel_wartend_tick())
+        except RuntimeError:
+            pass  # kein laufender Event-Loop: der Takt holt es nach
+
+
+def _tel_reagiert(it: dict) -> str:
+    """Hast du auf die Meldung reagiert? Grund als Text, sonst ''."""
+    if it.get("gesehen"):
+        return "„Gesehen“ getippt"
+    p = next((x for x in _push_state.get("q", []) if x.get("id") == it.get("pid")), None) if it.get("pid") else None
+    if p and (p.get("geklickt") or p.get("done")):
+        return "auf die Meldung getippt"
+    if _tel_user["t"] > it["t"] + 2:
+        return "mit Jarvis gesprochen"
+    return ""
+
+
+def tel_gesehen(wid: str) -> dict:
+    w = _kv_get("tel_wartend", []) or []
+    hit = [x for x in w if x.get("id") == wid]
+    for x in hit:
+        x["gesehen"] = True
+    _kv_set("tel_wartend", w)
+    return {"ok": True, "ergebnis": "Alles klar, ich rufe deswegen nicht an." if hit else "Dafür war kein Anruf mehr geplant."}
+
+
+def _tel_ordnung(n: int) -> str:
+    return ["Erstens", "Zweitens", "Drittens", "Viertens", "Fünftens"][n] if n < 5 else "Außerdem"
+
+
+def _tel_merken(it: dict, was: str, nummer: str) -> None:
+    """Grund fürs Warten/Nicht-Anrufen einmal ins Protokoll (nicht alle 5 Sekunden)."""
+    if it.get("gemerkt") != was:
+        it["gemerkt"] = was
+        _tel_log("aus", nummer, it["text"], False, was)
+
+
+async def _tel_wartend_tick() -> None:
+    if _tel_state.get("lock") is None:
+        _tel_state["lock"] = asyncio.Lock()
+    async with _tel_state["lock"]:
+        w = _kv_get("tel_wartend", []) or []
+        if not w:
+            return
+        c = _tel_conf()
+        nummer = (c["erlaubt"] or ["?"])[0]
+        now = time.time()
+        if not c["an"] or tel_problem(c):
+            for it in w:
+                _tel_log("aus", nummer, it["text"], False, "kein Anruf: Telefon ist aus")
+            _kv_set("tel_wartend", [])
+            return
+        bleibt, faellig = [], []
+        for it in w:
+            grund = _tel_reagiert(it) if it["modus"] == "spaeter" else ""
+            if grund:
+                _tel_log("aus", nummer, it["text"], True, f"kein Anruf: Sie haben reagiert ({grund})")
+            elif now - it["t"] > 6 * 3600:
+                _tel_log("aus", nummer, it["text"], False, "kein Anruf: zu alt (über 6 Stunden)")
+            elif it["ab"] > now:
+                bleibt.append(it)
+            else:
+                faellig.append(it)
+        if faellig:
+            jobs = [j for j in _tel_jobs() if j.get("grund") == "meldung" and j.get("status") in ("neu", "klingelt", "neuer Versuch")
+                    and now - j.get("t", 0) < 900]
+            lauf = jobs[-1] if jobs else None
+            st = next((v for v in _tel_calls.values() if lauf and v.get("jid") == lauf["jid"]), None) if lauf else None
+            ruhe = _tel_ruhe_jetzt(c) or bool(_tel_pause_bis())
+            dringend = any(x["dringend"] for x in faellig)
+            if st is not None:  # im Gespräch: gleich dort sagen
+                st.setdefault("neu", []).extend(x["text"] for x in faellig)
+                for x in faellig:
+                    _tel_log("aus", nummer, x["text"], True, "im laufenden Gespräch mitgesagt")
+                faellig = []
+            elif lauf and not lauf.get("abgenommen"):  # klingelt noch / nächster Versuch: an diesen Anruf anhängen
+                _tel_job_set(lauf["jid"], text=(lauf["text"] + " Außerdem: " + " ".join(x["text"] for x in faellig))[:1500])
+                for x in faellig:
+                    _tel_log("aus", nummer, x["text"], True, "an den laufenden Anruf angehängt")
+                faellig = []
+            elif lauf:
+                for x in faellig:
+                    _tel_merken(x, "wartet: es läuft gerade ein Anruf", nummer)
+                bleibt += faellig
+                faellig = []
+            elif ruhe and not (dringend and c["ruhe_alarm"]):
+                was = "Pause" if _tel_pause_bis() else "Ruhezeit"
+                if c["nachholen"]:
+                    for x in faellig:
+                        _tel_merken(x, f"{was}: ich rufe danach an", nummer)
+                    bleibt += faellig
+                else:
+                    for x in faellig:
+                        _tel_log("aus", nummer, x["text"], False, f"{was}: nicht angerufen (Meldung ist in der App)")
+                faellig = []
+            elif not dringend and now - _tel_state["last_auto"] < c["abstand"] * 60:
+                ab = _dt.datetime.fromtimestamp(_tel_state["last_auto"] + c["abstand"] * 60, _tz()).strftime("%H:%M")
+                for x in faellig:
+                    _tel_merken(x, f"Abstand: ich rufe ab {ab} an", nummer)
+                bleibt += faellig
+                faellig = []
+        _kv_set("tel_wartend", bleibt[-40:])
+        if faellig:
+            if len(faellig) == 1:
+                text = faellig[0]["text"]
+            else:
+                text = f"Ich habe {len(faellig)} Meldungen. " + " ".join(f"{_tel_ordnung(i)}: {x['text'].rstrip('.')}."
+                                                                          for i, x in enumerate(faellig))
+            kind = next((x["kind"] for x in faellig if x["dringend"]), faellig[0]["kind"])
+            ok, msg = await tel_anrufen(text, kind, "meldung", geprueft=True)
+            if not ok:
+                print(f"[Telefon] Meldung -> Anruf: {msg}", flush=True)
 
 
 # ---------- Brücke: Twilio Function (Serverless-API), legt Jarvis selbst an ----------
@@ -52233,10 +52752,13 @@ async def _tel_nummer_verbinden(c: dict, voice_url: str) -> None:
 def _tel_learn() -> None:
     c = _tel_conf()
     if c["an"] and not tel_problem(c):
-        arten = ", ".join(TEL_ARTEN[k] for k in TEL_ARTEN if k in c["arten"]) or "nur auf Zuruf"
+        sofort = ", ".join(TEL_ARTEN[k] for k, m in c["modus"].items() if m == "sofort") or "nichts"
+        spaeter = ", ".join(TEL_ARTEN[k] for k, m in c["modus"].items() if m == "spaeter")
         txt = (f"Jarvis ist per Telefon erreichbar (Anbieter {c['anbieter']}, Jarvis-Nummer {c['nummer'] or 'Attrappe'}). "
-               f"Sven kann ihn anrufen und mit ihm sprechen. Jarvis ruft Sven an bei: {arten}; außerdem auf Zuruf („Ruf mich an“) "
-               "und zu einer Uhrzeit („Ruf mich um 7 an“). Ruhezeit und Wiederholen sind in den Einstellungen.")
+               f"Sven kann ihn anrufen und mit ihm sprechen. Jarvis ruft Sven sofort an bei: {sofort}"
+               + (f"; erst per Push und nur ohne Reaktion nach {c['warte']} Minuten bei: {spaeter}" if spaeter else "")
+               + "; außerdem auf Zuruf („Ruf mich an“), zu einer Uhrzeit („Ruf mich um 7 an“). Pause: „Ruf mich die nächsten "
+               "2 Stunden nicht an“. Ruhezeit (auch fürs Wochenende), Abstand, Bündeln und Wiederholen sind in den Einstellungen.")
     else:
         txt = "Jarvis hat eine Telefon-Anbindung (anrufen und angerufen werden), sie ist aber aus oder nicht fertig eingerichtet."
     if txt == _tel_state.get("learned"):
@@ -52252,13 +52774,25 @@ def tel_status() -> dict:
     c = _tel_conf()
     p = tel_problem(c)
     b = _kv_get("tel_bruecke", {}) or {}
-    arten = [TEL_ARTEN[k] for k in TEL_ARTEN if k in c["arten"]]
+    arten = [TEL_ARTEN[k] for k in TEL_ARTEN if c["modus"][k] == "sofort"]
+    spaeter = [TEL_ARTEN[k] for k in TEL_ARTEN if c["modus"][k] == "spaeter"]
     ruhe = {"aus": "keine", "server": "wie Server-Ruhezeit", "eigene": f"{c['ruhe_von']} bis {c['ruhe_bis']}"}[c["ruhe"]]
+    if c["ruhe"] == "eigene" and (c["ruhe_we_von"] or c["ruhe_we_bis"]):
+        ruhe += f", am Wochenende {c['ruhe_we_von'] or c['ruhe_von']} bis {c['ruhe_we_bis'] or c['ruhe_bis']}"
+    pause = _tel_pause_bis()
+    pause_txt = _dt.datetime.fromtimestamp(pause, _tz()).strftime("%d.%m. %H:%M") if pause else ""
+    cfg = _tel_stimm_cfg()
     st = {"an": c["an"], "anbieter": c["anbieter"], "jarvis_nummer": c["nummer"], "meine_nummern": [_sms_mask(x) for x in c["erlaubt"]],
-          "weg": c["weg"], "stimme": TEL_STIMMEN.get(c["stimme"]), "ruft_an_bei": arten, "wann": c["wann"], "ruhezeit": ruhe,
+          "weg": c["weg"], "stimme": TEL_STIMMEN.get(c["stimme"]), "tempo": c["tempo"],
+          "jarvis_stimme": f"{cfg['voice']}{' (' + cfg['speaker'] + ')' if cfg['speaker'] else ''}",
+          "stimme_fehler": _tel_state.get("stimme_fehler") or "", "ruft_an_bei": arten, "erst_push_bei": spaeter,
+          "warte_min": c["warte"], "buendeln_s": c["buendeln"], "pause_bis": pause_txt, "ruhezeit": ruhe, "nachholen": c["nachholen"],
+          "wartend": [{"text": x["text"][:120], "ab": _dt.datetime.fromtimestamp(x["ab"], _tz()).strftime("%H:%M"), "grund": x.get("gemerkt") or ""}
+                      for x in (_kv_get("tel_wartend", []) or [])],
           "alarme_in_ruhezeit": c["ruhe_alarm"], "wiederholen": c["wiederholen"], "anrufe_pro_tag": c["limit"],
           "heute": _tel_zaehlen(), "fehlt": p, "bruecke": b.get("domain") or "", "bruecke_fehler": _tel_state.get("deploy") or "",
-          "geplant": tel_geplant_liste(), "letzte_anrufe": [{k: j.get(k) for k in ("text", "kind", "status", "versuch")} for j in _tel_jobs()[-5:]]}
+          "geplant": tel_geplant_liste(), "letzte_anrufe": [{k: j.get(k) for k in ("text", "kind", "status", "versuch")} for j in _tel_jobs()[-5:]],
+          "warum": tel_warum()}
     if not c["an"]:
         st["antwort"] = "Das Telefon ist aus." + (f" Noch offen: {p}" if p else " Eingerichtet, sag „Schalte das Telefon an“.")
     elif p:
@@ -52268,10 +52802,27 @@ def tel_status() -> dict:
     else:
         bei = ", ".join(arten) or "nur auf Zuruf"
         ein = f"Rufen Sie {c['nummer']} an, um mit mir zu sprechen. " if c["weg"] != "nur_ansage" else "Anrufe bei mir gehen im Modus „nur Ansage“ nicht. "
-        st["antwort"] = f"Das Telefon ist an. {ein}Ich rufe Sie an bei: {bei}. Ruhezeit: {ruhe}."
+        st["antwort"] = f"Das Telefon ist an. {ein}Ich rufe Sie sofort an bei: {bei}."
+        if spaeter:
+            st["antwort"] += f" Erst per Push, und nur wenn Sie in {c['warte']} Minuten nicht reagieren, bei: {', '.join(spaeter)}."
+        st["antwort"] += f" Ruhezeit: {ruhe}."
+        if pause_txt:
+            st["antwort"] += f" Anrufe sind pausiert bis {pause_txt} Uhr."
         if c["weg"] == "bruecke" and not b.get("domain"):
             st["antwort"] += " Die Brücke fehlt noch: sag „Richte die Telefon-Brücke ein“."
     return st
+
+
+def tel_warum(n: int = 6) -> str:
+    """Warum hat Jarvis (nicht) angerufen? Die letzten Entscheidungen aus dem Protokoll, gesprochen."""
+    log = [x for x in (_kv_get("tel_log", []) or []) if x.get("r") == "aus" and x.get("info")][-n:]
+    if not log:
+        return "Ich habe noch nichts zu Anrufen notiert."
+    teile = []
+    for x in reversed(log):
+        um = _dt.datetime.fromtimestamp(x["t"], _tz()).strftime("%d.%m. %H:%M")
+        teile.append(f"{um}: {x['info']} ({_tel_fit(x.get('text') or '', 70)})")
+    return "Zuletzt: " + "; ".join(teile) + "."
 
 
 async def tel_test() -> dict:
@@ -52382,19 +52933,35 @@ def tel_setup(a: dict) -> dict:
         g.append(f"Adresse {u}")
     if a.get("stimme"):
         w = str(a["stimme"]).lower()
-        v = next((k for k, n in TEL_STIMMEN.items() if w in k.lower() or w in n.lower()), "jarvis" if "eigen" in w or "piper" in w else "")
+        v = "jarvis" if any(x in w for x in ("jarvis", "eigen", "piper", "hud")) else \
+            next((k for k, n in TEL_STIMMEN.items() if w in k.lower() or w in n.lower()), "")
         if not v:
             return {"fehler": "Stimmen: " + ", ".join(TEL_STIMMEN.values())}
         s["tel_stimme"] = v
         g.append(f"Stimme {TEL_STIMMEN[v]}")
-    for k in [x for x in _re.split(r"[,;\s]+", str(a.get("arten_an") or "")) if x]:
-        for kk in ([k] if k in TEL_ARTEN else _tel_kinds_aus(k)):
-            s[f"tel_k_{kk}"] = True
-            g.append(f"Anruf bei {TEL_ARTEN[kk]}")
-    for k in [x for x in _re.split(r"[,;\s]+", str(a.get("arten_aus") or "")) if x]:
-        for kk in ([k] if k in TEL_ARTEN else _tel_kinds_aus(k)):
-            s[f"tel_k_{kk}"] = False
-            g.append(f"kein Anruf bei {TEL_ARTEN[kk]}")
+    for feld, mod, wort in (("arten_an", "sofort", "sofort anrufen bei"), ("arten_spaeter", "spaeter", "erst Push, dann anrufen bei"),
+                            ("arten_aus", "aus", "kein Anruf bei")):
+        for k in [x for x in _re.split(r"[,;\s]+", str(a.get(feld) or "")) if x]:
+            for kk in ([k] if k in TEL_ARTEN else _tel_kinds_aus(k)):
+                s[f"tel_k_{kk}"] = mod
+                g.append(f"{wort} {TEL_ARTEN[kk]}")
+    if a.get("tempo"):
+        w = str(a["tempo"]).lower()
+        s["tel_tempo"] = "langsam" if "lang" in w else "schnell" if "schnell" in w else "normal"
+        g.append(f"Sprechtempo {s['tel_tempo']}")
+    if a.get("ruhezeit_wochenende"):
+        m = _re.search(r"(\d{1,2}(?:[:.]\d{2})?)\s*(?:uhr)?\s*(?:-|bis)\s*(\d{1,2}(?:[:.]\d{2})?)", str(a["ruhezeit_wochenende"]))
+        if not m:
+            return {"fehler": "Wochenend-Ruhezeit bitte wie „23:00-09:00“."}
+        fmt = lambda x: f"{int(x.replace('.', ':').split(':')[0]):02d}:{(x.replace('.', ':').split(':') + ['00'])[1]}"  # noqa: E731
+        s.update(tel_ruhe="eigene", tel_ruhe_we_von=fmt(m.group(1)), tel_ruhe_we_bis=fmt(m.group(2)))
+        s.setdefault("tel_ruhe_von", "22:00")
+        s.setdefault("tel_ruhe_bis", "07:00")
+        g.append(f"Ruhezeit am Wochenende {s['tel_ruhe_we_von']} bis {s['tel_ruhe_we_bis']}")
+    if a.get("nachholen") not in (None, ""):
+        on = str(a["nachholen"]).strip().lower() not in ("0", "aus", "nein", "false", "off")
+        s["tel_ruhe_nachholen"] = on
+        g.append("nach der Ruhezeit nachholen" if on else "in der Ruhezeit nur Push (nicht nachholen)")
     if a.get("ruhezeit"):
         r = str(a["ruhezeit"]).strip().lower()
         m = _re.search(r"(\d{1,2}(?:[:.]\d{2})?)\s*(?:uhr)?\s*(?:-|bis)\s*(\d{1,2}(?:[:.]\d{2})?)", r)
@@ -52412,10 +52979,15 @@ def tel_setup(a: dict) -> dict:
         on = str(a["alarme_in_ruhezeit"]).strip().lower() not in ("0", "aus", "nein", "false", "off")
         s["tel_ruhe_alarm"] = on
         g.append("Alarme auch in der Ruhezeit" if on else "in der Ruhezeit gar nicht anrufen")
-    if a.get("wann"):
-        s["tel_wann"] = "ohne_app" if "app" in str(a["wann"]).lower() else "sofort"
-        g.append("nur anrufen, wenn die App offline ist" if s["tel_wann"] == "ohne_app" else "sofort anrufen")
-    for k, f, lo, hi in (("wiederholen", "tel_wiederholen", 0, 5), ("limit", "tel_limit", 1, 100), ("abstand", "tel_abstand", 0, 240)):
+    if a.get("wann"):  # alt: „nur wenn die App offline ist“ = jetzt „erst Push, dann anrufen“ für alle nicht dringenden Arten
+        sp = any(x in str(a["wann"]).lower() for x in ("app", "spaeter", "später", "push", "reagier"))
+        for k in TEL_ARTEN:
+            if k not in TEL_DRINGEND and _tel_modus(s, k) == ("sofort" if sp else "spaeter"):
+                s[f"tel_k_{k}"] = "spaeter" if sp else "sofort"
+        s["tel_wann"] = ""
+        g.append("erst Push, Anruf nur ohne Reaktion (Alarme sofort)" if sp else "sofort anrufen")
+    for k, f, lo, hi in (("wiederholen", "tel_wiederholen", 0, 5), ("limit", "tel_limit", 1, 100), ("abstand", "tel_abstand", 0, 240),
+                         ("warte", "tel_warte", 1, 120), ("buendeln", "tel_buendeln", 0, 300)):
         if a.get(k) not in (None, ""):
             try:
                 s[f] = max(lo, min(hi, int(float(a[k]))))
@@ -52427,9 +52999,11 @@ def tel_setup(a: dict) -> dict:
         s["tel_use"] = on
         g.append("eingeschaltet" if on else "ausgeschaltet")
     if not g:
-        return {"fehler": "Nichts angegeben. Möglich: anbieter, jarvis_nummer, meine_nummer, weg, url, stimme, arten_an, arten_aus, "
-                          "ruhezeit, alarme_in_ruhezeit, wann, wiederholen, limit, abstand, an."}
+        return {"fehler": "Nichts angegeben. Möglich: anbieter, jarvis_nummer, meine_nummer, weg, url, stimme, tempo, arten_an, "
+                          "arten_spaeter, arten_aus, ruhezeit, ruhezeit_wochenende, nachholen, alarme_in_ruhezeit, wann, warte, "
+                          "buendeln, wiederholen, limit, abstand, an."}
     _secrets_save(s)
+    _tel_state.pop("stimm_cfg", None)
     _tel_learn()
     p = tel_problem()
     return {"ok": True, "meldung": "Gespeichert: " + ", ".join(g) + "." + (f" Noch offen: {p}" if p else ""), "status": tel_status()["antwort"]}
@@ -52478,19 +53052,24 @@ async def _t_tel_status(a, ctx):
 
 @_tool("tel_einrichten", "Telefon einrichten oder an-/ausschalten. Nur angeben, was sich ändert. anbieter: twilio|attrappe (gleicher Twilio-"
        "Zugang wie SMS). jarvis_nummer: nur wenn anders als die SMS-Nummer. meine_nummer: eigene Handynummer(n). weg: bruecke (Standard)|"
-       "direkt|nur_ansage. url: Jarvis-Adresse von außen. stimme: daniel|vicki|hans|marlene|jarvis. an: an|aus.",
+       "direkt|nur_ansage. url: Jarvis-Adresse von außen. stimme: jarvis (wie im HUD)|daniel|vicki|google|hans|marlene. "
+       "tempo: langsam|normal|schnell (Sprechtempo am Telefon). an: an|aus.",
        {"anbieter": ("text", False, ""), "jarvis_nummer": ("text", False, ""), "meine_nummer": ("text", False, ""), "weg": ("text", False, ""),
-        "url": ("text", False, ""), "stimme": ("text", False, ""), "an": ("text", False, "an|aus")}, "normal", group=_TELG)
+        "url": ("text", False, ""), "stimme": ("text", False, ""), "tempo": ("text", False, ""), "an": ("text", False, "an|aus")},
+       "normal", group=_TELG)
 async def _t_tel_einrichten(a, ctx):
     return tel_setup(a)
 
 
-@_tool("tel_regeln", "Wann Jarvis anruft: arten_an/arten_aus (alarm, raum=Sturz, cyber, kamera, erinnerung, mail, system, claude, github, "
-       "einkauf, antwort, sonstiges), ruhezeit (aus | server | z. B. 22:00-07:00), alarme_in_ruhezeit (an|aus), wann (sofort|ohne_app), "
-       "wiederholen (0-5 Versuche, wenn nicht abgenommen), limit (Anrufe pro Tag), abstand (Minuten zwischen Anrufen).",
-       {"arten_an": ("text", False, ""), "arten_aus": ("text", False, ""), "ruhezeit": ("text", False, ""),
-        "alarme_in_ruhezeit": ("text", False, ""), "wann": ("text", False, ""), "wiederholen": ("ganz", False, ""),
-        "limit": ("ganz", False, ""), "abstand": ("ganz", False, "")}, "normal", group=_TELG)
+@_tool("tel_regeln", "Wann Jarvis anruft. Arten (alarm, raum=Sturz, cyber, kamera, erinnerung, mail, system, claude, github, einkauf, "
+       "antwort, sonstiges): arten_an = sofort anrufen, arten_spaeter = erst Push und nur anrufen, wenn Sven nicht in warte Minuten "
+       "reagiert, arten_aus = nie. ruhezeit (aus | server | z. B. 22:00-07:00), ruhezeit_wochenende (z. B. 23:00-09:00), "
+       "nachholen (an = nach der Ruhezeit anrufen, aus = nur Push), alarme_in_ruhezeit (an|aus), warte (Minuten bis zum Anruf bei "
+       "„erst Push“), buendeln (Sekunden: Meldungen sammeln, ein Anruf), wiederholen (0-5), limit (Anrufe pro Tag), abstand (Minuten).",
+       {"arten_an": ("text", False, ""), "arten_spaeter": ("text", False, ""), "arten_aus": ("text", False, ""),
+        "ruhezeit": ("text", False, ""), "ruhezeit_wochenende": ("text", False, ""), "nachholen": ("text", False, ""),
+        "alarme_in_ruhezeit": ("text", False, ""), "wann": ("text", False, ""), "warte": ("ganz", False, ""), "buendeln": ("ganz", False, ""),
+        "wiederholen": ("ganz", False, ""), "limit": ("ganz", False, ""), "abstand": ("ganz", False, "")}, "normal", group=_TELG)
 async def _t_tel_regeln(a, ctx):
     return tel_setup(a)
 
@@ -52503,6 +53082,26 @@ async def _t_tel_anrufen(a, ctx):
         return tel_planen(str(a.get("text") or ""), str(a.get("um") or ""), a.get("in_min"))
     ok, msg = await tel_anrufen(str(a.get("text") or ""), "sonstiges", "manuell")
     return {"ok": True, "meldung": msg} if ok else {"fehler": msg}
+
+
+@_tool("tel_pause", "Anrufe pausieren („Ruf mich die nächsten 2 Stunden nicht an“, „bis 18 Uhr“, „heute nicht mehr“ = bis morgen früh) "
+       "oder Pause aufheben (aus: ja). Dringende Alarme rufen je nach Einstellung trotzdem an.",
+       {"minuten": ("zahl", False, ""), "bis": ("text", False, "z. B. 18:00 oder morgen"), "aus": ("text", False, "ja = Pause aufheben")},
+       "normal", group=_TELG)
+async def _t_tel_pause(a, ctx):
+    return tel_pausieren(a.get("minuten"), str(a.get("bis") or ""), str(a.get("aus") or "").lower() in ("ja", "1", "true", "an"))
+
+
+@_tool("tel_gesehen", "Meldung gesehen: Jarvis ruft deswegen nicht an (Knopf „Gesehen“ an Meldungen mit „erst Push, dann Anruf“)",
+       {"id": ("text", True, "")}, "lesen", group=_TELG)
+async def _t_tel_gesehen(a, ctx):
+    return tel_gesehen(str(a.get("id") or ""))
+
+
+@_tool("tel_warum", "Warum Jarvis (nicht) angerufen hat: die letzten Entscheidungen (Ruhezeit, Abstand, Pause, reagiert, angerufen …)",
+       {}, "lesen", group=_TELG)
+async def _t_tel_warum(a, ctx):
+    return {"ok": True, "meldung": tel_warum()}
 
 
 @_tool("tel_geplant", "Geplante Anrufe anzeigen oder löschen (aktion: liste|loeschen, id leer = alle löschen)",
@@ -52559,6 +53158,17 @@ _TEL_RUHE = _re.compile(r"\b(?:nachts|in\s+der\s+ruhezeit)\s+(nicht|auch|nie)\b.
                         r"\bruf\w*\s+mich\s+(nachts|in\s+der\s+ruhezeit)\s+(nicht|auch|nie)\b", _re.I)
 
 
+_TEL_ZAHL = {"eine": 1, "einer": 1, "einen": 1, "ein": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6, "acht": 8,
+             "zehn": 10, "zwölf": 12, "zwanzig": 20, "dreißig": 30, "halbe": 0.5}
+_TEL_PAUSE = _re.compile(r"\b(?:ruf\w*\s+mich|anrufe?)\b.*?\b(?:(?:die\s+)?nächsten|für|in\s+den\s+nächsten)\s+(?P<n>\d+|\w+)\s+"
+                         r"(?P<e>stunden?|minuten?)\b.*?\bnicht\b|\b(?:ruf\w*\s+mich|anrufe?)\b.*?\bheute\s+nicht\s+mehr\b"
+                         r"|\bruf\w*\s+mich\b.*?\bbis\s+(?P<bis>(?:morgen\s+)?\d{1,2}(?:[:.]\d{2})?)\s*(?:uhr)?\s+nicht\b", _re.I)
+_TEL_PAUSE_AUS = _re.compile(r"\b(?:du\s+(?:darfst|kannst)\s+mich\s+wieder\s+anrufen|anrufe\s+wieder\s+(?:an|erlaubt)|"
+                             r"pause\b.*\banruf\w*\b.*\b(?:aufheben|beenden|aus)|ruf\w*\s+mich\s+wieder\s+an\b(?!.*\bum\b))", _re.I)
+_TEL_WARUM = _re.compile(r"\bwarum\b.*\b(?:angerufen|anrufen|anruf\w*)\b|\bwieso\b.*\b(?:angerufen|anruf\w*)\b", _re.I)
+_TEL_SPAETER = _re.compile(r"\bruf\w*\s+mich\b.*\bbei\s+(.+?)\s+(?:erst|nur)\b.*\b(?:reagier\w*|nicht\s+reagier\w*|push)\b", _re.I)
+
+
 _TEL_DU = {"ich": "Sie", "mich": "Sie", "mir": "Ihnen", "mein": "Ihr", "meine": "Ihre", "meinen": "Ihren", "meinem": "Ihrem",
            "meiner": "Ihrer", "muss": "müssen", "soll": "sollen", "habe": "haben", "bin": "sind", "kann": "können", "will": "wollen",
            "darf": "dürfen", "möchte": "möchten", "brauche": "brauchen"}
@@ -52585,6 +53195,24 @@ async def tel_nl(text: str, dev: str):
     m = _TEL_SIM.search(t)
     if m:
         return {"tool": ("tel_simulieren", {"text": m.group(1).strip()})}
+    if _TEL_WARUM.search(t):
+        return {"tool": ("tel_warum", {})}
+    if _TEL_PAUSE_AUS.search(t):
+        return {"tool": ("tel_pause", {"aus": "ja"})}
+    m = _TEL_PAUSE.search(t)
+    if m:
+        if m.group("bis"):
+            return {"tool": ("tel_pause", {"bis": m.group("bis")})}
+        n, e = m.group("n"), m.group("e")
+        if n:
+            zahl = float(n) if n.isdigit() else _TEL_ZAHL.get(n.lower())
+            if zahl:
+                return {"tool": ("tel_pause", {"minuten": zahl * (60 if e.lower().startswith("stunde") else 1)})}
+        else:
+            return {"tool": ("tel_pause", {"bis": "morgen"})}
+    m = _TEL_SPAETER.search(t)
+    if m and _tel_kinds_aus(m.group(1)):
+        return {"tool": ("tel_regeln", {"arten_spaeter": ",".join(_tel_kinds_aus(m.group(1)))})}
     if _TEL_BR.search(t):
         return {"tool": ("tel_bruecke", {})}
     m = _TEL_RUHE.search(t)
@@ -52638,7 +53266,9 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Telefon per Sprach
     if PREFS_UPSTREAM or _listen_active(dev):
         return await _tel_prev_phase2(text, dev)
     t = (text or "").strip()
-    if len(t) < 400 and _re.search(r"telefon|anruf|ruf\w*\s+mich|mich\s+\w*\s*anrufen", t, _re.I):
+    if t and dev != TEL_DEV:
+        _tel_aktiv()
+    if len(t) < 400 and _re.search(r"telefon|anruf|ruf\w*\s+mich|mich\s+\w*\s*anrufen|angerufen", t, _re.I):
         try:
             r = await tel_nl(t, dev)
             if r:

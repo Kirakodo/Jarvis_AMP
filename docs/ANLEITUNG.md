@@ -2141,11 +2141,16 @@ Ohne Fenster geht das Einrichten auch: „SMS Twilio AC… Token … +49151…�
 Du rufst die Jarvis-Nummer an und sprichst mit Jarvis wie mit einem Menschen. Und Jarvis ruft dich an, wenn etwas Wichtiges ist, auf Zuruf oder zu einer Uhrzeit. Nutzt denselben Twilio-Zugang und dieselbe „Meine Nummer“ wie SMS. Standardmäßig aus.
 
 - **Nur deine Nummer** kommt durch. Andere Anrufer weist Jarvis ab.
-- **Jarvis ruft an bei** (einstellbar je Art): Alarme und Sturz sind an, alles andere (Kamera, Erinnerungen, Mails, Systeme, Cyber, Claude, GitHub …) schaltest du dazu.
-- **Ruhezeit:** wie Server-Ruhezeit, eigene Zeit oder keine. Alarme, Sturz und Cyber dürfen auch in der Ruhezeit anrufen (abschaltbar).
-- **Nimmst du nicht ab:** Jarvis versucht es nochmal (Standard 2-mal), danach kommt die Meldung per SMS und Push. Geht die Mailbox ran, hinterlässt Jarvis eine kurze Nachricht.
+- **Wann Jarvis anruft, je Art:** *Sofort*, *Erst Push* oder *Nicht anrufen*. Alarme und Sturz stehen auf Sofort. Bei *Erst Push* kommt die Meldung aufs Handy (mit Knopf „Gesehen“). Jarvis ruft nur an, wenn du in der eingestellten Zeit (Standard 5 Minuten) nicht reagierst. Als Reaktion zählt: „Gesehen“ oder ein anderer Knopf der Meldung, oder du sprichst/schreibst mit Jarvis.
+- **Sammeln:** Mehrere Meldungen kurz hintereinander werden ein Anruf („Ich habe 3 Meldungen. Erstens …“). Alarme gehen sofort raus.
+- **Abstand:** Kommt eine Meldung zu kurz nach dem letzten Anruf, ruft Jarvis an, sobald der Abstand um ist (sie geht nicht mehr verloren).
+- **Ruhezeit:** wie Server-Ruhezeit, eigene Zeit (auch eigene Zeit fürs Wochenende) oder keine. Alarme, Sturz und Cyber dürfen auch in der Ruhezeit anrufen (abschaltbar). Andere Meldungen kommen nur als Push, oder Jarvis ruft nach der Ruhezeit an (Schalter „danach anrufen“).
+- **Pause:** „Ruf mich die nächsten 2 Stunden nicht an“, „bis 18 Uhr“, „heute nicht mehr“. Aufheben: „Du darfst mich wieder anrufen“.
+- **Läuft gerade ein Anruf:** Neue Meldungen hängt Jarvis an. Im Gespräch sagt er sie gleich mit („Übrigens, gerade kam noch …“).
+- **Nimmst du nicht ab:** Jarvis versucht es nochmal (Standard 2-mal), danach kommt die Meldung per SMS und Push. Geht die Mailbox ran, hinterlässt Jarvis nach dem Piepton eine kurze Nachricht.
+- **Keine Stille beim Abnehmen:** Jarvis spricht sofort. Die Begrüßung ist schon vor dem Klingeln fertig gesprochen, die Mailbox-Erkennung läuft nebenher.
 - **Im Anruf:** nachfragen geht, Jarvis kennt den Grund des Anrufs. Taste 1 oder „Wie bitte?“ wiederholt, „Tschüss“ legt auf. Lange Antworten sagt Jarvis kurz und schickt die ganze Antwort in die App.
-- **Stimme:** Daniel, Vicki, Hans, Marlene (Amazon Polly über Twilio) oder Jarvis' eigene Piper-Stimme.
+- **Stimme:** Standard ist **Jarvis' Stimme wie im HUD** (Piper-Stimme, Stimmung, Tonhöhe und der metallische Klang vom zuletzt eingestellten Gerät). Fürs Telefon wird sie abgemischt: ohne Hall, Sprachband 250 bis 3400 Hz, leise Silben lauter, 8 kHz. Sprechtempo am Telefon: etwas ruhiger (Standard), langsam oder wie im HUD. „Stimme anhören“ spielt einen Satz so ab, wie er am Telefon klingt. Andere Stimmen: Daniel, Vicki, Google, Hans, Marlene. Uhrzeiten, Einheiten und Abkürzungen spricht Jarvis aus („18 Uhr 30“, „4 Grad“, „zum Beispiel“).
 
 ### Ohne Nummer ausprobieren
 1. Einstellungen → Alle Geräte → **Telefon**, Anbieter „Attrappe“, „Telefon benutzen“ an.
@@ -2161,7 +2166,7 @@ Du rufst die Jarvis-Nummer an und sprichst mit Jarvis wie mit einem Menschen. Un
 **Warum eine Brücke?** Twilio muss Jarvis während des Gesprächs erreichen und nimmt kein selbstsigniertes Zertifikat. Jarvis legt deshalb in deinem Twilio-Konto eine kleine Function an („jarvis-telefon“). Twilio prüft die Signatur, die Function reicht jeden Gesprächsschritt mit geheimem Schlüssel an Jarvis weiter und prüft dabei den Fingerabdruck von Jarvis' Zertifikat. Ändert sich Adresse oder Zertifikat, erneuert Jarvis die Brücke selbst. Mit echtem Zertifikat geht auch „Direkt“, ohne Webhook „Nur Ansage“ (dann kann Jarvis nur anrufen).
 
 ### Per Sprache
-„Ruf mich an“, „Ruf mich um 7 an und sag mir, dass ich zum Arzt muss“, „Ruf mich in 20 Minuten an“, „Weck mich morgen um 6 per Anruf“, „Ruf mich bei Kamera-Meldungen an“, „Ruf mich nicht mehr bei Mails an“, „Ruf mich nachts nicht an“, „Ist das Telefon eingerichtet?“, „Teste das Telefon“, „Schalte das Telefon aus“.
+„Ruf mich an“, „Ruf mich um 7 an und sag mir, dass ich zum Arzt muss“, „Ruf mich in 20 Minuten an“, „Weck mich morgen um 6 per Anruf“, „Ruf mich bei Kamera-Meldungen an“, „Ruf mich nicht mehr bei Mails an“, „Ruf mich nachts nicht an“, „Ruf mich bei Mails erst an, wenn ich nicht reagiere“, „Ruf mich die nächsten 2 Stunden nicht an“, „Du darfst mich wieder anrufen“, „Warum hast du mich nicht angerufen?“, „Ist das Telefon eingerichtet?“, „Teste das Telefon“, „Schalte das Telefon aus“.
 
 ## Avatar-Modus (nur mit Zustimmung)
 
