@@ -510,6 +510,11 @@ os.environ.pop("FAKE_MTK_COM")
 check("COM17" in m and "usb2ser" in m and "Umflashen" in m and "UsbDk läuft" not in m,
       f"COM-Anschluss nicht zu öffnen -> klare Ursache statt UsbDk-Meldung ({m[:140]})")
 check(not (h._r1_dir() / "treiber-r1.ok").is_file(), "Treiber-Marke gelöscht, damit Jarvis den Treiber beim nächsten Start austauscht")
+h._r1_com_treiber = lambda: [{"id": "x", "dienst": "wdm_usb", "inf": "oem141.inf", "problem": ""}]
+m2 = h._r1_com_ursache("COM8", True)
+h._r1_com_treiber = _sv
+check("Zadig" in m2 and "0E8D" in m2 and "WinUSB" in m2, f"Blockierte MediaTek-Treiber -> Anleitung WinUSB per Zadig ({m2[:100]})")
+check(h._r1_winusb_ok() is False, "WinUSB-Erkennung nur unter Windows")
 
 
 # ------------------------------------------------------------------ UsbDk: nur mit Zustimmung, stört er USB-Geräte -> sofort wieder weg
