@@ -2235,23 +2235,24 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     </section>
     <section data-dspane="look" hidden>
       <h3>Farbthema</h3>
-      <p class="hint">Gilt überall: HUD am PC, am Handy und in der App. Geht auch per Sprache, z. B. „Jarvis, stell das Farbthema auf Waldgrün“.</p>
+      <p class="hint" id="ds-theme-hint">Gilt überall: HUD am PC, am Handy und in der App. Geht auch per Sprache, z. B. „Jarvis, stell das Farbthema auf Waldgrün“.</p>
       <div class="ds-themes" id="ds-themes"></div>
       <div class="row"><label for="ds-theme">Farbthema</label><select id="ds-theme"></select></div>
       <h3>Akzentfarbe</h3>
       <div class="ds-swatches" id="ds-swatches"></div>
       <div class="row"><label for="ds-accent">Eigene Farbe</label><input type="color" id="ds-accent" value="#22d3ee"></div>
-      <h3>Status-Farben (Jarvis-Kreis)</h3>
-      <p class="hint">Welche Farbe der Kreis je Zustand hat. Geht auch per Sprache, z. B. „Jarvis, stell die Farbe für keine Verbindung auf Rot“.</p>
-      <div id="ds-status"></div>
-      <div class="row"><label for="ds-st-pulse">Kreis pulsiert bei Fehler und ohne Verbindung</label><input type="checkbox" class="switch" id="ds-st-pulse"></div>
-      <div class="row"><label for="ds-st-tint">Ganzes HUD in Statusfarbe färben</label><input type="checkbox" class="switch" id="ds-st-tint"></div>
       <h3>Jarvis-Kreis: Stil</h3>
       <p class="hint">Wie der Kreis aussieht, je Gerät. Die 3D-Stile reagieren auf deine Stimme und Jarvis' Antwort, lassen sich drehen und antippen. Geht auch per Sprache, z. B. „Jarvis, stell den Kreis auf Glut-Kugel“ oder „… auf dem Handy auf Jarvis-Auge“.</p>
       <div class="row"><label for="ds-k3d-ger">Gerät</label><select id="ds-k3d-ger" data-noset></select></div>
       <div class="row"><label for="ds-k3d-stil">Kreis-Stil</label><select id="ds-k3d-stil" data-noset></select></div>
       <div class="row"><label for="ds-k3d-glut">Glut-Kugel in Glutfarben (orange)</label><input type="checkbox" class="switch" id="ds-k3d-glut" data-noset></div>
+      <div class="row"><label for="opt-core3d">3D-Kern (dieses Gerät, Leistung)</label><select id="opt-core3d"><option value="auto">Automatisch (aus auf Handy und langsamen Geräten)</option><option value="an">An</option><option value="aus">Aus</option></select></div>
       <div class="ds-k3d-pv-box"><canvas id="ds-k3d-pv" aria-hidden="true"></canvas><p class="hint"><b id="ds-k3d-st">Bereit</b><br><span id="ds-k3d-pvh" hidden>Klassisch: die Ringe wie bisher.<br></span><span id="ds-k3d-info"></span></p></div>
+      <h3>Jarvis-Kreis: Farben je Zustand</h3>
+      <p class="hint">Welche Farbe der Kreis je Zustand hat. Geht auch per Sprache, z. B. „Jarvis, stell die Farbe für keine Verbindung auf Rot“.</p>
+      <div id="ds-status"></div>
+      <div class="row"><label for="ds-st-pulse">Kreis pulsiert bei Fehler und ohne Verbindung</label><input type="checkbox" class="switch" id="ds-st-pulse"></div>
+      <div class="row"><label for="ds-st-tint">Ganzes HUD in Statusfarbe färben</label><input type="checkbox" class="switch" id="ds-st-tint"></div>
       <h3>Darstellung</h3>
       <div class="row"><label>Größe</label><input type="range" id="ds-zoom" min="80" max="130" step="5"><span class="ds-val" id="ds-zoom-v"></span></div>
       <div class="row"><label>Kacheln deckend</label><input type="range" id="ds-alpha" min="35" max="100" step="5"><span class="ds-val" id="ds-alpha-v"></span></div>
@@ -2263,6 +2264,13 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <div class="row"><label>Links</label><input type="range" id="w-left" min="220" max="520" step="10"></div>
         <div class="row"><label>Rechts</label><input type="range" id="w-right" min="260" max="640" step="10"></div>
       </div>
+      <h3>Anzeige (dieses Gerät)</h3>
+      <div class="row"><label for="opt-mobile">Handy-Modus (große Knöpfe, nur Kern und Unterhaltung, Sprechen per Tippen)</label>
+        <select id="opt-mobile"><option value="auto">Automatisch</option><option value="on">An</option><option value="off">Aus</option></select></div>
+      <div class="row"><label for="opt-boot">Start-Sequenz</label>
+        <select id="opt-boot"><option value="auto">Automatisch (PC lang, Handy kurz)</option><option value="lang">Lang mit System-Check</option><option value="kurz">Kurz</option><option value="aus">Aus</option></select></div>
+      <button class="wide-btn" data-act="boot-test">Start-Sequenz jetzt ansehen</button>
+      <div class="row"><label for="opt-ticker">Nachrichten-Laufband unten</label><input type="checkbox" class="switch" id="opt-ticker"></div>
       <button class="wide-btn" id="ds-look-reset">Aussehen zurücksetzen</button>
     </section>
     <section data-dspane="z" hidden><div id="ds-fremd"></div><div id="ds-dev"></div></section>
@@ -2738,29 +2746,22 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <div class="row"><label for="opt-sfxvol">Lautstärke</label><input type="range" id="opt-sfxvol" min="0" max="1" step="0.05"></div>
     </section>
 
+    <section class="set-sec" data-scope="dev" data-sec="aussehen">
+    <h3>Oberfläche und Design</h3>
+    <button class="wide-btn" data-act="ds-open"><svg class="i"><use href="#i-brush"/></svg> Designer öffnen…</button>
+    <p class="hint">Alles zum Aussehen liegt an einer Stelle im Designer: Farben, Kacheln, Leiste bzw. Menü, Jarvis-Kreis, Handy-Modus, Start-Sequenz, Laufband sowie Echo Spot und Rabbit R1. PC und Handy lassen sich getrennt gestalten.</p>
+    </section>
+
     <section class="set-sec" data-scope="dev" data-sec="anzeige">
-    <h3>Anzeige</h3>
-    <div class="row"><label for="opt-mobile">Handy-Modus (große Knöpfe, nur Kern und Unterhaltung, Sprechen per Tippen)</label>
-      <select id="opt-mobile"><option value="auto">Automatisch</option><option value="on">An</option><option value="off">Aus</option></select></div>
-    <div class="row"><label for="opt-boot">Start-Sequenz</label>
-      <select id="opt-boot"><option value="auto">Automatisch (PC lang, Handy kurz)</option><option value="lang">Lang mit System-Check</option><option value="kurz">Kurz</option><option value="aus">Aus</option></select></div>
-    <button class="wide-btn" data-act="boot-test">Start-Sequenz jetzt ansehen</button>
-    <div class="row"><label for="opt-core3d">3D-Kern</label><select id="opt-core3d"><option value="auto">Automatisch (aus auf Handy und langsamen Geräten)</option><option value="an">An</option><option value="aus">Aus</option></select></div>
+    <h3>App und Start</h3>
     <div class="row"><label for="opt-kiosk">Immer im Vollbild starten (ohne Taskleiste und Fensterknöpfe, Mauszeiger verschwindet nach 3 Sekunden)</label><input type="checkbox" class="switch" id="opt-kiosk"></div>
     <p class="hint">Am PC wirkt das ab dem nächsten Start über die Verknüpfung. Schließen im Vollbild: Alt+F4.</p>
     <div class="row" id="row-autostart" hidden><label for="opt-autostart">Mit Windows starten (Autostart)</label><input type="checkbox" class="switch" id="opt-autostart"></div>
     <button class="wide-btn" data-mact="install"><svg class="i"><use href="#i-phone"/></svg> Als App auf den Startbildschirm…</button>
     </section>
 
-    <section class="set-sec" data-scope="dev" data-sec="aussehen">
-    <h3>Aussehen und Kacheln</h3>
-    <button class="wide-btn" data-act="ds-open"><svg class="i"><use href="#i-brush"/></svg> HUD-Designer öffnen…</button>
-    <p class="hint">Kacheln ein/aus, verschieben, eigene Kacheln hinzufügen, Leiste, Farben und Vorlagen. Kacheln und Leiste gelten je Gerät, das Farbthema für alle Geräte.</p>
-    </section>
-
     <section class="set-sec" data-scope="dev" data-sec="laufband">
-    <h3>Laufband und Briefing</h3>
-    <div class="row"><label for="opt-ticker">Nachrichten-Laufband unten</label><input type="checkbox" class="switch" id="opt-ticker"></div>
+    <h3>Morgen-Briefing</h3>
     <div class="row"><label for="opt-briefing">Morgen-Briefing auf diesem Gerät abspielen</label><input type="checkbox" class="switch" id="opt-briefing"></div>
     <button class="wide-btn" data-act="briefing-now">Briefing jetzt abspielen</button>
     </section>
@@ -10699,7 +10700,7 @@ document.addEventListener("click", e => {
   else if (act === "th-del") TASKS.del(+b.dataset.id);
   else if (act === "th-clear") TASKS.clear();
   else if (act === "hist-pick") HIST.pick(+b.dataset.id);
-  else if (act === "boot-test") { openDrawer(false); runBoot(true); }
+  else if (act === "boot-test") { openDrawer(false); try { DS.open(false); } catch {} runBoot(true); }
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("#conn-dlg").hidden) CONN.open(false); HIST.open(false); CONV.show(false); if (typeof ATTSHEET !== "undefined") ATTSHEET.open(false); } });
 document.addEventListener("submit", async e => {
@@ -14574,6 +14575,10 @@ const DSZ = (() => {
         <svg class="i"><use href="#${ICON[k]}"/></svg><span>${NAME[k]}</span>${own === k ? "<small>dieses Gerät</small>" : ""}</button>`).join("")}</div>
       ${hudArt(Z.ziel) ? `<label class="ds-getrennt"><input type="checkbox" class="switch" id="ds-getrennt" ${getrennt() ? "checked" : ""}><span>PC und Handy mit eigenem Farbthema</span></label>
         <p class="hint ds-zh">${Z.ziel === own ? `Änderungen gelten für alle ${Z.ziel === "pc" ? "PCs" : "Handys"} mit Jarvis.` : `Du gestaltest ${Z.ziel === "pc" ? "die PC-App" : "die Handy-App"} von hier aus. Sie übernimmt es beim nächsten Abgleich (spätestens nach einer Minute).`}</p>` : ""}`;
+    const lt = document.querySelector('#ds-tabs-hud [data-dstab="bar"]'); if (lt) lt.textContent = own === "handy" ? "Menü" : "Leiste";
+    const th = $("#ds-theme-hint");
+    if (th) th.textContent = getrennt() ? `Gilt für alle ${own === "handy" ? "Handys (Handy-App)" : "PCs (PC-App)"}. Die andere Geräteart hat ein eigenes Farbthema. Per Sprache z. B. „Jarvis, stell am Handy das Farbthema auf Waldgrün“.`
+      : "Gilt überall: HUD am PC, am Handy und in der App. Geht auch per Sprache, z. B. „Jarvis, stell das Farbthema auf Waldgrün“.";
     const h = $("#ds .ds-head h2"); if (h) h.innerHTML = `<svg class="i"><use href="#i-brush"/></svg> Designer <small>${NAME[Z.ziel] || ""}</small>`;
   }
   const TABS_F = k => [["kacheln", "Kacheln"], ["leiste", k === "handy" ? "Menü" : "Leiste"], ["aussehen", "Aussehen"], ["vorlagen", "Vorlagen"]];
@@ -14730,7 +14735,7 @@ const DSZ = (() => {
   });
   for (const ev of ["click", "change", "input"]) $("#ds-fremd").addEventListener(ev, fremdAct);
   /* Eigenes Gerät: jede Änderung im Designer (und Ziehen der Kacheln, solange er offen ist) gilt für alle Geräte dieser Art */
-  for (const ev of ["click", "change", "input"]) $("#ds").addEventListener(ev, e => { if (Z.ziel === eigen() && !e.target.closest("#ds-ziel")) bald(); });
+  for (const ev of ["click", "change", "input"]) $("#ds").addEventListener(ev, e => { if (Z.ziel === eigen() && !e.target.closest("#ds-ziel, [id^='opt-'], [data-act='boot-test'], [data-noset]")) bald(); });
   document.addEventListener("pointerup", e => { if (offen() && Z.ziel === eigen() && e.target.closest && e.target.closest("#grid")) bald(); });
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev && ev.type === "hud-design" && ev.data && ev.data.klassen) {
       Z.st = ev.data; uebernehmen();

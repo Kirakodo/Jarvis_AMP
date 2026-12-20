@@ -118,6 +118,15 @@ for teil, name in [("const DSZ = (() =>", "Modul DSZ"), ('id="ds-ziel"', "Gerät
                    (':is(#spot-dlg, #ds-dev) .spot-prev', "Vorschau-Stil auch im Designer")]:
     check(teil in html, name)
 
+# 7. Aufgeräumt: alles zum Aussehen nur noch im Designer, jede Einstellung genau einmal
+look = html.split('<section data-dspane="look" hidden>', 1)[1].split("</section>", 1)[0]
+for oid in ["opt-core3d", "opt-mobile", "opt-boot", "opt-ticker"]:
+    check(html.count(f'id="{oid}"') == 1 and f'id="{oid}"' in look, f"{oid} nur im Designer (Aussehen)")
+drawer = html.split('aria-label="Einstellungen"', 1)[1].split("</aside>", 1)[0]
+check(drawer.count('data-act="ds-open"') == 1 and "Oberfläche und Design" in drawer, "Einstellungen: eine Stelle führt zum Designer")
+check("das Farbthema für alle Geräte" not in html, "kein veralteter Hinweis zum Farbthema")
+check('id="ds-theme-hint"' in look, "Farbthema-Hinweis passt sich an (getrennt)")
+
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
 sys.exit(1 if fehler else 0)
