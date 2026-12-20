@@ -701,6 +701,39 @@ Jarvis arbeitet wie ein Agent: Er zerlegt Aufträge, nutzt Werkzeuge, prüft sei
 - **Schalter:** „Was kannst du als Agent?“ zeigt alles samt Schaltern. „Selbstprüfung aus“, „Planen an“, „Lernen aus Fehlern aus“,
   „Abläufe aus“, „Ziele aus“. Übersicht für Programme: `GET /j/agent/kern`.
 
+## Programmieren (Jarvis als Programmier-KI)
+
+Jarvis schreibt, erklärt, prüft und repariert Code in deinen Projekten. Die Projekte liegen auf dem Server (`data/code/<name>`).
+Alles geht per Sprache; das Fenster **Programmieren** (Gruppe Labore) zeigt Projekte, Aufträge, Änderungen und Einstellungen.
+
+- **Projekt holen:** „Hol das Repo WeatherNow zum Programmieren“ (nur deine eigenen Repos; fremde erst in den Einstellungen erlauben).
+  Jarvis erkennt Sprachen, Frameworks, Stil, Tests und liest Projekt-Regeln (CLAUDE.md, AGENTS.md). Das landet auch im Gehirn.
+- **Fragen und kleine Änderungen:** „Wo wird die Wetter-API aufgerufen?“, „Erklär mir die Datei app.js“, „Ändere den Timeout auf 30 Sekunden und lass die Tests laufen“.
+- **Großer Auftrag (läuft als Gedanke):** „Programmier mir im Projekt Regalblick eine Export-Funktion als CSV mit Test“.
+  Jarvis plant die Schritte, sucht, liest und ändert Dateien, testet, macht einen Sicherheits-Blick und meldet sich per Push.
+  „Wie weit ist der Programmier-Auftrag?“, „Stopp den Programmier-Auftrag“.
+- **Prüfen:** „Mach ein Review meiner Änderungen“, „Prüf die Datei login.php auf Sicherheitslücken“, „Schlag ein Refactoring vor“,
+  „Warum kommt dieser Fehler: …“.
+- **Nachvollziehen:** „Zeig mir die Änderungen“ (Diff). „Mach die Änderungen rückgängig“ (nichts geht verloren, „hol die Änderungen zurück“).
+- **Hochladen:** „Öffne einen Pull Request“ (fragt vorher). Immer eigener Branch `jarvis/…`, nur ins eigene Repo, nie direkt main. Du prüfst und mergst.
+
+**Sicherheit:** Jarvis arbeitet nur im Projektordner, liest keine Geheimnis-Dateien (`.env`, `config.php`, `token.php`, Schlüssel),
+`git push` und `git remote` per Befehl sind gesperrt. Tests/Prüfen/Bauen laufen ohne Rückfrage, andere Befehle fragen vorher
+(in Aufträgen sind nur Test-, Prüf-, Bau- und Lese-Befehle erlaubt).
+
+**Datenschutz und Kosten:** Einstellung *KI*: „automatisch“ nutzt deine KI-Reihenfolge, „nur lokal“ schickt keinen Code an externe KIs
+(„Programmieren nur mit lokaler KI“). *Schritte je Auftrag* begrenzt, wie viel ein Auftrag höchstens kostet.
+
+**VS Code / JetBrains / Claude Code (MCP):** Server-Adresse `https://<dein-jarvis>/j/code/mcp` (HTTP), Anmeldung wie das HUD
+(Basic, Benutzer `jarvis`, dein HUD-Passwort). Beispiel VS Code `.vscode/mcp.json`:
+
+```json
+{ "servers": { "jarvis": { "type": "http", "url": "https://<dein-jarvis>/j/code/mcp",
+  "headers": { "Authorization": "Basic <base64 von jarvis:PASSWORT>" } } } }
+```
+
+Über MCP gibt es Lesen, Suchen, Ändern, Tests, Prüfen und Aufträge. Befehle und Pull Requests bleiben bei Jarvis (mit Rückfrage).
+
 ## Zuhör-Modus (nur mitschreiben, danach Notizen oder Aufgaben)
 
 Knopf **Zuhören** oben im HUD, unter dem Jarvis-Kreis oder am Handy unter **Mehr**. Oder sag/tippe „Jarvis, hör nur zu“ bzw. „Schreib mit“.

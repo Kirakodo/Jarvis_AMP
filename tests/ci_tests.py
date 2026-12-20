@@ -94,6 +94,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/gedaechtnis_suche_test.py"]], s=51),
     dict(name="Gehirn ohne Schein-Einträge (Bild-Infos, Lese-Aufgaben) + Rubriken (Tiere, Orte, Firmen, Ereignisse, Gesundheit …)",
          cmd=[["py", "tests/gehirn_saubern_test.py"]], s=40),
+    dict(name="Programmier-KI (Projekte, Kontext, Suchen/Ändern, Sperren, Tests, Diff/Rückgängig, Auftrag-Agent, Review, MCP)", on="linux",
+         cmd=[["py", "tests/programmieren_test.py"]], s=30),
     dict(name="Rabbit R1 umflashen (nachgebauter R1, Sicherung, Wiederherstellen, Einmal-Anmeldung)", on="linux",
          cmd=[["py", "tests/r1_test.py"]], s=25),
     dict(name="Echo Spot umflashen (nachgebauter Spot, firebreak, LineageOS, zurück zu Alexa) + Zifferblatt/Tasten", on="linux",
