@@ -55,7 +55,7 @@ jobs:
           make -s $A kernelrelease | tee "$RUNNER_TEMP/kernel-version.txt"
           cp "$RUNNER_TEMP/out/arch/arm64/boot/Image.gz-dtb" "$RUNNER_TEMP/"
           cd "$RUNNER_TEMP" && sha256sum Image.gz-dtb | cut -d' ' -f1 > Image.gz-dtb.sha256 && ls -la Image.gz-dtb && cat Image.gz-dtb.sha256
-          grep -q "$LOCALVERSION" kernel-version.txt
+          grep -qF -- "$LOCALVERSION" kernel-version.txt
       - uses: actions/upload-artifact@v4
         with:
           name: spot-kernel
