@@ -3202,6 +3202,10 @@ async def widget_data(events: int = 5, tasks: int = 5):
     out: dict = {"t": int(time.time())}
     try:  # Farbthema aus dem HUD-Designer, damit die Widgets dazu passen
         th = _kv_get("hud_theme", {}) or {}
+        hd = _kv_get("hud_design", {}) or {}  # Handy hat eigenes Design (Designer: PC und Handy getrennt) -> das nehmen
+        hl = (((hd.get("klassen") or {}).get("handy") or {}).get("look") or {}) if isinstance(hd, dict) and hd.get("getrennt") is True else {}
+        if isinstance(hl, dict) and hl.get("theme"):
+            th = {"theme": hl["theme"], "accent": hl.get("accent", "")}
         out["theme"] = {"theme": th.get("theme", "cyan"), "accent": th.get("accent", "")} if isinstance(th, dict) else None
     except Exception:  # noqa: BLE001
         out["theme"] = None
@@ -71437,6 +71441,231 @@ async def _t_kreis_stil(a, ctx):
     return {"meldung": f"Jarvis-Kreis für {wer}: {KERN_STILE[stil]}."}
 
 
+# ---------------- Designer: eigenes Design für PC und Handy ----------------
+# Sven (20.12.): Handy-App und PC-App sollen getrennt designt werden können, auch vom anderen Gerät aus.
+# kv "hud_design" = {"getrennt": bool, "ts": ms, "klassen": {"pc": Teil, "handy": Teil}}
+#   Teil = {"look": {...}, "leiste": [Funktions-IDs], "kacheln": {...}, "ts": {"look": ms, "leiste": ms, "kacheln": ms}}
+#   look: Farbthema/Akzent (nur wenn getrennt, sonst gilt hud_theme für alle), Größe, Deckkraft, Ecken, Leuchten, Kompakt.
+#   leiste: PC = Knöpfe oben in der Leiste (settings.bar), Handy = Favoriten im Menü „Mehr“ (settings.mFav).
+#   kacheln: PC = {left, center, right, hidden}, Handy = {mOrder, mHidden}.
+# Jedes Gerät holt den Teil seiner Geräteart (Start, jede Minute, Ereignis "hud-design") und übernimmt nur Neueres.
+HUD_DESIGN_KEY = "hud_design"
+HUD_DESIGN_KLASSEN = {"pc": "PC", "handy": "Handy"}
+_HUD_ID = _re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+_HUD_LOOK_ZAHL = {"zoom": (80, 130), "alpha": (35, 100), "radius": (0, 24)}
+
+
+def _hud_look_clean(lk) -> dict:
+    out: dict = {}
+    if not isinstance(lk, dict):
+        return out
+    if lk.get("theme") in _HUD_THEMES:
+        out["theme"] = lk["theme"]
+    acc = str(lk.get("accent") or "")
+    if _re.fullmatch(r"#[0-9a-fA-F]{6}", acc):
+        out["accent"] = acc.lower()
+    for k, (lo, hi) in _HUD_LOOK_ZAHL.items():
+        v = lk.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = max(lo, min(hi, int(v)))
+    for k in ("glow", "compact"):
+        if isinstance(lk.get(k), bool):
+            out[k] = lk[k]
+    return out
+
+
+def _hud_ids(v, n: int = 200) -> list:
+    return [str(x) for x in v if isinstance(x, str) and _HUD_ID.match(x)][:n] if isinstance(v, list) else []
+
+
+def _hud_kacheln_clean(kl: str, k) -> dict:
+    if not isinstance(k, dict):
+        return {}
+    keys = ("left", "center", "right", "hidden") if kl == "pc" else ("mOrder", "mHidden")
+    return {x: list(dict.fromkeys(_hud_ids(k.get(x)))) for x in keys if isinstance(k.get(x), list)}
+
+
+def hud_design_get() -> dict:
+    d = _kv_get(HUD_DESIGN_KEY, {}) or {}
+    d = d if isinstance(d, dict) else {}
+    kl = d.get("klassen") if isinstance(d.get("klassen"), dict) else {}
+    out = {"getrennt": d.get("getrennt") is True, "ts": int(d.get("ts") or 0), "klassen": {}}
+    for k in HUD_DESIGN_KLASSEN:
+        t = kl.get(k) if isinstance(kl.get(k), dict) else {}
+        ts = t.get("ts") if isinstance(t.get("ts"), dict) else {}
+        teil = {"ts": {p: int(ts.get(p) or 0) for p in ("look", "leiste", "kacheln") if ts.get(p)}}
+        if t.get("look"):
+            teil["look"] = _hud_look_clean(t.get("look"))
+        if isinstance(t.get("leiste"), list):
+            teil["leiste"] = _hud_ids(t.get("leiste"), 30)
+        if t.get("kacheln"):
+            teil["kacheln"] = _hud_kacheln_clean(k, t.get("kacheln"))
+        out["klassen"][k] = teil
+    return out
+
+
+def hud_design_set(klasse: str = "", look: dict | None = None, leiste: list | None = None, kacheln: dict | None = None,
+                   getrennt: bool | None = None, geraet: str = "") -> dict:
+    """Setzt Teile des Designs einer Geräteart. look wird mit dem Bisherigen gemischt, leiste/kacheln ersetzen."""
+    d = hud_design_get()
+    now = int(time.time() * 1000)
+    if getrennt is not None and getrennt != d["getrennt"]:
+        d["getrennt"] = bool(getrennt)
+        th = _kv_get(_HUD_THEME_KEY, {}) or {}
+        if not (isinstance(th, dict) and th.get("theme") in _HUD_THEMES):
+            th = {"theme": "cyan", "accent": "#22d3ee"}  # noch nie gewählt = Standard
+        if d["getrennt"]:  # beide Arten starten mit dem bisherigen gemeinsamen Farbthema
+            for k in HUD_DESIGN_KLASSEN:
+                lk = d["klassen"][k].setdefault("look", {})
+                if "theme" not in lk and isinstance(th, dict) and th.get("theme") in _HUD_THEMES:
+                    lk["theme"] = th["theme"]
+                    if _re.fullmatch(r"#[0-9a-fA-F]{6}", str(th.get("accent") or "")):
+                        lk["accent"] = th["accent"].lower()
+                d["klassen"][k]["ts"]["look"] = now
+        else:  # wieder gemeinsam: das gemeinsame Farbthema neu an alle (Zeitstempel frisch)
+            for k in HUD_DESIGN_KLASSEN:
+                lk = d["klassen"][k].get("look") or {}
+                lk.pop("theme", None)
+                lk.pop("accent", None)
+            if isinstance(th, dict) and th.get("theme"):
+                _kv_set(_HUD_THEME_KEY, {**th, "ts": now})
+    if klasse in HUD_DESIGN_KLASSEN:
+        t = d["klassen"][klasse]
+        if look is not None:
+            lk = {**(t.get("look") or {}), **_hud_look_clean(look)}
+            if not d["getrennt"]:
+                lk.pop("theme", None)
+                lk.pop("accent", None)
+            t["look"] = lk
+            t["ts"]["look"] = now
+        if leiste is not None:
+            t["leiste"] = list(dict.fromkeys(_hud_ids(leiste, 30)))
+            t["ts"]["leiste"] = now
+        if kacheln is not None:
+            t["kacheln"] = _hud_kacheln_clean(klasse, kacheln)
+            t["ts"]["kacheln"] = now
+    d["ts"] = now
+    d["von"] = str(geraet or "")[:60]
+    _kv_set(HUD_DESIGN_KEY, d)
+    emit("hud-design", d)
+    return d
+
+
+@app.get("/j/hud/design")
+async def hud_design_api():
+    return JSONResponse({**hud_design_get(), "klassen_namen": HUD_DESIGN_KLASSEN, "themen": sorted(_HUD_THEMES)},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/hud/design")
+async def hud_design_put(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Ungueltige Daten"}, status_code=400)
+    if not isinstance(b, dict):
+        return JSONResponse({"detail": "Ungueltige Daten"}, status_code=400)
+    kl = str(b.get("klasse") or "")
+    if kl and kl not in HUD_DESIGN_KLASSEN:
+        return JSONResponse({"detail": "Unbekannte Geräteart (pc oder handy)"}, status_code=400)
+    for k in ("look", "kacheln"):
+        if k in b and not isinstance(b[k], dict):
+            return JSONResponse({"detail": f"{k} muss ein Objekt sein"}, status_code=400)
+    if "leiste" in b and not isinstance(b["leiste"], list):
+        return JSONResponse({"detail": "leiste muss eine Liste sein"}, status_code=400)
+    g = b.get("getrennt") if isinstance(b.get("getrennt"), bool) else None
+    if not kl and g is None:
+        return JSONResponse({"detail": "klasse oder getrennt fehlt"}, status_code=400)
+    d = hud_design_set(kl, b.get("look"), b.get("leiste"), b.get("kacheln"), g, request.headers.get("x-jarvis-device", ""))
+    return JSONResponse({"ok": True, **d})
+
+
+_DESIGN_THEMA_WORT = {"cyan": "cyan", "standard": "cyan", "türkis": "cyan", "tuerkis": "cyan", "nachtblau": "nachtblau", "blau": "nachtblau",
+                      "maroon": "maroon", "maroon-rot": "maroon", "rot": "maroon", "weinrot": "maroon", "wald": "wald", "waldgrün": "wald",
+                      "waldgruen": "wald", "grün": "wald", "gruen": "wald", "petrol": "petrol", "violett": "violett", "lila": "violett",
+                      "mitternachtsviolett": "violett", "kupfer": "kupfer", "orange": "kupfer", "graphit": "graphit", "grau": "graphit"}
+_DESIGN_AKZENT = {"cyan": "#22d3ee", "blau": "#3b82f6", "violett": "#a78bfa", "lila": "#a78bfa", "pink": "#f472b6", "rot": "#f87171",
+                  "orange": "#fb923c", "gelb": "#facc15", "grün": "#4ade80", "gruen": "#4ade80", "weiß": "#e2e8f0", "weiss": "#e2e8f0"}
+
+
+def _design_klassen(wort: str, dev: str) -> list[str]:
+    w = str(wort or "").strip().lower()
+    if w in ("handy", "handys", "handy-app", "app", "telefon", "smartphone", "mobil"):
+        return ["handy"]
+    if w in ("pc", "pcs", "computer", "rechner", "pc-app", "desktop", "laptop"):
+        return ["pc"]
+    if w in ("beide", "alle", "überall", "ueberall", "pc und handy"):
+        return ["pc", "handy"]
+    return ["handy" if str(dev or "").startswith("handy-") else "pc"]
+
+
+@_tool("design_geraeteart", "Design von PC-App und Handy-App getrennt einstellen (HUD-Designer). klasse = pc | handy | beide (leer = dieses Gerät). "
+       "farbthema (cyan, nachtblau, maroon, wald, petrol, violett, kupfer, graphit), akzent (Farbname oder #hex), groesse 80-130 %, "
+       "deckkraft 35-100 %, ecken 0-24 px, leuchten ja/nein, kompakt ja/nein. getrennt ja = PC und Handy eigenes Farbthema, nein = gleich. "
+       "Ohne Werte: aktuellen Stand sagen.",
+       {"klasse": ("text", False, "pc|handy|beide"), "farbthema": ("text", False, ""), "akzent": ("text", False, ""),
+        "groesse": ("zahl", False, "%"), "deckkraft": ("zahl", False, "%"), "ecken": ("zahl", False, "px"),
+        "leuchten": ("text", False, "ja|nein"), "kompakt": ("text", False, "ja|nein"), "getrennt": ("text", False, "ja|nein")},
+       "normal", group=_VISIG)
+async def _t_design_geraeteart(a, ctx):
+    ja = lambda v: str(v or "").strip().lower() in ("ja", "an", "true", "1", "ein")  # noqa: E731
+    nein = lambda v: str(v or "").strip().lower() in ("nein", "aus", "false", "0")  # noqa: E731
+    dev = str((ctx or {}).get("dev") or "")
+    look: dict = {}
+    th = str(a.get("farbthema") or "").strip().lower()
+    if th:
+        t = th if th in _HUD_THEMES else _DESIGN_THEMA_WORT.get(th, "")
+        if not t:
+            return {"fehler": "Das Farbthema kenne ich nicht. Möglich: " + ", ".join(sorted(_HUD_THEMES)) + "."}
+        look["theme"] = t
+    ak = str(a.get("akzent") or "").strip().lower()
+    if ak:
+        hx = ak if _re.fullmatch(r"#[0-9a-f]{6}", ak) else _DESIGN_AKZENT.get(ak, "")
+        if not hx:
+            return {"fehler": "Die Akzentfarbe kenne ich nicht. Nimm z. B. Cyan, Blau, Violett, Pink, Rot, Orange, Gelb, Grün, Weiß oder #hex."}
+        look["accent"] = hx
+    for k, z in (("groesse", "zoom"), ("deckkraft", "alpha"), ("ecken", "radius")):
+        if str(a.get(k) or "").strip():
+            try:
+                look[z] = int(float(str(a[k]).replace("%", "").replace("px", "").replace(",", ".")))
+            except ValueError:
+                return {"fehler": f"{k} muss eine Zahl sein."}
+    for k, z in (("leuchten", "glow"), ("kompakt", "compact")):
+        if ja(a.get(k)) or nein(a.get(k)):
+            look[z] = ja(a.get(k))
+    g = True if ja(a.get("getrennt")) else False if nein(a.get("getrennt")) else None
+    kls = _design_klassen(a.get("klasse") or "", dev)
+    if not look and g is None:
+        d = hud_design_get()
+        teile = [f"PC und Handy {'getrennt' if d['getrennt'] else 'mit gleichem Farbthema'}."]
+        for k in HUD_DESIGN_KLASSEN:
+            lk = d["klassen"][k].get("look") or {}
+            if lk:
+                teile.append(f"{HUD_DESIGN_KLASSEN[k]}: " + ", ".join(f"{x} {y}" for x, y in lk.items()) + ".")
+        return {"meldung": " ".join(teile)}
+    if ("theme" in look or "accent" in look) and g is None and not hud_design_get()["getrennt"] and len(kls) == 1:
+        g = True  # „Stell am Handy das Farbthema auf Maroon“ heißt: ab jetzt getrennt
+    d = hud_design_set("", None, None, None, g, dev) if g is not None else None
+    for k in kls:
+        if look:
+            d = hud_design_set(k, look, None, None, None, dev)
+    if look.get("theme") and not (d or hud_design_get())["getrennt"]:  # gemeinsam: Farbthema für alle wie bisher
+        _kv_set(_HUD_THEME_KEY, {"theme": look["theme"], "accent": look.get("accent", ""), "ts": int(time.time() * 1000), "device": dev[:60]})
+        emit("hud-design", hud_design_get())
+    wer = " und ".join(HUD_DESIGN_KLASSEN[k] for k in kls)
+    teile = []
+    if g is not None:
+        teile.append("PC und Handy haben jetzt " + ("ein eigenes Design." if g else "wieder das gleiche Farbthema."))
+    if look:
+        teile.append(f"Design für {wer} geändert.")
+    try:
+        fact_add(f"Sven hat das HUD-Design für {wer} eingestellt: " + ", ".join(f"{x}={y}" for x, y in look.items()) + (f", getrennt={g}" if g is not None else "") + ".",
+                 "fakt", "HUD-Design", f"design:{'-'.join(kls)}", "ok", unique_ref=True)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"meldung": " ".join(teile)}
+
+
 # ---------------- Werkzeuge in Bereichen (kürzerer Prompt) ----------------
 # Sven (14.12.): Werkzeuge aufräumen. Bisher gingen bei JEDER Frage alle ~300 Werkzeuge mit Beschreibung an die KI (~18.000 Tokens).
 # Jetzt: Kern-Werkzeuge immer ganz, große Familien als "Bereich" in einer Zeile. Passt die Frage (oder die letzten Fragen)
@@ -71516,9 +71745,9 @@ TOOL_BEREICHE = [
       "aktualisier", "update", "herunterfahr", "ausschalt", "energiespar", "reboot"),
      "Mit Jarvis verbundene Geräte (PC, Handy, Uhr, HA): wer ist online, Werte (CPU, RAM, Akku …), umbenennen, "
      "neu starten, aktualisieren, beides, herunterfahren, Energiesparen, HA-Updates/Neustart"),
-    ("visi", "Visi & Jarvis-Kreis", ("visi_", "kreis_"), ("visi", "kreis", "kugel", "gyroskop", "glut", "auge", "gesicht", "gefühl", "gefuehl", "fühl", "fuehl", "stimmung", "laune", "figur", "aussehen",
+    ("visi", "Visi, Jarvis-Kreis & Design", ("visi_", "kreis_", "design_"), ("design", "farbthema", "akzent", "visi", "kreis", "kugel", "gyroskop", "glut", "auge", "gesicht", "gefühl", "gefuehl", "fühl", "fuehl", "stimmung", "laune", "figur", "aussehen",
                                          "fröhlich", "froehlich", "traurig", "wütend", "wuetend", "freust", "lächel", "laechel"),
-     "Jarvis als Visi-Gesicht: Gefühl zeigen, Aussehen (Figur, Kopf, Körper, Farben), wo Visi statt Kreis erscheint; Stil des Jarvis-Kreises je Gerät (klassisch, Auge, Glut-Kugel, Gyroskop)"),
+     "Jarvis als Visi-Gesicht: Gefühl zeigen, Aussehen (Figur, Kopf, Körper, Farben), wo Visi statt Kreis erscheint; Stil des Jarvis-Kreises je Gerät (klassisch, Auge, Glut-Kugel, Gyroskop); Design von PC und Handy getrennt (Farbthema, Größe …)"),
     ("gpflege", "Gedächtnis pflegen", ("gedaechtnis_",), ("gedächtnis", "gedaechtnis", "erinnerung", "vergiss", "lösch", "loesch", "übernehm",
                                                          "uebernehm", "bestätig", "aufräum", "aufraeum", "filter"),
      "Gedächtnis aufräumen: prüfen, Einträge auswählen, nach Filter sammeln löschen/übernehmen/ablehnen"),

@@ -1729,6 +1729,64 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   body.mobile .ds-pc-only { display: none; }
   .ds-preset { display: flex; align-items: center; gap: 6px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; }
   .ds-preset .nm { flex: 1; min-width: 0; } .ds-preset small { display: block; color: var(--muted); font-size: 11.5px; }
+  /* Designer: Gerät wählen, Vorschau PC/Handy, Echo Spot / R1 (Modul DSZ) */
+  .ds-head h2 small { font: 500 12px var(--sans); color: var(--muted); letter-spacing: 0; margin-left: 4px; }
+  .ds-ziel { padding: 8px 10px 0; }
+  .ds-zw { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .ds-zw button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 4px 6px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 12.5px; white-space: nowrap; min-width: 0; }
+  .ds-zw button svg { width: 20px; height: 20px; }
+  .ds-zw button span { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .ds-zw button small { font-size: 10px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .ds-zw button.on { border-color: var(--accent); color: var(--text); background: rgba(var(--acc-rgb), .12); box-shadow: 0 0 12px rgba(var(--acc-rgb), .25); }
+  .ds-zw button.on svg { color: var(--accent); }
+  .ds-getrennt { display: flex; align-items: center; gap: 8px; margin: 8px 2px 0; font-size: 13px; }
+  .ds-zh { margin: 4px 2px 0; font-size: 12px; }
+  .ds-pv { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 10px 4px; }
+  .ds-pv small { color: var(--muted); font-size: 11px; }
+  .pvz { --pr: 5px; background: var(--pb); color: var(--pt); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 6px 22px rgba(0,0,0,.45); overflow: hidden; display: flex; flex-direction: column; font: 600 7px/1.15 var(--sans); }
+  .pvz-pc { width: 260px; height: 150px; border-radius: 8px; }
+  .pvz-handy { width: 92px; height: 172px; border-radius: 14px; border: 3px solid #0b0b0d; outline: 1px solid rgba(255,255,255,.14); }
+  .pvz-kopf { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 4px 6px; border-bottom: 1px solid color-mix(in srgb, var(--pa) 30%, transparent); }
+  .pvz-kopf b { color: var(--pa); letter-spacing: .12em; }
+  .pvz-kopf i { width: 5px; height: 5px; border-radius: 50%; background: var(--pa); }
+  .pvz-kopf em { display: flex; gap: 3px; } .pvz-kopf em svg { width: 8px; height: 8px; color: var(--pa); }
+  .pvz-spalten { flex: 1; display: grid; grid-template-columns: 1fr 1.1fr 1.2fr; gap: 4px; padding: 4px; min-height: 0; }
+  .pvz-spalten > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
+  .pvz-kompakt .pvz-spalten, .pvz-kompakt .pvz-kacheln, .pvz-kompakt .pvz-spalten > div { gap: 2px; }
+  .pvz-k { background: var(--pp); border: 1px solid color-mix(in srgb, var(--pa) 22%, transparent); border-radius: var(--pr); padding: 3px 4px; min-height: 16px; flex: 1 1 auto; max-height: 34px; overflow: hidden; }
+  .pvz-k span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+  .pvz-glow .pvz-k { box-shadow: 0 0 6px color-mix(in srgb, var(--pa) 45%, transparent); }
+  .pvz-kern { display: grid; place-items: center; flex: 1 1 auto; min-height: 30px; }
+  .pvz-kern i { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--pa); box-shadow: 0 0 10px var(--pa), inset 0 0 8px color-mix(in srgb, var(--pa) 50%, transparent); }
+  .pvz-handy .pvz-kern { flex: 0 0 auto; padding: 8px 0 6px; } .pvz-handy .pvz-kern i { width: 30px; height: 30px; }
+  .pvz-fav { display: flex; justify-content: center; gap: 5px; padding-bottom: 4px; } .pvz-fav svg { width: 9px; height: 9px; color: var(--pa); }
+  .pvz-kacheln { flex: 1; display: flex; flex-direction: column; gap: 3px; padding: 0 5px; overflow: hidden; }
+  .pvz-handy .pvz-k { flex: 0 0 auto; min-height: 14px; }
+  .pvz-leer { opacity: .5; text-align: center; padding-top: 10px; }
+  .pvz-nav { display: flex; justify-content: space-around; padding: 4px 6px 5px; border-top: 1px solid color-mix(in srgb, var(--pa) 25%, transparent); }
+  .pvz-nav i { width: 8px; height: 8px; border-radius: 3px; background: color-mix(in srgb, var(--pa) 55%, transparent); }
+  #ds-tabs-z .ds-tab-x { margin-left: auto; color: var(--accent); }
+  /* Echo Spot / R1 im Designer: breiter, Vorschau links (bleibt stehen), Optionen rechts */
+  body.ds-open.ds-wide:not(.mobile) #grid { margin-right: min(860px, 72vw); }
+  .ds.ds-z-geraet { width: min(860px, 72vw); }
+  body.mobile .ds.ds-z-geraet { width: 100%; }
+  body.mobile .ds-body { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }   /* Handy: letzte Einträge nicht unter der Leiste unten */
+  #ds-dev .dsd { display: flex; gap: 16px; align-items: flex-start; }
+  #ds-dev .dsd-pv { flex: 0 0 auto; position: sticky; top: 0; z-index: 1; text-align: center; padding: 6px 0 4px; background: var(--surf); }
+  #ds-dev .dsd-opts { flex: 1 1 auto; min-width: 0; }
+  body.mobile #ds-dev .dsd { flex-direction: column; align-items: stretch; }
+  body.mobile #ds-dev .dsd-pv { position: static; }
+  @media (max-width: 760px) { #ds-dev .dsd { flex-direction: column; align-items: stretch; } #ds-dev .dsd-pv { position: static; } }
+  #ds-dev .dsd-such { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0,0,0,.25); margin: 6px 0 8px; }
+  #ds-dev .dsd-such svg { width: 16px; height: 16px; color: var(--muted); flex: none; }
+  #ds-dev .dsd-such input { flex: 1; min-width: 0; background: none; border: 0; color: var(--text); font: inherit; outline: none; }
+  #ds-dev .dsd-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; }
+  #ds-dev .dsd-chip { padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+  #ds-dev .dsd-chip.on { border-color: var(--accent); color: var(--text); background: rgba(var(--acc-rgb), .16); }
+  #ds-dev .dsd-intro { margin: 0 0 6px; }
+  #ds-dev .dsd-vorl { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+  #ds-dev .dsd-vk { padding: 12px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ds-dev .dsd-vk:hover { border-color: var(--accent); } #ds-dev .dsd-vk b { font-size: 13.5px; }
   /* Größe je Kachel */
   .panel.sz-s .panel-body { max-height: 190px; overflow-y: auto; }
   .panel.sz-l { flex: 1 1 auto; min-height: 340px; }
@@ -2144,8 +2202,11 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 <!-- ======= HUD-Designer ======= -->
 <div class="ds-bg" id="ds-bg" hidden></div>
 <aside class="ds" id="ds" hidden>
-  <div class="ds-head"><h2><svg class="i"><use href="#i-brush"/></svg> HUD-Designer</h2><button class="icon-btn" id="ds-close" title="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
-  <nav class="ds-tabs">
+  <div class="ds-head"><h2><svg class="i"><use href="#i-brush"/></svg> Designer</h2><button class="icon-btn" id="ds-close" title="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="ds-ziel" id="ds-ziel"></div>
+  <div class="ds-pv" id="ds-pv" hidden></div>
+  <nav class="ds-tabs" id="ds-tabs-z" hidden></nav>
+  <nav class="ds-tabs" id="ds-tabs-hud">
     <button data-dstab="tiles" class="on">Kacheln</button><button data-dstab="add">Hinzufügen</button><button data-dstab="bar">Leiste</button><button data-dstab="look">Aussehen</button><button data-dstab="visi">Visi</button><button data-dstab="presets">Vorlagen</button>
   </nav>
   <div class="ds-body">
@@ -2204,6 +2265,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       </div>
       <button class="wide-btn" id="ds-look-reset">Aussehen zurücksetzen</button>
     </section>
+    <section data-dspane="z" hidden><div id="ds-fremd"></div><div id="ds-dev"></div></section>
     <section data-dspane="presets" hidden>
       <h3>Aktuelles HUD speichern</h3>
       <div class="row"><input type="text" id="ds-preset-name" placeholder="Name, z. B. Arbeit" maxlength="60" style="flex:1;max-width:none"><button class="small-btn" id="ds-preset-save">Speichern</button></div>
@@ -14064,13 +14126,15 @@ function setTheme(id, opt = {}) {
   const t = jTheme(id);
   layout.look = Object.assign(look(), { theme: t.id, accent: t.accent }); saveLayout(); applyLook(); syncLookUI();
   try { STATUS.apply(); } catch {}
-  if (!opt.remote) fetch("/j/hud/theme", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ theme: t.id, accent: t.accent }) }).catch(() => {});
+  if (!opt.remote && typeof DSZ !== "undefined" && DSZ.getrennt()) DSZ.bald(true);   // PC und Handy getrennt: Farbthema nur für diese Geräteart
+  else if (!opt.remote) fetch("/j/hud/theme", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ theme: t.id, accent: t.accent }) }).catch(() => {});
   return t;
 }
 /* Farbthema gilt auf allen Geraeten: Stand vom Server holen (Start, jede Minute, beim Zurueckkehren) */
 let _themeTs = +(localStorage.getItem("jarvis.themeTs") || 0);
 async function pullTheme() {
   try {
+    if (typeof DSZ !== "undefined") { const st = await DSZ.laden(); if (st && st.getrennt) return; }   // eigenes Farbthema je Geräteart (Designer)
     const r = await fetch("/j/hud/theme", { cache: "no-store" }); if (!r.ok) return;
     const j = await r.json(); if (!j || !j.theme || !(+j.ts > _themeTs)) return;
     _themeTs = +j.ts; localStorage.setItem("jarvis.themeTs", String(_themeTs));
@@ -14090,7 +14154,8 @@ function syncLookUI() {
   for (const [k, u] of [["zoom", " %"], ["alpha", " %"], ["radius", " px"]]) { $("#ds-" + k).value = L[k]; $(`#ds-${k}-v`).textContent = L[k] + u; }
   $("#ds-glow").checked = !!L.glow; $("#ds-compact").checked = !!L.compact;
 }
-$("#ds-themes").onclick = e => { const b = e.target.closest("[data-theme]"); if (b) { const t = setTheme(b.dataset.theme); toast("Farbthema: " + t.n + " (alle Geräte)"); } };
+$("#ds-themes").onclick = e => { const b = e.target.closest("[data-theme]"); if (b) { const t = setTheme(b.dataset.theme);
+  toast("Farbthema: " + t.n + (typeof DSZ !== "undefined" && DSZ.getrennt() ? (DSZ.eigen() === "handy" ? " (alle Handys)" : " (alle PCs)") : " (alle Geräte)")); } };
 $("#ds-theme").onchange = e => setTheme(e.target.value);
 $("#ds-swatches").onclick = e => { const b = e.target.closest("[data-col]"); if (b) setLook("accent", b.dataset.col); };
 $("#ds-accent").oninput = e => setLook("accent", e.target.value);
@@ -14346,14 +14411,14 @@ const DS = (() => {
     if (t === "tiles") renderTiles(); else if (t === "add") { if (!keepForm) renderAdd(); } else if (t === "bar") renderBar(); else if (t === "look") { syncLookUI(); try { syncSettingsUI(); } catch {} } else if (t === "presets") renderPresets();
     if (typeof VISI !== "undefined") { if (t === "visi") VISI.designer(); else VISI.zu(); }
   }
-  document.querySelector("#ds .ds-tabs").addEventListener("click", e => { const b = e.target.closest("[data-dstab]"); if (b) setTab(b.dataset.dstab); });
-  function open(on, tab) {
+  document.querySelector("#ds-tabs-hud").addEventListener("click", e => { const b = e.target.closest("[data-dstab]"); if (b) setTab(b.dataset.dstab); });
+  function open(on, tab, ziel) {
     const was = document.body.classList.contains("ds-open");
     document.body.classList.toggle("ds-open", on); $("#ds").hidden = !on; $("#ds-bg").hidden = !on;
     if (!isMob() && on !== was) setEditing(on);
     $("#btn-layout").classList.toggle("active", on);
-    if (on) { mSheet(false); setTab(tab || S.tab); }
-    else if (typeof VISI !== "undefined") VISI.zu();
+    if (on) { mSheet(false); if (typeof DSZ !== "undefined") DSZ.oeffnen(ziel, tab); else setTab(tab || S.tab); }
+    else { if (typeof VISI !== "undefined") VISI.zu(); if (typeof DSZ !== "undefined" && was) DSZ.zu(); }
   }
   $("#ds-close").onclick = $("#ds-bg").onclick = () => open(false);
   return {
@@ -14364,8 +14429,8 @@ const DS = (() => {
       const n = String(name || "").toLowerCase(), p = S.presets.find(x => x.name.toLowerCase() === n) || S.presets.find(x => x.name.toLowerCase().includes(n));
       if (p) applySnapshot(p); else toast(`Vorlage „${name}“ nicht gefunden`);
     },
-    refresh() { if (document.body.classList.contains("ds-open")) setTab(S.tab, S.tab === "add" && !$("#ds-add-form").hidden); },
-    renderTiles, get tab() { return S.tab; },
+    refresh() { if (document.body.classList.contains("ds-open") && (typeof DSZ === "undefined" || DSZ.istEigen())) setTab(S.tab, S.tab === "add" && !$("#ds-add-form").hidden); },
+    renderTiles, setTab, get tab() { return S.tab; },
   };
 })();
 window.DS = DS;
@@ -14383,6 +14448,299 @@ for (const id of Object.keys(panelCache)) { const el = panelCache[id]; if (PANEL
 /* Handy/PC wechselt: Designer-Inhalt anpassen */
 addEventListener("resize", () => { clearTimeout(applyBar._r); applyBar._r = setTimeout(() => DS.refresh(), 200); });
 applyLook(); applyBar(); DS.applyPanels();
+/* ================= Designer: Ziel-Gerät (PC, Handy, Echo Spot, Rabbit R1) =================
+   Sven (20.12.): Designer von Grund auf: Echo-Spot- und R1-Ansicht mit Bedienung direkt im Designer, PC-App und Handy-App getrennt gestalten.
+   Oben wählt man das Gerät. Eigene Geräteart = die bisherigen Reiter (Kacheln, Hinzufügen, Leiste, Aussehen, Visi, Vorlagen); jede Änderung
+   gilt dann für alle Geräte dieser Art (Server kv "hud_design", /j/hud/design). Andere Geräteart (z. B. das Handy vom PC aus) = eigene Reiter
+   Kacheln / Menü / Aussehen / Vorlagen, gespeichert nur auf dem Server; das Handy übernimmt es beim nächsten Abgleich (Ereignis "hud-design").
+   Echo Spot / R1 = Ansicht aus dem Spot-Modul (SPOT.mount) mit Live-Vorschau: Zifferblatt, Bedienung (Gesten, Tasten, Gerät), Lichtring, Vorlagen.
+   „PC und Handy eigenes Farbthema“ (getrennt) aus = Farbthema wie bisher für alle Geräte gleich (/j/hud/theme). */
+const DSZ = (() => {
+  const Z = { ziel: "", st: null, ftab: "kacheln", dtab: "ansicht", fk: null, last: {}, pubT: 0, fT: 0, presets: null };
+  const NAME = { pc: "PC", handy: "Handy", spot: "Echo Spot", r1: "Rabbit R1" };
+  const ICON = { pc: "i-pc", handy: "i-phone", spot: "i-wave", r1: "i-core" };
+  const E = s => escapeHtml(String(s ?? ""));
+  const hudArt = k => k === "pc" || k === "handy";
+  const LOOK_KEYS = ["zoom", "alpha", "radius", "glow", "compact"];
+  function eigen() {
+    if (document.body.classList.contains("echo")) { try { return localStorage.getItem("jarvis.r1face") === "1" ? "r1" : "spot"; } catch { return "spot"; } }
+    return (typeof JarvisApp !== "undefined" || /^handy-/.test(DEVICE_ID)) ? "handy" : "pc";
+  }
+  let ladeP = null;
+  function laden(neu) {
+    if (!ladeP || neu) ladeP = fetch("/j/hud/design", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(j => { if (j && j.klassen) Z.st = j; return Z.st; }).catch(() => Z.st);
+    return ladeP;
+  }
+  const getrennt = () => !!(Z.st && Z.st.getrennt);
+  const teil = k => ((Z.st && Z.st.klassen) || {})[k] || {};
+  const angewandt = () => { try { return JSON.parse(localStorage.getItem("jarvis.design.ts") || "{}") || {}; } catch { return {}; } };
+  const merke = a => localStorage.setItem("jarvis.design.ts", JSON.stringify(a));
+  async function put(body) {
+    try {
+      const r = await fetch("/j/hud/design", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!r.ok) throw 0; const j = await r.json(); if (j && j.klassen) Z.st = j;
+      const k = eigen(); if (hudArt(k) && body.klasse === k) { const a = angewandt(), ts = teil(k).ts || {}; for (const p of ["look", "leiste", "kacheln"]) if (p in body && ts[p]) a[p] = ts[p]; merke(a); }
+      return j;
+    } catch { toast("Design konnte nicht gespeichert werden", "err"); return null; }
+  }
+
+  /* ---- Stand dieses Geräts ↔ Design der Geräteart ---- */
+  function stand(k) {
+    const L = look(), lk = {}; for (const x of LOOK_KEYS) lk[x] = L[x];
+    if (getrennt()) { lk.theme = L.theme || "cyan"; lk.accent = L.accent; }
+    try { if (k === "handy") applyMobileTiles(); } catch {}
+    const kc = k === "pc" ? { left: [...layout.left], center: [...layout.center], right: [...layout.right], hidden: [...layout.hidden] }
+      : { mOrder: [...(layout.mOrder || [])], mHidden: [...(layout.mHidden || [])] };
+    return { look: lk, leiste: barList(k === "pc" ? "bar" : "mFav"), kacheln: kc };
+  }
+  function merkeStand() { const k = eigen(); if (!hudArt(k)) return; const s = stand(k); for (const p of ["look", "leiste", "kacheln"]) Z.last[p] = JSON.stringify(s[p]); }
+  /** Änderung am eigenen Gerät im Designer -> für alle Geräte dieser Art speichern (gesammelt, nur Geändertes). */
+  function bald(immer) {
+    clearTimeout(Z.pubT);
+    Z.pubT = setTimeout(async () => {
+      const k = eigen(); if (!hudArt(k) || (!immer && Z.ziel !== k)) return;
+      const s = stand(k), body = { klasse: k }; let n = 0;
+      for (const p of ["look", "leiste", "kacheln"]) { const j = JSON.stringify(s[p]); if (Z.last[p] !== j) { body[p] = s[p]; Z.last[p] = j; n++; } }
+      if (n) await put(body);
+      pv();
+    }, immer ? 50 : 600);
+  }
+  function kachelnSetzen(k, kc) {
+    const known = new Set(Object.keys(PANELS));
+    if (k === "pc") {
+      const alle = new Set([...(kc.left || []), ...(kc.center || []), ...(kc.right || [])]);
+      for (const c of ["left", "center", "right"]) if (Array.isArray(kc[c]))
+        layout[c] = [...kc[c].filter(id => known.has(id)), ...layout[c].filter(id => !alle.has(id) && known.has(id))];   // eigene Kacheln dieses Geräts bleiben
+      if (Array.isArray(kc.hidden)) layout.hidden = [...new Set([...kc.hidden.filter(id => known.has(id)), ...layout.hidden.filter(id => !alle.has(id))])];
+    } else {
+      const alle = new Set(kc.mOrder || []);
+      if (Array.isArray(kc.mOrder)) layout.mOrder = [...kc.mOrder.filter(id => known.has(id)), ...(layout.mOrder || []).filter(id => !alle.has(id))];
+      if (Array.isArray(kc.mHidden)) layout.mHidden = [...new Set([...kc.mHidden.filter(id => known.has(id)), ...(layout.mHidden || []).filter(id => !alle.has(id))])];
+    }
+  }
+  /** Design der eigenen Geräteart übernehmen (nur Teile, die neuer sind als zuletzt übernommen). */
+  function uebernehmen() {
+    const k = eigen(); if (!hudArt(k) || !Z.st) return;
+    const t = teil(k), ts = t.ts || {}, a = angewandt(); let lay = false, set = false;
+    if (t.look && (ts.look || 0) > (a.look || 0)) {
+      const lk = { ...t.look }; if (!getrennt()) { delete lk.theme; delete lk.accent; }
+      layout.look = Object.assign(look(), lk); lay = true; a.look = ts.look;
+    }
+    if (Array.isArray(t.leiste) && (ts.leiste || 0) > (a.leiste || 0)) { settings[k === "pc" ? "bar" : "mFav"] = t.leiste.filter(id => ACT(id)); set = true; a.leiste = ts.leiste; }
+    if (t.kacheln && (ts.kacheln || 0) > (a.kacheln || 0)) { kachelnSetzen(k, t.kacheln); lay = true; a.kacheln = ts.kacheln; }
+    merke(a);
+    if (lay) { saveLayout(); applyLook(); try { syncLookUI(); } catch {} try { STATUS.apply(); } catch {} try { renderLayout(); applyMobileTiles(); } catch {} }
+    if (set) { saveSettings(); applyBar(); }
+    if (lay || set) merkeStand();
+  }
+  async function holen() { await laden(true); uebernehmen(); if (offen() && !$("#ds").contains(document.activeElement)) kopf(); }
+
+  /* ---- Vorschau PC / Handy ---- */
+  function bild(k) {
+    if (k === eigen()) return stand(k);
+    return Z.fk || stand(k);
+  }
+  function pvHtml(k) {
+    const d = bild(k), own = look(), lk = d.look || {};
+    const th = jTheme((getrennt() && lk.theme) || own.theme), acc = (getrennt() && lk.accent) || own.accent || th.accent;
+    const bg = th.bgimg || `radial-gradient(120% 90% at 50% 40%, rgba(${th.glow || "40, 110, 150"}, .55), transparent 70%), linear-gradient(180deg, ${th.bg2 || "#08182a"}, ${th.bg || "#050b14"})`;
+    const st = `--pb:${bg};--pa:${acc};--pp:rgba(${th.panel || "13, 24, 38"}, ${Math.max(.2, (lk.alpha ?? 82) / 100)});--pr:${Math.round((lk.radius ?? 12) / 2.5)}px;--pt:${th.text || "#e6f6ff"}`;
+    const nm = id => E((PANELS[id] && PANELS[id].name) || id);
+    const ic = (lk.glow ? " pvz-glow" : "") + (lk.compact ? " pvz-kompakt" : "");
+    const leiste = (d.leiste || []).map(ACT).filter(Boolean).slice(0, 8);
+    if (k === "handy") {
+      const kc = d.kacheln || {}, hid = new Set(kc.mHidden || []), ids = (kc.mOrder || []).filter(id => !hid.has(id) && PANELS[id]).slice(0, 5);
+      return `<div class="pvz pvz-handy${ic}" style="${st}"><div class="pvz-kopf"><b>JARVIS</b><i></i></div><div class="pvz-kern"><i></i></div>
+        ${leiste.length ? `<div class="pvz-fav">${leiste.slice(0, 4).map(a => `<svg class="i"><use href="#${a.i}"/></svg>`).join("")}</div>` : ""}
+        <div class="pvz-kacheln">${ids.map(id => `<div class="pvz-k"><span>${nm(id)}</span></div>`).join("") || '<div class="pvz-leer">keine Kacheln</div>'}</div>
+        <div class="pvz-nav"><i></i><i></i><i></i><i></i></div></div>`;
+    }
+    const kc = d.kacheln || {}, hid = new Set(kc.hidden || []), col = c => (kc[c] || []).filter(id => !hid.has(id) && PANELS[id]);
+    const kach = c => col(c).slice(0, 4).map(id => id === "core" ? '<div class="pvz-kern"><i></i></div>' : `<div class="pvz-k"><span>${nm(id)}</span></div>`).join("");
+    return `<div class="pvz pvz-pc${ic}" style="${st}"><div class="pvz-kopf"><b>J.A.R.V.I.S.</b><em>${leiste.map(a => `<svg class="i"><use href="#${a.i}"/></svg>`).join("")}</em></div>
+      <div class="pvz-spalten"><div>${kach("left")}</div><div class="pvz-mitte">${kach("center") || '<div class="pvz-kern"><i></i></div>'}</div><div>${kach("right")}</div></div></div>`;
+  }
+  function pv() {
+    const box = $("#ds-pv"); if (!box) return;
+    if (!hudArt(Z.ziel)) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = `${pvHtml(Z.ziel)}<small>Vorschau ${NAME[Z.ziel]}${Z.ziel === eigen() ? " (dieses Gerät)" : ""}</small>`;
+  }
+
+  /* ---- Kopf: Gerät wählen + PC/Handy getrennt ---- */
+  function kopf() {
+    const own = eigen();
+    $("#ds-ziel").innerHTML = `<div class="ds-zw" role="tablist" aria-label="Gerät">${["pc", "handy", "spot", "r1"].map(k => `<button role="tab" data-ziel="${k}" class="${Z.ziel === k ? "on" : ""}" aria-selected="${Z.ziel === k}">
+        <svg class="i"><use href="#${ICON[k]}"/></svg><span>${NAME[k]}</span>${own === k ? "<small>dieses Gerät</small>" : ""}</button>`).join("")}</div>
+      ${hudArt(Z.ziel) ? `<label class="ds-getrennt"><input type="checkbox" class="switch" id="ds-getrennt" ${getrennt() ? "checked" : ""}><span>PC und Handy mit eigenem Farbthema</span></label>
+        <p class="hint ds-zh">${Z.ziel === own ? `Änderungen gelten für alle ${Z.ziel === "pc" ? "PCs" : "Handys"} mit Jarvis.` : `Du gestaltest ${Z.ziel === "pc" ? "die PC-App" : "die Handy-App"} von hier aus. Sie übernimmt es beim nächsten Abgleich (spätestens nach einer Minute).`}</p>` : ""}`;
+    const h = $("#ds .ds-head h2"); if (h) h.innerHTML = `<svg class="i"><use href="#i-brush"/></svg> Designer <small>${NAME[Z.ziel] || ""}</small>`;
+  }
+  const TABS_F = k => [["kacheln", "Kacheln"], ["leiste", k === "handy" ? "Menü" : "Leiste"], ["aussehen", "Aussehen"], ["vorlagen", "Vorlagen"]];
+  const TABS_D = [["ansicht", "Zifferblatt"], ["bedienung", "Bedienung"], ["ring", "Lichtring"], ["vorlagen", "Vorlagen"]];
+  function zeichnen(nurInhalt) {
+    const own = eigen(), eig = Z.ziel === own && hudArt(own);
+    document.body.classList.toggle("ds-wide", !hudArt(Z.ziel));
+    $("#ds").classList.toggle("ds-z-geraet", !hudArt(Z.ziel));
+    if (!nurInhalt) kopf();
+    $("#ds-tabs-hud").hidden = !eig; $("#ds-tabs-z").hidden = eig;
+    if (eig) { pv(); return; }
+    document.querySelectorAll("#ds [data-dspane]").forEach(p => p.hidden = p.dataset.dspane !== "z");
+    if (typeof VISI !== "undefined") try { VISI.zu(); } catch {}
+    const tabs = hudArt(Z.ziel) ? TABS_F(Z.ziel) : TABS_D, cur = hudArt(Z.ziel) ? Z.ftab : Z.dtab;
+    $("#ds-tabs-z").innerHTML = tabs.map(([k, n]) => `<button data-ztab="${k}" class="${cur === k ? "on" : ""}">${n}</button>`).join("")
+      + (hudArt(Z.ziel) ? "" : `<button data-zeinr class="ds-tab-x" title="Umflashen, Einrichten, Android-Leisten">Einrichten…</button>`);
+    $("#ds-fremd").hidden = !hudArt(Z.ziel); $("#ds-dev").hidden = hudArt(Z.ziel);
+    if (hudArt(Z.ziel)) { try { SPOT.unmount(); } catch {} fremd(); pv(); }
+    else { $("#ds-pv").hidden = true; try { SPOT.mount($("#ds-dev"), Z.ziel, Z.dtab); } catch (e) { $("#ds-dev").innerHTML = '<p class="bad">Echo-Ansicht nicht verfügbar.</p>'; } }
+  }
+
+  /* ---- Andere Geräteart bearbeiten (nur Server) ---- */
+  function fkNeu() {
+    const k = Z.ziel, t = teil(k);
+    const lk = Object.assign({ zoom: 100, alpha: 82, radius: 12, glow: false, compact: false }, t.look || {});
+    if (getrennt() && !lk.theme) { lk.theme = "cyan"; lk.accent = "#22d3ee"; }
+    let kc = t.kacheln && Object.keys(t.kacheln).length ? structuredClone(t.kacheln) : null;
+    if (k === "handy") {
+      const ids = mTileIds(); kc = kc || { mOrder: [...(layout.mOrder || [])], mHidden: [...(layout.mHidden || [])] };
+      kc.mOrder = [...(kc.mOrder || []), ...ids.filter(id => !(kc.mOrder || []).includes(id))]; kc.mHidden = kc.mHidden || [];
+    } else {
+      kc = kc || { left: [...layout.left], center: [...layout.center], right: [...layout.right], hidden: [...layout.hidden] };
+      for (const c of ["left", "center", "right", "hidden"]) kc[c] = kc[c] || [];
+      const da = new Set([...kc.left, ...kc.center, ...kc.right]);
+      for (const id of Object.keys(PANELS)) if (!da.has(id) && !PANELS[id].custom) { kc.right.push(id); if (!kc.hidden.includes(id)) kc.hidden.push(id); }
+    }
+    Z.fk = { look: lk, leiste: Array.isArray(t.leiste) ? [...t.leiste] : (k === "pc" ? [...DEFAULT_BAR] : []), kacheln: kc };
+  }
+  function speichern(p) {
+    clearTimeout(Z.fT); pv();
+    Z.fT = setTimeout(() => put({ klasse: Z.ziel, [p]: Z.fk[p] }).then(j => { if (j) toast(`Gespeichert für ${Z.ziel === "pc" ? "alle PCs" : "alle Handys"}`, "ok"); }), 500);
+  }
+  const icon = id => { const el = (document.getElementById("tpl-" + id) || {}).content, u = el && el.querySelector(".panel-head .title use"); return u ? u.getAttribute("href").slice(1) : "i-layout"; };
+  const zeile = (id, on, col) => `<div class="ds-tile ${on ? "" : "off"}" data-id="${E(id)}"><input type="checkbox" class="switch" data-f="on" ${on ? "checked" : ""} title="Anzeigen">
+      <span class="nm"><svg class="i"><use href="#${icon(id)}"/></svg>${E((PANELS[id] && PANELS[id].name) || id)}</span>
+      <button class="mv" data-f="up" title="Nach oben">▲</button><button class="mv" data-f="down" title="Nach unten">▼</button>
+      ${col ? `<select data-f="col" title="Spalte">${[["left", "Links"], ["center", "Mitte"], ["right", "Rechts"]].map(([c, n]) => `<option value="${c}" ${c === col ? "selected" : ""}>${n}</option>`).join("")}</select>` : ""}</div>`;
+  function fremd() {
+    if (!Z.fk) fkNeu();
+    const box = $("#ds-fremd"), k = Z.ziel, f = Z.fk, t = Z.ftab;
+    if (t === "kacheln") {
+      if (k === "handy") box.innerHTML = `<p class="hint">Reihenfolge und Auswahl im Reiter „Kacheln“ der Handy-App.</p>`
+        + f.kacheln.mOrder.filter(id => PANELS[id]).map(id => zeile(id, !f.kacheln.mHidden.includes(id))).join("");
+      else box.innerHTML = `<p class="hint">Welche Kacheln die PC-App in welcher Spalte zeigt.</p>` + [["left", "Links"], ["center", "Mitte"], ["right", "Rechts"]].map(([c, n]) =>
+        `<h3>${n}</h3>` + (f.kacheln[c].filter(id => PANELS[id]).map(id => zeile(id, !f.kacheln.hidden.includes(id), c)).join("") || '<p class="hint">leer</p>')).join("");
+    } else if (t === "leiste") {
+      const bar = f.leiste.filter(id => ACT(id)), list = [...bar.map(ACT), ...ACTS.filter(a => !bar.includes(a.id) && !a.in)];
+      box.innerHTML = `<p class="hint">${k === "handy" ? "Mit ★ angeheftete Funktionen stehen am Handy im Menü „Mehr“ ganz oben." : "Mit ★ angeheftete Funktionen stehen am PC oben in der Leiste."} Reihenfolge mit ▲▼.</p>`
+        + list.map(a => { const on = bar.includes(a.id); return `<div class="ds-tile ${on ? "" : "off"}" data-id="${a.id}"><button class="mv" data-f="pin" title="${on ? "Lösen" : "Anheften"}">${on ? "★" : "☆"}</button>
+          <span class="nm"><svg class="i"><use href="#${a.i}"/></svg>${E(a.n)}</span>${on ? '<button class="mv" data-f="lup">▲</button><button class="mv" data-f="ldown">▼</button>' : ""}</div>`; }).join("");
+    } else if (t === "aussehen") {
+      const L = f.look;
+      box.innerHTML = `<h3>Farbthema</h3>${getrennt() ? `<div class="ds-themes">${JTHEMES.map(x => `<button data-fth="${x.id}" class="${(L.theme || "cyan") === x.id ? "on" : ""}" title="${x.n}"
+          style="--tbg:${x.bgimg || `radial-gradient(120% 90% at 50% 40%, rgba(${x.glow || "40, 110, 150"}, .55), transparent 70%), linear-gradient(180deg, ${x.bg2 || "#08182a"}, ${x.bg || "#050b14"})`};--tac:${x.accent}"><i></i><span>${x.n}</span></button>`).join("")}</div>
+        <h3>Akzentfarbe</h3><div class="ds-swatches">${SWATCHES.map(([n, c]) => `<button title="${n}" data-fcol="${c}" style="background:${c}" class="${(L.accent || "").toLowerCase() === c ? "on" : ""}"></button>`).join("")}</div>
+        <div class="row"><label for="dsf-accent">Eigene Farbe</label><input type="color" id="dsf-accent" value="${E(L.accent || "#22d3ee")}"></div>`
+        : `<p class="hint">PC und Handy teilen sich gerade das Farbthema. Schalte oben „PC und Handy mit eigenem Farbthema“ ein, um es hier nur für ${k === "pc" ? "den PC" : "das Handy"} zu wählen.</p>`}
+        <h3>Darstellung</h3>
+        ${[["zoom", "Größe", 80, 130, 5, " %"], ["alpha", "Kacheln deckend", 35, 100, 5, " %"], ["radius", "Ecken rund", 0, 24, 2, " px"]].map(([x, n, a, b, s, u]) =>
+          `<div class="row"><label>${n}</label><input type="range" data-fl="${x}" min="${a}" max="${b}" step="${s}" value="${+L[x]}"><span class="ds-val">${+L[x]}${u}</span></div>`).join("")}
+        <div class="row"><label for="dsf-glow">Leuchten um Kacheln</label><input type="checkbox" class="switch" id="dsf-glow" data-fl="glow" ${L.glow ? "checked" : ""}></div>
+        <div class="row"><label for="dsf-compact">Kompakt (weniger Abstand)</label><input type="checkbox" class="switch" id="dsf-compact" data-fl="compact" ${L.compact ? "checked" : ""}></div>
+        <button class="wide-btn" data-freset>Aussehen zurücksetzen</button>`;
+    } else if (t === "vorlagen") {
+      box.innerHTML = `<p class="hint">Eine gespeicherte HUD-Vorlage auf ${k === "pc" ? "alle PCs" : "alle Handys"} übertragen (Kacheln, ${k === "pc" ? "Leiste" : "Menü"} und Darstellung).</p><div id="dsf-presets"><span class="hint">Lade…</span></div>
+        <h3>Vom eigenen Gerät</h3><button class="wide-btn" data-fkopie>Design dieses Geräts übernehmen</button>`;
+      vorlagen();
+    }
+  }
+  async function vorlagen() {
+    try { Z.presets = (await (await fetch("/j/hud/presets", { cache: "no-store" })).json()).presets || []; } catch { Z.presets = []; }
+    const b = $("#dsf-presets"); if (!b) return;
+    b.innerHTML = Z.presets.map((p, i) => `<div class="ds-preset"><span class="nm">${E(p.name)}<small>${p.device ? E(p.device) : ""}</small></span><button class="small-btn" data-fpre="${i}">Übertragen</button></div>`).join("")
+      || '<p class="hint">Noch keine Vorlagen. Speichere eine unter „Vorlagen“ am eigenen Gerät.</p>';
+  }
+  function ausVorlage(lay, bar, fav) {
+    const k = Z.ziel, f = Z.fk;
+    if (lay && typeof lay === "object") {
+      const lk = lay.look || {}; for (const x of LOOK_KEYS) if (lk[x] !== undefined) f.look[x] = lk[x];
+      if (getrennt() && lk.theme) { f.look.theme = lk.theme; f.look.accent = lk.accent; }
+      if (k === "pc") { for (const c of ["left", "center", "right", "hidden"]) if (Array.isArray(lay[c])) f.kacheln[c] = [...lay[c]]; }
+      else { if (Array.isArray(lay.mOrder)) f.kacheln.mOrder = [...lay.mOrder]; if (Array.isArray(lay.mHidden)) f.kacheln.mHidden = [...lay.mHidden]; }
+    }
+    const l = k === "pc" ? bar : fav; if (Array.isArray(l)) f.leiste = l.filter(id => ACT(id));
+    clearTimeout(Z.fT);
+    put({ klasse: k, look: f.look, leiste: f.leiste, kacheln: f.kacheln }).then(j => { if (j) { toast(`Übertragen auf ${k === "pc" ? "alle PCs" : "alle Handys"}`, "ok"); Z.fk = null; fremd(); pv(); } });
+  }
+  function fremdAct(e) {
+    const f = Z.fk; if (!f) return;
+    const b = e.target.closest("[data-f], [data-fth], [data-fcol], [data-freset], [data-fpre], [data-fkopie], [data-fl]"); if (!b) return;
+    const row = b.closest(".ds-tile"), id = row && row.dataset.id, ft = b.dataset.f;
+    if (ft === "on" || ft === "col") { if (e.type !== "change") return; }
+    else if (b.dataset.fl !== undefined) { if (e.type === "click") return; }
+    else if (e.type !== "click") return;
+    const kc = f.kacheln;
+    if (ft === "on") {
+      const key = Z.ziel === "pc" ? "hidden" : "mHidden";
+      kc[key] = b.checked ? kc[key].filter(x => x !== id) : [...kc[key], id]; row.classList.toggle("off", !b.checked); return speichern("kacheln");
+    }
+    if (ft === "up" || ft === "down") {
+      const arr = Z.ziel === "pc" ? kc[["left", "center", "right"].find(c => kc[c].includes(id))] : kc.mOrder, i = arr.indexOf(id), j = ft === "up" ? i - 1 : i + 1;
+      if (i >= 0 && j >= 0 && j < arr.length) [arr[i], arr[j]] = [arr[j], arr[i]]; fremd(); return speichern("kacheln");
+    }
+    if (ft === "col") { for (const c of ["left", "center", "right"]) kc[c] = kc[c].filter(x => x !== id); kc[b.value].push(id); fremd(); return speichern("kacheln"); }
+    if (ft === "pin") { const i = f.leiste.indexOf(id); if (i >= 0) f.leiste.splice(i, 1); else f.leiste.push(id); fremd(); return speichern("leiste"); }
+    if (ft === "lup" || ft === "ldown") { const i = f.leiste.indexOf(id), j = ft === "lup" ? i - 1 : i + 1; if (j >= 0 && j < f.leiste.length) [f.leiste[i], f.leiste[j]] = [f.leiste[j], f.leiste[i]]; fremd(); return speichern("leiste"); }
+    if (b.dataset.fth) { const x = jTheme(b.dataset.fth); f.look.theme = x.id; f.look.accent = x.accent; fremd(); return speichern("look"); }
+    if (b.dataset.fcol) { f.look.accent = b.dataset.fcol; fremd(); return speichern("look"); }
+    if (b.dataset.fl !== undefined) {
+      const x = b.dataset.fl; f.look[x] = b.type === "checkbox" ? b.checked : +b.value;
+      const v = b.parentElement.querySelector(".ds-val"); if (v) v.textContent = f.look[x] + (x === "radius" ? " px" : " %"); return speichern("look");
+    }
+    if (b.dataset.freset !== undefined) { Object.assign(f.look, { zoom: 100, alpha: 82, radius: 12, glow: false, compact: false }); if (getrennt()) { f.look.theme = "cyan"; f.look.accent = "#22d3ee"; } fremd(); return speichern("look"); }
+    if (b.dataset.fpre !== undefined) { const p = (Z.presets || [])[+b.dataset.fpre]; if (p) jConfirm(`Vorlage „${p.name}“ auf ${Z.ziel === "pc" ? "alle PCs" : "alle Handys"} übertragen?`, { ok: "Übertragen" }).then(y => { if (y) ausVorlage(p.layout, p.bar, p.mFav); }); return; }
+    if (b.dataset.fkopie !== undefined) jConfirm(`Kacheln, ${Z.ziel === "pc" ? "Leiste" : "Menü"} und Darstellung dieses Geräts auf ${Z.ziel === "pc" ? "alle PCs" : "alle Handys"} übertragen?`, { ok: "Übertragen" })
+      .then(y => { if (y) ausVorlage(Object.assign({ look: look() }, layout), settings.bar || DEFAULT_BAR, settings.mFav || []); });
+  }
+
+  /* ---- Öffnen, Wechseln ---- */
+  const offen = () => document.body.classList.contains("ds-open");
+  function oeffnen(ziel, tab) {
+    const own = eigen();
+    Z.ziel = NAME[ziel] ? ziel : (Z.ziel && offen() ? Z.ziel : own);
+    Z.fk = null; merkeStand();
+    laden().then(() => { if (offen()) { kopf(); if (!(Z.ziel === own && hudArt(own))) zeichnen(true); else pv(); } });
+    if (Z.ziel === own && hudArt(own)) { zeichnen(); DS.setTab(tab || DS.tab || "tiles"); }
+    else { if (tab && hudArt(Z.ziel)) Z.ftab = TABS_F(Z.ziel).some(t => t[0] === tab) ? tab : Z.ftab; if (tab && !hudArt(Z.ziel) && TABS_D.some(t => t[0] === tab)) Z.dtab = tab; zeichnen(); }
+  }
+  function zu() { try { SPOT.unmount(); } catch {} document.body.classList.remove("ds-wide"); bald(); }
+  $("#ds-ziel").addEventListener("click", e => { const b = e.target.closest("[data-ziel]"); if (b && b.dataset.ziel !== Z.ziel) oeffnen(b.dataset.ziel); });
+  $("#ds-ziel").addEventListener("change", async e => {
+    if (e.target.id !== "ds-getrennt") return;
+    const on = e.target.checked, j = await put({ getrennt: on });
+    if (!j) { e.target.checked = !on; return; }
+    toast(on ? "PC und Handy haben jetzt ein eigenes Farbthema" : "PC und Handy haben wieder das gleiche Farbthema", "ok");
+    if (on) { const a = angewandt(); merke({ ...a, look: (teil(eigen()).ts || {}).look || a.look }); merkeStand(); } else setTimeout(() => { try { pullTheme(); } catch {} }, 300);
+    Z.fk = null; kopf(); if (Z.ziel === eigen()) { try { syncLookUI(); } catch {} pv(); } else zeichnen(true);
+  });
+  $("#ds-tabs-z").addEventListener("click", e => {
+    if (e.target.closest("[data-zeinr]")) { const g = Z.ziel; DS.open(false); try { SPOT.open(true, g === "r1" ? "ansicht" : "umflashen", g); } catch {} return; }
+    const b = e.target.closest("[data-ztab]"); if (!b) return;
+    if (hudArt(Z.ziel)) Z.ftab = b.dataset.ztab; else Z.dtab = b.dataset.ztab;
+    zeichnen(true);
+  });
+  for (const ev of ["click", "change", "input"]) $("#ds-fremd").addEventListener(ev, fremdAct);
+  /* Eigenes Gerät: jede Änderung im Designer (und Ziehen der Kacheln, solange er offen ist) gilt für alle Geräte dieser Art */
+  for (const ev of ["click", "change", "input"]) $("#ds").addEventListener(ev, e => { if (Z.ziel === eigen() && !e.target.closest("#ds-ziel")) bald(); });
+  document.addEventListener("pointerup", e => { if (offen() && Z.ziel === eigen() && e.target.closest && e.target.closest("#grid")) bald(); });
+  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev && ev.type === "hud-design" && ev.data && ev.data.klassen) {
+      Z.st = ev.data; uebernehmen();
+      if (offen()) { const f = document.activeElement; if (!(f && $("#ds").contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName))) { kopf(); if (Z.ziel !== eigen()) { Z.fk = null; zeichnen(true); } else pv(); } }
+    } }; }
+  setTimeout(holen, 1200); setInterval(() => { if (!document.hidden) holen(); }, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) holen(); });
+  return { oeffnen, zu, laden, getrennt, bald, eigen, istEigen: () => !Z.ziel || Z.ziel === eigen(), get ziel() { return Z.ziel; }, pv };
+})();
+window.DSZ = DSZ;
 </script>
 <style>
   #as-dlg { width: min(960px, 96vw); }
@@ -23855,7 +24213,9 @@ try { renderSheet(); } catch {}
 <script>
 /* ================= Amazon Echo Spot (1. Gen.) zum Jarvis-Gerät machen (USB am PC oder Jarvis-Knoten) ================= */
 const SPOT = (() => {
-  const S = { d: null, z: null, busy: false, sich: true, ziel: "", poll: 0, tab: "umflashen", cfg: null, face: null, ha: null, save: 0, geraet: "spot" };
+  const S = { d: null, z: null, busy: false, sich: true, ziel: "", poll: 0, tab: "umflashen", cfg: null, face: null, ha: null, save: 0, geraet: "spot", mount: null, teil: "ansicht", q: "" };
+  /* Wurzel für Vorschau & Co.: das Spot-Fenster oder der Bereich im Designer (#ds-dev, SPOT.mount) */
+  const R = () => (S.mount && S.mount.isConnected ? S.mount : null) || $("#spot-dlg") || document.createElement("div");
   const E = s => escapeHtml(String(s ?? ""));
   const post = async b => { try { return await (await jpost("/j/spot", b)).json(); } catch (e) { return { fehler: e.message }; } };
   const GN = () => S.geraet === "r1" ? "Rabbit R1" : "Echo Spot";   // gleiche Ansicht-/Tasten-Einstellungen für Spot und R1
@@ -23925,6 +24285,7 @@ const SPOT = (() => {
   const TABS = [["umflashen", "Umflashen"], ["ansicht", "Ansicht"], ["tasten", "Tasten"]];
   const tabsFor = () => S.geraet === "r1" ? TABS.slice(1) : TABS;
   function render() {
+    if (S.mount && S.mount.isConnected) { S.mount.classList.toggle("geraet-r1", S.geraet === "r1"); S.mount.innerHTML = designHtml(); prevVisi(); prevRing(); filtern(); return; }
     const B = $("#spot-body"); if (!B) return;
     const h2 = $("#spot-dlg .drawer-head h2"); if (h2) h2.lastChild.textContent = GN();
     $("#spot-dlg").classList.toggle("geraet-r1", S.geraet === "r1");
@@ -24088,11 +24449,64 @@ const SPOT = (() => {
         <p class="hint">${S.geraet === "r1" ? "Oder sagen: „Zeig auf dem R1 die Uhr analog“, „R1 Vorlage Nachttisch“, „Zeig auf dem R1 Visi groß“."
           : "Oder sagen: „Zeig auf dem Echo Spot die Uhr analog“, „Spot-Hintergrund Sterne“, „Echo Spot Vorlage Nachttisch“, „Zeig auf dem Spot Visi groß“."}</p></div></div>`;
   }
+  /* ---- Designer-Ansicht (SPOT.mount): Vorschau immer daneben, Optionen nach Teil, Suche, Bausteine als Schalter ---- */
+  const TEIL_GR = {
+    ansicht: n => !["Bedienung", "Lichtring (Rand)", "Gerät (wie Alexa)"].includes(n),
+    bedienung: n => n === "Bedienung" || n === "Gerät (wie Alexa)",
+    ring: n => n === "Lichtring (Rand)",
+  };
+  const CHIPS = [["uhr", "Uhr"], ["datum", "Datum"], ["wetter", "Wetter"], ["termine", "Termine"], ["aufgaben", "Aufgaben"], ["meldungen", "Meldung"],
+    ["gruss", "Begrüßung"], ["kreis", "Jarvis-Kreis"], ["ha", "HA-Werte"], ["woche", "Wochentage"], ["mond", "Mondphase"], ["jahr", "Jahr"], ["spruch", "Spruch"],
+    ["sekunden", "Sekunden"], ["nacht", "Nachtmodus"], ["karussell", "Seiten wechseln"]];
+  function vorschauHtml(a) {
+    return `<div class="spot-prev-box"><div class="spot-prev">${SPOTFACE.html(a, S.face || {}, prevNow(), true, S.prevPage || 0, S.geraet === "r1")}</div><div class="echo-pv"></div></div>
+      <div class="wn-row spot-prev-btns"><button class="small-btn" data-act="spot-prev-seite">Nächste Seite</button>
+        <label class="r1-chk"><input type="checkbox" data-act="spot-prev-nacht" ${S.prevNacht ? "checked" : ""}> <span>Nacht</span></label></div>
+      <div class="wn-row spot-prev-btns"><span>Ring</span><select data-act="spot-prev-ring">${[["hoert", "hört zu"], ["denkt", "denkt"], ["spricht", "spricht"], ["mikro", "Mikrofon aus"],
+        ["meldung", "neue Meldung"], ["ruhe", "wartet"], ["vol", "Lautstärke"]].map(([k, n]) => `<option value="${k}" ${(S.prevRing || "hoert") === k ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+      <p class="hint">Live-Vorschau. Der ${GN()} übernimmt jede Änderung sofort.</p>`;
+  }
+  function designHtml() {
+    if (!S.cfg) { loadCfg(); return '<p class="hint">Lade…</p>'; }
+    if (S.cfg.fehler) return '<p class="bad">Server nicht erreichbar.</p>';
+    const a = S.cfg.ansicht, sch = S.cfg.schema || {}, t = S.teil || "ansicht", vl = S.cfg.vorlagen || {};
+    let h = "";
+    if (t === "vorlagen") {
+      h = `<h4 class="r1-h">Vorlagen für den ${GN()}</h4><p class="hint">Eine Vorlage stellt Zifferblatt, Farben, Ring und Tasten auf einmal ein. Danach kannst du alles weiter anpassen.</p>
+        <div class="dsd-vorl">${Object.entries(vl).map(([k, n]) => `<button class="dsd-vk" data-act="spot-vorlage" data-v="${k}"><b>${E(n)}</b></button>`).join("")}</div>
+        <h4 class="r1-h">Zurücksetzen</h4><div class="wn-row"><button class="small-btn" data-act="spot-reset">Ansicht und Tasten auf Standard</button></div>
+        <p class="hint">${S.geraet === "r1" ? "Oder sagen: „R1 Vorlage Nachttisch“." : "Oder sagen: „Echo Spot Vorlage Nachttisch“."}</p>`;
+    } else {
+      h = `<label class="dsd-such"><svg class="i"><use href="#i-search"/></svg><input type="search" data-dsd-such placeholder="Einstellung suchen …" value="${E(S.q)}" autocomplete="off"></label>`;
+      if (t === "ansicht") h += `<div class="dsd-chips" data-dsd-chips>${CHIPS.filter(([k]) => sch[k]).map(([k, n]) => `<button class="dsd-chip ${a[k] ? "on" : ""}" data-act="spot-chip" data-k="${k}" aria-pressed="${a[k] ? "true" : "false"}">${n}</button>`).join("")}</div>`;
+      if (t === "bedienung") h += `<p class="hint dsd-intro">${S.geraet === "r1" ? "Was Bildschirm, Rad und Seitentaste am R1 tun." : "Was Tippen, Wischen und die drei Tasten oben am Echo Spot tun."} Alles stellst du hier ein, am Gerät selbst musst du nichts tun.</p>`;
+      if (t === "ring") h += `<p class="hint dsd-intro">${S.geraet === "r1" ? "Der Lichtrand des R1 (eckig)." : "Der Lichtring am Rand des runden Bildschirms, wie bei Alexa."} Wähle links unter „Ring“ einen Zustand, um ihn live zu sehen.</p>`;
+      const grs = GRUPPEN.filter(([n]) => TEIL_GR[t] && TEIL_GR[t](n));
+      h += grs.map(([n, ks], i) => `<details class="spot-grp" ${(S.open && n in S.open ? S.open[n] : (t !== "ansicht" || i < 2)) ? "open" : ""} data-g="${E(n)}"><summary>${E(n)}</summary>${ks.map(k => feld(k, a, sch)).join("")}</details>`).join("");
+      if (t === "bedienung") h += `<details class="spot-grp" open data-g="Tasten"><summary>Tasten</summary>${tastenHtml()}</details>`;
+      h += '<p class="hint dsd-leer" hidden>Nichts gefunden.</p>';
+    }
+    return `<div class="dsd"><div class="dsd-pv">${vorschauHtml(a)}</div><div class="dsd-opts spot-form">${h}</div></div>`;
+  }
+  /** Suche im Designer: nur passende Einstellungen zeigen, Gruppen mit Treffern aufklappen. */
+  function filtern() {
+    const m = S.mount; if (!m || !m.isConnected) return;
+    const q = (S.q || "").trim().toLowerCase(); let n = 0;
+    m.querySelectorAll(".dsd-opts .spot-grp").forEach(g => {
+      const rows = [...g.children].filter(c => c.tagName !== "SUMMARY").flatMap(c => c.classList.contains("spot-keys") ? [...c.children] : [c]);
+      let hit = 0; const gn = (g.dataset.g || "").toLowerCase();
+      rows.forEach(r => { const ok = !q || gn.includes(q) || r.textContent.toLowerCase().includes(q); r.hidden = !ok; if (ok) hit++; });
+      g.hidden = !!q && !hit; if (q && hit) g.open = true; n += hit;
+    });
+    const c = m.querySelector("[data-dsd-chips]"); if (c) c.hidden = !!q;
+    const l = m.querySelector(".dsd-leer"); if (l) l.hidden = !q || n > 0;
+  }
+  document.addEventListener("input", e => { const b = e.target; if (b && b.matches && b.matches("#ds-dev [data-dsd-such]")) { S.q = b.value; filtern(); } });
   function prevNow() { const d = new Date(); if (S.prevNacht && S.cfg) { const [h, m] = String(S.cfg.ansicht.nacht_von).split(":").map(Number); d.setHours(h, (m || 0) + 1); } return d; }
-  function redrawPrev() { const p = $("#spot-dlg .spot-prev"); if (p && S.tab === "ansicht" && S.cfg) { SPOTFACE.patch(p, SPOTFACE.html(S.cfg.ansicht, S.face || {}, prevNow(), true, S.prevPage || 0, S.geraet === "r1")); prevVisi(); prevRing(); } }
+  function redrawPrev() { const p = R().querySelector(".spot-prev"); if (p && (S.mount || S.tab === "ansicht") && S.cfg) { SPOTFACE.patch(p, SPOTFACE.html(S.cfg.ansicht, S.face || {}, prevNow(), true, S.prevPage || 0, S.geraet === "r1")); prevVisi(); prevRing(); } }
   /** Lichtring in der Vorschau, genau wie am Gerät (gleiche Darstellung aus dem Modul ECHO). */
-  function prevRing() { const r = $("#spot-dlg .echo-pv"); if (r && S.cfg) { try { ECHO.pv(r, S.cfg.ansicht, S.prevRing || "hoert", S.geraet === "r1"); } catch {} } }
-  function prevVisi() { const p = $("#spot-dlg .spot-prev"); if (typeof VISI !== "undefined") { try { VISI.slots(p, "spotvor"); } catch {} } }
+  function prevRing() { const r = R().querySelector(".echo-pv"); if (r && S.cfg) { try { ECHO.pv(r, S.cfg.ansicht, S.prevRing || "hoert", S.geraet === "r1"); } catch {} } }
+  function prevVisi() { const p = R().querySelector(".spot-prev"); if (typeof VISI !== "undefined") { try { VISI.slots(p, "spotvor"); } catch {} } }
   function tastenHtml() {
     if (!S.cfg) { loadCfg(); return '<p class="hint">Lade…</p>'; }
     if (S.cfg.fehler) return '<p class="bad">Server nicht erreichbar.</p>';
@@ -24132,7 +24546,13 @@ const SPOT = (() => {
       if (f.art === "zahl") { v = +v; const o = b.parentElement && b.parentElement.querySelector("output"); if (o) o.textContent = v; }
       if (f.art === "ha") v = String(v).split(/[,\s]+/).filter(Boolean);
       S.cfg.ansicht[k] = v; redrawPrev();
+      if (typeof v === "boolean") { const ch = R().querySelector(`.dsd-chip[data-k="${k}"]`); if (ch) ch.classList.toggle("on", v); }
       saveSoon({ ansicht: { [k]: v } }); return true;
+    }
+    if (a === "spot-chip") {
+      const k = b.dataset.k, v = !S.cfg.ansicht[k]; S.cfg.ansicht[k] = v; b.classList.toggle("on", v); b.setAttribute("aria-pressed", v ? "true" : "false");
+      const cb = R().querySelector(`input[data-act="spot-a"][data-k="${k}"]`); if (cb) cb.checked = v;
+      redrawPrev(); saveSoon({ ansicht: { [k]: v } }); return true;
     }
     if (a === "spot-leer") { S.cfg.ansicht[b.dataset.k] = ""; saveSoon({ ansicht: { [b.dataset.k]: "" } }); render(); return true; }
     if (a === "spot-hoch" || a === "spot-runter") {
@@ -24146,10 +24566,10 @@ const SPOT = (() => {
     }
     if (a === "spot-prev-seite") { S.prevPage = (S.prevPage || 0) + 1; redrawPrev(); return true; }
     if (a === "spot-prev-nacht") { S.prevNacht = b.checked; redrawPrev(); return true; }
-    if (a === "spot-prev-ring") { S.prevRing = b.value; prevRing(); return true; }
+    if (a === "spot-prev-ring") { S.prevRing = b.value; S.prevRingSet = true; prevRing(); return true; }
     if (a === "spot-t") {
       const k = b.dataset.k;
-      if (b.value === "befehl") { S.cfg.tasten[k] = "befehl: "; render(); const i = $(`#spot-dlg [data-act="spot-tb"][data-k="${k}"]`); if (i) i.focus(); return true; }
+      if (b.value === "befehl") { S.cfg.tasten[k] = "befehl: "; render(); const i = R().querySelector(`[data-act="spot-tb"][data-k="${k}"]`); if (i) i.focus(); return true; }
       S.cfg.tasten[k] = b.value; saveSoon({ tasten: { [k]: b.value } }); render(); return true;
     }
     if (a === "spot-tb") { const v = b.value.trim(); if (v) { S.cfg.tasten[b.dataset.k] = "befehl:" + v; saveSoon({ tasten: { [b.dataset.k]: "befehl:" + v } }); } return true; }
@@ -24202,6 +24622,7 @@ const SPOT = (() => {
     if (modell) { S.modell = modell; tab = tab || "umflashen"; }
     ensure(); $("#spot-dlg").hidden = $("#spot-bg").hidden = !on;
     if (!on) { clearTimeout(S.poll); return; }
+    if (S.mount) { S.mount = null; try { DS.open(false); } catch {} }
     openDrawer(false);
     const g = geraet === "r1" ? "r1" : "spot";
     if (g !== S.geraet) { S.geraet = g; S.cfg = null; S.face = null; }
@@ -24214,21 +24635,35 @@ const SPOT = (() => {
   const viaChange = b => b.tagName === "SELECT" || (b.tagName === "INPUT" && b.type !== "checkbox" && b.type !== "radio");
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-act^='spot-']");
-    if (b && b.closest("#spot-dlg, #spot-bg")) {
+    if (b && b.closest("#spot-dlg, #spot-bg, #ds-dev")) {
       if (viaChange(b)) return;  // Auswahl, Text, Zahl, Zeit und Farbe melden sich über „change“
       if (b.tagName !== "INPUT") e.preventDefault(); act(b.dataset.act, b); return; }
     if (e.target.closest('[data-mact="spot"]')) { e.preventDefault(); open(true); }
   });
-  document.addEventListener("change", e => { const b = e.target.closest && e.target.closest("#spot-dlg [data-act^='spot-']"); if (b && viaChange(b)) act(b.dataset.act, b); });
-  document.addEventListener("input", e => { const b = e.target; if (b && b.type === "range" && b.dataset.act === "spot-a" && b.closest("#spot-dlg") && S.cfg) {
+  document.addEventListener("change", e => { const b = e.target.closest && e.target.closest("#spot-dlg [data-act^='spot-'], #ds-dev [data-act^='spot-']"); if (b && viaChange(b)) act(b.dataset.act, b); });
+  document.addEventListener("input", e => { const b = e.target; if (b && b.type === "range" && b.dataset.act === "spot-a" && b.closest("#spot-dlg, #ds-dev") && S.cfg) {
     S.cfg.ansicht[b.dataset.k] = +b.value; const o = b.parentElement.querySelector("output"); if (o) o.textContent = b.value; redrawPrev(); } });
   document.addEventListener("toggle", e => { const g = e.target; if (g && g.classList && g.classList.contains("spot-grp")) (S.open = S.open || {})[g.dataset.g] = g.open; }, true);
   document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#spot-dlg") && !$("#spot-dlg").hidden) open(false); });
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "spot-job" && ev.data && S.d) {
       S.d.job = { ...(S.d.job || {}), ...ev.data }; if ($("#spot-dlg") && !$("#spot-dlg").hidden) { const c = $("#spot-job"); if (c) c.outerHTML = jobCard(S.d.job); else render(); } } }; }
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "spot-ansicht" && ev.data && S.cfg && !S.cfg.fehler && (ev.data.geraet || "spot") === S.geraet) {
-      S.cfg = { ...S.cfg, ...ev.data }; if ($("#spot-dlg") && !$("#spot-dlg").hidden && S.tab !== "umflashen") render(); } }; }
-  return { open, voice: c => open(!!(c && c.open !== false), c && c.tab, c && c.geraet, c && c.modell) };
+      S.cfg = { ...S.cfg, ...ev.data };
+      if (S.mount && S.mount.isConnected) { const f = document.activeElement; if (!(f && S.mount.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName))) render(); }
+      else if ($("#spot-dlg") && !$("#spot-dlg").hidden && S.tab !== "umflashen") render(); } }; }
+  /* Designer (Modul DSZ): Ansicht/Bedienung/Ring/Vorlagen des Echo Spot bzw. R1 direkt im Designer zeigen */
+  async function mount(el, geraet, teil) {
+    S.mount = el || null; if (!el) return;
+    const g = geraet === "r1" ? "r1" : "spot";
+    if (g !== S.geraet) { S.geraet = g; S.cfg = null; S.face = null; S.prevPage = 0; }
+    if (teil !== S.teil) S.q = "";
+    S.teil = teil || "ansicht";
+    if (S.teil === "ring" && !S.prevRingSet) S.prevRing = S.prevRing || "spricht";
+    if (!S.cfg) { el.innerHTML = '<p class="hint">Lade…</p>'; loadCfg(); } else render();
+    if (!S.ha) { S.ha = []; try { S.ha = (await (await fetch("/j/ha?all=1")).json()).entities || []; } catch {} }
+  }
+  function unmount() { S.mount = null; }
+  return { open, mount, unmount, voice: c => open(!!(c && c.open !== false), c && c.tab, c && c.geraet, c && c.modell) };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "spot", n: "Echo Spot", i: "i-wave", g: "tools", m: "spot" });
 /* ================= Audio: Tonausgabe, Toneingang, Lautstärken, Pegel, Programme (PC) und Lautstärken am Handy/Echo Spot =================
@@ -26038,41 +26473,41 @@ try { renderSheet(); } catch {}
 </style>
 <style>
   /* ================= Echo Spot (gleiches Aussehen wie Rabbit R1) ================= */
-  #spot-dlg .r1-card { padding: 10px 12px; margin: 8px 0; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: var(--radius, 12px); background: rgba(255,255,255,.03); min-width: 0; }
-  #spot-dlg .r1-card h4 { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  #spot-dlg .r1-card p { margin: 6px 0; overflow-wrap: anywhere; }
-  #spot-dlg .r1-risk { border-color: rgba(229, 192, 123, .55); }
-  #spot-dlg .r1-job.ok { border-color: rgba(80, 200, 120, .6); }
-  #spot-dlg .r1-job.bad { border-color: rgba(230, 90, 90, .6); }
-  #spot-dlg .r1-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
-  #spot-dlg .r1-bar i { display: block; height: 100%; background: var(--accent, #22d3ee); transition: width .4s; }
-  #spot-dlg .r1-pct { font-size: 12.5px; opacity: .8; margin-top: 4px; }
-  #spot-dlg .r1-do { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: rgba(229, 192, 123, .14); }
-  #spot-dlg .r1-do svg { flex: 0 0 auto; width: 20px; height: 20px; }
-  #spot-dlg .r1-do b { overflow-wrap: anywhere; }
-  #spot-dlg .r1-steps { margin: 6px 0; padding-left: 20px; font-size: 13px; }
-  #spot-dlg .r1-steps li { opacity: .55; margin: 2px 0; }
-  #spot-dlg .echo-steps { padding-left: 20px; margin: 6px 0; } #spot-dlg .echo-steps li { margin: 6px 0; line-height: 1.4; }
-  #spot-dlg #spot-modell { width: 100%; max-width: 420px; margin: 4px 0 8px; }
-  #spot-dlg .r1-steps li.done { opacity: .9; }
-  #spot-dlg .r1-steps li.done::marker { color: rgb(80, 200, 120); }
-  #spot-dlg .r1-steps li.now { opacity: 1; font-weight: 600; color: var(--accent, #22d3ee); }
-  #spot-dlg .r1-pre { margin: 6px 0; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
-  #spot-dlg .r1-h { margin: 14px 0 6px; font-size: 13.5px; opacity: .85; }
-  #spot-dlg .r1-ziele { display: flex; flex-direction: column; gap: 6px; }
-  #spot-dlg .r1-ziel { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; cursor: pointer; min-width: 0; }
-  #spot-dlg .r1-ziel span { min-width: 0; overflow-wrap: anywhere; }
-  #spot-dlg .r1-ziel.sel { border-color: var(--accent, #22d3ee); }
-  #spot-dlg .r1-ziel.off { opacity: .6; cursor: default; }
-  #spot-dlg .r1-chk { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 6px; }
-  #spot-dlg .r1-chk span { min-width: 0; }
-  #spot-dlg details { margin: 8px 0; }
-  #spot-dlg summary { cursor: pointer; }
-  #spot-dlg .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
-  #spot-dlg .wn-row input { flex: 1 1 140px; min-width: 0; }
-  #spot-dlg .r1-go { margin-top: 12px; }
-  #spot-dlg .r1-ul { margin: 4px 0; padding-left: 18px; }
-  #spot-dlg .r1-ul li { margin: 6px 0; overflow-wrap: anywhere; }
+  :is(#spot-dlg, #ds-dev) .r1-card { padding: 10px 12px; margin: 8px 0; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: var(--radius, 12px); background: rgba(255,255,255,.03); min-width: 0; }
+  :is(#spot-dlg, #ds-dev) .r1-card h4 { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  :is(#spot-dlg, #ds-dev) .r1-card p { margin: 6px 0; overflow-wrap: anywhere; }
+  :is(#spot-dlg, #ds-dev) .r1-risk { border-color: rgba(229, 192, 123, .55); }
+  :is(#spot-dlg, #ds-dev) .r1-job.ok { border-color: rgba(80, 200, 120, .6); }
+  :is(#spot-dlg, #ds-dev) .r1-job.bad { border-color: rgba(230, 90, 90, .6); }
+  :is(#spot-dlg, #ds-dev) .r1-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
+  :is(#spot-dlg, #ds-dev) .r1-bar i { display: block; height: 100%; background: var(--accent, #22d3ee); transition: width .4s; }
+  :is(#spot-dlg, #ds-dev) .r1-pct { font-size: 12.5px; opacity: .8; margin-top: 4px; }
+  :is(#spot-dlg, #ds-dev) .r1-do { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: rgba(229, 192, 123, .14); }
+  :is(#spot-dlg, #ds-dev) .r1-do svg { flex: 0 0 auto; width: 20px; height: 20px; }
+  :is(#spot-dlg, #ds-dev) .r1-do b { overflow-wrap: anywhere; }
+  :is(#spot-dlg, #ds-dev) .r1-steps { margin: 6px 0; padding-left: 20px; font-size: 13px; }
+  :is(#spot-dlg, #ds-dev) .r1-steps li { opacity: .55; margin: 2px 0; }
+  :is(#spot-dlg, #ds-dev) .echo-steps { padding-left: 20px; margin: 6px 0; } #spot-dlg .echo-steps li { margin: 6px 0; line-height: 1.4; }
+  :is(#spot-dlg, #ds-dev) #spot-modell { width: 100%; max-width: 420px; margin: 4px 0 8px; }
+  :is(#spot-dlg, #ds-dev) .r1-steps li.done { opacity: .9; }
+  :is(#spot-dlg, #ds-dev) .r1-steps li.done::marker { color: rgb(80, 200, 120); }
+  :is(#spot-dlg, #ds-dev) .r1-steps li.now { opacity: 1; font-weight: 600; color: var(--accent, #22d3ee); }
+  :is(#spot-dlg, #ds-dev) .r1-pre { margin: 6px 0; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+  :is(#spot-dlg, #ds-dev) .r1-h { margin: 14px 0 6px; font-size: 13.5px; opacity: .85; }
+  :is(#spot-dlg, #ds-dev) .r1-ziele { display: flex; flex-direction: column; gap: 6px; }
+  :is(#spot-dlg, #ds-dev) .r1-ziel { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; cursor: pointer; min-width: 0; }
+  :is(#spot-dlg, #ds-dev) .r1-ziel span { min-width: 0; overflow-wrap: anywhere; }
+  :is(#spot-dlg, #ds-dev) .r1-ziel.sel { border-color: var(--accent, #22d3ee); }
+  :is(#spot-dlg, #ds-dev) .r1-ziel.off { opacity: .6; cursor: default; }
+  :is(#spot-dlg, #ds-dev) .r1-chk { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 6px; }
+  :is(#spot-dlg, #ds-dev) .r1-chk span { min-width: 0; }
+  :is(#spot-dlg, #ds-dev) details { margin: 8px 0; }
+  :is(#spot-dlg, #ds-dev) summary { cursor: pointer; }
+  :is(#spot-dlg, #ds-dev) .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+  :is(#spot-dlg, #ds-dev) .wn-row input { flex: 1 1 140px; min-width: 0; }
+  :is(#spot-dlg, #ds-dev) .r1-go { margin-top: 12px; }
+  :is(#spot-dlg, #ds-dev) .r1-ul { margin: 4px 0; padding-left: 18px; }
+  :is(#spot-dlg, #ds-dev) .r1-ul li { margin: 6px 0; overflow-wrap: anywhere; }
   /* ================= Echo-Modus (Modul ECHO): Jarvis wie Alexa auf dem Echo, ohne Android ================= */
   #echo-ov { position: fixed; inset: 0; z-index: 9800; pointer-events: none; }
   #echo-ov[hidden] { display: none; }
@@ -26278,40 +26713,40 @@ try { renderSheet(); } catch {}
   body.r1face #echo-q { width: 100vw; height: auto; min-height: 82vh; border-radius: 0 0 18px 18px; padding: 6vmin 5vmin; }
   body.r1face #echo-q .eq-ps { width: 84vw; }
   /* ================= Echo Spot: Fenster-Reiter, Vorschau, Zifferblatt ================= */
-  #spot-dlg .spot-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
-  #spot-dlg .spot-tabs .small-btn { white-space: nowrap; }
-  #spot-dlg .spot-tabs .small-btn.on { border-color: var(--accent, #22d3ee); color: var(--accent, #22d3ee); }
-  #spot-dlg .spot-ans { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
-  #spot-dlg .spot-prev-wrap { flex: 0 0 auto; margin: 0 auto; text-align: center; }
-  #spot-dlg .spot-prev { width: 240px; height: 240px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 6px #111, 0 0 0 7px rgba(255,255,255,.15); position: relative; }
-  #spot-dlg.geraet-r1 .spot-prev { width: 180px; height: 240px; border-radius: 14px; }
-  #spot-dlg .spot-prev-box { position: relative; display: inline-block; }
+  :is(#spot-dlg, #ds-dev) .spot-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
+  :is(#spot-dlg, #ds-dev) .spot-tabs .small-btn { white-space: nowrap; }
+  :is(#spot-dlg, #ds-dev) .spot-tabs .small-btn.on { border-color: var(--accent, #22d3ee); color: var(--accent, #22d3ee); }
+  :is(#spot-dlg, #ds-dev) .spot-ans { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+  :is(#spot-dlg, #ds-dev) .spot-prev-wrap { flex: 0 0 auto; margin: 0 auto; text-align: center; }
+  :is(#spot-dlg, #ds-dev) .spot-prev { width: 240px; height: 240px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 6px #111, 0 0 0 7px rgba(255,255,255,.15); position: relative; }
+  :is(#spot-dlg.geraet-r1, #ds-dev.geraet-r1) .spot-prev { width: 180px; height: 240px; border-radius: 14px; }
+  :is(#spot-dlg, #ds-dev) .spot-prev-box { position: relative; display: inline-block; }
   .echo-pv { position: absolute; inset: 0; pointer-events: none; border-radius: 50%; overflow: hidden; }
-  #spot-dlg.geraet-r1 .echo-pv { border-radius: 14px; }
+  :is(#spot-dlg.geraet-r1, #ds-dev.geraet-r1) .echo-pv { border-radius: 14px; }
   .echo-pv .er { position: absolute; inset: 0; width: 100%; height: 100%; }
-  #spot-dlg .spot-form { flex: 1 1 260px; min-width: 0; }
-  #spot-dlg .spot-form .wn-row > span { white-space: nowrap; }
-  #spot-dlg .spot-form select, #spot-dlg .spot-form input[type=text] { flex: 1 1 160px; min-width: 0; }
-  #spot-dlg .spot-opt { margin: 6px 0; align-items: center; flex-wrap: wrap; }
-  #spot-dlg .spot-num { width: 64px; flex: 0 0 auto !important; }
-  #spot-dlg .spot-keys { display: flex; flex-direction: column; gap: 6px; }
-  #spot-dlg .spot-key { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 10px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; }
-  #spot-dlg .spot-key b { flex: 0 0 120px; white-space: nowrap; }
-  #spot-dlg .spot-key select { flex: 1 1 160px; min-width: 0; }
-  #spot-dlg .spot-key input { flex: 1 1 100%; min-width: 0; }
-  #spot-dlg .spot-vorl { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-  #spot-dlg .spot-vorl .small-btn { white-space: nowrap; }
-  #spot-dlg .spot-grp { border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; padding: 4px 10px; margin: 6px 0; }
-  #spot-dlg .spot-grp > summary { font-weight: 600; padding: 4px 0; }
-  #spot-dlg .spot-zahl input[type=range] { flex: 1 1 120px; min-width: 0; }
-  #spot-dlg .spot-zahl output { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
-  #spot-dlg .spot-order { margin: 4px 0; padding-left: 22px; }
-  #spot-dlg .spot-order li { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
-  #spot-dlg .spot-order li span { flex: 1 1 auto; min-width: 0; }
-  #spot-dlg .spot-order .icon-btn { width: 30px; height: 30px; font-size: 12px; }
-  #spot-dlg .spot-prev-btns { justify-content: center; align-items: center; margin-top: 8px; }
-  #spot-dlg .spot-prev-btns .r1-chk { margin: 0; align-items: center; white-space: nowrap; }
-  #spot-dlg .spot-prev-btns .r1-chk input { width: auto; flex: 0 0 auto; margin: 0; }
+  :is(#spot-dlg, #ds-dev) .spot-form { flex: 1 1 260px; min-width: 0; }
+  :is(#spot-dlg, #ds-dev) .spot-form .wn-row > span { white-space: nowrap; }
+  :is(#spot-dlg, #ds-dev) .spot-form select, :is(#spot-dlg, #ds-dev) .spot-form input[type=text] { flex: 1 1 160px; min-width: 0; }
+  :is(#spot-dlg, #ds-dev) .spot-opt { margin: 6px 0; align-items: center; flex-wrap: wrap; }
+  :is(#spot-dlg, #ds-dev) .spot-num { width: 64px; flex: 0 0 auto !important; }
+  :is(#spot-dlg, #ds-dev) .spot-keys { display: flex; flex-direction: column; gap: 6px; }
+  :is(#spot-dlg, #ds-dev) .spot-key { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 10px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; }
+  :is(#spot-dlg, #ds-dev) .spot-key b { flex: 0 0 120px; white-space: nowrap; }
+  :is(#spot-dlg, #ds-dev) .spot-key select { flex: 1 1 160px; min-width: 0; }
+  :is(#spot-dlg, #ds-dev) .spot-key input { flex: 1 1 100%; min-width: 0; }
+  :is(#spot-dlg, #ds-dev) .spot-vorl { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  :is(#spot-dlg, #ds-dev) .spot-vorl .small-btn { white-space: nowrap; }
+  :is(#spot-dlg, #ds-dev) .spot-grp { border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; padding: 4px 10px; margin: 6px 0; }
+  :is(#spot-dlg, #ds-dev) .spot-grp > summary { font-weight: 600; padding: 4px 0; }
+  :is(#spot-dlg, #ds-dev) .spot-zahl input[type=range] { flex: 1 1 120px; min-width: 0; }
+  :is(#spot-dlg, #ds-dev) .spot-zahl output { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
+  :is(#spot-dlg, #ds-dev) .spot-order { margin: 4px 0; padding-left: 22px; }
+  :is(#spot-dlg, #ds-dev) .spot-order li { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+  :is(#spot-dlg, #ds-dev) .spot-order li span { flex: 1 1 auto; min-width: 0; }
+  :is(#spot-dlg, #ds-dev) .spot-order .icon-btn { width: 30px; height: 30px; font-size: 12px; }
+  :is(#spot-dlg, #ds-dev) .spot-prev-btns { justify-content: center; align-items: center; margin-top: 8px; }
+  :is(#spot-dlg, #ds-dev) .spot-prev-btns .r1-chk { margin: 0; align-items: center; white-space: nowrap; }
+  :is(#spot-dlg, #ds-dev) .spot-prev-btns .r1-chk input { width: auto; flex: 0 0 auto; margin: 0; }
   @media (min-width: 700px) { #spot-dlg .spot-prev-wrap { position: sticky; top: 0; z-index: 1; } }
   #spot-face { position: fixed; inset: 0; z-index: 9000; background: #000; }
   .sf { --sf-acc: var(--accent, #22d3ee); --sf-txt: #e8f6ff; --sf-bgc: #061018; --sf-scale: 1; --sf-uhr: 1; --sf-kreis: 1; --sf-u: 1vmin;
