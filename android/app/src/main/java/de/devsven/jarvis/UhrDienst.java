@@ -26,6 +26,7 @@ public class UhrDienst extends WearableListenerService {
     public void onMessageReceived(MessageEvent e) {
         String path = e.getPath(), node = e.getSourceNodeId();
         String text = new String(e.getData() == null ? new byte[0] : e.getData(), StandardCharsets.UTF_8).trim();
+        Pin.prefs(this).edit().putLong("uhr_ping", System.currentTimeMillis()).apply();   // für die Gerätediagnose (Punkt „Uhr“)
         new Thread(() -> {
             if ("/jarvis/ask".equals(path)) reply(node, "/jarvis/answer", ask(text));
             else if ("/jarvis/ping".equals(path)) reply(node, "/jarvis/status", status());

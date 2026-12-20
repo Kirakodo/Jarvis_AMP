@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 9
+VERSION = 10
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -3860,6 +3860,8 @@ def adb_daten(serial: str) -> dict:
     xml = _sh(serial, "su -c 'cat /data/data/de.devsven.jarvis/shared_prefs/jarvis.xml' 2>/dev/null", 20) if d["jarvis"] else ""
     m = re.search(r'<string name="url">([^<]*)</string>', xml)
     d["jurl"] = m.group(1) if m else (None if "<map" not in xml else "")
+    m = re.search(r'<string name="device">([^<]*)</string>', xml)
+    d["jdevice"] = m.group(1) if m else ""   # Geräte-ID der App: verbindet USB-Prüfung und App-Prüfung desselben Geräts
     return d
 
 
@@ -3974,21 +3976,32 @@ def adb_punkte(d: dict) -> list[dict]:
     if temps:
         mx = max(temps)
         pts.append(P("temp", "hardware", "Temperaturen", "fehler" if mx >= 85 else "warn" if mx >= 70 else "ok", " · ".join(f"{t:.0f} °C" for t in temps[:5]),
-                     "Das Gerät wird sehr warm: Luft lassen, nicht in die Sonne stellen." if mx >= 70 else ""))
-    pts.append(P("strom", "hardware", "Stromversorgung", "warn" if d.get("volt") and int(d["volt"]) < 4800 and not d.get("present") else "ok",
-                 ("Akku " + str(d.get("level")) + " %" if d.get("present") else "Netzteil") + (f" · {d['volt']} mV" if d.get("volt") else "")))
+                     "Das Gerät wird sehr warm: Luft lassen, nicht in die Sonne stellen." if mx >= 70 else "", [],
+                     [_ADB_FX["killall"], _ADB_FX["dimmen"], _ADB_FX["reboot"]] if mx >= 70 else []))
+    schwach = bool(d.get("volt") and int(d["volt"]) < 4800 and not d.get("present"))
+    pts.append(P("strom", "hardware", "Stromversorgung", "warn" if schwach else "ok",
+                 ("Akku " + str(d.get("level")) + " %" if d.get("present") else "Netzteil") + (f" · {d['volt']} mV" if d.get("volt") else ""),
+                 "Die Spannung ist niedrig: ein schwaches Netzteil lässt Display und WLAN aussetzen und flackern." if schwach else "", [],
+                 [selbst("netzteil", "Original-Netzteil verwenden", "strom", [
+                     "Das Original-Netzteil des Geräts nehmen (Echo Spot: 15 W rund, R1: USB-C mit mindestens 2 A).",
+                     "Direkt in die Wandsteckdose stecken, nicht in eine USB-Buchse am PC oder eine Mehrfachleiste mit vielen Geräten.",
+                     "Hier „Erledigt, neu prüfen“ antippen."], "Netzteil und Steckdose")] if schwach else []))
     mem = d.get("mem")
     if mem:
         used = 100 - round(100 * mem[1] / max(1, mem[0]))
-        pts.append(P("ram", "hardware", f"Arbeitsspeicher {mem[0] / 1024 / 1024:.1f} GB", "warn" if used >= 90 else "ok", f"{used} % belegt"))
+        pts.append(P("ram", "hardware", f"Arbeitsspeicher {mem[0] / 1024 / 1024:.1f} GB", "warn" if used >= 90 else "ok", f"{used} % belegt",
+                     "Der Speicher ist fast voll: Android beendet dann Jarvis im Hintergrund." if used >= 90 else "", [],
+                     [_ADB_FX["killall"], _ADB_FX["trim"], _ADB_FX["reboot"]] if used >= 90 else []))
     crash = _lst(d.get("crash"))
     et = _lst(d.get("etags"))
     pts.append(P("logs", "system", "Abstürze und Fehler (Android-Protokoll)", "warn" if crash else "info" if et else "ok",
                  (f"{len([c for c in crash if 'FATAL' in c])} Abstürze" if crash else "Keine Abstürze") + (" · häufigste Fehler: " + ", ".join(f"{t} ({n}×)" for t, n in et[:3]) if et else ""),
-                 "", crash[-8:]))
+                 "Stürzt Jarvis selbst ab, hilft meist ein Neustart der App oder die Akku-Ausnahme. Danach das Protokoll leeren: was dann neu kommt, ist der echte Fehler." if crash else "",
+                 crash[-8:], [_ADB_FX["jarvisneu"], _ADB_FX["doze"], _ADB_FX["logclear"]] if crash or et else []))
     pts.append(P("app", "software", "Jarvis-App", "ok" if d.get("jarvis") else "warn", f"Version {d['jarvis']}" if d.get("jarvis") else "nicht installiert",
                  "" if d.get("jarvis") else "Ohne Jarvis-App ist das Gerät nur über USB erreichbar.",
-                 [f"Bedienungshilfe (Fernsteuerung ohne USB): {'an' if d.get('acc') else 'aus'}"]))
+                 [f"Bedienungshilfe (Fernsteuerung ohne USB): {'an' if d.get('acc') else 'aus'}"],
+                 [_ADB_FX["jarvisneu"], _ADB_FX["doze"]] if d.get("jarvis") else []))
     # Einrichtung vom PC aus (Sven 19.12.): WLAN und Server-Adresse immer per USB vom PC setzen können
     jurl = d.get("jurl")
     ew = [] if d.get("wlan") else ["Das Gerät ist mit keinem WLAN verbunden."]
@@ -4020,7 +4033,8 @@ def adb_scan(serial: str) -> dict:
     pr = d.get("prop") or {}
     c = {k: sum(1 for p in pts if p["status"] == k) for k in ("fehler", "warn", "info", "ok")}
     r = {"titel": f"{pr.get('ro.product.model') or serial} (USB)", "os": f"Android {pr.get('ro.build.version.release', '?')} · über USB", "admin": False,
-         "plattform": "android-usb", "punkte": pts, "zeit": time.time(), "version": VERSION, "punktzahl": max(5, 100 - c["fehler"] * 8 - c["warn"] * 3 - c["info"]), "zaehler": c}
+         "plattform": "android-usb", "punkte": pts, "zeit": time.time(), "version": VERSION, "punktzahl": max(5, 100 - c["fehler"] * 8 - c["warn"] * 3 - c["info"]), "zaehler": c,
+         "jdevice": d.get("jdevice") or "", "modell": pr.get("ro.product.model") or "", "geraet_art": pr.get("ro.product.device") or ""}
     _save(BASE / f"adb-{re.sub(r'[^A-Za-z0-9]', '_', serial)}.json", r)
     return r
 
@@ -4199,7 +4213,51 @@ def _kernel_start(serial: str, zurueck: bool) -> dict:
     return {"ok": True, "meldung": ("Alter Kernel wird zurückgespielt" if zurueck else "Kernel mit 60 Hz wird eingespielt")
             + ". Das dauert 2–4 Minuten, der Spot startet dabei neu. Danach „Neu prüfen“ drücken."}
 
+_ADB_FX = {
+    "killall": F("killall", "Hintergrund-Apps beenden", "gering", "Beendet alle Apps im Hintergrund (am kill-all). Jarvis bleibt offen.",
+                 "Andere Apps starten beim nächsten Öffnen neu.", "Nicht nötig."),
+    "trim": F("trim", "Zwischenspeicher aller Apps leeren", "gering", "Lässt Android die Caches aller Apps leeren (pm trim-caches). Keine Daten, keine Einstellungen.",
+              "Bilder und Vorschauen laden beim nächsten Öffnen neu.", "Nicht nötig (nur Zwischenspeicher)."),
+    "dimmen": F("dimmen", "Helligkeit auf 40 % (weniger Wärme)", "gering", "Stellt die Helligkeit fest auf 40 %. Das Display ist die größte Wärmequelle.",
+                "Das Bild ist dunkler.", "Rückgängig mit dem Helligkeitsregler."),
+    "jarvisneu": F("jarvisneu", "Jarvis-App neu starten", "gering", "Beendet die Jarvis-App und startet sie sofort wieder.", "Jarvis ist etwa 5 Sekunden weg.", "Nicht nötig."),
+    "doze": F("doze", "Jarvis von Akku-Optimierung ausnehmen", "gering",
+              "Trägt Jarvis in die Ausnahme-Liste ein (dumpsys deviceidle whitelist), damit Android Jarvis im Ruhezustand nicht anhält.",
+              "Etwas mehr Stromverbrauch.", "Rückgängig: dumpsys deviceidle whitelist -de.devsven.jarvis."),
+    "logclear": F("logclear", "Protokolle leeren und neu beobachten", "gering",
+                  "Leert die Android-Protokolle. Was bei der nächsten Prüfung wieder drinsteht, ist ein echter, aktueller Fehler.",
+                  "Alte Einträge sind danach weg (sie werden vorher am PC gesichert).", "Kopie in den Diagnose-Ordner am PC."),
+    "reboot": F("reboot", "Gerät neu starten", "mittel", "Startet das Android-Gerät neu (adb reboot).",
+                "Das Gerät ist etwa 1 Minute weg. Hardware-Overlays sind danach wieder an.", "", manuell=True),
+}
+
+
 def adb_fix(serial: str, fid: str) -> dict:
+    if fid == "killall":
+        _sh(serial, "am kill-all")
+        return {"ok": True, "meldung": "Hintergrund-Apps beendet."}
+    if fid == "trim":
+        _sh(serial, "pm trim-caches 999G", 120)
+        return {"ok": True, "meldung": "Zwischenspeicher aller Apps geleert."}
+    if fid == "dimmen":
+        _sh(serial, "settings put system screen_brightness_mode 0; settings put system screen_brightness 102")
+        return {"ok": True, "meldung": "Helligkeit steht auf 40 %."}
+    if fid == "jarvisneu":
+        _sh(serial, "am force-stop de.devsven.jarvis; sleep 1; monkey -p de.devsven.jarvis -c android.intent.category.LAUNCHER 1", 40)
+        return {"ok": True, "meldung": "Jarvis-App neu gestartet."}
+    if fid == "doze":
+        out = _sh(serial, "dumpsys deviceidle whitelist +de.devsven.jarvis")
+        ok = "Added" in out or "added" in out or not out.strip()
+        return {"ok": ok, "meldung": "Jarvis ist von der Akku-Optimierung ausgenommen." if ok else "Ging nicht: " + out[-160:]}
+    if fid == "logclear":
+        f = BASE / f"adb-protokoll-{re.sub(r'[^A-Za-z0-9]', '_', serial)}-{time.strftime('%Y%m%d-%H%M%S')}.txt"
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(_sh(serial, "logcat -d -t 20000", 90) + "\n---- crash ----\n" + _sh(serial, "logcat -d -b crash", 40), encoding="utf-8")
+        except OSError:
+            pass
+        _sh(serial, "logcat -c; logcat -b crash -c")
+        return {"ok": True, "meldung": f"Protokolle geleert. Kopie: {f.name}. Bei der nächsten Prüfung siehst du nur noch neue Fehler."}
     if fid in ("wlan", "jarvis"):
         if not EINRICHTEN:
             return {"fehler": "Das geht nur, wenn das Gerät am PC mit Jarvis steckt."}
@@ -4465,7 +4523,7 @@ def ev_punkt(ev: list, svcall: list, corprof: dict, behoben: dict) -> dict:
             add(F(f"svcoff:{n}", f"Verwaisten Dienst „{nm}“ abschalten", "gering",
                   f"Das Programm des Dienstes fehlt ({str(x.get('p'))[:80]}). Er ist ein Rest eines deinstallierten Programms und schlägt bei jedem Start fehl.",
                   "Keins, das Programm ist schon weg.", "Die alte Starteinstellung wird gesichert.", admin=True, svc=n, evkey=kk))
-        elif not win and str(x.get("s")) != "Manual":
+        elif not win and str(x.get("s")) != "Manual" and not _svc_geschuetzt(n):
             add(F(f"svcman:{n}", f"„{nm}“ nur bei Bedarf starten", "mittel",
                   f"Stellt den Zusatz-Dienst {n} (nicht von Windows) auf „Manuell“. Er startet dann nur, wenn sein Programm ihn braucht.",
                   "Das zugehörige Programm braucht beim ersten Start etwas länger oder meldet sich, falls es den Dienst im Hintergrund braucht (z. B. Update-Dienste).",
@@ -4524,10 +4582,73 @@ def _adm_svc_cfg(a):
     if not a.get("zurueck") and (win and mode == "disabled" or (win and mode == "demand" and old != "disabled")):
         return {"ok": False, "meldung": f"{n} gehört zu Windows und wird nicht abgeschaltet."}
     code, out = _run(["sc.exe", "config", n, "start=", mode], 30)
-    if mode == "disabled":
+    weg = ""
+    if code and _verweigert(code, out):
+        # Sven 20.12.: „Gaming Services nur bei Bedarf starten“ -> „[SC] OpenService FEHLER 5“. Manche Dienste (Gaming Services,
+        # Store-/Xbox-Dienste, Defender) schützt Windows auch vor Administratoren. Weitere Wege der Reihe nach:
+        # 1. Starteintrag direkt in der Registry, 2. einmalig als SYSTEM (geplante Aufgabe), sonst ehrlich sagen, was geht.
+        code, out, weg = _svc_cfg_ausweich(n, mode)
+    if mode == "disabled" and code == 0:
         _run(["sc.exe", "stop", n], 30)
-    return {"ok": code == 0, "alt": old, "meldung": (f"Dienst {n}: Start jetzt „{ {'auto': 'Automatisch', 'delayed-auto': 'Automatisch (verzögert)', 'demand': 'Manuell', 'disabled': 'Deaktiviert'}.get(mode, mode)}“."
-                                                     if code == 0 else out[-200:])}
+    name = {'auto': 'Automatisch', 'delayed-auto': 'Automatisch (verzögert)', 'demand': 'Manuell', 'disabled': 'Deaktiviert'}.get(mode, mode)
+    if code == 0:
+        return {"ok": True, "alt": old, "meldung": f"Dienst {n}: Start jetzt „{name}“." + (f" (Weg: {weg}, weil Windows den Dienst schützt.)" if weg else "")}
+    if _verweigert(code, out):
+        _svc_schutz_merken(n)
+        return {"ok": False, "geschuetzt": True, "alt": old, "meldung":
+                f"Windows schützt den Dienst {n} auch vor Administratoren (Fehler 5: Zugriff verweigert). Ich habe drei Wege versucht "
+                f"(Dienst-Verwaltung, Registry, als SYSTEM): keiner darf ihn ändern. Das ist kein Defekt. Was geht: "
+                f"1. „Lösung suchen“ zeigt den Weg des Herstellers. 2. „Als erledigt markieren“ blendet die Meldung aus. "
+                f"3. Das zugehörige Programm neu installieren oder deinstallieren, wenn du es nicht brauchst. Beim nächsten Prüfen biete ich das Umstellen für {n} nicht mehr an."}
+    return {"ok": False, "alt": old, "meldung": out[-200:] or f"Umstellen ging nicht (Code {code})."}
+
+
+def _verweigert(code: int, out: str) -> bool:
+    return code == 5 or bool(re.search(r"FEHLER 5|ERROR 5|FAILED 5|Zugriff verweigert|Access is denied|Access denied", out or "", re.I))
+
+
+SVC_SCHUTZ = BASE / "dienste-geschuetzt.json"   # Dienste, die Windows vor Änderungen schützt: nicht mehr zum Umstellen anbieten
+
+
+def _svc_schutz_merken(n: str) -> None:
+    d = _load(SVC_SCHUTZ, {}) or {}
+    d[n.lower()] = time.time()
+    try:
+        _save(SVC_SCHUTZ, d)
+    except OSError:
+        pass
+
+
+def _svc_geschuetzt(n: str) -> bool:
+    return str(n).lower() in (_load(SVC_SCHUTZ, {}) or {})
+
+
+def _svc_cfg_ausweich(n: str, mode: str) -> tuple[int, str, str]:
+    """Starteinstellung ändern, wenn sc.exe mit Fehler 5 scheitert. Rückgabe (Code, Ausgabe, Weg)."""
+    start = {"auto": 2, "delayed-auto": 2, "demand": 3, "disabled": 4}.get(mode)
+    if start is None:
+        return 5, "Zugriff verweigert", ""
+    key = rf"HKLM\SYSTEM\CurrentControlSet\Services\{n}"
+    c, o = _run(["reg", "add", key, "/v", "Start", "/t", "REG_DWORD", "/d", str(start), "/f"], 20)
+    if c == 0:
+        _run(["reg", "add", key, "/v", "DelayedAutostart", "/t", "REG_DWORD", "/d", "1" if mode == "delayed-auto" else "0", "/f"], 20)
+        if _svc_mode(n) in (mode, "") or mode == "delayed-auto":
+            return 0, "", "Registry"
+    # Einmalige Aufgabe als SYSTEM: SYSTEM darf viele Dienste ändern, die Administratoren verwehrt sind
+    tn = "JarvisDienstStart"
+    cmd = f'sc.exe config {n} start= {mode}'
+    _run(["schtasks", "/create", "/tn", tn, "/sc", "once", "/st", "23:59", "/sd", "01/01/2099", "/ru", "SYSTEM", "/rl", "HIGHEST", "/tr", cmd, "/f"], 30)
+    c2, o2 = _run(["schtasks", "/run", "/tn", tn], 30)
+    ok = False
+    for _ in range(15):
+        time.sleep(1)
+        if _svc_mode(n) == mode:
+            ok = True
+            break
+    _run(["schtasks", "/delete", "/tn", tn, "/f"], 30)
+    if ok:
+        return 0, "", "als SYSTEM"
+    return 5, (o or o2 or "Zugriff verweigert"), ""
 
 
 def _adm_net_prof(a):
