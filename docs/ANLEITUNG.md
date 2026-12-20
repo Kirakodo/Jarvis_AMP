@@ -681,6 +681,26 @@ Vorlieben je Person: „Merk dir, ich trinke am liebsten Tee“, „Was mag ich?
 **MCP-Server:** Unter Werkzeuge → MCP Adresse (Streamable HTTP) und optional Token eintragen. Ihre Werkzeuge stehen Jarvis
 danach im Gespräch zur Verfügung und erscheinen unter Freigaben.
 
+## Jarvis als Agent (planen, selbst prüfen, aus Fehlern lernen, Ziele)
+
+Jarvis arbeitet wie ein Agent: Er zerlegt Aufträge, nutzt Werkzeuge, prüft sein Ergebnis und lernt dazu. Alles per Sprache.
+
+- **Planen:** Bei mehrteiligen Aufträgen („Wie wird das Wetter morgen und dann trag mir einen Termin um 9 ein“) macht er erst
+  einen kurzen Plan und arbeitet ihn Schritt für Schritt ab.
+- **Selbstprüfung:** Vor der Antwort prüft er, ob wirklich alles erledigt ist. Fehlt etwas, macht er gezielt weiter
+  (höchstens zwei Extra-Runden). Bei einfachen Aufträgen ohne Fehler entfällt die Prüfung (schneller, günstiger).
+- **Erfahrungen:** Ging ein Werkzeug schief oder korrigierst du ihn („Nein, ich meinte …“), zieht er eine kurze Lehre daraus.
+  Die steht danach in jedem Gespräch im Prompt, kommt bei Fehlern als Tipp und steht im Gehirn (Art „Erfahrung“).
+  „Was hast du gelernt?“, „Merk dir als Lehre: …“, „Schalte Erfahrung 2 ab“ (wird nie gelöscht, nur abgeschaltet).
+- **Abläufe:** Werkzeug-Folgen, die geklappt haben, merkt er sich und schlägt sie bei ähnlichen Aufträgen wieder vor.
+- **Ziele:** „Behalte im Auge, ob die RTX 5090 unter 1500 € fällt“ oder „Sag mir Bescheid, sobald die neue Version raus ist“.
+  Er prüft selbst regelmäßig (Standard stündlich, mindestens alle 10 Minuten, als Gedanke) und meldet sich per Push
+  (Push-Art „Ziele“). „Welche Ziele verfolgst du?“, „Ziel 1 aus“, „Prüf Ziel 2 jetzt“. Erreichte Ziele bleiben als Verlauf.
+- **Ehrlich und Rückfragen:** Er sagt, wenn er etwas nur vermutet, und fragt nur, wenn eine Angabe fehlt, die kein Werkzeug
+  herausfinden kann, dann mit Antwortvorschlägen.
+- **Schalter:** „Was kannst du als Agent?“ zeigt alles samt Schaltern. „Selbstprüfung aus“, „Planen an“, „Lernen aus Fehlern aus“,
+  „Abläufe aus“, „Ziele aus“. Übersicht für Programme: `GET /j/agent/kern`.
+
 ## Zuhör-Modus (nur mitschreiben, danach Notizen oder Aufgaben)
 
 Knopf **Zuhören** oben im HUD, unter dem Jarvis-Kreis oder am Handy unter **Mehr**. Oder sag/tippe „Jarvis, hör nur zu“ bzw. „Schreib mit“.
