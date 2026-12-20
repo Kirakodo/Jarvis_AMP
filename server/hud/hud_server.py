@@ -67507,7 +67507,8 @@ def _r1_treiber_zustimmung() -> bool:
 # WinUSB für den R1-Preloader (0E8D:2000), wie Zadig/libwdi: INF nutzt den Windows-eigenen, von Microsoft signierten winusb.sys
 # (läuft mit Speicherintegrität). Der Katalog wird mit einem nur auf diesem PC gültigen Zertifikat signiert; dessen privater
 # Schlüssel wird sofort wieder gelöscht. Vorher: UsbDk-Reste und blockierte MediaTek-Pakete für 0E8D:2000 entfernen.
-R1_WIN_WINUSB = r"""trap { Add-Content (Join-Path (Join-Path $env:TEMP 'jarvis-r1-winusb') 'treiber.log') "Fehler: $_"; continue }
+R1_WIN_WINUSB = r"""Import-Module Microsoft.PowerShell.Security, PKI -ErrorAction SilentlyContinue  # Laufwerk Cert: + New-SelfSignedCertificate
+trap { Add-Content (Join-Path (Join-Path $env:TEMP 'jarvis-r1-winusb') 'treiber.log') "Fehler: $_"; continue }
 $ErrorActionPreference = 'Continue'
 $t = Join-Path $env:TEMP 'jarvis-r1-winusb'; Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $t | Out-Null; Set-Location $t
