@@ -89,11 +89,12 @@ if a[:1] == ["root"]:
 if a[:1] == ["wait-for-device"]:
     sys.exit(0)
 if a[:1] == ["install"]:
-    put(alte_app=False, installiert=a[-1]); print("Performing Streamed Install\\nSuccess"); sys.exit(0)
+    put(alte_app=False, installiert=a[-1], app_ver="2.0.61"); print("Performing Streamed Install\\nSuccess"); sys.exit(0)
 if a[:1] == ["push"]:
     put(pushed=a[2], pushed_size=Path(a[1]).stat().st_size); print("1 file pushed. 12.3 MB/s"); sys.exit(0)
 if a[:1] == ["reboot"]:
-    if a[1:2] == ["recovery"] and m == "lineage" and s.get("update_test"):
+    put(sysui_lebt=not s.get("sysui_aus"))
+    if a[1:2] == ["recovery"] and m == "lineage":
         put(mode="twrp", installed=False)
     elif m == "twrp" and s.get("installed"):
         put(mode="lineage", root=False, kiosk=True)  # wie das Image: Kiosk Satellite als Geräte-Besitzer
@@ -107,6 +108,8 @@ if a[:1] == ["shell"]:
     if "ro.product.device" in c:
         print("rook\\nEcho Spot\\n" + ("3.7.0_9-0" if m == "twrp" else ""))
     elif "ro.twrp.version" in c: print("3.7.0_9-0" if m == "twrp" else "")
+    elif "versionName" in c: print("    versionName=" + s.get("app_ver", "2.0.50"))
+    elif "ro.lineage.version" in c: print("18.1-20261202-UNOFFICIAL-rook" if m == "lineage" else "")
     elif c.startswith("twrp wipe"): put(wiped=st().get("wiped", []) + [c.split()[-1]]); print("Done processing script file")
     elif c.startswith("twrp install"):
         if not s.get("pushed"): print("Error installing zip file"); sys.exit(1)
@@ -133,9 +136,12 @@ if a[:1] == ["shell"]:
     elif c.strip() == "id -u": print("0" if s.get("root") else "2000")
     elif c.startswith("pm list packages -d"): print("package:com.android.systemui" if s.get("sysui_aus") else "")
     elif c.startswith("pm disable-user --user 0 com.android.systemui"):
-        if s.get("root"): put(sysui_aus=True); print("Package com.android.systemui new state: disabled-user")
+        if s.get("root"): put(sysui_aus=True, sysui_lebt=True); print("Package com.android.systemui new state: disabled-user")
         else: print("java.lang.SecurityException: Shell cannot change component state for com.android.systemui"); sys.exit(1)
-    elif c.startswith("pm enable com.android.systemui"): put(sysui_aus=False); print("Package com.android.systemui new state: enabled")
+    elif c.startswith("pidof com.android.systemui"): print("1234" if s.get("sysui_lebt", not s.get("sysui_aus")) else "")
+    elif c.startswith("am force-stop com.android.systemui"):
+        if s.get("root") and not s.get("kill_fest"): put(sysui_lebt=False)
+    elif c.startswith("pm enable com.android.systemui"): put(sysui_aus=False, sysui_lebt=True); print("Package com.android.systemui new state: enabled")
     elif c.startswith("stat -c %u"): print("10123")
     elif "shared_prefs" in c: print("OK")
     sys.exit(0)
@@ -323,6 +329,19 @@ check("adb reboot recovery" in L and "twrp install /sdcard/update.zip" in L and 
 check(json.loads((SPOT_DIR / "image" / "installiert.json").read_text()).get("tag") == "rook-test2", "neues Image gemerkt")
 h.SPOT_IMG_FEST["tag"] = "rook-test"
 state(update_test=False)
+
+# ------------------------------------------------------------------ 1c) Umflashen am schon umgeflashten Spot (Sven 20.12.: Abbruch bei 19 %)
+LOG.unlink()
+check(state().get("mode") == "lineage", "Spot läuft vor dem erneuten Umflashen mit LineageOS")
+h._pc_do("spot_flash", {"sicherung": False, "url": "https://jarvis.example:8765", "fp": "ab" * 32})
+j = wait_job(60)
+L = flog()
+check(j.get("ok") is True and "firebreak unlock" not in L and "längst entsperrt" in j.get("log", "") and "adb reboot recovery" in L
+      and "twrp install /sdcard/update.zip" in L, f"schon LineageOS: Entsperren übersprungen, neu aufgespielt ({j.get('meldung')})\n{j.get('log', '')[-1200:] if not j.get('ok') else ''}")
+_kt = h._spot_fb_klartext(["com.amazon.device.software.ota is not hidden yet.", "ERROR: com.amazon.device.software.ota is not hidden; an update would replace",
+                           "the boot image and remove root"], 1)
+check("Fire OS will sich gerade selbst aktualisieren" in _kt and "nochmal" in _kt, f"firebreak-OTA-Fehler verständlich: {_kt}")
+check(h._spot_fb_klartext(["x", "ERROR: kaputt beim", "Schreiben"], 1) == "kaputt beim Schreiben", "ERROR-Zeile ganz statt halbem Satz")
 
 # ------------------------------------------------------------------ 2) Sicherheit
 LOG.unlink()
@@ -603,6 +622,7 @@ try:
     check(False, "bleibender Zertifikatsfehler meldet sich")
 except RuntimeError as e:
     check("Virenschutz" in str(e) and "api.github.com" in str(e), "bleibender Zertifikatsfehler: klare Meldung mit Hinweis")
+hud_src_all = (ROOT / "server/hud/hud_server.py").read_text(encoding="utf-8")
 # Sven (20.12.): „nichts am Gerät machen“ – steckt der Spot am PC, sperrt Jarvis Android selbst (alte App -> neue App, dann Besitzer)
 state(mode="lineage", jarvis_owner="", alte_app=True, kiosk=False, gestartet="")
 _ap, _uo = h._adb_pc, h._urlopen_heil
@@ -618,6 +638,17 @@ check(r["ok"] and sx.get("jarvis_owner") == "de.devsven.jarvis/.Besitzer" and "a
       and "--ez geraet true" in sx.get("gestartet", ""), f"Spot am PC: neue App + Sperre ohne Klick ({r})")
 r2 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
 check(r2["ok"] and r2.get("meldung") == "schon gesperrt", "schon gesperrt: nichts doppelt")
+# Sven (20.12.): „Das Android-Menü geht immer noch auf“ – gesperrter Spot mit alter App: PC spielt die neue still auf
+_al = dict(h._app_latest)
+h._app_latest.update(v="2.0.61", t=time.time(), je={"spot": "2.0.61"})
+state(app_ver="2.0.55", installiert="", gestartet="")
+ra = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check("2.0.55 → 2.0.61" in (ra.get("app") or "") and "auto-jarvis-spot.apk" in state().get("installiert", "")
+      and "android_leisten false" in state().get("gestartet", ""), f"gesperrter Spot mit alter App: neue App per USB ({ra.get('app')})")
+rb = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(not rb.get("app"), "App aktuell: nichts doppelt")
+h._app_latest.clear(); h._app_latest.update(_al)
+check(h.ECHO_PFLEGE_ALLE <= 900 and 'target=_echo_pflege_lauf, args=(ser, z["echo_art"]' in hud_src_all, "dauerhaft angesteckter Echo wird regelmäßig nachgepflegt")
 state(jarvis_owner="", kiosk=True, owner_rm=False, alte_app=False)
 r3 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
 check(not r3["ok"] and "Nur Jarvis einrichten" in r3.get("meldung", ""), f"andere Besitzer-App: ehrlicher Hinweis ({r3.get('meldung')})")
@@ -628,6 +659,15 @@ h._echo_leisten_flag().unlink(missing_ok=True)
 state(jarvis_owner="de.devsven.jarvis/.Besitzer", kiosk=False, root=False, echo_root=False, sysui_aus=False)
 r4 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
 check(state().get("sysui_aus") and "ganz weg" in r4.get("leisten", ""), f"Spot am PC: Android-Leisten ganz weg ohne Klick, root selbst geholt ({r4})")
+check(not state().get("sysui_lebt"), "abgeschaltete System-Oberfläche auch beendet (zeichnet keine Leisten mehr)")
+# Sven (20.12.): „wurde angewendet, aber Leisten sind noch da und kommen bei jedem Tippen wieder“ – abgeschaltet, Prozess lebt weiter
+state(sysui_aus=True, sysui_lebt=True, root=False, echo_root=False)
+rl = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(not state().get("sysui_lebt") and "ganz weg" in (rl.get("leisten") or ""), f"abgeschaltet, aber lief noch: jetzt beendet ({rl.get('leisten')})")
+state(sysui_lebt=True, kill_fest=True, root=False, echo_root=False)
+rk = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(not state().get("sysui_lebt") and "neu gestartet" in (rk.get("leisten") or ""), f"lässt sich nicht beenden: Echo neu gestartet ({rk.get('leisten')})")
+state(kill_fest=False)
 h._adb_pc_state["G0SPOT"] = {"name": "Echo Spot (USB am Test-PC)", "stop": h.threading.Event()}
 r5 = h._spot_pc_do("spot_leisten", {"an": True})
 check(not state().get("sysui_aus") and h._echo_leisten_flag().is_file() and "wieder da" in r5["meldung"], f"Android-Leisten zurückholen ({r5['meldung']})")

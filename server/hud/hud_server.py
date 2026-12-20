@@ -46497,6 +46497,11 @@ def _echo_sysui_aus(sh) -> bool:
     return f"package:{ECHO_SYSUI}" in [ln.strip() for ln in sh(f"pm list packages -d {ECHO_SYSUI}", 20).splitlines()]
 
 
+def _echo_sysui_laeuft(sh) -> bool:
+    """Läuft der Prozess der System-Oberfläche noch (zeichnet die Leisten), obwohl das Paket abgeschaltet ist?"""
+    return bool(sh(f"pidof {ECHO_SYSUI}", 15).strip().split())
+
+
 def _echo_leisten_flag() -> Path:
     """Gibt es diese Datei am PC, hat Sven die Android-Leisten bewusst zurückgeholt: dann blendet Jarvis sie nicht selbst wieder aus."""
     return _spot_dir() / "android-leisten-an"
@@ -46514,8 +46519,10 @@ def _echo_leisten(ser: str, weg: bool = True) -> str:
     weg; Jarvis bringt eigene mit). Rückgängig mit weg=False (`pm enable`). Braucht root (Echo-Image: echo_service adb root on)."""
     sh = lambda c, t=30: _adb_pc_run(ser, "shell", c, timeout=t)[1].decode(errors="ignore")  # noqa: E731
     aus = _echo_sysui_aus(sh)
-    if weg == aus:
-        return "Android-Leisten sind schon weg." if weg else "Android-Leisten sind schon da."
+    if weg and aus and not _echo_sysui_laeuft(sh):
+        return "Android-Leisten sind schon weg."
+    if not weg and not aus:
+        return "Android-Leisten sind schon da."
     if sh("id -u", 15).strip() != "0":
         sh("echo_service adb root on", 20)  # LineageOS-Image für Echos: adb root ist ab Werk aus
         _adb_pc_run(ser, "root", timeout=30)
@@ -46527,10 +46534,28 @@ def _echo_leisten(ser: str, weg: bool = True) -> str:
     if weg:
         sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true --ez android_leisten false", 20)  # Jarvis vorne, App blendet sie selbst auch aus
         time.sleep(1)
-        r = sh(f"pm disable-user --user 0 {ECHO_SYSUI}", 30)
+        r = sh(f"pm disable-user --user 0 {ECHO_SYSUI}", 30) if not aus else ""
         ok = _echo_sysui_aus(sh)
-        sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true", 20)
-        return "Android-Leisten sind ganz weg (keine Statusleiste, kein Zurück-Pfeil)." if ok else "Android-Leisten ließen sich nicht entfernen: " + r.strip()[-120:]
+        if not ok:
+            return "Android-Leisten ließen sich nicht entfernen: " + r.strip()[-120:]
+        # Sven (20.12.): „wurde angewendet, aber Leisten sind noch da und kommen bei jedem Tippen wieder“. Abgeschaltet heißt nicht
+        # beendet: die laufende System-Oberfläche zeichnet weiter. Darum beenden und prüfen; lebt sie weiter, Neustart (startet nicht mehr).
+        sh(f"am force-stop {ECHO_SYSUI}; pkill -f {ECHO_SYSUI}; killall {ECHO_SYSUI}", 20)
+        time.sleep(2)
+        neu = ""
+        if _echo_sysui_laeuft(sh):
+            _adb_pc_run(ser, "reboot", timeout=30)
+            time.sleep(5)
+            _adb_pc_run(ser, "wait-for-device", timeout=180)
+            for _ in range(60):
+                if sh("getprop sys.boot_completed", 10).strip() == "1":
+                    break
+                time.sleep(2)
+            neu = " Der Echo wurde dafür neu gestartet."
+        sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true --ez android_leisten false", 20)
+        if _echo_sysui_laeuft(sh):
+            return "System-Oberfläche ist abgeschaltet, läuft aber noch weiter." + neu + " Bitte Echo kurz vom Strom nehmen."
+        return "Android-Leisten sind ganz weg (keine Statusleiste, kein Zurück-Pfeil)." + neu
     sh(f"am start -n {R1_PKG}/.MainActivity --ez android_leisten true", 20)  # App (api 23) gibt die System-Oberfläche frei
     time.sleep(1)
     r = sh(f"pm enable {ECHO_SYSUI}", 30)
@@ -46554,6 +46579,47 @@ def echo_leisten_alle(weg: bool) -> dict:
     return {"meldung": " ".join(f"{n}: {t}" for n, t in out.items()), "geraete": out}
 
 
+def _echo_app_neueste(art: str) -> str:
+    """Neueste App-Version für Echo/R1 aus dem Release-Text (am PC läuft der App-Prüfer nicht immer: dann selbst nachsehen)."""
+    v, _ = _app_info(art)
+    if v and time.time() - _app_latest.get("t", 0) < 3600:
+        return v
+    try:
+        req = _urlreq.Request(f"https://api.github.com/repos/{REPO}/releases/tags/android-app",
+                              headers={"Accept": "application/vnd.github+json", "User-Agent": "jarvis-hud"})
+        with _urlopen_heil(req, 20) as r:
+            body = (_json.loads(r.read().decode("utf-8", "ignore")) or {}).get("body") or ""
+        m = _re.search(APP_GERAETE.get(art, APP_GERAETE["handy"])[0] + r"\s+(\d+\.\d+\.\d+)", body) or _re.search(r"Jarvis-App\s+(\d+\.\d+\.\d+)", body)
+        return m.group(1) if m else v
+    except Exception:  # noqa: BLE001
+        return v
+
+
+def _echo_app_aktuell(ser: str, art: str, sh) -> str:
+    """Sven (20.12.): „Das Android-Menü geht immer noch auf“, die neue App war noch nicht auf dem Spot (ein gesperrtes Gerät
+    fragt nicht nach Updates). Am PC: Version auf dem Gerät mit dem Release vergleichen, ältere App still per adb ersetzen."""
+    m = _re.search(r"versionName=(\S+)", sh(f"dumpsys package {R1_PKG} | grep versionName", 20))
+    drauf = m.group(1) if m else ""
+    neu = _echo_app_neueste(art)
+    if not neu or (drauf and _ver_tuple(drauf) >= _ver_tuple(neu)):
+        return ""
+    datei = APP_GERAETE.get(art, APP_GERAETE["handy"])[1]
+    ziel = _r1_dir() / f"auto-{datei}"
+    for url in (R1_APK.rsplit("/", 1)[0] + "/" + datei, R1_APK):
+        try:
+            with _urlopen_heil(_urlreq.Request(url, headers={"User-Agent": "Jarvis"}), 180) as resp, open(ziel, "wb") as f:
+                f.write(resp.read())
+            break
+        except Exception:  # noqa: BLE001
+            continue
+    if not ziel.is_file() or ziel.stat().st_size < 100_000:
+        return f"Neue App {neu} ließ sich nicht laden (drauf: {drauf or '?'})."
+    code, o = _adb_pc_run(ser, "install", "-r", "-g", str(ziel), timeout=300)
+    txt = o.decode(errors="ignore")
+    sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true --ez android_leisten false", 20)
+    return f"App {drauf or '?'} → {neu} aufgespielt." if "Success" in txt else f"App-Update {neu} ging nicht: " + txt.strip()[-120:]
+
+
 def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
     """Sven (20.12.): „Ich will nichts am Gerät direkt machen müssen.“ Steckt ein Echo/R1 mit Jarvis per USB am PC, bringt Jarvis
     ihn selbst auf Stand, ohne Klick: fehlt die Sperre (Geräte-Besitzer), erst die neueste App aufspielen (falls sie .Besitzer noch
@@ -46570,7 +46636,10 @@ def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
             return out
         if f"{R1_PKG}/" in sh("dumpsys device_policy | grep -i -A3 'Device Owner'", 20):
             out.update(ok=True, meldung="schon gesperrt")
-            if not _echo_leisten_flag().is_file() and not _echo_sysui_aus(sh):
+            out["app"] = _echo_app_aktuell(ser, art, sh)
+            if out["app"]:
+                _echo_auto_log(name, out["app"])
+            if not _echo_leisten_flag().is_file() and (not _echo_sysui_aus(sh) or _echo_sysui_laeuft(sh)):
                 out["leisten"] = _echo_leisten(ser, True)
                 _echo_auto_log(name, out["leisten"])
             _adb_pc_state.get(ser, {})["pflege"] = out
@@ -46612,6 +46681,18 @@ def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
     return out
 
 
+ECHO_PFLEGE_ALLE = 600
+
+
+def _echo_pflege_lauf(ser: str, art: str, name: str) -> None:
+    z = _adb_pc_state.get(ser) or {}
+    z["pflege_laeuft"] = True
+    try:
+        _echo_auto_pflege(ser, art, name)
+    finally:
+        z["pflege_laeuft"] = False
+
+
 def _adb_hosts_loop() -> None:
     """Am PC: alle 10 s nachsehen, welche Android-Geräte per USB (adb) da sind, und je Gerät Diagnose + Fernsteuerung anbieten."""
     time.sleep(12)
@@ -46627,6 +46708,12 @@ def _adb_hosts_loop() -> None:
             da = {x["serial"]: x for x in m.adb_liste() if x["zustand"] == "device" and not x["serial"].startswith("emulator-")}
             for ser, x in da.items():
                 if ser in _adb_pc_state and not _adb_pc_state[ser]["stop"].is_set():
+                    # Dauerhaft angesteckter Echo/R1: alle 10 Min nachpflegen (neue App, Leisten wieder weg), nicht nur beim Anstecken
+                    z = _adb_pc_state[ser]
+                    if z.get("echo_art") and time.time() - z.get("pflege_t", 0) > ECHO_PFLEGE_ALLE and not z.get("pflege_laeuft"):
+                        z["pflege_t"] = time.time()
+                        threading.Thread(target=_echo_pflege_lauf, args=(ser, z["echo_art"], z["name"]), daemon=True,
+                                         name=f"echo-auto-{ser}").start()
                     continue
                 _, pr = _adb_pc_run(ser, "shell", "getprop ro.product.model; getprop ro.build.version.release; getprop ro.lineage.version", timeout=15)
                 ln = (pr.decode(errors="ignore").splitlines() + ["", "", ""])[:3]
@@ -46639,7 +46726,8 @@ def _adb_hosts_loop() -> None:
                 threading.Thread(target=_adb_diag_host, args=(ser, info, ev), daemon=True, name=f"adb-diag-{ser}").start()
                 threading.Thread(target=_adb_fern_host, args=(ser, info, ev), daemon=True, name=f"adb-fern-{ser}").start()
                 if nice in ("Echo Spot", "Rabbit R1") and os.environ.get("JARVIS_ECHO_AUTO", "1") != "0":
-                    threading.Thread(target=_echo_auto_pflege, args=(ser, "r1" if nice == "Rabbit R1" else "spot", info["name"]),
+                    _adb_pc_state[ser].update(echo_art="r1" if nice == "Rabbit R1" else "spot", pflege_t=time.time())
+                    threading.Thread(target=_echo_pflege_lauf, args=(ser, _adb_pc_state[ser]["echo_art"], info["name"]),
                                      daemon=True, name=f"echo-auto-{ser}").start()
                 print(f"[adb] {info['name']} per USB erkannt: Diagnose + Fernsteuerung bereit", flush=True)
             for ser in list(_adb_pc_state):
@@ -67791,8 +67879,21 @@ def _spot_fb(job: dict, log, args: list[str], p0: float, p1: float, timeout: flo
         except Exception:
             pass
     if code != 0:
-        raise RuntimeError(f"{fehler}: " + (tail[-1][:240] if tail else f"Code {code}"))
+        raise RuntimeError(f"{fehler}: " + _spot_fb_klartext(tail, code))
     return "\n".join(tail)
+
+
+def _spot_fb_klartext(tail: list[str], code: int) -> str:
+    """firebreak-Fehler verständlich machen (die letzte Zeile allein war oft ein halber Satz, z. B. „the boot image and remove root“)."""
+    txt = " ".join(tail[-6:])
+    if "software.ota" in txt and "not hidden" in txt:
+        return ("Fire OS will sich gerade selbst aktualisieren (Amazon-Update-Dienst läuft noch). Es wurde nichts geschrieben. "
+                "Spot vom Strom nehmen, wieder einstecken, 2 Minuten warten (nicht mit WLAN verbinden) und nochmal „Umflashen“.")
+    err = [t for t in tail if t.strip().upper().startswith("ERROR")]
+    if err:
+        i = tail.index(err[-1])
+        return " ".join(t.strip() for t in tail[i:i + 3])[6:].strip(" :")[:300]
+    return tail[-1][:240] if tail else f"Code {code}"
 
 
 def _spot_fb_lauf(job: dict, log, args: list[str], opts: list[str], p0: float, p1: float, timeout: float,
@@ -68039,9 +68140,20 @@ def _spot_flash(job: dict, log, a: dict) -> str:
     if x["weg"] != "root":
         _r1_step(job, log, "LineageOS laden und prüfen", 8)
         img = _spot_image(job, log, 8, 18, m)
-    st = _spot_state()["zustand"]
+    st1 = _spot_state()
+    st = st1["zustand"]
+    lin = ""
+    if st == "adb" and st1.get("geraet"):
+        os.environ["ANDROID_SERIAL"] = st1["geraet"]
+        lin = _r1_sh("getprop ro.lineage.version", 15).strip()
     if st == "twrp":
         log(f"{x['kurz']} ist schon entsperrt (TWRP läuft).", 50)
+    elif lin:
+        # Sven (20.12.): Umflashen am schon umgeflashten Spot brach bei 19 % ab („software.ota is not hidden“). LineageOS läuft nur
+        # auf einem entsperrten Gerät: Entsperren überspringen und direkt über TWRP neu aufspielen.
+        log(f"{x['kurz']} läuft schon mit LineageOS {lin}, ist also längst entsperrt. Entsperren wird übersprungen, "
+            "Jarvis spielt das System neu auf.", 50)
+        _r1_adb("reboot", "recovery", timeout=30)
     else:
         _r1_step(job, log, "Entsperren (amonet-rook)" if m == "rook" else "Entsperren (firebreak)", 19, x["start"] if st == "keins" else "")
         job["abbrechbar"] = False  # firebreak schreibt den Startbereich: ab hier nicht mehr abbrechen
