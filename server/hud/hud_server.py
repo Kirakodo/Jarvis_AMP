@@ -46554,6 +46554,47 @@ def echo_leisten_alle(weg: bool) -> dict:
     return {"meldung": " ".join(f"{n}: {t}" for n, t in out.items()), "geraete": out}
 
 
+def _echo_app_neueste(art: str) -> str:
+    """Neueste App-Version für Echo/R1 aus dem Release-Text (am PC läuft der App-Prüfer nicht immer: dann selbst nachsehen)."""
+    v, _ = _app_info(art)
+    if v and time.time() - _app_latest.get("t", 0) < 3600:
+        return v
+    try:
+        req = _urlreq.Request(f"https://api.github.com/repos/{REPO}/releases/tags/android-app",
+                              headers={"Accept": "application/vnd.github+json", "User-Agent": "jarvis-hud"})
+        with _urlopen_heil(req, 20) as r:
+            body = (_json.loads(r.read().decode("utf-8", "ignore")) or {}).get("body") or ""
+        m = _re.search(APP_GERAETE.get(art, APP_GERAETE["handy"])[0] + r"\s+(\d+\.\d+\.\d+)", body) or _re.search(r"Jarvis-App\s+(\d+\.\d+\.\d+)", body)
+        return m.group(1) if m else v
+    except Exception:  # noqa: BLE001
+        return v
+
+
+def _echo_app_aktuell(ser: str, art: str, sh) -> str:
+    """Sven (20.12.): „Das Android-Menü geht immer noch auf“, die neue App war noch nicht auf dem Spot (ein gesperrtes Gerät
+    fragt nicht nach Updates). Am PC: Version auf dem Gerät mit dem Release vergleichen, ältere App still per adb ersetzen."""
+    m = _re.search(r"versionName=(\S+)", sh(f"dumpsys package {R1_PKG} | grep versionName", 20))
+    drauf = m.group(1) if m else ""
+    neu = _echo_app_neueste(art)
+    if not neu or (drauf and _ver_tuple(drauf) >= _ver_tuple(neu)):
+        return ""
+    datei = APP_GERAETE.get(art, APP_GERAETE["handy"])[1]
+    ziel = _r1_dir() / f"auto-{datei}"
+    for url in (R1_APK.rsplit("/", 1)[0] + "/" + datei, R1_APK):
+        try:
+            with _urlopen_heil(_urlreq.Request(url, headers={"User-Agent": "Jarvis"}), 180) as resp, open(ziel, "wb") as f:
+                f.write(resp.read())
+            break
+        except Exception:  # noqa: BLE001
+            continue
+    if not ziel.is_file() or ziel.stat().st_size < 100_000:
+        return f"Neue App {neu} ließ sich nicht laden (drauf: {drauf or '?'})."
+    code, o = _adb_pc_run(ser, "install", "-r", "-g", str(ziel), timeout=300)
+    txt = o.decode(errors="ignore")
+    sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true --ez android_leisten false", 20)
+    return f"App {drauf or '?'} → {neu} aufgespielt." if "Success" in txt else f"App-Update {neu} ging nicht: " + txt.strip()[-120:]
+
+
 def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
     """Sven (20.12.): „Ich will nichts am Gerät direkt machen müssen.“ Steckt ein Echo/R1 mit Jarvis per USB am PC, bringt Jarvis
     ihn selbst auf Stand, ohne Klick: fehlt die Sperre (Geräte-Besitzer), erst die neueste App aufspielen (falls sie .Besitzer noch
@@ -46570,6 +46611,9 @@ def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
             return out
         if f"{R1_PKG}/" in sh("dumpsys device_policy | grep -i -A3 'Device Owner'", 20):
             out.update(ok=True, meldung="schon gesperrt")
+            out["app"] = _echo_app_aktuell(ser, art, sh)
+            if out["app"]:
+                _echo_auto_log(name, out["app"])
             if not _echo_leisten_flag().is_file() and not _echo_sysui_aus(sh):
                 out["leisten"] = _echo_leisten(ser, True)
                 _echo_auto_log(name, out["leisten"])
@@ -46612,6 +46656,18 @@ def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
     return out
 
 
+ECHO_PFLEGE_ALLE = 600
+
+
+def _echo_pflege_lauf(ser: str, art: str, name: str) -> None:
+    z = _adb_pc_state.get(ser) or {}
+    z["pflege_laeuft"] = True
+    try:
+        _echo_auto_pflege(ser, art, name)
+    finally:
+        z["pflege_laeuft"] = False
+
+
 def _adb_hosts_loop() -> None:
     """Am PC: alle 10 s nachsehen, welche Android-Geräte per USB (adb) da sind, und je Gerät Diagnose + Fernsteuerung anbieten."""
     time.sleep(12)
@@ -46627,6 +46683,12 @@ def _adb_hosts_loop() -> None:
             da = {x["serial"]: x for x in m.adb_liste() if x["zustand"] == "device" and not x["serial"].startswith("emulator-")}
             for ser, x in da.items():
                 if ser in _adb_pc_state and not _adb_pc_state[ser]["stop"].is_set():
+                    # Dauerhaft angesteckter Echo/R1: alle 10 Min nachpflegen (neue App, Leisten wieder weg), nicht nur beim Anstecken
+                    z = _adb_pc_state[ser]
+                    if z.get("echo_art") and time.time() - z.get("pflege_t", 0) > ECHO_PFLEGE_ALLE and not z.get("pflege_laeuft"):
+                        z["pflege_t"] = time.time()
+                        threading.Thread(target=_echo_pflege_lauf, args=(ser, z["echo_art"], z["name"]), daemon=True,
+                                         name=f"echo-auto-{ser}").start()
                     continue
                 _, pr = _adb_pc_run(ser, "shell", "getprop ro.product.model; getprop ro.build.version.release; getprop ro.lineage.version", timeout=15)
                 ln = (pr.decode(errors="ignore").splitlines() + ["", "", ""])[:3]
@@ -46639,7 +46701,8 @@ def _adb_hosts_loop() -> None:
                 threading.Thread(target=_adb_diag_host, args=(ser, info, ev), daemon=True, name=f"adb-diag-{ser}").start()
                 threading.Thread(target=_adb_fern_host, args=(ser, info, ev), daemon=True, name=f"adb-fern-{ser}").start()
                 if nice in ("Echo Spot", "Rabbit R1") and os.environ.get("JARVIS_ECHO_AUTO", "1") != "0":
-                    threading.Thread(target=_echo_auto_pflege, args=(ser, "r1" if nice == "Rabbit R1" else "spot", info["name"]),
+                    _adb_pc_state[ser].update(echo_art="r1" if nice == "Rabbit R1" else "spot", pflege_t=time.time())
+                    threading.Thread(target=_echo_pflege_lauf, args=(ser, _adb_pc_state[ser]["echo_art"], info["name"]),
                                      daemon=True, name=f"echo-auto-{ser}").start()
                 print(f"[adb] {info['name']} per USB erkannt: Diagnose + Fernsteuerung bereit", flush=True)
             for ser in list(_adb_pc_state):

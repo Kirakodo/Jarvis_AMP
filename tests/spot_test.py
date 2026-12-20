@@ -89,7 +89,7 @@ if a[:1] == ["root"]:
 if a[:1] == ["wait-for-device"]:
     sys.exit(0)
 if a[:1] == ["install"]:
-    put(alte_app=False, installiert=a[-1]); print("Performing Streamed Install\\nSuccess"); sys.exit(0)
+    put(alte_app=False, installiert=a[-1], app_ver="2.0.61"); print("Performing Streamed Install\\nSuccess"); sys.exit(0)
 if a[:1] == ["push"]:
     put(pushed=a[2], pushed_size=Path(a[1]).stat().st_size); print("1 file pushed. 12.3 MB/s"); sys.exit(0)
 if a[:1] == ["reboot"]:
@@ -107,6 +107,7 @@ if a[:1] == ["shell"]:
     if "ro.product.device" in c:
         print("rook\\nEcho Spot\\n" + ("3.7.0_9-0" if m == "twrp" else ""))
     elif "ro.twrp.version" in c: print("3.7.0_9-0" if m == "twrp" else "")
+    elif "versionName" in c: print("    versionName=" + s.get("app_ver", "2.0.50"))
     elif "ro.lineage.version" in c: print("18.1-20261202-UNOFFICIAL-rook" if m == "lineage" else "")
     elif c.startswith("twrp wipe"): put(wiped=st().get("wiped", []) + [c.split()[-1]]); print("Done processing script file")
     elif c.startswith("twrp install"):
@@ -617,6 +618,7 @@ try:
     check(False, "bleibender Zertifikatsfehler meldet sich")
 except RuntimeError as e:
     check("Virenschutz" in str(e) and "api.github.com" in str(e), "bleibender Zertifikatsfehler: klare Meldung mit Hinweis")
+hud_src_all = (ROOT / "server/hud/hud_server.py").read_text(encoding="utf-8")
 # Sven (20.12.): „nichts am Gerät machen“ – steckt der Spot am PC, sperrt Jarvis Android selbst (alte App -> neue App, dann Besitzer)
 state(mode="lineage", jarvis_owner="", alte_app=True, kiosk=False, gestartet="")
 _ap, _uo = h._adb_pc, h._urlopen_heil
@@ -632,6 +634,17 @@ check(r["ok"] and sx.get("jarvis_owner") == "de.devsven.jarvis/.Besitzer" and "a
       and "--ez geraet true" in sx.get("gestartet", ""), f"Spot am PC: neue App + Sperre ohne Klick ({r})")
 r2 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
 check(r2["ok"] and r2.get("meldung") == "schon gesperrt", "schon gesperrt: nichts doppelt")
+# Sven (20.12.): „Das Android-Menü geht immer noch auf“ – gesperrter Spot mit alter App: PC spielt die neue still auf
+_al = dict(h._app_latest)
+h._app_latest.update(v="2.0.61", t=time.time(), je={"spot": "2.0.61"})
+state(app_ver="2.0.55", installiert="", gestartet="")
+ra = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check("2.0.55 → 2.0.61" in (ra.get("app") or "") and "auto-jarvis-spot.apk" in state().get("installiert", "")
+      and "android_leisten false" in state().get("gestartet", ""), f"gesperrter Spot mit alter App: neue App per USB ({ra.get('app')})")
+rb = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(not rb.get("app"), "App aktuell: nichts doppelt")
+h._app_latest.clear(); h._app_latest.update(_al)
+check(h.ECHO_PFLEGE_ALLE <= 900 and 'target=_echo_pflege_lauf, args=(ser, z["echo_art"]' in hud_src_all, "dauerhaft angesteckter Echo wird regelmäßig nachgepflegt")
 state(jarvis_owner="", kiosk=True, owner_rm=False, alte_app=False)
 r3 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
 check(not r3["ok"] and "Nur Jarvis einrichten" in r3.get("meldung", ""), f"andere Besitzer-App: ehrlicher Hinweis ({r3.get('meldung')})")
