@@ -645,6 +645,13 @@ h.time.sleep = _slp
 check("echo_android_leisten" in h.TOOLS and 'aktion: "leisten"' in html and 'data-act="spot-leisten"' in html, "Leisten per Sprache und im Fenster")
 check("function griff()" in html and "#echo-griff.aus" in html and 'data-eq="${a}"' in html and 'b("laut", settings.voice ? "Spricht" : "Stumm", "stumm"' in html
       and "g.lang = setTimeout" in html, "Mute ohne Wischen: Griff oben (rot = Mikro aus), lang drücken, Stumm-Knopf")
+_bes = (ROOT / "android/app/src/main/java/de/devsven/jarvis/Besitzer.java").read_text(encoding="utf-8")
+_main_java = (ROOT / "android/app/src/main/java/de/devsven/jarvis/MainActivity.java").read_text(encoding="utf-8")
+hud_src = (ROOT / "server/hud/hud_server.py").read_text(encoding="utf-8")
+check("setApplicationHidden(ad, SYSUI, weg)" in _bes and "leistenPflegen(a, dpm, ad, frei)" in _bes and '"spot".equals(art) && !"r1".equals(art)' in _bes
+      and 'k === "leisten"' not in html and "setAndroidLeisten" not in _main_java and '"android_leisten"' in _main_java
+      and "--ez android_leisten true" in hud_src, "App blendet Android-Oberfläche als Besitzer selbst aus, kein Schalter am Gerät, zurück nur vom PC")
+check('lv === "warn" ? "warn"' in html, "Meldungen nach Server-Stufe gefärbt (\"ist aktuell\" nicht rot)")
 check(".core-wrap .core.core { position: fixed !important; left: 50% !important; top: 50% !important;" in html, "Jarvis-Kreis genau mittig im runden Bildschirm")
 check("window.jarvisKeyCode" in html and "jarvisKeyCode(" in (ROOT / "android/app/src/main/java/de/devsven/jarvis/MainActivity.java").read_text(encoding="utf-8"),
       "unbekannte Spot-Taste = Mute, Code wird gemerkt")
