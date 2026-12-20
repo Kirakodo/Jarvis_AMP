@@ -142,6 +142,13 @@ if os.environ.get("FAKE_MTK_COM"):
         print("Port - [LIB]: USB enumeration error: could not open port 'COM17': FileNotFoundError(2, 'nicht gefunden', None, 2) - retrying..."); sys.stdout.flush()
         time.sleep(0.02)
     time.sleep(30)
+if os.environ.get("FAKE_MTK_CFG"):
+    for _ in range(20):
+        print("Port - [LIB]: USB enumeration error: Operation not supported or unimplemented on this platform - retrying...")
+        print("DeviceClass - Trying fallback backend")
+        print("DeviceClass - [LIB]: Couldn't get device configuration."); sys.stdout.flush()
+        time.sleep(0.02)
+    time.sleep(30)
 if os.environ.get("FAKE_MTK_ENUM"):
     for _ in range(40):
         print("Port - [LIB]: \x1b[33mUSB enumeration error: [Errno None] Other error - retrying...\x1b[0m"); sys.stdout.flush()
@@ -491,6 +498,26 @@ except RuntimeError as e:
 os.environ.pop("FAKE_MTK_ENUM")
 check("enumeration" in m.lower() or "UsbDk" in m, f"Dauerschleife „USB enumeration error“ bricht ab, klare Meldung ({m[:120]})")
 check(sum("enumeration" in x for x in _jl) == 1 and not any("\x1b" in x for x in _jl), "Fehlerzeile nur einmal im Protokoll, ohne Farbcodes")
+
+
+# ------------------------------------------------------------------ Preloader per USB da, aber WinUSB hängt nicht dran
+os.environ["FAKE_MTK_CFG"] = "1"
+_d = tmp / "cfg"
+_d.mkdir()
+_sv = h._r1_com_treiber
+h._r1_com_treiber = lambda: [{"id": "USB\\VID_0E8D&PID_2000\\1", "dienst": "usbser", "inf": "usbser.inf", "problem": ""}]
+_jl = []
+try:
+    h._r1_mtk({}, lambda m, p=None: _jl.append(str(m)), ["reset"], _d, 0, 1, timeout=60)
+    m = ""
+except RuntimeError as e:
+    m = str(e)
+h._r1_com_treiber = _sv
+os.environ.pop("FAKE_MTK_CFG")
+check("usbser" in m and "nicht für Jarvis frei" in m, f"„Couldn't get device configuration“ -> klare Meldung mit Treiber ({m[:140]})")
+check(any("Preloader-Treiber: usbser" in x for x in _jl) and sum("device configuration" in x for x in _jl) == 1
+      and not any("fallback" in x.lower() for x in _jl), "Protokoll zeigt den Treiber am Preloader, Fehlerzeile nur einmal")
+check(not h._r1_ase_ok(), "AllSigningEqual-Prüfung ist unter Linux aus")
 
 
 # ------------------------------------------------------------------ COM-Anschluss da, aber nicht zu öffnen (alter Treiber usb2ser)
