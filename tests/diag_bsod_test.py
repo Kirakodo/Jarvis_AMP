@@ -121,6 +121,24 @@ hs_ = (ROOT / "server" / "hud" / "hud_server.py").read_text(encoding="utf-8")
 check('if art != "bios":' in hs_ and "Keine inoffiziellen BIOS-Versionen" in hs_, "Server sucht Fehler-Lösungen ohne BIOS-Mods")
 check('art: bios ? "bios"' in (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8"), "Fenster schickt die Such-Art")
 
+# --- Jarvis startet nach dem Neustart von selbst (Sven 20.12.: ohne Autostart war Jarvis nach dem Speichertest nicht offen)
+d.HOME = Path(tempfile.mkdtemp(prefix="diag-home-"))
+lp = d.HOME / ".openjarvis" / "launcher"
+lp.mkdir(parents=True)
+check(d._jarvis_start_cmd() == "", "ohne Starter kein Befehl")
+(lp / "start-jarvis-remote.ps1").write_text("x", encoding="utf-8")
+check("start-jarvis-remote.ps1" in d._jarvis_start_cmd() and "--headless" in d._jarvis_start_cmd(), "Starter ohne Fenster")
+(lp / "jarvis.exe").write_text("x", encoding="utf-8")
+check(d._jarvis_start_cmd().endswith('jarvis.exe"'), "jarvis.exe bevorzugt")
+gerufen = []
+d.nach_neustart_starten = lambda: gerufen.append(1) or True
+d.admin_call = lambda *a, **k: {"ok": True, "meldung": "geplant", "neustart": True}
+d._memtest_planen()
+check(gerufen, "Speichertest planen trägt Jarvis für den Start nach dem Neustart ein")
+src = (ROOT / "server" / "hud" / "assets" / "jarvis_diag.py").read_text(encoding="utf-8")
+check('s["boot"] = _boot_time()\n                nach_neustart_starten()' in src, "jeder Neustart-Schritt im Plan trägt Jarvis ein")
+check("RunOnce" in src, "über RunOnce (einmalig, kein dauerhafter Autostart)")
+
 # --- HUD: Bild für RAM-Riegel
 html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
 check("RAM-Riegel mit Halteclips" in html, "HUD hat Bild „ram“")
