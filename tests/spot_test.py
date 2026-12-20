@@ -86,6 +86,8 @@ if a[:1] == ["root"]:
     if m == "lineage" and not s.get("echo_root"):
         print("adbd cannot run as root in production builds"); sys.exit(1)
     put(root=True); print("restarting adbd as root"); sys.exit(0)
+if a[:1] == ["wait-for-device"]:
+    sys.exit(0)
 if a[:1] == ["install"]:
     put(alte_app=False, installiert=a[-1]); print("Performing Streamed Install\\nSuccess"); sys.exit(0)
 if a[:1] == ["push"]:
@@ -129,6 +131,11 @@ if a[:1] == ["shell"]:
     elif "sys.boot_completed" in c: print("1")
     elif c.strip() == "echo_service adb root on": put(echo_root=True); print("adb root: on")
     elif c.strip() == "id -u": print("0" if s.get("root") else "2000")
+    elif c.startswith("pm list packages -d"): print("package:com.android.systemui" if s.get("sysui_aus") else "")
+    elif c.startswith("pm disable-user --user 0 com.android.systemui"):
+        if s.get("root"): put(sysui_aus=True); print("Package com.android.systemui new state: disabled-user")
+        else: print("java.lang.SecurityException: Shell cannot change component state for com.android.systemui"); sys.exit(1)
+    elif c.startswith("pm enable com.android.systemui"): put(sysui_aus=False); print("Package com.android.systemui new state: enabled")
     elif c.startswith("stat -c %u"): print("10123")
     elif "shared_prefs" in c: print("OK")
     sys.exit(0)
@@ -614,6 +621,33 @@ check(r2["ok"] and r2.get("meldung") == "schon gesperrt", "schon gesperrt: nicht
 state(jarvis_owner="", kiosk=True, owner_rm=False, alte_app=False)
 r3 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
 check(not r3["ok"] and "Nur Jarvis einrichten" in r3.get("meldung", ""), f"andere Besitzer-App: ehrlicher Hinweis ({r3.get('meldung')})")
+# Sven (20.12.): „Immer noch Android-Bedienflächen“ – mit root schaltet Jarvis die System-Oberfläche ab (Leisten ganz weg), rückholbar
+_slp = h.time.sleep
+h.time.sleep = lambda *_: None
+h._echo_leisten_flag().unlink(missing_ok=True)
+state(jarvis_owner="de.devsven.jarvis/.Besitzer", kiosk=False, root=False, echo_root=False, sysui_aus=False)
+r4 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(state().get("sysui_aus") and "ganz weg" in r4.get("leisten", ""), f"Spot am PC: Android-Leisten ganz weg ohne Klick, root selbst geholt ({r4})")
+h._adb_pc_state["G0SPOT"] = {"name": "Echo Spot (USB am Test-PC)", "stop": h.threading.Event()}
+r5 = h._spot_pc_do("spot_leisten", {"an": True})
+check(not state().get("sysui_aus") and h._echo_leisten_flag().is_file() and "wieder da" in r5["meldung"], f"Android-Leisten zurückholen ({r5['meldung']})")
+r6 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(not state().get("sysui_aus") and not r6.get("leisten"), "zurückgeholt: Jarvis blendet sie beim nächsten Anstecken nicht wieder aus")
+r7 = h._spot_pc_do("spot_leisten", {"an": False})
+check(state().get("sysui_aus") and not h._echo_leisten_flag().is_file(), f"wieder entfernen per Fenster/Sprache ({r7['meldung']})")
+state(sysui_aus=False, root=False, echo_root=False, mode="lineage")
+h._spot_pc["job"] = {"fertig": False}
+r8 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(not state().get("sysui_aus") and "später" in r8.get("meldung", ""), "läuft gerade Umflashen/Einrichten: Pflege fasst den Spot nicht an")
+h._spot_pc["job"] = None
+h._adb_pc_state.pop("G0SPOT", None)
+h.time.sleep = _slp
+check("echo_android_leisten" in h.TOOLS and 'aktion: "leisten"' in html and 'data-act="spot-leisten"' in html, "Leisten per Sprache und im Fenster")
+check("function griff()" in html and "#echo-griff.aus" in html and 'data-eq="${a}"' in html and 'b("laut", settings.voice ? "Spricht" : "Stumm", "stumm"' in html
+      and "g.lang = setTimeout" in html, "Mute ohne Wischen: Griff oben (rot = Mikro aus), lang drücken, Stumm-Knopf")
+check(".core-wrap .core.core { position: fixed !important; left: 50% !important; top: 50% !important;" in html, "Jarvis-Kreis genau mittig im runden Bildschirm")
+check("window.jarvisKeyCode" in html and "jarvisKeyCode(" in (ROOT / "android/app/src/main/java/de/devsven/jarvis/MainActivity.java").read_text(encoding="utf-8"),
+      "unbekannte Spot-Taste = Mute, Code wird gemerkt")
 h._adb_pc, h._urlopen_heil = _ap, _uo
 h._urlreq.urlopen, h._ssl_heilen = _orig_open, _orig_heil
 srv.shutdown()

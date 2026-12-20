@@ -23822,6 +23822,8 @@ const SPOT = (() => {
         <div class="wn-row r1-go"><button class="small-btn go" data-act="spot-start" ${S.busy ? "disabled" : ""}>${E(mod(d, zl).kurz || "Echo Spot")} ${mod(d, zl).weg === "root" ? "entsperren (ohne Jarvis-App)" : "zum Jarvis-Gerät machen"}</button>
           <button class="small-btn" data-act="spot-setup" title="Spot hat schon LineageOS: nur App, Startbildschirm, WLAN und Anmeldung">Nur Jarvis einrichten</button>
           <button class="small-btn" data-act="spot-update" title="Neuestes Image für dieses Gerät suchen und per TWRP aufspielen (Daten bleiben)">Update suchen</button></div>
+        <div class="wn-row"><button class="small-btn" data-act="spot-leisten" data-an="0" title="Statusleiste und Zurück-Pfeil von Android ganz entfernen (System-Oberfläche aus, braucht root). Macht Jarvis beim Anstecken auch selbst.">Android-Leisten weg</button>
+          <button class="small-btn" data-act="spot-leisten" data-an="1" title="Android-Leisten wieder anzeigen (z. B. zur Fehlersuche). Jarvis blendet sie dann nicht mehr selbst aus.">Android-Leisten zurück</button></div>
         <p class="hint">Oder sagen: „Mach meinen Echo Spot zum Jarvis-Gerät“.</p>`;
       const bs = zl.flatMap(z => (z.sicherungen || []).map(b => ({ ...b, ziel: z.id, zn: z.name })));
       h += `<h4 class="r1-h">Zurück zu Alexa</h4><ul class="r1-ul">${bs.map(b => `<li><b>${E(b.datum || b.name)}</b> <small>${E(b.gb)} GB · auf ${E(b.zn)}</small>
@@ -24058,6 +24060,7 @@ const SPOT = (() => {
     if (a === "spot-start") return start("start");
     if (a === "spot-setup") return start("einrichten");
     if (a === "spot-update") return start("update");
+    if (a === "spot-leisten") { const r = await post({ aktion: "leisten", an: b.dataset.an === "1" }); return toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); }
     if (a === "spot-cancel") { const r = await post({ aktion: "abbrechen" }); toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return load(false); }
     if (a === "spot-restore") {
       const neu = b.dataset.n === "neu";
@@ -24812,6 +24815,23 @@ const ECHO = (() => {
     if (x.className !== c) x.className = c;
     const z = r.zeile ? zeile() : "", ei = x.querySelector(".ei");
     if (ei.innerHTML !== z) ei.innerHTML = z;
+    griff();
+  }
+  /** Griff oben im Kreis (Sven 20.12.: Wischen von oben holt evtl. Android statt Jarvis): Tippen = Schnellmenü.
+   *  Ist das Mikrofon aus, zeigt er rot „Mikro aus“ und Tippen schaltet es wieder an (wie der rote Ring bei Alexa). */
+  function griff() {
+    let gr = document.getElementById("echo-griff");
+    if (!gr) {
+      gr = document.createElement("button"); gr.id = "echo-griff"; gr.type = "button";
+      gr.addEventListener("click", e => { e.stopPropagation(); if (mikroAus()) setMikro(false); else q(!K.q); });
+      document.body.append(gr);
+    }
+    const zu = !K.on || K.q || K.s || document.body.classList.contains("drawer-open") || wert("echo_schnellmenue", true) === false && !mikroAus();
+    const z = zu ? "zu" : mikroAus() ? "aus" : "an";
+    if (gr.dataset.z === z) return;
+    gr.dataset.z = z; gr.hidden = zu; gr.classList.toggle("aus", z === "aus");
+    gr.setAttribute("aria-label", z === "aus" ? "Mikrofon wieder an" : "Schnellmenü");
+    gr.innerHTML = z === "aus" ? `${ic("mic")}<b>Mikro aus</b>` : "<i></i>";
   }
   /** Von der App (api 20): Lautstärke geändert, ohne Android-Regler. p = 0…100. */
   function vol(p, stumm) {
@@ -24877,6 +24897,7 @@ const ECHO = (() => {
         if (a === "heim") heim(); else if (a === "dnd") setDnd(!dnd()); else if (a === "mic") setMikro(!mikroAus());
         else if (a === "uhr") { qZu(); try { SPOTFACE.run("nacht"); SPOTFACE.show(true); } catch {} }
         else if (a === "sprech") { qZu(); try { SPOTFACE.run("sprechen"); } catch {} }
+        else if (a === "stumm") { try { QC.voice(!settings.voice); } catch { settings.voice = !settings.voice; saveSettings(); } toast(settings.voice ? "Jarvis spricht wieder" : "Jarvis ist stumm"); q(true); es(K.s); }
         else if (a === "einst") { qZu(); es(true); }
       });
       x.addEventListener("change", e => {
@@ -24915,7 +24936,7 @@ const ECHO = (() => {
       const d = new Date(), b = (k, l, a, cls) => `<button data-eq="${a}" class="eq-b ${cls || ""}" aria-label="${l}"><span class="eq-i">${ic(k)}</span>${l}</button>`;
       x.innerHTML = `<div class="eq-zeit">${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}</div>
         <div class="eq-dat">${TAGE[d.getDay()]} ${d.getDate()}. ${MON[d.getMonth()]}</div>
-        <div class="eq-g">${b("mond", "Nicht stören", "dnd", dnd() ? "on" : "")}${b("mic", mikroAus() ? "Mikro aus" : "Mikrofon", "mic", "rot" + (mikroAus() ? " on" : ""))}${b("sprech", "Sprechen", "sprech")}
+        <div class="eq-g">${b("mond", "Nicht stören", "dnd", dnd() ? "on" : "")}${b("mic", mikroAus() ? "Mikro aus" : "Mikrofon", "mic", "rot" + (mikroAus() ? " on" : ""))}${b("laut", settings.voice ? "Spricht" : "Stumm", "stumm", "rot" + (settings.voice ? "" : " on"))}
           ${b("heim", "Start", "heim")}${b("uhr", "Nachtuhr", "uhr")}${b("zahn", "Einstellungen", "einst")}</div>
         <div class="eq-ps">${app(20) ? pille("eq-hell", "id", "sonne", wert("echo_helligkeit", settings.echoHell || 80), 5, 100) : ""}
         ${app(19) ? pille("eq-vol", "id", "laut", audioMedien(), 0, 100) : ""}</div><div class="eq-zu"></div>`;
@@ -24987,7 +25008,7 @@ const ECHO = (() => {
       ${z("uhr", "Nachtuhr jetzt", "uhr", "#818cf8", wv("›"))}
       <div class="es-g">Mehr</div>
       ${z("alle", "Alle Einstellungen", "zahn", "#94a3b8", wv("›"))}
-      <p class="es-fuss">Mehr (Farben, Ring, Tasten) am PC: Fenster ${r1() ? "Rabbit R1" : "Echo Spot"}.${ver ? "<br>Version " + escapeHtml(String(ver)) : ""}</p>
+      <p class="es-fuss">Mehr (Farben, Ring, Tasten) am PC: Fenster ${r1() ? "Rabbit R1" : "Echo Spot"}.${ver ? "<br>Version " + escapeHtml(String(ver)) : ""}${(() => { try { const m = localStorage.getItem("jarvis.echo.mutecode"); return m ? "<br>Mute-Taste: " + escapeHtml(m) : ""; } catch { return ""; } })()}</p>
     </div></div>`;
     if (l && K.esHtml === html) return;  // nichts geändert: nicht neu zeichnen (sonst springt laufendes Blättern zurück)
     K.esHtml = html; x.innerHTML = html;
@@ -25003,8 +25024,16 @@ const ECHO = (() => {
     g.x = e.clientX; g.y = e.clientY; g.t = Date.now();
     g.rand = e.clientY < h * .13 ? "oben" : e.clientX < w * .09 ? "links" : "";
     if (K.meld) { K.meld = false; tick(); }
+    // Lange auf eine freie Stelle drücken = Schnellmenü (geht immer, auch wenn Android das Wischen von oben schluckt)
+    clearTimeout(g.lang);
+    const t = e.target;
+    if (!K.q && !K.s && !(t && t.closest && t.closest("button, a, input, select, textarea, label, [data-act], .drawer, .dlg, .sw, .jsel, #echo-q, #echo-s, .messages, .composer")))
+      g.lang = setTimeout(() => { g.rand = ""; q(true); }, 650);
   }, { capture: true, passive: true });
+  addEventListener("pointermove", e => { if (g.lang && Math.hypot(e.clientX - g.x, e.clientY - g.y) > 14) { clearTimeout(g.lang); g.lang = 0; } }, { capture: true, passive: true });
+  addEventListener("pointercancel", () => { clearTimeout(g.lang); g.lang = 0; }, { capture: true, passive: true });
   addEventListener("pointerup", e => {
+    clearTimeout(g.lang); g.lang = 0;
     if (!K.on || !g.rand || Date.now() - g.t > 900) return;
     const dx = e.clientX - g.x, dy = e.clientY - g.y;
     if (g.rand === "oben" && dy > 60 && Math.abs(dy) > Math.abs(dx) && !K.q && !K.s) q(true);
@@ -25034,6 +25063,8 @@ const ECHO = (() => {
   addEventListener("resize", () => setTimeout(init, 80));
   setTimeout(init, 1200);
   window.jarvisVol = vol;
+  /** App api 22: unbekannte eingebaute Taste am Spot = Mute. Den Code merken und in den Einstellungen zeigen (für die Fehlersuche). */
+  window.jarvisKeyCode = (code, name) => { try { localStorage.setItem("jarvis.echo.mutecode", `${name} (${code})`); } catch {} };
   return { aktiv: () => K.on, dnd, mikroAus, setMikro, setDnd, q, es, vol, pv, geraetApp };
 })();
 /* ================= WKURVE: Listen auf runden Bildschirmen wie bei der Galaxy Watch (Sven 20.12.) =================
@@ -25965,6 +25996,19 @@ try { renderSheet(); } catch {}
   .eq-p svg { position: relative; z-index: 1; width: 5vmin; height: 5vmin; margin-left: 3vmin; color: #e6fdff; pointer-events: none; }
   .eq-p b { position: relative; z-index: 1; margin-left: auto; margin-right: 3.4vmin; font: 700 3.4vmin "Rajdhani", sans-serif; color: #e6fdff; pointer-events: none; }
   .eq-p input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  /* Griff oben im Kreis: Tippen = Schnellmenü, rot = Mikrofon aus (Tippen = wieder an) */
+  #echo-griff { position: fixed; z-index: 9830; left: 50%; top: 2.2vmin; transform: translateX(-50%); min-width: 22vmin; height: 9vmin; padding: 0 3vmin; border: 0; border-radius: 4.5vmin;
+    background: transparent; display: flex; align-items: center; justify-content: center; gap: 1.6vmin; color: #fff; -webkit-tap-highlight-color: transparent; }
+  #echo-griff i { display: block; width: 13vmin; height: 1.4vmin; border-radius: 1vmin; background: rgba(230, 253, 255, .45); box-shadow: 0 0 6px rgba(34, 211, 238, .5); }
+  #echo-griff.aus { top: 3vmin; background: #ff3b3b; box-shadow: 0 0 18px rgba(255, 59, 59, .7); font: 700 3.6vmin "Rajdhani", sans-serif; }
+  #echo-griff svg { width: 5vmin; height: 5vmin; }
+  body.r1face #echo-griff { top: 1vmin; }
+  /* Jarvis-Kreis genau in der Mitte des runden Bildschirms (Sven 20.12.: „Kreis nicht mittig“), Zustand darunter */
+  html body.echo:not(.solo):not(.chatonly):not(.m-tiles) .core-wrap .core.core { position: fixed !important; left: 50% !important; top: 50% !important; width: 60vmin !important;
+    height: 60vmin !important; max-width: none !important; margin: 0 !important; transform: translate(-50%, -50%); }
+  html body.echo.r1face:not(.solo):not(.chatonly):not(.m-tiles) .core-wrap .core.core { top: 44% !important; width: min(78vw, 54vh) !important; height: min(78vw, 54vh) !important; }
+  /* Zustand steht schon im Kreis (BEREIT/HÖRT ZU …) und im Lichtring: die Zeile darunter fällt am Echo weg (wie Alexa) */
+  html body.echo:not(.solo):not(.chatonly):not(.m-tiles) .core-wrap #core-status { display: none !important; }
   /* Gebogene Bildlaufleiste am Rand (wie Galaxy Watch) */
   #wk-arc { position: fixed; inset: 0; z-index: 9990; pointer-events: none; opacity: 0; transition: opacity .35s; }
   #wk-arc.on { opacity: 1; }
@@ -26055,6 +26099,7 @@ try { renderSheet(); } catch {}
   html body.echo .toast { top: 12vmin; left: 50%; right: auto; width: 68vmin; transform: translateX(-50%); }
   html body.echo .toast .tp { border-radius: 7vmin; border-left-width: 0; padding: 2.4vmin 4.4vmin; font-size: 3.6vmin; align-items: center; text-align: center; }
   html body.echo .toast .tp b { display: none; }
+  html body.echo .toast .tp:not(:last-child) { display: none; }  /* im kleinen Kreis nur die neueste Meldung */
   html body.echo.r1face .toast { top: 3vmin; width: 92vw; }
   /* Einstellungs-Abschnitte als runde Pillen wie in der Uhr */
   html body.echo :is(.drawer, .dlg, .lab, .ds) .set-sec { border: 0; border-radius: 7vmin; margin: 2vmin 0; padding: 0 4vmin; background: #13232f; }

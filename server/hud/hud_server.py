@@ -46471,6 +46471,69 @@ def _echo_auto_log(name: str, text: str) -> None:
         pass
 
 
+ECHO_SYSUI = "com.android.systemui"
+
+
+def _echo_sysui_aus(sh) -> bool:
+    """Ist die System-Oberfläche abgeschaltet? (genauer Paketname, nicht Overlays wie …systemui.navbar…)"""
+    return f"package:{ECHO_SYSUI}" in [ln.strip() for ln in sh(f"pm list packages -d {ECHO_SYSUI}", 20).splitlines()]
+
+
+def _echo_leisten_flag() -> Path:
+    """Gibt es diese Datei am PC, hat Sven die Android-Leisten bewusst zurückgeholt: dann blendet Jarvis sie nicht selbst wieder aus."""
+    return _spot_dir() / "android-leisten-an"
+
+
+def _echo_job_laeuft() -> bool:
+    """Läuft gerade Umflashen/Einrichten/Update am PC? Dann fasst die automatische Pflege das Gerät nicht an."""
+    return any((st.get("job") or {}) and not st["job"].get("fertig") for st in (_r1_pc, _spot_pc))
+
+
+def _echo_leisten(ser: str, weg: bool = True) -> str:
+    """Sven (20.12.): „Immer noch Android-Bedienflächen“. Die App blendet die Leisten zwar aus (immersiv), doch Android holt sie beim
+    Wischen am Rand kurz zurück, und im Sperrmodus bleibt unten der Zurück-Pfeil. Ganz weg sind sie nur ohne System-Oberfläche:
+    mit root `pm disable-user com.android.systemui` (Statusleiste, Navigationsleiste, Android-Lautstärke, Sperrbildschirm sind dann
+    weg; Jarvis bringt eigene mit). Rückgängig mit weg=False (`pm enable`). Braucht root (Echo-Image: echo_service adb root on)."""
+    sh = lambda c, t=30: _adb_pc_run(ser, "shell", c, timeout=t)[1].decode(errors="ignore")  # noqa: E731
+    aus = _echo_sysui_aus(sh)
+    if weg == aus:
+        return "Android-Leisten sind schon weg." if weg else "Android-Leisten sind schon da."
+    if sh("id -u", 15).strip() != "0":
+        sh("echo_service adb root on", 20)  # LineageOS-Image für Echos: adb root ist ab Werk aus
+        _adb_pc_run(ser, "root", timeout=30)
+        time.sleep(5)
+        _adb_pc_run(ser, "wait-for-device", timeout=40)
+        time.sleep(2)
+    if sh("id -u", 15).strip() != "0":
+        return "Kein root am Gerät: Die Android-Leisten lassen sich nur ausblenden, nicht ganz entfernen."
+    if weg:
+        sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true", 20)  # Jarvis vorne, damit danach sicher Jarvis zu sehen ist
+        time.sleep(1)
+        r = sh(f"pm disable-user --user 0 {ECHO_SYSUI}", 30)
+        ok = _echo_sysui_aus(sh)
+        sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true", 20)
+        return "Android-Leisten sind ganz weg (keine Statusleiste, kein Zurück-Pfeil)." if ok else "Android-Leisten ließen sich nicht entfernen: " + r.strip()[-120:]
+    r = sh(f"pm enable {ECHO_SYSUI}", 30)
+    sh(f"am startservice --user 0 -n {ECHO_SYSUI}/.SystemUIService", 20)
+    ok = not _echo_sysui_aus(sh)
+    return "Android-Leisten sind wieder da." if ok else "Zurückholen ging nicht: " + r.strip()[-120:]
+
+
+def echo_leisten_alle(weg: bool) -> dict:
+    """Am PC: für jeden per USB angesteckten Echo/R1 die Android-Leisten entfernen (weg) oder zurückholen."""
+    f = _echo_leisten_flag()
+    if weg:
+        f.unlink(missing_ok=True)
+    else:
+        f.write_text("1", encoding="utf-8")
+    geraete = {s: x for s, x in _adb_pc_state.items() if any(n in str(x.get("name", "")) for n in ("Echo Spot", "Rabbit R1"))}
+    if not geraete:
+        return {"meldung": ("Kein Echo/R1 per USB am PC. " + ("Beim nächsten Anstecken entfernt Jarvis die Android-Leisten selbst."
+                                                              if weg else "Beim nächsten Anstecken bleiben sie."))}
+    out = {x.get("name", s): _echo_leisten(s, weg) for s, x in geraete.items()}
+    return {"meldung": " ".join(f"{n}: {t}" for n, t in out.items()), "geraete": out}
+
+
 def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
     """Sven (20.12.): „Ich will nichts am Gerät direkt machen müssen.“ Steckt ein Echo/R1 mit Jarvis per USB am PC, bringt Jarvis
     ihn selbst auf Stand, ohne Klick: fehlt die Sperre (Geräte-Besitzer), erst die neueste App aufspielen (falls sie .Besitzer noch
@@ -46479,11 +46542,18 @@ def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
     sch = out["schritte"]
     sh = lambda c, t=30: _adb_pc_run(ser, "shell", c, timeout=t)[1].decode(errors="ignore")  # noqa: E731
     try:
+        if _echo_job_laeuft():
+            out["meldung"] = "Auftrag läuft, Pflege später"
+            return out
         if "package:" not in sh(f"pm path {R1_PKG}", 20):
             out["meldung"] = "Jarvis-App nicht drauf (erst umflashen)"
             return out
         if f"{R1_PKG}/" in sh("dumpsys device_policy | grep -i -A3 'Device Owner'", 20):
             out.update(ok=True, meldung="schon gesperrt")
+            if not _echo_leisten_flag().is_file() and not _echo_sysui_aus(sh):
+                out["leisten"] = _echo_leisten(ser, True)
+                _echo_auto_log(name, out["leisten"])
+            _adb_pc_state.get(ser, {})["pflege"] = out
             return out
         r = sh(f"dpm set-device-owner {R1_PKG}/.Besitzer", 40)
         sch.append("Besitzer: " + r.strip()[-160:])
@@ -46505,8 +46575,10 @@ def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
         ok = "Success" in r or f"{R1_PKG}/" in sh("dumpsys device_policy | grep -i -A3 'Device Owner'", 20)
         sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true", 20)
         out["ok"] = ok
+        if ok and not _echo_leisten_flag().is_file():
+            out["leisten"] = _echo_leisten(ser, True)
         if ok:
-            out["meldung"] = "Android ist jetzt gesperrt, Jarvis ist das System."
+            out["meldung"] = "Android ist jetzt gesperrt, Jarvis ist das System." + (" " + out["leisten"] if out.get("leisten") else "")
         elif "already" in r.lower() or "accounts" in r.lower():
             out["meldung"] = ("Eine andere App (z. B. die Kiosk-App des Images) oder ein Konto blockiert die Sperre. "
                               "Einmal „Nur Jarvis einrichten“ im Fenster Echo Spot entfernt sie.")
@@ -66743,6 +66815,9 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
     besitzer = _r1_sh(f"dpm set-device-owner {R1_PKG}/.Besitzer", 30)
     gesperrt = "Success" in besitzer or "already" in besitzer.lower() or f"{R1_PKG}/.Besitzer" in _r1_sh("dumpsys device_policy | grep -i -A2 'Device Owner'", 20)
     log("Jarvis ist Geräte-Besitzer: Android ist gesperrt." if gesperrt else "Geräte-Besitzer ging nicht: " + besitzer[-160:])
+    if root and gesperrt and not _echo_leisten_flag().is_file():
+        # Android-Leisten ganz weg (System-Oberfläche aus), sonst holt Wischen am Rand sie zurück. Zurück: Fenster → „Android-Leisten zurück“
+        log("· Android-Leisten entfernen: " + _r1_sh(f"pm disable-user --user 0 {ECHO_SYSUI}", 30)[-80:])
     _r1_step(job, log, "Mit deinem Jarvis verbinden", p0 + (p1 - p0) * 0.75)
     url, fp = str(a.get("url") or "").rstrip("/"), str(a.get("fp") or "")
     if not url and PREFS_UPSTREAM:  # Der Server kennt seine öffentliche Adresse oft nicht, der PC schon (mit ihr ist er verbunden)
@@ -67958,6 +68033,8 @@ def _spot_pc_do(action: str, a: dict) -> dict:
         return _r1_job_start("Echo Spot auf Alexa zurücksetzen", lambda j, log: _spot_restore(j, log, a), _spot_pc, "Spot")
     if action == "spot_update":
         return _r1_job_start("Echo aktualisieren", lambda j, log: _spot_update(j, log, a), _spot_pc, "Spot")
+    if action == "spot_leisten":
+        return echo_leisten_alle(not bool(a.get("an")))
     if action == "spot_job":
         j = _spot_pc.get("job")
         return {k: v for k, v in j.items()} if j else {"fehler": "Kein Auftrag"}
@@ -68143,6 +68220,8 @@ async def spot_post(request: Request):
             return JSONResponse(await _esp_pc_only(dev, "spot_cancel", {}, 20, target=_spot_srv["ziel"]))
         if a == "job":
             return JSONResponse({"job": _spot_srv.get("job")})
+        if a == "leisten":  # Android-Leisten am Echo/R1 ganz entfernen (an=false) oder zurückholen (an=true), über den PC mit dem USB-Gerät
+            return JSONResponse(await _esp_pc_only(dev, "spot_leisten", {"an": bool(d.get("an"))}, 120, target=str(d.get("ziel") or "")))
         return JSONResponse({"fehler": "Unbekannte Aktion"})
     except (ValueError, RuntimeError) as exc:
         return JSONResponse({"fehler": str(exc)})
@@ -68172,6 +68251,17 @@ async def _t_spot_umflashen(a, ctx):
 TOOLS["spot_umflashen"]["ask"] = lambda a: (f"den {(ECHO_MODELLE.get(echo_modell(a.get('modell') or '')) or {}).get('kurz') or 'Echo'} zum Jarvis-Gerät umflashen"
                                             + (" OHNE Sicherung" if str(a.get("sicherung") or "ja").lower() in _SPOT_NEIN else " (vorher komplette Sicherung)")
                                             + ". Achtung: Alles auf dem Spot wird gelöscht, Alexa und Garantie sind weg, bei Abbruch mittendrin kann er unbrauchbar werden")
+
+
+@_tool("echo_android_leisten", "Android-Leisten (Statusleiste oben, Zurück-Pfeil unten) am Echo/R1 ganz entfernen oder zurückholen. "
+       "Geht über den PC, an dem das Gerät per USB hängt (mit root). „Mach die Android-Leisten am Spot weg“, „Hol Android am Echo zurück“.",
+       {"an": ("text", False, "nein = entfernen (Standard), ja = zurückholen")}, "mittel", group=_SPOTG)
+async def _t_echo_android_leisten(a, ctx):
+    an = str(a.get("an") or "nein").strip().lower() in ("ja", "true", "1", "an", "zurück", "zurueck")
+    try:
+        return await _esp_pc_only((ctx or {}).get("dev", ""), "spot_leisten", {"an": an}, 120)
+    except ValueError as exc:
+        return {"fehler": str(exc)}
 
 
 @_tool("echo_update", "System-Update für einen Echo mit Jarvis (Spot, Show …, per USB am PC/Knoten): sucht das neueste LineageOS-Image "
