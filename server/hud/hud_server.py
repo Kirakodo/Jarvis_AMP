@@ -66806,6 +66806,9 @@ R1_MTK = "https://github.com/bkerler/mtkclient/archive/f591dcffa90684ea6e6973c37
 R1_MTK_DEPS = ["pyusb", "pycryptodome", "pycryptodomex", "colorama", "pyserial"]
 R1_USBDK = "https://github.com/daynix/UsbDk/releases/download/v1.00-22/UsbDk_1.0.22_x64.msi"
 R1_PT = "https://dl.google.com/android/repository/platform-tools-latest-{os}.zip"
+# Microsoft Windows SDK Build Tools (offizielles NuGet-Paket): makecat + signtool, um den WinUSB-Treiber für den R1 lokal zu signieren
+R1_SDK = ("https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.buildtools/10.0.28000.3231/microsoft.windows.sdk.buildtools.10.0.28000.3231.nupkg",
+          "8a4264ae5b6294fbe74718f954fe276a5ee88c0df2b2483a6e5f53ce2be963d0", 22427665)
 R1_APK = "https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis_r1.apk"  # eigene R1-App, nie die vom Handy
 R1_PKG = "de.devsven.jarvis"
 # Alle Partitionen außer userdata (~114 GB, wird neu angelegt). super ist mit ~8,8 GB der große Brocken.
@@ -66929,7 +66932,7 @@ def _r1_check() -> dict:
     st = _r1_state(quick=True)
     return {"os": "windows" if nt else _sys.platform, "arch": arch, "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
             "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
-            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": (_r1_win_treiber_ok() and not _r1_usbdk()) if nt else True, "treiber_zustimmung": _r1_treiber_zustimmung(), "winusb": _r1_winusb_ok(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
+            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": (_r1_winusb_ok() and not _r1_usbdk()) if nt else True, "treiber_zustimmung": _r1_treiber_zustimmung(), "winusb": _r1_winusb_ok(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
             "basis_da": (d / "base" / "system.img").is_file(), "sicherungen": _r1_backups(),
             "job": {k: (_r1_pc["job"] or {}).get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung")}
             if _r1_pc["job"] else None}
@@ -66983,7 +66986,8 @@ def _r1_usb_backend():
             if be is not None:
                 import ctypes as _ct  # noqa: PLC0415
                 be.lib.libusb_set_option.argtypes = [_ct.c_void_p, _ct.c_int]
-                be.lib.libusb_set_option(be.ctx, 1)  # LIBUSB_OPTION_USE_USBDK
+                if _r1_usbdk():  # sonst WinUSB (Zadig/Jarvis) direkt
+                    be.lib.libusb_set_option(be.ctx, 1)  # LIBUSB_OPTION_USE_USBDK
         else:
             be = _lb.get_backend()
     except Exception as exc:  # noqa: BLE001
@@ -67500,6 +67504,149 @@ def _r1_treiber_zustimmung() -> bool:
     """Sven hat dem MediaTek-Treiber an diesem PC einmal zugestimmt -> Jarvis darf ihn ohne neue Abfrage wieder einrichten/austauschen."""
     return os.name == "nt" and (_r1_dir() / "treiber-zustimmung.ok").is_file()
 
+# WinUSB für den R1-Preloader (0E8D:2000), wie Zadig/libwdi: INF nutzt den Windows-eigenen, von Microsoft signierten winusb.sys
+# (läuft mit Speicherintegrität). Der Katalog wird mit einem nur auf diesem PC gültigen Zertifikat signiert; dessen privater
+# Schlüssel wird sofort wieder gelöscht. Vorher: UsbDk-Reste und blockierte MediaTek-Pakete für 0E8D:2000 entfernen.
+R1_WIN_WINUSB = r"""# Windows PowerShell 5.1 mit eigenen Modulpfaden (ein geerbter PowerShell-7-Pfad versteckt PKI und das Laufwerk Cert:)
+$env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
+Import-Module "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules\Microsoft.PowerShell.Security" -ErrorAction SilentlyContinue
+Import-Module "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules\PKI" -ErrorAction SilentlyContinue
+trap { Add-Content (Join-Path (Join-Path $env:TEMP 'jarvis-r1-winusb') 'treiber.log') "Fehler: $_"; continue }
+$ErrorActionPreference = 'Continue'
+$t = Join-Path $env:TEMP 'jarvis-r1-winusb'; Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $t | Out-Null; Set-Location $t
+$log = Join-Path $t 'treiber.log'; Set-Content -Path $log -Value "R1-WinUSB $(Get-Date -Format s)"
+$sdk = '__SDK__'; $pnp = "$env:SystemRoot\System32\pnputil.exe"
+if (Get-Service UsbDk -ErrorAction SilentlyContinue) {
+  $uc = Join-Path $env:ProgramFiles 'UsbDk Runtime Library\UsbDkController.exe'
+  if (Test-Path $uc) { & $uc -u 2>&1 | ForEach-Object { "$_" } | Add-Content $log }
+  $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{36FC9E60-C465-11CF-8056-444553540000}'
+  $f = @((Get-ItemProperty $k -ErrorAction SilentlyContinue).UpperFilters | Where-Object { $_ -and $_ -ne 'UsbDk' })
+  if ($f.Count) { Set-ItemProperty $k UpperFilters $f -Type MultiString } else { Remove-ItemProperty $k UpperFilters -ErrorAction SilentlyContinue }
+  & sc.exe delete UsbDk 2>&1 | ForEach-Object { "$_" } | Add-Content $log; Add-Content $log "UsbDk entfernt" }
+Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','usb2ser' -Quiet) } | ForEach-Object {
+  & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Out-Null; Add-Content $log "alter Treiber entfernt: $($_.Name)" }
+Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_2000' | ForEach-Object { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null }
+$ErrorActionPreference = 'Continue'
+$inf = @'
+[Version]
+Signature   = "$Windows NT$"
+Class       = USBDevice
+ClassGuid   = {88BAE032-5A81-49f0-BC3D-A4FF138216D6}
+Provider    = %Anbieter%
+CatalogFile = jarvis_r1_winusb.cat
+DriverVer   = 12/20/2026,1.0.0.0
+
+[Manufacturer]
+%Anbieter% = Geraete,NTamd64,NTarm64
+
+[Geraete.NTamd64]
+%Name% = USB_Install, USB\VID_0E8D&PID_2000
+
+[Geraete.NTarm64]
+%Name% = USB_Install, USB\VID_0E8D&PID_2000
+
+[USB_Install]
+Include = winusb.inf
+Needs   = WINUSB.NT
+
+[USB_Install.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[USB_Install.HW]
+AddReg = Dev_AddReg
+
+[Dev_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{4B5A7C61-9E2D-4F3B-8A61-0C3D52A7E8F1}"
+
+[Strings]
+Anbieter = "Jarvis"
+Name     = "MediaTek PreLoader (Jarvis WinUSB)"
+'@
+Set-Content -Path (Join-Path $t 'jarvis_r1_winusb.inf') -Value $inf -Encoding ASCII
+$os = '2:6.1,2:6.2,2:6.3,2:10.0'
+$cdf = "[CatalogHeader]`r`nName=jarvis_r1_winusb.cat`r`nResultDir=$t`r`nPublicVersion=0x0000001`r`nEncodingType=0x00010001`r`nCATATTR1=0x10010001:OSAttr:$os`r`n`r`n[CatalogFiles]`r`n<hash>jarvis_r1_winusb.inf=$t\jarvis_r1_winusb.inf`r`n<hash>jarvis_r1_winusb.infATTR1=0x10010001:OSAttr:$os`r`n"
+Set-Content -Path (Join-Path $t 'r1.cdf') -Value $cdf -Encoding ASCII
+& (Join-Path $sdk 'makecat.exe') -v (Join-Path $t 'r1.cdf') 2>&1 | ForEach-Object { "$_" } | Add-Content $log
+if (-not (Test-Path (Join-Path $t 'jarvis_r1_winusb.cat'))) { Add-Content $log "makecat fehlgeschlagen"; exit 2 }
+$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Jarvis R1 USB (nur dieser PC)' -CertStoreLocation Cert:\LocalMachine\My -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddYears(20)
+if (-not $cert) { Add-Content $log "Zertifikat nicht erstellt: $($Error[0])"; exit 5 }
+$cer = Join-Path $t 'jarvis-r1.cer'; Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+& (Join-Path $sdk 'signtool.exe') sign /sm /s My /sha1 $cert.Thumbprint /fd sha256 (Join-Path $t 'jarvis_r1_winusb.cat') 2>&1 | ForEach-Object { "$_" } | Add-Content $log
+$sc = $LASTEXITCODE
+Remove-Item -Path "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
+Set-Content -Path (Join-Path $t 'zert.txt') -Value $cert.Thumbprint
+if ($sc -ne 0) { Add-Content $log "signtool $sc"; exit 3 }
+$vorher = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name)
+& $pnp /add-driver (Join-Path $t 'jarvis_r1_winusb.inf') /install 2>&1 | ForEach-Object { "$_" } | Add-Content $log
+$c = $LASTEXITCODE; Add-Content $log "pnputil $c"
+if ($c -ne 0 -and $c -ne 259 -and $c -ne 3010) { exit 4 }
+$neu = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name | Where-Object { $vorher -notcontains $_ })
+Set-Content -Path (Join-Path $t 'neu.txt') -Value ($neu -join "`n")
+& $pnp /scan-devices 2>&1 | Out-Null
+Set-Content -Path '__OK__' -Value 'ok'
+"""
+R1_WIN_WINUSB_ZURUECK = r"""$t = Join-Path $env:TEMP 'jarvis-r1-winusb'; $pnp = "$env:SystemRoot\System32\pnputil.exe"
+foreach ($n in (Get-Content (Join-Path $t 'neu.txt') -ErrorAction SilentlyContinue)) { if ($n -match '^oem\d+\.inf$') { & $pnp /delete-driver $n /uninstall /force } }
+$z = (Get-Content (Join-Path $t 'zert.txt') -ErrorAction SilentlyContinue | Select-Object -First 1)
+if ($z) { foreach ($st in 'Root','TrustedPublisher') { Remove-Item -Path "Cert:\LocalMachine\$st\$z" -ErrorAction SilentlyContinue } }
+"""
+
+
+def _r1_sdk_tools(job: dict, log, p0: float, p1: float) -> Path:
+    """makecat/signtool aus dem offiziellen Microsoft-NuGet-Paket (sha256-geprüft)."""
+    d = _r1_dir() / "sdk"
+    if (d / "makecat.exe").is_file() and (d / "signtool.exe").is_file():
+        return d
+    url, sha, gr = R1_SDK
+    z = _r1_download(job, log, url, _r1_dir() / "sdk-buildtools.nupkg", sha, gr, p0, p1)
+    import zipfile as _zf  # noqa: PLC0415
+    d.mkdir(parents=True, exist_ok=True)
+    with _zf.ZipFile(z) as zf:
+        for n in zf.namelist():
+            parts = n.split("/")
+            if len(parts) == 4 and parts[0] == "bin" and parts[2] == "x64" and parts[3]:
+                (d / parts[3]).write_bytes(zf.read(n))
+    z.unlink(missing_ok=True)
+    if not (d / "makecat.exe").is_file():
+        raise RuntimeError("Windows-SDK-Werkzeuge (makecat/signtool) fehlen im Paket.")
+    return d
+
+
+def _r1_winusb_einrichten(job: dict, log, p0: float, p1: float) -> None:
+    """WinUSB für den R1 selbst einrichten (statt Zadig). Nur mit Zustimmung, USB-Gegenprüfung, Rückbau bei Störung."""
+    sdk = _r1_sdk_tools(job, log, p0, p0 + (p1 - p0) * 0.4)
+    vorher = _r1_usb_stand()
+    log(f"USB-Geräte vor dem Treiber: {sum(1 for v in vorher.values() if v.get('status') == 'OK')} in Ordnung.", p0 + (p1 - p0) * 0.45)
+    job["hinweis"] = "Am PC erscheint eine Windows-Abfrage für den USB-Treiber: bitte mit „Ja“ bestätigen."
+    log("Richte den Microsoft-Treiber WinUSB für den R1 ein (wie Zadig, läuft mit Speicherintegrität) …")
+    ok = _r1_dir() / "winusb-r1.ok"
+    ok.unlink(missing_ok=True)
+    _r1_ps_admin(R1_WIN_WINUSB.replace("__SDK__", str(sdk)).replace("__OK__", str(ok)), "winusb-r1.ps1")
+    job["hinweis"] = ""
+    tlog = Path(os.environ.get("TEMP") or _tempfile.gettempdir()) / "jarvis-r1-winusb" / "treiber.log"
+    for z in (tlog.read_text(encoding="utf-8", errors="replace").splitlines() if tlog.is_file() else [])[-12:]:
+        if z.strip():
+            log("  " + z.strip())
+    if not ok.is_file() or not _r1_winusb_ok():
+        raise RuntimeError("Der USB-Treiber WinUSB für den R1 ist nicht eingerichtet (Abfrage abgelehnt? Details im Protokoll). "
+                           "Bitte nochmal umflashen und bei Windows „Ja“ wählen.")
+    bad: list[str] = []
+    for _ in range(6):
+        time.sleep(5)
+        bad = _r1_usb_gestoert(vorher, _r1_usb_stand())
+        if not bad:
+            break
+    if bad:
+        log("Der Treiber stört andere USB-Geräte: " + ", ".join(bad[:6]) + ". Nehme ihn sofort wieder heraus …")
+        _r1_ps_admin(R1_WIN_WINUSB_ZURUECK, "winusb-r1-zurueck.ps1")
+        ok.unlink(missing_ok=True)
+        raise RuntimeError("Der WinUSB-Treiber hat andere USB-Geräte gestört (" + ", ".join(bad[:4]) + "). Jarvis hat ihn wieder entfernt.")
+    log("WinUSB bereit, alle USB-Geräte gehen weiter.", p1)
+
 
 def _r1_win_treiber_ok() -> bool:
     return (_r1_dir() / "treiber-r1.ok").is_file()
@@ -67510,6 +67657,7 @@ def _r1_ps_admin(script: str, name: str, timeout: float = 900) -> None:
     ps1.write_text(script, encoding="utf-8")
     ps = str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
     _r1_run([ps, "-NoProfile", "-Command",
+             "$env:PSModulePath = \"$env:ProgramFiles\\WindowsPowerShell\\Modules;$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\Modules\"; "
              f"Start-Process '{ps}' -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','\"{ps1}\"'"], timeout)
 
 
@@ -67592,15 +67740,15 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok
         (_r1_dir() / "treiber-zustimmung.ok").write_text(time.strftime("%Y-%m-%d %H:%M"), encoding="utf-8")
     treiber_ok = treiber_ok or (mtk and _r1_treiber_zustimmung())
     job["treiber_ok"] = treiber_ok
-    if os.name == "nt" and mtk and _r1_winusb_ok():
-        log("WinUSB-Treiber für den R1 gefunden (Zadig): Jarvis spricht den R1 direkt per USB an, ohne MediaTek-Treiber.")
-    elif os.name == "nt" and mtk and (_r1_usbdk() or not _r1_win_treiber_ok()):
+    if os.name == "nt" and mtk and _r1_winusb_ok() and not _r1_usbdk():
+        log("WinUSB-Treiber für den R1 gefunden: Jarvis spricht den R1 direkt per USB an, ohne MediaTek-Treiber.")
+    elif os.name == "nt" and mtk:
         if not treiber_ok:
-            raise RuntimeError("Für diesen Schritt braucht Jarvis am Windows-PC einmalig den MediaTek-USB-Treiber (von Windows Update, nutzt den "
-                               "Windows-eigenen Treiber usbser, kein UsbDk). Jarvis installiert Treiber nur nach deiner Zustimmung: "
-                               "im Fenster „R1 zum Jarvis-Gerät machen“ wählen und mit „Umflashen“ bestätigen (der Treiber-Hinweis steht dabei). "
+            raise RuntimeError("Für diesen Schritt braucht Jarvis am Windows-PC einmalig den Microsoft-USB-Treiber WinUSB für den R1 "
+                               "(läuft mit Speicherintegrität, kein UsbDk, kein MediaTek-Treiber). Jarvis installiert Treiber nur nach deiner "
+                               "Zustimmung: im Fenster „R1 zum Jarvis-Gerät machen“ wählen und mit „Umflashen“ bestätigen. "
                                "Danach fragt Jarvis an diesem PC nicht mehr.")
-        _r1_win_treiber(job, log, p0 + (p1 - p0) * 0.75, p0 + (p1 - p0) * 0.95)
+        _r1_winusb_einrichten(job, log, p0 + (p1 - p0) * 0.7, p0 + (p1 - p0) * 0.98)
         job["treiber_neu"] = True
     log("Werkzeuge bereit.", p1)
 

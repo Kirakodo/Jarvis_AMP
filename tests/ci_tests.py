@@ -95,6 +95,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/spot_test.py"], ["node", "tests/spot_face_test.js"]], s=25),
     dict(name="Echo Spot am Windows-PC: Werkzeuge + USB-Treiber wirklich einrichten (adb/fastboot, UsbDk, Fastboot/MediaTek, libusb, firebreak)",
          on="windows", cmd=[["py", "tests/spot_windows_test.py"]], s=120),
+    dict(name="Rabbit R1 am Windows-PC: WinUSB-Treiber selbst einrichten (wie Zadig, Speicherintegrität bleibt an) + Rückbau",
+         on="windows", cmd=[["py", "tests/r1_winusb_windows_test.py"]], s=90),
     dict(name="Audio am PC/Handy/Echo Spot (Ausgabe/Eingang wählen, Pegel, Programme, Sprache, Fenster)", cmd=[["py", "tests/audio_test.py"]], s=20),
     dict(name="Simulationen (isolierte KIs, Protokoll, Langeweile-Messung)", cmd=[["py", "tests/sim_test.py"]], s=54),
     dict(name="Simulationen verändern ihre Welt (Bauen, Pflanzen, Ernten, Zeitraffer)",

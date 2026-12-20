@@ -23757,9 +23757,9 @@ const R1 = (() => {
     if (f && f.ziele) { S.z = f; z = f.ziele.find(x => x.id === ziel) || z; }
     return z.treiber || z.treiber_zustimmung || z.winusb ? null : z;
   }
-  const treiberText = z => "Am Windows-PC installiert Jarvis dafür einmalig den MediaTek-USB-Treiber von Windows Update "
-      + "(nutzt den Windows-eigenen Treiber usbser, KEIN UsbDk). Der alte, von Windows blockierte Treiber usb2ser wird dabei entfernt"
-      + (z.usbdk ? ", UsbDk von früheren Versuchen ebenfalls" : "") + ". "
+  const treiberText = z => "Am Windows-PC richtet Jarvis dafür einmalig den Microsoft-USB-Treiber WinUSB für den R1 ein (wie Zadig, "
+      + "läuft mit Speicherintegrität, KEIN UsbDk). Blockierte MediaTek-Treiber werden dabei entfernt"
+      + (z.usbdk ? ", UsbDk von früheren Versuchen ebenfalls" : "") + ". Der Treiber wird mit einem nur auf diesem PC gültigen Zertifikat bestätigt. "
       + "Jarvis prüft vorher und nachher alle USB-Geräte und nimmt den Treiber sofort wieder heraus, wenn etwas gestört ist.";
   async function treiberFrage(ziel, art, z) {
     if (z === undefined) z = await treiberBedarf(ziel, art);
