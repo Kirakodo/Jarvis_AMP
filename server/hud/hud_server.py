@@ -66462,6 +66462,18 @@ $neu = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name | Wh
 Set-Content -Path (Join-Path $t 'neu.txt') -Value ($neu -join "`n")
 Set-Content -Path (Join-Path $t 'ok.txt') -Value 'ok'
 """
+# Plan B: gar kein MediaTek-Treiber. Der Preloader ist ein USB-CDC-Gerät; ohne Herstellertreiber nimmt Windows 10/11
+# seinen eigenen usbser.inf („USB-Serielles Gerät“). Dafür alle Pakete, die 0E8D:2000 an sich ziehen, entfernen.
+R1_WIN_INBOX = r"""$t = Join-Path $env:TEMP 'jarvis-r1-treiber'; New-Item -ItemType Directory -Force $t | Out-Null
+$log = Join-Path $t 'treiber.log'; Add-Content $log "Plan B (Windows-eigener Treiber) $(Get-Date -Format s)"
+$pnp = "$env:SystemRoot\System32\pnputil.exe"
+Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','usb2ser' -Quiet } | ForEach-Object {
+  & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Add-Content $log; Add-Content $log "Herstellertreiber entfernt: $($_.Name) ($LASTEXITCODE)" }
+Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_200[0-9A-F]' | ForEach-Object {
+  & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "Anschluss vergessen: $($_.FriendlyName)" }
+& $pnp /scan-devices 2>&1 | Out-Null
+Set-Content -Path (Join-Path $t 'ok.txt') -Value 'inbox'
+"""
 R1_WIN_ZURUECK = r"""$pnp = "$env:SystemRoot\System32\pnputil.exe"
 foreach ($n in (Get-Content (Join-Path (Join-Path $env:TEMP 'jarvis-r1-treiber') 'neu.txt') -ErrorAction SilentlyContinue)) {
   if ($n -match '^oem\d+\.inf$') { & $pnp /delete-driver $n /uninstall /force } }
@@ -66519,8 +66531,25 @@ def _r1_ps_admin(script: str, name: str, timeout: float = 900) -> None:
              f"Start-Process '{ps}' -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','\"{ps1}\"'"], timeout)
 
 
+def _r1_win_inbox(job: dict, log) -> None:
+    """Plan B: Herstellertreiber für den Preloader entfernen, Windows nimmt seinen eigenen usbser. Wird am PC gemerkt."""
+    job["hinweis"] = "Am PC erscheint eine Windows-Abfrage: bitte mit „Ja“ bestätigen."
+    log("Plan B: Jarvis nimmt den Windows-eigenen Treiber (usbser) statt eines MediaTek-Treibers …")
+    _r1_ps_admin(R1_WIN_INBOX.replace("Join-Path $t 'ok.txt'", f"'{_r1_dir() / 'treiber-r1.ok'}'"), "treiber-r1-inbox.ps1")
+    job["hinweis"] = ""
+    tlog = Path(os.environ.get("TEMP") or _tempfile.gettempdir()) / "jarvis-r1-treiber" / "treiber.log"
+    for z in (tlog.read_text(encoding="utf-8", errors="replace").splitlines() if tlog.is_file() else [])[-6:]:
+        if z.strip():
+            log("  " + z.strip())
+    if not _r1_win_treiber_ok():
+        raise RuntimeError("Windows-Abfrage abgelehnt? Bitte nochmal umflashen und mit „Ja“ bestätigen.")
+    (_r1_dir() / "treiber-inbox.ok").write_text("ok", encoding="utf-8")
+
+
 def _r1_win_treiber(job: dict, log, p0: float, p1: float) -> None:
     """Windows ohne UsbDk: MediaTek-COM-Treiber (Windows Update, usbser.sys) nur mit Zustimmung, mit USB-Gegenprüfung und Rückbau."""
+    if (_r1_dir() / "treiber-inbox.ok").is_file():  # an diesem PC ging nur der Windows-eigene Treiber
+        return _r1_win_inbox(job, log)
     vorher = _r1_usb_stand()
     log(f"USB-Geräte vor dem Treiber: {sum(1 for v in vorher.values() if v.get('status') == 'OK')} in Ordnung.", p0)
     job["hinweis"] = "Am PC erscheint eine Windows-Abfrage für den MediaTek-USB-Treiber: bitte mit „Ja“ bestätigen."
@@ -66608,12 +66637,19 @@ def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, t
                          fehler="mtkclient")
     except _R1ComFehler as e:
         # Mit Zustimmung: alten Treiber am Anschluss sofort austauschen und einmal neu versuchen (keine Extra-Klicks)
-        if os.name == "nt" and job.get("treiber_ok") and not job.get("com_heil"):
-            job["com_heil"] = True
-            log(f"Windows kann {e} nicht öffnen (alter Treiber). Jarvis tauscht den Treiber jetzt aus …")
+        stufe = int(job.get("com_heil") or 0)
+        if os.name == "nt" and job.get("treiber_ok") and stufe < 2:
+            job["com_heil"] = stufe + 1
             (_r1_dir() / "treiber-r1.ok").unlink(missing_ok=True)
-            _r1_win_treiber(job, log, p0, p0)
+            if stufe == 0 and not job.get("treiber_neu") and not (_r1_dir() / "treiber-inbox.ok").is_file():
+                log(f"Windows kann {e} nicht öffnen (alter Treiber). Jarvis tauscht den Treiber jetzt aus …")
+                _r1_win_treiber(job, log, p0, p0)
+            else:  # auch der MediaTek-Treiber öffnet den Anschluss nicht -> Windows-eigener Treiber
+                job["com_heil"] = 2
+                log(f"Windows kann {e} auch mit dem MediaTek-Treiber nicht öffnen.")
+                _r1_win_inbox(job, log)
             job["treiber_neu"] = True
+            job["hinweis"] = "R1 ausschalten, USB-Kabel ab, warten bis der Bildschirm dunkel ist, wieder einstecken."
             return _r1_mtk(job, log, lines, cwd, p0, p1, timeout)
         raise RuntimeError(_r1_com_ursache(str(e), bool(job.get("treiber_neu")))) from None
     sc.unlink(missing_ok=True)
