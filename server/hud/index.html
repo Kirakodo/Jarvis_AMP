@@ -8907,6 +8907,14 @@ document.addEventListener("focusin", e => {
   el.setAttribute("inputmode", "none");
   setTimeout(() => { try { if (document.activeElement === el) el.blur(); } catch {} }, 0);
 }, true);
+/* Sven (20.12., Foto): „Chat braucht der Echo nicht. Entferne alles in dieser Richtung, sodass es nicht versehentlich aufgehen kann.“
+   Egal wer die Chat-Ansicht öffnet (Wachwort allein, Push, Widget-Link, Taste, „nur Chat“): am Echo/R1 wird sie sofort wieder
+   zugemacht, und der Chat-Bereich ist per CSS ganz weg (html body.echo [data-panel="chat"]). */
+const ECHO_KEIN_CHAT = () => {
+  const b = document.body;
+  if (b.classList.contains("echo") && (b.classList.contains("chatonly") || b.classList.contains("co-wait"))) b.classList.remove("chatonly", "co-wait", "co-rec");
+};
+new MutationObserver(ECHO_KEIN_CHAT).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 
 /* Untere Leiste: Reiter "Jarvis" (Kern + Unterhaltung) und "Kacheln" (alle eingeschalteten Kacheln) */
 function setMobileTab(tab) {
@@ -9264,6 +9272,8 @@ window.jarvisOpen = qs => {
 };
 /* Sprechen (Widget-Mikro, Sprachassistent): am Handy im Chat-Startbildschirm mit "Ich höre zu …" */
 window.jarvisListen = () => {
+  // Echo/R1: kein Chat (Sven 20.12.), nur zuhören, der Kreis zeigt es
+  if (document.body.classList.contains("echo")) { if (!$("#btn-mic")?.classList.contains("rec") && !(recorder && recorder.state === "recording")) toggleMic(); return; }
   if (typeof SOLO !== "undefined") SOLO.close(true);
   setMobileTab("chat");
   if (document.body.classList.contains("mobile") && window.JarvisApp && !document.body.classList.contains("chatonly")) {
@@ -26162,6 +26172,8 @@ try { renderSheet(); } catch {}
   html body.echo:not(.solo):not(.chatonly):not(.m-tiles) .core-wrap .core.core { position: fixed !important; left: 50% !important; top: 50% !important; width: 60vmin !important;
     height: 60vmin !important; max-width: none !important; margin: 0 !important; transform: translate(-50%, -50%); }
   html body.echo.r1face:not(.solo):not(.chatonly):not(.m-tiles) .core-wrap .core.core { top: 44% !important; width: min(78vw, 54vh) !important; height: min(78vw, 54vh) !important; }
+  /* Kein Chat am Echo/R1 (Sven 20.12.): Unterhaltung, Eingabefeld, Verlauf und Chat-Ansicht gibt es dort nicht */
+  html body.echo [data-panel="chat"], html body.echo #m-nav [data-mtab="chat"], html body.echo .co-bar, html body.echo #co-live { display: none !important; }
   /* Zustand steht schon im Kreis (BEREIT/HÖRT ZU …) und im Lichtring: die Zeile darunter fällt am Echo weg (wie Alexa) */
   html body.echo:not(.solo):not(.chatonly):not(.m-tiles) .core-wrap #core-status { display: none !important; }
   /* Gebogene Bildlaufleiste am Rand (wie Galaxy Watch) */

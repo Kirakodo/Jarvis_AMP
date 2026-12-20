@@ -69526,7 +69526,7 @@ SPOT_TASTEN = {"laut_kurz": "Lauter kurz", "laut_lang": "Lauter lang", "laut_dop
 SPOT_TASTEN_STD = {"laut_kurz": "lauter", "laut_lang": "sprechen", "laut_doppelt": "ansicht", "leise_kurz": "leiser",
                    "leise_lang": "stumm", "leise_doppelt": "termine", "mute_kurz": "mikro", "mute_lang": "sprechen", "mute_doppelt": "schnell"}
 SPOT_AKTIONEN = {"lauter": "Lauter", "leiser": "Leiser", "stumm": "Ton aus/an", "sprechen": "Mit Jarvis sprechen", "ansicht": "Uhr ↔ Jarvis wechseln", "seite": "Nächste Seite (Zifferblatt)", "nacht": "Nachtmodus an/aus (1 Std.)",
-                 "chat": "Chat zeigen", "termine": "Termine vorlesen", "wetter": "Wetter sagen", "nichts": "Nichts",
+                 "chat": "Jarvis zeigen (Uhr aus)", "termine": "Termine vorlesen", "wetter": "Wetter sagen", "nichts": "Nichts",
                  "mikro": "Mikrofon aus/an (roter Ring, wie Alexa)", "nicht_stoeren": "Nicht stören an/aus", "schnell": "Schnellmenü (wie von oben wischen)",
                  "befehl": "Eigener Befehl an Jarvis"}
 _SPOT_ZEIT = _re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
