@@ -918,6 +918,10 @@ public class MainActivity extends Activity {
                 lp.screenBrightness = Math.max(0.05f, Math.min(1f, v)); getWindow().setAttributes(lp); });
         }
 
+        /** api 21: Befehle aus dem Geräte-Fenster: Gerät neu starten (nur mit Root) und App neu starten. */
+        @JavascriptInterface public String reboot() { return DeviceInfo.reboot(); }
+        @JavascriptInterface public void restartApp() { ui.post(MainActivity.this::recreate); }
+
         /** api 19: Ton fürs Fenster „Audio“ (Lautstärken je Art, stumm, Mikrofon stumm, Ein-/Ausgänge). */
         @JavascriptInterface public String audioState() { return AudioCtl.state(MainActivity.this); }
         @JavascriptInterface public String setAudio(String json) { return AudioCtl.set(MainActivity.this, json); }
@@ -992,7 +996,6 @@ public class MainActivity extends Activity {
         /** api 8: Android-Einstellungen der Jarvis-Benachrichtigungen (Ton, Vibration je Art). */
         @JavascriptInterface public void openNotifySettings() { ui.post(MainActivity.this::openNotifySettings); }
         @JavascriptInterface public String version() { return BuildConfigLite.version(MainActivity.this); }
-        /** Welche App-Variante: handy, spot oder r1 (für das passende Update). */
         /** Welche App-Variante: handy, spot oder r1 (für das passende Update). Eigener Name: geraet() (boolean) gibt es schon. */
         @JavascriptInterface public String geraetArt() { return Geraet.art(MainActivity.this); }
         /** api 9: App-Update direkt in der App laden und installieren (ohne Browser/Downloads). */
