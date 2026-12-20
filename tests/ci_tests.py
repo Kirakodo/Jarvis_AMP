@@ -104,6 +104,7 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/sim_welt_test.py"], ["node", "tests/simwelt_test.js"], ["node", "tests/simform_test.js"]], s=45),
     dict(name="Simulationen Gott-Modus (Eingreifen, Rucksack, Feuer, Sprache)", cmd=[["py", "tests/sim_gott_test.py"]], s=32),
     dict(name="Listen schön (Aufzählungen im Fließtext werden echte Listen)", cmd=[["node", "tests/jlist_test.js"]], s=1),
+    dict(name="Jarvis-Felder (Häkchen, Regler, Farbe, Zeit im Jarvis-Look, Echo-Einstellungen übernehmen alles)", cmd=[["node", "tests/felder_test.js"]], s=1),
     dict(name="Monitorwand (Wand-Ansichten speichern, Verlauf, Archiv)", cmd=[["py", "tests/wall_test.py"]], s=30),
     dict(name="Werkzeuge in Bereichen (kürzerer KI-Prompt, Nachladen, Namen bleiben)", cmd=[["py", "tests/werkzeuge_test.py"]], s=34),
     dict(name="Versandkonto + Mail-Designer", cmd=[["py", "tests/maildesign_test.py"]], s=37),

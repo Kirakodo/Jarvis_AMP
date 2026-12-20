@@ -115,6 +115,113 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   select option, select optgroup { background-color: var(--sel); color: var(--text); }
   select option:checked { background-color: var(--sel-on); color: var(--hi); }
   select option:disabled { color: rgba(var(--hi-rgb),.4); }
+  /* ===== Jarvis-Felder: Häkchen, Auswahl, Regler, Farbe, Zeit/Datum überall im Jarvis-Look (Sven 20.12.: „überall soll das so sein“).
+     Gilt für jedes Feld ohne eigenen Look. Ausnahme: data-native (System-Look behalten). Popups für Farbe/Zeit/Datum: Modul JFELD. ===== */
+  input[type=checkbox]:not(.switch, [data-native]), input[type=radio]:not([data-native]) {
+    -webkit-appearance: none; appearance: none; flex: none; margin: 0 3px 0 0; padding: 0 !important; vertical-align: -3px;
+    width: var(--jf-cb, 18px) !important; height: var(--jf-cb, 18px) !important; min-width: 0 !important; max-width: none !important;  /* fest, auch wenn ein Fenster input { width: … } setzt */
+    display: inline-grid; place-items: center; position: relative; cursor: pointer; border: 1.5px solid rgba(var(--acc-rgb), .5); border-radius: 5px;
+    background: rgba(var(--dk-rgb), .65); box-shadow: inset 0 0 6px rgba(var(--acc-rgb), .12); transition: background .15s, border-color .15s, box-shadow .15s; }
+  input[type=radio]:not([data-native]) { border-radius: 50%; }
+  input[type=checkbox]:not(.switch, [data-native])::after { content: ""; width: 5px; height: 10px; margin-top: -2px; border: solid var(--on-acc); border-width: 0 2.5px 2.5px 0;
+    transform: rotate(45deg) scale(.4); opacity: 0; transition: transform .15s, opacity .15s; }
+  input[type=radio]:not([data-native])::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); transform: scale(.3); opacity: 0; transition: transform .15s, opacity .15s; }
+  input[type=checkbox]:not(.switch, [data-native]):checked { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 10px rgba(var(--acc-rgb), .6), inset 0 0 4px rgba(255,255,255,.35); }
+  input[type=checkbox]:not(.switch, [data-native]):checked::after { transform: rotate(45deg) scale(1); opacity: 1; }
+  input[type=checkbox]:not(.switch, [data-native]):indeterminate { background: rgba(var(--acc-rgb), .35); border-color: var(--accent); }
+  input[type=checkbox]:not(.switch, [data-native]):indeterminate::after { width: 9px; height: 0; margin: 0; border-width: 0 0 2.5px; transform: none; opacity: 1; border-color: var(--hi); }
+  input[type=radio]:not([data-native]):checked { border-color: var(--accent); box-shadow: 0 0 9px rgba(var(--acc-rgb), .55); }
+  input[type=radio]:not([data-native]):checked::after { transform: scale(1); opacity: 1; }
+  :is(input[type=checkbox]:not(.switch), input[type=radio]):not([data-native]):hover { border-color: var(--accent); }
+  :is(input[type=checkbox]:not(.switch), input[type=radio]):not([data-native]):disabled { opacity: .4; cursor: default; }
+  :is(input[type=checkbox], input[type=radio], input[type=range], input[type=color], select):not([data-native]):focus-visible { outline: 2px solid rgba(var(--acc-rgb), .7); outline-offset: 2px; }
+  /* Auswahl (zu): Pfeil im Akzent statt grauem System-Pfeil; die Liste selbst kommt von JSEL */
+  :where(select:not([multiple], [size], [data-native])) { border: 1px solid var(--line-strong); border-radius: 9px; padding: 5px 8px; min-height: 30px; }
+  select:not([multiple], [size], [data-native], .cam-src) { -webkit-appearance: none; appearance: none; cursor: pointer; padding-right: 30px !important;
+    background-image: linear-gradient(45deg, transparent 50%, var(--accent) 50%), linear-gradient(135deg, var(--accent) 50%, transparent 50%) !important;
+    background-position: calc(100% - 16px) 52%, calc(100% - 11px) 52% !important; background-size: 5px 5px, 5px 5px !important; background-repeat: no-repeat !important; }
+  select:not([multiple], [size], [data-native]):hover { border-color: rgba(var(--acc-rgb), .6); }
+  /* Regler: Leuchtspur bis zum Griff (--p setzt JFELD), leuchtender Griff */
+  input[type=range]:not([data-native]) { -webkit-appearance: none; appearance: none; height: 22px; min-width: 60px; margin: 0; background: transparent; cursor: pointer; --p: 50%; animation: jfIn .001s; }
+  input[type=range]:not([data-native])::-webkit-slider-runnable-track { height: 4px; border-radius: 4px;
+    background: linear-gradient(90deg, rgba(var(--acc-rgb), .55), var(--accent) var(--p), rgba(var(--acc-rgb), .16) var(--p)); box-shadow: 0 0 8px rgba(var(--acc-rgb), .22); }
+  input[type=range]:not([data-native])::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%;
+    background: radial-gradient(circle, var(--hi) 0 28%, var(--accent) 34%); border: 0; box-shadow: 0 0 0 3px rgba(var(--acc-rgb), .2), 0 0 12px rgba(var(--acc-rgb), .75); transition: transform .12s; }
+  input[type=range]:not([data-native]):active::-webkit-slider-thumb { transform: scale(1.2); }
+  input[type=range]:not([data-native])::-moz-range-track { height: 4px; border-radius: 4px; background: rgba(var(--acc-rgb), .16); }
+  input[type=range]:not([data-native])::-moz-range-progress { height: 4px; border-radius: 4px; background: linear-gradient(90deg, rgba(var(--acc-rgb), .55), var(--accent)); }
+  input[type=range]:not([data-native])::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: radial-gradient(circle, var(--hi) 0 28%, var(--accent) 34%);
+    box-shadow: 0 0 0 3px rgba(var(--acc-rgb), .2), 0 0 12px rgba(var(--acc-rgb), .75); }
+  input[type=range]:not([data-native]):disabled { opacity: .45; cursor: default; }
+  @keyframes jfIn { from { outline-color: transparent; } }
+  /* Farbe: rundes Farbfeld mit Leuchtrand statt breitem System-Balken */
+  input[type=color]:not([data-native]) { -webkit-appearance: none; appearance: none; width: 46px; height: 30px; flex: none; padding: 3px; cursor: pointer;
+    border: 1px solid var(--line-strong); border-radius: 9px; background: rgba(var(--dk-rgb), .65); transition: border-color .15s, box-shadow .15s; }
+  input[type=color]:not([data-native])::-webkit-color-swatch-wrapper { padding: 0; }
+  input[type=color]:not([data-native])::-webkit-color-swatch { border: 0; border-radius: 6px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
+  input[type=color]:not([data-native])::-moz-color-swatch { border: 0; border-radius: 6px; }
+  input[type=color]:not([data-native]):hover { border-color: var(--accent); box-shadow: 0 0 10px rgba(var(--acc-rgb), .35); }
+  /* Zeit und Datum: Ziffern in Mono, Uhr-/Kalender-Zeichen im Akzent */
+  input:is([type=time], [type=date], [type=datetime-local], [type=month], [type=week]):not([data-native]) { color-scheme: dark; min-height: 30px; padding: 5px 9px;
+    font: 500 14px/1.2 var(--mono); letter-spacing: .03em; color: var(--hi); background-color: rgba(var(--dk-rgb), .6); border: 1px solid var(--line-strong); border-radius: 9px; cursor: pointer; }
+  input:is([type=time], [type=date], [type=datetime-local], [type=month], [type=week]):not([data-native]):hover { border-color: rgba(var(--acc-rgb), .6); }
+  input:is([type=time], [type=date], [type=datetime-local], [type=month], [type=week]):not([data-native]):focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--acc-rgb), .16); }
+  input:is([type=time], [type=date], [type=datetime-local], [type=month], [type=week]):not([data-native])::-webkit-calendar-picker-indicator { cursor: pointer; opacity: 1; width: 16px; height: 16px; padding: 0; margin-left: 6px;
+    background: var(--accent); -webkit-mask: var(--jf-ico) center / 16px no-repeat; mask: var(--jf-ico) center / 16px no-repeat; filter: drop-shadow(0 0 4px rgba(var(--acc-rgb), .6)); }
+  input[type=time]:not([data-native]) { --jf-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E"); }
+  input:is([type=date], [type=datetime-local], [type=month], [type=week]):not([data-native]) { --jf-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'%3E%3Crect x='3.5' y='5' width='17' height='15' rx='2.5'/%3E%3Cpath d='M3.5 10h17M8 3v4M16 3v4'/%3E%3C/svg%3E"); }
+  input:is([type=time], [type=date])::-webkit-datetime-edit-fields-wrapper { padding: 0; }
+  input:is([type=time], [type=date])::-webkit-datetime-edit-hour-field:focus, input:is([type=time], [type=date])::-webkit-datetime-edit-minute-field:focus,
+  input:is([type=time], [type=date])::-webkit-datetime-edit-day-field:focus, input:is([type=time], [type=date])::-webkit-datetime-edit-month-field:focus,
+  input:is([type=time], [type=date])::-webkit-datetime-edit-year-field:focus { background: rgba(var(--acc-rgb), .3); color: var(--hi); border-radius: 3px; }
+  body.mobile { --jf-cb: 21px; } .mem-row { --jf-cb: 20px; }
+  body.mobile input[type=range]:not([data-native])::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -9px; }
+  body.mobile input[type=range]:not([data-native]) { height: 30px; }
+  body.mobile input[type=color]:not([data-native]) { width: 52px; height: 34px; }
+  body.echo { --jf-cb: 6vmin; } body.echo input[type=checkbox]:not(.switch, [data-native]) { border-radius: 1.6vmin; }
+  body.echo input[type=checkbox]:not(.switch, [data-native])::after { width: 1.6vmin; height: 3.2vmin; border-width: 0 .8vmin .8vmin 0; }
+  body.echo input[type=range]:not([data-native]) { height: 8vmin; }
+  body.echo input[type=range]:not([data-native])::-webkit-slider-runnable-track { height: 1.4vmin; }
+  body.echo input[type=range]:not([data-native])::-webkit-slider-thumb { width: 6vmin; height: 6vmin; margin-top: -2.3vmin; }
+  /* Popups für Farbe, Zeit, Datum (Modul JFELD): wie die Auswahlliste (JSEL), am Handy als Blatt von unten */
+  .jf { position: fixed; z-index: 9701; width: 300px; max-width: calc(100vw - 12px); padding: 12px; color: var(--text); font: 500 14px/1.3 var(--sans);
+    background: linear-gradient(180deg, rgba(var(--panel-rgb), .98), rgba(var(--dk-rgb), .98)); border: 1px solid var(--line-strong); border-radius: 14px;
+    box-shadow: 0 18px 50px rgba(0,0,0,.65), 0 0 24px rgba(var(--acc-rgb), .12); animation: jselIn .14s ease-out; }
+  .jf::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--accent), transparent); opacity: .7; }
+  .jf.sheet { left: 50% !important; top: auto !important; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(420px, calc(100vw - 20px)); border-radius: 18px; padding: 14px 16px 16px; animation: jselUp .2s ease-out; }
+  .jf:focus { outline: none; }
+  .jf-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .jf-head b { flex: 1; min-width: 0; font: 700 11px/1.2 var(--display); letter-spacing: .18em; text-transform: uppercase; color: var(--accent); text-shadow: 0 0 10px rgba(var(--acc-rgb), .45); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .jf-head button { background: none; border: 1px solid var(--line); border-radius: 50%; width: 28px; height: 28px; padding: 0; color: var(--muted); font-size: 15px; line-height: 1; flex: none; }
+  .jf-top { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .jf-big { width: 46px; height: 46px; border-radius: 12px; flex: none; border: 1px solid rgba(255,255,255,.2); box-shadow: 0 0 16px var(--jf-c, transparent); }
+  .jf-txt { flex: 1; min-width: 0; padding: 8px 10px; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 9px; color: var(--hi); font: 600 16px var(--mono); letter-spacing: .06em; outline: none; }
+  .jf-txt:focus { border-color: var(--accent); }
+  .jf-sw { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin-bottom: 10px; }
+  .jf-sw button { aspect-ratio: 1; border-radius: 8px; border: 1px solid rgba(255,255,255,.16); padding: 0; min-width: 0; }
+  .jf-sw button.on { outline: 2px solid var(--hi); outline-offset: 2px; box-shadow: 0 0 10px var(--jf-c, transparent); }
+  .jf-sl { display: grid; grid-template-columns: 62px 1fr; align-items: center; gap: 4px 10px; margin-bottom: 8px; font-size: 12.5px; color: var(--muted); }
+  .jf-sl input[type=range] { width: 100%; }
+  .jf-hue::-webkit-slider-runnable-track { height: 8px !important; background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00) !important; }
+  .jf-hue::-webkit-slider-thumb { margin-top: -4px !important; }
+  .jf-hue::-moz-range-track { height: 8px; background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); } .jf-hue::-moz-range-progress { background: transparent; }
+  .jf-foot { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; margin-top: 6px; }
+  .jf-foot button { white-space: nowrap; }
+  .jf-foot .jf-l { margin-right: auto; }
+  .jf-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .jf-col h5 { margin: 0 0 6px; font: 600 10px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .jf-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; max-height: 210px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(var(--acc-rgb), .35) transparent; padding: 2px; }
+  .jf-grid button, .jf-cal button { padding: 7px 0; border-radius: 8px; border: 1px solid var(--line); background: rgba(255,255,255,.03); color: var(--text); font: 500 13.5px var(--mono); min-width: 0; }
+  .jf-grid button:hover, .jf-cal button:hover { border-color: var(--line-strong); color: var(--hi); }
+  .jf-grid button.on, .jf-cal button.on { background: var(--accent); border-color: var(--accent); color: var(--on-acc); box-shadow: 0 0 10px rgba(var(--acc-rgb), .55); font-weight: 700; }
+  .jf-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .jf-cal .jf-wd { font: 600 10px var(--display); color: var(--muted); text-align: center; padding: 4px 0; letter-spacing: .1em; }
+  .jf-cal button.heute:not(.on) { border-color: rgba(var(--acc-rgb), .6); color: var(--accent); }
+  .jf-cal button.aus { opacity: .35; }
+  .jf-mon { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .jf-mon b { flex: 1; text-align: center; font: 600 14px var(--sans); color: var(--hi); letter-spacing: .04em; }
+  .jf-mon button { width: 32px; height: 30px; padding: 0; border-radius: 8px; border: 1px solid var(--line); background: rgba(255,255,255,.03); color: var(--accent); }
+  .jf.sheet .jf-grid button, .jf.sheet .jf-cal button { padding: 10px 0; font-size: 15px; }
   /* Eigene Auswahlliste (JSEL): jedes <select> öffnet eine Liste im Jarvis-Stil statt der grauen System-Liste (Handy + PC) */
   .jsel-bg { position: fixed; inset: 0; z-index: 9700; background: transparent; }
   .jsel-bg.sheet { background: rgba(0,0,0,.55); backdrop-filter: blur(2px); animation: jselFade .16s ease-out; }
@@ -4744,6 +4851,177 @@ const JSEL = (() => {
     if (e.key === " " || e.key === "Enter" || e.key === "F4" || e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); open(s); }
   }, true);
   return { open, close, get isOpen() { return !!cur; } };
+})();
+/* ================= JFELD: Farbe, Uhrzeit und Datum im Jarvis-Look (Sven 20.12.: „überall soll das so sein“) =================
+   Jedes <input type=color|time|date> öffnet statt des grauen System-Fensters ein eigenes Popup (PC neben dem Feld, Handy/Echo als Blatt von unten).
+   Das echte Feld bleibt: die Wahl setzt value und meldet input + change wie vorher, alle Module funktionieren unverändert.
+   Tippen per Tastatur in Zeit/Datum geht weiter (nur Maus/Finger öffnen das Popup). Ausnahme: data-native (System-Fenster behalten).
+   Regler: setzt --p (Leuchtspur bis zum Griff) bei jeder Bewegung und wenn ein Regler neu auftaucht (animationstart „jfIn“). */
+const JFELD = (() => {
+  let cur = null;
+  const TYPEN = ["color", "time", "date"];
+  const ok = i => i && i.tagName === "INPUT" && TYPEN.includes(i.type) && !i.disabled && !i.readOnly && !i.hasAttribute("data-native");
+  const sheetMode = () => document.body.classList.contains("mobile") || document.body.classList.contains("echo") || innerWidth < 600 || matchMedia("(pointer: coarse)").matches && innerWidth < 900;
+  const pad = n => String(n).padStart(2, "0");
+  const title = i => {
+    let t = i.getAttribute("aria-label") || i.title || "";
+    if (!t && i.id) { const l = document.querySelector(`label[for="${CSS.escape(i.id)}"]`); if (l) t = l.textContent; }
+    if (!t) { const l = i.closest("label"); if (l) t = [...l.childNodes].filter(n => n !== i && (n.nodeType === 3 || /^(SPAN|B)$/.test(n.tagName))).map(n => n.textContent).join(" "); }
+    if (!t) { const p = i.previousElementSibling; if (p && /^(LABEL|SPAN|B|SMALL)$/.test(p.tagName)) t = p.textContent; }
+    return (t || { color: "Farbe", time: "Uhrzeit", date: "Datum" }[i.type]).replace(/\s+/g, " ").trim().slice(0, 60);
+  };
+  function setze(i, v, fertig) {
+    if (!i.isConnected) return;
+    const alt = i.value; i.value = v;
+    if (i.value !== alt) i.dispatchEvent(new Event("input", { bubbles: true }));
+    if (fertig && (i.value !== cur?.start)) i.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  function close(uebernehmen = true) {
+    if (!cur) return; const c = cur; cur = null;
+    c.bg.remove(); c.box.remove(); removeEventListener("resize", onResize); removeEventListener("scroll", onScroll, true);
+    if (c.inp.isConnected) {
+      if (!uebernehmen && c.inp.value !== c.start) { c.inp.value = c.start; c.inp.dispatchEvent(new Event("input", { bubbles: true })); }
+      else if (uebernehmen && c.inp.value !== c.start) c.inp.dispatchEvent(new Event("change", { bubbles: true }));
+      try { c.inp.focus({ preventScroll: true }); } catch {}
+    }
+  }
+  const onResize = () => { if (cur && !cur.sheet) place(); };
+  const onScroll = e => { if (cur && !cur.sheet && !cur.box.contains(e.target)) close(true); };
+  function place() {
+    const { inp, box } = cur, r = inp.getBoundingClientRect(), vh = innerHeight, vw = innerWidth, h = box.offsetHeight, w = box.offsetWidth;
+    const below = vh - r.bottom - 8, up = below < h && r.top - 8 > below;
+    box.style.left = Math.max(6, Math.min(r.left, vw - w - 6)) + "px";
+    box.style.top = Math.max(6, up ? r.top - h - 4 : Math.min(r.bottom + 4, vh - h - 6)) + "px";
+  }
+  /* ---------- Farbe ---------- */
+  const PAL = ["#22d3ee", "#7df9ff", "#2dd4bf", "#3b82f6", "#6366f1", "#a855f7", "#ec4899", "#ff3b3b",
+               "#f97316", "#ffb547", "#ffc531", "#facc15", "#a3e635", "#4be39a", "#16a34a", "#0ea5e9",
+               "#ffffff", "#e6fdff", "#cbd5e1", "#94a3b8", "#64748b", "#334155", "#0b2238", "#000000"];
+  const hex2hsl = h => { const n = parseInt(h.slice(1), 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn; let hh = 0, ss = 0;
+    if (d) { ss = d / (1 - Math.abs(2 * l - 1)); hh = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; hh = (hh * 60 + 360) % 360; }
+    return [Math.round(hh), Math.round(ss * 100), Math.round(l * 100)]; };
+  const hsl2hex = (h, s, l) => { s /= 100; l /= 100; const k = n => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+    const f = n => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)))); return "#" + [f(0), f(8), f(4)].map(x => x.toString(16).padStart(2, "0")).join(""); };
+  function farbe(box, inp) {
+    const akz = (getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#22d3ee").toLowerCase();
+    const pal = /^#[0-9a-f]{6}$/.test(akz) && !PAL.includes(akz) ? [akz, ...PAL.slice(0, 23)] : PAL;
+    box.insertAdjacentHTML("beforeend", `<div class="jf-top"><span class="jf-big"></span><input class="jf-txt" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Farbcode"></div>
+      <div class="jf-sw">${pal.map(c => `<button type="button" data-c="${c}" style="background:${c}" title="${c}"></button>`).join("")}</div>
+      <div class="jf-sl"><span>Farbton</span><input type="range" class="jf-hue" min="0" max="360"><span>Sättigung</span><input type="range" class="jf-s" min="0" max="100"><span>Helligkeit</span><input type="range" class="jf-l2" min="0" max="100"></div>
+      <div class="jf-foot"><button type="button" class="small-btn jf-l" data-jf="sys" title="Farbwähler des Systems öffnen">Mehr …</button><button type="button" class="small-btn" data-jf="x">Abbrechen</button><button type="button" class="small-btn go" data-jf="ok">Fertig</button></div>`);
+    const big = box.querySelector(".jf-big"), txt = box.querySelector(".jf-txt"), hu = box.querySelector(".jf-hue"), sa = box.querySelector(".jf-s"), li = box.querySelector(".jf-l2");
+    const zeig = (c, quelle) => {
+      big.style.background = c; box.style.setProperty("--jf-c", c);
+      if (quelle !== "txt") txt.value = c;
+      if (quelle !== "sl") { const [h, s, l] = hex2hsl(c); hu.value = h; sa.value = s; li.value = l; [hu, sa, li].forEach(fill); }
+      box.querySelectorAll(".jf-sw button").forEach(b => b.classList.toggle("on", b.dataset.c === c));
+      setze(inp, c, false);
+    };
+    zeig(/^#[0-9a-f]{6}$/i.test(inp.value) ? inp.value.toLowerCase() : "#22d3ee");
+    box.querySelector(".jf-sw").onclick = e => { const b = e.target.closest("[data-c]"); if (b) zeig(b.dataset.c); };
+    const sl = () => zeig(hsl2hex(+hu.value, +sa.value, +li.value), "sl");
+    [hu, sa, li].forEach(r => r.oninput = sl);
+    txt.oninput = () => { let v = txt.value.trim().toLowerCase(); if (!v.startsWith("#")) v = "#" + v; if (/^#[0-9a-f]{3}$/.test(v)) v = "#" + [...v.slice(1)].map(x => x + x).join(""); if (/^#[0-9a-f]{6}$/.test(v)) zeig(v, "txt"); };
+    txt.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); close(true); } };
+  }
+  /* ---------- Uhrzeit ---------- */
+  function zeit(box, inp) {
+    const step = +inp.step >= 60 ? Math.max(1, Math.round(+inp.step / 60)) : 1, mstep = step > 1 ? step : 5;
+    let [h, m] = (inp.value || "").split(":").map(Number);
+    const leer = !inp.value; if (isNaN(h)) { const d = new Date(); h = d.getHours(); m = Math.round(d.getMinutes() / mstep) * mstep % 60; }
+    const pflicht = inp.required;
+    box.insertAdjacentHTML("beforeend", `<div class="jf-top"><input class="jf-txt" inputmode="numeric" maxlength="5" placeholder="hh:mm" aria-label="Uhrzeit"></div>
+      <div class="jf-cols"><div class="jf-col"><h5>Stunde</h5><div class="jf-grid" data-t="h">${Array.from({ length: 24 }, (_, i) => `<button type="button" data-v="${i}">${pad(i)}</button>`).join("")}</div></div>
+        <div class="jf-col"><h5>Minute</h5><div class="jf-grid" data-t="m">${Array.from({ length: Math.ceil(60 / mstep) }, (_, i) => `<button type="button" data-v="${i * mstep}">${pad(i * mstep)}</button>`).join("")}</div></div></div>
+      <div class="jf-foot">${pflicht ? "" : '<button type="button" class="small-btn jf-l" data-jf="leer">Leeren</button>'}<button type="button" class="small-btn" data-jf="jetzt">Jetzt</button><button type="button" class="small-btn go" data-jf="ok">Fertig</button></div>`);
+    const txt = box.querySelector(".jf-txt");
+    const zeig = (quelle, setzen = true) => {
+      if (quelle !== "txt") txt.value = pad(h) + ":" + pad(m);
+      box.querySelectorAll('[data-t="h"] button').forEach(b => b.classList.toggle("on", +b.dataset.v === h));
+      box.querySelectorAll('[data-t="m"] button').forEach(b => b.classList.toggle("on", +b.dataset.v === m));
+      if (setzen) setze(inp, pad(h) + ":" + pad(m), false);
+    };
+    zeig(null, !leer);
+    if (leer) txt.value = "";
+    box.querySelectorAll(".jf-grid .on").forEach(b => { const g = b.parentElement; g.scrollTop = b.offsetTop - g.offsetTop - g.clientHeight / 2 + b.offsetHeight / 2; });
+    box.querySelector(".jf-cols").onclick = e => { const b = e.target.closest("[data-v]"); if (!b) return; if (b.closest('[data-t="h"]')) h = +b.dataset.v; else m = +b.dataset.v; zeig(); };
+    txt.oninput = () => { const x = txt.value.match(/^(\d{1,2}):?(\d{2})$/); if (x && +x[1] < 24 && +x[2] < 60) { h = +x[1]; m = +x[2]; zeig("txt"); } };
+    txt.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); close(true); } };
+    cur.jetzt = () => { const d = new Date(); h = d.getHours(); m = d.getMinutes(); zeig(); };
+  }
+  /* ---------- Datum ---------- */
+  const MON = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+  const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  function datum(box, inp) {
+    const wert = () => inp.value && /^\d{4}-\d{2}-\d{2}$/.test(inp.value) ? new Date(inp.value + "T12:00") : null;
+    let ansicht = wert() || new Date(); ansicht = new Date(ansicht.getFullYear(), ansicht.getMonth(), 1, 12);
+    const min = inp.min || "", max = inp.max || "", pflicht = inp.required;
+    box.insertAdjacentHTML("beforeend", `<div class="jf-mon"><button type="button" data-jf="vor" aria-label="Monat zurück">‹</button><b></b><button type="button" data-jf="nach" aria-label="Monat vor">›</button></div>
+      <div class="jf-cal"></div>
+      <div class="jf-foot">${pflicht ? "" : '<button type="button" class="small-btn jf-l" data-jf="leer">Leeren</button>'}<button type="button" class="small-btn" data-jf="heute">Heute</button><button type="button" class="small-btn go" data-jf="ok">Fertig</button></div>`);
+    const cal = box.querySelector(".jf-cal");
+    const zeig = () => {
+      box.querySelector(".jf-mon b").textContent = MON[ansicht.getMonth()] + " " + ansicht.getFullYear();
+      const erst = (ansicht.getDay() + 6) % 7, tage = new Date(ansicht.getFullYear(), ansicht.getMonth() + 1, 0).getDate(), heute = iso(new Date()), w = inp.value;
+      let h = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map(t => `<span class="jf-wd">${t}</span>`).join("") + "<span></span>".repeat(erst);
+      for (let t = 1; t <= tage; t++) { const d = iso(new Date(ansicht.getFullYear(), ansicht.getMonth(), t, 12)), aus = (min && d < min) || (max && d > max);
+        h += `<button type="button" data-d="${d}" class="${d === w ? "on" : ""} ${d === heute ? "heute" : ""} ${aus ? "aus" : ""}" ${aus ? "disabled" : ""}>${t}</button>`; }
+      cal.innerHTML = h;
+    };
+    zeig();
+    cal.onclick = e => { const b = e.target.closest("[data-d]"); if (!b) return; setze(inp, b.dataset.d, false); zeig(); if (!cur.sheet) close(true); };
+    cur.monat = n => { ansicht = new Date(ansicht.getFullYear(), ansicht.getMonth() + n, 1, 12); zeig(); };
+    cur.heute = () => { const d = new Date(); ansicht = new Date(d.getFullYear(), d.getMonth(), 1, 12); setze(inp, iso(d), false); zeig(); };
+  }
+  function open(inp) {
+    if (!ok(inp)) return; if (cur) { const same = cur.inp === inp; close(true); if (same) return; }
+    if (typeof JSEL !== "undefined") try { JSEL.close && JSEL.close(false); } catch {}
+    const sheet = sheetMode();
+    const bg = document.createElement("div"); bg.className = "jsel-bg" + (sheet ? " sheet" : "");
+    const box = document.createElement("div"); box.className = "jf jf-" + inp.type + (sheet ? " sheet" : ""); box.setAttribute("role", "dialog");
+    box.innerHTML = '<div class="jf-head"><b></b><button type="button" data-jf="x" aria-label="Schließen">×</button></div>';
+    box.querySelector(".jf-head b").textContent = title(inp);
+    cur = { inp, bg, box, sheet, start: inp.value };
+    bg.addEventListener("pointerdown", e => { e.preventDefault(); close(true); });
+    document.body.append(bg, box);
+    if (inp.type === "color") farbe(box, inp); else if (inp.type === "time") zeit(box, inp); else datum(box, inp);
+    box.addEventListener("click", e => {
+      const b = e.target.closest("[data-jf]"); if (!b || !cur) return; e.stopPropagation();
+      const a = b.dataset.jf;
+      if (a === "ok") close(true); else if (a === "x") close(false);
+      else if (a === "leer") { setze(inp, "", false); close(true); }
+      else if (a === "jetzt") cur.jetzt(); else if (a === "heute") cur.heute();
+      else if (a === "vor") cur.monat(-1); else if (a === "nach") cur.monat(1);
+      else if (a === "sys") { const i = cur.inp; close(true); i.dataset.jfSys = "1"; try { i.showPicker(); } catch { i.click(); } setTimeout(() => delete i.dataset.jfSys, 400); }
+    });
+    box.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(false); } });
+    if (!sheet) { place(); addEventListener("resize", onResize); addEventListener("scroll", onScroll, true); }
+    box.tabIndex = -1; const t = box.querySelector(".jf-txt"); (t && !sheet ? t : box).focus({ preventScroll: true });
+  }
+  // Abfangen wie bei JSEL: Maus beim Drücken, Finger beim Loslassen (Wischen scrollt weiter), Tastatur: Enter/Leertaste bei Farbe, Alt+↓ bei allen
+  const frei = i => ok(i) && !i.dataset.jfSys;
+  let tch = null, downAt = 0;
+  addEventListener("touchstart", e => { const s = e.target; tch = frei(s) && e.touches.length === 1 ? { s, x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { capture: true, passive: true });
+  addEventListener("touchmove", e => { if (tch && Math.hypot(e.touches[0].clientX - tch.x, e.touches[0].clientY - tch.y) > 10) tch = null; }, { capture: true, passive: true });
+  addEventListener("touchend", e => { const t = tch; tch = null; if (!t || !frei(t.s)) return; if (e.cancelable) e.preventDefault(); downAt = Date.now(); open(t.s); }, { capture: true, passive: false });
+  addEventListener("mousedown", e => { const s = e.target; if (!frei(s) || e.button !== 0) return; e.preventDefault(); downAt = Date.now(); open(s); }, true);
+  addEventListener("click", e => {
+    const s = e.target; if (!frei(s)) return;
+    e.preventDefault();  // kein System-Fenster
+    if (e.detail === 0 && Date.now() - downAt > 400 && s.type === "color") open(s);
+  }, true);
+  addEventListener("keydown", e => { const s = e.target; if (!frei(s) || cur) return;
+    if ((s.type === "color" && (e.key === "Enter" || e.key === " ")) || (e.altKey && e.key === "ArrowDown") || e.key === "F4") { e.preventDefault(); open(s); } }, true);
+  /* ---------- Regler: Leuchtspur ---------- */
+  function fill(r) { if (!r || r.type !== "range") return; const mn = +r.min || 0, mx = r.max === "" ? 100 : +r.max, v = +r.value;
+    const p = (mx > mn ? Math.max(0, Math.min(100, (v - mn) / (mx - mn) * 100)) : 0).toFixed(1) + "%";
+    if (r.style.getPropertyValue("--p") !== p) r.style.setProperty("--p", p); }
+  for (const ev of ["input", "change", "jfill"]) addEventListener(ev, e => { if (e.target && e.target.type === "range") fill(e.target); }, true);
+  addEventListener("animationstart", e => { if (e.animationName === "jfIn") fill(e.target); }, true);
+  // Werte, die Code ohne Ereignis setzt (z. B. Server-Stand): beim Zeigen und alle 2 s für sichtbare Regler nachziehen (billig, nur Stil)
+  setInterval(() => { if (document.hidden) return; document.querySelectorAll('input[type=range]:not([data-native])').forEach(fill); }, 2000);
+  return { open, close, fill };
 })();
 
 /* Automatische Meldung bei Speichern & Co.: Nach einem Klick (oder Enter) schickt die Seite eine Schreib-Anfrage.
@@ -24358,7 +24636,7 @@ const SPOT = (() => {
   // ---------- Reiter Ansicht/Tasten: was der Spot zeigt (mit runder Vorschau) und was die Tasten tun ----------
   async function loadCfg() {
     if (S.lc) return; S.lc = true;
-    try { S.cfg = await (await fetch("/j/spot/ansicht?geraet=" + S.geraet, { cache: "no-store" })).json(); } catch { S.cfg = { fehler: 1 }; }
+    try { S.cfg = mitOffenen(await (await fetch("/j/spot/ansicht?geraet=" + S.geraet, { cache: "no-store" })).json()); } catch { S.cfg = { fehler: 1 }; }
     try { S.face = await (await fetch("/j/spot/face?geraet=" + S.geraet, { cache: "no-store" })).json(); } catch { S.face = {}; }
     S.lc = false; render();
   }
@@ -24454,7 +24732,7 @@ const SPOT = (() => {
     if (f.art === "zahl") return `<div class="wn-row spot-zahl"><span>${lab}</span><input type="range" min="${f.min}" max="${f.max}" value="${+v}" ${da}><output>${+v}</output></div>`;
     if (f.art === "farbe") return `<div class="wn-row"><span>${lab}</span><input type="color" ${da} value="${E(v || ({ hintergrund_farbe: "#061018", text_farbe: "#e8f6ff", ring_farbe_hoert: "#7df9ff", ring_farbe_mikro: "#ff3b3b", ring_farbe_meldung: "#ffc531", ring_farbe_lautstaerke: "#ffffff" })[k] || "#22d3ee")}">
       <button class="small-btn" data-act="spot-leer" data-k="${k}" ${v ? "" : "disabled"}>${k === "farbe" ? "Wie Farbthema" : "Standard"}</button></div>`;
-    if (f.art === "zeit") return `<div class="wn-row"><span>${lab}</span><input type="time" ${da} value="${E(v)}"></div>`;
+    if (f.art === "zeit") return `<div class="wn-row"><span>${lab}</span><input type="time" required ${da} value="${E(v)}"></div>`;
     if (f.art === "datum") return `<div class="wn-row"><span>${lab}</span><input type="date" ${da} value="${E(v)}"></div>`;
     if (f.art === "url") return `<div class="wn-row"><span>${lab}</span><input type="url" ${da} value="${E(v)}" placeholder="https://…/bild.jpg" autocomplete="off"></div>`;
     if (f.art === "zone") return `<div class="wn-row"><span>${lab}</span><input type="text" list="spot-zonen" ${da} value="${E(v)}" placeholder="Europe/London" autocomplete="off">
@@ -24558,15 +24836,50 @@ const SPOT = (() => {
       <p class="hint">Oder sagen: „Leiser lang am Spot soll das Licht ausmachen“.</p>`;
   }
   const post0 = async (u, b) => { try { return await (await jpost(u, u === "/j/spot/ansicht" ? { ...b, geraet: S.geraet } : b)).json(); } catch (e) { return { fehler: e.message }; } };
+  /* Sven (20.12.): „angekreuzte Sachen werden nicht übernommen, sind aus aber an“. Früher hat jede neue Änderung die vorige, noch nicht
+     gesendete verworfen (nur die letzte ging an den Server), und die Antwort bzw. die Server-Meldung drehte das Häkchen zurück.
+     Jetzt: alle Änderungen sammeln und zusammen senden; bis der Server sie bestätigt hat, gelten im Fenster die eigenen Werte. */
+  const offen0 = () => (S.offen = S.offen || { ansicht: {}, tasten: {} });
+  /** Vor dem Wechsel Spot <-> R1: noch offene Änderungen sofort für das bisherige Gerät senden. */
+  function geraetWechsel() { if (S.save) { clearTimeout(S.save); S.save = 0; senden(); } S.offen = null; }
+  /** Eigene, noch nicht bestätigte Änderungen über einen Server-Stand legen (der Server darf sie nicht zurückdrehen). */
+  function mitOffenen(c) {
+    const o = S.offen; if (!c || !o) return c;
+    const leer = x => !Object.keys(x).length;
+    if (leer(o.ansicht) && leer(o.tasten)) return c;
+    return { ...c, ansicht: { ...(c.ansicht || {}), ...o.ansicht }, tasten: { ...(c.tasten || {}), ...o.tasten } };
+  }
   function saveSoon(body) {
+    const o = offen0();
+    Object.assign(o.ansicht, body.ansicht || {}); Object.assign(o.tasten, body.tasten || {});
     clearTimeout(S.save);
-    S.save = setTimeout(async () => {
-      const r = await post0("/j/spot/ansicht", body);
-      if (r.fehler) return toast(r.fehler, "err");
-      S.cfg = { ...S.cfg, ansicht: r.ansicht, tasten: r.tasten };
-      try { S.face = await (await fetch("/j/spot/face?geraet=" + S.geraet, { cache: "no-store" })).json(); } catch {}
-      redrawPrev();
-    }, 350);
+    S.save = setTimeout(senden, 350);
+  }
+  async function senden() {
+    const o = offen0(), body = {};
+    if (Object.keys(o.ansicht).length) body.ansicht = { ...o.ansicht };
+    if (Object.keys(o.tasten).length) body.tasten = { ...o.tasten };
+    if (!body.ansicht && !body.tasten) return;
+    const g = S.geraet, r = await post0("/j/spot/ansicht", body);
+    if (g !== S.geraet || o !== S.offen) return;  // inzwischen anderes Gerät gewählt
+    // Bestätigt: nur die gesendeten Werte aus „offen“ nehmen (was inzwischen neu geändert wurde, bleibt offen)
+    for (const [t, w] of Object.entries(body)) for (const [k, v] of Object.entries(w)) if (JSON.stringify(o[t][k]) === JSON.stringify(v)) delete o[t][k];
+    if (r.fehler) { toast(r.fehler, "err"); return; }
+    S.cfg = mitOffenen({ ...S.cfg, ansicht: r.ansicht, tasten: r.tasten });
+    formAbgleich();
+    try { S.face = await (await fetch("/j/spot/face?geraet=" + S.geraet, { cache: "no-store" })).json(); } catch {}
+    redrawPrev();
+  }
+  /** Häkchen, Regler und Felder im Fenster auf den Stand von S.cfg bringen, ohne alles neu zu zeichnen (kein Flackern). */
+  function formAbgleich() {
+    const a = (S.cfg && S.cfg.ansicht) || {}, f = document.activeElement;
+    R().querySelectorAll('[data-act="spot-a"][data-k]').forEach(el => {
+      const k = el.dataset.k, v = a[k]; if (v === undefined || el === f) return;
+      if (el.type === "checkbox") { if (el.checked !== !!v) el.checked = !!v; }
+      else if (el.type === "range") { if (+el.value !== +v) { el.value = v; const o = el.parentElement && el.parentElement.querySelector("output"); if (o) o.textContent = v; el.dispatchEvent(new Event("jfill")); } }
+      else if (el.tagName === "SELECT" || /^(time|date|color|text|url)$/.test(el.type)) { const w = Array.isArray(v) ? v.join(", ") : String(v ?? ""); if (el.value !== w && !(el.type === "color" && !w)) el.value = w; }
+    });
+    R().querySelectorAll('.dsd-chip[data-k]').forEach(ch => { const on = !!a[ch.dataset.k]; ch.classList.toggle("on", on); ch.setAttribute("aria-pressed", on ? "true" : "false"); });
   }
   async function optAct(a, b) {
     if (a === "spot-tab") {
@@ -24596,6 +24909,7 @@ const SPOT = (() => {
       [l[i], l[j]] = [l[j], l[i]]; S.cfg.ansicht.reihenfolge = l; render(); saveSoon({ ansicht: { reihenfolge: l } }); return true;
     }
     if (a === "spot-vorlage") {
+      clearTimeout(S.save); S.offen = null;  // Vorlage ersetzt alles: offene Einzeländerungen verwerfen
       const r = await post0("/j/spot/ansicht", { vorlage: b.dataset.v }); if (r.fehler) { toast(r.fehler, "err"); return true; }
       S.cfg = { ...S.cfg, ansicht: r.ansicht, tasten: r.tasten }; S.prevPage = 0; render(); toast("Vorlage übernommen", "ok"); return true;
     }
@@ -24610,6 +24924,7 @@ const SPOT = (() => {
     if (a === "spot-tb") { const v = b.value.trim(); if (v) { S.cfg.tasten[b.dataset.k] = "befehl:" + v; saveSoon({ tasten: { [b.dataset.k]: "befehl:" + v } }); } return true; }
     if (a === "spot-reset") {
       if (!(await jConfirm(`Ansicht und Tasten des ${GN()} auf Standard zurücksetzen?`, { title: GN(), ok: "Zurücksetzen" }))) return true;
+      clearTimeout(S.save); S.offen = null;
       const r = await post0("/j/spot/ansicht", { zuruecksetzen: true }); if (!r.fehler) S.cfg = { ...S.cfg, ansicht: r.ansicht, tasten: r.tasten }; render(); return true;
     }
     return false;
@@ -24662,7 +24977,7 @@ const SPOT = (() => {
     if (S.mount) { S.mount = null; try { DS.open(false); } catch {} }
     openDrawer(false);
     const g = geraet === "r1" ? "r1" : "spot";
-    if (g !== S.geraet) { S.geraet = g; S.cfg = null; S.face = null; }
+    if (g !== S.geraet) { geraetWechsel(); S.geraet = g; S.cfg = null; S.face = null; }
     if (tab && tabsFor().some(t => t[0] === tab)) S.tab = tab;
     if (!tabsFor().some(t => t[0] === S.tab)) S.tab = "ansicht";
     if (S.tab !== "umflashen") { S.cfg = null; render(); return; }
@@ -24685,14 +25000,22 @@ const SPOT = (() => {
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "spot-job" && ev.data && S.d) {
       S.d.job = { ...(S.d.job || {}), ...ev.data }; if ($("#spot-dlg") && !$("#spot-dlg").hidden) { const c = $("#spot-job"); if (c) c.outerHTML = jobCard(S.d.job); else render(); } } }; }
   { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "spot-ansicht" && ev.data && S.cfg && !S.cfg.fehler && (ev.data.geraet || "spot") === S.geraet) {
-      S.cfg = { ...S.cfg, ...ev.data };
-      if (S.mount && S.mount.isConnected) { const f = document.activeElement; if (!(f && S.mount.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName))) render(); }
-      else if ($("#spot-dlg") && !$("#spot-dlg").hidden && S.tab !== "umflashen") render(); } }; }
+      // Meldung vom Server (eigene Speicherung, das Gerät oder Sprache). Eigene offene Änderungen bleiben. Ist alles gleich: nichts tun.
+      // Nur Werte geändert: Häkchen/Regler abgleichen statt alles neu zu zeichnen (das hat die Live-Vorschau flackern lassen).
+      const alt = JSON.stringify([S.cfg.ansicht, S.cfg.tasten]);
+      S.cfg = mitOffenen({ ...S.cfg, ...ev.data });
+      if (JSON.stringify([S.cfg.ansicht, S.cfg.tasten]) === alt) return;
+      const sichtbar = (S.mount && S.mount.isConnected) || ($("#spot-dlg") && !$("#spot-dlg").hidden && S.tab !== "umflashen");
+      if (!sichtbar) return;
+      const reihe = JSON.stringify(((S.cfg.ansicht || {}).reihenfolge) || []) !== JSON.stringify((JSON.parse(alt)[0] || {}).reihenfolge || []);
+      const tastenNeu = JSON.stringify(S.cfg.tasten) !== JSON.stringify(JSON.parse(alt)[1]);
+      if (reihe || tastenNeu) { const f = document.activeElement; if (!(f && R().contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName))) { render(); return; } }
+      formAbgleich(); redrawPrev(); } }; }
   /* Designer (Modul DSZ): Ansicht/Bedienung/Ring/Vorlagen des Echo Spot bzw. R1 direkt im Designer zeigen */
   async function mount(el, geraet, teil) {
     S.mount = el || null; if (!el) return;
     const g = geraet === "r1" ? "r1" : "spot";
-    if (g !== S.geraet) { S.geraet = g; S.cfg = null; S.face = null; S.prevPage = 0; }
+    if (g !== S.geraet) { geraetWechsel(); S.geraet = g; S.cfg = null; S.face = null; S.prevPage = 0; }
     if (teil !== S.teil) S.q = "";
     S.teil = teil || "ansicht";
     if (S.teil === "ring" && !S.prevRingSet) S.prevRing = S.prevRing || "spricht";
@@ -26577,7 +26900,11 @@ try { renderSheet(); } catch {}
   :is(#spot-dlg, #ds-dev) details { margin: 8px 0; }
   :is(#spot-dlg, #ds-dev) summary { cursor: pointer; }
   :is(#spot-dlg, #ds-dev) .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
-  :is(#spot-dlg, #ds-dev) .wn-row input { flex: 1 1 140px; min-width: 0; }
+  :is(#spot-dlg, #ds-dev) .wn-row input:not([type=checkbox], [type=color], [type=time], [type=date]) { flex: 1 1 140px; min-width: 0; }
+  /* Echo-Einstellungen: Name links, Feld rechts (Farbe, Zeit, Auswahl nicht über die ganze Breite) */
+  :is(#spot-dlg, #ds-dev) .spot-form .wn-row > span:first-child { flex: 1 1 140px; min-width: 0; }
+  :is(#spot-dlg, #ds-dev) .spot-form .wn-row > select { flex: 0 1 220px; min-width: 120px; }
+  :is(#spot-dlg, #ds-dev) .spot-form .wn-row > input[type=time], :is(#spot-dlg, #ds-dev) .spot-form .wn-row > input[type=date] { flex: 0 0 auto; }
   :is(#spot-dlg, #ds-dev) .r1-go { margin-top: 12px; }
   :is(#spot-dlg, #ds-dev) .r1-ul { margin: 4px 0; padding-left: 18px; }
   :is(#spot-dlg, #ds-dev) .r1-ul li { margin: 6px 0; overflow-wrap: anywhere; }
@@ -32685,7 +33012,7 @@ const VIEWS = (() => {
       b.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); back(el); });
       h.prepend(b);
     }
-    h.querySelectorAll(':scope > [data-act$="close"], :scope > #btn-close-settings, :scope > #ds-close, :scope > .am-x, :scope > button:last-child:has(use[href="#i-x"])').forEach(x => x.classList.add("pg-x"));
+    h.querySelectorAll(':scope > [data-act$="close"], :scope > #btn-close-settings, :scope > #ds-close, :scope > .am-x, :scope > button:last-child:has(use[href="#i-x"])').forEach(x => { if (!x.classList.contains("pg-x")) x.classList.add("pg-x"); });
     const f = featOf(el);
     if (f && f.dock && !h.querySelector(":scope > .fnw-btn")) {
       const b = document.createElement("button"); b.className = "icon-btn fnw-btn"; b.type = "button";
@@ -32748,12 +33075,14 @@ const VIEWS = (() => {
 
   /* ---------- Beobachten: geöffnet / geschlossen ---------- */
   const was = new Map();
+  /* Klassen nur setzen, wenn sie fehlen: classList.add meldet sonst jedes Mal eine Änderung, und die Beobachter (hier und HUB) lösten sich
+     gegenseitig in jedem Bild neu aus (Dauerschleife, Fenster flackerten, Echo langsam). Sven 20.12. */
   function scan() {
     let any = false;
     for (const el of document.querySelectorAll(PAGE_SEL)) {
       const on = !el.closest(".sw") && isShown(el), f = featOf(el), key = el.id || el.className;
       if (on) {
-        any = true; el.classList.add("pg"); decorate(el);
+        any = true; if (!el.classList.contains("pg")) el.classList.add("pg"); decorate(el);
         if (!was.get(key)) {
           if (f) {
             if (mob() && !body.dataset.solo) { H.stack = [...H.stack.filter(x => x !== f.id), f.id]; addRecent(f.id); }
@@ -33278,7 +33607,7 @@ const HUB = (() => {
     const ms = members(h);
     const vid = id === "spot" && el.classList.contains("geraet-r1") && ms.includes("r1") ? "r1" : id;  // Spot-Fenster zeigt gerade die R1-Ansicht
     const html = ms.map(m => { const a = ACT(m); return `<button type="button" data-hubtab="${m}" class="${m === vid ? "on" : ""}" title="${esc(a.n)}"><svg class="i"><use href="#${a.i}"/></svg><span>${esc(a.n)}</span></button>`; }).join("");
-    if (el.matches("section.dlg")) el.classList.add("hub-win");   // PC: alle Fenster einer Gruppe gleich groß, kein Springen beim Laden/Wechseln
+    if (el.matches("section.dlg") && !el.classList.contains("hub-win")) el.classList.add("hub-win");   // PC: alle Fenster einer Gruppe gleich groß, kein Springen beim Laden/Wechseln
     if (s && s.dataset.k === vid + "|" + ms.join(",")) return;
     if (!s) {
       const head = headOf(el); if (!head) return;
