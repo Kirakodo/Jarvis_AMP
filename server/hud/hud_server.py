@@ -66439,7 +66439,7 @@ def _r1_check() -> dict:
     st = _r1_state(quick=True)
     return {"os": "windows" if nt else _sys.platform, "arch": arch, "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
             "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
-            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": (_r1_win_treiber_ok() and not _r1_usbdk()) if nt else True, "treiber_zustimmung": _r1_treiber_zustimmung(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
+            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": (_r1_win_treiber_ok() and not _r1_usbdk()) if nt else True, "treiber_zustimmung": _r1_treiber_zustimmung(), "winusb": _r1_winusb_ok(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
             "basis_da": (d / "base" / "system.img").is_file(), "sicherungen": _r1_backups(),
             "job": {k: (_r1_pc["job"] or {}).get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung")}
             if _r1_pc["job"] else None}
@@ -66936,7 +66936,7 @@ Set-Content -Path (Join-Path $t 'ok.txt') -Value 'ok'
 R1_WIN_INBOX = r"""$t = Join-Path $env:TEMP 'jarvis-r1-treiber'; New-Item -ItemType Directory -Force $t | Out-Null
 $log = Join-Path $t 'treiber.log'; Add-Content $log "Plan B (Windows-eigener Treiber) $(Get-Date -Format s)"
 $pnp = "$env:SystemRoot\System32\pnputil.exe"
-Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','usb2ser' -Quiet } | ForEach-Object {
+Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','usb2ser' -Quiet) -and -not (Select-String -Path $_.FullName -Pattern 'winusb' -Quiet) } | ForEach-Object {
   & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Add-Content $log; Add-Content $log "Herstellertreiber entfernt: $($_.Name) ($LASTEXITCODE)" }
 Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_200[0-9A-F]' | ForEach-Object {
   & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "Anschluss vergessen: $($_.FriendlyName)" }
@@ -66965,6 +66965,30 @@ def _r1_com_treiber() -> list[dict]:
     return [x for x in (d if isinstance(d, list) else [d]) if isinstance(x, dict)]
 
 
+R1_ZADIG = ("Sicherer Weg ohne MediaTek-Treiber (Speicherintegrität bleibt an): einmalig den Microsoft-Treiber WinUSB mit Zadig zuweisen. "
+            "1) zadig.akeo.ie öffnen, Zadig herunterladen und starten (Ja bei der Windows-Abfrage). "
+            "2) Menü Options › „Create New Device“ anklicken. "
+            "3) Oben als Namen „MediaTek PreLoader“ eintragen, bei USB ID links 0E8D und rechts 2000 eintragen. "
+            "4) Rechts neben dem grünen Pfeil „WinUSB“ wählen und „Install Driver“ klicken, warten bis „successfully“ kommt. "
+            "5) In Jarvis nochmal „R1 zum Jarvis-Gerät machen“. Jarvis erkennt WinUSB selbst und nimmt dann diesen Weg.")
+
+
+def _r1_winusb_ok() -> bool:
+    """Windows: Ist dem Preloader (0E8D:2000) per Zadig der Microsoft-Treiber WinUSB zugewiesen? Dann geht mtkclient direkt per USB
+    (libusb über WinUSB, kein COM-Anschluss, kein UsbDk, Speicherintegrität darf an bleiben)."""
+    if os.name != "nt":
+        return False
+    for f in (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "INF").glob("oem*.inf"):
+        try:
+            b = f.read_bytes()[:200000]
+            t = (b.decode("utf-16", "ignore") if b[:2] in (b"\xff\xfe", b"\xfe\xff") else b.decode("latin-1")).lower()
+        except OSError:
+            continue
+        if "vid_0e8d&pid_2000" in t and "winusb" in t:
+            return True
+    return False
+
+
 def _r1_com_ursache(port: str, neu_installiert: bool) -> str:
     """Klare Meldung, wenn der COM-Anschluss des Preloaders nicht aufgeht. Löscht die Treiber-Marke, damit Jarvis neu installiert."""
     (_r1_dir() / "treiber-r1.ok").unlink(missing_ok=True)
@@ -66978,8 +67002,7 @@ def _r1_com_ursache(port: str, neu_installiert: bool) -> str:
     if usbdk := _r1_usbdk():
         p += "UsbDk ist auch noch eingetragen. "
     if neu_installiert:
-        return p + ("Jarvis hat den Treiber eben neu eingerichtet. Bitte den PC einmal neu starten und dann nochmal umflashen"
-                    + (" (UsbDk wird dabei mit entfernt)." if usbdk else "."))
+        return p + ("Die MediaTek-Treiber werden auf diesem PC von Windows blockiert (Speicherintegrität). " + R1_ZADIG)
     return p + "Bitte nochmal „Umflashen“ starten und mit „Umflashen“ bestätigen (Treiber-Hinweis steht dabei): Jarvis tauscht den Treiber dann aus."
 
 
@@ -67079,7 +67102,9 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok
         (_r1_dir() / "treiber-zustimmung.ok").write_text(time.strftime("%Y-%m-%d %H:%M"), encoding="utf-8")
     treiber_ok = treiber_ok or (mtk and _r1_treiber_zustimmung())
     job["treiber_ok"] = treiber_ok
-    if os.name == "nt" and mtk and (_r1_usbdk() or not _r1_win_treiber_ok()):
+    if os.name == "nt" and mtk and _r1_winusb_ok():
+        log("WinUSB-Treiber für den R1 gefunden (Zadig): Jarvis spricht den R1 direkt per USB an, ohne MediaTek-Treiber.")
+    elif os.name == "nt" and mtk and (_r1_usbdk() or not _r1_win_treiber_ok()):
         if not treiber_ok:
             raise RuntimeError("Für diesen Schritt braucht Jarvis am Windows-PC einmalig den MediaTek-USB-Treiber (von Windows Update, nutzt den "
                                "Windows-eigenen Treiber usbser, kein UsbDk). Jarvis installiert Treiber nur nach deiner Zustimmung: "
@@ -67097,10 +67122,10 @@ def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, t
     # Der Preloader meldet sich nur ~1 s nach dem Einstecken. Kommt nach 45 s nichts: neu einstecken lassen.
     job["hinweis_spaeter"] = (45, "Noch keine Verbindung: USB-Kabel am R1 abziehen, warten bis der Bildschirm dunkel ist, wieder einstecken. "
                                   "Lade-Animation zu sehen = zu spät erkannt, dann nochmal abziehen und einstecken."
-                                  + (" Klappt es gar nicht: im Geräte-Manager unter „Anschlüsse (COM & LPT)“ schauen, ob beim Einstecken "
-                                     "kurz ein MediaTek-Anschluss auftaucht, und mir den Namen sagen." if os.name == "nt" else ""))
+                                  + (" Klappt es nach 2–3 Versuchen nicht: " + R1_ZADIG if os.name == "nt" and not _r1_winusb_ok() else ""))
     # Windows: immer über den COM-Anschluss (MediaTek-Treiber mit Windows-eigenem usbser), mtkclient --serialport. Kein UsbDk.
-    seriell = ["--serialport=DETECT"] if os.name == "nt" else []
+    # Mit WinUSB (Zadig) direkt per USB.
+    seriell = ["--serialport=DETECT"] if os.name == "nt" and not _r1_winusb_ok() else []
     try:
         out = _r1_stream(job, log, [_sys.executable, "-m", "mtkclient.mtk", *seriell, "script", sc.name], p0, p1, cwd=str(cwd), timeout=timeout,
                          fehler="mtkclient")

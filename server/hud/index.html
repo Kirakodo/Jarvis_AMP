@@ -23703,7 +23703,7 @@ const R1 = (() => {
     if (!z || z.os !== "windows") return null;
     const f = await post({ aktion: "suchen" });
     if (f && f.ziele) { S.z = f; z = f.ziele.find(x => x.id === ziel) || z; }
-    return z.treiber || z.treiber_zustimmung ? null : z;
+    return z.treiber || z.treiber_zustimmung || z.winusb ? null : z;
   }
   const treiberText = z => "Am Windows-PC installiert Jarvis dafür einmalig den MediaTek-USB-Treiber von Windows Update "
       + "(nutzt den Windows-eigenen Treiber usbser, KEIN UsbDk). Der alte, von Windows blockierte Treiber usb2ser wird dabei entfernt"
