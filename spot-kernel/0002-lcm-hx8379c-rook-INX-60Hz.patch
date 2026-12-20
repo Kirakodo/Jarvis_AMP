@@ -1,0 +1,19 @@
+diff --git a/drivers/misc/mediatek/lcm/hx8379c_dsi_wvga_vdo_rook/hx8379c_wvga_dsi_vdo_rook.c b/drivers/misc/mediatek/lcm/hx8379c_dsi_wvga_vdo_rook/hx8379c_wvga_dsi_vdo_rook.c
+index cfecd1e0..099e7cb6 100644
+--- a/drivers/misc/mediatek/lcm/hx8379c_dsi_wvga_vdo_rook/hx8379c_wvga_dsi_vdo_rook.c
++++ b/drivers/misc/mediatek/lcm/hx8379c_dsi_wvga_vdo_rook/hx8379c_wvga_dsi_vdo_rook.c
+@@ -887,10 +887,12 @@ static void lcm_get_params(struct LCM_PARAMS *params)
+ 		params->dsi.vertical_frontporch = 5;
+ 		params->dsi.PLL_CLOCK = 137;
+ 	} else {
+-		/* For INX/INXE displays, we want 50FPS */
++		/* Jarvis: INX/INXE at 60FPS instead of Amazon's 50FPS (visible
++		 * flicker at 50Hz). Same PLL and horizontal timing, only the
++		 * vertical front porch shrinks: 603 -> 504 lines, 50.15Hz -> 60.0Hz. */
+ 		params->dsi.vertical_sync_active = 3;
+ 		params->dsi.vertical_backporch = 12;
+-		params->dsi.vertical_frontporch = 108;
++		params->dsi.vertical_frontporch = 9;
+ 		params->dsi.PLL_CLOCK = 157;
+ 	}
+ 

@@ -3787,6 +3787,8 @@ def adb_daten(serial: str) -> dict:
     m = re.search(r"mBaseDisplayInfo=DisplayInfo\{[^}]*?(\d+) x (\d+)", disp)
     d["res"] = f"{m.group(1)}×{m.group(2)}" if m else ""
     d.update(_bl_daten(serial))
+    d["kjob"] = _load(_kjob_file(serial), {}) or {}
+    d["kbak"] = _kbackup(serial).is_file()
     d["sf"] = "\n".join(ln for ln in _sh(serial, "dumpsys SurfaceFlinger", 40).splitlines() if re.search(r"overlay|HWC|hwcomposer|composition|refresh|vsync", ln, re.I))[:3000]
     kmsg = _sh(serial, "dmesg 2>/dev/null || su -c dmesg 2>/dev/null", 40)
     d["kmsg_ok"] = len(kmsg) > 200 and "Permission denied" not in kmsg[:200]
@@ -3872,6 +3874,20 @@ def adb_punkte(d: dict) -> list[dict]:
                     "Versucht 60 Hz: erst über Android (Anzeigemodus), dann mit Root über den Display-Treiber. Danach misst Jarvis neu und sagt ehrlich, ob es geklappt hat.",
                     "Kann das Bild kurz schwarz machen. Verträgt das Display 60 Hz nicht, bleibt es schwarz bis zum Neustart (dann ist alles wie vorher).",
                     "Neustart des Geräts."))
+    if pr.get("ro.product.device") == "rook" and low and len(rates) == 1:
+        fx.append(F("kernel60", "Kernel mit 60 Hz einspielen (inoffiziell)", "hoch",
+                    "Amazon stellt dein Panel (INX) im Treiber fest auf 50 Hz. Jarvis spielt denselben Kernel wie dein Spot-System ein, "
+                    "nur mit 60 Hz (Release spot-kernel). Vorher wird der alte Kernel auf diesem PC gesichert, danach startet der Spot neu und Jarvis misst.",
+                    "Mag das Panel 60 Hz nicht, bleibt das Bild schwarz oder gestört. Dann Strom ab, Spot in TWRP starten (Vol+ halten, Strom an) "
+                    "und „Alten Kernel zurückspielen“. Der Spot ist dabei 2–4 Minuten weg.",
+                    "Alter Kernel wird vorher auf dem PC gesichert."))
+    if d.get("kbak"):
+        fx.append(F("kernelalt", "Alten Kernel zurückspielen", "mittel", "Schreibt den gesicherten Original-Kernel zurück und startet neu.",
+                    "Der Spot ist 2–4 Minuten weg, danach wieder 50 Hz.", "Die Sicherung bleibt auf dem PC."))
+    kj = d.get("kjob") or {}
+    if kj.get("status"):
+        why.append({"laeuft": f"Kernel-Tausch läuft: {kj.get('schritt', '')} ({kj.get('prozent', 0)} %).",
+                    "fertig": str(kj.get("meldung", "")), "fehler": "Kernel-Tausch: " + str(kj.get("meldung", ""))}.get(kj["status"], ""))
     for fid, name, off in _katalog(kd + ld, "display"):
         if fid not in [f["id"] for f in fx]:
             fx.append(F(fid, name + ("" if off else " (inoffiziell)"), "gering" if fid != "sfrestart" else "mittel",
@@ -3983,6 +3999,172 @@ def _rate(serial: str) -> float:
     return float(r[0]) if r else 0.0
 
 
+
+# ---- Echo Spot: eigener Kernel mit 60 Hz (Sven 20.12.). Amazon stellt das INX-Panel im Treiber absichtlich auf 50 Hz, das
+# flackert. spot-kernel/ + Workflow spot-kernel.yml bauen denselben Kernel wie das Spot-Image mit 60 Hz (Release spot-kernel).
+# Einspielen: Boot-Partition sichern (bleibt am PC), Kernel im Boot-Image tauschen (Header v0), schreiben, prüfen, neu starten,
+# Hz messen. Läuft im Hintergrund (Neustart dauert), Stand in spot-kernel-<serial>.json. Zurück: Sicherung zurückschreiben.
+SPOT_KERNEL_URL = "https://github.com/Kirakodo/Jarvis_AMP/releases/download/spot-kernel/"
+HOLEN = None  # vom HUD gesetzt: Funktion (url) -> bytes (mit Zertifikats-Selbstheilung); sonst urllib
+
+
+def _holen(url: str) -> bytes:
+    if HOLEN:
+        return HOLEN(url)
+    import urllib.request  # noqa: PLC0415
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Jarvis"}), timeout=120) as r:  # noqa: S310
+        return r.read()
+
+
+def bootimg_kernel_tauschen(alt: bytes, kernel: bytes) -> bytes:
+    """Android-Boot-Image (Header v0/v1/v2) mit neuem Kernel; Ramdisk, second, Befehlszeile bleiben. Hat der alte Kernel einen
+    MediaTek-Kopf (0x58881688), bekommt der neue denselben mit neuer Größe. Reine Funktion (testbar)."""
+    import hashlib  # noqa: PLC0415
+    import struct  # noqa: PLC0415
+    if alt[:8] != b"ANDROID!":
+        raise ValueError("Kein Android-Boot-Image (ANDROID! fehlt).")
+    ksz, kaddr, rsz, raddr, ssz, saddr, taddr, page, hver = struct.unpack_from("<9I", alt, 8)
+    if page not in (2048, 4096, 16384) or hver > 2:
+        raise ValueError(f"Unbekanntes Boot-Image (Seite {page}, Version {hver}).")
+    def rnd(n):
+        return (n + page - 1) // page * page
+    off_k = page
+    off_r = off_k + rnd(ksz)
+    off_s = off_r + rnd(rsz)
+    k_alt, ramdisk, second = alt[off_k:off_k + ksz], alt[off_r:off_r + rsz], alt[off_s:off_s + ssz]
+    if len(ramdisk) != rsz:
+        raise ValueError("Boot-Image ist abgeschnitten.")
+    if hver > 0:
+        raise ValueError("Boot-Image Version 1/2 (mit DTBO/DTB) wird hier nicht umgebaut.")
+    if k_alt[:4] == struct.pack("<I", 0x58881688):
+        kernel = k_alt[:4] + struct.pack("<I", len(kernel)) + k_alt[8:512] + kernel
+    hdr = bytearray(alt[:page])
+    struct.pack_into("<I", hdr, 8, len(kernel))
+    sha = hashlib.sha1()
+    for blob in (kernel, ramdisk, second):
+        sha.update(blob)
+        sha.update(struct.pack("<I", len(blob)))
+    hdr[576:608] = sha.digest().ljust(32, b"\0")          # id (nach magic, 10×u32, name[16], cmdline[512])
+    out = bytes(hdr) + kernel.ljust(rnd(len(kernel)), b"\0") + ramdisk.ljust(rnd(rsz), b"\0")
+    if ssz:
+        out += second.ljust(rnd(ssz), b"\0")
+    return out
+
+
+def _kjob_file(serial: str) -> Path:
+    return BASE / f"spot-kernel-{re.sub(r'[^A-Za-z0-9]', '_', serial)}.json"
+
+
+def _kbackup(serial: str) -> Path:
+    return BASE / f"spot-boot-sicherung-{re.sub(r'[^A-Za-z0-9]', '_', serial)}.img"
+
+
+def _kstand(serial: str, **kw) -> None:
+    st = _load(_kjob_file(serial), {}) or {}
+    st.update(kw, zeit=time.time())
+    _save(_kjob_file(serial), st)
+
+
+def _boot_part(serial: str) -> str:
+    out = _su(serial, "ls /dev/block/by-name/boot /dev/block/platform/*/by-name/boot /dev/block/platform/*/*/by-name/boot 2>/dev/null")
+    return next((ln.strip() for ln in out.splitlines() if ln.strip().endswith("/boot")), "")
+
+
+def _hochfahren(serial: str, sek: int = 180) -> bool:
+    end = time.time() + sek
+    time.sleep(10)
+    while time.time() < end:
+        if _sh(serial, "getprop sys.boot_completed", 10).strip() == "1":
+            time.sleep(5)
+            return True
+        time.sleep(5)
+    return False
+
+
+def _kernel_lauf(serial: str, zurueck: bool) -> None:
+    try:
+        part = _boot_part(serial)
+        if not part:
+            raise RuntimeError("Boot-Partition nicht gefunden.")
+        bak = _kbackup(serial)
+        if zurueck:
+            if not bak.is_file():
+                raise RuntimeError("Am PC gibt es keine Sicherung des alten Kernels.")
+            neu = bak.read_bytes()
+        else:
+            _kstand(serial, status="laeuft", schritt="Kernel mit 60 Hz laden", prozent=10)
+            ver = _holen(SPOT_KERNEL_URL + "kernel-version.txt").decode().strip()
+            uname = _sh(serial, "uname -r").strip()
+            if ver != uname:
+                raise RuntimeError(f"Der neue Kernel ({ver}) passt nicht zum Spot-System ({uname}). Abgebrochen, nichts geändert.")
+            kern = _holen(SPOT_KERNEL_URL + "Image.gz-dtb")
+            import hashlib  # noqa: PLC0415
+            soll = _holen(SPOT_KERNEL_URL + "Image.gz-dtb.sha256").decode().split()[0]
+            if hashlib.sha256(kern).hexdigest() != soll:
+                raise RuntimeError("Prüfsumme des Kernels stimmt nicht. Abgebrochen, nichts geändert.")
+            _kstand(serial, schritt="Alten Kernel sichern", prozent=30)
+            _su(serial, f"dd if={part} of=/sdcard/jarvis-boot-alt.img bs=1048576 2>/dev/null; chmod 644 /sdcard/jarvis-boot-alt.img", 120)
+            tmp = BASE / f"boot-{re.sub(r'[^A-Za-z0-9]', '_', serial)}.tmp"
+            code, out = _adb(serial, "pull", "/sdcard/jarvis-boot-alt.img", str(tmp), timeout=180)
+            if code != 0 or not tmp.is_file():
+                raise RuntimeError("Sicherung ließ sich nicht auf den PC holen: " + out[-160:])
+            alt = tmp.read_bytes()
+            if not bak.is_file():          # die erste Sicherung (Original) bleibt immer erhalten
+                os.replace(tmp, bak)
+            else:
+                tmp.unlink()
+            neu = bootimg_kernel_tauschen(alt, kern)
+            psize = int((_su(serial, f"blockdev --getsize64 {part}").strip() or "0").split()[0] or 0)
+            if psize and len(neu) > psize:
+                raise RuntimeError("Neues Boot-Image ist größer als die Boot-Partition. Abgebrochen, nichts geändert.")
+        _kstand(serial, schritt="Kernel schreiben", prozent=55)
+        img = BASE / f"boot-neu-{re.sub(r'[^A-Za-z0-9]', '_', serial)}.img"
+        img.write_bytes(neu)
+        code, out = _adb(serial, "push", str(img), "/sdcard/jarvis-boot-neu.img", timeout=180)
+        if code != 0:
+            raise RuntimeError("Übertragen fehlgeschlagen: " + out[-160:])
+        import hashlib  # noqa: PLC0415
+        h = hashlib.sha256(neu).hexdigest()
+        _su(serial, f"dd if=/sdcard/jarvis-boot-neu.img of={part} bs=1048576 conv=fsync 2>/dev/null; sync", 120)
+        zur = _su(serial, f"head -c {len(neu)} {part} | sha256sum", 120).split()
+        if not zur or zur[0] != h:
+            raise RuntimeError("Nach dem Schreiben stimmt die Boot-Partition nicht. Bitte NICHT neu starten, Jarvis spielt sofort "
+                               "„Alten Kernel zurückspielen“ ein.")
+        _kstand(serial, schritt="Neu starten und Hz messen", prozent=75)
+        _adb(serial, "reboot", timeout=30)
+        _adb(serial, "wait-for-device", timeout=240)
+        ok = _hochfahren(serial)
+        if ok:
+            _adb(serial, "root", timeout=20)
+            _adb(serial, "wait-for-device", timeout=60)
+        hz = _rate(serial) if ok else 0.0
+        if zurueck:
+            _kstand(serial, status="fertig", prozent=100, hz=hz, schritt="", meldung=f"Alter Kernel ist wieder drin ({hz:g} Hz).")
+        elif ok:
+            _kstand(serial, status="fertig", prozent=100, hz=hz, schritt="",
+                    meldung=(f"Kernel mit 60 Hz läuft: Display jetzt {hz:g} Hz. Flackert es noch?" if hz >= 58 else
+                             f"Neuer Kernel läuft, aber das Display meldet {hz:g} Hz."))
+        else:
+            _kstand(serial, status="fehler", prozent=100, schritt="",
+                    meldung="Der Spot meldet sich nach dem Neustart nicht. Bleibt das Bild schwarz: Strom ab, Spot in TWRP starten "
+                            "(Vol+ halten, Strom an), dann hier „Alten Kernel zurückspielen“ (geht auch in TWRP über USB).")
+    except Exception as e:  # noqa: BLE001
+        _kstand(serial, status="fehler", prozent=100, schritt="", meldung=str(e)[:400])
+
+
+def _kernel_start(serial: str, zurueck: bool) -> dict:
+    st = _load(_kjob_file(serial), {}) or {}
+    if st.get("status") == "laeuft" and time.time() - st.get("zeit", 0) < 900:
+        return {"fehler": "Läuft schon: " + str(st.get("schritt", ""))}
+    if not ("uid=0" in _su(serial, "id")):
+        return {"fehler": "Braucht Root über USB. Bitte zuerst „Beleuchtung direkt im Treiber auf Maximum“ drücken (schaltet Root ein), dann nochmal."}
+    if "rook" not in _sh(serial, "getprop ro.product.device"):
+        return {"fehler": "Dieser Kernel ist nur für den Echo Spot (1. Gen., rook)."}
+    _kstand(serial, status="laeuft", schritt="Startet", prozent=1, meldung="")
+    threading.Thread(target=_kernel_lauf, args=(serial, zurueck), daemon=True).start()
+    return {"ok": True, "meldung": ("Alter Kernel wird zurückgespielt" if zurueck else "Kernel mit 60 Hz wird eingespielt")
+            + ". Das dauert 2–4 Minuten, der Spot startet dabei neu. Danach „Neu prüfen“ drücken."}
+
 def adb_fix(serial: str, fid: str) -> dict:
     if fid in ("wlan", "jarvis"):
         if not EINRICHTEN:
@@ -4040,6 +4222,8 @@ def adb_fix(serial: str, fid: str) -> dict:
         return {"ok": ok, "meldung": (f"Bildwiederholrate jetzt {nachher:g} Hz (vorher {vorher:g} Hz). Flackert es noch?" if ok else
                                       f"60 Hz ließ sich ohne anderen Kernel nicht einstellen (weiter {nachher:g} Hz). " + "; ".join(schritte)
                                       + ". Nächster Schritt: „Display-Treiber auslesen“, damit ein Kernel mit 60 Hz gebaut werden kann.")}
+    if fid in ("kernel60", "kernelalt"):
+        return _kernel_start(serial, fid == "kernelalt")
     if fid == "maxbright":
         _sh(serial, "settings put system screen_brightness_mode 0; settings put system screen_brightness 255; cmd display set-brightness 1.0 2>/dev/null")
         return {"ok": True, "meldung": "Helligkeit steht fest auf 100 % (ohne Dimmen). Flackert es noch?"}
