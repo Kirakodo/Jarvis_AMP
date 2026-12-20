@@ -101,20 +101,23 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await SPOTFACE.init();
   ok(typeof window.jarvisKey === "function" && faceEl.hidden === false, "Spot erkannt: Zifferblatt an, Tasten-Hook da");
   const key = SPOTFACE.key;
-  // kurz (mit doppelt belegt: wartet 350 ms)
-  key("laut", true); key("laut", false); await sleep(450);
-  ok(vol.join() === "1", "Lauter kurz = lauter: " + vol);
-  // doppelt
+  // Lauter/Leiser regeln sofort bei jedem Druck (Sven 20.12.: wie Alexa, kein Warten auf Doppeldruck)
+  key("laut", true); key("laut", false); await sleep(20);
+  ok(vol.join() === "1", "Lauter kurz sofort = lauter: " + vol);
   key("laut", true); key("laut", false); await sleep(80); key("laut", true); key("laut", false); await sleep(450);
-  ok(vol.join() === "1", "Lauter doppelt löst kein lauter aus: " + vol);
-  // lang
-  key("laut", true); await sleep(700); key("laut", false); await sleep(50);
-  ok(listened.length === 1, "Lauter lang = sprechen");
-  // Leiser kurz: doppelt = nichts -> sofort
+  ok(vol.join() === "1,1,1", "Lauter zweimal schnell = zweimal lauter, keine Uhr: " + vol + " / " + faceEl.hidden);
+  // lang = eigene Belegung (sprechen), nicht weiter lauter
+  key("laut", true); await sleep(700); key("laut", false); await sleep(300);
+  ok(listened.length === 1 && vol.join() === "1,1,1,1", "Lauter lang = sprechen: " + vol);
   key("leise", true); key("leise", false); await sleep(20);
-  ok(vol.join() === "1,-1", "Leiser kurz sofort = leiser: " + vol);
+  ok(vol.join() === "1,1,1,1,-1", "Leiser kurz sofort = leiser: " + vol);
   key("leise", true); await sleep(700); key("leise", false); await sleep(20);
-  ok(vol.join() === "1,-1,0", "Leiser lang = Ton aus: " + vol);
+  ok(vol.join() === "1,1,1,1,-1,-1,0", "Leiser lang = Ton aus: " + vol);
+  // ohne Lang-Belegung: Halten regelt weiter
+  cfg.tasten.leise_lang = "nichts"; await SPOTFACE.init();
+  const v0 = vol.length; key("leise", true); await sleep(1100); key("leise", false); await sleep(300);
+  ok(vol.length - v0 >= 3 && vol.slice(v0).every(x => x === -1), "Leiser halten ohne Lang-Belegung = weiter leiser: " + vol.slice(v0));
+  cfg.tasten.leise_lang = "stumm"; await SPOTFACE.init();
   key("mute", true); await sleep(700); key("mute", false); await sleep(20);
   ok(said.includes("Mach das Licht aus"), "Mute lang = eigener Befehl: " + said);
   SPOTFACE.run("termine"); SPOTFACE.run("wetter");

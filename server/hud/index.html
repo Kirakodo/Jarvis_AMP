@@ -4887,7 +4887,9 @@ async function loadStats() {
     }
   } catch {}
 }
-setInterval(() => loadStats(), 3000);
+// Am Echo/R1 sieht niemand die Systemwerte: nur alle 30 s statt alle 3 s abfragen (Sven 20.12.: Echo entlasten)
+let _statsN = 0;
+setInterval(() => { if (document.body.classList.contains("echo") && !document.body.classList.contains("drawer-open") && _statsN++ % 10) return; loadStats(); }, 3000);
 
 /* ================= Verbindung ================= */
 async function checkHealth() {
@@ -24751,9 +24753,25 @@ const SPOTFACE = (() => {
   }
   function fire(slot) { arm(); run(F.cfg && F.cfg.tasten && F.cfg.tasten[slot]); }
   /** Von der App (api 18): Taste name = laut|leise|mute, down = gedrückt/losgelassen. Lang = ab 0,6 s, doppelt = zweimal in 0,35 s. */
+  const LAUT = { lauter: 1, leiser: -1 };
   function key(name, down) {
-    if (!F.on || !F.cfg) return false;
+    if (!F.on) return false;
+    // Ohne geladene Belegung (Server noch nicht erreicht): Standard wie ein Echo (lauter/leiser/Mikrofon)
+    const cfgT = (F.cfg && F.cfg.tasten) || { laut_kurz: "lauter", leise_kurz: "leiser", mute_kurz: "mikro" };
     const k = F.keys[name] || (F.keys[name] = { c: 0 });
+    // Sven (20.12.): „Die Echo-Tasten funktionieren nicht“. Lauter/Leiser warteten auf einen möglichen Doppeldruck, zweimal schnell
+    // drücken wechselte zur Uhr bzw. las Termine vor statt lauter/leiser. Ist kurz = lauter/leiser, regelt jetzt jeder Druck sofort
+    // (wie Alexa). Halten: eigene Lang-Belegung (z. B. „sprechen“), sonst regelt es weiter. Doppel gilt für diese Taste nicht.
+    const kurz = cfgT[name + "_kurz"];
+    if (LAUT[kurz]) {
+      const lang = cfgT[name + "_lang"];
+      if (down) {
+        arm(); run(kurz); clearInterval(k.rep); clearTimeout(k.lt);
+        k.lt = setTimeout(() => { if (lang && lang !== "nichts" && !LAUT[lang]) fire(name + "_lang"); else k.rep = setInterval(() => run(kurz), 220); }, 600);
+      } else { clearTimeout(k.lt); clearInterval(k.rep); }
+      return true;
+    }
+    if (!F.cfg) { if (down) { arm(); run(kurz || "nichts"); } return true; }
     if (down) { clearTimeout(k.lt); k.long = false; k.lt = setTimeout(() => { k.long = true; k.c = 0; clearTimeout(k.t); fire(name + "_lang"); }, 600); return true; }
     clearTimeout(k.lt); if (k.long) return true;
     const dbl = F.cfg.tasten[name + "_doppelt"];

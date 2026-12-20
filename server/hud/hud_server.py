@@ -46809,7 +46809,12 @@ def echo_leisten_alle(weg: bool) -> dict:
     if not geraete:
         return {"meldung": ("Kein Echo/R1 per USB am PC. " + ("Beim nächsten Anstecken entfernt Jarvis die Android-Leisten selbst."
                                                               if weg else "Beim nächsten Anstecken bleiben sie."))}
-    out = {x.get("name", s): _echo_leisten(s, weg) for s, x in geraete.items()}
+    out = {}
+    for s_, x in geraete.items():
+        sh = lambda c, t=30, _s=s_: _adb_pc_run(_s, "shell", c, timeout=t)[1].decode(errors="ignore")  # noqa: E731
+        t = _echo_leisten(s_, weg)
+        sl = _echo_schlank(s_, sh, an=weg)  # „Android ganz weg“ verschlankt auch, „zurück“ holt auch die Apps zurück
+        out[x.get("name", s_)] = t + (" " + sl if sl else "")
     return {"meldung": " ".join(f"{n}: {t}" for n, t in out.items()), "geraete": out}
 
 
@@ -46854,6 +46859,106 @@ def _echo_app_aktuell(ser: str, art: str, sh) -> str:
     return f"App {drauf or '?'} → {neu} aufgespielt." if "Success" in txt else f"App-Update {neu} ging nicht: " + txt.strip()[-120:]
 
 
+# Sven (20.12.): „Mach Android so klein, dass nur das läuft, was zwingend benötigt wird, alles andere raus. Lautstärke etc. soll rein
+# über Jarvis laufen.“ Diese Apps des LineageOS-Images braucht ein Echo/R1 mit Jarvis nie (Jarvis ist Startbildschirm, Uhr, Wecker,
+# Musik, Lautstärke). Bleiben müssen: System, Einstellungen-Dienste, WebView, Tastatur, Bluetooth, Netz, Paket-Installer.
+ECHO_SCHLANK_WEG = (
+    "org.lineageos.jelly", "org.lineageos.eleven", "org.lineageos.etar", "org.lineageos.recorder", "org.lineageos.snap",
+    "org.lineageos.aperture", "org.lineageos.updater", "org.lineageos.audiofx", "org.lineageos.trebuchet", "org.lineageos.glimpse",
+    "com.android.launcher3", "com.android.gallery3d", "com.android.messaging", "com.android.dialer", "com.android.contacts",
+    "com.android.email", "com.android.calendar", "com.android.deskclock", "com.android.calculator2", "com.android.music",
+    "com.android.camera2", "com.android.soundrecorder", "com.android.wallpaper.livepicker", "com.android.wallpaperpicker",
+    "com.android.wallpapercropper", "com.android.printspooler", "com.android.bips", "com.android.printservice.recommendation",
+    "com.android.egg", "com.android.dreams.basic", "com.android.dreams.phototable", "com.android.bookmarkprovider",
+    "com.android.htmlviewer", "com.android.calllogbackup", "com.android.cellbroadcastreceiver", "com.android.stk",
+    "com.android.simappdialog", "com.android.emergency", "com.android.traceur", "com.android.musicfx", "com.android.quicksearchbox",
+    "com.android.onetimeinitializer", "com.android.providers.partnerbookmarks", "com.android.wallpaperbackup", "com.android.dynsystem",
+    "org.fdroid.fdroid", "com.aurora.store",
+)
+# Eigene Apps (nicht System), die bleiben: Jarvis und mögliche WebView-Anbieter
+ECHO_SCHLANK_BLEIBT = ("de.devsven.jarvis", "com.android.webview", "com.google.android.webview", "org.lineageos.webview", "org.bromite.webview",
+                       "com.android.chrome", "org.mozilla.webview")
+# Android-Einstellungen: keine Animationen, keine Hintergrund-Suchen, keine Klick-/Sperr-Töne, kein Bildschirmschoner, kein Standort
+ECHO_SCHLANK_SETZEN = (("global", "window_animation_scale", "0"), ("global", "transition_animation_scale", "0"),
+                       ("global", "animator_duration_scale", "0"), ("global", "wifi_scan_always_enabled", "0"),
+                       ("global", "ble_scan_always_enabled", "0"), ("global", "wifi_wakeup_enabled", "0"),
+                       ("global", "network_recommendations_enabled", "0"), ("secure", "location_mode", "0"),
+                       ("secure", "screensaver_enabled", "0"), ("system", "sound_effects_enabled", "0"),
+                       ("system", "lockscreen_sounds_enabled", "0"), ("system", "haptic_feedback_enabled", "0"),
+                       ("system", "dtmf_tone", "0"), ("global", "auto_time", "1"))
+
+
+def _echo_schlank_plan(sh) -> tuple[list[str], list[tuple[str, str, str]]]:
+    """Was ist noch zu tun? (Apps zum Abschalten, Einstellungen zum Setzen). Liest nur, braucht kein root."""
+    an = {ln.split(":", 1)[1].strip() for ln in sh("pm list packages -e", 30).splitlines() if ln.startswith("package:")}
+    dritt = {ln.split(":", 1)[1].strip() for ln in sh("pm list packages -3 -e", 30).splitlines() if ln.startswith("package:")}
+    weg = sorted({p for p in ECHO_SCHLANK_WEG if p in an} | {p for p in dritt if p not in ECHO_SCHLANK_BLEIBT})
+    setzen = [(ns, k, v) for ns, k, v in ECHO_SCHLANK_SETZEN if sh(f"settings get {ns} {k}", 10).strip() != v]
+    return weg, setzen
+
+
+def _echo_schlank(ser: str, sh, an: bool = True) -> str:
+    """Android am Echo/R1 auf das Nötigste: unnötige Apps abschalten, Animationen/Suchen/Töne aus, Jarvis + WebView vorkompilieren.
+    an=False holt die abgeschalteten Apps zurück (Notausgang zur Fehlersuche). Rückgängig machbar, nichts wird gelöscht."""
+    f = _spot_dir() / "android-schlank.json"
+    try:
+        gem = _json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+    except (OSError, ValueError):
+        gem = {}
+    if not an:
+        zur = [p for p in (gem.get(ser) or []) if p]
+        for p in zur:
+            sh(f"pm enable {p}", 20)
+        for ns, k, _v in ECHO_SCHLANK_SETZEN[:3]:
+            sh(f"settings put {ns} {k} 1", 10)
+        gem.pop(ser, None)
+        try:
+            f.write_text(_json.dumps(gem), encoding="utf-8")
+        except OSError:
+            pass
+        return f"Android vollständig: {len(zur)} Apps wieder an." if zur else ""
+    weg, setzen = _echo_schlank_plan(sh)
+    if not weg and not setzen:
+        return ""
+    for ns, k, v in setzen:
+        sh(f"settings put {ns} {k} {v}", 10)
+    aus, fehl = [], []
+    for p in weg:
+        r = sh(f"pm disable-user --user 0 {p}", 20)
+        if "disabled" in r:
+            aus.append(p)
+        else:
+            fehl.append(p)
+    if fehl:  # manche System-Apps lässt die Shell nicht abschalten: mit root nochmal
+        if sh("id -u", 15).strip() != "0":
+            sh("echo_service adb root on", 20)
+            _adb_pc_run(ser, "root", timeout=30)
+            time.sleep(5)
+            _adb_pc_run(ser, "wait-for-device", timeout=40)
+        for p in list(fehl):
+            if "disabled" in sh(f"pm disable-user --user 0 {p}", 20):
+                aus.append(p)
+                fehl.remove(p)
+    gem[ser] = sorted(set(gem.get(ser) or []) | set(aus))
+    try:
+        f.write_text(_json.dumps(gem), encoding="utf-8")
+    except OSError:
+        pass
+    if aus:  # Jarvis und WebView vorkompilieren: startet und reagiert schneller (läuft im Hintergrund, dauert ein paar Minuten)
+        wv = _re.search(r"Current WebView package \(name, version\): \(([\w.]+)", sh("dumpsys webviewupdate", 20))
+        for p in (R1_PKG, wv.group(1) if wv else ""):
+            if p:
+                sh(f"cmd package compile -m speed -f {p}", 600)
+    teile = []
+    if aus:
+        teile.append(f"{len(aus)} unnötige Android-Apps abgeschaltet")
+    if setzen:
+        teile.append("Animationen, Hintergrund-Suchen und Systemtöne aus")
+    if fehl:
+        teile.append(f"{len(fehl)} ließen sich nicht abschalten")
+    return "Android verschlankt: " + ", ".join(teile) + "."
+
+
 def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
     """Sven (20.12.): „Ich will nichts am Gerät direkt machen müssen.“ Steckt ein Echo/R1 mit Jarvis per USB am PC, bringt Jarvis
     ihn selbst auf Stand, ohne Klick: fehlt die Sperre (Geräte-Besitzer), erst die neueste App aufspielen (falls sie .Besitzer noch
@@ -46873,6 +46978,10 @@ def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
             out["app"] = _echo_app_aktuell(ser, art, sh)
             if out["app"]:
                 _echo_auto_log(name, out["app"])
+            if not _echo_leisten_flag().is_file():
+                out["schlank"] = _echo_schlank(ser, sh)
+                if out["schlank"]:
+                    _echo_auto_log(name, out["schlank"])
             if not _echo_leisten_flag().is_file() and (not _echo_sysui_aus(sh) or _echo_sysui_laeuft(sh)):
                 out["leisten"] = _echo_leisten(ser, True)
                 _echo_auto_log(name, out["leisten"])
