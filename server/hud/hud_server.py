@@ -46894,6 +46894,8 @@ ECHO_SCHLANK_WEG = (
     "com.android.simappdialog", "com.android.emergency", "com.android.traceur", "com.android.musicfx", "com.android.quicksearchbox",
     "com.android.onetimeinitializer", "com.android.providers.partnerbookmarks", "com.android.wallpaperbackup", "com.android.dynsystem",
     "org.fdroid.fdroid", "com.aurora.store",
+    # Bildschirm-Tastatur (Sven 20.12., Foto: klappte beim Zuhören auf). Am Echo/R1 wird nie getippt, die Einrichtung hat eine eigene.
+    "com.android.inputmethod.latin", "org.lineageos.inputmethod.latin", "com.google.android.inputmethod.latin",
 )
 # Eigene Apps (nicht System), die bleiben: Jarvis und mögliche WebView-Anbieter
 ECHO_SCHLANK_BLEIBT = ("de.devsven.jarvis", "com.android.webview", "com.google.android.webview", "org.lineageos.webview", "org.bromite.webview",

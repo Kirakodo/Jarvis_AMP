@@ -747,6 +747,8 @@ check("body.echo:not(.echo-schoen) .core svg { filter: none; }" in html and "ani
 check("const STILLE = {" in html and 'stop("leer")' in html and 'stop("fertig")' in html and 'rec._ende === "leer"' in html
       and 'id="opt-stille"' in html and '"followup", "stille"' in html and 'z("stille", "Aufhören zuzuhören"' in html
       and "STILLE.ms(8000)" in html, "Zuhören endet von selbst, wenn niemand spricht (einstellbar, Echo-Liste, alle Geräte)")
+check('el.setAttribute("inputmode", "none")' in html and "FLAG_ALT_FOCUSABLE_IM" in _main_java2 and "keineTastatur(geraet())" in _main_java2
+      and "com.android.inputmethod.latin" in h.ECHO_SCHLANK_WEG, "Echo/R1: nie eine Android-Tastatur (HUD, App, Tastatur-App aus)")
 check(h._hud_shared_clean({"stille": 99})["stille"] == 30 and h._hud_shared_clean({"stille": 0})["stille"] == 0, "Stille-Zeit für alle Geräte gespeichert (0–30 s)")
 check(".core-wrap .core.core { position: fixed !important; left: 50% !important; top: 50% !important;" in html, "Jarvis-Kreis genau mittig im runden Bildschirm")
 check("window.jarvisKeyCode" in html and "jarvisKeyCode(" in (ROOT / "android/app/src/main/java/de/devsven/jarvis/MainActivity.java").read_text(encoding="utf-8"),

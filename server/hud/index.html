@@ -8898,6 +8898,15 @@ function applyMobile() {
   if (on && document.body.classList.contains("editing")) setEditing(false);
 }
 applyMobile(); addEventListener("resize", applyMobile);
+/* Sven (20.12., Foto): Beim Zuhören am Echo klappte die Android-Tastatur auf (Chat-Feld bekam den Fokus). Am Echo/R1 wird nie
+   getippt: kein Eingabefeld darf die Bildschirm-Tastatur rufen (inputmode=none) und keins behält den Fokus. */
+document.addEventListener("focusin", e => {
+  const el = e.target;
+  if (!document.body.classList.contains("echo") || !el || !el.matches || !el.matches("input, textarea, [contenteditable]")) return;
+  if (["checkbox", "radio", "range", "button", "color"].includes(el.type)) return;
+  el.setAttribute("inputmode", "none");
+  setTimeout(() => { try { if (document.activeElement === el) el.blur(); } catch {} }, 0);
+}, true);
 
 /* Untere Leiste: Reiter "Jarvis" (Kern + Unterhaltung) und "Kacheln" (alle eingeschalteten Kacheln) */
 function setMobileTab(tab) {
