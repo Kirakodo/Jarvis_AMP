@@ -65,7 +65,7 @@ public class Besitzer extends DeviceAdminReceiver {
 
     static final String SYSUI = "com.android.systemui";
 
-    /** Sven will die Android-Leisten sehen (zur Fehlersuche)? Standard: nein. */
+    /** Leisten zur Fehlersuche zurück? Nur der PC setzt das (Intent android_leisten), am Gerät gibt es keinen Schalter. Standard: nein. */
     static boolean leistenAn(Context c) { return c.getSharedPreferences("jarvis_geraet", Context.MODE_PRIVATE).getBoolean("leisten_an", false); }
 
     static String leistenStand(Context c) { return c.getSharedPreferences("jarvis_geraet", Context.MODE_PRIVATE).getString("leisten_stand", ""); }
@@ -74,7 +74,7 @@ public class Besitzer extends DeviceAdminReceiver {
      * Sven (20.12.): „Der Echo zeigt beim Wischen immer noch Android, schalte es endlich komplett ab.“ Immersiv ausgeblendete Leisten
      * holt Android beim Wischen am Rand zurück, im Sperrmodus bleibt der Zurück-Pfeil. Ganz weg sind sie nur ohne System-Oberfläche.
      * Als Geräte-Besitzer blendet die App sie selbst aus (setApplicationHidden), ganz ohne PC/USB. Nur auf Echo/R1, nie auf Handys.
-     * Klappt das auf einem Gerät nicht, macht es der PC per USB mit root (pm disable-user). Zurück: setLeisten(true) oder android_frei.
+     * Klappt das auf einem Gerät nicht, macht es der PC per USB mit root (pm disable-user). Zurück nur vom PC: --ez android_leisten true oder android_frei.
      */
     static void leistenPflegen(Context c, DevicePolicyManager dpm, ComponentName ad, boolean frei) {
         String art = Geraet.art(c);

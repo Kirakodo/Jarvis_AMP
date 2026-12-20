@@ -46507,12 +46507,14 @@ def _echo_leisten(ser: str, weg: bool = True) -> str:
     if sh("id -u", 15).strip() != "0":
         return "Kein root am Gerät: Die Android-Leisten lassen sich nur ausblenden, nicht ganz entfernen."
     if weg:
-        sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true", 20)  # Jarvis vorne, damit danach sicher Jarvis zu sehen ist
+        sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true --ez android_leisten false", 20)  # Jarvis vorne, App blendet sie selbst auch aus
         time.sleep(1)
         r = sh(f"pm disable-user --user 0 {ECHO_SYSUI}", 30)
         ok = _echo_sysui_aus(sh)
         sh(f"am start -n {R1_PKG}/.MainActivity --ez geraet true", 20)
         return "Android-Leisten sind ganz weg (keine Statusleiste, kein Zurück-Pfeil)." if ok else "Android-Leisten ließen sich nicht entfernen: " + r.strip()[-120:]
+    sh(f"am start -n {R1_PKG}/.MainActivity --ez android_leisten true", 20)  # App (api 23) gibt die System-Oberfläche frei
+    time.sleep(1)
     r = sh(f"pm enable {ECHO_SYSUI}", 30)
     sh(f"am startservice --user 0 -n {ECHO_SYSUI}/.SystemUIService", 20)
     ok = not _echo_sysui_aus(sh)

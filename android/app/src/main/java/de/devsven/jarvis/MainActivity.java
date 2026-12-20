@@ -610,6 +610,9 @@ public class MainActivity extends Activity {
             immersive(true);
         }
         // Notausgang vom PC: --ez android_frei true hebt die Sperre bis zum nächsten Einrichten auf (--ez geraet true sperrt wieder)
+        // Android-Leisten nur vom PC zurückholbar (Fehlersuche): --ez android_leisten true, wieder weg mit false
+        if (in != null && in.hasExtra("android_leisten"))
+            getSharedPreferences("jarvis_geraet", MODE_PRIVATE).edit().putBoolean("leisten_an", in.getBooleanExtra("android_leisten", false)).apply();
         if (in != null && in.hasExtra("android_frei")) Besitzer.setFrei(this, in.getBooleanExtra("android_frei", false));
         else if (in != null && in.getBooleanExtra("geraet", false)) Besitzer.setFrei(this, false);
         if (geraet()) Besitzer.sperren(this);
@@ -1007,12 +1010,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void openNotifySettings() { ui.post(MainActivity.this::openNotifySettings); }
         @JavascriptInterface public String version() { return BuildConfigLite.version(MainActivity.this); }
         /** Welche App-Variante: handy, spot oder r1 (für das passende Update). Eigener Name: geraet() (boolean) gibt es schon. */
-        /** api 23: Android-Leisten (System-Oberfläche) am Echo/R1: Stand und an/aus. Standard aus (ganz weg). */
+        /** api 23: Stand der Android-Leisten am Echo/R1 (nur lesen). Sven (20.12.): „ganz weg und nie wieder auftauchen“, daher kein
+         *  Schalter am Gerät. Zurückholen kann sie nur der PC per USB (am start … --ez android_leisten true). */
         @JavascriptInterface public String androidLeisten() { return Besitzer.leistenStand(MainActivity.this); }
-        @JavascriptInterface public void setAndroidLeisten(boolean an) {
-            getSharedPreferences("jarvis_geraet", MODE_PRIVATE).edit().putBoolean("leisten_an", an).apply();
-            ui.post(() -> { if (geraet()) Besitzer.sperren(MainActivity.this); });
-        }
         @JavascriptInterface public String geraetArt() { return Geraet.art(MainActivity.this); }
         /** api 9: App-Update direkt in der App laden und installieren (ohne Browser/Downloads). */
         @JavascriptInterface public void installUpdate(String url, String version) { Updater.start(MainActivity.this, url, version, false); }
