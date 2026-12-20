@@ -159,6 +159,7 @@ public class BackgroundService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        Absturz.installieren(this);
         bubble = new Bubble(this);
         self = this;
         wake = new WakeListener(this);
@@ -217,8 +218,9 @@ public class BackgroundService extends Service {
         boolean wantMic = wantListen || (mic && p.getBoolean("wakeBg", false));
         if (wantMic && !micType && fromApp) foreground(true, false);
         wake.setListen(wantListen, this::listenEnded);
-        // Solange die App offen ist, hört das HUD selbst zu (Mikro nicht doppelt belegen)
-        if (wantMic && micType && !MainActivity.visible) {
+        // Solange die App offen ist, hört das HUD selbst zu (Mikro nicht doppelt belegen). Am Echo/R1 hört immer das HUD:
+        // zwei Aufnahmen gleichzeitig schaltet Android 11 eine davon stumm (Sven 20.12.: „hört mich nicht“).
+        if (wantMic && micType && !MainActivity.visible && !Diagnose.jarvisGeraet(this)) {
             if (!wake.running()) wake.start();
         } else if (wake.running()) {
             wake.stop();
