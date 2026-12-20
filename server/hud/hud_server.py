@@ -4680,8 +4680,18 @@ async def push_list():
 APP_APK_URL = f"https://github.com/{REPO}/releases/download/android-app/jarvis.apk"
 _app_latest = {"v": "", "t": 0.0, "etag": "", "je": {}}
 # Eigene App je Gerät (Sven 19.12.): Release-Text "Jarvis-App X · Jarvis-Spot Y · Jarvis-R1 Z · Jarvis-Uhr W",
-# Dateien jarvis.apk (Handy), jarvis-spot.apk, jarvis-r1.apk. Fehlt eine Zeile (alter Release), gilt die Handy-App.
-APP_GERAETE = {"handy": ("Jarvis-App", "jarvis.apk"), "spot": ("Jarvis-Spot", "jarvis-spot.apk"), "r1": ("Jarvis-R1", "jarvis-r1.apk")}
+# Dateien (Sven 20.12.: „jarvis.apk soll immer nur die vom Handy sein“): jarvis.apk (Handy), jarvis_echo.apk (Echo Spot),
+# jarvis_r1.apk (Rabbit R1). Fehlt eine Zeile (alter Release), gilt die Handy-Nummer.
+APP_GERAETE = {"handy": ("Jarvis-App", "jarvis.apk"), "spot": ("Jarvis-Spot", "jarvis_echo.apk"), "r1": ("Jarvis-R1", "jarvis_r1.apk")}
+# Alte Namen bis 20.12. (Release legt sie übergangsweise mit ab, damit ältere Apps ihr Update noch finden)
+APP_GERAETE_ALT = {"spot": "jarvis-spot.apk", "r1": "jarvis-r1.apk"}
+
+
+def _app_apk_urls(geraet: str) -> list[str]:
+    """Download-Links der App für dieses Gerät, neuer Name zuerst. Echo/R1 bekommen nie die Handy-App (jarvis.apk)."""
+    g = _app_geraet(geraet)
+    basis = R1_APK.rsplit("/", 1)[0] + "/"  # Release android-app (Tests setzen R1_APK auf einen eigenen Server)
+    return [basis + APP_GERAETE[g][1]] + ([basis + APP_GERAETE_ALT[g]] if g in APP_GERAETE_ALT else [])
 
 
 def _app_geraet(g: str) -> str:
@@ -4693,8 +4703,8 @@ def _app_info(geraet: str = "handy") -> tuple[str, str]:
     """(Version, Download-Link) der App für dieses Gerät."""
     g = _app_geraet(geraet)
     je = _app_latest.get("je") or {}
-    if g != "handy" and je.get(g):
-        return je[g], f"https://github.com/{REPO}/releases/download/android-app/{APP_GERAETE[g][1]}"
+    if g != "handy":
+        return je.get(g) or _app_latest["v"], _app_apk_urls(g)[0]
     return _app_latest["v"], APP_APK_URL
 APP_CHECK_EVERY = 300  # alle 5 Min auf neue App prüfen (mit ETag: unveränderte Antworten zählen nicht gegen das GitHub-Limit)
 
@@ -46567,15 +46577,23 @@ def _adb_einrichten(serial: str, fid: str) -> dict:
         fp = _adb_pc_fp()
         _, o = _adb_pc_run(serial, "shell", "pm", "path", "de.devsven.jarvis", timeout=20)
         if b"package:" not in o:
-            apk = _r1_dir() / "jarvis.apk"
-            try:
-                apk.parent.mkdir(parents=True, exist_ok=True)
-                with httpx.Client(timeout=120.0, follow_redirects=True) as c:
-                    r = c.get("https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis.apk")
-                    r.raise_for_status()
-                    apk.write_bytes(r.content)
-            except Exception as exc:  # noqa: BLE001
-                return {"ok": False, "meldung": f"Jarvis-App konnte nicht geladen werden: {exc}"[:200]}
+            # Echo/R1 bekommen ihre eigene App, nie die Handy-App
+            urls = _app_apk_urls((_adb_pc_state.get(serial) or {}).get("echo_art") or "handy")
+            apk = _r1_dir() / urls[0].rsplit("/", 1)[1]
+            fehler = ""
+            for u in urls:
+                try:
+                    apk.parent.mkdir(parents=True, exist_ok=True)
+                    with httpx.Client(timeout=120.0, follow_redirects=True) as c:
+                        r = c.get(u)
+                        r.raise_for_status()
+                        apk.write_bytes(r.content)
+                    fehler = ""
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    fehler = str(exc)
+            if fehler:
+                return {"ok": False, "meldung": f"Jarvis-App konnte nicht geladen werden: {fehler}"[:200]}
             code, o = _adb_pc_run(serial, "install", "-r", str(apk), timeout=240)
             if code != 0:
                 return {"ok": False, "meldung": "Installieren ging nicht: " + o.decode(errors="ignore")[-160:]}
@@ -46842,9 +46860,9 @@ def _echo_app_aktuell(ser: str, art: str, sh) -> str:
     neu = _echo_app_neueste(art)
     if not neu or (drauf and _ver_tuple(drauf) >= _ver_tuple(neu)):
         return ""
-    datei = APP_GERAETE.get(art, APP_GERAETE["handy"])[1]
-    ziel = _r1_dir() / f"auto-{datei}"
-    for url in (R1_APK.rsplit("/", 1)[0] + "/" + datei, R1_APK):
+    urls = _app_apk_urls(art)
+    ziel = _r1_dir() / f"auto-{urls[0].rsplit('/', 1)[1]}"
+    for url in urls:
         try:
             with _urlopen_heil(_urlreq.Request(url, headers={"User-Agent": "Jarvis"}), 180) as resp, open(ziel, "wb") as f:
                 f.write(resp.read())
@@ -46990,9 +47008,9 @@ def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
         r = sh(f"dpm set-device-owner {R1_PKG}/.Besitzer", 40)
         sch.append("Besitzer: " + r.strip()[-160:])
         if "Success" not in r and ("Unknown admin" in r or "not found" in r.lower() or "ComponentInfo" in r):
-            datei = APP_GERAETE.get(art, APP_GERAETE["handy"])[1]
-            ziel = _r1_dir() / f"auto-{datei}"
-            for url in (R1_APK.rsplit("/", 1)[0] + "/" + datei, R1_APK):
+            urls = _app_apk_urls(art)
+            ziel = _r1_dir() / f"auto-{urls[0].rsplit('/', 1)[1]}"
+            for url in urls:
                 try:
                     with _urlopen_heil(_urlreq.Request(url, headers={"User-Agent": "Jarvis"}), 120) as resp, open(ziel, "wb") as f:
                         f.write(resp.read())
@@ -66298,7 +66316,7 @@ R1_MTK = "https://github.com/bkerler/mtkclient/archive/f591dcffa90684ea6e6973c37
 R1_MTK_DEPS = ["pyusb", "pycryptodome", "pycryptodomex", "colorama", "pyserial"]
 R1_USBDK = "https://github.com/daynix/UsbDk/releases/download/v1.00-22/UsbDk_1.0.22_x64.msi"
 R1_PT = "https://dl.google.com/android/repository/platform-tools-latest-{os}.zip"
-R1_APK = "https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis.apk"
+R1_APK = "https://github.com/Kirakodo/Jarvis_AMP/releases/download/android-app/jarvis_r1.apk"  # eigene R1-App, nie die vom Handy
 R1_PKG = "de.devsven.jarvis"
 # Alle Partitionen außer userdata (~114 GB, wird neu angelegt). super ist mit ~8,8 GB der große Brocken.
 R1_PARTS = ["boot_para", "para", "expdb", "frp", "nvcfg", "nvdata", "md_udc", "metadata", "protect1", "protect2", "seccfg", "sec1",
@@ -67302,8 +67320,11 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
         r = _r1_sh(f"cmd wifi connect-network {_r1_q(ssid)} {'wpa2 ' + _r1_q(pw) if pw else 'open'}", 40)
         log(f"WLAN „{ssid}“: {r[-120:] or 'eingetragen'}")
     _r1_step(job, log, "Jarvis-App aufspielen", p0 + (p1 - p0) * 0.4)
-    (_r1_dir() / "jarvis.apk").unlink(missing_ok=True)  # immer die neueste App
-    apk = _r1_download(job, log, R1_APK, _r1_dir() / "jarvis.apk", "", 0, p0 + (p1 - p0) * 0.4, p0 + (p1 - p0) * 0.55)
+    (_r1_dir() / "jarvis_r1.apk").unlink(missing_ok=True)  # immer die neueste App
+    try:
+        apk = _r1_download(job, log, R1_APK, _r1_dir() / "jarvis_r1.apk", "", 0, p0 + (p1 - p0) * 0.4, p0 + (p1 - p0) * 0.55)
+    except Exception:  # noqa: BLE001  (Release noch mit altem Namen)
+        apk = _r1_download(job, log, _app_apk_urls("r1")[-1], _r1_dir() / "jarvis_r1.apk", "", 0, p0 + (p1 - p0) * 0.4, p0 + (p1 - p0) * 0.55)
     code, out = _r1_adb("install", "-r", "-g", str(apk), timeout=300)
     log("adb install: " + out[-200:])
     if code != 0 or "Success" not in out:

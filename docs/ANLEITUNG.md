@@ -2414,8 +2414,8 @@ Ein neuer Stand auf GitHub heißt nicht mehr, dass alle Geräte updaten. Jedes G
 | PC (Windows) | HUD (`hud_server.py`, `index.html`, `assets/`), `tts_server.py`, `client/*.ps1`, Starter |
 | Knoten / Linux-PC | HUD, `tts_server.py`, `client/*.sh`, `knoten*.py` |
 | Handy-App (`jarvis.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/handy` |
-| Echo-Spot-App (`jarvis-spot.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/spot` |
-| R1-App (`jarvis-r1.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/r1` |
+| Echo-Spot-App (`jarvis_echo.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/spot` |
+| R1-App (`jarvis_r1.apk`) | `android/app/src/main` (gemeinsam) oder `android/app/src/r1` |
 | Uhr (`jarvis-uhr.apk`) | `android/wear` |
 | HA-Integration, Pi-Image | wie bisher eigene Workflows |
 

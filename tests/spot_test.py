@@ -226,6 +226,7 @@ web = tmp / "web"
 web.mkdir()
 (web / "rook.zip").write_bytes(b"PK-lineage-rook" * 5000)
 (web / "jarvis.apk").write_bytes(b"PK-apk")
+(web / "jarvis_echo.apk").write_bytes(b"PK-apk-echo")
 
 
 class Q(SimpleHTTPRequestHandler):
@@ -652,7 +653,7 @@ class _Apk:
 h._urlopen_heil = lambda req, timeout=30, log=None: _Apk()
 r = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
 sx = state()
-check(r["ok"] and sx.get("jarvis_owner") == "de.devsven.jarvis/.Besitzer" and "auto-jarvis-spot.apk" in sx.get("installiert", "")
+check(r["ok"] and sx.get("jarvis_owner") == "de.devsven.jarvis/.Besitzer" and "auto-jarvis_echo.apk" in sx.get("installiert", "")
       and "--ez geraet true" in sx.get("gestartet", ""), f"Spot am PC: neue App + Sperre ohne Klick ({r})")
 r2 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
 check(r2["ok"] and r2.get("meldung") == "schon gesperrt", "schon gesperrt: nichts doppelt")
@@ -682,7 +683,7 @@ _al = dict(h._app_latest)
 h._app_latest.update(v="2.0.61", t=time.time(), je={"spot": "2.0.61"})
 state(app_ver="2.0.55", installiert="", gestartet="")
 ra = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
-check("2.0.55 → 2.0.61" in (ra.get("app") or "") and "auto-jarvis-spot.apk" in state().get("installiert", "")
+check("2.0.55 → 2.0.61" in (ra.get("app") or "") and "auto-jarvis_echo.apk" in state().get("installiert", "")
       and "android_leisten false" in state().get("gestartet", ""), f"gesperrter Spot mit alter App: neue App per USB ({ra.get('app')})")
 rb = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
 check(not rb.get("app"), "App aktuell: nichts doppelt")

@@ -21,8 +21,8 @@ android {
     flavorDimensions = ["geraet"]
     productFlavors {
         handy { dimension = "geraet" }   // jarvis.apk (Handy, Tablet)
-        spot { dimension = "geraet" }    // jarvis-spot.apk (Echo Spot)
-        r1 { dimension = "geraet" }      // jarvis-r1.apk (Rabbit R1)
+        spot { dimension = "geraet" }    // jarvis_echo.apk (Echo Spot)
+        r1 { dimension = "geraet" }      // jarvis_r1.apk (Rabbit R1)
     }
     signingConfigs {
         release {

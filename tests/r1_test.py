@@ -190,7 +190,7 @@ web.mkdir()
 raw = b"\0" * 1024 + b"EXT4-TEST" * 200000
 (web / "system.img.xz").write_bytes(lzma.compress(raw, format=lzma.FORMAT_XZ))
 (web / "vbmeta.img").write_bytes(b"AVB0" + b"\0" * 4092)
-(web / "jarvis.apk").write_bytes(b"PK-apk")
+(web / "jarvis_r1.apk").write_bytes(b"PK-apk")
 
 
 class Q(SimpleHTTPRequestHandler):
@@ -221,7 +221,7 @@ sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
 h.R1_BASE = {"system": {"url": BASE + "/system.img.xz", "sha256": sha((web / "system.img.xz").read_bytes()),
                         "groesse": (web / "system.img.xz").stat().st_size, "entpackt": len(raw)},
              "vbmeta": {"url": BASE + "/vbmeta.img", "sha256": sha((web / "vbmeta.img").read_bytes()), "groesse": 4096}}
-h.R1_APK = BASE + "/jarvis.apk"
+h.R1_APK = BASE + "/jarvis_r1.apk"
 h._rv_wlan_pc = lambda: {"ssid": "Heimnetz", "passwort": "geheim123", "kanal": 6}
 h._r1_free_gb = lambda p: 50.0
 
@@ -266,7 +266,7 @@ check(0 <= i_vb < i_rf < i_sys, "vbmeta im Bootloader, dann fastbootd, dann syst
 check("--disable-verity --disable-verification flash vbmeta" in L, "vbmeta ohne Prüfung")
 check("format:ext4 userdata" in L and "format:ext4 metadata" in L, "userdata + metadata neu angelegt")
 check((tmp / "r1dir" / "base" / "system.img").read_bytes() == raw, "Basis-Image geprüft und richtig entpackt")
-check("adb install -r -g" in L and "jarvis.apk" in L, "Jarvis-App installiert (mit Rechten)")
+check("adb install -r -g" in L and "jarvis_r1.apk" in L, "R1-App (jarvis_r1.apk, nicht die vom Handy) installiert (mit Rechten)")
 check("pm enable de.devsven.jarvis/.R1Home" in L and "set-home-activity de.devsven.jarvis/.R1Home" in L, "Jarvis ist Startbildschirm")
 check("android.app.role.ASSISTANT de.devsven.jarvis" in L and "power_button_long_press 5" in L, "Seitentaste lang = Jarvis (Assistent)")
 check("cmd wifi connect-network 'Heimnetz' wpa2 'geheim123'" in L, "WLAN vom PC eingetragen")
