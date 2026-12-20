@@ -26557,7 +26557,7 @@ async def _learn_experience(force: bool = False) -> dict:
         for r in _q("SELECT id, ts, text, result FROM tasks WHERE status='fertig' AND result IS NOT NULL AND ts>? ORDER BY id DESC LIMIT 40",
                     (now - 60 * 86400,)):
             res = str(r["result"] or "").strip()
-            if len(res) > 40 and not str(r["text"] or "").startswith(("Lernlauf", "Gedächtnis ordnen")):
+            if len(res) > 40 and not str(r["text"] or "").startswith(("Lernlauf", "Gedächtnis ordnen")) and not _brain_task_trivial(r["text"]):
                 add(f"Aufgabe „{_short(r['text'], 120)}“ am {_lt(r['ts'])} erledigt. Ergebnis: {_short(res, 500)}", "notiz", "Aufgaben", f"task:{r['id']}")
     except Exception as exc:  # noqa: BLE001
         print(f"[Lernen] Aufgaben: {exc}", flush=True)
@@ -93809,6 +93809,432 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Licht-Regeln per S
     except Exception as exc:  # noqa: BLE001
         print(f"Licht-Regeln Sprache: {exc}", flush=True)
     return await _licht_prev_phase2(text, dev)
+
+
+# =====================================================================
+# Gehirn sauber + Rubriken (Sven 20.12.): Im Gehirn standen Schein-Einträge, die keine echten Daten sind:
+# "Eingelesen (Bild)", "23.12.2019 16:36, Canon EOS 250D", "Trebbin, Deutschland, Gerät Samsung …",
+# "Aufgabe „einlesen“ am 20.12.2026 …", Bildbeschreibungen als Themen ("Shiba Inu in Spielverbeugung im Hof").
+# Ursache: die KI hat beim Ordnen auch Bild-Metadaten (Datum, Kamera, Ort) und Bildbeschreibungen zu Themen gemacht,
+# und erledigte Lese-Aufgaben kamen als eigene Erinnerung ins Gedächtnis.
+# Jetzt: Themen werden gesäubert (Datum, Uhrzeit, Kamera, Dateiname, "Eingelesen" fallen weg; bleibt nichts Echtes,
+# hängt der Eintrag wieder an seinem Bild/Dokument). Nichts wird gelöscht (Jarvis vergisst nie), es verschwindet nur
+# aus dem Gehirn. Dazu neue Rubriken: Personen, Tiere, Orte, Firmen, Ereignisse, Gesundheit, Projekte, Dinge, Themen,
+# Bilder, Dokumente. Die KI ordnet jedes Thema einer Rubrik zu, "kein" = keine echte Angabe.
+# =====================================================================
+BRAIN_RUBRIKEN = {
+    "person": "Personen", "tier": "Tiere", "ort": "Orte", "firma": "Firmen", "ereignis": "Ereignisse", "gesundheit": "Gesundheit",
+    "projekt": "Projekte", "ding": "Dinge", "thema": "Themen",
+}
+# Hirnbereich je Rubrik (Bilder/Dokumente/Quellen/Erinnerungen behalten ihre Bereiche)
+_BRAIN_RUB_ZONE = {"person": "sozial", "firma": "sozial", "tier": "parietal", "ding": "parietal", "ort": "orte", "projekt": "praefrontal",
+                   "thema": "praefrontal", "gesundheit": "insula", "ereignis": "cingulum"}
+_BRAIN_CAM_RE = _re.compile(
+    r"\b(?:(?:eos|powershot|ixus|coolpix|cyber-?shot|lumix)\b(?:[\s-]+[A-Za-z]{0,4}\d[\w-]*)?"
+    r"|(?:canon|nikon|sony|samsung|apple|xiaomi|redmi|huawei|honor|oneplus|oppo|motorola|google|fujifilm|olympus|panasonic|gopro|dji)\b"
+    r"(?:\s+(?:eos|powershot|galaxy|iphone|ipad|pixel|ixus|coolpix|lumix|cyber-?shot|hero|mavic))?(?:[\s-]+[A-Za-z]{0,4}\d[\w-]*)+"
+    r"|(?:galaxy|iphone|ipad|pixel)\s*[A-Za-z]{0,4}\d[\w-]*|sm-[a-z]?\d+\w*|gt-[a-z]?\d+\w*)"
+    r"(?:\s+(?:IS|HS|II|III|IV|Mark\s*\w+|Ultra|Plus|Pro|Max|Lite|FE))?", _re.I)
+_BRAIN_LABELED_RE = _re.compile(r"\b(?:(?:Gerät|Geraet|Kamera)\s*:?\s+|(?:Modell|App)\s*:\s*)[^,;·|]*", _re.I)
+_BRAIN_DATE_RE = _re.compile(r"\b(?:\d{1,2}\.\s?\d{1,2}\.(?:\s?\d{2,4})?|\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?|(?:19|20)\d{6}(?:[_-]\d{4,6})?)\b")
+_BRAIN_TIME_RE = _re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?(?:\s*Uhr)?\b|\b\d{1,2}\s*Uhr\b", _re.I)
+_BRAIN_GPS_RE = _re.compile(r"\bGPS\b[\s:]*-?\d+[.,]\d+\s*,\s*-?\d+[.,]\d+|-?\d{1,3}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}", _re.I)
+# Wörter, die nur sagen, WIE etwas ins Gedächtnis kam, nicht WAS es ist
+_BRAIN_GENERIC = set("""
+eingelesen eingelesene eingelesenes gelesen einlesen lesen aufgenommen aufnahme aufnahmen nachtaufnahme nachtaufnahmen nachtbild nachtbilder
+bild bilder foto fotos fotografie bildschirmfoto bildschirmfotos screenshot screenshots selfie scan scans datei dateien dokument dokumente
+dokumentes pdf jpg jpeg png heic kamera gerät geraet gps ort orte uhr uhrzeit datum zeit tag aufgabe aufgaben ergebnis erledigt
+mit am um vom von im in aus auf bei beim an zum zur und oder sowie der die das den dem des ein eine einer eines einem einen
+deutschland germany unbekannt sonstiges allgemein allgemeines information informationen info infos inhalt inhalte notiz notizen text texte
+gespräch gespraech eintrag einträge eintraege detail details hochgeladen upload teil
+""".split())
+# Nur allein stehend kein Thema ("Jarvis" nein, "Jarvis AMP" ja)
+_BRAIN_ALONE = {"nutzer", "der nutzer", "benutzer", "user", "jarvis", "onedrive", "ich", "du", "sven"}
+_BRAIN_PREP = {"in", "im", "auf", "an", "am", "mit", "bei", "beim", "vor", "unter", "über", "ueber", "neben", "hinter", "zwischen", "aus",
+               "von", "vom", "während", "nach", "durch", "für", "fuer", "gegen", "ohne", "um", "zum", "zur"}
+_BRAIN_LEAD = {"der", "die", "das", "ein", "eine", "einer", "eines", "zwei", "drei", "vier", "fünf", "fuenf", "mehrere", "viele", "einige",
+               "kleiner", "kleine", "kleines", "großer", "große", "großes", "grosser", "grosse", "alter", "alte", "altes", "junger", "junge"}
+_BRAIN_NOT_PERSON = {"nutzer", "der nutzer", "benutzer", "user", "jarvis", "ich", "du", "sie", "er", "unbekannt", "person", "personen",
+                     "mann", "frau", "kind", "kinder", "jemand", "niemand", "alle", "familie"}
+# Faktensätze, die nur Technik/Ablauf sind (keine echte Angabe über den Nutzer oder sein Leben)
+_BRAIN_JUNK_FACT = _re.compile(
+    r"^(?:(?:Bild|Foto|Datei)\s+„[^“]{1,200}“:\s*(?:Aufgenommen am|Bildschirmfoto vom|Bildschirmfoto|App:|Ort:|GPS|Gerät:)"
+    r"|(?:Eingelesen|Aufgenommen)\b[^.]{0,120}$"
+    r"|„[^“]{1,200}“ liegt in OneDrive unter )", _re.I)
+_BRAIN_TASK_TRIVIAL = _re.compile(
+    r"^(?:bitte\s+)?(?:(?:lies|lese|einlesen|lesen|datei(?:en)?|dokument(?:e)?|bild(?:er)?|foto(?:s)?|fasse|zusammenfassen|verarbeite[nt]?|"
+    r"analysiere[n]?|schau|ansehen|anschauen|öffne|oeffne)\b[\w\s„“\".,-]{0,60}|„?[^„“]{0,40}\.(?:jpe?g|png|heic|pdf|docx?|txt)“?\s*(?:einlesen|lesen)?)$", _re.I)
+
+
+def _brain_task_trivial(task_text: str) -> bool:
+    t = _re.sub(r"\s+", " ", str(task_text or "")).strip(" .!?„“\"")
+    if not t or len(t) < 12:
+        return True
+    if t == _TASK_DEFAULT.strip(" ."):
+        return True
+    return bool(_BRAIN_TASK_TRIVIAL.match(t))
+
+
+def _brain_clean_label(label: str) -> str:
+    """Thema/Name säubern. Gibt den echten Namen zurück ("Marienprozession Italien, 25.07.2019" -> "Marienprozession Italien")
+    oder "" wenn nichts Echtes übrig bleibt ("Eingelesen (Bild)", "23.12.2019 16:36, Canon EOS 250D")."""
+    t = _re.sub(r"\s+", " ", str(label or "")).strip()
+    if not t:
+        return ""
+    t = _strip_fname(t) if _re.search(r"\.(?:jpe?g|png|gif|webp|heic|heif|bmp|tiff?|pdf|docx?|xlsx?|pptx?|txt|csv|mp4|mov|mp3|m4a)\b", t, _re.I) else t
+    t = _BRAIN_GPS_RE.sub(" ", t)
+    t = _BRAIN_DATE_RE.sub(" ", t)
+    t = _BRAIN_TIME_RE.sub(" ", t)
+    t = _BRAIN_LABELED_RE.sub(" ", t)
+    t = _BRAIN_CAM_RE.sub(" ", t)
+    t = _re.sub(r"\((?:[^()]*?)\)", lambda m_: m_.group(0) if any(w.lower() not in _BRAIN_GENERIC for w in _re.findall(r"[\wäöüÄÖÜß-]+", m_.group(0))) else " ", t)
+    t = _re.sub(r"[„“\"]", "", t)
+    # Teile an Kommas: nur Teile mit echtem Inhalt behalten ("Trebbin, Deutschland, Gerät Samsung" -> "Trebbin")
+    parts = []
+    for p in _re.split(r"\s*[,;·|]\s*|\s+[-–]\s+", t):
+        ws = [w for w in _re.findall(r"[\wäöüÄÖÜß.'&+-]+", p) if w.strip(".-")]
+        if ws and any(w.lower().strip(".") not in _BRAIN_GENERIC and not w.strip(".").isdigit() for w in ws):
+            parts.append(p.strip())
+    if not parts:
+        return ""
+    t = parts[0] if len(parts) > 1 and len(" ".join(parts).split()) > 5 else ", ".join(parts)
+    words = t.split()
+    # Führende Füllwörter weg ("mit Canon …", "Aufgenommen in Trebbin" -> "Trebbin")
+    while len(words) > 1 and (words[0].lower().strip(".,:") in _BRAIN_GENERIC or words[0].lower() in _BRAIN_LEAD):
+        words = words[1:]
+    while words and (words[-1].lower().strip(".,:") in _BRAIN_GENERIC or words[-1].lower() in _BRAIN_PREP):
+        words = words[:-1]
+    if len(words) > 3:  # Bildbeschreibung statt Name: bis zur ersten Präposition ("Shiba Inu in Spielverbeugung im Hof" -> "Shiba Inu")
+        cut = next((i for i, w in enumerate(words) if i > 0 and w.lower() in _BRAIN_PREP), None)
+        words = words[:cut] if cut else words
+        if len(words) > 5:
+            return ""
+    t = " ".join(words).strip(" ,.;:-–")
+    if len(t) < 2 or not _re.search(r"[A-ZÄÖÜ]", t) or not _re.search(r"[a-zäöüß]{2}|[A-ZÄÖÜ]{2}", t):
+        return ""  # nur Zahlen/Kürzel oder kein Name (Namen beginnen groß: "zwei Pferde auf" -> nichts)
+    if t.lower() in _BRAIN_GENERIC or t.lower() in _BRAIN_ALONE:
+        return ""
+    return t[:60]
+
+
+def _brain_rub_table() -> None:
+    with _db_lock, _db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS topic_rubrik (k TEXT PRIMARY KEY, name TEXT, rubrik TEXT, ts REAL)")
+
+
+def _brain_rub_map() -> dict[str, str]:
+    try:
+        return {r["k"]: r["rubrik"] for r in _q("SELECT k, rubrik FROM topic_rubrik")}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def mem_brain_clean() -> dict:
+    """Schein-Themen säubern. Nichts wird gelöscht: echte Namen bleiben (gesäubert), der Rest verliert nur das Thema
+    und hängt im Gehirn wieder an seinem Bild/Dokument."""
+    out = {"gesaeubert": 0, "ohne_thema": 0, "technik": 0}
+    try:
+        _brain_rub_table()
+        # Bild-Metadaten (Aufnahmezeit, Kamera, Ort) sind keine Themen: nie ordnen lassen
+        n0 = (_q("SELECT COUNT(*) AS n FROM facts WHERE ref LIKE 'file:%#m' AND topic IS NULL", one=True) or {}).get("n", 0)
+        _q("UPDATE facts SET topic='', detail=NULL, about=NULL WHERE ref LIKE 'file:%#m' AND (topic IS NULL OR topic!='')")
+        out["technik"] += int(n0 or 0)
+        junk_rub = {k for k, v in _brain_rub_map().items() if v == "kein"}
+        known = _known_map()
+        for col in ("topic", "about"):
+            for r in _q(f"SELECT {col} AS t, COUNT(*) AS n FROM facts WHERE {col} IS NOT NULL AND {col}!='' GROUP BY {col}"):
+                old = str(r["t"])
+                new = "" if _tkey(old) in junk_rub else _brain_clean_label(old)
+                if new and _tkey(new) in junk_rub:
+                    new = ""
+                if new == old:
+                    continue
+                if new:
+                    new = _topic_canon(new, known)
+                    _q(f"UPDATE facts SET {col}=? WHERE {col}=?", (new, old))
+                    out["gesaeubert"] += r["n"]
+                elif col == "topic":
+                    _q("UPDATE facts SET topic='', detail=NULL WHERE topic=?", (old,))
+                    out["ohne_thema"] += r["n"]
+                else:
+                    _q("UPDATE facts SET about='' WHERE about=?", (old,))
+        # wer: keine Schein-Personen ("der Nutzer", Kameras, Daten)
+        try:
+            for r in _q("SELECT id, who FROM facts WHERE who IS NOT NULL AND who!=''"):
+                ps = [p.strip() for p in str(r["who"]).split(",") if p.strip()]
+                keep = []
+                for p in ps:
+                    c = _brain_clean_label(p)
+                    if c and c.lower() not in _BRAIN_NOT_PERSON and _tkey(c) not in junk_rub:
+                        keep.append(c)
+                if keep != ps:
+                    _q("UPDATE facts SET who=? WHERE id=?", (", ".join(dict.fromkeys(keep)), r["id"]))
+            for r in _q("SELECT id, place FROM facts WHERE place IS NOT NULL AND place!=''"):
+                c = _brain_clean_label(r["place"])
+                if c != r["place"]:
+                    _q("UPDATE facts SET place=? WHERE id=?", (c, r["id"]))
+        except Exception:  # noqa: BLE001  (alte Datenbank ohne wer/wo)
+            pass
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Gehirn] säubern: {exc}", flush=True)
+        out["fehler"] = str(exc)
+    _kv_set("brain_clean", {"t": time.time(), **out})
+    _graph_cache["t"] = 0.0
+    return out
+
+
+_BRAIN_RUB_SYS = (
+    "Du ordnest die Themen im Gedächtnis eines persönlichen Assistenten in Rubriken. Rubriken: person (echte Person mit Namen oder Rolle, "
+    "z. B. „Lena (Tochter)“, „Dr. Meier“), tier (Haustier oder Tierart), ort (Stadt, Land, Adresse, Gebäude, Gegend), firma (Firma, Verein, "
+    "Behörde, Klinik, Schule, Marke), ereignis (Feier, Reise, Urlaub, Prozession, Termin, Veranstaltung), gesundheit (Krankheit, Medikament, "
+    "Behandlung, Körper, Arztthema), projekt (eigenes Projekt, App, Programm, Bauvorhaben), ding (Gegenstand, Gerät, Fahrzeug, Wohnung), "
+    "thema (alles andere Echte: Hobby, Interesse, Fachgebiet, Gewohnheit). „kein“ = keine echte Angabe, sondern Technik oder Ablauf: "
+    "nur ein Datum, eine Uhrzeit, ein Kamera- oder Handymodell als Bild-Info, „Eingelesen“, „Aufgenommen“, ein Dateiname, eine Bildbeschreibung "
+    "ohne festen Namen. Antworte nur als JSON: {\"items\":[{\"n\":1,\"rubrik\":\"…\"}]}")
+
+
+def _brain_rub_guess(name: str, kinds: set, is_who: bool, is_place: bool) -> str:
+    if is_who or "person" in kinds:
+        return "person"
+    if is_place:
+        return "ort"
+    if "projekt" in kinds:
+        return "projekt"
+    return ""
+
+
+async def mem_brain_rubriken(batches: int = 2, size: int = 120) -> dict:
+    """Themen ohne Rubrik von der KI einordnen lassen (je Lernlauf ein paar Pakete)."""
+    out = {"eingeordnet": 0, "kein": 0, "offen": 0}
+    mode = (_secrets_load().get("mem_learn") or "extern").lower()
+    _brain_rub_table()
+    for _ in range(batches):
+        have = _brain_rub_map()
+        rows = [r for r in _q("SELECT topic, COUNT(*) AS n, GROUP_CONCAT(DISTINCT kind) AS kinds FROM facts "
+                              "WHERE topic IS NOT NULL AND topic!='' AND status!='abgelehnt' GROUP BY lower(topic) ORDER BY n DESC LIMIT 3000")
+                if _tkey(r["topic"]) not in have]
+        out["offen"] = len(rows)
+        if not rows:
+            break
+        try:
+            who = {_tkey(p) for r in _q("SELECT who FROM facts WHERE who IS NOT NULL AND who!=''") for p in str(r["who"]).split(",") if p.strip()}
+            places = {_tkey(r["place"]) for r in _q("SELECT place FROM facts WHERE place IS NOT NULL AND place!=''")}
+        except Exception:  # noqa: BLE001
+            who, places = set(), set()
+        batch, sure = [], []
+        for r in rows[:size]:
+            g = _brain_rub_guess(r["topic"], set(str(r["kinds"] or "").split(",")), _tkey(r["topic"]) in who, _tkey(r["topic"]) in places)
+            (sure if g else batch).append((r["topic"], g))
+        now = time.time()
+        for name, g in sure:
+            _q("INSERT OR REPLACE INTO topic_rubrik(k, name, rubrik, ts) VALUES(?, ?, ?, ?)", (_tkey(name), name, g, now))
+            out["eingeordnet"] += 1
+        if not batch:
+            continue
+        if mode == "aus":
+            break
+        lines = "\n".join(f"{i + 1}: {name}" for i, (name, _g) in enumerate(batch))
+        r = await ai_chat([{"role": "system", "content": _BRAIN_RUB_SYS}, {"role": "user", "content": lines}], max_tokens=2500,
+                          temperature=0.1, json_mode=True, external=(mode != "lokal"), timeout=150)
+        d = _ai_json(r.get("text", "")) or {}
+        items = {int(x["n"]): str(x.get("rubrik") or "").strip().lower() for x in (d.get("items") or [])
+                 if isinstance(x, dict) and str(x.get("n", "")).isdigit()}
+        if not items:
+            break  # keine KI erreichbar: nächstes Mal
+        for i, (name, _g) in enumerate(batch):
+            rub = items.get(i + 1, "")
+            if rub not in BRAIN_RUBRIKEN and rub != "kein":
+                rub = "thema" if rub else ""
+            if not rub:
+                continue
+            _q("INSERT OR REPLACE INTO topic_rubrik(k, name, rubrik, ts) VALUES(?, ?, ?, ?)", (_tkey(name), name, rub, now))
+            out["eingeordnet"] += 1
+            out["kein"] += rub == "kein"
+    if out["kein"]:
+        mem_brain_clean()
+    if out["eingeordnet"]:
+        _graph_cache["t"] = 0.0
+    return out
+
+
+# Die KI soll gar nicht erst Schein-Themen bauen
+_BRAIN_TOPIC_RULE = (" WICHTIG: Ein THEMA ist immer etwas Echtes mit Namen (Person, Tier, Ort, Firma, Ereignis, Krankheit, Medikament, Projekt, "
+                     "Gegenstand). Nie ein Datum, eine Uhrzeit, ein Kamera- oder Handymodell aus Bild-Infos, „Eingelesen“, „Aufgenommen“, "
+                     "einen Dateinamen oder eine ganze Bildbeschreibung als Thema nehmen. Ist nichts Echtes erkennbar, topic leer lassen.")
+if "Ein THEMA ist immer etwas Echtes" not in _ORG_SYS:
+    _ORG_SYS = _ORG_SYS + _BRAIN_TOPIC_RULE
+if "Ein THEMA ist immer etwas Echtes" not in _DOC_FACTS_SYS:
+    _DOC_FACTS_SYS = _DOC_FACTS_SYS + _BRAIN_TOPIC_RULE
+
+
+def _brain_node_junk(n: dict) -> bool:
+    nid = str(n.get("id") or "")
+    if nid in ("me",) or nid.startswith(("q:", "img:", "docs:", "file:", "e:", "d:", "p:")):
+        return False
+    lab = str(n.get("label") or "")
+    if nid.startswith(("f:", "fg:", "m:")):
+        info = str(n.get("info") or "")
+        text = info.split(" · ", 1)[1] if " · " in info else lab
+        if _BRAIN_JUNK_FACT.match(text.strip()) or _BRAIN_JUNK_FACT.match(lab.strip()):
+            return True
+        m = _re.match(r"^Aufgabe „([^“]*)“", text.strip())
+        if m and _brain_task_trivial(m.group(1)):
+            return True
+        return not _brain_clean_label(lab) and not _re.search(r"[a-zäöüß]{3,}\s+[a-zäöüß]{3,}", lab)
+    if nid.startswith(("t:", "o:")) or n.get("type") in ("person", "thema"):
+        return not _brain_clean_label(lab)
+    return False
+
+
+_build_graph_p_clean = _build_graph
+
+
+def _build_graph() -> dict:  # noqa: F811
+    """Wie vorher, dann: Schein-Einträge raus, Themen nach Rubrik (Personen, Tiere, Orte, Firmen, Ereignisse, Gesundheit,
+    Projekte, Dinge, Themen), Bilder und Dokumente als eigene Rubrik."""
+    g = _build_graph_p_clean()
+    try:
+        return _brain_refine(g)
+    except Exception as exc:  # noqa: BLE001  (das Gehirn darf nie leer werden)
+        print(f"[Gehirn] Rubriken: {exc}", flush=True)
+        return g
+
+
+def _brain_refine(g: dict) -> dict:
+    nodes, edges = g.get("nodes") or [], g.get("edges") or []
+    rub = _brain_rub_map()
+    drop = {i for i, n in enumerate(nodes) if _brain_node_junk(n) or (str(n.get("id", "")).startswith("t:") and rub.get(_tkey(n.get("label", ""))) == "kein")}
+    # Erinnerungen, die nur an weggefallenen Knoten hingen, fallen mit weg
+    adj: dict[int, set] = {}
+    for e in edges:
+        a, b = int(e[0]), int(e[1])
+        adj.setdefault(a, set()).add(b)
+        adj.setdefault(b, set()).add(a)
+    for i, n in enumerate(nodes):
+        if i not in drop and n.get("type") == "erinnerung" and adj.get(i) and adj[i] <= drop:
+            drop.add(i)
+    keep = [i for i in range(len(nodes)) if i not in drop]
+    new_i = {old: k for k, old in enumerate(keep)}
+    out_nodes = []
+    for old in keep:
+        n = dict(nodes[old])
+        nid = str(n.get("id") or "")
+        if nid.startswith(("t:", "o:", "e:", "p:")) and n.get("type") in ("person", "thema", "ding"):
+            lab = _brain_clean_label(n.get("label", "")) or n.get("label", "")
+            n["label"] = lab
+            r = rub.get(_tkey(lab)) or rub.get(_tkey(str(nodes[old].get("label", ""))))
+            if nid.startswith("o:"):
+                r = r if r in ("ort", "firma", "ereignis") else "ort"
+            elif not r:
+                r = n.get("type") if n.get("type") in ("person", "ding") else "thema"
+            if r in BRAIN_RUBRIKEN:
+                n["type"] = r
+                n["rubrik"] = BRAIN_RUBRIKEN[r]
+                n["zone"] = _BRAIN_RUB_ZONE.get(r, n.get("zone"))
+        elif nid.startswith("img:"):
+            n["type"] = "bild"
+        elif nid.startswith(("docs:", "file:", "d:")):
+            n["type"] = "dokument"
+        elif nid.startswith("q:aufgaben"):
+            pass
+        out_nodes.append(n)
+    me = next((k for k, n in enumerate(out_nodes) if n.get("id") == "me"), None)
+    if me is not None:
+        out_nodes[me]["type"] = "person"
+        out_nodes[me]["zone"] = "thalamus"
+    out_edges = [[new_i[int(a)], new_i[int(b)], w] for a, b, w in edges if int(a) in new_i and int(b) in new_i]
+    g["nodes"], g["edges"] = out_nodes, out_edges
+    g["ausgeblendet"] = len(drop)
+    g["rubriken"] = {k: v for k, v in BRAIN_RUBRIKEN.items()}
+    return g
+
+
+_learn_once_brain = learn_once
+
+
+async def learn_once() -> dict:  # noqa: F811
+    try:  # vor dem Ordnen säubern, damit die KI keine Bild-Infos mehr zu Themen macht
+        await asyncio.to_thread(mem_brain_clean)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Gehirn] säubern: {exc}", flush=True)
+    out = await _learn_once_brain()
+    try:
+        bg_note("Themen in Rubriken einordnen")
+        o = await mem_brain_rubriken()
+        if o.get("eingeordnet"):
+            out["rubriken"] = o
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Gehirn] Rubriken: {exc}", flush=True)
+    return out
+
+
+@app.on_event("startup")
+async def _brain_clean_start() -> None:
+    if PREFS_UPSTREAM:
+        return
+
+    async def run():
+        await asyncio.sleep(20)
+        try:
+            if int((_kv_get("brain_clean_v") or 0)) < 1:  # einmal nach dem Update alles säubern
+                o = await asyncio.to_thread(mem_brain_clean)
+                _kv_set("brain_clean_v", 1)
+                print(f"[Gehirn] gesäubert: {o}", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Gehirn] säubern beim Start: {exc}", flush=True)
+    asyncio.create_task(run())
+
+
+def _brain_clean_text(o: dict, r: dict | None = None) -> str:
+    s = (f"Gehirn gesäubert: {o.get('gesaeubert', 0)} Einträge mit gesäubertem Thema, {o.get('ohne_thema', 0)} Schein-Themen aufgelöst "
+         f"(hängen wieder an ihrem Bild oder Dokument, nichts gelöscht)")
+    if r:
+        s += f", {r.get('eingeordnet', 0)} Themen in Rubriken eingeordnet" + (f", {r['offen']} noch offen" if r.get("offen") else "")
+    return s + "."
+
+
+@app.post("/j/mem/clean")
+async def mem_brain_clean_now():
+    o = await asyncio.to_thread(mem_brain_clean)
+    try:
+        r = await mem_brain_rubriken(batches=4)
+    except Exception:  # noqa: BLE001
+        r = None
+    return JSONResponse({"ok": True, **o, "rubriken": r, "msg": _brain_clean_text(o, r)})
+
+
+@app.get("/j/mem/rubriken")
+async def mem_brain_rubriken_list():
+    """Wie viele Themen in welcher Rubrik stehen (zum Prüfen)."""
+    _brain_rub_table()
+    rows = _q("SELECT rubrik, COUNT(*) AS n FROM topic_rubrik GROUP BY rubrik")
+    return JSONResponse({"rubriken": BRAIN_RUBRIKEN, "anzahl": {r["rubrik"]: r["n"] for r in rows}, "letzte_saeuberung": _kv_get("brain_clean")})
+
+
+_nf_memory_brain = nf_memory
+
+
+async def nf_memory(aktion: str) -> dict:  # noqa: F811
+    akt = _pc_norm(aktion)
+    if akt in ("saeubern", "gehirn saeubern", "gehirn aufraeumen", "saeubere", "schein eintraege", "bereinigen", "rubriken",
+               "rubriken ordnen", "einordnen"):
+        o = await asyncio.to_thread(mem_brain_clean)
+        try:
+            r = await mem_brain_rubriken(batches=4)
+        except Exception:  # noqa: BLE001
+            r = None
+        return {"ok": True, "text": _brain_clean_text(o, r)}
+    res = await _nf_memory_brain(aktion)
+    if akt in ("aufraeumen", "ordnen", "sortieren") and isinstance(res, dict) and res.get("ok"):
+        o = await asyncio.to_thread(mem_brain_clean)
+        res["text"] = str(res.get("text", "")).rstrip(".") + f". Dazu {o.get('ohne_thema', 0) + o.get('gesaeubert', 0)} Schein-Themen im Gehirn gesäubert."
+    if isinstance(res, dict) and res.get("fehler"):
+        res["fehler"] = "aktion: aufraeumen, saeubern (Schein-Einträge raus, Rubriken), lernen, stand, bestaetigen"
+    return res
+
+
+TOOLS["gedaechtnis_pflege"]["desc"] = (TOOLS["gedaechtnis_pflege"].get("desc", "") +
+                                       ", saeubern (Gehirn von Schein-Einträgen säubern und Themen in Rubriken ordnen)")
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
