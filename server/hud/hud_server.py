@@ -67244,6 +67244,10 @@ class _R1ComFehler(Exception):
     """mtkclient findet den Preloader als COM-Anschluss, kann ihn aber nicht öffnen (falscher/blockierter Treiber)."""
 
 
+class _R1UsbBind(Exception):
+    """mtkclient sieht den Preloader per USB, kommt aber nicht an ihn heran (WinUSB hängt noch nicht am Gerät)."""
+
+
 def _r1_job_start(titel: str, fn, store: dict | None = None, name: str = "R1") -> dict:
     store = _r1_pc if store is None else store
     j = store.get("job")
@@ -67305,7 +67309,7 @@ def _r1_stream(job: dict, log, cmd: list[str], p0: float, p1: float, cwd: str | 
             q.put(buf)
         q.put(None)
     threading.Thread(target=pump, daemon=True).start()
-    t0, tail, last, enum_err, com_err = time.time(), [], -1.0, 0, 0
+    t0, tail, last, enum_err, com_err, cfg_err = time.time(), [], -1.0, 0, 0, 0
     while True:
         if job.get("abbrechen") and job.get("abbrechbar"):
             p.kill()
@@ -67334,11 +67338,24 @@ def _r1_stream(job: dict, log, cmd: list[str], p0: float, p1: float, cwd: str | 
                 p.kill()
                 raise _R1ComFehler(_re.search(r"'(COM\d+)'", s).group(1) if _re.search(r"'(COM\d+)'", s) else "")
             continue
+        if "couldn't get device configuration" in s.lower():
+            cfg_err += 1
+            if cfg_err == 1:
+                log(s[:300])
+                for d in _r1_com_treiber()[:4]:
+                    log(f"  Preloader-Treiber: {d.get('dienst') or 'keiner'} ({d.get('inf') or '-'}), Problem {d.get('problem') or '0'}")
+            if cfg_err >= 4:
+                p.kill()
+                raise _R1UsbBind()
+            continue
+        if "trying fallback backend" in s.lower():
+            continue
         if "usb enumeration error" in s.lower():
             enum_err += 1
             if enum_err == 1:
                 log(s[:300])
-            if enum_err >= 12:
+            # Mit WinUSB meldet libusb das bei fremden Geräten beim Warten immer wieder: kein Abbruch, solange nicht alles scheitert
+            if enum_err >= (400 if _r1_winusb_ok() else 12):
                 p.kill()
                 raise RuntimeError(_r1_usb_diagnose())
             continue
@@ -67624,8 +67641,20 @@ def _r1_winusb_ok() -> bool:
         except OSError:
             continue
         if "vid_0e8d&pid_2000" in t and "winusb" in t:
-            return True
+            return _r1_ase_ok()
     return False
+
+
+def _r1_ase_ok() -> bool:
+    """Windows-Richtlinie AllSigningEqual = 1 (sonst gewinnt usbser gegen den lokal signierten WinUSB-Treiber)."""
+    if os.name != "nt":
+        return False
+    try:
+        import winreg as _wr  # noqa: PLC0415
+        with _wr.OpenKey(_wr.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\Microsoft\Windows\DriverSearching") as k:
+            return int(_wr.QueryValueEx(k, "AllSigningEqual")[0]) == 1
+    except OSError:
+        return False
 
 
 def _r1_com_ursache(port: str, neu_installiert: bool) -> str:
@@ -67671,7 +67700,17 @@ if (Get-Service UsbDk -ErrorAction SilentlyContinue) {
   & sc.exe delete UsbDk 2>&1 | ForEach-Object { "$_" } | Add-Content $log; Add-Content $log "UsbDk entfernt" }
 Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','usb2ser' -Quiet) } | ForEach-Object {
   & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Out-Null; Add-Content $log "alter Treiber entfernt: $($_.Name)" }
-Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_2000' | ForEach-Object { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null }
+Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_2000' | ForEach-Object { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "alter Anschluss entfernt: $($_.InstanceId)" }
+# Windows zieht sonst den Windows-eigenen Treiber (usbser, Microsoft-signiert) dem lokal signierten WinUSB vor, auch wenn unserer genau passt.
+# Richtlinie "AllSigningEqual" (Microsoft): alle Signaturen gleich -> der genau passende Treiber (Hardware-ID) gewinnt. Alter Wert wird gemerkt.
+$ds = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
+$alt = (Get-ItemProperty $ds -ErrorAction SilentlyContinue).AllSigningEqual
+if (-not (Test-Path (Join-Path $env:ProgramData 'Jarvis\r1-ase-alt.txt'))) {
+  New-Item -ItemType Directory -Force (Join-Path $env:ProgramData 'Jarvis') | Out-Null
+  Set-Content -Path (Join-Path $env:ProgramData 'Jarvis\r1-ase-alt.txt') -Value ([string]$alt) }
+if (-not (Test-Path $ds)) { New-Item -Path $ds -Force | Out-Null }
+New-ItemProperty -Path $ds -Name AllSigningEqual -Value 1 -PropertyType DWord -Force | Out-Null
+Add-Content $log "Treiber-Rangfolge: AllSigningEqual = 1 (vorher: '$alt')"
 $ErrorActionPreference = 'Continue'
 $inf = @'
 [Version]
@@ -67738,6 +67777,11 @@ R1_WIN_WINUSB_ZURUECK = r"""$t = Join-Path $env:TEMP 'jarvis-r1-winusb'; $pnp = 
 foreach ($n in (Get-Content (Join-Path $t 'neu.txt') -ErrorAction SilentlyContinue)) { if ($n -match '^oem\d+\.inf$') { & $pnp /delete-driver $n /uninstall /force } }
 $z = (Get-Content (Join-Path $t 'zert.txt') -ErrorAction SilentlyContinue | Select-Object -First 1)
 if ($z) { foreach ($st in 'Root','TrustedPublisher') { Remove-Item -Path "Cert:\LocalMachine\$st\$z" -ErrorAction SilentlyContinue } }
+$af = Join-Path $env:ProgramData 'Jarvis\r1-ase-alt.txt'; $ds = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
+if (Test-Path $af) { $a = (Get-Content $af | Select-Object -First 1)
+  if ($a) { New-ItemProperty -Path $ds -Name AllSigningEqual -Value ([int]$a) -PropertyType DWord -Force | Out-Null }
+  else { Remove-ItemProperty -Path $ds -Name AllSigningEqual -ErrorAction SilentlyContinue }
+  Remove-Item $af -Force }
 """
 
 
@@ -67929,6 +67973,21 @@ def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, t
             job["hinweis"] = "R1 ausschalten, USB-Kabel ab, warten bis der Bildschirm dunkel ist, wieder einstecken."
             return _r1_mtk(job, log, lines, cwd, p0, p1, timeout)
         raise RuntimeError(_r1_com_ursache(str(e), bool(job.get("treiber_neu")))) from None
+    except _R1UsbBind:
+        # Preloader ist per USB da, aber WinUSB hängt (noch) nicht dran. Einmal selbst heilen: Treiber + Rangfolge neu, alte Anschlüsse weg.
+        if os.name == "nt" and job.get("treiber_ok") and not job.get("bind_heil"):
+            job["bind_heil"] = 1
+            log("Der R1 ist per USB da, aber Windows hat ihm noch nicht WinUSB gegeben. Jarvis richtet den Treiber neu ein …")
+            (_r1_dir() / "winusb-r1.ok").unlink(missing_ok=True)
+            _r1_winusb_einrichten(job, log, p0, p0)
+            job["treiber_neu"] = True
+            job["hinweis"] = ("R1 ausschalten, USB-Kabel ab, 5 Sekunden warten, wieder einstecken. Klappt es nicht sofort: "
+                              "bis zu 3-mal wiederholen (Windows richtet den Treiber beim ersten Mal erst ein).")
+            return _r1_mtk(job, log, lines, cwd, p0, p1, timeout)
+        ds = _r1_com_treiber()
+        info = "; ".join(f"{d.get('dienst') or 'kein Treiber'} ({d.get('inf') or '?'})" for d in ds[:3]) or "nicht gefunden"
+        raise RuntimeError("Der R1 ist per USB zu sehen, aber Windows gibt ihn nicht für Jarvis frei (Treiber am Preloader: " + info + "). "
+                           "Bitte das Protokoll an Claude schicken.") from None
     sc.unlink(missing_ok=True)
     low = out.lower()
     if any(x in low for x in ("access denied", "insufficient permissions", "errno 13", "no backend available")):

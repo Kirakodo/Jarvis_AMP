@@ -64,6 +64,7 @@ drv = subprocess.run([pnp, "/enum-drivers"], capture_output=True, text=True, err
 check("jarvis_r1_winusb.inf" in drv, "Windows hat das WinUSB-Paket angenommen (Treiberspeicher)")
 check(h._r1_winusb_ok(), "Jarvis erkennt den WinUSB-Treiber (_r1_winusb_ok)")
 check(h._r1_check()["treiber"] is True, "Fenster: Treiber vorhanden, keine Abfrage mehr")
+check(h._r1_ase_ok(), "Treiber-Rangfolge AllSigningEqual = 1 gesetzt (WinUSB schlägt usbser)")
 r = subprocess.run(["powershell", "-NoProfile", "-Command",
                     "@(Get-ChildItem Cert:\\LocalMachine\\My | ? Subject -match 'Jarvis R1 USB').Count"], capture_output=True, text=True)
 check(r.stdout.strip() == "0", f"privater Schlüssel gelöscht (My: {r.stdout.strip()})")
@@ -74,6 +75,7 @@ r = subprocess.run(["powershell", "-NoProfile", "-Command",
                     "@(Get-ChildItem Cert:\\LocalMachine\\Root,Cert:\\LocalMachine\\TrustedPublisher | ? Subject -match 'Jarvis R1 USB').Count"],
                    capture_output=True, text=True)
 check(r.stdout.strip() == "0", f"Rückbau entfernt das Zertifikat ({r.stdout.strip()})")
+check(not h._r1_ase_ok(), "Rückbau stellt die Treiber-Rangfolge wieder her")
 
 print()
 print("FEHLER: " + "; ".join(fehler) if fehler else "Alles OK.")
