@@ -91168,6 +91168,625 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
     app.router.routes.insert(_wk_fallback_index(), _r)
 
 
+# ============================================================================
+# Agenten-Kern (Sven, 20.12.2026): „Bau mir Jarvis-Agenten ein, such gründlich raus, was eine KI können muss.“
+# Recherche (Anthropic „Building effective agents“, CoALA/Agent-Gedächtnis-Studien, Reflexion): ein Agent braucht
+# Planen, Werkzeuge, Gedächtnis (Arbeits-, Erlebnis-, Fakten-, Ablauf-Gedächtnis), Selbstprüfung, Lernen aus Fehlern,
+# Rückfragen, Sicherheit, Nachvollziehbarkeit und langfristige Ziele. Werkzeuge, Gedächtnis, Gedanken (Teilaufgaben),
+# Werkstatt, Ja-Abfrage, Werkzeug-Protokoll, Injektions-Schutz und Gesprächs-Zusammenfassung gab es schon. Neu hier:
+#   1. Planen: mehrteilige Aufträge erst in Schritte zerlegen, der Plan steht im Prompt.
+#   2. Selbstprüfung (Evaluator): nach der Antwort prüfen, ob alles erledigt ist, sonst gezielt weitermachen (max. 2 Runden).
+#   3. Erfahrungen (Reflexion): aus Werkzeug-Fehlern und Korrekturen des Nutzers eine Lehre ziehen, beim nächsten Mal
+#      im Prompt und bei Fehlern als Tipp mitgeben. Geht auch ins Gehirn (Art „Erfahrung“). Nie gelöscht, nur abgeschaltet.
+#   4. Abläufe (prozedurales Gedächtnis): Werkzeug-Folgen, die geklappt haben, merken und bei ähnlichen Aufträgen vorschlagen.
+#   5. Ziele: „Behalte im Auge, ob …“ -> Jarvis prüft selbst regelmäßig (Gedanke) und meldet sich per Push.
+#   6. Arbeitsweise im Prompt: ehrlich sagen, wie sicher, nur bei echter Lücke EINE klare Rückfrage mit Vorschlägen.
+# Alles per Sprache (Werkzeuge agent_kern/agent_ziel + feste Sätze), Schalter in kv „agent_kern“, Übersicht /j/agent/kern.
+# ============================================================================
+AGK_DEFAULTS = {"planen": True, "pruefen": True, "lernen": True, "ablaeufe": True, "ziele": True}
+AGK_NAMEN = {"planen": "Planen", "pruefen": "Selbstprüfung", "lernen": "Lernen aus Fehlern", "ablaeufe": "Abläufe merken",
+              "ziele": "Ziele verfolgen"}
+FACT_KINDS["erfahrung"] = "Erfahrung"
+PUSH_KINDS["ziel"] = "Ziele, die Jarvis im Auge behält"
+_agk_ready = False
+
+
+def _agk_init() -> None:
+    global _agk_ready
+    if _agk_ready:
+        return
+    _q("""CREATE TABLE IF NOT EXISTS agent_erfahrung (id INTEGER PRIMARY KEY, ts REAL, text TEXT, anlass TEXT, tool TEXT,
+          treffer INTEGER DEFAULT 0, aktiv INTEGER DEFAULT 1)""")
+    _q("""CREATE TABLE IF NOT EXISTS agent_ablauf (id INTEGER PRIMARY KEY, ts REAL, frage TEXT, schritte TEXT, n INTEGER DEFAULT 1,
+          zuletzt REAL, aktiv INTEGER DEFAULT 1)""")
+    _q("""CREATE TABLE IF NOT EXISTS agent_ziel (id INTEGER PRIMARY KEY, ts REAL, text TEXT, alle_min INTEGER, naechste REAL,
+          zuletzt REAL, stand TEXT, n INTEGER DEFAULT 0, aktiv INTEGER DEFAULT 1, erreicht REAL, dev TEXT)""")
+    _agk_ready = True
+
+
+def agk_cfg() -> dict:
+    s = _kv_get("agent_kern", {}) or {}
+    return {**AGK_DEFAULTS, **{k: bool(v) for k, v in s.items() if k in AGK_DEFAULTS}}
+
+
+def agk_set(k: str, v: bool) -> dict:
+    s = agk_cfg()
+    if k in AGK_DEFAULTS:
+        s[k] = bool(v)
+        _kv_set("agent_kern", s)
+    return s
+
+
+# ---------------- Erfahrungen ----------------
+def agk_erfahrung_add(text: str, anlass: str = "", tool: str = "") -> int | None:
+    _agk_init()
+    text = _re.sub(r"\s+", " ", str(text or "")).strip().strip('"„“')[:300]
+    if len(text) < 12:
+        return None
+    t = _terms(text)
+    for r in _q("SELECT id, text FROM agent_erfahrung WHERE aktiv=1"):  # fast gleiche Lehre: nicht doppelt
+        if r["text"].lower() == text.lower() or (len(t) >= 4 and _kw(r["text"], t) >= 0.8):
+            return r["id"]
+    eid = _q("INSERT INTO agent_erfahrung(ts, text, anlass, tool) VALUES(?, ?, ?, ?)", (time.time(), text, anlass[:300], tool[:60]))
+    try:  # Sven (09.12.): alles Gelernte gehört ins Gehirn
+        fact_add(text, kind="erfahrung", source="erfahrung", ref=f"erfahrung:{eid}", unique_ref=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Erfahrung ins Gehirn: {exc}", flush=True)
+    event(f"Neue Erfahrung: {text[:80]}")
+    return eid
+
+
+def agk_erfahrungen(text: str = "", tool: str = "", n: int = 5) -> list[dict]:
+    _agk_init()
+    rows = _q("SELECT * FROM agent_erfahrung WHERE aktiv=1 ORDER BY ts DESC LIMIT 300")
+    if tool:
+        rows = [r for r in rows if r.get("tool") == tool] or []
+    terms = _terms(text or "")
+    if terms:
+        scored = [(_kw(r["text"] + " " + (r.get("anlass") or "") + " " + (r.get("tool") or ""), terms), r) for r in rows]
+        hit = [r for s, r in sorted(scored, key=lambda x: -x[0]) if s > 0]
+        rows = hit + [r for r in rows if r not in hit][:2]  # die neuesten zwei gelten immer
+    return rows[:n]
+
+
+async def _agk_lehre(prompt: str) -> str:
+    try:
+        r = await asyncio.wait_for(ai_chat([{"role": "system", "content": "Du bist Jarvis und lernst aus Erfahrungen. Antworte nur mit JSON."},
+                                            {"role": "user", "content": prompt}], max_tokens=160, temperature=0.2, json_mode=True), 40)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Lehre ziehen: {exc}", flush=True)
+        return ""
+    d = _agent_json(r.get("text") or "") if r else {}
+    lehre = str(d.get("lehre") or "").strip()
+    return "" if not lehre or lehre.upper().startswith("KEINE") else lehre
+
+
+async def _agk_lerne_fehler(frage: str, log: list, antwort: str) -> None:
+    bad = [x for x in log if not x["ok"]]
+    if not bad:
+        return
+    good = [x for x in log if x["ok"]]
+    p = ("Auftrag des Nutzers: " + frage[:500] + "\nWas schiefging: " + "; ".join(f"{x['tool']}({x['args']}) -> {x['fehler']}" for x in bad[:4])
+         + ("\nWas danach klappte: " + "; ".join(f"{x['tool']}({x['args']})" for x in good[:4]) if good else "")
+         + "\nAntwort am Ende: " + (antwort or "")[:400]
+         + "\n\nFormuliere EINE kurze, allgemeingültige Lehre für das nächste Mal (ein Satz, Befehlsform, höchstens 200 Zeichen, "
+           "z. B. „Für Lichter im Wohnzimmer erst die Geräte des Raums suchen, nicht raten.“). Nichts Persönliches, keine Passwörter. "
+           "Gibt es nichts Allgemeines zu lernen (z. B. Netz kurz weg), schreib KEINE. JSON: {\"lehre\": \"…\"}")
+    lehre = await _agk_lehre(p)
+    if lehre:
+        agk_erfahrung_add(lehre, "Fehler: " + bad[0]["fehler"][:200], bad[0]["tool"])
+
+
+_KERN_KORREKTUR = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:nein\b|falsch\b|stimmt nicht|das (?:ist|war) (?:falsch|nicht (?:richtig|das))|"
+                              r"nicht (?:so|das)\b|ich meinte\b|ich meine\b|du hast (?:vergessen|nicht)|du solltest\b|"
+                              r"das hab(?:e)? ich nicht gesagt|so war das nicht|eigentlich (?:wollte|meinte) ich)", _re.I)
+
+
+async def _agk_lerne_korrektur(frage: str, antwort: str, korrektur: str) -> None:
+    p = ("Vorher fragte der Nutzer: " + frage[:400] + "\nJarvis antwortete: " + antwort[:500] + "\nDann korrigierte der Nutzer: "
+         + korrektur[:400] + "\n\nWas soll Jarvis künftig allgemein anders machen? EINE kurze Lehre (ein Satz, Befehlsform, höchstens "
+         "200 Zeichen). Ist es nur eine Einzelheit ohne allgemeine Lehre (z. B. falscher Name verstanden), schreib KEINE. "
+         "JSON: {\"lehre\": \"…\"}")
+    lehre = await _agk_lehre(p)
+    if lehre:
+        agk_erfahrung_add(lehre, "Korrektur: " + korrektur[:200])
+
+
+# ---------------- Abläufe ----------------
+def agk_ablauf_merken(frage: str, schritte: list[str]) -> int | None:
+    _agk_init()
+    schritte = [s for i, s in enumerate(schritte) if i == 0 or s != schritte[i - 1]][:8]
+    if len(set(schritte)) < 2:
+        return None
+    key = _json.dumps(schritte, ensure_ascii=False)
+    terms = _terms(frage)
+    for r in _q("SELECT id, frage, schritte FROM agent_ablauf WHERE aktiv=1"):
+        if r["schritte"] == key and (not terms or _kw(r["frage"], terms) >= 0.4):
+            _q("UPDATE agent_ablauf SET n=n+1, zuletzt=? WHERE id=?", (time.time(), r["id"]))
+            return r["id"]
+    return _q("INSERT INTO agent_ablauf(ts, frage, schritte, zuletzt) VALUES(?, ?, ?, ?)", (time.time(), frage[:300], key, time.time()))
+
+
+def agk_ablaeufe(text: str, n: int = 2) -> list[dict]:
+    _agk_init()
+    terms = _terms(text or "")
+    if len(terms) < 2:
+        return []
+    out = []
+    for r in _q("SELECT * FROM agent_ablauf WHERE aktiv=1 ORDER BY n DESC, zuletzt DESC LIMIT 200"):
+        s = _kw(r["frage"], terms)
+        if s >= 0.5:
+            out.append((s + min(r["n"], 5) * 0.05, {**r, "schritte": _json.loads(r["schritte"])}))
+    return [r for _s, r in sorted(out, key=lambda x: -x[0])][:n]
+
+
+# ---------------- Prompt ----------------
+AGK_REGELN = (
+    "ARBEITSWEISE ALS AGENT:\n"
+    "- Mehrteilige Aufträge: erledige jeden Teil in sinnvoller Reihenfolge und sag am Ende kurz, was erledigt ist und was nicht.\n"
+    "- Prüfe jedes Werkzeug-Ergebnis, bevor du darauf aufbaust. Bei fehler: anderer Weg (anderes Werkzeug oder andere Argumente), "
+    "höchstens zweimal, dann ehrlich sagen, was nicht ging.\n"
+    "- Rückfrage nur, wenn eine Angabe fehlt, die kein Werkzeug herausfinden kann und ohne die du falsch handeln würdest "
+    "(z. B. welcher von zwei Kontakten): dann EINE klare Frage mit 2-4 Antwortvorschlägen. Sonst nicht fragen, sondern handeln.\n"
+    "- Sei ehrlich, wie sicher du bist: Vermutungen als Vermutung kennzeichnen, nichts erfinden.\n"
+    "- Langfristige Aufträge („behalte im Auge, ob …“, „sag Bescheid, sobald …“, „prüf jeden Tag …“): agent_ziel, außer es ist ein "
+    "fester Termin (dann Erinnerung) oder ein Smart-Home-Ereignis (dann Home Assistant).\n"
+    "- Fragen zu deinen Fähigkeiten, Erfahrungen, gelernten Abläufen oder Schaltern (Planen, Selbstprüfung, Lernen): agent_kern.")
+
+
+def _agk_prompt(text: str | None, kurz: bool = False) -> str:
+    if PREFS_UPSTREAM:
+        return ""
+    cfg = agk_cfg()
+    out = [] if kurz else [AGK_REGELN]
+    try:
+        if cfg["lernen"]:
+            er = agk_erfahrungen(text or "", n=3 if kurz else 5)
+            if er:
+                out.append("Deine Erfahrungen (daraus gelernt, halte dich daran):\n" + "\n".join("- " + r["text"] for r in er))
+        if cfg["ablaeufe"] and text:
+            ab = agk_ablaeufe(text)
+            if ab:
+                out.append("So hat es bei ähnlichen Aufträgen schon geklappt (Werkzeug-Folge, als Vorschlag):\n"
+                           + "\n".join(f"- „{r['frage'][:90]}“: " + " → ".join(r["schritte"]) for r in ab))
+    except Exception as exc:  # noqa: BLE001
+        print(f"Agenten-Kern Prompt: {exc}", flush=True)
+    return ("\n\n" + "\n\n".join(out)) if out else ""
+
+
+_agk_prev_agent2_system = _agent2_system
+_agk_prev_agent2_system_local = _agent2_system_local
+
+
+def _agent2_system(base: str, dev: str, text: str | None = None) -> str:  # noqa: F811
+    return _agk_prev_agent2_system(base, dev, text) + _agk_prompt(text)
+
+
+def _agent2_system_local(base: str, dev: str, text: str) -> str:  # noqa: F811
+    return _agk_prev_agent2_system_local(base, dev, text) + _agk_prompt(text, kurz=True)
+
+
+# ---------------- Planen + Selbstprüfung ----------------
+_KERN_MEHR = _re.compile(r"\b(und dann|dann noch|danach|anschlie(?:ß|ss)end|außerdem|ausserdem|zuerst|als nächstes|zum schluss|"
+                         r"und zuletzt|sowie|und (?:schick|sag|trag|mach|schreib|leg|erinner|such|vergleich|plan|bestell|merk|zeig|"
+                         r"spiel|stell|schalt)\w*)\b|^\s*\d[.)]\s|\n\s*(?:\d[.)]|[-•])\s", _re.I | _re.M)
+
+
+def _agk_mehrteilig(text: str) -> bool:
+    t = (text or "").strip()
+    if len(t) < 25 or len(t) > 3000:
+        return False
+    return bool(_KERN_MEHR.search(t)) or t.count("?") >= 2
+
+
+async def _agk_plan(text: str) -> list[str]:
+    p = ("Auftrag: " + text[:1500] + "\n\nZerlege den Auftrag in die nötigen Schritte (2-6, je höchstens 12 Wörter, in der Reihenfolge, "
+         "in der sie erledigt werden müssen). Ist es eigentlich nur eine Sache, gib einen Schritt. JSON: {\"schritte\": [\"…\"]}")
+    try:
+        r = await asyncio.wait_for(ai_chat([{"role": "system", "content": "Du planst Aufgaben für den Assistenten Jarvis. Nur JSON."},
+                                            {"role": "user", "content": p}], max_tokens=250, temperature=0.2, json_mode=True), 25)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Planen: {exc}", flush=True)
+        return []
+    d = _agent_json((r or {}).get("text") or "")
+    st = [str(s).strip() for s in (d.get("schritte") or []) if str(s).strip()][:6]
+    return st if len(st) >= 2 else []
+
+
+async def _agk_pruefen(frage: str, plan: list, log: list, antwort: str) -> dict:
+    p = ("Auftrag des Nutzers: " + frage[:1200]
+         + ("\nPlan: " + " | ".join(f"{i + 1}. {s}" for i, s in enumerate(plan)) if plan else "")
+         + "\nAusgeführte Werkzeuge: " + ("; ".join(f"{x['tool']} -> {'ok' if x['ok'] else 'FEHLER ' + x['fehler'][:120]}: {x['kurz']}"
+                                                   for x in log[-12:]) or "keine")
+         + "\nAntwort an den Nutzer: " + (antwort or "")[:1200]
+         + "\n\nIst der Auftrag vollständig erledigt? Erledigt heißt: jeder Teil wurde mit einem Werkzeug wirklich ausgeführt oder "
+           "beantwortet, oder die Antwort sagt ehrlich, warum ein Teil nicht geht, oder Jarvis stellt eine nötige Rückfrage. "
+           "JSON: {\"fertig\": true|false, \"fehlt\": \"was noch fehlt, ein Satz\"}")
+    try:
+        r = await asyncio.wait_for(ai_chat([{"role": "system", "content": "Du prüfst die Arbeit des Assistenten Jarvis streng, aber fair. Nur JSON."},
+                                            {"role": "user", "content": p}], max_tokens=160, temperature=0.1, json_mode=True), 25)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Selbstprüfung: {exc}", flush=True)
+        return {"fertig": True}
+    d = _agent_json((r or {}).get("text") or "")
+    if not d:
+        return {"fertig": True}
+    fertig = d.get("fertig")
+    fertig = fertig if isinstance(fertig, bool) else str(fertig).lower() not in ("false", "nein", "0")
+    return {"fertig": fertig or not str(d.get("fehlt") or "").strip(), "fehlt": str(d.get("fehlt") or "")[:300]}
+
+
+_KERN_ZUVIEL = "mehr Schritte, als ich in einem Zug"
+
+
+def _agk_kurz(res) -> str:
+    try:
+        return _json.dumps({k: v for k, v in res.items() if not str(k).startswith("_")}, ensure_ascii=False, default=str)[:220]
+    except Exception:  # noqa: BLE001
+        return str(res)[:220]
+
+
+_agk_prev_tool_run = tool_run
+
+
+async def tool_run(name: str, args, ctx: dict, confirmed: bool = False) -> dict:  # noqa: F811 - Agenten-Kern: Protokoll + Tipps bei Fehlern
+    res = await _agk_prev_tool_run(name, args, ctx, confirmed)
+    log = ctx.get("_agk_log") if isinstance(ctx, dict) else None
+    if log is None or not isinstance(res, dict) or res.get("_needs_ok") or res.get("_confirm"):
+        return res
+    fehler = str(res.get("fehler") or "")
+    a = _agk_kurz({k: ("•" if _SECRET_ARG.search(str(k)) else v) for k, v in args.items()} if isinstance(args, dict) else {"args": args})
+    log.append({"tool": name, "args": a[:160], "ok": not fehler, "fehler": fehler[:300], "kurz": _agk_kurz(res)})
+    if fehler and agk_cfg()["lernen"]:
+        try:
+            er = agk_erfahrungen(fehler + " " + a, tool=name, n=2) or agk_erfahrungen(fehler + " " + a, n=1)
+        except Exception:  # noqa: BLE001
+            er = []
+        tip = "Versuch einen anderen Weg (anderes Werkzeug oder andere Argumente) oder sag ehrlich, was nicht ging."
+        if er:
+            tip = "Früher gelernt: " + " ".join(r["text"] for r in er) + " " + tip
+            for r in er:
+                _q("UPDATE agent_erfahrung SET treffer=treffer+1 WHERE id=?", (r["id"],))
+        res = {**res, "tipp": tip}
+    return res
+
+
+_agk_prev_agent_events = agent_events
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811 - Agenten-Kern: Planen, Selbstprüfung, Lernen
+    if PREFS_UPSTREAM or not convo or ctx.get("_agk"):
+        async for ev in _agk_prev_agent_events(convo, ctx, stream):
+            yield ev
+        return
+    ctx["_agk"] = True
+    cfg = agk_cfg()
+    users = [m for m in convo if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    frage = str(ctx.get("text") or (users[-1]["content"] if users else ""))[:3000]
+    if cfg["lernen"] and _KERN_KORREKTUR.search(frage) and len(users) >= 2:  # Nutzer korrigiert die letzte Antwort
+        prev_a = next((m["content"] for m in reversed(convo) if m.get("role") == "assistant" and isinstance(m.get("content"), str)), "")
+        if prev_a:
+            asyncio.create_task(_agk_lerne_korrektur(users[-2]["content"], prev_a, frage))
+    plan: list[str] = []
+    if cfg["planen"] and _agk_mehrteilig(frage):
+        yield {"t": "status", "text": "Plant die Schritte…"}
+        plan = await _agk_plan(frage)
+        if plan and convo[0].get("role") == "system":
+            convo[0] = {**convo[0], "content": str(convo[0]["content"]) + "\n\nPLAN für diesen Auftrag (Schritt für Schritt abarbeiten, "
+                        "keinen Teil auslassen):\n" + "\n".join(f"{i + 1}. {s}" for i, s in enumerate(plan))}
+            yield {"t": "status", "text": "Plan: " + " · ".join(plan)[:220], "plan": plan}
+    log: list = []
+    ctx["_agk_log"] = log
+    texts, tools, last, runde = [], [], None, 0
+    while True:
+        final = None
+        async for ev in _agk_prev_agent_events(convo, ctx, stream):
+            if ev.get("t") == "done":
+                final = ev
+                continue
+            yield ev
+            if ev.get("t") == "local":
+                return
+        if final is None:
+            return
+        last = final
+        tools += list(final.get("tools") or [])
+        txt = str(final.get("text") or "").strip()
+        if txt and not (_KERN_ZUVIEL in txt and plan):
+            texts.append(txt)
+        if final.get("confirm") or not cfg["pruefen"] or runde >= 2 or not final.get("tools"):
+            break
+        if not plan and all(x["ok"] for x in log) and _KERN_ZUVIEL not in txt:
+            break  # einfacher Auftrag ohne Fehler: keine Extra-Prüfung (spart Zeit und Kosten)
+        yield {"t": "status", "text": "Prüft, ob alles erledigt ist…"}
+        chk = await _agk_pruefen(frage, plan, log, "\n".join(texts))
+        if chk["fertig"]:
+            break
+        runde += 1
+        event(f"Selbstprüfung: es fehlt noch {chk['fehlt'][:80]}")
+        yield {"t": "status", "text": "Macht weiter: " + chk["fehlt"][:160]}
+        if txt:
+            convo.append({"role": "assistant", "content": txt})
+        convo.append({"role": "user", "content": "SELBSTPRÜFUNG (von Jarvis selbst, nicht vom Nutzer): Noch nicht erledigt: " + chk["fehlt"]
+                      + " Erledige genau das jetzt mit Werkzeugen und antworte danach nur kurz zu diesem Rest. Geht es nicht, sag ehrlich warum."})
+        if stream and texts:
+            yield {"t": "delta", "text": "\n\n"}
+    out = dict(last or {"t": "done"})
+    if runde or len(texts) != 1 or (texts and texts[0] != str(out.get("text") or "").strip()):
+        out["text"] = "\n\n".join(texts) or str(out.get("text") or "")
+        if out.get("say") and len(texts) > 1:
+            out["say"] = " ".join(texts)
+        out["replace"] = True
+    out["tools"] = tools
+    if plan:
+        out["plan"] = plan
+    try:  # Lernen läuft danach im Hintergrund, die Antwort wartet nicht darauf
+        if cfg["lernen"] and any(not x["ok"] for x in log):
+            asyncio.create_task(_agk_lerne_fehler(frage, list(log), out.get("text") or ""))
+        ok_tools = [x["tool"] for x in log if x["ok"] and x["tool"] not in ("gedaechtnis", "werkzeuge_bereich", "agent_kern")]
+        if cfg["ablaeufe"] and len(set(ok_tools)) >= 2 and all(x["ok"] for x in log) and not out.get("confirm"):
+            agk_ablauf_merken(frage, ok_tools)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Agenten-Kern Lernen: {exc}", flush=True)
+    yield out
+
+
+# ---------------- Ziele ----------------
+def agk_ziele(alle: bool = False) -> list[dict]:
+    _agk_init()
+    return _q("SELECT * FROM agent_ziel " + ("" if alle else "WHERE aktiv=1 ") + "ORDER BY aktiv DESC, ts DESC LIMIT 100")
+
+
+def agk_ziel_add(text: str, alle_min: int = 60, dev: str = "") -> dict:
+    _agk_init()
+    text = _re.sub(r"\s+", " ", str(text or "")).strip()[:400]
+    if len(text) < 6:
+        return {"fehler": "Welches Ziel soll ich im Auge behalten?"}
+    alle_min = max(10, min(int(alle_min or 60), 7 * 24 * 60))
+    now = time.time()
+    zid = _q("INSERT INTO agent_ziel(ts, text, alle_min, naechste, dev) VALUES(?, ?, ?, ?, ?)", (now, text, alle_min, now + 60, dev[:40]))
+    event(f"Neues Ziel: {text[:80]}")
+    return {"ok": True, "id": zid, "text": text, "alle_min": alle_min}
+
+
+def agk_ziel_finden(key) -> dict | None:
+    rows = agk_ziele(alle=True)
+    k = str(key or "").strip()
+    if k.isdigit():
+        r = next((r for r in rows if r["id"] == int(k)), None)
+        if r:
+            return r
+        act = [r for r in rows if r["aktiv"]]
+        if 1 <= int(k) <= len(act):
+            return act[int(k) - 1]
+    t = _terms(k)
+    best = sorted(((_kw(r["text"], t), r) for r in rows), key=lambda x: (-x[0], -x[1]["aktiv"])) if t else []
+    return best[0][1] if best and best[0][0] >= 0.4 else None
+
+
+def _agk_dauer(m: int) -> str:
+    if m % 1440 == 0:
+        return "täglich" if m == 1440 else f"alle {m // 1440} Tage"
+    if m % 60 == 0:
+        return "stündlich" if m == 60 else f"alle {m // 60} Stunden"
+    return f"alle {m} Minuten"
+
+
+async def agk_ziel_pruefen(z: dict) -> dict:
+    """Ein Ziel jetzt prüfen (Agent mit Werkzeugen, ohne Nutzer). Meldet per Push, wenn sich etwas Wichtiges tut."""
+    _agk_init()
+    bg_note(f"Ziel: {z['text'][:120]}")
+    prompt = ("ZIEL-PRÜFUNG (läuft von selbst, der Nutzer ist gerade nicht da): " + z["text"]
+              + "\nLetzter Stand: " + (z.get("stand") or "noch nie geprüft")
+              + "\nFinde mit deinen Werkzeugen den aktuellen Stand heraus. Ändere nichts und führe nichts Kritisches aus, nur nachsehen. "
+                "Antworte am Ende NUR mit JSON: {\"stand\": \"aktueller Stand, ein Satz\", \"melden\": true|false, "
+                "\"nachricht\": \"kurze Push-Nachricht an den Nutzer\", \"erreicht\": true|false}. melden nur, wenn sich seit dem letzten "
+                "Stand etwas Wichtiges geändert hat oder das Ziel erreicht ist.")
+    ctx = {"dev": "jarvis", "origin": "ziel", "person": None, "text": z["text"], "_agk": True}
+    r = await agent_collect([{"role": "user", "content": prompt}], ctx)
+    d = _agent_json(r.get("text") or "")
+    stand = str(d.get("stand") or r.get("text") or "")[:400].strip()
+    now = time.time()
+    erreicht = d.get("erreicht") is True
+    _q("UPDATE agent_ziel SET zuletzt=?, naechste=?, stand=?, n=n+1, aktiv=?, erreicht=? WHERE id=?",
+       (now, now + int(z["alle_min"]) * 60, stand, 0 if erreicht else 1, now if erreicht else None, z["id"]))
+    melden = d.get("melden") is True or erreicht
+    if melden:
+        msg = str(d.get("nachricht") or stand or z["text"])[:300]
+        try:
+            await push(msg, title="Jarvis · Ziel" + (" erreicht" if erreicht else ""), kind="ziel")
+        except Exception as exc:  # noqa: BLE001
+            print(f"Ziel-Push: {exc}", flush=True)
+    return {"meldung": stand or "geprüft", "gemeldet": melden, "erreicht": erreicht}
+
+
+async def _agk_ziel_loop() -> None:
+    await asyncio.sleep(90)
+    while True:
+        try:
+            if agk_cfg()["ziele"]:
+                now = time.time()
+                for z in agk_ziele():
+                    if (z.get("naechste") or 0) <= now:
+                        _q("UPDATE agent_ziel SET naechste=? WHERE id=?", (now + int(z["alle_min"]) * 60, z["id"]))
+                        _bg_spawn(f"Ziel prüfen: {z['text'][:60]}", lambda z=z: agk_ziel_pruefen(z))
+        except Exception as exc:  # noqa: BLE001
+            print(f"Ziele: {exc}", flush=True)
+        await asyncio.sleep(60)
+
+
+@app.on_event("startup")
+async def _agk_startup() -> None:
+    if IS_PC:
+        return
+    _agk_init()
+    asyncio.create_task(_agk_ziel_loop())
+
+
+# ---------------- Texte + Werkzeuge ----------------
+def agk_faehigkeiten_text() -> str:
+    c = agk_cfg()
+    _agk_init()
+    ne = _q("SELECT COUNT(*) n FROM agent_erfahrung WHERE aktiv=1", one=True)["n"]
+    na = _q("SELECT COUNT(*) n FROM agent_ablauf WHERE aktiv=1", one=True)["n"]
+    nz = _q("SELECT COUNT(*) n FROM agent_ziel WHERE aktiv=1", one=True)["n"]
+    sw = ", ".join(f"{AGK_NAMEN[k]} {'an' if c[k] else 'aus'}" for k in AGK_DEFAULTS)
+    return (f"Als Agent plane ich mehrteilige Aufträge, nutze Werkzeuge, prüfe mein Ergebnis selbst und mache weiter, wenn etwas fehlt. "
+            f"Ich lerne aus Fehlern und Ihren Korrekturen ({ne} Erfahrungen), merke mir Wege, die geklappt haben ({na} Abläufe), "
+            f"und behalte Ziele im Auge ({nz} aktiv). Dazu Gedächtnis, Gedanken für parallele Arbeit, Rückfragen nur wenn nötig "
+            f"und Ja-Abfrage bei Kritischem, {USER_TITLE}. Schalter: {sw}.")
+
+
+def agk_erfahrungen_text(n: int = 8) -> str:
+    rows = agk_erfahrungen(n=n)
+    if not rows:
+        return f"Ich habe noch keine eigenen Erfahrungen gesammelt, {USER_TITLE}. Ich lerne aus Fehlern und aus Ihren Korrekturen."
+    return f"Das habe ich gelernt, {USER_TITLE}: " + " ".join(f"{i + 1}. {r['text'].rstrip('.')}." for i, r in enumerate(rows))
+
+
+def agk_ziele_text() -> str:
+    rows = agk_ziele()
+    if not rows:
+        return f"Ich behalte gerade keine Ziele im Auge, {USER_TITLE}."
+    return (f"Ich behalte {len(rows)} {'Ziel' if len(rows) == 1 else 'Ziele'} im Auge, {USER_TITLE}: "
+            + " ".join(f"{i + 1}. {r['text'].rstrip('.')} ({_agk_dauer(r['alle_min'])}"
+                       + (f", zuletzt: {r['stand'][:80].rstrip('.')}" if r.get("stand") else "") + ")." for i, r in enumerate(rows)))
+
+
+def _agk_schalter(wort: str) -> str:
+    w = _norm_de(str(wort or "")).lower()
+    for k, rx in (("pruefen", r"pr(?:u|ü|ue)f|kontroll"), ("planen", r"plan"), ("lernen", r"lern|erfahrung|fehler"),
+                  ("ablaeufe", r"abl(?:a|ä|ae)uf|weg"), ("ziele", r"ziel")):
+        if _re.search(rx, w):
+            return k
+    return ""
+
+
+@_tool("agent_kern", "Jarvis als Agent: Fähigkeiten nennen, Erfahrungen (Gelerntes aus Fehlern/Korrekturen) und gelernte Abläufe zeigen, "
+                     "eine Lehre merken, eine Erfahrung abschalten, Schalter Planen/Selbstprüfung/Lernen/Abläufe/Ziele an oder aus. "
+                     "aktion: faehigkeiten|erfahrungen|ablaeufe|lehre_neu|erfahrung_aus|schalten",
+       {"aktion": ("text", True, "faehigkeiten|erfahrungen|ablaeufe|lehre_neu|erfahrung_aus|schalten"),
+        "text": ("text", False, "lehre_neu: die Lehre; erfahrung_aus: Nummer oder Stichwort; schalten: welcher Schalter"),
+        "an": ("text", False, "schalten: ja|nein")}, "normal")
+async def _t_agent_kern(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "faehigkeiten")
+    if akt.startswith("erfahrung") and "aus" not in akt:
+        return {"ok": True, "meldung": agk_erfahrungen_text(12)}
+    if akt.startswith("ablau") or akt.startswith("ablae"):
+        _agk_init()
+        rows = _q("SELECT * FROM agent_ablauf WHERE aktiv=1 ORDER BY n DESC, zuletzt DESC LIMIT 10")
+        if not rows:
+            return {"ok": True, "meldung": "Noch keine gelernten Abläufe."}
+        return {"ok": True, "meldung": " ".join(f"{i + 1}. „{r['frage'][:70]}“: {' → '.join(_json.loads(r['schritte']))} ({r['n']}×)."
+                                                for i, r in enumerate(rows))}
+    if akt.startswith("lehre"):
+        eid = agk_erfahrung_add(a.get("text") or "", "vom Nutzer gesagt")
+        return {"ok": bool(eid), "meldung": "Gemerkt." if eid else "", **({} if eid else {"fehler": "Lehre zu kurz"})}
+    if "aus" in akt and akt.startswith("erfahrung"):
+        k = str(a.get("text") or "").strip()
+        rows = agk_erfahrungen(n=50)
+        hit = rows[int(k) - 1] if k.isdigit() and 1 <= int(k) <= len(rows) else \
+            (agk_erfahrungen(k, n=1) or [None])[0] if k else None
+        if not hit:
+            return {"fehler": "Diese Erfahrung habe ich nicht gefunden."}
+        _q("UPDATE agent_erfahrung SET aktiv=0 WHERE id=?", (hit["id"],))  # nie löschen (Sven, 09.12.), nur abschalten
+        return {"ok": True, "meldung": f"Abgeschaltet: {hit['text']}"}
+    if akt.startswith("schalt"):
+        k = _agk_schalter(a.get("text") or "")
+        if not k:
+            return {"fehler": "Welcher Schalter? " + ", ".join(AGK_NAMEN.values())}
+        an = _pc_norm(str(a.get("an") or "ja")) not in ("nein", "aus", "false", "0", "no")
+        agk_set(k, an)
+        return {"ok": True, "meldung": f"{AGK_NAMEN[k]} ist jetzt {'an' if an else 'aus'}."}
+    return {"ok": True, "meldung": agk_faehigkeiten_text()}
+
+
+@_tool("agent_ziel", "Langfristige Ziele, die Jarvis selbst regelmäßig prüft und bei Neuigkeiten per Push meldet "
+                     "(„behalte im Auge, ob der Preis von X unter 300 € fällt“, „sag Bescheid, sobald die neue Version raus ist“). "
+                     "aktion: neu|liste|aus|an|pruefen",
+       {"aktion": ("text", True, "neu|liste|aus|an|pruefen"), "text": ("text", False, "neu: das Ziel als ganzer Satz; sonst Nummer/Stichwort"),
+        "alle_minuten": ("ganz", False, "wie oft prüfen (Standard 60, mindestens 10; täglich = 1440)")}, "normal")
+async def _t_agent_ziel(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "liste")
+    if akt == "neu":
+        r = agk_ziel_add(a.get("text") or "", int(a.get("alle_minuten") or 60), ctx.get("dev", ""))
+        if r.get("ok"):
+            r["meldung"] = f"Ich behalte das im Auge ({_agk_dauer(r['alle_min'])}) und melde mich per Push: {r['text']}"
+        return r
+    if akt == "liste":
+        return {"ok": True, "meldung": agk_ziele_text()}
+    z = agk_ziel_finden(a.get("text") or "")
+    if not z:
+        return {"fehler": "Dieses Ziel habe ich nicht gefunden. " + agk_ziele_text()}
+    if akt in ("aus", "stopp", "beenden"):
+        _q("UPDATE agent_ziel SET aktiv=0 WHERE id=?", (z["id"],))
+        return {"ok": True, "meldung": f"Ich behalte das nicht mehr im Auge: {z['text']}"}
+    if akt == "an":
+        _q("UPDATE agent_ziel SET aktiv=1, erreicht=NULL, naechste=? WHERE id=?", (time.time() + 60, z["id"]))
+        return {"ok": True, "meldung": f"Wieder an: {z['text']}"}
+    if akt.startswith("pr"):
+        _bg_spawn(f"Ziel prüfen: {z['text'][:60]}", lambda: agk_ziel_pruefen(z))
+        return {"ok": True, "meldung": "Ich prüfe das jetzt als Gedanke und melde mich."}
+    return {"fehler": "aktion: neu|liste|aus|an|pruefen"}
+
+
+# ---------------- Per Sprache (ohne KI) ----------------
+_R_KERN_GELERNT = _re.compile(r"\b(?:was\s+hast\s+du\s+(?:(?:alles|so|bisher|daraus)\s+)*gelernt|zeig\w*\s+(?:mir\s+)?(?:deine\s+)?erfahrungen|"
+                              r"deine\s+erfahrungen|welche\s+erfahrungen)\b", _re.I)
+_R_KERN_ZIELE = _re.compile(r"\b(?:welche\s+ziele\s+(?:verfolgst|hast|beobachtest)\s+du|(?:zeig\w*\s+(?:mir\s+)?)?(?:meine|deine)\s+ziele|"
+                            r"was\s+beh(?:ä|ae)ltst\s+du\s+im\s+auge)\b", _re.I)
+_R_KERN_KANN = _re.compile(r"\b(?:was\s+kannst\s+du\s+als\s+agent|was\s+f(?:ü|ue)r\s+(?:agenten[-\s]?)?f(?:ä|ae)higkeiten\s+hast\s+du|"
+                           r"deine\s+agenten[-\s]?f(?:ä|ae)higkeiten|agenten[-\s]?kern)\b", _re.I)
+_R_KERN_SW = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:schalte?\s+(?:die\s+|das\s+)?)?(selbst[-\s]?pr(?:ü|ue)fung|planen|plan[-\s]?modus|lernen\s+aus\s+fehlern|"
+                         r"abl(?:ä|ae)ufe(?:\s+merken)?|ziele(?:\s+verfolgen)?)\s+(an|ein|aus|ab)(?:schalten|stellen)?\s*[.!]?\s*$", _re.I)
+_agk_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Agenten-Kern per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _agk_prev_phase2(text, dev)
+    t = (text or "").strip()
+    try:
+        m = _R_KERN_SW.match(t)
+        if m:
+            k = _agk_schalter(m.group(1))
+            an = m.group(2).lower() in ("an", "ein")
+            agk_set(k, an)
+            s = f"{AGK_NAMEN[k]} ist jetzt {'an' if an else 'aus'}, {USER_TITLE}."
+            return {"handled": True, "say": s, "display": s}
+        if len(t) < 120:
+            for rx, fn in ((_R_KERN_KANN, agk_faehigkeiten_text), (_R_KERN_GELERNT, agk_erfahrungen_text), (_R_KERN_ZIELE, agk_ziele_text)):
+                if rx.search(t):
+                    s = fn()
+                    return {"handled": True, "say": s, "display": s}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Agenten-Kern Sprache: {exc}", flush=True)
+    return await _agk_prev_phase2(text, dev)
+
+
+@app.get("/j/agent/kern")
+async def j_agent_kern():
+    _agk_init()
+    return {"schalter": agk_cfg(), "namen": AGK_NAMEN, "erfahrungen": agk_erfahrungen(n=50),
+            "ablaeufe": [{**r, "schritte": _json.loads(r["schritte"])} for r in _q("SELECT * FROM agent_ablauf WHERE aktiv=1 ORDER BY n DESC LIMIT 50")],
+            "ziele": agk_ziele(alle=True)}
+
+
+@app.post("/j/agent/kern")
+async def j_agent_kern_set(request: Request):
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    for k, v in (body.get("schalter") or {}).items():
+        agk_set(k, bool(v))
+    return {"ok": True, "schalter": agk_cfg()}
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}
