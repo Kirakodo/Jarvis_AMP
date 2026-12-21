@@ -121,10 +121,19 @@ def offs():
     return [b for p, b in SENT if p == "services/light/turn_off"]
 
 
-async def fertig(t=3.0):
-    end = asyncio.get_running_loop().time() + t
-    while h._sl_lauf["task"] and not h._sl_lauf["task"].done() and asyncio.get_running_loop().time() < end:
+async def fertig(t=8.0, ruhig=0.3):
+    """Warten, bis kein Lauf mehr da ist UND die Lampe eine Weile nichts mehr bekommt.
+    Nur auf den Lauf zu schauen reichte nicht: unter Windows (Takt ~15 ms) startete z. B. der Alarm aus
+    _alarm_side_effects erst nach dem Blick, sein Blinken/Zurückstellen kam dann nach der Prüfung."""
+    loop = asyncio.get_running_loop()
+    end, n, still = loop.time() + t, len(SENT), loop.time()
+    while loop.time() < end:
         await asyncio.sleep(0.02)
+        if len(SENT) != n:
+            n, still = len(SENT), loop.time()
+        laeuft = h._sl_lauf["task"] and not h._sl_lauf["task"].done()
+        if not laeuft and loop.time() - still >= ruhig:
+            break
     await asyncio.sleep(0.05)
 
 
