@@ -99168,6 +99168,7 @@ TOOL_BEREICHE.append(("geist", "Verbund-Geist", ("geist_",),
                        "stopp alles", "alle geräte", "alle geraete", "auf dem echo", "auf dem handy", "auf dem pc", "roter look", "ultron"),
                       "Alle eigenen Geräte als ein Geist (Ansage auf Gerät X), Schwarm mehrerer Agenten, Wissen aufsaugen, "
                       "Selbst verbessern mit Ja, Lage-Blitz, roter Look, Not-Aus"))
+_TB_NAME["geist"] = "Verbund-Geist"
 
 
 # ---------------- Per Sprache (ohne KI) ----------------

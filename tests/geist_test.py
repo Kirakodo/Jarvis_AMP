@@ -130,6 +130,8 @@ async def main():
     for n in ("geist_verbund", "geist_schwarm", "geist_aufsaugen", "geist_verbessern", "geist_lage", "geist_look", "geist_notaus"):
         check(n in h.TOOLS, f"Werkzeug {n} da")
     check(h._tb_of("geist_schwarm") == "geist" and "geist" in h._tb_match("starte einen Schwarm"), "Bereich Verbund-Geist")
+    r = await h.TOOLS["werkzeuge_bereich"]["fn"]({"bereich": "geist"}, {"dev": "pc-1"})
+    check(r.get("bereich") == "Verbund-Geist" and "geist_schwarm" in r.get("werkzeuge", ""), f"Bereich nachladbar: {str(r)[:80]}")
 
     # 1. Ein Geist, viele Körper
     now = time.time()
