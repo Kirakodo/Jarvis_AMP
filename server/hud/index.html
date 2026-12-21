@@ -35977,6 +35977,37 @@ HOLOSET.load();
   new MutationObserver(qcBald).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden", "open"] });
   addEventListener("click", () => setTimeout(qcPruefen, 350), { capture: true, passive: true });
   addEventListener("resize", qcBald); setInterval(qcPruefen, 1500); setTimeout(qcPruefen, 300);
+  /* Wischen, das nichts Scrollbares trifft, gar nicht erst an Android weitergeben: dann kann die Seite weder federn,
+     noch sich verschieben, noch zoomen – unabhängig von App-Version und Android-WebView (Sven 21.12.: „immer noch, für immer beheben“).
+     Erlaubt bleibt: jeder Bereich, der in Wischrichtung wirklich scrollen kann, Leisten seitwärts, Regler/Eingaben,
+     und alles mit eigener Gestensteuerung (touch-action none/pan-…, Canvas, Video, Karten). Zwei Finger (Zoom) nie. */
+  let tS = null;
+  // Seitengerüst der Hauptansicht (Kreis-Ansicht am Handy): darf nie verschoben sein
+  const SEITE = '#grid, #grid > .col, #grid [data-panel="core"], .core-wrap, body > header';
+  const hauptAnsicht = () => mob() && !document.body.classList.contains("m-tiles") && !document.body.classList.contains("chatonly");
+  addEventListener("scroll", e => { const t = e.target; if (!t || t.nodeType !== 1 || !hauptAnsicht() || !t.matches(SEITE)) return;
+    if (t.scrollTop || t.scrollLeft) { t.scrollTop = 0; t.scrollLeft = 0; } }, { capture: true, passive: true });
+  const kannScrollen = (el, achse) => { const cs = getComputedStyle(el);
+    if (achse === "y") return /auto|scroll/.test(cs.overflowY) && el.scrollHeight - el.clientHeight > 1;
+    return /auto|scroll/.test(cs.overflowX) && el.scrollWidth - el.clientWidth > 1; };
+  const eigeneGeste = el => { if (/^(INPUT|TEXTAREA|SELECT|CANVAS|VIDEO|IFRAME)$/.test(el.tagName) || el.isContentEditable) return true;
+    const ta = getComputedStyle(el).touchAction; return ta && ta !== "auto" && ta !== "manipulation"; };
+  addEventListener("touchstart", e => { tS = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, ok: null } : null; }, { capture: true, passive: true });
+  document.addEventListener("touchmove", e => {
+    if (!mob() || !e.cancelable) return;
+    if (e.touches.length > 1) { e.preventDefault(); return; }
+    if (!tS) return;
+    if (tS.ok === null) {
+      const dx = e.touches[0].clientX - tS.x, dy = e.touches[0].clientY - tS.y; if (Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+      const achse = Math.abs(dy) >= Math.abs(dx) ? "y" : "x"; tS.ok = false;
+      const haupt = hauptAnsicht();
+      for (let el = e.target; el && el.nodeType === 1 && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+        if (haupt && el.matches(SEITE)) continue;  // Hauptansicht: das Seitengerüst selbst scrollt nie
+        try { if (eigeneGeste(el) || kannScrollen(el, achse)) { tS.ok = true; break; } } catch { tS.ok = true; break; }
+      }
+    }
+    if (!tS.ok) e.preventDefault();
+  }, { passive: false });
   window.NOSCROLL = { fix, pruefe, zoom, qcPruefen };
 })();
 </script>
