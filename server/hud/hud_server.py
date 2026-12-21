@@ -72714,8 +72714,11 @@ def _tool_lines(pc_on: bool, text: str | None = None) -> str:  # noqa: F811 - Be
 @_tool("werkzeuge_bereich", "Alle Werkzeuge eines Bereichs mit Argumenten und Beschreibung holen (wenn ein Bereich nur als Zeile "
                             "dasteht). bereich: " + ", ".join(b[0] for b in TOOL_BEREICHE), {"bereich": ("text", True, "id des Bereichs, z. B. amp")}, "lesen")
 async def _t_werkzeuge_bereich(a, ctx):
-    q = _norm_de(str(a.get("bereich") or "")).strip().lower()
-    bid = next((b[0] for b in TOOL_BEREICHE if q in (b[0], _norm_de(b[1]).lower())), "") or next(iter(_tb_match(q)), "")
+    roh = str(a.get("bereich") or "").strip().lower()
+    q = _norm_de(roh).strip().lower()  # _norm_de macht aus "cyber_lage" "cyber lage"
+    treffer = _tb_match(q)
+    bid = next((b[0] for b in TOOL_BEREICHE if roh == b[0] or q in (b[0], b[0].replace("_", " "), _norm_de(b[1]).lower())), "") \
+        or next((b[0] for b in TOOL_BEREICHE if b[0] in treffer), "")  # feste Reihenfolge statt Zufall aus der Menge
     if not bid:
         return {"fehler": "Unbekannter Bereich. Möglich: " + ", ".join(b[0] for b in TOOL_BEREICHE), "_intern": True}
     pc_on = bool(_pc_target(ctx.get("dev", "")))
