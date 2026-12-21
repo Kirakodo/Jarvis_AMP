@@ -67909,9 +67909,13 @@ def _r1_stream(job: dict, log, cmd: list[str], p0: float, p1: float, cwd: str | 
             cfg_err += 1
             if cfg_err == 1:
                 log(s[:300])
-                for d in _r1_com_treiber()[:4]:
+                ds = _r1_com_treiber()
+                for d in ds[:4]:
                     log(f"  Preloader-Treiber: {d.get('dienst') or 'keiner'} ({d.get('inf') or '-'}), Problem {d.get('problem') or '0'}")
-            if cfg_err >= 4:
+                job["winusb_dran"] = any((d.get("dienst") or "").lower() == "winusb" for d in ds)
+                if job["winusb_dran"]:
+                    job["hinweis"] = "WinUSB hängt am R1. R1 aus, USB-Kabel ab, 5 Sekunden warten, wieder einstecken."
+            if cfg_err >= (40 if job.get("winusb_dran") else 4):
                 p.kill()
                 raise _R1UsbBind()
             continue
@@ -68267,7 +68271,10 @@ if (Get-Service UsbDk -ErrorAction SilentlyContinue) {
   & sc.exe delete UsbDk 2>&1 | ForEach-Object { "$_" } | Add-Content $log; Add-Content $log "UsbDk entfernt" }
 Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','usb2ser' -Quiet) } | ForEach-Object {
   & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Out-Null; Add-Content $log "alter Treiber entfernt: $($_.Name)" }
-Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_2000' | ForEach-Object { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "alter Anschluss entfernt: $($_.InstanceId)" }
+Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_2000' | ForEach-Object {
+  $sv = [string]($_ | Get-PnpDeviceProperty DEVPKEY_Device_Service -ErrorAction SilentlyContinue).Data
+  if ($sv -ieq 'WINUSB') { Add-Content $log "Anschluss hat schon WinUSB, bleibt: $($_.InstanceId)" }
+  else { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "alter Anschluss entfernt: $($_.InstanceId) ($sv)" } }
 # Windows zieht sonst den Windows-eigenen Treiber (usbser, Microsoft-signiert) dem lokal signierten WinUSB vor, auch wenn unserer genau passt.
 # Richtlinie "AllSigningEqual" (Microsoft): alle Signaturen gleich -> der genau passende Treiber (Hardware-ID) gewinnt. Alter Wert wird gemerkt.
 $ds = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
@@ -68509,6 +68516,38 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok
     log("Werkzeuge bereit.", p1)
 
 
+# Start-Hülle für mtkclient: Windows+WinUSB liefert beim frisch eingesteckten Preloader oft keine aktive Konfiguration
+# („Configuration not set“ / NotImplementedError), mtkclient bricht dann mit „Couldn't get device configuration“ ab.
+# Windows nimmt bei WinUSB-Geräten immer Konfiguration 1 -> kurz neu versuchen, sonst die Konfiguration aus dem Deskriptor nehmen.
+R1_MTK_START = r"""import sys, time, runpy
+try:
+    import usb.core as _uc
+    _orig = _uc.Device.get_active_configuration
+    _said = []
+
+    def _gac(self):
+        err = None
+        for _ in range(8):
+            try:
+                return _orig(self)
+            except (_uc.USBError, NotImplementedError) as e:
+                err = e
+                time.sleep(0.04)
+        try:
+            cfg = self[0]
+        except Exception:
+            raise err
+        if not _said:
+            _said.append(1)
+            print("[Jarvis] Konfiguration aus dem USB-Deskriptor genommen (" + type(err).__name__ + ": " + str(err) + ")", flush=True)
+        return cfg
+    _uc.Device.get_active_configuration = _gac
+except ImportError:
+    pass
+runpy.run_module("mtkclient.mtk", run_name="__main__", alter_sys=True)
+"""
+
+
 def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, timeout: float = 5400) -> str:
     """mtkclient mit mehreren Befehlen in EINER Sitzung (wartet selbst, bis der R1 im Start-Modus ist)."""
     sc = cwd / "jarvis-r1.mtk"
@@ -68521,7 +68560,8 @@ def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, t
     # Mit WinUSB (Zadig) direkt per USB.
     seriell = ["--serialport=DETECT"] if os.name == "nt" and not _r1_winusb_ok() else []
     try:
-        out = _r1_stream(job, log, [_sys.executable, "-m", "mtkclient.mtk", *seriell, "script", sc.name], p0, p1, cwd=str(cwd), timeout=timeout,
+        (cwd / "jarvis_mtk_start.py").write_text(R1_MTK_START, encoding="utf-8")
+        out = _r1_stream(job, log, [_sys.executable, "jarvis_mtk_start.py", *seriell, "script", sc.name], p0, p1, cwd=str(cwd), timeout=timeout,
                          fehler="mtkclient")
     except _R1ComFehler as e:
         # Mit Zustimmung: alten Treiber am Anschluss sofort austauschen und einmal neu versuchen (keine Extra-Klicks)
@@ -68542,7 +68582,7 @@ def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, t
         raise RuntimeError(_r1_com_ursache(str(e), bool(job.get("treiber_neu")))) from None
     except _R1UsbBind:
         # Preloader ist per USB da, aber WinUSB hängt (noch) nicht dran. Einmal selbst heilen: Treiber + Rangfolge neu, alte Anschlüsse weg.
-        if os.name == "nt" and job.get("treiber_ok") and not job.get("bind_heil"):
+        if os.name == "nt" and job.get("treiber_ok") and not job.get("bind_heil") and not job.get("winusb_dran"):
             job["bind_heil"] = 1
             log("Der R1 ist per USB da, aber Windows hat ihm noch nicht WinUSB gegeben. Jarvis richtet den Treiber neu ein …")
             (_r1_dir() / "winusb-r1.ok").unlink(missing_ok=True)
