@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <title>J.A.R.V.I.S</title>
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <!-- Als App aufs Handy (Startbildschirm): Manifest + Symbole -->
@@ -35794,6 +35794,79 @@ const HOLOSET = {
   },
 };
 HOLOSET.load();
+</script>
+<style id="tk-noscroll">
+  /* Handy (Sven 21.12.: „Scroll nach oben, unten, links, rechts – für immer beheben“):
+     die Seite selbst bewegt sich nie, kein Dehnen/Federn am Rand, kein Durchreichen an die Seite.
+     Fenster, Gruppen, Einstellungen scrollen nur senkrecht. Waagerechte Leisten (Modul HSCR) bleiben wie sie sind. */
+  html, body { overscroll-behavior: none; }
+  html:has(> body.mobile), body.mobile { overflow: hidden !important; overscroll-behavior: none !important; }
+  body.mobile * { overscroll-behavior: none !important; }
+  body.mobile :is(.drawer-body, .dlg-body, .lab-body, .sw-body, .col) { overflow-x: hidden !important; }
+  body.mobile :is(.drawer-body, .dlg-body, .lab-body, .sw-body) :is(img, video, iframe, svg, canvas) { max-width: 100%; }
+  /* 3D-Kreis (Auge …) ist 124 % groß und ragte am Handy ein paar Pixel über den Rand */
+  body.mobile :is(.core-wrap, [data-panel="core"]) { overflow-x: clip; }
+  /* Schnellknöpfe unter dem Kreis (Handy) nur auf der Hauptansicht, nie über offenen Fenstern/Gruppen/Einstellungen (Sven 21.12.) */
+  body.mobile.qc-zu .qc-float { display: none !important; }
+  body.mobile .tk-nsy { overflow-y: hidden !important; } body.mobile .tk-nsx { overflow-x: hidden !important; }
+</style>
+<script id="noscroll">
+/* NOSCROLL: am Handy nur echtes Scrollen erlauben.
+   1) Die Seite selbst (Fenster/Dokument) steht immer auf 0,0 – wird sie verschoben (Fokus, Tastatur, scrollIntoView), sofort zurück.
+   2) Beim Antippen: Bereiche, die nur ein paar Pixel zu groß sind (Rand, Schatten, Rundung), werden gesperrt statt zu wackeln;
+      senkrechte Bereiche wackeln nie seitwärts. Wächst der Inhalt später (z. B. neue Chat-Zeilen), wird die Sperre wieder gelöst.
+   Gilt automatisch für alle Ansichten, Gruppen, Fenster und Einstellungen – neue brauchen nichts. */
+(() => {
+  const mob = () => document.body && document.body.classList.contains("mobile");
+  const fix = () => { if (!mob()) return; if (scrollX || scrollY) scrollTo(0, 0);
+    const se = document.scrollingElement; if (se && (se.scrollTop || se.scrollLeft)) { se.scrollTop = 0; se.scrollLeft = 0; }
+    if (document.body.scrollTop || document.body.scrollLeft) { document.body.scrollTop = 0; document.body.scrollLeft = 0; } };
+  // „Als ob die Seite ein paar Pixel reingezoomt ist“ (Sven 21.12.): Zoom immer auf 1 zurück
+  const VPM = "width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content";
+  const zoom = () => { const vv = window.visualViewport; if (!mob() || !vv || Math.abs(vv.scale - 1) < .01) return;
+    const m = document.querySelector('meta[name="viewport"]'); if (!m) return; m.setAttribute("content", VPM.replace("initial-scale=1", "initial-scale=1.0001")); setTimeout(() => m.setAttribute("content", VPM), 30); };
+  if (window.visualViewport) { visualViewport.addEventListener("resize", zoom); visualViewport.addEventListener("scroll", () => { if (mob() && (visualViewport.offsetLeft || visualViewport.offsetTop)) zoom(); }); }
+  addEventListener("touchend", () => setTimeout(zoom, 50), { passive: true }); setTimeout(zoom, 800);
+  addEventListener("scroll", e => { if (e.target === document || e.target === document.body) fix(); }, { capture: true, passive: true });
+  if (window.visualViewport) visualViewport.addEventListener("resize", () => setTimeout(fix, 60));
+  const SKIP = /^(TEXTAREA|INPUT|SELECT|PRE|CODE|TABLE|CANVAS|VIDEO|IFRAME)$/;
+  const KLEIN_Y = 24, KLEIN_X = 48;
+  function pruefe(el) {
+    const cs = getComputedStyle(el), sy = el.classList.contains("tk-nsy"), sx = el.classList.contains("tk-nsx");
+    const yAuto = sy || /auto|scroll/.test(cs.overflowY), xAuto = sx || /auto|scroll/.test(cs.overflowX);
+    if (!yAuto && !xAuto) return;
+    const dy = el.scrollHeight - el.clientHeight, dx = el.scrollWidth - el.clientWidth;
+    if (yAuto) { const klein = dy > 0 && dy <= KLEIN_Y; if (klein !== sy) { el.classList.toggle("tk-nsy", klein); if (klein) el.scrollTop = 0; } }
+    // waagerecht nur bei senkrechten Bereichen (Leisten bis 96 px Höhe gehören HSCR und dürfen seitwärts)
+    if (xAuto && el.clientHeight > 96 && (yAuto || sy)) { const klein = dx > 0 && dx <= KLEIN_X; if (klein !== sx) { el.classList.toggle("tk-nsx", klein); if (klein) el.scrollLeft = 0; } }
+  }
+  function ab(e) {
+    if (!mob()) return;
+    for (let el = e.target; el && el.nodeType === 1 && el !== document.body; el = el.parentElement) {
+      if (SKIP.test(el.tagName) || el.isContentEditable) continue;
+      try { pruefe(el); } catch {}
+    }
+    fix();
+  }
+  addEventListener("touchstart", ab, { capture: true, passive: true });
+  addEventListener("pointerdown", e => { if (e.pointerType !== "mouse") ab(e); }, { capture: true, passive: true });
+  /* Schnellknöpfe (#qc-float) schweben am Handy über allem: nur zeigen, wenn darunter wirklich die Hauptansicht liegt.
+     Prüft die Stelle der Leiste – egal welches Fenster, welche Gruppe, Ansicht oder Einstellung offen ist (auch neue). */
+  const unterHaupt = (x, y) => { const qf = document.getElementById("qc-float");
+    for (const el of document.elementsFromPoint(x, y)) { if (qf && qf.contains(el)) continue;
+      return el === document.documentElement || el === document.body || !!el.closest('#grid [data-panel="core"]') || el.id === "grid"; }
+    return true; };
+  function qcPruefen() { if (!document.body) return; const qf = document.getElementById("qc-float");
+    if (!mob() || !qf) { document.body.classList.remove("qc-zu"); return; }
+    const y = innerHeight - (parseFloat(getComputedStyle(qf).bottom) || 100) - 30, m = innerWidth / 2;
+    const frei = [m - 130, m, m + 130].every(x => unterHaupt(Math.max(2, Math.min(innerWidth - 2, x)), y));
+    if (document.body.classList.contains("qc-zu") === frei) document.body.classList.toggle("qc-zu", !frei); }
+  let qcT = 0; const qcBald = () => { if (!qcT) qcT = setTimeout(() => { qcT = 0; qcPruefen(); }, 120); };
+  new MutationObserver(qcBald).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden", "open"] });
+  addEventListener("click", () => setTimeout(qcPruefen, 350), { capture: true, passive: true });
+  addEventListener("resize", qcBald); setInterval(qcPruefen, 1500); setTimeout(qcPruefen, 300);
+  window.NOSCROLL = { fix, pruefe, zoom, qcPruefen };
+})();
 </script>
 </body>
 

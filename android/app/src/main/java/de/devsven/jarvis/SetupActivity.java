@@ -30,6 +30,7 @@ public class SetupActivity extends Activity {
     protected void onCreate(Bundle s) {
         super.onCreate(s);
         web = new WebView(this);
+        web.setOverScrollMode(android.view.View.OVER_SCROLL_NEVER);
         web.setBackgroundColor(Color.parseColor("#050B14"));
         web.getSettings().setJavaScriptEnabled(true);
         web.addJavascriptInterface(new Bridge(), "Setup");

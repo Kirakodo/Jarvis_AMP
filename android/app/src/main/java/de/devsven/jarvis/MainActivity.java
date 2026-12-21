@@ -341,6 +341,9 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         web.setBackgroundColor(Color.parseColor("#050B14"));
         web.setSoundEffectsEnabled(false);  // kein Android-Klickton beim Tippen (Sven 17.12.: nervt)
+        // Kein Dehnen/Federn der ganzen Seite am Rand (Android 12+), Sven 21.12.: „scrollt nach oben, unten, links, rechts“
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.setHorizontalScrollBarEnabled(false);
         setContentView(web);
         setup();
     }
@@ -370,6 +373,10 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
         s.setSupportMultipleWindows(false);
+        // Kein Zoomen (Sven 21.12.: „als ob die Seite ein paar Pixel reingezoomt ist“)
+        s.setSupportZoom(false);
+        s.setBuiltInZoomControls(false);
+        s.setDisplayZoomControls(false);
         s.setUserAgentString(s.getUserAgentString() + " JarvisApp/" + BuildConfigLite.version(this));
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
