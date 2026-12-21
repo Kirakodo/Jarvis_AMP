@@ -37859,6 +37859,15 @@ _AMP_DONE = {"start": "startet", "stop": "wird gestoppt", "restart": "startet ne
              "inst_restart": "Instanz startet neu", "suspend": "ist gesperrt", "unsuspend": "ist entsperrt"}
 
 
+def _amp_auth_refused(exc: Exception) -> bool:
+    """AMP hat einen Instanz-Aufruf wegen Anmeldung/Rechten abgelehnt (nicht wegen eines Fachfehlers)."""
+    if isinstance(exc, AmpSessionError):
+        return True
+    t = str(exc).lower()
+    return any(k in t for k in ("http 401", "http 403", "unauthor", "lehnt die anmeldung ab", "anmeldung abgelaufen",
+                                "anmeldung an der instanz", "session.exists"))
+
+
 async def amp_action(name: str, aktion: str, selbst_ok: bool = False) -> dict:
     raw = str(aktion or "").strip().lower()
     act = _AMP_ACTS.get(raw) or _AMP_ACTS.get(_norm_de(raw).strip()) or _AMP_ACTS.get(raw.replace("_", " "), "")
@@ -37917,7 +37926,20 @@ async def amp_action(name: str, aktion: str, selbst_ok: bool = False) -> dict:
         if ads and not i["instanz_an"]:
             raise AmpError(f"Die Instanz {i['name']} ist aus. Erst starten.")
         m = {"stop": "Stop", "restart": "Restart", "kill": "Kill", "update": "UpdateApplication", "sleep": "Sleep", "resume": "Resume"}[act]
-        _amp_ar(await amp_call(f"Core/{m}", {}, iid), i["name"])
+        try:
+            _amp_ar(await amp_call(f"Core/{m}", {}, iid), i["name"])
+        except AmpError as exc:
+            # 21.12.2026: Instanz lehnt die Anmeldung ab (Session.Exists nach Neustart/Schlafen, 401/403, Rechte) →
+            # Stop/Neustart über die ADS-Steuerung der ganzen Instanz, die braucht nur die Panel-Sitzung.
+            if not (ads and act in ("stop", "restart") and _amp_auth_refused(exc)):
+                raise
+            _amp_sess.pop(iid, None)
+            ads_m = "StopInstance" if act == "stop" else "RestartInstance"
+            try:
+                _amp_ar(await amp_call(f"ADSModule/{ads_m}", {"InstanceName": i["iname"]}), i["name"])
+            except AmpError as exc2:
+                raise AmpError(f"{exc} – auch über das Panel abgelehnt: {exc2}") from exc2
+            note = "Über das Panel (Instanz lehnte die Anmeldung ab): "
     elif act in ("inst_start", "inst_stop", "inst_restart", "upgrade"):
         m = {"inst_start": "StartInstance", "inst_stop": "StopInstance", "inst_restart": "RestartInstance", "upgrade": "UpgradeInstance"}[act]
         _amp_ar(await amp_call(f"ADSModule/{m}", {"InstanceName": i["iname"]}), i["name"])
@@ -92926,7 +92948,11 @@ async def _mcn_setup_member(n: dict, s: dict, rolle: str, art: str = "paper", au
     else:
         notes.append(f"{i['name']}: Port-Einstellung nicht gefunden, bitte in AMP auf {s['port']} stellen.")
     online = _mcn_pick(lst, r"online\s*-?\s*mode|authenticat\w*\s+(with\s+)?mojang|onlinemode")
+    eula = _mcn_pick(lst, r"eula|skip\s*startup\s*eula")
+    if eula and eula.get("typ") in ("checkbox", "bool", "boolean") or (eula and str(eula.get("wert")).lower() in ("true", "false")):
+        await _mcn_set(i["id"], eula, True)
     if rolle != "proxy":
+        await _mcn_eula(i["id"])
         if not await _mcn_set(i["id"], online, False):
             props = await _mcn_read(i["id"], "server.properties")
             if props is not None:
@@ -92983,8 +93009,84 @@ async def _mcn_update_app(i: dict, secs: int = 600) -> str:
     return f"{i['name']}: Server-Software lädt noch (über {secs // 60} Min.). Später „Reparieren“."
 
 
+def _mcn_port_of(i: dict) -> int | None:
+    """Port, auf dem AMP die Instanz wirklich startet (Spiel-Adresse aus ApplicationEndpoints)."""
+    for a in i.get("adressen") or []:
+        m = _re.match(r"^Spiel-Adresse:\s*\S*?:(\d+)$", str(a))
+        if m:
+            return int(m.group(1))
+    return None
+
+
+async def _mcn_sync_ports(n: dict) -> list[str]:
+    """Sven 21.12.: „Kein Verbindungsaufbau zu hub möglich“ – der Proxy zeigte auf den Port, den Jarvis wollte (ab 30066),
+    AMP startete die Server aber auf seinen eigenen Ports (25567 …), weil die Port-Einstellung nicht griff.
+    Darum gilt der Port, den AMP meldet (sonst server-port aus server.properties). Gibt Änderungen zurück."""
+    changed: list[str] = []
+    for s in n["server"]:
+        real = None
+        try:
+            real = _mcn_port_of(await amp_find(s["id"]))
+        except AmpError:
+            pass
+        if not real:
+            props = await _mcn_read(s["id"], "server.properties")
+            m = _re.search(r"(?m)^server-port=(\d+)\s*$", props or "")
+            real = int(m.group(1)) if m else None
+        if real and real != int(s.get("port") or 0):
+            changed.append(f"{s['name']}: Port {s.get('port')} → {real}")
+            s["port"] = real
+    if changed:
+        _mcn_store(n)
+        event("Minecraft-Netzwerk: Ports an AMP angepasst: " + ", ".join(changed))
+    return changed
+
+
+async def _mcn_tcp_ok(port: int, secs: float = 3.0) -> bool:
+    """Antwortet etwas auf dem Port? Erst lokal (Jarvis auf demselben Server), dann über die Panel-Adresse."""
+    hosts = ["127.0.0.1"]
+    h = _urlparse((_amp_conf() or {}).get("url", "")).hostname or ""
+    if h and h not in hosts:
+        hosts.append(h)
+    for host in hosts:
+        try:
+            _r, w = await asyncio.wait_for(asyncio.open_connection(host, int(port)), secs)
+            w.close()
+            return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
+
+
+async def _mcn_reach(n: dict, servers: list[dict] | None = None, wait: int = 60) -> list[str]:
+    """Sven 21.12.: prüfen, ob die Server über den Proxy erreichbar sind (auch neu hinzugefügte).
+    Für jeden laufenden Server: antwortet sein Port? Wartet bis `wait` s (Welt lädt noch). Gibt „⚠ …“-Hinweise zurück."""
+    out: list[str] = []
+    for s in servers if servers is not None else n["server"]:
+        try:
+            i = await amp_find(s["id"])
+        except AmpError:
+            continue
+        if not i.get("laeuft"):
+            continue
+        ok = False
+        for _k in range(max(1, wait // 5)):
+            ok = await _mcn_tcp_ok(s["port"])
+            if ok:
+                break
+            await _mcn_sleep(5)
+        if not ok:
+            out.append(f"⚠ {s['name']} läuft, antwortet aber nicht auf Port {s['port']} – der Proxy kommt so nicht hin. "
+                       "„Reparieren“ drücken; hilft das nicht, in AMP bei der Instanz Host-Netz prüfen.")
+    return out
+
+
 async def _mcn_write_proxy(n: dict, neu: bool = False) -> list[str]:
     notes: list[str] = []
+    try:
+        await _mcn_sync_ports(n)
+    except Exception as exc:  # noqa: BLE001
+        event(f"Minecraft-Netzwerk: Ports nicht abgeglichen: {exc}")
     p = n["proxy"]
     i = await amp_find(p["id"])
     await _mcn_instance_up(i)
@@ -93114,7 +93216,7 @@ async def mcn_create(name: str = "", spiele: int = 2, bedrock: bool = True, art:
         n["fertig"], n["hinweise"] = True, notes
         _mcn_store(n)
         _mcn_job_step("Starte die Server (erst Hub und Spiele, dann Proxy)", 90)
-        await _mcn_power(n, "start")
+        notes += [x.lstrip("⚠ ") for x in await _mcn_power(n, "start") if x.startswith("⚠")]
         host = _urlparse((_amp_conf() or {}).get("url", "")).hostname or "<Server>"
         msg = (f"Minecraft-Netzwerk „{name}“ steht: Proxy, Hub und {spiele} Spiele-Server. Java: {host}:{MCN_PROXY_PORT}"
                + (f", Bedrock: {host}:{MCN_BEDROCK_PORT}" if bedrock else "") + ".")
@@ -93122,16 +93224,129 @@ async def mcn_create(name: str = "", spiele: int = 2, bedrock: bool = True, art:
     return await _mcn_run(f"Minecraft-Netzwerk „{name}“ anlegen", name, job)
 
 
-async def _mcn_power(n: dict, aktion: str) -> list[str]:
-    """Start: Spiele-Server zuerst, Proxy zuletzt. Stop: Proxy zuerst."""
-    order = n["server"] + [n["proxy"]] if aktion == "start" else [n["proxy"]] + n["server"]
-    out = []
-    for s in order:
+async def _mcn_eula(iid: str, schreiben: bool = True) -> bool:
+    """Minecraft-EULA annehmen: AMP-Abfrage (MinecraftModule/AcceptEULA) und eula.txt. Sonst bleibt der Server bei
+    „wartet auf Eingabe“ stehen und startet nie (Sven, 21.12.)."""
+    ok = False
+    try:
+        r = await amp_call("MinecraftModule/AcceptEULA", {}, iid)
+        ok = r is not False and not (isinstance(r, dict) and r.get("Status") is False)
+    except AmpError:
+        pass
+    if schreiben:
         try:
-            r = await amp_action(s["id"], aktion)
+            cur = await _mcn_read(iid, "eula.txt")
+            if not cur or not _re.search(r"(?m)^\s*eula\s*=\s*true\s*$", cur):
+                body = _re.sub(r"(?m)^\s*eula\s*=.*$", "eula=true", cur) if cur and "eula" in cur else (cur or "") + "eula=true\n"
+                await _mcn_put(iid, "eula.txt", body.encode())
+            ok = True
+        except AmpError:
+            pass
+    return ok
+
+
+async def _mcn_why(iid: str) -> str:
+    """Warum ein Server nicht läuft: AMP-Fehlergrund und die letzten Konsolen-Zeilen mit Fehlern."""
+    teile = []
+    try:
+        r = await amp_call("MinecraftModule/GetFailureReason", {}, iid, timeout=15)
+        txt = r if isinstance(r, str) else (r.get("Reason") or r.get("result") or "") if isinstance(r, dict) else ""
+        if txt:
+            teile.append(str(txt)[:200])
+    except AmpError:
+        pass
+    try:
+        b = await amp_console_pull(iid)
+        bad = [x["t"] for x in list(b["lines"])[-60:] if _re.search(r"error|exception|failed|eula|unsupported|java|could not|cannot|address already in use", x["t"], _re.I)]
+        if bad:
+            teile.append(" | ".join(t[:160] for t in bad[-3:]))
+    except AmpError:
+        pass
+    return " – ".join(teile)
+
+
+async def _mcn_check_up(s: dict, secs: int = 120) -> str:
+    """Nach dem Start prüfen, ob der Server wirklich läuft. EULA-Abfrage (wartet auf Eingabe) wird selbst angenommen.
+    Gibt "" zurück, wenn er läuft (oder noch normal startet), sonst den Grund."""
+    t0, eula_done, last, aus = time.time(), False, None, 0
+    while time.time() - t0 < secs:
+        try:
+            st = await amp_call("Core/GetStatus", {}, s["id"], timeout=15)
+            last = st.get("State") if isinstance(st, dict) else None
+        except AmpError:
+            last = None
+        if last in (20, 999):
+            return ""
+        if last == 80:  # wartet auf Eingabe: bei Minecraft fast immer die EULA
+            if eula_done:
+                return f"⚠ {s['name']}: wartet weiter auf Eingabe in AMP (EULA wurde angenommen). {await _mcn_why(s['id'])}".strip()
+            _mcn_job_step(f"{s['name']}: nehme die Minecraft-EULA an", None)
+            await _mcn_eula(s["id"])
+            eula_done = True
+            try:
+                await amp_call("Core/Start", {}, s["id"])
+            except AmpError:
+                pass
+        elif last in (0, 100) and (aus := aus + 1) >= 3:  # kurz nach dem Start meldet AMP manchmal noch „gestoppt“
+            why = await _mcn_why(s["id"])
+            if not eula_done and _re.search(r"eula", why, _re.I):
+                await _mcn_eula(s["id"])
+                eula_done = True
+                try:
+                    await amp_call("Core/Start", {}, s["id"])
+                except AmpError:
+                    pass
+                continue
+            return f"⚠ {s['name']}: läuft nicht ({AMP_STATES.get(last, last)}). {why}".strip()
+        await _mcn_sleep(4)
+    return "" if last in (10, 5, 7, 70, 75) else f"⚠ {s['name']}: nach {secs} s noch nicht bereit ({AMP_STATES.get(last, last)})."
+
+
+async def _mcn_power(n: dict, aktion: str) -> list[str]:
+    """Start: Hub und Spiele-Server zuerst (EULA wird angenommen, Start geprüft), Proxy zuletzt. Stop: Proxy zuerst."""
+    if aktion != "start":
+        out = []
+        for s in [n["proxy"]] + n["server"]:
+            try:
+                r = await amp_action(s["id"], aktion)
+                out.append(r.get("meldung", ""))
+            except AmpError as exc:
+                out.append(f"{s['name']}: {exc}")
+        return out
+    out: list[str] = []
+
+    async def start_one(s: dict) -> None:
+        try:
+            await _mcn_eula(s["id"], schreiben=s.get("rolle") != "proxy")  # vorab: Paper fragt sonst beim ersten Start
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            r = await amp_action(s["id"], "start")
             out.append(r.get("meldung", ""))
         except AmpError as exc:
             out.append(f"{s['name']}: {exc}")
+            return
+        p = await _mcn_check_up(s)
+        if p:
+            out.append(p)
+    await asyncio.gather(*(start_one(s) for s in n["server"]))
+    # Proxy muss auf die Ports zeigen, auf denen AMP die Server wirklich gestartet hat (auch bei älteren Netzen)
+    try:
+        if await _mcn_sync_ports(n):
+            pi = await amp_find(n["proxy"]["id"])
+            cur = await _mcn_read(pi["id"], "velocity.toml")
+            if cur and "[servers]" in cur:
+                await _mcn_put(pi["id"], "velocity.toml", mcn_patch_servers(cur, n).encode())
+            else:
+                await _mcn_put(pi["id"], "velocity.toml", mcn_velocity_toml(n).encode())
+            await _mcn_proxy_reload(n)
+    except Exception as exc:  # noqa: BLE001
+        out.append(f"⚠ Proxy-Ports nicht abgeglichen: {exc}")
+    await start_one(n["proxy"])
+    try:
+        out += await _mcn_reach(n)
+    except Exception as exc:  # noqa: BLE001
+        event(f"Minecraft-Netzwerk: Erreichbarkeit nicht geprüft: {exc}")
     return out
 
 
@@ -93151,7 +93366,7 @@ async def mcn_power(name: str, aktion: str) -> dict:
         else:
             _mcn_job_step("Starte Hub und Spiele-Server, dann den Proxy" if a == "start" else "Stoppe Proxy, dann die Server", 20)
             r = await _mcn_power(n, a)
-        bad = [x for x in r if ":" in x and "startet" not in x and "gestoppt" not in x and "neu" not in x]
+        bad = [x.lstrip("⚠ ") for x in r if x.startswith("⚠") or (":" in x and "startet" not in x and "gestoppt" not in x and "neu" not in x)]
         word = {"start": "gestartet", "stop": "gestoppt", "restart": "neu gestartet"}[a]
         return {"ok": not bad, "meldung": f"Minecraft-Netzwerk „{n['name']}“ {word}." + (" Probleme: " + "; ".join(bad) if bad else "")}
     return await _mcn_run({"start": "Netzwerk starten", "stop": "Netzwerk stoppen", "restart": "Netzwerk neu starten"}[a] + f" ({n['name']})",
@@ -93177,6 +93392,8 @@ async def mcn_server_power(netz: str, server: str, aktion: str) -> dict:
     a = _AMP_ACTS.get(_norm_de(str(aktion or "")).replace("_", " ").strip(), "")
     if a not in ("start", "stop", "restart"):
         raise AmpError("Aktion: start, stop oder neustart.")
+    if a == "start":
+        await _mcn_eula(s["id"], schreiben=s.get("rolle") != "proxy")
     r = await amp_action(s["id"], a)
     return {"ok": True, "meldung": r.get("meldung") or f"{s['name']}: {a}"}
 
@@ -93305,7 +93522,17 @@ async def mcn_server_add(netz: str, name: str, vorlage: str = "", hub: bool = Fa
         await _mcn_proxy_reload(n)
         _mcn_store(n)
         _mcn_job_step(f"Starte {fname}", 90)
+        try:
+            await _mcn_eula(e["id"])
+        except Exception:  # noqa: BLE001
+            pass
         await amp_action(e["id"], "start")
+        p = await _mcn_check_up(e)
+        if p:
+            notes.append(p.lstrip("⚠ "))
+        else:
+            _mcn_job_step(f"Prüfe, ob {fname} erreichbar ist", 95)
+            notes += [x.lstrip("⚠ ") for x in await _mcn_reach(n, [e])]
         return {"ok": True, "meldung": f"„{fname}“ ist im Netzwerk „{n['name']}“ (im Proxy als „{e['kurz']}“, Port {e['port']})."
                 + (" Er ist jetzt der Hub." if hub else "") + (" Hinweise: " + " ".join(notes) if notes else "")}
     return await _mcn_run(f"Server „{name}“ zum Netzwerk hinzufügen", n["name"], job)
@@ -93385,7 +93612,7 @@ async def mcn_repair(netz: str = "") -> dict:
         _mcn_store(n)
         _mcn_job_step("Starte neu", 85)
         await _mcn_power(n, "stop")
-        await _mcn_power(n, "start")
+        notes += [x.lstrip("⚠ ") for x in await _mcn_power(n, "start") if x.startswith("⚠")]
         return {"ok": True, "meldung": f"Netzwerk „{n['name']}“ neu eingerichtet und gestartet." + (" Hinweise: " + " ".join(notes) if notes else "")}
     return await _mcn_run(f"Netzwerk „{n['name']}“ reparieren", n["name"], job)
 
