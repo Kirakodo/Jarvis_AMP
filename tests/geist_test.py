@@ -230,6 +230,8 @@ async def main():
     html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
     check('id: "karmesin"' in html and "karmesin" in h._HUD_THEMES, "Farbthema Karmesin im HUD und am Server")
     check('id: "geist"' in html and "/j/geist/fenster" in html, "Menüpunkt Verbund-Geist im HUD")
+    sw = html[html.index("function swap(from, to)"):][:900]
+    check("if (!v.FE(to))" in sw and "runAct(to)" in sw, "Reiter in Gruppen öffnen auch Web-Fenster (Verbund-Geist, Programmieren)")
 
     # 7. Not-Aus: hält alles an, geht auch im Zuhör-Modus
     stop_ev = asyncio.Event()
