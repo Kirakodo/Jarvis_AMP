@@ -283,7 +283,7 @@ async def main():
 
     # --- Sprechbarer Text ---
     n = h._tel_sprech_norm("Um 18:30 Uhr sind es 4 °C, z. B. 20% Regen 😀 und 7:00 → Wecker")
-    check(n == "Um 18 Uhr 30 sind es 4 Grad, zum Beispiel 20 Prozent Regen und 7 Uhr zu Wecker", f"Text sprechbar: {n}")
+    check(n == "Um achtzehn Uhr dreißig sind es vier Grad, zum Beispiel zwanzig Prozent Regen und sieben Uhr zu Wecker", f"Text sprechbar: {n}")
     t = h._tel_say_tag({"stimme": "Polly.Daniel-Neural", "tempo": "normal"}, "Hallo")
     check('<prosody rate="93%">Hallo</prosody>' in t and 'voice="Polly.Daniel-Neural"' in t, f"Polly etwas ruhiger: {t}")
     t = h._tel_say_tag({"stimme": "jarvis", "tempo": "schnell"}, "Hallo")
