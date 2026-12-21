@@ -7675,7 +7675,7 @@ const FX_KEYS_INIT = ["tempo", "pitch", "expr", "pause", "reverb", "metal", "cho
 const VOICE_PRESETS = {
   // lokal (Piper Thorsten), ohne Computer-Effekte: mehr Betonung (expr), freierer Rhythmus, ruhige Pausen zwischen Sätzen
   // wie der Film-Butler: etwas ruhiger und eine Spur tiefer, klare Pausen zwischen Sätzen, kaum Raum, kein Computer-Effekt
-  natuerlich: { name: "Natürlich",     voice: "", tempo: 0.95, pitch: 0.97, expr: 0.78, pause: 0.34, reverb: 0.05, metal: 0.00, chorus: 0.00, bass: 2,  treble: 1,  volume: 0.95 },
+  natuerlich: { name: "Natürlich",     voice: "pocket-juergen", tempo: 0.95, pitch: 0.97, expr: 0.78, pause: 0.34, reverb: 0.05, metal: 0.00, chorus: 0.00, bass: 2,  treble: 1,  volume: 0.95 },
   jarvis:     { name: "Jarvis",        tempo: 1.05, pitch: 0.94, expr: 0.55, pause: 0.12, reverb: 0.18, metal: 0.22, chorus: 0.15, bass: 2,  treble: 3,  volume: 0.9 },
   neutral:    { name: "Neutral",       tempo: 1.00, pitch: 1.00, expr: 0.67, pause: 0.20, reverb: 0.00, metal: 0.00, chorus: 0.00, bass: 0,  treble: 0,  volume: 0.9 },
   hologramm:  { name: "Hologramm",     tempo: 1.00, pitch: 0.97, expr: 0.50, pause: 0.15, reverb: 0.35, metal: 0.38, chorus: 0.45, bass: 0,  treble: 4,  volume: 0.9 },
@@ -7700,6 +7700,15 @@ if (!settings.preset) settings.preset = "natuerlich";
 if (!settings.voiceNat1) {
   settings.voiceNat1 = true;
   if (settings.preset === "jarvis" && !settings.piperVoice) { settings.preset = "natuerlich"; FX_KEYS_INIT.forEach(k => settings.fx[k] = VOICE_PRESETS.natuerlich[k]); settings._voiceMigr = true; }
+}
+/* 21.12. (2): „Natürlich“ spricht jetzt lokal mit Pocket TTS (Jürgen, natürlichere Betonung, Piper bleibt Ersatz). Einmalig
+   umstellen, wer „Natürlich“ mit der Standard-Stimme hat; fehlt Pocket TTS auf dem Server, lädt der Server es nach. */
+if (!settings.voiceNat2) {
+  settings.voiceNat2 = true;
+  if (settings.preset === "natuerlich" && !settings.piperVoice) {
+    settings.piperVoice = VOICE_PRESETS.natuerlich.voice; settings.piperSpeaker = ""; settings._voiceMigr = true;
+    setTimeout(() => { try { ensureVoice(VOICE_PRESETS.natuerlich.voice); } catch {} }, 8000);
+  }
 }
 if (settings.piperVoice === undefined) settings.piperVoice = "";   // "" = Standard des Sprachdienstes
 if (settings.piperSpeaker === undefined) settings.piperSpeaker = "";
@@ -7924,6 +7933,8 @@ function renderPiperVoices() {
   $("#piper-voice-row").classList.toggle("disabled", off); $("#piper-speaker-row").classList.toggle("disabled", off);
   const st = $("#piper-voice-state");
   if (v && v.cloud) { irischHint(st); return; }
+  if (v && v.pocket && v.installed) { st.textContent = "Lokale, natürliche Stimme (Pocket TTS). Nach einem Neustart braucht die erste Antwort ein paar Sekunden."; return; }
+  if (v && v.pocket && v.status === "laedt") { st.textContent = "Natürliche Stimmen werden installiert (einmalig ~0,7 GB, einige Minuten). Bis dahin spricht Thorsten."; return; }
   st.textContent = v && v.status && v.status !== "laedt" ? "Laden fehlgeschlagen: " + v.status.replace(/^Fehler: /, "")
     : v && v.status === "laedt" ? "Stimme wird geladen, das dauert je nach Leitung bis zu einer Minute…"
     : sp && !voiceCat.speakers_ok ? "Stimmungen wirken erst nach einem Neustart von Jarvis (neuer Sprachdienst)." : "";
@@ -7938,7 +7949,7 @@ async function ensureVoice(id) {
     const r = await fetch("/voice/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
   } catch (e) { toast("Stimme konnte nicht geladen werden: " + e.message, "err"); return false; }
-  for (let i = 0; i < 150; i++) {          // max. ~5 Minuten
+  for (let i = 0; i < 450; i++) {          // max. ~15 Minuten (natürliche Stimmen: einmalig ~0,7 GB)
     await loadVoiceCatalog(); v = voiceCat.voices.find(x => x.id === id);
     if (!v) return false;
     if (v.installed) { toast("Stimme " + v.name + " ist bereit"); return true; }

@@ -121,11 +121,25 @@ async def main():
     html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
     check('"engine", "piperVoice", "piperSpeaker", "preset", "fx"]' in html and "function voiceShare()" in html, "HUD teilt die Stimme mit allen Geräten")
     check("Gilt auf allen Geräten und beim Telefonieren." in html, "Hinweis im Stimmen-Fenster")
-    check('natuerlich: { name: "Natürlich",     voice: "", tempo: 0.95' in html and 'settings.preset = "natuerlich";' in html, "Standard-Stimme „Natürlich“ (lokal, ohne Effekte)")
+    check('natuerlich: { name: "Natürlich",     voice: "pocket-juergen", tempo: 0.95' in html and 'settings.preset = "natuerlich";' in html, "Standard-Stimme „Natürlich“ (lokal, ohne Effekte)")
     check("settings._voiceMigr = true" in html and "!(migr && VOICE_KEYS.includes(k))" in html, "Alte Standard-Stimme wird einmal umgestellt und verteilt")
     check("noise_w_scale: 1.0" in html, "Freierer Rhythmus (noise_w 1.0)")
     check(h.TEL_FX_JARVIS["metal"] == 0.0, "Telefon ohne Metall-Klang als Standard")
     check("(?<=\\d)\\.\\s(?=\\d|\\p{Ll})" in html, "HUD teilt Sätze nicht in Datum/Version")
+
+    # Natürliche lokale Stimmen (Pocket TTS): im Katalog, zentral teilbar, am Telefon erlaubt, Umstellung einmalig
+    ids = {v["id"] for v in cat}
+    check({"pocket-charles", "pocket-george", "pocket-stuart_bell", "pocket-juergen"} <= ids, "Pocket-Stimmen im Katalog")
+    check(h.POCKET_STANDARD in ids, "Standard-Pocket-Stimme im Katalog")
+    await h.hud_shared_put(Req({"vals": {"piperVoice": "pocket-charles"}}))
+    check(json.loads((await h.hud_shared_get()).body)["vals"]["piperVoice"] == "pocket-charles", "Pocket-Stimme zentral gespeichert")
+    h._tel_state.pop("stimm_cfg", None)
+    check(h._tel_stimm_cfg()["voice"] == "pocket-charles", "Telefon nimmt die Pocket-Stimme")
+    check("settings.voiceNat2" in html and "v.pocket && v.installed" in html, "HUD stellt einmal auf Pocket um + Hinweis")
+    tts = (ROOT / "server" / "tts" / "tts_server.py").read_text(encoding="utf-8")
+    check('vname.startswith("pocket-")' in tts and "vname = DEFAULT_VOICE" in tts, "Sprachdienst: Pocket mit Piper als Ersatz")
+    inst = (ROOT / "server" / "install.sh").read_text(encoding="utf-8")
+    check("pocket-tts" in inst and "download.pytorch.org/whl/cpu" in inst, "install.sh lädt Pocket TTS (CPU)")
 
 
 asyncio.run(main())

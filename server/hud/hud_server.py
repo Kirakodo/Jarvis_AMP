@@ -1137,7 +1137,17 @@ VOICE_CATALOG = [
     {"id": "en_GB-alan-medium", "name": "Alan (britisch)", "info": "Englisch – deutscher Text klingt nach britischem Butler", "mb": 61},
     # Online-Stimme (kein Piper-Modell): fertige KI-Stimme, weiblich, ruhig, leicht irisch. Kein Klon einer echten Person.
     {"id": "irisch-warm", "name": "Irisch, warm", "info": "weiblich, ruhig, leicht irischer Akzent – online, Deutsch + Englisch", "mb": 0, "cloud": True},
+    # Lokal, natürlichere Betonung: Kyutai Pocket TTS (Deutsch, CPU). Fertige Sprecher des Modells, kein Stimmklon.
+    {"id": "pocket-charles", "name": "Natürlich: Charles", "info": "männlich, ruhig, sehr natürlich – lokal", "mb": 500, "pocket": True},
+    {"id": "pocket-george", "name": "Natürlich: George", "info": "männlich, tief, gelassen – lokal", "mb": 500, "pocket": True},
+    {"id": "pocket-stuart_bell", "name": "Natürlich: Stuart", "info": "männlich, britisch-ruhig – lokal", "mb": 500, "pocket": True},
+    {"id": "pocket-juergen", "name": "Natürlich: Jürgen", "info": "männlich, deutsch – lokal, Standard", "mb": 500, "pocket": True},
+    {"id": "pocket-paul", "name": "Natürlich: Paul", "info": "männlich, freundlich – lokal", "mb": 500, "pocket": True},
+    {"id": "pocket-michael", "name": "Natürlich: Michael", "info": "männlich, sachlich – lokal", "mb": 500, "pocket": True},
+    {"id": "pocket-anna", "name": "Natürlich: Anna", "info": "weiblich, warm – lokal", "mb": 500, "pocket": True},
+    {"id": "pocket-vera", "name": "Natürlich: Vera", "info": "weiblich, ruhig – lokal", "mb": 500, "pocket": True},
 ]
+POCKET_STANDARD = "pocket-juergen"   # Standard-Stimme von „Natürlich“; ohne Pocket TTS spricht Piper Thorsten
 _VOICE_IDS = {v["id"] for v in VOICE_CATALOG}
 _voice_jobs: dict[str, str] = {}   # id -> "laedt" | "Fehler: ..."
 
@@ -1176,7 +1186,8 @@ async def voice_catalog():
         installed |= set(j.get("voices") or [])
     except (httpx.HTTPError, ValueError):
         pass
-    out = [dict(v, installed=bool(v.get("cloud")) or v["id"] in installed, status=_voice_jobs.get(v["id"], "")) for v in VOICE_CATALOG]
+    out = [dict(v, installed=bool(v.get("cloud")) or v["id"] in installed,
+                status=_voice_jobs.get("pocket" if v.get("pocket") else v["id"], "")) for v in VOICE_CATALOG]
     return JSONResponse({"voices": out, "tts": tts_ok, "speakers_ok": tts_v >= 2}, headers={"Cache-Control": "no-store"})
 
 
@@ -1192,11 +1203,44 @@ async def voice_install(request: Request):
         return JSONResponse({"detail": "Unbekannte Stimme"}, status_code=400)
     if vid in _CLOUD_VOICES or (VOICE_DIR / f"{vid}.onnx").exists():
         return JSONResponse({"ok": True, "installed": True})
+    if vid.startswith("pocket-"):
+        if await _pocket_da():
+            return JSONResponse({"ok": True, "installed": True})
+        vid = "pocket"   # ein Paket für alle Pocket-Sprecher
     if _voice_jobs.get(vid) != "laedt":
         import threading as _th
         _voice_jobs[vid] = "laedt"
-        _th.Thread(target=_voice_download, args=(vid,), daemon=True).start()
+        _th.Thread(target=_pocket_install if vid == "pocket" else _voice_download, args=() if vid == "pocket" else (vid,),
+                   daemon=True).start()
     return JSONResponse({"ok": True, "installed": False})
+
+
+async def _pocket_da() -> bool:
+    """Meldet der Sprachdienst Pocket TTS als installiert?"""
+    try:
+        async with httpx.AsyncClient(base_url=TTS, timeout=3.0) as c:
+            return bool((await c.get("/voices")).json().get("pocket"))
+    except (httpx.HTTPError, ValueError):
+        return False
+
+
+def _pocket_install() -> None:
+    """Pocket TTS (CPU-Torch + pocket-tts) in die Umgebung des Sprachdienstes laden, wie install.sh. Danach sind die
+    Stimmen „Natürlich: …“ sofort da, das Modell lädt beim ersten Sprechen."""
+    py = VOICE_DIR.parent / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    uv = _esp_uv()
+    try:
+        if not py.exists() or not uv:
+            raise RuntimeError("Sprachdienst-Umgebung oder uv nicht gefunden – bitte Server-Update ausführen")
+        for args in (["--index-url", "https://download.pytorch.org/whl/cpu", "torch"], ["--upgrade", "pocket-tts", "tokenizers<1"]):
+            r = _subprocess.run([uv, "pip", "install", "--python", str(py), *args], capture_output=True, text=True, timeout=1800)
+            if r.returncode != 0:
+                raise RuntimeError((r.stderr or r.stdout or "pip-Fehler").strip()[-300:])
+        for k in [k for k in _voice_jobs if k.startswith("pocket")]:
+            _voice_jobs.pop(k, None)
+        event("Natürliche Stimmen (Pocket TTS) installiert")
+    except Exception as e:  # noqa: BLE001
+        _voice_jobs["pocket"] = f"Fehler: {e}"
 
 
 # ---------------- Online-Stimme „Irisch, warm“ ----------------
@@ -53273,7 +53317,7 @@ def _tel_stimm_cfg() -> dict:
         except (TypeError, ValueError):
             pass
     voice = str((best or {}).get("piperVoice") or "") or TEL_PIPER
-    c = {"voice": voice if _re.fullmatch(r"[A-Za-z_]+-[\w]+-[\w]+", voice) or voice in _CLOUD_VOICES else TEL_PIPER, "speaker": str((best or {}).get("piperSpeaker") or ""),
+    c = {"voice": voice if _re.fullmatch(r"[A-Za-z_]+-[\w]+-[\w]+", voice) or voice in _CLOUD_VOICES or voice in _VOICE_IDS else TEL_PIPER, "speaker": str((best or {}).get("piperSpeaker") or ""),
          "fx": fx, "_t": jetzt}
     _tel_state["stimm_cfg"] = c
     return c
