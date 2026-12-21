@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <title>J.A.R.V.I.S</title>
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <!-- Als App aufs Handy (Startbildschirm): Manifest + Symbole -->
@@ -35773,6 +35773,8 @@ HOLOSET.load();
   body.mobile * { overscroll-behavior: none !important; }
   body.mobile :is(.drawer-body, .dlg-body, .lab-body, .sw-body, .col) { overflow-x: hidden !important; }
   body.mobile :is(.drawer-body, .dlg-body, .lab-body, .sw-body) :is(img, video, iframe, svg, canvas) { max-width: 100%; }
+  /* 3D-Kreis (Auge …) ist 124 % groß und ragte am Handy ein paar Pixel über den Rand */
+  body.mobile :is(.core-wrap, [data-panel="core"]) { overflow-x: clip; }
   body.mobile .tk-nsy { overflow-y: hidden !important; } body.mobile .tk-nsx { overflow-x: hidden !important; }
 </style>
 <script id="noscroll">
@@ -35786,6 +35788,12 @@ HOLOSET.load();
   const fix = () => { if (!mob()) return; if (scrollX || scrollY) scrollTo(0, 0);
     const se = document.scrollingElement; if (se && (se.scrollTop || se.scrollLeft)) { se.scrollTop = 0; se.scrollLeft = 0; }
     if (document.body.scrollTop || document.body.scrollLeft) { document.body.scrollTop = 0; document.body.scrollLeft = 0; } };
+  // „Als ob die Seite ein paar Pixel reingezoomt ist“ (Sven 21.12.): Zoom immer auf 1 zurück
+  const VPM = "width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content";
+  const zoom = () => { const vv = window.visualViewport; if (!mob() || !vv || Math.abs(vv.scale - 1) < .01) return;
+    const m = document.querySelector('meta[name="viewport"]'); if (!m) return; m.setAttribute("content", VPM.replace("initial-scale=1", "initial-scale=1.0001")); setTimeout(() => m.setAttribute("content", VPM), 30); };
+  if (window.visualViewport) { visualViewport.addEventListener("resize", zoom); visualViewport.addEventListener("scroll", () => { if (mob() && (visualViewport.offsetLeft || visualViewport.offsetTop)) zoom(); }); }
+  addEventListener("touchend", () => setTimeout(zoom, 50), { passive: true }); setTimeout(zoom, 800);
   addEventListener("scroll", e => { if (e.target === document || e.target === document.body) fix(); }, { capture: true, passive: true });
   if (window.visualViewport) visualViewport.addEventListener("resize", () => setTimeout(fix, 60));
   const SKIP = /^(TEXTAREA|INPUT|SELECT|PRE|CODE|TABLE|CANVAS|VIDEO|IFRAME)$/;
@@ -35809,7 +35817,7 @@ HOLOSET.load();
   }
   addEventListener("touchstart", ab, { capture: true, passive: true });
   addEventListener("pointerdown", e => { if (e.pointerType !== "mouse") ab(e); }, { capture: true, passive: true });
-  window.NOSCROLL = { fix, pruefe };
+  window.NOSCROLL = { fix, pruefe, zoom };
 })();
 </script>
 </body>

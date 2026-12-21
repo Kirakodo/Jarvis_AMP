@@ -10,6 +10,9 @@ ok(/html:has\(> body\.mobile\), body\.mobile \{ overflow: hidden !important; ove
 ok(/body\.mobile \* \{ overscroll-behavior: none !important; \}/.test(s), "kein Dehnen/Durchreichen in Bereichen");
 ok(/body\.mobile :is\(\.drawer-body, \.dlg-body, \.lab-body, \.sw-body, \.col\) \{ overflow-x: hidden !important; \}/.test(s), "Fenster/Gruppen/Einstellungen nicht seitwärts");
 ok(java.includes("web.setOverScrollMode(View.OVER_SCROLL_NEVER)"), "App: WebView ohne Überscroll-Dehnen");
+ok(java.includes("s.setSupportZoom(false)"), "App: WebView zoomt nicht");
+ok(/<meta name="viewport" content="[^"]*maximum-scale=1, user-scalable=no/.test(s), "Seite nicht zoombar");
+ok(/body\.mobile :is\(\.core-wrap, \[data-panel="core"\]\) \{ overflow-x: clip; \}/.test(s), "3D-Kreis ragt nicht über den Rand");
 // Logik: kleine Überstände sperren, große freigeben, Leisten (≤ 96 px) seitwärts nicht anfassen
 const js = s.slice(sc, s.indexOf("</script>", sc));
 const p0 = js.indexOf("const KLEIN_Y"), p1 = js.indexOf("function ab(e)");
