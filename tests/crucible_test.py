@@ -245,7 +245,9 @@ async def main():
 
     # --- HUD-Menü ---
     html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
-    check('"crucible"]' in html and "/j/crucible/fenster" in html, "Menü: Crucible in der Gruppe Kreativ")
+    import re
+    kreativ = re.search(r'id: "g-kreativ"[^\n]*?hub: \[([^\]]*)\]', html)
+    check(bool(kreativ) and '"crucible"' in kreativ.group(1) and "/j/crucible/fenster" in html, "Menü: Crucible in der Gruppe Kreativ")
     inst = (ROOT / "server" / "install.sh").read_text(encoding="utf-8")
     check("crucible_install.sh" in inst and "[11/11]" in inst, "Installation lädt Crucible (Schritt 11/11)")
 

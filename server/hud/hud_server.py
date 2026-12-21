@@ -92615,7 +92615,7 @@ async def _chat_context(hist: list[dict], text: str, dev: str) -> str:  # noqa: 
 #    Core/GetSettingsSpec der Instanz. Gibt es Velocity nicht als Server-Typ, lädt Jarvis velocity.jar selbst (PaperMC).
 #  - Sprache ("Bau mir ein Minecraft-Netzwerk", "Starte das Minecraft-Netzwerk", "Füge den Server Skyblock zum
 #    Minecraft-Netzwerk hinzu aus Vorlage Survival", "Speichere Hub als Vorlage"), Konsole "amp netz …",
-#    Werkzeug amp_mc_netzwerk, Fenster AMP → Panel → Netzwerk. Lange Abläufe laufen als Gedanke weiter.
+#    Werkzeug amp_mc_netzwerk, eigenes Fenster Minecraft-Netzwerk (Gruppe Kreativ). Lange Abläufe laufen als Gedanke weiter.
 # =====================================================================
 MCN_PROXY_PORT = 25565
 MCN_BEDROCK_PORT = 19132

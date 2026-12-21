@@ -275,16 +275,16 @@ Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit 
 | --- | --- |
 | Gedächtnis | Gedächtnis · Verlauf · Gehirn |
 | Mitschreiben & Übersetzen | Zuhören · Meeting · Live-Übersetzer (Karten-Seite) |
-| Server | AMP · Root-Server · Minecraft-Netzwerk · Hacker-Terminal |
+| Server | AMP · Root-Server · Hacker-Terminal |
 | Geräte | Geräte (ESP) · Knoten · Rabbit R1 · Echo Spot · WLAN-Sensor · Netz-Radar · Signale |
 | Fernwartung | Fernsteuerung · Diagnose |
 | Sicherheit | Sicherheit · Deepfake-Prüfer |
 | Simulieren | Android · Windows · Linux · Standort simulieren · Simulationen |
 | Kamera | Kamera-Fenster · Gesicht & Mimik · Tätigkeiten · Kamera-Analyse |
-| Kommunikation | Discord-Bots · Mail-Designer |
+| Kommunikation | Mail-Designer (Platz für Neues) |
 | **Develop** | Programmieren · Claude-Aufträge · Sicherheitstests · RE-Labor |
 | Labore | Verbund-Geist · Daten-Labor · Acumen · Digitaler Zwilling |
-| Kreativ | 3D-Scan · Avatar-Modus · Crucible (3D-Szenen) |
+| Kreativ | 3D-Scan · Avatar-Modus · Crucible (3D-Szenen) · Minecraft-Netzwerk · Discord-Bots |
 | Anzeige | Anzeige · Monitorwand · Bildschirm · Weltblick (Karten-Seite) |
 | KI & Stimme | KI-Werkzeuge · Stimme |
 
@@ -1864,7 +1864,7 @@ Jarvis baut auf dem AMP-Server ein Minecraft-Netzwerk aus normalen AMP-Instanzen
 Jarvis verbindet alles selbst: geheimer Schlüssel (Velocity „modern forwarding“), Serverliste im Proxy, Hub als Startserver,
 Spiele-Server im Offline-Modus (nur über den Proxy erreichbar). Die Instanzen laufen im Host-Netz.
 
-- **Anlegen:** „Bau mir ein Minecraft-Netzwerk“ oder Fenster **AMP → Panel → Netzwerk**. Dauert ein paar Minuten, läuft als Gedanke weiter.
+- **Anlegen:** „Bau mir ein Minecraft-Netzwerk“ oder Fenster **Minecraft-Netzwerk** (Menü → Kreativ). Dauert ein paar Minuten, läuft als Gedanke weiter.
 - **Adressen:** Java `<Panel-Adresse>:25565`, Bedrock `<Panel-Adresse>:19132` (UDP). Hat der Server eine Firewall, diese Ports freigeben.
 - **Steuern:** „Starte / Stoppe das Minecraft-Netzwerk“, „Starte das Minecraft-Netzwerk neu“ (Spiele-Server zuerst, Proxy zuletzt).
 - **Vorlagen:** „Speichere den Server Spiel 1 als Vorlage namens Survival“ (AMP-Vorlage mit allen Dateien und Plugins).
