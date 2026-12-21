@@ -51,6 +51,8 @@ class FakeOllama(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
+        if urlparse(self.path).path == "/v2/library/qwen3-coder/manifests/30b":  # Ollama-Bibliothek (klein, passt)
+            return self._send(200, {"config": {"size": 10}, "layers": [{"size": 1000}]})
         if urlparse(self.path).path == "/api/tags":
             return self._send(200, {"models": [{"name": n, "size": m["size"], "details": {"parameter_size": m["ps"], "quantization_level": m["q"]}}
                                                for n, m in MODELLE.items()]})
@@ -66,6 +68,9 @@ class FakeOllama(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "not found"})
             return self._send(200, {"capabilities": m["cap"], "details": {"parameter_size": m["ps"], "quantization_level": m["q"]},
                                     "model_info": {"general.architecture": "x", "x.context_length": m["ctx"]}})
+        if p == "/api/pull":
+            MODELLE[body["model"]] = {"size": 19_000_000_000, "ps": "30.5B", "q": "Q4_K_M", "cap": ["completion", "tools"], "ctx": 262144}
+            return self._send(200, {"status": "success"})
         if p == "/api/chat":
             if body["model"] not in MODELLE:
                 return self._send(404, {"error": "model not found"})
@@ -207,6 +212,69 @@ async def main():
     out = await T({"aktion": "zeigen"}, {})
     check(len(out.get("aufgaben", [])) == 9 and out.get("modelle"), f"Sprache: Übersicht {str(out)[:200]}")
     check(h._tb_of("ki_aufgaben") == "kimodelle", "Werkzeug im Bereich KI-Modelle (kurzer Prompt)")
+
+    # --- Runde 2 (Sven 21.12.): alle Modelle wählbar, Vorschläge, Zuordnung wirklich richtig, Updates, Grundmodelle ---
+    CODER = "qwen3-coder:30b"
+    st = await h.ki_aufgaben_status()
+    M = {m["id"]: m for m in st["modelle"]}
+    check(f"ollama:{CODER}" in M and M[f"ollama:{CODER}"]["zustand"] == "laden" and not M[f"ollama:{CODER}"]["bereit"],
+          "noch nicht geladene Modelle (Qwen 3 Coder) stehen zur Auswahl")
+    check(M[f"ollama:{CODER}"]["eignung"]["code"] >= 4, f"Coder gut fürs Programmieren: {M[f'ollama:{CODER}']['eignung']}")
+    A = {a["id"]: a for a in st["aufgaben"]}
+    check(A["frei"]["empfohlen"].get("id") == f"ollama:{FREI}", f"Vorschlag Ohne Filter: {A['frei']['empfohlen']}")
+    check(all(not v["id"].endswith(FREI) for v in A["code"]["vorschlaege"]), "unzensiert nie als Vorschlag für andere Aufgaben")
+    check(st["sprachmodell"]["name"] == STD and A["chat"]["name"].startswith("Gespräch"), "Grundmodelle: Sprachmodell + Chat-Modell")
+
+    # Nicht geladenes Modell wählen -> wird geladen, danach antwortet es
+    r = await h.j_ki_aufgaben_put(Req({"aufgabe": "code", "ki": f"ollama:{CODER}"}))
+    j = json.loads(r.body)
+    check(r.status_code == 200 and "geladen" in j.get("meldung", ""), f"Coder gewählt -> wird geladen: {j.get('meldung')}")
+    for _ in range(50):
+        await asyncio.sleep(0.1)
+        if CODER in MODELLE and not h._mdl_lock.locked():
+            break
+    await h._ollama_installed_refresh(0)
+    res = await h.ai_chat([{"role": "user", "content": "Schreib mir ein Python-Skript"}])
+    check(res.get("model") == CODER, f"nach dem Laden antwortet Qwen 3 Coder beim Programmieren: {res}")
+
+    # Programmier-KI (System-Anweisung + JSON) und Live-Übersetzer landen bei ihrer Aufgabe
+    check(h.ki_aufgabe_erkennen("{...}", intern=True, json_mode=True, system="Du bist ein Programmier-Agent für das Repository") == "code",
+          "Programmier-KI mit JSON -> Programmieren (nicht Kurze Entscheidungen)")
+    check(h.ki_aufgabe_erkennen("Guten Morgen", intern=True, system="Übersetze den Text von Deutsch nach Englisch") == "uebersetzen",
+          "Live-Übersetzer -> Übersetzen")
+    res = await h.ai_chat([{"role": "system", "content": "Du bist ein Programmier-Agent."}, {"role": "user", "content": "Plan?"}],
+                          external=False, json_mode=True)
+    check(res.get("model") == CODER, f"nur lokal (Programmier-KI lokal): Modell der Aufgabe statt aktivem: {res}")
+
+    # Protokoll: wer hat wirklich geantwortet
+    st = await h.ki_aufgaben_status()
+    z = {a["id"]: a for a in st["aufgaben"]}["code"]["zuletzt"]
+    check(z and z["antwort"] == f"ollama:{CODER}" and z["ok"], f"Zuletzt bei Programmieren: {z}")
+
+    # Zuordnung prüfen: jede Aufgabe einmal fragen
+    pr = await h.ki_aufgaben_pruefen()
+    E = {e["aufgabe"]: e for e in pr["ergebnisse"]}
+    check(len(E) == 9 and E["code"]["ok"] and E["code"]["antwort"] == f"ollama:{CODER}", f"Prüfen: Programmieren -> Coder {E.get('code')}")
+    check(E["frei"]["antwort"] == f"ollama:{FREI}" and E["bild"]["antwort"], f"Prüfen: Ohne Filter + Bild {E.get('frei')} {E.get('bild')}")
+    check("von 9" in pr["meldung"], pr["meldung"])
+
+    # Sprache: noch nicht geladenes per Namen
+    out = await T({"aktion": "info", "ki": "Qwen 3 Coder"}, {})
+    check(out.get("modell") and "Coder" in out["modell"], f"Steckbrief per Name: {out.get('modell')}")
+
+    # Updates: jedes geladene Modell geprüft, auch neu geladene
+    chk = await h.model_check()
+    namen = {x["name"] for x in chk["modelle"]}
+    check({STD, LIGHT, FREI, CODER} <= namen and all(x.get("geprueft") for x in chk["modelle"]), f"Update-Prüfung umfasst alle geladenen: {namen}")
+    MODELLE["gemma4:26b"] = {"size": 18_000_000_000, "ps": "26B", "q": "Q4_K_M", "cap": ["completion", "vision", "tools"], "ctx": 131072}
+    await h._ollama_installed_refresh(0)
+    h._mdl_recheck["t"] = 0
+    h._mdl_recheck_wenn_neu()
+    for _ in range(30):
+        await asyncio.sleep(0.1)
+        if "gemma4:26b" in {x["name"] for x in (h._kv_get("model_check", {}) or {}).get("modelle", [])}:
+            break
+    check("gemma4:26b" in {x["name"] for x in (h._kv_get("model_check", {}) or {}).get("modelle", [])}, "neu geladenes Modell wird von selbst auf Updates geprüft")
 
     srv.shutdown()
     print()
