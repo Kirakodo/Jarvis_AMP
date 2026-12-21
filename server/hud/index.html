@@ -1868,6 +1868,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .ds-swatches button.on { border-color: #fff; box-shadow: 0 0 10px rgba(255,255,255,.4); }
   .ds-st-row span { display: flex; align-items: center; gap: 4px; }
   .core-status .dot { background: var(--st, var(--muted)); }
+  .core-status.st-down { cursor: pointer; }
   .core-status.on .dot { background: var(--st, var(--ok)); box-shadow: 0 0 8px var(--st, var(--ok)); }
   .core.st-pulse svg { animation: stPulse 1.4s ease-in-out infinite; }
   @keyframes stPulse { 0%,100% { opacity: 1 } 50% { opacity: .45 } }
@@ -10494,21 +10495,36 @@ function audioReady(timeoutMs = 45000) {
 }
 
 /* ================= Server-Abfrage alle 2,5 Sekunden ================= */
-const J = { last: 0, items: [], alarms: [], devices: [], ok: false, skew: 0, polled: false };
+const J = { last: 0, items: [], alarms: [], devices: [], ok: false, skew: 0, polled: false, why: null, downSince: 0 };
 async function poll() {
   try {
     const q = new URLSearchParams({ since: J.last, wake: wake.on && !wake.quiet ? 1 : 0, name: settings.deviceName || "", mode: MODE, aud: typeof APPAUD !== "undefined" && APPAUD.ok() ? 1 : 0 });
     const r = await fetch("/j/poll?" + q, { cache: "no-store" });
     if (r.status === 403 || r.status === 401) { deviceBlocked(r); throw 0; }
-    if (!r.ok) throw 0;
+    if (!r.ok) { J.why = await connWhy(r); throw 0; }
     const d = await r.json(); const first = !J.polled;
+    if (J.downSince) { J.backFrom = J.downSince; J.downSince = 0; } J.why = null;
     const blk = $("#dev-blocked"); if (blk) blk.remove();
     J.ok = true; J.polled = true; J.last = d.last; J.items = d.items || []; J.alarms = d.alarms || []; J.devices = d.devices || []; J.quiet = !!d.quiet;
     J.skew = d.now * 1000 - Date.now();
     if (!first) for (const e of d.events || []) onServerEvent(e);
     else { const f = J.items.find(i => i.state === "fired"); if (f) RING.start(f, true); }
     renderTimers(); renderDevices(); applyAlarms(first);
-  } catch { J.ok = false; }
+    if (first) fetch("/j/status", { cache: "no-store" }).then(x => x.json()).then(j => { if (j.amp_url) localStorage.setItem("jarvis.ampUrl", j.amp_url); }).catch(() => {});
+  } catch (e) {
+    J.ok = false; if (!J.downSince) J.downSince = Date.now();
+    if (e !== 0) J.why = !navigator.onLine ? { code: "internet", text: "Dieses Gerät hat kein Internet." }
+      : MODE === "pc" ? { code: "lokal", text: "Das Jarvis-Programm hier am PC antwortet nicht." }
+      : { code: "aus", text: "Der Jarvis-Server antwortet nicht. Meist ist die Jarvis-Instanz in AMP gestoppt, abgestürzt oder startet gerade." };
+  }
+}
+/* Warum keine Verbindung? Der PC leitet die Ursache vom Server-Zugriff weiter (ursache), während eines
+   Selbst-Updates antwortet auf dem Server ein kleiner Ersatz mit jarvis_wartung (server/wartung.py). */
+async function connWhy(r) {
+  let d = null; try { d = await r.json(); } catch {}
+  if (d && d.jarvis_wartung) return { code: "wartung", text: d.text || "Jarvis aktualisiert sich gerade.", schritt: d.schritt || "", dauer: d.dauer || 0 };
+  if (d && d.ursache) return { code: d.ursache, text: d.text || d.detail || "" };
+  return { code: "http", text: `Der Jarvis-Server antwortet mit Fehler ${r.status}.` + (r.status >= 500 ? " Er startet vielleicht gerade neu." : "") };
 }
 function onServerEvent(e) {
   if (e.type === "ring") RING.start(e.data);
@@ -16087,8 +16103,12 @@ const STATUS = {
   DEF: {
     idle: ["Bereit", "#5fd4f0"], wake: ["Wachwort aktiv", "#5fd4f0"], listening: ["Hört zu", "#6ef0c8"], thinking: ["Denkt nach", "#96a0ff"],
     speaking: ["Spricht", "#3cdcff"], quiet: ["Ruhezeit", "#8b9bb4"], error: ["Fehler", "#fb923c"],
-    limited: ["Eingeschränkt (KI-Dienst nicht erreichbar)", "#ffb547"], offline: ["Keine Verbindung", "#ff4d4d"],
+    limited: ["Eingeschränkt (KI-Dienst nicht erreichbar)", "#ffb547"], update: ["Server aktualisiert sich", "#a78bfa"], offline: ["Keine Verbindung", "#ff4d4d"],
   },
+  // Kurztext unter dem Kreis je Ursache (Klick darauf zeigt Ursache + was zu tun ist)
+  WHY: { aus: "Jarvis-Server gestoppt oder abgestürzt", zeit: "Server-Rechner antwortet nicht", dns: "Server-Adresse nicht gefunden",
+    tls: "Zertifikat des Servers passt nicht", haengt: "Jarvis-Server hängt", lokal: "Jarvis am PC antwortet nicht", internet: "Kein Internet",
+    http: "Jarvis-Server meldet einen Fehler", passwort: "Passwort falsch" },
   key: "", errUntil: 0, preview: "", previewT: 0, since: Date.now(),
   color(k) { const L = look(), s = (L.status || {})[k]; if (/^#[0-9a-f]{6}$/i.test(s || "")) return s.toLowerCase();
     const t = jTheme(L.theme); if (t.id !== "cyan" && ["idle", "wake", "speaking"].includes(k)) return (k === "speaking" ? t.accent : t.ring || t.accent).toLowerCase();
@@ -16098,7 +16118,7 @@ const STATUS = {
   limited() { const c = $("#conn"); return !!c && c.classList.contains("off"); },
   compute() {
     if (this.preview) return this.preview;
-    if (this.offline()) return "offline";
+    if (this.offline()) return J.why && J.why.code === "wartung" && navigator.onLine ? "update" : "offline";
     if (Date.now() < this.errUntil) return "error";
     if (["listening", "thinking", "speaking"].includes(coreState)) return coreState;
     if (this.limited()) return "limited";
@@ -16110,7 +16130,7 @@ const STATUS = {
     const hex = this.color(k), alarm = /\balarm-(gelb|orange|rot)\b/.test(document.body.className);
     if (core) {
       for (const c of [...core.classList]) if (c.startsWith("st-")) core.classList.remove(c);
-      core.classList.add("st-" + k); core.classList.toggle("st-pulse", (k === "offline" || k === "error") && L.stPulse !== false);
+      core.classList.add("st-" + k); core.classList.toggle("st-pulse", (k === "offline" || k === "error" || k === "update") && L.stPulse !== false);
       if (alarm && k !== "offline" && !this.preview) core.style.removeProperty("--c"); else core.style.setProperty("--c", this.rgb(hex));
     }
     const st = $("#core-status"); if (st) st.style.setProperty("--st", hex);
@@ -16118,11 +16138,20 @@ const STATUS = {
     const bs = document.body.style;
     if (tint) { bs.setProperty("--accent", hex); bs.setProperty("--accent-dim", rgba(hex, .14)); bs.setProperty("--line", rgba(hex, .18)); bs.setProperty("--line-strong", rgba(hex, .45)); }
     else for (const v of ["--accent", "--accent-dim", "--line", "--line-strong"]) bs.removeProperty(v);
-    if (k === "offline" && !this.preview) {
-      const sub = $("#core-sub"); if (sub) sub.textContent = "KEINE VERBINDUNG";
-      const t = $("#core-status-text"); if (t) t.textContent = navigator.onLine ? "Keine Verbindung zum Jarvis-Server" : "Kein Internet";
+    const down = k === "offline" || k === "update";
+    if (down && !this.preview) {
+      const sub = $("#core-sub"); if (sub) sub.textContent = k === "update" ? "UPDATE LÄUFT" : "KEINE VERBINDUNG";
+      const w = J.why || {}, t = $("#core-status-text");
+      if (t) t.textContent = !navigator.onLine ? "Kein Internet"
+        : k === "update" ? "Jarvis aktualisiert sich" + (w.schritt ? ` · ${w.schritt}` : " · gleich wieder da")
+        : (this.WHY[w.code] || "Keine Verbindung zum Jarvis-Server") + " · Hilfe: tippen";
     }
-    if (prev === "offline" && k !== "offline") { this.key = k; _setCoreBase(coreState); }
+    const cs = $("#core-status"); if (cs) { cs.classList.toggle("st-down", down); cs.title = down ? "Ursache und was zu tun ist" : ""; }
+    if (prev && (prev === "offline" || prev === "update") && !down) {
+      this.key = k; _setCoreBase(coreState);
+      if (J.backFrom && Date.now() - J.backFrom > 60000) toast(`Jarvis-Server wieder erreichbar (war ${Math.max(1, Math.round((Date.now() - J.backFrom) / 60000))} min weg).`, "ok");
+      J.backFrom = 0;
+    }
     if (typeof CORE_FX !== "undefined") CORE_FX.refreshColor();
     if (k !== prev && typeof miniPush !== "undefined") miniPush({ color: hex });
   },
@@ -16133,6 +16162,35 @@ setCore = function (state, text) {
   if (!state && text && /fehler|fehlgeschlagen|nicht erreich/i.test(text)) STATUS.errUntil = Date.now() + 5000;
   _setCoreBase(state, text); STATUS.apply();
 };
+/* Klick auf "Keine Verbindung …" unter dem Kreis: Ursache, seit wann, was zu tun ist (Schritt für Schritt) */
+async function connHelp() {
+  const w = J.why || { code: "aus", text: "Der Jarvis-Server antwortet nicht." }, amp = localStorage.getItem("jarvis.ampUrl") || "";
+  const seit = J.downSince ? Math.max(1, Math.round((Date.now() - J.downSince) / 60000)) : 0;
+  const li = a => "<ol>" + a.map(x => `<li>${x}</li>`).join("") + "</ol>";
+  const ampSchritte = [
+    amp ? `AMP-Panel öffnen (Knopf <b>AMP öffnen</b> unten) und anmelden.` : "AMP-Panel im Browser öffnen und anmelden.",
+    "Instanz <b>Jarvis</b> öffnen.",
+    "Steht dort <b>Stopped</b>: auf <b>Start</b> klicken. Steht <b>Running</b>: auf <b>Restart</b> klicken.",
+    "In der Konsole warten, bis <b>Jarvis ist bereit</b> erscheint (ca. 1–3 Minuten). Dieses Fenster verbindet sich dann von selbst.",
+    "Steht in der Konsole <b>FEHLER</b>: die Zeilen darunter kopieren und an Claude schicken."];
+  const steps = {
+    wartung: ["Nichts tun. Jarvis lädt gerade den neuen Stand und startet danach von selbst neu.",
+      "Wenn es fertig ist, kommt eine Push-Meldung und dieser Kreis wird wieder normal.",
+      "Dauert es länger als 20 Minuten: AMP-Panel öffnen, Instanz Jarvis, Konsole ansehen."],
+    lokal: ["Desktop-Verknüpfung <b>Jarvis HUD</b> doppelklicken (startet Jarvis am PC neu).",
+      "Hilft das nicht: PC neu starten."],
+    internet: ["WLAN bzw. Netzwerkkabel an diesem Gerät prüfen.", "Sobald das Internet wieder da ist, verbindet sich Jarvis von selbst."],
+    tls: ["Das Zertifikat des Servers hat sich geändert.", "In der AMP-Konsole steht der neue Fingerabdruck.", "Am PC die Server-Verbindung mit dem neuen Fingerabdruck neu einrichten."],
+    zeit: ["Prüfen, ob der Server-Rechner selbst läuft (beim Anbieter bzw. ob das AMP-Panel aufgeht).", ...ampSchritte],
+  }[w.code] || ampSchritte;
+  const html = `<p>${escapeHtml(w.text || "")}${seit ? ` <span class="hint">(seit ca. ${seit} min)</span>` : ""}</p>
+    ${w.code === "wartung" && w.schritt ? `<p class="hint">Gerade: ${escapeHtml(w.schritt)}</p>` : ""}<p><b>So geht es wieder:</b></p>${li(steps)}`;
+  const r = await jDialog({ html, title: w.code === "wartung" ? "Jarvis aktualisiert sich" : "Keine Verbindung zum Jarvis-Server",
+    tag: "J.A.R.V.I.S · VERBINDUNG", ok: "Neu prüfen", cancel: "Schließen", extra: amp && w.code !== "lokal" && w.code !== "internet" ? "AMP öffnen" : "" });
+  if (r === "extra") { try { window.open(amp, "_blank", "noopener"); } catch {} return; }
+  if (r === true) { toast("Prüfe Verbindung …"); await poll(); checkHealth(); STATUS.apply(); if (J.ok) toast("Jarvis-Server ist wieder erreichbar.", "ok"); else toast(STATUS.WHY[(J.why || {}).code] || "Noch keine Verbindung", "err"); }
+}
+document.addEventListener("click", e => { if (e.target.closest("#core-status") && ["offline", "update"].includes(STATUS.key)) { e.preventDefault(); connHelp(); } });
 window.addEventListener("offline", () => STATUS.apply());
 window.addEventListener("online", async () => { try { await poll(); checkHealth(); } catch {} STATUS.apply(); });
 setInterval(() => STATUS.apply(), 2000);

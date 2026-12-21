@@ -2780,6 +2780,17 @@ offene Verbindungen (z. B. Handy-App) und beendet den Rest dann hart. In der Kon
 3. Stürzt das HUD ab, wird es hart beendet (z. B. Arbeitsspeicher voll) oder hängt es 3 Minuten, startet Jarvis es selbst
    neu. In der Konsole steht dann eine Zeile mit **FEHLER: HUD …** und darunter die letzten Zeilen aus
    `jarvis/data/logs/hud.log`. Ist es wieder da, kommt eine Push-Meldung „wieder erreichbar“ mit der Ausfallzeit.
+4. Unter dem Kreis steht jetzt die **Ursache** (z. B. „Jarvis-Server gestoppt oder abgestürzt“, „Server-Rechner antwortet
+   nicht“, „Jarvis am PC antwortet nicht“). Antippen zeigt Schritt für Schritt, was zu tun ist, mit Knopf **AMP öffnen**
+   und **Neu prüfen**.
+5. Während des Selbst-Updates wird der Kreis **lila** („Jarvis aktualisiert sich“, mit dem aktuellen Schritt). Nichts tun,
+   danach kommt eine Push-Meldung.
+6. Stürzt Ollama, OpenJarvis oder die Stimme ab, startet Jarvis nur diesen Dienst neu (Konsole: **FEHLER: Dienst …**,
+   Push „Dienst neu gestartet“). Früher hat ein einzelner Absturz ganz Jarvis beendet.
+
+**AMP meldet „Unable to start server. No specific reason was given“:** Meist fehlt der Ordner `jarvis/app` oder er ist
+halb fertig (z. B. Update unterbrochen). Im File Manager `jarvis/` ansehen, dann **Update** und danach **Start**.
+Hilft das nicht: die letzten Zeilen der Konsole kopieren.
 
 ## HUD-Passwort anzeigen
 

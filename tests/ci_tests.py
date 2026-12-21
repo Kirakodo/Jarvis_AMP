@@ -76,6 +76,8 @@ TESTS: list[dict] = [
     dict(name="AMP-Stop hängt nie (Token-Helfer, Kill von außen)", cmd=[["py", "tests/stop_absicherung_test.py"]], s=2),
     dict(name="HUD-Wächter (Absturz/Kill/Hängen melden + neu starten, App-Zugang bleibt)", on="linux",
          cmd=[["bash", "tests/hud_waechter_test.sh"]], s=40),
+    dict(name="Server-Ausfall: Dienste neu starten statt Jarvis zu beenden, Update-Anzeige, Ursache im HUD", on="linux",
+         cmd=[["bash", "tests/server_ausfall_test.sh"]], s=30),
     dict(name="Visi: Gesicht statt Kreis (eingebaut, Einstellungen, Gefühle an alle Geräte, Sprache, Echo Spot)", cmd=[["py", "tests/visi_test.py"]], s=35),
     dict(name="Jarvis-Kreis-Stil je Gerät (Auge, Glut-Kugel, Gyroskop, Designer, Sprache)", cmd=[["py", "tests/kern_test.py"]], s=30),
     dict(name="Designer: PC und Handy getrennt, Echo Spot / R1 im Designer (Server, Sprache, HUD)", cmd=[["py", "tests/design_test.py"]], s=30),

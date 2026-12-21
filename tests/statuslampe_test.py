@@ -121,9 +121,14 @@ def offs():
     return [b for p, b in SENT if p == "services/light/turn_off"]
 
 
-async def fertig(t=3.0):
-    end = asyncio.get_running_loop().time() + t
-    while h._sl_lauf["task"] and not h._sl_lauf["task"].done() and asyncio.get_running_loop().time() < end:
+async def fertig(t=10.0):
+    # Wartet, bis keine Lampen-Folge mehr läuft und auch keine nachfolgende startet (z. B. „verpasst“ nach einem Alarm).
+    # Auf Windows-Runnern sind Timer grob (~15 ms), eine feste kurze Wartezeit reichte dort nicht.
+    loop = asyncio.get_running_loop()
+    end, ruhig = loop.time() + t, 0.0
+    while loop.time() < end and ruhig < 0.3:
+        laeuft = h._sl_lauf["task"] and not h._sl_lauf["task"].done()
+        ruhig = 0.0 if laeuft else ruhig + 0.02
         await asyncio.sleep(0.02)
     await asyncio.sleep(0.05)
 
