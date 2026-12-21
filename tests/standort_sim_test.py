@@ -80,9 +80,13 @@ async def main():
     h.gs_pause(PC, False)
     g = h._gs_load()["geraete"][PC]
     check(not g["pause_t"] and abs(g["start_m"] - s1) < 2, "Weiter: läuft ab der Pausenstelle")
+    # Bezug ist die Stelle direkt vor dem Tempo-Wechsel: seit "Weiter" läuft die Strecke mit 10 m/s weiter,
+    # auf langsamen Windows-Runnern vergehen bis hier schnell > 0,3 s (früher Vergleich mit s1 -> wackelig)
+    t_a, s_a = time.time(), h._gs_strecke(h._gs_load()["geraete"][PC])
     h.gs_tempo(PC, 5)
+    t_b = time.time()
     g = h._gs_load()["geraete"][PC]
-    check(g["kmh"] == 5 and abs(g["start_m"] - s1) < 3, "Tempo ändern: gleiche Stelle, neues Tempo")
+    check(g["kmh"] == 5 and s_a - 1 <= g["start_m"] <= s_a + 10 * (t_b - t_a) + 1, "Tempo ändern: gleiche Stelle, neues Tempo")
     h.gs_aus(PC)
 
     # ---------- Orte, GPX ----------
