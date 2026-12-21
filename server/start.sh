@@ -191,14 +191,21 @@ self_update() {
   echo "[Auto-Update] Neuer Stand ${sha:0:7} (${why:-automatisch}). Jarvis stoppt kurz, aktualisiert sich und startet neu."
   trap '' TERM INT
   stop_services
-  trap 'echo "[Auto-Update] Abgebrochen."; exit 0' TERM INT
+  # Waehrend des Updates antwortet ein kleiner Ersatz auf dem Port: App/PC zeigen "Jarvis aktualisiert sich" statt "Keine Verbindung"
+  echo "Jarvis-Dateien laden" > data/wartung.txt
+  "$R/openjarvis/.venv/bin/python" -I "$R/app/server/wartung.py" "$HUD_PORT" "$R/data" >> data/logs/wartung.log 2>&1 &
+  local wpid=$!
+  trap 'kill "$wpid" 2>/dev/null; echo "[Auto-Update] Abgebrochen."; exit 0' TERM INT
   rm -rf app.new app.tgz
   echo "[Auto-Update 1/3] Jarvis-Dateien laden"
   if dl "https://codeload.github.com/${JARVIS_REPO:-Kirakodo/Jarvis_AMP}/tar.gz/$sha" app.tgz \
      && mkdir app.new && tar -xzf app.tgz -C app.new --strip-components=1 && [[ -f app.new/server/start.sh ]]; then
     rm -rf app.alt && mv app app.alt && mv app.new app
     echo "[Auto-Update 2/3] Installieren (laedt nur Geaendertes)"
-    if bash app/server/install.sh; then
+    echo "Installieren" > data/wartung.txt
+    if bash app/server/install.sh | while IFS= read -r l; do
+         printf '%s\n' "$l"; [[ $l =~ ^\[([0-9]+/[0-9]+)\]\ (.*)$ ]] && printf 'Installieren %s: %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" > data/wartung.txt
+       done; then
       ok=1
       echo "$sha" > app/VERSION
       rm -rf app.alt
@@ -210,14 +217,47 @@ self_update() {
     echo "[Auto-Update] FEHLER: Neuer Stand konnte nicht geladen werden. Der alte Stand bleibt."
   fi
   rm -rf app.new app.tgz
+  echo "Jarvis startet neu" > data/wartung.txt
+  kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null   # Port fuer das HUD freigeben
+  rm -f data/wartung.txt
   echo "$([[ $ok == 1 ]] && echo ok || echo fehler) $sha $(date +%s)" > data/selfupdate.done
   echo "[Auto-Update 3/3] $([[ $ok == 1 ]] && echo "Fertig in $(_dur $((SECONDS - t0)))." || echo "Nicht installiert.") Jarvis startet neu ..."
   exec bash "$R/app/server/start.sh"
 }
 
+SCRIPT_PID=$$
 source app/server/progress.sh   # busy/dl: "laeuft noch"-Meldungen in der Konsole
 START_T=$SECONDS
 step() { echo "[Start $1] $2 ($(_dur $((SECONDS - START_T))) seit Start)"; }
+
+# Dienst am Laufen halten: Stuerzt Ollama, OpenJarvis oder Piper ab (z. B. Speicher voll), startet nur dieser
+# Dienst neu. Frueher hat ein einziger abgestuerzter Dienst ganz Jarvis beendet, App und PC sahen dann
+# "Keine Verbindung" (Sven 21.12.). Jeder Ausfall steht in der Konsole und in data/dienst.ausfall (HUD meldet ihn per Push).
+dienst_mark() { printf '%s\t%s\t%s\n' "$(date +%s)" "$1" "$2" >> data/dienst.ausfall; }
+dienst() { # dienst <name> <log> <befehl...>
+  local name=$1 log=$2; shift 2
+  ( n=0; cp=0
+    trap '[[ $cp != 0 ]] && kill -TERM "$cp" 2>/dev/null; exit 0' TERM INT
+    while :; do
+      t0=$SECONDS
+      "$@" >> "$log" 2>&1 &
+      cp=$!
+      wait "$cp"; rc=$?
+      [[ -f data/hud.stop ]] && exit 0
+      kill -0 "$SCRIPT_PID" 2>/dev/null || exit 0
+      sleep 3; [[ -f data/hud.stop ]] && exit 0   # AMP-Stopp trifft oft zuerst die Dienste
+      up=$((SECONDS - t0))
+      if (( up < 60 )); then n=$((n + 1)); else n=1; fi
+      why="Code $rc"; [[ $rc == 137 ]] && why="Code 137, hart beendet - oft Arbeitsspeicher voll"
+      if (( n <= 3 || n % 10 == 0 )); then
+        echo "FEHLER: Dienst \"$name\" wurde beendet ($why, nach $(_dur "$up")). Jarvis startet ihn neu, alles andere laeuft weiter. Letzte Zeilen aus $log:"
+        grep -av '^[[:space:]]*$' "$log" 2>/dev/null | tail -n 15 | cut -c1-220 | sed 's/^/  | /'
+      fi
+      dienst_mark "$name" "$why"
+      w=$(( n < 2 ? 3 : (n * 5 > 60 ? 60 : n * 5) )); sleep "$w"
+    done ) &
+  PIDS+=($!); svc $! "$name" "$log"
+}
 
 wait_url() { # wait_url <url> <sekunden> [<name>]: meldet sich alle 15 s, solange gewartet wird
   local i
@@ -270,10 +310,10 @@ print(f'  Fertig: {name} in {int(time.time()-t0)} s.')
 " "$OLLAMA_HOST" "$1" "${2:-$PROGRESS_EVERY}"
 }
 
+rm -f data/hud.stop data/wartung.txt   # vom letzten Stopp/Update (sonst starten abgestuerzte Dienste nicht neu)
 # 1) Ollama
 step 1/5 "Ollama (Sprachmodell) starten"
-tools/ollama/bin/ollama serve >> data/logs/ollama.log 2>&1 &
-PIDS+=($!); svc $! "Ollama (Sprachmodell)" data/logs/ollama.log
+dienst "Ollama (Sprachmodell)" data/logs/ollama.log tools/ollama/bin/ollama serve
 wait_url "$OLLAMA_HOST/api/tags" 60 Ollama || echo "WARNUNG: Ollama antwortet nicht."
 CORES=$(nproc 2>/dev/null || echo ?)
 PHYS=$(lscpu -p=Core,Socket 2>/dev/null | grep -v '^#' | sort -u | wc -l)
@@ -408,13 +448,11 @@ busy "Modell $MODEL vorladen" preload && echo "Modell $MODEL geladen." || echo "
 
 # 4) OpenJarvis-Server (nur lokal)
 step 4/5 "OpenJarvis (Kern) und Piper (Stimme) starten"
-(cd openjarvis && exec .venv/bin/jarvis serve --host 127.0.0.1 --port 8000 \
-   --engine ollama --model "$MODEL" --agent "$AGENT") >> data/logs/openjarvis.log 2>&1 &
-PIDS+=($!); svc $! "OpenJarvis (Kern)" data/logs/openjarvis.log
+oj_serve() { cd openjarvis && exec .venv/bin/jarvis serve --host 127.0.0.1 --port 8000 --engine ollama --model "$MODEL" --agent "$AGENT"; }
+dienst "OpenJarvis (Kern)" data/logs/openjarvis.log oj_serve
 
 # 5) Piper-Sprachdienst (nur lokal)
-tts/.venv/bin/python -I app/server/tts/tts_server.py >> data/logs/tts.log 2>&1 &
-PIDS+=($!); svc $! "Piper (Stimme)" data/logs/tts.log
+dienst "Piper (Stimme)" data/logs/tts.log tts/.venv/bin/python -I app/server/tts/tts_server.py
 
 # Waechter fuer das Selbst-Update (endet, sobald das HUD ein Update anfordert)
 upd_watch() {
@@ -460,5 +498,6 @@ for p in "${PIDS[@]}"; do
     [[ -n "${SVC_LOG[$p]}" && -f "${SVC_LOG[$p]}" ]] && tail -n 25 "${SVC_LOG[$p]}" | sed 's/^/  | /'
   fi
 done
-echo "FEHLER: Ein Dienst wurde beendet, siehe data/logs/. Jarvis stoppt."
+hud_mark "Jarvis wurde nach einem Dienst-Absturz beendet"
+echo "FEHLER: Ein Dienst wurde beendet, siehe data/logs/. Jarvis stoppt. In AMP auf \"Start\" klicken."
 stop_all
