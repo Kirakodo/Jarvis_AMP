@@ -267,7 +267,9 @@ Per Sprache: „Speichere die Wand als Überwachung“, „Baue die Wand Überwa
 
 Das Menü (PC: **Funktionen**, Handy: **Mehr**) fasst ähnliche Funktionen zusammen. Ein Gruppen-Eintrag öffnet die zuletzt
 benutzte Funktion der Gruppe, oben im Fenster wechselst du mit Reitern. Jede Gruppe öffnet am PC über den ganzen
-Bildschirm (wie 3D-Scan). Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit großen Karten:
+Bildschirm (wie 3D-Scan). Jedes Gruppen-Fenster hat oben dieselbe große Überschrift mit **Neu laden**; Fenster vom
+Server (Programmieren, Claude-Aufträge …) erscheinen im eigenen Farbthema ohne Adressleiste.
+Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit großen Karten:
 
 | Gruppe | Reiter |
 | --- | --- |

@@ -132,6 +132,7 @@ TESTS: list[dict] = [
     dict(name="Jarvis-Felder (Häkchen, Regler, Farbe, Zeit im Jarvis-Look, Echo-Einstellungen übernehmen alles)", cmd=[["node", "tests/felder_test.js"]], s=1),
     dict(name="Monitorwand (Wand-Ansichten speichern, Verlauf, Archiv)", cmd=[["py", "tests/wall_test.py"]], s=30),
     dict(name="Werkzeuge in Bereichen (kürzerer KI-Prompt, Nachladen, Namen bleiben)", cmd=[["py", "tests/werkzeuge_test.py"]], s=34),
+    dict(name="Fenster-Design (Server-Fenster nie weiß, gleiche Kopfzeile in allen Gruppen-Fenstern)", cmd=[["py", "tests/fenster_design_test.py"]], s=30),
     dict(name="Versandkonto + Mail-Designer", cmd=[["py", "tests/maildesign_test.py"]], s=37),
     dict(name="Selbst-Anpassung (Popups abbestellen, CSS, Code-Auftrag)", cmd=[["py", "tests/anpassen_test.py"]], s=32),
     dict(name="Schutz vor versteckten Anweisungen (Prompt-Injection, git-Backup-Kampagne)", cmd=[["py", "tests/injektion_test.py"]], s=34),
