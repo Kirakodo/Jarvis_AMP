@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 try:
@@ -146,11 +147,13 @@ async def main():
     KI["kaputt"] = False
 
     # Normales Tempo: Uhr läuft in Sim-Minuten je Sekunde, steht während des Denkens
+    t_vor = time.monotonic()
     r = (await c.post("/j/sim", json={"aktion": "start", "anzahl": 1, "einstellungen": {"tempo": "sehr_schnell", "gehirn": "regeln"}})).json()
     nid = r["sims"][0]["id"]
     await asyncio.sleep(1.6)
     t = h.sim_get(nid)["t"]
-    check(40 <= t <= 110, f"Tempo 1 Sim-Std./Sek.: nach ~1,6 s {t:.0f} Sim-Minuten")
+    el = time.monotonic() - t_vor  # echte Zeit messen: auf langsamen Windows-Runnern schläft sleep(1.6) gut 2 s
+    check(40 <= t <= 60 * el + 15, f"Tempo 1 Sim-Std./Sek.: nach {el:.1f} s {t:.0f} Sim-Minuten")
 
     # Log-Endpunkt für Zeitraffer, Karte
     r = (await c.get(f"/j/sim/{a}/log?ab=0&n=50")).json()
