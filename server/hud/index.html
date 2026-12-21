@@ -16922,6 +16922,7 @@ const SHOW = (() => {
   }
   return {
     open, close, ask, minimize, restore, load, save, area, mob, focus: id => { const W = S.wins.get(id); if (W) focus(W); },
+    dock(id, d) { const W = S.wins.get(id); if (W && W.dock !== (d || "")) setDock(W, d); },
     /* Fenster-Arten, die erst nach SHOW.load (wiederhergestellte Fenster) dazukommen (chlog, sim, fn, recap …):
        schon offene Fenster dieser Art waren leer (Rückfall R.text) und mit Bild-Symbol -> jetzt neu zeichnen. */
     addType(name, fn, icon) {
@@ -34361,7 +34362,7 @@ const HUB = (() => {
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
     { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
-    { id: "g-kamera", n: "Kamera", i: "i-cam", g: "tools", hub: ["camwin", "mimik", "vrules", "vxwin"], menu: true, noName: true, say: ["kamera-gruppe", "kamera-werkzeuge", "kamera-funktionen", "kamerawerkzeuge"] },
+    { id: "g-kamera", n: "Kamera", i: "i-cam", g: "tools", hub: ["camwin", "mimik", "vrules", "vxwin"], noName: true, say: ["kamera-gruppe", "kamera-werkzeuge", "kamera-funktionen", "kamerawerkzeuge"] },
     { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["dcb", "maildesign"], say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
     { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["geist", "daten", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
     /* Sven (21.12.): alles fürs Programmieren in einer eigenen Gruppe "Develop" (Programmieren, Claude-Aufträge, Sicherheitstests, RE-Labor). */
@@ -34399,9 +34400,16 @@ const HUB = (() => {
   const members = h => (h.hub || []).filter(id => ACT(id));
   const hubOf = id => { const a = ACT(id); return a && a.in ? ACT(a.in) : null; };
   const V = () => (typeof VIEWS !== "undefined" ? VIEWS : null);
-  /* Mitglieder, die ein Web-Fenster vom Server öffnen (keine eigene Ansicht): bekommen die Reiter oben im Anzeige-Fenster */
+  /* Mitglieder, die ein Anzeige-Fenster öffnen (keine eigene Ansicht: Web-Fenster vom Server, Kamera-Fenster …):
+     bekommen die Reiter oben im Anzeige-Fenster und öffnen am PC groß wie die übrigen Gruppen-Fenster. */
   const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster" };
-  const webWin = id => (WEB[id] && typeof SHOW !== "undefined" ? SHOW.list().find(W => W.data && W.data.type === "web" && W.data.url === WEB[id]) : null) || null;
+  const SWT = { camwin: d => d.type === "cam", mimik: d => d.type === "tile" && d.id === "camera", vrules: d => d.type === "vrules", vxwin: d => d.type === "vx", meeting: d => d.type === "meeting", show: d => d.type === "ask" };
+  const webWin = id => {
+    const t = WEB[id] ? (d => d.type === "web" && d.url === WEB[id]) : SWT[id];
+    return (t && typeof SHOW !== "undefined" ? SHOW.list().find(W => W.data && t(W.data)) : null) || null;
+  };
+  /* Sven (21.12.): alle Gruppen öffnen wie Kreativ (3D-Scan): am PC über den ganzen Bildschirm, Reiter oben */
+  const big = W => { if (!W || W.data.wall || SHOW.mob() || W.dock === "max") return; try { SHOW.dock(W.id, "max"); } catch {} };
 
   /* ---- In ACTS eintragen: Gruppe an die Stelle ihres ersten Mitglieds, Mitglieder bekommen a.in ---- */
   function install() {
@@ -34445,11 +34453,11 @@ const HUB = (() => {
        und taten nichts (Sven 21.12.: „die neuen Sachen tun nichts, wenn ich sie anklicke“). Dann normal öffnen, alte schließen. */
     if (!v.FE(to)) {
       const W0 = v.winOf(from) || webWin(from);
-      const r0 = W0 && !W0.min ? W0.el.getBoundingClientRect() : null;
+      const r0 = W0 && !W0.min && W0.dock !== "max" ? W0.el.getBoundingClientRect() : null;
       runAct(to);
-      /* aus einem Fenster heraus: neues Fenster an dieselbe Stelle (wie bei Reitern üblich) */
+      /* aus einem Fenster heraus: neues Fenster an dieselbe Stelle (wie bei Reitern üblich), sonst groß */
       const Wn = webWin(to);
-      if (r0 && r0.width && Wn && Wn !== W0 && !SHOW.mob()) try { SHOW.setGeom(Wn.id, { x: r0.left, y: r0.top, w: r0.width, h: r0.height }, false); } catch {}
+      if (Wn && Wn !== W0 && !SHOW.mob()) try { if (r0 && r0.width && W0.data.wall) SHOW.setGeom(Wn.id, { x: r0.left, y: r0.top, w: r0.width, h: r0.height }, false); else big(Wn); } catch {}
       setTimeout(() => { try { if (W0) { if (W0 !== Wn && SHOW.get(W0.id)) SHOW.close(W0.id, true); } else if (v.isOpen(from)) v.close(from); } catch {} }, 0);
       return;
     }
@@ -34474,20 +34482,24 @@ const HUB = (() => {
   }
 
   /* ---- Auswahlmenü für Gruppen ohne eigene Fenster (Anzeige) ---- */
+  /* Sven (21.12.): kein kleines Auswahlmenü mehr. Gruppen, deren Funktionen keine eigenen Fenster haben (Mitschreiben,
+     Anzeige), öffnen wie Kreativ groß über den ganzen Bildschirm: Kopf mit Gruppenname, darunter je Funktion eine große Karte. */
+  const INFO = { listen: "Nur mitschreiben, am Ende Notizen und Aufgaben", meeting: "Mitschreiben mit Info-Karten zu den Themen", uebersetzer: "Jede Quelle live übersetzen",
+    show: "Bilder, Dateien, Seiten in Fenstern zeigen", wall: "Alle Fenster als Monitorwand", screen: "Bildschirm teilen und zeigen", wb: "Weltblick: Karte, Nachrichten, Lage" };
   let pop = null;
-  function menu(h, anchor) {
+  function menu(h) {
     if (!pop) {
-      pop = document.createElement("div"); pop.id = "hub-pop"; pop.className = "hub-pop"; pop.hidden = true; document.body.appendChild(pop);
-      pop.addEventListener("click", e => { const b = e.target.closest("[data-hid]"); if (!b) return; e.stopPropagation(); pop.hidden = true; setLast(pop.dataset.h, b.dataset.hid); runAct(b.dataset.hid); });
-      document.addEventListener("click", e => { if (pop && !pop.hidden && !e.target.closest("#hub-pop") && Date.now() - (+pop.dataset.t || 0) > 250) pop.hidden = true; });
+      pop = document.createElement("section"); pop.id = "hub-pop"; pop.className = "hub-page"; pop.hidden = true; pop.setAttribute("role", "dialog"); document.body.appendChild(pop);
+      pop.addEventListener("click", e => {
+        if (e.target.closest("[data-hubx]")) { pop.hidden = true; return; }
+        const b = e.target.closest("[data-hid]"); if (!b) return; e.stopPropagation(); pop.hidden = true; const id = b.dataset.hid; setLast(pop.dataset.h, id); runAct(id);
+        setTimeout(() => big(webWin(id)), 300); });
+      document.addEventListener("keydown", e => { if (e.key === "Escape" && pop && !pop.hidden) pop.hidden = true; });
     }
-    pop.dataset.h = h.id; pop.dataset.t = Date.now();
-    pop.innerHTML = `<div class="hub-pop-t"><svg class="i"><use href="#${h.i}"/></svg>${esc(h.n)}</div>` + members(h).map(id => { const a = ACT(id);
-      return `<button data-hid="${id}"><svg class="i"><use href="#${a.i}"/></svg>${esc(a.n)}</button>`; }).join("");
-    pop.style.left = pop.style.top = pop.style.right = pop.style.bottom = "";
-    const r = anchor && anchor.getBoundingClientRect && anchor.getBoundingClientRect();
-    if (r && r.width && !document.body.classList.contains("mobile")) { pop.style.top = Math.min(innerHeight - 220, r.bottom + 6) + "px"; pop.style.left = Math.max(10, Math.min(innerWidth - 240, r.left)) + "px"; }
-    pop.classList.toggle("hub-pop-c", !(r && r.width) || document.body.classList.contains("mobile"));
+    pop.dataset.h = h.id; pop.setAttribute("aria-label", h.n);
+    pop.innerHTML = `<div class="hub-page-head"><svg class="i"><use href="#${h.i}"/></svg><b>${esc(h.n)}</b><button type="button" class="hub-page-x" data-hubx title="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>`
+      + `<div class="hub-page-grid">` + members(h).map(id => { const a = ACT(id);
+      return `<button type="button" data-hid="${id}"><svg class="i"><use href="#${a.i}"/></svg><b>${esc(a.n)}</b>${INFO[id] ? `<small>${esc(INFO[id])}</small>` : ""}</button>`; }).join("") + `</div>`;
     pop.hidden = false;
     return true;
   }
@@ -34519,7 +34531,7 @@ const HUB = (() => {
   function scan() {
     const v = V(); if (!v) return;
     for (const h of ACTS.filter(a => a.hub && !a.menu)) for (const id of members(h)) {
-      if (!v.FE(id)) { const W = webWin(id); if (W) strip(W.el, id, h); continue; }
+      if (!v.FE(id)) { const W = webWin(id); if (W) { const neu = !W.el.querySelector(":scope > .hub-tabs"); strip(W.el, id, h); if (neu) big(W); } continue; }
       const el = v.el(id); if (!el) continue;
       if (v.isOpen(id)) { strip(el, id, h); setLast(h.id, id); }
     }
@@ -34569,13 +34581,32 @@ const HUB = (() => {
   body.mobile .hub-tabs { padding: 6px 10px; gap: 6px; }
   /* PC: Fenster einer Gruppe haben feste, gleiche Größe. Vorher wuchs das (mittig gesetzte) Fenster, während der Inhalt nachlud,
      und sprang beim Reiterwechsel auf eine andere Breite/Höhe: das wirkte ruckelig. */
-  body:not(.mobile) section.dlg.hub-win:not(.in-sw) { width: min(1180px, 94vw) !important; height: min(880px, 90vh) !important; max-height: 90vh !important; }
+  /* Sven (21.12.): alle Gruppen-Fenster wie Kreativ (3D-Scan) über den ganzen Bildschirm */
+  body:not(.mobile) section.dlg.hub-win:not(.in-sw) { left: 0 !important; top: 0 !important; transform: none !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: 100vh !important; border-radius: 0 !important; border-width: 0 !important; box-shadow: none !important; }
   body:not(.mobile) section.dlg.hub-win:not(.in-sw) > .dlg-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
   /* Während des Wechsels: kein Überblenden/Verschieben, damit nichts durchblitzt */
   body.hub-swap .dlg-bg { transition: none !important; }
   body.hub-swap section.dlg.hub-win { transition: none !important; animation: none !important; }
   body.mobile .hub-tabs > button { padding: 7px 11px; font-size: 13px; }
   /* Auswahlmenü (Gruppe Anzeige) */
+  /* Gruppen-Seite (Mitschreiben, Anzeige): ganzer Bildschirm wie 3D-Scan, große Karten je Funktion */
+  .hub-page { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; background: var(--surf, #07111d); }
+  .hub-page[hidden] { display: none !important; }
+  .hub-page-head { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  .hub-page-head > .i { width: 22px; height: 22px; stroke: var(--accent); }
+  .hub-page-head b { font: 700 18px/1 var(--display, inherit); letter-spacing: .2em; text-transform: uppercase; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  body.mobile .hub-page-head b { font-size: 15px; letter-spacing: .12em; }
+  .hub-page-x { flex: none; margin-left: auto; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--fg, #dbe7f3); cursor: pointer; }
+  .hub-page-x .i { width: 18px; height: 18px; }
+  .hub-page-grid { flex: 1 1 auto; overflow-y: auto; padding: 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; align-content: start; }
+  .hub-page-grid > button { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 20px; min-height: 140px; border-radius: 14px; border: 1px solid var(--line); background: rgba(var(--acc-rgb, 34, 211, 238), .04); color: var(--fg, #dbe7f3); cursor: pointer; text-align: left; font: inherit; }
+  .hub-page-grid > button:hover { border-color: var(--accent); background: var(--accent-dim); }
+  .hub-page-grid > button .i { width: 30px; height: 30px; stroke: var(--accent); }
+  .hub-page-grid > button b { font: 700 16px/1.2 var(--body, inherit); }
+  .hub-page-grid > button small { color: var(--muted); font-size: 13px; line-height: 1.35; }
+  body.mobile .hub-page { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
+  body.mobile .hub-page-grid { grid-template-columns: 1fr 1fr; padding: 12px; gap: 10px; }
+  body.mobile .hub-page-grid > button { min-height: 120px; padding: 14px; }
   .hub-pop { position: fixed; z-index: 90; min-width: 220px; padding: 8px; border-radius: 14px; border: 1px solid var(--line-strong); background: rgba(var(--panel-rgb, 8, 20, 34), .97); box-shadow: 0 18px 50px rgba(0,0,0,.55); display: flex; flex-direction: column; gap: 4px; }
   .hub-pop.hub-pop-c { left: 50% !important; top: auto !important; bottom: calc(90px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: min(320px, 92vw); }
   .hub-pop-t { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; font: 700 12px/1 var(--display, inherit); letter-spacing: .2em; text-transform: uppercase; color: var(--hi, #e6f6ff); border-bottom: 1px solid var(--line); margin-bottom: 4px; }
