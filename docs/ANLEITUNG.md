@@ -271,17 +271,22 @@ benutzte Funktion der Gruppe, oben im Fenster wechselst du mit Reitern:
 | Gruppe | Reiter |
 | --- | --- |
 | Gedächtnis | Gedächtnis · Verlauf · Gehirn |
-| Server | AMP · Root-Server |
-| Virtuelle Geräte | Android · Windows · Linux |
-| Geräte | Geräte (ESP) · Knoten · Rabbit R1 · Echo Spot · WLAN-Sensor |
+| Mitschreiben & Übersetzen | Zuhören · Meeting · Live-Übersetzer (Auswahlmenü) |
+| Server | AMP · Root-Server · Minecraft-Netzwerk · Hacker-Terminal |
+| Geräte | Geräte (ESP) · Knoten · Rabbit R1 · Echo Spot · WLAN-Sensor · Netz-Radar · Signale |
 | Fernwartung | Fernsteuerung · Diagnose |
-| Labore | Daten-Labor · RE-Labor · Simulationen |
-| Kreativ | 3D-Scan · Avatar-Modus · Crucible (3D-Szenen) · Mail-Designer |
-| Anzeige | Anzeige · Monitorwand · Bildschirm (Auswahlmenü) |
+| Sicherheit | Sicherheit · Deepfake-Prüfer |
+| Simulieren | Android · Windows · Linux · Standort simulieren · Simulationen |
+| Kamera | Kamera-Fenster · Gesicht & Mimik · Tätigkeiten · Kamera-Analyse (Auswahlmenü) |
+| Kommunikation | Discord-Bots · Mail-Designer |
+| **Develop** | Programmieren · Claude-Aufträge · Sicherheitstests · RE-Labor |
+| Labore | Verbund-Geist · Daten-Labor · Acumen · Digitaler Zwilling |
+| Kreativ | 3D-Scan · Avatar-Modus · Crucible (3D-Szenen) |
+| Anzeige | Anzeige · Monitorwand · Bildschirm · Weltblick (Auswahlmenü) |
 | KI & Stimme | KI-Werkzeuge · Stimme |
 
 Alles Bisherige geht weiter: „Öffne AMP“, Widgets, Favoriten/Leiste, Kacheln „Schnellstart“, Wand-Ansichten, „Zuletzt offen“.
-Neu per Sprache: „Öffne Labore“, „Öffne Server“, „Öffne virtuelle Geräte“ … Einzelne Funktionen lassen sich im Designer
+Neu per Sprache: „Öffne Develop“, „Öffne Labore“, „Öffne Server“, „Öffne virtuelle Geräte“ … Einzelne Funktionen lassen sich im Designer
 (Reiter **Leiste**) weiter anheften.
 
 ## Handgesten vor der Kamera
@@ -729,7 +734,7 @@ Jarvis arbeitet wie ein Agent: Er zerlegt Aufträge, nutzt Werkzeuge, prüft sei
 ## Programmieren (Jarvis als Programmier-KI)
 
 Jarvis schreibt, erklärt, prüft und repariert Code in deinen Projekten. Die Projekte liegen auf dem Server (`data/code/<name>`).
-Alles geht per Sprache; das Fenster **Programmieren** (Gruppe Labore) zeigt Projekte, Aufträge, Änderungen und Einstellungen.
+Alles geht per Sprache; das Fenster **Programmieren** (Gruppe Develop) zeigt Projekte, Aufträge, Änderungen und Einstellungen.
 
 - **Projekt holen:** „Hol das Repo WeatherNow zum Programmieren“ (nur deine eigenen Repos; fremde erst in den Einstellungen erlauben).
   Jarvis erkennt Sprachen, Frameworks, Stil, Tests und liest Projekt-Regeln (CLAUDE.md, AGENTS.md). Das landet auch im Gehirn.
