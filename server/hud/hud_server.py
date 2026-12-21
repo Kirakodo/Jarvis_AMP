@@ -5396,7 +5396,8 @@ async def ha_req(method: str, path: str, body=None, timeout: float = 15.0):
 # kamera = Kamera-Regel, selbst = Jarvis von sich aus (Ziele). Ausschalten darf Jarvis immer, außer bei „nie“/Ausnahmen.
 _licht_quelle: contextvars.ContextVar[str] = contextvars.ContextVar("jarvis_licht_quelle", default="befehl")
 LICHT_QUELLEN = {"alarm": "Alarm (Licht blinkt)", "bio": "Biosignal (Licht dimmen bei Stress)",
-                 "kamera": "Kamera-Regeln (z. B. Licht bei Bewegung)", "selbst": "Jarvis von sich aus (Ziele, Gedanken)"}
+                 "kamera": "Kamera-Regeln (z. B. Licht bei Bewegung)", "selbst": "Jarvis von sich aus (Ziele, Gedanken)",
+                "status": "Status-Lampe (Anrufe, Meldungen)"}
 LICHT_FELDER = {"licht_jarvis", "licht_befehl", "licht_von", "licht_bis", "licht_dunkel", "licht_anwesend", "licht_ruhe",
                 "licht_ruhe_max", "licht_ausnahmen"} | {f"licht_q_{k}" for k in LICHT_QUELLEN}
 PLAIN_FIELDS |= LICHT_FELDER
@@ -104188,6 +104189,623 @@ TOOL_BEREICHE.append(("kimodelle", "KI-Modelle je Aufgabe", ("ki_aufgaben",),
                       "Welche KI für welche Aufgabe (Programmieren, Bilder, Texte …), Steckbrief/Werte je Modell, alles optimieren"))
 _TB_NAME["kimodelle"] = "KI-Modelle je Aufgabe"
 
+
+
+# ---------------- Status-Lampe (Home Assistant): je Auslöser frei einstellbar ----------------
+# Sven (21.12.): „Gib mir mehr Optionen für die Status-Lampe: wann sie blinkt, wie sie blinkt, welche Farben, soll sie nur angehen,
+# wie oft sie blinkt, alles einstellbar bei verschiedenen Auslösern. Genauso mehr Optionen für Anrufe.“
+# Eine oder mehrere HA-Lampen (light.…) zeigen Ereignisse an. Je Auslöser: an/aus, eigene Lampen, Muster (nur an, blinken,
+# doppelt, pulsieren, Farbwechsel, HA-Blitz), Farbe(n), Helligkeit, Anzahl, Tempo, Dauer, danach (zurück/aus/an lassen),
+# Zeitfenster, Ruhezeit, Wichtigkeit, Wiederholen. Vorher-Zustand wird gemerkt und danach wiederhergestellt.
+# Anrufe: Handy (HA-Companion-App, sensor.*_phone_state: klingelt, Gespräch, verpasst) und Jarvis-Telefon (Jarvis ruft an, du rufst an).
+# Licht-Regeln gelten weiter (Quelle "status", Alarme Quelle "alarm"). Einstellungen: kv "statuslampe".
+SL_MUSTER = {"an": "Nur anschalten (Dauerlicht)", "blinken": "Blinken", "doppelt": "Doppelblitz", "pulsieren": "Pulsieren (sanft)",
+             "wechsel": "Farbwechsel (Farbe 1 ↔ 2)", "ha_kurz": "HA-Blitz kurz", "ha_lang": "HA-Blitz lang"}
+SL_DANACH = {"zurueck": "Wie vorher", "aus": "Ausschalten", "an": "In der Farbe anlassen"}
+SL_RUHE = {"normal": "Wie sonst", "gedimmt": "Nur gedimmt", "aus": "Gar nicht"}
+SL_TEMPO = {"langsam": (900, 900), "normal": (500, 500), "schnell": (200, 200), "hektisch": (100, 100)}
+# Auslöser: Schlüssel -> (Name, Gruppe, laufend?, Standard). laufend = Ereignis hat ein Ende (Lampe läuft bis dahin, wenn Anzahl 0).
+_SL_A = {
+    "alarm_rot": ("Alarm (rot)", "Alarme", False, dict(an=True, muster="blinken", farbe="#ff0000", anzahl=8, tempo="normal", ruhe="aus", prio=9)),
+    "alarm_orange": ("Warnung (orange)", "Alarme", False, dict(an=True, muster="blinken", farbe="#ff8800", anzahl=4, tempo="normal", ruhe="aus", prio=7)),
+    "handy_klingelt": ("Handy klingelt (Anruf kommt rein)", "Anrufe", True,
+                       dict(an=True, muster="blinken", farbe="#00ff66", anzahl=0, tempo="normal", max_s=60, prio=8)),
+    "handy_gespraech": ("Handy: Gespräch läuft", "Anrufe", True,
+                        dict(an=False, muster="an", farbe="#ff0040", hell=40, anzahl=0, max_s=3600, prio=4)),
+    "handy_verpasst": ("Anruf verpasst", "Anrufe", False,
+                       dict(an=True, muster="doppelt", farbe="#ff8800", anzahl=3, tempo="normal", wdh_s=300, wdh_max=3, prio=6)),
+    "handy_raus": ("Du rufst vom Handy an", "Anrufe", True, dict(an=False, muster="pulsieren", farbe="#3b82f6", anzahl=0, max_s=60, prio=4)),
+    "jarvis_ruft_an": ("Jarvis ruft dich an", "Anrufe", True,
+                       dict(an=True, muster="pulsieren", farbe="#22d3ee", anzahl=0, tempo="normal", max_s=60, prio=8)),
+    "jarvis_angerufen": ("Du rufst Jarvis an", "Anrufe", False, dict(an=False, muster="blinken", farbe="#22d3ee", anzahl=2, prio=5)),
+    "jarvis_denkt": ("Jarvis arbeitet an einer Antwort", "Jarvis", True,
+                     dict(an=False, muster="pulsieren", farbe="#22d3ee", hell=50, anzahl=0, tempo="langsam", max_s=120, prio=2)),
+}
+SL_STANDARD = dict(an=False, lampen="", muster="blinken", farbe="#22d3ee", farbe2="#000000", hell=100, anzahl=3, tempo="normal",
+                   an_ms=500, aus_ms=500, dauer_s=10, max_s=60, danach="zurueck", von="", bis="", ruhe="normal", ruhe_hell=15,
+                   prio=5, wdh_s=0, wdh_max=0)
+SL_ZAHLEN = {"hell": (1, 100), "anzahl": (0, 100), "an_ms": (50, 10000), "aus_ms": (50, 10000), "dauer_s": (0, 3600), "max_s": (5, 7200),
+             "ruhe_hell": (1, 100), "prio": (1, 9), "wdh_s": (0, 86400), "wdh_max": (0, 50)}
+
+
+def _sl_ausloeser() -> dict:
+    """Alle Auslöser (feste + je Meldungs-Art aus PUSH_KINDS, Alarm ausgenommen)."""
+    a = {k: v for k, v in _SL_A.items()}
+    for k, name in PUSH_KINDS.items():
+        if k != "alarm":
+            a[f"push_{k}"] = (f"Meldung: {name}", "Meldungen", False,
+                              dict(an=False, muster="blinken", farbe="#3b82f6", anzahl=2, tempo="normal", prio=3))
+    return a
+
+
+def _sl_farbe(v, d: str) -> str:
+    v = str(v or "").strip().lower()
+    namen = {"rot": "#ff0000", "grün": "#00ff00", "gruen": "#00ff00", "blau": "#0000ff", "gelb": "#ffd400", "orange": "#ff8800",
+             "lila": "#a020f0", "violett": "#8000ff", "pink": "#ff1493", "rosa": "#ff69b4", "weiß": "#ffffff", "weiss": "#ffffff",
+             "türkis": "#22d3ee", "tuerkis": "#22d3ee", "cyan": "#00ffff", "magenta": "#ff00ff", "warmweiß": "#ffcc80", "warmweiss": "#ffcc80",
+             "schwarz": "#000000", "aus": "#000000"}
+    v = namen.get(v, v)
+    if _re.fullmatch(r"#?[0-9a-f]{6}", v):
+        return "#" + v.lstrip("#")
+    if _re.fullmatch(r"#?[0-9a-f]{3}", v):
+        v = v.lstrip("#")
+        return "#" + "".join(c * 2 for c in v)
+    return d
+
+
+def _sl_rgb(hexf: str) -> list[int]:
+    h = hexf.lstrip("#")
+    return [int(h[i:i + 2], 16) for i in (0, 2, 4)]
+
+
+def _sl_norm(k: str, raw: dict | None) -> dict:
+    """Einstellung eines Auslösers vollständig und gültig machen."""
+    std = {**SL_STANDARD, **(_sl_ausloeser().get(k, ("", "", False, {}))[3])}
+    raw = raw if isinstance(raw, dict) else {}
+    c = {**std, **{x: y for x, y in raw.items() if x in SL_STANDARD and y is not None}}
+    c["an"] = bool(c["an"]) if not isinstance(c["an"], str) else c["an"].strip().lower() in ("1", "an", "ja", "true", "ein")
+    c["muster"] = c["muster"] if c["muster"] in SL_MUSTER else std["muster"]
+    c["danach"] = c["danach"] if c["danach"] in SL_DANACH else "zurueck"
+    c["ruhe"] = c["ruhe"] if c["ruhe"] in SL_RUHE else std["ruhe"]
+    c["tempo"] = c["tempo"] if c["tempo"] in (*SL_TEMPO, "eigen") else "normal"
+    c["farbe"] = _sl_farbe(c["farbe"], std["farbe"])
+    c["farbe2"] = _sl_farbe(c["farbe2"], "#000000")
+    for f, (lo, hi) in SL_ZAHLEN.items():
+        c[f] = int(max(lo, min(hi, _num_or(c[f], std[f]))))
+    for f in ("von", "bis"):
+        v = str(c[f] or "").strip()
+        c[f] = f"{_hm(v) // 60:02d}:{_hm(v) % 60:02d}" if _hm(v) is not None else ""
+    c["lampen"] = ", ".join(i for i in _lines(c["lampen"]) if i.startswith("light."))
+    return c
+
+
+def sl_conf() -> dict:
+    raw = _kv_get("statuslampe", None) or {}
+    s = _secrets_load()
+    lampen = raw.get("lampen")
+    if lampen is None:  # bisher: „Licht, das bei Alarm blinkt“
+        lampen = s.get("ha_alarm_light") or ""
+    a = raw.get("ausloeser") or {}
+    return {"an": bool(raw.get("an", True)), "lampen": ", ".join(i for i in _lines(lampen) if i.startswith("light.")),
+            "handy_sensor": ", ".join(_lines(raw.get("handy_sensor"))),
+            "ausloeser": {k: _sl_norm(k, a.get(k)) for k in _sl_ausloeser()}}
+
+
+def sl_speichern(neu: dict) -> dict:
+    c = sl_conf()
+    raw = {"an": c["an"], "lampen": c["lampen"], "handy_sensor": c["handy_sensor"], "ausloeser": c["ausloeser"]}
+    if "an" in neu:
+        raw["an"] = neu["an"] if isinstance(neu["an"], bool) else str(neu["an"]).strip().lower() in ("1", "an", "ja", "true", "ein")
+    for f in ("lampen", "handy_sensor"):
+        if f in neu and neu[f] is not None:
+            raw[f] = ", ".join(_lines(neu[f]))
+    for k, v in (neu.get("ausloeser") or {}).items():
+        if k in raw["ausloeser"] and isinstance(v, dict):
+            raw["ausloeser"][k] = _sl_norm(k, {**raw["ausloeser"][k], **v})
+    _kv_set("statuslampe", raw)
+    return sl_conf()
+
+
+def _sl_schritte(c: dict, rgb: list[int], hell: int, rgb2: list[int]) -> list[tuple]:
+    """Ein Durchgang des Musters: Liste (an?, rgb, hell %, Übergang s, Wartezeit s)."""
+    an, aus = (c["an_ms"], c["aus_ms"]) if c["tempo"] == "eigen" else SL_TEMPO[c["tempo"]]
+    an, aus = an / 1000, aus / 1000
+    m = c["muster"]
+    if m == "blinken":
+        return [(True, rgb, hell, 0, an), (False, None, 0, 0, aus)]
+    if m == "doppelt":
+        k = min(an, 0.18)
+        return [(True, rgb, hell, 0, k), (False, None, 0, 0, k), (True, rgb, hell, 0, k), (False, None, 0, 0, max(aus, 0.3))]
+    if m == "pulsieren":
+        return [(True, rgb, hell, an, an), (True, rgb, max(1, hell // 12), aus, aus)]
+    if m == "wechsel":
+        return [(True, rgb, hell, 0, an), (True, rgb2, hell, 0, aus)] if rgb2 != [0, 0, 0] else \
+            [(True, rgb, hell, 0, an), (False, None, 0, 0, aus)]
+    return []
+
+
+_sl_lauf: dict = {"task": None, "key": "", "prio": 0, "vorher": None, "lampen": [], "token": 0}
+_sl_aktiv: set = set()            # laufende Ereignisse (Anruf klingelt …)
+_sl_wdh: dict = {}                 # Auslöser -> Task fürs Wiederholen
+_sl_log: list = []
+
+
+def _sl_merk(text: str) -> None:
+    _sl_log.append({"t": time.time(), "text": text})
+    del _sl_log[:-40]
+
+
+async def _sl_call(svc: str, body: dict, quelle: str) -> None:
+    with _licht_als(quelle):
+        await ha_req("POST", f"services/light/{svc}", body)
+
+
+def _sl_zustand(st: dict | None) -> dict:
+    st = st or {}
+    a = st.get("attributes") or {}
+    z = {"an": st.get("state") == "on"}
+    if z["an"]:
+        if a.get("brightness") is not None:
+            z["brightness"] = a["brightness"]
+        cm = a.get("color_mode")
+        if cm in ("color_temp",) and a.get("color_temp_kelvin"):
+            z["color_temp_kelvin"] = a["color_temp_kelvin"]
+        elif cm in ("hs", "xy", "rgb", "rgbw", "rgbww") and a.get("hs_color"):
+            z["hs_color"] = a["hs_color"]
+        elif a.get("rgb_color"):
+            z["rgb_color"] = a["rgb_color"]
+    return z
+
+
+async def _sl_wiederherstellen(vorher: dict, quelle: str) -> None:
+    for eid, z in (vorher or {}).items():
+        try:
+            if z.get("an"):
+                await _sl_call("turn_on", {"entity_id": eid, **{k: v for k, v in z.items() if k != "an"}}, quelle)
+            else:
+                await _sl_call("turn_off", {"entity_id": eid}, quelle)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Status-Lampe] {eid} zurücksetzen: {exc}", flush=True)
+
+
+def _sl_im_fenster(c: dict, now: _dt.datetime) -> bool:
+    return not (c["von"] and c["bis"]) or _licht_im_fenster(c["von"], c["bis"], now)
+
+
+def sl_pruefen(k: str, conf: dict | None = None, now: _dt.datetime | None = None, ruhe: bool | None = None) -> tuple[dict | None, str]:
+    """(Einstellung mit Lampen/Helligkeit für jetzt, '') oder (None, Grund)."""
+    conf = conf or sl_conf()
+    c = conf["ausloeser"].get(k)
+    if not c:
+        return None, "unbekannter Auslöser"
+    if not conf["an"]:
+        return None, "Status-Lampe ist aus"
+    if not c["an"]:
+        return None, "Auslöser ist aus"
+    lampen = _lines(c["lampen"]) or _lines(conf["lampen"])
+    if not lampen:
+        return None, "keine Lampe eingetragen"
+    now = now or _dt.datetime.now(_tz())
+    if not _sl_im_fenster(c, now):
+        return None, f"nur {c['von']}–{c['bis']} Uhr"
+    ruhe = _in_quiet(now) if ruhe is None else ruhe
+    hell = c["hell"]
+    if ruhe and c["ruhe"] == "aus":
+        return None, "Ruhezeit"
+    if ruhe and c["ruhe"] == "gedimmt":
+        hell = min(hell, c["ruhe_hell"])
+    return {**c, "lampen_liste": lampen, "hell_jetzt": hell}, ""
+
+
+async def _sl_spielen(k: str, c: dict, token: int) -> None:
+    quelle = "alarm" if k.startswith("alarm_") else "status"
+    lampen, hell, rgb, rgb2 = c["lampen_liste"], c["hell_jetzt"], _sl_rgb(c["farbe"]), _sl_rgb(c["farbe2"])
+    laufend = _sl_ausloeser()[k][2]
+    ende = time.time() + c["max_s"]
+    try:
+        if c["muster"] in ("ha_kurz", "ha_lang"):
+            for _ in range(max(1, c["anzahl"] or 1)):
+                await _sl_call("turn_on", {"entity_id": lampen, "rgb_color": rgb, "brightness_pct": hell,
+                                           "flash": "short" if c["muster"] == "ha_kurz" else "long"}, quelle)
+                await asyncio.sleep(2.5 if c["muster"] == "ha_kurz" else 5)
+        elif c["muster"] == "an":
+            await _sl_call("turn_on", {"entity_id": lampen, "rgb_color": rgb, "brightness_pct": hell, "transition": 0.4}, quelle)
+            if laufend and not c["dauer_s"]:  # an, solange das Ereignis läuft
+                while time.time() < ende and k in _sl_aktiv:
+                    await asyncio.sleep(0.5)
+            else:
+                await asyncio.sleep(c["dauer_s"] or 10)
+        else:
+            schritte = _sl_schritte(c, rgb, hell, rgb2)
+            n = 0
+            # Anzahl 0: solange das Ereignis läuft (laufend) bzw. bis gestoppt, höchstens max_s
+            while time.time() < ende and (n < c["anzahl"] if c["anzahl"] else (k in _sl_aktiv or not laufend)):
+                for an, farbe, h, trans, warte in schritte:
+                    if an:
+                        await _sl_call("turn_on", {"entity_id": lampen, "rgb_color": farbe, "brightness_pct": h, "transition": trans}, quelle)
+                    else:
+                        await _sl_call("turn_off", {"entity_id": lampen, "transition": 0}, quelle)
+                    await asyncio.sleep(warte)
+                n += 1
+    except LichtGesperrt as exc:
+        _sl_merk(f"{_sl_ausloeser()[k][0]}: Licht-Regel – {exc}")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _sl_merk(f"{_sl_ausloeser()[k][0]}: Fehler – {exc}")
+        print(f"[Status-Lampe] {k}: {exc}", flush=True)
+    finally:
+        if _sl_lauf["token"] == token:
+            vorher = _sl_lauf["vorher"]
+            _sl_lauf.update(task=None, key="", prio=0, vorher=None, lampen=[])
+            if c["danach"] == "zurueck":
+                await asyncio.shield(_sl_wiederherstellen(vorher, quelle))
+            elif c["danach"] == "aus":
+                try:
+                    await asyncio.shield(_sl_call("turn_off", {"entity_id": lampen}, quelle))
+                except Exception:  # noqa: BLE001
+                    pass
+            elif c["danach"] == "an":
+                try:
+                    await asyncio.shield(_sl_call("turn_on", {"entity_id": lampen, "rgb_color": rgb, "brightness_pct": hell}, quelle))
+                except Exception:  # noqa: BLE001
+                    pass
+
+
+async def sl_ausloesen(k: str, test: bool = False) -> str:
+    """Lampe für einen Auslöser zeigen. Gibt '' zurück oder den Grund, warum nicht."""
+    conf = sl_conf()
+    if k not in conf["ausloeser"]:
+        return "unbekannter Auslöser"
+    if test:
+        if _sl_ausloeser()[k][2] and k not in _sl_aktiv:  # Test eines laufenden Ereignisses: 8 s so tun, als liefe es
+            _sl_aktiv.add(k)
+            asyncio.get_running_loop().call_later(8, sl_stop, k)
+        conf["an"] = True
+        conf["ausloeser"][k] = {**conf["ausloeser"][k], "an": True, "von": "", "bis": "", "ruhe": "normal"}
+    if not _ha_ready():
+        return "Home Assistant ist nicht eingerichtet"
+    c, grund = sl_pruefen(k, conf, ruhe=False if test else None)
+    if not c:
+        return grund
+    name = _sl_ausloeser()[k][0]
+    if _sl_lauf["task"] and not _sl_lauf["task"].done():
+        if c["prio"] < _sl_lauf["prio"]:
+            _sl_merk(f"{name}: übersprungen (läuft gerade Wichtigeres)")
+            return "läuft gerade Wichtigeres"
+        vorher = _sl_lauf["vorher"]
+        alte = set(_sl_lauf["lampen"])
+        _sl_lauf["token"] += 1  # alter Lauf stellt nichts zurück
+        _sl_lauf["task"].cancel()
+        try:
+            await asyncio.wait_for(asyncio.shield(_sl_lauf["task"]), 2)
+        except BaseException:  # noqa: BLE001
+            pass
+        fehlt = [e for e in c["lampen_liste"] if e not in alte]
+    else:
+        vorher, fehlt = {}, list(c["lampen_liste"])
+    if fehlt:
+        try:
+            st = {x["entity_id"]: x for x in await ha_states(force=True)}
+        except Exception:  # noqa: BLE001
+            st = {}
+        vorher = {**(vorher or {}), **{e: _sl_zustand(st.get(e)) for e in fehlt}}
+    _sl_lauf["token"] += 1
+    tok = _sl_lauf["token"]
+    _sl_lauf.update(key=k, prio=c["prio"], vorher=vorher, lampen=sorted(set(c["lampen_liste"]) | set((vorher or {}).keys())))
+    _sl_lauf["task"] = asyncio.get_running_loop().create_task(_sl_spielen(k, c, tok))
+    _sl_merk(f"{name}{' (Test)' if test else ''}: {SL_MUSTER[c['muster']]}, {c['farbe']}")
+    if not test and c["wdh_s"] and c["wdh_max"] and k not in _sl_wdh:
+        _sl_wdh[k] = asyncio.get_running_loop().create_task(_sl_wiederholen(k, c["wdh_s"], c["wdh_max"]))
+    return ""
+
+
+async def _sl_wiederholen(k: str, alle: int, wie_oft: int) -> None:
+    try:
+        for _ in range(wie_oft):
+            await asyncio.sleep(alle)
+            await sl_ausloesen(k)
+    except asyncio.CancelledError:
+        pass
+    finally:
+        _sl_wdh.pop(k, None)
+
+
+def sl_start(k: str) -> None:
+    """Laufendes Ereignis beginnt (Anruf klingelt …)."""
+    if k in _sl_aktiv:
+        return
+    _sl_aktiv.add(k)
+    try:
+        asyncio.get_running_loop().create_task(sl_ausloesen(k))
+    except RuntimeError:
+        pass
+
+
+def sl_stop(k: str) -> None:
+    """Laufendes Ereignis ist vorbei: Lampe hört auf (wenn sie gerade dafür läuft)."""
+    _sl_aktiv.discard(k)
+    if _sl_lauf["key"] == k and _sl_lauf["task"] and not _sl_lauf["task"].done():
+        c = sl_conf()["ausloeser"].get(k) or {}
+        if not c.get("anzahl"):
+            _sl_lauf["task"].cancel()
+
+
+def sl_quittieren() -> str:
+    """Lampe sofort aus (zurück wie vorher) und Wiederholungen stoppen."""
+    for t in list(_sl_wdh.values()):
+        t.cancel()
+    _sl_wdh.clear()
+    _sl_aktiv.clear()
+    if _sl_lauf["task"] and not _sl_lauf["task"].done():
+        _sl_lauf["task"].cancel()
+        return "Status-Lampe gestoppt."
+    return "Die Status-Lampe zeigt gerade nichts."
+
+
+def sl_finde(text: str) -> str:
+    """Auslöser aus Name/Teilwort (Sprache): „verpasst“ -> handy_verpasst."""
+    t = str(text or "").strip().lower()
+    if not t:
+        return ""
+    a = _sl_ausloeser()
+    if t in a:
+        return t
+    syn = {"klingel": "handy_klingelt", "eingehend": "handy_klingelt", "anruf kommt": "handy_klingelt", "verpasst": "handy_verpasst",
+           "gespräch": "handy_gespraech", "gespraech": "handy_gespraech", "telefonier": "handy_gespraech", "ausgehend": "handy_raus",
+           "jarvis ruft": "jarvis_ruft_an", "ruft mich": "jarvis_ruft_an", "rufe jarvis": "jarvis_angerufen", "jarvis anruf": "jarvis_angerufen",
+           "warnung": "alarm_orange", "orange": "alarm_orange", "alarm": "alarm_rot", "denkt": "jarvis_denkt", "arbeitet": "jarvis_denkt",
+           "antwort": "jarvis_denkt", "timer": "push_erinnerung", "wecker": "push_erinnerung", "erinnerung": "push_erinnerung",
+           "mail": "push_mail", "kamera": "push_kamera", "update": "push_update", "github": "push_github", "einkauf": "push_einkauf"}
+    for w, k in syn.items():
+        if w in t and k in a:
+            return k
+    for k, v in a.items():
+        if t in v[0].lower():
+            return k
+    return ""
+
+
+def sl_text() -> str:
+    conf = sl_conf()
+    if not conf["lampen"]:
+        return f"Für die Status-Lampe ist noch keine Lampe eingetragen, {USER_TITLE} (Einstellungen → Alle Geräte → Smart Home → Status-Lampe)."
+    if not conf["an"]:
+        return "Die Status-Lampe ist ausgeschaltet."
+    an = [f"{v[0]} ({SL_MUSTER[conf['ausloeser'][k]['muster']]})" for k, v in _sl_ausloeser().items() if conf["ausloeser"][k]["an"]]
+    return f"Status-Lampe: {conf['lampen']}. Aktiv bei: " + ("; ".join(an) if an else "nichts") + "."
+
+
+# ---- Anschlüsse: Alarm, Meldungen (push), Jarvis-Telefon, Handy-Anrufe (HA), Jarvis denkt ----
+async def _alarm_side_effects(level: str, text: str) -> None:  # noqa: F811 - Licht über die Status-Lampe
+    quiet = _in_quiet()
+    if level == "rot" or (quiet and level == "orange"):
+        await push(text, "Jarvis ALARM" if level == "rot" else "Jarvis Warnung", level, kind="alarm")
+    if level in ("orange", "rot") and _ha_ready():
+        await sl_ausloesen("alarm_rot" if level == "rot" else "alarm_orange")
+
+
+_sl_push_vorher = push
+
+
+async def push(text: str, title: str = "Jarvis", level: str = "info", force: bool = False, url: str = "",  # noqa: F811
+               kind: str = "sonstiges", actions: list | None = None) -> tuple[bool, str]:
+    r = await _sl_push_vorher(text, title, level, force, url, kind, actions)
+    k = "alarm" if level == "rot" and kind == "sonstiges" else kind
+    if k != "alarm" and f"push_{k}" in _sl_ausloeser():
+        try:
+            await sl_ausloesen(f"push_{k}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Status-Lampe] Meldung: {exc}", flush=True)
+    return r
+
+
+_sl_tel_log_vorher = _tel_log
+
+
+def _tel_log(richtung: str, nummer: str, text: str, ok: bool = True, info: str = "") -> None:  # noqa: F811
+    _sl_tel_log_vorher(richtung, nummer, text, ok, info)
+    try:
+        i = str(info or "")
+        if richtung == "aus":
+            if ok and (i.startswith("Anruf ") or i.startswith("Attrappe")):
+                sl_start("jarvis_ruft_an")
+                if i.startswith("Attrappe"):
+                    asyncio.get_running_loop().call_later(10, sl_stop, "jarvis_ruft_an")
+            elif any(w in i for w in ("abgenommen", "erreicht", "aufgegeben", "neuer Versuch", "Mailbox", "aufgelegt")) or not ok:
+                sl_stop("jarvis_ruft_an")
+        elif richtung == "ein" and text == "(Anruf angenommen)":
+            asyncio.get_running_loop().create_task(sl_ausloesen("jarvis_angerufen"))
+    except RuntimeError:
+        pass
+
+
+_sl_handy: dict = {}   # sensor -> letzter Zustand + ob abgenommen
+SL_HANDY_POLL_S = 2.0
+
+
+def _sl_handy_sensoren(states: list[dict]) -> list[str]:
+    eig = _lines(sl_conf()["handy_sensor"])
+    if eig:
+        return eig
+    return [s["entity_id"] for s in states if str(s.get("entity_id", "")).startswith("sensor.") and s["entity_id"].endswith("_phone_state")]
+
+
+def sl_handy_zustand(eid: str, neu: str) -> None:
+    """Zustand der Companion-App: idle | ringing | offhook. Übergänge -> klingelt/Gespräch/verpasst/rausrufen."""
+    alt = _sl_handy.get(eid, {"z": "", "ab": False, "kl": False})
+    z0 = alt["z"]
+    if neu == z0:
+        return
+    if neu == "ringing":
+        alt.update(kl=True, ab=False)
+        sl_start("handy_klingelt")
+    elif neu == "offhook":
+        sl_stop("handy_klingelt")
+        if not alt["kl"] and z0 == "idle":
+            sl_start("handy_raus")
+        else:
+            alt["ab"] = True
+            sl_start("handy_gespraech")
+    elif neu == "idle":
+        sl_stop("handy_klingelt")
+        sl_stop("handy_gespraech")
+        sl_stop("handy_raus")
+        if z0 == "ringing" and alt["kl"] and not alt["ab"]:
+            try:
+                asyncio.get_running_loop().create_task(sl_ausloesen("handy_verpasst"))
+            except RuntimeError:
+                pass
+        alt.update(kl=False, ab=False)
+    alt["z"] = neu
+    _sl_handy[eid] = alt
+
+
+async def _sl_handy_loop() -> None:
+    await asyncio.sleep(20)
+    while True:
+        try:
+            conf = sl_conf()
+            braucht = conf["an"] and any(conf["ausloeser"][k]["an"] for k in ("handy_klingelt", "handy_gespraech", "handy_verpasst", "handy_raus"))
+            if braucht and _ha_ready():
+                states = await ha_states(force=True)
+                byid = {s["entity_id"]: s for s in states}
+                for eid in _sl_handy_sensoren(states):
+                    st = byid.get(eid)
+                    if st and st.get("state") in ("idle", "ringing", "offhook"):
+                        sl_handy_zustand(eid, st["state"])
+                await asyncio.sleep(SL_HANDY_POLL_S)
+            else:
+                await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Status-Lampe] Handy: {exc}", flush=True)
+            await asyncio.sleep(30)
+
+
+@app.on_event("startup")
+async def _sl_startup():
+    if os.environ.get("JARVIS_SL_NO_LOOP") != "1":
+        asyncio.get_running_loop().create_task(_sl_handy_loop())
+
+
+class _SLDenktMW:
+    """Reine ASGI-Hülle (kein BaseHTTPMiddleware, Streaming bleibt unberührt): Lampe, solange /j/chat/stream läuft."""
+    def __init__(self, app_):
+        self.app = app_
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or scope.get("path") != "/j/chat/stream" or scope.get("method") != "POST":
+            return await self.app(scope, receive, send)
+        try:
+            an = sl_conf()["ausloeser"]["jarvis_denkt"]["an"]
+        except Exception:  # noqa: BLE001
+            an = False
+        if not an:
+            return await self.app(scope, receive, send)
+        sl_start("jarvis_denkt")
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            sl_stop("jarvis_denkt")
+
+
+app.add_middleware(_SLDenktMW)
+
+
+# ---- Endpunkte, Werkzeug, Sprache ----
+@app.get("/j/statuslampe")
+async def j_statuslampe():
+    a = _sl_ausloeser()
+    return {**sl_conf(), "liste": [{"id": k, "name": v[0], "gruppe": v[1], "laufend": v[2]} for k, v in a.items()],
+            "muster": SL_MUSTER, "danach": SL_DANACH, "ruhe": SL_RUHE, "tempo": list(SL_TEMPO) + ["eigen"],
+            "laeuft": _sl_lauf["key"], "log": _sl_log[-15:], "text": sl_text()}
+
+
+@app.post("/j/statuslampe")
+async def j_statuslampe_set(request: Request):
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    return {"ok": True, **sl_speichern(body if isinstance(body, dict) else {})}
+
+
+@app.post("/j/statuslampe/test")
+async def j_statuslampe_test(request: Request):
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    k = str((body or {}).get("id") or "")
+    if (body or {}).get("stopp"):
+        return {"ok": True, "text": sl_quittieren()}
+    if isinstance(body.get("einstellung"), dict) and k in _sl_ausloeser():  # ungespeicherte Einstellung ausprobieren
+        conf = sl_conf()
+        roh = _kv_get("statuslampe", None) or {}
+        tmp = {**roh, "ausloeser": {**(roh.get("ausloeser") or {}), k: {**conf["ausloeser"][k], **body["einstellung"]}}}
+        if body.get("lampen") is not None:
+            tmp["lampen"] = body["lampen"]
+        _kv_set("statuslampe", tmp)
+        try:
+            grund = await sl_ausloesen(k, test=True)
+        finally:
+            _kv_set("statuslampe", roh)
+    else:
+        grund = await sl_ausloesen(k, test=True)
+    return {"ok": not grund, "text": grund or "Läuft – schau auf die Lampe."}
+
+
+@_tool("statuslampe", "Status-Lampe in Home Assistant: eine oder mehrere Lampen zeigen Ereignisse an (Alarm, Warnung, Handy klingelt, "
+       "Gespräch läuft, Anruf verpasst, vom Handy anrufen, Jarvis ruft an, du rufst Jarvis an, Jarvis arbeitet, Meldungen je Art wie "
+       "Erinnerung/Timer, Mail, Kamera, Update …). Ohne Argumente: Einstellungen sagen. aktion test|stopp. ausloeser = welcher "
+       "(Name/Stichwort). Je Auslöser: an an|aus, muster an|blinken|doppelt|pulsieren|wechsel|ha_kurz|ha_lang, farbe (Name oder #hex), "
+       "farbe2 (für wechsel), hell 1-100, anzahl (0 = solange das Ereignis läuft), tempo langsam|normal|schnell|hektisch|eigen, "
+       "an_ms/aus_ms, dauer_s (bei nur an), max_s, danach zurueck|aus|an, von/bis HH:MM (nur dann), ruhe normal|gedimmt|aus, "
+       "prio 1-9, wdh_s/wdh_max (wiederholen), lampen (light.… nur für diesen Auslöser). Ohne ausloeser: lampen (Standard-Lampen), "
+       "an an|aus (Status-Lampe ganz), handy_sensor (sensor.…_phone_state).",
+       {"aktion": ("text", False, "test|stopp"), "ausloeser": ("text", False, "z. B. Anruf verpasst"), "an": ("text", False, "an|aus"),
+        "muster": ("text", False, "|".join(SL_MUSTER)), "farbe": ("text", False, "rot, grün, #22d3ee …"), "farbe2": ("text", False, "Farbe 2"),
+        "hell": ("text", False, "1-100"), "anzahl": ("text", False, "0-100"), "tempo": ("text", False, "langsam|normal|schnell|hektisch|eigen"),
+        "an_ms": ("text", False, "ms"), "aus_ms": ("text", False, "ms"), "dauer_s": ("text", False, "s"), "max_s": ("text", False, "s"),
+        "danach": ("text", False, "zurueck|aus|an"), "von": ("text", False, "HH:MM"), "bis": ("text", False, "HH:MM"),
+        "ruhe": ("text", False, "normal|gedimmt|aus"), "prio": ("text", False, "1-9"), "wdh_s": ("text", False, "s"),
+        "wdh_max": ("text", False, "Anzahl"), "lampen": ("text", False, "light.a, light.b"), "handy_sensor": ("text", False, "sensor.…")},
+       "normal", group="Smart Home")
+async def _t_statuslampe(a, ctx):
+    a = {k: v for k, v in (a or {}).items() if v not in (None, "")}
+    akt = str(a.pop("aktion", "")).strip().lower()
+    if akt in ("stopp", "stop", "aus", "quittieren"):
+        return {"meldung": sl_quittieren()}
+    k = sl_finde(a.pop("ausloeser", "")) if "ausloeser" in a else ""
+    if akt == "test":
+        if not k:
+            return {"fehler": "Welchen Auslöser soll ich zeigen?"}
+        g = await sl_ausloesen(k, test=True)
+        return {"fehler": g} if g else {"meldung": f"Ich zeige „{_sl_ausloeser()[k][0]}“ auf der Status-Lampe."}
+    felder = {f: a[f] for f in SL_STANDARD if f in a}
+    if k:
+        if felder:
+            sl_speichern({"ausloeser": {k: felder}})
+        c = sl_conf()["ausloeser"][k]
+        return {"meldung": ("Gespeichert. " if felder else "") + f"{_sl_ausloeser()[k][0]}: " + ("an" if c["an"] else "aus")
+                + f", {SL_MUSTER[c['muster']]}, Farbe {c['farbe']}, {c['hell']} %, "
+                + (f"{c['anzahl']}×" if c["anzahl"] else "solange es läuft") + f", danach {SL_DANACH[c['danach']]}.", "einstellung": c}
+    glob = {f: a[f] for f in ("lampen", "an", "handy_sensor") if f in a}
+    if glob:
+        sl_speichern(glob)
+        return {"meldung": "Gespeichert. " + sl_text()}
+    if felder:
+        return {"fehler": "Für welchen Auslöser? (z. B. Anruf verpasst, Handy klingelt, Alarm)"}
+    return {"meldung": sl_text()}
+
+
+TOOL_BEREICHE.append(("statuslampe", "Status-Lampe", ("statuslampe",),
+                      ("status-lampe", "statuslampe", "status lampe", "lampe blink", "licht blink", "blinken", "blinkt", "anruf", "klingel",
+                       "verpasst", "signallampe", "status-licht", "statuslicht"),
+                      "Status-Lampe in Home Assistant: wann und wie sie blinkt (Anrufe, Alarme, Meldungen), Farben, Anzahl, Tempo"))
+_TB_NAME["statuslampe"] = "Status-Lampe"
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
