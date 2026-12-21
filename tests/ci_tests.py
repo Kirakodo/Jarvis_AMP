@@ -100,6 +100,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/programmieren_test.py"]], s=30),
     dict(name="Programmier-KI Teil 2 (Plan-Modus, Rewind, Regeln, Skills, Hooks, Worktrees, Zeitpläne, API, PR-Review, PR-Wächter)", on="linux",
          cmd=[["py", "tests/programmieren2_test.py"]], s=30),
+    dict(name="Programmier-KI Teil 3 (Code-Index/Systemkarte, Repo-Fragen, Ehrlichkeits-Prüfungen, Pakete, Wissens-DB, Repos, Oberfläche)", on="linux",
+         cmd=[["py", "tests/programmieren3_test.py"]], s=30),
     dict(name="Rabbit R1 umflashen (nachgebauter R1, Sicherung, Wiederherstellen, Einmal-Anmeldung)", on="linux",
          cmd=[["py", "tests/r1_test.py"]], s=25),
     dict(name="Echo Spot umflashen (nachgebauter Spot, firebreak, LineageOS, zurück zu Alexa) + Zifferblatt/Tasten", on="linux",
