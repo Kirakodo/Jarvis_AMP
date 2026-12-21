@@ -19439,9 +19439,9 @@ try { renderSheet(); } catch {}
 </script>
 <style>
   /* ================= AMP-Steuerung (Fenster) ================= */
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) { width: min(1180px, 97vw); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .dlg-body { overflow-x: hidden; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-sp { margin-left: auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) { width: min(1180px, 97vw); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .dlg-body { overflow-x: hidden; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-sp { margin-left: auto; }
   #amp-dlg .am-ibar { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 8px; margin: 0 0 12px; padding: 2px; max-height: 236px; overflow-y: auto; scrollbar-width: thin; }
   #amp-dlg .am-ic { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 0; text-align: left; padding: 8px 11px 8px 13px; border-radius: 10px; cursor: pointer;
     border: 1px solid var(--line); background: rgba(var(--acc-rgb), .035); color: var(--text); font: 500 12.5px var(--mono); overflow: hidden; transition: border-color .15s, background .15s; }
@@ -19473,31 +19473,31 @@ try { renderSheet(); } catch {}
     #amp-dlg .am-ibar::-webkit-scrollbar { display: none; }
     #amp-dlg .am-ic { flex: none; width: 164px; scroll-snap-align: start; }
   }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .drawer-head .icon-btn { flex: none; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .ok { color: var(--ok, #5fd38d); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .bad { color: var(--warn); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .mid { color: #e5c07b; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-row input[type=text], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-row input[type=password], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-row input[type=search], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-row select { flex: 1 1 180px; width: auto; min-width: 0; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-btns .small-btn { font-size: 12.5px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-bar i { display: block; height: 100%; background: var(--accent); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-con { height: min(56vh, 560px); overflow: auto; font: 12px/1.45 var(--mono); background: #03070c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-con .z { color: var(--muted); margin-right: 6px; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-con .q { color: var(--accent); margin-right: 6px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-con .me { color: #e5c07b; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-con .er { color: var(--warn); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-cin { display: flex; gap: 6px; margin-top: 6px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-cin input { flex: 1; min-width: 0; font-family: var(--mono); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-list { max-height: 56vh; overflow: auto; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-it .nm { flex: 1; min-width: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-it small { color: var(--muted); font-size: 11.5px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-it .lnk:hover { color: var(--accent); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .drawer-head .am-sp { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; flex: 1 1 auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .drawer-head .icon-btn { flex: none; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .ok { color: var(--ok, #5fd38d); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .bad { color: var(--warn); } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .mid { color: #e5c07b; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-row input[type=text], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-row input[type=password], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-row input[type=search], :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-row select { flex: 1 1 180px; width: auto; min-width: 0; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-card { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-card h4 { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-btns .small-btn { font-size: 12.5px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-grid > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(0,0,0,.16); font-size: 12px; color: var(--muted); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-grid b { display: block; font: 500 15px var(--mono); color: var(--text); margin-top: 2px; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-bar i { display: block; height: 100%; background: var(--accent); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-con { height: min(56vh, 560px); overflow: auto; font: 12px/1.45 var(--mono); background: #03070c; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-con .z { color: var(--muted); margin-right: 6px; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-con .q { color: var(--accent); margin-right: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-con .me { color: #e5c07b; } :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-con .er { color: var(--warn); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-cin { display: flex; gap: 6px; margin-top: 6px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-cin input { flex: 1; min-width: 0; font-family: var(--mono); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-list { max-height: 56vh; overflow: auto; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-it { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-it .nm { flex: 1; min-width: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-it small { color: var(--muted); font-size: 11.5px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-it .lnk { cursor: pointer; color: var(--text); background: none; border: none; padding: 0; text-align: left; font: inherit; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-it .lnk:hover { color: var(--accent); }
   #amp-dlg .am-lvl { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex-wrap: wrap; }
   #amp-dlg .am-lvl button { border: none; border-right: 1px solid var(--line); background: transparent; color: var(--muted); padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
   #amp-dlg .am-lvl button:last-child { border-right: none; }
@@ -19505,17 +19505,17 @@ try { renderSheet(); } catch {}
   #amp-dlg .am-lvl button.on.l-keine { background: rgba(255, 255, 255, .05); box-shadow: 0 0 0 1px var(--line) inset; }
   #amp-dlg .am-lvl button:disabled { opacity: .5; cursor: wait; }
   #amp-dlg details.am-exp > summary { cursor: pointer; color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-path { font: 12px var(--mono); color: var(--muted); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-set select { width: 170px; }
-  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .hint { color: var(--muted); font-size: 12px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-path { font: 12px var(--mono); color: var(--muted); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) textarea.am-ed { width: 100%; box-sizing: border-box; min-height: 46vh; font: 12.5px/1.45 var(--mono); }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) pre.am-out { max-height: 46vh; overflow: auto; font: 11.5px var(--mono); background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-set select { width: 170px; }
+  :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .hint { color: var(--muted); font-size: 12px; }
   @media (max-width: 760px) {
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-con { height: 52vh; }
-    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg) .am-set select { width: 100%; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-con { height: 52vh; }
+    :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-set input, :is(#amp-dlg, #rs-dlg, #esp-dlg, #rv-dlg, #dx-dlg, #re-dlg, #mcn-dlg) .am-set select { width: 100%; }
   }
 </style>
 <script>
@@ -19535,7 +19535,7 @@ const AMPW = (() => {
   const cur = () => insts().find(i => i.id === S.inst);
   const isPanel = () => S.inst === "@panel";
   const TABS_I = [["info", "Übersicht"], ["inst", "Instanz"], ["con", "Konsole"], ["bak", "Backups"], ["files", "Dateien"], ["sched", "Zeitplan"], ["set", "Einstellungen"], ["api", "API"]];
-  const TABS_P = [["pstatus", "Panel"], ["res", "Ressourcen"], ["mcn", "Netzwerk"], ["users", "Benutzer"], ["roles", "Rollen & Rechte"], ["sess", "Sitzungen"], ["audit", "Protokoll"], ["api", "API"]];
+  const TABS_P = [["pstatus", "Panel"], ["res", "Ressourcen"], ["users", "Benutzer"], ["roles", "Rollen & Rechte"], ["sess", "Sitzungen"], ["audit", "Protokoll"], ["api", "API"]];
   const TAB_ALIAS = { konsole: "con", console: "con", backups: "bak", backup: "bak", dateien: "files", zeitplan: "sched", einstellungen: "set", panel: "pstatus", api: "api", uebersicht: "info", benutzer: "users", rollen: "roles", rechte: "roles", ressourcen: "res", ram: "res", speicher: "res", verteilen: "res", instanz: "inst", eigenschaften: "inst", netzwerk: "mcn", minecraft: "mcn", netz: "mcn" };
   const dot = i => i.laeuft ? '<i class="ok">●</i>' : i.instanz_an ? '<i class="mid">●</i>' : '<i class="hint">○</i>';
   /* Instanzleiste: Karten mit Zustand, CPU/RAM/Spieler; PC umbrechend, Handy wischbar */
@@ -19593,6 +19593,8 @@ const AMPW = (() => {
     return S.st;
   }
   async function open(on, inst, tab) {
+    /* Sven 21.12.: Minecraft-Netzwerk hat ein eigenes Fenster (Gruppe Kreativ), kein AMP-Reiter mehr */
+    if (on && tab && (TAB_ALIAS[String(tab).toLowerCase()] || tab) === "mcn" && typeof MCNW !== "undefined") return MCNW.open(true);
     ensure(); $("#amp-dlg").hidden = $("#amp-bg").hidden = !on;
     if (!on) { stopLive(); return; }
     openDrawer(false);
@@ -20082,27 +20084,27 @@ try { renderSheet(); } catch {}
   #amp-dlg .ax-stack i.rs { background: repeating-linear-gradient(45deg, rgba(255,255,255,.14) 0 4px, transparent 4px 8px); }
   #amp-dlg .ax-leg { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); }
   #amp-dlg .ax-leg b { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
-  #amp-dlg .ax-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  #amp-dlg .ax-tbl th { text-align: left; font: 600 10px var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding: 4px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-  #amp-dlg .ax-tbl td { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-  #amp-dlg .ax-tbl td.n { min-width: 120px; overflow-wrap: anywhere; }
-  #amp-dlg .ax-tbl td small { display: block; color: var(--muted); font-size: 11px; }
-  #amp-dlg .ax-tbl input[type=text] { width: calc(10.5ch + 22px); min-width: 0; font-family: var(--mono); }
-  #amp-dlg .ax-tbl input[type=text]::placeholder { font-size: .9em; }
-  #amp-dlg .ax-tbl input.ax-cpu { width: 64px; }
-  #amp-dlg .ax-tbl .ch { color: #e5c07b; }
-  #amp-dlg .ax-wrap { overflow-x: auto; }
+  :is(#amp-dlg, #mcn-dlg) .ax-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  :is(#amp-dlg, #mcn-dlg) .ax-tbl th { text-align: left; font: 600 10px var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding: 4px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  :is(#amp-dlg, #mcn-dlg) .ax-tbl td { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  :is(#amp-dlg, #mcn-dlg) .ax-tbl td.n { min-width: 120px; overflow-wrap: anywhere; }
+  :is(#amp-dlg, #mcn-dlg) .ax-tbl td small { display: block; color: var(--muted); font-size: 11px; }
+  :is(#amp-dlg, #mcn-dlg) .ax-tbl input[type=text] { width: calc(10.5ch + 22px); min-width: 0; font-family: var(--mono); }
+  :is(#amp-dlg, #mcn-dlg) .ax-tbl input[type=text]::placeholder { font-size: .9em; }
+  :is(#amp-dlg, #mcn-dlg) .ax-tbl input.ax-cpu { width: 64px; }
+  :is(#amp-dlg, #mcn-dlg) .ax-tbl .ch { color: #e5c07b; }
+  :is(#amp-dlg, #mcn-dlg) .ax-wrap { overflow-x: auto; }
   #amp-dlg .ax-form { display: grid; grid-template-columns: minmax(130px, 200px) 1fr; gap: 6px 12px; align-items: center; font-size: 13px; }
   #amp-dlg .ax-form input[type=text], #amp-dlg .ax-form select { width: 100%; box-sizing: border-box; }
   #amp-dlg .ax-form small { grid-column: 2; color: var(--muted); font-size: 11.5px; margin-top: -4px; }
-  #amp-dlg .ax-num { display: flex; gap: 8px; flex-wrap: wrap; }
-  #amp-dlg .ax-num label { display: flex; flex-direction: column; font-size: 11.5px; color: var(--muted); gap: 2px; }
-  #amp-dlg .ax-num input, #amp-dlg .ax-num select { width: 130px; }
+  :is(#amp-dlg, #mcn-dlg) .ax-num { display: flex; gap: 8px; flex-wrap: wrap; }
+  :is(#amp-dlg, #mcn-dlg) .ax-num label { display: flex; flex-direction: column; font-size: 11.5px; color: var(--muted); gap: 2px; }
+  :is(#amp-dlg, #mcn-dlg) .ax-num input, :is(#amp-dlg, #mcn-dlg) .ax-num select { width: 130px; }
   @media (max-width: 720px) {
-    #amp-dlg .ax-tbl .hm { display: none; }
+    :is(#amp-dlg, #mcn-dlg) .ax-tbl .hm { display: none; }
     #amp-dlg .ax-form { grid-template-columns: 1fr; }
     #amp-dlg .ax-form small { grid-column: 1; }
-    #amp-dlg .ax-num input, #amp-dlg .ax-num select { width: 110px; }
+    :is(#amp-dlg, #mcn-dlg) .ax-num input, :is(#amp-dlg, #mcn-dlg) .ax-num select { width: 110px; }
   }
 </style>
 <script>
@@ -20303,17 +20305,19 @@ const AMPX = (() => {
       return;
     }
   }
-  /* ---------- Minecraft-Netzwerk (Panel → Netzwerk) ---------- */
+  /* ---------- Minecraft-Netzwerk (eigenes Fenster #mcn-dlg, Gruppe Kreativ) ---------- */
   const M = { d: null, t: 0 };
   const ROLE = { proxy: "Proxy", hub: "Hub", spiel: "Spiel" };
+  const MB = () => $("#mcn-body");
+  const mcnVis = () => { const d = $("#mcn-dlg"); return !!d && !d.hidden && !!MB(); };
   async function mcn(B) {
     clearTimeout(M.t);
     if (!M.d) B.innerHTML = '<span class="hint">Lade das Minecraft-Netzwerk…</span>';
     const j = await W().get("/j/amp/mcnetz");
-    if (!$("#am-body") || W().S.tab !== "mcn") return;
+    if (!mcnVis()) return;
     if (j.fehler) { B.innerHTML = `<div class="dv-empty"><b>Netzwerk nicht lesbar</b>${E(j.fehler)}</div>`; return; }
     M.d = j; mcnDraw(B);
-    if (j.job && j.job.laeuft) M.t = setTimeout(() => { if ($("#am-body") && W().S.tab === "mcn" && !$("#amp-dlg").hidden) mcn($("#am-body")); }, 3000);
+    if (j.job && j.job.laeuft) M.t = setTimeout(() => { if (mcnVis()) mcn(MB()); }, 3000);
   }
   function mcnJob(j) {
     if (!j) return "";
@@ -20363,7 +20367,7 @@ const AMPX = (() => {
   }
   async function mcnAct(a, b) {
     const w = W(), card = b.closest("[data-netz]"), netz = card ? card.dataset.netz : "", tr = b.closest("tr"), srv = tr ? tr.dataset.name : "";
-    const go = async (body, msg) => { b.disabled = true; const j = await w.post("/j/amp/mcnetz", { netz, ...body }); b.disabled = false; w.res(j, msg); mcn($("#am-body")); return j; };
+    const go = async (body, msg) => { b.disabled = true; const j = await w.post("/j/amp/mcnetz", { netz, ...body }); b.disabled = false; w.res(j, msg); if (mcnVis()) mcn(MB()); return j; };
     if (a === "am-x-mc-create") {
       const name = $("#am-x-mc-name").value.trim() || "Minecraft";
       return go({ aktion: "anlegen", netz: name, spiele: +$("#am-x-mc-anz").value || 2, bedrock: $("#am-x-mc-bed").checked, art: $("#am-x-mc-art").value });
@@ -20384,7 +20388,7 @@ const AMPX = (() => {
       const td = b.closest("td");
       td.innerHTML = `<input type="text" class="am-x-mc-tn" value="${E(srv.replace(/^.*?\s/, "") || srv)}" maxlength="40" style="width:140px" aria-label="Name der Vorlage"><button class="small-btn go" data-act="am-x-mc-tplok">Speichern</button>`;
       const inp = td.querySelector("input"); inp.focus(); inp.select();
-      inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("am-x-mc-tplok", td.querySelector("button")); } else if (e.key === "Escape") mcnDraw($("#am-body")); };
+      inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("am-x-mc-tplok", td.querySelector("button")); } else if (e.key === "Escape") mcnDraw(MB()); };
       return;
     }
     if (a === "am-x-mc-tplok") {
@@ -20403,9 +20407,9 @@ const AMPX = (() => {
 </script>
 <style>
   #amp-dlg .am-it select.am-r-val, #amp-dlg .am-it select.am-u-add { width: auto; flex: none; min-width: 120px; }
-  #amp-dlg .am-grid.mc-adr > div > b { font-size: 15px !important; word-break: break-all; user-select: all; }
-  #amp-dlg .mc-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-  #amp-dlg .mc-acts .small-btn { white-space: nowrap; }
+  :is(#amp-dlg, #mcn-dlg) .am-grid.mc-adr > div > b { font-size: 15px !important; word-break: break-all; user-select: all; }
+  :is(#amp-dlg, #mcn-dlg) .mc-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  :is(#amp-dlg, #mcn-dlg) .mc-acts .small-btn { white-space: nowrap; }
   [data-panel="mcn"] .mct-net { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 7px; margin-bottom: 8px; min-width: 0; }
   [data-panel="mcn"] .mct-sum { display: flex; align-items: center; gap: 8px; min-width: 0; }
   [data-panel="mcn"] .mct-sum b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -20833,7 +20837,7 @@ const MCNT = (() => {
     catch (err) { toast(err.message, "err"); }
     setTimeout(() => tile(), 1200); setTimeout(() => tile(), 6000);
   }
-  function openWin() { if (typeof AMPW !== "undefined") AMPW.open(true, "@panel", "mcn"); }
+  function openWin() { if (typeof MCNW !== "undefined") MCNW.open(true); }
   const WORT = { start: "starten", stop: "stoppen", neustart: "neu starten" };
   async function sure(text, a) {
     if (a === "start" || !O("frage", true)) return true;
@@ -20859,6 +20863,35 @@ const MCNT = (() => {
       if (k === 1 && typeof AMPW !== "undefined") return AMPW.open(true, b.dataset.id, "info"); }
   }, true);
   return { tile, draw, get last() { return last; } };
+})();
+/* ================= Minecraft-Netzwerk: eigenes Fenster #mcn-dlg (Sven 21.12.: eigenes Fenster in der Gruppe Kreativ) =================
+   Inhalt wie bisher im AMP-Panel (AMPX.mcn: Netzwerke, Server, Vorlagen, Anlegen/Starten/Reparieren …). */
+const MCNW = (() => {
+  function ensure() {
+    if ($("#mcn-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "mcn-bg"; bg.hidden = true; bg.dataset.act = "mcnw-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "mcn-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Minecraft-Netzwerk");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-cube"/></svg>Minecraft-Netzwerk</h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="mcnw-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="mcnw-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div id="mcn-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  function open(on = true) {
+    ensure(); $("#mcn-dlg").hidden = $("#mcn-bg").hidden = !on;
+    if (!on) return;
+    try { openDrawer(false); } catch {}
+    if (typeof AMPX !== "undefined") AMPX.mcn($("#mcn-body"));
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act]"); if (!b || !b.closest("#mcn-dlg, #mcn-bg")) return;
+    const a = b.dataset.act;
+    if (a === "mcnw-close") { e.preventDefault(); return open(false); }
+    if (a === "mcnw-reload") { e.preventDefault(); return AMPX.mcn($("#mcn-body")); }
+    if (a.startsWith("am-x-mc-")) { e.preventDefault(); return AMPX.act(a, b); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#mcn-dlg") && !$("#mcn-dlg").hidden && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+  return { open, get isOpen() { return !!$("#mcn-dlg") && !$("#mcn-dlg").hidden; } };
 })();
 { const _mcnPrev = refreshPanels; refreshPanels = function () { _mcnPrev(); if (vis("mcn")) MCNT.tile(); }; }
 setTimeout(() => { if (vis("mcn")) MCNT.tile(); }, 2000);
@@ -28369,7 +28402,7 @@ const SOLO = (() => {
   };
   /* Alle weiteren Fenster-Funktionen (Dialog mit eigener id) */
   const shown = sel => { const e = $(sel); return !!e && !e.hidden; };
-  for (const [id, sel] of [["amp", "#amp-dlg"], ["mcn", "#amp-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["maildesign", "#mdes-dlg"],
+  for (const [id, sel] of [["amp", "#amp-dlg"], ["mcn", "#mcn-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["maildesign", "#mdes-dlg"],
     ["fern", "#fern-dlg"], ["diag", "#dg-dlg"], ["sim", "#sim-dlg"], ["android", "#and-dlg"], ["windows", "#win-dlg"], ["linux", "#lnx-dlg"], ["assist", "#as-dlg"],
     ["convs", "#convs"]]) FRAMES[id] = [sel, () => shown(sel)];
   FRAMES.sms = FRAMES.telefon = [".drawer", () => cls("drawer-open")];
@@ -33892,6 +33925,7 @@ const VIEWS = (() => {
     F("sim", "Simulationen", "i-think", "#sim-dlg"),
     F("amp", "AMP", "i-cpu", "#amp-dlg"),
     F("rootsrv", "Root-Server", "i-net", "#rs-dlg"),
+    F("mcn", "Minecraft-Netzwerk", "i-cube", "#mcn-dlg"),
     F("espdev", "Geräte (ESP)", "i-plug", "#esp-dlg"),
     F("ruview", "WLAN-Sensor", "i-net", "#rv-dlg"),
     F("daten", "Daten-Labor", "i-chart", "#dx-dlg"),
@@ -34463,17 +34497,17 @@ const HUB = (() => {
   const DEF = [
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
     { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
-    { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "mcn", "cterm"], say: ["server", "meine server"] },
+    { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "cterm"], say: ["server", "meine server"] },
     { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "knoten", "r1", "spot", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
     { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
     { id: "g-kamera", n: "Kamera", i: "i-cam", g: "tools", hub: ["camwin", "mimik", "vrules", "vxwin"], noName: true, say: ["kamera-gruppe", "kamera-werkzeuge", "kamera-funktionen", "kamerawerkzeuge"] },
-    { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["dcb", "maildesign"], say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
+    { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["maildesign"], say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
     { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["geist", "daten", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
     /* Sven (21.12.): alles fürs Programmieren in einer eigenen Gruppe "Develop" (Programmieren, Claude-Aufträge, Sicherheitstests, RE-Labor). */
     { id: "g-dev", n: "Develop", i: "i-git", g: "tools", hub: ["code", "claude", "sx", "re"], say: ["develop", "die develop-gruppe", "develop-gruppe", "entwicklung", "entwickeln", "programmier-gruppe", "programmier-werkzeuge", "programmierwerkzeuge"] },
-    { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "crucible"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
+    { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "crucible", "mcn", "dcb"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
     { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
   ];
@@ -34516,15 +34550,6 @@ const HUB = (() => {
   };
   /* Sven (21.12.): alle Gruppen öffnen wie Kreativ (3D-Scan): am PC über den ganzen Bildschirm, Reiter oben */
   const big = W => { if (!W || W.data.wall || SHOW.mob() || W.dock === "max") return; try { SHOW.dock(W.id, "max"); } catch {} };
-  /* Mitglieder, die sich ein Fenster teilen (AMP und Minecraft-Netzwerk sind beide #amp-dlg, das Netzwerk ist dort der Reiter
-     „Netzwerk“ im Panel). Sven 21.12.: „Minecraft Netzwerk öffnet nicht mehr“ – der Reiter-Wechsel AMP → Minecraft-Netzwerk
-     öffnete das Netzwerk und schloss danach „das alte“ Fenster, also dasselbe. Welches Mitglied gerade zu sehen ist, sagt ON. */
-  const mcnOn = () => typeof AMPW !== "undefined" && AMPW.S && AMPW.S.inst === "@panel" && AMPW.S.tab === "mcn";
-  const ON = { mcn: mcnOn, amp: () => !mcnOn() };
-  const shownNow = (v, id) => v.isOpen(id) && (!ON[id] || ON[id]());
-  const SHARED = { amp: "#amp-dlg", mcn: "#amp-dlg" };  // mcn hat keine eigene Ansicht (VIEWS.FE("mcn") fehlt), lebt im AMP-Fenster
-  const sameWin = (a, b) => !!SHARED[a] && SHARED[a] === SHARED[b];
-  const sharedEl = id => { const e = SHARED[id] && document.querySelector(SHARED[id]); return e && !e.hidden ? e : null; };
 
   /* ---- In ACTS eintragen: Gruppe an die Stelle ihres ersten Mitglieds, Mitglieder bekommen a.in ---- */
   function install() {
@@ -34551,7 +34576,7 @@ const HUB = (() => {
     if (h.menu) return menu(h, opt.anchor);
     const v = V(), last = lastAll()[h.id];
     // schon offen: nach vorne holen
-    const openNow = v && (ms.find(id => shownNow(v, id)) || ms.find(id => v.isOpen(id)));
+    const openNow = v && ms.find(id => v.isOpen(id));
     if (openNow) { const W = v.winOf(openNow); if (W) { SHOW.restore(W.id); SHOW.focus(W.id); } return true; }
     const id = ms.includes(last) ? last : ms[0];
     if (v && v.FE(id)) v.open(id); else runAct(id);
@@ -34564,11 +34589,6 @@ const HUB = (() => {
   function swap(from, to) {
     if (from === to) return;
     const v = V(); if (!v) return runAct(to);
-    /* dasselbe Fenster (AMP ↔ Minecraft-Netzwerk): nur umschalten, nichts schließen */
-    if (sameWin(from, to)) {
-      if (to === "amp" && typeof AMPW !== "undefined") { AMPW.open(true, "", "info"); return; }
-      runAct(to); return;
-    }
     /* Ziel ohne eigene Ansicht (Web-Fenster vom Server wie Programmieren oder Verbund-Geist): v.open/toWindow kennen es nicht
        und taten nichts (Sven 21.12.: „die neuen Sachen tun nichts, wenn ich sie anklicke“). Dann normal öffnen, alte schließen. */
     if (!v.FE(to)) {
@@ -34687,10 +34707,9 @@ const HUB = (() => {
   function scan() {
     const v = V(); if (!v) return;
     for (const h of ACTS.filter(a => a.hub && !a.menu)) for (const id of members(h)) {
-      if (ON[id] && SHARED[id]) { const e = sharedEl(id); if (e && ON[id]()) { strip(e, id, h); setLast(h.id, id); } continue; }
       if (!v.FE(id)) { const W = webWin(id); if (W) { const neu = !W.el.querySelector(":scope > .hub-tabs"); strip(W.el, id, h); if (neu) big(W); } continue; }
       const el = v.el(id); if (!el) continue;
-      if (shownNow(v, id)) { strip(el, id, h); setLast(h.id, id); }
+      if (v.isOpen(id)) { strip(el, id, h); setLast(h.id, id); }
     }
   }
   let q = false;
