@@ -82,6 +82,7 @@ TESTS: list[dict] = [
     dict(name="Jarvis-Kreis-Stil je Gerät (Auge, Glut-Kugel, Gyroskop, Designer, Sprache)", cmd=[["py", "tests/kern_test.py"]], s=30),
     dict(name="Designer: PC und Handy getrennt, Echo Spot / R1 im Designer (Server, Sprache, HUD)", cmd=[["py", "tests/design_test.py"]], s=30),
     dict(name="Minecraft-Netzwerk auf AMP (Proxy, Hub, Spiele-Server, Vorlagen, Sprache, Attrappe)", cmd=[["py", "tests/mc_netzwerk_test.py"]], s=45),
+    dict(name="AMP-Stopp über das Panel, wenn die Instanz die Anmeldung ablehnt (Session.Exists/401)", cmd=[["py", "tests/amp_stop_ersatz_test.py"]], s=20),
     dict(name="Standort simulieren (Orte, Routen, Tempo, Geräte, Sprache)", cmd=[["py", "tests/standort_sim_test.py"]], s=33),
     dict(name="Discord-Automatik (Willkommen, Protokoll, Moderation, Geplant, Level, Hinweise, devsven-Abgleich, Sprache)", cmd=[["py", "tests/discord_auto_test.py"]], s=31),
     dict(name="Discord eigene Automatisierungen (Wenn/Dann, Support, FAQ, Allgemein, Sprache)", cmd=[["py", "tests/discord_regeln_test.py"]], s=32),

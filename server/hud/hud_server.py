@@ -37859,6 +37859,15 @@ _AMP_DONE = {"start": "startet", "stop": "wird gestoppt", "restart": "startet ne
              "inst_restart": "Instanz startet neu", "suspend": "ist gesperrt", "unsuspend": "ist entsperrt"}
 
 
+def _amp_auth_refused(exc: Exception) -> bool:
+    """AMP hat einen Instanz-Aufruf wegen Anmeldung/Rechten abgelehnt (nicht wegen eines Fachfehlers)."""
+    if isinstance(exc, AmpSessionError):
+        return True
+    t = str(exc).lower()
+    return any(k in t for k in ("http 401", "http 403", "unauthor", "lehnt die anmeldung ab", "anmeldung abgelaufen",
+                                "anmeldung an der instanz", "session.exists"))
+
+
 async def amp_action(name: str, aktion: str, selbst_ok: bool = False) -> dict:
     raw = str(aktion or "").strip().lower()
     act = _AMP_ACTS.get(raw) or _AMP_ACTS.get(_norm_de(raw).strip()) or _AMP_ACTS.get(raw.replace("_", " "), "")
@@ -37917,7 +37926,20 @@ async def amp_action(name: str, aktion: str, selbst_ok: bool = False) -> dict:
         if ads and not i["instanz_an"]:
             raise AmpError(f"Die Instanz {i['name']} ist aus. Erst starten.")
         m = {"stop": "Stop", "restart": "Restart", "kill": "Kill", "update": "UpdateApplication", "sleep": "Sleep", "resume": "Resume"}[act]
-        _amp_ar(await amp_call(f"Core/{m}", {}, iid), i["name"])
+        try:
+            _amp_ar(await amp_call(f"Core/{m}", {}, iid), i["name"])
+        except AmpError as exc:
+            # 21.12.2026: Instanz lehnt die Anmeldung ab (Session.Exists nach Neustart/Schlafen, 401/403, Rechte) →
+            # Stop/Neustart über die ADS-Steuerung der ganzen Instanz, die braucht nur die Panel-Sitzung.
+            if not (ads and act in ("stop", "restart") and _amp_auth_refused(exc)):
+                raise
+            _amp_sess.pop(iid, None)
+            ads_m = "StopInstance" if act == "stop" else "RestartInstance"
+            try:
+                _amp_ar(await amp_call(f"ADSModule/{ads_m}", {"InstanceName": i["iname"]}), i["name"])
+            except AmpError as exc2:
+                raise AmpError(f"{exc} – auch über das Panel abgelehnt: {exc2}") from exc2
+            note = "Über das Panel (Instanz lehnte die Anmeldung ab): "
     elif act in ("inst_start", "inst_stop", "inst_restart", "upgrade"):
         m = {"inst_start": "StartInstance", "inst_stop": "StopInstance", "inst_restart": "RestartInstance", "upgrade": "UpgradeInstance"}[act]
         _amp_ar(await amp_call(f"ADSModule/{m}", {"InstanceName": i["iname"]}), i["name"])
