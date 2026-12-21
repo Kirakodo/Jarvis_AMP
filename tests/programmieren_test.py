@@ -130,9 +130,10 @@ async def main():
     h._code_save_projekte(p)
     r = await h.TOOLS["code_auftrag"]["fn"]({"aktion": "start", "ziel": "Behebe den Rechenfehler in addiere"}, {"dev": "t"})
     check(r.get("ok") and "melde mich" in r["meldung"], f"Auftrag gestartet: {r}")
-    for _ in range(100):
+    for _ in range(400):
         await asyncio.sleep(0.1)
-        if h._code_auftrag_get()["status"] != "laeuft":
+        x_ = h._code_auftrag_get()
+        if x_["status"] != "laeuft" and x_["id"] not in h._code_runs:
             break
     a = h._code_auftrag_get()
     check(a["status"] == "fertig", f"Auftrag fertig ({a['status']} {a.get('fehler', '')})")
