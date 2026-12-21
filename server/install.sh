@@ -144,6 +144,17 @@ if [[ ! -s "tts/voices/$V.onnx" ]]; then
   dl "$base/$V.onnx" "tts/voices/$V.onnx"
   dl "$base/$V.onnx.json" "tts/voices/$V.onnx.json"
 fi
+# Natuerlichere lokale Stimmen: Kyutai Pocket TTS (Deutsch, CPU, fertige Sprecher, kein Stimmklonen). Torch nur als CPU-Version.
+# Fehler stoeren nicht: dann spricht weiter Piper. Modell (~0,5 GB) einmal vorab laden, damit die erste Antwort nicht wartet.
+if [[ "${JARVIS_POCKET:-1}" == "1" ]]; then
+  if "$UV" pip install --python tts/.venv/bin/python --index-url https://download.pytorch.org/whl/cpu torch >/dev/null 2>&1 \
+     && "$UV" pip install --python tts/.venv/bin/python --upgrade pocket-tts "tokenizers<1" >/dev/null 2>&1; then
+    timeout 900 tts/.venv/bin/python -c "from pocket_tts import TTSModel; TTSModel.load_model(language='german')" >/dev/null 2>&1 \
+      || echo "Hinweis: Pocket-TTS-Modell wird beim ersten Sprechen geladen"
+  else
+    echo "Hinweis: Pocket TTS (natuerliche Stimme) nicht installiert, Piper spricht weiter"
+  fi
+fi
 
 echo "[4/11] Ollama"
 OL_TAG="$(gh_latest ollama/ollama)"
@@ -376,6 +387,7 @@ B_UV="$("$UV" --version 2>/dev/null | awk '{print $2}')" \
 B_OJ="$(cut -c1-7 openjarvis/.jarvis-ref 2>/dev/null)" \
 B_OL="$(tools/ollama/bin/ollama --version 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | tail -n 1)" \
 B_PIPER="$(bv tts/.venv/bin/python piper-tts)" \
+B_POCKET="$(bv tts/.venv/bin/python pocket-tts)" \
 B_FW="$(bv openjarvis/.venv/bin/python faster-whisper)" \
 B_TRIMESH="$(bv openjarvis/.venv/bin/python trimesh)" \
 B_MANIFOLD="$(bv openjarvis/.venv/bin/python manifold3d)" \
@@ -389,7 +401,7 @@ B_SLICER="$( [[ -f slicer/ready ]] && slicer/prusa-slicer --help 2>/dev/null | h
 B_NEU="$(IFS=,; echo "${GELADEN[*]:-}")" \
 PY - <<'PYEOF' || true
 import json, os, time
-names = [("UV", "uv (Python-Werkzeug)"), ("OJ", "OpenJarvis"), ("OL", "Ollama"), ("PIPER", "Piper (Stimme)"),
+names = [("UV", "uv (Python-Werkzeug)"), ("OJ", "OpenJarvis"), ("OL", "Ollama"), ("PIPER", "Piper (Stimme)"), ("POCKET", "Pocket TTS (natürliche Stimme)"),
          ("FW", "faster-whisper (Spracherkennung)"), ("NODE", "Node (Weltblick, Crucible)"), ("TORCH", "PyTorch (3D-Scan)"),
          ("TRIMESH", "trimesh (3D)"), ("MANIFOLD", "manifold3d (3D-Designer)"), ("COLMAP", "COLMAP (Photogrammetrie)"),
          ("SLICER", "PrusaSlicer"), ("CRUCIBLE", "Crucible (3D-Szenen)"), ("LEGO", "lego (Zertifikate)"), ("SCRCPY", "scrcpy (Android-Bildschirm)")]

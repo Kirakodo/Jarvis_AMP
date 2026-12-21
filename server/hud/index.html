@@ -30,6 +30,10 @@ window.JTHEMES = [
     text: "#e2dcf3", muted: "#9f95bf", panel: "22, 16, 40", dk: "6, 4, 14", glow: "90, 52, 180", ga: .22 },
   { id: "kupfer", n: "Kupfer", accent: "#e8963f", bg: "#0a0603", bg2: "#1e1108", surf: "#170e07", sel: "#2a1a0c", selOn: "#6b3d14", deep: "#070402", onAcc: "#1c0d02", hi: "#fff3e6",
     text: "#f0e2d2", muted: "#b69c82", panel: "32, 20, 10", dk: "10, 6, 3", glow: "150, 80, 20", ga: .2 },
+  /* Karmesin: schwarzer Stahl mit tiefrotem Glühen (roter Look des Verbund-Geists, ohne Film-Bilder) */
+  { id: "karmesin", n: "Karmesin (roter Look)", accent: "#ff3b4e", ring: "#ff5563", bg: "#030203", bg2: "#14070a", surf: "#120a0c", sel: "#22100f", selOn: "#7a1622", deep: "#020102", onAcc: "#1a0306", hi: "#fff0f1",
+    text: "#ece3e4", muted: "#a8979a", panel: "26, 16, 19", dk: "6, 3, 4", glow: "200, 20, 40", ga: .26,
+    bgimg: "radial-gradient(120% 55% at 50% 112%, rgba(200,20,40,.55), rgba(90,8,18,.25) 45%, transparent 75%), linear-gradient(180deg, #000 0%, #070304 55%, #1c0509 100%)" },
   { id: "graphit", n: "Graphit", accent: "#c8ced8", bg: "#070708", bg2: "#141518", surf: "#121316", sel: "#1d1f24", selOn: "#3a3e48", deep: "#040405", onAcc: "#0b0c0e", hi: "#ffffff",
     text: "#e4e6ea", muted: "#9a9ea8", panel: "24, 25, 29", dk: "7, 7, 9", glow: "90, 95, 110", ga: .16 },
 ];
@@ -3489,6 +3493,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   <div class="lab-body">
     <div class="lab-col">
       <h3>Sprecher</h3>
+      <p class="hint">Gilt auf allen Geräten und beim Telefonieren.</p>
       <label class="engine"><input type="radio" name="engine" value="piper"><span><b>Jarvis-Stimmen</b> – lokal, offline (Piper)<small>Natürliche Neuralstimmen, alle Effekte möglich</small></span></label>
       <div class="row" id="piper-voice-row"><label>Stimme</label><select id="opt-piper-voice"></select></div>
       <div class="row" id="piper-speaker-row" style="display:none"><label>Stimmung</label><select id="opt-piper-speaker"></select></div>
@@ -7670,7 +7675,11 @@ function loadVoices() {
 speechSynthesis.onvoiceschanged = loadVoices;
 /* ---- Stimm-Voreinstellungen ---- */
 // voice/speaker optional: ohne Angabe bleibt die gewählte Stimme
+const FX_KEYS_INIT = ["tempo", "pitch", "expr", "pause", "reverb", "metal", "chorus", "bass", "treble", "volume"];
 const VOICE_PRESETS = {
+  // lokal (Piper Thorsten), ohne Computer-Effekte: mehr Betonung (expr), freierer Rhythmus, ruhige Pausen zwischen Sätzen
+  // wie der Film-Butler: etwas ruhiger und eine Spur tiefer, klare Pausen zwischen Sätzen, kaum Raum, kein Computer-Effekt
+  natuerlich: { name: "Natürlich",     voice: "pocket-juergen", tempo: 0.95, pitch: 0.97, expr: 0.78, pause: 0.34, reverb: 0.05, metal: 0.00, chorus: 0.00, bass: 2,  treble: 1,  volume: 0.95 },
   jarvis:     { name: "Jarvis",        tempo: 1.05, pitch: 0.94, expr: 0.55, pause: 0.12, reverb: 0.18, metal: 0.22, chorus: 0.15, bass: 2,  treble: 3,  volume: 0.9 },
   neutral:    { name: "Neutral",       tempo: 1.00, pitch: 1.00, expr: 0.67, pause: 0.20, reverb: 0.00, metal: 0.00, chorus: 0.00, bass: 0,  treble: 0,  volume: 0.9 },
   hologramm:  { name: "Hologramm",     tempo: 1.00, pitch: 0.97, expr: 0.50, pause: 0.15, reverb: 0.35, metal: 0.38, chorus: 0.45, bass: 0,  treble: 4,  volume: 0.9 },
@@ -7686,10 +7695,25 @@ const VOICE_PRESETS = {
   irisch:     { name: "Irisch, warm",  voice: "irisch-warm", tempo: 1.00, pitch: 1.00, expr: 0.60, pause: 0.18, reverb: 0.06, metal: 0.00, chorus: 0.00, bass: 1, treble: 1, volume: 0.95 },
   nacht:      { name: "Nachtmodus",    voice: "de_DE-thorsten_emotional-medium", speaker: "sleepy", tempo: 0.90, pitch: 0.92, expr: 0.40, pause: 0.30, reverb: 0.20, metal: 0.00, chorus: 0.10, bass: 3, treble: -2, volume: 0.7 },
 };
-const FX_KEYS = ["tempo", "pitch", "expr", "pause", "reverb", "metal", "chorus", "bass", "treble", "volume"];
-if (!settings.fx) { settings.fx = { ...VOICE_PRESETS.jarvis }; delete settings.fx.name; }
+const FX_KEYS = FX_KEYS_INIT;
+if (!settings.fx) { settings.fx = { ...VOICE_PRESETS.natuerlich }; delete settings.fx.name; delete settings.fx.voice; }
 if (!settings.engine) settings.engine = "piper";
-if (!settings.preset) settings.preset = "jarvis";
+if (!settings.preset) settings.preset = "natuerlich";
+/* 21.12.: Standard-Stimme jetzt „Natürlich“ (ohne Metall-/Chorus-Effekt, mehr Betonung). Einmalig umstellen, wer noch die alte
+   Standard-Voreinstellung „Jarvis“ hat; „Jarvis“ bleibt wählbar. Geht über SHARED auf alle Geräte. */
+if (!settings.voiceNat1) {
+  settings.voiceNat1 = true;
+  if (settings.preset === "jarvis" && !settings.piperVoice) { settings.preset = "natuerlich"; FX_KEYS_INIT.forEach(k => settings.fx[k] = VOICE_PRESETS.natuerlich[k]); settings._voiceMigr = true; }
+}
+/* 21.12. (2): „Natürlich“ spricht jetzt lokal mit Pocket TTS (Jürgen, natürlichere Betonung, Piper bleibt Ersatz). Einmalig
+   umstellen, wer „Natürlich“ mit der Standard-Stimme hat; fehlt Pocket TTS auf dem Server, lädt der Server es nach. */
+if (!settings.voiceNat2) {
+  settings.voiceNat2 = true;
+  if (settings.preset === "natuerlich" && !settings.piperVoice) {
+    settings.piperVoice = VOICE_PRESETS.natuerlich.voice; settings.piperSpeaker = ""; settings._voiceMigr = true;
+    setTimeout(() => { try { ensureVoice(VOICE_PRESETS.natuerlich.voice); } catch {} }, 8000);
+  }
+}
 if (settings.piperVoice === undefined) settings.piperVoice = "";   // "" = Standard des Sprachdienstes
 if (settings.piperSpeaker === undefined) settings.piperSpeaker = "";
 
@@ -7756,7 +7780,7 @@ function speechLevel() {
 async function synth(text) {
   const f = settings.fx;
   const r = await fetch("/tts/synthesize", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, length_scale: f.pitch / f.tempo, noise_scale: f.expr, noise_w_scale: 0.8, sentence_silence: f.pause,
+    body: JSON.stringify({ text, length_scale: f.pitch / f.tempo, noise_scale: f.expr, noise_w_scale: 1.0, sentence_silence: f.pause,
       voice: settings.piperVoice || undefined, speaker: settings.piperSpeaker || undefined }) });
   if (!r.ok) throw new Error("TTS " + r.status);
   return out.ctx.decodeAudioData(await r.arrayBuffer());
@@ -7773,9 +7797,11 @@ async function speak(text) {
   ensureOut();
   const token = ++out.token;
   // In Saetze teilen, kurze zusammenfassen -> der erste Satz klingt schnell
-  const raw = plain.match(/[^.!?;:]+[.!?;:]*\s*/g) || [plain], parts = [];
+  // nur an echten Satzenden teilen: nicht in „2.19“, „18:30“, „21.12.“, „z. B.“ (sonst spricht die Stimme Bruchstücke)
+  const raw = plain.match(/(?:[^.!?;:]|[.!?;:](?!\s|$)|(?<=\d)\.\s(?=\d|\p{Ll})|(?<=\b\p{L}{1,3})\.\s(?=\p{Ll}|\p{L}\.))+[.!?;:]*\s*/gu) || [plain], parts = [];
   // Erster Teil bleibt kurz (schneller Start), danach kurze Saetze zusammenfassen
-  for (const p of raw) { if (parts.length > 1 && parts[parts.length - 1].length < 40) parts[parts.length - 1] += p; else parts.push(p); }
+  // danach Sätze zu längeren Stücken (bis ~220 Zeichen) zusammenfassen: die Stimme betont im Zusammenhang, keine Abhack-Pausen
+  for (const p of raw) { if (parts.length > 1 && parts[parts.length - 1].length + p.length < 220) parts[parts.length - 1] += p; else parts.push(p); }
   if (parts[0].length > 90) { const m = parts[0].match(/^(.{20,90}?[,–-])\s+(.*)$/); if (m) parts.splice(0, 1, m[1], m[2]); }
   out.playing = true; setCore("speaking", "Spricht…");
   try {
@@ -7858,21 +7884,23 @@ function renderLab() {
 const FMT = Object.fromEntries(Object.values(SLIDERS).flat().map(s => [s[0], s[5]]));
 document.addEventListener("input", e => {
   const k = e.target.dataset && e.target.dataset.fx; if (!k) return;
-  settings.fx[k] = +e.target.value; settings.preset = "custom"; saveSettings(); applyFx();
+  settings.fx[k] = +e.target.value; settings.preset = "custom"; saveSettings(); applyFx(); voiceShare();
   $("#val-" + k).textContent = FMT[k](settings.fx[k]);
   document.querySelectorAll(".preset").forEach(b => b.classList.toggle("active", !b.dataset.preset));
 });
 document.addEventListener("change", e => {
-  if (e.target.name === "engine") { settings.engine = e.target.value; saveSettings(); renderLab(); renderPiperVoices(); }
+  if (e.target.name === "engine") { settings.engine = e.target.value; saveSettings(); renderLab(); renderPiperVoices(); voiceShare(); }
 });
+/* Stimme gilt überall: jede Änderung geht auf den Server, alle Geräte (und das Telefon) übernehmen sie */
+function voiceShare() { try { SHARED.push(); } catch {} }
 /* Voreinstellung übernehmen (Knopf im Stimmen-Fenster oder per Sprache: „Nimm die irische Stimme“) */
 function applyVoicePreset(key, probe = true) {
   const preset = VOICE_PRESETS[key]; if (!preset) return false;
   settings.fx = {}; FX_KEYS.forEach(k => settings.fx[k] = preset[k]);
   settings.preset = key;
-  if (preset.voice) { settings.engine = "piper"; settings.piperVoice = preset.voice; settings.piperSpeaker = preset.speaker || ""; }
+  if ("voice" in preset) { settings.engine = "piper"; settings.piperVoice = preset.voice; settings.piperSpeaker = preset.speaker || ""; }
   else if (key === "jarvis") { settings.piperVoice = ""; settings.piperSpeaker = ""; }
-  saveSettings(); applyFx(); renderLab(); renderPiperVoices();
+  saveSettings(); applyFx(); renderLab(); renderPiperVoices(); voiceShare();
   if (probe) ensureVoice(settings.piperVoice).then(ok => ok && speak($("#lab-text").value));
   return true;
 }
@@ -7909,6 +7937,8 @@ function renderPiperVoices() {
   $("#piper-voice-row").classList.toggle("disabled", off); $("#piper-speaker-row").classList.toggle("disabled", off);
   const st = $("#piper-voice-state");
   if (v && v.cloud) { irischHint(st); return; }
+  if (v && v.pocket && v.installed) { st.textContent = "Lokale, natürliche Stimme (Pocket TTS). Nach einem Neustart braucht die erste Antwort ein paar Sekunden."; return; }
+  if (v && v.pocket && v.status === "laedt") { st.textContent = "Natürliche Stimmen werden installiert (einmalig ~0,7 GB, einige Minuten). Bis dahin spricht Thorsten."; return; }
   st.textContent = v && v.status && v.status !== "laedt" ? "Laden fehlgeschlagen: " + v.status.replace(/^Fehler: /, "")
     : v && v.status === "laedt" ? "Stimme wird geladen, das dauert je nach Leitung bis zu einer Minute…"
     : sp && !voiceCat.speakers_ok ? "Stimmungen wirken erst nach einem Neustart von Jarvis (neuer Sprachdienst)." : "";
@@ -7923,7 +7953,7 @@ async function ensureVoice(id) {
     const r = await fetch("/voice/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
   } catch (e) { toast("Stimme konnte nicht geladen werden: " + e.message, "err"); return false; }
-  for (let i = 0; i < 150; i++) {          // max. ~5 Minuten
+  for (let i = 0; i < 450; i++) {          // max. ~15 Minuten (natürliche Stimmen: einmalig ~0,7 GB)
     await loadVoiceCatalog(); v = voiceCat.voices.find(x => x.id === id);
     if (!v) return false;
     if (v.installed) { toast("Stimme " + v.name + " ist bereit"); return true; }
@@ -7945,10 +7975,10 @@ $("#opt-piper-voice").onchange = async e => {
   settings.piperVoice = e.target.value === "de_DE-thorsten-high" ? "" : e.target.value;
   if (e.target.value === "irisch-warm" && settings.engine !== "piper") { settings.engine = "piper"; renderLab(); }
   const v = voiceCat.voices.find(x => x.id === e.target.value); settings.piperSpeaker = v && v.speakers ? "neutral" : "";
-  saveSettings(); renderPiperVoices();
+  saveSettings(); renderPiperVoices(); voiceShare();
   if (await ensureVoice(settings.piperVoice)) speak($("#lab-text").value);
 };
-$("#opt-piper-speaker").onchange = e => { settings.piperSpeaker = e.target.value; saveSettings(); speak($("#lab-text").value); };
+$("#opt-piper-speaker").onchange = e => { settings.piperSpeaker = e.target.value; saveSettings(); voiceShare(); speak($("#lab-text").value); };
 
 /* ================= Mikrofon-Empfindlichkeit je Nutzung =================
    Wachwort/Sprachbefehle, Mikrofon-Knopf, Zuhören, Meeting und Übersetzer haben je ein eigenes Profil:
@@ -15136,9 +15166,11 @@ const SPQ = {
   push(delta) {
     if (!this.on) return; this.buf += delta;
     if ((this.buf.match(/```/g) || []).length % 2) return;          // Codeblock noch offen
-    const min = this.parts.length || this.all ? 40 : 12;            // erster Satz darf kurz sein (schneller Start)
+    const min = this.parts.length || this.all ? 140 : 12;           // erster Satz kurz (schneller Start), danach längere Stücke (natürlichere Betonung)
     const re = /[.!?;:](?=\s)|\n\n/g; let m, cut = -1;
-    while ((m = re.exec(this.buf))) if (m.index + 1 >= min) cut = m.index + 1;
+    // nicht nach Datum/Ordnungszahl („21.12. 2026“, „der 3. Versuch“) oder Kürzel („z. B.“, „ca.“) schneiden
+    const noCut = i => this.buf[i] === "." && (/\d$/.test(this.buf.slice(0, i)) && /^\s+(?:\d|\p{Ll})/u.test(this.buf.slice(i + 1)) || /(?:^|[\s(])\p{L}{1,3}$/u.test(this.buf.slice(0, i)) && /^\s+(?:\p{Ll}|\p{L}\.)/u.test(this.buf.slice(i + 1)));
+    while ((m = re.exec(this.buf))) if (m.index + 1 >= min && !noCut(m.index)) cut = m.index + 1;
     if (cut > 0) { this.enqueue(this.buf.slice(0, cut)); this.buf = this.buf.slice(cut); }
   },
   end() { if (!this.on) return; if (this.buf.trim()) this.enqueue(this.buf); this.buf = ""; this.finished = true; if (this.waiter) { this.waiter(); this.waiter = null; } this.pump(); },
@@ -15965,7 +15997,7 @@ const VSET = {
       try {
         if (k.startsWith("el:")) { const el = document.getElementById(k.slice(3)); if (!el) continue; this.setEl(el, v); done.push(this.label(el)); }
         else if (k.startsWith("fx:")) {
-          const f = k.slice(3); settings.fx[f] = +v; settings.preset = "custom"; saveSettings(); if (typeof applyFx !== "undefined") applyFx();
+          const f = k.slice(3); settings.fx[f] = +v; settings.preset = "custom"; saveSettings(); if (typeof applyFx !== "undefined") applyFx(); voiceShare();
           if (typeof renderLab !== "undefined") renderLab(); done.push((Object.values(SLIDERS).flat().find(x => x[0] === f) || [f, f])[1]);
         }
         else if (k === "preset") { if (applyVoicePreset(String(v), false)) done.push("Stimme „" + VOICE_PRESETS[String(v)].name + "“"); }
@@ -28188,7 +28220,9 @@ const SETUI = (() => {
 
 /* Werte für alle Geräte (Reiter „Alle Geräte“), die im HUD in settings stehen */
 const SHARED = (() => {
-  const KEYS = ["wakeWord", "greet", "followup", "stille", "barge", "bargeWake", "quietFrom", "quietTo", "city", "wx", "model", "modelPicked"], TS = "jarvis.sharedTs";
+  const KEYS = ["wakeWord", "greet", "followup", "stille", "barge", "bargeWake", "quietFrom", "quietTo", "city", "wx", "model", "modelPicked",
+    "engine", "piperVoice", "piperSpeaker", "preset", "fx"], TS = "jarvis.sharedTs";   // Stimme: zentral, gilt auf jedem Gerät
+  const VOICE_KEYS = ["engine", "piperVoice", "piperSpeaker", "preset", "fx"];
   let ts = +(localStorage.getItem(TS) || 0), timer = null;
   const pick = () => { const o = {}; for (const k of KEYS) if (settings[k] !== undefined) o[k] = settings[k]; return o; };
   function push() {
@@ -28201,22 +28235,26 @@ const SHARED = (() => {
     }, 600);
   }
   async function pull() {
+    const migr = !!settings._voiceMigr;   // Stimme gerade auf „Natürlich“ umgestellt: Server-Stimme nicht drüberschreiben, sondern verteilen
     try {
       const r = await fetch("/j/hud/shared", { cache: "no-store" }); if (!r.ok) return;
       const j = await r.json();
       if (!j || !j.ts) { if (Object.keys(pick()).length) push(); return; }   // noch nichts auf dem Server: Werte dieses Geräts als Start
       if (!(+j.ts > ts)) return;
       ts = +j.ts; localStorage.setItem(TS, String(ts));
-      const v = j.vals || {}; let changed = false, wake = false, wx = false;
-      for (const k of KEYS) if (v[k] !== undefined && JSON.stringify(settings[k]) !== JSON.stringify(v[k])) {
-        settings[k] = v[k]; changed = true; if (k === "wakeWord") wake = true; if (k === "city" || k === "wx") wx = true;
+      const v = j.vals || {}; let changed = false, wake = false, wx = false, voice = false;
+      for (const k of KEYS) if (v[k] !== undefined && !(migr && VOICE_KEYS.includes(k)) && JSON.stringify(settings[k]) !== JSON.stringify(v[k])) {
+        if (k === "fx") { settings.fx = { ...(settings.fx || {}), ...v.fx }; } else settings[k] = v[k];
+        changed = true; if (k === "wakeWord") wake = true; if (k === "city" || k === "wx") wx = true; if (VOICE_KEYS.includes(k)) voice = true;
       }
       if (!changed) return;
       saveSettings();
       try { syncP1Settings(); } catch {} const c = $("#opt-city"); if (c) c.value = settings.city || "";
       try { if (wake) buildWakeMatcher(); } catch {}
       try { if (wx) loadWeather(); } catch {}
+      try { if (voice) { applyFx(); renderLab(); renderPiperVoices(); } } catch {}
     } catch {}
+    finally { if (migr) { delete settings._voiceMigr; try { saveSettings(); } catch {} push(); } }
   }
   /* Änderung im Reiter „Alle Geräte“ (Klick, Tippen oder per Sprache) -> auf den Server */
   document.addEventListener("change", e => {
@@ -33528,7 +33566,7 @@ const HUB = (() => {
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
     { id: "g-kamera", n: "Kamera", i: "i-cam", g: "tools", hub: ["camwin", "mimik", "vrules", "vxwin"], menu: true, noName: true, say: ["kamera-gruppe", "kamera-werkzeuge", "kamera-funktionen", "kamerawerkzeuge"] },
     { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["dcb", "maildesign"], say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
-    { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["code", "daten", "re", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
+    { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["code", "geist", "daten", "re", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
     { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "crucible"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
     { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
@@ -33545,6 +33583,8 @@ const HUB = (() => {
     /* Programmier-KI (Server /j/code/fenster), steht in der Gruppe Labore */
     { id: "code", n: "Programmieren", i: "i-git", run: () => SHOW.open({ type: "web", title: "Programmieren", url: "/j/code/fenster" }) },
     { id: "crucible", n: "Crucible", i: "i-cube", run: () => SHOW.open({ type: "web", title: "Crucible", url: "/j/crucible/fenster" }) },
+    /* Verbund-Geist (Server /j/geist/fenster): alle Geräte als ein Geist, Schwarm, Wissen aufsaugen, Selbst verbessern, Lage, Not-Aus */
+    { id: "geist", n: "Verbund-Geist", i: "i-brain", run: () => SHOW.open({ type: "web", title: "Verbund-Geist", url: "/j/geist/fenster" }) },
   ];
   for (const c of CAM_ACTS) {
     if (ACT(c.id) || (c.need && !c.need())) continue;

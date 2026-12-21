@@ -2358,6 +2358,24 @@ Stört dich etwas an Jarvis, sag es einfach. Jarvis ändert es selbst, es gibt k
 - „Welche Anpassungen hast du?“ zeigt alle, „Nimm die Anpassung zum Kreis zurück“ hebt eine auf. Nichts wird gelöscht, der Verlauf bleibt.
 - Notfall: Sieht das HUD nach einer Anpassung kaputt aus, öffne die Adresse mit `?ohne_anpassungen` am Ende.
 
+## Verbund-Geist (alle Geräte ein Geist, Schwarm, Lage)
+
+Jarvis ist auf allen deinen Geräten (PC, Handy, Echo Spot, R1, Knoten, Uhr) **ein** Geist: Was du am Handy gefragt hast, weiß Jarvis gleich danach am PC. Fenster: Menü → Labore → **Verbund-Geist**. Alles geht auch per Sprache:
+
+| Sag … | Was passiert |
+|---|---|
+| „Auf welchen Geräten bist du?“ | welche Geräte wach sind und was dort zuletzt los war |
+| „Sag auf dem Echo: Essen ist fertig“ | Ansage nur auf diesem Gerät |
+| „Starte einen Schwarm auf …“ | mehrere Agenten (Forscher, Analyst, Planer, Kritiker, Macher) arbeiten gleichzeitig, ein Prüfer fasst zusammen, Ergebnis per Push |
+| „Lerne alles über …“ | viele Webquellen parallel lesen, Kernaussagen ins Gehirn |
+| „Verbessere dich“ / „Zeig deine Verbesserungen“ | Jarvis wertet eigene Fehler aus und macht Vorschläge |
+| „Vorschlag 1 annehmen“ / „ablehnen“ | erst jetzt wird etwas geändert (Regel, Lehre oder Code über Claude) |
+| „Lage“ / „Lagebild“ | Lage-Blitz: Alarme, Geräte, Home Assistant, Server, Termine, Mails in wenigen Sätzen |
+| „Ultron-Modus an“ / „Roter Look aus“ | Farbthema Karmesin + Jarvis-Auge auf allen Geräten, aus = wie vorher |
+| „Stopp alles“ / „Not-Aus“ | hält sofort alle Gedanken, Schwärme und Lernläufe an (geht immer, auch im Zuhör-Modus) |
+
+Sicherheit: Jarvis verbreitet sich nicht auf fremde Rechner, schützt sich nicht gegen das Abschalten und greift nichts an. Schwarm-Agenten führen nichts Kritisches aus. Verbesserungen, die deine Kontrolle verringern würden, werden gar nicht erst vorgeschlagen. Jarvis sucht ständig von selbst nach Verbesserungen: sobald neue Fehler oder Erfahrungen da sind (höchstens alle 2 Stunden), sonst einmal am Tag. Umgesetzt wird weiter nur mit deinem Ja.
+
 ## Root-Server per SSH
 
 Eigene Server direkt in Jarvis (nicht über AMP): Fenster **Root-Server** (Funktionen → Root-Server).
