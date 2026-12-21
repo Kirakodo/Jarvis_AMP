@@ -94597,7 +94597,8 @@ def _code_path(root: Path, rel: str, schreiben: bool = False) -> Path:
 
 
 def _code_env(token: bool = False) -> dict:
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "CI": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    # Kein Bytecode schreiben UND keinen alten aus __pycache__ lesen (sonst testet eine Änderung gleicher Größe in derselben Sekunde den alten Stand)
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "CI": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPYCACHEPREFIX": str(CODE_DIR / ".kein-pycache")}
     for k in [k for k in env if (k.startswith(("JARVIS_", "OPENJARVIS_")) or _SECRET_ARG.search(k)) and not k.startswith("GIT_CONFIG_")]:
         env.pop(k, None)  # Geheimnisse von Jarvis nicht an Projekt-Befehle weitergeben
     tok = _secrets_load().get("github_token") if token else ""
@@ -94946,6 +94947,18 @@ def _code_log(name: str, was: str) -> None:
         _code_save_projekte(p)
 
 
+def _code_pyc_weg(f: Path) -> None:
+    """Alten Bytecode einer geänderten .py-Datei verwerfen: Python erkennt eine Änderung gleicher Größe in derselben Sekunde
+    sonst nicht (z. B. `python -I`, das PYTHONDONTWRITEBYTECODE ignoriert) und Tests liefen gegen den alten Stand."""
+    if f.suffix.lower() != ".py":
+        return
+    try:
+        for c in (f.parent / "__pycache__").glob(f"{f.stem}.*.pyc"):
+            c.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def code_aendern(name: str = "", pfad: str = "", alt: str = "", neu: str = "", inhalt: str | None = None, alle: bool = False) -> str:
     """alt -> neu ersetzen (alt muss genau einmal vorkommen, außer alle=True) oder mit inhalt die ganze Datei schreiben."""
     n, info = _code_projekt(name)
@@ -94955,6 +94968,7 @@ def code_aendern(name: str = "", pfad: str = "", alt: str = "", neu: str = "", i
         neu_datei = not f.exists()
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(str(inhalt), "utf-8")
+        _code_pyc_weg(f)
         _code_log(n, f"{'neu' if neu_datei else 'geschrieben'}: {pfad}")
         return f"{'Neue Datei' if neu_datei else 'Datei geschrieben'}: {pfad} ({len(str(inhalt).splitlines())} Zeilen)"
     if not f.is_file():
@@ -94968,6 +94982,7 @@ def code_aendern(name: str = "", pfad: str = "", alt: str = "", neu: str = "", i
     if k > 1 and not alle:
         raise RuntimeError(f"Der alte Text kommt {k}× vor. Mehr Umgebung mitgeben oder alle=true.")
     f.write_text(t.replace(alt, neu) if alle else t.replace(alt, neu, 1), "utf-8")
+    _code_pyc_weg(f)
     _code_log(n, f"geändert: {pfad}")
     return f"Geändert: {pfad} ({k if alle else 1} Stelle)"
 
@@ -96369,6 +96384,7 @@ def code_rewind(sid: str, schritt: int) -> str:
         else:
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text(e["alt"], "utf-8")
+        _code_pyc_weg(f)
         namen.append(rel)
         _code_log(n, f"Rewind auf vor Schritt {schritt}: {rel}")
     a_ = _code_auftrag_get(sid)
