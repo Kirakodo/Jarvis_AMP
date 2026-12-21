@@ -3535,6 +3535,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       <div class="row" id="piper-voice-row"><label>Stimme</label><select id="opt-piper-voice"></select></div>
       <div class="row" id="piper-speaker-row" style="display:none"><label>Stimmung</label><select id="opt-piper-speaker"></select></div>
       <p class="hint" id="piper-voice-state"></p>
+      <button class="wide-btn" data-act="vl-open"><svg class="i"><use href="#i-wave"/></svg> Stimme lernen &amp; OmniVoice…</button>
       <label class="engine"><input type="radio" name="engine" value="edge"><span><b>Microsoft-Stimme</b> – online<small>Text geht an Microsoft; nur Tempo &amp; Tonhöhe</small></span></label>
       <div class="row" id="edge-voice-row"><label>Microsoft-Stimme</label><select id="opt-voice-name"></select></div>
       <h3>Voreinstellungen</h3>
@@ -4204,6 +4205,18 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>Hier eintragen, „Speichern“, dann „Testen“. Danach Menü → Avatar-Modus → „Meinen Avatar einrichten“.</li>
         <li>Stimme „Irisch, warm“ (Stimme einstellen): Mit ElevenLabs-Schlüssel sucht Jarvis selbst eine fertige irische Frauenstimme aus der ElevenLabs-Bibliothek. Eine andere aus der Bibliothek: deren Voice-ID oben eintragen.</li>
         <li>Es gehen nur Personen, die selbst vor der Kamera zugestimmt haben. Alles wird sichtbar und in den Metadaten als KI-erzeugt markiert.</li></ol></details>
+    </div>
+    <h3>Stimme lernen (lokal)</h3>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>Hugging-Face-Token (Stimmklon lokal mit Pocket TTS)</label><input type="password" data-f="hf_token" autocomplete="new-password" placeholder="hf_…"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-clear" data-fields="hf_token">löschen</button><span class="st"></span></div>
+      <details><summary>Wofür und wie</summary><ol>
+        <li>Nur für „Stimme lernen“ mit dem Dienst „Lokal (Pocket TTS)“. OmniVoice braucht keinen Token, ElevenLabs nimmt den Schlüssel oben.</li>
+        <li>Auf <a href="https://huggingface.co/kyutai/pocket-tts" target="_blank" rel="noopener">huggingface.co/kyutai/pocket-tts</a> anmelden und die Bedingungen annehmen („Agree and access“).</li>
+        <li><a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co → Settings → Access Tokens</a>, „Create new token“, Typ „Read“, kopieren, hier eintragen, „Speichern“.</li>
+        <li>Der Token wird nur einmal beim Bauen einer Stimme gebraucht. Danach spricht die Stimme ohne Internet.</li></ol></details>
     </div>
     <h3>AMP-Steuerung (AMP-Panel komplett bedienen)</h3>
     <div class="conn-sec">
@@ -7973,6 +7986,9 @@ function renderPiperVoices() {
   const off = settings.engine !== "piper";
   $("#piper-voice-row").classList.toggle("disabled", off); $("#piper-speaker-row").classList.toggle("disabled", off);
   const st = $("#piper-voice-state");
+  if (v && v.eigen) { st.textContent = "Deine gelernte Stimme (nur mit Zustimmung). Alles, was sie spricht, ist als KI-Stimme gekennzeichnet. Am Telefon spricht immer Thorsten."; return; }
+  if (v && v.omni_d) { st.textContent = "Eigener OmniVoice-Entwurf (keine echte Person). Ändern unter Stimme lernen → OmniVoice."; return; }
+  if (v && v.omni) { st.textContent = v.installed ? "OmniVoice: fertige Stimme, spricht 600+ Sprachen. Die erste Antwort nach einem Neustart dauert etwas." : "OmniVoice wird beim Auswählen einmalig installiert (~3,3 GB, einige Minuten)."; return; }
   if (v && v.cloud) { irischHint(st); return; }
   if (v && v.pocket && v.installed) { st.textContent = "Lokale, natürliche Stimme (Pocket TTS). Nach einem Neustart braucht die erste Antwort ein paar Sekunden."; return; }
   if (v && v.pocket && v.status === "laedt") { st.textContent = "Natürliche Stimmen werden installiert (einmalig ~0,7 GB, einige Minuten). Bis dahin spricht Thorsten."; return; }
@@ -11205,6 +11221,7 @@ function showAnswer(j) {
   if (j.geosim && typeof GSW !== "undefined") GSW.voice(j.geosim);
   if (j.discord && typeof DCB !== "undefined") DCB.voice(j.discord);
   if (j.avatar && typeof AVA !== "undefined") AVA.voice(j.avatar);
+  if (j.stimmelernen && typeof VL !== "undefined") VL.voice(j.stimmelernen);
   if (j.deepfake && typeof DFP !== "undefined") DFP.voice(j.deepfake);
   if (j.uebersetzer && typeof UE !== "undefined") UE.voice(j.uebersetzer);
   if (j.ue_say && typeof UE !== "undefined") UE.say(j.ue_say.text, j.ue_say.lang);
@@ -15357,6 +15374,7 @@ const ASSIST = {
     if (c.geosim && typeof GSW !== "undefined") GSW.voice(c.geosim);
     if (c.discord && typeof DCB !== "undefined") DCB.voice(c.discord);
     if (c.avatar && typeof AVA !== "undefined") AVA.voice(c.avatar);
+    if (c.stimmelernen && typeof VL !== "undefined") VL.voice(c.stimmelernen);
     if (c.deepfake && typeof DFP !== "undefined") DFP.voice(c.deepfake);
     if (c.uebersetzer && typeof UE !== "undefined") UE.voice(c.uebersetzer);
     if (c.ue_say && typeof UE !== "undefined") UE.say(c.ue_say.text, c.ue_say.lang);
@@ -23613,6 +23631,292 @@ const AVA = (() => {
   document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#av-dlg") && !$("#av-dlg").hidden && !S.rec && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
   return { open, voice(c) { open(true, c || {}); } };
 })();
+/* ================= Stimme lernen + OmniVoice: eigene KI-Stimme aus Video-/Audiodateien (nur mit Zustimmung), fertige Stimmen,
+   Stimmdesign, 600+ Sprachen. Fenster unter „Stimme einstellen“. Per Sprache: „Lerne meine Stimme“, „Nimm meine gelernte Stimme“,
+   „Sag mit meiner eigenen Stimme: …“, „Entwirf eine Stimme, weiblich, tief“, „Öffne OmniVoice“. ================= */
+const VL = (() => {
+  const S = { d: null, tab: "stimmen", rec: null, recFor: "", recArt: "", hl: "", play: false, inv: null, poll: 0, eng: {}, busy: false };
+  const E = s => escapeHtml(String(s ?? ""));
+  const TABS = [["stimmen", "Meine Stimmen"], ["neu", "Neue Stimme"], ["omnivoice", "OmniVoice"], ["ergebnisse", "Ergebnisse"], ["regeln", "Regeln"]];
+  const get = async () => { try { return await (await fetch("/j/stimme-lernen", { cache: "no-store" })).json(); } catch { return { stimmen: [], fehler: "Server nicht erreichbar." }; } };
+  const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
+  const day = t => t ? new Date(t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
+  const ST = { "prüft": ["Jarvis prüft …", ""], ok: ["passt", "ok"], fremd: ["andere Stimme", "bad"], wartet: ["wartet auf Zustimmung", ""], fehler: ["Fehler", "bad"] };
+  const ENG = { lokal: "Lokal (Pocket TTS)", omnivoice: "OmniVoice (lokal, 600+ Sprachen)", elevenlabs: "ElevenLabs (online)" };
+  function ensure() {
+    if ($("#vl-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "vl-bg"; bg.hidden = true; bg.dataset.act = "vl-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "vl-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Stimme lernen");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-wave"/></svg>Stimme lernen<span class="esp-sub">eigene Stimmen nur mit Zustimmung · OmniVoice</span></h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="vl-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="vl-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body"><div class="tabs" role="tablist" id="vl-tabs"></div><div id="vl-body"></div></div>`;
+    document.body.append(bg, d);
+  }
+  async function open(on, o = {}) {
+    ensure(); $("#vl-dlg").hidden = $("#vl-bg").hidden = !on;
+    if (!on) { stopRec(true); clearInterval(S.poll); S.poll = 0; return; }
+    try { openDrawer(false); if (typeof openLab === "function" && document.body.classList.contains("lab-open")) openLab(false); } catch {}
+    $("#vl-body").innerHTML = '<span class="hint">Lade…</span>';
+    S.d = await get();
+    if (o.tab && TABS.some(t => t[0] === o.tab)) S.tab = o.tab;
+    if (o.neu !== undefined || o.rolle) { S.tab = "neu"; S.neuRolle = o.rolle || "ich"; S.neuName = o.neu || ""; }
+    if (o.einladung) { S.tab = "neu"; S.inv = ((S.d || {}).einladungen || []).find(x => x.tok === o.einladung) || null; }
+    if (o.ergebnis) { S.tab = "ergebnisse"; S.hl = o.ergebnis; S.play = !!o.play; }
+    if (o.id) { S.tab = "stimmen"; S.hl = o.id; }
+    show(); watch();
+  }
+  function busyNow() { const d = S.d || {}; return (d.stimmen || []).some(v => (v.quellen || []).some(q => q.status === "prüft") || (v.bau || {}).status === "läuft") || ((d.omni || {}).status === "laedt"); }
+  function watch() {
+    clearInterval(S.poll); S.poll = 0;
+    if (busyNow()) S.poll = setInterval(async () => { if ($("#vl-dlg").hidden) return; S.d = await get(); if (!S.rec && !document.activeElement?.closest?.("#vl-dlg input, #vl-dlg textarea, #vl-dlg select")) show(); if (!busyNow()) { clearInterval(S.poll); S.poll = 0; show(); } }, 3000);
+  }
+  function show(t) {
+    if (t) S.tab = t;
+    $("#vl-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="vl-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+    const B = $("#vl-body"), d = S.d || {};
+    if (d.fehler) { B.innerHTML = `<div class="hint">${E(d.fehler)}</div>`; return; }
+    ({ stimmen, neu, omnivoice, ergebnisse, regeln })[S.tab](B, d);
+  }
+  /* ---------- Meine Stimmen ---------- */
+  function stimmen(B, d) {
+    const vs = d.stimmen || [], dn = d.dienste || {}, mi = d.minimum || {}, om = d.omni || {};
+    if (!vs.length) {
+      B.innerHTML = `<div class="vl-intro">Lade Videos oder Sprachaufnahmen hoch, Jarvis baut daraus eine eigene Stimme. Erlaubt sind nur deine eigene Stimme und Stimmen von Personen, die selbst zustimmen.</div>
+        <div class="dx-stack" style="margin-top:10px"><button class="small-btn on" data-act="vl-new" data-rolle="ich">Meine Stimme lernen</button><button class="small-btn" data-act="vl-tab" data-tab="neu">Andere Person (stimmt selbst zu)</button></div>`;
+      return;
+    }
+    B.innerHTML = `<div class="vl-ps">${vs.map(v => {
+      const z = v.zustimmung || {}, b = v.bau || {}, eng = S.eng[v.id] || b.engine || (om.installiert ? "omnivoice" : dn.elevenlabs && !dn.hf_token ? "elevenlabs" : "lokal");
+      const need = mi[eng] || 8, pct = Math.min(100, Math.round(100 * (v.sekunden || 0) / Math.max(need, 1)));
+      const aktiv = settings.piperVoice === v.voice;
+      return `<div class="am-card vl-v${S.hl === v.id ? " hl" : ""}"><div class="vl-h"><b>${E(v.name)}</b>${v.rolle === "ich" ? '<span class="vl-tag">du</span>' : ""}
+          <span class="vl-tag ${z.ok ? "ok" : "bad"}">${z.ok ? "Zustimmung " + E(day(z.ts)) : "Zustimmung fehlt"}</span>
+          ${v.fertig ? `<span class="vl-tag ok">fertig · ${E(ENG[b.engine] || b.engine)}</span>` : b.status === "läuft" ? '<span class="vl-tag">wird gebaut …</span>' : ""}${aktiv ? '<span class="vl-tag ok">Jarvis spricht so</span>' : ""}</div>
+        ${z.ok ? `<small class="vl-said">Gesagt: „${E(z.erkannt)}“${z.quelle ? " · in " + E(z.quelle) : ""}</small>` : `<div class="vl-satz"><small>So stimmt ${v.rolle === "ich" ? "du" : E(v.name)} zu (laut sprechen oder in einer Datei sagen):</small><b>„${E(z.satz)}“</b>
+          <div class="dx-stack" style="margin-top:6px"><button class="small-btn on" data-act="vl-rec" data-id="${E(v.id)}" data-art="zustimmung">${S.rec && S.recFor === v.id && S.recArt === "zustimmung" ? "● Fertig gesprochen" : "Satz jetzt aufnehmen"}</button>
+            ${v.avatar_zustimmung ? `<button class="small-btn" data-act="vl-avatar" data-id="${E(v.id)}">Zustimmung aus Avatar-Modus nehmen</button>` : ""}</div></div>`}
+        <div class="vl-q">${(v.quellen || []).map(q => { const s = ST[q.status] || [q.status, ""]; return `<div class="vl-qz"><span class="vl-qn" title="${E(q.name)}">${E(q.name)}</span>
+            <span class="vl-tag ${s[1]}">${q.status === "ok" ? `passt · ${Math.round(q.passend || 0)} s${q.anteil < 0.95 ? ` (${Math.round((q.anteil || 0) * 100)} %)` : ""}` : E(s[0])}</span>
+            <button class="vl-x" data-act="vl-qdel" data-id="${E(v.id)}" data-q="${E(q.qid)}" title="Datei entfernen">×</button>${q.fehler ? `<small class="vl-qf">${E(q.fehler)}</small>` : ""}</div>`; }).join("") || '<small class="hint">Noch keine Dateien.</small>'}</div>
+        <div class="dx-stack"><label class="small-btn on vl-up">Video/Audio hinzufügen<input type="file" accept="audio/*,video/*" multiple data-vlfile="${E(v.id)}" hidden></label>
+          <button class="small-btn" data-act="vl-rec" data-id="${E(v.id)}" data-art="aufnahme">${S.rec && S.recFor === v.id && S.recArt === "aufnahme" ? "● Aufnahme beenden" : "Frei sprechen (Mikrofon)"}</button>
+          ${(v.quellen || []).some(q => ["fremd", "wartet", "fehler"].includes(q.status)) && z.ok ? `<button class="small-btn" data-act="vl-again" data-id="${E(v.id)}">Noch einmal prüfen</button>` : ""}</div>
+        <div class="vl-bar"><i style="width:${pct}%"></i></div><small class="hint">${Math.round(v.sekunden || 0)} s Ton mit dieser Stimme · ${E(ENG[eng])} braucht mindestens ${need} s${eng === "lokal" ? ", besser 30–60 s" : eng === "elevenlabs" ? ", besser 1–2 Min" : " (3–10 s reichen)"}</small>
+        <div class="vl-row"><select data-vleng="${E(v.id)}">${Object.entries(ENG).map(([k, n]) => `<option value="${k}"${k === eng ? " selected" : ""}>${n}</option>`).join("")}</select>
+          <button class="small-btn${v.fertig ? "" : " on"}" data-act="vl-build" data-id="${E(v.id)}"${!z.ok || b.status === "läuft" ? " disabled" : ""}>${v.fertig ? "Neu bauen" : "Stimme bauen"}</button></div>
+        ${eng === "lokal" && !dn.hf_token ? '<small class="hint">Lokal braucht einmal einen Hugging-Face-Token (Einstellungen → Zugangsdaten → Stimme lernen). Ohne Token: OmniVoice nehmen.</small>' : ""}
+        ${eng === "elevenlabs" && !dn.elevenlabs ? '<small class="hint">Dafür fehlt der ElevenLabs-Schlüssel (Zugangsdaten → Avatar-Modus).</small>' : ""}
+        ${b.status === "fehler" ? `<div class="vl-err">${E(b.fehler)}</div>` : ""}
+        ${v.fertig ? `<div class="vl-row"><button class="small-btn${aktiv ? "" : " on"}" data-act="vl-take" data-v="${E(v.voice)}">${aktiv ? "Ist die Jarvis-Stimme" : "Als Jarvis-Stimme nehmen"}</button></div>
+          <div class="vl-row"><input id="vl-say-${E(v.id)}" placeholder="Text, den die Stimme sagen soll" maxlength="1500"><button class="small-btn" data-act="vl-say" data-id="${E(v.id)}">Sprechen lassen</button></div>` : ""}
+        <div class="dx-stack" style="margin-top:8px"><button class="small-btn danger" data-act="vl-revoke" data-id="${E(v.id)}">Zustimmung widerrufen (alles löschen)</button></div></div>`;
+    }).join("")}</div>
+    <div class="dx-stack" style="margin-top:10px">${vs.some(v => v.rolle === "ich") ? "" : '<button class="small-btn on" data-act="vl-new" data-rolle="ich">Meine Stimme lernen</button>'}<button class="small-btn" data-act="vl-tab" data-tab="neu">Weitere Person</button></div>`;
+  }
+  /* ---------- Neue Stimme / Einladung ---------- */
+  function neu(B, d) {
+    if (S.inv) {
+      const x = S.inv;
+      B.innerHTML = `<div class="am-card"><h4>Einladung für ${E(x.name)}</h4><p>Schick ${E(x.name)} den Link oder lass den QR-Code scannen. ${E(x.name)} spricht dort den Satz selbst und kann eigene Aufnahmen hochladen. Gilt 7 Tage.</p>
+        ${x.qr ? `<img class="vl-qr" src="${E(x.qr)}" alt="QR-Code">` : ""}<input id="vl-link" readonly value="${E(x.url || "")}">
+        <div class="dx-stack" style="margin-top:8px"><button class="small-btn on" data-act="vl-copy">Kopieren</button>${navigator.share ? '<button class="small-btn" data-act="vl-share">Teilen</button>' : ""}<button class="small-btn" data-act="vl-invdone">Fertig</button></div></div>`;
+      return;
+    }
+    const rolle = S.neuRolle || ((d.stimmen || []).some(v => v.rolle === "ich") ? "person" : "ich"), inv = (d.einladungen || []).slice(0, 12);
+    const STI = { offen: "wartet auf Antwort", angenommen: "hat zugestimmt", abgelehnt: "hat abgelehnt", abgelaufen: "abgelaufen", "zurückgezogen": "zurückgezogen" };
+    B.innerHTML = `<div class="am-card"><h4>Neue Stimme</h4>
+      <div class="vl-intro">Erlaubt: deine eigene Stimme oder Stimmen von Personen, die <b>selbst</b> zustimmen. Keine Stimmen aus Filmen, Serien, von Promis oder aus fremden Aufnahmen.</div>
+      <div class="vl-row"><label><input type="radio" name="vl-rolle" value="ich"${rolle === "ich" ? " checked" : ""}> Meine Stimme</label><label><input type="radio" name="vl-rolle" value="person"${rolle !== "ich" ? " checked" : ""}> Andere Person</label></div>
+      <label class="vl-lbl">Name${rolle === "ich" ? " (dein Name, er kommt im Zustimmungssatz vor)" : " der Person"}</label><input id="vl-name" value="${E(S.neuName || "")}" placeholder="Vorname" autocomplete="off">
+      <div class="dx-stack" style="margin-top:8px"><button class="small-btn on" data-act="vl-create">${rolle === "ich" ? "Anlegen" : "Person ist hier (spricht den Satz selbst)"}</button>
+        ${rolle !== "ich" ? '<button class="small-btn" data-act="vl-invite">Link oder QR-Code schicken</button>' : ""}</div>
+      <ol class="vl-steps"><li>Anlegen, dann den Zustimmungssatz sprechen (oder eine Datei hochladen, in der er gesagt wird).</li><li>Videos oder Audiodateien hinzufügen. Jarvis nimmt nur Stellen mit derselben Stimme.</li><li>„Stimme bauen“ und als Jarvis-Stimme nehmen.</li></ol></div>
+      ${inv.length ? `<div class="am-card"><h4>Einladungen</h4>${inv.map(x => `<div class="vl-qz"><b>${E(x.name)}</b> <span class="vl-tag${x.status === "angenommen" ? " ok" : x.status === "abgelehnt" ? " bad" : ""}">${E(STI[x.status] || x.status)}</span> <small>${E(day(x.ts))}</small>
+        ${x.status === "offen" ? `<span class="dx-stack"><button class="small-btn" data-act="vl-invshow" data-t="${E(x.tok)}">Link/QR</button><button class="small-btn" data-act="vl-invx" data-t="${E(x.tok)}">Zurückziehen</button></span>` : ""}</div>`).join("")}</div>` : ""}`;
+  }
+  /* ---------- OmniVoice ---------- */
+  function omnivoice(B, d) {
+    const o = d.omni || {}, M = o.merkmale || {}, c = o.cfg || {}, inst = !!o.installiert, lad = o.status === "laedt";
+    const NAMES = { geschlecht: "Geschlecht", alter: "Alter", tonhoehe: "Tonhöhe", stil: "Stil", akzent: "Akzent (nur Englisch)" };
+    const take = v => `<button class="small-btn${settings.piperVoice === v ? "" : " on"}" data-act="vl-take" data-v="${E(v)}">${settings.piperVoice === v ? "aktiv" : "Nehmen"}</button>`;
+    B.innerHTML = `<div class="am-card"><h4>OmniVoice</h4><div class="vl-intro">Freies Sprachmodell (k2-fsa/Xiaomi): über 600 Sprachen, fertige Stimmen, eigene Stimmen per Merkmalen entwerfen, Lachen/Seufzen im Text. Läuft lokal auf dem Server (CPU reicht, Modell ~3,3 GB, nur privat nutzen).
+        Klonen geht nur mit gelernten Stimmen mit Zustimmung (Tab „Meine Stimmen“, Dienst OmniVoice).</div>
+      <div class="vl-row"><span class="vl-tag ${inst ? "ok" : lad ? "" : "bad"}">${inst ? "installiert" : lad ? "wird installiert …" : o.status ? E(o.status) : "nicht installiert"}</span>
+        ${inst ? "" : `<button class="small-btn on" data-act="vl-oinst"${lad ? " disabled" : ""}>Installieren</button>`}
+        <label>Qualität <select id="vl-oq"><option value="schnell"${c.qualitaet !== "gut" ? " selected" : ""}>schnell</option><option value="gut"${c.qualitaet === "gut" ? " selected" : ""}>beste (langsamer)</option></select></label>
+        <label><input type="checkbox" id="vl-oue"${c.uebersetzer ? " checked" : ""}> Live-Übersetzer nutzt OmniVoice für Sprachen ohne eigene Stimme</label></div></div>
+      <div class="am-card"><h4>Stimme entwerfen</h4><div class="vl-ds">${Object.entries(M).map(([k, opts]) => `<label>${E(NAMES[k] || k)}<select data-om="${k}">${opts.map(([v, n]) => `<option value="${E(v)}">${E(n)}</option>`).join("")}</select></label>`).join("")}</div>
+        <div class="vl-row"><input id="vl-dname" placeholder="Name der Stimme, z. B. Erzähler" maxlength="40"><input id="vl-dprobe" placeholder="Probetext (leer = Standard)" maxlength="300"><button class="small-btn on" data-act="vl-design"${inst ? "" : " disabled"}>Entwerfen</button></div>
+        <small class="hint">Merkmale statt Beschreibung echter Personen. Jarvis macht daraus eine feste Stimme, die in jedem Satz gleich klingt. Per Sprache: „Entwirf eine Stimme, weiblich, tief“.</small>
+        <div class="vl-ol">${(o.designs || []).map(x => `<div class="vl-qz"><b>${E(x.name)}</b><small>${E(x.beschreibung)}</small><button class="small-btn" data-act="vl-oplay" data-v="omni-d-${E(x.id)}">▶</button>${take("omni-d-" + x.id)}<button class="vl-x" data-act="vl-ddel" data-id="${E(x.id)}" title="Löschen">×</button></div>`).join("")}</div></div>
+      <div class="am-card"><h4>Fertige Stimmen</h4><div class="vl-ol">
+        <div class="vl-qz"><b>Automatisch</b><small>Modell wählt selbst</small><button class="small-btn" data-act="vl-oplay" data-v="omni-auto"${inst ? "" : " disabled"}>▶</button>${take("omni-auto")}</div>
+        ${(o.presets || []).map(p => `<div class="vl-qz"><b>${E(p.name)}</b><small>${E(p.info)}</small><button class="small-btn" data-act="vl-oplay" data-v="${E(p.id)}"${inst ? "" : " disabled"}>▶</button>${take(p.id)}</div>`).join("")}</div></div>
+      <div class="am-card"><h4>Ausprobieren</h4><textarea id="vl-otext" rows="2" placeholder="Text in jeder Sprache, z. B. Bonjour ! [laughter] Das war lustig.">Hallo, ich bin Jarvis. [laughter] Das ist OmniVoice.</textarea>
+        <small class="hint">Zeichen im Text: ${(o.tags || []).map(t => `<code data-act="vl-tag" data-t="${E(t)}">${E(t)}</code>`).join(" ")}</small></div>`;
+  }
+  /* ---------- Ergebnisse / Regeln ---------- */
+  function ergebnisse(B, d) {
+    const rs = d.ergebnisse || [];
+    B.innerHTML = `<div class="vl-grid">${rs.map(r => `<div class="am-card vl-r${S.hl === r.id ? " hl" : ""}"><div class="vl-h"><b>${E(r.name)}</b><span class="vl-tag">KI-erzeugt</span><small>${E(day(r.ts))}</small></div>
+        <audio controls preload="none" src="/j/stimme-lernen/datei/${E(r.id)}" id="vl-a-${E(r.id)}"></audio><small class="vl-said">„${E(r.text)}“</small>
+        <div class="dx-stack"><a class="small-btn" href="/j/stimme-lernen/datei/${E(r.id)}?dl=1" download>Herunterladen</a><button class="small-btn" data-act="vl-rdel" data-id="${E(r.id)}">Löschen</button></div></div>`).join("") || '<span class="hint">Noch nichts gesprochen.</span>'}</div>
+      <small class="hint">Jede Datei beginnt mit „KI-erzeugte Stimme.“ und trägt den Vermerk in den Metadaten.</small>`;
+    if (S.play && S.hl) { const a = $("#vl-a-" + S.hl); if (a) a.play().catch(() => {}); S.play = false; }
+  }
+  function regeln(B, d) {
+    B.innerHTML = `<div class="am-card"><h4>Regeln</h4>${listHtml(d.regeln || "")}</div>
+      <div class="am-card"><h4>Was nicht geht</h4><ul class="vl-ul"><li>Stimmen aus Filmen, Serien, Videos von anderen oder von bekannten Personen, auch nicht „nur privat“.</li>
+        <li>Stimmen von Personen ohne eigene Zustimmung (dein Klick reicht nicht, die Person spricht den Satz selbst).</li><li>Geld-, Konto- oder Passwort-Bitten in einer gelernten Stimme. Telefonieren mit einer gelernten Stimme.</li></ul></div>
+      <div class="am-card"><h4>Protokoll</h4>${(d.protokoll || []).map(l => `<div class="vl-log"><small>${E(day(l.ts))}</small> ${E(l.text)}</div>`).join("") || '<span class="hint">Noch leer.</span>'}</div>`;
+  }
+  /* ---------- Aufnahme ---------- */
+  async function startRec(id, art) {
+    if (S.rec) return stopRec();
+    let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true } }); } catch (e) { toast("Mikrofon nicht verfügbar: " + e.message, "err"); return; }
+    const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || "";
+    const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : {}), chunks = [];
+    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    mr.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      if (S.rec && S.rec.cancel) { S.rec = null; return; }
+      S.rec = null; show();
+      const fd = new FormData(); fd.append("id", id); fd.append("art", art); fd.append("datei", new Blob(chunks, { type: mr.mimeType || "audio/webm" }), art === "zustimmung" ? "Zustimmung (Aufnahme)" : "Aufnahme " + new Date().toLocaleTimeString("de-DE"));
+      let j; try { j = await (await fetch("/j/stimme-lernen/datei", { method: "POST", body: fd })).json(); } catch (e) { j = { fehler: e.message }; }
+      res(j); S.d = await get(); show(); watch();
+    };
+    mr.start(500); S.rec = { mr }; S.recFor = id; S.recArt = art; show();
+    toast(art === "zustimmung" ? "Sprich jetzt den Satz, dann „Fertig gesprochen“." : "Sprich frei, z. B. etwas vorlesen. Je länger, desto besser.");
+    setTimeout(() => { if (S.rec && S.rec.mr === mr) stopRec(); }, 180000);
+  }
+  function stopRec(cancel) { if (!S.rec) return; if (cancel) S.rec.cancel = true; try { S.rec.mr.stop(); } catch {} }
+  let probe = null;
+  async function playBlob(r) { const b = await r.blob(); if (probe) probe.pause(); probe = new Audio(URL.createObjectURL(b)); probe.play().catch(() => {}); }
+  function take(v) {
+    settings.engine = "piper"; settings.piperVoice = v; settings.piperSpeaker = ""; saveSettings();
+    try { voiceShare(); } catch {} try { loadVoiceCatalog().then(() => ensureVoice(v)); } catch {}
+    if (!$("#vl-dlg") || $("#vl-dlg").hidden) return; show();
+  }
+  /* ---------- Aktionen ---------- */
+  async function act(a, b) {
+    const id = b.dataset.id;
+    if (a === "vl-close") return open(false);
+    if (a === "vl-reload") { S.d = await get(); return show(); }
+    if (a === "vl-tab") { S.inv = null; return show(b.dataset.tab); }
+    if (a === "vl-new") { S.neuRolle = b.dataset.rolle || "ich"; return show("neu"); }
+    if (a === "vl-create") {
+      const n = ($("#vl-name").value || "").trim(), rolle = (document.querySelector("input[name=vl-rolle]:checked") || {}).value || "ich";
+      const j = await post("/j/stimme-lernen", { aktion: "neu", name: n, rolle });
+      if (res(j)) { S.d = await get(); S.hl = j.stimme.id; S.neuName = ""; show("stimmen"); }
+      return;
+    }
+    if (a === "vl-invite") { const j = await post("/j/stimme-lernen", { aktion: "einladen", name: ($("#vl-name").value || "").trim() }); if (res(j)) { S.d = await get(); S.inv = j.einladung; show("neu"); } return; }
+    if (a === "vl-invshow") { S.inv = (S.d.einladungen || []).find(x => x.tok === b.dataset.t) || null; return show("neu"); }
+    if (a === "vl-invx") { res(await post("/j/stimme-lernen", { aktion: "zurueck", tok: b.dataset.t })); S.d = await get(); return show(); }
+    if (a === "vl-invdone") { S.inv = null; S.d = await get(); return show("neu"); }
+    if (a === "vl-copy") { try { await navigator.clipboard.writeText($("#vl-link").value); toast("Link kopiert", "ok"); } catch { $("#vl-link").select(); } return; }
+    if (a === "vl-share") { try { await navigator.share({ title: "Einladung KI-Stimme", text: `Hallo ${S.inv.name}, darf Jarvis aus deiner Stimme eine KI-Stimme bauen? Du entscheidest selbst:`, url: S.inv.url }); } catch {} return; }
+    if (a === "vl-rec") return startRec(id, b.dataset.art);
+    if (a === "vl-avatar") { res(await post("/j/stimme-lernen", { aktion: "avatar", id })); S.d = await get(); show(); return watch(); }
+    if (a === "vl-qdel") { res(await post("/j/stimme-lernen", { aktion: "datei_weg", id, qid: b.dataset.q })); S.d = await get(); return show(); }
+    if (a === "vl-again") { res(await post("/j/stimme-lernen", { aktion: "nochmal", id })); S.d = await get(); show(); return watch(); }
+    if (a === "vl-build") {
+      b.disabled = true; const j = await post("/j/stimme-lernen", { aktion: "bauen", id, engine: S.eng[id] || (document.querySelector(`[data-vleng="${id}"]`) || {}).value });
+      res(j); S.d = await get(); show(); return watch();
+    }
+    if (a === "vl-take") { take(b.dataset.v); toast("Jarvis spricht jetzt mit dieser Stimme (am Telefon bleibt die normale).", "ok"); return; }
+    if (a === "vl-say") {
+      const t = ($("#vl-say-" + id).value || "").trim(); if (!t) return; b.disabled = true; b.textContent = "Spricht …";
+      const j = await post("/j/stimme-lernen", { aktion: "sagen", id, text: t }); b.disabled = false; b.textContent = "Sprechen lassen";
+      if (res(j)) { S.d = await get(); S.hl = j.ergebnis.id; S.play = true; show("ergebnisse"); }
+      return;
+    }
+    if (a === "vl-rdel") { res(await post("/j/stimme-lernen", { aktion: "ergebnis_weg", rid: id })); S.d = await get(); return show(); }
+    if (a === "vl-revoke") {
+      const v = (S.d.stimmen || []).find(x => x.id === id);
+      if (!(await jConfirm(`Zustimmung von ${v ? v.name : ""} widerrufen? Aufnahmen, gebaute Stimme und alle Ergebnisse werden gelöscht.`, { title: "Stimme lernen", ok: "Widerrufen" }))) return;
+      if (v && settings.piperVoice === v.voice) take("");
+      res(await post("/j/stimme-lernen", { aktion: "widerrufen", id })); S.d = await get(); return show();
+    }
+    if (a === "vl-oinst") { res(await post("/j/omnivoice", { aktion: "installieren" })); S.d = await get(); show(); return watch(); }
+    if (a === "vl-design") {
+      const m = {}; document.querySelectorAll("#vl-dlg [data-om]").forEach(s => m[s.dataset.om] = s.value);
+      b.disabled = true; b.textContent = "Entwirft … (1–3 Min)";
+      const j = await post("/j/omnivoice", { aktion: "design", name: $("#vl-dname").value, probe: $("#vl-dprobe").value, merkmale: m });
+      b.disabled = false; b.textContent = "Entwerfen";
+      if (res(j)) { try { await playBlob(await fetch(j.probe)); } catch {} S.d = await get(); show(); try { loadVoiceCatalog(); } catch {} }
+      return;
+    }
+    if (a === "vl-ddel") { if (settings.piperVoice === "omni-d-" + id) take(""); res(await post("/j/omnivoice", { aktion: "design_weg", id })); S.d = await get(); return show(); }
+    if (a === "vl-oplay") {
+      b.disabled = true; const old = b.textContent; b.textContent = "…";
+      try { const r = await jpost("/j/omnivoice", { aktion: "sagen", voice: b.dataset.v, text: ($("#vl-otext") || {}).value || "Hallo, ich bin Jarvis." }); if (r.headers.get("content-type")?.includes("audio")) await playBlob(r); else res(await r.json()); }
+      catch (e) { toast(e.message, "err"); } b.disabled = false; b.textContent = old; return;
+    }
+    if (a === "vl-tag") { const t = $("#vl-otext"); if (t) { t.value += " " + b.dataset.t + " "; t.focus(); } return; }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='vl-']"); if (b && b.closest("#vl-dlg, #vl-bg")) { e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    if (e.target.closest('[data-act="vl-open"], [data-mact="stimmelernen"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("change", async e => {
+    const i = e.target.closest("[data-vlfile]");
+    if (i && i.files && i.files.length) {
+      const fd = new FormData(); fd.append("id", i.dataset.vlfile); fd.append("art", "datei"); for (const f of i.files) fd.append("datei", f, f.name);
+      toast(`${i.files.length} Datei(en) werden hochgeladen …`);
+      let j; try { j = await (await fetch("/j/stimme-lernen/datei", { method: "POST", body: fd })).json(); } catch (x) { j = { fehler: x.message }; }
+      res(j); S.d = await get(); show(); return watch();
+    }
+    const en = e.target.closest("[data-vleng]"); if (en) { S.eng[en.dataset.vleng] = en.value; return show(); }
+    if (e.target.name === "vl-rolle") { S.neuRolle = e.target.value; S.neuName = ($("#vl-name") || {}).value || ""; return show(); }
+    if (e.target.id === "vl-oq" || e.target.id === "vl-oue") { const j = await post("/j/omnivoice", { aktion: "einstellung", qualitaet: $("#vl-oq").value, uebersetzer: $("#vl-oue").checked }); if (res(j)) S.d.omni.cfg = j.cfg; }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#vl-dlg") && !$("#vl-dlg").hidden && !S.rec && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) open(false); });
+  return { open, voice(c) { c = c || {}; if (c.nehmen !== undefined) { take(c.nehmen); return; } open(true, c); } };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "stimmelernen", n: "Stimme lernen", i: "i-wave", g: "setup", m: "stimmelernen" });
+{ const st = document.createElement("style"); st.textContent = `
+  #vl-dlg { width: min(1100px, 98vw); }
+  #vl-dlg .dlg-body { overflow-x: hidden; }
+  #vl-dlg .drawer-head .esp-sub { font-size: 11px; letter-spacing: .04em; text-transform: none; opacity: .7; margin-left: 10px; font-weight: 400; }
+  @media (max-width: 700px) { #vl-dlg .drawer-head .esp-sub { display: none; } }
+  #vl-dlg .tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; }
+  #vl-dlg .vl-intro { color: var(--muted); font-size: 13px; line-height: 1.5; }
+  #vl-dlg .vl-ps { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 10px; }
+  #vl-dlg .vl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 10px; }
+  #vl-dlg .vl-v.hl, #vl-dlg .vl-r.hl { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  #vl-dlg .vl-h { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+  #vl-dlg .vl-tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  #vl-dlg .vl-tag.ok { color: var(--ok, #3fb950); border-color: currentColor; } #vl-dlg .vl-tag.bad { color: var(--err, #f85149); border-color: currentColor; }
+  #vl-dlg .vl-satz { margin: 8px 0; padding: 10px 12px; border-left: 3px solid var(--accent); background: rgba(var(--acc-rgb), .06); border-radius: 6px; line-height: 1.5; }
+  #vl-dlg .vl-satz small { display: block; color: var(--muted); }
+  #vl-dlg .vl-said { display: block; color: var(--muted); overflow-wrap: anywhere; margin: 2px 0 6px; }
+  #vl-dlg .vl-q, #vl-dlg .vl-ol { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 8px; }
+  #vl-dlg .vl-qz { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--line); }
+  #vl-dlg .vl-qz small { color: var(--muted); flex: 1 1 140px; }
+  #vl-dlg .vl-qn { flex: 1 1 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #vl-dlg .vl-qf { flex-basis: 100% !important; color: var(--muted); }
+  #vl-dlg .vl-x { width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; padding: 0; line-height: 20px; }
+  #vl-dlg .vl-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 8px 0 2px; } #vl-dlg .vl-bar i { display: block; height: 100%; background: var(--accent); }
+  #vl-dlg .vl-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  #vl-dlg .vl-row input:not([type=radio]):not([type=checkbox]), #vl-dlg .vl-row select { flex: 1 1 180px; min-width: 0; }
+  #vl-dlg .vl-ds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 8px; }
+  #vl-dlg .vl-ds label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+  #vl-dlg input, #vl-dlg textarea, #vl-dlg select { box-sizing: border-box; max-width: 100%; }
+  #vl-dlg textarea, #vl-dlg #vl-name, #vl-dlg #vl-link { width: 100%; }
+  #vl-dlg .vl-lbl { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 4px; }
+  #vl-dlg .vl-steps { margin: 10px 0 0; padding-left: 20px; line-height: 1.5; color: var(--muted); }
+  #vl-dlg .vl-err { margin-top: 8px; padding: 8px 12px; border-radius: 8px; border-left: 3px solid var(--err, #f85149); background: rgba(248,81,73,.08); overflow-wrap: anywhere; }
+  #vl-dlg .vl-qr { width: 200px; max-width: 60vw; background: #fff; border-radius: 10px; padding: 6px; display: block; margin: 8px 0; }
+  #vl-dlg .vl-up { cursor: pointer; }
+  #vl-dlg .small-btn { white-space: nowrap; } #vl-dlg .small-btn.on { color: var(--accent); border-color: var(--accent); } #vl-dlg .small-btn.danger { color: var(--err, #f85149); }
+  #vl-dlg code { cursor: pointer; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; }
+  #vl-dlg audio { width: 100%; margin: 4px 0; }
+  #vl-dlg .vl-log { font-size: 12.5px; padding: 3px 0; border-bottom: 1px solid var(--line); } #vl-dlg .vl-log small { color: var(--muted); }
+  #vl-dlg .vl-ul { padding-left: 20px; line-height: 1.5; }
+`; document.head.append(st); }
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "avatar", n: "Avatar-Modus", i: "i-avatar", g: "tools", m: "avatar" });
 { const st = document.createElement("style"); st.textContent = `
   #av-dlg { width: min(1100px, 98vw); }

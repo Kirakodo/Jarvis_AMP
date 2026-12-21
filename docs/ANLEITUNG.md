@@ -2333,6 +2333,22 @@ Jedes Ergebnis ist als KI-erzeugt markiert: Schriftzug im Bild und Video, gespro
 
 **Natürlicher wirken:** Avatar-Modus → Erstellen → „Natürlichkeit“. Mimik ruhig, natürlich oder lebhaft, Atempausen in der Stimme, Licht passend zur Szene. Videos blinzeln und bewegen den Kopf natürlich, der Mund bleibt bei Stille zu. Per Sprache: „Mach den Avatar lebhafter“. Die KI-Markierung (Schriftzug, Metadaten, gesprochener Hinweis) bleibt immer drin.
 
+## Stimme lernen + OmniVoice
+
+Jarvis baut aus Videos oder Audiodateien eine eigene KI-Stimme, aber **nur von dir selbst oder von Personen, die selbst zugestimmt haben**. Film-, Serien- und Promi-Stimmen lehnt Jarvis ab.
+
+1. Menü **Stimme einstellen** → „Stimme lernen & OmniVoice…“ (oder sag: „Öffne Stimme lernen“).
+2. Reiter **Neue Stimme** → „Meine Stimme“. Den angezeigten Satz sprechen: „Ich, Sven, bin einverstanden, dass Jarvis aus meiner Stimme eine KI-Stimme macht.“ (aufnehmen oder in einer hochgeladenen Datei sagen).
+3. Videos/Audios hinzufügen (bis 600 MB je Datei, nur der Ton bleibt). Jarvis vergleicht jede Datei mit der Stimme aus dem Satz: andere Stimmen werden aussortiert („andere Stimme“).
+4. Dienst wählen und „Stimme bauen“: **OmniVoice** (lokal, 5 s reichen, 600+ Sprachen), **Lokal (Pocket TTS)** (braucht Hugging-Face-Token unter Zugangsdaten → Stimme lernen) oder **ElevenLabs**.
+5. „Als Jarvis-Stimme nehmen“ oder Text sprechen lassen. Alles ist als KI-Stimme markiert (gesprochener Hinweis + Metadaten). Am Telefon spricht nie die gelernte Stimme.
+
+Andere Personen: „Einladen“ → Link/QR schicken, die Person nimmt den Satz auf ihrem Gerät selbst auf. Widerruf löscht alles (auch über den Link der Person).
+
+**OmniVoice** (Reiter OmniVoice): 20 fertige Stimmen, eigene Stimmen aus Merkmalen entwerfen (Geschlecht, Alter, Tonhöhe, Flüstern, Akzent), Lachen/Seufzen im Text ([laughter], [sigh]). Der Live-Übersetzer spricht damit Sprachen ohne eigene Stimme. Einmalig ~3,3 GB, installiert sich beim ersten Auswählen. Modell nur privat nutzen (CC-BY-NC).
+
+Per Sprache: „Lerne meine Stimme“, „Nimm meine gelernte Stimme“, „Sag mit meiner eigenen Stimme: …“, „Lade Anna zum Stimme lernen ein“, „Widerrufe die Stimme von Anna“, „Entwirf eine Stimme, weiblich, tief“, „Öffne OmniVoice“.
+
 ## Deepfake-Prüfer
 
 Prüft Bilder, Videos und Ton nach der Deepfake-Checkliste und zeigt je Punkt: unauffällig, auffällig, unklar oder selbst ansehen. Das sind Hinweise, kein Beweis.
