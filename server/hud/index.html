@@ -7685,6 +7685,7 @@ const VOICE_PRESETS = {
   kampf:      { name: "Kampfmodus",    voice: "de_DE-thorsten_emotional-medium", speaker: "angry", tempo: 1.10, pitch: 0.93, expr: 0.60, pause: 0.08, reverb: 0.15, metal: 0.40, chorus: 0.00, bass: 5, treble: 3, volume: 1.0 },
   frech:      { name: "Frech & witzig", voice: "de_DE-thorsten_emotional-medium", speaker: "amused", tempo: 1.06, pitch: 1.00, expr: 0.75, pause: 0.12, reverb: 0.08, metal: 0.05, chorus: 0.00, bass: 1, treble: 2, volume: 0.9 },
   irisch:     { name: "Irisch, warm",  voice: "irisch-warm", tempo: 1.00, pitch: 1.00, expr: 0.60, pause: 0.18, reverb: 0.06, metal: 0.00, chorus: 0.00, bass: 1, treble: 1, volume: 0.95 },
+  natuerlich: { name: "Natürlich",     voice: "ms-florian", tempo: 1.00, pitch: 1.00, expr: 0.67, pause: 0.15, reverb: 0.04, metal: 0.00, chorus: 0.00, bass: 1, treble: 0, volume: 0.95 },
   nacht:      { name: "Nachtmodus",    voice: "de_DE-thorsten_emotional-medium", speaker: "sleepy", tempo: 0.90, pitch: 0.92, expr: 0.40, pause: 0.30, reverb: 0.20, metal: 0.00, chorus: 0.10, bass: 3, treble: -2, volume: 0.7 },
 };
 const FX_KEYS = ["tempo", "pitch", "expr", "pause", "reverb", "metal", "chorus", "bass", "treble", "volume"];
@@ -7757,7 +7758,7 @@ function speechLevel() {
 async function synth(text) {
   const f = settings.fx;
   const r = await fetch("/tts/synthesize", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, length_scale: f.pitch / f.tempo, noise_scale: f.expr, noise_w_scale: 0.8, sentence_silence: f.pause,
+    body: JSON.stringify({ text, length_scale: f.pitch / f.tempo, noise_scale: f.expr, noise_w_scale: 1.0, sentence_silence: f.pause,
       voice: settings.piperVoice || undefined, speaker: settings.piperSpeaker || undefined }) });
   if (!r.ok) throw new Error("TTS " + r.status);
   return out.ctx.decodeAudioData(await r.arrayBuffer());
@@ -7777,7 +7778,8 @@ async function speak(text) {
   // nur an echten Satzenden teilen: nicht in „2.19“, „18:30“, „21.12.“, „z. B.“ (sonst spricht die Stimme Bruchstücke)
   const raw = plain.match(/(?:[^.!?;:]|[.!?;:](?!\s|$)|(?<=\d)\.\s(?=\d|\p{Ll})|(?<=\b\p{L}{1,3})\.\s(?=\p{Ll}|\p{L}\.))+[.!?;:]*\s*/gu) || [plain], parts = [];
   // Erster Teil bleibt kurz (schneller Start), danach kurze Saetze zusammenfassen
-  for (const p of raw) { if (parts.length > 1 && parts[parts.length - 1].length < 40) parts[parts.length - 1] += p; else parts.push(p); }
+  // danach Sätze zu längeren Stücken (bis ~220 Zeichen) zusammenfassen: die Stimme betont im Zusammenhang, keine Abhack-Pausen
+  for (const p of raw) { if (parts.length > 1 && parts[parts.length - 1].length + p.length < 220) parts[parts.length - 1] += p; else parts.push(p); }
   if (parts[0].length > 90) { const m = parts[0].match(/^(.{20,90}?[,–-])\s+(.*)$/); if (m) parts.splice(0, 1, m[1], m[2]); }
   out.playing = true; setCore("speaking", "Spricht…");
   try {
@@ -7912,6 +7914,7 @@ function renderPiperVoices() {
   const off = settings.engine !== "piper";
   $("#piper-voice-row").classList.toggle("disabled", off); $("#piper-speaker-row").classList.toggle("disabled", off);
   const st = $("#piper-voice-state");
+  if (v && v.cloud && v.id !== "irisch-warm") { st.textContent = "Online-Stimme von Microsoft: Text geht zum Sprechen an Microsoft. Ohne Netz spricht Piper."; return; }
   if (v && v.cloud) { irischHint(st); return; }
   st.textContent = v && v.status && v.status !== "laedt" ? "Laden fehlgeschlagen: " + v.status.replace(/^Fehler: /, "")
     : v && v.status === "laedt" ? "Stimme wird geladen, das dauert je nach Leitung bis zu einer Minute…"
@@ -7947,7 +7950,7 @@ async function irischHint(st) {
 }
 $("#opt-piper-voice").onchange = async e => {
   settings.piperVoice = e.target.value === "de_DE-thorsten-high" ? "" : e.target.value;
-  if (e.target.value === "irisch-warm" && settings.engine !== "piper") { settings.engine = "piper"; renderLab(); }
+  if (/^(irisch-warm|ms-)/.test(e.target.value) && settings.engine !== "piper") { settings.engine = "piper"; renderLab(); }
   const v = voiceCat.voices.find(x => x.id === e.target.value); settings.piperSpeaker = v && v.speakers ? "neutral" : "";
   saveSettings(); renderPiperVoices(); voiceShare();
   if (await ensureVoice(settings.piperVoice)) speak($("#lab-text").value);
@@ -15140,7 +15143,7 @@ const SPQ = {
   push(delta) {
     if (!this.on) return; this.buf += delta;
     if ((this.buf.match(/```/g) || []).length % 2) return;          // Codeblock noch offen
-    const min = this.parts.length || this.all ? 40 : 12;            // erster Satz darf kurz sein (schneller Start)
+    const min = this.parts.length || this.all ? 140 : 12;           // erster Satz kurz (schneller Start), danach längere Stücke (natürlichere Betonung)
     const re = /[.!?;:](?=\s)|\n\n/g; let m, cut = -1;
     // nicht nach Datum/Ordnungszahl („21.12. 2026“, „der 3. Versuch“) oder Kürzel („z. B.“, „ca.“) schneiden
     const noCut = i => this.buf[i] === "." && (/\d$/.test(this.buf.slice(0, i)) && /^\s+(?:\d|\p{Ll})/u.test(this.buf.slice(i + 1)) || /(?:^|[\s(])\p{L}{1,3}$/u.test(this.buf.slice(0, i)) && /^\s+(?:\p{Ll}|\p{L}\.)/u.test(this.buf.slice(i + 1)));

@@ -111,6 +111,30 @@ async def main():
     c = h._tel_stimm_cfg()
     check(c["voice"] == "irisch-warm", f"Telefon nimmt die zentrale Stimme: {c['voice']}")
 
+    # Natürliche Microsoft-Stimmen: im Katalog, gesprochen über edge-tts, ohne Netz Piper-Ersatz
+    import types
+    used = []
+
+    class Com:
+        def __init__(self, text, voice, rate="+0%", pitch="+0Hz"):
+            used.append((text, voice))
+
+        async def stream(self):
+            yield {"type": "audio", "data": b"ID3mp3"}
+
+    sys.modules["edge_tts"] = types.SimpleNamespace(Communicate=Com)
+    h._ffmpeg = lambda: ""
+    cat = json.loads((await h.voice_catalog()).body)["voices"]
+    check(all(any(v["id"] == i and v["installed"] for v in cat) for i in ("ms-florian", "ms-conrad", "ms-seraphina")), "Natürliche Stimmen im Katalog")
+    r = await h.tts_proxy("synthesize", Req({"text": "Version 2.19 ist da.", "voice": "ms-florian"}))
+    check(r.body == b"ID3mp3" and used[-1] == ("Version zwei Punkt neunzehn ist da.", "de-DE-FlorianMultilingualNeural"), f"Florian spricht über Microsoft: {used[-1:]}")
+    sys.modules["edge_tts"] = None
+    r = await h.tts_proxy("synthesize", Req({"text": "Ohne Netz.", "voice": "ms-seraphina"}))
+    check(r.body.decode() == "Ohne Netz.", "Ohne Microsoft: Piper springt ein")
+    h._hud_cat["pc"] = [{"k": "preset", "n": "Stimme: Voreinstellung", "t": "sel", "v": "jarvis", "o": [["jarvis", "Jarvis"], ["natuerlich", "Natürlich"]]}]
+    r = await h._t_einstellung({"name": "Stimme", "wert": "natürlicher, wie ein Mensch"}, {"dev": "pc"})
+    check((r.get("_client") or {}).get("set") == [{"k": "preset", "v": "natuerlich"}], "Sprache: „natürliche Stimme“ -> Natürlich")
+
     html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
     check('"engine", "piperVoice", "piperSpeaker", "preset", "fx"]' in html and "function voiceShare()" in html, "HUD teilt die Stimme mit allen Geräten")
     check("Gilt auf allen Geräten und beim Telefonieren." in html, "Hinweis im Stimmen-Fenster")

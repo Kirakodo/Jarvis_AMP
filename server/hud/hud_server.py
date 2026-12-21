@@ -1097,17 +1097,18 @@ async def tts_proxy(path: str, request: Request):
             d["text"] = sprech_norm(d["text"], _sprech_lang(str(d.get("voice") or ""), d["text"]))
             d.pop("norm", None)
             body = _json.dumps(d, ensure_ascii=False).encode()
-        if isinstance(d, dict) and str(d.get("voice") or "") in _CLOUD_VOICES:
+        vid = str(d.get("voice") or "") if isinstance(d, dict) else ""
+        if vid in _CLOUD_VOICES:
             try:
                 ls = float(d.get("length_scale") or 1.0)
             except (TypeError, ValueError):
                 ls = 1.0
             try:
-                audio, mt = await irisch_tts(str(d.get("text") or ""), tempo=1.0 / max(0.5, min(2.0, ls)))
-                return Response(content=audio, media_type=mt, headers={"X-Jarvis-Voice": "irisch-warm"})
+                audio, mt = await cloud_tts(vid, str(d.get("text") or ""), tempo=1.0 / max(0.5, min(2.0, ls)))
+                return Response(content=audio, media_type=mt, headers={"X-Jarvis-Voice": vid})
             except Exception as exc:  # noqa: BLE001 - Ersatz: warme Piper-Frauenstimme, damit Jarvis nie stumm bleibt
                 _irisch_state["fehler"] = str(exc)[:300]
-                d["voice"], d["speaker"] = IRISCH_ERSATZ, None
+                d["voice"], d["speaker"] = cloud_ersatz(vid), None
                 body = _json.dumps(d).encode()
     try:
         async with httpx.AsyncClient(base_url=TTS, timeout=60.0) as c:
@@ -1136,6 +1137,10 @@ VOICE_CATALOG = [
     {"id": "en_GB-alan-medium", "name": "Alan (britisch)", "info": "Englisch – deutscher Text klingt nach britischem Butler", "mb": 61},
     # Online-Stimme (kein Piper-Modell): fertige KI-Stimme, weiblich, ruhig, leicht irisch. Kein Klon einer echten Person.
     {"id": "irisch-warm", "name": "Irisch, warm", "info": "weiblich, ruhig, leicht irischer Akzent – online, Deutsch + Englisch", "mb": 0, "cloud": True},
+    # Natürliche Neural-Stimmen von Microsoft (gratis, ohne Schlüssel, online). Ohne Netz spricht die passende Piper-Stimme.
+    {"id": "ms-florian", "name": "Florian (natürlich)", "info": "männlich, menschliche Betonung – online, Microsoft", "mb": 0, "cloud": True},
+    {"id": "ms-conrad", "name": "Conrad (natürlich)", "info": "männlich, ruhig und tief – online, Microsoft", "mb": 0, "cloud": True},
+    {"id": "ms-seraphina", "name": "Seraphina (natürlich)", "info": "weiblich, warm – online, Microsoft", "mb": 0, "cloud": True},
 ]
 _VOICE_IDS = {v["id"] for v in VOICE_CATALOG}
 _voice_jobs: dict[str, str] = {}   # id -> "laedt" | "Fehler: ..."
@@ -1205,8 +1210,16 @@ async def voice_install(request: Request):
 #      oder fest per Voice-ID (irisch_voice_id); Modell multilingual -> auch Deutsch mit irischem Klang.
 #   2. Microsoft Neural (edge-tts, ohne Schlüssel): Englisch = en-IE-EmilyNeural (irisch), Deutsch = warme Frauenstimme.
 #   3. Sonst Piper „Kerstin“ (lokal), damit Jarvis nie stumm bleibt.
-_CLOUD_VOICES = {"irisch-warm"}
+MS_VOICES = {"ms-florian": ("de-DE-FlorianMultilingualNeural", "de_DE-thorsten-high"),
+             "ms-conrad": ("de-DE-ConradNeural", "de_DE-thorsten-high"),
+             "ms-seraphina": ("de-DE-SeraphinaMultilingualNeural", "de_DE-kerstin-low")}
+_CLOUD_VOICES = {"irisch-warm"} | set(MS_VOICES)
 IRISCH_ERSATZ = "de_DE-kerstin-low"
+
+
+def cloud_ersatz(vid: str) -> str:
+    """Piper-Stimme, die einspringt, wenn die Online-Stimme nicht geht (kein Netz)."""
+    return MS_VOICES[vid][1] if vid in MS_VOICES else IRISCH_ERSATZ
 IRISCH_EL_MODEL = os.environ.get("JARVIS_IRISCH_MODEL", "eleven_multilingual_v2")
 IRISCH_EDGE_EN = os.environ.get("JARVIS_IRISCH_EDGE_EN", "en-IE-EmilyNeural")
 IRISCH_EDGE_DE = os.environ.get("JARVIS_IRISCH_EDGE_DE", "de-DE-SeraphinaMultilingualNeural")
@@ -1295,14 +1308,14 @@ async def _irisch_el(text: str, tempo: float) -> bytes:
     return _irisch_wav(r.content, 24000)
 
 
-async def _irisch_edge(text: str, tempo: float) -> tuple[bytes, str]:
+async def _irisch_edge(text: str, tempo: float, ms_voice: str = "") -> tuple[bytes, str]:
     try:
         import edge_tts  # type: ignore
     except ImportError as exc:
         raise LookupError("edge-tts fehlt") from exc
-    voice = IRISCH_EDGE_EN if irisch_lang(text) == "en" else IRISCH_EDGE_DE
+    voice = ms_voice or (IRISCH_EDGE_EN if irisch_lang(text) == "en" else IRISCH_EDGE_DE)
     pct = int(round((max(0.5, min(2.0, tempo)) - 1.0) * 100))
-    com = edge_tts.Communicate(text, voice, rate=f"{pct:+d}%", pitch="-2Hz")
+    com = edge_tts.Communicate(text, voice, rate=f"{pct:+d}%", pitch="+0Hz" if ms_voice else "-2Hz")
     mp3 = bytearray()
     async for ch in com.stream():
         if ch.get("type") == "audio":
@@ -1341,6 +1354,23 @@ async def irisch_tts(text: str, tempo: float = 1.0) -> tuple[bytes, str]:
             fehler.append(f"{name}: {exc}")
     if not res:
         raise RuntimeError("; ".join(fehler) or "kein Dienst")
+    if len(_irisch_cache) > 150:
+        _irisch_cache.pop(next(iter(_irisch_cache)))
+    _irisch_cache[ck] = res
+    return res
+
+
+async def cloud_tts(vid: str, text: str, tempo: float = 1.0) -> tuple[bytes, str]:
+    """Online-Stimme sprechen: „Irisch, warm“ (ElevenLabs/Microsoft) oder eine natürliche Microsoft-Stimme. Wirft bei Fehler."""
+    if vid not in MS_VOICES:
+        return await irisch_tts(text, tempo)
+    text = _re.sub(r"\s+", " ", text or "").strip()[:2500]
+    if not text:
+        raise ValueError("kein Text")
+    ck = f"{vid}|{round(tempo, 2)}|{text}"
+    if ck in _irisch_cache:
+        return _irisch_cache[ck]
+    res = await _irisch_edge(text, tempo, MS_VOICES[vid][0])
     if len(_irisch_cache) > 150:
         _irisch_cache.pop(next(iter(_irisch_cache)))
     _irisch_cache[ck] = res
@@ -24585,6 +24615,8 @@ def _stimme_preset(name: str, wert: str, cat: list[dict]) -> str:
         return ""
     if any(w in t for w in _STIMME_IRISCH):
         return "irisch"
+    if any(w in t for w in ("natuerlich", "natürlich", "menschlich")):
+        return "natuerlich"
     pre = next((it for it in cat if it["k"] == "preset"), None)
     wn = _pc_norm(wert)
     for k, n in (pre or {}).get("o") or []:
@@ -53315,14 +53347,14 @@ async def _tel_piper(text: str, c: dict | None = None) -> bytes:
             "noise_w_scale": 0.8, "sentence_silence": max(0.22, min(0.6, fx["pause"] + 0.1))}
     if cfg["speaker"]:
         body["speaker"] = cfg["speaker"]
-    if cfg["voice"] in _CLOUD_VOICES:   # „Irisch, warm“ auch am Telefon
+    if cfg["voice"] in _CLOUD_VOICES:   # Online-Stimmen („Irisch, warm“, Microsoft) auch am Telefon
         try:
-            audio, mt = await irisch_tts(sprech_norm(text, irisch_lang(text)), tempo=tempo)
+            audio, mt = await cloud_tts(cfg["voice"], sprech_norm(text, irisch_lang(text)), tempo=tempo)
             if mt == "audio/wav":
                 return await asyncio.to_thread(_tel_klang, audio, fx["metal"], 1.0)
         except Exception as exc:  # noqa: BLE001
             print(f"[Telefon] Online-Stimme: {exc}", flush=True)
-        body["voice"] = IRISCH_ERSATZ
+        body["voice"] = cloud_ersatz(cfg["voice"])
         body.pop("speaker", None)
     async with httpx.AsyncClient(base_url=TTS, timeout=30.0) as cl:
         r = await cl.post("/synthesize", json=body)
@@ -78856,10 +78888,10 @@ async def ue_tts(request: Request):
     _ue_voice_jobs.pop(vid, None)
     if vid in _CLOUD_VOICES:
         try:
-            audio, mt = await irisch_tts(text, tempo=float(d.get("tempo") or 1.0))
+            audio, mt = await cloud_tts(vid, text, tempo=float(d.get("tempo") or 1.0))
             return Response(audio, media_type=mt)
         except Exception:  # noqa: BLE001
-            vid = IRISCH_ERSATZ
+            vid = cloud_ersatz(vid)
     try:
         async with httpx.AsyncClient(base_url=TTS, timeout=60.0) as c:
             try:
