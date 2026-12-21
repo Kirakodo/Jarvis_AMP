@@ -67,6 +67,7 @@ async def befehle():
         return {"ok": True}
     h._dc_dsv = fake_dsv
     h._dc_sync["erledigt"].clear()
+    await h._dc_pakete_kurz()  # Paket-Stand einmal vorab (5 Min. zwischengespeichert): kalt dauert er auf Windows-Runnern bis 11 s
     t0 = time.time()
     r = await h.dc_dsv_sync()
     check(time.time() - t0 < 1.5 and r.get("befehle") == 2, f"Abgleich wartet nicht auf die Befehle ({time.time() - t0:.2f} s)")

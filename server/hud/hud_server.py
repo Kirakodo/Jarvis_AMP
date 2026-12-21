@@ -47977,11 +47977,11 @@ def _ai_find(w: str) -> str:
     if not w:
         return ""
     k = _AI_ALIAS.get(w.split(" ")[0])
-    if k and k != "lokal" and not w.startswith("qwen"):
+    if k and k != "lokal" and not w.startswith("qwen") and not _re.search(r"unzensiert|uncensored|abliter|zensur", w):
         return k
     full = _ai_order_full(_secrets_load())
-    if _re.search(r"nemotron|lightning|blitz|bolt|nvidia", w):
-        m = _mdl_alias("nemotron " + w)
+    if _re.search(r"nemotron|lightning|blitz|bolt|nvidia|unzensiert|uncensored|abliter|ohne zensur|qwen ?4", w):
+        m = _mdl_alias(w if _re.search(r"unzensiert|uncensored|abliter|zensur|qwen ?4", w) else "nemotron " + w)
         return "lokal" if m == LOCAL_MODEL else (f"ollama:{m}" if f"ollama:{m}" in full else "")
     for p in full:  # Teil des Modellnamens, z. B. "qwen", "gemma", "llama3"
         m = _ai_local_model(p)
@@ -48060,10 +48060,26 @@ _MDL_ALTERNATIVEN = [
      "info": "NVIDIA, 8B (4B wirksam), versteht Bilder, Werkzeuge, 128K Kontext, ca. 7,5 GB, braucht Ollama ab 0.40.10"},
     {"name": "nemotron-3.5-lightning:30b", "titel": "NVIDIA Nemotron 3.5 Lightning",
      "info": "NVIDIA, 30B (3B aktiv), nur Text, stärker, ca. 20 GB RAM nötig"},
+    # Unzensierte Qwen-Fassungen (abliteriert, huihui_ai). Nur Qwen 4 richtet sich selbst ein, die anderen stehen
+    # zur Auswahl und werden erst bei Bedarf geladen (Speicherplatz). Qwen 3.7 gibt es nicht als offenes Modell.
+    {"name": "huihui_ai/Qwen4-abliterated:latest", "titel": "Qwen 4 unzensiert",
+     "info": "neustes Qwen (Qwen4 35B, 3B aktiv), ohne Ablehnungen (abliteriert, huihui_ai), Bilder, Werkzeuge, ca. 23 GB RAM"},
+    {"bei_bedarf": True, "name": "huihui_ai/Qwen3.8-abliterated:27b-q4_K_M", "titel": "Qwen 3.8 unzensiert",
+     "info": "Qwen3.8 27B ohne Ablehnungen (abliteriert), Bilder, ca. 18 GB, auf CPU langsamer (alle 27B aktiv)"},
+    {"bei_bedarf": True, "name": "huihui_ai/Qwen3.6-abliterated:35b", "titel": "Qwen 3.6 unzensiert",
+     "info": "Qwen3.6 35B (3B aktiv) ohne Ablehnungen (abliteriert), ca. 24 GB"},
+    {"bei_bedarf": True, "name": "huihui_ai/qwen3.5-abliterated:9b", "titel": "Qwen 3.5 unzensiert",
+     "info": "Qwen3.5 9B ohne Ablehnungen (abliteriert), Bilder, klein: ca. 6,6 GB"},
 ]
+_MDL_UNZENSIERT = "huihui_ai/Qwen4-abliterated:latest"
+_UNZ_WORT = r"unzensiert|uncensored|abliter|zensur"
 _MDL_ALIAS = [  # gesprochene Namen -> Ollama-Name (spezifischere zuerst)
     (r"nemotron.*(lightning|blitz|30)", "nemotron-3.5-lightning:30b"),
     (r"nemotron", "nemotron-3.5-bolt:e4b"),
+    (r"(?=.*(unzensiert|uncensored|abliter|zensur)).*3[.,]? ?8", "huihui_ai/Qwen3.8-abliterated:27b-q4_K_M"),
+    (r"(?=.*(unzensiert|uncensored|abliter|zensur)).*3[.,]? ?6", "huihui_ai/Qwen3.6-abliterated:35b"),
+    (r"(?=.*(unzensiert|uncensored|abliter|zensur)).*3[.,]? ?5", "huihui_ai/qwen3.5-abliterated:9b"),
+    (r"unzensiert|uncensored|abliter|ohne zensur|qwen ?4", _MDL_UNZENSIERT),
     (r"^qwen$|standard|zur(ü|ue)ck|vorher|bisherig", _MDL_STANDARD),
 ]
 
@@ -48100,6 +48116,12 @@ async def _mdl_remote(c, name: str) -> dict | None:
                         headers={"Accept": "application/vnd.docker.distribution.manifest.v2+json"})
     except httpx.HTTPError:
         return {"fehler": "Ollama-Bibliothek nicht erreichbar"}
+    if r.status_code == 404 and (ns + repo) != (ns + repo).lower():  # „huihui_ai/Qwen4-abliterated“: Bibliothek evtl. klein geschrieben
+        try:
+            r = await c.get(f"{OLLAMA_REG}/v2/{ns.lower()}/{repo.lower()}/manifests/{tag}",
+                            headers={"Accept": "application/vnd.docker.distribution.manifest.v2+json"})
+        except httpx.HTTPError:
+            return {"fehler": "Ollama-Bibliothek nicht erreichbar"}
     if r.status_code == 404:
         return None
     if r.status_code != 200:
@@ -48449,6 +48471,9 @@ async def model_bench(neue: bool = True) -> dict:
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
             for k in [*_MDL_ALTERNATIVEN, *_MDL_KANDIDATEN]:
                 if k["name"] in namen:
+                    continue
+                if k.get("bei_bedarf"):  # unzensierte Fassungen: nur auf Wunsch laden (Speicherplatz)
+                    weg.append({"name": k["name"], "titel": _ai_local_title(k["name"]), "grund": "nur bei Bedarf (KI-Reihenfolge → Laden)"})
                     continue
                 rem = await _mdl_remote(c, k["name"])
                 if rem is None:
@@ -48857,12 +48882,40 @@ async def _nemotron_auto() -> None:
     _kv_set("nemotron_auto", {"t": int(time.time()), "ergebnis": out.get("meldung", "")})
 
 
+async def _unzensiert_auto() -> None:
+    """Einmal von selbst (Sven 21.12.): das unzensierte neuste Qwen (Qwen4 abliteriert) laden, testen und als aktives
+    lokales Modell nehmen. Claude bleibt vorne. Fällt der Selbsttest durch, bleibt das alte aktiv und das neue als
+    weiteres Modell in der KI-Reihenfolge. Aus: JARVIS_UNZENSIERT_AUTO=0. Danach nie wieder automatisch."""
+    if os.environ.get("JARVIS_UNZENSIERT_AUTO", "1") == "0" or _kv_get("unzensiert_auto", None):
+        return
+    ziel = _MDL_UNZENSIERT
+    if _mdl_main() == ziel:
+        _kv_set("unzensiert_auto", {"t": int(time.time()), "ergebnis": "schon aktiv"})
+        return
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
+        rem = await _mdl_remote(c, ziel)
+    if not rem or rem.get("fehler"):
+        return  # Bibliothek nicht erreichbar: beim nächsten Start nochmal
+    fit, why = _mdl_fit(rem["size"])
+    if not fit:
+        _kv_set("unzensiert_auto", {"t": int(time.time()), "ergebnis": why})
+        event(f"Qwen 4 unzensiert: nicht eingerichtet, {why}. Jarvis bleibt bei {_mdl_main()}.")
+        return
+    _kv_set("unzensiert_auto", {"t": int(time.time()), "ergebnis": "gestartet"})
+    out = await model_update(ziel)
+    _kv_set("unzensiert_auto", {"t": int(time.time()), "ergebnis": out.get("meldung", "")})
+
+
 async def _mdl_loop() -> None:
     await asyncio.sleep(600)
     try:
         await _nemotron_auto()
     except Exception as e:  # noqa: BLE001
         print(f"[modell] Nemotron: {e}", flush=True)
+    try:
+        await _unzensiert_auto()
+    except Exception as e:  # noqa: BLE001
+        print(f"[modell] Qwen 4 unzensiert: {e}", flush=True)
     while True:
         try:
             await model_check(notify=True)
@@ -67459,9 +67512,11 @@ R1_RISIKO = ("Umflashen löscht alles auf dem R1 und ersetzt das Rabbit-System (
 _r1_pc: dict = {"job": None}
 
 
-def _r1_dir() -> Path:
+def _r1_dir(anlegen: bool = True) -> Path:
+    # anlegen=False für reines Nachsehen: sonst bleibt ~/.openjarvis/r1 nach dem Deinstallieren übrig (HUD-Start sucht adb)
     d = Path(os.environ.get("JARVIS_R1_DIR") or (Path.home() / ".openjarvis" / "r1"))
-    d.mkdir(parents=True, exist_ok=True)
+    if anlegen:
+        d.mkdir(parents=True, exist_ok=True)
     return d
 
 
@@ -67485,7 +67540,7 @@ def _r1_nw() -> int:
 def _r1_tool(name: str) -> str:
     """adb/fastboot: vom System (Pi-Image: apt) oder aus Googles platform-tools im Jarvis-Ordner."""
     import shutil as _sh  # noqa: PLC0415
-    own = _r1_dir() / "platform-tools" / (name + (".exe" if os.name == "nt" else ""))
+    own = _r1_dir(False) / "platform-tools" / (name + (".exe" if os.name == "nt" else ""))
     if own.is_file():
         return str(own)
     return _sh.which(name) or ""
@@ -68023,7 +68078,7 @@ def _r1_usbdk_entfernen(job: dict | None = None, log=None) -> dict:
 
 def _r1_usbdk_stoert() -> list[str]:
     """Ist UsbDk installiert und sind Geräte, die vor der Installation gingen, jetzt gestört?"""
-    f = _r1_dir() / "usb-vorher.json"
+    f = _r1_dir(False) / "usb-vorher.json"
     if os.name != "nt" or not _r1_usbdk() or not f.is_file():
         return []
     try:
@@ -68161,7 +68216,7 @@ def _r1_com_ursache(port: str, neu_installiert: bool) -> str:
 
 def _r1_treiber_zustimmung() -> bool:
     """Sven hat dem MediaTek-Treiber an diesem PC einmal zugestimmt -> Jarvis darf ihn ohne neue Abfrage wieder einrichten/austauschen."""
-    return os.name == "nt" and (_r1_dir() / "treiber-zustimmung.ok").is_file()
+    return os.name == "nt" and (_r1_dir(False) / "treiber-zustimmung.ok").is_file()
 
 # WinUSB für den R1-Preloader (0E8D:2000), wie Zadig/libwdi: INF nutzt den Windows-eigenen, von Microsoft signierten winusb.sys
 # (läuft mit Speicherintegrität). Der Katalog wird mit einem nur auf diesem PC gültigen Zertifikat signiert; dessen privater
@@ -68323,7 +68378,7 @@ def _r1_winusb_einrichten(job: dict, log, p0: float, p1: float) -> None:
 
 
 def _r1_win_treiber_ok() -> bool:
-    return (_r1_dir() / "treiber-r1.ok").is_file()
+    return (_r1_dir(False) / "treiber-r1.ok").is_file()
 
 
 def _r1_ps_admin(script: str, name: str, timeout: float = 900) -> None:
@@ -68352,7 +68407,7 @@ def _r1_win_inbox(job: dict, log) -> None:
 
 def _r1_win_treiber(job: dict, log, p0: float, p1: float) -> None:
     """Windows ohne UsbDk: MediaTek-COM-Treiber (Windows Update, usbser.sys) nur mit Zustimmung, mit USB-Gegenprüfung und Rückbau."""
-    if (_r1_dir() / "treiber-inbox.ok").is_file():  # an diesem PC ging nur der Windows-eigene Treiber
+    if (_r1_dir(False) / "treiber-inbox.ok").is_file():  # an diesem PC ging nur der Windows-eigene Treiber
         return _r1_win_inbox(job, log)
     vorher = _r1_usb_stand()
     log(f"USB-Geräte vor dem Treiber: {sum(1 for v in vorher.values() if v.get('status') == 'OK')} in Ordnung.", p0)
@@ -69354,9 +69409,10 @@ def echo_anleitung(m: str) -> str:
 _spot_pc: dict = {"job": None}
 
 
-def _spot_dir() -> Path:
+def _spot_dir(anlegen: bool = True) -> Path:
     d = Path(os.environ.get("JARVIS_SPOT_DIR") or (Path.home() / ".openjarvis" / "spot"))
-    d.mkdir(parents=True, exist_ok=True)
+    if anlegen:
+        d.mkdir(parents=True, exist_ok=True)
     return d
 
 
@@ -72714,8 +72770,11 @@ def _tool_lines(pc_on: bool, text: str | None = None) -> str:  # noqa: F811 - Be
 @_tool("werkzeuge_bereich", "Alle Werkzeuge eines Bereichs mit Argumenten und Beschreibung holen (wenn ein Bereich nur als Zeile "
                             "dasteht). bereich: " + ", ".join(b[0] for b in TOOL_BEREICHE), {"bereich": ("text", True, "id des Bereichs, z. B. amp")}, "lesen")
 async def _t_werkzeuge_bereich(a, ctx):
-    q = _norm_de(str(a.get("bereich") or "")).strip().lower()
-    bid = next((b[0] for b in TOOL_BEREICHE if q in (b[0], _norm_de(b[1]).lower())), "") or next(iter(_tb_match(q)), "")
+    roh = str(a.get("bereich") or "").strip().lower()
+    q = _norm_de(roh).strip().lower()  # _norm_de macht aus "cyber_lage" "cyber lage"
+    treffer = _tb_match(q)
+    bid = next((b[0] for b in TOOL_BEREICHE if roh == b[0] or q in (b[0], b[0].replace("_", " "), _norm_de(b[1]).lower())), "") \
+        or next((b[0] for b in TOOL_BEREICHE if b[0] in treffer), "")  # feste Reihenfolge statt Zufall aus der Menge
     if not bid:
         return {"fehler": "Unbekannter Bereich. Möglich: " + ", ".join(b[0] for b in TOOL_BEREICHE), "_intern": True}
     pc_on = bool(_pc_target(ctx.get("dev", "")))
@@ -98911,6 +98970,1455 @@ async def j_code_fenster():
     return HTMLResponse(_CODE_HTML)
 
 
+# =====================================================================
+# Crucible (Sven 21.12.: "Crucible in vollem Umfang integrieren", github.com/codepawl/crucible, MIT):
+# offene 3D-Engine mit MCP-Server für KI-Agenten. Jarvis startet crucible-mcp auf dem Server (stdio, Chrome ohne
+# Bildschirm, installiert von server/crucible_install.sh) und bekommt damit alle 26 Crucible-Werkzeuge
+# (Szene bauen/ändern/ansehen/prüfen, Checkpoints, Mesh-Bearbeitung, Render-Aufträge für Bild/Video, Export
+# Rezept/GLB/Web). Darauf aufgesetzt:
+#   - „Bau mir eine 3D-Szene von …“ läuft als Gedanke: die Jarvis-KI schreibt das Szenen-Rezept, Crucible prüft es,
+#     Jarvis schaut sich das Bild an (Bild-KI) und bessert nach, dann Vorschau, GLB, Live-3D (und auf Wunsch Video).
+#   - Szenen ändern per Sprache („mach den Himmel abends“), jede Version bleibt erhalten (nie löschen, nur archivieren).
+#   - Video als Kamerafahrt rundum (Turntable) oder mit der Bewegung aus dem Rezept.
+#   - Weiter an den 3D-Designer (GLB -> Modell -> G-Code für den Drucker), eigene GLB-Modelle als Szene.
+#   - Jede fertige Szene kommt ins Gehirn. Fenster „Crucible“ (Gruppe Kreativ), alles auch ohne Fenster per Sprache.
+#   - MCP-Anschluss /j/crucible/mcp (andere KI-Programme können Crucible über Jarvis nutzen).
+# Der Prozess startet erst beim ersten Gebrauch und geht nach Leerlauf wieder aus (RAM sparen).
+# =====================================================================
+import math as _cr_math  # noqa: E402
+import uuid as _cr_uuid  # noqa: E402
+from collections import deque as _cr_deque  # noqa: E402
+
+CRUCIBLE_DIR = Path(os.environ.get("JARVIS_CRUCIBLE_DIR", DATA_DIR.parent / "crucible"))
+CR_DATA = DATA_DIR / "crucible"
+CR_SZENEN = CR_DATA / "szenen"
+CR_JOBS = CR_DATA / "jobs"
+CR_ASSETS = CR_DATA / "assets"
+CR_BILDER = CR_DATA / "bilder"
+PUSH_KINDS["crucible"] = "Crucible (3D-Szenen fertig)"
+FACT_KINDS.setdefault("3d-szene", "3D-Szene")
+_CR_CFG_DEF = {"backend": "auto", "speicher": 512, "leerlauf_min": 15, "ki": "auto", "runden": 2, "breite": 1280, "hoehe": 720,
+               "video_sek": 6, "fps": 24, "licht": "", "an": True}
+_CR_WERKZEUGE = ("scene_capabilities", "scene_create", "scene_asset_catalog", "scene_create_asset", "scene_inspect", "mesh_inspect",
+                 "mesh_convert", "mesh_edit", "mesh_stack", "scene_apply", "scene_look", "scene_fit_look", "scene_ask_user",
+                 "scene_review", "scene_checkpoint", "scene_restore", "scene_release_checkpoint", "scene_export_recipe",
+                 "scene_export_glb", "scene_export_web", "scene_dispose", "scene_render_submit", "scene_render_status",
+                 "scene_render_cancel", "scene_render_result", "scene_render_release")
+_CR_BODEN = _re.compile(r"^(?:floor|ground|boden|terrain|plane|backdrop|wall|wand|sky|himmel|water|wasser|sea|ocean|grass|rasen|"
+                        r"table|tisch|stage|buehne|platform)\w*$", _re.I)
+_cr_runs: dict = {}  # Szenen-id -> {"stop": bool}
+
+
+def crucible_cfg() -> dict:
+    s = _kv_get("crucible_cfg", {}) or {}
+    out = {**_CR_CFG_DEF, **{k: v for k, v in s.items() if k in _CR_CFG_DEF}}
+    out["backend"] = out["backend"] if out["backend"] in ("auto", "gpu", "cpu") else "auto"
+    out["ki"] = out["ki"] if out["ki"] in ("auto", "lokal") else "auto"
+    for k, lo, hi in (("speicher", 64, 4096), ("leerlauf_min", 2, 240), ("runden", 0, 4), ("breite", 64, 3840), ("hoehe", 64, 3840),
+                      ("video_sek", 1, 30), ("fps", 6, 60)):
+        try:
+            out[k] = max(lo, min(hi, int(out[k])))
+        except (TypeError, ValueError):
+            out[k] = _CR_CFG_DEF[k]
+    out["licht"] = out["licht"] if out["licht"] in ("", "daylight", "overcast", "sunset", "studio") else ""
+    out["an"] = bool(out["an"])
+    return out
+
+
+def crucible_cfg_set(**kw) -> dict:
+    s = crucible_cfg()
+    for k, v in kw.items():
+        if k in _CR_CFG_DEF and v is not None:
+            s[k] = v
+    _kv_set("crucible_cfg", s)
+    return crucible_cfg()
+
+
+# ---------------- Start des MCP-Servers ----------------
+def _cr_node() -> str:
+    for p in (os.environ.get("JARVIS_CRUCIBLE_NODE", ""), str(DATA_DIR.parent / "tools" / "node" / "bin" / "node")):
+        if p and Path(p).exists():
+            return p
+    return _shutil.which("node") or ""
+
+
+def _cr_mcp_js() -> Path:
+    e = os.environ.get("JARVIS_CRUCIBLE_MCP", "")
+    return Path(e) if e else CRUCIBLE_DIR / "pkg" / "node_modules" / "@codepawlhq" / "crucible" / "bin" / "crucible-mcp.mjs"
+
+
+def _cr_browser() -> str:
+    e = os.environ.get("JARVIS_CRUCIBLE_BROWSER", "")
+    if e:
+        return e
+    try:
+        b = (CRUCIBLE_DIR / "browser").read_text(encoding="utf-8").strip()
+        return b if b and Path(b).exists() else ""
+    except OSError:
+        return ""
+
+
+def _cr_version() -> str:
+    try:
+        return (CRUCIBLE_DIR / "version").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _cr_backend() -> str:
+    b = crucible_cfg()["backend"]
+    if b != "auto":
+        return b
+    return "gpu" if Path("/dev/dri").exists() and any(Path("/dev/dri").glob("renderD*")) else "cpu"
+
+
+def _cr_speicher() -> int:
+    mib = crucible_cfg()["speicher"]
+    try:
+        halb = int(psutil.virtual_memory().total / 2 / 1048576)
+        mib = min(mib, max(32, halb))
+    except Exception:  # noqa: BLE001
+        pass
+    return max(32, min(4096, mib))
+
+
+def _cr_cmd() -> list[str]:
+    """Befehl für crucible-mcp. JARVIS_CRUCIBLE_CMD (JSON-Liste) ersetzt ihn ganz (Tests, eigener Aufbau)."""
+    e = os.environ.get("JARVIS_CRUCIBLE_CMD", "")
+    if e:
+        return [str(x) for x in _json.loads(e)]
+    node, js = _cr_node(), _cr_mcp_js()
+    if not node:
+        raise RuntimeError("Node fehlt auf dem Server. In AMP einmal Stop, Update, Start (installiert Crucible mit).")
+    if not js.exists():
+        raise RuntimeError("Crucible ist noch nicht installiert. In AMP einmal Stop, Update, Start "
+                           "(oder JARVIS_CRUCIBLE=0 steht in den Einstellungen).")
+    cmd = [node, str(js), "--backend", _cr_backend(), "--memory", str(_cr_speicher()), "--jobs", str(CR_JOBS), "--assets", str(CR_ASSETS)]
+    if _cr_browser():
+        cmd += ["--browser", _cr_browser()]
+    ff = _ffmpeg()
+    if ff:
+        cmd += ["--ffmpeg", ff]
+    return cmd
+
+
+def _cr_installiert() -> bool:
+    return bool(os.environ.get("JARVIS_CRUCIBLE_CMD")) or (_cr_mcp_js().exists() and bool(_cr_node()))
+
+
+class _CrucibleMCP:
+    """crucible-mcp als Kindprozess, JSON-RPC über stdin/stdout (eine Nachricht je Zeile)."""
+
+    def __init__(self) -> None:
+        self.proc = None
+        self.pending: dict = {}
+        self.nid = 0
+        self.gen = 0
+        self.lock = asyncio.Lock()
+        self.info: dict = {}
+        self.instructions = ""
+        self.tools: list = []
+        self.last = 0.0
+        self.err = ""
+        self.stderr = _cr_deque(maxlen=80)
+        self.started = 0.0
+        self.busy = 0
+
+    def laeuft(self) -> bool:
+        return self.proc is not None and self.proc.returncode is None
+
+    async def start(self) -> None:
+        if self.laeuft():
+            return
+        async with self.lock:
+            if self.laeuft():
+                return
+            for d in (CR_JOBS, CR_ASSETS, CR_SZENEN, CR_BILDER):
+                d.mkdir(parents=True, exist_ok=True)
+            cmd = _cr_cmd()
+            env = dict(os.environ)
+            if Path(cmd[0]).parent.name == "bin":
+                env["PATH"] = str(Path(cmd[0]).parent) + os.pathsep + env.get("PATH", "")
+            env.setdefault("CRUCIBLE_CHROME_ARGS", "--no-sandbox")
+            env["HOME"] = env.get("HOME") or str(DATA_DIR)
+            self.err = ""
+            self.proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                                                             stderr=asyncio.subprocess.PIPE, env=env, limit=256 * 1024 * 1024,
+                                                             cwd=str(CR_DATA))
+            self.gen += 1
+            self.started = time.time()
+            asyncio.create_task(self._lesen(self.proc))
+            asyncio.create_task(self._fehler_lesen(self.proc))
+            try:
+                r = await self._req("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                                   "clientInfo": {"name": "jarvis", "version": "1"}}, 90)
+                self.info = r.get("serverInfo") or {}
+                self.instructions = str(r.get("instructions") or "")
+                await self._senden({"jsonrpc": "2.0", "method": "notifications/initialized"})
+                self.tools = (await self._req("tools/list", {}, 90)).get("tools") or []
+            except Exception as exc:  # noqa: BLE001
+                self.err = str(exc)[:300]
+                await self.stop()
+                raise RuntimeError("Crucible startet nicht: " + (self.err or "keine Antwort") +
+                                   (" | " + " ".join(list(self.stderr)[-3:])[:300] if self.stderr else "")) from exc
+            self.last = time.time()
+            print(f"[Crucible] gestartet ({self.info.get('version', '?')}, {len(self.tools)} Werkzeuge, {_cr_backend()})", flush=True)
+
+    async def _senden(self, msg: dict) -> None:
+        if not self.laeuft():
+            raise RuntimeError("Crucible läuft nicht")
+        self.proc.stdin.write((_json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
+        await self.proc.stdin.drain()
+
+    async def _req(self, method: str, params: dict, timeout: float) -> dict:
+        self.nid += 1
+        rid = self.nid
+        fut = asyncio.get_running_loop().create_future()
+        self.pending[rid] = fut
+        try:
+            await self._senden({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+            d = await asyncio.wait_for(fut, timeout)
+        finally:
+            self.pending.pop(rid, None)
+        if d.get("error"):
+            raise RuntimeError(str((d["error"] or {}).get("message") or d["error"])[:500])
+        return d.get("result") or {}
+
+    async def _lesen(self, proc) -> None:
+        try:
+            while True:
+                line = await proc.stdout.readline()
+                if not line:
+                    break
+                try:
+                    d = _json.loads(line)
+                except ValueError:
+                    continue
+                fut = self.pending.get(d.get("id")) if isinstance(d, dict) else None
+                if fut and not fut.done():
+                    fut.set_result(d)
+        except Exception as exc:  # noqa: BLE001
+            self.err = str(exc)[:300]
+        for f in list(self.pending.values()):
+            if not f.done():
+                f.set_exception(RuntimeError("Crucible wurde beendet" + (": " + " ".join(list(self.stderr)[-2:])[:300] if self.stderr else "")))
+
+    async def _fehler_lesen(self, proc) -> None:
+        try:
+            while True:
+                line = await proc.stderr.readline()
+                if not line:
+                    break
+                t = line.decode("utf-8", "replace").strip()
+                if t:
+                    self.stderr.append(t[:400])
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def call(self, name: str, args: dict | None = None, timeout: float = 300) -> dict:
+        await self.start()
+        self.last = time.time()
+        self.busy += 1
+        try:
+            return await self._req("tools/call", {"name": name, "arguments": args or {}}, timeout)
+        finally:
+            self.busy -= 1
+            self.last = time.time()
+
+    async def stop(self) -> None:
+        p = self.proc
+        self.proc = None
+        if p is None or p.returncode is not None:
+            return
+        try:
+            p.stdin.close()
+            await asyncio.wait_for(p.wait(), 8)
+        except Exception:  # noqa: BLE001
+            try:
+                p.kill()
+                await p.wait()
+            except Exception:  # noqa: BLE001
+                pass
+        print("[Crucible] beendet", flush=True)
+
+
+CRUCIBLE = _CrucibleMCP()
+
+
+async def _cr_waechter() -> None:
+    """Nach Leerlauf beenden (RAM sparen). Läuft ein Bau-Auftrag oder Render-Job, bleibt Crucible an."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            if CRUCIBLE.laeuft() and not CRUCIBLE.busy and not any(not v.get("fertig") for v in _cr_runs.values()) \
+                    and time.time() - CRUCIBLE.last > crucible_cfg()["leerlauf_min"] * 60:
+                await CRUCIBLE.stop()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Crucible] Wächter: {exc}", flush=True)
+
+
+@app.on_event("startup")
+async def _cr_start() -> None:
+    if PREFS_UPSTREAM:
+        return
+    asyncio.create_task(_cr_waechter())
+    lst = _cr_szenen()
+    if any(x.get("status") == "baut" for x in lst):
+        for x in lst:
+            if x.get("status") == "baut":
+                x["status"] = "unterbrochen"
+        _kv_set("crucible_szenen", lst)
+
+
+# ---------------- Ergebnisse von Crucible ----------------
+def _cr_bild_speichern(b64: str, mime: str = "image/png") -> str:
+    CR_BILDER.mkdir(parents=True, exist_ok=True)
+    ext = {"image/jpeg": "jpg", "image/webp": "webp"}.get(mime, "png")
+    name = f"{int(time.time())}-{_cr_uuid.uuid4().hex[:8]}.{ext}"
+    (CR_BILDER / name).write_bytes(base64.b64decode(b64))
+    return name
+
+
+def _cr_ergebnis(res: dict) -> dict:
+    """MCP-Ergebnis -> {"text", "daten", "bilder" (Dateinamen in CR_BILDER), "fehler"}."""
+    texts, bilder = [], []
+    for c in res.get("content") or []:
+        if c.get("type") == "text":
+            texts.append(str(c.get("text") or ""))
+        elif c.get("type") == "image" and c.get("data"):
+            try:
+                bilder.append(_cr_bild_speichern(c["data"], c.get("mimeType") or "image/png"))
+            except Exception:  # noqa: BLE001
+                pass
+    text = "\n".join(texts)
+    daten = res.get("structuredContent")
+    if daten is None and text.lstrip().startswith("{"):
+        try:
+            daten = _json.loads(text)
+        except ValueError:
+            daten = None
+    return {"text": text, "daten": daten if isinstance(daten, dict) else {}, "bilder": bilder,
+            "fehler": text[:1500] if res.get("isError") else ""}
+
+
+async def crucible_werkzeug(name: str, args: dict | None = None, timeout: float = 300) -> dict:
+    if name not in _CR_WERKZEUGE:
+        raise ValueError(f"Unbekanntes Crucible-Werkzeug „{name}“. Es gibt: {', '.join(_CR_WERKZEUGE)}")
+    if not crucible_cfg()["an"]:
+        raise RuntimeError("Crucible ist in Jarvis ausgeschaltet (Fenster Crucible > Einstellungen).")
+    return _cr_ergebnis(await CRUCIBLE.call(name, args or {}, timeout))
+
+
+def _cr_pfad_ok(p: str) -> Path | None:
+    """Nur Dateien aus Crucibles eigenen Ordnern ausliefern."""
+    try:
+        f = Path(p).resolve()
+    except (OSError, ValueError):
+        return None
+    for root in (CR_JOBS, CR_SZENEN, CR_BILDER, CR_ASSETS):
+        try:
+            f.relative_to(root.resolve())
+            return f if f.is_file() else None
+        except ValueError:
+            continue
+    return None
+
+
+# ---------------- Szenen (Ablage, Versionen) ----------------
+def _cr_szenen() -> list:
+    return _kv_get("crucible_szenen", []) or []
+
+
+def _cr_save(s: dict) -> None:
+    lst = _cr_szenen()
+    s["geaendert"] = time.time()
+    for i, x in enumerate(lst):
+        if x.get("id") == s["id"]:
+            lst[i] = s
+            break
+    else:
+        lst.append(s)
+    _kv_set("crucible_szenen", lst[-400:])
+    try:
+        emit("crucible", _cr_public(s))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _cr_get(ref: str = "") -> dict | None:
+    lst = [x for x in _cr_szenen() if x.get("status") != "archiv"] or _cr_szenen()
+    if not lst:
+        return None
+    ref = str(ref or "").strip()
+    if not ref or _pc_norm(ref) in ("letzte", "die letzte", "aktuelle", "diese", "die", "sie", "es"):
+        akt = _kv_get("crucible_aktiv", "")
+        return next((x for x in _cr_szenen() if x["id"] == akt), None) or max(lst, key=lambda x: x.get("geaendert", 0))
+    for x in _cr_szenen():
+        if x["id"] == ref:
+            return x
+    n = _pc_norm(ref)
+    hits = [x for x in lst if n in _pc_norm(x.get("titel", "")) or n in _pc_norm(x.get("beschreibung", ""))]
+    return max(hits, key=lambda x: x.get("geaendert", 0)) if hits else None
+
+
+def _cr_dir(sid: str) -> Path:
+    d = CR_SZENEN / _re.sub(r"[^a-zA-Z0-9_-]", "", sid)[:40]
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _cr_rezept(s: dict, version: int = 0) -> dict | None:
+    v = version or s.get("version") or 0
+    try:
+        return _json.loads((_cr_dir(s["id"]) / f"v{v}.cru").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _cr_rezept_speichern(s: dict, rezept: dict, notiz: str) -> int:
+    v = int(s.get("version") or 0) + 1
+    (_cr_dir(s["id"]) / f"v{v}.cru").write_text(_json.dumps(rezept, ensure_ascii=False, indent=1), encoding="utf-8")
+    s["version"] = v
+    s.setdefault("versionen", []).append({"v": v, "t": time.time(), "notiz": notiz[:300]})
+    return v
+
+
+def _cr_url(sid: str, datei: str) -> str:
+    return f"/j/crucible/szene/{sid}/datei/{datei}"
+
+
+def _cr_public(s: dict) -> dict:
+    out = {k: v for k, v in s.items() if k not in ("sitzung", "gen")}
+    d = CR_SZENEN / s["id"]
+    files = {}
+    for name in ("vorschau.png", "bild.png", "szene.glb", "video.mp4", "druck.glb"):
+        if (d / name).exists():
+            files[name.split(".")[0]] = _cr_url(s["id"], name) + f"?v={int((d / name).stat().st_mtime)}"
+    if s.get("version"):
+        files["rezept"] = _cr_url(s["id"], f"v{s['version']}.cru")
+    if (d / "live" / "scene.pack").exists():
+        files["live"] = f"/j/crucible/live/{s['id']}/"
+    out["dateien"] = files
+    return out
+
+
+def _cr_log(s: dict, text: str) -> None:
+    s.setdefault("schritte", []).append({"t": time.time(), "text": str(text)[:300]})
+    s["schritte"] = s["schritte"][-60:]
+    _cr_save(s)
+
+
+def _cr_titel(beschreibung: str) -> str:
+    """Kurzer Name aus der Beschreibung: „einem Leuchtturm auf einer Wiese mit Video“ -> „Leuchtturm auf einer Wiese“."""
+    t = _re.sub(r"\s*,?\s*(?:und\s+|mit\s+|als\s+)(?:einem\s+|einer\s+)?(?:video|film|kamerafahrt)\b.*$", "", beschreibung.strip(), flags=_re.I)
+    t = _re.sub(r"^(?:einem|einer|eines|einen|eine|ein|dem|der|den|die|das)\s+", "", t, flags=_re.I).strip(" .,!")
+    t = t.split(".")[0].strip()
+    if len(t) > 60:
+        t = t[:60].rsplit(" ", 1)[0] + " …"
+    return (t[:1].upper() + t[1:]) if t else "3D-Szene"
+
+
+def _cr_neu(beschreibung: str, titel: str = "", video: bool = False) -> dict:
+    sid = time.strftime("%Y%m%d-%H%M%S") + "-" + _cr_uuid.uuid4().hex[:4]
+    s = {"id": sid, "titel": (titel or _cr_titel(beschreibung))[:70].strip(), "beschreibung": beschreibung.strip()[:2000], "erstellt": time.time(),
+         "status": "baut", "version": 0, "versionen": [], "schritte": [], "video": bool(video)}
+    _cr_save(s)
+    _kv_set("crucible_aktiv", sid)
+    return s
+
+
+# ---------------- Rezepte schreiben lassen (Jarvis-KI) ----------------
+_cr_leitfaden: dict = {"t": 0.0, "text": ""}
+_CR_GRUNDLAGE = """FORMAT eines Crucible-Rezepts (JSON, Meter, Y ist oben, Boden bei y=0):
+{"format":"crucible.scene","schemaVersion":2,
+ "materials":[{"id":"holz","color":[0.55,0.36,0.2],"roughness":0.8,"metallic":0,"emission":0}],
+ "nodes":[{"id":"boden","geo":{"type":"box","width":8,"height":0.1,"depth":8},"material":"holz","translation":[0,-0.05,0]},
+          {"id":"kugel","geo":{"type":"sphere"},"material":"holz","translation":[0,1,0],"rotation":[0,45,0],"scale":[1,1,1]}],
+ "camera":{"eye":[4,3,6],"target":[0,1,0],"fov":45},
+ "environment":{"setup":"daylight","pointLights":[{"position":[0,2.5,0],"color":[1,0.8,0.5],"intensity":20}]}}
+Regeln: ids nur a-z, 0-9, - und _. Farben linear 0..1. rotation in Grad [x,y,z]. parent:"id" hängt Teile an andere.
+Geometrien (geo.type): box(width,height,depth,bevel), sphere(radius), cylinder(radiusTop,radiusBottom,height), cone, capsule,
+torus, icoSphere, plane, circle, lathe, extrude, tube, curve, text(text,size), terrain, cloud, grid, sdf, csg, array, sweep.
+Baue Dinge aus vielen sinnvoll benannten Teilen (z. B. tisch-platte, tisch-bein-1). Teile berühren sich, nichts schwebt.
+environment.setup: daylight|overcast|sunset|studio (Licht/Himmel), environment.pointLights für Lampen (höchstens 16),
+environment.fogDensity für Nebel (0.02 = leicht). Leuchtende Teile: Material mit "emission" (z. B. 3). Andere Schlüssel
+auf oberster Ebene gibt es nicht (nur format, schemaVersion, geometries, materials, nodes, camera, environment, effects, motion).
+Kamera so, dass alles im Bild ist."""
+
+
+async def _cr_leitfaden_text() -> str:
+    """Kurzer Leitfaden aus Crucible selbst (scene_capabilities), passend zur installierten Version."""
+    if _cr_leitfaden["text"] and time.time() - _cr_leitfaden["t"] < 6 * 3600:
+        return _cr_leitfaden["text"]
+    teile = [_CR_GRUNDLAGE]
+    try:
+        r = await crucible_werkzeug("scene_capabilities", {"topic": ["geometryTypes", "camera", "lightingSetups", "environmentLight",
+                                                                     "materialPresets", "examples.scene_create"], "response_format": "concise"}, 60)
+        ans = (r["daten"] or {}).get("answers") or {}
+        if ans:
+            teile.append("AUS CRUCIBLE (aktuelle Version):\n" + _json.dumps({k: v.get("value", v) for k, v in ans.items()},
+                                                                             ensure_ascii=False)[:5000])
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Crucible] Leitfaden: {exc}", flush=True)
+    _cr_leitfaden.update({"t": time.time(), "text": "\n\n".join(teile)})
+    return _cr_leitfaden["text"]
+
+
+def _cr_json_aus(text: str) -> dict | None:
+    t = _strip_think(str(text or ""))
+    m = _re.search(r"```(?:json)?\s*(\{.*\})\s*```", t, _re.S)
+    cand = m.group(1) if m else t[t.find("{"): t.rfind("}") + 1] if "{" in t else ""
+    try:
+        d = _json.loads(cand)
+    except ValueError:
+        return None
+    if isinstance(d, dict) and isinstance(d.get("recipe"), dict):
+        d = d["recipe"]
+    return d if isinstance(d, dict) and d.get("nodes") else None
+
+
+def _cr_rezept_fertig(r: dict) -> dict:
+    r = dict(r)
+    r["format"] = "crucible.scene"
+    r.setdefault("schemaVersion", 2)
+    licht = crucible_cfg()["licht"]
+    env = r.get("environment") if isinstance(r.get("environment"), dict) else {}
+    if licht and not env.get("setup"):
+        r["environment"] = {**env, "setup": licht}
+    return r
+
+
+async def _cr_ki(nachrichten: list, max_tokens: int = 6000) -> dict:
+    extern = crucible_cfg()["ki"] != "lokal"
+    r = await ai_chat(nachrichten, max_tokens=max_tokens, temperature=0.4, external=extern, timeout=180)
+    if not r.get("text"):
+        raise RuntimeError("Keine KI erreichbar: " + str(r.get("error") or "Antwort leer"))
+    return r
+
+
+async def _cr_rezept_schreiben(auftrag: str, altes: dict | None = None, fehler: str = "", bild_hinweis: str = "") -> tuple[dict, str]:
+    leit = await _cr_leitfaden_text()
+    sys_ = ("Du baust 3D-Szenen für die Engine Crucible. Antworte NUR mit einem einzigen JSON-Objekt (dem vollständigen Rezept), "
+            "ohne Erklärung.\n\n" + leit)
+    if altes:
+        user = (f"Hier ist das bisherige Rezept:\n```json\n{_json.dumps(altes, ensure_ascii=False)[:30000]}\n```\n"
+                f"Ändere es so: {auftrag}\nBehalte alles, was nicht geändert werden soll. Gib das ganze neue Rezept zurück.")
+    else:
+        user = f"Baue diese Szene: {auftrag}"
+    if bild_hinweis:
+        user += f"\n\nVerbesserungen nach Blick aufs Bild: {bild_hinweis}"
+    if fehler:
+        user += f"\n\nDer letzte Versuch wurde von Crucible abgelehnt:\n{fehler[:3000]}\nBehebe genau das."
+    r = await _cr_ki([{"role": "system", "content": sys_}, {"role": "user", "content": user}])
+    rez = _cr_json_aus(r["text"])
+    if not rez:
+        raise ValueError("Die KI hat kein gültiges Rezept geliefert.")
+    return _cr_rezept_fertig(rez), f"{r.get('provider') or r.get('source') or 'KI'}"
+
+
+async def _cr_bild_pruefen(bild: Path, auftrag: str) -> str:
+    """Bild-KI schaut aufs Ergebnis: leer = passt, sonst kurze Liste, was besser werden soll."""
+    if crucible_cfg()["ki"] == "lokal":
+        return ""
+    try:
+        b64 = base64.b64encode(bild.read_bytes()).decode()
+        r = await ai_chat([{"role": "user", "content": [
+            {"type": "text", "text": f"Das ist ein gerendertes 3D-Bild zum Auftrag: „{auftrag}“. Passt es gut? Antworte mit OK, "
+                                     "wenn ja. Sonst nenne in höchstens 5 kurzen Punkten, was am Aufbau fehlt oder falsch ist "
+                                     "(schwebende Teile, falsche Größen, Kamera, Licht, fehlende Dinge)."},
+            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}]}],
+            max_tokens=500, temperature=0.2, external=True, timeout=90)
+    except Exception:  # noqa: BLE001
+        return ""
+    t = _strip_think(r.get("text") or "").strip()
+    if not t or _re.match(r"^\W*ok\b", t, _re.I) or len(t) < 8:
+        return ""
+    return t[:1200]
+
+
+# ---------------- Szene in Crucible öffnen, ansehen, exportieren ----------------
+async def _cr_oeffnen(s: dict, rezept: dict | None = None) -> str:
+    """Sitzung zur Szene (neu aus dem Rezept, wenn Crucible neu gestartet wurde)."""
+    if not rezept and s.get("sitzung") and s.get("gen") == CRUCIBLE.gen and CRUCIBLE.laeuft():
+        return s["sitzung"]
+    rezept = rezept or _cr_rezept(s)
+    if not rezept:
+        raise RuntimeError("Zu dieser Szene gibt es noch kein Rezept.")
+    if s.get("sitzung") and s.get("gen") == CRUCIBLE.gen and CRUCIBLE.laeuft():
+        try:
+            await crucible_werkzeug("scene_dispose", {"sessionId": s["sitzung"]}, 30)
+        except Exception:  # noqa: BLE001
+            pass
+    fmt = rezept.get("format")
+    r = await crucible_werkzeug("scene_create_asset" if fmt == "crucible.asset" else "scene_create", {"recipe": rezept}, 300)
+    if r["fehler"]:
+        raise ValueError(r["fehler"])
+    s["sitzung"] = r["daten"].get("sessionId")
+    s["gen"] = CRUCIBLE.gen
+    s["revision"] = r["daten"].get("revision", 0)
+    if not s["sitzung"]:
+        raise RuntimeError("Crucible hat keine Sitzung geliefert.")
+    return s["sitzung"]
+
+
+async def _cr_ansehen(s: dict, breite: int = 1024, hoehe: int = 640, ansicht: str = "") -> Path:
+    sid = await _cr_oeffnen(s)
+    args = {"sessionId": sid, "width": max(64, min(1024, breite)), "height": max(64, min(1024, hoehe))}
+    if ansicht:
+        args["view"] = ansicht
+    r = await crucible_werkzeug("scene_look", args, 300)
+    if r["fehler"] or not r["bilder"]:
+        raise RuntimeError(r["fehler"] or "Crucible hat kein Bild geliefert.")
+    ziel = _cr_dir(s["id"]) / ("vorschau.png" if not ansicht or ansicht == "beauty" else f"ansicht-{ansicht}.png")
+    _shutil.copyfile(CR_BILDER / r["bilder"][0], ziel)
+    return ziel
+
+
+async def _cr_export(s: dict) -> None:
+    sid = await _cr_oeffnen(s)
+    d = _cr_dir(s["id"])
+    r = await crucible_werkzeug("scene_export_glb", {"sessionId": sid}, 300)
+    p = _cr_pfad_ok(r["daten"].get("path") or "")
+    if p:
+        _shutil.copyfile(p, d / "szene.glb")
+    try:
+        r = await crucible_werkzeug("scene_export_web", {"sessionId": sid, "title": s.get("titel", "")[:60], "pack": True}, 300)
+        src = Path(r["daten"].get("directory") or "")
+        if src.is_dir() and (src / "scene.pack").exists():
+            ziel = d / "live"
+            if ziel.exists():
+                _shutil.rmtree(ziel, ignore_errors=True)
+            _shutil.copytree(src, ziel)
+            _shutil.rmtree(src, ignore_errors=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Crucible] Live-3D: {exc}", flush=True)
+
+
+def _cr_kreisfahrt(rezept: dict, sek: float) -> dict:
+    """Kamerafahrt einmal rundum um das Ziel (für Videos ohne eigene Bewegung)."""
+    r = _json.loads(_json.dumps(rezept))
+    cam = r.get("camera") or {}
+    eye, tg = list(cam.get("eye") or [4, 3, 6]), list(cam.get("target") or [0, 0.5, 0])
+    rad = max(0.5, _cr_math.hypot(eye[0] - tg[0], eye[2] - tg[2]))
+    a0 = _cr_math.atan2(eye[2] - tg[2], eye[0] - tg[0])
+    n = 24
+    keys = [{"time": round(sek * k / n, 4), "value": [round(tg[0] + rad * _cr_math.cos(a0 + 2 * _cr_math.pi * k / n), 4), eye[1],
+                                                     round(tg[2] + rad * _cr_math.sin(a0 + 2 * _cr_math.pi * k / n), 4)]} for k in range(n + 1)]
+    r["camera"] = {**cam, "eye": eye, "target": tg}
+    r["motion"] = {"duration": sek, "loop": True, "tracks": [{"kind": "camera", "property": "eye", "interpolation": "LINEAR", "keyframes": keys}]}
+    return r
+
+
+async def _cr_render(s: dict, art: str = "video", sek: float = 0, breite: int = 0, hoehe: int = 0, rundum: bool | None = None) -> Path:
+    """Render-Auftrag in Crucible (Bild in voller Größe oder Video) und Ergebnis zur Szene legen."""
+    cfg = crucible_cfg()
+    rez = _cr_rezept(s)
+    if not rez:
+        raise RuntimeError("Zu dieser Szene gibt es noch kein Rezept.")
+    breite, hoehe = breite or cfg["breite"], hoehe or cfg["hoehe"]
+    eigene_bewegung = bool((rez.get("motion") or {}).get("tracks"))
+    if art == "video":
+        sek = float(sek or (rez.get("motion") or {}).get("duration") or cfg["video_sek"])
+        sek = max(1.0, min(30.0, sek))
+        if rundum or (rundum is None and not eigene_bewegung):
+            rez = _cr_kreisfahrt(rez, sek)
+    tmp = {"id": s["id"], "titel": s.get("titel", "")}
+    sid = await _cr_oeffnen(tmp, rez)
+    try:
+        settings = {"kind": "video" if art == "video" else "image", "width": breite, "height": hoehe}
+        if art == "video":
+            settings.update({"fps": cfg["fps"], "duration": sek})
+        r = await crucible_werkzeug("scene_render_submit", {"sessionId": sid, "expectedRevision": tmp.get("revision", 0), "settings": settings}, 120)
+        if r["fehler"]:
+            raise RuntimeError(r["fehler"])
+        job = r["daten"].get("jobId")
+        bis = time.time() + 3600
+        state, st = "queued", {}
+        while time.time() < bis:
+            await asyncio.sleep(2)
+            st = await crucible_werkzeug("scene_render_status", {"jobId": job}, 60)
+            state = st["daten"].get("state") or ""
+            if state not in ("queued", "running"):
+                break
+            if _cr_runs.get(s["id"], {}).get("stop"):
+                await crucible_werkzeug("scene_render_cancel", {"jobId": job}, 60)
+                raise RuntimeError("abgebrochen")
+        if state != "completed":
+            raise RuntimeError(f"Render-Auftrag endete mit „{state}“: {st.get('text', '')[:300]}")
+        res = await crucible_werkzeug("scene_render_result", {"jobId": job, "images": False}, 60)
+        arts = res["daten"].get("artifacts") or []
+        want = "video/mp4" if art == "video" else "image/png"
+        a = next((x for x in arts if x.get("mimeType") == want), arts[0] if arts else None)
+        p = _cr_pfad_ok((a or {}).get("path") or "")
+        if not p:
+            raise RuntimeError("Render-Ergebnis nicht gefunden.")
+        ziel = _cr_dir(s["id"]) / ("video.mp4" if art == "video" else "bild.png")
+        _shutil.copyfile(p, ziel)
+        try:
+            await crucible_werkzeug("scene_render_release", {"jobId": job}, 60)
+        except Exception:  # noqa: BLE001
+            pass
+        return ziel
+    finally:
+        try:
+            await crucible_werkzeug("scene_dispose", {"sessionId": sid}, 30)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _cr_lernen(s: dict) -> None:
+    try:  # Alles Gelernte ins Gehirn (Sven 09.12.)
+        teile = [n.get("id") for n in (_cr_rezept(s) or {}).get("nodes", [])][:25]
+        fact_add(f"3D-Szene „{s.get('titel')}“ (Crucible, Version {s.get('version')}): {s.get('beschreibung', '')[:600]}"
+                 + (f". Teile: {', '.join(str(t) for t in teile if t)}" if teile else ""),
+                 kind="3d-szene", source="Crucible", ref=f"crucible:{s['id']}", unique_ref=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Crucible] Gehirn: {exc}", flush=True)
+
+
+# ---------------- Der Bau-Auftrag (läuft als Gedanke) ----------------
+async def _cr_bauen(sid: str, aenderung: str = "") -> dict:
+    s = next((x for x in _cr_szenen() if x["id"] == sid), None)
+    if not s:
+        return {"fehler": "Szene nicht gefunden"}
+    _cr_runs[sid] = {"stop": False}
+    cfg = crucible_cfg()
+    auftrag = aenderung or s["beschreibung"]
+    s["status"] = "baut"
+    s.pop("fehler", None)
+    _cr_log(s, "Ändere: " + aenderung if aenderung else "Baue: " + auftrag[:200])
+    try:
+        await CRUCIBLE.start()
+        alt = _cr_rezept(s) if aenderung else None
+        fehler, rez, ki = "", None, ""
+        for versuch in range(4):
+            if _cr_runs[sid]["stop"]:
+                raise RuntimeError("abgebrochen")
+            try:
+                rez, ki = await _cr_rezept_schreiben(auftrag, alt, fehler)
+                await _cr_oeffnen(s, rez)
+                fehler = ""
+                break
+            except ValueError as exc:
+                rez = None
+                fehler = str(exc)
+                _cr_log(s, f"Versuch {versuch + 1}: Crucible meldet einen Fehler, ich bessere nach.")
+        if fehler or not rez:
+            raise RuntimeError("Crucible hat das Rezept nicht angenommen: " + fehler[:400])
+        _cr_rezept_speichern(s, rez, aenderung or "erste Version")
+        s["ki"] = ki
+        bild = await _cr_ansehen(s)
+        _cr_log(s, f"Szene steht (Version {s['version']}, {len(rez.get('nodes') or [])} Teile).")
+        for runde in range(cfg["runden"]):
+            if _cr_runs[sid]["stop"]:
+                break
+            hinweis = await _cr_bild_pruefen(bild, s["beschreibung"] + (f" (Änderung: {aenderung})" if aenderung else ""))
+            if not hinweis:
+                _cr_log(s, "Bild geprüft: passt.")
+                break
+            _cr_log(s, f"Bild geprüft (Runde {runde + 1}): {hinweis[:160]}")
+            try:
+                neu, ki = await _cr_rezept_schreiben(s["beschreibung"], _cr_rezept(s), "", hinweis)
+                await _cr_oeffnen(s, neu)
+            except Exception as exc:  # noqa: BLE001
+                _cr_log(s, f"Nachbessern ging nicht ({str(exc)[:120]}), ich behalte die letzte Version.")
+                await _cr_oeffnen(s, _cr_rezept(s))
+                break
+            _cr_rezept_speichern(s, neu, f"nachgebessert: {hinweis[:200]}")
+            bild = await _cr_ansehen(s)
+        await _cr_export(s)
+        _cr_log(s, "GLB und Live-3D bereit.")
+        if s.get("video"):
+            _cr_log(s, "Rendere Video …")
+            await _cr_render(s, "video")
+            _cr_log(s, "Video fertig.")
+        s["status"] = "fertig"
+        _cr_save(s)
+        _cr_lernen(s)
+        push_app(f"3D-Szene „{s['titel']}“ ist fertig.", title="Jarvis Crucible", kind="crucible",
+                 url=f"/j/crucible/fenster#szene={s['id']}")
+        return {"ok": True, "szene": s["id"], "titel": s["titel"]}
+    except Exception as exc:  # noqa: BLE001
+        s["status"] = "fertig" if s.get("version") and str(exc) == "abgebrochen" else "fehler"
+        s["fehler"] = str(exc)[:500]
+        _cr_log(s, "Abgebrochen." if str(exc) == "abgebrochen" else f"Fehler: {str(exc)[:300]}")
+        return {"fehler": str(exc)[:500]}
+    finally:
+        _cr_runs.setdefault(sid, {})["fertig"] = True
+
+
+def crucible_bauen(beschreibung: str, titel: str = "", video: bool = False) -> dict:
+    if not str(beschreibung or "").strip():
+        raise ValueError("Was soll ich bauen? Beschreibe die Szene in einem Satz.")
+    if not crucible_cfg()["an"]:
+        raise RuntimeError("Crucible ist in Jarvis ausgeschaltet.")
+    if not _cr_installiert():
+        raise RuntimeError("Crucible ist noch nicht installiert. In AMP einmal Stop, Update, Start.")
+    s = _cr_neu(beschreibung, titel, video)
+    _bg_spawn(f"3D-Szene: {s['titel'][:60]}", lambda: _cr_bauen(s["id"]),
+              stop=lambda: _cr_runs.setdefault(s["id"], {}).__setitem__("stop", True))
+    return s
+
+
+def crucible_aendern(ref: str, aenderung: str) -> dict:
+    s = _cr_get(ref)
+    if not s:
+        raise ValueError("Keine Szene gefunden.")
+    if s.get("status") == "baut" and not _cr_runs.get(s["id"], {}).get("fertig", True):
+        raise RuntimeError("An dieser Szene arbeite ich gerade noch.")
+    _kv_set("crucible_aktiv", s["id"])
+    _bg_spawn(f"3D-Szene ändern: {s['titel'][:50]}", lambda: _cr_bauen(s["id"], aenderung),
+              stop=lambda: _cr_runs.setdefault(s["id"], {}).__setitem__("stop", True))
+    return s
+
+
+async def crucible_video(ref: str = "", sek: float = 0, rundum: bool | None = None) -> dict:
+    s = _cr_get(ref)
+    if not s or not s.get("version"):
+        raise ValueError("Keine fertige Szene gefunden.")
+    _kv_set("crucible_aktiv", s["id"])
+
+    async def run():
+        _cr_runs[s["id"]] = {"stop": False}
+        try:
+            _cr_log(s, "Rendere Video …")
+            await _cr_render(s, "video", sek, rundum=rundum)
+            _cr_log(s, "Video fertig.")
+            push_app(f"Video zur Szene „{s['titel']}“ ist fertig.", title="Jarvis Crucible", kind="crucible",
+                     url=f"/j/crucible/fenster#szene={s['id']}")
+            return {"ok": True}
+        except Exception as exc:  # noqa: BLE001
+            _cr_log(s, f"Video-Fehler: {str(exc)[:300]}")
+            return {"fehler": str(exc)[:400]}
+        finally:
+            _cr_runs[s["id"]]["fertig"] = True
+    _bg_spawn(f"Video: {s['titel'][:60]}", run, stop=lambda: _cr_runs.setdefault(s["id"], {}).__setitem__("stop", True))
+    return s
+
+
+async def crucible_drucken(ref: str = "", groesse_mm: float = 0) -> dict:
+    """Szene ohne Boden/Hintergrund als Modell an den 3D-Designer (von dort G-Code für den Drucker)."""
+    s = _cr_get(ref)
+    if not s or not s.get("version"):
+        raise ValueError("Keine fertige Szene gefunden.")
+    rez = _cr_rezept(s) or {}
+    nodes = rez.get("nodes") or []
+    weg = {n.get("id") for n in nodes if _CR_BODEN.match(str(n.get("id") or ""))}
+    nur = dict(rez, nodes=[n for n in nodes if n.get("id") not in weg and n.get("parent") not in weg]) if 0 < len(weg) < len(nodes) else rez
+    nur.pop("motion", None)
+    tmp = {"id": s["id"]}
+    sid = await _cr_oeffnen(tmp, nur)
+    try:
+        r = await crucible_werkzeug("scene_export_glb", {"sessionId": sid}, 300)
+        p = _cr_pfad_ok(r["daten"].get("path") or "")
+        if not p:
+            raise RuntimeError(r["fehler"] or "GLB-Export fehlgeschlagen")
+        _shutil.copyfile(p, _cr_dir(s["id"]) / "druck.glb")
+        raw = p.read_bytes()
+    finally:
+        try:
+            await crucible_werkzeug("scene_dispose", {"sessionId": sid}, 30)
+        except Exception:  # noqa: BLE001
+            pass
+    ziel = float(groesse_mm or 0)
+
+    def imp():
+        import trimesh  # noqa: PLC0415
+        m = trimesh.load(io.BytesIO(raw), file_type="glb", force="mesh")
+        if not isinstance(m, trimesh.Trimesh) or len(m.faces) == 0:
+            raise ValueError("In der Szene ist kein druckbares Teil.")
+        m.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))  # glTF: Y oben -> Z oben
+        groesse = ziel or (150.0 if max(m.extents) * 1000 > 200 else max(m.extents) * 1000)
+        m.apply_scale(groesse / max(m.extents))
+        _d3_cleanup(m)
+        return _d3_new_job(m, s.get("titel", "Crucible")[:60], "datei", "Aus Crucible übernommen")
+    job = await asyncio.to_thread(imp)
+    emit("scan3d", _scan_public(job))
+    _cr_log(s, f"An den 3D-Designer übergeben ({', '.join(sorted(x for x in weg if x)) + ' weggelassen' if weg else 'ganze Szene'}).")
+    return {"szene": s, "modell": _d3_public(job), "weggelassen": sorted(x for x in weg if x)}
+
+
+def crucible_archiv(ref: str, archiv: bool = True) -> dict:
+    s = _cr_get(ref) if archiv else next((x for x in _cr_szenen() if x["id"] == ref or _pc_norm(ref) in _pc_norm(x.get("titel", ""))), None)
+    if not s:
+        raise ValueError("Keine Szene gefunden.")
+    s["status"] = "archiv" if archiv else ("fertig" if s.get("version") else "fehler")
+    _cr_save(s)
+    return s
+
+
+async def crucible_glb_szene(raw: bytes, name: str) -> dict:
+    """Eigenes GLB-Modell als Szene (liegt dann im Crucible-Katalog)."""
+    if len(raw) > 64 * 1024 * 1024:
+        raise ValueError("GLB größer als 64 MB.")
+    if raw[:4] != b"glTF":
+        raise ValueError("Das ist keine GLB-Datei.")
+    CR_ASSETS.mkdir(parents=True, exist_ok=True)
+    fname = (_re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-")[:50] or "modell") + ".glb"
+    (CR_ASSETS / fname).write_bytes(raw)
+    s = _cr_neu(f"Eigenes Modell {fname}", name or fname)
+    rez = {"format": "crucible.asset", "schemaVersion": 1, "assetName": fname}
+    try:
+        await _cr_oeffnen(s, rez)
+        _cr_rezept_speichern(s, rez, "aus GLB")
+        await _cr_ansehen(s)
+        await _cr_export(s)
+        s["status"] = "fertig"
+        _cr_log(s, "GLB-Modell geöffnet.")
+        _cr_lernen(s)
+    except Exception as exc:  # noqa: BLE001
+        s["status"], s["fehler"] = "fehler", str(exc)[:400]
+        _cr_save(s)
+        raise
+    return s
+
+
+def _cr_status() -> dict:
+    return {"installiert": _cr_installiert(), "version": _cr_version(), "laeuft": CRUCIBLE.laeuft(),
+            "server": CRUCIBLE.info, "werkzeuge": len(CRUCIBLE.tools) or len(_CR_WERKZEUGE), "backend": _cr_backend(),
+            "speicher": _cr_speicher(), "browser": _cr_browser(), "fehler": CRUCIBLE.err,
+            "protokoll": list(CRUCIBLE.stderr)[-12:], "seit": CRUCIBLE.started if CRUCIBLE.laeuft() else 0,
+            "einstellungen": crucible_cfg()}
+
+
+def _cr_kurz(s: dict) -> str:
+    st = {"baut": "wird gebaut", "fertig": "fertig", "fehler": "Fehler", "unterbrochen": "unterbrochen", "archiv": "archiviert"}
+    return f"„{s.get('titel')}“ ({st.get(s.get('status'), s.get('status'))}, Version {s.get('version') or 0})"
+
+
+def _cr_show(sid: str = "") -> dict:
+    return {"type": "web", "title": "Crucible", "url": "/j/crucible/fenster" + (f"#szene={sid}" if sid else "")}
+
+
+# ---------------- Werkzeuge für Jarvis (alles auch per Sprache, ohne Fenster) ----------------
+@_tool("crucible_bauen", "Crucible 3D: neue 3D-Szene aus einer Beschreibung bauen (läuft als Gedanke, Jarvis schreibt das Rezept, "
+       "prüft das Bild und bessert nach; danach Vorschau-Bild, GLB, Live-3D). video=ja rendert zusätzlich ein Video.",
+       {"beschreibung": ("text", True, "Was gebaut werden soll, möglichst genau (Dinge, Stil, Licht, Tageszeit)"),
+        "titel": ("text", False, "kurzer Name"), "video": ("text", False, "ja = danach ein Video rendern")}, "normal", group="Crucible")
+async def _t_crucible_bauen(a, ctx):
+    try:
+        s = crucible_bauen(a.get("beschreibung") or "", a.get("titel") or "", _pc_norm(a.get("video") or "") in ("ja", "an", "true", "1"))
+        return {"ok": True, "meldung": f"Ich baue die Szene „{s['titel']}“ als Gedanke und melde mich, wenn sie fertig ist.", "szene": s["id"]}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+@_tool("crucible_szene", "Crucible 3D: Szenen verwalten. aktion liste|zeigen (Fenster mit Bild/Live-3D)|status|aendern (text: Änderung, "
+       "z. B. „Himmel abends, Laterne an“)|video (sekunden, rundum ja|nein)|bild (großes Bild rendern)|drucken (an den 3D-Designer, "
+       "groesse_mm)|archivieren|zurueckholen|version (nr: auf ältere Version zurück)|stopp|einstellungen|fenster. "
+       "szene = Name/id, leer = letzte. Einstellungen: ki auto|lokal, runden 0-4 (Bild-Prüfungen), backend auto|gpu|cpu, "
+       "speicher (MiB), breite, hoehe, video_sek, fps, licht daylight|overcast|sunset|studio, leerlauf_min, an an|aus.",
+       {"aktion": ("text", True, "liste|zeigen|status|aendern|video|bild|drucken|archivieren|zurueckholen|version|stopp|einstellungen|fenster"),
+        "szene": ("text", False, "Name oder id (leer = letzte)"), "text": ("text", False, "aendern: die Änderung"),
+        "sekunden": ("zahl", False, "video: Länge"), "rundum": ("text", False, "video: ja = Kamerafahrt rundum"),
+        "groesse_mm": ("zahl", False, "drucken: größte Kante in mm"), "nr": ("ganz", False, "version: Nummer"),
+        "ki": ("text", False, "auto|lokal"), "runden": ("ganz", False, "0-4"), "backend": ("text", False, "auto|gpu|cpu"),
+        "speicher": ("ganz", False, "MiB"), "breite": ("ganz", False, "Pixel"), "hoehe": ("ganz", False, "Pixel"),
+        "video_sek": ("ganz", False, "1-30"), "fps": ("ganz", False, "6-60"), "licht": ("text", False, "daylight|overcast|sunset|studio"),
+        "leerlauf_min": ("ganz", False, "Minuten"), "an": ("text", False, "an|aus")}, "normal", group="Crucible")
+async def _t_crucible_szene(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "liste")
+    ref = a.get("szene") or ""
+    try:
+        if akt.startswith(("list", "alle")):
+            lst = [x for x in _cr_szenen() if x.get("status") != "archiv"]
+            return {"ok": True, "meldung": ("Szenen: " + "; ".join(_cr_kurz(x) for x in lst[-15:][::-1])) if lst else "Noch keine 3D-Szenen."}
+        if akt.startswith(("fenster", "oeffn", "öffn")):
+            return {"ok": True, "meldung": "Fenster Crucible geöffnet.", "_show": _cr_show()}
+        if akt.startswith("einst"):
+            kw = {}
+            for k in ("ki", "backend", "licht"):
+                if a.get(k) is not None:
+                    kw[k] = _pc_norm(a[k])
+            for k in ("runden", "speicher", "breite", "hoehe", "video_sek", "fps", "leerlauf_min"):
+                if a.get(k) is not None:
+                    kw[k] = a[k]
+            if a.get("an") is not None:
+                kw["an"] = _pc_norm(a["an"]) in ("an", "ja", "true", "1", "ein")
+            neustart = any(k in kw for k in ("backend", "speicher"))
+            c = crucible_cfg_set(**kw) if kw else crucible_cfg()
+            if neustart or not c["an"]:
+                await CRUCIBLE.stop()
+            return {"ok": True, "meldung": "Crucible-Einstellungen: " + ", ".join(f"{k} {v}" for k, v in c.items())}
+        if akt.startswith("stat") and not ref:
+            st = _cr_status()
+            s = _cr_get()
+            return {"ok": True, "meldung": (f"Crucible {st['version'] or '?'} ist {'installiert' if st['installiert'] else 'nicht installiert'}, "
+                                            f"{'läuft gerade' if st['laeuft'] else 'schläft'} ({st['backend']}, {st['speicher']} MiB)."
+                                            + (f" Letzte Szene: {_cr_kurz(s)}." if s else "") + (f" Fehler: {st['fehler']}" if st["fehler"] else ""))}
+        if akt.startswith("zurueck") or akt.startswith("zurück"):
+            s = crucible_archiv(ref, False)
+            return {"ok": True, "meldung": f"Szene {_cr_kurz(s)} ist wieder da."}
+        s = _cr_get(ref)
+        if not s:
+            return {"fehler": "Keine passende Szene gefunden. Sag z. B. „Bau mir eine 3D-Szene von …“."}
+        _kv_set("crucible_aktiv", s["id"])
+        if akt.startswith(("stat", "wie")):
+            last = (s.get("schritte") or [{}])[-1].get("text", "")
+            return {"ok": True, "meldung": f"Szene {_cr_kurz(s)}. {last}"}
+        if akt.startswith(("zeig", "anseh", "anzeig")):
+            return {"ok": True, "meldung": f"Szene {_cr_kurz(s)}.", "_show": _cr_show(s["id"]), "bild": _cr_public(s)["dateien"].get("vorschau", "")}
+        if akt.startswith(("aend", "änd", "bearb")):
+            if not a.get("text"):
+                return {"fehler": "Was soll ich an der Szene ändern?"}
+            crucible_aendern(s["id"], str(a["text"]))
+            return {"ok": True, "meldung": f"Ich ändere „{s['titel']}“ als Gedanke und melde mich."}
+        if akt.startswith("video"):
+            rd = a.get("rundum")
+            await crucible_video(s["id"], float(a.get("sekunden") or 0),
+                                 None if rd in (None, "") else _pc_norm(rd) in ("ja", "an", "true", "1"))
+            return {"ok": True, "meldung": f"Ich rendere das Video zu „{s['titel']}“ und melde mich."}
+        if akt.startswith("bild"):
+            p = await _cr_render(s, "image")
+            return {"ok": True, "meldung": f"Großes Bild gerendert ({p.stat().st_size // 1024} KB).", "bild": _cr_url(s["id"], p.name),
+                    "_show": _cr_show(s["id"])}
+        if akt.startswith("druck"):
+            r = await crucible_drucken(s["id"], float(a.get("groesse_mm") or 0))
+            return {"ok": True, "meldung": f"„{s['titel']}“ liegt jetzt im 3D-Designer"
+                                           + (f" (ohne {', '.join(r['weggelassen'])})" if r["weggelassen"] else "")
+                                           + ". Dort kannst du es prüfen und den G-Code erstellen.", "scan3d": True}
+        if akt.startswith("archiv"):
+            crucible_archiv(s["id"])
+            return {"ok": True, "meldung": f"„{s['titel']}“ ist archiviert (nichts gelöscht)."}
+        if akt.startswith("version"):
+            nr = int(a.get("nr") or 0)
+            rez = _cr_rezept(s, nr)
+            if not rez:
+                return {"fehler": f"Version {nr} gibt es nicht (1 bis {s.get('version') or 0})."}
+            _cr_rezept_speichern(s, rez, f"zurück auf Version {nr}")
+            await _cr_oeffnen(s, rez)
+            await _cr_ansehen(s)
+            await _cr_export(s)
+            _cr_log(s, f"Zurück auf Version {nr} (als neue Version {s['version']}).")
+            return {"ok": True, "meldung": f"„{s['titel']}“ steht wieder wie in Version {nr}."}
+        if akt.startswith(("stopp", "stop", "abbr")):
+            _cr_runs.setdefault(s["id"], {})["stop"] = True
+            return {"ok": True, "meldung": "Ich stoppe die Arbeit an der Szene nach dem laufenden Schritt."}
+        return {"fehler": "Unbekannte Aktion"}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:500]}
+
+
+@_tool("crucible", "Crucible 3D direkt (voller Umfang, alle 26 Crucible-Werkzeuge): werkzeug = scene_capabilities (zuerst, topic "
+       "für Felder) | scene_create | scene_create_asset | scene_asset_catalog | scene_inspect | mesh_inspect | mesh_edit | mesh_stack | "
+       "mesh_convert | scene_apply | scene_look (Bild) | scene_fit_look | scene_review | scene_ask_user | scene_checkpoint | "
+       "scene_restore | scene_release_checkpoint | scene_export_recipe | scene_export_glb | scene_export_web | scene_dispose | "
+       "scene_render_submit | scene_render_status | scene_render_result | scene_render_cancel | scene_render_release. "
+       "argumente = JSON-Objekt wie in Crucible. Für normale Wünsche lieber crucible_bauen / crucible_szene.",
+       {"werkzeug": ("text", True, "Name des Crucible-Werkzeugs"), "argumente": ("objekt", False, "Argumente als Objekt")},
+       "normal", group="Crucible")
+async def _t_crucible(a, ctx):
+    try:
+        args = a.get("argumente") or {}
+        if isinstance(args, str):
+            args = _json.loads(args) if args.strip() else {}
+        r = await crucible_werkzeug(str(a.get("werkzeug") or "").strip(), args)
+        out = {"ok": not r["fehler"], "ergebnis": r["text"][:8000]}
+        if r["fehler"]:
+            out = {"fehler": r["fehler"]}
+        if r["bilder"]:
+            out["bilder"] = [f"/j/crucible/bild/{b}" for b in r["bilder"]]
+        return out
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:500]}
+
+
+TOOL_BEREICHE.append(("crucible", "Crucible 3D", ("crucible",),
+                      ("crucible", "3d-szene", "3d szene", "szene", "3d-welt", "3d welt", "3d-bild", "3d bild", "rendere", "render",
+                       "glb", "turntable", "kamerafahrt", "3d-engine", "webgl", "webgpu"),
+                      "Crucible 3D: 3D-Szenen aus einem Satz bauen, ändern, ansehen, Bild/Video rendern, GLB/Live-3D, an den 3D-Designer"))
+_TB_NAME["crucible"] = "Crucible 3D"
+
+_CR_PROMPT = ("\n\nCRUCIBLE 3D: „Bau/Erstelle/Render mir eine 3D-Szene …“ -> crucible_bauen (läuft als Gedanke). Ändern, Video, großes "
+              "Bild, an den Drucker/3D-Designer, Versionen, Liste -> crucible_szene (leer = letzte Szene). Für einzelne Feinarbeiten "
+              "alle Crucible-Werkzeuge direkt über crucible (zuerst scene_capabilities). Druckbare Einzelteile (Schlüsselanhänger, "
+              "Halter) bleiben beim 3D-Designer (designer3d).")
+_cr_prev_agent2_system = _agent2_system
+
+
+def _agent2_system(base: str, dev: str, text: str | None = None) -> str:  # noqa: F811
+    s = _cr_prev_agent2_system(base, dev, text)
+    t = (text or "").lower()
+    return s + _CR_PROMPT if not text or any(k in t for k in ("szene", "crucible", "3d", "render", "glb", "video")) else s
+
+
+# ---------------- Per Sprache (ohne KI) ----------------
+_R_CR_FENSTER = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:öffne|oeffne|zeig\w*(?:\s+mir)?)\s+(?:das\s+|die\s+|meine\s+)?"
+                            r"(?:crucible(?:-?fenster)?|3d-?szenen|szenen)\s*[.!]?\s*$", _re.I)
+_R_CR_BAU = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bau|baue|erstell\w*|mach\w*|render\w*|generier\w*|zauber\w*)\s+(?:mir\s+|uns\s+)?"
+                        r"(?:(?:in|mit)\s+crucible\s+)?(?:eine?n?\s+)?(?:(?:neue|kleine|schöne)\s+)?(?:3\s?d[- ]?(?:szene|welt|bild|landschaft|ansicht)|"
+                        r"crucible[- ]?szene|szene\s+in\s+3\s?d)\s*(?:von|vom|mit|aus|zu|über|:)?\s*(.{4,600})$", _re.I)
+_R_CR_VIDEO = _re.compile(r"\b(?:mach|render|erstell)\w*\s+(?:mir\s+)?(?:daraus|davon|von\s+der\s+(?:3d-?)?szene|zur\s+(?:3d-?)?szene)\s+"
+                          r"(?:ein(?:en)?\s+)?(?:video|film|kamerafahrt|turntable)", _re.I)
+_R_CR_DRUCK = _re.compile(r"\b(?:schick|gib|leg|bring|übergib|uebergib)\w*\s+(?:die\s+)?(?:3d-?)?szene\s+(?:an|in|zum|zu|in\s+den)\s+"
+                          r"(?:den\s+)?(?:3d-?)?(?:designer|drucker|druck)", _re.I)
+_R_CR_AENDERN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:ändere|aendere|änder|bearbeite)\s+(?:die\s+)?(?:3d-?)?szene\s*(?::|,|so\s*:?|so,?\s+dass)?\s*(.{4,500})$", _re.I)
+_R_CR_STAND = _re.compile(r"\bwie\s+weit\s+(?:ist|bist\s+du\s+mit)\s+(?:die|der|deiner|meine|meiner)\s+(?:3d-?)?szene\b", _re.I)
+_cr_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Crucible per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _cr_prev_phase2(text, dev)
+    t = (text or "").strip()
+    try:
+        if len(t) < 700:
+            if _R_CR_FENSTER.match(t):
+                s = f"Hier sind deine 3D-Szenen, {USER_TITLE}."
+                return {"handled": True, "say": s, "display": s, "show": _cr_show()}
+            m = _R_CR_BAU.match(t)
+            if m:
+                besch = m.group(1).strip().rstrip(".!")
+                video = bool(_re.search(r"\b(?:mit|als|und)\s+(?:einem\s+)?(?:video|film|kamerafahrt)\b", besch, _re.I))
+                sz = crucible_bauen(besch, "", video)
+                s = f"Ich baue die 3D-Szene „{sz['titel']}“, {USER_TITLE}, und sage Bescheid, wenn sie fertig ist."
+                return {"handled": True, "say": s, "display": s}
+            m = _R_CR_AENDERN.match(t)
+            if m and _cr_szenen():
+                sz = crucible_aendern("", m.group(1).strip())
+                s = f"Ich ändere „{sz['titel']}“ und melde mich."
+                return {"handled": True, "say": s, "display": s}
+            if _R_CR_VIDEO.search(t) and _cr_szenen():
+                sz = await crucible_video("")
+                s = f"Ich rendere ein Video zu „{sz['titel']}“ und melde mich."
+                return {"handled": True, "say": s, "display": s}
+            if _R_CR_DRUCK.search(t) and _cr_szenen():
+                r = await crucible_drucken("")
+                s = f"„{r['szene']['titel']}“ liegt jetzt im 3D-Designer, {USER_TITLE}."
+                return {"handled": True, "say": s, "display": s, "scan3d": True}
+            if _R_CR_STAND.search(t) and _cr_szenen():
+                sz = _cr_get()
+                last = (sz.get("schritte") or [{}])[-1].get("text", "")
+                s = f"Szene {_cr_kurz(sz)}. {last}"
+                return {"handled": True, "say": s, "display": s}
+    except Exception as exc:  # noqa: BLE001
+        s = f"Das ging nicht: {str(exc)[:200]}"
+        return {"handled": True, "say": s, "display": s}
+    return await _cr_prev_phase2(text, dev)
+
+
+# ---------------- HTTP ----------------
+@app.get("/j/crucible/stand")
+async def j_crucible_stand():
+    lst = _cr_szenen()
+    return {"status": _cr_status(), "szenen": [_cr_public(x) for x in sorted(lst, key=lambda x: -x.get("geaendert", 0))],
+            "aktiv": _kv_get("crucible_aktiv", ""), "werkzeuge": list(_CR_WERKZEUGE),
+            "laufend": [k for k, v in _cr_runs.items() if not v.get("fertig")]}
+
+
+@app.get("/j/crucible/szene/{sid}")
+async def j_crucible_szene(sid: str):
+    s = next((x for x in _cr_szenen() if x["id"] == sid), None)
+    if not s:
+        return JSONResponse({"fehler": "nicht gefunden"}, status_code=404)
+    out = _cr_public(s)
+    out["rezept"] = _cr_rezept(s)
+    return out
+
+
+@app.get("/j/crucible/szene/{sid}/datei/{name}")
+async def j_crucible_datei(sid: str, name: str):
+    if not _re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", name) or ".." in name:
+        return JSONResponse({"fehler": "ungültig"}, status_code=400)
+    f = _cr_pfad_ok(str(CR_SZENEN / _re.sub(r"[^a-zA-Z0-9_-]", "", sid) / name))
+    if not f:
+        return JSONResponse({"fehler": "nicht gefunden"}, status_code=404)
+    mt = {".png": "image/png", ".glb": "model/gltf-binary", ".mp4": "video/mp4", ".cru": "application/json"}.get(f.suffix, "application/octet-stream")
+    s = next((x for x in _cr_szenen() if x["id"] == sid), {})
+    nice = _re.sub(r"[^a-zA-Z0-9_-]+", "-", s.get("titel") or sid).strip("-")[:50] or sid
+    return FileResponse(f, media_type=mt, headers={"Cache-Control": "no-cache"},
+                        filename=f"{nice}{f.suffix}" if f.suffix in (".glb", ".cru", ".mp4") else None)
+
+
+@app.get("/j/crucible/bild/{name}")
+async def j_crucible_bild(name: str):
+    f = _cr_pfad_ok(str(CR_BILDER / name)) if _re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", name) else None
+    return FileResponse(f) if f else JSONResponse({"fehler": "nicht gefunden"}, status_code=404)
+
+
+_CR_LIVE_HTML = """<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live-3D</title><style>html,body{margin:0;height:100%;background:#070b12;color:#d8e6f5;font:13px system-ui,sans-serif;overflow:hidden}
+crucible-scene{display:block;width:100%;height:100%;touch-action:none;cursor:grab}.h{position:fixed;left:8px;bottom:8px;opacity:.7;pointer-events:none}
+.b{position:fixed;right:8px;bottom:8px;display:flex;gap:6px}.b button{background:#11233a;color:#d8e6f5;border:1px solid #24496e;border-radius:8px;padding:5px 10px;cursor:pointer}</style>
+<script type="module" src="crucible-scene.js"></script></head><body>
+<crucible-scene id="cs" src="scene.pack" __POSTER__ view="a"><script type="application/json" id="vj">{"a":{},"b":{}}</script></crucible-scene>
+<div class="h" id="h">Ziehen = drehen, Rad = näher/weiter</div><div class="b"><button id="r">Zurück</button></div>
+<script>
+const cs=document.getElementById("cs"),vj=document.getElementById("vj");let o=0,e=0,d=1,n=0,drag=null;
+function go(){const k=n++%2?"a":"b";const v={a:{},b:{}};v[k]={orbit:o,elevation:Math.max(-80,Math.min(80,e)),dolly:d};vj.textContent=JSON.stringify(v);cs.removeAttribute("view");requestAnimationFrame(()=>cs.setAttribute("view",k));}
+cs.addEventListener("pointerdown",ev=>{drag={x:ev.clientX,y:ev.clientY,o,e};cs.setPointerCapture(ev.pointerId);});
+cs.addEventListener("pointermove",ev=>{if(!drag)return;o=drag.o-(ev.clientX-drag.x)*0.4;e=drag.e+(ev.clientY-drag.y)*0.3;});
+cs.addEventListener("pointerup",()=>{if(drag){drag=null;go();}});
+cs.addEventListener("wheel",ev=>{ev.preventDefault();d=Math.max(0.2,Math.min(5,d*(ev.deltaY>0?1.12:0.89)));go();},{passive:false});
+document.getElementById("r").onclick=()=>{o=0;e=0;d=1;go();};
+cs.addEventListener("crucible-scene-error",ev=>{document.getElementById("h").textContent="Live-3D geht hier nicht: "+(ev.detail&&ev.detail.message||"");});
+</script></body></html>"""
+
+
+@app.get("/j/crucible/live/{sid}/{name:path}")
+async def j_crucible_live(sid: str, name: str = ""):
+    base = CR_SZENEN / _re.sub(r"[^a-zA-Z0-9_-]", "", sid) / "live"
+    if not name or name == "index.html":
+        if not (base / "scene.pack").exists():
+            return HTMLResponse("<p style='font-family:sans-serif;color:#aaa'>Für diese Szene gibt es noch kein Live-3D.</p>", status_code=404)
+        poster = next((p.name for p in (base / "poster.webp", base / "poster.png") if p.exists()), "")
+        return HTMLResponse(_CR_LIVE_HTML.replace("__POSTER__", f'poster="{poster}"' if poster else ""))
+    if not _re.fullmatch(r"[a-zA-Z0-9_./-]{1,160}", name) or ".." in name:
+        return JSONResponse({"fehler": "ungültig"}, status_code=400)
+    f = _cr_pfad_ok(str(base / name))
+    if not f:
+        return JSONResponse({"fehler": "nicht gefunden"}, status_code=404)
+    mt = {".js": "text/javascript", ".wasm": "application/wasm", ".pack": "application/octet-stream", ".webp": "image/webp",
+          ".png": "image/png", ".json": "application/json", ".ktx2": "image/ktx2", ".bin": "application/octet-stream"}.get(f.suffix)
+    return FileResponse(f, media_type=mt)
+
+
+@app.post("/j/crucible/aktion")
+async def j_crucible_aktion(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    a = str(b.get("aktion") or "")
+    try:
+        if a == "bauen":
+            s = crucible_bauen(str(b.get("beschreibung") or ""), str(b.get("titel") or ""), bool(b.get("video")))
+            return {"ok": True, "szene": _cr_public(s)}
+        if a == "aendern":
+            s = crucible_aendern(str(b.get("szene") or ""), str(b.get("text") or ""))
+            return {"ok": True, "szene": _cr_public(s)}
+        if a == "video":
+            s = await crucible_video(str(b.get("szene") or ""), float(b.get("sekunden") or 0),
+                                     None if b.get("rundum") is None else bool(b.get("rundum")))
+            return {"ok": True, "szene": _cr_public(s)}
+        if a == "drucken":
+            r = await crucible_drucken(str(b.get("szene") or ""), float(b.get("groesse_mm") or 0))
+            return {"ok": True, "meldung": "Im 3D-Designer: " + r["modell"].get("name", ""), "weggelassen": r["weggelassen"]}
+        if a in ("archivieren", "zurueckholen"):
+            s = crucible_archiv(str(b.get("szene") or ""), a == "archivieren")
+            return {"ok": True, "szene": _cr_public(s)}
+        if a in ("bild", "version", "stopp"):
+            r = await _t_crucible_szene({"aktion": a, "szene": b.get("szene"), "nr": b.get("nr")}, {})
+            return r if not r.get("fehler") else JSONResponse(r, status_code=400)
+        if a == "einstellungen":
+            c = crucible_cfg_set(**{k: v for k, v in (b.get("werte") or {}).items() if k in _CR_CFG_DEF})
+            if any(k in (b.get("werte") or {}) for k in ("backend", "speicher")) or not c["an"]:
+                await CRUCIBLE.stop()
+            return {"ok": True, "einstellungen": c}
+        if a == "neustart":
+            await CRUCIBLE.stop()
+            await CRUCIBLE.start()
+            return {"ok": True, "status": _cr_status()}
+        if a == "stoppen":
+            await CRUCIBLE.stop()
+            return {"ok": True, "status": _cr_status()}
+        if a == "werkzeug":
+            args = b.get("argumente") or {}
+            if isinstance(args, str):
+                args = _json.loads(args) if args.strip() else {}
+            r = await crucible_werkzeug(str(b.get("werkzeug") or ""), args)
+            return {"ok": not r["fehler"], "text": r["text"][:60000], "fehler": r["fehler"],
+                    "bilder": [f"/j/crucible/bild/{x}" for x in r["bilder"]]}
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": str(exc)[:500]}, status_code=400)
+    return JSONResponse({"fehler": "Unbekannte Aktion"}, status_code=400)
+
+
+@app.post("/j/crucible/glb")
+async def j_crucible_glb(request: Request):
+    try:
+        form = await request.form()
+        f = form.get("datei")
+        raw = await f.read()
+        name = str(form.get("name") or getattr(f, "filename", "") or "modell").rsplit(".", 1)[0]
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Datei fehlt"}, status_code=400)
+    try:
+        s = await crucible_glb_szene(raw, name)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": str(exc)[:400]}, status_code=400)
+    return {"ok": True, "szene": _cr_public(s)}
+
+
+# MCP-Anschluss: andere KI-Programme (Claude Desktop, VS Code …) nutzen Crucible über Jarvis (HTTP statt stdio)
+@app.post("/j/crucible/mcp")
+async def j_crucible_mcp(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+    rid, m, p = b.get("id"), b.get("method") or "", b.get("params") or {}
+
+    def ok(res):
+        return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": res})
+    if rid is None:
+        return Response(status_code=202)
+    try:
+        if m == "initialize":
+            await CRUCIBLE.start()
+            return ok({"protocolVersion": p.get("protocolVersion") or "2025-06-18", "capabilities": {"tools": {}},
+                       "serverInfo": {"name": "jarvis-crucible", "version": _cr_version() or "1"}, "instructions": CRUCIBLE.instructions})
+        if m == "ping":
+            return ok({})
+        if m == "tools/list":
+            await CRUCIBLE.start()
+            return ok({"tools": CRUCIBLE.tools})
+        if m == "tools/call":
+            if not crucible_cfg()["an"]:
+                return ok({"content": [{"type": "text", "text": "Crucible ist in Jarvis ausgeschaltet."}], "isError": True})
+            name = str(p.get("name") or "")
+            if name not in _CR_WERKZEUGE:
+                return ok({"content": [{"type": "text", "text": f"Unbekanntes Werkzeug {name}"}], "isError": True})
+            return ok(await CRUCIBLE.call(name, p.get("arguments") or {}, 600))
+        return JSONResponse({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"Unbekannt: {m}"}})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": str(exc)[:400]}})
+
+
+@app.get("/j/crucible/fenster")
+async def j_crucible_fenster():
+    return HTMLResponse(_CR_HTML)
+
+
+_CR_HTML = r"""<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crucible</title><style>
+:root{--bg:#070b12;--pan:#0d1522;--pan2:#0a111c;--line:#1d2b40;--txt:#d8e6f5;--mut:#7f93ab;--acc:#3ad1ff;--ok:#3ddc97;--bad:#ff5c7a;--warn:#ffc65c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+a{color:var(--acc)}.top{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+.top h1{font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--acc);margin:0 10px 0 0}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}.tabs button.on{border-color:var(--acc);background:#0f3b55}
+.wrap{display:grid;grid-template-columns:280px 1fr;gap:12px;padding:12px;max-width:1500px;margin:0 auto}
+.card{background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
+h2{margin:0 0 8px;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--acc)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.mut{color:var(--mut);font-size:12px}
+input,textarea,select{background:var(--pan2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit;min-width:0}
+textarea{width:100%;min-height:70px;resize:vertical}input.grow{flex:1 1 180px}input.num{width:90px}
+button{background:#11233a;color:var(--txt);border:1px solid #24496e;border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--acc)}button.pri{background:#0f3b55;border-color:var(--acc)}button:disabled{opacity:.5}
+pre{background:#050910;border:1px solid var(--line);border-radius:8px;padding:8px;overflow:auto;max-height:420px;margin:6px 0 0;font:12px/1.4 ui-monospace,Consolas,monospace;white-space:pre-wrap}
+.list{display:flex;flex-direction:column;gap:6px;max-height:calc(100vh - 90px);overflow:auto}
+.sz{display:flex;gap:8px;align-items:center;padding:6px;border:1px solid var(--line);border-radius:10px;cursor:pointer;background:var(--pan);min-width:0}
+.sz.on{border-color:var(--acc);background:#0f2a40}.sz img,.sz .ph{width:72px;height:46px;object-fit:cover;border-radius:6px;background:#050910;flex:none}
+.sz .t{flex:1;min-width:0}.sz .t b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.st{font-size:11px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}.st.baut{color:var(--acc)}.st.fertig{color:var(--ok)}
+.st.fehler,.st.unterbrochen{color:var(--warn)}.st.archiv{color:var(--mut)}
+.view{position:relative;background:#050910;border:1px solid var(--line);border-radius:10px;overflow:hidden;aspect-ratio:16/9;width:100%}
+.view img,.view iframe,.view video{position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:contain}
+.steps{font:12px ui-monospace,Consolas,monospace;color:var(--mut);max-height:160px;overflow:auto;margin-top:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:rgba(0,0,0,.25)}
+.main{display:grid;gap:12px;min-width:0;align-content:start}.hide{display:none!important}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.chips button{font-size:12px;padding:4px 9px}
+.imgs img{max-width:100%;border-radius:8px;border:1px solid var(--line);margin-top:6px}
+.grid2{display:grid;gap:12px}@media(min-width:1000px){.grid2{grid-template-columns:1fr 1fr}}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--mut)}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+@media(max-width:800px){.wrap{grid-template-columns:1fr}.list{flex-direction:row;overflow-x:auto;max-height:none}.sz{min-width:220px}}
+</style></head><body>
+<div class="top"><h1>Crucible</h1><div class="tabs" id="top"><button data-t="szenen" class="on">Szenen</button><button data-t="neu">Neu</button>
+<button data-t="werkzeuge">Werkzeuge</button><button data-t="einst">Einstellungen</button></div><span class="mut" id="kopf" style="margin-left:auto"></span></div>
+
+<div class="wrap" id="v-szenen"><div class="list" id="liste"></div><div class="main">
+<div class="card" id="leer"><h2>Noch keine Szene</h2><div class="mut">Sag „Jarvis, bau mir eine 3D-Szene von einem Leuchtturm bei Nacht“ oder geh auf „Neu“.</div></div>
+<div class="card hide" id="det"><div class="row"><b id="d-titel" style="font-size:16px;flex:1;min-width:0"></b><span class="st" id="d-st"></span></div>
+<div class="mut" id="d-besch" style="margin:4px 0 8px"></div>
+<div class="tabs" id="vtabs" style="margin-bottom:8px"><button data-v="bild" class="on">Bild</button><button data-v="live">Live-3D</button><button data-v="video">Video</button></div>
+<div class="view" id="view"></div><div class="steps" id="d-steps"></div><div class="mut warn" id="d-fehler"></div></div>
+<div class="grid2 hide" id="det2">
+<section class="card"><h2>Ändern</h2><textarea id="aend" placeholder="z. B. „Mach es Abend, die Laterne soll leuchten, ein Boot auf dem Wasser“"></textarea>
+<div class="row" style="margin-top:6px"><button class="pri" id="b-aend">Ändern</button><button id="b-stopp">Stopp</button>
+<select id="vers"></select><button id="b-vers">Zurück auf Version</button></div></section>
+<section class="card"><h2>Ausgeben</h2><div class="row"><input class="num" id="v-sek" type="number" min="1" max="30" placeholder="Sek."><select id="v-art"><option value="">Video: automatisch</option><option value="1">Kamerafahrt rundum</option><option value="0">Bewegung aus der Szene</option></select><button id="b-video">Video rendern</button></div>
+<div class="row" style="margin-top:6px"><button id="b-bild">Großes Bild</button><input class="num" id="mm" type="number" min="10" max="300" placeholder="mm"><button id="b-druck">An 3D-Designer</button></div>
+<div class="row" style="margin-top:6px" id="dl"></div><div class="row" style="margin-top:6px"><button id="b-arch">Archivieren</button></div><div class="mut" id="aus-msg"></div></section></div>
+</div></div>
+
+<div class="wrap hide" id="v-neu" style="grid-template-columns:1fr"><div class="main" style="max-width:900px;margin:0 auto;width:100%">
+<section class="card"><h2>Neue 3D-Szene</h2><textarea id="n-besch" placeholder="Beschreibe die Szene: Dinge, Stil, Tageszeit, Licht. z. B. „Eine kleine Holzhütte am See bei Sonnenuntergang, Steg, Ruderboot, Nebel über dem Wasser“"></textarea>
+<div class="row" style="margin-top:6px"><input class="grow" id="n-titel" placeholder="Name (optional)"><label class="row mut"><input type="checkbox" id="n-video"> danach Video</label><button class="pri" id="b-bauen">Bauen</button></div>
+<div class="chips" id="beisp"></div><div class="mut" id="n-msg" style="margin-top:6px"></div></section>
+<section class="card"><h2>Eigenes Modell (GLB)</h2><div class="row"><input type="file" id="glb" accept=".glb,model/gltf-binary"><button id="b-glb">Als Szene öffnen</button></div><div class="mut" id="g-msg"></div></section>
+</div></div>
+
+<div class="wrap hide" id="v-werkzeuge" style="grid-template-columns:1fr"><div class="main" style="max-width:1100px;margin:0 auto;width:100%">
+<section class="card"><h2>Alle Crucible-Werkzeuge</h2><div class="mut">Direkter Zugriff auf jedes der 26 Werkzeuge von Crucible (wie ein KI-Agent). Argumente als JSON.</div>
+<div class="row" style="margin-top:8px"><select id="w-name"></select><button id="b-bsp">Beispiel</button><button class="pri" id="b-w">Ausführen</button></div>
+<textarea id="w-args" style="min-height:140px;font:12px ui-monospace,Consolas,monospace;margin-top:6px">{}</textarea>
+<pre id="w-out" class="hide"></pre><div class="imgs" id="w-img"></div></section></div></div>
+
+<div class="wrap hide" id="v-einst" style="grid-template-columns:1fr"><div class="main" style="max-width:1000px;margin:0 auto;width:100%">
+<section class="card"><h2>Zustand</h2><div id="e-st"></div><div class="row" style="margin-top:8px"><button id="b-neu">Neu starten</button><button id="b-aus">Jetzt beenden</button></div><pre id="e-log" class="hide"></pre></section>
+<section class="card"><h2>Einstellungen</h2><div class="grid2">
+<label class="f">Crucible in Jarvis<select id="c-an"><option value="1">an</option><option value="0">aus</option></select></label>
+<label class="f">KI für Rezepte<select id="c-ki"><option value="auto">KI-Reihenfolge (auch extern)</option><option value="lokal">nur lokal (nichts verlässt den Server)</option></select></label>
+<label class="f">Bild-Prüfungen je Szene (0 = keine)<input id="c-runden" type="number" min="0" max="4"></label>
+<label class="f">Grafik<select id="c-backend"><option value="auto">automatisch</option><option value="gpu">Grafikkarte</option><option value="cpu">nur Prozessor</option></select></label>
+<label class="f">Speicher für Bilder (MiB)<input id="c-speicher" type="number" min="64" max="4096"></label>
+<label class="f">Aus nach Leerlauf (Minuten)<input id="c-leerlauf_min" type="number" min="2" max="240"></label>
+<label class="f">Bild/Video Breite<input id="c-breite" type="number" min="64" max="3840"></label>
+<label class="f">Bild/Video Höhe<input id="c-hoehe" type="number" min="64" max="3840"></label>
+<label class="f">Video-Länge (Sek.)<input id="c-video_sek" type="number" min="1" max="30"></label>
+<label class="f">Bilder je Sekunde<input id="c-fps" type="number" min="6" max="60"></label>
+<label class="f">Licht (Standard)<select id="c-licht"><option value="">wie die KI will</option><option value="daylight">Tag</option><option value="overcast">bewölkt</option><option value="sunset">Sonnenuntergang</option><option value="studio">Studio</option></select></label>
+</div><div class="row" style="margin-top:8px"><button class="pri" id="b-save">Speichern</button><span class="mut" id="e-msg"></span></div></section>
+<section class="card"><h2>Für andere KI-Programme</h2><div class="mut">MCP-Adresse (HTTP): <code id="mcp"></code>. Claude Desktop, VS Code &amp; Co. nutzen damit Crucible über deinen Jarvis-Server.</div></section>
+</div></div>
+<script>
+const $=id=>document.getElementById(id);let D={szenen:[],status:{}},SEL=location.hash.match(/szene=([\w-]+)/)?.[1]||"",VIEW="bild",timer;
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ST={baut:"wird gebaut",fertig:"fertig",fehler:"Fehler",unterbrochen:"unterbrochen",archiv:"archiviert"};
+async function api(u,b){const r=await fetch(u,b?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}:{});const j=await r.json().catch(()=>({fehler:"Antwort unlesbar"}));if(!r.ok||j.fehler)throw new Error(j.fehler||("HTTP "+r.status));return j;}
+function tab(t){document.querySelectorAll("#top button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));["szenen","neu","werkzeuge","einst"].forEach(x=>$("v-"+x).classList.toggle("hide",x!==t));if(t==="einst")einst();}
+document.querySelectorAll("#top button").forEach(b=>b.onclick=()=>tab(b.dataset.t));
+async function laden(){try{D=await api("/j/crucible/stand");}catch(e){$("kopf").textContent=e.message;return;}
+ const st=D.status;$("kopf").innerHTML=st.installiert?`Crucible ${esc(st.version||"")} · ${st.laeuft?'<span class="ok">läuft</span>':"schläft"} · ${esc(st.backend)}`:'<span class="warn">nicht installiert: in AMP Stop, Update, Start</span>';
+ const L=D.szenen.filter(s=>s.status!=="archiv").concat(D.szenen.filter(s=>s.status==="archiv"));
+ $("liste").innerHTML=L.map(s=>`<div class="sz${s.id===SEL?" on":""}" data-id="${s.id}">${s.dateien.vorschau?`<img loading="lazy" src="${s.dateien.vorschau}">`:'<div class="ph"></div>'}<div class="t"><b>${esc(s.titel)}</b><span class="st ${s.status}">${ST[s.status]||s.status}</span> <span class="mut">v${s.version||0}</span></div></div>`).join("")||'<div class="mut">Noch keine Szenen.</div>';
+ document.querySelectorAll(".sz").forEach(e=>e.onclick=()=>{SEL=e.dataset.id;history.replaceState(null,"","#szene="+SEL);VIEW="bild";zeigen();laden();});
+ if(!SEL&&L.length)SEL=L[0].id;zeigen();clearTimeout(timer);timer=setTimeout(laden,D.laufend.length?2500:15000);}
+let lastKey="";
+function zeigen(){const s=D.szenen.find(x=>x.id===SEL);$("leer").classList.toggle("hide",!!s);$("det").classList.toggle("hide",!s);$("det2").classList.toggle("hide",!s);if(!s)return;
+ $("d-titel").textContent=s.titel;$("d-st").className="st "+s.status;$("d-st").textContent=ST[s.status]||s.status;$("d-besch").textContent=s.beschreibung||"";
+ $("d-steps").innerHTML=(s.schritte||[]).slice(-12).map(x=>`<div>${new Date(x.t*1000).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})} ${esc(x.text)}</div>`).join("");$("d-steps").scrollTop=1e6;
+ $("d-fehler").textContent=s.status==="fehler"?(s.fehler||""):"";
+ const f=s.dateien||{};document.querySelectorAll("#vtabs button").forEach(b=>{b.disabled=!(b.dataset.v==="bild"?f.vorschau:b.dataset.v==="live"?f.live:f.video);b.classList.toggle("on",b.dataset.v===VIEW);});
+ const key=s.id+VIEW+(VIEW==="bild"?f.vorschau:VIEW==="video"?f.video:f.live);if(key!==lastKey){lastKey=key;
+  $("view").innerHTML=VIEW==="live"&&f.live?`<iframe src="${f.live}" allow="fullscreen"></iframe>`:VIEW==="video"&&f.video?`<video src="${f.video}" controls autoplay loop muted playsinline></video>`:f.vorschau?`<img src="${f.vorschau}">`:'<div class="mut" style="padding:20px">Noch kein Bild …</div>';}
+ $("vers").innerHTML=(s.versionen||[]).slice().reverse().map(v=>`<option value="${v.v}">Version ${v.v}: ${esc((v.notiz||"").slice(0,40))}</option>`).join("");
+ $("dl").innerHTML=[["vorschau","Bild (PNG)"],["bild","Großes Bild"],["szene","GLB"],["video","Video (MP4)"],["rezept","Rezept (.cru)"],["druck","Druck-GLB"]].filter(([k])=>f[k]).map(([k,n])=>`<a href="${f[k]}" download><button>${n}</button></a>`).join("");
+ $("b-arch").textContent=s.status==="archiv"?"Zurückholen":"Archivieren";}
+document.querySelectorAll("#vtabs button").forEach(b=>b.onclick=()=>{VIEW=b.dataset.v;zeigen();});
+async function act(b,msgEl){try{const r=await api("/j/crucible/aktion",b);if(msgEl)$(msgEl).textContent=r.meldung||"Läuft …";await laden();return r;}catch(e){if(msgEl)$(msgEl).textContent=e.message;else alert(e.message);}}
+$("b-aend").onclick=()=>{const t=$("aend").value.trim();if(!t)return;act({aktion:"aendern",szene:SEL,text:t},"aus-msg");$("aend").value="";};
+$("b-stopp").onclick=()=>act({aktion:"stopp",szene:SEL},"aus-msg");
+$("b-vers").onclick=()=>act({aktion:"version",szene:SEL,nr:+$("vers").value},"aus-msg");
+$("b-video").onclick=()=>act({aktion:"video",szene:SEL,sekunden:+$("v-sek").value||0,rundum:$("v-art").value===""?null:$("v-art").value==="1"},"aus-msg");
+$("b-bild").onclick=async()=>{$("aus-msg").textContent="Rendere großes Bild …";const r=await act({aktion:"bild",szene:SEL},"aus-msg");if(r&&r.bild)window.open(r.bild,"_blank");};
+$("b-druck").onclick=()=>act({aktion:"drucken",szene:SEL,groesse_mm:+$("mm").value||0},"aus-msg");
+$("b-arch").onclick=()=>{const s=D.szenen.find(x=>x.id===SEL);act({aktion:s&&s.status==="archiv"?"zurueckholen":"archivieren",szene:SEL},"aus-msg");};
+const BSP=["Leuchtturm auf einer Klippe bei Nacht, Lichtkegel im Nebel","Gemütliches Arbeitszimmer mit Schreibtisch, Lampe und Bücherregal","Japanischer Garten mit Teich, Brücke und Kirschbaum","Kleiner Roboter auf einem Schreibtisch, Studio-Licht","Mittelalterliche Burg auf einem Hügel bei Sonnenuntergang"];
+$("beisp").innerHTML=BSP.map(b=>`<button>${esc(b)}</button>`).join("");document.querySelectorAll("#beisp button").forEach(b=>b.onclick=()=>{$("n-besch").value=b.textContent;});
+$("b-bauen").onclick=async()=>{const t=$("n-besch").value.trim();if(!t){$("n-msg").textContent="Bitte beschreiben, was gebaut werden soll.";return;}
+ const r=await act({aktion:"bauen",beschreibung:t,titel:$("n-titel").value.trim(),video:$("n-video").checked},"n-msg");if(r&&r.szene){SEL=r.szene.id;$("n-besch").value="";tab("szenen");laden();}};
+$("b-glb").onclick=async()=>{const f=$("glb").files[0];if(!f)return;$("g-msg").textContent="Lade …";const fd=new FormData();fd.append("datei",f);fd.append("name",f.name.replace(/\.glb$/i,""));
+ try{const r=await fetch("/j/crucible/glb",{method:"POST",body:fd});const j=await r.json();if(!r.ok||j.fehler)throw new Error(j.fehler||"Fehler");SEL=j.szene.id;$("g-msg").textContent="";tab("szenen");laden();}catch(e){$("g-msg").textContent=e.message;}};
+const WB={scene_capabilities:{topic:["geometryTypes","camera"],response_format:"concise"},scene_create:{recipe:{format:"crucible.scene",schemaVersion:2,materials:[{id:"holz",color:[0.55,0.36,0.2]}],nodes:[{id:"boden",geo:{type:"box",width:6,height:0.1,depth:6},material:"holz"},{id:"kugel",geo:{type:"sphere"},material:"holz",translation:[0,1,0]}],camera:{eye:[3,2,4],target:[0,0.5,0],fov:45}}},scene_look:{width:768,height:512,labels:true},scene_inspect:{},scene_review:{},scene_asset_catalog:{},scene_checkpoint:{},scene_export_recipe:{},scene_export_glb:{},scene_export_web:{pack:true},scene_render_submit:{expectedRevision:0,settings:{kind:"image",width:1280,height:720}},scene_render_status:{jobId:""},scene_render_result:{jobId:"",images:false},scene_dispose:{}};
+function wfill(){const n=$("w-name").value;$("w-args").value=JSON.stringify(WB[n]||{},null,1);}
+$("b-bsp").onclick=wfill;$("w-name").onchange=wfill;
+$("b-w").onclick=async()=>{let a;try{a=JSON.parse($("w-args").value||"{}");}catch(e){$("w-out").classList.remove("hide");$("w-out").textContent="JSON-Fehler: "+e.message;return;}
+ $("w-out").classList.remove("hide");$("w-out").textContent="Läuft …";$("w-img").innerHTML="";
+ try{const r=await api("/j/crucible/aktion",{aktion:"werkzeug",werkzeug:$("w-name").value,argumente:a});let t=r.text||"";try{t=JSON.stringify(JSON.parse(t),null,1);}catch(e){}
+  $("w-out").textContent=(r.fehler?"FEHLER: ":"")+t;$("w-img").innerHTML=(r.bilder||[]).map(u=>`<a href="${u}" target="_blank"><img src="${u}"></a>`).join("");}catch(e){$("w-out").textContent=e.message;}};
+const CF=["an","ki","runden","backend","speicher","leerlauf_min","breite","hoehe","video_sek","fps","licht"];
+async function einst(){await laden();const st=D.status,c=st.einstellungen||{};
+ $("e-st").innerHTML=`<div>${st.installiert?'<span class="ok">Installiert</span>':'<span class="warn">Nicht installiert</span> (in AMP: Stop, Update, Start)'} · Version ${esc(st.version||"?")} · ${st.laeuft?'<span class="ok">läuft</span>':"schläft (startet beim nächsten Gebrauch)"}</div>
+ <div class="mut">Grafik: ${esc(st.backend)} · Speicher ${st.speicher} MiB · Werkzeuge: ${st.werkzeuge} · Chrome: ${esc(st.browser||"System")}</div>${st.fehler?`<div class="warn">${esc(st.fehler)}</div>`:""}`;
+ $("e-log").classList.toggle("hide",!(st.protokoll||[]).length);$("e-log").textContent=(st.protokoll||[]).join("\n");
+ CF.forEach(k=>{const e=$("c-"+k);if(e)e.value=k==="an"?(c.an?"1":"0"):c[k]??"";});$("mcp").textContent=location.origin+"/j/crucible/mcp";}
+$("b-save").onclick=async()=>{const w={};CF.forEach(k=>{const e=$("c-"+k);if(!e)return;w[k]=k==="an"?e.value==="1":e.type==="number"?+e.value:e.value;});await act({aktion:"einstellungen",werte:w},"e-msg");$("e-msg").textContent="Gespeichert.";einst();};
+$("b-neu").onclick=async()=>{$("e-msg").textContent="Starte …";await act({aktion:"neustart"},"e-msg");einst();};
+$("b-aus").onclick=async()=>{await act({aktion:"stoppen"},"e-msg");einst();};
+(async()=>{await laden();$("w-name").innerHTML=(D.werkzeuge||[]).map(n=>`<option>${n}</option>`).join("");wfill();if(location.hash==="#neu")tab("neu");})();
+</script></body></html>"""
+
 
 # ============================================================================
 # Verbund-Geist (Sven, 21.12.2026): „Kombiniere Jarvis mit den KI-Funktionen von Ultron und mache Jarvis damit besser.“
@@ -101804,6 +103312,591 @@ async def _t_vl_zeigen2(a, ctx):
             r["meldung"] = "Ich öffne OmniVoice: fertige Stimmen, Stimmdesign und 600 Sprachen."
     return r
 TOOLS["stimme_lernen_zeigen"]["fn"] = _t_vl_zeigen2
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
+# ---------------- KI je Aufgabe: verschiedene Modelle für verschiedene Sachen + Steckbrief je Modell ----------------
+# Sven (21.12.): „Optimiere alle Modelle und die KI-Nutzung, so dass ich für verschiedene Sachen verschiedene Modelle nutzen
+# kann. Zeige bei jedem Modell, das ich habe, seine Werte und wofür es gut geeignet ist.“
+# - Aufgaben (Gespräch, Programmieren, Rechnen, Texte, Übersetzen, Bilder, Hintergrund, Kurzantworten, Ohne Filter):
+#   je Aufgabe „Auto“ oder eine feste KI. Die gewählte KI steht für diese Frage vorne, die KI-Reihenfolge bleibt als Ersatz
+#   dahinter (fällt sie aus, antwortet die nächste wie bisher). Gespeicherte Reihenfolge wird dabei nie verändert.
+# - Auto: Svens Reihenfolge, aber eine KI, die für die Aufgabe schlecht geeignet ist (Note < 3), wird übersprungen
+#   (z. B. Bild an ein Modell ohne Bilder, „ohne Filter“ an Claude statt an das unzensierte Modell).
+# - Steckbrief: echte Werte aus Ollama (/api/tags + /api/show: Größe, Parameter, Quantisierung, Kontext, Fähigkeiten),
+#   gemessenes Tempo/Selbsttest aus „Bestes Modell finden“, Eignung 1-5 je Aufgabe, „gut für“ / „weniger gut für“.
+# - Optimieren: misst ungemessene lokale Modelle (im Hintergrund) und stellt jede Aufgabe auf die am besten geeignete KI.
+# Speicher: kv ki_aufgaben {aufgabe: "auto" | KI-Id}, kv ki_optimiert (letzte Optimierung). Werkzeug ki_aufgaben.
+KI_AUFGABEN = [
+    ("chat", "Gespräch", "Normale Fragen, Smalltalk, Home Assistant, alles ohne besondere Art", True),
+    ("code", "Programmieren", "Code schreiben und erklären, Fehler finden, Skripte, Repos", True),
+    ("denken", "Rechnen & Planen", "Mathe, Logik, mehrteilige Aufgaben, die Schritt für Schritt gelöst werden", True),
+    ("text", "Texte schreiben", "Mails, Briefe, Geschichten, Gedichte, Bewerbungen", True),
+    ("uebersetzen", "Übersetzen", "Texte und Sätze in andere Sprachen", True),
+    ("bild", "Bilder & Kamera", "Fotos, Kamerabilder, Screenshots ansehen und beschreiben", True),
+    ("hintergrund", "Hintergrund-Arbeit", "Gedächtnis ordnen, Zusammenfassungen, Sortieren. Läuft ohne dich, Tempo zählt wenig, sollte nichts kosten", False),
+    ("schnell", "Kurze Entscheidungen", "Kleine interne Schritte (erkennen, einordnen, JSON). Tempo zählt am meisten", False),
+    ("frei", "Ohne Filter", "Nur wenn du „unzensiert“ oder „ohne Filter“ sagst", True),
+]
+_KIA_IDS = [a[0] for a in KI_AUFGABEN]
+_KIA_NAME = {a[0]: a[1] for a in KI_AUFGABEN}
+_KIA_LIVE = {a[0] for a in KI_AUFGABEN if a[3]}  # du wartest auf die Antwort -> Tempo zählt
+_KIA_GUT = 3  # ab dieser Note gilt eine KI als geeignet (Auto überspringt schlechtere)
+_KI_TASK: contextvars.ContextVar[str] = contextvars.ContextVar("jarvis_ki_aufgabe", default="")
+
+# Internet-KIs: grobe Stärken (1-5). Kosten: jede Antwort kostet etwas, Daten gehen ins Internet.
+_KIA_EXTERN = {
+    "anthropic": {"hersteller": "Anthropic", "e": {"chat": 5, "code": 5, "denken": 5, "text": 5, "uebersetzen": 4, "bild": 4, "hintergrund": 3, "schnell": 4, "frei": 1},
+                  "kurz": "sehr stark bei Code, Texten und Planen, folgt Anweisungen genau"},
+    "openai": {"hersteller": "OpenAI", "e": {"chat": 5, "code": 5, "denken": 5, "text": 5, "uebersetzen": 5, "bild": 5, "hintergrund": 3, "schnell": 4, "frei": 1},
+               "kurz": "stark in allem, gut bei Bildern und Sprachen"},
+    "gemini": {"hersteller": "Google", "e": {"chat": 4, "code": 4, "denken": 5, "text": 4, "uebersetzen": 5, "bild": 5, "hintergrund": 4, "schnell": 5, "frei": 1},
+               "kurz": "schnell, sehr gut bei Bildern, Übersetzen und langen Texten"},
+    "openrouter": {"hersteller": "OpenRouter (verschiedene)", "e": {"chat": 4, "code": 4, "denken": 4, "text": 4, "uebersetzen": 4, "bild": 3, "hintergrund": 3, "schnell": 3, "frei": 2},
+                   "kurz": "Vermittler, die Stärke hängt vom gewählten Modell ab"},
+    "custom": {"hersteller": "eigene Adresse", "e": {k: 3 for k in _KIA_IDS} | {"frei": 2},
+               "kurz": "eigene OpenAI-kompatible Adresse, Stärke unbekannt"},
+}
+# Bekannte lokale Modelle: Hersteller, Kurzinfo, Zu- und Abschläge je Aufgabe (auf die Grundnote aus Größe/Stärke)
+_KIA_LOKAL = [  # (Muster auf den Ollama-Namen, Hersteller, Kurzinfo, {Aufgabe: +/-})
+    (r"abliterat|uncensor|unzensiert|dolphin", "Community (abliteriert)", "ohne Inhaltsfilter, für freie Antworten",
+     {"frei": +5, "code": -1, "denken": -1}),
+    (r"nemotron-[\d.]+-lightning", "NVIDIA", "stark im Denken, nur Text", {"denken": +1, "code": +1}),
+    (r"nemotron", "NVIDIA", "Allrounder mit Bildern und langem Kontext", {"bild": 0}),
+    (r"coder|codestral|devstral|starcoder|deepseek-coder", "", "auf Programmieren spezialisiert", {"code": +2, "text": -1, "uebersetzen": -1}),
+    (r"qwen", "Alibaba (Qwen)", "vielseitig, viele Sprachen, Werkzeuge", {"uebersetzen": +1, "code": +1}),
+    (r"gemma", "Google (Gemma)", "gut bei Texten und Bildern", {"text": +1, "uebersetzen": +1}),
+    (r"llama|llava", "Meta (Llama)", "Allrounder, Englisch am stärksten", {"uebersetzen": -1}),
+    (r"mistral|mixtral|ministral", "Mistral AI", "Allrounder aus Europa", {"text": +1}),
+    (r"phi", "Microsoft (Phi)", "klein und schnell, stark in Logik", {"denken": +1, "text": -1}),
+    (r"deepseek", "DeepSeek", "stark im Denken und Rechnen", {"denken": +1, "code": +1}),
+]
+_kia_show: dict[str, tuple[float, dict]] = {}
+
+
+async def _kia_show_info(name: str) -> dict:
+    """Werte aus Ollama /api/show (zwischengespeichert): Fähigkeiten, Kontext, Parameter."""
+    hit = _kia_show.get(name)
+    if hit and time.time() - hit[0] < 900:
+        return hit[1]
+    out: dict = {}
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as c:
+            r = await c.post(OLLAMA + "/api/show", json={"model": name})
+        if r.status_code == 200:
+            j = r.json()
+            mi = j.get("model_info") or {}
+            ctx = next((v for k, v in mi.items() if k.endswith(".context_length") and isinstance(v, (int, float))), 0)
+            out = {"faehig": [str(x) for x in (j.get("capabilities") or [])], "kontext": int(ctx or 0),
+                   "params": int(mi.get("general.parameter_count") or 0), "details": j.get("details") or {}}
+    except Exception:  # noqa: BLE001
+        out = {}
+    _kia_show[name] = (time.time(), out)
+    return out
+
+
+def _kia_zahl(x: float, nach: int = 1) -> str:
+    return (f"{x:.{nach}f}".rstrip("0").rstrip(".") if nach else f"{x:.0f}").replace(".", ",")
+
+
+def _kia_lokal_eignung(name: str, size: int, show: dict, bench: dict) -> tuple[dict, list[str], str, str]:
+    """Eignung 1-5 je Aufgabe für ein lokales Modell + Hinweise. Grundnote = Stärke (Größe/Generation) + 1
+    (Stärke 1 = winziges Modell, ab 4B gilt ein Modell für Alltagsaufgaben als geeignet)."""
+    base = min(5, _mdl_staerke(name, size) + 1)
+    faehig = set(show.get("faehig") or [])
+    bild = "vision" in faehig if faehig else _mdl_is_vision(name)
+    werkzeuge = ("tools" in faehig) if faehig else bool(bench.get("werkzeuge", True))
+    if bench.get("t"):
+        bild = bild or bool(bench.get("bild"))
+        werkzeuge = werkzeuge and bool(bench.get("werkzeuge"))
+    e = {k: base for k in _KIA_IDS}
+    e["hintergrund"] = base + 1  # kostet nichts, Tempo zählt wenig
+    e["frei"] = 1
+    hersteller, kurz = "", ""
+    for pat, her, info, plus in _KIA_LOKAL:
+        if _re.search(pat, name, _re.I):
+            hersteller, kurz = hersteller or her, kurz or info
+            for k, v in plus.items():
+                e[k] += v
+            if not her:  # „coder“ etc.: Hersteller aus dem nächsten Muster
+                continue
+            break
+    if "thinking" in faehig:
+        e["denken"] += 1
+    if not werkzeuge:
+        e["chat"] -= 1
+    e["bild"] = e["bild"] if bild else 0
+    tps = float(bench.get("tempo") or 0)
+    hin = []
+    if tps:
+        e["schnell"] = 5 if tps >= 12 else 4 if tps >= 8 else 3 if tps >= _VORNE_TPS else 2 if tps >= 2 else 1
+        if tps < _VORNE_TPS:  # zu langsam, wenn du auf die Antwort wartest
+            for k in _KIA_LIVE:
+                if k != "frei":
+                    e[k] = min(e[k], 2)
+            hin.append(f"zu langsam für Gespräche ({_kia_zahl(tps)} Wörter/s, nötig {_kia_zahl(_VORNE_TPS)})")
+    else:
+        e["schnell"] = max(1, 5 - base)
+        hin.append("Tempo noch nicht gemessen")
+    if bench.get("t") and not bench.get("ok"):
+        for k in e:
+            e[k] = min(e[k], 2)
+        hin.append("Selbsttest nicht bestanden")
+    return {k: max(0, min(5, int(v))) for k, v in e.items()}, hin, hersteller, kurz
+
+
+def _kia_gb(b: float) -> str:
+    return _kia_zahl(b / 1e9) + " GB" if b else ""
+
+
+async def _kia_modelle(s: dict | None = None) -> list[dict]:
+    """Steckbrief aller KIs (Internet + lokal), in Svens Reihenfolge: Werte, Eignung je Aufgabe, gut/weniger gut für."""
+    s = _secrets_load() if s is None else s
+    await _ollama_installed_refresh()
+    tags = await _mdl_local() if not IS_PC else {}
+    bench = _kv_get("model_bench", {}) or {}
+    names = {x["id"]: x for x in _ai_order_names(s)}
+    out = []
+    for p in _kia_prev_order_full(s):
+        x = names.get(p) or {"id": p, "name": p, "bereit": False, "aus": False, "zustand": "", "lokal": bool(_ai_local_model(p))}
+        m = _ai_local_model(p)
+        werte: list[list[str]] = []
+        if m:
+            t = tags.get(m) or {}
+            show = await _kia_show_info(m) if t else {}
+            b = bench.get(m) or {}
+            e, hin, her, kurz = _kia_lokal_eignung(m, int(t.get("size") or 0), show, b)
+            det = show.get("details") or t.get("details") or {}
+            faehig = set(show.get("faehig") or [])
+            werte.append(["Art", "Lokal auf deinem Server" + (" · aktives Modell" if p == "lokal" else "")])
+            werte.append(["Modell", m])
+            if her:
+                werte.append(["Hersteller", her])
+            if det.get("parameter_size") or show.get("params"):
+                werte.append(["Parameter", str(det.get("parameter_size") or _kia_zahl(show["params"] / 1e9) + "B")])
+            if t.get("size"):
+                werte.append(["Größe", _kia_gb(t["size"]) + (f" ({det['quantization_level']})" if det.get("quantization_level") else "")])
+            if show.get("kontext"):
+                werte.append(["Kontext", f"{show['kontext']:,}".replace(",", ".") + " Token"])
+            werte.append(["Bilder", "ja" if e["bild"] else "nein"])
+            werte.append(["Werkzeuge", "ja" if ("tools" in faehig or (not faehig and b.get("werkzeuge", True))) else "nein"])
+            if "thinking" in faehig:
+                werte.append(["Denkmodus", "ja"])
+            werte.append(["Tempo", f"{_kia_zahl(b['tempo'])} Wörter/s" if b.get("tempo") else "noch nicht gemessen"])
+            if b.get("t"):
+                werte.append(["Selbsttest", "bestanden" if b.get("ok") else "nicht bestanden" + (f" ({b['fehler']})" if b.get("fehler") else "")])
+            werte.append(["Stärke", f"{_mdl_staerke(m, int(t.get('size') or 0))}/5"])
+            werte.append(["Kosten", "kostenlos, Daten bleiben bei dir"])
+            if not t:
+                hin.insert(0, "noch nicht auf dem Server geladen" if x.get("zustand") != "passt_nicht" else "zu groß für den Server")
+        else:
+            pr = _KIA_EXTERN.get(p) or _KIA_EXTERN["custom"]
+            e, hin, kurz = dict(pr["e"]), [], pr["kurz"]
+            conf = _ai_one(s, p) or {}
+            werte.append(["Art", "Internet-KI"])
+            werte.append(["Hersteller", pr["hersteller"]])
+            werte.append(["Modell", conf.get("model") or s.get(f"ai_{p}_model") or "Standard des Anbieters"])
+            werte.append(["Bilder", "ja" if e["bild"] >= 3 else "je nach Modell"])
+            werte.append(["Werkzeuge", "ja"])
+            werte.append(["Kosten", "kostet je Antwort, Daten gehen ins Internet"])
+            if x.get("zustand") == "schluessel":
+                hin.append("Schlüssel fehlt")
+        gut = [_KIA_NAME[k] for k in _KIA_IDS if e.get(k, 0) >= 4]
+        schwach = [_KIA_NAME[k] for k in _KIA_IDS if e.get(k, 0) <= 2 and k != "frei"]
+        out.append({"id": p, "name": x.get("name") or p, "lokal": bool(m), "aktiv": p == "lokal", "bereit": bool(x.get("bereit")),
+                    "aus": bool(x.get("aus")), "zustand": x.get("zustand", ""), "erste": bool(x.get("erste")), "werte": werte,
+                    "eignung": e, "gut": gut, "schwach": schwach, "kurz": kurz, "hinweise": hin})
+    return out
+
+
+def _kia_wahl() -> dict:
+    w = _kv_get("ki_aufgaben", {}) or {}
+    return {k: str(w.get(k) or "auto") for k in _KIA_IDS}
+
+
+_KIA_R_UNZ = _re.compile(r"abliterat|uncensor|unzensiert|dolphin", _re.I)
+
+
+def _kia_nur_frei(p: str, aufgabe: str) -> bool:
+    """Unzensierte Modelle nimmt Auto/Optimieren nur für „Ohne Filter“ (fest wählen geht trotzdem)."""
+    return aufgabe != "frei" and bool(_KIA_R_UNZ.search(_ai_local_model(p) or ""))
+
+
+def _kia_bereit(s: dict, p: str) -> bool:
+    if p in _ai_off(s):
+        return False
+    if _ai_local_model(p):
+        return _ai_local_ready(p)
+    c = _ai_one(s, p)
+    return bool(c and c.get("model"))
+
+
+def _kia_note_schnell(s: dict, p: str, aufgabe: str) -> int:
+    """Eignung ohne Ollama-Abfrage (für jede Frage): bekannte Stärken + gemessene Werte."""
+    m = _ai_local_model(p)
+    if not m:
+        return (_KIA_EXTERN.get(p) or _KIA_EXTERN["custom"])["e"].get(aufgabe, 3)
+    cache = (_kia_show.get(m) or (0, {}))[1]
+    e, _h, _a, _b = _kia_lokal_eignung(m, 0, cache, (_kv_get("model_bench", {}) or {}).get(m) or {})
+    return e.get(aufgabe, 3)
+
+
+def ki_aufgabe_pick(aufgabe: str, s: dict | None = None) -> dict:
+    """Welche KI antwortet bei dieser Aufgabe zuerst? {id, name, wie: fest|auto|reihenfolge, grund}."""
+    s = _secrets_load() if s is None else s
+    order = _kia_prev_order_full(s)
+    bereit = [p for p in order if _kia_bereit(s, p)]
+    if not bereit or aufgabe not in _KIA_IDS:
+        return {}
+    wahl = _kia_wahl()[aufgabe]
+    title = lambda p: _ai_local_title(_ai_local_model(p)) if _ai_local_model(p) else _PROV_NAMES.get(p, p)  # noqa: E731
+    if wahl not in ("auto", "") and wahl in bereit:
+        return {"id": wahl, "name": title(wahl), "wie": "fest", "grund": "von dir gewählt"}
+    noten = {p: (0 if _kia_nur_frei(p, aufgabe) else _kia_note_schnell(s, p, aufgabe)) for p in bereit}
+    fest_weg = wahl not in ("auto", "") and wahl not in bereit
+    if noten[bereit[0]] >= _KIA_GUT:
+        return {"id": bereit[0], "name": title(bereit[0]), "wie": "reihenfolge",
+                "grund": ("deine Wahl ist gerade nicht bereit, darum " if fest_weg else "") + "erste bereite KI in deiner Reihenfolge, gut geeignet"}
+    best = max(bereit, key=lambda p: (noten[p], -bereit.index(p)))
+    if noten[best] <= noten[bereit[0]]:
+        return {"id": bereit[0], "name": title(bereit[0]), "wie": "reihenfolge", "grund": "keine besser geeignete KI bereit"}
+    return {"id": best, "name": title(best), "wie": "auto",
+            "grund": f"{title(bereit[0])} ist dafür weniger geeignet (Note {noten[bereit[0]]}/5), {title(best)} hat {noten[best]}/5"}
+
+
+# ---- Aufgabe einer Frage erkennen ----
+_KIA_R_FREI = _re.compile(r"\b(unzensiert\w*|uncensored|ohne (inhalts)?filter|ohne zensur|ungefiltert\w*)\b", _re.I)
+_KIA_R_CODE = _re.compile(r"\b(programmier\w*|code|quellcode|python|javascript|typescript|html|css|php|sql|regex|skript\w*|script\w*|"
+                          r"bug\w*|stacktrace|traceback|kompilier\w*|github|repo\w*|commit\w*|funktion schreiben|klasse schreiben|"
+                          r"bash|powershell|c\+\+|c#|java|kotlin|rust|golang|arduino|esp32-code|yaml-code|dockerfile)\b", _re.I)
+_KIA_R_UEB = _re.compile(r"\b(übersetz\w*|uebersetz\w*|translat\w*|auf (englisch|deutsch|spanisch|französisch|franzoesisch|italienisch|türkisch|"
+                         r"tuerkisch|polnisch|russisch|japanisch|chinesisch|niederländisch|portugiesisch|arabisch|ukrainisch)|"
+                         r"ins (englische|deutsche|spanische|französische|italienische|türkische)|was heißt .{1,60} auf)\b", _re.I)
+_KIA_R_DENK = _re.compile(r"\b(rechne\w*|berechne\w*|ausrechn\w*|wie viel (ist|sind|macht)|mathe\w*|gleichung\w*|formel\w*|logik\w*|"
+                          r"beweis\w*|prozent von|wurzel aus|schritt für schritt|plane\w*|durchdenk\w*)\b|\d\s*[+\-*/×÷^]\s*\d", _re.I)
+_KIA_R_TEXT = _re.compile(r"\b(schreib\w*|verfass\w*|formulier\w*|entwirf|entwerf\w*)\b.{0,40}\b(mail|e-mail|brief|text|gedicht|geschichte|"
+                          r"artikel|bewerbung|post|beitrag|nachricht|rede|einladung|kündigung|kuendigung|anschreiben|lied|songtext)\b|"
+                          r"\b(gedicht|kurzgeschichte|märchen|maerchen)\b", _re.I)
+_KIA_R_HINTER = _re.compile(r"(fasse .{0,80}zusammen|zusammenfass\w*|schlafphase|ordne .{0,40}(ein|zu)|kategorisier\w*|rubrik|"
+                            r"gedächtnis|gedaechtnis|wissens-?netz)", _re.I)
+
+
+def _kia_text_of(content) -> tuple[str, bool]:
+    if isinstance(content, list):
+        txt = " ".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+        return txt, any(isinstance(p, dict) and p.get("type") in ("image_url", "image") for p in content)
+    return str(content or ""), False
+
+
+def ki_aufgabe_erkennen(text: str, bild: bool = False, intern: bool = False, json_mode: bool = False, system: str = "") -> str:
+    """Art der Frage -> Aufgabe. intern = Aufruf ohne Gespräch (Hintergrund-Arbeit oder kurze Entscheidung)."""
+    t = (text or "")[:4000]
+    if _KIA_R_FREI.search(t):
+        return "frei"
+    if bild:
+        return "bild"
+    if intern:
+        if json_mode:
+            return "schnell"
+        if _KIA_R_HINTER.search(system[:3000] + " " + t[:1500]):
+            return "hintergrund"
+    if _KIA_R_UEB.search(t):
+        return "uebersetzen"
+    if _KIA_R_CODE.search(t):
+        return "code"
+    if _KIA_R_TEXT.search(t):
+        return "text"
+    if _KIA_R_DENK.search(t):
+        return "denken"
+    return "" if intern else "chat"
+
+
+# ---- Weiche: für die Dauer einer Anfrage steht die KI der Aufgabe vorne (gespeicherte Reihenfolge bleibt) ----
+_kia_prev_order_full = _ai_order_full
+
+
+def _ai_order_full(s: dict) -> list[str]:  # noqa: F811
+    base = _kia_prev_order_full(s)
+    t = _KI_TASK.get()
+    if not t:
+        return base
+    try:
+        p = (ki_aufgabe_pick(t, s) or {}).get("id")
+    except Exception:  # noqa: BLE001
+        p = None
+    return [p] + [x for x in base if x != p] if p and p in base else base
+
+
+_kia_prev_ai_chat = ai_chat
+
+
+async def ai_chat(messages: list, max_tokens: int = 300, temperature: float = 0.8, external: bool = True,  # noqa: F811
+                  timeout: float = 45.0, json_mode: bool = False) -> dict:
+    t = _KI_TASK.get()
+    if not t and external:
+        users = [m for m in messages if m.get("role") == "user"]
+        txt, bild = _kia_text_of(users[-1].get("content")) if users else ("", False)
+        sysm = " ".join(_kia_text_of(m.get("content"))[0] for m in messages if m.get("role") == "system")
+        t = ki_aufgabe_erkennen(txt, bild, intern=True, json_mode=json_mode, system=sysm)
+    tok = _KI_TASK.set(t)
+    try:
+        r = await _kia_prev_ai_chat(messages, max_tokens, temperature, external, timeout, json_mode)
+    finally:
+        _KI_TASK.reset(tok)
+    if t and isinstance(r, dict):
+        r.setdefault("aufgabe", t)
+    return r
+
+
+_kia_prev_agent_events = agent_events
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811
+    t = _KI_TASK.get()
+    if not t and not ctx.get("no_external"):
+        users = [m for m in convo if m.get("role") == "user"]
+        txt, bild = _kia_text_of(users[-1].get("content")) if users else ("", False)
+        t = ki_aufgabe_erkennen(str(ctx.get("text") or txt), bild or bool(ctx.get("image") or ctx.get("bild")))
+    ctx.setdefault("ki_aufgabe", t)
+    gen = _kia_prev_agent_events(convo, ctx, stream)
+    while True:
+        tok = _KI_TASK.set(t)
+        try:
+            ev = await gen.__anext__()
+        except StopAsyncIteration:
+            return
+        finally:
+            _KI_TASK.reset(tok)
+        if t and isinstance(ev, dict) and ev.get("t") == "done" and t != "chat":
+            ev = {**ev, "aufgabe": _KIA_NAME.get(t, t)}
+        yield ev
+
+
+_kia_prev_tool_run = tool_run
+
+
+async def tool_run(name: str, args, ctx: dict, confirmed: bool = False) -> dict:  # noqa: F811 - Werkzeuge ohne Aufgaben-Weiche
+    tok = _KI_TASK.set("")  # Werkzeuge erkennen ihre eigene Aufgabe (und speichern die Reihenfolge nie umsortiert)
+    try:
+        return await _kia_prev_tool_run(name, args, ctx, confirmed)
+    finally:
+        _KI_TASK.reset(tok)
+
+
+_kia_prev_vision_describe = vision_describe
+
+
+async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: int = 2500, local_only: bool = False,  # noqa: F811
+                          detail: bool = False) -> tuple[str, str]:
+    tok = _KI_TASK.set("bild")
+    try:
+        return await _kia_prev_vision_describe(raw, mime, prompt, max_tokens, local_only, detail)
+    finally:
+        _KI_TASK.reset(tok)
+
+
+_kia_prev_vision_model = _vision_model
+
+
+async def _vision_model() -> str:  # noqa: F811 - Bilder: lokales Modell der Aufgabe „Bilder“, wenn es Bilder kann
+    if _KI_TASK.get() == "bild" and not PREFS_UPSTREAM:
+        m = _ai_local_model((ki_aufgabe_pick("bild") or {}).get("id") or "")
+        if m and m != LOCAL_MODEL and m in _ollama_inst["names"] and _kia_note_schnell(_secrets_load(), f"ollama:{m}", "bild") > 0:
+            return m
+    return await _kia_prev_vision_model()
+
+
+_kia_prev_vision_local_first = _vision_local_first
+
+
+def _vision_local_first(local_only: bool) -> bool:  # noqa: F811 - auch ein weiteres lokales Modell vorne zählt als „lokal zuerst“
+    if local_only:
+        return True
+    s = _secrets_load()
+    ext = {c["provider"] for c in _ai_confs() if c.get("model")}
+    if not ext:
+        return True
+    off = _ai_off(s)
+    for p in _ai_order_full(s):
+        if p in off:
+            continue
+        if _ai_local_model(p):
+            if _ai_local_ready(p):
+                return True
+        elif p in ext:
+            return False
+    return _kia_prev_vision_local_first(local_only)
+
+
+# ---- Übersicht, Einstellen, Optimieren ----
+async def ki_aufgaben_status() -> dict:
+    s = _secrets_load()
+    modelle = await _kia_modelle(s)
+    wahl = _kia_wahl()
+    names = {x["id"]: x["name"] for x in modelle}
+    auf = []
+    for k, n, info, live in KI_AUFGABEN:
+        jetzt = ki_aufgabe_pick(k, s)
+        beste = max(modelle, key=lambda x: (x["eignung"].get(k, 0) if x["bereit"] and not x["aus"] and not _kia_nur_frei(x["id"], k) else -1,
+                                            -modelle.index(x)), default=None)
+        auf.append({"id": k, "name": n, "info": info, "live": live, "wahl": wahl[k], "wahl_name": names.get(wahl[k], ""),
+                    "jetzt": jetzt, "beste": {"id": beste["id"], "name": beste["name"], "note": beste["eignung"].get(k, 0)}
+                    if beste and beste["bereit"] and not beste["aus"] else {}})
+    return {"aufgaben": auf, "modelle": modelle, "gut_ab": _KIA_GUT, "vorne_tps": _VORNE_TPS,
+            "optimiert": _kv_get("ki_optimiert", None), "messen_laeuft": _mdl_lock.locked() and _mdl.get("art") == "bench"}
+
+
+def ki_aufgabe_setzen(aufgabe: str, ki: str) -> dict:
+    if aufgabe not in _KIA_IDS:
+        return {"fehler": "Diese Aufgabe kenne ich nicht. Möglich: " + ", ".join(_KIA_NAME.values())}
+    w = _kv_get("ki_aufgaben", {}) or {}
+    s = _secrets_load()
+    if ki in ("", "auto"):
+        w[aufgabe] = "auto"
+    elif ki in _kia_prev_order_full(s):
+        w[aufgabe] = ki
+    else:
+        return {"fehler": "Diese KI kenne ich nicht."}
+    _kv_set("ki_aufgaben", w)
+    p = ki_aufgabe_pick(aufgabe, s)
+    return {"aufgabe": _KIA_NAME[aufgabe], "wahl": w[aufgabe], "jetzt": p.get("name", ""), "grund": p.get("grund", "")}
+
+
+async def ki_optimieren(messen: bool = True) -> dict:
+    """Jede Aufgabe auf die am besten geeignete bereite KI stellen (gleiche Note: die in deiner Reihenfolge weiter oben).
+    Lokale Modelle ohne Messung werden danach im Hintergrund gemessen und es wird noch einmal optimiert."""
+    s = _secrets_load()
+    modelle = [x for x in await _kia_modelle(s) if x["bereit"] and not x["aus"]]
+    if not modelle:
+        return {"fehler": "Keine KI bereit. Richte einen Schlüssel ein oder lade ein lokales Modell."}
+    w = _kv_get("ki_aufgaben", {}) or {}
+    neu, zeilen = {}, []
+    for k in _KIA_IDS:
+        note = lambda x: 0 if _kia_nur_frei(x["id"], k) else x["eignung"].get(k, 0)  # noqa: E731
+        best = max(modelle, key=lambda x: (note(x), -modelle.index(x)))
+        erste = modelle[0]
+        # gleich gut wie die erste in der Reihenfolge -> Auto lassen (folgt Änderungen an der Reihenfolge)
+        neu[k] = "auto" if note(best) <= note(erste) else best["id"]
+        if note(best) == 0:
+            neu[k] = "auto"
+        zeilen.append(f"{_KIA_NAME[k]}: {best['name'] if neu[k] != 'auto' else erste['name'] + ' (Auto)'}")
+    w.update(neu)
+    _kv_set("ki_aufgaben", w)
+    ungemessen = [x["id"] for x in modelle if x["lokal"] and not (_kv_get("model_bench", {}) or {}).get(_ai_local_model(x["id"]), {}).get("t")]
+    info = {"t": int(time.time()), "zeilen": zeilen, "ungemessen": len(ungemessen)}
+    _kv_set("ki_optimiert", info)
+    msg = "KI je Aufgabe optimiert. " + "; ".join(zeilen) + "."
+    if messen and ungemessen and not IS_PC and not _mdl_lock.locked():
+        async def nachher() -> None:
+            try:
+                await model_bench(neue=False)
+            except Exception as exc:  # noqa: BLE001
+                print(f"KI optimieren: Messen ging nicht: {exc}", flush=True)
+                return
+            await ki_optimieren(messen=False)
+            event("KI je Aufgabe nach dem Messen neu optimiert")
+        _bg_spawn("KI-Modelle messen und optimieren", nachher, keep="auto",
+                  info="Jarvis misst Tempo und Fähigkeiten der lokalen Modelle und stellt danach jede Aufgabe auf die beste KI.")
+        msg += f" {len(ungemessen)} lokale Modelle werden jetzt gemessen, danach optimiere ich noch einmal."
+    try:
+        fact_add("Sven hat die KI je Aufgabe optimieren lassen: " + "; ".join(zeilen) + ".", "fakt", "KI-Modelle", "ki:aufgaben", "ok", unique_ref=True)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"meldung": msg, "wahl": w, "zeilen": zeilen}
+
+
+@app.get("/j/ki/aufgaben")
+async def j_ki_aufgaben():
+    return JSONResponse(await ki_aufgaben_status())
+
+
+@app.put("/j/ki/aufgaben")
+async def j_ki_aufgaben_put(request: Request):
+    try:
+        b = await request.json() or {}
+    except Exception:  # noqa: BLE001
+        b = {}
+    r = ki_aufgabe_setzen(str(b.get("aufgabe") or ""), str(b.get("ki") or "auto"))
+    if r.get("fehler"):
+        return JSONResponse({"detail": r["fehler"]}, status_code=400)
+    return JSONResponse({**r, **(await ki_aufgaben_status())})
+
+
+@app.post("/j/ki/optimieren")
+async def j_ki_optimieren(request: Request):
+    try:
+        b = await request.json() or {}
+    except Exception:  # noqa: BLE001
+        b = {}
+    r = await ki_optimieren(bool(b.get("messen", True)))
+    if r.get("fehler"):
+        return JSONResponse({"detail": r["fehler"]}, status_code=400)
+    return JSONResponse({**r, **(await ki_aufgaben_status())})
+
+
+def _kia_find_aufgabe(w: str) -> str:
+    w = _norm_de(w or "").lower()
+    alias = [("frei", r"unzensiert|ohne filter|frei"), ("code", r"program|code|skript"), ("denken", r"rechn|mathe|plan|denk|logik"),
+             ("text", r"text|schreib|mail|brief|geschicht"), ("uebersetzen", r"ubersetz|uebersetz|sprach"), ("bild", r"bild|kamera|foto"),
+             ("hintergrund", r"hintergrund|gedachtnis|gedaechtnis|zusammenfass"), ("schnell", r"schnell|kurz|entscheid"),
+             ("chat", r"gesprach|gespraech|chat|frage|smalltalk|normal")]
+    return next((k for k, pat in alias if _re.search(pat, w)), "")
+
+
+@_tool("ki_aufgaben", "KI je Aufgabe: welche KI (Claude, Gemini, lokales Modell wie Qwen/Nemotron …) für Gespräch, Programmieren, Rechnen, "
+       "Texte, Übersetzen, Bilder, Hintergrund-Arbeit, kurze Entscheidungen oder „ohne Filter“ zuerst antwortet. Auch Steckbrief eines "
+       "Modells (Werte: Größe, Parameter, Kontext, Bilder, Werkzeuge, Tempo, Kosten; wofür es gut ist) und alles optimieren. "
+       "aktion = zeigen | setzen | auto | optimieren | info. aufgabe = z. B. Programmieren. ki = z. B. Claude, Nemotron, lokal.",
+       {"aktion": ("text", True, "zeigen, setzen, auto, optimieren oder info"), "aufgabe": ("text", False, "z. B. Programmieren, Bilder, alle"),
+        "ki": ("text", False, "z. B. Claude oder Nemotron (für setzen/info)")}, "normal", group="Jarvis selbst")
+async def _t_ki_aufgaben(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "zeigen")
+    auf = _kia_find_aufgabe(str(a.get("aufgabe") or ""))
+    if akt.startswith(("optim", "verbess")):
+        r = await ki_optimieren(True)
+        return r if r.get("fehler") else {"meldung": r["meldung"]}
+    if akt.startswith(("info", "steckbrief", "wert", "zeig")) and a.get("ki"):
+        p = _ai_find(str(a.get("ki")))
+        x = next((m for m in await _kia_modelle() if m["id"] == p), None)
+        if not x:
+            return {"fehler": "Dieses Modell kenne ich nicht."}
+        return {"modell": x["name"], "werte": {k: v for k, v in x["werte"]}, "kurz": x["kurz"],
+                "eignung": {_KIA_NAME[k]: f"{v}/5" for k, v in x["eignung"].items()}, "gut_fuer": x["gut"],
+                "weniger_gut_fuer": x["schwach"], "hinweise": x["hinweise"]}
+    if akt.startswith(("setz", "stell", "nimm", "nutz", "auto")):
+        ziele = _KIA_IDS if str(a.get("aufgabe") or "").lower().strip() in ("alle", "alles") else [auf]
+        if not ziele[0]:
+            return {"fehler": "Welche Aufgabe? Möglich: " + ", ".join(_KIA_NAME.values())}
+        ki = "auto" if akt.startswith("auto") or _re.search(r"auto|beste|selbst", str(a.get("ki") or ""), _re.I) else _ai_find(str(a.get("ki") or ""))
+        if not ki:
+            return {"fehler": "Diese KI kenne ich nicht. Sag z. B. Claude, Gemini, Nemotron oder lokal."}
+        res = [ki_aufgabe_setzen(z, ki) for z in ziele]
+        bad = [r["fehler"] for r in res if r.get("fehler")]
+        if bad:
+            return {"fehler": bad[0]}
+        return {"gesetzt": [f"{r['aufgabe']}: {'Auto' if r['wahl'] == 'auto' else r['jetzt']} (antwortet jetzt: {r['jetzt']})" for r in res]}
+    st = await ki_aufgaben_status()
+    zeilen = []
+    for x in st["aufgaben"]:
+        if auf and x["id"] != auf:
+            continue
+        j = x["jetzt"] or {}
+        zeilen.append(f"{x['name']}: {j.get('name') or 'keine KI bereit'}" + (" (Auto)" if x["wahl"] == "auto" else " (fest)")
+                      + (f", am besten geeignet: {x['beste']['name']} {x['beste']['note']}/5" if x.get("beste") and x["beste"].get("id") != j.get("id") else ""))
+    modelle = [f"{m['name']}: gut für {', '.join(m['gut']) or 'nichts Besonderes'}" + (" [nicht bereit]" if not m["bereit"] else "")
+               for m in st["modelle"] if m["bereit"] or m["lokal"]]
+    return {"aufgaben": zeilen, "modelle": modelle[:12], "hinweis": "Einstellungen → Alle Geräte → KI je Aufgabe"}
+
+
+TOOL_BEREICHE.append(("kimodelle", "KI-Modelle je Aufgabe", ("ki_aufgaben",),
+                      ("ki je aufgabe", "ki für", "ki fuer", "modell für", "modell fuer", "modelle", "steckbrief", "welche ki", "welches modell",
+                       "optimier", "unzensiert", "nemotron", "qwen", "gemma", "geeignet", "wofür ist", "wofuer ist"),
+                      "Welche KI für welche Aufgabe (Programmieren, Bilder, Texte …), Steckbrief/Werte je Modell, alles optimieren"))
+_TB_NAME["kimodelle"] = "KI-Modelle je Aufgabe"
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:

@@ -78,11 +78,15 @@ async def main():
     g = h._gs_load()["geraete"][PC]
     check(g["pause_t"] and abs(h._gs_strecke(g) - s1) < 2 and h._gs_pos(g, r)["pause"], "Pause hält die Position fest")
     h.gs_pause(PC, False)
+    t_weiter = time.time()
     g = h._gs_load()["geraete"][PC]
     check(not g["pause_t"] and abs(g["start_m"] - s1) < 2, "Weiter: läuft ab der Pausenstelle")
     h.gs_tempo(PC, 5)
+    # Zwischen „weiter“ und Tempo-Wechsel läuft die Route echt mit 10 m/s weiter; auf langsamen CI-Rechnern
+    # (Windows) dauert das schon mal > 0,3 s. Toleranz darum aus der echten Zeit statt fest 3 m.
+    lauf = 10 * (time.time() - t_weiter)
     g = h._gs_load()["geraete"][PC]
-    check(g["kmh"] == 5 and abs(g["start_m"] - s1) < 3, "Tempo ändern: gleiche Stelle, neues Tempo")
+    check(g["kmh"] == 5 and -2 < g["start_m"] - s1 < lauf + 3, f"Tempo ändern: gleiche Stelle, neues Tempo ({g['start_m'] - s1:.1f} m, erlaubt {lauf + 3:.1f})")
     h.gs_aus(PC)
 
     # ---------- Orte, GPX ----------

@@ -596,6 +596,32 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .mdl-upd span:first-child { flex: 1; min-width: 0; } .mdl-upd .warn { color: var(--warn); } .mdl-upd small { display: block; opacity: .65; font-size: 12px; overflow-wrap: anywhere; }
   .mdl-upd b { font-weight: 500; } .mdl-upd .tag { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--accent); }
   .mdl-upd .small-btn { padding: 5px 11px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
+  /* KI je Aufgabe + Steckbrief je Modell */
+  .kia-opt { border: 1px solid var(--line-strong); border-radius: 12px; padding: 11px 13px; margin: 8px 0; font-size: 13.5px; line-height: 1.45;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; background: rgba(var(--acc-rgb), .06); }
+  .kia-opt > span { flex: 1 1 60%; min-width: 0; } .kia-opt small { display: block; opacity: .7; font-size: 12.5px; }
+  .kia-opt .small-btn, .kia-mods .small-btn { padding: 5px 11px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
+  .kia-list .kia-a { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0; }
+  .kia-list .kia-a > div { flex: 1 1 220px; min-width: 0; }
+  .kia-list .kia-a b { font-weight: 500; display: block; }
+  .kia-list .kia-a small { display: block; font-size: 12px; opacity: .65; line-height: 1.4; overflow-wrap: anywhere; }
+  .kia-list .kia-a small.jetzt { opacity: .9; color: var(--accent); } .kia-list .kia-a small.warn { color: var(--warn); opacity: 1; }
+  .kia-list .kia-a select { flex: 0 1 230px; min-width: 0; max-width: 100%; }
+  .kia-mods .kia-m { border: 1px solid var(--line); border-radius: 12px; padding: 11px 13px; margin: 8px 0; }
+  .kia-mods .kia-m.aktiv { border-color: var(--line-strong); background: rgba(var(--acc-rgb), .05); } .kia-mods .kia-m.off { opacity: .6; }
+  .kia-m .kia-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+  .kia-m .kia-h b { font-size: 15px; font-weight: 600; margin-right: auto; }
+  .kia-m .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--accent); white-space: nowrap; }
+  .kia-m .tag.warn { color: var(--warn); border-color: var(--warn); }
+  .kia-m .kia-kurz { font-size: 12.5px; opacity: .72; margin: 3px 0 0; }
+  .kia-m .kia-w { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; margin: 9px 0 4px; font-size: 12.5px; }
+  .kia-m .kia-w div { min-width: 0; overflow-wrap: anywhere; } .kia-m .kia-w span { display: block; font-size: 11px; opacity: .55; text-transform: uppercase; letter-spacing: .05em; }
+  .kia-m .kia-e { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 5px 14px; margin-top: 8px; font-size: 12.5px; }
+  .kia-m .kia-e div { display: flex; align-items: center; gap: 7px; min-width: 0; } .kia-m .kia-e div > span:first-child { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kia-m .kia-bar { flex: none; width: 58px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .kia-m .kia-bar i { display: block; height: 100%; background: var(--accent); } .kia-m .kia-bar.gut i { background: var(--ok, #34d399); } .kia-m .kia-bar.schwach i { background: var(--warn); }
+  .kia-m .kia-n { flex: none; width: 26px; text-align: right; opacity: .7; font-family: var(--mono); font-size: 11.5px; }
+  .kia-m .kia-gut { font-size: 12.5px; margin-top: 8px; line-height: 1.45; } .kia-m .kia-gut .ok { color: var(--ok, #34d399); } .kia-m .kia-gut .warn { color: var(--warn); }
   /* ---------- Handy-Modus ---------- */
   .m-mic { display: none; }
   body.mobile header { grid-template-columns: 1fr auto; padding: 8px 10px; gap: 6px; }
@@ -2905,6 +2931,17 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
 
     <!-- ======== Alle Geräte (Server) ======== -->
     <h4 class="set-grp" data-scope="all">KI und Gedächtnis</h4>
+    <section class="set-sec" data-scope="all" data-sec="ki-aufgaben">
+    <h3>KI je Aufgabe</h3>
+    <p class="hint">Für jede Art von Frage eine eigene KI: z. B. Claude fürs Programmieren, ein lokales Modell für Hintergrund-Arbeit, das unzensierte Modell nur „ohne Filter“. <b>Auto</b> = deine KI-Reihenfolge, aber eine KI, die für die Aufgabe schlecht geeignet ist, wird übersprungen. Fällt die gewählte KI aus, antwortet die nächste aus der Reihenfolge.</p>
+    <div class="kia-opt" id="kia-opt"></div>
+    <div class="kia-list" id="kia-list"><div class="mdl-load">Lädt …</div></div>
+    <h4 class="set-sub">Meine Modelle</h4>
+    <p class="hint">Werte jedes Modells und wofür es gut geeignet ist (Note 0 bis 5 je Aufgabe). Tempo und Selbsttest kommen aus „Optimieren“ bzw. „Bestes Modell finden“.</p>
+    <div class="kia-mods" id="kia-mods"></div>
+    <p class="hint">Per Sprache: „Optimiere die KI-Modelle“, „Nimm Claude fürs Programmieren“, „Stell Bilder auf Auto“, „Welche KI nutzt du wofür?“, „Wofür ist Nemotron gut?“.</p>
+    </section>
+
     <section class="set-sec" data-scope="all" data-sec="ki-reihenfolge">
     <h3>KI-Reihenfolge</h3>
     <div class="ao-sum" id="ai-order-sum"></div>
@@ -9747,6 +9784,73 @@ new MutationObserver(() => { const r = !!$("#btn-mic")?.classList.contains("rec"
 
 /* ================= Updates ================= */
 let updInfo = null;
+/* KI je Aufgabe (Alle Geräte): je Aufgabe Auto oder feste KI, Steckbrief (Werte + Eignung) je Modell, Optimieren */
+const KIA = (() => {
+  const esc = escapeHtml; let d = null, timer = null;
+  const note = n => `<span class="kia-bar ${n >= 4 ? "gut" : n <= 2 ? "schwach" : ""}"><i style="width:${n * 20}%"></i></span><span class="kia-n">${n}/5</span>`;
+  function render() {
+    if (!d) return;
+    const opt = $("#kia-opt"), o = d.optimiert;
+    opt.innerHTML = `<span><b>${o ? "Zuletzt optimiert: " + esc(new Date(o.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })) : "Noch nicht optimiert"}</b>` +
+      `<small>${d.messen_laeuft ? "Die lokalen Modelle werden gerade gemessen, danach optimiert Jarvis noch einmal." : "Optimieren misst ungemessene lokale Modelle und stellt jede Aufgabe auf die am besten geeignete KI."}</small></span>` +
+      `<button class="small-btn" data-kia-opt ${d.messen_laeuft ? "disabled" : ""}>${d.messen_laeuft ? "Misst …" : "Optimieren"}</button>` +
+      `<button class="small-btn" data-kia-auto>Alles auf Auto</button>`;
+    const bereit = d.modelle.filter(m => m.bereit && !m.aus);
+    $("#kia-list").innerHTML = d.aufgaben.map(a => {
+      const opts = [`<option value="auto">Auto${a.wahl === "auto" && a.jetzt && a.jetzt.name ? " (" + esc(a.jetzt.name) + ")" : ""}</option>`].concat(
+        d.modelle.filter(m => m.bereit && !m.aus || m.id === a.wahl).map(m => `<option value="${esc(m.id)}" ${m.id === a.wahl ? "selected" : ""}>${esc(m.name)} · ${m.eignung[a.id] || 0}/5${m.bereit ? "" : " (nicht bereit)"}</option>`));
+      const j = a.jetzt || {}, b = a.beste || {};
+      const tipp = b.id && j.id && b.id !== j.id && b.note > ((d.modelle.find(m => m.id === j.id) || { eignung: {} }).eignung[a.id] || 0)
+        ? `<small>Am besten geeignet: ${esc(b.name)} (${b.note}/5)</small>` : "";
+      return `<div class="kia-a"><div><b>${esc(a.name)}</b><small>${esc(a.info)}</small>` +
+        (j.name ? `<small class="jetzt">Antwortet jetzt: ${esc(j.name)}${j.wie === "auto" ? " (Auto hat umgestellt)" : ""}</small>` : `<small class="warn">Keine KI bereit</small>`) + tipp +
+        `</div><select data-kia-auf="${esc(a.id)}" aria-label="KI für ${esc(a.name)}" ${bereit.length ? "" : "disabled"}>${opts.join("")}</select></div>`;
+    }).join("");
+    const N = Object.fromEntries(d.aufgaben.map(a => [a.id, a.name]));
+    $("#kia-mods").innerHTML = d.modelle.filter(m => m.lokal || m.bereit).map(m => {
+      const tags = [m.lokal ? `<span class="tag">Lokal</span>` : `<span class="tag">Internet</span>`];
+      if (m.aktiv) tags.push(`<span class="tag">Aktives Modell</span>`);
+      if (m.aus) tags.push(`<span class="tag warn">aus</span>`); else if (!m.bereit) tags.push(`<span class="tag warn">nicht bereit</span>`);
+      const w = m.werte.map(([k, v]) => `<div><span>${esc(k)}</span>${esc(v)}</div>`).join("");
+      const e = d.aufgaben.map(a => `<div title="${esc(a.info)}"><span>${esc(a.name)}</span>${note(m.eignung[a.id] || 0)}</div>`).join("");
+      const gut = (m.gut.length ? `<div><span class="ok">Gut für:</span> ${esc(m.gut.join(", "))}</div>` : "") +
+        (m.schwach.length ? `<div><span class="warn">Weniger gut für:</span> ${esc(m.schwach.join(", "))}</div>` : "") +
+        (m.hinweise.length ? `<div><span class="warn">Hinweis:</span> ${esc(m.hinweise.join(" · "))}</div>` : "");
+      const go = m.zustand === "laden" ? `<button class="small-btn" data-kia-laden="${esc(m.id.replace(/^ollama:/, ""))}">Laden</button>`
+        : m.zustand === "schluessel" ? `<button class="small-btn" data-act="conn-open">Einrichten</button>` : "";
+      return `<div class="kia-m ${m.aktiv ? "aktiv" : ""} ${m.bereit && !m.aus ? "" : "off"}"><div class="kia-h"><b>${esc(m.name)}</b>${tags.join("")}${go}</div>` +
+        (m.kurz ? `<p class="kia-kurz">${esc(m.kurz)}</p>` : "") + `<div class="kia-w">${w}</div><div class="kia-e">${e}</div><div class="kia-gut">${gut}</div></div>`;
+    }).join("") || `<div class="mdl-load">Keine Modelle gefunden.</div>`;
+    clearTimeout(timer); if (d.messen_laeuft) timer = setTimeout(load, 8000);
+  }
+  async function load() {
+    if (!$("#kia-list")) return;
+    try { const r = await fetch("/j/ki/aufgaben", { cache: "no-store" }); if (!r.ok) throw 0; d = await r.json(); render(); }
+    catch { $("#kia-list").innerHTML = `<div class="mdl-load">Nur mit Verbindung zum Server.</div>`; }
+  }
+  async function send(url, body, method, msg) {
+    try { const r = await jpost(url, body, method); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status);
+      d = j; render(); toast(j.meldung || msg(j)); }
+    catch (e) { toast("Ging nicht: " + (e.message || e)); load(); }
+  }
+  document.addEventListener("change", e => {
+    const s = e.target.closest("[data-kia-auf]"); if (!s) return;
+    send("/j/ki/aufgaben", { aufgabe: s.dataset.kiaAuf, ki: s.value }, "PUT", j => `${j.aufgabe}: ${j.wahl === "auto" ? "Auto" : j.jetzt}`);
+  });
+  document.addEventListener("click", async e => {
+    const o = e.target.closest("[data-kia-opt]"); if (o && !o.disabled) { o.disabled = true; o.textContent = "Optimiert …"; return send("/j/ki/optimieren", { messen: true }, "POST", () => "Optimiert"); }
+    if (e.target.closest("[data-kia-auto]") && d) {
+      for (const a of d.aufgaben) if (a.wahl !== "auto") await jpost("/j/ki/aufgaben", { aufgabe: a.id, ki: "auto" }, "PUT").catch(() => {});
+      toast("Alle Aufgaben auf Auto"); return load();
+    }
+    const l = e.target.closest("[data-kia-laden]");
+    if (l) { l.disabled = true; l.textContent = "Lädt …";
+      try { const r = await jpost("/j/model/laden", { name: l.dataset.kiaLaden }); if (!r.ok) throw 0; toast("Wird auf den Server geladen, das dauert ein paar Minuten"); }
+      catch { toast("Laden ging nicht"); l.disabled = false; l.textContent = "Laden"; } }
+  });
+  setTimeout(load, 2700);
+  return { load };
+})();
 /* KI-Reihenfolge (Alle Geräte): alle KIs (Claude, Gemini, …, jedes lokale Modell wie Nemotron) verschieben, an/aus */
 const AIORD = (() => {
   let d = null;
@@ -9782,7 +9886,7 @@ const AIORD = (() => {
   async function save(body, msg) {
     try { const r = await jpost("/j/secrets", body, "PUT"); if (!r.ok) throw 0; toast(msg); }
     catch { toast("Konnte nicht speichern"); }
-    load(); if (typeof MDL !== "undefined") MDL.load(); if (typeof CONN !== "undefined" && (document.body.classList.contains("drawer-open") || !$("#conn-dlg").hidden)) CONN.load(true);
+    load(); if (typeof MDL !== "undefined") MDL.load(); if (typeof KIA !== "undefined") KIA.load(); if (typeof CONN !== "undefined" && (document.body.classList.contains("drawer-open") || !$("#conn-dlg").hidden)) CONN.load(true);
   }
   document.addEventListener("click", async e => {
     const ld = e.target.closest("[data-ao-laden]");
@@ -33871,7 +33975,7 @@ const HUB = (() => {
     { id: "g-kamera", n: "Kamera", i: "i-cam", g: "tools", hub: ["camwin", "mimik", "vrules", "vxwin"], menu: true, noName: true, say: ["kamera-gruppe", "kamera-werkzeuge", "kamera-funktionen", "kamerawerkzeuge"] },
     { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["dcb", "maildesign"], say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
     { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["code", "geist", "daten", "re", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
-    { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
+    { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "crucible"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
     { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
   ];
@@ -33886,6 +33990,7 @@ const HUB = (() => {
     { id: "vxwin", n: "Kamera-Analyse", i: "i-brain", run: () => VXWIN.open() },
     /* Programmier-KI (Server /j/code/fenster), steht in der Gruppe Labore */
     { id: "code", n: "Programmieren", i: "i-git", run: () => SHOW.open({ type: "web", title: "Programmieren", url: "/j/code/fenster" }) },
+    { id: "crucible", n: "Crucible", i: "i-cube", run: () => SHOW.open({ type: "web", title: "Crucible", url: "/j/crucible/fenster" }) },
     /* Verbund-Geist (Server /j/geist/fenster): alle Geräte als ein Geist, Schwarm, Wissen aufsaugen, Selbst verbessern, Lage, Not-Aus */
     { id: "geist", n: "Verbund-Geist", i: "i-brain", run: () => SHOW.open({ type: "web", title: "Verbund-Geist", url: "/j/geist/fenster" }) },
   ];
