@@ -80426,6 +80426,19 @@ def _memx_kw_facts(q: str, terms: list[dict], kinds=None, since=None, until=None
     return out
 
 
+def _memx_uniq(items: list[dict]) -> list[dict]:
+    """Gleicher Text nur einmal (Sven 17.12.: derselbe Eintrag stand dreimal untereinander). Erster = bester bleibt."""
+    seen: set[str] = set()
+    out = []
+    for x in items:
+        key = _re.sub(r"\W+", " ", str(x.get("text") or "").lower()).strip()
+        if key and key in seen:
+            continue
+        seen.add(key)
+        out.append(x)
+    return out
+
+
 _mem_search_p0 = mem_search
 
 
@@ -80443,7 +80456,7 @@ async def mem_search(q: str, k: int = 8, kinds: list[str] | None = None, since: 
         old = best.get(h["id"])
         if not old or h["score"] > old["score"]:
             best[h["id"]] = h
-    return sorted(best.values(), key=lambda h: -h["score"])[:k]
+    return _memx_uniq(sorted(best.values(), key=lambda h: -h["score"]))[:k]
 
 
 # ---- Volltext aller Dokumente (auch nicht gelernte): eigener Suchindex ----
@@ -80580,7 +80593,7 @@ def msg_search(q: str, k: int = 6, extra: list[str] | None = None, terms: list[d
     except Exception:  # noqa: BLE001 - Tabelle tasks gibt es erst nach dem ersten Gedanken
         pass
     out.sort(key=lambda x: (-x["score"], -x["ts"]))
-    return out[:k]
+    return _memx_uniq(out)[:k]
 
 
 def _memx_snip(text: str, terms: list[dict], size: int = 1400) -> str:
@@ -80644,6 +80657,7 @@ async def mem_find(q: str, extra: list[str] | None = None, ai_terms: bool = True
             mseen = {(m["ts"], m["text"][:40]) for m in msgs}
             msgs = sorted(msgs + [m for m in msg_search(q, 5, terms=t2) if (m["ts"], m["text"][:40]) not in mseen], key=lambda m: -m["score"])[:5]
     facts = [h for h in facts if h["score"] >= 0.2]
+    facts, docs, msgs = _memx_uniq(facts), _memx_uniq(docs), _memx_uniq(msgs)
     return {"facts": facts, "docs": docs, "msgs": msgs, "ai_terms": used_ai,
             "n": len(facts) + len(docs) + len(msgs)}
 

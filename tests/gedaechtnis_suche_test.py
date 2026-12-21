@@ -148,6 +148,18 @@ async def main(client):
     res = await h.TOOLS["gedaechtnis"]["fn"]({"frage": FRAGE}, {"dev": "x"})
     check("12.03.2025" in res.get("wissen", ""), "Werkzeug nimmt frühere Unterhaltungen mit")
 
+    # 4b) Derselbe Eintrag dreimal gespeichert (Sven 17.12.: Pankreatitis dreimal untereinander) -> nur einmal zurück
+    doppelt = "Am 17.12.2026 wurde im Krankenhaus eine Pankreatitis festgestellt."
+    with h._db_lock, h._db() as con:
+        con.executemany("INSERT INTO facts(ts, kind, text, source, ref, status, updated) VALUES(?, 'fakt', ?, 'Gespräch', '', 'ok', ?)",
+                        [(time.time() - i, t, time.time()) for i, t in enumerate([doppelt, doppelt + " ", doppelt.upper()])])
+        con.executemany("INSERT INTO messages(ts, device, role, content) VALUES(?, ?, 'assistant', ?)",
+                        [(time.time() - 60 - i, d, "Sie hatten am 17.12.2026 eine Pankreatitis, Sir.") for i, d in enumerate(("handy", "pc", "uhr"))])
+    res = await h.TOOLS["gedaechtnis"]["fn"]({"frage": "Wann hatte ich die Pankreatitis im Krankenhaus"}, {"dev": "x"})
+    w = res.get("wissen", "").lower()
+    check(w.count("pankreatitis festgestellt") == 1, f"gleicher Eintrag nur einmal: {w.count('pankreatitis festgestellt')}x")
+    check(w.count("sie hatten am 17.12.2026") == 1, f"gleiche Nachricht nur einmal: {w.count('sie hatten am 17.12.2026')}x")
+
     # 5) Gesprächs-Kontext enthält die Dokument-Stelle von selbst
     ctx, _ = await h.mem_context_hits(FRAGE)
     check("17.11.2026" in ctx or "23.06.2023" in ctx, "Gesprächs-Kontext enthält passende Daten")
