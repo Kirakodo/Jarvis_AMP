@@ -909,6 +909,180 @@ async def prefs(device: str, request: Request):
 TTS = os.environ.get("JARVIS_TTS", "http://127.0.0.1:8766")
 
 
+# ---------------- Aussprache: Text so umschreiben, dass jede Stimme ihn richtig spricht ----------------
+# Gilt für alle Stimmen (Piper, „Irisch, warm“, Telefon). Piper/espeak liest z. B. „2.19“ als Zahl mit Tausenderpunkt
+# („zweihundertneunzehn“), „21.12.“ ohne Monat und „z. B.“ als Buchstaben. Hier wird alles ausgeschrieben.
+_SN_EINER = ["null", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf",
+             "dreizehn", "vierzehn", "fünfzehn", "sechzehn", "siebzehn", "achtzehn", "neunzehn"]
+_SN_ZEHNER = ["", "", "zwanzig", "dreißig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig", "neunzig"]
+_SN_MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
+_SN_ORD = {1: "erste", 3: "dritte", 7: "siebte", 8: "achte"}
+
+
+def _sn_unter1000(n: int, eins: str = "eins") -> str:
+    h, r = divmod(n, 100)
+    s = (("ein" if h == 1 else _SN_EINER[h]) + "hundert") if h else ""
+    if r == 1:
+        s += eins
+    elif r < 20 and (r or not s):
+        s += _SN_EINER[r] if r or not s else ""
+    elif r:
+        z, e = divmod(r, 10)
+        s += (("ein" if e == 1 else _SN_EINER[e]) + "und" if e else "") + _SN_ZEHNER[z]
+    return s
+
+
+def zahl_wort(n: int) -> str:
+    """Ganze Zahl -> deutsches Zahlwort (bis Billionen), z. B. 2026 -> zweitausendsechsundzwanzig."""
+    if n < 0:
+        return "minus " + zahl_wort(-n)
+    if n == 0:
+        return "null"
+    teile = []
+    for wert, ein, mehr in ((10 ** 12, "eine Billion", "Billionen"), (10 ** 9, "eine Milliarde", "Milliarden"),
+                            (10 ** 6, "eine Million", "Millionen")):
+        q, n = divmod(n, wert)
+        if q:
+            teile.append(ein if q == 1 else f"{_sn_unter1000(q, 'ein')} {mehr}")
+    t, n = divmod(n, 1000)
+    rest = ""
+    if t:
+        rest = ("ein" if t == 1 else _sn_unter1000(t, "ein")) + "tausend"
+    if n:
+        rest += _sn_unter1000(n)
+    if rest:
+        teile.append(rest)
+    return " ".join(teile)
+
+
+def jahr_wort(n: int) -> str:
+    """Jahreszahl wie gesprochen: 1998 -> neunzehnhundertachtundneunzig, 2026 -> zweitausendsechsundzwanzig."""
+    if 1100 <= n <= 1999:
+        h, r = divmod(n, 100)
+        return _SN_EINER[h] + "hundert" + (_sn_unter1000(r) if r else "")
+    return zahl_wort(n)
+
+
+def ordnung_wort(n: int, endung: str = "er") -> str:
+    """Ordnungszahl: 1 -> erster, 21 -> einundzwanzigster (endung „er“/„en“/„e“)."""
+    stamm = _SN_ORD[n][:-1] if n in _SN_ORD else zahl_wort(n) + ("st" if n >= 20 else "t")
+    return stamm + endung
+
+
+def _sn_ziffern(s: str) -> str:
+    """Ziffern einzeln: „05“ -> „null fünf“."""
+    return " ".join(_SN_EINER[int(c)] for c in s)
+
+
+def _sn_zahl(s: str) -> str:
+    s = s.replace(" ", "")
+    if len(s) > 1 and s.startswith("0"):
+        return _sn_ziffern(s)
+    return zahl_wort(int(s)) if len(s) <= 15 else _sn_ziffern(s)
+
+
+_SN_ABK = [(r"\bz\.\s?B\.", "zum Beispiel"), (r"\bca\.", "circa"), (r"\bbzw\.", "beziehungsweise"), (r"\bu\.\s?a\.", "unter anderem"),
+           (r"\bd\.\s?h\.", "das heißt"), (r"\busw\.", "und so weiter"), (r"\bggf\.", "gegebenenfalls"), (r"\bNr\.\s?", "Nummer "),
+           (r"\bStd\.", "Stunden"), (r"\bMin\.", "Minuten"), (r"\bSek\.", "Sekunden"), (r"\binkl\.", "inklusive"),
+           (r"\bexkl\.", "exklusive"), (r"\bevtl\.", "eventuell"), (r"\bvgl\.", "vergleiche"), (r"\bmind\.", "mindestens"),
+           (r"\bmax\.", "maximal"), (r"\bdt\.", "deutsch"), (r"\bsog\.", "sogenannte"), (r"\betc\.", "et cetera"),
+           (r"\bo\.\s?ä\.", "oder ähnliches"), (r"\bu\.\s?U\.", "unter Umständen"), (r"\bi\.\s?d\.\s?R\.", "in der Regel"),
+           (r"\bbspw\.", "beispielsweise"), (r"\bgem\.", "gemäß"), (r"\bTel\.", "Telefon"), (r"\bStr\.", "Straße"),
+           (r"\s&\s", " und "), (r"\s*(?:->|→|=>)\s*", " zu "), (r"\s+[–—-]\s+", ", "), (r"\s*/\s*(?=[A-Za-zÄÖÜäöü])", " oder ")]
+_SN_EINHEIT = [("°C", "Grad"), ("°F", "Grad Fahrenheit"), ("°", "Grad"), ("%", "Prozent"), ("€", "Euro"), ("$", "Dollar"),
+               ("km/h", "Kilometer pro Stunde"), ("m/s", "Meter pro Sekunde"), ("kWh", "Kilowattstunden"), ("kW", "Kilowatt"),
+               ("W", "Watt"), ("V", "Volt"), ("mAh", "Milliamperestunden"), ("mA", "Milliampere"), ("A", "Ampere"),
+               ("km", "Kilometer"), ("cm", "Zentimeter"), ("mm", "Millimeter"), ("m", "Meter"), ("kg", "Kilogramm"),
+               ("g", "Gramm"), ("ml", "Milliliter"), ("l", "Liter"), ("TB", "Terabyte"), ("GB", "Gigabyte"), ("MB", "Megabyte"),
+               ("KB", "Kilobyte"), ("kB", "Kilobyte"), ("GHz", "Gigahertz"), ("MHz", "Megahertz"), ("Hz", "Hertz"),
+               ("ms", "Millisekunden"), ("s", "Sekunden"), ("min", "Minuten"), ("h", "Stunden"), ("dB", "Dezibel"),
+               ("hPa", "Hektopascal"), ("mg", "Milligramm"), ("bpm", "Schläge pro Minute"), ("Mbit/s", "Megabit pro Sekunde")]
+_SN_EINHEIT_RX = "|".join(_re.escape(e) for e, _ in sorted(_SN_EINHEIT, key=lambda x: -len(x[0])))
+_SN_EINHEIT_D = dict(_SN_EINHEIT)
+_SN_VERS_VOR = r"(?:Version|Versionen|Vers\.|Stand|Update|Firmware|Release|Android|iOS|Windows|Python|Node|Jarvis|App|v|V)"
+
+
+def _sn_version(m) -> str:
+    teile = m.group("v").split(".")
+    pre = m.group("pre") or ""
+    if pre.strip() in ("v", "V"):
+        pre = "Version "
+    return pre + " Punkt ".join(_sn_zahl(t) for t in teile)
+
+
+def sprech_norm(text: str, lang: str = "de") -> str:
+    """Text so umschreiben, dass ihn eine Stimme richtig ausspricht: Versionen („2.19“ -> „zwei Punkt neunzehn“), Datum,
+    Uhrzeit, Dezimal- und Tausenderzahlen, Prozent/Einheiten, Nummern (#402), Abkürzungen, Zeichen. Nur Deutsch wird
+    ganz ausgeschrieben; Englisch bekommt nur Versionen und Zeichen."""
+    t = _re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]", "", str(text or ""))
+    t = _re.sub(r"https?://\S+", "Link", t)
+    t = _re.sub(r"[*_`#]+(?=\D)|[|~^]+", " ", t)   # Markdown, aber „#402“ bleibt
+    if lang != "de":
+        t = _re.sub(r"\bv?(\d+)\.(\d+)(?:\.(\d+))?\b(?!\.\d)", lambda m: " point ".join(x for x in m.groups() if x), t)
+        return _re.sub(r"\s{2,}", " ", t).strip()
+    for rx, ers in _SN_ABK:
+        t = _re.sub(rx, ers, t)
+    # Einheiten hinter Zahlen (auch € davor)
+    t = _re.sub(r"(\d)\s?(" + _SN_EINHEIT_RX + r")(?![A-Za-zÄÖÜäöüß])", lambda m: f"{m.group(1)} {_SN_EINHEIT_D[m.group(2)]}", t)
+    t = _re.sub(r"€\s?(\d+)", r"\1 Euro", t)
+    # Datum: 21.12.2026 / 21.12.26 / 21.12. -> einundzwanzigster Dezember zweitausendsechsundzwanzig
+    def _datum(m):
+        d, mo, j = int(m.group("d")), int(m.group("mo")), m.group("j")
+        if not (1 <= d <= 31 and 1 <= mo <= 12):
+            return m.group(0)
+        pre = (m.group("am") or "")
+        endung = "en" if _re.search(r"\b(am|vom|zum|bis zum|seit dem|ab dem|den)\s*$", pre, _re.I) else "er"
+        s = f"{pre}{ordnung_wort(d, endung)} {_SN_MONATE[mo - 1]}"
+        if j:
+            y = int(j) + (2000 if len(j) == 2 else 0)
+            s += " " + jahr_wort(y)
+        return s
+    t = _re.sub(r"(?P<am>\b(?i:am|vom|zum|bis zum|seit dem|ab dem|den)\s+)?\b(?P<d>\d{1,2})\.\s?(?P<mo>\d{1,2})\.(?:\s?(?P<j>\d{4}|\d{2})\b)?(?!\d)", _datum, t)
+    # ISO-Datum 2026-12-21
+    t = _re.sub(r"\b(\d{4})-(\d{2})-(\d{2})\b", lambda m: f"{ordnung_wort(int(m.group(3)))} {_SN_MONATE[int(m.group(2)) - 1]} "
+                f"{jahr_wort(int(m.group(1)))}" if 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(3)) <= 31 else m.group(0), t)
+    # Uhrzeit 18:30 (Uhr) -> achtzehn Uhr dreißig
+    t = _re.sub(r"\b([01]?\d|2[0-4]):([0-5]\d)(?::[0-5]\d)?(?:\s?Uhr\b)?",
+                lambda m: f"{zahl_wort(int(m.group(1))) if m.group(1) != '1' and int(m.group(1)) != 1 else 'ein'} Uhr"
+                          + ("" if m.group(2) == "00" else f" {zahl_wort(int(m.group(2)))}"), t)
+    # Versionen: mit Kennwort davor (Version 2.19, v2.19.3) oder drei/vier Teile (2.19.3) oder X.Y ohne Tausender-Gruppe
+    t = _re.sub(r"(?P<pre>" + _SN_VERS_VOR + r"\s?)(?P<v>\d+(?:\.\d+){1,3})\b(?!,\d)", _sn_version, t)
+    t = _re.sub(r"(?P<pre>)\b(?P<v>\d+\.\d+\.\d+(?:\.\d+)?)\b", _sn_version, t)
+    # Dezimalzahlen mit Komma: 3,5 -> drei Komma fünf
+    t = _re.sub(r"\b(\d{1,3}(?:\.\d{3})+|\d+),(\d+)\b", lambda m: f"{_sn_zahl(m.group(1).replace('.', ''))} Komma {_sn_ziffern(m.group(2)) if len(m.group(2)) > 2 else _sn_zahl(m.group(2)) if not m.group(2).startswith('0') else _sn_ziffern(m.group(2))}", t)
+    # Tausender mit Punkt: 1.000 / 12.500.000
+    t = _re.sub(r"\b\d{1,3}(?:\.\d{3})+\b(?!\.\d)", lambda m: zahl_wort(int(m.group(0).replace(".", ""))), t)
+    # übrige X.Y (keine Tausender, kein Datum): wie Version „zwei Punkt neunzehn“
+    t = _re.sub(r"(?P<pre>)\b(?P<v>\d+\.\d+)\b(?!\.\d)", _sn_version, t)
+    # Nummern #402 -> Nummer vierhundertzwei
+    t = _re.sub(r"#\s?(\d+)", r"Nummer \1", t)
+    # Bereiche 3-5 / 10–12 -> drei bis fünf
+    t = _re.sub(r"\b(\d+)\s?[–-]\s?(\d+)\b", r"\1 bis \2", t)
+    # Vorzeichen
+    t = _re.sub(r"(?<![\w\d])[-−](\d)", r"minus \1", t)
+    t = _re.sub(r"(?<![\w\d])\+(\d)", r"plus \1", t)
+    # Ordnungszahlen: „der 3. Versuch“ -> dritte
+    t = _re.sub(r"\b(?i:(der|die|das|den|dem|des|zum|zur|am|im|beim))\s+(\d{1,3})\.(?=\s+[A-Za-zÄÖÜäöü])",
+                lambda m: f"{m.group(1)} {ordnung_wort(int(m.group(2)), 'en' if m.group(1).lower() in ('den', 'dem', 'des', 'zum', 'zur', 'am', 'im', 'beim') else 'e')}", t)
+    # alle übrigen ganzen Zahlen ausschreiben (ein/eine vor Einheit bleibt „eins“ -> natürlicher: „ein Grad“)
+    # (1100–1999 wie Jahreszahlen gesprochen: „neunzehnhundertachtundneunzig“)
+    t = _re.sub(r"\b\d+\b", lambda m: jahr_wort(int(m.group(0))) if len(m.group(0)) == 4 and 1100 <= int(m.group(0)) <= 1999 else _sn_zahl(m.group(0)), t)
+    t = _re.sub(r"\beins (Grad|Prozent|Euro|Uhr|Kilometer|Meter|Stunde|Minute|Sekunde|Liter|Gigabyte|Megabyte)\b", r"ein \1", t)
+    t = _re.sub(r"\s*\(([^)]{1,80})\)", r", \1,", t)   # Klammern als Einschub
+    t = _re.sub(r",\s*([.!?])", r"\1", t)
+    t = _re.sub(r",\s*,", ",", t)
+    return _re.sub(r"\s{2,}", " ", t).strip()
+
+
+def _sprech_lang(voice: str, text: str) -> str:
+    """Sprache für die Aussprache-Regeln: englische Piper-Stimme -> en, Online-Stimme nach Text, sonst de."""
+    if voice.startswith("en_"):
+        return "en"
+    if voice in _CLOUD_VOICES:
+        return irisch_lang(text)
+    return "de"
+
+
 @app.api_route("/tts/{path:path}", methods=["GET", "POST"])
 async def tts_proxy(path: str, request: Request):
     """Weiterleitung an den lokalen Piper-Sprachdienst. Online-Stimmen („Irisch, warm“) erzeugt Jarvis selbst."""
@@ -918,6 +1092,11 @@ async def tts_proxy(path: str, request: Request):
             d = _json.loads(body or b"{}")
         except ValueError:
             d = {}
+        if isinstance(d, dict) and isinstance(d.get("text"), str) and d.get("norm", True) is not False:
+            # Zahlen, Versionen, Datum, Abkürzungen so, wie ein Mensch sie spricht (alle Stimmen, Geräte, HA)
+            d["text"] = sprech_norm(d["text"], _sprech_lang(str(d.get("voice") or ""), d["text"]))
+            d.pop("norm", None)
+            body = _json.dumps(d, ensure_ascii=False).encode()
         if isinstance(d, dict) and str(d.get("voice") or "") in _CLOUD_VOICES:
             try:
                 ls = float(d.get("length_scale") or 1.0)
@@ -2889,6 +3068,10 @@ def chat_system_prompt() -> str:
             f"höflichen, leicht trockenen britischen Butlers, und sprich den Nutzer mit {USER_TITLE} an. "
             "Antworte direkt auf das, was der Nutzer gerade gesagt hat, knapp und natürlich, meist in ein bis drei Sätzen, "
             "weil deine Antworten oft vorgelesen werden. Auf Smalltalk antwortest du kurz und freundlich. "
+            "Formuliere so, wie ein Mensch im Gespräch spricht: natürliche, flüssige Sätze statt Stichpunkten, keine Klammern, "
+            "keine Abkürzungen wie z. B. oder bzw., keine Aufzählungszeichen oder Sonderzeichen im gesprochenen Teil, "
+            "Zahlen nur so genau wie nötig (lieber „etwa zwanzig Grad“ als „19,7 °C“), Versionsnummern als 2.19 schreiben. "
+            "Variiere Satzanfänge und klinge nicht wie ein Formular. "
             "Erfinde keine Ereignisse, Nachrichten, Reisen oder Tätigkeiten, von denen du nichts weißt. "
             "Wenn du etwas nicht weißt, sag es. "
             f"Heute ist {_WEEKDAYS[now.weekday()]}, der {now:%d.%m.%Y}, es ist {now:%H:%M} Uhr.")
@@ -20734,6 +20917,24 @@ def _hud_shared_clean(vals: dict) -> dict:
         out["model"] = m  # lokales Ollama-Modell fuer alle Geraete, "" = Server-Standard
     if isinstance(vals.get("modelPicked"), bool):
         out["modelPicked"] = vals["modelPicked"]
+    # Stimme: einmal einstellen, gilt auf jedem Gerät und am Telefon
+    if vals.get("engine") in ("piper", "edge"):
+        out["engine"] = vals["engine"]
+    pv = vals.get("piperVoice")
+    if isinstance(pv, str) and (pv == "" or pv in _VOICE_IDS):
+        out["piperVoice"] = pv
+    sp = vals.get("piperSpeaker")
+    if isinstance(sp, str) and _re.fullmatch(r"[a-z_]{0,20}", sp):
+        out["piperSpeaker"] = sp
+    pr = vals.get("preset")
+    if isinstance(pr, str) and _re.fullmatch(r"[a-z_]{1,20}", pr):
+        out["preset"] = pr
+    fx = vals.get("fx")
+    if isinstance(fx, dict):
+        clean = {k: float(fx[k]) for k in ("tempo", "pitch", "expr", "pause", "reverb", "metal", "chorus", "bass", "treble", "volume")
+                 if isinstance(fx.get(k), (int, float)) and not isinstance(fx.get(k), bool) and -20 <= float(fx[k]) <= 20}
+        if clean:
+            out["fx"] = clean
     return out
 
 
@@ -53005,13 +53206,7 @@ _TEL_ABK = [(r"\bz\.\s?B\.", "zum Beispiel"), (r"\bca\.", "circa"), (r"\bbzw\.",
 
 def _tel_sprech_norm(text: str) -> str:
     """Text so, dass er am Telefon gut klingt: keine Emojis/Zeichen, Uhrzeiten und Abkürzungen ausgeschrieben."""
-    t = _re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]", "", str(text or ""))
-    t = _re.sub(r"\b([01]?\d|2[0-4]):([0-5]\d)(?:\s?Uhr\b)?",
-                lambda m: f"{int(m.group(1))} Uhr" + ("" if m.group(2) == "00" else f" {int(m.group(2))}"), t)
-    for rx, ers in _TEL_ABK:
-        t = _re.sub(rx, ers, t)
-    t = _re.sub(r"[*_`#|~^]+", " ", t)
-    return _re.sub(r"\s{2,}", " ", t).strip()
+    return sprech_norm(text, "de")   # gleiche Aussprache-Regeln wie im HUD (Zahlen, Versionen, Datum, Abkürzungen)
 
 
 def _tel_stimm_cfg() -> dict:
@@ -53022,6 +53217,9 @@ def _tel_stimm_cfg() -> dict:
     if c and jetzt - c["_t"] < 60:
         return c
     best, best_key = None, (-1, 0.0)
+    zentral = ((_kv_get(_HUD_SHARED_KEY, {}) or {}).get("vals") or {})
+    if isinstance(zentral, dict) and isinstance(zentral.get("fx"), dict) and zentral.get("engine", "piper") == "piper":
+        best, best_key = zentral, (9, 0.0)   # zentral eingestellte Stimme (gilt überall) hat Vorrang vor einzelnen Geräten
     try:
         for f in (DATA_DIR / "devices").glob("*.json"):
             try:
@@ -53043,7 +53241,7 @@ def _tel_stimm_cfg() -> dict:
         except (TypeError, ValueError):
             pass
     voice = str((best or {}).get("piperVoice") or "") or TEL_PIPER
-    c = {"voice": voice if _re.fullmatch(r"[A-Za-z_]+-[\w]+-[\w]+", voice) else TEL_PIPER, "speaker": str((best or {}).get("piperSpeaker") or ""),
+    c = {"voice": voice if _re.fullmatch(r"[A-Za-z_]+-[\w]+-[\w]+", voice) or voice in _CLOUD_VOICES else TEL_PIPER, "speaker": str((best or {}).get("piperSpeaker") or ""),
          "fx": fx, "_t": jetzt}
     _tel_state["stimm_cfg"] = c
     return c
@@ -53117,6 +53315,15 @@ async def _tel_piper(text: str, c: dict | None = None) -> bytes:
             "noise_w_scale": 0.8, "sentence_silence": max(0.22, min(0.6, fx["pause"] + 0.1))}
     if cfg["speaker"]:
         body["speaker"] = cfg["speaker"]
+    if cfg["voice"] in _CLOUD_VOICES:   # „Irisch, warm“ auch am Telefon
+        try:
+            audio, mt = await irisch_tts(sprech_norm(text, irisch_lang(text)), tempo=tempo)
+            if mt == "audio/wav":
+                return await asyncio.to_thread(_tel_klang, audio, fx["metal"], 1.0)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Telefon] Online-Stimme: {exc}", flush=True)
+        body["voice"] = IRISCH_ERSATZ
+        body.pop("speaker", None)
     async with httpx.AsyncClient(base_url=TTS, timeout=30.0) as cl:
         r = await cl.post("/synthesize", json=body)
     if r.status_code != 200 or not r.content:
@@ -78629,6 +78836,7 @@ async def ue_tts(request: Request):
     except Exception:  # noqa: BLE001
         d = {}
     text, lang = str(d.get("text") or "")[:1500].strip(), ue_code(d.get("lang"))
+    text = sprech_norm(text, "de" if lang == "de" else "en")
     vid = str(d.get("voice") or "") if lang == "de" and str(d.get("voice") or "") in _VOICE_IDS else UE_PIPER.get(lang, "")
     if not text or not vid:
         return JSONResponse({"detail": "Keine Stimme für diese Sprache"}, status_code=404)
