@@ -606,6 +606,16 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .kia-list .kia-a b { font-weight: 500; display: block; }
   .kia-list .kia-a small { display: block; font-size: 12px; opacity: .65; line-height: 1.4; overflow-wrap: anywhere; }
   .kia-list .kia-a small.jetzt { opacity: .9; color: var(--accent); } .kia-list .kia-a small.warn { color: var(--warn); opacity: 1; }
+  .kia-list .kia-a small.ok { color: var(--ok, #34d399); opacity: .9; } .kia-list .kia-a small.emp { color: var(--ok, #34d399); opacity: 1; margin-top: 3px; }
+  .kia-list .kia-a small .small-btn { padding: 2px 9px; font-size: 11.5px; margin-left: 6px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
+  .kia-basis { border: 1px solid var(--line-strong); border-radius: 12px; padding: 4px 13px 8px; margin: 8px 0; }
+  .kia-basis .kia-a { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 0; } .kia-basis .kia-a + .kia-a { border-top: 1px solid var(--line); }
+  .kia-basis .kia-a > div { flex: 1 1 220px; min-width: 0; } .kia-basis b { font-weight: 500; display: block; }
+  .kia-basis small { display: block; font-size: 12px; opacity: .65; line-height: 1.4; } .kia-basis small.warn { color: var(--warn); opacity: 1; }
+  .kia-basis select { flex: 0 1 230px; min-width: 0; max-width: 100%; } .kia-basis h5 { margin: 8px 0 2px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; opacity: .6; font-weight: 500; }
+  .kia-pruef { font-size: 12.5px; margin: 4px 0 8px; } .kia-pruef .kia-pr-h { margin: 6px 0 4px; font-weight: 500; }
+  .kia-pruef .kia-pr { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: space-between; padding: 4px 2px; border-bottom: 1px solid var(--line); }
+  .kia-pruef .kia-pr.ok span:first-child { color: var(--ok, #34d399); } .kia-pruef .kia-pr.warn span:first-child { color: var(--warn); }
   .kia-list .kia-a select { flex: 0 1 230px; min-width: 0; max-width: 100%; }
   .kia-mods .kia-m { border: 1px solid var(--line); border-radius: 12px; padding: 11px 13px; margin: 8px 0; }
   .kia-mods .kia-m.aktiv { border-color: var(--line-strong); background: rgba(var(--acc-rgb), .05); } .kia-mods .kia-m.off { opacity: .6; }
@@ -2934,12 +2944,14 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <section class="set-sec" data-scope="all" data-sec="ki-aufgaben">
     <h3>KI je Aufgabe</h3>
     <p class="hint">Für jede Art von Frage eine eigene KI: z. B. Claude fürs Programmieren, ein lokales Modell für Hintergrund-Arbeit, das unzensierte Modell nur „ohne Filter“. <b>Auto</b> = deine KI-Reihenfolge, aber eine KI, die für die Aufgabe schlecht geeignet ist, wird übersprungen. Fällt die gewählte KI aus, antwortet die nächste aus der Reihenfolge.</p>
+    <div class="kia-basis" id="kia-basis"></div>
     <div class="kia-opt" id="kia-opt"></div>
     <div class="kia-list" id="kia-list"><div class="mdl-load">Lädt …</div></div>
+    <div class="kia-pruef" id="kia-pruef"></div>
     <h4 class="set-sub">Meine Modelle</h4>
     <p class="hint">Werte jedes Modells und wofür es gut geeignet ist (Note 0 bis 5 je Aufgabe). Tempo und Selbsttest kommen aus „Optimieren“ bzw. „Bestes Modell finden“.</p>
     <div class="kia-mods" id="kia-mods"></div>
-    <p class="hint">Per Sprache: „Optimiere die KI-Modelle“, „Nimm Claude fürs Programmieren“, „Stell Bilder auf Auto“, „Welche KI nutzt du wofür?“, „Wofür ist Nemotron gut?“.</p>
+    <p class="hint">Per Sprache: „Optimiere die KI-Modelle“, „Nimm Claude fürs Programmieren“, „Nimm Qwen 3 Coder fürs Programmieren“ (wird geladen), „Stell Bilder auf Auto“, „Welche KI nutzt du wofür?“, „Prüfe die KI-Zuordnung“, „Wofür ist Nemotron gut?“. Im Chat steht unter jeder Antwort, welches Modell geantwortet hat.</p>
     </section>
 
     <section class="set-sec" data-scope="all" data-sec="ki-reihenfolge">
@@ -9802,18 +9814,44 @@ const KIA = (() => {
     opt.innerHTML = `<span><b>${o ? "Zuletzt optimiert: " + esc(new Date(o.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })) : "Noch nicht optimiert"}</b>` +
       `<small>${d.messen_laeuft ? "Die lokalen Modelle werden gerade gemessen, danach optimiert Jarvis noch einmal." : "Optimieren misst ungemessene lokale Modelle und stellt jede Aufgabe auf die am besten geeignete KI."}</small></span>` +
       `<button class="small-btn" data-kia-opt ${d.messen_laeuft ? "disabled" : ""}>${d.messen_laeuft ? "Misst …" : "Optimieren"}</button>` +
-      `<button class="small-btn" data-kia-auto>Alles auf Auto</button>`;
+      `<button class="small-btn" data-kia-auto>Alles auf Auto</button>` +
+      `<button class="small-btn" data-kia-pruef ${d.pruefung && d.pruefung.laeuft ? "disabled" : ""} title="Fragt jede Aufgabe einmal kurz und zeigt, welche KI wirklich antwortet">${d.pruefung && d.pruefung.laeuft ? "Prüft …" : "Zuordnung prüfen"}</button>`;
+    const sm = d.sprachmodell || {}, lokale = d.modelle.filter(m => m.lokal && m.zustand !== "passt_nicht");
+    const chatA = d.aufgaben.find(a => a.id === "chat") || {};
+    $("#kia-basis").innerHTML = `<h5>Grundmodelle</h5>` +
+      `<div class="kia-a"><div><b>Sprachmodell (aktives lokales Modell)</b><small>Läuft auf deinem Server, springt ein, wenn keine Internet-KI antwortet. Wechseln lädt und testet das Modell, klappt der Test nicht, bleibt das alte.</small>` +
+      (sm.laeuft ? `<small class="warn">${esc(sm.schritt || "Wird umgestellt …")}</small>` : "") + `</div>` +
+      `<select data-kia-sprach ${sm.laeuft ? "disabled" : ""} aria-label="Sprachmodell">${lokale.map(m => { const n = m.id === "lokal" ? sm.name : m.id.replace(/^ollama:/, "");
+        return `<option value="${esc(n)}" ${m.id === "lokal" ? "selected" : ""}>${esc(m.name)}${m.id === "lokal" ? " (aktiv)" : m.bereit ? "" : " (wird geladen)"}</option>`; }).join("")}</select></div>` +
+      `<div class="kia-a"><div><b>Chat-Modell (Gespräch)</b><small>Wer bei normalen Fragen im Chat zuerst antwortet. Gleiche Einstellung wie „Gespräch (Chat)“ unten.</small></div>` +
+      `<select data-kia-auf="chat" aria-label="Chat-Modell"><option value="auto">Auto${chatA.jetzt && chatA.jetzt.name ? " (" + esc(chatA.jetzt.name) + ")" : ""}</option>` +
+      d.modelle.filter(m => (m.bereit && !m.aus) || m.id === chatA.wahl || m.zustand === "laden").map(m => `<option value="${esc(m.id)}" ${m.id === chatA.wahl ? "selected" : ""}>${(chatA.empfohlen || {}).id === m.id ? "★ Empfohlen: " : ""}${esc(m.name)} · ${m.eignung.chat || 0}/5${m.bereit ? "" : " (wird geladen)"}</option>`).join("") + `</select></div>` +
+      `<div class="kia-a" id="kia-stt-row" hidden><div><b>Spracherkennung (was du sagst)</b><small>Whisper-Modell, das deine Sprache in Text umwandelt. Genauer = langsamer.</small><small class="warn" id="kia-stt-st" hidden></small></div>` +
+      `<select data-kia-stt aria-label="Spracherkennung"></select></div>`;
+    sttLoad();
     const bereit = d.modelle.filter(m => m.bereit && !m.aus);
+    const zust = m => m.aus ? " (aus)" : m.bereit ? "" : m.zustand === "passt_nicht" ? " (zu groß)" : m.zustand === "schluessel" ? " (Schlüssel fehlt)" : " (wird geladen)";
+    const zeit = t => new Date(t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
     $("#kia-list").innerHTML = d.aufgaben.map(a => {
-      const opts = [`<option value="auto">Auto${a.wahl === "auto" && a.jetzt && a.jetzt.name ? " (" + esc(a.jetzt.name) + ")" : ""}</option>`].concat(
-        d.modelle.filter(m => m.bereit && !m.aus || m.id === a.wahl).map(m => `<option value="${esc(m.id)}" ${m.id === a.wahl ? "selected" : ""}>${esc(m.name)} · ${m.eignung[a.id] || 0}/5${m.bereit ? "" : " (nicht bereit)"}</option>`));
-      const j = a.jetzt || {}, b = a.beste || {};
-      const tipp = b.id && j.id && b.id !== j.id && b.note > ((d.modelle.find(m => m.id === j.id) || { eignung: {} }).eignung[a.id] || 0)
-        ? `<small>Am besten geeignet: ${esc(b.name)} (${b.note}/5)</small>` : "";
+      const em = a.empfohlen || {}, note = m => m.eignung[a.id] || 0;
+      const sortiert = d.modelle.slice().sort((x, y) => (y.id === em.id) - (x.id === em.id) || (y.bereit && !y.aus) - (x.bereit && !x.aus) || note(y) - note(x));
+      const opts = [`<option value="auto">Auto${a.jetzt && a.jetzt.name ? " (" + esc(a.jetzt.name) + ")" : ""}</option>`].concat(sortiert.map(m =>
+        `<option value="${esc(m.id)}" ${m.id === a.wahl ? "selected" : ""} ${(m.zustand === "passt_nicht" || m.zustand === "schluessel" || m.aus) && m.id !== a.wahl ? "disabled" : ""}>` +
+        `${m.id === em.id ? "★ Empfohlen: " : ""}${esc(m.name)} · ${note(m)}/5${zust(m)}</option>`));
+      const j = a.jetzt || {}, z = a.zuletzt;
+      const emp = em.id && em.id !== a.wahl && !(a.wahl === "auto" && em.id === j.id)
+        ? `<small class="emp">★ Empfohlen: ${esc(em.name)} (${em.note}/5${em.bereit ? "" : ", wird beim Übernehmen geladen"}) <button class="small-btn" data-kia-nimm="${esc(a.id)}" data-ki="${esc(em.id)}">Übernehmen</button></small>`
+        : em.id ? `<small class="ok">★ Empfohlenes Modell ist eingestellt</small>` : "";
+      const wahlM = d.modelle.find(m => m.id === a.wahl);
+      const lad = wahlM && !wahlM.bereit && wahlM.zustand === "laden" ? `<small class="warn">${esc(wahlM.name)} wird geladen, bis dahin antwortet ${esc(j.name || "die nächste KI")}.</small>` : "";
+      const zl = z ? `<small class="${z.ok ? "ok" : "warn"}">Zuletzt (${zeit(z.t)}): ${esc(z.antwort_name)} hat geantwortet${z.ok ? " ✓" : z.gewaehlt_name ? ` statt ${esc(z.gewaehlt_name)} (Ersatz)` : ""}</small>` : "";
       return `<div class="kia-a"><div><b>${esc(a.name)}</b><small>${esc(a.info)}</small>` +
-        (j.name ? `<small class="jetzt">Antwortet jetzt: ${esc(j.name)}${j.wie === "auto" ? " (Auto hat umgestellt)" : ""}</small>` : `<small class="warn">Keine KI bereit</small>`) + tipp +
-        `</div><select data-kia-auf="${esc(a.id)}" aria-label="KI für ${esc(a.name)}" ${bereit.length ? "" : "disabled"}>${opts.join("")}</select></div>`;
+        (j.name ? `<small class="jetzt">Antwortet jetzt: ${esc(j.name)}${j.wie === "auto" ? " (Auto hat umgestellt)" : ""}</small>` : `<small class="warn">Keine KI bereit</small>`) + lad + emp + zl +
+        `</div><select data-kia-auf="${esc(a.id)}" aria-label="KI für ${esc(a.name)}">${opts.join("")}</select></div>`;
     }).join("");
+    const pr = d.pruefung;
+    $("#kia-pruef").innerHTML = !pr ? "" : `<div class="kia-pr-h">${pr.laeuft ? "Prüfung läuft …" : esc(pr.meldung || "")}</div>` + (pr.ergebnisse || []).map(e =>
+      `<div class="kia-pr ${e.ok ? "ok" : "warn"}"><span>${e.ok ? "✓" : "⚠"} ${esc(e.name)}</span><span>${e.antwort_name ? esc(e.antwort_name) : "keine Antwort" + (e.fehler ? ": " + esc(e.fehler) : "")}${e.ok ? "" : e.erwartet_name ? ` (erwartet ${esc(e.erwartet_name)})` : ""} · ${String(e.sekunden).replace(".", ",")} s</span></div>`).join("");
     const N = Object.fromEntries(d.aufgaben.map(a => [a.id, a.name]));
     $("#kia-mods").innerHTML = d.modelle.filter(m => m.lokal || m.bereit).map(m => {
       const tags = [m.lokal ? `<span class="tag">Lokal</span>` : `<span class="tag">Internet</span>`];
@@ -9829,7 +9867,13 @@ const KIA = (() => {
       return `<div class="kia-m ${m.aktiv ? "aktiv" : ""} ${m.bereit && !m.aus ? "" : "off"}"><div class="kia-h"><b>${esc(m.name)}</b>${tags.join("")}${go}</div>` +
         (m.kurz ? `<p class="kia-kurz">${esc(m.kurz)}</p>` : "") + `<div class="kia-w">${w}</div><div class="kia-e">${e}</div><div class="kia-gut">${gut}</div></div>`;
     }).join("") || `<div class="mdl-load">Keine Modelle gefunden.</div>`;
-    clearTimeout(timer); if (d.messen_laeuft) timer = setTimeout(load, 8000);
+    clearTimeout(timer); if (d.messen_laeuft || (d.pruefung && d.pruefung.laeuft) || d.modelle.some(m => m.zustand === "laden" && d.aufgaben.some(a => a.wahl === m.id))) timer = setTimeout(load, 8000);
+  }
+  async function sttLoad() {
+    try { const j = await (await fetch("/stt/model", { cache: "no-store" })).json(); const sel = $("[data-kia-stt]"); if (!sel || !j.models) return;
+      sel.innerHTML = j.models.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join(""); sel.value = j.loading || j.wanted || j.model;
+      $("#kia-stt-row").hidden = false; const st = $("#kia-stt-st"), t = j.loading ? `Lädt ${j.loading} … (bis dahin erkennt ${j.model} weiter)` : j.error ? "Fehler: " + j.error : "";
+      st.hidden = !t; st.textContent = t; } catch {}
   }
   async function load() {
     if (!$("#kia-list")) return;
@@ -9841,11 +9885,22 @@ const KIA = (() => {
       d = j; render(); toast(j.meldung || msg(j)); }
     catch (e) { toast("Ging nicht: " + (e.message || e)); load(); }
   }
-  document.addEventListener("change", e => {
+  document.addEventListener("change", async e => {
+    if (e.target.closest("[data-kia-stt]")) {
+      try { const r = await jpost("/stt/model", { model: e.target.value }); if (!r.ok) throw 0; toast("Spracherkennung wird umgestellt …"); if (typeof STTM !== "undefined") STTM.load(true); setTimeout(sttLoad, 1500); }
+      catch { toast("Spracherkennung konnte nicht umgestellt werden"); } return;
+    }
+    if (e.target.closest("[data-kia-sprach]")) {
+      try { const r = await jpost("/j/model/update", { ziel: e.target.value, vorne: false }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status);
+        toast("Sprachmodell wird geladen und getestet …"); if (typeof MDL !== "undefined") MDL.load(); setTimeout(load, 1500); }
+      catch (err) { toast("Sprachmodell: " + (err.message || err)); load(); } return;
+    }
     const s = e.target.closest("[data-kia-auf]"); if (!s) return;
     send("/j/ki/aufgaben", { aufgabe: s.dataset.kiaAuf, ki: s.value }, "PUT", j => `${j.aufgabe}: ${j.wahl === "auto" ? "Auto" : j.jetzt}`);
   });
   document.addEventListener("click", async e => {
+    const pf = e.target.closest("[data-kia-pruef]"); if (pf && !pf.disabled) { pf.disabled = true; pf.textContent = "Prüft …"; return send("/j/ki/aufgaben/pruefen", {}, "POST", () => "Prüfung läuft"); }
+    const nm = e.target.closest("[data-kia-nimm]"); if (nm) { nm.disabled = true; return send("/j/ki/aufgaben", { aufgabe: nm.dataset.kiaNimm, ki: nm.dataset.ki }, "PUT", j => `${j.aufgabe}: ${j.jetzt || "gewählt"}`); }
     const o = e.target.closest("[data-kia-opt]"); if (o && !o.disabled) { o.disabled = true; o.textContent = "Optimiert …"; return send("/j/ki/optimieren", { messen: true }, "POST", () => "Optimiert"); }
     if (e.target.closest("[data-kia-auto]") && d) {
       for (const a of d.aufgaben) if (a.wahl !== "auto") await jpost("/j/ki/aufgaben", { aufgabe: a.id, ki: "auto" }, "PUT").catch(() => {});
@@ -9996,19 +10051,29 @@ const MDL = (() => {
     }
     box.innerHTML = h;
   }
-  function upd(j) {  // Update-Stand JEDES geladenen Modells, einzeln oder alle auf einmal aktualisieren
+  function upd(j) {  // Update-Stand JEDES geladenen Modells (auch neu geladener), Nachfolger und noch nicht geladene Modelle
     const p = j.pruefung, box = $("#mdl-upd"), dis = j.laeuft ? "disabled" : "";
     if (!p) { box.innerHTML = `<div class="mdl-u-row"><span>Noch nicht gesucht. Tippe unten auf „Alle Modelle prüfen“.</span></div>`; return; }
     const M = (p.modelle && p.modelle.length) ? p.modelle : [{ name: p.modell, titel: nice(p.modell, j), aktiv: true, da: !!(p.update && p.update.da), groesse: (p.update || {}).groesse, fehler: p.fehler }];
-    const inst = new Set([j.modell, ...(j.installiert || [])]), rows = M.filter(x => inst.has(x.name));
-    const n = rows.filter(x => x.da).length, nf = (p.nachfolger || []).filter(x => x.passt).length;
-    box.innerHTML = `<div class="mdl-u-head"><span>${n ? `<span class="warn">${n} von ${rows.length} Modell${rows.length > 1 ? "en" : ""} mit neuer Version</span>` : `Alle ${rows.length} Modell${rows.length > 1 ? "e sind" : " ist"} aktuell.`}` +
-      `${nf ? ` <span class="warn">${nf} neueres Modell${nf > 1 ? "e" : ""} oben in der Liste.</span>` : ""}<small>Zuletzt geprüft: ${new Date(p.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</small></span>` +
-      `${n > 1 ? `<button class="small-btn" data-mdl-alle ${dis}>Alle aktualisieren</button>` : ""}</div>` +
-      rows.map(x => `<div class="mdl-u-row"><span><b>${esc(x.titel || nice(x.name, j))}</b>${x.aktiv ? ` <span class="tag">Aktiv</span>` : ""}` +
-        `<small>${esc(x.name)} · ${x.da ? `<span class="warn">neue Version${x.groesse ? " (" + gb(x.groesse) + ")" : ""}</span>` : x.fehler ? esc(x.fehler) : "aktuell ✓"}</small></span>` +
-        (x.da ? (x.aktiv ? `<button class="small-btn" data-mdl-up="" ${dis} title="Mit Sicherung und Test">Aktualisieren</button>`
-                         : `<button class="small-btn" data-mdl-pull="${esc(x.name)}" ${dis}>Aktualisieren</button>`) : "") + `</div>`).join("");
+    const inst = [...new Set([j.modell, ...(j.installiert || [])])].filter(n => n && !NOCHAT.test(n));
+    const rows = inst.map(n => M.find(x => x.name === n) || { name: n, titel: nice(n, j), aktiv: n === j.modell, neu: true });
+    const n = rows.filter(x => x.da).length, offen = rows.filter(x => x.neu).length;
+    const zeile = (x, rechts, sub) => `<div class="mdl-u-row"><span><b>${esc(x.titel || nice(x.name, j))}</b>${x.aktiv ? ` <span class="tag">Aktiv</span>` : ""}<small>${esc(x.name)} · ${sub}</small></span>${rechts}</div>`;
+    let h = `<div class="mdl-u-head"><span>${n ? `<span class="warn">${n} von ${rows.length} Modell${rows.length > 1 ? "en" : ""} mit neuer Version.</span>` : `Alle ${rows.length} geladenen Modell${rows.length > 1 ? "e sind" : " ist"} aktuell.`}` +
+      `${offen ? ` <span class="warn">${n ? "· " : ""}${offen} neu geladene${offen > 1 ? " Modelle werden" : "s Modell wird"} gerade geprüft.</span>` : ""}<small>Zuletzt geprüft: ${new Date(p.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</small></span>` +
+      `${n ? `<button class="small-btn" data-mdl-alle ${dis}>${n > 1 ? "Alle aktualisieren" : "Aktualisieren"}</button>` : ""}</div>`;
+    h += rows.map(x => zeile(x, x.da ? (x.aktiv ? `<button class="small-btn" data-mdl-up="" ${dis} title="Mit Sicherung und Test">Aktualisieren</button>`
+                         : `<button class="small-btn" data-mdl-pull="${esc(x.name)}" ${dis}>Aktualisieren</button>`) : "",
+      x.neu ? "noch nicht geprüft, wird geprüft …" : x.da ? `<span class="warn">neue Version${x.groesse ? " (" + gb(x.groesse) + ")" : ""}</span>` : x.fehler ? `<span class="warn">${esc(x.fehler)}</span>` : "aktuell ✓")).join("");
+    const nf = (p.nachfolger || []).filter(x => !x.installiert && !inst.includes(x.name));
+    if (nf.length) h += `<div class="mdl-u-head"><span>Neuere Versionen deiner Modelle</span></div>` + nf.map(x => zeile({ name: x.name }, x.passt === false ? "" :
+      `<button class="small-btn" data-mdl-pull="${esc(x.name)}" ${dis}>Laden</button>`, `Nachfolger von ${esc(nice(x.von || p.modell, j))}${x.groesse ? " · " + gb(x.groesse) : ""}${x.passt === false ? ` · <span class="warn">${esc(x.info || "passt nicht")}</span>` : ""}`)).join("");
+    const al = (p.alternativen || j.alternativen || []).filter(a => !inst.includes(a.name));
+    if (al.length) h += `<div class="mdl-u-head"><span>Noch nicht geladen<small>Weitere Modelle für deinen Server. „Laden“ holt das Modell, das aktive bleibt.</small></span></div>` +
+      al.map(a => zeile(a, a.passt === false ? "" : `<button class="small-btn" data-mdl-pull="${esc(a.name)}" ${dis}>Laden</button>`,
+        `${esc(String(a.info || "").replace(/^NVIDIA,\s*/, ""))}${a.groesse ? " · " + gb(a.groesse) : ""}${a.passt === false ? ` · <span class="warn">passt nicht: ${esc(a.platz || "zu groß")}</span>` : a.platz && a.passt == null ? ` · ${esc(a.platz)}` : ""}`)).join("");
+    box.innerHTML = h;
+    if (offen && !j.laeuft) { clearTimeout(timer); timer = setTimeout(load, 8000); }
   }
   function show(j) {
     if (!j || !$("#mdl-hero")) return; last = j;
@@ -10055,7 +10120,7 @@ const MDL = (() => {
     if (e.target.closest("#btn-mdl-check")) check();
     const bn = e.target.closest("[data-mdl-bench]"); if (bn && !bn.disabled) post("/j/model/bench", { neue: bn.dataset.mdlBench === "neue" }, "Teste die Modelle …");
     const al = e.target.closest("[data-mdl-alle]"); if (al && !al.disabled) post("/j/model/alle", {}, "Alle Modelle werden aktualisiert …");
-    const pl = e.target.closest("[data-mdl-pull]"); if (pl && !pl.disabled) post("/j/model/laden", { name: pl.dataset.mdlPull }, "Wird aktualisiert …");
+    const pl = e.target.closest("[data-mdl-pull]"); if (pl && !pl.disabled) { const lad = pl.textContent === "Laden"; pl.disabled = true; pl.textContent = lad ? "Lädt …" : "Aktualisiert …"; post("/j/model/laden", { name: pl.dataset.mdlPull }, lad ? "Wird auf den Server geladen …" : "Wird aktualisiert …"); }
     const b = e.target.closest("[data-mdl-up]"); if (b && !b.disabled) up(b.dataset.mdlUp, b.dataset.mdlVorne);
   });
   setTimeout(load, 2500);

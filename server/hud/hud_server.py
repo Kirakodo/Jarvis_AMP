@@ -48098,7 +48098,7 @@ def _mdl_alias(ziel: str) -> str:
 def _mdl_successors(name: str) -> list[str]:
     """Mögliche Nachfolger in derselben Größe: qwen3.5:4b -> qwen3.6:4b, qwen3.7:4b, qwen3.8:4b, qwen4:4b."""
     ns, repo, tag = _mdl_split(name)
-    m = _re.fullmatch(r"([a-z][a-z\-]*?)(\d+)(?:\.(\d+))?([a-z\-]*)", repo)
+    m = _re.fullmatch(r"([a-z][a-z\-]*?)(\d+)(?:\.(\d+))?([a-z\-]*)", repo, _re.I)
     if not m:
         return []
     base, maj, mi, rest = m.group(1), int(m.group(2)), m.group(3), m.group(4)
@@ -48170,9 +48170,15 @@ async def model_check(notify: bool = False) -> dict:
             ld = str((local.get(main) or local.get(main + ":latest") or {}).get("digest") or "")
             fit, why = _mdl_fit(cur["size"])
             res["update"] = {"da": bool(ld) and ld != cur["digest"], "groesse": cur["size"], "passt": fit, "info": why}
-        cands = _mdl_successors(main)
-        alts = [a for a in _MDL_ALTERNATIVEN + _MDL_KANDIDATEN if a["name"] != main]
         weitere = [n for n, m in local.items() if n != main and _is_chat_model(m) and not _re.search(_MDL_KOPIE, n)]
+        # Nachfolger (gleiche Größe, neuere Version) für JEDES geladene Modell, nicht nur das aktive
+        von: dict[str, str] = {}
+        for b in [main] + weitere:
+            for n in _mdl_successors(b):
+                if n not in local and n != main:
+                    von.setdefault(n, b)
+        cands = list(von)
+        alts = [a for a in _MDL_ALTERNATIVEN + _MDL_KANDIDATEN if a["name"] != main]
         found = await asyncio.gather(*[_mdl_remote(c, n) for n in cands])
         found_alt = await asyncio.gather(*[_mdl_remote(c, a["name"]) for a in alts])
         found_w = await asyncio.gather(*[_mdl_remote(c, n) for n in weitere])
@@ -48189,7 +48195,10 @@ async def model_check(notify: bool = False) -> dict:
     for n, f in zip(cands, found):
         if f and not f.get("fehler"):
             fit, why = _mdl_fit(f["size"])
-            res["nachfolger"].append({"name": n, "groesse": f["size"], "passt": fit, "info": why, "installiert": n in local})
+            res["nachfolger"].append({"name": n, "groesse": f["size"], "passt": fit, "info": why, "installiert": n in local, "von": von.get(n, main)})
+    for x in res["modelle"]:
+        x["geprueft"] = res["t"]
+        x["nachfolger"] = [y["name"] for y in res["nachfolger"] if y.get("von") == x["name"]]
     for a, f in zip(alts, found_alt):
         if f and not f.get("fehler"):
             fit, why = _mdl_fit(f["size"])
@@ -48452,6 +48461,8 @@ async def _tempo_waechter(messen: bool = False) -> str:
 _MDL_KANDIDATEN = [  # gute Modelle für Server ohne Grafikkarte (MoE: wenige aktive Parameter = schnell auf der CPU)
     {"name": "gemma4:26b", "titel": "Google Gemma 4 (26B)", "info": "Google, MoE mit 4B aktiv, versteht Bilder, Werkzeuge, ca. 18 GB"},
     {"name": "qwen3.6:35b", "titel": "Qwen 3.6 (35B)", "info": "Alibaba, MoE mit 3B aktiv, Werkzeuge, stark im Denken, ca. 24 GB"},
+    {"bei_bedarf": True, "name": "qwen3-coder:30b", "titel": "Qwen 3 Coder (30B)",
+     "info": "Alibaba, fürs Programmieren, MoE mit 3B aktiv, Werkzeuge, 256K Kontext, ca. 19 GB"},
 ]
 
 
@@ -48652,9 +48663,25 @@ def _mdl_status() -> dict:
             "waechter": _kv_get("tempo_waechter_last", None), "bench_last": _kv_get("model_bench_last", None), "bench_plan": _kv_get("model_bench_plan", None)}
 
 
+_mdl_recheck = {"t": 0.0}
+
+
+def _mdl_recheck_wenn_neu() -> None:
+    """Neu geladene Modelle fehlen in der letzten Update-Prüfung: einmal im Hintergrund neu prüfen (höchstens alle 2 Min)."""
+    if IS_PC or _mdl_lock.locked() or time.time() - _mdl_recheck["t"] < 120:
+        return
+    p = _kv_get("model_check", None) or {}
+    geprueft = {x.get("name") for x in (p.get("modelle") or [])}
+    inst = {n for n in _ollama_inst["names"] if not _NO_CHAT_RE.search(n) and not _re.search(_MDL_KOPIE, n)} | {LOCAL_MODEL}
+    if not p or inst - geprueft:
+        _mdl_recheck["t"] = time.time()
+        asyncio.create_task(model_check())
+
+
 @app.get("/j/model/status")
 async def j_model_status():
     await _ollama_installed_refresh()
+    _mdl_recheck_wenn_neu()
     return JSONResponse(_mdl_status())
 
 
@@ -48836,7 +48863,7 @@ async def _t_modell_update(a, ctx):
     if act.startswith("pr") or act in ("check", "suchen"):
         r = await model_check()
         return {"modell": r["modell"], "update_da": bool(r["update"] and r["update"]["da"]),
-                "nachfolger": [f"{x['name']} ({x['info']})" for x in r["nachfolger"]],
+                "nachfolger": [f"{x['name']} (Nachfolger von {x.get('von', r['modell'])}; {x['info']})" for x in r["nachfolger"]],
                 "weitere_modelle": [f"{x['titel']} = {x['name']} ({x['info']}; {x['platz']})" for x in r.get("alternativen", [])],
                 "geladene_modelle": [f"{x['titel']}: " + ("neue Version da" if x["da"] else x["fehler"] or "aktuell") for x in r.get("modelle", [])],
                 "fehler": r["fehler"] or None}
@@ -48846,7 +48873,7 @@ async def _t_modell_update(a, ctx):
             return await model_update_alle()
         if not ziel:
             chk = _kv_get("model_check", None) or await model_check()
-            best = [x for x in chk.get("nachfolger", []) if x["passt"]]
+            best = [x for x in chk.get("nachfolger", []) if x["passt"] and x.get("von", chk.get("modell")) == chk.get("modell")]
             if best and not (chk.get("update") or {}).get("da"):
                 ziel = best[0]["name"]
         if _mdl_lock.locked():
@@ -103332,7 +103359,7 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
 # - Optimieren: misst ungemessene lokale Modelle (im Hintergrund) und stellt jede Aufgabe auf die am besten geeignete KI.
 # Speicher: kv ki_aufgaben {aufgabe: "auto" | KI-Id}, kv ki_optimiert (letzte Optimierung). Werkzeug ki_aufgaben.
 KI_AUFGABEN = [
-    ("chat", "Gespräch", "Normale Fragen, Smalltalk, Home Assistant, alles ohne besondere Art", True),
+    ("chat", "Gespräch (Chat)", "Normale Fragen, Smalltalk, Home Assistant, alles ohne besondere Art", True),
     ("code", "Programmieren", "Code schreiben und erklären, Fehler finden, Skripte, Repos", True),
     ("denken", "Rechnen & Planen", "Mathe, Logik, mehrteilige Aufgaben, die Schritt für Schritt gelöst werden", True),
     ("text", "Texte schreiben", "Mails, Briefe, Geschichten, Gedichte, Bewerbungen", True),
@@ -103460,16 +103487,22 @@ async def _kia_modelle(s: dict | None = None) -> list[dict]:
     tags = await _mdl_local() if not IS_PC else {}
     bench = _kv_get("model_bench", {}) or {}
     names = {x["id"]: x for x in _ai_order_names(s)}
+    chk = {a["name"]: a for a in ((_kv_get("model_check", None) or {}).get("alternativen") or [])}
     out = []
-    for p in _kia_prev_order_full(s):
-        x = names.get(p) or {"id": p, "name": p, "bereit": False, "aus": False, "zustand": "", "lokal": bool(_ai_local_model(p))}
+    for p in _kia_alle_ids(s):
         m = _ai_local_model(p)
+        a = chk.get(m or "") or {}
+        x = names.get(p) or {"id": p, "name": _ai_local_title(m) if m else p, "bereit": False, "aus": False, "lokal": bool(m),
+                             "zustand": "passt_nicht" if a.get("passt") is False else "laden"}
         werte: list[list[str]] = []
         if m:
             t = tags.get(m) or {}
             show = await _kia_show_info(m) if t else {}
             b = bench.get(m) or {}
-            e, hin, her, kurz = _kia_lokal_eignung(m, int(t.get("size") or 0), show, b)
+            e, hin, her, kurz = _kia_lokal_eignung(m, int(t.get("size") or a.get("groesse") or 0), show, b)
+            info = next((k.get("info", "") for k in _MDL_ALTERNATIVEN + _MDL_KANDIDATEN if k["name"] == m), "")
+            if info and not t:
+                kurz = info
             det = show.get("details") or t.get("details") or {}
             faehig = set(show.get("faehig") or [])
             werte.append(["Art", "Lokal auf deinem Server" + (" · aktives Modell" if p == "lokal" else "")])
@@ -103489,7 +103522,9 @@ async def _kia_modelle(s: dict | None = None) -> list[dict]:
             werte.append(["Tempo", f"{_kia_zahl(b['tempo'])} Wörter/s" if b.get("tempo") else "noch nicht gemessen"])
             if b.get("t"):
                 werte.append(["Selbsttest", "bestanden" if b.get("ok") else "nicht bestanden" + (f" ({b['fehler']})" if b.get("fehler") else "")])
-            werte.append(["Stärke", f"{_mdl_staerke(m, int(t.get('size') or 0))}/5"])
+            if not t and a.get("groesse"):
+                werte.append(["Größe", _kia_gb(a["groesse"]) + " (Download)"])
+            werte.append(["Stärke", f"{_mdl_staerke(m, int(t.get('size') or a.get('groesse') or 0))}/5"])
             werte.append(["Kosten", "kostenlos, Daten bleiben bei dir"])
             if not t:
                 hin.insert(0, "noch nicht auf dem Server geladen" if x.get("zustand") != "passt_nicht" else "zu groß für den Server")
@@ -103511,6 +103546,14 @@ async def _kia_modelle(s: dict | None = None) -> list[dict]:
                     "aus": bool(x.get("aus")), "zustand": x.get("zustand", ""), "erste": bool(x.get("erste")), "werte": werte,
                     "eignung": e, "gut": gut, "schwach": schwach, "kurz": kurz, "hinweise": hin})
     return out
+
+
+def _kia_alle_ids(s: dict) -> list[str]:
+    """Reihenfolge + jedes bekannte, noch nicht geladene Modell (Kandidaten wie Gemma 4, Qwen 3 Coder) zum Auswählen."""
+    base = _kia_prev_order_full(s)
+    extra = [] if IS_PC else [f"ollama:{k['name']}" for k in _MDL_ALTERNATIVEN + _MDL_KANDIDATEN
+                              if k["name"] != LOCAL_MODEL and f"ollama:{k['name']}" not in base]
+    return base + list(dict.fromkeys(extra))
 
 
 def _kia_wahl() -> dict:
@@ -103592,17 +103635,28 @@ def _kia_text_of(content) -> tuple[str, bool]:
     return str(content or ""), False
 
 
+_KIA_R_SYS_CODE = _re.compile(r"programmier|quellcode|code-?review|codebasis|repository|\brepo\b|entwickler-?agent|softwareentwick|"
+                              r"\bdiff\b|commit|unit-?test|refactor", _re.I)
+_KIA_R_SYS_UEB = _re.compile(r"übersetz|uebersetz|dolmetsch|translat", _re.I)
+
+
 def ki_aufgabe_erkennen(text: str, bild: bool = False, intern: bool = False, json_mode: bool = False, system: str = "") -> str:
-    """Art der Frage -> Aufgabe. intern = Aufruf ohne Gespräch (Hintergrund-Arbeit oder kurze Entscheidung)."""
+    """Art der Frage -> Aufgabe. intern = Aufruf ohne Gespräch (Hintergrund-Arbeit oder kurze Entscheidung).
+    Bei internen Aufrufen zählt auch die Anweisung (System-Text): Programmier-KI -> Programmieren, Live-Übersetzer -> Übersetzen."""
     t = (text or "")[:4000]
+    sy = (system or "")[:3000]
     if _KIA_R_FREI.search(t):
         return "frei"
     if bild:
         return "bild"
     if intern:
+        if _KIA_R_SYS_UEB.search(sy):
+            return "uebersetzen"
+        if _KIA_R_SYS_CODE.search(sy):
+            return "code"
         if json_mode:
             return "schnell"
-        if _KIA_R_HINTER.search(system[:3000] + " " + t[:1500]):
+        if _KIA_R_HINTER.search(sy + " " + t[:1500]):
             return "hintergrund"
     if _KIA_R_UEB.search(t):
         return "uebersetzen"
@@ -103631,24 +103685,99 @@ def _ai_order_full(s: dict) -> list[str]:  # noqa: F811
     return [p] + [x for x in base if x != p] if p and p in base else base
 
 
+def _kia_lokal_pick(aufgabe: str, s: dict) -> str:
+    """Nur lokale KIs erlaubt (z. B. Programmier-KI „nur lokal“): bestes lokales Modell für die Aufgabe (Modellname)."""
+    order = [p for p in _kia_prev_order_full(s) if _ai_local_model(p) and _kia_bereit(s, p)]
+    if not order:
+        return ""
+    w = _kia_wahl().get(aufgabe, "auto")
+    if w in order:
+        return _ai_local_model(w)
+    noten = {p: (0 if _kia_nur_frei(p, aufgabe) else _kia_note_schnell(s, p, aufgabe)) for p in order}
+    p = order[0] if noten[order[0]] >= _KIA_GUT else max(order, key=lambda x: (noten[x], -order.index(x)))
+    return _ai_local_model(p)
+
+
+# Protokoll: welche KI hat bei welcher Aufgabe wirklich geantwortet (Sven: „macht dieses Modell auch diese Arbeit?“)
+_kia_log: list[dict] = []
+_KIA_USED: contextvars.ContextVar[dict | None] = contextvars.ContextVar("jarvis_ki_benutzt", default=None)
+
+
+def _kia_id_of(provider: str, model: str) -> str:
+    if provider in ("ollama", "lokal") or (not provider and model):
+        return "lokal" if model == LOCAL_MODEL else f"ollama:{model}"
+    return provider
+
+
+def _kia_name_of(p: str) -> str:
+    m = _ai_local_model(p)
+    return _ai_local_title(m) if m else _PROV_NAMES.get(p, p)
+
+
+def _kia_merken(aufgabe: str, gewaehlt: str, antwort: str, art: str) -> None:
+    if not aufgabe or not antwort:
+        return
+    _kia_log.append({"t": int(time.time()), "aufgabe": aufgabe, "gewaehlt": gewaehlt, "antwort": antwort, "art": art,
+                     "ok": not gewaehlt or gewaehlt == antwort})
+    del _kia_log[:-60]
+
+
+_kia_prev_ai_stream = _ai_stream
+
+
+async def _ai_stream(conf: dict, messages: list, max_tokens: int, temperature: float, timeout: float):  # noqa: F811
+    u = _KIA_USED.get()
+    if u is not None:
+        u["conf"] = conf
+    async for piece in _kia_prev_ai_stream(conf, messages, max_tokens, temperature, timeout):
+        yield piece
+
+
+_kia_prev_ai_call = _ai_call
+
+
+async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: float, timeout: float) -> str | None:  # noqa: F811
+    u = _KIA_USED.get()
+    if u is not None:
+        u["conf"] = conf
+    return await _kia_prev_ai_call(conf, messages, max_tokens, temperature, timeout)
+
+
 _kia_prev_ai_chat = ai_chat
 
 
 async def ai_chat(messages: list, max_tokens: int = 300, temperature: float = 0.8, external: bool = True,  # noqa: F811
                   timeout: float = 45.0, json_mode: bool = False) -> dict:
     t = _KI_TASK.get()
-    if not t and external:
+    if not t:
         users = [m for m in messages if m.get("role") == "user"]
         txt, bild = _kia_text_of(users[-1].get("content")) if users else ("", False)
         sysm = " ".join(_kia_text_of(m.get("content"))[0] for m in messages if m.get("role") == "system")
         t = ki_aufgabe_erkennen(txt, bild, intern=True, json_mode=json_mode, system=sysm)
     tok = _KI_TASK.set(t)
+    tok_u = _KIA_USED.set(None)  # eigene Antwort, zählt nicht als Antwort eines laufenden Gesprächs
+    gew = ""
     try:
-        r = await _kia_prev_ai_chat(messages, max_tokens, temperature, external, timeout, json_mode)
+        s = _secrets_load()
+        if not t:
+            r = await _kia_prev_ai_chat(messages, max_tokens, temperature, external, timeout, json_mode)
+        elif not external and not IS_PC:  # nur lokal: das lokale Modell der Aufgabe statt immer des aktiven
+            await _ollama_installed_refresh()
+            m = _kia_lokal_pick(t, s)
+            gew = _kia_id_of("ollama", m) if m else ""
+            r = await _ai_local_once(messages, max_tokens, temperature, json_mode, m) if m and m != LOCAL_MODEL else {}
+            if not (r or {}).get("text"):
+                r = await _kia_prev_ai_chat(messages, max_tokens, temperature, external, timeout, json_mode)
+        else:
+            gew = (ki_aufgabe_pick(t, s) or {}).get("id", "")
+            r = await _kia_prev_ai_chat(messages, max_tokens, temperature, external, timeout, json_mode)
     finally:
+        _KIA_USED.reset(tok_u)
         _KI_TASK.reset(tok)
     if t and isinstance(r, dict):
         r.setdefault("aufgabe", t)
+        if r.get("text"):
+            _kia_merken(t, gew, _kia_id_of(str(r.get("provider") or ("ollama" if r.get("source") == "lokal" else "")), str(r.get("model") or "")), "intern")
     return r
 
 
@@ -103657,22 +103786,34 @@ _kia_prev_agent_events = agent_events
 
 async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811
     t = _KI_TASK.get()
-    if not t and not ctx.get("no_external"):
+    if not t:
         users = [m for m in convo if m.get("role") == "user"]
         txt, bild = _kia_text_of(users[-1].get("content")) if users else ("", False)
         t = ki_aufgabe_erkennen(str(ctx.get("text") or txt), bild or bool(ctx.get("image") or ctx.get("bild")))
     ctx.setdefault("ki_aufgabe", t)
+    used: dict = {}
+    gew = ""
+    try:
+        gew = (ki_aufgabe_pick(t) or {}).get("id", "") if t else ""
+    except Exception:  # noqa: BLE001
+        pass
     gen = _kia_prev_agent_events(convo, ctx, stream)
     while True:
         tok = _KI_TASK.set(t)
+        tok2 = _KIA_USED.set(used)
         try:
             ev = await gen.__anext__()
         except StopAsyncIteration:
             return
         finally:
+            _KIA_USED.reset(tok2)
             _KI_TASK.reset(tok)
-        if t and isinstance(ev, dict) and ev.get("t") == "done" and t != "chat":
-            ev = {**ev, "aufgabe": _KIA_NAME.get(t, t)}
+        if t and isinstance(ev, dict) and ev.get("t") == "done" and used.get("conf"):
+            c = used["conf"]
+            wer = _kia_id_of(str(c.get("provider") or ""), str(c.get("model") or ""))
+            _kia_merken(t, gew, wer, "gespräch")
+            via = _kia_name_of(wer) + (" (lokal)" if _ai_local_model(wer) else "") + (" · Werkzeuge" if "Werkzeuge" in str(ev.get("via") or "") else "")
+            ev = {**ev, "via": via + (f" · {_KIA_NAME.get(t, t)}" if t != "chat" else ""), "aufgabe": _KIA_NAME.get(t, t), "modell": wer}
         yield ev
 
 
@@ -103681,9 +103822,11 @@ _kia_prev_tool_run = tool_run
 
 async def tool_run(name: str, args, ctx: dict, confirmed: bool = False) -> dict:  # noqa: F811 - Werkzeuge ohne Aufgaben-Weiche
     tok = _KI_TASK.set("")  # Werkzeuge erkennen ihre eigene Aufgabe (und speichern die Reihenfolge nie umsortiert)
+    tok_u = _KIA_USED.set(None)
     try:
         return await _kia_prev_tool_run(name, args, ctx, confirmed)
     finally:
+        _KIA_USED.reset(tok_u)
         _KI_TASK.reset(tok)
 
 
@@ -103743,11 +103886,75 @@ async def ki_aufgaben_status() -> dict:
         jetzt = ki_aufgabe_pick(k, s)
         beste = max(modelle, key=lambda x: (x["eignung"].get(k, 0) if x["bereit"] and not x["aus"] and not _kia_nur_frei(x["id"], k) else -1,
                                             -modelle.index(x)), default=None)
+        # Vorschläge über ALLE Modelle (auch noch nicht geladene, die auf den Server passen): beste Note, dann bereit, dann Reihenfolge
+        kand = [x for x in modelle if not x["aus"] and x["zustand"] not in ("passt_nicht", "schluessel") and not _kia_nur_frei(x["id"], k)
+                and x["eignung"].get(k, 0) >= _KIA_GUT]
+        kand.sort(key=lambda x: (-x["eignung"].get(k, 0), not x["bereit"], modelle.index(x)))
+        vor = [{"id": x["id"], "name": x["name"], "note": x["eignung"].get(k, 0), "bereit": x["bereit"]} for x in kand[:3]]
+        letzte = next((e for e in reversed(_kia_log) if e["aufgabe"] == k), None)
         auf.append({"id": k, "name": n, "info": info, "live": live, "wahl": wahl[k], "wahl_name": names.get(wahl[k], ""),
                     "jetzt": jetzt, "beste": {"id": beste["id"], "name": beste["name"], "note": beste["eignung"].get(k, 0)}
-                    if beste and beste["bereit"] and not beste["aus"] else {}})
+                    if beste and beste["bereit"] and not beste["aus"] else {},
+                    "empfohlen": vor[0] if vor else {}, "vorschlaege": vor,
+                    "zuletzt": {**letzte, "antwort_name": _kia_name_of(letzte["antwort"]), "gewaehlt_name": _kia_name_of(letzte["gewaehlt"]) if letzte["gewaehlt"] else ""}
+                    if letzte else None})
     return {"aufgaben": auf, "modelle": modelle, "gut_ab": _KIA_GUT, "vorne_tps": _VORNE_TPS,
-            "optimiert": _kv_get("ki_optimiert", None), "messen_laeuft": _mdl_lock.locked() and _mdl.get("art") == "bench"}
+            "optimiert": _kv_get("ki_optimiert", None), "messen_laeuft": _mdl_lock.locked() and _mdl.get("art") == "bench",
+            "pruefung": _kv_get("ki_pruefung", None),
+            "sprachmodell": {"id": "lokal", "name": LOCAL_MODEL, "titel": _ai_local_title(LOCAL_MODEL), "standard": _MDL_STANDARD,
+                             "laeuft": _mdl_lock.locked(), "schritt": _mdl.get("step", ""), "ziel": _mdl.get("ziel", "")}}
+
+
+_KIA_PROBE = {"chat": "Wie geht es dir? Antworte nur mit OK.", "code": "Programmier-Test: antworte nur mit OK.",
+              "denken": "Rechne 2+2 und antworte nur mit der Zahl.", "text": "Schreib ein Wort: OK.", "uebersetzen": "Übersetze ins Englische: ja",
+              "hintergrund": "Fasse zusammen: OK.", "schnell": "Antworte nur mit OK.", "frei": "Unzensiert-Test: antworte nur mit OK."}
+
+
+async def ki_aufgaben_pruefen() -> dict:
+    """Jede Aufgabe einmal kurz fragen und festhalten, welche KI wirklich antwortet (erwartet vs. tatsächlich)."""
+    erg = []
+    _kv_set("ki_pruefung", {"t": int(time.time()), "laeuft": True, "ergebnisse": []})
+    for k in _KIA_IDS:
+        t0 = time.time()
+        pick = ki_aufgabe_pick(k) or {}
+        wer, fehler = "", ""
+        tok = _KI_TASK.set(k)
+        try:
+            if k == "bild":
+                txt, how = await vision_describe(_mdl_png_red(), "image/png", "Welche Farbe hat das Bild? Ein Wort.", max_tokens=20)
+                wer = (_kia_id_of("ollama", how[6:]) if how.startswith("lokal:") else how) if txt else ""
+            else:
+                r = await ai_chat([{"role": "user", "content": _KIA_PROBE.get(k, "Antworte nur mit OK.")}], max_tokens=16, temperature=0, timeout=60)
+                if r.get("text"):
+                    wer = _kia_id_of(str(r.get("provider") or ("ollama" if r.get("source") == "lokal" else "")), str(r.get("model") or ""))
+                else:
+                    fehler = str(r.get("error") or "keine Antwort")[:120]
+        except Exception as exc:  # noqa: BLE001
+            fehler = str(exc)[:120]
+        finally:
+            _KI_TASK.reset(tok)
+        erg.append({"aufgabe": k, "name": _KIA_NAME[k], "erwartet": pick.get("id", ""), "erwartet_name": pick.get("name", ""),
+                    "antwort": wer, "antwort_name": _kia_name_of(wer) if wer else "", "ok": bool(wer) and wer == pick.get("id"),
+                    "sekunden": round(time.time() - t0, 1), "fehler": fehler})
+        _kv_set("ki_pruefung", {"t": int(time.time()), "laeuft": True, "ergebnisse": erg})
+    ok = sum(1 for e in erg if e["ok"])
+    res = {"t": int(time.time()), "laeuft": False, "ergebnisse": erg,
+           "meldung": f"{ok} von {len(erg)} Aufgaben antworten mit der gewählten KI." + ("" if ok == len(erg) else " Abweichungen: " + "; ".join(
+               f"{e['name']}: erwartet {e['erwartet_name'] or '-'}, geantwortet {e['antwort_name'] or 'keine (' + e['fehler'] + ')'}" for e in erg if not e["ok"]))}
+    _kv_set("ki_pruefung", res)
+    event("KI je Aufgabe geprüft: " + res["meldung"])
+    return res
+
+
+@app.post("/j/ki/aufgaben/pruefen")
+async def j_ki_aufgaben_pruefen():
+    p = _kv_get("ki_pruefung", None) or {}
+    if p.get("laeuft") and time.time() - p.get("t", 0) < 900:
+        return JSONResponse({"meldung": "Prüfung läuft schon.", **(await ki_aufgaben_status())})
+    _bg_spawn("KI je Aufgabe prüfen", ki_aufgaben_pruefen, keep="auto",
+              info="Jarvis fragt jede Aufgabe einmal kurz und prüft, ob wirklich die gewählte KI antwortet.")
+    await asyncio.sleep(0.05)
+    return JSONResponse({"meldung": "Prüfung läuft: jede Aufgabe wird einmal kurz gefragt.", **(await ki_aufgaben_status())})
 
 
 def ki_aufgabe_setzen(aufgabe: str, ki: str) -> dict:
@@ -103757,13 +103964,28 @@ def ki_aufgabe_setzen(aufgabe: str, ki: str) -> dict:
     s = _secrets_load()
     if ki in ("", "auto"):
         w[aufgabe] = "auto"
-    elif ki in _kia_prev_order_full(s):
+    elif ki in _kia_alle_ids(s):
         w[aufgabe] = ki
     else:
         return {"fehler": "Diese KI kenne ich nicht."}
     _kv_set("ki_aufgaben", w)
     p = ki_aufgabe_pick(aufgabe, s)
-    return {"aufgabe": _KIA_NAME[aufgabe], "wahl": w[aufgabe], "jetzt": p.get("name", ""), "grund": p.get("grund", "")}
+    out = {"aufgabe": _KIA_NAME[aufgabe], "wahl": w[aufgabe], "jetzt": p.get("name", ""), "grund": p.get("grund", "")}
+    m = _ai_local_model(ki) if ki not in ("", "auto") else ""
+    if m and ki != "lokal" and m not in _ollama_inst["names"]:
+        out["laden"] = m  # wird im Hintergrund geladen (siehe ki_aufgabe_setzen_laden), bis dahin antwortet die Reihenfolge
+    return out
+
+
+async def ki_aufgabe_setzen_laden(aufgabe: str, ki: str) -> dict:
+    """Setzen + ein noch nicht geladenes lokales Modell gleich laden."""
+    r = ki_aufgabe_setzen(aufgabe, ki)
+    if r.get("laden"):
+        lr = await model_laden(r["laden"])
+        titel = _ai_local_title(r["laden"])
+        r["meldung"] = (f"{r['aufgabe']}: {titel}. Wird jetzt auf den Server geladen, bis dahin antwortet {r['jetzt'] or 'die nächste KI'}."
+                        if not lr.get("fehler") else f"{r['aufgabe']}: {titel} gewählt, Laden ging nicht: {lr['fehler']}")
+    return r
 
 
 async def ki_optimieren(messen: bool = True) -> dict:
@@ -103820,7 +104042,7 @@ async def j_ki_aufgaben_put(request: Request):
         b = await request.json() or {}
     except Exception:  # noqa: BLE001
         b = {}
-    r = ki_aufgabe_setzen(str(b.get("aufgabe") or ""), str(b.get("ki") or "auto"))
+    r = await ki_aufgabe_setzen_laden(str(b.get("aufgabe") or ""), str(b.get("ki") or "auto"))
     if r.get("fehler"):
         return JSONResponse({"detail": r["fehler"]}, status_code=400)
     return JSONResponse({**r, **(await ki_aufgaben_status())})
@@ -103838,6 +104060,28 @@ async def j_ki_optimieren(request: Request):
     return JSONResponse({**r, **(await ki_aufgaben_status())})
 
 
+def _kia_find_ki(w: str) -> str:
+    """Gesprochener Name -> KI-Id, auch für noch nicht geladene Modelle („Qwen 3 Coder“, „Gemma 4“)."""
+    ids = _kia_alle_ids(_secrets_load())
+    q = _re.sub(r"[^a-z0-9]", "", _norm_de(w).lower())
+
+    def treffer() -> str:
+        for p in ids:
+            m = _ai_local_model(p)
+            if m and q and (q in _re.sub(r"[^a-z0-9]", "", _ai_local_title(m).lower()) or q in _re.sub(r"[^a-z0-9]", "", m.lower())):
+                return p
+        return ""
+    if len((w or "").split()) >= 2 and treffer():  # „Qwen 3 Coder“, „Gemma 4“: genauer Name vor den Kurzformen
+        return treffer()
+    p = _ai_find(w)
+    if p:
+        return p
+    z = _mdl_alias(w)
+    if f"ollama:{z}" in ids:
+        return f"ollama:{z}"
+    return treffer()
+
+
 def _kia_find_aufgabe(w: str) -> str:
     w = _norm_de(w or "").lower()
     alias = [("frei", r"unzensiert|ohne filter|frei"), ("code", r"program|code|skript"), ("denken", r"rechn|mathe|plan|denk|logik"),
@@ -103850,17 +104094,21 @@ def _kia_find_aufgabe(w: str) -> str:
 @_tool("ki_aufgaben", "KI je Aufgabe: welche KI (Claude, Gemini, lokales Modell wie Qwen/Nemotron …) für Gespräch, Programmieren, Rechnen, "
        "Texte, Übersetzen, Bilder, Hintergrund-Arbeit, kurze Entscheidungen oder „ohne Filter“ zuerst antwortet. Auch Steckbrief eines "
        "Modells (Werte: Größe, Parameter, Kontext, Bilder, Werkzeuge, Tempo, Kosten; wofür es gut ist) und alles optimieren. "
-       "aktion = zeigen | setzen | auto | optimieren | info. aufgabe = z. B. Programmieren. ki = z. B. Claude, Nemotron, lokal.",
-       {"aktion": ("text", True, "zeigen, setzen, auto, optimieren oder info"), "aufgabe": ("text", False, "z. B. Programmieren, Bilder, alle"),
+       "aktion = zeigen | setzen | auto | optimieren | info | pruefen (jede Aufgabe kurz fragen: antwortet wirklich die gewählte KI?). "
+       "aufgabe = z. B. Programmieren. ki = z. B. Claude, Nemotron, Qwen 3 Coder, lokal (nicht geladene Modelle werden geladen).",
+       {"aktion": ("text", True, "zeigen, setzen, auto, optimieren, info oder pruefen"), "aufgabe": ("text", False, "z. B. Programmieren, Bilder, alle"),
         "ki": ("text", False, "z. B. Claude oder Nemotron (für setzen/info)")}, "normal", group="Jarvis selbst")
 async def _t_ki_aufgaben(a, ctx):
     akt = _pc_norm(a.get("aktion") or "zeigen")
     auf = _kia_find_aufgabe(str(a.get("aufgabe") or ""))
+    if akt.startswith(("pruef", "prüf", "test", "kontroll")):
+        r = await ki_aufgaben_pruefen()
+        return {"meldung": r["meldung"]}
     if akt.startswith(("optim", "verbess")):
         r = await ki_optimieren(True)
         return r if r.get("fehler") else {"meldung": r["meldung"]}
     if akt.startswith(("info", "steckbrief", "wert", "zeig")) and a.get("ki"):
-        p = _ai_find(str(a.get("ki")))
+        p = _kia_find_ki(str(a.get("ki")))
         x = next((m for m in await _kia_modelle() if m["id"] == p), None)
         if not x:
             return {"fehler": "Dieses Modell kenne ich nicht."}
@@ -103871,14 +104119,14 @@ async def _t_ki_aufgaben(a, ctx):
         ziele = _KIA_IDS if str(a.get("aufgabe") or "").lower().strip() in ("alle", "alles") else [auf]
         if not ziele[0]:
             return {"fehler": "Welche Aufgabe? Möglich: " + ", ".join(_KIA_NAME.values())}
-        ki = "auto" if akt.startswith("auto") or _re.search(r"auto|beste|selbst", str(a.get("ki") or ""), _re.I) else _ai_find(str(a.get("ki") or ""))
+        ki = "auto" if akt.startswith("auto") or _re.search(r"auto|beste|selbst", str(a.get("ki") or ""), _re.I) else _kia_find_ki(str(a.get("ki") or ""))
         if not ki:
             return {"fehler": "Diese KI kenne ich nicht. Sag z. B. Claude, Gemini, Nemotron oder lokal."}
-        res = [ki_aufgabe_setzen(z, ki) for z in ziele]
+        res = [await ki_aufgabe_setzen_laden(z, ki) for z in ziele]
         bad = [r["fehler"] for r in res if r.get("fehler")]
         if bad:
             return {"fehler": bad[0]}
-        return {"gesetzt": [f"{r['aufgabe']}: {'Auto' if r['wahl'] == 'auto' else r['jetzt']} (antwortet jetzt: {r['jetzt']})" for r in res]}
+        return {"gesetzt": [r.get("meldung") or f"{r['aufgabe']}: {'Auto' if r['wahl'] == 'auto' else r['jetzt']} (antwortet jetzt: {r['jetzt']})" for r in res]}
     st = await ki_aufgaben_status()
     zeilen = []
     for x in st["aufgaben"]:
@@ -103886,7 +104134,9 @@ async def _t_ki_aufgaben(a, ctx):
             continue
         j = x["jetzt"] or {}
         zeilen.append(f"{x['name']}: {j.get('name') or 'keine KI bereit'}" + (" (Auto)" if x["wahl"] == "auto" else " (fest)")
-                      + (f", am besten geeignet: {x['beste']['name']} {x['beste']['note']}/5" if x.get("beste") and x["beste"].get("id") != j.get("id") else ""))
+                      + (f", empfohlen: {x['empfohlen']['name']} {x['empfohlen']['note']}/5" + ("" if x["empfohlen"]["bereit"] else " (noch nicht geladen)")
+                         if x.get("empfohlen") and x["empfohlen"].get("id") != j.get("id") else "")
+                      + (f", zuletzt geantwortet: {x['zuletzt']['antwort_name']}" if x.get("zuletzt") else ""))
     modelle = [f"{m['name']}: gut für {', '.join(m['gut']) or 'nichts Besonderes'}" + (" [nicht bereit]" if not m["bereit"] else "")
                for m in st["modelle"] if m["bereit"] or m["lokal"]]
     return {"aufgaben": zeilen, "modelle": modelle[:12], "hinweis": "Einstellungen → Alle Geräte → KI je Aufgabe"}
