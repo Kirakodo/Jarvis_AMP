@@ -2181,6 +2181,114 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .sw-web { display: flex; flex-direction: column; height: 100%; }
   .sw-web iframe { flex: 1; border: 0; background: #fff; }
   .msg .content a.md-link { display: inline-block; margin-top: 4px; padding: 6px 12px; border: 1px solid var(--accent); border-radius: 8px; color: var(--accent); text-decoration: none; }
+/* ================= Holo-Desk (Kamera als Hintergrund, Fenster mit den Händen) ================= */
+#holo{position:fixed;inset:0;z-index:9000;background:#03070d;color:#cfefff;font-family:inherit;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+#holo[hidden]{display:none}
+#holo .ho-cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);opacity:0;transition:opacity .8s;filter:saturate(.85) brightness(1.05)}
+#holo.ho-lv .ho-cam{opacity:1}
+#holo .ho-tint{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 40%,rgba(40,120,200,.0),rgba(5,25,50,.35));opacity:0;transition:opacity .8s}
+#holo.ho-lv .ho-tint{opacity:1}
+#holo .ho-tag{position:absolute;left:14px;top:12px;display:flex;gap:10px;align-items:center;font-size:11px;letter-spacing:.18em;color:#7fd8ff;z-index:5;pointer-events:none}
+#holo .ho-tag b{padding:3px 9px;border:1px solid rgba(90,200,255,.55);border-radius:4px;background:rgba(6,30,55,.6);font-weight:600}
+#holo .ho-tag span{letter-spacing:.04em;color:#a8dcf5;opacity:.85;text-shadow:0 0 4px #000}
+#holo .ho-x{position:absolute;right:12px;top:10px;z-index:6;width:34px;height:34px;border-radius:50%;border:1px solid rgba(90,200,255,.5);background:rgba(6,30,55,.6);color:#9fe3ff;font-size:18px;cursor:pointer}
+#holo .ho-layer{position:absolute;inset:0;z-index:2}
+/* Fenster */
+#holo .hw{position:absolute;display:flex;flex-direction:column;min-width:150px;min-height:80px;border:1.5px solid rgba(80,190,255,.55);border-radius:8px;
+  background:rgba(8,28,52,.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 0 18px rgba(40,150,255,.25),inset 0 0 22px rgba(60,170,255,.08);
+  transition:border-color .15s,box-shadow .15s,opacity .25s,transform .25s;animation:hoIn .35s ease-out}
+#holo .hw.ho-pan{background:rgba(10,34,62,.62)}
+#holo .hw.hov{border-color:#f2b23a;box-shadow:0 0 22px rgba(242,178,58,.45)}
+#holo .hw.grab{border-color:#2fe3a6;box-shadow:0 0 26px rgba(47,227,166,.55)}
+#holo .hw.zu{opacity:0;transform:scale(.85)}
+@keyframes hoIn{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:none}}
+#holo .hw-h{display:flex;align-items:center;gap:6px;padding:5px 8px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#8fdcff;border-bottom:1px solid rgba(80,190,255,.25);cursor:grab;white-space:nowrap}
+#holo .hw-h span{flex:1;overflow:hidden;text-overflow:ellipsis}
+#holo .hw-h button{background:none;border:0;color:#8fdcff;font-size:14px;line-height:1;cursor:pointer;padding:2px 5px;border-radius:4px}
+#holo .hw-b{flex:1;padding:8px 10px;overflow:hidden;font-size:12.5px;line-height:1.4;position:relative}
+#holo .hw-bar{display:flex;gap:4px;padding:5px 6px;border-top:1px solid rgba(80,190,255,.25);flex-wrap:wrap}
+#holo .hw-bar button,#holo .ho-btn{min-width:34px;height:28px;padding:0 8px;border-radius:5px;border:1px solid rgba(80,190,255,.45);background:rgba(20,70,120,.45);color:#bfeeff;font-size:11px;cursor:pointer;white-space:nowrap}
+#holo .hw-bar button.on{background:rgba(40,170,255,.45);color:#fff}
+#holo .ho-hl,#holo [data-h].hl{outline:2px solid #f2b23a;outline-offset:1px}
+#holo .ho-big{font-size:34px;font-weight:600;color:#e8f8ff;letter-spacing:.04em;text-shadow:0 0 12px rgba(80,190,255,.6)}
+#holo .ho-sub{font-size:11px;color:#8fcbe6}
+#holo .ho-prog{height:5px;border-radius:3px;background:rgba(80,190,255,.18);overflow:hidden;margin-top:6px}
+#holo .ho-prog i{display:block;height:100%;width:0;background:linear-gradient(90deg,#1f8bff,#3ee0ff);box-shadow:0 0 8px #3ee0ff;transition:width .4s}
+#holo .ho-row{display:flex;justify-content:space-between;gap:8px;margin:3px 0;white-space:nowrap}
+#holo .ho-row b{color:#e7f7ff;font-weight:600}
+#holo .ho-meter{display:grid;grid-template-columns:44px 1fr 38px;gap:6px;align-items:center;margin:4px 0;font-size:11px}
+#holo .ho-meter .ho-prog{margin:0}
+#holo .ho-spark{width:100%;height:46px;display:block;margin-top:4px}
+#holo .ho-music{display:flex;gap:8px;justify-content:center;align-items:center;margin-top:4px}
+#holo .ho-music button{width:38px;height:38px;border-radius:50%;border:1.5px solid rgba(80,190,255,.6);background:rgba(20,80,140,.45);color:#cfefff;font-size:14px;cursor:pointer}
+#holo .ho-music button.rot{border-color:#ff5a5a;background:rgba(160,30,40,.5)}
+#holo .ho-music button.gross{width:46px;height:46px}
+#holo .ho-3d{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
+#holo .ho-3dinfo{position:absolute;left:10px;bottom:6px;font-size:11px;color:#8fd4f2;pointer-events:none;text-shadow:0 0 4px #000}
+#holo .ho-files{display:flex;flex-direction:column;gap:4px;max-height:100%;overflow:auto}
+#holo .ho-files button{display:flex;justify-content:space-between;gap:8px;text-align:left;padding:6px 8px;border-radius:5px;border:1px solid rgba(80,190,255,.3);background:rgba(15,55,95,.45);color:#d5f2ff;font-size:12px;cursor:pointer}
+#holo .ho-files button.on{border-color:#2fe3a6;background:rgba(20,110,90,.45)}
+#holo .ho-files small{color:#86c3dd;white-space:nowrap}
+#holo .ho-pcam{position:relative;height:46%;min-height:90px;border-radius:5px;overflow:hidden;background:#0a1828;border:1px solid rgba(80,190,255,.3)}
+#holo .ho-pcam img{width:100%;height:100%;object-fit:cover;display:block}
+#holo .ho-pcam .ho-sub{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px}
+#holo .ho-pbtn{display:flex;gap:8px;margin-top:8px}
+#holo .ho-pbtn button{flex:1;height:34px;border-radius:6px;font-size:12px;font-weight:600;letter-spacing:.06em;cursor:pointer;white-space:nowrap}
+#holo .ho-pbtn .go{border:1.5px solid #2fe3a6;background:rgba(20,140,100,.55);color:#dfffee}
+#holo .ho-pbtn .stop{border:1.5px solid #ff5a5a;background:rgba(170,35,45,.55);color:#ffe4e4}
+#holo .ho-pbtn button:disabled{opacity:.4}
+#holo .ho-druckt{color:#2fe3a6;font-weight:600}
+#holo .ho-fehler{color:#ff8c8c}
+/* Leiste unten (runde Symbole mit Namen) */
+#holo .ho-dock{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:10px;z-index:4;padding:6px 10px;max-width:calc(100% - 20px);overflow-x:auto;scrollbar-width:none}
+#holo .ho-dock button{display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:0;color:#8fdcff;font-size:9.5px;letter-spacing:.05em;cursor:pointer;white-space:nowrap;flex:none}
+#holo .ho-dock .k{width:40px;height:40px;border-radius:50%;border:1.5px solid rgba(80,190,255,.6);background:radial-gradient(circle,rgba(30,110,190,.55),rgba(8,30,60,.75));display:flex;align-items:center;justify-content:center;box-shadow:0 0 10px rgba(60,170,255,.35)}
+#holo .ho-dock .k svg{width:18px;height:18px;fill:none;stroke:#bfeeff;stroke-width:1.8}
+#holo .ho-dock button.on .k{border-color:#bff1ff;background:radial-gradient(circle,rgba(120,215,255,.75),rgba(25,100,170,.8));box-shadow:0 0 16px rgba(110,215,255,.7)}
+#holo .ho-dock button.on .k svg{stroke:#fff}
+#holo .ho-dock button.hl .k{border-color:#f2b23a;box-shadow:0 0 14px rgba(242,178,58,.7)}
+#holo.ho-bt .ho-dock,#holo.ho-bt .ho-tag,#holo.ho-bt .ho-layer{opacity:0;pointer-events:none}
+/* Hände: Punkte an den Fingern */
+#holo .ho-hands{position:absolute;inset:0;width:100%;height:100%;z-index:8;pointer-events:none}
+/* Rundmenüs an den Händen */
+#holo .ho-rad{position:absolute;width:210px;height:210px;margin:-105px 0 0 -105px;border-radius:50%;z-index:7;
+  background:radial-gradient(circle,rgba(20,70,130,.55) 0 32%,rgba(10,40,80,.55) 33% 100%);border:2px solid rgba(80,190,255,.6);box-shadow:0 0 24px rgba(60,170,255,.4);
+  animation:hoRad .3s ease-out;transition:left .08s linear,top .08s linear}
+@keyframes hoRad{from{transform:scale(.3) rotate(-60deg);opacity:0}to{transform:none;opacity:1}}
+#holo .ho-rad .m{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px;border-radius:50%;background:#2fe3a6;box-shadow:0 0 14px #2fe3a6}
+#holo .ho-rad button{position:absolute;width:40px;height:40px;margin:-20px;border-radius:50%;border:1.5px solid rgba(120,210,255,.7);background:rgba(15,60,110,.8);color:#dff6ff;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+#holo .ho-rad button svg{width:17px;height:17px;fill:none;stroke:#cfefff;stroke-width:1.8}
+#holo .ho-rad button.hl{border-color:#f2b23a;background:rgba(150,100,20,.8);transform:scale(1.15)}
+#holo .ho-rad label{position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:6px;font-size:10px;color:#9fe3ff;white-space:nowrap;text-shadow:0 0 4px #000}
+/* Untertitel wie im Video */
+#holo .ho-cap{position:absolute;left:50%;bottom:92px;transform:translateX(-50%);max-width:min(80%,760px);text-align:center;font-size:17px;font-weight:600;color:#fff;
+  text-shadow:0 0 6px #000,0 0 2px #000;z-index:6;pointer-events:none;opacity:0;transition:opacity .3s}
+#holo .ho-cap.an{opacity:1}
+/* Startbild J.A.R.V.I.S */
+#holo .ho-boot{position:absolute;inset:0;z-index:9;display:none;align-items:center;justify-content:center;flex-direction:column;background:radial-gradient(ellipse at 50% 45%,#0b1a2c,#03070d 70%)}
+#holo.ho-bt .ho-boot{display:flex}
+#holo .ho-boot.weg{animation:hoBootWeg .7s forwards}
+@keyframes hoBootWeg{to{opacity:0;transform:scale(1.06)}}
+#holo .ho-reactor{width:min(30vmin,230px);height:min(30vmin,230px);position:relative}
+#holo .ho-reactor svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+#holo .ho-reactor .ho-r1{animation:hoSpin 6s linear infinite;transform-origin:50% 50%}
+#holo .ho-reactor .ho-r2{animation:hoSpin 3.2s linear infinite reverse;transform-origin:50% 50%}
+#holo .ho-reactor .ho-core{animation:hoPulse 1.6s ease-in-out infinite;transform-origin:50% 50%}
+@keyframes hoSpin{to{transform:rotate(360deg)}}
+@keyframes hoPulse{50%{opacity:.75;transform:scale(.92)}}
+#holo .ho-title{margin-top:22px;font-size:min(7vmin,46px);font-weight:700;letter-spacing:.32em;color:#e9f6ff;text-shadow:0 0 18px rgba(80,190,255,.8)}
+#holo .ho-online{margin-top:10px;display:flex;gap:28px;font-size:11px;letter-spacing:.18em;color:#39e07a;text-shadow:0 0 8px rgba(57,224,122,.6)}
+#holo .ho-stats{position:absolute;left:4%;bottom:7%;display:grid;gap:5px;font-size:10px;letter-spacing:.08em;color:#7fd8ff}
+#holo .ho-stats div{display:grid;grid-template-columns:70px 120px 50px;gap:8px;align-items:center}
+#holo .ho-stats i{display:block;height:7px;background:rgba(57,224,122,.15);border-radius:2px;overflow:hidden}
+#holo .ho-stats i b{display:block;height:100%;width:0;background:#39e07a;box-shadow:0 0 8px #39e07a;animation:hoFill 1.4s ease-out forwards}
+#holo .ho-stats div:nth-child(2) i b{animation-delay:.2s}#holo .ho-stats div:nth-child(3) i b{animation-delay:.4s}
+#holo .ho-stats div:nth-child(4) i b{animation-delay:.6s}#holo .ho-stats div:nth-child(5) i b{animation-delay:.8s}
+@keyframes hoFill{to{width:var(--w,100%)}}
+body.mobile #holo .ho-dock{gap:6px;bottom:10px}
+body.mobile #holo .ho-dock .k{width:34px;height:34px}
+body.mobile #holo .ho-stats{display:none}
+body.mobile #holo .ho-tag span{display:none}
 </style>
 </head>
 <body>
@@ -2924,6 +3032,14 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     <h3>Kamera</h3>
     <div class="row"><label for="opt-gestures">Handgesten erkennen (wenn die Kamera dieses Geräts läuft)</label><input type="checkbox" class="switch" id="opt-gestures"></div>
     <p class="hint">Offene Hand = Stopp, Daumen hoch/runter = Rückfrage Ja/Nein, Zeigefinger hoch = Zuhören. Geste kurz halten. Eigene Befehle für jede Geste unter Alle Geräte → Handgesten oder per Sprache, z. B. „Wenn ich Victory zeige, mach das Licht an“. Die Erkennung läuft nur auf diesem Gerät, es geht kein Bild raus.</p>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="holo">
+    <h3>Holo-Desk</h3>
+    <div class="row"><label>Holo-Desk: Kamerabild als Hintergrund, Fenster mit den Händen steuern</label><button class="small-btn" type="button" data-act="holo-open">Öffnen</button></div>
+    <div class="row"><label for="opt-holo-clap">Zweimal klatschen weckt Jarvis (Startbild J.A.R.V.I.S)</label><input type="checkbox" class="switch" id="opt-holo-clap"></div>
+    <p class="hint">Per Sprache: „Holo-Desk“, „Schließ den Holo-Desk“, „Ich bin zu Hause“, im Holo-Desk „Druck das“ oder „Brich den Druck ab“. Hände: Daumen und Zeigefinger zusammenkneifen = greifen/klicken, mit beiden Händen an einem Fenster = größer/kleiner, im 3D-Fenster drehen, beide Hände offen = Rundmenüs, Faust = Menü zu, Fenster nach unten rauswerfen = schließen. Die Hand- und Klatsch-Erkennung läuft nur auf diesem Gerät.</p>
+    <div id="holo-set"></div>
     </section>
 
     <section class="set-sec" data-scope="dev" data-sec="updates">
@@ -35044,6 +35160,536 @@ new MutationObserver(() => { document.querySelectorAll("details.r1-log > pre.r1-
   if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
   window.HSCR = { finde, zeige: plane };
 })();
+/* ================= Holo-Desk (wie im Video) =================
+   2× Klatschen (oder „Ich bin zu Hause“) -> Startbild J.A.R.V.I.S mit Ring und Statusbalken, danach Leiste unten.
+   „Holo-Desk“ -> Kamerabild (gespiegelt) als Hintergrund, durchsichtige Kacheln (System, Wetter, Musik, Uhr, Jarvis).
+   Hände (MediaPipe, nur im Browser, kein Bild geht raus): Punkte an den Fingern, Zusammenkneifen = greifen/klicken,
+   Fenster schieben, mit zwei Händen größer/kleiner, im 3D-Fenster das Modell drehen, beide Hände offen = Rundmenüs.
+   „Druck das“ -> Server slict das gezeigte Modell und startet den Druck (OctoPrint/Klipper) oder macht G-Code für die SD-Karte. */
+const HOLO = (() => {
+  const S = { on: false, mode: "", el: null, cam: null, stream: null, rec: null, loading: null, raf: 0, lastT: 0, failed: 0,
+    hands: [], wins: {}, z: 20, rad: [], palm: [0, 0], radUntil: 0, ping: 0, tick: 0, title: "Sir", models: [], model: "", druck: {},
+    gl: null, cpu: [], wx: null, capT: 0, camOff: false, handsOn: true, pcamT: 0, set: null };
+  const E = s => escapeHtml(String(s ?? ""));
+  const IC = {
+    cube: '<path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5M12 12v10"/>',
+    files: '<path d="M4 4h6l2 2h8v13H4z"/>',
+    print: '<path d="M6 9V3h12v6M6 18H4v-7h16v7h-2"/><path d="M7 14h10v7H7z"/>',
+    cam: '<path d="M3 7h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13" r="4"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
+    cpu: '<rect x="6" y="6" width="12" height="12" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+    chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+    hand: '<path d="M8 13V5a1.5 1.5 0 0 1 3 0v6M11 11V4a1.5 1.5 0 0 1 3 0v7M14 11V5.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7 6 6 0 0 1-5-3l-2.5-4a1.5 1.5 0 0 1 2.5-1.6L8 15"/>',
+    x: '<path d="M6 6l12 12M18 6 6 18"/>',
+    rot: '<path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
+    home: '<path d="M3 11 12 4l9 7M5 10v10h14V10"/>', grid: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
+  };
+  const svg = k => `<svg viewBox="0 0 24 24">${IC[k] || ""}</svg>`;
+  const DOCK = [["modell", "cube", "Modell"], ["dateien", "files", "Dateien"], ["drucker", "print", "Drucker"], ["kamera", "cam", "Kamera"],
+    ["system", "cpu", "System"], ["wetter", "sun", "Wetter"], ["musik", "music", "Musik"], ["uhr", "clock", "Uhr"], ["jarvis", "chat", "Jarvis"],
+    ["mikro", "mic", "Mikro"], ["haende", "hand", "Hände"], ["ordnen", "grid", "Ordnen"], ["aus", "x", "Schließen"]];
+  const RAD_L = [["modell", "cube", "Modell"], ["dateien", "files", "Dateien"], ["drucker", "print", "Drucker"], ["system", "cpu", "System"],
+    ["wetter", "sun", "Wetter"], ["musik", "music", "Musik"], ["uhr", "clock", "Uhr"], ["jarvis", "chat", "Jarvis"], ["kamera", "cam", "Kamera"], ["mikro", "mic", "Mikro"]];
+  const RAD_R = [["r-auto", "rot", "Drehen"], ["r-gross", "plus", "Größer"], ["r-klein", "minus", "Kleiner"], ["r-druck", "print", "Drucken"],
+    ["r-zu", "x", "Fenster zu"], ["ordnen", "grid", "Ordnen"], ["r-alle", "home", "Alle zu"], ["aus", "x", "Holo aus"]];
+
+  /* ---------- Aufbau ---------- */
+  function ensure() {
+    if (S.el) return;
+    const d = document.createElement("div"); d.id = "holo"; d.hidden = true; d.setAttribute("role", "application"); d.setAttribute("aria-label", "Holo-Desk");
+    d.innerHTML = `<video class="ho-cam" muted playsinline autoplay></video><div class="ho-tint"></div>
+      <div class="ho-tag"><b>HOLO DESK</b><span class="ho-hint"></span></div><button class="ho-x" data-h="aus" aria-label="Holo-Desk schließen">×</button>
+      <div class="ho-layer"></div><div class="ho-dock">${DOCK.map(([k, i, n]) => `<button data-h="${k}" data-dock="${k}"><span class="k">${svg(i)}</span>${n}</button>`).join("")}</div>
+      <div class="ho-radials"></div><div class="ho-cap"></div><canvas class="ho-hands"></canvas>
+      <div class="ho-boot"><div class="ho-reactor"><svg viewBox="0 0 200 200">
+        <circle cx="100" cy="100" r="96" fill="none" stroke="#1d6fb8" stroke-width="2" opacity=".6"/>
+        <g class="ho-r1"><circle cx="100" cy="100" r="84" fill="none" stroke="#3aa8ff" stroke-width="5" stroke-dasharray="40 14"/></g>
+        <g class="ho-r2"><circle cx="100" cy="100" r="64" fill="none" stroke="#ff6a2a" stroke-width="9" stroke-dasharray="70 30" opacity=".9"/></g>
+        <circle cx="100" cy="100" r="46" fill="none" stroke="#3aa8ff" stroke-width="2" opacity=".8"/>
+        <g class="ho-core"><circle cx="100" cy="100" r="30" fill="#7fe1ff" opacity=".25"/><circle cx="100" cy="100" r="18" fill="#bff3ff"/>
+        <circle cx="100" cy="100" r="34" fill="none" stroke="#7fe1ff" stroke-width="2" style="filter:drop-shadow(0 0 8px #3ee0ff)"/></g></svg></div>
+        <div class="ho-title">J.A.R.V.I.S</div><div class="ho-online"><span>MARK ${E(String(document.title || "").match(/\d+\.\d+/)?.[0] || "2.0")}</span><span>ALLE SYSTEME ONLINE</span></div>
+        <div class="ho-stats">${[["KERN", 100, "OK"], ["SPEICHER", 86, "OK"], ["NETZ", 100, "OK"], ["SENSOREN", 92, "OK"], ["STIMME", 100, "OK"]]
+          .map(([n, w, v]) => `<div><span>${n}</span><i><b style="--w:${w}%"></b></i><span>${v}</span></div>`).join("")}</div></div>`;
+    document.body.appendChild(d); S.el = d; S.cam = d.querySelector(".ho-cam");
+    d.addEventListener("click", e => { const b = e.target.closest("[data-h]"); if (b && d.contains(b)) { e.preventDefault(); act(b.dataset.h, b); } });
+    d.addEventListener("pointerdown", e => { const h = e.target.closest(".hw-h"); if (h && !e.target.closest("button")) mouseDrag(e, h.parentElement); else { const w = e.target.closest(".hw"); if (w) front(w); } });
+    addEventListener("resize", () => { if (S.on) fitAll(); });
+  }
+  const $h = s => S.el.querySelector(s);
+  const hint = t => { const h = S.el && $h(".ho-hint"); if (h) h.textContent = t; };
+  function cap(t) { const c = S.el && $h(".ho-cap"); if (!c) return; c.textContent = t; c.classList.add("an"); clearTimeout(S.capT); S.capT = setTimeout(() => c.classList.remove("an"), Math.min(9000, 2200 + t.length * 60)); }
+
+  /* ---------- Fenster ---------- */
+  function front(w) { w.style.zIndex = ++S.z; }
+  function win(id, title, html, o = {}) {
+    let w = S.wins[id];
+    if (w && w.isConnected) { front(w); return w; }
+    w = document.createElement("div"); w.className = "hw" + (o.panel ? " ho-pan" : ""); w.dataset.win = id;
+    w.innerHTML = `<div class="hw-h"><span>${E(title)}</span>${o.noClose ? "" : `<button data-h="zu" aria-label="Schließen">×</button>`}</div><div class="hw-b">${html}</div>${o.bar ? `<div class="hw-bar">${o.bar}</div>` : ""}`;
+    const W = innerWidth, H = innerHeight, ww = Math.min(o.w || 300, W - 20), hh = Math.min(o.h || 200, H - 120);
+    Object.assign(w.style, { width: ww + "px", height: hh + "px", left: Math.max(6, Math.min(W - ww - 6, (o.x ?? .5) * W - (o.x === undefined ? ww / 2 : 0))) + "px",
+      top: Math.max(44, Math.min(H - hh - 80, (o.y ?? .2) * H)) + "px", zIndex: ++S.z });
+    $h(".ho-layer").appendChild(w); S.wins[id] = w; dockSync();
+    if (o.init) o.init(w);
+    return w;
+  }
+  function closeWin(w) {
+    if (!w) return; const id = w.dataset.win; w.classList.add("zu"); delete S.wins[id];
+    if (id === "modell") glStop(); setTimeout(() => w.remove(), 260); dockSync();
+  }
+  function toggle(id) { const w = S.wins[id]; if (w && w.isConnected) closeWin(w); else open(id); }
+  function fitAll() { for (const w of Object.values(S.wins)) { const r = w.getBoundingClientRect();
+    w.style.left = Math.max(0, Math.min(innerWidth - r.width, r.left)) + "px"; w.style.top = Math.max(40, Math.min(innerHeight - r.height - 70, r.top)) + "px"; } }
+  function dockSync() { if (!S.el) return; S.el.querySelectorAll("[data-dock]").forEach(b => { const k = b.dataset.dock;
+    b.classList.toggle("on", !!S.wins[k] || (k === "kamera" && S.mode === "live") || (k === "haende" && S.handsOn) || (k === "mikro" && typeof recorder !== "undefined" && recorder && recorder.state === "recording")); }); }
+  function mouseDrag(e, w) {
+    front(w); const r = w.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top; w.classList.add("grab");
+    const mv = ev => { w.style.left = ev.clientX - ox + "px"; w.style.top = ev.clientY - oy + "px"; };
+    const up = () => { w.classList.remove("grab"); removeEventListener("pointermove", mv); removeEventListener("pointerup", up); };
+    addEventListener("pointermove", mv); addEventListener("pointerup", up);
+  }
+  function arrange() {   // wie im Video: links System/Wetter, oben Musik, rechts Uhr/Jarvis, Mitte Modell/Drucker
+    const W = innerWidth, H = innerHeight, viel = ["modell", "drucker", "dateien"].some(k => S.wins[k]);
+    const pos = isMob() ? { uhr: [.03, .08], jarvis: [.03, .66], system: [.03, .3], wetter: [.03, .3], musik: [.03, .3], modell: [.03, .22], drucker: [.03, .22], dateien: [.03, .22] } : viel ? { system: [.02, .07], wetter: [.02, .7], musik: [.36, .06], uhr: [.76, .06], jarvis: [.76, .7], modell: [.36, .27], drucker: [.02, .3], dateien: [.74, .28] }
+      : { system: [.03, .1], wetter: [.03, .46], musik: [.36, .07], uhr: [.75, .07], jarvis: [.75, .4] };
+    for (const [id, [x, y]] of Object.entries(pos)) { const w = S.wins[id]; if (!w) continue; const r = w.getBoundingClientRect();
+      w.style.left = Math.max(4, Math.min(W - r.width - 4, x * W)) + "px"; w.style.top = Math.max(44, Math.min(H - r.height - 80, y * H)) + "px"; }
+  }
+
+  /* ---------- Inhalte ---------- */
+  function open(id) {
+    if (id === "uhr") return win("uhr", "Uhr", `<div class="ho-big" data-k="zeit">--:--</div><div class="ho-sub" data-k="datum"></div><div class="ho-prog"><i data-k="sek"></i></div>`, { panel: true, w: 220, h: 128, x: .75, y: .07 });
+    if (id === "musik") return win("musik", "Musik", `<div class="ho-sub" style="text-align:center">Spotify / Musik über Jarvis</div><div class="ho-music">
+      <button data-h="m-prev" aria-label="Zurück">⏮</button><button class="gross" data-h="m-play" aria-label="Abspielen/Pause">⏯</button><button data-h="m-next" aria-label="Weiter">⏭</button><button class="rot" data-h="m-stop" aria-label="Stopp">■</button></div>`,
+      { panel: true, w: 250, h: 120, x: .36, y: .07 });
+    if (id === "system") { const w = win("system", "System", `<div data-k="sys"><span class="ho-sub">lade …</span></div><canvas class="ho-spark" data-k="spark"></canvas>`, { panel: true, w: 240, h: 178, x: .03, y: .1 }); sysLoad(); return w; }
+    if (id === "wetter") { const w = win("wetter", "Wetter", `<div data-k="wx"><span class="ho-sub">lade …</span></div>`, { panel: true, w: 240, h: 130, x: .03, y: .46 }); wxLoad(); return w; }
+    if (id === "jarvis") return win("jarvis", "Jarvis", `<div class="ho-sub">Zuletzt gesagt</div><div data-k="said" style="margin-top:4px;max-height:100%;overflow:hidden">Sag „Jarvis …“ oder kneif die Finger zusammen, um zu greifen.</div>`,
+      { panel: true, w: 260, h: 150, x: .75, y: .4 });
+    if (id === "dateien") { const w = win("dateien", "Dateien · 3D-Modelle", `<div class="ho-files" data-k="list"><span class="ho-sub">lade …</span></div>`,
+      { w: 300, h: 260, x: .56, y: .25, bar: `<button data-h="f-neu">Aktualisieren</button><button data-h="drucker">Drucker</button>` }); filesLoad(); return w; }
+    if (id === "modell") { const w = win("modell", "3D-Modell", `<canvas class="ho-3d"></canvas><div class="ho-3dinfo" data-k="info"></div>`,
+      { w: 380, h: 330, x: .36, y: .27, bar: `<button data-h="g-prev">◀</button><button data-h="g-next">▶</button><button data-h="r-auto" class="on" data-k="auto">Drehen</button><button data-h="g-zin">＋</button><button data-h="g-zout">－</button><button data-h="r-druck">Drucken</button>`,
+        init: w => glStart(w.querySelector(".ho-3d")) }); modelLoad(); return w; }
+    if (id === "drucker") { const w = win("drucker", "Drucker", `<div class="ho-pcam"><img alt="" hidden data-k="pimg"><div class="ho-sub" data-k="pkein">Drucker-Kamera: in den Einstellungen → Holo-Desk eintragen.</div></div>
+      <div class="ho-row" style="margin-top:6px"><b data-k="pname">kein Modell</b><span class="ho-sub" data-k="pinfo"></span></div>
+      <div class="ho-sub" data-k="pstat">Bereit</div><div class="ho-prog"><i data-k="pprog"></i></div>
+      <div class="ho-pbtn"><button class="go" data-h="p-start">▶ DRUCKEN</button><button class="stop" data-h="p-stop">■ ABBRECHEN</button></div>`,
+      { w: 330, h: 330, x: .08, y: .25 }); pcamLoop(); druckShow(); druckPoll(); return w; }
+    if (id === "kamera") { setLive(S.mode !== "live"); return null; }
+    return null;
+  }
+  function openBig(id) { const w = open(id); if (!S.arr) { S.arr = 1; setTimeout(arrange, 60); } return w; }   // erstes großes Fenster: Kacheln an den Rand
+
+  async function sysLoad() {
+    const w = S.wins.system; if (!w) return;
+    try { const j = await (await fetch("/j/server-stats", { cache: "no-store" })).json(); S.cpu.push(+j.cpu || 0); if (S.cpu.length > 40) S.cpu.shift();
+      const m = (n, v, t) => `<div class="ho-meter"><span>${n}</span><div class="ho-prog"><i style="width:${Math.max(2, Math.min(100, v))}%"></i></div><b>${t}</b></div>`;
+      w.querySelector('[data-k="sys"]').innerHTML = m("CPU", j.cpu, Math.round(j.cpu) + "%") + m("RAM", j.ram_percent, Math.round(j.ram_percent) + "%") + m("Platte", j.disk_percent, Math.round(j.disk_percent) + "%");
+      spark(w.querySelector('[data-k="spark"]'), S.cpu);
+    } catch { w.querySelector('[data-k="sys"]').innerHTML = '<span class="ho-sub">Server nicht erreichbar</span>'; }
+  }
+  function spark(c, arr) {
+    if (!c) return; const W = c.width = c.clientWidth * 2, H = c.height = c.clientHeight * 2, x = c.getContext("2d"); x.clearRect(0, 0, W, H);
+    if (arr.length < 2) return; const mx = Math.max(20, ...arr);
+    const pts = arr.map((v, i) => [i / (arr.length - 1) * W, H - 4 - v / mx * (H - 8)]);
+    const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, "rgba(62,224,255,.45)"); g.addColorStop(1, "rgba(62,224,255,0)");
+    x.beginPath(); x.moveTo(0, H); pts.forEach(p => x.lineTo(p[0], p[1])); x.lineTo(W, H); x.fillStyle = g; x.fill();
+    x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.strokeStyle = "#3ee0ff"; x.lineWidth = 3; x.shadowColor = "#3ee0ff"; x.shadowBlur = 8; x.stroke();
+  }
+  async function wxLoad() {
+    const w = S.wins.wetter; if (!w) return;
+    try { const j = await (await fetch("/j/widget", { cache: "no-store" })).json(); const x = j.weather;
+      w.querySelector('[data-k="wx"]').innerHTML = !x ? '<span class="ho-sub">Kein Standort eingestellt</span>'
+        : `<div class="ho-row"><span class="ho-big">${E(x.temp)}°</span><span style="font-size:30px">${E(x.icon)}</span></div><div class="ho-sub">${E(x.desc)} · ${E(x.place || "")}</div>
+           <div class="ho-row ho-sub"><span>↑ ${E(x.max ?? "–")}° ↓ ${E(x.min ?? "–")}°</span><span>💧 ${E(x.rain ?? "–")}% · 💨 ${E(x.wind)} km/h</span></div>`;
+    } catch { w.querySelector('[data-k="wx"]').innerHTML = '<span class="ho-sub">Wetter nicht erreichbar</span>'; }
+  }
+  function clock() {
+    const w = S.wins.uhr; if (!w) return; const d = new Date();
+    w.querySelector('[data-k="zeit"]').textContent = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    w.querySelector('[data-k="datum"]').textContent = d.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    w.querySelector('[data-k="sek"]').style.width = (d.getSeconds() / 59 * 100) + "%";
+  }
+  function said(t) { const w = S.wins.jarvis; if (w) w.querySelector('[data-k="said"]').textContent = t; }
+
+  /* ---------- 3D-Modelle ---------- */
+  async function models() {
+    try { const j = await (await fetch("/j/scan3d", { cache: "no-store" })).json(); S.models = (j.scans || []).filter(s => s.status === "fertig"); } catch { S.models = []; }
+    return S.models;
+  }
+  async function filesLoad() {
+    const w = S.wins.dateien; if (!w) return; await models();
+    const l = w.querySelector('[data-k="list"]');
+    l.innerHTML = S.models.length ? S.models.slice(0, 30).map(m => `<button data-h="f-pick" data-id="${E(m.id)}" class="${m.id === S.model ? "on" : ""}"><span>${E(m.name || "Modell")}</span><small>${E((m.dims_mm || []).map(v => Math.round(v)).join("×") || "")}${m.dims_mm ? " mm" : ""}</small></button>`).join("")
+      : '<span class="ho-sub">Noch keine 3D-Modelle. Sag z. B. „Scanne ein Objekt“ oder „Neuer Schlüsselanhänger mit Text Sven“.</span>';
+  }
+  async function modelLoad(id) {
+    if (!S.models.length) await models();
+    const m = S.models.find(x => x.id === (id || S.model)) || S.models[0];
+    const info = S.wins.modell && S.wins.modell.querySelector('[data-k="info"]');
+    if (!m) { S.model = ""; glSet(icosa()); if (info) info.textContent = "Beispiel-Kristall · noch kein eigenes Modell"; return; }
+    S.model = m.id; ping(); filesLoad(); druckShow();
+    if (info) info.textContent = "lade " + (m.name || "Modell") + " …";
+    try { const r = await fetch(`/j/scan3d/${encodeURIComponent(m.id)}/file/stl`, { cache: "no-store" }); if (!r.ok) throw new Error("STL fehlt");
+      glSet(parseStl(await r.arrayBuffer())); if (info) info.textContent = `${m.name || "Modell"}${m.dims_mm ? " · " + m.dims_mm.map(v => Math.round(v)).join(" × ") + " mm" : ""}`; }
+    catch (e) { glSet(icosa()); if (info) info.textContent = (m.name || "Modell") + ": " + e.message; }
+  }
+  function stepModel(d) { if (!S.models.length) return; const i = S.models.findIndex(x => x.id === S.model); modelLoad(S.models[(i + d + S.models.length) % S.models.length].id); }
+  function parseStl(buf) {
+    const dv = new DataView(buf); let tri = [];
+    const bin = buf.byteLength >= 84 && 84 + dv.getUint32(80, true) * 50 === buf.byteLength;
+    if (bin) { const n = dv.getUint32(80, true); for (let i = 0; i < n; i++) { const o = 84 + i * 50 + 12; for (let k = 0; k < 9; k++) tri.push(dv.getFloat32(o + k * 4, true)); } }
+    else { const t = new TextDecoder().decode(buf); for (const m of t.matchAll(/vertex\s+([-\d.eE+]+)\s+([-\d.eE+]+)\s+([-\d.eE+]+)/g)) tri.push(+m[1], +m[2], +m[3]); }
+    if (tri.length > 9 * 400000) tri = tri.slice(0, 9 * 400000);   // sehr große Modelle: Ansicht bleibt flüssig
+    return tri;
+  }
+  function icosa() {   // Beispiel, wenn es noch kein Modell gibt (wie der Kristall im Video)
+    const t = (1 + Math.sqrt(5)) / 2, v = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]];
+    const f = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
+    return f.flatMap(q => q.flatMap(i => v[i].map(c => c * (i % 2 ? 1 : 1.15))));
+  }
+  const G = { c: null, gl: null, pr: null, buf: null, n: 0, yaw: .6, pitch: -.5, zoom: 1, auto: true, raf: 0, grab: false, scale: 1, ctr: [0, 0, 0] };
+  function glStart(c) {
+    G.c = c; const gl = c.getContext("webgl", { antialias: true, premultipliedAlpha: false, alpha: true }); if (!gl) return; G.gl = gl;
+    const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
+    const pr = gl.createProgram();
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, `attribute vec3 p;attribute vec3 n;uniform mat3 r;uniform vec2 s;varying vec3 vn;void main(){vn=r*n;vec3 q=r*p;gl_Position=vec4(q.x*s.x,q.y*s.y,-q.z*.2,(3.2-q.z)/3.2);}`));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, `precision mediump float;varying vec3 vn;uniform vec3 col;void main(){vec3 N=normalize(vn);float d=max(dot(N,normalize(vec3(.3,.5,1.))),0.);
+      float rim=pow(1.-abs(N.z),2.2);vec3 c=col*(.25+.65*d)+vec3(.6,.95,1.)*rim*.8;gl_FragColor=vec4(c,.62+.33*rim);}`));
+    gl.linkProgram(pr); G.pr = pr; G.buf = gl.createBuffer();
+    let drag = null;
+    c.addEventListener("pointerdown", e => { e.stopPropagation(); drag = { x: e.clientX, y: e.clientY }; c.setPointerCapture(e.pointerId); front(S.wins.modell); });
+    c.addEventListener("pointermove", e => { if (!drag) return; rotate(e.clientX - drag.x, e.clientY - drag.y); drag = { x: e.clientX, y: e.clientY }; });
+    c.addEventListener("pointerup", () => { drag = null; });
+    c.addEventListener("wheel", e => { e.preventDefault(); G.zoom = Math.max(.4, Math.min(3, G.zoom * (e.deltaY > 0 ? .9 : 1.1))); }, { passive: false });
+    const loop = () => { G.raf = requestAnimationFrame(loop); if (G.auto && !G.grab) G.yaw += .008; draw(); };
+    cancelAnimationFrame(G.raf); loop();
+  }
+  function glStop() { cancelAnimationFrame(G.raf); G.raf = 0; G.gl = null; G.c = null; }
+  function rotate(dx, dy) { G.yaw += dx * .012; G.pitch = Math.max(-1.5, Math.min(1.5, G.pitch + dy * .012)); }
+  function glSet(tri) {
+    if (!G.gl || !tri.length) return; const gl = G.gl, n = tri.length / 3, out = new Float32Array(n * 6);
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < tri.length; i++) { lo[i % 3] = Math.min(lo[i % 3], tri[i]); hi[i % 3] = Math.max(hi[i % 3], tri[i]); }
+    G.ctr = lo.map((v, i) => (v + hi[i]) / 2); G.scale = 1.6 / Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 1e-6);
+    for (let f = 0; f < n / 3; f++) {
+      const a = f * 9, p = k => [0, 1, 2].map(j => (tri[a + k * 3 + j] - G.ctr[j]) * G.scale);
+      const A = p(0), B = p(1), C = p(2), u = B.map((v, j) => v - A[j]), w = C.map((v, j) => v - A[j]);
+      let N = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; const l = Math.hypot(...N) || 1; N = N.map(v => v / l);
+      [A, B, C].forEach((P, k) => out.set([P[0], P[2], -P[1], N[0], N[2], -N[1]], (f * 3 + k) * 6));   // Z nach oben (Drucker) -> Y nach oben
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, G.buf); gl.bufferData(gl.ARRAY_BUFFER, out, gl.STATIC_DRAW); G.n = n;
+  }
+  function draw() {
+    const gl = G.gl, c = G.c; if (!gl || !c) return;
+    const W = c.clientWidth * (devicePixelRatio || 1), H = c.clientHeight * (devicePixelRatio || 1);
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } gl.viewport(0, 0, W, H);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); if (!G.n) return;
+    gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(G.pr);
+    const cy = Math.cos(G.yaw), sy = Math.sin(G.yaw), cp = Math.cos(G.pitch), sp = Math.sin(G.pitch);
+    // M = Nicken(X) · Gieren(Y), spaltenweise für WebGL
+    const M = [cy, sp * sy, -cp * sy, 0, cp, sp, sy, -sp * cy, cp * cy];
+    const asp = W / Math.max(1, H), f = 1.25 * G.zoom;
+    gl.uniformMatrix3fv(gl.getUniformLocation(G.pr, "r"), false, new Float32Array(M));
+    gl.uniform2f(gl.getUniformLocation(G.pr, "s"), asp >= 1 ? f / asp : f, asp >= 1 ? f : f * asp);
+    gl.uniform3fv(gl.getUniformLocation(G.pr, "col"), G.grab ? [.18, .89, .65] : [.24, .72, 1]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, G.buf);
+    const lp = gl.getAttribLocation(G.pr, "p"), ln = gl.getAttribLocation(G.pr, "n");
+    gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(ln); gl.vertexAttribPointer(ln, 3, gl.FLOAT, false, 24, 12);
+    gl.depthMask(false); gl.drawArrays(gl.TRIANGLES, 0, G.n); gl.depthMask(true);
+  }
+
+  /* ---------- Drucker ---------- */
+  function druckShow() {
+    const w = S.wins.drucker; if (!w) return; const d = S.druck || {}, m = S.models.find(x => x.id === (d.sid || S.model)) || S.models.find(x => x.id === S.model);
+    const q = k => w.querySelector(`[data-k="${k}"]`);
+    q("pname").textContent = d.name || (m && m.name) || "kein Modell";
+    const i = d.info || (m && m.slice) || {};
+    q("pinfo").textContent = [i.time, i.gramm ? i.gramm + " g" : "", i.material].filter(Boolean).join(" · ");
+    const ph = d.phase || "", pz = +d.prozent || 0;
+    const txt = ph === "slicen" ? "Bereite den Druck vor (Slicen) …" : ph === "druckt" || d.druckt ? `<span class="ho-druckt">● DRUCKT</span> ${pz ? pz.toFixed(0) + " %" : ""}${d.rest_s ? " · noch " + Math.round(d.rest_s / 60) + " min" : ""}`
+      : ph === "sd" ? `G-Code fertig. <a href="${E(d.gcode)}" download style="color:#3ee0ff">Herunterladen</a> und per SD-Karte drucken.`
+      : ph === "abgebrochen" ? "Abgebrochen." : ph === "fehler" ? `<span class="ho-fehler">${E(d.fehler || "Fehler")}</span>` : d.verbunden ? `Drucker bereit (${E(d.zustand || "")})` : "Bereit";
+    q("pstat").innerHTML = txt; q("pprog").style.width = (ph === "slicen" ? 30 : ph === "sd" ? 100 : pz) + "%";
+    w.querySelector('[data-h="p-start"]').disabled = ph === "slicen" || ph === "druckt" || !!d.druckt;
+  }
+  async function druckPoll() {
+    if (!S.wins.drucker) return;
+    try { const j = await (await fetch("/j/holo/druck", { cache: "no-store" })).json(); S.druck = { ...S.druck, ...j }; if (j.druckt === false && S.druck.phase === "druckt" && j.verbunden && j.zustand && !/print/i.test(j.zustand)) S.druck.phase = "fertig"; druckShow(); } catch {}
+  }
+  async function druckStart() {
+    S.druck = { phase: "slicen", sid: S.model }; druckShow(); cap("Druck wird vorbereitet …");
+    try { const r = await jpost("/j/holo/druck", { modell: S.model }); const j = await r.json(); S.druck = j.ok ? j : { phase: "fehler", fehler: j.fehler || j.detail };
+      const t = j.ok ? (j.phase === "druckt" ? `Druck läuft, ${S.title}.` : `G-Code fertig, ${S.title}. Auf die SD-Karte und am Drucker starten.`) : (j.fehler || "Drucken ging nicht.");
+      cap(t); said(t); if (settings.voice) speak(t); }
+    catch (e) { S.druck = { phase: "fehler", fehler: e.message }; }
+    druckShow();
+  }
+  async function druckStop() { try { const j = await (await jpost("/j/holo/druck/abbrechen", {})).json(); S.druck = j.ok ? j : { ...S.druck, phase: "fehler", fehler: j.fehler }; cap(j.ok ? "Druck abgebrochen." : j.fehler); } catch {} druckShow(); }
+  function pcamLoop() {
+    clearTimeout(S.pcamT); const w = S.wins.drucker; if (!w || !S.on) return;
+    const img = w.querySelector('[data-k="pimg"]'), kein = w.querySelector('[data-k="pkein"]'), s = S.set || {};
+    if (s.kamera) { img.src = `/j/cams/${encodeURIComponent(s.kamera)}/snap?t=${Date.now()}`; }
+    else if (s.kamera_url || s.art !== "sd") img.src = `/j/holo/kamera?t=${Date.now()}`;
+    img.onload = () => { img.hidden = false; kein.hidden = true; }; img.onerror = () => { img.hidden = true; kein.hidden = false; };
+    S.pcamT = setTimeout(pcamLoop, 1500);
+  }
+
+  /* ---------- Aktionen (Klick, Hand, Rundmenü) ---------- */
+  function act(k, b) {
+    const w = b && b.closest && b.closest(".hw");
+    if (k === "zu") return closeWin(w);
+    if (k === "aus") return close();
+    if (k === "ordnen") return arrange();
+    if (k === "haende") { S.handsOn = !S.handsOn; if (S.handsOn) camStart(); hint(S.handsOn ? "Hände an" : "Hände aus"); return dockSync(); }
+    if (k === "mikro") { if (typeof toggleMic === "function") toggleMic(); return setTimeout(dockSync, 400); }
+    if (k === "m-prev") return send("Vorheriges Lied"); if (k === "m-next") return send("Nächstes Lied");
+    if (k === "m-play") return send("Musik Pause oder weiter"); if (k === "m-stop") return send("Stoppe die Musik");
+    if (k === "f-neu") return filesLoad();
+    if (k === "f-pick") { if (!S.wins.modell) openBig("modell"); return modelLoad(b.dataset.id); }
+    if (k === "g-prev") return stepModel(-1); if (k === "g-next") return stepModel(1);
+    if (k === "g-zin") { G.zoom = Math.min(3, G.zoom * 1.2); return; } if (k === "g-zout") { G.zoom = Math.max(.4, G.zoom / 1.2); return; }
+    if (k === "r-auto") { G.auto = !G.auto; S.el.querySelectorAll('[data-k="auto"]').forEach(x => x.classList.toggle("on", G.auto)); return; }
+    if (k === "r-druck" || k === "p-start") { if (!S.wins.drucker) openBig("drucker"); return druckStart(); }
+    if (k === "p-stop") return druckStop();
+    if (k === "r-zu") { const t = topWin(); return t && closeWin(t); }
+    if (k === "r-alle") { Object.values(S.wins).forEach(closeWin); return; }
+    if (k === "r-gross" || k === "r-klein") { const t = topWin(); if (t) scaleWin(t, k === "r-gross" ? 1.15 : .87); return; }
+    if (DOCK.some(d => d[0] === k)) { if (k === "kamera") return setLive(S.mode !== "live"); if (S.wins[k]) return toggle(k); return ["modell", "drucker", "dateien"].includes(k) ? openBig(k) : open(k); }
+  }
+  const topWin = () => Object.values(S.wins).sort((a, b) => (+b.style.zIndex) - (+a.style.zIndex))[0];
+  function scaleWin(w, f) { const r = w.getBoundingClientRect(), nw = Math.max(160, Math.min(innerWidth - 10, r.width * f)), nh = Math.max(90, Math.min(innerHeight - 100, r.height * f));
+    w.style.width = nw + "px"; w.style.height = nh + "px"; w.style.left = r.left - (nw - r.width) / 2 + "px"; w.style.top = r.top - (nh - r.height) / 2 + "px"; }
+
+  /* ---------- Kamera + Hände ---------- */
+  async function camStart() {
+    if (S.stream) return true;
+    try { S.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }); }
+    catch (e) { hint("Kamera nicht erlaubt: " + (e.name || e)); return false; }
+    S.cam.srcObject = S.stream; try { await S.cam.play(); } catch {}
+    if (!S.raf) loop();
+    return true;
+  }
+  function camStop() { if (S.stream) S.stream.getTracks().forEach(t => t.stop()); S.stream = null; if (S.cam) S.cam.srcObject = null; cancelAnimationFrame(S.raf); S.raf = 0; }
+  async function loadRec() {
+    if (S.rec) return true;
+    if (!S.loading) S.loading = (async () => {
+      const mp = await import("/vision/mp/vision_bundle.mjs"); const fs = await mp.FilesetResolver.forVisionTasks("/vision/mp/wasm");
+      const opt = d => ({ baseOptions: { modelAssetPath: "/vision/mpm/gesture_recognizer.task", delegate: d }, runningMode: "VIDEO", numHands: 2,
+        minHandDetectionConfidence: .5, minHandPresenceConfidence: .5, minTrackingConfidence: .5 });
+      try { S.rec = await mp.GestureRecognizer.createFromOptions(fs, opt("GPU")); } catch { S.rec = await mp.GestureRecognizer.createFromOptions(fs, opt("CPU")); }
+    })().catch(e => { S.loading = null; throw e; });
+    try { await S.loading; return true; } catch (e) { console.warn("[holo]", e); return false; }
+  }
+  function toScreen(p) {   // Punkt aus dem Kamerabild -> Bildschirm (gespiegelt, object-fit: cover)
+    const v = S.cam, W = innerWidth, H = innerHeight, vw = v.videoWidth || 1280, vh = v.videoHeight || 720, sc = Math.max(W / vw, H / vh);
+    return [(W - vw * sc) / 2 + (1 - p.x) * vw * sc, (H - vh * sc) / 2 + p.y * vh * sc];
+  }
+  function loop() {
+    S.raf = requestAnimationFrame(loop);
+    const now = performance.now(); if (now - S.lastT < 33 || S.fake) return; S.lastT = now;
+    if (!S.handsOn || !S.cam.videoWidth || document.hidden) { if (S.hands.length) { S.hands = []; paint(); } return; }
+    if (!S.rec) { if (!S.loading && S.failed < 3) loadRec().then(ok => { if (!ok && ++S.failed === 3) hint("Handerkennung konnte nicht geladen werden"); }); return; }
+    let r; try { r = S.rec.recognizeForVideo(S.cam, now); } catch (e) { return; }
+    see(r || {});
+  }
+  const D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  function see(r) {
+    const lms = r.landmarks || [], prev = S.hands, next = [];
+    lms.forEach((lm, i) => {
+      const side = ((r.handedness || [])[i] || [{}])[0].categoryName || String(i), gest = (((r.gestures || [])[i] || [])[0] || {});
+      const size = D(lm[0], lm[9]) || .1, pd = D(lm[4], lm[8]) / size;
+      const old = prev.find(h => h.side === side) || {};
+      const pinch = old.pinch ? pd < .5 : pd < .32;
+      const raw = pinch ? { x: (lm[4].x + lm[8].x) / 2, y: (lm[4].y + lm[8].y) / 2 } : lm[8];
+      const [sx, sy] = toScreen(raw), a = old.x === undefined ? 1 : .5;
+      const [px, py] = toScreen(lm[9]);
+      next.push({ side, x: old.x === undefined ? sx : old.x + (sx - old.x) * a, y: old.y === undefined ? sy : old.y + (sy - old.y) * a, pinch, was: !!old.pinch,
+        drag: old.drag || null, open: gest.categoryName === "Open_Palm" && gest.score > .6, fist: gest.categoryName === "Closed_Fist" && gest.score > .7,
+        palm: [px, py], tips: [4, 8, 12, 16, 20].map(j => toScreen(lm[j])), hov: old.hov || null });
+    });
+    // weggefallene Hand: Greifen beenden
+    prev.filter(h => !next.some(n => n.side === h.side)).forEach(h => release(h));
+    S.hands = next;
+    next.forEach(h => interact(h, next));
+    radials(next);
+    paint();
+  }
+  function under(x, y) {
+    const el = document.elementFromPoint(x, y);
+    return el && S.el.contains(el) ? el : null;
+  }
+  function interact(h, all) {
+    const el = under(h.x, h.y);
+    const btn = el && el.closest("[data-h]"), w = el && el.closest(".hw");
+    // Hervorheben (orange) wie im Video
+    if (h.hov !== (btn || w)) { if (h.hov) h.hov.classList.remove("hl", "hov"); h.hov = btn || w; if (btn) btn.classList.add("hl"); else if (w) w.classList.add("hov"); }
+    if (h.pinch && !h.was) {   // Zusammenkneifen beginnt
+      if (btn && !btn.closest(".hw-h") || btn && btn.dataset.h === "zu") { act(btn.dataset.h, btn); h.drag = { kind: "klick" }; sfx("click"); }
+      else if (el && el.classList.contains("ho-3d")) { G.grab = true; h.drag = { kind: "dreh", x: h.x, y: h.y }; front(w); S.wins.modell && S.wins.modell.classList.add("grab"); }
+      else if (w) { front(w); const r = w.getBoundingClientRect(); h.drag = { kind: "zieh", w, ox: h.x - r.left, oy: h.y - r.top }; w.classList.add("grab"); }
+      else h.drag = { kind: "leer" };
+    } else if (h.pinch && h.drag) {
+      const d = h.drag;
+      if (d.kind === "dreh") { rotate(h.x - d.x, h.y - d.y); d.x = h.x; d.y = h.y; }
+      else if (d.kind === "zieh") {
+        const other = all.find(o => o !== h && o.drag && o.drag.kind === "zieh" && o.drag.w === d.w);
+        if (other) {   // zwei Hände am selben Fenster: größer/kleiner
+          const dist = Math.hypot(h.x - other.x, h.y - other.y); if (d.dist) scaleWin(d.w, Math.max(.9, Math.min(1.1, dist / d.dist))); d.dist = dist;
+        } else { d.dist = 0; d.w.style.left = h.x - d.ox + "px"; d.w.style.top = h.y - d.oy + "px"; }
+      }
+    } else if (!h.pinch && h.was) release(h);
+  }
+  function release(h) {
+    const d = h.drag; h.drag = null; if (!d) return;
+    if (d.kind === "dreh") { G.grab = false; S.wins.modell && S.wins.modell.classList.remove("grab"); }
+    if (d.kind === "zieh") { d.w.classList.remove("grab"); const r = d.w.getBoundingClientRect(); if (r.top > innerHeight - 60 || r.right < 40 || r.left > innerWidth - 40) closeWin(d.w); }   // rausgeworfen = zu
+  }
+  function radials(hands) {
+    const box = $h(".ho-radials"), now = Date.now();
+    const offen = hands.filter(h => h.open && !h.pinch);
+    if (offen.length) { S.palm[0] = S.palm[0] || now; } else S.palm[0] = 0;
+    if (offen.length && now - S.palm[0] > 450) {
+      S.radUntil = now + 3500;
+      const sorted = offen.slice().sort((a, b) => a.palm[0] - b.palm[0]);
+      sorted.forEach((h, i) => { const key = sorted.length === 1 ? "L" : i ? "R" : "L"; let r = box.querySelector(`.ho-rad[data-r="${key}"]`);
+        if (!r) { r = document.createElement("div"); r.className = "ho-rad"; r.dataset.r = key; const items = key === "L" ? RAD_L : RAD_R;
+          r.innerHTML = '<div class="m" data-h="rad-zu"></div>' + items.map(([k, ic, n], j) => { const a = -Math.PI / 2 + j / items.length * Math.PI * 2;
+            return `<button data-h="${k}" style="left:${105 + Math.cos(a) * 78}px;top:${105 + Math.sin(a) * 78}px" aria-label="${n}">${svg(ic)}</button>`; }).join("") + `<label>${key === "L" ? "Fenster" : "Aktionen"}</label>`;
+          r.addEventListener("click", e => { const b = e.target.closest("[data-h]"); if (b) { e.stopPropagation(); if (b.dataset.h === "rad-zu") box.innerHTML = ""; else { act(b.dataset.h, b); box.innerHTML = ""; } } });
+          box.appendChild(r); sfx("open"); }
+        r.style.left = h.palm[0] + "px"; r.style.top = h.palm[1] + "px"; });
+    }
+    if (box.children.length && (now > S.radUntil || hands.some(h => h.fist))) box.innerHTML = "";
+    // im Rundmenü wählen: Zusammenkneifen über einem Knopf
+    for (const h of hands) if (h.pinch && !h.was) { const el = under(h.x, h.y), b = el && el.closest(".ho-rad [data-h]"); if (b) { S.radUntil = 0; if (b.dataset.h !== "rad-zu") act(b.dataset.h, b); box.innerHTML = ""; } }
+  }
+  function paint() {
+    const c = $h(".ho-hands"), W = innerWidth, H = innerHeight; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    const x = c.getContext("2d"); x.clearRect(0, 0, W, H);
+    for (const h of S.hands) {
+      x.shadowColor = "#3ee0ff"; x.shadowBlur = 14;
+      for (const [tx, ty] of h.tips) { x.beginPath(); x.arc(tx, ty, 4, 0, 7); x.fillStyle = "rgba(120,220,255,.55)"; x.fill(); }
+      x.beginPath(); x.arc(h.x, h.y, h.pinch ? 9 : 12, 0, 7); x.fillStyle = h.pinch ? "#2fe3a6" : "rgba(62,200,255,.9)"; x.fill();
+      x.beginPath(); x.arc(h.x, h.y, 18, 0, 7); x.strokeStyle = h.pinch ? "rgba(47,227,166,.8)" : "rgba(62,200,255,.6)"; x.lineWidth = 2; x.stroke();
+    }
+  }
+
+  /* ---------- Start, Holo an/aus ---------- */
+  function setLive(on) {
+    S.mode = on ? "live" : "dunkel"; S.el.classList.toggle("ho-lv", on);
+    if (on) { camStart(); for (const k of isMob() ? ["uhr", "jarvis"] : ["system", "wetter", "musik", "uhr", "jarvis"]) open(k); if (isMob()) setTimeout(arrange, 50); hint("Finger zusammenkneifen = greifen · beide Hände offen = Menü"); }
+    else hint(S.handsOn ? "Sag „Holo-Desk“ für das Kamerabild" : "");
+    dockSync();
+  }
+  function show(spaet) {
+    ensure(); S.el.hidden = false; S.on = true; document.body.classList.add("holo-an");
+    if (typeof enterFullscreen === "function" && !document.fullscreenElement) try { enterFullscreen(); } catch {}
+    clearInterval(S.tick); S.tick = setInterval(() => { clock(); if (Date.now() % 5000 < 1000) sysLoad(); }, 1000);
+    if (S.handsOn && !spaet) camStart();   // beim Startbild erst danach (Handmodell laden ruckelt sonst)
+    fetch("/j/holo", { cache: "no-store" }).then(r => r.json()).then(j => { S.set = j.einstellungen || {}; if (!S.model && j.modell) S.model = j.modell; S.druck = j.druck || {}; }).catch(() => {});
+    if (!S.titleOk) { S.titleOk = 1; fetch("/j/status").then(r => r.json()).then(j => { if (j.title) S.title = j.title; }).catch(() => {}); }
+    ping();
+  }
+  function ping() { clearTimeout(S.ping); if (!S.on) return; jpost("/j/holo/aktiv", { modell: S.model }).catch(() => {}); S.ping = setTimeout(ping, 120000); }
+  function boot(sag) {
+    show(true); S.el.classList.add("ho-bt"); const b = $h(".ho-boot"); b.classList.remove("weg"); b.querySelectorAll(".ho-stats b").forEach(x => { x.style.animation = "none"; void x.offsetWidth; x.style.animation = ""; });
+    sfx("open");
+    if (sag) { const t = `Willkommen zu Hause, ${S.title}.`; cap(t); said(t); if (settings.voice) speak(t); }
+    setTimeout(() => { b.classList.add("weg"); setTimeout(() => { S.el.classList.remove("ho-bt"); b.classList.remove("weg"); if (S.mode !== "live") setLive(false); if (S.handsOn && S.on) camStart(); }, 700); }, 2600);
+  }
+  function openLive() { const war = S.on; show(); if (!war) S.el.classList.remove("ho-bt"); setLive(true); }
+  function close() {
+    if (!S.on) return; S.on = false; camStop(); clearInterval(S.tick); clearTimeout(S.pcamT); clearTimeout(S.ping); glStop();
+    Object.values(S.wins).forEach(w => w.remove()); S.wins = {}; S.hands = []; S.mode = ""; S.arr = 0;
+    S.el.hidden = true; S.el.classList.remove("ho-lv", "ho-bt"); $h(".ho-radials").innerHTML = ""; document.body.classList.remove("holo-an");
+    jpost("/j/holo/aktiv", { aus: 1 }).catch(() => {});
+  }
+  function event(d) { if (d && d.druck) { S.druck = { ...S.druck, ...d.druck }; if (S.on) druckShow(); } }
+  function heard(t) { if (S.on && t) { cap(t); said(t); } }
+  return { boot, openLive, close, open: id => { if (!S.on) openLive(); return ["modell", "drucker", "dateien"].includes(id) ? openBig(id) : open(id); }, event, heard, druck: druckStart, get on() { return S.on; },
+    _test: { see, arrange, fake: v => { S.fake = !!v; } } };   // für tests/holo_ui_test (Hände ohne Kamera nachspielen)
+})();
+document.addEventListener("keydown", e => { if (e.key === "Escape" && HOLO.on) { e.stopPropagation(); HOLO.close(); } }, true);
+{ const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "holo") HOLO.event(e.data); }; }
+{ const _run = HUDCMD.run.bind(HUDCMD); HUDCMD.run = function (a) {
+    if (a === "holo_an") return HOLO.openLive(); if (a === "holo_aus") return HOLO.close(); if (a === "holo_start") return HOLO.boot(false);
+    if (a === "holo_drucker") return HOLO.open("drucker");
+    return _run(a); }; }
+{ const _sp = speak; speak = function (text) { try { HOLO.heard(String(text || "").replace(/\s+/g, " ").trim()); } catch {} return _sp.apply(this, arguments); }; }
+
+/* ================= Zweimal Klatschen weckt Jarvis (Startbild) =================
+   Hört über das Mikrofon des Wachworts (oder ein eigenes, wenn das Wachwort aus ist) auf zwei kurze, laute Knalle
+   im Abstand von 0,15 bis 0,8 s. Nur auf diesem Gerät, es geht kein Ton raus. Einstellung: Einstellungen → Holo-Desk. */
+const CLAP = {
+  t: 0, an: null, own: null, ctx: null, buf: null, prev: 0, noise: .01, claps: [], last: 0, block: 0,
+  async start() {
+    this.stop(); if (!settings.holoClap) return;
+    this.t = setInterval(() => this.tick(), 15);
+  },
+  stop() { clearInterval(this.t); this.t = 0; if (this.own) { this.own.getTracks().forEach(t => t.stop()); this.own = null; } if (this.ctx) { this.ctx.close().catch(() => {}); this.ctx = null; } this.an = null; },
+  async ownMic() {
+    if (this.own || this._asking) return; this._asking = 1;
+    try { this.own = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      this.ctx = new AudioContext(); const src = this.ctx.createMediaStreamSource(this.own); this.an = this.ctx.createAnalyser(); this.an.fftSize = 512; src.connect(this.an); }
+    catch { toast("Klatschen: Mikrofon nicht erlaubt"); settings.holoClap = false; saveSettings(); const c = document.getElementById("opt-holo-clap"); if (c) c.checked = false; this.stop(); }
+    this._asking = 0;
+  },
+  tick() {
+    const an = (typeof wake !== "undefined" && wake.an) || this.an;
+    if (!an) { this.ownMic(); return; }
+    if (an !== this.an && this.own) { this.own.getTracks().forEach(t => t.stop()); this.own = null; if (this.ctx) this.ctx.close().catch(() => {}); this.ctx = null; this.an = null; }
+    if (!this.buf || this.buf.length !== an.fftSize) this.buf = new Float32Array(an.fftSize);
+    an.getFloatTimeDomainData(this.buf);
+    let pk = 0, sq = 0; for (const v of this.buf) { const a = Math.abs(v); if (a > pk) pk = a; sq += v * v; }
+    const rms = Math.sqrt(sq / this.buf.length), now = Date.now();
+    if (isSpeaking() || now < this.block) { this.prev = rms; return; }
+    const thr = Math.max(.22, this.noise * 14);
+    // Knall: plötzlich laut (vorher leise), kurz danach wieder leise -> kein Sprechen/Musik
+    if (pk > thr && rms > this.prev * 3 && now - this.last > 120) { this.last = now; this.claps.push(now); this.claps = this.claps.filter(t => now - t < 1000); }
+    else if (rms < this.noise * 3) this.noise = this.noise * .995 + rms * .005;
+    this.prev = rms;
+    const c = this.claps;
+    if (c.length === 2 && c[1] - c[0] >= 150 && c[1] - c[0] <= 800 && now - c[1] > 350) {   // genau zwei (dritter wäre Applaus)
+      this.claps = []; this.block = now + 6000; dlog && dlog("klatschen", {});
+      HOLO.boot(true);
+    } else if (c.length > 2) { this.claps = []; this.block = now + 1500; }
+  },
+};
+$("#opt-holo-clap").checked = !!settings.holoClap;
+$("#opt-holo-clap").onchange = e => { settings.holoClap = e.target.checked; saveSettings(); CLAP.start(); toast(settings.holoClap ? "Zweimal klatschen weckt Jarvis" : "Klatschen aus"); };
+document.addEventListener("click", e => { const b = e.target.closest('[data-act="holo-open"]'); if (b) { e.preventDefault(); if (typeof openDrawer === "function") openDrawer(false); HOLO.openLive(); } });
+CLAP.start();
+
+/* Holo-Desk-Einstellungen: Drucker (OctoPrint/Klipper oder SD-Karte) und Drucker-Kamera – gelten für alle Geräte (Server) */
+const HOLOSET = {
+  async load() {
+    const box = document.getElementById("holo-set"); if (!box) return;
+    let j; try { j = await (await fetch("/j/holo", { cache: "no-store" })).json(); } catch { return; }
+    let cams = []; try { cams = (await (await fetch("/j/cams", { cache: "no-store" })).json()).cams || []; } catch {}
+    const s = j.einstellungen || {}, E = v => escapeHtml(String(v ?? ""));
+    box.innerHTML = `<div class="row"><label for="holo-art">Drucker</label><select id="holo-art">${Object.entries(j.arten || {}).map(([k, n]) => `<option value="${k}"${k === s.art ? " selected" : ""}>${E(n)}</option>`).join("")}</select></div>
+      <div class="row" data-holo-net><label for="holo-url">Adresse (z. B. http://192.168.1.50)</label><input type="text" id="holo-url" value="${E(s.url)}" placeholder="http://octopi.local"></div>
+      <div class="row" data-holo-net><label for="holo-key">API-Schlüssel${s.key_gesetzt ? " (gespeichert)" : ""}</label><input type="password" id="holo-key" placeholder="${s.key_gesetzt ? "••••••• (leer = behalten)" : "nur OctoPrint / falls nötig"}" autocomplete="off"></div>
+      <div class="row"><label for="holo-cam">Drucker-Kamera</label><select id="holo-cam"><option value="">${s.art === "sd" ? "keine / eigene Adresse" : "Webcam vom Drucker / eigene Adresse"}</option>${cams.map(c => `<option value="${E(c.id)}"${c.id === s.kamera ? " selected" : ""}>${E(c.name || c.id)}</option>`).join("")}</select></div>
+      <div class="row"><label for="holo-camurl">Kamera-Adresse (Schnappschuss, optional)</label><input type="text" id="holo-camurl" value="${E(s.kamera_url)}" placeholder="http://…/snapshot.jpg"></div>
+      <p class="hint">${j.slicer ? "Slicer ist installiert." : "Der Slicer fehlt noch auf dem Server (AMP: Stop, Update, Start)."} Druck-Einstellungen (Material, Qualität, Stützen) kommen aus dem 3D-Designer.</p>`;
+    const net = () => box.querySelectorAll("[data-holo-net]").forEach(r => r.hidden = box.querySelector("#holo-art").value === "sd");
+    net();
+    const save = async () => { const b = { art: box.querySelector("#holo-art").value, url: box.querySelector("#holo-url").value, kamera: box.querySelector("#holo-cam").value, kamera_url: box.querySelector("#holo-camurl").value };
+      const k = box.querySelector("#holo-key").value; if (k) b.key = k;
+      try { await jpost("/j/holo", b, "PUT"); toast("Holo-Desk gespeichert"); box.querySelector("#holo-key").value = ""; } catch { toast("Nicht gespeichert", "err"); } net(); };
+    box.querySelectorAll("select,input").forEach(el => el.onchange = save);
+  },
+};
+HOLOSET.load();
 </script>
 </body>
 

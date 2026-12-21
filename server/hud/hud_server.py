@@ -104190,6 +104190,297 @@ TOOL_BEREICHE.append(("kimodelle", "KI-Modelle je Aufgabe", ("ki_aufgaben",),
 _TB_NAME["kimodelle"] = "KI-Modelle je Aufgabe"
 
 
+# =====================================================================
+# Holo-Desk (wie im Video): 2× Klatschen -> Startbild, „Holo-Desk“ -> Kamera als Hintergrund, Fenster mit den Händen
+# greifen, 3D-Modell drehen, „Druck das“ -> G-Code und (wenn eingerichtet) Druck über OctoPrint/Klipper (Moonraker).
+# Die Hand- und Klatsch-Erkennung läuft nur im Browser des Geräts, der Server macht Drucken, Drucker-Status und Kamera.
+# =====================================================================
+HOLO_DEFAULT = {"art": "sd", "url": "", "key": "", "kamera": "", "kamera_url": "", "modell": ""}
+HOLO_ARTEN = {"sd": "Ohne Netzwerk (G-Code für die SD-Karte)", "octoprint": "OctoPrint", "moonraker": "Klipper (Moonraker/Mainsail/Fluidd)"}
+_holo_state = {"aktiv": 0.0, "dev": "", "modell": "", "druck": {}}
+
+
+def _holo_settings() -> dict:
+    s = dict(HOLO_DEFAULT)
+    s.update({k: v for k, v in (_kv_get("holo", {}) or {}).items() if k in HOLO_DEFAULT})
+    if s["art"] not in HOLO_ARTEN:
+        s["art"] = "sd"
+    return s
+
+
+def _holo_public(s: dict | None = None) -> dict:
+    s = dict(s or _holo_settings())
+    s["key_gesetzt"] = bool(s.pop("key", ""))
+    return s
+
+
+def _holo_url(s: dict, pfad: str) -> str:
+    base = str(s.get("url") or "").strip().rstrip("/")
+    if base and not _re.match(r"^https?://", base, _re.I):
+        base = "http://" + base
+    return base + pfad
+
+
+def _holo_hdr(s: dict) -> dict:
+    k = str(s.get("key") or "")
+    if not k:
+        return {}
+    return {"X-Api-Key": k}
+
+
+def _holo_aktiv() -> bool:
+    return time.time() - _holo_state["aktiv"] < 15 * 60
+
+
+def _holo_modell_id() -> str:
+    """Welches Modell gedruckt wird: das zuletzt im Holo-Desk gezeigte, sonst das neueste fertige."""
+    for sid in (_holo_state.get("modell"), _holo_settings().get("modell")):
+        if sid and _scan_load(str(sid)):
+            return str(sid)
+    best = None
+    if SCAN_DIR.is_dir():
+        for f in SCAN_DIR.glob("*/scan.json"):
+            j = _scan_load(f.parent.name)
+            if j and j.get("status") == "fertig" and (f.parent / "model.stl").exists() and (not best or (j.get("created") or 0) > (best.get("created") or 0)):
+                best = j
+    return best["id"] if best else ""
+
+
+async def _holo_drucker_status(s: dict | None = None) -> dict:
+    """Zustand vom Drucker holen. sd: nur der letzte G-Code (es gibt keinen Draht zum Drucker)."""
+    s = s or _holo_settings()
+    d = dict(_holo_state.get("druck") or {})
+    if s["art"] == "sd" or not s.get("url"):
+        d.update(art="sd", verbunden=False)
+        return d
+    try:
+        async with httpx.AsyncClient(timeout=6.0, verify=False) as c:  # noqa: S501 - Drucker im Heimnetz mit eigenem Zertifikat
+            if s["art"] == "octoprint":
+                r = await c.get(_holo_url(s, "/api/job"), headers=_holo_hdr(s))
+                r.raise_for_status()
+                j = r.json()
+                prog = (j.get("progress") or {})
+                d.update(verbunden=True, zustand=str(j.get("state") or ""), datei=((j.get("job") or {}).get("file") or {}).get("name") or d.get("datei"),
+                         prozent=round(float(prog.get("completion") or 0), 1), rest_s=prog.get("printTimeLeft"))
+                d["druckt"] = d["zustand"].lower().startswith("printing")
+            else:
+                r = await c.get(_holo_url(s, "/printer/objects/query?print_stats&display_status&virtual_sdcard"), headers=_holo_hdr(s))
+                r.raise_for_status()
+                st = ((r.json().get("result") or {}).get("status") or {})
+                ps, ds = st.get("print_stats") or {}, st.get("display_status") or {}
+                prozent = float(ds.get("progress") or (st.get("virtual_sdcard") or {}).get("progress") or 0) * 100
+                dauer = float(ps.get("print_duration") or 0)
+                d.update(verbunden=True, zustand=str(ps.get("state") or ""), datei=ps.get("filename") or d.get("datei"), prozent=round(prozent, 1),
+                         rest_s=int(dauer / (prozent / 100) - dauer) if prozent > 1 else None)
+                d["druckt"] = d["zustand"] == "printing"
+    except Exception as exc:  # noqa: BLE001
+        d.update(verbunden=False, fehler=f"Drucker nicht erreichbar: {str(exc)[:120]}")
+    d["art"] = s["art"]
+    return d
+
+
+async def _holo_senden(s: dict, sid: str, name: str) -> dict:
+    """G-Code an OctoPrint/Moonraker schicken und den Druck starten."""
+    p = SCAN_DIR / sid / "model.gcode"
+    datei = (_re.sub(r"[^\w\-.]", "_", name or "jarvis").strip("_") or "jarvis")[:60] + ".gcode"
+    async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=6.0), verify=False) as c:  # noqa: S501
+        files = {"file": (datei, p.read_bytes(), "application/octet-stream")}
+        if s["art"] == "octoprint":
+            r = await c.post(_holo_url(s, "/api/files/local"), headers=_holo_hdr(s), files=files, data={"select": "true", "print": "true"})
+        else:
+            r = await c.post(_holo_url(s, "/server/files/upload"), headers=_holo_hdr(s), files=files, data={"print": "true"})
+        if r.status_code >= 400:
+            raise ValueError(f"Drucker hat abgelehnt ({r.status_code}): {r.text[:160]}")
+    return {"datei": datei}
+
+
+async def holo_drucken(sid: str = "") -> dict:
+    """„Druck das“: Modell slicen (Einstellungen vom 3D-Designer) und an den Drucker oder als G-Code für die SD-Karte."""
+    sid = sid or _holo_modell_id()
+    if not sid:
+        return {"ok": False, "fehler": "Es gibt noch kein fertiges 3D-Modell. Erst scannen, importieren oder im Designer anlegen."}
+    s, d3 = _holo_settings(), _d3_settings()
+    lock = _d3_locks.setdefault(sid, asyncio.Lock())
+    _holo_state["druck"] = {"sid": sid, "phase": "slicen", "ts": time.time()}
+    emit("holo", {"druck": _holo_state["druck"]})
+    async with lock:
+        try:
+            job = _d3_job(sid)
+            info = await _d3_slice(job, d3)
+        except ValueError as exc:
+            _holo_state["druck"] = {"sid": sid, "phase": "fehler", "fehler": str(exc)[:300], "ts": time.time()}
+            emit("holo", {"druck": _holo_state["druck"]})
+            return {"ok": False, "fehler": str(exc)[:300]}
+        job["slice"] = info
+        _scan_save(job)
+    name = job.get("name") or "Modell"
+    dr = {"sid": sid, "name": name, "info": info, "ts": time.time(), "gcode": f"/j/scan3d/{sid}/file/gcode"}
+    if s["art"] != "sd" and s.get("url"):
+        try:
+            dr.update(await _holo_senden(s, sid, name), phase="druckt")
+        except Exception as exc:  # noqa: BLE001
+            dr.update(phase="fehler", fehler=f"G-Code ist fertig, aber der Drucker nahm ihn nicht: {str(exc)[:200]}")
+    else:
+        dr["phase"] = "sd"
+    _holo_state["druck"] = dr
+    emit("holo", {"druck": dr})
+    return {"ok": dr["phase"] != "fehler", **dr}
+
+
+@app.get("/j/holo")
+async def holo_get():
+    s = _holo_settings()
+    return JSONResponse({"einstellungen": _holo_public(s), "arten": HOLO_ARTEN, "aktiv": _holo_aktiv(),
+                         "modell": _holo_modell_id(), "druck": _holo_state.get("druck") or {}, "slicer": bool(_d3_slicer())},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/holo")
+async def holo_put(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    cur = _holo_settings()
+    for k, v in (d if isinstance(d, dict) else {}).items():
+        if k in HOLO_DEFAULT and (k != "key" or v):   # leerer Schlüssel = alten behalten
+            cur[k] = str(v or "").strip()[:400]
+    if d.get("key_loeschen"):
+        cur["key"] = ""
+    if cur["art"] not in HOLO_ARTEN:
+        cur["art"] = "sd"
+    _kv_set("holo", cur)
+    return JSONResponse({"einstellungen": _holo_public(cur)})
+
+
+@app.post("/j/holo/aktiv")
+async def holo_aktiv(request: Request):
+    """Das Gerät meldet: Holo-Desk ist offen (alle paar Minuten) und welches Modell gerade gezeigt wird."""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    if d.get("aus"):
+        _holo_state["aktiv"] = 0.0
+    else:
+        _holo_state["aktiv"] = time.time()
+        _holo_state["dev"] = request.headers.get("x-jarvis-device", "")
+    if d.get("modell") and _scan_load(str(d["modell"])):
+        _holo_state["modell"] = str(d["modell"])
+    return JSONResponse({"ok": True, "aktiv": _holo_aktiv()})
+
+
+@app.post("/j/holo/druck")
+async def holo_druck(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    r = await holo_drucken(str((d if isinstance(d, dict) else {}).get("modell") or ""))
+    return JSONResponse(r, status_code=200 if r.get("ok") else 400)
+
+
+@app.get("/j/holo/druck")
+async def holo_druck_status():
+    return JSONResponse(await _holo_drucker_status(), headers={"Cache-Control": "no-store"})
+
+
+async def holo_abbrechen() -> dict:
+    s = _holo_settings()
+    dr = dict(_holo_state.get("druck") or {})
+    if s["art"] != "sd" and s.get("url"):
+        try:
+            async with httpx.AsyncClient(timeout=8.0, verify=False) as c:  # noqa: S501
+                if s["art"] == "octoprint":
+                    r = await c.post(_holo_url(s, "/api/job"), headers=_holo_hdr(s), json={"command": "cancel"})
+                else:
+                    r = await c.post(_holo_url(s, "/printer/print/cancel"), headers=_holo_hdr(s))
+                if r.status_code >= 400:
+                    raise ValueError(f"{r.status_code} {r.text[:120]}")
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "fehler": f"Abbrechen ging nicht: {str(exc)[:160]}"}
+    dr.update(phase="abgebrochen", ts=time.time())
+    _holo_state["druck"] = dr
+    emit("holo", {"druck": dr})
+    return {"ok": True, **dr}
+
+
+@app.post("/j/holo/druck/abbrechen")
+async def holo_druck_abbrechen():
+    r = await holo_abbrechen()
+    return JSONResponse(r, status_code=200 if r.get("ok") else 400)
+
+
+@app.get("/j/holo/kamera")
+async def holo_kamera():
+    """Bild der Drucker-Kamera: eigene Adresse (Schnappschuss) oder die Webcam von OctoPrint/Klipper."""
+    s = _holo_settings()
+    url = s.get("kamera_url") or ""
+    if not url and s["art"] != "sd" and s.get("url"):
+        url = _holo_url(s, "/webcam/?action=snapshot")
+    if not url:
+        return JSONResponse({"detail": "Keine Drucker-Kamera eingestellt"}, status_code=404)
+    if not _re.match(r"^https?://", url, _re.I):
+        url = "http://" + url
+    try:
+        async with httpx.AsyncClient(timeout=6.0, verify=False, follow_redirects=True) as c:  # noqa: S501
+            r = await c.get(url, headers=_holo_hdr(s) if s.get("url") and url.startswith(_holo_url(s, "")) else {})
+        ct = r.headers.get("content-type", "")
+        if r.status_code >= 400 or not ct.startswith("image/"):
+            return JSONResponse({"detail": f"Kamera gab kein Bild ({r.status_code})"}, status_code=502)
+        return Response(r.content, media_type=ct.split(";")[0], headers={"Cache-Control": "no-store"})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": f"Kamera nicht erreichbar: {str(exc)[:120]}"}, status_code=502)
+
+
+# Sprache: „Holo-Desk“, „Schließ den Holo-Desk“, „Druck das“ (nur wenn der Holo-Desk offen ist), „Druck abbrechen“
+HUD_ACTIONS["holo_an"] = ("den Holo-Desk öffnen: Kamerabild als Hintergrund, Fenster mit den Händen steuern (wie bei Tony Stark)",
+                          f"Der Holo-Desk, {USER_TITLE}.")
+HUD_ACTIONS["holo_aus"] = ("den Holo-Desk schließen", "Holo-Desk ist aus.")
+HUD_ACTIONS["holo_drucker"] = ("im Holo-Desk das Drucker-Fenster zeigen (Druck starten/abbrechen per Sprache: „Druck das“)", "Hier ist der Drucker.")
+HUD_ACTIONS["holo_start"] = ("das Startbild J.A.R.V.I.S zeigen und begrüßen (wie nach dem Klatschen)", f"Willkommen zu Hause, {USER_TITLE}.")
+TOOLS["hud_bedienen"]["desc"] = ("Das HUD bzw. die Jarvis-App auf dem Gerät des Nutzers bedienen. aktion: "
+                                + ", ".join(f"{k} ({v[0]})" for k, v in HUD_ACTIONS.items())
+                                + ". Für Einstellungen (Farben, Kacheln, Leiste) das Werkzeug einstellung nehmen.")
+_HOLO_W = r"(?:den\s+|das\s+|die\s+|meinen?\s+|the\s+)?(?:holo[-\s]?(?:desk|deck|tisch|schreibtisch|grafie|gramm)|hologramm[-\s]?(?:tisch|desk)?|holodesk|holodeck)"
+_HUD_RX[0:0] = [
+    ("holo_aus", _re.compile(_HUD_PRE + r"(?:(?:schließ\w*|beende\w*|mach\w*|schalt\w*|versteck\w*)\s+" + _HOLO_W + r"(?:\s+(?:zu|aus|weg))?"
+                             r"|" + _HOLO_W + r"\s+(?:zu|aus|schließen|beenden|weg))(?:\s+bitte)?[\s.!]*$", _re.I)),
+    ("holo_an", _re.compile(_HUD_PRE + r"(?:(?:öffne\w*|starte?\w*|zeig\w*|mach\w*|schalt\w*|hol\w*|aktivier\w*)\s+(?:mir\s+)?" + _HOLO_W
+                            + r"(?:\s+(?:an|auf|ein|hoch))?|" + _HOLO_W + r"(?:\s+(?:an|auf|bitte|starten|öffnen))?)(?:\s*,?\s*bitte)?[\s.!]*$", _re.I)),
+    ("holo_start", _re.compile(_HUD_PRE + r"(?:ich\s+bin\s+(?:wieder\s+)?(?:zu\s*hause|zuhause|daheim|da)|papa\s+ist\s+(?:zu\s*hause|zuhause|da)"
+                               r"|daddy'?s\s+home|honey,?\s+i'?m\s+home)(?:\s*,?\s*jarvis)?[\s.!]*$", _re.I)),
+]
+_HOLO_DRUCK = _re.compile(r"^\s*(?:(?:hey\s+|okay\s+|ok\s+|alles\s+klar,?\s+|alright,?\s+)?(?:jarvis[\s,]*)?)(?:(?:lass\s+(?:uns\s+)?)?(?:einfach\s+|mal\s+|jetzt\s+)*"
+                          r"(?:just\s+|let'?s\s+(?:just\s+)?)?(?:druck\w*|print)\s+(?:es|das|den|dieses?\s+(?:modell|teil|ding)|that|it)(?:\s+(?:aus|jetzt|sofort|bitte|mal|einfach|right now|now))*"
+                          r"|lass\s+uns\s+(?:das|es)\s+(?:(?:einfach|jetzt|mal)\s+)*(?:aus)?drucken"
+                          r"|starte?\s+(?:den\s+)?druck(?:\s+jetzt)?|start\s+(?:it|the\s+print)|druck\s+starten|(?:jetzt\s+)?drucken)(?:\s*,?\s*(?:jarvis|bitte))?[\s.!]*$", _re.I)
+_HOLO_ABBRUCH = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:brich|breche)\s+(?:den\s+)?druck\s+ab|druck\s+(?:abbrechen|stoppen|stopp)|stopp?\w*\s+(?:den\s+)?druck)[\s.!]*$", _re.I)
+_holo_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Holo-Desk: „Druck das“ nur wenn er offen ist
+    t = text or ""
+    if not PREFS_UPSTREAM and not _listen_active(dev) and _holo_aktiv():
+        if _HOLO_ABBRUCH.search(t):
+            j = await holo_abbrechen()
+            msg = "Druck abgebrochen." if j.get("ok") else j.get("fehler") or "Abbrechen ging nicht."
+            return {"handled": True, "say": msg, "display": msg, "hud": "holo_drucker"}
+        if _HOLO_DRUCK.search(t):
+            r = await holo_drucken()
+            if not r.get("ok"):
+                msg = r.get("fehler") or "Drucken ging nicht."
+            elif r.get("phase") == "druckt":
+                msg = f"Druck läuft, {USER_TITLE}."
+            else:
+                i = r.get("info") or {}
+                dauer = f" Dauer etwa {i['time']}." if i.get("time") else ""
+                msg = (f"Der G-Code für {r.get('name') or 'das Modell'} ist fertig, {USER_TITLE}.{dauer} "
+                       "Dein Drucker hat kein Netzwerk: Datei auf die SD-Karte und dort starten.")
+            return {"handled": True, "say": msg, "display": msg, "hud": "holo_drucker"}
+    return await _holo_prev_phase2(text, dev)
+
 
 # ---------------- Status-Lampe (Home Assistant): je Auslöser frei einstellbar ----------------
 # Sven (21.12.): „Gib mir mehr Optionen für die Status-Lampe: wann sie blinkt, wie sie blinkt, welche Farben, soll sie nur angehen,
