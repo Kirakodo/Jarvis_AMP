@@ -276,7 +276,7 @@ benutzte Funktion der Gruppe, oben im Fenster wechselst du mit Reitern:
 | Geräte | Geräte (ESP) · Knoten · Rabbit R1 · Echo Spot · WLAN-Sensor |
 | Fernwartung | Fernsteuerung · Diagnose |
 | Labore | Daten-Labor · RE-Labor · Simulationen |
-| Kreativ | 3D-Scan · Avatar-Modus · Mail-Designer |
+| Kreativ | 3D-Scan · Avatar-Modus · Crucible (3D-Szenen) · Mail-Designer |
 | Anzeige | Anzeige · Monitorwand · Bildschirm (Auswahlmenü) |
 | KI & Stimme | KI-Werkzeuge · Stimme |
 
@@ -403,7 +403,7 @@ für einen Raspberry Pi“, „Entwirf mir eine Halterung für ein 20-mm-Rohr“
 „Schichthöhe 0,16“, „Baumstützen“, „Farbwechsel bei 5 mm“, „Der Druck löst sich vom Bett“, „Welches Filament für
 draußen?“, „Sind die Wände dick genug?“, „Mach ein Paket für Printables“. Erstellte Modelle und gelöste Druckprobleme
 landen im Gedächtnis.
-Der Slicer kommt mit dem Update (Schritt 10/10, ca. 150 bis 250 MB, ohne root: das Paket `prusa-slicer` samt fehlender
+Der Slicer kommt mit dem Update (Schritt 10/11, ca. 150 bis 250 MB, ohne root: das Paket `prusa-slicer` samt fehlender
 Bibliotheken wird mit apt in `jarvis/slicer` geladen). Aus mit `JARVIS_SLICER=0` in `data/settings.env`. Ohne Slicer
 gehen STL/3MF für den eigenen Slicer weiter. Booleans und Schnitte nutzen `manifold3d`, Vereinfachen `fast-simplification`.
 
@@ -449,6 +449,31 @@ oben, stellt es mittig auf die Druckplatte, skaliert es auf die angegebene Grö�
 Viele Fotos: `server/scan3d/run_photo.py` ruft COLMAP (Kamera-Positionen) und OpenMVS (dichte Punktwolke, Netz) aus
 `jarvis/scan3d/pgm` auf; der Server sucht dann den Boden, stellt das Modell gerade und schneidet das Objekt in der Mitte
 der Kamera-Runde aus. Alles liegt in `jarvis/data/scans/`. Die KI rät verdeckte Seiten, für Passteile lieber nachmessen.
+
+## Crucible (3D-Szenen aus einem Satz)
+
+[Crucible](https://github.com/codepawl/crucible) (MIT) ist eine 3D-Engine (WebGL2/WebGPU) mit 26 Werkzeugen für KIs.
+Jarvis nutzt sie für ganze Szenen: Landschaften, Räume, Produkte, Stimmungsbilder, Kamerafahrten. Fenster
+**Crucible** in der Gruppe **Kreativ**, aber alles geht auch per Sprache ohne Fenster.
+
+- **Bauen (läuft als Gedanke):** „Bau mir eine 3D-Szene von einem Leuchtturm bei Sonnenuntergang“, „… mit Video“.
+  Jarvis schreibt das Rezept, Crucible baut es, Jarvis schaut sich das Bild an und bessert nach (Bild-Prüfungen
+  einstellbar). Danach gibt es Vorschau-Bild, GLB, Live-3D zum Drehen im Fenster und auf Wunsch ein Video. Push bei fertig.
+- **Ändern:** „Ändere die Szene: Himmel abends, Laterne an“. Jede Änderung ist eine neue Version, alte bleiben
+  (Fenster: Versionen, oder „zurück auf Version 2“ über das Werkzeug).
+- **Video und Bild:** „Mach daraus ein Video“ (Kamerafahrt rundum, Länge in den Einstellungen), großes Bild im Fenster.
+- **Drucken:** „Schick die Szene an den 3D-Designer“. Boden und Hintergrund bleiben weg, dann G-Code wie gewohnt.
+- **Stand:** „Wie weit ist die 3D-Szene?“, „Öffne Crucible“. Archivieren löscht nichts, „zurückholen“ geht immer.
+- **Eigenes GLB:** im Fenster unter **Neu** hochladen, dann liegt es als Szene in Crucible.
+- **Alles direkt:** Reiter **Werkzeuge** zeigt alle 26 Crucible-Werkzeuge mit Beispiel. Jarvis selbst nutzt sie über
+  das Werkzeug `crucible`. Andere KI-Programme können Crucible über Jarvis nutzen: MCP-Adresse `/j/crucible/mcp`.
+- **Einstellungen:** KI (auto/lokal), Bild-Prüfungen, Backend (auto/gpu/cpu), Speicher, Bildgröße, Video-Länge, Licht,
+  Leerlauf (danach schläft Crucible und gibt RAM frei), An/Aus.
+
+**Installation:** kommt mit dem Update (Schritt 11/11): Node, `@codepawlhq/crucible` in `jarvis/crucible/pkg` und ein
+Browser ohne Fenster (vorhandenes Chrome/Chromium, sonst Chrome Headless Shell, fehlende Bibliotheken ohne root).
+Aus mit `JARVIS_CRUCIBLE=0` in `data/settings.env`, feste Version mit `JARVIS_CRUCIBLE_VERSION`. Szenen liegen in
+`jarvis/data/crucible/szenen/`. Ohne Grafikkarte rendert Crucible auf der CPU (langsamer, geht aber).
 
 ## Android-Handy (Simulation auf dem Server)
 
