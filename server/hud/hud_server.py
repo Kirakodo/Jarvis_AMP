@@ -51124,7 +51124,7 @@ function note(t, bad) { try { (parent.toast || (() => {}))(t, bad ? "err" : "ok"
 function alertBox(t) { const m = $("#main"); const d = document.createElement("div"); d.className = "m fehler"; d.textContent = t; (m.querySelector(".log") || m).appendChild(d); }
 async function loadList() {
   const j = await api("/j/claude/auftraege");
-  $("#nkey").textContent = j.key ? "Jeder Auftrag hat eine feste Kostengrenze (Einstellungen → Alle Geräte → Claude-Aufträge)." :
+  $("#nkey").textContent = j.key ? "Jeder Auftrag hat eine feste Kostengrenze (Einstellungen → Alle Geräte → Claude → Aufträge)." :
     "Erst den Anthropic-API-Schlüssel eintragen: Einstellungen → Zugangsdaten → Externe KI → Claude.";
   const L = $("#list");
   if (!j.items || !j.items.length) { L.innerHTML = '<div class="empty">Noch keine Aufträge.</div>'; return; }

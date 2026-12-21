@@ -1795,7 +1795,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .mic-ctl .mc-meter.hot i { background: var(--ok, #3ddc84); }
   .mic-ctl .mc-meter b { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--warn); }
   body.mobile .mic-ctl .mc-s input { width: 64px; }
-  .set-sec h4.mic-h { margin: 12px 0 2px; font-size: 11.5px; letter-spacing: .06em; color: var(--accent); }
+  /* Einstellungen aufgeräumt (21.12.): kurze Titel, Erklärung darunter, Vorsilben nur für die Suche, Mikrofon-Feinwerte nur bei „Eigene Einstellung“ */
+  .set-sec .mic-pre { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .drawer:not(.set-searching) .set-sec .mic-grp:not([data-p="eigen"]) .mic-fine { display: none; }
+  .set-sec .mic-grp { border-left: 2px solid var(--line); padding-left: 10px; margin: 4px 0 8px; }
+  .set-sec p.set-intro { margin: -4px 0 8px; }
+  .set-sec .row label small { display: block; font-size: .82em; opacity: .62; margin-top: 2px; line-height: 1.35; font-weight: normal; }
 
   @keyframes lbPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
 
@@ -2944,110 +2949,98 @@ body.mobile #holo .ho-tag span{display:none}
 
     <!-- ======== Dieses Gerät ======== -->
     <section class="set-sec" data-scope="dev" data-sec="geraet">
-    <h3>Gerät</h3>
+    <h3>Gerät und Ansicht</h3>
     <div class="row"><label for="opt-devname">Name dieses Geräts</label><input type="text" id="opt-devname" placeholder="z. B. Büro-PC"></div>
-    </section>
-
-    <section class="set-sec" data-scope="dev" data-sec="stimme">
-    <h3>Stimme und Mikrofon</h3>
-    <div class="row"><label for="opt-voice">Antworten vorlesen</label><input type="checkbox" class="switch" id="opt-voice"></div>
-    <div class="row"><label for="opt-wake">Wachwort „Jarvis“ (Mikrofon hört dauerhaft, Erkennung lokal)</label><input type="checkbox" class="switch" id="opt-wake"></div>
-    <div class="row"><label for="opt-autosend">Gesprochenes sofort senden</label><input type="checkbox" class="switch" id="opt-autosend"></div>
-    <div class="row" id="row-sttmodel" hidden><label for="opt-sttmodel">Spracherkennung: Genauigkeit</label><select id="opt-sttmodel"></select></div>
-    <p class="hint" id="stt-state" hidden></p>
-    <button class="wide-btn" data-act="voice-lab"><svg class="i"><use href="#i-wave"/></svg> Stimme einstellen…</button>
-    </section>
-
-    <section class="set-sec" data-scope="dev" data-sec="erkennung">
-    <h3>Wachwort-Erkennung</h3>
-    <div class="row"><label for="opt-wakesens">Empfindlichkeit</label><input type="range" id="opt-wakesens" min="0.5" max="4" step="0.1"></div>
-    <div class="row"><label>Wachwort-Training</label><span><button class="small-btn" id="wt-start" data-act="wt-start">Training starten</button> <button class="small-btn" data-act="wt-reset">Zurücksetzen</button></span></div>
-    <p class="hint" id="wt-state"></p>
-    <p class="hint">Training: Jarvis hört, wie er auf diesem Gerät dein „Jarvis“ versteht, und lernt die Varianten. Reagiert er fälschlich, sag „Fehlalarm“ oder tippe auf „Das war kein Jarvis“ unter dem Kern. Hören mehrere Geräte das Wachwort, antwortet nur das, das dich am lautesten und deutlichsten hört.</p>
-    </section>
-
-    <section class="set-sec" data-scope="dev" data-sec="mikrofon">
-    <h3>Mikrofon-Empfindlichkeit</h3>
-    <p class="hint">Für jede Nutzung einzeln. „Leise sprechen“ und „Vortrag“ lassen Jarvis auch leise oder entfernte Sprache verstehen. Geht auch per Sprache: „Mikrofon empfindlicher“, „Vortragsmodus“, „Mikrofon für Meeting auf leise“, „Empfindlichkeit für Zuhören auf 3“. Beim Zuhören und im Meeting auch direkt in der Leiste oben. Die Empfindlichkeit fürs Wachwort steht unter Wachwort-Erkennung.</p>
-    <h4 class="mic-h">Wachwort und Sprachbefehle</h4>
-    <div class="row"><label for="opt-mic-wake-p">Wachwort und Sprachbefehle: Profil</label><select id="opt-mic-wake-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
-    <div class="row"><label for="opt-mic-wake-g">Wachwort und Sprachbefehle: Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-wake-g" min="1" max="8" step="1"></div>
-    <div class="row"><label for="opt-mic-wake-f">Wachwort und Sprachbefehle: Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-wake-f"></div>
-    <h4 class="mic-h">Mikrofon-Knopf</h4>
-    <div class="row"><label for="opt-mic-button-p">Mikrofon-Knopf: Profil</label><select id="opt-mic-button-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
-    <div class="row"><label for="opt-mic-button-s">Mikrofon-Knopf: Empfindlichkeit <small>weiter rechts = auch leise Sprache</small></label><input type="range" id="opt-mic-button-s" min="0.5" max="4" step="0.1"></div>
-    <div class="row"><label for="opt-mic-button-g">Mikrofon-Knopf: Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-button-g" min="1" max="8" step="1"></div>
-    <div class="row"><label for="opt-mic-button-f">Mikrofon-Knopf: Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-button-f"></div>
-    <h4 class="mic-h">Zuhören</h4>
-    <div class="row"><label for="opt-mic-listen-p">Zuhören: Profil</label><select id="opt-mic-listen-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
-    <div class="row"><label for="opt-mic-listen-s">Zuhören: Empfindlichkeit <small>weiter rechts = auch leise Sprache</small></label><input type="range" id="opt-mic-listen-s" min="0.5" max="4" step="0.1"></div>
-    <div class="row"><label for="opt-mic-listen-g">Zuhören: Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-listen-g" min="1" max="8" step="1"></div>
-    <div class="row"><label for="opt-mic-listen-f">Zuhören: Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-listen-f"></div>
-    <h4 class="mic-h">Meeting</h4>
-    <div class="row"><label for="opt-mic-meeting-p">Meeting: Profil</label><select id="opt-mic-meeting-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
-    <div class="row"><label for="opt-mic-meeting-s">Meeting: Empfindlichkeit <small>weiter rechts = auch leise Sprache</small></label><input type="range" id="opt-mic-meeting-s" min="0.5" max="4" step="0.1"></div>
-    <div class="row"><label for="opt-mic-meeting-g">Meeting: Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-meeting-g" min="1" max="8" step="1"></div>
-    <div class="row"><label for="opt-mic-meeting-f">Meeting: Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-meeting-f"></div>
-    <h4 class="mic-h">Übersetzer</h4>
-    <div class="row"><label for="opt-mic-translate-p">Übersetzer: Profil</label><select id="opt-mic-translate-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
-    <div class="row"><label for="opt-mic-translate-s">Übersetzer: Empfindlichkeit <small>weiter rechts = auch leise Sprache</small></label><input type="range" id="opt-mic-translate-s" min="0.5" max="4" step="0.1"></div>
-    <div class="row"><label for="opt-mic-translate-g">Übersetzer: Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-translate-g" min="1" max="8" step="1"></div>
-    <div class="row"><label for="opt-mic-translate-f">Übersetzer: Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-translate-f"></div>
-    </section>
-
-    <section class="set-sec" data-scope="dev" data-sec="toene">
-    <h3>Töne</h3>
-    <div class="row"><label for="opt-sfx">Soundeffekte (alle Töne: Antwort, Senden, Hinweise …)</label><input type="checkbox" class="switch" id="opt-sfx"></div>
-    <div class="row"><label for="opt-uiclick">Klickgeräusche bei Knöpfen und Menüs</label><input type="checkbox" class="switch" id="opt-uiclick"></div>
-    <div class="row"><label for="opt-sfxvol">Lautstärke</label><input type="range" id="opt-sfxvol" min="0" max="1" step="0.05"></div>
-    </section>
-
-    <section class="set-sec" data-scope="dev" data-sec="aussehen">
-    <h3>Oberfläche und Design</h3>
+        <h4 class="set-sub">Start</h4>
+    <div class="row"><label for="opt-kiosk">Immer im Vollbild starten<small>ohne Taskleiste und Fensterknöpfe, Mauszeiger verschwindet nach 3 Sekunden</small></label><input type="checkbox" class="switch" id="opt-kiosk"></div>
+    <p class="hint">Am PC wirkt das ab dem nächsten Start über die Verknüpfung. Schließen im Vollbild: Alt+F4.</p>
+    <div class="row" id="row-autostart" hidden><label for="opt-autostart">Mit Windows starten (Autostart)</label><input type="checkbox" class="switch" id="opt-autostart"></div>
+    <button class="wide-btn" data-mact="install"><svg class="i"><use href="#i-phone"/></svg> Als App auf den Startbildschirm…</button>
+    <h4 class="set-sub">Oberfläche und Design</h4>
     <button class="wide-btn" data-act="ds-open"><svg class="i"><use href="#i-brush"/></svg> Designer öffnen…</button>
     <p class="hint">Alles zum Aussehen liegt an einer Stelle im Designer: Farben, Kacheln, Leiste bzw. Menü, Jarvis-Kreis, Handy-Modus, Start-Sequenz, Laufband sowie Echo Spot und Rabbit R1. PC und Handy lassen sich getrennt gestalten.</p>
     </section>
 
-    <section class="set-sec" data-scope="dev" data-sec="anzeige">
-    <h3>App und Start</h3>
-    <div class="row"><label for="opt-kiosk">Immer im Vollbild starten (ohne Taskleiste und Fensterknöpfe, Mauszeiger verschwindet nach 3 Sekunden)</label><input type="checkbox" class="switch" id="opt-kiosk"></div>
-    <p class="hint">Am PC wirkt das ab dem nächsten Start über die Verknüpfung. Schließen im Vollbild: Alt+F4.</p>
-    <div class="row" id="row-autostart" hidden><label for="opt-autostart">Mit Windows starten (Autostart)</label><input type="checkbox" class="switch" id="opt-autostart"></div>
-    <button class="wide-btn" data-mact="install"><svg class="i"><use href="#i-phone"/></svg> Als App auf den Startbildschirm…</button>
-    </section>
-
-    <section class="set-sec" data-scope="dev" data-sec="laufband">
-    <h3>Morgen-Briefing</h3>
+    <section class="set-sec" data-scope="dev" data-sec="ton">
+    <h3>Ton und Vorlesen</h3>
+    <div class="row"><label for="opt-voice">Antworten vorlesen</label><input type="checkbox" class="switch" id="opt-voice"></div>
+    <button class="wide-btn" data-act="voice-lab"><svg class="i"><use href="#i-wave"/></svg> Stimme einstellen…</button>
+    <h4 class="set-sub">Morgen-Briefing</h4>
     <div class="row"><label for="opt-briefing">Morgen-Briefing auf diesem Gerät abspielen</label><input type="checkbox" class="switch" id="opt-briefing"></div>
     <button class="wide-btn" data-act="briefing-now">Briefing jetzt abspielen</button>
+    <h4 class="set-sub">Töne</h4>
+    <div class="row"><label for="opt-sfx">Soundeffekte<small>alle Töne: Antwort, Senden, Hinweise …</small></label><input type="checkbox" class="switch" id="opt-sfx"></div>
+    <div class="row"><label for="opt-uiclick">Klickgeräusche bei Knöpfen und Menüs</label><input type="checkbox" class="switch" id="opt-uiclick"></div>
+    <div class="row"><label for="opt-sfxvol">Lautstärke</label><input type="range" id="opt-sfxvol" min="0" max="1" step="0.05"></div>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="stimme">
+    <h3>Mikrofon und Spracheingabe</h3>
+    <div class="row"><label for="opt-wake">Wachwort „Jarvis“ hören<small>Das Mikrofon hört dauerhaft mit, die Erkennung läuft nur auf diesem Gerät.</small></label><input type="checkbox" class="switch" id="opt-wake"></div>
+    <div class="row"><label for="opt-autosend">Gesprochenes sofort senden</label><input type="checkbox" class="switch" id="opt-autosend"></div>
+    <div class="row" id="row-sttmodel" hidden><label for="opt-sttmodel">Spracherkennung: Genauigkeit</label><select id="opt-sttmodel"></select></div>
+    <p class="hint" id="stt-state" hidden></p>
+        <h4 class="set-sub">Wachwort-Erkennung</h4>
+    <div class="row"><label for="opt-wakesens">Empfindlichkeit</label><input type="range" id="opt-wakesens" min="0.5" max="4" step="0.1"></div>
+    <div class="row"><label>Wachwort-Training</label><span><button class="small-btn" id="wt-start" data-act="wt-start">Training starten</button> <button class="small-btn" data-act="wt-reset">Zurücksetzen</button></span></div>
+    <p class="hint" id="wt-state"></p>
+    <p class="hint">Training: Jarvis hört, wie er auf diesem Gerät dein „Jarvis“ versteht, und lernt die Varianten. Reagiert er fälschlich, sag „Fehlalarm“ oder tippe auf „Das war kein Jarvis“ unter dem Kern. Hören mehrere Geräte das Wachwort, antwortet nur das, das dich am lautesten und deutlichsten hört.</p>
+    <h4 class="set-sub">Empfindlichkeit je Nutzung</h4>
+    <p class="hint">Für jede Nutzung einzeln. „Leise sprechen“ und „Vortrag“ lassen Jarvis auch leise oder entfernte Sprache verstehen. Geht auch per Sprache: „Mikrofon empfindlicher“, „Vortragsmodus“, „Mikrofon für Meeting auf leise“, „Empfindlichkeit für Zuhören auf 3“. Beim Zuhören und im Meeting auch direkt in der Leiste oben. Die Empfindlichkeit fürs Wachwort steht unter Wachwort-Erkennung.</p>
+    <div class="mic-grp" data-use="wake">
+    <div class="row"><label for="opt-mic-wake-p">Wachwort und Sprachbefehle<span class="mic-pre">: Profil</span></label><select id="opt-mic-wake-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
+    <div class="row mic-fine"><label for="opt-mic-wake-g"><span class="mic-pre">Wachwort und Sprachbefehle: </span>Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-wake-g" min="1" max="8" step="1"></div>
+    <div class="row mic-fine"><label for="opt-mic-wake-f"><span class="mic-pre">Wachwort und Sprachbefehle: </span>Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-wake-f"></div>
+    </div>
+    <div class="mic-grp" data-use="button">
+    <div class="row"><label for="opt-mic-button-p">Mikrofon-Knopf<span class="mic-pre">: Profil</span></label><select id="opt-mic-button-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
+    <div class="row mic-fine"><label for="opt-mic-button-s"><span class="mic-pre">Mikrofon-Knopf: </span>Empfindlichkeit <small>weiter rechts = auch leise Sprache</small></label><input type="range" id="opt-mic-button-s" min="0.5" max="4" step="0.1"></div>
+    <div class="row mic-fine"><label for="opt-mic-button-g"><span class="mic-pre">Mikrofon-Knopf: </span>Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-button-g" min="1" max="8" step="1"></div>
+    <div class="row mic-fine"><label for="opt-mic-button-f"><span class="mic-pre">Mikrofon-Knopf: </span>Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-button-f"></div>
+    </div>
+    <div class="mic-grp" data-use="listen">
+    <div class="row"><label for="opt-mic-listen-p">Zuhören<span class="mic-pre">: Profil</span></label><select id="opt-mic-listen-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
+    <div class="row mic-fine"><label for="opt-mic-listen-s"><span class="mic-pre">Zuhören: </span>Empfindlichkeit <small>weiter rechts = auch leise Sprache</small></label><input type="range" id="opt-mic-listen-s" min="0.5" max="4" step="0.1"></div>
+    <div class="row mic-fine"><label for="opt-mic-listen-g"><span class="mic-pre">Zuhören: </span>Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-listen-g" min="1" max="8" step="1"></div>
+    <div class="row mic-fine"><label for="opt-mic-listen-f"><span class="mic-pre">Zuhören: </span>Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-listen-f"></div>
+    </div>
+    <div class="mic-grp" data-use="meeting">
+    <div class="row"><label for="opt-mic-meeting-p">Meeting<span class="mic-pre">: Profil</span></label><select id="opt-mic-meeting-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
+    <div class="row mic-fine"><label for="opt-mic-meeting-s"><span class="mic-pre">Meeting: </span>Empfindlichkeit <small>weiter rechts = auch leise Sprache</small></label><input type="range" id="opt-mic-meeting-s" min="0.5" max="4" step="0.1"></div>
+    <div class="row mic-fine"><label for="opt-mic-meeting-g"><span class="mic-pre">Meeting: </span>Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-meeting-g" min="1" max="8" step="1"></div>
+    <div class="row mic-fine"><label for="opt-mic-meeting-f"><span class="mic-pre">Meeting: </span>Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-meeting-f"></div>
+    </div>
+    <div class="mic-grp" data-use="translate">
+    <div class="row"><label for="opt-mic-translate-p">Übersetzer<span class="mic-pre">: Profil</span></label><select id="opt-mic-translate-p"><option value="normal">Normal</option><option value="leise">Leise sprechen</option><option value="vortrag">Vortrag / weit weg</option><option value="eigen">Eigene Einstellung</option></select></div>
+    <div class="row mic-fine"><label for="opt-mic-translate-s"><span class="mic-pre">Übersetzer: </span>Empfindlichkeit <small>weiter rechts = auch leise Sprache</small></label><input type="range" id="opt-mic-translate-s" min="0.5" max="4" step="0.1"></div>
+    <div class="row mic-fine"><label for="opt-mic-translate-g"><span class="mic-pre">Übersetzer: </span>Verstärkung <small>hebt leise Sprache für die Erkennung an (1 bis 8-fach)</small></label><input type="range" id="opt-mic-translate-g" min="1" max="8" step="1"></div>
+    <div class="row mic-fine"><label for="opt-mic-translate-f"><span class="mic-pre">Übersetzer: </span>Weit weg <small>Rauschfilter des Browsers aus, z. B. im Vortrag</small></label><input type="checkbox" class="switch" id="opt-mic-translate-f"></div>
+    </div>
+    </section>
+
+    <section class="set-sec" data-scope="dev" data-sec="kamera">
+    <h3>Kamera und Holo-Desk</h3>
+    <div class="row"><label for="opt-gestures">Handgesten erkennen<small>wenn die Kamera dieses Geräts läuft</small></label><input type="checkbox" class="switch" id="opt-gestures"></div>
+    <p class="hint">Offene Hand = Stopp, Daumen hoch/runter = Rückfrage Ja/Nein, Zeigefinger hoch = Zuhören. Geste kurz halten. Eigene Befehle für jede Geste unter Alle Geräte → Handgesten oder per Sprache, z. B. „Wenn ich Victory zeige, mach das Licht an“. Die Erkennung läuft nur auf diesem Gerät, es geht kein Bild raus.</p>
+        <h4 class="set-sub">Holo-Desk</h4>
+    <div class="row"><label>Holo-Desk öffnen<small>Kamerabild als Hintergrund, Fenster mit den Händen steuern</small></label><button class="small-btn" type="button" data-act="holo-open">Öffnen</button></div>
+    <div class="row"><label for="opt-holo-clap">Zweimal klatschen weckt Jarvis (Startbild J.A.R.V.I.S)</label><input type="checkbox" class="switch" id="opt-holo-clap"></div>
+    <p class="hint">Per Sprache: „Holo-Desk“, „Schließ den Holo-Desk“, „Ich bin zu Hause“, im Holo-Desk „Druck das“ oder „Brich den Druck ab“. Hände: Daumen und Zeigefinger zusammenkneifen = greifen/klicken, mit beiden Händen an einem Fenster = größer/kleiner, im 3D-Fenster drehen, beide Hände offen = Rundmenüs, Faust = Menü zu, Fenster nach unten rauswerfen = schließen. Die Hand- und Klatsch-Erkennung läuft nur auf diesem Gerät.</p>
+    <div id="holo-set"></div>
     </section>
 
     <section class="set-sec" data-scope="dev" data-sec="standort">
     <h3>Standort</h3>
     <div class="row"><label for="opt-geo">Standort automatisch (GPS dieses Geräts)</label><input type="checkbox" class="switch" id="opt-geo"></div>
     <p class="hint">Ist er aus oder nicht erlaubt, nimmt Jarvis die Stadt unter Alle Geräte → Wetter.</p>
-    <div class="row"><label>Standort simulieren (Ort oder Route, dieses oder ein anderes Gerät)</label><button class="small-btn" type="button" data-act="gs-open-win">Öffnen</button></div>
-    </section>
-
-    <section class="set-sec" data-scope="dev" data-sec="kamera">
-    <h3>Kamera</h3>
-    <div class="row"><label for="opt-gestures">Handgesten erkennen (wenn die Kamera dieses Geräts läuft)</label><input type="checkbox" class="switch" id="opt-gestures"></div>
-    <p class="hint">Offene Hand = Stopp, Daumen hoch/runter = Rückfrage Ja/Nein, Zeigefinger hoch = Zuhören. Geste kurz halten. Eigene Befehle für jede Geste unter Alle Geräte → Handgesten oder per Sprache, z. B. „Wenn ich Victory zeige, mach das Licht an“. Die Erkennung läuft nur auf diesem Gerät, es geht kein Bild raus.</p>
-    </section>
-
-    <section class="set-sec" data-scope="dev" data-sec="holo">
-    <h3>Holo-Desk</h3>
-    <div class="row"><label>Holo-Desk: Kamerabild als Hintergrund, Fenster mit den Händen steuern</label><button class="small-btn" type="button" data-act="holo-open">Öffnen</button></div>
-    <div class="row"><label for="opt-holo-clap">Zweimal klatschen weckt Jarvis (Startbild J.A.R.V.I.S)</label><input type="checkbox" class="switch" id="opt-holo-clap"></div>
-    <p class="hint">Per Sprache: „Holo-Desk“, „Schließ den Holo-Desk“, „Ich bin zu Hause“, im Holo-Desk „Druck das“ oder „Brich den Druck ab“. Hände: Daumen und Zeigefinger zusammenkneifen = greifen/klicken, mit beiden Händen an einem Fenster = größer/kleiner, im 3D-Fenster drehen, beide Hände offen = Rundmenüs, Faust = Menü zu, Fenster nach unten rauswerfen = schließen. Die Hand- und Klatsch-Erkennung läuft nur auf diesem Gerät.</p>
-    <div id="holo-set"></div>
+    <div class="row"><label>Standort simulieren<small>Ort oder Route, für dieses oder ein anderes Gerät</small></label><button class="small-btn" type="button" data-act="gs-open-win">Öffnen</button></div>
     </section>
 
     <section class="set-sec" data-scope="dev" data-sec="updates">
     <h3>Updates dieses Geräts</h3>
     <div class="upd-box" id="upd-box">Prüfe …</div>
     <div class="app-upd-line" id="app-upd-line" hidden></div>
-    <div class="row" id="row-autoupdate" hidden><label for="opt-autoupdate">Updates am PC automatisch installieren (alle 30 Min geprüft, nur wenn du gerade nichts eingibst)</label><input type="checkbox" class="switch" id="opt-autoupdate"></div>
+    <div class="row" id="row-autoupdate" hidden><label for="opt-autoupdate">Updates am PC automatisch installieren<small>alle 30 Min geprüft, nur wenn du gerade nichts eingibst</small></label><input type="checkbox" class="switch" id="opt-autoupdate"></div>
     <div class="hint">Offene HUDs auf Handy, Tablet und PC laden eine neue Oberfläche von selbst, sobald du gerade nichts tust.</div>
     <button class="wide-btn upd-all-btn" id="btn-upd-all" hidden>Alles aktualisieren</button>
     <button class="wide-btn" id="btn-update" hidden>Jetzt aktualisieren</button>
@@ -3058,19 +3051,6 @@ body.mobile #holo .ho-tag span{display:none}
 
     <!-- ======== Alle Geräte (Server) ======== -->
     <h4 class="set-grp" data-scope="all">KI und Gedächtnis</h4>
-    <section class="set-sec" data-scope="all" data-sec="ki-aufgaben">
-    <h3>KI je Aufgabe</h3>
-    <p class="hint">Für jede Art von Frage eine eigene KI: z. B. Claude fürs Programmieren, ein lokales Modell für Hintergrund-Arbeit, das unzensierte Modell nur „ohne Filter“. <b>Auto</b> = deine KI-Reihenfolge, aber eine KI, die für die Aufgabe schlecht geeignet ist, wird übersprungen. Fällt die gewählte KI aus, antwortet die nächste aus der Reihenfolge.</p>
-    <div class="kia-basis" id="kia-basis"></div>
-    <div class="kia-opt" id="kia-opt"></div>
-    <div class="kia-list" id="kia-list"><div class="mdl-load">Lädt …</div></div>
-    <div class="kia-pruef" id="kia-pruef"></div>
-    <h4 class="set-sub">Meine Modelle</h4>
-    <p class="hint">Werte jedes Modells und wofür es gut geeignet ist (Note 0 bis 5 je Aufgabe). Tempo und Selbsttest kommen aus „Optimieren“ bzw. „Bestes Modell finden“.</p>
-    <div class="kia-mods" id="kia-mods"></div>
-    <p class="hint">Per Sprache: „Optimiere die KI-Modelle“, „Nimm Claude fürs Programmieren“, „Nimm Qwen 3 Coder fürs Programmieren“ (wird geladen), „Stell Bilder auf Auto“, „Welche KI nutzt du wofür?“, „Prüfe die KI-Zuordnung“, „Wofür ist Nemotron gut?“. Im Chat steht unter jeder Antwort, welches Modell geantwortet hat.</p>
-    </section>
-
     <section class="set-sec" data-scope="all" data-sec="ki-reihenfolge">
     <h3>KI-Reihenfolge</h3>
     <div class="ao-sum" id="ai-order-sum"></div>
@@ -3095,20 +3075,32 @@ body.mobile #holo .ho-tag span{display:none}
     <p class="hint">Geprüft werden alle Modelle auf dem Server, nicht nur das aktive. Das aktive wird vor dem Umstellen gesichert und getestet, die anderen werden nur neu geladen. Der Server prüft einmal am Tag selbst und meldet Neues. Per Sprache: „Prüfe alle Modelle auf Updates“, „Aktualisiere alle Modelle“, „Richte Nemotron ein“, „Zurück zum Standard-Modell“, „Welches Modell ist das beste?“. Antwortet ein lokales Modell zuerst und ist zu langsam, stellt Jarvis es von selbst nach hinten und schickt dir eine Nachricht.</p>
     </section>
 
+    <section class="set-sec" data-scope="all" data-sec="ki-aufgaben">
+    <h3>KI je Aufgabe</h3>
+    <p class="hint">Für jede Art von Frage eine eigene KI: z. B. Claude fürs Programmieren, ein lokales Modell für Hintergrund-Arbeit, das unzensierte Modell nur „ohne Filter“. <b>Auto</b> = deine KI-Reihenfolge, aber eine KI, die für die Aufgabe schlecht geeignet ist, wird übersprungen. Fällt die gewählte KI aus, antwortet die nächste aus der Reihenfolge.</p>
+    <div class="kia-basis" id="kia-basis"></div>
+    <div class="kia-opt" id="kia-opt"></div>
+    <div class="kia-list" id="kia-list"><div class="mdl-load">Lädt …</div></div>
+    <div class="kia-pruef" id="kia-pruef"></div>
+    <h4 class="set-sub">Meine Modelle</h4>
+    <p class="hint">Werte jedes Modells und wofür es gut geeignet ist (Note 0 bis 5 je Aufgabe). Tempo und Selbsttest kommen aus „Optimieren“ bzw. „Bestes Modell finden“.</p>
+    <div class="kia-mods" id="kia-mods"></div>
+    <p class="hint">Per Sprache: „Optimiere die KI-Modelle“, „Nimm Claude fürs Programmieren“, „Nimm Qwen 3 Coder fürs Programmieren“ (wird geladen), „Stell Bilder auf Auto“, „Welche KI nutzt du wofür?“, „Prüfe die KI-Zuordnung“, „Wofür ist Nemotron gut?“. Im Chat steht unter jeder Antwort, welches Modell geantwortet hat.</p>
+    </section>
+
     <section class="set-sec conn-in" data-scope="all" data-sec="c-claude">
-    <h3>Claude (Admin-Key)</h3>
+    <h3>Claude</h3>
+    <p class="hint set-intro">Kosten im Blick behalten und Claude selbstständig Aufträge erledigen lassen.</p>
+    <h4 class="set-sub">Kosten (Admin-Key)</h4>
     <div class="conn-sec">
       <div class="conn-grid">
-        <div><label>Kosten: Monatsgrenze in US-Dollar (leer = keine)</label><input type="text" inputmode="decimal" data-f="claude_limit_month" autocomplete="off" placeholder="z. B. 50"></div>
-        <div><label>Kosten: Tagesgrenze in US-Dollar (leer = keine)</label><input type="text" inputmode="decimal" data-f="claude_limit_day" autocomplete="off" placeholder="z. B. 5"></div>
+        <div><label>Monatsgrenze in US-Dollar (leer = keine)</label><input type="text" inputmode="decimal" data-f="claude_limit_month" autocomplete="off" placeholder="z. B. 50"></div>
+        <div><label>Tagesgrenze in US-Dollar (leer = keine)</label><input type="text" inputmode="decimal" data-f="claude_limit_day" autocomplete="off" placeholder="z. B. 5"></div>
       </div>
       <div class="row"><label>Kosten-Warnung per Push (bei 80 % und 100 % der Grenze)</label><input type="checkbox" class="switch" data-f="claude_watch" data-default="1"></div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="conn-open" data-head="Claude">Zugangsdaten…</button><span class="st"></span></div>
     </div>
-    </section>
-
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-claude-auftraege">
-    <h3>Claude-Aufträge (Claude arbeitet für dich)</h3>
+        <h4 class="set-sub">Aufträge</h4>
     <div class="conn-sec">
       <p class="hint">Jarvis gibt Claude Aufträge, die Claude selbstständig erledigt (recherchieren, Code, Dateien, GitHub-Repository). Nutzt den Claude-Schlüssel aus „Externe KI“. Kostet API-Geld, jeder Auftrag hat eine feste Grenze.</p>
       <div class="conn-grid">
@@ -3125,13 +3117,9 @@ body.mobile #holo .ho-tag span{display:none}
     </div>
     </section>
 
-    <section class="set-sec" data-scope="all" data-sec="gedaechtnis">
-    <h3>Gedächtnis</h3>
-    <button class="wide-btn" data-act="mem-open"><svg class="i"><use href="#i-brain"/></svg> Gedächtnis öffnen (prüfen, suchen, Dateien)…</button>
-    </section>
-
     <section class="set-sec conn-in" data-scope="all" data-sec="c-gedaechtnis-und-lernen">
     <h3>Gedächtnis und Lernen</h3>
+    <button class="wide-btn" data-act="mem-open"><svg class="i"><use href="#i-brain"/></svg> Gedächtnis öffnen (prüfen, suchen, Dateien)…</button>
     <div class="conn-sec">
       <div class="row"><label>Aus Gesprächen lernen</label><select data-f="mem_learn" style="width:auto"><option value="extern">Ja, mit externer KI (genauer)</option><option value="lokal">Ja, nur mit dem lokalen Modell</option><option value="aus">Nein</option></select></div>
       <div class="row"><label>Gelerntes sofort übernehmen (sonst erst nach deiner Prüfung)</label><input type="checkbox" class="switch" data-f="mem_auto_accept"></div>
@@ -3161,12 +3149,9 @@ body.mobile #holo .ho-tag span{display:none}
         <li>Die Suche nach Bedeutung findet auch Einträge mit anderen Worten. Mit Gemini- oder OpenAI-Schlüssel geht das sofort, sonst lokal mit dem Modell nomic-embed-text (lädt der Server beim Start selbst).</li>
         <li>Fotos: Ohne lokales Bild-Modell beschreibt die externe KI das Bild. Standard ist das Sprachmodell des Servers (<code>qwen3.5:4b</code> versteht Bilder selbst): es gilt, solange hier kein anderes eingetragen ist (ein anderes: <code>JARVIS_VISION_MODEL</code> in <code>jarvis/data/settings.env</code>, <code>0</code> = keins). Auf CPU braucht es 10 bis 60 Sekunden pro Bild.</li></ol></details>
     </div>
-    </section>
-
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-aus-verbundenen-diensten-lernen">
-    <h3>Aus verbundenen Diensten lernen</h3>
+        <h4 class="set-sub">Aus verbundenen Diensten lernen</h4>
     <div class="conn-sec">
-      <div class="row"><label>Jarvis lernt selbst aus Kalendern und Home Assistant und meldet neue Möglichkeiten</label><input type="checkbox" class="switch" data-f="learn_sources" data-default="1"></div>
+      <div class="row"><label>Selbst aus Kalendern und Home Assistant lernen<small>und neue Möglichkeiten melden</small></label><input type="checkbox" class="switch" data-f="learn_sources" data-default="1"></div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="learn-sources">Jetzt lernen und suchen</button><span class="st"></span></div>
       <details><summary>Was lernt Jarvis hier?</summary><ol>
         <li>Termine der nächsten 30 Tage kommen ins Gedächtnis. Abgesagte Termine verschwinden wieder. Termine, die sich oft wiederholen, merkt er sich als Gewohnheit.</li>
@@ -3199,45 +3184,43 @@ body.mobile #holo .ho-tag span{display:none}
     <h4 class="set-grp" data-scope="all">Benachrichtigungen und Erreichbarkeit</h4>
     <section class="set-sec" data-scope="all" data-sec="push">
     <h3>Benachrichtigungen</h3>
-    <div class="row"><label for="opt-push-ch">Benachrichtigungen schicken über</label><select id="opt-push-ch" data-push="push_channel"><option value="auto">Automatisch (Jarvis-App, sonst Home-Assistant-App, sonst WhatsApp)</option><option value="app">Nur Jarvis-App</option><option value="ha">Nur Home-Assistant-App</option><option value="whatsapp">Nur WhatsApp</option><option value="alle">Alle eingerichteten</option><option value="beide">Home-Assistant-App und WhatsApp</option></select></div>
-    <div class="row"><label for="opt-push-watch">Auch auf der Uhr anzeigen (Wear OS, mit Antworten per Sprache)</label><input type="checkbox" class="switch" id="opt-push-watch" data-push="push_watch"></div>
+    <div class="row"><label for="opt-push-ch">Schicken über</label><select id="opt-push-ch" data-push="push_channel"><option value="auto">Automatisch (Jarvis-App, sonst Home-Assistant-App, sonst WhatsApp)</option><option value="app">Nur Jarvis-App</option><option value="ha">Nur Home-Assistant-App</option><option value="whatsapp">Nur WhatsApp</option><option value="alle">Alle eingerichteten</option><option value="beide">Home-Assistant-App und WhatsApp</option></select></div>
+    <div class="row"><label for="opt-push-watch">Auch auf der Uhr anzeigen<small>Wear OS, mit Antworten per Sprache</small></label><input type="checkbox" class="switch" id="opt-push-watch" data-push="push_watch"></div>
     <div class="row"><label for="opt-push-quiet">In der Ruhezeit des Servers</label><select id="opt-push-quiet" data-push="push_quiet"><option value="leise">Lautlos zustellen (Alarme mit Ton)</option><option value="nur_alarme">Nur Alarme melden</option><option value="normal">Normal mit Ton</option></select></div>
-    <h4 class="set-sub">Was melden?</h4>
-    <div class="row"><label for="opt-push-k-erinnerung">Melden: Erinnerungen, Timer und Wecker</label><input type="checkbox" class="switch" id="opt-push-k-erinnerung" data-push="push_k_erinnerung"></div>
-    <div class="row"><label for="opt-push-k-alarm">Melden: Alarme und Warnungen</label><input type="checkbox" class="switch" id="opt-push-k-alarm" data-push="push_k_alarm"></div>
-    <div class="row"><label for="opt-push-k-kamera">Melden: Kamera-Meldungen</label><input type="checkbox" class="switch" id="opt-push-k-kamera" data-push="push_k_kamera"></div>
-    <div class="row"><label for="opt-push-k-mail">Melden: Wichtige Mails</label><input type="checkbox" class="switch" id="opt-push-k-mail" data-push="push_k_mail"></div>
-    <div class="row"><label for="opt-push-k-system">Melden: Websites und Systeme (Ausfall/wieder da)</label><input type="checkbox" class="switch" id="opt-push-k-system" data-push="push_k_system"></div>
-    <div class="row"><label for="opt-push-k-github">Melden: GitHub</label><input type="checkbox" class="switch" id="opt-push-k-github" data-push="push_k_github"></div>
-    <div class="row"><label for="opt-push-k-antwort">Melden: Fertige Antworten (wenn das Handy weg war)</label><input type="checkbox" class="switch" id="opt-push-k-antwort" data-push="push_k_antwort"></div>
-    <div class="row"><label for="opt-push-k-einkauf">Melden: Einkauf (Amazon-Links)</label><input type="checkbox" class="switch" id="opt-push-k-einkauf" data-push="push_k_einkauf"></div>
-    <div class="row"><label for="opt-push-k-claude">Melden: Claude (Kosten, Rückfragen und fertige Aufträge)</label><input type="checkbox" class="switch" id="opt-push-k-claude" data-push="push_k_claude"></div>
-    <div class="row"><label for="opt-push-k-update">Melden: Updates (neue App- oder Server-Version)</label><input type="checkbox" class="switch" id="opt-push-k-update" data-push="push_k_update"></div>
-    <div class="row"><label for="opt-push-k-sonstiges">Melden: Sonstiges (Erweiterungen, Routinen)</label><input type="checkbox" class="switch" id="opt-push-k-sonstiges" data-push="push_k_sonstiges"></div>
-    <div class="row"><label>Ausprobieren</label><span><button class="small-btn" data-act="push-test">Test-Benachrichtigung senden</button> <button class="small-btn" data-act="push-android" id="push-android" hidden>Töne und Vibration…</button> <button class="small-btn" data-act="push-bgnote" id="push-bgnote" hidden>„Jarvis ist verbunden“ ausblenden…</button></span></div>
-    <p class="hint" id="push-state">Die Jarvis-App am Handy holt Meldungen direkt vom Server, ohne fremde Dienste. Mit „Im Hintergrund“ kommen sie sofort, sonst prüft die App unsichtbar etwa alle 15 Minuten, auch wenn sie geschlossen ist (dann auch auf App-Updates). Android zeigt sie auch auf der Uhr. Auf der Uhr kannst du per Sprache oder Schnellantwort antworten. Alles geht auch per Sprache, z. B. „Schalte Kamera-Meldungen aus“.</p>
-    </section>
-
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-benachrichtigungen-aufs-handy">
-    <h3>Benachrichtigungen aufs Handy</h3>
+    <h4 class="set-sub">Ruhezeit des Servers</h4>
+    <div class="conn-in">
     <div class="conn-sec">
-      <div class="row"><label>Kanal</label><select data-f="push_channel" style="width:auto"><option value="auto">Automatisch (Jarvis-App, sonst Home-Assistant-App, sonst WhatsApp)</option><option value="app">Nur Jarvis-App</option><option value="ha">Nur Home-Assistant-App</option><option value="whatsapp">Nur WhatsApp</option><option value="alle">Alle eingerichteten</option><option value="beide">Home-Assistant-App und WhatsApp</option></select></div>
       <div class="conn-grid" style="margin-top:6px">
-        <div><label>Ruhezeit des Servers von (nachts nur Push, kein Ton, kein Licht)</label><input type="text" data-f="quiet_from" placeholder="23:00"></div>
+        <div><label>Von<small>nachts nur Push, kein Ton, kein Licht</small></label><input type="text" data-f="quiet_from" placeholder="23:00"></div>
         <div><label>bis</label><input type="text" data-f="quiet_to" placeholder="07:00"></div>
       </div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="push">Test-Push senden</button><span class="st"></span></div>
     </div>
-    </section>
-
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-whatsapp-benachrichtigungen">
-    <h3>WhatsApp-Benachrichtigungen (CallMeBot, nur an deine eigene Nummer)</h3>
+    </div>
+    <h4 class="set-sub">Was melden?</h4>
+    <div class="row"><label for="opt-push-k-erinnerung"><span class="mic-pre">Melden: </span>Erinnerungen, Timer und Wecker</label><input type="checkbox" class="switch" id="opt-push-k-erinnerung" data-push="push_k_erinnerung"></div>
+    <div class="row"><label for="opt-push-k-alarm"><span class="mic-pre">Melden: </span>Alarme und Warnungen</label><input type="checkbox" class="switch" id="opt-push-k-alarm" data-push="push_k_alarm"></div>
+    <div class="row"><label for="opt-push-k-kamera"><span class="mic-pre">Melden: </span>Kamera-Meldungen</label><input type="checkbox" class="switch" id="opt-push-k-kamera" data-push="push_k_kamera"></div>
+    <div class="row"><label for="opt-push-k-mail"><span class="mic-pre">Melden: </span>Wichtige Mails</label><input type="checkbox" class="switch" id="opt-push-k-mail" data-push="push_k_mail"></div>
+    <div class="row"><label for="opt-push-k-system"><span class="mic-pre">Melden: </span>Websites und Systeme (Ausfall/wieder da)</label><input type="checkbox" class="switch" id="opt-push-k-system" data-push="push_k_system"></div>
+    <div class="row"><label for="opt-push-k-github"><span class="mic-pre">Melden: </span>GitHub</label><input type="checkbox" class="switch" id="opt-push-k-github" data-push="push_k_github"></div>
+    <div class="row"><label for="opt-push-k-antwort"><span class="mic-pre">Melden: </span>Fertige Antworten (wenn das Handy weg war)</label><input type="checkbox" class="switch" id="opt-push-k-antwort" data-push="push_k_antwort"></div>
+    <div class="row"><label for="opt-push-k-einkauf"><span class="mic-pre">Melden: </span>Einkauf (Amazon-Links)</label><input type="checkbox" class="switch" id="opt-push-k-einkauf" data-push="push_k_einkauf"></div>
+    <div class="row"><label for="opt-push-k-claude"><span class="mic-pre">Melden: </span>Claude (Kosten, Rückfragen und fertige Aufträge)</label><input type="checkbox" class="switch" id="opt-push-k-claude" data-push="push_k_claude"></div>
+    <div class="row"><label for="opt-push-k-update"><span class="mic-pre">Melden: </span>Updates (neue App- oder Server-Version)</label><input type="checkbox" class="switch" id="opt-push-k-update" data-push="push_k_update"></div>
+    <div class="row"><label for="opt-push-k-sonstiges"><span class="mic-pre">Melden: </span>Sonstiges (Erweiterungen, Routinen)</label><input type="checkbox" class="switch" id="opt-push-k-sonstiges" data-push="push_k_sonstiges"></div>
+    <div class="row"><label>Ausprobieren</label><span><button class="small-btn" data-act="push-test">Test-Benachrichtigung senden</button> <button class="small-btn" data-act="push-android" id="push-android" hidden>Töne und Vibration…</button> <button class="small-btn" data-act="push-bgnote" id="push-bgnote" hidden>„Jarvis ist verbunden“ ausblenden…</button></span></div>
+    <p class="hint" id="push-state">Die Jarvis-App am Handy holt Meldungen direkt vom Server, ohne fremde Dienste. Mit „Im Hintergrund“ kommen sie sofort, sonst prüft die App unsichtbar etwa alle 15 Minuten, auch wenn sie geschlossen ist (dann auch auf App-Updates). Android zeigt sie auch auf der Uhr. Auf der Uhr kannst du per Sprache oder Schnellantwort antworten. Alles geht auch per Sprache, z. B. „Schalte Kamera-Meldungen aus“.</p>
+        <h4 class="set-sub">WhatsApp (CallMeBot)</h4>
+    <div class="conn-in">
     <div class="row"><label for="c-push-timers">Auch Timer und Wecker aufs Handy schicken (sonst nur Erinnerungen, rote Alarme und wenn kein HUD offen ist)</label><input type="checkbox" class="switch" id="c-push-timers"></div>
-    <div class="conn-actions"><button class="small-btn" data-act="conn-save" data-sec="wa">Speichern</button><button class="small-btn" data-act="conn-open" data-head="WhatsApp-Benachrichtigungen">Zugangsdaten…</button><span class="st"></span></div>
+    <div class="conn-actions"><button class="small-btn" data-act="conn-save" data-sec="wa">Speichern</button><button class="small-btn" data-act="conn-open" data-head="WhatsApp">Zugangsdaten…</button><span class="st"></span></div>
+    </div>
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-sms">
-    <h3>SMS (Jarvis ohne Internet erreichen, auch per Satellit)</h3>
+    <h3>SMS</h3>
+    <p class="hint set-intro">Jarvis ohne Internet erreichen, auch per Satellit.</p>
     <div class="conn-sec">
       <div class="hint" style="margin-bottom:6px">Jarvis bekommt eine eigene Handynummer (z. B. bei Twilio). Ohne Internet schreibst du ihm eine SMS, auch über den Satelliten-Modus des Handys, und bekommst die Antwort per SMS. Nur deine Nummer bekommt Antworten. Ohne Nummer: Anbieter „Attrappe“ zum Ausprobieren.</div>
       <div class="conn-grid">
@@ -3256,17 +3239,28 @@ body.mobile #holo .ho-tag span{display:none}
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-telefon">
-    <h3>Telefon (mit Jarvis telefonieren, Jarvis ruft an)</h3>
+    <h3>Telefon</h3>
+    <p class="hint set-intro">Mit Jarvis telefonieren, und Jarvis ruft dich an.</p>
     <div class="conn-sec">
       <div class="hint" style="margin-bottom:6px">Du rufst die Jarvis-Nummer an und sprichst mit Jarvis. Und Jarvis ruft dich an, wenn etwas Wichtiges ist (unten einstellbar), auf Zuruf („Ruf mich an“) oder zu einer Uhrzeit („Ruf mich um 7 an“). Nutzt denselben Twilio-Zugang und „Meine Nummer“ wie SMS. Nur deine Nummer kommt durch. Ohne Nummer: Anbieter „Attrappe“ zum Ausprobieren.</div>
+      <div class="row"><label>Telefon benutzen</label><input type="checkbox" class="switch" data-f="tel_use" data-default="0"></div>
+      <h4 class="set-sub">Stimme am Telefon</h4>
       <div class="conn-grid">
-        <div><label>Stimme am Telefon</label><select data-f="tel_stimme"><option value="jarvis">Jarvis-Stimme (wie im HUD)</option><option value="Polly.Daniel-Neural">Daniel (Mann, natürlich)</option><option value="Polly.Vicki-Neural">Vicki (Frau, natürlich)</option><option value="Google.de-DE-Neural2-B">Google (Mann, natürlich)</option><option value="Polly.Hans">Hans (Mann)</option><option value="Polly.Marlene">Marlene (Frau)</option></select></div>
-        <div><label>Sprechtempo am Telefon</label><select data-f="tel_tempo"><option value="normal">Etwas ruhiger (gut verständlich)</option><option value="langsam">Langsam und deutlich</option><option value="schnell">Wie im HUD</option></select></div>
+        <div><label>Stimme</label><select data-f="tel_stimme"><option value="jarvis">Jarvis-Stimme (wie im HUD)</option><option value="Polly.Daniel-Neural">Daniel (Mann, natürlich)</option><option value="Polly.Vicki-Neural">Vicki (Frau, natürlich)</option><option value="Google.de-DE-Neural2-B">Google (Mann, natürlich)</option><option value="Polly.Hans">Hans (Mann)</option><option value="Polly.Marlene">Marlene (Frau)</option></select></div>
+        <div><label>Sprechtempo</label><select data-f="tel_tempo"><option value="normal">Etwas ruhiger (gut verständlich)</option><option value="langsam">Langsam und deutlich</option><option value="schnell">Wie im HUD</option></select></div>
+      </div>
+      <h4 class="set-sub">Ruhezeit</h4>
+      <div class="conn-grid">
         <div><label>Ruhezeit (nicht anrufen)</label><select data-f="tel_ruhe"><option value="server">Wie Server-Ruhezeit</option><option value="eigene">Eigene Zeit (unten)</option><option value="aus">Keine Ruhezeit</option></select></div>
         <div><label>Eigene Ruhezeit von</label><input type="text" data-f="tel_ruhe_von" autocomplete="off" placeholder="22:00"></div>
         <div><label>Eigene Ruhezeit bis</label><input type="text" data-f="tel_ruhe_bis" autocomplete="off" placeholder="07:00"></div>
         <div><label>Am Wochenende von (Fr/Sa-Abend, leer = wie oben)</label><input type="text" data-f="tel_ruhe_we_von" autocomplete="off" placeholder="23:00"></div>
         <div><label>Am Wochenende bis (Sa/So-Morgen, leer = wie oben)</label><input type="text" data-f="tel_ruhe_we_bis" autocomplete="off" placeholder="09:00"></div>
+      </div>
+      <div class="row"><label>Alarme auch in der Ruhezeit und Pause (Alarm, Sturz, Cyber)</label><input type="checkbox" class="switch" data-f="tel_ruhe_alarm" data-default="1"></div>
+      <div class="row"><label>Andere Meldungen aus der Ruhezeit danach anrufen (sonst nur Push)</label><input type="checkbox" class="switch" data-f="tel_ruhe_nachholen" data-default="0"></div>
+      <h4 class="set-sub">Anrufe</h4>
+      <div class="conn-grid">
         <div><label>„Erst Push“: anrufen nach (Minuten ohne Reaktion)</label><input type="text" inputmode="numeric" data-f="tel_warte" autocomplete="off" placeholder="5"></div>
         <div><label>Meldungen sammeln (Sekunden, dann ein Anruf; Alarme sofort)</label><input type="text" inputmode="numeric" data-f="tel_buendeln" autocomplete="off" placeholder="20"></div>
         <div><label>Nochmal anrufen, wenn nicht abgenommen</label><select data-f="tel_wiederholen"><option value="2">2-mal (Standard)</option><option value="0">Nein</option><option value="1">1-mal</option><option value="3">3-mal</option><option value="5">5-mal</option></select></div>
@@ -3275,10 +3269,8 @@ body.mobile #holo .ho-tag span{display:none}
         <div><label>Wenn die Mailbox rangeht</label><select data-f="tel_mailbox"><option value="nachricht">Kurze Nachricht hinterlassen</option><option value="auflegen">Auflegen</option></select></div>
         <div><label>Gespräch höchstens (Minuten)</label><input type="text" inputmode="numeric" data-f="tel_max_min" autocomplete="off" placeholder="15"></div>
       </div>
-      <div class="row"><label>Telefon benutzen</label><input type="checkbox" class="switch" data-f="tel_use" data-default="0"></div>
-      <div class="row"><label>Alarme auch in der Ruhezeit und Pause (Alarm, Sturz, Cyber)</label><input type="checkbox" class="switch" data-f="tel_ruhe_alarm" data-default="1"></div>
-      <div class="row"><label>Andere Meldungen aus der Ruhezeit danach anrufen (sonst nur Push)</label><input type="checkbox" class="switch" data-f="tel_ruhe_nachholen" data-default="0"></div>
       <div class="row"><label>Nicht erreicht: per SMS schicken (wenn SMS eingerichtet)</label><input type="checkbox" class="switch" data-f="tel_sms_ersatz" data-default="1"></div>
+      <h4 class="set-sub">Wann ruft Jarvis an?</h4>
       <div class="hint">Wann Jarvis anruft, je Art: <b>Sofort</b>, <b>Erst Push</b> (Jarvis ruft nur an, wenn du nicht in der eingestellten Zeit reagierst: „Gesehen“ an der Meldung tippen, ein Knopf der Meldung oder mit Jarvis sprechen/schreiben) oder <b>Nicht anrufen</b>. Per Sprache: „Ruf mich bei Mails erst an, wenn ich nicht reagiere“, „Ruf mich die nächsten 2 Stunden nicht an“, „Warum hast du mich nicht angerufen?“.</div>
       <div class="row"><label>Alarme und Warnungen</label><select data-f="tel_k_alarm" data-default="sofort" data-btrue="sofort" data-bfalse="aus"><option value="sofort">Sofort anrufen</option><option value="spaeter">Erst Push, Anruf ohne Reaktion</option><option value="aus">Nicht anrufen</option></select></div>
       <div class="row"><label>Sturz und Anwesenheit (WLAN-Sensor)</label><select data-f="tel_k_raum" data-default="sofort" data-btrue="sofort" data-bfalse="aus"><option value="sofort">Sofort anrufen</option><option value="spaeter">Erst Push, Anruf ohne Reaktion</option><option value="aus">Nicht anrufen</option></select></div>
@@ -3306,7 +3298,8 @@ body.mobile #holo .ho-tag span{display:none}
 
     <h4 class="set-grp" data-scope="all">Mail und Kalender</h4>
     <section class="set-sec conn-in" data-scope="all" data-sec="c-e-mail-konten">
-    <h3>E-Mail-Konten (mehrere Postfächer lesen, ordnen und beantworten)</h3>
+    <h3>E-Mail-Konten</h3>
+    <p class="hint set-intro">Mehrere Postfächer lesen, ordnen und beantworten.</p>
     <div id="mk-set-slot">
     <div class="conn-sec" id="mk-sec">
       <div id="mk-list"><span class="hint">Lade…</span></div>
@@ -3375,19 +3368,18 @@ body.mobile #holo .ho-tag span{display:none}
         <li>Passwörter liegen nur auf dem Jarvis-Server. Das HUD zeigt sie nie an.</li></ol></details>
     </div>
     </div>
-    </section>
-
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-mail-waechter">
-    <h3>Mail-Wächter</h3>
+        <h4 class="set-sub">Mail-Wächter</h4>
     <div class="conn-sec">
-      <div class="row"><label>Neue Mails alle 5 Minuten prüfen: Wichtiges melden, Termine und Ablage vorschlagen</label><input type="checkbox" class="switch" data-f="mail_watch" data-default="1"></div>
+      <div class="row"><label>Neue Mails alle 5 Minuten prüfen<small>Wichtiges melden, Termine und Ablage vorschlagen</small></label><input type="checkbox" class="switch" data-f="mail_watch" data-default="1"></div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="mail-watch">Jetzt prüfen</button><button class="small-btn" data-act="mk-sort">Posteingang jetzt sortieren</button><button class="small-btn" data-act="mk-clean" title="Ganzen Posteingang aller Konten durchgehen: Ordner anlegen, einsortieren, Werbung weg. Läuft als Gedanke.">Postfächer aufräumen</button><span class="st"></span></div>
       <p class="hint">Gilt für alle E-Mail-Konten oben (je Konto abschaltbar). Jede neue Mail bekommt eine Priorität (hoch, normal, niedrig) und Labels (z. B. Rechnung, Kunde, Support); „hoch“ ist auch in jedem Mailprogramm markiert, Labels sind bei Gmail echte Labels. Mit „Automatisch einsortieren“ (je Konto) verschiebt Jarvis Unwichtiges selbst, sonst nur nach deinem „Ja“ in der Kachel „Vorschläge“. Termine werden immer erst vorgeschlagen. Regeln per Sprache: „Mails von rechnung@… immer nach Rechnungen“, „… immer wichtig“, „… immer mit Label Kunde“. Sortierst du drei Mails eines Absenders gleich ein, schlägt Jarvis eine Regel vor, die er dann selbst ausführt.</p>
     </div>
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-google-kalender">
-    <h3>Google Kalender (lesen und Termine eintragen)</h3>
+    <h3>Kalender</h3>
+    <p class="hint set-intro">Termine lesen und eintragen, aus Google und Home Assistant.</p>
+    <h4 class="set-sub">Google Kalender</h4>
     <div class="conn-sec">
       <div class="conn-grid">
         <div><label>Termine eintragen in (Kalender-ID, leer = Hauptkalender)</label><input type="text" data-f="gcal_target" placeholder="primary"></div>
@@ -3395,10 +3387,7 @@ body.mobile #holo .ho-tag span{display:none}
       </div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="conn-open" data-head="Google Kalender">Zugangsdaten…</button><span class="st"></span></div>
     </div>
-    </section>
-
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-kalender-aus-home-assistant">
-    <h3>Kalender aus Home Assistant</h3>
+        <h4 class="set-sub">Kalender aus Home Assistant</h4>
     <div class="conn-sec">
       <div class="conn-grid">
         <div><label>Kalender lesen (calendar.…, eine pro Zeile, leer = alle)</label><textarea data-f="ha_calendars" rows="2" placeholder="calendar.familie"></textarea></div>
@@ -3428,10 +3417,57 @@ body.mobile #holo .ho-tag span{display:none}
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="ha-pick">Geräte auswählen…</button><button class="small-btn" data-act="conn-open" data-head="Home Assistant">Zugangsdaten…</button><span class="st"></span></div>
       <div class="pick-list" id="ha-pick" hidden></div>
     </div>
+        <h4 class="set-sub">Aufgabenliste und Automationen</h4>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div><label>Aufgabenliste abgleichen (Entität todo.…, leer = aus)</label><input type="text" data-f="ha_todo" placeholder="todo.einkaufsliste"></div>
+        <div class="row" style="margin:0"><label>Automationen aus wiederkehrenden Mustern vorschlagen</label><input type="checkbox" class="switch" data-f="ha_suggest" data-default="1"></div>
+      </div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="todo-sync">Jetzt abgleichen</button><button class="small-btn" data-act="p3-do" data-do="ha-analyze">Jetzt nach Mustern suchen</button><span class="st"></span></div>
+      <details><summary>So funktioniert es</summary><ol>
+        <li>Aufgabenliste: In Home Assistant unter Einstellungen → Geräte &amp; Dienste → Entitäten nach „todo.“ suchen und die Entität hier eintragen. Aufgaben gleichen sich jede Minute in beide Richtungen ab.</li>
+        <li>Automationen: Jarvis schaut einmal am Tag ins Logbuch der letzten 14 Tage. Schaltest du etwas oft zur gleichen Zeit von Hand, erscheint ein Vorschlag. Erst mit „Ja“ legt Jarvis die Automation an (Name beginnt mit „Jarvis:“).</li>
+        <li>Per Sprache: „Jarvis, erstelle eine Automation, die …“. Jarvis zeigt die Automation und fragt vorher.</li>
+        <li>Zum Anlegen braucht das Token Administrator-Rechte in Home Assistant.</li></ol></details>
+    </div>
+    </section>
+
+    <section class="set-sec conn-in" data-scope="all" data-sec="c-licht-regeln">
+    <h3>Licht-Regeln</h3>
+    <p class="hint set-intro">Wann Jarvis Licht schalten darf.</p>
+    <div class="conn-sec">
+      <div class="conn-grid">
+        <div class="row" style="margin:0"><label>Jarvis darf Licht über Home Assistant schalten</label><input type="checkbox" class="switch" data-f="licht_jarvis" data-default="1"></div>
+        <div class="row" style="margin:0"><label>Deine Befehle (Sprache, Chat, Klick)</label><select data-f="licht_befehl" data-default="immer" style="width:auto"><option value="immer">Immer ausführen</option><option value="regeln">Regeln unten gelten auch</option><option value="nie">Nie</option></select></div>
+        <div><label>Licht einschalten nur ab (leer = immer)</label><input type="text" data-f="licht_von" placeholder="17:00"></div>
+        <div><label>bis</label><input type="text" data-f="licht_bis" placeholder="23:30"></div>
+        <div class="row" style="margin:0"><label>Nur wenn es draußen dunkel ist (sun.sun)</label><input type="checkbox" class="switch" data-f="licht_dunkel" data-default="0"></div>
+        <div class="row" style="margin:0"><label>Nur wenn jemand zu Hause ist (person.…)</label><input type="checkbox" class="switch" data-f="licht_anwesend" data-default="0"></div>
+        <div class="row" style="margin:0"><label>In der Ruhezeit des Servers</label><select data-f="licht_ruhe" data-default="normal" style="width:auto"><option value="normal">Wie sonst</option><option value="gedimmt">Nur gedimmt</option><option value="aus">Kein Licht einschalten</option></select></div>
+        <div><label>Gedimmt auf höchstens (%)</label><input type="text" data-f="licht_ruhe_max" placeholder="20"></div>
+      </div>
+      <label>Von selbst schalten darf Jarvis bei:</label>
+      <div class="conn-grid">
+        <div class="row" style="margin:0"><label>Alarm (Licht blinkt)</label><input type="checkbox" class="switch" data-f="licht_q_alarm" data-default="1"></div>
+        <div class="row" style="margin:0"><label>Biosignal (Licht dimmen bei Stress)</label><input type="checkbox" class="switch" data-f="licht_q_bio" data-default="1"></div>
+        <div class="row" style="margin:0"><label>Kamera-Regeln (z. B. Licht bei Bewegung)</label><input type="checkbox" class="switch" data-f="licht_q_kamera" data-default="1"></div>
+        <div class="row" style="margin:0"><label>Eigenen Zielen und Gedanken</label><input type="checkbox" class="switch" data-f="licht_q_selbst" data-default="1"></div>
+        <div class="row" style="margin:0"><label>Status-Lampe (Anrufe, Meldungen)</label><input type="checkbox" class="switch" data-f="licht_q_status" data-default="1"></div>
+      </div>
+      <label>Diese Lichter schaltet Jarvis nie (light.…, mehrere mit Komma)</label>
+      <input type="text" data-f="licht_ausnahmen" placeholder="light.schlafzimmer">
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" type="button" data-toast="aus" onclick="lichtJetzt(this)">Darf Jarvis gerade?</button><span class="st"></span></div>
+      <details><summary>So funktioniert es</summary><ol>
+        <li>Die Regeln gelten für jedes Licht, das Jarvis über Home Assistant schaltet. Ausschalten geht immer, außer bei „Nie“ und bei den Lichtern ganz unten.</li>
+        <li>Zeitfenster über Mitternacht geht auch (z. B. 18:00 bis 06:00).</li>
+        <li>Per Sprache: „Jarvis, wie sind die Licht-Regeln?“, „Schalte Licht nur zwischen 18 und 23 Uhr“, „Licht bei Alarm aus“, „Nachts nur gedimmt“.</li>
+        <li>Automationen in Home Assistant selbst sind davon nicht betroffen.</li></ol></details>
+    </div>
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-status-lampe" id="sl-sec">
-    <h3>Status-Lampe (Lampe in Home Assistant)</h3>
+    <h3>Status-Lampe</h3>
+    <p class="hint set-intro">Eine Lampe in Home Assistant zeigt Anrufe, Alarme und Meldungen.</p>
     <style>
       #sl-sec .sl-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px 14px; }
       #sl-sec .sl-grp { margin: 14px 0 4px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent, #22d3ee); opacity: .85; }
@@ -3482,56 +3518,9 @@ body.mobile #holo .ho-tag span{display:none}
     </div>
     </section>
 
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-licht-regeln">
-    <h3>Licht-Regeln (wann Jarvis Licht schaltet)</h3>
-    <div class="conn-sec">
-      <div class="conn-grid">
-        <div class="row" style="margin:0"><label>Jarvis darf Licht über Home Assistant schalten</label><input type="checkbox" class="switch" data-f="licht_jarvis" data-default="1"></div>
-        <div class="row" style="margin:0"><label>Deine Befehle (Sprache, Chat, Klick)</label><select data-f="licht_befehl" data-default="immer" style="width:auto"><option value="immer">Immer ausführen</option><option value="regeln">Regeln unten gelten auch</option><option value="nie">Nie</option></select></div>
-        <div><label>Licht einschalten nur ab (leer = immer)</label><input type="text" data-f="licht_von" placeholder="17:00"></div>
-        <div><label>bis</label><input type="text" data-f="licht_bis" placeholder="23:30"></div>
-        <div class="row" style="margin:0"><label>Nur wenn es draußen dunkel ist (sun.sun)</label><input type="checkbox" class="switch" data-f="licht_dunkel" data-default="0"></div>
-        <div class="row" style="margin:0"><label>Nur wenn jemand zu Hause ist (person.…)</label><input type="checkbox" class="switch" data-f="licht_anwesend" data-default="0"></div>
-        <div class="row" style="margin:0"><label>In der Ruhezeit des Servers</label><select data-f="licht_ruhe" data-default="normal" style="width:auto"><option value="normal">Wie sonst</option><option value="gedimmt">Nur gedimmt</option><option value="aus">Kein Licht einschalten</option></select></div>
-        <div><label>Gedimmt auf höchstens (%)</label><input type="text" data-f="licht_ruhe_max" placeholder="20"></div>
-      </div>
-      <label>Von selbst schalten darf Jarvis bei:</label>
-      <div class="conn-grid">
-        <div class="row" style="margin:0"><label>Alarm (Licht blinkt)</label><input type="checkbox" class="switch" data-f="licht_q_alarm" data-default="1"></div>
-        <div class="row" style="margin:0"><label>Biosignal (Licht dimmen bei Stress)</label><input type="checkbox" class="switch" data-f="licht_q_bio" data-default="1"></div>
-        <div class="row" style="margin:0"><label>Kamera-Regeln (z. B. Licht bei Bewegung)</label><input type="checkbox" class="switch" data-f="licht_q_kamera" data-default="1"></div>
-        <div class="row" style="margin:0"><label>Eigenen Zielen und Gedanken</label><input type="checkbox" class="switch" data-f="licht_q_selbst" data-default="1"></div>
-        <div class="row" style="margin:0"><label>Status-Lampe (Anrufe, Meldungen)</label><input type="checkbox" class="switch" data-f="licht_q_status" data-default="1"></div>
-      </div>
-      <label>Diese Lichter schaltet Jarvis nie (light.…, mehrere mit Komma)</label>
-      <input type="text" data-f="licht_ausnahmen" placeholder="light.schlafzimmer">
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" type="button" data-toast="aus" onclick="lichtJetzt(this)">Darf Jarvis gerade?</button><span class="st"></span></div>
-      <details><summary>So funktioniert es</summary><ol>
-        <li>Die Regeln gelten für jedes Licht, das Jarvis über Home Assistant schaltet. Ausschalten geht immer, außer bei „Nie“ und bei den Lichtern ganz unten.</li>
-        <li>Zeitfenster über Mitternacht geht auch (z. B. 18:00 bis 06:00).</li>
-        <li>Per Sprache: „Jarvis, wie sind die Licht-Regeln?“, „Schalte Licht nur zwischen 18 und 23 Uhr“, „Licht bei Alarm aus“, „Nachts nur gedimmt“.</li>
-        <li>Automationen in Home Assistant selbst sind davon nicht betroffen.</li></ol></details>
-    </div>
-    </section>
-
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-home-assistant-aufgabenliste-und-automat">
-    <h3>Home Assistant: Aufgabenliste und Automationen</h3>
-    <div class="conn-sec">
-      <div class="conn-grid">
-        <div><label>Aufgabenliste abgleichen (Entität todo.…, leer = aus)</label><input type="text" data-f="ha_todo" placeholder="todo.einkaufsliste"></div>
-        <div class="row" style="margin:0"><label>Automationen aus wiederkehrenden Mustern vorschlagen</label><input type="checkbox" class="switch" data-f="ha_suggest" data-default="1"></div>
-      </div>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="todo-sync">Jetzt abgleichen</button><button class="small-btn" data-act="p3-do" data-do="ha-analyze">Jetzt nach Mustern suchen</button><span class="st"></span></div>
-      <details><summary>So funktioniert es</summary><ol>
-        <li>Aufgabenliste: In Home Assistant unter Einstellungen → Geräte &amp; Dienste → Entitäten nach „todo.“ suchen und die Entität hier eintragen. Aufgaben gleichen sich jede Minute in beide Richtungen ab.</li>
-        <li>Automationen: Jarvis schaut einmal am Tag ins Logbuch der letzten 14 Tage. Schaltest du etwas oft zur gleichen Zeit von Hand, erscheint ein Vorschlag. Erst mit „Ja“ legt Jarvis die Automation an (Name beginnt mit „Jarvis:“).</li>
-        <li>Per Sprache: „Jarvis, erstelle eine Automation, die …“. Jarvis zeigt die Automation und fragt vorher.</li>
-        <li>Zum Anlegen braucht das Token Administrator-Rechte in Home Assistant.</li></ol></details>
-    </div>
-    </section>
-
     <section class="set-sec conn-in" data-scope="all" data-sec="c-ruview">
-    <h3>RuView (WLAN-Sensor: Anwesenheit, Bewegung, Sturz)</h3>
+    <h3>RuView (WLAN-Sensor)</h3>
+    <p class="hint set-intro">Anwesenheit, Bewegung und Sturz über das WLAN erkennen.</p>
     <div class="conn-sec">
       <div class="hint" style="margin-bottom:6px">Leer lassen, wenn RuView auf dem Jarvis-Server läuft (Fenster WLAN-Sensor → Einrichten). Nur für einen eigenen RuView-Server (PC, Raspberry Pi) ausfüllen.</div>
       <div class="row"><label>WLAN-Sensor benutzen</label><input type="checkbox" class="switch" data-f="rv_use" data-default="1"></div>
@@ -3554,19 +3543,19 @@ body.mobile #holo .ho-tag span{display:none}
     <div class="row"><label for="opt-wx-forecast">Vorhersage (12 Stunden, 7 Tage)</label><input type="checkbox" class="switch" id="opt-wx-forecast"></div>
     <div class="row"><label for="opt-wx-radar">Regen-Radar</label><input type="checkbox" class="switch" id="opt-wx-radar"></div>
     <div class="row"><label for="opt-wx-warn">Unwetterwarnungen (DWD)</label><input type="checkbox" class="switch" id="opt-wx-warn"></div>
-    </section>
-
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-weathernow">
-    <h3>WeatherNow (Wetter vom eigenen Server)</h3>
+        <h4 class="set-sub">WeatherNow (eigener Server)</h4>
+    <div class="conn-in">
     <div class="conn-sec">
       <div class="row"><label>Wetter von WeatherNow nehmen (sonst Open-Meteo)</label><input type="checkbox" class="switch" data-f="wn_use" data-default="1"></div>
       <div class="row"><label>Wetter-Quelle und Heimat-Station ins Gehirn</label><input type="checkbox" class="switch" data-f="wn_learn" data-default="1"></div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="conn-open" data-head="WeatherNow">Zugangsdaten…</button><span class="st"></span></div>
     </div>
+    </div>
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-nachrichten-websuche-und-briefing">
-    <h3>Nachrichten, Websuche und Briefing</h3>
+    <h3>Nachrichten und Websuche</h3>
+    <p class="hint set-intro">RSS-Quellen, eigene Themen, Websuche und Morgen-Briefing.</p>
     <div class="conn-sec">
       <label>RSS-Quellen (eine pro Zeile, leer = Tagesschau und heise)</label>
       <textarea data-f="news_feeds" rows="3" placeholder="https://www.tagesschau.de/index~rss2.xml&#10;https://www.heise.de/rss/heise-top-atom.xml"></textarea>
@@ -3580,15 +3569,24 @@ body.mobile #holo .ho-tag span{display:none}
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-regalblick">
-    <h3>Regalblick (Wo gibt es was in der Nähe?)</h3>
+    <h3>Regalblick</h3>
+    <p class="hint set-intro">Wo gibt es was in der Nähe?</p>
     <div class="conn-sec">
       <div class="row"><label>Regalblick benutzen</label><input type="checkbox" class="switch" data-f="rb_use" data-default="1"></div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="conn-open" data-head="Regalblick">Zugangsdaten…</button><span class="st"></span></div>
     </div>
     </section>
 
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-github">
-    <h3>GitHub</h3>
+    <section class="set-sec conn-in" data-scope="all" data-sec="c-eigene-websites-ueberwachen">
+    <h3>Websites und GitHub</h3>
+    <p class="hint set-intro">Eigene Websites und GitHub-Projekte im Blick behalten.</p>
+    <h4 class="set-sub">Websites überwachen</h4>
+    <div class="conn-sec">
+      <label>Eine Adresse pro Zeile. Prüfung alle 5 Minuten, Alarm bei Ausfall, Warnung 14 Tage vor Ablauf des Zertifikats.</label>
+      <textarea data-f="sites" rows="3" placeholder="https://www.example.org&#10;https://shop.example.org"></textarea>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="sites">Jetzt prüfen</button><span class="st"></span></div>
+    </div>
+        <h4 class="set-sub">GitHub</h4>
     <div class="conn-sec">
       <div class="conn-grid">
         <div><label>Repositories (besitzer/name, mit Komma; leer = 5 zuletzt geänderte)</label><input type="text" data-f="github_repos" placeholder="besitzer/projekt"></div>
@@ -3597,18 +3595,10 @@ body.mobile #holo .ho-tag span{display:none}
     </div>
     </section>
 
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-eigene-websites-ueberwachen">
-    <h3>Eigene Websites überwachen</h3>
-    <div class="conn-sec">
-      <label>Eine Adresse pro Zeile. Prüfung alle 5 Minuten, Alarm bei Ausfall, Warnung 14 Tage vor Ablauf des Zertifikats.</label>
-      <textarea data-f="sites" rows="3" placeholder="https://www.example.org&#10;https://shop.example.org"></textarea>
-      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="sites">Jetzt prüfen</button><span class="st"></span></div>
-    </div>
-    </section>
-
-    <h4 class="set-grp" data-scope="all">Medien und Kreatives</h4>
+    <h4 class="set-grp" data-scope="all">Medien und Dateien</h4>
     <section class="set-sec conn-in" data-scope="all" data-sec="c-spotify">
-    <h3>Spotify (Jarvis spielt ab)</h3>
+    <h3>Spotify</h3>
+    <p class="hint set-intro">Jarvis spielt Musik über Spotify ab.</p>
     <div class="conn-sec" id="sp-sec">
       <div class="conn-grid">
         <div><label>Standard-Gerät (Name, leer = das Gerät, mit dem du gerade sprichst)</label><input type="text" data-f="spotify_device" placeholder="z. B. Kirakodo_SurPro"></div>
@@ -3619,7 +3609,8 @@ body.mobile #holo .ho-tag span{display:none}
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-filme-serien">
-    <h3>Filme &amp; Serien (Netflix, Disney+, Prime Video, Crunchyroll)</h3>
+    <h3>Filme &amp; Serien</h3>
+    <p class="hint set-intro">Netflix, Disney+, Prime Video und Crunchyroll.</p>
     <div class="conn-sec" id="st-sec">
       <div class="conn-grid">
         <div><label>Deine Abos (mit Komma; leer = alle vier)</label><input type="text" data-f="st_abos" placeholder="Netflix, Disney+, Prime Video, Crunchyroll"></div>
@@ -3633,7 +3624,8 @@ body.mobile #holo .ho-tag span{display:none}
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-onedrive">
-    <h3>OneDrive (Jarvis lernt aus deinen Dateien)</h3>
+    <h3>OneDrive</h3>
+    <p class="hint set-intro">Jarvis lernt aus deinen Dateien.</p>
     <div class="conn-sec" id="od-sec">
       <div class="conn-grid">
         <div><label>Nur diese Ordner (mit Komma; leer = ganzes OneDrive)</label><input type="text" data-f="od_folders" placeholder="Dokumente, Projekte"></div>
@@ -3650,7 +3642,8 @@ body.mobile #holo .ho-tag span{display:none}
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-daten-labor">
-    <h3>Daten-Labor (Daten sammeln, Pandas, Tableau, Gephi)</h3>
+    <h3>Daten-Labor</h3>
+    <p class="hint set-intro">Daten sammeln und auswerten (Pandas, Diagramme, Netze).</p>
     <div class="conn-sec">
       <div class="row"><label>Datensätze und Erkenntnisse ins Gehirn</label><input type="checkbox" class="switch" data-f="dx_learn" data-default="1"></div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" type="button" data-toast="aus" onclick="DXL.open(true)">Fenster Daten-Labor</button><span class="st"></span></div>
@@ -3663,23 +3656,16 @@ body.mobile #holo .ho-tag span{display:none}
     </section>
 
     <h4 class="set-grp" data-scope="all">Server und Zugang</h4>
-    <section class="set-sec" data-scope="all" data-sec="zugang">
-    <h3>Zugang und HUD-Passwort</h3>
-    <div class="row"><label>HUD-Passwort anzeigen (z. B. um ein weiteres Gerät einzurichten). Vorher Bestätigung per Gerätesperre, Windows Hello oder Freigabe auf einem anderen Gerät. Die anderen Geräte bekommen eine Meldung.</label><button class="small-btn" data-act="hpw-open" data-toast="aus">Anzeigen …</button></div>
-    </section>
-
     <section class="set-sec" data-scope="all" data-sec="server">
     <h3>Server und Updates</h3>
     <div class="upd-box" id="srv-upd-box">Prüfe …</div>
-    <div class="row" id="row-srv-autoupdate" hidden><label for="opt-srv-autoupdate">Server (AMP) aktualisiert sich selbst im Hintergrund (alle 30 Min geprüft, nur wenn Jarvis gerade nicht benutzt wird, danach kurzer Neustart)</label><input type="checkbox" class="switch" id="opt-srv-autoupdate"></div>
+    <div class="row" id="row-srv-autoupdate" hidden><label for="opt-srv-autoupdate">Server aktualisiert sich selbst<small>im Hintergrund, alle 30 Min geprüft, nur wenn Jarvis gerade nicht benutzt wird, danach kurzer Neustart</small></label><input type="checkbox" class="switch" id="opt-srv-autoupdate"></div>
     <button class="wide-btn upd-all-btn" id="btn-upd-all2" hidden>Alles aktualisieren</button>
     <button class="wide-btn" id="btn-srv-update" hidden>Server jetzt aktualisieren</button>
     <button class="wide-btn" id="btn-srv-update-check">Nach Updates suchen</button>
     <button class="wide-btn chl-open-btn" id="btn-chlog2" data-chlog="1">Was ist neu? (Changelog)</button>
-    </section>
-
-    <section class="set-sec conn-in" data-scope="all" data-sec="c-server-grenzwerte">
-    <h3>Server-Grenzwerte</h3>
+        <h4 class="set-sub">Warnungen (Grenzwerte)</h4>
+    <div class="conn-in">
     <div class="conn-sec">
       <div class="conn-grid">
         <div><label>CPU-Warnung ab Prozent (5 Minuten lang)</label><input type="text" data-f="mon_cpu" placeholder="90"></div>
@@ -3689,10 +3675,17 @@ body.mobile #holo .ho-tag span{display:none}
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><span class="st"></span></div>
       <p class="hint">Orange ab dem Wert, Rot ab 97 Prozent (bei RAM und Festplatte). Den Verlauf der letzten 24 Stunden zeigt die Kachel „Systeme“.</p>
     </div>
+    </div>
+    </section>
+
+    <section class="set-sec" data-scope="all" data-sec="zugang">
+    <h3>Zugang und HUD-Passwort</h3>
+    <div class="row"><label>HUD-Passwort anzeigen (z. B. um ein weiteres Gerät einzurichten). Vorher Bestätigung per Gerätesperre, Windows Hello oder Freigabe auf einem anderen Gerät. Die anderen Geräte bekommen eine Meldung.</label><button class="small-btn" data-act="hpw-open" data-toast="aus">Anzeigen …</button></div>
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-amp-steuerung">
-    <h3>AMP-Steuerung (AMP-Panel komplett bedienen)</h3>
+    <h3>AMP-Steuerung</h3>
+    <p class="hint set-intro">Das ganze AMP-Panel über Jarvis bedienen.</p>
     <div class="conn-sec">
       <div class="conn-grid">
         <div><label>Name der Jarvis-Instanz (leer = automatisch)</label><input type="text" data-f="amp_self" autocomplete="off" placeholder="z. B. Jarvis01"></div>
@@ -4126,7 +4119,8 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Fragen per Sprache: „Was hat Claude diesen Monat gekostet?“ oder „Setze die Claude-Grenze auf 50 Dollar“.</li>
       <li>Hinweis: Nur API-Kosten der Claude Console. Ein claude.ai-Abo zeigt Anthropic darüber nicht an. Die Zahlen kommen mit 4 bis 24 Stunden Verzögerung.</li></ol></details>
     </div>
-    <h3>WhatsApp-Benachrichtigungen (CallMeBot, nur an deine eigene Nummer)</h3>
+    <h3>WhatsApp</h3>
+    <p class="hint set-intro">Benachrichtigungen über CallMeBot, nur an deine eigene Nummer.</p>
     <div class="conn-grid">
       <div><label>Deine Handynummer mit Ländervorwahl</label><input type="text" id="c-wa-phone" placeholder="+491701234567" autocomplete="off"></div>
       <div><label>API-Schlüssel von CallMeBot</label><input type="password" id="c-wa-key" autocomplete="new-password"></div>
@@ -4138,7 +4132,8 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Schicke diesem Kontakt per WhatsApp genau die Nachricht, die auf der Seite steht.</li>
       <li>Du bekommst eine Antwort mit deinem API-Schlüssel. Trage ihn hier ein, dazu deine Nummer mit +49.</li>
       <li>Auf „Speichern“, dann „Testnachricht senden“ klicken.</li></ol></details>
-    <h3>SMS (Jarvis ohne Internet erreichen, auch per Satellit)</h3>
+    <h3>SMS</h3>
+    <p class="hint set-intro">Jarvis ohne Internet erreichen, auch per Satellit.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Anbieter</label><select data-f="sms_anbieter"><option value="attrappe">Attrappe (Test, nichts geht raus)</option><option value="twilio">Twilio</option></select></div>
@@ -4155,7 +4150,8 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Im Handy die Jarvis-Nummer als Kontakt speichern. Ohne Netz: Satelliten-Modus, dann SMS an Jarvis.</li>
       <li>Per Sprache: „Ist SMS eingerichtet?“, „Schalte SMS an“, „Schick mir eine Test-SMS“, „Meine Nummer für SMS ist 0170 …“, „Simuliere eine SMS: Wetter morgen?“.</li></ol></details>
     </div>
-    <h3>Telefon (mit Jarvis telefonieren, Jarvis ruft an)</h3>
+    <h3>Telefon</h3>
+    <p class="hint set-intro">Mit Jarvis telefonieren, und Jarvis ruft dich an.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Anbieter</label><select data-f="tel_anbieter"><option value="attrappe">Attrappe (Test, es klingelt nicht)</option><option value="twilio">Twilio (Zugang wie bei SMS)</option></select></div>
@@ -4172,9 +4168,11 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Wofür Jarvis anruft, stellst du oben ein (Standard: Alarme und Sturz). In der Ruhezeit ruft er nur bei Alarmen an.</li>
       <li>Per Sprache: „Ruf mich an“, „Ruf mich um 7 an und sag mir …“, „Ruf mich in 20 Minuten an“, „Ruf mich bei Kamera-Meldungen an“, „Ruf mich nicht mehr bei Mails an“, „Ruf mich nachts nicht an“, „Ist das Telefon eingerichtet?“, „Simuliere einen Anruf: Wetter morgen?“.</li></ol></details>
     </div>
-    <h3>E-Mail-Konten (Adresse, Passwort, Server)</h3>
+    <h3>E-Mail-Konten</h3>
+    <p class="hint set-intro">Adresse, Passwort und Server je Postfach.</p>
     <div id="mk-zd-slot"></div>
-    <h3>Google Kalender (lesen und Termine eintragen)</h3>
+    <h3>Google Kalender</h3>
+    <p class="hint set-intro">Termine lesen und eintragen.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Client-ID</label><input type="text" data-f="gcal_client_id" placeholder="….apps.googleusercontent.com" autocomplete="off"></div>
@@ -4196,7 +4194,8 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Die Adresse aus der Adresszeile kopieren, oben einfügen, „Übernehmen“.</li>
       <li>Termine trägt Jarvis nur nach deinem „Ja“ ein.</li></ol></details>
     </div>
-    <h3>Kalender (private iCal-Links, nur lesen)</h3>
+    <h3>iCal-Kalender</h3>
+    <p class="hint set-intro">Private iCal-Links, nur lesen.</p>
     <label class="hint">Ein Link pro Zeile</label>
     <textarea id="c-ical" rows="3" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"></textarea>
     <div class="conn-actions"><button class="small-btn" data-act="conn-save" data-sec="ical">Speichern</button><button class="small-btn" data-act="conn-test" data-what="ical">Testen</button><button class="small-btn" data-act="conn-clear" data-fields="ical_urls">löschen</button><span class="st" id="st-ical"></span></div>
@@ -4221,7 +4220,8 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Push aufs Handy: Home-Assistant-App auf dem Handy installieren und anmelden. In Home Assistant unter Entwicklerwerkzeuge → Aktionen nach „notify.mobile_app“ suchen. Den Teil hinter „notify.“ hier eintragen.</li>
       <li>„Geräte auswählen…“ zeigt alle Geräte. Haken setzen, dann „Speichern“.</li></ol></details>
     </div>
-    <h3>RuView (WLAN-Sensor: Anwesenheit, Bewegung, Sturz)</h3>
+    <h3>RuView (WLAN-Sensor)</h3>
+    <p class="hint set-intro">Anwesenheit, Bewegung und Sturz über das WLAN erkennen.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Adresse des RuView-Servers</label><input type="text" data-f="rv_url" autocomplete="off" placeholder="http://192.168.1.20:3000"></div>
@@ -4229,7 +4229,8 @@ body.mobile #holo .ho-tag span{display:none}
     </div>
     <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="ruview">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="rv_url,rv_token">löschen</button><span class="st"></span></div>
     </div>
-    <h3>WeatherNow (Wetter vom eigenen Server)</h3>
+    <h3>WeatherNow</h3>
+    <p class="hint set-intro">Wetter vom eigenen Server.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Adresse des WeatherNow-Servers</label><input type="text" data-f="wn_url" autocomplete="off" placeholder="https://…:8780 (steht in der WeatherNow-Konsole)"></div>
@@ -4246,7 +4247,8 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Ohne Fenster geht es auch: Adresse und Token einfach in den Jarvis-Chat schreiben, z. B. „WeatherNow https://…:8780 Token wn_…“.</li>
       <li>Danach: „Wie ist das Wetter?“, „Regnet es bald?“, „Brauche ich einen Schirm?“, „Wetter in Hamburg“. Die Wetter-Kachel, die Handy-Widgets, die Uhr und das Morgen-Briefing nehmen dann auch WeatherNow.</li></ol></details>
     </div>
-    <h3>Regalblick (Wo gibt es was in der Nähe?)</h3>
+    <h3>Regalblick</h3>
+    <p class="hint set-intro">Wo gibt es was in der Nähe?</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>API-Token</label><input type="password" data-f="rb_token" autocomplete="new-password" placeholder="rbk_…"></div>
@@ -4303,7 +4305,8 @@ body.mobile #holo .ho-tag span{display:none}
       <div id="dsv-zg" class="dsv-zg"></div>
       <div id="dsv-appset" class="dsv-zg"></div>
     </div>
-    <h3>Spotify (Jarvis spielt ab)</h3>
+    <h3>Spotify</h3>
+    <p class="hint set-intro">Jarvis spielt Musik über Spotify ab.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Client-ID deiner Spotify-App</label><input type="text" data-f="spotify_client_id" placeholder="32 Zeichen aus dem Spotify-Dashboard" autocomplete="off"></div>
@@ -4323,7 +4326,8 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Sagen: „Spiel Thunderstruck auf Spotify“, „Spiel die Playlist Chill“, „Spiel meine Lieblingssongs“, „Spiel Musik von Queen auf dem Handy“, „Was läuft gerade?“, „Pause“, „Nächstes Lied“. Stellst du unter Werkzeuge → Einstellungen „Musik am PC über“ auf Spotify, reicht „Spiel …“.</li>
       <li>Ist kein Spotify-Gerät an, öffnet Jarvis Spotify am PC. Handy und Lautsprecher gehen, wenn dort Spotify offen ist.</li></ol></details>
     </div>
-    <h3>Filme &amp; Serien (Netflix, Disney+, Prime Video, Crunchyroll)</h3>
+    <h3>Filme &amp; Serien</h3>
+    <p class="hint set-intro">Netflix, Disney+, Prime Video und Crunchyroll.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>TMDB API-Schlüssel (oder Lesezugriffstoken)</label><input type="password" data-f="tmdb_key" autocomplete="new-password" placeholder="von themoviedb.org"></div>
@@ -4341,7 +4345,8 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Sagen: „Was soll ich heute schauen?“, „Ich will was Lustiges schauen, was soll ich gucken?“, „Starte den Film Dune“, „Starte One Piece auf Crunchyroll“, „Wo läuft Arcane?“, „Merk dir die Serie Shogun“, „Ich habe den Film Oppenheimer gesehen, war super“.</li>
       <li>Die Dienste erlauben keinen Start von außen. Jarvis öffnet den Titel in der Suche des Dienstes, ein Tipp auf den Treffer startet ihn. Am Handy öffnet der Link die App.</li></ol></details>
     </div>
-    <h3>OneDrive (Jarvis lernt aus deinen Dateien)</h3>
+    <h3>OneDrive</h3>
+    <p class="hint set-intro">Jarvis lernt aus deinen Dateien.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Anwendungs-ID (Client-ID) deiner Microsoft-App</label><input type="text" data-f="od_client_id" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off"></div>
@@ -4372,7 +4377,8 @@ body.mobile #holo .ho-tag span{display:none}
         <li>„Create API Key“ klicken, Schlüssel (beginnt mit msy_) kopieren, hier eintragen, „Speichern“, dann „Testen“.</li>
         <li>Deine Fotos gehen zum Bauen des Modells an Meshy. Die fertigen Dateien liegen auf deinem Server.</li></ol></details>
     </div>
-    <h3>Avatar-Modus (ElevenLabs, D-ID)</h3>
+    <h3>Avatar-Modus</h3>
+    <p class="hint set-intro">ElevenLabs und D-ID.</p>
     <div class="conn-sec">
       <div class="conn-grid">
         <div><label>ElevenLabs API-Schlüssel (Stimme)</label><input type="password" data-f="elevenlabs_key" autocomplete="new-password" placeholder="sk_…"></div>
@@ -4400,7 +4406,8 @@ body.mobile #holo .ho-tag span{display:none}
         <li><a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co → Settings → Access Tokens</a>, „Create new token“, Typ „Read“, kopieren, hier eintragen, „Speichern“.</li>
         <li>Der Token wird nur einmal beim Bauen einer Stimme gebraucht. Danach spricht die Stimme ohne Internet.</li></ol></details>
     </div>
-    <h3>AMP-Steuerung (AMP-Panel komplett bedienen)</h3>
+    <h3>AMP-Steuerung</h3>
+    <p class="hint set-intro">Das ganze AMP-Panel über Jarvis bedienen.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Adresse des AMP-Panels</label><input type="text" data-f="amp_url" autocomplete="off" placeholder="https://panel.example.de:8080 (wie im Browser)"></div>
@@ -4421,7 +4428,8 @@ body.mobile #holo .ho-tag span{display:none}
       <li>Steht hier nichts, nimmt Jarvis den AMP-Eintrag aus „Apps und Systeme überwachen“.</li>
       <li>Mehr per Sprache: „Sichere alle Instanzen“, „Beende Minecraft hart“ (wenn sie komplett hängt, per SSH), „Das Panel hängt“, „Lege den AMP-Benutzer Tom mit der Rolle Spieler an“, „Lege die AMP-Rolle Moderatoren mit der Vorlage Bediener für Minecraft an“. Benutzer, Rollen und Rechte gehen auch im AMP-Fenster unter Panel.</li></ol></details>
     </div>
-    <h3>Discord-Bots (Musik + Fragen)</h3>
+    <h3>Discord-Bots</h3>
+    <p class="hint set-intro">Musik und Fragen in Discord.</p>
     <div class="conn-sec">
       <div class="hint" style="font-size:12.5px">Jeder Bot hat einen eigenen Token aus dem Discord Developer Portal. Tokens bleiben nur in Jarvis (auch wenn der Bot auf devsven.de angelegt wurde).</div>
       <div class="conn-actions"><button class="small-btn go" data-act="dcb-open-win">Discord-Bots öffnen</button><span class="st"></span></div>
@@ -4432,7 +4440,8 @@ body.mobile #holo .ho-tag span{display:none}
         <li>„Auf meinen Discord schicken“ → Server wählen → <b>Autorisieren</b>. In Discord: <b>/hilfe</b>.</li>
         <li>Per Sprache: „Spiel Daft Punk im Discord“, „Übernimm Spotify im Discord“, „Schalte Jarvis im Discord-Bot aus“.</li></ol></details>
     </div>
-    <h3>Root-Server (eigene Server per SSH)</h3>
+    <h3>Root-Server</h3>
+    <p class="hint set-intro">Eigene Server per SSH.</p>
     <div class="conn-sec">
       <div class="hint" id="rs-conn-sum" style="font-size:12.5px">Deine Server trägst du im Fenster Root-Server ein (Name, Adresse, Benutzer). Jarvis verbindet sich per SSH mit einem eigenen Schlüssel.</div>
       <div class="conn-actions"><button class="small-btn go" data-act="rootsrv-open-win">Root-Server-Fenster öffnen</button><span class="st"></span></div>
@@ -8288,6 +8297,7 @@ const MIC = (() => {
     for (const use of Object.keys(USES)) {
       const c = get(use), $p = document.getElementById(`opt-mic-${use}-p`), $s = document.getElementById(`opt-mic-${use}-s`), $g = document.getElementById(`opt-mic-${use}-g`), $f = document.getElementById(`opt-mic-${use}-f`);
       if ($p) $p.value = c.p; if ($s) $s.value = c.sens; if ($g) $g.value = c.gain; if ($f) $f.checked = c.far;
+      const grp = document.querySelector(`.mic-grp[data-use="${use}"]`); if (grp) grp.dataset.p = c.p;   // Feinwerte nur bei „Eigene Einstellung“
     }
     const ws = document.getElementById("opt-wakesens"); if (ws) ws.value = get("wake").sens;
   }
@@ -17637,17 +17647,17 @@ const ZOOM = (() => {
   }
   /* Je Kachel: Einstellungen [Name, Ort, Überschrift] und optional mehr Details */
   const SET = {
-    system: [["Server-Grenzwerte", "conn", "Server-Grenzwerte"], ["Geräte verwalten", "devd"]],
+    system: [["Server-Grenzwerte", "drawer", "Server und Updates"], ["Geräte verwalten", "devd"]],
     weather: [["Wetter-Anzeige und Stadt", "drawer", "Wetter"], ["Standort", "drawer", "Standort"]],
-    calendar: [["Kalender aus Home Assistant", "conn", "Kalender aus Home Assistant"], ["Google Kalender", "conn", "Google Kalender"], ["iCal-Links", "zd", "Kalender (private"]],
-    timers: [["Töne", "drawer", "Töne"]],
-    notes: [["Aufgabenliste (Home Assistant)", "conn", "Home Assistant: Aufgabenliste"]],
-    clock: [["Anzeige", "drawer", "Anzeige"]],
+    calendar: [["Kalender", "conn", "Kalender"], ["Google-Zugang", "zd", "Google Kalender"], ["iCal-Links", "zd", "iCal-Kalender"]],
+    timers: [["Töne", "drawer", "Ton und Vorlesen"]],
+    notes: [["Aufgabenliste (Home Assistant)", "conn", "Home Assistant"]],
+    clock: [["Anzeige", "drawer", "Gerät und Ansicht"]],
     camera: [["Tätigkeiten und Regeln", "rules"]],
-    chat: [["Stimme", "drawer", "Stimme"], ["Externe KI", "zd", "Externe KI"], ["Gesprächsverlauf", "act:hist-open"]],
+    chat: [["Stimme", "drawer", "Ton und Vorlesen"], ["Externe KI", "zd", "Externe KI"], ["Gesprächsverlauf", "act:hist-open"]],
     home: [["Home Assistant", "conn", "Home Assistant"]],
-    mail: [["E-Mail-Konten", "conn", "E-Mail-Konten"], ["Mail-Wächter", "conn", "Mail-Wächter"]],
-    sites: [["Websites überwachen", "conn", "Eigene Websites"]],
+    mail: [["E-Mail-Konten und Mail-Wächter", "conn", "E-Mail-Konten"]],
+    sites: [["Websites überwachen", "conn", "Websites und GitHub"]],
     apps: [["Apps und Systeme", "conn", "Apps und Systeme"]],
     amp: [["AMP-Zugang", "zd", "AMP-Steuerung"], ["AMP-Fenster", "act:amp-open-win"]],
     rootsrv: [["Root-Server", "act:rootsrv-open-win"]],
@@ -29033,6 +29043,7 @@ const SETUI = (() => {
   function render() {
     const query = norm(q.value.trim()), words = query.split(" ").filter(Boolean);
     tools.classList.toggle("searching", !!words.length); qx.hidden = !words.length;
+    dw.classList.toggle("set-searching", !!words.length);
     dw.querySelectorAll("[data-settab]").forEach(b => { b.classList.toggle("on", b.dataset.settab === tab); b.setAttribute("aria-selected", b.dataset.settab === tab); });
     dw.querySelectorAll(".set-scope-hint").forEach(p => p.hidden = !!words.length || p.dataset.scope !== tab);
     dw.querySelectorAll(".set-grp, .set-zd-btn").forEach(g => g.hidden = !!words.length || g.dataset.scope !== tab);
@@ -29137,7 +29148,7 @@ const SETX = (() => {
   const CONN_GROUPS = [
     ["KI", ["externe ki", "claude"]],
     ["Nachrichten und Telefon", ["whatsapp", "sms", "telefon", "discord"]],
-    ["Mail und Kalender", ["e-mail-konten", "google kalender", "kalender (private"]],
+    ["Mail und Kalender", ["e-mail-konten", "google kalender", "ical-kalender"]],
     ["Smart Home", ["home assistant", "licht-regeln", "ruview"]],
     ["Internet und Dienste", ["weathernow", "regalblick", "github", "apps und systeme", "apps von devsven"]],
     ["Medien und Kreatives", ["spotify", "filme", "onedrive", "3d-scan", "avatar"]],
@@ -35380,7 +35391,7 @@ const HOLO = (() => {
     if (id === "modell") { const w = win("modell", "3D-Modell", `<canvas class="ho-3d"></canvas><div class="ho-3dinfo" data-k="info"></div>`,
       { w: 380, h: 330, x: .36, y: .27, bar: `<button data-h="g-prev">◀</button><button data-h="g-next">▶</button><button data-h="r-auto" class="on" data-k="auto">Drehen</button><button data-h="g-zin">＋</button><button data-h="g-zout">－</button><button data-h="r-druck">Drucken</button>`,
         init: w => glStart(w.querySelector(".ho-3d")) }); modelLoad(); return w; }
-    if (id === "drucker") { const w = win("drucker", "Drucker", `<div class="ho-pcam"><img alt="" hidden data-k="pimg"><div class="ho-sub" data-k="pkein">Drucker-Kamera: in den Einstellungen → Holo-Desk eintragen.</div></div>
+    if (id === "drucker") { const w = win("drucker", "Drucker", `<div class="ho-pcam"><img alt="" hidden data-k="pimg"><div class="ho-sub" data-k="pkein">Drucker-Kamera: in den Einstellungen → Kamera und Holo-Desk eintragen.</div></div>
       <div class="ho-row" style="margin-top:6px"><b data-k="pname">kein Modell</b><span class="ho-sub" data-k="pinfo"></span></div>
       <div class="ho-sub" data-k="pstat">Bereit</div><div class="ho-prog"><i data-k="pprog"></i></div>
       <div class="ho-pbtn"><button class="go" data-h="p-start">▶ DRUCKEN</button><button class="stop" data-h="p-stop">■ ABBRECHEN</button></div>`,
@@ -35731,7 +35742,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && HOLO.on) {
 
 /* ================= Zweimal Klatschen weckt Jarvis (Startbild) =================
    Hört über das Mikrofon des Wachworts (oder ein eigenes, wenn das Wachwort aus ist) auf zwei kurze, laute Knalle
-   im Abstand von 0,15 bis 0,8 s. Nur auf diesem Gerät, es geht kein Ton raus. Einstellung: Einstellungen → Holo-Desk. */
+   im Abstand von 0,15 bis 0,8 s. Nur auf diesem Gerät, es geht kein Ton raus. Einstellung: Einstellungen → Kamera und Holo-Desk. */
 const CLAP = {
   t: 0, an: null, own: null, ctx: null, buf: null, prev: 0, noise: .01, claps: [], last: 0, block: 0,
   async start() {
