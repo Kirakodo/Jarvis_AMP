@@ -37,7 +37,7 @@ shutil.copy2(ROOT / "server" / "hud" / "hud_server.py", tmp / "hud_server.py")
 (tmp / "autoupdate.flag").write_text("0", encoding="ascii")
 for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_"))]:
     os.environ.pop(k)
-os.environ.update(HF_HUB_OFFLINE="1", JARVIS_HUD_PASSWORD="geheimes-passwort-123", JARVIS_TEL_INLINE_WAIT="0.3",
+os.environ.update(HF_HUB_OFFLINE="1", JARVIS_HUD_PASSWORD="geheimes-passwort-123", JARVIS_TEL_INLINE_WAIT="1.5",  # Windows-Runner brauchen für die schnelle Antwort teils > 0.3 s
                   JARVIS_TEL_POLL="0.05", JARVIS_TEL_RETRY="0.05", JARVIS_TEL_BUILD_POLL="0.01")
 
 SID = "AC" + "1" * 32
@@ -207,7 +207,7 @@ fragen = []
 async def fake_run(text, hist, dev="homeassistant", ua=""):
     fragen.append((text, dev, len(hist)))
     if "langsam" in text:
-        await asyncio.sleep(1.0)
+        await asyncio.sleep(4.0)  # deutlich über JARVIS_TEL_INLINE_WAIT, damit die Warteschleife sicher greift
         return {"text": "Langsame Antwort ist da."}
     if "lang" in text:
         return {"text": "**Ausführlich:** " + "Das ist ein sehr langer Satz über das Wetter. " * 40 + " https://example.com/x"}
