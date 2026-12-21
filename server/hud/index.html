@@ -3420,12 +3420,64 @@ body.mobile #holo .ho-tag span{display:none}
     <div class="conn-sec">
       <div class="conn-grid">
         <div><label>Push an Handy (notify-Dienst, z. B. mobile_app_pixel_7)</label><input type="text" data-f="ha_notify" placeholder="mobile_app_mein_handy"></div>
-        <div><label>Licht, das bei Alarm blinkt (light.…, mehrere mit Komma)</label><input type="text" data-f="ha_alarm_light" placeholder="light.wohnzimmer"></div>
+        <div class="hint" style="margin:0">Lampen für Alarme, Anrufe und Meldungen: unten bei „Status-Lampe“.</div>
       </div>
       <label>Geräte in der Kachel (eine Entität pro Zeile)</label>
       <textarea data-f="ha_entities" rows="3" placeholder="light.wohnzimmer&#10;switch.kaffeemaschine&#10;sensor.temperatur_buero"></textarea>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="ha-pick">Geräte auswählen…</button><button class="small-btn" data-act="conn-open" data-head="Home Assistant">Zugangsdaten…</button><span class="st"></span></div>
       <div class="pick-list" id="ha-pick" hidden></div>
+    </div>
+    </section>
+
+    <section class="set-sec conn-in" data-scope="all" data-sec="c-status-lampe" id="sl-sec">
+    <h3>Status-Lampe (Lampe in Home Assistant)</h3>
+    <style>
+      #sl-sec .sl-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px 14px; }
+      #sl-sec .sl-grp { margin: 14px 0 4px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent, #22d3ee); opacity: .85; }
+      #sl-sec details.sl-a { border: 1px solid rgba(34, 211, 238, .22); border-radius: 10px; margin: 6px 0; background: rgba(11, 26, 42, .45); }
+      #sl-sec details.sl-a[open] { border-color: rgba(34, 211, 238, .45); }
+      #sl-sec .sl-a > summary { display: flex; align-items: center; gap: 10px; padding: 8px 10px; cursor: pointer; list-style: none; flex-wrap: wrap; }
+      #sl-sec .sl-a > summary::-webkit-details-marker { display: none; }
+      #sl-sec .sl-a > summary b { flex: 1 1 160px; font-weight: 500; }
+      #sl-sec .sl-a > summary small { opacity: .7; white-space: nowrap; }
+      #sl-sec .sl-a > summary .switch { margin-left: auto; }
+      #sl-sec .sl-dot { flex: none; width: 16px; height: 16px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px var(--c); }
+      #sl-sec .sl-a.aus .sl-dot { opacity: .25; animation: none !important; box-shadow: none; }
+      #sl-sec .sl-a.aus > summary b { opacity: .6; }
+      #sl-sec .sl-dot.m-blinken { animation: sl-blink var(--t) steps(1) infinite; }
+      #sl-sec .sl-dot.m-doppelt { animation: sl-dop var(--t) steps(1) infinite; }
+      #sl-sec .sl-dot.m-pulsieren { animation: sl-puls var(--t) ease-in-out infinite; }
+      #sl-sec .sl-dot.m-wechsel { animation: sl-wech var(--t) steps(1) infinite; }
+      #sl-sec .sl-dot.m-ha_kurz, #sl-sec .sl-dot.m-ha_lang { animation: sl-blink 1.2s steps(1) infinite; }
+      @keyframes sl-blink { 50% { opacity: .08; box-shadow: none; } }
+      @keyframes sl-dop { 0%, 30% { opacity: 1; } 15%, 45%, 100% { opacity: .08; box-shadow: none; } }
+      @keyframes sl-puls { 50% { opacity: .15; box-shadow: none; } }
+      @keyframes sl-wech { 50% { background: var(--c2); box-shadow: 0 0 10px var(--c2); } }
+      #sl-sec .sl-body { padding: 4px 12px 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px 14px; }
+      #sl-sec .sl-body label { display: block; font-size: 12px; opacity: .8; margin-bottom: 3px; }
+      #sl-sec .sl-body input[type=text], #sl-sec .sl-body input[type=number], #sl-sec .sl-body select { width: 100%; }
+      #sl-sec .sl-body .sl-voll { grid-column: 1 / -1; }
+      #sl-sec .sl-body [hidden] { display: none !important; }
+      #sl-sec .sl-log { font-size: 12px; opacity: .75; margin-top: 6px; }
+      #sl-sec button { white-space: nowrap; }
+    </style>
+    <div class="conn-sec">
+      <div class="sl-top">
+        <div class="row" style="margin:0"><label>Status-Lampe benutzen</label><input type="checkbox" class="switch" id="sl-an"></div>
+        <div><label>Lampen (light.…, mehrere mit Komma)</label><input type="text" id="sl-lampen" placeholder="light.wohnzimmer"></div>
+        <div><label>Handy-Anrufe von (sensor.…_phone_state, leer = automatisch)</label><input type="text" id="sl-handy" placeholder="automatisch"></div>
+      </div>
+      <div id="sl-liste"><div class="hint">Lädt …</div></div>
+      <div class="conn-actions"><button class="small-btn" type="button" data-sl="save">Speichern</button><button class="small-btn" type="button" data-sl="stopp">Lampe stoppen</button><button class="small-btn" type="button" data-sl="load">Neu laden</button><span class="st" id="sl-st"></span></div>
+      <div class="sl-log" id="sl-log"></div>
+      <details><summary>So funktioniert es</summary><ol>
+        <li>Trag oben eine oder mehrere Lampen ein. Jeder Auslöser kann auch eigene Lampen haben (Feld „Nur diese Lampen“).</li>
+        <li>Je Auslöser: Muster (nur an, blinken, Doppelblitz, pulsieren, Farbwechsel, HA-Blitz), Farben, Helligkeit, wie oft, Tempo, was danach passiert, nur zu bestimmten Uhrzeiten, Verhalten in der Ruhezeit, Wichtigkeit und Wiederholen.</li>
+        <li>„Wie oft“ 0 heißt: solange das Ereignis läuft (z. B. solange das Handy klingelt), höchstens „Höchstens Sekunden“.</li>
+        <li>Wichtigkeit: Ein wichtigeres Ereignis unterbricht ein unwichtigeres. Danach stellt Jarvis die Lampe wieder so ein wie vorher.</li>
+        <li>Handy-Anrufe kommen aus der Home-Assistant-App am Handy: dort unter Einstellungen → Companion-App → Sensoren den Sensor „Telefonstatus“ (Phone state) einschalten.</li>
+        <li>Per Sprache: „Lass die Lampe bei verpassten Anrufen dreimal rot blinken“, „Status-Lampe bei Anrufen pulsieren in Grün“, „Teste die Status-Lampe für Alarm“, „Stopp die Lampe“.</li>
+        <li>Die Licht-Regeln gelten auch hier (Quelle „Status-Lampe“).</li></ol></details>
     </div>
     </section>
 
@@ -3448,6 +3500,7 @@ body.mobile #holo .ho-tag span{display:none}
         <div class="row" style="margin:0"><label>Biosignal (Licht dimmen bei Stress)</label><input type="checkbox" class="switch" data-f="licht_q_bio" data-default="1"></div>
         <div class="row" style="margin:0"><label>Kamera-Regeln (z. B. Licht bei Bewegung)</label><input type="checkbox" class="switch" data-f="licht_q_kamera" data-default="1"></div>
         <div class="row" style="margin:0"><label>Eigenen Zielen und Gedanken</label><input type="checkbox" class="switch" data-f="licht_q_selbst" data-default="1"></div>
+        <div class="row" style="margin:0"><label>Status-Lampe (Anrufe, Meldungen)</label><input type="checkbox" class="switch" data-f="licht_q_status" data-default="1"></div>
       </div>
       <label>Diese Lichter schaltet Jarvis nie (light.…, mehrere mit Komma)</label>
       <input type="text" data-f="licht_ausnahmen" placeholder="light.schlafzimmer">
@@ -12162,6 +12215,135 @@ function refreshPanels() { loadNotes(); loadNews(); if (vis("home")) loadHA(); i
 const _p1RenderLayout = renderLayout;
 renderLayout = function () { _p1RenderLayout(); clearTimeout(renderLayout._t); renderLayout._t = setTimeout(refreshPanels, 80); };
 
+/* ---------- Status-Lampe (HA): je Auslöser Muster, Farben, Anzahl, Tempo … (Sven 21.12.) ---------- */
+const SLAMPE = (() => {
+  const S = { d: null, loaded: false };
+  const $s = id => document.getElementById(id);
+  const E = t => String(t ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const TEMPO = { langsam: "Langsam", normal: "Normal", schnell: "Schnell", hektisch: "Sehr schnell", eigen: "Eigene Zeiten" };
+  const MS = { langsam: 1800, normal: 1000, schnell: 400, hektisch: 200 };
+  const opt = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${k}"${k === v ? " selected" : ""}>${E(n)}</option>`).join("");
+  function zeit(c) { return c.tempo === "eigen" ? (c.an_ms + c.aus_ms) : (MS[c.tempo] || 1000); }
+  function kurz(c, laufend) {
+    const m = (S.d.muster || {})[c.muster] || c.muster;
+    if (!c.an) return "aus";
+    const wie = c.muster === "an" ? (c.dauer_s ? `${c.dauer_s} s` : (laufend ? "solange es läuft" : "10 s")) : (c.anzahl ? `${c.anzahl}×` : (laufend ? "solange es läuft" : "bis Stopp"));
+    return `${m}, ${wie}`;
+  }
+  function dot(c) { return `<i class="sl-dot m-${E(c.muster)}" style="--c:${E(c.farbe)};--c2:${E(c.farbe2)};--t:${zeit(c)}ms"></i>`; }
+  function karte(a) {
+    const c = S.d.ausloeser[a.id];
+    return `<details class="sl-a${c.an ? "" : " aus"}" data-id="${E(a.id)}" data-laufend="${a.laufend ? 1 : 0}">
+      <summary>${dot(c)}<b>${E(a.name)}</b><small class="sl-kurz">${E(kurz(c, a.laufend))}</small>
+        <input type="checkbox" class="switch" data-k="an"${c.an ? " checked" : ""} aria-label="${E(a.name)} an" onclick="event.stopPropagation()">
+        <button class="small-btn" type="button" data-sl="test">Testen</button></summary>
+      <div class="sl-body">
+        <div><label>Muster</label><select data-k="muster">${opt(S.d.muster, c.muster)}</select></div>
+        <div><label>Farbe</label><input type="color" data-k="farbe" value="${E(c.farbe)}"></div>
+        <div data-nur="wechsel"><label>Farbe 2 (Farbwechsel)</label><input type="color" data-k="farbe2" value="${E(c.farbe2)}"></div>
+        <div><label>Helligkeit: <span class="sl-v">${c.hell}</span> %</label><input type="range" min="1" max="100" data-k="hell" value="${c.hell}"></div>
+        <div data-nicht="an"><label>Wie oft (0 = ${a.laufend ? "solange es läuft" : "bis Stopp"})</label><input type="number" min="0" max="100" data-k="anzahl" value="${c.anzahl}"></div>
+        <div data-nicht="an"><label>Tempo</label><select data-k="tempo">${opt(TEMPO, c.tempo)}</select></div>
+        <div data-nur-tempo="eigen"><label>An (ms)</label><input type="number" min="50" max="10000" step="50" data-k="an_ms" value="${c.an_ms}"></div>
+        <div data-nur-tempo="eigen"><label>Aus (ms)</label><input type="number" min="50" max="10000" step="50" data-k="aus_ms" value="${c.aus_ms}"></div>
+        <div data-nur="an"><label>Wie lange an (s, 0 = ${a.laufend ? "solange es läuft" : "10 s"})</label><input type="number" min="0" max="3600" data-k="dauer_s" value="${c.dauer_s}"></div>
+        <div><label>Höchstens Sekunden</label><input type="number" min="5" max="7200" data-k="max_s" value="${c.max_s}"></div>
+        <div><label>Danach</label><select data-k="danach">${opt(S.d.danach, c.danach)}</select></div>
+        <div><label>Nur ab (leer = immer)</label><input type="time" data-k="von" value="${E(c.von)}"></div>
+        <div><label>bis</label><input type="time" data-k="bis" value="${E(c.bis)}"></div>
+        <div><label>In der Ruhezeit</label><select data-k="ruhe">${opt(S.d.ruhe, c.ruhe)}</select></div>
+        <div data-nur-ruhe="gedimmt"><label>Ruhezeit höchstens (%)</label><input type="number" min="1" max="100" data-k="ruhe_hell" value="${c.ruhe_hell}"></div>
+        <div><label>Wichtigkeit (1–9, höher unterbricht)</label><input type="number" min="1" max="9" data-k="prio" value="${c.prio}"></div>
+        <div><label>Wiederholen alle (s, 0 = nie)</label><input type="number" min="0" max="86400" data-k="wdh_s" value="${c.wdh_s}"></div>
+        <div data-nur-wdh="1"><label>Wie oft wiederholen</label><input type="number" min="0" max="50" data-k="wdh_max" value="${c.wdh_max}"></div>
+        <div class="sl-voll"><label>Nur diese Lampen (leer = Lampen oben)</label><input type="text" data-k="lampen" value="${E(c.lampen)}" placeholder="light.flur"></div>
+      </div></details>`;
+  }
+  function sicht(box) {
+    const g = k => box.querySelector(`[data-k="${k}"]`);
+    const m = g("muster").value, t = g("tempo").value, r = g("ruhe").value, w = +g("wdh_s").value || 0;
+    box.querySelectorAll("[data-nur]").forEach(x => x.hidden = x.dataset.nur !== m);
+    box.querySelectorAll("[data-nicht]").forEach(x => x.hidden = x.dataset.nicht === m);
+    box.querySelectorAll("[data-nur-tempo]").forEach(x => x.hidden = m === "an" || t !== "eigen");
+    box.querySelectorAll("[data-nur-ruhe]").forEach(x => x.hidden = r !== "gedimmt");
+    box.querySelectorAll("[data-nur-wdh]").forEach(x => x.hidden = !w);
+  }
+  function lesen(box) {
+    const c = {};
+    box.querySelectorAll("[data-k]").forEach(i => {
+      const k = i.dataset.k;
+      c[k] = i.type === "checkbox" ? i.checked : (i.type === "number" || i.type === "range" ? Number(i.value || 0) : i.value);
+    });
+    return c;
+  }
+  function vorschau(box) {
+    const c = { ...S.d.ausloeser[box.dataset.id], ...lesen(box) };
+    const d = box.querySelector(".sl-dot");
+    d.className = "sl-dot m-" + c.muster; d.style.setProperty("--c", c.farbe); d.style.setProperty("--c2", c.farbe2); d.style.setProperty("--t", zeit(c) + "ms");
+    box.querySelector(".sl-kurz").textContent = kurz(c, box.dataset.laufend === "1");
+    box.classList.toggle("aus", !c.an);
+    const v = box.querySelector(".sl-v"); if (v) v.textContent = c.hell;
+    sicht(box);
+  }
+  function render() {
+    const d = S.d;
+    $s("sl-an").checked = !!d.an; $s("sl-lampen").value = d.lampen || ""; $s("sl-handy").value = d.handy_sensor || "";
+    const grp = {};
+    d.liste.forEach(a => (grp[a.gruppe] = grp[a.gruppe] || []).push(a));
+    $s("sl-liste").innerHTML = Object.entries(grp).map(([g, l]) => `<div class="sl-grp">${E(g)}</div>` + l.map(karte).join("")).join("");
+    $s("sl-liste").querySelectorAll("details.sl-a").forEach(sicht);
+    log();
+  }
+  function log() {
+    const l = (S.d && S.d.log) || [];
+    $s("sl-log").textContent = l.length ? "Zuletzt: " + l.slice(-4).reverse().map(x => new Date(x.t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) + " " + x.text).join(" · ") : "";
+  }
+  async function load() {
+    S.loaded = true;
+    try {
+      const r = await fetch("/j/statuslampe", { credentials: "same-origin" });
+      if (!r.ok) throw new Error(r.status);
+      S.d = await r.json(); render();
+    } catch (e) { $s("sl-liste").innerHTML = '<div class="hint">Status-Lampe: Server nicht erreichbar.</div>'; }
+  }
+  function sammeln() {
+    const a = {};
+    $s("sl-liste").querySelectorAll("details.sl-a").forEach(b => a[b.dataset.id] = lesen(b));
+    return { an: $s("sl-an").checked, lampen: $s("sl-lampen").value, handy_sensor: $s("sl-handy").value, ausloeser: a };
+  }
+  function meld(t, ok = true) { const st = $s("sl-st"); st.className = "st " + (ok ? "ok" : "err"); st.textContent = t; }
+  async function save() {
+    try {
+      const r = await fetch("/j/statuslampe", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sammeln()) });
+      if (!r.ok) throw new Error(r.status);
+      const d = await r.json(); S.d = { ...S.d, ...d }; meld("Gespeichert."); if (typeof toast === "function") toast("Status-Lampe gespeichert", "ok");
+    } catch (e) { meld("Speichern ging nicht.", false); if (typeof toast === "function") toast("Status-Lampe: Speichern ging nicht", "err"); }
+  }
+  async function test(box, stopp) {
+    const body = stopp ? { stopp: true } : { id: box.dataset.id, einstellung: lesen(box), lampen: $s("sl-lampen").value };
+    try {
+      const r = await fetch("/j/statuslampe/test", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const d = await r.json(); meld(d.text || "", d.ok !== false);
+      setTimeout(async () => { try { const x = await (await fetch("/j/statuslampe", { credentials: "same-origin" })).json(); S.d.log = x.log; log(); } catch {} }, 1500);
+    } catch (e) { meld("Nicht erreichbar.", false); }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest && e.target.closest("#sl-sec [data-sl]");
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const a = b.dataset.sl;
+    if (a === "save") save();
+    else if (a === "load") load();
+    else if (a === "stopp") test(null, true);
+    else if (a === "test") test(b.closest("details.sl-a"));
+  }, true);
+  const upd = e => { const box = e.target.closest && e.target.closest("#sl-sec details.sl-a"); if (box && e.target.dataset.k) vorschau(box); };
+  document.addEventListener("input", upd, true);
+  document.addEventListener("change", upd, true);
+  const sec = $s("sl-sec");
+  if (sec && "IntersectionObserver" in window) new IntersectionObserver(es => { if (es.some(x => x.isIntersecting) && !S.loaded) load(); }).observe(sec);
+  return { load, save };
+})();
 /* ---------- Licht-Regeln: „Darf Jarvis gerade?“ ---------- */
 async function lichtJetzt(btn) {
   const st = btn.closest(".conn-sec").querySelector(".st");
