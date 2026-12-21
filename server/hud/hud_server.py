@@ -911,10 +911,28 @@ TTS = os.environ.get("JARVIS_TTS", "http://127.0.0.1:8766")
 
 @app.api_route("/tts/{path:path}", methods=["GET", "POST"])
 async def tts_proxy(path: str, request: Request):
-    """Weiterleitung an den lokalen Piper-Sprachdienst."""
+    """Weiterleitung an den lokalen Piper-Sprachdienst. Online-Stimmen („Irisch, warm“) erzeugt Jarvis selbst."""
+    body = await request.body()
+    if path.strip("/") == "synthesize" and request.method == "POST":
+        try:
+            d = _json.loads(body or b"{}")
+        except ValueError:
+            d = {}
+        if isinstance(d, dict) and str(d.get("voice") or "") in _CLOUD_VOICES:
+            try:
+                ls = float(d.get("length_scale") or 1.0)
+            except (TypeError, ValueError):
+                ls = 1.0
+            try:
+                audio, mt = await irisch_tts(str(d.get("text") or ""), tempo=1.0 / max(0.5, min(2.0, ls)))
+                return Response(content=audio, media_type=mt, headers={"X-Jarvis-Voice": "irisch-warm"})
+            except Exception as exc:  # noqa: BLE001 - Ersatz: warme Piper-Frauenstimme, damit Jarvis nie stumm bleibt
+                _irisch_state["fehler"] = str(exc)[:300]
+                d["voice"], d["speaker"] = IRISCH_ERSATZ, None
+                body = _json.dumps(d).encode()
     try:
         async with httpx.AsyncClient(base_url=TTS, timeout=60.0) as c:
-            r = await c.request(request.method, "/" + path, content=await request.body(),
+            r = await c.request(request.method, "/" + path, content=body,
                                 headers={"Content-Type": request.headers.get("content-type", "application/json")})
         return Response(content=r.content, status_code=r.status_code, media_type=r.headers.get("content-type"))
     except httpx.HTTPError:
@@ -937,6 +955,8 @@ VOICE_CATALOG = [
     {"id": "de_DE-ramona-low", "name": "Ramona", "info": "weiblich, ruhig", "mb": 61},
     {"id": "de_DE-eva_k-x_low", "name": "Eva", "info": "weiblich, sehr klein und flink", "mb": 20},
     {"id": "en_GB-alan-medium", "name": "Alan (britisch)", "info": "Englisch – deutscher Text klingt nach britischem Butler", "mb": 61},
+    # Online-Stimme (kein Piper-Modell): fertige KI-Stimme, weiblich, ruhig, leicht irisch. Kein Klon einer echten Person.
+    {"id": "irisch-warm", "name": "Irisch, warm", "info": "weiblich, ruhig, leicht irischer Akzent – online, Deutsch + Englisch", "mb": 0, "cloud": True},
 ]
 _VOICE_IDS = {v["id"] for v in VOICE_CATALOG}
 _voice_jobs: dict[str, str] = {}   # id -> "laedt" | "Fehler: ..."
@@ -976,7 +996,7 @@ async def voice_catalog():
         installed |= set(j.get("voices") or [])
     except (httpx.HTTPError, ValueError):
         pass
-    out = [dict(v, installed=v["id"] in installed, status=_voice_jobs.get(v["id"], "")) for v in VOICE_CATALOG]
+    out = [dict(v, installed=bool(v.get("cloud")) or v["id"] in installed, status=_voice_jobs.get(v["id"], "")) for v in VOICE_CATALOG]
     return JSONResponse({"voices": out, "tts": tts_ok, "speakers_ok": tts_v >= 2}, headers={"Cache-Control": "no-store"})
 
 
@@ -990,13 +1010,170 @@ async def voice_install(request: Request):
         vid = ""
     if vid not in _VOICE_IDS:
         return JSONResponse({"detail": "Unbekannte Stimme"}, status_code=400)
-    if (VOICE_DIR / f"{vid}.onnx").exists():
+    if vid in _CLOUD_VOICES or (VOICE_DIR / f"{vid}.onnx").exists():
         return JSONResponse({"ok": True, "installed": True})
     if _voice_jobs.get(vid) != "laedt":
         import threading as _th
         _voice_jobs[vid] = "laedt"
         _th.Thread(target=_voice_download, args=(vid,), daemon=True).start()
     return JSONResponse({"ok": True, "installed": False})
+
+
+# ---------------- Online-Stimme „Irisch, warm“ ----------------
+# Fertige KI-Stimme (weiblich, ruhig, freundlich, leicht irischer Akzent), Deutsch + Englisch. Bewusst KEIN Stimmklon
+# einer echten Person (auch nicht aus Film-/Fremdaufnahmen). Reihenfolge:
+#   1. ElevenLabs (Schlüssel aus Avatar-Modus): Stimme aus der öffentlichen Stimmen-Bibliothek (Akzent irisch, weiblich)
+#      oder fest per Voice-ID (irisch_voice_id); Modell multilingual -> auch Deutsch mit irischem Klang.
+#   2. Microsoft Neural (edge-tts, ohne Schlüssel): Englisch = en-IE-EmilyNeural (irisch), Deutsch = warme Frauenstimme.
+#   3. Sonst Piper „Kerstin“ (lokal), damit Jarvis nie stumm bleibt.
+_CLOUD_VOICES = {"irisch-warm"}
+IRISCH_ERSATZ = "de_DE-kerstin-low"
+IRISCH_EL_MODEL = os.environ.get("JARVIS_IRISCH_MODEL", "eleven_multilingual_v2")
+IRISCH_EDGE_EN = os.environ.get("JARVIS_IRISCH_EDGE_EN", "en-IE-EmilyNeural")
+IRISCH_EDGE_DE = os.environ.get("JARVIS_IRISCH_EDGE_DE", "de-DE-SeraphinaMultilingualNeural")
+_irisch_state: dict = {"dienst": "", "fehler": "", "voice": ""}
+_irisch_cache: dict[str, tuple[bytes, str]] = {}
+_IRISCH_EN_WORDS = {"the", "and", "you", "is", "are", "what", "this", "that", "with", "have", "your", "it's", "i'm",
+                    "hello", "please", "thanks", "good", "morning", "evening", "how", "can", "will", "of", "to"}
+_IRISCH_DE_WORDS = {"der", "die", "das", "und", "ist", "ich", "du", "sie", "nicht", "ein", "eine", "mit", "auf", "für",
+                    "es", "wir", "zu", "den", "dem", "bitte", "guten", "morgen", "abend", "wie", "kann", "wird"}
+
+
+def irisch_lang(text: str) -> str:
+    """Grobe Sprache des Textes: "en" oder "de" (Jarvis spricht meist Deutsch)."""
+    if _re.search(r"[äöüÄÖÜß]", text):
+        return "de"
+    w = _re.findall(r"[a-zA-Z']+", text.lower())
+    en, de = sum(x in _IRISCH_EN_WORDS for x in w), sum(x in _IRISCH_DE_WORDS for x in w)
+    return "en" if en > de else "de"
+
+
+def _irisch_wav(pcm: bytes, rate: int = 24000) -> bytes:
+    import io as _io
+    import wave as _wave
+    b = _io.BytesIO()
+    with _wave.open(b, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return b.getvalue()
+
+
+async def _irisch_el_voice(c: "httpx.AsyncClient", key: str) -> str:
+    """Voice-ID der ElevenLabs-Stimme: fest eingestellt, schon gemerkt oder aus der Bibliothek gesucht und übernommen."""
+    s = _secrets_load()
+    vid = str(s.get("irisch_voice_id") or "").strip()
+    if vid:
+        return vid
+    if _irisch_state.get("voice"):
+        return _irisch_state["voice"]
+    hd = {"xi-api-key": key}
+    # schon früher übernommen? (Name „Jarvis Irisch warm“ in den eigenen Stimmen)
+    r = await c.get(f"{_AV_EL}/v1/voices", headers=hd)
+    if r.status_code == 200:
+        for v in r.json().get("voices") or []:
+            if str(v.get("name") or "").startswith("Jarvis Irisch warm"):
+                _irisch_state["voice"] = v["voice_id"]
+                return v["voice_id"]
+    best = None
+    for q in ({"accent": "irish", "gender": "female", "descriptives": "calm"}, {"accent": "irish", "gender": "female"}):
+        r = await c.get(f"{_AV_EL}/v1/shared-voices", headers=hd, params={**q, "page_size": 30, "sort": "usage_character_count_1y"})
+        if r.status_code != 200:
+            continue
+        vs = [v for v in r.json().get("voices") or [] if str(v.get("category") or "") != "cloned" or v.get("free_users_allowed", True)]
+        # ruhig/warm/freundlich bevorzugen
+        def score(v: dict) -> int:
+            t = " ".join(str(v.get(k) or "") for k in ("description", "descriptive", "use_case", "name")).lower()
+            return sum(w in t for w in ("calm", "warm", "soft", "friendly", "gentle", "assistant", "conversational"))
+        vs.sort(key=score, reverse=True)
+        if vs:
+            best = vs[0]
+            break
+    if not best:
+        raise RuntimeError("Keine passende irische Stimme in der ElevenLabs-Bibliothek gefunden.")
+    r = await c.post(f"{_AV_EL}/v1/voices/add/{best['public_owner_id']}/{best['voice_id']}", headers=hd,
+                     json={"new_name": "Jarvis Irisch warm"})
+    vid = (r.json().get("voice_id") if r.status_code == 200 else "") or best["voice_id"]
+    _irisch_state["voice"] = vid
+    event(f"Stimme „Irisch, warm“: ElevenLabs-Stimme {best.get('name') or vid} übernommen")
+    return vid
+
+
+async def _irisch_el(text: str, tempo: float) -> bytes:
+    key = str(_secrets_load().get("elevenlabs_key") or "").strip()
+    if not key:
+        raise LookupError("kein ElevenLabs-Schlüssel")
+    async with httpx.AsyncClient(timeout=60.0) as c:
+        vid = await _irisch_el_voice(c, key)
+        r = await c.post(f"{_AV_EL}/v1/text-to-speech/{vid}", params={"output_format": "pcm_24000"},
+                         headers={"xi-api-key": key, "accept": "audio/pcm"},
+                         json={"text": text, "model_id": IRISCH_EL_MODEL, "language_code": irisch_lang(text),
+                               "voice_settings": {"stability": 0.55, "similarity_boost": 0.75, "style": 0.15,
+                                                  "speed": round(max(0.7, min(1.2, tempo)), 2)}})
+    if r.status_code != 200:
+        raise RuntimeError(f"ElevenLabs {r.status_code}: {r.text[:200]}")
+    return _irisch_wav(r.content, 24000)
+
+
+async def _irisch_edge(text: str, tempo: float) -> tuple[bytes, str]:
+    try:
+        import edge_tts  # type: ignore
+    except ImportError as exc:
+        raise LookupError("edge-tts fehlt") from exc
+    voice = IRISCH_EDGE_EN if irisch_lang(text) == "en" else IRISCH_EDGE_DE
+    pct = int(round((max(0.5, min(2.0, tempo)) - 1.0) * 100))
+    com = edge_tts.Communicate(text, voice, rate=f"{pct:+d}%", pitch="-2Hz")
+    mp3 = bytearray()
+    async for ch in com.stream():
+        if ch.get("type") == "audio":
+            mp3 += ch.get("data") or b""
+    if not mp3:
+        raise RuntimeError("Microsoft-Stimme lieferte keinen Ton")
+    ff = _ffmpeg()
+    if ff:   # WAV wie Piper (HA-Integration, Telefon), sonst MP3 (Browser kann beides)
+        p = await asyncio.create_subprocess_exec(ff, "-loglevel", "error", "-i", "pipe:0", "-ac", "1", "-ar", "24000", "-f", "wav", "pipe:1",
+                                                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        wav, _ = await p.communicate(bytes(mp3))
+        if p.returncode == 0 and wav:
+            return wav, "audio/wav"
+    return bytes(mp3), "audio/mpeg"
+
+
+async def irisch_tts(text: str, tempo: float = 1.0) -> tuple[bytes, str]:
+    """Text -> Ton mit der Stimme „Irisch, warm“. Gibt (Ton, Medientyp). Wirft, wenn kein Online-Dienst geht."""
+    text = _re.sub(r"\s+", " ", text or "").strip()[:2500]
+    if not text:
+        raise ValueError("kein Text")
+    ck = f"{round(tempo, 2)}|{text}"
+    if ck in _irisch_cache:
+        return _irisch_cache[ck]
+    fehler = []
+    res = None
+    for name, fn in (("elevenlabs", _irisch_el), ("microsoft", _irisch_edge)):
+        try:
+            out = await fn(text, tempo)
+            res = out if isinstance(out, tuple) else (out, "audio/wav")
+            _irisch_state.update(dienst=name, fehler="")
+            break
+        except LookupError as exc:   # Dienst nicht eingerichtet -> nächster, ohne Fehlermeldung
+            fehler.append(f"{name}: {exc}")
+        except Exception as exc:  # noqa: BLE001
+            fehler.append(f"{name}: {exc}")
+    if not res:
+        raise RuntimeError("; ".join(fehler) or "kein Dienst")
+    if len(_irisch_cache) > 150:
+        _irisch_cache.pop(next(iter(_irisch_cache)))
+    _irisch_cache[ck] = res
+    return res
+
+
+@app.get("/voice/irisch")
+async def voice_irisch_status():
+    """Welcher Dienst die Stimme „Irisch, warm“ gerade spricht (für den Hinweis im Stimmen-Fenster)."""
+    s = _secrets_load()
+    return JSONResponse({"elevenlabs": bool(s.get("elevenlabs_key")), "voice_id": str(s.get("irisch_voice_id") or ""),
+                         **_irisch_state}, headers={"Cache-Control": "no-store"})
 
 
 HOP_HEADERS = {"host", "content-length", "connection", "accept-encoding", "origin", "referer", "authorization"}
@@ -24197,14 +24374,38 @@ async def _t_einstellungen(a, ctx):
     return {"einstellungen": rows}
 
 
+_STIMME_IRISCH = ("irisch", "irish", "friday", "freitag", "irland")
+
+
+def _stimme_preset(name: str, wert: str, cat: list[dict]) -> str:
+    """„Nimm die irische Stimme“ / „FRIDAY-Stimme“ / „Stimme Butler“ -> Schlüssel der Stimmen-Voreinstellung (sonst "")."""
+    t = _pc_norm(f"{name} {wert}")
+    if "stimm" not in t and "sprech" not in t and not any(w in t for w in _STIMME_IRISCH):
+        return ""
+    if any(w in t for w in _STIMME_IRISCH):
+        return "irisch"
+    pre = next((it for it in cat if it["k"] == "preset"), None)
+    wn = _pc_norm(wert)
+    for k, n in (pre or {}).get("o") or []:
+        if wn and (wn == _pc_norm(n) or wn == _pc_norm(k)):
+            return k
+    return ""
+
+
 @_tool("einstellung", "Eine Einstellung ändern: Farben (auch Status-Farben des Jarvis-Kreises, z. B. 'Keine Verbindung' = rot), "
        "Aussehen, Kacheln ein/aus, Stimme, Wachwort, Töne, Wetter, Anzeige, Werkzeuge, Tonfall … "
+       "Stimme wechseln: name='Stimme', wert = Name der Voreinstellung (z. B. 'Irisch, warm' – auch für 'irische Stimme' "
+       "oder 'FRIDAY-Stimme', 'Jarvis', 'Butler'). "
        "name = wie die Einstellung heißt (ungefähr reicht), wert = neuer Wert (an/aus, Zahl, Farbe wie 'rot' oder '#ff0000', "
        "Auswahl, 'standard' setzt Farben zurück). Mehrere Änderungen = mehrere Aufrufe.",
        {"name": ("text", True, "z. B. 'Status-Farbe Keine Verbindung', 'Akzentfarbe', 'Soundeffekte'"), "wert": ("text", True, "")}, "normal")
 async def _t_einstellung(a, ctx):
     dev = ctx.get("dev", "?")
     cat = _set_catalog(dev)
+    pk = _stimme_preset(a.get("name") or "", a.get("wert") or "", cat)
+    if pk:
+        nm = dict((next((it for it in cat if it["k"] == "preset"), {}) or {}).get("o") or []).get(pk) or ("Irisch, warm" if pk == "irisch" else pk)
+        return {"ok": True, "einstellung": "Stimme: Voreinstellung", "neu": nm, "_client": {"set": [{"k": "preset", "v": pk}]}}
     it, cands = _set_find(a["name"], cat)
     if not it:
         if cands:
@@ -64190,6 +64391,7 @@ async def wall_views_delete(name: str = ""):
 # Ablage: data/avatar/personen/<pid>/…, data/avatar/ergebnisse/<rid>.*, kv avatar_personen / avatar_ergebnisse.
 # =====================================================================
 SECRET_FIELDS |= {"elevenlabs_key", "did_key"}
+PLAIN_FIELDS |= {"irisch_voice_id"}   # Stimme „Irisch, warm“: feste ElevenLabs-Voice-ID (leer = automatisch)
 AV_DIR = DATA_DIR / "avatar"
 AV_PERS_DIR = AV_DIR / "personen"
 AV_RES_DIR = AV_DIR / "ergebnisse"
@@ -78430,7 +78632,7 @@ async def ue_tts(request: Request):
     vid = str(d.get("voice") or "") if lang == "de" and str(d.get("voice") or "") in _VOICE_IDS else UE_PIPER.get(lang, "")
     if not text or not vid:
         return JSONResponse({"detail": "Keine Stimme für diese Sprache"}, status_code=404)
-    have = (VOICE_DIR / f"{vid}.onnx").exists()
+    have = vid in _CLOUD_VOICES or (VOICE_DIR / f"{vid}.onnx").exists()
     if not have:
         try:
             async with httpx.AsyncClient(base_url=TTS, timeout=3.0) as c:
@@ -78444,6 +78646,12 @@ async def ue_tts(request: Request):
             threading.Thread(target=_voice_download, args=(vid,), daemon=True).start()
         return JSONResponse({"detail": "Stimme wird geladen", "laedt": vid}, status_code=202)
     _ue_voice_jobs.pop(vid, None)
+    if vid in _CLOUD_VOICES:
+        try:
+            audio, mt = await irisch_tts(text, tempo=float(d.get("tempo") or 1.0))
+            return Response(audio, media_type=mt)
+        except Exception:  # noqa: BLE001
+            vid = IRISCH_ERSATZ
     try:
         async with httpx.AsyncClient(base_url=TTS, timeout=60.0) as c:
             try:

@@ -46,6 +46,7 @@ TESTS: list[dict] = [
     dict(name="Diagnose: Beheben auf jedem Gerät (Lösung je Punkt, Echo/R1 über USB, Home Assistant, geschützte Dienste)", cmd=[["py", "tests/diag_beheben_test.py"]], s=45),
     dict(name="Claude-Kosten (nachgebaute Admin-API)", cmd=[["py", "tests/claude_kosten_test.py"]], s=35),
     dict(name="Claude-Aufträge (nachgebaute Managed-Agents-API)", cmd=[["py", "tests/claude_auftraege_test.py"]], s=34),
+    dict(name="Stimme „Irisch, warm“ (ElevenLabs/Microsoft/Piper-Ersatz, Sprachbefehl)", cmd=[["py", "tests/stimme_irisch_test.py"]], s=30),
     dict(name="Avatar-Modus (nur mit Zustimmung, KI-Markierung, Widerruf)", cmd=[["py", "tests/avatar_test.py"]], s=34),
     dict(name="Deepfake-Prüfer + natürlicher Avatar (Metadaten, Ton, Bericht, Sprache)", cmd=[["py", "tests/deepfake_test.py"]], s=39),
     dict(name="HUD-Passwort anzeigen (Bestätigung, einmalig, Protokoll, kein Klartext in Logs)", cmd=[["py", "tests/hud_passwort_test.py"]], s=85),
