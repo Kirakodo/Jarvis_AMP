@@ -99831,6 +99831,1981 @@ async def j_geist_fenster():
     return HTMLResponse(_GEIST_HTML)
 
 
+# =====================================================================
+# Stimme lernen: aus eigenen Video-/Audiodateien eine eigene KI-Stimme bauen (Fenster „Stimme lernen“ unter Stimme).
+# Regeln (fest im Code, nicht abschaltbar, wie im Avatar-Modus):
+# - Nur Stimmen von Sven selbst oder von Personen, die SELBST zugestimmt haben: Die Person spricht den Zustimmungssatz
+#   (_vl_satz) in einer Aufnahme oder in einer der hochgeladenen Dateien, oder stimmt per Einladungs-Link/QR auf dem
+#   eigenen Gerät zu. Jarvis prüft den Satz per Spracherkennung (Name + „einverstanden“ + „Stimme“, nicht verneint).
+# - Dieselbe Stimme: Gelernt wird nur aus Stellen, an denen dieselbe Stimme spricht wie im Zustimmungssatz
+#   (Stimmprofil-Vergleich je 2-s-Fenster). Fremde Sprecher in einem Video (Film, Serie, andere Leute) fallen heraus.
+# - Keine Stimmen aus Filmen, von Promis oder aus fremden Aufnahmen ohne eigene Zustimmung (auch nicht „nur privat“).
+# - Alles, was diese Stimmen erzeugen, ist markiert: Dateien beginnen mit „KI-erzeugte Stimme.“ und tragen den Vermerk in
+#   den Metadaten (WAV-INFO). Am Telefon spricht Jarvis nie mit einer gelernten Stimme (dort die normale Jarvis-Stimme).
+# - Widerruf: Stimme sofort gesperrt, Aufnahmen, gebaute Stimme (auch bei ElevenLabs) und Ergebnisse gelöscht.
+# Bauen: lokal mit Kyutai Pocket TTS (Stimmklon-Gewichte, einmal mit Hugging-Face-Token) oder ElevenLabs (Instant Clone).
+# Ablage: data/stimmen/<id>/ (q-NN.wav, referenz.wav, training.wav, stimme.safetensors), kv stimmen_lernen*.
+# =====================================================================
+SECRET_FIELDS |= {"hf_token"}
+VL_DIR = DATA_DIR / "stimmen"
+VL_RES_DIR = VL_DIR / "ergebnisse"
+_VL_KEY, _VL_R_KEY, _VL_LOG_KEY, _VL_INV_KEY = "stimmen_lernen", "stimmen_lernen_ergebnisse", "stimmen_lernen_protokoll", "stimmen_lernen_einladungen"
+_VL_MAX_FILE = 600 * 1024 * 1024        # je Datei (Videos dürfen groß sein, gelernt wird nur der Ton)
+_VL_MAX_FILES = 30
+_VL_MAX_SEK = 1800                      # höchstens 30 Min Ton je Datei
+_VL_SR = 24000
+_VL_WIN, _VL_HOP = 2.0, 1.0             # Stimmvergleich: 2-s-Fenster
+_VL_TOL = float(os.environ.get("JARVIS_VL_TOL", "1.0"))   # Faktor auf die Schwelle (kleiner = strenger)
+_VL_MIN = {"lokal": 8.0, "elevenlabs": 30.0}
+_VL_REF_SEK, _VL_TRAIN_SEK = 20.0, 180.0
+_VL_HINT = "KI-erzeugte Stimme."
+_VL_REG = "Stimme lernen"
+_VL_FALLBACK = "de_DE-thorsten-high"
+_vl_lock = threading.Lock()
+_vl_tasks: set = set()
+_vl_tts_cache: dict = {}
+_VL_REGELN = ("Stimme lernen nur mit Zustimmung: Jarvis baut eigene Stimmen nur von dir selbst oder von Personen, die selbst zugestimmt "
+              "haben (Zustimmungssatz in der Aufnahme oder Einladungs-Link). Gelernt wird nur aus Stellen, an denen dieselbe Stimme spricht "
+              "wie im Zustimmungssatz. Keine Stimmen aus Filmen, von Promis oder aus fremden Aufnahmen. Alles mit diesen Stimmen ist als "
+              "KI-erzeugt markiert, am Telefon spricht Jarvis nie mit einer gelernten Stimme. Widerruf löscht alles von der Person.")
+
+
+def _vl_satz(name: str) -> str:
+    return f"Ich, {name}, bin einverstanden, dass Jarvis aus meiner Stimme eine KI-Stimme macht."
+
+
+def vl_check_consent(said: str, name: str) -> dict:
+    """Zustimmungssatz tolerant prüfen (Hörfehler der Spracherkennung): Pflicht sind Name, „einverstanden“ (nicht verneint)
+    und „Stimme“. Der Satz aus dem Avatar-Modus („… mein Gesicht und meine Stimme nutzt“) gilt auch."""
+    got = _av_norm(said).split()
+    if not got:
+        return {"ok": False, "grund": "Ich habe nichts verstanden."}
+    if _AV_NEIN.search(_av_norm(said)):
+        return {"ok": False, "grund": "Ich habe „nicht einverstanden“ verstanden. Ohne Zustimmung baue ich keine Stimme."}
+    names = [x for x in _av_norm(name).split() if len(x) > 1] or [_av_norm(name)]
+    fehlt = []
+    if not any(_av_word_in(x, got, 0.7) for x in names):
+        fehlt.append("den Namen")
+    if not _av_word_in("einverstanden", got):
+        fehlt.append("„einverstanden“")
+    if not _av_word_in("stimme", got):
+        fehlt.append("„Stimme“")
+    if fehlt:
+        return {"ok": False, "grund": "Ich habe " + " und ".join(fehlt) + " nicht gehört."}
+    return {"ok": True, "grund": ""}
+
+
+_VL_FREMD = _re.compile(r"\b(film\w*|serie\w*|kino|movie|trailer|anime|hörspiel\w*|hoerspiel\w*|synchron\w*|promi\w*|prominent\w*|star|stars|"
+                        r"schauspieler\w*|sänger\w*|saenger\w*|youtuber\w*|streamer\w*|politiker\w*|moderator\w*|nachrichtensprecher\w*|"
+                        r"friday|jarvis\s+aus|iron\s*man|marvel|avengers|kerry\s+condon|paul\s+bettany)\b", _re.I)
+
+
+def vl_fremd_text(text: str) -> str:
+    """Antwort auf „Lerne die Stimme aus dem Film / von einem Promi …“ (leer = kein solcher Wunsch)."""
+    if not _VL_FREMD.search(text or ""):
+        return ""
+    return ("Stimmen aus Filmen, Serien oder von bekannten Personen baue ich nicht nach, auch nicht nur für dich. Eine eigene Stimme "
+            "geht mit deiner eigenen Stimme oder mit Personen, die selbst zustimmen. Ich kann dir auch eine fertige KI-Stimme mit "
+            "ähnlicher Art einstellen, zum Beispiel „Irisch, warm“.")
+
+
+# --- Ablage ---
+def _vl_all() -> list:
+    v = _kv_get(_VL_KEY, []) or []
+    return [x for x in v if isinstance(x, dict) and x.get("id")] if isinstance(v, list) else []
+
+
+def _vl_save(vs: list) -> None:
+    _kv_set(_VL_KEY, vs)
+
+
+def _vl_get(vid: str) -> dict | None:
+    return next((x for x in _vl_all() if x["id"] == vid), None)
+
+
+def _vl_update(vid: str, fn) -> dict | None:
+    with _vl_lock:
+        vs = _vl_all()
+        for x in vs:
+            if x["id"] == vid:
+                fn(x)
+                _vl_save(vs)
+                return x
+    return None
+
+
+def _vl_dir(vid: str) -> Path:
+    if not _re.fullmatch(r"[a-f0-9]{12}", vid or ""):
+        raise RuntimeError("Unbekannte Stimme.")
+    return VL_DIR / vid
+
+
+def _vl_log(text: str) -> None:
+    with _vl_lock:
+        lg = (_kv_get(_VL_LOG_KEY, []) or [])[-199:]
+        lg.append({"ts": time.time(), "text": str(text)[:400]})
+        _kv_set(_VL_LOG_KEY, lg)
+
+
+def _vl_fact(text: str, ref: str) -> None:
+    try:
+        fact_add(text, "fakt", _VL_REG, ref, "ok", unique_ref=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def vl_find(name: str, need_active: bool = True) -> dict | None:
+    n = _av_norm(name).replace(" ", "")
+    if n in ("ich", "mir", "mich", "meine", "meiner", "mein", "eigene", "eigenen"):
+        return next((x for x in _vl_all() if x.get("rolle") == "ich" and (x.get("status") == "aktiv" or not need_active)), None)
+    best, sc = None, 0.0
+    for x in _vl_all():
+        if need_active and x.get("status") != "aktiv":
+            continue
+        r = _difflib.SequenceMatcher(None, n, _av_norm(x["name"]).replace(" ", "")).ratio()
+        if r > sc:
+            best, sc = x, r
+    return best if sc >= 0.75 else None
+
+
+def _vl_card(x: dict) -> dict:
+    q = [{k: s.get(k) for k in ("qid", "name", "art", "status", "sek", "passend", "anteil", "fehler", "ts")} for s in x.get("quellen") or []]
+    z = x.get("zustimmung") or {}
+    sek = round(sum(float(s.get("passend") or 0) for s in x.get("quellen") or [] if s.get("status") == "ok"), 1)
+    return {"id": x["id"], "name": x["name"], "rolle": x.get("rolle"), "status": x.get("status"), "erstellt": x.get("erstellt"),
+            "zustimmung": {"ok": bool(z.get("ts")), "art": z.get("art", ""), "ts": z.get("ts"), "erkannt": z.get("erkannt", ""),
+                           "quelle": z.get("quelle", ""), "satz": _vl_satz(x["name"])},
+            "quellen": q, "sekunden": sek, "bau": x.get("bau") or {}, "voice": f"eigen-{x['id']}",
+            "fertig": (x.get("bau") or {}).get("status") == "fertig", "widerruf_link": bool(x.get("wtok"))}
+
+
+def vl_dienste() -> dict:
+    s = _secrets_load()
+    return {"elevenlabs": bool(s.get("elevenlabs_key")), "hf_token": bool(s.get("hf_token")), "ffmpeg": bool(_ffmpeg())}
+
+
+# --- Ton: Auslesen, Stimmvergleich, Zustimmung finden ---
+def _vl_wav_read(path: Path) -> tuple[np.ndarray, int]:
+    import wave as _wave  # noqa: PLC0415
+    with _wave.open(str(path)) as w:
+        sr, ch, sw, n = w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getnframes()
+        raw = w.readframes(n)
+    if sw != 2:
+        raise RuntimeError("unerwartetes Tonformat")
+    x = np.frombuffer(raw, "<i2").astype(np.float32) / 32768.0
+    if ch > 1:
+        x = x.reshape(-1, ch).mean(axis=1)
+    return x, sr
+
+
+def _vl_wav_bytes(x: np.ndarray, sr: int, info: dict | None = None) -> bytes:
+    import wave as _wave  # noqa: PLC0415
+    b = io.BytesIO()
+    with _wave.open(b, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
+    raw = b.getvalue()
+    return _vl_mark_wav(raw, info) if info else raw
+
+
+def _vl_mark_wav(raw: bytes, info: dict) -> bytes:
+    """WAV mit LIST/INFO-Vermerk (ICMT Kommentar, ISFT Software, INAM Titel). Ändert den Ton nicht."""
+    if raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
+        return raw
+    body = b""
+    for k, v in info.items():
+        d = str(v).encode("utf-8")[:900] + b"\x00"
+        if len(d) % 2:
+            d += b"\x00"
+        body += k.encode("ascii")[:4] + len(d).to_bytes(4, "little") + d
+    lst = b"LIST" + (len(body) + 4).to_bytes(4, "little") + b"INFO" + body
+    out = raw + lst
+    return out[:4] + (len(out) - 8).to_bytes(4, "little") + out[8:]
+
+
+def vl_is_marked(raw: bytes) -> bool:
+    return b"LIST" in raw[-4000:] and "KI-erzeugt".encode() in raw[-4000:]
+
+
+def _vl_extract(src: Path, dst: Path) -> float:
+    """Ton aus Video/Audio holen: mono, 24 kHz, Brummen weg, leichte Rauschminderung. Gibt die Länge in Sekunden."""
+    ff = _ffmpeg()
+    if not ff:
+        raise RuntimeError("ffmpeg fehlt auf dem Server (Update ausführen).")
+    pr = _subprocess.run([ff, "-nostdin", "-loglevel", "error", "-y", "-i", str(src), "-vn", "-ac", "1", "-ar", str(_VL_SR), "-t", str(_VL_SEK_MAX()),
+                          "-af", "highpass=f=70,afftdn=nf=-25", "-c:a", "pcm_s16le", str(dst)], capture_output=True, text=True, timeout=900)
+    if pr.returncode != 0 or not dst.is_file() or dst.stat().st_size < 4000:
+        raise RuntimeError("In der Datei ist kein lesbarer Ton." + (f" ({(pr.stderr or '').strip()[-120:]})" if pr.stderr else ""))
+    return round((dst.stat().st_size - 44) / (2 * _VL_SR), 1)
+
+
+def _VL_SEK_MAX() -> int:
+    return _VL_MAX_SEK
+
+
+def _vl_16k(x: np.ndarray, sr: int) -> np.ndarray:
+    if sr == 16000:
+        return x
+    n = int(round(x.size * 16000 / sr))
+    return np.interp(np.linspace(0, x.size - 1, n), np.arange(x.size), x).astype(np.float32)
+
+
+# Typische Streuung der Merkmale zwischen Sprechern (19 MFCC-Mittel + 8·log F0), an verschiedenen Stimmen eingemessen.
+# Fest statt aus der Datei berechnet: sonst wirken zwei ähnliche Männerstimmen in einer Datei „gleich“.
+_VL_SD = np.array([11.84, 3.19, 5.13, 3.49, 1.92, 2.32, 1.89, 1.14, 1.56, 1.39, 1.29, 1.12, 0.76, 0.74, 1.22, 0.69, 0.6, 0.7, 0.66, 0.61],
+                  dtype=np.float32)
+
+
+def _vl_f0(seg: np.ndarray, sr: int = 16000) -> float | None:
+    """Grundton (Median, log Hz) über stimmhafte 40-ms-Stücke; None ohne klaren Ton."""
+    n, hop, lo, hi = 640, 320, sr // 400, sr // 60
+    out = []
+    for i in range(0, seg.size - n, hop):
+        fr = seg[i:i + n]
+        if float(np.sqrt(np.mean(fr ** 2))) < 0.01:
+            continue
+        fr = fr - fr.mean()
+        ac = np.correlate(fr, fr, "full")[n - 1:]
+        k = lo + int(np.argmax(ac[lo:hi]))
+        if ac[0] > 0 and ac[k] > 0.4 * ac[0]:
+            out.append(sr / k)
+    return float(np.log(np.median(out))) if len(out) > 3 else None
+
+
+# Sprecher-Erkennung: WeSpeaker ResNet34 (VoxCeleb, CC-BY-4.0, ~26 MB, ONNX), robust gegen Mikrofon/Rauschen.
+# Wird beim ersten Vergleich geladen; ohne Netz/Modell bleibt der einfache Vergleich (MFCC + Grundton).
+_VL_EMB_URL = "https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/resolve/main/voxceleb_resnet34_LM.onnx"
+_VL_EMB_PATH = DATA_DIR / "modelle" / "wespeaker-resnet34-LM.onnx"
+_VL_EMB_COS = 0.5          # Kosinus-Ähnlichkeit ab der ein 2-s-Fenster als dieselbe Stimme gilt
+_VL_MFCC_D = 9.5           # Schwelle für den einfachen Vergleich
+_vl_emb = {"s": None, "tried": 0.0}
+_vl_emb_lock = threading.Lock()
+
+
+def _vl_emb_sess():
+    with _vl_emb_lock:
+        if _vl_emb["s"] is not None:
+            return _vl_emb["s"]
+        if time.time() - _vl_emb["tried"] < 600:
+            return None
+        _vl_emb["tried"] = time.time()
+        try:
+            import onnxruntime as _ort  # noqa: PLC0415
+            if not _VL_EMB_PATH.is_file() and not os.environ.get("HF_HUB_OFFLINE"):
+                _VL_EMB_PATH.parent.mkdir(parents=True, exist_ok=True)
+                tmp = _VL_EMB_PATH.with_suffix(".part")
+                with httpx.stream("GET", _VL_EMB_URL, follow_redirects=True, timeout=180.0) as r:
+                    r.raise_for_status()
+                    with open(tmp, "wb") as f:
+                        for ch in r.iter_bytes(1 << 20):
+                            f.write(ch)
+                if tmp.stat().st_size < 1_000_000:
+                    raise RuntimeError("Modell unvollständig")
+                tmp.replace(_VL_EMB_PATH)
+            if _VL_EMB_PATH.is_file():
+                _vl_emb["s"] = _ort.InferenceSession(str(_VL_EMB_PATH), providers=["CPUExecutionProvider"])
+        except Exception as exc:  # noqa: BLE001
+            print(f"[stimme] Sprecher-Modell nicht verfügbar, nutze einfachen Vergleich: {exc}", flush=True)
+        return _vl_emb["s"]
+
+
+def _vl_fbank_mat() -> np.ndarray:
+    nfft, sr, nb = 512, 16000, 80
+    mel = lambda f: 1127 * np.log(1 + f / 700)  # noqa: E731
+    c = np.linspace(mel(20), mel(8000), nb + 2)
+    fr = mel(np.arange(nfft // 2 + 1) * sr / nfft)
+    fb = np.zeros((nb, nfft // 2 + 1), np.float32)
+    for i in range(nb):
+        fb[i] = np.clip(np.minimum((fr - c[i]) / (c[i + 1] - c[i]), (c[i + 2] - fr) / (c[i + 2] - c[i + 1])), 0, None)
+    return fb
+
+
+_VL_FB = _vl_fbank_mat()
+_VL_POVEY = ((0.5 - 0.5 * np.cos(2 * np.pi * np.arange(400) / 399)) ** 0.85).astype(np.float32)
+
+
+def _vl_fbank(x: np.ndarray) -> np.ndarray:
+    """80 log-Mel-Bänder wie Kaldi (25 ms / 10 ms, Povey-Fenster), Mittelwert abgezogen."""
+    x = x.astype(np.float32) * 32768
+    n = 1 + (x.size - 400) // 160
+    fr = x[np.arange(400)[None, :] + 160 * np.arange(n)[:, None]]
+    fr = fr - fr.mean(1, keepdims=True)
+    fr = np.concatenate([fr[:, :1] * 0.03, fr[:, 1:] - 0.97 * fr[:, :-1]], 1) * _VL_POVEY
+    p = np.abs(np.fft.rfft(fr, 512)) ** 2
+    f = np.log(np.maximum(p @ _VL_FB.T, 1.19e-7)).astype(np.float32)
+    return f - f.mean(0)
+
+
+def _vl_feat(seg: np.ndarray) -> np.ndarray | None:
+    s = _vl_emb_sess()
+    if s is not None and seg.size >= 16000:
+        try:
+            e = s.run(None, {s.get_inputs()[0].name: _vl_fbank(seg)[None]})[0][0].astype(np.float32)
+            nrm = float(np.linalg.norm(e))
+            return e / nrm if nrm > 0 else None
+        except Exception as exc:  # noqa: BLE001
+            print(f"[stimme] Sprecher-Modell: {exc}", flush=True)
+    vp = _voiceprint_arr(seg)
+    f0 = _vl_f0(seg) if vp is not None else None
+    if vp is None or f0 is None:
+        return None
+    return np.r_[np.asarray(vp[:19], dtype=np.float32), np.float32(8 * f0)].astype(np.float32)
+
+
+def _vl_vps(x16: np.ndarray, t0: float = 0.0, t1: float | None = None, hop: float = _VL_HOP) -> list:
+    """Stimmprofile je 2-s-Fenster zwischen t0 und t1: [(start, profil)], stille/tonlose Fenster fallen weg."""
+    sr = 16000
+    t1 = x16.size / sr if t1 is None else min(t1, x16.size / sr)
+    out = []
+    t = t0
+    while t + _VL_WIN <= t1 + 1e-6:
+        seg = x16[int(t * sr): int((t + _VL_WIN) * sr)]
+        if seg.size and float(np.sqrt(np.mean(seg ** 2))) > 0.004:
+            vp = _vl_feat(seg)
+            if vp is not None:
+                out.append((round(t, 2), vp))
+        t += hop
+    return out
+
+
+def vl_dist(ref: list, cand: list) -> list:
+    """Abstand jedes Fensters zur Stimme im Zustimmungssatz, 1.0 = Schwelle (über je 3 Nachbarfenster geglättet)."""
+    R = np.asarray(ref, dtype=np.float32)
+    C = np.asarray(cand, dtype=np.float32)
+    if R.ndim != 2 or len(R) < 2 or C.ndim != 2 or not len(C) or R.shape[1] != C.shape[1]:
+        return [99.0] * len(cand)
+    if R.shape[1] == _VL_SD.size:
+        d = np.linalg.norm((C - R.mean(0)) / _VL_SD, axis=1) / _VL_MFCC_D
+    else:
+        m = R.mean(0)
+        m = m / (float(np.linalg.norm(m)) or 1.0)
+        d = (1.0 - C @ m) / (1.0 - _VL_EMB_COS)
+    if len(d) >= 3:
+        p = np.r_[d[0], d, d[-1]]
+        d = np.median(np.stack([p[:-2], p[1:-1], p[2:]]), axis=0)
+    return [round(float(v), 3) for v in d]
+
+
+def vl_match(ref: list, cand: list, tol: float | None = None) -> list:
+    """Welche Fenster sprechen mit derselben Stimme wie der Zustimmungssatz?"""
+    t = _VL_TOL if tol is None else tol
+    return [v <= t for v in vl_dist(ref, cand)]
+
+
+def vl_ref_dim() -> int:
+    return 256 if _vl_emb_sess() is not None else int(_VL_SD.size)
+
+
+def _vl_runs(starts: list, ok: list, total: float) -> list:
+    """Passende Fenster zu Abschnitten [von, bis] zusammenfassen."""
+    runs = []
+    for t, k in zip(starts, ok):
+        if not k:
+            continue
+        a, b = t, min(total, t + _VL_WIN)
+        if runs and a <= runs[-1][1] + 0.05:
+            runs[-1][1] = max(runs[-1][1], b)
+        else:
+            runs.append([a, b])
+    return [[round(a, 2), round(b, 2)] for a, b in runs]
+
+
+def _vl_segments(x16: np.ndarray, t0: float, t1: float) -> list:
+    """Spracherkennung mit Zeiten (für den Zustimmungssatz)."""
+    seg = x16[int(t0 * 16000): int(t1 * 16000)]
+    if seg.size < 16000:
+        return []
+    with _stt_lock:
+        segs, _ = _stt_get().transcribe(_stt_level(seg), language="de", beam_size=5, vad_filter=True, condition_on_previous_text=False)
+        return [(round(t0 + s.start, 2), round(t0 + s.end, 2), s.text.strip()) for s in segs]
+
+
+def _vl_stt_segments(x16: np.ndarray) -> list:
+    """Den Zustimmungssatz am Anfang und Ende suchen (erste/letzte 3 Minuten), lange Videos nicht ganz durchhören."""
+    dur = x16.size / 16000
+    if dur <= 400:
+        return _vl_segments(x16, 0.0, dur)
+    return _vl_segments(x16, 0.0, 180.0) + _vl_segments(x16, dur - 180.0, dur)
+
+
+def vl_find_consent(segs: list, name: str) -> dict | None:
+    """In erkannten Abschnitten (start, ende, text) den Zustimmungssatz finden, auch über 1-3 Abschnitte verteilt."""
+    for n in (1, 2, 3):
+        for i in range(len(segs) - n + 1):
+            part = segs[i:i + n]
+            txt = " ".join(p[2] for p in part)
+            if len(_av_norm(txt).split()) > 30:
+                continue
+            if vl_check_consent(txt, name)["ok"]:
+                return {"von": part[0][0], "bis": part[-1][1], "text": txt}
+    return None
+
+
+# --- Verarbeitung je Datei ---
+def _vl_process_sync(vid: str, qid: str) -> None:
+    x = _vl_get(vid)
+    if not x or x.get("status") != "aktiv":
+        return
+    d = _vl_dir(vid)
+    q = next((s for s in x.get("quellen") or [] if s["qid"] == qid), None)
+    if not q:
+        return
+    raw = d / f"{qid}.orig"
+    wav = d / f"{qid}.wav"
+    upd = {}
+    try:
+        if not wav.is_file():
+            sek = _vl_extract(raw, wav)
+            upd["sek"] = sek
+        raw.unlink(missing_ok=True)   # nur der Ton bleibt (Video wird nicht aufgehoben)
+        y, sr = _vl_wav_read(wav)
+        x16 = _vl_16k(y, sr)
+        z = x.get("zustimmung") or {}
+        if not z.get("ts"):
+            segs = _vl_stt_segments(x16)
+            hit = vl_find_consent(segs, x["name"])
+            if hit:
+                refv = [v for _t, v in _vl_vps(x16, hit["von"], hit["bis"] + 0.3, hop=0.5)]
+                if len(refv) < 2:
+                    upd.update(status="fehler", fehler="Der Zustimmungssatz ist zu kurz oder zu leise für den Stimmvergleich. Bitte langsamer sprechen.")
+                    _vl_set_q(vid, qid, upd)
+                    return
+                now = time.time()
+                zz = {"art": "satz" if q.get("art") != "einladung" else "einladung", "ts": now, "erkannt": hit["text"][:400], "qid": qid,
+                      "quelle": q.get("name") or "", "von": hit["von"], "bis": hit["bis"], "ref": [[round(float(v), 4) for v in r] for r in refv],
+                      "sha256": _hashlib.sha256(wav.read_bytes()).hexdigest(), "satz": _vl_satz(x["name"])}
+
+                def setz(v):
+                    v["zustimmung"] = {**(v.get("zustimmung") or {}), **zz}
+                _vl_update(vid, setz)
+                _vl_log(f"Zustimmung von {x['name']} erkannt in „{q.get('name')}“: „{hit['text'][:160]}“")
+                _vl_fact(f"Stimme lernen: {x['name']}{' (Sven selbst)' if x.get('rolle') == 'ich' else ''} hat am "
+                         f"{_dt.datetime.fromtimestamp(now).strftime('%d.%m.%Y %H:%M')} selbst zugestimmt, dass Jarvis aus der eigenen Stimme "
+                         "eine KI-Stimme baut.", f"stimme:zustimmung:{vid}")
+                x = _vl_get(vid) or x
+                # Dateien, die vorher auf die Zustimmung gewartet haben, jetzt vergleichen
+                for s in x.get("quellen") or []:
+                    if s["qid"] != qid and s.get("status") == "wartet":
+                        _vl_spawn(vid, s["qid"])
+            else:
+                upd.update(status="wartet", fehler="Hier habe ich den Zustimmungssatz nicht gefunden. Jarvis nutzt die Datei, sobald die Zustimmung da ist.")
+                _vl_set_q(vid, qid, upd)
+                return
+        z = (_vl_get(vid) or x).get("zustimmung", {})
+        ref = z.get("ref") or []
+        win = _vl_vps(x16)
+        if ref and win and len(ref[0]) != len(win[0][1]):
+            # Vergleichsart hat gewechselt (Sprecher-Modell neu da): Profil aus der Zustimmungs-Aufnahme neu rechnen
+            zw = d / f"{z.get('qid') or ''}.wav"
+            if zw.is_file():
+                zy, zsr = _vl_wav_read(zw)
+                z16 = _vl_16k(zy, zsr)
+                ref = [[round(float(v), 4) for v in r] for _t, r in _vl_vps(z16, float(z.get("von") or 0), float(z.get("bis") or 0) + 0.3, hop=0.5)]
+                _vl_update(vid, lambda v: v.setdefault("zustimmung", {}).update(ref=ref))
+        ok = vl_match(ref, [v for _t, v in win])
+        runs = _vl_runs([t for t, _v in win], ok, x16.size / 16000)
+        passend = round(sum(b - a for a, b in runs), 1)
+        anteil = round(sum(ok) / len(ok), 2) if ok else 0.0
+        if not win:
+            upd.update(status="fehler", fehler="In der Datei spricht niemand (nur Stille oder Musik).", passend=0, anteil=0, runs=[])
+        elif passend < 2.0:
+            upd.update(status="fremd", fehler="Hier spricht eine andere Stimme als im Zustimmungssatz. Diese Datei nutze ich nicht.",
+                       passend=passend, anteil=anteil, runs=[])
+        else:
+            upd.update(status="ok", fehler="" if anteil > 0.6 else f"Nur {round(anteil * 100)} % sind dieselbe Stimme, den Rest lasse ich weg.",
+                       passend=passend, anteil=anteil, runs=runs)
+    except Exception as exc:  # noqa: BLE001
+        upd.update(status="fehler", fehler=str(exc)[:300])
+    _vl_set_q(vid, qid, upd)
+
+
+def _vl_set_q(vid: str, qid: str, upd: dict) -> None:
+    def f(v):
+        for s in v.get("quellen") or []:
+            if s["qid"] == qid:
+                s.update(upd)
+    _vl_update(vid, f)
+
+
+def _vl_spawn(vid: str, qid: str) -> None:
+    _vl_set_q(vid, qid, {"status": "prüft", "fehler": ""})
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        _vl_process_sync(vid, qid)
+        return
+    t = loop.create_task(asyncio.to_thread(_vl_process_sync, vid, qid))
+    _vl_tasks.add(t)
+    t.add_done_callback(_vl_tasks.discard)
+
+
+def vl_new(name: str, rolle: str = "ich") -> dict:
+    name = " ".join(str(name or "").replace("„", "").replace("“", "").replace('"', "").split())[:60]
+    if not name or not _re.search(r"[A-Za-zÄÖÜäöüß]", name):
+        raise RuntimeError("Bitte den Namen der Person eintragen, deren Stimme Jarvis lernen soll.")
+    msg = vl_fremd_text(name)
+    if msg:
+        raise RuntimeError(msg)
+    rolle = "ich" if rolle == "ich" else "person"
+    with _vl_lock:
+        vs = _vl_all()
+        if rolle == "ich" and any(v.get("rolle") == "ich" and v.get("status") == "aktiv" for v in vs):
+            raise RuntimeError("Deine eigene Stimme ist schon angelegt. Füge dort weitere Dateien hinzu.")
+        if any(_av_norm(v["name"]) == _av_norm(name) and v.get("status") == "aktiv" for v in vs):
+            raise RuntimeError(f"Für „{name}“ gibt es schon eine Stimme.")
+        x = {"id": _secrets.token_hex(6), "name": name, "rolle": rolle, "status": "aktiv", "erstellt": time.time(), "quellen": [], "zustimmung": {}, "bau": {}}
+        vs.append(x)
+        _vl_save(vs)
+    _vl_dir(x["id"]).mkdir(parents=True, exist_ok=True)
+    _vl_log(f"Stimme für {name} angelegt.")
+    return {"ok": True, "stimme": _vl_card(x),
+            "meldung": f"Stimme für {name} angelegt. Jetzt den Zustimmungssatz aufnehmen (oder eine Datei, in der er gesprochen wird) und Dateien hinzufügen."}
+
+
+async def vl_add_file(vid: str, fname: str, art: str, upload) -> dict:
+    """Datei speichern (gestreamt, auch große Videos) und im Hintergrund prüfen."""
+    x = _vl_get(vid)
+    if not x or x.get("status") != "aktiv":
+        raise RuntimeError("Diese Stimme gibt es nicht (mehr).")
+    if len(x.get("quellen") or []) >= _VL_MAX_FILES:
+        raise RuntimeError(f"Höchstens {_VL_MAX_FILES} Dateien je Stimme. Bitte zuerst welche löschen.")
+    d = _vl_dir(vid)
+    d.mkdir(parents=True, exist_ok=True)
+    qid = f"q-{_secrets.token_hex(4)}"
+    dst = d / f"{qid}.orig"
+    size = 0
+    with open(dst, "wb") as f:
+        while True:
+            ch = await upload.read(1024 * 1024) if hasattr(upload, "read") else b""
+            if not ch:
+                break
+            size += len(ch)
+            if size > _VL_MAX_FILE:
+                f.close()
+                dst.unlink(missing_ok=True)
+                raise RuntimeError("Die Datei ist zu groß (höchstens 600 MB).")
+            f.write(ch)
+    if size < 2000:
+        dst.unlink(missing_ok=True)
+        raise RuntimeError("Die Datei ist leer oder zu kurz.")
+    art = art if art in ("datei", "zustimmung", "aufnahme", "einladung", "avatar") else "datei"
+    nm = (str(fname or "") or {"zustimmung": "Zustimmung (Aufnahme)", "aufnahme": "Aufnahme"}.get(art, "Datei"))[:120]
+
+    def add(v):
+        v.setdefault("quellen", []).append({"qid": qid, "name": nm, "art": art, "status": "prüft", "ts": time.time(), "groesse": size})
+    _vl_update(vid, add)
+    _vl_spawn(vid, qid)
+    return {"ok": True, "qid": qid, "meldung": f"„{nm}“ hochgeladen, Jarvis prüft die Stimme …"}
+
+
+def vl_del_file(vid: str, qid: str) -> dict:
+    if not _re.fullmatch(r"q-[a-f0-9]{8}", qid or ""):
+        raise RuntimeError("Unbekannte Datei.")
+    d = _vl_dir(vid)
+    x = _vl_get(vid)
+    if not x:
+        raise RuntimeError("Unbekannte Stimme.")
+    if (x.get("zustimmung") or {}).get("quelle") and any(s["qid"] == qid and s.get("name") == x["zustimmung"].get("quelle") for s in x.get("quellen") or []):
+        raise RuntimeError("In dieser Datei steckt die Zustimmung. Sie bleibt, solange die Stimme besteht (Widerruf löscht alles).")
+    for suf in (".orig", ".wav"):
+        (d / f"{qid}{suf}").unlink(missing_ok=True)
+    _vl_update(vid, lambda v: v.update(quellen=[s for s in v.get("quellen") or [] if s["qid"] != qid]))
+    return {"ok": True, "meldung": "Datei entfernt."}
+
+
+async def vl_from_avatar(vid: str) -> dict:
+    """Zustimmung aus dem Avatar-Modus übernehmen: dessen Satz („… mein Gesicht und meine Stimme nutzt“) deckt die Stimme ab."""
+    x = _vl_get(vid)
+    if not x:
+        raise RuntimeError("Unbekannte Stimme.")
+    p = next((p for p in _av_persons() if p.get("status") == "aktiv" and _av_norm(p["name"]) == _av_norm(x["name"])), None)
+    f = _av_pdir(p["id"]) / "zustimmung.webm" if p else None
+    if not f or not f.is_file():
+        raise RuntimeError(f"Im Avatar-Modus gibt es keine Zustimmung von {x['name']}.")
+
+    class _B:
+        def __init__(self, b):
+            self.b = b
+
+        async def read(self, n=-1):
+            out, self.b = self.b, b""
+            return out
+    return await vl_add_file(vid, "Zustimmung aus dem Avatar-Modus", "avatar", _B(f.read_bytes()))
+
+
+# --- Bauen ---
+def _vl_clips(vid: str) -> tuple[np.ndarray, np.ndarray, float]:
+    """Referenz (längste saubere Abschnitte, bis 20 s) und Trainings-Ton (alle passenden Abschnitte, bis 3 Min)."""
+    x = _vl_get(vid) or {}
+    d = _vl_dir(vid)
+    parts = []
+    for s in x.get("quellen") or []:
+        if s.get("status") != "ok" or not (d / f"{s['qid']}.wav").is_file():
+            continue
+        y, sr = _vl_wav_read(d / f"{s['qid']}.wav")
+        for a, b in s.get("runs") or []:
+            seg = y[int(a * sr): int(b * sr)]
+            if seg.size > sr * 1.2:
+                parts.append(seg)
+    if not parts:
+        return np.zeros(0, np.float32), np.zeros(0, np.float32), 0.0
+    pause = np.zeros(int(_VL_SR * 0.3), np.float32)
+
+    def join(ps, lim):
+        out, n = [], 0
+        for p in ps:
+            if n >= lim * _VL_SR:
+                break
+            p = p[: int(lim * _VL_SR - n)]
+            out += [p, pause]
+            n += p.size
+        y = np.concatenate(out) if out else np.zeros(0, np.float32)
+        pk = float(np.percentile(np.abs(y), 99.5)) if y.size else 0
+        return (y * (0.8 / pk)).astype(np.float32) if pk > 1e-4 else y
+    total = sum(p.size for p in parts) / _VL_SR
+    return join(sorted(parts, key=lambda p: -p.size), _VL_REF_SEK), join(parts, _VL_TRAIN_SEK), round(total, 1)
+
+
+async def vl_build(vid: str, engine: str = "") -> dict:
+    x = _vl_get(vid)
+    if not x or x.get("status") != "aktiv":
+        raise RuntimeError("Diese Stimme gibt es nicht (mehr).")
+    if not (x.get("zustimmung") or {}).get("ts"):
+        raise RuntimeError(f"Die Zustimmung von {x['name']} fehlt noch. Erst den Satz aufnehmen oder eine Datei mit dem Satz hochladen.")
+    if any(s.get("status") == "prüft" for s in x.get("quellen") or []):
+        raise RuntimeError("Jarvis prüft noch Dateien. Bitte kurz warten.")
+    dn = vl_dienste()
+    engine = engine if engine in ("lokal", "elevenlabs") else ("elevenlabs" if dn["elevenlabs"] and not dn["hf_token"] else "lokal")
+    ref, train, total = await asyncio.to_thread(_vl_clips, vid)
+    need = _VL_MIN[engine]
+    if total < need:
+        raise RuntimeError(f"Noch zu wenig Ton mit dieser Stimme: {total:.0f} s, nötig sind mindestens {need:.0f} s"
+                           f"{' (besser 1-2 Minuten)' if engine == 'elevenlabs' else ' (besser 30-60 s)'}. Bitte mehr Dateien hinzufügen.")
+    d = _vl_dir(vid)
+    info = {"INAM": f"Jarvis Stimme lernen: {x['name']}", "ICMT": f"Aufnahmen von {x['name']} mit Zustimmung vom "
+            f"{_dt.datetime.fromtimestamp(x['zustimmung']['ts']).strftime('%d.%m.%Y')}", "ISFT": "Jarvis Stimme lernen"}
+    (d / "referenz.wav").write_bytes(_vl_wav_bytes(ref, _VL_SR, info))
+    (d / "training.wav").write_bytes(_vl_wav_bytes(train, _VL_SR, info))
+    _vl_update(vid, lambda v: v.update(bau={"status": "läuft", "engine": engine, "ts": time.time(), "sekunden": total}))
+    try:
+        if engine == "lokal":
+            async with httpx.AsyncClient(base_url=TTS, timeout=1800.0) as c:
+                r = await c.post("/eigen/bauen", json={"id": vid, "hf_token": _secrets_load().get("hf_token") or ""})
+            if r.status_code == 404:
+                raise RuntimeError("Der Sprachdienst auf dem Server ist zu alt. Bitte einmal Update in AMP ausführen.")
+            if r.status_code >= 400:
+                det = ""
+                try:
+                    det = r.json().get("detail") or ""
+                except ValueError:
+                    det = r.text[:200]
+                if "pocket" in det.lower() and "nicht installiert" in det:
+                    det += ". Im Fenster Stimme einmal eine „Natürlich“-Stimme wählen, dann lädt Jarvis Pocket TTS nach."
+                raise RuntimeError(det or f"Sprachdienst {r.status_code}")
+            voice_id = ""
+        else:
+            hd = _av_el_headers()
+            async with httpx.AsyncClient(timeout=300.0) as c:
+                old = (x.get("bau") or {}).get("voice_id")
+                if old:
+                    try:
+                        await c.delete(f"{_AV_EL}/v1/voices/{old}", headers=hd)
+                    except Exception:  # noqa: BLE001
+                        pass
+                r = await c.post(f"{_AV_EL}/v1/voices/add", headers=hd,
+                                 data={"name": f"Jarvis Stimme {x['name']}"[:80], "remove_background_noise": "true",
+                                       "description": f"Jarvis Stimme lernen. {info['ICMT']}."},
+                                 files=[("files", ("training.wav", (d / "training.wav").read_bytes(), "audio/wav"))])
+                if r.status_code >= 400:
+                    raise RuntimeError(f"ElevenLabs: {r.text[:200]}")
+                voice_id = r.json().get("voice_id") or ""
+            if not voice_id:
+                raise RuntimeError("ElevenLabs hat keine Stimme angelegt.")
+    except Exception as exc:
+        _vl_update(vid, lambda v: v.update(bau={**(v.get("bau") or {}), "status": "fehler", "fehler": str(exc)[:400]}))
+        _vl_log(f"Stimme von {x['name']} bauen ging nicht: {str(exc)[:200]}")
+        raise RuntimeError(str(exc)[:400]) from exc
+    _vl_update(vid, lambda v: v.update(bau={"status": "fertig", "engine": engine, "ts": time.time(), "sekunden": total, "voice_id": voice_id}))
+    _vl_tts_cache.clear()
+    _vl_catalog_sync()
+    _vl_log(f"Stimme von {x['name']} gebaut ({'lokal' if engine == 'lokal' else 'ElevenLabs'}, {total:.0f} s Ton).")
+    _vl_fact(f"Stimme lernen: Jarvis hat am {_dt.datetime.now().strftime('%d.%m.%Y %H:%M')} die Stimme von {x['name']} gebaut "
+             f"({'lokal mit Pocket TTS' if engine == 'lokal' else 'mit ElevenLabs'}, aus {total:.0f} Sekunden eigener Aufnahmen). "
+             f"Als Jarvis-Stimme wählbar: „Eigene: {x['name']}“.", f"stimme:gebaut:{vid}")
+    return {"ok": True, "stimme": _vl_card(_vl_get(vid)),
+            "meldung": f"Die Stimme von {x['name']} ist fertig ({total:.0f} s Ton). Du kannst sie jetzt als Jarvis-Stimme nehmen oder Texte sprechen lassen."}
+
+
+def _vl_spawn_build(vid: str, engine: str) -> None:
+    async def run():
+        try:
+            r = await vl_build(vid, engine)
+            await push(r["meldung"], "Jarvis Stimme lernen", kind="sonstiges")
+        except Exception as exc:  # noqa: BLE001
+            try:
+                await push(f"Stimme bauen ging nicht: {str(exc)[:200]}", "Jarvis Stimme lernen", kind="sonstiges")
+            except Exception:  # noqa: BLE001
+                pass
+    t = asyncio.get_running_loop().create_task(run())
+    _vl_tasks.add(t)
+    t.add_done_callback(_vl_tasks.discard)
+
+
+# --- Sprechen ---
+def _vl_ready(vid: str) -> dict:
+    x = _vl_get(vid)
+    if not x or x.get("status") != "aktiv":
+        raise RuntimeError("Diese Stimme gibt es nicht (mehr).")
+    if (x.get("bau") or {}).get("status") != "fertig":
+        raise RuntimeError(f"Die Stimme von {x['name']} ist noch nicht gebaut.")
+    return x
+
+
+async def _vl_synth(x: dict, text: str, tempo: float = 1.0) -> bytes:
+    """Text -> WAV mit der gelernten Stimme (ohne Hinweis, ohne Vermerk)."""
+    b = x.get("bau") or {}
+    if b.get("engine") == "elevenlabs":
+        async with httpx.AsyncClient(timeout=120.0) as c:
+            r = await c.post(f"{_AV_EL}/v1/text-to-speech/{b['voice_id']}?output_format=mp3_44100_128",
+                             headers={**_av_el_headers(), "accept": "audio/mpeg"},
+                             json={"text": text, "model_id": "eleven_multilingual_v2",
+                                   "voice_settings": {"stability": 0.45, "similarity_boost": 0.85, "style": 0.2, "use_speaker_boost": True, "speed": max(0.7, min(1.2, tempo))}})
+            if r.status_code >= 400:
+                raise RuntimeError(f"ElevenLabs: {r.text[:200]}")
+        ff = _ffmpeg()
+        if not ff:
+            raise RuntimeError("ffmpeg fehlt")
+        p = await asyncio.create_subprocess_exec(ff, "-loglevel", "error", "-i", "pipe:0", "-ac", "1", "-ar", str(_VL_SR), "-f", "wav", "pipe:1",
+                                                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        wav, _ = await p.communicate(r.content)
+        if p.returncode != 0 or not wav:
+            raise RuntimeError("Ton umwandeln ging nicht")
+        # ffmpeg schreibt bei pipe die Länge 0xFFFFFFFF: Kopf richten
+        if wav[:4] == b"RIFF" and wav.find(b"data") > 0:
+            i = wav.find(b"data")
+            wav = wav[:4] + (len(wav) - 8).to_bytes(4, "little") + wav[8:i + 4] + (len(wav) - i - 8).to_bytes(4, "little") + wav[i + 8:]
+        return wav
+    async with httpx.AsyncClient(base_url=TTS, timeout=120.0) as c:
+        r = await c.post("/synthesize", json={"text": text, "voice": f"eigen-{x['id']}", "length_scale": round(1.0 / max(0.6, min(1.6, tempo)), 3)})
+    if r.status_code != 200 or r.content[:4] != b"RIFF":
+        raise RuntimeError("Die gelernte Stimme ist auf dem Sprachdienst nicht da" + (" (Pocket TTS fehlt)" if r.status_code == 404 else ""))
+    return r.content
+
+
+def _vl_info(x: dict, text: str = "") -> dict:
+    return {"INAM": f"KI-Stimme {x['name']}"[:80], "ISFT": "Jarvis Stimme lernen",
+            "ICMT": f"KI-erzeugt (Jarvis Stimme lernen, gelernte Stimme von {x['name']} mit Zustimmung). {text}"[:900]}
+
+
+async def vl_tts(vid: str, text: str, tempo: float = 1.0) -> bytes:
+    """Für die Sprachausgabe (HUD, HA): gelernte Stimme, Vermerk in den Metadaten."""
+    x = _vl_ready(vid)
+    text = _re.sub(r"\s+", " ", text or "").strip()[:2500]
+    if not text:
+        raise ValueError("kein Text")
+    ck = f"{vid}|{round(tempo, 2)}|{text}"
+    if ck in _vl_tts_cache:
+        return _vl_tts_cache[ck]
+    wav = _vl_mark_wav(await _vl_synth(x, text, tempo), _vl_info(x))
+    if len(_vl_tts_cache) > 120:
+        _vl_tts_cache.pop(next(iter(_vl_tts_cache)))
+    _vl_tts_cache[ck] = wav
+    return wav
+
+
+def _vl_results() -> list:
+    v = _kv_get(_VL_R_KEY, []) or []
+    return [r for r in v if isinstance(r, dict) and r.get("id")] if isinstance(v, list) else []
+
+
+async def vl_say(who: str, text: str) -> dict:
+    """Text als Datei mit der gelernten Stimme: Hinweis „KI-erzeugte Stimme.“ am Anfang + Vermerk in den Metadaten."""
+    x = _vl_get(who) if _re.fullmatch(r"[a-f0-9]{12}", who or "") else vl_find(who)
+    if not x:
+        raise RuntimeError(f"Für „{who}“ gibt es keine gelernte Stimme mit Zustimmung.")
+    _vl_ready(x["id"])
+    text = " ".join(str(text or "").split())[:1500]
+    if not text:
+        raise RuntimeError("Was soll die Stimme sagen?")
+    bad = _av_verboten(text)
+    if bad:
+        raise RuntimeError(bad)
+    wav = await _vl_synth(x, f"{_VL_HINT} {text}")
+    wav = _vl_mark_wav(wav, _vl_info(x, text[:300]))
+    VL_RES_DIR.mkdir(parents=True, exist_ok=True)
+    rid = _secrets.token_hex(6)
+    (VL_RES_DIR / f"{rid}.wav").write_bytes(wav)
+    r = {"id": rid, "stimme": x["id"], "name": x["name"], "text": text[:400], "ts": time.time()}
+    with _vl_lock:
+        rs = _vl_results()[-199:]
+        rs.append(r)
+        _kv_set(_VL_R_KEY, rs)
+    _vl_log(f"Text mit der Stimme von {x['name']} gesprochen: „{text[:80]}“")
+    return {"ok": True, "ergebnis": r, "url": f"/j/stimme-lernen/datei/{rid}", "meldung": f"Fertig, mit der Stimme von {x['name']} (als KI-Stimme markiert)."}
+
+
+def vl_del_result(rid: str) -> dict:
+    if not _re.fullmatch(r"[a-f0-9]{12}", rid or ""):
+        raise RuntimeError("Unbekannt.")
+    (VL_RES_DIR / f"{rid}.wav").unlink(missing_ok=True)
+    with _vl_lock:
+        _kv_set(_VL_R_KEY, [r for r in _vl_results() if r["id"] != rid])
+    return {"ok": True, "meldung": "Gelöscht."}
+
+
+# --- Widerruf ---
+async def vl_revoke(vid: str, von: str = "Sven") -> dict:
+    x = _vl_get(vid)
+    if not x or x.get("status") != "aktiv":
+        raise RuntimeError("Diese Stimme gibt es nicht (mehr).")
+    vidv = (x.get("bau") or {}).get("voice_id")
+    if vidv:
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as c:
+                await c.delete(f"{_AV_EL}/v1/voices/{vidv}", headers=_av_el_headers())
+        except Exception:  # noqa: BLE001
+            pass
+    _shutil.rmtree(_vl_dir(vid), ignore_errors=True)
+    for r in [r for r in _vl_results() if r.get("stimme") == vid]:
+        (VL_RES_DIR / f"{r['id']}.wav").unlink(missing_ok=True)
+    with _vl_lock:
+        _kv_set(_VL_R_KEY, [r for r in _vl_results() if r.get("stimme") != vid])
+        vs = _vl_all()
+        for v in vs:
+            if v["id"] == vid:
+                v.update(status="widerrufen", widerrufen=time.time(), quellen=[], bau={}, wtok="",
+                         zustimmung={"ts": (v.get("zustimmung") or {}).get("ts"), "art": (v.get("zustimmung") or {}).get("art")})
+        _vl_save(vs)
+    _vl_tts_cache.clear()
+    # wer die Stimme als Jarvis-Stimme hatte, bekommt die Standard-Stimme
+    try:
+        cur = _kv_get(_HUD_SHARED_KEY, {}) or {}
+        if isinstance(cur, dict) and (cur.get("vals") or {}).get("piperVoice") == f"eigen-{vid}":
+            cur["vals"]["piperVoice"] = ""
+            cur["ts"] = int(time.time() * 1000)
+            _kv_set(_HUD_SHARED_KEY, cur)
+    except Exception:  # noqa: BLE001
+        pass
+    _vl_catalog_sync()
+    _vl_log(f"Stimme von {x['name']} widerrufen ({von}). Alles gelöscht.")
+    _vl_fact(f"Stimme lernen: Die Zustimmung von {x['name']} wurde am {_dt.datetime.now().strftime('%d.%m.%Y %H:%M')} widerrufen. "
+             "Aufnahmen, gebaute Stimme und Ergebnisse sind gelöscht.", f"stimme:widerruf:{vid}")
+    return {"ok": True, "meldung": f"Die Stimme von {x['name']} ist widerrufen. Aufnahmen, Stimme und Ergebnisse sind gelöscht."}
+
+
+# --- Stimme in der Auswahl „Stimme einstellen“ (alle Geräte) ---
+_vl_pc_sync = {"t": 0.0, "liste": []}
+
+
+def _vl_catalog_apply(liste: list) -> None:
+    VOICE_CATALOG[:] = [v for v in VOICE_CATALOG if not v.get("eigen")]
+    for k in [k for k in _VOICE_IDS if k.startswith("eigen-")]:
+        _VOICE_IDS.discard(k)
+        _CLOUD_VOICES.discard(k)
+    for e in liste:
+        vid = f"eigen-{e['id']}"
+        VOICE_CATALOG.append({"id": vid, "name": f"Eigene: {e['name']}", "info": f"aus Aufnahmen gelernt – {e.get('art') or 'lokal'}",
+                              "mb": 0, "cloud": True, "eigen": True})
+        _VOICE_IDS.add(vid)
+        _CLOUD_VOICES.add(vid)
+
+
+def _vl_catalog_list() -> list:
+    return [{"id": x["id"], "name": x["name"], "art": "ElevenLabs" if (x.get("bau") or {}).get("engine") == "elevenlabs" else "lokal"}
+            for x in _vl_all() if x.get("status") == "aktiv" and (x.get("bau") or {}).get("status") == "fertig"]
+
+
+def _vl_catalog_sync() -> None:
+    if not PREFS_UPSTREAM:
+        _vl_catalog_apply(_vl_catalog_list())
+
+
+def _vl_up_headers() -> dict:
+    h = {"Content-Type": "application/json"}
+    if BACKEND_PASSWORD:
+        h["Authorization"] = "Basic " + base64.b64encode(f"jarvis:{BACKEND_PASSWORD}".encode()).decode()
+    return h
+
+
+async def _vl_pc_catalog() -> None:
+    """PC-Betrieb: gelernte Stimmen liegen auf dem Server, die Liste von dort holen (höchstens jede Minute)."""
+    if not PREFS_UPSTREAM or time.time() - _vl_pc_sync["t"] < 60:
+        return
+    _vl_pc_sync["t"] = time.time()
+    try:
+        async with httpx.AsyncClient(timeout=8.0, verify=_backend_verify()) as c:
+            r = await c.get(f"{PREFS_UPSTREAM}/j/stimme-lernen/stimmen", headers=_vl_up_headers())
+        if r.status_code == 200:
+            _vl_catalog_apply([e for e in r.json().get("stimmen") or [] if _re.fullmatch(r"[a-f0-9]{12}", str(e.get("id") or ""))])
+    except Exception:  # noqa: BLE001
+        pass
+
+
+_vl_cloud_prev = cloud_tts
+
+
+async def cloud_tts(vid: str, text: str, tempo: float = 1.0) -> tuple[bytes, str]:  # noqa: F811 - plus gelernte Stimmen
+    if not vid.startswith("eigen-"):
+        return await _vl_cloud_prev(vid, text, tempo)
+    if PREFS_UPSTREAM:   # PC: der Server spricht (dort liegt die Stimme)
+        async with httpx.AsyncClient(timeout=120.0, verify=_backend_verify()) as c:
+            r = await c.post(f"{PREFS_UPSTREAM}/j/stimme-lernen/tts", headers=_vl_up_headers(),
+                             json={"id": vid[6:], "text": text, "tempo": tempo})
+        if r.status_code != 200 or r.content[:4] != b"RIFF":
+            raise RuntimeError("Gelernte Stimme vom Server nicht erreichbar")
+        return r.content, "audio/wav"
+    return await vl_tts(vid[6:], text, tempo), "audio/wav"
+
+
+_vl_ersatz_prev = cloud_ersatz
+
+
+def cloud_ersatz(vid: str) -> str:  # noqa: F811
+    return _VL_FALLBACK if vid.startswith("eigen-") else _vl_ersatz_prev(vid)
+
+
+_vl_tel_prev = _tel_stimm_cfg
+
+
+def _tel_stimm_cfg() -> dict:  # noqa: F811 - am Telefon nie eine gelernte Stimme (Anrufer könnten sie für echt halten)
+    c = _vl_tel_prev()
+    if str(c.get("voice") or "").startswith("eigen-"):
+        c = {**c, "voice": TEL_PIPER, "speaker": ""}
+    return c
+
+
+# --- Einladung: Person stimmt selbst zu (Link/QR, eigenes Gerät) ---
+def _vl_invites() -> list:
+    v = _kv_get(_VL_INV_KEY, []) or []
+    return [x for x in v if isinstance(x, dict) and x.get("tok")] if isinstance(v, list) else []
+
+
+def _vl_inv_open(x: dict) -> bool:
+    return x.get("status") == "offen" and time.time() - float(x.get("ts") or 0) < 7 * 86400
+
+
+def _vl_public_paths() -> None:
+    for p in [p for p in PUBLIC_PATHS if p.startswith(("/stimme/z/", "/stimme/w/"))]:
+        PUBLIC_PATHS.discard(p)
+    for x in _vl_invites():
+        if time.time() - float(x.get("ts") or 0) < 30 * 86400:
+            PUBLIC_PATHS.add(f"/stimme/z/{x['tok']}")
+    for v in _vl_all():
+        if v.get("status") == "aktiv" and v.get("wtok"):
+            PUBLIC_PATHS.add(f"/stimme/w/{v['wtok']}")
+
+
+def vl_invite(name: str, request: Request | None = None) -> dict:
+    name = " ".join(str(name or "").replace("„", "").replace("“", "").replace('"', "").split())[:60]
+    if not name or not _re.search(r"[A-Za-zÄÖÜäöüß]", name):
+        raise RuntimeError("Für wen ist die Einladung? Bitte einen Namen angeben.")
+    msg = vl_fremd_text(name)
+    if msg:
+        raise RuntimeError(msg)
+    v = vl_find(name)
+    if v and _av_norm(v["name"]) == _av_norm(name):
+        raise RuntimeError(f"Für {name} gibt es schon eine Stimme.")
+    with _vl_lock:
+        invs = [x for x in _vl_invites() if not (_av_norm(x["name"]) == _av_norm(name) and _vl_inv_open(x))]
+        x = {"tok": _secrets.token_urlsafe(18), "name": name, "ts": time.time(), "status": "offen"}
+        _kv_set(_VL_INV_KEY, invs[-199:] + [x])
+    _vl_public_paths()
+    url = f"{_av_base(request)}/stimme/z/{x['tok']}"
+    _vl_log(f"Einladung zum Stimme lernen für {name} erstellt.")
+    return {"ok": True, "einladung": {**x, "url": url, "qr": _av_qr(url)},
+            "meldung": f"Einladung für {name} ist fertig. Schick {name} den Link oder lass den QR-Code scannen. {name} stimmt dann selbst zu oder lehnt ab."}
+
+
+def vl_invite_cancel(tok: str) -> dict:
+    with _vl_lock:
+        invs = _vl_invites()
+        for x in invs:
+            if x["tok"] == tok and x.get("status") == "offen":
+                x["status"] = "zurückgezogen"
+        _kv_set(_VL_INV_KEY, invs)
+    _vl_public_paths()
+    return {"ok": True, "meldung": "Einladung zurückgezogen."}
+
+
+def _vl_inv_cards(request: Request | None) -> list:
+    b = _av_base(request)
+    out = []
+    for x in sorted(_vl_invites(), key=lambda x: -float(x.get("ts") or 0))[:30]:
+        st = x.get("status")
+        if st == "offen" and not _vl_inv_open(x):
+            st = "abgelaufen"
+        c = {"tok": x["tok"], "name": x["name"], "ts": x["ts"], "status": st}
+        if st == "offen":
+            c["url"] = f"{b}/stimme/z/{x['tok']}"
+            c["qr"] = _av_qr(c["url"])
+        out.append(c)
+    return out
+
+
+@app.get("/stimme/z/{tok}")
+async def vl_invite_page(tok: str):
+    x = next((x for x in _vl_invites() if x["tok"] == tok), None)
+    if not x or not _vl_inv_open(x):
+        return _av_page("Einladung", "<h1>Diese Einladung gilt nicht mehr</h1><p>Sie ist abgelaufen, wurde schon beantwortet oder zurückgezogen.</p>")
+    who, owner, satz = _html_escape(x["name"]), _html_escape(_av_owner()), _html_escape(_vl_satz(x["name"]))
+    body = f"""<h1>Hallo {who}</h1>
+<p><b>{owner}</b> fragt, ob der Assistent „Jarvis“ aus deiner Stimme eine <b>KI-Stimme</b> bauen darf. Jarvis kann damit Texte in deiner Stimme sprechen.</p>
+<div class="box"><b>Was das bedeutet</b><ul>
+<li>Nur wenn du jetzt selbst zustimmst. Ohne dich passiert nichts.</li>
+<li>Jarvis lernt nur aus der Aufnahme, die du gleich machst, und aus Dateien, die du hier selbst hochlädst. Andere Aufnahmen von dir werden nicht genutzt.</li>
+<li>Alles mit dieser Stimme wird als „KI-erzeugt“ markiert. Am Telefon nutzt Jarvis sie nie. Geld-, Konto- oder Passwort-Bitten spricht Jarvis damit nie.</li>
+<li>Die Stimme wird auf dem Jarvis-Server gebaut, wenn dort eingerichtet auch bei ElevenLabs.</li>
+<li>Du kannst jederzeit widerrufen. Nach dem Zustimmen bekommst du einen eigenen Widerruf-Link. Dann wird alles von dir gelöscht.</li></ul></div>
+<div id="start"><button id="ja">Ich möchte zustimmen</button><button class="no" id="nein">Nein danke</button></div>
+<div id="rec" hidden><p>Sprich diesen Satz laut und deutlich, danach gern noch ein paar Sätze frei (je länger, desto besser, 30-60 Sekunden):</p><div class="satz">„{satz}“</div>
+<p><button id="go">Aufnahme starten</button><span class="st" id="st"></span></p>
+<p><small>Optional: eigene Sprachaufnahmen oder Videos, in denen nur du sprichst:</small><br><input type="file" id="f" accept="audio/*,video/*" multiple></p>
+<p><button id="send" disabled>Zustimmen und senden</button></p></div>"""
+    script = f"""<script>
+const $=s=>document.querySelector(s);let mr,stream,chunks=[],blob=null,t0=0,timer=0;
+const fin=html=>{{if(stream)stream.getTracks().forEach(t=>t.stop());document.querySelector("main").innerHTML=html;window.scrollTo(0,0)}};
+$("#nein").onclick=async()=>{{const f=new FormData();f.append("aktion","ablehnen");await fetch(location.pathname,{{method:"POST",body:f}});fin('<h1>Danke</h1><p>Du hast abgelehnt. Es wird nichts von dir verwendet.</p>')}};
+$("#ja").onclick=async()=>{{try{{stream=await navigator.mediaDevices.getUserMedia({{audio:true}})}}catch(e){{alert("Ohne Mikrofon geht es nicht: "+e.message);return}}$("#start").hidden=true;$("#rec").hidden=false}};
+$("#go").onclick=()=>{{if(mr&&mr.state==="recording"){{clearInterval(timer);mr.stop();return}}
+const mime=["audio/webm;codecs=opus","audio/webm","audio/mp4"].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||"";
+chunks=[];mr=new MediaRecorder(stream,mime?{{mimeType:mime}}:{{}});mr.ondataavailable=e=>{{if(e.data&&e.data.size)chunks.push(e.data)}};
+mr.onstop=()=>{{blob=new Blob(chunks,{{type:mr.mimeType||"audio/webm"}});$("#go").textContent="Noch einmal aufnehmen";$("#send").disabled=false;$("#st").textContent=" Aufnahme fertig ("+Math.round((Date.now()-t0)/1000)+" s)"}};
+mr.start(500);t0=Date.now();$("#go").textContent="Fertig gesprochen";timer=setInterval(()=>{{const s=Math.round((Date.now()-t0)/1000);$("#st").textContent=" Aufnahme "+s+" s";if(s>=180)$("#go").click()}},500)}};
+$("#send").onclick=async()=>{{if(!blob)return;$("#send").disabled=true;$("#st").textContent=" Prüfe … (das dauert etwas)";const f=new FormData();f.append("aktion","zustimmen");f.append("aufnahme",blob,"zustimmung.webm");
+for(const x of $("#f").files)f.append("datei",x,x.name);let j={{}};try{{j=await(await fetch(location.pathname,{{method:"POST",body:f}})).json()}}catch(e){{j={{fehler:e.message}}}}
+if(j.ok){{fin('<h1 class="ok">Danke, gespeichert</h1><p>Deine Zustimmung ist gespeichert. Hier kannst du sie jederzeit widerrufen. Bitte den Link aufheben:</p><p><a href="'+j.widerruf+'">'+location.origin+j.widerruf+'</a></p>')}}
+else{{$("#send").disabled=false;$("#st").innerHTML=' <span class="err"></span>';$("#st .err").textContent=j.fehler||"Fehler"}}}};
+</script>"""
+    return _av_page("Zustimmung KI-Stimme", body, script)
+
+
+class _VlBytes:
+    def __init__(self, b: bytes):
+        self.b = b
+
+    async def read(self, n=-1):
+        out, self.b = self.b, b""
+        return out
+
+
+@app.post("/stimme/z/{tok}")
+async def vl_invite_answer(tok: str, request: Request):
+    x = next((x for x in _vl_invites() if x["tok"] == tok), None)
+    if not x or not _vl_inv_open(x):
+        return JSONResponse({"fehler": "Diese Einladung gilt nicht mehr."}, status_code=404)
+    try:
+        f = await request.form()
+        if str(f.get("aktion")) == "ablehnen":
+            with _vl_lock:
+                invs = _vl_invites()
+                for y in invs:
+                    if y["tok"] == tok:
+                        y.update(status="abgelehnt", antwort_ts=time.time())
+                _kv_set(_VL_INV_KEY, invs)
+            _vl_public_paths()
+            _vl_log(f"{x['name']} hat die Einladung zum Stimme lernen abgelehnt.")
+            try:
+                await push(f"{x['name']} möchte keine KI-Stimme. Es wird nichts verwendet.", "Jarvis Stimme lernen", kind="sonstiges")
+            except Exception:  # noqa: BLE001
+                pass
+            return JSONResponse({"ok": True})
+        rec = f.get("aufnahme")
+        raw = await rec.read() if rec is not None and hasattr(rec, "read") else b""
+        if len(raw) < 2000:
+            return JSONResponse({"fehler": "Die Aufnahme fehlt oder ist zu kurz."})
+        # Zustimmung sofort prüfen (die Person wartet auf die Antwort)
+        tmpd = VL_DIR / f"_einladung-{_secrets.token_hex(4)}"
+        tmpd.mkdir(parents=True, exist_ok=True)
+        try:
+            (tmpd / "a.orig").write_bytes(raw)
+            await asyncio.to_thread(_vl_extract, tmpd / "a.orig", tmpd / "a.wav")
+            y, sr = _vl_wav_read(tmpd / "a.wav")
+            segs = await asyncio.to_thread(_vl_stt_segments, _vl_16k(y, sr))
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"fehler": f"Die Aufnahme konnte nicht geprüft werden ({str(exc)[:120]})."})
+        finally:
+            _shutil.rmtree(tmpd, ignore_errors=True)
+        if not vl_find_consent(segs, x["name"]):
+            said = " ".join(s[2] for s in segs)[:240]
+            return JSONResponse({"fehler": f"Den Satz habe ich nicht sicher gehört. Erkannt habe ich: „{said}“. Bitte noch einmal deutlich sprechen."})
+        r = vl_new(x["name"], "person")
+        vid = r["stimme"]["id"]
+        wtok = _secrets.token_urlsafe(18)
+        _vl_update(vid, lambda v: v.update(wtok=wtok))
+        await vl_add_file(vid, "Zustimmung (eigener Link)", "einladung", _VlBytes(raw))
+        for y in f.getlist("datei"):
+            if hasattr(y, "read"):
+                try:
+                    await vl_add_file(vid, getattr(y, "filename", "") or "Datei", "datei", y)
+                except RuntimeError:
+                    pass
+        with _vl_lock:
+            invs = _vl_invites()
+            for y in invs:
+                if y["tok"] == tok:
+                    y.update(status="angenommen", antwort_ts=time.time(), stimme=vid)
+            _kv_set(_VL_INV_KEY, invs)
+        _vl_public_paths()
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:300]})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Stimme lernen] Einladung: {exc!r}", flush=True)
+        return JSONResponse({"fehler": "Die Aufnahme konnte nicht verarbeitet werden."})
+    try:
+        await push(f"{x['name']} hat selbst zugestimmt. Jarvis kann jetzt die Stimme von {x['name']} lernen.", "Jarvis Stimme lernen", kind="sonstiges")
+    except Exception:  # noqa: BLE001
+        pass
+    return JSONResponse({"ok": True, "widerruf": f"/stimme/w/{wtok}"})
+
+
+@app.get("/stimme/w/{wtok}")
+async def vl_revoke_page(wtok: str):
+    v = next((v for v in _vl_all() if v.get("wtok") == wtok and v.get("status") == "aktiv"), None)
+    if not v:
+        return _av_page("Widerruf", "<h1>Nichts mehr gespeichert</h1><p>Zu diesem Link gibt es keine gültige Zustimmung (schon widerrufen).</p>")
+    body = f"""<h1>Zustimmung widerrufen</h1><p>{_html_escape(v['name'])}, du hast zugestimmt, dass Jarvis aus deiner Stimme eine KI-Stimme baut.
+Mit dem Knopf widerrufst du. Dann werden deine Aufnahmen, die gebaute Stimme und alles damit Gesprochene gelöscht.</p>
+<button id="w">Jetzt widerrufen</button>"""
+    script = """<script>document.querySelector("#w").onclick=async()=>{const r=await fetch(location.pathname,{method:"POST"});const j=await r.json().catch(()=>({}));
+document.querySelector("main").innerHTML=j.ok?'<h1 class="ok">Widerrufen</h1><p>Alles von dir ist gelöscht.</p>':'<h1 class="err">Das ging nicht</h1><p>Bitte später noch einmal.</p>'}</script>"""
+    return _av_page("Widerruf KI-Stimme", body, script)
+
+
+@app.post("/stimme/w/{wtok}")
+async def vl_revoke_post(wtok: str):
+    v = next((v for v in _vl_all() if v.get("wtok") == wtok and v.get("status") == "aktiv"), None)
+    if not v:
+        return JSONResponse({"fehler": "Keine gültige Zustimmung."}, status_code=404)
+    await vl_revoke(v["id"], v["name"] + " selbst")
+    _vl_public_paths()
+    try:
+        await push(f"{v['name']} hat die Zustimmung zur KI-Stimme selbst widerrufen. Alles ist gelöscht.", "Jarvis Stimme lernen", kind="sonstiges")
+    except Exception:  # noqa: BLE001
+        pass
+    return JSONResponse({"ok": True})
+
+
+# --- Schnittstellen fürs Fenster ---
+def vl_state(request: Request | None = None) -> dict:
+    vs = [_vl_card(x) for x in _vl_all() if x.get("status") == "aktiv"]
+    vs.sort(key=lambda c: (c["rolle"] != "ich", -(c["erstellt"] or 0)))
+    av = {_av_norm(p["name"]) for p in _av_persons() if p.get("status") == "aktiv"}
+    for c in vs:
+        c["avatar_zustimmung"] = _av_norm(c["name"]) in av and not c["zustimmung"]["ok"]
+    return {"stimmen": vs, "ergebnisse": sorted(_vl_results(), key=lambda r: -r["ts"])[:60], "dienste": vl_dienste(),
+            "einladungen": _vl_inv_cards(request), "regeln": _VL_REGELN, "protokoll": (_kv_get(_VL_LOG_KEY, []) or [])[-40:][::-1],
+            "minimum": _VL_MIN, "satz_beispiel": _vl_satz("Sven")}
+
+
+@app.get("/j/stimme-lernen")
+async def vl_get(request: Request):
+    return JSONResponse(vl_state(request), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/stimme-lernen/stimmen")
+async def vl_get_list():
+    return JSONResponse({"stimmen": _vl_catalog_list()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/stimme-lernen")
+async def vl_post(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Ungültige Daten"}, status_code=400)
+    a = str(b.get("aktion") or "")
+    vid = str(b.get("id") or "")
+    try:
+        if a == "neu":
+            return JSONResponse(vl_new(str(b.get("name") or ""), str(b.get("rolle") or "ich")))
+        if a == "einladen":
+            return JSONResponse(vl_invite(str(b.get("name") or ""), request))
+        if a == "zurueck":
+            return JSONResponse(vl_invite_cancel(str(b.get("tok") or "")))
+        if a == "avatar":
+            return JSONResponse(await vl_from_avatar(vid))
+        if a == "datei_weg":
+            return JSONResponse(vl_del_file(vid, str(b.get("qid") or "")))
+        if a == "nochmal":
+            _vl_dir(vid)
+            for s in (_vl_get(vid) or {}).get("quellen") or []:
+                if s.get("status") in ("fremd", "wartet", "fehler") and (_vl_dir(vid) / f"{s['qid']}.wav").is_file():
+                    _vl_spawn(vid, s["qid"])
+            return JSONResponse({"ok": True, "meldung": "Jarvis prüft die Dateien noch einmal."})
+        if a == "bauen":
+            x = _vl_get(vid)
+            if not x:
+                raise RuntimeError("Unbekannte Stimme.")
+            if (x.get("bau") or {}).get("status") == "läuft":
+                raise RuntimeError("Die Stimme wird schon gebaut.")
+            if not (x.get("zustimmung") or {}).get("ts"):
+                raise RuntimeError(f"Die Zustimmung von {x['name']} fehlt noch.")
+            _vl_spawn_build(vid, str(b.get("engine") or ""))
+            await asyncio.sleep(0.3)
+            x = _vl_get(vid) or x
+            if (x.get("bau") or {}).get("status") == "fehler" and time.time() - float((x.get("bau") or {}).get("ts") or 0) < 5:
+                pass
+            return JSONResponse({"ok": True, "meldung": "Jarvis baut die Stimme. Das dauert ein paar Minuten, du bekommst Bescheid."})
+        if a == "sagen":
+            return JSONResponse(await vl_say(vid, str(b.get("text") or "")))
+        if a == "ergebnis_weg":
+            return JSONResponse(vl_del_result(str(b.get("rid") or "")))
+        if a == "widerrufen":
+            r = await vl_revoke(vid)
+            _vl_public_paths()
+            return JSONResponse(r)
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]})
+    return JSONResponse({"fehler": "aktion?"}, status_code=400)
+
+
+@app.post("/j/stimme-lernen/datei")
+async def vl_post_file(request: Request):
+    try:
+        f = await request.form()
+        vid = str(f.get("id") or "")
+        art = str(f.get("art") or "datei")
+        out = []
+        for y in f.getlist("datei"):
+            if hasattr(y, "read"):
+                out.append(await vl_add_file(vid, getattr(y, "filename", "") or "", art, y))
+        if not out:
+            raise RuntimeError("Keine Datei dabei.")
+        return JSONResponse({"ok": True, "meldung": out[0]["meldung"] if len(out) == 1 else f"{len(out)} Dateien hochgeladen, Jarvis prüft die Stimme …"})
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:300]})
+
+
+@app.post("/j/stimme-lernen/tts")
+async def vl_post_tts(request: Request):
+    try:
+        b = await request.json()
+        tempo = float(b.get("tempo") or 1.0)
+        return Response(await vl_tts(str(b.get("id") or ""), str(b.get("text") or ""), tempo), media_type="audio/wav")
+    except (RuntimeError, ValueError, TypeError) as exc:
+        return JSONResponse({"fehler": str(exc)[:200]}, status_code=404)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": str(exc)[:200]}, status_code=502)
+
+
+@app.get("/j/stimme-lernen/datei/{rid}")
+async def vl_get_file(rid: str, dl: int = 0):
+    if not _re.fullmatch(r"[a-f0-9]{12}", rid or ""):
+        return JSONResponse({"fehler": "Unbekannt"}, status_code=404)
+    f = VL_RES_DIR / f"{rid}.wav"
+    if not f.is_file():
+        return JSONResponse({"fehler": "Nicht mehr da"}, status_code=404)
+    r = next((r for r in _vl_results() if r["id"] == rid), {})
+    hd = {"Cache-Control": "no-store"}
+    if dl:
+        hd["Content-Disposition"] = f'attachment; filename="ki-stimme-{_re.sub(r"[^A-Za-z0-9]+", "-", r.get("name") or "jarvis")}-{rid}.wav"'
+    return Response(f.read_bytes(), media_type="audio/wav", headers=hd)
+
+
+# /voice/catalog: gelernte Stimmen in der Auswahl (am PC vom Server geholt); /tts/eigen/* nie vom Browser
+async def _vl_r_catalog():
+    await _vl_pc_catalog()
+    _vl_catalog_sync()
+    return await voice_catalog()
+
+
+async def _vl_r_tts(path: str, request: Request):
+    if path.strip("/").startswith("eigen"):
+        return JSONResponse({"detail": "Nicht erlaubt"}, status_code=403)
+    return await tts_proxy(path, request)
+
+
+for _r in list(app.router.routes):
+    _ep = {("/voice/catalog", "GET"): _vl_r_catalog}
+    for _m in sorted(getattr(_r, "methods", None) or ()):
+        _neu = _ep.get((getattr(_r, "path", ""), _m))
+        if _neu:
+            from fastapi.routing import APIRoute as _APIRoute  # noqa: PLC0415
+            app.router.routes[app.router.routes.index(_r)] = _APIRoute(_r.path, _neu, methods=[_m])
+            break
+    if getattr(_r, "path", "") == "/tts/{path:path}":
+        from fastapi.routing import APIRoute as _APIRoute  # noqa: PLC0415
+        app.router.routes[app.router.routes.index(_r)] = _APIRoute(_r.path, _vl_r_tts, methods=["GET", "POST"])
+try:
+    _vl_catalog_sync()
+    _vl_public_paths()
+except Exception:  # noqa: BLE001 - Datenbank noch nicht da (Tests importieren ohne Start)
+    pass
+
+
+# --- Werkzeuge (per Sprache, ohne Fenster) ---
+@_tool("stimme_lernen_zeigen", "Fenster „Stimme lernen“ öffnen (eigene KI-Stimme aus Video-/Audiodateien). neu: Name für eine neue Stimme, rolle ich|person.",
+       {"neu": ("text", False, ""), "rolle": ("text", False, "")}, "lesen", group=_VL_REG)
+async def _t_vl_zeigen(a, ctx):
+    c = {}
+    if a.get("neu") or a.get("rolle"):
+        c = {"neu": a.get("neu") or "", "rolle": a.get("rolle") or "ich"}
+    return {"meldung": "Ich öffne „Stimme lernen“. Lade Video- oder Audiodateien hoch und sprich einmal den Zustimmungssatz.", "_client": {"stimmelernen": c}}
+
+
+@_tool("stimme_lernen_liste", "Welche eigenen Stimmen Jarvis gelernt hat (nur mit Zustimmung), Stand, Sekunden Ton, fertig oder nicht.", {}, "lesen", group=_VL_REG)
+async def _t_vl_liste(a, ctx):
+    vs = [_vl_card(x) for x in _vl_all() if x.get("status") == "aktiv"]
+    if not vs:
+        return {"stimmen": [], "meldung": "Ich habe noch keine eigene Stimme gelernt. Sag „Lerne meine Stimme“, dann öffne ich das Fenster."}
+    t = "; ".join(f"{v['name']}: {'fertig' if v['fertig'] else ('Zustimmung fehlt' if not v['zustimmung']['ok'] else f'{v['sekunden']:.0f} s Ton, noch nicht gebaut')}" for v in vs)
+    return {"stimmen": vs, "meldung": f"Gelernte Stimmen: {t}."}
+
+
+@_tool("stimme_lernen_bauen", "Eine gelernte Stimme bauen (person: Name oder „ich“, dienst: lokal|elevenlabs). Braucht Zustimmung + genug Ton.",
+       {"person": ("text", True, ""), "dienst": ("text", False, "lokal|elevenlabs")}, "normal", group=_VL_REG)
+async def _t_vl_bauen(a, ctx):
+    x = vl_find(str(a.get("person") or "ich"))
+    if not x:
+        return {"fehler": f"Für „{a.get('person')}“ gibt es keine Stimme. Erst im Fenster „Stimme lernen“ anlegen."}
+    try:
+        _vl_ready(x["id"])
+        return {"meldung": f"Die Stimme von {x['name']} ist schon fertig."}
+    except RuntimeError:
+        pass
+    if not (x.get("zustimmung") or {}).get("ts"):
+        return {"fehler": f"Die Zustimmung von {x['name']} fehlt noch.", "_client": {"stimmelernen": {"id": x["id"]}}}
+    _vl_spawn_build(x["id"], str(a.get("dienst") or ""))
+    return {"meldung": f"Ich baue die Stimme von {x['name']}. Das dauert ein paar Minuten, ich sage Bescheid."}
+
+
+@_tool("stimme_lernen_nehmen", "Eine gelernte Stimme als Jarvis-Stimme nehmen (person: Name oder „ich“; „aus“ = zurück zur Standard-Stimme). Gilt auf allen Geräten, nicht am Telefon.",
+       {"person": ("text", True, "")}, "normal", group=_VL_REG)
+async def _t_vl_nehmen(a, ctx):
+    p = str(a.get("person") or "ich")
+    if _av_norm(p) in ("aus", "standard", "normal", "zurück", "zurueck"):
+        return {"meldung": "Ich spreche wieder mit der Standard-Stimme.", "_client": {"stimmelernen": {"nehmen": ""}}}
+    x = vl_find(p)
+    if not x:
+        return {"fehler": f"Für „{p}“ gibt es keine gelernte Stimme mit Zustimmung."}
+    try:
+        _vl_ready(x["id"])
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    _vl_catalog_sync()
+    return {"meldung": f"Ab jetzt spreche ich mit der gelernten Stimme von {x['name']}. Alles in dieser Stimme ist KI-erzeugt. Am Telefon bleibt die normale Stimme.",
+            "_client": {"stimmelernen": {"nehmen": f"eigen-{x['id']}"}}}
+
+
+@_tool("stimme_lernen_sagen", "Text mit einer gelernten Stimme als Datei sprechen (person: Name oder „ich“). Beginnt mit „KI-erzeugte Stimme.“, markiert.",
+       {"person": ("text", True, ""), "text": ("text", True, "")}, "normal", group=_VL_REG)
+async def _t_vl_sagen(a, ctx):
+    try:
+        r = await vl_say(str(a.get("person") or "ich"), str(a.get("text") or ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"meldung": r["meldung"], "_client": {"stimmelernen": {"tab": "ergebnisse", "ergebnis": r["ergebnis"]["id"], "play": True}}}
+
+
+@_tool("stimme_lernen_einladen", "Einladungs-Link/QR erzeugen, über den eine Person SELBST zustimmt, dass Jarvis ihre Stimme lernt (7 Tage gültig).",
+       {"name": ("text", True, "")}, "normal", group=_VL_REG)
+async def _t_vl_einladen(a, ctx):
+    try:
+        r = vl_invite(str(a.get("name") or ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {**r, "_client": {"stimmelernen": {"tab": "neu", "einladung": r["einladung"]["tok"]}}}
+
+
+@_tool("stimme_lernen_widerrufen", "Gelernte Stimme einer Person widerrufen: löscht Aufnahmen, Stimme und Ergebnisse.",
+       {"person": ("text", True, "")}, "normal", group=_VL_REG)
+async def _t_vl_widerrufen(a, ctx):
+    x = vl_find(str(a.get("person") or ""))
+    if not x:
+        return {"fehler": f"Für „{a.get('person')}“ gibt es keine gelernte Stimme."}
+    try:
+        r = await vl_revoke(x["id"])
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    _vl_public_paths()
+    return r
+
+
+TOOLS["stimme_lernen_widerrufen"]["ask"] = lambda a: f"die gelernte Stimme von {a.get('person')} widerrufen und alle Aufnahmen und Ergebnisse löschen"
+_CLIENT_KEYS = (*_CLIENT_KEYS, "stimmelernen")
+TOOL_BEREICHE.append(("stimme_lernen", _VL_REG, ("stimme_lernen_",),
+                      ("stimme lernen", "lerne meine stimme", "lern meine stimme", "eigene stimme", "meine stimme", "gelernte stimme", "stimme klonen",
+                       "stimmklon", "klon", "ki-stimme", "mit meiner stimme", "stimme von", "stimme bauen", "stimme nehmen"),
+                      "Eigene KI-Stimme aus Video-/Audiodateien (nur mit Zustimmung), bauen, als Jarvis-Stimme nehmen, Texte sprechen, Einladung, Widerruf"))
+try:
+    _TB_NAME["stimme_lernen"] = _VL_REG
+except NameError:
+    pass
+
+
+# --- Per Sprache ohne KI ---
+_R_VL_OPEN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:öffne|zeig\w*|starte?)\s+(?:mir\s+)?(?:das\s+|den\s+)?(?:fenster\s+)?stimme(?:n)?[\s-]*lern\w*(?:[\s-]*(?:modus|fenster))?\s*[.!]?\s*$"
+                         r"|^\s*(?:jarvis[\s,]*)?stimme[\s-]*lernen\s*[.!]?\s*$", _re.I)
+_R_VL_ME = _re.compile(r"\b(?:lern\w*|bau\w*|mach\w*|erstell\w*)\s+(?:mir\s+)?(?:aus\s+meiner\s+stimme\s+eine\s+(?:eigene\s+)?(?:ki-?)?stimme|"
+                       r"meine\s+(?:eigene\s+)?stimme(?:\s+(?:nach|an|ein))?|eine\s+eigene\s+stimme(?:\s+(?:aus\s+meinen\s+aufnahmen|aus\s+meiner\s+stimme))?)\b", _re.I)
+_R_VL_LIST = _re.compile(r"\b(?:welche\s+(?:eigenen\s+|gelernten\s+)?stimmen\s+(?:hast\s+du\s+gelernt|kennst\s+du|gibt\s+es)|gelernte\s+stimmen|"
+                         r"wie\s+weit\s+ist\s+(?:meine|die)\s+(?:gelernte\s+|eigene\s+)?stimme)\b", _re.I)
+_R_VL_NEHMEN = _re.compile(r"\b(?:nimm|benutze?|verwende|nutze?)\s+(?:meine|die)\s+(?:eigene|gelernte)\s+stimme(?:\s+von\s+(\w+(?:\s+\w+)?))?"
+                           r"|\bsprich\s+(?:ab\s+jetzt\s+|ab\s+sofort\s+)?mit\s+(?:meiner|der)\s+(?:eigenen|gelernten)\s+stimme(?:\s+von\s+(\w+(?:\s+\w+)?))?"
+                           r"|\bsprich\s+(?:ab\s+jetzt|ab\s+sofort|immer)\s+mit\s+meiner\s+stimme\b", _re.I)
+_R_VL_AUS = _re.compile(r"\b(?:nimm|benutze?)\s+wieder\s+(?:deine|die)\s+(?:normale|alte|eigene|standard)\s*-?\s*stimme\b|\bgelernte\s+stimme\s+aus\b", _re.I)
+_R_VL_SAGEN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:sag|sprich|lies)\w*\s+(?:das\s+)?mit\s+(?:meiner|der)\s+(?:eigenen|gelernten)\s+stimme(?:\s+von\s+(\w+(?:\s+\w+)?))?\s*[:,]?\s*(.+?)\s*$", _re.I)
+_R_VL_SAGEN2 = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:sag|sprich|lies)\w*\s+(?:das\s+)?mit\s+meiner\s+stimme\s*[:,]?\s*(.+?)\s*$", _re.I)
+_R_VL_FREMD = _re.compile(r"\b(?:lern\w*|klon\w*|bau\w*|mach\w*|kopier\w*|nachbau\w*|imitier\w*)\b.*\bstimme\w*\b.*\b(?:von|aus|wie)\b", _re.I)
+_R_VL_EINL = _re.compile(r"\b(?:lade|schick\w*|sende)\s+(\w+(?:\s+\w+)?)\s+(?:eine\s+)?(?:einladung\s+)?(?:zum\s+)?stimme[\s-]*lern\w*(?:\s+ein)?\b", _re.I)
+_R_VL_WIDER = _re.compile(r"\b(?:widerruf\w*|lösch\w*)\s+(?:die\s+)?(?:gelernte\s+)?stimme\s+von\s+(\w+(?:\s+\w+)?)\b", _re.I)
+
+
+async def vl_nl(text: str, dev: str):
+    t = text.strip()
+    m = _R_VL_WIDER.search(t)
+    if m:
+        return {"tool": ("stimme_lernen_widerrufen", {"person": m.group(1)})}
+    if _R_VL_FREMD.search(t) and vl_fremd_text(t):
+        return {"say": vl_fremd_text(t)}
+    if _R_VL_OPEN.search(t):
+        return {"tool": ("stimme_lernen_zeigen", {})}
+    if _R_VL_AUS.search(t):
+        return {"tool": ("stimme_lernen_nehmen", {"person": "aus"})}
+    m = _R_VL_NEHMEN.search(t)
+    if m:
+        return {"tool": ("stimme_lernen_nehmen", {"person": (m.group(1) or m.group(2) or "ich").strip()})}
+    m = _R_VL_SAGEN.match(t)
+    if m:
+        return {"tool": ("stimme_lernen_sagen", {"person": (m.group(1) or "ich").strip(), "text": m.group(2)})}
+    m = _R_VL_SAGEN2.match(t)
+    if m and vl_find("ich") and (vl_find("ich").get("bau") or {}).get("status") == "fertig":
+        return {"tool": ("stimme_lernen_sagen", {"person": "ich", "text": m.group(1)})}
+    m = _R_VL_EINL.search(t)
+    if m:
+        return {"tool": ("stimme_lernen_einladen", {"name": m.group(1)})}
+    if _R_VL_LIST.search(t):
+        return {"tool": ("stimme_lernen_liste", {})}
+    if _R_VL_ME.search(t):
+        x = vl_find("ich")
+        if x and (x.get("bau") or {}).get("status") != "fertig" and (x.get("zustimmung") or {}).get("ts"):
+            return {"tool": ("stimme_lernen_bauen", {"person": "ich"})}
+        return {"tool": ("stimme_lernen_zeigen", {} if x else {"neu": "", "rolle": "ich"})}
+    return None
+
+
+_vl_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Stimme lernen per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _vl_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 2000:
+        try:
+            r = await vl_nl(t, dev)
+            if r:
+                if r.get("tool"):
+                    name, args = r["tool"]
+                    ctx = {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"}
+                    res = await tool_run(name, args, ctx)
+                    if res.get("_needs_ok"):
+                        return _ask_tool(dev, name, args, ctx, "{meldung}")
+                    if res.get("fehler"):
+                        return {"handled": True, "say": str(res["fehler"]), "display": str(res["fehler"])}
+                    say = str(res.get("meldung") or "Erledigt.")
+                    out = {"handled": True, "say": say, "display": say}
+                    out.update({k: v for k, v in (res.get("_client") or {}).items() if k in _CLIENT_KEYS})
+                    return out
+                return {"handled": True, "say": r.get("say", ""), "display": r.get("say", "")}
+        except RuntimeError as exc:
+            return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Stimme lernen per Sprache: {exc!r}", flush=True)
+    return await _vl_prev_phase2(text, dev)
+
+
+# =====================================================================
+# OmniVoice (k2-fsa/Xiaomi, Apache-2.0-Code, Gewichte CC-BY-NC = privat): 600+ Sprachen, automatische Stimme, 20 fertige
+# Stimmen (feste Merkmal-Kombinationen), Stimmdesigner (Geschlecht, Alter, Tonhöhe, Flüstern, englischer Akzent),
+# Nicht-Sprach-Zeichen ([laughter], [sigh] …), Tempo, Qualität. Stimmklon nur für gelernte Stimmen mit Zustimmung
+# („Stimme lernen“, Dienst OmniVoice). Der Live-Übersetzer spricht damit Sprachen ohne eigene Piper-Stimme.
+# Läuft im Sprachdienst (tts_server.py), Installation bei Bedarf (~3,3 GB Modell, CPU reicht, GPU schneller).
+# =====================================================================
+OMNI_PRESETS = [   # id, Name, Info (Merkmale stehen in tts_server.OMNI_PRESETS)
+    ("mann-jung", "Mann, jung", "männlich, jung, mittlere Tonlage"), ("mann", "Mann", "männlich, mittleres Alter"),
+    ("mann-tief", "Mann, sehr tief", "männlich, sehr tiefe Stimme"), ("mann-alt", "Mann, älter", "männlich, älter, tief"),
+    ("frau-jung", "Frau, jung", "weiblich, jung"), ("frau", "Frau", "weiblich, mittleres Alter"), ("frau-tief", "Frau, tief", "weiblich, tiefe Stimme"),
+    ("frau-hoch", "Frau, hell", "weiblich, jung, hohe Stimme"), ("frau-alt", "Frau, älter", "weiblich, älter"), ("kind", "Kind", "Kinderstimme"),
+    ("jugend", "Jugendlich", "Teenager"), ("fluestern-mann", "Flüstern (Mann)", "männlich, flüsternd"), ("fluestern-frau", "Flüstern (Frau)", "weiblich, flüsternd"),
+    ("brit-mann", "Britisch (Mann)", "Englisch mit britischem Akzent"), ("brit-frau", "Britisch (Frau)", "Englisch mit britischem Akzent"),
+    ("us-mann", "Amerikanisch (Mann)", "Englisch, amerikanisch"), ("us-frau", "Amerikanisch (Frau)", "Englisch, amerikanisch"),
+    ("aus-frau", "Australisch (Frau)", "Englisch, australisch"), ("kan-mann", "Kanadisch (Mann)", "Englisch, kanadisch"),
+    ("ind-mann", "Indisch (Mann)", "Englisch, indischer Akzent"),
+]
+OMNI_MERKMALE = {   # Stimmdesigner: nur diese Merkmale (keine freie Beschreibung echter Personen)
+    "geschlecht": [("", "egal"), ("male", "männlich"), ("female", "weiblich")],
+    "alter": [("", "egal"), ("child", "Kind"), ("teenager", "jugendlich"), ("young adult", "jung"), ("middle-aged", "mittleres Alter"), ("elderly", "älter")],
+    "tonhoehe": [("", "egal"), ("very low pitch", "sehr tief"), ("low pitch", "tief"), ("moderate pitch", "mittel"), ("high pitch", "hoch"), ("very high pitch", "sehr hoch")],
+    "stil": [("", "normal"), ("whisper", "flüstern")],
+    "akzent": [("", "keiner"), ("american accent", "amerikanisch"), ("british accent", "britisch"), ("australian accent", "australisch"),
+               ("canadian accent", "kanadisch"), ("indian accent", "indisch"), ("chinese accent", "chinesisch"), ("korean accent", "koreanisch"),
+               ("japanese accent", "japanisch"), ("portuguese accent", "portugiesisch"), ("russian accent", "russisch")],
+}
+OMNI_TAGS = ["[laughter]", "[sigh]", "[confirmation-en]", "[question-en]", "[question-ah]", "[question-oh]", "[surprise-ah]", "[surprise-oh]",
+             "[surprise-wa]", "[dissatisfaction-hnn]"]
+_OMNI_D_KEY, _OMNI_CFG_KEY = "omni_designs", "omni_einstellungen"
+OMNI_PROBE_DIR = DATA_DIR / "omnivoice-proben"
+VOICE_CATALOG.append({"id": "omni-auto", "name": "OmniVoice: automatisch", "info": "Modell wählt selbst, 600+ Sprachen – lokal", "mb": 3300, "omni": True})
+for _k, _n, _i in OMNI_PRESETS:
+    VOICE_CATALOG.append({"id": f"omni-{_k}", "name": f"OmniVoice: {_n}", "info": f"{_i} – lokal, 600+ Sprachen", "mb": 3300, "omni": True})
+    _VOICE_IDS.add(f"omni-{_k}")
+_VOICE_IDS.add("omni-auto")
+
+
+def omni_cfg() -> dict:
+    c = _kv_get(_OMNI_CFG_KEY, {}) or {}
+    c = c if isinstance(c, dict) else {}
+    return {"qualitaet": c.get("qualitaet") if c.get("qualitaet") in ("schnell", "gut") else "schnell",
+            "uebersetzer": bool(c.get("uebersetzer", True)), "ue_stimme": str(c.get("ue_stimme") or "omni-auto")}
+
+
+def omni_instruct(m: dict) -> str:
+    """Merkmale (aus den Auswahllisten) -> OmniVoice-instruct. Nur erlaubte Werte, je Kategorie einer."""
+    out = []
+    for k, opts in OMNI_MERKMALE.items():
+        v = str((m or {}).get(k) or "")
+        if v and v in {o[0] for o in opts}:
+            out.append(v)
+    if not out:
+        raise RuntimeError("Bitte mindestens ein Merkmal wählen (z. B. Geschlecht oder Alter).")
+    return ", ".join(out)
+
+
+def _omni_designs() -> list:
+    v = _kv_get(_OMNI_D_KEY, []) or []
+    return [x for x in v if isinstance(x, dict) and x.get("id")] if isinstance(v, list) else []
+
+
+def _omni_catalog_apply(ds: list) -> None:
+    VOICE_CATALOG[:] = [v for v in VOICE_CATALOG if not v.get("omni_d")]
+    for k in [k for k in _VOICE_IDS if k.startswith("omni-d-")]:
+        _VOICE_IDS.discard(k)
+        _CLOUD_VOICES.discard(k)
+    for d in ds:
+        vid = f"omni-d-{d['id']}"
+        VOICE_CATALOG.append({"id": vid, "name": f"Entwurf: {d['name']}", "info": f"OmniVoice-Stimmdesign ({d.get('beschreibung') or ''})"[:120],
+                              "mb": 0, "cloud": True, "omni_d": True})
+        _VOICE_IDS.add(vid)
+        _CLOUD_VOICES.add(vid)   # spricht immer der Server (dort liegt der Entwurf), auch am PC
+
+
+def _omni_beschreibung(m: dict) -> str:
+    lab = {k: dict(v) for k, v in OMNI_MERKMALE.items()}
+    return ", ".join(lab[k].get(str(m.get(k) or ""), "") for k in OMNI_MERKMALE if m.get(k)) or "automatisch"
+
+
+async def _omni_da() -> bool:
+    try:
+        async with httpx.AsyncClient(base_url=TTS, timeout=3.0) as c:
+            return bool((await c.get("/voices")).json().get("omni"))
+    except (httpx.HTTPError, ValueError):
+        return False
+
+
+def _omni_install() -> None:
+    """OmniVoice in die Umgebung des Sprachdienstes laden (CPU-Torch + torchaudio + omnivoice ohne Web-Oberfläche)."""
+    py = VOICE_DIR.parent / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    uv = _esp_uv()
+    try:
+        if not py.exists() or not uv:
+            raise RuntimeError("Sprachdienst-Umgebung oder uv nicht gefunden – bitte Server-Update ausführen")
+        for args in (["--index-url", "https://download.pytorch.org/whl/cpu", "torch", "torchaudio"],
+                     ["accelerate", "librosa", "soundfile", "pydub", "transformers>=5.3", "audioop-lts; python_version>='3.13'"], ["--no-deps", "--upgrade", "omnivoice"]):
+            r = _subprocess.run([uv, "pip", "install", "--python", str(py), *args], capture_output=True, text=True, timeout=2400)
+            if r.returncode != 0:
+                raise RuntimeError((r.stderr or r.stdout or "pip-Fehler").strip()[-300:])
+        _voice_jobs.pop("omni", None)
+        event("OmniVoice installiert (Modell lädt beim ersten Sprechen, ~3,3 GB)")
+        _vl_fact("Stimme: OmniVoice ist installiert (600+ Sprachen, Stimmdesign, fertige Stimmen; Stimmklon nur mit Zustimmung).", "stimme:omnivoice")
+    except Exception as e:  # noqa: BLE001
+        _voice_jobs["omni"] = f"Fehler: {e}"
+
+
+def omni_start_install() -> bool:
+    if _voice_jobs.get("omni") != "laedt":
+        _voice_jobs["omni"] = "laedt"
+        threading.Thread(target=_omni_install, daemon=True).start()
+        return True
+    return False
+
+
+async def omni_design_neu(name: str, merkmale: dict, probe: str = "", did: str = "") -> dict:
+    name = " ".join(str(name or "").split())[:40] or "Meine Stimme"
+    msg = vl_fremd_text(name)
+    if msg:
+        raise RuntimeError(msg)
+    ins = omni_instruct(merkmale)
+    if not await _omni_da():
+        omni_start_install()
+        raise RuntimeError("OmniVoice wird gerade installiert (einmalig, einige Minuten). Danach noch einmal versuchen.")
+    did = did if _re.fullmatch(r"[a-f0-9]{12}", did or "") and any(d["id"] == did for d in _omni_designs()) else _secrets.token_hex(6)
+    probe = " ".join(str(probe or "").split())[:300]
+    async with httpx.AsyncClient(base_url=TTS, timeout=1800.0) as c:
+        r = await c.post("/omni/design", json={"name": f"d-{did}", "instruct": ins, "probe": probe})
+    if r.status_code != 200 or r.content[:4] != b"RIFF":
+        try:
+            det = r.json().get("detail") or ""
+        except ValueError:
+            det = ""
+        raise RuntimeError(f"Stimmdesign ging nicht: {det or r.status_code}")
+    OMNI_PROBE_DIR.mkdir(parents=True, exist_ok=True)
+    (OMNI_PROBE_DIR / f"{did}.wav").write_bytes(_vl_mark_wav(r.content, {"INAM": f"Entwurf {name}", "ISFT": "Jarvis OmniVoice",
+                                                                          "ICMT": f"KI-erzeugt (OmniVoice-Stimmdesign: {ins})"}))
+    d = {"id": did, "name": name, "merkmale": {k: str(merkmale.get(k) or "") for k in OMNI_MERKMALE}, "instruct": ins,
+         "beschreibung": _omni_beschreibung(merkmale), "ts": time.time()}
+    with _vl_lock:
+        ds = [x for x in _omni_designs() if x["id"] != did] + [d]
+        _kv_set(_OMNI_D_KEY, ds[-60:])
+    _omni_catalog_apply(_omni_designs())
+    _vl_tts_cache.clear()
+    _vl_fact(f"Stimme: Mit OmniVoice wurde die Stimme „{name}“ entworfen ({d['beschreibung']}). Als Jarvis-Stimme wählbar: „Entwurf: {name}“.", f"omni:design:{did}")
+    return {"ok": True, "design": d, "probe": f"/j/stimme-lernen/omni-probe/{did}?v={int(time.time())}",
+            "meldung": f"Stimme „{name}“ entworfen. Hör dir die Probe an, du kannst sie als Jarvis-Stimme nehmen."}
+
+
+def omni_design_weg(did: str) -> dict:
+    with _vl_lock:
+        _kv_set(_OMNI_D_KEY, [x for x in _omni_designs() if x["id"] != did])
+    (OMNI_PROBE_DIR / f"{did}.wav").unlink(missing_ok=True)
+    _omni_catalog_apply(_omni_designs())
+    return {"ok": True, "meldung": "Entwurf gelöscht."}
+
+
+def omni_state() -> dict:
+    return {"presets": [{"id": f"omni-{k}", "name": n, "info": i} for k, n, i in OMNI_PRESETS],
+            "designs": sorted(_omni_designs(), key=lambda d: -d["ts"]), "merkmale": OMNI_MERKMALE, "tags": OMNI_TAGS,
+            "status": _voice_jobs.get("omni", ""), "cfg": omni_cfg()}
+
+
+# Gelernte Stimme mit OmniVoice bauen (Klon nur mit Zustimmung, wie die anderen Dienste)
+_VL_MIN["omnivoice"] = 5.0
+_vl_build_prev = vl_build
+
+
+def _vl_kurz(vid: str) -> tuple[np.ndarray, str]:
+    """3-10 s sauberer Ausschnitt (längster passender Abschnitt) + was darin gesagt wird (für OmniVoice)."""
+    x = _vl_get(vid) or {}
+    d = _vl_dir(vid)
+    best = np.zeros(0, np.float32)
+    for s in x.get("quellen") or []:
+        if s.get("status") != "ok" or not (d / f"{s['qid']}.wav").is_file():
+            continue
+        y, sr = _vl_wav_read(d / f"{s['qid']}.wav")
+        for a, b in s.get("runs") or []:
+            seg = y[int(a * sr): int(min(b, a + 10.0) * sr)]
+            if seg.size > best.size:
+                best = seg
+    if best.size < _VL_SR * 3:
+        return best, ""
+    try:
+        segs = _vl_segments(_vl_16k(best, _VL_SR), 0.0, best.size / _VL_SR)
+    except Exception as exc:  # noqa: BLE001 - ohne Text erkennt OmniVoice selbst, was gesagt wird
+        print(f"[stimme] Spracherkennung für OmniVoice: {exc}", flush=True)
+        return best, ""
+    return best, " ".join(s[2] for s in segs).strip()
+
+
+async def vl_build(vid: str, engine: str = "") -> dict:  # noqa: F811 - plus Dienst OmniVoice
+    if engine != "omnivoice":
+        return await _vl_build_prev(vid, engine)
+    x = _vl_get(vid)
+    if not x or x.get("status") != "aktiv":
+        raise RuntimeError("Diese Stimme gibt es nicht (mehr).")
+    if not (x.get("zustimmung") or {}).get("ts"):
+        raise RuntimeError(f"Die Zustimmung von {x['name']} fehlt noch. Erst den Satz aufnehmen oder eine Datei mit dem Satz hochladen.")
+    if not await _omni_da():
+        omni_start_install()
+        raise RuntimeError("OmniVoice wird gerade installiert (einmalig, einige Minuten). Danach noch einmal „Stimme bauen“.")
+    seg, txt = await asyncio.to_thread(_vl_kurz, vid)
+    if seg.size < _VL_SR * 3:
+        raise RuntimeError("Für OmniVoice braucht es einen sauberen Abschnitt von mindestens 3 Sekunden mit dieser Stimme.")
+    d = _vl_dir(vid)
+    (d / "referenz_kurz.wav").write_bytes(_vl_wav_bytes(seg, _VL_SR, {"ISFT": "Jarvis Stimme lernen", "ICMT": f"Aufnahme von {x['name']} mit Zustimmung"}))
+    total = round(seg.size / _VL_SR, 1)
+    _vl_update(vid, lambda v: v.update(bau={"status": "läuft", "engine": "omnivoice", "ts": time.time(), "sekunden": total}))
+    try:
+        async with httpx.AsyncClient(base_url=TTS, timeout=1800.0) as c:
+            r = await c.post("/omni/eigen", json={"id": vid, "ref_text": txt})
+        if r.status_code >= 400:
+            try:
+                det = r.json().get("detail") or ""
+            except ValueError:
+                det = r.text[:200]
+            raise RuntimeError(det or f"Sprachdienst {r.status_code}")
+    except Exception as exc:
+        _vl_update(vid, lambda v: v.update(bau={**(v.get("bau") or {}), "status": "fehler", "fehler": str(exc)[:400]}))
+        raise RuntimeError(str(exc)[:400]) from exc
+    _vl_update(vid, lambda v: v.update(bau={"status": "fertig", "engine": "omnivoice", "ts": time.time(), "sekunden": total, "voice_id": ""}))
+    _vl_tts_cache.clear()
+    _vl_catalog_sync()
+    _vl_log(f"Stimme von {x['name']} gebaut (OmniVoice, {total:.0f} s Ausschnitt).")
+    _vl_fact(f"Stimme lernen: Jarvis hat am {_dt.datetime.now().strftime('%d.%m.%Y %H:%M')} die Stimme von {x['name']} mit OmniVoice gebaut "
+             f"(lokal, {total:.0f} s Ausschnitt, spricht 600+ Sprachen).", f"stimme:gebaut:{vid}")
+    return {"ok": True, "stimme": _vl_card(_vl_get(vid)),
+            "meldung": f"Die Stimme von {x['name']} ist fertig (OmniVoice). Sie spricht auch andere Sprachen, mit Akzent der Aufnahme."}
+
+
+_vl_synth_prev = _vl_synth
+
+
+async def _vl_synth(x: dict, text: str, tempo: float = 1.0) -> bytes:  # noqa: F811 - plus OmniVoice
+    if (x.get("bau") or {}).get("engine") != "omnivoice":
+        return await _vl_synth_prev(x, text, tempo)
+    return await _omni_tts(f"omni-eigen-{x['id']}", text, tempo)
+
+
+async def _omni_tts(voice: str, text: str, tempo: float = 1.0) -> bytes:
+    steps = 32 if omni_cfg()["qualitaet"] == "gut" else 0
+    async with httpx.AsyncClient(base_url=TTS, timeout=300.0) as c:
+        r = await c.post("/synthesize", json={"text": text, "voice": voice, "length_scale": round(1.0 / max(0.6, min(1.6, tempo)), 3), "steps": steps})
+    if r.status_code != 200 or r.content[:4] != b"RIFF":
+        raise RuntimeError("OmniVoice-Stimme nicht verfügbar" + (" (nicht installiert)" if r.status_code == 404 else ""))
+    return r.content
+
+
+_omni_cloud_prev = cloud_tts
+
+
+async def cloud_tts(vid: str, text: str, tempo: float = 1.0) -> tuple[bytes, str]:  # noqa: F811 - plus OmniVoice-Entwürfe
+    if not vid.startswith("omni-d-"):
+        return await _omni_cloud_prev(vid, text, tempo)
+    if PREFS_UPSTREAM:
+        async with httpx.AsyncClient(timeout=300.0, verify=_backend_verify()) as c:
+            r = await c.post(f"{PREFS_UPSTREAM}/j/stimme-lernen/tts", headers=_vl_up_headers(), json={"voice": vid, "text": text, "tempo": tempo})
+        if r.status_code != 200 or r.content[:4] != b"RIFF":
+            raise RuntimeError("OmniVoice-Entwurf vom Server nicht erreichbar")
+        return r.content, "audio/wav"
+    ck = f"{vid}|{round(tempo, 2)}|{text}"
+    if ck not in _vl_tts_cache:
+        if len(_vl_tts_cache) > 120:
+            _vl_tts_cache.pop(next(iter(_vl_tts_cache)))
+        _vl_tts_cache[ck] = _vl_mark_wav(await _omni_tts(vid, text, tempo), {"ISFT": "Jarvis OmniVoice", "ICMT": "KI-erzeugt (OmniVoice-Stimmdesign)"})
+    return _vl_tts_cache[ck], "audio/wav"
+
+
+_vl_ersatz_prev2 = cloud_ersatz
+
+
+def cloud_ersatz(vid: str) -> str:  # noqa: F811
+    return _VL_FALLBACK if vid.startswith("omni-") else _vl_ersatz_prev2(vid)
+
+
+# /j/stimme-lernen/tts nimmt auch OmniVoice-Entwürfe (PC fragt den Server)
+async def _vl_r_tts2(request: Request):
+    try:
+        b = await request.json()
+        tempo = float(b.get("tempo") or 1.0)
+        v = str(b.get("voice") or "")
+        if v.startswith("omni-d-") and _re.fullmatch(r"omni-d-[a-f0-9]{12}", v):
+            return Response((await cloud_tts(v, str(b.get("text") or ""), tempo))[0], media_type="audio/wav")
+        return Response(await vl_tts(str(b.get("id") or ""), str(b.get("text") or ""), tempo), media_type="audio/wav")
+    except (RuntimeError, ValueError, TypeError) as exc:
+        return JSONResponse({"fehler": str(exc)[:200]}, status_code=404)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": str(exc)[:200]}, status_code=502)
+
+
+async def _omni_r_install(request: Request):
+    """/voice/install: OmniVoice-Stimmen laden das Paket (einmal für alle)."""
+    try:
+        vid = str((await request.json()).get("id") or "")
+    except ValueError:
+        vid = ""
+    if vid.startswith("omni-") and vid in _VOICE_IDS and not vid.startswith("omni-d-"):
+        if not request.headers.get("x-jarvis-device"):
+            return JSONResponse({"detail": "Nicht erlaubt"}, status_code=403)
+        if await _omni_da():
+            return JSONResponse({"ok": True, "installed": True})
+        omni_start_install()
+        return JSONResponse({"ok": True, "installed": False})
+    return await voice_install(request)
+
+
+async def _vl_r_get2(request: Request):
+    d = vl_state(request)
+    d["omni"]["installiert"] = await _omni_da()
+    return JSONResponse(d, headers={"Cache-Control": "no-store"})
+
+
+async def _vl_r_catalog2():
+    await _vl_pc_catalog()
+    _vl_catalog_sync()
+    if not PREFS_UPSTREAM:
+        _omni_catalog_apply(_omni_designs())
+    r = await voice_catalog()
+    d = _json.loads(r.body)
+    for v in d.get("voices") or []:
+        if v.get("omni"):
+            v["status"] = _voice_jobs.get("omni", "")
+    return JSONResponse(d, headers={"Cache-Control": "no-store"})
+
+
+# Live-Übersetzer: Sprachen ohne eigene Piper-Stimme spricht OmniVoice (600+ Sprachen)
+async def _omni_r_ue_tts(request: Request):
+    body = await request.body()
+    try:
+        d = _json.loads(body or b"{}")
+    except ValueError:
+        d = {}
+    lang = ue_code(d.get("lang")) if isinstance(d, dict) else ""
+    c = omni_cfg()
+    if lang and lang != "de" and not UE_PIPER.get(lang) and c["uebersetzer"] and await _omni_da():
+        text = str(d.get("text") or "")[:1500].strip()
+        if text:
+            try:
+                return Response(await _omni_tts(c["ue_stimme"] if c["ue_stimme"].startswith("omni-") and not c["ue_stimme"].startswith("omni-d-") else "omni-auto",
+                                                text, float(d.get("tempo") or 1.0)), media_type="audio/wav")
+            except Exception:  # noqa: BLE001
+                pass
+    from starlette.requests import Request as _SReq  # noqa: PLC0415
+
+    async def rcv():
+        return {"type": "http.request", "body": body, "more_body": False}
+    return await ue_tts(_SReq(request.scope, rcv))
+
+
+for _r in list(app.router.routes):
+    _ep = {("/voice/catalog", "GET"): _vl_r_catalog2, ("/voice/install", "POST"): _omni_r_install,
+           ("/j/stimme-lernen/tts", "POST"): _vl_r_tts2, ("/ue/tts", "POST"): _omni_r_ue_tts,
+           ("/j/stimme-lernen", "GET"): _vl_r_get2}
+    for _m in sorted(getattr(_r, "methods", None) or ()):
+        _neu = _ep.get((getattr(_r, "path", ""), _m))
+        if _neu:
+            from fastapi.routing import APIRoute as _APIRoute  # noqa: PLC0415
+            app.router.routes[app.router.routes.index(_r)] = _APIRoute(_r.path, _neu, methods=[_m])
+            break
+try:
+    if not PREFS_UPSTREAM:
+        _omni_catalog_apply(_omni_designs())
+except Exception:  # noqa: BLE001
+    pass
+
+
+@app.get("/j/stimme-lernen/omni-probe/{did}")
+async def omni_get_probe(did: str):
+    f = OMNI_PROBE_DIR / f"{did}.wav"
+    if not _re.fullmatch(r"[a-f0-9]{12}", did or "") or not f.is_file():
+        return JSONResponse({"fehler": "Nicht da"}, status_code=404)
+    return Response(f.read_bytes(), media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+_vl_state_prev = vl_state
+
+
+def vl_state(request: Request | None = None) -> dict:  # noqa: F811 - plus OmniVoice
+    return {**_vl_state_prev(request), "omni": omni_state()}
+
+
+@app.post("/j/omnivoice")
+async def omni_post(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Ungültige Daten"}, status_code=400)
+    a = str(b.get("aktion") or "")
+    try:
+        if a == "installieren":
+            if await _omni_da():
+                return JSONResponse({"ok": True, "meldung": "OmniVoice ist schon installiert."})
+            omni_start_install()
+            return JSONResponse({"ok": True, "meldung": "OmniVoice wird installiert (einmalig, einige Minuten, Modell ~3,3 GB beim ersten Sprechen)."})
+        if a == "design":
+            return JSONResponse(await omni_design_neu(str(b.get("name") or ""), b.get("merkmale") or {}, str(b.get("probe") or ""), str(b.get("id") or "")))
+        if a == "design_weg":
+            return JSONResponse(omni_design_weg(str(b.get("id") or "")))
+        if a == "einstellung":
+            c = omni_cfg()
+            for k in ("qualitaet", "ue_stimme"):
+                if b.get(k) is not None:
+                    c[k] = str(b[k])
+            if b.get("uebersetzer") is not None:
+                c["uebersetzer"] = bool(b["uebersetzer"])
+            _kv_set(_OMNI_CFG_KEY, c)
+            _vl_tts_cache.clear()
+            return JSONResponse({"ok": True, "cfg": omni_cfg(), "meldung": "Gespeichert."})
+        if a == "sagen":   # Probe/Datei mit einer OmniVoice-Stimme (fertig oder Entwurf), markiert
+            v = str(b.get("voice") or "omni-auto")
+            if not (v in _VOICE_IDS and v.startswith("omni-")):
+                raise RuntimeError("Unbekannte OmniVoice-Stimme.")
+            text = " ".join(str(b.get("text") or "").split())[:1500]
+            if not text:
+                raise RuntimeError("Was soll gesagt werden?")
+            wav = await _omni_tts(v, text, float(b.get("tempo") or 1.0))
+            return Response(_vl_mark_wav(wav, {"ISFT": "Jarvis OmniVoice", "ICMT": "KI-erzeugt (OmniVoice)"}), media_type="audio/wav")
+    except RuntimeError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]})
+    return JSONResponse({"fehler": "aktion?"}, status_code=400)
+
+
+@_tool("omnivoice_design", "OmniVoice-Stimmdesign: neue KI-Stimme aus Merkmalen entwerfen (frei, kein Klon). geschlecht male|female, "
+                           "alter child|teenager|young adult|middle-aged|elderly, tonhoehe very low pitch|low pitch|moderate pitch|high pitch|very high pitch, "
+                           "stil whisper, akzent american|british|australian|canadian|indian … accent, name.",
+       {"name": ("text", False, ""), "geschlecht": ("text", False, ""), "alter": ("text", False, ""), "tonhoehe": ("text", False, ""),
+        "stil": ("text", False, ""), "akzent": ("text", False, "")}, "normal", group=_VL_REG)
+async def _t_omni_design(a, ctx):
+    try:
+        r = await omni_design_neu(str(a.get("name") or ""), {k: a.get(k) for k in OMNI_MERKMALE})
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"meldung": r["meldung"], "_client": {"stimmelernen": {"tab": "omnivoice"}}}
+
+
+@_tool("omnivoice_stimme", "Eine OmniVoice-Stimme als Jarvis-Stimme nehmen: voice omni-auto | omni-<fertig> (mann, frau, mann-tief, frau-jung, kind, "
+                           "fluestern-frau, brit-mann …) | Name eines Entwurfs.", {"voice": ("text", True, "")}, "normal", group=_VL_REG)
+async def _t_omni_stimme(a, ctx):
+    v = str(a.get("voice") or "").strip()
+    if not v.startswith("omni-"):
+        d = next((d for d in _omni_designs() if _av_norm(d["name"]) == _av_norm(v)), None)
+        k = next((k for k, n, _i in OMNI_PRESETS if _av_norm(n) == _av_norm(v) or k == _av_norm(v).replace(" ", "-")), None)
+        v = f"omni-d-{d['id']}" if d else f"omni-{k}" if k else "omni-auto" if _av_norm(v) in ("auto", "automatisch") else ""
+    if v not in _VOICE_IDS:
+        return {"fehler": "Diese OmniVoice-Stimme kenne ich nicht."}
+    if not await _omni_da():
+        omni_start_install()
+        return {"meldung": "OmniVoice wird erst installiert (einmalig, einige Minuten). Bis dahin spreche ich mit der normalen Stimme.",
+                "_client": {"stimmelernen": {"nehmen": v}}}
+    return {"meldung": "Ich spreche jetzt mit der OmniVoice-Stimme.", "_client": {"stimmelernen": {"nehmen": v}}}
+
+
+TOOL_BEREICHE[:] = [x if x[0] != "stimme_lernen" else (x[0], x[1], (*x[2], "omnivoice_"), (*x[3], "omnivoice", "omni voice", "stimmdesign", "stimme entwerfen", "entwirf"),
+                                                     x[4] + ", OmniVoice (600+ Sprachen, Stimmdesign, fertige Stimmen)") for x in TOOL_BEREICHE]
+_R_OMNI_OPEN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:öffne|zeig\w*)\s+(?:mir\s+)?omni\s*voice\s*[.!]?\s*$", _re.I)
+_R_OMNI_DESIGN = _re.compile(r"\b(?:entwirf|entwerfe|design\w*|bau\w*)\s+(?:mir\s+)?(?:eine\s+)?(?:neue\s+)?stimme\b.*\b(männlich|weiblich|mann|frau|kind|tief|hoch|flüster\w*|alt|jung|britisch|amerikanisch)", _re.I)
+_vl_nl_prev = vl_nl
+
+
+async def vl_nl(text: str, dev: str):  # noqa: F811 - plus OmniVoice
+    t = text.strip()
+    if _R_OMNI_OPEN.search(t):
+        return {"tool": ("stimme_lernen_zeigen", {"tab": "omnivoice"})}
+    if _R_OMNI_DESIGN.search(t):
+        n = _av_norm(t)
+        m = {"geschlecht": "female" if _re.search(r"\b(weiblich|frau)", n) else "male" if _re.search(r"\b(männlich|mann)", n) else "",
+             "alter": "child" if "kind" in n else "elderly" if _re.search(r"\b(alt|älter)", n) else "young adult" if "jung" in n else "",
+             "tonhoehe": "very low pitch" if "sehr tief" in n else "low pitch" if "tief" in n else "high pitch" if _re.search(r"\b(hoch|hell)", n) else "",
+             "stil": "whisper" if "flüster" in n else "",
+             "akzent": "british accent" if "britisch" in n else "american accent" if "amerikanisch" in n else ""}
+        return {"tool": ("omnivoice_design", {**m, "name": "Entwurf " + _dt.datetime.now().strftime("%d.%m. %H:%M")})}
+    return await _vl_nl_prev(text, dev)
+
+
+TOOLS["stimme_lernen_zeigen"]["params"]["tab"] = ("text", False, "stimmen|neu|omnivoice|ergebnisse|regeln")
+_t_vl_zeigen_prev = TOOLS["stimme_lernen_zeigen"]["fn"]
+
+
+async def _t_vl_zeigen2(a, ctx):
+    r = await _t_vl_zeigen_prev(a, ctx)
+    if a.get("tab"):
+        r["_client"]["stimmelernen"]["tab"] = str(a["tab"])
+        if a["tab"] == "omnivoice":
+            r["meldung"] = "Ich öffne OmniVoice: fertige Stimmen, Stimmdesign und 600 Sprachen."
+    return r
+TOOLS["stimme_lernen_zeigen"]["fn"] = _t_vl_zeigen2
+
+
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
