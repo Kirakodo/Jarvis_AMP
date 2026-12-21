@@ -57,6 +57,7 @@ class FakeAmp:
         self.restarts: list[str] = []
         self.stale: set = set()        # Instanzen, deren Jarvis-Sitzung nach einem Neustart weg ist (echtes AMP: Session.Exists)
         self.stale_hits = 0
+        self.eula_ok: list[str] = []
         # eine fremde Instanz, die schon Ports belegt
         self._add("Jarvis", "Jarvis01", "GenericModule", port=8081, ep=["0.0.0.0:8765"], running=True, app=20)
 
@@ -156,9 +157,21 @@ class FakeAmp:
         if m == "Core/UpdateApplication":
             return {"Status": True}
         if m in ("Core/Start", "Core/Stop", "Core/Restart"):
-            i["AppState"] = 20 if m != "Core/Stop" else 0
+            # wie echtes AMP: Minecraft-Server ohne angenommene EULA bleibt bei „wartet auf Eingabe“ (80) stehen
+            need = not i["FriendlyName"].endswith("Proxy") and not i.get("eula")
+            i["AppState"] = 0 if m == "Core/Stop" else 80 if need else 100 if i.get("kaputt") else 20
             self.console.append((i["FriendlyName"], m))
             return {"Status": True}
+        if m == "MinecraftModule/AcceptEULA":  # geht nur, während AMP danach fragt
+            if i["AppState"] == 80:
+                i["eula"] = True
+                self.eula_ok.append(i["FriendlyName"])
+                return True
+            return False
+        if m == "MinecraftModule/GetFailureReason":
+            return i.get("kaputt") or ""
+        if m == "Core/GetUpdates":
+            return {"ConsoleEntries": [], "Status": {"State": i["AppState"]}}
         if m == "Core/SendConsoleMessage":
             self.console.append((i["FriendlyName"], a["message"]))
             return {}
@@ -271,7 +284,12 @@ async def main():
     check("velocity:\n    enabled: true" in pg and f"secret: '{sec}'" in pg, "paper-global.yml: Velocity an, gleicher Schlüssel")
     check("plugins/Geyser-Velocity.jar" in amp.files[pid] and "plugins/floodgate-velocity.jar" in amp.files[pid], "Geyser + Floodgate im Proxy")
     starts = [x[0] for x in amp.console if x[1] == "Core/Start"]
-    check(starts and starts[-1] == "Minecraft Proxy" and len(starts) == 4, f"Start: Server zuerst, Proxy zuletzt ({starts})")
+    check(starts and starts[-1] == "Minecraft Proxy" and len(set(starts)) == 4 and starts.count("Minecraft Proxy") == 1,
+          f"Start: Server zuerst, Proxy zuletzt ({starts})")
+    check(sorted(amp.eula_ok) == ["Minecraft Hub", "Minecraft Spiel 1", "Minecraft Spiel 2"]
+          and all(amp.by_name(f"Minecraft {x}")["AppState"] == 20 for x in ("Proxy", "Hub", "Spiel 1", "Spiel 2")),
+          f"EULA bei „wartet auf Eingabe“ selbst angenommen, alle laufen ({amp.eula_ok})")
+    check("eula=true" in amp.f("Minecraft Hub", "eula.txt") and not amp.f("Minecraft Proxy", "eula.txt"), "eula.txt bei den Servern, nicht beim Proxy")
     check(len(amp.restarts) == 4, f"Instanzen nach Host-Netz/RAM neu gestartet ({amp.restarts})")
     check(amp.stale_hits >= 1 and not h._mcn_job["fehler"], f"Session.Exists nach Neustart: neu versucht statt abgebrochen ({amp.stale_hits})")
     check("panel.example.de:25565" in h._mcn_job["ergebnis"]["meldung"] and "19132" in h._mcn_job["ergebnis"]["meldung"],
@@ -301,6 +319,14 @@ async def main():
     await wait_job()
     starts = [x[0] for x in amp.console if x[1] == "Core/Start"]
     check(starts and starts[-1] == "Minecraft Proxy", "Start per Sprache: Proxy zuletzt")
+
+    # ---------- Server startet nicht: Grund wird gemeldet ----------
+    amp.by_name("Minecraft Spiel 2")["kaputt"] = "Unsupported Java version: Paper braucht Java 21"
+    await h.mcn_nl("Starte das Minecraft-Netzwerk")
+    await wait_job()
+    m = (h._mcn_job.get("ergebnis") or {}).get("meldung", "")
+    check("Spiel 2" in m and "Java 21" in m, f"Start-Problem mit Grund gemeldet ({m[:160]})")
+    amp.by_name("Minecraft Spiel 2").pop("kaputt")
 
     # ---------- einzelner Server (Kachel, Widget, Sprache) ----------
     amp.console.clear()
