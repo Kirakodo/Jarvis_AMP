@@ -94553,7 +94553,7 @@ def _code_save_projekte(p: dict) -> None:
 def _code_aktiv_name() -> str:
     p = _code_projekte()
     a = str(_kv_get("code_aktiv", "") or "")
-    return a if a in p else (next(iter(p), "") if p else "")
+    return a if a in p else next((k for k, v in p.items() if not v.get("archiviert") and "~" not in k), next(iter(p), "") if p else "")
 
 
 def _code_slug(s: str) -> str:
@@ -94597,7 +94597,8 @@ def _code_path(root: Path, rel: str, schreiben: bool = False) -> Path:
 
 
 def _code_env(token: bool = False) -> dict:
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "CI": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    # Kein Bytecode schreiben UND keinen alten aus __pycache__ lesen (sonst testet eine Änderung gleicher Größe in derselben Sekunde den alten Stand)
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "CI": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPYCACHEPREFIX": str(CODE_DIR / ".kein-pycache")}
     for k in [k for k in env if (k.startswith(("JARVIS_", "OPENJARVIS_")) or _SECRET_ARG.search(k)) and not k.startswith("GIT_CONFIG_")]:
         env.pop(k, None)  # Geheimnisse von Jarvis nicht an Projekt-Befehle weitergeben
     tok = _secrets_load().get("github_token") if token else ""
@@ -94776,6 +94777,8 @@ def _code_kontext_text(name: str, info: dict, lang: bool = False) -> str:
 def _code_kontext_lernen(name: str, info: dict) -> None:
     try:  # Alles Gelernte ins Gehirn (Sven 09.12.)
         fact_add(_code_kontext_text(name, info), kind="projekt", source="Programmieren", ref=f"code:projekt:{name}", unique_ref=True)
+        code_wissen_add("kontext", f"Projektkontext {name}", _code_kontext_text(name, info, lang=True), projekt=name, quelle="Analyse",
+                        schluessel=f"kontext:{name}")
     except Exception as exc:  # noqa: BLE001
         print(f"[Code] Gehirn: {exc}", flush=True)
 
@@ -94944,6 +94947,18 @@ def _code_log(name: str, was: str) -> None:
         _code_save_projekte(p)
 
 
+def _code_pyc_weg(f: Path) -> None:
+    """Alten Bytecode einer geänderten .py-Datei verwerfen: Python erkennt eine Änderung gleicher Größe in derselben Sekunde
+    sonst nicht (z. B. `python -I`, das PYTHONDONTWRITEBYTECODE ignoriert) und Tests liefen gegen den alten Stand."""
+    if f.suffix.lower() != ".py":
+        return
+    try:
+        for c in (f.parent / "__pycache__").glob(f"{f.stem}.*.pyc"):
+            c.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def code_aendern(name: str = "", pfad: str = "", alt: str = "", neu: str = "", inhalt: str | None = None, alle: bool = False) -> str:
     """alt -> neu ersetzen (alt muss genau einmal vorkommen, außer alle=True) oder mit inhalt die ganze Datei schreiben."""
     n, info = _code_projekt(name)
@@ -94953,6 +94968,7 @@ def code_aendern(name: str = "", pfad: str = "", alt: str = "", neu: str = "", i
         neu_datei = not f.exists()
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(str(inhalt), "utf-8")
+        _code_pyc_weg(f)
         _code_log(n, f"{'neu' if neu_datei else 'geschrieben'}: {pfad}")
         return f"{'Neue Datei' if neu_datei else 'Datei geschrieben'}: {pfad} ({len(str(inhalt).splitlines())} Zeilen)"
     if not f.is_file():
@@ -94966,6 +94982,7 @@ def code_aendern(name: str = "", pfad: str = "", alt: str = "", neu: str = "", i
     if k > 1 and not alle:
         raise RuntimeError(f"Der alte Text kommt {k}× vor. Mehr Umgebung mitgeben oder alle=true.")
     f.write_text(t.replace(alt, neu) if alle else t.replace(alt, neu, 1), "utf-8")
+    _code_pyc_weg(f)
     _code_log(n, f"geändert: {pfad}")
     return f"Geändert: {pfad} ({k if alle else 1} Stelle)"
 
@@ -94998,7 +95015,7 @@ async def _code_sandbox_cmd(cmd: str, cwd: Path) -> tuple[str, str]:
     return "unshare -rn sh -c " + shlex.quote(cmd), ""
 
 
-async def code_befehl(name: str = "", befehl: str = "", zeit: int = 300) -> dict:
+async def code_befehl(name: str = "", befehl: str = "", zeit: int = 300, trotzdem: bool = False) -> dict:
     n, info = _code_projekt(name)
     cmd = str(befehl or "").strip()
     if not cmd:
@@ -95008,6 +95025,13 @@ async def code_befehl(name: str = "", befehl: str = "", zeit: int = 300) -> dict
     r = _code_regel_trifft(cmd, code_cfg()["verboten"])
     if r:
         raise RuntimeError(f"Dieser Befehl ist in deinen Berechtigungsregeln verboten („{r}“).")
+    mgr, pakete = _code_install_pakete(cmd)
+    if pakete:
+        pr_ = await asyncio.gather(*[code_paket_pruefen(mgr, p_) for p_ in pakete[:10]])
+        schlecht = [f"{x['name']}: {', '.join(x['warnungen'])}" for x in pr_ if x["warnungen"]]
+        if schlecht and not trotzdem:
+            raise RuntimeError("Paket-Prüfung: " + "; ".join(schlecht) + ". Nicht installiert (Schutz vor erfundenen/gefälschten Paketen). "
+                               "Wenn du sicher bist: noch einmal mit trotzdem=ja.")
     hinweis = ""
     if code_cfg()["sandbox"]:
         cmd, hinweis = await _code_sandbox_cmd(cmd, _code_root(info))
@@ -95062,6 +95086,30 @@ async def code_rueckgaengig(name: str = "", wiederherstellen: bool = False) -> s
             if rc == 0 else "Ging nicht: " + out[-300:])
 
 
+def _code_pr_belege(n: str, diff: str) -> str:
+    """Belege für den Reviewer: Absicht, Entscheidungen, Tests vorher/nachher, offen, unsicher, Warnungen (schneller prüfen)."""
+    a = next((x for x in reversed(_code_auftraege()) if x.get("projekt") == n and x.get("status") in ("fertig", "grenze")), None)
+    z = []
+    if a:
+        z += ["### Auftrag", a["ziel"][:600]]
+        if a.get("absicht"):
+            z += ["### Absicht", a["absicht"]]
+        if a.get("entscheidungen"):
+            z += ["### Entscheidungen"] + [f"- {x}" for x in a["entscheidungen"]]
+        b, t = a.get("basis") or {}, a.get("tests") or {}
+        if b or t:
+            fmt = {True: "✅ bestanden", False: "❌ fehlgeschlagen", None: "unbekannt"}
+            z += ["### Tests", f"- vorher: {fmt.get(b.get('ok'))}", f"- nachher: {fmt.get(t.get('ok'))} (`{t.get('befehl') or b.get('befehl') or ''}`)"]
+        if a.get("offen"):
+            z += ["### Nicht erledigt"] + [f"- {x}" for x in a["offen"]]
+        if a.get("unsicher"):
+            z += ["### Bitte genau prüfen (unsicher)"] + [f"- `{x.get('pfad') or '?'}`: {x.get('grund', '')}" for x in a["unsicher"]]
+    w = (list(a.get("warnungen") or []) if a else []) + [f"Test abgeschwächt? {x}" for x in code_test_warnungen(diff)]
+    if w:
+        z += ["### Warnungen"] + [f"- ⚠️ {x}" for x in dict.fromkeys(w)]
+    return "\n".join(z)
+
+
 async def code_pr(name: str = "", titel: str = "", beschreibung: str = "") -> dict:
     n, info = _code_projekt(name)
     root = _code_root(info)
@@ -95075,6 +95123,13 @@ async def code_pr(name: str = "", titel: str = "", beschreibung: str = "") -> di
     rc, st = await _code_git(root, "status", "--porcelain")
     if not st.strip():
         raise RuntimeError("Es gibt keine Änderungen für einen Pull Request.")
+    dv = (await code_diff(n))["diff"]
+    sc = code_secrets_im_diff(dv)
+    if sc:
+        raise RuntimeError("Im Diff stehen vermutlich Geheimnisse, deshalb lade ich nicht hoch: " + "; ".join(sc[:3]))
+    beleg = _code_pr_belege(n, dv)
+    if beleg:
+        beschreibung = (str(beschreibung or "").strip() + "\n\n" + beleg).strip()
     heim = info.get("branch") or "main"
     base = info.get("pr_base") or heim
     titel = (str(titel or "").strip() or "Änderungen von Jarvis")[:100]
@@ -95121,7 +95176,24 @@ _CODE_PRUEF_ARTEN = {
     "refactor": "Schlage Refactorings vor, die den Code einfacher, lesbarer und wartbarer machen, ohne das Verhalten zu ändern. "
                 "Zeig kurz vorher/nachher als Code.",
     "fehler": "Finde die wahrscheinliche Ursache des beschriebenen Fehlers. Denk Schritt für Schritt, nenne die Stelle (Datei:Zeile), "
-              "warum es passiert und den konkreten Fix als Code.",
+              "warum es passiert und den konkreten Fix als Code. Schlag die kleinste passende Korrektur vor, keinen Umbau. "
+              "Ist die Ursache nicht sicher erkennbar, sag das und nenne, wie man sie eingrenzt (Log, Reproduktion, Test).",
+    "tests": "Schreib sinnvolle Tests für diesen Code im Test-Stil des Projekts: normale Fälle, Randfälle, Fehlerfälle. Unit-Tests als fertigen Code, "
+             "dazu kurz, welche Integrationstests sinnvoll wären. Nur echte Funktionen aus dem Code benutzen, nichts erfinden.",
+    "doku": "Schreib Dokumentation: Docstrings/Kommentare passend zum Stil (als fertiger Code) und eine kurze technische Doku/API-Doku "
+            "(Zweck, Parameter, Rückgabe, Beispiele, Fehlerfälle) in Markdown.",
+    "uebersetzen": "Übersetze den Code in die gewünschte Sprache (steht in der Frage), idiomatisch für die Zielsprache und mit gleichem Verhalten. "
+                   "Nenne Stellen, die sich nicht 1:1 übertragen lassen.",
+    "migration": "Schreib Migrationshinweise zu diesen Änderungen: was ändert sich für Nutzer/Entwickler, was muss man anpassen (Schritte), "
+                 "Rückwärtskompatibilität, Risiken.",
+    "zusammenfassung": "Fasse die Änderungen für einen Pull/Merge Request zusammen: Überschrift, was und warum, betroffene Bereiche, wie getestet, "
+                       "worauf Reviewer achten sollen. Knapp, in Markdown.",
+    "architektur": "Bewerte die Architektur: Aufteilung in Bereiche/Module (Bounded Contexts), Kopplung und Abhängigkeitsrichtungen, Datenmodell, "
+                   "Fehlerbehandlung, Wartbarkeit, Testbarkeit. Nenne Trade-offs (Aufwand, Team, Betrieb) und 2-3 konkrete Verbesserungen mit Begründung.",
+    "performance": "Suche Performance-Probleme, die lokal harmlos wirken, aber unter Last/großen Datenmengen auftreten: N+1-Abfragen, Schleifen "
+                   "über große Daten, fehlende Indizes/Caches, blockierende Aufrufe, Speicherwachstum. Je Fund: Datei:Zeile, ab wann es wirkt, Fix.",
+    "nebenlaeufig": "Prüfe Nebenläufigkeit: Race Conditions, Deadlocks, fehlende Sperren/Atomarität, gemeinsame Zustände, async-Fehler "
+                    "(fehlendes await, blockierende Aufrufe), Wiederholungen/Idempotenz bei verteilten Abläufen. Je Fund: Datei:Zeile, Szenario, Fix.",
 }
 
 
@@ -95170,7 +95242,13 @@ async def code_pr_review(repo: str, nummer: int, kommentieren: bool = False, art
 
 def _code_art(a: str) -> str:
     a = _pc_norm(a or "review")
-    for k, keys in (("erklaeren", ("erklaer", "erkla", "verstehen", "was macht")), ("sicherheit", ("sicher", "luecke", "lucke", "security", "schwach")),
+    if a in _CODE_PRUEF_ARTEN:
+        return a
+    for k, keys in (("tests", ("test",)), ("doku", ("doku", "docstring", "kommentar", "dokument")), ("uebersetzen", ("uebersetz", "ubersetz", "translat", "portier")),
+                    ("migration", ("migration",)), ("zusammenfassung", ("zusammenfass", "summary", "merge request")),
+                    ("architektur", ("architektur", "aufbau", "design", "bounded")), ("performance", ("performance", "leistung", "langsam", "last")),
+                    ("nebenlaeufig", ("nebenlaeuf", "race", "deadlock", "thread", "parallel", "concurren")),
+                    ("erklaeren", ("erklaer", "erkla", "verstehen", "was macht")), ("sicherheit", ("sicher", "luecke", "lucke", "security", "schwach")),
                     ("refactor", ("refactor", "refaktor", "ueberarbeit", "aufraeum", "vereinfach")), ("fehler", ("fehler", "bug", "debug", "warum geht"))):
         if any(x in a for x in keys):
             return k
@@ -95186,6 +95264,8 @@ async def code_pruefen(name: str = "", art: str = "review", pfad: str = "", frag
     else:
         n, info = _code_projekt(name)
         kontext = _code_kontext_text(n, info)
+        if art in ("architektur", "performance", "nebenlaeufig"):
+            kontext += "\n" + ((_code_projekte().get(_code_haupt(n)) or {}).get("karte") or await asyncio.to_thread(code_karte, n, True))[:3000]
         if art in ("review", "sicherheit"):
             rv = _code_root(info) / "REVIEW.md"
             if rv.is_file():
@@ -95203,11 +95283,983 @@ async def code_pruefen(name: str = "", art: str = "review", pfad: str = "", frag
                                           + (_CODE_SCHWERE if art in ("review", "sicherheit") else "")},
             {"role": "user", "content": (kontext + "\n\n" if kontext else "") + (f"Frage/Fehlerbeschreibung: {frage}\n\n" if frage else "")
                                         + f"Code ({wo}):\n```\n{stueck}\n```"}]
-    r = await ai_chat(msgs, max_tokens=2200, temperature=0.2, external=_code_extern(), timeout=240)
+    r = await ai_chat(msgs, max_tokens=3500 if art in ("tests", "doku", "uebersetzen", "architektur") else 2200, temperature=0.2,
+                      external=_code_extern(), timeout=300)
     txt = str((r or {}).get("text") or "").strip()
     if not txt:
         raise RuntimeError("Keine KI erreichbar" + (" (nur lokal eingestellt)" if not _code_extern() else ""))
+    if not code:
+        try:
+            code_wissen_add("review", f"{art}: {wo}"[:150], txt, projekt=_code_haupt(n), quelle="Prüfen")
+        except Exception:  # noqa: BLE001
+            pass
     return txt
+
+
+# ---------------- Teil 3 (Sven 20.12. abends): Code-Index für große Repos, Systemkarte, Repo-Fragen mit Quellen,
+# Ehrlichkeits-Prüfungen, Paket-Prüfung, Risiko je Befehl, Wissens-Datenbank ----------------
+_CODE_IDX: dict = {}  # Wurzel -> {"t": Zeit, "idx": Index}
+_CODE_DEF_RE = {
+    "js": _re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)|^\s*(?:export\s+)?(?:default\s+)?class\s+([A-Za-z_$][\w$]*)"
+                      r"|^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)", _re.M),
+    "php": _re.compile(r"^\s*(?:(?:public|private|protected|static|abstract|final)\s+)*(?:function\s+&?(\w+)|class\s+(\w+)|interface\s+(\w+)|trait\s+(\w+))", _re.M),
+    "jvm": _re.compile(r"^\s*(?:[\w@]+\s+)*(?:fun\s+(?:<[^>]+>\s*)?(?:\w+\.)?(\w+)|(?:data\s+|sealed\s+|enum\s+|abstract\s+)?class\s+(\w+)|interface\s+(\w+)|object\s+(\w+))", _re.M),
+    "go": _re.compile(r"^func\s+(?:\([^)]*\)\s*)?(\w+)|^type\s+(\w+)\s+(?:struct|interface)", _re.M),
+    "rs": _re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:fn\s+(\w+)|struct\s+(\w+)|enum\s+(\w+)|trait\s+(\w+))", _re.M),
+    "c": _re.compile(r"^[A-Za-z_][\w\s\*:<>,]*?\b([A-Za-z_]\w*)\s*\([^;{]*\)\s*(?:const\s*)?\{|^\s*(?:class|struct)\s+(\w+)\s*[:{]", _re.M),
+    "andere": _re.compile(r"^\s*(?:def|function|class|fun|func)\s+(\w+)", _re.M),
+}
+_CODE_IMP_RE = {
+    "js": _re.compile(r"""(?:import\s+(?:[^'"]*?\s+from\s+)?|require\(\s*|import\(\s*)['"]([^'"]+)['"]"""),
+    "php": _re.compile(r"""(?:require|include)(?:_once)?\s*\(?\s*(?:__DIR__\s*\.\s*)?['"]([^'"]+)['"]|^\s*use\s+([\w\\]+)""", _re.M),
+    "jvm": _re.compile(r"^\s*import\s+([\w.]+)", _re.M),
+    "go": _re.compile(r'^\s*(?:import\s+)?(?:\w+\s+)?"([\w./-]+)"', _re.M),
+    "rs": _re.compile(r"^\s*(?:pub\s+)?(?:use|mod)\s+([\w:]+)", _re.M),
+    "c": _re.compile(r'^\s*#\s*include\s*"([^"]+)"', _re.M),
+}
+_CODE_IDX_ART = {".py": "py", ".js": "js", ".mjs": "js", ".cjs": "js", ".ts": "js", ".tsx": "js", ".jsx": "js", ".vue": "js", ".svelte": "js",
+                 ".php": "php", ".kt": "jvm", ".kts": "jvm", ".java": "jvm", ".go": "go", ".rs": "rs", ".c": "c", ".h": "c", ".cpp": "c",
+                 ".hpp": "c", ".cc": "c", ".ino": "c", ".cs": "andere", ".rb": "andere", ".swift": "andere", ".dart": "andere", ".lua": "andere"}
+
+
+def _code_idx_datei(f: Path, art: str) -> dict:
+    t = f.read_text("utf-8", "ignore")
+    defs: list = []
+    imp: list = []
+    namen: list = []
+    if art == "py":
+        import ast as _ast
+        try:
+            tree = _ast.parse(t)
+        except SyntaxError as exc:
+            return {"defs": [], "imp": [], "namen": [], "n": t.count("\n") + 1, "fehler": f"Syntaxfehler Zeile {exc.lineno}"}
+        for node in tree.body:
+            if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+                defs.append([node.name, node.lineno, "klasse" if isinstance(node, _ast.ClassDef) else "funktion"])
+                namen.append(node.name)
+                if isinstance(node, _ast.ClassDef):
+                    for sub in node.body:
+                        if isinstance(sub, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                            defs.append([f"{node.name}.{sub.name}", sub.lineno, "methode"])
+            elif isinstance(node, (_ast.Assign, _ast.AnnAssign)):
+                for tg in (node.targets if isinstance(node, _ast.Assign) else [node.target]):
+                    if isinstance(tg, _ast.Name):
+                        namen.append(tg.id)
+            elif isinstance(node, (_ast.Import, _ast.ImportFrom)):
+                for al in node.names:
+                    namen.append((al.asname or al.name).split(".")[0])
+        for node in _ast.walk(tree):
+            if isinstance(node, _ast.Import):
+                imp += [al.name for al in node.names]
+            elif isinstance(node, _ast.ImportFrom):
+                imp.append("." * (node.level or 0) + (node.module or "") + "|" + ",".join(al.name for al in node.names))
+    else:
+        for m in _CODE_DEF_RE.get(art, _CODE_DEF_RE["andere"]).finditer(t[:400000]):
+            nm = next((g for g in m.groups() if g), "")
+            if nm and nm not in ("if", "for", "while", "switch", "return", "catch"):
+                defs.append([nm, t.count("\n", 0, m.start()) + 1, "def"])
+        r = _CODE_IMP_RE.get(art)
+        if r:
+            imp = [next((g for g in m.groups() if g), "") for m in r.finditer(t[:400000])]
+    return {"defs": defs[:400], "imp": [x for x in imp if x][:200], "namen": list(dict.fromkeys(namen))[:600], "n": t.count("\n") + 1}
+
+
+def _code_index(root: Path, neu: bool = False) -> dict:
+    """Index über das ganze Projekt (auch große Monorepos): Symbole, Importe, Zeilen. Wird schrittweise aktualisiert (nur geänderte Dateien)."""
+    root = Path(root)
+    key = str(root)
+    c = _CODE_IDX.get(key)
+    if c and not neu and time.time() - c["t"] < 30:
+        return c["idx"]
+    f_idx = CODE_DIR / ".index" / (_code_slug(key)[-80:] + ".json")
+    alt: dict = (c or {}).get("idx") or {}
+    if not alt and f_idx.is_file():
+        try:
+            alt = _json.loads(f_idx.read_text("utf-8"))
+        except Exception:  # noqa: BLE001
+            alt = {}
+    altf = alt.get("dateien") or {}
+    dateien: dict = {}
+    for f in _code_walk(root, 60000):
+        art = _CODE_IDX_ART.get(f.suffix.lower())
+        if not art:
+            continue
+        rel = f.relative_to(root).as_posix()
+        if _CODE_GEHEIM.search(rel):
+            continue
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        o = altf.get(rel)
+        if o and o.get("m") == st.st_mtime and o.get("s") == st.st_size:
+            dateien[rel] = o
+            continue
+        if st.st_size > 800_000:
+            dateien[rel] = {"m": st.st_mtime, "s": st.st_size, "a": art, "defs": [], "imp": [], "namen": [], "n": 0, "gross": True}
+            continue
+        try:
+            d = _code_idx_datei(f, art)
+        except Exception as exc:  # noqa: BLE001
+            d = {"defs": [], "imp": [], "namen": [], "n": 0, "fehler": str(exc)[:80]}
+        dateien[rel] = {"m": st.st_mtime, "s": st.st_size, "a": art, **d}
+    idx = {"dateien": dateien, "t": time.time()}
+    _CODE_IDX[key] = {"t": time.time(), "idx": idx}
+    try:
+        f_idx.parent.mkdir(parents=True, exist_ok=True)
+        f_idx.write_text(_json.dumps(idx, ensure_ascii=False), "utf-8")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Code] Index speichern: {exc}", flush=True)
+    return idx
+
+
+def _code_imp_ziel(idx: dict, von: str, imp: str, art: str) -> str:
+    """Import auf eine Projektdatei abbilden ('' = extern)."""
+    files = idx["dateien"]
+    if art == "py":
+        mod, _sep, _n = imp.partition("|")
+        punkte = len(mod) - len(mod.lstrip("."))
+        mod = mod.lstrip(".")
+        basis = Path(von).parent
+        for _ in range(max(0, punkte - 1)):
+            basis = basis.parent
+        teile = mod.replace(".", "/") if mod else ""
+        kand = []
+        if punkte:
+            kand += [(basis / teile).as_posix() + ".py", (basis / teile / "__init__.py").as_posix()]
+        else:
+            kand += [teile + ".py", teile + "/__init__.py"]
+            kand += [k for k in files if k.endswith("/" + teile + ".py")][:2]
+        return next((k.removeprefix("./") for k in kand if k.removeprefix("./") in files), "")
+    if imp.startswith("."):
+        b = (Path(von).parent / imp).as_posix()
+        b = str(Path(b)).replace("\\", "/")
+        norm = []
+        for p in b.split("/"):
+            if p == "..":
+                if norm:
+                    norm.pop()
+            elif p not in (".", ""):
+                norm.append(p)
+        b = "/".join(norm)
+        for ext in ("", ".js", ".ts", ".tsx", ".jsx", ".mjs", ".vue", ".php", "/index.js", "/index.ts"):
+            if b + ext in files:
+                return b + ext
+        return ""
+    if art in ("jvm", "rs", "php"):
+        last = _re.split(r"[.:\\]+", imp)[-1]
+        return next((k for k in files if Path(k).stem == last), "") if last and last[:1].isupper() else ""
+    if art == "c":
+        return next((k for k in files if k.endswith("/" + imp) or k == imp), "")
+    return ""
+
+
+def _code_graph(idx: dict) -> tuple[dict, dict]:
+    if idx.get("_g"):
+        return idx["_g"]
+    fwd: dict = {}
+    rev: dict = {}
+    for rel, d in idx["dateien"].items():
+        for imp in d.get("imp") or []:
+            z = _code_imp_ziel(idx, rel, imp, d.get("a", ""))
+            if z and z != rel:
+                fwd.setdefault(rel, set()).add(z)
+                rev.setdefault(z, set()).add(rel)
+    idx["_g"] = (fwd, rev)
+    return fwd, rev
+
+
+def code_symbol(name: str = "", symbol: str = "") -> str:
+    n, info = _code_projekt(name)
+    symbol = str(symbol or "").strip()
+    if not _re.fullmatch(r"[\w$.]{2,80}", symbol):
+        raise RuntimeError("symbol = Name einer Funktion/Klasse/Variable")
+    idx = _code_index(_code_root(info))
+    kurz = symbol.split(".")[-1]
+    defs = [f"{rel}:{ln} ({k}) {nm}" for rel, d in idx["dateien"].items() for nm, ln, k in d.get("defs") or []
+            if nm == symbol or nm.split(".")[-1] == kurz]
+    nutz = code_suchen(n, r"\b" + _re.escape(kurz) + r"\b")
+    return (f"Definition von {symbol}: " + ("; ".join(defs[:20]) if defs else "keine gefunden (gibt es das wirklich? Nicht erfinden!)")
+            + "\n\nVorkommen:\n" + _code_tail(nutz, 5000))
+
+
+def code_nutzer(name: str = "", pfad: str = "") -> str:
+    n, info = _code_projekt(name)
+    idx = _code_index(_code_root(info))
+    rel = str(pfad or "").strip().lstrip("./")
+    if rel not in idx["dateien"]:
+        kand = [k for k in idx["dateien"] if k.endswith(rel)]
+        if not kand:
+            raise RuntimeError(f"{rel} ist nicht im Index (keine Code-Datei?)")
+        rel = kand[0]
+    fwd, rev = _code_graph(idx)
+    d = idx["dateien"][rel]
+    ext = [i for i in d.get("imp") or [] if not _code_imp_ziel(idx, rel, i, d.get("a", ""))]
+    return (f"{rel}: {d.get('n', 0)} Zeilen, {len(d.get('defs') or [])} Definitionen ({', '.join(x[0] for x in (d.get('defs') or [])[:15])})\n"
+            f"Benutzt im Projekt: {', '.join(sorted(fwd.get(rel, set()))[:30]) or 'nichts'}\n"
+            f"Externe Importe: {', '.join(sorted({e.split('|')[0] for e in ext})[:30]) or 'keine'}\n"
+            f"Wird benutzt von ({len(rev.get(rel, set()))}): {', '.join(sorted(rev.get(rel, set()))[:40]) or 'niemandem (Einstiegspunkt oder ungenutzt)'}")
+
+
+def code_karte(name: str = "", lernen: bool = True) -> str:
+    """Systemkarte: Aufbau des ganzen Projekts (Bereiche, zentrale Module, Einstiegspunkte, Abhängigkeiten zwischen Bereichen)."""
+    n, info = _code_projekt(name)
+    root = _code_root(info)
+    idx = _code_index(root)
+    files = idx["dateien"]
+    fwd, rev = _code_graph(idx)
+    bereiche: dict = {}
+    for rel, d in files.items():
+        top = rel.split("/")[0] if "/" in rel else "(Hauptordner)"
+        b = bereiche.setdefault(top, {"dateien": 0, "zeilen": 0, "arten": {}})
+        b["dateien"] += 1
+        b["zeilen"] += int(d.get("n") or 0)
+        b["arten"][d.get("a", "?")] = b["arten"].get(d.get("a", "?"), 0) + 1
+    zeilen = sum(b["zeilen"] for b in bereiche.values())
+    z = [f"Systemkarte {_code_haupt(n)}: {len(files)} Code-Dateien, ~{zeilen} Zeilen."]
+    z.append("Bereiche: " + "; ".join(f"{k} ({v['dateien']} Dateien, ~{v['zeilen']} Zeilen)"
+                                      for k, v in sorted(bereiche.items(), key=lambda x: -x[1]["zeilen"])[:20]))
+    pr = _code_pagerank(idx)
+    zentral = [k for k, _v in sorted(pr.items(), key=lambda x: -x[1]) if rev.get(k)][:12]
+    if zentral:
+        z.append("Zentrale Module (nach Wichtigkeit, Änderungen dort wirken weit): " + ", ".join(f"{k} ({len(rev[k])}× benutzt)" for k in zentral))
+    ein = [k for k in files if _re.search(r"(?:^|/)(?:main|index|app|server|__main__|cli|manage)\.\w+$", k) and not rev.get(k)][:12]
+    if ein:
+        z.append("Einstiegspunkte: " + ", ".join(ein))
+    gross = sorted(((k, int(v.get("n") or 0)) for k, v in files.items()), key=lambda x: -x[1])[:8]
+    z.append("Größte Dateien: " + ", ".join(f"{k} ({c} Z.)" for k, c in gross))
+    kanten: dict = {}
+    for a_, zs in fwd.items():
+        ba = a_.split("/")[0] if "/" in a_ else "(Hauptordner)"
+        for b_ in zs:
+            bb = b_.split("/")[0] if "/" in b_ else "(Hauptordner)"
+            if ba != bb:
+                kanten[(ba, bb)] = kanten.get((ba, bb), 0) + 1
+    if kanten:
+        z.append("Abhängigkeiten zwischen Bereichen: " + ", ".join(f"{a_}→{b_} ({c})" for (a_, b_), c in sorted(kanten.items(), key=lambda x: -x[1])[:15]))
+        zyk = [f"{a_}↔{b_}" for (a_, b_) in kanten if (b_, a_) in kanten and a_ < b_]
+        if zyk:
+            z.append("Achtung, gegenseitige Abhängigkeiten (Kopplung): " + ", ".join(zyk[:8]))
+    fehl = [k for k, v in files.items() if v.get("fehler")][:8]
+    if fehl:
+        z.append("Nicht lesbar/Syntaxfehler: " + ", ".join(fehl))
+    txt = "\n".join(z)
+    if lernen:
+        try:
+            p = _code_projekte()
+            h = _code_haupt(n)
+            if h in p:
+                p[h]["karte"] = txt[:6000]
+                _code_save_projekte(p)
+            fact_add(txt[:3500], kind="projekt", source="Programmieren", ref=f"code:karte:{h}", unique_ref=True)
+            code_wissen_add("karte", f"Systemkarte {h}", txt, projekt=h, quelle="Index", schluessel=f"karte:{h}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Code] Karte merken: {exc}", flush=True)
+    return txt
+
+
+_CODE_STOPP = {"der", "die", "das", "und", "oder", "ein", "eine", "mit", "für", "fuer", "von", "im", "in", "auf", "zu", "den", "dem", "des", "ist",
+               "bitte", "mach", "mache", "baue", "bau", "füge", "fuege", "hinzu", "soll", "wird", "nicht", "the", "and", "for", "add", "fix", "behebe",
+               "fehler", "datei", "code", "funktion", "test", "tests", "projekt", "jarvis", "wie", "was", "wo", "wird", "werden", "beim", "bei"}
+
+
+def _code_worte(text: str) -> list[str]:
+    w = [x.lower() for x in _re.findall(r"[A-Za-zÄÖÜäöüß_][\wÄÖÜäöüß]{2,}", str(text or ""))]
+    out = []
+    for x in w:
+        if x in _CODE_STOPP:
+            continue
+        out.append(x)
+        out += [y for y in _re.split(r"_|(?<=[a-z])(?=[A-Z])", x) if len(y) > 2 and y != x]
+    return list(dict.fromkeys(out))[:40]
+
+
+def _code_relevant(name: str, text: str, k: int = 8) -> list[tuple[str, float, str]]:
+    """Welche Dateien braucht diese Aufgabe? Treffer in Pfad/Symbolen + direkt verbundene Dateien."""
+    n, info = _code_projekt(name)
+    idx = _code_index(_code_root(info))
+    worte = _code_worte(text)
+    ausdr = set(_re.findall(r"[\w./-]+\.\w{1,5}", str(text or "")))
+    if not worte and not ausdr:
+        return []
+    sc: dict = {}
+    grund: dict = {}
+    for rel, d in idx["dateien"].items():
+        s = 0.0
+        low = rel.lower()
+        if any(rel.endswith(a_) for a_ in ausdr):
+            s += 10
+            grund[rel] = "genannt"
+        for w in worte:
+            if w in low:
+                s += 3
+            hits = [nm for nm, _l, _k in d.get("defs") or [] if w in nm.lower()]
+            if hits:
+                s += 2 + min(3, len(hits))
+                grund.setdefault(rel, "definiert " + ", ".join(hits[:3]))
+        if s:
+            sc[rel] = s
+    fwd, rev = _code_graph(idx)
+    for rel, s in list(sorted(sc.items(), key=lambda x: -x[1])[:k]):
+        for nb in list(fwd.get(rel, set()))[:6] + list(rev.get(rel, set()))[:6]:
+            if nb not in sc:
+                sc[nb] = s * 0.25
+                grund[nb] = f"hängt mit {rel} zusammen"
+    if sc:  # Wichtigkeit im Graphen (auf die Treffer ausgerichtet) entscheidet bei Gleichstand
+        pr = _code_pagerank(idx, [r for r, _s in sorted(sc.items(), key=lambda x: -x[1])[:k]], runden=15)
+        m = max(pr.values()) or 1.0
+        for r in sc:
+            sc[r] += 1.5 * pr.get(r, 0) / m
+    best = sorted(sc.items(), key=lambda x: -x[1])[:k]
+    return [(r, round(s, 1), grund.get(r, "Name passt")) for r, s in best]
+
+
+async def code_frage(name: str = "", frage: str = "") -> dict:
+    """Frage ans ganze Repo: passende Stellen suchen, mit Quellen (Datei:Zeile) antworten, ehrlich sagen, wenn es nicht im Code steht."""
+    n, info = _code_projekt(name)
+    frage = str(frage or "").strip()
+    if len(frage) < 4:
+        raise RuntimeError("Was willst du über den Code wissen?")
+    root = _code_root(info)
+    rel = await asyncio.to_thread(_code_relevant, n, frage, 6)
+    worte = _code_worte(frage)
+    teile = []
+    quellen = []
+    for r, _s, _g in rel:
+        try:
+            zeilen = (root / r).read_text("utf-8", "ignore").splitlines()
+        except Exception:  # noqa: BLE001
+            continue
+        treffer = [i for i, z in enumerate(zeilen) if any(w in z.lower() for w in worte)][:40]
+        bereiche: list = []
+        for i in treffer:
+            if bereiche and i - bereiche[-1][1] <= 6:
+                bereiche[-1][1] = min(len(zeilen), i + 8)
+            else:
+                bereiche.append([max(0, i - 6), min(len(zeilen), i + 8)])
+        for a_, b_ in (bereiche or [[0, min(len(zeilen), 40)]])[:3]:
+            teile.append(f"--- {r} Zeilen {a_ + 1}-{b_} ---\n" + "\n".join(f"{j + 1:>5}| {zeilen[j][:240]}" for j in range(a_, b_)))
+            quellen.append(f"{r}:{a_ + 1}")
+    karte = (_code_projekte().get(_code_haupt(n)) or {}).get("karte") or ""
+    msgs = [{"role": "system", "content": "Du beantwortest Fragen zu einem Software-Projekt auf Deutsch, einfach und genau. Stütze jede Aussage auf die "
+                                          "mitgegebenen Code-Stellen und nenne die Quelle als Datei:Zeile. Steht etwas nicht im Material, sag ehrlich "
+                                          "„dazu habe ich im Code nichts gefunden“ statt zu raten. Erfinde keine Funktionen. Am Ende: Sicherheit hoch/mittel/niedrig."},
+            {"role": "user", "content": (f"Projekt-Überblick:\n{karte[:2000]}\n\n" if karte else "") + f"Frage: {frage}\n\nCode-Stellen:\n"
+                                        + ("\n\n".join(teile)[:24000] or "(keine passenden Stellen gefunden)")}]
+    r = await ai_chat(msgs, max_tokens=1600, temperature=0.1, external=_code_extern(), timeout=200)
+    txt = str((r or {}).get("text") or "").strip()
+    if not txt:
+        raise RuntimeError("Keine KI erreichbar")
+    return {"text": txt, "quellen": quellen[:12], "dateien": [x[0] for x in rel]}
+
+
+def _code_versionen(root: Path) -> str:
+    """Bibliotheksversionen des Projekts, damit der Agent nur passende APIs nutzt."""
+    out = []
+    try:
+        pj = root / "package.json"
+        if pj.is_file():
+            d = _json.loads(pj.read_text("utf-8", "ignore"))
+            deps = {**(d.get("dependencies") or {}), **(d.get("devDependencies") or {})}
+            out += [f"{k} {v}" for k, v in list(deps.items())[:40]]
+        for rq in [root / "requirements.txt", *list(root.glob("*/requirements*.txt"))[:3]]:
+            if rq.is_file():
+                for z in rq.read_text("utf-8", "ignore").splitlines()[:60]:
+                    z = z.split("#")[0].strip()
+                    if z and not z.startswith("-") and _re.search(r"[=<>~]", z):
+                        out.append(z)
+        pp = root / "pyproject.toml"
+        if pp.is_file():
+            out += _re.findall(r'"([\w.-]+\s*[=<>~!]=?[^"]+)"', pp.read_text("utf-8", "ignore"))[:30]
+    except Exception:  # noqa: BLE001
+        pass
+    return ", ".join(dict.fromkeys(out))[:2500]
+
+
+async def _code_syntax(n: str, rel: str) -> str:
+    """Nach einer Änderung: Syntax prüfen und (Python) prüfen, ob importierte Projekt-Namen wirklich existieren."""
+    n, info = _code_projekt(n)
+    root = _code_root(info)
+    f = root / rel
+    if not f.is_file():
+        return ""
+    suf = f.suffix.lower()
+    try:
+        if suf == ".py":
+            t = f.read_text("utf-8", "ignore")
+            try:
+                compile(t, rel, "exec")
+            except SyntaxError as exc:
+                return f"Syntaxfehler in {rel} Zeile {exc.lineno}: {exc.msg}"
+            idx = _code_index(root, neu=True)
+            d = idx["dateien"].get(rel) or {}
+            fehl = []
+            for imp in d.get("imp") or []:
+                if "|" not in imp:
+                    continue
+                z = _code_imp_ziel(idx, rel, imp, "py")
+                if not z:
+                    continue
+                vorhanden = set(idx["dateien"][z].get("namen") or [])
+                for nm in imp.split("|")[1].split(","):
+                    if nm and nm != "*" and nm not in vorhanden and not (Path(z).parent / (nm + ".py")).as_posix() in idx["dateien"]:
+                        fehl.append(f"{nm} aus {z}")
+            if fehl:
+                return "Import-Namen gibt es nicht (erfunden?): " + ", ".join(fehl[:6])
+        elif suf == ".json":
+            _json.loads(f.read_text("utf-8"))
+        elif suf in (".js", ".mjs", ".cjs") and shutil.which("node"):
+            rc, out = await _code_exec(["node", "--check", str(f)], root, 30)
+            if rc != 0:
+                return f"Syntaxfehler in {rel}: {_code_tail(out, 600)}"
+        elif suf == ".php" and shutil.which("php"):
+            rc, out = await _code_exec(["php", "-l", str(f)], root, 30)
+            if rc != 0:
+                return f"Syntaxfehler in {rel}: {_code_tail(out, 600)}"
+    except ValueError as exc:
+        return f"{rel} ist kein gültiges JSON: {exc}"
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Code] Syntax-Prüfung {rel}: {exc}", flush=True)
+    return ""
+
+
+_CODE_SECRET_RE = _re.compile(r"(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|xox[abpr]-[A-Za-z0-9-]{20,}|sk-[A-Za-z0-9_-]{24,}"
+                              r"|AIza[0-9A-Za-z_-]{35}|-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"
+                              r"|(?i:(?:password|passwort|passwd|secret|api[_-]?key|token)\s*[:=]\s*['\"][^'\"\s]{8,}['\"]))")
+
+
+def _code_diff_add(diff: str) -> list[tuple[str, str]]:
+    out = []
+    cur = ""
+    for z in diff.splitlines():
+        if z.startswith("+++ "):
+            cur = z[6:] if z.startswith("+++ b/") else z[4:]
+        elif z.startswith("+") and not z.startswith("+++"):
+            out.append((cur, z[1:]))
+    return out
+
+
+_CODE_SECRET_MASKE = _re.compile(r"([A-Za-z0-9_-]{4})[A-Za-z0-9_/+=-]{6,}")
+
+
+def code_secrets_im_diff(diff: str) -> list[str]:
+    """Geheimnisse in hinzugefügten Zeilen (gekürzt angezeigt, nie ganz)."""
+    out = []
+    for d, z in _code_diff_add(diff):
+        if _CODE_SECRET_RE.search(z) and "example" not in z.lower() and "attrappe" not in z.lower():
+            out.append(d + ": " + _CODE_SECRET_MASKE.sub(lambda m: m.group(1) + "…", z.strip())[:100])
+    return out[:10]
+
+
+_CODE_TEST_PFAD = _re.compile(r"(?:^|/)(?:tests?|__tests__|spec)/|(?:_test|\.test|\.spec|_spec)\.\w+$|(?:^|/)test_\w+\.py$")
+_CODE_CHEAT_PFAD = _re.compile(r"(?:^|/)(?:conftest\.py|pytest\.ini|setup\.cfg|tox\.ini|jest\.config\.\w+|vitest\.config\.\w+|\.github/workflows/[^/]+)$")
+
+
+def code_test_warnungen(diff: str) -> list[str]:
+    """Wurden Tests abgeschwächt (Prüfungen gelöscht, übersprungen) oder Test-Einstellungen/CI verändert?"""
+    w = []
+    cur = ""
+    weg = {}
+    dazu = {}
+    for z in diff.splitlines():
+        if z.startswith("+++ ") or z.startswith("--- "):
+            if z.startswith("+++ "):
+                cur = z[6:] if z.startswith("+++ b/") else z[4:]
+            elif z.startswith("--- a/"):
+                cur = z[6:]
+            continue
+        if not _CODE_TEST_PFAD.search(cur) and not _CODE_CHEAT_PFAD.search(cur):
+            continue
+        if z.startswith("-") and _re.search(r"\b(?:assert\w*|expect|should|self\.assert\w+|check)\b", z):
+            weg[cur] = weg.get(cur, 0) + 1
+        if z.startswith("+") and _re.search(r"pytest\.mark\.(?:skip|xfail)|@unittest\.skip|\b(?:it|test|describe)\.(?:skip|todo)\(|\bxit\(|\.skip\(|"
+                                           r"assert\s+True\b|expect\(true\)|continue-on-error:\s*true|--exitzero|\|\|\s*true|def\s+__eq__|pytest_runtest_\w+|"
+                                           r"pytest_collection_modifyitems|sys\.exit\(0\)|os\._exit\(0\)", z):
+            dazu[cur] = dazu.get(cur, 0) + 1
+    for k, v in weg.items():
+        w.append(f"{k}: {v} Prüfung(en) gelöscht")
+    for k, v in dazu.items():
+        w.append(f"{k}: Test übersprungen/abgeschwächt ({v}×)")
+    for d in set(_re.findall(r"^\+\+\+ b/(\S+)", diff, _re.M)) | set(_re.findall(r"^--- a/(\S+)", diff, _re.M)):
+        if _CODE_CHEAT_PFAD.search(d):
+            w.append(f"{d}: Test-/CI-Einstellung geändert")
+    if _re.search(r"^deleted file mode", diff, _re.M):
+        for d in _re.findall(r"^diff --git a/(\S+) b/\S+\ndeleted file mode", diff, _re.M):
+            if _CODE_TEST_PFAD.search(d):
+                w.append(f"{d}: Testdatei gelöscht")
+    return list(dict.fromkeys(w))[:10]
+
+
+_CODE_HEIKEL_RE = _re.compile(r"\b(?:passwor[dt]|password|login|auth\w*|session|token|jwt|oauth|crypt\w*|cipher|hash\w*|bcrypt|argon|upload\w*|"
+                              r"permission|berechtig\w*|admin|csrf|cors|sql)\b", _re.I)
+
+
+def _code_risiko(cmd: str) -> tuple[str, str]:
+    """Risiko eines Befehls selbst einschätzen (niedrig/mittel/hoch) mit Grund."""
+    c = " ".join(str(cmd or "").split()).lower()
+    hoch = [(r"\brm\s+-[a-z]*r", "löscht Ordner"), (r"\bsudo\b", "Admin-Rechte"), (r"\b(?:chmod|chown)\s+-r\b", "ändert Rechte rekursiv"),
+            (r"\b(?:systemctl|service)\s+(?:stop|restart|disable)", "stoppt Dienste"), (r"\bdocker\s+(?:rm|rmi|system\s+prune|compose\s+down)", "entfernt Container"),
+            (r"\bkubectl\s+(?:delete|apply)|\bterraform\s+(?:apply|destroy)|\bhelm\s+(?:install|upgrade|delete)", "ändert Infrastruktur"),
+            (r"\bdrop\s+(?:table|database)|\btruncate\b|\bdelete\s+from\b", "löscht Daten"), (r"\b(?:deploy|publish|release)\b", "veröffentlicht"),
+            (r"\bgit\s+(?:reset\s+--hard|clean\s+-[a-z]*f|checkout\s+--\s|branch\s+-d)", "verwirft Änderungen"),
+            (r"\b(?:migrate|migration)\b", "ändert Datenbank")]
+    for r, g in hoch:
+        if _re.search(r, c):
+            return "hoch", g
+    mittel = [(r"\b(?:pip3?|npm|pnpm|yarn|cargo|go|gem|composer|apt(?:-get)?)\s+(?:install|add|i|get|require)\b", "installiert Pakete"),
+              (r"\b(?:curl|wget)\b", "lädt aus dem Netz"), (r"\bmv\b|\brm\b", "verschiebt/löscht Dateien"), (r"\bdocker\b", "Docker"),
+              (r"\bnpm\s+run\s+(?:start|dev|serve)\b", "startet einen Server")]
+    for r, g in mittel:
+        if _re.search(r, c):
+            return "mittel", g
+    return "niedrig", "liest, testet oder baut nur"
+
+
+_CODE_BELIEBT = {"pip": ["requests", "numpy", "pandas", "flask", "django", "fastapi", "pytest", "httpx", "pyyaml", "pillow", "matplotlib", "scipy",
+                         "urllib3", "setuptools", "beautifulsoup4", "sqlalchemy", "uvicorn", "pydantic", "boto3", "selenium", "openai", "anthropic"],
+                 "npm": ["react", "express", "lodash", "axios", "vue", "typescript", "webpack", "vite", "jest", "eslint", "prettier", "moment",
+                         "chalk", "commander", "dotenv", "next", "electron", "discord.js", "socket.io", "uuid"]}
+
+
+def _code_install_pakete(cmd: str) -> tuple[str, list[str]]:
+    c = " ".join(str(cmd or "").split())
+    m = _re.match(r"^(?:python3?\s+-m\s+)?pip3?\s+install\s+(.+)$", c)
+    if m:
+        return "pip", [_re.split(r"[=<>~!\[;]", x)[0] for x in m.group(1).split() if not x.startswith("-") and "/" not in x and not x.endswith(".txt")]
+    m = _re.match(r"^(?:npm\s+(?:install|i|add)|pnpm\s+add|yarn\s+add)\s+(.+)$", c)
+    if m:
+        return "npm", [_re.sub(r"(?<=.)@[^@/]*$", "", x) for x in m.group(1).split() if not x.startswith("-")]
+    return "", []
+
+
+def _code_tippfehler(a: str, b: str) -> bool:
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        diff = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(diff) == 1 or (len(diff) == 2 and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]])
+    k, g = (a, b) if len(a) < len(b) else (b, a)
+    return any(g[:i] + g[i + 1:] == k for i in range(len(g)))
+
+
+async def code_paket_pruefen(manager: str, name: str) -> dict:
+    """Vor dem Installieren: gibt es das Paket, wie alt, wie verbreitet, Tippfehler-Falle?"""
+    name = str(name or "").strip()
+    warn = []
+    for b in _CODE_BELIEBT.get(manager, []):
+        if _code_tippfehler(name.lower(), b):
+            warn.append(f"Name ähnelt „{b}“ (Tippfehler-Falle?)")
+    info = {"name": name, "manager": manager}
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as c:
+            if manager == "pip":
+                r = await c.get(f"https://pypi.org/pypi/{name}/json")
+                if r.status_code == 404:
+                    warn.append("gibt es auf PyPI nicht")
+                elif r.status_code == 200:
+                    j = r.json()
+                    rel = j.get("releases") or {}
+                    zeiten = sorted(f.get("upload_time_iso_8601") or f.get("upload_time") or "" for v in rel.values() for f in v if f)
+                    info["versionen"] = len(rel)
+                    info["erste"] = (zeiten[0] if zeiten else "")[:10]
+                    if len(rel) <= 2:
+                        warn.append(f"nur {len(rel)} Version(en)")
+            else:
+                r = await c.get(f"https://registry.npmjs.org/{name}")
+                if r.status_code == 404:
+                    warn.append("gibt es auf npm nicht")
+                elif r.status_code == 200:
+                    j = r.json()
+                    info["versionen"] = len(j.get("versions") or {})
+                    info["erste"] = str((j.get("time") or {}).get("created") or "")[:10]
+                    if info["versionen"] <= 2:
+                        warn.append(f"nur {info['versionen']} Version(en)")
+                    if j.get("deprecated") or ((j.get("versions") or {}).get((j.get("dist-tags") or {}).get("latest") or "", {}) or {}).get("deprecated"):
+                        warn.append("als veraltet markiert")
+        if info.get("erste"):
+            try:
+                alter = (time.time() - time.mktime(time.strptime(info["erste"], "%Y-%m-%d"))) / 86400
+                if alter < 60:
+                    warn.append(f"erst {int(alter)} Tage alt")
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception as exc:  # noqa: BLE001
+        warn.append(f"Prüfung nicht möglich ({str(exc)[:60]})")
+    info["warnungen"] = warn
+    info["ok"] = not warn
+    return info
+
+
+async def code_abhaengigkeiten(name: str = "") -> dict:
+    """Veraltete Abhängigkeiten finden (PyPI/npm, neueste Version)."""
+    n, info = _code_projekt(name)
+    root = _code_root(info)
+    pakete: list = []
+    pj = root / "package.json"
+    if pj.is_file():
+        try:
+            d = _json.loads(pj.read_text("utf-8", "ignore"))
+            for k, v in {**(d.get("dependencies") or {}), **(d.get("devDependencies") or {})}.items():
+                pakete.append(("npm", k, str(v)))
+        except Exception:  # noqa: BLE001
+            pass
+    rq = root / "requirements.txt"
+    if rq.is_file():
+        for z in rq.read_text("utf-8", "ignore").splitlines():
+            m = _re.match(r"^\s*([A-Za-z0-9_.-]+)\s*(?:\[[^\]]*\])?\s*([=<>~!]=?\s*[\w.*]+)?", z.split("#")[0])
+            if m and m.group(1):
+                pakete.append(("pip", m.group(1), (m.group(2) or "").replace(" ", "")))
+    alt = []
+    sem = asyncio.Semaphore(6)
+
+    async def eins(mgr, nm, ver):
+        async with sem:
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as c:
+                    if mgr == "pip":
+                        r = await c.get(f"https://pypi.org/pypi/{nm}/json")
+                        neu = r.json()["info"]["version"] if r.status_code == 200 else ""
+                    else:
+                        r = await c.get(f"https://registry.npmjs.org/{nm}/latest")
+                        neu = r.json().get("version", "") if r.status_code == 200 else ""
+            except Exception:  # noqa: BLE001
+                return
+            have = _re.sub(r"^[^\d]*", "", ver)
+            if neu and have and not have.startswith(neu) and have.split(".")[0] != "*":
+                gross = have.split(".")[0] != neu.split(".")[0]
+                alt.append({"manager": mgr, "paket": nm, "jetzt": ver, "neu": neu, "gross": gross})
+    await asyncio.gather(*[eins(*p) for p in pakete[:80]])
+    alt.sort(key=lambda x: (not x["gross"], x["paket"]))
+    return {"pakete": len(pakete), "veraltet": alt}
+
+
+async def code_vervollstaendigen(name: str = "", pfad: str = "", vor: str = "", nach: str = "", sprache: str = "") -> str:
+    """Vervollständigung an der Schreibmarke (wie Inline-Vorschläge im Editor): kurzer Code, der zwischen vor und nach passt."""
+    n, info = _code_projekt(name) if (name or _code_projekte()) else ("", {})
+    kontext = _code_kontext_text(n, info) if n else ""
+    vor, nach = str(vor or "")[-6000:], str(nach or "")[:2000]
+    msgs = [{"role": "system", "content": "Du bist eine Code-Vervollständigung. Gib NUR den Code aus, der an der Stelle <CURSOR> eingefügt wird "
+                                          "(höchstens 12 Zeilen), passend zu Stil und Einrückung, ohne Erklärung und ohne ```. Nichts erfinden: "
+                                          "nur Namen, die im sichtbaren Code oder der Sprache selbst vorkommen."},
+            {"role": "user", "content": f"{kontext}\nDatei: {pfad or '?'} {sprache}\n\n{vor}<CURSOR>{nach}"}]
+    r = await ai_chat(msgs, max_tokens=300, temperature=0.1, external=_code_extern(), timeout=30)
+    t = str((r or {}).get("text") or "")
+    t = _re.sub(r"^```\w*\n?|\n?```\s*$", "", t.strip("\n"))
+    return t
+
+
+async def code_beobachten(name: str = "", url: str = "", log: str = "") -> dict:
+    """Laufende App beobachten: Erreichbarkeit/Antwortzeit (url) und Fehler im Log (Datei im Projekt), mit KI-Einschätzung."""
+    n, info = _code_projekt(name)
+    h = _code_haupt(n)
+    p = _code_projekte()
+    cfg = (p.get(h) or {}).get("beobachten") or {}
+    url = str(url or cfg.get("url") or "").strip()
+    log = str(log or cfg.get("log") or "").strip()
+    if url or log:
+        p[h]["beobachten"] = {"url": url, "log": log}
+        _code_save_projekte(p)
+    if not url and not log:
+        raise RuntimeError("Sag mir die Adresse der laufenden App (url) und/oder die Log-Datei im Projekt (log).")
+    teile = []
+    mess = {}
+    if url:
+        if not _re.match(r"^https?://", url):
+            raise RuntimeError("url muss mit http:// oder https:// beginnen")
+        zeiten = []
+        st = None
+        try:
+            async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as c:
+                for _ in range(3):
+                    t0 = time.perf_counter()
+                    r = await c.get(url)
+                    zeiten.append((time.perf_counter() - t0) * 1000)
+                    st = r.status_code
+        except Exception as exc:  # noqa: BLE001
+            teile.append(f"App unter {url} nicht erreichbar: {exc}")
+        if zeiten:
+            mess = {"status": st, "ms": round(sorted(zeiten)[len(zeiten) // 2]), "max_ms": round(max(zeiten))}
+            teile.append(f"{url}: HTTP {st}, Antwortzeit ~{mess['ms']} ms (max {mess['max_ms']} ms)")
+    fehlerz = []
+    if log:
+        f = _code_path(_code_root(info), log)
+        zeilen = f.read_text("utf-8", "ignore").splitlines()[-2000:] if f.is_file() else []
+        fehlerz = [z for z in zeilen if _re.search(r"\b(?:error|exception|traceback|fatal|critical|fehler|warn\w*|timeout|refused)\b", z, _re.I)][-60:]
+        teile.append(f"Log {log}: {len(zeilen)} Zeilen gelesen, {len(fehlerz)} mit Fehler/Warnung.")
+    bewertung = ""
+    if fehlerz or (mess and (mess.get("status", 200) >= 400 or mess.get("ms", 0) > 1500)):
+        r = await ai_chat([{"role": "system", "content": "Werte Betriebsdaten einer App aus (Deutsch, kurz): Was ist das Hauptproblem, wahrscheinliche "
+                                                         "Ursache im Code (Datei/Funktion, wenn erkennbar), was als Nächstes prüfen. Nichts erfinden."},
+                           {"role": "user", "content": "\n".join(teile) + "\n\nLog-Auszug:\n" + "\n".join(fehlerz)[-6000:]}],
+                          max_tokens=700, temperature=0.2, external=_code_extern(), timeout=120)
+        bewertung = str((r or {}).get("text") or "").strip()
+    return {"text": "\n".join(teile) + (("\n\n" + bewertung) if bewertung else ""), "messung": mess, "log_fehler": len(fehlerz)}
+
+
+# ---------------- Wissens-Datenbank: Code-Schnipsel und alles, was Jarvis beim Programmieren lernt ----------------
+_CODE_WISSEN_ARTEN = {"schnipsel": "Code-Schnipsel", "notiz": "Gemerkt", "entscheidung": "Entscheidung", "erfahrung": "Aus Fehlern gelernt",
+                      "auftrag": "Auftrag-Ergebnis", "karte": "Systemkarte", "kontext": "Projektkontext", "review": "Review/Prüfung"}
+_code_wissen_bereit = {"ok": False}
+
+
+def _code_wissen_init() -> None:
+    if _code_wissen_bereit["ok"]:
+        return
+    _q("""CREATE TABLE IF NOT EXISTS code_wissen (id INTEGER PRIMARY KEY, ts REAL, geaendert REAL, art TEXT, titel TEXT, inhalt TEXT,
+          sprache TEXT DEFAULT '', projekt TEXT DEFAULT '', tags TEXT DEFAULT '', quelle TEXT DEFAULT '', schluessel TEXT DEFAULT '',
+          status TEXT DEFAULT 'ok', aufrufe INTEGER DEFAULT 0)""")
+    _q("CREATE INDEX IF NOT EXISTS code_wissen_art ON code_wissen(art, projekt)")
+    _code_wissen_bereit["ok"] = True
+
+
+def code_wissen_add(art: str, titel: str, inhalt: str, sprache: str = "", projekt: str = "", tags: str = "", quelle: str = "",
+                    schluessel: str = "") -> int:
+    """Eintrag speichern. Mit schluessel wird ein vorhandener Eintrag aktualisiert (alte Fassung bleibt als Verlauf im Archiv)."""
+    _code_wissen_init()
+    art = art if art in _CODE_WISSEN_ARTEN else "notiz"
+    inhalt = str(inhalt or "")[:60000]
+    titel = " ".join(str(titel or "").split())[:200] or inhalt.strip().split("\n")[0][:80]
+    now = time.time()
+    if schluessel:
+        alt = _q("SELECT * FROM code_wissen WHERE schluessel=? AND status='ok'", (schluessel,), one=True)
+        if alt:
+            if alt["inhalt"] == inhalt:
+                return alt["id"]
+            _q("UPDATE code_wissen SET status='verlauf' WHERE id=?", (alt["id"],))  # nichts endgültig löschen (Sven 09.12.)
+    if not sprache and art == "schnipsel":
+        sprache = next((v for k, v in _CODE_SPRACHEN.items() if titel.lower().endswith(k)), "")
+    return _q("INSERT INTO code_wissen(ts, geaendert, art, titel, inhalt, sprache, projekt, tags, quelle, schluessel) VALUES(?,?,?,?,?,?,?,?,?,?)",
+              (now, now, art, titel, inhalt, sprache, projekt, tags, quelle, schluessel))
+
+
+def code_wissen_suchen(text: str = "", art: str = "", projekt: str = "", sprache: str = "", status: str = "ok", n: int = 60, mit_gehirn: bool = True) -> list:
+    _code_wissen_init()
+    sql = "SELECT id, ts, geaendert, art, titel, substr(inhalt, 1, 400) AS vorschau, sprache, projekt, tags, quelle, status, aufrufe FROM code_wissen WHERE 1=1"
+    args: list = []
+    if status != "alle":
+        sql += " AND status=?"
+        args.append(status or "ok")
+    for k, v in (("art", art), ("projekt", projekt), ("sprache", sprache)):
+        if v:
+            sql += f" AND {k}=?"
+            args.append(v)
+    worte = [w for w in str(text or "").lower().split() if w][:6]
+    for w in worte:
+        sql += " AND (lower(titel) LIKE ? OR lower(inhalt) LIKE ? OR lower(tags) LIKE ?)"
+        args += [f"%{w}%"] * 3
+    sql += " ORDER BY geaendert DESC LIMIT ?"
+    args.append(max(1, min(300, int(n))))
+    out = _q(sql, tuple(args))
+    if mit_gehirn and not art and status == "ok" and not sprache:  # auch ältere Einträge aus dem Gehirn (Quelle Programmieren)
+        gsql = "SELECT id, ts, text FROM facts WHERE source='Programmieren' AND status='ok'"
+        gargs: list = []
+        for w in worte:
+            gsql += " AND lower(text) LIKE ?"
+            gargs.append(f"%{w}%")
+        if projekt:
+            gsql += " AND text LIKE ?"
+            gargs.append(f"%{projekt}%")
+        for r in _q(gsql + " ORDER BY ts DESC LIMIT 40", tuple(gargs)):
+            out.append({"id": f"g{r['id']}", "ts": r["ts"], "geaendert": r["ts"], "art": "gehirn", "titel": r["text"][:90], "vorschau": r["text"][:400],
+                        "sprache": "", "projekt": projekt, "tags": "", "quelle": "Gehirn", "status": "ok", "aufrufe": 0})
+        out.sort(key=lambda x: -(x.get("geaendert") or 0))
+    return out[:max(1, min(300, int(n)))]
+
+
+def code_wissen_get(wid) -> dict | None:
+    _code_wissen_init()
+    if str(wid).startswith("g"):
+        r = _q("SELECT id, ts, text, kind, ref FROM facts WHERE id=?", (int(str(wid)[1:]),), one=True)
+        return {"id": wid, "art": "gehirn", "titel": r["text"][:90], "inhalt": r["text"], "quelle": f"Gehirn ({r['kind']})", "ts": r["ts"],
+                "projekt": "", "sprache": "", "tags": r.get("ref") or "", "status": "ok"} if r else None
+    r = _q("SELECT * FROM code_wissen WHERE id=?", (int(wid),), one=True)
+    if r:
+        _q("UPDATE code_wissen SET aufrufe=aufrufe+1 WHERE id=?", (int(wid),))
+    return r
+
+
+def code_wissen_aendern(wid: int, **kw) -> dict:
+    _code_wissen_init()
+    r = _q("SELECT * FROM code_wissen WHERE id=?", (int(wid),), one=True)
+    if not r:
+        raise RuntimeError("Eintrag nicht gefunden")
+    if kw.get("status") in ("archiv", "ok"):
+        _q("UPDATE code_wissen SET status=?, geaendert=? WHERE id=?", (kw["status"], time.time(), int(wid)))
+    felder = {k: str(v) for k, v in kw.items() if k in ("titel", "inhalt", "tags", "sprache", "projekt") and v is not None}
+    if felder:
+        if "inhalt" in felder and felder["inhalt"] != r["inhalt"]:  # alte Fassung bleibt als Verlauf
+            _q("INSERT INTO code_wissen(ts, geaendert, art, titel, inhalt, sprache, projekt, tags, quelle, schluessel, status) "
+               "VALUES(?,?,?,?,?,?,?,?,?,?, 'verlauf')", (r["ts"], r["geaendert"], r["art"], r["titel"], r["inhalt"], r["sprache"], r["projekt"],
+                                                         r["tags"], r["quelle"], ""))
+        _q("UPDATE code_wissen SET " + ", ".join(f"{k}=?" for k in felder) + ", geaendert=? WHERE id=?", (*felder.values(), time.time(), int(wid)))
+    return code_wissen_get(wid) or {}
+
+
+def code_wissen_stats() -> dict:
+    _code_wissen_init()
+    arten = {r["art"]: r["c"] for r in _q("SELECT art, count(*) AS c FROM code_wissen WHERE status='ok' GROUP BY art")}
+    proj = [r["projekt"] for r in _q("SELECT DISTINCT projekt FROM code_wissen WHERE status='ok' AND projekt!='' ORDER BY projekt")]
+    spr = [r["sprache"] for r in _q("SELECT DISTINCT sprache FROM code_wissen WHERE status='ok' AND sprache!='' ORDER BY sprache")]
+    g = _q("SELECT count(*) AS c FROM facts WHERE source='Programmieren' AND status='ok'", one=True)
+    return {"arten": arten, "projekte": proj, "sprachen": spr, "gehirn": (g or {}).get("c", 0), "namen": _CODE_WISSEN_ARTEN}
+
+
+def _code_pagerank(idx: dict, fokus: list | None = None, runden: int = 25) -> dict:
+    """PageRank über den Import-Graphen (wie die Repo-Map von aider): wichtige Dateien zuerst, auf Wunsch auf die Aufgabe ausgerichtet."""
+    fwd, _rev = _code_graph(idx)
+    knoten = list(idx["dateien"])
+    if not knoten:
+        return {}
+    n = len(knoten)
+    pers = {k: 1.0 / n for k in knoten}
+    if fokus:
+        f = [x for x in fokus if x in idx["dateien"]]
+        if f:
+            pers = {k: (0.5 / n) for k in knoten}
+            for x in f:
+                pers[x] += 0.5 / len(f)
+    pr = dict(pers)
+    d = 0.85
+    for _ in range(runden):
+        neu = {k: (1 - d) * pers[k] for k in knoten}
+        tot = 0.0
+        for a_, zs in fwd.items():
+            if zs and a_ in pr:
+                anteil = d * pr[a_] / len(zs)
+                for z in zs:
+                    neu[z] += anteil
+        for k in knoten:  # Dateien ohne Importe verteilen gleichmäßig
+            if not fwd.get(k):
+                tot += d * pr[k]
+        for k in knoten:
+            neu[k] += tot * pers[k]
+        pr = neu
+    return pr
+
+
+# ---------------- Repos verbinden und verwalten (GitHub) ----------------
+def _code_gh_kopf() -> dict:
+    tok = _secrets_load().get("github_token")
+    return {"Accept": "application/vnd.github+json", **({"Authorization": f"Bearer {tok}"} if tok else {})}
+
+
+async def code_github_repos() -> dict:
+    """Alle eigenen GitHub-Repos mit Stand, ob sie schon als Projekt verbunden sind."""
+    owner = REPO.split("/")[0]
+    tok = _secrets_load().get("github_token")
+    async with httpx.AsyncClient(timeout=30.0, headers=_code_gh_kopf()) as c:
+        url = "https://api.github.com/user/repos" if tok else f"https://api.github.com/users/{owner}/repos"
+        out = []
+        for seite in range(1, 6):
+            r = await c.get(url, params={"per_page": 100, "page": seite, "sort": "pushed", **({"affiliation": "owner"} if tok else {})})
+            if r.status_code != 200:
+                raise RuntimeError(f"GitHub antwortet mit HTTP {r.status_code}" + ("" if tok else " (ohne Token nur öffentliche Repos)"))
+            j = r.json()
+            out += j
+            if len(j) < 100:
+                break
+    proj = _code_projekte()
+    verb = {str(v.get("repo") or "").lower(): k for k, v in proj.items() if v.get("repo") and "~" not in k}
+    return {"token": bool(tok), "repos": [{"repo": x["full_name"], "privat": x.get("private"), "beschreibung": (x.get("description") or "")[:160],
+                                           "sprache": x.get("language") or "", "standard": x.get("default_branch") or "main",
+                                           "zuletzt": (x.get("pushed_at") or "")[:10], "archiviert": x.get("archived", False),
+                                           "projekt": verb.get(x["full_name"].lower(), ""), "url": x.get("html_url", "")} for x in out]}
+
+
+async def code_git_info(name: str = "", holen: bool = False) -> dict:
+    """Git-Stand eines Projekts: Branch, vor/hinter origin, offene Dateien, letzte Commits, Branches."""
+    n, info = _code_projekt(name)
+    root = _code_root(info)
+    if not (root / ".git").exists():
+        return {"git": False}
+    if holen and info.get("repo"):
+        await _code_git(root, "fetch", "-q", "origin", timeout=180, token=True)
+    _rc, br = await _code_git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    _rc, st = await _code_git(root, "status", "--porcelain")
+    rc, ab = await _code_git(root, "rev-list", "--left-right", "--count", "HEAD...@{u}")
+    vor = hinter = None
+    if rc == 0 and ab.split():
+        vor, hinter = (int(x) for x in ab.split()[:2])
+    _rc, log = await _code_git(root, "log", "-15", "--pretty=format:%h\t%an\t%ar\t%s")
+    _rc, brs = await _code_git(root, "branch", "-a", "--format=%(refname:short)")
+    return {"git": True, "branch": br.strip(), "offen": len([x for x in st.splitlines() if x.strip()]), "vor": vor, "hinter": hinter,
+            "commits": [dict(zip(("id", "autor", "wann", "text"), z.split("\t", 3))) for z in log.splitlines() if z.count("\t") >= 3],
+            "branches": sorted({b.strip().removeprefix("origin/") for b in brs.splitlines() if b.strip() and "HEAD" not in b})[:60]}
+
+
+async def code_branch(name: str = "", aktion: str = "wechseln", branch: str = "") -> str:
+    n, info = _code_projekt(name)
+    if "~" in n:
+        raise RuntimeError("In einem Worktree-Auftrag wird der Branch nicht gewechselt.")
+    root = _code_root(info)
+    branch = str(branch or "").strip()
+    if not _re.fullmatch(r"[\w./-]{1,100}", branch) or ".." in branch:
+        raise RuntimeError("Ungültiger Branch-Name")
+    _rc, st = await _code_git(root, "status", "--porcelain")
+    if any(x.strip() and not _CODE_MUELL.search(x[3:]) for x in st.splitlines()):
+        raise RuntimeError("Es gibt offene Änderungen. Erst Pull Request öffnen oder „Rückgängig“ (bleibt aufgehoben), dann Branch wechseln.")
+    if _pc_norm(aktion).startswith("neu"):
+        rc, out = await _code_git(root, "checkout", "-q", "-b", branch)
+    else:
+        rc, out = await _code_git(root, "checkout", "-q", branch)
+        if rc != 0 and info.get("repo"):
+            await _code_git(root, "fetch", "-q", "origin", branch, timeout=180, token=True)
+            rc, out = await _code_git(root, "checkout", "-q", "-B", branch, "FETCH_HEAD")
+    if rc != 0:
+        raise RuntimeError("Branch ging nicht: " + out[-300:])
+    p = _code_projekte()
+    p[n]["branch"] = branch
+    _code_save_projekte(p)
+    _code_log(n, f"Branch: {branch}")
+    return f"Projekt {n} ist jetzt auf Branch {branch}."
+
+
+async def code_github_liste(name: str = "", art: str = "issues", nummer: int = 0) -> dict:
+    """Issues, Pull Requests, Checks und Releases des verbundenen Repos."""
+    n, info = _code_projekt(name)
+    repo = info.get("repo")
+    if not repo:
+        raise RuntimeError("Dieses Projekt ist mit keinem GitHub-Repo verbunden.")
+    art = _pc_norm(art)
+    async with httpx.AsyncClient(timeout=30.0, headers=_code_gh_kopf()) as c:
+        if art.startswith("issue") and nummer:
+            r = await c.get(f"https://api.github.com/repos/{repo}/issues/{int(nummer)}")
+            if r.status_code != 200:
+                raise RuntimeError(f"Issue #{nummer} nicht gefunden")
+            j = r.json()
+            return {"art": "issue", "nummer": j["number"], "titel": j["title"], "text": (j.get("body") or "")[:6000], "url": j["html_url"],
+                    "zustand": j["state"]}
+        if art.startswith("issue"):
+            r = await c.get(f"https://api.github.com/repos/{repo}/issues", params={"state": "open", "per_page": 30})
+            lst = [{"nummer": x["number"], "titel": x["title"], "von": (x.get("user") or {}).get("login", ""), "url": x["html_url"],
+                    "labels": [lb["name"] for lb in x.get("labels") or []]} for x in (r.json() if r.status_code == 200 else []) if "pull_request" not in x]
+        elif art.startswith(("pr", "pull")):
+            r = await c.get(f"https://api.github.com/repos/{repo}/pulls", params={"state": "open", "per_page": 30})
+            lst = [{"nummer": x["number"], "titel": x["title"], "branch": x["head"]["ref"], "url": x["html_url"], "entwurf": x.get("draft", False)}
+                   for x in (r.json() if r.status_code == 200 else [])]
+        elif art.startswith(("check", "ci")):
+            _rc, sha = await _code_git(_code_root(info), "rev-parse", "HEAD")
+            r = await c.get(f"https://api.github.com/repos/{repo}/commits/{sha.strip()}/check-runs", params={"per_page": 50})
+            lst = [{"name": x["name"], "zustand": x["status"], "ergebnis": x.get("conclusion") or "", "url": x.get("html_url", "")}
+                   for x in ((r.json() or {}).get("check_runs") or [] if r.status_code == 200 else [])]
+        else:
+            r = await c.get(f"https://api.github.com/repos/{repo}/releases", params={"per_page": 10})
+            lst = [{"name": x.get("name") or x["tag_name"], "tag": x["tag_name"], "datum": (x.get("published_at") or "")[:10], "url": x["html_url"]}
+                   for x in (r.json() if r.status_code == 200 else [])]
+    return {"art": art, "liste": lst}
+
+
+def code_projekt_archiv(name: str = "", archiv: bool = True) -> str:
+    """Projekt ausblenden (Ordner und Wissen bleiben, nichts wird gelöscht) oder wieder hervorholen."""
+    p = _code_projekte()
+    k = name if name in p else next((x for x in p if _pc_norm(x) == _pc_norm(name)), "")
+    if not k:
+        raise RuntimeError(f"Projekt {name} gibt es nicht")
+    p[k]["archiviert"] = bool(archiv)
+    _code_save_projekte(p)
+    if archiv and _kv_get("code_aktiv", "") == k:
+        _kv_set("code_aktiv", next((x for x in p if not p[x].get("archiviert") and "~" not in x), ""))
+    return f"Projekt {k} {'archiviert (Ordner bleibt, „hol das Projekt zurück“ zeigt es wieder)' if archiv else 'wieder aktiv'}."
 
 
 # ---------------- Programmier-Auftrag (Agent, läuft als Gedanke) ----------------
@@ -95226,15 +96278,25 @@ Werkzeuge:
 - befehl {"befehl": "…"}  – Befehl im Projektordner (nur Tests, Prüfen, Bauen, Lesen; kein git push, keine Verkettung)
 - tests {}  – erkannte Tests laufen lassen
 - diff {}  – deine bisherigen Änderungen ansehen
+- karte {}  – Systemkarte: Aufbau des ganzen Projekts (Bereiche, zentrale Module, Abhängigkeiten). Bei großen/unbekannten Projekten zuerst.
+- symbol {"name": "Funktion/Klasse"}  – wo ist es definiert, wo wird es benutzt (vor dem Benutzen/Ändern einer Funktion!)
+- nutzer {"pfad": "…"}  – was benutzt diese Datei, wer benutzt sie (Auswirkungen einer Änderung abschätzen)
 - unteragent {"aufgaben": ["…", "…"]}  – Recherche-Helfer mit eigenem Kontext (nur lesen/suchen), laufen parallel, geben Zusammenfassungen zurück. Gut für „wo wird X benutzt“, „wie funktioniert Modul Y“.
 - skill {"name": "…"}  – eine der unten genannten Projekt-Skills (Wissen/Arbeitsablauf) laden
-- merken {"text": "…"}  – etwas Dauerhaftes über dieses Projekt merken (für spätere Aufträge)
+- merken {"text": "…", "dateien": ["pfad"]}  – etwas Dauerhaftes über dieses Projekt merken (für spätere Aufträge; dateien = worauf es sich bezieht)
+- entscheidung {"text": "…"}  – wichtige Festlegung in diesem Auftrag festhalten (z. B. „Datum immer als ISO-String“); bleibt bis zum Ende sichtbar
+- schnipsel {"titel": "…", "code": "…", "sprache": "…"}  – wiederverwendbaren Code in Jarvis' Wissens-Datenbank legen
 - frage {"text": "…"}  – Rückfrage an den Nutzer, wenn du ohne seine Entscheidung nicht weiterkommst (pausiert den Auftrag)
-- fertig {"zusammenfassung": "was du geändert hast, in 2-4 Sätzen"}
+- fertig {"zusammenfassung": "was du geändert hast, in 2-4 Sätzen", "offen": ["was NICHT erledigt ist"], "unsicher": [{"pfad": "…", "grund": "…"}],
+  "absicht": "warum so gelöst (für Reviewer)"}  – vorher prüft Jarvis Tests, Test-Änderungen und Geheimnisse
 Regeln: Erst verstehen (suchen/lesen), dann ändern. Kleine, gezielte Änderungen im Stil des Projekts (Einrückung, Namen, Bibliotheken).
 Mehrere Dateien einbeziehen, wenn nötig. Nach Änderungen testen (tests oder passender befehl) und Fehler selbst beheben.
 Nichts erfinden: Funktionen/Dateien erst nachsehen. Keine Geheimnisse (Passwörter, Tokens) in den Code. Nie hochladen (das macht der Nutzer per Pull Request).
-Halte die Projekt-Regeln ein."""
+Halte die Projekt-Regeln ein.
+Ehrlichkeit: Sei ehrlich statt selbstsicher. Nutze nur Funktionen/APIs, die es im Projekt (symbol/suchen) oder in den genannten Bibliotheksversionen
+gibt. Schwäche oder lösche NIE Tests, überspringe sie nicht und ändere keine Test-/CI-Einstellungen, um grün zu werden; ist ein Test falsch, sag es
+in offen. Mach nichts kaputt, was vorher lief. Kleinste passende Änderung, kein Umbau ohne Not. Unklare Anforderung: frage. Nicht geschafft: in offen
+nennen statt beschönigen. Unsicher bei einer Stelle: in unsicher nennen. Keine Pakete installieren, keine Infrastruktur ändern."""
 _CODE_PLAN_SYS = ("\n\nPLAN-MODUS: Du darfst noch NICHTS ändern (kein aendern/schreiben/zelle/befehl außer Lesen). Untersuche das Projekt "
                   "gründlich, dann gib mit plan einen genauen Plan (welche Dateien, was genau, wie getestet wird) und beende mit fertig "
                   "(zusammenfassung = der Plan in Worten). Der Nutzer gibt den Plan frei, erst dann wird umgesetzt.")
@@ -95322,8 +96384,13 @@ def code_rewind(sid: str, schritt: int) -> str:
         else:
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text(e["alt"], "utf-8")
+        _code_pyc_weg(f)
         namen.append(rel)
         _code_log(n, f"Rewind auf vor Schritt {schritt}: {rel}")
+    a_ = _code_auftrag_get(sid)
+    if a_ and namen:  # aus der Korrektur lernen, damit derselbe Fehler nicht zweimal passiert
+        _code_lernen(a_, f"Der Nutzer hat meine Änderungen an {', '.join(namen[:4])} ab Schritt {schritt} zurückgedreht "
+                         f"(Schritte: {'; '.join(x['kurz'] for x in (a_.get('schritte') or [])[schritt - 1:schritt + 3])}).")
     return (f"Zurück auf den Stand vor Schritt {schritt}: {', '.join(namen[:8])}{' …' if len(namen) > 8 else ''}. "
             f"Rückgängig machen: „geh zurück zu Schritt {neu}“.")
 
@@ -95411,18 +96478,40 @@ def _code_notizen(n: str) -> list:
     return (_code_projekte().get(_code_haupt(n)) or {}).get("notizen") or []
 
 
-def code_merken(n: str, text: str) -> str:
+def _code_datei_hash(root: Path, rel: str) -> str:
+    try:
+        return hashlib.sha1((root / rel).read_bytes()).hexdigest()[:12]
+    except Exception:  # noqa: BLE001
+        return "weg"
+
+
+def _code_notiz_veraltet(root: Path, x: dict) -> str:
+    """Notiz bezieht sich auf Dateien, die sich seitdem geändert haben -> als evtl. veraltet markieren."""
+    geaendert = [r for r, h in (x.get("dateien") or {}).items() if _code_datei_hash(root, r) != h]
+    return f" (evtl. veraltet: {', '.join(geaendert[:3])} hat sich seitdem geändert, prüfen)" if geaendert else ""
+
+
+def code_merken(n: str, text: str, dateien: list | None = None) -> str:
     text = " ".join(str(text or "").split())[:400]
     if len(text) < 5:
         raise RuntimeError("Was soll ich mir merken?")
     h = _code_haupt(n)
     p = _code_projekte()
+    root = _code_root(p.get(n) or p[h])
+    refs = {}
+    for r in (dateien or [])[:8]:
+        try:
+            rel = _code_path(root, str(r)).relative_to(root).as_posix()
+            refs[rel] = _code_datei_hash(root, rel)
+        except Exception:  # noqa: BLE001
+            continue
     lst = [x for x in (p[h].get("notizen") or []) if x.get("text") != text]
-    lst.append({"text": text, "t": time.time()})
+    lst.append({"text": text, "t": time.time(), **({"dateien": refs} if refs else {})})
     p[h]["notizen"] = lst[-60:]
     _code_save_projekte(p)
-    try:  # alles Gelernte ins Gehirn
+    try:  # alles Gelernte ins Gehirn + Wissens-Datenbank
         fact_add(f"Projekt {h}: {text}", kind="projekt", source="Programmieren")
+        code_wissen_add("notiz", text[:90], text + (("\nBezieht sich auf: " + ", ".join(refs)) if refs else ""), projekt=h, quelle="merken")
     except Exception:  # noqa: BLE001
         pass
     return "Gemerkt."
@@ -95437,9 +96526,15 @@ def _code_kontext_prompt(n: str, info: dict) -> str:
     immer = [r for r in _code_regeln(root) if not r["paths"]]
     if immer:
         s += "\nRegeln (.claude/rules):\n" + "\n".join(f"[{r['name']}] {r['text']}" for r in immer)[:4000]
+    ver = _code_versionen(root)
+    if ver:
+        s += "\nBibliotheksversionen (nur dazu passende APIs nutzen, keine entfernten Optionen): " + ver
+    karte = (_code_projekte().get(_code_haupt(n)) or {}).get("karte") or ""
+    if karte:
+        s += "\n" + karte[:2500]
     nz = _code_notizen(n)
     if nz:
-        s += "\nGemerkt zu diesem Projekt:\n" + "\n".join("- " + x["text"] for x in nz[-25:])
+        s += "\nGemerkt zu diesem Projekt:\n" + "\n".join("- " + x["text"] + _code_notiz_veraltet(root, x) for x in nz[-25:])
     sk = _code_skills(root)
     if sk:
         s += "\nSkills (mit skill laden, wenn passend):\n" + "\n".join(f"- {k}: {v['desc']}" for k, v in sk.items())
@@ -95473,6 +96568,8 @@ async def _code_do(n: str, w: str, a: dict, agent: bool = True) -> str:
         return code_zelle(n, a.get("pfad") or "", int(a.get("nr") or 0), str(a.get("inhalt") or ""), str(a.get("art") or ""))
     if w == "befehl":
         cmd = str(a.get("befehl") or "")
+        if agent and _code_risiko(cmd)[0] == "hoch" and not _code_regel_trifft(cmd, code_cfg()["erlaubt"]):
+            return f"Nicht erlaubt im Auftrag: Risiko hoch ({_code_risiko(cmd)[1]}). Das macht nur der Nutzer selbst."
         if agent and not _code_befehl_sicher(cmd):
             return ("Nicht erlaubt im Auftrag: nur einzelne Test-/Prüf-/Bau-/Lese-Befehle (pytest, npm test, go test, ls, git diff …) "
                     "oder was der Nutzer erlaubt hat, keine Verkettung. Nimm einen anderen Weg oder stell eine frage.")
@@ -95483,6 +96580,12 @@ async def _code_do(n: str, w: str, a: dict, agent: bool = True) -> str:
             return "Testbefehl nicht erlaubt (nur einzelne Testbefehle)."
         r = await code_tests(n, str(a.get("befehl") or ""))
         return f"{r.get('befehl', '')}: Rückgabe {r['rc']}\n{r['ausgabe']}"
+    if w == "karte":
+        return await asyncio.to_thread(code_karte, n, True)
+    if w == "symbol":
+        return await asyncio.to_thread(code_symbol, n, str(a.get("name") or a.get("symbol") or ""))
+    if w == "nutzer":
+        return await asyncio.to_thread(code_nutzer, n, str(a.get("pfad") or ""))
     if w == "diff":
         d = await code_diff(n)
         return (d["stat"] + "\n" + d["diff"][:12000]) if d["diff"] else "Noch keine Änderungen."
@@ -95514,7 +96617,7 @@ def _code_kurz(w: str, a: dict) -> str:
 # ---------------- Subagents: Recherche mit eigenem Kontext ----------------
 _CODE_SUB_SYS = """Du bist ein Recherche-Helfer in einem Software-Projekt. Du darfst nur lesen.
 Antworte IMMER mit genau EINEM JSON-Objekt: {"werkzeug": "<name>", "args": {...}}
-Werkzeuge: dateien {"pfad","muster"}, suchen {"muster","pfad"}, lesen {"pfad","von","bis"},
+Werkzeuge: dateien {"pfad","muster"}, suchen {"muster","pfad"}, lesen {"pfad","von","bis"}, symbol {"name"}, nutzer {"pfad"}, karte {},
 fertig {"zusammenfassung": "Ergebnis kurz und genau, mit Datei:Zeile"}."""
 
 
@@ -95528,7 +96631,7 @@ async def _code_unteragent(n: str, aufgabe: str, max_schritte: int = 10) -> str:
         if w == "fertig" or not w:
             return str(args.get("zusammenfassung") or d.get("zusammenfassung") or "(keine Antwort)")[:3000]
         try:
-            res = await _code_do(n, w, args, agent=True) if w in ("dateien", "suchen", "lesen") else "Nur lesen erlaubt."
+            res = await _code_do(n, w, args, agent=True) if w in ("dateien", "suchen", "lesen", "symbol", "nutzer", "karte") else "Nur lesen erlaubt."
         except Exception as exc:  # noqa: BLE001
             res = f"FEHLER: {exc}"
         msgs += [{"role": "assistant", "content": _json.dumps(d, ensure_ascii=False)[:2000]},
@@ -95564,8 +96667,35 @@ async def _code_compact(msgs: list, a: dict) -> list:
     a["verlauf"] = s[:3000]
     first = dict(msgs[1])
     first["content"] = str(first["content"]).split("\n\nBisheriger Verlauf (zusammengefasst):")[0] + "\n\nBisheriger Verlauf (zusammengefasst):\n" + s \
-        + ("\nPlan: " + " | ".join(a.get("plan") or []) if a.get("plan") else "")
+        + ("\nPlan: " + " | ".join(a.get("plan") or []) if a.get("plan") else "") \
+        + ("\nFestgelegte Entscheidungen (gelten weiter!): " + " | ".join(a.get("entscheidungen") or []) if a.get("entscheidungen") else "")
     return [msgs[0], first] + msgs[-12:]
+
+
+async def _code_vor_fertig(n: str, a: dict, testcmd: str) -> str:
+    """Bevor ein Auftrag als fertig gilt: Tests grün? Tests abgeschwächt? Geheimnisse im Diff? Gibt die Mängel zurück ('' = ok)."""
+    mangel = []
+    d = await code_diff(n)
+    if not d["diff"]:
+        return ""
+    if testcmd:
+        bg_note("Prüft vor dem Abschluss die Tests")
+        t = await code_tests(n)
+        a["tests"] = {"befehl": t.get("befehl"), "ok": t.get("ok"), "ausgabe": t["ausgabe"][-1500:]}
+        a["tests_schritt"] = len(a.get("schritte") or [])
+        if not t.get("ok"):
+            vorher = (a.get("basis") or {}).get("ok")
+            mangel.append(("Die Tests liefen VOR deinen Änderungen, jetzt schlagen sie fehl – du hast etwas kaputt gemacht."
+                           if vorher else "Die Tests schlagen fehl" + (" (schon vorher; prüfe, ob deine Aufgabe sie betrifft)." if vorher is False else "."))
+                          + "\n" + _code_tail(t["ausgabe"], 2500))
+    tw = code_test_warnungen(d["diff"])
+    if tw:
+        mangel.append("Tests/Test-Einstellungen wurden abgeschwächt oder geändert: " + "; ".join(tw)
+                      + ". Das ist nicht erlaubt, außer die Aufgabe verlangt es ausdrücklich. Mach es rückgängig oder begründe es in offen.")
+    sc = code_secrets_im_diff(d["diff"])
+    if sc:
+        mangel.append("Geheimnisse im Code: " + "; ".join(sc) + ". Entfernen (Umgebungsvariable/Konfiguration statt Klartext).")
+    return "\n".join(mangel)
 
 
 # ---------------- Programmier-Auftrag (Agent, läuft als Gedanke) ----------------
@@ -95579,6 +96709,21 @@ async def _code_agent(aid: str) -> dict:
     n, info = _code_projekt(a["projekt"])
     nur_plan = a.get("modus") == "plan"
     root = _code_root(info)
+    try:  # Kontext veraltet? (neuer Commit seit der letzten Analyse) -> neu erfassen, Index/Karte aktualisieren
+        _rc, head = await _code_git(root, "rev-parse", "HEAD")
+        head = head.strip()[:40]
+        h_ = _code_haupt(n)
+        p_ = _code_projekte()
+        if head and (p_.get(h_) or {}).get("kontext_commit") != head:
+            alt_tests = ((p_[h_].get("kontext") or {}).get("tests") or [])
+            p_[h_]["kontext"] = await asyncio.to_thread(_code_kontext, root)
+            p_[h_]["kontext"]["tests"] = list(dict.fromkeys(alt_tests + (p_[h_]["kontext"].get("tests") or [])))[:4]  # eigener Testbefehl bleibt
+            p_[h_]["kontext_commit"] = head
+            _code_save_projekte(p_)
+            info = _code_projekte().get(n) or info
+            await asyncio.to_thread(code_karte, n, True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Code] Kontext auffrischen: {exc}", flush=True)
     sysmsg = _CODE_AGENT_SYS + (_CODE_PLAN_SYS if nur_plan else "") + "\n\n" + _code_kontext_prompt(n, info)
     try:
         er = agk_erfahrungen(a["ziel"], n=3)  # Gelerntes aus früheren Fehlern (Agenten-Kern)
@@ -95587,24 +96732,40 @@ async def _code_agent(aid: str) -> dict:
     except Exception:  # noqa: BLE001
         pass
     erst = f"Ziel: {a['ziel']}" + _code_at_dateien(a["ziel"], n)
+    try:  # automatisch passender Kontext: wahrscheinlich relevante Dateien (Index + Abhängigkeiten)
+        rel_ = await asyncio.to_thread(_code_relevant, n, a["ziel"], 8)
+        if rel_:
+            erst += "\n\nWahrscheinlich relevante Dateien (erst ansehen, nicht blind vertrauen): " + "; ".join(f"{r} ({g})" for r, _s, g in rel_)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Code] Relevante Dateien: {exc}", flush=True)
     if a.get("fortsetzung") is not None:
         erst += ("\n\nDas ist die Fortsetzung eines früheren Laufs." + (f"\nBisheriger Plan: {' | '.join(a['plan'])}" if a.get("plan") else "")
                  + (f"\nBisheriger Verlauf: {a['verlauf']}" if a.get("verlauf") else "")
                  + ("\nBisherige Schritte: " + "; ".join(x["kurz"] for x in (a.get("schritte") or [])[-25:]) if a.get("schritte") else "")
                  + (f"\nErgebnis damals: {a['zusammenfassung']}" if a.get("zusammenfassung") else "")
                  + (f"\nDeine Rückfrage damals: {a['frage']}" if a.get("frage") else "")
+                 + ("\nFestgelegte Entscheidungen: " + " | ".join(a["entscheidungen"]) if a.get("entscheidungen") else "")
                  + f"\nDer Nutzer sagt jetzt: {a['fortsetzung'] or 'Mach weiter.'}"
                  + ("\nDer Plan ist freigegeben: setze ihn jetzt um." if a.get("freigegeben") and not nur_plan else ""))
     elif not a.get("plan"):
         erst += "\nFang mit plan an."
     msgs = [{"role": "system", "content": sysmsg}, {"role": "user", "content": erst}]
-    for k in ("frage", "fehler", "zusammenfassung", "tests", "pruefung"):
+    for k in ("frage", "fehler", "zusammenfassung", "tests", "pruefung", "warnungen", "offen", "unsicher"):
         a.pop(k, None)
+    a["nachpruefung"] = 0
     regeln_pfad = [r for r in _code_regeln(root) if r["paths"]]
     gezeigt: set = set()
     fehl = 0
     a["status"] = "laeuft"
     _code_auftrag_save(a)
+    testcmd = next(iter((info.get("kontext") or {}).get("tests") or []), "")
+    if not nur_plan and testcmd and "basis" not in a:  # Ausgangslage merken: liefen die Tests vorher?
+        try:
+            bg_note("Prüft die Ausgangslage (Tests vorher)")
+            t0 = await code_tests(n)
+            a["basis"] = {"ok": t0.get("ok"), "befehl": t0.get("befehl"), "ausgabe": t0["ausgabe"][-600:]}
+        except Exception as exc:  # noqa: BLE001
+            a["basis"] = {"ok": None, "fehler": str(exc)[:200]}
     cp = {"sid": aid, "schritt": 0}
     tok = _CODE_CP.set(cp)
     grenze = max(4, int(cfg["max_schritte"] * auf["f"]))
@@ -95631,8 +96792,17 @@ async def _code_agent(aid: str) -> dict:
             if w == "plan":
                 a["plan"] = [str(s)[:200] for s in (args.get("schritte") or [])][:12]
                 res = "Plan gespeichert." + (" Untersuche weiter, wenn nötig, dann fertig." if nur_plan else " Arbeite ihn jetzt Schritt für Schritt ab.")
+            elif w == "fertig" and not nur_plan and a["nachpruefung"] < 2 and (mangel := await _code_vor_fertig(n, a, testcmd)):
+                a["nachpruefung"] += 1
+                res = "NOCH NICHT FERTIG:\n" + mangel + "\nBehebe das. Wenn es wirklich nicht geht: fertig mit offen = was fehlt und warum."
             elif w == "fertig":
                 a["zusammenfassung"] = str(args.get("zusammenfassung") or d.get("gedanke") or "")[:1500]
+                a["offen"] = [str(x)[:300] for x in (args.get("offen") or []) if str(x).strip()][:10] if isinstance(args.get("offen"), list) else \
+                    ([str(args["offen"])[:300]] if args.get("offen") else [])
+                a["unsicher"] = [x if isinstance(x, dict) else {"pfad": "", "grund": str(x)} for x in (args.get("unsicher") or [])][:10] \
+                    if isinstance(args.get("unsicher"), list) else []
+                if args.get("absicht"):
+                    a["absicht"] = str(args["absicht"])[:1500]
                 a["status"] = "plan_wartet" if nur_plan else "fertig"
                 break
             elif w == "frage":
@@ -95643,7 +96813,20 @@ async def _code_agent(aid: str) -> dict:
                                                        and not _CODE_KETTE.search(str(args.get("befehl") or ""))):
                 res = "PLAN-MODUS: noch nichts ändern. Erst plan, dann fertig; der Nutzer gibt frei."
             elif w == "merken":
-                res = code_merken(n, str(args.get("text") or ""))
+                res = code_merken(n, str(args.get("text") or ""), args.get("dateien") if isinstance(args.get("dateien"), list) else None)
+            elif w == "entscheidung":
+                t_ = " ".join(str(args.get("text") or "").split())[:300]
+                if t_:
+                    a.setdefault("entscheidungen", []).append(t_)
+                    a["entscheidungen"] = a["entscheidungen"][-20:]
+                res = "Festgehalten. Gilt für den Rest des Auftrags." if t_ else "text fehlt"
+            elif w == "schnipsel":
+                if args.get("code"):
+                    wid = code_wissen_add("schnipsel", str(args.get("titel") or "Schnipsel"), str(args["code"]), sprache=str(args.get("sprache") or ""),
+                                          projekt=_code_haupt(n), quelle=f"Auftrag {aid}")
+                    res = f"In der Wissens-Datenbank gespeichert (#{wid})."
+                else:
+                    res = "code fehlt"
             elif w == "skill":
                 sk = _code_skills(root).get(str(args.get("name") or ""))
                 res = Path(sk["pfad"]).read_text("utf-8", "ignore")[:8000] if sk else "Diesen Skill gibt es nicht."
@@ -95661,11 +96844,19 @@ async def _code_agent(aid: str) -> dict:
                         if neu:
                             res += "\n\nRegeln für diesen Pfad:\n" + "\n".join(f"[{r_['name']}] {r_['text']}" for r_ in neu)
                     if w in ("aendern", "ersetzen", "schreiben", "zelle") and pf:
+                        try:
+                            rel_pf = _code_path(root, pf).relative_to(root).as_posix()
+                        except Exception:  # noqa: BLE001
+                            rel_pf = pf
+                        sx = await _code_syntax(n, rel_pf)
+                        if sx:
+                            res += "\nPRÜFUNG: " + sx + " – bitte korrigieren."
                         res += await _code_hook(n, "aenderung", pf)
                 except Exception as exc:  # noqa: BLE001
                     res = f"FEHLER: {exc}"
             a.setdefault("schritte", []).append({"t": time.time(), "w": w, "kurz": _code_kurz(w, args),
-                                                 "ok": not str(res).startswith(("FEHLER", "Nicht erlaubt", "PLAN-MODUS"))})
+                                                 "ok": not str(res).startswith(("FEHLER", "Nicht erlaubt", "PLAN-MODUS", "NOCH NICHT"))
+                                                 and "\nPRÜFUNG: " not in str(res)})
             a["schritte"] = a["schritte"][-150:]
             _code_auftrag_save(a)
             msgs += [{"role": "assistant", "content": _json.dumps(d, ensure_ascii=False)[:4000]},
@@ -95690,10 +96881,24 @@ async def _code_agent(aid: str) -> dict:
             h = await _code_hook(n, "auftrag")
             if h:
                 a["hook"] = h.strip()[-1500:]
-            if (info.get("kontext") or {}).get("tests"):
+            if (info.get("kontext") or {}).get("tests") and not (a.get("tests") and a.get("tests_schritt") == len(a.get("schritte") or [])):
                 t = await code_tests(n)
                 a["tests"] = {"befehl": t.get("befehl"), "ok": t.get("ok"), "ausgabe": t["ausgabe"][-1500:]}
-            if cfg["pruefen"] and auf["pruefen"]:
+            dv = (await code_diff(n))["diff"]
+            warn = list(a.get("warnungen") or [])
+            if (a.get("basis") or {}).get("ok") and a.get("tests") and not a["tests"].get("ok"):
+                warn.append("Tests liefen vorher, jetzt nicht mehr (etwas kaputt gemacht)")
+            warn += [f"Test abgeschwächt? {x}" for x in code_test_warnungen(dv)]
+            warn += [f"Geheimnis im Code? {x}" for x in code_secrets_im_diff(dv)]
+            zeilen_ = sum(1 for _d, _z in _code_diff_add(dv)) + sum(1 for z in dv.splitlines() if z.startswith("-") and not z.startswith("---"))
+            a["umfang"] = zeilen_
+            if zeilen_ > 400 and len(a["ziel"]) < 300:
+                warn.append(f"Großer Umfang ({zeilen_} geänderte Zeilen) für eine kurze Aufgabe – prüfen, ob das verhältnismäßig ist")
+            heikel = bool(_CODE_HEIKEL_RE.search("\n".join(z for _d, z in _code_diff_add(dv))))
+            if heikel:
+                warn.append("Ändert Anmeldung/Rechte/Verschlüsselung/Upload/SQL – bitte selbst genau prüfen")
+            a["warnungen"] = list(dict.fromkeys(warn))[:12]
+            if cfg["pruefen"] and (auf["pruefen"] or heikel):
                 try:
                     a["pruefung"] = (await code_pruefen(n, "sicherheit"))[:2500]
                 except Exception as exc:  # noqa: BLE001
@@ -95704,8 +96909,20 @@ async def _code_agent(aid: str) -> dict:
         print(f"[Code] Abschluss: {exc}", flush=True)
     a["ende"] = time.time()
     _code_auftrag_save(a)
-    _code_runs.pop(aid, None)
     txt = _code_auftrag_text(a)
+    if a["status"] in ("fertig", "grenze") and a.get("diffstat"):
+        try:  # Ergebnis samt Änderungen in die Wissens-Datenbank
+            dv_ = (await code_diff(n))["diff"]
+            code_wissen_add("auftrag", (a.get("name") or a["ziel"])[:150], _code_auftrag_text(a) + "\n\n" + code_auftrag_export(aid)[:8000]
+                            + "\n\n```diff\n" + dv_[:20000] + "\n```", projekt=_code_haupt(n), quelle=f"Auftrag {aid}", schluessel=f"auftrag:{aid}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Code] Wissen: {exc}", flush=True)
+    for e_ in a.get("entscheidungen") or []:
+        try:
+            code_wissen_add("entscheidung", e_[:120], e_ + f"\n\nAus Auftrag: {a['ziel'][:300]}", projekt=_code_haupt(n), quelle=f"Auftrag {aid}",
+                            schluessel=f"entscheidung:{aid}:{_code_slug(e_)[:40]}")
+        except Exception:  # noqa: BLE001
+            pass
     try:
         push_app(txt, title="Jarvis Programmieren", kind="code", level="warn" if a["status"] in ("fehler", "frage", "plan_wartet") else "info",
                  url="/j/code/fenster")
@@ -95716,6 +96933,7 @@ async def _code_agent(aid: str) -> dict:
                  source="Programmieren", ref=f"code:auftrag:{aid}", unique_ref=True)
     except Exception:  # noqa: BLE001
         pass
+    _code_runs.pop(aid, None)
     w_ = a.get("_warte")
     if isinstance(w_, str) and w_ in _code_warte:
         _code_warte[w_].set()
@@ -95741,6 +96959,14 @@ def _code_auftrag_text(a: dict) -> str:
         s += " Fehler: " + a["fehler"]
     if a.get("tests"):
         s += " Tests: " + ("bestanden." if a["tests"].get("ok") else "FEHLGESCHLAGEN.")
+        if (a.get("basis") or {}).get("ok") is False:
+            s += " (Sie liefen schon vorher nicht.)"
+    if a.get("offen"):
+        s += " Nicht erledigt: " + "; ".join(a["offen"][:4]) + "."
+    if a.get("unsicher"):
+        s += " Unsicher bei: " + "; ".join(f"{x.get('pfad') or '?'} ({x.get('grund', '')})" for x in a["unsicher"][:3]) + "."
+    if a.get("warnungen"):
+        s += " ACHTUNG: " + "; ".join(a["warnungen"][:3]) + "."
     if a.get("push"):
         s += " " + a["push"]
     if a.get("diffstat"):
@@ -95815,10 +97041,22 @@ def code_auftrag_start(ziel: str, projekt: str = "") -> dict:
     return {"id": aid, "projekt": n}
 
 
+def _code_lernen(a: dict, was: str) -> None:
+    """Korrektur des Nutzers als Erfahrung (Agenten-Kern) und in der Wissens-Datenbank ablegen."""
+    try:
+        t = f"Programmieren ({_code_haupt(a['projekt'])}): {was}"[:600]
+        agk_erfahrung_add(t, anlass=a["ziel"][:300], tool="code_auftrag")
+        code_wissen_add("erfahrung", was[:100], t + f"\n\nAuftrag: {a['ziel'][:500]}", projekt=_code_haupt(a["projekt"]), quelle="Korrektur")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Code] Lernen: {exc}", flush=True)
+
+
 def code_auftrag_fortsetzen(ref: str = "", text: str = "", freigeben: bool = False) -> dict:
     a = _code_auftrag_get(ref)
     if not a:
         raise RuntimeError("Diesen Programmier-Auftrag finde ich nicht.")
+    if str(text or "").strip() and not freigeben and a.get("status") in ("fertig", "grenze", "gestoppt", "fehler"):
+        _code_lernen(a, f"Korrektur nach dem Ergebnis: {str(text).strip()[:300]}")
     if a.get("status") == "laeuft":
         raise RuntimeError("Der Auftrag läuft noch.")
     if freigeben:
@@ -95860,9 +97098,17 @@ def code_auftrag_export(ref: str = "") -> str:
     if a.get("plan"):
         z += ["## Plan", ""] + [f"{i + 1}. {s}" for i, s in enumerate(a["plan"])] + [""]
     z += ["## Schritte", ""] + [f"{i + 1}. {'✓' if s.get('ok') else '✗'} {s['kurz']}" for i, s in enumerate(a.get("schritte") or [])] + [""]
-    for k, t in (("zusammenfassung", "Ergebnis"), ("frage", "Rückfrage"), ("fehler", "Fehler"), ("diffstat", "Änderungen"), ("pruefung", "Sicherheits-Blick")):
+    for k, t in (("zusammenfassung", "Ergebnis"), ("absicht", "Absicht (warum so gelöst)"), ("frage", "Rückfrage"), ("fehler", "Fehler"),
+                 ("diffstat", "Änderungen"), ("pruefung", "Sicherheits-Blick")):
         if a.get(k):
             z += [f"## {t}", "", str(a[k]), ""]
+    for k, t in (("entscheidungen", "Entscheidungen"), ("offen", "Nicht erledigt"), ("warnungen", "Warnungen")):
+        if a.get(k):
+            z += [f"## {t}", ""] + [f"- {x}" for x in a[k]] + [""]
+    if a.get("unsicher"):
+        z += ["## Unsicher", ""] + [f"- {x.get('pfad') or '?'}: {x.get('grund', '')}" for x in a["unsicher"]] + [""]
+    if a.get("basis"):
+        z += ["## Tests vorher", "", f"{a['basis'].get('befehl') or ''}: " + {True: "bestanden", False: "fehlgeschlagen"}.get(a["basis"].get("ok"), "unbekannt"), ""]
     if a.get("tests"):
         z += ["## Tests", "", f"{a['tests'].get('befehl')}: {'bestanden' if a['tests'].get('ok') else 'fehlgeschlagen'}", "",
               "```", str(a["tests"].get("ausgabe") or ""), "```", ""]
@@ -96045,14 +97291,15 @@ async def _t_code_aendern(a, ctx):
 @_tool("code_befehl", "Programmieren: Befehl im Projektordner auf dem Server ausführen (Tests, Bauen, Linter, Skripte). was=tests startet die "
        "erkannten Tests. Ausgabe kommt zurück. git push und git remote sind gesperrt (Hochladen nur per code_pr).",
        {"befehl": ("text", False, "Befehl, z. B. pytest -q oder npm run build"), "was": ("text", False, "tests = erkannte Tests"),
-        "projekt": ("text", False, "anderes Projekt")}, "kritisch", group="Programmieren")
+        "projekt": ("text", False, "anderes Projekt"), "trotzdem": ("text", False, "ja = trotz Warnung der Paket-Prüfung installieren")},
+       "kritisch", group="Programmieren")
 async def _t_code_befehl(a, ctx):
     try:
         if _pc_norm(a.get("was") or "").startswith("test") or not a.get("befehl"):
             r = await code_tests(a.get("projekt") or "", a.get("befehl") or "")
             return {"ok": r["rc"] == 0, "befehl": r.get("befehl"), "rueckgabe": r["rc"], "ausgabe": r["ausgabe"][-5000:],
                     "meldung": ("Tests bestanden." if r["rc"] == 0 else "Tests fehlgeschlagen.") if r["rc"] != -1 else r["ausgabe"]}
-        r = await code_befehl(a.get("projekt") or "", a["befehl"])
+        r = await code_befehl(a.get("projekt") or "", a["befehl"], trotzdem=_pc_norm(str(a.get("trotzdem") or "")) in ("ja", "true", "1"))
         return {"ok": r["rc"] == 0, "rueckgabe": r["rc"], "ausgabe": r["ausgabe"][-5000:]}
     except Exception as exc:  # noqa: BLE001
         return {"fehler": str(exc)[:400]}
@@ -96060,7 +97307,8 @@ async def _t_code_befehl(a, ctx):
 
 TOOLS["code_befehl"]["lesen_wenn"] = lambda a: (code_cfg()["befehle"] == "tests_frei"
                                                  and (not a.get("befehl") or _code_befehl_sicher(str(a.get("befehl") or ""))))
-TOOLS["code_befehl"]["ask"] = lambda a: f"Im Projekt den Befehl ausführen: „{str(a.get('befehl') or 'Tests')[:160]}“"
+TOOLS["code_befehl"]["ask"] = lambda a: (f"Im Projekt den Befehl ausführen: „{str(a.get('befehl') or 'Tests')[:160]}“ "
+                                         f"(Risiko {_code_risiko(str(a.get('befehl') or ''))[0]}: {_code_risiko(str(a.get('befehl') or ''))[1]})")
 
 
 @_tool("code_aenderungen", "Programmieren: offene Änderungen im Projekt zeigen (aktion diff, nachvollziehbar mit Zeilen), rückgängig machen "
@@ -96099,9 +97347,12 @@ TOOLS["code_pr"]["ask"] = lambda a: f"Pull Request „{str(a.get('titel') or '')
 
 
 @_tool("code_pruefen", "Programmieren: Code erklären (art erklaeren), Review (review), auf Sicherheitslücken prüfen (sicherheit), "
-       "Refactoring vorschlagen (refactor) oder Ursache eines Fehlers finden (fehler, frage = Fehlermeldung/Beschreibung). "
+       "Refactoring vorschlagen (refactor), Ursache eines Fehlers finden (fehler, frage = Fehlermeldung/Beschreibung), Tests schreiben (tests), "
+       "Doku/Docstrings (doku), in andere Sprache übersetzen (uebersetzen, frage = Zielsprache), Migrationshinweise (migration), "
+       "PR-Zusammenfassung (zusammenfassung), Architektur bewerten (architektur), Performance unter Last (performance), Nebenläufigkeit (nebenlaeufig). "
        "Ziel: pfad (Datei im Projekt), leer = offene Änderungen, oder code = eingefügter Code.",
-       {"art": ("text", True, "erklaeren|review|sicherheit|refactor|fehler"), "pfad": ("text", False, "Datei im Projekt"),
+       {"art": ("text", True, "erklaeren|review|sicherheit|refactor|fehler|tests|doku|uebersetzen|migration|zusammenfassung|architektur|performance|nebenlaeufig"),
+        "pfad": ("text", False, "Datei im Projekt"),
         "code": ("text", False, "eingefügter Code"), "frage": ("text", False, "Frage oder Fehlermeldung"),
         "von": ("ganz", False, "erste Zeile"), "bis": ("ganz", False, "letzte Zeile"), "projekt": ("text", False, "anderes Projekt")}, "lesen", group="Programmieren")
 async def _t_code_pruefen(a, ctx):
@@ -96172,13 +97423,142 @@ async def _t_code_auftrag(a, ctx):
         return {"fehler": str(exc)[:400]}
 
 
+@_tool("code_verstehen", "Programmieren: große Projekte verstehen. aktion karte (Systemkarte: Bereiche, zentrale Module, Abhängigkeiten)"
+       "|symbol (name: wo definiert/benutzt)|nutzer (pfad: wer benutzt die Datei, was benutzt sie)|frage (frage: Frage an das ganze Repo, Antwort mit "
+       "Quellen Datei:Zeile)|relevant (frage: welche Dateien gehören zu einer Aufgabe)|abhaengigkeiten (veraltete Pakete)"
+       "|beobachten (url der laufenden App und/oder log = Log-Datei im Projekt: Erreichbarkeit, Antwortzeit, Fehler).",
+       {"aktion": ("text", True, "karte|symbol|nutzer|frage|relevant|abhaengigkeiten|beobachten"), "name": ("text", False, "symbol: Name"),
+        "pfad": ("text", False, "nutzer: Datei"), "frage": ("text", False, "frage/relevant: Frage oder Aufgabe"), "url": ("text", False, "beobachten: Adresse"),
+        "log": ("text", False, "beobachten: Log-Datei im Projekt"), "projekt": ("text", False, "Projekt (leer = aktives)")}, "lesen", group="Programmieren")
+async def _t_code_verstehen(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "karte")
+    pj = a.get("projekt") or ""
+    try:
+        if akt.startswith("symbol"):
+            return {"ok": True, "ergebnis": await asyncio.to_thread(code_symbol, pj, a.get("name") or a.get("frage") or "")}
+        if akt.startswith("nutz"):
+            return {"ok": True, "ergebnis": await asyncio.to_thread(code_nutzer, pj, a.get("pfad") or "")}
+        if akt.startswith("frage"):
+            r = await code_frage(pj, a.get("frage") or "")
+            return {"ok": True, "ergebnis": r["text"], "quellen": r["quellen"]}
+        if akt.startswith("relev"):
+            r = await asyncio.to_thread(_code_relevant, pj, a.get("frage") or "", 10)
+            return {"ok": True, "ergebnis": "\n".join(f"{x[0]} – {x[2]}" for x in r) or "Nichts Passendes gefunden."}
+        if akt.startswith("abh"):
+            r = await code_abhaengigkeiten(pj)
+            v = r["veraltet"]
+            return {"ok": True, "ergebnis": (f"{len(v)} von {r['pakete']} Paketen haben neuere Versionen: "
+                                             + "; ".join(f"{x['paket']} {x['jetzt'] or '?'} → {x['neu']}{' (große Version, Änderungen prüfen!)' if x['gross'] else ''}"
+                                                         for x in v[:25])) if v else f"Alle {r['pakete']} Pakete sind aktuell (oder nicht prüfbar)."}
+        if akt.startswith("beob"):
+            r = await code_beobachten(pj, a.get("url") or "", a.get("log") or "")
+            return {"ok": True, "ergebnis": r["text"]}
+        return {"ok": True, "ergebnis": await asyncio.to_thread(code_karte, pj, True)}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+@_tool("code_wissen", "Programmieren: Jarvis' Wissens-Datenbank (Code-Schnipsel und alles, was er beim Programmieren gelernt hat: Notizen, "
+       "Entscheidungen, Erfahrungen aus Korrekturen, Auftrag-Ergebnisse, Systemkarten, Reviews). aktion suchen (text, art, projekt)|zeigen (id)"
+       "|speichern (titel, inhalt = Code/Text, art schnipsel|notiz, sprache, tags)|archivieren (id)|fenster.",
+       {"aktion": ("text", True, "suchen|zeigen|speichern|archivieren|fenster"), "text": ("text", False, "Suchbegriffe"),
+        "art": ("text", False, "schnipsel|notiz|entscheidung|erfahrung|auftrag|karte|kontext|review"), "projekt": ("text", False, "Projekt"),
+        "id": ("text", False, "Eintrag"), "titel": ("text", False, "speichern: Titel"), "inhalt": ("text", False, "speichern: Code/Text"),
+        "sprache": ("text", False, "speichern: Programmiersprache"), "tags": ("text", False, "speichern: Stichwörter")}, "normal", group="Programmieren")
+async def _t_code_wissen(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "suchen")
+    try:
+        if akt.startswith(("speich", "merk", "neu")):
+            if not str(a.get("inhalt") or "").strip():
+                return {"fehler": "inhalt fehlt"}
+            wid = code_wissen_add(_pc_norm(a.get("art") or "schnipsel"), a.get("titel") or "", a.get("inhalt") or "", a.get("sprache") or "",
+                                  a.get("projekt") or "", a.get("tags") or "", quelle="Chat")
+            return {"ok": True, "meldung": f"In der Wissens-Datenbank gespeichert (#{wid})."}
+        if akt.startswith(("zeig", "oeffn")) and a.get("id"):
+            r = code_wissen_get(a["id"])
+            return {"ok": True, "ergebnis": f"{r['titel']} ({r['art']}, {r.get('projekt') or '-'})\n\n{r['inhalt'][:8000]}"} if r else {"fehler": "nicht gefunden"}
+        if akt.startswith("archiv"):
+            code_wissen_aendern(int(a.get("id") or 0), status="archiv")
+            return {"ok": True, "meldung": "Archiviert (bleibt erhalten, im Fenster unter Archiv)."}
+        if akt.startswith("fenst"):
+            return {"ok": True, "meldung": "Wissens-Datenbank geöffnet.", "_show": {"type": "web", "title": "Programmier-Wissen", "url": "/j/code/fenster#wissen"}}
+        art = _pc_norm(a.get("art") or "")
+        lst = code_wissen_suchen(a.get("text") or "", art if art in _CODE_WISSEN_ARTEN else "", a.get("projekt") or "", n=15)
+        return {"ok": True, "ergebnis": "\n".join(f"#{x['id']} [{_CODE_WISSEN_ARTEN.get(x['art'], x['art'])}] {x['titel']}"
+                                                  + (f" ({x['projekt']})" if x.get("projekt") else "") for x in lst) or "Nichts gefunden."}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+@_tool("code_repos", "Programmieren: GitHub-Repos verbinden und verwalten. aktion liste (alle eigenen Repos, verbunden ja/nein)|verbinden (repo)"
+       "|aktualisieren (neuesten Stand holen)|git (Branch, vor/hinter, Commits)|branch (branch, neu ja = neuen anlegen)|issues|prs|checks|releases"
+       "|issue_bearbeiten (nummer: Issue als Programmier-Auftrag)|archivieren (name: Projekt ausblenden, nichts wird gelöscht)|zurueckholen (name).",
+       {"aktion": ("text", True, "liste|verbinden|aktualisieren|git|branch|issues|prs|checks|releases|issue_bearbeiten|archivieren|zurueckholen"),
+        "repo": ("text", False, "verbinden: besitzer/name oder name"), "name": ("text", False, "Projekt"), "branch": ("text", False, "branch: Name"),
+        "neu": ("text", False, "branch: ja = neu anlegen"), "nummer": ("ganz", False, "Issue-Nummer"), "modus": ("text", False, "issue_bearbeiten: plan|direkt")},
+       "normal", group="Programmieren")
+async def _t_code_repos(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "liste")
+    pj = a.get("name") or ""
+    try:
+        if akt.startswith("list"):
+            r = await code_github_repos()
+            return {"ok": True, "meldung": f"{len(r['repos'])} Repos: " + "; ".join(f"{x['repo']}{' ✓ ' + x['projekt'] if x['projekt'] else ''}"
+                                                                                for x in r["repos"][:40])}
+        if akt.startswith(("verbind", "hol", "klon")):
+            return await code_projekt_holen(a.get("repo") or pj)
+        if akt.startswith("aktual"):
+            n, info = _code_projekt(pj)
+            if not info.get("repo"):
+                return {"fehler": "Kein GitHub-Repo verbunden."}
+            return await code_projekt_holen(info["repo"])
+        if akt.startswith("git"):
+            g = await code_git_info(pj, holen=True)
+            if not g.get("git"):
+                return {"ok": True, "meldung": "Kein Git-Projekt."}
+            return {"ok": True, "meldung": f"Branch {g['branch']}, {g['offen']} offene Dateien"
+                    + (f", {g['vor']} Commits vor und {g['hinter']} hinter origin" if g["vor"] is not None else "") + ". Letzte Commits: "
+                    + "; ".join(f"{c['id']} {c['text'][:60]} ({c['wann']})" for c in g["commits"][:5])}
+        if akt.startswith("branch"):
+            return {"ok": True, "meldung": await code_branch(pj, "neu" if _pc_norm(str(a.get("neu") or "")) in ("ja", "true", "1") else "wechseln",
+                                                             a.get("branch") or "")}
+        if akt.startswith("issue_") or akt.startswith("issue bearb"):
+            i = await code_github_liste(pj, "issues", int(a.get("nummer") or 0))
+            r = await code_auftrag_start_async(f"Bearbeite Issue #{i['nummer']}: {i['titel']}\n\n{i['text']}", pj, modus=_pc_norm(a.get("modus") or ""),
+                                               name=f"Issue #{i['nummer']}: {i['titel'][:50]}")
+            return {"ok": True, "meldung": f"Ich bearbeite Issue #{i['nummer']} („{i['titel'][:80]}“) als Programmier-Auftrag im Projekt {r['projekt']}."}
+        if akt.startswith(("issue", "pr", "pull", "check", "ci", "release")):
+            r = await code_github_liste(pj, akt)
+            return {"ok": True, "meldung": "; ".join(f"#{x.get('nummer', '')} {x.get('titel') or x.get('name', '')}"
+                                                     + (f" ({x['ergebnis'] or x['zustand']})" if "zustand" in x else "") for x in r["liste"][:25]) or "Keine."}
+        if akt.startswith("archiv"):
+            return {"ok": True, "meldung": code_projekt_archiv(pj or _code_aktiv_name(), True)}
+        if akt.startswith(("zurueck", "wieder", "reaktiv")):
+            return {"ok": True, "meldung": code_projekt_archiv(pj, False)}
+        return {"fehler": "unbekannte aktion"}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+@_tool("code_vervollstaendigen", "Programmieren: Code an einer Stelle vervollständigen (wie Inline-Vorschläge im Editor). vor = Code vor der "
+       "Schreibmarke, nach = Code danach.", {"vor": ("text", True, "Code vor der Schreibmarke"), "nach": ("text", False, "Code danach"),
+                                             "pfad": ("text", False, "Dateiname (für die Sprache)"), "projekt": ("text", False, "Projekt")}, "lesen", group="Programmieren")
+async def _t_code_vervollstaendigen(a, ctx):
+    try:
+        return {"ok": True, "ergebnis": await code_vervollstaendigen(a.get("projekt") or "", a.get("pfad") or "", a.get("vor") or "", a.get("nach") or "")}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
 TOOL_BEREICHE.append(("code", "Programmieren", ("code_",),
                       ("programmier", "code", "quellcode", "repo", "repository", "bug", "debug", "refactor", "review", "pull request",
                        "commit", "branch", "funktion", "skript", "script", "python", "javascript", "typescript", "kotlin", "php", "html",
                        "css", "c++", "compil", "kompil", "stacktrace", "exception", "traceback", "unittest", "testfall", "tests", "diff",
                        "sicherheitslück", "framework", "bibliothek", "library", "api", "feature", "codebasis", "notebook", "jupyter",
                        "worktree", "checkpoint", "zurück zu schritt", "zurück auf schritt", "plan frei", "plan um", "rote checks",
-                       "checks rot", "pr-wächter", "claude.md", "agents.md", "slash-befehl", "skills"),
+                       "checks rot", "pr-wächter", "claude.md", "agents.md", "slash-befehl", "skills", "monorepo", "architektur",
+                       "abhängigkeit", "systemkarte", "codeschnipsel", "code-schnipsel", "schnipsel", "wissens-datenbank", "issue", "github",
+                       "vervollständig", "migrationshinweis", "docstring"),
                       "Programmier-KI: Projekte (GitHub-Repos) holen, Code suchen/lesen/ändern, Befehle und Tests, Diff/rückgängig, "
                       "Pull Request, erklären/Review/Sicherheit/Refactoring, selbstständige Programmier-Aufträge"))
 _TB_NAME["code"] = "Programmieren"
@@ -96188,6 +97568,9 @@ _CODE_PROMPT = ("\n\nPROGRAMMIEREN: Bei Code-Fragen zu Svens Projekten zuerst mi
                 "Änderungen immer nachvollziehbar zeigen (code_aenderungen). Hochladen nur per code_pr, wenn der Nutzer es will. "
                 "Plan freigeben/Rückfrage beantworten/zurück zu Schritt/verzweigen: code_auftrag. PR prüfen: code_pr_review. "
                 "Wiederkehrend: code_zeitplan. Rote Checks: code_prs. "
+                "Großes/unbekanntes Projekt, Fragen ans ganze Repo (mit Quellen), Symbole, Abhängigkeiten, laufende App: code_verstehen. "
+                "Repos verbinden/aktualisieren, Branches, Issues (auch als Auftrag), PRs, Checks: code_repos. "
+                "Code-Schnipsel und Gelerntes: code_wissen. Ehrlich sagen, was unsicher oder nicht erledigt ist. "
                 "Code ohne Projekt (Beispiel, Skript) direkt im Chat als Codeblock schreiben und erklären.")
 _code_prev_agent2_system = _agent2_system
 
@@ -96518,7 +97901,91 @@ async def j_code_stand(projekt: str = ""):
             out["diff"] = await code_diff(projekt or "")
         except Exception as exc:  # noqa: BLE001
             out["diff"] = {"stat": "", "diff": "", "fehler": str(exc)}
+        try:
+            out["git"] = await code_git_info(projekt or "")
+        except Exception as exc:  # noqa: BLE001
+            out["git"] = {"git": False, "fehler": str(exc)[:200]}
+    try:
+        out["wissen"] = code_wissen_stats()
+    except Exception as exc:  # noqa: BLE001
+        out["wissen"] = {"fehler": str(exc)[:200]}
     return out
+
+
+def code_baum(name: str = "", pfad: str = "") -> dict:
+    """Eine Ordner-Ebene für den Datei-Browser (ohne .git, Geheimnisse, erzeugte Ordner)."""
+    n, info = _code_projekt(name)
+    root = _code_root(info)
+    base = _code_path(root, pfad) if pfad else root
+    if not base.is_dir():
+        raise RuntimeError("Kein Ordner")
+    ordner, dateien = [], []
+    for x in sorted(base.iterdir(), key=lambda y: y.name.lower())[:800]:
+        rel = x.relative_to(root).as_posix()
+        if x.name in _CODE_SKIP_DIRS or x.name == ".git" or _CODE_GEHEIM.search(rel):
+            continue
+        if x.is_dir():
+            ordner.append({"name": x.name, "pfad": rel})
+        elif x.is_file():
+            try:
+                gr = x.stat().st_size
+            except OSError:
+                gr = 0
+            dateien.append({"name": x.name, "pfad": rel, "groesse": gr})
+    return {"pfad": base.relative_to(root).as_posix() if base != root else "", "ordner": ordner, "dateien": dateien}
+
+
+def code_datei_roh(name: str = "", pfad: str = "") -> dict:
+    n, info = _code_projekt(name)
+    f = _code_path(_code_root(info), pfad)
+    if not f.is_file():
+        raise RuntimeError("Datei gibt es nicht")
+    if f.stat().st_size > 2_000_000:
+        return {"pfad": pfad, "text": "(Datei zu groß für die Anzeige)", "binaer": True}
+    b = f.read_bytes()
+    if b"\x00" in b[:4000]:
+        return {"pfad": pfad, "text": f"(Binärdatei, {len(b)} Bytes)", "binaer": True}
+    return {"pfad": pfad, "text": b.decode("utf-8", "replace"), "binaer": False}
+
+
+@app.get("/j/code/wissen")
+async def j_code_wissen(text: str = "", art: str = "", projekt: str = "", sprache: str = "", status: str = "ok", id: str = ""):
+    try:
+        if id:
+            r = code_wissen_get(id)
+            return r if r else JSONResponse({"fehler": "nicht gefunden"}, status_code=404)
+        return {"liste": code_wissen_suchen(text, art, projekt, sprache, status or "ok", 200), "stats": code_wissen_stats()}
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": str(exc)[:300]}, status_code=400)
+
+
+@app.post("/j/code/wissen")
+async def j_code_wissen_post(request: Request):
+    try:
+        b = await request.json()
+        akt = str(b.get("aktion") or "")
+        if akt == "neu":
+            if not str(b.get("inhalt") or "").strip():
+                raise RuntimeError("Inhalt fehlt")
+            return {"ok": True, "id": code_wissen_add(str(b.get("art") or "schnipsel"), b.get("titel") or "", b.get("inhalt") or "",
+                                                      b.get("sprache") or "", b.get("projekt") or "", b.get("tags") or "", quelle="Fenster")}
+        if akt == "aendern":
+            return {"ok": True, "eintrag": code_wissen_aendern(int(b.get("id") or 0), **{k: b.get(k) for k in ("titel", "inhalt", "tags", "sprache", "projekt")})}
+        if akt in ("archiv", "wiederherstellen"):
+            return {"ok": True, "eintrag": code_wissen_aendern(int(b.get("id") or 0), status="archiv" if akt == "archiv" else "ok")}
+        raise RuntimeError("unbekannte Aktion")
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": str(exc)[:300]}, status_code=400)
+
+
+@app.post("/j/code/vervollstaendigen")
+async def j_code_vervollstaendigen(request: Request):
+    """Für Editoren: {"vor": "...", "nach": "...", "pfad": "x.py", "projekt": ""} -> {"text": Vorschlag}."""
+    try:
+        b = await request.json()
+        return {"text": await code_vervollstaendigen(str(b.get("projekt") or ""), str(b.get("pfad") or ""), str(b.get("vor") or ""), str(b.get("nach") or ""))}
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": str(exc)[:300]}, status_code=400)
 
 
 @app.post("/j/code/aktion")
@@ -96538,7 +98005,8 @@ async def j_code_aktion(request: Request):
             _kv_set("code_aktiv", n)
             return {"ok": True}
         if akt == "auftrag":
-            return {"ok": True, **(await code_auftrag_start_async(b.get("ziel") or "", b.get("projekt") or "", modus=str(b.get("modus") or "")))}
+            return {"ok": True, **(await code_auftrag_start_async(b.get("ziel") or "", b.get("projekt") or "", modus=str(b.get("modus") or ""),
+                                                                  aufwand=str(b.get("aufwand") or "")))}
         if akt == "stopp":
             _code_runs.setdefault(str(b.get("id") or ""), {})["stop"] = True
             return {"ok": True}
@@ -96563,6 +98031,56 @@ async def j_code_aktion(request: Request):
             return await code_pr(b.get("projekt") or "", b.get("titel") or "", b.get("beschreibung") or "")
         if akt == "einstellungen":
             return {"ok": True, "einstellungen": code_cfg_set(**{k: b.get(k) for k in _CODE_CFG_DEF if k in b})}
+        pj = b.get("projekt") or ""
+        if akt == "frage":
+            return {"ok": True, **(await code_frage(pj, b.get("frage") or ""))}
+        if akt == "karte":
+            return {"ok": True, "text": await asyncio.to_thread(code_karte, pj, True)}
+        if akt == "symbol":
+            return {"ok": True, "text": await asyncio.to_thread(code_symbol, pj, b.get("name") or "")}
+        if akt == "nutzer":
+            return {"ok": True, "text": await asyncio.to_thread(code_nutzer, pj, b.get("pfad") or "")}
+        if akt == "abhaengigkeiten":
+            return {"ok": True, **(await code_abhaengigkeiten(pj))}
+        if akt == "beobachten":
+            return {"ok": True, **(await code_beobachten(pj, b.get("url") or "", b.get("log") or ""))}
+        if akt == "baum":
+            return {"ok": True, **(await asyncio.to_thread(code_baum, pj, b.get("pfad") or ""))}
+        if akt == "datei":
+            return {"ok": True, **(await asyncio.to_thread(code_datei_roh, pj, b.get("pfad") or ""))}
+        if akt == "repos":
+            return {"ok": True, **(await code_github_repos())}
+        if akt == "git":
+            return {"ok": True, **(await code_git_info(pj, holen=bool(b.get("holen"))))}
+        if akt == "branch":
+            return {"ok": True, "meldung": await code_branch(pj, "neu" if b.get("neu") else "wechseln", b.get("branch") or "")}
+        if akt == "github":
+            return {"ok": True, **(await code_github_liste(pj, b.get("art") or "issues"))}
+        if akt == "issue_auftrag":
+            i = await code_github_liste(pj, "issues", int(b.get("nummer") or 0))
+            r = await code_auftrag_start_async(f"Bearbeite Issue #{i['nummer']}: {i['titel']}\n\n{i['text']}", pj, modus=str(b.get("modus") or ""),
+                                               name=f"Issue #{i['nummer']}: {i['titel'][:50]}")
+            return {"ok": True, **r}
+        if akt in ("archivieren", "reaktivieren"):
+            return {"ok": True, "meldung": code_projekt_archiv(b.get("name") or pj, akt == "archivieren")}
+        if akt == "projekt_einst":  # Knopf im Fenster = Freigabe des Nutzers (auch für Hooks)
+            n, _i = _code_projekt(pj)
+            h = _code_haupt(n)
+            p = _code_projekte()
+            for art_, k_ in (("aenderung", "hook_aenderung"), ("auftrag", "hook_auftrag")):
+                if k_ in b:
+                    cmd = str(b.get(k_) or "").strip()
+                    if cmd and _CODE_VERBOTEN.search(cmd):
+                        raise RuntimeError(f"Hook „{cmd}“ ist gesperrt.")
+                    p[h].setdefault("hooks", {})[art_] = cmd
+            if "tests" in b:
+                t_ = str(b.get("tests") or "").strip()
+                k = p[h].setdefault("kontext", {})
+                k["tests"] = ([t_] if t_ else []) + [x for x in (k.get("tests") or []) if x != t_][:3]
+            if "url" in b or "log" in b:
+                p[h]["beobachten"] = {"url": str(b.get("url") or "").strip(), "log": str(b.get("log") or "").strip()}
+            _code_save_projekte(p)
+            return {"ok": True}
         if akt == "prs":  # Knopf im Fenster = Freigabe (auch für „reparieren“)
             r = await _t_code_prs({"aktion": b.get("unter") or "liste", "nummer": b.get("nummer")}, None)
             return JSONResponse(r, status_code=400) if r.get("fehler") else r
@@ -96577,7 +98095,8 @@ async def j_code_aktion(request: Request):
 # ---------------- MCP: Jarvis' Programmier-Werkzeuge in VS Code / JetBrains / Claude Code ----------------
 # Streamable HTTP (JSON-Antworten). Adresse: https://<jarvis>/j/code/mcp, Anmeldung wie das HUD (Basic jarvis:<Passwort>).
 # Nur Lesen, Ändern, Tests, Prüfen und Aufträge. Befehle und Pull Requests bleiben bei Jarvis (mit Rückfrage).
-_CODE_MCP_TOOLS = ("code_projekt", "code_lesen", "code_aendern", "code_aenderungen", "code_pruefen", "code_auftrag")
+_CODE_MCP_TOOLS = ("code_projekt", "code_lesen", "code_aendern", "code_aenderungen", "code_pruefen", "code_auftrag", "code_verstehen", "code_wissen",
+                   "code_vervollstaendigen")
 _MCP_TYP = {"text": "string", "zahl": "number", "ganz": "integer", "liste": "array", "objekt": "object"}
 
 
@@ -96648,91 +98167,250 @@ async def j_code_mcp_get():
 
 _CODE_HTML = r"""<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Programmieren</title><style>
-:root{--bg:#070b12;--pan:#0d1522;--line:#1d2b40;--txt:#d8e6f5;--mut:#7f93ab;--acc:#3ad1ff;--ok:#3ddc97;--bad:#ff5c7a;--warn:#ffc65c}
+:root{--bg:#070b12;--pan:#0d1522;--pan2:#0a111c;--line:#1d2b40;--txt:#d8e6f5;--mut:#7f93ab;--acc:#3ad1ff;--ok:#3ddc97;--bad:#ff5c7a;--warn:#ffc65c}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
-main{max-width:1100px;margin:0 auto;padding:12px;display:grid;gap:12px}
+a{color:var(--acc)}code{font:12px ui-monospace,Consolas,monospace}
+.top{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+.top h1{font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--acc);margin:0 10px 0 0}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}.tabs button.on{border-color:var(--acc);background:#0f3b55}
+.wrap{display:grid;grid-template-columns:240px 1fr;gap:12px;padding:12px;max-width:1400px;margin:0 auto}
+.side{display:flex;flex-direction:column;gap:6px;min-width:0}
+.pjb{display:block;width:100%;text-align:left;padding:8px 10px}.pjb small{display:block;color:var(--mut);font-size:11px;white-space:normal}
+.pjb.on{border-color:var(--acc);background:#0f3b55}
+.main{display:grid;gap:12px;min-width:0;align-content:start}
 .card{background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
 h2{margin:0 0 8px;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--acc)}
+h3{margin:10px 0 6px;font-size:13px;color:var(--txt)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.mut{color:var(--mut);font-size:12px}
-input,textarea,select{background:#0a111c;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit;min-width:0}
+input,textarea,select{background:var(--pan2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit;min-width:0}
 textarea{width:100%;min-height:64px;resize:vertical}input.grow{flex:1 1 180px}
 button{background:#11233a;color:var(--txt);border:1px solid #24496e;border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer;white-space:nowrap}
-button:hover{border-color:var(--acc)}button.pri{background:#0f3b55;border-color:var(--acc)}
-.pj{display:flex;gap:8px;flex-wrap:wrap}.pj button.on{border-color:var(--acc);background:#0f3b55}
-pre{background:#050910;border:1px solid var(--line);border-radius:8px;padding:8px;overflow:auto;max-height:420px;margin:6px 0 0;font:12px/1.4 ui-monospace,Consolas,monospace;white-space:pre}
+button:hover{border-color:var(--acc)}button.pri{background:#0f3b55;border-color:var(--acc)}button:disabled{opacity:.5}
+pre{background:#050910;border:1px solid var(--line);border-radius:8px;padding:8px;overflow:auto;max-height:480px;margin:6px 0 0;font:12px/1.4 ui-monospace,Consolas,monospace;white-space:pre}
+pre.wrap{white-space:pre-wrap}
+pre:empty{display:none}
 .add{color:var(--ok)}.del{color:var(--bad)}.hunk{color:var(--acc)}
 .au{border-top:1px solid var(--line);padding:8px 0}.au:first-child{border-top:0}
-.st{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line)}.st.laeuft{color:var(--acc)}.st.fertig{color:var(--ok)}
-.st.fehler,.st.frage,.st.grenze,.st.unterbrochen,.st.plan_wartet{color:var(--warn)}.sev{font-size:11px;padding:1px 6px;border-radius:6px;border:1px solid var(--line)}ol{margin:4px 0 0 18px;padding:0}
-.steps{font:12px ui-monospace,Consolas,monospace;color:var(--mut);max-height:150px;overflow:auto}
-.ok{color:var(--ok)}.bad{color:var(--bad)}@media(min-width:900px){main{grid-template-columns:1fr 1fr}.wide{grid-column:1/-1}}
-</style></head><body><main>
-<section class="card wide"><h2>Projekte</h2><div class="pj" id="pj"></div>
-<div class="row" style="margin-top:8px"><input class="grow" id="repo" placeholder="Repo holen, z. B. WeatherNow oder Kirakodo/Regalblick"><button id="b-holen">Holen</button>
-<input class="grow" id="neu" placeholder="oder neues leeres Projekt"><button id="b-neu">Anlegen</button></div>
-<div class="mut" id="kx" style="margin-top:8px"></div></section>
-<section class="card"><h2>Auftrag</h2><textarea id="ziel" placeholder="Was soll Jarvis programmieren? z. B. „Behebe den Fehler beim Speichern der Einstellungen und schreib einen Test dazu“"></textarea>
-<div class="row" style="margin-top:6px"><button class="pri" id="b-start">Starten</button><button id="b-plan">Erst planen</button><button id="b-par">Parallel (eigener Worktree)</button><button id="b-tests">Tests laufen lassen</button>
-<select id="art"><option value="review">Review</option><option value="sicherheit">Sicherheitslücken</option><option value="erklaeren">Erklären</option><option value="refactor">Refactoring</option></select><button id="b-pruef">Änderungen prüfen</button></div>
-<pre id="out" hidden></pre><div id="au" style="margin-top:8px"></div></section>
-<section class="card"><h2>Änderungen</h2><div class="row"><button id="b-undo">Rückgängig</button><button id="b-redo">Zurückholen</button>
+.st{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}.st.laeuft{color:var(--acc)}.st.fertig{color:var(--ok)}
+.st.fehler,.st.frage,.st.grenze,.st.unterbrochen,.st.plan_wartet{color:var(--warn)}ol,ul{margin:4px 0 0 18px;padding:0}
+.steps{font:12px ui-monospace,Consolas,monospace;color:var(--mut);max-height:180px;overflow:auto}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.grid2{display:grid;gap:12px}@media(min-width:1000px){.grid2{grid-template-columns:1fr 1fr}}
+.list{display:flex;flex-direction:column}.li{display:flex;gap:8px;align-items:center;padding:6px 4px;border-top:1px solid var(--line);cursor:pointer;min-width:0}
+.li:first-child{border-top:0}.li:hover{background:#0b1626}.li .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.li.sel{background:#0f2a40}.bc{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px}.bc a{cursor:pointer}
+.pill{font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--mut);white-space:nowrap}
+.wl{display:grid;gap:12px}@media(min-width:1000px){.wl{grid-template-columns:minmax(280px,1fr) 2fr}}
+.hide{display:none!important}
+@media(max-width:800px){.wrap{grid-template-columns:1fr}.side{flex-direction:row;overflow-x:auto}.pjb{width:auto;min-width:150px}}
+</style></head><body>
+<div class="top"><h1>Programmieren</h1><div class="tabs" id="top">
+<button data-top="projekt" class="on">Projekt</button><button data-top="repos">Repos</button><button data-top="wissen">Wissen</button><button data-top="einst">Einstellungen</button></div></div>
+
+<!-- Projekt-Arbeitsplatz -->
+<div class="wrap" id="v-projekt"><div class="side" id="pj"></div><div class="main">
+<div class="card"><div class="row"><b id="pj-name" style="font-size:16px;flex:1"></b><span class="mut" id="pj-git"></span></div>
+<div class="mut" id="kx" style="margin-top:4px"></div>
+<div class="tabs" id="ptabs" style="margin-top:10px"><button data-pt="ueber" class="on">Übersicht</button><button data-pt="dateien">Dateien</button>
+<button data-pt="auftraege">Aufträge</button><button data-pt="aend">Änderungen</button><button data-pt="git">Git &amp; GitHub</button><button data-pt="pein">Projekt-Einstellungen</button></div></div>
+
+<div class="pt" id="pt-ueber"><div class="grid2">
+<section class="card"><h2>Frage ans Repo</h2><div class="row"><input class="grow" id="q" placeholder="z. B. Wo wird das Wetter geladen und wie wird es zwischengespeichert?"><button class="pri" id="b-q">Fragen</button></div>
+<pre class="wrap" id="q-out" hidden></pre><div class="mut" id="q-src"></div>
+<h3>Symbol suchen</h3><div class="row"><input class="grow" id="sym" placeholder="Funktion oder Klasse"><button id="b-sym">Finden</button></div><pre id="sym-out" hidden></pre></section>
+<section class="card"><h2>Prüfen &amp; Erzeugen</h2><div class="row"><select id="art">
+<option value="review">Review</option><option value="sicherheit">Sicherheitslücken</option><option value="erklaeren">Erklären</option><option value="fehler">Fehlerursache</option>
+<option value="refactor">Refactoring</option><option value="tests">Tests schreiben</option><option value="doku">Doku/Docstrings</option><option value="uebersetzen">In andere Sprache</option>
+<option value="migration">Migrationshinweise</option><option value="zusammenfassung">PR-Zusammenfassung</option><option value="architektur">Architektur bewerten</option>
+<option value="performance">Performance unter Last</option><option value="nebenlaeufig">Nebenläufigkeit</option></select>
+<input class="grow" id="art-pfad" placeholder="Datei (leer = offene Änderungen)"></div>
+<div class="row" style="margin-top:6px"><input class="grow" id="art-frage" placeholder="Fehlermeldung / Zielsprache / Hinweis (optional)"><button class="pri" id="b-pruef">Los</button></div>
+<pre class="wrap" id="out" hidden></pre></section>
+<section class="card"><h2>Systemkarte</h2><div class="row"><button id="b-karte">Neu erstellen</button><span class="mut">Aufbau, zentrale Module, Abhängigkeiten zwischen Bereichen</span></div><pre class="wrap" id="karte">–</pre></section>
+<section class="card"><h2>Abhängigkeiten &amp; Betrieb</h2><div class="row"><button id="b-abh">Veraltete Pakete suchen</button></div><div id="abh" style="margin-top:6px"></div>
+<h3>Laufende App beobachten</h3><div class="row"><input class="grow" id="bo-url" placeholder="https://… (Adresse der App)"><input class="grow" id="bo-log" placeholder="Log-Datei im Projekt (optional)"><button id="b-bo">Prüfen</button></div>
+<pre class="wrap" id="bo-out" hidden></pre></section></div></div>
+
+<div class="pt hide" id="pt-dateien"><section class="card"><div class="bc" id="bc"></div><div class="wl"><div class="list" id="baum"></div>
+<div><div class="row"><b id="f-name" style="flex:1"></b><button data-fa="erklaeren">Erklären</button><button data-fa="review">Review</button><button data-fa="tests">Tests schreiben</button><button data-fa="nutzer">Wer benutzt das?</button></div>
+<pre id="f-text">Datei auswählen</pre></div></div></section></div>
+
+<div class="pt hide" id="pt-auftraege"><section class="card"><h2>Auftrag</h2><textarea id="ziel" placeholder="Was soll Jarvis programmieren? z. B. „Behebe den Fehler beim Speichern der Einstellungen und schreib einen Test dazu“. @datei bindet eine Datei ein, /befehl nutzt einen Slash-Befehl."></textarea>
+<div class="row" style="margin-top:6px"><button class="pri" id="b-start">Starten</button><button id="b-plan">Erst planen</button><button id="b-par">Parallel (eigener Worktree)</button>
+<label class="mut">Aufwand <select id="a-auf"><option value="">wie eingestellt</option><option value="schnell">schnell</option><option value="niedrig">niedrig</option><option value="mittel">mittel</option><option value="hoch">hoch</option></select></label>
+<button id="b-tests">Tests laufen lassen</button></div><pre id="t-out" hidden></pre><div id="au" style="margin-top:8px"></div></section>
+<section class="card"><h2>Zeitpläne</h2><div class="row"><input class="grow" id="z-ziel" placeholder="z. B. Abhängigkeiten auf Sicherheitslücken prüfen">
+<input id="z-uhr" type="time" style="width:110px"><button id="b-zplan">Planen</button></div><div id="plaene" style="margin-top:6px"></div></section></div>
+
+<div class="pt hide" id="pt-aend"><section class="card"><h2>Änderungen</h2><div class="row"><button id="b-undo">Rückgängig</button><button id="b-redo">Zurückholen</button>
 <input class="grow" id="prt" placeholder="Titel für den Pull Request"><button class="pri" id="b-pr">Pull Request öffnen</button></div><pre id="diff">Lädt…</pre></section>
-<section class="card"><h2>Pull Requests</h2><div class="row"><button id="b-prck">Checks prüfen</button></div><div id="prs" style="margin-top:6px"></div></section>
-<section class="card"><h2>Zeitpläne</h2><div class="row"><input class="grow" id="z-ziel" placeholder="z. B. Abhängigkeiten auf Sicherheitslücken prüfen"><input id="z-uhr" type="time" style="width:110px"><button id="b-zplan">Planen</button></div><div id="plaene" style="margin-top:6px"></div></section>
-<section class="card wide"><h2>Einstellungen</h2><div class="row">
-<label>KI <select id="c-ki"><option value="auto">automatisch (KI-Reihenfolge)</option><option value="lokal">nur lokal (Code bleibt auf dem Server)</option></select></label>
+<section class="card"><h2>Pull Requests</h2><div class="row"><button id="b-prck">Checks prüfen</button></div><div id="prs" style="margin-top:6px"></div></section></div>
+
+<div class="pt hide" id="pt-git"><section class="card"><h2>Git</h2><div class="row"><button id="b-holen-pj">Neuesten Stand holen</button><select id="br"></select><button id="b-br">Wechseln</button>
+<input id="br-neu" placeholder="neuer Branch" style="width:180px"><button id="b-brn">Anlegen</button></div><div id="gitinfo" style="margin-top:8px"></div></section>
+<section class="card"><h2>GitHub</h2><div class="tabs"><button data-gh="issues" class="on">Issues</button><button data-gh="prs">Pull Requests</button><button data-gh="checks">Checks</button><button data-gh="releases">Releases</button></div>
+<div id="gh" style="margin-top:8px" class="mut">–</div></section></div>
+
+<div class="pt hide" id="pt-pein"><section class="card"><h2>Projekt-Einstellungen</h2>
+<div class="row"><label style="flex:1 1 260px">Testbefehl<br><input id="pe-tests" style="width:100%" placeholder="z. B. pytest -q"></label></div>
+<div class="row" style="margin-top:6px"><label style="flex:1 1 260px">Hook nach jeder Änderung ({datei} = Datei)<br><input id="pe-h1" style="width:100%" placeholder="z. B. ruff check {datei}"></label>
+<label style="flex:1 1 260px">Hook nach jedem Auftrag<br><input id="pe-h2" style="width:100%" placeholder="z. B. npm run lint"></label></div>
+<div class="row" style="margin-top:6px"><label style="flex:1 1 260px">App-Adresse (beobachten)<br><input id="pe-url" style="width:100%"></label><label style="flex:1 1 260px">Log-Datei<br><input id="pe-log" style="width:100%"></label></div>
+<div class="row" style="margin-top:10px"><button class="pri" id="b-pe">Speichern</button><span style="flex:1"></span><button id="b-arch">Projekt archivieren</button></div>
+<div class="mut" style="margin-top:6px">Archivieren blendet das Projekt nur aus. Ordner, Aufträge und Wissen bleiben erhalten.</div>
+<h3>Gemerkt zu diesem Projekt</h3><div id="pe-notizen" class="mut"></div></section></div>
+</div></div>
+
+<!-- Repos -->
+<div class="wrap hide" id="v-repos" style="grid-template-columns:1fr"><div class="main">
+<section class="card"><h2>GitHub-Repos</h2><div class="row"><input class="grow" id="r-filter" placeholder="Filtern"><button id="b-repos">Neu laden</button>
+<input class="grow" id="repo" placeholder="Repo direkt verbinden, z. B. Kirakodo/Regalblick"><button class="pri" id="b-holen">Verbinden</button></div>
+<div class="mut" id="r-info" style="margin-top:6px"></div><div class="list" id="repos" style="margin-top:6px"></div></section>
+<section class="card"><h2>Eigenes Projekt ohne GitHub</h2><div class="row"><input class="grow" id="neu" placeholder="Name"><button id="b-neu">Anlegen</button></div></section>
+<section class="card"><h2>Archiviert</h2><div id="archiv" class="list"></div></section></div></div>
+
+<!-- Wissen -->
+<div class="wrap hide" id="v-wissen" style="grid-template-columns:1fr"><div class="main"><section class="card"><h2>Wissens-Datenbank</h2>
+<div class="row"><input class="grow" id="w-q" placeholder="Suchen in Schnipseln, Notizen, Entscheidungen, Erfahrungen …"><select id="w-art"><option value="">alle Arten</option></select>
+<select id="w-pj"><option value="">alle Projekte</option></select><select id="w-spr"><option value="">alle Sprachen</option></select>
+<select id="w-st"><option value="ok">aktuell</option><option value="archiv">Archiv</option><option value="verlauf">ältere Fassungen</option></select><button id="b-wneu">Neuer Schnipsel</button></div>
+<div class="mut" id="w-stats" style="margin-top:6px"></div>
+<div class="wl" style="margin-top:8px"><div class="list" id="w-list"></div><div id="w-det" class="mut">Eintrag auswählen</div></div></section></div></div>
+
+<!-- Einstellungen -->
+<div class="wrap hide" id="v-einst" style="grid-template-columns:1fr"><div class="main"><section class="card"><h2>Einstellungen</h2><div class="row">
+<label>KI <select id="c-ki"><option value="auto">automatisch (KI-Reihenfolge)</option><option value="lokal">nur lokal (Code bleibt auf dem Server, auch offline)</option></select></label>
 <label>Schritte je Auftrag <input id="c-max" type="number" min="5" max="80" style="width:70px"></label>
 <label>Befehle <select id="c-bef"><option value="tests_frei">Tests/Prüfen ohne Rückfrage</option><option value="fragen">immer fragen</option></select></label>
-<label>Aufwand <select id="c-auf"><option value="schnell">schnell</option><option value="niedrig">niedrig</option><option value="mittel">mittel</option><option value="hoch">hoch</option></select></label>
-<label><input type="checkbox" id="c-pr"> Sicherheits-Blick nach Aufträgen</label><label><input type="checkbox" id="c-plan"> Immer erst Plan zeigen</label>
-<label><input type="checkbox" id="c-sb"> Befehle ohne Netz (Sandbox)</label><label><input type="checkbox" id="c-pw"> PR-Wächter</label><label><input type="checkbox" id="c-af"> Rote Checks selbst reparieren</label></div>
+<label>Aufwand <select id="c-auf"><option value="schnell">schnell</option><option value="niedrig">niedrig</option><option value="mittel">mittel</option><option value="hoch">hoch</option></select></label></div>
+<div class="row" style="margin-top:6px"><label><input type="checkbox" id="c-pr"> Sicherheits-Blick nach Aufträgen</label><label><input type="checkbox" id="c-plan"> Immer erst Plan zeigen</label>
+<label><input type="checkbox" id="c-sb"> Befehle ohne Netz (Sandbox)</label><label><input type="checkbox" id="c-pw"> PR-Wächter</label><label><input type="checkbox" id="c-af"> Rote Checks selbst reparieren</label>
+<label><input type="checkbox" id="c-fr"> Fremde Repos erlauben</label></div>
 <div class="row" style="margin-top:8px"><input class="grow" id="c-erl" placeholder="Erlaubte Befehle (Komma, z. B. npm run e2e*)"><input class="grow" id="c-ver" placeholder="Verbotene Befehle (Komma, z. B. docker*)"></div>
-<textarea id="c-reg" placeholder="Eigene Regeln für alle Projekte (wie eine globale CLAUDE.md)" style="margin-top:8px"></textarea><div class="row" style="margin-top:6px"><button id="b-cfg">Speichern</button></div>
-<div class="mut" style="margin-top:8px">Auch in VS Code/JetBrains: MCP-Server <code id="mcp"></code> (HTTP, Anmeldung wie Jarvis). Hochladen nur per Pull Request, nie direkt main.</div></section>
-</main><script>
-const $=s=>document.querySelector(s);let S={},sel="";
+<textarea id="c-reg" placeholder="Eigene Regeln für alle Projekte (wie eine globale CLAUDE.md, z. B. Team-Konventionen)" style="margin-top:8px"></textarea>
+<div class="row" style="margin-top:6px"><button class="pri" id="b-cfg">Speichern</button></div></section>
+<section class="card"><h2>Editoren (VS Code, JetBrains, Claude Code)</h2><div class="mut">MCP-Server <code id="mcp"></code> (HTTP, Anmeldung wie Jarvis). Vervollständigung für Editoren: <code id="vv"></code> (POST vor/nach/pfad).
+Hochladen nur per Pull Request, nie direkt main.</div></section></div></div>
+
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];let S={},sel="",top_="projekt",pt="ueber",gh="issues",dir="",datei="",W={},wsel=null;
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const say=(t,e)=>{try{parent.toast&&parent.toast(t,e?"err":"")}catch{}};
-async function post(b){const r=await fetch("/j/code/aktion",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({projekt:sel,...b})});const j=await r.json().catch(()=>({}));if(!r.ok||j.fehler){say(j.fehler||"Fehler",1);throw new Error(j.fehler||"Fehler")}return j}
+async function post(b,url="/j/code/aktion"){const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({projekt:sel,...b})});const j=await r.json().catch(()=>({}));if(!r.ok||j.fehler){say(j.fehler||"Fehler",1);throw new Error(j.fehler||"Fehler")}return j}
+const show=(id,t)=>{const e=$(id);e.hidden=false;e.textContent=t};
 function diffHtml(d){return esc(d).split("\n").map(l=>l.startsWith("+")&&!l.startsWith("+++")?`<span class="add">${l}</span>`:l.startsWith("-")&&!l.startsWith("---")?`<span class="del">${l}</span>`:l.startsWith("@@")?`<span class="hunk">${l}</span>`:l).join("\n")}
+const STAT={laeuft:"läuft",fertig:"fertig",fehler:"Fehler",frage:"Rückfrage",grenze:"Schrittgrenze",gestoppt:"gestoppt",unterbrochen:"unterbrochen",plan_wartet:"Plan wartet"};
+function setTop(t){top_=t;$$("#top button").forEach(b=>b.classList.toggle("on",b.dataset.top===t));["projekt","repos","wissen","einst"].forEach(v=>$("#v-"+v).classList.toggle("hide",v!==t));
+ if(t==="repos")loadRepos();if(t==="wissen")loadWissen();}
+function setPt(t){pt=t;$$("#ptabs button").forEach(b=>b.classList.toggle("on",b.dataset.pt===t));$$(".pt").forEach(e=>e.classList.toggle("hide",e.id!=="pt-"+t));
+ if(t==="dateien")loadBaum(dir);if(t==="git")loadGh();}
 async function load(){const r=await fetch("/j/code/stand"+(sel?"?projekt="+encodeURIComponent(sel):""));S=await r.json();sel=sel||S.aktiv;
- const P=S.projekte||{};$("#pj").innerHTML=Object.keys(P).map(k=>`<button data-p="${esc(k)}" class="${k===sel?"on":""}">${esc(k)}</button>`).join("")||'<span class="mut">Noch keine Projekte.</span>';
- const p=P[sel];const k=(p&&p.kontext)||{};$("#kx").innerHTML=p?`${esc(p.repo||"eigener Ordner")} · ${k.dateien||0} Dateien · ${esc((k.sprachen||[]).join(", "))}${k.frameworks&&k.frameworks.length?" · "+esc(k.frameworks.join(", ")):""} · Tests: ${esc((k.tests||[])[0]||"keine erkannt")}${k.stil&&k.stil.length?" · "+esc(k.stil.join(", ")):""}`:"";
+ const P=S.projekte||{};const akt=Object.keys(P).filter(k=>!k.includes("~")&&!P[k].archiviert);
+ $("#pj").innerHTML=akt.map(k=>{const p=P[k],kk=p.kontext||{};return `<button class="pjb ${k===sel?"on":""}" data-p="${esc(k)}">${esc(k)}<small>${esc(p.repo||"eigener Ordner")} · ${(kk.sprachen||[]).slice(0,2).join(", ")}</small></button>`}).join("")||'<div class="mut">Noch keine Projekte. Unter „Repos“ verbinden.</div>';
+ const p=P[sel];const k=(p&&p.kontext)||{};$("#pj-name").textContent=sel||"Kein Projekt";
+ $("#kx").innerHTML=p?`${esc(p.repo||"eigener Ordner")} · ${k.dateien||0} Dateien · ${esc((k.sprachen||[]).join(", "))}${k.frameworks&&k.frameworks.length?" · "+esc(k.frameworks.join(", ")):""} · Tests: ${esc((k.tests||[])[0]||"keine erkannt")}${k.stil&&k.stil.length?" · "+esc(k.stil.join(", ")):""}`:"";
+ const g=S.git||{};$("#pj-git").textContent=g.git?`⎇ ${g.branch}${g.offen?" · "+g.offen+" offen":""}${g.vor!=null?` · ↑${g.vor} ↓${g.hinter}`:""}`:"";
+ if(p&&p.karte&&$("#karte").textContent==="–")$("#karte").textContent=p.karte;
  const d=S.diff||{};$("#diff").innerHTML=d.diff?esc(d.stat)+"\n\n"+diffHtml(d.diff):(d.fehler?esc(d.fehler):"Keine offenen Änderungen.");
- $("#au").innerHTML=(S.auftraege||[]).filter(a=>!sel||a.projekt===sel).map(a=>`<div class="au"><div class="row"><b style="flex:1">${esc(a.ziel.slice(0,140))}</b><span class="st ${a.status}">${esc({laeuft:"läuft",fertig:"fertig",fehler:"Fehler",frage:"Rückfrage",grenze:"Schrittgrenze",gestoppt:"gestoppt",unterbrochen:"unterbrochen",plan_wartet:"Plan wartet"}[a.status]||a.status)}</span>${a.status==="laeuft"?`<button data-stop="${a.id}">Stopp</button>`:""}${a.status==="plan_wartet"?`<button class="pri" data-frei="${a.id}">Plan freigeben</button>`:""}${["frage","grenze","unterbrochen","gestoppt","fehler"].includes(a.status)?`<button data-fort="${a.id}">Fortsetzen</button>`:""}${a.status!=="laeuft"?`<button data-fork="${a.id}">Verzweigen</button>`:""}<a href="/j/code/auftrag/${a.id}/export" target="_blank"><button>Export</button></a></div>
- ${a.plan&&a.plan.length?`<ol>${a.plan.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>`:""}${a.zusammenfassung?`<div>${esc(a.zusammenfassung)}</div>`:""}${a.frage?`<div class="bad">Rückfrage: ${esc(a.frage)}</div>`:""}${a.fehler?`<div class="bad">${esc(a.fehler)}</div>`:""}
- ${a.tests?`<div class="${a.tests.ok?"ok":"bad"}">Tests (${esc(a.tests.befehl)}): ${a.tests.ok?"bestanden":"fehlgeschlagen"}</div>`:""}
- <details><summary class="mut">${(a.schritte||[]).length} Schritte${a.pruefung?" · Sicherheits-Blick":""}</summary><div class="steps">${(a.schritte||[]).map((s,i)=>`${s.ok?"✓":"✗"} ${i+1}. ${esc(s.kurz)} <a href="#" data-rw="${a.id}" data-n="${i+1}" class="mut">zurück</a>`).join("<br>")}</div>${a.pruefung?`<pre>${esc(a.pruefung)}</pre>`:""}</details></div>`).join("")||'<div class="mut">Noch keine Aufträge.</div>';
+ $("#au").innerHTML=(S.auftraege||[]).filter(a=>!sel||a.projekt===sel||a.projekt.startsWith(sel+"~")).map(a=>`<div class="au"><div class="row"><b style="flex:1">${esc((a.name||a.ziel).slice(0,140))}</b><span class="st ${a.status}">${esc(STAT[a.status]||a.status)}</span>${a.status==="laeuft"?`<button data-stop="${a.id}">Stopp</button>`:""}${a.status==="plan_wartet"?`<button class="pri" data-frei="${a.id}">Plan freigeben</button>`:""}${["frage","grenze","unterbrochen","gestoppt","fehler","fertig"].includes(a.status)?`<button data-fort="${a.id}">Fortsetzen</button>`:""}${a.status!=="laeuft"?`<button data-fork="${a.id}">Verzweigen</button>`:""}<a href="/j/code/auftrag/${a.id}/export" target="_blank"><button>Export</button></a></div>
+ ${a.plan&&a.plan.length?`<ol>${a.plan.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>`:""}${a.zusammenfassung?`<div>${esc(a.zusammenfassung)}</div>`:""}${a.frage?`<div class="warn">Rückfrage: ${esc(a.frage)}</div>`:""}${a.fehler?`<div class="bad">${esc(a.fehler)}</div>`:""}
+ ${a.tests?`<div class="${a.tests.ok?"ok":"bad"}">Tests (${esc(a.tests.befehl)}): ${a.tests.ok?"bestanden":"fehlgeschlagen"}${a.basis?` · vorher ${a.basis.ok===true?"bestanden":a.basis.ok===false?"fehlgeschlagen":"?"}`:""}</div>`:""}
+ ${(a.offen||[]).length?`<div class="warn">Nicht erledigt:<ul>${a.offen.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}
+ ${(a.unsicher||[]).length?`<div class="warn">Unsicher:<ul>${a.unsicher.map(x=>`<li>${esc(x.pfad||"?")}: ${esc(x.grund||"")}</li>`).join("")}</ul></div>`:""}
+ ${(a.warnungen||[]).length?`<div class="bad">⚠ ${a.warnungen.map(esc).join("<br>⚠ ")}</div>`:""}
+ ${(a.entscheidungen||[]).length?`<div class="mut">Entscheidungen: ${a.entscheidungen.map(esc).join(" · ")}</div>`:""}
+ <details><summary class="mut">${(a.schritte||[]).length} Schritte${a.umfang?" · "+a.umfang+" Zeilen geändert":""}${a.pruefung?" · Sicherheits-Blick":""}</summary><div class="steps">${(a.schritte||[]).map((s,i)=>`${s.ok?"✓":"✗"} ${i+1}. ${esc(s.kurz)} <a href="#" data-rw="${a.id}" data-n="${i+1}" class="mut">zurück</a>`).join("<br>")}</div>${a.pruefung?`<pre class="wrap">${esc(a.pruefung)}</pre>`:""}${a.absicht?`<div class="mut">Absicht: ${esc(a.absicht)}</div>`:""}</details></div>`).join("")||'<div class="mut">Noch keine Aufträge in diesem Projekt.</div>';
  $("#prs").innerHTML=(S.prs||[]).map(x=>`<div class="au"><div class="row"><a href="${esc(x.url)}" target="_blank" style="flex:1;color:var(--txt)">#${x.nummer} ${esc(x.titel)}</a><span class="st">${esc(x.status)}</span>${x.checks?`<span class="st ${x.checks==="rot"?"fehler":x.checks==="grün"?"fertig":"laeuft"}">Checks ${esc(x.checks)}</span>`:""}${x.checks==="rot"&&x.status==="offen"?`<button data-fix="${x.nummer}">Reparieren</button>`:""}</div><div class="mut">${esc(x.repo)} · ${esc(x.branch)}</div></div>`).join("")||'<div class="mut">Jarvis hat noch keine PRs geöffnet.</div>';
  $("#plaene").innerHTML=(S.plaene||[]).map((x,i)=>`<div class="row au"><span style="flex:1">${esc(x.ziel.slice(0,90))} <span class="mut">(${esc(x.projekt)}, ${x.uhrzeit?"täglich "+esc(x.uhrzeit):"alle "+x.alle_min+" min"})</span></span><button data-pl="${i+1}" data-an="${x.aktiv?"aus":"an"}">${x.aktiv?"Aus":"An"}</button></div>`).join("")||'<div class="mut">Keine Zeitpläne.</div>';
- const c=S.einstellungen||{};$("#c-ki").value=c.ki;$("#c-max").value=c.max_schritte;$("#c-bef").value=c.befehle;$("#c-pr").checked=!!c.pruefen;
- $("#c-auf").value=c.aufwand;$("#c-plan").checked=!!c.plan_modus;$("#c-sb").checked=!!c.sandbox;$("#c-pw").checked=!!c.pr_waechter;$("#c-af").checked=!!c.pr_autofix;
- if(document.activeElement.tagName!=="INPUT"&&document.activeElement.tagName!=="TEXTAREA"){$("#c-erl").value=(c.erlaubt||[]).join(", ");$("#c-ver").value=(c.verboten||[]).join(", ");$("#c-reg").value=c.regeln||"";}}
-$("#mcp").textContent=location.origin+"/j/code/mcp";
-document.addEventListener("click",async e=>{const rw=e.target.closest("a[data-rw]");if(rw){e.preventDefault();try{const j=await post({aktion:"zurueck",id:rw.dataset.rw,schritt:+rw.dataset.n});say(j.meldung)}catch(x){}load();return}
+ if(g.git){$("#gitinfo").innerHTML=`<div>Branch <b>${esc(g.branch)}</b>${g.vor!=null?` · ${g.vor} vor, ${g.hinter} hinter origin`:""} · ${g.offen} offene Dateien</div><div class="list" style="margin-top:6px">${(g.commits||[]).map(c=>`<div class="li"><code>${esc(c.id)}</code><span class="t">${esc(c.text)}</span><span class="mut">${esc(c.autor)} · ${esc(c.wann)}</span></div>`).join("")}</div>`;
+  if(document.activeElement!==$("#br"))$("#br").innerHTML=(g.branches||[]).map(b=>`<option ${b===g.branch?"selected":""}>${esc(b)}</option>`).join("");}
+ else $("#gitinfo").innerHTML='<div class="mut">Kein Git-Projekt.</div>';
+ if(p&&!["INPUT","TEXTAREA"].includes(document.activeElement.tagName)){$("#pe-tests").value=(k.tests||[])[0]||"";$("#pe-h1").value=(p.hooks||{}).aenderung||"";$("#pe-h2").value=(p.hooks||{}).auftrag||"";
+  $("#pe-url").value=(p.beobachten||{}).url||"";$("#pe-log").value=(p.beobachten||{}).log||"";if(!$("#bo-url").value)$("#bo-url").value=(p.beobachten||{}).url||"";}
+ $("#pe-notizen").innerHTML=p&&(p.notizen||[]).length?"<ul>"+p.notizen.slice(-30).reverse().map(x=>`<li>${esc(x.text)}</li>`).join("")+"</ul>":"Noch nichts.";
+ $("#archiv").innerHTML=Object.keys(P).filter(k=>P[k].archiviert).map(k=>`<div class="li"><span class="t">${esc(k)} <span class="mut">${esc(P[k].repo||"")}</span></span><button data-reakt="${esc(k)}">Zurückholen</button></div>`).join("")||'<div class="mut">Nichts archiviert.</div>';
+ const c=S.einstellungen||{};if(!["INPUT","TEXTAREA","SELECT"].includes(document.activeElement.tagName)){$("#c-ki").value=c.ki;$("#c-max").value=c.max_schritte;$("#c-bef").value=c.befehle;$("#c-pr").checked=!!c.pruefen;
+ $("#c-auf").value=c.aufwand;$("#c-plan").checked=!!c.plan_modus;$("#c-sb").checked=!!c.sandbox;$("#c-pw").checked=!!c.pr_waechter;$("#c-af").checked=!!c.pr_autofix;$("#c-fr").checked=!!c.fremde_repos;
+ $("#c-erl").value=(c.erlaubt||[]).join(", ");$("#c-ver").value=(c.verboten||[]).join(", ");$("#c-reg").value=c.regeln||"";}}
+async function loadBaum(p){if(!sel)return;try{const j=await post({aktion:"baum",pfad:p});dir=j.pfad;const teile=dir?dir.split("/"):[];
+ $("#bc").innerHTML=`<a data-dir="">${esc(sel)}</a>`+teile.map((t,i)=>` / <a data-dir="${esc(teile.slice(0,i+1).join("/"))}">${esc(t)}</a>`).join("");
+ $("#baum").innerHTML=(dir?`<div class="li" data-dir="${esc(teile.slice(0,-1).join("/"))}">↩ <span class="t">..</span></div>`:"")+j.ordner.map(o=>`<div class="li" data-dir="${esc(o.pfad)}">📁 <span class="t">${esc(o.name)}</span></div>`).join("")+j.dateien.map(f=>`<div class="li ${f.pfad===datei?"sel":""}" data-file="${esc(f.pfad)}">📄 <span class="t">${esc(f.name)}</span><span class="mut">${f.groesse>1024?Math.round(f.groesse/1024)+" KB":f.groesse+" B"}</span></div>`).join("")||'<div class="mut">Leer.</div>';}catch(x){}}
+async function openFile(p){datei=p;const j=await post({aktion:"datei",pfad:p});$("#f-name").textContent=p;$("#f-text").textContent=j.binaer?j.text:j.text.split("\n").map((l,i)=>String(i+1).padStart(5)+"| "+l).join("\n");$$("#baum .li").forEach(e=>e.classList.toggle("sel",e.dataset.file===p));}
+async function loadGh(){if(!sel)return;$("#gh").innerHTML="Lädt…";try{const j=await post({aktion:"github",art:gh});$("#gh").innerHTML=(j.liste||[]).map(x=>`<div class="li"><span class="t">${x.nummer?"#"+x.nummer+" ":""}${esc(x.titel||x.name)}${x.labels&&x.labels.length?" "+x.labels.map(l=>`<span class="pill">${esc(l)}</span>`).join(" "):""}</span>${x.zustand?`<span class="st ${x.ergebnis==="failure"?"fehler":x.ergebnis==="success"?"fertig":"laeuft"}">${esc(x.ergebnis||x.zustand)}</span>`:""}${x.datum?`<span class="mut">${esc(x.datum)}</span>`:""}${gh==="issues"?`<button data-issue="${x.nummer}">Bearbeiten lassen</button>`:""}${x.url?`<a href="${esc(x.url)}" target="_blank">öffnen</a>`:""}</div>`).join("")||'<div class="mut">Nichts.</div>'}catch(x){$("#gh").innerHTML='<div class="mut">'+esc(x.message)+"</div>"}}
+async function loadRepos(){$("#repos").innerHTML='<div class="mut">Lädt…</div>';try{const j=await post({aktion:"repos"});W.repos=j.repos;$("#r-info").textContent=(j.token?"":"Ohne GitHub-Token nur öffentliche Repos. ")+j.repos.length+" Repos";drawRepos()}catch(x){$("#repos").innerHTML='<div class="mut">'+esc(x.message)+"</div>"}}
+function drawRepos(){const f=$("#r-filter").value.toLowerCase();$("#repos").innerHTML=(W.repos||[]).filter(r=>!f||r.repo.toLowerCase().includes(f)||(r.beschreibung||"").toLowerCase().includes(f)).map(r=>`<div class="li"><span class="t"><b>${esc(r.repo)}</b> ${r.privat?'<span class="pill">privat</span>':""}${r.archiviert?'<span class="pill">archiviert</span>':""} <span class="mut">${esc(r.sprache)} · ${esc(r.zuletzt)} · ${esc(r.beschreibung)}</span></span>${r.projekt?`<button data-open="${esc(r.projekt)}">Öffnen</button><button data-akt="${esc(r.repo)}">Aktualisieren</button>`:`<button class="pri" data-con="${esc(r.repo)}">Verbinden</button>`}</div>`).join("")||'<div class="mut">Keine Repos.</div>'}
+async function loadWissen(){const q=new URLSearchParams({text:$("#w-q").value,art:$("#w-art").value,projekt:$("#w-pj").value,sprache:$("#w-spr").value,status:$("#w-st").value});
+ const j=await (await fetch("/j/code/wissen?"+q)).json();const st=j.stats||{};
+ const fill=(id,vals,first,names)=>{const e=$(id),v=e.value;e.innerHTML=`<option value="">${first}</option>`+vals.map(x=>`<option value="${esc(x)}">${esc((names||{})[x]||x)}</option>`).join("");e.value=v};
+ fill("#w-art",Object.keys(st.namen||{}),"alle Arten",st.namen);fill("#w-pj",st.projekte||[],"alle Projekte");fill("#w-spr",st.sprachen||[],"alle Sprachen");
+ $("#w-stats").textContent=Object.entries(st.arten||{}).map(([k,v])=>`${(st.namen||{})[k]||k}: ${v}`).join(" · ")+(st.gehirn?` · im Gehirn: ${st.gehirn}`:"");
+ $("#w-list").innerHTML=(j.liste||[]).map(x=>`<div class="li ${String(x.id)===String(wsel)?"sel":""}" data-w="${x.id}"><span class="pill">${esc((st.namen||{})[x.art]||x.art)}</span><span class="t">${esc(x.titel)}</span><span class="mut">${esc(x.projekt||"")}</span></div>`).join("")||'<div class="mut">Nichts gefunden.</div>';}
+async function openW(id){wsel=id;const x=await (await fetch("/j/code/wissen?id="+encodeURIComponent(id))).json();
+ $("#w-det").innerHTML=`<div class="row"><b style="flex:1">${esc(x.titel)}</b><span class="pill">${esc(x.art)}</span>${x.projekt?`<span class="pill">${esc(x.projekt)}</span>`:""}${x.sprache?`<span class="pill">${esc(x.sprache)}</span>`:""}</div>
+ <div class="mut">${esc(x.quelle||"")} · ${new Date((x.geaendert||x.ts)*1000).toLocaleString("de-DE")}${x.tags?" · "+esc(x.tags):""}${x.aufrufe?" · "+x.aufrufe+"× angesehen":""}</div>
+ <pre class="wrap" id="w-text">${esc(x.inhalt)}</pre><div class="row" style="margin-top:6px"><button id="b-wcopy">Kopieren</button>${String(id).startsWith("g")?"":`<button id="b-wedit">Bearbeiten</button>${x.status==="ok"?'<button id="b-warch">Archivieren</button>':'<button id="b-wback">Wiederherstellen</button>'}`}</div>`;
+ $$("#w-list .li").forEach(e=>e.classList.toggle("sel",e.dataset.w===String(id)));W.cur=x;}
+function editW(x){$("#w-det").innerHTML=`<input id="we-t" style="width:100%" value="${esc(x?x.titel:"")}" placeholder="Titel"><div class="row" style="margin-top:6px"><input id="we-s" placeholder="Sprache" value="${esc(x?x.sprache:"")}"><input id="we-p" placeholder="Projekt" value="${esc(x?x.projekt:sel)}"><input class="grow" id="we-g" placeholder="Stichwörter" value="${esc(x?x.tags:"")}"></div>
+ <textarea id="we-i" style="min-height:260px;margin-top:6px;font:12px ui-monospace,Consolas,monospace">${esc(x?x.inhalt:"")}</textarea><div class="row" style="margin-top:6px"><button class="pri" id="b-wsave" data-id="${x?x.id:""}">Speichern</button></div>`}
+$("#mcp").textContent=location.origin+"/j/code/mcp";$("#vv").textContent=location.origin+"/j/code/vervollstaendigen";
+$("#r-filter").addEventListener("input",drawRepos);
+["#w-art","#w-pj","#w-spr","#w-st"].forEach(i=>$(i).addEventListener("change",loadWissen));let wt;$("#w-q").addEventListener("input",()=>{clearTimeout(wt);wt=setTimeout(loadWissen,300)});
+document.addEventListener("click",async e=>{const a=e.target.closest("a[data-rw],a[data-dir]");if(a){e.preventDefault();
+  if(a.dataset.rw){try{const j=await post({aktion:"zurueck",id:a.dataset.rw,schritt:+a.dataset.n});say(j.meldung)}catch(x){}load()}else loadBaum(a.dataset.dir);return}
+ const li=e.target.closest(".li[data-dir],.li[data-file],.li[data-w]");if(li&&!e.target.closest("button")){if(li.dataset.w)openW(li.dataset.w);else if(li.dataset.file)openFile(li.dataset.file);else loadBaum(li.dataset.dir);return}
  const b=e.target.closest("button");if(!b)return;try{
- if(b.dataset.p){sel=b.dataset.p;await post({aktion:"waehlen",name:sel});}
+ if(b.dataset.top)return setTop(b.dataset.top);
+ if(b.dataset.pt)return setPt(b.dataset.pt);
+ if(b.dataset.gh){gh=b.dataset.gh;$$("[data-gh]").forEach(x=>x.classList.toggle("on",x===b));return loadGh();}
+ if(b.dataset.p){sel=b.dataset.p;dir="";datei="";$("#karte").textContent="–";$("#f-text").textContent="Datei auswählen";await post({aktion:"waehlen",name:sel});if(pt==="dateien")loadBaum("");if(pt==="git")loadGh();}
+ else if(b.dataset.open){sel=b.dataset.open;await post({aktion:"waehlen",name:sel});setTop("projekt");}
+ else if(b.dataset.con){b.disabled=true;say("Verbinde "+b.dataset.con+" …");const j=await post({aktion:"holen",repo:b.dataset.con});sel=j.name;say(j.meldung);loadRepos();}
+ else if(b.dataset.akt){b.disabled=true;const j=await post({aktion:"holen",repo:b.dataset.akt});say(j.meldung);}
+ else if(b.dataset.reakt){await post({aktion:"reaktivieren",name:b.dataset.reakt});say("Wieder aktiv");}
  else if(b.dataset.stop){await post({aktion:"stopp",id:b.dataset.stop});say("Stoppt nach dem laufenden Schritt");}
- else if(b.id==="b-holen"){b.disabled=true;say("Hole Repo…");const j=await post({aktion:"holen",repo:$("#repo").value});sel=j.name;say(j.meldung);}
- else if(b.id==="b-neu"){const j=await post({aktion:"neu",name:$("#neu").value});sel=j.name;}
  else if(b.dataset.frei){await post({aktion:"freigeben",id:b.dataset.frei});say("Plan freigegeben");}
- else if(b.dataset.fort){const t=prompt("Antwort oder Hinweis (leer = einfach weiter)")??"";await post({aktion:"fortsetzen",id:b.dataset.fort,text:t});say("Läuft weiter");}
+ else if(b.dataset.fort){const t=prompt("Antwort, Korrektur oder Hinweis (leer = einfach weiter)")??"";await post({aktion:"fortsetzen",id:b.dataset.fort,text:t});say("Läuft weiter");}
  else if(b.dataset.fork){const t=prompt("Neues Ziel für den Zweig");if(t){await post({aktion:"verzweigen",id:b.dataset.fork,ziel:t});say("Zweig läuft als Gedanke");}}
  else if(b.dataset.fix){const j=await post({aktion:"prs",unter:"reparieren",nummer:+b.dataset.fix});say(j.meldung);}
  else if(b.dataset.pl){await post({aktion:"zeitplan",unter:b.dataset.an,plan:b.dataset.pl});}
- else if(b.id==="b-plan"){await post({aktion:"auftrag",modus:"plan",ziel:$("#ziel").value});$("#ziel").value="";say("Jarvis plant, du gibst frei");}
+ else if(b.dataset.issue){if(confirm("Issue #"+b.dataset.issue+" als Programmier-Auftrag bearbeiten lassen?")){await post({aktion:"issue_auftrag",nummer:+b.dataset.issue});say("Auftrag läuft");setPt("auftraege");}}
+ else if(b.dataset.fa){if(!datei)return say("Erst eine Datei wählen",1);b.disabled=true;$("#f-text").textContent="Prüft…";
+  const j=b.dataset.fa==="nutzer"?await post({aktion:"nutzer",pfad:datei}):await post({aktion:"pruefen",art:b.dataset.fa,pfad:datei});$("#f-text").textContent=j.text;$("#f-text").classList.add("wrap");}
+ else if(b.id==="b-q"){b.disabled=true;show("#q-out","Sucht im ganzen Repo…");const j=await post({aktion:"frage",frage:$("#q").value});show("#q-out",j.text);$("#q-src").textContent=j.quellen&&j.quellen.length?"Quellen: "+j.quellen.join(", "):"";}
+ else if(b.id==="b-sym"){const j=await post({aktion:"symbol",name:$("#sym").value});show("#sym-out",j.text);}
+ else if(b.id==="b-karte"){b.disabled=true;$("#karte").textContent="Erstellt…";const j=await post({aktion:"karte"});$("#karte").textContent=j.text;}
+ else if(b.id==="b-abh"){b.disabled=true;$("#abh").innerHTML='<span class="mut">Prüft PyPI/npm…</span>';const j=await post({aktion:"abhaengigkeiten"});
+  $("#abh").innerHTML=(j.veraltet||[]).length?`<div class="mut">${j.veraltet.length} von ${j.pakete} Paketen haben neuere Versionen</div>`+j.veraltet.map(x=>`<div class="li"><span class="t">${esc(x.paket)} <span class="mut">${esc(x.jetzt||"?")} → ${esc(x.neu)}</span></span>${x.gross?'<span class="pill warn">große Version</span>':""}</div>`).join("")+`<div class="row" style="margin-top:6px"><button id="b-abh-auf">Als Auftrag aktualisieren lassen</button></div>`:`<div class="mut">Alle ${j.pakete} Pakete aktuell (oder nicht prüfbar).</div>`;}
+ else if(b.id==="b-abh-auf"){await post({aktion:"auftrag",modus:"plan",ziel:"Aktualisiere die veralteten Abhängigkeiten (kleine Versionssprünge zuerst), passe den Code an, lass die Tests laufen und nenne Risiken bei großen Versionssprüngen."});say("Plan wird erstellt");setPt("auftraege");}
+ else if(b.id==="b-bo"){b.disabled=true;show("#bo-out","Prüft…");const j=await post({aktion:"beobachten",url:$("#bo-url").value,log:$("#bo-log").value});show("#bo-out",j.text);}
+ else if(b.id==="b-pruef"){b.disabled=true;show("#out","Arbeitet…");const j=await post({aktion:"pruefen",art:$("#art").value,pfad:$("#art-pfad").value,frage:$("#art-frage").value});show("#out",j.text);}
+ else if(b.id==="b-holen"){b.disabled=true;say("Verbinde…");const j=await post({aktion:"holen",repo:$("#repo").value});sel=j.name;say(j.meldung);setTop("projekt");}
+ else if(b.id==="b-repos"){loadRepos();}
+ else if(b.id==="b-neu"){const j=await post({aktion:"neu",name:$("#neu").value});sel=j.name;setTop("projekt");}
+ else if(b.id==="b-start"||b.id==="b-plan"){await post({aktion:"auftrag",modus:b.id==="b-plan"?"plan":"",aufwand:$("#a-auf").value,ziel:$("#ziel").value});$("#ziel").value="";say(b.id==="b-plan"?"Jarvis plant, du gibst frei":"Auftrag läuft als Gedanke");}
  else if(b.id==="b-par"){await post({aktion:"parallel",ziel:$("#ziel").value});$("#ziel").value="";say("Läuft parallel im eigenen Worktree");}
  else if(b.id==="b-prck"){b.disabled=true;const j=await post({aktion:"prs",unter:"pruefen"});say(j.meldung);}
  else if(b.id==="b-zplan"){const j=await post({aktion:"zeitplan",unter:"neu",ziel:$("#z-ziel").value,uhrzeit:$("#z-uhr").value||"07:00"});$("#z-ziel").value="";say(j.meldung);}
- else if(b.id==="b-start"){await post({aktion:"auftrag",ziel:$("#ziel").value});$("#ziel").value="";say("Auftrag läuft als Gedanke");}
- else if(b.id==="b-tests"){b.disabled=true;const j=await post({aktion:"tests"});$("#out").hidden=false;$("#out").textContent=(j.befehl?j.befehl+" → "+(j.rc===0?"bestanden":"fehlgeschlagen")+"\n\n":"")+j.ausgabe;}
- else if(b.id==="b-pruef"){b.disabled=true;$("#out").hidden=false;$("#out").textContent="Prüft…";const j=await post({aktion:"pruefen",art:$("#art").value});$("#out").textContent=j.text;}
+ else if(b.id==="b-tests"){b.disabled=true;const j=await post({aktion:"tests"});show("#t-out",(j.befehl?j.befehl+" → "+(j.rc===0?"bestanden":"fehlgeschlagen")+"\n\n":"")+j.ausgabe);}
  else if(b.id==="b-undo"){const j=await post({aktion:"rueckgaengig"});say(j.meldung);}
  else if(b.id==="b-redo"){const j=await post({aktion:"zurueckholen"});say(j.meldung);}
- else if(b.id==="b-pr"){b.disabled=true;const j=await post({aktion:"pr",titel:$("#prt").value});say("Pull Request offen");$("#out").hidden=false;$("#out").textContent=j.url;}
- else if(b.id==="b-cfg"){await post({aktion:"einstellungen",ki:$("#c-ki").value,max_schritte:+$("#c-max").value,befehle:$("#c-bef").value,pruefen:$("#c-pr").checked,aufwand:$("#c-auf").value,plan_modus:$("#c-plan").checked,sandbox:$("#c-sb").checked,pr_waechter:$("#c-pw").checked,pr_autofix:$("#c-af").checked,erlaubt:$("#c-erl").value,verboten:$("#c-ver").value,regeln:$("#c-reg").value});say("Gespeichert");}
- }catch(x){}finally{b.disabled=false;load();}});
-load();setInterval(()=>{if(!document.hidden)load()},8000);
+ else if(b.id==="b-pr"){b.disabled=true;const j=await post({aktion:"pr",titel:$("#prt").value});say("Pull Request offen");window.open(j.url,"_blank");}
+ else if(b.id==="b-holen-pj"){b.disabled=true;const p=(S.projekte||{})[sel]||{};if(p.repo){const j=await post({aktion:"holen",repo:p.repo});say(j.meldung)}else say("Kein GitHub-Repo verbunden",1);}
+ else if(b.id==="b-br"){const j=await post({aktion:"branch",branch:$("#br").value});say(j.meldung);}
+ else if(b.id==="b-brn"){const j=await post({aktion:"branch",branch:$("#br-neu").value,neu:true});say(j.meldung);$("#br-neu").value="";}
+ else if(b.id==="b-pe"){await post({aktion:"projekt_einst",tests:$("#pe-tests").value,hook_aenderung:$("#pe-h1").value,hook_auftrag:$("#pe-h2").value,url:$("#pe-url").value,log:$("#pe-log").value});say("Gespeichert");}
+ else if(b.id==="b-arch"){if(confirm("Projekt "+sel+" archivieren? Es wird nur ausgeblendet, nichts wird gelöscht.")){await post({aktion:"archivieren",name:sel});sel="";say("Archiviert");}}
+ else if(b.id==="b-wneu"){editW(null);}
+ else if(b.id==="b-wedit"){editW(W.cur);}
+ else if(b.id==="b-wcopy"){await navigator.clipboard.writeText(W.cur.inhalt);say("Kopiert");}
+ else if(b.id==="b-warch"||b.id==="b-wback"){await post({aktion:b.id==="b-warch"?"archiv":"wiederherstellen",id:W.cur.id},"/j/code/wissen");loadWissen();openW(W.cur.id);}
+ else if(b.id==="b-wsave"){const body={titel:$("#we-t").value,inhalt:$("#we-i").value,sprache:$("#we-s").value,projekt:$("#we-p").value,tags:$("#we-g").value};
+  const j=b.dataset.id?await post({aktion:"aendern",id:+b.dataset.id,...body},"/j/code/wissen"):await post({aktion:"neu",art:"schnipsel",...body},"/j/code/wissen");say("Gespeichert");await loadWissen();openW(b.dataset.id||j.id);}
+ else if(b.id==="b-cfg"){await post({aktion:"einstellungen",ki:$("#c-ki").value,max_schritte:+$("#c-max").value,befehle:$("#c-bef").value,pruefen:$("#c-pr").checked,aufwand:$("#c-auf").value,plan_modus:$("#c-plan").checked,sandbox:$("#c-sb").checked,pr_waechter:$("#c-pw").checked,pr_autofix:$("#c-af").checked,fremde_repos:$("#c-fr").checked,erlaubt:$("#c-erl").value,verboten:$("#c-ver").value,regeln:$("#c-reg").value});say("Gespeichert");}
+ }catch(x){}finally{b.disabled=false;if(!b.dataset.top&&!b.dataset.pt&&!b.dataset.gh)load();}});
+$("#q").addEventListener("keydown",e=>{if(e.key==="Enter")$("#b-q").click()});$("#sym").addEventListener("keydown",e=>{if(e.key==="Enter")$("#b-sym").click()});
+if(location.hash==="#wissen")setTop("wissen");else if(location.hash==="#repos")setTop("repos");
+load();setInterval(()=>{if(!document.hidden&&top_==="projekt")load()},8000);
 </script></body></html>"""
 
 
