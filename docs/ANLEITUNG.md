@@ -266,23 +266,24 @@ Per Sprache: „Speichere die Wand als Überwachung“, „Baue die Wand Überwa
 ### Funktionen in Gruppen
 
 Das Menü (PC: **Funktionen**, Handy: **Mehr**) fasst ähnliche Funktionen zusammen. Ein Gruppen-Eintrag öffnet die zuletzt
-benutzte Funktion der Gruppe, oben im Fenster wechselst du mit Reitern:
+benutzte Funktion der Gruppe, oben im Fenster wechselst du mit Reitern. Jede Gruppe öffnet am PC über den ganzen
+Bildschirm (wie 3D-Scan). Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit großen Karten:
 
 | Gruppe | Reiter |
 | --- | --- |
 | Gedächtnis | Gedächtnis · Verlauf · Gehirn |
-| Mitschreiben & Übersetzen | Zuhören · Meeting · Live-Übersetzer (Auswahlmenü) |
+| Mitschreiben & Übersetzen | Zuhören · Meeting · Live-Übersetzer (Karten-Seite) |
 | Server | AMP · Root-Server · Minecraft-Netzwerk · Hacker-Terminal |
 | Geräte | Geräte (ESP) · Knoten · Rabbit R1 · Echo Spot · WLAN-Sensor · Netz-Radar · Signale |
 | Fernwartung | Fernsteuerung · Diagnose |
 | Sicherheit | Sicherheit · Deepfake-Prüfer |
 | Simulieren | Android · Windows · Linux · Standort simulieren · Simulationen |
-| Kamera | Kamera-Fenster · Gesicht & Mimik · Tätigkeiten · Kamera-Analyse (Auswahlmenü) |
+| Kamera | Kamera-Fenster · Gesicht & Mimik · Tätigkeiten · Kamera-Analyse |
 | Kommunikation | Discord-Bots · Mail-Designer |
 | **Develop** | Programmieren · Claude-Aufträge · Sicherheitstests · RE-Labor |
 | Labore | Verbund-Geist · Daten-Labor · Acumen · Digitaler Zwilling |
 | Kreativ | 3D-Scan · Avatar-Modus · Crucible (3D-Szenen) |
-| Anzeige | Anzeige · Monitorwand · Bildschirm · Weltblick (Auswahlmenü) |
+| Anzeige | Anzeige · Monitorwand · Bildschirm · Weltblick (Karten-Seite) |
 | KI & Stimme | KI-Werkzeuge · Stimme |
 
 Alles Bisherige geht weiter: „Öffne AMP“, Widgets, Favoriten/Leiste, Kacheln „Schnellstart“, Wand-Ansichten, „Zuletzt offen“.
