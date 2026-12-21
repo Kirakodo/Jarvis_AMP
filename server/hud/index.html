@@ -7671,7 +7671,10 @@ function loadVoices() {
 speechSynthesis.onvoiceschanged = loadVoices;
 /* ---- Stimm-Voreinstellungen ---- */
 // voice/speaker optional: ohne Angabe bleibt die gewählte Stimme
+const FX_KEYS_INIT = ["tempo", "pitch", "expr", "pause", "reverb", "metal", "chorus", "bass", "treble", "volume"];
 const VOICE_PRESETS = {
+  // lokal (Piper Thorsten), ohne Computer-Effekte: mehr Betonung (expr), freierer Rhythmus, ruhige Pausen zwischen Sätzen
+  natuerlich: { name: "Natürlich",     voice: "", tempo: 0.98, pitch: 1.00, expr: 0.80, pause: 0.28, reverb: 0.03, metal: 0.00, chorus: 0.00, bass: 1,  treble: 1,  volume: 0.95 },
   jarvis:     { name: "Jarvis",        tempo: 1.05, pitch: 0.94, expr: 0.55, pause: 0.12, reverb: 0.18, metal: 0.22, chorus: 0.15, bass: 2,  treble: 3,  volume: 0.9 },
   neutral:    { name: "Neutral",       tempo: 1.00, pitch: 1.00, expr: 0.67, pause: 0.20, reverb: 0.00, metal: 0.00, chorus: 0.00, bass: 0,  treble: 0,  volume: 0.9 },
   hologramm:  { name: "Hologramm",     tempo: 1.00, pitch: 0.97, expr: 0.50, pause: 0.15, reverb: 0.35, metal: 0.38, chorus: 0.45, bass: 0,  treble: 4,  volume: 0.9 },
@@ -7685,13 +7688,18 @@ const VOICE_PRESETS = {
   kampf:      { name: "Kampfmodus",    voice: "de_DE-thorsten_emotional-medium", speaker: "angry", tempo: 1.10, pitch: 0.93, expr: 0.60, pause: 0.08, reverb: 0.15, metal: 0.40, chorus: 0.00, bass: 5, treble: 3, volume: 1.0 },
   frech:      { name: "Frech & witzig", voice: "de_DE-thorsten_emotional-medium", speaker: "amused", tempo: 1.06, pitch: 1.00, expr: 0.75, pause: 0.12, reverb: 0.08, metal: 0.05, chorus: 0.00, bass: 1, treble: 2, volume: 0.9 },
   irisch:     { name: "Irisch, warm",  voice: "irisch-warm", tempo: 1.00, pitch: 1.00, expr: 0.60, pause: 0.18, reverb: 0.06, metal: 0.00, chorus: 0.00, bass: 1, treble: 1, volume: 0.95 },
-  natuerlich: { name: "Natürlich",     voice: "ms-florian", tempo: 1.00, pitch: 1.00, expr: 0.67, pause: 0.15, reverb: 0.04, metal: 0.00, chorus: 0.00, bass: 1, treble: 0, volume: 0.95 },
   nacht:      { name: "Nachtmodus",    voice: "de_DE-thorsten_emotional-medium", speaker: "sleepy", tempo: 0.90, pitch: 0.92, expr: 0.40, pause: 0.30, reverb: 0.20, metal: 0.00, chorus: 0.10, bass: 3, treble: -2, volume: 0.7 },
 };
-const FX_KEYS = ["tempo", "pitch", "expr", "pause", "reverb", "metal", "chorus", "bass", "treble", "volume"];
-if (!settings.fx) { settings.fx = { ...VOICE_PRESETS.jarvis }; delete settings.fx.name; }
+const FX_KEYS = FX_KEYS_INIT;
+if (!settings.fx) { settings.fx = { ...VOICE_PRESETS.natuerlich }; delete settings.fx.name; delete settings.fx.voice; }
 if (!settings.engine) settings.engine = "piper";
-if (!settings.preset) settings.preset = "jarvis";
+if (!settings.preset) settings.preset = "natuerlich";
+/* 21.12.: Standard-Stimme jetzt „Natürlich“ (ohne Metall-/Chorus-Effekt, mehr Betonung). Einmalig umstellen, wer noch die alte
+   Standard-Voreinstellung „Jarvis“ hat; „Jarvis“ bleibt wählbar. Geht über SHARED auf alle Geräte. */
+if (!settings.voiceNat1) {
+  settings.voiceNat1 = true;
+  if (settings.preset === "jarvis" && !settings.piperVoice) { settings.preset = "natuerlich"; FX_KEYS_INIT.forEach(k => settings.fx[k] = VOICE_PRESETS.natuerlich[k]); settings._voiceMigr = true; }
+}
 if (settings.piperVoice === undefined) settings.piperVoice = "";   // "" = Standard des Sprachdienstes
 if (settings.piperSpeaker === undefined) settings.piperSpeaker = "";
 
@@ -7876,7 +7884,7 @@ function applyVoicePreset(key, probe = true) {
   const preset = VOICE_PRESETS[key]; if (!preset) return false;
   settings.fx = {}; FX_KEYS.forEach(k => settings.fx[k] = preset[k]);
   settings.preset = key;
-  if (preset.voice) { settings.engine = "piper"; settings.piperVoice = preset.voice; settings.piperSpeaker = preset.speaker || ""; }
+  if ("voice" in preset) { settings.engine = "piper"; settings.piperVoice = preset.voice; settings.piperSpeaker = preset.speaker || ""; }
   else if (key === "jarvis") { settings.piperVoice = ""; settings.piperSpeaker = ""; }
   saveSettings(); applyFx(); renderLab(); renderPiperVoices(); voiceShare();
   if (probe) ensureVoice(settings.piperVoice).then(ok => ok && speak($("#lab-text").value));
@@ -7914,7 +7922,6 @@ function renderPiperVoices() {
   const off = settings.engine !== "piper";
   $("#piper-voice-row").classList.toggle("disabled", off); $("#piper-speaker-row").classList.toggle("disabled", off);
   const st = $("#piper-voice-state");
-  if (v && v.cloud && v.id !== "irisch-warm") { st.textContent = "Online-Stimme von Microsoft: Text geht zum Sprechen an Microsoft. Ohne Netz spricht Piper."; return; }
   if (v && v.cloud) { irischHint(st); return; }
   st.textContent = v && v.status && v.status !== "laedt" ? "Laden fehlgeschlagen: " + v.status.replace(/^Fehler: /, "")
     : v && v.status === "laedt" ? "Stimme wird geladen, das dauert je nach Leitung bis zu einer Minute…"
@@ -7950,7 +7957,7 @@ async function irischHint(st) {
 }
 $("#opt-piper-voice").onchange = async e => {
   settings.piperVoice = e.target.value === "de_DE-thorsten-high" ? "" : e.target.value;
-  if (/^(irisch-warm|ms-)/.test(e.target.value) && settings.engine !== "piper") { settings.engine = "piper"; renderLab(); }
+  if (e.target.value === "irisch-warm" && settings.engine !== "piper") { settings.engine = "piper"; renderLab(); }
   const v = voiceCat.voices.find(x => x.id === e.target.value); settings.piperSpeaker = v && v.speakers ? "neutral" : "";
   saveSettings(); renderPiperVoices(); voiceShare();
   if (await ensureVoice(settings.piperVoice)) speak($("#lab-text").value);
@@ -28212,6 +28219,7 @@ const SHARED = (() => {
     }, 600);
   }
   async function pull() {
+    const migr = !!settings._voiceMigr;   // Stimme gerade auf „Natürlich“ umgestellt: Server-Stimme nicht drüberschreiben, sondern verteilen
     try {
       const r = await fetch("/j/hud/shared", { cache: "no-store" }); if (!r.ok) return;
       const j = await r.json();
@@ -28219,7 +28227,7 @@ const SHARED = (() => {
       if (!(+j.ts > ts)) return;
       ts = +j.ts; localStorage.setItem(TS, String(ts));
       const v = j.vals || {}; let changed = false, wake = false, wx = false, voice = false;
-      for (const k of KEYS) if (v[k] !== undefined && JSON.stringify(settings[k]) !== JSON.stringify(v[k])) {
+      for (const k of KEYS) if (v[k] !== undefined && !(migr && VOICE_KEYS.includes(k)) && JSON.stringify(settings[k]) !== JSON.stringify(v[k])) {
         if (k === "fx") { settings.fx = { ...(settings.fx || {}), ...v.fx }; } else settings[k] = v[k];
         changed = true; if (k === "wakeWord") wake = true; if (k === "city" || k === "wx") wx = true; if (VOICE_KEYS.includes(k)) voice = true;
       }
@@ -28230,6 +28238,7 @@ const SHARED = (() => {
       try { if (wx) loadWeather(); } catch {}
       try { if (voice) { applyFx(); renderLab(); renderPiperVoices(); } } catch {}
     } catch {}
+    finally { if (migr) { delete settings._voiceMigr; try { saveSettings(); } catch {} push(); } }
   }
   /* Änderung im Reiter „Alle Geräte“ (Klick, Tippen oder per Sprache) -> auf den Server */
   document.addEventListener("change", e => {

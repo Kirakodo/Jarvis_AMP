@@ -1137,10 +1137,6 @@ VOICE_CATALOG = [
     {"id": "en_GB-alan-medium", "name": "Alan (britisch)", "info": "Englisch – deutscher Text klingt nach britischem Butler", "mb": 61},
     # Online-Stimme (kein Piper-Modell): fertige KI-Stimme, weiblich, ruhig, leicht irisch. Kein Klon einer echten Person.
     {"id": "irisch-warm", "name": "Irisch, warm", "info": "weiblich, ruhig, leicht irischer Akzent – online, Deutsch + Englisch", "mb": 0, "cloud": True},
-    # Natürliche Neural-Stimmen von Microsoft (gratis, ohne Schlüssel, online). Ohne Netz spricht die passende Piper-Stimme.
-    {"id": "ms-florian", "name": "Florian (natürlich)", "info": "männlich, menschliche Betonung – online, Microsoft", "mb": 0, "cloud": True},
-    {"id": "ms-conrad", "name": "Conrad (natürlich)", "info": "männlich, ruhig und tief – online, Microsoft", "mb": 0, "cloud": True},
-    {"id": "ms-seraphina", "name": "Seraphina (natürlich)", "info": "weiblich, warm – online, Microsoft", "mb": 0, "cloud": True},
 ]
 _VOICE_IDS = {v["id"] for v in VOICE_CATALOG}
 _voice_jobs: dict[str, str] = {}   # id -> "laedt" | "Fehler: ..."
@@ -1210,9 +1206,7 @@ async def voice_install(request: Request):
 #      oder fest per Voice-ID (irisch_voice_id); Modell multilingual -> auch Deutsch mit irischem Klang.
 #   2. Microsoft Neural (edge-tts, ohne Schlüssel): Englisch = en-IE-EmilyNeural (irisch), Deutsch = warme Frauenstimme.
 #   3. Sonst Piper „Kerstin“ (lokal), damit Jarvis nie stumm bleibt.
-MS_VOICES = {"ms-florian": ("de-DE-FlorianMultilingualNeural", "de_DE-thorsten-high"),
-             "ms-conrad": ("de-DE-ConradNeural", "de_DE-thorsten-high"),
-             "ms-seraphina": ("de-DE-SeraphinaMultilingualNeural", "de_DE-kerstin-low")}
+MS_VOICES: dict[str, tuple[str, str]] = {}   # 21.12. Sven: Standard bleibt lokal (Piper), keine weiteren Online-Stimmen
 _CLOUD_VOICES = {"irisch-warm"} | set(MS_VOICES)
 IRISCH_ERSATZ = "de_DE-kerstin-low"
 
@@ -52977,8 +52971,8 @@ TEL_PIPER = os.environ.get("JARVIS_TEL_PIPER", "de_DE-thorsten-high")
 # Wann anrufen, je Art: aus | sofort | spaeter (erst Push, Anruf nur, wenn du in tel_warte Minuten nicht reagierst)
 TEL_MODI = {"aus": "nicht anrufen", "sofort": "sofort anrufen", "spaeter": "erst Push, Anruf nur ohne Reaktion"}
 TEL_TEMPO = {"langsam": 0.85, "normal": 0.93, "schnell": 1.02}   # am Telefon etwas ruhiger als im HUD: besser zu verstehen
-# Wie die HUD-Voreinstellung „Jarvis“ (index.html VOICE_PRESETS.jarvis), falls kein Gerät eigene Werte hat
-TEL_FX_JARVIS = {"tempo": 1.05, "pitch": 0.94, "expr": 0.55, "pause": 0.12, "metal": 0.22}
+# Wie die HUD-Voreinstellung „Natürlich“ (index.html VOICE_PRESETS.natuerlich), falls kein Gerät eigene Werte hat
+TEL_FX_JARVIS = {"tempo": 0.98, "pitch": 1.0, "expr": 0.8, "pause": 0.28, "metal": 0.0}   # wie HUD-Voreinstellung „Natürlich“
 TEL_PIPER_MAX_S = float(os.environ.get("JARVIS_TEL_PIPER_MAX", "6"))   # länger: diesmal Ersatzstimme (Twilio wartet nicht ewig)
 SECRET_FIELDS |= {"tel_key"}
 PLAIN_FIELDS |= {"tel_use", "tel_anbieter", "tel_nummer", "tel_weg", "tel_url", "tel_stimme", "tel_wann", "tel_ruhe", "tel_ruhe_von",
