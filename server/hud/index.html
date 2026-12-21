@@ -35775,6 +35775,8 @@ HOLOSET.load();
   body.mobile :is(.drawer-body, .dlg-body, .lab-body, .sw-body) :is(img, video, iframe, svg, canvas) { max-width: 100%; }
   /* 3D-Kreis (Auge …) ist 124 % groß und ragte am Handy ein paar Pixel über den Rand */
   body.mobile :is(.core-wrap, [data-panel="core"]) { overflow-x: clip; }
+  /* Schnellknöpfe unter dem Kreis (Handy) nur auf der Hauptansicht, nie über offenen Fenstern/Gruppen/Einstellungen (Sven 21.12.) */
+  body.mobile.qc-zu .qc-float { display: none !important; }
   body.mobile .tk-nsy { overflow-y: hidden !important; } body.mobile .tk-nsx { overflow-x: hidden !important; }
 </style>
 <script id="noscroll">
@@ -35817,7 +35819,22 @@ HOLOSET.load();
   }
   addEventListener("touchstart", ab, { capture: true, passive: true });
   addEventListener("pointerdown", e => { if (e.pointerType !== "mouse") ab(e); }, { capture: true, passive: true });
-  window.NOSCROLL = { fix, pruefe, zoom };
+  /* Schnellknöpfe (#qc-float) schweben am Handy über allem: nur zeigen, wenn darunter wirklich die Hauptansicht liegt.
+     Prüft die Stelle der Leiste – egal welches Fenster, welche Gruppe, Ansicht oder Einstellung offen ist (auch neue). */
+  const unterHaupt = (x, y) => { const qf = document.getElementById("qc-float");
+    for (const el of document.elementsFromPoint(x, y)) { if (qf && qf.contains(el)) continue;
+      return el === document.documentElement || el === document.body || !!el.closest('#grid [data-panel="core"]') || el.id === "grid"; }
+    return true; };
+  function qcPruefen() { if (!document.body) return; const qf = document.getElementById("qc-float");
+    if (!mob() || !qf) { document.body.classList.remove("qc-zu"); return; }
+    const y = innerHeight - (parseFloat(getComputedStyle(qf).bottom) || 100) - 30, m = innerWidth / 2;
+    const frei = [m - 130, m, m + 130].every(x => unterHaupt(Math.max(2, Math.min(innerWidth - 2, x)), y));
+    if (document.body.classList.contains("qc-zu") === frei) document.body.classList.toggle("qc-zu", !frei); }
+  let qcT = 0; const qcBald = () => { if (!qcT) qcT = setTimeout(() => { qcT = 0; qcPruefen(); }, 120); };
+  new MutationObserver(qcBald).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden", "open"] });
+  addEventListener("click", () => setTimeout(qcPruefen, 350), { capture: true, passive: true });
+  addEventListener("resize", qcBald); setInterval(qcPruefen, 1500); setTimeout(qcPruefen, 300);
+  window.NOSCROLL = { fix, pruefe, zoom, qcPruefen };
 })();
 </script>
 </body>

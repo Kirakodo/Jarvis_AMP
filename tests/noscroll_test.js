@@ -13,6 +13,7 @@ ok(java.includes("web.setOverScrollMode(View.OVER_SCROLL_NEVER)"), "App: WebView
 ok(java.includes("s.setSupportZoom(false)"), "App: WebView zoomt nicht");
 ok(/<meta name="viewport" content="[^"]*maximum-scale=1, user-scalable=no/.test(s), "Seite nicht zoombar");
 ok(/body\.mobile :is\(\.core-wrap, \[data-panel="core"\]\) \{ overflow-x: clip; \}/.test(s), "3D-Kreis ragt nicht über den Rand");
+ok(/body\.mobile\.qc-zu \.qc-float \{ display: none !important; \}/.test(s) && /function qcPruefen\(\)/.test(s) && /closest\('#grid \[data-panel="core"\]'\)/.test(s), "Schnellknöpfe nur über der Hauptansicht, nie über Fenstern");
 // Logik: kleine Überstände sperren, große freigeben, Leisten (≤ 96 px) seitwärts nicht anfassen
 const js = s.slice(sc, s.indexOf("</script>", sc));
 const p0 = js.indexOf("const KLEIN_Y"), p1 = js.indexOf("function ab(e)");
