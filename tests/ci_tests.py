@@ -89,6 +89,8 @@ TESTS: list[dict] = [
     dict(name="App-Überwachung devsven.de (Apps im Detail, Zugänge, Attrappe)", cmd=[["py", "tests/dsv_test.py"]], s=46),
     dict(name="Nemotron 3.5 (lokales Modell vor Claude, Selbsttest, Attrappe)", cmd=[["py", "tests/nemotron_test.py"]], s=61),
     dict(name="KI-Reihenfolge (alle KIs inkl. Nemotron, an/aus, Attrappe)", cmd=[["py", "tests/ki_reihenfolge_test.py"]], s=31),
+    dict(name="Qwen 4 unzensiert (Selbst-Einrichtung, Rückfall, Sprache, Attrappe)", cmd=[["py", "tests/unzensiert_test.py"]], s=40),
+    dict(name="KI je Aufgabe (Modell je Aufgabe, Steckbrief, Optimieren, Sprache, Attrappe)", cmd=[["py", "tests/ki_aufgaben_test.py"]], s=35),
     dict(name="Android-Handys: Google Play als Option (HUD, Sprache, Umschalter)", on="linux",
          cmd=[["py", "tests/android_gplay_test.py"], ["bash", "tests/android_gplay_ctl_test.sh"]], s=10),
     dict(name="Fragen zum Verlauf (gezielt suchen, kurzer Kontext, keine abgeschnittenen Antworten)", cmd=[["py", "tests/verlauf_test.py"]], s=42),
