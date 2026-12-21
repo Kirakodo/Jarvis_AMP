@@ -2186,6 +2186,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .sw-busy { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font: 600 13px var(--mono); background: rgba(var(--dk-rgb),.6); z-index: 2; }
   .sw-web { display: flex; flex-direction: column; height: 100%; }
   .sw-web iframe { flex: 1; border: 0; background: #fff; }
+  .sw-web.sw-intern iframe { background: var(--surf, var(--bg)); color-scheme: dark; }
   .msg .content a.md-link { display: inline-block; margin-top: 4px; padding: 6px 12px; border: 1px solid var(--accent); border-radius: 8px; color: var(--accent); text-decoration: none; }
 /* ================= Holo-Desk (Kamera als Hintergrund, Fenster mit den Händen) ================= */
 #holo{position:fixed;inset:0;z-index:9000;background:#03070d;color:#cfefff;font-family:inherit;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
@@ -16607,6 +16608,34 @@ const VSET = {
    Fenster: an der Kopfzeile ziehen, an den Rändern/Ecken in der Größe ändern, an den Bildschirmrand ziehen = andocken
    (Hälfte, Viertel, oben = maximiert), Knöpfe: durchsichtig (nur der Inhalt, z. B. PNG über ein anderes Fenster legen),
    andocken, eigenes Fenster (PC), verkleinern, maximieren, schließen. Offene Fenster bleiben nach dem Neuladen erhalten. */
+/* ================= Jarvis-Design für eigene Seiten im Fenster (FTHEME) =================
+   Seiten vom eigenen Server (/j/…) laufen im Anzeige-Fenster als iframe. Sie bringen eigene Farben mit (Cyan, teils
+   durchsichtiger Hintergrund -> weiß). Nach dem Laden bekommt jede solche Seite das aktuelle Farbthema: Hintergrund, Text,
+   Akzent, Linien und Schrift wie im HUD. Bei Themawechsel werden offene Seiten nachgezogen. */
+const FTHEME = (() => {
+  const intern = u => { u = String(u || ""); return /^\/j\//.test(u) || u.startsWith(location.origin + "/j/"); };
+  function css() {
+    const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
+    const acc = v("--accent") || "#22d3ee", txt = v("--text") || "#cfeff7", mut = v("--muted") || "#7fa9b8", line = v("--line") || "rgba(34,211,238,.16)",
+      ls = v("--line-strong") || line, bg = v("--surf") || v("--bg") || "#0b1520", hi = v("--hi") || "#e6fdff", rgb = v("--acc-rgb") || "34, 211, 238";
+    const font = getComputedStyle(document.body).fontFamily;
+    return `:root{color-scheme:dark;--acc:${acc};--accent:${acc};--txt:${txt};--text:${txt};--mut:${mut};--muted:${mut};--line:${line};--ls:${ls};--hi:${hi};--bg:${bg};--acc-rgb:${rgb}}
+html{background:${bg} !important}body{font-family:${font} !important}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:rgba(${rgb},.25);border-radius:8px}::-webkit-scrollbar-track{background:transparent}`;
+  }
+  function apply(f) {
+    try {
+      const doc = f.contentDocument; if (!doc || !doc.head) return;
+      let st = doc.getElementById("jarvis-thema");
+      if (!st) { st = doc.createElement("style"); st.id = "jarvis-thema"; doc.head.appendChild(st); }
+      st.textContent = css();
+    } catch {}
+  }
+  const all = () => document.querySelectorAll("iframe[data-jt]").forEach(apply);
+  let t = 0;
+  new MutationObserver(() => { clearTimeout(t); t = setTimeout(all, 120); }).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-theme"] });
+  return { intern, apply, all, css };
+})();
 const SHOW = (() => {
   const KEY = "jarvis-show-v1", MAX_WIN = 40, GAP = 8, SNAP = 14;
   const S = { wins: new Map(), z: 10, seq: 0, drag: null };
@@ -16931,6 +16960,14 @@ const SHOW = (() => {
     },
     web(W, body, d) {
       const u = safeUrl(d.url);
+      /* Sven (21.12.): Jarvis-eigene Seiten (/j/…, z. B. Programmieren, Claude-Aufträge, Verbund-Geist, Crucible) sehen aus wie
+         Jarvis: keine Pfadleiste, kein „Bleibt das Fenster leer“, kein weißer Hintergrund, Farben/Schrift vom aktuellen Farbthema.
+         Gilt für jede Seite vom eigenen Server, auch neue (FTHEME). Die Leisten gibt es nur noch für fremde Seiten. */
+      if (FTHEME.intern(u)) {
+        body.innerHTML = `<div class="sw-web sw-intern"><iframe src="${esc(u)}" title="${esc(d.title)}" data-jt="1" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation allow-downloads"></iframe></div>`;
+        const f = body.querySelector("iframe"); f.addEventListener("load", () => FTHEME.apply(f));
+        return;
+      }
       body.innerHTML = `<div class="sw-web"><div class="sw-tools"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(u)}</span>
         <a href="${esc(u)}" target="_blank" rel="noopener">Im Browser öffnen</a></div>
         <iframe src="${esc(u)}" title="${esc(d.title)}" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"></iframe>
@@ -34595,14 +34632,50 @@ const HUB = (() => {
     const vid = id === "spot" && el.classList.contains("geraet-r1") && ms.includes("r1") ? "r1" : id;  // Spot-Fenster zeigt gerade die R1-Ansicht
     const html = ms.map(m => { const a = ACT(m); return `<button type="button" data-hubtab="${m}" class="${m === vid ? "on" : ""}" title="${esc(a.n)}"><svg class="i"><use href="#${a.i}"/></svg><span>${esc(a.n)}</span></button>`; }).join("");
     if (el.matches("section.dlg") && !el.classList.contains("hub-win")) el.classList.add("hub-win");   // PC: alle Fenster einer Gruppe gleich groß, kein Springen beim Laden/Wechseln
-    if (s && s.dataset.k === vid + "|" + ms.join(",")) return;
+    if (s && s.dataset.k === vid + "|" + ms.join(",")) { kopf(el, id, s); return; }
     if (!s) {
       const head = headOf(el); if (!head) return;
       s = document.createElement("div"); s.className = "hub-tabs"; s.setAttribute("aria-label", h.n);
       head.after(s);
     }
     s.dataset.k = vid + "|" + ms.join(","); s.dataset.from = id; s.innerHTML = html;
+    kopf(el, id, s);
   }
+  /* ---- Gleiche Kopfzeile in jedem Gruppen-Fenster (Sven 21.12.: „Überschriften überall, alles gleich“) ----
+     Wie bei Sicherheitstests: große Überschrift in Akzentfarbe (Symbol + Name), rechts „Neu laden“.
+     Dialoge ohne diesen Stil bekommen ihn (Klasse devx), fehlt „Neu laden“, kommt ein Knopf dazu.
+     Anzeige-Fenster (Programmieren, Claude-Aufträge, Kamera …) bekommen die Kopfzeile unter dem Fensterkopf. */
+  const RELOAD = '[data-hubre], [aria-label="Neu laden"], [title="Neu laden"], [aria-label^="Aktualis"], [title^="Aktualis"], [data-act$="-reload"], [data-act$="-refresh"]';
+  function kopf(el, id, s) {
+    const a = ACT(id); if (!a) return;
+    const reBtn = () => `<button type="button" class="icon-btn" data-hubre="${id}" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>`;
+    if (el.classList.contains("sw")) {
+      let k = el.querySelector(":scope > .hub-head");
+      if (k && k.dataset.id === id) return;
+      if (!k) { k = document.createElement("div"); k.className = "hub-head"; s.before(k); }
+      k.dataset.id = id;
+      k.innerHTML = `<h2><svg class="i"><use href="#${a.i}"/></svg>${esc(a.n)}</h2><span class="hub-head-sp"></span>${reBtn()}`;
+      return;
+    }
+    const head = headOf(el); if (!head) return;
+    if (!el.classList.contains("devx") && !el.matches("#s3, #kg, #wb")) el.classList.add("devx", "hub-devx");
+    if (!head.querySelector(RELOAD)) {
+      const x = [...head.querySelectorAll("button")].pop();
+      const t = document.createElement("template"); t.innerHTML = reBtn();
+      if (x && /schlie|close|zur[uü]ck/i.test((x.getAttribute("aria-label") || "") + (x.title || "") + (x.dataset.act || ""))) x.before(t.content.firstChild); else head.append(t.content.firstChild);
+    }
+  }
+  function neuLaden(id) {
+    const v = V(), W = webWin(id);
+    if (W) {
+      const f = W.el.querySelector("iframe");
+      if (f) { try { f.contentWindow.location.reload(); } catch { f.src = f.src; } return; }
+      SHOW.close(W.id, true); runAct(id); setTimeout(() => big(webWin(id)), 300); return;
+    }
+    if (v && v.FE(id)) { document.body.classList.add("hub-swap"); v.close(id); setTimeout(() => { v.open(id); requestAnimationFrame(() => document.body.classList.remove("hub-swap")); }, 40); return; }
+    runAct(id);
+  }
+  document.addEventListener("click", e => { const b = e.target.closest("[data-hubre]"); if (!b) return; e.preventDefault(); e.stopPropagation(); neuLaden(b.dataset.hubre); toast("Neu geladen", "ok"); }, true);
   document.addEventListener("click", e => {
     const b = e.target.closest(".hub-tabs [data-hubtab]"); if (!b) return;
     e.preventDefault(); e.stopPropagation();
@@ -34673,6 +34746,15 @@ const HUB = (() => {
   body.hub-swap section.dlg.hub-win { transition: none !important; animation: none !important; }
   body.mobile .hub-tabs > button { padding: 7px 11px; font-size: 13px; }
   /* Auswahlmenü (Gruppe Anzeige) */
+  /* Kopfzeile in Anzeige-Fenstern einer Gruppe: wie .devx .drawer-head (Sicherheitstests) */
+  .sw > .hub-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px; flex: none; position: relative; border-bottom: 1px solid var(--line);
+    background: linear-gradient(90deg, rgba(var(--acc-rgb), .12), transparent 70%); }
+  .sw > .hub-head::after { content: ""; position: absolute; left: 0; bottom: -1px; height: 1px; width: 38%; background: linear-gradient(90deg, var(--accent), transparent); box-shadow: 0 0 8px var(--accent); }
+  .sw > .hub-head h2 { margin: 0; display: flex; align-items: center; gap: 10px; min-width: 0; font: 600 16px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent);
+    text-shadow: 0 0 14px rgba(var(--acc-rgb), .5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sw > .hub-head h2 svg { width: 20px; height: 20px; flex: none; filter: drop-shadow(0 0 6px rgba(var(--acc-rgb), .6)); }
+  .sw > .hub-head .hub-head-sp { flex: 1; }
+  .sw.clear > .hub-head { display: none; }
   /* Gruppen-Seite (Mitschreiben, Anzeige): ganzer Bildschirm wie 3D-Scan, große Karten je Funktion */
   .hub-page { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; background: var(--surf, #07111d); }
   .hub-page[hidden] { display: none !important; }

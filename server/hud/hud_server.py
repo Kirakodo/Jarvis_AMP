@@ -2479,6 +2479,35 @@ async def _track_use(request: Request, call_next):
     return await call_next(request)
 
 
+# Feste Regel: jedes Server-Fenster (/j/…/fenster) startet dunkel im Jarvis-Look, nie weiß.
+# Das HUD legt beim Öffnen zusätzlich das aktuelle Farbthema darüber (Modul FTHEME in index.html).
+JARVIS_FENSTER_BASIS = ('<style id="jarvis-basis">html{color-scheme:dark;background:#050b14 !important}'
+                        'body{background:transparent;color:#d8ecff}</style>')
+
+
+@app.middleware("http")
+async def _jarvis_fenster_basis(request: Request, call_next):
+    resp = await call_next(request)
+    p = request.url.path
+    if request.method != "GET" or not (p.startswith("/j/") and p.rstrip("/").endswith("/fenster")):
+        return resp
+    if "text/html" not in (resp.headers.get("content-type") or ""):
+        return resp
+    body = b""
+    async for chunk in resp.body_iterator:
+        body += chunk if isinstance(chunk, bytes) else chunk.encode()
+    try:
+        html = body.decode("utf-8")
+    except UnicodeDecodeError:
+        html = None
+    if html is not None and 'id="jarvis-basis"' not in html:
+        i = html.lower().find("<head>")
+        html = html[:i + 6] + JARVIS_FENSTER_BASIS + html[i + 6:] if i >= 0 else JARVIS_FENSTER_BASIS + html
+        body = html.encode("utf-8")
+    hdr = {k: v for k, v in resp.headers.items() if k.lower() != "content-length"}
+    return Response(content=body, status_code=resp.status_code, headers=hdr, media_type=resp.media_type)
+
+
 def _srv_autoupdate_on() -> bool:
     return bool(_as_settings().get("server_autoupdate", True))
 
