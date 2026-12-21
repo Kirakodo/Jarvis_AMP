@@ -34046,6 +34046,14 @@ const HUB = (() => {
   function swap(from, to) {
     if (from === to) return;
     const v = V(); if (!v) return runAct(to);
+    /* Ziel ohne eigene Ansicht (Web-Fenster vom Server wie Programmieren oder Verbund-Geist): v.open/toWindow kennen es nicht
+       und taten nichts (Sven 21.12.: „die neuen Sachen tun nichts, wenn ich sie anklicke“). Dann normal öffnen, alte schließen. */
+    if (!v.FE(to)) {
+      runAct(to);
+      const W0 = v.winOf(from);
+      setTimeout(() => { try { if (W0) { if (SHOW.get(W0.id)) SHOW.close(W0.id, true); } else if (v.isOpen(from)) v.close(from); } catch {} }, 0);
+      return;
+    }
     const my = ++swapping;
     const W = v.winOf(from);
     if (W) {
