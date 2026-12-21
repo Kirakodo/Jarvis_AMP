@@ -30,6 +30,10 @@ window.JTHEMES = [
     text: "#e2dcf3", muted: "#9f95bf", panel: "22, 16, 40", dk: "6, 4, 14", glow: "90, 52, 180", ga: .22 },
   { id: "kupfer", n: "Kupfer", accent: "#e8963f", bg: "#0a0603", bg2: "#1e1108", surf: "#170e07", sel: "#2a1a0c", selOn: "#6b3d14", deep: "#070402", onAcc: "#1c0d02", hi: "#fff3e6",
     text: "#f0e2d2", muted: "#b69c82", panel: "32, 20, 10", dk: "10, 6, 3", glow: "150, 80, 20", ga: .2 },
+  /* Karmesin: schwarzer Stahl mit tiefrotem Glühen (roter Look des Verbund-Geists, ohne Film-Bilder) */
+  { id: "karmesin", n: "Karmesin (roter Look)", accent: "#ff3b4e", ring: "#ff5563", bg: "#030203", bg2: "#14070a", surf: "#120a0c", sel: "#22100f", selOn: "#7a1622", deep: "#020102", onAcc: "#1a0306", hi: "#fff0f1",
+    text: "#ece3e4", muted: "#a8979a", panel: "26, 16, 19", dk: "6, 3, 4", glow: "200, 20, 40", ga: .26,
+    bgimg: "radial-gradient(120% 55% at 50% 112%, rgba(200,20,40,.55), rgba(90,8,18,.25) 45%, transparent 75%), linear-gradient(180deg, #000 0%, #070304 55%, #1c0509 100%)" },
   { id: "graphit", n: "Graphit", accent: "#c8ced8", bg: "#070708", bg2: "#141518", surf: "#121316", sel: "#1d1f24", selOn: "#3a3e48", deep: "#040405", onAcc: "#0b0c0e", hi: "#ffffff",
     text: "#e4e6ea", muted: "#9a9ea8", panel: "24, 25, 29", dk: "7, 7, 9", glow: "90, 95, 110", ga: .16 },
 ];
@@ -33528,7 +33532,7 @@ const HUB = (() => {
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
     { id: "g-kamera", n: "Kamera", i: "i-cam", g: "tools", hub: ["camwin", "mimik", "vrules", "vxwin"], menu: true, noName: true, say: ["kamera-gruppe", "kamera-werkzeuge", "kamera-funktionen", "kamerawerkzeuge"] },
     { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["dcb", "maildesign"], say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
-    { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["code", "daten", "re", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
+    { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["code", "geist", "daten", "re", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
     { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
     { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
@@ -33544,6 +33548,8 @@ const HUB = (() => {
     { id: "vxwin", n: "Kamera-Analyse", i: "i-brain", run: () => VXWIN.open() },
     /* Programmier-KI (Server /j/code/fenster), steht in der Gruppe Labore */
     { id: "code", n: "Programmieren", i: "i-git", run: () => SHOW.open({ type: "web", title: "Programmieren", url: "/j/code/fenster" }) },
+    /* Verbund-Geist (Server /j/geist/fenster): alle Geräte als ein Geist, Schwarm, Wissen aufsaugen, Selbst verbessern, Lage, Not-Aus */
+    { id: "geist", n: "Verbund-Geist", i: "i-brain", run: () => SHOW.open({ type: "web", title: "Verbund-Geist", url: "/j/geist/fenster" }) },
   ];
   for (const c of CAM_ACTS) {
     if (ACT(c.id) || (c.need && !c.need())) continue;
