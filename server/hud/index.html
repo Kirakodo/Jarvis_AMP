@@ -7674,7 +7674,8 @@ speechSynthesis.onvoiceschanged = loadVoices;
 const FX_KEYS_INIT = ["tempo", "pitch", "expr", "pause", "reverb", "metal", "chorus", "bass", "treble", "volume"];
 const VOICE_PRESETS = {
   // lokal (Piper Thorsten), ohne Computer-Effekte: mehr Betonung (expr), freierer Rhythmus, ruhige Pausen zwischen Sätzen
-  natuerlich: { name: "Natürlich",     voice: "", tempo: 0.98, pitch: 1.00, expr: 0.80, pause: 0.28, reverb: 0.03, metal: 0.00, chorus: 0.00, bass: 1,  treble: 1,  volume: 0.95 },
+  // wie der Film-Butler: etwas ruhiger und eine Spur tiefer, klare Pausen zwischen Sätzen, kaum Raum, kein Computer-Effekt
+  natuerlich: { name: "Natürlich",     voice: "", tempo: 0.95, pitch: 0.97, expr: 0.78, pause: 0.34, reverb: 0.05, metal: 0.00, chorus: 0.00, bass: 2,  treble: 1,  volume: 0.95 },
   jarvis:     { name: "Jarvis",        tempo: 1.05, pitch: 0.94, expr: 0.55, pause: 0.12, reverb: 0.18, metal: 0.22, chorus: 0.15, bass: 2,  treble: 3,  volume: 0.9 },
   neutral:    { name: "Neutral",       tempo: 1.00, pitch: 1.00, expr: 0.67, pause: 0.20, reverb: 0.00, metal: 0.00, chorus: 0.00, bass: 0,  treble: 0,  volume: 0.9 },
   hologramm:  { name: "Hologramm",     tempo: 1.00, pitch: 0.97, expr: 0.50, pause: 0.15, reverb: 0.35, metal: 0.38, chorus: 0.45, bass: 0,  treble: 4,  volume: 0.9 },

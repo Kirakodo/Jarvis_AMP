@@ -121,7 +121,7 @@ async def main():
     html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
     check('"engine", "piperVoice", "piperSpeaker", "preset", "fx"]' in html and "function voiceShare()" in html, "HUD teilt die Stimme mit allen Geräten")
     check("Gilt auf allen Geräten und beim Telefonieren." in html, "Hinweis im Stimmen-Fenster")
-    check('natuerlich: { name: "Natürlich",     voice: "", tempo: 0.98' in html and 'settings.preset = "natuerlich";' in html, "Standard-Stimme „Natürlich“ (lokal, ohne Effekte)")
+    check('natuerlich: { name: "Natürlich",     voice: "", tempo: 0.95' in html and 'settings.preset = "natuerlich";' in html, "Standard-Stimme „Natürlich“ (lokal, ohne Effekte)")
     check("settings._voiceMigr = true" in html and "!(migr && VOICE_KEYS.includes(k))" in html, "Alte Standard-Stimme wird einmal umgestellt und verteilt")
     check("noise_w_scale: 1.0" in html, "Freierer Rhythmus (noise_w 1.0)")
     check(h.TEL_FX_JARVIS["metal"] == 0.0, "Telefon ohne Metall-Klang als Standard")

@@ -3096,6 +3096,12 @@ def chat_system_prompt() -> str:
             "keine Abkürzungen wie z. B. oder bzw., keine Aufzählungszeichen oder Sonderzeichen im gesprochenen Teil, "
             "Zahlen nur so genau wie nötig (lieber „etwa zwanzig Grad“ als „19,7 °C“), Versionsnummern als 2.19 schreiben. "
             "Variiere Satzanfänge und klinge nicht wie ein Formular. "
+            "Sprechstil wie J.A.R.V.I.S. aus den Filmen: gelassen, souverän und unaufgeregt, auch bei Problemen; "
+            "britisches Understatement statt Ausrufezeichen („Das wäre nicht meine erste Wahl, Sir.“ statt „Achtung! Fehler!“); "
+            "ein feiner, trockener Humor, aber sparsam; zuerst das Ergebnis, dann höchstens ein Satz Einordnung oder ein Angebot "
+            "für den nächsten Schritt („Soll ich …?“); kurze, klar gebaute Sätze mit natürlichen Kommas, an denen man atmen kann; "
+            "die Anrede nicht in jedem Satz, eher am Anfang oder Ende; keine Floskeln wie „Gerne!“ oder „Natürlich!“ am Satzanfang, "
+            "eher „Gewiss.“, „Erledigt.“, „Selbstverständlich.“ oder gleich die Antwort. "
             "Erfinde keine Ereignisse, Nachrichten, Reisen oder Tätigkeiten, von denen du nichts weißt. "
             "Wenn du etwas nicht weißt, sag es. "
             f"Heute ist {_WEEKDAYS[now.weekday()]}, der {now:%d.%m.%Y}, es ist {now:%H:%M} Uhr.")
@@ -52972,7 +52978,7 @@ TEL_PIPER = os.environ.get("JARVIS_TEL_PIPER", "de_DE-thorsten-high")
 TEL_MODI = {"aus": "nicht anrufen", "sofort": "sofort anrufen", "spaeter": "erst Push, Anruf nur ohne Reaktion"}
 TEL_TEMPO = {"langsam": 0.85, "normal": 0.93, "schnell": 1.02}   # am Telefon etwas ruhiger als im HUD: besser zu verstehen
 # Wie die HUD-Voreinstellung „Natürlich“ (index.html VOICE_PRESETS.natuerlich), falls kein Gerät eigene Werte hat
-TEL_FX_JARVIS = {"tempo": 0.98, "pitch": 1.0, "expr": 0.8, "pause": 0.28, "metal": 0.0}   # wie HUD-Voreinstellung „Natürlich“
+TEL_FX_JARVIS = {"tempo": 0.95, "pitch": 0.97, "expr": 0.78, "pause": 0.34, "metal": 0.0}   # wie HUD-Voreinstellung „Natürlich“
 TEL_PIPER_MAX_S = float(os.environ.get("JARVIS_TEL_PIPER_MAX", "6"))   # länger: diesmal Ersatzstimme (Twilio wartet nicht ewig)
 SECRET_FIELDS |= {"tel_key"}
 PLAIN_FIELDS |= {"tel_use", "tel_anbieter", "tel_nummer", "tel_weg", "tel_url", "tel_stimme", "tel_wann", "tel_ruhe", "tel_ruhe_von",
