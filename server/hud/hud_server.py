@@ -48060,13 +48060,25 @@ _MDL_ALTERNATIVEN = [
      "info": "NVIDIA, 8B (4B wirksam), versteht Bilder, Werkzeuge, 128K Kontext, ca. 7,5 GB, braucht Ollama ab 0.40.10"},
     {"name": "nemotron-3.5-lightning:30b", "titel": "NVIDIA Nemotron 3.5 Lightning",
      "info": "NVIDIA, 30B (3B aktiv), nur Text, stärker, ca. 20 GB RAM nötig"},
+    # Unzensierte Qwen-Fassungen (abliteriert, huihui_ai). Nur Qwen 4 richtet sich selbst ein, die anderen stehen
+    # zur Auswahl und werden erst bei Bedarf geladen (Speicherplatz). Qwen 3.7 gibt es nicht als offenes Modell.
     {"name": "huihui_ai/Qwen4-abliterated:latest", "titel": "Qwen 4 unzensiert",
      "info": "neustes Qwen (Qwen4 35B, 3B aktiv), ohne Ablehnungen (abliteriert, huihui_ai), Bilder, Werkzeuge, ca. 23 GB RAM"},
+    {"bei_bedarf": True, "name": "huihui_ai/Qwen3.8-abliterated:27b-q4_K_M", "titel": "Qwen 3.8 unzensiert",
+     "info": "Qwen3.8 27B ohne Ablehnungen (abliteriert), Bilder, ca. 18 GB, auf CPU langsamer (alle 27B aktiv)"},
+    {"bei_bedarf": True, "name": "huihui_ai/Qwen3.6-abliterated:35b", "titel": "Qwen 3.6 unzensiert",
+     "info": "Qwen3.6 35B (3B aktiv) ohne Ablehnungen (abliteriert), ca. 24 GB"},
+    {"bei_bedarf": True, "name": "huihui_ai/qwen3.5-abliterated:9b", "titel": "Qwen 3.5 unzensiert",
+     "info": "Qwen3.5 9B ohne Ablehnungen (abliteriert), Bilder, klein: ca. 6,6 GB"},
 ]
 _MDL_UNZENSIERT = "huihui_ai/Qwen4-abliterated:latest"
+_UNZ_WORT = r"unzensiert|uncensored|abliter|zensur"
 _MDL_ALIAS = [  # gesprochene Namen -> Ollama-Name (spezifischere zuerst)
     (r"nemotron.*(lightning|blitz|30)", "nemotron-3.5-lightning:30b"),
     (r"nemotron", "nemotron-3.5-bolt:e4b"),
+    (r"(?=.*(unzensiert|uncensored|abliter|zensur)).*3[.,]? ?8", "huihui_ai/Qwen3.8-abliterated:27b-q4_K_M"),
+    (r"(?=.*(unzensiert|uncensored|abliter|zensur)).*3[.,]? ?6", "huihui_ai/Qwen3.6-abliterated:35b"),
+    (r"(?=.*(unzensiert|uncensored|abliter|zensur)).*3[.,]? ?5", "huihui_ai/qwen3.5-abliterated:9b"),
     (r"unzensiert|uncensored|abliter|ohne zensur|qwen ?4", _MDL_UNZENSIERT),
     (r"^qwen$|standard|zur(ü|ue)ck|vorher|bisherig", _MDL_STANDARD),
 ]
@@ -48459,6 +48471,9 @@ async def model_bench(neue: bool = True) -> dict:
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
             for k in [*_MDL_ALTERNATIVEN, *_MDL_KANDIDATEN]:
                 if k["name"] in namen:
+                    continue
+                if k.get("bei_bedarf"):  # unzensierte Fassungen: nur auf Wunsch laden (Speicherplatz)
+                    weg.append({"name": k["name"], "titel": _ai_local_title(k["name"]), "grund": "nur bei Bedarf (KI-Reihenfolge → Laden)"})
                     continue
                 rem = await _mdl_remote(c, k["name"])
                 if rem is None:

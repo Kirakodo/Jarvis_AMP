@@ -32,7 +32,8 @@ GROESSE = {"/v2/library/nemotron-3.5-bolt/manifests/e4b": 7_500_000_000,
            "/v2/library/nemotron-3.5-lightning/manifests/30b": 20_000_000_000,
            "/v2/library/qwen3.5/manifests/4b": 3_400_000_000,
            "/v2/library/gemma4/manifests/26b": 9_000_000_000,
-           "/v2/huihui_ai/qwen4-abliterated/manifests/latest": 8_000_000_000}  # Bibliothek klein geschrieben
+           "/v2/huihui_ai/qwen4-abliterated/manifests/latest": 8_000_000_000,
+           "/v2/huihui_ai/qwen3.5-abliterated/manifests/9b": 6_600_000_000}  # Bibliothek klein geschrieben
 UNZ = "huihui_ai/Qwen4-abliterated:latest"
 GEMMA = "gemma4:26b"
 zustand = {"installiert": {STD}, "tps": 12.0, "pull_fehler": "", "chats": []}
@@ -126,6 +127,11 @@ async def main():
 
     for w in ("unzensiert", "Qwen unzensiert", "uncensored", "das abliterierte Modell", "Qwen 4", "qwen4 ohne Zensur"):
         check(h._mdl_alias(w) == UNZ, f"„{w}“ -> {UNZ}")
+    for w, n in (("Qwen 3.5 unzensiert", "huihui_ai/qwen3.5-abliterated:9b"), ("unzensiert 3.6", "huihui_ai/Qwen3.6-abliterated:35b"),
+                 ("qwen3.8 uncensored", "huihui_ai/Qwen3.8-abliterated:27b-q4_K_M"), ("Qwen 4 unzensiert", UNZ)):
+        check(h._mdl_alias(w) == n, f"„{w}“ -> {n}")
+    titel = {a["titel"] for a in h._MDL_ALTERNATIVEN}
+    check({"Qwen 3.5 unzensiert", "Qwen 3.6 unzensiert", "Qwen 3.8 unzensiert", "Qwen 4 unzensiert"} <= titel, "alle unzensierten zur Auswahl")
     check(h._mdl_alias("Nemotron") == BOLT and h._mdl_alias("standard") == STD, "Nemotron/Standard unverändert")
     check(h._ai_local_title(UNZ) == "Qwen 4 unzensiert", "lesbarer Name")
 
@@ -162,6 +168,16 @@ async def main():
     check(p == f"ollama:{UNZ}", f"_ai_find(unzensiert) = {p}")
     out = await h.TOOLS["ki_reihenfolge"]["fn"]({"aktion": "setzen", "reihenfolge": "claude, unzensiert, lokal"}, {})
     check(any("Qwen 4 unzensiert" in x for x in out.get("reihenfolge", [])), f"Reihenfolge nennt es: {out}")
+    p35 = h._ai_find("qwen 3.5 unzensiert")
+    check(p35 == "ollama:huihui_ai/qwen3.5-abliterated:9b", f"_ai_find(qwen 3.5 unzensiert) = {p35}")
+    check(not any("abliterated" in n and "3.5" in n for n in zustand["installiert"]), "3.5 unzensiert nicht von selbst geladen")
+    out = await h.TOOLS["ki_reihenfolge"]["fn"]({"aktion": "laden", "ki": "qwen 3.5 unzensiert"}, {})
+    check(out.get("gestartet") == "huihui_ai/qwen3.5-abliterated:9b", f"bei Bedarf laden: {out}")
+    for _ in range(100):
+        await asyncio.sleep(0.05)
+        if not h._mdl_lock.locked():
+            break
+    check("huihui_ai/qwen3.5-abliterated:9b" in zustand["installiert"], "3.5 unzensiert geladen")
     check(h._ai_find("claude") == "anthropic" and h._ai_find("qwen") == "lokal", "claude/qwen unverändert")
 
     out = await h.TOOLS["modell_update"]["fn"]({"aktion": "aktualisieren", "ziel": "unzensiert"}, {})
