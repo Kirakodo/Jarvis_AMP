@@ -34402,6 +34402,15 @@ const HUB = (() => {
   /* Mitglieder, die ein Web-Fenster vom Server öffnen (keine eigene Ansicht): bekommen die Reiter oben im Anzeige-Fenster */
   const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster" };
   const webWin = id => (WEB[id] && typeof SHOW !== "undefined" ? SHOW.list().find(W => W.data && W.data.type === "web" && W.data.url === WEB[id]) : null) || null;
+  /* Mitglieder, die sich ein Fenster teilen (AMP und Minecraft-Netzwerk sind beide #amp-dlg, das Netzwerk ist dort der Reiter
+     „Netzwerk“ im Panel). Sven 21.12.: „Minecraft Netzwerk öffnet nicht mehr“ – der Reiter-Wechsel AMP → Minecraft-Netzwerk
+     öffnete das Netzwerk und schloss danach „das alte“ Fenster, also dasselbe. Welches Mitglied gerade zu sehen ist, sagt ON. */
+  const mcnOn = () => typeof AMPW !== "undefined" && AMPW.S && AMPW.S.inst === "@panel" && AMPW.S.tab === "mcn";
+  const ON = { mcn: mcnOn, amp: () => !mcnOn() };
+  const shownNow = (v, id) => v.isOpen(id) && (!ON[id] || ON[id]());
+  const SHARED = { amp: "#amp-dlg", mcn: "#amp-dlg" };  // mcn hat keine eigene Ansicht (VIEWS.FE("mcn") fehlt), lebt im AMP-Fenster
+  const sameWin = (a, b) => !!SHARED[a] && SHARED[a] === SHARED[b];
+  const sharedEl = id => { const e = SHARED[id] && document.querySelector(SHARED[id]); return e && !e.hidden ? e : null; };
 
   /* ---- In ACTS eintragen: Gruppe an die Stelle ihres ersten Mitglieds, Mitglieder bekommen a.in ---- */
   function install() {
@@ -34428,7 +34437,7 @@ const HUB = (() => {
     if (h.menu) return menu(h, opt.anchor);
     const v = V(), last = lastAll()[h.id];
     // schon offen: nach vorne holen
-    const openNow = v && ms.find(id => v.isOpen(id));
+    const openNow = v && (ms.find(id => shownNow(v, id)) || ms.find(id => v.isOpen(id)));
     if (openNow) { const W = v.winOf(openNow); if (W) { SHOW.restore(W.id); SHOW.focus(W.id); } return true; }
     const id = ms.includes(last) ? last : ms[0];
     if (v && v.FE(id)) v.open(id); else runAct(id);
@@ -34441,6 +34450,11 @@ const HUB = (() => {
   function swap(from, to) {
     if (from === to) return;
     const v = V(); if (!v) return runAct(to);
+    /* dasselbe Fenster (AMP ↔ Minecraft-Netzwerk): nur umschalten, nichts schließen */
+    if (sameWin(from, to)) {
+      if (to === "amp" && typeof AMPW !== "undefined") { AMPW.open(true, "", "info"); return; }
+      runAct(to); return;
+    }
     /* Ziel ohne eigene Ansicht (Web-Fenster vom Server wie Programmieren oder Verbund-Geist): v.open/toWindow kennen es nicht
        und taten nichts (Sven 21.12.: „die neuen Sachen tun nichts, wenn ich sie anklicke“). Dann normal öffnen, alte schließen. */
     if (!v.FE(to)) {
@@ -34519,9 +34533,10 @@ const HUB = (() => {
   function scan() {
     const v = V(); if (!v) return;
     for (const h of ACTS.filter(a => a.hub && !a.menu)) for (const id of members(h)) {
+      if (ON[id] && SHARED[id]) { const e = sharedEl(id); if (e && ON[id]()) { strip(e, id, h); setLast(h.id, id); } continue; }
       if (!v.FE(id)) { const W = webWin(id); if (W) strip(W.el, id, h); continue; }
       const el = v.el(id); if (!el) continue;
-      if (v.isOpen(id)) { strip(el, id, h); setLast(h.id, id); }
+      if (shownNow(v, id)) { strip(el, id, h); setLast(h.id, id); }
     }
   }
   let q = false;
