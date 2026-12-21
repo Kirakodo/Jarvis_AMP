@@ -59,6 +59,18 @@ check 'grep -q "Installieren 2/11: OpenJarvis" <<<"$J"' "JSON nennt den aktuelle
 check 'curl -s --noproxy "*" -m 3 "http://127.0.0.1:$PORT/" | grep -q "Jarvis aktualisiert sich"' "Seite / zeigt „Jarvis aktualisiert sich“"
 check 'grep -q "wartung.py" "$ROOT/server/start.sh" && grep -q "data/wartung.txt" "$ROOT/server/start.sh"' "Selbst-Update startet den Ersatz und meldet Schritte"
 
+# 3b) Auto-Update: Ergebnis ist der Code von install.sh, nicht der der Lese-Schleife (21.12.: jedes Update galt als Fehler)
+mkdir -p "$T/u/app/server" "$T/u/data"
+{ echo 'set -uo pipefail'; sed -n '/^install_mit_schritten() {/,/^}/p' "$ROOT/server/start.sh"; echo 'cd "$1"; install_mit_schritten; echo "RC=$?"'; } > "$T/inst.sh"
+printf 'echo "[2/11] OpenJarvis"\necho "Update fertig nach 19 s."\nexit 0\n' > "$T/u/app/server/install.sh"
+OUT=$(bash "$T/inst.sh" "$T/u")
+check 'grep -q "^RC=0$" <<<"$OUT"' "Auto-Update: install.sh ok -> gilt als ok (letzte Zeile ohne Schritt)"
+check 'grep -q "Update fertig" <<<"$OUT"' "Auto-Update: Ausgabe von install.sh steht in der Konsole"
+check 'grep -q "Installieren 2/11: OpenJarvis" "$T/u/data/wartung.txt"' "Auto-Update: Schritt für die Anzeige gemerkt"
+printf 'echo "[3/11] Piper"\necho "FEHLER: kaputt"\nexit 3\n' > "$T/u/app/server/install.sh"
+check 'grep -q "^RC=3$" <<<"$(bash "$T/inst.sh" "$T/u")"' "Auto-Update: Fehler von install.sh wird erkannt (Code 3)"
+check 'grep -q "install.sh endete mit Code" "$ROOT/server/start.sh"' "Fehlermeldung nennt den Code von install.sh"
+
 # 4) Ursache im HUD
 check 'grep -q "def _upstream_ursache" "$ROOT/server/hud/hud_server.py"' "PC-Weiterleitung ermittelt die Ursache"
 check 'grep -q "async function connHelp" "$ROOT/server/hud/index.html" && grep -q "update: \[\"Server aktualisiert sich\"" "$ROOT/server/hud/index.html"' "HUD: Hilfe beim Antippen + eigene Farbe für Update"

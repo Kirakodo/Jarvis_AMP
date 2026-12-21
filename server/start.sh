@@ -183,6 +183,16 @@ trap stop_all TERM INT
 # Schalter: HUD > Einstellungen > Updates (Standard: an).
 export JARVIS_SELFUPDATE=1
 rm -f data/selfupdate.req
+# install.sh ausfuehren, Ausgabe in die Konsole, Schritte "[n/11] ..." fuer den Wartungs-Ersatz merken.
+# Ergebnis ist NUR der Code von install.sh (21.12.: vorher zaehlte der Code der Lese-Schleife, die letzte Zeile
+# "Update fertig ..." passte nicht zum Muster -> Code 1 -> jedes Auto-Update galt als fehlgeschlagen).
+install_mit_schritten() {
+  bash app/server/install.sh | while IFS= read -r l; do
+    printf '%s\n' "$l"
+    if [[ $l =~ ^\[([0-9]+/[0-9]+)\]\ (.*)$ ]]; then printf 'Installieren %s: %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" > data/wartung.txt; fi
+  done
+  return "${PIPESTATUS[0]}"
+}
 self_update() {
   local sha why ok=0 t0=$SECONDS
   { read -r sha; read -r why; } < data/selfupdate.req 2>/dev/null
@@ -203,14 +213,13 @@ self_update() {
     rm -rf app.alt && mv app app.alt && mv app.new app
     echo "[Auto-Update 2/3] Installieren (laedt nur Geaendertes)"
     echo "Installieren" > data/wartung.txt
-    if bash app/server/install.sh | while IFS= read -r l; do
-         printf '%s\n' "$l"; [[ $l =~ ^\[([0-9]+/[0-9]+)\]\ (.*)$ ]] && printf 'Installieren %s: %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" > data/wartung.txt
-       done; then
+    install_mit_schritten; local irc=$?
+    if [[ $irc == 0 ]]; then
       ok=1
       echo "$sha" > app/VERSION
       rm -rf app.alt
     else
-      echo "[Auto-Update] FEHLER bei der Installation. Der alte Stand wird wiederhergestellt."
+      echo "[Auto-Update] FEHLER bei der Installation (install.sh endete mit Code $irc, Grund steht in den Zeilen davor). Der alte Stand wird wiederhergestellt."
       rm -rf app && mv app.alt app
     fi
   else
