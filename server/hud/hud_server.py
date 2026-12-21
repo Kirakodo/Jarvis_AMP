@@ -2814,6 +2814,31 @@ def _auth_headers() -> dict:
     return {}
 
 
+# PC-Betrieb: Warum ist der Server nicht erreichbar? Das HUD zeigt die Ursache unter dem Kreis und
+# beim Antippen Schritt für Schritt, was zu tun ist (statt nur "Keine Verbindung").
+def _upstream_ursache(exc: BaseException) -> tuple[str, str]:
+    t = f"{type(exc).__name__}: {exc}".lower()
+    if isinstance(exc, (httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout)):
+        return "haengt", "Der Jarvis-Server ist erreichbar, antwortet aber nicht (hängt oder ist überlastet)."
+    if "certificate" in t or "ssl" in t or "tls" in t:
+        return "tls", "Das Zertifikat des Jarvis-Servers passt nicht mehr zum gespeicherten Fingerabdruck."
+    if "name or service not known" in t or "getaddrinfo" in t or "nodename nor servname" in t or "no address" in t or "11001" in t:
+        return "dns", "Die Adresse des Jarvis-Servers wurde nicht gefunden (Internet am PC oder Adresse prüfen)."
+    if isinstance(exc, httpx.ConnectTimeout) or "timed out" in t or "10060" in t:
+        return "zeit", "Der Server-Rechner antwortet nicht (Zeitüberschreitung). Server aus, Internet weg oder Firewall."
+    if "refused" in t or "10061" in t or "errno 111" in t or "all connection attempts failed" in t:
+        return "aus", "Der Jarvis-Server nimmt keine Verbindung an. Meist ist die Jarvis-Instanz in AMP gestoppt, abgestürzt oder startet gerade."
+    if isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError)):
+        return "aus", "Die Verbindung zum Jarvis-Server wurde abgebrochen. Er startet vermutlich gerade neu."
+    return "aus", f"Der Jarvis-Server ist nicht erreichbar ({str(exc)[:120] or type(exc).__name__})."
+
+
+def _upstream_fehler(exc: BaseException) -> JSONResponse:
+    code, text = _upstream_ursache(exc)
+    return JSONResponse({"detail": "Server nicht erreichbar", "ursache": code, "text": text}, status_code=502,
+                        headers={"Cache-Control": "no-store"})
+
+
 # ---------------- PC-Betrieb: /j/* an den Server weiterleiten ----------------
 @app.middleware("http")
 async def _forward_services(request: Request, call_next):
@@ -2830,9 +2855,9 @@ async def _forward_services(request: Request, call_next):
             up = await c.send(c.build_request(request.method, PREFS_UPSTREAM + request.url.path, params=request.query_params,
                                               content=await request.body(), headers=headers),
                               stream=True)
-        except httpx.HTTPError:
+        except httpx.HTTPError as exc:
             await c.aclose()
-            return JSONResponse({"detail": "Server nicht erreichbar"}, status_code=502)
+            return _upstream_fehler(exc)
 
         async def relay():
             try:
@@ -2849,8 +2874,8 @@ async def _forward_services(request: Request, call_next):
                                 content=await request.body(), headers=headers)
         return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type"),
                         headers={k: v for k, v in r.headers.items() if k.lower() in ("x-seq", "x-w", "x-h", "x-mon", "x-mons")})  # Windows-Bildschirm
-    except httpx.HTTPError:
-        return JSONResponse({"detail": "Server nicht erreichbar"}, status_code=502)
+    except httpx.HTTPError as exc:
+        return _upstream_fehler(exc)
 
 
 @app.get("/local/info")
@@ -3579,6 +3604,7 @@ async def status():
         "title": USER_TITLE,
         "ha": _ha_ready(s), "gmail": _gmail_ready(), "mail_accounts": len(_mail_accounts(s)),
         "gcal": bool(s.get("gcal_refresh_token")), "github": bool(s.get("github_token")),
+        "amp_url": str(s.get("amp_url") or "").strip(),  # merkt sich das HUD für die Hilfe bei "Keine Verbindung"
         "sites": len(_lines(s.get("sites"))), "systems": len([x for x in (s.get("systems") or []) if isinstance(x, dict) and not x.get("off")]), "push": s.get("push_channel") or "auto",
     })
 
@@ -5029,12 +5055,64 @@ async def _hud_ausfall_melden() -> None:
         dauer = _fmt_dur(max(0, int(time.time()) - seit))
         text = (f"Der App-Zugang war etwa {dauer} nicht erreichbar ({grund}). Jarvis hat ihn selbst neu gestartet, "
                 "alles läuft wieder. Details: AMP-Konsole bzw. data/logs/hud.log.")
+        if grund.startswith("Jarvis wurde"):  # ganz Jarvis war aus (start.sh hat gestoppt), erst ein neuer Start hat es behoben
+            text = (f"Jarvis war etwa {dauer} aus ({grund}). Jetzt läuft wieder alles. "
+                    "Details: AMP-Konsole bzw. data/logs/.")
         print(f"[hud] {text}", flush=True)
         try:
             push_app(text, "Jarvis wieder erreichbar", level="warn", kind="system")
         except Exception as exc:  # noqa: BLE001
             print(f"[hud] Ausfall-Meldung nicht gesendet: {exc}", flush=True)
     asyncio.create_task(run())
+
+
+# Abgestürzte Dienste (Ollama, OpenJarvis, Piper): start.sh startet sie neu und schreibt je Ausfall eine Zeile in
+# data/dienst.ausfall (Zeit, Dienst, Grund). Das HUD meldet das per Push, damit ein Absturz nicht unbemerkt bleibt.
+DIENST_AUSFALL_FILE = DATA_DIR / "dienst.ausfall"
+
+
+def _dienst_ausfall_lesen() -> list[dict]:
+    try:
+        zeilen = DIENST_AUSFALL_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
+        DIENST_AUSFALL_FILE.unlink(missing_ok=True)
+    except OSError:
+        return []
+    out = []
+    for z in zeilen:
+        teile = z.split("\t")
+        if len(teile) >= 3:
+            try:
+                out.append({"t": int(float(teile[0])), "dienst": teile[1].strip()[:60], "grund": teile[2].strip()[:120]})
+            except ValueError:
+                pass
+    return out
+
+
+async def _dienst_ausfall_loop() -> None:
+    await asyncio.sleep(30)
+    while True:
+        try:
+            neu = _dienst_ausfall_lesen()
+            if neu:
+                verlauf = (_kv_get("dienst_ausfaelle") or [])[-40:] + neu
+                _kv_set("dienst_ausfaelle", verlauf[-50:])
+                je: dict[str, list] = {}
+                for a in neu:
+                    je.setdefault(a["dienst"], []).append(a)
+                teile = [f"{d} ({len(v)}× , zuletzt: {v[-1]['grund']})" if len(v) > 1 else f"{d} ({v[-1]['grund']})" for d, v in je.items()]
+                text = ("Abgestürzt und von selbst neu gestartet: " + "; ".join(teile) +
+                        ". Jarvis läuft weiter. Details: AMP-Konsole bzw. data/logs/.")
+                print(f"[hud] {text}", flush=True)
+                push_app(text, "Jarvis: Dienst neu gestartet", level="warn", kind="system")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[hud] Dienst-Ausfall nicht gemeldet: {exc}", flush=True)
+        await asyncio.sleep(30)
+
+
+@app.on_event("startup")
+async def _dienst_ausfall_start() -> None:
+    if not IS_PC:
+        asyncio.create_task(_dienst_ausfall_loop())
 
 
 @app.get("/j/push/wait")
