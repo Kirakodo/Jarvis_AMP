@@ -47977,11 +47977,11 @@ def _ai_find(w: str) -> str:
     if not w:
         return ""
     k = _AI_ALIAS.get(w.split(" ")[0])
-    if k and k != "lokal" and not w.startswith("qwen"):
+    if k and k != "lokal" and not w.startswith("qwen") and not _re.search(r"unzensiert|uncensored|abliter|zensur", w):
         return k
     full = _ai_order_full(_secrets_load())
-    if _re.search(r"nemotron|lightning|blitz|bolt|nvidia", w):
-        m = _mdl_alias("nemotron " + w)
+    if _re.search(r"nemotron|lightning|blitz|bolt|nvidia|unzensiert|uncensored|abliter|ohne zensur|qwen ?4", w):
+        m = _mdl_alias(w if _re.search(r"unzensiert|uncensored|abliter|zensur|qwen ?4", w) else "nemotron " + w)
         return "lokal" if m == LOCAL_MODEL else (f"ollama:{m}" if f"ollama:{m}" in full else "")
     for p in full:  # Teil des Modellnamens, z. B. "qwen", "gemma", "llama3"
         m = _ai_local_model(p)
@@ -48060,10 +48060,14 @@ _MDL_ALTERNATIVEN = [
      "info": "NVIDIA, 8B (4B wirksam), versteht Bilder, Werkzeuge, 128K Kontext, ca. 7,5 GB, braucht Ollama ab 0.40.10"},
     {"name": "nemotron-3.5-lightning:30b", "titel": "NVIDIA Nemotron 3.5 Lightning",
      "info": "NVIDIA, 30B (3B aktiv), nur Text, stärker, ca. 20 GB RAM nötig"},
+    {"name": "huihui_ai/Qwen4-abliterated:latest", "titel": "Qwen 4 unzensiert",
+     "info": "neustes Qwen (Qwen4 35B, 3B aktiv), ohne Ablehnungen (abliteriert, huihui_ai), Bilder, Werkzeuge, ca. 23 GB RAM"},
 ]
+_MDL_UNZENSIERT = "huihui_ai/Qwen4-abliterated:latest"
 _MDL_ALIAS = [  # gesprochene Namen -> Ollama-Name (spezifischere zuerst)
     (r"nemotron.*(lightning|blitz|30)", "nemotron-3.5-lightning:30b"),
     (r"nemotron", "nemotron-3.5-bolt:e4b"),
+    (r"unzensiert|uncensored|abliter|ohne zensur|qwen ?4", _MDL_UNZENSIERT),
     (r"^qwen$|standard|zur(ü|ue)ck|vorher|bisherig", _MDL_STANDARD),
 ]
 
@@ -48100,6 +48104,12 @@ async def _mdl_remote(c, name: str) -> dict | None:
                         headers={"Accept": "application/vnd.docker.distribution.manifest.v2+json"})
     except httpx.HTTPError:
         return {"fehler": "Ollama-Bibliothek nicht erreichbar"}
+    if r.status_code == 404 and (ns + repo) != (ns + repo).lower():  # „huihui_ai/Qwen4-abliterated“: Bibliothek evtl. klein geschrieben
+        try:
+            r = await c.get(f"{OLLAMA_REG}/v2/{ns.lower()}/{repo.lower()}/manifests/{tag}",
+                            headers={"Accept": "application/vnd.docker.distribution.manifest.v2+json"})
+        except httpx.HTTPError:
+            return {"fehler": "Ollama-Bibliothek nicht erreichbar"}
     if r.status_code == 404:
         return None
     if r.status_code != 200:
@@ -48857,12 +48867,40 @@ async def _nemotron_auto() -> None:
     _kv_set("nemotron_auto", {"t": int(time.time()), "ergebnis": out.get("meldung", "")})
 
 
+async def _unzensiert_auto() -> None:
+    """Einmal von selbst (Sven 21.12.): das unzensierte neuste Qwen (Qwen4 abliteriert) laden, testen und als aktives
+    lokales Modell nehmen. Claude bleibt vorne. Fällt der Selbsttest durch, bleibt das alte aktiv und das neue als
+    weiteres Modell in der KI-Reihenfolge. Aus: JARVIS_UNZENSIERT_AUTO=0. Danach nie wieder automatisch."""
+    if os.environ.get("JARVIS_UNZENSIERT_AUTO", "1") == "0" or _kv_get("unzensiert_auto", None):
+        return
+    ziel = _MDL_UNZENSIERT
+    if _mdl_main() == ziel:
+        _kv_set("unzensiert_auto", {"t": int(time.time()), "ergebnis": "schon aktiv"})
+        return
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
+        rem = await _mdl_remote(c, ziel)
+    if not rem or rem.get("fehler"):
+        return  # Bibliothek nicht erreichbar: beim nächsten Start nochmal
+    fit, why = _mdl_fit(rem["size"])
+    if not fit:
+        _kv_set("unzensiert_auto", {"t": int(time.time()), "ergebnis": why})
+        event(f"Qwen 4 unzensiert: nicht eingerichtet, {why}. Jarvis bleibt bei {_mdl_main()}.")
+        return
+    _kv_set("unzensiert_auto", {"t": int(time.time()), "ergebnis": "gestartet"})
+    out = await model_update(ziel)
+    _kv_set("unzensiert_auto", {"t": int(time.time()), "ergebnis": out.get("meldung", "")})
+
+
 async def _mdl_loop() -> None:
     await asyncio.sleep(600)
     try:
         await _nemotron_auto()
     except Exception as e:  # noqa: BLE001
         print(f"[modell] Nemotron: {e}", flush=True)
+    try:
+        await _unzensiert_auto()
+    except Exception as e:  # noqa: BLE001
+        print(f"[modell] Qwen 4 unzensiert: {e}", flush=True)
     while True:
         try:
             await model_check(notify=True)
