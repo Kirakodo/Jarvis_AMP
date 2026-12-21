@@ -67459,9 +67459,11 @@ R1_RISIKO = ("Umflashen löscht alles auf dem R1 und ersetzt das Rabbit-System (
 _r1_pc: dict = {"job": None}
 
 
-def _r1_dir() -> Path:
+def _r1_dir(anlegen: bool = True) -> Path:
+    # anlegen=False für reines Nachsehen: sonst bleibt ~/.openjarvis/r1 nach dem Deinstallieren übrig (HUD-Start sucht adb)
     d = Path(os.environ.get("JARVIS_R1_DIR") or (Path.home() / ".openjarvis" / "r1"))
-    d.mkdir(parents=True, exist_ok=True)
+    if anlegen:
+        d.mkdir(parents=True, exist_ok=True)
     return d
 
 
@@ -67485,7 +67487,7 @@ def _r1_nw() -> int:
 def _r1_tool(name: str) -> str:
     """adb/fastboot: vom System (Pi-Image: apt) oder aus Googles platform-tools im Jarvis-Ordner."""
     import shutil as _sh  # noqa: PLC0415
-    own = _r1_dir() / "platform-tools" / (name + (".exe" if os.name == "nt" else ""))
+    own = _r1_dir(False) / "platform-tools" / (name + (".exe" if os.name == "nt" else ""))
     if own.is_file():
         return str(own)
     return _sh.which(name) or ""
@@ -68023,7 +68025,7 @@ def _r1_usbdk_entfernen(job: dict | None = None, log=None) -> dict:
 
 def _r1_usbdk_stoert() -> list[str]:
     """Ist UsbDk installiert und sind Geräte, die vor der Installation gingen, jetzt gestört?"""
-    f = _r1_dir() / "usb-vorher.json"
+    f = _r1_dir(False) / "usb-vorher.json"
     if os.name != "nt" or not _r1_usbdk() or not f.is_file():
         return []
     try:
@@ -68161,7 +68163,7 @@ def _r1_com_ursache(port: str, neu_installiert: bool) -> str:
 
 def _r1_treiber_zustimmung() -> bool:
     """Sven hat dem MediaTek-Treiber an diesem PC einmal zugestimmt -> Jarvis darf ihn ohne neue Abfrage wieder einrichten/austauschen."""
-    return os.name == "nt" and (_r1_dir() / "treiber-zustimmung.ok").is_file()
+    return os.name == "nt" and (_r1_dir(False) / "treiber-zustimmung.ok").is_file()
 
 # WinUSB für den R1-Preloader (0E8D:2000), wie Zadig/libwdi: INF nutzt den Windows-eigenen, von Microsoft signierten winusb.sys
 # (läuft mit Speicherintegrität). Der Katalog wird mit einem nur auf diesem PC gültigen Zertifikat signiert; dessen privater
@@ -68323,7 +68325,7 @@ def _r1_winusb_einrichten(job: dict, log, p0: float, p1: float) -> None:
 
 
 def _r1_win_treiber_ok() -> bool:
-    return (_r1_dir() / "treiber-r1.ok").is_file()
+    return (_r1_dir(False) / "treiber-r1.ok").is_file()
 
 
 def _r1_ps_admin(script: str, name: str, timeout: float = 900) -> None:
@@ -68352,7 +68354,7 @@ def _r1_win_inbox(job: dict, log) -> None:
 
 def _r1_win_treiber(job: dict, log, p0: float, p1: float) -> None:
     """Windows ohne UsbDk: MediaTek-COM-Treiber (Windows Update, usbser.sys) nur mit Zustimmung, mit USB-Gegenprüfung und Rückbau."""
-    if (_r1_dir() / "treiber-inbox.ok").is_file():  # an diesem PC ging nur der Windows-eigene Treiber
+    if (_r1_dir(False) / "treiber-inbox.ok").is_file():  # an diesem PC ging nur der Windows-eigene Treiber
         return _r1_win_inbox(job, log)
     vorher = _r1_usb_stand()
     log(f"USB-Geräte vor dem Treiber: {sum(1 for v in vorher.values() if v.get('status') == 'OK')} in Ordnung.", p0)
@@ -69354,9 +69356,10 @@ def echo_anleitung(m: str) -> str:
 _spot_pc: dict = {"job": None}
 
 
-def _spot_dir() -> Path:
+def _spot_dir(anlegen: bool = True) -> Path:
     d = Path(os.environ.get("JARVIS_SPOT_DIR") or (Path.home() / ".openjarvis" / "spot"))
-    d.mkdir(parents=True, exist_ok=True)
+    if anlegen:
+        d.mkdir(parents=True, exist_ok=True)
     return d
 
 
