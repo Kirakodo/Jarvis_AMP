@@ -34061,11 +34061,13 @@ const HUB = (() => {
     { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "mcn", "cterm"], say: ["server", "meine server"] },
     { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "knoten", "r1", "spot", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
-    { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "sx", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
+    { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
     { id: "g-kamera", n: "Kamera", i: "i-cam", g: "tools", hub: ["camwin", "mimik", "vrules", "vxwin"], menu: true, noName: true, say: ["kamera-gruppe", "kamera-werkzeuge", "kamera-funktionen", "kamerawerkzeuge"] },
     { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["dcb", "maildesign"], say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
-    { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["code", "geist", "daten", "re", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
+    { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["geist", "daten", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
+    /* Sven (21.12.): alles fürs Programmieren in einer eigenen Gruppe "Develop" (Programmieren, Claude-Aufträge, Sicherheitstests, RE-Labor). */
+    { id: "g-dev", n: "Develop", i: "i-git", g: "tools", hub: ["code", "claude", "sx", "re"], say: ["develop", "die develop-gruppe", "develop-gruppe", "entwicklung", "entwickeln", "programmier-gruppe", "programmier-werkzeuge", "programmierwerkzeuge"] },
     { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "crucible"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
     { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
@@ -34079,8 +34081,9 @@ const HUB = (() => {
         Promise.resolve(MIMIK.load(true)).catch(() => {}).then(() => { MIMIK.panel(true); setTimeout(() => document.getElementById("mm-panel")?.scrollIntoView({ block: "center", behavior: "smooth" }), 300); }); } },
     { id: "vrules", n: "Tätigkeiten", i: "i-think", run: () => CAMWIN.rules() },
     { id: "vxwin", n: "Kamera-Analyse", i: "i-brain", run: () => VXWIN.open() },
-    /* Programmier-KI (Server /j/code/fenster), steht in der Gruppe Labore */
+    /* Programmier-KI (Server /j/code/fenster) und Claude-Aufträge (/j/claude/fenster), stehen in der Gruppe Develop */
     { id: "code", n: "Programmieren", i: "i-git", run: () => SHOW.open({ type: "web", title: "Programmieren", url: "/j/code/fenster" }) },
+    { id: "claude", n: "Claude-Aufträge", i: "i-bolt", run: () => SHOW.open({ type: "web", title: "Claude-Aufträge", url: "/j/claude/fenster" }) },
     { id: "crucible", n: "Crucible", i: "i-cube", run: () => SHOW.open({ type: "web", title: "Crucible", url: "/j/crucible/fenster" }) },
     /* Verbund-Geist (Server /j/geist/fenster): alle Geräte als ein Geist, Schwarm, Wissen aufsaugen, Selbst verbessern, Lage, Not-Aus */
     { id: "geist", n: "Verbund-Geist", i: "i-brain", run: () => SHOW.open({ type: "web", title: "Verbund-Geist", url: "/j/geist/fenster" }) },
@@ -34098,6 +34101,9 @@ const HUB = (() => {
   const members = h => (h.hub || []).filter(id => ACT(id));
   const hubOf = id => { const a = ACT(id); return a && a.in ? ACT(a.in) : null; };
   const V = () => (typeof VIEWS !== "undefined" ? VIEWS : null);
+  /* Mitglieder, die ein Web-Fenster vom Server öffnen (keine eigene Ansicht): bekommen die Reiter oben im Anzeige-Fenster */
+  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster" };
+  const webWin = id => (WEB[id] && typeof SHOW !== "undefined" ? SHOW.list().find(W => W.data && W.data.type === "web" && W.data.url === WEB[id]) : null) || null;
 
   /* ---- In ACTS eintragen: Gruppe an die Stelle ihres ersten Mitglieds, Mitglieder bekommen a.in ---- */
   function install() {
@@ -34108,7 +34114,7 @@ const HUB = (() => {
       for (const id of ms) ACT(id).in = d.id;
     }
     // Werkzeuge in fester Reihenfolge: Gruppen wie in DEF (Weltblick steckt in Anzeige), Unbekanntes (neue Funktionen) dahinter
-    const ORD = ["g-server", "g-geraete", "g-fern", "g-sicher", "g-vm", "g-kamera", "g-komm", "g-labor", "g-kreativ", "g-anzeige"];
+    const ORD = ["g-server", "g-geraete", "g-fern", "g-sicher", "g-vm", "g-kamera", "g-komm", "g-dev", "g-labor", "g-kreativ", "g-anzeige"];
     const tools = ACTS.filter(a => a.g === "tools"), rest = ACTS.filter(a => a.g !== "tools");
     const rank = a => { const i = ORD.indexOf(a.id); return i < 0 ? ORD.length : i; };
     const sorted = tools.map((a, i) => [a, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
@@ -34140,13 +34146,17 @@ const HUB = (() => {
     /* Ziel ohne eigene Ansicht (Web-Fenster vom Server wie Programmieren oder Verbund-Geist): v.open/toWindow kennen es nicht
        und taten nichts (Sven 21.12.: „die neuen Sachen tun nichts, wenn ich sie anklicke“). Dann normal öffnen, alte schließen. */
     if (!v.FE(to)) {
+      const W0 = v.winOf(from) || webWin(from);
+      const r0 = W0 && !W0.min ? W0.el.getBoundingClientRect() : null;
       runAct(to);
-      const W0 = v.winOf(from);
-      setTimeout(() => { try { if (W0) { if (SHOW.get(W0.id)) SHOW.close(W0.id, true); } else if (v.isOpen(from)) v.close(from); } catch {} }, 0);
+      /* aus einem Fenster heraus: neues Fenster an dieselbe Stelle (wie bei Reitern üblich) */
+      const Wn = webWin(to);
+      if (r0 && r0.width && Wn && Wn !== W0 && !SHOW.mob()) try { SHOW.setGeom(Wn.id, { x: r0.left, y: r0.top, w: r0.width, h: r0.height }, false); } catch {}
+      setTimeout(() => { try { if (W0) { if (W0 !== Wn && SHOW.get(W0.id)) SHOW.close(W0.id, true); } else if (v.isOpen(from)) v.close(from); } catch {} }, 0);
       return;
     }
     const my = ++swapping;
-    const W = v.winOf(from);
+    const W = v.winOf(from) || webWin(from);
     if (W) {
       const r = W.el.getBoundingClientRect(), wall = !!W.data.wall;
       v.toWindow(to, wall ? { wall: 1 } : {}, { g: { x: r.left, y: r.top, w: r.width, h: r.height }, quiet: true });
@@ -34185,7 +34195,7 @@ const HUB = (() => {
   }
 
   /* ---- Reiter in jedem offenen Mitglied ---- */
-  const headOf = el => el && el.querySelector(":scope > .drawer-head, :scope > .kg-head, :scope > .ds-head");
+  const headOf = el => el && el.querySelector(":scope > .drawer-head, :scope > .kg-head, :scope > .ds-head, :scope > .sw-head");
   function strip(el, id, h) {
     let s = el.querySelector(":scope > .hub-tabs");
     const ms = members(h);
@@ -34211,7 +34221,7 @@ const HUB = (() => {
   function scan() {
     const v = V(); if (!v) return;
     for (const h of ACTS.filter(a => a.hub && !a.menu)) for (const id of members(h)) {
-      if (!v.FE(id)) continue;
+      if (!v.FE(id)) { const W = webWin(id); if (W) strip(W.el, id, h); continue; }
       const el = v.el(id); if (!el) continue;
       if (v.isOpen(id)) { strip(el, id, h); setLast(h.id, id); }
     }
