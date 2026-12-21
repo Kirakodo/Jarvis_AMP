@@ -51,6 +51,7 @@ TESTS: list[dict] = [
     dict(name="Avatar-Modus (nur mit Zustimmung, KI-Markierung, Widerruf)", cmd=[["py", "tests/avatar_test.py"]], s=34),
     dict(name="Stimme lernen + OmniVoice (Zustimmung, fremde Stimmen raus, KI-Markierung, Widerruf, Stimmdesign)", cmd=[["py", "tests/stimme_lernen_test.py"]], s=30),
     dict(name="Deepfake-Prüfer + natürlicher Avatar (Metadaten, Ton, Bericht, Sprache)", cmd=[["py", "tests/deepfake_test.py"]], s=39),
+    dict(name="Holo-Desk (Sprache, Drucken SD/OctoPrint/Klipper, Drucker-Kamera)", cmd=[["py", "tests/holo_test.py"]], s=40),
     dict(name="HUD-Passwort anzeigen (Bestätigung, einmalig, Protokoll, kein Klartext in Logs)", cmd=[["py", "tests/hud_passwort_test.py"]], s=85),
     dict(name="HA-Wissen (Sicherung vor Änderung, entity_id, Rückfragen, Gehirn)", cmd=[["py", "tests/ha_wissen_test.py"]], s=34),
     dict(name="Licht-Regeln (wann Jarvis über HA Licht schaltet: Zeit, Dunkel, Anwesend, Ruhezeit, Quellen, Ausnahmen)", cmd=[["py", "tests/licht_regeln_test.py"]], s=30),
