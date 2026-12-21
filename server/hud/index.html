@@ -33567,7 +33567,7 @@ const HUB = (() => {
     { id: "g-kamera", n: "Kamera", i: "i-cam", g: "tools", hub: ["camwin", "mimik", "vrules", "vxwin"], menu: true, noName: true, say: ["kamera-gruppe", "kamera-werkzeuge", "kamera-funktionen", "kamerawerkzeuge"] },
     { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["dcb", "maildesign"], say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
     { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["code", "geist", "daten", "re", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
-    { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
+    { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "crucible"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
     { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
   ];
@@ -33582,6 +33582,7 @@ const HUB = (() => {
     { id: "vxwin", n: "Kamera-Analyse", i: "i-brain", run: () => VXWIN.open() },
     /* Programmier-KI (Server /j/code/fenster), steht in der Gruppe Labore */
     { id: "code", n: "Programmieren", i: "i-git", run: () => SHOW.open({ type: "web", title: "Programmieren", url: "/j/code/fenster" }) },
+    { id: "crucible", n: "Crucible", i: "i-cube", run: () => SHOW.open({ type: "web", title: "Crucible", url: "/j/crucible/fenster" }) },
     /* Verbund-Geist (Server /j/geist/fenster): alle Geräte als ein Geist, Schwarm, Wissen aufsaugen, Selbst verbessern, Lage, Not-Aus */
     { id: "geist", n: "Verbund-Geist", i: "i-brain", run: () => SHOW.open({ type: "web", title: "Verbund-Geist", url: "/j/geist/fenster" }) },
   ];

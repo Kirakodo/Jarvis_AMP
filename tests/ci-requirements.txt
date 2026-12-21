@@ -20,3 +20,4 @@ meshtastic
 pyserial
 imageio-ffmpeg
 aiohttp
+trimesh
