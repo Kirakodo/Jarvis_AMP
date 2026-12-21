@@ -219,8 +219,25 @@ async def no_sleep(_s=0):
     await asyncio.sleep(0)
 
 
+CUR: dict = {}
+
+
+def _real_port(amp, x):
+    ep = [e["Endpoint"] for e in x.get("ApplicationEndpoints") or [] if e.get("DisplayName") == "Application Address"]
+    return int(ep[0].rsplit(":", 1)[1]) if ep else int(amp.cfg[x["InstanceID"]].get("MinecraftModule.Minecraft.PortNumber") or 25565)
+
+
+async def fake_tcp_ok(port, secs=3.0):
+    """Ein Port antwortet, wenn eine laufende Minecraft-Instanz wirklich darauf lauscht (Port laut AMP-Endpunkt)."""
+    amp = CUR["amp"]
+    return any(x["Module"] == "Minecraft" and x["Running"] and x["AppState"] == 20 and _real_port(amp, x) == int(port)
+               and int(port) not in amp.dead_ports for x in amp.inst.values())
+
+
 def setup(velocity=True):
     amp = FakeAmp(velocity)
+    amp.dead_ports = set()
+    CUR["amp"] = amp
     h.amp_call = amp.call
     h._amp_cache.update(t=0, list=[], ads=True)
     h._amp_res_raw.clear()
@@ -232,6 +249,7 @@ def setup(velocity=True):
 h._secrets_load = lambda: {"amp_url": "https://panel.example.de:8080", "amp_user": "jarvis", "amp_pass": "x"}
 h._mcn_download, h._mcn_velocity_url = fake_download, fake_vel_url
 h._mcn_sleep = no_sleep
+h._mcn_tcp_ok = fake_tcp_ok
 _real_wait = h._amp_wait_instance
 
 
@@ -328,6 +346,26 @@ async def main():
     check("Spiel 2" in m and "Java 21" in m, f"Start-Problem mit Grund gemeldet ({m[:160]})")
     amp.by_name("Minecraft Spiel 2").pop("kaputt")
 
+    # ---------- AMP startet die Server auf eigenen Ports (Port-Einstellung griff nicht): Proxy folgt ----------
+    # Sven 21.12.: „Kein Verbindungsaufbau zu hub möglich“ – Proxy zeigte auf 30066, Hub lief auf 25567.
+    for nm, pt in (("Hub", 25567), ("Spiel 1", 25568), ("Spiel 2", 25569)):
+        amp.by_name(f"Minecraft {nm}")["ApplicationEndpoints"] = [{"DisplayName": "Application Address", "Endpoint": f"0.0.0.0:{pt}"}]
+    amp.console.clear()
+    await h.mcn_nl("Starte das Minecraft-Netzwerk")
+    await wait_job()
+    toml = amp.f("Minecraft Proxy", "velocity.toml")
+    m = (h._mcn_job.get("ergebnis") or {}).get("meldung", "")
+    check('hub = "127.0.0.1:25567"' in toml and '"127.0.0.1:25568"' in toml and '"127.0.0.1:25569"' in toml,
+          f"velocity.toml zeigt auf die Ports, die AMP wirklich nutzt ({[ln for ln in toml.splitlines() if '127.0.0.1' in ln]})")
+    check(sorted(s["port"] for s in h._mcn_get("")["server"]) == [25567, 25568, 25569], "Netz merkt sich die echten Ports")
+    check("antwortet aber nicht" not in m, f"alle Server über ihren Port erreichbar ({m[:160]})")
+    amp.dead_ports.add(25568)
+    await h.mcn_nl("Starte das Minecraft-Netzwerk")
+    await wait_job()
+    m = (h._mcn_job.get("ergebnis") or {}).get("meldung", "")
+    check("Spiel 1" in m and "25568" in m and "antwortet aber nicht" in m, f"nicht erreichbarer Server wird gemeldet ({m[:200]})")
+    amp.dead_ports.clear()
+
     # ---------- einzelner Server (Kachel, Widget, Sprache) ----------
     amp.console.clear()
     r = await h.mcn_do("server_stop", {"server": "Minecraft Spiel 2"})
@@ -374,7 +412,8 @@ async def main():
     check('skyblock = "127.0.0.1:' in toml and 'try = ["hub"]' in toml, "Proxy kennt Skyblock, Hub bleibt Start")
     check(any(c == ("Minecraft Proxy", "velocity reload") for c in amp.console), "Proxy lädt die Serverliste neu")
     skp = int(amp.cfg[sk["InstanceID"]]["MinecraftModule.Minecraft.PortNumber"])
-    check(skp not in bports and skp >= 30066, f"neuer freier Port ({skp})")
+    andere = [s["port"] for s in h._mcn_get("")["server"] if s["id"] != sk["InstanceID"]]
+    check(skp not in andere and skp >= 30066, f"neuer freier Port ({skp}, andere {andere})")
 
     # ---------- frei nachinstallieren (Konsole) + eigene Änderung in velocity.toml bleibt ----------
     vid = amp.by_name("Minecraft Proxy")["InstanceID"]
