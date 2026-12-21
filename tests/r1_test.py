@@ -520,6 +520,41 @@ check(any("Preloader-Treiber: usbser" in x for x in _jl) and sum("device configu
 check(not h._r1_ase_ok(), "AllSigningEqual-Prüfung ist unter Linux aus")
 
 
+# ------------------------------------------------------------------ Start-Hülle: Konfiguration aus dem Deskriptor (Windows + WinUSB)
+import types as _types
+_fu = _types.ModuleType("usb"); _fc = _types.ModuleType("usb.core")
+
+
+class _FUErr(Exception):
+    pass
+
+
+class _FDev:
+    n = 0
+
+    def get_active_configuration(self):
+        _FDev.n += 1
+        raise _FUErr("Configuration not set")
+
+    def __getitem__(self, i):
+        return "cfg%d" % i
+
+
+_fc.USBError, _fc.Device = _FUErr, _FDev
+_fu.core = _fc
+_svm = {k: sys.modules.get(k) for k in ("usb", "usb.core")}
+sys.modules["usb"], sys.modules["usb.core"] = _fu, _fc
+_g = {}
+exec(h.R1_MTK_START.replace("runpy.run_module(", "(lambda *a, **k: None)("), _g)
+_r = _FDev().get_active_configuration()
+for k, v in _svm.items():
+    if v is None:
+        sys.modules.pop(k, None)
+    else:
+        sys.modules[k] = v
+check(_r == "cfg0" and _FDev.n >= 3, f"Start-Hülle: ohne aktive Konfiguration nimmt mtkclient Konfiguration 1 aus dem Deskriptor ({_r}, {_FDev.n} Versuche)")
+
+
 # ------------------------------------------------------------------ COM-Anschluss da, aber nicht zu öffnen (alter Treiber usb2ser)
 os.environ["FAKE_MTK_COM"] = "1"
 _d = tmp / "com"

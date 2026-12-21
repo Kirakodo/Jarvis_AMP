@@ -34766,6 +34766,45 @@ new MutationObserver(() => { document.querySelectorAll("details.r1-log > pre.r1-
   p.scrollTop = window.__r1Log.unten || window.__r1Log.top == null ? p.scrollHeight : window.__r1Log.top; }); })
   .observe(document.documentElement, { childList: true, subtree: true });
 </script>
+<style id="tk-jcopy">
+  /* Kopieren-Knopf an jedem Protokoll (Modul JCOPY) */
+  .jcopy-btn { display: inline-flex; align-items: center; gap: 4px; margin: 4px 0 0; padding: 3px 10px; border-radius: 8px; white-space: nowrap; cursor: pointer;
+    border: 1px solid rgba(var(--acc-rgb, 79, 209, 255), .55); background: rgba(var(--acc-rgb, 79, 209, 255), .10); color: var(--accent, #4fd1ff); font: 600 12px/1.4 system-ui, sans-serif; }
+  .jcopy-btn:hover { background: rgba(var(--acc-rgb, 79, 209, 255), .22); }
+  .jcopy-btn.ok { border-color: #3ddc84; color: #3ddc84; }
+</style>
+<script id="jcopy">
+/* Modul JCOPY (Sven, 21.12.): Über jedem Protokoll (<pre> mit Text: Umflashen, Diagnose, Konsole, Werkzeuge …) ein Knopf „Kopieren“.
+   Gilt für alle Fenster, auch künftige. Kopiert den ganzen Text; ohne Zwischenablage-Recht (App/HTTP) über ein unsichtbares Textfeld. */
+(() => {
+  const MIN = 30;
+  const passt = pre => !pre.dataset.jcopy && !pre.closest(".jcopy-off, .msg") && (pre.textContent || "").trim().length >= MIN;
+  const setze = pre => { if (!passt(pre)) return; pre.dataset.jcopy = "1";
+    const b = document.createElement("button"); b.type = "button"; b.className = "jcopy-btn"; b.textContent = "Kopieren";
+    b.title = "Protokoll in die Zwischenablage kopieren"; pre.parentNode.insertBefore(b, pre); };
+  const scan = n => { if (!n || n.nodeType !== 1) return; if (n.tagName === "PRE") setze(n); else n.querySelectorAll("pre").forEach(setze); };
+  async function kopiere(t) {
+    try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(t); return true; } } catch (_) {}
+    try { if (window.JarvisApp && typeof window.JarvisApp.copy === "function") { window.JarvisApp.copy(t); return true; } } catch (_) {}
+    const ta = document.createElement("textarea"); ta.value = t; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+    document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand("copy"); } catch (_) {} ta.remove(); return ok;
+  }
+  document.addEventListener("click", async e => {
+    const b = e.target.closest && e.target.closest(".jcopy-btn"); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const pre = b.nextElementSibling && b.nextElementSibling.tagName === "PRE" ? b.nextElementSibling : null;
+    const ok = await kopiere(pre ? pre.innerText || pre.textContent : "");
+    b.textContent = ok ? "Kopiert ✓" : "Kopieren ging nicht"; b.classList.toggle("ok", ok);
+    clearTimeout(b._t); b._t = setTimeout(() => { b.textContent = "Kopieren"; b.classList.remove("ok"); }, 1800);
+  }, true);
+  const start = () => { scan(document.body);
+    new MutationObserver(ms => { for (const m of ms) { if (m.type === "characterData") { const p = m.target.parentElement; if (p && p.tagName === "PRE") setze(p); }
+      else m.addedNodes.forEach(n => n.nodeType === 1 ? scan(n) : (n.parentElement && n.parentElement.tagName === "PRE" && setze(n.parentElement))); } })
+      .observe(document.body, { childList: true, subtree: true, characterData: true }); };
+  if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
+  window.JCOPY = { kopiere, scan };
+})();
+</script>
 <style id="tk-hscr">
   /* Leisten-Regel (HSCR): Pfeile an jeder Leiste, die waagerecht mehr Inhalt hat, als hineinpasst */
   .hscr-a { position: fixed; z-index: 2147483000; display: none; align-items: center; justify-content: center; width: 30px; padding: 0; margin: 0;
