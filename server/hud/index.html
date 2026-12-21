@@ -34503,7 +34503,7 @@ const HUB = (() => {
     { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
     { id: "g-kamera", n: "Kamera", i: "i-cam", g: "tools", hub: ["camwin", "mimik", "vrules", "vxwin"], noName: true, say: ["kamera-gruppe", "kamera-werkzeuge", "kamera-funktionen", "kamerawerkzeuge"] },
-    { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["maildesign"], say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
+    { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["maildesign"], keep: true, say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
     { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["geist", "daten", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
     /* Sven (21.12.): alles fürs Programmieren in einer eigenen Gruppe "Develop" (Programmieren, Claude-Aufträge, Sicherheitstests, RE-Labor). */
     { id: "g-dev", n: "Develop", i: "i-git", g: "tools", hub: ["code", "claude", "sx", "re"], say: ["develop", "die develop-gruppe", "develop-gruppe", "entwicklung", "entwickeln", "programmier-gruppe", "programmier-werkzeuge", "programmierwerkzeuge"] },
@@ -34554,7 +34554,7 @@ const HUB = (() => {
   /* ---- In ACTS eintragen: Gruppe an die Stelle ihres ersten Mitglieds, Mitglieder bekommen a.in ---- */
   function install() {
     for (const d of DEF) {
-      const ms = d.hub.filter(id => ACT(id)); if (ms.length < 2 || ACT(d.id)) continue;
+      const ms = d.hub.filter(id => ACT(id)); if (ms.length < (d.keep ? 1 : 2) || ACT(d.id)) continue;  // keep: Gruppe bleibt auch mit einem Mitglied (Sven 21.12.: Kommunikation für den Mail-Designer)
       const at = Math.min(...ms.map(id => ACTS.findIndex(a => a.id === id)));
       ACTS.splice(at, 0, { id: d.id, n: d.n, i: d.i, g: d.g, m: d.id, hub: d.hub, menu: !!d.menu });
       for (const id of ms) ACT(id).in = d.id;
