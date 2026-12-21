@@ -96758,7 +96758,7 @@ async def j_code_fenster():
 # ============================================================================
 GEIST_DEFAULTS = {"verbund": True, "schwarm": True, "aufsaugen": True, "verbessern": True, "verbessern_auto": True, "lage": True}
 GEIST_NAMEN = {"verbund": "Ein Geist auf allen Geräten", "schwarm": "Schwarm (mehrere Agenten)", "aufsaugen": "Wissen aufsaugen",
-               "verbessern": "Selbst verbessern (mit deinem Ja)", "verbessern_auto": "Wöchentlich Verbesserungen vorschlagen",
+               "verbessern": "Selbst verbessern (mit deinem Ja)", "verbessern_auto": "Ständig selbst nach Verbesserungen suchen",
                "lage": "Lage-Blitz"}
 GEIST_MAX_AGENTEN = 6
 GEIST_MAX_QUELLEN = 24
@@ -97306,18 +97306,42 @@ def geist_notaus(dev: str = "") -> dict:
     return {"ok": True, "meldung": s, "angehalten": n}
 
 
-async def _geist_woche_loop() -> None:
+def _geist_neue_fehler(seit: float) -> int:
+    """Wie viele neue Werkzeug-Fehler und Erfahrungen es seit der letzten Suche gibt."""
+    n = 0
+    try:
+        n += (_q("SELECT COUNT(*) AS n FROM tool_log WHERE ts>? AND (result LIKE '%fehler%' OR decision IN ('abgelehnt','fehler'))",
+                 (seit,), one=True) or {}).get("n", 0)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        n += 3 * (_q("SELECT COUNT(*) AS n FROM agent_erfahrung WHERE ts>?", (seit,), one=True) or {}).get("n", 0)
+    except Exception:  # noqa: BLE001
+        pass
+    return n
+
+
+def geist_verbessern_faellig(now: float | None = None) -> bool:
+    """Sven (21.12.): Selbstverbesserung soll immer laufen. Jarvis sucht von selbst: sobald genug Neues da ist
+    (ab 3 Fehlern oder einer neuen Erfahrung, höchstens alle 2 Stunden), sonst spätestens einmal am Tag."""
+    now = now or time.time()
+    last = float(_kv_get("geist_verbessern_ts", 0) or 0)
+    if now - last < 2 * 3600:
+        return False
+    return now - last > 86400 or _geist_neue_fehler(last) >= 3
+
+
+async def _geist_verbessern_loop() -> None:
     await asyncio.sleep(300)
     while True:
         try:
             c = geist_cfg()
-            last = float(_kv_get("geist_verbessern_ts", 0) or 0)
-            if c["verbessern"] and c["verbessern_auto"] and time.time() - last > 7 * 86400:
+            if c["verbessern"] and c["verbessern_auto"] and geist_verbessern_faellig():
                 _kv_set("geist_verbessern_ts", time.time())
                 _bg_spawn("Selbst verbessern: Vorschläge suchen", lambda: geist_verbessern_analyse("jarvis"))
         except Exception as exc:  # noqa: BLE001
-            print(f"Verbund-Geist Woche: {exc}", flush=True)
-        await asyncio.sleep(3600)
+            print(f"Verbund-Geist Selbstverbesserung: {exc}", flush=True)
+        await asyncio.sleep(600)
 
 
 @app.on_event("startup")
@@ -97325,7 +97349,7 @@ async def _geist_startup() -> None:
     if IS_PC:
         return
     _geist_init()
-    asyncio.create_task(_geist_woche_loop())
+    asyncio.create_task(_geist_verbessern_loop())
 
 
 # ---------------- Prompt ----------------
@@ -97344,7 +97368,7 @@ def _agent2_system_local(base: str, dev: str, text: str) -> str:  # noqa: F811
 # ---------------- Werkzeuge ----------------
 def _geist_schalter(wort: str) -> str:
     w = _norm_de(str(wort or "")).lower()
-    for k, rx in (("verbessern_auto", r"woech|wöch|automatisch"), ("verbessern", r"verbesser"), ("verbund", r"verbund|geist|ger(?:a|ä|ae)t"),
+    for k, rx in (("verbessern_auto", r"woech|wöch|automatisch|st(?:ä|ae)ndig|immer"), ("verbessern", r"verbesser"), ("verbund", r"verbund|geist|ger(?:a|ä|ae)t"),
                   ("schwarm", r"schwarm|agent"), ("aufsaugen", r"aufsaug|wissen|lern"), ("lage", r"lage")):
         if _re.search(rx, w):
             return k

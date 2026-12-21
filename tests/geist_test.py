@@ -197,6 +197,18 @@ async def main():
     r = await h.geist_verbessern_analyse("pc-1")
     check(r["neu"] == 0, "abgelehnte/umgesetzte Vorschläge kommen nicht wieder (gleicher Titel abgelehnt)")
 
+    # Ständig: fällig bei neuen Fehlern (höchstens alle 2 Std.), sonst einmal am Tag
+    t0 = time.time()
+    h._kv_set("geist_verbessern_ts", t0)
+    check(not h.geist_verbessern_faellig(t0 + 3 * 3600), "ohne neue Fehler nicht fällig")
+    for _ in range(3):
+        h._q("INSERT INTO tool_log(ts, device, tool, args, risk, decision, result, origin) VALUES(?, 'pc-1', 'x', '{}', 'normal', 'sofort', 'fehler: kaputt', 'chat')",
+             (t0 + 1,))
+    check(h.geist_verbessern_faellig(t0 + 3 * 3600), "3 neue Fehler -> fällig")
+    check(not h.geist_verbessern_faellig(t0 + 600), "höchstens alle 2 Stunden")
+    h._kv_set("geist_verbessern_ts", t0 - 90000)
+    check(h.geist_verbessern_faellig(t0), "spätestens einmal am Tag")
+
     # 5. Lage-Blitz
     r = await h.phase2_intent("Lage", "pc-1")
     check(r and r.get("handled") and "Haustür" in r["say"], f"Lage-Blitz per Sprache: {r}")

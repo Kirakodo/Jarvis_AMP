@@ -2321,7 +2321,7 @@ Jarvis ist auf allen deinen Geräten (PC, Handy, Echo Spot, R1, Knoten, Uhr) **e
 | „Ultron-Modus an“ / „Roter Look aus“ | Farbthema Karmesin + Jarvis-Auge auf allen Geräten, aus = wie vorher |
 | „Stopp alles“ / „Not-Aus“ | hält sofort alle Gedanken, Schwärme und Lernläufe an (geht immer, auch im Zuhör-Modus) |
 
-Sicherheit: Jarvis verbreitet sich nicht auf fremde Rechner, schützt sich nicht gegen das Abschalten und greift nichts an. Schwarm-Agenten führen nichts Kritisches aus. Verbesserungen, die deine Kontrolle verringern würden, werden gar nicht erst vorgeschlagen. Einmal pro Woche sucht Jarvis von selbst nach Verbesserungen (Schalter im Fenster).
+Sicherheit: Jarvis verbreitet sich nicht auf fremde Rechner, schützt sich nicht gegen das Abschalten und greift nichts an. Schwarm-Agenten führen nichts Kritisches aus. Verbesserungen, die deine Kontrolle verringern würden, werden gar nicht erst vorgeschlagen. Jarvis sucht ständig von selbst nach Verbesserungen: sobald neue Fehler oder Erfahrungen da sind (höchstens alle 2 Stunden), sonst einmal am Tag. Umgesetzt wird weiter nur mit deinem Ja.
 
 ## Root-Server per SSH
 
