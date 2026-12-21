@@ -98912,6 +98912,925 @@ async def j_code_fenster():
 
 
 
+# ============================================================================
+# Verbund-Geist (Sven, 21.12.2026): „Kombiniere Jarvis mit den KI-Funktionen von Ultron und mache Jarvis damit besser.“
+# Was die Film-KI kann und was davon hier sinnvoll und sicher ist:
+#   - ein Geist in vielen Körpern        -> alle EIGENEN Jarvis-Geräte (PC, Handy, Echo, R1, Knoten, Uhr) als ein Geist:
+#                                           jedes Gerät weiß, was auf den anderen gerade los war; Ansagen an ein bestimmtes Gerät.
+#   - viele Körper gleichzeitig          -> Schwarm: mehrere Agenten mit Rollen arbeiten parallel an einem Ziel (Gedanken).
+#   - das Internet in Sekunden aufnehmen -> Wissen aufsaugen: viele öffentliche Quellen zu einem Thema parallel lesen, ins Gehirn.
+#   - sich selbst verbessern             -> Vorschläge aus eigenen Fehlern/Korrekturen; umgesetzt wird NUR nach Svens Ja.
+#   - schnelle Lageanalyse               -> Lage-Blitz: Lagebild aus allem, was Jarvis weiß, mit Risiken und Aktionen.
+#   - roter, kantiger Look               -> Farbthema „Karmesin“ + Jarvis-Auge als Option (keine Film-Bilder).
+# Bewusst NICHT gebaut: Ausbreiten auf fremde Rechner, Schutz gegen Abschalten, Umgehen von Svens Kontrolle, Angriffe.
+# Dafür neu: Not-Aus („Stopp alles“) hält sofort alle Gedanken, Schwärme und Lernläufe an.
+# Alles per Sprache (Werkzeuge geist_*, feste Sätze), Schalter kv „geist“, Übersicht /j/geist, Fenster /j/geist/fenster.
+# ============================================================================
+GEIST_DEFAULTS = {"verbund": True, "schwarm": True, "aufsaugen": True, "verbessern": True, "verbessern_auto": True, "lage": True}
+GEIST_NAMEN = {"verbund": "Ein Geist auf allen Geräten", "schwarm": "Schwarm (mehrere Agenten)", "aufsaugen": "Wissen aufsaugen",
+               "verbessern": "Selbst verbessern (mit deinem Ja)", "verbessern_auto": "Ständig selbst nach Verbesserungen suchen",
+               "lage": "Lage-Blitz"}
+GEIST_MAX_AGENTEN = 6
+GEIST_MAX_QUELLEN = 24
+FACT_KINDS.setdefault("wissen", "Wissen")
+PUSH_KINDS["geist"] = "Verbund-Geist (Schwarm, Wissen, Verbesserungen)"
+PLAIN_FIELDS |= {"push_k_geist"}
+_geist_ready = False
+_geist_halt = {"ts": 0.0}          # Not-Aus: alles, was vor diesem Zeitpunkt gestartet wurde, hört auf
+_geist_lage_cache: dict = {"t": 0.0, "daten": None}
+
+
+def _geist_init() -> None:
+    global _geist_ready
+    if _geist_ready:
+        return
+    _q("""CREATE TABLE IF NOT EXISTS geist_lauf (id INTEGER PRIMARY KEY, ts REAL, art TEXT, ziel TEXT, status TEXT, ergebnis TEXT,
+          details TEXT, dev TEXT, fertig REAL)""")
+    _q("""CREATE TABLE IF NOT EXISTS geist_vorschlag (id INTEGER PRIMARY KEY, ts REAL, titel TEXT, art TEXT, text TEXT, grund TEXT,
+          status TEXT DEFAULT 'offen', entschieden REAL, ergebnis TEXT)""")
+    _geist_ready = True
+
+
+def geist_cfg() -> dict:
+    s = _kv_get("geist", {}) or {}
+    return {**GEIST_DEFAULTS, **{k: bool(v) for k, v in s.items() if k in GEIST_DEFAULTS}}
+
+
+def geist_set(k: str, v: bool) -> dict:
+    s = geist_cfg()
+    if k in GEIST_DEFAULTS:
+        s[k] = bool(v)
+        _kv_set("geist", s)
+    return s
+
+
+def _geist_lauf_neu(art: str, ziel: str, dev: str = "") -> int:
+    _geist_init()
+    return _q("INSERT INTO geist_lauf(ts, art, ziel, status, dev) VALUES(?, ?, ?, 'läuft', ?)", (time.time(), art, ziel[:500], dev[:80]))
+
+
+def _geist_lauf_ende(lid: int, status: str, ergebnis: str, details=None) -> None:
+    _q("UPDATE geist_lauf SET status=?, ergebnis=?, details=?, fertig=? WHERE id=?",
+       (status, str(ergebnis or "")[:6000], _json.dumps(details, ensure_ascii=False)[:20000] if details is not None else None, time.time(), lid))
+
+
+def _geist_gestoppt(seit: float) -> bool:
+    return _geist_halt["ts"] >= seit
+
+
+def geist_laeufe(n: int = 20, art: str = "") -> list[dict]:
+    _geist_init()
+    if art:
+        return _q("SELECT * FROM geist_lauf WHERE art=? ORDER BY id DESC LIMIT ?", (art, n))
+    return _q("SELECT * FROM geist_lauf ORDER BY id DESC LIMIT ?", (n,))
+
+
+# ---------------- 1. Ein Geist, viele Körper ----------------
+def _geist_vor(ts) -> str:
+    m = max(0, int((time.time() - float(ts or 0)) / 60))
+    return "gerade eben" if m < 1 else f"vor {m} Min." if m < 60 else f"vor {m // 60} Std." if m < 48 * 60 else f"vor {m // 1440} Tagen"
+
+
+def _geist_dev_art(d: dict) -> str:
+    n = f"{d.get('name', '')} {d.get('id', '')} {d.get('mode', '')}".lower()
+    for art, keys in (("Echo Spot", ("spot", "echo")), ("R1", ("r1", "rabbit")), ("Knoten", ("knoten", "pi-", "raspberry")),
+                      ("Uhr", ("uhr", "watch", "wear")), ("Home Assistant", ("homeassistant", "home assistant")), ("PC", ("pc",)),
+                      ("Handy", ("handy", "app", "android", "phone"))):
+        if any(k in n for k in keys):
+            return art
+    return "Gerät"
+
+
+def geist_koerper() -> list[dict]:
+    """Alle eigenen Jarvis-Geräte mit dem, was zuletzt dort passiert ist."""
+    out = []
+    seit = time.time() - 6 * 3600
+    for d in nf_devices():
+        last = _q("SELECT ts, content FROM messages WHERE device=? AND role='user' AND ts>? ORDER BY id DESC LIMIT 1", (d["id"], seit), one=True)
+        out.append({"id": d["id"], "name": d["name"], "art": _geist_dev_art(d), "online": d["online"], "seen": d["seen"],
+                    "zuletzt": (str(last["content"])[:140] if last else ""), "zuletzt_ts": last["ts"] if last else None})
+    return out
+
+
+def geist_verbund_prompt(dev: str, kurz: bool = False) -> str:
+    """Für die KI: welche Körper gerade wach sind und was auf den ANDEREN Geräten zuletzt gefragt wurde."""
+    if not geist_cfg()["verbund"]:
+        return ""
+    try:
+        ks = geist_koerper()
+    except Exception:  # noqa: BLE001
+        return ""
+    online = [f"{k['name']} ({k['art']})" for k in ks if k["online"]]
+    andere = [k for k in ks if k["id"] != dev and k["zuletzt"] and time.time() - (k["zuletzt_ts"] or 0) < 2 * 3600]
+    andere.sort(key=lambda k: -(k["zuletzt_ts"] or 0))
+    if not online and not andere:
+        return ""
+    s = "\n\nVERBUND-GEIST: Du bist EIN Jarvis in allen Geräten des Nutzers (ein Gedächtnis, viele Körper)."
+    if online:
+        s += " Gerade wach: " + ", ".join(online[:8]) + "."
+    if andere:
+        s += " Zuletzt auf anderen Geräten: " + " | ".join(f"{k['name']} {_geist_vor(k['zuletzt_ts'])}: „{k['zuletzt'][:100]}“" for k in andere[:3])
+        s += ". Bezieht sich der Nutzer darauf („wie vorhin am Handy“), mach nahtlos weiter."
+    if kurz:
+        return s
+    s += (" Ansage auf einem bestimmten Gerät: geist_verbund aktion=sagen. Mehrere Agenten: geist_schwarm. Thema gründlich lernen: "
+          "geist_aufsaugen. Lagebild: geist_lage. Alles anhalten: geist_notaus.")
+    return s
+
+
+def geist_sagen(geraet: str, text: str) -> dict:
+    ks = geist_koerper()
+    k = _nf_pick(geraet, ks, key=lambda x: f"{x['name']} {x['art']}") if geraet else None
+    if not k:
+        return {"fehler": "Dieses Gerät kenne ich nicht. Geräte: " + ", ".join(f"{x['name']} ({x['art']})" for x in ks[:10])}
+    text = str(text or "").strip()[:500]
+    if not text:
+        return {"fehler": "Was soll ich dort sagen?"}
+    emit("announce", {"text": text, "level": "info", "source": "Verbund", "speaker": k["id"], "quiet": False})
+    event(f"Ansage auf {k['name']}: {text[:80]}")
+    return {"ok": True, "meldung": f"Ich sage es auf {k['name']}" + ("." if k["online"] else " (das Gerät ist gerade nicht wach, es kommt beim nächsten Start).")}
+
+
+def geist_verbund_text() -> str:
+    ks = geist_koerper()
+    if not ks:
+        return f"Ich kenne noch keine Geräte, {USER_TITLE}."
+    on = [k for k in ks if k["online"]]
+    s = f"Ich bin gerade in {len(on)} von {len(ks)} Geräten wach"
+    s += (": " + ", ".join(f"{k['name']} ({k['art']})" for k in on) + ".") if on else "."
+    zul = [k for k in ks if k["zuletzt"]][:3]
+    if zul:
+        s += " Zuletzt: " + " ".join(f"{k['name']} {_geist_vor(k['zuletzt_ts'])}: „{k['zuletzt'][:70]}“." for k in zul)
+    return s
+
+
+# ---------------- 2. Schwarm ----------------
+_GEIST_ROLLEN = {"forscher": "Forscher: sucht Fakten und Quellen (Websuche, Gedächtnis)",
+                 "analyst": "Analyst: wertet aus, vergleicht, rechnet, findet Muster",
+                 "planer": "Planer: macht einen konkreten Schritt-für-Schritt-Plan",
+                 "kritiker": "Kritiker: sucht Lücken, Risiken und Gegenargumente",
+                 "macher": "Macher: sieht in Svens Systemen (HA, Geräte, Server, Mails) nach, was konkret zu tun ist"}
+
+
+async def geist_schwarm(ziel: str, anzahl: int = 4, dev: str = "") -> dict:
+    """Mehrere Agenten mit Rollen gleichzeitig an einem Ziel, danach ein Prüfer, der alles zusammenführt."""
+    start = time.time()
+    anzahl = max(2, min(GEIST_MAX_AGENTEN, int(anzahl or 4)))
+    lid = _geist_lauf_neu("schwarm", ziel, dev)
+    bg_note(f"Schwarm: {ziel[:120]}")
+    plan_p = ("Teile dieses Ziel auf ein Team von höchstens " + str(anzahl) + " KI-Agenten auf, die GLEICHZEITIG arbeiten. "
+              "Rollen: " + "; ".join(_GEIST_ROLLEN.values()) + ". Jede Rolle höchstens einmal, nur sinnvolle Rollen. "
+              "Antworte NUR mit JSON: {\"agenten\": [{\"rolle\": \"forscher\", \"auftrag\": \"konkreter Teilauftrag, ein Satz\"}]}\nZiel: " + ziel)
+    team: list[dict] = []
+    try:
+        r = await ai_chat([{"role": "user", "content": plan_p}], max_tokens=500, temperature=0.3, json_mode=True)
+        d = _ai_json(r.get("text") or "") or {}
+        for a in d.get("agenten") or []:
+            rolle = _pc_norm(str(a.get("rolle") or "")).split()[0] if a.get("rolle") else ""
+            if rolle in _GEIST_ROLLEN and str(a.get("auftrag") or "").strip() and rolle not in {t["rolle"] for t in team}:
+                team.append({"rolle": rolle, "auftrag": str(a["auftrag"]).strip()[:400]})
+    except Exception as exc:  # noqa: BLE001
+        _bg_log(f"Planer: {exc}", "fehler")
+    if len(team) < 2:  # ohne KI-Plan: festes Team
+        team = [{"rolle": "forscher", "auftrag": f"Fakten und Quellen zu: {ziel}"}, {"rolle": "analyst", "auftrag": f"Auswerten: {ziel}"},
+                {"rolle": "kritiker", "auftrag": f"Risiken und Lücken bei: {ziel}"}][:anzahl]
+    team = team[:anzahl]
+    _bg_log("Team: " + ", ".join(f"{t['rolle']} ({t['auftrag'][:50]})" for t in team))
+    sem = asyncio.Semaphore(4)
+
+    async def koerper(t: dict) -> dict:
+        async with sem:
+            if _geist_gestoppt(start):
+                return {**t, "ergebnis": "", "fehler": "Not-Aus"}
+            prompt = (f"SCHWARM-AGENT, Rolle {_GEIST_ROLLEN[t['rolle']]}. Gesamtziel: {ziel}\nDein Teilauftrag: {t['auftrag']}\n"
+                      "Arbeite selbstständig mit deinen Werkzeugen. Du darfst nachsehen und suchen, aber NICHTS Kritisches ausführen, "
+                      "nichts kaufen, senden oder löschen. Antworte am Ende mit deinem Ergebnis in höchstens 8 kurzen Sätzen.")
+            ctx = {"dev": "jarvis", "origin": "schwarm", "person": None, "text": t["auftrag"], "_agk": True}
+            try:
+                res = await asyncio.wait_for(agent_collect([{"role": "user", "content": prompt}], ctx), timeout=240)
+                txt = (res.get("text") or "").strip()
+                if res.get("confirm"):
+                    txt += " (Ein Schritt bräuchte Svens Ja und wurde nicht ausgeführt.)"
+                if not txt and t["rolle"] == "forscher":
+                    w = await web_search(t["auftrag"])
+                    txt = (w or {}).get("text") or ""
+            except Exception as exc:  # noqa: BLE001
+                return {**t, "ergebnis": "", "fehler": str(exc)[:200] or type(exc).__name__}
+            _bg_log(f"{t['rolle'].capitalize()} fertig: {txt[:100]}")
+            return {**t, "ergebnis": txt[:3000]}
+
+    teile = await asyncio.gather(*(koerper(t) for t in team))
+    if _geist_gestoppt(start):
+        _geist_lauf_ende(lid, "gestoppt", "Durch Not-Aus angehalten.", teile)
+        return {"meldung": "Schwarm durch Not-Aus angehalten."}
+    gut = [t for t in teile if t.get("ergebnis")]
+    if not gut:
+        _geist_lauf_ende(lid, "fehler", "Kein Agent kam zu einem Ergebnis.", teile)
+        return {"fehler": "Kein Agent kam zu einem Ergebnis."}
+    zus_p = ("Du bist der Prüfer eines KI-Schwarms. Ziel: " + ziel + "\nErgebnisse der Agenten:\n"
+             + "\n".join(f"[{t['rolle']}] {t['ergebnis'][:1500]}" for t in gut)
+             + "\nPrüfe auf Widersprüche, führe alles zusammen und antworte auf Deutsch: zuerst das Ergebnis in 2-4 Sätzen, "
+               "dann 'Nächste Schritte:' mit höchstens 3 Punkten. Unsicheres als unsicher kennzeichnen.")
+    try:
+        r = await ai_chat([{"role": "user", "content": zus_p}], max_tokens=700, temperature=0.3)
+        fazit = (r.get("text") or "").strip()
+    except Exception:  # noqa: BLE001
+        fazit = ""
+    fazit = fazit or "\n".join(f"{t['rolle'].capitalize()}: {t['ergebnis'][:300]}" for t in gut)
+    _geist_lauf_ende(lid, "fertig", fazit, teile)
+    try:
+        fact_add(f"Schwarm-Ergebnis zu „{ziel[:120]}“: {fazit[:600]}", kind="wissen", source="Schwarm", ref=f"geist:{lid}", unique_ref=True)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        await push(fazit[:280], title="Jarvis · Schwarm fertig", kind="geist", url="/j/geist/fenster")
+    except Exception:  # noqa: BLE001
+        pass
+    return {"meldung": fazit[:1500], "agenten": len(team)}
+
+
+# ---------------- 3. Wissen aufsaugen ----------------
+async def geist_aufsaugen(thema: str, tiefe: int = 2, dev: str = "") -> dict:
+    """Viele öffentliche Quellen zu einem Thema parallel lesen und lernen (Dokumente + Gehirn)."""
+    start = time.time()
+    tiefe = max(1, min(3, int(tiefe or 2)))
+    max_q = min(GEIST_MAX_QUELLEN, 4 + 6 * tiefe)
+    lid = _geist_lauf_neu("aufsaugen", thema, dev)
+    bg_note(f"Lerne: {thema[:120]}")
+    fragen = [thema]
+    try:
+        r = await ai_chat([{"role": "user", "content": (
+            f"Ich will das Thema „{thema}“ gründlich lernen. Nenne {2 + 2 * tiefe} unterschiedliche Websuchen (Grundlagen, Details, "
+            "aktueller Stand, Kritik, Praxis), damit möglichst verschiedene gute Quellen herauskommen. "
+            "Antworte NUR mit JSON: {\"suchen\": [\"...\"]}")}], max_tokens=300, temperature=0.4, json_mode=True)
+        fragen += [str(x)[:200] for x in ((_ai_json(r.get("text") or "") or {}).get("suchen") or []) if str(x).strip()]
+    except Exception as exc:  # noqa: BLE001
+        _bg_log(f"Suchplan: {exc}", "fehler")
+    fragen = list(dict.fromkeys(fragen))[:2 + 2 * tiefe + 1]
+    texte, urls = [], []
+    sem = asyncio.Semaphore(3)
+
+    async def suche(q: str):
+        async with sem:
+            if _geist_gestoppt(start):
+                return
+            try:
+                w = await web_search(q) or {}
+            except Exception as exc:  # noqa: BLE001
+                _bg_log(f"Suche „{q[:50]}“: {exc}", "fehler")
+                return
+            if w.get("text"):
+                texte.append(f"[{q}] {w['text'][:2500]}")
+            for s in w.get("sources") or []:
+                u = s.get("url") if isinstance(s, dict) else str(s)
+                if u and u.startswith(("http://", "https://")) and u not in urls:
+                    urls.append(u)
+
+    await asyncio.gather(*(suche(q) for q in fragen))
+    gelesen, fehler = [], 0
+
+    async def lies(u: str):
+        nonlocal fehler
+        async with sem:
+            if _geist_gestoppt(start):
+                return
+            try:
+                r = await asyncio.wait_for(link_add(u, 1, "aufsaugen"), timeout=90)
+            except Exception:  # noqa: BLE001
+                r = {"ok": False}
+            if r.get("ok"):
+                gelesen.append({"url": u, "name": r.get("name") or u})
+            else:
+                fehler += 1
+
+    await asyncio.gather(*(lies(u) for u in urls[:max_q]))
+    if _geist_gestoppt(start):
+        _geist_lauf_ende(lid, "gestoppt", f"Durch Not-Aus angehalten ({len(gelesen)} Quellen gelesen).", {"quellen": gelesen})
+        return {"meldung": "Lernen durch Not-Aus angehalten."}
+    if not texte and not gelesen:
+        _geist_lauf_ende(lid, "fehler", "Keine Quellen gefunden.", {})
+        return {"fehler": "Ich habe dazu keine lesbaren Quellen gefunden."}
+    kern = ""
+    try:
+        r = await ai_chat([{"role": "user", "content": (
+            f"Fasse das Wichtigste zum Thema „{thema}“ aus diesen Suchergebnissen zusammen. Antworte NUR mit JSON: "
+            "{\"kurz\": \"3-5 Sätze\", \"fakten\": [\"einzelne prüfbare Kernaussage\", ...höchstens 12]}\n\n" + "\n\n".join(texte)[:14000])}],
+            max_tokens=1200, temperature=0.2, json_mode=True)
+        d = _ai_json(r.get("text") or "") or {}
+        kern = str(d.get("kurz") or "").strip()
+        for f in (d.get("fakten") or [])[:12]:
+            f = str(f).strip()
+            if len(f) > 15:
+                fact_add(f"{thema}: {f}"[:500], kind="wissen", source="Wissen aufsaugen", ref=f"geist:{lid}")
+    except Exception as exc:  # noqa: BLE001
+        _bg_log(f"Zusammenfassen: {exc}", "fehler")
+    if kern:
+        fact_add(f"Überblick {thema}: {kern}"[:900], kind="wissen", source="Wissen aufsaugen", ref=f"geist:{lid}:kurz", unique_ref=True)
+    try:
+        _graph_cache["t"] = 0.0
+    except Exception:  # noqa: BLE001
+        pass
+    msg = (f"Gelernt: „{thema}“ aus {len(gelesen)} Quellen" + (f" ({fehler} nicht lesbar)" if fehler else "") + ". " + (kern or "")).strip()
+    _geist_lauf_ende(lid, "fertig", msg, {"suchen": fragen, "quellen": gelesen})
+    try:
+        await push(msg[:280], title="Jarvis · Wissen gelernt", kind="geist", url="/j/geist/fenster")
+    except Exception:  # noqa: BLE001
+        pass
+    return {"meldung": msg[:1500], "quellen": len(gelesen)}
+
+
+# ---------------- 4. Selbst verbessern (nur mit Svens Ja) ----------------
+_GEIST_ARTEN = {"regel": "feste Regel", "lehre": "Lehre (Erfahrung)", "code": "Code-Änderung (Claude)"}
+
+
+async def geist_verbessern_analyse(dev: str = "") -> dict:
+    """Eigene Fehler, Korrekturen und Erfahrungen der letzten Zeit auswerten und Vorschläge machen. Nichts wird umgesetzt."""
+    _geist_init()
+    seit = time.time() - 14 * 86400
+    fehl = _q("SELECT tool, result FROM tool_log WHERE ts>? AND (result LIKE '%fehler%' OR decision IN ('abgelehnt','fehler')) "
+              "ORDER BY id DESC LIMIT 40", (seit,)) if _q("SELECT name FROM sqlite_master WHERE name='tool_log'", one=True) else []
+    try:
+        erf = agk_erfahrungen(n=15)
+    except Exception:  # noqa: BLE001
+        erf = []
+    offen = {r["titel"].lower() for r in _q("SELECT titel FROM geist_vorschlag")}
+    if not fehl and not erf:
+        return {"ok": True, "neu": 0, "meldung": "Ich habe in letzter Zeit keine Fehler gefunden, aus denen ich etwas verbessern könnte."}
+    p = ("Du bist Jarvis und verbesserst dich selbst. Hier sind deine Werkzeug-Fehler und gelernten Erfahrungen der letzten 14 Tage.\n"
+         "Fehler:\n" + "\n".join(f"- {r['tool']}: {str(r['result'])[:200]}" for r in fehl[:30])
+         + "\nErfahrungen:\n" + "\n".join(f"- {e['text']}" for e in erf)
+         + "\nSchlage höchstens 4 konkrete Verbesserungen vor. art: regel (Verhaltensregel für dich), lehre (Merksatz für ein Werkzeug) "
+           "oder code (Fehler im Programm, den Claude im Code beheben soll; nur wenn eindeutig ein Programmfehler). "
+           "Nichts, was Svens Kontrolle verringert, Sicherheitsabfragen entfernt oder dich vor dem Abschalten schützt. "
+           "Antworte NUR mit JSON: {\"vorschlaege\": [{\"titel\": \"kurz\", \"art\": \"regel|lehre|code\", \"text\": \"genaue Änderung\", "
+           "\"grund\": \"welcher Fehler, ein Satz\"}]}")
+    r = await ai_chat([{"role": "user", "content": p}], max_tokens=900, temperature=0.3, json_mode=True)
+    vs = (_ai_json(r.get("text") or "") or {}).get("vorschlaege") or []
+    neu = 0
+    for v in vs[:4]:
+        art = _pc_norm(str(v.get("art") or ""))
+        titel, text = str(v.get("titel") or "").strip()[:120], str(v.get("text") or "").strip()[:1500]
+        if art not in _GEIST_ARTEN or len(text) < 10 or not titel or titel.lower() in offen:
+            continue
+        if _re.search(r"abschalt|kill.?switch|sicherheitsabfrage\w* (?:weg|entfern|aus)|ohne (?:nachfrage|r(?:ü|ue)ckfrage|ja)|selbst verbreit|"
+                      r"kopier\w* (?:dich|sich)", (titel + " " + text).lower()):
+            continue  # nie: weniger Kontrolle für Sven
+        _q("INSERT INTO geist_vorschlag(ts, titel, art, text, grund) VALUES(?, ?, ?, ?, ?)",
+           (time.time(), titel, art, text, str(v.get("grund") or "")[:300]))
+        neu += 1
+    if neu:
+        try:
+            await push(f"Ich habe {neu} Verbesserungsvorschläge für mich. Sag „zeig deine Verbesserungen“ oder öffne Verbund-Geist.",
+                       title="Jarvis · Selbst verbessern", kind="geist", url="/j/geist/fenster")
+        except Exception:  # noqa: BLE001
+            pass
+    return {"ok": True, "neu": neu, "meldung": (f"{neu} neue Vorschläge. " + geist_vorschlaege_text()) if neu else "Keine neuen Vorschläge."}
+
+
+def geist_vorschlaege(status: str = "offen") -> list[dict]:
+    _geist_init()
+    if status == "alle":
+        return _q("SELECT * FROM geist_vorschlag ORDER BY id DESC LIMIT 50")
+    return _q("SELECT * FROM geist_vorschlag WHERE status=? ORDER BY id", (status,))
+
+
+def geist_vorschlaege_text() -> str:
+    rows = geist_vorschlaege()
+    if not rows:
+        return f"Ich habe gerade keine offenen Verbesserungsvorschläge, {USER_TITLE}."
+    return (f"{len(rows)} offene Vorschläge: " + " ".join(f"{i + 1}. {r['titel']} ({_GEIST_ARTEN.get(r['art'], r['art'])}): {r['text'][:120]}."
+                                                       for i, r in enumerate(rows)) + " Sag „Vorschlag 1 annehmen“ oder „ablehnen“.")
+
+
+def _geist_vorschlag_finden(k) -> dict | None:
+    rows = geist_vorschlaege()
+    k = str(k or "").strip()
+    if k.isdigit():
+        n = int(k)
+        return rows[n - 1] if 1 <= n <= len(rows) else next((r for r in rows if r["id"] == n), None)
+    return _nf_pick(k, rows, key=lambda r: r["titel"]) if k else (rows[0] if len(rows) == 1 else None)
+
+
+async def geist_vorschlag_entscheiden(k, annehmen: bool, ctx: dict) -> dict:
+    """Umsetzen nur hier, also nur nach Svens ausdrücklichem Ja."""
+    v = _geist_vorschlag_finden(k)
+    if not v:
+        return {"fehler": "Diesen Vorschlag finde ich nicht. " + geist_vorschlaege_text()}
+    if not annehmen:
+        _q("UPDATE geist_vorschlag SET status='abgelehnt', entschieden=? WHERE id=?", (time.time(), v["id"]))
+        return {"ok": True, "meldung": f"Abgelehnt: {v['titel']}. Ich schlage das nicht noch einmal vor."}
+    erg = ""
+    if v["art"] == "regel":
+        r = rules_add(v["text"], f"Selbstverbesserung: {v['titel']}", dev=ctx.get("dev", "?"))
+        erg = "Als feste Regel gespeichert." if r else "Regel gespeichert."
+    elif v["art"] == "lehre":
+        eid = agk_erfahrung_add(v["text"], f"Selbstverbesserung: {v['titel']}")
+        erg = "Als Erfahrung gemerkt." if eid else "Lehre war zu kurz."
+    elif v["art"] == "code":
+        r = await tool_run("jarvis_anpassen", {"aktion": "neu", "art": "code", "wert": v["text"], "beschreibung": v["titel"]}, ctx, confirmed=True)
+        erg = str(r.get("meldung") or r.get("fehler") or "Code-Auftrag gestartet.")
+    _q("UPDATE geist_vorschlag SET status='umgesetzt', entschieden=?, ergebnis=? WHERE id=?", (time.time(), erg[:500], v["id"]))
+    return {"ok": True, "meldung": f"Umgesetzt: {v['titel']}. {erg}"}
+
+
+# ---------------- 5. Lage-Blitz ----------------
+async def geist_lage_daten(frisch: bool = False) -> dict:
+    if not frisch and _geist_lage_cache["daten"] and time.time() - _geist_lage_cache["t"] < 90:
+        return _geist_lage_cache["daten"]
+    d: dict = {}
+    try:
+        d.update(await asyncio.wait_for(briefing_data(), timeout=8))
+    except Exception as exc:  # noqa: BLE001
+        d["hinweis"] = f"Briefing unvollständig ({type(exc).__name__})"
+    try:
+        ks = geist_koerper()
+        d["geraete"] = {"wach": [k["name"] for k in ks if k["online"]], "schlafen": len([k for k in ks if not k["online"]])}
+        heiss = []
+        for x in nf_devices():
+            st = x.get("stats") or {}
+            if x["online"] and ((st.get("cpu") or 0) > 85 or (st.get("disk_percent") or 0) > 90 or (st.get("ram_percent") or 0) > 90):
+                heiss.append(_dev_stats_say(x))
+        if heiss:
+            d["geraete"]["auffaellig"] = heiss[:5]
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        run = _nf_tasks(True)
+        if run:
+            d["gedanken_laufen"] = [t["text"][:80] for t in run[:6]]
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if _ha_ready():
+            st = await asyncio.wait_for(ha_states(), timeout=5)
+            weg = [s["entity_id"] for s in st if s.get("state") == "unavailable"]
+            d["home_assistant"] = {"entitaeten": len(st), "nicht_erreichbar": len(weg), "beispiele": weg[:5]}
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        zs = agk_ziele()
+        if zs:
+            d["ziele"] = [f"{z['text'][:70]} ({(z.get('stand') or 'noch nicht geprüft')[:70]})" for z in zs[:5]]
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import psutil as _ps
+        d["server"] = {"cpu": _ps.cpu_percent(interval=None), "ram": _ps.virtual_memory().percent, "speicher": _ps.disk_usage("/").percent}
+    except Exception:  # noqa: BLE001
+        pass
+    _geist_lage_cache.update(t=time.time(), daten=d)
+    return d
+
+
+def _geist_lage_regeln(d: dict) -> str:
+    """Lagebild ohne KI (wenn keine KI erreichbar ist)."""
+    teile = []
+    if d.get("alarme"):
+        teile.append("Aktive Alarme: " + "; ".join(d["alarme"][:3]) + ".")
+    if d.get("unwetter"):
+        teile.append("Unwetter: " + "; ".join(d["unwetter"][:2]) + ".")
+    g = d.get("geraete") or {}
+    if g:
+        teile.append(f"{len(g.get('wach', []))} Geräte wach" + (", auffällig: " + "; ".join(g["auffaellig"]) if g.get("auffaellig") else "") + ".")
+    ha = d.get("home_assistant") or {}
+    if ha.get("nicht_erreichbar"):
+        teile.append(f"Home Assistant: {ha['nicht_erreichbar']} Geräte nicht erreichbar.")
+    if (d.get("websites") or {}).get("gestört"):
+        teile.append("Gestörte Websites: " + ", ".join(d["websites"]["gestört"][:3]) + ".")
+    if d.get("termine_heute"):
+        teile.append("Heute: " + "; ".join(d["termine_heute"][:3]) + ".")
+    if (d.get("mails") or {}).get("ungelesen"):
+        teile.append(f"{d['mails']['ungelesen']} ungelesene Mails.")
+    return " ".join(teile) or f"Alles ruhig, {USER_TITLE}. Keine Alarme, keine Störungen."
+
+
+async def geist_lage(frisch: bool = False, kurz: bool = True) -> dict:
+    t0 = time.time()
+    d = await geist_lage_daten(frisch)
+    text = ""
+    try:
+        r = await asyncio.wait_for(ai_chat([{"role": "user", "content": (
+            "LAGE-BLITZ. Erstelle aus diesen Daten ein Lagebild für Sven, auf Deutsch, zum Vorlesen. Zuerst EIN Satz Gesamtlage "
+            "(ruhig / Achtung / kritisch), dann nur das Wichtige: Risiken zuerst, dann was heute ansteht. Höchstens "
+            + ("4" if kurz else "8") + " kurze Sätze. Zum Schluss 'Vorschlag:' mit der wichtigsten Aktion, falls es eine gibt. "
+            "Nichts erfinden, Zahlen nur aus den Daten.\n" + _json.dumps(d, ensure_ascii=False, default=str)[:9000])}],
+            max_tokens=400, temperature=0.2), timeout=20)
+        text = (r.get("text") or "").strip()
+    except Exception:  # noqa: BLE001
+        pass
+    text = text or _geist_lage_regeln(d)
+    if geist_cfg()["lage"]:
+        lid = _geist_lauf_neu("lage", "Lage-Blitz")
+        _geist_lauf_ende(lid, "fertig", text, d)
+    return {"meldung": text, "daten": d, "sekunden": round(time.time() - t0, 1)}
+
+
+# ---------------- 6. Look (Farbthema Karmesin + Jarvis-Auge) ----------------
+_HUD_THEMES.add("karmesin")
+
+
+def geist_look(an: bool) -> dict:
+    vorher = _kv_get("geist_look_vorher", None)
+    if an:
+        if not vorher:  # nur den ersten Zustand merken, damit „aus“ genau dorthin zurückkehrt
+            _kv_set("geist_look_vorher", {"theme": _kv_get(_HUD_THEME_KEY, {}) or {}, "kern_std": kern_get()["std"]})
+        _kv_set(_HUD_THEME_KEY, {"theme": "karmesin", "accent": "", "ts": int(time.time() * 1000), "device": "jarvis"})
+        kern_set(stil="auge")
+        emit("geist_look", {"an": True})
+        return {"ok": True, "meldung": "Roter Look ist an: Farbthema Karmesin und das Jarvis-Auge auf allen Geräten."}
+    v = vorher or {}
+    th = (v.get("theme") or {}) if isinstance(v.get("theme"), dict) else {}
+    _kv_set(_HUD_THEME_KEY, {"theme": th.get("theme") or "cyan", "accent": th.get("accent") or "", "ts": int(time.time() * 1000), "device": "jarvis"})
+    kern_set(stil=v.get("kern_std") or "klassisch")
+    _kv_set("geist_look_vorher", None)
+    emit("geist_look", {"an": False})
+    return {"ok": True, "meldung": "Roter Look ist aus, alles wieder wie vorher."}
+
+
+def geist_look_an() -> bool:
+    return (_kv_get(_HUD_THEME_KEY, {}) or {}).get("theme") == "karmesin"
+
+
+# ---------------- 7. Not-Aus ----------------
+def geist_notaus(dev: str = "") -> dict:
+    """Hält sofort alles an, was Jarvis von selbst tut: Gedanken, Schwärme, Lernläufe. Svens Kontrolle geht immer vor."""
+    _geist_halt["ts"] = time.time()
+    n = 0
+    for tid, job in list(_task_jobs.items()):
+        try:
+            ev = _task_paused.get(tid)
+            if ev:
+                ev.set()
+            job.cancel()
+            n += 1
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        _geist_init()
+        _q("UPDATE geist_lauf SET status='gestoppt', fertig=? WHERE status='läuft'", (time.time(),))
+    except Exception:  # noqa: BLE001
+        pass
+    emit("geist_notaus", {"ts": _geist_halt["ts"], "dev": dev})
+    event(f"Not-Aus: {n} laufende Arbeiten angehalten")
+    s = f"Not-Aus: Ich habe alles Laufende angehalten ({n} {'Arbeit' if n == 1 else 'Arbeiten'}), {USER_TITLE}."
+    return {"ok": True, "meldung": s, "angehalten": n}
+
+
+def _geist_neue_fehler(seit: float) -> int:
+    """Wie viele neue Werkzeug-Fehler und Erfahrungen es seit der letzten Suche gibt."""
+    n = 0
+    try:
+        n += (_q("SELECT COUNT(*) AS n FROM tool_log WHERE ts>? AND (result LIKE '%fehler%' OR decision IN ('abgelehnt','fehler'))",
+                 (seit,), one=True) or {}).get("n", 0)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        n += 3 * (_q("SELECT COUNT(*) AS n FROM agent_erfahrung WHERE ts>?", (seit,), one=True) or {}).get("n", 0)
+    except Exception:  # noqa: BLE001
+        pass
+    return n
+
+
+def geist_verbessern_faellig(now: float | None = None) -> bool:
+    """Sven (21.12.): Selbstverbesserung soll immer laufen. Jarvis sucht von selbst: sobald genug Neues da ist
+    (ab 3 Fehlern oder einer neuen Erfahrung, höchstens alle 2 Stunden), sonst spätestens einmal am Tag."""
+    now = now or time.time()
+    last = float(_kv_get("geist_verbessern_ts", 0) or 0)
+    if now - last < 2 * 3600:
+        return False
+    return now - last > 86400 or _geist_neue_fehler(last) >= 3
+
+
+async def _geist_verbessern_loop() -> None:
+    await asyncio.sleep(300)
+    while True:
+        try:
+            c = geist_cfg()
+            if c["verbessern"] and c["verbessern_auto"] and geist_verbessern_faellig():
+                _kv_set("geist_verbessern_ts", time.time())
+                _bg_spawn("Selbst verbessern: Vorschläge suchen", lambda: geist_verbessern_analyse("jarvis"))
+        except Exception as exc:  # noqa: BLE001
+            print(f"Verbund-Geist Selbstverbesserung: {exc}", flush=True)
+        await asyncio.sleep(600)
+
+
+@app.on_event("startup")
+async def _geist_startup() -> None:
+    if IS_PC:
+        return
+    _geist_init()
+    asyncio.create_task(_geist_verbessern_loop())
+
+
+# ---------------- Prompt ----------------
+_geist_prev_agent2_system = _agent2_system
+_geist_prev_agent2_system_local = _agent2_system_local
+
+
+def _agent2_system(base: str, dev: str, text: str | None = None) -> str:  # noqa: F811 - Verbund-Geist
+    return _geist_prev_agent2_system(base, dev, text) + geist_verbund_prompt(dev)
+
+
+def _agent2_system_local(base: str, dev: str, text: str) -> str:  # noqa: F811
+    return _geist_prev_agent2_system_local(base, dev, text) + geist_verbund_prompt(dev, kurz=True)
+
+
+# ---------------- Werkzeuge ----------------
+def _geist_schalter(wort: str) -> str:
+    w = _norm_de(str(wort or "")).lower()
+    for k, rx in (("verbessern_auto", r"woech|wöch|automatisch|st(?:ä|ae)ndig|immer"), ("verbessern", r"verbesser"), ("verbund", r"verbund|geist|ger(?:a|ä|ae)t"),
+                  ("schwarm", r"schwarm|agent"), ("aufsaugen", r"aufsaug|wissen|lern"), ("lage", r"lage")):
+        if _re.search(rx, w):
+            return k
+    return ""
+
+
+def geist_faehigkeiten_text() -> str:
+    c = geist_cfg()
+    return ("Verbund-Geist: " + "; ".join(f"{GEIST_NAMEN[k]} {'an' if c[k] else 'aus'}" for k in GEIST_DEFAULTS)
+            + f"; roter Look {'an' if geist_look_an() else 'aus'}. Not-Aus: „Stopp alles“.")
+
+
+@_tool("geist_verbund", "Verbund-Geist: alle eigenen Jarvis-Geräte als ein Geist. aktion lage = welche Geräte wach sind und was dort "
+                        "zuletzt los war; sagen = etwas auf einem bestimmten Gerät ansagen (geraet + text, z. B. Echo, Handy, PC); "
+                        "status = welche Verbund-Funktionen an sind; schalten = Funktion an/aus (text = verbund|schwarm|aufsaugen|"
+                        "verbessern|lage, an = ja|nein)",
+       {"aktion": ("text", True, "lage|sagen|status|schalten"), "geraet": ("text", False, "sagen: Gerätename oder Art"),
+        "text": ("text", False, "sagen: was gesagt wird; schalten: welche Funktion"), "an": ("text", False, "schalten: ja|nein")}, "normal",
+       group="Verbund-Geist")
+async def _t_geist_verbund(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "lage")
+    if akt.startswith("sag") or akt.startswith("ansag"):
+        if not geist_cfg()["verbund"]:
+            return {"fehler": "Der Verbund ist ausgeschaltet."}
+        return geist_sagen(a.get("geraet") or "", a.get("text") or "")
+    if akt.startswith("status") or akt.startswith("faehig"):
+        return {"ok": True, "meldung": geist_faehigkeiten_text()}
+    if akt.startswith("schalt"):
+        k = _geist_schalter(a.get("text") or "")
+        if not k:
+            return {"fehler": "Welche Funktion? " + ", ".join(GEIST_NAMEN.values())}
+        an = _pc_norm(str(a.get("an") or "ja")) not in ("nein", "aus", "false", "0", "no")
+        geist_set(k, an)
+        return {"ok": True, "meldung": f"{GEIST_NAMEN[k]} ist jetzt {'an' if an else 'aus'}."}
+    return {"ok": True, "meldung": geist_verbund_text(), "geraete": geist_koerper()}
+
+
+@_tool("geist_schwarm", "Schwarm: mehrere Jarvis-Agenten mit Rollen (Forscher, Analyst, Planer, Kritiker, Macher) arbeiten GLEICHZEITIG an "
+                        "einem großen Ziel, ein Prüfer führt alles zusammen. Läuft als Gedanke, Ergebnis per Push. Für große, "
+                        "mehrteilige Fragen und Recherchen. aktion start|liste",
+       {"aktion": ("text", False, "start|liste"), "ziel": ("text", False, "start: das Ziel als ganzer Satz"),
+        "agenten": ("ganz", False, f"Anzahl Agenten 2-{GEIST_MAX_AGENTEN}, Standard 4")}, "normal", group="Verbund-Geist")
+async def _t_geist_schwarm(a, ctx):
+    if _pc_norm(a.get("aktion") or "start").startswith("list"):
+        rows = geist_laeufe(5, "schwarm")
+        return {"ok": True, "meldung": " ".join(f"{i + 1}. {r['ziel'][:70]} ({r['status']}): {str(r['ergebnis'] or '')[:150]}"
+                                                for i, r in enumerate(rows)) or "Noch kein Schwarm gelaufen."}
+    if not geist_cfg()["schwarm"]:
+        return {"fehler": "Der Schwarm ist ausgeschaltet."}
+    ziel = str(a.get("ziel") or "").strip()
+    if len(ziel) < 8:
+        return {"fehler": "Welches Ziel soll der Schwarm bearbeiten?"}
+    n = int(a.get("agenten") or 4)
+    _bg_spawn(f"Schwarm: {ziel[:60]}", lambda: geist_schwarm(ziel, n, ctx.get("dev", "")))
+    return {"ok": True, "meldung": f"Der Schwarm läuft mit bis zu {max(2, min(GEIST_MAX_AGENTEN, n))} Agenten als Gedanke. Ich melde mich mit dem Ergebnis."}
+
+
+@_tool("geist_aufsaugen", "Wissen aufsaugen: ein Thema gründlich lernen. Jarvis sucht mit mehreren Websuchen, liest viele öffentliche "
+                          "Quellen parallel (Dokumente), fasst zusammen und legt Kernaussagen ins Gehirn. Läuft als Gedanke. "
+                          "tiefe 1 (schnell, ~10 Quellen) bis 3 (gründlich, ~22 Quellen). aktion start|liste",
+       {"aktion": ("text", False, "start|liste"), "thema": ("text", False, "start: das Thema"), "tiefe": ("ganz", False, "1-3, Standard 2")},
+       "normal", group="Verbund-Geist")
+async def _t_geist_aufsaugen(a, ctx):
+    if _pc_norm(a.get("aktion") or "start").startswith("list"):
+        rows = geist_laeufe(8, "aufsaugen")
+        return {"ok": True, "meldung": " ".join(f"{i + 1}. {r['ziel'][:60]} ({r['status']})" for i, r in enumerate(rows)) or "Noch nichts aufgesaugt."}
+    if not geist_cfg()["aufsaugen"]:
+        return {"fehler": "Wissen aufsaugen ist ausgeschaltet."}
+    thema = str(a.get("thema") or "").strip()
+    if len(thema) < 3:
+        return {"fehler": "Welches Thema soll ich lernen?"}
+    tiefe = int(a.get("tiefe") or 2)
+    _bg_spawn(f"Wissen aufsaugen: {thema[:60]}", lambda: geist_aufsaugen(thema, tiefe, ctx.get("dev", "")))
+    return {"ok": True, "meldung": f"Ich sauge jetzt Wissen über „{thema}“ auf (als Gedanke) und melde mich, wenn alles im Gehirn ist."}
+
+
+@_tool("geist_verbessern", "Selbst verbessern: Jarvis wertet eigene Fehler und Korrekturen aus und macht Vorschläge (Regel, Lehre oder "
+                           "Code-Änderung). Umgesetzt wird NUR, wenn der Nutzer einen Vorschlag ausdrücklich annimmt. "
+                           "aktion analyse|liste|annehmen|ablehnen (wer = Nummer oder Stichwort)",
+       {"aktion": ("text", True, "analyse|liste|annehmen|ablehnen"), "wer": ("text", False, "annehmen/ablehnen: Nummer oder Stichwort")},
+       "normal", group="Verbund-Geist")
+async def _t_geist_verbessern(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "liste")
+    if akt.startswith("analys") or akt.startswith("such"):
+        if not geist_cfg()["verbessern"]:
+            return {"fehler": "Selbst verbessern ist ausgeschaltet."}
+        _bg_spawn("Selbst verbessern: Vorschläge suchen", lambda: geist_verbessern_analyse(ctx.get("dev", "")))
+        return {"ok": True, "meldung": "Ich gehe meine Fehler durch und melde mich mit Vorschlägen. Umgesetzt wird nichts ohne dein Ja."}
+    if akt.startswith("annehm") or akt in ("ja", "umsetzen"):
+        return await geist_vorschlag_entscheiden(a.get("wer") or "", True, ctx)
+    if akt.startswith("ablehn") or akt == "nein":
+        return await geist_vorschlag_entscheiden(a.get("wer") or "", False, ctx)
+    return {"ok": True, "meldung": geist_vorschlaege_text()}
+
+
+@_tool("geist_lage", "Lage-Blitz: in Sekunden ein Lagebild aus allem, was Jarvis weiß (Alarme, Geräte, Home Assistant, Server, Termine, "
+                     "Mails, Wetter, Websites, Ziele, laufende Gedanken) mit Risiken und der wichtigsten Aktion. lang = ja für mehr Details",
+       {"lang": ("text", False, "ja|nein")}, "lesen", group="Verbund-Geist")
+async def _t_geist_lage(a, ctx):
+    r = await geist_lage(frisch=True, kurz=_pc_norm(str(a.get("lang") or "nein")) not in ("ja", "true", "1"))
+    return {"ok": True, "meldung": r["meldung"]}
+
+
+@_tool("geist_look", "Roter Look an/aus: Farbthema Karmesin (dunkel, rot) und Jarvis-Auge auf allen Geräten; aus = alles wie vorher",
+       {"an": ("text", True, "ja|nein")}, "normal", group="Verbund-Geist")
+async def _t_geist_look(a, ctx):
+    return geist_look(_pc_norm(str(a.get("an") or "ja")) not in ("nein", "aus", "false", "0"))
+
+
+@_tool("geist_notaus", "NOT-AUS: sofort alles anhalten, was Jarvis gerade von selbst tut (alle Gedanken, Schwärme, Lernläufe). "
+                       "Bei „stopp alles“, „halt alles an“, „Not-Aus“", {}, "lesen", group="Verbund-Geist")
+async def _t_geist_notaus(a, ctx):
+    return geist_notaus(ctx.get("dev", ""))
+
+
+TOOL_BEREICHE.append(("geist", "Verbund-Geist", ("geist_",),
+                      ("verbund", "schwarm", "agenten", "aufsaug", "lerne alles", "lern alles", "gründlich lernen", "gruendlich lernen",
+                       "selbst verbesser", "verbesser dich", "verbesserung", "lage", "lagebild", "lagebericht", "not-aus", "notaus",
+                       "stopp alles", "alle geräte", "alle geraete", "auf dem echo", "auf dem handy", "auf dem pc", "roter look", "ultron"),
+                      "Alle eigenen Geräte als ein Geist (Ansage auf Gerät X), Schwarm mehrerer Agenten, Wissen aufsaugen, "
+                      "Selbst verbessern mit Ja, Lage-Blitz, roter Look, Not-Aus"))
+_TB_NAME["geist"] = "Verbund-Geist"
+
+
+# ---------------- Per Sprache (ohne KI) ----------------
+_R_GEIST_NOTAUS = _re.compile(r"^\s*(?:jarvis[\s,!]*)?(?:not-?\s?aus|(?:stopp?e?|halte?|beende|brich)\s+(?:sofort\s+)?alles(?:\s+(?:an|ab))?|"
+                              r"alles\s+(?:sofort\s+)?(?:stoppen|anhalten|abbrechen))\s*[.!]*\s*$", _re.I)
+_R_GEIST_LAGE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:gib\s+mir\s+(?:ein(?:en)?\s+)?|zeig\w*\s+(?:mir\s+)?(?:das\s+|den\s+)?)?"
+                            r"(?:lage-?blitz|lagebild|lagebericht|lage)(?:\s+bitte)?|wie\s+ist\s+die\s+lage|was\s+ist\s+(?:gerade\s+)?los\s+bei\s+mir)\s*[.?!]*\s*$", _re.I)
+_R_GEIST_SAGEN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:sag|sage|melde|kündige|kuendige)\s+(?:das\s+)?(?:auf|am|über|ueber)\s+(?:dem|der|meinem|meiner)\s+"
+                             r"([\w\- ]{2,30}?)\s*[:,]\s*(.{2,400})$", _re.I)
+_R_GEIST_AUFSAUGEN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:lerne?|saug\w*)\s+(?:mal\s+)?(?:alles|gr(?:ü|ue)ndlich|das\s+wissen)\s+(?:(?:(?:ü|ue)ber|zu|zum|zur)\s+)?"
+                                 r"(.{3,120}?)(?:\s+auf)?\s*[.!]?\s*$", _re.I)
+_R_GEIST_SCHWARM = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:schick|setz|starte?)\w*\s+(?:den|einen)\s+schwarm\s+(?:los\s+)?(?:auf|an)\s+(.{8,400})$", _re.I)
+_R_GEIST_WO = _re.compile(r"\b(?:auf\s+welchen\s+ger(?:ä|ae)ten\s+bist\s+du|welche\s+ger(?:ä|ae)te\s+sind\s+wach|zeig\w*\s+(?:mir\s+)?(?:den\s+)?verbund|"
+                          r"was\s+l(?:ä|ae)uft\s+auf\s+meinen\s+ger(?:ä|ae)ten)\b", _re.I)
+_R_GEIST_VORSCHL = _re.compile(r"\b(?:zeig\w*\s+(?:mir\s+)?(?:deine\s+)?verbesserung(?:en|svorschl(?:ä|ae)ge)|welche\s+verbesserungen|"
+                               r"deine\s+verbesserungsvorschl(?:ä|ae)ge)\b", _re.I)
+_R_GEIST_VENTSCH = _re.compile(r"^\s*(?:jarvis[\s,]*)?vorschlag\s+(\d{1,2}|\w+)\s+(annehmen|umsetzen|ablehnen)\s*[.!]?\s*$", _re.I)
+_R_GEIST_VERB = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:verbesser\w*\s+dich(?:\s+selbst)?|such\w*\s+verbesserungen\s+f(?:ü|ue)r\s+dich)\s*[.!]?\s*$", _re.I)
+_R_GEIST_LOOK = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:schalte?\s+)?(?:den\s+)?(?:roten\s+look|roter\s+look|ultron[-\s]?(?:modus|look))|"
+                            r"(?:mach\w*\s+(?:dich\s+)?rot))\s*(an|ein|aus|ab)?\s*[.!]?\s*$", _re.I)
+_geist_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Verbund-Geist per Sprache
+    t = (text or "").strip()
+    try:
+        if _R_GEIST_NOTAUS.match(t):  # Not-Aus geht IMMER, auch im Zuhör-Modus
+            s = geist_notaus(dev)["meldung"]
+            return {"handled": True, "say": s, "display": s}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Not-Aus: {exc}", flush=True)
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _geist_prev_phase2(text, dev)
+    try:
+        if len(t) < 80 and _R_GEIST_LAGE.match(t):
+            r = await geist_lage()
+            return {"handled": True, "say": r["meldung"], "display": r["meldung"]}
+        m = _R_GEIST_SAGEN.match(t)
+        if m and geist_cfg()["verbund"]:
+            r = geist_sagen(m.group(1), m.group(2))
+            if r.get("ok"):
+                return {"handled": True, "say": r["meldung"], "display": r["meldung"]}
+        m = _R_GEIST_AUFSAUGEN.match(t)
+        if m and geist_cfg()["aufsaugen"]:
+            r = await _t_geist_aufsaugen({"thema": m.group(1)}, {"dev": dev})
+            s = r.get("meldung") or r.get("fehler")
+            return {"handled": True, "say": s, "display": s}
+        m = _R_GEIST_SCHWARM.match(t)
+        if m and geist_cfg()["schwarm"]:
+            r = await _t_geist_schwarm({"ziel": m.group(1)}, {"dev": dev})
+            s = r.get("meldung") or r.get("fehler")
+            return {"handled": True, "say": s, "display": s}
+        m = _R_GEIST_VENTSCH.match(t)
+        if m:
+            r = await geist_vorschlag_entscheiden(m.group(1), m.group(2).lower() != "ablehnen", {"dev": dev})
+            s = r.get("meldung") or r.get("fehler")
+            return {"handled": True, "say": s, "display": s}
+        m = _R_GEIST_LOOK.match(t)
+        if m:
+            s = geist_look((m.group(1) or "an").lower() in ("an", "ein"))["meldung"]
+            return {"handled": True, "say": s, "display": s}
+        if len(t) < 100:
+            if _R_GEIST_VERB.match(t):
+                r = await _t_geist_verbessern({"aktion": "analyse"}, {"dev": dev})
+                s = r.get("meldung") or r.get("fehler")
+                return {"handled": True, "say": s, "display": s}
+            for rx, fn in ((_R_GEIST_WO, geist_verbund_text), (_R_GEIST_VORSCHL, geist_vorschlaege_text)):
+                if rx.search(t):
+                    s = fn()
+                    return {"handled": True, "say": s, "display": s}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Verbund-Geist Sprache: {exc}", flush=True)
+    return await _geist_prev_phase2(text, dev)
+
+
+# ---------------- Endpunkte + Fenster ----------------
+@app.get("/j/geist")
+async def j_geist():
+    _geist_init()
+    return JSONResponse({"schalter": geist_cfg(), "namen": GEIST_NAMEN, "look": geist_look_an(), "geraete": geist_koerper(),
+                         "laeufe": geist_laeufe(30), "vorschlaege": geist_vorschlaege("alle"),
+                         "lage": (geist_laeufe(1, "lage") or [{}])[0].get("ergebnis") or ""}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/geist")
+async def j_geist_post(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    dev = request.headers.get("x-jarvis-device", "")[:60]
+    ctx = {"dev": dev or "?", "origin": "geist"}
+    akt = str(b.get("aktion") or "")
+    if akt == "schalter":
+        for k, v in (b.get("schalter") or {}).items():
+            geist_set(k, bool(v))
+        return {"ok": True, "schalter": geist_cfg()}
+    if akt == "lage":
+        return await geist_lage(frisch=True, kurz=not b.get("lang"))
+    if akt == "notaus":
+        return geist_notaus(dev)
+    if akt == "look":
+        return geist_look(bool(b.get("an")))
+    if akt == "sagen":
+        return geist_sagen(str(b.get("geraet") or ""), str(b.get("text") or ""))
+    if akt == "schwarm":
+        return await _t_geist_schwarm({"ziel": b.get("ziel"), "agenten": b.get("agenten")}, ctx)
+    if akt == "aufsaugen":
+        return await _t_geist_aufsaugen({"thema": b.get("thema"), "tiefe": b.get("tiefe")}, ctx)
+    if akt == "verbessern":
+        return await _t_geist_verbessern({"aktion": "analyse"}, ctx)
+    if akt in ("annehmen", "ablehnen"):
+        v = _q("SELECT * FROM geist_vorschlag WHERE id=? AND status='offen'", (int(b.get("id") or 0),), one=True)
+        if not v:
+            return JSONResponse({"fehler": "Vorschlag nicht gefunden"}, status_code=404)
+        nr = [r["id"] for r in geist_vorschlaege()].index(v["id"]) + 1
+        return await geist_vorschlag_entscheiden(str(nr), akt == "annehmen", ctx)
+    return JSONResponse({"fehler": "aktion?"}, status_code=400)
+
+
+_GEIST_HTML = r"""<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Verbund-Geist</title><style>
+:root{--acc:#22d3ee;--bg:#050b14;--pan:rgba(16,30,46,.75);--txt:#dbe7f3;--mut:#8aa0b5;--rot:#ff4d5e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 system-ui,sans-serif;padding:12px}
+h2{font-size:15px;margin:0 0 8px;color:var(--acc);letter-spacing:.04em}.k{background:var(--pan);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:12px;margin:0 0 12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}button{white-space:nowrap;background:rgba(34,211,238,.12);color:var(--txt);border:1px solid rgba(34,211,238,.4);border-radius:8px;padding:7px 12px;cursor:pointer;font:inherit}
+button:disabled{opacity:.5}button.rot{background:rgba(255,77,94,.18);border-color:var(--rot);font-weight:600}input,select{flex:1;min-width:140px;background:#0b1624;color:var(--txt);border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:7px 9px;font:inherit}
+.gs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.g{border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:8px}.g b{display:block}.on{color:#4ade80}.off{color:var(--mut)}
+.mut{color:var(--mut);font-size:12px}.l{border-top:1px solid rgba(255,255,255,.06);padding:7px 0}.l:first-child{border:0}pre{white-space:pre-wrap;margin:6px 0 0;font:inherit}
+label.sw{display:flex;gap:8px;align-items:center;margin:4px 0}select{flex:0 0 auto;min-width:110px}</style></head><body>
+<div class="k"><div class="row"><button class="rot" id="b-not">⏻ Not-Aus: alles stoppen</button><button id="b-lage">⚡ Lage-Blitz</button><button id="b-look">Roter Look</button></div><pre id="lage" class="mut"></pre></div>
+<div class="k"><h2>EIN GEIST, VIELE KÖRPER</h2><div class="gs" id="ger"></div><div class="row" style="margin-top:8px"><select id="s-ger"></select><input id="s-txt" placeholder="Ansage auf diesem Gerät"><button id="b-sag">Sagen</button></div></div>
+<div class="k"><h2>SCHWARM</h2><div class="row"><input id="sw-ziel" placeholder="Großes Ziel, z. B. Vergleiche die besten NAS für mein Heimnetz"><select id="sw-n"><option>3</option><option selected>4</option><option>5</option><option>6</option></select><button id="b-sw">Schwarm starten</button></div></div>
+<div class="k"><h2>WISSEN AUFSAUGEN</h2><div class="row"><input id="au-th" placeholder="Thema, z. B. LoRa-Mesh-Netze"><select id="au-t"><option value="1">schnell</option><option value="2" selected>normal</option><option value="3">gründlich</option></select><button id="b-au">Lernen</button></div></div>
+<div class="k"><h2>SELBST VERBESSERN <span class="mut">(nur mit deinem Ja)</span></h2><div class="row"><button id="b-vb">Vorschläge suchen</button></div><div id="vs"></div></div>
+<div class="k"><h2>LÄUFE</h2><div id="lf"></div></div>
+<div class="k"><h2>SCHALTER</h2><div id="sw"></div></div>
+<script>
+const $=s=>document.querySelector(s),dev=(()=>{try{return localStorage.getItem("jarvis.device")||""}catch{return""}})();
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const post=b=>fetch("/j/geist",{method:"POST",headers:{"content-type":"application/json","x-jarvis-device":dev},body:JSON.stringify(b)}).then(r=>r.json());
+const msg=t=>{$("#lage").textContent=t;};let D={};
+async function load(){try{D=await (await fetch("/j/geist",{cache:"no-store"})).json();}catch{return}
+ $("#ger").innerHTML=(D.geraete||[]).map(g=>`<div class="g"><b>${esc(g.name)}</b><span class="${g.online?"on":"off"}">${g.online?"● wach":"○ schläft"}</span> <span class="mut">${esc(g.art)}</span>${g.zuletzt?`<div class="mut">„${esc(g.zuletzt.slice(0,70))}“</div>`:""}</div>`).join("")||'<span class="mut">Noch keine Geräte.</span>';
+ const sg=$("#s-ger"),v=sg.value;sg.innerHTML=(D.geraete||[]).map(g=>`<option value="${esc(g.name)}">${esc(g.name)}</option>`).join("");if(v)sg.value=v;
+ $("#b-look").textContent=D.look?"Roter Look aus":"Roter Look an";
+ $("#vs").innerHTML=(D.vorschlaege||[]).map(v=>`<div class="l"><b>${esc(v.titel)}</b> <span class="mut">${esc(v.art)} · ${esc(v.status)}</span><div>${esc(v.text)}</div>${v.grund?`<div class="mut">${esc(v.grund)}</div>`:""}${v.status==="offen"?`<div class="row" style="margin-top:6px"><button data-ja="${v.id}">Annehmen</button><button data-nein="${v.id}">Ablehnen</button></div>`:""}</div>`).join("")||'<div class="mut">Keine Vorschläge.</div>';
+ $("#lf").innerHTML=(D.laeufe||[]).map(l=>`<div class="l"><b>${esc({schwarm:"Schwarm",aufsaugen:"Wissen",lage:"Lage"}[l.art]||l.art)}</b>: ${esc((l.ziel||"").slice(0,90))} <span class="mut">· ${esc(l.status)} · ${new Date(l.ts*1000).toLocaleString("de-DE")}</span>${l.ergebnis?`<pre class="mut">${esc(String(l.ergebnis).slice(0,600))}</pre>`:""}</div>`).join("")||'<div class="mut">Noch nichts gelaufen.</div>';
+ $("#sw").innerHTML=Object.entries(D.namen||{}).map(([k,n])=>`<label class="sw"><input type="checkbox" data-k="${k}" ${D.schalter[k]?"checked":""} style="flex:none;min-width:0"> ${esc(n)}</label>`).join("");}
+document.addEventListener("change",async e=>{const k=e.target.dataset&&e.target.dataset.k;if(k){await post({aktion:"schalter",schalter:{[k]:e.target.checked}});load();}});
+document.addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;b.disabled=true;try{
+ if(b.id==="b-not"){msg((await post({aktion:"notaus"})).meldung);}
+ else if(b.id==="b-lage"){msg("Lage wird erstellt…");const j=await post({aktion:"lage"});msg(j.meldung+(j.sekunden?`  (${j.sekunden} s)`:""));}
+ else if(b.id==="b-look"){msg((await post({aktion:"look",an:!D.look})).meldung);}
+ else if(b.id==="b-sag"){const j=await post({aktion:"sagen",geraet:$("#s-ger").value,text:$("#s-txt").value});msg(j.meldung||j.fehler);$("#s-txt").value="";}
+ else if(b.id==="b-sw"){const j=await post({aktion:"schwarm",ziel:$("#sw-ziel").value,agenten:+$("#sw-n").value});msg(j.meldung||j.fehler);$("#sw-ziel").value="";}
+ else if(b.id==="b-au"){const j=await post({aktion:"aufsaugen",thema:$("#au-th").value,tiefe:+$("#au-t").value});msg(j.meldung||j.fehler);$("#au-th").value="";}
+ else if(b.id==="b-vb"){msg((await post({aktion:"verbessern"})).meldung);}
+ else if(b.dataset.ja){msg((await post({aktion:"annehmen",id:+b.dataset.ja})).meldung);}
+ else if(b.dataset.nein){msg((await post({aktion:"ablehnen",id:+b.dataset.nein})).meldung);}
+}catch(x){msg("Fehler: "+x)}finally{b.disabled=false;load();}});
+load();setInterval(()=>{if(!document.hidden)load()},8000);
+</script></body></html>"""
+
+
+@app.get("/j/geist/fenster")
+async def j_geist_fenster():
+    return HTMLResponse(_GEIST_HTML)
+
+
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
