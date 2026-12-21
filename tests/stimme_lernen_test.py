@@ -309,7 +309,7 @@ async def main():
     # 9) Einladung für andere Personen (eigene Zustimmung auf eigenem Gerät)
     inv = h.vl_invite("Anna")
     e = inv.get("einladung") or {}
-    check(inv.get("ok") and e.get("url", "").count("/stimme/z/") == 1 and e.get("qr"), "Einladungslink + QR für Anna")
+    check(inv.get("ok") and e.get("url", "").count("/stimme/z/") == 1, "Einladungslink für Anna (QR nur mit segno)")
     page = await h.vl_invite_page(e["tok"])
     body = page.body.decode()
     check("Ich, Anna, bin einverstanden" in body, "Einladungsseite zeigt Annas Satz")
