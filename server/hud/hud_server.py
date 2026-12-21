@@ -101288,6 +101288,591 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
     app.router.routes.insert(_wk_fallback_index(), _r)
 
 
+# ---------------- KI je Aufgabe: verschiedene Modelle für verschiedene Sachen + Steckbrief je Modell ----------------
+# Sven (21.12.): „Optimiere alle Modelle und die KI-Nutzung, so dass ich für verschiedene Sachen verschiedene Modelle nutzen
+# kann. Zeige bei jedem Modell, das ich habe, seine Werte und wofür es gut geeignet ist.“
+# - Aufgaben (Gespräch, Programmieren, Rechnen, Texte, Übersetzen, Bilder, Hintergrund, Kurzantworten, Ohne Filter):
+#   je Aufgabe „Auto“ oder eine feste KI. Die gewählte KI steht für diese Frage vorne, die KI-Reihenfolge bleibt als Ersatz
+#   dahinter (fällt sie aus, antwortet die nächste wie bisher). Gespeicherte Reihenfolge wird dabei nie verändert.
+# - Auto: Svens Reihenfolge, aber eine KI, die für die Aufgabe schlecht geeignet ist (Note < 3), wird übersprungen
+#   (z. B. Bild an ein Modell ohne Bilder, „ohne Filter“ an Claude statt an das unzensierte Modell).
+# - Steckbrief: echte Werte aus Ollama (/api/tags + /api/show: Größe, Parameter, Quantisierung, Kontext, Fähigkeiten),
+#   gemessenes Tempo/Selbsttest aus „Bestes Modell finden“, Eignung 1-5 je Aufgabe, „gut für“ / „weniger gut für“.
+# - Optimieren: misst ungemessene lokale Modelle (im Hintergrund) und stellt jede Aufgabe auf die am besten geeignete KI.
+# Speicher: kv ki_aufgaben {aufgabe: "auto" | KI-Id}, kv ki_optimiert (letzte Optimierung). Werkzeug ki_aufgaben.
+KI_AUFGABEN = [
+    ("chat", "Gespräch", "Normale Fragen, Smalltalk, Home Assistant, alles ohne besondere Art", True),
+    ("code", "Programmieren", "Code schreiben und erklären, Fehler finden, Skripte, Repos", True),
+    ("denken", "Rechnen & Planen", "Mathe, Logik, mehrteilige Aufgaben, die Schritt für Schritt gelöst werden", True),
+    ("text", "Texte schreiben", "Mails, Briefe, Geschichten, Gedichte, Bewerbungen", True),
+    ("uebersetzen", "Übersetzen", "Texte und Sätze in andere Sprachen", True),
+    ("bild", "Bilder & Kamera", "Fotos, Kamerabilder, Screenshots ansehen und beschreiben", True),
+    ("hintergrund", "Hintergrund-Arbeit", "Gedächtnis ordnen, Zusammenfassungen, Sortieren. Läuft ohne dich, Tempo zählt wenig, sollte nichts kosten", False),
+    ("schnell", "Kurze Entscheidungen", "Kleine interne Schritte (erkennen, einordnen, JSON). Tempo zählt am meisten", False),
+    ("frei", "Ohne Filter", "Nur wenn du „unzensiert“ oder „ohne Filter“ sagst", True),
+]
+_KIA_IDS = [a[0] for a in KI_AUFGABEN]
+_KIA_NAME = {a[0]: a[1] for a in KI_AUFGABEN}
+_KIA_LIVE = {a[0] for a in KI_AUFGABEN if a[3]}  # du wartest auf die Antwort -> Tempo zählt
+_KIA_GUT = 3  # ab dieser Note gilt eine KI als geeignet (Auto überspringt schlechtere)
+_KI_TASK: contextvars.ContextVar[str] = contextvars.ContextVar("jarvis_ki_aufgabe", default="")
+
+# Internet-KIs: grobe Stärken (1-5). Kosten: jede Antwort kostet etwas, Daten gehen ins Internet.
+_KIA_EXTERN = {
+    "anthropic": {"hersteller": "Anthropic", "e": {"chat": 5, "code": 5, "denken": 5, "text": 5, "uebersetzen": 4, "bild": 4, "hintergrund": 3, "schnell": 4, "frei": 1},
+                  "kurz": "sehr stark bei Code, Texten und Planen, folgt Anweisungen genau"},
+    "openai": {"hersteller": "OpenAI", "e": {"chat": 5, "code": 5, "denken": 5, "text": 5, "uebersetzen": 5, "bild": 5, "hintergrund": 3, "schnell": 4, "frei": 1},
+               "kurz": "stark in allem, gut bei Bildern und Sprachen"},
+    "gemini": {"hersteller": "Google", "e": {"chat": 4, "code": 4, "denken": 5, "text": 4, "uebersetzen": 5, "bild": 5, "hintergrund": 4, "schnell": 5, "frei": 1},
+               "kurz": "schnell, sehr gut bei Bildern, Übersetzen und langen Texten"},
+    "openrouter": {"hersteller": "OpenRouter (verschiedene)", "e": {"chat": 4, "code": 4, "denken": 4, "text": 4, "uebersetzen": 4, "bild": 3, "hintergrund": 3, "schnell": 3, "frei": 2},
+                   "kurz": "Vermittler, die Stärke hängt vom gewählten Modell ab"},
+    "custom": {"hersteller": "eigene Adresse", "e": {k: 3 for k in _KIA_IDS} | {"frei": 2},
+               "kurz": "eigene OpenAI-kompatible Adresse, Stärke unbekannt"},
+}
+# Bekannte lokale Modelle: Hersteller, Kurzinfo, Zu- und Abschläge je Aufgabe (auf die Grundnote aus Größe/Stärke)
+_KIA_LOKAL = [  # (Muster auf den Ollama-Namen, Hersteller, Kurzinfo, {Aufgabe: +/-})
+    (r"abliterat|uncensor|unzensiert|dolphin", "Community (abliteriert)", "ohne Inhaltsfilter, für freie Antworten",
+     {"frei": +5, "code": -1, "denken": -1}),
+    (r"nemotron-[\d.]+-lightning", "NVIDIA", "stark im Denken, nur Text", {"denken": +1, "code": +1}),
+    (r"nemotron", "NVIDIA", "Allrounder mit Bildern und langem Kontext", {"bild": 0}),
+    (r"coder|codestral|devstral|starcoder|deepseek-coder", "", "auf Programmieren spezialisiert", {"code": +2, "text": -1, "uebersetzen": -1}),
+    (r"qwen", "Alibaba (Qwen)", "vielseitig, viele Sprachen, Werkzeuge", {"uebersetzen": +1, "code": +1}),
+    (r"gemma", "Google (Gemma)", "gut bei Texten und Bildern", {"text": +1, "uebersetzen": +1}),
+    (r"llama|llava", "Meta (Llama)", "Allrounder, Englisch am stärksten", {"uebersetzen": -1}),
+    (r"mistral|mixtral|ministral", "Mistral AI", "Allrounder aus Europa", {"text": +1}),
+    (r"phi", "Microsoft (Phi)", "klein und schnell, stark in Logik", {"denken": +1, "text": -1}),
+    (r"deepseek", "DeepSeek", "stark im Denken und Rechnen", {"denken": +1, "code": +1}),
+]
+_kia_show: dict[str, tuple[float, dict]] = {}
+
+
+async def _kia_show_info(name: str) -> dict:
+    """Werte aus Ollama /api/show (zwischengespeichert): Fähigkeiten, Kontext, Parameter."""
+    hit = _kia_show.get(name)
+    if hit and time.time() - hit[0] < 900:
+        return hit[1]
+    out: dict = {}
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as c:
+            r = await c.post(OLLAMA + "/api/show", json={"model": name})
+        if r.status_code == 200:
+            j = r.json()
+            mi = j.get("model_info") or {}
+            ctx = next((v for k, v in mi.items() if k.endswith(".context_length") and isinstance(v, (int, float))), 0)
+            out = {"faehig": [str(x) for x in (j.get("capabilities") or [])], "kontext": int(ctx or 0),
+                   "params": int(mi.get("general.parameter_count") or 0), "details": j.get("details") or {}}
+    except Exception:  # noqa: BLE001
+        out = {}
+    _kia_show[name] = (time.time(), out)
+    return out
+
+
+def _kia_zahl(x: float, nach: int = 1) -> str:
+    return (f"{x:.{nach}f}".rstrip("0").rstrip(".") if nach else f"{x:.0f}").replace(".", ",")
+
+
+def _kia_lokal_eignung(name: str, size: int, show: dict, bench: dict) -> tuple[dict, list[str], str, str]:
+    """Eignung 1-5 je Aufgabe für ein lokales Modell + Hinweise. Grundnote = Stärke (Größe/Generation) + 1
+    (Stärke 1 = winziges Modell, ab 4B gilt ein Modell für Alltagsaufgaben als geeignet)."""
+    base = min(5, _mdl_staerke(name, size) + 1)
+    faehig = set(show.get("faehig") or [])
+    bild = "vision" in faehig if faehig else _mdl_is_vision(name)
+    werkzeuge = ("tools" in faehig) if faehig else bool(bench.get("werkzeuge", True))
+    if bench.get("t"):
+        bild = bild or bool(bench.get("bild"))
+        werkzeuge = werkzeuge and bool(bench.get("werkzeuge"))
+    e = {k: base for k in _KIA_IDS}
+    e["hintergrund"] = base + 1  # kostet nichts, Tempo zählt wenig
+    e["frei"] = 1
+    hersteller, kurz = "", ""
+    for pat, her, info, plus in _KIA_LOKAL:
+        if _re.search(pat, name, _re.I):
+            hersteller, kurz = hersteller or her, kurz or info
+            for k, v in plus.items():
+                e[k] += v
+            if not her:  # „coder“ etc.: Hersteller aus dem nächsten Muster
+                continue
+            break
+    if "thinking" in faehig:
+        e["denken"] += 1
+    if not werkzeuge:
+        e["chat"] -= 1
+    e["bild"] = e["bild"] if bild else 0
+    tps = float(bench.get("tempo") or 0)
+    hin = []
+    if tps:
+        e["schnell"] = 5 if tps >= 12 else 4 if tps >= 8 else 3 if tps >= _VORNE_TPS else 2 if tps >= 2 else 1
+        if tps < _VORNE_TPS:  # zu langsam, wenn du auf die Antwort wartest
+            for k in _KIA_LIVE:
+                if k != "frei":
+                    e[k] = min(e[k], 2)
+            hin.append(f"zu langsam für Gespräche ({_kia_zahl(tps)} Wörter/s, nötig {_kia_zahl(_VORNE_TPS)})")
+    else:
+        e["schnell"] = max(1, 5 - base)
+        hin.append("Tempo noch nicht gemessen")
+    if bench.get("t") and not bench.get("ok"):
+        for k in e:
+            e[k] = min(e[k], 2)
+        hin.append("Selbsttest nicht bestanden")
+    return {k: max(0, min(5, int(v))) for k, v in e.items()}, hin, hersteller, kurz
+
+
+def _kia_gb(b: float) -> str:
+    return _kia_zahl(b / 1e9) + " GB" if b else ""
+
+
+async def _kia_modelle(s: dict | None = None) -> list[dict]:
+    """Steckbrief aller KIs (Internet + lokal), in Svens Reihenfolge: Werte, Eignung je Aufgabe, gut/weniger gut für."""
+    s = _secrets_load() if s is None else s
+    await _ollama_installed_refresh()
+    tags = await _mdl_local() if not IS_PC else {}
+    bench = _kv_get("model_bench", {}) or {}
+    names = {x["id"]: x for x in _ai_order_names(s)}
+    out = []
+    for p in _kia_prev_order_full(s):
+        x = names.get(p) or {"id": p, "name": p, "bereit": False, "aus": False, "zustand": "", "lokal": bool(_ai_local_model(p))}
+        m = _ai_local_model(p)
+        werte: list[list[str]] = []
+        if m:
+            t = tags.get(m) or {}
+            show = await _kia_show_info(m) if t else {}
+            b = bench.get(m) or {}
+            e, hin, her, kurz = _kia_lokal_eignung(m, int(t.get("size") or 0), show, b)
+            det = show.get("details") or t.get("details") or {}
+            faehig = set(show.get("faehig") or [])
+            werte.append(["Art", "Lokal auf deinem Server" + (" · aktives Modell" if p == "lokal" else "")])
+            werte.append(["Modell", m])
+            if her:
+                werte.append(["Hersteller", her])
+            if det.get("parameter_size") or show.get("params"):
+                werte.append(["Parameter", str(det.get("parameter_size") or _kia_zahl(show["params"] / 1e9) + "B")])
+            if t.get("size"):
+                werte.append(["Größe", _kia_gb(t["size"]) + (f" ({det['quantization_level']})" if det.get("quantization_level") else "")])
+            if show.get("kontext"):
+                werte.append(["Kontext", f"{show['kontext']:,}".replace(",", ".") + " Token"])
+            werte.append(["Bilder", "ja" if e["bild"] else "nein"])
+            werte.append(["Werkzeuge", "ja" if ("tools" in faehig or (not faehig and b.get("werkzeuge", True))) else "nein"])
+            if "thinking" in faehig:
+                werte.append(["Denkmodus", "ja"])
+            werte.append(["Tempo", f"{_kia_zahl(b['tempo'])} Wörter/s" if b.get("tempo") else "noch nicht gemessen"])
+            if b.get("t"):
+                werte.append(["Selbsttest", "bestanden" if b.get("ok") else "nicht bestanden" + (f" ({b['fehler']})" if b.get("fehler") else "")])
+            werte.append(["Stärke", f"{_mdl_staerke(m, int(t.get('size') or 0))}/5"])
+            werte.append(["Kosten", "kostenlos, Daten bleiben bei dir"])
+            if not t:
+                hin.insert(0, "noch nicht auf dem Server geladen" if x.get("zustand") != "passt_nicht" else "zu groß für den Server")
+        else:
+            pr = _KIA_EXTERN.get(p) or _KIA_EXTERN["custom"]
+            e, hin, kurz = dict(pr["e"]), [], pr["kurz"]
+            conf = _ai_one(s, p) or {}
+            werte.append(["Art", "Internet-KI"])
+            werte.append(["Hersteller", pr["hersteller"]])
+            werte.append(["Modell", conf.get("model") or s.get(f"ai_{p}_model") or "Standard des Anbieters"])
+            werte.append(["Bilder", "ja" if e["bild"] >= 3 else "je nach Modell"])
+            werte.append(["Werkzeuge", "ja"])
+            werte.append(["Kosten", "kostet je Antwort, Daten gehen ins Internet"])
+            if x.get("zustand") == "schluessel":
+                hin.append("Schlüssel fehlt")
+        gut = [_KIA_NAME[k] for k in _KIA_IDS if e.get(k, 0) >= 4]
+        schwach = [_KIA_NAME[k] for k in _KIA_IDS if e.get(k, 0) <= 2 and k != "frei"]
+        out.append({"id": p, "name": x.get("name") or p, "lokal": bool(m), "aktiv": p == "lokal", "bereit": bool(x.get("bereit")),
+                    "aus": bool(x.get("aus")), "zustand": x.get("zustand", ""), "erste": bool(x.get("erste")), "werte": werte,
+                    "eignung": e, "gut": gut, "schwach": schwach, "kurz": kurz, "hinweise": hin})
+    return out
+
+
+def _kia_wahl() -> dict:
+    w = _kv_get("ki_aufgaben", {}) or {}
+    return {k: str(w.get(k) or "auto") for k in _KIA_IDS}
+
+
+_KIA_R_UNZ = _re.compile(r"abliterat|uncensor|unzensiert|dolphin", _re.I)
+
+
+def _kia_nur_frei(p: str, aufgabe: str) -> bool:
+    """Unzensierte Modelle nimmt Auto/Optimieren nur für „Ohne Filter“ (fest wählen geht trotzdem)."""
+    return aufgabe != "frei" and bool(_KIA_R_UNZ.search(_ai_local_model(p) or ""))
+
+
+def _kia_bereit(s: dict, p: str) -> bool:
+    if p in _ai_off(s):
+        return False
+    if _ai_local_model(p):
+        return _ai_local_ready(p)
+    c = _ai_one(s, p)
+    return bool(c and c.get("model"))
+
+
+def _kia_note_schnell(s: dict, p: str, aufgabe: str) -> int:
+    """Eignung ohne Ollama-Abfrage (für jede Frage): bekannte Stärken + gemessene Werte."""
+    m = _ai_local_model(p)
+    if not m:
+        return (_KIA_EXTERN.get(p) or _KIA_EXTERN["custom"])["e"].get(aufgabe, 3)
+    cache = (_kia_show.get(m) or (0, {}))[1]
+    e, _h, _a, _b = _kia_lokal_eignung(m, 0, cache, (_kv_get("model_bench", {}) or {}).get(m) or {})
+    return e.get(aufgabe, 3)
+
+
+def ki_aufgabe_pick(aufgabe: str, s: dict | None = None) -> dict:
+    """Welche KI antwortet bei dieser Aufgabe zuerst? {id, name, wie: fest|auto|reihenfolge, grund}."""
+    s = _secrets_load() if s is None else s
+    order = _kia_prev_order_full(s)
+    bereit = [p for p in order if _kia_bereit(s, p)]
+    if not bereit or aufgabe not in _KIA_IDS:
+        return {}
+    wahl = _kia_wahl()[aufgabe]
+    title = lambda p: _ai_local_title(_ai_local_model(p)) if _ai_local_model(p) else _PROV_NAMES.get(p, p)  # noqa: E731
+    if wahl not in ("auto", "") and wahl in bereit:
+        return {"id": wahl, "name": title(wahl), "wie": "fest", "grund": "von dir gewählt"}
+    noten = {p: (0 if _kia_nur_frei(p, aufgabe) else _kia_note_schnell(s, p, aufgabe)) for p in bereit}
+    fest_weg = wahl not in ("auto", "") and wahl not in bereit
+    if noten[bereit[0]] >= _KIA_GUT:
+        return {"id": bereit[0], "name": title(bereit[0]), "wie": "reihenfolge",
+                "grund": ("deine Wahl ist gerade nicht bereit, darum " if fest_weg else "") + "erste bereite KI in deiner Reihenfolge, gut geeignet"}
+    best = max(bereit, key=lambda p: (noten[p], -bereit.index(p)))
+    if noten[best] <= noten[bereit[0]]:
+        return {"id": bereit[0], "name": title(bereit[0]), "wie": "reihenfolge", "grund": "keine besser geeignete KI bereit"}
+    return {"id": best, "name": title(best), "wie": "auto",
+            "grund": f"{title(bereit[0])} ist dafür weniger geeignet (Note {noten[bereit[0]]}/5), {title(best)} hat {noten[best]}/5"}
+
+
+# ---- Aufgabe einer Frage erkennen ----
+_KIA_R_FREI = _re.compile(r"\b(unzensiert\w*|uncensored|ohne (inhalts)?filter|ohne zensur|ungefiltert\w*)\b", _re.I)
+_KIA_R_CODE = _re.compile(r"\b(programmier\w*|code|quellcode|python|javascript|typescript|html|css|php|sql|regex|skript\w*|script\w*|"
+                          r"bug\w*|stacktrace|traceback|kompilier\w*|github|repo\w*|commit\w*|funktion schreiben|klasse schreiben|"
+                          r"bash|powershell|c\+\+|c#|java|kotlin|rust|golang|arduino|esp32-code|yaml-code|dockerfile)\b", _re.I)
+_KIA_R_UEB = _re.compile(r"\b(übersetz\w*|uebersetz\w*|translat\w*|auf (englisch|deutsch|spanisch|französisch|franzoesisch|italienisch|türkisch|"
+                         r"tuerkisch|polnisch|russisch|japanisch|chinesisch|niederländisch|portugiesisch|arabisch|ukrainisch)|"
+                         r"ins (englische|deutsche|spanische|französische|italienische|türkische)|was heißt .{1,60} auf)\b", _re.I)
+_KIA_R_DENK = _re.compile(r"\b(rechne\w*|berechne\w*|ausrechn\w*|wie viel (ist|sind|macht)|mathe\w*|gleichung\w*|formel\w*|logik\w*|"
+                          r"beweis\w*|prozent von|wurzel aus|schritt für schritt|plane\w*|durchdenk\w*)\b|\d\s*[+\-*/×÷^]\s*\d", _re.I)
+_KIA_R_TEXT = _re.compile(r"\b(schreib\w*|verfass\w*|formulier\w*|entwirf|entwerf\w*)\b.{0,40}\b(mail|e-mail|brief|text|gedicht|geschichte|"
+                          r"artikel|bewerbung|post|beitrag|nachricht|rede|einladung|kündigung|kuendigung|anschreiben|lied|songtext)\b|"
+                          r"\b(gedicht|kurzgeschichte|märchen|maerchen)\b", _re.I)
+_KIA_R_HINTER = _re.compile(r"(fasse .{0,80}zusammen|zusammenfass\w*|schlafphase|ordne .{0,40}(ein|zu)|kategorisier\w*|rubrik|"
+                            r"gedächtnis|gedaechtnis|wissens-?netz)", _re.I)
+
+
+def _kia_text_of(content) -> tuple[str, bool]:
+    if isinstance(content, list):
+        txt = " ".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+        return txt, any(isinstance(p, dict) and p.get("type") in ("image_url", "image") for p in content)
+    return str(content or ""), False
+
+
+def ki_aufgabe_erkennen(text: str, bild: bool = False, intern: bool = False, json_mode: bool = False, system: str = "") -> str:
+    """Art der Frage -> Aufgabe. intern = Aufruf ohne Gespräch (Hintergrund-Arbeit oder kurze Entscheidung)."""
+    t = (text or "")[:4000]
+    if _KIA_R_FREI.search(t):
+        return "frei"
+    if bild:
+        return "bild"
+    if intern:
+        if json_mode:
+            return "schnell"
+        if _KIA_R_HINTER.search(system[:3000] + " " + t[:1500]):
+            return "hintergrund"
+    if _KIA_R_UEB.search(t):
+        return "uebersetzen"
+    if _KIA_R_CODE.search(t):
+        return "code"
+    if _KIA_R_TEXT.search(t):
+        return "text"
+    if _KIA_R_DENK.search(t):
+        return "denken"
+    return "" if intern else "chat"
+
+
+# ---- Weiche: für die Dauer einer Anfrage steht die KI der Aufgabe vorne (gespeicherte Reihenfolge bleibt) ----
+_kia_prev_order_full = _ai_order_full
+
+
+def _ai_order_full(s: dict) -> list[str]:  # noqa: F811
+    base = _kia_prev_order_full(s)
+    t = _KI_TASK.get()
+    if not t:
+        return base
+    try:
+        p = (ki_aufgabe_pick(t, s) or {}).get("id")
+    except Exception:  # noqa: BLE001
+        p = None
+    return [p] + [x for x in base if x != p] if p and p in base else base
+
+
+_kia_prev_ai_chat = ai_chat
+
+
+async def ai_chat(messages: list, max_tokens: int = 300, temperature: float = 0.8, external: bool = True,  # noqa: F811
+                  timeout: float = 45.0, json_mode: bool = False) -> dict:
+    t = _KI_TASK.get()
+    if not t and external:
+        users = [m for m in messages if m.get("role") == "user"]
+        txt, bild = _kia_text_of(users[-1].get("content")) if users else ("", False)
+        sysm = " ".join(_kia_text_of(m.get("content"))[0] for m in messages if m.get("role") == "system")
+        t = ki_aufgabe_erkennen(txt, bild, intern=True, json_mode=json_mode, system=sysm)
+    tok = _KI_TASK.set(t)
+    try:
+        r = await _kia_prev_ai_chat(messages, max_tokens, temperature, external, timeout, json_mode)
+    finally:
+        _KI_TASK.reset(tok)
+    if t and isinstance(r, dict):
+        r.setdefault("aufgabe", t)
+    return r
+
+
+_kia_prev_agent_events = agent_events
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811
+    t = _KI_TASK.get()
+    if not t and not ctx.get("no_external"):
+        users = [m for m in convo if m.get("role") == "user"]
+        txt, bild = _kia_text_of(users[-1].get("content")) if users else ("", False)
+        t = ki_aufgabe_erkennen(str(ctx.get("text") or txt), bild or bool(ctx.get("image") or ctx.get("bild")))
+    ctx.setdefault("ki_aufgabe", t)
+    gen = _kia_prev_agent_events(convo, ctx, stream)
+    while True:
+        tok = _KI_TASK.set(t)
+        try:
+            ev = await gen.__anext__()
+        except StopAsyncIteration:
+            return
+        finally:
+            _KI_TASK.reset(tok)
+        if t and isinstance(ev, dict) and ev.get("t") == "done" and t != "chat":
+            ev = {**ev, "aufgabe": _KIA_NAME.get(t, t)}
+        yield ev
+
+
+_kia_prev_tool_run = tool_run
+
+
+async def tool_run(name: str, args, ctx: dict, confirmed: bool = False) -> dict:  # noqa: F811 - Werkzeuge ohne Aufgaben-Weiche
+    tok = _KI_TASK.set("")  # Werkzeuge erkennen ihre eigene Aufgabe (und speichern die Reihenfolge nie umsortiert)
+    try:
+        return await _kia_prev_tool_run(name, args, ctx, confirmed)
+    finally:
+        _KI_TASK.reset(tok)
+
+
+_kia_prev_vision_describe = vision_describe
+
+
+async def vision_describe(raw: bytes, mime: str, prompt: str = "", max_tokens: int = 2500, local_only: bool = False,  # noqa: F811
+                          detail: bool = False) -> tuple[str, str]:
+    tok = _KI_TASK.set("bild")
+    try:
+        return await _kia_prev_vision_describe(raw, mime, prompt, max_tokens, local_only, detail)
+    finally:
+        _KI_TASK.reset(tok)
+
+
+_kia_prev_vision_model = _vision_model
+
+
+async def _vision_model() -> str:  # noqa: F811 - Bilder: lokales Modell der Aufgabe „Bilder“, wenn es Bilder kann
+    if _KI_TASK.get() == "bild" and not PREFS_UPSTREAM:
+        m = _ai_local_model((ki_aufgabe_pick("bild") or {}).get("id") or "")
+        if m and m != LOCAL_MODEL and m in _ollama_inst["names"] and _kia_note_schnell(_secrets_load(), f"ollama:{m}", "bild") > 0:
+            return m
+    return await _kia_prev_vision_model()
+
+
+_kia_prev_vision_local_first = _vision_local_first
+
+
+def _vision_local_first(local_only: bool) -> bool:  # noqa: F811 - auch ein weiteres lokales Modell vorne zählt als „lokal zuerst“
+    if local_only:
+        return True
+    s = _secrets_load()
+    ext = {c["provider"] for c in _ai_confs() if c.get("model")}
+    if not ext:
+        return True
+    off = _ai_off(s)
+    for p in _ai_order_full(s):
+        if p in off:
+            continue
+        if _ai_local_model(p):
+            if _ai_local_ready(p):
+                return True
+        elif p in ext:
+            return False
+    return _kia_prev_vision_local_first(local_only)
+
+
+# ---- Übersicht, Einstellen, Optimieren ----
+async def ki_aufgaben_status() -> dict:
+    s = _secrets_load()
+    modelle = await _kia_modelle(s)
+    wahl = _kia_wahl()
+    names = {x["id"]: x["name"] for x in modelle}
+    auf = []
+    for k, n, info, live in KI_AUFGABEN:
+        jetzt = ki_aufgabe_pick(k, s)
+        beste = max(modelle, key=lambda x: (x["eignung"].get(k, 0) if x["bereit"] and not x["aus"] and not _kia_nur_frei(x["id"], k) else -1,
+                                            -modelle.index(x)), default=None)
+        auf.append({"id": k, "name": n, "info": info, "live": live, "wahl": wahl[k], "wahl_name": names.get(wahl[k], ""),
+                    "jetzt": jetzt, "beste": {"id": beste["id"], "name": beste["name"], "note": beste["eignung"].get(k, 0)}
+                    if beste and beste["bereit"] and not beste["aus"] else {}})
+    return {"aufgaben": auf, "modelle": modelle, "gut_ab": _KIA_GUT, "vorne_tps": _VORNE_TPS,
+            "optimiert": _kv_get("ki_optimiert", None), "messen_laeuft": _mdl_lock.locked() and _mdl.get("art") == "bench"}
+
+
+def ki_aufgabe_setzen(aufgabe: str, ki: str) -> dict:
+    if aufgabe not in _KIA_IDS:
+        return {"fehler": "Diese Aufgabe kenne ich nicht. Möglich: " + ", ".join(_KIA_NAME.values())}
+    w = _kv_get("ki_aufgaben", {}) or {}
+    s = _secrets_load()
+    if ki in ("", "auto"):
+        w[aufgabe] = "auto"
+    elif ki in _kia_prev_order_full(s):
+        w[aufgabe] = ki
+    else:
+        return {"fehler": "Diese KI kenne ich nicht."}
+    _kv_set("ki_aufgaben", w)
+    p = ki_aufgabe_pick(aufgabe, s)
+    return {"aufgabe": _KIA_NAME[aufgabe], "wahl": w[aufgabe], "jetzt": p.get("name", ""), "grund": p.get("grund", "")}
+
+
+async def ki_optimieren(messen: bool = True) -> dict:
+    """Jede Aufgabe auf die am besten geeignete bereite KI stellen (gleiche Note: die in deiner Reihenfolge weiter oben).
+    Lokale Modelle ohne Messung werden danach im Hintergrund gemessen und es wird noch einmal optimiert."""
+    s = _secrets_load()
+    modelle = [x for x in await _kia_modelle(s) if x["bereit"] and not x["aus"]]
+    if not modelle:
+        return {"fehler": "Keine KI bereit. Richte einen Schlüssel ein oder lade ein lokales Modell."}
+    w = _kv_get("ki_aufgaben", {}) or {}
+    neu, zeilen = {}, []
+    for k in _KIA_IDS:
+        note = lambda x: 0 if _kia_nur_frei(x["id"], k) else x["eignung"].get(k, 0)  # noqa: E731
+        best = max(modelle, key=lambda x: (note(x), -modelle.index(x)))
+        erste = modelle[0]
+        # gleich gut wie die erste in der Reihenfolge -> Auto lassen (folgt Änderungen an der Reihenfolge)
+        neu[k] = "auto" if note(best) <= note(erste) else best["id"]
+        if note(best) == 0:
+            neu[k] = "auto"
+        zeilen.append(f"{_KIA_NAME[k]}: {best['name'] if neu[k] != 'auto' else erste['name'] + ' (Auto)'}")
+    w.update(neu)
+    _kv_set("ki_aufgaben", w)
+    ungemessen = [x["id"] for x in modelle if x["lokal"] and not (_kv_get("model_bench", {}) or {}).get(_ai_local_model(x["id"]), {}).get("t")]
+    info = {"t": int(time.time()), "zeilen": zeilen, "ungemessen": len(ungemessen)}
+    _kv_set("ki_optimiert", info)
+    msg = "KI je Aufgabe optimiert. " + "; ".join(zeilen) + "."
+    if messen and ungemessen and not IS_PC and not _mdl_lock.locked():
+        async def nachher() -> None:
+            try:
+                await model_bench(neue=False)
+            except Exception as exc:  # noqa: BLE001
+                print(f"KI optimieren: Messen ging nicht: {exc}", flush=True)
+                return
+            await ki_optimieren(messen=False)
+            event("KI je Aufgabe nach dem Messen neu optimiert")
+        _bg_spawn("KI-Modelle messen und optimieren", nachher, keep="auto",
+                  info="Jarvis misst Tempo und Fähigkeiten der lokalen Modelle und stellt danach jede Aufgabe auf die beste KI.")
+        msg += f" {len(ungemessen)} lokale Modelle werden jetzt gemessen, danach optimiere ich noch einmal."
+    try:
+        fact_add("Sven hat die KI je Aufgabe optimieren lassen: " + "; ".join(zeilen) + ".", "fakt", "KI-Modelle", "ki:aufgaben", "ok", unique_ref=True)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"meldung": msg, "wahl": w, "zeilen": zeilen}
+
+
+@app.get("/j/ki/aufgaben")
+async def j_ki_aufgaben():
+    return JSONResponse(await ki_aufgaben_status())
+
+
+@app.put("/j/ki/aufgaben")
+async def j_ki_aufgaben_put(request: Request):
+    try:
+        b = await request.json() or {}
+    except Exception:  # noqa: BLE001
+        b = {}
+    r = ki_aufgabe_setzen(str(b.get("aufgabe") or ""), str(b.get("ki") or "auto"))
+    if r.get("fehler"):
+        return JSONResponse({"detail": r["fehler"]}, status_code=400)
+    return JSONResponse({**r, **(await ki_aufgaben_status())})
+
+
+@app.post("/j/ki/optimieren")
+async def j_ki_optimieren(request: Request):
+    try:
+        b = await request.json() or {}
+    except Exception:  # noqa: BLE001
+        b = {}
+    r = await ki_optimieren(bool(b.get("messen", True)))
+    if r.get("fehler"):
+        return JSONResponse({"detail": r["fehler"]}, status_code=400)
+    return JSONResponse({**r, **(await ki_aufgaben_status())})
+
+
+def _kia_find_aufgabe(w: str) -> str:
+    w = _norm_de(w or "").lower()
+    alias = [("frei", r"unzensiert|ohne filter|frei"), ("code", r"program|code|skript"), ("denken", r"rechn|mathe|plan|denk|logik"),
+             ("text", r"text|schreib|mail|brief|geschicht"), ("uebersetzen", r"ubersetz|uebersetz|sprach"), ("bild", r"bild|kamera|foto"),
+             ("hintergrund", r"hintergrund|gedachtnis|gedaechtnis|zusammenfass"), ("schnell", r"schnell|kurz|entscheid"),
+             ("chat", r"gesprach|gespraech|chat|frage|smalltalk|normal")]
+    return next((k for k, pat in alias if _re.search(pat, w)), "")
+
+
+@_tool("ki_aufgaben", "KI je Aufgabe: welche KI (Claude, Gemini, lokales Modell wie Qwen/Nemotron …) für Gespräch, Programmieren, Rechnen, "
+       "Texte, Übersetzen, Bilder, Hintergrund-Arbeit, kurze Entscheidungen oder „ohne Filter“ zuerst antwortet. Auch Steckbrief eines "
+       "Modells (Werte: Größe, Parameter, Kontext, Bilder, Werkzeuge, Tempo, Kosten; wofür es gut ist) und alles optimieren. "
+       "aktion = zeigen | setzen | auto | optimieren | info. aufgabe = z. B. Programmieren. ki = z. B. Claude, Nemotron, lokal.",
+       {"aktion": ("text", True, "zeigen, setzen, auto, optimieren oder info"), "aufgabe": ("text", False, "z. B. Programmieren, Bilder, alle"),
+        "ki": ("text", False, "z. B. Claude oder Nemotron (für setzen/info)")}, "normal", group="Jarvis selbst")
+async def _t_ki_aufgaben(a, ctx):
+    akt = _pc_norm(a.get("aktion") or "zeigen")
+    auf = _kia_find_aufgabe(str(a.get("aufgabe") or ""))
+    if akt.startswith(("optim", "verbess")):
+        r = await ki_optimieren(True)
+        return r if r.get("fehler") else {"meldung": r["meldung"]}
+    if akt.startswith(("info", "steckbrief", "wert", "zeig")) and a.get("ki"):
+        p = _ai_find(str(a.get("ki")))
+        x = next((m for m in await _kia_modelle() if m["id"] == p), None)
+        if not x:
+            return {"fehler": "Dieses Modell kenne ich nicht."}
+        return {"modell": x["name"], "werte": {k: v for k, v in x["werte"]}, "kurz": x["kurz"],
+                "eignung": {_KIA_NAME[k]: f"{v}/5" for k, v in x["eignung"].items()}, "gut_fuer": x["gut"],
+                "weniger_gut_fuer": x["schwach"], "hinweise": x["hinweise"]}
+    if akt.startswith(("setz", "stell", "nimm", "nutz", "auto")):
+        ziele = _KIA_IDS if str(a.get("aufgabe") or "").lower().strip() in ("alle", "alles") else [auf]
+        if not ziele[0]:
+            return {"fehler": "Welche Aufgabe? Möglich: " + ", ".join(_KIA_NAME.values())}
+        ki = "auto" if akt.startswith("auto") or _re.search(r"auto|beste|selbst", str(a.get("ki") or ""), _re.I) else _ai_find(str(a.get("ki") or ""))
+        if not ki:
+            return {"fehler": "Diese KI kenne ich nicht. Sag z. B. Claude, Gemini, Nemotron oder lokal."}
+        res = [ki_aufgabe_setzen(z, ki) for z in ziele]
+        bad = [r["fehler"] for r in res if r.get("fehler")]
+        if bad:
+            return {"fehler": bad[0]}
+        return {"gesetzt": [f"{r['aufgabe']}: {'Auto' if r['wahl'] == 'auto' else r['jetzt']} (antwortet jetzt: {r['jetzt']})" for r in res]}
+    st = await ki_aufgaben_status()
+    zeilen = []
+    for x in st["aufgaben"]:
+        if auf and x["id"] != auf:
+            continue
+        j = x["jetzt"] or {}
+        zeilen.append(f"{x['name']}: {j.get('name') or 'keine KI bereit'}" + (" (Auto)" if x["wahl"] == "auto" else " (fest)")
+                      + (f", am besten geeignet: {x['beste']['name']} {x['beste']['note']}/5" if x.get("beste") and x["beste"].get("id") != j.get("id") else ""))
+    modelle = [f"{m['name']}: gut für {', '.join(m['gut']) or 'nichts Besonderes'}" + (" [nicht bereit]" if not m["bereit"] else "")
+               for m in st["modelle"] if m["bereit"] or m["lokal"]]
+    return {"aufgaben": zeilen, "modelle": modelle[:12], "hinweis": "Einstellungen → Alle Geräte → KI je Aufgabe"}
+
+
+TOOL_BEREICHE.append(("kimodelle", "KI-Modelle je Aufgabe", ("ki_aufgaben",),
+                      ("ki je aufgabe", "ki für", "ki fuer", "modell für", "modell fuer", "modelle", "steckbrief", "welche ki", "welches modell",
+                       "optimier", "unzensiert", "nemotron", "qwen", "gemma", "geeignet", "wofür ist", "wofuer ist"),
+                      "Welche KI für welche Aufgabe (Programmieren, Bilder, Texte …), Steckbrief/Werte je Modell, alles optimieren"))
+_TB_NAME["kimodelle"] = "KI-Modelle je Aufgabe"
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
+
+
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
     tls_kw = {}
