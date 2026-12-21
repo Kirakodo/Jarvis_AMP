@@ -106,6 +106,8 @@ BUSY_WATCH="$UV_CACHE_DIR" retry busy "Zusatzpakete installieren" "$UV" pip inst
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pillow pillow-heif extract-msg || echo "Hinweis: Bild-/Outlook-Zusatz nicht installiert"
 # Optional fuer externe Kameras (RTSP): ffmpeg als Python-Paket, falls das System keins hat
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade imageio-ffmpeg || echo "Hinweis: ffmpeg fuer RTSP-Kameras nicht installiert"
+# Stimme „Irisch, warm“ ohne ElevenLabs-Schlüssel: Microsoft-Neural-Stimmen (edge-tts, klein, reines Python)
+"$UV" pip install --python openjarvis/.venv/bin/python --upgrade edge-tts || echo "Hinweis: edge-tts fuer die Stimme Irisch, warm nicht installiert"
 # Avatar-Modus: QR-Code für Einladungs-Links (klein, reines Python)
 "$UV" pip install --python openjarvis/.venv/bin/python --upgrade segno || echo "Hinweis: QR-Code fuer Avatar-Einladungen nicht installiert"
 # ESP-Geräte/ThinkKira: Meshtastic-Protokoll (Status, Einstellungen, Update übers Handy) und mDNS-Suche

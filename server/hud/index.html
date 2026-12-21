@@ -4152,6 +4152,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
       <div class="conn-grid">
         <div><label>ElevenLabs API-Schlüssel (Stimme)</label><input type="password" data-f="elevenlabs_key" autocomplete="new-password" placeholder="sk_…"></div>
         <div><label>D-ID API-Schlüssel (Video)</label><input type="password" data-f="did_key" autocomplete="new-password" placeholder="Schlüssel aus D-ID Studio"></div>
+        <div><label>Stimme „Irisch, warm“: ElevenLabs Voice-ID</label><input type="text" data-f="irisch_voice_id" autocomplete="off" placeholder="leer = Jarvis sucht selbst"></div>
       </div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="c2-test" data-what="avatar">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="elevenlabs_key,did_key">löschen</button><span class="st"></span></div>
       <details><summary>So bekommst du die Schlüssel</summary><ol>
@@ -4159,6 +4160,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
         <li>Stimme: <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">elevenlabs.io → Einstellungen → API Keys</a>, „Create API Key“ (Rechte: Text to Speech und Voices schreiben). Stimmklonen braucht dort mindestens den Starter-Tarif.</li>
         <li>Video: <a href="https://studio.d-id.com/account-settings" target="_blank" rel="noopener">studio.d-id.com → Account Settings → API</a>, „Generate API Key“ und den Schlüssel so kopieren, wie er angezeigt wird.</li>
         <li>Hier eintragen, „Speichern“, dann „Testen“. Danach Menü → Avatar-Modus → „Meinen Avatar einrichten“.</li>
+        <li>Stimme „Irisch, warm“ (Stimme einstellen): Mit ElevenLabs-Schlüssel sucht Jarvis selbst eine fertige irische Frauenstimme aus der ElevenLabs-Bibliothek. Eine andere aus der Bibliothek: deren Voice-ID oben eintragen.</li>
         <li>Es gehen nur Personen, die selbst vor der Kamera zugestimmt haben. Alles wird sichtbar und in den Metadaten als KI-erzeugt markiert.</li></ol></details>
     </div>
     <h3>AMP-Steuerung (AMP-Panel komplett bedienen)</h3>
@@ -7681,6 +7683,7 @@ const VOICE_PRESETS = {
   fluester:   { name: "Flüster-KI",    voice: "de_DE-thorsten_emotional-medium", speaker: "whisper", tempo: 0.95, pitch: 0.97, expr: 0.50, pause: 0.25, reverb: 0.45, metal: 0.05, chorus: 0.30, bass: 0, treble: 2, volume: 1.2 },
   kampf:      { name: "Kampfmodus",    voice: "de_DE-thorsten_emotional-medium", speaker: "angry", tempo: 1.10, pitch: 0.93, expr: 0.60, pause: 0.08, reverb: 0.15, metal: 0.40, chorus: 0.00, bass: 5, treble: 3, volume: 1.0 },
   frech:      { name: "Frech & witzig", voice: "de_DE-thorsten_emotional-medium", speaker: "amused", tempo: 1.06, pitch: 1.00, expr: 0.75, pause: 0.12, reverb: 0.08, metal: 0.05, chorus: 0.00, bass: 1, treble: 2, volume: 0.9 },
+  irisch:     { name: "Irisch, warm",  voice: "irisch-warm", tempo: 1.00, pitch: 1.00, expr: 0.60, pause: 0.18, reverb: 0.06, metal: 0.00, chorus: 0.00, bass: 1, treble: 1, volume: 0.95 },
   nacht:      { name: "Nachtmodus",    voice: "de_DE-thorsten_emotional-medium", speaker: "sleepy", tempo: 0.90, pitch: 0.92, expr: 0.40, pause: 0.30, reverb: 0.20, metal: 0.00, chorus: 0.10, bass: 3, treble: -2, volume: 0.7 },
 };
 const FX_KEYS = ["tempo", "pitch", "expr", "pause", "reverb", "metal", "chorus", "bass", "treble", "volume"];
@@ -7862,14 +7865,20 @@ document.addEventListener("input", e => {
 document.addEventListener("change", e => {
   if (e.target.name === "engine") { settings.engine = e.target.value; saveSettings(); renderLab(); renderPiperVoices(); }
 });
+/* Voreinstellung übernehmen (Knopf im Stimmen-Fenster oder per Sprache: „Nimm die irische Stimme“) */
+function applyVoicePreset(key, probe = true) {
+  const preset = VOICE_PRESETS[key]; if (!preset) return false;
+  settings.fx = {}; FX_KEYS.forEach(k => settings.fx[k] = preset[k]);
+  settings.preset = key;
+  if (preset.voice) { settings.engine = "piper"; settings.piperVoice = preset.voice; settings.piperSpeaker = preset.speaker || ""; }
+  else if (key === "jarvis") { settings.piperVoice = ""; settings.piperSpeaker = ""; }
+  saveSettings(); applyFx(); renderLab(); renderPiperVoices();
+  if (probe) ensureVoice(settings.piperVoice).then(ok => ok && speak($("#lab-text").value));
+  return true;
+}
 document.addEventListener("click", e => {
   const p = e.target.closest("[data-preset]"); if (!p) return;
-  const preset = VOICE_PRESETS[p.dataset.preset]; settings.fx = {}; FX_KEYS.forEach(k => settings.fx[k] = preset[k]);
-  settings.preset = p.dataset.preset;
-  if (preset.voice) { settings.engine = "piper"; settings.piperVoice = preset.voice; settings.piperSpeaker = preset.speaker || ""; }
-  else if (p.dataset.preset === "jarvis") { settings.piperVoice = ""; settings.piperSpeaker = ""; }
-  saveSettings(); applyFx(); renderLab(); renderPiperVoices();
-  ensureVoice(settings.piperVoice).then(ok => ok && speak($("#lab-text").value));
+  applyVoicePreset(p.dataset.preset);
 });
 async function openLab(on) {
   document.body.classList.toggle("lab-open", on);
@@ -7899,6 +7908,7 @@ function renderPiperVoices() {
   const off = settings.engine !== "piper";
   $("#piper-voice-row").classList.toggle("disabled", off); $("#piper-speaker-row").classList.toggle("disabled", off);
   const st = $("#piper-voice-state");
+  if (v && v.cloud) { irischHint(st); return; }
   st.textContent = v && v.status && v.status !== "laedt" ? "Laden fehlgeschlagen: " + v.status.replace(/^Fehler: /, "")
     : v && v.status === "laedt" ? "Stimme wird geladen, das dauert je nach Leitung bis zu einer Minute…"
     : sp && !voiceCat.speakers_ok ? "Stimmungen wirken erst nach einem Neustart von Jarvis (neuer Sprachdienst)." : "";
@@ -7922,8 +7932,18 @@ async function ensureVoice(id) {
   }
   return false;
 }
+async function irischHint(st) {
+  st.textContent = "Online-Stimme: Text geht zum Sprechen an ElevenLabs bzw. Microsoft.";
+  try {
+    const j = await (await fetch("/voice/irisch", { cache: "no-store" })).json();
+    st.textContent = j.elevenlabs ? "Spricht über ElevenLabs (Deutsch und Englisch mit leicht irischem Akzent)."
+      : "Ohne ElevenLabs-Schlüssel spricht die Microsoft-Stimme: Englisch irisch, Deutsch ohne Akzent. Für den Akzent auch im Deutschen: Einstellungen → Zugangsdaten → Avatar-Modus → ElevenLabs-Schlüssel.";
+    if (j.fehler) st.textContent += " Zuletzt nicht erreichbar, Ersatz war Kerstin (lokal): " + j.fehler;
+  } catch {}
+}
 $("#opt-piper-voice").onchange = async e => {
   settings.piperVoice = e.target.value === "de_DE-thorsten-high" ? "" : e.target.value;
+  if (e.target.value === "irisch-warm" && settings.engine !== "piper") { settings.engine = "piper"; renderLab(); }
   const v = voiceCat.voices.find(x => x.id === e.target.value); settings.piperSpeaker = v && v.speakers ? "neutral" : "";
   saveSettings(); renderPiperVoices();
   if (await ensureVoice(settings.piperVoice)) speak($("#lab-text").value);
@@ -15948,7 +15968,7 @@ const VSET = {
           const f = k.slice(3); settings.fx[f] = +v; settings.preset = "custom"; saveSettings(); if (typeof applyFx !== "undefined") applyFx();
           if (typeof renderLab !== "undefined") renderLab(); done.push((Object.values(SLIDERS).flat().find(x => x[0] === f) || [f, f])[1]);
         }
-        else if (k === "preset") { const b = document.querySelector(`[data-preset="${CSS.escape(String(v))}"]`); if (b) { b.click(); done.push("Voreinstellung"); } }
+        else if (k === "preset") { if (applyVoicePreset(String(v), false)) done.push("Stimme „" + VOICE_PRESETS[String(v)].name + "“"); }
         else if (k === "engine") { const r = document.querySelector(`input[name=engine][value="${v === "edge" ? "edge" : "piper"}"]`); if (r) { r.checked = true; r.dispatchEvent(new Event("change", { bubbles: true })); done.push("Sprecher"); } }
         else if (k.startsWith("bar:")) {
           const id = k.slice(4); if (typeof ACT === "undefined" || !ACT(id)) continue;
