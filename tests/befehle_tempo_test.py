@@ -118,7 +118,7 @@ async def vorladen():
     def stream(t):
         aufrufe.append(t.get("suche"))
         time.sleep(1.0)  # YouTube auflösen dauert
-        return {"titel": t.get("suche"), "dauer": 100, "stream": "http://x/" + t.get("suche"), "url": ""}
+        return {"titel": t.get("suche"), "dauer": 100, "stream": "http://x/" + t.get("suche"), "url": "", "hls": True}  # hls: hier nur die Adresse, kein Ton-Laden
     h._dc_stream_sync = stream
     gestartet = []
 
@@ -269,12 +269,13 @@ async def ton_vorladen():
         print("--   ffmpeg/discord.py fehlt, Quelle nicht geprüft")
     # Aufräumen: nach dem Ende bleibt nichts liegen
     p["cur"], p["queue"], p["verlauf"] = None, [], []
-    await asyncio.sleep(0.5)
+    await bis(lambda: not p.get("_vorab_wache") and not h._dc_vorab_aktiv)
     check(not p.get("_vorab_wache"), "Wache endet mit der Musik")
     for f in (h.DC_DIR / "vorab").iterdir():
         os.utime(f, (1, 1))
     h._dc_vorab_putzen()
-    check(not list((h.DC_DIR / "vorab").iterdir()), "vorgeladene Dateien werden aufgeräumt")
+    rest = [f.name for f in (h.DC_DIR / "vorab").iterdir()]
+    check(not rest, f"vorgeladene Dateien werden aufgeräumt {rest or ''}")
     h._dc_player.clear()
     srv.shutdown()
 
