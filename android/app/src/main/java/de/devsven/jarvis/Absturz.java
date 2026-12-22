@@ -51,7 +51,24 @@ final class Absturz {
         });
     }
 
-    static void merken(Context c, String art, String grund) { merkenSofort(c, art, grund, ""); }
+    static void merken(Context c, String art, String grund) { Log.w("JarvisAbsturz", art + ": " + grund); merkenSofort(c, art, grund, ""); }
+
+    /**
+     * Ganzes Gerät neu gestartet? Startzeit des Geräts (jetzt minus Laufzeit) mit der zuletzt gesehenen vergleichen.
+     * Weicht sie um mehr als 2 Min ab, war ein Geräte-Neustart (Strom, Kernel, Android). Steht dann im Absturz-Bericht.
+     */
+    static void geraetStart(Context c) {
+        try {
+            long start = System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime();
+            SharedPreferences p = prefs(c);
+            long alt = p.getLong("geraet_start", 0);
+            if (alt != 0 && Math.abs(start - alt) > 120000) {
+                long lauf = android.os.SystemClock.elapsedRealtime() / 60000;
+                merken(c, "geraet", "Gerät neu gestartet (läuft seit " + lauf + " Min)");
+            }
+            if (alt == 0 || Math.abs(start - alt) > 120000) p.edit().putLong("geraet_start", start).apply();
+        } catch (Exception ignored) { }
+    }
 
     private static synchronized void merkenSofort(Context c, String art, String grund, String stapel) {
         try {

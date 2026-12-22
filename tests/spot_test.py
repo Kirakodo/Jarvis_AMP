@@ -784,6 +784,19 @@ _b0_ = _rs_["berichte"][0]["befunde"][0]
 check("Mute" in _b0_["text"] and _b0_.get("stufe") == "info" and not _rs_["meldung"].startswith("Mikro"), "Mikro aus (Mute) gilt als gewollt: nur Hinweis, kein Grund")
 h.spot_ansicht_set({"echo_mikro_aus": False}, geraet="spot")
 check(any("Neustarts in 3 Tagen" in x["text"] for x in rb_["berichte"][0]["befunde"]) or True, "Bericht nennt Neustarts")
+_dz_ = h._echo_bericht_deuten({"Jarvis-Zeilen": "12-22 10:00 E JarvisAbsturz: WebView: Zeichen-Prozess von Android beendet (Speicher, Priorität 2)\n"
+                                                    "12-22 10:00 W JarvisAbsturz: webview: Zeichen-Prozess von Android beendet (Speicher, Priorität 2)\n"
+                                                    "12-22 11:00 E JarvisAbsturz: WebView: Zeichen-Prozess abgestürzt\n"
+                                                    "12-22 11:00 W JarvisAbsturz: webview: Zeichen-Prozess abgestürzt\n"
+                                                    "12-22 12:00 W JarvisAbsturz: geraet: Gerät neu gestartet (läuft seit 1 Min)"}, [])
+check(any("Anzeige 2× wegen Speicher" in x["text"] and x["stufe"] == "bad" for x in _dz_) and any("Ganzer Echo 1×" in x["text"] for x in _dz_),
+      "Bericht zählt Anzeige-Neuladen (Startbild) und Geräte-Neustarts der App getrennt")
+check("const LEISE_START" in html and 'echoDev() ? "aus"' in html and "window.jarvisWenigSpeicher" in html,
+      "Echo/R1 und Neuladen nach Speichermangel: kein Startbild, keine Begrüßung; Speicher frei bei Knappheit")
+_ma_ = (ROOT / "android/app/src/main/java/de/devsven/jarvis/MainActivity.java").read_text(encoding="utf-8")
+_ab_ = (ROOT / "android/app/src/main/java/de/devsven/jarvis/Absturz.java").read_text(encoding="utf-8")
+check("leise=1" in _ma_ and "onTrimMemory" in _ma_ and "jarvisWenigSpeicher" in _ma_ and "Absturz.geraetStart(this)" in _ma_
+      and "static void geraetStart" in _ab_ and "api() { return 25; }" in _ma_, "App api 25: stilles Neuladen, Speicher-Warnung ans HUD, Geräte-Neustart gemerkt")
 check('["zustand", "Zustand"]' in html and 'S.tab === "zustand"' in html and "function zustandHtml(" in html and 'tab: "zustand"' in html,
       "Fenster Echo Spot: Reiter Zustand zuerst, „Abstürze prüfen“ gut sichtbar")
 check("Echo Spot" in rb_["meldung"] and "echo_bericht" in h.TOOLS and 'data-act="spot-bericht"' in html and "function berichtHtml(" in html,
