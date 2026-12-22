@@ -1868,6 +1868,7 @@ Spiele-Server im Offline-Modus (nur über den Proxy erreichbar). Die Instanzen l
 - **Adressen:** Java `<Panel-Adresse>:25565`, Bedrock `<Panel-Adresse>:19132` (UDP). Hat der Server eine Firewall, diese Ports freigeben.
 - **Steuern:** „Starte / Stoppe das Minecraft-Netzwerk“, „Starte das Minecraft-Netzwerk neu“ (Spiele-Server zuerst, Proxy zuletzt).
 - **Vorlagen:** „Speichere den Server Spiel 1 als Vorlage namens Survival“ (AMP-Vorlage mit allen Dateien und Plugins).
+- **Jede Minecraft-Version:** Der Proxy hat ViaVersion, ViaBackwards und ViaRewind (plus Geyser/Velocity), Jarvis hält sie beim Start und alle 12 h aktuell (nur ohne Spieler). **Erlaubte Versionen** stellst du im Fenster beim Netzwerk ein („von“/„bis“, leer = keine Grenze, Standard ab 1.8) oder per Sprache „Erlaube im Minecraft-Netzwerk nur Version 1.12 bis 26.3“.
 - **Nachinstallieren:** „Füge den Server Skyblock aus Vorlage Survival zum Minecraft-Netzwerk hinzu“ (ohne Vorlage: Paper, oder Purpur).
 - **Weiteres:** „Mach den Server Skyblock zum Hub“, „Entferne den Server Skyblock aus dem Minecraft-Netzwerk“ (Instanz bleibt),
   Knopf **Löschen** (Instanz weg, fragt vorher), **Reparieren** (alles neu einstellen und verbinden).

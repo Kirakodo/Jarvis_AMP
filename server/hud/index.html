@@ -20341,6 +20341,7 @@ const AMPX = (() => {
     if (!d.netze.length) { B.innerHTML = html + (busy ? "" : mcnNew()); return; }
     const opts = ['<option value="">Paper (neu)</option><option value="purpur">Purpur (neu)</option>']
       .concat((d.vorlagen || []).map(t => `<option value="${E(t.name)}">Vorlage: ${E(t.name)}</option>`)).join("");
+    html += `<datalist id="am-x-mc-vl">${(d.mc_versionen || []).map(v => `<option value="${E(v)}">`).join("")}</datalist>`;
     d.netze.forEach(n => {
       const all = (n.proxy ? [n.proxy] : []).concat(n.server);
       const on = all.filter(s => s.laeuft).length;
@@ -20348,6 +20349,11 @@ const AMPX = (() => {
         <div class="am-grid mc-adr"><div>Java-Adresse<b>${E(n.adresse || "–")}</b></div>${n.bedrock ? `<div>Bedrock-Adresse<b>${E(n.bedrock_adresse || "–")}</b></div>` : ""}</div>
         <div class="am-row" style="margin-top:8px"><button class="small-btn go" data-act="am-x-mc-start" ${busy ? "disabled" : ""}>Starten</button><button class="small-btn" data-act="am-x-mc-stop" ${busy ? "disabled" : ""}>Stoppen</button>
           <button class="small-btn" data-act="am-x-mc-neustart" ${busy ? "disabled" : ""}>Neu starten</button><button class="small-btn" data-act="am-x-mc-repair" ${busy ? "disabled" : ""} title="Alles nochmal einstellen und verbinden">Reparieren</button></div>
+        ${n.proxy ? `<div class="am-row mc-ver" style="margin-top:8px"><span>Erlaubte Versionen</span>
+          <label>von <input type="text" class="am-x-mc-vmin" list="am-x-mc-vl" value="${E((n.versionen || {}).min || "")}" placeholder="alle" maxlength="8" style="width:78px"></label>
+          <label>bis <input type="text" class="am-x-mc-vmax" list="am-x-mc-vl" value="${E((n.versionen || {}).max || "")}" placeholder="neueste" maxlength="8" style="width:78px"></label>
+          <button class="small-btn go" data-act="am-x-mc-ver" ${busy ? "disabled" : ""}>Speichern</button>
+          <span class="hint">Leer = keine Grenze. Andere Versionen werden beim Beitreten abgewiesen.</span></div>` : ""}
         ${(n.hinweise || []).length ? `<div class="hint" style="margin-top:6px">${n.hinweise.map(E).join("<br>")}</div>` : ""}
         <div class="ax-wrap"><table class="ax-tbl"><thead><tr><th>Server</th><th>Rolle</th><th>Port</th><th class="hm">Zustand</th><th>Spieler</th></tr></thead><tbody>
         ${all.map(s => `<tr data-id="${E(s.id)}" data-name="${E(s.name)}"><td class="n"><button class="lnk" data-act="am-x-inst" style="background:none;border:none;color:inherit;padding:0;cursor:pointer;text-align:left;font:inherit">${s.laeuft ? '<i class="ok">●</i>' : '<i class="hint">○</i>'} <b>${E(s.name)}</b></button><small>${E(s.kurz ? "im Proxy: " + s.kurz : "Velocity" + (n.bedrock ? " + Geyser" : ""))}${s.vorlage ? " · aus " + E(s.vorlage) : ""}</small>
@@ -20378,6 +20384,7 @@ const AMPX = (() => {
       if (!(await jConfirm("Alle Server werden nochmal eingestellt, verbunden und neu gestartet. Spieler fliegen kurz raus.", { title: "Netzwerk reparieren?", ok: "Reparieren" }))) return;
       return go({ aktion: "reparieren" });
     }
+    if (a === "am-x-mc-ver") return go({ aktion: "versionen", netz, min: card.querySelector(".am-x-mc-vmin").value.trim(), max: card.querySelector(".am-x-mc-vmax").value.trim() });
     if (a === "am-x-mc-hub") return go({ aktion: "hub", server: srv });
     if (a === "am-x-mc-rm") return go({ aktion: "server_entfernen", server: srv });
     if (a === "am-x-mc-del") {

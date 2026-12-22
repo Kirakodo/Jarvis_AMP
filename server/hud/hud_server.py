@@ -92626,6 +92626,11 @@ GEYSER_URLS = {
     "Geyser-Velocity.jar": "https://download.geysermc.org/v2/projects/geyser/versions/latest/builds/latest/downloads/velocity",
     "floodgate-velocity.jar": "https://download.geysermc.org/v2/projects/floodgate/versions/latest/builds/latest/downloads/velocity",
 }
+# Sven 22.12.: „mit jeder Version auf den Server joinen“ – Velocity selbst kann nur bis zu seiner Minecraft-Version
+# (Serverliste: „Velocity 1.7.2-26.4.1“ in Rot). ViaVersion (neuere Clients), ViaBackwards (ältere) und ViaRewind
+# (1.7/1.8) auf dem Proxy übersetzen; Jarvis hält sie, Geyser/Floodgate und Velocity selbst aktuell.
+MCN_VIA = ("ViaVersion", "ViaBackwards", "ViaRewind")
+MCN_PLUGIN_TAKT = 12 * 3600  # höchstens so oft beim Netzwerk-Start nach neuen Versionen sehen
 _mcn_job: dict = {"name": "", "titel": "", "schritt": "", "prozent": 0, "laeuft": False, "fehler": "", "ende": 0.0, "log": []}
 
 
@@ -93110,6 +93115,214 @@ async def _mcn_reach(n: dict, servers: list[dict] | None = None, wait: int = 60)
     return out
 
 
+async def _mcn_via_latest(proj: str) -> tuple[str, str]:
+    """(Dateiname, Adresse) der neuesten Velocity-Version eines Via-Plugins: Modrinth, sonst GitHub-Release."""
+    async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers={"User-Agent": "Jarvis-AMP/1.0"}) as cl:
+        try:
+            r = await cl.get(f"https://api.modrinth.com/v2/project/{proj.lower()}/version", params={"loaders": '["velocity"]'})
+            vs = r.json() if r.status_code < 400 else []
+            vs = [v for v in vs if isinstance(v, dict)]
+            for v in [v for v in vs if v.get("version_type") == "release"] or vs:
+                fl = v.get("files") or []
+                f = next((f for f in fl if f.get("primary")), fl[0] if fl else None)
+                if f and f.get("url") and str(f.get("filename", "")).endswith(".jar"):
+                    return str(f["filename"]), str(f["url"])
+        except Exception:  # noqa: BLE001
+            pass
+        r = await cl.get(f"https://api.github.com/repos/ViaVersion/{proj}/releases/latest")
+        for a in (r.json().get("assets") or []) if r.status_code < 400 else []:
+            nm = str(a.get("name") or "")
+            if nm.endswith(".jar") and not _re.search(r"sources|javadoc", nm, _re.I):
+                return nm, str(a.get("browser_download_url"))
+    raise AmpError(f"{proj}: keine Version gefunden (Modrinth/GitHub).")
+
+
+MCN_VER_MIN = "1.8"  # Standard: ab 1.8 (Sven), nach oben offen
+MCN_VER_RE = _re.compile(r"^\d{1,2}\.\d{1,2}(\.\d{1,2})?$")
+MCN_VER_LISTE = ("1.7.10", "1.8", "1.9", "1.10", "1.11", "1.12", "1.13", "1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20",
+                 "1.21", "1.21.4", "1.21.11", "26.1", "26.2", "26.3", "26.4")
+MCN_VIA_CONF = "plugins/viaversion/config.yml"
+
+
+def _mcn_versionen(n: dict) -> dict:
+    v = n.get("versionen") or {}
+    return {"min": v.get("min", MCN_VER_MIN) or "", "max": v.get("max") or ""}
+
+
+def mcn_via_block(n: dict) -> list[str]:
+    """ViaVersion block-versions aus den erlaubten Versionen: '<min' und '>max' (leer = offen)."""
+    v = _mcn_versionen(n)
+    return ([f"<{v['min']}"] if v["min"] else []) + ([f">{v['max']}"] if v["max"] else [])
+
+
+def mcn_via_conf(cur: str | None, n: dict) -> str:
+    """block-versions in der ViaVersion-config.yml setzen, Rest bleibt. Fehlt die Datei, reicht der Schlüssel
+    (ViaVersion ergänzt beim Start alle anderen Werte)."""
+    blk = "block-versions: [" + ", ".join(f"'{x}'" for x in mcn_via_block(n)) + "]"
+    msg = "block-disconnect-msg: 'Deine Minecraft-Version ist auf diesem Server nicht erlaubt.'"
+    if not cur:
+        return f"# Von Jarvis: erlaubte Versionen stellst du im Fenster Minecraft-Netzwerk ein.\n{blk}\n{msg}\n"
+    lines, out, skip = cur.splitlines(), [], False
+    for ln in lines:
+        if skip and _re.match(r"^\s+-|^\s*$", ln):
+            continue
+        skip = False
+        if _re.match(r"^block-versions\s*:", ln):
+            out.append(blk)
+            skip = not ln.split(":", 1)[1].strip()  # Listen-Form mit "- …" darunter
+            continue
+        out.append(ln)
+    if blk not in out:
+        out.append(blk)
+    return "\n".join(out) + "\n"
+
+
+async def _mcn_versionen_anwenden(n: dict) -> bool:
+    """Erlaubte Versionen auf den Proxy schreiben. True, wenn sich die Datei geändert hat."""
+    iid = n["proxy"]["id"]
+    try:
+        await amp_call("FileManagerPlugin/CreateDirectory", {"NewPath": "plugins/viaversion"}, iid)
+    except AmpError:
+        pass
+    cur = await _mcn_read(iid, MCN_VIA_CONF)
+    neu = mcn_via_conf(cur, n)
+    if neu == (cur or ""):
+        return False
+    await _mcn_put(iid, MCN_VIA_CONF, neu.encode())
+    return True
+
+
+async def mcn_set_versionen(netz: str, vmin: str, vmax: str) -> dict:
+    n = _mcn_get(netz)
+    if not n.get("proxy"):
+        raise AmpError("Das Netzwerk hat keinen Proxy.")
+    vmin, vmax = (str(x or "").strip().lower().replace("neueste", "").replace("alle", "") for x in (vmin, vmax))
+    for x in (vmin, vmax):
+        if x and not MCN_VER_RE.match(x):
+            raise AmpError(f"„{x}“ ist keine Minecraft-Version (z. B. 1.8 oder 26.3).")
+    key = lambda x: tuple(int(t) for t in x.split("."))  # noqa: E731
+    if vmin and vmax and key(vmin) > key(vmax):
+        raise AmpError("Die älteste Version ist neuer als die neueste.")
+    n["versionen"] = {"min": vmin, "max": vmax}
+    _mcn_store(n)
+    geaendert = await _mcn_versionen_anwenden(n)
+    pi = await amp_find(n["proxy"]["id"])
+    if geaendert and pi.get("laeuft"):
+        await amp_action(pi["id"], "restart")
+    txt = f"Erlaubt: {vmin or 'alle älteren'} bis {vmax or 'neueste'}."
+    event(f"Minecraft-Netzwerk {n['name']}: Versionen {txt}")
+    return {"ok": True, "versionen": n["versionen"],
+            "meldung": txt + (" Proxy startet neu." if geaendert and pi.get("laeuft") else " Gilt ab dem nächsten Start." if geaendert else "")}
+
+
+async def _mcn_proxy_plugins(n: dict, force: bool = False) -> tuple[bool, list[str]]:
+    """Proxy auf jede Client-Version vorbereiten und aktuell halten: ViaVersion/ViaBackwards/ViaRewind, Geyser/Floodgate
+    (neue Bedrock-Versionen), Velocity selbst. Ohne force höchstens alle MCN_PLUGIN_TAKT. Gibt (etwas geändert, Hinweise)."""
+    p = n["proxy"]
+    if not force and time.time() - float(p.get("plugins_t") or 0) < MCN_PLUGIN_TAKT:
+        return False, []
+    notes: list[str] = []
+    changed = False
+    i = await amp_find(p["id"])
+    try:
+        await amp_call("FileManagerPlugin/CreateDirectory", {"NewPath": "plugins"}, i["id"])
+    except AmpError:
+        pass
+    try:
+        _x, lst = await amp_files(i["id"], "plugins")
+        have = {f["name"] for f in lst if not f["ordner"]}
+    except AmpError:
+        have = set()
+    via = dict(p.get("via") or {})
+    for proj in MCN_VIA:
+        try:
+            fn, url = await _mcn_via_latest(proj)
+            if fn in have or (not have and via.get(proj) == fn):
+                via[proj] = fn
+                continue
+            data, _x = await _mcn_download(url, 40)
+            await _mcn_put(i["id"], f"plugins/{fn}", data)
+            for old in set(have) | ({via[proj]} if via.get(proj) else set()):
+                if old != fn and old.lower().startswith(proj.lower()) and old.lower().endswith(".jar"):
+                    try:
+                        await amp_call("FileManagerPlugin/TrashFile", {"Filename": f"plugins/{old}"}, i["id"])
+                    except AmpError:
+                        pass
+            via[proj] = fn
+            changed = True
+        except Exception as exc:  # noqa: BLE001
+            notes.append(f"{proj} nicht aktualisiert ({str(exc)[:100]}).")
+    p["via"] = via
+    if n.get("bedrock"):
+        hashes = dict(p.get("geyser_hash") or {})
+        for fn, url in GEYSER_URLS.items():
+            try:
+                data, _x = await _mcn_download(url)
+                hsh = _hashlib.sha256(data).hexdigest()[:16]
+                if hashes.get(fn) != hsh or fn not in have and have:
+                    await _mcn_put(i["id"], f"plugins/{fn}", data)
+                    if hashes.get(fn):
+                        changed = True
+                    hashes[fn] = hsh
+            except Exception as exc:  # noqa: BLE001
+                notes.append(f"{fn} nicht aktualisiert ({str(exc)[:100]}).")
+        p["geyser_hash"] = hashes
+    try:
+        if p.get("velocity_eigen"):
+            u = await _mcn_velocity_url()
+            if u != p.get("velocity_url"):
+                data, _x = await _mcn_download(u)
+                await _mcn_put(i["id"], "velocity.jar", data)
+                changed = changed or bool(p.get("velocity_url"))
+                p["velocity_url"], p["jar_ok"] = u, True
+        elif not force:  # AMP lädt die neueste Velocity (beim Anlegen/Reparieren passiert das ohnehin)
+            h = await _mcn_update_app(await amp_find(p["id"]))
+            if h:
+                notes.append(h)
+    except Exception as exc:  # noqa: BLE001
+        notes.append(f"Velocity nicht aktualisiert ({str(exc)[:100]}).")
+    try:
+        changed = await _mcn_versionen_anwenden(n) or changed
+    except Exception as exc:  # noqa: BLE001
+        notes.append(f"Erlaubte Versionen nicht gesetzt ({str(exc)[:100]}).")
+    p["plugins_t"] = time.time()
+    _mcn_store(n)
+    if changed:
+        event("Minecraft-Netzwerk: Proxy-Plugins/Velocity aktualisiert (" + ", ".join(f"{k}: {v}" for k, v in via.items()) + ")")
+    return changed, notes
+
+
+async def _mcn_plugin_loop() -> None:
+    """Laufende Netzwerke ohne Spieler: alle 12 h Via-Plugins/Geyser/Velocity aktualisieren (neue Minecraft-Version
+    = sofort joinbar, ohne dass jemand „Starten“ drückt). Mit Spielern wird gewartet, niemand fliegt raus."""
+    await asyncio.sleep(300)
+    while True:
+        try:
+            if _amp_conf() and not _mcn_job.get("laeuft"):
+                for n in list(_mcn_all().values()):
+                    if not n.get("fertig") or not n.get("proxy") or time.time() - float(n["proxy"].get("plugins_t") or 0) < MCN_PLUGIN_TAKT:
+                        continue
+                    pi = await amp_find(n["proxy"]["id"])
+                    if not pi.get("laeuft") or int(pi.get("spieler") or 0) > 0:
+                        continue
+                    ch, _nt = await _mcn_proxy_plugins(n)
+                    _amp_cache["t"] = 0
+                    pi = await amp_find(n["proxy"]["id"])
+                    if not pi.get("laeuft"):
+                        await amp_action(pi["id"], "start")  # AMP-Update hat Velocity gestoppt
+                    elif ch:
+                        await amp_action(pi["id"], "restart")  # neue Plugins gelten erst nach dem Neustart
+        except Exception as exc:  # noqa: BLE001
+            event(f"Minecraft-Netzwerk: Plugin-Prüfung: {exc}")
+        await asyncio.sleep(1800)
+
+
+@app.on_event("startup")
+async def _mcn_startup():
+    if os.environ.get("JARVIS_MCN_NO_LOOP") != "1":
+        asyncio.get_running_loop().create_task(_mcn_plugin_loop())
+
+
 async def _mcn_write_proxy(n: dict, neu: bool = False) -> list[str]:
     notes: list[str] = []
     try:
@@ -93137,6 +93350,8 @@ async def _mcn_write_proxy(n: dict, neu: bool = False) -> list[str]:
             await _mcn_put(i["id"], f"plugins/{fn}", data)
         p["geyser_ok"] = True
         notes.append(f"Bedrock: Port {MCN_BEDROCK_PORT} (UDP) am Proxy. Falls der Server eine Firewall hat, diesen Port freigeben.")
+    _ch, nt = await _mcn_proxy_plugins(n, force=True)  # jede Minecraft-Version: ViaVersion/ViaBackwards/ViaRewind
+    notes += nt
     return notes
 
 
@@ -93371,6 +93586,16 @@ async def _mcn_power(n: dict, aktion: str) -> list[str]:
             await _mcn_proxy_reload(n)
     except Exception as exc:  # noqa: BLE001
         out.append(f"⚠ Proxy-Ports nicht abgeglichen: {exc}")
+    # jede Client-Version: Via-Plugins, Geyser und Velocity aktuell halten (auch bei älteren Netzen, höchstens alle 12 h)
+    try:
+        ch, nt = await _mcn_proxy_plugins(n)
+        out += ["⚠ " + x for x in nt]
+        if ch:
+            pi = await amp_find(n["proxy"]["id"])
+            if pi.get("laeuft"):
+                await amp_action(pi["id"], "restart")  # neue Plugins gelten erst nach dem Neustart
+    except Exception as exc:  # noqa: BLE001
+        out.append(f"⚠ Proxy-Plugins nicht geprüft: {exc}")
     await start_one(n["proxy"])
     try:
         out += await _mcn_reach(n)
@@ -93443,10 +93668,10 @@ async def mcn_status(name: str = "", force: bool = True) -> dict:
                     "spieler": (p or {}).get("spieler") if p and p.get("spieler") is not None else sum(int(s.get("spieler") or 0) for s in sv),
                     "adresse": f"{host}:{(n.get('proxy') or {}).get('port', MCN_PROXY_PORT)}" if host else "",
                     "bedrock_adresse": f"{host}:{MCN_BEDROCK_PORT}" if host and n.get("bedrock") else "",
-                    "hinweise": n.get("hinweise") or []})
+                    "hinweise": n.get("hinweise") or [], "versionen": _mcn_versionen(n)})
     job = {k: _mcn_job.get(k) for k in ("name", "titel", "schritt", "prozent", "laeuft", "fehler", "log")} \
         if _mcn_job.get("titel") and (_mcn_job.get("laeuft") or time.time() - float(_mcn_job.get("ende") or 0) < 600) else None
-    return {"netze": out, "job": job, "typen": list(MCN_TYPES)}
+    return {"netze": out, "job": job, "typen": list(MCN_TYPES), "mc_versionen": list(MCN_VER_LISTE)}
 
 
 def mcn_say(st: dict) -> str:
@@ -93674,7 +93899,9 @@ async def mcn_do(aktion: str, d: dict) -> dict:
         return await mcn_template_save(str(d.get("server") or ""), str(d.get("vorlage") or ""), str(d.get("beschreibung") or ""))
     if a in ("reparieren", "neu_einrichten", "verbinden"):
         return await mcn_repair(netz)
-    raise AmpError("Aktion: status, anlegen, start, stop, neustart, server_start, server_stop, server_neustart, server_hinzufuegen, "
+    if a in ("versionen", "version", "erlaubte_versionen"):
+        return await mcn_set_versionen(netz, str(d.get("min") or d.get("von") or ""), str(d.get("max") or d.get("bis") or ""))
+    raise AmpError("Aktion: status, versionen (min/max, leer = offen), anlegen, start, stop, neustart, server_start, server_stop, server_neustart, server_hinzufuegen, "
                    "server_entfernen, hub, vorlagen, vorlage_speichern, reparieren.")
 
 
@@ -93682,12 +93909,14 @@ async def mcn_do(aktion: str, d: dict) -> dict:
 @_tool("amp_mc_netzwerk", "Minecraft-Netzwerk auf AMP: Proxy (Velocity + Geyser für Bedrock) + Hub + Spiele-Server (Paper), alles AMP-Instanzen. "
        "aktion: status | anlegen (netz = Name, spiele = Anzahl Spiele-Server, mind. 2, bedrock true/false) | start | stop | neustart "
        "(richtige Reihenfolge) | server_hinzufuegen (server = Name, vorlage = AMP-Vorlage oder paper/purpur, hub=true) | server_entfernen "
-       "(Instanz bleibt) | hub (server) | vorlagen | vorlage_speichern (server, vorlage = Name der neuen Vorlage) | reparieren. "
+       "(Instanz bleibt) | hub (server) | vorlagen | vorlage_speichern (server, vorlage = Name der neuen Vorlage) | reparieren | versionen "
+       "(erlaubte Client-Versionen: min = älteste z. B. 1.8, max = neueste z. B. 26.3, leer = offen). "
        "Anlegen/Hinzufügen läuft als Gedanke im Hintergrund.",
        {"aktion": ("text", True, ""), "netz": ("text", False, "Name des Netzwerks, leer = das einzige / 'Minecraft'"),
         "server": ("text", False, ""), "vorlage": ("text", False, ""), "spiele": ("text", False, "Anzahl Spiele-Server (Standard 2)"),
         "bedrock": ("text", False, "true (Standard) = Geyser für Handy/Konsole"), "hub": ("text", False, "true = neuer Server wird Hub"),
-        "art": ("text", False, "paper (Standard) oder purpur")}, "normal", group=_AMPG)
+        "art": ("text", False, "paper (Standard) oder purpur"), "min": ("text", False, "älteste erlaubte Version, z. B. 1.8"),
+        "max": ("text", False, "neueste erlaubte Version, leer = neueste")}, "normal", group=_AMPG)
 @_amp_tool
 async def _t_amp_mc_netzwerk(a, ctx):
     r = await mcn_do(a.get("aktion") or "status", a)
