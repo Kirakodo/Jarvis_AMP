@@ -1,7 +1,8 @@
 """Minecraft-Netzwerk auf AMP gegen eine Attrappe: verwalten, anlegen, reparieren – und die Sperre für alles andere.
 
-- Ein Start ändert keine Datei. Update/Backup/Konsole/hart beenden gehen, Entferntes verweist auf devsven.de.
+- Ein Start ändert nur Via (ViaVersion, ViaBackwards, ViaRewind). Update/Backup/Konsole/hart beenden gehen, Entferntes verweist auf devsven.de.
 - Jeder andere Weg (Werkzeuge, /j/amp/…, „amp …“, amp_api) wird an Netzwerk-Servern abgelehnt, bei anderen AMP-Servern nicht.
+- Via-Plugins: fehlen, alt, doppelt, neuer, Modrinth weg, falsche Prüfsumme, Spieler online, Neustart schlägt fehl.
 - Rückfragen: hart beenden und Update immer, Stopp/Neustart nur mit Spielern. Ändern darf nur der Inhaber, nie über Discord.
 
 Aufruf: python tests/mc_netzwerk_test.py
@@ -9,12 +10,15 @@ Aufruf: python tests/mc_netzwerk_test.py
 import asyncio
 import json
 import base64
+import hashlib
+import io
 import os
 import re
 import shutil
 import sys
 import tempfile
 import uuid
+import zipfile
 from pathlib import Path
 
 try:
@@ -28,7 +32,7 @@ shutil.copy2(ROOT / "server" / "hud" / "hud_server.py", tmp / "hud_server.py")
 (tmp / "autoupdate.flag").write_text("0", encoding="ascii")
 for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_"))]:
     os.environ.pop(k)
-os.environ.update({"JARVIS_DATA_DIR": str(tmp / "data"), "HF_HUB_OFFLINE": "1"})
+os.environ.update({"JARVIS_DATA_DIR": str(tmp / "data"), "HF_HUB_OFFLINE": "1", "JARVIS_MCN_NO_LOOP": "1"})
 os.chdir(tmp)
 sys.path.insert(0, str(tmp))
 import hud_server as h  # noqa: E402
@@ -65,6 +69,8 @@ class FakeAmp:
         self.dead_ports: set = set()
         self.unlesbar: set = set()
         self.eula_ok: list[str] = []
+        self.papierkorb: list[tuple] = []
+        self.nach = None  # Haken: nach jedem Aufruf (Methode, Instanz-Name, Argumente)
         # eine fremde Instanz, die schon Ports belegt
         self._add("Jarvis", "Jarvis01", "GenericModule", port=8081, ep=["0.0.0.0:8765"], running=True, app=20)
 
@@ -96,6 +102,12 @@ class FakeAmp:
         return {"Minecraft:Server": lst}
 
     async def call(self, method, args=None, iid="", timeout=30.0):
+        r = await self.call_(method, args, iid)
+        if self.nach:
+            self.nach(method, (self.inst.get(iid) or {}).get("FriendlyName", ""), args or {})
+        return r
+
+    async def call_(self, method, args=None, iid=""):
         a = args or {}
         self.calls.append((method, iid, a))
         m = method
@@ -173,7 +185,7 @@ class FakeAmp:
         if m in ("Core/Start", "Core/Stop", "Core/Restart"):
             # wie echtes AMP: Minecraft-Server ohne angenommene EULA bleibt bei „wartet auf Eingabe“ (80) stehen
             need = not i["FriendlyName"].endswith("Proxy") and not i.get("eula")
-            i["AppState"] = 0 if m == "Core/Stop" else 80 if need else 100 if i.get("kaputt") else 20
+            i["AppState"] = 0 if m == "Core/Stop" else 80 if need else 100 if i.get("kaputt") or i.get("kaputt_mit") and any(i["kaputt_mit"] in k for k in self.files[iid]) else 20
             self.console.append((i["FriendlyName"], m))
             if m != "Core/Stop" and self.v(iid, "MinecraftModule.Minecraft.ServerType") in ("5", "6"):  # wie AMP: schreibt beim Start seine Einstellungen
                 p = self.files[iid].get("server.properties", b"motd=Hallo\n").decode("latin-1")
@@ -200,7 +212,9 @@ class FakeAmp:
             names = {k[len(d) + 1 if d else 0:].split("/")[0] for k in self.files[iid] if not d or k.startswith(d + "/")} | (set() if d else {"AMP_Logs"})
             return [{"Filename": x, "IsDirectory": False, "SizeBytes": 1} for x in sorted(names)]
         if m == "FileManagerPlugin/TrashFile":
-            self.files[iid].pop(a["Filename"], None)
+            if a["Filename"] in self.files[iid]:
+                self.papierkorb.append((i["FriendlyName"], a["Filename"]))
+                self.files[iid].pop(a["Filename"])
             return {"Status": True}
         if m == "FileManagerPlugin/WriteFileChunk":
             if iid in self.stale:  # wie echtes AMP 2.8 nach Instanz-Neustart (einmal je Instanz)
@@ -249,7 +263,42 @@ downloads = []
 
 async def fake_download(url, max_mb=120):
     downloads.append(url)
+    if "modrinth" in url and MOD["laden"]:
+        return MOD["laden"](url)
     return b"JAR" + url.encode(), url.rsplit("/", 1)[-1]
+
+
+# ---- Modrinth-Attrappe ----
+MOD: dict = {"weg": False, "laden": None, "v": {}}
+NEU = {"viaversion": "5.13.2", "viabackwards": "5.13.2", "viarewind": "4.2.1"}
+NAME = {"viaversion": "ViaVersion", "viabackwards": "ViaBackwards", "viarewind": "ViaRewind"}
+
+
+def m_url(art, v):
+    return f"https://cdn.modrinth.com/data/x/versions/y/{NAME[art]}-{v}.jar"
+
+
+def jar(art, v):
+    return b"JAR" + m_url(art, v).encode()
+
+
+def m_version(art, v, typ="release", loaders=("folia", "paper", "velocity")):
+    return {"version_number": v, "version_type": typ, "loaders": list(loaders), "files": [
+        {"filename": f"{NAME[art]}-{v}.jar", "primary": True, "url": m_url(art, v), "hashes": {"sha512": hashlib.sha512(jar(art, v)).hexdigest()}}]}
+
+
+async def fake_liste(art):
+    if MOD["weg"]:
+        raise h.McnViaNetz("Modrinth nicht erreichbar (ConnectError)")
+    return MOD["v"][art]
+
+
+def modrinth():
+    MOD.update(weg=False, laden=None, v={
+        "viaversion": [m_version("viaversion", "5.13.3-SNAPSHOT", "beta"), m_version("viaversion", "5.14.0", loaders=("fabric",)), *(m_version("viaversion", v) for v in ("5.13.2", "5.13.1"))],
+        "viabackwards": [m_version("viabackwards", v) for v in ("5.13.2", "5.13.1")], "viarewind": [m_version("viarewind", v) for v in ("4.2.1", "4.2.0")]})
+    h._mcn_via_cache.update(t=0, neu=None)
+    h._mcn_via_jars.clear()
 
 
 async def fake_vel_url():
@@ -279,6 +328,14 @@ _secr = {"amp_url": "https://panel.example.de:8080", "amp_user": "jarvis", "amp_
 h._secrets_load = lambda: dict(_secr)
 h._mcn_download, h._mcn_velocity_url = fake_download, fake_vel_url
 h._mcn_sleep = no_sleep
+h._mcn_via_liste = fake_liste
+pushes = []
+
+
+async def fake_push(text, *a, **k):
+    pushes.append(text)
+    return True, ""
+h.push = fake_push
 h._mcn_tcp_ok = fake_tcp_ok
 
 
@@ -303,6 +360,23 @@ PAPER = ("_version: 29\nproxies:\n  bungee-cord:\n    online-mode: true\n  veloc
          f"    secret: '{KEY}'\n  proxy-protocol: false\nmisc:\n  x: 1\n")
 
 
+VIA = {f"plugins/{NAME[a]}-{v}.jar": jar(a, v) for a, v in NEU.items()}
+VCONF = """# Einstellungen
+check-for-updates: true
+block-versions: []
+# Nummern
+block-protocols: []
+velocity-ping-interval: 60
+velocity-ping-save: true
+velocity-servers:
+  default: 393
+  hub: 775
+  spiel-1: 775
+  spiel-2: 775
+max-pps: 800
+"""
+
+
 def netz(velocity=True, art="paper", an=True, name="Minecraft"):
     """Ein fertiges Netzwerk, wie es bei Sven steht: Proxy, Hub, Spiel 1, Spiel 2, dazu Valheim und Jarvis als andere AMP-Server."""
     amp = FakeAmp(velocity)
@@ -318,6 +392,11 @@ def netz(velocity=True, art="paper", an=True, name="Minecraft"):
     h._pending.clear()
     h._tool_rate.clear()
     h._mcn_job.update(laeuft=False, titel="", fehler="", ergebnis=None)
+    h._kv_set("mc_via", {})
+    h._kv_set("mc_via_lauf", {})
+    h._mcn_via_tausch.clear()
+    h._mcn_via_txt.clear()
+    modrinth()
     amp._add("Valheim", "Valheim01", "Valheim", port=8085, ep=["0.0.0.0:2456"], running=True, app=20)
     amp.spieler("Valheim", 4)
     e = []
@@ -337,6 +416,8 @@ def netz(velocity=True, art="paper", an=True, name="Minecraft"):
             amp.cfg[iid].update({"MinecraftModule.Minecraft.ServerType": "5", "MinecraftModule.Game.OnlineMode": "false"})
             amp.files[iid] = {"config/paper-global.yml": PAPER.encode(), "server.properties": f"online-mode=false\nserver-port={port}\n".encode(),
                               "eula.txt": b"eula=true\n"}
+        amp.files[iid].update(VIA)
+        amp.files[iid][f"plugins/{'viaversion' if rolle == 'proxy' else 'ViaVersion'}/config.yml"] = VCONF.encode()
     if not velocity:
         e[0]["velocity_eigen"] = True
     h._kv_set("mc_netze", {name: {"name": name, "secret": KEY, "bedrock": True, "art": "paper", "proxy": e[0], "server": e[1:], "fertig": True}})
@@ -391,7 +472,7 @@ async def verwalten():
     await wait_job()
     starts = [x[0] for x in amp.console if x[1] == "Core/Start"]
     check(starts[-1:] == ["Minecraft Proxy"] and len(starts) == 4, f"Start: Server zuerst, Proxy zuletzt ({starts})")
-    check(stand(amp) == vorher and {m for m, _i in geaendert(amp)} == {"Core/Start"}, f"Start ändert keine Datei, keinen Port, kein Plugin ({geaendert(amp)})")
+    check(stand(amp) == vorher and {m for m, _i in geaendert(amp)} == {"Core/Start"}, f"Start ändert nichts, wenn Via stimmt ({geaendert(amp)})")
     check("Probleme" not in meld(), f"Start gemeldet ({meld()})")
 
     ab = len(amp.calls)
@@ -484,7 +565,7 @@ async def verwalten():
     r = await werkzeug("amp_mc_netzwerk", {"aktion": "update"}, ok=True)
     await wait_job()
     upd = [i for m, i in geaendert(amp) if m == "Core/UpdateApplication"]
-    check(len(upd) == 4 and stand(amp) == vorher and "ist aktualisiert" in meld(), f"Update: alle vier, keine Datei angefasst ({meld()})")
+    check(len(upd) == 4 and stand(amp) == vorher and "ist aktualisiert" in meld(), f"Update: alle vier, keine Datei angefasst (Via stimmt) ({meld()})")
     check(amp.by_name("Minecraft Spiel 2")["AppState"] == 0 and amp.by_name("Minecraft Proxy")["AppState"] == 20, "nach dem Update läuft nur, was vorher lief")
     amp = netz(velocity=False)
     downloads.clear()
@@ -631,7 +712,7 @@ async def sperre():
         check(await h.mcn_nl(q) == h.MCN_WEG, f"„{q}“ -> devsven.de")
     for c in ("netz anlegen", "netz minus Spiel 1", "netz hub Spiel 1", "netz vorlage Hub X"):
         check(h.MCN_WEG in await h.amp_console_cmd(c), f"„amp {c}“ -> devsven.de")
-    check("amp_mc_loeschen" not in h.TOOLS and not hasattr(h, "_mcn_plugin_loop") and not hasattr(h, "mcn_create"), "Lösch-Werkzeug und Hintergrund-Schleife sind weg")
+    check("amp_mc_loeschen" not in h.TOOLS and not hasattr(h, "_mcn_plugin_loop") and not hasattr(h, "_mcn_via_mitgeben") and not hasattr(h, "mcn_create"), "Lösch-Werkzeug, alte Schleife und altes Via-Kopieren sind weg")
     for q in ("Starte den Server Minecraft", "Wie viel RAM hat Minecraft Hub", "Mach das Licht an", "Speichere das Bild als Vorlage", "Mach den Router zum Hub"):
         check(await h.mcn_nl(q) is None, f"nicht verwechselt: „{q}“")
 
@@ -660,10 +741,8 @@ async def inhaber():
     check(r.get("ok"), "Sven darf")
 
 
-def via(amp, *namen):
-    for x in namen:
-        amp.files[amp.by_name(x)["InstanceID"]].update({"plugins/ViaVersion-5.6.0.jar": b"VV" * 700_000, "plugins/ViaBackwards-5.6.0.jar": b"VB", "plugins/ViaRewind-4.0.9.jar": b"VR",
-                                                        "plugins/ViaRewind-Legacy-Support-1.5.jar": b"nein"})
+def viafiles(amp, name):
+    return {k: d for k, d in amp.files[amp.by_name(name)["InstanceID"]].items() if re.match(r"plugins/Via[^/]*\.jar$", k)}
 
 
 async def anlegen():
@@ -673,7 +752,7 @@ async def anlegen():
     amp.tpl.append({"Id": 1, "Name": "Survival", "Description": "", "Module": "Minecraft", "TemplateInstance": amp.by_name("Minecraft Spiel 1")["InstanceID"]})
     amp.files[pid]["velocity.toml"] = amp.files[pid]["velocity.toml"].replace(b'spiel-1 =', b'# von Hand\nfremd = "10.0.0.9:25565"\nspiel-1 =')
     amp.files[pid]["plugins/viaversion/config.yml"] = b"velocity-ping-save: true\nvelocity-servers: {}\n"
-    via(amp, "Minecraft Hub", "Minecraft Spiel 1", "Minecraft Spiel 2")
+    amp.files[amp.by_name("Minecraft Hub")["InstanceID"]]["plugins/ViaRewind-Legacy-Support-1.5.jar"] = b"nein"
     toml0, andere = amp.f("Minecraft Proxy", "velocity.toml"), {k: dict(f) for k, f in amp.files.items() if k != pid}
     k, x = await fehl(h.mcn_nl("Füge den Server Skyblock mit Purpur zum Minecraft-Netzwerk hinzu"))
     check(k == "frage" and "Skyblock“ (Purpur)" in x and "Hub" not in x, f"„… mit Purpur …“ ({x})")
@@ -694,8 +773,7 @@ async def anlegen():
     check(pg == {"enabled": "true", "online-mode": "true", "secret": KEY} and amp.f("Minecraft Proxy", "forwarding.secret") == KEY, "paper-global.yml richtig, vorhandener Schlüssel bleibt")
     check("online-mode=false" in amp.f("Minecraft Skyblock", "server.properties") and amp.v(sid, "MinecraftModule.Game.OnlineMode") == "false",
           "online-mode aus in server.properties und in AMP, auch nach dem Start")
-    check(all(amp.files[sid].get(f) == amp.files[amp.by_name("Minecraft Hub")["InstanceID"]][f] for f in ("plugins/ViaVersion-5.6.0.jar", "plugins/ViaBackwards-5.6.0.jar", "plugins/ViaRewind-4.0.9.jar"))
-          and "plugins/ViaRewind-Legacy-Support-1.5.jar" not in amp.files[sid], "gleiche Via-Dateien wie die anderen, sonst nichts")
+    check(viafiles(amp, "Minecraft Skyblock") == VIA, f"neuer Server hat alle drei Via-Plugins, sonst nichts ({list(viafiles(amp, 'Minecraft Skyblock'))})")
     check("skyblock: 775" in amp.f("Minecraft Proxy", "plugins/viaversion/config.yml"), "Version im Proxy eingetragen")
     check({k: f for k, f in amp.files.items() if k in andere} == andere, "an den anderen Servern keine Datei geändert")
     check(("Minecraft Proxy", "velocity reload") in amp.console and ("Minecraft Proxy", "Core/Restart") not in amp.console, "Proxy lädt die Liste neu, ohne Neustart")
@@ -709,9 +787,11 @@ async def anlegen():
     rollen = {s["name"]: s["rolle"] for s in h._mcn_get("")["server"]}
     check(tr == ["lobby", "hub"] and "lobby" in ein and rollen["Minecraft Lobby"] == "hub" and rollen["Minecraft Hub"] == "spiel", f"als Hub: Start-Server ist der neue, der alte bleibt Ersatz ({tr}, {out[:60]})")
 
-    # ohne Via auf den anderen: nichts kopieren. AMP nimmt einen anderen Port: der gilt.
+    # die anderen haben kein Via: der neue bekommt es trotzdem. AMP nimmt einen anderen Port: der gilt.
     amp = netz()
-    via(amp, "Minecraft Hub")
+    for x in ("Minecraft Hub", "Minecraft Spiel 1"):
+        for f in VIA:
+            del amp.files[amp.by_name(x)["InstanceID"]][f]
     alt = amp._add
 
     def eigener_port(*a, **k):
@@ -721,8 +801,8 @@ async def anlegen():
     amp._add = eigener_port
     await werkzeug("amp_mc_netzwerk", {"aktion": "server_hinzufuegen", "server": "Kreativ"}, ok=True)
     await wait_job()
-    check('kreativ = "127.0.0.1:25599"' in amp.f("Minecraft Proxy", "velocity.toml") and not any("Via" in f for f in amp.files[amp.by_name("Minecraft Kreativ")["InstanceID"]]),
-          f"Port von AMP gilt; Via nur, wenn alle anderen es haben ({meld()[:120]})")
+    check('kreativ = "127.0.0.1:25599"' in amp.f("Minecraft Proxy", "velocity.toml") and viafiles(amp, "Minecraft Kreativ") == VIA and not viafiles(amp, "Minecraft Hub"),
+          f"Port von AMP gilt; Via auch, wenn die anderen es nicht haben ({meld()[:120]})")
 
     # Datei gerade nicht lesbar: nie einen neuen Schlüssel schreiben
     amp = netz()
@@ -829,6 +909,303 @@ async def reparieren():
     check("alles richtig" not in meld() and "antwortet aber nicht auf Port 30067" in meld(), f"Server danach nicht erreichbar: gemeldet ({meld()})")
 
 
+async def via_plugins():
+    print("\n--- Via-Plugins ---")
+    P, H, S1, S2 = "Minecraft Proxy", "Minecraft Hub", "Minecraft Spiel 1", "Minecraft Spiel 2"
+    ALLE = [P, H, S1, S2]
+
+    def setze(amp, name, dateien):
+        f = amp.files[amp.by_name(name)["InstanceID"]]
+        for k in list(viafiles(amp, name)):
+            del f[k]
+        f.update({f"plugins/{k}": (d if isinstance(d, bytes) else d.encode()) for k, d in dateien.items()})
+
+    def rest(amp):
+        """Alles außer den Via-Dateien."""
+        return {k: {p: d for p, d in f.items() if not re.match(r"plugins/Via[^/]*\.jar$|plugins/viaversion/config\.yml", p, re.I)} for k, f in amp.files.items()}
+
+    def neustarts(amp):
+        return [n for n, m in amp.console if m == "Core/Restart"]
+
+    def lage(amp, name):
+        return h._mcn_via_lage(amp.by_name(name)["InstanceID"])
+
+    async def lauf():
+        h._mcn_via_cache.update(t=0)
+        h._amp_cache["t"] = 0
+        return await h._mcn_via_lauf(h._mcn_get(""))
+    ALT = {"ViaVersion-5.6.0.jar": "vv", "ViaBackwards-5.6.0.jar": "vb", "ViaRewind-4.0.9.jar": "vr"}
+
+    # Start des Netzwerks: überall fehlen alle drei
+    downloads.clear()
+    amp = netz(an=False)
+    for x in ALLE:
+        setze(amp, x, {})
+    amp.files[amp.by_name(H)["InstanceID"]].update({"plugins/ViaRewind-Legacy-Support-1.5.jar": b"nein", "plugins/floodgate.jar": b"f", "plugins/WorldEdit-7.jar": b"w"})
+    amp.files[amp.by_name(H)["InstanceID"]].pop("plugins/ViaVersion/config.yml")
+    r0 = rest(amp)
+    await h.mcn_power("", "start")
+    await wait_job()
+    check(all(viafiles(amp, x) == {**VIA, **({"plugins/ViaRewind-Legacy-Support-1.5.jar": b"nein"} if x == H else {})} for x in ALLE), "alle drei fehlen: nach dem Start auf allen Servern")
+    check("Probleme" not in meld() and all(amp.by_name(x)["AppState"] == 20 for x in ALLE) and not neustarts(amp), f"… ohne zusätzlichen Neustart ({meld()})")
+    amp_r = {k: {p: d for p, d in f.items() if p != "plugins/ViaRewind-Legacy-Support-1.5.jar"} for k, f in rest(amp).items()}
+    check(amp_r == {k: {p: d for p, d in f.items() if p != "plugins/ViaRewind-Legacy-Support-1.5.jar"} for k, f in r0.items()}, "andere Plugins (Geyser, Floodgate, WorldEdit) und alle anderen Dateien unberührt")
+    check("plugins/ViaVersion/config.yml" not in amp.files[amp.by_name(H)["InstanceID"]], "fehlende config.yml: nichts anlegen")
+    check(len([u for u in downloads if "ViaVersion-5.13.2" in u]) == 1, "jede Datei nur einmal geladen")
+    reihen = [i for i, (m, _x, a) in enumerate(amp.calls) if m == "Core/Start"]
+    schreib = [i for i, (m, _x, a) in enumerate(amp.calls) if m.endswith("WriteFileChunk")]
+    pid = amp.by_name(P)["InstanceID"]
+    check(max(i for i in schreib if amp.calls[i][1] == pid) < next(i for i in reihen if amp.calls[i][1] == pid), "getauscht wird vor dem Start")
+
+    # Einzelner Start über den normalen AMP-Weg: alte Version, doppelte Dateien, Datei ohne Nummer
+    amp = netz(an=False)
+    setze(amp, S1, {**ALT, "ViaVersion-5.5.0.jar": "vv0"})
+    r0 = rest(amp)
+    r = await h.amp_action(S1, "start")
+    check(viafiles(amp, S1) == VIA and rest(amp) == r0 and "via" not in r, f"einzelner Start: alte und doppelte ersetzt ({r['meldung']})")
+    check(sorted(f for n, f in amp.papierkorb) == sorted(["plugins/ViaVersion-5.6.0.jar", "plugins/ViaVersion-5.5.0.jar", "plugins/ViaBackwards-5.6.0.jar", "plugins/ViaRewind-4.0.9.jar"]), "Altes liegt im AMP-Papierkorb")
+    letzte = {f: max(i for i, (m, _x, a) in enumerate(amp.calls) if m.endswith("WriteFileChunk") and a["Filename"] == f) for f in VIA}
+    check(max(letzte.values()) < min(i for i, (m, _x, a) in enumerate(amp.calls) if m.endswith("TrashFile")), "erst alles Neue schreiben, dann Altes weg")
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("plugin.yml", "name: ViaVersion\nversion: 5.13.2\n")
+    amp = netz(an=False)
+    setze(amp, S1, {**{k[8:]: d for k, d in VIA.items()}, "ViaVersion.jar": z.getvalue()})
+    await h.amp_action(S1, "start")
+    check(viafiles(amp, S1) == VIA and amp.papierkorb == [(S1, "plugins/ViaVersion.jar")], "gleiche Version doppelt: genau eine bleibt")
+
+    # Neuer als Modrinth: bleibt
+    amp = netz(an=False)
+    neuer = {"ViaVersion-5.14.0-SNAPSHOT.jar": "a", "ViaBackwards-5.14.0.jar": "b", "ViaRewind-4.2.1.jar": "c"}
+    setze(amp, S1, neuer)
+    await h.amp_action(S1, "start")
+    check(viafiles(amp, S1) == {f"plugins/{k}": d.encode() for k, d in neuer.items()} and not amp.papierkorb, "neuere Version bleibt, nie zurückstufen")
+
+    # ViaBackwards noch nicht so weit
+    amp = netz(an=False)
+    MOD["v"]["viaversion"].insert(0, m_version("viaversion", "5.14.0"))
+    setze(amp, S1, ALT)
+    await h.amp_action(S1, "start")
+    check(viafiles(amp, S1) == VIA, f"ViaBackwards hinkt hinterher: beide auf der letzten gemeinsamen ({list(viafiles(amp, S1))})")
+
+    # Hintergrund: laufende Server, Spieler online -> nichts; leer -> tauschen, neu starten, Proxy zuletzt
+    amp = netz()
+    for x in (P, H, S1):
+        setze(amp, x, ALT)
+    aus = amp.by_name(S2)
+    aus["AppState"] = 0
+    setze(amp, S2, ALT)
+    amp.spieler(H, 1)
+    vorher, ab = stand(amp), len(amp.calls)
+    check(await lauf() == [] and stand(amp) == vorher and not geaendert(amp, ab), "Spieler online: keine Datei, kein Neustart")
+    check(lage(amp, H)["text"] == lage(amp, S1)["text"] == "Via wartet auf leeren Server" and "nächsten Start" in lage(amp, S2)["text"], "Anzeige: wartet auf leeren Server")
+    amp.spieler(H, None)
+    amp.spieler(P, None)
+    check(await lauf() == [] and stand(amp) == vorher, "Spielerzahl unbekannt: zählt wie „jemand spielt“")
+    amp.spieler(H, 0)
+    amp.spieler(P, 0)
+    r0 = rest(amp)
+    await lauf()
+    check(neustarts(amp) == [H, S1, P], f"leer: Spielserver zuerst, Proxy zuletzt ({neustarts(amp)})")
+    check(all(viafiles(amp, x) == VIA for x in (P, H, S1)) and rest(amp) == r0, "alle laufenden aktuell, sonst nichts geändert")
+    check(aus["AppState"] == 0 and len(viafiles(amp, S2)) == 3 and viafiles(amp, S2) != VIA, "ausgeschalteter Server: nicht gestartet, nicht geändert")
+    check(any("im Hintergrund" in e and H in e and "5.13.2" in e for e in events), "Verlauf: was, wo, welche Version")
+    check(lage(amp, H)["text"] == "Via aktuell", "Anzeige: Via aktuell")
+    ab = len(amp.calls)
+    await lauf()
+    check(not geaendert(amp, ab), "schon aktuell (z. B. von devsven.de): nichts tun")
+
+    # Jemand kommt genau zwischen Tausch und Neustart
+    amp = netz()
+    setze(amp, H, ALT)
+    vorher = stand(amp)
+    amp.nach = lambda m, n, a: amp.spieler(H, 1) if m.endswith("TrashFile") else None
+    await lauf()
+    amp.nach = None
+    check(not neustarts(amp) and set(viafiles(amp, H)) == {f"plugins/{k}" for k in ALT} and stand(amp) == vorher and lage(amp, H)["stand"] == "wartet",
+          "Spieler kommt nach dem Tausch: kein Neustart, vorige Dateien zurück")
+    amp.spieler(H, 0)
+    await lauf()
+    check(viafiles(amp, H) == VIA and neustarts(amp) == [H], "später leer: klappt")
+
+    # Neustart schlägt fehl
+    amp = netz()
+    setze(amp, H, ALT)
+    amp.by_name(H)["kaputt_mit"] = "ViaVersion-5.13.2"
+    pushes.clear()
+    vorher = stand(amp)
+    await lauf()
+    check(stand(amp) == vorher and amp.by_name(H)["AppState"] == 20, "Neustart schlägt fehl: vorige Dateien zurück, Server läuft wieder")
+    check(len(pushes) == 1 and H in pushes[0] and "läuft wieder" in pushes[0], f"Sven bekommt Bescheid ({pushes})")
+    n0 = len(amp.console)
+    await lauf()
+    check(len(amp.console) == n0 and "Neuer Versuch" in lage(amp, H)["text"] and len(pushes) == 1, f"diese Version nicht von selbst noch einmal ({lage(amp, H)['text']})")
+    amp.by_name(H).pop("kaputt_mit")
+    for a in ("viaversion", "viabackwards"):
+        MOD["v"][a].insert(0, m_version(a, "5.13.4"))
+    await lauf()
+    check("plugins/ViaVersion-5.13.4.jar" in viafiles(amp, H), "die nächste Version wieder")
+    amp = netz(an=False)
+    setze(amp, H, ALT)
+    amp.by_name(H)["kaputt_mit"] = "ViaBackwards-5.13.2"
+    await h.mcn_power("", "start")
+    await wait_job()
+    check(set(viafiles(amp, H)) == {f"plugins/{k}" for k in ALT} and amp.by_name(H)["AppState"] == 20 and "vorigen Via-Dateien sind zurück" in meld(), f"auch beim Start ({meld()})")
+
+    # Modrinth weg
+    amp = netz(an=False)
+    setze(amp, S1, {"ViaRewind-4.0.9.jar": "vr"})
+    setze(amp, S2, ALT)
+    MOD["weg"] = True
+    h._mcn_via_cache.update(t=0)
+    r = await h.amp_action(S1, "start")
+    check(set(viafiles(amp, S1)) == {"plugins/ViaVersion-5.13.2.jar", "plugins/ViaBackwards-5.13.2.jar", "plugins/ViaRewind-4.0.9.jar"} and amp.by_name(S1)["AppState"] == 20,
+          f"Modrinth weg, etwas fehlt: von einem anderen Server ({list(viafiles(amp, S1))})")
+    v0 = viafiles(amp, S2)
+    r = await h.amp_action(S2, "start")
+    check(viafiles(amp, S2) == v0 and "Modrinth nicht erreichbar" in r["meldung"] and amp.by_name(S2)["AppState"] == 20, f"Modrinth weg, nichts fehlt: nichts ändern, startet trotzdem ({r['meldung']})")
+    amp = netz(an=False)
+    for x in ALLE:
+        setze(amp, x, {})
+    MOD["weg"] = True
+    await h.mcn_power("", "start")
+    await wait_job()
+    check(all(amp.by_name(x)["AppState"] == 20 for x in ALLE) and "Modrinth nicht erreichbar" in meld(), f"Modrinth weg und niemand hat Via: startet, Grund genannt ({meld()[:200]})")
+    amp = netz(an=False)
+    setze(amp, S1, {})
+
+    def tot(_url):
+        raise h.AmpError("HTTP 503")
+    MOD["laden"] = tot
+    await h.amp_action(S1, "start")
+    check(viafiles(amp, S1) == VIA, "Modrinth liefert nur die Datei nicht: ebenfalls vom anderen Server")
+
+    # falsche Prüfsumme
+    amp = netz(an=False)
+    setze(amp, S1, ALT)
+    vorher = stand(amp)
+    MOD["laden"] = lambda url: (b"boese", "x.jar")
+    r = await h.amp_action(S1, "start")
+    check(stand(amp) == vorher and "Prüfsumme" in r["meldung"] and amp.by_name(S1)["AppState"] == 20, f"falscher sha512: nichts geschrieben, startet trotzdem ({r['meldung']})")
+
+    # Schreiben geht schief, Ordner unlesbar, abgebrochenes Schreiben
+    amp = netz(an=False)
+    setze(amp, S1, ALT)
+    vorher, echt = stand(amp), amp.call_
+
+    async def halb(method, args=None, iid=""):
+        r = await echt(method, args, iid)
+        if method.endswith("WriteFileChunk") and "ViaBackwards-5.13" in args["Filename"]:
+            amp.files[iid][args["Filename"]] = b"ha"
+        return r
+    amp.call_ = halb
+    r = await h.amp_action(S1, "start")
+    check(stand(amp) == vorher and "nicht richtig angekommen" in r["meldung"], f"Datei kommt nicht an: alles wie vorher ({r['meldung']})")
+
+    async def ohne_liste(method, args=None, iid=""):
+        if method.endswith("GetDirectoryListing") and args.get("Dir") == "plugins":
+            return {"Status": False, "Reason": "Zeit"}
+        return await echt(method, args, iid)
+    amp.call_ = ohne_liste
+    amp.by_name(S1)["AppState"] = 0
+    r = await h.amp_action(S1, "start")
+    check(stand(amp) == vorher and "nicht lesbar" in r["meldung"], f"plugins nicht lesbar: nichts schreiben ({r['meldung']})")
+    amp = netz(an=False)
+    setze(amp, S1, {**{k[8:]: d for k, d in VIA.items()}, "ViaVersion-5.13.2.jar": "hal"})
+    h._mcn_via_lage_setzen(amp.by_name(S1)["InstanceID"], schreibt=["ViaVersion-5.13.2.jar"])
+    await h.amp_action(S1, "start")
+    check(viafiles(amp, S1) == VIA, "halbe Datei von einem abgebrochenen Lauf: neu geschrieben")
+
+    # Einstellungen
+    amp = netz(an=False)
+    f = amp.files[amp.by_name(P)["InstanceID"]]
+    boese = VCONF.replace("block-versions: []", "block-versions: ['<1.8', '>26.3'] # Jarvis").replace("block-protocols: []", "block-protocols:\n- 47\n- 107").replace(
+        "interval: 60", "interval: -1").replace("save: true", "save: false").replace("\n", "\r\n")
+    f["plugins/viaversion/config.yml"] = boese.encode()
+    fh = amp.files[amp.by_name(H)["InstanceID"]]
+    fh["plugins/ViaVersion/config.yml"] = VCONF.replace("block-versions: []", 'block-versions: [\n  "<1.8"\n]').replace("interval: 60", "interval: 5").encode()
+    await h.mcn_power("", "start")
+    await wait_job()
+    check(f["plugins/viaversion/config.yml"].decode() == VCONF.replace("block-versions: []", "block-versions: [] # Jarvis").replace("\n", "\r\n"), "Proxy: block-versions und block-protocols leer, ping 60/true, der Rest bleibt")
+    check(fh["plugins/ViaVersion/config.yml"].decode() == VCONF.replace("interval: 60", "interval: 5"), "Spielserver: nur die beiden Sperren geleert")
+    bak = [k for k in f if re.fullmatch(r"plugins/viaversion/config\.yml\.jarvis-[\d-]+\.bak", k)]
+    check(len(bak) == 1 and f[bak[0]] == boese.encode(), "vorher gesichert")
+    check(h.mcn_via_conf("block-versions:\n# leer\nb: 1\n", False) == ("block-versions:\n# leer\nb: 1\n", []) and h.mcn_via_conf("a: 1\n", True) == ("a: 1\n", []), "leere und fehlende Schlüssel bleiben")
+
+    # Reparieren: zeigen, nach dem Ja ändern
+    amp = netz()
+    setze(amp, H, {**ALT, "ViaVersion-5.5.0.jar": "x"})
+    amp.files[amp.by_name(P)["InstanceID"]]["plugins/viaversion/config.yml"] = VCONF.replace("block-versions: []", "block-versions: ['>26.3']").encode()
+    vorher = stand(amp)
+    out = await h.amp_console_cmd("netz reparieren")
+    check(stand(amp) == vorher and "ViaVersion 5.6.0 ist alt → 5.13.2" in out and "block-versions ist nicht leer" in out and "Neu starten müssen" in out, f"Reparieren zeigt Via ({out[:300]})")
+    await h.amp_console_cmd("netz reparieren ja")
+    await wait_job()
+    check(viafiles(amp, H) == VIA and neustarts(amp) == [H, P] and "Nachgeprüft: alles richtig" in meld(), f"… und behebt es nach dem Ja ({meld()})")
+
+    # Update: Via mit, solange die Server aus sind; Version im Proxy nachtragen
+    amp = netz()
+    amp.by_name(S2)["AppState"] = 0
+    amp.files[amp.by_name(P)["InstanceID"]]["plugins/viaversion/config.yml"] = VCONF.replace("  spiel-1: 775\n", "").encode()
+    for x in (H, S2):
+        setze(amp, x, ALT)
+    await werkzeug("amp_mc_netzwerk", {"aktion": "update"}, ok=True)
+    await wait_job()
+    check(viafiles(amp, H) == VIA and viafiles(amp, S2) == VIA and amp.by_name(S2)["AppState"] == 0 and not neustarts(amp), f"Update nimmt Via mit ({meld()})")
+    check("spiel-1: 775" in amp.f(P, "plugins/viaversion/config.yml"), "Update: Version des Servers im Proxy eingetragen")
+
+    # Anderer Server-Typ, andere AMP-Server, Sperre
+    amp = netz(an=False)
+    iid = amp.by_name(S1)["InstanceID"]
+    amp.cfg[iid]["MinecraftModule.Minecraft.ServerType"] = "0"
+    setze(amp, S1, {})
+    await h.amp_action(S1, "start")
+    check(not viafiles(amp, S1) and "Vanilla" in lage(amp, S1)["text"], f"Vanilla: nichts ändern, nur sagen ({lage(amp, S1)['text']})")
+    vid = amp.by_name("Valheim")["InstanceID"]
+    amp.inst[vid]["AppState"] = 0
+    ab = len(amp.calls)
+    await h.amp_action("Valheim", "start")
+    check(geaendert(amp, ab) == [("Core/Start", "Valheim")] and not amp.files[vid], "anderer AMP-Server: Start wie immer, kein Via")
+    tok = h._mcn_via_frei.set(True)
+    hid = amp.by_name(H)["InstanceID"]
+    for m, a in [("FileManagerPlugin/WriteFileChunk", {"Filename": "plugins/WorldEdit.jar", "Data": "", "Offset": 0}), ("FileManagerPlugin/TrashFile", {"Filename": "plugins/ViaRewind-Legacy-Support-1.5.jar"}),
+                 ("FileManagerPlugin/TrashFile", {"Filename": "plugins/ViaVersion/config.yml"}), ("FileManagerPlugin/WriteFileChunk", {"Filename": "plugins/../ViaVersion-1.jar", "Data": "", "Offset": 0}),
+                 ("Core/SendConsoleMessage", {"message": "op Tom"}), ("Core/SetConfig", {"node": "a", "value": "b"})]:
+        k, x = await fehl(h.amp_call(m, a, hid))
+        check(k == "fehler" and h.MCN_WEG in x, f"auch der Via-Ablauf darf nicht: {m} {a.get('Filename') or a.get('message') or ''}")
+    h._mcn_via_frei.reset(tok)
+    k, x = await fehl(h.amp_call("FileManagerPlugin/TrashFile", {"Filename": "plugins/ViaVersion-5.13.2.jar"}, hid))
+    check(k == "fehler", "von außen bleiben auch die Via-Dateien gesperrt")
+
+    # nur ein Ablauf gleichzeitig, Takt
+    amp = netz()
+    setze(amp, H, ALT)
+    vorher = stand(amp)
+    h._mcn_job.update(laeuft=True, titel="Update")
+    check(await h._mcn_via_runde(True) is False and stand(amp) == vorher, "während eines anderen Ablaufs: nichts")
+    h._mcn_job.update(laeuft=False)
+    amp.spieler(H, 1)
+    h._amp_cache["t"] = 0
+    await h._mcn_via_runde(True)
+    amp.spieler(H, 0)
+    h._amp_cache["t"] = 0
+    await h._mcn_via_runde()
+    check(viafiles(amp, H) == VIA, "wartet einer, kommt er in der nächsten Runde dran (nicht erst nach 12 Stunden)")
+    ab = len(amp.calls)
+    await h._mcn_via_runde()
+    check(not any(m.endswith("GetDirectoryListing") for m, _i, _a in amp.calls[ab:]), "alles aktuell: bis zum nächsten 12-Stunden-Lauf Ruhe")
+
+    # Fragen und Anzeige
+    r = await h.phase2_intent("Sind die Via-Plugins aktuell?", "handy")
+    check(r and r["say"].startswith("Ja") and "Minecraft Hub: Via aktuell (ViaVersion 5.13.2" in r["display"], f"„Sind die Via-Plugins aktuell?“ ({r})")
+    setze(amp, S1, ALT)
+    vorher = stand(amp)
+    r = await werkzeug("amp_mc_netzwerk", {"aktion": "via"})
+    check("Spiel 1: Via wartet auf leeren Server" in r["text"] and stand(amp) == vorher, f"Stand je Server, ohne etwas zu ändern ({r['text']})")
+    st = (await h.mcn_status())["netze"][0]
+    check(st["proxy"]["via"] == "Via aktuell" and next(s for s in st["server"] if s["name"] == S1)["via_stand"] == "wartet", "Fenster: Via-Zeile je Server")
+
+
 async def dateien():
     print("\n--- Dateien ---")
     html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
@@ -903,7 +1280,7 @@ async def sitzung():
 
 
 async def main():
-    for teil in (verwalten, dazunehmen, sperre, inhaber, anlegen, reparieren, dateien, sitzung):
+    for teil in (verwalten, dazunehmen, sperre, inhaber, anlegen, reparieren, via_plugins, dateien, sitzung):
         await teil()
 
 

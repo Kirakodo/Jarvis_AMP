@@ -20521,7 +20521,7 @@ const AMPX = (() => {
       <div class="am-bar"><i style="width:${j.fehler ? 100 : j.prozent}%;${j.fehler ? "background:var(--bad, #e5484d)" : ""}"></i></div>
       <div class="hint" style="margin-top:6px">${E(j.fehler || j.schritt)}${j.laeuft ? ` · ${j.prozent} % · läuft auch weiter, wenn du das Fenster schließt` : ""}</div></div>`;
   }
-  const MCN_WEB = "Server entfernen, Hub wechseln, Vorlagen speichern, erlaubte Versionen, Plugins und Dateien: auf devsven.de unter Netzwerk.";
+  const MCN_WEB = "Server entfernen, Hub wechseln, Vorlagen speichern, erlaubte Versionen, andere Plugins und Dateien: auf devsven.de unter Netzwerk. ViaVersion, ViaBackwards und ViaRewind hält Jarvis selbst aktuell.";
   function mcnDraw(B) {
     const d = M.d, busy = d.job && d.job.laeuft, dis = busy ? "disabled" : "";
     let html = mcnJob(d.job);
@@ -20535,10 +20535,10 @@ const AMPX = (() => {
         <div class="am-grid mc-adr"><div>Java-Adresse<b>${E(n.adresse || "–")}</b></div>${n.bedrock ? `<div>Bedrock-Adresse<b>${E(n.bedrock_adresse || "–")}</b></div>` : ""}</div>
         <div class="am-row" style="margin-top:8px"><button class="small-btn go" data-act="am-x-mc-start" ${dis}>Starten</button><button class="small-btn" data-act="am-x-mc-stop" ${dis}>Stoppen</button>
           <button class="small-btn" data-act="am-x-mc-neustart" ${dis}>Neu starten</button><button class="small-btn" data-act="am-x-mc-update" ${dis} title="Paper, Purpur und Velocity aktualisieren">Update</button>
-          <button class="small-btn" data-act="am-x-mc-backup" ${dis}>Backup</button><button class="small-btn" data-act="am-x-mc-repair" ${dis} title="Verbindung zwischen Proxy und Servern">Reparieren</button></div>
+          <button class="small-btn" data-act="am-x-mc-backup" ${dis}>Backup</button><button class="small-btn" data-act="am-x-mc-repair" ${dis} title="Verbindung zwischen Proxy und Servern, Via-Plugins">Reparieren</button></div>
         ${(n.hinweise || []).length ? `<div class="hint" style="margin-top:6px">${n.hinweise.map(E).join("<br>")}</div>` : ""}
         <div class="ax-wrap"><table class="ax-tbl"><thead><tr><th>Server</th><th>Rolle</th><th>Port</th><th class="hm">Zustand</th><th>Spieler</th></tr></thead><tbody>
-        ${all.map(s => `<tr data-id="${E(s.id)}" data-name="${E(s.name)}"><td class="n"><button class="lnk" data-act="am-x-inst" style="background:none;border:none;color:inherit;padding:0;cursor:pointer;text-align:left;font:inherit">${s.laeuft ? '<i class="ok">●</i>' : '<i class="hint">○</i>'} <b>${E(s.name)}</b></button><small>${E(s.kurz ? "im Proxy: " + s.kurz : "Velocity")}${s.vorlage ? " · aus " + E(s.vorlage) : ""}</small>
+        ${all.map(s => `<tr data-id="${E(s.id)}" data-name="${E(s.name)}"><td class="n"><button class="lnk" data-act="am-x-inst" style="background:none;border:none;color:inherit;padding:0;cursor:pointer;text-align:left;font:inherit">${s.laeuft ? '<i class="ok">●</i>' : '<i class="hint">○</i>'} <b>${E(s.name)}</b></button><small>${E(s.kurz ? "im Proxy: " + s.kurz : "Velocity")}${s.vorlage ? " · aus " + E(s.vorlage) : ""}</small>${s.via ? `<small class="mc-via"${s.via_stand === "fehlt" || s.via_stand === "gesperrt" ? ' style="color:var(--bad, #e5484d)"' : ""}>${E(s.via)}</small>` : ""}
           <div class="mc-acts">${s.laeuft ? `<button class="small-btn" data-act="am-x-mc-stop" ${dis}>Stoppen</button><button class="small-btn" data-act="am-x-mc-neustart" ${dis}>Neu starten</button>`
             : `<button class="small-btn go" data-act="am-x-mc-start" ${dis}>Starten</button>`}<button class="small-btn" data-act="am-x-mc-update" ${dis}>Update</button><button class="small-btn" data-act="am-x-mc-backup" ${dis}>Backup</button>
             <button class="small-btn" data-act="am-x-mc-kon">Konsole</button><button class="small-btn" data-act="am-x-mc-hart" title="Wenn der Server hängt (ohne Speichern)">Hart beenden</button></div></td>
