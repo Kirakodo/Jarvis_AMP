@@ -13314,16 +13314,18 @@ class DsvError(Exception):
     pass
 
 
-async def _dsv_call(x: dict, aktion: str, timeout: float = 150.0, **kw) -> dict:
+async def _dsv_call(x: dict, aktion: str, timeout: float = 150.0, pfad: str = DSV_PATH, **kw) -> dict:
     url = _sys_http_url(x["url"]).rstrip("/")
+    if pfad != DSV_PATH:
+        url = url.removesuffix(DSV_PATH)
     if not url.endswith(".php"):
-        url += DSV_PATH
+        url += pfad
     async with _sys_client(x, timeout=timeout) as c:
         r = await c.post(url, json={"aktion": aktion, **kw}, headers={"X-Jarvis-Token": x.get("password", ""), "Accept": "application/json"})
     if r.status_code == 403:
         raise DsvError("Schlüssel abgelehnt (devsven: Interface → Apps → Jarvis-Verbindung)")
     if r.status_code == 404 and "json" not in r.headers.get("content-type", ""):
-        raise DsvError("Schnittstelle apps_jarvis.php fehlt auf devsven.de (noch nicht hochgeladen?)")
+        raise DsvError(f"Schnittstelle {pfad.rsplit('/', 1)[-1]} fehlt auf devsven.de (noch nicht hochgeladen?)")
     try:
         j = r.json()
     except Exception:
@@ -94666,6 +94668,7 @@ async def mcn_templates() -> list[dict]:
 #    Er läuft vor jedem Start (amp_call → _mcn_via_vor_start), alle 12 h ohne Spieler (_mcn_via_loop), beim Anlegen, Update und Reparieren.
 #  - An der Sperre vorbei darf er nur diese drei Dateien und die config.yml von ViaVersion (_mcn_via_erlaubt).
 #  - Quelle ist Modrinth, nur „release“, sha512 geprüft. Nie zurückstufen. Welche Versionen rein dürfen, steht nur auf devsven.de.
+#  - Wo Sven ein Via-Plugin auf devsven.de (Minecraft → Plugins → SERVER WÄHLEN) abgewählt hat, fehlt es nicht und kommt nicht zurück.
 _MCN_VIA = _re.compile(r"^(viaversion|viabackwards|viarewind)(?:[-_ ]?v?(\d[^/]*))?\.jar$", _re.I)
 _MCN_VIA_NAMEN = {"viaversion": "ViaVersion", "viabackwards": "ViaBackwards", "viarewind": "ViaRewind"}
 MCN_VIA_TAKT = 12 * 3600
@@ -94691,6 +94694,26 @@ def _mcn_via_lage_setzen(iid: str, **neu) -> None:
     d = d if isinstance(d, dict) else {}
     d[str(iid).lower()] = {**(d.get(str(iid).lower()) or {}), **neu}
     _kv_set("mc_via", d)
+
+
+MCN_VIA_DSV = "/_scripts/php/interface/minecraft_jarvis.php"
+_mcn_via_wahl = {"t": 0.0}
+
+
+async def _mcn_via_abgewaehlt(iid: str) -> set[str]:
+    """Via-Plugins, die Sven auf devsven.de für diesen Server abgewählt hat. devsven.de nicht erreichbar: es gilt der letzte bekannte Stand."""
+    async with _amp_locks.setdefault("via:wahl", asyncio.Lock()):
+        x = _dsv_sys()
+        if x and time.time() - _mcn_via_wahl["t"] > 20:
+            _mcn_via_wahl["t"] = time.time()
+            try:
+                j = (await _dsv_call(x, "via", 10, MCN_VIA_DSV)).get("nicht")
+                if isinstance(j, dict):
+                    _kv_set("mc_via_nicht", {str(k).lower(): [a for a in v if a in _MCN_VIA_NAMEN] for k, v in j.items() if isinstance(v, list)})
+            except Exception as exc:  # noqa: BLE001 - die Auswahl ist nie ein Grund, einen Start aufzuhalten
+                print(f"Minecraft-Netzwerk, Via-Auswahl von devsven.de: {exc}", flush=True)
+    d = _kv_get("mc_via_nicht", {})
+    return set((d if isinstance(d, dict) else {}).get(str(iid).lower()) or [])
 
 
 def _mcn_via_v(text: str) -> tuple:
@@ -94908,18 +94931,22 @@ async def _mcn_via_pruefen(n: dict, s: dict, neu: dict | None, trotz_sperre: boo
     """Nur lesen: Was fehlt, ist alt, doppelt oder falsch eingestellt? Merkt sich den Stand für die Anzeige. Die Instanz muss an sein."""
     iid, proxy = s["id"], s["id"] == n["proxy"]["id"]
     p: dict = {"s": s, "schreiben": [], "weg": [], "kaputt": [], "conf": None, "conf_roh": None, "fehler": [], "fehlt": [], "alt": [],
-               "gesperrt": [], "offline": neu is None, "untauglich": "", "hat": {}, "dateien": []}
+               "gesperrt": [], "offline": neu is None, "untauglich": "", "hat": {}, "dateien": [], "ohne": []}
     p["untauglich"] = await _mcn_via_typ(s, proxy)
     if not p["untauglich"]:
         p["ordner"], hat, p["kaputt"] = await _mcn_via_stand_lesen(iid)
         p["dateien"] = sorted([x[2] for l in hat.values() for x in l] + p["kaputt"])
         p["hat"] = {a: l[0][1] for a, l in hat.items() if l}
-        soll = neu or (await _mcn_via_ersatz(n, s) if not all(hat.values()) else {})
+        nicht = {a for a in await _mcn_via_abgewaehlt(iid) if not hat[a]}  # liegt die Datei trotzdem da, wird sie wie immer gepflegt
+        p["ohne"] = [name for a, name in _MCN_VIA_NAMEN.items() if a in nicht]
+        soll = neu or (await _mcn_via_ersatz(n, s) if not all(l for a, l in hat.items() if a not in nicht) else {})
         sperre = set() if trotz_sperre else set(_mcn_via_lage(iid).get("sperre") or [])
         zu = {a for a, e in soll.items() if e["datei"] in sperre and not (hat[a] and hat[a][0][0] >= e["v"])}
         if zu & {"viaversion", "viabackwards"}:  # die beiden gehören zusammen
             zu |= {"viaversion", "viabackwards"}
         for a, name in _MCN_VIA_NAMEN.items():
+            if a in nicht:
+                continue
             l, e = hat[a], soll.get(a)
             alt = bool(neu and l and l[0][0] < e["v"])
             if not l:
@@ -94939,7 +94966,7 @@ async def _mcn_via_pruefen(n: dict, s: dict, neu: dict | None, trotz_sperre: boo
         if p["kaputt"]:
             p["fehler"].append(f"{', '.join(p['kaputt'])} unvollständig → weg")
         pfad = "plugins/viaversion/config.yml" if proxy else "plugins/ViaVersion/config.yml"
-        roh = await _mcn_lade(iid, pfad) if p["ordner"] else None
+        roh = await _mcn_lade(iid, pfad) if p["ordner"] and "viaversion" not in nicht else None
         p["conf_roh"] = (pfad, roh)
         if roh and "config" not in sperre:
             t, enc = _mcn_text(roh)
@@ -94965,9 +94992,15 @@ async def _mcn_via_pruefen(n: dict, s: dict, neu: dict | None, trotz_sperre: boo
     elif p["gesperrt"]:
         stand, txt = "gesperrt", f"Via {wie}: Mit {', '.join(p['gesperrt'])} startete der Server nicht. Neuer Versuch bei der nächsten Version oder mit „Reparieren“"
     else:
-        stand, txt = "aktuell", "Via aktuell"
+        stand, txt = "aktuell", _mcn_via_gut(p)
     _mcn_via_lage_setzen(iid, stand=stand, text=txt, versionen={_MCN_VIA_NAMEN[a]: v for a, v in p["hat"].items()}, t=time.time())
     return p
+
+
+def _mcn_via_gut(p: dict) -> str:
+    if len(p["ohne"]) == len(_MCN_VIA_NAMEN):
+        return "Ohne Via, auf devsven.de abgewählt"
+    return "Via aktuell" + (f", ohne {' und '.join(p['ohne'])} (auf devsven.de abgewählt)" if p["ohne"] else "")
 
 
 async def _mcn_via_holen(e: dict) -> bytes:
@@ -95095,7 +95128,7 @@ async def _mcn_via_halten(n: dict, s: dict) -> tuple[dict, dict | None]:
         _mcn_via_lage_setzen(s["id"], versionen=versionen, t=time.time(),
                              **({"stand": "fehlt", "text": f"Via fehlt ({', '.join(offen)}): Modrinth nicht erreichbar, Jarvis versucht es später wieder"} if offen and p["offline"]
                                 else {} if p["gesperrt"] else {"stand": "unklar", "text": "Via vorhanden, aber nicht geprüft: Modrinth nicht erreichbar"} if p["offline"]
-                                else {"stand": "aktuell", "text": "Via aktuell"}))
+                                else {"stand": "aktuell", "text": _mcn_via_gut(p)}))
         event(f"Minecraft-Netzwerk: Via-Plugins auf {s['name']}: " + "; ".join(p["fehler"])
               + "".join(f" ({e['datei']} von {e['von_name']})" for e in p["schreiben"] if e.get("von")))
         return p, merk
