@@ -131,6 +131,7 @@ TESTS: list[dict] = [
     dict(name="Simulationen Gott-Modus (Eingreifen, Rucksack, Feuer, Sprache)", cmd=[["py", "tests/sim_gott_test.py"]], s=32),
     dict(name="Listen schön (Aufzählungen im Fließtext werden echte Listen)", cmd=[["node", "tests/jlist_test.js"]], s=1),
     dict(name="Vorlesen beim Bilden (erster Satz sofort, nächste Sätze werden parallel gebaut)", cmd=[["node", "tests/vorlesen_test.js"]], s=2),
+    dict(name="Kein rotes Fehler-Popup während des Server-Updates (echte Fehler bleiben)", cmd=[["node", "tests/update_popup_test.js"]], s=5),
     dict(name="Handy scrollt nicht wackelig (Seite fest, kein Federn, Fenster nicht seitwärts)", cmd=[["node", "tests/noscroll_test.js"]], s=1),
     dict(name="Jarvis-Felder (Häkchen, Regler, Farbe, Zeit im Jarvis-Look, Echo-Einstellungen übernehmen alles)", cmd=[["node", "tests/felder_test.js"]], s=1),
     dict(name="Monitorwand (Wand-Ansichten speichern, Verlauf, Archiv)", cmd=[["py", "tests/wall_test.py"]], s=30),
