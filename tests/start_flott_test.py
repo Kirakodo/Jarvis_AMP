@@ -1,0 +1,65 @@
+"""Startbild am Handy ganz kurz, gewählte Funktion sofort, Oberfläche gepackt + 304 (Sven 22.12.).
+
+Aufruf: python tests/start_flott_test.py
+"""
+import os
+import re
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+ROOT = Path(__file__).resolve().parent.parent
+tmp = Path(tempfile.mkdtemp(prefix="hud-start-"))
+for n in ("hud_server.py", "index.html"):
+    shutil.copy2(ROOT / "server" / "hud" / n, tmp / n)
+(tmp / "autoupdate.flag").write_text("0", encoding="ascii")
+for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_"))]:
+    os.environ.pop(k)
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.chdir(tmp)
+sys.path.insert(0, str(tmp))
+import hud_server as h  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+fehler = []
+
+
+def ok(bed, text):
+    print(("OK   " if bed else "FEHL ") + text)
+    if not bed:
+        fehler.append(text)
+
+
+roh = (tmp / "index.html").read_bytes()
+with TestClient(h.app) as c:
+    r = c.get("/", headers={"Accept-Encoding": "gzip"})
+    ok(r.status_code == 200 and r.content == roh, "Oberfläche kommt unverändert an")
+    ok(r.headers.get("content-encoding") == "gzip" and int(r.headers["content-length"]) < len(roh) / 2, "gepackt übertragen")
+    ok("no-cache" in r.headers["cache-control"], "Browser fragt jedes Mal nach (kein alter Stand)")
+    tag = r.headers["etag"]
+    r = c.get("/", headers={"If-None-Match": tag})
+    ok(r.status_code == 304 and not r.content, "unverändert: 304 ohne Inhalt")
+    r = c.get("/", headers={"Accept-Encoding": "identity"})
+    ok(r.content == roh and "content-encoding" not in r.headers, "ohne gzip: ungepackt")
+    (tmp / "index.html").write_bytes(roh + b"\n<!-- neu -->")
+    r = c.get("/", headers={"If-None-Match": tag})
+    ok(r.status_code == 200 and r.content.endswith(b"<!-- neu -->"), "nach Update sofort die neue Oberfläche")
+
+s = roh.decode("utf-8")
+m = re.search(r"setTimeout\(r, FN_START \? (\d+) : (\d+)\)", s)
+ok(bool(m) and max(map(int, m.groups())) <= 400, "Startbild am Handy höchstens 0,4 s")
+ok(s.count("startFn(") >= 3 and "setTimeout(() => SOLO.open(id)" not in s, "gewählte Funktion startet am Handy ohne feste Wartezeit")
+ok("if (FLOTT.benutzt) return;" in s, "kein Neuladen mitten in der Benutzung")
+ok(all(f"    {n}(c, out, t) {{" in s for n in ("hoch", "fertig", "kurz")), "Starttöne vorhanden (PC hoch/fertig, Handy kurz)")
+
+if fehler:
+    print("\nFEHLER:\n" + "\n".join(fehler))
+    os._exit(1)
+print("\nSTART FLOTT OK")
+os._exit(0)

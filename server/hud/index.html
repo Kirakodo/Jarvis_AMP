@@ -1269,6 +1269,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     background: radial-gradient(900px 600px at 50% 45%, rgba(var(--acc-rgb),.1), transparent 65%), var(--deep); transition: opacity .6s; }
   .boot.out { opacity: 0; pointer-events: none; }
   .boot.wait .boot-inner { visibility: hidden; }  /* vor dem Start nur dunkler Schirm, damit das HUD nicht kurz aufblitzt */
+  /* Handy: ganz kurzes Startbild, sofort voll da und schnell weg */
+  .boot.flott { transition-duration: .18s; }
+  .boot.flott .boot-log, .boot.flott .boot-hint { display: none; }
+  .boot.flott .b1 { animation-duration: .3s, 6s; } .boot.flott .b2 { animation-duration: .15s, 5s; animation-delay: 0s; }
+  .boot.flott .b3 { animation-duration: .15s, 2s; animation-delay: .05s, 0s; } .boot.flott .b4 { animation-duration: .2s; animation-delay: .05s; }
+  .boot.flott .boot-title { animation-duration: .15s; animation-delay: 0s; }
   .boot-inner { display: flex; flex-direction: column; align-items: center; gap: 18px; width: min(560px, 92vw); }
   .boot svg { width: min(230px, 46vw); height: auto; overflow: visible; }
   .boot svg circle { fill: none; stroke: #22d3ee; transform-origin: 100px 100px; }
@@ -2530,7 +2536,7 @@ body.mobile #holo .ho-tag span{display:none}
       <div class="row"><label for="opt-mobile">Handy-Modus (große Knöpfe, nur Kern und Unterhaltung, Sprechen per Tippen)</label>
         <select id="opt-mobile"><option value="auto">Automatisch</option><option value="on">An</option><option value="off">Aus</option></select></div>
       <div class="row"><label for="opt-boot">Start-Sequenz</label>
-        <select id="opt-boot"><option value="auto">Automatisch (PC lang, Handy kurz)</option><option value="lang">Lang mit System-Check</option><option value="kurz">Kurz</option><option value="aus">Aus</option></select></div>
+        <select id="opt-boot"><option value="auto">Automatisch (PC lang, Handy ganz kurz)</option><option value="lang">Lang mit System-Check</option><option value="kurz">Kurz</option><option value="aus">Aus</option></select></div>
       <button class="wide-btn" data-act="boot-test">Start-Sequenz jetzt ansehen</button>
       <div class="row"><label for="opt-ticker">Nachrichten-Laufband unten</label><input type="checkbox" class="switch" id="opt-ticker"></div>
       <button class="wide-btn" id="ds-look-reset">Aussehen zurücksetzen</button>
@@ -4841,12 +4847,16 @@ const saveLayout = () => { localStorage.setItem("jarvis.layout", JSON.stringify(
 const saveSettings = () => { localStorage.setItem("jarvis.settings", JSON.stringify(settings)); pushPrefs(); };
 const saveHistory = () => { localStorage.setItem("jarvis.history", JSON.stringify(history.slice(-200))); pushPrefs(); };
 const saveConvs = () => { localStorage.setItem("jarvis.convs", JSON.stringify(convs)); pushPrefs(); };
+/* Handy: Startbild ist weg und Jarvis wird schon benutzt (gewählte Funktion läuft oder angetippt) */
+const FLOTT = { fertig: false, benutzt: false };
+addEventListener("pointerdown", () => { if (FLOTT.fertig) FLOTT.benutzt = true; }, { capture: true, passive: true });
 const PREFS_SYNC = (async () => {  // Stand vom Server holen; weicht er ab, einmal neu laden (vor der Start-Sequenz)
   try {
     const r = await fetch("/prefs/" + DEVICE_ID, { cache: "no-store" });
     if (r.status === 404) return pushPrefs();
     if (!r.ok) return;
     const p = await r.json(); let changed = false;
+    if (FLOTT.benutzt) return;   // Antwort kam zu spät: nicht mitten in der Benutzung neu laden, der nächste Start gleicht ab
     for (const k of ["layout", "settings", "history", "convs"]) {
       if (p[k] === undefined) continue;
       const v = JSON.stringify(p[k]);
@@ -9824,6 +9834,15 @@ new MutationObserver(() => { const s = $("#mem-badge"), d = $("#m-mem-badge"); i
   .observe($("#mem-badge"), { attributes: true, childList: true, characterData: true, subtree: true });
 applyMobileTiles();
 addEventListener("resize", () => applyMobileTiles());
+/* Gewählte Funktion (Widget, Kurzbefehl, Teilen) starten: am Handy sofort, sobald alles geladen und der Abgleich mit dem Server
+   durch ist (höchstens SYNC_MAX), sonst wie bisher nach fester Zeit. */
+const SYNC_MAX = () => document.body.classList.contains("mobile") ? 1000 : 3000;
+const startFn = (fn, ms) => {
+  if (!document.body.classList.contains("mobile")) return void setTimeout(fn, ms);
+  const dom = new Promise(r => document.readyState === "loading" ? addEventListener("DOMContentLoaded", r, { once: true }) : r());
+  const sync = sessionStorage.getItem("jarvis.synced") ? null : Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, SYNC_MAX()))]);
+  Promise.all([dom, sync]).then(() => { FLOTT.benutzt = true; setTimeout(fn, 0); });
+};
 /* Aufruf über App-Kurzbefehl (lange aufs Symbol drücken) oder "Teilen → Jarvis" */
 const START = new URLSearchParams(START_QS);
 setMobileTab(START.get("tab") === "tiles" ? "tiles" : START.get("tab") === "chat" ? "chat" : sessionStorage.getItem("jarvis.mtab") === "tiles" ? "tiles" : "chat");
@@ -9833,11 +9852,11 @@ if (CHAT_ONLY_START && document.body.classList.contains("mobile")) {
   setMobileTab("chat"); document.body.classList.add("chatonly", "co-wait");
   // CONV steht in einem späteren Skript-Block: erst nach dem Laden aller Skripte (DOMContentLoaded) aufrufen
   const domReady = new Promise(r => document.readyState === "loading" ? addEventListener("DOMContentLoaded", r, { once: true }) : r());
-  window.CO_READY = Promise.all([Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]), domReady]).then(() => { CONV.fresh(); document.body.classList.remove("co-wait"); });
+  window.CO_READY = Promise.all([Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, SYNC_MAX()))]), domReady]).then(() => { CONV.fresh(); document.body.classList.remove("co-wait"); });
 }
 if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "ask", "solo", "push"].includes(k))) {
   window.history.replaceState(null, "", "/");
-  setTimeout(() => {
+  startFn(() => {
     const act = START.get("act");
     if (act === "mic") toggleMic();
     else if (act === "type") { setMobileTab("chat"); const i = $("#input"); if (i && !i.closest("[hidden]")) i.focus(); }  // Widget "Tippen"
@@ -10452,6 +10471,83 @@ const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZon
 const jpost = (u, body, method = "POST") => fetch(u, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
 const isMobileDev = () => document.body.classList.contains("mobile");
 
+/* ================= Startton (im Browser erzeugt, keine Dateien) =================
+   hoch   = PC: Reaktor fährt hoch (Bass, aufgehender Filter, Turbine), nach 1,15 s tiefer Einschlag mit Hall
+   fertig = PC: alle Systeme online, breiter Akkord mit Funkeln
+   kurz   = Handy: ein schneller Zisch mit Einschlag und zwei hellen Tönen, nach gut einer halben Sekunde vorbei */
+const STARTTON = (() => {
+  const halle = new WeakMap();
+  /* Hall mit eigener Raum-Antwort (gerechnet, keine Datei) */
+  function raum(c, out, d, wet) {
+    let m = halle.get(c); if (!m) halle.set(c, m = {});
+    if (!m[d]) {
+      const n = Math.floor(c.sampleRate * d), b = c.createBuffer(2, n, c.sampleRate);
+      for (let k = 0; k < 2; k++) { const x = b.getChannelData(k); for (let i = 0; i < n; i++) x[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3); }
+      m[d] = b;
+    }
+    const inn = c.createGain(), cv = c.createConvolver(), w = c.createGain();
+    cv.buffer = m[d]; w.gain.value = wet; inn.connect(out); inn.connect(cv); cv.connect(w); w.connect(out);
+    return inn;
+  }
+  /* Lautstärke-Verlauf: hörbar ansteigen, lang ausklingen, am Ende sauber auf null */
+  function huelle(g, t, v, a, d) {
+    g.gain.setValueAtTime(v * 0.04, t); g.gain.exponentialRampToValueAtTime(v, t + a);
+    g.gain.exponentialRampToValueAtTime(v * 0.012, t + d); g.gain.linearRampToValueAtTime(0, t + d + 0.03);
+  }
+  function osz(c, out, t, { f, f2, d, type = "sine", v, a = 0.006, cent = 0, pan = 0 }) {
+    const o = c.createOscillator(), g = c.createGain(), p = c.createStereoPanner();
+    o.type = type; o.detune.value = cent; p.pan.value = pan;
+    o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + d);
+    huelle(g, t, v, a, d);
+    o.connect(g); g.connect(p); p.connect(out); o.start(t); o.stop(t + d + 0.05);
+  }
+  function rausch(c, out, t, { f, f2, d, v, a, q = 1, type = "bandpass" }) {
+    const n = Math.floor(c.sampleRate * (d + 0.03)), b = c.createBuffer(1, n, c.sampleRate), x = b.getChannelData(0);
+    for (let i = 0; i < n; i++) x[i] = Math.random() * 2 - 1;
+    const s = c.createBufferSource(), fi = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = b; fi.type = type; fi.Q.value = q; fi.frequency.setValueAtTime(f, t); fi.frequency.exponentialRampToValueAtTime(f2, t + d);
+    huelle(g, t, v, a, d);
+    s.connect(fi); fi.connect(g); g.connect(out); s.start(t);
+  }
+  return {
+    hoch(c, out, t) {
+      const r = raum(c, out, 1.8, 1.1), hit = t + 1.15;
+      // Bass-Fläche: drei leicht verstimmte Sägezähne, der Filter geht langsam auf
+      const lp = c.createBiquadFilter(), g = c.createGain(); lp.type = "lowpass"; lp.Q.value = 6;
+      lp.frequency.setValueAtTime(90, t); lp.frequency.exponentialRampToValueAtTime(2600, hit); lp.frequency.exponentialRampToValueAtTime(160, hit + 1);
+      huelle(g, t, 0.2, 1.1, 2.25);
+      lp.connect(g); g.connect(r);
+      for (const [f, cent] of [[55, -9], [55, 9], [110, 4], [164.8, -5]]) {
+        const o = c.createOscillator(); o.type = "sawtooth"; o.detune.value = cent;
+        o.frequency.setValueAtTime(f * 0.75, t); o.frequency.exponentialRampToValueAtTime(f, hit); o.connect(lp); o.start(t); o.stop(hit + 1.2);
+      }
+      // Turbine und Luftzug, die auf den Einschlag zulaufen
+      osz(c, r, t, { f: 140, f2: 1760, d: 1.2, v: 0.06, a: 1.05, pan: -0.4 }); osz(c, r, t, { f: 141, f2: 1775, d: 1.2, v: 0.06, a: 1.05, pan: 0.4 });
+      rausch(c, r, t, { f: 250, f2: 7000, d: 1.2, v: 0.2, a: 1.1, q: 1.4 });
+      // Einschlag: tiefer Schlag, Druckwelle, metallischer Nachklang
+      osz(c, r, hit, { f: 150, f2: 36, d: 0.9, v: 0.6 });
+      rausch(c, r, hit, { f: 3200, f2: 120, d: 0.5, v: 0.22, a: 0.004, type: "lowpass", q: 0.7 });
+      for (const [f, pan] of [[587, -0.5], [1174, 0.5], [1761, 0]]) osz(c, r, hit, { f, d: 0.8, v: 0.07, type: "triangle", pan });
+    },
+    fertig(c, out, t) {
+      const r = raum(c, out, 1.8, 1.1);
+      osz(c, r, t, { f: 73.4, d: 1.3, v: 0.22, a: 0.02 });
+      [293.7, 440, 587.3, 740, 1108.7].forEach((f, i) => {   // D-Dur mit großer Septime: weit und hell
+        const at = t + i * 0.045, pan = (i % 2 ? 1 : -1) * i * 0.15;
+        osz(c, r, at, { f, d: 1.2 - i * 0.1, v: 0.075, type: "triangle", a: 0.012, cent: -4, pan }); osz(c, r, at, { f, d: 1.2 - i * 0.1, v: 0.05, a: 0.012, cent: 5, pan: -pan });
+      });
+      osz(c, r, t + 0.3, { f: 2217, d: 0.35, v: 0.035, pan: 0.5 }); osz(c, r, t + 0.38, { f: 2960, d: 0.4, v: 0.028, pan: -0.5 });
+    },
+    kurz(c, out, t) {
+      const r = raum(c, out, 0.35, 0.6), hit = t + 0.09;
+      rausch(c, r, t, { f: 500, f2: 6500, d: 0.14, v: 0.16, a: 0.09, q: 1.2 });
+      osz(c, r, hit, { f: 210, f2: 60, d: 0.22, v: 0.5 });
+      osz(c, r, hit, { f: 587.3, d: 0.2, v: 0.12, type: "triangle", pan: -0.3 }); osz(c, r, hit + 0.06, { f: 1174.7, d: 0.24, v: 0.13, type: "triangle", pan: 0.3 });
+      osz(c, r, hit + 0.06, { f: 1760, d: 0.18, v: 0.05 });
+    },
+  };
+})();
+
 /* ================= Soundeffekte (im Browser erzeugt, keine Dateien) ================= */
 const SFX = (() => {
   let ctx = null, master = null;
@@ -10474,6 +10570,12 @@ const SFX = (() => {
     bp.type = "bandpass"; bp.frequency.setValueAtTime(f, t); bp.frequency.exponentialRampToValueAtTime(f * 4, t + d); g.gain.value = v;
     s.buffer = b; s.connect(bp); bp.connect(g); g.connect(master); s.start(t);
   }
+  /* Startton erst spielen, wenn der Ton wirklich läuft: sonst käme er verspätet beim ersten Antippen */
+  function start(art) {
+    const c = ac(), t0 = performance.now(), los = () => STARTTON[art](c, master, c.currentTime + 0.02);
+    if (c.state === "running") return los();
+    c.resume().then(() => { if (performance.now() - t0 < 350) los(); }).catch(() => {});
+  }
   const S = {
     click:   () => tone({ f: 1800, d: 0.035, type: "triangle", v: 0.06 }),
     open:    () => { tone({ f: 520, f2: 1040, d: 0.14, v: 0.1 }); tone({ f: 1560, d: 0.06, v: 0.05, at: 0.1 }); },
@@ -10491,9 +10593,10 @@ const SFX = (() => {
     gelb:    () => { tone({ f: 880, d: 0.18, v: 0.12 }); tone({ f: 880, d: 0.18, v: 0.12, at: 0.3 }); },
     orange:  () => { for (let i = 0; i < 3; i++) tone({ f: 740, d: 0.16, v: 0.16, type: "triangle", at: i * 0.24 }); },
     rot:     () => { for (let i = 0; i < 3; i++) tone({ f: 600, f2: 1200, d: 0.4, v: 0.16, type: "sawtooth", at: i * 0.45 }); },
-    boot:    () => { noise({ d: 1.2, v: 0.05, f: 300 }); tone({ f: 110, f2: 220, d: 1.4, type: "sawtooth", v: 0.05 }); tone({ f: 440, f2: 880, d: 0.8, v: 0.06, at: 0.9 }); },
-    bootLine: () => tone({ f: 2200, d: 0.025, type: "square", v: 0.025 }),
-    bootDone: () => { [523, 659, 784, 1047].forEach((f, i) => tone({ f, d: 0.35, v: 0.09, at: i * 0.09 })); },
+    boot:     () => start("hoch"),
+    bootLine: () => { const f = 1500 + Math.random() * 1300; tone({ f, f2: f * 1.5, d: 0.03, type: "triangle", v: 0.035 }); tone({ f: f * 2, d: 0.018, v: 0.015, at: 0.035 }); },
+    bootDone: () => start("fertig"),
+    bootKurz: () => start("kurz"),
   };
   return {
     play(name) { if (!settings.sfx) return; try { S[name] && S[name](); } catch {} },
@@ -11340,12 +11443,22 @@ const CORE_FX = (() => {
 
 /* ================= Start-Sequenz und Begrüßung ================= */
 function bootMode() { const b = settings.boot || "auto"; return b === "auto" ? (isMobileDev() ? "kurz" : "lang") : b; }
+/* Mit gewählter Funktion gestartet (Widget, Kurzbefehl, Teilen, Push), nicht einfach über das App-Symbol */
+const FN_START = ["act", "run", "ask", "solo", "push", "doc", "text", "shared"].some(k => new URLSearchParams(START_QS).get(k));
 async function runBoot(force) {
   const mode = force ? "lang" : (CHAT_ONLY_START || SOLO_START) && bootMode() !== "aus" ? "kurz" : bootMode();  // Chat-Widget: kurzer Jarvis-Ladebildschirm
   const el = $("#boot"), log = $("#boot-log");
   let skip = false; const sleep = ms => new Promise(r => setTimeout(r, skip ? 0 : ms));
   const missing = [];
-  if (mode === "aus") { el.classList.add("out"); setTimeout(() => { el.hidden = true; el.classList.remove("wait"); }, 650); return missing; }
+  /* Handy (kurz): Startbild höchstens 0,35 s, Antippen nimmt es sofort weg. Bei Mikro-Funktionen kein Ton, der würde mit aufgenommen. */
+  if (mode === "kurz" && isMobileDev()) {
+    el.hidden = false; log.innerHTML = ""; el.classList.add("flott"); el.classList.remove("out", "wait");
+    if (!FN_START || CHAT_ONLY_START && new URLSearchParams(START_QS).get("act") !== "mic") SFX.play("bootKurz");
+    await new Promise(r => { el.onclick = r; setTimeout(r, FN_START ? 200 : 350); });
+    FLOTT.fertig = true; el.classList.add("out"); setTimeout(() => { el.hidden = true; el.classList.remove("flott"); }, 200);
+    return missing;
+  }
+  if (mode === "aus") { FLOTT.fertig = true; el.classList.add("out"); setTimeout(() => { el.hidden = true; el.classList.remove("wait"); }, 650); return missing; }
   el.hidden = false; el.classList.remove("out", "wait"); log.innerHTML = "";
   el.onclick = () => { skip = true; SFX.unlock(); };
   SFX.play("boot");
@@ -11401,9 +11514,10 @@ async function greet(prefix) {
 async function startSequence() {
   // Erst den Abgleich mit dem Server abwarten: muss neu geladen werden, passiert das jetzt
   // (noch dunkler Schirm) statt mitten in der Start-Sequenz, die sonst zweimal läuft.
-  if (!sessionStorage.getItem("jarvis.synced")) await Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]);
+  if (!sessionStorage.getItem("jarvis.synced")) await Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, SYNC_MAX()))]);
   const missing = await runBoot(false);
   if (CHAT_ONLY_START || SOLO_START) return;   // Chat-Widget/Startbildschirm: ruhiger Start, nur der Startbildschirm
+  if (FN_START && isMobileDev()) return;       // gewählte Funktion am Handy: keine Begrüßung dazwischen (kommt beim nächsten normalen Start)
   const t = TITLE;
   const prefix = bootMode() === "lang" ? (missing.length ? `Systeme bereit, ${t}. Nicht verfügbar: ${missing.join(", ")}.` : "") : "";
   await greet(prefix);
@@ -28611,8 +28725,8 @@ const SOLO = (() => {
 /* Start über Widget: ?solo=<id> (auch nach dem Neuladen durch den Server-Abgleich) */
 {
   const id = new URLSearchParams(START_QS).get("solo");
-  if (id && SOLO.IDS.includes(id)) setTimeout(() => SOLO.open(id), 1300);
-  else if (id && typeof runAct === "function") setTimeout(() => runAct(id), 1300);  // unbekannt (ältere/neuere App): wenigstens die Funktion öffnen
+  if (id && SOLO.IDS.includes(id)) startFn(() => SOLO.open(id), 1300);
+  else if (id && typeof runAct === "function") startFn(() => runAct(id), 1300);  // unbekannt (ältere/neuere App): wenigstens die Funktion öffnen
 }
 /* Mikro-Zustand für den Sprechen-Startbildschirm */
 new MutationObserver(() => document.body.classList.toggle("co-rec", !!$("#btn-mic")?.classList.contains("rec")))
