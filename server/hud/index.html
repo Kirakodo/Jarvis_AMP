@@ -19714,7 +19714,7 @@ async function ampPost(url, body) {
   try {
     let j = await (await jpost(url, body)).json();
     if (j && j.frage) {
-      if (!(await jConfirm(j.frage, { title: "Wirklich?", ok: "Ja", danger: /stoppen|hart/.test(j.frage) }))) return { ok: false, abbruch: true, meldung: "Abgebrochen." };
+      if (!(await jConfirm(j.frage, { title: "Wirklich?", ok: "Ja", danger: /stoppen|hart|bannen/.test(j.frage) }))) return { ok: false, abbruch: true, meldung: "Abgebrochen." };
       j = await (await jpost(url, { ...body, ok: true })).json();
     }
     return j;
@@ -20544,12 +20544,28 @@ const AMPX = (() => {
             <button class="small-btn" data-act="am-x-mc-kon">Konsole</button><button class="small-btn" data-act="am-x-mc-hart" title="Wenn der Server hängt (ohne Speichern)">Hart beenden</button></div></td>
           <td>${ROLE[s.rolle] || E(s.rolle)}</td><td>${E(s.port)}</td><td class="hm">${E(s.zustand)}</td><td>${s.spieler ?? "–"}</td></tr>`).join("")}
         </tbody></table></div>
+        ${n.proxy ? `<div class="mc-sp" style="margin-top:12px"><div class="am-row"><b>Spieler</b><span class="mc-on hint">…</span></div>
+          <div class="am-row"><input type="text" class="am-x-mc-pn" placeholder="Spielername" maxlength="40" autocapitalize="off" autocomplete="off" spellcheck="false" style="flex:1 1 130px">
+            <input type="text" class="am-x-mc-pg" placeholder="Grund (sieht der Spieler)" maxlength="200" style="flex:2 1 180px">
+            <select class="am-x-mc-pd" aria-label="Dauer des Banns"><option value="">Bann: dauerhaft</option><option>1 Stunde</option><option>1 Tag</option><option>7 Tage</option><option>30 Tage</option></select></div>
+          <div class="mc-acts">${[["kick", "Kicken"], ["bann", "Bannen"], ["entbannen", "Entbannen"], ["whitelist_dazu", "Auf die Whitelist"], ["whitelist_weg", "Von der Whitelist"],
+            ["whitelist_liste", "Whitelist zeigen"], ["whitelist_an", "Whitelist an"], ["whitelist_aus", "Whitelist aus"]].map(([k, x]) => `<button class="small-btn" data-act="am-x-mc-p" data-p="${k}">${x}</button>`).join("")}</div>
+          <div class="hint mc-erg" style="margin-top:6px"></div></div>` : ""}
         <div class="am-row" style="margin-top:10px"><input type="text" class="am-x-mc-sn" placeholder="Name des neuen Servers, z. B. Skyblock" maxlength="30" style="flex:1 1 180px">
           <select class="am-x-mc-tv">${opts}</select><label><input type="checkbox" class="am-x-mc-sh"> als Hub</label>
           <button class="small-btn go" data-act="am-x-mc-add" ${dis}>Server hinzufügen</button></div>
         <div class="hint" style="margin-top:8px">${MCN_WEB}</div></div>`;
     });
     B.innerHTML = html;
+    B.querySelectorAll(".mc-sp").forEach(mcnOn);
+  }
+  /* Wer spielt gerade, wer ist gebannt. Name antippen = ins Feld übernehmen, mit Kennung, damit es eindeutig ist */
+  async function mcnOn(el) {
+    const j = await W().get("/j/amp/mcnetz/spieler?netz=" + encodeURIComponent(el.closest("[data-netz]").dataset.netz)), o = el.querySelector(".mc-on");
+    if (!o) return;
+    const nm = x => `<button class="small-btn" data-act="am-x-mc-pnm" data-u="${E(x.uuid)}">${E(x.name)}</button>`;
+    o.innerHTML = j.fehler ? E(j.fehler) : ((j.online || []).length ? "Online: " + j.online.map(x => nm(x) + " " + E(x.server || "")).join(" · ") : E(j.hinweis || "Gerade spielt niemand."))
+      + ((j.gebannt || []).length ? " Gebannt: " + j.gebannt.map(nm).join(" ") : "");
   }
   async function mcnAct(a, b) {
     const w = W(), card = b.closest("[data-netz]"), netz = card ? card.dataset.netz : "", tr = b.closest("tr"), srv = tr ? tr.dataset.name : "";
@@ -20557,6 +20573,16 @@ const AMPX = (() => {
     const akt = { "am-x-mc-start": "start", "am-x-mc-stop": "stop", "am-x-mc-neustart": "neustart", "am-x-mc-update": "update", "am-x-mc-backup": "backup",
       "am-x-mc-hart": "hart_beenden", "am-x-mc-repair": "reparieren" }[a];  // Rückfragen (Spieler online, Update …) stellt der Server
     if (akt) return go({ aktion: akt, server: srv });
+    if (a === "am-x-mc-pnm") { const i = card.querySelector(".am-x-mc-pn"); i.value = i.dataset.n = b.textContent; i.dataset.u = b.dataset.u; return; }
+    if (a === "am-x-mc-p") {
+      const i = card.querySelector(".am-x-mc-pn"), v = c => card.querySelector(c).value.trim(), p = b.dataset.p, name = i.value.trim();
+      if (!name && !/_(liste|an|aus)$/.test(p)) { toast("Erst einen Spielernamen eingeben.", "err"); return; }
+      b.disabled = true;  // Bann und Whitelist an/aus: die Rückfrage stellt der Server
+      const j = await w.post("/j/amp/mcnetz/spieler", { netz, aktion: p, name: name && name === i.dataset.n ? i.dataset.u : name, grund: v(".am-x-mc-pg"), dauer: p === "bann" ? v(".am-x-mc-pd") : "" });
+      b.disabled = false; w.res(j);
+      const sp = b.closest(".mc-sp"); if (!sp || !sp.isConnected) return;
+      sp.querySelector(".mc-erg").textContent = j.fehler || j.meldung || j.text || ""; return mcnOn(sp);
+    }
     if (a === "am-x-mc-kon") return AMPW.open(true, tr.dataset.id, "con");
     if (a === "am-x-mc-add") {
       const name = card.querySelector(".am-x-mc-sn").value.trim();

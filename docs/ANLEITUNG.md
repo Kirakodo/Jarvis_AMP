@@ -1880,7 +1880,16 @@ Server entfernen, erlaubte Versionen, Einstellungen). Neue Server aus `[servers]
 - **Reparieren:** „Repariere das Minecraft-Netzwerk“. Jarvis liest erst nur und zeigt, was falsch ist, was geändert wird und welche Server neu starten müssen.
   Nach deinem Ja ändert Jarvis nur die falschen Stellen (Proxy-Modus, Server-Liste, Schlüssel, Online-Modus), sichert jede Datei vorher daneben
   (`.jarvis-<Zeit>.bak`) und prüft danach noch einmal. RAM, Server-Typ und Plugins bleiben. Der vorhandene Schlüssel im Proxy wird nie ersetzt.
-- **Jarvis fragt vorher:** hart beenden, Update, neuer Server und Reparieren immer; Stopp und Neustart, wenn Spieler online sind.
+- **Spieler ansehen:** „Wer spielt gerade?“, „Wer ist gebannt?“, „Wer steht auf der Whitelist?“.
+- **Kicken, bannen, entbannen:** „Kicke Max wegen Spam“, „Banne Max für 7 Tage wegen Griefing“, „Banne Max“ (dauerhaft), „Entbanne Max“.
+  Das läuft über das Plugin Devsven_System auf dem Proxy und gilt im ganzen Netzwerk. Läuft das Plugin nicht oder kennt es den Spieler nicht, sagt Jarvis
+  das und macht nichts. Beim Entbannen sieht Jarvis auch in der Bannliste jedes Spielservers nach. Einen IP-Bann hebt Jarvis nicht auf.
+- **Whitelist:** „Setz Max auf die Whitelist“, „Nimm Max von der Whitelist“, „Schalte die Whitelist an“, „Schalte die Whitelist aus“. Gilt für jeden laufenden
+  Spielserver, ausgeschaltete nennt Jarvis. Steht ein Name mit falscher Kennung (UUID) auf der Liste, sagt Jarvis das.
+- **„Erledigt“** sagt Jarvis bei Spielern erst, wenn das Nachlesen auf dem Server es bestätigt. Sonst nennt Jarvis Server und Grund.
+- **Name nicht eindeutig** (z. B. Java „Max“ und Bedrock „.Max“): Jarvis fragt nach. Im Fenster den Namen antippen, dann ist es genau dieser Spieler.
+- **Jarvis fragt vorher:** hart beenden, Update, neuer Server, Reparieren, Bann und Whitelist an oder aus immer; Stopp und Neustart, wenn Spieler online sind.
+  Kick, Entbannen und Whitelist dazu/weg gehen direkt.
 - **Wer darf das?** Ändern darf nur der Inhaber an einem angemeldeten Gerät (Fenster oder App). Über Discord, SMS, Telefon und
   Home Assistant kann man das Netzwerk nur ansehen.
 - **Sperre:** An Servern des Netzwerks gehen auch über die allgemeinen AMP-Funktionen keine Konsolenbefehle, Dateien, Einstellungen, Zeitpläne,
