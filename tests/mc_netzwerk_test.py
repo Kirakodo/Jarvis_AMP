@@ -539,6 +539,20 @@ async def main():
     check("enabled: true" in new and "secret: 'abc'" in new and "misc:\n  x: 1" in new and "bungee-cord" in new and new.count("velocity:") == 1,
           "paper-global.yml: nur Velocity-Block geändert")
 
+    # Sven 22.12.: Dateien gelten für Jarvis und die Webseite – Schlüssel/Namen übernehmen, fremde Einträge behalten
+    nn = {"name": "X", "secret": "jarvis", "proxy": {"port": 25565}, "server": [
+        {"name": "Hub", "kurz": "hub", "port": 25566, "rolle": "hub"}, {"name": "Spiel1", "kurz": "spiel1", "port": 25567, "rolle": "spiel"}]}
+    web = 'bind = "0.0.0.0:25565"\n\n[servers]\n# Gepflegt von devsven.de\nlobby = "127.0.0.1:25566"\nspiel-1 = "127.0.0.1:25567"\nevent = "127.0.0.1:25570"\ntry = ["lobby"]\n\n[forced-hosts]\n'
+    ch = h.mcn_uebernehmen(nn, web, "web-schluessel\n")
+    check(nn["secret"] == "web-schluessel" and [x["kurz"] for x in nn["server"]] == ["lobby", "spiel-1"] and len(ch) == 3,
+          f"Schlüssel und Namen aus den Dateien übernommen ({ch})")
+    nn["server"][1]["port"] = 25568
+    pt = h.mcn_patch_servers(web, nn)
+    check('spiel-1 = "127.0.0.1:25568"' in pt and 'event = "127.0.0.1:25570"' in pt and 'try = ["lobby"]' in pt and pt.count("[servers]") == 1
+          and "[forced-hosts]" in pt, "[servers]: nur Port korrigiert, fremder Eintrag und try bleiben")
+    pt2 = h.mcn_patch_servers(web, nn, weg=("event",))
+    check("event =" not in pt2, "entfernter Server fliegt raus")
+
     # ---------- Abbruch beim Anlegen, dann „Weitermachen (Reparieren)“ ----------
     amp = setup(True)
     orig = amp.call
