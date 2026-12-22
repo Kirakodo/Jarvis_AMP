@@ -62,7 +62,7 @@ TESTS: list[dict] = [
     dict(name="Agenten-Kern (Planen, Selbstprüfung, Erfahrungen, Abläufe, Ziele, Sprache)", cmd=[["py", "tests/agent_kern_test.py"]], s=35),
     dict(name="Meeting-Modus (Themen, Info-Karten)", cmd=[["py", "tests/meeting_test.py"]], s=31),
     dict(name="Bild-, Video- und Datei-Analyse schneller (verkleinern, KI-Reihenfolge, sofort fertig)", cmd=[["py", "tests/bild_tempo_test.py"]], s=36),
-    dict(name="Mikrofon-Empfindlichkeit (leise Sprache, Vortrag)", cmd=[["py", "tests/mikrofon_test.py"]], s=29),
+    dict(name="Mikrofon-Empfindlichkeit (leise Sprache, Vortrag)", cmd=[["py", "tests/mikrofon_test.py"], ["node", "tests/stille_test.js"]], s=30),
     dict(name="Stumm / nicht mehr zuhören (Sprachbefehle, Knöpfe)", cmd=[["py", "tests/stumm_test.py"]], s=30),
     dict(name="Gesicht & Mimik (Lippenlesen, Puls, Stress-Hinweis, versteckte Dinge, Stift-Spur)", cmd=[["py", "tests/mimik_test.py"]], s=30),
     dict(name="Live-Übersetzer (Sprache, Dolmetscher, Echo, Link-Stream, Datei, Export)", cmd=[["py", "tests/uebersetzer_test.py"]], s=31),

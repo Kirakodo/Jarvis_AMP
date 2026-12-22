@@ -8244,12 +8244,17 @@ const MIC = (() => {
   const USES = { wake: "Wachwort und Sprachbefehle", button: "Mikrofon-Knopf", listen: "Zuhören", meeting: "Meeting", translate: "Übersetzer" };
   const PRE = { normal: { sens: 1, gain: 1, far: false, n: "Normal" }, leise: { sens: 2, gain: 3, far: false, n: "Leise sprechen" },
     vortrag: { sens: 3, gain: 6, far: true, n: "Vortrag / weit weg" } };
+  /* Echo Spot/R1 stehen im Raum, man spricht aus 1 bis 4 m (Sven 22.12.: „versteht mich nicht immer gut“). Mit den Werten fürs
+     Handy lag Sprache dort unter der Schwelle: „Niemand spricht“, obwohl jemand sprach. „Normal“ heißt am Echo deshalb empfindlicher. */
+  const ECHO_SENS = { wake: 2, button: 3, listen: 2, meeting: 2, translate: 2 };
+  const amEcho = () => !!(document.body && document.body.classList.contains("echo"));
   const lvl = {}, thr = {};
   const clamp = (v, a, b, d) => { v = +v; return Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d; };
   function get(use) {
     use = USES[use] ? use : "wake";
     const m = (settings.mic || {})[use] || {};
-    const sens = use === "wake" ? clamp(settings.wakeSens, 0.5, 4, 1) : clamp(m.sens, 0.5, 4, 1);
+    let sens = use === "wake" ? clamp(settings.wakeSens, 0.5, 4, 1) : clamp(m.sens, 0.5, 4, 1);
+    if (sens === 1 && m.p !== "eigen" && amEcho()) sens = ECHO_SENS[use];
     return { use, p: PRE[m.p] || m.p === "eigen" ? m.p : "normal", sens, gain: clamp(m.gain, 1, 8, 1), far: !!m.far };
   }
   function put(use, patch, quiet) {
@@ -8276,7 +8281,7 @@ const MIC = (() => {
   }
   /* Schwelle für die Spracherkennung im Gerät: höhere Empfindlichkeit = leiser reicht, aber nie unter dem Grundrauschen */
   const threshold = (use, noise, base = 0.012, mul = 3.2) => { const s = get(use).sens; return Math.max(base / s, noise * Math.max(1.4, mul / s)); };
-  function fd(form, use) { const c = get(use); form.append("sens", String(c.sens)); form.append("gain", String(c.gain)); return form; }
+  function fd(form, use) { const c = get(use); form.append("sens", String(c.sens)); form.append("gain", String(c.gain)); if (amEcho()) form.append("fern", "1"); return form; }
   function level(use, rms, t) { lvl[use] = rms; thr[use] = t; }
   /* Kleines Bedienfeld: Profil-Knöpfe, Empfindlichkeit, Pegel (grün = wird gehört) */
   function ctl(use) {
@@ -8381,6 +8386,7 @@ async function toggleMic() {
   recorder.onstop = async () => {
     ende(); stream.getTracks().forEach(t => t.stop()); $("#btn-mic")?.classList.remove("rec"); sfx("listenEnd");
     if (actx) { actx.close().catch(() => {}); if (typeof CORE_FX !== "undefined") CORE_FX.setMicAnalyser(wake.an || null); }
+    const x = STILLE.stand; if (x) dlog("mic-knopf ende", { grund: rec._ende || "klick", laut: +x.max.toFixed(4), rauschen: +x.noise.toFixed(4), schwelle: +x.thr.toFixed(4), sprache_ms: x.voiced });
     if (rec._ende === "leer") { setCore("", "Niemand spricht, ich höre auf"); setTimeout(() => { if (coreState === "") setCore(""); }, 2500); wake.resumeAfterSpeech(); return; }
     setCore("thinking", "Verstehe…");
     try {
@@ -8404,19 +8410,30 @@ async function toggleMic() {
 const STILLE = {
   sek() { const v = settings.stille ?? 6; return Math.max(0, Math.min(30, +v || 0)); },
   ms(def) { return (this.sek() || def / 1000) * 1000; },
+  /* Alle Messwerte seit dem Start neu bewerten: Grundrauschen = leisestes Zehntel. So ist egal, ob man sofort losredet, wie laut
+     der Raum ist und wie weit weg man steht. Die ersten 400 ms zählen nicht als Sprache (eigener Signalton). */
+  werte(w, sens) {
+    const echt = w.filter(x => x.t >= 300 && x.rms > 1e-5).map(x => x.rms).sort((a, b) => a - b);
+    const noise = Math.min(0.02, echt.length ? echt[Math.floor(echt.length / 10)] : 0.003);
+    const thr = Math.max(noise * 2.5, 0.01 / (sens || 1));
+    let voiced = 0, ruhig = 0, max = 0;
+    for (const x of w) {
+      if (x.rms > thr && x.t >= 400) { voiced += x.dt; ruhig = 0; } else ruhig += x.dt;
+      if (x.t >= 400 && x.rms > max) max = x.rms;
+    }
+    return { noise, thr, voiced, ruhig, max };
+  },
   watch(an, stop) {
-    const lim = this.sek(); if (!lim) return () => {};
-    const t0 = Date.now(), buf = an ? new Float32Array(an.fftSize) : null;
-    // Grundrauschen vom Wachwort-Mikro (läuft schon länger); nicht aus den ersten Takten, da redet man oft schon
-    let noise = Math.min(0.01, (wake.on && wake.noise) || 0.003), voiced = 0, ruhig = 0, last = t0;
+    const lim = this.sek(); this.stand = null; if (!lim) return () => {};
+    const t0 = Date.now(), buf = an ? new Float32Array(an.fftSize) : null, w = [];
+    let last = t0;
     const iv = setInterval(() => {
       const now = Date.now(), dt = now - last; last = now;
       if (!an) { if (now - t0 > 30000) stop("max"); return; }
       an.getFloatTimeDomainData(buf); let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
       const rms = Math.sqrt(sum / buf.length);
-      const thr = Math.max(noise * 2.5, 0.01 / (MIC.get("button").sens || 1));
-      STILLE.rms = rms;
-      if (rms > thr) { voiced += dt; ruhig = 0; } else { ruhig += dt; noise = Math.min(0.01, noise * 0.95 + rms * 0.05); }
+      w.push({ t: now - t0, dt, rms }); STILLE.rms = rms;
+      const { voiced, ruhig } = this.stand = this.werte(w, MIC.get("button").sens);
       if (voiced < 300 && now - t0 >= lim * 1000) stop("leer");            // niemand redet mit Jarvis
       else if (voiced >= 300 && ruhig >= 1500) stop("fertig");             // Satz zu Ende
       else if (now - t0 >= 60000) stop("max");
@@ -8647,6 +8664,8 @@ const BARGE = {
   /* Ohne Wachwort-Modus: Mikrofon nur für diese Antwort (+ Nachfragezeit) einschalten */
   async tempMic() {
     if (settings.barge === false || wake.on || this.temp) return;
+    // Echo auf „Mikro aus“: nur auf Knopfdruck zuhören, das Mikrofon geht nach einer Antwort nie von selbst auf (Sven 22.12.)
+    if (typeof ECHO !== "undefined" && ECHO.mikroAus()) return;
     if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return;
     this.temp = true;
     try { await wake.start(); } catch {}

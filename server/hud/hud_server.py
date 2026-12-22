@@ -1544,6 +1544,65 @@ def _stt_switch(name: str) -> None:
     print(f"[stt] Spracherkennung nutzt jetzt {name}", flush=True)
 
 
+# Echo Spot/R1 (Sven 22.12.: „versteht mich nicht immer gut“): aus der Entfernung versteht „base“ rund jedes vierte Wort falsch,
+# „small“ nur etwa jedes zwölfte. Solche Geräte schicken fern=1 und bekommen „small“, auch wenn sonst „base“ läuft. Es lädt im
+# Hintergrund (bis dahin erkennt das normale Modell). Ist der Rechner dafür zu langsam oder zu voll, bleibt es beim normalen Modell.
+STT_FERN = "small"
+STT_FERN_FLAG = DATA_DIR / "stt_fern.flag"   # ein Echo hat schon gesprochen: Modell beim Start gleich mitladen
+STT_FERN_MAX_S = 8.0
+_stt_fern: contextvars.ContextVar[bool] = contextvars.ContextVar("stt_fern", default=False)
+_stt_fern_state = {"model": None, "zustand": "", "zeiten": []}   # zustand: "" | laedt | bereit | aus
+_stt_fern_start = threading.Lock()
+
+
+def _ram_frei_mb() -> int:
+    """Freier Arbeitsspeicher in MB (0 = unbekannt)."""
+    try:
+        with open("/proc/meminfo", encoding="ascii") as f:
+            return next(int(ln.split()[1]) // 1024 for ln in f if ln.startswith("MemAvailable:"))
+    except (OSError, StopIteration, ValueError):
+        return 0
+
+
+def _stt_fern_laden() -> None:
+    try:
+        frei = _ram_frei_mb()
+        if frei and frei < 1500:
+            raise RuntimeError(f"nur {frei} MB Arbeitsspeicher frei")
+        _stt_fern_state["model"] = _stt_load(STT_FERN)
+        _stt_fern_state["zustand"] = "bereit"
+        print(f"[stt] Echo-Geräte nutzen jetzt {STT_FERN}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        _stt_fern_state.update(model=None, zustand="aus")
+        print(f"[stt] {STT_FERN} für Echo-Geräte nicht geladen: {type(exc).__name__}: {str(exc)[:200]}", flush=True)
+
+
+def _stt_fern_modell():
+    """Besseres Modell für Geräte im Raum oder None (dann das normale). Stößt das Laden beim ersten Mal an."""
+    if _stt_wanted() != "base":   # schon ein besseres gewählt
+        return None
+    with _stt_fern_start:
+        if not _stt_fern_state["zustand"]:
+            _stt_fern_state["zustand"] = "laedt"
+            try:
+                STT_FERN_FLAG.parent.mkdir(parents=True, exist_ok=True)
+                STT_FERN_FLAG.write_text("1", encoding="ascii")
+            except OSError:
+                pass
+            threading.Thread(target=_stt_fern_laden, daemon=True).start()
+    return _stt_fern_state["model"]
+
+
+def _stt_fern_zeit(sek: float) -> None:
+    """Dauert es im Mittel zu lange, zurück zum normalen Modell (bis zum nächsten Start)."""
+    z = _stt_fern_state["zeiten"]
+    z.append(sek)
+    del z[:-3]
+    if len(z) == 3 and sum(z) / 3 > STT_FERN_MAX_S:
+        _stt_fern_state.update(model=None, zustand="aus")
+        print(f"[stt] {STT_FERN} ist hier zu langsam ({sum(z) / 3:.1f} s je Satz), Echo-Geräte nutzen wieder {_stt_wanted()}", flush=True)
+
+
 def _stt_info() -> dict:
     return {"model": _stt_state["name"] or "(noch nicht geladen)", "wanted": _stt_wanted(), "loading": _stt_state["loading"],
             "error": _stt_state["error"], "models": [{"id": k, "name": v} for k, v in STT_MODELS.items()]}
@@ -1621,22 +1680,27 @@ def _stt_run(raw: bytes, hotword: str = "Jarvis") -> dict:
     sens, gain = _stt_opts.get()
     peak = float(np.max(np.abs(x))) or 1.0
     x = _stt_level(x, gain)
+    fern = _stt_fern_modell() if _stt_fern.get() else None
     with _stt_lock:
-        segs, _ = _stt_get().transcribe(
+        t0 = time.monotonic()
+        segs, _ = (fern or _stt_get()).transcribe(
             x, language="de", beam_size=5, vad_filter=True, vad_parameters=_stt_vad(sens) or None,
             initial_prompt=STT_PROMPT.replace("Jarvis", hotword), hotwords=hotword, condition_on_previous_text=False,
         )
         segs = list(segs)
         text = " ".join(s.text.strip() for s in segs).strip()
+        if fern:
+            _stt_fern_zeit(time.monotonic() - t0)
     conf = float(np.mean([s.avg_logprob for s in segs])) if segs else -5.0
     return {"text": text, "peak": round(peak, 3), "conf": round(conf, 3)}
 
 
 @app.post("/stt")
 async def stt(file: UploadFile, language: str = Form("de"), hotword: str = Form("Jarvis"),
-              sens: str = Form("1"), gain: str = Form("1")):
+              sens: str = Form("1"), gain: str = Form("1"), fern: str = Form("")):
     raw = await file.read()
     _stt_opts_set(sens, gain)
+    _stt_fern.set(fern == "1")
     hotword = "".join(c for c in hotword if c.isalnum() or c in " -.")[:30].strip() or "Jarvis"
     try:
         result = await asyncio.to_thread(_stt_run, raw, hotword)
@@ -1650,6 +1714,8 @@ def _stt_preload() -> None:
     # das Modell wird dann beim ersten Sprechen noch einmal versucht.
     try:
         _stt_get()
+        if STT_FERN_FLAG.exists():
+            _stt_fern_modell()
     except Exception as exc:  # noqa: BLE001
         print(f"[stt] Spracherkennung noch nicht geladen: {type(exc).__name__}: {str(exc)[:200]}", flush=True)
 

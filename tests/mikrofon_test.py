@@ -112,6 +112,36 @@ async def main():
     # Profil gilt nur für die eigene Anfrage
     check(h._stt_opts.get() == (1.0, 1.0), f"Profil sickert durch: {h._stt_opts.get()}")
 
+    # Echo Spot/R1 (fern=1): besseres Modell, sobald es geladen ist; alle anderen behalten das normale
+    class Klein(Model):
+        def transcribe(self, x, **kw):
+            fern_calls.append(1)
+            return super().transcribe(x, **kw)
+
+    fern_calls = []
+    geladen = []
+    h._ram_frei_mb = lambda: 8000
+    h._stt_load = lambda name: (geladen.append(name), Klein())[1]
+    await h.stt(Upload(), "de", "Jarvis", "3", "1", "1")   # stößt das Laden an
+    for _ in range(100):
+        if h._stt_fern_state["zustand"] == "bereit":
+            break
+        await asyncio.sleep(0.02)
+    check(geladen == ["small"] and h.STT_FERN_FLAG.exists(), f"Modell für Echo nicht geladen: {geladen}")
+    fern_calls.clear()
+    await h.stt(Upload(), "de", "Jarvis", "3", "1", "1")
+    check(len(fern_calls) == 1, "Echo nutzt das bessere Modell nicht")
+    await h.stt(Upload(), "de", "Jarvis", "1", "1", "")
+    check(len(fern_calls) == 1, "PC/Handy sollte beim normalen Modell bleiben")
+    for _ in range(3):
+        h._stt_fern_zeit(20.0)
+    await h.stt(Upload(), "de", "Jarvis", "3", "1", "1")
+    check(len(fern_calls) == 1 and h._stt_fern_state["zustand"] == "aus", "Zu langsam: kein Rückfall auf das normale Modell")
+    h._stt_fern_state.update(model=None, zustand="", zeiten=[])
+    h._ram_frei_mb = lambda: 700
+    h._stt_fern_laden()
+    check(h._stt_fern_state["zustand"] == "aus", "Zu wenig Speicher: Modell trotzdem geladen")
+
 
 asyncio.run(main())
 shutil.rmtree(tmp, ignore_errors=True)
