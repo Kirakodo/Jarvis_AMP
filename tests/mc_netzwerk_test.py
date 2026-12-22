@@ -1116,6 +1116,52 @@ async def via_plugins():
     await h.amp_action(S1, "start")
     check(viafiles(amp, S1) == VIA, "halbe Datei von einem abgebrochenen Lauf: neu geschrieben")
 
+    # Auf devsven.de abgewählt: nicht wieder dazulegen
+    echt_call, echt_sys, web = h._dsv_call, h._dsv_sys, {"nicht": {}, "weg": False, "rufe": []}
+
+    async def fake_dsv(x, aktion, timeout=150.0, pfad=h.DSV_PATH, **kw):
+        web["rufe"].append((aktion, pfad))
+        if web["weg"]:
+            raise h.DsvError("HTTP 503")
+        return {"ok": True, "nicht": web["nicht"]}
+    h._dsv_call, h._dsv_sys = fake_dsv, lambda sid="": {"id": "d", "url": "https://devsven.de", "password": "x"}
+
+    def wahl(amp, name, arten):
+        web["nicht"] = {amp.by_name(name)["InstanceID"].upper(): arten}
+        h._mcn_via_wahl["t"] = 0
+    try:
+        amp = netz()
+        for x in ALLE:
+            setze(amp, x, {k[8:]: d for k, d in VIA.items()})
+        setze(amp, H, {k[8:]: d for k, d in VIA.items() if "Rewind" not in k})
+        wahl(amp, H, ["viarewind"])
+        await lauf()
+        check("plugins/ViaRewind-4.2.1.jar" not in viafiles(amp, H) and not neustarts(amp) and lage(amp, H)["stand"] == "aktuell" and "ohne ViaRewind" in lage(amp, H)["text"],
+              f"abgewählt: bleibt weg, kein Neustart ({lage(amp, H)['text']})")
+        check(web["rufe"] and web["rufe"][0] == ("via", h.MCN_VIA_DSV), "fragt die Minecraft-Schnittstelle")
+        web["weg"], h._mcn_via_wahl["t"] = True, 0
+        await lauf()
+        check("plugins/ViaRewind-4.2.1.jar" not in viafiles(amp, H), "devsven.de weg: der letzte Stand gilt")
+        web["weg"] = False
+        wahl(amp, H, ["viaversion", "viabackwards", "viarewind"])
+        setze(amp, H, {})
+        amp.by_name(H)["AppState"] = 0
+        await h.amp_action(H, "start")
+        check(not viafiles(amp, H) and "Ohne Via" in lage(amp, H)["text"], f"alle drei abgewählt: Start ohne Via ({lage(amp, H)['text']})")
+        out = await h.amp_console_cmd("netz reparieren")
+        check("fehlt" not in out, f"Reparieren meldet nichts als fehlend ({out[:120]})")
+        wahl(amp, H, ["viarewind"])
+        setze(amp, H, ALT)
+        await lauf()
+        check(viafiles(amp, H) == VIA, "abgewählt, Datei liegt trotzdem da: wird gepflegt")
+        web["nicht"], h._mcn_via_wahl["t"] = {}, 0
+        setze(amp, H, {})
+        await lauf()
+        check(viafiles(amp, H) == VIA, "wieder gewählt: Jarvis legt alles dazu")
+    finally:
+        h._dsv_call, h._dsv_sys = echt_call, echt_sys
+        h._kv_set("mc_via_nicht", {})
+
     # Einstellungen
     amp = netz(an=False)
     f = amp.files[amp.by_name(P)["InstanceID"]]
