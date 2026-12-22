@@ -76,6 +76,19 @@ ok("function kopf(" in html, "HUB: Kopfzeile für jedes Gruppen-Fenster")
 ok("hub-head" in html and "data-hubre" in html, "Kopfzeile mit Titel + Neu laden")
 ok("hub-devx" in html, "Gruppen-Dialoge bekommen die große Überschrift (devx)")
 ok("function neuLaden(" in html, "Neu laden für Web-, SHOW- und Dialog-Fenster")
+# Alle Gruppen gleich (Sven 22.12.): auch Mitschreiben/Anzeige mit Reitern, Stimme ganzseitig, Ton beim Öffnen jeder Gruppe
+ok("for (const h of ACTS.filter(a => a.hub)) for (const id of members(h))" in html, "Reiter auch in Mitschreiben/Anzeige-Fenstern")
+ok('`<div class="hub-tabs" aria-label=' in html, "Gruppen-Seite (Karten) hat dieselbe Reiterzeile")
+ok("section.lab.hub-win:not(.in-sw)" in html and 'el.matches("section.dlg, section.lab")' in html, "Stimme ganzseitig wie die übrigen Gruppen")
+ok(re.search(r'if \(!was\.get\(key\)\) \{\s*if \(!H\.parking && scanT\) sfx\("open"\)', html) is not None, "Öffnen-Ton für jede Ansicht (nicht nur Anzeige-Fenster)")
+ok('if (pop.hidden) sfx("open")' in html, "Öffnen-Ton für Gruppen-Seiten")
+ok('name === "open" || name === "close"' in html, "Öffnen/Schließen-Ton nie doppelt")
+S = re.search(r"const S = \{\s*\n\s*click:(.*?)\n  \};", html, re.S)
+namen = ["click"] + re.findall(r"^\s{4}(\w+):", S.group(1), re.M) if S else []
+ok(len(namen) >= 19, f"Töne definiert: {len(namen)}")
+benutzt = set(re.findall(r'(?:SFX\.play|sfx)\("(\w+)"\)', html)) | {"alarm", "timer", "gelb", "orange", "rot"}  # Alarm/Timer/Stufen über Variablen
+for n in namen:
+    ok(n in benutzt, f"Ton „{n}“ wird irgendwo gespielt")
 
 print()
 if fehler:

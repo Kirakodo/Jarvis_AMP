@@ -10619,6 +10619,7 @@ const SFX = (() => {
     if (c.state === "running") return los();
     c.resume().then(() => { if (performance.now() - t0 < 350) los(); }).catch(() => {});
   }
+  const last = {};
   const S = {
     click:   () => tone({ f: 1800, d: 0.035, type: "triangle", v: 0.06 }),
     open:    () => { tone({ f: 520, f2: 1040, d: 0.14, v: 0.1 }); tone({ f: 1560, d: 0.06, v: 0.05, at: 0.1 }); },
@@ -10642,7 +10643,15 @@ const SFX = (() => {
     bootKurz: () => start("kurz"),
   };
   return {
-    play(name) { if (!settings.sfx) return; try { S[name] && S[name](); } catch {} },
+    play(name) {
+      if (!settings.sfx) return;
+      const t = performance.now();
+      /* Öffnen/Schließen nie doppelt: dasselbe Fenster meldet sich teils zweimal, und beim Reiterwechsel
+         (neu öffnen, alt schließen) soll nur der Öffnen-Ton kommen */
+      if ((name === "open" || name === "close") && (t - (last.open || -1e9) < 500 || (name === "close" && t - (last.close || -1e9) < 300))) return;
+      last[name] = t;
+      try { S[name] && S[name](); } catch {}
+    },
     unlocked: () => !!ctx && ctx.state === "running",
     ctx: () => ctx,
     unlock() { try { ac(); } catch {} },
@@ -34287,6 +34296,7 @@ const VIEWS = (() => {
       if (on) {
         any = true; if (!el.classList.contains("pg")) el.classList.add("pg"); decorate(el);
         if (!was.get(key)) {
+          if (!H.parking && scanT) sfx("open");   // Sven 22.12.: jede Gruppe/Ansicht klingt beim Öffnen wie Develop
           if (f) {
             if (mob() && !body.dataset.solo) { H.stack = [...H.stack.filter(x => x !== f.id), f.id]; addRecent(f.id); }
             if (want.has(f.id)) { const st = want.get(f.id); want.delete(f.id); setTimeout(() => apply(el, st), 300); }
@@ -34294,6 +34304,7 @@ const VIEWS = (() => {
         }
       } else if (was.get(key)) {
         el.classList.remove("pg");
+        if (!H.parking && !el.closest(".sw") && !body.classList.contains("hub-swap")) sfx("close");   // in ein Fenster gewandert = nicht geschlossen
         if (f && !el.closest(".sw")) remember(f, el);
       }
       was.set(key, on);
@@ -34824,15 +34835,18 @@ const HUB = (() => {
     if (!pop) {
       pop = document.createElement("section"); pop.id = "hub-pop"; pop.className = "hub-page"; pop.hidden = true; pop.setAttribute("role", "dialog"); document.body.appendChild(pop);
       pop.addEventListener("click", e => {
-        if (e.target.closest("[data-hubx]")) { pop.hidden = true; return; }
+        if (e.target.closest("[data-hubx]")) { pop.hidden = true; sfx("close"); return; }
         const b = e.target.closest("[data-hid]"); if (!b) return; e.stopPropagation(); pop.hidden = true; const id = b.dataset.hid; setLast(pop.dataset.h, id); runAct(id);
         setTimeout(() => big(webWin(id)), 300); });
       document.addEventListener("keydown", e => { if (e.key === "Escape" && pop && !pop.hidden) pop.hidden = true; });
     }
     pop.dataset.h = h.id; pop.setAttribute("aria-label", h.n);
     pop.innerHTML = `<div class="hub-page-head"><svg class="i"><use href="#${h.i}"/></svg><b>${esc(h.n)}</b><button type="button" class="hub-page-x" data-hubx title="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>`
+      + `<div class="hub-tabs" aria-label="${esc(h.n)}">` + members(h).map(id => { const a = ACT(id);
+      return `<button type="button" data-hid="${id}" title="${esc(a.n)}"><svg class="i"><use href="#${a.i}"/></svg><span>${esc(a.n)}</span></button>`; }).join("") + `</div>`
       + `<div class="hub-page-grid">` + members(h).map(id => { const a = ACT(id);
       return `<button type="button" data-hid="${id}"><svg class="i"><use href="#${a.i}"/></svg><b>${esc(a.n)}</b>${INFO[id] ? `<small>${esc(INFO[id])}</small>` : ""}</button>`; }).join("") + `</div>`;
+    if (pop.hidden) sfx("open");   // Öffnen-Ton wie bei jeder anderen Gruppe
     pop.hidden = false;
     return true;
   }
@@ -34844,7 +34858,7 @@ const HUB = (() => {
     const ms = members(h);
     const vid = id === "spot" && el.classList.contains("geraet-r1") && ms.includes("r1") ? "r1" : id;  // Spot-Fenster zeigt gerade die R1-Ansicht
     const html = ms.map(m => { const a = ACT(m); return `<button type="button" data-hubtab="${m}" class="${m === vid ? "on" : ""}" title="${esc(a.n)}"><svg class="i"><use href="#${a.i}"/></svg><span>${esc(a.n)}</span></button>`; }).join("");
-    if (el.matches("section.dlg") && !el.classList.contains("hub-win")) el.classList.add("hub-win");   // PC: alle Fenster einer Gruppe gleich groß, kein Springen beim Laden/Wechseln
+    if (el.matches("section.dlg, section.lab") && !el.classList.contains("hub-win")) el.classList.add("hub-win");   // PC: alle Fenster einer Gruppe gleich groß, kein Springen beim Laden/Wechseln
     if (s && s.dataset.k === vid + "|" + ms.join(",")) { kopf(el, id, s); return; }
     if (!s) {
       const head = headOf(el); if (!head) return;
@@ -34899,7 +34913,7 @@ const HUB = (() => {
   }, true);
   function scan() {
     const v = V(); if (!v) return;
-    for (const h of ACTS.filter(a => a.hub && !a.menu)) for (const id of members(h)) {
+    for (const h of ACTS.filter(a => a.hub)) for (const id of members(h)) {   // auch Mitschreiben/Anzeige: deren Fenster bekommen dieselben Reiter
       if (!v.FE(id)) { const W = webWin(id); if (W) { const neu = !W.el.querySelector(":scope > .hub-tabs"); strip(W.el, id, h); if (neu) big(W); } continue; }
       const el = v.el(id); if (!el) continue;
       if (v.isOpen(id)) { strip(el, id, h); setLast(h.id, id); }
@@ -34953,6 +34967,13 @@ const HUB = (() => {
   /* Sven (21.12.): alle Gruppen-Fenster wie Kreativ (3D-Scan) über den ganzen Bildschirm */
   body:not(.mobile) section.dlg.hub-win:not(.in-sw) { left: 0 !important; top: 0 !important; transform: none !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: 100vh !important; border-radius: 0 !important; border-width: 0 !important; box-shadow: none !important; }
   body:not(.mobile) section.dlg.hub-win:not(.in-sw) > .dlg-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+  /* Stimme (eigene Klasse .lab) genauso ganzseitig wie die übrigen Gruppen-Fenster (Sven 22.12.: „nicht alle Gruppen im selben Style“) */
+  body:not(.mobile) section.lab.hub-win:not(.in-sw) { left: 0 !important; top: 0 !important; transform: none !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: 100vh !important; border-radius: 0 !important; border-width: 0 !important; box-shadow: none !important; display: flex; flex-direction: column; }
+  body:not(.mobile) section.lab.hub-win:not(.in-sw) > .lab-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+  /* Gruppen-Seite (Mitschreiben, Anzeige): Reiter wie in jedem Gruppen-Fenster */
+  #hub-pop > .hub-tabs { padding: 10px 20px; }
+  section.lab.hub-win > .drawer-head { display: flex; align-items: center; gap: 8px; }
+  section.lab.hub-win > .drawer-head > h2 { margin-right: auto; }
   /* Während des Wechsels: kein Überblenden/Verschieben, damit nichts durchblitzt */
   body.hub-swap .dlg-bg { transition: none !important; }
   body.hub-swap section.dlg.hub-win { transition: none !important; animation: none !important; }
