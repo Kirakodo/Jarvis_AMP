@@ -743,7 +743,7 @@ public final class Widgets {
         if (n == null) {
             if (d.length() == 0) empty = stateText(c, st);
             else if (d.has("mc_err")) empty = d.optString("mc_err");
-            else empty = "Noch kein Minecraft-Netzwerk. Sag: „Jarvis, bau mir ein Minecraft-Netzwerk.“";
+            else empty = "Noch kein Minecraft-Netzwerk. Anlegen geht auf devsven.de unter Netzwerk.";
         } else if (rows.isEmpty()) empty = mcOnlyOff(c, id) ? "Alle Server laufen." : "Keine Server.";
         v.setViewVisibility(R.id.w_empty, empty.isEmpty() ? View.GONE : View.VISIBLE);
         v.setTextViewText(R.id.w_empty, empty);
@@ -759,6 +759,10 @@ public final class Widgets {
         return PendingIntent.getBroadcast(c, 2000 + Math.abs((id + aktion + server).hashCode() % 5000), i, FLAGS);
     }
 
+    private static void mcArm(Context app, int id, String key) {
+        prefs(app).edit().putString("w" + id + "_mc_arm", key).putLong("w" + id + "_mc_arm_t", System.currentTimeMillis()).apply();
+    }
+
     /** Knopf im Minecraft-Widget: POST /j/amp/mcnetz im Hintergrund, Ergebnis als kurze Meldung, danach neu laden. */
     public static class McAction extends BroadcastReceiver {
         @Override
@@ -769,17 +773,17 @@ public final class Widgets {
             if (a == null) return;
             String key = a + "|" + server;
             boolean risky = a.endsWith("stop") || a.endsWith("neustart");
-            if (risky && mcConfirm(app, id)) {
-                SharedPreferences p = prefs(app);
-                boolean armed = key.equals(p.getString("w" + id + "_mc_arm", "")) && System.currentTimeMillis() - p.getLong("w" + id + "_mc_arm_t", 0) < 6000;
-                if (!armed) {
-                    p.edit().putString("w" + id + "_mc_arm", key).putLong("w" + id + "_mc_arm_t", System.currentTimeMillis()).apply();
-                    String wer = server == null || server.isEmpty() ? "Netzwerk" : server;
-                    android.widget.Toast.makeText(app, "Nochmal tippen: " + wer + (a.endsWith("stop") ? " stoppen" : " neu starten"),
-                            android.widget.Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                p.edit().remove("w" + id + "_mc_arm").apply();
+            SharedPreferences p = prefs(app);
+            // Zweites Tippen = Ja. Merker "?key": der Server hat gefragt (Spieler online), nur dann geht ok mit. Merker key: eigene Nachfrage (Einstellung).
+            String arm = System.currentTimeMillis() - p.getLong("w" + id + "_mc_arm_t", 0) < 15000 ? p.getString("w" + id + "_mc_arm", "") : "";
+            final boolean ja = risky && arm.equals("?" + key);
+            if (ja || (risky && arm.equals(key))) p.edit().remove("w" + id + "_mc_arm").apply();
+            else if (risky && mcConfirm(app, id)) {
+                mcArm(app, id, key);
+                String wer = server == null || server.isEmpty() ? "Netzwerk" : server;
+                android.widget.Toast.makeText(app, "Nochmal tippen: " + wer + (a.endsWith("stop") ? " stoppen" : " neu starten"),
+                        android.widget.Toast.LENGTH_SHORT).show();
+                return;
             }
             android.widget.Toast.makeText(app, "Minecraft: " + (a.endsWith("start") ? "starte" : a.endsWith("stop") ? "stoppe" : "starte neu") + " …",
                     android.widget.Toast.LENGTH_SHORT).show();
@@ -789,13 +793,17 @@ public final class Widgets {
                 try {
                     JSONObject body = new JSONObject().put("aktion", a).put("netz", netz == null ? "" : netz);
                     if (server != null && !server.isEmpty()) body.put("server", server);
+                    if (ja) body.put("ok", true);
                     Net.Result r = Net.json(app, "/j/amp/mcnetz", body.toString(), 20000);
                     int st = stateOf(r);
                     save(app, st);
                     if (st != 0) msg = st == 2 ? "Bitte in der Jarvis-App anmelden." : "Jarvis antwortet nicht (Fehler " + r.code + ").";
                     else {
                         JSONObject j = new JSONObject(r.body);
-                        msg = j.has("fehler") ? j.optString("fehler") : j.optString("meldung", "Erledigt.");
+                        if (j.has("frage")) {
+                            mcArm(app, id, "?" + key);
+                            msg = j.optString("frage") + " Nochmal tippen = ja.";
+                        } else msg = j.has("fehler") ? j.optString("fehler") : j.optString("meldung", "Erledigt.");
                     }
                 } catch (Exception e) {
                     save(app, 1);
