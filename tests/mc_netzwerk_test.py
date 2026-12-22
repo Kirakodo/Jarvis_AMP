@@ -635,6 +635,16 @@ async def dazunehmen():
     s = next(s for s in n["server"] if s["id"] == iid)
     check(s["kurz"] == "sky" and s["rolle"] == "spiel" and len(n["server"]) == 4 and stand(amp) == vorher, "aus [servers] nur gelesen und dazugenommen")
 
+    print("\n--- Umbenannt auf devsven.de ---")
+    amp.inst[iid]["FriendlyName"] = "Farmwelt"
+    amp.files[pid]["velocity.toml"] = amp.files[pid]["velocity.toml"].replace(b'sky = ', b'farm = ')
+    h._amp_cache.update(t=0)
+    vorher = stand(amp)
+    st = await h.mcn_status()
+    s = next(s for s in st["netze"][0]["server"] if s["id"] == iid)
+    check((s["name"], s["kurz"]) == ("Farmwelt", "farm") and len(st["netze"][0]["server"]) == 4, f"neuer Name sofort da, auch im Proxy ({s['name']}, {s['kurz']})")
+    check(h._mcn_member(h._mcn_get(""), "Farmwelt")["id"] == iid and stand(amp) == vorher, "„starte Farmwelt“ findet den Server, in AMP nichts geändert")
+
 
 async def sperre():
     print("\n--- Sperre: keine Hintertür ---")
