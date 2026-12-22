@@ -177,6 +177,13 @@ class FakeAmp:
             return {}
         if m == "FileManagerPlugin/CreateDirectory":
             return {"Status": True}
+        if m == "FileManagerPlugin/GetDirectoryListing":
+            d = (a.get("Dir") or "").strip("/")
+            names = {k[len(d) + 1:].split("/")[0] for k in self.files[iid] if d and k.startswith(d + "/")}
+            return [{"Filename": x, "IsDirectory": False, "SizeBytes": 1} for x in sorted(names)]
+        if m == "FileManagerPlugin/TrashFile":
+            self.files[iid].pop(a["Filename"], None)
+            return {"Status": True}
         if m == "FileManagerPlugin/WriteFileChunk":
             if iid in self.stale:  # wie echtes AMP 2.8 nach Instanz-Neustart (einmal je Instanz)
                 self.stale.discard(iid)
@@ -209,6 +216,14 @@ downloads = []
 async def fake_download(url, max_mb=120):
     downloads.append(url)
     return b"JAR" + url.encode(), url.rsplit("/", 1)[-1]
+
+
+VIA_VER = {"n": "5.6.0"}
+
+
+async def fake_via_latest(proj):
+    fn = f"{proj}-{VIA_VER['n']}.jar"
+    return fn, "https://example.org/" + fn
 
 
 async def fake_vel_url():
@@ -247,7 +262,7 @@ def setup(velocity=True):
 
 
 h._secrets_load = lambda: {"amp_url": "https://panel.example.de:8080", "amp_user": "jarvis", "amp_pass": "x"}
-h._mcn_download, h._mcn_velocity_url = fake_download, fake_vel_url
+h._mcn_download, h._mcn_velocity_url, h._mcn_via_latest = fake_download, fake_vel_url, fake_via_latest
 h._mcn_sleep = no_sleep
 h._mcn_tcp_ok = fake_tcp_ok
 _real_wait = h._amp_wait_instance
@@ -300,6 +315,8 @@ async def main():
     check(len(sec) >= 20 and sec == n["secret"], "forwarding.secret geschrieben")
     pg = amp.f("Minecraft Hub", "config/paper-global.yml")
     check("velocity:\n    enabled: true" in pg and f"secret: '{sec}'" in pg, "paper-global.yml: Velocity an, gleicher Schlüssel")
+    check(all(f"plugins/{x}-5.6.0.jar" in amp.files[pid] for x in ("ViaVersion", "ViaBackwards", "ViaRewind")),
+          "Proxy: ViaVersion/ViaBackwards/ViaRewind (jede Client-Version)")
     check("plugins/Geyser-Velocity.jar" in amp.files[pid] and "plugins/floodgate-velocity.jar" in amp.files[pid], "Geyser + Floodgate im Proxy")
     starts = [x[0] for x in amp.console if x[1] == "Core/Start"]
     check(starts and starts[-1] == "Minecraft Proxy" and len(set(starts)) == 4 and starts.count("Minecraft Proxy") == 1,
@@ -337,6 +354,23 @@ async def main():
     await wait_job()
     starts = [x[0] for x in amp.console if x[1] == "Core/Start"]
     check(starts and starts[-1] == "Minecraft Proxy", "Start per Sprache: Proxy zuletzt")
+
+    # ---------- neue Via-Version (neue Minecraft-Version): beim Start ersetzt, Proxy neu gestartet ----------
+    VIA_VER["n"] = "5.7.0"
+    nn = h._mcn_get("")
+    nn["proxy"]["plugins_t"] = 0
+    h._mcn_store(nn)
+    amp.console.clear()
+    await h.mcn_nl("Starte das Minecraft-Netzwerk")
+    await wait_job()
+    pf = amp.files[pid]
+    check("plugins/ViaVersion-5.7.0.jar" in pf and "plugins/ViaVersion-5.6.0.jar" not in pf and "plugins/ViaRewind-5.7.0.jar" in pf,
+          f"Via-Plugins aktualisiert, alte weg ({sorted(k for k in pf if k.startswith('plugins/Via'))})")
+    check(("Minecraft Proxy", "Core/Restart") in [tuple(x[:2]) for x in amp.console], "Proxy nach Plugin-Update neu gestartet")
+    amp.console.clear()
+    await h.mcn_nl("Starte das Minecraft-Netzwerk")
+    await wait_job()
+    check(("Minecraft Proxy", "Core/Restart") not in [tuple(x[:2]) for x in amp.console], "kein Neustart ohne neue Version (12-h-Takt)")
 
     # ---------- Server startet nicht: Grund wird gemeldet ----------
     amp.by_name("Minecraft Spiel 2")["kaputt"] = "Unsupported Java version: Paper braucht Java 21"
