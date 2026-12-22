@@ -1269,6 +1269,12 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
     background: radial-gradient(900px 600px at 50% 45%, rgba(var(--acc-rgb),.1), transparent 65%), var(--deep); transition: opacity .6s; }
   .boot.out { opacity: 0; pointer-events: none; }
   .boot.wait .boot-inner { visibility: hidden; }  /* vor dem Start nur dunkler Schirm, damit das HUD nicht kurz aufblitzt */
+  /* Handy: ganz kurzes Startbild, sofort voll da und schnell weg */
+  .boot.flott { transition-duration: .18s; }
+  .boot.flott .boot-log, .boot.flott .boot-hint { display: none; }
+  .boot.flott .b1 { animation-duration: .3s, 6s; } .boot.flott .b2 { animation-duration: .15s, 5s; animation-delay: 0s; }
+  .boot.flott .b3 { animation-duration: .15s, 2s; animation-delay: .05s, 0s; } .boot.flott .b4 { animation-duration: .2s; animation-delay: .05s; }
+  .boot.flott .boot-title { animation-duration: .15s; animation-delay: 0s; }
   .boot-inner { display: flex; flex-direction: column; align-items: center; gap: 18px; width: min(560px, 92vw); }
   .boot svg { width: min(230px, 46vw); height: auto; overflow: visible; }
   .boot svg circle { fill: none; stroke: #22d3ee; transform-origin: 100px 100px; }
@@ -2530,7 +2536,9 @@ body.mobile #holo .ho-tag span{display:none}
       <div class="row"><label for="opt-mobile">Handy-Modus (große Knöpfe, nur Kern und Unterhaltung, Sprechen per Tippen)</label>
         <select id="opt-mobile"><option value="auto">Automatisch</option><option value="on">An</option><option value="off">Aus</option></select></div>
       <div class="row"><label for="opt-boot">Start-Sequenz</label>
-        <select id="opt-boot"><option value="auto">Automatisch (PC lang, Handy kurz)</option><option value="lang">Lang mit System-Check</option><option value="kurz">Kurz</option><option value="aus">Aus</option></select></div>
+        <select id="opt-boot"><option value="auto">Automatisch (PC lang, Handy ganz kurz)</option><option value="lang">Lang mit System-Check</option><option value="kurz">Kurz</option><option value="aus">Aus</option></select></div>
+      <div class="row"><label for="opt-boot-ton">Startton</label>
+        <select id="opt-boot-ton"><option value="reaktor">Reaktor (lädt auf und zündet)</option><option value="holo">Hologramm (gläserne Anzeigen)</option><option value="anzug">Anzug (Servos und Riegel)</option></select></div>
       <button class="wide-btn" data-act="boot-test">Start-Sequenz jetzt ansehen</button>
       <div class="row"><label for="opt-ticker">Nachrichten-Laufband unten</label><input type="checkbox" class="switch" id="opt-ticker"></div>
       <button class="wide-btn" id="ds-look-reset">Aussehen zurücksetzen</button>
@@ -4651,7 +4659,7 @@ const DEFAULT_LAYOUT = {
   widthLeft: 300, widthRight: 400,
 };
 const DEFAULT_SETTINGS = { wake: true, voice: true, voiceName: "", rate: 1.05, autosend: true, geo: true, city: "Berlin", model: "", kiosk: false, mobile: "auto",
-  greet: "tageszeit", boot: "auto", sfx: true, sfxVol: 0.6, uiClick: false, wakeWord: "Jarvis", wakeSens: 1, followup: 8, stille: 6, barge: true, bargeWake: false, quietFrom: "", quietTo: "", deviceName: "", ticker: true, briefing: true,
+  greet: "tageszeit", boot: "auto", bootTon: "reaktor", sfx: true, sfxVol: 0.6, uiClick: false, wakeWord: "Jarvis", wakeSens: 1, followup: 8, stille: 6, barge: true, bargeWake: false, quietFrom: "", quietTo: "", deviceName: "", ticker: true, briefing: true,
   wx: { forecast: true, radar: true, warn: true } };
 let TITLE = "Sir";
 
@@ -4841,12 +4849,16 @@ const saveLayout = () => { localStorage.setItem("jarvis.layout", JSON.stringify(
 const saveSettings = () => { localStorage.setItem("jarvis.settings", JSON.stringify(settings)); pushPrefs(); };
 const saveHistory = () => { localStorage.setItem("jarvis.history", JSON.stringify(history.slice(-200))); pushPrefs(); };
 const saveConvs = () => { localStorage.setItem("jarvis.convs", JSON.stringify(convs)); pushPrefs(); };
+/* Handy: Startbild ist weg und Jarvis wird schon benutzt (gewählte Funktion läuft oder angetippt) */
+const FLOTT = { fertig: false, benutzt: false };
+addEventListener("pointerdown", () => { if (FLOTT.fertig) FLOTT.benutzt = true; }, { capture: true, passive: true });
 const PREFS_SYNC = (async () => {  // Stand vom Server holen; weicht er ab, einmal neu laden (vor der Start-Sequenz)
   try {
     const r = await fetch("/prefs/" + DEVICE_ID, { cache: "no-store" });
     if (r.status === 404) return pushPrefs();
     if (!r.ok) return;
     const p = await r.json(); let changed = false;
+    if (FLOTT.benutzt) return;   // Antwort kam zu spät: nicht mitten in der Benutzung neu laden, der nächste Start gleicht ab
     for (const k of ["layout", "settings", "history", "convs"]) {
       if (p[k] === undefined) continue;
       const v = JSON.stringify(p[k]);
@@ -9824,6 +9836,15 @@ new MutationObserver(() => { const s = $("#mem-badge"), d = $("#m-mem-badge"); i
   .observe($("#mem-badge"), { attributes: true, childList: true, characterData: true, subtree: true });
 applyMobileTiles();
 addEventListener("resize", () => applyMobileTiles());
+/* Gewählte Funktion (Widget, Kurzbefehl, Teilen) starten: am Handy sofort, sobald alles geladen und der Abgleich mit dem Server
+   durch ist (höchstens SYNC_MAX), sonst wie bisher nach fester Zeit. */
+const SYNC_MAX = () => document.body.classList.contains("mobile") ? 1000 : 3000;
+const startFn = (fn, ms) => {
+  if (!document.body.classList.contains("mobile")) return void setTimeout(fn, ms);
+  const dom = new Promise(r => document.readyState === "loading" ? addEventListener("DOMContentLoaded", r, { once: true }) : r());
+  const sync = sessionStorage.getItem("jarvis.synced") ? null : Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, SYNC_MAX()))]);
+  Promise.all([dom, sync]).then(() => { FLOTT.benutzt = true; setTimeout(fn, 0); });
+};
 /* Aufruf über App-Kurzbefehl (lange aufs Symbol drücken) oder "Teilen → Jarvis" */
 const START = new URLSearchParams(START_QS);
 setMobileTab(START.get("tab") === "tiles" ? "tiles" : START.get("tab") === "chat" ? "chat" : sessionStorage.getItem("jarvis.mtab") === "tiles" ? "tiles" : "chat");
@@ -9833,11 +9854,11 @@ if (CHAT_ONLY_START && document.body.classList.contains("mobile")) {
   setMobileTab("chat"); document.body.classList.add("chatonly", "co-wait");
   // CONV steht in einem späteren Skript-Block: erst nach dem Laden aller Skripte (DOMContentLoaded) aufrufen
   const domReady = new Promise(r => document.readyState === "loading" ? addEventListener("DOMContentLoaded", r, { once: true }) : r());
-  window.CO_READY = Promise.all([Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]), domReady]).then(() => { CONV.fresh(); document.body.classList.remove("co-wait"); });
+  window.CO_READY = Promise.all([Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, SYNC_MAX()))]), domReady]).then(() => { CONV.fresh(); document.body.classList.remove("co-wait"); });
 }
 if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "ask", "solo", "push"].includes(k))) {
   window.history.replaceState(null, "", "/");
-  setTimeout(() => {
+  startFn(() => {
     const act = START.get("act");
     if (act === "mic") toggleMic();
     else if (act === "type") { setMobileTab("chat"); const i = $("#input"); if (i && !i.closest("[hidden]")) i.focus(); }  // Widget "Tippen"
@@ -10452,6 +10473,124 @@ const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZon
 const jpost = (u, body, method = "POST") => fetch(u, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
 const isMobileDev = () => document.body.classList.contains("mobile");
 
+/* ================= Startton (im Browser erzeugt, keine Dateien) =================
+   Drei eigene Klangwelten im Stil der Heldenfilme (nichts daraus übernommen), Auswahl: settings.bootTon
+   reaktor = Energiekern lädt auf und zündet · holo = gläserne Anzeigen bauen sich auf · anzug = Servos, Riegel, Ladeton
+   je Klangwelt: hoch = PC beim Start (gut 2 s) · fertig = PC, alle Systeme online · kurz = Handy, rund eine halbe Sekunde */
+const STARTTON = (() => {
+  const halle = new WeakMap();
+  /* Hall mit eigener Raum-Antwort (gerechnet, keine Datei) */
+  function raum(c, out, d, wet, dry = 1) {
+    let m = halle.get(c); if (!m) halle.set(c, m = {});
+    if (!m[d]) {
+      const n = Math.floor(c.sampleRate * d), b = c.createBuffer(2, n, c.sampleRate);
+      for (let k = 0; k < 2; k++) { const x = b.getChannelData(k); let y = 0; for (let i = 0; i < n; i++) { const q = i / n; y += (Math.random() * 2 - 1 - y) * (0.9 - 0.75 * q); x[i] = y * Math.pow(1 - q, 3.2); } }
+      m[d] = b;
+    }
+    const inn = c.createGain(), tr = c.createGain(), cv = c.createConvolver(), w = c.createGain(), k = c.createDynamicsCompressor();
+    k.threshold.value = -14; k.ratio.value = 4; k.attack.value = 0.003; k.release.value = 0.12;
+    cv.buffer = m[d]; w.gain.value = wet; tr.gain.value = dry; inn.connect(tr); tr.connect(k); inn.connect(cv); cv.connect(w); w.connect(k); k.connect(out);
+    return inn;
+  }
+  /* Lautstärke-Verlauf: hörbar ansteigen, ausklingen, am Ende sauber auf null */
+  function huelle(g, t, v, a, d) {
+    g.gain.setValueAtTime(v * 0.1, t); g.gain.exponentialRampToValueAtTime(v, t + a);
+    g.gain.exponentialRampToValueAtTime(v * 0.012, t + d); g.gain.linearRampToValueAtTime(0, t + d + 0.03);
+  }
+  /* Ton; fm = [Verhältnis, Stärke] macht ihn gläsern/metallisch, zit = [von Hz, bis Hz, Tiefe] lässt ihn pulsieren, lp = Filter */
+  function osz(c, out, t, { f, f2, d, type = "sine", v, a = 0.004, cent = 0, pan = 0, fm, zit, lp }) {
+    const o = c.createOscillator(), g = c.createGain(), p = c.createStereoPanner(), e = t + d + 0.05;
+    o.type = type; o.detune.value = cent; p.pan.value = pan;
+    o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + d);
+    if (fm) { const mo = c.createOscillator(), mg = c.createGain(); mo.frequency.setValueAtTime(f * fm[0], t); if (f2) mo.frequency.exponentialRampToValueAtTime(f2 * fm[0], t + d);
+      mg.gain.setValueAtTime(f * fm[1], t); mg.gain.exponentialRampToValueAtTime(Math.max(1, f * fm[1] * 0.05), t + d); mo.connect(mg); mg.connect(o.frequency); mo.start(t); mo.stop(e); }
+    huelle(g, t, v, a, d); let x = o;
+    if (lp) { const l = c.createBiquadFilter(); l.type = "lowpass"; l.Q.value = lp[2] || 1; l.frequency.setValueAtTime(lp[0], t); l.frequency.exponentialRampToValueAtTime(lp[1], t + d); x.connect(l); x = l; }
+    if (zit) { const z = c.createOscillator(), zg = c.createGain(), am = c.createGain(); z.frequency.setValueAtTime(zit[0], t); z.frequency.exponentialRampToValueAtTime(zit[1], t + d);
+      am.gain.value = 1 - zit[2]; zg.gain.value = zit[2]; z.connect(zg); zg.connect(am.gain); z.start(t); z.stop(e); x.connect(am); x = am; }
+    x.connect(g); g.connect(p); p.connect(out); o.start(t); o.stop(e);
+  }
+  function rausch(c, out, t, { f, f2 = f, d, v, a = 0.002, q = 1, type = "bandpass", pan = 0 }) {
+    const n = Math.floor(c.sampleRate * (d + 0.03)), b = c.createBuffer(1, n, c.sampleRate), x = b.getChannelData(0);
+    for (let i = 0; i < n; i++) x[i] = Math.random() * 2 - 1;
+    const s = c.createBufferSource(), fi = c.createBiquadFilter(), g = c.createGain(), p = c.createStereoPanner();
+    s.buffer = b; fi.type = type; fi.Q.value = q; p.pan.value = pan; fi.frequency.setValueAtTime(f, t); fi.frequency.exponentialRampToValueAtTime(f2, t + d);
+    huelle(g, t, v, a, d); s.connect(fi); fi.connect(g); g.connect(p); p.connect(out); s.start(t);
+  }
+  // Bausteine
+  const glas = (c, r, t, f, v, d = 0.5, pan = 0) => { osz(c, r, t, { f, d, v, fm: [3.5, 1.1], pan }); osz(c, r, t, { f: f * 2, d: d * 0.6, v: v * 0.3, pan: -pan }); };
+  const blip = (c, r, t, f, v, pan = 0) => osz(c, r, t, { f, f2: f * 1.03, d: 0.05, v, fm: [2, 0.5], pan });
+  const riegel = (c, r, t, v, pan = 0, h = 1) => {   // Metallriegel rastet ein
+    rausch(c, r, t, { f: 2600 * h, d: 0.025, v: v * 1.6, q: 0.8, pan }); osz(c, r, t, { f: 170 * h, f2: 62, d: 0.13, v: v * 1.5, pan });
+    [[437, 0.1], [911, 0.08], [1583, 0.06], [2741, 0.045]].forEach(([f, d]) => osz(c, r, t, { f: f * h, d, v: v * 0.3, pan }));
+  };
+  const servo = (c, r, t, f, f2, d, v, pan = 0) => {   // Stellmotor surrt
+    osz(c, r, t, { f, f2, d, v, a: d * 0.3, type: "sawtooth", lp: [900, 2600, 5], zit: [70, 110, 0.35], pan }); osz(c, r, t, { f: f * 4.02, f2: f2 * 4.02, d, v: v * 0.25, a: d * 0.4, type: "triangle", pan });
+  };
+  const zuenden = (c, r, t, v) => { osz(c, r, t, { f: 120, f2: 38, d: 0.7, v: v }); rausch(c, r, t, { f: 6000, f2: 300, d: 0.45, v: v * 0.45, type: "lowpass", q: 0.7 }); };
+
+  const reaktor = {
+    hoch(c, out, t) {
+      const r = raum(c, out, 1.6, 0.8), hit = t + 1.3;
+      osz(c, r, t, { f: 60, d: 1.45, v: 0.3, a: 1.2, type: "sawtooth", lp: [120, 700, 3], zit: [5, 34, 0.45] });      // Kern pulsiert immer schneller
+      osz(c, r, t, { f: 260, f2: 2350, d: 1.34, v: 0.1, a: 1.25, fm: [1.005, 0.02], pan: -0.3 }); osz(c, r, t, { f: 390, f2: 3525, d: 1.34, v: 0.045, a: 1.25, pan: 0.3 });
+      for (let i = 0; i < 9; i++) rausch(c, r, t + 1.25 * Math.sqrt((i + 1) / 10) + Math.random() * 0.03, { f: 3500 + Math.random() * 4000, d: 0.02, v: 0.12, q: 2, pan: Math.random() * 1.4 - 0.7 });   // Funken
+      zuenden(c, r, hit, 0.6);
+      osz(c, r, hit, { f: 120, d: 1.5, v: 0.2, a: 0.03, type: "sawtooth", lp: [1500, 180, 4] }); osz(c, r, hit, { f: 180.6, d: 1.4, v: 0.1, a: 0.03, type: "triangle" }); osz(c, r, hit, { f: 1174.7, d: 1, v: 0.06, zit: [9, 5, 0.3] });
+    },
+    fertig(c, out, t) {
+      const r = raum(c, out, 1.6, 0.9);
+      osz(c, r, t, { f: 60, d: 1.1, v: 0.25, a: 0.15, type: "sawtooth", lp: [200, 900, 3] }); osz(c, r, t, { f: 587.3, f2: 1174.7, d: 0.22, v: 0.07, a: 0.18 });
+      osz(c, r, t + 0.2, { f: 100, f2: 48, d: 0.5, v: 0.4 }); glas(c, r, t + 0.2, 1174.7, 0.1, 0.9, -0.3); glas(c, r, t + 0.2, 880, 0.08, 0.9, 0.3);
+    },
+    kurz(c, out, t) {
+      const r = raum(c, out, 0.4, 0.5), hit = t + 0.16;
+      osz(c, r, t, { f: 420, f2: 2350, d: 0.18, v: 0.16, a: 0.15 }); osz(c, r, t, { f: 120, d: 0.18, v: 0.2, a: 0.14, type: "sawtooth", lp: [300, 1200, 3], zit: [20, 45, 0.4] });
+      osz(c, r, hit, { f: 190, f2: 60, d: 0.2, v: 0.5 }); rausch(c, r, hit, { f: 6000, f2: 500, d: 0.14, v: 0.2, type: "lowpass" }); glas(c, r, hit, 1174.7, 0.14, 0.32);
+    },
+  };
+  const holo = {
+    hoch(c, out, t) {
+      const r = raum(c, out, 1.6, 1), hit = t + 1.3, N = [587.3, 880, 740, 1174.7, 987.8, 1480, 1174.7, 1760, 1480, 1975.5, 1760, 2349.3, 2217.5, 2960];
+      rausch(c, r, t, { f: 700, f2: 9000, d: 1.35, v: 0.07, a: 1.2, q: 1.5 });
+      [146.8, 220, 293.7].forEach((f, i) => osz(c, r, t, { f, d: 2.6, v: 0.07, a: 1.2, type: "triangle", pan: (i - 1) * 0.5 }));                 // weicher Untergrund
+      N.forEach((f, i) => { const at = t + 0.05 + 1.15 * Math.pow(i / N.length, 0.8), pan = (i % 2 ? 1 : -1) * 0.65; blip(c, r, at, f, 0.12, pan); if (i % 3 === 2) blip(c, r, at + 0.035, f * 1.5, 0.06, -pan); });
+      osz(c, r, hit, { f: 110, f2: 55, d: 0.6, v: 0.35 }); glas(c, r, hit, 880, 0.16, 1.1, -0.35); glas(c, r, hit + 0.11, 1174.7, 0.17, 1.3, 0.35);
+    },
+    fertig(c, out, t) {
+      const r = raum(c, out, 1.6, 1);
+      [[1174.7, 0], [1760, 0.09], [2349.3, 0.18]].forEach(([f, d], i) => glas(c, r, t + d, f, 0.13 - i * 0.02, 1.1, (i - 1) * 0.5));
+      osz(c, r, t + 0.18, { f: 146.8, d: 1.1, v: 0.18, a: 0.03, type: "triangle" });
+    },
+    kurz(c, out, t) {
+      const r = raum(c, out, 0.4, 0.6);
+      blip(c, r, t, 1174.7, 0.18, -0.5); blip(c, r, t + 0.045, 1760, 0.18, 0.5); blip(c, r, t + 0.09, 1480, 0.16, -0.3);
+      osz(c, r, t + 0.15, { f: 160, f2: 70, d: 0.16, v: 0.3 }); glas(c, r, t + 0.15, 1174.7, 0.18, 0.3, -0.2); glas(c, r, t + 0.21, 1760, 0.15, 0.3, 0.2);
+    },
+  };
+  const anzug = {
+    hoch(c, out, t) {
+      const r = raum(c, out, 1.1, 0.5), hit = t + 1.35;
+      servo(c, r, t, 150, 330, 0.2, 0.16, -0.6); riegel(c, r, t + 0.2, 0.26, -0.6);
+      servo(c, r, t + 0.27, 190, 420, 0.17, 0.16, 0.6); riegel(c, r, t + 0.44, 0.26, 0.6, 1.12);
+      servo(c, r, t + 0.5, 240, 180, 0.13, 0.14, -0.3); riegel(c, r, t + 0.63, 0.24, -0.3, 0.92); riegel(c, r, t + 0.71, 0.22, 0.3, 1.2); riegel(c, r, t + 0.78, 0.22, -0.1, 1.32);
+      osz(c, r, t + 0.75, { f: 330, f2: 2640, d: 0.62, v: 0.13, a: 0.56, fm: [1.01, 0.03] }); osz(c, r, t + 0.75, { f: 82, f2: 165, d: 0.62, v: 0.2, a: 0.55, type: "sawtooth", lp: [200, 1500, 4] });   // Ladeton
+      zuenden(c, r, hit, 0.65); riegel(c, r, hit, 0.3, 0, 0.7); osz(c, r, hit, { f: 660, f2: 640, d: 0.9, v: 0.06, zit: [14, 5, 0.4] });
+    },
+    fertig(c, out, t) {
+      const r = raum(c, out, 1.1, 0.6);
+      servo(c, r, t, 220, 480, 0.16, 0.14); riegel(c, r, t + 0.17, 0.32, 0, 0.8);
+      osz(c, r, t + 0.2, { f: 440, d: 0.9, v: 0.12, type: "triangle", pan: -0.3 }); osz(c, r, t + 0.2, { f: 659.3, d: 0.9, v: 0.1, type: "triangle", pan: 0.3 }); glas(c, r, t + 0.3, 1318.5, 0.07, 0.8);
+    },
+    kurz(c, out, t) {
+      const r = raum(c, out, 0.35, 0.4);
+      servo(c, r, t, 200, 520, 0.12, 0.22); riegel(c, r, t + 0.12, 0.34, -0.2, 0.95); riegel(c, r, t + 0.19, 0.26, 0.2, 1.25);
+      osz(c, r, t + 0.21, { f: 880, f2: 1320, d: 0.24, v: 0.15, type: "triangle" });
+    },
+  };
+  return { reaktor, holo, anzug, jetzt: () => ({ reaktor, holo, anzug })[settings.bootTon] || reaktor };
+})();
+
 /* ================= Soundeffekte (im Browser erzeugt, keine Dateien) ================= */
 const SFX = (() => {
   let ctx = null, master = null;
@@ -10474,6 +10613,12 @@ const SFX = (() => {
     bp.type = "bandpass"; bp.frequency.setValueAtTime(f, t); bp.frequency.exponentialRampToValueAtTime(f * 4, t + d); g.gain.value = v;
     s.buffer = b; s.connect(bp); bp.connect(g); g.connect(master); s.start(t);
   }
+  /* Startton erst spielen, wenn der Ton wirklich läuft: sonst käme er verspätet beim ersten Antippen */
+  function start(art) {
+    const c = ac(), t0 = performance.now(), los = () => STARTTON.jetzt()[art](c, master, c.currentTime + 0.02);
+    if (c.state === "running") return los();
+    c.resume().then(() => { if (performance.now() - t0 < 350) los(); }).catch(() => {});
+  }
   const last = {};
   const S = {
     click:   () => tone({ f: 1800, d: 0.035, type: "triangle", v: 0.06 }),
@@ -10492,9 +10637,10 @@ const SFX = (() => {
     gelb:    () => { tone({ f: 880, d: 0.18, v: 0.12 }); tone({ f: 880, d: 0.18, v: 0.12, at: 0.3 }); },
     orange:  () => { for (let i = 0; i < 3; i++) tone({ f: 740, d: 0.16, v: 0.16, type: "triangle", at: i * 0.24 }); },
     rot:     () => { for (let i = 0; i < 3; i++) tone({ f: 600, f2: 1200, d: 0.4, v: 0.16, type: "sawtooth", at: i * 0.45 }); },
-    boot:    () => { noise({ d: 1.2, v: 0.05, f: 300 }); tone({ f: 110, f2: 220, d: 1.4, type: "sawtooth", v: 0.05 }); tone({ f: 440, f2: 880, d: 0.8, v: 0.06, at: 0.9 }); },
-    bootLine: () => tone({ f: 2200, d: 0.025, type: "square", v: 0.025 }),
-    bootDone: () => { [523, 659, 784, 1047].forEach((f, i) => tone({ f, d: 0.35, v: 0.09, at: i * 0.09 })); },
+    boot:     () => start("hoch"),
+    bootLine: () => { const f = 1500 + Math.random() * 1300; tone({ f, f2: f * 1.5, d: 0.03, type: "triangle", v: 0.035 }); tone({ f: f * 2, d: 0.018, v: 0.015, at: 0.035 }); },
+    bootDone: () => start("fertig"),
+    bootKurz: () => start("kurz"),
   };
   return {
     play(name) {
@@ -11349,12 +11495,22 @@ const CORE_FX = (() => {
 
 /* ================= Start-Sequenz und Begrüßung ================= */
 function bootMode() { const b = settings.boot || "auto"; return b === "auto" ? (isMobileDev() ? "kurz" : "lang") : b; }
+/* Mit gewählter Funktion gestartet (Widget, Kurzbefehl, Teilen, Push), nicht einfach über das App-Symbol */
+const FN_START = ["act", "run", "ask", "solo", "push", "doc", "text", "shared"].some(k => new URLSearchParams(START_QS).get(k));
 async function runBoot(force) {
   const mode = force ? "lang" : (CHAT_ONLY_START || SOLO_START) && bootMode() !== "aus" ? "kurz" : bootMode();  // Chat-Widget: kurzer Jarvis-Ladebildschirm
   const el = $("#boot"), log = $("#boot-log");
   let skip = false; const sleep = ms => new Promise(r => setTimeout(r, skip ? 0 : ms));
   const missing = [];
-  if (mode === "aus") { el.classList.add("out"); setTimeout(() => { el.hidden = true; el.classList.remove("wait"); }, 650); return missing; }
+  /* Handy (kurz): Startbild höchstens 0,35 s, Antippen nimmt es sofort weg. Bei Mikro-Funktionen kein Ton, der würde mit aufgenommen. */
+  if (mode === "kurz" && isMobileDev()) {
+    el.hidden = false; log.innerHTML = ""; el.classList.add("flott"); el.classList.remove("out", "wait");
+    if (!FN_START || CHAT_ONLY_START && new URLSearchParams(START_QS).get("act") !== "mic") SFX.play("bootKurz");
+    await new Promise(r => { el.onclick = r; setTimeout(r, FN_START ? 200 : 350); });
+    FLOTT.fertig = true; el.classList.add("out"); setTimeout(() => { el.hidden = true; el.classList.remove("flott"); }, 200);
+    return missing;
+  }
+  if (mode === "aus") { FLOTT.fertig = true; el.classList.add("out"); setTimeout(() => { el.hidden = true; el.classList.remove("wait"); }, 650); return missing; }
   el.hidden = false; el.classList.remove("out", "wait"); log.innerHTML = "";
   el.onclick = () => { skip = true; SFX.unlock(); };
   SFX.play("boot");
@@ -11410,9 +11566,10 @@ async function greet(prefix) {
 async function startSequence() {
   // Erst den Abgleich mit dem Server abwarten: muss neu geladen werden, passiert das jetzt
   // (noch dunkler Schirm) statt mitten in der Start-Sequenz, die sonst zweimal läuft.
-  if (!sessionStorage.getItem("jarvis.synced")) await Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, 3000))]);
+  if (!sessionStorage.getItem("jarvis.synced")) await Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, SYNC_MAX()))]);
   const missing = await runBoot(false);
   if (CHAT_ONLY_START || SOLO_START) return;   // Chat-Widget/Startbildschirm: ruhiger Start, nur der Startbildschirm
+  if (FN_START && isMobileDev()) return;       // gewählte Funktion am Handy: keine Begrüßung dazwischen (kommt beim nächsten normalen Start)
   const t = TITLE;
   const prefix = bootMode() === "lang" ? (missing.length ? `Systeme bereit, ${t}. Nicht verfügbar: ${missing.join(", ")}.` : "") : "";
   await greet(prefix);
@@ -11421,7 +11578,7 @@ async function startSequence() {
 
 /* ================= Einstellungen (Phase 1) ================= */
 function syncP1Settings() {
-  $("#opt-greet").value = settings.greet || "tageszeit"; $("#opt-boot").value = settings.boot || "auto";
+  $("#opt-greet").value = settings.greet || "tageszeit"; $("#opt-boot").value = settings.boot || "auto"; $("#opt-boot-ton").value = settings.bootTon || "reaktor";
   $("#opt-sfx").checked = settings.sfx !== false; $("#opt-uiclick").checked = !!settings.uiClick; $("#opt-sfxvol").value = settings.sfxVol ?? 0.6;
   $("#opt-wakeword").value = settings.wakeWord || ""; $("#opt-wakesens").value = settings.wakeSens || 1;
   $("#opt-followup").value = settings.followup ?? 8; $("#opt-stille").value = settings.stille ?? 6; $("#opt-barge").checked = settings.barge !== false; $("#opt-barge-wake").checked = !!settings.bargeWake; $("#opt-quietfrom").value = settings.quietFrom || ""; $("#opt-quietto").value = settings.quietTo || "";
@@ -11430,7 +11587,7 @@ function syncP1Settings() {
   MIC.sync();
 }
 const bindSet = (id, key, conv = v => v, after) => { $(id).onchange = e => { settings[key] = conv(e.target.type === "checkbox" ? e.target.checked : e.target.value); saveSettings(); after && after(); }; };
-bindSet("#opt-greet", "greet"); bindSet("#opt-boot", "boot"); bindSet("#opt-sfx", "sfx", v => v, () => QC.sync()); bindSet("#opt-uiclick", "uiClick"); bindSet("#opt-sfxvol", "sfxVol", Number, () => SFX.play("confirm"));
+bindSet("#opt-greet", "greet"); bindSet("#opt-boot", "boot"); bindSet("#opt-boot-ton", "bootTon", v => v, () => SFX.play(isMobileDev() ? "bootKurz" : "boot")); bindSet("#opt-sfx", "sfx", v => v, () => QC.sync()); bindSet("#opt-uiclick", "uiClick"); bindSet("#opt-sfxvol", "sfxVol", Number, () => SFX.play("confirm"));
 bindSet("#opt-wakeword", "wakeWord", v => v.trim().slice(0, 30), () => { buildWakeMatcher(); toast("Wachwort: „" + (settings.wakeWord || "Jarvis") + "“"); });
 bindSet("#opt-wakesens", "wakeSens", Number, () => { MIC.sync(); try { APPF.push(); } catch {} }); bindSet("#opt-followup", "followup", Number); bindSet("#opt-stille", "stille", Number);
 bindSet("#opt-barge", "barge"); bindSet("#opt-barge-wake", "bargeWake");
@@ -28620,8 +28777,8 @@ const SOLO = (() => {
 /* Start über Widget: ?solo=<id> (auch nach dem Neuladen durch den Server-Abgleich) */
 {
   const id = new URLSearchParams(START_QS).get("solo");
-  if (id && SOLO.IDS.includes(id)) setTimeout(() => SOLO.open(id), 1300);
-  else if (id && typeof runAct === "function") setTimeout(() => runAct(id), 1300);  // unbekannt (ältere/neuere App): wenigstens die Funktion öffnen
+  if (id && SOLO.IDS.includes(id)) startFn(() => SOLO.open(id), 1300);
+  else if (id && typeof runAct === "function") startFn(() => runAct(id), 1300);  // unbekannt (ältere/neuere App): wenigstens die Funktion öffnen
 }
 /* Mikro-Zustand für den Sprechen-Startbildschirm */
 new MutationObserver(() => document.body.classList.toggle("co-rec", !!$("#btn-mic")?.classList.contains("rec")))

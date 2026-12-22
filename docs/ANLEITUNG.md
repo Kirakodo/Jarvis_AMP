@@ -1677,7 +1677,7 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 
 | Funktion | So geht's |
 | --- | --- |
-| Start-Sequenz | System-Check beim Öffnen, danach Begrüßung. Einstellungen → Begrüßung und Start (lang, kurz, aus) |
+| Start-Sequenz | PC: Startton und System-Check beim Öffnen, danach Begrüßung. Handy: kurzer Ton, Startbild ist nach einem Augenblick weg, eine gewählte Funktion (Widget, Kurzbefehl) startet sofort. Einstellungen → Begrüßung und Start (lang, kurz, aus) |
 | Begrüßung | Jedes Mal neu formuliert (externe KI), mit Datum, Wetter und Terminen |
 | Systeme | Ringe für CPU, RAM, Festplatte von Server und PC, dazu alle Geräte online |
 | Geräte | Klick auf ein Gerät unter „Geräte online“ (oder „alle…“): Name, IP, online seit / zuletzt online, CPU, RAM, Speicher, Akku, Netz, System. Umbenennen (z. B. „Handy Sven“) und alte Geräte vergessen. Am PC echte Werte, in der Android-App ab Version mit Brücke api 3 RAM/Speicher/Akku/Takt (echte CPU-Auslastung gibt Android nicht frei), im Browser nur grobe Werte |

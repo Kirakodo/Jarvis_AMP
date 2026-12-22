@@ -611,9 +611,38 @@ button{width:100%;padding:14px;border-radius:12px;border:1px solid #22d3ee;backg
 </form></body></html>"""
 
 
+_index_gz: dict = {"key": None, "gz": b"", "etag": ""}
+
+
+def _index_paket() -> dict:
+    """index.html einmal je Stand gepackt im Speicher (3,3 MB -> unter 1 MB), mit Kennung für 304."""
+    import gzip
+    import hashlib
+    p = HERE / "index.html"
+    st = p.stat()
+    key = (st.st_mtime_ns, st.st_size)
+    if _index_gz["key"] != key:
+        roh = p.read_bytes()
+        _index_gz.update(key=key, gz=gzip.compress(roh, 6), etag='W/"' + hashlib.sha256(roh).hexdigest()[:20] + '"')
+    return dict(_index_gz)
+
+
 @app.get("/")
-async def index() -> FileResponse:
-    return FileResponse(HERE / "index.html", headers={"Cache-Control": "no-store"})
+async def index(request: Request) -> Response:
+    """Oberfläche: gepackt, und unverändert gar nicht noch einmal (304). Das Handy startet damit deutlich schneller.
+    „no-cache“ heißt: der Browser fragt jedes Mal nach, ein alter Stand bleibt also nie hängen."""
+    import asyncio
+    kopf = {"Cache-Control": "private, no-cache", "Vary": "Accept-Encoding"}
+    try:
+        pk = await asyncio.to_thread(_index_paket)
+    except OSError:
+        return FileResponse(HERE / "index.html", headers={"Cache-Control": "no-store"})
+    kopf["ETag"] = pk["etag"]
+    if pk["etag"] in [x.strip() for x in request.headers.get("if-none-match", "").split(",")]:
+        return Response(status_code=304, headers=kopf)
+    if "gzip" in request.headers.get("accept-encoding", "").lower():
+        return Response(pk["gz"], media_type="text/html; charset=utf-8", headers={**kopf, "Content-Encoding": "gzip"})
+    return FileResponse(HERE / "index.html", headers=kopf)
 
 
 _ALREADY_OPEN_PAGE = """<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>J.A.R.V.I.S</title>
