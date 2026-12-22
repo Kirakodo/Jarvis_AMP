@@ -1607,6 +1607,69 @@ def _stt_vad(sens: float) -> dict:
     return {"threshold": round(max(0.2, 0.5 - 0.1 * (sens - 1)), 2)} if sens > 1 else {}
 
 
+# Husten, Niesen, Lachen, Klopfen (Sven 22.12.: „Jarvis geht selbst beim Husten an, das darf nicht sein“): Durch den Hinweis auf das
+# Wachwort (STT_PROMPT, hotwords) erfindet Whisper aus einem Geräusch gern „Hallo Jarvis.“. Weglassen geht nicht, sonst versteht es das
+# echte „Jarvis“ nicht. Deshalb zählt ein Satz nur, wenn auch wirklich gesprochen wurde: Whisper selbst (no_speech_prob) und die
+# Stimmenerkennung (Silero) müssen zustimmen. Gemessen mit echten Husten-Aufnahmen und Jarvis-Sätzen, Grenzen nicht nach Gefühl ändern.
+_LAUT_RE = _re_mod.compile(r"(?:p+u+h*|p+f+t*|[aäoöu]+h*|h+[aäeiou]*[hmpf]*|h+m+|m+h*|(?:h[aäeiou]){2,}h?|h[aeu]ch|hust|hatschi|t?schu+h*|uff|räusper\w*|hüstel\w*|lachen|husten|niesen)", _re_mod.I)
+_LAUT_WORTE = {"hey", "he", "hi"}   # sehen aus wie ein Laut, sind aber Ansprache
+
+
+def _stt_stimme_ms(x: np.ndarray) -> int | None:
+    """Wie viele ms sind sicher Stimme (Silero > 0,8)? None = nicht messbar (altes faster-whisper)."""
+    try:
+        from faster_whisper.vad import get_vad_model
+        p = np.asarray(get_vad_model()(np.pad(x, (0, -x.size % 512)).astype(np.float32))).reshape(-1)
+        return int((p > 0.8).sum()) * 32
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _stt_ist_sprache(text: str, ns: float, lp: float, stimme: int | None, hotword: str) -> bool:
+    """Wurde das gesagt oder hat Whisper es aus einem Geräusch erfunden? ns = no_speech_prob, lp = avg_logprob."""
+    w = _re_mod.findall(r"\w+", text.lower())
+    if not w:
+        return False
+    if all(_LAUT_RE.fullmatch(t) and t not in _LAUT_WORTE for t in w):
+        return False
+    if ns > 0.05 and _re_mod.search(r"(\w{2,4})\1{3,}", text.lower()):   # „Hahahahaha“
+        return False
+    wach = {t.lower() for t in _re_mod.findall(r"\w+", hotword)} | {"jarvis"}
+    ist_wach = any(_difflib.SequenceMatcher(None, t, h).ratio() >= 0.8 for t in w for h in wach)
+    if ns > 0.05 and len(w) <= 16 and len(w) >= 4 and len(set(w)) * 2 <= len(w):   # „Hallo Jarvis. Hallo Jarvis.“, „Ja, ja, ja, ja“
+        return False
+    hinweis = set(_re_mod.findall(r"\w+", STT_PROMPT.lower())) | wach
+    if ist_wach and (len(w) <= 8 or set(w) <= hinweis):   # kurz mit Wachwort oder nur Wörter aus dem Hinweis: genau das erfindet Whisper
+        if ns <= 0.1:              # echte Jarvis-Sätze lagen in den Messungen bei höchstens 0,07
+            return stimme is None or stimme >= 96 or lp >= -0.6
+        return ns <= 0.3 and (stimme or 0) >= 500
+    if len(w) >= 4:                # ganze Sätze entstehen kaum aus Geräuschen; leise Sprache nicht verlieren
+        return ns <= 0.6
+    return ns <= 0.3 and (stimme is None or stimme >= 96 or lp >= -0.6)
+
+
+def _stt_nur_sprache(segs: list, x: np.ndarray, hotword: str) -> str:
+    """Text ohne die Teile, die nur Geräusch waren."""
+    if not segs:
+        return ""
+    stimme = _stt_stimme_ms(x)
+    gut = []
+    for s in segs:
+        ns, lp = float(getattr(s, "no_speech_prob", 0) or 0), float(getattr(s, "avg_logprob", 0) or 0)
+        if _stt_ist_sprache(s.text, ns, lp, stimme, hotword):
+            gut.append(s.text.strip())
+        else:
+            print(f"[stt] Geräusch verworfen: {s.text.strip()[:60]!r} (keine Sprache {ns:.2f}, Sicherheit {lp:.2f}, Stimme {stimme} ms)", flush=True)
+    # Mehrere Stücke, zusammen nur Wiederholung („Hallo Jarvis.“ + „Hallo Jarvis.“)
+    text = " ".join(gut).strip()
+    if len(gut) > 1:
+        ns = max(float(getattr(s, "no_speech_prob", 0) or 0) for s in segs)
+        w = _re_mod.findall(r"\w+", text.lower())
+        if ns > 0.05 and 4 <= len(w) <= 16 and len(set(w)) * 2 <= len(w):
+            return ""
+    return text
+
+
 def _stt_run(raw: bytes, hotword: str = "Jarvis") -> dict:
     from faster_whisper import decode_audio
     x = decode_audio(io.BytesIO(raw), sampling_rate=16000).astype(np.float32)
@@ -1629,7 +1692,8 @@ def _stt_run(raw: bytes, hotword: str = "Jarvis") -> dict:
         segs = list(segs)
         text = " ".join(s.text.strip() for s in segs).strip()
     conf = float(np.mean([s.avg_logprob for s in segs])) if segs else -5.0
-    return {"text": text, "peak": round(peak, 3), "conf": round(conf, 3)}
+    roh, text = text, _stt_nur_sprache(segs, x, hotword)
+    return {"text": text, "peak": round(peak, 3), "conf": round(conf, 3), **({"geraeusch": True} if roh and not text else {})}
 
 
 @app.post("/stt")

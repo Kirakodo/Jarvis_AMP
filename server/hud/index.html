@@ -8577,8 +8577,8 @@ const wake = {
   async handleText(text, meta = {}) {
     const m = text ? WAKE_MATCH(text) : null;
     const waiting = Date.now() < this.awaitUntil;
-    dlog("text", { text, wake: !!m, waiting, peak: meta.peak, conf: meta.conf });
-    if (!text) return;
+    dlog("text", { text, wake: !!m, waiting, peak: meta.peak, conf: meta.conf, geraeusch: meta.geraeusch });
+    if (!text) { if (coreState === "thinking" && !abortCtl) setCore(waiting ? "listening" : "", waiting ? "Ich höre noch zu…" : undefined); return; }   // Husten o. Ä.: nicht auf „Verstehe…“ hängen bleiben
     if (!m && !waiting) return;                        // kein Wachwort -> ignorieren
     if (m) {  // Hören mehrere Geräte mit: nur das mit der lautesten, deutlichsten Erkennung antwortet
       const score = Math.min(1, +meta.peak || 0) * 2 + Math.max(-2, +meta.conf || -1);
