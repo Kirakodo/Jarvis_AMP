@@ -93137,6 +93137,84 @@ async def _mcn_via_latest(proj: str) -> tuple[str, str]:
     raise AmpError(f"{proj}: keine Version gefunden (Modrinth/GitHub).")
 
 
+MCN_VER_MIN = "1.8"  # Standard: ab 1.8 (Sven), nach oben offen
+MCN_VER_RE = _re.compile(r"^\d{1,2}\.\d{1,2}(\.\d{1,2})?$")
+MCN_VER_LISTE = ("1.7.10", "1.8", "1.9", "1.10", "1.11", "1.12", "1.13", "1.14", "1.15", "1.16", "1.17", "1.18", "1.19", "1.20",
+                 "1.21", "1.21.4", "1.21.11", "26.1", "26.2", "26.3", "26.4")
+MCN_VIA_CONF = "plugins/viaversion/config.yml"
+
+
+def _mcn_versionen(n: dict) -> dict:
+    v = n.get("versionen") or {}
+    return {"min": v.get("min", MCN_VER_MIN) or "", "max": v.get("max") or ""}
+
+
+def mcn_via_block(n: dict) -> list[str]:
+    """ViaVersion block-versions aus den erlaubten Versionen: '<min' und '>max' (leer = offen)."""
+    v = _mcn_versionen(n)
+    return ([f"<{v['min']}"] if v["min"] else []) + ([f">{v['max']}"] if v["max"] else [])
+
+
+def mcn_via_conf(cur: str | None, n: dict) -> str:
+    """block-versions in der ViaVersion-config.yml setzen, Rest bleibt. Fehlt die Datei, reicht der Schlüssel
+    (ViaVersion ergänzt beim Start alle anderen Werte)."""
+    blk = "block-versions: [" + ", ".join(f"'{x}'" for x in mcn_via_block(n)) + "]"
+    msg = "block-disconnect-msg: 'Deine Minecraft-Version ist auf diesem Server nicht erlaubt.'"
+    if not cur:
+        return f"# Von Jarvis: erlaubte Versionen stellst du im Fenster Minecraft-Netzwerk ein.\n{blk}\n{msg}\n"
+    lines, out, skip = cur.splitlines(), [], False
+    for ln in lines:
+        if skip and _re.match(r"^\s+-|^\s*$", ln):
+            continue
+        skip = False
+        if _re.match(r"^block-versions\s*:", ln):
+            out.append(blk)
+            skip = not ln.split(":", 1)[1].strip()  # Listen-Form mit "- …" darunter
+            continue
+        out.append(ln)
+    if blk not in out:
+        out.append(blk)
+    return "\n".join(out) + "\n"
+
+
+async def _mcn_versionen_anwenden(n: dict) -> bool:
+    """Erlaubte Versionen auf den Proxy schreiben. True, wenn sich die Datei geändert hat."""
+    iid = n["proxy"]["id"]
+    try:
+        await amp_call("FileManagerPlugin/CreateDirectory", {"NewPath": "plugins/viaversion"}, iid)
+    except AmpError:
+        pass
+    cur = await _mcn_read(iid, MCN_VIA_CONF)
+    neu = mcn_via_conf(cur, n)
+    if neu == (cur or ""):
+        return False
+    await _mcn_put(iid, MCN_VIA_CONF, neu.encode())
+    return True
+
+
+async def mcn_set_versionen(netz: str, vmin: str, vmax: str) -> dict:
+    n = _mcn_get(netz)
+    if not n.get("proxy"):
+        raise AmpError("Das Netzwerk hat keinen Proxy.")
+    vmin, vmax = (str(x or "").strip().lower().replace("neueste", "").replace("alle", "") for x in (vmin, vmax))
+    for x in (vmin, vmax):
+        if x and not MCN_VER_RE.match(x):
+            raise AmpError(f"„{x}“ ist keine Minecraft-Version (z. B. 1.8 oder 26.3).")
+    key = lambda x: tuple(int(t) for t in x.split("."))  # noqa: E731
+    if vmin and vmax and key(vmin) > key(vmax):
+        raise AmpError("Die älteste Version ist neuer als die neueste.")
+    n["versionen"] = {"min": vmin, "max": vmax}
+    _mcn_store(n)
+    geaendert = await _mcn_versionen_anwenden(n)
+    pi = await amp_find(n["proxy"]["id"])
+    if geaendert and pi.get("laeuft"):
+        await amp_action(pi["id"], "restart")
+    txt = f"Erlaubt: {vmin or 'alle älteren'} bis {vmax or 'neueste'}."
+    event(f"Minecraft-Netzwerk {n['name']}: Versionen {txt}")
+    return {"ok": True, "versionen": n["versionen"],
+            "meldung": txt + (" Proxy startet neu." if geaendert and pi.get("laeuft") else " Gilt ab dem nächsten Start." if geaendert else "")}
+
+
 async def _mcn_proxy_plugins(n: dict, force: bool = False) -> tuple[bool, list[str]]:
     """Proxy auf jede Client-Version vorbereiten und aktuell halten: ViaVersion/ViaBackwards/ViaRewind, Geyser/Floodgate
     (neue Bedrock-Versionen), Velocity selbst. Ohne force höchstens alle MCN_PLUGIN_TAKT. Gibt (etwas geändert, Hinweise)."""
@@ -93203,6 +93281,10 @@ async def _mcn_proxy_plugins(n: dict, force: bool = False) -> tuple[bool, list[s
                 notes.append(h)
     except Exception as exc:  # noqa: BLE001
         notes.append(f"Velocity nicht aktualisiert ({str(exc)[:100]}).")
+    try:
+        changed = await _mcn_versionen_anwenden(n) or changed
+    except Exception as exc:  # noqa: BLE001
+        notes.append(f"Erlaubte Versionen nicht gesetzt ({str(exc)[:100]}).")
     p["plugins_t"] = time.time()
     _mcn_store(n)
     if changed:
@@ -93586,10 +93668,10 @@ async def mcn_status(name: str = "", force: bool = True) -> dict:
                     "spieler": (p or {}).get("spieler") if p and p.get("spieler") is not None else sum(int(s.get("spieler") or 0) for s in sv),
                     "adresse": f"{host}:{(n.get('proxy') or {}).get('port', MCN_PROXY_PORT)}" if host else "",
                     "bedrock_adresse": f"{host}:{MCN_BEDROCK_PORT}" if host and n.get("bedrock") else "",
-                    "hinweise": n.get("hinweise") or []})
+                    "hinweise": n.get("hinweise") or [], "versionen": _mcn_versionen(n)})
     job = {k: _mcn_job.get(k) for k in ("name", "titel", "schritt", "prozent", "laeuft", "fehler", "log")} \
         if _mcn_job.get("titel") and (_mcn_job.get("laeuft") or time.time() - float(_mcn_job.get("ende") or 0) < 600) else None
-    return {"netze": out, "job": job, "typen": list(MCN_TYPES)}
+    return {"netze": out, "job": job, "typen": list(MCN_TYPES), "mc_versionen": list(MCN_VER_LISTE)}
 
 
 def mcn_say(st: dict) -> str:
@@ -93817,7 +93899,9 @@ async def mcn_do(aktion: str, d: dict) -> dict:
         return await mcn_template_save(str(d.get("server") or ""), str(d.get("vorlage") or ""), str(d.get("beschreibung") or ""))
     if a in ("reparieren", "neu_einrichten", "verbinden"):
         return await mcn_repair(netz)
-    raise AmpError("Aktion: status, anlegen, start, stop, neustart, server_start, server_stop, server_neustart, server_hinzufuegen, "
+    if a in ("versionen", "version", "erlaubte_versionen"):
+        return await mcn_set_versionen(netz, str(d.get("min") or d.get("von") or ""), str(d.get("max") or d.get("bis") or ""))
+    raise AmpError("Aktion: status, versionen (min/max, leer = offen), anlegen, start, stop, neustart, server_start, server_stop, server_neustart, server_hinzufuegen, "
                    "server_entfernen, hub, vorlagen, vorlage_speichern, reparieren.")
 
 
@@ -93825,12 +93909,14 @@ async def mcn_do(aktion: str, d: dict) -> dict:
 @_tool("amp_mc_netzwerk", "Minecraft-Netzwerk auf AMP: Proxy (Velocity + Geyser für Bedrock) + Hub + Spiele-Server (Paper), alles AMP-Instanzen. "
        "aktion: status | anlegen (netz = Name, spiele = Anzahl Spiele-Server, mind. 2, bedrock true/false) | start | stop | neustart "
        "(richtige Reihenfolge) | server_hinzufuegen (server = Name, vorlage = AMP-Vorlage oder paper/purpur, hub=true) | server_entfernen "
-       "(Instanz bleibt) | hub (server) | vorlagen | vorlage_speichern (server, vorlage = Name der neuen Vorlage) | reparieren. "
+       "(Instanz bleibt) | hub (server) | vorlagen | vorlage_speichern (server, vorlage = Name der neuen Vorlage) | reparieren | versionen "
+       "(erlaubte Client-Versionen: min = älteste z. B. 1.8, max = neueste z. B. 26.3, leer = offen). "
        "Anlegen/Hinzufügen läuft als Gedanke im Hintergrund.",
        {"aktion": ("text", True, ""), "netz": ("text", False, "Name des Netzwerks, leer = das einzige / 'Minecraft'"),
         "server": ("text", False, ""), "vorlage": ("text", False, ""), "spiele": ("text", False, "Anzahl Spiele-Server (Standard 2)"),
         "bedrock": ("text", False, "true (Standard) = Geyser für Handy/Konsole"), "hub": ("text", False, "true = neuer Server wird Hub"),
-        "art": ("text", False, "paper (Standard) oder purpur")}, "normal", group=_AMPG)
+        "art": ("text", False, "paper (Standard) oder purpur"), "min": ("text", False, "älteste erlaubte Version, z. B. 1.8"),
+        "max": ("text", False, "neueste erlaubte Version, leer = neueste")}, "normal", group=_AMPG)
 @_amp_tool
 async def _t_amp_mc_netzwerk(a, ctx):
     r = await mcn_do(a.get("aktion") or "status", a)

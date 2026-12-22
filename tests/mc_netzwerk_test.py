@@ -372,6 +372,32 @@ async def main():
     await wait_job()
     check(("Minecraft Proxy", "Core/Restart") not in [tuple(x[:2]) for x in amp.console], "kein Neustart ohne neue Version (12-h-Takt)")
 
+    # ---------- erlaubte Versionen (ViaVersion block-versions) ----------
+    vc = amp.files[pid].get("plugins/viaversion/config.yml", "")
+    vc = vc.decode() if isinstance(vc, bytes) else vc
+    check("block-versions: ['<1.8']" in vc, f"Standard: ab 1.8 erlaubt ({vc[:120]!r})")
+    amp.files[pid]["plugins/viaversion/config.yml"] = b"# ViaVersion\ncheck-for-updates: true\nblock-versions:\n  - 1.5\n  - 1.6\nblock-disconnect-msg: x\n"
+    amp.console.clear()
+    r = await h.mcn_do("versionen", {"min": "1.12", "max": "26.3"})
+    vc = amp.files[pid]["plugins/viaversion/config.yml"]
+    vc = vc.decode() if isinstance(vc, bytes) else vc
+    check("block-versions: ['<1.12', '>26.3']" in vc and "check-for-updates: true" in vc and "- 1.5" not in vc,
+          f"Versionen 1.12–26.3 gesetzt, Rest der config bleibt ({vc!r})")
+    check(("Minecraft Proxy", "Core/Restart") in [tuple(x[:2]) for x in amp.console], "Proxy nach Versions-Änderung neu gestartet")
+    st = await h.mcn_status()
+    check(st["netze"][0]["versionen"] == {"min": "1.12", "max": "26.3"} and "26.3" in st["mc_versionen"], "Status zeigt erlaubte Versionen")
+    r = await h.mcn_do("versionen", {"min": "", "max": ""})
+    vc = amp.files[pid]["plugins/viaversion/config.yml"]
+    vc = vc.decode() if isinstance(vc, bytes) else vc
+    check("block-versions: []" in vc, "leer = alle Versionen")
+    for bad in ({"min": "abc"}, {"min": "1.20", "max": "1.8"}):
+        try:
+            await h.mcn_do("versionen", bad)
+            check(False, f"falsche Versionen abgelehnt ({bad})")
+        except h.AmpError:
+            check(True, f"falsche Versionen abgelehnt ({bad})")
+    await h.mcn_do("versionen", {"min": "1.8", "max": ""})
+
     # ---------- Server startet nicht: Grund wird gemeldet ----------
     amp.by_name("Minecraft Spiel 2")["kaputt"] = "Unsupported Java version: Paper braucht Java 21"
     await h.mcn_nl("Starte das Minecraft-Netzwerk")
