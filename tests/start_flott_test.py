@@ -56,7 +56,8 @@ m = re.search(r"setTimeout\(r, FN_START \? (\d+) : (\d+)\)", s)
 ok(bool(m) and max(map(int, m.groups())) <= 400, "Startbild am Handy höchstens 0,4 s")
 ok(s.count("startFn(") >= 3 and "setTimeout(() => SOLO.open(id)" not in s, "gewählte Funktion startet am Handy ohne feste Wartezeit")
 ok("if (FLOTT.benutzt) return;" in s, "kein Neuladen mitten in der Benutzung")
-ok(all(f"    {n}(c, out, t) {{" in s for n in ("hoch", "fertig", "kurz")), "Starttöne vorhanden (PC hoch/fertig, Handy kurz)")
+ok(all(s.count(f"    {n}(c, out, t) {{") == 3 for n in ("hoch", "fertig", "kurz")), "drei Klangwelten, je mit PC-Tönen (hoch, fertig) und Handy-Ton (kurz)")
+ok(re.search(r'<label for="opt-boot-ton">Startton</label>\s*<select', s) and 'bindSet("#opt-boot-ton", "bootTon"' in s, "Startton wählbar (Einstellung, damit auch per Sprache)")
 
 if fehler:
     print("\nFEHLER:\n" + "\n".join(fehler))
