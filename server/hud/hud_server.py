@@ -47384,7 +47384,7 @@ def _echo_job_laeuft() -> bool:
     return any((st.get("job") or {}) and not st["job"].get("fertig") for st in (_r1_pc, _spot_pc))
 
 
-def _echo_leisten(ser: str, weg: bool = True) -> str:
+def _echo_leisten(ser: str, weg: bool = True, neustart: bool = False) -> str:
     """Sven (20.12.): „Immer noch Android-Bedienflächen“. Die App blendet die Leisten zwar aus (immersiv), doch Android holt sie beim
     Wischen am Rand kurz zurück, und im Sperrmodus bleibt unten der Zurück-Pfeil. Ganz weg sind sie nur ohne System-Oberfläche:
     mit root `pm disable-user com.android.systemui` (Statusleiste, Navigationsleiste, Android-Lautstärke, Sperrbildschirm sind dann
@@ -47415,8 +47415,11 @@ def _echo_leisten(ser: str, weg: bool = True) -> str:
         sh(f"am force-stop {ECHO_SYSUI}; pkill -f {ECHO_SYSUI}; killall {ECHO_SYSUI}", 20)
         time.sleep(2)
         neu = ""
+        if _echo_sysui_laeuft(sh) and not neustart:
+            # Sven (22.12.): „Der Echo startet immer wieder neu.“ Die automatische Pflege startet den Echo NIE neu,
+            # nur ein Klick auf „Android-Leisten weg“ (neustart=True) darf das, und auch dann höchstens 1× in 6 Stunden.
+            return "System-Oberfläche ist abgeschaltet, läuft aber noch bis zum nächsten Neustart (Jarvis startet den Echo nicht selbst neu)."
         if _echo_sysui_laeuft(sh) and time.time() - _echo_neustart_t.get(ser, 0) < ECHO_NEUSTART_MIN_ABSTAND:
-            # Sven (20.12.): „stürzt immer wieder ab“. Nie in einer Schleife neu starten: höchstens 1× in 6 Stunden
             return "System-Oberfläche ist abgeschaltet, läuft aber noch (kein erneuter Neustart, der letzte ist unter 6 Std. her)."
         if _echo_sysui_laeuft(sh):
             _echo_neustart_t[ser] = time.time()
@@ -47454,7 +47457,7 @@ def echo_leisten_alle(weg: bool) -> dict:
     out = {}
     for s_, x in geraete.items():
         sh = lambda c, t=30, _s=s_: _adb_pc_run(_s, "shell", c, timeout=t)[1].decode(errors="ignore")  # noqa: E731
-        t = _echo_leisten(s_, weg)
+        t = _echo_leisten(s_, weg, neustart=True)
         sl = _echo_schlank(s_, sh, an=weg)  # „Android ganz weg“ verschlankt auch, „zurück“ holt auch die Apps zurück
         out[x.get("name", s_)] = t + (" " + sl if sl else "")
     return {"meldung": " ".join(f"{n}: {t}" for n, t in out.items()), "geraete": out}
@@ -47676,7 +47679,7 @@ def _echo_auto_pflege(ser: str, art: str, name: str) -> dict:
 ECHO_BERICHT_BEFEHLE = (
     ("Laufzeit", "cat /proc/uptime; getprop sys.boot_completed; getprop ro.build.version.release"),
     ("Temperatur", "for z in /sys/class/thermal/thermal_zone*; do echo \"$(cat $z/type 2>/dev/null) $(cat $z/temp 2>/dev/null)\"; done"),
-    ("Speicher", "head -5 /proc/meminfo"),
+    ("Speicher", "head -5 /proc/meminfo; grep -E 'SwapTotal|SwapFree' /proc/meminfo; cat /proc/swaps"),
     ("Jarvis-Speicher", "dumpsys meminfo {pkg} | head -30"),
     ("Last", "top -b -n 1 -m 12 2>/dev/null | head -22"),
     ("App-Version + Mikro", "dumpsys package {pkg} | grep -E 'versionName|RECORD_AUDIO'"),
@@ -47744,6 +47747,8 @@ def _echo_bericht_deuten(roh: dict, pflege: list[str]) -> list[dict]:
         out.append({"stufe": "warn", "text": "Mikrofon ließ sich nicht öffnen: " + (jz.split("mikrofon-fehler", 1)[1].splitlines()[0].strip()[:100]), "rat": ""})
     if "lowmemorykiller" in jz:
         out.append({"stufe": "warn", "text": "Android musste wegen Speichermangel Apps beenden", "rat": "Unnötige Apps sind abgeschaltet (Verschlanken); Effekte am Echo aus lassen."})
+    if _re.search(r"SwapTotal:\s+0\b", roh.get("Speicher", "")):
+        out.append({"stufe": "warn", "text": "Kein Auslagerungsspeicher (zram aus)", "rat": "Jarvis schaltet zram nach jedem Start selbst ein, wenn der Kernel es kann."})
     ms = _re.search(r"MemAvailable:\s+(\d+)", roh.get("Speicher", ""))
     if ms:
         mb = int(ms.group(1)) // 1024
@@ -47757,8 +47762,17 @@ def _echo_bericht(ser: str) -> dict:
     if sh("id -u", 15).strip() == "0":  # mit root auch die eigene Absturz-Liste der App (Java-Fehler mit Stapel, WebView-Tode)
         roh["App-Absturzliste"] = sh(f"cat /data/data/{R1_PKG}/shared_prefs/jarvis_absturz.xml", 20).strip()[:6000]
     z = _adb_pc_state.get(ser) or {}
+    if not z.get("boot_laeuft"):
+        _echo_boot_pruef(ser, z.get("name", ser))   # gerade neu gestartet? Grund sofort holen
     pflege = list(z.get("pflege_log") or [])
     befunde = _echo_bericht_deuten(roh, pflege)
+    neustarts = [{k: x.get(k) for k in ("zeit", "art", "text", "rat", "geheilt", "hart", "temp")} for x in _echo_neustarts(ser)]
+    if neustarts:
+        arten = {}
+        for n in neustarts:
+            arten[n["text"]] = arten.get(n["text"], 0) + 1
+        befunde.insert(0, {"stufe": "bad", "text": f"{len(neustarts)} Neustarts in 3 Tagen: " + "; ".join(f"{v}× {k}" for k, v in arten.items())[:300],
+                           "rat": neustarts[-1].get("rat") or ""})
     stamp = time.strftime("%Y%m%d-%H%M%S")
     f = _spot_dir() / f"echo-bericht-{stamp}.txt"
     try:
@@ -47770,7 +47784,7 @@ def _echo_bericht(ser: str) -> dict:
             alt.unlink(missing_ok=True)
     except OSError:
         pass
-    return {"geraet": z.get("name", ser), "befunde": befunde, "datei": str(f), "pflege": pflege[-12:]}
+    return {"geraet": z.get("name", ser), "befunde": befunde, "datei": str(f), "pflege": pflege[-12:], "neustarts": neustarts[-15:]}
 
 
 def _echo_bericht_server(r: dict) -> dict:
@@ -47779,9 +47793,9 @@ def _echo_bericht_server(r: dict) -> dict:
         for b in r.get("berichte") or []:
             art = "r1" if "R1" in str(b.get("geraet")) else "spot"
             if (spot_ansicht_get(art).get("ansicht") or {}).get("echo_mikro_aus"):
-                b.setdefault("befunde", []).insert(0, {"stufe": "bad", "text": "Mikrofon ist am Echo auf „aus“ (Mute, roter Griff oben)",
-                                                       "rat": "Mute-Taste kurz drücken oder „Mikro an“ im Schnellmenü. Jarvis hört dann wieder."})
-                r["meldung"] = "Mikro steht auf aus (Mute). " + str(r.get("meldung") or "")
+                # Sven (22.12.): Mikro aus ist gewollt („soll nicht immer zuhören“) – nur ein Hinweis, kein Fehler, nicht in der Meldung
+                b.setdefault("befunde", []).append({"stufe": "info", "text": "Mikrofon am Echo ist aus (Mute, so eingestellt)",
+                                                    "rat": "Zum Sprechen: Mute-Taste kurz drücken, danach wieder aus."})
     except Exception:  # noqa: BLE001
         pass
     return r
@@ -47797,6 +47811,230 @@ def echo_bericht_alle() -> dict:
         schlecht = [x for x in b["befunde"] if x["stufe"] in ("bad", "warn")]
         kurz.append(f"{b['geraet']}: " + ("; ".join(x["text"] for x in schlecht[:4]) if schlecht else "nichts Auffälliges"))
     return {"meldung": " · ".join(kurz), "berichte": out}
+
+
+def _echo_speicher(ser: str, sh) -> str:
+    """Sven (22.12.): Hauptgrund der Abstürze/Neustarts laut Bericht: Speichermangel (2 GB RAM). Hat der Kernel zram (komprimierter
+    Auslagerungsspeicher im RAM) und ist es aus, schaltet Jarvis es mit root ein (768 MB, lz4). Gilt bis zum nächsten Start; der
+    Neustart-Wächter und die Pflege schalten es danach wieder ein. Nichts wird dauerhaft verändert."""
+    sw = sh("cat /proc/swaps", 10)
+    if "zram" in sw or "/dev/block" in sw:
+        return ""
+    if "zram0" not in sh("ls /sys/block", 10):
+        return ""
+    if sh("id -u", 15).strip() != "0":
+        sh("echo_service adb root on", 20)
+        _adb_pc_run(ser, "root", timeout=30)
+        time.sleep(4)
+        _adb_pc_run(ser, "wait-for-device", timeout=40)
+    if sh("id -u", 15).strip() != "0":
+        return ""
+    algo = "lz4" if "lz4" in sh("cat /sys/block/zram0/comp_algorithm", 10) else ""
+    sh("swapoff /dev/block/zram0 2>/dev/null; echo 1 > /sys/block/zram0/reset; "
+       + (f"echo {algo} > /sys/block/zram0/comp_algorithm; " if algo else "")
+       + "echo 805306368 > /sys/block/zram0/disksize && mkswap /dev/block/zram0 && swapon /dev/block/zram0; echo 100 > /proc/sys/vm/swappiness", 40)
+    return "Mehr Arbeitsspeicher: komprimierter Auslagerungsspeicher (zram, 768 MB) eingeschaltet." if "zram" in sh("cat /proc/swaps", 10) else \
+        "zram ließ sich nicht einschalten."
+
+
+# ----- Neustart-Wächter (Sven 22.12.: „Der Echo startet immer noch immer wieder neu, prüfe das im Detail und behebe es endgültig“) -----
+# Der PC merkt jeden Neustart des per USB angesteckten Echo/R1: echter Neustart (Kernel-Laufzeit beginnt neu) oder Android-Neustart
+# (system_server neu, Kernel läuft weiter, man sieht ebenfalls das Startlogo). Danach holt er sofort den Grund (Boot-Grund, letzte
+# Kernel-Meldungen vor dem Absturz, Android-Absturz-Einträge), deutet ihn, behebt was Jarvis selbst verursacht haben kann, merkt
+# alles in spot/echo-neustarts.json und meldet es. Nichts davon braucht einen Handgriff am Gerät.
+ECHO_BOOT_ALLE = 30
+ECHO_BOOT_TAGS = ("SYSTEM_RESTART", "system_server_crash", "system_server_watchdog", "system_server_native_crash", "system_server_anr",
+                  "SYSTEM_LAST_KMSG", "SYSTEM_TOMBSTONE", "system_server_lowmem", "SYSTEM_BOOT")
+
+
+def _echo_boot_datei() -> Path:
+    return _spot_dir() / "echo-neustarts.json"
+
+
+def _echo_boot_laden() -> dict:
+    try:
+        d = _json.loads(_echo_boot_datei().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _echo_boot_sichern(d: dict) -> None:
+    try:
+        _echo_boot_datei().write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _echo_boot_stand(sh) -> tuple[float, str]:
+    """(Startzeitpunkt des Kernels als Unix-Zeit, PID von system_server). Ändert sich der Startzeitpunkt, war es ein echter Neustart;
+    bleibt er gleich und die PID ist neu, ist nur Android neu gestartet."""
+    o = sh("cat /proc/uptime; pidof system_server; getprop sys.boot_completed", 15).split()
+    try:
+        up = float(o[0])
+    except (IndexError, ValueError):
+        return 0.0, ""
+    pid = o[2] if len(o) > 3 and o[2].isdigit() else ""   # /proc/uptime hat zwei Zahlen, dann die PID, dann boot_completed
+    if not (o and o[-1] == "1"):
+        pid = ""   # Android startet gerade noch
+    return time.time() - up, pid
+
+
+def _echo_neustart_deuten(info: dict) -> dict:
+    """Rohdaten eines Neustarts -> {art, text, rat, heilen}. art: jarvis | kernel | waerme | speicher | android | strom | unbekannt.
+    heilen: kernelalt (60-Hz-Kernel zurück) | sysui (Android-Oberfläche wieder an) | apps (verschlankte Apps zurück) | dimmen | ''."""
+    hart = bool(info.get("hart"))
+    grund = " ".join(str(info.get(k) or "") for k in ("boot_reason", "boot_history", "bootreason")).lower()
+    kmsg = str(info.get("kmsg") or "")
+    box = str(info.get("dropbox") or "")
+    alles = (grund + " " + kmsg[-6000:] + " " + box[-8000:]).lower()
+    if info.get("jarvis"):
+        return {"art": "jarvis", "text": "Neustart durch Jarvis selbst (" + str(info["jarvis"]) + ")", "rat": "", "heilen": ""}
+    if _re.search(r"thermal|overheat|over.?temp|tz_crit|critical temperature|mtktscpu.*shutdown", alles):
+        return {"art": "waerme", "text": "Echo hat sich wegen Überhitzung neu gestartet",
+                "rat": "Jarvis dimmt das Display (größte Wärmequelle) und lässt Effekte aus. Echo frei hinstellen, nicht in die Sonne.",
+                "heilen": "dimmen"}
+    if hart and _re.search(r"kernel panic|watchdog|wdt|hw_reset|hwt |bug:|oops|kernel_panic|unable to handle kernel|lockup", alles):
+        return {"art": "kernel", "text": "Absturz im Linux-Kern (Kernel-Panik/Watchdog)" + (" mit dem 60-Hz-Kernel" if info.get("kernel60") else ""),
+                "rat": ("Jarvis spielt den gesicherten Original-Kernel zurück (das 60-Hz-Panel lief instabil)." if info.get("kernel60")
+                        else "Liegt im System des Images, nicht an Jarvis. Die Kernel-Meldungen stehen im Bericht."),
+                "heilen": "kernelalt" if info.get("kernel60") else ""}
+    if _re.search(r"out of memory|lowmemorykiller.*system_server|lmk.*system_server|oom.?kill.*system_server|system_server_lowmem", alles):
+        return {"art": "speicher", "text": "Android ist wegen Speichermangel neu gestartet",
+                "rat": "Jarvis lässt am Echo Effekte aus und lädt die Oberfläche bei Speichermangel neu statt abzustürzen.", "heilen": ""}
+    if not hart or _re.search(r"system_server_(?:crash|watchdog|native_crash|anr)|\*\*\* watchdog killing system process|fatal exception in system process", alles):
+        sysui = bool(_re.search(r"systemui|statusbar|keyguard|navigationbar|IStatusBar|KeyguardService", box + kmsg, _re.I))
+        heil = "sysui" if (info.get("sysui_aus") and (sysui or not box.strip())) else ("apps" if info.get("schlank") else "")
+        if info.get("sysui_aus") and sysui:
+            txt = "Android ist neu gestartet, weil die abgeschaltete Android-Oberfläche fehlte"
+        else:
+            m = _re.search(r"(?:Exception|Error)[^\n]{0,160}", box)
+            txt = "Android ist neu gestartet (system_server abgestürzt)" + (f": {m.group(0)[:160]}" if m else "")
+        rat = {"sysui": "Jarvis schaltet die Android-Oberfläche wieder an (Leisten bleiben ausgeblendet, beim Wischen am Rand kurz sichtbar). "
+                        "Stabil geht vor.",
+               "apps": "Jarvis holt die abgeschalteten Android-Apps zurück.", "": "Der Android-Absturz steht im Bericht."}[heil]
+        return {"art": "android", "text": txt, "rat": rat, "heilen": heil}
+    if _re.search(r"cold|power.?on|pwrkey|power_key|usb|charger|rtc|undervolt|brownout|reboot,?$", grund) or not grund.strip():
+        return {"art": "strom", "text": "Echo ist kalt gestartet (Strom war kurz weg oder zu schwach)" if grund.strip() else "Neustart ohne gespeicherten Grund",
+                "rat": "Original-Netzteil (15 W) direkt in die Steckdose, kein USB-Hub/Mehrfachstecker. Kabel fest. Bleibt es, steht im Bericht mehr.",
+                "heilen": ""}
+    return {"art": "unbekannt", "text": "Neustart, Grund: " + grund.strip()[:120], "rat": "Die Rohdaten stehen im Bericht.", "heilen": ""}
+
+
+def _echo_kernel60_drin(ser: str) -> bool:
+    try:
+        m = _diag()
+        st = _json.loads(m._kjob_file(ser).read_text(encoding="utf-8")) if m._kjob_file(ser).is_file() else {}
+        return str(st.get("meldung") or "").startswith(("Kernel mit 60 Hz läuft", "Neuer Kernel läuft"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _echo_neustart_erfassen(ser: str, name: str, hart: bool) -> dict:
+    sh = lambda c, t=30: _adb_pc_run(ser, "shell", c, timeout=t)[1].decode(errors="ignore")  # noqa: E731
+    if sh("id -u", 15).strip() != "0":  # für die letzten Kernel-Meldungen vor dem Absturz (pstore) braucht es root; startet nur adb neu
+        sh("echo_service adb root on", 20)
+        _adb_pc_run(ser, "root", timeout=30)
+        time.sleep(4)
+        _adb_pc_run(ser, "wait-for-device", timeout=40)
+    info: dict = {"zeit": time.strftime("%d.%m.%Y %H:%M:%S"), "hart": hart,
+                  "boot_reason": sh("getprop sys.boot.reason", 10).strip(), "bootreason": sh("getprop ro.boot.bootreason", 10).strip(),
+                  "boot_history": sh("getprop persist.sys.boot.reason.history", 10).strip()[:300]}
+    if hart:
+        info["kmsg"] = sh("cat /sys/fs/pstore/console-ramoops* /sys/fs/pstore/dmesg-ramoops* /proc/last_kmsg 2>/dev/null | tail -c 12000", 30)[-12000:]
+    liste = sh("dumpsys dropbox", 30)
+    box = []
+    for tag in ECHO_BOOT_TAGS:
+        if tag in liste:
+            box.append(f"== {tag}\n" + sh(f"dumpsys dropbox --print {tag} | tail -c 4000", 30)[-4000:])
+    info["dropbox"] = "\n".join(box)[-16000:]
+    info["sysui_aus"] = _echo_sysui_aus(sh) or "hidden=true" in sh(f"dumpsys package {ECHO_SYSUI} | grep -m1 -i hidden", 15).replace(" ", "")
+    try:
+        info["schlank"] = bool((_json.loads((_spot_dir() / "android-schlank.json").read_text(encoding="utf-8")) or {}).get(ser))
+    except (OSError, ValueError):
+        info["schlank"] = False
+    info["kernel60"] = _echo_kernel60_drin(ser)
+    if time.time() - _echo_neustart_t.get(ser, 0) < 900 or _echo_job_laeuft():
+        info["jarvis"] = "Einrichten/Update/Leisten-weg"
+    t = sh("cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null", 10)
+    info["temp"] = max([int(x) / 1000 if int(x) > 1000 else int(x) for x in _re.findall(r"^(\d{2,6})$", t, _re.M)] or [0])
+    d = _echo_neustart_deuten(info)
+    info.update(d)
+    info["geheilt"] = _echo_neustart_heilen(ser, d["heilen"], sh) if d["heilen"] else ""
+    alle = _echo_boot_laden()
+    h = alle.setdefault("verlauf", {}).setdefault(ser, [])
+    h.append({k: (v[-3000:] if isinstance(v, str) else v) for k, v in info.items()})
+    del h[:-30]
+    _echo_boot_sichern(alle)
+    _echo_auto_log(name, f"Neustart erkannt ({'Echo' if hart else 'nur Android'}): {d['text']}." + (f" {info['geheilt']}" if info["geheilt"] else ""))
+    return info
+
+
+def _echo_neustart_heilen(ser: str, was: str, sh) -> str:
+    """Was Jarvis selbst am Gerät geändert hat und den Neustart erklärt, zurücknehmen. Rückgabe: was getan wurde."""
+    try:
+        if was == "kernelalt":
+            r = _diag()._kernel_start(ser, True)
+            return "Original-Kernel wird zurückgespielt." if r.get("ok") else "Kernel zurück ging nicht: " + str(r.get("fehler"))[:120]
+        if was == "sysui":
+            _echo_leisten_flag().write_text("1", encoding="utf-8")   # Pflege schaltet sie nicht wieder ab
+            return "Android-Oberfläche wieder an: " + _echo_leisten(ser, False)
+        if was == "apps":
+            return _echo_schlank(ser, sh, an=False) or "Keine abgeschalteten Apps."
+        if was == "dimmen":
+            sh("settings put system screen_brightness_mode 0; settings put system screen_brightness 100", 15)
+            return "Display auf 40 % gedimmt."
+    except Exception as exc:  # noqa: BLE001
+        return f"Beheben ging nicht: {exc}"[:160]
+    return ""
+
+
+def _echo_boot_pruef(ser: str, name: str) -> None:
+    """Alle 30 s (leicht: eine Shell-Zeile). Neuer Start erkannt -> Grund holen, deuten, beheben, merken."""
+    z = _adb_pc_state.get(ser) or {}
+    z["boot_laeuft"] = True
+    try:
+        sh = lambda c, t=30: _adb_pc_run(ser, "shell", c, timeout=t)[1].decode(errors="ignore")  # noqa: E731
+        start, pid = _echo_boot_stand(sh)
+        if not start or not pid:
+            return
+        alle = _echo_boot_laden()
+        alt = (alle.get("stand") or {}).get(ser) or {}
+        neu = {"start": round(start), "pid": pid}
+        if not alt:
+            alle.setdefault("stand", {})[ser] = neu
+            _echo_boot_sichern(alle)
+            t = _echo_speicher(ser, sh)
+            if t:
+                _echo_auto_log(name, t)
+            return
+        hart = abs(start - float(alt.get("start") or 0)) > 90
+        soft = not hart and pid != alt.get("pid")
+        alle.setdefault("stand", {})[ser] = neu
+        _echo_boot_sichern(alle)
+        if hart or soft:
+            _echo_neustart_erfassen(ser, name, hart)
+        if hart:
+            t = _echo_speicher(ser, sh)
+            if t:
+                _echo_auto_log(name, t)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[echo] Neustart-Prüfung {ser}: {exc}", flush=True)
+    finally:
+        z["boot_laeuft"] = False
+
+
+def _echo_neustarts(ser: str, tage: float = 3) -> list[dict]:
+    seit = time.time() - tage * 86400
+    out = []
+    for x in (_echo_boot_laden().get("verlauf") or {}).get(ser) or []:
+        try:
+            t = time.mktime(time.strptime(x.get("zeit", ""), "%d.%m.%Y %H:%M:%S"))
+        except ValueError:
+            t = 0
+        if t >= seit:
+            out.append(x)
+    return out
 
 
 ECHO_PFLEGE_ALLE = 600
@@ -47828,6 +48066,9 @@ def _adb_hosts_loop() -> None:
                 if ser in _adb_pc_state and not _adb_pc_state[ser]["stop"].is_set():
                     # Dauerhaft angesteckter Echo/R1: alle 10 Min nachpflegen (neue App, Leisten wieder weg), nicht nur beim Anstecken
                     z = _adb_pc_state[ser]
+                    if z.get("echo_art") and time.time() - z.get("boot_t", 0) > ECHO_BOOT_ALLE and not z.get("boot_laeuft") and not _echo_job_laeuft():
+                        z["boot_t"] = time.time()
+                        threading.Thread(target=_echo_boot_pruef, args=(ser, z["name"]), daemon=True, name=f"echo-boot-{ser}").start()
                     if z.get("echo_art") and time.time() - z.get("pflege_t", 0) > ECHO_PFLEGE_ALLE and not z.get("pflege_laeuft"):
                         z["pflege_t"] = time.time()
                         threading.Thread(target=_echo_pflege_lauf, args=(ser, z["echo_art"], z["name"]), daemon=True,
@@ -49132,6 +49373,7 @@ def _diag():
         spec.loader.exec_module(m)
         m.PROGRESS = lambda t, p: emit("diag-prog", {"geraet": DIAG_SELF, "schritt": t, "p": p})
         m.PLAN_EVENT = lambda plan: emit("diag-plan", {"geraet": DIAG_SELF, "plan": plan})
+        m.ECHO_BERICHT = lambda ser: _echo_bericht(ser)   # Diagnose › Neustarts/Abstürze › „Abstürze prüfen“ (USB-Echo/R1)
         _diag_mod_c[:] = [m, mt]
     return _diag_mod_c[0]
 
@@ -70461,7 +70703,7 @@ async def _t_echo_android_leisten(a, ctx):
 
 @_tool("echo_bericht", "Echo/R1 untersuchen, wenn Jarvis dort abstürzt, nicht hört, hängt oder warm wird: der PC mit dem USB-Gerät holt "
        "Absturz-Gründe, Absturz-Puffer, Speicher, Temperatur, Last und Mikrofon-Freigabe per adb und deutet sie (mit Behebung). "
-       "„Warum stürzt Jarvis am Echo ab?“, „Prüf den Spot“, „Echo hört mich nicht“.",
+       "Auch Neustarts des Echo (Grund, Verlauf, was Jarvis behoben hat). „Warum stürzt Jarvis am Echo ab?“, „Warum startet der Echo neu?“, „Prüf den Spot“, „Echo hört mich nicht“.",
        {}, "lesen", group=_SPOTG)
 async def _t_echo_bericht(a, ctx):
     try:

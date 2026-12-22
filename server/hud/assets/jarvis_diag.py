@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 10
+VERSION = 11
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -3871,6 +3871,12 @@ def adb_daten(serial: str) -> dict:
     d["df"] = df[-1] if len(df) > 1 else ""
     up = _sh(serial, "cat /proc/uptime").split()
     d["up"] = float(up[0]) if up and re.fullmatch(r"[0-9.]+", up[0]) else 0
+    # Sven (22.12.): „Der Echo startet immer wieder neu.“ Boot-Grund und Android-Neustarts (dropbox) mitlesen
+    d["boot_grund"] = _sh(serial, "getprop sys.boot.reason").strip()[:80]
+    d["boot_verlauf"] = [x for x in _sh(serial, "getprop persist.sys.boot.reason.history").replace("\\n", "\n").splitlines() if x.strip()][:6]
+    box = _sh(serial, "dumpsys dropbox", 30)
+    d["box"] = {t: len(re.findall(r"\b" + t + r"\b", box)) for t in ("SYSTEM_RESTART", "system_server_crash", "system_server_watchdog",
+                                                                      "system_server_native_crash", "SYSTEM_TOMBSTONE", "SYSTEM_LAST_KMSG")}
     jv = re.search(r"versionName=(\S+)", _sh(serial, "dumpsys package de.devsven.jarvis | grep versionName"))
     d["jarvis"] = jv.group(1) if jv else ""
     d["acc"] = "de.devsven.jarvis" in _sh(serial, "settings get secure enabled_accessibility_services")
@@ -4030,6 +4036,20 @@ def adb_punkte(d: dict) -> list[dict]:
         pts.append(P("ton", "hardware", "Ton-Treiber", "warn", f"{len(ka)} Fehler im Kernel-Protokoll",
                      "Der Ton-Treiber meldet Pufferunterläufe. Das hat nichts mit dem Bild oder dem Flackern zu tun, kann aber Knacken oder Aussetzer machen.",
                      [f"Kernel: {x}" for x in ka[-6:]], afx))
+    if "box" in d or d.get("boot_grund"):
+        bx = d.get("box") or {}
+        soft = sum(int(bx.get(k) or 0) for k in ("SYSTEM_RESTART", "system_server_crash", "system_server_watchdog", "system_server_native_crash"))
+        hart = int(bx.get("SYSTEM_LAST_KMSG") or 0)
+        upm = int(float(d.get("up") or 0) // 60)
+        kurz = 0 < upm < 30
+        pts.append(P("neustarts", "system", "Neustarts", "fehler" if soft or hart else "warn" if kurz else "ok",
+                     f"läuft seit {upm // 60} h {upm % 60} min · Grund des letzten Starts: {d.get('boot_grund') or '?'}"
+                     + (f" · {soft}× Android neu gestartet" if soft else "") + (f" · {hart}× Absturz im Kernel" if hart else ""),
+                     ("Das Gerät ist neu gestartet. Jarvis am PC merkt jeden Neustart über USB, holt den Grund und behebt, was Jarvis selbst "
+                      "verursacht haben kann. Mehr im Fenster Echo Spot › Zustand › „Abstürze prüfen“ oder per Sprache: „Warum startet der Echo neu?“")
+                     if soft or hart or kurz else "Keine Neustarts gefunden.",
+                     [f"Boot-Verlauf: {x}" for x in _lst(d.get("boot_verlauf"))] + [f"{k}: {v}×" for k, v in bx.items() if v],
+                     [_ADB_FX["bericht"]]))
     temps = [t / 1000 if t > 1000 else t for t in _lst(d.get("temps"))]
     if temps:
         mx = max(temps)
@@ -4055,7 +4075,7 @@ def adb_punkte(d: dict) -> list[dict]:
     pts.append(P("logs", "system", "Abstürze und Fehler (Android-Protokoll)", "warn" if crash else "info" if et else "ok",
                  (f"{len([c for c in crash if 'FATAL' in c])} Abstürze" if crash else "Keine Abstürze") + (" · häufigste Fehler: " + ", ".join(f"{t} ({n}×)" for t, n in et[:3]) if et else ""),
                  "Stürzt Jarvis selbst ab, hilft meist ein Neustart der App oder die Akku-Ausnahme. Danach das Protokoll leeren: was dann neu kommt, ist der echte Fehler." if crash else "",
-                 crash[-8:], [_ADB_FX["jarvisneu"], _ADB_FX["doze"], _ADB_FX["logclear"]] if crash or et else []))
+                 crash[-8:], [_ADB_FX["bericht"], _ADB_FX["jarvisneu"], _ADB_FX["doze"], _ADB_FX["logclear"]] if crash or et else [_ADB_FX["bericht"]]))
     pts.append(P("app", "software", "Jarvis-App", "ok" if d.get("jarvis") else "warn", f"Version {d['jarvis']}" if d.get("jarvis") else "nicht installiert",
                  "" if d.get("jarvis") else "Ohne Jarvis-App ist das Gerät nur über USB erreichbar.",
                  [f"Bedienungshilfe (Fernsteuerung ohne USB): {'an' if d.get('acc') else 'aus'}"],
@@ -4082,6 +4102,10 @@ def adb_punkte(d: dict) -> list[dict]:
                  f"Android {pr.get('ro.build.version.release', '?')}" + (f" · LineageOS {pr['ro.lineage.version']}" if pr.get("ro.lineage.version") else "")
                  + f" · {(d.get('up') or 0) / 86400:.1f} Tage an", "", [f"Build: {pr.get('ro.build.display.id', '')}", f"Sicherheitspatch: {pr.get('ro.build.version.security_patch', '')}",
                                                                      f"Speicher /data: {d.get('df', '')}"]))
+    # Sven (22.12.): „Alles muss in der Diagnose klickbar sein.“ Jeder Punkt ohne eigene Behebung bekommt die genaue Prüfung über USB
+    for p in pts:
+        if not p.get("fixes"):
+            p["fixes"] = [dict(_ADB_FX["bericht"], name="Genau prüfen (Abstürze, Neustarts, Wärme, Speicher)")]
     return pts
 
 
@@ -4285,12 +4309,25 @@ _ADB_FX = {
     "logclear": F("logclear", "Protokolle leeren und neu beobachten", "gering",
                   "Leert die Android-Protokolle. Was bei der nächsten Prüfung wieder drinsteht, ist ein echter, aktueller Fehler.",
                   "Alte Einträge sind danach weg (sie werden vorher am PC gesichert).", "Kopie in den Diagnose-Ordner am PC."),
+    "bericht": F("bericht", "Abstürze prüfen", "gering",
+                 "Holt Neustart-Gründe, Abstürze, Temperatur, Speicher und Mikrofon-Stand über USB, deutet sie und behebt, was Jarvis selbst verursacht haben kann.",
+                 "Nur lesen (behebt höchstens Jarvis' eigene Änderungen).", "Nicht nötig."),
     "reboot": F("reboot", "Gerät neu starten", "mittel", "Startet das Android-Gerät neu (adb reboot).",
                 "Das Gerät ist etwa 1 Minute weg. Hardware-Overlays sind danach wieder an.", "", manuell=True),
 }
 
 
+ECHO_BERICHT = None   # setzt der Jarvis-PC (hud_server): Absturz-/Neustart-Bericht für Echo/R1 per USB
+
+
 def adb_fix(serial: str, fid: str) -> dict:
+    if fid == "bericht":
+        if not ECHO_BERICHT:
+            return {"ok": False, "meldung": "Abstürze prüfen geht nur am Jarvis-PC, an dem das Gerät per USB hängt."}
+        r = ECHO_BERICHT(serial)
+        bf = [x for x in r.get("befunde") or [] if x.get("stufe") in ("bad", "warn")]
+        return {"ok": True, "meldung": ("; ".join(x["text"] + (f" → {x['rat']}" if x.get("rat") else "") for x in bf[:5]) or "Nichts Auffälliges.")
+                + f" (Rohdaten: {r.get('datei', '')})"}
     if fid == "killall":
         _sh(serial, "am kill-all")
         return {"ok": True, "meldung": "Hintergrund-Apps beendet."}
