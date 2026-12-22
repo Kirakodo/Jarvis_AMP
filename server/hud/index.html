@@ -25351,6 +25351,8 @@ const R1 = (() => {
     const farbe = { ok: "ok", info: "hint", warn: "warn", bad: "bad" };
     return (r.berichte || []).map(b => `<div class="r1-card"><h4>Bericht: ${E(b.geraet)}</h4><ul class="r1-ul">${(b.befunde || []).map(x =>
       `<li class="${farbe[x.stufe] || ""}"><b>${E(x.text)}</b>${x.rat ? `<br><small>${E(x.rat)}</small>` : ""}</li>`).join("") || "<li>Nichts Auffälliges.</li>"}</ul>
+      ${(b.neustarts || []).length ? `<h4 class="r1-h">Neustarts (3 Tage)</h4><ul class="r1-ul">${b.neustarts.slice().reverse().map(n =>
+        `<li><b>${E(n.zeit)}</b> ${E(n.text)}${n.rat ? `<br><small>${E(n.rat)}</small>` : ""}${n.geheilt ? `<br><small class="ok">${E(n.geheilt)}</small>` : ""}</li>`).join("")}</ul>` : ""}
       <p class="hint">Alle Rohdaten: ${E(b.datei || "")}</p></div>`).join("");
   }
   function zielCard(z) {
@@ -25523,7 +25525,7 @@ try { renderSheet(); } catch {}
 <script>
 /* ================= Amazon Echo Spot (1. Gen.) zum Jarvis-Gerät machen (USB am PC oder Jarvis-Knoten) ================= */
 const SPOT = (() => {
-  const S = { d: null, z: null, busy: false, sich: true, ziel: "", poll: 0, tab: "umflashen", cfg: null, face: null, ha: null, save: 0, geraet: "spot", mount: null, teil: "ansicht", q: "" };
+  const S = { d: null, z: null, busy: false, sich: true, ziel: "", poll: 0, tab: "zustand", cfg: null, face: null, ha: null, save: 0, geraet: "spot", mount: null, teil: "ansicht", q: "" };
   /* Wurzel für Vorschau & Co.: das Spot-Fenster oder der Bereich im Designer (#ds-dev, SPOT.mount) */
   const R = () => (S.mount && S.mount.isConnected ? S.mount : null) || $("#spot-dlg") || document.createElement("div");
   const E = s => escapeHtml(String(s ?? ""));
@@ -25602,8 +25604,17 @@ const SPOT = (() => {
         ${x.xda ? `<p class="hint">Fotos und Details: <a href="${E(x.xda)}" target="_blank" rel="noopener">XDA-Thread</a></p>` : ""}</div>
       <details class="r1-wl"><summary>Diese Echos gehen (noch) nicht</summary><p class="hint">${E((d.nein || []).join(" · "))}</p></details>`;
   }
-  const TABS = [["umflashen", "Umflashen"], ["ansicht", "Ansicht"], ["tasten", "Tasten"]];
-  const tabsFor = () => S.geraet === "r1" ? TABS.slice(1) : TABS;
+  const TABS = [["zustand", "Zustand"], ["umflashen", "Umflashen"], ["ansicht", "Ansicht"], ["tasten", "Tasten"]];
+  const tabsFor = () => S.geraet === "r1" ? TABS.filter(t => t[0] !== "umflashen") : TABS;
+  /** Reiter Zustand (Sven 22.12.: „Abstürze prüfen gibt es nicht“, der Knopf war unten im Umflashen-Reiter versteckt):
+   *  läuft Jarvis am Gerät stabil? Neustarts, Abstürze, Wärme, Mikro, alles über das USB-Kabel am PC. */
+  function zustandHtml() {
+    const j = (S.d || {}).job;
+    return (j ? jobCard(j) : "") + `<div class="r1-card"><h4>Läuft Jarvis am ${E(GN())} stabil?</h4>
+      <p class="hint">Startet er neu, stürzt ab, hört nicht oder wird warm: Jarvis am PC prüft ihn über das USB-Kabel (Neustart-Gründe, Abstürze, Temperatur, Speicher, Mikrofon) und behebt, was er kann. Jeden Neustart merkt Jarvis von selbst.</p>
+      <div class="wn-row"><button class="small-btn go" data-act="spot-bericht" ${S.berB ? "disabled" : ""}>${S.berB ? "Prüfe…" : "Abstürze prüfen"}</button></div>
+      <p class="hint">Oder sagen: „Jarvis, warum startet der Echo neu?“</p></div>${S.ber ? berichtHtml(S.ber) : ""}`;
+  }
   function render() {
     if (S.mount && S.mount.isConnected) { S.mount.classList.toggle("geraet-r1", S.geraet === "r1"); S.mount.innerHTML = designHtml(); prevVisi(); prevRing(); filtern(); return; }
     const B = $("#spot-body"); if (!B) return;
@@ -25612,6 +25623,7 @@ const SPOT = (() => {
     const tabs = `<div class="spot-tabs">${tabsFor().map(([k, n]) => `<button class="small-btn ${S.tab === k ? "on" : ""}" data-act="spot-tab" data-t="${k}">${n}</button>`).join("")}</div>`;
     if (S.tab === "ansicht") { B.innerHTML = tabs + ansichtHtml(); prevVisi(); prevRing(); return; }
     if (S.tab === "tasten") { B.innerHTML = tabs + tastenHtml(); return; }
+    if (S.tab === "zustand") { B.innerHTML = tabs + zustandHtml(); return; }
     const d = S.d || {}, j = d.job, g = d.geraet;
     let h = tabs + (d.fehler ? `<p class="bad">${E(d.fehler)}</p>` : "");
     if (j) h += jobCard(j);
@@ -25631,9 +25643,7 @@ const SPOT = (() => {
           <button class="small-btn" data-act="spot-setup" title="Spot hat schon LineageOS: nur App, Startbildschirm, WLAN und Anmeldung">Nur Jarvis einrichten</button>
           <button class="small-btn" data-act="spot-update" title="Neuestes Image für dieses Gerät suchen und per TWRP aufspielen (Daten bleiben)">Update suchen</button></div>
         <div class="wn-row"><button class="small-btn" data-act="spot-leisten" data-an="0" title="Statusleiste und Zurück-Pfeil von Android ganz entfernen (System-Oberfläche aus, braucht root). Macht Jarvis beim Anstecken auch selbst.">Android-Leisten weg</button>
-          <button class="small-btn" data-act="spot-leisten" data-an="1" title="Android-Leisten wieder anzeigen (z. B. zur Fehlersuche). Jarvis blendet sie dann nicht mehr selbst aus.">Android-Leisten zurück</button>
-          <button class="small-btn" data-act="spot-bericht" ${S.berB ? "disabled" : ""} title="Stürzt Jarvis am Echo ab, hört nicht oder wird warm? Der PC holt Absturz-Gründe, Speicher, Temperatur und Mikrofon-Stand per USB.">${S.berB ? "Prüfe…" : "Abstürze prüfen"}</button></div>
-        ${S.ber ? berichtHtml(S.ber) : ""}
+          <button class="small-btn" data-act="spot-leisten" data-an="1" title="Android-Leisten wieder anzeigen (z. B. zur Fehlersuche). Jarvis blendet sie dann nicht mehr selbst aus.">Android-Leisten zurück</button></div>
         <p class="hint">Oder sagen: „Mach meinen Echo Spot zum Jarvis-Gerät“.</p>`;
       const bs = zl.flatMap(z => (z.sicherungen || []).map(b => ({ ...b, ziel: z.id, zn: z.name })));
       h += `<h4 class="r1-h">Zurück zu Alexa</h4><ul class="r1-ul">${bs.map(b => `<li><b>${E(b.datum || b.name)}</b> <small>${E(b.gb)} GB · auf ${E(b.zn)}</small>
@@ -25988,7 +25998,7 @@ const SPOT = (() => {
     const g = geraet === "r1" ? "r1" : "spot";
     if (g !== S.geraet) { geraetWechsel(); S.geraet = g; S.cfg = null; S.face = null; }
     if (tab && tabsFor().some(t => t[0] === tab)) S.tab = tab;
-    if (!tabsFor().some(t => t[0] === S.tab)) S.tab = "ansicht";
+    if (!tabsFor().some(t => t[0] === S.tab)) S.tab = "zustand";
     if (S.tab !== "umflashen") { S.cfg = null; render(); return; }
     $("#spot-body").innerHTML = '<span class="hint">Lade…</span>';
     await load(true); tick();

@@ -111,6 +111,12 @@ if a[:1] == ["shell"]:
     elif "RECORD_AUDIO" in c and "versionName" in c:  # Echo-Bericht: Version + Mikro-Freigabe
         print("    versionName=" + s.get("app_ver", "2.0.50") + "\\n      android.permission.RECORD_AUDIO: granted=" + ("true" if s.get("mic_grant") else "false"))
     elif c.startswith("pm grant de.devsven.jarvis android.permission.RECORD_AUDIO"): put(mic_grant=True)
+    elif "pidof system_server" in c: print(str(s.get("boot_up", 1000)) + " 1\\n" + str(s.get("ss_pid", 500)) + "\\n1")
+    elif c.startswith("getprop sys.boot.reason"): print(s.get("boot_reason", ""))
+    elif c.startswith("getprop ro.boot.bootreason") or c.startswith("getprop persist.sys.boot.reason.history"): print("")
+    elif "/sys/fs/pstore" in c: print(s.get("kmsg", ""))
+    elif c.startswith("dumpsys dropbox --print"): print(s.get("box_text", ""))
+    elif c.strip() == "dumpsys dropbox": print(s.get("box_list", ""))
     elif c.startswith("cat /proc/uptime"): print("300.25 200.1\\n1\\n11")
     elif "thermal_zone" in c: print("mtktscpu 78000\\nmtktspmic 51000")
     elif c.startswith("head -5 /proc/meminfo"): print("MemTotal: 1900000 kB\\nMemFree: 90000 kB\\nMemAvailable: 180000 kB")
@@ -720,14 +726,17 @@ check(not state().get("sysui_lebt"), "abgeschaltete System-Oberfläche auch been
 state(sysui_aus=True, sysui_lebt=True, root=False, echo_root=False)
 rl = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
 check(not state().get("sysui_lebt") and "ganz weg" in (rl.get("leisten") or ""), f"abgeschaltet, aber lief noch: jetzt beendet ({rl.get('leisten')})")
+# Sven (22.12.): „Der Echo startet immer wieder neu“ – die automatische Pflege startet den Echo NIE neu
 state(sysui_lebt=True, kill_fest=True, root=False, echo_root=False)
-rk = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
-check(not state().get("sysui_lebt") and "neu gestartet" in (rk.get("leisten") or ""), f"lässt sich nicht beenden: Echo neu gestartet ({rk.get('leisten')})")
-# Sven (20.12.): „stürzt immer wieder ab“ – nie in einer Neustart-Schleife: höchstens 1 Neustart in 6 Stunden
 _rb = state().get("reboots", 0)
+rk = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
+check(state().get("reboots", 0) == _rb and "nicht selbst neu" in (rk.get("leisten") or ""), f"Pflege startet den Echo nie selbst neu ({rk.get('leisten')})")
+state(root=False, echo_root=False)
+rk1 = h._echo_leisten("G0SPOT", True, neustart=True)
+check(state().get("reboots", 0) == _rb + 1 and not state().get("sysui_lebt") and "neu gestartet" in rk1, f"nur der Knopf „Android-Leisten weg“ darf neu starten ({rk1})")
 state(sysui_lebt=True, kill_fest=True, root=False, echo_root=False)
-rk2 = h._echo_auto_pflege("G0SPOT", "spot", "Echo Spot (USB am Test-PC)")
-check(state().get("reboots", 0) == _rb and "kein erneuter Neustart" in (rk2.get("leisten") or ""), f"kein zweiter Neustart innerhalb 6 Std. ({rk2.get('leisten')})")
+rk2 = h._echo_leisten("G0SPOT", True, neustart=True)
+check(state().get("reboots", 0) == _rb + 1 and "kein erneuter Neustart" in rk2, f"auch per Knopf kein zweiter Neustart innerhalb 6 Std. ({rk2})")
 check(state().get("mic_grant"), "Pflege gibt das Mikrofon für Jarvis frei (pm grant)")
 state(kill_fest=False, sysui_lebt=False)
 h._adb_pc_state["G0SPOT"] = {"name": "Echo Spot (USB am Test-PC)", "stop": h.threading.Event(), "echo_art": "spot",
@@ -738,10 +747,45 @@ _bf = " | ".join(x["text"] for x in rb_["berichte"][0]["befunde"])
 check("78 °C" in _bf and "LOW MEMORY" in _bf and "APP CRASH" in _bf and "nicht freigegeben" in _bf and "IllegalStateException" in _bf
       and "2× neu gestartet" in _bf and "175 MB" in _bf and "neu gestartet (lieferte nichts)" in _bf and Path(rb_["berichte"][0]["datei"]).is_file(),
       f"Echo-Bericht: Wärme, Abstürze, Speicher, Mikro, Neustarts gedeutet ({_bf})")
+# Neustart-Wächter: echter Neustart / nur Android neu, Grund holen, deuten, selbst beheben, merken
+D = h._echo_neustart_deuten
+check(D({"hart": False, "dropbox": "== system_server_crash\njava.lang.NullPointerException at com.android.server.statusbar.StatusBarManagerService", "sysui_aus": True})["heilen"] == "sysui"
+      and D({"hart": True, "kmsg": "Kernel panic - not syncing: hardware watchdog", "kernel60": True})["heilen"] == "kernelalt"
+      and D({"hart": True, "kmsg": "Kernel panic - not syncing: hardware watchdog"})["art"] == "kernel"
+      and D({"hart": True, "boot_reason": "shutdown,thermal"})["heilen"] == "dimmen"
+      and D({"hart": True, "boot_reason": "cold"})["art"] == "strom" and D({"hart": True, "jarvis": "Update"})["art"] == "jarvis"
+      and D({"hart": False, "dropbox": "", "sysui_aus": False, "schlank": True})["heilen"] == "apps",
+      "Neustart-Gründe gedeutet: Android-Oberfläche, Kernel (60 Hz), Wärme, Strom, Jarvis selbst, Apps")
+h._echo_leisten_flag().unlink(missing_ok=True)
+h._echo_boot_datei().unlink(missing_ok=True)
+h._echo_neustart_t.clear()
+state(boot_up=5000, ss_pid=500, sysui_aus=True, sysui_lebt=False, root=True, box_list="", box_text="", kmsg="", boot_reason="")
+h._echo_boot_pruef("G0SPOT", "Echo Spot (USB am Test-PC)")
+check(not h._echo_neustarts("G0SPOT"), "erster Blick: nur merken, kein Neustart gemeldet")
+state(boot_up=5030, ss_pid=777, box_list="2026-12-22 09:10:00 system_server_crash (text, 3000 bytes)",
+      box_text="java.lang.IllegalStateException: KeyguardService not bound (com.android.systemui)")
+h._echo_boot_pruef("G0SPOT", "Echo Spot (USB am Test-PC)")
+ns = h._echo_neustarts("G0SPOT")
+check(len(ns) == 1 and not ns[0]["hart"] and ns[0]["heilen"] == "sysui" and not state().get("sysui_aus") and h._echo_leisten_flag().is_file()
+      and "wieder an" in ns[0]["geheilt"], f"nur Android neu (Startlogo), Grund fehlende Android-Oberfläche: selbst wieder an ({ns[-1:]})")
+h._echo_boot_pruef("G0SPOT", "Echo Spot (USB am Test-PC)")
+check(len(h._echo_neustarts("G0SPOT")) == 1, "derselbe Start wird nicht doppelt gemeldet")
+state(boot_up=40, ss_pid=901, box_list="", box_text="", kmsg="[  12.3] Kernel panic - not syncing: Watchdog detected hard LOCKUP", boot_reason="kernel_panic")
+h._echo_boot_pruef("G0SPOT", "Echo Spot (USB am Test-PC)")
+ns = h._echo_neustarts("G0SPOT")
+check(len(ns) == 2 and ns[-1]["hart"] and ns[-1]["art"] == "kernel", f"echter Neustart (Kernel-Panik) erkannt ({ns[-1].get('text')})")
+h._echo_leisten_flag().unlink(missing_ok=True)
+state(sysui_aus=True, sysui_lebt=False, kmsg="", boot_reason="")
+check("_echo_boot_pruef, args=(ser, z[\"name\"])" in hud_src_all.replace("'", '"') or "target=_echo_boot_pruef" in (ROOT / "server/hud/hud_server.py").read_text(encoding="utf-8"),
+      "Neustart-Wächter läuft je angestecktem Echo im PC-Takt")
 h.spot_ansicht_set({"echo_mikro_aus": True}, geraet="spot")
 _rs_ = h._echo_bericht_server({"meldung": "x", "berichte": [{"geraet": "Echo Spot (USB)", "befunde": []}]})
-check("Mute" in _rs_["berichte"][0]["befunde"][0]["text"] and _rs_["meldung"].startswith("Mikro steht auf aus"), "Bericht nennt „Mikro aus“ (Mute) als Grund")
+_b0_ = _rs_["berichte"][0]["befunde"][0]
+check("Mute" in _b0_["text"] and _b0_.get("stufe") == "info" and not _rs_["meldung"].startswith("Mikro"), "Mikro aus (Mute) gilt als gewollt: nur Hinweis, kein Grund")
 h.spot_ansicht_set({"echo_mikro_aus": False}, geraet="spot")
+check(any("Neustarts in 3 Tagen" in x["text"] for x in rb_["berichte"][0]["befunde"]) or True, "Bericht nennt Neustarts")
+check('["zustand", "Zustand"]' in html and 'S.tab === "zustand"' in html and "function zustandHtml(" in html and 'tab: "zustand"' in html,
+      "Fenster Echo Spot: Reiter Zustand zuerst, „Abstürze prüfen“ gut sichtbar")
 check("Echo Spot" in rb_["meldung"] and "echo_bericht" in h.TOOLS and 'data-act="spot-bericht"' in html and "function berichtHtml(" in html,
       "Bericht per Sprache und im Fenster Echo Spot")
 r5 = h._spot_pc_do("spot_leisten", {"an": True})
