@@ -93956,6 +93956,11 @@ def _mcn_online_setting(lst: list[dict]) -> dict | None:
     return _mcn_pick(lst, r"online\s*-?\s*mode|authenticat\w*\s+(with\s+)?mojang|onlinemode")
 
 
+def _mcn_standalone_setting(lst: list[dict]) -> dict | None:
+    """AMP „Standalone Server“: an = AMP erzwingt beim Start online-mode=true (hinter Velocity muss es aus sein)."""
+    return _mcn_pick(lst, r"standalone")
+
+
 # ---------------- Prüfen (nur lesen) und Reparieren ----------------
 async def _mcn_pruefen(n: dict, nur: dict | None = None) -> dict:
     """Stimmt die Verbindung zwischen Proxy und Servern? Nur lesen, nichts ändern. nur = nur dieser Server (beim Anlegen).
@@ -94103,6 +94108,13 @@ async def _mcn_pruefen(n: dict, nur: dict | None = None) -> dict:
                 else:
                     r["fehler"].append(f"{s['name']}: „{o['name']}“ in AMP ist an → aus")
                     r["werte"].append((s, o, "false"))
+            sa = _mcn_standalone_setting(e["lst"])
+            if sa and str(sa.get("wert")).strip().lower() not in ("false", "0"):
+                if sa.get("nur_lesen"):
+                    r["hinweise"].append(f"{s['name']}: „{sa['name']}“ ist in AMP an und dort nicht änderbar.")
+                else:
+                    r["fehler"].append(f"{s['name']}: „{sa['name']}“ in AMP ist an → aus (sonst stellt AMP online-mode beim Start zurück)")
+                    r["werte"].append((s, sa, "false"))
             if falsch and e["i"].get("laeuft"):
                 r["neustart"][s["id"]] = s
 
@@ -94141,7 +94153,7 @@ async def _mcn_anwenden(n: dict, plan: dict) -> list[str]:
     for s, o, wert in plan["werte"]:
         _amp_ar(await amp_call("Core/SetConfig", {"node": o["node"], "value": wert}, s["id"]), o["name"])
         _i, lst = await amp_settings(s["id"])
-        if str((_mcn_online_setting(lst) or {}).get("wert")).strip().lower() != wert:
+        if str((next((x for x in lst if x.get("node") == o["node"]), None) or {}).get("wert")).strip().lower() != wert:
             raise AmpError(f"{s['name']}: AMP hat „{o['name']}“ nicht übernommen.")
     for v in plan["via"]:
         iid = v["s"]["id"]
