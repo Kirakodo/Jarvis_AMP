@@ -1862,24 +1862,37 @@ Instanzen und Adressen landen im Gehirn (abschaltbar).
 ## Minecraft-Netzwerk (Proxy + Hub + Spiele-Server)
 
 Jarvis bedient ein vorhandenes Minecraft-Netzwerk (Velocity-Proxy, Hub, Spiele-Server als AMP-Instanzen) direkt über AMP.
-Jarvis kann dort nur das, was hier steht. **Alles andere geht nur auf devsven.de unter Netzwerk** (Plugins, Vorlagen speichern, Hub wechseln,
+Jarvis kann dort nur das, was hier steht. **Alles andere geht nur auf devsven.de unter Netzwerk** (andere Plugins, Vorlagen speichern, Hub wechseln,
 Server entfernen, erlaubte Versionen, Einstellungen). Neue Server aus `[servers]` in `velocity.toml` nimmt Jarvis von selbst in seine Liste auf.
 
 - **Ansehen:** „Wie läuft das Minecraft-Netzwerk?“, „Zeig die Konsole von Hub im Minecraft-Netzwerk“.
 - **Starten, stoppen, neu starten:** „Starte das Minecraft-Netzwerk“ (Proxy zuletzt), „Stoppe das Minecraft-Netzwerk“ (Proxy zuerst),
-  „Starte Skyblock im Minecraft-Netzwerk neu“. Ein Start ändert keine Datei. Fehlt die EULA-Zustimmung oder benutzt AMP einen anderen Port
+  „Starte Skyblock im Minecraft-Netzwerk neu“. Vor dem Start prüft Jarvis nur die Via-Plugins (siehe unten), sonst ändert ein Start nichts. Fehlt die EULA-Zustimmung oder benutzt AMP einen anderen Port
   als der Proxy, sagt Jarvis es nur.
 - **Hart beenden:** „Beende Skyblock im Minecraft-Netzwerk hart“ (nur einzelne Server).
-- **Update:** „Aktualisiere das Minecraft-Netzwerk“ (Paper, Purpur, Velocity; keine Plugins).
+- **Update:** „Aktualisiere das Minecraft-Netzwerk“ (Paper, Purpur, Velocity). Solange die Server aus sind, werden auch die Via-Plugins geprüft, andere
+  Plugins nicht. Danach trägt Jarvis die neue Version im Proxy ein.
 - **Backup:** „Mach ein Backup vom Minecraft-Netzwerk“, „Sichere den Server Hub im Minecraft-Netzwerk“.
 - **Neuer Server:** „Füge den Server Skyblock zum Minecraft-Netzwerk hinzu“, „… aus Vorlage Survival …“ (vorhandene AMP-Vorlage), „… mit Purpur …“.
   Hub wird er nur, wenn du es sagst: „Füge den Server Lobby als Hub zum Minecraft-Netzwerk hinzu“. Jarvis legt die Instanz an, wählt einen freien Port,
-  stimmt der EULA zu, verbindet sie mit dem Proxy, startet sie und liest nach, ob alles stimmt. Haben alle anderen Spielserver ViaVersion, ViaBackwards
-  und ViaRewind, bekommt der neue dieselben Dateien. Danach auf devsven.de unter Netzwerk > Übersicht > Einstellungen dazunehmen und dort
+  stimmt der EULA zu, verbindet sie mit dem Proxy, startet sie und liest nach, ob alles stimmt. Er bekommt immer
+  ViaVersion, ViaBackwards und ViaRewind. Danach auf devsven.de unter Netzwerk > Übersicht > Einstellungen dazunehmen und dort
   das Plugin Devsven_System installieren.
 - **Reparieren:** „Repariere das Minecraft-Netzwerk“. Jarvis liest erst nur und zeigt, was falsch ist, was geändert wird und welche Server neu starten müssen.
-  Nach deinem Ja ändert Jarvis nur die falschen Stellen (Proxy-Modus, Server-Liste, Schlüssel, Online-Modus), sichert jede Datei vorher daneben
-  (`.jarvis-<Zeit>.bak`) und prüft danach noch einmal. RAM, Server-Typ und Plugins bleiben. Der vorhandene Schlüssel im Proxy wird nie ersetzt.
+  Nach deinem Ja ändert Jarvis nur die falschen Stellen (Proxy-Modus, Server-Liste, Schlüssel, Online-Modus, Via-Plugins), sichert jede Datei vorher daneben
+  (`.jarvis-<Zeit>.bak`) und prüft danach noch einmal. RAM, Server-Typ und andere Plugins bleiben. Der vorhandene Schlüssel im Proxy wird nie ersetzt.
+- **Via-Plugins (von selbst):** ViaVersion, ViaBackwards und ViaRewind liegen immer aktuell auf dem Proxy und auf jedem Paper- und Purpur-Server, damit Spieler
+  mit älteren und neueren Minecraft-Versionen reinkommen. Jarvis prüft vor jedem Start eines ausgeschalteten Servers, kurz nach dem eigenen Start und alle 12 Stunden.
+  - Laufende Server ändert Jarvis nur, wenn im ganzen Netzwerk niemand spielt, und startet sie dann neu (Proxy zuletzt). Spielt jemand oder ist die Spielerzahl
+    unbekannt, versucht Jarvis es alle 30 Minuten wieder. Ausgeschaltete Server startet Jarvis dafür nie.
+  - Quelle ist Modrinth (nur fertige Versionen, Prüfsumme geprüft). ViaVersion und ViaBackwards haben immer dieselbe Nummer. Neuere Dateien bleiben, alte kommen in den
+    AMP-Papierkorb. Ist Modrinth nicht erreichbar, nimmt Jarvis Fehlendes von einem anderen Server des Netzwerks.
+  - In der `config.yml` von ViaVersion leert Jarvis `block-versions` und `block-protocols`. Welche Versionen rein dürfen, stellst du nur auf devsven.de ein. Auf dem
+    Proxy gilt dazu `velocity-ping-interval: 60` und `velocity-ping-save: true`.
+  - Startet ein Server mit der neuen Version nicht, holt Jarvis die vorigen Dateien zurück, startet einmal neu und schickt dir eine Meldung. Dieselbe Version versucht
+    Jarvis danach nur noch, wenn du „Repariere das Minecraft-Netzwerk“ sagst.
+  - „Sind die Via-Plugins aktuell?“ nennt den Stand je Server, im Fenster steht er unter jedem Server. Einen Start über das AMP-Panel oder devsven.de merkt Jarvis erst
+    bei der nächsten Prüfung.
 - **Spieler ansehen:** „Wer spielt gerade?“, „Wer ist gebannt?“, „Wer steht auf der Whitelist?“.
 - **Kicken, bannen, entbannen:** „Kicke Max wegen Spam“, „Banne Max für 7 Tage wegen Griefing“, „Banne Max“ (dauerhaft), „Entbanne Max“.
   Das läuft über das Plugin Devsven_System auf dem Proxy und gilt im ganzen Netzwerk. Läuft das Plugin nicht oder kennt es den Spieler nicht, sagt Jarvis

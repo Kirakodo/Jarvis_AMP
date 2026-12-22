@@ -37753,6 +37753,7 @@ class AmpFrage(AmpError):
 _mcn_dev: contextvars.ContextVar[str | None] = contextvars.ContextVar("mcn_dev", default=None)
 _mcn_ok: contextvars.ContextVar[bool] = contextvars.ContextVar("mcn_ok", default=False)
 _mcn_frei: contextvars.ContextVar[bool] = contextvars.ContextVar("mcn_frei", default=False)
+_mcn_via_frei: contextvars.ContextVar[bool] = contextvars.ContextVar("mcn_via_frei", default=False)  # nur Via-Dateien, siehe _mcn_via_erlaubt
 
 
 def _amp_no_session(j) -> bool:
@@ -37833,6 +37834,8 @@ async def amp_call(method: str, args: dict | None = None, iid: str = "", timeout
     JEDER AMP-Aufruf geht hier durch, auch amp_api: _mcn_wache schützt die Server des Minecraft-Netzwerks."""
     method = _re.sub(r"^/?(?:API/)?", "", str(method or "").strip()).strip("/")
     await _mcn_wache(method, args or {}, iid or "")
+    if iid and method.lower() == "core/start":
+        await _mcn_via_vor_start(iid)  # Server im Minecraft-Netzwerk: Via-Plugins prüfen, solange er noch aus ist
     return await _amp_send(method, args, iid, timeout)
 
 
@@ -38163,7 +38166,9 @@ async def amp_action(name: str, aktion: str, selbst_ok: bool = False) -> dict:
     elif act in ("suspend", "unsuspend"):
         _amp_ar(await amp_call("ADSModule/SetInstanceSuspended", {"InstanceName": i["iname"], "Suspended": act == "suspend"}), i["name"])
     _amp_cache["t"] = 0
-    return {"ok": True, "instanz": i["name"], "meldung": note + f"{i['name']} {_AMP_DONE.get(act, act)}."}
+    via = _mcn_via_txt.pop(iid, "") if act == "start" else ""
+    return {"ok": True, "instanz": i["name"], "meldung": note + f"{i['name']} {_AMP_DONE.get(act, act)}." + (f" {via}" if via else ""),
+            **({"via": via} if via else {})}
 
 
 # ---------------- Konsole ----------------
@@ -93209,7 +93214,7 @@ async def _chat_context(hist: list[dict], text: str, dev: str) -> str:  # noqa: 
 #  - Zentrale Sperre: _mcn_wache in amp_call. Kein Werkzeug, keine Schnittstelle, kein Sprachbefehl kommt daran vorbei.
 #    Ausgenommen sind nur die festen Abläufe (_mcn_frei). Lesen bleibt erlaubt.
 #  - Ändern darf nur der Inhaber (nicht über Discord, SMS, Telefon, Home Assistant, erkannte andere Personen).
-#  - Ein Start ist nur ein Start: keine Datei, kein Port, kein Plugin wird dabei geändert.
+#  - Vor einem Start werden nur die drei Via-Plugins und ihre config.yml geprüft, sonst ändert ein Start nichts.
 #  - Was in den Dateien auf dem Server steht, hat Vorrang. Neue Server in [servers] der velocity.toml nimmt Jarvis dazu.
 #  - Sicherheit: Velocity "modern forwarding" mit geheimem Schlüssel in jedem Server (paper-global.yml), Spiele-Server
 #    im Offline-Modus. Instanzen im Host-Netz, damit der Proxy die Server über 127.0.0.1 erreicht.
@@ -93394,7 +93399,7 @@ async def _mcn_wache(method: str, args: dict, iid: str = "") -> None:
         if not betroffen:
             return  # anderer AMP-Server oder Panel: wie immer
     _mcn_nur_inhaber()
-    if _mcn_frei.get():
+    if _mcn_frei.get() or (_mcn_via_frei.get() and _mcn_via_erlaubt(method, args)):
         return
     wer = "alle AMP-Instanzen" if len(betroffen) > 1 else str(betroffen[0].get("name") or "Der Server")
     darf = _MCN_DARF.get(method.lower())
@@ -93954,8 +93959,9 @@ def _mcn_online_setting(lst: list[dict]) -> dict | None:
 # ---------------- Prüfen (nur lesen) und Reparieren ----------------
 async def _mcn_pruefen(n: dict, nur: dict | None = None) -> dict:
     """Stimmt die Verbindung zwischen Proxy und Servern? Nur lesen, nichts ändern. nur = nur dieser Server (beim Anlegen).
-    Ergebnis: fehler (Texte), dateien {(iid, pfad): (alt, neu)}, werte [(server, einstellung, wert)], neustart {iid: server}, neu_laden, hinweise, aus."""
-    r: dict = {"fehler": [], "dateien": {}, "werte": [], "neustart": {}, "neu_laden": False, "hinweise": [], "aus": []}
+    Ergebnis: fehler (Texte), dateien {(iid, pfad): (alt, neu)}, werte [(server, einstellung, wert)], via [Prüfungen], neustart {iid: server}, neu_laden,
+    hinweise, aus."""
+    r: dict = {"fehler": [], "via": [], "dateien": {}, "werte": [], "neustart": {}, "neu_laden": False, "hinweise": [], "aus": []}
     tok = _mcn_frei.set(True)  # nur, um den Schlüssel vergleichen zu können; hier wird nichts geschrieben
     try:
         px = n["proxy"]
@@ -94099,6 +94105,24 @@ async def _mcn_pruefen(n: dict, nur: dict | None = None) -> dict:
                     r["werte"].append((s, o, "false"))
             if falsch and e["i"].get("laeuft"):
                 r["neustart"][s["id"]] = s
+
+        # --- Via-Plugins ---
+        via_neu = await _mcn_via_neueste()
+        for s in [e["s"] for e in stand] + ([] if nur else [px]):
+            try:
+                v = await _mcn_via_pruefen(n, s, via_neu, trotz_sperre=True)
+            except AmpError as exc:
+                r["hinweise"].append(f"{s['name']}: Via nicht geprüft ({str(exc)[:120]}).")
+                continue
+            if v["tun"]:
+                r["via"].append(v)
+                r["fehler"] += [f"{s['name']}: {x}" for x in v["fehler"]]
+                if v["an"]:
+                    r["neustart"][s["id"]] = s
+            if v["fehlt"] and not v["schreiben"]:
+                r["hinweise"].append(f"{s['name']}: {', '.join(v['fehlt'])} fehlt, Modrinth ist gerade nicht erreichbar.")
+        if via_neu is None:
+            r["hinweise"].append("Ob die Via-Plugins aktuell sind, weiß ich nicht: Modrinth ist nicht erreichbar.")
         if px["id"] in r["neustart"] and not pi.get("laeuft"):
             r["neustart"].pop(px["id"])
         r["neu_laden"] = r["neu_laden"] and bool(pi.get("laeuft")) and px["id"] not in r["neustart"]
@@ -94119,6 +94143,16 @@ async def _mcn_anwenden(n: dict, plan: dict) -> list[str]:
         _i, lst = await amp_settings(s["id"])
         if str((_mcn_online_setting(lst) or {}).get("wert")).strip().lower() != wert:
             raise AmpError(f"{s['name']}: AMP hat „{o['name']}“ nicht übernommen.")
+    for v in plan["via"]:
+        iid = v["s"]["id"]
+        async with _amp_locks.setdefault("via:" + iid.lower(), asyncio.Lock()):
+            merk = await _mcn_via_tauschen(v)
+        _mcn_via_lage_setzen(iid, sperre=[])  # mit Svens Ja darf auch eine gesperrte Version noch einmal ran
+        if iid in plan["neustart"]:
+            _mcn_via_tausch[iid] = merk
+        if merk["bak"]:
+            baks.append(merk["bak"])
+        event(f"Minecraft-Netzwerk: Via-Plugins auf {v['s']['name']}: " + "; ".join(v["fehler"]))
     _mcn_store(n)
     return baks
 
@@ -94133,6 +94167,7 @@ async def _mcn_neustarten(n: dict, plan: dict) -> list[str]:
             p = await _mcn_check_up(s)
         except AmpError as exc:
             p = f"{s['name']}: {exc}"
+        p = await _mcn_via_nachsehen(n, s, p)
         if p:
             out.append(p.lstrip("⚠ "))
     if plan["neu_laden"]:
@@ -94400,7 +94435,7 @@ async def _mcn_ports_pruefen(n: dict) -> list[str]:
 
 
 async def _mcn_power(n: dict, aktion: str) -> list[str]:
-    """Start: Hub und Spiele-Server zuerst (Start wird geprüft), Proxy zuletzt. Stop: Proxy zuerst. Ändert keine Datei."""
+    """Start: Hub und Spiele-Server zuerst (Start wird geprüft), Proxy zuletzt. Stop: Proxy zuerst. Ändert höchstens Via (vor dem Start)."""
     out: list[str] = []
     if aktion != "start":
         for s in [n["proxy"]] + n["server"]:
@@ -94415,11 +94450,12 @@ async def _mcn_power(n: dict, aktion: str) -> list[str]:
 
     async def start_one(s: dict) -> None:
         try:
-            out.append((await amp_action(s["id"], "start")).get("meldung", ""))
+            r = await amp_action(s["id"], "start")
+            out.append(f"⚠ {s['name']}: {r['via']}" if r.get("via") else r.get("meldung", ""))
         except AmpError as exc:
             out.append(f"⚠ {s['name']}: {exc}")
             return
-        p = await _mcn_check_up(s)
+        p = await _mcn_via_nachsehen(n, s, await _mcn_check_up(s))
         if p:
             out.append(p)
     await asyncio.gather(*(start_one(s) for s in n["server"]))
@@ -94446,6 +94482,7 @@ async def mcn_power(name: str, aktion: str) -> dict:
 
     async def job():
         _mcn_ok.set(True)
+        _mcn_via_flow.set(True)
         if a == "restart":
             _mcn_job_step("Stoppe alles (Proxy zuerst)", 10)
             r = [x for x in await _mcn_power(n, "stop") if x.startswith("⚠")]
@@ -94473,12 +94510,12 @@ async def mcn_server_power(netz: str, server: str, aktion: str) -> dict:
         return await amp_hardkill(s["id"], False)
     r = await amp_action(s["id"], a)
     p = await _mcn_check_up(s, 20) if a == "start" else ""
-    return {"ok": not p, "meldung": p.lstrip("⚠ ") or r.get("meldung") or f"{s['name']}: {a}"}
+    return {"ok": not p, "meldung": (p.lstrip("⚠ ") + (" " + r["via"] if r.get("via") else "") if p else "") or r.get("meldung") or f"{s['name']}: {a}"}
 
 
 async def mcn_update(netz: str = "", server: str = "") -> dict:
     """Server-Software (Paper, Purpur, Velocity) aktualisieren: stoppen, Update in AMP, wieder starten (nur was vorher lief).
-    Plugins (Via, Geyser …) fasst Jarvis nicht an, die pflegt devsven.de."""
+    Solange sie aus sind, werden auch die Via-Plugins geprüft. Andere Plugins (Geyser …) pflegt devsven.de."""
     _mcn_nur_inhaber()
     n = _mcn_get(netz)
     ziele = [_mcn_member(n, server)] if server else list(n.get("server") or []) + [n["proxy"]]
@@ -94489,6 +94526,7 @@ async def mcn_update(netz: str = "", server: str = "") -> dict:
 
     async def job():
         _mcn_ok.set(True)
+        _mcn_via_flow.set(True)
         notes: list[str] = []
         lief = [s["id"] for s in ziele if (await amp_find(s["id"])).get("laeuft")]
         for s in reversed(ziele):  # Proxy zuerst zu
@@ -94510,6 +94548,12 @@ async def mcn_update(netz: str = "", server: str = "") -> dict:
                     h = await _mcn_update_app(await amp_find(s["id"]))
                     if h:
                         notes.append(h)
+                if s["id"] not in lief:  # bleibt aus. Die anderen prüft gleich der Start
+                    g = await _mcn_via_vor_start(s["id"])
+                    _mcn_via_tausch.pop(s["id"], None)
+                    _mcn_via_txt.pop(s["id"], None)
+                    if g:
+                        notes.append(f"{s['name']}: {g}.")
             except Exception as exc:  # noqa: BLE001 - die anderen trotzdem aktualisieren und wieder starten
                 notes.append(f"{s['name']}: nicht aktualisiert ({str(exc)[:120]}).")
         _amp_cache["t"] = 0
@@ -94517,8 +94561,12 @@ async def mcn_update(netz: str = "", server: str = "") -> dict:
             if s["id"] in lief:
                 _mcn_job_step(f"Starte {s['name']}", 85)
                 try:
-                    await amp_action(s["id"], "start")
-                    p = await _mcn_check_up(s)
+                    r = await amp_action(s["id"], "start")
+                    if r.get("via"):
+                        notes.append(f"{s['name']}: {r['via']}")
+                    p = await _mcn_via_nachsehen(n, s, await _mcn_check_up(s))
+                    if not p and s is not n["proxy"] and not await _mcn_reach(n, [s]):
+                        await _mcn_via_eintragen(n, s)
                 except AmpError as exc:
                     p = f"{s['name']}: {exc}"
                 if p:
@@ -94572,9 +94620,10 @@ async def mcn_status(name: str = "", force: bool = True) -> dict:
     out = []
     for n in nets:
         def row(s, n=n):
-            i = lst.get(s["id"]) or {}
+            i, via = lst.get(s["id"]) or {}, _mcn_via_lage(s["id"])
             return {**s, "da": bool(i), "laeuft": bool(i.get("laeuft")), "zustand": i.get("zustand") or "in AMP nicht gefunden",
-                    "spieler": i.get("spieler"), "spieler_max": i.get("spieler_max"), "cpu": i.get("cpu"), "ram_mb": i.get("ram_mb")}
+                    "spieler": i.get("spieler"), "spieler_max": i.get("spieler_max"), "cpu": i.get("cpu"), "ram_mb": i.get("ram_mb"),
+                    "via": via.get("text") or "Via noch nicht geprüft", "via_stand": via.get("stand") or ""}
         p = row(n["proxy"]) if n.get("proxy") else None
         sv = [row(s) for s in n.get("server") or []]
         host = _urlparse((_amp_conf() or {}).get("url", "")).hostname or ""
@@ -94598,43 +94647,663 @@ async def mcn_templates() -> list[dict]:
             for t in (j if isinstance(j, list) else []) if isinstance(t, dict)]
 
 
-# ---------------- Neuer Server: gleiche Via-Plugins, Version im Proxy ----------------
-_MCN_VIA = _re.compile(r"^(viaversion|viabackwards|viarewind)(?:[-_ ]?v?\d[^/]*)?\.jar$", _re.I)
+# ---------------- Via-Plugins (Sven 22.12.): ViaVersion, ViaBackwards, ViaRewind immer aktuell auf Proxy und jedem Paper/Purpur ----------------
+#  - Ein fester Ablauf: _mcn_via_pruefen (nur lesen) -> _mcn_via_tauschen (schreiben, nachlesen, Altes in den AMP-Papierkorb).
+#    Er läuft vor jedem Start (amp_call → _mcn_via_vor_start), alle 12 h ohne Spieler (_mcn_via_loop), beim Anlegen, Update und Reparieren.
+#  - An der Sperre vorbei darf er nur diese drei Dateien und die config.yml von ViaVersion (_mcn_via_erlaubt).
+#  - Quelle ist Modrinth, nur „release“, sha512 geprüft. Nie zurückstufen. Welche Versionen rein dürfen, steht nur auf devsven.de.
+_MCN_VIA = _re.compile(r"^(viaversion|viabackwards|viarewind)(?:[-_ ]?v?(\d[^/]*))?\.jar$", _re.I)
+_MCN_VIA_NAMEN = {"viaversion": "ViaVersion", "viabackwards": "ViaBackwards", "viarewind": "ViaRewind"}
+MCN_VIA_TAKT = 12 * 3600
+_mcn_via_cache: dict = {"t": 0.0, "neu": None}
+_mcn_via_jars: dict[str, tuple[float, bytes]] = {}  # sha512 -> (Zeit, Datei), nur für kurze Zeit (mehrere Server nacheinander)
+_mcn_via_tausch: dict[str, dict] = {}  # Instanz -> vorige Dateien, bis der Server mit den neuen läuft
+_mcn_via_txt: dict[str, str] = {}      # Instanz -> warum Via vor dem Start nicht ging
+_mcn_via_flow: contextvars.ContextVar[bool] = contextvars.ContextVar("mcn_via_flow", default=False)  # der Ablauf prüft den Start selbst
+_mcn_via_aus: contextvars.ContextVar[bool] = contextvars.ContextVar("mcn_via_aus", default=False)    # Start ohne Via-Prüfung (nach dem Zurückholen)
 
 
-async def _mcn_via_mitgeben(n: dict, e: dict) -> list[str]:
-    """Haben alle anderen (laufenden) Spielserver ViaVersion, ViaBackwards und ViaRewind, bekommt der neue dieselben Dateien."""
-    async def jars(iid: str) -> dict:
+class McnViaNetz(AmpError):
+    """Modrinth nicht erreichbar."""
+
+
+def _mcn_via_lage(iid: str) -> dict:
+    d = _kv_get("mc_via", {})
+    return dict((d if isinstance(d, dict) else {}).get(str(iid).lower()) or {})
+
+
+def _mcn_via_lage_setzen(iid: str, **neu) -> None:
+    d = _kv_get("mc_via", {})
+    d = d if isinstance(d, dict) else {}
+    d[str(iid).lower()] = {**(d.get(str(iid).lower()) or {}), **neu}
+    _kv_set("mc_via", d)
+
+
+def _mcn_via_v(text: str) -> tuple:
+    """Versionsnummer zum Vergleichen. Vorab-Stände (SNAPSHOT, beta …) sind älter als die fertige Version."""
+    m = _re.search(r"(\d+(?:\.\d+)*)(.*)", str(text or ""))
+    if not m:
+        return ()
+    z = [int(x) for x in m.group(1).split(".")][:5]
+    return (*z, *[0] * (5 - len(z)), 0 if _re.search(r"snapshot|alpha|beta|rc|pre|dev", m.group(2), _re.I) else 1)
+
+
+async def _mcn_via_liste(art: str) -> list:
+    """Alle Versionen eines Via-Plugins von Modrinth."""
+    try:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=True, headers={"User-Agent": "Jarvis-AMP/1.0"}) as cl:
+            r = await cl.get(f"https://api.modrinth.com/v2/project/{art}/version", params={"loaders": '["velocity"]'})
+        j = r.json() if r.status_code < 400 else None
+    except Exception as exc:  # noqa: BLE001
+        raise McnViaNetz(f"Modrinth nicht erreichbar ({_err_name(exc)})") from exc
+    if not isinstance(j, list) or not j:
+        raise McnViaNetz(f"Modrinth liefert nichts zu {_MCN_VIA_NAMEN[art]}")
+    return j
+
+
+async def _mcn_via_neueste(alter: float = 600) -> dict | None:
+    """Was auf jeden Server gehört: {art: {datei, version, v, url, sha512}}. ViaVersion und ViaBackwards immer mit gleicher Nummer.
+    None = Modrinth nicht erreichbar."""
+    async with _amp_locks.setdefault("via:liste", asyncio.Lock()):
+        if time.time() - _mcn_via_cache["t"] < (alter if _mcn_via_cache["neu"] else min(alter, 120)):
+            return _mcn_via_cache["neu"]
+        alle: dict[str, dict] = {}
         try:
-            _i, lst = await amp_files(iid, "plugins")
-        except AmpError:
-            if await _mcn_gibt_es(iid, "plugins"):
-                raise
-            return {}
-        return {m.group(1).lower(): f["name"].rsplit("/", 1)[-1] for f in lst if (m := _MCN_VIA.match(f["name"].rsplit("/", 1)[-1]))}
-    quellen = []
-    for s in n["server"]:
-        if s["id"] != e["id"]:
-            i = await amp_find(s["id"])
-            if i.get("instanz_an"):
-                quellen.append((s, await jars(s["id"])))
-    if not quellen or not all(len(j) == 3 for _s, j in quellen):
-        return []
-    hat, (src, dateien) = await jars(e["id"]), quellen[0]
-    if len(hat) < 3 and not await _mcn_gibt_es(e["id"], "plugins"):
-        await amp_call("FileManagerPlugin/CreateDirectory", {"NewPath": "plugins"}, e["id"])
-    neu = []
-    for art, datei in dateien.items():
-        if art in hat:
+            for art in _MCN_VIA_NAMEN:
+                alle[art] = {}
+                for x in await _mcn_via_liste(art):
+                    if not isinstance(x, dict) or x.get("version_type") != "release" or not {"velocity", "paper"} <= set(x.get("loaders") or []):
+                        continue
+                    fl = [f for f in x.get("files") or [] if isinstance(f, dict)]
+                    f = next((f for f in fl if f.get("primary")), fl[0] if fl else {})
+                    m, sha = _MCN_VIA.match(str(f.get("filename") or "")), str((f.get("hashes") or {}).get("sha512") or "").lower()
+                    v = _mcn_via_v(m.group(2)) if m and m.group(2) else ()
+                    if not v or not v[-1] or m.group(1).lower() != art or not _re.fullmatch(r"[0-9a-f]{128}", sha) \
+                            or not str(f.get("url") or "").startswith("https://cdn.modrinth.com/"):
+                        continue
+                    alle[art].setdefault(v, {"art": art, "datei": f["filename"], "version": m.group(2), "v": v, "url": f["url"], "sha512": sha})
+            paar = set(alle["viaversion"]) & set(alle["viabackwards"])
+            if not paar or not alle["viarewind"]:
+                raise McnViaNetz("Modrinth nennt keine passende Via-Version")
+            v = max(paar)
+            neu = {"viaversion": alle["viaversion"][v], "viabackwards": alle["viabackwards"][v], "viarewind": alle["viarewind"][max(alle["viarewind"])]}
+        except McnViaNetz as exc:
+            event(f"Minecraft-Netzwerk: Via-Plugins: {exc}")
+            neu = None
+        _mcn_via_cache.update(t=time.time(), neu=neu)
+        return neu
+
+
+def _mcn_via_jar(data: bytes) -> tuple[bool, str]:
+    """(Datei ist heil, Version aus der Datei)"""
+    try:
+        with _zipfile.ZipFile(io.BytesIO(data)) as z:
+            namen = set(z.namelist())
+            for f in ("velocity-plugin.json", "plugin.yml", "paper-plugin.yml"):
+                if f in namen:
+                    m = _re.search(r"(?m)[\"']?version[\"']?\s*:\s*[\"']?(\d[^\"',\s}]*)", z.read(f).decode("utf-8", "replace"))
+                    if m:
+                        return True, m.group(1)
+            return True, ""
+    except Exception:  # noqa: BLE001 - keine (vollständige) jar
+        return False, ""
+
+
+async def _mcn_via_ordner(iid: str) -> tuple[bool, list[str]]:
+    """Ordner plugins frisch lesen: (gibt es ihn, Via-Dateien darin). Unklare Antwort = AmpError, damit nie doppelt geschrieben wird."""
+    async def ls(d: str):
+        j = await amp_call("FileManagerPlugin/GetDirectoryListing", {"Dir": d}, iid)
+        return [(str(f["Filename"]).strip("/").rsplit("/", 1)[-1], bool(f.get("IsDirectory"))) for f in j
+                if isinstance(f, dict) and f.get("Filename")] if isinstance(j, list) else None
+    fehler = None
+    try:
+        lst = await ls("plugins")
+    except AmpError as exc:
+        lst, fehler = None, exc
+    if not lst:
+        oben = await ls("")
+        if not oben:
+            raise AmpError("AMP zeigt keine Dateien")
+        if not any(x.lower() == "plugins" for x, _d in oben):
+            return False, []
+        if lst is None:
+            raise AmpError(f"Ordner plugins ist nicht lesbar ({str(fehler or 'keine Liste')[:80]})")
+    return True, sorted(x for x, d in lst if not d and _MCN_VIA.match(x))
+
+
+async def _mcn_via_typ(s: dict, rolle_proxy: bool) -> str:
+    """Leer = Via passt hierher (Velocity, Paper, Purpur), sonst der Grund."""
+    if rolle_proxy:
+        return ""
+    _i, lst = await amp_settings(s["id"])
+    typ = _mcn_pick(lst, r"server\s*type|servertype|(^|\.)(server)?flavou?r|platform", r"jar|java|version")
+    art = str(((typ or {}).get("werte") or {}).get(str((typ or {}).get("wert"))) or (typ or {}).get("wert") or "")
+    if _re.search(r"paper|purpur", art, _re.I):
+        return ""
+    if not _re.search(r"vanilla|spigot|forge|fabric|quilt|sponge|bukkit|bedrock", art, _re.I) and await _mcn_gibt_es(s["id"], "config/paper-global.yml"):
+        return ""
+    return f"Server-Typ {art or 'unbekannt'}"
+
+
+def mcn_via_conf(text: str, proxy: bool) -> tuple[str, list[str]]:
+    """config.yml von ViaVersion: block-versions und block-protocols leer, auf dem Proxy dazu velocity-ping-interval 60 und
+    velocity-ping-save true. Alles andere bleibt Zeichen für Zeichen. Fehlende Schlüssel ergänzt ViaVersion selbst. Gibt (Text, Fehler)."""
+    lines, fehler = (text or "").splitlines(keepends=True), []
+
+    def finde(key: str):
+        for k, ln in enumerate(lines):
+            m = _re.match(rf"^(['\"]?){_re.escape(key)}\1\s*:(?:[ \t]+(.*?))?[ \t]*(\r?\n)?$", ln)
+            if m:
+                return k, (m.group(2) or ""), (m.group(3) or "")
+        return None
+
+    def ohne(x: str) -> str:  # ohne Kommentar
+        return _re.sub(r"(^|\s)#.*$", "", x).strip()
+    for key in ("block-versions", "block-protocols"):
+        t = finde(key)
+        if not t:
             continue
-        data = await _mcn_lade(src["id"], f"plugins/{datei}")
+        k, wert, nl = t
+        j, w = k + 1, ohne(wert)
+        if w.startswith("["):
+            while w.count("[") > w.count("]") and j < len(lines):
+                w, j = w + " " + ohne(lines[j]), j + 1
+            if _re.fullmatch(r"\[\s*\]", w):
+                continue
+        elif not w:  # Liste darunter („- x“, auch ohne Einrückung)
+            ende = j
+            for q in range(j, len(lines)):
+                if _re.match(r"^\s*-(\s|$)|^[ \t]+[^\s#]", lines[q]):
+                    ende = q + 1
+                elif lines[q].strip() and not lines[q].lstrip().startswith("#"):
+                    break
+            if ende == j:
+                continue
+            j = ende
+        rest = _re.search(r"\s#.*$", wert) if j == k + 1 else None
+        lines[k:j] = [f"{key}: []{rest.group(0) if rest else ''}{nl}"]
+        fehler.append(f"{key} ist nicht leer → []")
+    for key, soll in (("velocity-ping-interval", "60"), ("velocity-ping-save", "true")) if proxy else ():
+        t = finde(key)
+        if not t or ohne(t[1]).strip("'\"").lower() == soll:
+            continue
+        k, wert, nl = t
+        rest = _re.search(r"\s#.*$", wert)
+        lines[k] = f"{key}: {soll}{rest.group(0) if rest else ''}{nl}"
+        fehler.append(f"{key} ist {ohne(wert) or 'leer'} → {soll}")
+    neu = "".join(lines)
+    if fehler:
+        try:
+            import yaml
+        except ImportError:
+            return neu, fehler
+        weg = {"block-versions", "block-protocols", "velocity-ping-interval", "velocity-ping-save"}
+        try:
+            a, b = yaml.safe_load(text), yaml.safe_load(neu)
+            gleich = {k: v for k, v in a.items() if k not in weg} == {k: v for k, v in b.items() if k not in weg}
+        except Exception as exc:  # noqa: BLE001
+            raise AmpError("config.yml von ViaVersion hat einen Schreibfehler, die fasse ich nicht an") from exc
+        if not gleich:
+            raise AmpError("config.yml von ViaVersion ist ungewöhnlich aufgebaut, die fasse ich nicht an")
+    return neu, fehler
+
+
+async def _mcn_via_stand_lesen(iid: str) -> tuple[bool, dict, list[str]]:
+    """(Ordner da, {art: [(v, version, datei), …] beste zuerst}, kaputte Dateien aus einem abgebrochenen Schreiben)"""
+    da, dateien = await _mcn_via_ordner(iid)
+    offen, hat, kaputt = set(_mcn_via_lage(iid).get("schreibt") or []), {a: [] for a in _MCN_VIA_NAMEN}, []
+    for d in dateien:
+        m = _MCN_VIA.match(d)
+        ver = m.group(2) or ""
+        if d in offen or not ver:
+            heil, innen = _mcn_via_jar(await _mcn_lade(iid, "plugins/" + d) or b"")
+            if not heil:
+                kaputt.append(d)
+                continue
+            ver = ver or innen
+            if not ver:
+                raise AmpError(f"Version von {d} ist nicht erkennbar, ich fasse nichts an")
+        hat[m.group(1).lower()].append((_mcn_via_v(ver), ver, d))
+    for lst in hat.values():  # gleiche Version doppelt: die mit Nummer im Namen zuerst
+        lst.sort(key=lambda x: (x[0], bool(_MCN_VIA.match(x[2]).group(2))), reverse=True)
+    return da, hat, kaputt
+
+
+async def _mcn_via_ersatz(n: dict, s: dict) -> dict:
+    """Modrinth weg: was andere Server des Netzwerks haben. ViaVersion und ViaBackwards nur als Paar mit gleicher Nummer."""
+    out: dict = {}
+    for x in [n["proxy"], *n["server"]]:
+        if x["id"] == s["id"]:
+            continue
+        try:
+            if not (await amp_find(x["id"])).get("instanz_an"):
+                continue
+            _da, hat, _k = await _mcn_via_stand_lesen(x["id"])
+        except AmpError:
+            continue
+        e = {a: {"art": a, "datei": l[0][2], "version": l[0][1], "v": l[0][0], "von": x["id"], "von_name": x["name"]} for a, l in hat.items() if l}
+        if "viarewind" in e and ("viarewind" not in out or out["viarewind"]["v"] < e["viarewind"]["v"]):
+            out["viarewind"] = e["viarewind"]
+        if {"viaversion", "viabackwards"} <= set(e) and e["viaversion"]["v"] == e["viabackwards"]["v"] \
+                and ("viaversion" not in out or out["viaversion"]["v"] < e["viaversion"]["v"]):
+            out.update(viaversion=e["viaversion"], viabackwards=e["viabackwards"])
+    return out
+
+
+async def _mcn_via_pruefen(n: dict, s: dict, neu: dict | None, trotz_sperre: bool = False) -> dict:
+    """Nur lesen: Was fehlt, ist alt, doppelt oder falsch eingestellt? Merkt sich den Stand für die Anzeige. Die Instanz muss an sein."""
+    iid, proxy = s["id"], s["id"] == n["proxy"]["id"]
+    p: dict = {"s": s, "schreiben": [], "weg": [], "kaputt": [], "conf": None, "conf_roh": None, "fehler": [], "fehlt": [], "alt": [],
+               "gesperrt": [], "offline": neu is None, "untauglich": "", "hat": {}, "dateien": []}
+    p["untauglich"] = await _mcn_via_typ(s, proxy)
+    if not p["untauglich"]:
+        p["ordner"], hat, p["kaputt"] = await _mcn_via_stand_lesen(iid)
+        p["dateien"] = sorted([x[2] for l in hat.values() for x in l] + p["kaputt"])
+        p["hat"] = {a: l[0][1] for a, l in hat.items() if l}
+        soll = neu or (await _mcn_via_ersatz(n, s) if not all(hat.values()) else {})
+        sperre = set() if trotz_sperre else set(_mcn_via_lage(iid).get("sperre") or [])
+        zu = {a for a, e in soll.items() if e["datei"] in sperre and not (hat[a] and hat[a][0][0] >= e["v"])}
+        if zu & {"viaversion", "viabackwards"}:  # die beiden gehören zusammen
+            zu |= {"viaversion", "viabackwards"}
+        for a, name in _MCN_VIA_NAMEN.items():
+            l, e = hat[a], soll.get(a)
+            alt = bool(neu and l and l[0][0] < e["v"])
+            if not l:
+                p["fehlt"].append(name)
+            elif alt:
+                p["alt"].append(name)
+            if e and a in zu and (alt or not l):
+                p["gesperrt"].append(e["datei"])
+                e = None
+            if e and (alt or not l):
+                p["schreiben"].append(e)
+                p["weg"] += [x[2] for x in l]
+                p["fehler"].append(f"{name} {'fehlt' if not l else l[0][1] + ' ist alt'} → {e['version']}")
+            elif len(l) > 1:
+                p["weg"] += [x[2] for x in l[1:]]
+                p["fehler"].append(f"{name} liegt mehrfach ({', '.join(x[2] for x in l)}) → nur {l[0][2]}")
+        if p["kaputt"]:
+            p["fehler"].append(f"{', '.join(p['kaputt'])} unvollständig → weg")
+        pfad = "plugins/viaversion/config.yml" if proxy else "plugins/ViaVersion/config.yml"
+        roh = await _mcn_lade(iid, pfad) if p["ordner"] else None
+        p["conf_roh"] = (pfad, roh)
+        if roh and "config" not in sperre:
+            t, enc = _mcn_text(roh)
+            t2, f = mcn_via_conf(t, proxy)
+            if f:
+                p["conf"] = (pfad, roh, t2.encode(enc))
+                p["fehler"] += ["ViaVersion: " + x for x in f]
+        elif roh:
+            p["gesperrt"] += ["config.yml"] if mcn_via_conf(_mcn_text(roh)[0], proxy)[1] else []
+    p["tun"] = bool(p["fehler"])
+    p["lassen"] = p["offline"] and not p["schreiben"]  # ohne Modrinth nur Fehlendes ergänzen, sonst nichts ändern
+    st = (await amp_call("Core/GetStatus", {}, iid, timeout=15) or {}).get("State")
+    p["an"] = st not in (0, 50, 100)
+    wie = "fehlt" if p["fehlt"] else "veraltet" if p["alt"] else "falsch eingestellt"
+    if p["untauglich"]:
+        stand, txt = "unpassend", f"Via geht hier nicht ({p['untauglich']})"
+    elif p["lassen"] and (p["fehlt"] or p["tun"]):
+        stand, txt = "fehlt", f"Via {wie if p['fehlt'] or not p['weg'] else 'doppelt'}: Modrinth nicht erreichbar, Jarvis versucht es später wieder"
+    elif p["lassen"]:
+        stand, txt = "unklar", "Via vorhanden, aber nicht geprüft: Modrinth nicht erreichbar"
+    elif p["tun"]:
+        stand, txt = ("wartet", "Via wartet auf leeren Server") if p["an"] else ("aus", f"Via {wie}: kommt beim nächsten Start")
+    elif p["gesperrt"]:
+        stand, txt = "gesperrt", f"Via {wie}: Mit {', '.join(p['gesperrt'])} startete der Server nicht. Neuer Versuch bei der nächsten Version oder mit „Reparieren“"
+    else:
+        stand, txt = "aktuell", "Via aktuell"
+    _mcn_via_lage_setzen(iid, stand=stand, text=txt, versionen={_MCN_VIA_NAMEN[a]: v for a, v in p["hat"].items()}, t=time.time())
+    return p
+
+
+async def _mcn_via_holen(e: dict) -> bytes:
+    """Eine Plugin-Datei: von Modrinth (sha512 geprüft) oder, wenn Modrinth weg ist, von einem anderen Server des Netzwerks."""
+    if e.get("von"):
+        data = await _mcn_lade(e["von"], "plugins/" + e["datei"])
         if not data:
-            raise AmpError(f"{datei} von {src['name']} ist leer.")
-        await _mcn_put(e["id"], f"plugins/{datei}", data)
-        if await _mcn_lade(e["id"], f"plugins/{datei}") != data:
-            raise AmpError(f"{datei} ist nicht richtig angekommen.")
-        neu.append(datei)
-    return neu
+            raise AmpError(f"{e['datei']} von {e['von_name']} ist leer")
+        return data
+    async with _amp_locks.setdefault("via:jar", asyncio.Lock()):
+        for k in [k for k, (t, _d) in _mcn_via_jars.items() if time.time() - t > 900]:
+            del _mcn_via_jars[k]
+        if e["sha512"] not in _mcn_via_jars:
+            try:
+                data, _fn = await _mcn_download(e["url"], 40)
+            except Exception as exc:  # noqa: BLE001
+                raise McnViaNetz(f"{e['datei']} nicht geladen ({str(exc)[:80] or _err_name(exc)})") from exc
+            if _hashlib.sha512(data).hexdigest() != e["sha512"]:
+                raise AmpError(f"{e['datei']}: Prüfsumme von Modrinth passt nicht, nichts geändert")
+            _mcn_via_jars[e["sha512"]] = (time.time(), data)
+        return _mcn_via_jars[e["sha512"]][1]
+
+
+def _mcn_via_erlaubt(method: str, args: dict) -> bool:
+    """Was der Via-Ablauf an der Sperre vorbei darf: die drei Dateien, die config.yml von ViaVersion samt Sicherung, „viaversion reload“."""
+    m, a = method.lower(), args or {}
+    if m in ("filemanagerplugin/writefilechunk", "filemanagerplugin/trashfile"):
+        f = str(a.get("Filename") or "")
+        if f.startswith("plugins/") and _MCN_VIA.match(f[8:]):
+            return True
+        return m.endswith("writefilechunk") and bool(_re.fullmatch(r"plugins/(?:viaversion|ViaVersion)/config\.yml(?:\.jarvis-[\d-]+\.bak)?", f))
+    if m == "filemanagerplugin/createdirectory":
+        return a.get("NewPath") == "plugins"
+    return m == "core/sendconsolemessage" and a.get("message") == "viaversion reload"
+
+
+async def _mcn_via_papierkorb(iid: str, datei: str) -> None:
+    _amp_ar(await amp_call("FileManagerPlugin/TrashFile", {"Filename": "plugins/" + datei}, iid), datei)
+
+
+async def _mcn_via_schreiben(iid: str, datei: str, data: bytes) -> None:
+    _mcn_via_lage_setzen(iid, schreibt=[*(_mcn_via_lage(iid).get("schreibt") or []), datei])  # bricht Jarvis ab: beim nächsten Mal nachsehen
+    await _mcn_put(iid, "plugins/" + datei, data)
+    if await _mcn_lade(iid, "plugins/" + datei) != data:
+        raise AmpError(f"{datei} ist nicht richtig angekommen")
+
+
+async def _mcn_via_zurueckholen(iid: str, merk: dict) -> None:
+    """Die Via-Dateien wie vor dem Tausch."""
+    tok = _mcn_via_frei.set(True)
+    try:
+        da = set((await _mcn_via_ordner(iid))[1])
+        for d, data in merk["alt"].items():
+            if d not in da:
+                await _mcn_via_schreiben(iid, d, data)
+        for d in merk["neu"]:
+            if d in da and d not in merk["alt"]:
+                await _mcn_via_papierkorb(iid, d)
+        pfad, roh = merk["conf_roh"]
+        if roh:
+            jetzt = await _mcn_lade(iid, pfad)
+            if jetzt != roh:
+                await _mcn_datei_aendern(iid, pfad, jetzt, roh)
+        _mcn_via_lage_setzen(iid, schreibt=[])
+    finally:
+        _mcn_via_frei.reset(tok)
+
+
+async def _mcn_via_tauschen(p: dict) -> dict:
+    """Genau das ändern, was _mcn_via_pruefen gefunden hat. Erst alles laden, dann schreiben und nachlesen, dann Altes in den AMP-Papierkorb.
+    Geht etwas schief, liegt wieder alles wie vorher. Gibt zurück, was für ein Zurückholen nötig ist."""
+    iid = p["s"]["id"]
+    daten = {e["datei"]: await _mcn_via_holen(e) for e in p["schreiben"]}
+    tok = _mcn_via_frei.set(True)
+    merk: dict = {"neu": [], "alt": {}, "conf_roh": p["conf_roh"], "conf": bool(p["conf"]), "bak": "", "texte": list(p["fehler"])}
+    try:
+        for d in p["weg"]:
+            merk["alt"][d] = await _mcn_lade(iid, "plugins/" + d) or b""
+        if (await _mcn_via_ordner(iid))[1] != p["dateien"]:
+            raise AmpError("Die Via-Dateien haben sich gerade geändert, ich versuche es später noch einmal")
+        try:
+            for d in p["kaputt"]:
+                await _mcn_via_papierkorb(iid, d)
+            if daten and not p["ordner"]:
+                await amp_call("FileManagerPlugin/CreateDirectory", {"NewPath": "plugins"}, iid)
+            for d, data in daten.items():
+                merk["neu"].append(d)
+                await _mcn_via_schreiben(iid, d, data)
+            for d in p["weg"]:
+                if d not in daten:
+                    await _mcn_via_papierkorb(iid, d)
+            soll = sorted((set(p["dateien"]) - set(p["weg"]) - set(p["kaputt"])) | set(daten))
+            if (await _mcn_via_ordner(iid))[1] != soll:
+                raise AmpError("Nach dem Tausch liegen nicht die richtigen Via-Dateien da")
+            if p["conf"]:
+                merk["bak"] = await _mcn_datei_aendern(iid, *p["conf"])
+        except Exception as exc:
+            try:
+                await _mcn_via_zurueckholen(iid, merk)
+            except Exception as exc2:  # noqa: BLE001
+                raise AmpError(f"{exc}. Die vorigen Via-Dateien ließen sich nicht ganz zurückholen ({str(exc2)[:100]}), sie liegen im AMP-Papierkorb") from exc
+            raise
+        _mcn_via_lage_setzen(iid, schreibt=[])
+        return merk
+    finally:
+        _mcn_via_frei.reset(tok)
+
+
+async def _mcn_via_halten(n: dict, s: dict) -> tuple[dict, dict | None]:
+    """Prüfen und, wenn nötig, tauschen. (Prüfung, was für ein Zurückholen nötig ist oder None). Der Aufrufer sorgt dafür, dass der Server aus
+    ist oder gleich neu startet."""
+    async with _amp_locks.setdefault("via:" + s["id"].lower(), asyncio.Lock()):
+        p = await _mcn_via_pruefen(n, s, await _mcn_via_neueste())
+        if not p["tun"] or p["lassen"]:
+            return p, None
+        try:
+            merk = await _mcn_via_tauschen(p)
+        except McnViaNetz:  # Modrinth nennt die Version, die Datei kommt aber nicht
+            p = await _mcn_via_pruefen(n, s, None)
+            if not p["tun"] or p["lassen"]:
+                return p, None
+            merk = await _mcn_via_tauschen(p)
+        versionen = {**{_MCN_VIA_NAMEN[a]: v for a, v in p["hat"].items()}, **{_MCN_VIA_NAMEN[e["art"]]: e["version"] for e in p["schreiben"]}}
+        offen = [x for x in p["fehlt"] if x not in versionen]
+        _mcn_via_lage_setzen(s["id"], versionen=versionen, t=time.time(),
+                             **({"stand": "fehlt", "text": f"Via fehlt ({', '.join(offen)}): Modrinth nicht erreichbar, Jarvis versucht es später wieder"} if offen and p["offline"]
+                                else {} if p["gesperrt"] else {"stand": "unklar", "text": "Via vorhanden, aber nicht geprüft: Modrinth nicht erreichbar"} if p["offline"]
+                                else {"stand": "aktuell", "text": "Via aktuell"}))
+        event(f"Minecraft-Netzwerk: Via-Plugins auf {s['name']}: " + "; ".join(p["fehler"])
+              + "".join(f" ({e['datei']} von {e['von_name']})" for e in p["schreiben"] if e.get("von")))
+        return p, merk
+
+
+async def _mcn_via_vor_start(iid: str) -> str:
+    """Vor jedem Start eines ausgeschalteten Servers (aus amp_call). Hält den Start nie auf. Gibt den Grund zurück, wenn es nicht ging."""
+    if _mcn_via_aus.get():
+        return ""
+    n, s = next(((n, s) for n in _mcn_all().values() for s in [n.get("proxy") or {}, *(n.get("server") or [])]
+                 if str(s.get("id") or "").lower() == str(iid).lower()), (None, None))
+    if not n or not n.get("proxy"):
+        return ""
+    grund = ""
+    try:
+        if (await amp_call("Core/GetStatus", {}, s["id"], timeout=15) or {}).get("State") not in (0, 50, 100):
+            return ""
+        # eigene Aufgabe: bricht die Anfrage ab (Zeitlimit), wird ein angefangener Tausch trotzdem zu Ende gebracht
+        p, merk = await asyncio.shield(asyncio.create_task(_mcn_via_halten(n, s)))
+        if merk:
+            _mcn_via_tausch[s["id"]] = merk
+            if not _mcn_via_flow.get():
+                asyncio.create_task(_mcn_via_waechter(n, s))
+        if p["lassen"] or _mcn_via_lage(s["id"]).get("stand") == "fehlt":
+            grund = _mcn_via_lage(s["id"]).get("text") or ""
+    except Exception as exc:  # noqa: BLE001 - der Server startet trotzdem
+        grund = f"Via nicht geprüft: {str(exc)[:200] or _err_name(exc)}"
+        _mcn_via_lage_setzen(s["id"], stand="fehlt", text=grund, t=time.time())
+    if grund:
+        _mcn_via_txt[s["id"]] = grund.rstrip(".") + "."
+        event(f"Minecraft-Netzwerk: {s['name']}: {grund}")
+    return grund
+
+
+async def _mcn_via_melden(text: str) -> None:
+    event(f"Minecraft-Netzwerk: {text}")
+    try:
+        await push(text, title="Minecraft-Netzwerk", level="warn", kind="system")
+    except Exception as exc:  # noqa: BLE001
+        print(f"Minecraft-Netzwerk, Push: {exc}", flush=True)
+
+
+async def _mcn_via_waechter(n: dict, s: dict) -> None:
+    """Einzelner Start mit neuen Via-Dateien: nachsehen, ob der Server hochkommt."""
+    try:
+        await _mcn_sleep(10)
+        await _mcn_via_nachsehen(n, s, await _mcn_check_up(s))
+    except Exception as exc:  # noqa: BLE001
+        event(f"Minecraft-Netzwerk: {s['name']}: Start nach dem Via-Tausch nicht geprüft: {exc}")
+
+
+async def _mcn_via_nachsehen(n: dict, s: dict, problem: str) -> str:
+    """Nach dem Start: läuft der Server, gilt der Tausch. Startet er nicht, die vorigen Dateien zurück und einmal neu starten."""
+    merk = _mcn_via_tausch.pop(s["id"], None)
+    if not merk or not problem or "EULA" in problem:
+        return problem
+    iid, name, was = s["id"], s["name"], ", ".join(merk["neu"]) or "der neuen Via-Einstellung"
+    grund = problem.lstrip("⚠ ").removeprefix(name + ":").strip(" .")
+    _mcn_via_lage_setzen(iid, sperre=[*(_mcn_via_lage(iid).get("sperre") or []), *merk["neu"], *(["config"] if merk["conf"] else [])][-12:])
+    tok = _mcn_via_aus.set(True)
+    try:
+        async with _amp_locks.setdefault("via:" + iid.lower(), asyncio.Lock()):
+            await _mcn_via_zurueckholen(iid, merk)
+        st = (await amp_call("Core/GetStatus", {}, iid, timeout=15) or {}).get("State")
+        tok2 = _mcn_ok.set(True)  # der Server läuft nicht richtig, hier fliegt niemand raus
+        try:
+            await amp_action(iid, "start" if st in (0, 50, 100) else "restart")
+        finally:
+            _mcn_ok.reset(tok2)
+        await _mcn_sleep(4)
+        nochmal = await _mcn_check_up(s)
+        ende = "Die vorigen Via-Dateien sind zurück, " + ("der Server startet aber trotzdem nicht: " + nochmal.lstrip("⚠ ").removeprefix(name + ":").strip()
+                                                          if nochmal else "der Server läuft wieder.")
+    except Exception as exc:  # noqa: BLE001
+        ende = f"Das Zurückholen ging nicht ganz: {str(exc)[:160]}"
+    finally:
+        _mcn_via_aus.reset(tok)
+    try:
+        await _mcn_via_pruefen(n, s, await _mcn_via_neueste())
+    except AmpError:
+        pass
+    text = f"{name} startete mit {was} nicht ({grund[:200]}). {ende}"
+    await _mcn_via_melden(text)
+    return "⚠ " + text
+
+
+async def _mcn_via_leer(n: dict) -> bool:
+    """Spielt im ganzen Netzwerk sicher niemand? Unbekannt zählt wie „jemand spielt“."""
+    _amp_cache["t"] = 0
+    try:
+        return await _mcn_spieler([n["proxy"]["id"], *[s["id"] for s in n["server"]]]) == 0
+    except AmpError:
+        return False
+
+
+async def _mcn_via_lauf(n: dict) -> list[str]:
+    """Hintergrund: laufende Server prüfen und nur ändern und neu starten, wenn niemand spielt. Ausgeschaltete startet Jarvis nie."""
+    neu, todo = await _mcn_via_neueste(60), []
+    for s in [*n["server"], n["proxy"]]:  # Proxy zuletzt
+        try:
+            if not (await amp_find(s["id"])).get("instanz_an"):
+                _mcn_via_lage_setzen(s["id"], stand="aus", text="Via wird beim nächsten Start geprüft", t=time.time())
+                continue
+            p = await _mcn_via_pruefen(n, s, neu)
+            if p["an"] and p["tun"] and not p["lassen"]:
+                todo.append(s)
+        except AmpError as exc:
+            _mcn_via_lage_setzen(s["id"], stand="fehlt", text=f"Via nicht geprüft: {str(exc)[:200]}", t=time.time())
+    if not todo or not await _mcn_via_leer(n) or _mcn_job.get("laeuft"):
+        return []
+    _mcn_job.update(name=n["name"], titel="Via-Plugins aktualisieren", schritt="startet", prozent=0, laeuft=True, fehler="", ende=0.0, log=[], ergebnis=None)
+    out: list[str] = []
+    tok = _mcn_via_flow.set(True)
+    try:
+        for k, s in enumerate(todo):
+            if not await _mcn_via_leer(n):
+                _mcn_job_step("Jemand spielt, der Rest wartet", None)
+                break
+            if not (await amp_find(s["id"])).get("laeuft"):
+                continue  # startet noch oder ist inzwischen aus
+            _mcn_job_step(f"Via-Plugins auf {s['name']}", _mcn_progress(5, 95, k, len(todo)))
+            try:
+                p, merk = await _mcn_via_halten(n, s)
+                if not merk:
+                    continue
+                leer = await _mcn_via_leer(n)
+                if leer and not (await amp_find(s["id"])).get("laeuft"):
+                    continue  # gerade ausgeschaltet: die neuen Dateien gelten ab dem nächsten Start
+                try:
+                    if not leer:
+                        raise AmpFrage("neu starten")
+                    _mcn_via_tausch[s["id"]] = merk
+                    await amp_action(s["id"], "restart")  # ohne Ja: kommt jetzt noch jemand dazu, hält _mcn_wache den Neustart an
+                    await _mcn_sleep(4)
+                    problem = await _mcn_check_up(s)
+                except AmpFrage:  # gerade hat jemand den Server betreten: alles wie vorher, später wieder
+                    _mcn_via_tausch.pop(s["id"], None)
+                    await _mcn_via_zurueckholen(s["id"], merk)
+                    _mcn_via_lage_setzen(s["id"], stand="wartet", text="Via wartet auf leeren Server")
+                    event(f"Minecraft-Netzwerk: {s['name']}: jemand spielt, Via-Tausch zurückgenommen und verschoben.")
+                    break
+                except AmpError as exc:
+                    problem = f"⚠ {s['name']}: Neustart ging nicht ({exc})"
+                problem = await _mcn_via_nachsehen(n, s, problem)
+                out.append(problem or f"{s['name']}: " + "; ".join(p["fehler"]) + ", neu gestartet.")
+                if not problem:
+                    event(f"Minecraft-Netzwerk: Via-Plugins im Hintergrund: {out[-1]}")
+            except AmpError as exc:
+                _mcn_via_lage_setzen(s["id"], stand="fehlt", text=f"Via nicht aktualisiert: {str(exc)[:200]}", t=time.time())
+                event(f"Minecraft-Netzwerk: Via-Plugins auf {s['name']}: {exc}")
+        _mcn_job.update(prozent=100, schritt="fertig", ergebnis={"meldung": " ".join(out)})
+    except Exception as exc:  # noqa: BLE001
+        _mcn_job.update(fehler=str(exc)[:400])
+        event(f"Minecraft-Netzwerk: Via-Plugins: {exc}")
+    finally:
+        _mcn_via_flow.reset(tok)
+        _mcn_job.update(laeuft=False, ende=time.time())
+        _amp_cache["t"] = 0
+    return out
+
+
+async def _mcn_via_runde(erste: bool = False) -> bool:
+    """Alle 12 h jedes Netzwerk, dazwischen (alle 30 Min.) nur, wenn bei einem laufenden Server noch etwas offen ist.
+    False = gerade läuft ein anderer Ablauf, beim nächsten Mal."""
+    if not _amp_conf() or not _mcn_all():
+        return True
+    await _mcn_dazunehmen()
+    for n in list(_mcn_all().values()):
+        if not n.get("proxy"):
+            continue
+        if _mcn_job.get("laeuft"):
+            return False
+        zuletzt = _kv_get("mc_via_lauf", {})
+        zuletzt = zuletzt if isinstance(zuletzt, dict) else {}
+        voll = erste or time.time() - float(zuletzt.get(n["name"]) or 0) >= MCN_VIA_TAKT
+        if not voll:
+            an = [s for s in [n["proxy"], *(n.get("server") or [])] if (await amp_find(s["id"])).get("laeuft")]
+            if all(_mcn_via_lage(s["id"]).get("stand") in ("aktuell", "unpassend", "gesperrt") for s in an):
+                continue
+        await _mcn_via_lauf(n)
+        if voll:
+            _kv_set("mc_via_lauf", {**zuletzt, n["name"]: time.time()})
+    return True
+
+
+async def _mcn_via_loop() -> None:
+    await asyncio.sleep(180)
+    erste = True
+    while True:
+        try:
+            erste = not await _mcn_via_runde(erste) and erste
+        except Exception as exc:  # noqa: BLE001 - AMP gerade weg: beim nächsten Mal
+            event(f"Minecraft-Netzwerk: Via-Prüfung: {exc}")
+        await asyncio.sleep(1800)
+
+
+@app.on_event("startup")
+async def _mcn_via_startup():
+    if os.environ.get("JARVIS_MCN_NO_LOOP") != "1":
+        asyncio.get_running_loop().create_task(_mcn_via_loop())
+
+
+async def mcn_via_status(netz: str = "") -> dict:
+    """„Sind die Via-Plugins aktuell?“: frisch nachsehen, nichts ändern."""
+    await _mcn_dazunehmen()
+    nets = [_mcn_get(netz)] if netz or not _mcn_all() else list(_mcn_all().values())
+    neu, zeilen, gut = await _mcn_via_neueste(), [], True
+    for n in nets:
+        for s in [n["proxy"], *n["server"]]:
+            try:
+                if (await amp_find(s["id"])).get("instanz_an"):
+                    await _mcn_via_pruefen(n, s, neu)
+                    lage = _mcn_via_lage(s["id"])
+                else:
+                    lage = {"stand": "aus", "text": "Via wird beim nächsten Start geprüft"}
+            except AmpError as exc:
+                lage = {"stand": "fehlt", "text": f"Via nicht geprüft: {str(exc)[:160]}"}
+            gut = gut and lage.get("stand") in ("aktuell", "unpassend")
+            ver = ", ".join(f"{k} {v}" for k, v in (lage.get("versionen") or {}).items())
+            zeilen.append(f"{s['name']}: {lage.get('text')}" + (f" ({ver})" if ver else ""))
+    kopf = "Ja, die Via-Plugins sind auf allen Servern aktuell." if gut else "Noch nicht überall. Jarvis kümmert sich selbst darum, sobald niemand spielt oder der Server startet."
+    return {"ok": gut, "text": kopf + "\n" + "\n".join(zeilen), "server": zeilen}
 
 
 def mcn_via_proto(cur: str, kurz: str, proto: int) -> str:
@@ -94710,16 +95379,22 @@ async def _mcn_proto(port: int, secs: float = 3.0) -> int | None:
 async def _mcn_via_eintragen(n: dict, e: dict) -> None:
     """Hat der Proxy ViaVersion, dort die Version des neuen Servers eintragen. Sonst weist er Spieler ab, bis er sie selbst herausfindet (bis 60 s)."""
     pid, pf = n["proxy"]["id"], "plugins/viaversion/config.yml"
-    proto = await _mcn_proto(e["port"])
+    if not (await amp_find(pid)).get("instanz_an"):
+        return
+    proto = await _mcn_proto(_mcn_port_of(await amp_find(e["id"])) or e["port"])
     alt = await _mcn_lade(pid, pf) if proto else None
     if not alt:
         return
     t, enc = _mcn_text(alt)
     neu = mcn_via_proto(t, e["kurz"], proto).encode(enc)
     if neu != alt:
-        await _mcn_datei_aendern(pid, pf, alt, neu)
-        if (await amp_find(pid)).get("laeuft"):
-            await amp_call("Core/SendConsoleMessage", {"message": "viaversion reload"}, pid)
+        tok = _mcn_via_frei.set(True)
+        try:
+            await _mcn_datei_aendern(pid, pf, alt, neu)
+            if (await amp_find(pid)).get("laeuft"):
+                await amp_call("Core/SendConsoleMessage", {"message": "viaversion reload"}, pid)
+        finally:
+            _mcn_via_frei.reset(tok)
 
 
 MCN_WEB_DAZU = ("Bitte den Server auf devsven.de unter Netzwerk > Übersicht > Einstellungen dazunehmen und dort das Plugin "
@@ -94756,6 +95431,7 @@ async def mcn_server_add(netz: str, name: str, vorlage: str = "", hub: bool = Fa
 
     async def job():
         _mcn_frei.set(True)
+        _mcn_via_flow.set(True)
         _mcn_job_step(f"Lege {fname} an" + (f" aus Vorlage {tpl['name']}" if tpl else ""), 10)
         if tpl:
             _amp_ar(await amp_call("ADSModule/DeployTemplate", {"TemplateID": tpl["id"], "FriendlyName": fname, "PostCreate": 0,
@@ -94790,12 +95466,13 @@ async def mcn_server_add(netz: str, name: str, vorlage: str = "", hub: bool = Fa
             h = await _mcn_update_app(await amp_find(e["id"]))
             if h:
                 notes.append(h)
-        try:
-            via = await _mcn_via_mitgeben(n, e)
-            if via:
-                notes.append("Gleiche Via-Plugins wie auf den anderen Servern: " + ", ".join(via) + ".")
-        except AmpError as exc:
-            notes.append(f"Via-Plugins nicht kopiert ({str(exc)[:120]}).")
+        _mcn_job_step("Installiere die Via-Plugins", 65)
+        g = await _mcn_via_vor_start(e["id"])
+        _mcn_via_tausch.pop(e["id"], None)  # neuer Server: es gibt keine vorigen Dateien
+        _mcn_via_txt.pop(e["id"], None)
+        ver = _mcn_via_lage(e["id"]).get("versionen") or {}
+        notes.append(f"{g}." if g else "Via-Plugins: " + ", ".join(f"{k} {x}" for k, x in ver.items()) + "." if ver
+                     else (_mcn_via_lage(e["id"]).get("text") or "Via nicht geprüft") + ".")
         _mcn_job_step("Verbinde mit dem Proxy", 70)
         _amp_cache["t"] = 0
         plan = await _mcn_pruefen(n, e)
@@ -94880,6 +95557,7 @@ async def mcn_repair(netz: str = "") -> dict:
 
     async def job():
         _mcn_frei.set(True)
+        _mcn_via_flow.set(True)
         _mcn_job_step("Sichere und ändere, was falsch ist", 20)
         baks = await _mcn_anwenden(n, plan)
         if neu or plan["neu_laden"]:
@@ -94922,7 +95600,7 @@ _MCN_AKT = {"liste": "status", "zeigen": "status", "": "status", "starten": "sta
             "neu_starten": "neustart", "aktualisieren": "update", "sichern": "backup", "backup_erstellen": "backup", "log": "konsole",
             "konsole_lesen": "konsole", "kill": "hart_beenden", "hart": "hart_beenden", "hinzufuegen": "server_hinzufuegen",
             "server_neu": "server_hinzufuegen", "server_anlegen": "server_hinzufuegen", "nachinstallieren": "server_hinzufuegen",
-            "vorlagen_liste": "vorlagen", "neu_einrichten": "reparieren", "verbinden": "reparieren"}
+            "vorlagen_liste": "vorlagen", "via_status": "via", "via_plugins": "via", "neu_einrichten": "reparieren", "verbinden": "reparieren"}
 _MCN_ALT = {"anlegen", "bauen", "erstellen", "neu", "server_entfernen", "entfernen", "loeschen", "server_loeschen", "hub", "hub_setzen", "vorlage",
             "vorlage_speichern", "als_vorlage", "versionen", "version", "erlaubte_versionen"}
 
@@ -94954,13 +95632,15 @@ async def mcn_do(aktion: str, d: dict) -> dict:
         return await mcn_konsole(netz, server, d.get("zeilen"))
     if a == "server_hinzufuegen":
         return await mcn_server_add(netz, server or str(d.get("name") or ""), str(d.get("vorlage") or d.get("art") or ""), _amp_bool(d.get("hub")))
+    if a == "via":
+        return await mcn_via_status(netz)
     if a == "vorlagen":
         tl = await mcn_templates()
         return {"vorlagen": tl, "typen": list(MCN_TYPES),
                 "text": ("Vorlagen: " + ", ".join(t["name"] for t in tl) if tl else "Noch keine eigenen Vorlagen.") + " Ohne Vorlage: paper, purpur."}
     if a == "reparieren":
         return await mcn_repair(netz)
-    raise AmpError("Aktion: status, start, stop, neustart, update, backup, konsole, hart_beenden, server_hinzufuegen, vorlagen, reparieren. "
+    raise AmpError("Aktion: status, start, stop, neustart, update, backup, konsole, hart_beenden, server_hinzufuegen, vorlagen, reparieren, via. "
                    "Alles andere geht nur auf devsven.de unter Netzwerk.")
 
 
@@ -94968,8 +95648,9 @@ async def mcn_do(aktion: str, d: dict) -> dict:
 @_tool("amp_mc_netzwerk", "Svens Minecraft-Netzwerk auf AMP (Proxy, Hub, Spiele-Server) verwalten. aktion: status (auch: wer/wie viele online) | start | stop | "
        "neustart | update (Server-Software) | backup (nur erstellen) | konsole (nur lesen, server nötig) | hart_beenden (server nötig) – jeweils "
        "server = ein Server oder leer = ganzes Netzwerk | server_hinzufuegen (server = Name, vorlage = paper, purpur oder AMP-Vorlage, hub=true nur wenn "
-       "Sven es ausdrücklich sagt) | vorlagen (zeigen) | reparieren (Verbindung Proxy–Server). MEHR GEHT NICHT: Server entfernen/löschen, Hub wechseln, "
-       "Vorlagen speichern, erlaubte Versionen, Dateien, Einstellungen, Konsolen-Befehle, Zeitpläne, Backups zurückspielen, RAM → antworte: "
+       "Sven es ausdrücklich sagt) | vorlagen (zeigen) | reparieren (Verbindung Proxy–Server und Via-Plugins) | "
+       "via (zeigen: sind ViaVersion, ViaBackwards, ViaRewind aktuell? Aktuell hält Jarvis sie von selbst). MEHR GEHT NICHT: Server entfernen/löschen, Hub wechseln, "
+       "Vorlagen speichern, erlaubte Versionen, andere Plugins, Dateien, Einstellungen, Konsolen-Befehle, Zeitpläne, Backups zurückspielen, RAM → antworte: "
        f"„{MCN_WEG}“ Nie einen anderen Weg versuchen.",
        {"aktion": ("text", True, ""), "server": ("text", False, "Name des Servers, leer = ganzes Netzwerk"),
         "netz": ("text", False, "Name des Netzwerks, leer = das einzige"), "vorlage": ("text", False, "für server_hinzufuegen"),
@@ -95047,6 +95728,9 @@ _MCN_RX = [
     ("backup", _re.compile(r"^(?:sichere\s+(?:das\s+|mein\s+)?|(?:mach\w*|erstelle?)\s+(?:mir\s+)?ein(?:e)?\s+(?:backup|sicherung)\s+(?:vom|von\s+dem|für\s+das|fuer\s+das)\s+)" + _MCN_W + r"$", _re.I)),
     ("status", _re.compile(r"^(?:wie\s+(?:läuft|laeuft|geht\s+es)\s+(?:dem\s+|das\s+)?|status\s+(?:des\s+|vom\s+)?|zustand\s+(?:des\s+|vom\s+)?)" + _MCN_W + r"\w*$"
                            r"|^(?:wer\s+spielt|wie\s+viele\s+(?:spieler|leute)\s+(?:sind|spielen))\s+(?:gerade\s+)?(?:im|auf\s+dem)\s+" + _MCN_W + r"$", _re.I)),
+    ("via", _re.compile(r"^(?:sind|ist)\s+(?:die\s+|alle\s+|das\s+)*via(?:version|backwards|rewind)?(?:[- ]?plugins?)?\s+(?:(?:im|in\s+dem)\s+" + _MCN_W + r"\s+|überall\s+|auf\s+allen\s+servern\s+)?"
+                        r"(?:aktuell|auf\s+dem\s+neuesten\s+stand|installiert)$|^(?:wie\s+ist\s+der\s+)?(?:stand|status)\s+(?:der|von(?:\s+den)?)\s+via(?:[- ]?plugins?)?$"
+                        r"|^welche\s+via[- ]?(?:plugins?|version(?:en)?)\s+(?:sind|laufen|ist|läuft).{0,40}$", _re.I)),
     ("open", _re.compile(r"^(?:zeig\w*|öffne|oeffne)\s+(?:mir\s+)?(?:das\s+)?" + _MCN_W + r"$", _re.I)),
     ("add", _re.compile(r"^(?:füg\w*|fueg\w*|leg\w*|erstell\w*|installier\w*|bau\w*)\s+(?:dem\s+" + _MCN_W + r"\s+|im\s+" + _MCN_W + r"\s+)?(?:noch\s+)?(?:(?:einen|den|ein)\s+)?(?:neuen\s+)?"
                         r"(?:spiele?[- ]?)?server\s+(?:namens\s+|mit\s+dem\s+namen\s+)?(.+?)(?:\s+aus\s+(?:der\s+)?vorlage\s+(.+?))?(?:\s+(?:zum|ins|im|in\s+das|für\s+das|fuer\s+das)\s+"
@@ -95102,6 +95786,11 @@ async def mcn_nl(text: str) -> str | dict | None:
             return {"say": f"Die letzten Zeilen von {r['instanz']} stehen im Chat.", "display": f"**{r['instanz']}**\n```\n{r['konsole']}\n```"}
         if kind == "status":
             return mcn_say(await mcn_status())
+        if kind == "via":
+            if not _mcn_all():
+                continue
+            r = await mcn_via_status()
+            return {"say": r["text"].split("\n")[0] if r["ok"] else r["text"], "display": r["text"].replace("\n", "\n- ")}
         if kind == "open":
             return {"say": "Ich öffne das Minecraft-Netzwerk.", "amp": {"inst": "@panel", "tab": "mcn"}}
         if kind == "add":
@@ -95132,7 +95821,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Minecraft-Netzwerk
         if PREFS_UPSTREAM or _listen_active(dev):
             return await _mcn_prev_phase2(text, dev)
         t = (text or "").strip()
-        if len(t) < 200 and _amp_conf() and _re.search(r"minecraft|vorlage|\bhub\b", t, _re.I):
+        if len(t) < 200 and _amp_conf() and _re.search(r"minecraft|vorlage|\bhub\b|\bvia", t, _re.I):
             try:
                 r = await mcn_nl(t)
                 if r:
@@ -95155,7 +95844,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Minecraft-Netzwerk
 
 _mcn_prev_console = amp_console_cmd
 AMP_CONSOLE_HELP += (" | amp netz [status] | amp netz start|stop|neustart|update|backup [server] | amp netz konsole <server> | amp netz hart <server>"
-                     " | amp netz plus <name> [vorlage] [hub] | amp netz vorlagen | amp netz reparieren (mit „ja“ am Ende bestätigen)")
+                     " | amp netz plus <name> [vorlage] [hub] | amp netz vorlagen | amp netz via | amp netz reparieren (mit „ja“ am Ende bestätigen)")
 
 
 async def amp_console_cmd(rest: str) -> str:  # noqa: F811
