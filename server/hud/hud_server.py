@@ -93471,6 +93471,19 @@ async def _mcn_wache(method: str, args: dict, iid: str = "") -> None:
         raise AmpFrage(f"{wer} {tun}{online}", "amp_steuern", {"instanz": ziel, "aktion": akt})
 
 
+def _mcn_namen(n: dict, lst: list[dict]) -> list[str]:
+    """Auf devsven.de oder in AMP umbenannt: neue Namen übernehmen, damit „starte Skyblock“ geht."""
+    da, out = {i["id"]: i for i in lst}, []
+    for s in ([n["proxy"]] if n.get("proxy") else []) + list(n.get("server") or []):
+        neu = (da.get(s.get("id")) or {}).get("name")
+        if neu and neu != s.get("name"):
+            out.append(f"{s.get('name')} → {neu}")
+            s["name"] = neu
+    if out:
+        event("Minecraft-Netzwerk: umbenannt: " + ", ".join(out))
+    return out
+
+
 async def _mcn_dazunehmen(alter: float = 300) -> None:
     """Server, die auf devsven.de dazugekommen sind: [servers] in velocity.toml NUR LESEN und die passende AMP-Instanz (gleicher
     Port, gleicher Rechner) in Jarvis' Liste aufnehmen. Höchstens alle 5 Minuten, nie während eines Ablaufs."""
@@ -93478,17 +93491,24 @@ async def _mcn_dazunehmen(alter: float = 300) -> None:
         return
     for n in list(_mcn_all().values()):
         pid = (n.get("proxy") or {}).get("id")
-        if not pid or time.time() - _mcn_dazu_t.get(n["name"], 0) < alter:
+        if not pid:
             continue
-        _mcn_dazu_t[n["name"]] = time.time()
         try:
             lst = await amp_instances()
+            if _mcn_namen(n, lst):  # umbenannt: gleich auch den Namen im Proxy nachlesen
+                _mcn_store(n)
+            elif time.time() - _mcn_dazu_t.get(n["name"], 0) < alter:
+                continue
+            _mcn_dazu_t[n["name"]] = time.time()
             pi = next((i for i in lst if i["id"] == pid), None)
             if not pi or not pi.get("instanz_an"):
                 continue
-            ein, _tr = mcn_servers_lesen(await _mcn_read(pid, "velocity.toml"))
+            toml = await _mcn_read(pid, "velocity.toml")
+            ein, _tr = mcn_servers_lesen(toml)
         except Exception:  # noqa: BLE001 - AMP gerade weg: beim nächsten Mal
             continue
+        if mcn_uebernehmen(n, toml, None):
+            _mcn_store(n)
         panel = _urlparse((_amp_conf() or {}).get("url", "")).hostname or "127.0.0.1"
         kurz, neu = {s.get("kurz") for s in n.get("server") or []}, []
         for name, adr in ein.items():
