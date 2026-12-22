@@ -63,6 +63,7 @@ class FakeAmp:
         self.stale_hits = 0
         self.andere: list[tuple] = []
         self.dead_ports: set = set()
+        self.unlesbar: set = set()
         self.eula_ok: list[str] = []
         # eine fremde Instanz, die schon Ports belegt
         self._add("Jarvis", "Jarvis01", "GenericModule", port=8081, ep=["0.0.0.0:8765"], running=True, app=20)
@@ -174,6 +175,10 @@ class FakeAmp:
             need = not i["FriendlyName"].endswith("Proxy") and not i.get("eula")
             i["AppState"] = 0 if m == "Core/Stop" else 80 if need else 100 if i.get("kaputt") else 20
             self.console.append((i["FriendlyName"], m))
+            if m != "Core/Stop" and self.v(iid, "MinecraftModule.Minecraft.ServerType") in ("5", "6"):  # wie AMP: schreibt beim Start seine Einstellungen
+                p = self.files[iid].get("server.properties", b"motd=Hallo\n").decode("latin-1")
+                p = h.mcn_props_setzen(p, "online-mode", self.v(iid, "MinecraftModule.Game.OnlineMode"))
+                self.files[iid]["server.properties"] = h.mcn_props_setzen(p, "server-port", str(_real_port(self, i))).encode("latin-1")
             return {"Status": True}
         if m == "MinecraftModule/AcceptEULA":  # geht nur, während AMP danach fragt
             if i["AppState"] == 80:
@@ -192,7 +197,7 @@ class FakeAmp:
             return {"Status": True}
         if m == "FileManagerPlugin/GetDirectoryListing":
             d = (a.get("Dir") or "").strip("/")
-            names = {k[len(d) + 1:].split("/")[0] for k in self.files[iid] if d and k.startswith(d + "/")}
+            names = {k[len(d) + 1 if d else 0:].split("/")[0] for k in self.files[iid] if not d or k.startswith(d + "/")} | (set() if d else {"AMP_Logs"})
             return [{"Filename": x, "IsDirectory": False, "SizeBytes": 1} for x in sorted(names)]
         if m == "FileManagerPlugin/TrashFile":
             self.files[iid].pop(a["Filename"], None)
@@ -208,9 +213,11 @@ class FakeAmp:
             f[a["Filename"]] = (f.get(a["Filename"], b"")[:a["Offset"]] if a["Offset"] else b"") + d
             return {"Status": True}
         if m == "FileManagerPlugin/GetFileChunk":
+            if a["Filename"] in self.unlesbar:
+                raise h.AmpError("Zeitüberschreitung")
             if a["Filename"] not in self.files[iid]:
                 return {"Status": False, "Reason": "Datei nicht gefunden"}
-            return {"Base64Data": base64.b64encode(self.files[iid][a["Filename"]]).decode()}
+            return {"Base64Data": base64.b64encode(self.files[iid][a["Filename"]][a["Position"]:a["Position"] + a["Length"]]).decode()}
         if m == "Core/Kill":
             i["AppState"] = 0
             self.console.append((i["FriendlyName"], m))
@@ -273,6 +280,11 @@ h._secrets_load = lambda: dict(_secr)
 h._mcn_download, h._mcn_velocity_url = fake_download, fake_vel_url
 h._mcn_sleep = no_sleep
 h._mcn_tcp_ok = fake_tcp_ok
+
+
+async def fake_proto(port, secs=3.0):
+    return 775
+h._mcn_proto = fake_proto
 h._listen_active = lambda dev: False
 KEY = "alter-schluessel-vom-server-123"
 
@@ -302,6 +314,7 @@ def netz(velocity=True, art="paper", an=True, name="Minecraft"):
     h._amp_con.clear()
     h._mcn_dazu_t.clear()
     h._mcn_fragen.clear()
+    h._mcn_gezeigt.clear()
     h._pending.clear()
     h._tool_rate.clear()
     h._mcn_job.update(laeuft=False, titel="", fehler="", ergebnis=None)
@@ -402,6 +415,7 @@ async def verwalten():
     # AMP hat einen Port geändert: nur sagen, Reparieren anbieten
     amp = netz(an=False)
     amp.by_name("Minecraft Spiel 1")["ApplicationEndpoints"] = [{"DisplayName": "Application Address", "Endpoint": "0.0.0.0:25568"}]
+    amp.files[amp.by_name("Minecraft Spiel 1")["InstanceID"]]["server.properties"] = b"online-mode=false\nserver-port=25568\n"
     vorher = stand(amp)
     await h.mcn_power("", "start")
     await wait_job()
@@ -646,29 +660,173 @@ async def inhaber():
     check(r.get("ok"), "Sven darf")
 
 
-async def anlegen_reparieren():
-    print("\n--- Server anlegen, reparieren ---")
+def via(amp, *namen):
+    for x in namen:
+        amp.files[amp.by_name(x)["InstanceID"]].update({"plugins/ViaVersion-5.6.0.jar": b"VV" * 700_000, "plugins/ViaBackwards-5.6.0.jar": b"VB", "plugins/ViaRewind-4.0.9.jar": b"VR",
+                                                        "plugins/ViaRewind-Legacy-Support-1.5.jar": b"nein"})
+
+
+async def anlegen():
+    print("\n--- Server anlegen ---")
     amp = netz()
+    pid = amp.by_name("Minecraft Proxy")["InstanceID"]
     amp.tpl.append({"Id": 1, "Name": "Survival", "Description": "", "Module": "Minecraft", "TemplateInstance": amp.by_name("Minecraft Spiel 1")["InstanceID"]})
+    amp.files[pid]["velocity.toml"] = amp.files[pid]["velocity.toml"].replace(b'spiel-1 =', b'# von Hand\nfremd = "10.0.0.9:25565"\nspiel-1 =')
+    amp.files[pid]["plugins/viaversion/config.yml"] = b"velocity-ping-save: true\nvelocity-servers: {}\n"
+    via(amp, "Minecraft Hub", "Minecraft Spiel 1", "Minecraft Spiel 2")
+    toml0, andere = amp.f("Minecraft Proxy", "velocity.toml"), {k: dict(f) for k, f in amp.files.items() if k != pid}
+    k, x = await fehl(h.mcn_nl("Füge den Server Skyblock mit Purpur zum Minecraft-Netzwerk hinzu"))
+    check(k == "frage" and "Skyblock“ (Purpur)" in x and "Hub" not in x, f"„… mit Purpur …“ ({x})")
+    k, x = await fehl(h.mcn_nl("Füge den Server Lobby mit Paper als Hub zum Minecraft-Netzwerk hinzu"))
+    check(k == "frage" and "Lobby“ (Paper, als neuer Hub)" in x, f"Hub nur, wenn man es sagt ({x})")
     k, x = await fehl(h.mcn_nl("Füge den Server Skyblock aus Vorlage Survival zum Minecraft-Netzwerk hinzu"))
     check(k == "frage" and "Skyblock" in x and "Survival" in x and len(amp.inst) == 6, f"Anlegen fragt vorher ({x})")
-    k, x = await fehl(h.mcn_nl("Füge den Server Skyblock mit Purpur zum Minecraft-Netzwerk hinzu"))
-    check(k == "frage" and "Skyblock“ (Purpur)" in x, f"„… mit Purpur …“ ({x})")
-    r = await werkzeug("amp_mc_netzwerk", {"aktion": "server_hinzufuegen", "server": "Skyblock", "vorlage": "Survival"}, ok=True)
+
+    # neu mit Paper
+    await werkzeug("amp_mc_netzwerk", {"aktion": "server_hinzufuegen", "server": "Skyblock", "vorlage": "paper"}, ok=True)
     await wait_job()
-    toml = amp.f("Minecraft Proxy", "velocity.toml")
-    check(not h._mcn_job["fehler"] and 'skyblock = "127.0.0.1:' in toml and 'motd = "Svens Welt"' in toml and 'try = ["hub"]' in toml, f"Server aus Vorlage angelegt, Rest der Datei bleibt ({meld()})")
-    check(amp.f("Minecraft Proxy", "forwarding.secret") == KEY and KEY in amp.f("Minecraft Skyblock", "config/paper-global.yml"), "vorhandener Schlüssel bleibt und gilt")
-    r = await h.amp_console_cmd("netz plus Kreativ purpur ja")
+    sky = amp.by_name("Minecraft Skyblock")
+    sid, toml = sky["InstanceID"], amp.f("Minecraft Proxy", "velocity.toml")
+    port = int(amp.cfg[sid]["MinecraftModule.Minecraft.PortNumber"])
+    check(toml == toml0.replace("try =", f'skyblock = "127.0.0.1:{port}"\ntry ='), "velocity.toml: nur der neue Eintrag, alles andere bleibt Zeichen für Zeichen")
+    check(port >= 30066 and port not in (30066, 30067, 30068) and sky["AppState"] == 20 and sky["UseHostModeNetwork"] and "Minecraft Skyblock" in amp.eula_ok, f"freier Port, Host-Netz, EULA, läuft ({port})")
+    pg = h.mcn_paper_lesen(amp.f("Minecraft Skyblock", "config/paper-global.yml"))
+    check(pg == {"enabled": "true", "online-mode": "true", "secret": KEY} and amp.f("Minecraft Proxy", "forwarding.secret") == KEY, "paper-global.yml richtig, vorhandener Schlüssel bleibt")
+    check("online-mode=false" in amp.f("Minecraft Skyblock", "server.properties") and amp.v(sid, "MinecraftModule.Game.OnlineMode") == "false",
+          "online-mode aus in server.properties und in AMP, auch nach dem Start")
+    check(all(amp.files[sid].get(f) == amp.files[amp.by_name("Minecraft Hub")["InstanceID"]][f] for f in ("plugins/ViaVersion-5.6.0.jar", "plugins/ViaBackwards-5.6.0.jar", "plugins/ViaRewind-4.0.9.jar"))
+          and "plugins/ViaRewind-Legacy-Support-1.5.jar" not in amp.files[sid], "gleiche Via-Dateien wie die anderen, sonst nichts")
+    check("skyblock: 775" in amp.f("Minecraft Proxy", "plugins/viaversion/config.yml"), "Version im Proxy eingetragen")
+    check({k: f for k, f in amp.files.items() if k in andere} == andere, "an den anderen Servern keine Datei geändert")
+    check(("Minecraft Proxy", "velocity reload") in amp.console and ("Minecraft Proxy", "Core/Restart") not in amp.console, "Proxy lädt die Liste neu, ohne Neustart")
+    check(meld().endswith("dort das Plugin Devsven_System installieren.") and "und läuft." in meld() and KEY not in meld(), f"Meldung ({meld()})")
+    check([k for k in amp.files[pid] if k.startswith("velocity.toml.jarvis-")] != [], "velocity.toml vorher gesichert")
+
+    # aus Vorlage und als Hub (Fehler im alten Code: der Proxy blieb beim alten Hub)
+    out = await h.amp_console_cmd("netz plus Lobby Survival hub ja")
     await wait_job()
-    cr = amp.by_name("Minecraft Kreativ")
-    check(amp.cfg[cr["InstanceID"]]["MinecraftModule.Minecraft.ServerType"] == "6" and "kreativ = " in amp.f("Minecraft Proxy", "velocity.toml"), f"„amp netz plus Kreativ purpur ja“ ({meld()})")
-    check(cr["AppState"] == 20 and "Minecraft Kreativ" in amp.eula_ok, "beim Anlegen: EULA angenommen, Server läuft")
-    port = int(amp.cfg[cr["InstanceID"]]["MinecraftModule.Minecraft.PortNumber"])
-    check(port not in [s["port"] for s in h._mcn_get("")["server"] if s["id"] != cr["InstanceID"]] and port >= 30066, f"freier Port ({port})")
+    ein, tr = h.mcn_servers_lesen(amp.f("Minecraft Proxy", "velocity.toml"))
+    rollen = {s["name"]: s["rolle"] for s in h._mcn_get("")["server"]}
+    check(tr == ["lobby", "hub"] and "lobby" in ein and rollen["Minecraft Lobby"] == "hub" and rollen["Minecraft Hub"] == "spiel", f"als Hub: Start-Server ist der neue, der alte bleibt Ersatz ({tr}, {out[:60]})")
+
+    # ohne Via auf den anderen: nichts kopieren. AMP nimmt einen anderen Port: der gilt.
+    amp = netz()
+    via(amp, "Minecraft Hub")
+    alt = amp._add
+
+    def eigener_port(*a, **k):
+        iid = alt(*a, **k)
+        amp.inst[iid]["ApplicationEndpoints"] = [{"DisplayName": "Application Address", "Endpoint": "0.0.0.0:25599"}]
+        return iid
+    amp._add = eigener_port
+    await werkzeug("amp_mc_netzwerk", {"aktion": "server_hinzufuegen", "server": "Kreativ"}, ok=True)
+    await wait_job()
+    check('kreativ = "127.0.0.1:25599"' in amp.f("Minecraft Proxy", "velocity.toml") and not any("Via" in f for f in amp.files[amp.by_name("Minecraft Kreativ")["InstanceID"]]),
+          f"Port von AMP gilt; Via nur, wenn alle anderen es haben ({meld()[:120]})")
+
+    # Datei gerade nicht lesbar: nie einen neuen Schlüssel schreiben
+    amp = netz()
+    amp.unlesbar.add("forwarding.secret")
+    await werkzeug("amp_mc_netzwerk", {"aktion": "server_hinzufuegen", "server": "Kreativ"}, ok=True)
+    await wait_job()
+    check(amp.f("Minecraft Proxy", "forwarding.secret") == KEY and "nicht lesbar" in meld(), f"Schlüssel nicht lesbar: bleibt, wird gemeldet ({meld()[:160]})")
+
+
+async def reparieren():
+    print("\n--- Reparieren ---")
+    amp = netz()
+    vorher, ab = stand(amp), len(amp.calls)
+    r = await h.mcn_nl("Repariere das Minecraft-Netzwerk")
+    check("alles richtig eingestellt" in r and stand(amp) == vorher and not geaendert(amp, ab), f"heiles Netz: nichts geändert, nicht gefragt ({r})")
+
+    # kaputt an sechs Stellen
+    pid, hid, s1, s2 = (amp.by_name("Minecraft " + x)["InstanceID"] for x in ("Proxy", "Hub", "Spiel 1", "Spiel 2"))
+    kaputt = amp.files[pid]["velocity.toml"].decode().replace('"modern"', '"legacy" # alt').replace('hub = "127.0.0.1:30066"', '# Notiz\nhub = "127.0.0.1:39999"\nfremd = "10.0.0.9:25565"').replace('["hub"]', '["weg"]')
+    amp.files[pid]["velocity.toml"] = kaputt.encode()
+    amp.files[hid]["config/paper-global.yml"] = PAPER.replace(KEY, "falsch").encode()
+    amp.files[s1]["server.properties"] = "motd=Gr\u00fc\u00dfe\nonline-mode=true\nserver-port=30067\n".encode("latin-1")
+    amp.cfg[s1]["MinecraftModule.Game.OnlineMode"] = "true"
+    amp.spieler("Minecraft Spiel 1", 2)
+    ram = {k: x["ContainerMemoryMB"] for k, x in amp.inst.items()}
+    vorher, ab = stand(amp), len(amp.calls)
+    r = await h.phase2_intent("Repariere das Minecraft-Netzwerk", "handy")
+    d = r["display"]
+    check(r.get("confirm") and stand(amp) == vorher and not geaendert(amp, ab), "erst nur lesen und zeigen")
+    check(all(x in d for x in ("legacy → modern", "39999 → 30066", "weg, das gibt es nicht → hub", "Schlüssel passt nicht", "server.properties ist true → false", "in AMP ist an → aus")), f"zeigt alles Falsche ({d})")
+    check("Neu starten müssen" in d and "2 Spieler online" in d and "Spiel 2" not in d and KEY not in d and "falsch'" not in d, "sagt Neustarts und Spieler, zeigt keinen Schlüssel")
+    await h._run_pending(h._pending.pop("handy"))
+    await wait_job()
+    check(amp.f("Minecraft Proxy", "velocity.toml") == kaputt.replace('"legacy"', '"modern"').replace("39999", "30066").replace('["weg"]', '["hub"]'), "velocity.toml: nur die falschen Stellen, fremder Eintrag und Kommentare bleiben")
+    check(amp.f("Minecraft Hub", "config/paper-global.yml") == PAPER and amp.f("Minecraft Proxy", "forwarding.secret") == KEY, "Server bekommt den Schlüssel des Proxys, nicht umgekehrt")
+    check(amp.files[s1]["server.properties"] == "motd=Gr\u00fc\u00dfe\nonline-mode=false\nserver-port=30067\n".encode("latin-1") and amp.v(s1, "MinecraftModule.Game.OnlineMode") == "false", "online-mode in Datei und AMP aus, Umlaute heil")
+    neust = [n for n, m in amp.console if m == "Core/Restart"]
+    check(sorted(neust) == ["Minecraft Hub", "Minecraft Proxy", "Minecraft Spiel 1"] and neust[-1] == "Minecraft Proxy", f"nur die nötigen Neustarts, Proxy zuletzt ({neust})")
+    check({k: x["ContainerMemoryMB"] for k, x in amp.inst.items()} == ram and not any(m in ("ADSModule/UpdateInstanceInfo", "Core/UpdateApplication") for m, _i in geaendert(amp, ab)), "RAM, Typ und Plugins bleiben")
+    bak = [k for k in amp.files[pid] if k.startswith("velocity.toml.jarvis-") and k.endswith(".bak")]
+    check(len(bak) == 1 and amp.files[pid][bak[0]] == kaputt.encode() and any(".bak" in k for k in amp.files[hid]) and not any(".bak" in k for k in amp.files[s2]), "jede geänderte Datei daneben gesichert")
+    check("Nachgeprüft: alles richtig" in meld(), f"ehrliche Meldung ({meld()})")
+    check("alles richtig" in (await h.mcn_repair(""))["meldung"], "danach ist nichts mehr falsch")
+
+    # Ja ohne Zeigen, und Ja, nachdem sich etwas geändert hat
+    amp = netz()
+    pid = amp.by_name("Minecraft Proxy")["InstanceID"]
+    amp.files[pid]["velocity.toml"] = amp.files[pid]["velocity.toml"].replace(b"30067", b"39999")
+    vorher = stand(amp)
+    r = await werkzeug("amp_mc_netzwerk", {"aktion": "reparieren"}, ok=True)
+    check("noch einmal bestätigen" in r.get("fehler", "") and stand(amp) == vorher, "Ja ohne vorher zu zeigen: ändert nichts")
+    amp.files[pid]["velocity.toml"] = amp.files[pid]["velocity.toml"].replace(b'"modern"', b'"none"')
+    vorher = stand(amp)
+    r = await werkzeug("amp_mc_netzwerk", {"aktion": "reparieren"}, ok=True)
+    check("noch einmal bestätigen" in r.get("fehler", "") and stand(amp) == vorher, "inzwischen anders falsch: zeigt es neu")
+    r = await werkzeug("amp_mc_netzwerk", {"aktion": "reparieren"}, ok=True)
+    await wait_job()
+    check("Nachgeprüft: alles richtig" in meld(), "dann repariert")
+
+    # nur ein Eintrag falsch: kein Neustart. Ausgeschaltete Server nennen, Eintrag bleibt.
+    amp = netz()
+    pid, aus = amp.by_name("Minecraft Proxy")["InstanceID"], amp.by_name("Minecraft Spiel 2")
+    aus["Running"], aus["AppState"] = False, 0
+    amp.files[pid]["velocity.toml"] = amp.files[pid]["velocity.toml"].replace(b"30067", b"39999")
+    out = await h.amp_console_cmd("netz reparieren")
+    check("39999 → 30067" in out and "Neu starten muss nichts" in out and "Ausgeschaltet: Minecraft Spiel 2" in out and "netz reparieren ja" in out, f"Konsole zeigt und fragt ({out})")
+    await h.amp_console_cmd("netz reparieren ja")
+    await wait_job()
+    check(not [1 for _n, m in amp.console if m == "Core/Restart"] and ("Minecraft Proxy", "velocity reload") in amp.console and 'spiel-2 = "127.0.0.1:30068"' in amp.f("Minecraft Proxy", "velocity.toml"),
+          f"kein Neustart, der ausgeschaltete Server bleibt eingetragen ({meld()})")
+
+    # Schlüssel fehlt wirklich: den nehmen, den die Spielserver haben
+    amp = netz()
+    pid = amp.by_name("Minecraft Proxy")["InstanceID"]
+    del amp.files[pid]["forwarding.secret"]
+    h._kv_set("mc_netze", {k: {**v, "secret": "ein-anderer"} for k, v in h._mcn_all().items()})
+    await h.amp_console_cmd("netz reparieren")
+    await h.amp_console_cmd("netz reparieren ja")
+    await wait_job()
+    check(amp.f("Minecraft Proxy", "forwarding.secret") == KEY and [n for n, m in amp.console if m == "Core/Restart"] == ["Minecraft Proxy"], f"fehlender Schlüssel: der gemeinsame der Spielserver ({meld()})")
+
+    # nicht lesbar, kaputte Schreibweise, Proxy aus: nichts anfassen
+    amp = netz()
+    pid = amp.by_name("Minecraft Proxy")["InstanceID"]
+    amp.unlesbar.add("forwarding.secret")
     k, x = await fehl(h.mcn_repair(""))
-    check(k == "frage" and "reparieren" in x, f"Reparieren fragt vorher ({x})")
-    check("plugins/Geyser-Velocity.jar" in amp.files[amp.by_name("Minecraft Proxy")["InstanceID"]] and not downloads[1:], "Proxy-Plugins bleiben, nichts nachgeladen")
+    check(k == "fehler" and "nicht lesbar" in x, f"Datei nicht lesbar: nichts ändern ({x})")
+    amp.unlesbar.clear()
+    amp.files[pid]["velocity.toml"] += b"\nkaputt = = 1\n"
+    k, x = await fehl(h.mcn_repair(""))
+    check(k == "fehler" and "Schreibfehler" in x, f"velocity.toml mit Schreibfehler: nur sagen ({x})")
+    amp.by_name("Minecraft Proxy")["Running"] = False
+    k, x = await fehl(h.mcn_repair(""))
+    check(k == "fehler" and "ausgeschaltet" in x, f"Proxy-Instanz aus ({x})")
+
+    # AMP nimmt die Änderung nicht an: ehrlich melden
+    amp = netz()
+    s1 = amp.by_name("Minecraft Spiel 1")["InstanceID"]
+    amp.files[s1]["server.properties"] = b"online-mode=true\nserver-port=30067\n"
+    amp.dead_ports.add(30067)
+    await h.amp_console_cmd("netz reparieren")
+    await h.amp_console_cmd("netz reparieren ja")
+    await wait_job()
+    check("alles richtig" not in meld() and "antwortet aber nicht auf Port 30067" in meld(), f"Server danach nicht erreichbar: gemeldet ({meld()})")
 
 
 async def dateien():
@@ -685,10 +843,17 @@ async def dateien():
     web = 'bind = "0.0.0.0:25565"\n\n[servers]\n# Gepflegt von devsven.de\nlobby = "127.0.0.1:25566"\nspiel-1 = "127.0.0.1:25567"\nevent = "127.0.0.1:25570"\ntry = ["lobby"]\n\n[forced-hosts]\n'
     ch = h.mcn_uebernehmen(nn, web, "web-schluessel\n")
     check(nn["secret"] == "web-schluessel" and [x["kurz"] for x in nn["server"]] == ["lobby", "spiel-1"] and len(ch) == 3, "Schlüssel und Namen aus den Dateien übernommen")
-    nn["server"][1]["port"] = 25568
-    pt = h.mcn_patch_servers(web, nn)
-    check('spiel-1 = "127.0.0.1:25568"' in pt and 'event = "127.0.0.1:25570"' in pt and 'try = ["lobby"]' in pt and pt.count("[servers]") == 1
-          and "[forced-hosts]" in pt, "[servers]: nur Port korrigiert, fremder Eintrag und try bleiben")
+    pt = h.mcn_toml_server(web, {"spiel-1": "127.0.0.1:25568", "neu": "127.0.0.1:30070"})
+    check(pt == web.replace('25567"', '25568"').replace("try =", 'neu = "127.0.0.1:30070"\ntry ='), "[servers]: nur Port und neuer Eintrag, Kommentar, Rest und try bleiben Zeichen für Zeichen")
+    check(h.mcn_servers_lesen(h.mcn_toml_server('bind = "x"\n', {"a": "127.0.0.1:1111"}, ["a"])) == ({"a": "127.0.0.1:1111"}, ["a"]), "[servers] fehlt: wird angehängt")
+    mehr = '[servers]\na = "127.0.0.1:1111" # Lobby\ntry = [\n  "weg",\n  "a"\n]\n[forced-hosts]\n"x.de" = ["a"]\n'
+    check(h.mcn_toml_server(mehr, {}, ["a"]) == mehr.replace('[\n  "weg",\n  "a"\n]', '["a"]'), "mehrzeilige try-Liste, Kommentar und forced-hosts bleiben")
+    check(h.mcn_toml_setzen('a = 1\nplayer-info-forwarding-mode = "none" # x\n[servers]\n', "player-info-forwarding-mode", "modern")
+          == 'a = 1\nplayer-info-forwarding-mode = "modern" # x\n[servers]\n', "velocity.toml: ein Wert, Kommentar bleibt")
+    w = PAPER.replace("enabled: true", "enabled: false").replace("  proxy-protocol", "    # Notiz\n  proxy-protocol")
+    check(h.mcn_paper_global(w, KEY) == w.replace("enabled: false", "enabled: true"), "paper-global.yml: nur die falsche Zeile")
+    check(h.mcn_via_proto("a: 1\nvelocity-servers: {}\nb: 2\n", "sky", 775) == "a: 1\nvelocity-servers:\n  sky: 775\nb: 2\n"
+          and h.mcn_via_proto("velocity-servers:\n  hub: 700\n  sky: 1\nb: 2\n", "sky", 775) == "velocity-servers:\n  hub: 700\n  sky: 775\nb: 2\n", "Via: nur der eine Server wird eingetragen")
 
 
 async def sitzung():
@@ -738,7 +903,7 @@ async def sitzung():
 
 
 async def main():
-    for teil in (verwalten, dazunehmen, sperre, inhaber, anlegen_reparieren, dateien, sitzung):
+    for teil in (verwalten, dazunehmen, sperre, inhaber, anlegen, reparieren, dateien, sitzung):
         await teil()
 
 

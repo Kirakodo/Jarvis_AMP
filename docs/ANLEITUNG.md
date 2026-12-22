@@ -1873,7 +1873,13 @@ Server entfernen, erlaubte Versionen, Einstellungen). Neue Server aus `[servers]
 - **Update:** „Aktualisiere das Minecraft-Netzwerk“ (Paper, Purpur, Velocity; keine Plugins).
 - **Backup:** „Mach ein Backup vom Minecraft-Netzwerk“, „Sichere den Server Hub im Minecraft-Netzwerk“.
 - **Neuer Server:** „Füge den Server Skyblock zum Minecraft-Netzwerk hinzu“, „… aus Vorlage Survival …“ (vorhandene AMP-Vorlage), „… mit Purpur …“.
-- **Reparieren:** „Repariere das Minecraft-Netzwerk“, wenn Proxy und Server sich nicht finden.
+  Hub wird er nur, wenn du es sagst: „Füge den Server Lobby als Hub zum Minecraft-Netzwerk hinzu“. Jarvis legt die Instanz an, wählt einen freien Port,
+  stimmt der EULA zu, verbindet sie mit dem Proxy, startet sie und liest nach, ob alles stimmt. Haben alle anderen Spielserver ViaVersion, ViaBackwards
+  und ViaRewind, bekommt der neue dieselben Dateien. Danach auf devsven.de unter Netzwerk > Übersicht > Einstellungen dazunehmen und dort
+  das Plugin Devsven_System installieren.
+- **Reparieren:** „Repariere das Minecraft-Netzwerk“. Jarvis liest erst nur und zeigt, was falsch ist, was geändert wird und welche Server neu starten müssen.
+  Nach deinem Ja ändert Jarvis nur die falschen Stellen (Proxy-Modus, Server-Liste, Schlüssel, Online-Modus), sichert jede Datei vorher daneben
+  (`.jarvis-<Zeit>.bak`) und prüft danach noch einmal. RAM, Server-Typ und Plugins bleiben. Der vorhandene Schlüssel im Proxy wird nie ersetzt.
 - **Jarvis fragt vorher:** hart beenden, Update, neuer Server und Reparieren immer; Stopp und Neustart, wenn Spieler online sind.
 - **Wer darf das?** Ändern darf nur der Inhaber an einem angemeldeten Gerät (Fenster oder App). Über Discord, SMS, Telefon und
   Home Assistant kann man das Netzwerk nur ansehen.
@@ -1881,7 +1887,7 @@ Server entfernen, erlaubte Versionen, Einstellungen). Neue Server aus `[servers]
   Wiederherstellungen, RAM- oder Namensänderungen. Lesen geht. Andere AMP-Server (z. B. Valheim) sind davon nicht betroffen.
 - Adressen: Java `<Panel-Adresse>:25565`, Bedrock `<Panel-Adresse>:19132` (UDP).
 - Konsole: `amp netz status | start | stop | neustart | update | backup [server]`, `amp netz konsole <server>`, `amp netz hart <server>`,
-  `amp netz plus <name> [vorlage]`, `amp netz vorlagen`, `amp netz reparieren`. Fragt Jarvis nach, denselben Befehl mit `ja` am Ende wiederholen.
+  `amp netz plus <name> [vorlage] [hub]`, `amp netz vorlagen`, `amp netz reparieren`. Fragt Jarvis nach, denselben Befehl mit `ja` am Ende wiederholen.
 
 ### Kachel und Handy-Widget
 
