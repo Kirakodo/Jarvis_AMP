@@ -252,7 +252,7 @@ async def main():
     # ---------- Fragen ----------
     seen = {}
 
-    async def fake_assist(text, hist, dev="", ua=""):
+    async def fake_assist(text, hist, dev="", ua="", wer=""):
         seen["assist"] = (text, dev)
         return {"text": "Voller Jarvis: Licht ist an."}
 

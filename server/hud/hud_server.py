@@ -5546,7 +5546,34 @@ async def _alarm_licht(lights: list[str], level: str) -> None:
 
 
 # ---------------- Rueckfragen: Aktionen erst nach OK ----------------
-_pending: dict[str, dict] = {}
+# Über Discord schreiben mehrere Personen mit demselben Gerät "discord". Wer gerade fragt, steht hier (Discord-ID).
+_DC_WER: contextvars.ContextVar = contextvars.ContextVar("jarvis_discord_wer", default="")
+
+
+class _Rueckfragen(dict):
+    """Offene Rückfragen je Gerät, bei Discord je Person: „Ja“ zählt nur von dem, der die Rückfrage ausgelöst hat."""
+
+    @staticmethod
+    def _k(dev):
+        return f"discord:{_DC_WER.get()}" if dev == "discord" else dev
+
+    def __getitem__(self, dev):
+        return super().__getitem__(self._k(dev))
+
+    def __setitem__(self, dev, p):
+        super().__setitem__(self._k(dev), p)
+
+    def __contains__(self, dev):
+        return super().__contains__(self._k(dev))
+
+    def get(self, dev, default=None):
+        return super().get(self._k(dev), default)
+
+    def pop(self, dev, *default):
+        return super().pop(self._k(dev), *default)
+
+
+_pending: dict[str, dict] = _Rueckfragen()
 _YW = r"(ja|jawohl|jep|ok|okay|genau|mach das|mach es|bitte|einverstanden|richtig|senden|sende|abschicken|eintragen|bestätigt|bestaetigt|tu es|los|gerne|danke|sir|jarvis)"
 _NW = r"(nein|nö|noe|nee|abbrechen|stopp|stop|lieber nicht|doch nicht|vergiss es|cancel|danke|sir|jarvis)"
 _YES = _re.compile(r"^\s*(jarvis[\s,]*)?(ja|jawohl|jep|ok|okay|genau|mach das|mach es|einverstanden|richtig|senden|sende|abschicken|eintragen|bestätigt|bestaetigt|tu es|los)([\s,.!]+" + _YW + r")*[\s,.!]*$", _re.I)
@@ -26584,8 +26611,23 @@ def _speech_text(t: str) -> str:
 
 
 async def _ha_assist_run(text: str, hist: list[dict], dev: str = HA_ASSIST_DEV,
-                         ua: str = "Home Assistant (Jarvis-Integration)") -> dict:
-    """Ein Satz aus Home Assistant (oder per SMS) -> Antwort. Geht intern ueber /j/intent und /j/chat/stream (wie das HUD)."""
+                         ua: str = "Home Assistant (Jarvis-Integration)", wer: str = "") -> dict:
+    """Ein Satz aus Home Assistant (oder per SMS) -> Antwort. Geht intern ueber /j/intent und /j/chat/stream (wie das HUD).
+    wer = Discord-ID der fragenden Person. Fehlt sie bei Discord, gibt es keine Rückfrage, die jemand anderes bestätigen könnte."""
+    if dev == "discord":
+        tok = _DC_WER.set(wer or "?" + _secrets.token_hex(8))
+        try:
+            res = await _ha_assist_senden(text, hist, dev, ua)
+            if res.get("confirm") and not wer:
+                _pending.pop(dev, None)
+                res = {**res, "confirm": None, "text": (res.get("text") or "") + "\n\n*Bestätigen geht hier erst, wenn der Bot-Server aktualisiert ist.*"}
+            return res
+        finally:
+            _DC_WER.reset(tok)
+    return await _ha_assist_senden(text, hist, dev, ua)
+
+
+async def _ha_assist_senden(text: str, hist: list[dict], dev: str, ua: str) -> dict:
     headers = {"X-Jarvis-Device": dev, "User-Agent": ua}
     if PASSWORD:
         headers["Authorization"] = "Basic " + base64.b64encode(f"jarvis:{PASSWORD}".encode()).decode()
@@ -84382,13 +84424,14 @@ async def dc_frage(b: dict, text: str, uid, name: str, ch_key: str, guild: str =
     if not voll and _dc_stufe(b, user, "fragen") < 1:
         return "Fragen an mich darf deine Gruppe hier nicht stellen."
     # Voller Jarvis (Werkzeuge) und reine KI-Antworten bekommen getrennte Verläufe: nichts Privates in fremde Antworten
-    hist = _dc_hist.setdefault(ch_key + (":voll" if voll else ""), [])
+    # und voller Jarvis je Person einen eigenen: ein „Ja“ darf nie auf die Rückfrage an jemand anderen passen
+    hist = _dc_hist.setdefault(ch_key + (f":voll:{uid}" if voll else ""), [])
     hist.append({"role": "user", "content": text if owner else f"{name}: {text}"})
     del hist[:-14]
     try:
         if voll:
             res = await _ha_assist_run(text if owner else f"(Discord, {name}) {text}", [dict(m) for m in hist], dev="discord",
-                                       ua=f"Discord ({b.get('name')}, {name})")
+                                       ua=f"Discord ({b.get('name')}, {name})", wer=str(uid))
             ans = res.get("text") or "Erledigt."
             if res.get("confirm"):
                 ans += "\n\n*Antworte mit „Ja“ oder „Nein“.*"
@@ -89590,7 +89633,8 @@ def _dca_commands(cl, bid: str, discord, app_commands) -> None:
             return await inter.response.send_message("/jarvis ist bei diesem Bot aus.", ephemeral=True)
         await inter.response.defer(ephemeral=True, thinking=True)
         try:
-            res = await _ha_assist_run(befehl, [{"role": "user", "content": befehl}], dev="discord", ua=f"Discord /jarvis ({inter.user.display_name})")
+            res = await _ha_assist_run(befehl, [{"role": "user", "content": befehl}], dev="discord", ua=f"Discord /jarvis ({inter.user.display_name})",
+                                       wer=str(inter.user.id))
             ans = res.get("text") or "Erledigt."
         except Exception as exc:  # noqa: BLE001
             ans = f"Ging nicht: {str(exc)[:200]}"
@@ -92240,7 +92284,8 @@ async def dcs_bruecke(request: Request):
         return JSONResponse({"ok": True, "antwort": a})
     if art == "assist":
         hist = [{"role": m.get("role", "user"), "content": str(m.get("content", ""))} for m in (d.get("hist") or []) if isinstance(m, dict)][-14:]
-        r = await _ha_assist_run(str(d.get("text") or "")[:2000], hist, dev="discord", ua=str(d.get("ua") or "Discord")[:120])
+        r = await _ha_assist_run(str(d.get("text") or "")[:2000], hist, dev="discord", ua=str(d.get("ua") or "Discord")[:120],
+                                 wer=_re.sub(r"\D", "", str(d.get("wer") or ""))[:25])
         return JSONResponse({"ok": True, "antwort": r})
     if art == "paket":
         for e in (d.get("eintraege") or [])[:100]:
