@@ -5296,7 +5296,7 @@ window.AUTO_MSG = (() => {
   addEventListener("keydown", e => { if (e.key === "Enter") mark(e); }, true);
   addEventListener("change", mark, true);
   // Anfragen, die nebenbei laufen oder eigene Anzeigen haben (Chat, Sprache, Live-Bilder …), bekommen kein Popup
-  const SKIP = /^\/(api\/|v1\/|prefs\/|local\/(mini|log|pc)|stt|tts|speak|voice\/(say|test)|j\/(chat|history|intent|ui\/popups|anpassungen|stt|tts|log|dlog|hud\/(ping|shared|log)|pc\/(claim|result)|gedanken|thoughts|vision\/(detect|ki)|vact|cam\/frame|android\/(input|frame|screen)|windows\/\d+\/(input|frame|screen)|linux\/\d+\/(input|frame|screen)|listen|zuhoeren|stream|events|ha\/assist|amp\/(console|konsole)|rs\/\w+\/term|beat|heartbeat))/i;
+  const SKIP = /^\/(api\/|v1\/|prefs\/|local\/(mini|log|pc)|stt|tts|speak|voice\/(say|test)|j\/(chat|history|intent|ui\/popups|anpassungen|stt|tts|log|dlog|hud\/(ping|shared|log)|pc\/(claim|result)|gedanken|thoughts|cyber\/puls|device-stats|vision\/(detect|ki)|vact|cam\/frame|android\/(input|frame|screen)|windows\/\d+\/(input|frame|screen)|linux\/\d+\/(input|frame|screen)|listen|zuhoeren|stream|events|ha\/assist|amp\/(console|konsole)|rs\/\w+\/term|beat|heartbeat))/i;
   const SAVE_BTN = /speicher|übernehm|sichern|hinzufüg|anleg|eintrag|lösch|entfern|setz|änder|ändern|aktualisier|verbind|trenn|anwend|erstell|hochlad|umbenenn|verschieb|zurücksetz|installier|import|export|merk|lern|aktivier|deaktivier|einricht|senden|bestätig|^ok$|^ja$|^fertig$/i;
   const PAST = [[/speicher/i, "Gespeichert"], [/übernehm|anwend/i, "Übernommen"], [/lösch/i, "Gelöscht"], [/entfern/i, "Entfernt"], [/hinzufüg/i, "Hinzugefügt"],
     [/anleg|erstell/i, "Angelegt"], [/eintrag/i, "Eingetragen"], [/verschieb/i, "Verschoben"], [/umbenenn/i, "Umbenannt"], [/zurücksetz/i, "Zurückgesetzt"],
@@ -5308,6 +5308,9 @@ window.AUTO_MSG = (() => {
   const detail = j => { if (!j || typeof j !== "object") return "";
     const d = j.fehler || j.error || j.detail || j.message || j.msg; if (typeof d === "string") return d;
     if (Array.isArray(d)) return d.map(x => (x && (x.msg || x.message)) || String(x)).join(", "); if (d && typeof d === "object") return d.message || d.msg || JSON.stringify(d); return ""; };
+  // Server-Update läuft (server/wartung.py antwortet mit 503 + jarvis_wartung, danach ist der Port kurz zu): kein roter Fehler, nur ein Hinweis
+  const wartung = () => !J.ok && Date.now() - (J.wartung || 0) < 5 * 60000;
+  const hinweis = () => toast("Jarvis aktualisiert sich, gleich wieder da. Bitte danach nochmal versuchen.", "warn");
   async function watch(p, u, method) {
     const t0 = Date.now(), btn = lastBtn, lbl = label(btn);
     if (btn && btn.dataset && btn.dataset.toast === "aus") return;
@@ -5321,6 +5324,7 @@ window.AUTO_MSG = (() => {
       const has = v => Array.isArray(v) ? v.length > 0 : !!v;   // leere Fehlerliste [] ist kein Fehler
       const bad = !r.ok || (j && (j.ok === false || (j.ok !== true && (has(j.fehler) || has(j.error)))));
       if (bad) {
+        if (j && j.jarvis_wartung) { J.wartung = Date.now(); return after(hinweis, true); }
         if (r.status === 401 || r.status === 403) return after(() => toast("Kein Zugriff (" + r.status + "). Bitte neu anmelden.", "err"), true);
         const d = detail(j) || (r.ok ? "" : `Fehler ${r.status}${r.statusText ? " " + r.statusText : ""}`) || "Hat nicht geklappt";
         return after(() => { toast(/^(fehler|hat nicht)/i.test(d) ? d : (lbl && !/^[^\wÀ-ɏ]*$/.test(lbl) ? `${lbl}: ${d}` : d), "err"); if (typeof sfx === "function") sfx("error"); }, true);
@@ -5328,7 +5332,7 @@ window.AUTO_MSG = (() => {
       if (SAVE_BTN.test(lbl)) after(() => { const m = (j && (j.meldung || j.info)) || (PAST.find(([re]) => re.test(lbl)) || [, "Erledigt"])[1]; toast(typeof m === "string" ? m : "Erledigt", "ok"); });
     } catch (e) {
       if (e && e.name === "AbortError") return;
-      after(() => toast("Keine Verbindung zum Server – nicht gespeichert", "err"), true);
+      after(() => wartung() ? hinweis() : toast("Keine Verbindung zum Server – nicht gespeichert", "err"), true);
     }
   }
   return {
@@ -10688,7 +10692,7 @@ async function poll() {
     if (r.status === 403 || r.status === 401) { deviceBlocked(r); throw 0; }
     if (!r.ok) { J.why = await connWhy(r); throw 0; }
     const d = await r.json(); const first = !J.polled;
-    if (J.downSince) { J.backFrom = J.downSince; J.downSince = 0; } J.why = null;
+    if (J.downSince) { J.backFrom = J.downSince; J.downSince = 0; } J.why = null; J.wartung = 0;
     const blk = $("#dev-blocked"); if (blk) blk.remove();
     J.ok = true; J.polled = true; J.last = d.last; J.items = d.items || []; J.alarms = d.alarms || []; J.devices = d.devices || []; J.quiet = !!d.quiet;
     J.skew = d.now * 1000 - Date.now();
@@ -10707,6 +10711,7 @@ async function poll() {
    Selbst-Updates antwortet auf dem Server ein kleiner Ersatz mit jarvis_wartung (server/wartung.py). */
 async function connWhy(r) {
   let d = null; try { d = await r.json(); } catch {}
+  if (d && d.jarvis_wartung) J.wartung = Date.now();
   if (d && d.jarvis_wartung) return { code: "wartung", text: d.text || "Jarvis aktualisiert sich gerade.", schritt: d.schritt || "", dauer: d.dauer || 0 };
   if (d && d.ursache) return { code: d.ursache, text: d.text || d.detail || "" };
   return { code: "http", text: `Der Jarvis-Server antwortet mit Fehler ${r.status}.` + (r.status >= 500 ? " Er startet vielleicht gerade neu." : "") };
