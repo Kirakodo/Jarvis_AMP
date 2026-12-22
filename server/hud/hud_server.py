@@ -93464,13 +93464,77 @@ show-plugins = false
 '''
 
 
-def mcn_patch_servers(toml: str, n: dict) -> str:
-    """Nur den Block [servers] einer bestehenden velocity.toml ersetzen (eigene Änderungen bleiben)."""
-    new = mcn_velocity_toml(n)
-    block = _re.search(r"(?ms)^\[servers\]\n.*?(?=^\[|\Z)", new).group(0)
-    if _re.search(r"(?m)^\[servers\]\s*$", toml or ""):
-        return _re.sub(r"(?ms)^\[servers\]\s*\n.*?(?=^\[|\Z)", lambda _m: block + "\n", toml, count=1)
-    return new
+def mcn_servers_lesen(toml: str | None) -> tuple[dict, list]:
+    """[servers] einer velocity.toml: ({name: adresse}, try-Liste)."""
+    m = _re.search(r"(?ms)^\[servers\]\s*\n(.*?)(?=^\[|\Z)", toml or "")
+    if not m:
+        return {}, []
+    block = m.group(1)
+    tm = _re.search(r"(?ms)^\s*try\s*=\s*\[(.*?)\]", block)
+    tr = _re.findall(r'"([^"]+)"', tm.group(1)) if tm else []
+    ohne = _re.sub(r"(?ms)^\s*try\s*=\s*\[.*?\]", "", block)
+    ein = {mm.group(2): mm.group(3) for mm in _re.finditer(r'(?m)^\s*("?)([A-Za-z0-9_\-]+)\1\s*=\s*"([^"]*)"', ohne)}
+    return ein, tr
+
+
+def _mcn_port_aus(adresse: str) -> int | None:
+    m = _re.search(r":(\d{2,5})\s*$", str(adresse or ""))
+    return int(m.group(1)) if m else None
+
+
+def mcn_uebernehmen(n: dict, toml: str | None, secret: str | None) -> list[str]:
+    """Sven 22.12.: Die Dateien auf dem Server gelten für Jarvis UND die Webseite (devsven.de/Interface/Minecraft).
+    Schlüssel aus forwarding.secret und Namen aus [servers] (gleicher Port) übernimmt Jarvis, statt sie zu überschreiben."""
+    out: list[str] = []
+    sec = (secret or "").strip()
+    if sec and sec != n.get("secret"):
+        n["secret"] = sec
+        out.append("Schlüssel aus forwarding.secret übernommen")
+    ein, _tr = mcn_servers_lesen(toml)
+    nach_port = {}
+    for name, adr in ein.items():
+        p = _mcn_port_aus(adr)
+        if p and p not in nach_port:
+            nach_port[p] = name
+    vergeben = set()
+    for s in n.get("server", []):
+        name = nach_port.get(int(s.get("port") or 0))
+        if name and name not in vergeben and name != s.get("kurz"):
+            out.append(f"{s.get('name')}: Name im Proxy {s.get('kurz')} → {name}")
+            s["kurz"] = name
+        vergeben.add(s.get("kurz"))
+    return out
+
+
+def mcn_patch_servers(toml: str, n: dict, hub: bool = False, weg: tuple = ()) -> str:
+    """[servers] einer bestehenden velocity.toml abgleichen: Einträge der Jarvis-Server bekommen den richtigen Port,
+    alle anderen Einträge (z. B. von der Webseite) und eine gültige try-Liste bleiben stehen (Sven 22.12.).
+    hub=True: try-Liste neu auf den Jarvis-Hub (Hub gewechselt). weg: Namen, die raus sollen (Server entfernt)."""
+    if not _re.search(r"(?m)^\[servers\]\s*$", toml or ""):
+        return mcn_velocity_toml(n)
+    ein, tr = mcn_servers_lesen(toml)
+    neu = {k: v for k, v in ein.items() if k not in weg}
+    for s in n["server"]:
+        neu[s["kurz"]] = f"127.0.0.1:{s['port']}"
+    if hub or not tr or any(t not in neu for t in tr):
+        tr = [s["kurz"] for s in n["server"] if s["rolle"] == "hub"] or [n["server"][0]["kurz"]]
+    block = "[servers]\n" + "".join(f'{k} = "{v}"\n' for k, v in neu.items()) + "try = [" + ", ".join(f'"{t}"' for t in tr) + "]\n"
+    return _re.sub(r"(?ms)^\[servers\]\s*\n.*?(?=^\[|\Z)", lambda _m: block + "\n", toml, count=1)
+
+
+async def _mcn_abgleich(n: dict) -> None:
+    """Vor jedem Schreiben: Stand aus den Dateien des Proxys übernehmen (Schlüssel, Namen)."""
+    try:
+        pi = await amp_find(n["proxy"]["id"])
+        toml = await _mcn_read(pi["id"], "velocity.toml")
+        m = _re.search(r'(?m)^\s*forwarding-secret-file\s*=\s*"([^"]*)"', toml or "")
+        sec = await _mcn_read(pi["id"], m.group(1) if m else "forwarding.secret")
+    except AmpError:
+        return
+    ch = mcn_uebernehmen(n, toml, sec)
+    if ch:
+        _mcn_store(n)
+        event("Minecraft-Netzwerk: Stand aus den Dateien übernommen: " + ", ".join(ch))
 
 
 def mcn_paper_global(text: str | None, secret: str) -> str:
@@ -93872,7 +93936,7 @@ async def _mcn_startup():
         asyncio.get_running_loop().create_task(_mcn_plugin_loop())
 
 
-async def _mcn_write_proxy(n: dict, neu: bool = False) -> list[str]:
+async def _mcn_write_proxy(n: dict, neu: bool = False, hub: bool = False, weg: tuple = ()) -> list[str]:
     notes: list[str] = []
     try:
         await _mcn_sync_ports(n)
@@ -93881,10 +93945,14 @@ async def _mcn_write_proxy(n: dict, neu: bool = False) -> list[str]:
     p = n["proxy"]
     i = await amp_find(p["id"])
     await _mcn_instance_up(i)
+    if not neu:
+        await _mcn_abgleich(n)
     cur = None if neu else await _mcn_read(i["id"], "velocity.toml")
-    toml = mcn_velocity_toml(n) if not cur or "[servers]" not in cur else mcn_patch_servers(cur, n)
-    await _mcn_put(i["id"], "velocity.toml", toml.encode())
-    await _mcn_put(i["id"], "forwarding.secret", n["secret"].encode())
+    toml = mcn_velocity_toml(n) if not cur or "[servers]" not in cur else mcn_patch_servers(cur, n, hub=hub, weg=weg)
+    if toml != cur:
+        await _mcn_put(i["id"], "velocity.toml", toml.encode())
+    if neu or not (await _mcn_read(i["id"], "forwarding.secret") or "").strip():  # vorhandenen Schlüssel nie ersetzen
+        await _mcn_put(i["id"], "forwarding.secret", n["secret"].encode())
     if p.get("velocity_eigen") and (neu or not p.get("jar_ok")):
         data, _fn = await _mcn_download(await _mcn_velocity_url())
         await _mcn_put(i["id"], "velocity.jar", data)
@@ -93905,6 +93973,8 @@ async def _mcn_write_proxy(n: dict, neu: bool = False) -> list[str]:
 
 
 async def _mcn_write_backend(n: dict, s: dict) -> None:
+    if n.get("fertig"):
+        await _mcn_abgleich(n)  # Schlüssel des Proxys gilt (auch wenn die Webseite ihn gesetzt hat)
     i = await amp_find(s["id"])
     await _mcn_instance_up(i)
     cur = await _mcn_read(i["id"], "config/paper-global.yml")
@@ -94126,10 +94196,13 @@ async def _mcn_power(n: dict, aktion: str) -> list[str]:
     # Proxy muss auf die Ports zeigen, auf denen AMP die Server wirklich gestartet hat (auch bei älteren Netzen)
     try:
         if await _mcn_sync_ports(n):
+            await _mcn_abgleich(n)
             pi = await amp_find(n["proxy"]["id"])
             cur = await _mcn_read(pi["id"], "velocity.toml")
             if cur and "[servers]" in cur:
-                await _mcn_put(pi["id"], "velocity.toml", mcn_patch_servers(cur, n).encode())
+                neu_toml = mcn_patch_servers(cur, n)
+                if neu_toml != cur:
+                    await _mcn_put(pi["id"], "velocity.toml", neu_toml.encode())
             else:
                 await _mcn_put(pi["id"], "velocity.toml", mcn_velocity_toml(n).encode())
             await _mcn_proxy_reload(n)
@@ -94357,7 +94430,7 @@ async def mcn_server_remove(netz: str, server: str, loeschen: bool = False) -> d
     n["server"] = rest
     _mcn_store(n)
     try:
-        await _mcn_write_proxy(n)
+        await _mcn_write_proxy(n, weg=(s["kurz"],))
         await _mcn_proxy_reload(n)
     except AmpError as exc:
         event(f"Minecraft-Netzwerk: Proxy nicht aktualisiert: {exc}")
@@ -94384,7 +94457,7 @@ async def mcn_set_hub(netz: str, server: str) -> dict:
     for s in n["server"]:
         s["rolle"] = "hub" if s is hit[0] else "spiel"
     _mcn_store(n)
-    await _mcn_write_proxy(n)
+    await _mcn_write_proxy(n, hub=True)
     await _mcn_proxy_reload(n)
     return {"ok": True, "meldung": f"„{hit[0]['name']}“ ist jetzt der Hub. Neue Spieler landen dort."}
 
