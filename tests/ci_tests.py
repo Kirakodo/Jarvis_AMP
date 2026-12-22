@@ -65,6 +65,7 @@ TESTS: list[dict] = [
     dict(name="Mikrofon-Empfindlichkeit (leise Sprache, Vortrag)", cmd=[["py", "tests/mikrofon_test.py"], ["node", "tests/stille_test.js"]], s=30),
     dict(name="Stumm / nicht mehr zuhören (Sprachbefehle, Knöpfe)", cmd=[["py", "tests/stumm_test.py"]], s=30),
     dict(name="Gesicht & Mimik (Lippenlesen, Puls, Stress-Hinweis, versteckte Dinge, Stift-Spur)", cmd=[["py", "tests/mimik_test.py"]], s=30),
+    dict(name="Husten, Niesen, Klopfen wecken Jarvis nicht (erfundenes „Hallo Jarvis“)", cmd=[["py", "tests/husten_test.py"]], s=30),
     dict(name="Live-Übersetzer (Sprache, Dolmetscher, Echo, Link-Stream, Datei, Export)", cmd=[["py", "tests/uebersetzer_test.py"]], s=31),
     dict(name="Sicherheitstests (Strix: Funde parsen, Behebungs-Prompt, Demo, Erlaubnis, Sprache)", cmd=[["py", "tests/strix_test.py"]], s=42),
     dict(name="Discord-Bots (Musik, Spotify, Fragen, Rechte-Gruppen, devsven-Abgleich, Sprache)", cmd=[["py", "tests/discord_test.py"]], s=37),

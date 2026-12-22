@@ -886,6 +886,8 @@ Einstellungen → **Wachwort**: „Unterbrechen, während Jarvis spricht“ (an/
 „Stopp““. Beides geht auch per Sprache, z. B. „Jarvis, schalte Unterbrechen nur mit Wachwort ein“.
 Tipp: Mit Kopfhörer oder einem Mikrofon mit Echo-Unterdrückung klappt es am besten.
 
+Husten, Niesen, Lachen oder Klopfen wecken Jarvis nicht und unterbrechen ihn nicht: Er prüft bei jedem Geräusch, ob wirklich gesprochen wurde.
+
 ## Jarvis baut sich selbst neue Funktionen
 
 Einfach im Gespräch sagen, was er bauen soll, z. B. „Jarvis, bau dir etwas, das mir sagt, wann die ISS vorbeifliegt“
