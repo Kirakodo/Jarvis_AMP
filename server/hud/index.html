@@ -20526,7 +20526,7 @@ const AMPX = (() => {
       <div class="am-bar"><i style="width:${j.fehler ? 100 : j.prozent}%;${j.fehler ? "background:var(--bad, #e5484d)" : ""}"></i></div>
       <div class="hint" style="margin-top:6px">${E(j.fehler || j.schritt)}${j.laeuft ? ` · ${j.prozent} % · läuft auch weiter, wenn du das Fenster schließt` : ""}</div></div>`;
   }
-  const MCN_WEB = "Server entfernen, Hub wechseln, Vorlagen speichern, erlaubte Versionen, andere Plugins und Dateien: auf devsven.de unter Netzwerk. ViaVersion, ViaBackwards und ViaRewind hält Jarvis selbst aktuell.";
+  const MCN_WEB = "Server entfernen, Hub wechseln, erlaubte Versionen, andere Plugins und Dateien: auf devsven.de unter Netzwerk. ViaVersion, ViaBackwards und ViaRewind hält Jarvis selbst aktuell.";
   function mcnDraw(B) {
     const d = M.d, busy = d.job && d.job.laeuft, dis = busy ? "disabled" : "";
     let html = mcnJob(d.job);
@@ -20543,10 +20543,11 @@ const AMPX = (() => {
           <button class="small-btn" data-act="am-x-mc-backup" ${dis}>Backup</button><button class="small-btn" data-act="am-x-mc-repair" ${dis} title="Verbindung zwischen Proxy und Servern, Via-Plugins">Reparieren</button></div>
         ${(n.hinweise || []).length ? `<div class="hint" style="margin-top:6px">${n.hinweise.map(E).join("<br>")}</div>` : ""}
         <div class="ax-wrap"><table class="ax-tbl"><thead><tr><th>Server</th><th>Rolle</th><th>Port</th><th class="hm">Zustand</th><th>Spieler</th></tr></thead><tbody>
-        ${all.map(s => `<tr data-id="${E(s.id)}" data-name="${E(s.name)}"><td class="n"><button class="lnk" data-act="am-x-inst" style="background:none;border:none;color:inherit;padding:0;cursor:pointer;text-align:left;font:inherit">${s.laeuft ? '<i class="ok">●</i>' : '<i class="hint">○</i>'} <b>${E(s.name)}</b></button><small>${E(s.kurz ? "im Proxy: " + s.kurz : "Velocity")}${s.vorlage ? " · aus " + E(s.vorlage) : ""}</small>${s.via ? `<small class="mc-via"${s.via_stand === "fehlt" || s.via_stand === "gesperrt" ? ' style="color:var(--bad, #e5484d)"' : ""}>${E(s.via)}</small>` : ""}
+        ${all.map(s => `<tr data-id="${E(s.id)}" data-name="${E(s.name)}"><td class="n"><button class="lnk" data-act="am-x-inst" style="background:none;border:none;color:inherit;padding:0;cursor:pointer;text-align:left;font:inherit">${s.laeuft ? '<i class="ok">●</i>' : '<i class="hint">○</i>'} <b>${E(s.name)}</b></button><small>${E(s.kurz ? "im Proxy: " + s.kurz : "Velocity")}${s.vorlage ? " · aus " + E(s.vorlage) : s.kopie ? " · Kopie von " + E(s.kopie) : ""}</small>${s.via ? `<small class="mc-via"${s.via_stand === "fehlt" || s.via_stand === "gesperrt" ? ' style="color:var(--bad, #e5484d)"' : ""}>${E(s.via)}</small>` : ""}
           <div class="mc-acts">${s.laeuft ? `<button class="small-btn" data-act="am-x-mc-stop" ${dis}>Stoppen</button><button class="small-btn" data-act="am-x-mc-neustart" ${dis}>Neu starten</button>`
             : `<button class="small-btn go" data-act="am-x-mc-start" ${dis}>Starten</button>`}<button class="small-btn" data-act="am-x-mc-update" ${dis}>Update</button><button class="small-btn" data-act="am-x-mc-backup" ${dis}>Backup</button>
-            <button class="small-btn" data-act="am-x-mc-kon">Konsole</button><button class="small-btn" data-act="am-x-mc-hart" title="Wenn der Server hängt (ohne Speichern)">Hart beenden</button></div></td>
+            <button class="small-btn" data-act="am-x-mc-kon">Konsole</button><button class="small-btn" data-act="am-x-mc-hart" title="Wenn der Server hängt (ohne Speichern)">Hart beenden</button>${s.rolle !== "proxy" ? `
+            <button class="small-btn" data-act="am-x-mc-kopie" ${dis} title="Neuer Server mit derselben Welt, denselben Plugins und Einstellungen">Kopieren</button><button class="small-btn" data-act="am-x-mc-tpl" ${dis} title="Daraus kannst du unten beliebig oft neue Server anlegen">Als Vorlage speichern</button>` : ""}</div></td>
           <td>${ROLE[s.rolle] || E(s.rolle)}</td><td>${E(s.port)}</td><td class="hm">${E(s.zustand)}</td><td>${s.spieler ?? "–"}</td></tr>`).join("")}
         </tbody></table></div>
         ${n.proxy ? `<div class="mc-sp" style="margin-top:12px"><div class="am-row"><b>Spieler</b><span class="mc-on hint">…</span></div>
@@ -20589,6 +20590,13 @@ const AMPX = (() => {
       sp.querySelector(".mc-erg").textContent = j.fehler || j.meldung || j.text || ""; return mcnOn(sp);
     }
     if (a === "am-x-mc-kon") return AMPW.open(true, tr.dataset.id, "con");
+    if (a === "am-x-mc-kopie" || a === "am-x-mc-tpl") {
+      const kopie = a === "am-x-mc-kopie", kurz = srv.startsWith(netz + " ") ? srv.slice(netz.length + 1) : srv;
+      const name = await jPrompt(kopie ? `Wie soll die Kopie von „${srv}“ heißen?` : `Wie soll die Vorlage aus „${srv}“ heißen?`, kurz + (kopie ? " Kopie" : " Vorlage"), { ok: kopie ? "Kopieren" : "Speichern" });
+      if (name === null) return;
+      if (!name.trim()) { toast("Erst einen Namen eingeben.", "err"); return; }
+      return go(kopie ? { aktion: "server_kopieren", server: tr.dataset.id, name: name.trim() } : { aktion: "vorlage_speichern", server: tr.dataset.id, vorlage: name.trim() });
+    }
     if (a === "am-x-mc-add") {
       const name = card.querySelector(".am-x-mc-sn").value.trim();
       if (!name) { toast("Erst einen Namen eingeben.", "err"); return; }

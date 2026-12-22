@@ -60,6 +60,8 @@ class FakeAmp:
         self.files: dict[str, dict[str, bytes]] = {}
         self.cfg: dict[str, dict[str, str]] = {}
         self.tpl: list[dict] = []
+        self.tasks: list[dict] = []
+        self.klon_fehler = ""
         self.calls: list[tuple] = []
         self.console: list[tuple] = []
         self.restarts: list[str] = []
@@ -128,6 +130,31 @@ class FakeAmp:
                 self.files[nid] = dict(self.files[src])
                 self.cfg[nid] = dict(self.cfg[src])
             return {"Status": True, "Id": "task"}
+        if m == "ADSModule/CloneInstance":
+            q = self.inst[a["SourceInstanceId"]]
+            assert a["DeleteSource"] is False and a["CopyFiles"] is True and a["TargetADSInstance"] == self.target
+            self.klon_zustand = q["AppState"]
+            t = {"Id": "k1", "StartTime": "x", "ProgressPercent": 0, "EndTime": None, "Status": False, "Runden": 2}
+            self.tasks.append(t)
+            if not self.klon_fehler:
+                nid = self._add(a["NewFriendlyName"], "Klon" + str(len(self.inst)))
+                self.inst[nid]["ContainerMemoryMB"] = 1
+
+                def fertig():
+                    self.files[nid], self.cfg[nid] = dict(self.files[q["InstanceID"]]), dict(self.cfg[q["InstanceID"]])
+                t["fertig"] = fertig
+            return {k: v for k, v in t.items() if k != "fertig"}
+        if m == "Core/GetTasks":
+            for t in list(self.tasks):
+                t["Runden"] -= 1
+                t["ProgressPercent"] = 50
+                if t["Runden"] < 0:
+                    if self.klon_fehler:
+                        t.update(EndTime="x", Reason=self.klon_fehler)
+                    else:
+                        t["fertig"]()
+                        self.tasks.remove(t)
+            return [dict(t) for t in self.tasks]
         if m == "ADSModule/RestartInstance":
             i = next(x for x in self.inst.values() if x["InstanceName"] == a["InstanceName"])
             i["Running"] = True
@@ -633,6 +660,7 @@ async def sperre():
             ("amp_api", {"methode": "ADSModule/DeleteInstance", "argumente": {"InstanceName": amp.inst[iid]["InstanceName"]}}),
             ("amp_api", {"methode": "ADSModule/MoveInstanceDatastore", "argumente": {"instanceId": iid.upper(), "datastoreId": 2}}),
             ("amp_api", {"methode": "ADSModule/UpdateDeploymentTemplate", "argumente": {"templateToUpdate": {"Id": 1, "TemplateInstance": iid}}}),
+            ("amp_api", {"methode": "ADSModule/CloneInstance", "argumente": {"SourceInstanceId": iid, "TargetADSInstance": amp.target, "NewFriendlyName": "X", "DeleteSource": False, "CopyFiles": True}}),
             ("amp_api", {"methode": "ADSModule/ApplyInstanceConfiguration", "argumente": {"InstanceID": iid, "Args": {}}}),
         ]
     for name, args in wege(H, hid):
@@ -663,7 +691,7 @@ async def sperre():
                      ("datenspeicher", {"aktion": "verschieben", "datenspeicher": "x"}), ("aktion", {"aktion": "schlafen"})]:
             j = cl.post("/j/amp/" + u, json={"inst": hid, "ok": True, **d}).json()
             check(h.MCN_WEG in str(j.get("fehler")) or (u == "datenspeicher" and j.get("fehler")), f"gesperrt: POST /j/amp/{u} ({str(j)[:90] if h.MCN_WEG not in str(j) else 'ja'})")
-        for a in ("anlegen", "server_entfernen", "loeschen", "hub", "vorlage_speichern", "versionen"):
+        for a in ("anlegen", "server_entfernen", "loeschen", "hub", "versionen"):
             j = cl.post("/j/amp/mcnetz", json={"aktion": a, "server": "Spiel 1", "ok": True}).json()
             check(j.get("fehler") == h.MCN_WEG, f"entfernt: POST mcnetz {a}")
         amp.spieler(H, 2)
@@ -707,13 +735,13 @@ async def sperre():
 
     # Entferntes: Verweis auf devsven.de
     for q in ("Bau mir ein Minecraft-Netzwerk", "Mach den Server Spiel 1 zum Hub", "Entferne den Server Spiel 1 aus dem Minecraft-Netzwerk",
-              "Lösche den Server Spiel 1 aus dem Minecraft-Netzwerk", "Speichere den Server Minecraft Spiel 1 als Vorlage namens Survival",
+              "Lösche den Server Spiel 1 aus dem Minecraft-Netzwerk",
               "Erlaube im Minecraft-Netzwerk nur Version 1.12 bis 26.3"):
         check(await h.mcn_nl(q) == h.MCN_WEG, f"„{q}“ -> devsven.de")
-    for c in ("netz anlegen", "netz minus Spiel 1", "netz hub Spiel 1", "netz vorlage Hub X"):
+    for c in ("netz anlegen", "netz minus Spiel 1", "netz hub Spiel 1"):
         check(h.MCN_WEG in await h.amp_console_cmd(c), f"„amp {c}“ -> devsven.de")
     check("amp_mc_loeschen" not in h.TOOLS and not hasattr(h, "_mcn_plugin_loop") and not hasattr(h, "_mcn_via_mitgeben") and not hasattr(h, "mcn_create"), "Lösch-Werkzeug, alte Schleife und altes Via-Kopieren sind weg")
-    for q in ("Starte den Server Minecraft", "Wie viel RAM hat Minecraft Hub", "Mach das Licht an", "Speichere das Bild als Vorlage", "Mach den Router zum Hub"):
+    for q in ("Starte den Server Minecraft", "Wie viel RAM hat Minecraft Hub", "Mach das Licht an", "Speichere das Bild als Vorlage", "Mach den Router zum Hub", "Kopiere den Text", "Kopiere das", "Dupliziere den Server Valheim"):
         check(await h.mcn_nl(q) is None, f"nicht verwechselt: „{q}“")
 
 
@@ -810,6 +838,70 @@ async def anlegen():
     await werkzeug("amp_mc_netzwerk", {"aktion": "server_hinzufuegen", "server": "Kreativ"}, ok=True)
     await wait_job()
     check(amp.f("Minecraft Proxy", "forwarding.secret") == KEY and "nicht lesbar" in meld(), f"Schlüssel nicht lesbar: bleibt, wird gemeldet ({meld()[:160]})")
+
+
+async def vorlage_und_kopie():
+    print("\n--- Als Vorlage speichern, Server kopieren ---")
+    amp = netz()
+    ids = {x: amp.by_name("Minecraft " + x)["InstanceID"] for x in ("Proxy", "Hub", "Spiel 1", "Spiel 2")}
+    amp.files[ids["Spiel 1"]].update({"world/level.dat": b"WELT", "plugins/devsven_system/web.json": b'{"key":"geheim"}'})
+    vorher = json.loads(stand(amp))
+    r = await h.mcn_nl("Speichere den Server Spiel 1 als Vorlage namens Survival")
+    check("Vorlage „Survival“" in r and amp.tpl[0]["TemplateInstance"] == ids["Spiel 1"] and json.loads(stand(amp))[:3] == vorher[:3], f"Vorlage gespeichert, am Server nichts geändert ({r})")
+    r = await werkzeug("amp_mc_netzwerk", {"aktion": "vorlage_speichern", "server": "Spiel 2", "vorlage": "survival"})
+    check("gibt es schon" in r.get("fehler", "") and len(amp.tpl) == 1, "gleicher Name: nein")
+    r = await werkzeug("amp_mc_netzwerk", {"aktion": "vorlage_speichern", "server": "proxy", "vorlage": "P"})
+    r2 = await werkzeug("amp_mc_netzwerk", {"aktion": "server_kopieren", "server": "Proxy"}, ok=True)
+    check("Proxy" in r.get("fehler", "") and "Proxy" in r2.get("fehler", "") and len(amp.tpl) == 1, "Proxy: weder Vorlage noch Kopie")
+    r = await werkzeug("amp_mc_netzwerk", {"aktion": "vorlage_speichern", "server": "Valheim"})
+    check("gehört nicht zum Netzwerk" in r.get("fehler", ""), "nur Server des Netzwerks")
+    out = await h.amp_console_cmd("netz vorlage Spiel 2 Kreativ Welt")
+    check(amp.tpl[-1]["Name"] == "Kreativ Welt" and amp.tpl[-1]["TemplateInstance"] == ids["Spiel 2"], f"Konsole ({out})")
+    ab = len(amp.calls)
+    for dev in ("discord", h.SMS_DEV):
+        for a in ("vorlage_speichern", "server_kopieren"):
+            r = await werkzeug("amp_mc_netzwerk", {"aktion": a, "server": "Hub"}, dev=dev, ok=True)
+            check("nur Sven" in r.get("fehler", ""), f"{dev}: {a} nein")
+    check(not geaendert(amp, ab), "dabei nichts geändert")
+
+    # Kopieren: Rückfrage mit Spielerzahl, Original gestoppt und wieder an
+    amp.spieler("Minecraft Spiel 1", 2)
+    h._amp_cache["t"] = 0
+    k, x = await fehl(h.mcn_nl("Kopiere den Server Spiel 1 im Minecraft-Netzwerk als Survival 2"))
+    check(k == "frage" and "Minecraft Survival 2" in x and "gestoppt" in x and "2 Spieler online" in x and not geaendert(amp, ab), f"fragt vorher ({x})")
+    k, x = await fehl(h.mcn_nl("Mach eine Kopie vom Server Spiel 1"))
+    check(k == "frage" and "Minecraft Spiel 1 Kopie“" in x, f"ohne Namen: Vorschlag ({x})")
+    r = await h.phase2_intent("Kopiere den Server Spiel 1 als Survival 2", "handy")
+    check("Soll ich" in (r or {}).get("say", ""), "per Sprache")
+    original, toml0 = dict(amp.files[ids["Spiel 1"]]), amp.f("Minecraft Proxy", "velocity.toml")
+    await werkzeug("amp_mc_netzwerk", {"aktion": "server_kopieren", "server": "Spiel 1", "name": "Survival 2"}, ok=True)
+    await wait_job()
+    neu = amp.by_name("Minecraft Survival 2")
+    nid, q = neu["InstanceID"], amp.by_name("Minecraft Spiel 1")
+    port = int(amp.cfg[nid]["MinecraftModule.Minecraft.PortNumber"])
+    check(amp.klon_zustand == 0 and q["AppState"] == 20, "Original beim Kopieren aus, danach wieder an")
+    check(amp.files[ids["Spiel 1"]] == original and amp.cfg[ids["Spiel 1"]]["MinecraftModule.Minecraft.PortNumber"] == "30067", "am Original keine Datei, kein Port geändert")
+    check(amp.files[nid]["world/level.dat"] == b"WELT" and amp.files[nid]["plugins/devsven_system/web.json"] == b'{"key":"geheim"}', "Welt und Plugins sind in der Kopie, web.json nicht angefasst")
+    check(port not in (30066, 30067, 30068) and neu["AppState"] == 20 and neu["ContainerMemoryMB"] == 5000 and neu["UseHostModeNetwork"], f"eigener Port, läuft, RAM wie das Original ({port})")
+    check(amp.f("Minecraft Proxy", "velocity.toml") == toml0.replace("try =", f'survival-2 = "127.0.0.1:{port}"\ntry ='), "im Proxy eingetragen, sonst nichts geändert")
+    e = h._mcn_get("")["server"][-1]
+    check(e["kopie"] == "Minecraft Spiel 1" and e["rolle"] == "spiel" and e["art"] == "paper", "in Jarvis eingetragen")
+    check("und läuft." in meld() and "geheim" not in meld() and KEY not in meld(), f"Meldung ({meld()})")
+
+    # Kopieren klappt nicht: Original läuft wieder, kein halber Server im Netzwerk
+    amp = netz()
+    amp.klon_fehler = "Platte voll"
+    await werkzeug("amp_mc_netzwerk", {"aktion": "server_kopieren", "server": "Hub", "name": "Hub 2"}, ok=True)
+    await wait_job()
+    check("Platte voll" in meld() and amp.by_name("Minecraft Hub")["AppState"] == 20 and len(h._mcn_get("")["server"]) == 3, f"Fehler: Original wieder an ({meld()})")
+
+    # ausgeschaltetes Original bleibt aus
+    amp = netz(an=False)
+    k, x = await fehl(h.mcn_server_kopieren("", "Spiel 2", "Neu"))
+    check(k == "frage" and "gestoppt" not in x, f"Original aus: kein Stopp nötig ({x})")
+    await werkzeug("amp_mc_netzwerk", {"aktion": "server_kopieren", "server": "Spiel 2", "name": "Neu"}, ok=True)
+    await wait_job()
+    check(amp.by_name("Minecraft Spiel 2")["AppState"] == 0 and amp.by_name("Minecraft Neu")["AppState"] == 20, "Original bleibt aus, Kopie läuft")
 
 
 async def reparieren():
@@ -1326,7 +1418,7 @@ async def sitzung():
 
 
 async def main():
-    for teil in (verwalten, dazunehmen, sperre, inhaber, anlegen, reparieren, via_plugins, dateien, sitzung):
+    for teil in (verwalten, dazunehmen, sperre, inhaber, anlegen, vorlage_und_kopie, reparieren, via_plugins, dateien, sitzung):
         await teil()
 
 

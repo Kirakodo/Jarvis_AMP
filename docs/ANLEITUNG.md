@@ -1862,7 +1862,7 @@ Instanzen und Adressen landen im Gehirn (abschaltbar).
 ## Minecraft-Netzwerk (Proxy + Hub + Spiele-Server)
 
 Jarvis bedient ein vorhandenes Minecraft-Netzwerk (Velocity-Proxy, Hub, Spiele-Server als AMP-Instanzen) direkt über AMP.
-Jarvis kann dort nur das, was hier steht. **Alles andere geht nur auf devsven.de unter Netzwerk** (andere Plugins, Vorlagen speichern, Hub wechseln,
+Jarvis kann dort nur das, was hier steht. **Alles andere geht nur auf devsven.de unter Netzwerk** (andere Plugins, Hub wechseln,
 Server entfernen, erlaubte Versionen, Einstellungen). Neue Server aus `[servers]` in `velocity.toml` nimmt Jarvis von selbst in seine Liste auf.
 
 - **Ansehen:** „Wie läuft das Minecraft-Netzwerk?“, „Zeig die Konsole von Hub im Minecraft-Netzwerk“.
@@ -1878,6 +1878,12 @@ Server entfernen, erlaubte Versionen, Einstellungen). Neue Server aus `[servers]
   stimmt der EULA zu, verbindet sie mit dem Proxy, startet sie und liest nach, ob alles stimmt. Er bekommt immer
   ViaVersion, ViaBackwards und ViaRewind. Danach auf devsven.de unter Netzwerk > Übersicht > Einstellungen dazunehmen und dort
   das Plugin Devsven_System installieren.
+- **Server kopieren:** „Kopiere den Server Spiel 1 als Survival 2“ oder im Fenster **Kopieren**. Das wird ein neuer Server im Netzwerk mit derselben Welt, denselben
+  Plugins und Einstellungen und so viel RAM wie das Original, aber mit eigenem Namen und Port. Läuft das Original, stoppt Jarvis es für das Kopieren und startet es
+  danach wieder (fragt vorher und nennt die Spielerzahl). Plugins mit eigenem Port (z. B. eine Live-Karte) brauchen in der Kopie einen anderen.
+- **Als Vorlage speichern:** „Speichere den Server Spiel 1 als Vorlage namens Survival“ oder im Fenster **Als Vorlage speichern**. Danach steht die Vorlage in der
+  Auswahl bei „Server hinzufügen“. Der Proxy lässt sich weder kopieren noch als Vorlage speichern.
+- Hat das Original das Plugin Devsven_System, meldet sich ein kopierter Server auf devsven.de unter dessen Namen, bis du das Plugin dort für ihn neu installierst.
 - **Reparieren:** „Repariere das Minecraft-Netzwerk“. Jarvis liest erst nur und zeigt, was falsch ist, was geändert wird und welche Server neu starten müssen.
   Nach deinem Ja ändert Jarvis nur die falschen Stellen (Proxy-Modus, Server-Liste, Schlüssel, Online-Modus, Via-Plugins), sichert jede Datei vorher daneben
   (`.jarvis-<Zeit>.bak`) und prüft danach noch einmal. RAM, Server-Typ und andere Plugins bleiben. Der vorhandene Schlüssel im Proxy wird nie ersetzt.
@@ -1901,7 +1907,7 @@ Server entfernen, erlaubte Versionen, Einstellungen). Neue Server aus `[servers]
   Spielserver, ausgeschaltete nennt Jarvis. Steht ein Name mit falscher Kennung (UUID) auf der Liste, sagt Jarvis das.
 - **„Erledigt“** sagt Jarvis bei Spielern erst, wenn das Nachlesen auf dem Server es bestätigt. Sonst nennt Jarvis Server und Grund.
 - **Name nicht eindeutig** (z. B. Java „Max“ und Bedrock „.Max“): Jarvis fragt nach. Im Fenster den Namen antippen, dann ist es genau dieser Spieler.
-- **Jarvis fragt vorher:** hart beenden, Update, neuer Server, Reparieren, Bann und Whitelist an oder aus immer; Stopp und Neustart, wenn Spieler online sind.
+- **Jarvis fragt vorher:** hart beenden, Update, neuer Server, Kopieren, Reparieren, Bann und Whitelist an oder aus immer; Stopp und Neustart, wenn Spieler online sind.
   Kick, Entbannen und Whitelist dazu/weg gehen direkt.
 - **Wer darf das?** Ändern darf nur der Inhaber an einem angemeldeten Gerät (Fenster oder App). Über Discord, SMS, Telefon und
   Home Assistant kann man das Netzwerk nur ansehen.
@@ -1909,7 +1915,7 @@ Server entfernen, erlaubte Versionen, Einstellungen). Neue Server aus `[servers]
   Wiederherstellungen, RAM- oder Namensänderungen. Lesen geht. Andere AMP-Server (z. B. Valheim) sind davon nicht betroffen.
 - Adressen: Java `<Panel-Adresse>:25565`, Bedrock `<Panel-Adresse>:19132` (UDP).
 - Konsole: `amp netz status | start | stop | neustart | update | backup [server]`, `amp netz konsole <server>`, `amp netz hart <server>`,
-  `amp netz plus <name> [vorlage] [hub]`, `amp netz vorlagen`, `amp netz reparieren`. Fragt Jarvis nach, denselben Befehl mit `ja` am Ende wiederholen.
+  `amp netz plus <name> [vorlage] [hub]`, `amp netz kopie <server> [name]`, `amp netz vorlagen`, `amp netz vorlage <server> [name]`, `amp netz reparieren`. Fragt Jarvis nach, denselben Befehl mit `ja` am Ende wiederholen.
 
 ### Kachel und Handy-Widget
 
