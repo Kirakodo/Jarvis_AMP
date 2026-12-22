@@ -11499,7 +11499,23 @@ const CORE_FX = (() => {
   else requestAnimationFrame(fxLoop); })();
 
 /* ================= Start-Sequenz und Begrüßung ================= */
-function bootMode() { const b = settings.boot || "auto"; return b === "auto" ? (isMobileDev() ? "kurz" : "lang") : b; }
+/* Sven (22.12.): „Der Echo startet immer wieder neu (Startlogo).“ Stirbt am 2-GB-Echo die Anzeige (Speicher), lädt die App sie neu.
+   Am Echo/R1 (wie Alexa) und nach so einem Neuladen (?leise=1) kein Startbild, keine Begrüßung, kein Tagesbriefing. */
+const LEISE_START = /[?&]leise=1/.test(START_QS);
+const echoDev = () => document.body.classList.contains("echo");
+/* Android meldet „Speicher knapp“ (App api 25, onTrimMemory): verborgene Seiten leeren, alten Verlauf aus dem Speicher nehmen.
+   Damit muss Android die Anzeige seltener beenden. Sichtbares bleibt, wie es ist. */
+window.jarvisWenigSpeicher = lvl => {
+  let frei = 0;
+  try {
+    const wb = $("#wb-frame"); if (wb && !wb.offsetParent && wb.getAttribute("src") && wb.src !== "about:blank") { wb.src = "about:blank"; frei++; }
+    const wk = $("#wk-frame"); if (wk && $("#wk-dlg")?.hidden && wk.getAttribute("src") && wk.src !== "about:blank") { wk.src = "about:blank"; frei++; }
+    const max = echoDev() ? 20 : 80;
+    if (history.length > max) { history.splice(0, history.length - max); renderMessages(); frei++; }
+  } catch {}
+  return frei;
+};
+function bootMode() { const b = settings.boot || "auto"; if (LEISE_START) return "aus"; return b === "auto" ? (echoDev() ? "aus" : isMobileDev() ? "kurz" : "lang") : b; }
 /* Mit gewählter Funktion gestartet (Widget, Kurzbefehl, Teilen, Push), nicht einfach über das App-Symbol */
 const FN_START = ["act", "run", "ask", "solo", "push", "doc", "text", "shared"].some(k => new URLSearchParams(START_QS).get(k));
 async function runBoot(force) {
@@ -11574,6 +11590,7 @@ async function startSequence() {
   if (!sessionStorage.getItem("jarvis.synced")) await Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, SYNC_MAX()))]);
   const missing = await runBoot(false);
   if (CHAT_ONLY_START || SOLO_START) return;   // Chat-Widget/Startbildschirm: ruhiger Start, nur der Startbildschirm
+  if (LEISE_START || echoDev() && (settings.boot || "auto") === "auto") return;  // Echo/R1 und Neuladen nach Speichermangel: still weiter
   if (FN_START && isMobileDev()) return;       // gewählte Funktion am Handy: keine Begrüßung dazwischen (kommt beim nächsten normalen Start)
   const t = TITLE;
   const prefix = bootMode() === "lang" ? (missing.length ? `Systeme bereit, ${t}. Nicht verfügbar: ${missing.join(", ")}.` : "") : "";

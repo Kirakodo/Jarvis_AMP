@@ -108,6 +108,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Absturz.installieren(this);  // jeder Absturz wird mit Grund gemerkt (Bericht am PC/HUD)
+        Absturz.geraetStart(this);  // ganzer Echo neu gestartet? (Startzeit des Geräts verglichen, Sven 22.12.)
         // App wird (wieder) geöffnet: ein früheres "Beenden" ist damit aufgehoben
         quitting = false;
         Pin.prefs(this).edit().remove("quit").apply();
@@ -336,6 +337,22 @@ public class MainActivity extends Activity {
         });
     }
 
+    /**
+     * Sven (22.12.): „Der Echo startet immer wieder neu.“ Android meldet knappen Speicher, bevor es die Anzeige beendet.
+     * Dann gibt das HUD verborgene Seiten und alten Verlauf frei (jarvisWenigSpeicher), damit die Anzeige weiterleben kann.
+     */
+    private long trimZuletzt;
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level < TRIM_MEMORY_RUNNING_LOW || web == null) return;
+        long now = System.currentTimeMillis();
+        if (now - trimZuletzt < 30000) return;
+        trimZuletzt = now;
+        if (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_COMPLETE) Absturz.merken(this, "speicher", "Android meldet: Speicher sehr knapp (Stufe " + level + ")");
+        try { web.evaluateJavascript("(function(){try{return window.jarvisWenigSpeicher?jarvisWenigSpeicher(" + level + "):0}catch(e){return 0}})()", null); } catch (Exception ignored) { }
+    }
+
     /** WebView anlegen (beim Start und nachdem ihr Zeichen-Prozess gestorben ist). */
     private void neuesWeb() {
         web = new WebView(this);
@@ -362,7 +379,7 @@ public class MainActivity extends Activity {
         neuesWeb();  // sofort, damit nie eine tote WebView benutzt wird
         if (geraet()) { immersive(true); Besitzer.raender(web); }
         WebView neu = web;
-        ui.postDelayed(() -> { if (neu == web) neu.loadUrl(base + "/?app=1"); }, absturz ? 1500 : 300);
+        ui.postDelayed(() -> { if (neu == web) neu.loadUrl(base + "/?app=1&leise=1"); }, absturz ? 1500 : 300);  // leise: kein Startbild, keine Begrüßung (Sven 22.12.: sah wie ein Neustart aus)
     }
 
     private void setup() {
@@ -973,7 +990,7 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 24; }
+        @JavascriptInterface public int api() { return 25; }
         /** api 24: Abstürze der letzten 7 Tage (App, WebView, Android-Gründe) als JSON für das Geräte-Fenster am Echo. */
         @JavascriptInterface public String abstuerze() { return Absturz.bericht(MainActivity.this).toString(); }
         /** api 20: läuft die App als Jarvis-Gerät (Spot/R1)? Dann kein „Was ist neu“, eigene Lautstärke-Anzeige. */

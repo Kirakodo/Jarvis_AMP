@@ -47962,6 +47962,13 @@ def _echo_bericht_deuten(roh: dict, pflege: list[str]) -> list[dict]:
         out.append({"stufe": "warn", "text": f"Mikrofon {on}× neu gestartet (lieferte nichts)", "rat": "Macht Jarvis am Echo jetzt selbst (Ohr-Wächter)."})
     if "mikrofon-fehler" in jz:
         out.append({"stufe": "warn", "text": "Mikrofon ließ sich nicht öffnen: " + (jz.split("mikrofon-fehler", 1)[1].splitlines()[0].strip()[:100]), "rat": ""})
+    wv = jz.count("WebView: Zeichen-Prozess") or jz.count("webview: Zeichen-Prozess")  # je Tod eine Zeile (neue App schreibt zwei)
+    if wv:
+        out.append({"stufe": "bad" if wv >= 2 else "warn", "text": f"Jarvis-Anzeige {wv}× wegen Speicher neu geladen (sah aus wie ein Neustart mit Startbild)",
+                    "rat": "Behoben: lädt jetzt still ohne Startbild/Begrüßung neu, gibt bei knappem Speicher vorher selbst Speicher frei."})
+    gn = jz.count("JarvisAbsturz: geraet:")
+    if gn:
+        out.append({"stufe": "bad", "text": f"Ganzer Echo {gn}× neu gestartet (laut Jarvis-App)", "rat": "Grund steht unter „Neustarts“."})
     if "lowmemorykiller" in jz:
         out.append({"stufe": "warn", "text": "Android musste wegen Speichermangel Apps beenden", "rat": "Unnötige Apps sind abgeschaltet (Verschlanken); Effekte am Echo aus lassen."})
     if _re.search(r"SwapTotal:\s+0\b", roh.get("Speicher", "")):
