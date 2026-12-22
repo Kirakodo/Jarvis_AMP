@@ -236,7 +236,7 @@ async def main():
     r = (await c.post("/j/discord/bruecke", json={"art": "ki", "messages": [{"role": "user", "content": "Hallo"}]}, headers=hb)).json()
     check(r.get("antwort", {}).get("text") == "KI: Hallo", "KI über Jarvis (Svens KI-Reihenfolge)")
 
-    async def fake_assist(text, hist, dev="", ua=""):
+    async def fake_assist(text, hist, dev="", ua="", wer=""):
         return {"text": f"Jarvis: {text} ({dev})"}
     h._ha_assist_run = fake_assist
     r = (await c.post("/j/discord/bruecke", json={"art": "assist", "text": "Licht an", "hist": []}, headers=hb)).json()
