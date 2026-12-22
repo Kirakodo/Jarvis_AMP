@@ -19709,12 +19709,23 @@ try { renderSheet(); } catch {}
    Instanzen (Start, Stop, Neustart, Kill, Update, Upgrade), Live-Konsole mit Eingabe, Backups, Dateien (lesen/bearbeiten),
    Zeitplan, Einstellungen, Ports, Panel (Version, Benutzer, Sitzungen, Protokoll) und jede AMP-API-Methode.
    Alles geht auch per Sprache ohne dieses Fenster ("Starte Minecraft") und in der AMP-Konsole von Jarvis ("amp hilfe"). */
+/* AMP-Aufträge: Fragt der Server zurück ({frage}, z. B. „Hub stoppen, 3 Spieler online?“), hier fragen und mit ok=true nochmal schicken. */
+async function ampPost(url, body) {
+  try {
+    let j = await (await jpost(url, body)).json();
+    if (j && j.frage) {
+      if (!(await jConfirm(j.frage, { title: "Wirklich?", ok: "Ja", danger: /stoppen|hart/.test(j.frage) }))) return { ok: false, abbruch: true, meldung: "Abgebrochen." };
+      j = await (await jpost(url, { ...body, ok: true })).json();
+    }
+    return j;
+  } catch (e) { return { fehler: e.message }; }
+}
 const AMPW = (() => {
   const S = { inst: "", tab: "info", st: null, panel: null, seq: 0, live: 0, dir: "", hist: [], hi: -1, file: "", setQ: "", apiQ: "" };
   const E = s => escapeHtml(String(s ?? ""));
   const Q = encodeURIComponent;
   const get = async u => { try { return await (await fetch(u, { cache: "no-store" })).json(); } catch { return { fehler: "Server nicht erreichbar." }; } };
-  const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = ampPost;  // fragt nach, wenn der Server es will
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } if (ok || j.meldung) { const m = ok || j.meldung; toast(m, /…$/.test(m) ? "info" : "ok"); } return true; };
   const insts = () => (S.st && S.st.instanzen) || [];
   const cur = () => insts().find(i => i.id === S.inst);
@@ -20104,14 +20115,14 @@ const AMPW = (() => {
         if (!(await jConfirm(txt, { title: "Wirklich?", ok: "Ja", danger: w === "kill" || i.selbst }))) return;
       }
       toast("Wird ausgeführt…");
-      const j = await post("/j/amp/aktion", { inst: i.id, aktion: w, selbst: !!i.selbst });
+      const j = await post("/j/amp/aktion", { inst: i.id, aktion: w, selbst: !!i.selbst, ok: ["kill", "instanz_stoppen", "upgrade"].includes(w) });
       if (res(j)) reloadSoon(); return;
     }
     if (a === "am-all") {
       const w = b.dataset.a;
       if (!(await jConfirm({ start: "Alle Instanzen starten?", stop: "Alle Instanzen außer Jarvis stoppen?", upgrade: "Alle Instanzen auf die neueste AMP-Version bringen (sie starten neu)?" }[w], { title: "Alle Instanzen", ok: "Ja" }))) return;
       if (w === "stop") { for (const x of insts().filter(x => !x.selbst && x.instanz_an)) await post("/j/amp/aktion", { inst: x.id, aktion: "stop" }); toast("Alle gestoppt (außer Jarvis)"); }
-      else res(await post("/j/amp/aktion", { inst: "alle", aktion: w }));
+      else res(await post("/j/amp/aktion", { inst: "alle", aktion: w, ok: w === "upgrade" }));
       return reloadSoon(2500);
     }
     if (a === "am-upgrade-amp") {
@@ -20135,7 +20146,7 @@ const AMPW = (() => {
       const pan = b.dataset.i === "panel", nm = pan ? "das AMP-Panel" : i.name;
       if (!(await jConfirm(`${pan ? "Das ganze AMP-Panel (Controller) wird" : nm + " wird"} hart beendet: erst über AMP, wenn das nicht geht per SSH (kill -9 / docker kill). Danach startet es neu. Nicht gespeicherte Spielstände gehen verloren.`, { title: "Hart beenden?", ok: "Hart beenden", danger: true }))) return;
       toast("Wird hart beendet…");
-      const j = await post("/j/amp/hart-beenden", { inst: pan ? "panel" : i.id, neu: true });
+      const j = await post("/j/amp/hart-beenden", { inst: pan ? "panel" : i.id, neu: true, ok: true });
       if (res(j)) reloadSoon(4000); return;
     }
     if (a === "am-all-bak") {
@@ -20508,86 +20519,45 @@ const AMPX = (() => {
     if (!j) return "";
     return `<div class="am-card" data-netz="${E(j.name || "")}"><h4>${E(j.titel)}${j.laeuft ? "" : j.fehler ? " · abgebrochen" : " · fertig"}</h4>
       <div class="am-bar"><i style="width:${j.fehler ? 100 : j.prozent}%;${j.fehler ? "background:var(--bad, #e5484d)" : ""}"></i></div>
-      <div class="hint" style="margin-top:6px">${E(j.fehler || j.schritt)}${j.laeuft ? ` · ${j.prozent} % · läuft auch weiter, wenn du das Fenster schließt` : ""}</div>
-      ${j.fehler && !j.laeuft ? `<div class="am-row" style="margin-top:8px"><button class="small-btn go" data-act="am-x-mc-fix">Weitermachen (Reparieren)</button><span class="hint">Nimmt die schon angelegten Instanzen und macht dort weiter, wo es abgebrochen ist.</span></div>` : ""}</div>`;
+      <div class="hint" style="margin-top:6px">${E(j.fehler || j.schritt)}${j.laeuft ? ` · ${j.prozent} % · läuft auch weiter, wenn du das Fenster schließt` : ""}</div></div>`;
   }
-  function mcnNew() {
-    return `<div class="am-card"><h4>Minecraft-Netzwerk anlegen</h4>
-      <div class="hint" style="margin-bottom:8px">Jarvis legt in AMP an: <b>Proxy</b> (Velocity), <b>Hub</b> und Spiele-Server (Paper). Alles wird verbunden und gesichert (geheimer Schlüssel), nur der Proxy ist der Eingang.</div>
-      <div class="ax-num"><label>Name<input type="text" id="am-x-mc-name" value="Minecraft" maxlength="30"></label>
-        <label>Spiele-Server<input type="number" id="am-x-mc-anz" value="2" min="2" max="12"></label>
-        <label>Server-Art<select id="am-x-mc-art"><option value="paper">Paper</option><option value="purpur">Purpur</option></select></label></div>
-      <div class="am-row"><label><input type="checkbox" id="am-x-mc-bed" checked> Bedrock (Handy/Konsole) über Geyser</label></div>
-      <div class="am-row"><button class="small-btn go" data-act="am-x-mc-create">Netzwerk anlegen</button><span class="hint">Dauert ein paar Minuten.</span></div></div>`;
-  }
+  const MCN_WEB = "Server entfernen, Hub wechseln, Vorlagen speichern, erlaubte Versionen, Plugins und Dateien: auf devsven.de unter Netzwerk.";
   function mcnDraw(B) {
-    const d = M.d, busy = d.job && d.job.laeuft;
+    const d = M.d, busy = d.job && d.job.laeuft, dis = busy ? "disabled" : "";
     let html = mcnJob(d.job);
-    if (!d.netze.length) { B.innerHTML = html + (busy ? "" : mcnNew()); return; }
+    if (!d.netze.length) { B.innerHTML = html + `<div class="dv-empty"><b>Noch kein Minecraft-Netzwerk</b>Jarvis kennt noch keins. Anlegen geht nur auf devsven.de unter Netzwerk.</div>`; return; }
     const opts = ['<option value="">Paper (neu)</option><option value="purpur">Purpur (neu)</option>']
       .concat((d.vorlagen || []).map(t => `<option value="${E(t.name)}">Vorlage: ${E(t.name)}</option>`)).join("");
-    html += `<datalist id="am-x-mc-vl">${(d.mc_versionen || []).map(v => `<option value="${E(v)}">`).join("")}</datalist>`;
     d.netze.forEach(n => {
       const all = (n.proxy ? [n.proxy] : []).concat(n.server);
       const on = all.filter(s => s.laeuft).length;
       html += `<div class="am-card" data-netz="${E(n.name)}"><h4>${E(n.name)} <span class="dv-pill ${on === all.length ? "ok ok" : on ? "mid" : "bad bad"}">${on}/${all.length} laufen · ${n.spieler || 0} Spieler</span></h4>
         <div class="am-grid mc-adr"><div>Java-Adresse<b>${E(n.adresse || "–")}</b></div>${n.bedrock ? `<div>Bedrock-Adresse<b>${E(n.bedrock_adresse || "–")}</b></div>` : ""}</div>
-        <div class="am-row" style="margin-top:8px"><button class="small-btn go" data-act="am-x-mc-start" ${busy ? "disabled" : ""}>Starten</button><button class="small-btn" data-act="am-x-mc-stop" ${busy ? "disabled" : ""}>Stoppen</button>
-          <button class="small-btn" data-act="am-x-mc-neustart" ${busy ? "disabled" : ""}>Neu starten</button><button class="small-btn" data-act="am-x-mc-repair" ${busy ? "disabled" : ""} title="Alles nochmal einstellen und verbinden">Reparieren</button></div>
-        ${n.proxy ? `<div class="am-row mc-ver" style="margin-top:8px"><span>Erlaubte Versionen</span>
-          <label>von <input type="text" class="am-x-mc-vmin" list="am-x-mc-vl" value="${E((n.versionen || {}).min || "")}" placeholder="alle" maxlength="8" style="width:78px"></label>
-          <label>bis <input type="text" class="am-x-mc-vmax" list="am-x-mc-vl" value="${E((n.versionen || {}).max || "")}" placeholder="neueste" maxlength="8" style="width:78px"></label>
-          <button class="small-btn go" data-act="am-x-mc-ver" ${busy ? "disabled" : ""}>Speichern</button>
-          <span class="hint">Leer = keine Grenze. Andere Versionen werden beim Beitreten abgewiesen.</span></div>` : ""}
+        <div class="am-row" style="margin-top:8px"><button class="small-btn go" data-act="am-x-mc-start" ${dis}>Starten</button><button class="small-btn" data-act="am-x-mc-stop" ${dis}>Stoppen</button>
+          <button class="small-btn" data-act="am-x-mc-neustart" ${dis}>Neu starten</button><button class="small-btn" data-act="am-x-mc-update" ${dis} title="Paper, Purpur und Velocity aktualisieren">Update</button>
+          <button class="small-btn" data-act="am-x-mc-backup" ${dis}>Backup</button><button class="small-btn" data-act="am-x-mc-repair" ${dis} title="Verbindung zwischen Proxy und Servern">Reparieren</button></div>
         ${(n.hinweise || []).length ? `<div class="hint" style="margin-top:6px">${n.hinweise.map(E).join("<br>")}</div>` : ""}
         <div class="ax-wrap"><table class="ax-tbl"><thead><tr><th>Server</th><th>Rolle</th><th>Port</th><th class="hm">Zustand</th><th>Spieler</th></tr></thead><tbody>
-        ${all.map(s => `<tr data-id="${E(s.id)}" data-name="${E(s.name)}"><td class="n"><button class="lnk" data-act="am-x-inst" style="background:none;border:none;color:inherit;padding:0;cursor:pointer;text-align:left;font:inherit">${s.laeuft ? '<i class="ok">●</i>' : '<i class="hint">○</i>'} <b>${E(s.name)}</b></button><small>${E(s.kurz ? "im Proxy: " + s.kurz : "Velocity" + (n.bedrock ? " + Geyser" : ""))}${s.vorlage ? " · aus " + E(s.vorlage) : ""}</small>
-          ${s.rolle !== "proxy" ? `<div class="mc-acts">${s.rolle === "spiel" ? `<button class="small-btn" data-act="am-x-mc-hub" ${busy ? "disabled" : ""}>Zum Hub</button>` : ""}
-            ${s.rolle !== "proxy" ? `<button class="small-btn" data-act="am-x-mc-tpl" title="Als Vorlage speichern (mit Dateien und Plugins)">Als Vorlage</button>` : ""}
-            ${s.rolle === "spiel" ? `<button class="small-btn" data-act="am-x-mc-rm" ${busy ? "disabled" : ""} title="Aus dem Netzwerk nehmen (Instanz bleibt)">Entfernen</button><button class="small-btn" data-act="am-x-mc-del" ${busy ? "disabled" : ""} title="Instanz löschen">Löschen</button>` : ""}</div>` : ""}</td>
+        ${all.map(s => `<tr data-id="${E(s.id)}" data-name="${E(s.name)}"><td class="n"><button class="lnk" data-act="am-x-inst" style="background:none;border:none;color:inherit;padding:0;cursor:pointer;text-align:left;font:inherit">${s.laeuft ? '<i class="ok">●</i>' : '<i class="hint">○</i>'} <b>${E(s.name)}</b></button><small>${E(s.kurz ? "im Proxy: " + s.kurz : "Velocity")}${s.vorlage ? " · aus " + E(s.vorlage) : ""}</small>
+          <div class="mc-acts">${s.laeuft ? `<button class="small-btn" data-act="am-x-mc-stop" ${dis}>Stoppen</button><button class="small-btn" data-act="am-x-mc-neustart" ${dis}>Neu starten</button>`
+            : `<button class="small-btn go" data-act="am-x-mc-start" ${dis}>Starten</button>`}<button class="small-btn" data-act="am-x-mc-update" ${dis}>Update</button><button class="small-btn" data-act="am-x-mc-backup" ${dis}>Backup</button>
+            <button class="small-btn" data-act="am-x-mc-kon">Konsole</button><button class="small-btn" data-act="am-x-mc-hart" title="Wenn der Server hängt (ohne Speichern)">Hart beenden</button></div></td>
           <td>${ROLE[s.rolle] || E(s.rolle)}</td><td>${E(s.port)}</td><td class="hm">${E(s.zustand)}</td><td>${s.spieler ?? "–"}</td></tr>`).join("")}
         </tbody></table></div>
         <div class="am-row" style="margin-top:10px"><input type="text" class="am-x-mc-sn" placeholder="Name des neuen Servers, z. B. Skyblock" maxlength="30" style="flex:1 1 180px">
           <select class="am-x-mc-tv">${opts}</select><label><input type="checkbox" class="am-x-mc-sh"> als Hub</label>
-          <button class="small-btn go" data-act="am-x-mc-add" ${busy ? "disabled" : ""}>Server hinzufügen</button></div></div>`;
+          <button class="small-btn go" data-act="am-x-mc-add" ${dis}>Server hinzufügen</button></div>
+        <div class="hint" style="margin-top:8px">${MCN_WEB}</div></div>`;
     });
-    const tl = d.vorlagen || [];
-    html += `<div class="am-card"><h4>Vorlagen</h4>${tl.length ? tl.map(t => `<div class="am-it"><b>${E(t.name)}</b> <span class="hint">${E(t.beschreibung)}</span></div>`).join("")
-      : '<div class="hint">Noch keine. Bei einem Server „Als Vorlage“ drücken, dann kannst du ihn beliebig oft nachinstallieren.</div>'}</div>`;
     B.innerHTML = html;
   }
   async function mcnAct(a, b) {
     const w = W(), card = b.closest("[data-netz]"), netz = card ? card.dataset.netz : "", tr = b.closest("tr"), srv = tr ? tr.dataset.name : "";
     const go = async (body, msg) => { b.disabled = true; const j = await w.post("/j/amp/mcnetz", { netz, ...body }); b.disabled = false; w.res(j, msg); if (mcnVis()) mcn(MB()); return j; };
-    if (a === "am-x-mc-create") {
-      const name = $("#am-x-mc-name").value.trim() || "Minecraft";
-      return go({ aktion: "anlegen", netz: name, spiele: +$("#am-x-mc-anz").value || 2, bedrock: $("#am-x-mc-bed").checked, art: $("#am-x-mc-art").value });
-    }
-    if (a === "am-x-mc-start" || a === "am-x-mc-stop" || a === "am-x-mc-neustart") return go({ aktion: a.slice(8) });
-    if (a === "am-x-mc-fix") return go({ aktion: "reparieren", netz });
-    if (a === "am-x-mc-repair") {
-      if (!(await jConfirm("Alle Server werden nochmal eingestellt, verbunden und neu gestartet. Spieler fliegen kurz raus.", { title: "Netzwerk reparieren?", ok: "Reparieren" }))) return;
-      return go({ aktion: "reparieren" });
-    }
-    if (a === "am-x-mc-ver") return go({ aktion: "versionen", netz, min: card.querySelector(".am-x-mc-vmin").value.trim(), max: card.querySelector(".am-x-mc-vmax").value.trim() });
-    if (a === "am-x-mc-hub") return go({ aktion: "hub", server: srv });
-    if (a === "am-x-mc-rm") return go({ aktion: "server_entfernen", server: srv });
-    if (a === "am-x-mc-del") {
-      if (!(await jConfirm(`„${srv}“ aus dem Netzwerk nehmen und die AMP-Instanz mit allen Dateien endgültig löschen?`, { title: "Server löschen?", ok: "Löschen", danger: true }))) return;
-      return go({ aktion: "loeschen", server: srv });
-    }
-    if (a === "am-x-mc-tpl") {
-      const td = b.closest("td");
-      td.innerHTML = `<input type="text" class="am-x-mc-tn" value="${E(srv.replace(/^.*?\s/, "") || srv)}" maxlength="40" style="width:140px" aria-label="Name der Vorlage"><button class="small-btn go" data-act="am-x-mc-tplok">Speichern</button>`;
-      const inp = td.querySelector("input"); inp.focus(); inp.select();
-      inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("am-x-mc-tplok", td.querySelector("button")); } else if (e.key === "Escape") mcnDraw(MB()); };
-      return;
-    }
-    if (a === "am-x-mc-tplok") {
-      const name = tr.querySelector(".am-x-mc-tn").value.trim();
-      if (!name) return;
-      return go({ aktion: "vorlage_speichern", server: tr.dataset.id, vorlage: name });
-    }
+    const akt = { "am-x-mc-start": "start", "am-x-mc-stop": "stop", "am-x-mc-neustart": "neustart", "am-x-mc-update": "update", "am-x-mc-backup": "backup",
+      "am-x-mc-hart": "hart_beenden", "am-x-mc-repair": "reparieren" }[a];  // Rückfragen (Spieler online, Update …) stellt der Server
+    if (akt) return go({ aktion: akt, server: srv });
+    if (a === "am-x-mc-kon") return AMPW.open(true, tr.dataset.id, "con");
     if (a === "am-x-mc-add") {
       const name = card.querySelector(".am-x-mc-sn").value.trim();
       if (!name) { toast("Erst einen Namen eingeben.", "err"); return; }
@@ -20968,7 +20938,7 @@ const SRVT = (() => {
 setTimeout(() => { if (vis("amp")) SRVT.amp(); if (vis("rootsrv")) SRVT.rs(false); }, 1500);
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "rootsrv", n: "Root-Server", i: "i-net", g: "tools", m: "rootsrv" });
 /* ---------- Kachel „Minecraft-Netzwerk“ (Proxy + Hub + Spiele-Server auf AMP) ----------
-   Knöpfe fürs ganze Netzwerk und je Server, Adressen zum Kopieren, Fortschritt beim Anlegen.
+   Knöpfe fürs ganze Netzwerk und je Server, Adressen zum Kopieren, Fortschritt laufender Abläufe.
    Einstellbar über das Zahnrad (Kachel einstellen): Teile ein/aus und Optionen (TC.OPTS.mcn). */
 const MCNT = (() => {
   const E = s => escapeHtml(String(s ?? ""));
@@ -20989,8 +20959,8 @@ const MCNT = (() => {
     if (j.conf === false) { box.innerHTML = '<span class="hint">AMP-Steuerung noch nicht eingerichtet. Einstellungen → Zugangsdaten → AMP-Steuerung.</span>'; return; }
     const job = j.job, nets = j.netze || [];
     let h = job ? `<div class="mct-job"><div class="mct-jt">${job.laeuft ? "⏳" : job.fehler ? "⚠" : "✓"} ${E(job.titel)}<small>${E(job.fehler || job.schritt || "")}</small></div>
-      <div class="mct-bar"><i style="width:${Math.max(3, Math.min(100, +job.prozent || 0))}%"></i></div>${job.fehler && !job.laeuft ? `<div class="mct-btns"><button class="small-btn go" data-act="mct-fix" data-netz="${E(job.name || "")}">Weitermachen (Reparieren)</button></div>` : ""}</div>` : "";
-    if (!nets.length) { box.innerHTML = h + `<span class="hint">Noch kein Minecraft-Netzwerk.</span><div class="mct-btns"><button class="small-btn go" data-act="mct-new">＋ Netzwerk anlegen</button></div>`; return; }
+      <div class="mct-bar"><i style="width:${Math.max(3, Math.min(100, +job.prozent || 0))}%"></i></div></div>` : "";
+    if (!nets.length) { box.innerHTML = h + `<span class="hint">Noch kein Minecraft-Netzwerk. Anlegen geht nur auf devsven.de unter Netzwerk.</span>`; return; }
     const sp = O("spieler", true), lastOn = O("last", false), acts = !job || !job.laeuft;
     for (const n of nets) {
       const alle = [...(n.proxy ? [n.proxy] : []), ...(n.server || [])], an = alle.filter(s => s.laeuft).length;
@@ -21025,31 +20995,34 @@ const MCNT = (() => {
     timer = setTimeout(() => { if (!document.hidden && vis("mcn")) tile(); else plan(); }, job ? 4000 : Math.max(10, +O("takt", 30)) * 1000);
   }
   async function post(body, ok) {
-    try { const j = await (await jpost("/j/amp/mcnetz", body)).json(); toast(j.meldung || j.fehler || ok || "Erledigt.", j.fehler ? "err" : "ok"); }
-    catch (err) { toast(err.message, "err"); }
+    const j = await ampPost("/j/amp/mcnetz", body);
+    if (!j.abbruch) toast(j.meldung || j.fehler || ok || "Erledigt.", j.fehler ? "err" : "ok");
     setTimeout(() => tile(), 1200); setTimeout(() => tile(), 6000);
   }
   function openWin() { if (typeof MCNW !== "undefined") MCNW.open(true); }
   const WORT = { start: "starten", stop: "stoppen", neustart: "neu starten" };
-  async function sure(text, a) {
-    if (a === "start" || !O("frage", true)) return true;
-    return jConfirm(text, { title: "Minecraft-Netzwerk", ok: a === "stop" ? "Stoppen" : "Neu starten", danger: a === "stop" });
+  // „Nachfragen“ an: immer fragen (mit Spielerzahl). Aus: nur der Server fragt, wenn Spieler online sind.
+  async function sure(text, a, spieler) {
+    if (a === "start" || !O("frage", true)) return { ja: true };
+    const ja = await jConfirm(text + (spieler ? ` ${spieler} Spieler online.` : ""), { title: "Minecraft-Netzwerk", ok: a === "stop" ? "Stoppen" : "Neu starten", danger: a === "stop" });
+    return { ja, ok: ja && spieler > 0 };  // Zahl unbekannt oder 0: der Server prüft noch einmal
   }
+  const netOf = n => ((last || {}).netze || []).find(x => x.name === n) || {};
   document.addEventListener("click", async e => {
     if (e.target.closest('[data-mact="mcn"]')) { e.preventDefault(); return openWin(); }
     const b = e.target.closest("[data-act^='mct-']"); if (!b) return;
     e.preventDefault(); e.stopPropagation();
     const a = b.dataset.act, net = (b.closest(".mct-net") || {}).dataset || {}, netz = net.netz || "";
     if (a === "mct-refresh") return tile(true);
-    if (a === "mct-fix") return post({ aktion: "reparieren", netz: b.dataset.netz || "" });
-    if (a === "mct-win" || a === "mct-open" || a === "mct-new") return openWin();
+    if (a === "mct-win" || a === "mct-open") return openWin();
     if (a === "mct-copy") { try { await navigator.clipboard.writeText(b.dataset.v); toast("Adresse kopiert: " + b.dataset.v, "ok"); } catch { toast(b.dataset.v); } return; }
     if (a === "mct-p") { const x = b.dataset.a;
-      if (!(await sure(`Ganzes Netzwerk „${netz}“ ${WORT[x]}? Spieler werden getrennt.`, x))) return;
-      return post({ aktion: x, netz }); }
+      const q = await sure(`Ganzes Netzwerk „${netz}“ ${WORT[x]}?`, x, netOf(netz).spieler); if (!q.ja) return;
+      return post({ aktion: x, netz, ok: !!q.ok }); }
     if (a === "mct-s") { const row = b.closest(".mct-row"), x = b.dataset.a, s = row.dataset.s;
-      if (!(await sure(`„${s}“ ${WORT[x]}?`, x))) return;
-      return post({ aktion: "server_" + x, netz, server: s }); }
+      const n = netOf(netz), e2 = n.proxy && n.proxy.name === s ? n : (n.server || []).find(y => y.name === s) || {};
+      const q = await sure(`„${s}“ ${WORT[x]}?`, x, e2.spieler); if (!q.ja) return;
+      return post({ aktion: "server_" + x, netz, server: s, ok: !!q.ok }); }
     if (a === "mct-row") { const k = +O("klick", 0);
       if (k === 0) return openWin();
       if (k === 1 && typeof AMPW !== "undefined") return AMPW.open(true, b.dataset.id, "info"); }
@@ -21057,7 +21030,7 @@ const MCNT = (() => {
   return { tile, draw, get last() { return last; } };
 })();
 /* ================= Minecraft-Netzwerk: eigenes Fenster #mcn-dlg (Sven 21.12.: eigenes Fenster in der Gruppe Kreativ) =================
-   Inhalt wie bisher im AMP-Panel (AMPX.mcn: Netzwerke, Server, Vorlagen, Anlegen/Starten/Reparieren …). */
+   Inhalt wie bisher im AMP-Panel (AMPX.mcn: verwalten, Server anlegen, reparieren; alles andere auf devsven.de). */
 const MCNW = (() => {
   function ensure() {
     if ($("#mcn-dlg")) return;

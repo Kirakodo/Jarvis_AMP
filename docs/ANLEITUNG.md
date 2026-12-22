@@ -1861,24 +1861,31 @@ Instanzen und Adressen landen im Gehirn (abschaltbar).
 
 ## Minecraft-Netzwerk (Proxy + Hub + Spiele-Server)
 
-Jarvis baut auf dem AMP-Server ein Minecraft-Netzwerk aus normalen AMP-Instanzen:
-**Proxy** (Velocity, mit Geyser + Floodgate für Bedrock), **Hub** und mindestens **2 Spiele-Server** (Paper).
-Jarvis verbindet alles selbst: geheimer Schlüssel (Velocity „modern forwarding“), Serverliste im Proxy, Hub als Startserver,
-Spiele-Server im Offline-Modus (nur über den Proxy erreichbar). Die Instanzen laufen im Host-Netz.
+Jarvis bedient ein vorhandenes Minecraft-Netzwerk (Velocity-Proxy, Hub, Spiele-Server als AMP-Instanzen) direkt über AMP.
+Jarvis kann dort nur das, was hier steht. **Alles andere geht nur auf devsven.de unter Netzwerk** (Plugins, Vorlagen speichern, Hub wechseln,
+Server entfernen, erlaubte Versionen, Einstellungen). Neue Server aus `[servers]` in `velocity.toml` nimmt Jarvis von selbst in seine Liste auf.
 
-- **Anlegen:** „Bau mir ein Minecraft-Netzwerk“ oder Fenster **Minecraft-Netzwerk** (Menü → Kreativ). Dauert ein paar Minuten, läuft als Gedanke weiter.
-- **Adressen:** Java `<Panel-Adresse>:25565`, Bedrock `<Panel-Adresse>:19132` (UDP). Hat der Server eine Firewall, diese Ports freigeben.
-- **Steuern:** „Starte / Stoppe das Minecraft-Netzwerk“, „Starte das Minecraft-Netzwerk neu“ (Spiele-Server zuerst, Proxy zuletzt).
-- **Vorlagen:** „Speichere den Server Spiel 1 als Vorlage namens Survival“ (AMP-Vorlage mit allen Dateien und Plugins).
-- **Jede Minecraft-Version:** Der Proxy hat ViaVersion, ViaBackwards und ViaRewind (plus Geyser/Velocity), Jarvis hält sie beim Start und alle 12 h aktuell (nur ohne Spieler). **Erlaubte Versionen** stellst du im Fenster beim Netzwerk ein („von“/„bis“, leer = keine Grenze, Standard ab 1.8) oder per Sprache „Erlaube im Minecraft-Netzwerk nur Version 1.12 bis 26.3“.
-- **Nachinstallieren:** „Füge den Server Skyblock aus Vorlage Survival zum Minecraft-Netzwerk hinzu“ (ohne Vorlage: Paper, oder Purpur).
-- **Weiteres:** „Mach den Server Skyblock zum Hub“, „Entferne den Server Skyblock aus dem Minecraft-Netzwerk“ (Instanz bleibt),
-  Knopf **Löschen** (Instanz weg, fragt vorher), **Reparieren** (alles neu einstellen und verbinden).
-- Konsole: `amp netz status | anlegen | start | stop | neustart | plus <name> [vorlage] | minus <server> | hub <server> | vorlagen | vorlage <server> [name] | reparieren`.
+- **Ansehen:** „Wie läuft das Minecraft-Netzwerk?“, „Zeig die Konsole von Hub im Minecraft-Netzwerk“.
+- **Starten, stoppen, neu starten:** „Starte das Minecraft-Netzwerk“ (Proxy zuletzt), „Stoppe das Minecraft-Netzwerk“ (Proxy zuerst),
+  „Starte Skyblock im Minecraft-Netzwerk neu“. Ein Start ändert keine Datei. Fehlt die EULA-Zustimmung oder benutzt AMP einen anderen Port
+  als der Proxy, sagt Jarvis es nur.
+- **Hart beenden:** „Beende Skyblock im Minecraft-Netzwerk hart“ (nur einzelne Server).
+- **Update:** „Aktualisiere das Minecraft-Netzwerk“ (Paper, Purpur, Velocity; keine Plugins).
+- **Backup:** „Mach ein Backup vom Minecraft-Netzwerk“, „Sichere den Server Hub im Minecraft-Netzwerk“.
+- **Neuer Server:** „Füge den Server Skyblock zum Minecraft-Netzwerk hinzu“, „… aus Vorlage Survival …“ (vorhandene AMP-Vorlage), „… mit Purpur …“.
+- **Reparieren:** „Repariere das Minecraft-Netzwerk“, wenn Proxy und Server sich nicht finden.
+- **Jarvis fragt vorher:** hart beenden, Update, neuer Server und Reparieren immer; Stopp und Neustart, wenn Spieler online sind.
+- **Wer darf das?** Ändern darf nur der Inhaber an einem angemeldeten Gerät (Fenster oder App). Über Discord, SMS, Telefon und
+  Home Assistant kann man das Netzwerk nur ansehen.
+- **Sperre:** An Servern des Netzwerks gehen auch über die allgemeinen AMP-Funktionen keine Konsolenbefehle, Dateien, Einstellungen, Zeitpläne,
+  Wiederherstellungen, RAM- oder Namensänderungen. Lesen geht. Andere AMP-Server (z. B. Valheim) sind davon nicht betroffen.
+- Adressen: Java `<Panel-Adresse>:25565`, Bedrock `<Panel-Adresse>:19132` (UDP).
+- Konsole: `amp netz status | start | stop | neustart | update | backup [server]`, `amp netz konsole <server>`, `amp netz hart <server>`,
+  `amp netz plus <name> [vorlage]`, `amp netz vorlagen`, `amp netz reparieren`. Fragt Jarvis nach, denselben Befehl mit `ja` am Ende wiederholen.
 
 ### Kachel und Handy-Widget
 
-- **Kachel „Minecraft-Netzwerk“** (Designer → Kacheln, oder „Jarvis, zeig Minecraft-Netzwerk groß“): Zustand, Spieler, Adressen (antippen = kopieren), Knöpfe Start/Stopp/Neustart fürs ganze Netzwerk und je Server, Fortschritt beim Anlegen.
+- **Kachel „Minecraft-Netzwerk“** (Designer → Kacheln, oder „Jarvis, zeig Minecraft-Netzwerk groß“): Zustand, Spieler, Adressen (antippen = kopieren), Knöpfe Start/Stopp/Neustart fürs ganze Netzwerk und je Server, Fortschritt laufender Abläufe.
 - Zahnrad an der Kachel: Teile ein/aus (Adressen, Knöpfe, Server-Liste …) und Optionen: Proxy zeigen, Spieler, CPU/RAM, Bedrock-Adresse, nur ausgeschaltete Server, Nachfragen vor Stopp, Sortierung, Höchstzahl, Aktualisieren alle 10 s – 5 Min., was beim Antippen eines Servers passiert.
 - **Handy-Widget „Minecraft-Netzwerk“**: Kopf mit „x/y an · Spieler“, Adresse, Knöpfe ▶ Start, ■ Stopp, ↻ Neu, ⚙ Öffnen und die Server-Zeilen. Einstellungen (Widget lange drücken → Einstellungen): Netzwerk, Knöpfe an/aus, Stopp erst nach zweitem Tippen, Adresse Java/Bedrock/beide/aus, Proxy-Zeile, Spieler, nur ausgeschaltete Server, Anzahl Zeilen, was Antippen tut, Server-Zeile antippen = Server starten/stoppen.
 - Einzelne Server per Sprache: „Starte den Server Skyblock im Minecraft-Netzwerk“, „Stoppe den Proxy im Minecraft-Netzwerk“, „Starte Skyblock im Minecraft-Netzwerk neu“.
