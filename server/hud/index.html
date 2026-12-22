@@ -36131,7 +36131,8 @@ HOLOSET.load();
      Fenster, Gruppen, Einstellungen scrollen nur senkrecht. Waagerechte Leisten (Modul HSCR) bleiben wie sie sind. */
   html, body { overscroll-behavior: none; }
   html:has(> body.mobile), body.mobile { overflow: hidden !important; overscroll-behavior: none !important; }
-  body.mobile * { overscroll-behavior: none !important; }
+  /* Nur die Seite selbst federt nie. Innere Bereiche NICHT auf „none“: sonst bleibt ein Wischen an jeder Leiste/Tabelle
+     mit overflow-x hängen und das Fenster darunter scrollt nicht mehr (Sven 22.12., Minecraft-Netzwerk). */
   body.mobile :is(.drawer-body, .dlg-body, .lab-body, .sw-body, .col) { overflow-x: hidden !important; }
   body.mobile :is(.drawer-body, .dlg-body, .lab-body, .sw-body) :is(img, video, iframe, svg, canvas) { max-width: 100%; }
   /* 3D-Kreis (Auge …) ist 124 % groß und ragte am Handy ein paar Pixel über den Rand */

@@ -7,7 +7,7 @@ const fehler = [], ok = (c, m) => { if (!c) fehler.push(m); };
 const ende = s.lastIndexOf("</body>"), st = s.indexOf('<style id="tk-noscroll">'), sc = s.indexOf('<script id="noscroll">');
 ok(st > 0 && sc > st && sc < ende, "Modul NOSCROLL (Stil + Skript) am Ende vor dem letzten </body>");
 ok(/html:has\(> body\.mobile\), body\.mobile \{ overflow: hidden !important; overscroll-behavior: none !important; \}/.test(s), "Seite selbst scrollt/federt am Handy nie");
-ok(/body\.mobile \* \{ overscroll-behavior: none !important; \}/.test(s), "kein Dehnen/Durchreichen in Bereichen");
+ok(!/body\.mobile \* \{ overscroll-behavior: none/.test(s), "innere Bereiche reichen Wischen weiter (sonst scrollt ein Fenster mit Tabelle/Leiste nicht, Sven 22.12.)");
 ok(/body\.mobile :is\(\.drawer-body, \.dlg-body, \.lab-body, \.sw-body, \.col\) \{ overflow-x: hidden !important; \}/.test(s), "Fenster/Gruppen/Einstellungen nicht seitwärts");
 ok(java.includes("web.setOverScrollMode(View.OVER_SCROLL_NEVER)"), "App: WebView ohne Überscroll-Dehnen");
 ok(java.includes("s.setSupportZoom(false)"), "App: WebView zoomt nicht");
