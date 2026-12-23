@@ -11111,6 +11111,7 @@ const DEVD = {
     if (d.banned) add("Sperre", '<b class="ban" style="color:var(--bad,#ff5a6a)">gesperrt</b> – Entsperren oben oder in der AMP-Konsole „unban ' + E(d.id) + '“');
     add("Status", d.online ? `<b style="color:var(--ok)">online</b>${d.since ? " seit " + this.when(d.since).replace("vor ", "") : ""}` : `offline · zuletzt ${this.when(d.seen)}`);
     add("Art", E(kind) + (s.app_version && !isHA ? " " + E(s.app_version) : ""));
+    if (!isHA) add("Jarvis-Version", s.jarvis_version ? E(s.jarvis_version) : (d.online ? '<span class="hint">unbekannt (alter Stand – „Jarvis aktualisieren“)</span>' : ""));
     if (isHA) {
       add("HA-Version", E(s.ha_version) + (s.ha_zustand ? ` · ${E(s.ha_zustand)}` : ""));
       add("Jarvis-Integration", E(s.integration_version));
