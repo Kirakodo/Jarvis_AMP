@@ -286,6 +286,11 @@ async def main():
         r = await h.phase2_intent(t, "test")
         check(r and wort in str(r.get("say")), f"Ganzer Weg „{t}“: {r and r.get('say')}")
 
+    # Puppenhaus-Namen dürfen nichts überschreiben (hud_server ist eine Datei: „_ph“ gehörte schon den Handys, die HA-Brücke fiel dadurch aus)
+    import ast
+    import collections
+    D = collections.Counter(n.name for n in ast.parse(open(h.__file__, encoding="utf-8").read()).body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)))
+    check(not [k for k, v in D.items() if v > 1 and k.startswith(("_ph", "ph_", "_pflege", "_sim", "sim_"))], "Kein Funktionsname doppelt vergeben")
     await c.aclose()
     print()
     print("FEHLER:" if fehler else "Alles OK", *fehler, sep="\n  ")

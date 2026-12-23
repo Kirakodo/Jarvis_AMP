@@ -59043,7 +59043,7 @@ def _sim_new_state(nr: int, cfg: dict, versuch: str, vname: str, vt: float, W: d
     if spiel:
         s["werte"].update({"hunger": 20.0, "leben": 100.0, "verteidigung": 10.0})
     if W.get("haus"):
-        _ph(s, True)
+        _pflege(s, True)
     for b in [x for x in (cfg.get("befehle") or []) if str(x).strip()][:8]:
         s["aufgaben"].append({"text": str(b).strip()[:300], "t": 0.0, "status": "offen", "quelle": "Start"})
     for p in (cfg.get("plan") or [])[:20]:
@@ -61524,7 +61524,7 @@ def _ph_mag(s: dict, n: str) -> float:
     return round(_ph_hash(s, k) * 2 - 1, 2)
 
 
-def _ph(s: dict, neu: bool = False) -> dict | None:
+def _pflege(s: dict, neu: bool = False) -> dict | None:
     P = s.get("pflege")
     if P is None and neu:
         P = s["pflege"] = {"auto": False, "vertrauen": 10.0, "hunger": 45.0, "essen_n": 0, "kennt": {}, "zeichen": [], "wuensche": [], "heft": [], "reaktion": [], "fertig": [],
@@ -61556,7 +61556,7 @@ def _ph_haus(s: dict, **p) -> None:
 
 
 def _ph_heft(s: dict, art: str, text: str) -> None:
-    P = _ph(s, True)
+    P = _pflege(s, True)
     P["heft"] = (P["heft"] + [{"t": round(float(s["t"]), 1), "art": art, "text": text[:240]}])[-200:]
 
 
@@ -61565,7 +61565,7 @@ def _ph_ev(s: dict, art: str, text: str, **ex) -> None:
 
 
 def _ph_vertrauen(s: dict, d: float) -> None:
-    P = _ph(s, True)
+    P = _pflege(s, True)
     P["vertrauen"] = round(max(0.0, min(100.0, P["vertrauen"] + d)), 1)
     s["werte"]["stimmung"] = max(0.0, min(100.0, s["werte"]["stimmung"] + d * 1.5))
 
@@ -61970,7 +61970,7 @@ def _ph_tv(s: dict, an=None, kanal=None, wer: str = "Der Pfleger") -> str:
     d = next((d for d in _sim_world(s)["dinge"] if d.get("tv") is not None and not d.get("modell")), None)
     if not d:
         raise RuntimeError("Im Zimmer steht noch kein Fernseher.")
-    P = _ph(s, True)
+    P = _pflege(s, True)
     tv = dict(d["tv"])
     if kanal is not None and str(kanal) != "":
         if str(kanal).lstrip("-").isdigit():
@@ -61994,7 +61994,7 @@ def _ph_tv(s: dict, an=None, kanal=None, wer: str = "Der Pfleger") -> str:
 # ---- Was der Pfleger tut ----
 def _ph_reagieren(s: dict, *akt, sofort: bool = True) -> None:
     """Reaktionen vormerken und die laufende Beschäftigung (auch das Nachdenken) dafür unterbrechen."""
-    P = _ph(s, True)
+    P = _pflege(s, True)
     P["reaktion"] = ([a for a in P["reaktion"] if (a.get("_ph") or {}).get("was") != "nichts"] + [a for a in akt if a])[-8:]      # bloße Gesten von vorhin sind überholt
     if sofort:
         s["figur"]["bis"] = s["t"]
@@ -62042,7 +62042,7 @@ def _ph_daneben(s: dict, was: str, z: dict | None = None, d: dict | None = None)
 
 
 def ph_angebot(s: dict, dinge, wer: str = "") -> str:
-    P = _ph(s, True)
+    P = _pflege(s, True)
     L = _sim_parse_dinge(dinge)[:5]
     if not L:
         kennt = [n for n, k in P["kennt"].items() if k["mag"] > 0 and n in PH_ESSEN]
@@ -62096,7 +62096,7 @@ def _ph_tablett_ende(s: dict, a: dict) -> None:
 
 def ph_geben(s: dict, name: str, pos=None, wer: str = "") -> str:
     """Etwas ins Zimmer stellen. Passt es zu einem Zeichen oder Wunsch, ist sie verstanden worden, sonst sieht man, ob sie es mag."""
-    P = _ph(s, True)
+    P = _pflege(s, True)
     n = _sim_name_ok(name)
     if not n:
         raise RuntimeError("Was soll ins Zimmer? Zum Beispiel Sofa, Lampe oder Eimer.")
@@ -62166,7 +62166,7 @@ def ph_geben(s: dict, name: str, pos=None, wer: str = "") -> str:
 
 def _ph_ak(s: dict, k: str) -> dict | None:
     """Offenes Zeichen, das zu einer Pfleger-Aktion passt."""
-    return next((z for z in _ph_offen(_ph(s, True)) if PH_ZEICHEN[z["art"]].get("ak") == k), None)
+    return next((z for z in _ph_offen(_pflege(s, True)) if PH_ZEICHEN[z["art"]].get("ak") == k), None)
 
 
 def ph_zimmer(s: dict, wer: str = "") -> str:
@@ -62191,7 +62191,7 @@ def ph_zimmer(s: dict, wer: str = "") -> str:
 
 def ph_putzen(s: dict) -> str:
     """Zimmer ausräumen, putzen, einräumen. Ohne Markierungen steht danach etwas falsch, mit Markierungen alles genau richtig."""
-    P, W = _ph(s, True), _sim_world(s)
+    P, W = _pflege(s, True), _sim_world(s)
     n = 0
     for d in [d for d in W["dinge"] if d.get("muell")]:
         n += 1
@@ -62241,7 +62241,7 @@ def ph_stellen(s: dict, ding: str, pos) -> str:
         if not p:
             raise RuntimeError("Dort ist kein Platz.")
         x, y = p[0], p[1]
-    _ph(s, True)
+    _pflege(s, True)
     m = d.get("marke")
     _sim_patch(s, d["id"], {"x": x, "y": y})
     _ph_ev(s, "pflege", f"{d['n']} umgestellt.", hand="stellen", objekt=d["id"], pos=[x + d["b"] / 2, y + d["t"] / 2, 0])
@@ -62259,7 +62259,7 @@ def ph_licht(s: dict, wie: str, wer: str = "") -> str:
     k = {"an": "tag", "hell": "tag", "dunkel": "nacht", "automatisch": "auto", "uhr": "auto", "": "auto"}.get(k, k)
     if k not in PH_LICHT:
         raise RuntimeError("Licht: Tag, Abend, Nacht, aus oder automatisch.")
-    _ph(s, True)
+    _pflege(s, True)
     _ph_haus(s, licht=k)
     li = _ph_licht(s)
     _ph_ev(s, "licht", f"Licht: {PH_LICHT[k]}.", hand="licht", licht=k)
@@ -62280,7 +62280,7 @@ def ph_raum(s: dict, wer: str = "") -> str:
         raise RuntimeError("Mach aus dem Karton erst ein richtiges Zimmer.")
     if W["w"] >= 26:
         raise RuntimeError("Größer geht es auf dem Tisch nicht.")
-    P = _ph(s, True)
+    P = _pflege(s, True)
     w0 = W["w"]
     _ph_haus(s, w=w0 + 6)
     _ph_ev(s, "pflege", "Ein zweites Zimmerteil wird angesetzt. Das Haus ist jetzt größer.", hand="raum", pos=[w0 + 3, W["h"] / 2, 0])
@@ -62295,7 +62295,7 @@ def ph_raum(s: dict, wer: str = "") -> str:
 
 
 def ph_ball(s: dict, wer: str = "") -> str:
-    P, W = _ph(s, True), _sim_world(s)
+    P, W = _pflege(s, True), _sim_world(s)
     ball = _ph_hat(s, r"\bball")
     if not ball:
         d = _ph_neues(W, "Ball", [W["w"] / 2, W["h"] - 3])
@@ -62317,7 +62317,7 @@ def ph_ball(s: dict, wer: str = "") -> str:
 
 
 def ph_mitessen(s: dict, wer: str = "") -> str:
-    P = _ph(s, True)
+    P = _pflege(s, True)
     ti = _ph_hat(s, r"tisch")
     if not ti:
         raise RuntimeError("Dafür braucht es einen Tisch im Zimmer.")
@@ -62336,7 +62336,7 @@ def ph_mitessen(s: dict, wer: str = "") -> str:
 
 def ph_einrichten(s: dict, wer: str = "") -> str:
     """Möbel so stellen, wie das kleine Papp-Zimmer es zeigt."""
-    P, W = _ph(s, True), _sim_world(s)
+    P, W = _pflege(s, True), _sim_world(s)
     dio = next((d for d in W["dinge"] if d.get("plan")), None)
     if not dio:
         raise RuntimeError(f"{s['name']} hat noch kein kleines Zimmer aus Pappe gebaut, nach dem du einrichten kannst.")
@@ -62370,7 +62370,7 @@ PH_AKTION = {"zimmer": ph_zimmer, "raum": ph_raum, "ball": ph_ball, "mitessen": 
 
 def ph_deuten(s: dict, zid: str, was: str, wer: str = "") -> str:
     """Eine der drei Deutungen gewählt: die richtige löst das Zeichen, die falsche sieht man an der Reaktion."""
-    P = _ph(s, True)
+    P = _pflege(s, True)
     z = next((z for z in _ph_offen(P) if z["id"] == zid or z["art"] == zid), None) or (_ph_offen(P)[-1] if not zid and _ph_offen(P) else None)
     if not z:
         raise RuntimeError("Dieses Zeichen ist schon geklärt.")
@@ -62390,7 +62390,7 @@ def ph_deuten(s: dict, zid: str, was: str, wer: str = "") -> str:
 
 
 def ph_wunsch(s: dict, wid: str = "", ja: bool = True, wer: str = "") -> str:
-    P = _ph(s, True)
+    P = _pflege(s, True)
     L = _ph_wuensche(P)
     w = next((w for w in L if wid and (w["id"] == wid or wid.lower() in w["was"].lower())), None) or (L[0] if L and not wid else None)
     if not w:
@@ -62406,7 +62406,7 @@ def ph_wunsch(s: dict, wid: str = "", ja: bool = True, wer: str = "") -> str:
 
 
 def ph_auto(s: dict, an: bool) -> str:
-    P = _ph(s, True)
+    P = _pflege(s, True)
     P["auto"] = bool(an)
     P["_auto_t"] = float(s["t"])
     _sim_log(s, {"typ": "system", "text": "Jarvis kümmert sich ab jetzt selbst." if an else "Jarvis schaut nur noch zu. Der Pfleger bist wieder du."})
@@ -62492,7 +62492,7 @@ def ph_text(s: dict) -> str:
 
 
 def ph_offen_text(s: dict) -> str:
-    P = _ph(s, True)
+    P = _pflege(s, True)
     L = [f"Sie {z['text']}. Mögliche Deutungen: {', '.join(o for o in z['auswahl'] if o not in (z.get('raus') or []))}." for z in _ph_offen(P)] \
         + [f"Sie hat ein Pappmodell gebaut: {w['was']}." for w in _ph_wuensche(P)]
     return " ".join(L) or "Gerade zeigt sie nichts Besonderes."
@@ -62507,7 +62507,7 @@ def ph_tun(s: dict, d: dict) -> str:
         raise RuntimeError("In einer Welt von der Seite geht das nicht. Starte dafür ein Puppenhaus.")
     n = d.get("name") if d.get("name") not in (None, "") else d.get("text") or ""
     neu = s.get("pflege") is None
-    _ph(s, True)
+    _pflege(s, True)
     if was == "angebot":
         r = ph_angebot(s, n)
     elif was == "geben":
