@@ -914,6 +914,72 @@ async def vorlage_und_kopie():
     check(amp.by_name("Minecraft Spiel 2")["AppState"] == 0 and amp.by_name("Minecraft Neu")["AppState"] == 20, "Original bleibt aus, Kopie läuft")
 
 
+async def proxy_aus():
+    print("\n--- Anlegen und Kopieren, wenn der Proxy aus ist ---")
+
+    def aus(amp):
+        px = amp.by_name("Minecraft Proxy")
+        px.update(Running=False, AppState=0)
+        h._amp_cache["t"] = 0
+        return px["InstanceID"]
+    amp = netz()
+    pid = aus(amp)
+    proxy0 = dict(amp.files[pid])
+    k, x = await fehl(h.mcn_nl("Füge den Server Skyblock zum Minecraft-Netzwerk hinzu"))
+    check(k == "frage" and "Minecraft Proxy ist aus" in x, f"Rückfrage sagt es ({x})")
+    k, x = await fehl(h.mcn_nl("Kopiere den Server Spiel 1 als Zwei"))
+    check(k == "frage" and "Minecraft Proxy ist aus" in x, f"auch beim Kopieren ({x})")
+    await werkzeug("amp_mc_netzwerk", {"aktion": "server_hinzufuegen", "server": "Skyblock"}, ok=True)
+    await wait_job()
+    sky = amp.by_name("Minecraft Skyblock")
+    e = h._mcn_get("")["server"][-1]
+    check(sky["AppState"] == 20 and e["proxy_offen"] and "ist angelegt" in meld() and "und läuft." in meld() and "Proxy ist aus" in meld(), f"angelegt und läuft ({meld()})")
+    check(amp.files[pid] == proxy0 and not amp.by_name("Minecraft Proxy")["Running"], "Proxy bleibt aus und unverändert")
+    check((h.mcn_paper_lesen(amp.f("Minecraft Skyblock", "config/paper-global.yml")) or {}).get("secret") == KEY and "online-mode=false" in amp.f("Minecraft Skyblock", "server.properties"), "Schlüssel und Modus schon richtig")
+    await werkzeug("amp_mc_netzwerk", {"aktion": "server_kopieren", "server": "Spiel 1", "name": "Zwei"}, ok=True)
+    await wait_job()
+    check(h._mcn_get("")["server"][-1].get("proxy_offen") and amp.by_name("Minecraft Zwei")["AppState"] == 20 and "und läuft." in meld(), "Kopieren geht auch")
+    check(not await h._mcn_nachholen("Minecraft") and amp.files[pid] == proxy0, "Proxy noch aus: nichts zu tun")
+    ports = [s["port"] for s in h._mcn_get("")["server"]]
+    # Start über Jarvis: Einträge stehen drin, bevor Velocity startet
+    beim_start = []
+    amp.nach = lambda m, nm, a: beim_start.append(amp.f("Minecraft Proxy", "velocity.toml")) if m == "Core/Start" and nm == "Minecraft Proxy" else None
+    await werkzeug("amp_mc_netzwerk", {"aktion": "start", "server": "Proxy"}, ok=True)
+    amp.nach = None
+    ein, tr = h.mcn_servers_lesen(beim_start[0])
+    check(ein.get("skyblock") == f"127.0.0.1:{ports[3]}" and ein.get("zwei") == f"127.0.0.1:{ports[4]}" and tr == ["hub"], f"vor dem Start eingetragen ({ein}, {tr})")
+    check(len(set(ports)) == 5 and not any(s.get("proxy_offen") for s in h._mcn_get("")["server"]) and amp.f("Minecraft Proxy", "forwarding.secret") == KEY, "nichts mehr offen, Schlüssel bleibt")
+
+    # als Hub, Name im Proxy schon vergeben, Schlüssel inzwischen anders, Proxy im AMP-Panel gestartet
+    amp = netz()
+    pid = aus(amp)
+    amp.files[pid]["velocity.toml"] = amp.files[pid]["velocity.toml"].replace(b"spiel-1 =", b'lobby = "10.0.0.9:25565"\nspiel-1 =')
+    amp.files[pid]["forwarding.secret"] = b"NEUERSCHLUESSEL"
+    await werkzeug("amp_mc_netzwerk", {"aktion": "server_hinzufuegen", "server": "Lobby", "hub": "true"}, ok=True)
+    await wait_job()
+    amp.by_name("Minecraft Proxy").update(Running=True, AppState=20)
+    h._amp_cache["t"] = 0
+    amp.console.clear()
+    await h._mcn_via_runde()
+    ein, tr = h.mcn_servers_lesen(amp.f("Minecraft Proxy", "velocity.toml"))
+    s = h._mcn_get("")["server"][-1]
+    check(ein["lobby"] == "10.0.0.9:25565" and s["kurz"] != "lobby" and tr == [s["kurz"], "hub"] and ein[s["kurz"]].endswith(str(s["port"])), f"fremder Eintrag bleibt, neuer Hub vorn ({ein}, {tr})")
+    check(h.mcn_paper_lesen(amp.f("Minecraft Lobby", "config/paper-global.yml"))["secret"] == "NEUERSCHLUESSEL" and ("Minecraft Lobby", "Core/Restart") in amp.console
+          and amp.f("Minecraft Proxy", "forwarding.secret") == "NEUERSCHLUESSEL", "Schlüssel vom Proxy gilt, nur der neue Server startet neu")
+    check(("Minecraft Proxy", "velocity reload") in amp.console and not s.get("proxy_offen"), "Proxy lädt die Liste neu")
+
+    # vor dem Eintragen in AMP gelöscht
+    amp = netz()
+    pid = aus(amp)
+    await werkzeug("amp_mc_netzwerk", {"aktion": "server_hinzufuegen", "server": "Weg"}, ok=True)
+    await wait_job()
+    del amp.inst[amp.by_name("Minecraft Weg")["InstanceID"]]
+    toml0 = amp.f("Minecraft Proxy", "velocity.toml")
+    amp.by_name("Minecraft Proxy")["Running"] = True
+    await h._mcn_nachholen("Minecraft")
+    check(amp.f("Minecraft Proxy", "velocity.toml") == toml0 and not h._mcn_get("")["server"][-1].get("proxy_offen"), "gelöschter Server wird nicht eingetragen")
+
+
 async def reparieren():
     print("\n--- Reparieren ---")
     amp = netz()
@@ -1428,7 +1494,7 @@ async def sitzung():
 
 
 async def main():
-    for teil in (verwalten, dazunehmen, sperre, inhaber, anlegen, vorlage_und_kopie, reparieren, via_plugins, dateien, sitzung):
+    for teil in (verwalten, dazunehmen, sperre, inhaber, anlegen, vorlage_und_kopie, proxy_aus, reparieren, via_plugins, dateien, sitzung):
         await teil()
 
 
