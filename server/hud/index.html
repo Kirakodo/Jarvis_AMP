@@ -4843,12 +4843,12 @@ let _prefsTimer = null;
 const pushPrefs = () => {
   clearTimeout(_prefsTimer);
   _prefsTimer = setTimeout(() => fetch("/prefs/" + DEVICE_ID, { method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ layout, settings, history: history.slice(-200), convs }) }).catch(() => {}), 1000);
+    body: JSON.stringify({ layout, settings, history: history.slice(-200) }) }).catch(() => {}), 1000);
 };
 const saveLayout = () => { localStorage.setItem("jarvis.layout", JSON.stringify(layout)); pushPrefs(); };
 const saveSettings = () => { localStorage.setItem("jarvis.settings", JSON.stringify(settings)); pushPrefs(); };
 const saveHistory = () => { localStorage.setItem("jarvis.history", JSON.stringify(history.slice(-200))); pushPrefs(); };
-const saveConvs = () => { localStorage.setItem("jarvis.convs", JSON.stringify(convs)); pushPrefs(); };
+const saveConvs = () => { localStorage.setItem("jarvis.convs", JSON.stringify(convs)); CONV.push(); };   // Liste liegt zentral (/j/convs)
 /* Handy: Startbild ist weg und Jarvis wird schon benutzt (gewählte Funktion läuft oder angetippt) */
 const FLOTT = { fertig: false, benutzt: false };
 addEventListener("pointerdown", () => { if (FLOTT.fertig) FLOTT.benutzt = true; }, { capture: true, passive: true });
@@ -4859,7 +4859,7 @@ const PREFS_SYNC = (async () => {  // Stand vom Server holen; weicht er ab, einm
     if (!r.ok) return;
     const p = await r.json(); let changed = false;
     if (FLOTT.benutzt) return;   // Antwort kam zu spät: nicht mitten in der Benutzung neu laden, der nächste Start gleicht ab
-    for (const k of ["layout", "settings", "history", "convs"]) {
+    for (const k of ["layout", "settings", "history"]) {
       if (p[k] === undefined) continue;
       const v = JSON.stringify(p[k]);
       if (localStorage.getItem("jarvis." + k) !== v) { localStorage.setItem("jarvis." + k, v); changed = true; }
@@ -10720,6 +10720,7 @@ function onServerEvent(e) {
   if (e.type === "ring") RING.start(e.data);
   else if (e.type === "item-done") RING.stopLocal(e.data.id);
   else if (e.type === "alarm") applyAlarms(false, e.data);
+  else if (e.type === "convs" && e.data.device !== DEVICE_ID) CONV.pull();
 }
 const serverNow = () => Date.now() + J.skew;
 
@@ -10803,9 +10804,30 @@ async function importHistoryOnce() {
   saveHistory();
   try { const r = await jpost("/j/history", { items: history.filter(m => !m.error && !m.greet) }); if (r.ok) localStorage.setItem("jarvis.histImported", "1"); } catch {}
 }
-/* ---- Mehrere Unterhaltungen: "Leeren"/+ legt die aktuelle in die Liste, nichts geht verloren ---- */
+/* ---- Mehrere Unterhaltungen: "Leeren"/+ legt die aktuelle in die Liste, nichts geht verloren ----
+   Die Liste ist auf allen Geräten gleich: sie liegt auf dem Server (/j/convs). Jede Änderung geht sofort dorthin,
+   der Server führt zusammen und meldet per Ereignis "convs" (/j/poll), dann holen alle anderen Geräte die Liste neu. */
 const CONV = {
   MAX: 40,
+  gone: new Set(), busy: 0,
+  adopt(j) {
+    if (!j || !Array.isArray(j.convs)) return;
+    convs = j.convs; localStorage.setItem("jarvis.convs", JSON.stringify(convs)); this.render();
+  },
+  async push() {
+    const deleted = [...this.gone]; this.busy++;
+    try {
+      const r = await fetch("/j/convs", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ convs, deleted }) });
+      if (r.ok) { deleted.forEach(id => this.gone.delete(id)); localStorage.setItem("jarvis.convsShared", "1"); if (this.busy === 1) this.adopt(await r.json()); }
+    } catch {} finally { this.busy--; }
+  },
+  async pull() {
+    if (this.busy) return;
+    try {
+      const r = await fetch("/j/convs", { cache: "no-store" }); if (!r.ok || this.busy) return;
+      this.adopt(await r.json());
+    } catch {}
+  },
   real: msgs => (msgs || []).some(m => !m.greet && !m.error),
   title(msgs) {
     const u = msgs.find(m => m.role === "user" && m.content) || msgs.find(m => !m.greet && m.content);
@@ -10828,11 +10850,11 @@ const CONV = {
   },
   pick(id) {
     const i = convs.findIndex(c => c.id === id); if (i < 0) return;
-    const c = convs.splice(i, 1)[0];
+    const c = convs.splice(i, 1)[0]; this.gone.add(c.id);
     this.archive();
     history = c.msgs || []; saveHistory(); saveConvs(); renderMessages(); this.render();
   },
-  del(id) { convs = convs.filter(c => c.id !== id); saveConvs(); this.render(); },
+  del(id) { convs = convs.filter(c => c.id !== id); this.gone.add(id); saveConvs(); this.render(); },
   show(on) {
     $("#convs").hidden = $("#convs-bg").hidden = !on;
     if (on) { if (typeof openDrawer === "function") openDrawer(false); this.render(); }
@@ -10849,6 +10871,9 @@ const CONV = {
       || '<span class="hint">Noch keine früheren Unterhaltungen.</span>';
   },
 };
+/* Start: einmalig die bisherige Liste dieses Geräts auf den Server legen (zusammengeführt), danach immer die Server-Liste */
+if (localStorage.getItem("jarvis.convsShared")) CONV.pull(); else CONV.push();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) CONV.pull(); });
 const HIST = {
   timer: null, sel: 0,
   open(on) {
@@ -15445,7 +15470,7 @@ const DS = (() => {
     if (Array.isArray(p.bar)) settings.bar = p.bar.filter(id => ACT(id));
     if (Array.isArray(p.mFav)) settings.mFav = p.mFav.filter(id => ACT(id));
     localStorage.setItem("jarvis.layout", JSON.stringify(layout)); localStorage.setItem("jarvis.settings", JSON.stringify(settings));
-    try { await fetch("/prefs/" + DEVICE_ID, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ layout, settings, history: history.slice(-200), convs }) }); } catch {}
+    try { await fetch("/prefs/" + DEVICE_ID, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ layout, settings, history: history.slice(-200) }) }); } catch {}
     toast("Vorlage geladen"); setTimeout(() => location.reload(), 400);
   }
   async function renderPresets() {

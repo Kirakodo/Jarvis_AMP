@@ -47,6 +47,7 @@ TESTS: list[dict] = [
     dict(name="Claude-Kosten (nachgebaute Admin-API)", cmd=[["py", "tests/claude_kosten_test.py"]], s=35),
     dict(name="Claude-Aufträge (nachgebaute Managed-Agents-API)", cmd=[["py", "tests/claude_auftraege_test.py"]], s=34),
     dict(name="Sprachausgabe (Aussprache Zahlen/Versionen/Datum, zentrale Stimme, Telefon)", cmd=[["py", "tests/sprache_test.py"]], s=30),
+    dict(name="Unterhaltungen auf allen Geräten gleich (zentrale Liste, Löschen, Echtzeit-Ereignis)", cmd=[["py", "tests/unterhaltungen_sync_test.py"]], s=30),
     dict(name="Stimme „Irisch, warm“ (ElevenLabs/Microsoft/Piper-Ersatz, Sprachbefehl)", cmd=[["py", "tests/stimme_irisch_test.py"]], s=30),
     dict(name="Avatar-Modus (nur mit Zustimmung, KI-Markierung, Widerruf)", cmd=[["py", "tests/avatar_test.py"]], s=34),
     dict(name="Stimme lernen + OmniVoice (Zustimmung, fremde Stimmen raus, KI-Markierung, Widerruf, Stimmdesign)", cmd=[["py", "tests/stimme_lernen_test.py"]], s=30),
