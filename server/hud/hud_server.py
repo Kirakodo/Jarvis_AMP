@@ -21328,6 +21328,66 @@ async def hud_shared_put(request: Request):
     return JSONResponse({"ok": True, **v})
 
 
+# ---------------- Unterhaltungen fuer alle Geraete ----------------
+# Die Liste "Unterhaltungen" liegt zentral auf dem Server (frueher je Geraet in localStorage/prefs, daher auf
+# jedem Geraet anders). Jede Aenderung schickt das Geraet hierher; der Server fuehrt zusammen (neue Eintraege
+# bleiben, geloeschte bleiben geloescht) und meldet per Ereignis "convs" ueber /j/poll, dass alle neu laden.
+_HUD_CONVS_KEY = "hud_convs"
+_HUD_CONVS_MAX = 40
+
+
+def _hud_convs_clean(lst) -> list[dict]:
+    out: list[dict] = []
+    for c in lst if isinstance(lst, list) else []:
+        if not isinstance(c, dict) or not isinstance(c.get("id"), (int, float)) or isinstance(c.get("id"), bool):
+            continue
+        msgs = c.get("msgs") if isinstance(c.get("msgs"), list) else []
+        ts = c.get("ts") if isinstance(c.get("ts"), (int, float)) and not isinstance(c.get("ts"), bool) else c["id"]
+        e = {"id": int(c["id"]), "title": str(c.get("title") or "")[:200], "ts": ts,
+             "msgs": [m for m in msgs[-200:] if isinstance(m, dict)]}
+        if isinstance(c.get("mt"), (int, float)) and not isinstance(c.get("mt"), bool):
+            e["mt"] = c["mt"]  # zuletzt geaendert (z. B. umbenannt)
+        out.append(e)
+    return out
+
+
+def _hud_convs_merge(cur: dict, convs: list[dict], deleted: list[int]) -> dict:
+    gone = list(dict.fromkeys([int(x) for x in (cur.get("deleted") or []) if isinstance(x, (int, float))] + deleted))[-500:]
+    by_id = {c["id"]: c for c in _hud_convs_clean(cur.get("convs"))}
+    for c in convs:
+        old = by_id.get(c["id"])
+        if not old or (c.get("mt") or c["ts"]) >= (old.get("mt") or old["ts"]):
+            by_id[c["id"]] = c
+    gone_set = set(gone)
+    lst = sorted((c for c in by_id.values() if c["id"] not in gone_set), key=lambda c: (c["ts"], c["id"]), reverse=True)
+    return {"convs": lst[:_HUD_CONVS_MAX], "deleted": gone, "ts": int(time.time() * 1000)}
+
+
+@app.get("/j/convs")
+async def hud_convs_get():
+    v = _kv_get(_HUD_CONVS_KEY, {}) or {}
+    return JSONResponse({"convs": v.get("convs") or [], "ts": v.get("ts") or 0} if isinstance(v, dict) else {"convs": [], "ts": 0},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/convs")
+async def hud_convs_put(request: Request):
+    try:
+        b = await request.json()
+        assert isinstance(b, dict)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Ungueltige Daten"}, status_code=400)
+    deleted = [int(x) for x in (b.get("deleted") or []) if isinstance(x, (int, float)) and not isinstance(x, bool)][:500]
+    cur = _kv_get(_HUD_CONVS_KEY, {}) or {}
+    v = _hud_convs_merge(cur if isinstance(cur, dict) else {}, _hud_convs_clean(b.get("convs"))[:_HUD_CONVS_MAX * 2], deleted)
+    if v["convs"] != cur.get("convs") or v["deleted"] != cur.get("deleted"):
+        _kv_set(_HUD_CONVS_KEY, v)
+        emit("convs", {"ts": v["ts"], "device": request.headers.get("x-jarvis-device", "")[:60]})
+    else:
+        v["ts"] = cur.get("ts") or v["ts"]
+    return JSONResponse({"ok": True, "convs": v["convs"], "ts": v["ts"]})
+
+
 # ---------------- HUD-Designer: Vorlagen fuer alle Geraete ----------------
 _HUD_PRESET_KEY = "hud_presets"
 
