@@ -1,4 +1,4 @@
-// Puppenhaus-Ansicht der Simulationen: Größe/Ausbau/Licht zu jeder Sim-Minute (simWeltAt), Möbel, Pappmodelle, Figur-Haltungen und Pfleger (Modul PUPPE)
+// Modus „Realistisch“ und Pflegen im Hologramm der Simulationen: Größe/Ausbau/Licht zu jeder Sim-Minute (simWeltAt), Möbel, Pappmodelle, Figur-Haltungen (Modul PUPPE)
 // ergeben gültige Formen, das Antippen trifft die richtige Stelle im Zimmer.
 // Aufruf: node tests/simhaus_test.js
 const fs = require("fs"), path = require("path");
@@ -38,19 +38,23 @@ for (const w of ["sonne", "wolken", "regen", "gewitter", "schnee", "wind", "rege
 for (const fest of Object.keys(PUPPE.FEST)) { const M = PUPPE.Mesh(), N = PUPPE.Mesh(), Z = { ...C.W, stufe: "zimmer", haus: true, boden: "#e8dcc0", wand: "#8aabb5" }; PUPPE.haus(N, Z, C); PUPPE.haus(M, { ...Z, fest }, C); ok(gut(M) && M.o.length > N.o.length, "Fest ohne Schmuck: " + fest); }
 ok(PUPPE.lichtVon({ licht: "tag", strom: false }, 13 * 60) === "aus" && PUPPE.lichtVon({ licht: "auto", strom: false }, 120) !== "aus", "Stromausfall: nachts dunkel, am Tag noch Licht von draußen");
 { const w2 = { ...W, haus0: { ...W.haus0, wetter: "sonne", fest: null }, haus_hist: [[100, { wetter: "schnee" }], [200, { fest: "ostern" }]] }; delete w2._at; ok(simWeltAt(w2, 50).wetter === "sonne" && simWeltAt(w2, 150).wetter === "schnee" && !simWeltAt(w2, 150).fest && simWeltAt(w2, 250).fest === "ostern", "Zeitraffer: Wetter und Fest zur richtigen Zeit"); }
-for (const form of ["daumen", "finger", "faust"]) { const M = PUPPE.Mesh(); PUPPE.pfleger(M, "wesen", C.W, { blick: [7, 5], hand: { s: 1, p: [9, 4, 1.7], greif: .5, form } }, 1); ok(gut(M), "Handform ungültig: " + form); }
-for (const x of [{ augen: 1 }, { beide: [6, 5] }, { hand: { s: 1, p: [7, 5, 1.5], greif: .1, kipp: 1.3 } }]) { const M = PUPPE.Mesh(); PUPPE.pfleger(M, "wesen", C.W, { blick: [7, 5], hand: null, ...x }, 1); ok(gut(M), "Hände ungültig: " + JSON.stringify(x)); }
-for (const k of Object.keys(PUPPE.HALT)) { const M = PUPPE.Mesh(); PUPPE.HALT[k](M, [5, 5, 3], 1); ok(gut(M), "Hand hält nichts: " + k); }
-for (const a of ["wesen", "jarvis", "haende"]) { const M = PUPPE.Mesh(); PUPPE.pfleger(M, a, C.W, { blick: [7, 5], hand: { s: 1, p: [9, 4, 1.7], greif: .5 } }, 1); ok(gut(M), "Pfleger ungültig: " + a); }
-{ const M = PUPPE.Mesh(); PUPPE.pfleger(M, "aus", C.W, { blick: [7, 5] }, 1); ok(M.o.length === 0, "„Niemand“ zeigt trotzdem jemanden"); }
 for (const st of ["karton", "zimmer"]) { const M = PUPPE.Mesh(); PUPPE.haus(M, { ...C.W, stufe: st, haus: true, boden: "#e8dcc0", wand: "#8aabb5" }, C); ok(gut(M), "Haus ungültig: " + st); }
 
 /* Kamera: ganzes Haus im Bild (Handy hoch, PC quer, mit offenem Seitenfeld), links bleibt links, Antippen trifft den Boden genau */
-for (const [cw, ch, o] of [[390, 560, {}], [1200, 600, {}], [1200, 600, { rechts: 370 }], [300, 160, { pfleger: "aus" }], [900, 500, { rotH: .8, kippH: .9 }], [900, 500, { zoomH: 3, zielH: [3, 4, 1.2] }]]) {
+for (const [cw, ch, o] of [[390, 560, {}], [1200, 600, {}], [1200, 600, { rechts: 370 }], [300, 160, { unten: -.94 }], [900, 500, { rotH: .8, kippH: .9 }], [900, 500, { zoomH: 3, zielH: [3, 4, 1.2] }]]) {
   const K = PUPPE.kamera({ w: 14, h: 10, stufe: "zimmer" }, o, cw, ch), was = JSON.stringify([cw, ch, o]);
   if (!o.zoomH) for (const p of [[0, 0, 0], [14, 0, 0], [0, 10, 0], [14, 10, 0], [0, 0, 4], [14, 0, 4]]) { const q = K.pj(...p); ok(q[0] > -1 && q[0] < cw - (o.rechts || 0) * .9 + 1 && q[1] > -1 && q[1] < ch + 1, `Ecke außerhalb ${was} ${p} -> ${q.map(Math.round)}`); }
   if (!o.rotH) ok(K.pj(2, 5)[0] < K.pj(12, 5)[0] && K.pj(5, 2)[1] < K.pj(5, 8)[1], "Bild gespiegelt " + was);
   for (const p of [[3, 4], [7, 5], [11, 8]]) { const q = K.pj(p[0], p[1], 0), r = K.s2w(q[0], q[1]); ok(Math.hypot(r[0] - p[0], r[1] - p[1]) < .02, `Antippen trifft daneben ${was} ${p} -> ${r}`); }
 }
+/* Kein großer Pfleger mehr im Bild; jeder Handgriff des Servers hat ein Licht-Zeichen; Haustier und Besuch bleiben in der Welt */
+ok(!PUPPE.pfleger && !PUPPE.PFL && !/data-pp=|Grünes Wesen/.test(s), "Der große Pfleger ist noch da");
+{ const G = eval("(" + s.match(/const GRIFF = (\{[^}]*\})/)[1] + ")"), py = fs.readFileSync(path.join(__dirname, "..", "server", "hud", "hud_server.py"), "utf8"), P = py.slice(py.indexOf("# Pflegen: in jeder Welt"), py.indexOf("def ph_tun("));
+  for (const [, h] of P.matchAll(/hand="([a-z]+)"/g)) ok(G[h], "Kein Licht-Zeichen für: " + h); for (const h of ["streicheln", "kitzeln", "highfive", "hochheben", "trost", "lob", "nein"]) ok(G[h], "Kein Licht-Zeichen für: " + h); }
+{ const P3 = p => [+(p || [])[0] || 0, +(p || [])[1] || 0, +(p || [])[2] || 0], schlaeft = () => false; let zeit = 0; const performance = { now: () => zeit };
+  const begleiter = eval("(() => {" + cut("  function begleiter(", "  function tierZ(") + "\nreturn begleiter; })()");
+  for (const art of ["oben", "raum", "seite"]) { const cv = {}, w = { w: 32, h: 32, art, dinge: [{ id: "x", n: "Kiste", x: 10, y: 10, b: 6, t: 6, hoehe: 2 }], tier: { art: "hund", name: "Rex" }, gast: { name: "Momo" } }; let g = 0;
+    for (let i = 0; i < 900; i++) { zeit += 100; const pos = [1 + i / 30, 31 - i / 30, art === "seite" ? 8 : 0], R = begleiter(cv, w, { pos }, "a", 12); if (R.length !== 2 || R.some(b => b.p.some(v => !Number.isFinite(v)) || b.p[0] < 0 || b.p[0] > 32 || b.p[1] < 0 || b.p[1] > 32)) g++; }
+    ok(!g, "Haustier oder Besuch außerhalb der Welt: " + art); w.tier = w.gast = null; ok(begleiter(cv, w, { pos: [5, 5, 0] }, "a", 12).length === 0, "Haustier bleibt nach dem Abschied: " + art); } }
 if (fehler.length) { console.log("FEHLER:\n" + fehler.join("\n")); process.exit(1); }
-console.log("Puppenhaus-Ansicht OK");
+console.log("Realistisch und Pflegen im Hologramm OK");

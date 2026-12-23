@@ -184,7 +184,8 @@ async def main():
     check(f in L["spiel"]["raus"] and "Richtig" in tu(s, "raten", S["loes"]) and L["spiele"]["gefunden"] == 1 and not L["spiel"], "Erst falsch, dann gefunden")
     tu(s, "spiel", "Malen und Raten")
     check("Richtig" in tu(s, "raten", L["spiel"]["loes"]), "Zeichnung erraten")
-    check(any(w in tu(s, "spiel", "ssp", wahl="Stein") for w in ("gewinn", "unentschieden")), "Schere, Stein, Papier")
+    ssp = tu(s, "spiel", "ssp", wahl="Stein")
+    check(any(w in ssp.lower() for w in ("gewinn", "unentschieden")), f"Schere, Stein, Papier: {ssp}")
     check("kein Ratespiel" in geht_nicht(neu(), "raten", "Bett"), "Raten ohne Spiel erklärt sich")
 
     # --- Wetter, Strom, Überraschungen, Foto
@@ -258,6 +259,27 @@ async def main():
     # Speichern und Laden
     check(json.loads(json.dumps(x["pflege"]["leben"], default=str))["tagebuch"], "Zustand lässt sich speichern")
 
+    # --- Pflegen geht in jeder Welt, nicht nur im Zimmer zum Pflegen
+    for art, welt in (("oben", "garten"), ("raum", "zimmer"), ("seite", "zimmer"), ("seite", "leer")):
+        y = neu(welt, art=art)
+        check(not y.get("pflege"), f"{art}/{welt}: ohne Kümmern bleibt der Versuch ungestört")
+        for was, name in (("streicheln", ""), ("tier", "Hund"), ("gast", "Momo"), ("kleid", "Schal"), ("wetter", "schnee"), ("geben", "Sofa"), ("geben", "Lampe"), ("geben", "Uhr"), ("geschenk", "Kissen"), ("spiel", "Malen und Raten"), ("putzen", "")):
+            tu(y, was, name)
+            lauf(y, 12)
+        w = h._sim_world(y)
+        check(h._phl_an(y) and w["tier"]["art"] == "hund" and w["wetter"] == "schnee" and {"Sofa", "Lampe"} <= {d["n"] for d in w["dinge"]}, f"{art}/{welt}: Tier, Wetter und Möbel sind da")
+        h.ph_auto(y, True)
+        lauf(y, 1440)
+        check(y["pflege"]["verstanden"] >= 1, f"{art}/{welt}: Zeichen kommen und werden verstanden")
+        if art == "seite":
+            schwebt = [d["n"] for d in w["dinge"] if d.get("von_sim") and not d.get("wand") and not d.get("beet_von") and not any(abs((d.get("z") or 0) - e["z"]) < .02 for e in w["ebenen"])]
+            check(not schwebt, f"{art}/{welt}: nichts schwebt {schwebt}")
+        else:
+            b0 = w["w"]
+            check(tu(y, "raum") and w["w"] == b0 + 6, f"{art}/{welt}: Vergrößern")
+        h.sim_finish(y)
+    check(neu("zimmer", pflege=True).get("pflege") and h._sim_cfg_from({"pflege": "ja"})["pflege"], "Start mit „Pflegen: An“")
+
     # --- HTTP
     j = (await c.post("/j/sim", json={"aktion": "pflege", "id": s["id"], "was": "streicheln"})).json()
     check(j.get("meldung") and j["pflege"]["leben"]["koennen"], "HTTP: Aktion liefert die volle Karte")
@@ -279,6 +301,12 @@ async def main():
     for t in ["Streich das von der Liste", "Lobe mich", "Feier mit mir Geburtstag", "Lies mir den Brief vor", "Spiel Verstecken", "Mach ein Foto", "Lass es schneien"]:
         r = h.sim_nl(t)
         check(r is None, f"Nicht gemeint: „{t}“ -> {r}")
+    for y in list(h._sims.values()):
+        if y["status"] != "fertig":
+            h.sim_finish(y)
+    y = neu("garten")
+    check((h.sim_nl("Schenk Sim 1 einen Hund") or ("",))[0] == "sim_pflege" and (h.sim_nl("Lass es in Sim 1 regnen") or ("",))[0] == "sim_gott", "Normale Welt: Eindeutiges ist Pflege, Regen bleibt beim Gott-Modus")
+    check(h.sim_nl("Zeig mir Sim 1 realistisch")[1].get("ansicht") == "haus" and h.sim_nl("Starte eine Simulation zum Pflegen")[1].get("pflege") == "ja", "„realistisch“ und „zum Pflegen“")
     r = await h.phase2_intent("Streichle Sim 1", "test")
     check(r and r.get("say"), f"Ganzer Weg: {r and r.get('say')}")
     await c.aclose()
