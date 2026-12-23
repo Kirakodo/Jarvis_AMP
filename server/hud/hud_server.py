@@ -3157,6 +3157,11 @@ async def secrets_put(request: Request):
 
 
 # ---------------- Externe KI (OpenAI-kompatibel), lokales Modell als Ersatz ----------------
+def _ai_off_gespeichert(s: dict) -> set[str]:
+    """KIs, die Sven in der KI-Reihenfolge ausgeschaltet hat, ohne die per Anweisung verbotenen (nur zum Speichern)."""
+    return {p for p in str(s.get("ai_off") or "").split(",") if p}
+
+
 def _ai_off(s: dict) -> set[str]:
     """KIs, die Sven in der KI-Reihenfolge ausgeschaltet hat (werden übersprungen)."""
     return {p for p in str(s.get("ai_off") or "").split(",") if p}
@@ -3460,7 +3465,7 @@ async def j_chat(request: Request):
         return JSONResponse({"text": a["say"], "display": a.get("display"), "confirm": a.get("confirm"), "show": a.get("show"),
                              "provider": conf["provider"], "model": conf["model"],
                              "via": _PROV_NAMES.get(conf["provider"], conf["provider"]) + " · Home Assistant"})
-    msgs = [{"role": "system", "content": system + (HA_CHAT_HINT if ha_on else "")}] + hist
+    msgs = [{"role": "system", "content": system + WAHR_OHNE_WERKZEUG + (HA_CHAT_HINT if ha_on else "")}] + hist
     errors = {}
     if hist and _flag(_secrets_load(), "chat_external", True):
         for conf in _ai_confs():
@@ -3473,10 +3478,11 @@ async def j_chat(request: Request):
                     return JSONResponse({"text": a["say"], "display": a.get("display"), "confirm": a.get("confirm"), "show": a.get("show"),
                                          "provider": conf["provider"], "model": conf["model"],
                                          "via": _PROV_NAMES.get(conf["provider"], conf["provider"]) + " · Home Assistant"})
+                r = regeln_text(rules_apply_text(wahr_text(r, text, _device_id(request)), text), text)  # dieser Weg hat keine Werkzeuge
                 return JSONResponse({"text": r, "provider": conf["provider"], "model": conf["model"],
                                      "via": _PROV_NAMES.get(conf["provider"], conf["provider"])})
             errors[conf["provider"]] = _ai_last_error.get(conf["provider"], "")
-    return JSONResponse({"local": True, "system": system, "errors": errors, "via": "lokal"})
+    return JSONResponse({"local": True, "system": system + WAHR_OHNE_WERKZEUG, "errors": errors, "via": "lokal"})
 
 
 async def _ai_models(conf: dict) -> list[str]:
@@ -21570,6 +21576,16 @@ async def _tool_lookup(name: str) -> dict | None:
     return None
 
 
+def _res_ehrlich(res, risk: str = "normal"):
+    """{"ok": false, "meldung"/"msg"/"detail": …} ohne "fehler" galt überall als Erfolg („Erledigt“). Jetzt ist es ein Fehler.
+    Reine Lese-Werkzeuge dürfen „nicht ok“ als Auskunft liefern (z. B. eine Webseite, die gerade nicht erreichbar ist)."""
+    if isinstance(res, dict) and res.get("ok") is False and not res.get("fehler") and risk != "lesen" \
+            and not any(res.get(k) for k in ("laeuft", "_confirm", "_needs_ok", "frage")):
+        res["fehler"] = str(next((res[k] for k in ("meldung", "msg", "detail", "err", "error", "grund", "text") if res.get(k)),
+                                 "Das hat nicht geklappt, einen Grund habe ich nicht bekommen."))[:400]
+    return res
+
+
 async def tool_run(name: str, args, ctx: dict, confirmed: bool = False) -> dict:
     """Ausfuehrungsdienst: JEDER Werkzeugaufruf (Agent, Routine, Sprachbefehl, MCP) geht hier durch.
     Prueft: Werkzeug bekannt, Argumente gueltig, Freigabe (sofort/fragen/aus), Tempo-Grenze, PC erreichbar.
@@ -21606,8 +21622,9 @@ async def tool_run(name: str, args, ctx: dict, confirmed: bool = False) -> dict:
         res = await asyncio.wait_for(t["fn"](args, ctx), timeout=150)
         if not isinstance(res, dict):
             res = {"ergebnis": res}
+        res = _res_ehrlich(res, t["risk"])
     except asyncio.TimeoutError:
-        res = {"fehler": "Zeitüberschreitung"}
+        res = {"fehler": "Zeitüberschreitung: nach 150 Sekunden keine Rückmeldung. Ob es noch geklappt hat, ist unbekannt."}
     except Exception as exc:  # noqa: BLE001
         res = {"fehler": str(exc)[:400] or type(exc).__name__}
     ms = int((time.time() - t0) * 1000)
@@ -26304,7 +26321,7 @@ async def j_chat_stream(request: Request):
     if no_ext:
         ctx["no_external"] = True
         if not (st["agent"] and _local_agent_conf()):
-            return JSONResponse({"local": True, "system": system, "via": "lokal"})
+            return JSONResponse({"local": True, "system": system + WAHR_OHNE_WERKZEUG, "via": "lokal"})
     if _mcp_servers():
         try:
             await asyncio.wait_for(_mcp_tools(), 8)
@@ -26334,7 +26351,7 @@ async def j_chat_stream(request: Request):
                 c = res.get("_confirm") or {}
                 if res.get("_needs_ok"):
                     c = _ask_tool(dev, "home_assistant", ha_args, ctx)
-                out = c.get("display") or c.get("say") or res.get("ergebnis") or res.get("fehler") or "Erledigt."
+                out = c.get("display") or c.get("say") or res.get("ergebnis") or res.get("fehler") or res.get("meldung") or WAHR_OHNE_ANTWORT
                 out = out.replace(" (wird im Anzeige-Fenster gezeigt)", "")
                 yield sse({"t": "done", "text": out, "say": c.get("say") or out, "confirm": c.get("confirm"), "via": "Home Assistant",
                            "client": res.get("_client") or {}})
@@ -26350,11 +26367,12 @@ async def j_chat_stream(request: Request):
                     yield sse({"t": "done", "text": a.get("display") or a["say"], "say": a["say"], "confirm": a.get("confirm"), "replace": True,
                                "via": "Home Assistant", "client": {"show": a["show"]} if a.get("show") else {}})
                     return
-                yield sse({"t": "done", "text": full, "via": _PROV_NAMES.get(conf["provider"], conf["provider"])})
+                ehrlich = regeln_text(rules_apply_text(wahr_text(full, text, dev), text), text)  # ohne Werkzeuge kann nichts passiert sein
+                yield sse({"t": "done", "text": ehrlich, **({"replace": True} if ehrlich != full else {}), "via": _PROV_NAMES.get(conf["provider"], conf["provider"])})
                 return
             async for ev in agent_events(convo, ctx, stream=True):
                 if ev["t"] == "local":
-                    yield sse({"t": "local", "system": system})
+                    yield sse({"t": "local", "system": system + WAHR_OHNE_WERKZEUG})
                     return
                 yield sse(ev)
         except Exception as exc:  # noqa: BLE001
@@ -26444,6 +26462,7 @@ class _ChatRun:
             step, note = "Antwortet weiter (Gerät getrennt)", "Das Gerät hat die Verbindung getrennt. Jarvis arbeitet weiter und reicht die Antwort nach."
         job = _BgJob(f"Antwort für {_dev_name(self.dev)}: {self.text.replace(chr(10), ' ')[:120]}", [step])
         job.task = self.task
+        job.auftrag = {"dev": self.dev, "eigen": True}  # meldet sich selbst; nur nach einem Neustart sagt Jarvis, dass sie verloren ging
         if job.show():
             try:
                 _q("UPDATE tasks SET device=? WHERE id=?", (self.dev, job.tid))
@@ -26715,7 +26734,7 @@ async def _ha_assist_senden(text: str, hist: list[dict], dev: str, ua: str) -> d
         r = await c.post("/j/intent", json={"text": text})
         d = r.json() if r.status_code == 200 else {}
         if d.get("handled"):
-            return {"text": d.get("display") or d.get("say") or "Erledigt.", "say": d.get("say") or "",
+            return {"text": d.get("display") or d.get("say") or WAHR_OHNE_ANTWORT, "say": d.get("say") or "",
                     "confirm": d.get("confirm"), "via": "Jarvis"}
         r = await c.post("/j/chat/stream", json={"messages": hist})
         if r.status_code != 200:
@@ -26739,16 +26758,16 @@ async def _ha_assist_senden(text: str, hist: list[dict], dev: str, ua: str) -> d
         elif ev.get("t") == "local":
             done = {"local": True, "system": ev.get("system", "")}
     if done.get("local"):  # keine externe KI erreichbar: lokales Modell auf dem Server
-        msgs = [{"role": "system", "content": done.get("system") or chat_system_prompt()}] + \
+        msgs = [{"role": "system", "content": (done.get("system") or chat_system_prompt()) + WAHR_OHNE_WERKZEUG}] + \
                [{"role": m["role"], "content": m["content"]} for m in hist[-12:]]
         a = await ai_chat(msgs, 600, 0.6, external=False, timeout=90.0)
         if not a.get("text"):
             return {"text": f"Ich erreiche gerade kein KI-Modell, {USER_TITLE}.", "error": True}
-        return {"text": a["text"], "via": "lokal"}
+        return {"text": regeln_text(wahr_text(a["text"], text, dev), text), "via": "lokal"}
     if done.get("t") == "error":
         return {"text": f"Da ist etwas schiefgegangen, {USER_TITLE}: {done.get('text', '')}", "error": True}
     out = done.get("text") or full
-    return {"text": out.strip() or "Erledigt.", "say": done.get("say") or "", "confirm": done.get("confirm"),
+    return {"text": out.strip() or WAHR_OHNE_ANTWORT, "say": done.get("say") or "", "confirm": done.get("confirm"),
             "via": done.get("via", "")}
 
 
@@ -26782,7 +26801,7 @@ async def ha_assist(request: Request):
     shown = res.get("text") or ""
     if not res.get("error"):
         hist.append({"role": "assistant", "content": shown, "ts": time.time()})
-    speech = _speech_text(res.get("say") or shown) or "Erledigt."
+    speech = _speech_text(res.get("say") or shown) or WAHR_OHNE_ANTWORT
     return JSONResponse({"speech": speech, "text": shown, "conversation_id": cid, "continue": bool(res.get("confirm")),
                          "via": res.get("via", ""), "error": bool(res.get("error"))})
 
@@ -27174,6 +27193,7 @@ def _bg_wrap(name: str, title, **opts):
 def _bg_text(res) -> str | tuple:
     """Ergebnistext für Gedanken aus üblichen Rückgaben ({meldung}, {fehler}, Text)."""
     if isinstance(res, dict):
+        res = _res_ehrlich(dict(res))
         if res.get("fehler"):
             return ("Fehler", str(res["fehler"])[:500])
         return str(res.get("meldung") or res.get("text") or "Erledigt.")[:500]
@@ -41108,7 +41128,8 @@ def _rules_say_list() -> str:
     rows = rules_all()
     if not rows:
         return f"Sie haben mir noch keine festen Anweisungen gegeben, {USER_TITLE}."
-    items = "; ".join(r["text"].rstrip(".") + (f" (außer: {r['ausnahme']})" if r.get("ausnahme") else "") for r in rows[:12])
+    items = "; ".join(r["text"].rstrip(".") + (f" (außer: {r['ausnahme']})" if r.get("ausnahme") else "")
+                      + (" [fest eingebaut]" if regel_fest(r) else " [prüfe ich bei jeder Antwort nach]") for r in rows[:12])
     return f"Ich halte mich an {len(rows)} feste {'Anweisung' if len(rows) == 1 else 'Anweisungen'}, {USER_TITLE}: {items}."
 
 
@@ -41156,7 +41177,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - feste Anweisungen 
             parsed = await _rules_parse(text)
             if parsed:
                 r = rules_add(parsed["regel"], text, parsed.get("ausnahme", ""), dev=dev)
-                s = f"Verstanden, {USER_TITLE}. Das gilt ab jetzt immer, auf allen Geräten: {r['text'].rstrip('.')}."
+                s = f"Verstanden, {USER_TITLE}. Das gilt ab jetzt immer, auf allen Geräten: {r['text'].rstrip('.')}. " + regel_ehrlich(r)
                 if r.get("ausnahme"):
                     s += f" Ausnahme: {r['ausnahme'].rstrip('.')}."
                 # Gilt die Regel für das Fenster, das gerade offen ist? Dann gleich richtig neu zeigen.
@@ -41173,7 +41194,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - feste Anweisungen 
 
 @app.get("/j/rules")
 async def rules_api_get():
-    return {"rules": rules_all(active_only=False)}
+    return {"rules": [{**r, "fest": regel_fest(r)} for r in rules_all(active_only=False)]}
 
 
 
@@ -48662,7 +48683,7 @@ def _ai_order_names(s: dict) -> list[dict]:
     """KI-Reihenfolge für Ansicht und Sprache. zustand: bereit | schluessel (Schlüssel fehlt) | laden (lokal, noch nicht
     geladen) | passt_nicht (zu groß für den Server). erste = diese KI antwortet gerade zuerst."""
     ext = {c["provider"] for c in _ai_confs() if c["model"]} if s is not None else set()
-    off = _ai_off(s)
+    off, nie = _ai_off(s), regel_ki_verboten()
     fit = {a["name"]: a for a in ((_kv_get("model_check", None) or {}).get("alternativen") or [])} if "_kv_get" in globals() else {}
     out = []
     for p in _ai_order_full(s):
@@ -48680,8 +48701,8 @@ def _ai_order_names(s: dict) -> list[dict]:
                                                                            "passt_nicht": " · passt nicht: " + str(f.get("platz") or "zu groß")}.get(z, "")})
         else:
             out.append({"id": p, "name": _PROV_NAMES.get(p, AI_PRESETS[p]["name"]), "art": "extern", "aktiv": False, "lokal": False,
-                        "zustand": "bereit" if p in ext else "schluessel",
-                        "info": "Internet-KI" + ("" if p in ext else " · Schlüssel fehlt (Einstellungen → Alle Geräte)")})
+                        "zustand": "bereit" if p in ext or p in nie else "schluessel",
+                        "info": "Internet-KI" + (" · per Anweisung gesperrt" if p in nie else "" if p in ext else " · Schlüssel fehlt (Einstellungen → Alle Geräte)")})
         out[-1]["bereit"] = out[-1]["zustand"] == "bereit"
         out[-1]["aus"] = p in off
     nutzbar = [x for x in out if x["bereit"] and not x["aus"]]
@@ -48732,7 +48753,9 @@ async def _t_ki_reihenfolge(a, ctx):
         p = _ai_find(str(a.get("ki") or a.get("reihenfolge") or ""))
         if not p:
             return {"fehler": "Diese KI kenne ich nicht. Sag z. B. Claude, Gemini, Nemotron oder lokal."}
-        off = _ai_off(s)
+        if not akt.startswith(("aus", "abschalt", "deaktiv")) and p in regel_ki_verboten():
+            return {"fehler": "Das verbietet deine feste Anweisung. Heb sie zuerst auf („Welche Anweisungen hast du?“)."}
+        off = _ai_off_gespeichert(s)
         (off.add if akt.startswith(("aus", "abschalt", "deaktiv")) else off.discard)(p)
         s["ai_off"] = ",".join(sorted(off))
         _secrets_save(s)
@@ -49422,8 +49445,8 @@ async def j_model_zuerst(request: Request):
         s["ai_order"] = ",".join([p for p in _ai_order_full(s) if p != "lokal"] + ["lokal"])
         _secrets_save(s)
     s = _secrets_load()
-    if "lokal" in _ai_off(s):  # wer es nach vorne holt oder als Ersatz will, will es auch an
-        s["ai_off"] = ",".join(p for p in _ai_off(s) if p != "lokal")
+    if "lokal" in _ai_off_gespeichert(s):  # wer es nach vorne holt oder als Ersatz will, will es auch an
+        s["ai_off"] = ",".join(p for p in _ai_off_gespeichert(s) if p != "lokal")
         _secrets_save(s)
     await _ollama_installed_refresh()
     return JSONResponse(_mdl_status())
@@ -50497,7 +50520,15 @@ async def ha_diag_fix(pid: str, fid: str) -> dict:
             try:
                 await ha_req("POST", "services/update/install", body, timeout=1800)
             except httpx.TimeoutException:
-                pass
+                pass  # lange Updates: der Zustand danach entscheidet
+            for i in range(10):  # „aktualisiert“ nur sagen, wenn Home Assistant es selbst so meldet
+                nach = await _ha_safe(ha_req("GET", f"states/{eid}"), {}) or {}
+                if nach.get("state") == "off":
+                    break
+                if i < 9:
+                    await asyncio.sleep(HA_UPD_WARTEN)
+            else:
+                return {"fehler": f"Home Assistant meldet {title} weiter als nicht aktualisiert (Zustand: {nach.get('state') or 'keine Antwort'})."}
             new = await _ha_safe(ha_diag_scan(), {})
             if new.get("punkte"):
                 _diag_cache["ha"] = await _diag_anreichern("ha", new)
@@ -50765,6 +50796,9 @@ async def _t_diagnose_sicher(a, ctx):
     if r.get("laeuft"):
         return {"meldung": f"Ich behebe {len(l)} Punkte im Hintergrund und sage Bescheid, wenn es fertig ist."}
     return {"meldung": r.get("meldung") or (r.get("plan") or {}).get("wartet") or f"{len(l)} Punkte behoben."}
+
+
+HA_UPD_WARTEN = 30.0  # so oft (10-mal) nach einem HA-Update nachsehen, ob es wirklich drauf ist
 
 
 def _diag_safe_ask(a: dict) -> str:
@@ -53412,7 +53446,7 @@ async def sms_answer(von: str, text: str, senden: bool = True) -> dict:
         except Exception as exc:  # noqa: BLE001
             print(f"[SMS] Antwort: {exc}", flush=True)
             res = {"text": f"Da ist etwas schiefgegangen, {USER_TITLE}.", "error": True}
-        antwort = res.get("text") or "Erledigt."
+        antwort = res.get("text") or WAHR_OHNE_ANTWORT
         if not res.get("error"):
             hist.append({"role": "assistant", "content": antwort, "ts": time.time()})
         if res.get("confirm"):
@@ -54302,7 +54336,7 @@ async def _tel_frage(st: dict, text: str) -> str:
     except Exception as exc:  # noqa: BLE001
         print(f"[Telefon] Antwort: {exc}", flush=True)
         res = {"text": f"Da ist etwas schiefgegangen, {USER_TITLE}.", "error": True}
-    voll = res.get("text") or "Erledigt."
+    voll = res.get("text") or WAHR_OHNE_ANTWORT
     if not res.get("error"):
         st["hist"].append({"role": "assistant", "content": voll})
     gesagt, gekuerzt = await _tel_sprechbar(res.get("say") or voll)
@@ -87805,13 +87839,13 @@ async def dc_frage(b: dict, text: str, uid, name: str, ch_key: str, guild: str =
         if voll:
             res = await _ha_assist_run(text if owner else f"(Discord, {name}) {text}", [dict(m) for m in hist], dev="discord",
                                        ua=f"Discord ({b.get('name')}, {name})", wer=str(uid))
-            ans = res.get("text") or "Erledigt."
+            ans = res.get("text") or WAHR_OHNE_ANTWORT
             if res.get("confirm"):
                 ans += "\n\n*Antworte mit „Ja“ oder „Nein“.*"
         else:
             msgs = [{"role": "system", "content": _dc_system(b, guild)}] + hist[-10:]
             a = await ai_chat(msgs, 700, 0.6)
-            ans = (a or {}).get("text") or "Dazu fällt mir gerade nichts ein."
+            ans = regeln_text(wahr_text((a or {}).get("text") or "", text, "discord"), text) or "Dazu fällt mir gerade nichts ein."
     except Exception as exc:  # noqa: BLE001
         print(f"[Discord] Frage: {exc!r}", flush=True)
         ans = "Da ist etwas schiefgegangen, versuch es gleich nochmal."
@@ -93008,7 +93042,7 @@ def _dca_commands(cl, bid: str, discord, app_commands) -> None:
         try:
             res = await _ha_assist_run(befehl, [{"role": "user", "content": befehl}], dev="discord", ua=f"Discord /jarvis ({inter.user.display_name})",
                                        wer=str(inter.user.id))
-            ans = res.get("text") or "Erledigt."
+            ans = res.get("text") or WAHR_OHNE_ANTWORT
         except Exception as exc:  # noqa: BLE001
             ans = f"Ging nicht: {str(exc)[:200]}"
         for part in _dc_split(ans):
@@ -104691,6 +104725,10 @@ async def _code_pr_mergen(c: httpx.AsyncClient, pr: dict, j: dict, cr: list) -> 
     if not any(x.get("repo") == pr["repo"] and x.get("nummer") == pr["nummer"] and x.get("auto_merge") for x in _kv_get("code_prs", []) or []):
         pr["auto_merge"] = False
         return ""
+    if (regel := regel_vor_werkzeug("github_pr", {"aktion": "merge"}))[0]:  # Anweisung „nie (ohne Rückfrage) mergen“ gilt auch hier
+        pr["auto_merge"] = False
+        return (f"PR #{pr['nummer']} „{pr.get('titel', '')}“ ist fertig geprüft (alles grün), aber NICHT gemergt: deine Anweisung "
+                f"„{regel[1]['text'].rstrip('.')}“. Sag „merge #{pr['nummer']}“, wenn er rein soll.")
     if j.get("mergeable") is False:
         pr["auto_merge"] = False
         return (f"PR #{pr['nummer']} „{pr.get('titel', '')}“ passt nicht mehr zum neuesten Stand (Konflikt). Er ist noch NICHT gemergt. "
@@ -112328,6 +112366,650 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - wer programmiert, 
     except Exception as exc:  # noqa: BLE001
         print(f"Wer programmiert (Sprache): {exc}", flush=True)
     return await _cw_prev_phase2(text, dev)
+
+
+# =====================================================================
+# Wahrheit und Regeln: „so etwas darf nie mehr passieren“ (Sven, 23.12.)
+# Drei Fehler, die überall vorkommen konnten, egal über welchen Weg (Chat, Sprache, Telefon, SMS, Discord, Home Assistant) und mit welcher KI:
+#  1. Eine Anweisung stand nur im Prompt. Jetzt: Was sich prüfen lässt, erzwingt der Code (Rückfrage oder Sperre vor Werkzeugen, erlaubte KIs,
+#     Antwortlänge, Emojis, Quellen). Alles andere prüft nach der Antwort eine zweite KI-Runde. Jarvis sagt ehrlich dazu, was davon gilt.
+#  2. Jemand anderes arbeitet als eingestellt. Jetzt: verbotene KIs sind an der einen Stelle gesperrt, durch die jeder Aufruf geht, und springt
+#     statt der fest gewählten KI eine andere ein, steht das an der Antwort.
+#  3. „Läuft“/„erledigt“, obwohl nichts lief. Jetzt: Jede solche Aussage braucht einen Beleg (Werkzeug wirklich gelaufen und nicht gescheitert).
+#     Ohne Beleg muss die KI es nachholen oder ehrlich sagen; bleibt sie dabei, ersetzt Jarvis die Aussage. Scheitert eine zugesagte Arbeit
+#     später im Hintergrund oder bricht ein Neustart sie ab, meldet Jarvis das von selbst.
+# =====================================================================
+_WAHR_AUFTRAG: contextvars.ContextVar[dict | None] = contextvars.ContextVar("jarvis_wahr_auftrag", default=None)
+_WAHR_OHNE_DEV = ("", "?", "jarvis")
+
+# ---------------- 1. Anweisungen durchsetzen ----------------
+_RG_NIE = _re.compile(r"\b(?:nie\w*|nicht(?: mehr)?|kein\w*|unterlass\w*|verboten)\b", _re.I)
+_RG_FRAG = _re.compile(r"\bohne\b[^.!?]{0,40}\b(?:frag\w*|gefragt|(?:nach|r(?:ü|ue)ck)zufragen|r(?:ü|ue)ckfrag\w*|nachfrag\w*|erlaubnis|freigabe|best(?:ä|ae)tig\w*|zustimm\w*|ok|ja)\b|"
+                       r"\b(?:frag\w*|r(?:ü|ue)ckfrag\w*|nachfrag\w*)\b[^.!?]{0,40}\b(?:bevor|vorher|zuerst|erst|vor (?:dem|der|jede\w))\b|"
+                       r"\b(?:bevor|vorher|zuerst|erst|vor (?:dem|der|jede\w))\b[^.!?]{0,60}\b(?:frag\w*|gefragt|r(?:ü|ue)ckfrag\w*|nachfrag\w*|nachzufragen)\b", _re.I)
+_RG_NICHTFRAG = _re.compile(r"\b(?:frag\w*|nachfrag\w*)\b[^.!?]{0,25}\b(?:nie\w*|nicht|kein\w*)\b|\bohne (?:nach|r(?:ü|ue)ck)frage\w*\s+(?:mach|ausf|erledig)\w*", _re.I)
+_RG_BEDINGT = _re.compile(r"\b(?:nachts|abends|morgens|mittags|tags(?:ü|ue)ber|wochenende\w*|wenn|falls|solange|w(?:ä|ae)hrend|zwischen|au(?:ß|ss)er|"
+                          r"nach|ab|bis|\d+)\b", _re.I)
+_RG_SCHALT = r"\b(?:schalt\w*|mach\w*|(?:ö|oe)ffn\w*|schlie(?:ß|ss)\w*|stell\w*|dreh\w*|dimm\w*|fahr\w*|ein|aus|an|auf|zu)\b"
+_RG_DINGE = r"licht\w*|lampe\w*|heizung\w*|rol+(?:ä|a)?l*(?:a|ä|ae)den|jalousie\w*|haust(?:ü|ue)r\w*|schloss|schl(?:ö|oe)sser|steckdose\w*|garage\w*|alarmanlage\w*"
+# Bereich: (Name, woran man ihn in der Anweisung erkennt [alle Muster], Werkzeug-Name, Muster in den Argumenten oder "")
+_RG_BEREICHE: dict[str, tuple[str, tuple, str, str]] = {
+    "mail": ("Mails verschicken", (r"\be?-?mails?\b", r"\b(?:ver|ab)?(?:schick|send)\w*|\bbeantwort\w*|\bweiter(?:leit|zuleit)\w*"), r"^mail_(?:senden|weiterleiten)$", ""),
+    "mail_weg": ("Mails löschen", (r"\be?-?mails?\b", r"\bl(?:ö|oe)sch\w*|\bpapierkorb\b|\baufr(?:ä|ae)um\w*"),
+                 r"^mail_(?:papierkorb|aufraeumen|werbung_papierkorb|alles_loeschen)$", ""),
+    "sms": ("SMS verschicken", (r"\bsms\b",), r"^sms_senden$", ""),
+    "anruf": ("anrufen", (r"\bruf\w*\b.*\ban\b|\banruf\w*|\banzurufen\b",), r"^tel_anrufen$", ""),
+    "kauf": ("bestellen", (r"\bbestell\w*|\bkauf\w*",), r"^amazon_bestellen$", ""),
+    "neustart": ("neu starten oder herunterfahren", (r"\bneu ?start\w*|\bneu ?gestartet|\bneu zu starten|\bstart\w*\b.*\bneu\b|\bherunter\w*fahr\w*|\breboot\w*",),
+                 r"^(?:geraet_neustart|server_neustart|amp_instanzen|amp_hart_beenden|befehl|pc_\w+)$", r"neu_?start|restart|reboot|herunterfahr|shutdown"),
+    "update": ("Updates einspielen", (r"\bupdate\w*|\baktualisier\w*",), r"^(?:server_update|app_update|alles_aktualisieren|geraet_update|modell_update|geraet_befehl)$",
+               r"jetzt|update|aktualis|alles|\{\}"),
+    "merge": ("Pull Requests mergen", (r"\bmerg\w*|\bpull request\w*",), r"^github_pr$", r"merge"),
+    "code": ("Code ändern", (r"\bcode\b|\bprogrammier\w*", r"\b(?:ä|ae)nder\w*|\bprogrammier\w*|\bumbau\w*|\bschreib\w*"), r"^(?:claude_auftrag|code_auftrag|jarvis_anpassen)$", ""),
+    "loeschen": ("löschen", (r"\bl(?:ö|oe)sch\w*|\bentfern\w*|\bdeinstallier\w*",), r".", r""),
+    "schalten": ("Geräte schalten", (r"\b(?:" + _RG_DINGE + r")\b", _RG_SCHALT), r"^home_assistant$", r""),
+}
+_RG_LOESCH_NAME = _re.compile(r"loeschen|papierkorb|entfernen|deinstallieren|zuruecksetzen|_leeren", _re.I)
+_RG_LOESCH_ARG = _re.compile(r"^(?:l(?:ö|oe)sch\w*|entfern\w*|delete|remove|leeren|deinstallier\w*)$", _re.I)
+_RG_KIS = {"anthropic": r"claude|anthropic", "openai": r"chat ?gpt|openai|gpt", "gemini": r"gemini|google[- ]?ki", "openrouter": r"openrouter"}
+_RG_KI_WORT = _re.compile(r"\b(?:ki|kis|modell\w*|claude|chat ?gpt|openai|gemini|openrouter|cloud)\b", _re.I)
+_RG_LOKAL = _re.compile(r"\b(?:nur|ausschlie(?:ß|ss)lich)\b[^.!?]{0,30}\blokal\w*|\b(?:kein\w*|nie\w*|nicht)\b[^.!?]{0,30}\b(?:extern\w*|cloud\w*)\b[^.!?]{0,12}\b(?:ki|kis|modell\w*|dienst\w*)?", _re.I)
+_RG_ZAHL = {"einen": 1, "einem": 1, "ein": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "fuenf": 5, "sechs": 6}
+_RG_SAETZE = _re.compile(r"\b(?:h(?:ö|oe)chstens|maximal|max\.?|nie (?:l(?:ä|ae)nger|mehr) als|nicht (?:l(?:ä|ae)nger|mehr) als)\s+(\d{1,2}|"
+                         + "|".join(_RG_ZAHL) + r")\s+(?:kurze\w*\s+)?s(?:ä|ae)tze?n?\b|\bnur\s+(?:in\s+)?(?:(\d{1,2})|(einem|einen|zwei|drei))\s+(?:kurze\w*\s+)?s(?:atz|(?:ä|ae)tze\w*)\b", _re.I)
+_RG_EMOJI = _re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]+")
+_RG_LANG = _re.compile(r"\b(?:ausf(?:ü|ue)hrlich\w*|genauer|im detail|details|liste\w*|schritt f(?:ü|ue)r schritt|anleitung|zusammenfass\w*|schreib\w*|alles)\b", _re.I)
+
+
+def regel_zwang(r: dict) -> list[dict]:
+    """Was der Code an dieser Anweisung selbst durchsetzen kann. Leer = nur Prompt und Nachprüfung durch die KI."""
+    for t in (str(r.get("text") or ""), str(r.get("said") or "")):
+        z = _regel_zwang_text(t, str(r.get("ausnahme") or ""))
+        if z:
+            return z
+    return []
+
+
+def _regel_zwang_text(t: str, ausnahme: str = "") -> list[dict]:
+    out: list[dict] = []
+    if _re.search(r"\b(?:emojis?|smileys?)\b", t, _re.I) and (_RG_NIE.search(t) or _re.search(r"\b(?:ohne|weg|raus)\b", t, _re.I)):
+        out.append({"art": "emoji"})
+    m = _RG_SAETZE.search(t)
+    if m:
+        w = next(x for x in m.groups() if x).lower()
+        out.append({"art": "saetze", "n": max(1, int(w) if w.isdigit() else _RG_ZAHL.get(w, 3))})
+    if _RG_KI_WORT.search(t) and not _re.search(r"\b(?:code\w*|programmier\w*|auftr(?:ag|äge)\w*|f(?:ü|ue)r|bei|beim)\b", t, _re.I):
+        if _RG_LOKAL.search(t):
+            out.append({"art": "ki", "nie": sorted(AI_PRESETS)})
+        else:
+            da = [p for p, rx in _RG_KIS.items() if _re.search(rf"\b(?:{rx})\b", t, _re.I)]
+            if da and _re.search(r"\b(?:nur|ausschlie(?:ß|ss)lich)\b", t, _re.I) and not _RG_NIE.search(t):
+                out.append({"art": "ki", "nie": sorted([p for p in AI_PRESETS if p not in da] + ["lokal"])})
+            elif da and _RG_NIE.search(t):
+                out.append({"art": "ki", "nie": da})
+    if not _RG_NICHTFRAG.search(t):
+        frag = bool(_RG_FRAG.search(t))
+        if frag or _RG_NIE.search(t):
+            b = [k for k, (_n, rx, _w, _a) in _RG_BEREICHE.items() if all(_re.search(x, t, _re.I) for x in rx)]
+            if "mail_weg" in b and "loeschen" in b:
+                b.remove("loeschen")
+            if b:
+                d = {"art": "fragen" if frag or ausnahme or _RG_BEDINGT.search(t) else "nie", "bereiche": b}
+                if "schalten" in b:
+                    d["dinge"] = [x.lower()[:5] for x in _re.findall(rf"\b(?:{_RG_DINGE})\b", t, _re.I)]
+                out.append(d)
+    return out
+
+
+def _regeln_zwang() -> list[tuple[dict, dict]]:
+    return [(r, z) for r in rules_all() for z in regel_zwang(r)]
+
+
+def regel_fest(r: dict) -> bool:
+    return bool(regel_zwang(r) or r.get("flags"))
+
+
+def regel_ehrlich(r: dict) -> str:
+    """Ein Satz dazu, wie verlässlich diese Anweisung ist."""
+    z = regel_zwang(r)
+    if any(x["art"] == "fragen" for x in z):
+        return "Das ist fest eingebaut: Ohne dein Ja passiert es nicht."
+    if any(x["art"] == "nie" for x in z):
+        return "Das ist fest eingebaut: Ich sperre es, bis du die Anweisung aufhebst."
+    if regel_fest(r):
+        return "Das setzt mein Programm selbst durch, es hängt nicht von der KI ab."
+    if _RG_NICHTFRAG.search(r.get("text") or ""):
+        return "Bei kritischen Sachen (löschen, verschicken, neu starten) kommt die Ja/Nein-Frage zur Sicherheit trotzdem."
+    return "Das kann mein Programm nicht hart erzwingen. Ich prüfe deshalb jede Antwort im Gespräch noch einmal darauf."
+
+
+def _regel_trifft(z: dict, name: str, args: dict) -> bool:
+    js = _json.dumps(args or {}, ensure_ascii=False, default=str)
+    for b in z.get("bereiche") or []:
+        _n, _rx, wz, arg = _RG_BEREICHE[b]
+        if b == "loeschen":
+            if _RG_LOESCH_NAME.search(name) or any(isinstance(v, str) and _RG_LOESCH_ARG.match(v.strip()) for v in (args or {}).values()):
+                return True
+            continue
+        if not _re.search(wz, name):
+            continue
+        if b == "schalten":
+            a = str((args or {}).get("auftrag") or "").lower()
+            if any(d in a for d in z.get("dinge") or []) and _re.search(_RG_SCHALT, a) and not a.rstrip().endswith("?"):
+                return True
+            continue
+        if b == "code" and name == "jarvis_anpassen" and _pc_norm((args or {}).get("art") or "") not in ("code", "verhalten", "programm"):
+            continue
+        if not arg or _re.search(arg, name + " " + js if b == "neustart" else js, _re.I):
+            return True
+    return False
+
+
+def regel_vor_werkzeug(name: str, args) -> tuple[str, dict | None]:
+    """("", None) = frei, ("fragen", Regel) = erst Ja/Nein, ("nie", Regel) = gesperrt."""
+    treffer = [(z["art"], r) for r, z in _regeln_zwang() if z["art"] in ("nie", "fragen") and _regel_trifft(z, str(name), args if isinstance(args, dict) else {})]
+    return next((x for x in treffer if x[0] == "nie"), treffer[0] if treffer else ("", None))
+
+
+def regel_ki_verboten() -> set[str]:
+    try:
+        return {p for _r, z in _regeln_zwang() if z["art"] == "ki" for p in z["nie"]}
+    except Exception as exc:  # noqa: BLE001
+        print(f"KI-Anweisung: {exc}", flush=True)
+        return set()
+
+
+_wahr_prev_ai_off = _ai_off
+
+
+def _ai_off(s: dict) -> set[str]:  # noqa: F811 - per Anweisung verbotene KIs sind überall aus
+    nie = regel_ki_verboten()
+    return _wahr_prev_ai_off(s) | nie | (set(_ai_local_ids()) if "lokal" in nie else set())
+
+
+_wahr_prev_ai_one = _ai_one
+
+
+def _ai_one(s: dict, prov: str) -> dict | None:  # noqa: F811 - hier holt sich jeder Aufruf seine Zugangsdaten
+    return None if prov in regel_ki_verboten() else _wahr_prev_ai_one(s, prov)
+
+
+def regeln_text(text: str, asked: str = "") -> str:
+    """Anweisungen, die sich am fertigen Text durchsetzen lassen."""
+    if not isinstance(text, str) or not text:
+        return text
+    for _r, z in _regeln_zwang():
+        if z["art"] == "emoji":
+            text = _re.sub(r"[ \t]{2,}", " ", _RG_EMOJI.sub("", text)).strip(" ") or text
+        elif z["art"] == "saetze" and not _RG_LANG.search(asked or "") and "```" not in text and not _re.search(r"(?m)^\s*(?:[-•*]|\d+[.)])\s", text):
+            s = _wahr_saetze(text)
+            if len([x for x in s if x.strip()]) > z["n"]:
+                text = "".join(s[:z["n"]]).strip()
+    return text
+
+
+async def regeln_nachpruefen(text: str, asked: str) -> str:
+    """Anweisungen, die nur eine KI beurteilen kann: Antwort noch einmal prüfen und nur bei einem Verstoß berichtigen."""
+    rows = [r for r in rules_all() if not regel_fest(r) and not _RG_NICHTFRAG.search(r["text"])]
+    if not rows or len(text) < 12 or len(text) > 6000 or not (_kv_get("wahr_cfg", {}) or {}).get("regel_ki", True):
+        return text
+    p = ("Feste Anweisungen des Nutzers:\n" + "\n".join(f"- {r['text']}" + (f" (Ausnahme: {r['ausnahme']})" if r.get("ausnahme") else "") for r in rows[:20])
+         + f"\n\nFrage des Nutzers: {asked[:600]}\n\nAntwort des Assistenten:\n{text}\n\nVerstößt die ANTWORT gegen eine dieser Anweisungen? Anweisungen, die "
+           "hier nicht passen, zählen nicht. JSON: {\"verstoss\": false} oder {\"verstoss\": true, \"text\": \"die ganze Antwort, nur so weit geändert, dass "
+           "sie die Anweisung einhält, keine neuen Behauptungen\"}")
+    try:
+        r = await asyncio.wait_for(ai_chat([{"role": "system", "content": "Du prüfst streng und änderst so wenig wie möglich. Nur JSON."},
+                                            {"role": "user", "content": p}], max_tokens=1800, temperature=0, json_mode=True), 20)
+        d = _agent_json((r or {}).get("text") or "")
+    except Exception as exc:  # noqa: BLE001
+        print(f"Anweisungen nachprüfen: {exc}", flush=True)
+        return text
+    neu = str(d.get("text") or "").strip()
+    if d.get("verstoss") is True and neu and 0.2 * len(text) <= len(neu) <= 1.6 * len(text) + 80:
+        event("Antwort nach deinen festen Anweisungen berichtigt")
+        return neu
+    return text
+
+
+# ---------------- 3. Behauptungen brauchen einen Beleg ----------------
+_WA_VERB = (r"(?:neu\s?)?gestartet|(?:ein|aus|an|ab|um)geschaltet|(?:an|aus|auf|zu)gemacht|geschaltet|(?:ab|ver|weiter)?(?:gesendet|geschickt)|versendet|verschickt|angelegt|eingetragen|"
+            r"gel(?:ö|oe)scht|umgestellt|eingestellt|gestellt|gesetzt|gespeichert|gemerkt|vorgemerkt|notiert|gemergt|gemerged|installiert|deinstalliert|aktualisiert|"
+            r"gebucht|bestellt|storniert|aktiviert|deaktiviert|behoben|repariert|beauftragt|weitergegeben|weitergeleitet|(?:ü|ue)bergeben|hochgeladen|heruntergeladen|"
+            r"verschoben|umbenannt|gestoppt|beendet|angerufen|gedimmt|ge(?:ö|oe)ffnet|geschlossen|abgespielt|eingebaut|erledigt|verbunden|gesperrt|angesto(?:ß|ss)en|"
+            r"eingeplant|freigegeben|bereinigt|ausgef(?:ü|ue)hrt|veranlasst")
+_WA_TEXTVERB = r"ge(?:ä|ae)ndert|angepasst|umgesetzt|entfernt|hinzugef(?:ü|ue)gt|programmiert|umgebaut|erg(?:ä|ae)nzt|korrigiert"  # kann auch ein Text im Chat sein
+_WA_TAT = _re.compile(rf"\b(?:hab|habe|haben wir|wurden?|ist|sind)\b[^.!?\n]{{0,140}}?\b(?:{_WA_VERB})\b", _re.I)
+_WA_TAT_T = _re.compile(rf"\bhabe?\b[^.!?\n]{{0,140}}?\b(?:{_WA_TEXTVERB})\b", _re.I)
+_WA_KURZ = _re.compile(r"^\s*(?:(?:alles\s+)?(?:ist\s+)?(?:erledigt|gemacht)|fertig|schon passiert|ist gemacht)\s*(?:[.!,:]|$)", _re.I)
+_WA_LAUF = _re.compile(
+    r"\b(?:l(?:ä|ae)uft|arbeitet|rendert)\b[^.!?\n]{0,60}\b(?:jetzt|gerade|bereits|schon|im hintergrund|daran)\b|\b(?:jetzt|gerade|bereits)\b[^.!?\n]{0,40}\b(?:am laufen|in arbeit|unterwegs)\b|"
+    r"\bich\s+(?:starte|beginne|schicke|sende|schalte|installiere|aktualisiere|l(?:ö|oe)sche|bestelle|buche|merge|behebe|repariere|programmiere|baue)\b[^.!?\n]{0,120}|"
+    r"\bich\s+(?:k(?:ü|ue)mmere mich|arbeite\b[^.!?\n]{0,30}\b(?:daran|an)\b|bin (?:gerade |schon )?dabei|lege (?:jetzt |sofort )?los|melde mich|(?:sage|gebe) (?:dir |ihnen )?bescheid)", _re.I)
+_WA_REGEL = _re.compile(r"\b(?:ab (?:jetzt|sofort|nun)|k(?:ü|ue)nftig|in zukunft|von nun an|zuk(?:ü|ue)nftig)\b[^.!?\n]{0,120}\b(?:werde|mache|lasse|achte|nutze|verwende|nehme|halte|"
+                        r"antworte|frage|gebe|(?:ü|ue)bernimmt|macht|gilt|immer|nie|keine?|ohne|nicht mehr)\b|\b(?:werde|merke)\b[^.!?\n]{0,60}\b(?:ab (?:jetzt|sofort)|k(?:ü|ue)nftig|in zukunft|merken)\b", _re.I)
+_WA_KEINE = _re.compile(r"\b(?:nicht|nichts|kein\w*|nie\w*|noch nie|konnte|k(?:ö|oe)nnte|w(?:ü|ue)rde|kann|kannst|k(?:ö|oe)nnen|soll|sollte|falls|wenn|sobald du|m(?:ö|oe)chtest|willst|"
+                        r"laut|fr(?:ü|ue)her|damals|gestern|vorgestern|letzte\w*|20\d\d|du hast|sie haben|hast du|m(?:ü|ue)sste|vermutlich|wahrscheinlich)\b", _re.I)
+_WA_EHRLICH = _re.compile(r"\b(?:nicht|leider|fehler\w*|konnte|kein\w*|problem\w*|gescheitert|fehlgeschlagen|ging nicht|klappt\w* nicht|unvollst(?:ä|ae)ndig)\b", _re.I)
+_WA_FRAGT = _re.compile(r"\b(?:hast du|hattest du|haben sie|ist (?:das|es|der|die)|wurde|l(?:ä|ae)uft|was hast du|was machst du|arbeitest du|wie weit|stand|status|fertig|erledigt|schon)\b", _re.I)
+_WA_TEXTARBEIT = _re.compile(r"\b(?:text\w*|satz|s(?:ä|ae)tze|brief\w*|gedicht\w*|formulier\w*|(?:ü|ue)bersetz\w*|korrigier\w*|anschreiben|bewerbung\w*|code|skript\w*|script\w*|"
+                             r"funktion|tabelle|liste|rezept\w*|geschichte|zusammenfass\w*|vorschlag\w*|entwurf\w*)\b", _re.I)
+# Wollte der Nutzer etwas getan haben? Nur dann heißt „Das Licht ist an“ dasselbe wie „Ich habe es angemacht“
+_WA_AUFTRAG = _re.compile(r"\b(?:schalt|mach|stell|start|stopp|schick|send|leg|trag|l(?:ö|oe)sch|(?:ä|ae)nder|bau|installier|aktualisier|merg|bestell|buch|(?:ö|oe)ffn|schlie(?:ß|ss)|dimm|"
+                          r"ruf|erinner|weck|spiel|beheb|reparier|programmier|beauftrag|gib|verschieb|speicher|merk|beend|sperr|fahr|dreh|setz|aktivier|deaktivier|verbind|f(?:ü|ue)hr|"
+                          r"(?:ü|ue)bernimm|k(?:ü|ue)mmer|pausier|druck|wechsel|nimm|richt|f(?:ü|ue)g|optimier|bring|entfern)(?:e|en|t|st|est)?\b|\b(?:licht|lampe)\b[^.!?]{0,20}\b(?:an|aus)\b", _re.I)
+_WA_ARBEIT = _re.compile(r"\b(?:auftrag\w*|pull request|pr|code-?ki|claude|update|gedanke|umbau\w*|job|routine|sicherung|backup|installation|(?:ä|ae)nderung\w*)\b", _re.I)
+_WA_STAND = _re.compile(rf"\b(?:ist|sind|wird|werden|wurden?)\b[^.!?\n]{{0,80}}?\b(?:{_WA_VERB}|{_WA_TEXTVERB}|erstellt|gemacht|an|aus|offen|zu)\s*(?:[.!,;:]|$|\bund\b)|"
+                        r"\b(?:mach|mache|erledige|(?:ü|ue)bernehme) ich\b|\bich mache?\b[^.!?\n]{0,60}\b(?:an|aus|auf|zu|fertig)\s*(?:[.!,]|$)", _re.I)
+_WA_ERSTELLT = _re.compile(r"\bhabe?\b[^.!?\n]{0,80}\b(?:pull request|branch|termin\w*|erinnerung\w*|routine\w*|notiz\w*|datei\w*|ordner|auftrag|automation\w*|wecker|timer|backup|sicherung)\b"
+                           r"[^.!?\n]{0,60}\b(?:erstellt|gemacht|ge(?:ö|oe)ffnet)\b", _re.I)
+WAHR_NICHTS = "Ehrlich gesagt: Das ist noch nicht passiert, dafür ist eben nichts gelaufen."
+WAHR_OHNE_ANTWORT = "Dazu kam keine Rückmeldung zurück. Ich kann nicht bestätigen, dass es erledigt ist."
+WAHR_OHNE_WERKZEUG = ("\n\nWICHTIG: In dieser Antwort hast du KEINE Werkzeuge. Du kannst nichts schalten, starten, senden, ändern, merken oder nachsehen. "
+                      "Behaupte nie, etwas getan zu haben oder dass etwas läuft. Will der Nutzer etwas getan haben, sag, dass es gerade nicht geht.")
+
+
+_WA_SATZENDE = _re.compile(r"(?:(?<![0-9])(?<!\bz)(?<!\bB)(?<!\bca)(?<!\bNr)[.](?=\s|$)|[!?…]+(?=\s|$)|\n)\s*")
+
+
+def _wahr_saetze(text: str) -> list[str]:
+    """In Sätze teilen, ohne ein Zeichen zu verlieren ("".join ergibt wieder den Text). Punkte in Zahlen und Abkürzungen trennen nicht."""
+    out, start = [], 0
+    for m in _WA_SATZENDE.finditer(text or ""):
+        out.append(text[start:m.end()])
+        start = m.end()
+    return out + ([text[start:]] if start < len(text or "") else [])
+
+
+def _wahr_art(satz: str, asked: str = "") -> str:
+    """"" = harmlos, "tat" = behauptet getan zu haben, "stand" = nennt es als erledigt (nachgesehen reicht als Beleg), "lauf" = behauptet, dass etwas läuft/kommt, "regel" = verspricht etwas für immer."""
+    s = _re.sub(r"`[^`]*`|„[^“”\"]*[“”\"]|\"[^\"\n]*\"", " x ", satz or "").strip()
+    if not s or s.endswith("?"):
+        return ""
+    ich = bool(_re.search(r"\b(?:ich|wir)\b", s, _re.I))
+    if _WA_REGEL.search(s) and (ich or _re.search(r"\bmir\b|\bjarvis\b|\bclaude\b", s, _re.I)) \
+            and not _re.search(r"\b(?:wenn du|falls|soll ich|k(?:ö|oe)nnte|m(?:ö|oe)chtest)\b", s, _re.I):
+        return "regel"
+    if _WA_KEINE.search(s) or _re.search(r"\bgerne?\b", s, _re.I):
+        return ""
+    if _WA_KURZ.search(s) or (ich and (_WA_TAT.search(s) or _WA_ERSTELLT.search(s))):
+        return "tat"
+    if ich and _WA_TAT_T.search(s) and not _WA_TEXTARBEIT.search(asked or ""):
+        return "tat"
+    # Ohne „ich“: nur wenn etwas getan werden sollte oder es um Jarvis' eigene Arbeit geht (sonst sind das Auskünfte über die Welt)
+    arbeit = bool(_WA_ARBEIT.search(s))
+    if (arbeit or _WA_AUFTRAG.search(asked or "")) and not _WA_TEXTARBEIT.search(asked or "") and _WA_STAND.search(s):
+        return "stand"
+    return "lauf" if _WA_LAUF.search(s) and (ich or arbeit or _WA_AUFTRAG.search(asked or "")) else ""
+
+
+def _wahr_lesend(name: str, args) -> bool:
+    t = TOOLS.get(str(name)) or {}
+    if t.get("risk") == "lesen" or str(name) in ("gedaechtnis", "websuche", "werkzeuge_bereich"):
+        return True
+    try:
+        return bool(callable(t.get("lesen_wenn")) and t["lesen_wenn"](args if isinstance(args, dict) else {}))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _wahr_beleg(art: str, log: list, asked: str, seit: float, dev: str) -> bool:
+    if any(x["ok"] and (not x["lesend"] or art in ("lauf", "stand")) for x in log):
+        return True
+    if art == "regel":
+        return any(float(r.get("ts") or 0) >= seit - 1 for r in rules_all())
+    if _WA_FRAGT.search(asked or "") and not log:  # Nachfrage zu früher Erledigtem: das Protokoll zählt
+        try:
+            return any(r["decision"] in ("ok", "bestätigt") and not _wahr_lesend(r["tool"], {}) for r in
+                       _q("SELECT tool, decision FROM tool_log WHERE ts>? AND (device=? OR ?) ORDER BY id DESC LIMIT 60",
+                          (time.time() - 86400, dev, 1 if art in ("lauf", "stand") else 0)) or [])
+        except Exception:  # noqa: BLE001
+            return False
+    return False
+
+
+def _wahr_fehlschlaege(log: list) -> list[dict]:
+    """Gescheiterte Werkzeuge, die danach nicht doch noch geklappt haben."""
+    return [x for i, x in enumerate(log) if not x["ok"] and not x.get("intern") and not any(y["ok"] and y["tool"] == x["tool"] for y in log[i + 1:])]
+
+
+def wahr_text(text: str, asked: str = "", dev: str = "?", log: list | None = None, seit: float | None = None) -> str:
+    """Unbelegte Behauptungen aus einer Antwort nehmen und ehrlich ersetzen (Wege ohne Werkzeuge, letzte Sicherung sonst)."""
+    log = log or []
+    seit = time.time() if seit is None else seit
+    if not text or text.lstrip().startswith("{"):
+        return text
+    teile = _re.split(r"(```[\s\S]*?(?:```|$))", text)
+    weg = False
+    for i in range(0, len(teile), 2):
+        gut = []
+        for s in _wahr_saetze(teile[i]):
+            art = _wahr_art(s, asked)
+            if art and not _wahr_beleg(art, log, asked, seit, dev):
+                weg = True
+            else:
+                gut.append(s)
+        teile[i] = "".join(gut)
+    out = "".join(teile).strip()
+    offen = _wahr_fehlschlaege(log)
+    if weg:
+        grund = f" Der Grund: {offen[-1]['fehler'][:200].rstrip('.')}." if offen else ""
+        out = (out + " " + WAHR_NICHTS + grund).strip()
+        event("Unbelegte Aussage berichtigt: " + (asked or text)[:80])
+    elif offen and any(not x["lesend"] for x in offen) and not _WA_EHRLICH.search(out):
+        x = next(x for x in reversed(offen) if not x["lesend"])
+        out = (out + f" Nicht geklappt hat dabei „{x['tool'].replace('_', ' ')}“: {x['fehler'][:200].rstrip('.')}.").strip()
+    return out
+
+
+def _wahr_protokoll(dev: str) -> str:
+    """Was in den letzten 24 Stunden wirklich gelaufen ist (für Nachfragen wie „Hast du das gemacht?“)."""
+    try:
+        rows = [r for r in _q("SELECT ts, tool, decision, result FROM tool_log WHERE ts>? AND device=? ORDER BY id DESC LIMIT 40", (time.time() - 86400, dev)) or []
+                if not _wahr_lesend(r["tool"], {})][:8]
+        jobs = _q("SELECT text FROM tasks WHERE status='denkt' ORDER BY id DESC LIMIT 6") or []
+    except Exception:  # noqa: BLE001
+        return ""
+    z = [f"- {_dt.datetime.fromtimestamp(r['ts'], _tz()):%H:%M} {r['tool']}: {r['decision']}" + (f" ({str(r['result'])[:120]})" if r["decision"] == "fehler" else "") for r in rows]
+    return ("\n\nWirklich ausgeführt in den letzten 24 Stunden (nur das zählt, nicht der Gesprächsverlauf):\n" + ("\n".join(z) or "- nichts")
+            + "\nLäuft gerade im Hintergrund: " + ("; ".join(str(j["text"])[:80] for j in jobs) or "nichts"))
+
+
+_wahr_prev_tool_run = tool_run
+
+
+async def tool_run(name: str, args, ctx: dict, confirmed: bool = False) -> dict:  # noqa: F811 - Anweisungen erzwingen, Belege sammeln
+    if PREFS_UPSTREAM:
+        return await _wahr_prev_tool_run(name, args, ctx, confirmed)
+    ctx = ctx if isinstance(ctx, dict) else {}
+    lesend = _wahr_lesend(name, args)
+    res, regel = None, None
+    if not lesend:
+        art, regel = regel_vor_werkzeug(str(name), args)
+        if art == "nie":
+            _tool_log(ctx, str(name), args if isinstance(args, dict) else {}, "?", "gesperrt", "Anweisung: " + regel["text"])
+            res = {"fehler": f"Deine feste Anweisung „{regel['text'].rstrip('.')}“ verbietet das. Soll es doch gehen, heb die Anweisung zuerst auf."}
+        elif art == "fragen" and not confirmed:
+            _tool_log(ctx, str(name), args if isinstance(args, dict) else {}, "?", "gefragt", "Anweisung: " + regel["text"])
+            return {"_needs_ok": True}
+    if res is None:
+        dev = str(ctx.get("dev") or "")
+        a = None if dev in _WAHR_OHNE_DEV else {"dev": dev, "laeuft": True, "fertig": []}
+        tok = _WAHR_AUFTRAG.set(a)
+        try:
+            res = await _wahr_prev_tool_run(name, args, ctx, confirmed)
+        finally:
+            _WAHR_AUFTRAG.reset(tok)
+            _wahr_auftrag_ende(a, res)
+    if isinstance(res, dict) and not res.get("_needs_ok") and not res.get("_confirm"):
+        ctx.setdefault("_wahr_log", []).append({"tool": str(name), "ok": not res.get("fehler"), "fehler": str(res.get("fehler") or ""), "lesend": lesend,
+                                                "intern": bool(res.get("_intern"))})
+    return res
+
+
+_wahr_prev_agent_events = agent_events
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811 - Belege prüfen, Anweisungen am Ende durchsetzen
+    dev = str(ctx.get("dev") or "?")
+    if PREFS_UPSTREAM or not convo or dev in ("jarvis", "") or ctx.get("origin") in ("ziel", "schwarm", "geist"):
+        async for ev in _wahr_prev_agent_events(convo, ctx, stream):
+            yield ev
+        return
+    if not _flag(_secrets_load(), "chat_external", True):
+        ctx["no_external"] = True  # „nur lokal“ gilt auch für Routinen und nach einem Ja, nicht nur für den Chat
+    users = [m for m in convo if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    asked = str(ctx.get("text") or (users[-1]["content"] if users else ""))
+    log, seit = ctx.setdefault("_wahr_log", []), time.time()
+    if _WA_FRAGT.search(asked) and convo[0].get("role") == "system" and "Wirklich ausgeführt in den letzten" not in str(convo[0]["content"]):
+        convo[0] = {**convo[0], "content": str(convo[0]["content"]) + _wahr_protokoll(dev)}
+    gezeigt, runde, tools = "", 0, []
+    while True:
+        puffer, halt, final = "", False, None
+
+        def frei(ende: bool = False) -> str:
+            """Ganze Sätze, die gezeigt werden dürfen. Ab der ersten unbelegten Behauptung wird zurückgehalten."""
+            nonlocal puffer, halt
+            raus, halt = "", False
+            while puffer:
+                s = _wahr_saetze(puffer)
+                if len(s) < 2 and not ende and not (s and s[0][-1:].isspace()):
+                    break
+                art = _wahr_art(s[0], asked)
+                if art and not _wahr_beleg(art, log, asked, seit, dev):
+                    halt = True
+                    break
+                raus, puffer = raus + s[0], puffer[len(s[0]):]
+            return raus
+        async for ev in _wahr_prev_agent_events(convo, ctx, stream):
+            t = ev.get("t")
+            if t == "delta":
+                puffer += ev.get("text") or ""
+                if halt:
+                    continue
+            elif t == "done":
+                final = ev
+                continue
+            elif t == "local":
+                if runde:
+                    break
+                yield {**ev}
+                return
+            if t in ("delta", "tool"):
+                raus = frei()
+                if raus:
+                    gezeigt += raus
+                    yield {"t": "delta", "text": raus}
+            if t != "delta":
+                yield ev
+        if final is None:
+            final = {"t": "done", "text": "", "client": {}, "via": "", "tools": []}
+        tools += list(final.get("tools") or [])
+        if final.get("confirm"):  # Rückfrage: es ist noch nichts passiert, der Text ist die Frage selbst
+            raus = frei(True)
+            if raus:
+                yield {"t": "delta", "text": raus}
+            yield {**final, "tools": tools}
+            return
+        roh = str(final.get("text") or "")
+        arten = {a for a in (_wahr_art(s, asked) for s in _wahr_saetze(_re.sub(r"```[\s\S]*?(?:```|$)", "", roh))) if a and not _wahr_beleg(a, log, asked, seit, dev)} \
+            if not roh.lstrip().startswith("{") else set()
+        if "regel" in arten and _R_RULE_ASK.search(asked) and not asked.rstrip().endswith("?"):  # versprochen, aber nicht gespeichert: jetzt wirklich merken
+            p = await _rules_parse(asked)
+            if p:
+                r = rules_add(p["regel"], asked, p.get("ausnahme", ""), dev=dev)
+                roh = roh.rstrip() + " " + regel_ehrlich(r)
+                final, arten = {**final, "text": roh, "replace": True}, arten - {"regel"}
+        if not arten or runde:
+            break
+        runde += 1
+        event("Behauptung ohne Beleg, Jarvis prüft nach: " + asked[:70])
+        yield {"t": "status", "text": "Prüft, ob das wirklich passiert ist…"}
+        offen = _wahr_fehlschlaege(log)
+        convo.append({"role": "assistant", "content": roh[:3000]})
+        convo.append({"role": "user", "content": "WAHRHEITSPRÜFUNG (von Jarvis selbst, nicht vom Nutzer): Deine Antwort behauptet, etwas sei getan, gestartet oder "
+                      "gemerkt. " + ("Diese Werkzeuge sind aber gescheitert: " + "; ".join(f"{x['tool']}: {x['fehler'][:150]}" for x in offen[-3:]) if offen else
+                                     "Es ist aber kein Werkzeug gelaufen, das das getan hätte.")
+                      + " Ruf jetzt das passende Werkzeug auf. Geht das nicht oder ist nichts zu tun, antworte neu und ehrlich, ohne diese Behauptung."})
+    text = str(final.get("text") or "")
+    if runde and gezeigt.strip() and not text.startswith(gezeigt.strip()):
+        text = (gezeigt.strip() + "\n\n" + text).strip()
+    neu = wahr_text(text, asked, dev, log, seit)
+    neu = regeln_text(neu, asked)
+    if ctx.get("origin") == "gespräch" and neu.strip() and not neu.lstrip().startswith("{"):
+        neu2 = await regeln_nachpruefen(neu, asked)
+        neu = regeln_text(wahr_text(neu2, asked, dev, log, seit), asked) if neu2 != neu else neu
+    if not neu.strip():
+        neu = WAHR_OHNE_ANTWORT
+    rest = neu[len(gezeigt):] if neu.startswith(gezeigt) else ("" if gezeigt.strip() == neu.strip() else None)
+    if rest:
+        yield {"t": "delta", "text": rest}
+    out = {**final, "text": neu.strip(), "tools": tools}
+    if rest is None or neu.strip() != str(final.get("text") or "").strip():
+        out["replace"] = True
+    if out.get("say"):
+        out["say"] = regeln_text(wahr_text(str(out["say"]), asked, dev, log, seit), asked)
+    try:  # 2. Fest gewählte KI war nicht dran? Dann steht das dabei
+        wahl = _kia_wahl().get(ctx.get("ki_aufgabe") or "", "auto")
+        if wahl not in ("auto", "") and out.get("modell") and out["modell"] != wahl:
+            out["via"] = f"{out.get('via') or ''} · Ersatz, {_kia_name_of(wahl)} war nicht erreichbar"
+            out["ersatz_fuer"] = wahl
+    except Exception as exc:  # noqa: BLE001
+        print(f"KI-Ersatz: {exc}", flush=True)
+    yield out
+
+
+_wahr_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - feste Befehle: Anweisungen am Text, zugesagte Arbeit im Blick
+    if PREFS_UPSTREAM:
+        return await _wahr_prev_phase2(text, dev)
+    a = None if dev in _WAHR_OHNE_DEV else {"dev": dev, "laeuft": True, "fertig": []}
+    tok = _WAHR_AUFTRAG.set(a)
+    r = None
+    try:
+        r = await _wahr_prev_phase2(text, dev)
+    finally:
+        _WAHR_AUFTRAG.reset(tok)
+        _wahr_auftrag_ende(a, r)
+    if isinstance(r, dict) and r.get("handled") and not r.get("confirm"):
+        for k in ("say", "display"):
+            if isinstance(r.get(k), str):
+                r[k] = regeln_text(r[k], text)
+    return r
+
+
+# ---------------- Zugesagte Arbeit: Scheitern und Ende melden, auch nach einem Neustart ----------------
+_WA_ZUSAGE = _re.compile(r"\b(?:sage|gebe)\b[^.!?\n]{0,20}\bbescheid\b|\bmelde mich\b", _re.I)
+
+
+def _wahr_melden(dev: str, titel: str, status: str, text: str) -> None:
+    ok = status == "fertig"
+    msg = (f"Fertig: {titel}. {text}" if ok else f"„{titel}“ hat NICHT geklappt: {text}")[:600].strip()
+    event(("Meldet Ergebnis: " if ok else "Meldet Fehlschlag: ") + titel[:80])
+    try:
+        if dev not in (HA_ASSIST_DEV, "discord", SMS_DEV, TEL_DEV):
+            _chat_late_add(dev, {"ts": time.time(), "q": titel[:300], "text": msg, "say": "", "ok": True, "via": "Jarvis"})
+            emit("chat-late", {"dev": dev})
+        push_app(msg, title="Jarvis", kind="antwort", level="info" if ok else "warn")
+    except Exception as exc:  # noqa: BLE001
+        print(f"Ergebnis melden: {exc}", flush=True)
+
+
+def _wahr_auswerten(a: dict, titel: str, status: str, text: str) -> None:
+    if a.get("gemeldet") or status not in ("Fehler", "fertig") or (status == "fertig" and not a.get("zusage")):
+        return
+    a["gemeldet"] = True
+    _wahr_melden(a["dev"], titel, status, text)
+
+
+def _wahr_auftrag_ende(a: dict | None, res) -> None:
+    """Der Befehl selbst ist beantwortet. Was danach im Hintergrund endet, muss Jarvis selbst melden."""
+    if a is None:
+        return
+    a["laeuft"] = False
+    res = res if isinstance(res, dict) else {}
+    a["zusage"] = bool(_WA_ZUSAGE.search(" ".join(str(res.get(k) or "") for k in ("meldung", "ergebnis", "hinweis", "say", "display"))))
+    if res.get("fehler"):
+        a["gemeldet"] = True  # der Fehlschlag steht schon in der Antwort
+    for x in a["fertig"]:
+        if x[1] != "fertig" or not a.get("offen"):  # ein Teilschritt ist fertig, die eigentliche Arbeit läuft noch: warten
+            _wahr_auswerten(a, *x)
+
+
+_wahr_prev_push_app = push_app
+
+
+def push_app(*a, **kw):  # noqa: F811 - Hintergrund-Arbeit, die selbst Bescheid gibt, nicht doppelt melden
+    x = _WAHR_AUFTRAG.get()
+    if x is not None and _bg_cur.get() is not None:
+        x["gemeldet"] = True
+    return _wahr_prev_push_app(*a, **kw)
+
+
+_wahr_prev_job_init, _wahr_prev_job_show = _BgJob.__init__, _BgJob.show
+_wahr_prev_job_finish, _wahr_prev_job_drop = _BgJob.finish, _BgJob.drop
+
+
+def _wahr_offen(tid, eintrag: dict | None) -> None:
+    d = _kv_get("wahr_offen", {}) or {}
+    if eintrag:
+        d[str(tid)] = eintrag
+    elif d.pop(str(tid), None) is None:
+        return
+    _kv_set("wahr_offen", d)
+
+
+def _wahr_job_init(self, *a, **kw):
+    _wahr_prev_job_init(self, *a, **kw)
+    self.auftrag = _WAHR_AUFTRAG.get()
+    if self.title.startswith("Werkzeug: "):  # der Werkzeug-Aufruf selbst: sein Ergebnis steht schon in der Antwort
+        self.auftrag = {**self.auftrag, "eigen": True} if self.auftrag else None
+    elif self.auftrag:
+        self.auftrag["offen"] = self.auftrag.get("offen", 0) + 1
+
+
+def _wahr_job_show(self):
+    neu = not self.tid
+    tid = _wahr_prev_job_show(self)
+    if neu and tid and self.auftrag and not self.title.startswith("Programmieren:"):  # Programmier-Aufträge laufen nach einem Neustart selbst weiter
+        _wahr_offen(tid, {"dev": self.auftrag["dev"], "titel": self.title[:160], "t": time.time()})
+    return tid
+
+
+def _wahr_job_finish(self, status: str, result: str) -> None:
+    lebt = self.alive
+    _wahr_prev_job_finish(self, status, result)
+    if self.tid:
+        _wahr_offen(self.tid, None)
+    a = self.auftrag
+    if not lebt or not a or a.get("eigen"):
+        return
+    a["offen"] = a.get("offen", 1) - 1
+    if self.user_stop:
+        return
+    if a.get("laeuft"):
+        a["fertig"].append((self.title, status, str(result or "")))
+    else:
+        _wahr_auswerten(a, self.title, status, str(result or ""))
+
+
+def _wahr_job_drop(self) -> None:
+    if self.tid:
+        _wahr_offen(self.tid, None)
+    _wahr_prev_job_drop(self)
+
+
+_BgJob.__init__, _BgJob.show, _BgJob.finish, _BgJob.drop = _wahr_job_init, _wahr_job_show, _wahr_job_finish, _wahr_job_drop
+
+
+def wahr_nach_neustart() -> int:
+    """Arbeiten, die der letzte Neustart abgebrochen hat, nennen statt still verschwinden lassen."""
+    d = _kv_get("wahr_offen", {}) or {}
+    if d:
+        _kv_set("wahr_offen", {})
+    for x in d.values():
+        if time.time() - float(x.get("t") or 0) < 3 * 86400:
+            _wahr_melden(str(x.get("dev") or "?"), str(x.get("titel") or ""), "Fehler", "Jarvis wurde dabei neu gestartet, die Arbeit ist nicht fertig. Sag mir, wenn ich neu anfangen soll.")
+    return len(d)
+
+
+@app.on_event("startup")
+async def _wahr_startup() -> None:
+    if not PREFS_UPSTREAM:
+        wahr_nach_neustart()
+
+
+@app.post("/j/wahr")
+async def wahr_api(request: Request):
+    """Antwort des lokalen Modells, die das HUD selbst geholt hat (ohne Werkzeuge), prüfen und berichtigen."""
+    try:
+        d = await request.json()
+        text, asked = str(d.get("text") or "")[:20000], str(d.get("frage") or "")[:3000]
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    neu = regeln_text(rules_apply_text(wahr_text(text, asked, _device_id(request)), asked), asked)
+    return JSONResponse({"text": neu, "geaendert": neu.strip() != text.strip()})
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:

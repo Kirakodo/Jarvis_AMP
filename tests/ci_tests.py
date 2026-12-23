@@ -61,6 +61,7 @@ TESTS: list[dict] = [
     dict(name="Cyber-Protokoll (Lockdown, stiller Alarm, Wache, Ghost, Stimm-Schlüssel, Dead-Man, Terminal)", cmd=[["py", "tests/cyber_test.py"]], s=43),
     dict(name="Cyber-Protokoll Netz (Radar, Sperren, Decoy, Signale, Bedrohungs-Feed, Datenleck)", cmd=[["py", "tests/cyber_netz_test.py"]], s=107),
     dict(name="Cyber-Protokoll Lage (Krypto, Biosignal, Acumen, Zwilling, Tresor, Einsatz-Briefing)", cmd=[["py", "tests/cyber_lage_test.py"]], s=41),
+    dict(name="Wahrheit und Regeln (Anweisungen erzwungen, richtige KI, „läuft/erledigt“ nur mit Beleg, alle Eingabewege)", cmd=[["py", "tests/wahrheit_test.py"]], s=35),
     dict(name="Agenten-Kern (Planen, Selbstprüfung, Erfahrungen, Abläufe, Ziele, Sprache)", cmd=[["py", "tests/agent_kern_test.py"]], s=35),
     dict(name="Meeting-Modus (Themen, Info-Karten)", cmd=[["py", "tests/meeting_test.py"]], s=31),
     dict(name="Bild-, Video- und Datei-Analyse schneller (verkleinern, KI-Reihenfolge, sofort fertig)", cmd=[["py", "tests/bild_tempo_test.py"]], s=36),
