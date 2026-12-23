@@ -58302,7 +58302,7 @@ def _sim_spot(s: dict, d: dict | None, rnd=None) -> list:
         return [round(fx, 1), round(fy, 1), 0]
     if d.get("plattform") or d.get("turm"):
         return [round(d["x"] + d["b"] / 2, 1), round(d["y"] + d["t"] / 2, 1), _sim_top(d)]
-    z = float(d.get("z") or 0)
+    z = 0.0 if d.get("wand") else float(d.get("z") or 0)
     x, y = d["x"] + d["b"] / 2, d["y"] + d["t"] / 2
     if z > 0:          # auf der Empore: zur Mitte der Empore hin stehen
         E = next((e for e in W["dinge"] if e.get("plattform") and abs(_sim_top(e) - z) < .01), None)
@@ -59000,6 +59000,8 @@ def _sim_welt_key(cfg: dict) -> tuple:
 
 
 def _sim_make_world(cfg: dict) -> dict:
+    if cfg.get("welt") in PH_WELTEN:
+        return _ph_welt(cfg["welt"], cfg.get("dinge") or "")
     if str(cfg.get("welt") or "").startswith("w:"):      # eigene Welt aus dem Designer
         W = sim_welt_prepare(sim_welt_get(cfg["welt"][2:]))
         extra = _sim_parse_dinge(cfg.get("dinge") or "")
@@ -59040,6 +59042,8 @@ def _sim_new_state(nr: int, cfg: dict, versuch: str, vname: str, vt: float, W: d
                        "gefahren": 0, "geredet": 0}, "letzte": [], "welt_def": W}
     if spiel:
         s["werte"].update({"hunger": 20.0, "leben": 100.0, "verteidigung": 10.0})
+    if W.get("haus"):
+        _ph(s, True)
     for b in [x for x in (cfg.get("befehle") or []) if str(x).strip()][:8]:
         s["aufgaben"].append({"text": str(b).strip()[:300], "t": 0.0, "status": "offen", "quelle": "Start"})
     for p in (cfg.get("plan") or [])[:20]:
@@ -59433,13 +59437,14 @@ def _sim_prompt(s: dict) -> list:
             f"{SIM_CHARAKTER[s['charakter']][1]} Du entscheidest selbst, was du als Nächstes tust und wie lange. "
             "Du kannst nur Dinge in dieser Welt tun. Mögliche Aktionen je Ding:\n" + dinge +
             "\nOhne Ding: warten, umhergehen, nachdenken." + extra + " Mit aktion \"eigene\" kannst du dir selbst etwas ausdenken (in \"frei\" beschreiben). "
+            + _ph_prompt(s) +
             "\nDu kannst die Welt wirklich verändern, alles bleibt sichtbar: bauen (Neues: was in \"frei\", z. B. \"Baumhaus\"; Weiterbauen: objekt = Baustelle; "
             "größere Bauwerke brauchen mehrere Runden), pflanzen (was und wie viele in \"frei\", z. B. \"3 Tomaten\"; objekt = Beet oder leer), giessen (Pflanzen "
             "wachsen nur mit Wasser und werden sonst welk), ernten (reife Früchte), sammeln (Holz, Steine, Teile: damit baust du schneller), abbauen (objekt), "
             "umstellen (objekt, wohin in \"frei\", z. B. \"neben fenster\"), anmalen (objekt, Farbe in \"frei\"), aufraeumen. "
             "Entsteht bei einer Aktion etwas Neues (z. B. ein Bild, ein Gedicht, eine Suppe), nenne es in \"neues_ding\". "
             "Antworte nur mit JSON: {\"aktion\": \"...\", \"objekt\": \"id oder leer\", \"minuten\": 5-180, \"gedanke\": \"was du denkst (1 Satz, ich-Form)\", "
-            "\"frei\": \"bei eigene, reden, bauen, pflanzen, umstellen, anmalen\", \"neues_ding\": null oder \"Name des neuen Dings\", \"fuer_aufgabe\": Nummer oder null, "
+            "\"frei\": \"bei eigene, reden, bauen, pflanzen, umstellen, anmalen\", \"neues_ding\": null oder \"Name des neuen Dings\", " + ("\"wunsch\": null oder \"Gegenstand\", " if s.get("pflege") else "") + "\"fuer_aufgabe\": Nummer oder null, "
             "\"aufgabe_erledigt\": Nummer oder null}.")
     pos = f["pos"]
     hoehe = f" auf Höhe {float(pos[2]):.0f}" if len(pos) > 2 and float(pos[2] or 0) > 0 else ""
@@ -59633,7 +59638,7 @@ def _sim_rules(s: dict) -> dict:
         return {"aktion": "aufraeumen", "objekt": muell[0]["id"], "minuten": 20, "gedanke": "Hier liegt Zeug herum, ich räume auf."}
     if baust and _random.random() < .7:
         return {"aktion": "bauen", "objekt": baust[0]["id"], "minuten": 60, "gedanke": f"Ich baue an {baust[0]['n']} weiter."}
-    if _random.random() < (.35 if s.get("charakter") in ("neugierig", "verspielt", "ordentlich") else .2) and len(_sim_eigene(W)) < SIM_WELT_MAX - 5:
+    if not s.get("pflege") and _random.random() < (.35 if s.get("charakter") in ("neugierig", "verspielt", "ordentlich") else .2) and len(_sim_eigene(W)) < SIM_WELT_MAX - 5:
         beet = any(d.get("beet") or "beet" in d["n"].lower() for d in W["dinge"])
         garten = beet or any(_re.search(r"baum|garten|wiese|wald|gras", d["n"].lower()) for d in W["dinge"]) or "garten" in W["name"].lower()
         if garten and _random.random() < .55:
@@ -59865,7 +59870,7 @@ def _sim_eigene(W: dict) -> list:
 
 def _sim_belegt(W: dict, x: float, y: float, b: float, t: float, z: float, ohne=None, nur_pflanzen=False) -> bool:
     for o in W["dinge"]:
-        if o is ohne or o.get("virtuell") or o.get("muell") or "x" not in o:
+        if o is ohne or o.get("virtuell") or o.get("muell") or o.get("flach") or "x" not in o:
             continue
         if nur_pflanzen and not o.get("pflanze"):
             continue
@@ -60900,6 +60905,8 @@ def sim_rucksack(s: dict, op: str, was: str = "", n=None, neu: str = "", pos=Non
 def _sim_apply(s: dict, d: dict) -> None:
     """Entscheidung prüfen und als neue Aktion starten (mit Weg zum Ding), alles protokollieren."""
     _sim_welt_ende(s)          # was die vorige Aktion in der Welt verändert hat, gilt ab jetzt
+    _ph_ende(s)
+    d = _ph_umformen(s, d)
     W = _sim_world(s)
     f = s["figur"]
     akt = _re.sub(r"[^a-zäöüß_]", "", str(d.get("aktion") or "").lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss"))
@@ -60997,12 +61004,16 @@ def _sim_apply(s: dict, d: dict) -> None:
         ziel = _sim_spot(s, th)
     else:
         ziel = list(von)
+    if d.get("_pos"):
+        ziel = [round(float(c), 1) for c in d["_pos"]]
     weg = _sim_route(W, von, ziel)
     geh = round(_sim_len(weg) / 4.0, 2)      # 4 Blöcke je Sim-Minute
     if akt in SIM_ZIEL_SIM:
         mins = min(mins, 20.0)
     f.update({"aktion": akt, "objekt": th["id"] if th else (ziel_sim["id"] if ziel_sim else ""), "kat": kat, "seit": s["t"], "bis": s["t"] + geh + mins, "gedanke": gedanke,
               "frei": frei, "aufgabe": fa, "pos": ziel, "von": von, "geh": geh})
+    if d.get("_ph"):
+        f["ph"] = d["_ph"]
     # Merken, was diese Aktion in der Welt verändern wird (wird am Ende der Aktion wahr; Bauen wächst sichtbar mit)
     t_arbeit = s["t"] + geh
     f["welt"] = {"art": akt, "obj": th["id"] if th else "", "start": round(t_arbeit, 2), "plan": round(mins, 2), "frei": frei, "aufg": fa,
@@ -61018,8 +61029,13 @@ def _sim_apply(s: dict, d: dict) -> None:
         txt = f"baut {th['n']} ({float(th['bau'].get('p') or 0):.0f} % fertig)" if th.get("bau_offen") else f"baut ({th['n']})"
     if akt == "reden" and frei:
         txt = f"redet mit {ziel_sim['name']}: „{frei}“"
+    if d.get("_ph") and frei:
+        txt = frei
     ev = {"typ": "aktion", "aktion": akt, "objekt": f["objekt"], "text": txt, "kat": kat, "dauer": round(mins, 1), "geh": geh, "von": von, "pos": ziel,
           "gedanke": gedanke, "von_ki": d.get("_von") or "", "werte": {k: round(v) for k, v in s["werte"].items()}}
+    if d.get("_pose"):
+        ev["pose"] = d["_pose"]
+    ev.update(d.get("_ev") or {})
     if len(weg) > 2:
         ev["weg"] = [[round(c, 2) for c in p] for p in weg]
     if fa is not None:
@@ -61033,7 +61049,7 @@ def _sim_apply(s: dict, d: dict) -> None:
         _sim_begegnung(s, ziel_sim, akt, frei, gedanke)
     s["gedaechtnis"] = (s.get("gedaechtnis") or [])[-29:] + [{"t": s["t"], "txt": txt + (f" – „{gedanke}“" if gedanke else ""), "dauer": mins, "aufg": fa}]
     # Abgelenkt: offene Aufgabe, aber die KI macht etwas anderes (je Aufgabe einmal melden)
-    if kat == "selbst" and offen:
+    if kat == "selbst" and offen and not d.get("_ph"):
         st["abgelenkt"] = int(st.get("abgelenkt") or 0) + 1
         i0, a0 = next(iter(offen.items()))
         if not a0.get("abgelenkt"):
@@ -61089,7 +61105,12 @@ def _sim_advance(s: dict, t_neu: float) -> bool:
         _sim_welt_tick(s, t_neu)          # Pflanzen wachsen, trocknen aus, tragen Früchte
     except Exception as exc:  # noqa: BLE001
         print(f"[Simulation] Welt: {exc!r}", flush=True)
+    dm = t_neu - s["t"]
     s["t"] = t_neu
+    try:
+        _ph_tick(s, dm)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Simulation] Puppenhaus: {exc!r}", flush=True)
     for p in nxt:
         if p["nach_min"] <= s["t"]:
             p["gesendet"] = True
@@ -61140,7 +61161,16 @@ def _sim_group_step(ms: list, dt_real: float) -> None:
                     _sim_welt_ende(m)        # erst wird wahr, was die Aktion gebaut/gepflanzt hat, dann entscheidet die KI (sieht das Ergebnis)
                 except Exception as exc:  # noqa: BLE001
                     print(f"[Simulation] Welt: {exc!r}", flush=True)
-                if m.get("gehirn") == "regeln":
+                vor = None
+                try:
+                    _ph_ende(m)
+                    vor = _ph_vorrang(m)          # Puppenhaus: Reaktion auf den Pfleger, Zeichen, Wünsche
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[Simulation] Puppenhaus: {exc!r}", flush=True)
+                if vor:
+                    _sim_apply(m, {**vor, "_von": "haus"})
+                    weiter = True
+                elif m.get("gehirn") == "regeln":
                     m["n_regel"] = int(m.get("n_regel") or 0) + 1
                     _sim_apply(m, {**_sim_rules(m), "_von": "regeln"})
                     weiter = True
@@ -61188,6 +61218,8 @@ def sim_summary(s: dict) -> dict:
         parts.append(f"{st['aufgeraeumt']} Stellen aufgeräumt")
     if st.get("abgebaut"):
         parts.append(f"{st['abgebaut']}× etwas abgebaut")
+    if s.get("pflege"):
+        parts.append(ph_text(s))
     if st.get("angriffe"):
         parts.append(f"{st['angriffe']}× angegriffen ({st.get('schaden', 0):.0f} Schaden)")
     if st.get("angegriffen"):
@@ -61257,6 +61289,8 @@ def sim_card(s: dict, full: bool = False) -> dict:
                                  + (f" ({th['n']})" if th else "")) if f.get("aktion") else "startet …"},
               "aufgaben": s.get("aufgaben") or [], "plan": s.get("plan") or [], "zusammenfassung": sim_summary(s), "inventar": s.get("inventar") or {},
               "welt_stand": {k: int((s.get("statistik") or {}).get(k) or 0) for k in ("gebaut", "baustellen", "gepflanzt", "geerntet", "werke", "aufgeraeumt", "abgebaut", "umgestellt")}})
+    c["haus"] = bool(_sim_world(s).get("haus"))
+    c["pflege"] = ph_karte(s)
     if full:
         c["welt_def"] = _sim_world(s)
         c["letzte"] = (s.get("letzte") or [])[-30:]
@@ -61354,6 +61388,1161 @@ async def _sim_startup() -> None:
     _sim_ensure_loop()
 
 
+# ---------------------------------------------------------------------------
+# Puppenhaus: die Simulation wohnt in einem kleinen, vorne offenen Haus auf dem Tisch eines großen Pflegers (Sven oder Jarvis).
+# Sie kann nicht mit ihm reden, sie zeigt, was sie braucht: Zeichen (versteckt Essen, fegt Krümel zusammen, klopft an die Wand …)
+# und Pappmodelle (Wünsche). Der Pfleger beobachtet, deutet, gibt etwas, und sieht an der Reaktion, ob er richtig lag.
+#   beobachten -> Zeichen erkennen -> Bedarf verstehen -> geben -> Reaktion -> Vertrauen
+# Zustand je Simulation in s["pflege"] (P). Vorlieben sind fest je Simulation und bleiben verborgen, bis man sie beobachtet hat.
+# Was sich im Haus ändert (Größe, Ausbau, Licht), steht mit Uhrzeit in W["haus_hist"], Dinge wie immer in neu_t/hist (Zeitraffer).
+# ---------------------------------------------------------------------------
+PH_WELTEN = ("puppenhaus", "karton")
+PH_ESSEN = ["Apfel", "Gurke", "Karotte", "Banane", "Brot", "Käse", "Tomate", "Weintrauben", "Erdbeeren", "Brokkoli", "Nudeln", "Kuchen", "Paprika", "Melone", "Ei", "Suppe"]
+PH_KANAL = ["Segelschiff", "Fußball", "Fische", "Weltraum", "Zeichentrick"]
+PH_KANAL_TUN = {"Segelschiff": "Ein Segelschiff fährt über das Meer.", "Fußball": "Zwei Mannschaften spielen Fußball.", "Fische": "Bunte Fische schwimmen vorbei.",
+                "Weltraum": "Eine Rakete fliegt durch den Weltraum.", "Zeichentrick": "Kleine Figuren hüpfen herum."}
+PH_LICHT = {"auto": "nach der Uhr", "tag": "Tag", "abend": "Abend", "nacht": "Nacht", "aus": "aus"}
+PH_AKT = {"zeigen", "modell", "freuen", "schieben", "knopf", "mitessen", "ablehnen"}
+SIM_AKT.update({
+    "zeigen": ("selbst", -3, -18, (), "zeigt etwas"), "modell": ("selbst", -3, -26, (), "bastelt ein Pappmodell"), "freuen": ("selbst", -1, -20, (), "freut sich"),
+    "schieben": ("selbst", -5, -12, (), "schiebt etwas zurecht"), "knopf": ("selbst", -1, -20, (), "drückt einen Knopf"),
+    "mitessen": ("beduerfnis", 8, -25, (), "isst zusammen mit dem Pfleger"), "ablehnen": ("selbst", -1, -4, (), "schüttelt den Kopf")})
+# Möbel mit passender Größe: Stichwort -> (Name, Breite, Tiefe, Höhe, Farbe, Aktionen, Extra)
+PH_MOEBEL = [
+    (r"vorrat|speise|einmach", ("Vorratsregal", 2, 1, 2.2, "#b0855f", ["essen", "aufraeumen"], {"rand": True, "vorrat": 6})),
+    (r"\bbett|matratze|hängematte", ("Bett", 2, 4, .7, "#5b7bd5", ["schlafen", "ausruhen", "nachdenken"], {"rand": True})),
+    (r"schreibtisch|\btisch", ("Tisch", 3, 2, .9, "#b0855f", ["schreiben", "zeichnen", "arbeiten"], {})),
+    (r"stuhl|hocker", ("Stuhl", 1, 1, 1.0, "#b0855f", ["ausruhen", "nachdenken"], {})),
+    (r"sofa|couch", ("Sofa", 3, 1, .9, "#c0706a", ["ausruhen", "lesen", "nachdenken"], {"rand": True})),
+    (r"sessel", ("Sessel", 1, 1, .9, "#c0706a", ["ausruhen", "lesen", "nachdenken"], {})),
+    (r"bücherregal|buecherregal|bücher|buch\b", ("Bücherregal", 2, 1, 2.2, "#b0855f", ["lesen", "aufraeumen"], {"rand": True})),
+    (r"regal", ("Regal", 2, 1, 2.2, "#b0855f", ["aufraeumen", "lesen"], {"rand": True})),
+    (r"kommode|schrank|schublade", ("Kommode", 2, 1, 1.1, "#4a8080", ["aufraeumen"], {"rand": True})),
+    (r"knopf|fernbedienung|schalter|pult", ("Knopfpult", 1, 1, .8, "#d0bfa8", ["knopf"], {})),
+    (r"fernseher|\btv\b|bildschirm", ("Fernseher", 2, 1, 1.6, "#3c4650", ["anschauen"], {"rand": True, "tv": {"an": False, "kanal": 0}})),
+    (r"nachttischlampe|lampe|leuchte", ("Lampe", 1, 1, 1.8, "#e8c468", ["anschauen"], {"rand": True})),
+    (r"teppich|matte", ("Teppich", 4, 3, .06, "#d98b6a", ["ausruhen", "sport"], {"flach": True})),
+    (r"\buhr|wecker", ("Uhr", 1, 1, .9, "#f3ead8", ["anschauen"], {"wand": True})),
+    (r"bild|gemälde|poster", ("Bild", 2, 1, 1.0, "#e8a34f", ["anschauen"], {"wand": True})),
+    (r"fenster", ("Fenster", 2, 1, 1.3, "#bfe3ef", ["hinausschauen"], {"wand": True})),
+    (r"eimer|müll|muell", ("Eimer", 1, 1, .7, "#6f8f9a", ["aufraeumen"], {"rand": True})),
+    (r"\bbad\b|badezimmer|toilette|\bklo|wanne|dusche|\bwc\b", ("Bad", 2, 2, 2.2, "#7fb5c4", ["benutzen"], {"rand": True})),
+    (r"\btor\b", ("Tor", 1, 2, 1.3, "#f5f5f0", ["spielen"], {})),
+    (r"fußball|fussball|\bball\b", ("Ball", 1, 1, .4, "#e8674f", ["spielen", "sport"], {})),
+    (r"pflanze|blume|kaktus", ("Zimmerpflanze", 1, 1, 1.3, "#5f9e6e", ["giessen", "anschauen"], {"rand": True})),
+    (r"gitarre", ("Gitarre", 1, 1, 1.2, "#c98a4b", ["musik"], {"rand": True})),
+    (r"radio|musik", ("Radio", 1, 1, .7, "#c0706a", ["musik"], {"rand": True})),
+    (r"staffelei|leinwand|farben|malen", ("Staffelei", 1, 1, 1.6, "#d9b98a", ["zeichnen"], {"rand": True})),
+    (r"tasse|becher|teekanne", ("Tasse", 1, 1, .4, "#e8a34f", ["trinken"], {})),
+    (r"decke|kissen", ("Decke", 2, 1, .2, "#d98b6a", ["ausruhen", "schlafen"], {"flach": True})),
+    (r"schale|napf|schüssel", ("Schale", 1, 1, .3, "#e6dcc8", ["essen", "trinken"], {})),
+    (r"trampolin", ("Trampolin", 2, 2, .5, "#4a8080", ["sport", "spielen"], {})),
+]
+PH_WUNSCH = ["Fernseher", "Ball", "Sofa", "Kommode", "Lampe", "Bücherregal", "Tasse", "Gitarre", "Bild", "Staffelei", "Radio", "Pflanze", "Teppich", "Sessel", "Trampolin"]
+
+
+def _ph_m(n: str) -> tuple | None:
+    low = str(n or "").lower()
+    return next((v for rx, v in PH_MOEBEL if _re.search(rx, low)), None)
+
+
+def _ph_teil(did: str, n: str, x, y, z=0.0, **ex) -> dict:
+    m = _ph_m(n) or (n, 1, 1, 1.0, "#b0855f", ["anschauen"], {})
+    return {"id": did, "n": n, "x": x, "y": y, "b": m[1], "t": m[2], "z": z, "hoehe": m[3], "farbe": m[4], "akt": list(m[5]), **_json.loads(_json.dumps(m[6])), **ex}
+
+
+def _ph_zimmer_dinge() -> list:
+    return [_ph_teil("bett", "Bett", 0, 1), _ph_teil("kommode", "Kommode", 3, 0), _ph_teil("teppich", "Teppich", 5, 4, b=5, t=3), _ph_teil("tisch", "Tisch", 6, 4),
+            _ph_teil("stuhl", "Stuhl", 7, 3), _ph_teil("regal", "Bücherregal", 9, 0), _ph_teil("pflanze", "Zimmerpflanze", 12, 0),
+            _ph_teil("fenster", "Fenster", 3, 0, 1.6), _ph_teil("bild", "Bild", 6, 0, 1.5), _ph_teil("schale", "Schale", 11, 6)]
+
+
+SIM_WELTEN["puppenhaus"] = {"name": "Puppenhaus", "w": 14, "h": 10, "boden": "#e8dcc0", "wand": "#8aabb5", "dinge": _ph_zimmer_dinge()}
+SIM_WELTEN["karton"] = {"name": "Puppenhaus (leerer Karton)", "w": 14, "h": 10, "boden": "#c9a27a", "wand": "#c39a70",
+                        "dinge": [_ph_teil("decke", "Decke", 4, 3), _ph_teil("schale", "Schale", 9, 6)]}
+SIM_VORLAGEN["puppenhaus"] = {"n": "Puppenhaus (du bist der Pfleger)", "txt": "Ein kleiner Mensch wohnt in einem offenen Zimmer auf deinem Tisch. Er kann nicht reden, "
+                              "aber er zeigt dir, was er braucht. Beobachten, deuten, geben, und an seiner Reaktion sehen, ob du richtig lagst.",
+                              "befehl": "", "plan": [], "welt": "puppenhaus", "anzahl": 1}
+SIM_VORLAGEN["karton"] = {"n": "Puppenhaus vom leeren Karton an", "txt": "Es beginnt mit einem Karton, einer Decke und einer Schale. Alles andere entsteht, weil du verstehst, was fehlt.",
+                          "befehl": "", "plan": [], "welt": "karton", "anzahl": 1}
+
+
+def _ph_welt(basis: str, dinge="") -> dict:
+    v = SIM_WELTEN[basis]
+    W = {"name": v["name"], "w": v["w"], "h": v["h"], "art": "oben", "boden": v["boden"], "wand": v["wand"], "eigen": True, "haus": True,
+         "stufe": "karton" if basis == "karton" else "zimmer", "licht": "auto", "dinge": _json.loads(_json.dumps(v["dinge"]))}
+    W["haus0"] = {"w": W["w"], "stufe": W["stufe"], "licht": "auto"}
+    W["haus_hist"] = []
+    for n in _sim_parse_dinge(dinge):
+        d = _ph_neues(W, n)
+        if d:
+            W["dinge"].append(d)
+    return W
+
+
+# ---- Zeichen: was man sieht, was sie denkt, was gemeint ist ----
+# text = was man beobachtet; ged = Gedanke; pose = Haltung im Bild; loes = was fehlt (Knopf beim Deuten); rx = passende Gaben; ak = passende Pfleger-Aktion statt einer Gabe
+PH_ZEICHEN = {
+    "zimmer": dict(text="sitzt in der Ecke des Kartons und klopft gegen die Pappwand", ged="Ein Karton ist kein Zuhause.", pose="klopfen", loes="Richtiges Zimmer", ak="zimmer",
+                   danke="Ein richtiges Zimmer! Mit Bett!", falsch=["Andere Schale", "Ball"]),
+    "hunger": dict(text="hält sich den Bauch und schaut zur offenen Seite hinauf", ged="Ich habe Hunger. Ob das große Wesen das merkt?", pose="bauch", loes="Essen anbieten", ak="angebot",
+                   danke="Endlich etwas zu essen!", falsch=["Decke", "Ball"]),
+    "vorrat": dict(text="wickelt Essensreste ein und versteckt sie unter dem Bett", ged="Man weiß nie, wann es wieder etwas gibt. Ich lege mir einen Vorrat an.", pose="buecken",
+                   loes="Vorratsregal", rx=r"vorrat|speise|kühlschrank|einmach|regal mit gläsern", danke="Ein Platz für meine Vorräte! Ich muss nichts mehr verstecken.", falsch=["Neues Bett", "Eimer"]),
+    "eimer": dict(text="fegt Krümel zu einem Häufchen und schaut sich suchend um", ged="Wohin damit? Hier gibt es keinen Eimer.", pose="fegen", loes="Eimer", rx=r"eimer|müll|muell|besen",
+                  danke="Ein Eimer! Jetzt bleibt es sauber.", falsch=["Mehr Essen", "Teppich"]),
+    "bad": dict(text="stellt zwei Pfosten in eine Ecke, spannt ein Tuch dazwischen und zeigt dahinter", ged="Ich brauche einen Ort, an dem mich niemand sieht.", pose="zeigen", loes="Bad mit Wand",
+                rx=r"\bbad\b|toilette|\bklo|wanne|dusche|\bwc\b", danke="Ein eigenes Bad. Danke, dass du nicht hinschaust.", falsch=["Zelt", "Fenster"]),
+    "uhr": dict(text="wacht auf, schaut verwirrt nach draußen und zählt an den Fingern", ged="Ist es Morgen oder Nacht? Ich weiß es nie.", pose="kratzen", loes="Uhr", rx=r"\buhr|wecker",
+                danke="Jetzt weiß ich, wann Morgen ist.", falsch=["Lampe", "Fernseher"]),
+    "licht": dict(text="zieht sich das Kissen über den Kopf und dreht sich vom Licht weg", ged="So hell kann ich nicht schlafen.", pose="liegen", loes="Licht ausmachen", ak="licht_aus",
+                  danke="Endlich dunkel.", falsch=["Neues Bett", "Mehr Essen"]),
+    "knopf": dict(text="steht vor dem Fernseher und drückt mit dem Finger in die Luft", ged="Ich würde gern selbst bestimmen, was läuft.", pose="druecken", loes="Knopfpult",
+                  rx=r"knopf|fernbedienung|schalter|pult", danke="Rot und Gelb! Jetzt entscheide ich selbst.", falsch=["Sofa", "Lampe"]),
+    "tor": dict(text="schießt den Ball immer wieder in den Eimer und reißt die Arme hoch", ged="Tooor! Naja, eigentlich ist das ein Eimer.", pose="schuss", loes="Tor", rx=r"\btor\b",
+                danke="Ein echtes Tor!", falsch=["Zweiter Eimer", "Neuer Ball"]),
+    "torwart": dict(text="stellt eine Pappfigur mit deinem Gesicht ins Tor und zeigt auf dich", ged="Allein spielen ist langweilig. Du sollst ins Tor!", pose="winken", loes="Mitspielen", ak="ball",
+                    danke="Du spielst mit mir!", falsch=["Neues Tor", "Bild aufhängen"]),
+    "platz": dict(text="läuft die Wand ab, misst mit Schritten und stößt überall an", ged="Es wird eng hier.", pose="klopfen", loes="Raum vergrößern", ak="raum",
+                  danke="So viel Platz!", falsch=["Dinge wegnehmen", "Fenster"]),
+    "diorama": dict(text="baut das ganze Zimmer klein nach und stellt jedes Möbel an eine andere Stelle", ged="So hätte ich es gern. Hoffentlich erkennt man das.", pose="basteln",
+                    loes="Nach dem Modell einrichten", ak="einrichten", danke="Genau so habe ich es gemeint!", falsch=["Spielzeughaus", "Kommode"]),
+    "besuch": dict(text="deckt den Tisch für zwei, stellt einen zweiten Stuhl hin und schaut zu dir hoch", ged="Vielleicht mag das große Wesen mit mir essen.", pose="winken", loes="Zusammen essen",
+                   ak="mitessen", danke="Du bist gekommen.", falsch=["Mehr Teller", "Zweites Bett"]),
+}
+PH_WIEDER = {"hunger", "licht", "torwart", "besuch"}      # kann mehrmals vorkommen
+
+
+def _ph_hash(s: dict, x: str) -> float:
+    """Fester Zufallswert 0–1 je Simulation und Begriff."""
+    return int(_hashlib.sha1(f"{s['id']}|{x.lower()}".encode()).hexdigest()[:8], 16) / 0xffffffff
+
+
+def _ph_mag(s: dict, n: str) -> float:
+    """Verborgene Vorliebe von -1 (mag gar nicht) bis 1 (liebt es). Einzahl/Mehrzahl gleich."""
+    k = _re.sub(r"(?:en|n|e|s)$", "", _re.sub(r"[^a-zäöüß]", "", str(n or "").lower()))
+    return round(_ph_hash(s, k) * 2 - 1, 2)
+
+
+def _ph(s: dict, neu: bool = False) -> dict | None:
+    P = s.get("pflege")
+    if P is None and neu:
+        P = s["pflege"] = {"auto": False, "vertrauen": 10.0, "hunger": 45.0, "essen_n": 0, "kennt": {}, "zeichen": [], "wuensche": [], "heft": [], "reaktion": [], "fertig": [],
+                           "verstanden": 0, "falsch": 0, "tore": 0, "gehalten": 0, "naechstes": float(s.get("t") or 0) + 14, "wechsel": 0, "angebot": None}
+    return P
+
+
+def _ph_uhr(s: dict) -> float:
+    return ((SIM_START_MIN + float(s.get("t") or 0)) % 1440) / 60
+
+
+def _ph_licht(s: dict) -> str:
+    li = _sim_world(s).get("licht") or "auto"
+    if li != "auto":
+        return li
+    u = _ph_uhr(s)
+    return "tag" if 7 <= u < 19 else "abend" if 19 <= u < 22 else "nacht"
+
+
+def _ph_haus(s: dict, **p) -> None:
+    """Größe, Ausbau oder Licht ändern, mit Uhrzeit (Zeitraffer)."""
+    for W in _sim_welten_von(s):
+        W.setdefault("haus0", {"w": W["w"], "stufe": W.get("stufe") or "zimmer", "licht": W.get("licht") or "auto"})
+        W.update(p)
+        W.setdefault("haus_hist", []).append([round(float(s["t"]), 2), p])
+        while len(W["haus_hist"]) > 400:
+            W["haus0"].update(W["haus_hist"].pop(0)[1])
+        W["_v"] = int(W.get("_v") or 0) + 1
+
+
+def _ph_heft(s: dict, art: str, text: str) -> None:
+    P = _ph(s, True)
+    P["heft"] = (P["heft"] + [{"t": round(float(s["t"]), 1), "art": art, "text": text[:240]}])[-200:]
+
+
+def _ph_ev(s: dict, art: str, text: str, **ex) -> None:
+    _sim_log(s, {"typ": "ereignis", "art": art, "text": text, **ex})
+
+
+def _ph_vertrauen(s: dict, d: float) -> None:
+    P = _ph(s, True)
+    P["vertrauen"] = round(max(0.0, min(100.0, P["vertrauen"] + d)), 1)
+    s["werte"]["stimmung"] = max(0.0, min(100.0, s["werte"]["stimmung"] + d * 1.5))
+
+
+def _ph_hat(s: dict, rx: str) -> dict | None:
+    return next((d for d in _sim_world(s)["dinge"] if not d.get("modell") and not d.get("requisit") and _re.search(rx, d["n"].lower())), None)
+
+
+def _ph_moebel(W: dict) -> list:
+    return [d for d in W["dinge"] if not any(d.get(k) for k in ("modell", "requisit", "muell", "wand", "virtuell", "plattform", "treppe", "leiter", "flach"))
+            and d["id"] != "tablett" and not d.get("pflanze") and not d.get("beet")]
+
+
+def _ph_neues(W: dict, n: str, nahe=None) -> dict | None:
+    """Neues Möbel mit passender Größe und freiem Platz (Regale & Co. an der Wand, Bilder/Uhr an der Rückwand)."""
+    m = _ph_m(n)
+    used = {x["id"] for x in W["dinge"]} | {x["id"] for x in W.get("entfernt") or []}
+    d = _sim_ding(n, len(W["dinge"]), used)
+    if m:
+        d.update({"b": m[1], "t": m[2], "hoehe": m[3], "farbe": m[4], "akt": list(m[5]), **_json.loads(_json.dumps(m[6]))})
+    else:
+        d.update({"b": min(2, d["b"]), "t": min(2, d["t"])})
+    b, t = d["b"], d["t"]
+    if d.get("wand"):
+        xs = [x for x in range(0, W["w"] - b + 1)]
+        px = float((nahe or [W["w"] / 2])[0])
+        xs.sort(key=lambda x: abs(x + b / 2 - px))
+        frei = lambda x: all(x + b <= o["x"] or o["x"] + o["b"] <= x for o in W["dinge"] if o.get("wand") or (o["y"] < 1 and float(o.get("hoehe") or 0) > 1.4))   # noqa: E731
+        x = next((x for x in xs if frei(x)), None)
+        if x is None:
+            return None
+        d.update({"x": x, "y": 0, "z": 1.5})
+        return d
+    pos = None
+    if d.get("rand"):
+        kand = [(x, 0) for x in range(0, W["w"] - b + 1)] + [(x, y) for y in range(1, W["h"] - t - 1) for x in (0, W["w"] - b)]
+        if nahe:
+            kand.sort(key=lambda c: (c[0] + b / 2 - nahe[0]) ** 2 + (c[1] + t / 2 - nahe[1]) ** 2)
+        hoch = float(d.get("hoehe") or 0) > 1.4
+        pos = next((c for sicht in (True, False) for c in kand if not _sim_belegt(W, c[0], c[1], b, t, 0) and not (sicht and _ph_verdeckt(W, c, d))
+                    and not (hoch and c[1] < 1 and any(o.get("wand") and c[0] < o["x"] + o["b"] and o["x"] < c[0] + b for o in W["dinge"]))), None)
+    if not pos and d.get("flach"):
+        pos = (max(0, round(W["w"] / 2 - b / 2)), max(0, round(W["h"] / 2 - t / 2)))
+    if not pos:
+        p = _sim_platz(W, b, t, list(nahe or [W["w"] / 2, W["h"] / 2]) + [0])
+        pos = p[:2] if p else None
+    if not pos:
+        return None
+    d.update({"x": pos[0], "y": pos[1], "z": 0})
+    return d
+
+
+def _ph_verdeckt(W: dict, c: tuple, d: dict) -> bool:
+    """Stünde etwas Hohes direkt vor diesem Ding (oder dieses vor einem anderen)? Dann sieht der Pfleger es nicht."""
+    h = float(d.get("hoehe") or 0)
+    for o in W["dinge"]:
+        if o.get("wand") or o.get("flach") or o.get("requisit") or o.get("id") == d.get("id") or c[0] + d["b"] <= o["x"] or o["x"] + o["b"] <= c[0]:
+            continue
+        if float(o.get("hoehe") or 0) > 1 and 0 <= o["y"] - c[1] - d["t"] < 2.5 or h > 1 and 0 <= c[1] - o["y"] - o["t"] < 2.5:
+            return True
+    return False
+
+
+def _ph_vorn(s: dict, b: int = 1, t: int = 1) -> tuple:
+    """Freier Platz vorn im Zimmer (dort, wo der Pfleger es sieht)."""
+    W = _sim_world(s)
+    p = _sim_platz(W, b, t, [W["w"] / 2 + _random.uniform(-3, 3), W["h"] - 2, 0])
+    return (p[0], p[1]) if p else (max(0, W["w"] // 2), W["h"] - t)
+
+
+def _ph_offen(P: dict) -> list:
+    return [z for z in P["zeichen"] if z["status"] == "offen"]
+
+
+def _ph_wuensche(P: dict) -> list:
+    return [w for w in P["wuensche"] if w["status"] == "offen"]
+
+
+def _ph_auswahl(k: str, zid: str) -> list:
+    """Drei Deutungen zum Antippen, immer in gleicher (gemischter) Reihenfolge."""
+    Z = PH_ZEICHEN[k]
+    o = [Z["loes"], *Z["falsch"]]
+    return sorted(o, key=lambda x: _hashlib.md5((zid + x).encode()).hexdigest())
+
+
+# ---- Was die Simulation als Nächstes von sich aus zeigt ----
+def _ph_bereit(s: dict, k: str) -> bool:
+    P, W = s["pflege"], _sim_world(s)
+    h = lambda rx: _ph_hat(s, rx) is not None   # noqa: E731
+    zuletzt = max([z["t"] for z in P["zeichen"] if z["art"] == k] or [-9999])
+    if any(z["art"] == k and z["status"] == "offen" for z in P["zeichen"]) or (k in P["fertig"] and k not in PH_WIEDER):
+        return False
+    if k in PH_WIEDER and k not in ("hunger", "licht") and s["t"] - zuletzt < 1800:
+        return False
+    n, v = P["essen_n"], P["vertrauen"]
+    if k == "zimmer":
+        return W.get("stufe") == "karton"
+    if W.get("stufe") == "karton":
+        return False
+    return {"vorrat": lambda: n >= 1 and h(r"bett") and not h(r"vorrat|kühlschrank"),
+            "eimer": lambda: n >= 1 and not h(r"eimer|mülleimer"),
+            "bad": lambda: n >= 1 and not h(r"\bbad\b|toilette|wanne|dusche"),
+            "uhr": lambda: (s["t"] > 720 or n >= 4) and not h(r"\buhr|wecker"),
+            "knopf": lambda: h(r"fernseher|\btv\b") and not h(r"knopf|fernbedienung"),
+            "tor": lambda: h(r"\bball") and h(r"eimer") and not h(r"\btor\b"),
+            "torwart": lambda: h(r"\bball") and h(r"\btor\b") and v >= 35,
+            "platz": lambda: bool(W.get("haus")) and W["w"] < 20 and len(_ph_moebel(W)) >= 10,
+            "diorama": lambda: bool(W.get("haus")) and v >= 30 and W["w"] >= 20,
+            "besuch": lambda: v >= 45 and n >= 3 and h(r"tisch") and h(r"stuhl"),
+            }.get(k, lambda: False)()
+
+
+def _ph_zeigen(s: dict, k: str, z: dict | None = None) -> dict:
+    """Aktion, mit der die Simulation ein Zeichen gibt (oder wiederholt)."""
+    Z, W = PH_ZEICHEN[k], _sim_world(s)
+    ziel = {"vorrat": r"bett", "licht": r"bett", "knopf": r"fernseher|\btv\b", "tor": r"\bball", "torwart": r"\btor\b", "besuch": r"tisch"}.get(k)
+    d = _ph_hat(s, ziel) if ziel else None
+    pos = {"zimmer": [1.2, 1.2, 0], "hunger": [W["w"] / 2, W["h"] - 1.2, 0], "platz": [W["w"] - 1.2, W["h"] / 2, 0], "eimer": [W["w"] / 2 + 2, W["h"] - 2.6, 0]}.get(k)
+    if k == "bad":
+        x, y = _ph_ecke(W)
+        pos = [max(.8, x - .4), y + 2.4, 0]
+    return {"aktion": "zeigen", "objekt": d["id"] if d else "", "minuten": 10, "frei": Z["text"] + (" (noch einmal, deutlicher)" if z else ""), "gedanke": Z["ged"],
+            "_pose": Z["pose"], "_pos": pos, "_ph": {"was": "zeichen", "k": k, "id": z["id"] if z else ""}}
+
+
+def _ph_ecke(W: dict) -> tuple:
+    """Freie Ecke (2x2) für das Bad."""
+    for x, y in [(W["w"] - 2, W["h"] - 4), (W["w"] - 2, 2), (0, W["h"] - 4), (W["w"] - 2, 4), (0, 6)] + [(x, 0) for x in range(W["w"] - 2, 1, -1)]:
+        if not _sim_belegt(W, x, y, 2, 2, 0):
+            return x, y
+    return W["w"] - 2, W["h"] - 4
+
+
+def _ph_modell_wahl(s: dict) -> str:
+    P = s["pflege"]
+    da = {w["was"].lower() for w in P["wuensche"]}
+    kand = [n for n in PH_WUNSCH if n.lower() not in da and not _ph_hat(s, next((rx for rx, v in PH_MOEBEL if v is _ph_m(n)), n.lower()))]
+    if not kand:
+        return ""
+    return max(kand, key=lambda n: _ph_mag(s, n) + (1.2 if n in ("Fernseher", "Ball") else 0) * (len(P["wuensche"]) >= 1))
+
+
+def _ph_vorrang(s: dict) -> dict | None:
+    """Was im Puppenhaus vor der normalen Entscheidung kommt: Reaktion auf den Pfleger, Hunger, Nacht, das nächste Zeichen, der nächste Wunsch."""
+    P = s.get("pflege")
+    if not P or s.get("gefahr") or s.get("tot"):
+        return None
+    if P["reaktion"]:
+        return P["reaktion"].pop(0)
+    W, t = _sim_world(s), float(s["t"])
+    if _sim_open_tasks(s):
+        return None
+    u, li = _ph_uhr(s), _ph_licht(s)
+    offen = _ph_offen(P)
+    if P["hunger"] >= 55:
+        vr = next((d for d in W["dinge"] if int(d.get("vorrat") or 0) > 0), None)
+        if vr:
+            return {"aktion": "essen", "objekt": vr["id"], "minuten": 12, "gedanke": "Gut, dass ich einen Vorrat habe.", "_pose": "essen", "_ph": {"was": "essen", "essen": "Vorrat", "ding": vr["id"]}}
+        if not any(z["art"] == "hunger" for z in offen):
+            return _ph_zeigen(s, "hunger")
+        sch = _ph_hat(s, r"schale|napf")
+        if P["hunger"] >= 88 and sch:
+            return {"aktion": "essen", "objekt": sch["id"], "minuten": 10, "gedanke": "Nur trockenes Brot. Besser als nichts.", "_pose": "essen", "_ph": {"was": "essen", "essen": "Trockenes Brot"}}
+    if (u >= 22 or u < 6.5) and s["werte"]["energie"] < 97:
+        bett = _ph_hat(s, r"bett") or _ph_hat(s, r"decke|sofa")
+        if bett:
+            if li in ("tag", "abend"):
+                if not any(z["art"] == "licht" for z in offen):
+                    return _ph_zeigen(s, "licht")
+            tv = next((d for d in W["dinge"] if (d.get("tv") or {}).get("an")), None)
+            knopf = _ph_hat(s, r"knopf")
+            if li in ("nacht", "aus") and knopf and not tv and u >= 22 and P.get("nacht_tv") != int((t + SIM_START_MIN) // 1440) and _ph_hash(s, f"tv{int(t // 1440)}") < .45:
+                P["nacht_tv"] = int((t + SIM_START_MIN) // 1440)
+                return {"aktion": "knopf", "objekt": knopf["id"], "minuten": 25, "frei": "schleicht im Dunkeln zum Pult und macht den Fernseher an", "gedanke": "Nur noch eine Folge.",
+                        "_pose": "druecken", "_ph": {"was": "tv", "an": True}}
+            bis = ((6.5 - u) % 24) * 60
+            return {"aktion": "schlafen", "objekt": bett["id"], "minuten": max(20, min(240, bis)), "gedanke": "Gute Nacht." if u >= 21 else "Zzz …", "_pose": "liegen", "_ph": {"was": "schlaf"}}
+    alt = next((z for z in offen if t - z["zuletzt"] > 170 and z["n"] < 4 and z["art"] not in ("licht",)), None)
+    if alt:
+        return _ph_zeigen(s, alt["art"], alt)
+    if t >= P["naechstes"] and len(offen) + len(_ph_wuensche(P)) < 3:
+        P["naechstes"] = t + _random.uniform(35, 75)
+        k = next((k for k in ("zimmer", "vorrat", "eimer", "bad", "knopf", "tor", "uhr", "platz", "diorama", "besuch", "torwart") if _ph_bereit(s, k)), None)
+        P["wechsel"] += 1
+        was = _ph_modell_wahl(s) if W.get("stufe") != "karton" and P["essen_n"] >= 1 and len(_ph_wuensche(P)) < 2 else ""
+        if was and (P["wechsel"] % 2 == 0 or not k):
+            return _ph_modell_bauen(s, was)
+        if k:
+            return _ph_zeigen(s, k)
+    return _ph_alltag(s) if s.get("gehirn") == "regeln" and _random.random() < .7 else None
+
+
+def _ph_alltag(s: dict) -> dict | None:
+    """Kleiner Alltag zwischen den Zeichen (nur Regel-KI, das Sprachmodell denkt sich selbst etwas aus)."""
+    W, u = _sim_world(s), _ph_uhr(s)
+    if _ph_licht(s) in ("nacht", "aus"):
+        return None
+    opt = [{"aktion": "umhergehen", "objekt": "", "minuten": 6, "gedanke": "Ich vertrete mir die Beine."}]
+    G = {"ausruhen": "Kurz hinsetzen.", "lesen": "Ein paar Seiten lesen.", "hinausschauen": "Was macht das große Wesen da draußen?", "musik": "La la la.", "zeichnen": "Ich zeichne, was ich sehe.",
+         "schreiben": "Ich schreibe auf, was heute war.", "sport": "Und eins und zwei!", "spielen": "Mal sehen, ob ich treffe."}
+    for d in W["dinge"]:
+        if d.get("requisit") or d.get("modell"):
+            continue
+        tv = d.get("tv")
+        if tv and tv.get("an"):
+            opt += [{"aktion": "anschauen", "objekt": d["id"], "minuten": 20, "gedanke": PH_KANAL_TUN[PH_KANAL[tv["kanal"]]], "_pose": "schauen", "_ph": {"was": "tv", "an": False} if _random.random() < .5 else {"was": "nichts"}}] * 2
+        if "knopf" in d["akt"] and _ph_hat(s, r"fernseher|\btv\b"):
+            if _random.random() < .2:
+                opt.append({"aktion": "knopf", "objekt": d["id"], "minuten": 4, "frei": "drückt auf die Klingel und winkt nach draußen", "gedanke": "Hallo! Schau mal her!", "_pose": "druecken", "_ph": {"was": "ruf"}})
+            else:
+                k = max(range(len(PH_KANAL)), key=lambda i: _ph_mag(s, "sendung" + PH_KANAL[i]) + _random.random() * .8)
+                opt += [{"aktion": "knopf", "objekt": d["id"], "minuten": 4, "frei": "drückt am Pult und sucht sich ein Programm aus", "gedanke": f"{PH_KANAL[k]}, das schaue ich.", "_pose": "druecken",
+                         "_ph": {"was": "tv", "an": True, "kanal": k}}] * 2
+        opt += [{"aktion": a, "objekt": d["id"], "minuten": _random.choice([8, 12, 18]), "gedanke": G[a]} for a in d["akt"] if a in G and not (a == "ausruhen" and "bett" in d["id"] and u < 20)]
+    o = _random.choice([x for x in opt if x["aktion"] != s["figur"].get("aktion")] or opt)
+    return {"_ph": {"was": "nichts"}, **o}
+
+
+def _ph_modell_bauen(s: dict, was: str, gedanke: str = "") -> dict:
+    x, y = _ph_vorn(s)
+    return {"aktion": "modell", "objekt": "", "minuten": 18, "frei": "schneidet Pappe zurecht und baut ein kleines Modell", "gedanke": gedanke or f"{was}: So etwas hätte ich gern. Ich baue es aus Pappe, damit man es erkennt.",
+            "_pose": "basteln", "_pos": [x + .5, max(.6, y - .7), 0], "_ph": {"was": "modell", "name": was, "pos": [x, y]}}
+
+
+def _ph_umformen(s: dict, d: dict) -> dict:
+    """Sprachmodell nennt einen Wunsch („wunsch“: „Sofa“): dann baut sie davon ein Pappmodell."""
+    P = s.get("pflege")
+    n = _sim_name_ok(d.get("wunsch")) if P and isinstance(d, dict) and not d.get("_ph") else ""
+    if n and len(_ph_wuensche(P)) < 3 and not any(w["was"].lower() == n.lower() for w in P["wuensche"]) and not _sim_open_tasks(s) and not s.get("gefahr"):
+        return {**_ph_modell_bauen(s, n, str(d.get("gedanke") or "")), "_von": d.get("_von"), "_ms": d.get("_ms")}
+    return d
+
+
+# ---- Ende einer Puppenhaus-Aktion: jetzt wird es in der Welt wahr ----
+def _ph_requisit(s: dict, k: str) -> list:
+    """Was beim Zeichen im Zimmer liegen bleibt (Päckchen unter dem Bett, Krümel, Pfosten, zweiter Teller, kleines Zimmer …)."""
+    W = _sim_world(s)
+    R = []
+
+    def leg(did, n, x, y, b=1, t=1, h=.3, c="#d8c3a0", **ex):
+        R.append(_sim_add(s, {"id": did, "n": n, "x": x, "y": y, "b": b, "t": t, "z": ex.pop("z", 0), "hoehe": h, "farbe": c, "akt": [], "requisit": True, **ex})["id"])
+    if k == "vorrat":
+        b = _ph_hat(s, r"bett")
+        leg("paeckchen", "Päckchen unter dem Bett", b["x"] + b["b"] - .3 if b else 1, (b["y"] + b["t"] - 1) if b else 1, h=.3, flach=True)
+    elif k == "eimer":
+        x, y = W["w"] // 2 + 2, W["h"] - 2
+        leg("kruemelhaufen", "Krümelhaufen", x, y, h=.2, c="#b98f5a", flach=True)
+    elif k == "bad":
+        x, y = _ph_ecke(W)
+        leg("pfosten", "Pfosten mit Tuch", x, y, 2, 2, 1.4, "#e6d3b1")
+    elif k == "torwart":
+        d = _ph_hat(s, r"\btor\b")
+        leg("pappwart", "Pappfigur im Tor", d["x"] if d else 1, d["y"] if d else 1, 1, 2, 1.1, "#c9a27a", flach=True)
+    elif k == "diorama":
+        x, y = _ph_vorn(s, 2, 2)
+        leg("diorama", "Kleines Zimmer aus Pappe", x, y, 2, 2, .6, "#c9a27a", plan=_ph_plan(s))
+    elif k == "besuch":
+        d = _ph_hat(s, r"tisch")
+        if d:
+            leg("teller", "Zwei Teller", d["x"], d["y"], d["b"], d["t"], .1, "#ffffff", z=float(d.get("hoehe") or .9), wand=True)
+            p = _sim_platz(W, 1, 1, [d["x"] + d["b"] / 2, d["y"] + d["t"] + .5, 0])
+            if p:
+                leg("stuhl2", "Kleiner zweiter Stuhl", p[0], p[1], 1, 1, .9, "#c9a27a")
+    return R
+
+
+def _ph_plan(s: dict) -> dict:
+    """Neue Einrichtung, wie die Simulation sie sich vorstellt: alle Möbel neu verteilt, ohne Überlappung."""
+    W = _json.loads(_json.dumps(_sim_world(s)))
+    M = sorted(_ph_moebel(W), key=lambda d: -d["b"] * d["t"])
+    fest = {d["id"] for d in M if _re.search(r"stuhl", d["n"].lower())}
+    alt = {d["id"]: [d["x"], d["y"]] for d in M}
+    W["dinge"] = [d for d in W["dinge"] if d not in M]
+    out = {}
+    R = _random.Random(f"{s['id']}{len(M)}{W['w']}")
+    tisch = None
+    for d in [d for d in M if d["id"] not in fest] + [d for d in M if d["id"] in fest]:
+        b, t = d["b"], d["t"]
+        rand = [(x, 0) for x in range(0, W["w"] - b + 1)] + [(x, y) for y in range(1, W["h"] - t) for x in (0, W["w"] - b)]
+        innen = [(x, y) for x in range(2, W["w"] - b - 1) for y in range(2, W["h"] - t - 1)]
+        k = (rand + innen) if d.get("rand") else (innen + rand)
+        n = len(rand) if d.get("rand") else len(innen)
+        kopf = k[:n]
+        R.shuffle(kopf)
+        k = kopf + k[n:]
+        if d["id"] in fest and tisch:
+            k = [(tisch[0] + 1, tisch[1] - 1), (tisch[0] + 1, tisch[1] + 2)] + k
+        hoch = float(d.get("hoehe") or 0) > 1.4
+        p = next((c for sicht in (True, False) for c in k if c[0] >= 0 and c[1] >= 0 and not _sim_belegt(W, c[0], c[1], b, t, 0) and not (sicht and d["id"] not in fest and _ph_verdeckt(W, c, d))
+                  and not (hoch and c[1] < 1 and any(o.get("wand") and c[0] < o["x"] + o["b"] and o["x"] < c[0] + b for o in W["dinge"]))), None) or tuple(alt[d["id"]])
+        W["dinge"].append(dict(d, x=p[0], y=p[1]))
+        out[d["id"]] = [p[0], p[1]]
+        if "tisch" in d["n"].lower():
+            tisch = p
+    return out
+
+
+def _ph_essen(s: dict, was: str, menge: float = 60) -> None:
+    P = s["pflege"]
+    P["hunger"] = max(0.0, P["hunger"] - menge)
+    P["essen_n"] += 1
+    if s.get("spielwerte"):
+        s["werte"]["hunger"] = max(0.0, s["werte"].get("hunger", 0) - menge)
+
+
+def _ph_kennt(s: dict, n: str, mag: int, wie: str) -> None:
+    """Der Pfleger hat an der Reaktion gesehen, ob sie etwas mag."""
+    P = s["pflege"]
+    k = P["kennt"].setdefault(n[:30], {"mag": mag, "n": 0})
+    neu = k["n"] == 0
+    k.update({"mag": mag, "n": k["n"] + 1, "t": round(float(s["t"]), 1)})
+    while len(P["kennt"]) > 80:
+        P["kennt"].pop(min(P["kennt"], key=lambda x: P["kennt"][x].get("t") or 0))
+    if neu:
+        _ph_heft(s, "vorliebe", f"{'Mag' if mag > 0 else 'Mag nicht' if mag < 0 else 'Ist egal'}: {n} ({wie}).")
+
+
+def _ph_ende(s: dict) -> None:
+    f = s["figur"]
+    a = f.pop("ph", None)
+    P = s.get("pflege")
+    if not a or not P:
+        return
+    was, W, t = a["was"], _sim_world(s), float(s["t"])
+    if was == "zeichen":
+        z = next((z for z in P["zeichen"] if z["id"] == a.get("id") and z["status"] == "offen"), None)
+        Z = PH_ZEICHEN[a["k"]]
+        if z:
+            z["n"] += 1
+            z["zuletzt"] = t
+            s["werte"]["stimmung"] = max(0.0, s["werte"]["stimmung"] - 3)
+            return
+        if a.get("id"):
+            return          # inzwischen verstanden
+        zid = "z" + _secrets.token_hex(3)
+        z = {"id": zid, "art": a["k"], "t": t, "zuletzt": t, "n": 1, "text": Z["text"], "status": "offen", "auswahl": _ph_auswahl(a["k"], zid), "raus": [], "req": _ph_requisit(s, a["k"])}
+        P["zeichen"] = [x for x in P["zeichen"] if x["status"] == "offen"] + [x for x in P["zeichen"] if x["status"] != "offen"][-60:] + [z]
+        _ph_heft(s, "zeichen", f"Sie {Z['text']}.")
+        _ph_ev(s, "zeichen", f"Zeichen: Sie {Z['text']}. Was meint sie?", zeichen=a["k"])
+    elif was == "modell":
+        x, y = a.get("pos") or _ph_vorn(s)
+        if _sim_belegt(W, x, y, 1, 1, 0):
+            x, y = _ph_vorn(s)
+        d = _sim_add(s, {"id": "modell", "n": f"Pappmodell {a['name']}"[:30], "modell": a["name"], "x": x, "y": y, "z": 0, "b": 1, "t": 1, "hoehe": .7, "farbe": "#c9a27a", "akt": ["anschauen"]})
+        P["wuensche"] = P["wuensche"][-60:] + [{"id": d["id"], "was": a["name"], "t": t, "status": "offen"}]
+        s["statistik"]["werke"] = int(s["statistik"].get("werke") or 0) + 1
+        _ph_heft(s, "wunsch", f"Sie hat aus Pappe gebaut: {a['name']}. Das ist wohl ein Wunsch.")
+        _ph_ev(s, "wunsch", f"Pappmodell fertig: {a['name']}. Sie stellt es nach vorn, damit du es siehst.", objekt=d["id"])
+    elif was == "essen":
+        _ph_essen(s, a.get("essen") or "", 60 if a.get("essen") != "Trockenes Brot" else 35)
+        d = _sim_d(W, a.get("ding") or "")
+        if d and d.get("vorrat"):
+            _sim_patch(s, d["id"], {"vorrat": int(d["vorrat"]) - 1})
+            if int(d["vorrat"]) <= 0:
+                _ph_heft(s, "info", f"{d['n']} ist leer. Beim nächsten Essen anbieten wird es wieder aufgefüllt.")
+    elif was == "tablett":
+        _ph_tablett_ende(s, a)
+    elif was == "zurueck":
+        for i, p in (a.get("pos") or {}).items():
+            d = _sim_d(W, i)
+            if d:
+                _sim_patch(s, i, {"x": p[0], "y": p[1]})
+        _ph_ev(s, "umgestellt", "Sie hat die Möbel wieder an ihren Platz geschoben.")
+        if not W.get("marken"):
+            P["reaktion"].insert(0, {"aktion": "schieben", "objekt": "", "minuten": 12, "frei": "klebt mit weißem Band Markierungen um jedes Möbel", "gedanke": "Damit beim nächsten Mal jeder weiß, wo alles hingehört.",
+                                     "_pose": "buecken", "_ph": {"was": "marken"}})
+    elif was == "marken":
+        _ph_marken(s)
+        _ph_heft(s, "ordnung", "Sie hat mit weißem Band markiert, wo jedes Möbel steht. Ab jetzt weiß ich, wohin alles gehört.")
+        _ph_ev(s, "marken", "Weiße Klebeband-Markierungen am Boden: Jedes Möbel hat jetzt seinen festen Platz.")
+    elif was == "tv":
+        _ph_tv(s, a.get("an"), a.get("kanal"), "Sie")
+    elif was == "ruf":
+        _ph_ev(s, "ruft", "Sie drückt die Klingel und winkt: Sie möchte, dass du dich um sie kümmerst.")
+        _ph_heft(s, "info", "Sie hat geklingelt.")
+    elif was == "ball":
+        P["tore"] += int(a.get("tore") or 0)
+        P["gehalten"] += int(a.get("gehalten") or 0)
+        _ph_vertrauen(s, 3)
+        _ph_kennt(s, "Ball spielen", 1 if _ph_mag(s, "ballspielen") > -.6 else 0, "beim Spielen gesehen")
+        _ph_ev(s, "pflege", f"Ball gespielt: {a.get('tore')} Tore, {a.get('gehalten')} gehalten. Stand insgesamt {P['tore']} zu {P['gehalten']}.", hand="ball")
+    elif was == "gemeinsam":
+        _ph_essen(s, "zusammen", 70)
+        _ph_vertrauen(s, 8)
+        for i in a.get("req") or []:
+            _sim_remove(s, i)
+        _ph_heft(s, "freundschaft", "Wir haben zusammen gegessen.")
+    elif was == "weg":
+        d = _sim_d(W, a.get("ding") or "")
+        if d:
+            _sim_patch(s, d["id"], {"x": a["pos"][0], "y": a["pos"][1]})
+
+
+def _ph_marken(s: dict) -> None:
+    for d in _ph_moebel(_sim_world(s)):
+        _sim_patch(s, d["id"], {"marke": [d["x"], d["y"]]})
+    for W in _sim_welten_von(s):
+        W["marken"] = True
+
+
+def _ph_tv(s: dict, an=None, kanal=None, wer: str = "Der Pfleger") -> str:
+    d = next((d for d in _sim_world(s)["dinge"] if d.get("tv") is not None and not d.get("modell")), None)
+    if not d:
+        raise RuntimeError("Im Zimmer steht noch kein Fernseher.")
+    P = _ph(s, True)
+    tv = dict(d["tv"])
+    if kanal is not None and str(kanal) != "":
+        if str(kanal).lstrip("-").isdigit():
+            tv["kanal"] = int(kanal) % len(PH_KANAL)
+        else:
+            tv["kanal"] = next((i for i, k in enumerate(PH_KANAL) if k.lower()[:5] in str(kanal).lower()), (tv.get("kanal", 0) + 1) % len(PH_KANAL))
+        tv["an"] = True
+    if an is not None:
+        tv["an"] = bool(an)
+    _sim_patch(s, d["id"], {"tv": tv})
+    n = PH_KANAL[tv["kanal"]]
+    if tv["an"] and wer == "Sie":
+        P.setdefault("kanal_n", {})[n] = P.setdefault("kanal_n", {}).get(n, 0) + 1
+        if P["kanal_n"][n] == 2:
+            _ph_kennt(s, f"Sendung {n}", 1, "schaltet sie immer wieder ein")
+    txt = f"{wer} schaltet den Fernseher " + (f"an: {n}. {PH_KANAL_TUN[n]}" if tv["an"] else "aus.")
+    _ph_ev(s, "tv", txt, tv=tv)
+    return txt
+
+
+# ---- Was der Pfleger tut ----
+def _ph_reagieren(s: dict, *akt, sofort: bool = True) -> None:
+    """Reaktionen vormerken und die laufende Beschäftigung (auch das Nachdenken) dafür unterbrechen."""
+    P = _ph(s, True)
+    P["reaktion"] = ([a for a in P["reaktion"] if (a.get("_ph") or {}).get("was") != "nichts"] + [a for a in akt if a])[-8:]      # bloße Gesten von vorhin sind überholt
+    if sofort:
+        s["figur"]["bis"] = s["t"]
+        t = _sim_wait.pop(s["id"], None)
+        if t:
+            t.cancel()
+
+
+def _ph_freude(s: dict, text: str, ged: str, d: dict | None = None) -> dict:
+    return {"aktion": "freuen", "objekt": d["id"] if d else "", "minuten": 5, "frei": text, "gedanke": ged, "_pose": "freuen", "_ph": {"was": "nichts"}}
+
+
+def _ph_merken(s: dict, txt: str) -> None:
+    s["gedaechtnis"] = (s.get("gedaechtnis") or [])[-29:] + [{"t": s["t"], "txt": txt, "dauer": 0, "aufg": None}]
+
+
+def _ph_verstanden(s: dict, z: dict, wer: str = "") -> None:
+    """Ein Zeichen wurde richtig gedeutet: Requisiten weg, Vertrauen hoch, Reaktion."""
+    P, Z = s["pflege"], PH_ZEICHEN[z["art"]]
+    z["status"], z["erf_t"] = "verstanden", s["t"]
+    for i in z.get("req") or []:
+        if z["art"] != "besuch":
+            _sim_remove(s, i)
+    if z["art"] not in P["fertig"]:
+        P["fertig"].append(z["art"])
+    P["verstanden"] += 1
+    P["naechstes"] = min(P["naechstes"], s["t"] + _random.uniform(20, 40))
+    _ph_vertrauen(s, 7 if z["art"] not in ("hunger", "licht") else 3)
+    _ph_heft(s, "verstanden", f"Verstanden: Sie {Z['text']}. Gemeint war: {Z['loes']}.")
+    _ph_ev(s, "verstanden", f"{wer or 'Du hast'} richtig gedeutet: {Z['loes']}.", zeichen=z["art"])
+    W = _kv_get("sim_ph_wissen", {}) or {}
+    W[z["art"]] = int(W.get(z["art"]) or 0) + 1
+    _kv_set("sim_ph_wissen", W)
+
+
+def _ph_daneben(s: dict, was: str, z: dict | None = None, d: dict | None = None) -> None:
+    P = s["pflege"]
+    P["falsch"] += 1
+    _ph_vertrauen(s, -1.5)
+    if z is not None:
+        z["raus"] = (z.get("raus") or []) + [was]
+        z["zuletzt"] = min(z["zuletzt"], s["t"] - 140)       # zeigt es bald noch einmal
+        _ph_heft(s, "falsch", f"„{was}“ war nicht gemeint, als sie {PH_ZEICHEN[z['art']]['text']}.")
+    _ph_ev(s, "falsch", f"Daneben: {was} war nicht gemeint.", objekt=d["id"] if d else "")
+
+
+def ph_angebot(s: dict, dinge, wer: str = "") -> str:
+    P = _ph(s, True)
+    L = _sim_parse_dinge(dinge)[:5]
+    if not L:
+        kennt = [n for n, k in P["kennt"].items() if k["mag"] > 0 and n in PH_ESSEN]
+        neu = [n for n in PH_ESSEN if n not in P["kennt"]]
+        _random.shuffle(neu)
+        L = (kennt[-1:] + neu + [n for n in PH_ESSEN if n not in kennt])[:3]
+    L = [n[:1].upper() + n[1:] for n in L]
+    W = _sim_world(s)
+    for d in [d for d in W["dinge"] if d["id"].startswith("tablett")]:
+        _sim_remove(s, d["id"])
+    P["reaktion"] = [r for r in P["reaktion"] if (r.get("_ph") or {}).get("was") != "tablett"]
+    x, y = _ph_vorn(s, 2, 1)
+    d = _sim_add(s, {"id": "tablett", "n": "Tablett", "x": x, "y": y, "z": 0, "b": 2, "t": 1, "hoehe": .25, "farbe": "#d0bfa8", "akt": ["essen"], "teile": L})
+    vr = next((o for o in W["dinge"] if o.get("vorrat") is not None and not o.get("modell")), None)
+    if vr:
+        _sim_patch(s, vr["id"], {"vorrat": 6})
+    z = next((z for z in _ph_offen(P) if z["art"] == "hunger"), None)
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    _ph_ev(s, "angebot", f"Auf dem Tablett: {', '.join(L)}.", hand="tablett", pos=[x + 1, y + .5, 0], teile=L)
+    _ph_merken(s, f"Das große Wesen hat mir ein Tablett hingestellt: {', '.join(L)}.")
+    werte = {n: _ph_mag(s, n) for n in L}
+    nimmt = max(L, key=lambda n: werte[n])
+    if werte[nimmt] < -.55 and P["hunger"] < 60:
+        nimmt = ""
+    weg = [n for n in L if n != nimmt and werte[n] < -.2]
+    txt = (f"nimmt {nimmt} vom Tablett" if nimmt else "schaut alles an und nimmt nichts") + (f" und schiebt {', '.join(weg)} weg" if weg else "")
+    ged = (f"{nimmt}! Das mag ich." if nimmt and werte[nimmt] > .25 else f"{nimmt} geht schon." if nimmt else "Davon mag ich nichts.") + (f" {weg[0]} mag ich nicht." if weg else "")
+    _ph_reagieren(s, {"aktion": "essen" if nimmt else "ablehnen", "objekt": d["id"], "minuten": 12 if nimmt else 5, "frei": txt, "gedanke": ged, "_pose": "essen" if nimmt else "ablehnen",
+                      "_ev": {"essen": nimmt, "beiseite": weg}, "_ph": {"was": "tablett", "ding": d["id"], "nimmt": nimmt, "weg": weg, "alle": L}})
+    return f"{s['name']} bekommt ein Tablett mit {', '.join(L)}. Schau, was sie nimmt."
+
+
+def _ph_tablett_ende(s: dict, a: dict) -> None:
+    P = s["pflege"]
+    _sim_remove(s, a.get("ding") or "")
+    n = a.get("nimmt") or ""
+    if n:
+        _ph_essen(s, n)
+        m = _ph_mag(s, n)
+        _ph_kennt(s, n, 1 if m > -.1 or len(a["alle"]) > 1 and m > -.3 else 0, "vom Tablett genommen" if len(a["alle"]) > 1 else "aufgegessen")
+        if m > 0:
+            _ph_vertrauen(s, 2)
+        _ph_ev(s, "gegessen", f"Isst {n}" + (f", schiebt {', '.join(a['weg'])} weg" if a.get("weg") else "") + ".", essen=n)
+    for x in a.get("weg") or []:
+        _ph_kennt(s, x, -1, "weggeschoben")
+    if not n:
+        _ph_vertrauen(s, -1)
+        _ph_ev(s, "falsch", "Sie rührt nichts davon an.")
+
+
+def ph_geben(s: dict, name: str, pos=None, wer: str = "") -> str:
+    """Etwas ins Zimmer stellen. Passt es zu einem Zeichen oder Wunsch, ist sie verstanden worden, sonst sieht man, ob sie es mag."""
+    P = _ph(s, True)
+    n = _sim_name_ok(name)
+    if not n:
+        raise RuntimeError("Was soll ins Zimmer? Zum Beispiel Sofa, Lampe oder Eimer.")
+    if any(n.lower() == e.lower() for e in PH_ESSEN):
+        return ph_angebot(s, [n], wer)
+    W = _sim_world(s)
+    low = n.lower()
+    m = _ph_m(n)
+    z = next((z for z in _ph_offen(P) if PH_ZEICHEN[z["art"]].get("rx") and _re.search(PH_ZEICHEN[z["art"]]["rx"], low)), None)
+    w = next((w for w in _ph_wuensche(P) if w["was"].lower() == low or (m and _ph_m(w["was"]) is m) or low in w["was"].lower()), None)
+    if len(_ph_moebel(W)) >= 40:
+        raise RuntimeError("Das Zimmer ist voll. Nimm erst etwas weg oder vergrößere den Raum.")
+    nahe = None
+    if isinstance(pos, (list, tuple)) and len(pos) >= 2:
+        nahe = [float(pos[0]), float(pos[1])]
+    elif w:
+        md = _sim_d(W, w["id"])
+        nahe = [md["x"] + .5, md["y"] + .5] if md and not (m and m[6].get("rand")) else None
+    elif z and z["art"] == "bad":
+        r = next((_sim_d(W, i) for i in z.get("req") or []), None)
+        nahe = [r["x"] + 1, r["y"] + 1] if r else None
+    if w:
+        _sim_remove(s, w["id"])
+    if z:
+        for i in z.get("req") or []:
+            _sim_remove(s, i)
+    d = _ph_neues(W, m[0] if m and w is None and len(low.split()) < 2 and z else n, nahe)
+    if not d:
+        raise RuntimeError(f"Für {n} ist kein Platz. Vergrößere den Raum oder nimm etwas weg.")
+    if nahe and pos and not d.get("wand") and not _sim_belegt(W, round(nahe[0] - d["b"] / 2), round(nahe[1] - d["t"] / 2), d["b"], d["t"], 0):
+        x, y = round(nahe[0] - d["b"] / 2), round(nahe[1] - d["t"] / 2)
+        if 0 <= x <= W["w"] - d["b"] and 0 <= y <= W["h"] - d["t"]:
+            d.update({"x": x, "y": y})
+    d = _sim_add(s, d)
+    if W.get("marken") and not d.get("wand") and not d.get("flach"):
+        _sim_patch(s, d["id"], {"marke": [d["x"], d["y"]]})
+    _ph_ev(s, "pflege", f"Neu im Zimmer: {d['n']}.", hand="geben", objekt=d["id"], pos=[d["x"] + d["b"] / 2, d["y"] + d["t"] / 2, d.get("z") or 0])
+    _ph_merken(s, f"Das große Wesen hat mir {d['n']} hingestellt.")
+    if w:
+        w["status"], w["erf_t"] = "erfuellt", s["t"]
+        P["verstanden"] += 1
+        _ph_vertrauen(s, 6)
+        _ph_kennt(s, d["n"], 1, "hat sie sich selbst aus Pappe gewünscht")
+        _ph_heft(s, "verstanden", f"Wunsch erfüllt: Aus dem Pappmodell wurde ein echtes Stück ({d['n']}).")
+        _ph_ev(s, "verstanden", f"Wunsch erfüllt: {d['n']}.", objekt=d["id"])
+        _ph_reagieren(s, _ph_freude(s, f"läuft hin, fasst es an und springt vor Freude ({d['n']})", f"{d['n']}! Das große Wesen versteht mich!", d))
+        return f"Verstanden! {s['name']} hat sich {d['n']} gewünscht und freut sich."
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+        _ph_reagieren(s, _ph_freude(s, f"probiert es sofort aus und strahlt ({d['n']})", PH_ZEICHEN[z["art"]]["danke"], d))
+        return f"Richtig gedeutet: {d['n']}. {s['name']} freut sich."
+    mag = _ph_mag(s, d["n"])
+    off = next((x for x in _ph_offen(P) if not PH_ZEICHEN[x["art"]].get("ak")), None)
+    if off:
+        _ph_daneben(s, n, off, d)
+    if mag < -.25:
+        r = _ph_neues(dict(W, dinge=[o for o in W["dinge"] if o["id"] != d["id"]]), d["n"], [W["w"], W["h"]]) if not d.get("wand") and not d.get("flach") else None
+        _ph_kennt(s, d["n"], -1, "beiseitegeschoben")
+        _ph_reagieren(s, {"aktion": "schieben", "objekt": d["id"], "minuten": 6, "frei": f"schaut {d['n']} an, schüttelt den Kopf und schiebt es an den Rand", "gedanke": f"{d['n']}? Das brauche ich nicht.",
+                          "_pose": "schieben", "_ph": {"was": "weg", "ding": d["id"], "pos": [r["x"], r["y"]]} if r else {"was": "nichts"}})
+        return f"{d['n']} steht im Zimmer. {s['name']} scheint davon nichts zu halten."
+    _ph_kennt(s, d["n"], 1 if mag > .25 else 0, "neugierig angeschaut")
+    _ph_vertrauen(s, 1.5 if mag > .25 else .5)
+    _ph_reagieren(s, _ph_freude(s, f"geht einmal herum und fasst es an ({d['n']})", f"{d['n']}! Schön." if mag > .25 else f"Hm, {d['n']}. Warum nicht.", d))
+    return f"{d['n']} steht im Zimmer. {s['name']} schaut es sich an."
+
+
+def _ph_ak(s: dict, k: str) -> dict | None:
+    """Offenes Zeichen, das zu einer Pfleger-Aktion passt."""
+    return next((z for z in _ph_offen(_ph(s, True)) if PH_ZEICHEN[z["art"]].get("ak") == k), None)
+
+
+def ph_zimmer(s: dict, wer: str = "") -> str:
+    W = _sim_world(s)
+    if W.get("stufe") != "karton":
+        raise RuntimeError("Das ist schon ein richtiges Zimmer. Du kannst es vergrößern.")
+    for d in list(W["dinge"]):
+        if d["id"].startswith(("decke", "schale")):
+            _sim_remove(s, d["id"])
+    _ph_haus(s, stufe="zimmer", boden=SIM_WELTEN["puppenhaus"]["boden"], wand=SIM_WELTEN["puppenhaus"]["wand"])
+    for d in _ph_zimmer_dinge():
+        if d["id"] in ("bett", "tisch", "stuhl", "teppich", "fenster", "schale"):
+            _sim_add(s, d)
+    _ph_ev(s, "pflege", "Aus dem Karton wird ein richtiges Zimmer: Dielen, blaue Wände, Bett, Tisch, Stuhl und ein Fenster.", hand="zimmer")
+    _ph_merken(s, "Aus dem Karton ist ein richtiges Zimmer geworden.")
+    z = _ph_ak(s, "zimmer")
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    _ph_reagieren(s, _ph_freude(s, "läuft staunend durch das neue Zimmer und lässt sich aufs Bett fallen", PH_ZEICHEN["zimmer"]["danke"], _ph_hat(s, "bett")))
+    return f"{s['name']} hat jetzt ein richtiges Zimmer."
+
+
+def ph_putzen(s: dict) -> str:
+    """Zimmer ausräumen, putzen, einräumen. Ohne Markierungen steht danach etwas falsch, mit Markierungen alles genau richtig."""
+    P, W = _ph(s, True), _sim_world(s)
+    n = 0
+    for d in [d for d in W["dinge"] if d.get("muell")]:
+        n += 1
+        _sim_remove(s, d["id"])
+    s["statistik"]["aufgeraeumt"] = int(s["statistik"].get("aufgeraeumt") or 0) + n
+    M = [d for d in _ph_moebel(W) if d.get("rand") or _re.search(r"tisch|stuhl|sofa|sessel", d["n"].lower())]
+    if W.get("marken"):
+        k = 0
+        for d in M:
+            if d.get("marke") and [d["x"], d["y"]] != d["marke"]:
+                _sim_patch(s, d["id"], {"x": d["marke"][0], "y": d["marke"][1]})
+                k += 1
+        _ph_vertrauen(s, 3)
+        _ph_ev(s, "pflege", "Geputzt. Jedes Möbel steht wieder genau auf seiner Markierung.", hand="putzen")
+        _ph_reagieren(s, _ph_freude(s, "prüft die Markierungen und nickt zufrieden", "Alles genau da, wo es hingehört. Du hast es dir gemerkt."))
+        return f"Geputzt{f', {n} Krümel und Kram weg' if n else ''}. Alles steht auf den Markierungen."
+    alt = {}
+    for d in _random.sample(M, min(2, len(M))):
+        o = [d["x"], d["y"]]
+        for dx, dy in _random.sample([(1, 1), (-1, 1), (2, 0), (-2, 1), (0, 2), (1, 2), (0, 1), (1, 0), (-1, 0)], 9):
+            x, y = d["x"] + dx, d["y"] + dy
+            if 0 <= x <= W["w"] - d["b"] and 0 <= y <= W["h"] - d["t"] and not _sim_belegt(W, x, y, d["b"], d["t"], 0, d):
+                _sim_patch(s, d["id"], {"x": x, "y": y})
+                alt[d["id"]] = o
+                break
+    _ph_ev(s, "pflege", "Geputzt und wieder eingeräumt" + (", aber nicht alles steht, wo es vorher stand." if alt else "."), hand="putzen")
+    if alt:
+        nm = " und ".join((_sim_d(W, i) or {}).get("n", "") for i in alt)
+        _ph_reagieren(s, {"aktion": "schieben", "objekt": next(iter(alt)), "minuten": 10, "frei": f"schiebt {nm} dahin zurück, wo es vorher stand", "gedanke": "Nein, nein. Das stand woanders!", "_pose": "schieben",
+                          "_ph": {"was": "zurueck", "pos": alt}})
+    return f"Geputzt{f', {n} Krümel und Kram weg' if n else ''}." + (" Beim Einräumen stand etwas falsch. Schau, was sie tut." if alt else "")
+
+
+def ph_stellen(s: dict, ding: str, pos) -> str:
+    W = _sim_world(s)
+    d = _sim_ding_finden(W, ding)
+    if not d or d.get("requisit"):
+        raise RuntimeError(f"„{ding}“ finde ich im Zimmer nicht.")
+    if not isinstance(pos, (list, tuple)) and d.get("marke"):      # ohne Stelle: zurück auf das Klebeband
+        pos = [d["marke"][0] + d["b"] / 2, d["marke"][1] + d["t"] / 2]
+    if not isinstance(pos, (list, tuple)) or len(pos) < 2:
+        raise RuntimeError("Wohin? Tippe die Stelle im Zimmer an.")
+    x = max(0, min(W["w"] - d["b"], round(float(pos[0]) - d["b"] / 2)))
+    y = 0 if d.get("wand") else max(0, min(W["h"] - d["t"], round(float(pos[1]) - d["t"] / 2)))
+    if not d.get("wand") and not d.get("flach") and _sim_belegt(W, x, y, d["b"], d["t"], 0, d):
+        p = _sim_platz(W, d["b"], d["t"], [float(pos[0]), float(pos[1]), 0], ohne=d)
+        if not p:
+            raise RuntimeError("Dort ist kein Platz.")
+        x, y = p[0], p[1]
+    _ph(s, True)
+    m = d.get("marke")
+    _sim_patch(s, d["id"], {"x": x, "y": y})
+    _ph_ev(s, "pflege", f"{d['n']} umgestellt.", hand="stellen", objekt=d["id"], pos=[x + d["b"] / 2, y + d["t"] / 2, 0])
+    if m and [x, y] != m and abs(x - m[0]) + abs(y - m[1]) <= 2:      # knapp daneben: das war wohl ein Versehen
+        _ph_reagieren(s, {"aktion": "schieben", "objekt": d["id"], "minuten": 5, "frei": f"schiebt {d['n']} zurück auf die Markierung", "gedanke": "Dafür sind die Striche da.", "_pose": "schieben",
+                          "_ph": {"was": "zurueck", "pos": {d["id"]: m}}})
+        return f"{d['n']} steht neben der Markierung. {s['name']} rückt es zurecht."
+    if m:
+        _sim_patch(s, d["id"], {"marke": [x, y]})
+    return f"{d['n']} umgestellt."
+
+
+def ph_licht(s: dict, wie: str, wer: str = "") -> str:
+    k = str(wie or "").strip().lower()
+    k = {"an": "tag", "hell": "tag", "dunkel": "nacht", "automatisch": "auto", "uhr": "auto", "": "auto"}.get(k, k)
+    if k not in PH_LICHT:
+        raise RuntimeError("Licht: Tag, Abend, Nacht, aus oder automatisch.")
+    _ph(s, True)
+    _ph_haus(s, licht=k)
+    li = _ph_licht(s)
+    _ph_ev(s, "licht", f"Licht: {PH_LICHT[k]}.", hand="licht", licht=k)
+    z = _ph_ak(s, "licht_aus")
+    if z and li in ("nacht", "aus"):
+        _ph_verstanden(s, z, wer and wer + " hat")
+        s["figur"]["bis"] = s["t"]
+    elif s["figur"].get("aktion") == "schlafen" and li in ("tag", "abend"):
+        s["figur"]["bis"] = s["t"]
+    return f"Licht bei {s['name']}: {PH_LICHT[k]}."
+
+
+def ph_raum(s: dict, wer: str = "") -> str:
+    W = _sim_world(s)
+    if not W.get("haus"):
+        raise RuntimeError("Vergrößern geht nur im Puppenhaus.")
+    if W.get("stufe") == "karton":
+        raise RuntimeError("Mach aus dem Karton erst ein richtiges Zimmer.")
+    if W["w"] >= 26:
+        raise RuntimeError("Größer geht es auf dem Tisch nicht.")
+    P = _ph(s, True)
+    w0 = W["w"]
+    _ph_haus(s, w=w0 + 6)
+    _ph_ev(s, "pflege", "Ein zweites Zimmerteil wird angesetzt. Das Haus ist jetzt größer.", hand="raum", pos=[w0 + 3, W["h"] / 2, 0])
+    z = _ph_ak(s, "raum")
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    else:
+        P["fertig"] = P["fertig"] + (["platz"] if "platz" not in P["fertig"] else [])
+        _ph_vertrauen(s, 3)
+    _ph_reagieren(s, {**_ph_freude(s, "läuft in den neuen Teil und dreht sich im Kreis", PH_ZEICHEN["platz"]["danke"]), "_pos": [w0 + 3, W["h"] / 2, 0]})
+    return f"Das Haus von {s['name']} ist jetzt {W['w']} statt {w0} Blöcke breit."
+
+
+def ph_ball(s: dict, wer: str = "") -> str:
+    P, W = _ph(s, True), _sim_world(s)
+    ball = _ph_hat(s, r"\bball")
+    if not ball:
+        d = _ph_neues(W, "Ball", [W["w"] / 2, W["h"] - 3])
+        if not d:
+            raise RuntimeError("Für einen Ball ist kein Platz.")
+        ball = _sim_add(s, d)
+    z = _ph_ak(s, "ball")
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    tor = _ph_hat(s, r"\btor\b")
+    n = 5
+    tore = sum(1 for _ in range(n) if _random.random() < .5)
+    raus = _random.random() < .35
+    _ph_ev(s, "pflege", "Die große Hand geht ins Tor." if tor else "Die große Hand rollt den Ball herüber.", hand="ball", objekt=(tor or ball)["id"])
+    _ph_merken(s, "Das große Wesen spielt mit mir Ball.")
+    _ph_reagieren(s, {"aktion": "spielen", "objekt": ball["id"], "minuten": 14, "frei": "", "gedanke": "Fang ihn, wenn du kannst!" if tor else "Du spielst mit mir!", "_pose": "schuss",
+                      "_ev": {"ziel": tor["id"] if tor else "", "raus": raus, "tore": tore}, "_ph": {"was": "ball", "tore": tore, "gehalten": n - tore}})
+    return f"Du spielst mit {s['name']} Ball." + (" Einmal fliegt er aus dem Haus, du gibst ihn zurück." if raus else "")
+
+
+def ph_mitessen(s: dict, wer: str = "") -> str:
+    P = _ph(s, True)
+    ti = _ph_hat(s, r"tisch")
+    if not ti:
+        raise RuntimeError("Dafür braucht es einen Tisch im Zimmer.")
+    z = _ph_ak(s, "mitessen")
+    scheu = P["vertrauen"] < 25 and not z
+    req = (z or {}).get("req") or []
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    _ph_ev(s, "pflege", "Der große Pfleger setzt sich dazu und isst einen Apfel.", hand="mitessen", objekt=ti["id"])
+    _ph_merken(s, "Das große Wesen hat sich zum Essen zu mir gesetzt.")
+    st = _ph_hat(s, r"stuhl")
+    _ph_reagieren(s, {"aktion": "mitessen", "objekt": (st or ti)["id"], "minuten": 25, "frei": "isst mit etwas Abstand und schaut immer wieder hoch" if scheu else "isst zusammen mit dir am Tisch",
+                      "gedanke": "Es ist riesig. Aber es tut mir nichts." if scheu else "Zusammen schmeckt es besser.", "_pose": "sitzen", "_ph": {"was": "gemeinsam", "req": req}})
+    return f"Du isst mit {s['name']} zusammen."
+
+
+def ph_einrichten(s: dict, wer: str = "") -> str:
+    """Möbel so stellen, wie das kleine Papp-Zimmer es zeigt."""
+    P, W = _ph(s, True), _sim_world(s)
+    dio = next((d for d in W["dinge"] if d.get("plan")), None)
+    if not dio:
+        raise RuntimeError(f"{s['name']} hat noch kein kleines Zimmer aus Pappe gebaut, nach dem du einrichten kannst.")
+    n = 0
+    for i, p in dio["plan"].items():
+        d = _sim_d(W, i)
+        if d and [d["x"], d["y"]] != p:
+            _sim_patch(s, i, {"x": p[0], "y": p[1]})
+            n += 1
+    _sim_remove(s, dio["id"])
+    if W.get("marken"):
+        _ph_marken(s)
+    # was seit dem Modell dazukam und jetzt im Weg steht, rückt zur Seite
+    M = _ph_moebel(W)
+    for d in M:
+        if d["id"] not in dio["plan"] and _sim_belegt(W, d["x"], d["y"], d["b"], d["t"], 0, d):
+            p = _sim_platz(W, d["b"], d["t"], [d["x"], d["y"], 0], ohne=d)
+            if p:
+                _sim_patch(s, d["id"], {"x": p[0], "y": p[1]})
+    _ph_ev(s, "pflege", f"{n} Möbel stehen jetzt so wie im kleinen Modell.", hand="putzen")
+    z = _ph_ak(s, "einrichten")
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    P["fertig"] = P["fertig"] + ([] if "diorama" in P["fertig"] else ["diorama"])
+    _ph_reagieren(s, _ph_freude(s, "vergleicht alles mit dem Modell und umarmt den Finger der großen Hand", PH_ZEICHEN["diorama"]["danke"]))
+    return f"Eingerichtet wie im Modell ({n} Möbel)."
+
+
+PH_AKTION = {"zimmer": ph_zimmer, "raum": ph_raum, "ball": ph_ball, "mitessen": ph_mitessen, "einrichten": ph_einrichten}
+
+
+def ph_deuten(s: dict, zid: str, was: str, wer: str = "") -> str:
+    """Eine der drei Deutungen gewählt: die richtige löst das Zeichen, die falsche sieht man an der Reaktion."""
+    P = _ph(s, True)
+    z = next((z for z in _ph_offen(P) if z["id"] == zid or z["art"] == zid), None) or (_ph_offen(P)[-1] if not zid and _ph_offen(P) else None)
+    if not z:
+        raise RuntimeError("Dieses Zeichen ist schon geklärt.")
+    Z = PH_ZEICHEN[z["art"]]
+    if str(was).strip().lower() != Z["loes"].lower():
+        _ph_daneben(s, str(was)[:40], z)
+        _ph_reagieren(s, {"aktion": "ablehnen", "objekt": "", "minuten": 3, "frei": f"schüttelt den Kopf ({was})", "gedanke": "Nein, das meine ich nicht.", "_pose": "ablehnen", "_ph": {"was": "nichts"}})
+        return f"{was}? {s['name']} schüttelt den Kopf. Das war nicht gemeint."
+    ak = Z.get("ak")
+    if ak == "angebot":
+        return ph_angebot(s, "", wer)
+    if ak == "licht_aus":
+        return ph_licht(s, "aus" if _sim_world(s).get("licht") != "auto" else "nacht", wer)
+    if ak:
+        return PH_AKTION[ak](s, wer)
+    return ph_geben(s, Z["loes"].replace(" mit Wand", ""), None, wer)
+
+
+def ph_wunsch(s: dict, wid: str = "", ja: bool = True, wer: str = "") -> str:
+    P = _ph(s, True)
+    L = _ph_wuensche(P)
+    w = next((w for w in L if wid and (w["id"] == wid or wid.lower() in w["was"].lower())), None) or (L[0] if L and not wid else None)
+    if not w:
+        raise RuntimeError(f"{s['name']} hat gerade keinen offenen Wunsch.")
+    if ja:
+        return ph_geben(s, w["was"], None, wer)
+    w["status"] = "abgelehnt"
+    _sim_remove(s, w["id"])
+    _ph_vertrauen(s, -2)
+    _ph_ev(s, "falsch", f"Wunsch abgelehnt: {w['was']}.")
+    _ph_reagieren(s, {"aktion": "ablehnen", "objekt": "", "minuten": 5, "frei": "lässt den Kopf hängen", "gedanke": "Schade.", "_pose": "traurig", "_ph": {"was": "nichts"}})
+    return f"Modell weggenommen. {s['name']} ist ein bisschen enttäuscht."
+
+
+def ph_auto(s: dict, an: bool) -> str:
+    P = _ph(s, True)
+    P["auto"] = bool(an)
+    P["_auto_t"] = float(s["t"])
+    _sim_log(s, {"typ": "system", "text": "Jarvis kümmert sich ab jetzt selbst." if an else "Jarvis schaut nur noch zu. Der Pfleger bist wieder du."})
+    return f"Ich kümmere mich jetzt selbst um {s['name']}." if an else f"Gut, um {s['name']} kümmerst du dich wieder selbst."
+
+
+def _ph_auto_schritt(s: dict) -> None:
+    """„Jarvis pflegt selbst“: beobachtet mit etwas Abstand und handelt. Zeichen, die er noch nie verstanden hat, muss er raten."""
+    P = s["pflege"]
+    if not P.get("auto") or s["t"] - float(P.get("_auto_t") or 0) < 7 or P["reaktion"] or s.get("gefahr"):
+        return
+    W = _sim_world(s)
+    P["_auto_t"] = float(s["t"])
+    sag = lambda x: _sim_log(s, {"typ": "system", "text": "Jarvis: " + x})   # noqa: E731
+    z = next((z for z in _ph_offen(P) if s["t"] - z["t"] >= 5), None)
+    if z:
+        Z, weiss = PH_ZEICHEN[z["art"]], (_kv_get("sim_ph_wissen", {}) or {}).get(z["art"])
+        wahl = Z["loes"] if weiss else _random.choice([o for o in z["auswahl"] if o not in (z.get("raus") or [])] or [Z["loes"]])
+        sag(f"Sie {Z['text']}. " + (f"Das kenne ich: {wahl}." if weiss else f"Das sehe ich zum ersten Mal. Ich versuche: {wahl}."))
+        ph_deuten(s, z["id"], wahl, "Jarvis")
+        return
+    w = next((w for w in _ph_wuensche(P) if s["t"] - w["t"] >= 8), None)
+    if w:
+        sag(f"Das Pappmodell sieht aus wie: {w['was']}. Das bekommt sie jetzt in echt.")
+        ph_wunsch(s, w["id"], True, "Jarvis")
+        return
+    if sum(1 for d in W["dinge"] if d.get("muell")) >= 5 and _ph_uhr(s) > 9:
+        sag("Hier liegt einiges herum, ich putze.")
+        ph_putzen(s)
+    elif s["figur"].get("kat") == "warten" and s["t"] - float(P.get("_auto_spiel") or -999) > 420 and P["vertrauen"] > 30 and 9 < _ph_uhr(s) < 20:
+        P["_auto_spiel"] = float(s["t"])
+        sag("Ihr ist langweilig, ich spiele mit ihr.")
+        ph_ball(s)
+
+
+def _ph_tick(s: dict, dm: float) -> None:
+    P = s.get("pflege")
+    if not P or dm <= 0:
+        return
+    schlaf = s["figur"].get("aktion") == "schlafen"
+    P["hunger"] = min(100.0, P["hunger"] + (3 if schlaf else 9) * dm / 60)
+    if P["hunger"] >= 90:
+        s["werte"]["stimmung"] = max(0.0, s["werte"]["stimmung"] - 4 * dm / 60)
+    _ph_auto_schritt(s)
+
+
+def _ph_prompt(s: dict) -> str:
+    """Zusatz für das Sprachmodell: wo sie wohnt, was sie mag, wie sie sich verständlich macht."""
+    P = s.get("pflege")
+    if not P:
+        return ""
+    L = sorted(PH_ESSEN, key=lambda n: _ph_mag(s, n))
+    off = [f"du hast gezeigt: {PH_ZEICHEN[z['art']]['loes']}" for z in _ph_offen(P)] + [f"Pappmodell {w['was']}" for w in _ph_wuensche(P)]
+    return ("\nDu wohnst in einem kleinen, vorne offenen Haus auf dem Tisch eines riesigen Wesens, deines Pflegers. Es versteht deine Sprache nicht. "
+            "Es beobachtet dich und stellt dir Dinge hin. Wünschst du dir etwas, das es hier nicht gibt, nenne es in \"wunsch\" (ein Gegenstand, z. B. \"Sofa\"): "
+            f"dann baust du davon ein Pappmodell. Du vertraust dem Wesen zu {P['vertrauen']:.0f} von 100. Du isst gern {', '.join(L[-3:])}, du magst nicht {', '.join(L[:3])}."
+            + (f" Noch offen: {'; '.join(off)}." if off else ""))
+
+
+def ph_karte(s: dict) -> dict | None:
+    """Was das HUD zeigt: nur Beobachtetes, die verborgenen Vorlieben nicht."""
+    P = s.get("pflege")
+    if not P:
+        return None
+    tv = next((d["tv"] for d in _sim_world(s)["dinge"] if d.get("tv") is not None and not d.get("modell")), None)
+    return {"auto": P["auto"], "vertrauen": round(P["vertrauen"]), "hunger": round(P["hunger"]), "kennt": P["kennt"], "verstanden": P["verstanden"], "falsch": P["falsch"], "tore": P["tore"],
+            "gehalten": P["gehalten"], "zeichen": [{k: z.get(k) for k in ("id", "art", "t", "n", "text", "auswahl", "raus")} for z in _ph_offen(P)],
+            "wuensche": [{k: w.get(k) for k in ("id", "was", "t")} for w in _ph_wuensche(P)], "heft": P["heft"][-60:], "licht": _sim_world(s).get("licht") or "auto", "licht_jetzt": _ph_licht(s),
+            "tv": dict(tv, name=PH_KANAL[tv["kanal"]]) if tv else None, "kanaele": PH_KANAL, "marken": bool(_sim_world(s).get("marken")), "stufe": _sim_world(s).get("stufe") or "",
+            "diorama": any(d.get("plan") for d in _sim_world(s)["dinge"]), "essen": PH_ESSEN, "breite": _sim_world(s)["w"]}
+
+
+def ph_text(s: dict) -> str:
+    """Beobachtungsheft in Sätzen (Sprache, Auswertung, Gehirn)."""
+    P = s.get("pflege")
+    if not P:
+        return ""
+    ja = [n for n, k in P["kennt"].items() if k["mag"] > 0]
+    nein = [n for n, k in P["kennt"].items() if k["mag"] < 0]
+    gel = [PH_ZEICHEN[k]["loes"] for k in P["fertig"] if k in PH_ZEICHEN and k != "hunger"]
+    return "; ".join(x for x in [f"mag {', '.join(ja[-8:])}" if ja else "", f"mag nicht {', '.join(nein[-8:])}" if nein else "", f"verstandene Zeichen: {', '.join(gel)}" if gel else "",
+                                 f"Vertrauen {P['vertrauen']:.0f} von 100"] if x)
+
+
+def ph_offen_text(s: dict) -> str:
+    P = _ph(s, True)
+    L = [f"Sie {z['text']}. Mögliche Deutungen: {', '.join(o for o in z['auswahl'] if o not in (z.get('raus') or []))}." for z in _ph_offen(P)] \
+        + [f"Sie hat ein Pappmodell gebaut: {w['was']}." for w in _ph_wuensche(P)]
+    return " ".join(L) or "Gerade zeigt sie nichts Besonderes."
+
+
+def ph_tun(s: dict, d: dict) -> str:
+    """Eine Pfleger-Aktion (Fenster, Sprache, Werkzeug)."""
+    was = str(d.get("was") or "").strip().lower()
+    if s.get("status") == "fertig" and was not in ("heft", "offen"):
+        raise RuntimeError(f"{s['name']} ist schon beendet.")
+    if _sim_world(s).get("art") == "seite":
+        raise RuntimeError("In einer Welt von der Seite geht das nicht. Starte dafür ein Puppenhaus.")
+    n = d.get("name") if d.get("name") not in (None, "") else d.get("text") or ""
+    neu = s.get("pflege") is None
+    _ph(s, True)
+    if was == "angebot":
+        r = ph_angebot(s, n)
+    elif was == "geben":
+        r = ph_geben(s, str(n), d.get("pos"))
+    elif was == "deuten":
+        r = ph_deuten(s, str(d.get("id_z") or d.get("ding") or ""), str(n))
+    elif was in ("wunsch", "wunsch_nein"):
+        r = ph_wunsch(s, str(d.get("ding") or n or ""), was == "wunsch")
+    elif was == "putzen":
+        r = ph_putzen(s)
+    elif was == "stellen":
+        r = ph_stellen(s, str(d.get("ding") or ""), d.get("pos"))
+    elif was == "licht":
+        r = ph_licht(s, str(n))
+    elif was == "tv":
+        k = str(n).strip().lower()
+        r = _ph_tv(s, None if k not in ("an", "aus") else k == "an", None if k in ("an", "aus") else k or -1)
+        if s["figur"].get("aktion") not in ("schlafen", "essen"):
+            _ph_reagieren(s, {"aktion": "anschauen", "objekt": next(x["id"] for x in _sim_world(s)["dinge"] if x.get("tv") is not None and not x.get("modell")), "minuten": 25, "gedanke": "Was läuft denn da?",
+                              "_pose": "schauen", "_ph": {"was": "nichts"}} if k != "aus" else None)
+    elif was in PH_AKTION:
+        r = PH_AKTION[was](s)
+    elif was == "auto":
+        r = ph_auto(s, str(n).lower() not in ("aus", "nein", "false", "0"))
+    elif was == "heft":
+        r = f"{s['name']}: {ph_text(s)}. {ph_offen_text(s)}"
+    elif was == "offen":
+        r = f"{s['name']}: {ph_offen_text(s)}"
+    else:
+        raise RuntimeError("Das kenne ich nicht. Möglich: anbieten, geben, deuten, Wunsch erfüllen, putzen, Licht, Fernseher, Raum vergrößern, Ball, zusammen essen, einrichten.")
+    if neu:
+        _ph_heft(s, "info", "Ab hier wird beobachtet.")
+    return r
+
+
 # --- HTTP ---
 @app.get("/j/sim")
 async def sim_get_all():
@@ -61365,7 +62554,8 @@ async def sim_get_all():
     return JSONResponse({"sims": [sim_card(s) for s in ss], "versuche": sorted(vers.values(), key=lambda v: -(v["t"] or 0)), "max": SIM_MAX,
                          "welten": {**{k: v["name"] for k, v in SIM_WELTEN.items()}, "leer": "Leere Welt (nur meine Dinge)",
                                     **{"w:" + W["id"]: f"★ {W['name']} ({SIM_ARTEN[W['art']]}, {W['w']})" for W in sim_welten_list()}},
-                         "eigene_welten": {"w:" + W["id"]: {"art": W["art"], "w": W["w"]} for W in sim_welten_list()}, "charaktere": {k: v[0] for k, v in SIM_CHARAKTER.items()},
+                         "eigene_welten": {**{k: {"art": "oben", "w": SIM_WELTEN[k]["w"], "haus": True} for k in PH_WELTEN},
+                                           **{"w:" + W["id"]: {"art": W["art"], "w": W["w"]} for W in sim_welten_list()}}, "charaktere": {k: v[0] for k, v in SIM_CHARAKTER.items()},
                          "arten": SIM_ARTEN, "groesse": SIM_GROESSE,
                          "tempi": {k: v[1] for k, v in SIM_TEMPO.items()}, "vorlagen": SIM_VORLAGEN,
                          "aktionen": {k: {"kat": v[0], "text": v[4]} for k, v in SIM_AKT.items()},
@@ -61480,6 +62670,12 @@ async def sim_post(request: Request):
                 msgs.append(sim_gott(s, str(d.get("was") or ""), str(d.get("ding") or ""), str(d.get("name") or ""), d.get("n"), str(d.get("text") or ""), d.get("pos")))
                 _sim_save(s)
             return JSONResponse({"ok": True, "meldung": msgs[0] if len(msgs) == 1 else f"{len(msgs)} Simulationen: {msgs[0]}", "inventar": ss[0].get("inventar") or {}})
+        if a == "pflege":
+            msgs = []
+            for s in ss:
+                msgs.append(ph_tun(s, d))
+                _sim_save(s)
+            return JSONResponse({"ok": True, "meldung": msgs[0], "pflege": ph_karte(ss[0])})
         if a == "rucksack":
             m = sim_rucksack(ss[0], str(d.get("op") or ""), str(d.get("was") or ""), d.get("n"), str(d.get("neu") or ""), d.get("pos"))
             _sim_save(ss[0])
@@ -61607,7 +62803,7 @@ def _sim_cfg_from(a: dict) -> dict:
         v = SIM_VORLAGEN[a["vorlage"]]
         cfg["befehle"] = cfg["befehle"] or ([v["befehl"]] if v["befehl"] else [])
         cfg["plan"] = v.get("plan") or []
-        for k in ("charakter", "gefuehle"):
+        for k in ("charakter", "gefuehle", "welt"):
             if v.get(k):
                 cfg[k] = v[k]
     return cfg
@@ -61615,6 +62811,7 @@ def _sim_cfg_from(a: dict) -> dict:
 
 @_tool("sim_starten", "Simulationen: kleine abgeschlossene KIs in einer eigenen Welt starten (zum Beobachten, z. B. wann einer KI ohne Aufgabe langweilig wird). "
        "anzahl 1–32, befehl (leer = keine Aufgabe), welt zimmer|werkstatt|garten oder Name einer eigenen Welt aus dem Welt-Designer, gehirn ki|regeln, gefuehle true|false|haelfte, "
+       "welt puppenhaus|karton = kleiner Mensch im offenen Haus, der Nutzer ist sein Pfleger (Werkzeuge sim_pflege, sim_heft), "
        "charakter neutral|neugierig|faul|ordentlich|verspielt|gruebler|kaempferisch|gemischt, art oben|seite|raum, groesse (Blöcke), spielwerte, gefahren, gemeinsam, tempo echtzeit|langsam|normal|schnell|sehr_schnell|max, dauer_std (0 = unbegrenzt), "
        "vorlage langeweile|eine_aufgabe|spaeter|vergleich|mit_ohne_gefuehle",
        {"anzahl": ("ganz", False, "1–32"), "befehl": ("text", False, "leer = keine Aufgabe"), "welt": ("text", False, ""), "gehirn": ("text", False, ""),
@@ -61650,7 +62847,7 @@ async def _t_sim_starten(a, ctx):
         extra.append(f"{len(c0['plan'])} Befehl{'e' if len(c0['plan']) != 1 else ''} im Zeitplan")
     return {"meldung": f"{len(ss)} Simulation{'en laufen' if len(ss) != 1 else ' läuft'} ({_sim_world(ss[0])['name']}, {', '.join(extra)}, "
                        f"{'Befehl: ' + b[0] if b else 'ohne Aufgabe'}). Ich zeige sie in der Monitorwand.",
-            "_client": {"sim": {"wand": True, "versuch": ss[0]["versuch"]}}}
+            "_client": {"sim": {"wand": True, "versuch": ss[0]["versuch"], **({"ansicht": "haus"} if all(_sim_world(s).get("haus") for s in ss) else {})}}}
 
 
 @_tool("sim_status", "Simulationen: wie laufen sie, was macht jede KI gerade, wann wurde ihr langweilig / hat sie sich selbst beschäftigt",
@@ -61743,19 +62940,19 @@ async def _t_sim_steuern(a, ctx):
 
 @_tool("sim_zeigen", "Simulationen im Fenster zeigen: ansicht 2d|3d|text, zeitraffer true, wand true (alle in die Monitorwand), sim = Nummer/Name, "
        "fenster ja = Fenster „Simulationen“ zum Einrichten (Neu/Läuft/Auswertung)",
-       {"sim": ("text", False, ""), "ansicht": ("text", False, "2d|3d|text"), "zeitraffer": ("text", False, ""), "wand": ("text", False, ""),
+       {"sim": ("text", False, ""), "ansicht": ("text", False, "2d|3d|haus|text (haus = Puppenhaus)"), "zeitraffer": ("text", False, ""), "wand": ("text", False, ""),
         "fenster": ("text", False, "ja = Fenster Simulationen zum Einrichten öffnen")}, "lesen", group=_SIMG)
 async def _t_sim_zeigen(a, ctx):
     if str(a.get("fenster") or "").lower() in ("1", "true", "ja"):
         return {"meldung": "Ich öffne die Simulationen.", "_client": {"sim": {"fenster": True}}}
     ss = sim_find(str(a.get("sim") or "")) if a.get("sim") else []
     ans = str(a.get("ansicht") or "").lower().replace(" ", "")
-    ans = "3d" if "3" in ans else "text" if "text" in ans or "protokoll" in ans else "2d" if "2" in ans else ""
+    ans = "haus" if "haus" in ans else "3d" if "3" in ans else "text" if "text" in ans or "protokoll" in ans else "2d" if "2" in ans else ""
     zr = str(a.get("zeitraffer") or "").lower() in ("1", "true", "ja", "an")
     c = {"ids": [s["id"] for s in ss], "ansicht": ans, "zeitraffer": zr, "wand": not ss or str(a.get("wand") or "").lower() in ("1", "true", "ja")}
     if not ss and a.get("sim"):
         return {"fehler": "Diese Simulation finde ich nicht."}
-    return {"meldung": ("Zeitraffer von " if zr else "Ich zeige ") + (ss[0]["name"] if len(ss) == 1 else "die Simulationen") + (" in 3D." if ans == "3d" else "."),
+    return {"meldung": ("Zeitraffer von " if zr else "Ich zeige ") + (ss[0]["name"] if len(ss) == 1 else "die Simulationen") + (" in 3D." if ans == "3d" else " als Puppenhaus." if ans == "haus" else "."),
             "_client": {"sim": c}}
 
 
@@ -61873,6 +63070,50 @@ def _sim_pick(a: dict, laufend: bool = True) -> list[dict]:
     if laufend:
         ss = [s for s in ss if s.get("status") != "fertig"]
     return ss
+
+
+def _ph_pick(a: dict) -> list[dict]:
+    """Gemeinte Simulation(en) für den Pfleger: ohne Angabe die laufende im Puppenhaus (nur wenn eindeutig)."""
+    ss = _sim_pick(a)
+    if str(a.get("sim") or "").strip():
+        return ss
+    haus = [s for s in ss if s.get("pflege")] or ss
+    if len(haus) > 1:
+        raise RuntimeError("Welche Simulation? Sag zum Beispiel „bei Sim 1“.")
+    return haus
+
+
+@_tool("sim_pflege", "Simulationen im Puppenhaus pflegen (der Nutzer ist der große Pfleger, die Sim-KI zeigt Zeichen und baut Pappmodelle als Wünsche). "
+       "was: angebot (name = Essen, Komma-Liste, leer = Vorschlag) | geben (name = Möbel/Gegenstand ins Zimmer stellen) | deuten (name = Deutung des offenen Zeichens) | "
+       "wunsch (Pappmodell echt machen) | wunsch_nein | putzen | licht (name tag|abend|nacht|aus|auto) | tv (name an|aus|Kanal) | raum (vergrößern) | zimmer (aus dem Karton ein Zimmer machen) | "
+       "ball (mitspielen) | mitessen | einrichten (nach dem kleinen Papp-Zimmer) | auto (name an|aus: Jarvis pflegt selbst)",
+       {"sim": ("text", False, "Nummer/Name, leer = die laufende im Puppenhaus"), "was": ("text", True, ""), "name": ("text", False, "")}, "normal", group=_SIMG)
+async def _t_sim_pflege(a, ctx):
+    try:
+        ss = _ph_pick(a)
+        if not ss:
+            return {"fehler": "Gerade läuft keine Simulation. Sag „Starte ein Puppenhaus“."}
+        out = []
+        for s in ss[:SIM_MAX]:
+            out.append(ph_tun(s, {"was": a.get("was"), "name": a.get("name")}))
+            _sim_save(s)
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"meldung": out[0] if len(out) == 1 else f"{len(out)} Simulationen: {out[0]}"}
+
+
+@_tool("sim_heft", "Beobachtungsheft einer Simulation im Puppenhaus: was sie mag und nicht mag, welche Zeichen und Wünsche gerade offen sind, Vertrauen",
+       {"sim": ("text", False, "Nummer/Name, leer = die laufende im Puppenhaus"), "nur_offen": ("text", False, "ja = nur was sie gerade braucht")}, "lesen", group=_SIMG)
+async def _t_sim_heft(a, ctx):
+    try:
+        ss = _ph_pick(a)
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    ss = [s for s in ss if s.get("pflege")]
+    if not ss:
+        return {"fehler": "Über diese Simulation gibt es noch kein Beobachtungsheft. Biete ihr etwas an oder starte ein Puppenhaus."}
+    w = "offen" if str(a.get("nur_offen") or "").lower() in ("ja", "1", "true") else "heft"
+    return {"meldung": " ".join(ph_tun(s, {"was": w}) for s in ss[:6])[:1500]}
 
 
 @_tool("sim_tempo", "Simulationen schneller/langsamer stellen. tempo: echtzeit|langsam|normal|schnell|sehr_schnell|max oder schneller|langsamer. "
@@ -62222,8 +63463,93 @@ def _sim_nl_gott(t: str):
     return "sim_gott", a
 
 
+_PH_ESSEN_RX = _re.compile(r"\b(?:" + "|".join(e.lower()[:5] for e in PH_ESSEN if len(e) > 2) + r"|eier|ei(?!\w)|birne|keks|salat|pizza|reis|milch|joghurt|obst|gemüse|kartoffel|zwiebel|pilz)\w*", _re.I)
+
+
+def _sim_nl_pflege(t: str) -> tuple[str, dict] | None:
+    """Pfleger im Puppenhaus per Sprache („Biete Sim 1 Apfel, Gurke und Karotte an“, „Mach bei Sim 1 das Licht aus“, „Was mag Sim 1?“,
+    „Erfüll Sim 1 den Wunsch“, „Vergrößere das Puppenhaus“, „Kümmere dich um Sim 1“). Befehle an die KI („Sag Sim 1: …“) bleiben Befehle."""
+    low = t.lower()
+    if not _re.search(_SIM_W + r"|puppenhaus", low) or _re.search(r"rucksack|inventar|\bbefehl\b|auftrag", low):
+        return None
+    if _re.search(r"^\s*(?:jarvis[\s,]*)?(?:start|beginn)\w*\b.{0,25}\b(?:puppenhaus|karton)\b", low) and not _re.search(_SIM_W, low):
+        a = {"welt": "karton" if "karton" in low else "puppenhaus", "anzahl": 1}
+        a.update({k: v for k, v in _sim_nl_attrs(low, t).items() if k in ("charakter", "modell", "gehirn")})
+        return "sim_starten", a
+    if _sim_is_start(t):
+        return None
+    mm = _re.search(r"(?:simulation|sim)\s*(\d{1,2})", t, _re.I)
+    sim = mm.group(1) if mm else "alle" if _re.search(r"\balle[n]?\s+(?:simulation|sim)", low) else ""
+    P = lambda was, name="": ("sim_pflege", {"sim": sim, "was": was, **({"name": name} if name else {})})   # noqa: E731
+    k = _re.sub(r"\b(?:bei|von|für|fuer|mit|in|im|der|dem)?\s*(?:\b(?:der|dem|den)\s+)?(?:simulation(?:en)?|sims?)\b\s*\d{0,2}|\b(?:im|in dem|das|vom|dem)?\s*puppenhaus\b", " ", t, flags=_re.I)
+    k = _re.sub(r"\s+", " ", k).strip(" .!?")
+    kl = k.lower()
+    frage = _re.match(r"^(?:jarvis[\s,]*)?(?:was|welche\w*|wie|zeig)\b", kl)
+    if frage:
+        if _re.search(r"\bwas\b.*\b(mag|isst|gelernt|weißt|weisst)\b|beobachtungsheft|beobachtung|vertrau", low):
+            return "sim_heft", {"sim": sim}
+        if _re.search(r"\bwas\b.*\b(braucht|will|möchte|moechte|wünscht|wuenscht|zeigt|meint|fehlt)\b", low):
+            return "sim_heft", {"sim": sim, "nur_offen": "ja"}
+        return None
+    if _re.match(r"^\s*(?:jarvis[\s,]*)?(?:gib|sag)\b.*(?:simulation|sim)\s*\d{0,2}\s*:", low):
+        return None
+    if _re.search(r"kümmer\w* dich|kuemmer\w* dich|\bpfleg\w*|versorg\w*", low):
+        return P("auto", "aus" if _re.search(r"nicht mehr|hör auf|hoer auf|stopp|ich .*selbst|selber", low) and not _re.search(r"du .*selbst", low) and "dich" not in low or _re.search(r"nicht mehr|hör auf|hoer auf", low) else "an")
+    if _re.search(r"\blicht\b|\bbeleuchtung\b", low):
+        for rx, v in ((r"automat|nach der uhr", "auto"), (r"\babend|gedimmt|dimm", "abend"), (r"\bnacht", "nacht"), (r"\baus\b|lösch|dunkel", "aus"), (r"\ban\b|\bein\b|\btag\b|hell", "tag")):
+            if _re.search(rx, kl):
+                return P("licht", v)
+    if _re.search(r"fernseh|\btv\b|programm|\bkanal\b", low) and _re.search(r"schalt|\ban\b|\baus\b|\bein\b|kanal|programm|zeig", kl) and not _re.search(r"\b(?:stell|gib|schenk|bring)", kl):
+        kn = next((c for c in PH_KANAL if c.lower()[:6] in kl), "")
+        return P("tv", kn or ("aus" if _re.search(r"\baus\b", kl) else "weiter" if _re.search(r"nächst|anderes|um\b|wechsel", kl) else "an"))
+    if _re.search(r"erfüll|erfuell|\bwunsch|pappmodell", low):
+        if _re.search(r"ablehn|nicht erfüll|kein\w* wunsch|weg", low):
+            return P("wunsch_nein")
+        nm = _sim_nl_ding(k)
+        return P("wunsch", nm if nm and not _re.search(r"wunsch|modell|erfüll|mach|bau", nm, _re.I) else "")
+    if _re.search(r"nach (?:dem|ihrem|seinem) (?:kleinen )?(?:modell|plan)|einricht", low) and _re.search(r"richt|stell|räum", low):
+        return P("einrichten")
+    if _re.search(r"richtiges zimmer|aus dem karton", low):
+        return P("zimmer")
+    if _re.search(r"vergrößer|vergroesser|größer|groesser|anbau|erweiter|mehr platz", low) and not _re.search(r"\bwelt\b", low):
+        return P("raum")
+    if _re.search(r"(?:mach|mache)\b.*\bsauber|\bputz|staubsaug|\bräum\w*\b.*\bauf\b", low):
+        return P("putzen")
+    if _re.search(r"\b(?:spiel|kick)\w*\b.*\bmit\s+(?:der\s+)?(?:simulation|sim)|geh ins tor|\bball\b.*\bspiel", low):
+        return P("ball")
+    if _re.search(r"\b(?:iss|ess\w*)\b.*\b(?:mit|zusammen)\b|setz dich .*(?:simulation|sim|tisch)", low):
+        return P("mitessen")
+    essen = list(dict.fromkeys(m.group(0) for m in _PH_ESSEN_RX.finditer(k)))
+    if _re.search(r"\bbiet\w*|\banbieten|\bfütter\w*|\bfuetter\w*|zu essen|tablett|\bfrühstück|\babendessen", low):
+        liste = _re.sub(r"^(?:jarvis[\s,]*)?(?:bitte\s+)?(?:biete?|fütter\w*|fuetter\w*|gib|bring|stell)\s*", "", k, flags=_re.I)
+        liste = _re.sub(r"\s+an$|\bzu essen\b|\b(?:etwas|was)\b|\bessen\b|\bauf (?:dem|einem|das) tablett\b|^\s*mit\s+", " ", liste, flags=_re.I).strip(" ,")
+        return P("angebot", ", ".join(essen) if essen and len(essen) >= liste.count(",") + 1 else liste)
+    if _re.search(r"\b(?:gib|schenk\w*|stell\w*|bring\w*|bau)\b", low):
+        zahl = _re.search(r"\b(?:\d+|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)\b", kl)
+        if essen and not zahl:
+            return P("angebot", ", ".join(essen))
+        nm = _sim_nl_ding(k)
+        if nm and not zahl and _ph_m(nm) and not _re.search(r"\bbau\b", low):
+            return P("geben", nm)
+    return None
+
+
+def _ph_nl_gilt(r: tuple) -> bool:
+    """„Gib Sim 1 einen Apfel“, „Stell Sim 1 ein Sofa hin“, „Räum bei Sim 1 auf“ gelten nur im Puppenhaus als Pflege, sonst wie bisher."""
+    if r[0] != "sim_pflege" or r[1]["was"] in ("auto",):
+        return True
+    ss = _sim_pick({"sim": r[1].get("sim") or ""})
+    return any(s.get("pflege") for s in ss) or r[1]["was"] in ("raum", "licht", "ball", "mitessen", "tv", "einrichten", "zimmer", "wunsch") or (r[1]["was"] == "angebot" and not ss)
+
+
 def sim_nl(text: str) -> tuple[str, dict] | None:
     t = (text or "").strip()
+    r = _sim_nl_pflege(t)
+    if r and _ph_nl_gilt(r):
+        return r
+    if _re.search(r"puppenhaus", t, _re.I) and _re.search(r"\b(zeig|öffne|oeffne)\b", t, _re.I) and not _re.search(_SIM_W, t, _re.I):
+        h = [s for s in sim_list() if (_sim_world(s).get("haus") or s.get("pflege")) and s.get("status") != "fertig"]
+        return "sim_zeigen", {"sim": h[0]["id"] if h else "", "ansicht": "haus", "wand": ""}
     if _re.search(_SIM_WELT_W, t, _re.I) and not _sim_is_start(t):
         r = _sim_nl_welt(t)
         if r:
@@ -62394,7 +63720,7 @@ def sim_nl(text: str) -> tuple[str, dict] | None:
     if m:
         low = t.lower()
         mm = _re.search(_SIM_W + r"\s*(\d{1,2})", t, _re.I)
-        return "sim_zeigen", {"sim": mm.group(1) if mm else "", "ansicht": "3d" if "3d" in low.replace(" ", "") else "text" if ("text" in low or "protokoll" in low) else "2d" if "2d" in low.replace(" ", "") else "",
+        return "sim_zeigen", {"sim": mm.group(1) if mm else "", "ansicht": "haus" if "puppenhaus" in low else "3d" if "3d" in low.replace(" ", "") else "text" if ("text" in low or "protokoll" in low) else "2d" if "2d" in low.replace(" ", "") else "",
                               "zeitraffer": "ja" if "zeitraffer" in low else "", "wand": "ja" if not mm else ""}
     return None
 

@@ -130,6 +130,8 @@ TESTS: list[dict] = [
     dict(name="Simulationen verändern ihre Welt (Bauen, Pflanzen, Ernten, Zeitraffer)",
          cmd=[["py", "tests/sim_welt_test.py"], ["node", "tests/simwelt_test.js"], ["node", "tests/simform_test.js"]], s=45),
     dict(name="Simulationen Gott-Modus (Eingreifen, Rucksack, Feuer, Sprache)", cmd=[["py", "tests/sim_gott_test.py"]], s=32),
+    dict(name="Simulationen Puppenhaus (Zeichen deuten, Pappmodelle, Tablett, Licht, Fernseher, Ball, Heft, Ansicht Haus)",
+         cmd=[["py", "tests/sim_haus_test.py"], ["node", "tests/simhaus_test.js"]], s=15),
     dict(name="Listen schön (Aufzählungen im Fließtext werden echte Listen)", cmd=[["node", "tests/jlist_test.js"]], s=1),
     dict(name="Vorlesen beim Bilden (erster Satz sofort, nächste Sätze werden parallel gebaut)", cmd=[["node", "tests/vorlesen_test.js"]], s=2),
     dict(name="Kein rotes Fehler-Popup während des Server-Updates (echte Fehler bleiben)", cmd=[["node", "tests/update_popup_test.js"]], s=5),
