@@ -106,7 +106,7 @@ async def main():
         x = (await c.post("/j/confirm", json={"id": r["confirm"]["id"], "yes": True})).json()
         check(x.get("ok") and getan[-1] == "pc", "Knopf „Ja“ im Fenster geht")
 
-        # Brücke vom Bot-Server
+        # Brücke vom Botserver
         s = h._secrets_load()
         s["discord_server"] = {"url": "http://bot", "key": KEY, "an": True}
         h._secrets_save(s)
@@ -124,9 +124,9 @@ async def main():
         check(getan == ["Frage direkt B"], "Brücke: eigenes „Ja“ gilt")
         getan.clear()
         x = await bruecke("Frage direkt alt")
-        check(not x.get("confirm") and "Bot-Server aktualisiert" in x.get("text", ""), "Alter Bot-Server ohne Person: Hinweis statt offener Rückfrage")
+        check(not x.get("confirm") and "Botserver aktualisiert" in x.get("text", ""), "Alter Botserver ohne Person: Hinweis statt offener Rückfrage")
         await bruecke("Ja")
-        check(getan == [] and not h._pending, "Alter Bot-Server: „Ja“ löst nichts aus, nichts bleibt offen")
+        check(getan == [] and not h._pending, "Alter Botserver: „Ja“ löst nichts aus, nichts bleibt offen")
 
 
 t0 = time.time()

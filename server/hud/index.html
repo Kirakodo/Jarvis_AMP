@@ -23508,7 +23508,7 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "gps", n: "Standort s
 const DCB = (() => {
   const E = s => escapeHtml(String(s ?? ""));
   const $$ = (q, r = document) => [...r.querySelectorAll(q)];
-  const TABS = [["bots", "Bots"], ["musik", "Musik"], ["automatik", "Automatik"], ["protokoll", "Protokoll"], ["neu", "Neuer Bot"], ["rechte", "Rechte & Gruppen"], ["fragen", "Fragen"], ["devsven", "devsven.de"], ["server", "Bot-Server"]];
+  const TABS = [["bots", "Bots"], ["musik", "Musik"], ["automatik", "Automatik"], ["protokoll", "Protokoll"], ["neu", "Neuer Bot"], ["rechte", "Rechte & Gruppen"], ["fragen", "Fragen"], ["devsven", "devsven.de"], ["server", "Botserver"]];
   const STUFE = ["aus", "Stufe 1", "Stufe 2"];
   const S = { d: null, tab: "bots", bot: "", gid: "", sp: null, edit: null, au: null, auBot: "", ab: "", ak: "", pf: "", re: null };
   const get = async () => { try { return await (await fetch("/j/discord", { cache: "no-store" })).json(); } catch { return { bots: [], fehler: "Server nicht erreichbar." }; } };
@@ -23907,25 +23907,25 @@ const DCB = (() => {
     const v = (S.d || {}).botserver || {};
     const on = v.extern, st = on ? (v.online === false ? '<span class="dv-pill bad">nicht erreichbar</span>' : '<span class="dv-pill ok">Bots laufen dort</span>')
       : v.verbunden ? '<span class="dv-pill mid">verbunden, Bots noch in Jarvis</span>' : '<span class="dv-pill">nicht verbunden</span>';
-    B.innerHTML = `<div class="am-card"><h4>Bot-Server (eigene AMP-Instanz)</h4>
+    B.innerHTML = `<div class="am-card"><h4>Botserver (eigene AMP-Instanz)</h4>
         <div class="dx-stack">${st}${v.version ? ` <span class="dv-pill">Version ${E(String(v.version).slice(0, 7))}</span>` : ""}${v.ping ? ` <span class="dv-pill">zuletzt gemeldet ${ago(v.ping)}</span>` : ""}</div>
         ${v.fehler ? `<div class="bad" style="margin-top:4px">${E(v.fehler)}</div>` : ""}
-        <div class="hint" style="margin-top:6px">Auf dem Bot-Server laufen die Discord-Bots weiter, auch wenn Jarvis aus ist. Dieses Fenster, die Sprache und devsven.de steuern sie dann dort.</div>
+        <div class="hint" style="margin-top:6px">Auf dem Botserver laufen die Discord-Bots weiter, auch wenn Jarvis aus ist. Dieses Fenster, die Sprache und devsven.de steuern sie dann dort.</div>
         <div class="dcb-grid" style="margin-top:8px">
           <label>Adresse<input type="text" id="dcb-srv-url" placeholder="https://mein-server:8790" value="${E(v.url || "")}"></label>
           <label>Schlüssel<input type="password" id="dcb-srv-key" placeholder="${v.verbunden ? "gespeichert (nur zum Ändern eingeben)" : "aus der AMP-Konsole: schluessel"}" autocomplete="off"></label></div>
         <div class="am-btns" style="margin-top:8px"><button class="small-btn${v.verbunden ? "" : " go"}" data-act="dcb-srv-conn">${v.verbunden ? "Neu verbinden" : "Verbinden"}</button>
-          ${v.verbunden && !on ? '<button class="small-btn go" data-act="dcb-srv-move">Bots auf den Bot-Server umziehen</button>' : ""}
+          ${v.verbunden && !on ? '<button class="small-btn go" data-act="dcb-srv-move">Bots auf den Botserver umziehen</button>' : ""}
           ${on ? '<button class="small-btn" data-act="dcb-srv-back">Bots zurück in Jarvis holen</button>' : ""}
           ${v.verbunden ? '<button class="small-btn" data-act="dcb-srv-stat">Status prüfen</button>' : ""}
           ${v.verbunden && !on ? '<button class="small-btn warn" data-act="dcb-srv-off">Trennen</button>' : ""}</div></div>
       ${rYt(v.youtube || {})}
       <div class="am-card"><h4>So geht's</h4><ol class="dcb-steps">
-        <li>In AMP eine Instanz „Devsven Discord-Bots“ anlegen (Vorlage <b>Kirakodo/Devsven_DiscordBot_AMP:main</b>), Update, Start.</li>
+        <li>In AMP eine Instanz „Devsven Botserver“ anlegen (Vorlage <b>Kirakodo/Devsven_DiscordBot_AMP:main</b>), Update, Start.</li>
         <li>In der Konsole der Instanz <b>schluessel</b> eingeben, Schlüssel kopieren.</li>
         <li>Hier Adresse (https://Server:Port) und Schlüssel eintragen, „Verbinden“.</li>
-        <li>„Bots auf den Bot-Server umziehen“: Bots, Einstellungen, Automatik, devsven-Zugang und Spotify ziehen mit um.</li></ol>
-        <div class="hint">Per Sprache: „Discord-Bot-Server Status“, „Zieh die Discord-Bots auf den Bot-Server um“, „Hol die Discord-Bots zurück“.</div></div>`;
+        <li>„Bots auf den Botserver umziehen“: Bots, Einstellungen, Automatik, devsven-Zugang und Spotify ziehen mit um.</li></ol>
+        <div class="hint">Per Sprache: „Devsven Botserver Status“, „Zieh die Discord-Bots auf den Botserver um“, „Hol die Discord-Bots zurück“.</div></div>`;
   }
 
   const ytApp = () => { try { return !!(window.JarvisApp && JarvisApp.api && JarvisApp.api() >= 17 && JarvisApp.ytLogin); } catch { return false; } };
@@ -23941,7 +23941,7 @@ const DCB = (() => {
         ${st.token_fehler && !st.token ? `<div class="hint" style="margin-top:4px">Token-Helfer: ${E(st.token_fehler)}</div>` : ""}
         ${y.heim_fehler ? `<div class="hint" style="margin-top:4px;color:var(--bad,#ff6b6b)">Heimweg: ${E(y.heim_fehler)}</div>` : ""}
         ${block && st.sperre_mit_cookies ? '<div class="bad" style="margin-top:4px">YouTube blockt trotz Cookies: bitte neue Cookies einfügen.</div>' : ""}
-        <div class="hint" style="margin-top:6px">Stufen: Token-Helfer + Cookies → andere YouTube-Zugänge → Home Assistant zuhause (Heim-IP) → Spiegel → SoundCloud. Fällt eine aus, greift die nächste. Jeder Bot-Server holt sich die Cookies selbst und behält eine Kopie.</div>
+        <div class="hint" style="margin-top:6px">Stufen: Token-Helfer + Cookies → andere YouTube-Zugänge → Home Assistant zuhause (Heim-IP) → Spiegel → SoundCloud. Fällt eine aus, greift die nächste. Jeder Botserver holt sich die Cookies selbst und behält eine Kopie.</div>
 
         <div class="am-btns" style="margin-top:8px">${ytApp() ? '<button class="small-btn go" data-act="dcb-yt-app">Bei YouTube anmelden (hier am Handy)</button>' : ""}<button class="small-btn${ytApp() ? "" : " go"}" data-act="dcb-yt-login">Bei YouTube anmelden (am PC)</button></div>
         <div class="hint" style="margin-top:4px">${ytApp() ? "Am Handy öffnet sich die YouTube-Anmeldung in der App. " : "Am PC öffnet sich ein eigenes Browserfenster mit der YouTube-Anmeldung. "}Du meldest dich nur an (am besten mit einem Zweit-Konto), Jarvis holt die Cookies selbst und schließt das Fenster.</div>

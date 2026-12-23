@@ -1,6 +1,6 @@
 """Sven (18.12.): AMP blieb bei „Stopping“ hängen, Kill half nicht – „Verhindere, dass so etwas nie wieder passiert“.
 Prüft, dass Jarvis keine Hilfsprozesse übrig lässt und ein Kill von außen nicht durch den Neustart-Wächter überstimmt wird.
-Der volle Start/Stop/Kill-Test mit echtem start.sh läuft im Bot-Server-Repo (tests/stop_test.sh)."""
+Der volle Start/Stop/Kill-Test mit echtem start.sh läuft im Botserver-Repo (tests/stop_test.sh)."""
 import os
 import re
 import subprocess

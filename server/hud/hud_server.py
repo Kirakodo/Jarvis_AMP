@@ -13484,7 +13484,7 @@ DSV_ALT_MIN = 20                    # so alt darf die letzte Prüfung auf devsve
 
 async def _chk_devsven(x: dict) -> dict:
     """Sven (18.12.): Jarvis prüft die Apps NICHT mehr selbst. Er liest nur den Stand von devsven.de (Aktion „liste“).
-    Geprüft wird dort je App per Cronjob (System › Cronjobs, Bot-Server). Anzeige, Verlauf und Alarme in Jarvis laufen damit weiter."""
+    Geprüft wird dort je App per Cronjob (System › Cronjobs, Botserver). Anzeige, Verlauf und Alarme in Jarvis laufen damit weiter."""
     dsv_err = ""
     try:
         j = await _dsv_call(x, "liste")   # App-Liste + letzter Stand je App
@@ -26765,7 +26765,7 @@ async def _ha_assist_run(text: str, hist: list[dict], dev: str = HA_ASSIST_DEV,
             res = await _ha_assist_senden(text, hist, dev, ua)
             if res.get("confirm") and not wer:
                 _pending.pop(dev, None)
-                res = {**res, "confirm": None, "text": (res.get("text") or "") + "\n\n*Bestätigen geht hier erst, wenn der Bot-Server aktualisiert ist.*"}
+                res = {**res, "confirm": None, "text": (res.get("text") or "") + "\n\n*Bestätigen geht hier erst, wenn der Botserver aktualisiert ist.*"}
             return res
         finally:
             _DC_WER.reset(tok)
@@ -85482,7 +85482,7 @@ def _dc_davey_passend() -> None:
             return
         if "davey" in _sys.modules:  # schon geladen (Binärmodul): gilt erst nach Neustart
             _dc_davey_st.update(ok=False, fehler="neustart")
-            print("[Discord-Ton] Passende davey-Version installiert, wirkt nach einem Neustart des Bot-Servers.", flush=True)
+            print("[Discord-Ton] Passende davey-Version installiert, wirkt nach einem Neustart des Botservers.", flush=True)
         else:
             print(f"[Discord-Ton] {DC_DAVEY} installiert.", flush=True)
     except Exception as exc:  # noqa: BLE001
@@ -85861,7 +85861,7 @@ def _dc_grund(exc: BaseException | str) -> str:
     lo = t.lower()
     if "confirm you" in lo and "bot" in lo or "sign in to confirm" in lo:
         return ("YouTube blockt den Server (Bot-Prüfung „Sign in to confirm you're not a bot“). Abhilfe: in Jarvis am PC einmal bei "
-                "YouTube anmelden (Discord-Bots → Bot-Server → YouTube → „Bei YouTube anmelden“), Jarvis holt die Cookies selbst.")
+                "YouTube anmelden (Discord-Bots → Botserver → YouTube → „Bei YouTube anmelden“), Jarvis holt die Cookies selbst.")
     if "requested format is not available" in lo or "javascript runtime" in lo or "n challenge" in lo or "only images are available" in lo:
         return "YouTube liefert keine Tonspur (JS-Laufzeit Deno/yt-dlp-ejs fehlt oder yt-dlp ist veraltet)."
     if "ffmpeg" in lo and ("not found" in lo or "no such file" in lo or "fehlt" in lo):
@@ -86366,7 +86366,7 @@ def _dc_yt_suche_ersatz(t: dict) -> str:
 
 
 # Heimweg: Home Assistant zuhause holt den Ton über die Heim-IP (die YouTube nicht sperrt) und reicht ihn über Jarvis
-# weiter. Jarvis setzt _dc_heim_fn auf die HA-Brücke, der Bot-Server auf die Brücke zu Jarvis. Fällt HA aus, geht es
+# weiter. Jarvis setzt _dc_heim_fn auf die HA-Brücke, der Botserver auf die Brücke zu Jarvis. Fällt HA aus, geht es
 # ohne weiter (Spiegel, SoundCloud).
 _dc_heim_fn = None
 
@@ -87405,7 +87405,7 @@ async def _dc_dave_pruefen(vc) -> None:
         except Exception:  # noqa: BLE001
             dv = "?"
         print(f"[Discord-Ton] Verschlüsselung (DAVE v{st['version']}) ist nach {DC_DAVE_PRUEF_S:.0f} s nicht bereit: Discord verwirft "
-              f"den Ton (davey {dv}). Der Bot-Server stellt davey beim nächsten Start auf {DC_DAVEY} um.", flush=True)
+              f"den Ton (davey {dv}). Der Botserver stellt davey beim nächsten Start auf {DC_DAVEY} um.", flush=True)
         _dc_davey_st.pop("ok", None)
         await asyncio.to_thread(_dc_davey_passend)
     except Exception as exc:  # noqa: BLE001
@@ -89213,7 +89213,7 @@ async def dc_start(bid: str) -> dict:
     if IS_PC:
         return {"fehler": "Discord-Bots laufen auf dem Server."}
     if _dc_extern():
-        return {"fehler": "Die Discord-Bots laufen auf dem Bot-Server (Discord-Bots → Bot-Server)."}
+        return {"fehler": "Die Discord-Bots laufen auf dem Botserver (Discord-Bots → Botserver)."}
     r = _dc_run.get(b["id"]) or {}
     if r.get("status") in ("online", "startet"):
         return {"ok": True, "meldung": f"„{b.get('name')}“ läuft schon."}
@@ -95368,14 +95368,14 @@ def dc_nl(text: str) -> dict | None:  # noqa: F811 - eigene Automatisierungen zu
 
 
 # ============================================================================
-# Bot-Server für die Discord-Bots (18.12.2026, Sven): Die Bots laufen auf einer eigenen AMP-Instanz
-# (Repo Kirakodo/Devsven_DiscordBot_AMP) und bleiben an, auch wenn Jarvis aus ist. Der Bot-Server hat den
+# Botserver für die Discord-Bots (18.12.2026, Sven): Die Bots laufen auf einer eigenen AMP-Instanz
+# (Repo Kirakodo/Devsven_DiscordBot_AMP) und bleiben an, auch wenn Jarvis aus ist. Der Botserver hat den
 # Discord-Code von oben 1:1 übernommen. Ist er verbunden und „umgezogen“, startet Jarvis keine eigenen Bots mehr:
-# - Fenster Discord-Bots (/j/discord, /j/discord/spotify, /j/discord/auto) leitet an den Bot-Server weiter,
+# - Fenster Discord-Bots (/j/discord, /j/discord/spotify, /j/discord/auto) leitet an den Botserver weiter,
 # - Werkzeuge discord_* (Sprache, Chat) laufen dort (Rückfragen vor kritischen Aktionen stellt weiter Jarvis),
-# - devsven.de gleicht direkt mit dem Bot-Server ab (gleiche Schnittstelle, gleicher Schlüssel),
-# - Brücke /j/discord/bruecke: der Bot-Server fragt Jarvis (voller Jarvis für Besitzer, KI, Push, Gedächtnis).
-#   Ist Jarvis aus, antwortet der Bot-Server mit eigener KI und schickt Push/Gelerntes später nach.
+# - devsven.de gleicht direkt mit dem Botserver ab (gleiche Schnittstelle, gleicher Schlüssel),
+# - Brücke /j/discord/bruecke: der Botserver fragt Jarvis (voller Jarvis für Besitzer, KI, Push, Gedächtnis).
+#   Ist Jarvis aus, antwortet der Botserver mit eigener KI und schickt Push/Gelerntes später nach.
 # Zugang in secrets „discord_server“ {url, key, an}. Zurückholen holt alles wieder in Jarvis.
 # ============================================================================
 DCS_WERKZEUG_LOKAL = {"discord_zeigen", "discord_server"}
@@ -95389,7 +95389,7 @@ def _dcs_conf() -> dict:
 
 
 def _dc_extern() -> bool:
-    """Laufen die Bots auf dem Bot-Server? (dann startet Jarvis selbst keine)"""
+    """Laufen die Bots auf dem Botserver? (dann startet Jarvis selbst keine)"""
     c = _dcs_conf()
     return bool(c.get("an") and c.get("url") and c.get("key")) and not IS_PC
 
@@ -95415,13 +95415,13 @@ async def _dcs_json(method: str, path: str, body=None, params=None, timeout: flo
         r = await _dcs_req(method, path, body, params, timeout, conf)
     except Exception as exc:  # noqa: BLE001
         _dcs.update(online=False, t=time.time(), fehler=f"nicht erreichbar ({str(exc)[:120] or type(exc).__name__})")
-        return {"fehler": f"Bot-Server {_dcs['fehler']}", "_offline": True}
+        return {"fehler": f"Botserver {_dcs['fehler']}", "_offline": True}
     if r.status_code == 401:
-        return {"fehler": "Bot-Server: Schlüssel falsch (AMP → Bot-Server → Konsole „schluessel“)."}
+        return {"fehler": "Botserver: Schlüssel falsch (AMP → Botserver → Konsole „schluessel“)."}
     try:
         j = r.json()
     except ValueError:
-        return {"fehler": f"Bot-Server: HTTP {r.status_code}"}
+        return {"fehler": f"Botserver: HTTP {r.status_code}"}
     return j if isinstance(j, dict) else {"ergebnis": j}
 
 
@@ -95434,7 +95434,7 @@ def dcs_info() -> dict:
 
 
 async def _dcs_weiter(request: Request, path: str) -> Response:
-    """Fenster-Anfrage an den Bot-Server durchreichen (gleiche Antwort wie vorher aus Jarvis)."""
+    """Fenster-Anfrage an den Botserver durchreichen (gleiche Antwort wie vorher aus Jarvis)."""
     body = None
     if request.method == "POST":
         try:
@@ -95445,12 +95445,12 @@ async def _dcs_weiter(request: Request, path: str) -> Response:
     if path == "/j/discord" and request.method == "GET":
         if j.get("_offline") or "bots" not in j:
             j = {"bots": [], "pakete": {}, "install": {}, "besitzer": [], "rollen": DC_ROLLEN, "rechte": {}, "log": [], "hinweise": {},
-                 "devsven": {}, "fehler": j.get("fehler") or "Bot-Server antwortet nicht."}
+                 "devsven": {}, "fehler": j.get("fehler") or "Botserver antwortet nicht."}
         j["botserver"] = dcs_info()
     return JSONResponse(j, headers={"Cache-Control": "no-store"})
 
 
-# Fenster-Endpunkte: im Bot-Server-Betrieb weiterleiten (Routen bleiben dieselben, das HUD merkt nichts)
+# Fenster-Endpunkte: im Botserver-Betrieb weiterleiten (Routen bleiben dieselben, das HUD merkt nichts)
 _dcs_alt_get, _dcs_alt_sp, _dcs_alt_post, _dcs_alt_aget, _dcs_alt_apost = dc_get, dc_sp_lists, dc_post, dca_get, dca_post
 
 
@@ -95494,7 +95494,7 @@ for _r in app.router.routes:
             break
 
 
-# ---------------- Werkzeuge: discord_* laufen auf dem Bot-Server ----------------
+# ---------------- Werkzeuge: discord_* laufen auf dem Botserver ----------------
 def _dcs_tool_wrap(name: str, fn):
     async def _fn(a, ctx):
         if not _dc_extern():
@@ -95503,7 +95503,7 @@ def _dcs_tool_wrap(name: str, fn):
         j = await _dcs_json("POST", "/api/werkzeug", {"name": name, "args": a, "ctx": c}, timeout=140.0)
         if "ergebnis" in j:
             return j["ergebnis"] if isinstance(j["ergebnis"], dict) else {"ergebnis": j["ergebnis"]}
-        return {"fehler": j.get("fehler") or "Bot-Server antwortet nicht."}
+        return {"fehler": j.get("fehler") or "Botserver antwortet nicht."}
     _fn.__name__ = getattr(fn, "__name__", name)
     return _fn
 
@@ -95517,25 +95517,25 @@ for _tn, _t in list(TOOLS.items()):
 async def dcs_verbinden(url: str, schluessel: str) -> dict:
     url, schluessel = _dcs_url(url), str(schluessel or "").strip()
     if not url or len(schluessel) < 16:
-        return {"fehler": "Adresse und Schlüssel (mindestens 16 Zeichen) nötig. Den Schlüssel zeigt die AMP-Konsole des Bot-Servers mit „schluessel“."}
+        return {"fehler": "Adresse und Schlüssel (mindestens 16 Zeichen) nötig. Den Schlüssel zeigt die AMP-Konsole des Botservers mit „schluessel“."}
     conf = {"url": url, "key": schluessel}
     j = await _dcs_json("GET", "/api/status", conf=conf, timeout=15.0)
     if not j.get("ok"):
-        return {"fehler": j.get("fehler") or "Bot-Server antwortet nicht richtig."}
+        return {"fehler": j.get("fehler") or "Botserver antwortet nicht richtig."}
     s = _secrets_load()
     alt = s.get("discord_server") or {}
     s["discord_server"] = {**conf, "an": bool(alt.get("an")) if alt.get("url") == url else False}
     _secrets_save(s)
     _dcs["status"] = j
-    event(f"Discord-Bot-Server verbunden: {url} (Version {j.get('version')})")
-    return {"ok": True, "meldung": f"Bot-Server verbunden (Version {str(j.get('version') or '?')[:7]}, {len(j.get('bots') or [])} Bots dort). "
+    event(f"Devsven Botserver verbunden: {url} (Version {j.get('version')})")
+    return {"ok": True, "meldung": f"Botserver verbunden (Version {str(j.get('version') or '?')[:7]}, {len(j.get('bots') or [])} Bots dort). "
                                    + ("Läuft schon." if _dc_extern() else "Jetzt „Umziehen“, dann laufen die Bots dort.")}
 
 
 async def dcs_umziehen() -> dict:
     c = _dcs_conf()
     if not (c.get("url") and c.get("key")):
-        return {"fehler": "Erst den Bot-Server verbinden (Adresse + Schlüssel)."}
+        return {"fehler": "Erst den Botserver verbinden (Adresse + Schlüssel)."}
     s = _secrets_load()
     sec = {k: s[k] for k in ("discord_bots", "spotify_client_id", "spotify_refresh_token", "github_token") if s.get(k)}
     sec["systems"] = [x for x in _sys_list(s) if x.get("type") == "devsven"]
@@ -95557,21 +95557,21 @@ async def dcs_umziehen() -> dict:
             pass
     _kv_set("dcs_umgezogen", time.time())
     _kv_set("dcs_sp_gemeldet", s.get("spotify_refresh_token", ""))
-    event(f"Discord-Bots auf den Bot-Server umgezogen ({j.get('bots')} Bots)")
+    event(f"Discord-Bots auf den Botserver umgezogen ({j.get('bots')} Bots)")
     try:
-        fact_add(f"Svens Discord-Bots laufen seit {time.strftime('%d.%m.%Y')} auf einem eigenen Bot-Server (AMP-Instanz, {c.get('url')}); "
+        fact_add(f"Svens Discord-Bots laufen seit {time.strftime('%d.%m.%Y')} auf einem eigenen Botserver (AMP-Instanz, {c.get('url')}); "
                  "Jarvis steuert sie von dort, sie laufen auch, wenn Jarvis aus ist.", "fakt", _DCG, "discord:botserver", "ok", unique_ref=True)
     except Exception:  # noqa: BLE001
         pass
-    return {"ok": True, "meldung": f"Umgezogen: {j.get('bots')} Bots laufen jetzt auf dem Bot-Server. Jarvis erreicht er unter {j.get('jarvis_url') or '?'}."}
+    return {"ok": True, "meldung": f"Umgezogen: {j.get('bots')} Bots laufen jetzt auf dem Botserver. Jarvis erreicht er unter {j.get('jarvis_url') or '?'}."}
 
 
 async def dcs_zurueckholen() -> dict:
     if not _dcs_conf().get("url"):
-        return {"fehler": "Kein Bot-Server verbunden."}
+        return {"fehler": "Kein Botserver verbunden."}
     j = await _dcs_json("GET", "/api/export", timeout=30.0)
     if "secrets" not in j:
-        return {"fehler": j.get("fehler") or "Bot-Server antwortet nicht. Ohne ihn behält Jarvis seinen alten Stand."}
+        return {"fehler": j.get("fehler") or "Botserver antwortet nicht. Ohne ihn behält Jarvis seinen alten Stand."}
     s = _secrets_load()
     for k, v in (j.get("secrets") or {}).items():
         if k in ("discord_bots", "spotify_refresh_token") and v:
@@ -95589,27 +95589,27 @@ async def dcs_zurueckholen() -> dict:
             except Exception as exc:  # noqa: BLE001
                 print(f"[Discord] Start {b.get('name')}: {exc!r}", flush=True)
     event("Discord-Bots zurück in Jarvis geholt")
-    return {"ok": True, "meldung": f"Zurückgeholt: {len(_dc_bots())} Bots laufen wieder in Jarvis, auf dem Bot-Server sind sie aus."}
+    return {"ok": True, "meldung": f"Zurückgeholt: {len(_dc_bots())} Bots laufen wieder in Jarvis, auf dem Botserver sind sie aus."}
 
 
 async def dcs_trennen() -> dict:
     if _dc_extern():
-        return {"fehler": "Die Bots laufen gerade auf dem Bot-Server. Erst „Zurückholen“, dann trennen."}
+        return {"fehler": "Die Bots laufen gerade auf dem Botserver. Erst „Zurückholen“, dann trennen."}
     s = _secrets_load()
     s.pop("discord_server", None)
     _secrets_save(s)
-    return {"ok": True, "meldung": "Bot-Server getrennt."}
+    return {"ok": True, "meldung": "Botserver getrennt."}
 
 
 async def dcs_status() -> dict:
     if not _dcs_conf().get("url"):
-        return {"meldung": "Kein Bot-Server verbunden. Die Discord-Bots laufen in Jarvis."}
+        return {"meldung": "Kein Botserver verbunden. Die Discord-Bots laufen in Jarvis."}
     j = await _dcs_json("GET", "/api/status", timeout=15.0)
     if not j.get("ok"):
-        return {"fehler": j.get("fehler") or "Bot-Server antwortet nicht.", "botserver": dcs_info()}
+        return {"fehler": j.get("fehler") or "Botserver antwortet nicht.", "botserver": dcs_info()}
     _dcs["status"] = j
     bl = j.get("bots") or []
-    return {"meldung": f"Bot-Server {str(j.get('version') or '?')[:7]}: {sum(b.get('status') == 'online' for b in bl)} von {len(bl)} Bots online"
+    return {"meldung": f"Botserver {str(j.get('version') or '?')[:7]}: {sum(b.get('status') == 'online' for b in bl)} von {len(bl)} Bots online"
                        + ("" if _dc_extern() else " (noch nicht umgezogen, die Bots laufen in Jarvis)")
                        + f", devsven {'ok' if (j.get('devsven') or {}).get('ok') else 'nicht verbunden'}.", "botserver": dcs_info(), "status": j}
 
@@ -95632,11 +95632,11 @@ async def dcs_post(request: Request):
     return JSONResponse(r)
 
 
-@_tool("discord_server", "Bot-Server der Discord-Bots (eigene AMP-Instanz): status | verbinden (url, schluessel) | umziehen (Bots von Jarvis auf "
-       "den Bot-Server) | zurueckholen (Bots wieder in Jarvis) | trennen | youtube (Stand YouTube-Zugang: Token-Helfer, Cookies, "
+@_tool("discord_server", "Botserver der Discord-Bots (eigene AMP-Instanz): status | verbinden (url, schluessel) | umziehen (Bots von Jarvis auf "
+       "den Botserver) | zurueckholen (Bots wieder in Jarvis) | trennen | youtube (Stand YouTube-Zugang: Token-Helfer, Cookies, "
        "Home Assistant) | cookies_von_ha (YouTube-Cookies jetzt aus Home Assistant holen) | youtube_anmelden (am PC öffnet sich die "
        "YouTube-Anmeldung, nach dem Anmelden holt Jarvis die Cookies selbst)",
-       {"was": ("text", False, "status|verbinden|umziehen|zurueckholen|trennen|youtube|cookies_von_ha|youtube_anmelden"), "url": ("text", False, "Adresse des Bot-Servers"),
+       {"was": ("text", False, "status|verbinden|umziehen|zurueckholen|trennen|youtube|cookies_von_ha|youtube_anmelden"), "url": ("text", False, "Adresse des Botservers"),
         "schluessel": ("text", False, "Schlüssel aus der AMP-Konsole")}, "kritisch", group=_DCG)
 async def _t_dcs(a, ctx):
     w = str(a.get("was") or "status").lower()
@@ -95658,9 +95658,9 @@ async def _t_dcs(a, ctx):
 
 
 TOOLS["discord_server"]["lesen_wenn"] = lambda a: str(a.get("was") or "status").lower() in ("status", "youtube", "yt", "cookies")
-TOOLS["discord_server"]["ask"] = lambda a: {"umziehen": "Discord-Bots auf den Bot-Server umziehen? Jarvis stoppt dann seine eigenen Bots.",
-                                            "zurueckholen": "Discord-Bots zurück in Jarvis holen? Auf dem Bot-Server werden sie gestoppt."}.get(
-    str(a.get("was") or "").lower(), f"Bot-Server: {a.get('was')}")
+TOOLS["discord_server"]["ask"] = lambda a: {"umziehen": "Discord-Bots auf den Botserver umziehen? Jarvis stoppt dann seine eigenen Bots.",
+                                            "zurueckholen": "Discord-Bots zurück in Jarvis holen? Auf dem Botserver werden sie gestoppt."}.get(
+    str(a.get("was") or "").lower(), f"Botserver: {a.get('was')}")
 
 _DCS_NL = _re.compile(r"\b(?:discord[-\s]?)?bot[-\s]?server\b", _re.I)
 
@@ -95702,11 +95702,11 @@ def _dcs_nl(text: str) -> dict | None:
 _dcs_prev_nl = dc_nl
 
 
-def dc_nl(text: str) -> dict | None:  # noqa: F811 - Bot-Server zuerst
+def dc_nl(text: str) -> dict | None:  # noqa: F811 - Botserver zuerst
     return _dcs_nl(text) or _dcs_prev_nl(text)
 
 
-# ---------------- Brücke: der Bot-Server fragt Jarvis ----------------
+# ---------------- Brücke: der Botserver fragt Jarvis ----------------
 @app.post("/j/discord/bruecke")
 async def dcs_bruecke(request: Request):
     c = _dcs_conf()
@@ -95724,7 +95724,7 @@ async def dcs_bruecke(request: Request):
             _dcs["status"] = {**(_dcs.get("status") or {}), **d["status"]}
         out = {"ok": True, "extern": _dc_extern()}
         ck = _ytc_text()
-        if ck and str(d.get("yt_hash") or "") != _ytc_hash(ck):  # Bot-Server (auch neu aufgesetzt) bekommt die Cookies
+        if ck and str(d.get("yt_hash") or "") != _ytc_hash(ck):  # Botserver (auch neu aufgesetzt) bekommt die Cookies
             out.update(yt_cookies=ck, yt_hash=_ytc_hash(ck))
         return JSONResponse(out)
     if art == "heim_ton":
@@ -95764,7 +95764,7 @@ async def dcs_bruecke(request: Request):
     return JSONResponse({"fehler": "Unbekannt"})
 
 
-# App-Überwachung → Discord-Ankündigung: im Bot-Server-Betrieb an den Bot-Server melden
+# App-Überwachung → Discord-Ankündigung: im Botserver-Betrieb an den Botserver melden
 _dcs_alarm_an: set = set()
 _dcs_prev_alarm_raise, _dcs_prev_alarm_clear = alarm_raise, alarm_clear
 
@@ -95806,7 +95806,7 @@ async def _dcs_loop() -> None:
                 if time.time() - float(_dcs.get("t") or 0) > 240:
                     await dcs_status()
         except Exception as exc:  # noqa: BLE001
-            print(f"[Discord] Bot-Server: {exc!r}", flush=True)
+            print(f"[Discord] Botserver: {exc!r}", flush=True)
         await asyncio.sleep(120)
 
 
@@ -95822,9 +95822,9 @@ async def _dcs_startup() -> None:
 # oder neue Bots anlege“, „ausfallsicher, auch wenn HA ausfällt“). Stufen, fällt eine aus, greift die nächste:
 # 1) PO-Token-Helfer auf jedem Server (automatisch, siehe _dc_pot_lauf) + YouTube-Cookies (einmal hinterlegen),
 # 2) andere YouTube-Clients, 3) Heimweg: Home Assistant zuhause holt den Ton über die Heim-IP, 4) Spiegel, 5) SoundCloud.
-# Cookies: einmal in Jarvis (Fenster Discord-Bots → Bot-Server) oder als /config/youtube_cookies.txt in Home Assistant.
-# Jarvis speichert sie (secrets „youtube_cookies“), schreibt sie nach DC_DIR/cookies.txt und gibt sie jedem Bot-Server beim
-# Abgleich mit (auch einem neu aufgesetzten). Der Bot-Server behält seine Kopie, wenn Jarvis oder HA ausfallen.
+# Cookies: einmal in Jarvis (Fenster Discord-Bots → Botserver) oder als /config/youtube_cookies.txt in Home Assistant.
+# Jarvis speichert sie (secrets „youtube_cookies“), schreibt sie nach DC_DIR/cookies.txt und gibt sie jedem Botserver beim
+# Abgleich mit (auch einem neu aufgesetzten). Der Botserver behält seine Kopie, wenn Jarvis oder HA ausfallen.
 # ============================================================================
 YTC_SECRET = "youtube_cookies"
 YTC_HA_DATEI = "youtube_cookies.txt"
@@ -95903,8 +95903,8 @@ def ytc_setzen(text: str, quelle: str) -> dict:
     _kv_set("ytc_push_t", 0)
     ytc_lokal_schreiben()
     event(f"YouTube-Cookies für die Musik-Bots hinterlegt ({quelle})")
-    return {"ok": True, "neu": True, "meldung": "YouTube-Cookies gespeichert. Jarvis und jeder Bot-Server nutzen sie ab sofort "
-                                                 "(der Bot-Server holt sie sich beim nächsten Abgleich, spätestens in einer Minute)."}
+    return {"ok": True, "neu": True, "meldung": "YouTube-Cookies gespeichert. Jarvis und jeder Botserver nutzen sie ab sofort "
+                                                 "(der Botserver holt sie sich beim nächsten Abgleich, spätestens in einer Minute)."}
 
 
 async def ytc_setzen_async(text: str, quelle: str) -> dict:
@@ -95917,7 +95917,7 @@ async def ytc_loeschen() -> dict:
     _secrets_save(s)
     _kv_set("ytc_info", {})
     (DC_DIR / "cookies.txt").unlink(missing_ok=True)
-    return {"ok": True, "meldung": "YouTube-Cookies in Jarvis gelöscht. Der Bot-Server behält seine Kopie, bis neue kommen."}
+    return {"ok": True, "meldung": "YouTube-Cookies in Jarvis gelöscht. Der Botserver behält seine Kopie, bis neue kommen."}
 
 
 def ytc_info() -> dict:
@@ -96105,7 +96105,7 @@ async def ytc_anmelden_start(dev: str = "") -> dict:
     if t and not t.done():
         return {"ok": True, "meldung": "Die YouTube-Anmeldung am PC ist schon offen."}
     if not _pc_target(dev):
-        return {"fehler": "Am PC läuft Jarvis gerade nicht. Am Handy geht es auch: Jarvis-App → Discord-Bots → Bot-Server → YouTube → „Bei YouTube anmelden (hier am Handy)“."}
+        return {"fehler": "Am PC läuft Jarvis gerade nicht. Am Handy geht es auch: Jarvis-App → Discord-Bots → Botserver → YouTube → „Bei YouTube anmelden (hier am Handy)“."}
 
     async def lauf():
         r = await ytc_anmelden(dev)

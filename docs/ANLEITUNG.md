@@ -2817,17 +2817,17 @@ Mehrere eigene Discord-Bots, die in Jarvis laufen (discord.py, Sprach-Verschlüs
 - **devsven.de:** Seite Inhalte → Discord-Bots (`discord_jarvis.php`, gleicher Schlüssel wie die App-Überwachung). Bots anlegen/einstellen/löschen, Abspielen, Nachrichten; Jarvis gleicht alle 10 s ab. Token gehen nie an devsven zurück.
 - **Installation:** `discord.py[voice]`, `davey`, `PyNaCl` (install.sh, sonst lädt Jarvis sie beim ersten Start nach). Nur auf dem Server, nicht auf PCs.
 
-### Eigener Bot-Server (Bots laufen ohne Jarvis)
+### Eigener Botserver (Bots laufen ohne Jarvis)
 
 Die Bots können auf einer eigenen AMP-Instanz laufen ([Devsven_DiscordBot_AMP](https://github.com/Kirakodo/Devsven_DiscordBot_AMP)). Dann bleiben sie an, auch wenn Jarvis aus ist. Fenster, Sprache und devsven.de funktionieren wie vorher.
 
-1. AMP-Instanz „Devsven Discord-Bots“ anlegen (Anleitung im README des Repos), starten, in der Konsole `schluessel` eingeben.
-2. In Jarvis: Discord-Bots → Reiter **Bot-Server** → Adresse (`https://IP:8790`) und Schlüssel eintragen → **Verbinden**.
+1. AMP-Instanz „Devsven Botserver“ anlegen (Anleitung im README des Repos), starten, in der Konsole `schluessel` eingeben.
+2. In Jarvis: Discord-Bots → Reiter **Botserver** → Adresse (`https://IP:8790`) und Schlüssel eintragen → **Verbinden**.
 3. **Umziehen**: Jarvis schickt Bots, Tokens, Spotify, devsven-Zugang und KI-Einstellungen hinüber und stoppt die Bots bei sich.
-- Ab dann leitet Jarvis Fenster, Werkzeuge und Sprache an den Bot-Server weiter. Der Bot-Server gleicht devsven.de selbst ab.
-- **Jarvis aus:** Musik, Automatik und devsven laufen weiter. Fragen beantwortet der Bot-Server mit eigener KI (aus Jarvis übernommen). Pushes und Gelerntes kommen nach, sobald Jarvis wieder da ist.
-- **Zurückholen:** Reiter Bot-Server → „Zurückholen“ (oder „Hol die Discord-Bots zurück in Jarvis“).
-- **Sprache:** „Lagere die Discord-Bots auf den Bot-Server aus“, „Wie geht es dem Bot-Server?“, „Zeig den Bot-Server“.
+- Ab dann leitet Jarvis Fenster, Werkzeuge und Sprache an den Botserver weiter. Der Botserver gleicht devsven.de selbst ab.
+- **Jarvis aus:** Musik, Automatik und devsven laufen weiter. Fragen beantwortet der Botserver mit eigener KI (aus Jarvis übernommen). Pushes und Gelerntes kommen nach, sobald Jarvis wieder da ist.
+- **Zurückholen:** Reiter Botserver → „Zurückholen“ (oder „Hol die Discord-Bots zurück in Jarvis“).
+- **Sprache:** „Lagere die Discord-Bots auf den Botserver aus“, „Wie geht es dem Botserver?“, „Zeig den Botserver“.
 
 ## Standort simulieren (Orte und Routen)
 

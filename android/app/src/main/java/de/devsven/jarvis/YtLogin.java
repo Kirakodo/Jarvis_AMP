@@ -12,7 +12,7 @@ import android.webkit.WebViewClient;
 import android.widget.Toast;
 
 /** Sven (18.12.): YouTube-Anmeldung für die Musik-Bots am Handy. Er meldet sich nur an, die App liest die
- *  YouTube-Cookies und gibt sie an Jarvis (der Server verteilt sie an den Bot-Server). */
+ *  YouTube-Cookies und gibt sie an Jarvis (der Server verteilt sie an den Botserver). */
 public class YtLogin extends Activity {
     static final String URL = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F";
     static final String EXTRA = "cookies";
