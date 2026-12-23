@@ -98549,6 +98549,125 @@ async def _mcn_via_startup():
         asyncio.get_running_loop().create_task(_mcn_via_loop())
 
 
+# ---------------- Neue Server: Zugriff für die Webseite nur mit Svens Ja je Server (23.12.2026) ----------------
+# Legt Sven in AMP einen Minecraft-Server an, kommt der AMP-Benutzer von devsven.de dort nicht hinein. Jarvis meldet jeden solchen Server
+# einmal mit den Knöpfen „Zugriff geben“ und „Nein“. Ohne Knopf (oder bestätigten Auftrag im Chat) passiert nichts.
+_MCZ_KV = "mc_web_zugriff"   # {Instanz-ID: {"t": gemeldet, "w": gemeldet, während die Einrichtung wartet, "nein": abgelehnt}}
+
+
+def _mcz_stand() -> dict:
+    d = _kv_get(_MCZ_KV, {})
+    return d if isinstance(d, dict) else {}
+
+
+async def _mcz_abfragen() -> tuple[str, list[dict]]:
+    """AMP-Benutzer der Webseite und alle Minecraft-Instanzen, zu denen ihr der Zugriff fehlt: [{id, name, wartet}]."""
+    x = _dsv_sys()
+    if not x or not _amp_conf():
+        return "", []
+    alle = [i for i in await amp_instances(force=True) if i["id"] and "minecraft" in i["modul"].lower() and not i["selbst"]]
+    j = await _dsv_call(x, "zugriff", 60, MCN_VIA_DSV, gesehen=[{"id": i["id"], "titel": i["name"]} for i in alle])
+    web = {str(s.get("id") or "").lower(): s for s in j.get("server") or [] if isinstance(s, dict)}
+    out = []
+    for i in alle:
+        s = web.get(i["id"].lower())
+        # Die Webseite sieht die Instanz gar nicht, kommt nicht hinein, oder ihre Einrichtung wartet auf das Recht
+        if s is None or (not s.get("weg") and (s.get("lage") == "fehlt" or s.get("wartet"))):
+            out.append({"id": i["id"], "name": i["name"], "wartet": bool(s and s.get("wartet"))})
+    return str(j.get("benutzer") or "").strip(), out
+
+
+async def _mcz_runde() -> int:
+    """Neue Server ohne Zugriff melden. Rückgabe: Zahl der Meldungen."""
+    wer, fehlt = await _mcz_abfragen()
+    if not wer:
+        return 0
+    d, n = _mcz_stand(), 0
+    neu = {k: v for k, v in d.items() if v.get("nein") or k in {f["id"].lower() for f in fehlt}}
+    for f in fehlt:
+        k = f["id"].lower()
+        m = dict(neu.get(k) or {})
+        # Nach „Nein“ meldet sich Jarvis erst wieder, wenn Sven den Server auf der Webseite selbst einrichten lässt
+        if (m.get("w") if f["wartet"] else m.get("t") or m.get("nein")):
+            continue
+        if f["wartet"] and time.time() - float(m.get("t") or 0) < 600:   # gerade erst gemeldet
+            continue
+        push_app(f"„{f['name']}“ ist neu in AMP. devsven.de (Benutzer „{wer}“) braucht dort „Verwalten“, um ihn einzurichten."
+                 + (" Die Einrichtung wartet darauf." if f["wartet"] else ""),
+                 "Neuer Minecraft-Server", kind="system",
+                 actions=[{"l": "Zugriff geben", "tool": "amp_webseite_zugriff", "args": {"instanz": f["id"], "benutzer": wer}},
+                          {"l": "Nein", "tool": "amp_webseite_zugriff", "args": {"instanz": f["id"], "aktion": "nein"}}])
+        neu[k] = {"t": time.time(), **({"w": time.time()} if f["wartet"] else {})}
+        n += 1
+    if neu != d:
+        _kv_set(_MCZ_KV, neu)
+    return n
+
+
+async def mcz_geben(instanz: str, benutzer: str = "") -> dict:
+    """Der Webseite „Verwalten“ für genau eine Instanz geben (nur nach Svens Ja)."""
+    i = await amp_find(instanz)
+    if "minecraft" not in i["modul"].lower() or i["selbst"]:
+        raise AmpError(f"„{i['name']}“ ist kein Minecraft-Server. Die Webseite bekommt hier nur Zugriff auf Minecraft-Server.")
+    wer = str(benutzer or "").strip() or (await _mcz_abfragen())[0]
+    if not wer:
+        raise AmpError("Der AMP-Benutzer von devsven.de ist nicht bekannt (Systeme: Verbindung zu devsven.de prüfen).")
+    if wer.lower() == (_amp_conf() or {}).get("user", "").lower():
+        raise AmpError("Webseite und Jarvis benutzen denselben AMP-Benutzer. Gib Jarvis in AMP bei den Rollen Zugriff auf den neuen Server.")
+    if not i["instanz_an"]:   # Feinrechte lassen sich nur bei laufender Instanz setzen
+        _amp_ar(await amp_call("ADSModule/StartInstance", {"InstanceName": i["iname"]}), i["name"])
+        if not await _amp_wait_instance(i, 75):
+            raise AmpError(f"„{i['name']}“ antwortet nach dem Einschalten noch nicht. Bitte gleich noch einmal drücken.")
+        await amp_instances(force=True)
+    r = await amp_user_access(wer, i["id"], "verwalten")
+    # Gibt es die Rolle schon (z. B. bei ausgeschalteter Instanz angelegt), fehlen ihr oft die Feinrechte
+    await amp_role_set_level(_amp_role_pick(await amp_roles(), r["rolle"]), i["id"], "verwalten")
+    d = _mcz_stand()
+    d.pop(i["id"].lower(), None)
+    _kv_set(_MCZ_KV, d)
+    return {"ok": True, "ergebnis": f"devsven.de darf „{i['name']}“ jetzt verwalten. Die Einrichtung geht dort von selbst weiter."}
+
+
+@_tool("amp_webseite_zugriff", "Der Webseite devsven.de Zugriff (Verwalten) auf EINEN neuen Minecraft-Server in AMP geben, damit sie ihn einrichten kann. "
+       "aktion: geben (Standard) | nein (nicht mehr nachfragen) | liste (zeigen, wo der Zugriff fehlt). Nur wenn Sven es ausdrücklich sagt.",
+       {"instanz": ("text", False, "Name des Servers"), "aktion": ("text", False, "geben, nein oder liste"), "benutzer": ("text", False, "leer lassen")},
+       "kritisch", group=_AMPG)
+@_amp_tool
+async def _t_amp_webseite_zugriff(a, ctx):
+    was = _norm_de(str(a.get("aktion") or "geben")).strip()
+    if was == "liste":
+        wer, fehlt = await _mcz_abfragen()
+        return {"ergebnis": "Zugriff fehlt auf: " + ", ".join(f["name"] for f in fehlt) if fehlt else "devsven.de hat überall Zugriff.", "benutzer": wer}
+    _mcn_nur_inhaber()
+    if not str(a.get("instanz") or "").strip():
+        raise AmpError("Welcher Server? Bitte den Namen nennen.")
+    if was == "nein":
+        i = await amp_find(a["instanz"])
+        _kv_set(_MCZ_KV, {**_mcz_stand(), i["id"].lower(): {"nein": time.time()}})
+        return {"ergebnis": f"Gut, „{i['name']}“ bleibt ohne Zugriff."}
+    return await mcz_geben(a["instanz"], a.get("benutzer") or "")
+
+
+async def _mcz_loop() -> None:
+    await asyncio.sleep(90)
+    letzter = ""
+    while True:
+        try:
+            await _mcz_runde()
+            letzter = ""
+        except Exception as exc:  # noqa: BLE001 - Webseite oder AMP gerade weg: beim nächsten Mal
+            if str(exc) != letzter:
+                letzter = str(exc)
+                event(f"Neue Minecraft-Server: {exc}")
+        await asyncio.sleep(120)
+
+
+@app.on_event("startup")
+async def _mcz_startup():
+    if os.environ.get("JARVIS_MCN_NO_LOOP") != "1":
+        asyncio.get_running_loop().create_task(_mcz_loop())
+
+
 async def mcn_via_status(netz: str = "") -> dict:
     """„Sind die Via-Plugins aktuell?“: frisch nachsehen, nichts ändern."""
     await _mcn_dazunehmen()
