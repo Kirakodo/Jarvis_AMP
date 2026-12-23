@@ -25818,8 +25818,31 @@ const SPOT = (() => {
         ${x.xda ? `<p class="hint">Fotos und Details: <a href="${E(x.xda)}" target="_blank" rel="noopener">XDA-Thread</a></p>` : ""}</div>
       <details class="r1-wl"><summary>Diese Echos gehen (noch) nicht</summary><p class="hint">${E((d.nein || []).join(" · "))}</p></details>`;
   }
-  const TABS = [["zustand", "Zustand"], ["umflashen", "Umflashen"], ["ansicht", "Ansicht"], ["tasten", "Tasten"]];
-  const tabsFor = () => S.geraet === "r1" ? TABS.filter(t => t[0] !== "umflashen") : TABS;
+  const TABS = [["zustand", "Zustand"], ["umflashen", "Umflashen"], ["ansicht", "Ansicht"], ["tasten", "Tasten"], ["techo5", "Ohne Android (TECHO5)"]];
+  const tabsFor = () => S.geraet === "r1" ? TABS.filter(t => t[0] !== "umflashen" && t[0] !== "techo5") : TABS;
+  /** Reiter TECHO5 (Sven 23.12.: „Echo ohne Android stabiler“, Schnellmenü und Fenster auch dort): Umbau vom PC + Jarvis-Add-on. */
+  function techo5Html() {
+    const t = S.t5 || {}, gs = t.geraete || [], j = (S.d || {}).job;
+    const ein = t.eintrag || "https://github.com/Kirakodo/Jarvis_AMP/releases/download/techo5-addon/eintrag.json";
+    const adr = t.adresse || location.origin;
+    return (j ? jobCard(j) : "") + `<div class="r1-card"><h4>Echo Spot ohne Android</h4>
+      <p class="hint">TECHO5 ist ein kleines Linux statt Android (stabiler, weniger Speicher). Jarvis läuft dort als Add-on: Uhr mit Jarvis-Kreis als Startbild, Schnellmenü (Lautstärke, Ton aus, Zuhause-Schalter), Fenster Wetter und Heute (Termine, Aufgaben), Jarvis-Kreis beim Sprechen. Sprache geht über Home Assistant an Jarvis.</p>
+      ${gs.length ? `<ul class="r1-ul">${gs.map(g => `<li><b>${E(g.name)}</b> ${g.verbunden ? '<span class="ok">verbunden</span>' : '<span class="bad">nicht verbunden</span>'}
+        <small>Add-on ${E(g.version || "?")}${g.fehler && g.fehler.length ? " · " + E(g.fehler[g.fehler.length - 1]) : ""}</small></li>`).join("")}</ul>` : '<p class="hint">Noch kein Echo mit TECHO5 und Jarvis-Add-on verbunden.</p>'}</div>
+      <div class="r1-card r1-risk"><h4><svg class="i"><use href="#i-warn"/></svg> Umbau vom PC</h4>
+      <p>Jarvis sichert erst <b>alles</b> (auch Android) auf den PC und spielt dann TECHO5 auf. <b>Android und die Jarvis-App sind danach weg.</b> Zurück geht nur über die Sicherung (TWRP). Dauer 30–50 Minuten, Spot dabei nicht abstecken.</p>
+      <div class="wn-row"><input type="text" id="spot-t5-name" placeholder="Name (z. B. Schlafzimmer)" maxlength="40" value="${E(S.t5name || "Echo")}" autocomplete="off">
+        <button class="small-btn go" data-act="spot-t5-start" ${running() ? "disabled" : ""}>Auf TECHO5 umbauen</button></div>
+      <p class="hint">WLAN nimmt Jarvis vom gemerkten WLAN (Reiter Umflashen).</p></div>
+      <div class="r1-card"><h4>Danach: Jarvis-Add-on</h4><ol class="r1-ul">
+        <li>Setup-Seite des Spots im Browser öffnen (Adresse zeigt der Spot).</li>
+        <li>Add-ons › „Install your own add-on“, diese Adresse eintragen: <code>${E(ein)}</code> <button class="small-btn" data-act="spot-t5-copy" data-u="${E(ein)}">Kopieren</button></li>
+        <li>„Look at it“, Haken setzen, Install.</li>
+        <li>Beim Add-on Einstellungen: Jarvis-Adresse <code>${E(adr)}</code>, dein Jarvis-Passwort${t.fingerabdruck ? ` und Zertifikat-Fingerabdruck <code style="word-break:break-all">${E(t.fingerabdruck)}</code> <button class="small-btn" data-act="spot-t5-copy" data-u="${E(t.fingerabdruck)}">Kopieren</button>` : ""}, dann Test.</li>
+        <li>Bildschirm › „Clock style“: Jarvis, „Turn screen“: Jarvis, „Screen skin“: Jarvis.</li>
+        <li>In Home Assistant beim Spot die Sprach-Pipeline mit Jarvis als Gesprächs-Agent wählen.</li></ol></div>`;
+  }
+  async function t5Laden() { try { S.t5 = await (await fetch("/j/techo5/stand", { cache: "no-store" })).json(); } catch { S.t5 = { geraete: [] }; } if (S.tab === "techo5") render(); }
   /** Reiter Zustand (Sven 22.12.: „Abstürze prüfen gibt es nicht“, der Knopf war unten im Umflashen-Reiter versteckt):
    *  läuft Jarvis am Gerät stabil? Neustarts, Abstürze, Wärme, Mikro, alles über das USB-Kabel am PC. */
   function zustandHtml() {
@@ -25838,6 +25861,7 @@ const SPOT = (() => {
     if (S.tab === "ansicht") { B.innerHTML = tabs + ansichtHtml(); prevVisi(); prevRing(); return; }
     if (S.tab === "tasten") { B.innerHTML = tabs + tastenHtml(); return; }
     if (S.tab === "zustand") { B.innerHTML = tabs + zustandHtml(); return; }
+    if (S.tab === "techo5") { B.innerHTML = tabs + techo5Html(); return; }
     const d = S.d || {}, j = d.job, g = d.geraet;
     let h = tabs + (d.fehler ? `<p class="bad">${E(d.fehler)}</p>` : "");
     if (j) h += jobCard(j);
@@ -26118,6 +26142,7 @@ const SPOT = (() => {
     if (a === "spot-tab") {
       S.tab = b.dataset.t; render();
       if (S.tab === "umflashen" && !S.d) load(true);
+      if (S.tab === "techo5") { t5Laden(); if (!S.d) load(true); }
       if (S.tab === "ansicht" && !S.ha) { S.ha = []; try { S.ha = (await (await fetch("/j/ha?all=1")).json()).entities || []; render(); } catch {} }
       return true;
     }
@@ -26190,6 +26215,17 @@ const SPOT = (() => {
     if (a === "spot-start") return start("start");
     if (a === "spot-setup") return start("einrichten");
     if (a === "spot-update") return start("update");
+    if (a === "spot-t5-copy") { try { await navigator.clipboard.writeText(b.dataset.u); toast("Kopiert."); } catch { toast(b.dataset.u); } return; }
+    if (a === "spot-t5-start") {
+      S.t5name = ($("#spot-t5-name")?.value || "Echo").trim() || "Echo";
+      const ziel = S.ziel || pick();
+      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Jarvis am PC öffnen, Spot per USB anstecken.", "warn");
+      if (!(await jConfirm("Echo Spot auf TECHO5 umbauen?\n\nJarvis sichert zuerst alles (auch Android) auf den PC. Danach sind Android und die Jarvis-App auf dem Spot weg. Zurück nur über die Sicherung (TWRP).\n\nDauer 30–50 Minuten, nicht abstecken.",
+        { title: "Echo Spot ohne Android", ok: "Ja, umbauen", danger: true }))) return;
+      const r = await post({ aktion: "techo5", ja: true, ziel, name: S.t5name });
+      if (r.fehler) return toast(r.fehler, "err");
+      toast(r.meldung || "Läuft", "ok"); await load(false); tick(); return;
+    }
     if (a === "spot-bericht") { S.berB = true; render(); const r = await post({ aktion: "bericht" }); S.berB = false; S.ber = r; render();
       return r.fehler ? toast(r.fehler, "err") : null; }
     if (a === "spot-leisten") { const r = await post({ aktion: "leisten", an: b.dataset.an === "1" }); return toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); }

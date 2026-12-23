@@ -73722,6 +73722,110 @@ def _spot_restore(job: dict, log, a: dict) -> str:
     return "Fire OS mit Alexa ist wieder drauf (frisch, wie neu). Der Spot startet neu und will eingerichtet werden."
 
 
+# Sven (23.12.): Echo Spot auf TECHO5 umbauen (Alpine-Linux statt Android, stabiler). Jarvis nimmt dafür die Werkzeuge
+# von TECHO5 selbst (HuskerMinion/techo5-spot, MIT, nur Python-Standardbibliothek): erst alles sichern (backup-spot.py
+# --include-system), dann install-spot.py. Zurück: Sicherung über TWRP (steht in der Anleitung von TECHO5).
+T5_TOOLS_ZIP = "https://codeload.github.com/HuskerMinion/techo5-spot/zip/refs/heads/main"
+
+
+def _t5_werkzeuge(log) -> Path:
+    ziel = _spot_dir() / "techo5-spot"
+    zp = _spot_dir() / "techo5-spot.zip"
+    log("Lade die TECHO5-Werkzeuge (techo5-spot) …")
+    req = _urlreq.Request(T5_TOOLS_ZIP, headers={"User-Agent": "Jarvis"})
+    with _urlopen_heil(req, 120, log) as r:
+        zp.write_bytes(r.read())
+    if ziel.exists():
+        _shutil.rmtree(ziel, ignore_errors=True)
+    with _zipfile.ZipFile(zp) as z:
+        for n in z.namelist():
+            rel = Path(*Path(n).parts[1:]) if len(Path(n).parts) > 1 else None
+            if not rel or ".." in rel.parts or n.endswith("/"):
+                continue
+            out = ziel / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(z.read(n))
+    if not (ziel / "tools" / "install-spot.py").is_file():
+        raise RuntimeError("Die TECHO5-Werkzeuge sind unvollständig (install-spot.py fehlt).")
+    return ziel
+
+
+def _t5_lauf(job: dict, log, cmd: list[str], cwd: Path, p0: float, p1: float, schritte: int, timeout: float, fehler: str) -> None:
+    """Ein TECHO5-Werkzeug laufen lassen, jede Zeile ins Protokoll; „== Schritt“ schiebt den Fortschritt weiter."""
+    log("$ " + " ".join(Path(c).name if i < 2 else c for i, c in enumerate(cmd)))
+    pr = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, stdin=_subprocess.DEVNULL, cwd=str(cwd),
+                           creationflags=_r1_nw(), env={**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})
+    t0, n, tail = time.time(), 0, []
+    for raw in iter(pr.stdout.readline, b""):
+        if job.get("abbrechen") and job.get("abbrechbar"):
+            pr.kill()
+            raise _R1Stop()
+        if time.time() - t0 > timeout:
+            pr.kill()
+            raise RuntimeError(fehler + " hängt (Zeitüberschreitung).")
+        z = raw.decode("utf-8", "replace").rstrip()
+        if not z:
+            continue
+        tail = (tail + [z])[-20:]
+        if z.startswith("== "):
+            n += 1
+            job["schritt"] = z[3:][:120]
+        log(z[:400], min(p1, p0 + (p1 - p0) * n / max(1, schritte)))
+    code = pr.wait()
+    if code != 0:
+        raise RuntimeError(f"{fehler}: " + (next((t for t in reversed(tail) if t.strip()), "") or f"Code {code}")[:300])
+
+
+def _spot_techo5(job: dict, log, a: dict) -> str:
+    """Echo Spot mit LineageOS -> TECHO5. Erst ganze Sicherung, dann Umbau. Danach Jarvis-Add-on über die Setup-Seite."""
+    os.environ.pop("ANDROID_SERIAL", None)
+    _r1_step(job, log, "Werkzeuge vorbereiten", 1)
+    _r1_tools(job, log, 1, 5, mtk=False)
+    _spot_win_drivers(job, log, 5, 7)
+    st = _spot_state()
+    if st["zustand"] != "adb" or not st.get("geraet"):
+        raise RuntimeError("Der Echo Spot muss mit LineageOS laufen und per USB am PC stecken (Daten-Kabel). Dann nochmal starten.")
+    ser = st["geraet"]
+    os.environ["ANDROID_SERIAL"] = ser
+    if (st.get("modell") or "rook") != "rook":
+        raise RuntimeError("TECHO5 gibt es hier nur für den Echo Spot (rook).")
+    _r1_step(job, log, "Root-Zugang am Spot", 8)
+    _r1_sh("echo_service adb root on", 20)
+    _r1_adb("root", timeout=30)
+    time.sleep(4)
+    _spot_wait(job, ("adb",), 90, "Der Spot kommt nach „adb root“ nicht zurück.")
+    if _r1_sh("id -u", 15).strip() != "0":
+        raise RuntimeError("Am Spot gibt es keinen Root-Zugang über USB (adb root). Ohne ihn kann TECHO5 nicht aufgespielt werden.")
+    _r1_step(job, log, "TECHO5-Werkzeuge laden", 10)
+    tools = _t5_werkzeuge(log)
+    sich = _spot_dir() / "techo5-sicherung"
+    sich.mkdir(parents=True, exist_ok=True)
+    adb, fb, py = _r1_tool("adb"), _r1_tool("fastboot"), _sys.executable
+    _r1_step(job, log, "Alles sichern (auch Android)", 14, "Spot am Strom und per USB lassen. Das dauert 10 bis 20 Minuten.")
+    _t5_lauf(job, log, [py, str(tools / "tools" / "backup-spot.py"), "--serial", ser, "--include-system", "--backups", str(sich),
+                        "--adb", adb], tools, 14, 45, 4, 3 * 3600, "Sicherung")
+    ssid, pw = _geraete_wlan(str(a.get("ssid") or ""), str(a.get("passwort") or ""))
+    pwf = _spot_dir() / "techo5-wlan.txt"
+    args = ["--serial", ser, "--name", str(a.get("name") or "Echo")[:40], "--force", "--backups", str(sich),
+            "--work", str(_spot_dir() / "techo5-bau"), "--adb", adb, "--fastboot", fb]
+    if ssid and pw:
+        pwf.write_text(pw, encoding="utf-8")
+        args += ["--wifi", ssid, "--wifi-passphrase-file", str(pwf)]
+    job["abbrechbar"] = False
+    _r1_step(job, log, "TECHO5 aufspielen", 46, "Nicht abstecken! Der Spot startet mehrmals neu. Das dauert 15 bis 30 Minuten.")
+    try:
+        _t5_lauf(job, log, [py, str(tools / "tools" / "install-spot.py"), *args], tools, 46, 99, 6, 3 * 3600, "TECHO5 aufspielen")
+    finally:
+        pwf.unlink(missing_ok=True)
+    os.environ.pop("ANDROID_SERIAL", None)
+    up = str(a.get("url") or "")
+    return ("TECHO5 läuft auf dem Echo Spot. Jetzt noch das Jarvis-Add-on: Setup-Seite des Spots im Browser öffnen "
+            "(Adresse zeigt der Spot), Add-ons › „Install your own add-on“, Adresse " + T5_EINTRAG_URL
+            + " eintragen, installieren, in den Einstellungen des Add-ons Jarvis-Adresse" + (f" ({up})" if up else "")
+            + ", Passwort und den Zertifikat-Fingerabdruck aus Jarvis › Echo Spot › Ohne Android eintragen, "
+            "unter „Clock style“ Jarvis wählen. Die Sicherung liegt am PC in " + str(sich) + ".")
+
+
 def _spot_pc_do(action: str, a: dict) -> dict:
     if action == "spot_check":
         return _spot_check()
@@ -73734,6 +73838,10 @@ def _spot_pc_do(action: str, a: dict) -> dict:
         return _r1_job_start("Echo Spot auf Alexa zurücksetzen", lambda j, log: _spot_restore(j, log, a), _spot_pc, "Spot")
     if action == "spot_update":
         return _r1_job_start("Echo aktualisieren", lambda j, log: _spot_update(j, log, a), _spot_pc, "Spot")
+    if action == "spot_techo5":
+        if not a.get("ja"):
+            return {"fehler": "Umbau auf TECHO5 löscht Android auf dem Spot. Nur mit ausdrücklichem Ja (ja=true)."}
+        return _r1_job_start("Echo Spot auf TECHO5 umbauen", lambda j, log: _spot_techo5(j, log, a), _spot_pc, "Spot")
     if action == "spot_leisten":
         return echo_leisten_alle(not bool(a.get("an")))
     if action == "spot_bericht":
@@ -73778,7 +73886,7 @@ async def spot_suchen(dev: str) -> dict:
 
 
 async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: str = "", ssid: str = "", passwort: str = "",
-                     name: str = "", modell: str = "") -> dict:
+                     name: str = "", modell: str = "", ja: bool = False) -> dict:
     j = _spot_srv.get("job")
     if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 120:
         raise RuntimeError(f"Am Spot läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
@@ -73801,13 +73909,16 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
         ssid, passwort = _geraete_wlan(ssid, passwort)
         args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin",
                 "url": up, "fp": _r1_server_fp(up), "modell": modell}
-        action = {"flash": "spot_flash", "update": "spot_update"}.get(art, "spot_einrichten")
+        action = {"flash": "spot_flash", "update": "spot_update", "techo5": "spot_techo5"}.get(art, "spot_einrichten")
+        if action == "spot_techo5":
+            args.update(ja=bool(ja), name=name or "Echo")
     r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
     if r.get("fehler"):
         raise RuntimeError(r["fehler"])
     gn = (ECHO_MODELLE.get(args.get("modell") or z.get("modell") or "") or {}).get("kurz") or "Echo Spot"
     titel = {"spot_flash": f"{gn} umflashen", "spot_einrichten": f"Jarvis auf dem {gn} einrichten",
-             "spot_restore": f"{gn} auf Alexa zurücksetzen", "spot_update": f"{gn} aktualisieren"}[action]
+             "spot_restore": f"{gn} auf Alexa zurücksetzen", "spot_update": f"{gn} aktualisieren",
+             "spot_techo5": f"{gn} auf TECHO5 umbauen"}[action]
     _spot_srv.update(ziel=z["id"], job={"id": r.get("job"), "titel": titel, "t": time.time(), "seen": time.time(), "prozent": 0,
                                         "fertig": False, "ziel_name": z["name"], "art": action, "geraet_name": gn,
                                         "sicherung": bool(sicherung) if action == "spot_flash" else None})
@@ -73817,6 +73928,9 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
         return {"meldung": f"Ich setze den Echo Spot über {wo} zurück auf Fire OS mit Alexa"
                            + (f" (Sicherung {name})" if name else " (frisch von Amazon)") + ". Ich sage dir jeden Schritt.",
                 "job": r.get("job"), "ziel": z["id"]}
+    if action == "spot_techo5":
+        return {"meldung": f"Ich baue den {gn} über {wo} auf TECHO5 um: erst sichere ich alles (auch Android), dann spiele ich TECHO5 auf. "
+                           "Etwa 30 bis 50 Minuten, nicht abstecken.", "job": r.get("job"), "ziel": z["id"]}
     if action == "spot_update":
         return {"meldung": f"Ich suche über {wo} das neueste Image für den {gn} und spiele es auf, wenn es neuer ist (Daten bleiben).",
                 "job": r.get("job"), "ziel": z["id"]}
@@ -73917,6 +74031,11 @@ async def spot_post(request: Request):
                                                  bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
                                                  str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or ""),
                                                  modell=str(d.get("modell") or "")[:20]))
+        if a == "techo5":  # Umbau auf TECHO5 (löscht Android): nur mit ausdrücklichem Ja aus dem Fenster
+            if d.get("ja") is not True:
+                return JSONResponse({"fehler": "Der Umbau auf TECHO5 löscht Android auf dem Spot. Bitte im Fenster mit „Ja, umbauen“ bestätigen."})
+            return JSONResponse(await spot_start(dev, "techo5", True, str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
+                                                 str(d.get("passwort") or "")[:128], name=str(d.get("name") or "Echo")[:40], ja=True))
         if a == "abbrechen":
             if not _spot_srv.get("ziel"):
                 return JSONResponse({"meldung": "Es läuft nichts."})
@@ -74404,6 +74523,99 @@ async def spot_face(geraet: str = "spot"):
         except Exception:  # noqa: BLE001
             pass
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Echo Spot mit TECHO5 (ohne Android) ----------------
+# Sven (23.12.): Echo stabiler ohne Android, „Schnellmenü und Fenster am Echo bitte auch bauen“.
+# Am Echo läuft das Jarvis-Add-on (techo5-addon/, Go) als Brücke zum TECHO5-Daemon. Alles, was es zeigt
+# (Uhr-Gesicht, Schnellmenü, Fenster, Kreis in Sprach-Runden), baut assets/jarvis_techo5.py.
+# Die Brücke holt Aufträge per Long-Poll (/j/techo5/takt) und meldet Tippen/Zustand (/j/techo5/ereignis).
+_T5_PATH = HERE / "assets" / "jarvis_techo5.py"
+_t5_mod: list = [None]
+T5_EINTRAG_URL = "https://github.com/Kirakodo/Jarvis_AMP/releases/download/techo5-addon/eintrag.json"
+_t5_eintrag: dict = {"t": 0.0, "b": b""}
+PUBLIC_PATHS.add("/j/techo5/eintrag.json")  # nur Programm-Angaben (Adresse + Prüfsumme), nichts Privates
+
+
+def _t5():
+    if _t5_mod[0] is None:  # einmal laden: die Geräte (Warteschlangen) leben im Modul
+        import importlib.util as _iu  # noqa: PLC0415
+        spec = _iu.spec_from_file_location("jarvis_techo5", _T5_PATH)
+        m = _iu.module_from_spec(spec)
+        spec.loader.exec_module(m)
+
+        async def _daten():
+            return _json.loads((await spot_face("spot")).body)
+
+        async def _schalten(eid: str):
+            await ha_req("POST", "services/homeassistant/toggle", {"entity_id": eid})
+            _ha_cache["t"] = 0.0
+
+        m.DATEN = _daten
+        m.ANSICHT = lambda: spot_ansicht_get("spot")["ansicht"]
+        m.HA_SCHALTEN = _schalten
+        m.LOG = lambda t: print(t, flush=True)
+        _t5_mod[0] = m
+    return _t5_mod[0]
+
+
+def _t5_name(request: Request) -> str:
+    return (request.headers.get("x-jarvis-device") or "techo5").strip()[:60]
+
+
+@app.get("/j/techo5/takt")
+async def techo5_takt(request: Request, n: int = 0):
+    return JSONResponse(await _t5().geraet(_t5_name(request)).takt(int(n)), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/techo5/ereignis")
+async def techo5_ereignis(request: Request):
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    if not isinstance(d, dict) or not isinstance(d.get("event"), str):
+        return JSONResponse({"fehler": "event fehlt"}, status_code=400)
+    data = d.get("data") if isinstance(d.get("data"), dict) else {}
+    await _t5().geraet(_t5_name(request)).ereignis(d["event"], data)
+    return JSONResponse({"ok": True})
+
+
+@app.get("/j/techo5/ping")
+async def techo5_ping():
+    return JSONResponse({"ok": True, "jarvis": True})
+
+
+@app.get("/j/techo5/stand")
+async def techo5_stand():
+    """Echos mit TECHO5 + Jarvis-Add-on (fürs Fenster Echo Spot und die Diagnose)."""
+    up = _kv_get("r1_url", "") or PREFS_UPSTREAM or ""
+    return JSONResponse({"geraete": [g.bericht() for g in _t5().GERAETE.values()], "eintrag": T5_EINTRAG_URL,
+                         "adresse": up, "fingerabdruck": _r1_server_fp(up or "https://jarvis")},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/techo5/eintrag.json")
+async def techo5_eintrag():
+    """Eintrag fürs Setup des Echos („Install your own add-on“): kommt aus dem Release techo5-addon."""
+    if time.time() - _t5_eintrag["t"] > 600 or not _t5_eintrag["b"]:
+        try:
+            _t5_eintrag.update(b=await asyncio.to_thread(_diag_holen, T5_EINTRAG_URL), t=time.time())
+        except Exception as exc:  # noqa: BLE001
+            if not _t5_eintrag["b"]:
+                return JSONResponse({"fehler": f"Eintrag nicht ladbar: {exc}"}, status_code=502)
+    return Response(_t5_eintrag["b"], media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+@app.on_event("startup")
+async def _t5_minuten() -> None:
+    async def lauf():
+        while True:
+            await asyncio.sleep(60 - time.time() % 60 + 0.5)
+            if _t5_mod[0] is not None:
+                await _t5_mod[0].minute_alle()
+    if not IS_PC:
+        asyncio.create_task(lauf())
 
 
 # Wörter, die man sagt -> Einstellung (zusätzlich gehen alle Schlüssel aus SPOT_SCHEMA direkt)

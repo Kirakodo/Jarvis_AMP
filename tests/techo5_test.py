@@ -1,0 +1,199 @@
+"""Jarvis auf TECHO5 (Echo Spot ohne Android): Seiten, Kreis-Bilder, Brücken-Takt und Ereignisse.
+
+Prüft assets/jarvis_techo5.py ohne Echo und ohne Server gegen die Grenzen der TECHO5-Add-on-API
+(docs/addon-api.md bei HuskerMinion/techo5): Szene ≤ 64 KB, ≤ 500 Blöcke, IDs, Bar ≤ 4 Chips, kein Ziffernblock,
+Bilder ≤ 256 KB / 600×600, Kreis-Paket ≤ 120 Bilder und ≤ 12 MB. Dazu die Routen in hud_server.py und der Umbau-Knopf.
+
+Aufruf: python tests/techo5_test.py
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import importlib.util
+import io
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+HUD = ROOT / "server" / "hud"
+FEHLER: list[str] = []
+
+
+def ok(bed: bool, text: str) -> None:
+    print(("OK   " if bed else "FEHL ") + text)
+    if not bed:
+        FEHLER.append(text)
+
+
+spec = importlib.util.spec_from_file_location("jarvis_techo5", HUD / "assets" / "jarvis_techo5.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+ID = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+
+
+def bloecke(b: dict):
+    yield b
+    for k in b.get("children") or []:
+        yield from bloecke(k)
+    for k in b.get("bar") or []:
+        yield from bloecke(k)
+    for sek in b.get("sections") or []:
+        for k in sek.get("items") or []:
+            yield from bloecke(k)
+
+
+def szene_pruefen(name: str, sz: dict) -> None:
+    j = json.dumps(sz, ensure_ascii=False)
+    bl = list(bloecke(sz))
+    ok(len(j.encode()) <= 64 * 1024, f"{name}: Szene ≤ 64 KB ({len(j)} Bytes)")
+    ok(len(bl) <= 500, f"{name}: ≤ 500 Blöcke ({len(bl)})")
+    ids = [b["id"] for b in bl if "id" in b]
+    ok(all(ID.match(i) for i in ids), f"{name}: alle IDs gültig ({ids[:6]}…)")
+    ok(len(ids) == len(set(ids)), f"{name}: IDs eindeutig")
+    ok(len(sz.get("bar") or []) <= 4, f"{name}: höchstens 4 Chips in der Leiste")
+    ok(all(("label" in b or "icon" in b) and "id" in b for b in bl if b["type"] in ("chip", "button")), f"{name}: Chips/Knöpfe mit id + Name/Zeichen")
+    ziffern = [b for b in bl if b["type"] in ("chip", "button") and re.fullmatch(r"\W*\d\W*", str(b.get("label", "")))]
+    ok(len(ziffern) < 10, f"{name}: kein Ziffernblock")
+    for b in bl:
+        if b["type"] == "text":
+            ok(len(b["text"]) <= 1000 and not re.search(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", b["text"]), f"{name}: Text sauber ({b['text'][:30]!r})")
+        if b["type"] == "stepper":
+            ok(b["min"] <= b["value"] <= b["max"] and (b["max"] - b["min"]) / b.get("step", 1) <= 1000, f"{name}: Regler im Bereich")
+
+
+D = {"wetter": {"temp": 3.4, "feel": 1, "desc": "bewölkt", "max": 5, "min": -1, "rain": 40, "wind": 12, "hum": 80, "place": "Berlin"},
+     "termine": [{"title": f"Termin {i}\u202e", "start": "2026-12-24T10:00:00", "allday": i == 0} for i in range(30)],
+     "aufgaben": [f"Aufgabe {i}" for i in range(40)],
+     "ha": [{"id": "light.wohnzimmer", "name": "Wohnzimmer", "wert": "on"}, {"id": "sensor.temp", "name": "Temperatur", "wert": "21.5 °C"}]}
+A = {"kreis": True, "datum": True, "wetter": True, "termine": True, "zurueck_sek": 30, "farbe": "#22d3ee"}
+import datetime as dt  # noqa: E402
+
+jetzt = dt.datetime(2026, 12, 23, 21, 5)
+uhr = m.seite_uhr(D, A, jetzt)
+szene_pruefen("Uhr", uhr)
+ok(any(b.get("text") == "21:05" for b in bloecke(uhr)), "Uhr zeigt die Zeit")
+ok(any("Mittwoch, 23. Dezember" == b.get("text") for b in bloecke(uhr)), "Uhr zeigt das Datum auf Deutsch")
+menue = m.seite_menue(D, A, {"volume": 0.42, "speaker_muted": True, "muted": True})
+szene_pruefen("Schnellmenü", menue)
+st = next(b for b in bloecke(menue) if b.get("id") == "lautstaerke")
+ok(st["value"] == 40, "Lautstärke aus device.state (0.42 → 40 %)")
+ok(any(b.get("type") == "toggle" and b.get("label") == "Wohnzimmer" for b in bloecke(menue)), "HA-Licht als Schalter im Schnellmenü")
+ok(not any(b.get("type") == "toggle" and b.get("label") == "Temperatur" for b in bloecke(menue)), "HA-Sensor nur als Wert, nicht als Schalter")
+szene_pruefen("Wetter", m.seite_wetter(D, A))
+szene_pruefen("Wetter leer", m.seite_wetter({}, A))
+heute = m.seite_heute(D, A)
+szene_pruefen("Heute", heute)
+ok(not any("\u202e" in str(b.get("text", "")) for b in bloecke(heute)), "Steuerzeichen (Textrichtung) aus Terminen entfernt")
+ok(m.ueberblick_text(D, jetzt).startswith("Es ist 21:05 Uhr.") and len(m.ueberblick_text(D, jetzt)) <= 400, "Tagesüberblick ≤ 400 Zeichen")
+
+# Bilder
+try:
+    from PIL import Image
+    pak = m.kreis_paket("#22d3ee")
+    frames = [o for o in pak if o["op"] == "turn.frame"]
+    groesse = 0
+    for f in frames:
+        b = base64.b64decode(f["args"]["data"])
+        im = Image.open(io.BytesIO(b))
+        groesse += im.width * im.height * 4
+        ok(len(b) <= 256 * 1024 and im.width <= 600 and im.height <= 600 and im.format == "PNG", f"Kreis-Bild {f['args']['name']} ({len(b) // 1024} KB, {im.size})")
+    ok(len(frames) <= 120 and groesse <= 12 * 1024 * 1024, f"Kreis-Paket: {len(frames)} Bilder, {groesse // 1024} KB entpackt")
+    pack = pak[-1]
+    ok(pack["op"] == "turn.pack" and "listening" in pack["args"]["phases"], "turn.pack mit Phase listening")
+    namen = {f["args"]["name"] for f in frames}
+    benutzt = {n for ph in pack["args"]["phases"].values() for k in ("frames", "loud") for n in ph.get(k, [])}
+    ok(benutzt <= namen, "Pack nennt nur geschickte Bilder")
+    ok(all(2 <= len(ph["loud"]) <= 8 for ph in pack["args"]["phases"].values() if "loud" in ph), "loud: 2 bis 8 Bilder")
+    h = m.haut("#ff8800")["pack"]
+    ok(h["colors"]["accent"] == "#ff8800" and all(re.fullmatch(r"#[0-9a-f]{6}", v) for v in h["colors"].values()), "Jarvis-Haut mit Akzentfarbe")
+except ImportError:
+    print("(Pillow fehlt: Bilder nicht geprüft)")
+
+
+# Brücke: Takt + Ereignisse
+async def bruecke():
+    m.TAKT_WARTE = 0.3
+
+    async def daten():
+        return D
+    m.DATEN = daten
+    m.ANSICHT = lambda: A
+    geschaltet = []
+
+    async def schalten(eid):
+        geschaltet.append(eid)
+    m.HA_SCHALTEN = schalten
+    m.LOG = lambda t: None
+    g = m.geraet("techo5-test")
+    await g.ereignis("addon.start", {"version": "0.1.0"})
+    t = await g.takt(0)
+    ops = [o["op"] for o in t["ops"]]
+    ok(ops[:2] == ["image.put", "scene.set"], f"Start: erst Kreis-Bild, dann Seite ({ops[:3]})")
+    ok("turn.pack" in ops and "skin.pack" in ops, "Start schickt Kreis-Paket und Jarvis-Haut")
+    rest = t
+    while rest["ops"]:
+        n = rest["n"]
+        rest = await g.takt(n)
+    ok(rest["ops"] == [] and rest["n"] == g.n, "Takt ohne Neues wartet und kommt leer zurück")
+    await g.ereignis("touch", {"id": "sicht_menue", "on": "page"})
+    t = await g.takt(n)
+    ok(t["ops"] and t["ops"][-1]["op"] == "scene.set" and t["ops"][-1]["args"]["scene"]["type"] == "list", "Tipp auf Menü zeigt das Schnellmenü")
+    n = t["n"]
+    await g.ereignis("change", {"id": "lautstaerke", "on": "page", "value": 55})
+    t = await g.takt(n)
+    ok({"op": "volume.set", "args": {"level": 55}} in t["ops"], "Lautstärke-Regler stellt die Lautstärke")
+    n = t["n"]
+    await g.ereignis("change", {"id": "ton_aus", "on": "page", "value": True})
+    t = await g.takt(n)
+    ok({"op": "volume.set", "args": {"muted": True}} in t["ops"], "Ton aus schaltet stumm")
+    n = t["n"]
+    await g.ereignis("change", {"id": m._id("ha", "light.wohnzimmer"), "on": "page", "value": False})
+    ok(geschaltet == ["light.wohnzimmer"], "HA-Schalter schaltet in Home Assistant")
+    await g.ereignis("touch", {"id": "sag_wetter", "on": "page"})
+    t = await g.takt(g.n - 1 if g.n else 0)
+    sp = [o for o in (await g.takt(n))["ops"] if o["op"] == "speak"]
+    ok(sp and "3 Grad" in sp[-1]["args"]["text"], "„Wetter sagen“ spricht über den Echo")
+    n = g.n
+    await g.ereignis("swipe", {"direction": "left"})
+    ok(g.sicht == "wetter", "Wischen nach links: nächste Ansicht")
+    await g.ereignis("back", {})
+    ok(g.sicht == "uhr", "Zurück-Geste: Uhr")
+    g.sicht, g.letzte_taste = "heute", 0
+    await g.minute()
+    ok(g.sicht == "uhr", "Nach zurueck_sek ohne Tippen wieder Uhr")
+    ok((await g.takt(g.n + 50))["n"] <= g.n, "Server neu gestartet: Brücke fängt von vorn an")
+    # große Antwort in Teile
+    for i in range(30):
+        g.auftrag("image.put", {"name": f"b{i}", "data": "x" * 200_000})
+    t = await g.takt(n)
+    ok(0 < len(t["ops"]) < 32 and t["n"] < g.n, f"Große Takte werden geteilt ({len(t['ops'])} Aufträge)")
+    await g.ereignis("op.fehler", {"n": 1, "fehler": [{"op": "scene.set", "fehler": "bad_request: x"}]})
+    ok(g.bericht()["fehler"][-1].startswith("scene.set"), "Fehler vom Echo landen im Bericht")
+
+asyncio.run(bruecke())
+
+# Server, Fenster, Add-on
+srv = (HUD / "hud_server.py").read_text(encoding="utf-8")
+for r in ("/j/techo5/takt", "/j/techo5/ereignis", "/j/techo5/stand", "/j/techo5/eintrag.json", "/j/techo5/ping"):
+    ok(f'"{r}"' in srv, f"Route {r}")
+ok('PUBLIC_PATHS.add("/j/techo5/eintrag.json")' in srv, "Eintrag ohne Passwort erreichbar (Setup-Seite des Echos)")
+ok('if not a.get("ja")' in srv and 'd.get("ja") is not True' in srv, "Umbau auf TECHO5 nur mit ausdrücklichem Ja")
+ok("--include-system" in srv and srv.index("backup-spot.py") < srv.index("install-spot.py\"), *args"), "Erst ganze Sicherung, dann Umbau")
+html = (HUD / "index.html").read_text(encoding="utf-8")
+ok('["techo5", "Ohne Android (TECHO5)"]' in html and 'aktion: "techo5", ja: true' in html, "Fenster Echo Spot: Reiter TECHO5 mit Bestätigung")
+ad = json.loads((ROOT / "techo5-addon" / "addon.json").read_text(encoding="utf-8"))
+ok(ad["root"] is False and ad["id"] == "jarvis" and "screen.face" in ad["capabilities"], "addon.json: ohne root, Gesicht")
+go = (ROOT / "techo5-addon" / "main.go").read_text(encoding="utf-8")
+erlaubt = set(re.findall(r'"([a-z]+(?:\.[a-z]+)?)": true', go))
+gebraucht = {"scene.set", "image.put", "turn.frame", "turn.pack", "skin.pack", "volume.set", "speak", "awake.hold", "device.status"}
+ok(gebraucht <= erlaubt, f"Brücke reicht alle Aufträge des Servers weiter ({sorted(gebraucht - erlaubt)})")
+
+print()
+if FEHLER:
+    print(f"{len(FEHLER)} Fehler")
+    sys.exit(1)
+print("Alles gut.")

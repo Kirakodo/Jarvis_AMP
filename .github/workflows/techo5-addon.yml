@@ -1,0 +1,74 @@
+# Jarvis-Add-on für TECHO5 (Echo Spot ohne Android, Sven 23.12.). Baut die Brücke für den Spot (32-Bit-ARM),
+# prüft sie (go vet/test, Eintrag + addon.json mit mkcatalog aus HuskerMinion/techo5) und legt sie ins Release
+# „techo5-addon“. Eintrag fürs Setup des Echos: …/releases/download/techo5-addon/eintrag.json
+# (oder über Jarvis: <Jarvis-Adresse>/j/techo5/eintrag.json). Veröffentlicht wird nur von main.
+name: TECHO5-Add-on
+
+on:
+  push:
+    branches: [main]
+    paths: ["techo5-addon/**", ".github/workflows/techo5-addon.yml"]
+  pull_request:
+    paths: ["techo5-addon/**", ".github/workflows/techo5-addon.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  TECHO5_REV: f9b1e376226267965a72794abf84f656d6653791   # fester Stand von HuskerMinion/techo5 für mkcatalog
+  BASIS: https://github.com/Kirakodo/Jarvis_AMP/releases/download/techo5-addon
+
+jobs:
+  build:
+    name: Add-on bauen und prüfen
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: techo5-addon/go.mod
+      - name: Prüfen (vet, Tests)
+        working-directory: techo5-addon
+        run: |
+          set -e
+          test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt bitte"; exit 1; }
+          go vet ./...
+          go test -count=1 ./...
+      - name: Bauen (ARMv7, wie TECHO5 auf dem Spot)
+        working-directory: techo5-addon
+        run: |
+          set -e
+          VER="$(jq -r .version addon.json | cut -d. -f1-2).${GITHUB_RUN_NUMBER}"
+          mkdir -p "$RUNNER_TEMP/rel"
+          jq --arg v "$VER" '.version = $v' addon.json > "$RUNNER_TEMP/rel/addon.json"
+          GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$VER" -o "$RUNNER_TEMP/rel/jarvis-techo5-arm" .
+          python3 eintrag.py "$RUNNER_TEMP/rel" "$BASIS" > "$RUNNER_TEMP/rel/eintrag.json"
+          cat "$RUNNER_TEMP/rel/eintrag.json"
+      - name: Eintrag prüfen wie ein Echo (mkcatalog)
+        run: |
+          set -e
+          git init -q "$RUNNER_TEMP/t5" && git -C "$RUNNER_TEMP/t5" fetch -q --depth 1 https://github.com/HuskerMinion/techo5 "$TECHO5_REV" && git -C "$RUNNER_TEMP/t5" checkout -q FETCH_HEAD
+          cd "$RUNNER_TEMP/t5/echod"
+          go run ./cmd/mkcatalog -entry "$RUNNER_TEMP/rel/eintrag.json" -manifest "$RUNNER_TEMP/rel/addon.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techo5-addon
+          path: ${{ runner.temp }}/rel/
+      - name: Release techo5-addon
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          cd "$RUNNER_TEMP/rel"
+          NOTE="Jarvis-Add-on für TECHO5 (Echo Spot ohne Android), Version $(jq -r .version addon.json). Stand $GITHUB_SHA. Einbau: Setup-Seite des Echos › Add-ons › Install your own add-on › $BASIS/eintrag.json"
+          if gh release view techo5-addon >/dev/null 2>&1; then
+            gh release upload techo5-addon jarvis-techo5-arm addon.json eintrag.json --clobber
+            gh release edit techo5-addon --notes "$NOTE" --prerelease
+          else
+            gh release create techo5-addon jarvis-techo5-arm addon.json eintrag.json --title "Jarvis-Add-on für TECHO5" --notes "$NOTE" --target "$GITHUB_SHA" --prerelease
+          fi
