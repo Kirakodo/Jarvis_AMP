@@ -184,7 +184,47 @@ ok('PUBLIC_PATHS.add("/j/techo5/eintrag.json")' in srv, "Eintrag ohne Passwort e
 ok('if not a.get("ja")' in srv and 'd.get("ja") is not True' in srv, "Umbau auf TECHO5 nur mit ausdrücklichem Ja")
 ok("--include-system" in srv and srv.index("backup-spot.py") < srv.index("install-spot.py\"), *args"), "Erst ganze Sicherung, dann Umbau")
 html = (HUD / "index.html").read_text(encoding="utf-8")
-ok('["techo5", "Ohne Android (TECHO5)"]' in html and 'aktion: "techo5", ja: true' in html, "Fenster Echo Spot: Reiter TECHO5 mit Bestätigung")
+ok('["techo5", "Android oder TECHO5"]' in html and 'aktion: "techo5", ja: true' in html, "Fenster Echo Spot: Reiter Android oder TECHO5, TECHO5 mit Bestätigung")
+ok('aktion: "android", ja: true' in html and 'data-act="spot-t5-android"' in html, "Fenster Echo Spot: Zurück zu Android mit Bestätigung")
+ok('if a in ("techo5", "android")' in srv and 'action == "spot_android"' in srv, "Zurück zu Android nur mit ausdrücklichem Ja")
+
+# Rückweg TECHO5 -> Android ohne Echo: Ablauf von _spot_android mit nachgebauten Geräte-Helfern
+import ast as _ast
+baum = _ast.parse(srv)
+teile = [n for n in baum.body if (isinstance(n, _ast.FunctionDef) and n.name == "_spot_android")
+         or (isinstance(n, _ast.Assign) and any(getattr(t, "id", "") == "_T5_KONSOLE" for t in n.targets))]
+ok(len(teile) == 2, "_spot_android und _T5_KONSOLE vorhanden")
+schritte = []
+def _rueck(zustand, lineage=""):
+    schritte.clear()
+    ns = {"os": __import__("os"), "_sys": sys, "Path": Path, "RuntimeError": RuntimeError}
+    ns.update(
+        _r1_step=lambda j, log, name, *a: schritte.append("schritt:" + name),
+        _spot_tools=lambda *a: schritte.append("werkzeuge"),
+        _spot_image=lambda *a: (schritte.append("image"), Path("/x/lineage.zip"))[1],
+        _spot_state=lambda: {"zustand": zustand, "geraet": "G0"},
+        _r1_sh=lambda c, t=0: lineage,
+        _t5_werkzeuge=lambda log: Path("/tmp/t5"),
+        _spot_dir=lambda: Path("/nicht/da"),
+        _r1_run=lambda cmd, t=0: (schritte.append("konsole:" + cmd[-1]), (0, "SERIAL=G0\nOK"))[1],
+        _spot_twrp=lambda *a: schritte.append("twrp"),
+        _spot_lineage=lambda job, log, img, p0, p1, daten_neu=True: schritte.append(f"lineage:{img.name}:{daten_neu}"),
+        _spot_img_merken=lambda *a: schritte.append("merken"),
+        _r1_einrichten=lambda j, log, a, p0, p1, art="": (schritte.append("einrichten:" + art), "Jarvis eingerichtet.")[1],
+    )
+    exec(compile(_ast.Module(body=teile, type_ignores=[]), "srv", "exec"), ns)
+    job = {}
+    return job, ns["_spot_android"](job, lambda *a: None, {"serial": "G0"})
+job, msg = _rueck("keins")
+ok(schritte.index("konsole:G0") < schritte.index("twrp") < schritte.index("lineage:lineage.zip:True") < schritte.index("einrichten:spot"),
+   "Rückweg: TECHO5-Konsole -> TWRP -> LineageOS -> Jarvis einrichten")
+ok(job.get("abbrechbar") is False and msg.startswith("Android ist zurück."), "Rückweg: ab LineageOS nicht abbrechbar, Meldung")
+job, msg = _rueck("twrp")
+ok(not any(x.startswith("konsole") for x in schritte) and "twrp" in schritte, "Rückweg: steht schon im TWRP, ohne Konsole")
+try:
+    _rueck("adb", "18.1"); ok(False, "Rückweg bei laufendem Android bricht ab")
+except RuntimeError as e:
+    ok("Nur Jarvis einrichten" in str(e) and "lineage:lineage.zip:True" not in schritte, "Rückweg bei laufendem Android: nichts gelöscht, Hinweis")
 ad = json.loads((ROOT / "techo5-addon" / "addon.json").read_text(encoding="utf-8"))
 ok(ad["root"] is False and ad["id"] == "jarvis" and "screen.face" in ad["capabilities"], "addon.json: ohne root, Gesicht")
 go = (ROOT / "techo5-addon" / "main.go").read_text(encoding="utf-8")

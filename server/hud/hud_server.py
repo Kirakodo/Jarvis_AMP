@@ -73826,6 +73826,56 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
             "unter „Clock style“ Jarvis wählen. Die Sicherung liegt am PC in " + str(sich) + ".")
 
 
+# Sven (23.12.): „gib mir die option beides zu fläschen“: Rückweg TECHO5 -> Android (LineageOS + Jarvis-App).
+# Weg laut TECHO5 (docs/install.md): über die USB-Konsole `rebootto recovery` (TWRP), dort LineageOS aufspielen.
+# Danach wie beim Umflashen: Jarvis-App, Startbildschirm, WLAN, Anmeldung. Daten werden neu angelegt.
+_T5_KONSOLE = r"""
+import sys
+sys.path.insert(0, sys.argv[1])
+from techo5lib import CONSOLE_TECHO5, Console, list_consoles
+ser = sys.argv[2]
+if not ser:
+    ports = [u for _p, u in list_consoles(CONSOLE_TECHO5) if u]
+    ser = ports[0][:16] if ports else ""
+if not ser:
+    print("KEINE-KONSOLE"); sys.exit(3)
+c = Console(ser, CONSOLE_TECHO5)
+out = c.run("rebootto recovery || /usr/local/bin/rebootto recovery", 10)
+print("SERIAL=" + ser)
+print("OK" if out is not None or c.gone else "KEINE-ANTWORT")
+"""
+
+
+def _spot_android(job: dict, log, a: dict) -> str:
+    """Echo Spot mit TECHO5 -> wieder Android (LineageOS) mit Jarvis-App."""
+    os.environ.pop("ANDROID_SERIAL", None)
+    _r1_step(job, log, "Werkzeuge vorbereiten", 1)
+    _spot_tools(job, log, 1, 8)
+    _r1_step(job, log, "LineageOS laden und prüfen", 8)
+    img = _spot_image(job, log, 8, 20, "rook")
+    st = _spot_state()
+    if st["zustand"] == "adb" and _r1_sh("getprop ro.lineage.version", 15).strip():
+        raise RuntimeError("Am Spot läuft schon Android (LineageOS). Für Jarvis darauf: „Nur Jarvis einrichten“.")
+    if st["zustand"] != "twrp":
+        _r1_step(job, log, "TECHO5 startet ins TWRP", 22)
+        tools = _t5_werkzeuge(log)
+        sich = _spot_dir() / "techo5-sicherung"
+        sers = [p.name for p in sich.iterdir() if p.is_dir()] if sich.is_dir() else []
+        ser = str(a.get("serial") or (sers[0] if len(sers) == 1 else ""))
+        code, out = _r1_run([_sys.executable, "-c", _T5_KONSOLE, str(tools / "tools"), ser], 60)
+        log(out.strip()[-300:] or f"Konsole: Code {code}")
+        if "OK" not in out.split():
+            log("Die TECHO5-Konsole antwortet nicht. Jarvis versucht TWRP über den Startmodus.")
+    _r1_step(job, log, "In TWRP starten", 30, "Klappt das nicht von selbst: Spot vom Strom, Lautstärke-leiser halten, Strom an.")
+    _spot_twrp(job, log, 30, 34)
+    job["abbrechbar"] = False
+    _r1_step(job, log, "LineageOS aufspielen", 35, "Kabel und Strom stecken lassen, bis der Spot neu startet.")
+    _spot_lineage(job, log, img, 35, 80, daten_neu=True)
+    _spot_img_merken(job.get("image_tag") or "", "rook")
+    job["hinweis"] = ""
+    return "Android ist zurück. " + _r1_einrichten(job, log, a, 82, 99, art="spot")
+
+
 def _spot_pc_do(action: str, a: dict) -> dict:
     if action == "spot_check":
         return _spot_check()
@@ -73838,6 +73888,10 @@ def _spot_pc_do(action: str, a: dict) -> dict:
         return _r1_job_start("Echo Spot auf Alexa zurücksetzen", lambda j, log: _spot_restore(j, log, a), _spot_pc, "Spot")
     if action == "spot_update":
         return _r1_job_start("Echo aktualisieren", lambda j, log: _spot_update(j, log, a), _spot_pc, "Spot")
+    if action == "spot_android":
+        if not a.get("ja"):
+            return {"fehler": "Zurück zu Android löscht TECHO5 auf dem Spot. Nur mit ausdrücklichem Ja (ja=true)."}
+        return _r1_job_start("Echo Spot zurück auf Android", lambda j, log: _spot_android(j, log, a), _spot_pc, "Spot")
     if action == "spot_techo5":
         if not a.get("ja"):
             return {"fehler": "Umbau auf TECHO5 löscht Android auf dem Spot. Nur mit ausdrücklichem Ja (ja=true)."}
@@ -73909,8 +73963,8 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
         ssid, passwort = _geraete_wlan(ssid, passwort)
         args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin",
                 "url": up, "fp": _r1_server_fp(up), "modell": modell}
-        action = {"flash": "spot_flash", "update": "spot_update", "techo5": "spot_techo5"}.get(art, "spot_einrichten")
-        if action == "spot_techo5":
+        action = {"flash": "spot_flash", "update": "spot_update", "techo5": "spot_techo5", "android": "spot_android"}.get(art, "spot_einrichten")
+        if action in ("spot_techo5", "spot_android"):
             args.update(ja=bool(ja), name=name or "Echo")
     r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
     if r.get("fehler"):
@@ -73918,7 +73972,7 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
     gn = (ECHO_MODELLE.get(args.get("modell") or z.get("modell") or "") or {}).get("kurz") or "Echo Spot"
     titel = {"spot_flash": f"{gn} umflashen", "spot_einrichten": f"Jarvis auf dem {gn} einrichten",
              "spot_restore": f"{gn} auf Alexa zurücksetzen", "spot_update": f"{gn} aktualisieren",
-             "spot_techo5": f"{gn} auf TECHO5 umbauen"}[action]
+             "spot_techo5": f"{gn} auf TECHO5 umbauen", "spot_android": f"{gn} zurück auf Android"}[action]
     _spot_srv.update(ziel=z["id"], job={"id": r.get("job"), "titel": titel, "t": time.time(), "seen": time.time(), "prozent": 0,
                                         "fertig": False, "ziel_name": z["name"], "art": action, "geraet_name": gn,
                                         "sicherung": bool(sicherung) if action == "spot_flash" else None})
@@ -73928,6 +73982,9 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
         return {"meldung": f"Ich setze den Echo Spot über {wo} zurück auf Fire OS mit Alexa"
                            + (f" (Sicherung {name})" if name else " (frisch von Amazon)") + ". Ich sage dir jeden Schritt.",
                 "job": r.get("job"), "ziel": z["id"]}
+    if action == "spot_android":
+        return {"meldung": f"Ich bringe den {gn} über {wo} zurück auf Android mit der Jarvis-App: TWRP, LineageOS, Jarvis einrichten. "
+                           "Etwa 20 bis 30 Minuten, nicht abstecken.", "job": r.get("job"), "ziel": z["id"]}
     if action == "spot_techo5":
         return {"meldung": f"Ich baue den {gn} über {wo} auf TECHO5 um: erst sichere ich alles (auch Android), dann spiele ich TECHO5 auf. "
                            "Etwa 30 bis 50 Minuten, nicht abstecken.", "job": r.get("job"), "ziel": z["id"]}
@@ -74031,10 +74088,10 @@ async def spot_post(request: Request):
                                                  bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
                                                  str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or ""),
                                                  modell=str(d.get("modell") or "")[:20]))
-        if a == "techo5":  # Umbau auf TECHO5 (löscht Android): nur mit ausdrücklichem Ja aus dem Fenster
+        if a in ("techo5", "android"):  # Umbau TECHO5 <-> Android (löscht das andere System): nur mit ausdrücklichem Ja
             if d.get("ja") is not True:
-                return JSONResponse({"fehler": "Der Umbau auf TECHO5 löscht Android auf dem Spot. Bitte im Fenster mit „Ja, umbauen“ bestätigen."})
-            return JSONResponse(await spot_start(dev, "techo5", True, str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
+                return JSONResponse({"fehler": "Der Umbau löscht das andere System auf dem Spot. Bitte im Fenster mit „Ja, umbauen“ bestätigen."})
+            return JSONResponse(await spot_start(dev, a, True, str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
                                                  str(d.get("passwort") or "")[:128], name=str(d.get("name") or "Echo")[:40], ja=True))
         if a == "abbrechen":
             if not _spot_srv.get("ziel"):
