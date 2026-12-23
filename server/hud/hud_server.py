@@ -72315,13 +72315,17 @@ try:
     _said = []
 
     def _gac(self):
+        # Zeit ist knapp (der Preloader wartet nur ~1 s): NotImplementedError kommt bei WinUSB immer -> sofort Deskriptor nehmen
         err = None
-        for _ in range(8):
+        for _ in range(3):
             try:
                 return _orig(self)
-            except (_uc.USBError, NotImplementedError) as e:
+            except NotImplementedError as e:
                 err = e
-                time.sleep(0.04)
+                break
+            except _uc.USBError as e:
+                err = e
+                time.sleep(0.02)
         try:
             cfg = self[0]
         except Exception:
@@ -72332,6 +72336,35 @@ try:
         return cfg
     _uc.Device.get_active_configuration = _gac
 except ImportError:
+    pass
+try:  # Handshake-Diagnose: warum der Preloader nicht antwortet (sonst nur im Debug-Modus sichtbar)
+    from mtkclient.Library import Port as _pm
+    _rh, _n = _pm.Port.run_handshake, [0]
+
+    def _run_handshake(self, *a, **k):
+        msgs, dbg, t0 = [], self.debug, time.time()
+        self.debug = lambda m, *x, **y: (msgs.append(str(m)), dbg(m, *x, **y))
+        try:
+            ok = _rh(self, *a, **k)
+        except Exception as e:
+            msgs.append(type(e).__name__ + ": " + str(e))
+            ok = False
+        finally:
+            self.debug = dbg
+        if not ok and _n[0] < 6:
+            _n[0] += 1
+            c = getattr(self, "cdc", None)
+            info = f"PID {getattr(c, 'pid', 0):04x}, Schnittstelle {getattr(c, 'interface', '?')}" if c else ""
+            print(f"[Jarvis] Handshake ohne Antwort nach {int((time.time() - t0) * 1000)} ms ({info}): "
+                  + (" | ".join(m[:120] for m in msgs[-3:]) or "kein Grund gemeldet"), flush=True)
+        elif ok:
+            print(f"[Jarvis] Handshake ok nach {int((time.time() - t0) * 1000)} ms", flush=True)
+        return ok
+    _pm.Port.run_handshake = _run_handshake
+    # Beim Warten auf den Preloader schaut mtkclient nur alle 0,3 s nach; der R1 zeigt ihn nur ~1 s -> alle 0,05 s nachsehen
+    import types as _ty
+    _pm.time = _ty.SimpleNamespace(sleep=lambda x: time.sleep(0.05 if x >= 0.3 else x), time=time.time, monotonic=time.monotonic)
+except Exception:
     pass
 runpy.run_module("mtkclient.mtk", run_name="__main__", alter_sys=True)
 """
