@@ -59987,7 +59987,7 @@ def _sim_bau_vorlage(name: str, W: dict) -> dict:
 
 def _sim_pflanz_vorlage(name: str) -> dict:
     low = name.lower()
-    art = next((k for k, v in SIM_PFLANZ.items() if any(w in low for w in v[0])), "blume" if "blüte" in low else "gemuese" if low else "blume")
+    art = "blume" if "zimmerpflanz" in low else next((k for k, v in SIM_PFLANZ.items() if any(w in low for w in v[0])), "blume" if "blüte" in low else "gemuese" if low else "blume")
     _, reif, H, farbe, frucht = SIM_PFLANZ[art]
     ff = next((c for k, c in SIM_FRUCHT_FARBE.items() if k in low), "#ef5350") if frucht else next((c for k, c in SIM_BLUETE_FARBE.items() if k in low), "#f48fb1")
     return {"art": art, "reif": reif, "H": H, "farbe": farbe, "ff": ff, "frucht": frucht}
@@ -60501,7 +60501,7 @@ def _sim_welt_ende(s: dict) -> None:
             merke(f"Ich habe {k} aus der eigenen Ernte gegessen")
     # Werke: Gebasteltes, Bilder, Texte (oder was die KI selbst als neues Ding nennt)
     neu_name = _sim_name_ok(wa.get("neu"))
-    if not neu_name and akt in SIM_WERK and gearbeitet >= 20 and _random.random() < SIM_WERK[akt][1]:
+    if not neu_name and akt in SIM_WERK and not (akt == "zeichnen" and s.get("pflege")) and gearbeitet >= 20 and _random.random() < SIM_WERK[akt][1]:
         neu_name = _sim_name_ok(wa.get("frei")) if akt == "basteln" and wa.get("frei") and len(str(wa.get("frei")).split()) <= 3 else ""
         neu_name = neu_name or _random.choice(SIM_WERK[akt][0])
     if neu_name and akt not in ("bauen", "pflanzen") and gearbeitet >= 5 and len(_sim_eigene(W)) < SIM_WELT_MAX:
@@ -60916,7 +60916,7 @@ def _sim_apply(s: dict, d: dict) -> None:
            "faerben": "anmalen", "verschieben": "umstellen", "tragen": "umstellen", "abreissen": "abbauen", "entfernen": "abbauen", "pfluecken": "ernten",
            "zerstoeren": "abbauen", "kaputtmachen": "abbauen", "vernichten": "abbauen", "sprengen": "abbauen", "niederreissen": "abbauen", "einreissen": "abbauen",
            "zertruemmern": "abbauen", "zerschlagen": "abbauen", "faellen": "abbauen",
-           "herstellen": "basteln", "reparieren": "basteln", "kochen": "essen", "wassern": "giessen", "waessern": "giessen"}.get(akt, akt)
+           "herstellen": "basteln", "reparieren": "basteln", "kochen": "kueche" if s.get("pflege") and _ph_hat(s, r"\bherd") else "essen", "wassern": "giessen", "waessern": "giessen"}.get(akt, akt)
     frei = str(d.get("frei") or "").strip()[:120]
     if akt == "bauen" and str(d.get("aktion") or "").lower().startswith("grab") and not frei:
         frei = "Teich"
@@ -61290,7 +61290,7 @@ def sim_card(s: dict, full: bool = False) -> dict:
               "aufgaben": s.get("aufgaben") or [], "plan": s.get("plan") or [], "zusammenfassung": sim_summary(s), "inventar": s.get("inventar") or {},
               "welt_stand": {k: int((s.get("statistik") or {}).get(k) or 0) for k in ("gebaut", "baustellen", "gepflanzt", "geerntet", "werke", "aufgeraeumt", "abgebaut", "umgestellt")}})
     c["haus"] = bool(_sim_world(s).get("haus"))
-    c["pflege"] = ph_karte(s)
+    c["pflege"] = ph_karte(s, full)
     if full:
         c["welt_def"] = _sim_world(s)
         c["letzte"] = (s.get("letzte") or [])[-30:]
@@ -61537,6 +61537,8 @@ def _ph_uhr(s: dict) -> float:
 
 
 def _ph_licht(s: dict) -> str:
+    if _sim_world(s).get("strom") is False:
+        return "aus"
     li = _sim_world(s).get("licht") or "auto"
     if li != "auto":
         return li
@@ -61547,7 +61549,9 @@ def _ph_licht(s: dict) -> str:
 def _ph_haus(s: dict, **p) -> None:
     """Größe, Ausbau oder Licht ändern, mit Uhrzeit (Zeitraffer)."""
     for W in _sim_welten_von(s):
-        W.setdefault("haus0", {"w": W["w"], "stufe": W.get("stufe") or "zimmer", "licht": W.get("licht") or "auto"})
+        H = W.setdefault("haus0", {"w": W["w"], "stufe": W.get("stufe") or "zimmer", "licht": W.get("licht") or "auto"})
+        for k in p:
+            H.setdefault(k, W.get(k))        # Ausgangszustand jeder Eigenschaft (Wandfarbe, Wetter, Kleidung …) für den Zeitraffer
         W.update(p)
         W.setdefault("haus_hist", []).append([round(float(s["t"]), 2), p])
         while len(W["haus_hist"]) > 400:
@@ -61624,7 +61628,7 @@ def _ph_verdeckt(W: dict, c: tuple, d: dict) -> bool:
     for o in W["dinge"]:
         if o.get("wand") or o.get("flach") or o.get("requisit") or o.get("id") == d.get("id") or c[0] + d["b"] <= o["x"] or o["x"] + o["b"] <= c[0]:
             continue
-        if float(o.get("hoehe") or 0) > 1 and 0 <= o["y"] - c[1] - d["t"] < 2.5 or h > 1 and 0 <= c[1] - o["y"] - o["t"] < 2.5:
+        if float(o.get("hoehe") or 0) > .65 and 0 <= o["y"] - c[1] - d["t"] < (2.5 if float(o.get("hoehe") or 0) > 1 else 1) or h > 1 and 0 <= c[1] - o["y"] - o["t"] < 2.5:
             return True
     return False
 
@@ -61675,13 +61679,13 @@ def _ph_bereit(s: dict, k: str) -> bool:
             "platz": lambda: bool(W.get("haus")) and W["w"] < 20 and len(_ph_moebel(W)) >= 10,
             "diorama": lambda: bool(W.get("haus")) and v >= 30 and W["w"] >= 20,
             "besuch": lambda: v >= 45 and n >= 3 and h(r"tisch") and h(r"stuhl"),
-            }.get(k, lambda: False)()
+            }.get(k, lambda: _phl_bereit(s, k))()
 
 
 def _ph_zeigen(s: dict, k: str, z: dict | None = None) -> dict:
     """Aktion, mit der die Simulation ein Zeichen gibt (oder wiederholt)."""
     Z, W = PH_ZEICHEN[k], _sim_world(s)
-    ziel = {"vorrat": r"bett", "licht": r"bett", "knopf": r"fernseher|\btv\b", "tor": r"\bball", "torwart": r"\btor\b", "besuch": r"tisch"}.get(k)
+    ziel = {"vorrat": r"bett", "licht": r"bett", "knopf": r"fernseher|\btv\b", "tor": r"\bball", "torwart": r"\btor\b", "besuch": r"tisch", "albtraum": r"bett", "krank": r"bett", "musik": r"tisch", "kochen": r"schale|tisch"}.get(k)
     d = _ph_hat(s, ziel) if ziel else None
     pos = {"zimmer": [1.2, 1.2, 0], "hunger": [W["w"] / 2, W["h"] - 1.2, 0], "platz": [W["w"] - 1.2, W["h"] / 2, 0], "eimer": [W["w"] / 2 + 2, W["h"] - 2.6, 0]}.get(k)
     if k == "bad":
@@ -61718,6 +61722,9 @@ def _ph_vorrang(s: dict) -> dict | None:
     W, t = _sim_world(s), float(s["t"])
     if _sim_open_tasks(s):
         return None
+    akut = _phl_vorrang(s, True)
+    if akut:
+        return akut
     u, li = _ph_uhr(s), _ph_licht(s)
     offen = _ph_offen(P)
     if P["hunger"] >= 55:
@@ -61743,12 +61750,15 @@ def _ph_vorrang(s: dict) -> dict | None:
                         "_pose": "druecken", "_ph": {"was": "tv", "an": True}}
             bis = ((6.5 - u) % 24) * 60
             return {"aktion": "schlafen", "objekt": bett["id"], "minuten": max(20, min(240, bis)), "gedanke": "Gute Nacht." if u >= 21 else "Zzz …", "_pose": "liegen", "_ph": {"was": "schlaf"}}
+    bald = _phl_vorrang(s, False)
+    if bald:
+        return bald
     alt = next((z for z in offen if t - z["zuletzt"] > 170 and z["n"] < 4 and z["art"] not in ("licht",)), None)
     if alt:
         return _ph_zeigen(s, alt["art"], alt)
     if t >= P["naechstes"] and len(offen) + len(_ph_wuensche(P)) < 3:
         P["naechstes"] = t + _random.uniform(35, 75)
-        k = next((k for k in ("zimmer", "vorrat", "eimer", "bad", "knopf", "tor", "uhr", "platz", "diorama", "besuch", "torwart") if _ph_bereit(s, k)), None)
+        k = next((k for k in ("zimmer", "vorrat", "eimer", "bad", "knopf", "tor", "uhr", "platz", "diorama", "besuch", "torwart", *PHL_EINMAL) if _ph_bereit(s, k)), None)
         P["wechsel"] += 1
         was = _ph_modell_wahl(s) if W.get("stufe") != "karton" and P["essen_n"] >= 1 and len(_ph_wuensche(P)) < 2 else ""
         if was and (P["wechsel"] % 2 == 0 or not k):
@@ -61780,7 +61790,8 @@ def _ph_alltag(s: dict) -> dict | None:
                 opt += [{"aktion": "knopf", "objekt": d["id"], "minuten": 4, "frei": "drückt am Pult und sucht sich ein Programm aus", "gedanke": f"{PH_KANAL[k]}, das schaue ich.", "_pose": "druecken",
                          "_ph": {"was": "tv", "an": True, "kanal": k}}] * 2
         opt += [{"aktion": a, "objekt": d["id"], "minuten": _random.choice([8, 12, 18]), "gedanke": G[a]} for a in d["akt"] if a in G and not (a == "ausruhen" and "bett" in d["id"] and u < 20)]
-    o = _random.choice([x for x in opt if x["aktion"] != s["figur"].get("aktion")] or opt)
+    opt = [x for x in opt + _phl_alltag(s) if x["aktion"] != s["figur"].get("aktion")] or opt
+    o = _random.choices(opt, [_phl_gewicht(s, x) for x in opt])[0]
     return {"_ph": {"was": "nichts"}, **o}
 
 
@@ -61887,6 +61898,8 @@ def _ph_ende(s: dict) -> None:
     f = s["figur"]
     a = f.pop("ph", None)
     P = s.get("pflege")
+    if P:
+        _phl_aktion_ende(s)
     if not a or not P:
         return
     was, W, t = a["was"], _sim_world(s), float(s["t"])
@@ -61953,10 +61966,24 @@ def _ph_ende(s: dict) -> None:
         for i in a.get("req") or []:
             _sim_remove(s, i)
         _ph_heft(s, "freundschaft", "Wir haben zusammen gegessen.")
+    elif was == "brief":
+        _phl_brief_fertig(s)
+    elif was == "auspacken":
+        _sim_remove(s, a.get("ding") or "")
+        n = a["inhalt"]
+        _ph_ev(s, "geschenk", f"Ausgepackt: {n}!")
+        try:
+            ph_geben(s, n, still=True)
+        except RuntimeError as exc:
+            _ph_ev(s, "geschenk", f"{n} kommt erst einmal in die Kiste. {exc}")
     elif was == "weg":
         d = _sim_d(W, a.get("ding") or "")
         if d:
-            _sim_patch(s, d["id"], {"x": a["pos"][0], "y": a["pos"][1]})
+            x, y = a["pos"]
+            if x + d["b"] > W["w"] or _sim_belegt(W, x, y, d["b"], d["t"], 0, d) or d.get("rand") and y >= 1 and 0 < x < W["w"] - d["b"]:       # inzwischen steht dort etwas (oder die Wand ist weitergerückt): neuen Platz suchen, sonst stehen lassen
+                r = _ph_neues(dict(W, dinge=[o for o in W["dinge"] if o is not d]), d["n"], [W["w"], W["h"]])
+                x, y = (r["x"], r["y"]) if r and (r["b"], r["t"]) == (d["b"], d["t"]) else (d["x"], d["y"])
+            _sim_patch(s, d["id"], {"x": x, "y": y})
 
 
 def _ph_marken(s: dict) -> None:
@@ -62021,6 +62048,15 @@ def _ph_verstanden(s: dict, z: dict, wer: str = "") -> None:
     if z["art"] not in P["fertig"]:
         P["fertig"].append(z["art"])
     P["verstanden"] += 1
+    L = _phl(s)
+    _phl_zaehl(s, "verstanden")
+    _phl_fuehl(s, "froh", "du sie verstanden hast", 200)
+    if Z.get("wort"):
+        _phl_hoert(s, Z["wort"], .34)
+    if z["art"] == "strom":
+        L["strom_bis"] = s["t"] + 6
+    elif z["art"] in ("albtraum", "gewitter"):
+        _phl_ruhig(s, "aengstlich")
     P["naechstes"] = min(P["naechstes"], s["t"] + _random.uniform(20, 40))
     _ph_vertrauen(s, 7 if z["art"] not in ("hunger", "licht") else 3)
     _ph_heft(s, "verstanden", f"Verstanden: Sie {Z['text']}. Gemeint war: {Z['loes']}.")
@@ -62033,6 +62069,7 @@ def _ph_verstanden(s: dict, z: dict, wer: str = "") -> None:
 def _ph_daneben(s: dict, was: str, z: dict | None = None, d: dict | None = None) -> None:
     P = s["pflege"]
     P["falsch"] += 1
+    _phl_zaehl(s, "falsch")
     _ph_vertrauen(s, -1.5)
     if z is not None:
         z["raus"] = (z.get("raus") or []) + [was]
@@ -62083,6 +62120,10 @@ def _ph_tablett_ende(s: dict, a: dict) -> None:
     if n:
         _ph_essen(s, n)
         m = _ph_mag(s, n)
+        L = _phl(s)
+        _phl_zaehl(s, "essen", n)
+        _phl_hoert(s, n, .34)          # du sagst beim Hinstellen dazu, was es ist
+        L["suess"] = L["suess"] + 1 if _re.search(r"kuchen|eis\b|keks|schoko|bonbon|torte", n.lower()) else L["suess"]
         _ph_kennt(s, n, 1 if m > -.1 or len(a["alle"]) > 1 and m > -.3 else 0, "vom Tablett genommen" if len(a["alle"]) > 1 else "aufgegessen")
         if m > 0:
             _ph_vertrauen(s, 2)
@@ -62094,10 +62135,10 @@ def _ph_tablett_ende(s: dict, a: dict) -> None:
         _ph_ev(s, "falsch", "Sie rührt nichts davon an.")
 
 
-def ph_geben(s: dict, name: str, pos=None, wer: str = "") -> str:
+def ph_geben(s: dict, name: str, pos=None, wer: str = "", still: bool = False) -> str:
     """Etwas ins Zimmer stellen. Passt es zu einem Zeichen oder Wunsch, ist sie verstanden worden, sonst sieht man, ob sie es mag."""
     P = _pflege(s, True)
-    n = _sim_name_ok(name)
+    n = _sim_name_ok(name) or next((v[0] for rx, v in PH_MOEBEL if v[0].lower() == str(name or "").strip().lower()), "")      # „Computer“ heißt auch eine Tätigkeit
     if not n:
         raise RuntimeError("Was soll ins Zimmer? Zum Beispiel Sofa, Lampe oder Eimer.")
     if any(n.lower() == e.lower() for e in PH_ESSEN):
@@ -62135,6 +62176,7 @@ def ph_geben(s: dict, name: str, pos=None, wer: str = "") -> str:
         _sim_patch(s, d["id"], {"marke": [d["x"], d["y"]]})
     _ph_ev(s, "pflege", f"Neu im Zimmer: {d['n']}.", hand="geben", objekt=d["id"], pos=[d["x"] + d["b"] / 2, d["y"] + d["t"] / 2, d.get("z") or 0])
     _ph_merken(s, f"Das große Wesen hat mir {d['n']} hingestellt.")
+    _phl_hoert(s, d["n"], .34)
     if w:
         w["status"], w["erf_t"] = "erfuellt", s["t"]
         P["verstanden"] += 1
@@ -62150,7 +62192,7 @@ def ph_geben(s: dict, name: str, pos=None, wer: str = "") -> str:
         return f"Richtig gedeutet: {d['n']}. {s['name']} freut sich."
     mag = _ph_mag(s, d["n"])
     off = next((x for x in _ph_offen(P) if not PH_ZEICHEN[x["art"]].get("ak")), None)
-    if off:
+    if off and not still:
         _ph_daneben(s, n, off, d)
     if mag < -.25:
         r = _ph_neues(dict(W, dinge=[o for o in W["dinge"] if o["id"] != d["id"]]), d["n"], [W["w"], W["h"]]) if not d.get("wand") and not d.get("flach") else None
@@ -62283,6 +62325,8 @@ def ph_raum(s: dict, wer: str = "") -> str:
     P = _pflege(s, True)
     w0 = W["w"]
     _ph_haus(s, w=w0 + 6)
+    for d in [d for d in W["dinge"] if d.get("rand") and not d.get("modell") and d["y"] >= 1 and d["x"] + d["b"] >= w0 and d["x"] > 0]:       # was an der alten rechten Wand stand, wandert mit der Wand
+        _sim_patch(s, d["id"], {"x": d["x"] + 6})
     _ph_ev(s, "pflege", "Ein zweites Zimmerteil wird angesetzt. Das Haus ist jetzt größer.", hand="raum", pos=[w0 + 3, W["h"] / 2, 0])
     z = _ph_ak(s, "raum")
     if z:
@@ -62420,7 +62464,10 @@ def _ph_auto_schritt(s: dict) -> None:
         return
     W = _sim_world(s)
     P["_auto_t"] = float(s["t"])
-    sag = lambda x: _sim_log(s, {"typ": "system", "text": "Jarvis: " + x})   # noqa: E731
+
+    def sag(x):
+        _phl(s)["kontakt_t"] = float(s["t"])
+        _sim_log(s, {"typ": "system", "text": "Jarvis: " + x})
     z = next((z for z in _ph_offen(P) if s["t"] - z["t"] >= 5), None)
     if z:
         Z, weiss = PH_ZEICHEN[z["art"]], (_kv_get("sim_ph_wissen", {}) or {}).get(z["art"])
@@ -62431,11 +62478,21 @@ def _ph_auto_schritt(s: dict) -> None:
     w = next((w for w in _ph_wuensche(P) if s["t"] - w["t"] >= 8), None)
     if w:
         sag(f"Das Pappmodell sieht aus wie: {w['was']}. Das bekommt sie jetzt in echt.")
-        ph_wunsch(s, w["id"], True, "Jarvis")
+        try:
+            ph_wunsch(s, w["id"], True, "Jarvis")
+        except RuntimeError as exc:          # kein Platz: Haus vergrößern, sonst später noch einmal
+            w["t"] = float(s["t"]) + 240
+            if W.get("haus") and W["w"] < 26:
+                sag("Dafür ist es zu eng, ich vergrößere das Haus.")
+                ph_raum(s, "Jarvis")
+            else:
+                sag(str(exc))
         return
     if sum(1 for d in W["dinge"] if d.get("muell")) >= 5 and _ph_uhr(s) > 9:
         sag("Hier liegt einiges herum, ich putze.")
         ph_putzen(s)
+    elif _phl_auto(s, sag):
+        return
     elif s["figur"].get("kat") == "warten" and s["t"] - float(P.get("_auto_spiel") or -999) > 420 and P["vertrauen"] > 30 and 9 < _ph_uhr(s) < 20:
         P["_auto_spiel"] = float(s["t"])
         sag("Ihr ist langweilig, ich spiele mit ihr.")
@@ -62450,6 +62507,7 @@ def _ph_tick(s: dict, dm: float) -> None:
     P["hunger"] = min(100.0, P["hunger"] + (3 if schlaf else 9) * dm / 60)
     if P["hunger"] >= 90:
         s["werte"]["stimmung"] = max(0.0, s["werte"]["stimmung"] - 4 * dm / 60)
+    _phl_tick(s, dm)
     _ph_auto_schritt(s)
 
 
@@ -62463,10 +62521,10 @@ def _ph_prompt(s: dict) -> str:
     return ("\nDu wohnst in einem kleinen, vorne offenen Haus auf dem Tisch eines riesigen Wesens, deines Pflegers. Es versteht deine Sprache nicht. "
             "Es beobachtet dich und stellt dir Dinge hin. Wünschst du dir etwas, das es hier nicht gibt, nenne es in \"wunsch\" (ein Gegenstand, z. B. \"Sofa\"): "
             f"dann baust du davon ein Pappmodell. Du vertraust dem Wesen zu {P['vertrauen']:.0f} von 100. Du isst gern {', '.join(L[-3:])}, du magst nicht {', '.join(L[:3])}."
-            + (f" Noch offen: {'; '.join(off)}." if off else ""))
+            + (f" Noch offen: {'; '.join(off)}." if off else "") + (_phl_prompt(s) if _phl_an(s) else ""))
 
 
-def ph_karte(s: dict) -> dict | None:
+def ph_karte(s: dict, voll: bool = False) -> dict | None:
     """Was das HUD zeigt: nur Beobachtetes, die verborgenen Vorlieben nicht."""
     P = s.get("pflege")
     if not P:
@@ -62476,7 +62534,7 @@ def ph_karte(s: dict) -> dict | None:
             "gehalten": P["gehalten"], "zeichen": [{k: z.get(k) for k in ("id", "art", "t", "n", "text", "auswahl", "raus")} for z in _ph_offen(P)],
             "wuensche": [{k: w.get(k) for k in ("id", "was", "t")} for w in _ph_wuensche(P)], "heft": P["heft"][-60:], "licht": _sim_world(s).get("licht") or "auto", "licht_jetzt": _ph_licht(s),
             "tv": dict(tv, name=PH_KANAL[tv["kanal"]]) if tv else None, "kanaele": PH_KANAL, "marken": bool(_sim_world(s).get("marken")), "stufe": _sim_world(s).get("stufe") or "",
-            "diorama": any(d.get("plan") for d in _sim_world(s)["dinge"]), "essen": PH_ESSEN, "breite": _sim_world(s)["w"]}
+            "diorama": any(d.get("plan") for d in _sim_world(s)["dinge"]), "essen": PH_ESSEN, "breite": _sim_world(s)["w"], "leben": phl_karte(s, voll) if _phl_an(s) else None}
 
 
 def ph_text(s: dict) -> str:
@@ -62488,7 +62546,7 @@ def ph_text(s: dict) -> str:
     nein = [n for n, k in P["kennt"].items() if k["mag"] < 0]
     gel = [PH_ZEICHEN[k]["loes"] for k in P["fertig"] if k in PH_ZEICHEN and k != "hunger"]
     return "; ".join(x for x in [f"mag {', '.join(ja[-8:])}" if ja else "", f"mag nicht {', '.join(nein[-8:])}" if nein else "", f"verstandene Zeichen: {', '.join(gel)}" if gel else "",
-                                 f"Vertrauen {P['vertrauen']:.0f} von 100"] if x)
+                                 f"Vertrauen {P['vertrauen']:.0f} von 100", phl_kurz(s)] if x)
 
 
 def ph_offen_text(s: dict) -> str:
@@ -62496,6 +62554,1470 @@ def ph_offen_text(s: dict) -> str:
     L = [f"Sie {z['text']}. Mögliche Deutungen: {', '.join(o for o in z['auswahl'] if o not in (z.get('raus') or []))}." for z in _ph_offen(P)] \
         + [f"Sie hat ein Pappmodell gebaut: {w['was']}." for w in _ph_wuensche(P)]
     return " ".join(L) or "Gerade zeigt sie nichts Besonderes."
+
+
+# ---------------------------------------------------------------------------
+# Puppenhaus, Teil 2: das Leben. Vorbilder: Little Computer People (Briefe, Spiele), Tamagotchi (Pflege, Krankheit), Creatures (Wörter lehren, loben),
+# Die Sims (Gefühle mit Grund, Können, Lebensziel), Tomodachi Life (Silhouetten raten, Kleidung, Träume), Smallville (Tagesplan, Tagebuch, Erkenntnisse),
+# RimWorld (Erzähler, der Überraschungen schickt). Es stirbt niemand: Vernachlässigung sieht man nur an Stimmung und Vertrauen.
+# Zustand in s["pflege"]["leben"] (L). Was man im Bild sieht (Wetter, Fest, Kleidung, Haustier, Besuch, Strom), steht mit Uhrzeit in haus_hist (Zeitraffer).
+# ---------------------------------------------------------------------------
+PH_MOEBEL[:0] = [
+    (r"kühlschrank|kuehlschrank", ("Kühlschrank", 1, 1, 2.1, "#dfe7ea", ["essen", "trinken"], {"rand": True, "vorrat": 8})),
+    (r"\bherd|kochstelle|küchenzeile", ("Herd", 2, 1, 1.1, "#e8e2d6", ["kueche"], {"rand": True})),
+    (r"kamin", ("Kamin", 2, 1, 2.0, "#b0705a", ["ausruhen", "anschauen"], {"rand": True, "warm": True})),
+    (r"\bofen|heizung", ("Ofen", 1, 1, 1.5, "#4a5560", ["ausruhen", "anschauen"], {"rand": True, "warm": True})),
+    (r"klavier|piano|flügel", ("Klavier", 2, 1, 1.5, "#5b4032", ["musik"], {"rand": True})),
+    (r"schlagzeug|trommel", ("Schlagzeug", 2, 2, 1.2, "#c0504a", ["musik"], {})),
+    (r"schaukel(?!stuhl)", ("Schaukel", 2, 1, 2.2, "#c98a4b", ["spielen"], {})),
+    (r"rutsche", ("Rutsche", 3, 1, 1.7, "#e8a34f", ["spielen"], {})),
+    (r"\bzelt|höhle|tipi", ("Zelt", 2, 2, 1.8, "#e0b45c", ["ausruhen", "lesen"], {})),
+    (r"spiegel", ("Spiegel", 1, 1, 1.9, "#b0855f", ["anschauen"], {"rand": True})),
+    (r"nachtlicht", ("Nachtlicht", 1, 1, .5, "#ffd98a", ["anschauen"], {"rand": True})),
+    (r"kerze|laterne|taschenlampe", ("Kerze", 1, 1, .6, "#f4ede0", ["anschauen"], {"rand": True})),
+    (r"teleskop|fernrohr", ("Teleskop", 1, 1, 1.5, "#5a6fa0", ["hinausschauen"], {})),
+    (r"globus|weltkugel", ("Globus", 1, 1, 1.1, "#4a8fc0", ["anschauen"], {"rand": True})),
+    (r"aquarium", ("Aquarium", 2, 1, 1.5, "#5aa9c8", ["anschauen"], {"rand": True})),
+    (r"kuscheltier|teddy|stofftier", ("Kuscheltier", 1, 1, .7, "#b98a5a", ["spielen", "ausruhen"], {})),
+    (r"blumenkasten|hochbeet|\bbeet", ("Blumenkasten", 3, 1, .5, "#9a6b45", ["pflanzen", "giessen"], {"beet": True})),
+    (r"werkbank|nähmaschine", ("Werkbank", 2, 1, 1.1, "#a37c58", ["basteln"], {"rand": True})),
+    (r"computer|laptop", ("Computer", 2, 1, 1.5, "#8d99ae", ["computer", "schreiben"], {"rand": True})),
+    (r"waschbecken", ("Waschbecken", 1, 1, 1.3, "#dfe9ec", ["benutzen"], {"rand": True})),
+    (r"kleines (?:puppen)?haus|puppenhaus|spielzeughaus", ("Kleines Puppenhaus", 1, 1, 1.0, "#d8605a", ["spielen"], {"rand": True})),
+]
+PH_MOEBEL.append((r"zeichnung", ("Zeichnung", 1, 1, .9, "#f4ede0", ["anschauen"], {"wand": True})))
+PH_WUNSCH += ["Klavier", "Kuscheltier", "Aquarium", "Globus", "Schaukel", "Zelt", "Spiegel", "Teleskop", "Rutsche", "Werkbank", "Kamin", "Computer"]
+SIM_AKT.update({
+    "kueche": ("beduerfnis", -2, -20, (), "kocht"), "tanzen": ("selbst", -6, -28, (), "tanzt"), "versteck": ("selbst", -1, -26, (), "versteckt sich"),
+    "kuscheln": ("beduerfnis", 4, -24, (), "lässt sich streicheln"), "waschen": ("beduerfnis", 3, -8, (), "wäscht sich")})
+
+PH_ZEICHEN.update({
+    "kalt": dict(text="zittert, reibt sich die Arme und haucht in die Hände", ged="Brrr. Mir ist so kalt.", pose="bauch", loes="Ofen", rx=r"\bofen|heizung|kamin|decke|pullover",
+                 danke="So schön warm!", falsch=["Fenster", "Eis"], wort="Kalt"),
+    "krank": dict(text="niest, ist ganz blass und schleppt sich zum Bett", ged="Mir ist heiß und kalt zugleich.", pose="traurig", loes="Medizin und Tee", ak="medizin",
+                  danke="Es wird schon besser. Danke, dass du aufgepasst hast.", falsch=["Ball spielen", "Fernseher"], wort="Aua"),
+    "zahn": dict(text="hält sich die Wange und schiebt den Kuchen weg", ged="Mein Zahn tut weh.", pose="kratzen", loes="Zähne putzen", ak="zaehne", danke="Das Pochen ist weg.",
+                 falsch=["Mehr Kuchen", "Mütze"], wort="Zahn"),
+    "dreckig": dict(text="kratzt sich überall und zeigt ihre schmutzigen Hände", ged="Ich klebe.", pose="kratzen", loes="Baden", ak="waschen", danke="Frisch! Ich dufte!",
+                    falsch=["Neues Hemd", "Eimer"], wort="Baden"),
+    "gewitter": dict(text="kauert sich zusammen und hält sich bei jedem Donner die Ohren zu", ged="Was war das? Es ist so laut!", pose="kauern", loes="Trösten", ak="trost",
+                     danke="Bei dir passiert mir nichts.", falsch=["Fenster öffnen", "Radio lauter"], wort="Angst"),
+    "albtraum": dict(text="sitzt senkrecht im Bett und starrt in die dunkle Ecke", ged="Da war etwas. Da war ganz sicher etwas.", pose="kauern", loes="Nachtlicht", rx=r"nachtlicht|kerze|laterne|lampe|kuschel|teddy|stofftier",
+                     danke="Jetzt sehe ich, dass da nichts ist.", falsch=["Wecker", "Frühstück"], wort="Angst"),
+    "strom": dict(text="tastet sich im Dunkeln an der Wand entlang", ged="Alles ist aus. Wo bin ich?", pose="zeigen", loes="Kerze", rx=r"kerze|laterne|taschenlampe", danke="Licht! Und gleich ist auch der Strom wieder da.",
+                  falsch=["Fernseher", "Neues Bett"], wort="Dunkel"),
+    "pfuetze": dict(text="hüpft um eine Pfütze herum und zeigt auf ihre nassen Socken", ged="Es tropft! Meine Füße sind nass.", pose="zeigen", loes="Aufwischen", ak="wischen", danke="Trockene Socken!",
+                    falsch=["Blumen gießen", "Boot"], wort="Nass"),
+    "tierfutter": dict(text="zeigt erst auf ihr Haustier und dann auf den leeren Napf", ged="Mein Freund hat Hunger.", pose="zeigen", loes="Tier füttern", ak="futter", danke="Schau, wie es schmatzt!",
+                       falsch=["Neues Tier", "Ball"], wort="Futter"),
+    "einsam": dict(text="setzt sich ganz an den Rand, lehnt den Kopf an und schaut zu dir hoch", ged="Bist du noch da?", pose="traurig", loes="Streicheln", ak="streicheln", danke="Da bist du ja.",
+                   falsch=["Aufräumen", "Licht aus"], wort="Allein"),
+    "tierwunsch": dict(text="krabbelt auf allen vieren, macht leise Geräusche und streichelt die Luft", ged="Ein kleiner Freund wäre schön.", pose="buecken", loes="Haustier", ak="tier",
+                       danke="Es hat mich angeschaut! Wir sind jetzt Freunde.", falsch=["Teppich", "Medizin"], wort="Tier"),
+    "verkleiden": dict(text="setzt sich eine Schüssel auf den Kopf und dreht sich stolz hin und her", ged="Steht mir das?", pose="tanzen", loes="Hut", ak="kleid", danke="Ein richtiger Hut!",
+                       falsch=["Neue Schale", "Suppe"], wort="Hut"),
+    "kochen": dict(text="rührt mit einem Löffel in der leeren Schale und tut so, als ob es duftet", ged="Ich würde so gern selbst kochen.", pose="tisch", loes="Herd", rx=r"\bherd|kochstelle|küche",
+                   danke="Heute koche ich!", falsch=["Mehr Essen", "Neue Schale"], wort="Kochen"),
+    "garten": dict(text="steckt einen Kern in eine Tasse voll Erde und wartet davor", ged="Wenn ich lange genug warte, kommt vielleicht etwas heraus.", pose="buecken", loes="Blumenkasten",
+                   rx=r"blumenkasten|beet", danke="Erde! Viel Erde! Ich pflanze sofort etwas.", falsch=["Neue Tasse", "Teppich"], wort="Garten"),
+    "musik": dict(text="trommelt mit zwei Löffeln auf allem, was Töne macht", ged="Bumm, tack, bumm!", pose="klopfen", loes="Schlagzeug", rx=r"schlagzeug|trommel|klavier|gitarre", danke="Jetzt wird es laut!",
+                  falsch=["Kommode", "Mehr Löffel"], wort="Musik"),
+    "freund": dict(text="stellt zwei Pappfiguren nebeneinander und lässt sie miteinander reden", ged="Ob es noch andere gibt, die so klein sind wie ich?", pose="basteln", loes="Besuch einladen", ak="gast",
+                   danke="Da ist ja noch jemand so klein wie ich!", falsch=["Mehr Pappe", "Spiegel"], wort="Freund"),
+})
+PHL_AKUT = ("strom", "gewitter", "albtraum", "krank")                       # kommt sofort
+PHL_BALD = ("kalt", "zahn", "pfuetze", "tierfutter", "dreckig", "einsam")   # kommt, sobald nichts anderes offen ist
+PHL_EINMAL = ("kochen", "garten", "verkleiden", "musik", "tierwunsch", "freund")
+PH_WIEDER |= set(PHL_AKUT) | set(PHL_BALD)
+
+PHL_GEFUEHL = {"froh": ("😊", "fröhlich"), "stolz": ("😎", "stolz"), "verspielt": ("😜", "verspielt"), "inspiriert": ("💡", "voller Ideen"), "geborgen": ("🥰", "geborgen"),
+               "entspannt": ("😌", "entspannt"), "traurig": ("😢", "traurig"), "einsam": ("🥺", "einsam"), "aengstlich": ("😨", "ängstlich"), "genervt": ("😤", "genervt"), "unwohl": ("🤒", "unwohl")}
+PHL_GUT = {"froh", "stolz", "verspielt", "inspiriert", "geborgen", "entspannt"}
+PHL_WETTER = {"sonne": ("☀️", "Sonne"), "wolken": ("⛅", "Wolken"), "regen": ("🌧️", "Regen"), "gewitter": ("⛈️", "Gewitter"), "schnee": ("❄️", "Schnee"), "wind": ("🌬️", "Wind"), "regenbogen": ("🌈", "Regenbogen")}
+PHL_KOENNEN = {"malen": ("🎨", "Malen", ("zeichnen", "anmalen")), "musik": ("🎵", "Musik", ("musik", "tanzen")), "sport": ("🏃", "Sport", ("sport", "spielen")), "lesen": ("📖", "Lesen", ("lesen", "computer")),
+               "kochen": ("🍳", "Kochen", ("kueche",)), "garten": ("🌱", "Gärtnern", ("pflanzen", "giessen", "ernten", "gaertnern")), "basteln": ("🔨", "Basteln", ("basteln", "modell", "bauen")), "schreiben": ("✏️", "Schreiben", ("schreiben",))}
+PHL_ZIEL = {"malen": "Große Malerin", "musik": "Musikstar", "sport": "Sportskanone", "lesen": "Bücherwurm", "kochen": "Sterneköchin", "garten": "Gärtnerin mit grünem Daumen", "basteln": "Erfinderin", "schreiben": "Dichterin"}
+PHL_TIER = {"hamster": ("🐹", "Hamster"), "katze": ("🐱", "Katze"), "hund": ("🐶", "Hund"), "vogel": ("🐦", "Vogel"), "hase": ("🐰", "Hase"), "schildkroete": ("🐢", "Schildkröte")}
+PHL_TIERNAME = ["Krümel", "Flocke", "Pixel", "Mogli", "Nuss", "Wolke", "Pünktchen", "Socke", "Keks", "Bommel"]
+# Kleidung: Schlüssel -> (Bild, Name, Stelle, Suchwort)
+PHL_KLEID = {"muetze": ("🧢", "Mütze", "kopf", r"(?<!zipfel)(?<!weihnachts)m(?:ü|ue)tze|kappe"), "strohhut": ("👒", "Strohhut", "kopf", r"strohhut|\bhut\b"), "krone": ("👑", "Krone", "kopf", r"krone"),
+             "zipfel": ("🎅", "Zipfelmütze", "kopf", r"zipfel|weihnachtsmütze"), "party": ("🥳", "Partyhut", "kopf", r"partyhut"), "schleife": ("🎀", "Schleife", "kopf", r"schleife"),
+             "schal": ("🧣", "Schal", "hals", r"schal\b"), "brille": ("👓", "Brille", "gesicht", r"brille"), "umhang": ("🦸", "Umhang", "ruecken", r"umhang|cape")}
+PHL_FEST = {"geburtstag": ("🎂", "Geburtstag"), "weihnachten": ("🎄", "Weihnachten"), "silvester": ("🎆", "Silvester"), "ostern": ("🐣", "Ostern"), "halloween": ("🎃", "Halloween"), "sommerfest": ("🏮", "Sommerfest")}
+PHL_GAST = ["Pip", "Lotte", "Momo", "Fips", "Ella", "Juri"]
+PHL_MOTIV = [("🐟", "Fisch"), ("🚀", "Rakete"), ("🌻", "Blume"), ("⛵", "Schiff"), ("🏠", "Haus"), ("🐈", "Katze"), ("🌳", "Baum"), ("🎸", "Gitarre"), ("⚽", "Ball"), ("🌙", "Mond"), ("🍎", "Apfel"), ("🦋", "Schmetterling"), ("☂️", "Schirm"), ("🔑", "Schlüssel")]
+PHL_SSP = ["Schere", "Stein", "Papier"]
+PHL_ERZAEHLER = {"aus": ("aus", 0, 0), "ruhig": ("ruhig", 900, 1800), "normal": ("normal", 420, 900), "turbulent": ("turbulent", 120, 330)}
+PHL_FARBE = {**SIM_FARB_WORT, "rosa": "#e3a9b5", "blau": "#8aabb5", "gelb": "#e3c877", "grün": "#9db98a", "weiß": "#e9e4d8", "lila": "#a794c0", "orange": "#dba070", "türkis": "#7fb9b4", "rot": "#c07a72", "grau": "#a9aeb0"}
+PHL_BODEN = {"hell": "#e8dcc0", "holz": "#d3ad7c", "dunkel": "#9a7350", "grau": "#c4c6c4", "weiß": "#eeeae0", "rot": "#b87862", "blau": "#9fb8c4", "grün": "#a9bd94"}
+PHL_ERFOLG = {      # Schlüssel -> (Bild, Titel, wie man ihn bekommt, Prüfung)
+    "verstanden1": ("👀", "Erster Blick", "Ein Zeichen richtig deuten", lambda s, P, L: P["verstanden"] >= 1),
+    "verstanden10": ("🔮", "Gedankenleser", "Zehn Zeichen oder Wünsche verstehen", lambda s, P, L: P["verstanden"] >= 10),
+    "freund50": ("🤝", "Freundschaft", "Vertrauen 50", lambda s, P, L: P["vertrauen"] >= 50),
+    "freund90": ("💚", "Beste Freunde", "Vertrauen 90", lambda s, P, L: P["vertrauen"] >= 90),
+    "wort1": ("🗣️", "Das erste Wort", "Ihr ein Wort beibringen", lambda s, P, L: len(_phl_kann(L)) >= 1),
+    "wort10": ("📚", "Sie redet", "Zehn Wörter beibringen", lambda s, P, L: len(_phl_kann(L)) >= 10),
+    "kann5": ("🎓", "Talent", "Ein Können auf Stufe 5", lambda s, P, L: any(_phl_stufe(L, k) >= 5 for k in PHL_KOENNEN)),
+    "ziel": ("🏆", "Lebensziel", "Ihr Lebensziel erreichen", lambda s, P, L: L["ziele_n"] >= 1),
+    "gesund": ("💊", "Gute Pflege", "Sie gesund pflegen", lambda s, P, L: L["geheilt"] >= 1),
+    "tier": ("🐾", "Zu zweit", "Ein Haustier schenken", lambda s, P, L: bool(L["tier"])),
+    "gast": ("🚪", "Es klingelt", "Besuch einladen", lambda s, P, L: bool(L["freunde"])),
+    "fest": ("🎉", "Feierlaune", "Ein Fest feiern", lambda s, P, L: L["feste_n"] >= 1),
+    "brief": ("✉️", "Brieffreunde", "Einen Brief beantworten", lambda s, P, L: L["antworten"] >= 1),
+    "sucher": ("🔍", "Gefunden", "Sie beim Versteckspiel finden", lambda s, P, L: L["spiele"].get("gefunden", 0) >= 1),
+    "rater": ("🖍️", "Kunstkenner", "Drei Zeichnungen erraten", lambda s, P, L: L["spiele"].get("geraten", 0) >= 3),
+    "ssp5": ("✊", "Stein schlägt", "Fünfmal Schere, Stein, Papier gewinnen", lambda s, P, L: L["spiele"].get("ssp_du", 0) >= 5),
+    "galerie": ("🖼️", "Galerie", "Drei eigene Zeichnungen an der Wand", lambda s, P, L: L["bilder"] >= 3),
+    "ernte": ("🍅", "Eigene Ernte", "Etwas aus dem Blumenkasten ernten", lambda s, P, L: int((s.get("statistik") or {}).get("geerntet") or 0) >= 1),
+    "sturm": ("⛈️", "Sturmfest", "Sie bei Gewitter trösten", lambda s, P, L: "gewitter" in P["fertig"]),
+    "woche": ("📅", "Eine Woche zusammen", "Sieben Tage im Puppenhaus", lambda s, P, L: s["t"] >= 7 * 1440 - SIM_START_MIN),
+    "palast": ("🏰", "Kleiner Palast", "Das Haus ganz ausbauen", lambda s, P, L: _sim_world(s)["w"] >= 26),
+    "mode": ("👗", "Modeschau", "Drei Kleidungsstücke, die ihr gefallen", lambda s, P, L: len([k for k, v in L["schrank"].items() if v]) >= 3),
+    "wunsch": ("🌠", "Sternschnuppe", "Eine Sternschnuppe sehen", lambda s, P, L: L["schnuppen"] >= 1),
+    "gelobt": ("⭐", "Lob tut gut", "Fünfmal loben", lambda s, P, L: L["lob_n"] >= 5),
+}
+
+
+def _phl(s: dict) -> dict:
+    """Zustand des Lebens (fehlende Teile kommen dazu, damit ältere Puppenhäuser einfach weiterlaufen)."""
+    P = _pflege(s, True)
+    L = P.setdefault("leben", {})
+    for k, v in (("gefuehle", []), ("krank", None), ("sauber", 90.0), ("suess", 0), ("koennen", {}), ("ziel", None), ("ziele_n", 0), ("worte", {}), ("regel", {}), ("lob_n", 0), ("tier", None), ("wetter", "sonne"),
+                 ("kleid", {}), ("schrank", {}), ("tagebuch", []), ("briefe", []), ("album", []), ("erfolge", {}), ("erkannt", []), ("freunde", {}), ("gast", None), ("fest", None), ("feste_n", 0), ("spiele", {}), ("spiel", None),
+                 ("plan", []), ("heute", {}), ("traum", None), ("bilder", 0), ("geheilt", 0), ("antworten", 0), ("schnuppen", 0), ("schatz", 0), ("mal", {}), ("erzaehler", "ruhig"), ("melden", False)):
+        if k not in L:
+            L[k] = _json.loads(_json.dumps(v))
+    if "kontakt_t" not in L:
+        t = float(s.get("t") or 0)
+        L.update({"kontakt_t": t, "tag": _phl_tag(s), "wetter_t": t + _random.uniform(120, 300), "brief_t": t + _random.uniform(900, 1500), "ereignis_t": t + _random.uniform(500, 1100), "krank_t": t + 1500, "std": int(t // 60)})
+        L["ziel"] = max(PHL_KOENNEN, key=lambda k: _ph_hash(s, "ziel" + k))
+    return L
+
+
+def _phl_an(s: dict) -> bool:
+    """Das Leben läuft nur in einem richtigen Puppenhaus (nicht im Karton, nicht in anderen Welten)."""
+    W = _sim_world(s)
+    return bool(W.get("haus")) and W.get("stufe") != "karton"
+
+
+def _phl_tag(s: dict) -> int:
+    return int((float(s.get("t") or 0) + SIM_START_MIN) // 1440) + 1
+
+
+def _phl_chef(s: dict) -> bool:
+    """In einer gemeinsamen Welt macht nur eine das Wetter und die Überraschungen."""
+    return all(int(s.get("nr") or 0) < int(o.get("nr") or 0) for o in sim_members(s, True))
+
+
+def _phl_fuehl(s: dict, art: str, weil: str, minuten: float = 180, stark: float = 1.0) -> None:
+    """Ein Gefühl mit Grund, das nach einer Weile vergeht."""
+    L = _phl(s)
+    L["gefuehle"] = [g for g in L["gefuehle"] if g["weil"] != weil and g["bis"] > s["t"]][-11:] + [{"art": art, "weil": weil[:90], "bis": round(s["t"] + minuten, 1), "w": stark}]
+    s["werte"]["stimmung"] = max(0.0, min(100.0, s["werte"]["stimmung"] + (2 if art in PHL_GUT else -3) * stark))
+
+
+def _phl_ruhig(s: dict, *weil) -> None:
+    L = _phl(s)
+    L["gefuehle"] = [g for g in L["gefuehle"] if g["art"] not in weil]
+
+
+def _phl_gefuehl(s: dict) -> dict:
+    """Das stärkste Gefühl gerade und warum."""
+    L, su = _phl(s), {}
+    for g in L["gefuehle"]:
+        if g["bis"] > s["t"]:
+            su[g["art"]] = su.get(g["art"], 0) + g["w"]
+    if not su:
+        st = s["werte"]["stimmung"]
+        a = "froh" if st > 72 else "traurig" if st < 22 else "entspannt"
+        return {"art": a, "bild": PHL_GEFUEHL[a][0], "name": PHL_GEFUEHL[a][1], "weil": ""}
+    a = max(su, key=su.get)
+    return {"art": a, "bild": PHL_GEFUEHL[a][0], "name": PHL_GEFUEHL[a][1], "weil": next(g["weil"] for g in reversed(L["gefuehle"]) if g["art"] == a and g["bis"] > s["t"])}
+
+
+def _phl_ich(weil: str) -> str:
+    """Grund aus ihrer Sicht: „du sie gelobt hast“ -> „das große Wesen mich gelobt hat“, „sie krank ist“ -> „ich krank bin“."""
+    w = weil
+    if w.startswith("ihr "):
+        for a, b in (("ihr ", "wir "), ("habt", "haben"), ("spielt", "spielen"), ("feiert", "feiern")):
+            w = _re.sub(r"\b" + a.strip() + r"\b", b.strip(), w, count=1)
+        return w
+    if w.startswith("du "):
+        w = "das große Wesen " + w[3:]
+        for a, b in ((r"\bsie\b", "mich"), (r"\bihr\b", "mir"), (r"\bhast$", "hat"), (r"\bwarst$", "war")):
+            w = _re.sub(a, b, w, count=1)
+        return w
+    if w.startswith("sie "):
+        w = "ich " + w[4:]
+        for a, b in ((r"\bihr\b", "mir"), (r"\bsich\b", "mir"), (r"\bhat$", "habe"), (r"\bist$", "bin"), (r"\bkann$", "kann"), (r"deiner Hand", "der Hand des großen Wesens")):
+            w = _re.sub(a, b, w, count=1)
+        return w
+    return w.replace("auf sie", "auf mich").replace("dein Brief", "der Brief")
+
+
+def _phl_mal(s: dict, k: str, abstand: float) -> bool:
+    """War das lange genug nicht? (Vertrauen gibt es nicht für zehnmal Streicheln in einer Minute.)"""
+    L = _phl(s)
+    ok = s["t"] - float(L["mal"].get(k, -1e9)) >= abstand
+    if ok:
+        L["mal"][k] = float(s["t"])
+    return ok
+
+
+def _phl_zaehl(s: dict, k: str, was: str = "") -> None:
+    h = _phl(s)["heute"]
+    if was:
+        h.setdefault(k, [])
+        if was not in h[k] and len(h[k]) < 8:
+            h[k].append(was)
+    else:
+        h[k] = int(h.get(k) or 0) + 1
+
+
+def _phl_foto(s: dict, titel: str, text: str = "", bild: str = "📷") -> None:
+    L = _phl(s)
+    L["album"] = (L["album"] + [{"t": round(float(s["t"]), 1), "titel": titel[:60], "text": text[:160], "bild": bild}])[-150:]
+
+
+def _phl_re(akt: str, text: str, ged: str, pose: str, minuten: float = 6, d: dict | None = None, **ev) -> dict:
+    return {"aktion": akt, "objekt": d["id"] if d else "", "minuten": minuten, "frei": text, "gedanke": ged, "_pose": pose, "_ph": {"was": "nichts"}, **({"_ev": ev} if ev else {})}
+
+
+# ---- Sprache: eigene Laute, bis man ihr Wörter beibringt ----
+def _phl_wk(w: str) -> str:
+    return _re.sub(r"[^a-zäöüß ]", "", str(w or "").lower()).strip()[:24]
+
+
+def _phl_kann(L: dict) -> list:
+    return [k for k, v in L["worte"].items() if v["n"] >= 3]
+
+
+def _phl_wort(s: dict, begriff: str) -> str:
+    """So sagt sie es: das richtige Wort, eine halbe Fassung davon oder ihr eigener Laut."""
+    L, k = _phl(s), _phl_wk(begriff)
+    n = float((L["worte"].get(k) or {}).get("n") or 0)
+    if n >= 3:
+        return L["worte"][k]["wort"]
+    if n >= 1:
+        w = k[:max(2, round(len(k) * (.45 if n < 2 else .75)))]
+        return (w + "…").capitalize()
+    si = ["ba", "mu", "lo", "ki", "ne", "pu", "ti", "wa", "bo", "li", "do", "mi"]
+    h = _hashlib.sha1(f"{s['id']}|laut|{k}".encode()).digest()
+    return "".join(si[h[i] % len(si)] for i in range(2 + h[5] % 2)).capitalize()
+
+
+def _phl_hoert(s: dict, wort: str, n: float) -> str:
+    """Sie hört ein Wort. Zurück kommt „neu“, wenn sie es ab jetzt kann."""
+    L, k = _phl(s), _phl_wk(wort)
+    if len(k) < 2:
+        return ""
+    v = L["worte"].setdefault(k, {"wort": wort.strip()[:1].upper() + wort.strip()[1:24], "n": 0.0})
+    vor = v["n"]
+    v["n"] = round(min(9.0, vor + n), 2)
+    while len(L["worte"]) > 200:
+        L["worte"].pop(min(L["worte"], key=lambda x: L["worte"][x]["n"]))
+    if vor < 3 <= v["n"]:
+        _ph_ev(s, "wort", f"Neues Wort gelernt: {v['wort']}.", laut=v["wort"])
+        _ph_heft(s, "wort", f"Sie kann ein neues Wort: {v['wort']}.")
+        _phl_fuehl(s, "stolz", f"sie „{v['wort']}“ sagen kann", 240)
+        _phl_zaehl(s, "worte", v["wort"])
+        return "neu"
+    return ""
+
+
+def phl_wort(s: dict, name: str) -> str:
+    L = _phl(s)
+    w = _re.sub(r"\s+", " ", str(name or "")).strip(" „“\"'.!?")
+    if not _phl_wk(w) or len(w) > 24 or len(w.split()) > 2:
+        raise RuntimeError("Welches Wort? Zum Beispiel Apfel, Danke oder Ball.")
+    k = _phl_wk(w)
+    if k in _phl_kann(L):
+        _ph_reagieren(s, _phl_re("freuen", f"sagt es fehlerfrei nach: „{L['worte'][k]['wort']}!“", "Das kann ich schon!", "winken", 3, laut=L["worte"][k]["wort"]))
+        return f"„{L['worte'][k]['wort']}“ kann {s['name']} schon."
+    neu = _phl_hoert(s, w, 1.0 if s["pflege"]["vertrauen"] < 60 else 1.5)
+    sagt = _phl_wort(s, w)
+    d = _ph_hat(s, _re.escape(k))
+    _ph_ev(s, "pflege", f"Du sprichst ihr vor: „{w}“.", hand="zeigen", **({"objekt": d["id"], "pos": [d["x"] + d["b"] / 2, d["y"] + d["t"] / 2, d.get("z") or 0]} if d else {}))
+    _ph_reagieren(s, _phl_re("freuen" if neu else "anschauen", f"spricht nach: „{sagt}“", f"{sagt}! {'Ich kann es!' if neu else 'War das richtig?'}", "freuen" if neu else "kratzen", 4, d, laut=sagt))
+    _ph_merken(s, f"Das große Wesen hat mir das Wort „{w}“ vorgesprochen.")
+    return f"{s['name']} sagt: „{sagt}“. " + ("Das Wort sitzt!" if neu else "Sag es noch einmal, dann merkt sie es sich.")
+
+
+# ---- Loben und Nein sagen ----
+def phl_lob(s: dict, gut: bool) -> str:
+    L, f = _phl(s), s["figur"]
+    a, d = f.get("aktion") or "", _sim_thing(s, f.get("objekt") or "")
+    if a == "schlafen":
+        raise RuntimeError(f"{s['name']} schläft gerade.")
+    if a in PH_AKT | {"warten", "nachdenken", ""} or a not in SIM_AKT:
+        a, d = (L.get("letzte") or ["", ""])[0], _sim_thing(s, (L.get("letzte") or ["", ""])[1])
+    if not a:
+        raise RuntimeError(f"{s['name']} tut gerade nichts, wofür man loben könnte. Warte, bis sie etwas macht.")
+    nm = SIM_AKT[a][4] + (f" ({d['n']})" if d else "")
+    L["regel"][a] = round(max(-3.0, min(3.0, float(L["regel"].get(a) or 0) + (1 if gut else -1))), 1)
+    if gut:
+        L["lob_n"] += 1
+        if _phl_mal(s, "lob", 45):
+            _ph_vertrauen(s, 1.5)
+        _phl_fuehl(s, "stolz", "du sie gelobt hast", 150)
+        _ph_ev(s, "pflege", f"Gelobt: Sie {nm}.", hand="lob")
+        _ph_reagieren(s, _phl_re("freuen", "strahlt und macht es gleich noch einmal vor", "Das war gut? Das mache ich öfter!", "freuen", 4))
+    else:
+        if _phl_mal(s, "nein", 45):
+            _ph_vertrauen(s, -1)
+        _ph_ev(s, "pflege", f"Nein gesagt: Sie {nm}.", hand="nein")
+        _ph_reagieren(s, _phl_re("ablehnen", "zuckt zusammen und lässt es sein", "Oh. Das soll ich wohl nicht.", "traurig", 4))
+    _ph_merken(s, f"Das große Wesen {'freut sich' if gut else 'mag es nicht'}, wenn ich das tue: {nm}.")
+    return f"{s['name']} {'macht das ab jetzt öfter' if gut else 'macht das ab jetzt seltener'}: {nm}."
+
+
+# ---- Berühren ----
+def phl_beruehren(s: dict, was: str, wer: str = "") -> str:
+    P, L = _pflege(s, True), _phl(s)
+    v = P["vertrauen"]
+    z = _ph_ak(s, was) or (_ph_ak(s, "trost") if was in ("streicheln", "hochheben") else None) or _ph_ak(s, "streicheln")
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    _phl_ruhig(s, "einsam")
+    if s["figur"].get("aktion") == "schlafen" and not z:
+        _ph_ev(s, "pflege", "Ein Finger streicht ihr ganz leicht über die Decke.", hand="streicheln")
+        _phl_fuehl(s, "geborgen", "jemand auf sie aufpasst", 240)
+        return f"{s['name']} schläft weiter und lächelt."
+    n = {"streicheln": "Du streichelst sie mit einem Finger.", "kitzeln": "Du kitzelst sie am Bauch.", "highfive": "Du hältst ihr einen Finger zum Einschlagen hin.",
+         "hochheben": "Du hebst sie auf deiner Hand hoch.", "trost": "Du legst schützend beide Hände um sie."}[was]
+    _ph_ev(s, "pflege", n, hand=was)
+    if v < 20 and was in ("kitzeln", "hochheben") and not z:
+        _ph_vertrauen(s, -1)
+        _phl_fuehl(s, "aengstlich", "die große Hand zu schnell kam", 60)
+        _ph_reagieren(s, _phl_re("ablehnen", "weicht zurück und hebt die Hände", "Das geht mir zu schnell.", "ablehnen", 5))
+        return f"{s['name']} weicht zurück. Dafür kennt sie dich noch nicht gut genug."
+    if _phl_mal(s, was, 60):
+        _ph_vertrauen(s, 2)
+    a = {"streicheln": ("kuscheln", "schmiegt sich an den Finger", "Der Finger ist warm.", "sitzen", "geborgen"), "kitzeln": ("kuscheln", "lacht und strampelt", "Hihihi! Aufhören! Nein, weiter!", "freuen", "verspielt"),
+         "highfive": ("freuen", "springt hoch und schlägt ein", "Klatsch!", "winken", "froh"), "hochheben": ("kuscheln", "schaut von deiner Hand auf ihr Haus hinunter", "Von hier oben sieht alles so klein aus!", "getragen", "froh"),
+         "trost": ("kuscheln", "drückt sich in deine Hand und wird ruhig", "Hier ist es sicher.", "sitzen", "geborgen")}[was]
+    if was == "trost":
+        _phl_ruhig(s, "aengstlich", "traurig")
+    _phl_fuehl(s, a[4], {"streicheln": "du sie gestreichelt hast", "kitzeln": "du sie gekitzelt hast", "highfive": "ihr eingeschlagen habt", "hochheben": "sie auf deiner Hand saß", "trost": "du sie beschützt"}[was], 180)
+    _phl_zaehl(s, "nah")
+    _ph_reagieren(s, _phl_re(a[0], a[1], a[2], a[3], 6 if was != "hochheben" else 10))
+    return f"{s['name']} {a[1]}."
+
+
+# ---- Gesundheit und Sauberkeit ----
+def phl_medizin(s: dict, wer: str = "") -> str:
+    L = _phl(s)
+    z = _ph_ak(s, "medizin")
+    if not L["krank"]:
+        _ph_ev(s, "falsch", "Medizin angeboten, aber sie ist gesund.")
+        _ph_reagieren(s, _phl_re("ablehnen", "riecht am Löffel und verzieht das Gesicht", "Bäh! Mir fehlt doch gar nichts.", "ablehnen", 4))
+        return f"{s['name']} ist gesund und braucht keine Medizin."
+    L["krank"] = None
+    L["krank_t"] = s["t"] + 2800
+    L["geheilt"] += 1
+    _phl_ruhig(s, "unwohl")
+    _phl_fuehl(s, "geborgen", "du sie gesund gepflegt hast", 480, 1.5)
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    _ph_ev(s, "pflege", "Ein Löffel Medizin und eine Tasse heißer Tee.", hand="medizin")
+    _ph_heft(s, "gesund", "Sie war krank. Medizin und Tee haben geholfen.")
+    b = _ph_hat(s, r"bett")
+    _ph_reagieren(s, _phl_re("ausruhen" if b else "freuen", "schluckt die Medizin, schüttelt sich und kuschelt sich ein", "Bitter. Aber es hilft.", "liegen" if b else "sitzen", 30, b))
+    return f"{s['name']} nimmt die Medizin und ruht sich aus. Bald ist sie wieder gesund."
+
+
+def phl_waschen(s: dict, wer: str = "") -> str:
+    L = _phl(s)
+    L["sauber"] = 100.0
+    z = _ph_ak(s, "waschen")
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    d = _ph_hat(s, r"\bbad\b|wanne|dusche|waschbecken")
+    _ph_ev(s, "pflege", "Warmes Wasser und ganz viel Schaum.", hand="waschen")
+    _phl_fuehl(s, "entspannt", "sie frisch gebadet ist", 300)
+    _ph_reagieren(s, _phl_re("waschen", "badet in warmem Wasser und pustet Seifenblasen", "Blubb!", "baden", 15, d))
+    return f"{s['name']} badet und pustet Seifenblasen."
+
+
+def phl_zaehne(s: dict, wer: str = "") -> str:
+    L = _phl(s)
+    L["suess"] = 0
+    z = _ph_ak(s, "zaehne")
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    _ph_ev(s, "pflege", "Eine winzige Zahnbürste mit einem Tupfer Zahnpasta.", hand="geben")
+    _ph_reagieren(s, _phl_re("waschen", "putzt sich gründlich die Zähne", "Schrubb, schrubb.", "druecken", 6))
+    return f"{s['name']} putzt sich die Zähne."
+
+
+def phl_wischen(s: dict, wer: str = "") -> str:
+    W = _sim_world(s)
+    P = [d for d in W["dinge"] if d["id"].startswith("pfuetze")]
+    if not P:
+        return ph_putzen(s)
+    z = _ph_ak(s, "wischen")
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    for d in P:
+        _sim_remove(s, d["id"])
+    _ph_ev(s, "pflege", "Die Pfütze ist aufgewischt und das Rohr dicht.", hand="putzen")
+    _ph_reagieren(s, _ph_freude(s, "prüft den Boden mit der Zehenspitze und nickt", PH_ZEICHEN["pfuetze"]["danke"]))
+    return "Aufgewischt, und das Rohr ist auch gleich repariert."
+
+
+# ---- Haustier, Besuch, Kleidung ----
+def phl_tier(s: dict, name: str = "", wer: str = "") -> str:
+    L, low = _phl(s), str(name or "").lower().replace("ö", "oe")
+    art = next((k for k, v in PHL_TIER.items() if k[:5] in low), "") or ("hamster" if not low.strip() else "")
+    if not art:
+        raise RuntimeError("Welches Tier? Möglich: " + ", ".join(v[1] for v in PHL_TIER.values()) + ".")
+    alt = L["tier"]
+    if alt and alt["art"] == art:
+        raise RuntimeError(f"{alt['name']} ({PHL_TIER[art][1]}) wohnt schon hier.")
+    m = _re.search(r"namens\s+([A-Za-zÄÖÜäöüß]{2,14})", str(name))
+    nm = m.group(1).capitalize() if m else PHL_TIERNAME[int(_ph_hash(s, "tier" + art) * len(PHL_TIERNAME)) % len(PHL_TIERNAME)]
+    L["tier"] = {"art": art, "name": nm, "hunger": 25.0, "liebe": 10.0, "seit": round(float(s["t"]), 1)}
+    _ph_haus(s, tier={"art": art, "name": nm})
+    z = _ph_ak(s, "tier")
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    n = PHL_TIER[art][1]
+    _ph_ev(s, "tier", f"Ein neues Haustier zieht ein: {nm} ({n})." + (f" {alt['name']} wohnt ab jetzt bei dir auf dem Tisch." if alt else ""), hand="geben")
+    _ph_heft(s, "tier", f"Haustier: {nm} ({n}).")
+    _phl_foto(s, f"{nm} zieht ein", f"Das neue Haustier: {n}", PHL_TIER[art][0])
+    _phl_fuehl(s, "froh", f"{nm} jetzt hier wohnt", 900, 2)
+    _ph_vertrauen(s, 3 if not alt else 0)
+    _ph_merken(s, f"Ich habe ein Haustier: {nm}, {n}.")
+    _ph_reagieren(s, _phl_re("freuen", f"hockt sich hin und lässt {nm} an der Hand schnuppern", f"Hallo {nm}! Ich passe auf dich auf.", "buecken", 10))
+    return f"{nm} ({n}) wohnt jetzt bei {s['name']}."
+
+
+def phl_tier_weg(s: dict) -> str:
+    L = _phl(s)
+    if not L["tier"]:
+        raise RuntimeError(f"{s['name']} hat kein Haustier.")
+    nm = L["tier"]["name"]
+    L["tier"] = None
+    _ph_haus(s, tier=None)
+    _phl_fuehl(s, "traurig", f"{nm} ausgezogen ist", 600)
+    _ph_ev(s, "tier", f"{nm} wohnt ab jetzt bei dir auf dem Tisch.")
+    _ph_reagieren(s, _phl_re("ablehnen", f"winkt {nm} hinterher", "Besuch mich mal.", "traurig", 6))
+    return f"{nm} wohnt jetzt bei dir. {s['name']} ist ein bisschen traurig."
+
+
+def phl_futter(s: dict, wer: str = "") -> str:
+    L = _phl(s)
+    T = L["tier"]
+    if not T:
+        raise RuntimeError(f"{s['name']} hat noch kein Haustier.")
+    T["hunger"], T["liebe"] = 0.0, min(100.0, T["liebe"] + 6)
+    z = _ph_ak(s, "futter")
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    _ph_ev(s, "tier", f"{T['name']} bekommt Futter und schmatzt.", hand="geben")
+    _ph_reagieren(s, _phl_re("freuen", f"schaut zu, wie {T['name']} frisst", "Schmatz, schmatz!", "buecken", 6))
+    return f"{T['name']} ist satt."
+
+
+def phl_gast(s: dict, name: str = "", wer: str = "", von: str = "") -> str:
+    L, W = _phl(s), _sim_world(s)
+    if L["gast"]:
+        raise RuntimeError(f"{L['gast']['name']} ist gerade schon zu Besuch.")
+    if not W.get("haus"):
+        raise RuntimeError("Besuch gibt es nur im Puppenhaus.")
+    nm = _re.sub(r"[^A-Za-zÄÖÜäöüß-]", "", str(name or "").split(" ")[0])[:14].capitalize() if name else ""
+    nm = nm or (max(L["freunde"], key=lambda k: L["freunde"][k]) if L["freunde"] and _random.random() < .6 else _random.choice(PHL_GAST))
+    L["gast"] = {"name": nm, "bis": round(s["t"] + _random.uniform(120, 200), 1), "seit": round(float(s["t"]), 1)}
+    neu = nm not in L["freunde"]
+    L["freunde"][nm] = float(L["freunde"].get(nm) or 0) + 5
+    _ph_haus(s, gast={"name": nm})
+    z = _ph_ak(s, "gast")
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    _phl_ruhig(s, "einsam")
+    _phl_fuehl(s, "froh", f"{nm} zu Besuch ist", 240, 1.5)
+    _ph_ev(s, "gast", f"{von or 'Es klingelt'}: {nm} kommt zu Besuch.")
+    _phl_zaehl(s, "gast", nm)
+    if neu:
+        _phl_foto(s, f"{nm} ist da", "Der erste Besuch", "🚪")
+    _ph_merken(s, f"{nm} ist zu Besuch. {nm} ist so klein wie ich.")
+    _ph_reagieren(s, _phl_re("freuen", f"rennt zur Tür und begrüßt {nm}", f"{nm}! {'Du bist ja so klein wie ich!' if neu else 'Schön, dass du wieder da bist!'}", "winken", 8, laut=_phl_wort(s, "Hallo")))
+    return f"{nm} ist zu Besuch bei {s['name']}."
+
+
+def _phl_gast_ende(s: dict) -> None:
+    L = _phl(s)
+    G, L["gast"] = L["gast"], None
+    _ph_haus(s, gast=None)
+    n = L["freunde"].get(G["name"], 0)
+    _ph_ev(s, "gast", f"{G['name']} geht wieder nach Hause" + (". Die beiden sind jetzt gute Freunde." if n >= 25 else "."))
+    _ph_heft(s, "besuch", f"{G['name']} war zu Besuch (Freundschaft {min(100, round(n))}).")
+
+
+def phl_kleid(s: dict, name: str = "", wer: str = "") -> str:
+    L, low = _phl(s), str(name or "").lower().strip()
+    if _re.search(r"\b(?:aus|ausziehen|ohne|nichts|ab)\b", low):
+        L["kleid"] = {}
+        _phl_kleid_zeigen(s)
+        _ph_ev(s, "kleidung", "Hut und Zubehör sind wieder im Schrank.")
+        return f"{s['name']} trägt wieder nur ihr Hemd."
+    farbe = next((k for k in SIM_FARB_WORT if _re.search(r"\b" + k, low)), "")
+    k = next((k for k, v in PHL_KLEID.items() if _re.search(v[3], low)), "")
+    if not k and (not low or low in ("hut", "etwas zum anziehen")):
+        k = max((x for x, v in PHL_KLEID.items() if v[2] == "kopf"), key=lambda x: _ph_mag(s, PHL_KLEID[x][1]))
+    z = _ph_ak(s, "kleid")
+    if not k and not farbe:
+        raise RuntimeError("Was soll sie anziehen? Möglich: " + ", ".join(v[1] for v in PHL_KLEID.values()) + " oder ein Hemd in einer Farbe.")
+    if not k:
+        L["kleid"]["hemd"] = SIM_FARB_WORT[farbe]
+        _phl_kleid_zeigen(s)
+        _ph_ev(s, "kleidung", f"Ein neues Hemd in {farbe}.", hand="geben")
+        _phl_fuehl(s, "froh", "sie ein neues Hemd hat", 200)
+        _ph_reagieren(s, _phl_re("freuen", "dreht sich im neuen Hemd", "Schick!", "tanzen", 6))
+        return f"{s['name']} trägt jetzt ein Hemd in {farbe}."
+    bild, n, ort, _rx = PHL_KLEID[k]
+    warm = k in ("schal", "zipfel", "muetze")
+    kalt = next((x for x in _ph_offen(s["pflege"]) if x["art"] == "kalt"), None) if warm else None
+    gef = _ph_mag(s, n) > -.5 or bool(z) or bool(kalt)
+    L["schrank"][k] = gef
+    if z:
+        _ph_verstanden(s, z, wer and wer + " hat")
+    if kalt:
+        _ph_verstanden(s, kalt, wer and wer + " hat")
+        L["mal"]["warm"] = float(s["t"])
+    _ph_ev(s, "kleidung", f"Neu im Schrank: {n}.", hand="geben")
+    if not gef:
+        _ph_kennt(s, n, -1, "gleich wieder abgesetzt")
+        _ph_reagieren(s, _phl_re("ablehnen", f"setzt {n} auf, schaut an sich herunter und legt sie wieder weg", "Das bin ich nicht.", "ablehnen", 5))
+        return f"{n}: {s['name']} probiert es an und legt es wieder weg."
+    L["kleid"][ort] = k
+    _phl_kleid_zeigen(s)
+    _ph_kennt(s, n, 1, "trägt sie gern")
+    _phl_fuehl(s, "froh", f"sie etwas Neues zum Anziehen hat ({n})", 240)
+    _ph_reagieren(s, _phl_re("freuen", f"dreht sich stolz im Kreis ({n})", f"{n}! Wie sehe ich aus?", "tanzen", 6, _ph_hat(s, "spiegel")))
+    return f"{s['name']} trägt jetzt: {n}. Es gefällt ihr."
+
+
+def _phl_kleid_zeigen(s: dict) -> None:
+    alle = {**(_sim_world(s).get("kleid") or {}), s["id"]: dict(_phl(s)["kleid"])}
+    _ph_haus(s, kleid=alle)
+
+
+# ---- Feste, Geschenke ----
+def _phl_fest_heute() -> str:
+    m = _dt.date.today()
+    md = (m.month, m.day)
+    return "weihnachten" if (12, 1) <= md <= (12, 27) else "silvester" if md >= (12, 28) or md <= (1, 2) else "ostern" if (3, 20) <= md <= (4, 25) else "halloween" if (10, 15) <= md <= (11, 1) \
+        else "sommerfest" if (6, 1) <= md <= (8, 31) else "geburtstag"
+
+
+def phl_fest(s: dict, name: str = "", wer: str = "") -> str:
+    L, low, W = _phl(s), str(name or "").lower(), _sim_world(s)
+    if _re.search(r"\b(?:ende|vorbei|aus|abbauen|beenden)\b", low):
+        if not L["fest"]:
+            raise RuntimeError("Gerade läuft kein Fest.")
+        _phl_fest_ende(s)
+        return "Die Deko ist wieder eingepackt."
+    k = next((x for x in PHL_FEST if x[:6] in low), "") or ("ostern" if "oster" in low else "silvester" if "neujahr" in low else "") or _phl_fest_heute()
+    if L["fest"]:
+        _phl_fest_ende(s)
+    pos = None
+    if k in ("weihnachten", "halloween", "ostern", "geburtstag"):
+        p = _sim_platz(W, 1, 1, [W["w"] - 1.5, W["h"] - 2.5, 0])
+        pos = [p[0], p[1]] if p else None
+    if pos:
+        n = {"weihnachten": "Tannenbaum", "halloween": "Kürbis", "ostern": "Osternest", "geburtstag": "Geburtstagstorte"}[k]
+        _sim_add(s, {"id": "fest", "n": n, "x": pos[0], "y": pos[1], "z": 0, "b": 1, "t": 1, "hoehe": 2.4 if k == "weihnachten" else .9, "farbe": "#4f8f5a", "akt": ["anschauen"], "festding": True, "requisit": True})
+    L["fest"] = {"art": k, "bis": round(s["t"] + 600, 1)}
+    L["feste_n"] += 1
+    _ph_haus(s, fest=k)
+    bild, n = PHL_FEST[k]
+    _ph_ev(s, "fest", f"{n}! Überall Girlanden und Lichter.", hand="zimmer")
+    _phl_foto(s, n, f"Wir feiern {n}", bild)
+    _phl_fuehl(s, "froh", f"ihr {n} feiert", 480, 2)
+    if _phl_mal(s, "fest", 1440):
+        _ph_vertrauen(s, 5)
+    s["pflege"]["hunger"] = max(0.0, s["pflege"]["hunger"] - 25)
+    _phl_zaehl(s, "fest", n)
+    _ph_merken(s, f"Wir haben {n} gefeiert.")
+    _ph_reagieren(s, _phl_re("freuen", "schlägt die Hände vors Gesicht und staunt", "Ist das alles für mich?", "freuen", 6), _phl_re("tanzen", "tanzt durch das geschmückte Zimmer", "La la la!", "tanzen", 25))
+    return f"{bild} {s['name']} feiert {n} mit dir."
+
+
+def _phl_fest_ende(s: dict) -> None:
+    _phl(s)["fest"] = None
+    for d in [d for d in _sim_world(s)["dinge"] if d.get("festding")]:
+        _sim_remove(s, d["id"])
+    _ph_haus(s, fest=None)
+    _ph_ev(s, "fest", "Das Fest ist vorbei, die Deko kommt zurück in die Kiste.")
+
+
+def phl_geschenk(s: dict, name: str = "", wer: str = "", von: str = "") -> str:
+    """Etwas als Geschenk verpackt hinstellen. Erst beim Auspacken sieht sie, was es ist."""
+    P = _pflege(s, True)
+    n = _sim_name_ok(name) if name else ""
+    if name and not n and _ph_m(name):
+        n = _ph_m(name)[0]
+    if name and not n:
+        raise RuntimeError("Was soll ins Geschenk? Zum Beispiel Teddy, Gitarre oder Kuchen.")
+    if not n:
+        w = _ph_wuensche(P)
+        n = w[0]["was"] if w else _ph_modell_wahl(s) or "Kuscheltier"
+    x, y = _ph_vorn(s)
+    d = _sim_add(s, {"id": "geschenk", "n": "Geschenk", "x": x, "y": y, "z": 0, "b": 1, "t": 1, "hoehe": .8, "farbe": _random.choice(["#d8605a", "#5a8fd0", "#8a6fc0", "#4a9a94"]), "akt": ["anschauen"], "requisit": True})
+    _ph_ev(s, "geschenk", von or "Ein Geschenk mit großer Schleife steht im Zimmer.", hand="" if von else "geben", objekt=d["id"], pos=[x + .5, y + .5, 0])
+    _phl_fuehl(s, "froh", "sie ein Geschenk bekommen hat", 240, 1.5)
+    _ph_reagieren(s, {"aktion": "anschauen", "objekt": d["id"], "minuten": 8, "frei": "schüttelt das Geschenk, horcht daran und reißt das Papier auf", "gedanke": "Für mich? Was ist da drin?", "_pose": "buecken",
+                      "_ph": {"was": "auspacken", "ding": d["id"], "inhalt": n}})
+    return f"{s['name']} hat ein Geschenk bekommen und packt es aus."
+
+
+# ---- Tapete und Boden ----
+def phl_streichen(s: dict, name: str, boden: bool = False) -> str:
+    low = str(name or "").lower().replace("weiss", "weiß").replace("gruen", "grün").replace("tuerkis", "türkis")
+    T = PHL_BODEN if boden else PHL_FARBE
+    k = next((k for k in T if _re.search(r"\b" + k, low)), "")
+    if not k:
+        raise RuntimeError(("Boden" if boden else "Wandfarbe") + ": " + ", ".join(list(T) if boden else ["blau", "grün", "gelb", "rosa", "weiß", "lila", "orange", "türkis", "rot", "grau"]) + ".")
+    if _sim_world(s).get("stufe") == "karton":
+        raise RuntimeError("Mach aus dem Karton erst ein richtiges Zimmer.")
+    m = _ph_mag(s, ("boden" if boden else "wand") + k)
+    _ph_haus(s, **{"boden" if boden else "wand": T[k]})
+    _ph_ev(s, "pflege", f"{'Neuer Boden' if boden else 'Frisch gestrichen'}: {k}.", hand="zimmer")
+    _ph_kennt(s, f"{'Boden' if boden else 'Wand'} {k}", 1 if m > .15 else -1 if m < -.45 else 0, "beim Umschauen gesehen")
+    if m > -.45:
+        _phl_fuehl(s, "froh", "das Zimmer neu aussieht", 300)
+    _ph_reagieren(s, _phl_re("freuen" if m > -.45 else "ablehnen", "läuft einmal rundherum und streicht über die Wand" if m > -.45 else "blinzelt und hält sich die Hand vor die Augen",
+                             "Wie ein neues Zuhause!" if m > .15 else "Daran gewöhne ich mich." if m > -.45 else "Puh. Das ist nicht meine Farbe.", "schauen" if m > -.45 else "ablehnen", 6))
+    return f"{'Der Boden' if boden else 'Die Wand'} ist jetzt {k}. " + ("Das gefällt ihr." if m > .15 else "Sie schaut noch etwas skeptisch." if m > -.45 else "Das gefällt ihr nicht.")
+
+
+def phl_saeen(s: dict, name: str = "") -> str:
+    d = next((d for d in _sim_world(s)["dinge"] if d.get("beet") and not d.get("modell")), None)
+    if not d:
+        raise RuntimeError("Dafür braucht es einen Blumenkasten. Sag zum Beispiel „Stell einen Blumenkasten ins Puppenhaus“.")
+    n = _sim_name_ok(name) or "Tomaten"
+    _ph_ev(s, "pflege", f"Ein Tütchen Samen: {n}.", hand="geben", objekt=d["id"], pos=[d["x"] + d["b"] / 2, d["y"] + d["t"] / 2, 0])
+    _ph_reagieren(s, {"aktion": "pflanzen", "objekt": d["id"], "minuten": 14, "frei": n if _sim_anzahl(n) else f"2 {n}", "gedanke": f"{n}! Ab in die Erde damit.", "_pose": "buecken"})
+    return f"{s['name']} pflanzt {n} in den Blumenkasten. Gießen nicht vergessen."
+
+
+# ---- Briefe ----
+PHL_ZEICHENSCHRIFT = {"hunger": "🍽️", "apfel": "🍎", "du": "👆", "ich": "🙋", "danke": "🙏", "froh": "😊", "traurig": "😢", "spielen": "⚽", "haus": "🏠", "freund": "🤝", "tier": "🐾", "liebe": "💚", "allein": "🥺", "musik": "🎵", "malen": "🎨", "schlafen": "😴",
+                      "sonne": "☀️", "regen": "🌧️", "schnee": "❄️", "geschenk": "🎁", "komm": "👋", "essen": "🍽️"}
+
+
+def _phl_schrift(s: dict, *begriffe) -> str:
+    """Bilderschrift: Wörter, die sie kann, schreibt sie aus, für alles andere malt sie ein Zeichen."""
+    kann = set(_phl_kann(_phl(s)))
+    return " ".join(b.capitalize() if b in kann else PHL_ZEICHENSCHRIFT.get(b, b) for b in begriffe)
+
+
+def _phl_brief_schreiben(s: dict) -> dict:
+    ti = _ph_hat(s, r"\btisch|schreibtisch|computer")
+    return {"aktion": "schreiben", "objekt": ti["id"] if ti else "", "minuten": 18, "frei": "malt und schreibt etwas auf ein winziges Blatt und faltet es zusammen", "gedanke": "Das bekommt das große Wesen.", "_pose": "tisch", "_ph": {"was": "brief"}}
+
+
+def _phl_brief_fertig(s: dict) -> None:
+    L, P = _phl(s), s["pflege"]
+    g, T = _phl_gefuehl(s), L["tier"]
+    opt = [(("du", "danke", "liebe"), "Danke, dass du da bist.")]
+    if P["vertrauen"] >= 40:
+        opt.append((("ich", "liebe", "haus"), "Ich mag mein Zuhause."))
+    if L["worte"]:
+        opt.append((("du", "ich", "froh"), "Bringst du mir noch ein Wort bei?"))
+    if g["art"] in ("traurig", "einsam"):
+        opt = [(("ich", "allein", "komm"), "Ich war traurig. Komm bitte öfter.")]
+    elif T:
+        opt.append((("ich", "liebe", "tier"), f"{T['name']} ist der beste Freund der Welt."))
+    if P["tore"]:
+        opt.append((("spielen", "du", "ich"), "Spielst du wieder Ball mit mir?"))
+    if L["wetter"] in ("regen", "schnee"):
+        opt.append(((L["wetter"], "ich", "froh"), f"Heute gab es {PHL_WETTER[L['wetter']][1]}. Hast du es auch gesehen?"))
+    ja = [n for n, k in P["kennt"].items() if k["mag"] > 0 and n in PH_ESSEN]
+    if ja:
+        opt.append((("ich", "liebe", "essen"), f"Darf ich morgen wieder {ja[-1]} haben?"))
+    alt = [b.get("sinn") for b in L["briefe"]]
+    _random.shuffle(opt)
+    z, sinn = min(opt, key=lambda o: max((i for i, x in enumerate(alt) if x == o[1]), default=-1))      # was am längsten nicht im Brief stand
+    b = {"id": "b" + _secrets.token_hex(3), "t": round(float(s["t"]), 1), "von": "sie", "zeichen": _phl_schrift(s, *z), "sinn": sinn, "neu": True}
+    L["briefe"] = (L["briefe"] + [b])[-60:]
+    x, y = _ph_vorn(s)
+    d = _sim_add(s, {"id": "brief", "n": "Brief für dich", "x": x, "y": y, "z": 0, "b": 1, "t": 1, "hoehe": .2, "farbe": "#f4ede0", "akt": [], "requisit": True, "flach": True})
+    b["ding"] = d["id"]
+    _ph_ev(s, "brief", "Vorn im Zimmer liegt ein winziger Brief für dich.", objekt=d["id"])
+    _phl_melden(s, f"{s['name']} hat dir einen Brief geschrieben.")
+
+
+def phl_brief(s: dict, name: str = "") -> str:
+    """Ohne Text: neuesten Brief lesen. Mit Text: antworten. Sie versteht, was sie an Wörtern kennt, und den Ton."""
+    L = _phl(s)
+    txt = _re.sub(r"\s+", " ", str(name or "")).strip()[:400]
+    if not txt:
+        b = next((b for b in reversed(L["briefe"]) if b["von"] == "sie"), None)
+        if not b:
+            raise RuntimeError(f"{s['name']} hat dir noch keinen Brief geschrieben. Du kannst ihr aber schreiben.")
+        for x in L["briefe"]:
+            if x.pop("neu", None):
+                _sim_remove(s, x.get("ding") or "")
+        return f"Brief von {s['name']}: {b['zeichen']} – das heißt wohl: „{b['sinn']}“"
+    offen = any(b["von"] == "sie" for b in L["briefe"])
+    for x in L["briefe"]:
+        if x.pop("neu", None):
+            _sim_remove(s, x.get("ding") or "")
+    low = txt.lower()
+    gut = len(_re.findall(r"\b(?:lieb\w*|toll\w*|danke\w*|gut\w*|schön\w*|freu\w*|super|prima|mag|stolz|freund\w*|gern\w*|klasse|ja)\b", low))
+    boes = len(_re.findall(r"\b(?:böse\w*|dumm\w*|blöd\w*|doof\w*|hass\w*|schlecht\w*|nerv\w*|weg|nie|hässlich\w*)\b", low))
+    versteht = [L["worte"][k]["wort"] for k in _phl_kann(L) if _re.search(r"\b" + _re.escape(k) + r"\w{0,2}\b", low)]
+    for w in list(dict.fromkeys(_re.findall(r"\b[A-ZÄÖÜ][a-zäöüß]{2,14}\b", txt)))[:6]:
+        _phl_hoert(s, w, .34)
+    L["briefe"] = (L["briefe"] + [{"id": "b" + _secrets.token_hex(3), "t": round(float(s["t"]), 1), "von": "du", "text": txt}])[-60:]
+    if offen:
+        L["antworten"] += 1
+    L["brief_t"] = min(L["brief_t"], s["t"] + _random.uniform(500, 900))
+    _ph_ev(s, "brief", f"Dein Brief: „{txt[:120]}“", hand="geben")
+    _ph_merken(s, f"Das große Wesen hat mir geschrieben: „{txt[:160]}“")
+    if _phl_mal(s, "brief", 240):
+        _ph_vertrauen(s, 3 if gut >= boes else -2)
+    if boes > gut:
+        _phl_fuehl(s, "traurig", "dein Brief nicht nett klang", 300, 1.5)
+        _ph_reagieren(s, _phl_re("lesen", "liest den Brief zweimal und legt ihn umgedreht weg", "Das klang nicht nett.", "traurig", 8))
+        return f"{s['name']} liest deinen Brief und lässt den Kopf hängen."
+    _phl_fuehl(s, "geborgen" if gut else "inspiriert", "du ihr geschrieben hast", 420, 1.5)
+    _ph_reagieren(s, _phl_re("lesen", "liest den Brief und drückt ihn an sich" if gut else "dreht den Brief in alle Richtungen und denkt nach",
+                             (f"Ich verstehe: {', '.join(versteht[:4])}! " if versteht else "Ich verstehe die Wörter nicht. ") + ("Aber es klingt lieb." if gut else "Ich hebe ihn auf."), "lesen", 10))
+    return f"{s['name']} liest deinen Brief" + (f" und versteht: {', '.join(versteht[:5])}." if versteht else ". Die Wörter kennt sie noch nicht, aber der Ton kommt an.")
+
+
+# ---- Spiele ----
+def phl_spiel(s: dict, name: str, wahl: str = "") -> str:
+    L, low = _phl(s), str(name or "").lower()
+    if s["figur"].get("aktion") == "schlafen":
+        raise RuntimeError(f"{s['name']} schläft gerade. Spielt morgen weiter.")
+    if _re.search(r"versteck", low):
+        W = _sim_world(s)
+        M = [d for d in _ph_moebel(W) if float(d.get("hoehe") or 0) >= .6]
+        if len(M) < 3:
+            raise RuntimeError("Zum Verstecken braucht es mindestens drei Möbel.")
+        d = _random.choice(M)
+        rest = [x for x in M if x["n"] != d["n"]]
+        _random.shuffle(rest)
+        A = list(dict.fromkeys([x["n"] for x in rest]))[:3] + [d["n"]]
+        _random.shuffle(A)
+        L["spiel"] = {"art": "verstecken", "loes": d["n"], "auswahl": A, "raus": [], "t": round(float(s["t"]), 1)}
+        _ph_ev(s, "spiel", "Augen zu und bis zehn zählen: Sie versteckt sich.", hand="augen")
+        _ph_reagieren(s, {"aktion": "versteck", "objekt": "", "minuten": 90, "frei": "huscht davon und versteckt sich", "gedanke": "Hihi. Hier findet mich keiner.", "_pose": "versteckt", "_pos": [d["x"] + d["b"] / 2, d["y"] + d["t"] / 2, 0], "_ph": {"was": "versteck"}})
+        return f"{s['name']} hat sich versteckt. Wo ist sie? {', '.join(A)}."
+    if _re.search(r"\bmal|zeichn|rate", low):
+        b, n = _random.choice(PHL_MOTIV)
+        A = [x[1] for x in _random.sample([m for m in PHL_MOTIV if m[1] != n], 3)] + [n]
+        _random.shuffle(A)
+        L["spiel"] = {"art": "malen", "loes": n, "bild": b, "auswahl": A, "raus": [], "t": round(float(s["t"]), 1)}
+        _ph_ev(s, "spiel", "Sie malt etwas und du sollst es erraten.")
+        d = _ph_hat(s, r"staffelei|\btisch")
+        _ph_reagieren(s, _phl_re("zeichnen", "malt etwas und hält das Blatt hoch", "Na, was ist das?", "tisch", 60, d if d and "zeichnen" in d["akt"] else None))
+        return f"{s['name']} malt etwas. Was ist es? {', '.join(A)}."
+    if _re.search(r"schere|stein|papier|ssp", low):
+        w = next((x for x in PHL_SSP if x.lower() in (str(wahl or "") + " " + ("" if _re.search(r"schere.*stein.*papier", low) else low)).lower()), "")
+        if not w:
+            L["spiel"] = {"art": "ssp", "auswahl": PHL_SSP, "raus": [], "t": round(float(s["t"]), 1)}
+            return "Schere, Stein oder Papier? Such dir etwas aus."
+        lieb = PHL_SSP[int(_ph_hash(s, "ssp") * 3) % 3]          # sie hat eine Lieblingshand, das kann man herausfinden
+        ihr = lieb if _random.random() < .5 else _random.choice(PHL_SSP)
+        i = (PHL_SSP.index(w) - PHL_SSP.index(ihr)) % 3
+        S = L["spiele"]
+        k = "ssp_gleich" if i == 0 else "ssp_du" if i == 1 else "ssp_sie"
+        S[k] = S.get(k, 0) + 1
+        L["spiel"] = {"art": "ssp", "auswahl": PHL_SSP, "raus": [], "letzte": [w, ihr, k], "t": round(float(s["t"]), 1)}
+        if _phl_mal(s, "ssp", 60):
+            _ph_vertrauen(s, 1.5)
+        _phl_fuehl(s, "verspielt", "ihr zusammen spielt", 150)
+        _ph_ev(s, "spiel", f"Schere, Stein, Papier: du {w}, sie {ihr}. " + ("Unentschieden." if i == 0 else "Du gewinnst." if i == 1 else "Sie gewinnt."), hand="faust")
+        _ph_reagieren(s, _phl_re("freuen" if i == 2 else "ablehnen" if i == 1 else "anschauen", f"zeigt {ihr}" + (" und jubelt" if i == 2 else ""), {0: "Gleich! Noch mal!", 1: "Mist. Revanche!", 2: "Gewonnen!"}[i], "freuen" if i == 2 else "ablehnen" if i == 1 else "winken", 3))
+        return f"Du {w}, {s['name']} {ihr}: " + {0: "unentschieden.", 1: "du gewinnst!", 2: f"{s['name']} gewinnt!"}[i]
+    raise RuntimeError("Spiele: Verstecken, Malen und Raten, Schere-Stein-Papier (oder Ball).")
+
+
+def phl_raten(s: dict, name: str) -> str:
+    L = _phl(s)
+    S = L["spiel"]
+    if not S:
+        raise RuntimeError("Gerade läuft kein Ratespiel. Sag „Spiel Verstecken mit Sim 1“.")
+    if S["art"] == "ssp":
+        return phl_spiel(s, "ssp", name)
+    low = str(name or "").strip().lower()
+    g = next((a for a in S["auswahl"] if a.lower() == low), None) or next((a for a in S["auswahl"] if a.lower() in low or (low and low in a.lower())), None)
+    if not g:
+        raise RuntimeError("Möglich sind: " + ", ".join(S["auswahl"]) + ".")
+    malen = S["art"] == "malen"
+    if g == S["loes"]:
+        L["spiel"] = None
+        L["spiele"]["geraten" if malen else "gefunden"] = L["spiele"].get("geraten" if malen else "gefunden", 0) + 1
+        if _phl_mal(s, "raten", 45):
+            _ph_vertrauen(s, 2.5)
+        _phl_fuehl(s, "verspielt", "ihr zusammen spielt", 200, 1.5)
+        _ph_ev(s, "spiel", f"Richtig: {g}!" if malen else f"Gefunden! Sie war bei: {g}.", hand="lob")
+        _ph_reagieren(s, _phl_re("freuen", "klatscht und nickt wild" if malen else "springt lachend aus dem Versteck", "Du hast es erkannt!" if malen else "Du hast mich gefunden!", "freuen", 5))
+        return f"Richtig, {g}! {s['name']} freut sich."
+    S["raus"].append(g)
+    if len(S["raus"]) >= 2:
+        L["spiel"] = None
+        L["spiele"]["sie"] = L["spiele"].get("sie", 0) + 1
+        _ph_ev(s, "spiel", f"Diesmal gewinnt sie. Es war: {S['loes']}.")
+        _ph_reagieren(s, _phl_re("freuen", "lacht und zeigt die Lösung" if malen else "kommt kichernd hervor", f"{S['loes']}! Gewonnen!", "freuen", 5))
+        return f"Leider nein. Es war {S['loes']}. {s['name']} hat gewonnen."
+    return f"{g} ist es nicht. Ein Versuch noch: {', '.join(a for a in S['auswahl'] if a not in S['raus'])}."
+
+
+# ---- Fotos, Einstellungen ----
+def phl_foto(s: dict, name: str = "") -> str:
+    n = str(name or "").strip()[:60]
+    f = s["figur"]
+    _phl_foto(s, n or "Schnappschuss", f"Sie {SIM_AKT.get(f.get('aktion') or 'warten', SIM_AKT['warten'])[4]}.")
+    _ph_ev(s, "foto", f"Foto gemacht{': ' + n if n else ''}.", hand="foto")
+    return "Foto ist im Album. Antippen springt im Zeitraffer an die Stelle."
+
+
+def phl_erzaehler(s: dict, name: str) -> str:
+    k = next((k for k in PHL_ERZAEHLER if k in str(name or "").lower()), "")
+    if not k:
+        raise RuntimeError("Überraschungen: aus, ruhig, normal oder turbulent.")
+    L = _phl(s)
+    L["erzaehler"] = k
+    a, b = PHL_ERZAEHLER[k][1:]
+    L["ereignis_t"] = s["t"] + _random.uniform(a, b) if b else 1e12
+    return f"Überraschungen bei {s['name']}: {PHL_ERZAEHLER[k][0]}."
+
+
+def phl_wetter(s: dict, name: str, von: str = "") -> str:
+    low = str(name or "").lower()
+    k = next((k for k, v in sorted(PHL_WETTER.items(), key=lambda x: -len(x[0])) if k in low or v[1].lower() in low), "")      # „regenbogen“ vor „regen“
+    k = k or ("regen" if "regn" in low else "schnee" if "schnei" in low else "sonne" if "sonn" in low else "gewitter" if _re.search(r"donner|blitz", low) else "")
+    if not k:
+        raise RuntimeError("Wetter: " + ", ".join(v[1] for v in PHL_WETTER.values()) + ".")
+    L = _phl(s)
+    L["wetter"] = k
+    L["wetter_t"] = s["t"] + (_random.uniform(50, 110) if k in ("gewitter", "regenbogen") else _random.uniform(240, 600))
+    _ph_haus(s, wetter=k)
+    n = PHL_WETTER[k][1]
+    if von or k in ("gewitter", "regenbogen"):
+        _ph_ev(s, "wetter", f"Draußen: {n}.", wetter=k)
+    if k == "regenbogen":
+        _phl_fuehl(s, "inspiriert", "sie einen Regenbogen gesehen hat", 300)
+    elif k == "sonne":
+        _phl_fuehl(s, "froh", "die Sonne scheint", 180, .5)
+    elif k == "schnee" and _phl_mal(s, "schnee", 1440):
+        _phl_fuehl(s, "froh", "es schneit", 240)
+    if k != "gewitter":
+        _phl_zeichen_vorbei(s, "gewitter")
+    return f"Vor dem Fenster von {s['name']}: {n}."
+
+
+def phl_melden(s: dict, an: bool) -> str:
+    _phl(s)["melden"] = bool(an)
+    return f"{s['name']} darf dir {'jetzt' if an else 'keine'} Nachrichten aufs Handy schicken" + (" (Briefe und wenn sie dich dringend braucht)." if an else " mehr.")
+
+
+def _phl_melden(s: dict, txt: str) -> None:
+    L = _phl(s)
+    if not L.get("melden") or time.time() - float(L.get("meld_rt") or 0) < 1800:       # höchstens alle 30 echte Minuten
+        return
+    L["meld_rt"] = time.time()
+    try:
+        push_app(txt, "Puppenhaus", quiet=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Simulation] Nachricht: {exc!r}", flush=True)
+
+
+PHL_AKTION = {
+    "wort": lambda s, n, d: phl_wort(s, n), "loben": lambda s, n, d: phl_lob(s, True), "nein": lambda s, n, d: phl_lob(s, False),
+    **{k: (lambda s, n, d, k=k: phl_beruehren(s, k)) for k in ("streicheln", "kitzeln", "highfive", "hochheben", "trost")},
+    "medizin": lambda s, n, d: phl_medizin(s), "waschen": lambda s, n, d: phl_waschen(s), "zaehne": lambda s, n, d: phl_zaehne(s), "wischen": lambda s, n, d: phl_wischen(s),
+    "tier": lambda s, n, d: phl_tier(s, n), "tier_weg": lambda s, n, d: phl_tier_weg(s), "futter": lambda s, n, d: phl_futter(s), "gast": lambda s, n, d: phl_gast(s, n),
+    "kleid": lambda s, n, d: phl_kleid(s, n), "fest": lambda s, n, d: phl_fest(s, n), "geschenk": lambda s, n, d: phl_geschenk(s, n),
+    "wand": lambda s, n, d: phl_streichen(s, n), "boden": lambda s, n, d: phl_streichen(s, n, True), "saeen": lambda s, n, d: phl_saeen(s, n),
+    "brief": lambda s, n, d: phl_brief(s, n), "spiel": lambda s, n, d: phl_spiel(s, n, str(d.get("wahl") or "")), "raten": lambda s, n, d: phl_raten(s, n),
+    "foto": lambda s, n, d: phl_foto(s, n), "erzaehler": lambda s, n, d: phl_erzaehler(s, n), "wetter": lambda s, n, d: phl_wetter(s, n),
+    "melden": lambda s, n, d: phl_melden(s, str(n).lower() not in ("aus", "nein", "false", "0")), "tagebuch": lambda s, n, d: phl_tagebuch_text(s), "leben": lambda s, n, d: phl_text(s),
+}
+PHL_ZIMMER = ("tier", "gast", "fest", "geschenk", "wand", "boden", "saeen", "spiel", "wetter", "erzaehler")      # erst im richtigen Zimmer
+PH_AKTION.update({"medizin": phl_medizin, "waschen": phl_waschen, "zaehne": phl_zaehne, "wischen": phl_wischen, "futter": phl_futter,
+                  "trost": lambda s, wer="": phl_beruehren(s, "trost", wer), "streicheln": lambda s, wer="": phl_beruehren(s, "streicheln", wer),
+                  "tier": lambda s, wer="": phl_tier(s, "", wer), "kleid": lambda s, wer="": phl_kleid(s, "", wer), "gast": lambda s, wer="": phl_gast(s, "", wer)})
+
+
+# ---- Was sie von sich aus zeigt ----
+def _phl_zeichen_vorbei(s: dict, k: str) -> None:
+    """Der Anlass ist weg (Gewitter vorbei, Strom wieder da): Zeichen schließt sich von selbst."""
+    for z in _ph_offen(s["pflege"]):
+        if z["art"] == k:
+            z["status"] = "vorbei"
+            for i in z.get("req") or []:
+                _sim_remove(s, i)
+
+
+def _phl_bereit(s: dict, k: str) -> bool:
+    P, L, W = s["pflege"], _phl(s), _sim_world(s)
+    h = lambda rx: _ph_hat(s, rx) is not None   # noqa: E731
+    u, v, n = _ph_uhr(s), P["vertrauen"], P["essen_n"]
+    z = max([z["t"] for z in P["zeichen"] if z["art"] == k] or [-9999])
+    if s["t"] - z < {"einsam": 900, "kalt": 1200, "dreckig": 600, "gewitter": 200, "albtraum": 900, "krank": 60}.get(k, 300) and k in PHL_AKUT + PHL_BALD:
+        return False
+    return bool({
+        "strom": lambda: W.get("strom") is False, "gewitter": lambda: L["wetter"] == "gewitter", "albtraum": lambda: s["t"] - float(L.get("alb_t", -9999)) < 60, "krank": lambda: L["krank"],
+        "kalt": lambda: L["wetter"] == "schnee" and not any(d.get("warm") for d in W["dinge"] if not d.get("modell")) and L["kleid"].get("hals") != "schal" and s["t"] - L["mal"].get("warm", -9999) > 1200,
+        "zahn": lambda: L["suess"] >= 3, "pfuetze": lambda: any(d["id"].startswith("pfuetze") for d in W["dinge"]), "tierfutter": lambda: L["tier"] and L["tier"]["hunger"] >= 70,
+        "dreckig": lambda: L["sauber"] < 22 and not h(r"\bbad\b|wanne|dusche|waschbecken") or L["sauber"] < 8, "einsam": lambda: s["t"] - L["kontakt_t"] > 900 and not L["gast"] and 9 < u < 21,
+        "kochen": lambda: n >= 6 and not h(r"\bherd|kochstelle"), "garten": lambda: n >= 5 and not any(d.get("beet") for d in W["dinge"]), "verkleiden": lambda: v >= 25 and not L["kleid"],
+        "musik": lambda: v >= 20 and h(r"\btisch") and not h(r"schlagzeug|trommel|klavier|gitarre"), "tierwunsch": lambda: v >= 40 and not L["tier"], "freund": lambda: v >= 35 and not L["freunde"] and 9 < u < 19,
+    }.get(k, lambda: False)())
+
+
+def _phl_vorrang(s: dict, akut: bool) -> dict | None:
+    """akut: Gewitter, Stromausfall, Albtraum, Krankheit. Sonst: Alltagsnot, Brief, Auspacken."""
+    P, L = s["pflege"], _phl(s)
+    W = _sim_world(s)
+    if not _phl_an(s):
+        return None
+    offen = {z["art"] for z in _ph_offen(P)}
+    if akut:
+        for k in PHL_AKUT:
+            if k not in offen and _phl_bereit(s, k):
+                if k == "strom" and _ph_hat(s, r"kerze|laterne"):
+                    _ph_haus(s, strom=True)
+                    return _phl_re("knopf", "zündet die Kerze an und findet den Sicherungskasten", "Gut, dass ich die Kerze habe.", "druecken", 8, laut=_phl_wort(s, "Licht"))
+                if k == "albtraum" and _ph_hat(s, r"nachtlicht|kuschel"):
+                    L.pop("alb_t", None)
+                    return None
+                return _ph_zeigen(s, k)
+        return None
+    if len(offen) < 2:
+        for k in PHL_BALD:
+            if k not in offen and _phl_bereit(s, k):
+                return _ph_zeigen(s, k)
+    u = _ph_uhr(s)
+    if L["sauber"] < 35 and 7 < u < 21:
+        d = _ph_hat(s, r"\bbad\b|wanne|dusche|waschbecken")
+        if d:
+            L["sauber"] = 95.0
+            return _phl_re("waschen", "wäscht sich hinter der Wand und summt dabei", "Nicht gucken!", "baden", 14, d)
+    if s["t"] >= L["brief_t"] and P["vertrauen"] >= 18 and 9 < u < 20 and _ph_licht(s) != "aus":
+        L["brief_t"] = s["t"] + _random.uniform(1300, 2600)
+        return _phl_brief_schreiben(s)
+    return None
+
+
+def _phl_alltag(s: dict) -> list:
+    """Mögliche Beschäftigungen aus dem Leben (Regel-KI): kochen, mit dem Haustier spielen, Besuch, tanzen, Garten …"""
+    if not _phl_an(s):
+        return []
+    P, L, W, u = s["pflege"], _phl(s), _sim_world(s), _ph_uhr(s)
+    out, T, G = [], L["tier"], L["gast"]
+    he = _ph_hat(s, r"\bherd")
+    if he and P["hunger"] > 25 and (7 < u < 9 or 11.5 < u < 13.5 or 17.5 < u < 20):
+        out += [_phl_re("kueche", "kocht sich etwas und kostet vom Löffel", "Noch eine Prise Salz.", "kochen", 20, he)] * 4
+    if T:
+        n, mi = T["name"], 12
+        out += [_phl_re("spielen", f"spielt mit {n}", f"Fang mich, {n}!", "schauen" if T["art"] == "schildkroete" else "winken", mi, tier=1), _phl_re("kuscheln", f"krault {n} hinter den Ohren", f"Guter {n}." if T["art"] in ("hund", "hamster", "hase", "vogel") else f"Gute {n}.", "buecken", mi, tier=1)]
+    if G:
+        g = G["name"]
+        out += [_phl_re("tanzen", f"tanzt mit {g}", "Und eins, und zwei!", "tanzen", 14), _phl_re("spielen", f"spielt mit {g} Fangen", "Du bist dran!", "winken", 12), _phl_re("eigene", f"zeigt {g} das ganze Zimmer", "Und das hier hat mir das große Wesen geschenkt.", "zeigen", 10),
+                _phl_re("eigene", f"flüstert mit {g} und beide kichern", "Psst. Das große Wesen schaut zu.", "winken", 10)] * 3
+    if L["fest"]:
+        out += [_phl_re("tanzen", "tanzt durch das geschmückte Zimmer", "Heute ist ein guter Tag!", "tanzen", 16)] * 3
+    b = next((d for d in W["dinge"] if d.get("beet") and not d.get("modell")), None)
+    if b:
+        pf = [d for d in W["dinge"] if d.get("pflanze")]
+        reif, durst = next((d for d in pf if d.get("frucht")), None), next((d for d in pf if d.get("durst") or d.get("welk")), None)
+        if reif:
+            out += [{"aktion": "ernten", "objekt": reif["id"], "minuten": 12, "gedanke": f"{reif['n']}: endlich reif!"}] * 6
+        elif durst:
+            out += [{"aktion": "giessen", "objekt": durst["id"], "minuten": 8, "gedanke": f"{durst['n']} hat Durst."}] * 6
+        elif len(pf) < 3:
+            out += [{"aktion": "pflanzen", "objekt": b["id"], "minuten": 14, "frei": "2 " + _random.choice(["Tomaten", "Erdbeeren", "Sonnenblumen", "Tulpen"]), "gedanke": "Mal sehen, ob daraus etwas wächst.", "_pose": "buecken"}] * 2
+    if L["wetter"] in ("regen", "schnee", "regenbogen"):
+        f = _ph_hat(s, r"fenster")
+        if f:
+            out += [_phl_re("hinausschauen", {"regen": "zählt die Regentropfen am Fenster", "schnee": "drückt die Nase ans Fenster und schaut den Flocken zu", "regenbogen": "zeigt auf den Regenbogen"}[L["wetter"]],
+                            {"regen": "Plitsch, platsch.", "schnee": "Ob die da draußen auch frieren?", "regenbogen": "So viele Farben!"}[L["wetter"]], "schauen", 12, f)] * 2
+    g = _phl_gefuehl(s)["art"]
+    if g == "inspiriert":
+        d = _ph_hat(s, r"staffelei|\btisch")
+        if d and "zeichnen" in d["akt"]:
+            out += [_phl_re("zeichnen", "malt wie im Rausch", "Ich habe eine Idee!", "tisch", 25, d)] * 3
+    elif g in ("traurig", "einsam"):
+        k = _ph_hat(s, r"kuscheltier")
+        if k:
+            out += [_phl_re("ausruhen", "drückt das Kuscheltier fest an sich", "Du verstehst mich.", "traurig", 12, k)] * 3
+    return out
+
+
+def _phl_gewicht(s: dict, o: dict) -> float:
+    """Wie gern sie das jetzt tut: Lob und Nein, Lebensziel, Tagesplan, Gefühl."""
+    L, a = _phl(s), o["aktion"]
+    w = 2.0 ** float(L["regel"].get(a) or 0)
+    if a in PHL_KOENNEN[L["ziel"]][2]:
+        w *= 2
+    p = next((p for p in L["plan"] if not p.get("ok") and p["akt"] == a and abs(p["h"] - _ph_uhr(s)) < 1.5), None)
+    if p:
+        w *= 6
+    if _phl_gefuehl(s)["art"] == "verspielt" and a in ("spielen", "sport", "tanzen"):
+        w *= 1.6
+    if o.get("objekt") and a == s["figur"].get("aktion"):
+        w *= .3
+    return w
+
+
+# ---- Ende einer Aktion: üben, malen, Tagesplan, Haustier ----
+def _phl_stufe(L: dict, k: str) -> int:
+    return min(10, int((float(L["koennen"].get(k) or 0) / 25) ** .5))
+
+
+def _phl_aktion_ende(s: dict) -> None:
+    f, L = s["figur"], _phl(s)
+    a = f.get("aktion") or ""
+    if not a or L.get("gez") == f.get("seit"):
+        return
+    L["gez"] = f.get("seit")
+    mins = min(120.0, max(0.0, float(s["t"]) - float(f.get("seit") or 0) - float(f.get("geh") or 0)))
+    if a in SIM_AKT and a not in PH_AKT and a not in ("warten", "umhergehen", "nachdenken", "schlafen"):
+        L["letzte"] = [a, f.get("objekt") or ""]
+    if a in ("sport", "spielen", "basteln", "zeichnen", "pflanzen", "bauen", "gaertnern"):
+        L["sauber"] = max(0.0, L["sauber"] - mins * .12)
+    k = next((k for k, v in PHL_KOENNEN.items() if a in v[2]), "")
+    if k and mins >= 2:
+        g = _phl_gefuehl(s)["art"]
+        alt = _phl_stufe(L, k)
+        L["koennen"][k] = round(float(L["koennen"].get(k) or 0) + mins * (1.5 if g in ("inspiriert", "stolz") else .6 if g in ("traurig", "unwohl") else 1), 1)
+        neu = _phl_stufe(L, k)
+        _phl_zaehl(s, "geuebt", PHL_KOENNEN[k][1])
+        if neu > alt:
+            _ph_ev(s, "koennen", f"Besser geworden: {PHL_KOENNEN[k][1]} Stufe {neu}.")
+            _phl_fuehl(s, "stolz", f"sie im {PHL_KOENNEN[k][1]} besser geworden ist", 240)
+            if neu in (3, 5, 10):
+                _phl_foto(s, f"{PHL_KOENNEN[k][1]} Stufe {neu}", "Viel geübt", PHL_KOENNEN[k][0])
+            if k == L["ziel"] and neu >= 5:
+                _ph_ev(s, "ziel", f"Lebensziel erreicht: {PHL_ZIEL[k]}!")
+                _ph_heft(s, "ziel", f"Lebensziel erreicht: {PHL_ZIEL[k]}.")
+                _phl_foto(s, PHL_ZIEL[k], "Lebensziel erreicht", "🏆")
+                _phl_fuehl(s, "stolz", f"sie jetzt {PHL_ZIEL[k]} ist", 1440, 3)
+                L["ziele_n"] += 1
+                offen = [x for x in PHL_KOENNEN if _phl_stufe(L, x) < 5]
+                if offen:
+                    L["ziel"] = max(offen, key=lambda x: _ph_hash(s, f"ziel{L['ziele_n']}{x}"))
+    if a == "kueche" and mins >= 8:
+        _ph_essen(s, "Selbstgekochtes", 40 + 3 * _phl_stufe(L, "kochen"))
+        _phl_zaehl(s, "essen", "Selbstgekochtes")
+        _ph_ev(s, "gegessen", "Isst, was sie selbst gekocht hat.")
+    if a == "zeichnen" and mins >= 8 and not (L["spiel"] or {}).get("art") == "malen" and _phl_mal(s, "bild", 300):
+        _phl_malen(s)
+    if a in ("spielen", "kuscheln") and L["tier"] and L["tier"]["name"] in str(f.get("frei") or ""):
+        L["tier"]["liebe"] = min(100.0, L["tier"]["liebe"] + 3)
+        _phl_fuehl(s, "froh", f"sie mit {L['tier']['name']} gespielt hat", 150)
+    if L["gast"] and L["gast"]["name"] in str(f.get("frei") or ""):
+        L["freunde"][L["gast"]["name"]] = min(100.0, L["freunde"].get(L["gast"]["name"], 0) + 3)
+    p = next((p for p in L["plan"] if not p.get("ok") and p["akt"] == a and abs(p["h"] - _ph_uhr(s)) < 2.5), None)
+    if p:
+        p["ok"] = True
+
+
+def _phl_malen(s: dict) -> None:
+    """Eine fertige Zeichnung kommt an die Wand. Was darauf ist, hat mit ihrem Leben zu tun; je geübter, desto genauer."""
+    L, W = _phl(s), _sim_world(s)
+    alt = [d for d in W["dinge"] if d.get("motiv")]
+    mo = [("pfleger", "Das große Wesen")] + ([("tier", L["tier"]["name"])] if L["tier"] else []) + ([("gast", next(iter(L["freunde"])))] if L["freunde"] else []) \
+        + [("sonne", "Die Sonne"), ("haus", "Mein Haus"), ("essen", next((n for n, k in s["pflege"]["kennt"].items() if k["mag"] > 0 and n in PH_ESSEN), "Ein Apfel"))] + ([("traum", "Mein Traum")] if L["traum"] else [])
+    mo = [m for m in mo if not any(d["motiv"] == m[0] for d in alt)] or mo
+    k, n = _random.choice(mo)
+    if len(alt) >= 5:
+        _sim_remove(s, alt[0]["id"])       # die älteste kommt ins Album
+    d = _ph_neues(W, "Zeichnung")
+    L["bilder"] += 1
+    if not d:
+        _phl_foto(s, f"Zeichnung: {n}", "Kein Platz an der Wand, darum hier", "🖼️")
+        return
+    d.update({"n": f"Zeichnung: {n}"[:30], "motiv": k, "stufe": _phl_stufe(L, "malen"), "farbe": "#f4ede0"})
+    d = _sim_add(s, d)
+    s["statistik"]["werke"] = int(s["statistik"].get("werke") or 0) + 1
+    _ph_ev(s, "bild", f"Hängt eine neue Zeichnung auf: {n}.", objekt=d["id"])
+    _ph_heft(s, "bild", f"Neue Zeichnung: {n}.")
+    _phl_zaehl(s, "bilder", n)
+    if L["bilder"] == 1:
+        _phl_foto(s, "Die erste Zeichnung", n, "🖼️")
+
+
+# ---- Tagebuch, Tagesplan, Erkenntnisse ----
+def _phl_erkennt(s: dict) -> str:
+    """Eine Erkenntnis aus dem, was sie erlebt hat (jede nur einmal)."""
+    P, L = s["pflege"], _phl(s)
+    K = [("versteht", P["verstanden"] >= 3, "Wenn ich etwas zeige, versteht das große Wesen mich meistens."), ("papp", any(w["status"] == "erfuellt" for w in P["wuensche"]), "Was ich aus Pappe baue, wird manchmal echt."),
+         ("essen", P["essen_n"] >= 6, "Es gibt immer wieder etwas zu essen. Ich muss mir keine Sorgen machen."), ("falsch", P["falsch"] >= 6, "Das große Wesen irrt sich oft, aber es versucht es immer wieder."),
+         ("lob", L["lob_n"] >= 3, "Ich mag es, wenn das große Wesen sich über mich freut."), ("sprache", len(_phl_kann(L)) >= 4, "Wenn ich die Laute des großen Wesens nachmache, geht alles schneller."),
+         ("vertraut", P["vertrauen"] >= 60, "Die große Hand tut mir nichts. Sie gehört zu mir."), ("tier", (L["tier"] or {}).get("liebe", 0) > 40, "Für jemanden da zu sein, fühlt sich gut an."),
+         ("krank", L["geheilt"] >= 1, "Wenn es mir schlecht geht, ist jemand da."), ("spiel", sum(L["spiele"].values()) >= 4, "Das große Wesen spielt genauso gern wie ich.")]
+    k = next((k for k in K if k[1] and k[0] not in L["erkannt"]), None)
+    if not k:
+        return ""
+    L["erkannt"].append(k[0])
+    _ph_heft(s, "erkenntnis", f"Ihr ist klar geworden: {k[2]}")
+    return k[2]
+
+
+def _phl_tagebuch(s: dict) -> None:
+    L, P = _phl(s), s["pflege"]
+    h, g = L["heute"], _phl_gefuehl(s)
+    S = []
+    if h.get("fest"):
+        S.append(f"Heute haben wir {h['fest'][0]} gefeiert!")
+    if h.get("gast"):
+        S.append(f"{h['gast'][0]} war zu Besuch.")
+    if h.get("verstanden"):
+        S.append(f"Das große Wesen hat mich {h['verstanden']}-mal verstanden." if h["verstanden"] > 1 else "Das große Wesen hat mich verstanden.")
+    elif h.get("falsch"):
+        S.append("Das große Wesen hat mich heute nicht verstanden.")
+    if h.get("essen"):
+        S.append(f"Es gab {', '.join(h['essen'][:3])}.")
+    if h.get("worte"):
+        S.append(f"Ich kann jetzt „{h['worte'][-1]}“ sagen.")
+    if h.get("bilder"):
+        S.append(f"Ich habe gemalt: {h['bilder'][-1]}.")
+    if h.get("ereignis"):
+        S.append(f"{h['ereignis'][-1]}.")
+    if h.get("geuebt"):
+        S.append(f"Geübt habe ich {' und '.join(h['geuebt'][:2])}.")
+    if L["wetter"] in ("regen", "schnee", "gewitter"):
+        S.append({"regen": "Draußen hat es geregnet.", "schnee": "Draußen lag Schnee.", "gewitter": "Es hat gedonnert."}[L["wetter"]])
+    if not S:
+        S = ["Heute war ein stiller Tag."]
+    erk = _phl_erkennt(s)
+    e = {"tag": _phl_tag(s), "t": round(float(s["t"]), 1), "bild": g["bild"], "text": " ".join(S[:5]), "erkenntnis": erk}
+    e["text"] += f" Ich bin {g['name']}" + (f", weil {_phl_ich(g['weil'])}." if g["weil"] else ".")
+    L["tagebuch"] = (L["tagebuch"] + [e])[-120:]
+    L["heute"] = {}
+    _ph_ev(s, "tagebuch", "Sie schreibt in ihr Tagebuch.")
+    if s.get("gehirn") == "ki":       # das Sprachmodell formuliert den Eintrag aus, bis dahin (und bei Fehlern) gilt der einfache
+        try:
+            asyncio.get_running_loop().create_task(_phl_tagebuch_ki(s, e))
+        except RuntimeError:
+            pass
+
+
+async def _phl_tagebuch_ki(s: dict, e: dict) -> None:
+    try:
+        r = await _sim_ai(s, [{"role": "system", "content": "Du bist ein winziger Mensch in einem Puppenhaus und schreibst abends Tagebuch. Ich-Form, 2 bis 4 kurze Sätze, warm und ein bisschen verspielt. "
+                               "Erfinde nichts, was nicht in den Notizen steht. Antworte nur mit JSON: {\"text\": \"...\"}"}, {"role": "user", "content": f"Notizen vom Tag: {e['text']} {e['erkenntnis']}"}])
+        m = _re.search(r"\{.*\}", r.get("text") or "", _re.S)
+        t = str((_json.loads(m.group(0)) if m else {}).get("text") or "").strip()
+        if 20 < len(t) < 700:
+            e["text"] = t
+            _sim_save(s)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Simulation] Tagebuch: {exc!r}", flush=True)
+
+
+def phl_tagebuch_text(s: dict) -> str:
+    L = _phl(s)
+    if not L["tagebuch"]:
+        raise RuntimeError(f"{s['name']} hat noch nichts ins Tagebuch geschrieben. Das macht sie abends.")
+    e = L["tagebuch"][-1]
+    return f"Tagebuch von {s['name']}, Tag {e['tag']}: {e['text']}" + (f" {e['erkenntnis']}" if e.get("erkenntnis") else "")
+
+
+def _phl_planen(s: dict) -> None:
+    """Tagesplan am Morgen: vier Dinge, die sie sich vornimmt."""
+    L, W = _phl(s), _sim_world(s)
+    kann = {a for d in W["dinge"] if not d.get("modell") and not d.get("requisit") for a in d["akt"]} & {"lesen", "zeichnen", "musik", "sport", "spielen", "schreiben", "basteln", "giessen", "kueche", "hinausschauen", "computer"}
+    lieb = sorted(kann, key=lambda a: -(float(L["regel"].get(a) or 0) + (2 if a in PHL_KOENNEN[L["ziel"]][2] else 0) + _random.random() * 2))[:4]
+    _random.shuffle(lieb)
+    L["plan"] = [{"h": h, "akt": a, "text": {"kueche": "kochen", "giessen": "Pflanzen gießen", "hinausschauen": "aus dem Fenster schauen", "computer": "am Computer sitzen", "musik": "Musik machen", "sport": "Sport"}.get(a, a)} for h, a in zip((9, 12, 15, 18), lieb)]
+
+
+# ---- Überraschungen ----
+def _phl_ereignis(s: dict) -> None:
+    P, L, W, u = s["pflege"], _phl(s), _sim_world(s), _ph_uhr(s)
+    wach, nacht = s["figur"].get("aktion") != "schlafen", u >= 20 or u < 6
+    E = []
+    if wach and 8 < u < 20:
+        E += ["paket", "schmetterling", "muenze"] + (["gast"] * 2 if P["vertrauen"] >= 25 and not L["gast"] and u < 18 else []) + (["rohr"] if P["essen_n"] >= 3 else []) + (["maus"] if any(d.get("vorrat") for d in W["dinge"]) else [])
+    if wach and 18 < u < 22 and (W.get("licht") or "auto") != "aus":
+        E += ["strom"] * 2
+    if nacht:
+        E += ["schnuppe"] * 2
+    if not E:
+        L["ereignis_t"] = s["t"] + 60
+        return
+    k = _random.choice(E)
+    if k == L.get("letztes_ereignis") and len(set(E)) > 1:
+        k = _random.choice([x for x in E if x != k])
+    L["letztes_ereignis"] = k
+    if k == "paket":
+        phl_geschenk(s, "", "", "Vor dem Haus steht ein Paket ohne Absender.")
+        _phl_zaehl(s, "ereignis", "Vor der Tür stand ein geheimnisvolles Paket")
+    elif k == "gast":
+        phl_gast(s)
+    elif k == "schmetterling":
+        _ph_ev(s, "ereignis", "Ein Schmetterling flattert durchs Zimmer.", fx="schmetterling")
+        _phl_fuehl(s, "inspiriert", "ein Schmetterling zu Besuch war", 300, 1.5)
+        _phl_zaehl(s, "ereignis", "Ein Schmetterling ist auf meiner Hand gelandet")
+        _ph_reagieren(s, _phl_re("anschauen", "streckt die Hand aus, und der Schmetterling landet darauf", "Ganz still halten.", "zeigen", 8))
+    elif k == "muenze":
+        L["schatz"] += 1
+        n = _random.choice(["einen glitzernden Knopf", "eine riesige Münze", "eine Glasmurmel", "eine goldene Büroklammer"])
+        _ph_ev(s, "ereignis", f"Sie findet {n} und rollt den Fund stolz durchs Zimmer.")
+        _phl_fuehl(s, "froh", f"sie {n} gefunden hat", 200)
+        _phl_zaehl(s, "ereignis", f"Ich habe {n} gefunden")
+        _ph_reagieren(s, _phl_re("schieben", f"rollt {n} in die Schatzecke", "Meins!", "schieben", 8))
+    elif k == "rohr":
+        x, y = _ph_vorn(s)
+        _sim_add(s, {"id": "pfuetze", "n": "Pfütze", "x": x, "y": y, "z": 0, "b": 2, "t": 1, "hoehe": .05, "farbe": "#6fb6d6", "akt": [], "requisit": True, "flach": True})
+        _ph_ev(s, "ereignis", "Ein Rohr tropft, auf dem Boden steht eine Pfütze.")
+        _phl_zaehl(s, "ereignis", "Es hat von der Decke getropft")
+    elif k == "maus":
+        d = next(d for d in W["dinge"] if d.get("vorrat"))
+        _sim_patch(s, d["id"], {"vorrat": max(0, int(d["vorrat"]) - 2)})
+        _ph_ev(s, "ereignis", f"Eine Maus flitzt durchs Zimmer und klaut etwas aus: {d['n']}.", fx="maus", objekt=d["id"])
+        _phl_fuehl(s, "genervt", "eine Maus den Vorrat geklaut hat", 200)
+        _phl_zaehl(s, "ereignis", "Eine Maus hat meinen Vorrat geklaut")
+        _ph_reagieren(s, _phl_re("umhergehen", "rennt der Maus hinterher", "Halt! Das ist meins!", "winken", 6))
+    elif k == "strom":
+        _ph_haus(s, strom=False)
+        L["strom_bis"] = s["t"] + 150
+        _ph_ev(s, "ereignis", "Klick. Stromausfall! Alles ist dunkel.")
+        _phl_fuehl(s, "aengstlich", "es plötzlich dunkel wurde", 60)
+        _phl_zaehl(s, "ereignis", "Plötzlich war der Strom weg")
+        s["figur"]["bis"] = s["t"]
+    elif k == "schnuppe":
+        L["schnuppen"] += 1
+        _ph_ev(s, "ereignis", "Eine Sternschnuppe zieht über den Nachthimmel.", fx="schnuppe")
+        _phl_foto(s, "Sternschnuppe", "Sie durfte sich etwas wünschen", "🌠")
+        _phl_zaehl(s, "ereignis", "Ich habe eine Sternschnuppe gesehen")
+        was = _ph_modell_wahl(s)
+        if wach and was and len(_ph_wuensche(P)) < 3:
+            _phl_fuehl(s, "inspiriert", "sie sich etwas wünschen durfte", 300)
+            _ph_reagieren(s, _ph_modell_bauen(s, was, f"Ich habe mir etwas gewünscht: {was}!"))
+    a, b = PHL_ERZAEHLER[L["erzaehler"]][1:]
+    L["ereignis_t"] = s["t"] + _random.uniform(a, b)
+
+
+def _phl_traum(s: dict) -> None:
+    L, P = _phl(s), s["pflege"]
+    schlecht = not _ph_hat(s, r"nachtlicht|kuschel") and _random.random() < (.45 if s["werte"]["stimmung"] < 35 or any(g["art"] == "aengstlich" for g in L["gefuehle"]) else .08)
+    if schlecht:
+        L["traum"] = {"bild": "👻", "text": "von einem Schatten in der Ecke", "gut": False, "t": round(float(s["t"]), 1)}
+        L["alb_t"] = float(s["t"])
+        _phl_fuehl(s, "aengstlich", "sie schlecht geträumt hat", 90, 1.5)
+        s["figur"]["bis"] = s["t"]
+    else:
+        o = [("🌊", "vom Meer aus dem Fernsehen"), ("🕊️", "dass sie fliegen kann"), ("🖐️", "von einer großen, warmen Hand"), ("🏰", "von einem Haus mit hundert Zimmern")]
+        if L["tier"]:
+            o.append((PHL_TIER[L["tier"]["art"]][0], f"dass {L['tier']['name']} so groß ist wie ein Pferd"))
+        ja = [n for n, k in P["kennt"].items() if k["mag"] > 0 and n in PH_ESSEN]
+        if ja:
+            o.append(("🍽️", f"von einem Berg aus {ja[-1]}"))
+        b, t = _random.choice(o)
+        L["traum"] = {"bild": b, "text": t, "gut": True, "t": round(float(s["t"]), 1)}
+    _ph_ev(s, "traum", f"Sie träumt {L['traum']['text']}.", traum=L["traum"]["bild"])
+
+
+PHL_WEG = {"kalt": lambda s, L, W: L["wetter"] != "schnee", "pfuetze": lambda s, L, W: not any(d["id"].startswith("pfuetze") for d in W["dinge"]), "tierfutter": lambda s, L, W: not L["tier"] or L["tier"]["hunger"] < 30,
+           "dreckig": lambda s, L, W: L["sauber"] > 60, "krank": lambda s, L, W: not L["krank"], "gewitter": lambda s, L, W: L["wetter"] != "gewitter", "strom": lambda s, L, W: W.get("strom") is not False,
+           "tierwunsch": lambda s, L, W: bool(L["tier"]), "freund": lambda s, L, W: bool(L["gast"]), "verkleiden": lambda s, L, W: bool(L["kleid"])}
+
+
+# ---- Uhr ----
+def _phl_tick(s: dict, dm: float) -> None:
+    P, L, W, t = s["pflege"], _phl(s), _sim_world(s), float(s["t"])
+    if not _phl_an(s):
+        L["kontakt_t"] = t
+        return
+    schlaf, u = s["figur"].get("aktion") == "schlafen", _ph_uhr(s)
+    L["gefuehle"] = [g for g in L["gefuehle"] if g["bis"] > t]
+    L["sauber"] = max(0.0, L["sauber"] - (1 if schlaf else 3.2) * dm / 60)
+    if L["tier"]:
+        L["tier"]["hunger"] = min(100.0, L["tier"]["hunger"] + 3 * dm / 60)
+    tag = _phl_tag(s)
+    if u >= 20.8 and L.get("tb_tag") != tag:
+        L["tb_tag"] = tag
+        _phl_tagebuch(s)
+    if tag != L["tag"] and u >= 6:
+        L["tag"] = tag
+        L["plan"] = []
+    if not L["plan"] and 6 <= u < 17 and not schlaf:
+        _phl_planen(s)
+    if schlaf and 1 <= u < 6 and L.get("traum_tag") != tag:
+        L["traum_tag"] = tag
+        _phl_traum(s)
+    if L["gast"] and (t >= L["gast"]["bis"] or u >= 21.5):
+        _phl_gast_ende(s)
+    if L["fest"] and t >= L["fest"]["bis"]:
+        _phl_fest_ende(s)
+    if (L["spiel"] or {}).get("art") in ("malen", "verstecken") and (t - L["spiel"]["t"] > 100 or L["spiel"]["art"] == "verstecken" and t - L["spiel"]["t"] > 3 and s["figur"].get("aktion") != "versteck" and not P["reaktion"]):
+        L["spiel"] = None
+    for z in _ph_offen(P):        # Anlass weg (Schnee vorbei, Pfütze aufgewischt …): das Zeichen schließt sich von selbst
+        if z["art"] in PHL_WEG and PHL_WEG[z["art"]](s, L, W):
+            _phl_zeichen_vorbei(s, z["art"])
+    if W.get("strom") is False and t >= float(L.get("strom_bis") or 0):
+        _ph_haus(s, strom=True)
+        _ph_ev(s, "licht", "Der Strom ist wieder da.")
+        _phl_zeichen_vorbei(s, "strom")
+    if L["krank"]:
+        s["werte"]["energie"] = max(0.0, s["werte"]["energie"] - 3 * dm / 60)
+        if t - L["krank"]["t"] > 2160 and s["figur"].get("aktion") != "schlafen":       # heilt nach anderthalb Tagen auch allein, dann aber ohne dich
+            L["krank"], L["krank_t"] = None, t + 2800
+            _phl_ruhig(s, "unwohl")
+            _ph_vertrauen(s, -5)
+            _phl_zeichen_vorbei(s, "krank")
+            _ph_ev(s, "gesund", "Sie ist von allein wieder gesund geworden. Hilfe wäre schöner gewesen.")
+    if L["krank"]:
+        _phl_fuehl_still(s, "unwohl", "sie erkältet ist", 120, 3)
+    elif t - L["kontakt_t"] > 900:
+        _phl_fuehl_still(s, "einsam", "du lange nicht da warst", 90, 1.5)
+    if L["wetter"] == "gewitter":
+        _phl_fuehl_still(s, "aengstlich", "es donnert", 30, 1.5)
+    std = int(t // 60)
+    if std == L["std"]:
+        return
+    stunden, L["std"] = min(12, std - L["std"]), std
+    chef = _phl_chef(s)
+    if chef and t >= L["wetter_t"]:
+        m = _dt.date.today().month
+        w = {"sonne": 5, "wolken": 4, "regen": 3, "wind": 1, "gewitter": 1 if m in (5, 6, 7, 8, 9) else .25, "schnee": 4 if m in (12, 1, 2) else 0}
+        if L["wetter"] in ("regen", "gewitter") and _random.random() < .35 and 8 < u < 19:
+            phl_wetter(s, "regenbogen", "Himmel")
+        else:
+            w.pop(L["wetter"], None)
+            phl_wetter(s, _random.choices(list(w), list(w.values()))[0], "Himmel")
+    elif not chef:
+        L["wetter"] = W.get("wetter") or L["wetter"]
+    if not L["krank"] and t >= L["krank_t"]:
+        muell = sum(1 for d in W["dinge"] if d.get("muell"))
+        p = .003 + (.02 if L["sauber"] < 25 else 0) + (.012 if muell >= 5 else 0) + (.02 if any(z["art"] == "kalt" for z in _ph_offen(P)) else 0) + (.02 if s["werte"]["energie"] < 15 else 0)
+        if _random.random() < 1 - (1 - p) ** stunden:
+            L["krank"] = {"t": t}
+            _ph_ev(s, "krank", "Hatschi! Sie hat sich erkältet.")
+            _phl_zaehl(s, "ereignis", "Ich bin krank geworden")
+            _phl_melden(s, f"{s['name']} ist krank und braucht dich.")
+    if chef and L["erzaehler"] != "aus" and t >= L["ereignis_t"] and not P["reaktion"] and not _ph_offen(P) and not s.get("gefahr"):
+        _phl_ereignis(s)
+    for k, (bild, titel, _wie, ok) in PHL_ERFOLG.items():
+        if k not in L["erfolge"] and ok(s, P, L):
+            L["erfolge"][k] = round(t, 1)
+            _ph_ev(s, "erfolg", f"Erfolg: {titel} {bild}")
+            _phl_foto(s, titel, "Erfolg freigeschaltet", bild)
+
+
+def _phl_fuehl_still(s: dict, art: str, weil: str, minuten: float, stark: float) -> None:
+    """Anhaltendes Gefühl auffrischen, ohne die Stimmung jedes Mal neu zu drücken."""
+    L = _phl(s)
+    g = next((g for g in L["gefuehle"] if g["weil"] == weil), None)
+    if g:
+        g["bis"] = round(s["t"] + minuten, 1)
+    else:
+        _phl_fuehl(s, art, weil, minuten, stark)
+
+
+def _phl_auto(s: dict, sag) -> bool:
+    """„Jarvis pflegt selbst“: Briefe beantworten, loben, Wörter üben, mitspielen."""
+    P, L, u = s["pflege"], _phl(s), _ph_uhr(s)
+    if L["spiel"] and L["spiel"]["art"] != "ssp" and s["t"] - L["spiel"]["t"] > 8:
+        g = _random.choice([a for a in L["spiel"]["auswahl"] if a not in L["spiel"]["raus"]])
+        sag(f"Ich rate: {g}.")
+        phl_raten(s, g)
+        return True
+    if s["figur"].get("aktion") == "schlafen" or not 8 < u < 20:
+        return False
+    if any(b.get("neu") for b in L["briefe"]):
+        b = next(b for b in reversed(L["briefe"]) if b.get("neu"))
+        sag(f"Sie hat geschrieben: {b['zeichen']}. Ich antworte ihr.")
+        war = {b.get("text") for b in L["briefe"][-6:]}
+        A = ["Danke für deinen lieben Brief. Du bist ein guter Freund.", "Ich freue mich sehr über dich. Morgen spielen wir Ball!", "Das ist schön. Ich mag dich auch, kleiner Mensch.", "Wie toll du schreiben kannst! Ich hebe den Brief gut auf.",
+             "Schlaf gut heute Nacht. Ich passe auf dein Haus auf.", "Danke! Was wünschst du dir als Nächstes?"]
+        phl_brief(s, _random.choice([a for a in A if a not in war] or A))
+        L["briefe"][-1]["wer"] = "Jarvis"
+        return True
+    if s["t"] - float(L["mal"].get("auto", -999)) < 200:
+        return False
+    L["mal"]["auto"] = float(s["t"])
+    k = _random.choice(["wort", "wort", "streicheln", "spiel", "loben", "kleid"])
+    try:
+        if k == "wort":
+            w = next((w for w in ("Hallo", "Danke", "Hunger", *[n for n in P["kennt"] if n in PH_ESSEN], "Ball", "Freund") if _phl_wk(w) not in _phl_kann(L)), "")
+            if not w:
+                return False
+            sag(f"Ich übe mit ihr das Wort „{w}“.")
+            phl_wort(s, w)
+        elif k == "spiel":
+            sag("Zeit für ein Spiel.")
+            phl_spiel(s, _random.choice(["verstecken", "malen", "schere"]), _random.choice(PHL_SSP))
+        elif k == "loben":
+            sag("Das macht sie gut, ich lobe sie.")
+            phl_lob(s, True)
+        elif k == "kleid":
+            n = next((x for x in PHL_KLEID if x not in L["schrank"]), "")
+            if not n or P["vertrauen"] < 25:
+                return False
+            sag(f"Mal sehen, ob ihr das steht: {PHL_KLEID[n][1]}.")
+            phl_kleid(s, PHL_KLEID[n][1])
+        else:
+            sag("Sie bekommt eine Streicheleinheit.")
+            phl_beruehren(s, "streicheln")
+    except RuntimeError:
+        return False
+    return True
+
+
+# ---- Auskunft ----
+def _phl_prompt(s: dict) -> str:
+    L = _phl(s)
+    g = _phl_gefuehl(s)
+    lob = [SIM_AKT[k][4] for k, v in L["regel"].items() if v > 0 and k in SIM_AKT]
+    nein = [SIM_AKT[k][4] for k, v in L["regel"].items() if v < 0 and k in SIM_AKT]
+    T, G = L["tier"], L["gast"]
+    return (f" Du fühlst dich {g['name']}" + (f", Grund: {_phl_ich(g['weil'])}" if g["weil"] else "") + f". Dein Lebensziel: {PHL_ZIEL[L['ziel']]}. Wetter draußen: {PHL_WETTER[L['wetter']][1]}."
+            + (f" Dein Haustier heißt {T['name']} ({PHL_TIER[T['art']][1]})." if T else "") + (f" {G['name']} ist gerade zu Besuch." if G else "") + (f" Ihr feiert {PHL_FEST[L['fest']['art']][1]}." if L["fest"] else "")
+            + (" Du bist erkältet und müde." if L["krank"] else "") + (f" Dein Pfleger freut sich, wenn du das tust: {', '.join(lob[:4])}." if lob else "") + (f" Er mag nicht: {', '.join(nein[:4])}." if nein else "")
+            + (f" Für heute hast du dir vorgenommen: {', '.join(str(p['h']) + ' Uhr ' + p['text'] for p in L['plan'] if not p.get('ok'))}." if any(not p.get("ok") for p in L["plan"]) else ""))
+
+
+def phl_text(s: dict) -> str:
+    """Wie es ihr geht, in Sätzen."""
+    L = _phl(s)
+    g, T = _phl_gefuehl(s), L["tier"]
+    K = sorted(((k, _phl_stufe(L, k)) for k in PHL_KOENNEN), key=lambda x: -x[1])
+    w = [L["worte"][k]["wort"] for k in _phl_kann(L)]
+    return " ".join(x for x in [
+        f"{s['name']} ist {g['name']}" + (f", weil {g['weil']}." if g["weil"] else "."), "Sie ist krank und braucht Medizin." if L["krank"] else "", "Sie müsste mal baden." if L["sauber"] < 25 else "",
+        f"Am besten kann sie {', '.join(f'{PHL_KOENNEN[k][1]} (Stufe {n})' for k, n in K[:3] if n)}." if K[0][1] else "", f"Lebensziel: {PHL_ZIEL[L['ziel']]}, Stufe {_phl_stufe(L, L['ziel'])} von 5.",
+        f"Sie kann {len(w)} {'Wort' if len(w) == 1 else 'Wörter'}: {', '.join(w[-8:])}." if w else "Sprechen kann sie noch nicht.", f"Haustier: {T['name']} ({PHL_TIER[T['art']][1]})" + (", hat Hunger." if T["hunger"] > 60 else ".") if T else "",
+        f"{L['gast']['name']} ist zu Besuch." if L["gast"] else "", f"Draußen: {PHL_WETTER[L['wetter']][1]}.", "Ein Brief von ihr wartet auf dich." if any(b.get("neu") for b in L["briefe"]) else ""] if x)
+
+
+def phl_kurz(s: dict) -> str:
+    """Zusatz fürs Heft und Gehirn."""
+    L = (s.get("pflege") or {}).get("leben")
+    if not L:
+        return ""
+    w = [L["worte"][k]["wort"] for k in _phl_kann(L)]
+    K = [f"{PHL_KOENNEN[k][1]} {_phl_stufe(L, k)}" for k in PHL_KOENNEN if _phl_stufe(L, k) >= 2]
+    return "; ".join(x for x in [f"kann sagen: {', '.join(w[-10:])}" if w else "", f"Können: {', '.join(K)}" if K else "", f"Haustier {L['tier']['name']} ({PHL_TIER[L['tier']['art']][1]})" if L["tier"] else "",
+                                 f"Freunde: {', '.join(L['freunde'])}" if L["freunde"] else "", f"{len(L['erfolge'])} von {len(PHL_ERFOLG)} Erfolgen" if L["erfolge"] else ""] if x)
+
+
+def phl_karte(s: dict, voll: bool = True) -> dict:
+    L = _phl(s)
+    T, S = L["tier"], L["spiel"]
+    if not voll:        # Übersicht aller Simulationen: nur das Nötigste
+        return {"gefuehl": _phl_gefuehl(s), "krank": bool(L["krank"]), "tier": T["name"] if T else "", "brief": any(b.get("neu") for b in L["briefe"])}
+    return {"gefuehl": _phl_gefuehl(s), "gruende": [{"bild": PHL_GEFUEHL[g["art"]][0], "weil": g["weil"], "gut": g["art"] in PHL_GUT} for g in L["gefuehle"][::-1] if g["bis"] > s["t"]][:6],
+            "krank": bool(L["krank"]), "sauber": round(L["sauber"]), "koennen": [{"k": k, "bild": v[0], "n": v[1], "stufe": _phl_stufe(L, k), "p": round(100 * min(1, ((float(L["koennen"].get(k) or 0) / 25) ** .5) % 1 if _phl_stufe(L, k) < 10 else 1))} for k, v in PHL_KOENNEN.items()],
+            "ziel": {"n": PHL_ZIEL[L["ziel"]], "bild": PHL_KOENNEN[L["ziel"]][0], "stufe": min(5, _phl_stufe(L, L["ziel"])), "k": PHL_KOENNEN[L["ziel"]][1]}, "worte": [L["worte"][k]["wort"] for k in _phl_kann(L)],
+            "uebt": [{"wort": v["wort"], "sagt": _phl_wort(s, k), "n": v["n"]} for k, v in L["worte"].items() if .9 <= v["n"] < 3][-10:], "tier": {**{k: T[k] for k in ("art", "name")}, "bild": PHL_TIER[T["art"]][0], "hunger": round(T["hunger"]), "liebe": round(T["liebe"])} if T else None,
+            "tiere": [[k, *v] for k, v in PHL_TIER.items()], "wetter": [L["wetter"], *PHL_WETTER[L["wetter"]]], "wetter_alle": [[k, *v] for k, v in PHL_WETTER.items()], "kleid": L["kleid"], "schrank": L["schrank"],
+            "kleider": [[k, v[0], v[1]] for k, v in PHL_KLEID.items()], "gast": L["gast"]["name"] if L["gast"] else "", "freunde": {k: round(v) for k, v in L["freunde"].items()},
+            "fest": L["fest"]["art"] if L["fest"] else "", "feste": [[k, *v] for k, v in PHL_FEST.items()], "tagebuch": L["tagebuch"][-20:], "briefe": [{k: v for k, v in b.items() if k != "ding"} for b in L["briefe"][-20:]],
+            "album": L["album"][-80:], "erfolge": [{"bild": v[0], "n": v[1], "wie": v[2], "t": L["erfolge"].get(k)} for k, v in PHL_ERFOLG.items()], "traum": L["traum"], "plan": L["plan"], "spiele": L["spiele"],
+            "spiel": {k: v for k, v in S.items() if k != "loes"} if S else None, "erzaehler": L["erzaehler"], "melden": bool(L["melden"]), "schatz": L["schatz"], "beet": any(d.get("beet") and not d.get("modell") for d in _sim_world(s)["dinge"]),
+            "regel": [{"n": SIM_AKT[k][4], "v": v} for k, v in L["regel"].items() if v and k in SIM_AKT]}
 
 
 def ph_tun(s: dict, d: dict) -> str:
@@ -62508,7 +64030,14 @@ def ph_tun(s: dict, d: dict) -> str:
     n = d.get("name") if d.get("name") not in (None, "") else d.get("text") or ""
     neu = s.get("pflege") is None
     _pflege(s, True)
-    if was == "angebot":
+    if was not in ("heft", "offen", "auto", "leben", "tagebuch", "melden", "erzaehler"):
+        _phl(s)["kontakt_t"] = float(s["t"])
+        _phl_ruhig(s, "einsam")
+    if was in PHL_AKTION:
+        if _sim_world(s).get("stufe") == "karton" and was in PHL_ZIMMER:
+            raise RuntimeError("Dafür braucht sie erst ein richtiges Zimmer.")
+        r = PHL_AKTION[was](s, "" if n is None else str(n), d)
+    elif was == "angebot":
         r = ph_angebot(s, n)
     elif was == "geben":
         r = ph_geben(s, str(n), d.get("pos"))
@@ -62533,11 +64062,12 @@ def ph_tun(s: dict, d: dict) -> str:
     elif was == "auto":
         r = ph_auto(s, str(n).lower() not in ("aus", "nein", "false", "0"))
     elif was == "heft":
-        r = f"{s['name']}: {ph_text(s)}. {ph_offen_text(s)}"
+        r = f"{s['name']}: {ph_text(s)}. {ph_offen_text(s)}" + (" " + phl_text(s) if _phl_an(s) else "")
     elif was == "offen":
         r = f"{s['name']}: {ph_offen_text(s)}"
     else:
-        raise RuntimeError("Das kenne ich nicht. Möglich: anbieten, geben, deuten, Wunsch erfüllen, putzen, Licht, Fernseher, Raum vergrößern, Ball, zusammen essen, einrichten.")
+        raise RuntimeError("Das kenne ich nicht. Möglich: anbieten, geben, deuten, Wunsch erfüllen, putzen, Licht, Fernseher, Raum vergrößern, Ball, zusammen essen, einrichten, "
+                           "streicheln, loben, Wort beibringen, Medizin, baden, Haustier, Besuch, Kleidung, Geschenk, Fest, Brief, Spiel, Foto, Wetter.")
     if neu:
         _ph_heft(s, "info", "Ab hier wird beobachtet.")
     return r
@@ -62675,7 +64205,7 @@ async def sim_post(request: Request):
             for s in ss:
                 msgs.append(ph_tun(s, d))
                 _sim_save(s)
-            return JSONResponse({"ok": True, "meldung": msgs[0], "pflege": ph_karte(ss[0])})
+            return JSONResponse({"ok": True, "meldung": msgs[0], "pflege": ph_karte(ss[0], True)})
         if a == "rucksack":
             m = sim_rucksack(ss[0], str(d.get("op") or ""), str(d.get("was") or ""), d.get("n"), str(d.get("neu") or ""), d.get("pos"))
             _sim_save(ss[0])
@@ -63086,7 +64616,11 @@ def _ph_pick(a: dict) -> list[dict]:
 @_tool("sim_pflege", "Simulationen im Puppenhaus pflegen (der Nutzer ist der große Pfleger, die Sim-KI zeigt Zeichen und baut Pappmodelle als Wünsche). "
        "was: angebot (name = Essen, Komma-Liste, leer = Vorschlag) | geben (name = Möbel/Gegenstand ins Zimmer stellen) | deuten (name = Deutung des offenen Zeichens) | "
        "wunsch (Pappmodell echt machen) | wunsch_nein | putzen | licht (name tag|abend|nacht|aus|auto) | tv (name an|aus|Kanal) | raum (vergrößern) | zimmer (aus dem Karton ein Zimmer machen) | "
-       "ball (mitspielen) | mitessen | einrichten (nach dem kleinen Papp-Zimmer) | auto (name an|aus: Jarvis pflegt selbst)",
+       "ball (mitspielen) | mitessen | einrichten (nach dem kleinen Papp-Zimmer) | auto (name an|aus: Jarvis pflegt selbst) | "
+       "leben (wie geht es ihr, was kann sie) | tagebuch (vorlesen) | wort (name = Wort beibringen) | loben | nein | streicheln | kitzeln | highfive | hochheben | trost | medizin | waschen | zaehne | wischen | "
+       "tier (name Hamster|Katze|Hund|Vogel|Hase|Schildkröte, auch „Hund namens Bello“) | tier_weg | futter | gast (name) | kleid (name Mütze|Strohhut|Krone|Schal|Brille|Umhang|Hemd blau|aus) | "
+       "geschenk (name = Inhalt) | fest (name weihnachten|geburtstag|ostern|halloween|silvester|sommerfest|ende, leer = passend zum Datum) | wand (name Farbe) | boden (name) | saeen (name Pflanze) | "
+       "brief (leer = ihren Brief lesen, name = Antwort) | spiel (name verstecken|malen|schere) | raten (name) | foto (name Titel) | wetter (name) | erzaehler (Überraschungen: aus|ruhig|normal|turbulent) | melden (name an|aus: Push)",
        {"sim": ("text", False, "Nummer/Name, leer = die laufende im Puppenhaus"), "was": ("text", True, ""), "name": ("text", False, "")}, "normal", group=_SIMG)
 async def _t_sim_pflege(a, ctx):
     try:
@@ -63466,6 +65000,81 @@ def _sim_nl_gott(t: str):
 _PH_ESSEN_RX = _re.compile(r"\b(?:" + "|".join(e.lower()[:5] for e in PH_ESSEN if len(e) > 2) + r"|eier|ei(?!\w)|birne|keks|salat|pizza|reis|milch|joghurt|obst|gemüse|kartoffel|zwiebel|pilz)\w*", _re.I)
 
 
+def _sim_nl_leben(k: str, kl: str, low: str, P) -> tuple[str, dict] | None:
+    """Das Leben im Puppenhaus per Sprache. k/kl = Satz ohne „Sim 1“/„Puppenhaus“, low = ganzer Satz."""
+    such = lambda rx: _re.search(rx, kl)   # noqa: E731
+    if such(r"\bsoll(?:en|st)?\b"):       # „Sim 1 soll …“ ist ein Befehl an sie
+        return None
+    if such(r"tagebuch"):
+        return P("tagebuch")
+    if such(r"\bbriefe?\b|geschrieben|^schreib"):
+        m = _re.search(r"(?::|\bdass\b)\s*(.{2,400})$|^(?:jarvis[\s,]*)?(?:bitte\s+)?(?:schreib\w*|antwort\w*)\s+(?:(?:einen|den)\s+)?(?:brief\s*)?(.{2,400})$", k, _re.I)
+        txt = ((m.group(1) or m.group(2) or "") if m and such(r"schreib|antwort") and not such(r"hat .*geschrieben") else "").strip(" .:„“\"")
+        return P("brief", "" if txt.lower() in ("brief", "einen brief", "zurück") else txt)
+    if _re.match(r"^(?:jarvis[\s,]*)?wie\b.*\b(?:geht|fühlt|drauf|laune|stimmung)", kl) or such(r"^(?:jarvis[\s,]*)?(?:was kann\b|welche wörter|warum ist .*(?:traurig|froh|stolz|einsam))"):
+        return P("leben")
+    if _re.match(r"^(?:jarvis[\s,]*)?(?:was|welche\w*|wie|zeig|warum|wo)\b", kl) and not such(r"versteck"):
+        return None
+    m = _re.search(r"(?:\bbring\w*\b.*\bwort\b|\blehr\w*\b(?:.*\bwort\b)?|\bsprich\b.*\bvor\b.*?|\bwort\b)\s*[:„\"“]?\s*([A-Za-zÄÖÜäöüß]{2,20})[“\"”]?(?:\s+bei)?\s*$", k, _re.I)
+    if m and such(r"\bwort\b|\blehr|sprich"):
+        return P("wort", m.group(1))
+    if such(r"\blob\w*\b|gut gemacht|\bbrav\b"):
+        return P("loben")
+    if such(r"\bschimpf\w*|^nein\b|sag\w* .*\bnein\b|lass das"):
+        return P("nein")
+    for rx, w in ((r"streichel|streichle|kraul|knuddel|kuschel(?!tier)", "streicheln"), (r"kitz[e]?l", "kitzeln"), (r"high.?five|abklatsch|schlag ein|einschlagen", "highfive"), (r"\bheb\w*\b.*\bhoch|hochheb|auf die hand", "hochheben"),
+                  (r"tröst|troest|beschütz|beruhig", "trost"), (r"medizin|\btee\b.*krank|arznei|tablette", "medizin"), (r"\bbade?\b.*\b(?:gerade|jetzt)?$|\bwasch\w*(?!becken)|\bdusch(?:e|en)?\b$", "waschen"),
+                  (r"zähne|zaehne", "zaehne"), (r"\bwisch\w*|pfütze", "wischen")):
+        if such(rx) and not such(r"\b(?:stell|bau)\w*\b") and not (w in ("waschen",) and such(r"\b(?:gib|schenk)")):
+            return P(w)
+    if such(r"\bfutter\b|haustier.*(?:fütter|fuetter)|(?:fütter|fuetter)\w*.*(?:haustier|hamster|katze|hund|vogel|hase|schildkröte)"):
+        return P("futter")
+    if such(r"\b(?:erzähler|überraschung\w*|ereignisse)\b"):
+        w = next((x for x in PHL_ERZAEHLER if x in kl), "") or ("aus" if such(r"keine|weniger|stopp") else "turbulent" if such(r"mehr|viele") else "")
+        return P("erzaehler", w) if w else None
+    if such(r"\bfoto\w*|fotografier|schnappschuss"):
+        return P("foto")
+    sp = "verstecken" if such(r"versteck") else "schere" if such(r"schere|stein.*papier") else "malen" if such(r"spiel\w*.*(?:mal|zeichn|rat)|\braten\b.*mal|male? .*(?:und|zum) raten") else ""
+    if sp and such(r"spiel|versteck|raten|schere"):
+        return P("spiel", sp)
+    m = _re.search(r"^(?:jarvis[\s,]*)?(?:ich rate|ich tippe auf|ich nehme|es ist|das ist)\s*:?\s*(?:hinter|unter|bei|in|auf)?\s*(?:der|die|das|dem|den|ein\w*)?\s*(.{2,30})$", k, _re.I)
+    if m:
+        return P("raten", m.group(1).strip())
+    if such(r"\bfeier\w*|\bfest\b|\bparty\b|(?:schmück|dekorier)\w*"):
+        f = next((x for x in PHL_FEST if x[:6] in kl), "oster" if "oster" in kl else "")
+        return P("fest", "ende" if such(r"beend|vorbei|abbau|\bende\b") else f)
+    if such(r"geschenk") and such(r"\b(?:gib|schenk\w*|mach|stell|pack|verpack|bring)") or such(r"\bverpack\w*|\bpack\w*\b.*\bein\b"):
+        n = _sim_nl_ding(_re.sub(r"\b(?:als|ein|zum)?\s*geschenk(?:t)?\b|\bmit\b|\bverpack\w*|\bein\b\s*$", " ", k, flags=_re.I))
+        return P("geschenk", n if n and "geschenk" not in n.lower() else "")
+    if such(r"\bbesuch\b|\bgast\b|\bfreund(?:in)?\b.*\bein\b|\blade?\b.*\bein\b"):
+        m = _re.search(r"\b[Ll]ade?\s+(?!.{0,8}(?:Besuch|Gast|Freund))([A-ZÄÖÜ][a-zäöüß]{1,13})\b", k)
+        return P("gast", m.group(1) if m else "")
+    if such(r"\b(?:zieh|setz)\w*\b.*\b(?:an|auf|aus|ab)\b|\bhemd\b") or such(r"\b(?:gib|schenk\w*)\b") and any(_re.search(v[3], kl) for v in PHL_KLEID.values()):
+        n = _re.sub(r"^(?:jarvis[\s,]*)?(?:bitte\s+)?(?:zieh\w*|setz\w*|gib|schenk\w*)\s*|\s+(?:an|auf)\s*$|\b(?:eine?n?|ihr|ihm)\b", " ", k, flags=_re.I).strip()
+        return P("kleid", n)
+    ti = next((x for x, v in PHL_TIER.items() if _re.search(r"\b" + v[1].lower()[:4], kl)), "")
+    if (ti or such(r"haustier")) and such(r"\b(?:gib|schenk\w*|bring\w*|hol\w*|kauf\w*|setz)\b"):
+        n = _re.search(r"(?:namens|heißt|heisst|mit namen|mit dem namen)\s+([A-Za-zÄÖÜäöüß]{2,14})", k, _re.I)
+        return P("tier", (PHL_TIER[ti][1] if ti else "Hamster") + (f" namens {n.group(1)}" if n else ""))
+    if such(r"\bwand\b|\bwände\b|tapete|\bstreich\w*\b.*\b(?:zimmer|wand|wände)|\bstreich\w*\b") and not such(r"bild|zeichnung"):
+        f = next((x for x in PHL_FARBE if _re.search(r"\b" + x, kl)), "")
+        if f:
+            return P("boden" if such(r"boden") else "wand", f)
+    if such(r"\b(?:boden|fußboden|dielen)\b"):
+        f = next((x for x in PHL_BODEN if _re.search(r"\b" + x, kl)), "")
+        if f:
+            return P("boden", f)
+    if such(r"\bpflanz\w*|\bsäe?\b|samen"):
+        n = _re.sub(r"^(?:jarvis[\s,]*)?(?:bitte\s+)?(?:pflanz\w*|säe?)\s*|\b(?:in den |im )?blumenkasten\b|\b(?:samen|an|ein|eine|einen)\b|\bbei\s*$", " ", k, flags=_re.I)
+        return P("saeen", _re.sub(r"\s+", " ", n).strip()) if not _re.search(r"zimmerpflanze", kl) else None
+    if such(r"\bwetter\b|\blass\b.*\b(?:regnen|schneien|gewittern|scheinen|stürmen)\b|\bmach\b.*\b(?:regen|schnee|sonne|gewitter)\b"):
+        w = next((x for x, rx in (("regenbogen", "regenbogen"), ("gewitter", "gewitt|donner"), ("schnee", "schnee|schnei"), ("regen", "regen|regn"), ("sonne", "sonn|schein"), ("wind", "wind|stürm"), ("wolken", "wolk")) if such(rx)), "")
+        return P("wetter", w) if w else None
+    if such(r"\b(?:nachricht|melde|melden|push)\w*\b"):
+        return P("melden", "aus" if such(r"nicht|keine|aus|stopp") else "an")
+    return None
+
+
 def _sim_nl_pflege(t: str) -> tuple[str, dict] | None:
     """Pfleger im Puppenhaus per Sprache („Biete Sim 1 Apfel, Gurke und Karotte an“, „Mach bei Sim 1 das Licht aus“, „Was mag Sim 1?“,
     „Erfüll Sim 1 den Wunsch“, „Vergrößere das Puppenhaus“, „Kümmere dich um Sim 1“). Befehle an die KI („Sag Sim 1: …“) bleiben Befehle."""
@@ -63484,6 +65093,10 @@ def _sim_nl_pflege(t: str) -> tuple[str, dict] | None:
     k = _re.sub(r"\b(?:bei|von|für|fuer|mit|in|im|der|dem)?\s*(?:\b(?:der|dem|den)\s+)?(?:simulation(?:en)?|sims?)\b\s*\d{0,2}|\b(?:im|in dem|das|vom|dem)?\s*puppenhaus\b", " ", t, flags=_re.I)
     k = _re.sub(r"\s+", " ", k).strip(" .!?")
     kl = k.lower()
+    if not _re.match(r"^\s*(?:jarvis[\s,]*)?(?:gib|sag)\b.*(?:simulation|sim)\s*\d{0,2}\s*:", low):
+        r = _sim_nl_leben(k, kl, low, P)
+        if r:
+            return r
     frage = _re.match(r"^(?:jarvis[\s,]*)?(?:was|welche\w*|wie|zeig)\b", kl)
     if frage:
         if _re.search(r"\bwas\b.*\b(mag|isst|gelernt|weißt|weisst)\b|beobachtungsheft|beobachtung|vertrau", low):

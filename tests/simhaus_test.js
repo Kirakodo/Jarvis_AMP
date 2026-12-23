@@ -17,7 +17,9 @@ const C = { W: { w: 14, h: 10, dinge: [] }, cam: [7, 30, 15] };
 const maße = M => { const g = [9e9, 9e9, 9e9, -9e9, -9e9, -9e9]; for (let i = 0; i < M.o.length; i += 10) for (let k = 0; k < 3; k++) { g[k] = Math.min(g[k], M.o[i + k]); g[k + 3] = Math.max(g[k + 3], M.o[i + k]); } return g; };
 const gut = M => M.o.length > 0 && M.o.length % 30 === 0 && M.o.every(v => Number.isFinite(v));
 const MOEBEL = ["Bett", "Tisch", "Stuhl", "Sofa", "Sessel", "Vorratsregal", "Bücherregal", "Regal", "Kommode", "Knopfpult", "Fernseher", "Lampe", "Teppich", "Uhr", "Bild", "Fenster", "Eimer", "Bad", "Tor", "Ball", "Zimmerpflanze", "Gitarre", "Radio",
-  "Staffelei", "Tasse", "Decke", "Schale", "Trampolin", "Tablett", "Krümelhaufen", "Pfosten mit Tuch", "Pappfigur", "Zwei Teller", "Etwas Unbekanntes"];
+  "Staffelei", "Tasse", "Decke", "Schale", "Trampolin", "Tablett", "Krümelhaufen", "Pfosten mit Tuch", "Pappfigur", "Zwei Teller", "Etwas Unbekanntes",
+  "Kühlschrank", "Herd", "Kamin", "Ofen", "Klavier", "Schlagzeug", "Schaukel", "Rutsche", "Zelt", "Spiegel", "Nachtlicht", "Kerze", "Teleskop", "Globus", "Aquarium", "Kuscheltier", "Blumenkasten", "Werkbank", "Computer", "Waschbecken",
+  "Kleines Puppenhaus", "Geschenk", "Brief für dich", "Pfütze", "Tannenbaum", "Kürbis", "Osternest", "Geburtstagstorte"];
 for (const n of MOEBEL) {
   const d = { id: n.toLowerCase(), n, x: 3, y: 2, z: 0, b: 2, t: 2, hoehe: 1.2, farbe: "#c0706a", teile: ["Apfel", "Suppe"], tv: n === "Fernseher" ? { an: true, kanal: 2 } : undefined };
   const M = PUPPE.Mesh(); PUPPE.moebel(M, d, C); ok(gut(M), "Form ungültig: " + n);
@@ -25,9 +27,20 @@ for (const n of MOEBEL) {
   const P = PUPPE.Mesh(); PUPPE.ding(P, { id: "modell_1", n: "Pappmodell", modell: n, x: 5, y: 5, b: 1, t: 1, hoehe: .8 }, C); ok(gut(P), "Pappmodell ungültig: " + n);
   const h = maße(P); ok(h[3] - h[0] < 1.5 && h[4] - h[1] < 1.5 && h[5] < 1.6, `Pappmodell zu groß: ${n} ${h.map(v => v.toFixed(1))}`);
 }
-for (const p of new Set([...Object.values(PUPPE.POSE_AKT), "gehen", "stehen", "bauch", "traurig", "winken"])) for (let t = 0; t < 4; t += .37) {
+for (const p of new Set([...Object.values(PUPPE.POSE_AKT), "gehen", "stehen", "bauch", "traurig", "winken", "getragen", "baden", "kauern", "kochen"])) for (let t = 0; t < 4; t += .37) {
   const M = PUPPE.Mesh(); PUPPE.figur(M, { pose: p, seed: 2, hemd: "#f0c23c", haut: "#f0c39c", haar: "#5b3a24", essen: "Käse", jubel: t > 2 }, t); if (!gut(M)) { ok(false, "Haltung ungültig: " + p); break; }
 }
+for (const m of ["pfleger", "tier", "gast", "sonne", "haus", "essen", "traum"]) for (const stufe of [1, 5]) { const M = PUPPE.Mesh(); PUPPE.moebel(M, { id: "z" + m, n: "Zeichnung: x", motiv: m, stufe, x: 3, y: 0, z: 1.5, b: 1, t: 1, hoehe: .9 }, C); const g = maße(M); ok(gut(M) && g[1] > .035 && g[4] < .3, `Zeichnung verschwindet in der Wand: ${m} ${g.map(v => v.toFixed(2))}`); }
+for (const n of ["Tomate", "Sonnenblume", "Tulpe", "Erdbeere"]) for (const stufe of [-1, 0, 2, 4]) { const M = PUPPE.Mesh(); PUPPE.moebel(M, { id: "p", n, stufe, frucht: 3, pflanze: { art: /blume|Tulpe/.test(n) ? "blume" : "gemuese", ff: "#e23b4e" }, x: 3, y: 3, b: 1, t: 1, hoehe: .7 }, C); ok(gut(M), "Pflanze ungültig: " + n + stufe); }
+for (const k of ["hamster", "katze", "hund", "vogel", "hase", "schildkroete", "unbekannt"]) for (const [g, s] of [[0, 0], [1, 0], [0, 1]]) { const M = PUPPE.Mesh(); PUPPE.haustier(M, k, 1.3, g, s); const q = maße(M); ok(gut(M) && q[2] > -.12 && q[5] < 1.2, `Haustier ungültig: ${k} ${q.map(v => v.toFixed(2))}`); }
+for (const [ort, k] of [["kopf", "muetze"], ["kopf", "strohhut"], ["kopf", "krone"], ["kopf", "zipfel"], ["kopf", "party"], ["kopf", "schleife"], ["gesicht", "brille"], ["hals", "schal"], ["ruecken", "umhang"]]) { const F = { pose: "stehen", seed: 2, hemd: "#f0c23c", haut: "#f0c39c", haar: "#5b3a24" }, A = PUPPE.Mesh(), B = PUPPE.Mesh(); PUPPE.figur(A, F, 1); PUPPE.figur(B, { ...F, kleid: { [ort]: k } }, 1); ok(gut(B) && B.o.length > A.o.length, "Kleidung unsichtbar: " + k); }
+for (const w of ["sonne", "wolken", "regen", "gewitter", "schnee", "wind", "regenbogen"]) for (const nacht of [false, true]) { const M = PUPPE.Mesh(); PUPPE.himmel(M, { x: 3, y: 0, z: 1.6, b: 2, t: 1, hoehe: 1.3 }, 7.2, w, nacht, .4); const g = maße(M); ok(gut(M) && g[0] >= 3 && g[3] <= 5 && g[2] >= 1.6 && g[5] <= 2.95, `Wetter ragt aus dem Fenster: ${w} ${g.map(v => v.toFixed(2))}`); }
+for (const fest of Object.keys(PUPPE.FEST)) { const M = PUPPE.Mesh(), N = PUPPE.Mesh(), Z = { ...C.W, stufe: "zimmer", haus: true, boden: "#e8dcc0", wand: "#8aabb5" }; PUPPE.haus(N, Z, C); PUPPE.haus(M, { ...Z, fest }, C); ok(gut(M) && M.o.length > N.o.length, "Fest ohne Schmuck: " + fest); }
+ok(PUPPE.lichtVon({ licht: "tag", strom: false }, 13 * 60) === "aus" && PUPPE.lichtVon({ licht: "auto", strom: false }, 120) !== "aus", "Stromausfall: nachts dunkel, am Tag noch Licht von draußen");
+{ const w2 = { ...W, haus0: { ...W.haus0, wetter: "sonne", fest: null }, haus_hist: [[100, { wetter: "schnee" }], [200, { fest: "ostern" }]] }; delete w2._at; ok(simWeltAt(w2, 50).wetter === "sonne" && simWeltAt(w2, 150).wetter === "schnee" && !simWeltAt(w2, 150).fest && simWeltAt(w2, 250).fest === "ostern", "Zeitraffer: Wetter und Fest zur richtigen Zeit"); }
+for (const form of ["daumen", "finger", "faust"]) { const M = PUPPE.Mesh(); PUPPE.pfleger(M, "wesen", C.W, { blick: [7, 5], hand: { s: 1, p: [9, 4, 1.7], greif: .5, form } }, 1); ok(gut(M), "Handform ungültig: " + form); }
+for (const x of [{ augen: 1 }, { beide: [6, 5] }, { hand: { s: 1, p: [7, 5, 1.5], greif: .1, kipp: 1.3 } }]) { const M = PUPPE.Mesh(); PUPPE.pfleger(M, "wesen", C.W, { blick: [7, 5], hand: null, ...x }, 1); ok(gut(M), "Hände ungültig: " + JSON.stringify(x)); }
+for (const k of Object.keys(PUPPE.HALT)) { const M = PUPPE.Mesh(); PUPPE.HALT[k](M, [5, 5, 3], 1); ok(gut(M), "Hand hält nichts: " + k); }
 for (const a of ["wesen", "jarvis", "haende"]) { const M = PUPPE.Mesh(); PUPPE.pfleger(M, a, C.W, { blick: [7, 5], hand: { s: 1, p: [9, 4, 1.7], greif: .5 } }, 1); ok(gut(M), "Pfleger ungültig: " + a); }
 { const M = PUPPE.Mesh(); PUPPE.pfleger(M, "aus", C.W, { blick: [7, 5] }, 1); ok(M.o.length === 0, "„Niemand“ zeigt trotzdem jemanden"); }
 for (const st of ["karton", "zimmer"]) { const M = PUPPE.Mesh(); PUPPE.haus(M, { ...C.W, stufe: st, haus: true, boden: "#e8dcc0", wand: "#8aabb5" }, C); ok(gut(M), "Haus ungültig: " + st); }

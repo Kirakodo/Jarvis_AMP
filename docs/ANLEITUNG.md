@@ -2240,11 +2240,29 @@ Später baut sie das ganze Zimmer als Modell, dann richtest du mit „Nach Model
 - **Licht** (nach Uhr, Tag, Abend, Nacht, aus) und **Fernseher** (fünf Sendungen). Mit einem Knopfpult schaltet sie selbst um.
 - **Jarvis pflegt selbst:** Jarvis beobachtet und deutet allein, auch über Tage. Was er dabei lernt, nutzt er in jedem neuen Puppenhaus und es steht im Gehirn.
 
-**📒 Heft:** Vorlieben, Vertrauen, richtig und falsch gedeutete Zeichen, alle Beobachtungen mit Uhrzeit.
+**💚 Leben:**
+
+- **Gefühl mit Grund** („fröhlich, weil du sie gestreichelt hast“), auch als kleines Bild am Kopf.
+- **Nähe:** loben und nein sagen (sie tut das Gelobte öfter), streicheln, trösten, einschlagen, kitzeln, hochheben. Zu viel hilft nicht, und ohne Vertrauen weicht sie zurück.
+- **Gesundheit:** Medizin, Baden, Zähne putzen, Pfütze aufwischen. Vernachlässigung kostet Stimmung und Vertrauen, sterben kann hier niemand.
+- **Wörter:** Sprich ihr ein Wort mehrmals vor. Erst plappert sie, dann sagt sie es richtig und benutzt es.
+- **Können** (Malen, Musik, Sport, Lesen, Kochen, Gärtnern, Basteln, Schreiben) wächst durch Üben, dazu ein **Lebensziel**. Ihre Zeichnungen hängt sie selbst an die Wand.
+
+**🏠 Haus:** Haustier (Hamster, Katze, Hund, Vogel, Hase, Schildkröte), Besuch, Kleidung und Hemdfarbe, Geschenke, Garten im Blumenkasten, Feste mit Schmuck
+(Geburtstag, Weihnachten, Silvester, Ostern, Halloween, Sommerfest), Wand- und Bodenfarbe, Wetter vor dem Fenster und **Überraschungen** (aus, ruhig, normal, turbulent:
+Gewitter, Stromausfall, Rohrbruch, Maus, Schmetterling, Sternschnuppe …). Auf Wunsch meldet sich das Handy, wenn sie dich braucht.
+
+**🎲 Spielen:** Verstecken (wo ist sie?), Malen und Raten (Schattenbild erkennen), Schere-Stein-Papier, Ball.
+
+**📒 Heft:** Briefe (sie schreibt in Bildern, du antwortest in Worten), Traum, Tagesplan, Tagebuch, Vorlieben, richtig und falsch gedeutete Zeichen, alle Beobachtungen mit Uhrzeit.
+
+**📷 Album:** Besondere Momente und eigene Fotos. Antippen springt im Zeitraffer genau an diese Stelle, „Live“ bringt dich zurück. Darunter 24 Erfolge.
 
 **Sprache (ohne Fenster), immer mit „Sim 1“ oder „Puppenhaus“ im Satz:** „Was zeigt Sim 1 gerade?“, „Was mag Sim 1?“, „Biete Sim 1 Apfel, Gurke und Käse an“, „Stell ein Sofa ins Puppenhaus“,
 „Erfüll Sim 1 den Wunsch“, „Putz das Puppenhaus“, „Mach im Puppenhaus das Licht aus“, „Schalte im Puppenhaus den Fernseher auf Weltraum“, „Spiel Ball mit Sim 1“,
-„Iss mit Sim 1“, „Vergrößere das Puppenhaus“, „Kümmere dich um das Puppenhaus“, „Zeig mir das Puppenhaus“. Werkzeuge: `sim_pflege`, `sim_heft`.
+„Iss mit Sim 1“, „Vergrößere das Puppenhaus“, „Kümmere dich um das Puppenhaus“, „Zeig mir das Puppenhaus“,
+„Wie fühlt sich Sim 1?“, „Streichle Sim 1“, „Lobe Sim 1“, „Bring Sim 1 das Wort Apfel bei“, „Gib Sim 1 Medizin“, „Schenk Sim 1 einen Hamster“, „Lade Momo zu Sim 1 ein“, „Setz Sim 1 eine Mütze auf“,
+„Feier mit Sim 1 Weihnachten“, „Lass es im Puppenhaus schneien“, „Lies den Brief von Sim 1“, „Schreib Sim 1: Ich mag dich“, „Spiel mit Sim 1 Verstecken“, „Lies mir das Tagebuch von Sim 1 vor“. Werkzeuge: `sim_pflege`, `sim_heft`.
 
 Die Zeichen und Reaktionen kommen aus festen Regeln, alles dazwischen entscheidet die KI der Simulation (Sprachmodell oder Regel-KI). Eigene Wünsche kann das Sprachmodell selbst nennen.
 
