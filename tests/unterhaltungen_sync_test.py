@@ -54,6 +54,14 @@ async def liste():
 async def main():
     h._db_init()
     check((await liste())["convs"] == [], "Am Anfang leer")
+    # Früher je Gerät gespeicherte Listen werden einmal übernommen, auch wenn das Gerät gerade aus ist
+    d = h.DATA_DIR / "devices"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "alt-cccc3333.json").write_text(json.dumps({"layout": {}, "convs": [conv(5, "Altes Tablet")]}), "utf-8")
+    h._kv_set("hud_convs_alt", 0)
+    check([c["id"] for c in (await liste())["convs"]] == [5], "Alte Geräte-Liste übernommen")
+    await h.hud_convs_put(Req({"convs": [], "deleted": [5]}))
+    check((await liste())["convs"] == [], "Übernahme nur einmal, Gelöschtes kommt nicht wieder")
     # PC und Handy legen ihre bisherigen Listen ab -> beide zusammen, neueste zuerst
     await h.hud_convs_put(Req({"convs": [conv(30, "PC b"), conv(10, "PC a")]}))
     j = json.loads((await h.hud_convs_put(Req({"convs": [conv(20, "Handy")]}, "handy-bbbb2222"))).body)
@@ -75,9 +83,9 @@ async def main():
     n = len(evs)
     await h.hud_convs_put(Req({"convs": []}))
     check(len(h._q("SELECT id FROM events WHERE type='convs'")) == n, "Ohne Änderung kein Ereignis")
-    # Höchstens 40, Unsinn wird ignoriert
-    await h.hud_convs_put(Req({"convs": [conv(1000 + i) for i in range(60)] + ["x", {"id": "boese"}, {"id": True}]}))
-    check(len((await liste())["convs"]) == 40, "Höchstens 40 Unterhaltungen")
+    # Höchstens 100, Unsinn wird ignoriert
+    await h.hud_convs_put(Req({"convs": [conv(1000 + i) for i in range(130)] + ["x", {"id": "boese"}, {"id": True}]}))
+    check(len((await liste())["convs"]) == 100, "Höchstens 100 Unterhaltungen")
     r = await h.hud_convs_put(Req([1, 2]))
     check(r.status_code == 400, "Ungültige Daten abgelehnt")
 

@@ -103,7 +103,8 @@ async def main():
     r = await t({"aktion": "neu", "art": "quatsch", "wert": "x"}, {"dev": dev})
     check("fehler" in r, "unbekannte Art -> Fehler")
 
-    # Code-Änderung: Claude-Auftrag am eigenen Repo
+    # Code-Änderung: Standard ist die Jarvis-Code-KI (tests/code_wer_test.py), Claude nur auf ausdrücklichen Wunsch
+    h.code_cfg_set(wer="claude")
     r = await t({"aktion": "neu", "art": "code", "wert": "Nach dem Senden einer Chat-Nachricht erscheint ein Popup Gesendet, das soll nie kommen."}, {"dev": dev})
     check(r.get("ok") and auftraege and auftraege[-1]["repo"] == h.REPO, f"Code-Auftrag gestartet: {r}")
     check(auftraege and "Auto-Merge" in auftraege[-1]["auftrag"] and "„Gesendet“" in auftraege[-1]["auftrag"], "Auftrag nennt Merge + Popup")

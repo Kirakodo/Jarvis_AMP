@@ -4848,7 +4848,7 @@ const pushPrefs = () => {
 const saveLayout = () => { localStorage.setItem("jarvis.layout", JSON.stringify(layout)); pushPrefs(); };
 const saveSettings = () => { localStorage.setItem("jarvis.settings", JSON.stringify(settings)); pushPrefs(); };
 const saveHistory = () => { localStorage.setItem("jarvis.history", JSON.stringify(history.slice(-200))); pushPrefs(); };
-const saveConvs = () => { localStorage.setItem("jarvis.convs", JSON.stringify(convs)); CONV.push(); };   // Liste liegt zentral (/j/convs)
+const saveConvs = () => { try { localStorage.setItem("jarvis.convs", JSON.stringify(convs)); } catch {} CONV.push(); };   // Liste liegt zentral (/j/convs)
 /* Handy: Startbild ist weg und Jarvis wird schon benutzt (gewählte Funktion läuft oder angetippt) */
 const FLOTT = { fertig: false, benutzt: false };
 addEventListener("pointerdown", () => { if (FLOTT.fertig) FLOTT.benutzt = true; }, { capture: true, passive: true });
@@ -7694,9 +7694,17 @@ function renderMarkdown(src) {
   if (list) out.push(`</${list.t}>`);
   return out.join("").replace(/\u0000(\d+)\u0000/g, (_, i) => `<pre><code>${blocks[i]}</code></pre>`);
 }
+/* Touch-Gerät (Handy, Tablet): Enter = neue Zeile */
+const enterNeueZeile = () => document.body.classList.contains("mobile") || matchMedia("(hover: none) and (pointer: coarse)").matches;
+/* Sven (23.12.): „Claude“ steht nur dran, wenn Claude wirklich einen Auftrag hat. Antwortet Jarvis (auch mit Claude als Sprachmodell),
+   steht dort „Jarvis“; welches Modell es war, zeigt ein Tipp auf die Zeile (und Einstellungen → KI). */
+const viaText = v => { v = String(v || ""); return /^Claude-Auftr/i.test(v) ? v : v.split(" · ").map(x => /claude|anthropic/i.test(x) ? "Jarvis" : x).join(" · "); };
+const viaHtml = v => !v ? "" : viaText(v) === v ? " · " + escapeHtml(v)
+  : ` · <span class="via" data-via="${escapeHtml(v)}" title="Sprachmodell: ${escapeHtml(v)}">${escapeHtml(viaText(v))}</span>`;
+document.addEventListener("click", e => { const s = e.target.closest && e.target.closest(".via[data-via]"); if (s) s.textContent = s.textContent === s.dataset.via ? viaText(s.dataset.via) : s.dataset.via; });
 function msgEl(m) {
   const el = document.createElement("div"); el.className = "msg " + (m.role === "user" ? "user" : "bot") + (m.error ? " err" : "") + (m.greet ? " greet" : "");
-  el.innerHTML = `<div class="content"></div><div class="meta"><span>${m.time || ""}${m.via ? " · " + escapeHtml(m.via) : ""}</span>${m.role === "user" ? "" : '<span><button data-act="copy">Kopieren</button> · <button data-act="say">Vorlesen</button></span>'}</div>`;
+  el.innerHTML = `<div class="content"></div><div class="meta"><span>${m.time || ""}${viaHtml(m.via)}</span>${m.role === "user" ? "" : '<span><button data-act="copy">Kopieren</button> · <button data-act="say">Vorlesen</button></span>'}</div>`;
   el.querySelector(".content").innerHTML = m.role === "user" ? escapeHtml(m.content).replace(/\n/g, "<br>") : renderMarkdown(m.content);
   if (m.files && m.files.length) el.querySelector(".content").insertAdjacentHTML("beforeend", `<div class="att-hint">📎 ${m.files.map(f => escapeHtml(f.name)).join(", ")}</div>`);
   if (m.task && typeof THOUGHTS !== "undefined") el.insertBefore(THOUGHTS.box(m.task, false), el.firstChild);
@@ -8818,7 +8826,9 @@ async function setWake(on) { settings.wake = on; saveSettings(); on ? await wake
 function initPanel(id, node) {
   if (id === "chat") {
     const ta = node.querySelector("#input");
-    ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(ta.value); } });
+    // Sven (23.12.): am Handy macht Enter eine neue Zeile, gesendet wird nur mit dem Knopf. Am PC sendet Enter wie bisher.
+    if (enterNeueZeile()) { ta.setAttribute("enterkeyhint", "enter"); ta.title = "Enter: neue Zeile, senden mit dem Knopf"; }
+    ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !enterNeueZeile()) { e.preventDefault(); send(ta.value); } });
     ta.addEventListener("input", autoGrow);
     node.querySelector("#btn-send").onclick = () => abortCtl && !ta.value.trim() ? CHATBG.stop() : send(ta.value);
   }
@@ -10808,11 +10818,12 @@ async function importHistoryOnce() {
    Die Liste ist auf allen Geräten gleich: sie liegt auf dem Server (/j/convs). Jede Änderung geht sofort dorthin,
    der Server führt zusammen und meldet per Ereignis "convs" (/j/poll), dann holen alle anderen Geräte die Liste neu. */
 const CONV = {
-  MAX: 40,
+  MAX: 100,
   gone: new Set(), busy: 0,
   adopt(j) {
     if (!j || !Array.isArray(j.convs)) return;
-    convs = j.convs; localStorage.setItem("jarvis.convs", JSON.stringify(convs)); this.render();
+    convs = j.convs; this.render();
+    try { localStorage.setItem("jarvis.convs", JSON.stringify(convs)); } catch {}   // voll: Liste liegt trotzdem auf dem Server
   },
   async push() {
     const deleted = [...this.gone]; this.busy++;
@@ -13271,7 +13282,7 @@ const THOUGHTS = {
     const head = task.status === "denkt" ? `${task.paused ? "⏸ pausiert · " : running ? running + " denken gerade · " : ""}${done}/${th.length}` : `${th.length} Gedanken · ${task.status === "fertig" ? "fertig" : task.status}`;
     const openRows = new Set([...d.querySelectorAll(".th-out")].map(o => +o.dataset.id));
     d.innerHTML = `<summary><svg class="i"><use href="#i-brain"/></svg><span>GEDANKEN</span><span class="bar"><i style="width:${th.length ? Math.round(done / th.length * 100) : 0}%"></i></span><span class="cnt">${head}</span></summary>
-      <div class="th-list">${th.map(x => `<div class="th-row ${x.status}" data-th="${x.id}" title="${escapeHtml(x.status)}${x.via ? " · " + escapeHtml(x.via) : ""}"><span class="dot"></span><span class="t"><small>${this.kindIcon[x.kind] || ""}</small>${escapeHtml(x.title)}</span><span class="s">${x.status === "wartet" ? "wartet" : this.secs(x)}</span></div>${x.status === "denkt" && x.output && !openRows.has(x.id) ? `<div class="th-now">${escapeHtml(String(x.output).split("\n")[0].slice(0, 220))}</div>` : ""}${openRows.has(x.id) ? this.outHtml(x) : ""}`).join("")}</div>`;
+      <div class="th-list">${th.map(x => `<div class="th-row ${x.status}" data-th="${x.id}" title="${escapeHtml(x.status)}${x.via ? " · " + escapeHtml(viaText(x.via)) : ""}"><span class="dot"></span><span class="t"><small>${this.kindIcon[x.kind] || ""}</small>${escapeHtml(x.title)}</span><span class="s">${x.status === "wartet" ? "wartet" : this.secs(x)}</span></div>${x.status === "denkt" && x.output && !openRows.has(x.id) ? `<div class="th-now">${escapeHtml(String(x.output).split("\n")[0].slice(0, 220))}</div>` : ""}${openRows.has(x.id) ? this.outHtml(x) : ""}`).join("")}</div>`;
     d._data = task;
     d.querySelector(".th-list").onclick = async e => {
       const row = e.target.closest(".th-row"); if (!row) return;
@@ -13288,7 +13299,7 @@ const THOUGHTS = {
     const tm = v => v ? new Date(v * 1000).toLocaleTimeString("de-DE") : "";
     const st = { wartet: "wartet noch", denkt: "arbeitet gerade", fertig: "fertig", Fehler: "Fehler", abgebrochen: "abgebrochen" }[x.status] || x.status || "";
     const meta = [st, x.started ? "Start " + tm(x.started) : "", x.ended ? "Ende " + tm(x.ended) : "", x.started ? "Dauer " + this.secs(x) : "",
-      x.via ? "mit " + x.via : "", x.web ? "mit Websuche" : ""].filter(Boolean).map(escapeHtml).join(" · ");
+      x.via ? "mit " + viaText(x.via) : "", x.web ? "mit Websuche" : ""].filter(Boolean).map(escapeHtml).join(" · ");
     const out = x.output ? renderMarkdown(x.output) : '<span class="hint">' + (x.status === "wartet" ? "Wartet noch, bis die Schritte davor fertig sind." : x.status === "denkt" ? "Denkt gerade nach…" : "Kein Ergebnis.") + "</span>";
     return `<div class="th-out" data-id="${x.id}"><div class="th-om">${meta}</div>${x.prompt ? `<div class="th-ol">AUFTRAG</div><div class="th-op">${escapeHtml(x.prompt.slice(0, 1200))}</div>` : ""}<div class="th-ol">${x.status === "denkt" ? "GERADE" : "ERGEBNIS"}</div>${out}</div>`;
   },
