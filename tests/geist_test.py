@@ -107,7 +107,7 @@ h.push = fake_push
 h.briefing_data = fake_briefing
 
 
-async def warten(pred, s=5.0):
+async def warten(pred, s=30.0):  # nur Obergrenze: lahme Windows-Runner brauchen für Sekundenbruchteile manchmal > 5 s
     t = time.time()
     while time.time() - t < s:
         if pred():

@@ -101458,7 +101458,7 @@ def _code_projekt(name: str = "") -> tuple[str, dict]:
 
 
 def _code_root(info: dict) -> Path:
-    return Path(info["pfad"])
+    return Path(info["pfad"]).resolve()  # wie _code_path: Windows-Kurznamen (RUNNER~1) und Verknüpfungen auflösen, sonst scheitert relative_to
 
 
 def _code_path(root: Path, rel: str, schreiben: bool = False) -> Path:
