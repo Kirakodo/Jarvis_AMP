@@ -73515,10 +73515,26 @@ def _spot_lineage(job: dict, log, img: Path, p0: float, p1: float, daten_neu: bo
     log("TWRP " + (ver or "?"))
     for c in (("twrp wipe cache", "twrp wipe data") if daten_neu else ("twrp wipe cache",)):
         log(f"· {c}: {sh(c, 300)[-120:]}")
-    code, out = _r1_adb("push", str(img), "/sdcard/update.zip", timeout=1800)
+    # Sven (23.12.): nach „twrp wipe cache“ war der Spot kurz weg („device not found“), das Kopieren brach ab und er blieb in TWRP.
+    # TWRP meldet sich nach dem Wischen manchmal neu am USB an: warten, bis er wieder da ist, und bis zu 3× kopieren.
+    code, out = 1, ""
+    for versuch in range(3):
+        if versuch:
+            log(f"Spot war kurz weg ({out.strip().splitlines()[-1][:120] if out.strip() else '?'}), warte und kopiere nochmal ({versuch + 1}/3) …")
+        try:
+            st = _spot_wait(job, ("twrp",), 120, "")
+            if st.get("geraet"):
+                os.environ["ANDROID_SERIAL"] = st["geraet"]
+        except RuntimeError:
+            pass
+        time.sleep(3 if versuch else 0)
+        code, out = _r1_adb("push", str(img), "/sdcard/update.zip", timeout=1800)
+        if code == 0:
+            break
     log("adb push: " + out[-160:], p0 + (p1 - p0) * 0.4)
     if code != 0:
         raise RuntimeError("Das Image ließ sich nicht auf den Spot kopieren: " + out[-200:])
+    job["spot_install_lief"] = True  # ab hier ist das System angefasst: bei Abbruch NICHT blind ins System starten
     out = sh("twrp install /sdcard/update.zip", 1800)
     log(out[-1200:], p0 + (p1 - p0) * 0.9)
     if _re.search(r"\b(error|failed|fehler)\b", out, _re.I) and not _re.search(r"successful|done|erfolgreich", out, _re.I):
@@ -73593,7 +73609,20 @@ def _spot_update(job: dict, log, a: dict) -> str:
         os.environ["ANDROID_SERIAL"] = st2["geraet"]
     job["abbrechbar"] = False
     _r1_step(job, log, "Update aufspielen", 45, f"Kabel und Strom stecken lassen, bis {x['kurz']} neu startet.")
-    _spot_lineage(job, log, img, 45, 80, daten_neu=False)
+    try:
+        _spot_lineage(job, log, img, 45, 80, daten_neu=False)
+    except Exception as exc:
+        if job.get("spot_install_lief"):
+            raise RuntimeError(f"{exc} {x['kurz']} bleibt in TWRP, das System ist halb neu. „Update“ nochmal antippen, Jarvis spielt es neu auf.") from exc
+        # Nicht in TWRP stehen lassen: bis zum Installieren ist am System nichts geändert (nur der Zwischenspeicher geleert),
+        # also wieder ins alte LineageOS starten. Daten und Jarvis bleiben wie vorher.
+        log(f"Update abgebrochen ({str(exc)[:160]}). Starte {x['kurz']} zurück ins System, es ist nichts verändert.")
+        try:
+            _spot_wait(job, ("twrp", "adb"), 90, "")
+        except Exception:  # noqa: BLE001
+            pass
+        _r1_adb("reboot", timeout=30)
+        raise RuntimeError(f"{exc} {x['kurz']} startet wieder ins bisherige System (nichts verändert). Danach „Update“ nochmal antippen.") from exc
     _spot_img_merken(pick["tag"], m)
     _r1_step(job, log, "Neustart abwarten", 80)
     _spot_wait(job, ("adb",), 600, f"{x['kurz']} startet nicht wieder. Strom kurz ab und neu einstecken.")

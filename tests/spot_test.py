@@ -90,6 +90,8 @@ if a[:1] == ["wait-for-device"]:
     sys.exit(0)
 if a[:1] == ["install"]:
     put(alte_app=False, installiert=a[-1], app_ver="2.0.61"); print("Performing Streamed Install\\nSuccess"); sys.exit(0)
+if a[:1] == ["push"] and s.get("push_weg", 0) > 0:
+    put(push_weg=s["push_weg"] - 1); print("adb: error: failed to get feature set: device 'G070TEST' not found"); sys.exit(1)
 if a[:1] == ["push"]:
     put(pushed=a[2], pushed_size=Path(a[1]).stat().st_size); print("1 file pushed. 12.3 MB/s"); sys.exit(0)
 if a[:1] == ["reboot"]:
@@ -367,6 +369,24 @@ L = flog()
 check(j.get("ok") is True and "rook-test2" in (j.get("meldung") or ""), f"Update eingespielt: {j.get('meldung')}\n{j.get('log', '')[-1500:] if not j.get('ok') else ''}")
 check("adb reboot recovery" in L and "twrp install /sdcard/update.zip" in L and "twrp wipe data" not in L and "twrp wipe cache" in L, "Update über TWRP, Daten bleiben")
 check(json.loads((SPOT_DIR / "image" / "installiert.json").read_text()).get("tag") == "rook-test2", "neues Image gemerkt")
+# Sven (23.12.): nach „twrp wipe cache“ kurz weg → nochmal kopieren statt in TWRP stehen bleiben
+LOG.unlink()
+state(update_test=True, push_weg=1)
+h.SPOT_IMG_FEST["tag"] = "rook-test3"
+h._pc_do("spot_update", {"url": "https://jarvis.example:8765", "fp": "ab" * 32})
+j = wait_job(90)
+check(j.get("ok") is True and "rook-test3" in (j.get("meldung") or "") and "kopiere nochmal" in (j.get("log") or ""),
+      f"Spot nach dem Wischen kurz weg: wartet und kopiert nochmal ({j.get('meldung')})")
+LOG.unlink()
+state(update_test=True, push_weg=5)
+h.SPOT_IMG_FEST["tag"] = "rook-test4"
+h._pc_do("spot_update", {"url": "https://jarvis.example:8765", "fp": "ab" * 32})
+j = wait_job(120)
+L = flog()
+check(j.get("ok") is not True and "bisherige System" in str(j.get("fehler") or j.get("meldung") or "") and "twrp install" not in L
+      and L.rstrip().splitlines()[-1].strip().endswith("adb reboot"),
+      f"Kopieren geht gar nicht: Spot startet zurück ins alte System statt in TWRP zu bleiben ({j.get('fehler') or j.get('meldung')})")
+state(push_weg=0, mode="lineage")  # Attrappe: „reboot“ aus TWRP = zurück ins System
 h.SPOT_IMG_FEST["tag"] = "rook-test"
 state(update_test=False)
 
