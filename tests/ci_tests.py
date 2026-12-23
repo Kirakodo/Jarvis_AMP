@@ -84,6 +84,7 @@ TESTS: list[dict] = [
     dict(name="Jarvis-Kreis-Stil je Gerät (Auge, Glut-Kugel, Gyroskop, Designer, Sprache)", cmd=[["py", "tests/kern_test.py"]], s=30),
     dict(name="Designer: PC und Handy getrennt, Echo Spot / R1 im Designer (Server, Sprache, HUD)", cmd=[["py", "tests/design_test.py"]], s=30),
     dict(name="Minecraft-Netzwerk auf AMP (verwalten, anlegen, reparieren, Sperre für alles andere, Attrappe)", cmd=[["py", "tests/mc_netzwerk_test.py"]], s=45),
+    dict(name="Neuer Minecraft-Server: Zugriff für devsven.de nur nach Knopf (Attrappe)", cmd=[["py", "tests/mc_zugriff_test.py"]], s=25),
     dict(name="Minecraft-Spieler (kicken, bannen, entbannen, Whitelist, Rückfragen, nur Inhaber, keine IPs, Attrappe)", cmd=[["py", "tests/mc_spieler_test.py"]], s=25),
     dict(name="AMP-Stopp über das Panel, wenn die Instanz die Anmeldung ablehnt (Session.Exists/401)", cmd=[["py", "tests/amp_stop_ersatz_test.py"]], s=20),
     dict(name="Standort simulieren (Orte, Routen, Tempo, Geräte, Sprache)", cmd=[["py", "tests/standort_sim_test.py"]], s=33),
