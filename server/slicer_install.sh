@@ -47,7 +47,7 @@ echo "Lade PrusaSlicer und ${#NEED[@]} Bibliotheken (beim ersten Mal ca. 100-200
 cd "$S/debs" || exit 1
 for p in "${NEED[@]}"; do
   ls "${p}"_*.deb >/dev/null 2>&1 && continue
-  apt-get "${O[@]}" -qq download "$p" >/dev/null 2>&1 || echo "  (uebersprungen: $p)"
+  apt-get "${O[@]}" -qq download "$p" >/dev/null 2>&1 || echo "  (übersprungen: $p)"
 done
 ls ./*.deb >/dev/null 2>&1 || { echo "Nichts geladen"; exit 1; }
 rm -rf "$S/root.new" && mkdir -p "$S/root.new"

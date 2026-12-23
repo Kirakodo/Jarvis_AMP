@@ -61,7 +61,7 @@ if [[ -z "$B" ]]; then
 fi
 if [[ -z "$B" ]]; then
   case "$(uname -m)" in x86_64|amd64) PLAT=linux64 ;; *) PLAT="" ;; esac
-  [[ -n "$PLAT" ]] || { echo "Fuer diese CPU gibt es keinen fertigen Chrome. Bitte Chromium installieren oder JARVIS_CRUCIBLE_BROWSER setzen."; exit 1; }
+  [[ -n "$PLAT" ]] || { echo "Für diese CPU gibt es keinen fertigen Chrome. Bitte Chromium installieren oder JARVIS_CRUCIBLE_BROWSER setzen."; exit 1; }
   CV="$("$NODE" -e "fetch('https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json').then(r=>r.json()).then(d=>console.log(d.channels.Stable.version)).catch(()=>{})" 2>/dev/null || true)"
   CV="${CV:-$(cat "$C/chrome/version" 2>/dev/null)}"
   [[ -n "$CV" ]] || CV="131.0.6778.204"
@@ -107,10 +107,10 @@ if [[ -z "$B" ]]; then
     for p in "${ALL[@]}"; do
       dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "ok installed" || NEED+=("$p")
     done
-    echo "Lade ${#NEED[@]} Bibliotheken fuer Chrome ..."
+    echo "Lade ${#NEED[@]} Bibliotheken für Chrome ..."
     (cd "$C/libs/debs" && for p in "${NEED[@]}"; do
        ls "${p}"_*.deb >/dev/null 2>&1 && continue
-       apt-get "${O[@]}" -qq download "$p" >/dev/null 2>&1 || echo "  (uebersprungen: $p)"
+       apt-get "${O[@]}" -qq download "$p" >/dev/null 2>&1 || echo "  (übersprungen: $p)"
      done)
     rm -rf "$L.new" && mkdir -p "$L.new"
     for f in "$C/libs/debs"/*.deb; do [[ -f "$f" ]] && { dpkg-deb -x "$f" "$L.new" || echo "  (nicht entpackt: $f)"; }; done
@@ -130,7 +130,7 @@ EOF
   B="$C/chrome-start"
 fi
 echo "$B" > "$C/browser"
-echo "Chrome fuer Crucible: $B"
+echo "Chrome für Crucible: $B"
 touch "$C/ready"
 echo "Crucible $(cat "$C/version" 2>/dev/null) ist bereit."
 exit 0

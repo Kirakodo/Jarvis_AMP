@@ -80,7 +80,7 @@ fi
 export OPENJARVIS_API_KEY="$(cat data/api.key)"
 
 # Persoenlichkeit, Sprache und Stimme aus den AMP-Einstellungen uebernehmen
-openjarvis/.venv/bin/python -I app/server/apply_settings.py "$R" || echo "WARNUNG: Einstellungen nicht vollstaendig uebernommen."
+openjarvis/.venv/bin/python -I app/server/apply_settings.py "$R" || echo "WARNUNG: Einstellungen nicht vollständig übernommen."
 [[ -s "tts/voices/$JARVIS_VOICE.onnx" ]] || export JARVIS_VOICE=de_DE-thorsten-high
 
 # HTTPS-Zertifikat: echtes von Let's Encrypt, wenn JARVIS_DOMAIN gesetzt ist (siehe acme.sh),
@@ -97,7 +97,7 @@ if [[ -n "${JARVIS_CERT_DOMAIN:-}" ]]; then
     read -r _ OWN_UNTIL OWN_DAYS < <(grep '^OK ' <<<"$OWN_OUT")
     export JARVIS_HUD_CERT="$R/data/tls/eigenes/fullchain.pem" JARVIS_HUD_KEY="$R/data/tls/eigenes/key.pem" JARVIS_OWN_UNTIL="$OWN_UNTIL"
     REAL_CERT=2
-    (( OWN_DAYS < 30 )) && echo "WARNUNG: Eigenes Zertifikat laeuft in $OWN_DAYS Tagen ab ($OWN_UNTIL). Beim Anbieter erneuern, siehe docs/ANLEITUNG.md."
+    (( OWN_DAYS < 30 )) && echo "WARNUNG: Eigenes Zertifikat läuft in $OWN_DAYS Tagen ab ($OWN_UNTIL). Beim Anbieter erneuern, siehe docs/ANLEITUNG.md."
   fi
 fi
 if [[ $REAL_CERT == 2 ]]; then
@@ -197,7 +197,7 @@ self_update() {
   local sha why ok=0 t0=$SECONDS
   { read -r sha; read -r why; } < data/selfupdate.req 2>/dev/null
   rm -f data/selfupdate.req
-  if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "[Auto-Update] Ungueltige Anfrage, ignoriert."; return 1; fi
+  if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "[Auto-Update] Ungültige Anfrage, ignoriert."; return 1; fi
   echo "[Auto-Update] Neuer Stand ${sha:0:7} (${why:-automatisch}). Jarvis stoppt kurz, aktualisiert sich und startet neu."
   trap '' TERM INT
   stop_services
@@ -211,7 +211,7 @@ self_update() {
   if dl "https://codeload.github.com/${JARVIS_REPO:-Kirakodo/Jarvis_AMP}/tar.gz/$sha" app.tgz \
      && mkdir app.new && tar -xzf app.tgz -C app.new --strip-components=1 && [[ -f app.new/server/start.sh ]]; then
     rm -rf app.alt && mv app app.alt && mv app.new app
-    echo "[Auto-Update 2/3] Installieren (laedt nur Geaendertes)"
+    echo "[Auto-Update 2/3] Installieren (lädt nur Geändertes)"
     echo "Installieren" > data/wartung.txt
     install_mit_schritten; local irc=$?
     if [[ $irc == 0 ]]; then
@@ -235,9 +235,18 @@ self_update() {
 }
 
 SCRIPT_PID=$$
-source app/server/progress.sh   # busy/dl: "laeuft noch"-Meldungen in der Konsole
+source app/server/progress.sh   # busy/dl: "läuft noch"-Meldungen in der Konsole
 START_T=$SECONDS
-step() { echo "[Start $1] $2 ($(_dur $((SECONDS - START_T))) seit Start)"; }
+step() { echo "[Start $1] $2$( (( SECONDS - START_T > 2 )) && echo " (nach $(_dur $((SECONDS - START_T))))")"; }
+# Versionsnummer X.Y.N aus dem Zwischenspeicher des HUD (data/version_tags.json), sonst das Commit-Kuerzel
+VERSION="$(openjarvis/.venv/bin/python -I -c "
+import json
+try: sha = open('app/VERSION').read().strip()
+except OSError: sha = ''
+try: m = json.load(open('data/version_tags.json', encoding='utf-8'))['map']
+except Exception: m = {}
+print(m.get(sha) or sha[:7])" 2>/dev/null)"
+linie "Jarvis${VERSION:+ $VERSION} startet"
 
 # Dienst am Laufen halten: Stuerzt Ollama, OpenJarvis oder Piper ab (z. B. Speicher voll), startet nur dieser
 # Dienst neu. Frueher hat ein einziger abgestuerzter Dienst ganz Jarvis beendet, App und PC sahen dann
@@ -251,7 +260,7 @@ dienst() { # dienst <name> <log> <befehl...>
       t0=$SECONDS
       "$@" >> "$log" 2>&1 &
       cp=$!
-      wait "$cp"; rc=$?
+      wait "$cp" 2>/dev/null; rc=$?   # ohne "Killed ..." von bash, die Meldung unten sagt es besser
       [[ -f data/hud.stop ]] && exit 0
       kill -0 "$SCRIPT_PID" 2>/dev/null || exit 0
       sleep 3; [[ -f data/hud.stop ]] && exit 0   # AMP-Stopp trifft oft zuerst die Dienste
@@ -259,7 +268,11 @@ dienst() { # dienst <name> <log> <befehl...>
       if (( up < 60 )); then n=$((n + 1)); else n=1; fi
       why="Code $rc"; [[ $rc == 137 ]] && why="Code 137, hart beendet - oft Arbeitsspeicher voll"
       if (( n <= 3 || n % 10 == 0 )); then
-        echo "FEHLER: Dienst \"$name\" wurde beendet ($why, nach $(_dur "$up")). Jarvis startet ihn neu, alles andere laeuft weiter. Letzte Zeilen aus $log:"
+        echo "FEHLER: Dienst \"$name\" wurde beendet"
+        echo "  Grund  $why"
+        echo "  Lief   $(_dur "$up")"
+        echo "  Folge  Jarvis startet ihn neu, alles andere läuft weiter"
+        echo "  Log    $log, letzte Zeilen:"
         grep -av '^[[:space:]]*$' "$log" 2>/dev/null | tail -n 15 | cut -c1-220 | sed 's/^/  | /'
       fi
       dienst_mark "$name" "$why"
@@ -315,7 +328,7 @@ for raw in urllib.request.urlopen(req, timeout=600):
     elif not tot and st != status and not st.startswith('pulling'):
         print(f'  {name}: {st}')
     status = st
-print(f'  Fertig: {name} in {int(time.time()-t0)} s.')
+print(f'  ✓ {name} geladen in {int(time.time()-t0)} s')
 " "$OLLAMA_HOST" "$1" "${2:-$PROGRESS_EVERY}"
 }
 
@@ -328,9 +341,8 @@ CORES=$(nproc 2>/dev/null || echo ?)
 PHYS=$(lscpu -p=Core,Socket 2>/dev/null | grep -v '^#' | sort -u | wc -l)
 RAM_GB=$(awk '/MemTotal/ {printf "%.0f", $2/1048576}' /proc/meminfo 2>/dev/null)
 GPU=$(grep -qs . /proc/driver/nvidia/version && echo NVIDIA || echo keine)
-echo "Hardware: ${CORES} CPU-Threads (${PHYS:-?} Kerne), ${RAM_GB:-?} GB RAM, GPU: $GPU. Ollama nutzt alle Kerne automatisch."
 if ! tools/ollama/bin/ollama list | awk '{print $1}' | grep -qx "$MODEL"; then
-  echo "Lade Modell $MODEL (einmalig, kann dauern) ..."
+  echo "  Lade Modell $MODEL (einmalig, kann dauern) ..."
   pull_model "$MODEL" || tools/ollama/bin/ollama pull "$MODEL"
 fi
 # Zusaetzliche lokale Modelle (Suche nach Bedeutung, Fotos) im Hintergrund laden
@@ -342,8 +354,8 @@ export JARVIS_VISION_MODEL="$(opt JARVIS_VISION_MODEL "$VDEF")"
 case "$JARVIS_VISION_MODEL" in ""|0|aus) export JARVIS_VISION_MODEL="" ;; *) case ",$EXTRA," in *",$JARVIS_VISION_MODEL,"*) ;; *) EXTRA="$EXTRA,$JARVIS_VISION_MODEL" ;; esac ;; esac
 for m in ${EXTRA//,/ }; do
   if ! tools/ollama/bin/ollama list | awk '{print $1}' | grep -q "^${m}\(:latest\)\?$"; then
-    echo "Lade Zusatzmodell $m im Hintergrund ..."
-    (pull_model "$m" 30 && echo "Zusatzmodell $m geladen." || echo "WARNUNG: Zusatzmodell $m nicht geladen.") &
+    echo "  Lade Zusatzmodell $m im Hintergrund ..."
+    (pull_model "$m" 30 && echo "  ✓ Zusatzmodell $m geladen" || echo "WARNUNG: Zusatzmodell $m nicht geladen.") &
   fi
 done
 # 1b) Weltblick (God's Eye View): nur lokal, das HUD leitet /weltblick/ dorthin weiter.
@@ -362,7 +374,7 @@ if [[ "${JARVIS_WELTBLICK:-1}" != "0" && -x tools/node/bin/node && -f weltblick/
       echo "WARNUNG: Weltblick wurde beendet, Neustart in 10 s (siehe data/logs/weltblick.log)."
       sleep 10
     done ) &
-  echo "Weltblick startet (intern Port $WB_PORT, im HUD unter /weltblick/)."
+  echo "  Weltblick startet (im HUD unter /weltblick/)"
 elif [[ "${JARVIS_WELTBLICK:-1}" != "0" ]]; then
   echo "Hinweis: Weltblick ist noch nicht installiert. 'Update' klicken (dauert beim ersten Mal einige Minuten)."
 fi
@@ -387,7 +399,7 @@ SCRIPT_PID=$$
     t0=$SECONDS
     openjarvis/.venv/bin/python -I app/server/hud/hud_server.py >> data/logs/hud.log 2>&1 &
     echo $! > data/hud.pid
-    wait $!; rc=$?
+    wait $! 2>/dev/null; rc=$?
     [[ -f data/hud.stop ]] && break
     if [[ $rc == 137 || $rc == 143 ]]; then
       # Kill von aussen: Bei einem AMP-Stopp legt stop_services sofort data/hud.stop an. Kommt das nicht,
@@ -401,8 +413,11 @@ SCRIPT_PID=$$
     why="Code $rc"; [[ $rc == 137 ]] && why="Code 137, hart beendet - oft Arbeitsspeicher voll"
     if [[ -f data/hud.neustart ]]; then rm -f data/hud.neustart; sleep 2; continue; fi   # gewollt (Waechter hat schon gemeldet / neues Zertifikat)
     if (( n <= 3 || n % 10 == 0 )); then
-      if (( up < 60 )); then echo "FEHLER: HUD (App-Zugang) ist beim Start abgestuerzt ($why, ${n}. Mal). Letzte Zeilen aus data/logs/hud.log:"
-      else echo "FEHLER: HUD (App-Zugang) wurde nach $(_dur "$up") beendet ($why). Neustart. Letzte Zeilen aus data/logs/hud.log:"; fi
+      if (( up < 60 )); then echo "FEHLER: HUD (App-Zugang) ist beim Start abgestürzt (${n}. Mal)"
+      else echo "FEHLER: HUD (App-Zugang) wurde nach $(_dur "$up") beendet"; fi
+      echo "  Grund  $why"
+      echo "  Folge  Jarvis startet es neu"
+      echo "  Log    data/logs/hud.log, letzte Zeilen:"
       hud_tail 15
     fi
     hud_mark "$why"
@@ -435,7 +450,9 @@ hud_watch() {
     (( bad < 6 )) && continue
     bad=0; kills=$((kills + 1))
     if (( kills <= 3 || kills % 10 == 0 )); then
-      echo "FEHLER: Das HUD (App-Zugang, Port $HUD_PORT) antwortet seit 3 Minuten nicht (${kills}. Mal). Jarvis startet es neu. Letzte Zeilen aus data/logs/hud.log:"
+      echo "FEHLER: Das HUD (App-Zugang, Port $HUD_PORT) antwortet seit 3 Minuten nicht (${kills}. Mal)"
+      echo "  Folge  Jarvis startet es neu"
+      echo "  Log    data/logs/hud.log, letzte Zeilen:"
       hud_tail 15
     fi
     hud_mark "HUD antwortete nicht mehr (haengt)"
@@ -444,6 +461,7 @@ hud_watch() {
   done
 }
 hud_watch &
+disown   # sonst schreibt bash beim Stoppen "Killed hud_watch" in die Konsole
 if [[ $REAL_CERT == 1 ]]; then acme_renew_loop & PIDS+=($!); svc $! "Zertifikat-Erneuerung" ""; fi
 
 # Modell schon beim Start in den Speicher laden, damit die erste Antwort nicht warten muss
@@ -453,7 +471,7 @@ import json, sys, urllib.request
 d = json.dumps({'model': sys.argv[2], 'prompt': '', 'keep_alive': sys.argv[3]}).encode()
 urllib.request.urlopen(urllib.request.Request(sys.argv[1] + '/api/generate', d, {'Content-Type': 'application/json'}), timeout=300).read()
 " "$OLLAMA_HOST" "$MODEL" "$OLLAMA_KEEP_ALIVE" >/dev/null 2>&1; }
-busy "Modell $MODEL vorladen" preload && echo "Modell $MODEL geladen." || echo "WARNUNG: Modell konnte nicht vorgeladen werden."
+busy "Modell $MODEL vorladen" preload || echo "WARNUNG: Modell konnte nicht vorgeladen werden."
 
 # 4) OpenJarvis-Server (nur lokal)
 step 4/5 "OpenJarvis (Kern) und Piper (Stimme) starten"
@@ -475,13 +493,17 @@ upd_watch
 step 5/5 "Warten, bis alles antwortet"
 wait_url "http://127.0.0.1:8000/health" 180 "Jarvis-Server (OpenJarvis)" || echo "WARNUNG: Jarvis-Server antwortet nicht, siehe data/logs/openjarvis.log"
 if ! wait_url "https://127.0.0.1:$HUD_PORT/" 60 HUD; then
-  echo "FEHLER: Das HUD (App-Zugang, Port $HUD_PORT) antwortet nicht. App und PC koennen sich nicht verbinden."
+  echo "FEHLER: Das HUD (App-Zugang, Port $HUD_PORT) antwortet nicht. App und PC können sich nicht verbinden."
   echo "  Jarvis versucht es weiter und meldet sich hier. Letzte Zeilen aus data/logs/hud.log:"
   hud_tail 20
 fi
-echo "Start dauerte $(_dur $((SECONDS - START_T)))."
-
-echo "Modell: $MODEL | Agent: $AGENT | Stimme: $JARVIS_VOICE | Kontext: $OLLAMA_CONTEXT_LENGTH"
+# Weitere Zeilen für die Tafel "Jarvis ..." (Name=Wert je Zeile), Ausgabe in show_addresses.py
+export JARVIS_TAFEL_TITEL="Jarvis${VERSION:+ $VERSION}"
+export JARVIS_TAFEL="Sprachmodell=$MODEL (Kontext $OLLAMA_CONTEXT_LENGTH)
+Agent=$AGENT
+Stimme=$JARVIS_VOICE
+Rechner=${CORES} CPU-Threads (${PHYS:-?} Kerne), ${RAM_GB:-?} GB RAM, GPU: $GPU
+Start=dauerte $(_dur $((SECONDS - START_T)))"
 SHOW_DOMAIN="${JARVIS_DOMAIN:-}"; [[ $REAL_CERT == 2 ]] && SHOW_DOMAIN="$JARVIS_CERT_DOMAIN"
 openjarvis/.venv/bin/python -I app/server/show_addresses.py "$HUD_PORT" "$JARVIS_HUD_CERT" "$SHOW_DOMAIN" "$REAL_CERT" \
   || echo "Jarvis ist bereit: Port $HUD_PORT (Adressen nicht ermittelbar)"
@@ -498,7 +520,7 @@ while :; do
 done
 DEAD=0; for p in "${PIDS[@]}"; do kill -0 "$p" 2>/dev/null || DEAD=$((DEAD+1)); done
 if (( RC == 130 || RC == 143 || DEAD > 1 )); then
-  echo "Jarvis wurde von aussen gestoppt."
+  echo "Jarvis wurde von außen gestoppt."
   stop_all
 fi
 for p in "${PIDS[@]}"; do

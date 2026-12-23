@@ -52,7 +52,7 @@ doc.setdefault("analytics", tomlkit.table())
 doc["analytics"]["enabled"] = False
 doc["analytics"]["choice_recorded"] = True
 cfg_path.write_text(tomlkit.dumps(doc), encoding="utf-8")
-print(f"Persoenlichkeit uebernommen ({lang}).")
+print(f"Persönlichkeit übernommen ({lang}).")
 
 # 2) Stimme laden, falls noch nicht vorhanden
 voice = env("JARVIS_VOICE", "de_DE-thorsten-high")

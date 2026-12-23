@@ -76,6 +76,7 @@ TESTS: list[dict] = [
     dict(name="Discord-Steuerung schnell (Befehle nebenher, nächster Titel vorab)", cmd=[["py", "tests/befehle_tempo_test.py"]], s=5),
     dict(name="Discord-Ton: davey passt zu discord.py (DAVE bereit, sonst kein Ton)", cmd=[["py", "tests/dave_test.py"]], s=5),
     dict(name="AMP-Stop hängt nie (Token-Helfer, Kill von außen)", cmd=[["py", "tests/stop_absicherung_test.py"]], s=2),
+    dict(name="AMP-Konsole gut lesbar (Tafeln, Bereiche, AMP-Muster passen weiter, uv ohne Paketlisten)", cmd=[["py", "tests/konsole_test.py"]], s=30),
     dict(name="HUD-Wächter (Absturz/Kill/Hängen melden + neu starten, App-Zugang bleibt)", on="linux",
          cmd=[["bash", "tests/hud_waechter_test.sh"]], s=40),
     dict(name="Server-Ausfall: Dienste neu starten statt Jarvis zu beenden, Update-Anzeige, Ursache im HUD", on="linux",

@@ -37,7 +37,7 @@ bash "$T/run.sh" > "$T/konsole.txt" 2>&1 &
 
 check 'warte 20 "grep -q \"wurde beendet\" $T/konsole.txt"' "Absturz eines Dienstes wird in der Konsole gemeldet"
 check 'grep -q "Testfehler im Dienst" "$T/konsole.txt"' "Meldung zeigt die letzten Zeilen aus dem Dienst-Log"
-check 'grep -q "alles andere laeuft weiter" "$T/konsole.txt"' "Meldung sagt, dass Jarvis weiterläuft"
+check 'grep -q "alles andere läuft weiter" "$T/konsole.txt"' "Meldung sagt, dass Jarvis weiterläuft"
 check 'warte 15 "[[ \$(cat $T/starts 2>/dev/null) == 2 ]]"' "Dienst wird von selbst neu gestartet"
 check 'grep -qP "^\d+\tPiper \(Stimme\)\tCode 1$" "$T/data/dienst.ausfall"' "Ausfall steht in data/dienst.ausfall (für den Push)"
 P1=$(cat "$T/dienst.pid"); kill -9 "$P1"
