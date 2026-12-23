@@ -7701,7 +7701,6 @@ const enterNeueZeile = () => document.body.classList.contains("mobile") || match
 const viaText = v => { v = String(v || ""); return /^Claude-Auftr/i.test(v) ? v : v.split(" · ").map(x => /claude|anthropic/i.test(x) ? "Jarvis" : x).join(" · "); };
 const viaHtml = v => !v ? "" : viaText(v) === v ? " · " + escapeHtml(v)
   : ` · <span class="via" data-via="${escapeHtml(v)}" title="Sprachmodell: ${escapeHtml(v)}">${escapeHtml(viaText(v))}</span>`;
-document.addEventListener("click", e => { const s = e.target.closest && e.target.closest(".via[data-via]"); if (s) s.textContent = s.textContent === s.dataset.via ? viaText(s.dataset.via) : s.dataset.via; });
 function msgEl(m) {
   const el = document.createElement("div"); el.className = "msg " + (m.role === "user" ? "user" : "bot") + (m.error ? " err" : "") + (m.greet ? " greet" : "");
   el.innerHTML = `<div class="content"></div><div class="meta"><span>${m.time || ""}${viaHtml(m.via)}</span>${m.role === "user" ? "" : '<span><button data-act="copy">Kopieren</button> · <button data-act="say">Vorlesen</button></span>'}</div>`;
@@ -7711,6 +7710,7 @@ function msgEl(m) {
   if (m.pacts && m.pacts.length && window.PUSHACTS) el.querySelector(".content").appendChild(PUSHACTS(m));
   el._msg = m; return el;
 }
+document.addEventListener("click", e => { const s = e.target.closest && e.target.closest(".via[data-via]"); if (s) s.textContent = s.textContent === s.dataset.via ? viaText(s.dataset.via) : s.dataset.via; });
 /* Chat-Vollbild: leere Unterhaltung -> Jarvis-Kern und Begrüßung in der Mitte */
 function coHero(box) {
   box = box || $("#messages"); if (!box) return;
