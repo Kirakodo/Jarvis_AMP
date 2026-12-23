@@ -2777,7 +2777,7 @@ body.mobile #holo .ho-tag span{display:none}
     <div class="attach-bar" id="attach-bar" hidden></div>
     <div class="composer">
       <button class="co-in co-plus" data-act="task-pick" title="Dateien anhängen"><svg class="i"><use href="#i-plus"/></svg></button>
-      <textarea id="input" placeholder="Nachricht an Jarvis…" title="Enter senden, Shift+Enter neue Zeile"></textarea>
+      <textarea id="input" placeholder="Nachricht an Jarvis…" title="Enter = neue Zeile, Senden über den Knopf" enterkeyhint="enter"></textarea>
       <button class="co-in co-mic" id="co-mic" data-act="mic" title="Sprechen"><svg class="i"><use href="#i-mic"/></svg></button>
       <button class="co-in co-live" id="co-live" data-act="co-live" title="Live: Jarvis hört dauerhaft zu (Wachwort)"><svg class="i"><use href="#i-wave"/></svg></button>
       <button class="clip-btn" data-act="task-pick" title="Dateien anhängen und Jarvis eine Aufgabe dazu geben. Er teilt sie in Gedanken auf (je Datei lesen und verarbeiten)"><svg class="i"><use href="#i-clip"/></svg></button>
@@ -8818,7 +8818,6 @@ async function setWake(on) { settings.wake = on; saveSettings(); on ? await wake
 function initPanel(id, node) {
   if (id === "chat") {
     const ta = node.querySelector("#input");
-    ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(ta.value); } });
     ta.addEventListener("input", autoGrow);
     node.querySelector("#btn-send").onclick = () => abortCtl && !ta.value.trim() ? CHATBG.stop() : send(ta.value);
   }
