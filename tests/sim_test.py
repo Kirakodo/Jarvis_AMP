@@ -153,7 +153,8 @@ async def main():
     await asyncio.sleep(1.6)
     t = h.sim_get(nid)["t"]
     el = time.monotonic() - t_vor  # echte Zeit messen: auf langsamen Windows-Runnern schläft sleep(1.6) gut 2 s
-    check(40 <= t <= 60 * el + 15, f"Tempo 1 Sim-Std./Sek.: nach {el:.1f} s {t:.0f} Sim-Minuten")
+    # Takt 0,5 s: Der erste Schritt zählt ab dem letzten Takt, also bis 0,5 s vor dem Start (plus etwas Luft)
+    check(40 <= t <= 60 * (el + 0.6), f"Tempo 1 Sim-Std./Sek.: nach {el:.1f} s {t:.0f} Sim-Minuten")
 
     # Log-Endpunkt für Zeitraffer, Karte
     r = (await c.get(f"/j/sim/{a}/log?ab=0&n=50")).json()

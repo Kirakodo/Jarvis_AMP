@@ -4843,12 +4843,12 @@ let _prefsTimer = null;
 const pushPrefs = () => {
   clearTimeout(_prefsTimer);
   _prefsTimer = setTimeout(() => fetch("/prefs/" + DEVICE_ID, { method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ layout, settings, history: history.slice(-200), convs }) }).catch(() => {}), 1000);
+    body: JSON.stringify({ layout, settings, history: history.slice(-200) }) }).catch(() => {}), 1000);
 };
 const saveLayout = () => { localStorage.setItem("jarvis.layout", JSON.stringify(layout)); pushPrefs(); };
 const saveSettings = () => { localStorage.setItem("jarvis.settings", JSON.stringify(settings)); pushPrefs(); };
 const saveHistory = () => { localStorage.setItem("jarvis.history", JSON.stringify(history.slice(-200))); pushPrefs(); };
-const saveConvs = () => { localStorage.setItem("jarvis.convs", JSON.stringify(convs)); pushPrefs(); };
+const saveConvs = () => { try { localStorage.setItem("jarvis.convs", JSON.stringify(convs)); } catch {} CONV.push(); };   // Liste liegt zentral (/j/convs)
 /* Handy: Startbild ist weg und Jarvis wird schon benutzt (gewählte Funktion läuft oder angetippt) */
 const FLOTT = { fertig: false, benutzt: false };
 addEventListener("pointerdown", () => { if (FLOTT.fertig) FLOTT.benutzt = true; }, { capture: true, passive: true });
@@ -4859,7 +4859,7 @@ const PREFS_SYNC = (async () => {  // Stand vom Server holen; weicht er ab, einm
     if (!r.ok) return;
     const p = await r.json(); let changed = false;
     if (FLOTT.benutzt) return;   // Antwort kam zu spät: nicht mitten in der Benutzung neu laden, der nächste Start gleicht ab
-    for (const k of ["layout", "settings", "history", "convs"]) {
+    for (const k of ["layout", "settings", "history"]) {
       if (p[k] === undefined) continue;
       const v = JSON.stringify(p[k]);
       if (localStorage.getItem("jarvis." + k) !== v) { localStorage.setItem("jarvis." + k, v); changed = true; }
@@ -7694,15 +7694,23 @@ function renderMarkdown(src) {
   if (list) out.push(`</${list.t}>`);
   return out.join("").replace(/\u0000(\d+)\u0000/g, (_, i) => `<pre><code>${blocks[i]}</code></pre>`);
 }
+/* Touch-Gerät (Handy, Tablet): Enter = neue Zeile */
+const enterNeueZeile = () => document.body.classList.contains("mobile") || matchMedia("(hover: none) and (pointer: coarse)").matches;
+/* Sven (23.12.): „Claude“ steht nur dran, wenn Claude wirklich einen Auftrag hat. Antwortet Jarvis (auch mit Claude als Sprachmodell),
+   steht dort „Jarvis“; welches Modell es war, zeigt ein Tipp auf die Zeile (und Einstellungen → KI). */
+const viaText = v => { v = String(v || ""); return /^Claude-Auftr/i.test(v) ? v : v.split(" · ").map(x => /^Ersatz,/.test(x) ? "Ersatz-KI" : /claude|anthropic/i.test(x) ? "Jarvis" : x).join(" · "); };
+const viaHtml = v => !v ? "" : viaText(v) === v ? " · " + escapeHtml(v)
+  : ` · <span class="via" data-via="${escapeHtml(v)}" title="Sprachmodell: ${escapeHtml(v)}">${escapeHtml(viaText(v))}</span>`;
 function msgEl(m) {
   const el = document.createElement("div"); el.className = "msg " + (m.role === "user" ? "user" : "bot") + (m.error ? " err" : "") + (m.greet ? " greet" : "");
-  el.innerHTML = `<div class="content"></div><div class="meta"><span>${m.time || ""}${m.via ? " · " + escapeHtml(m.via) : ""}</span>${m.role === "user" ? "" : '<span><button data-act="copy">Kopieren</button> · <button data-act="say">Vorlesen</button></span>'}</div>`;
+  el.innerHTML = `<div class="content"></div><div class="meta"><span>${m.time || ""}${viaHtml(m.via)}</span>${m.role === "user" ? "" : '<span><button data-act="copy">Kopieren</button> · <button data-act="say">Vorlesen</button></span>'}</div>`;
   el.querySelector(".content").innerHTML = m.role === "user" ? escapeHtml(m.content).replace(/\n/g, "<br>") : renderMarkdown(m.content);
   if (m.files && m.files.length) el.querySelector(".content").insertAdjacentHTML("beforeend", `<div class="att-hint">📎 ${m.files.map(f => escapeHtml(f.name)).join(", ")}</div>`);
   if (m.task && typeof THOUGHTS !== "undefined") el.insertBefore(THOUGHTS.box(m.task, false), el.firstChild);
   if (m.pacts && m.pacts.length && window.PUSHACTS) el.querySelector(".content").appendChild(PUSHACTS(m));
   el._msg = m; return el;
 }
+document.addEventListener("click", e => { const s = e.target.closest && e.target.closest(".via[data-via]"); if (s) s.textContent = s.textContent === s.dataset.via ? viaText(s.dataset.via) : s.dataset.via; });
 /* Chat-Vollbild: leere Unterhaltung -> Jarvis-Kern und Begrüßung in der Mitte */
 function coHero(box) {
   box = box || $("#messages"); if (!box) return;
@@ -7850,6 +7858,11 @@ async function send(text, opts = {}) {
       }
     }
     if (!bot.content) throw new Error("Leere Antwort vom Modell");
+    // Dieser Weg hat keine Werkzeuge: „erledigt“ oder „läuft“ kann hier nicht stimmen, der Server prüft und berichtigt das
+    try {
+      const w = await (await jpost("/j/wahr", { text: bot.content, frage: text })).json();
+      if (w && w.geaendert && w.text) { if (ctl.spq) SPQ.push(" Berichtigung: " + cleanReply(w.text)); bot.content = cleanReply(w.text); }
+    } catch {}
     if (ctl.bg) { if (ctl.spq) { SPQ.abort(); ctl.spq = false; } CHATBG.done(ctl, bot); return; }
     history.push(bot); saveHistory(); renderMessages(); sfx("reply");
     if (typeof mirrorMsg !== "undefined") mirrorMsg(bot);
@@ -8818,7 +8831,9 @@ async function setWake(on) { settings.wake = on; saveSettings(); on ? await wake
 function initPanel(id, node) {
   if (id === "chat") {
     const ta = node.querySelector("#input");
-    ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(ta.value); } });
+    // Sven (23.12.): am Handy macht Enter eine neue Zeile, gesendet wird nur mit dem Knopf. Am PC sendet Enter wie bisher.
+    if (enterNeueZeile()) { ta.setAttribute("enterkeyhint", "enter"); ta.title = "Enter: neue Zeile, senden mit dem Knopf"; }
+    ta.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !enterNeueZeile()) { e.preventDefault(); send(ta.value); } });
     ta.addEventListener("input", autoGrow);
     node.querySelector("#btn-send").onclick = () => abortCtl && !ta.value.trim() ? CHATBG.stop() : send(ta.value);
   }
@@ -10475,6 +10490,16 @@ checkHealth().then(loadModels);
 let MODE = "server";
 const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
 const jpost = (u, body, method = "POST") => fetch(u, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+// Wie jpost, aber eine Absage des Servers ist ein Fehler: sonst stünde danach „Gespeichert“, obwohl nichts gespeichert wurde
+const jpostOk = async (u, body, method) => {
+  let grund = "", r = null;
+  try { r = await jpost(u, body, method); } catch { grund = "Jarvis-Server nicht erreichbar"; }
+  if (r && !r.ok) { grund = "Fehler " + r.status; try { const j = await r.clone().json(); grund = j.detail || j.fehler || grund; } catch {} }
+  if (grund) { toast("Nicht gespeichert: " + grund, "err"); throw new Error(grund); }
+  return r;
+};
+// Antwort lesen; eine Absage des Servers ({"detail": …}) wird immer zu {fehler}, damit kein Fenster sie als Erfolg zeigt
+const jantwort = async r => { const j = await r.json(); if (!r.ok && j && !j.fehler) j.fehler = j.detail || "Fehler " + r.status; return j; };
 const isMobileDev = () => document.body.classList.contains("mobile");
 
 /* ================= Startton (im Browser erzeugt, keine Dateien) =================
@@ -10720,6 +10745,7 @@ function onServerEvent(e) {
   if (e.type === "ring") RING.start(e.data);
   else if (e.type === "item-done") RING.stopLocal(e.data.id);
   else if (e.type === "alarm") applyAlarms(false, e.data);
+  else if (e.type === "convs" && e.data.device !== DEVICE_ID) CONV.pull();
 }
 const serverNow = () => Date.now() + J.skew;
 
@@ -10803,9 +10829,31 @@ async function importHistoryOnce() {
   saveHistory();
   try { const r = await jpost("/j/history", { items: history.filter(m => !m.error && !m.greet) }); if (r.ok) localStorage.setItem("jarvis.histImported", "1"); } catch {}
 }
-/* ---- Mehrere Unterhaltungen: "Leeren"/+ legt die aktuelle in die Liste, nichts geht verloren ---- */
+/* ---- Mehrere Unterhaltungen: "Leeren"/+ legt die aktuelle in die Liste, nichts geht verloren ----
+   Die Liste ist auf allen Geräten gleich: sie liegt auf dem Server (/j/convs). Jede Änderung geht sofort dorthin,
+   der Server führt zusammen und meldet per Ereignis "convs" (/j/poll), dann holen alle anderen Geräte die Liste neu. */
 const CONV = {
-  MAX: 40,
+  MAX: 100,
+  gone: new Set(), busy: 0,
+  adopt(j) {
+    if (!j || !Array.isArray(j.convs)) return;
+    convs = j.convs; this.render();
+    try { localStorage.setItem("jarvis.convs", JSON.stringify(convs)); } catch {}   // voll: Liste liegt trotzdem auf dem Server
+  },
+  async push() {
+    const deleted = [...this.gone]; this.busy++;
+    try {
+      const r = await fetch("/j/convs", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ convs, deleted }) });
+      if (r.ok) { deleted.forEach(id => this.gone.delete(id)); localStorage.setItem("jarvis.convsShared", "1"); if (this.busy === 1) this.adopt(await r.json()); }
+    } catch {} finally { this.busy--; }
+  },
+  async pull() {
+    if (this.busy) return;
+    try {
+      const r = await fetch("/j/convs", { cache: "no-store" }); if (!r.ok || this.busy) return;
+      this.adopt(await r.json());
+    } catch {}
+  },
   real: msgs => (msgs || []).some(m => !m.greet && !m.error),
   title(msgs) {
     const u = msgs.find(m => m.role === "user" && m.content) || msgs.find(m => !m.greet && m.content);
@@ -10828,11 +10876,11 @@ const CONV = {
   },
   pick(id) {
     const i = convs.findIndex(c => c.id === id); if (i < 0) return;
-    const c = convs.splice(i, 1)[0];
+    const c = convs.splice(i, 1)[0]; this.gone.add(c.id);
     this.archive();
     history = c.msgs || []; saveHistory(); saveConvs(); renderMessages(); this.render();
   },
-  del(id) { convs = convs.filter(c => c.id !== id); saveConvs(); this.render(); },
+  del(id) { convs = convs.filter(c => c.id !== id); this.gone.add(id); saveConvs(); this.render(); },
   show(on) {
     $("#convs").hidden = $("#convs-bg").hidden = !on;
     if (on) { if (typeof openDrawer === "function") openDrawer(false); this.render(); }
@@ -10849,6 +10897,9 @@ const CONV = {
       || '<span class="hint">Noch keine früheren Unterhaltungen.</span>';
   },
 };
+/* Start: einmalig die bisherige Liste dieses Geräts auf den Server legen (zusammengeführt), danach immer die Server-Liste */
+if (localStorage.getItem("jarvis.convsShared")) CONV.pull(); else CONV.push();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) CONV.pull(); });
 const HIST = {
   timer: null, sel: 0,
   open(on) {
@@ -13246,7 +13297,7 @@ const THOUGHTS = {
     const head = task.status === "denkt" ? `${task.paused ? "⏸ pausiert · " : running ? running + " denken gerade · " : ""}${done}/${th.length}` : `${th.length} Gedanken · ${task.status === "fertig" ? "fertig" : task.status}`;
     const openRows = new Set([...d.querySelectorAll(".th-out")].map(o => +o.dataset.id));
     d.innerHTML = `<summary><svg class="i"><use href="#i-brain"/></svg><span>GEDANKEN</span><span class="bar"><i style="width:${th.length ? Math.round(done / th.length * 100) : 0}%"></i></span><span class="cnt">${head}</span></summary>
-      <div class="th-list">${th.map(x => `<div class="th-row ${x.status}" data-th="${x.id}" title="${escapeHtml(x.status)}${x.via ? " · " + escapeHtml(x.via) : ""}"><span class="dot"></span><span class="t"><small>${this.kindIcon[x.kind] || ""}</small>${escapeHtml(x.title)}</span><span class="s">${x.status === "wartet" ? "wartet" : this.secs(x)}</span></div>${x.status === "denkt" && x.output && !openRows.has(x.id) ? `<div class="th-now">${escapeHtml(String(x.output).split("\n")[0].slice(0, 220))}</div>` : ""}${openRows.has(x.id) ? this.outHtml(x) : ""}`).join("")}</div>`;
+      <div class="th-list">${th.map(x => `<div class="th-row ${x.status}" data-th="${x.id}" title="${escapeHtml(x.status)}${x.via ? " · " + escapeHtml(viaText(x.via)) : ""}"><span class="dot"></span><span class="t"><small>${this.kindIcon[x.kind] || ""}</small>${escapeHtml(x.title)}</span><span class="s">${x.status === "wartet" ? "wartet" : this.secs(x)}</span></div>${x.status === "denkt" && x.output && !openRows.has(x.id) ? `<div class="th-now">${escapeHtml(String(x.output).split("\n")[0].slice(0, 220))}</div>` : ""}${openRows.has(x.id) ? this.outHtml(x) : ""}`).join("")}</div>`;
     d._data = task;
     d.querySelector(".th-list").onclick = async e => {
       const row = e.target.closest(".th-row"); if (!row) return;
@@ -13263,7 +13314,7 @@ const THOUGHTS = {
     const tm = v => v ? new Date(v * 1000).toLocaleTimeString("de-DE") : "";
     const st = { wartet: "wartet noch", denkt: "arbeitet gerade", fertig: "fertig", Fehler: "Fehler", abgebrochen: "abgebrochen" }[x.status] || x.status || "";
     const meta = [st, x.started ? "Start " + tm(x.started) : "", x.ended ? "Ende " + tm(x.ended) : "", x.started ? "Dauer " + this.secs(x) : "",
-      x.via ? "mit " + x.via : "", x.web ? "mit Websuche" : ""].filter(Boolean).map(escapeHtml).join(" · ");
+      x.via ? "mit " + viaText(x.via) : "", x.web ? "mit Websuche" : ""].filter(Boolean).map(escapeHtml).join(" · ");
     const out = x.output ? renderMarkdown(x.output) : '<span class="hint">' + (x.status === "wartet" ? "Wartet noch, bis die Schritte davor fertig sind." : x.status === "denkt" ? "Denkt gerade nach…" : "Kein Ergebnis.") + "</span>";
     return `<div class="th-out" data-id="${x.id}"><div class="th-om">${meta}</div>${x.prompt ? `<div class="th-ol">AUFTRAG</div><div class="th-op">${escapeHtml(x.prompt.slice(0, 1200))}</div>` : ""}<div class="th-ol">${x.status === "denkt" ? "GERADE" : "ERGEBNIS"}</div>${out}</div>`;
   },
@@ -13525,7 +13576,8 @@ async function histDelete() {
   if (v === "all") p.set("all", "1"); else if (v === "today") p.set("since", dayStr(new Date())); else p.set("until", dayStr(new Date(Date.now() - +v * 86400000)));
   const what = { all: "den gesamten Verlauf aller Geräte", today: "den Verlauf von heute", 30: "alles älter als 30 Tage", 7: "alles älter als 7 Tage" }[v];
   if (!(await jConfirm(`Wirklich ${what} auf dem Server löschen? Das lässt sich nicht rückgängig machen.`, { ok: "Löschen", danger: true }))) return;
-  const j = await (await fetch("/j/history?" + p, { method: "DELETE" })).json();
+  const hr = await fetch("/j/history?" + p, { method: "DELETE" }), j = await hr.json().catch(() => ({}));
+  if (!hr.ok) return toast("Nicht gelöscht: " + (j.detail || "Fehler " + hr.status), "err");
   toast(`${j.deleted || 0} Nachrichten gelöscht.`); HIST.search();
 }
 
@@ -15445,7 +15497,7 @@ const DS = (() => {
     if (Array.isArray(p.bar)) settings.bar = p.bar.filter(id => ACT(id));
     if (Array.isArray(p.mFav)) settings.mFav = p.mFav.filter(id => ACT(id));
     localStorage.setItem("jarvis.layout", JSON.stringify(layout)); localStorage.setItem("jarvis.settings", JSON.stringify(settings));
-    try { await fetch("/prefs/" + DEVICE_ID, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ layout, settings, history: history.slice(-200), convs }) }); } catch {}
+    try { await fetch("/prefs/" + DEVICE_ID, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ layout, settings, history: history.slice(-200) }) }); } catch {}
     toast("Vorlage geladen"); setTimeout(() => location.reload(), 400);
   }
   async function renderPresets() {
@@ -16241,7 +16293,7 @@ const AS = (() => {
         Standard: Lesen und Unkritisches sofort, Kritisches erst nach „Ja“.</p>` +
         Object.entries(groups).map(([g, list]) => `<div class="as-grp">${escapeHtml(g)}</div>` + list.map(x => `<div class="as-tool"><b>${escapeHtml(x.name)}</b><small>${escapeHtml(x.desc)}</small>
           <span class="as-risk ${x.risk}">${escapeHtml(x.risk_name)}</span>${sel("as-pol-" + x.name, POL.map(([k, n]) => [k, k === "standard" ? `Standard (${x.risk === "kritisch" ? "nachfragen" : "sofort"})` : n]), x.custom ? x.policy : "standard").replace("<select", `<select data-tool="${escapeHtml(x.name)}" class="as-pol"`)}</div>`).join("")).join("");
-      B.querySelectorAll(".as-pol").forEach(s => s.onchange = async () => { await jpost("/j/assist/policy", { tool: s.dataset.tool, policy: s.value }, "PUT"); toast("Freigabe gespeichert"); await load(); });
+      B.querySelectorAll(".as-pol").forEach(s => s.onchange = async () => { await jpostOk("/j/assist/policy", { tool: s.dataset.tool, policy: s.value }, "PUT"); toast("Freigabe gespeichert"); await load(); });
     } else if (t === "log") {
       let j = { log: [] }; try { j = await (await fetch("/j/assist/log?limit=150", { cache: "no-store" })).json(); } catch {}
       B.innerHTML = `<div class="as-row"><button class="small-btn" data-act="as-tab" data-tab="log">Neu laden</button><span class="hint">Die letzten 150 Aufrufe (30 Tage gespeichert)</span></div>
@@ -16286,7 +16338,7 @@ const AS = (() => {
     if (a === "as-close") return open(false);
     if (a === "as-tab") return tab(b.dataset.tab);
     if (a === "as-save-set") {
-      await jpost("/j/assist/settings", { agent: $("#as-agent").checked, tone: $("#as-tone").value, steps: +$("#as-steps").value, music: $("#as-music").value, fx_quality: $("#as-fxq").value,
+      await jpostOk("/j/assist/settings", { agent: $("#as-agent").checked, tone: $("#as-tone").value, steps: +$("#as-steps").value, music: $("#as-music").value, fx_quality: $("#as-fxq").value,
         voice_id: $("#as-voiceid").checked, summary: $("#as-summary").checked }, "PUT"); toast("Gespeichert"); await load(); return;
     }
     if (a === "as-rt-add") { S.data.routines = rtRead().concat([{ name: "Neue Routine", phrases: [], steps: [], on: true }]); return tab("rt"); }
@@ -16300,7 +16352,7 @@ const AS = (() => {
       const name = a === "as-pp-new" ? $("#pp-new").value.trim() : b.closest(".as-card").dataset.name; if (!name) { toast("Name eingeben"); return; }
       open(false); if (isMob()) setMobileTab("chat"); showAnswer({ say: `Gut, ${name}. Sagen Sie jetzt nacheinander fünf kurze Sätze, ohne Jarvis davor.`, voice_enroll: name }); return;
     }
-    if (a === "as-pp-save") { const c = b.closest(".as-card"); await jpost(`/j/people/${encodeURIComponent(c.dataset.name)}/prefs`, { prefs: c.querySelector(".pp-prefs").value.split("\n") }); toast("Gespeichert"); return; }
+    if (a === "as-pp-save") { const c = b.closest(".as-card"); await jpostOk(`/j/people/${encodeURIComponent(c.dataset.name)}/prefs`, { prefs: c.querySelector(".pp-prefs").value.split("\n") }); toast("Gespeichert"); return; }
     if (a === "as-pp-del") { const c = b.closest(".as-card"); if (!(await jConfirm("Stimmprofil und Vorlieben werden gelöscht.", { title: c.dataset.name + " löschen?", ok: "Löschen", danger: true }))) return;
       await fetch(`/j/people/${encodeURIComponent(c.dataset.name)}`, { method: "DELETE" }); return tab("people"); }
   }
@@ -18218,7 +18270,7 @@ const AND = (() => {
     openDrawer(false); $("#an-body").innerHTML = '<span class="hint">Verbinde mit dem Android-Handy…</span>';
     await status(); show(tab || (S.st.verbunden ? S.tab : (S.st.handys || []).length || S.st.multi === false ? "setup" : "handys"));
   }
-  const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async (u, b) => { try { return await jantwort(await jpost(u, b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (j && j.fehler) { toast(j.fehler, "err"); sfx("error"); return false; } if (ok) toast(ok, /…$/.test(ok) ? "info" : "ok"); return true; };
   function stopAll() { stopLive(); clearTimeout(S.testTimer); clearTimeout(S.sysTimer); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
 
@@ -18774,7 +18826,7 @@ const WIN = (() => {
   const S = { tab: "live", pc: 0, st: null, seq: 0, live: false, ac: null, url: "", fw: 0, fh: 0, q: [], busy: false, lastMove: 0, btn: 0,
               testTimer: 0, sysTimer: 0, openRun: "", tests: [], newPc: false, hits: [] };
   const E = s => escapeHtml(String(s ?? ""));
-  const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async (u, b) => { try { return await jantwort(await jpost(u, b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (j && j.fehler) { toast(j.fehler, "err"); sfx("error"); return false; } if (ok) toast(ok, /…$/.test(ok) ? "info" : "ok"); return true; };
   const pcInfo = () => ((S.st || {}).pcs || []).find(p => p.pc === S.pc);
   function ensure() {
@@ -19237,7 +19289,7 @@ const LNX = (() => {
   const S = { tab: "live", pc: 0, st: null, seq: 0, live: false, ac: null, url: "", fw: 0, fh: 0, q: [], busy: false, lastMove: 0, btn: 0,
               testTimer: 0, sysTimer: 0, openRun: "", tests: [], newPc: false, hits: [] };
   const E = s => escapeHtml(String(s ?? ""));
-  const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async (u, b) => { try { return await jantwort(await jpost(u, b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (j && j.fehler) { toast(j.fehler, "err"); sfx("error"); return false; } if (ok) toast(ok, /…$/.test(ok) ? "info" : "ok"); return true; };
   const pcInfo = () => ((S.st || {}).pcs || []).find(p => p.pc === S.pc);
   function ensure() {
@@ -20671,7 +20723,7 @@ const ROOTSRV = (() => {
   const S = { id: "", tab: "info", d: null, cwd: {}, hist: [], hi: -1, path: {}, file: "", script: -1, root: false };
   const E = s => escapeHtml(String(s ?? ""));
   const get = async u => { try { return await (await fetch(u, { cache: "no-store" })).json(); } catch { return { fehler: "Server nicht erreichbar." }; } };
-  const post = async b => { try { return await (await jpost("/j/rootserver", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/rootserver", b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } if (ok || j.meldung) { const m = ok || j.meldung; toast(m, /…$/.test(m) ? "info" : "ok"); } return true; };
   const list = () => (S.d && S.d.server) || [];
   const cur = () => list().find(x => x.id === S.id);
@@ -21123,7 +21175,7 @@ const ESPDEV = (() => {
   const S = { id: "", tab: "info", d: null, st: {}, cfg: {}, con: {}, ports: null, ble: null, job: null };
   const E = s => escapeHtml(String(s ?? ""));
   const get = async () => { try { return await (await fetch("/j/esp", { cache: "no-store" })).json(); } catch { return { geraete: [], fehler: "Server nicht erreichbar." }; } };
-  const post = async b => { try { return await (await jpost("/j/esp", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/esp", b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, /…$/.test(m) ? "info" : "ok"); return true; };
   const list = () => (S.d && S.d.geraete) || [];
   const cur = () => list().find(x => x.id === S.id);
@@ -21565,7 +21617,7 @@ const RVW = (() => {
   const S = { tab: "live", d: null, tm: 0, busy: false, ip: "", k: null };
   const E = s => escapeHtml(String(s ?? ""));
   const get = async (voll) => { try { return await (await fetch("/j/ruview" + (voll ? "?voll=1" : ""), { cache: "no-store" })).json(); } catch { return { conf: false, fehler: "Server nicht erreichbar." }; } };
-  const post = async b => { try { return await (await jpost("/j/ruview", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/ruview", b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung || j.msg; if (m) toast(m, /…$/.test(m) ? "info" : "ok"); return true; };
   const TABS = [["live", "Live"], ["setup", "Einrichten"], ["knoten", "Boards"], ["hilfe", "Hilfe"]];
   const ALIAS = { einrichten: "setup", einrichtung: "setup", server: "setup", live: "live", hilfe: "hilfe", knoten: "knoten", boards: "knoten", board: "knoten" };
@@ -21850,7 +21902,7 @@ const DXL = (() => {
   const FN = [["summe", "Summe"], ["mittel", "Mittelwert"], ["median", "Median"], ["anzahl", "Anzahl"], ["min", "Minimum"], ["max", "Maximum"], ["eindeutig", "Verschiedene"], ["std", "Streuung"]];
   const TYP = [["balken", "▮ Balken"], ["linie", "⟋ Linie"], ["flaeche", "◢ Fläche"], ["punkte", "⁘ Punkte"], ["histogramm", "▥ Verteilung"], ["heatmap", "▦ Heatmap"], ["kpi", "# Kennzahl"]];
   const get = async () => { try { return await (await fetch("/j/daten", { cache: "no-store" })).json(); } catch { return { datensaetze: [], fehler: "Server nicht erreichbar." }; } };
-  const post = async b => { try { return await (await jpost("/j/daten", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/daten", b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
   const cur = () => ((S.d || {}).datensaetze || []).find(x => x.id === S.id) || null;
   const cols = () => (cur() || {}).spalten || [];
@@ -22438,7 +22490,7 @@ const REL = (() => {
   const KAT = { url: "URLs", ip: "IP-Adressen", domain: "Domains", email: "E-Mail", pfad: "Pfade", format: "Formatstrings", schluessel: "Schlüssel/Passwörter" };
   const get = async () => { try { return await (await fetch("/j/re", { cache: "no-store" })).json(); } catch { return { dateien: [], fehler: "Server nicht erreichbar." }; } };
   const getOne = async (id, p = {}) => { try { return await (await fetch(`/j/re/${encodeURIComponent(id)}?` + new URLSearchParams(p), { cache: "no-store" })).json(); } catch (e) { return { fehler: e.message }; } };
-  const post = async b => { try { return await (await jpost("/j/re", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/re", b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
   const cur = () => ((S.d || {}).dateien || []).find(x => x.id === S.id) || null;
   const mb = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : n > 1024 ? Math.round(n / 1024) + " KB" : n + " B";
@@ -22849,7 +22901,7 @@ const SX = (() => {
   const S = { d: null, id: "", tab: "neu", m: null, busy: false, neuErl: false, modus: "", tiefe: "schnell" };
   const get = async () => { try { return await (await fetch("/j/strix", { cache: "no-store" })).json(); } catch { return { laeufe: [], jobs: [], fehler: "Server nicht erreichbar." }; } };
   const getOne = async id => { try { return await (await fetch(`/j/strix/${encodeURIComponent(id)}`, { cache: "no-store" })).json(); } catch (e) { return { fehler: e.message }; } };
-  const post = async b => { try { return await (await jpost("/j/strix", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/strix", b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
   const ago = t => { if (!t) return ""; const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
   const sch = k => { const v = ((S.d || {}).schwere || {})[k]; return v ? [v.name, v.farbe] : (FALL[k] || ["Hinweis", "#8a94a6"]); };
@@ -23069,7 +23121,7 @@ const GSW = (() => {
   const km = m => m >= 1000 ? (m / 1000).toFixed(1).replace(".", ",") + " km" : Math.round(m || 0) + " m";
   const fmt = (la, lo) => `${(+la).toFixed(5)}, ${(+lo).toFixed(5)}`;
   const get = async () => { try { return await (await fetch("/j/geosim", { cache: "no-store" })).json(); } catch { return null; } };
-  const post = async b => { try { return await (await jpost("/j/geosim", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/geosim", b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
   const route = async id => { if (!id) return null; if (S.routes.has(id)) return S.routes.get(id); try { const r = await (await fetch("/j/geosim/route/" + encodeURIComponent(id), { cache: "no-store" })).json(); if (r && r.pts) { S.routes.set(id, r); return r; } } catch {} return null; };
   const devOf = id => ((S.d || {}).devs || []).find(x => x.id === id);
@@ -23460,7 +23512,7 @@ const DCB = (() => {
   const STUFE = ["aus", "Stufe 1", "Stufe 2"];
   const S = { d: null, tab: "bots", bot: "", gid: "", sp: null, edit: null, au: null, auBot: "", ab: "", ak: "", pf: "", re: null };
   const get = async () => { try { return await (await fetch("/j/discord", { cache: "no-store" })).json(); } catch { return { bots: [], fehler: "Server nicht erreichbar." }; } };
-  const post = async b => { try { return await (await jpost("/j/discord", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/discord", b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m && m !== " ") toast(m, "ok"); return true; };
   const bots = () => ((S.d || {}).bots || []);
   const cur = () => bots().find(b => b.id === S.bot) || bots()[0] || null;
@@ -24107,7 +24159,7 @@ const AVA = (() => {
   const TABS = [["personen", "Personen"], ["erstellen", "Erstellen"], ["ergebnisse", "Ergebnisse"], ["regeln", "Regeln"]];
   const ART = { bild: "Bild", stimme: "Stimme", video: "Video" };
   const get = async () => { try { return await (await fetch("/j/avatar", { cache: "no-store" })).json(); } catch { return { personen: [], ergebnisse: [], fehler: "Server nicht erreichbar." }; } };
-  const post = async b => { try { return await (await jpost("/j/avatar", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/avatar", b)); } catch (e) { return { fehler: e.message }; } };
   const getV = async () => { try { return await (await fetch("/j/avatar/vorschlaege", { cache: "no-store" })).json(); } catch { return { vorschlaege: [], einladungen: [] }; } };
   const load = async () => { [S.d, S.v] = await Promise.all([get(), getV()]); };
   const form = async (u, fd) => { try { return await (await fetch(u, { method: "POST", body: fd })).json(); } catch (e) { return { fehler: e.message }; } };
@@ -24388,7 +24440,7 @@ const VL = (() => {
   const E = s => escapeHtml(String(s ?? ""));
   const TABS = [["stimmen", "Meine Stimmen"], ["neu", "Neue Stimme"], ["omnivoice", "OmniVoice"], ["ergebnisse", "Ergebnisse"], ["regeln", "Regeln"]];
   const get = async () => { try { return await (await fetch("/j/stimme-lernen", { cache: "no-store" })).json(); } catch { return { stimmen: [], fehler: "Server nicht erreichbar." }; } };
-  const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async (u, b) => { try { return await jantwort(await jpost(u, b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
   const day = t => t ? new Date(t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
   const ST = { "prüft": ["Jarvis prüft …", ""], ok: ["passt", "ok"], fremd: ["andere Stimme", "bad"], wartet: ["wartet auf Zustimmung", ""], fehler: ["Fehler", "bad"] };
@@ -24918,7 +24970,7 @@ const FERN = (() => {
     setTimeout(place, 80);
   }
   const get = async () => { try { return await (await fetch("/j/fern", { cache: "no-store" })).json(); } catch { return { geraete: [], fehler: "Server nicht erreichbar." }; } };
-  const post = async (u, b) => { try { return await (await jpost(u, b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async (u, b) => { try { return await jantwort(await jpost(u, b)); } catch (e) { return { fehler: e.message }; } };
 
   function ensure() {
     if ($("#fern-dlg")) return;
@@ -24995,10 +25047,12 @@ const FERN = (() => {
   function more(id) { S.edit = S.edit === id ? "" : id; render(); const i = $("#fn-name"); if (i) i.focus(); }
   async function moreAct(a) {
     const id = S.edit, x = ((S.d && S.d.geraete) || []).find(g => g.id === id); if (!x) return;
-    if (a === "name") await post("/j/fern", { aktion: "name", id, name: ($("#fn-name").value || "").trim() });
-    if (a === "lock") await post("/j/fern", { aktion: "aus", id, aus: !x.aus });
-    if (a === "forget") { if (!(await jConfirm(`${x.name} aus der Liste entfernen? Meldet es sich wieder, erscheint es neu.`))) return; await post("/j/fern", { aktion: "vergessen", id }); S.edit = ""; }
-    toast("Gespeichert", "ok"); load();
+    let r = {};
+    if (a === "name") r = await post("/j/fern", { aktion: "name", id, name: ($("#fn-name").value || "").trim() });
+    if (a === "lock") r = await post("/j/fern", { aktion: "aus", id, aus: !x.aus });
+    if (a === "forget") { if (!(await jConfirm(`${x.name} aus der Liste entfernen? Meldet es sich wieder, erscheint es neu.`))) return; r = await post("/j/fern", { aktion: "vergessen", id }); S.edit = ""; }
+    if (r && r.fehler) toast("Nicht gespeichert: " + r.fehler, "err"); else toast("Gespeichert", "ok");
+    load();
   }
   async function open(on) {
     ensure(); $("#fern-dlg").hidden = $("#fern-bg").hidden = !on;
@@ -25336,7 +25390,7 @@ const KNOT = (() => {
   const S = { d: null, sel: "", tab: "info", out: {}, busy: false, edit: "", setup: null };
   const E = s => escapeHtml(String(s ?? ""));
   const ago = t => { if (!t) return "nie"; const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
-  const post = async b => { try { return await (await jpost("/j/knoten", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/knoten", b)); } catch (e) { return { fehler: e.message }; } };
   const TABS = [["info", "Zustand"], ["usb", "USB"], ["wlan", "WLAN"], ["bluetooth", "Bluetooth"], ["gpio", "GPIO"], ["befehl", "Befehl"]];
 
   function ensure() {
@@ -25441,8 +25495,10 @@ const KNOT = (() => {
     if (a === "knot-more") { S.edit = S.edit === b.dataset.id ? "" : b.dataset.id; return render(); }
     if (a === "knot-m") {
       const id = S.edit;
-      if (b.dataset.a === "name") await post({ aktion: "name", id, name: ($("#kn-name").value || "").trim() });
-      if (b.dataset.a === "vergessen") { if (!(await jConfirm(`${nameOf(id)} aus der Liste entfernen? Meldet er sich wieder, erscheint er neu.`))) return; await post({ aktion: "vergessen", id }); }
+      let r = {};
+      if (b.dataset.a === "name") r = await post({ aktion: "name", id, name: ($("#kn-name").value || "").trim() });
+      if (b.dataset.a === "vergessen") { if (!(await jConfirm(`${nameOf(id)} aus der Liste entfernen? Meldet er sich wieder, erscheint er neu.`))) return; r = await post({ aktion: "vergessen", id }); }
+      if (r && r.fehler) { toast("Nicht gespeichert: " + r.fehler, "err"); return load(); }
       S.edit = ""; toast("Gespeichert", "ok"); return load();
     }
     if (a === "knot-gpio") { S.pin = $("#kn-pin").value; if (S.pin === "") return toast("Pin eingeben (BCM-Nummer)", "warn"); return run("gpio", { pin: +S.pin, wert: b.dataset.w }); }
@@ -25525,7 +25581,7 @@ try { renderSheet(); } catch {}
 const R1 = (() => {
   const S = { d: null, z: null, busy: false, sich: true, ziel: "", poll: 0 };
   const E = s => escapeHtml(String(s ?? ""));
-  const post = async b => { try { return await (await jpost("/j/r1", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/r1", b)); } catch (e) { return { fehler: e.message }; } };
   const ZU = { keins: "R1 nicht erkannt (aus ist normal)", preloader: "R1 im Start-Modus", fastboot: "R1 im Fastboot-Modus", fastbootd: "R1 im Fastboot-Modus",
     adb: "R1 läuft (Android/Jarvis)", adb_gesperrt: "R1 läuft, USB-Debugging am R1 bestätigen" };
   const SCHRITTE = ["Werkzeuge vorbereiten", "Basis-Image laden und prüfen", "Komplette Sicherung", "Bootloader entsperren", "In den Fastboot-Modus",
@@ -25743,7 +25799,7 @@ const SPOT = (() => {
   /* Wurzel für Vorschau & Co.: das Spot-Fenster oder der Bereich im Designer (#ds-dev, SPOT.mount) */
   const R = () => (S.mount && S.mount.isConnected ? S.mount : null) || $("#spot-dlg") || document.createElement("div");
   const E = s => escapeHtml(String(s ?? ""));
-  const post = async b => { try { return await (await jpost("/j/spot", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/spot", b)); } catch (e) { return { fehler: e.message }; } };
   const GN = () => S.geraet === "r1" ? "Rabbit R1" : "Echo Spot";   // gleiche Ansicht-/Tasten-Einstellungen für Spot und R1
   const ZU = { keins: "Echo nicht erkannt (normal, bis du ihn in den Fastboot-Modus bringst)", fastboot: "Echo im Fastboot-Modus", twrp: "Echo entsperrt (TWRP)",
     adb: "Echo läuft (Fire OS oder LineageOS)", adb_gesperrt: "Echo läuft, USB-Debugging am Gerät bestätigen" };
@@ -29122,8 +29178,8 @@ const GEST = {
     box.innerHTML = Object.entries(this.names).map(([k, n]) => `<div class="row"><label for="opt-gest-${k}">${escapeHtml(this.N[k] || n)}</label>`
       + `<input type="text" id="opt-gest-${k}" data-gest="${k}" maxlength="200" placeholder="${escapeHtml(this.std[k] || "nichts")}" value="${escapeHtml(this.cmds[k] || "")}"></div>`).join("");
     box.querySelectorAll("input[data-gest]").forEach(el => el.onchange = async () => {
-      try { const x = await (await jpost("/j/gesten", { geste: el.dataset.gest, befehl: el.value.trim() })).json(); if (x.befehle) this.cmds = x.befehle; toast("Geste gespeichert"); }
-      catch { toast("Geste nicht gespeichert", "err"); }
+      try { const x = await (await jpostOk("/j/gesten", { geste: el.dataset.gest, befehl: el.value.trim() })).json(); if (x.befehle) this.cmds = x.befehle; toast("Geste gespeichert"); }
+      catch {}   // Fehler zeigt jpostOk schon
     });
   },
   badge(text, fire) {
@@ -31328,7 +31384,7 @@ const SIMS = (() => {
   const FARBEN = { rot: "#e53935", orange: "#fb8c00", gelb: "#fdd835", grün: "#43a047", türkis: "#26c6da", blau: "#1e88e5", lila: "#8e24aa", pink: "#ec407a", weiß: "#fafafa", schwarz: "#424242", gold: "#ffca28", braun: "#8d6e63" };
   const S = { d: null, tab: "neu", form: null, ausw: "", timer: 0 };
   const get = async () => { try { return await (await fetch("/j/sim", { cache: "no-store" })).json(); } catch { return { sims: [], versuche: [], fehler: "Server nicht erreichbar." }; } };
-  const post = async b => { try { return await (await jpost("/j/sim", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/sim", b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
   const clock = t => { const m = Math.floor(480 + (t || 0)); return `Tag ${Math.floor(m / 1440) + 1} · ${String(Math.floor(m % 1440 / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
   const dauer = m => { m = Math.round(m || 0); return m < 60 ? `${m} Min.` : m < 1440 ? `${Math.floor(m / 60)} Std.${m % 60 ? " " + (m % 60) + " Min." : ""}` : `${Math.floor(m / 1440)} Tg. ${Math.floor(m % 1440 / 60)} Std.`; };
@@ -34269,7 +34325,7 @@ const CYB = (() => {
   const S = { tab: "lage", d: null, tm: 0, busy: false };
   const E = s => escapeHtml(String(s ?? ""));
   const get = async () => { try { return await (await fetch("/j/cyber", { cache: "no-store" })).json(); } catch { return null; } };
-  const post = async b => { try { return await (await jpost("/j/cyber", b)).json(); } catch (e) { return { fehler: e.message }; } };
+  const post = async b => { try { return await jantwort(await jpost("/j/cyber", b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
   const when = t => t ? new Date(t * 1000).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "–";
   const hm = t => new Date(t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
