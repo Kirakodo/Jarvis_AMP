@@ -1,0 +1,20 @@
+{
+  "id": "jarvis",
+  "version": "0.1.0",
+  "command": ["jarvis-techo5"],
+  "ports": [],
+  "root": false,
+  "memory_mb": 24,
+  "api": 1,
+  "capabilities": ["screen", "screen.full", "screen.face", "turn.style", "screen.skin", "voice.events", "device.state", "volume.set", "keepawake", "buttons", "speak", "settings"],
+  "face": {"time": false},
+  "settings": {
+    "fields": [
+      {"key": "server", "label": "Jarvis-Adresse (z. B. https://192.168.1.20:8765)", "type": "string", "max": 200},
+      {"key": "passwort", "label": "Jarvis-Passwort", "type": "secret"},
+      {"key": "fingerabdruck", "label": "Zertifikat-Fingerabdruck (Jarvis › Echo Spot)", "type": "string", "max": 100},
+      {"key": "name", "label": "Name dieses Echos (optional)", "type": "string", "max": 40}
+    ],
+    "test": true
+  }
+}
