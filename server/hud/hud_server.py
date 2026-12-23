@@ -37879,6 +37879,7 @@ async def amp_call(method: str, args: dict | None = None, iid: str = "", timeout
     method = _re.sub(r"^/?(?:API/)?", "", str(method or "").strip()).strip("/")
     await _mcn_wache(method, args or {}, iid or "")
     if iid and method.lower() == "core/start":
+        await _mcn_nachholen_vor_start(iid)  # Proxy: Server eintragen, die angelegt wurden, als er aus war
         await _mcn_via_vor_start(iid)  # Server im Minecraft-Netzwerk: Via-Plugins prüfen, solange er noch aus ist
     return await _amp_send(method, args, iid, timeout)
 
@@ -97049,9 +97050,10 @@ async def _mcn_pruefen(n: dict, nur: dict | None = None) -> dict:
     try:
         px = n["proxy"]
         pi = await amp_find(px["id"])
-        if not pi.get("instanz_an"):
+        ohne = not pi.get("instanz_an")  # an seine Dateien kommt dann niemand
+        if ohne and not nur:
             raise AmpError(f"{px['name']} ist in AMP ausgeschaltet, so kann ich nichts prüfen. Erst die Instanz starten.")
-        roh = await _mcn_lade(px["id"], "velocity.toml")
+        roh = None if ohne else await _mcn_lade(px["id"], "velocity.toml")
         toml, enc = _mcn_text(roh)
         try:
             import tomllib
@@ -97062,8 +97064,10 @@ async def _mcn_pruefen(n: dict, nur: dict | None = None) -> dict:
         except ValueError as exc:
             raise AmpError(f"velocity.toml auf {px['name']} hat einen Schreibfehler ({str(exc)[:100]}). Das kann ich nicht sicher reparieren, bitte auf devsven.de unter Netzwerk.") from exc
         sf = _mcn_toml_wert(toml, "forwarding-secret-file") or "forwarding.secret"
-        sroh = await _mcn_lade(px["id"], sf)
+        sroh = None if ohne else await _mcn_lade(px["id"], sf)
         sec = _mcn_text(sroh)[0].strip() or (_mcn_toml_wert(toml, "forwarding-secret") or "").strip()
+        if ohne:  # zuletzt gelesener Schlüssel, sonst der von einem anderen Server. Sobald der Proxy an ist, vergleicht _mcn_nachholen noch einmal
+            sec = n.get("secret") or await _mcn_schluessel_von_anderen(n, nur)
 
         # --- Spielserver ansehen ---
         stand: list[dict] = []
@@ -97097,17 +97101,20 @@ async def _mcn_pruefen(n: dict, nur: dict | None = None) -> dict:
             stand.append(e)
 
         # --- Schlüssel: vorhandener bleibt immer. Fehlt er, den nehmen, den die Spielserver schon haben. ---
-        if not sec:
+        if not sec and not ohne:
             da = {(mcn_paper_lesen(_mcn_text(e["paper"])[0]) or {}).get("secret") or "" for e in stand} - {""}
             sec = da.pop() if len(da) == 1 else n.get("secret") or _secrets.token_urlsafe(24)
             r["fehler"].append(f"{px['name']}: der Schlüssel ({sf}) fehlt → anlegen")
             r["dateien"][(px["id"], sf)] = (sroh, sec.encode())
             r["neustart"][px["id"]] = px
-        mcn_uebernehmen(n, toml, sec)
+        if not ohne:
+            mcn_uebernehmen(n, toml, sec)
 
         # --- Proxy: velocity.toml ---
         neu, ein_neu = toml, {}
-        if roh is None:
+        if ohne:
+            pass
+        elif roh is None:
             r["fehler"].append(f"{px['name']}: velocity.toml fehlt → anlegen")
             neu = mcn_velocity_toml(n)
             r["neustart"][px["id"]] = px
@@ -97154,7 +97161,9 @@ async def _mcn_pruefen(n: dict, nur: dict | None = None) -> dict:
         # --- Spielserver: paper-global.yml, online-mode ---
         for e in stand:
             s, falsch = e["s"], False
-            if e["paper_ok"]:
+            if e["paper_ok"] and not sec:
+                r["hinweise"].append(f"{s['name']}: Den Schlüssel des Proxys kenne ich noch nicht, ich trage ihn ein, sobald der Proxy an ist.")
+            elif e["paper_ok"]:
                 t, penc = _mcn_text(e["paper"])
                 ist = mcn_paper_lesen(t)
                 if ist is None and _re.search(r"(?m)^proxies:\s*[^\s#]", t):
@@ -97219,6 +97228,95 @@ async def _mcn_pruefen(n: dict, nur: dict | None = None) -> dict:
         return r
     finally:
         _mcn_frei.reset(tok)
+
+
+async def _mcn_schluessel_von_anderen(n: dict, nicht: dict | None) -> str:
+    """Schlüssel aus der paper-global.yml der anderen Server, nur wenn alle lesbaren denselben haben."""
+    da = set()
+    for s in n.get("server") or []:
+        if s is not nicht:
+            try:
+                if (await amp_find(s["id"])).get("instanz_an"):
+                    da.add((mcn_paper_lesen(_mcn_text(await _mcn_lade(s["id"], "config/paper-global.yml"))[0]) or {}).get("secret") or "")
+            except AmpError:
+                continue
+    da.discard("")
+    return da.pop() if len(da) == 1 else ""
+
+
+async def _mcn_nachholen(name: str) -> list[str]:
+    """Sven 23.12.: Server lassen sich auch anlegen, wenn der Proxy aus ist. Sobald seine Instanz an ist, hier den Eintrag in velocity.toml nachholen
+    und den Schlüssel vergleichen. Gibt die Namen der eingetragenen Server zurück."""
+    n = _mcn_all().get(name) or {}
+    if not n.get("proxy") or not any(s.get("proxy_offen") for s in n.get("server") or []):
+        return []
+    fertig: list[str] = []
+    async with _amp_locks.setdefault("nachholen:" + name, asyncio.Lock()):
+        n = _mcn_get(name)
+        px, t1, t2 = n["proxy"], _mcn_frei.set(True), _mcn_ok.set(True)  # Sven hat das Anlegen schon bestätigt
+        try:
+            _amp_cache["t"] = 0
+            lst = {i["id"]: i for i in await amp_instances()}
+            if not (lst.get(px["id"]) or {}).get("instanz_an"):
+                return []
+            for s in [s for s in n["server"] if s.get("proxy_offen")]:
+                i = lst.get(s["id"])
+                if not i:  # inzwischen in AMP gelöscht
+                    s.pop("proxy_offen")
+                    continue
+                roh = await _mcn_lade(px["id"], "velocity.toml")
+                if roh is None:
+                    raise AmpError("velocity.toml fehlt. Sag „Repariere das Minecraft-Netzwerk“")
+                toml, enc = _mcn_text(roh)
+                ein, tr = mcn_servers_lesen(toml)
+                s["port"] = _mcn_port_of(i) or s["port"]
+                da = next((k for k, a in ein.items() if _mcn_port_aus(a) == s["port"]), None)
+                s["kurz"] = da or (_mcn_short(s["kurz"], set(ein) | {"try"}) if s["kurz"] in ein else s["kurz"])
+                vorn = [s["kurz"], *[x for x in tr if x in ein and x != s["kurz"]]] if s["rolle"] == "hub" else None
+                neu = mcn_toml_server(toml, {} if da else {s["kurz"]: f"127.0.0.1:{s['port']}"}, vorn if vorn != tr else None).encode(enc)
+                if neu != roh:
+                    await _mcn_datei_aendern(px["id"], "velocity.toml", roh, neu)
+                alt = n.get("secret")
+                if i.get("instanz_an"):
+                    plan = await _mcn_pruefen(n, s)  # Schlüssel und Modus, jetzt mit den echten Dateien des Proxys
+                    await _mcn_anwenden(n, plan)
+                    if s["id"] in plan["neustart"]:
+                        await amp_action(s["id"], "restart")
+                    s.pop("proxy_offen")
+                else:
+                    sf = _mcn_toml_wert(toml, "forwarding-secret-file") or "forwarding.secret"
+                    sec = _mcn_text(await _mcn_lade(px["id"], sf))[0].strip()
+                    if sec and sec == alt:
+                        s.pop("proxy_offen")  # sonst beim nächsten Mal, wenn auch dieser Server an ist
+                fertig.append(s["name"])
+                _mcn_store(n)
+                if i.get("laeuft"):
+                    try:
+                        await _mcn_via_eintragen(n, s)
+                    except AmpError:
+                        pass  # findet ViaVersion nach spätestens einer Minute selbst heraus
+            _mcn_store(n)
+            if fertig:
+                await _mcn_proxy_reload(n)
+                event("Minecraft-Netzwerk: im Proxy nachgetragen: " + ", ".join(fertig))
+        finally:
+            _mcn_ok.reset(t2)
+            _mcn_frei.reset(t1)
+    return fertig
+
+
+async def _mcn_nachholen_vor_start(iid: str) -> None:
+    """Vor jedem Start des Proxys. Hält den Start nie auf."""
+    n = next((n for n in _mcn_all().values() if str((n.get("proxy") or {}).get("id") or "").lower() == str(iid).lower()), None)
+    if n:
+        await _mcn_nachholen_still(n["name"])
+
+
+async def _mcn_nachholen_still(name: str) -> None:
+    try:
+        await asyncio.shield(asyncio.create_task(_mcn_nachholen(name)))
+    except Exception as exc:  # noqa: BLE001 - beim nächsten Mal wieder
+        event(f"Minecraft-Netzwerk: neuer Server noch nicht im Proxy eingetragen: {str(exc)[:200] or _err_name(exc)}")
 
 
 async def _mcn_anwenden(n: dict, plan: dict) -> list[str]:
@@ -97550,6 +97648,7 @@ async def _mcn_power(n: dict, aktion: str) -> list[str]:
             out.append(p)
     await asyncio.gather(*(start_one(s) for s in n["server"]))
     await start_one(n["proxy"])
+    await _mcn_nachholen_still(n["name"])  # falls AMP den Proxy mit der Instanz schon selbst gestartet hat
     try:
         _amp_cache["t"] = 0
         out += await _mcn_ports_pruefen(n) or await _mcn_reach(n)
@@ -97600,6 +97699,8 @@ async def mcn_server_power(netz: str, server: str, aktion: str) -> dict:
         return await amp_hardkill(s["id"], False)
     r = await amp_action(s["id"], a)
     p = await _mcn_check_up(s, 20) if a == "start" else ""
+    if a == "start":
+        await _mcn_nachholen_vor_start(s["id"])
     return {"ok": not p, "meldung": (p.lstrip("⚠ ") + (" " + r["via"] if r.get("via") else "") if p else "") or r.get("meldung") or f"{s['name']}: {a}"}
 
 
@@ -98417,6 +98518,7 @@ async def _mcn_via_runde(erste: bool = False) -> bool:
             continue
         if _mcn_job.get("laeuft"):
             return False
+        await _mcn_nachholen_still(n["name"])  # Proxy im AMP-Panel oder auf devsven.de gestartet
         zuletzt = _kv_get("mc_via_lauf", {})
         zuletzt = zuletzt if isinstance(zuletzt, dict) else {}
         voll = erste or time.time() - float(zuletzt.get(n["name"]) or 0) >= MCN_VIA_TAKT
@@ -98641,15 +98743,14 @@ async def mcn_server_add(netz: str, name: str, vorlage: str = "", hub: bool = Fa
     ports, inames, fnames, amp_port = _mcn_used(raw)
     if _norm_de(fname) in fnames:
         raise AmpError(f"In AMP gibt es schon „{fname}“.")
-    if not (await amp_find(n["proxy"]["id"])).get("instanz_an"):
-        raise AmpError(f"{n['proxy']['name']} ist in AMP ausgeschaltet. Erst die Instanz starten, sonst kann ich den Server nicht eintragen.")
+    aus = "" if (await amp_find(n["proxy"]["id"])).get("instanz_an") else f" ({n['proxy']['name']} ist aus, der Eintrag dort folgt, sobald er an ist)"
     if src and not _mcn_ok.get():
         weg = f"; „{src['name']}“ wird dafür gestoppt und danach wieder gestartet{await _mcn_online_txt([src['id']])}" \
             if (await amp_find(src["id"])).get("laeuft") else ""
-        raise AmpFrage(f"den Server „{src['name']}“ mit Welt, Plugins und Einstellungen als „{fname}“ ins Netzwerk kopieren{weg}", "amp_mc_netzwerk",
+        raise AmpFrage(f"den Server „{src['name']}“ mit Welt, Plugins und Einstellungen als „{fname}“ ins Netzwerk kopieren{weg}{aus}", "amp_mc_netzwerk",
                        {"aktion": "server_kopieren", "server": src["name"], "name": name, "netz": n["name"]})
     if not _mcn_ok.get():
-        raise AmpFrage(f"den Server „{fname}“ ({'Vorlage ' + tpl['name'] if tpl else MCN_TYPES[v]}{', als neuer Hub' if hub else ''}) neu anlegen und ins Netzwerk nehmen",
+        raise AmpFrage(f"den Server „{fname}“ ({'Vorlage ' + tpl['name'] if tpl else MCN_TYPES[v]}{', als neuer Hub' if hub else ''}) neu anlegen und ins Netzwerk nehmen{aus}",
                        "amp_mc_netzwerk", {"aktion": "server_hinzufuegen", "server": name, "netz": n["name"], "vorlage": str(vorlage or ""),
                                            "hub": "true" if hub else ""})
 
@@ -98677,12 +98778,13 @@ async def mcn_server_add(netz: str, name: str, vorlage: str = "", hub: bool = Fa
                            "Mit „Repariere das Minecraft-Netzwerk“ mache ich weiter, oder du löschst die Instanz in AMP.") from exc
 
     async def fertig(i: dict, dazu: list[str]) -> dict:
-        roh = await _mcn_lade(n["proxy"]["id"], "velocity.toml")
-        ein, tr = mcn_servers_lesen(_mcn_text(roh)[0])
+        _amp_cache["t"] = 0
+        ohne = not (await amp_find(n["proxy"]["id"])).get("instanz_an")  # Proxy aus: alles am Server selbst, den Rest macht _mcn_nachholen
+        ein, tr = mcn_servers_lesen(None if ohne else _mcn_text(await _mcn_lade(n["proxy"]["id"], "velocity.toml"))[0])
         e = {"id": i["id"], "iname": i["iname"], "name": i["name"], "rolle": "hub" if hub else "spiel",
              "port": _mcn_free_port(ports | {_mcn_port_aus(a) for a in ein.values()}, MCN_BACKEND_PORT),
              "kurz": _mcn_short(name, {s["kurz"] for s in n["server"]} | set(ein) | {"try"}),
-             "art": v if not tpl else "vorlage", "vorlage": tpl["name"] if tpl else "", **({"kopie": src["name"]} if src else {})}
+             "art": v if not tpl else "vorlage", "vorlage": tpl["name"] if tpl else "", **({"kopie": src["name"]} if src else {}), **({"proxy_offen": True} if ohne else {})}
         if hub:
             for s in n["server"]:
                 if s["rolle"] == "hub":
@@ -98704,11 +98806,11 @@ async def mcn_server_add(netz: str, name: str, vorlage: str = "", hub: bool = Fa
         ver = _mcn_via_lage(e["id"]).get("versionen") or {}
         notes.append(f"{g}." if g else "Via-Plugins: " + ", ".join(f"{k} {x}" for k, x in ver.items()) + "." if ver
                      else (_mcn_via_lage(e["id"]).get("text") or "Via nicht geprüft") + ".")
-        _mcn_job_step("Verbinde mit dem Proxy", 70)
+        _mcn_job_step("Bereite den Server für den Proxy vor" if ohne else "Verbinde mit dem Proxy", 70)
         _amp_cache["t"] = 0
         plan = await _mcn_pruefen(n, e)
         await _mcn_anwenden(n, plan)
-        if hub:  # neuer Hub nach vorn, die bisherigen bleiben als Ersatz dahinter
+        if hub and not ohne:  # neuer Hub nach vorn, die bisherigen bleiben als Ersatz dahinter
             roh = await _mcn_lade(n["proxy"]["id"], "velocity.toml")
             t, enc = _mcn_text(roh)
             await _mcn_datei_aendern(n["proxy"]["id"], "velocity.toml", roh, mcn_toml_server(t, {}, [e["kurz"], *[x for x in tr if x in ein]]).encode(enc))
@@ -98737,20 +98839,23 @@ async def mcn_server_add(netz: str, name: str, vorlage: str = "", hub: bool = Fa
             _mcn_job_step(f"Prüfe, ob {fname} erreichbar ist", 95)
             weg = [x.lstrip("⚠ ") for x in await _mcn_reach(n, [e])]
             notes += weg
-            if not weg:
+            if not weg and not ohne:
                 try:
                     await _mcn_via_eintragen(n, e)
                 except AmpError as exc:
                     notes.append(f"Version nicht im Proxy eingetragen ({str(exc)[:100]}).")
-        ende = await _mcn_pruefen(n)
+        ende = await _mcn_pruefen(n, e if ohne else None)
         offen = [x for x in ende["fehler"] if x.startswith(e["name"] + ":")]
         notes += offen + [x for x in ende["hinweise"] if x.startswith(e["name"] + ":")]
         if len(ende["fehler"]) > len(offen):
             notes.append("Am übrigen Netzwerk stimmt etwas nicht. Sag „Repariere das Minecraft-Netzwerk“.")
         _mcn_store(n)
         gut = not p and not offen
-        return {"ok": gut, "meldung": f"„{fname}“ ist im Netzwerk „{n['name']}“ (im Proxy als „{e['kurz']}“, Port {e['port']})"
-                + (" und läuft." if gut else ", läuft aber noch nicht richtig.") + (" Er ist jetzt der Hub." if hub else "")
+        return {"ok": gut, "meldung": (f"„{fname}“ ist angelegt (Port {e['port']})" if ohne else
+                                       f"„{fname}“ ist im Netzwerk „{n['name']}“ (im Proxy als „{e['kurz']}“, Port {e['port']})")
+                + (" und läuft." if gut else ", läuft aber noch nicht richtig.") + (" Er ist jetzt der Hub." if hub and not ohne else "")
+                + (f" {n['proxy']['name']} ist aus. Startest du ihn über Jarvis, trage ich den Server vorher dort ein{', als Hub' if hub else ''}. "
+                   "Startest du ihn anders, dauert das bis zu 30 Minuten." if ohne else "")
                 + (" Hinweise: " + " ".join(x if x.endswith(".") else x + "." for x in notes) if notes else "")
                 + (" Plugins mit eigenem Port (z. B. eine Live-Karte) brauchen in der Kopie einen anderen." if src else "") + " " + MCN_WEB_DAZU
                 + (" Hat das Original das Plugin schon, meldet sich der neue Server dort bis dahin unter dessen Namen." if src or tpl else "")}

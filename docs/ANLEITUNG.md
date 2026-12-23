@@ -1878,6 +1878,8 @@ Server entfernen, erlaubte Versionen, Einstellungen). Neue Server aus `[servers]
   stimmt der EULA zu, verbindet sie mit dem Proxy, startet sie und liest nach, ob alles stimmt. Er bekommt immer
   ViaVersion, ViaBackwards und ViaRewind. Danach auf devsven.de unter Netzwerk > Übersicht > Einstellungen dazunehmen und dort
   das Plugin Devsven_System installieren.
+  Ist der Proxy aus, geht Anlegen und Kopieren trotzdem. Den Eintrag im Proxy holt Jarvis vor dem nächsten Start des Proxys nach. Startest du ihn im AMP-Panel oder
+  auf devsven.de, dauert das bis zu 30 Minuten.
 - **Server kopieren:** „Kopiere den Server Spiel 1 als Survival 2“ oder im Fenster **Kopieren**. Das wird ein neuer Server im Netzwerk mit derselben Welt, denselben
   Plugins und Einstellungen und so viel RAM wie das Original, aber mit eigenem Namen und Port. Läuft das Original, stoppt Jarvis es für das Kopieren und startet es
   danach wieder (fragt vorher und nennt die Spielerzahl). Plugins mit eigenem Port (z. B. eine Live-Karte) brauchen in der Kopie einen anderen.
