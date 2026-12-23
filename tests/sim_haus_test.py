@@ -235,7 +235,7 @@ async def main():
     # --- Sprachmodell: Prompt und eigener Wunsch
     s = neu(gehirn="ki")
     p = h._sim_prompt(s)[0]["content"]
-    check("Pflegers" in p and '"wunsch"' in p and "Du isst gern" in p, "Prompt kennt Pfleger, Vorlieben und Wunsch")
+    check("dein Pfleger" in p and '"wunsch"' in p and "Du isst gern" in p, "Prompt kennt Pfleger, Vorlieben und Wunsch")
     check('"wunsch"' not in h._sim_prompt(neu("garten"))[0]["content"], "Andere Welten bleiben, wie sie waren")
     h._sim_apply(s, {"aktion": "nachdenken", "minuten": 10, "gedanke": "Ich will schaukeln.", "wunsch": "Schaukel"})
     check(s["figur"]["aktion"] == "modell", "Eigener Wunsch des Sprachmodells wird ein Pappmodell")
@@ -265,7 +265,7 @@ async def main():
     r = h.sim_nl("Starte ein Puppenhaus")
     check(r == ("sim_starten", {"welt": "puppenhaus", "anzahl": 1}), f"Start: {r}")
     res = await h.tool_run(*r, {"dev": "t", "origin": "test"})
-    check(res["_client"]["sim"].get("ansicht") == "haus", f"Öffnet als Puppenhaus: {res.get('meldung')}")
+    check(res["_client"]["sim"].get("ansicht") == "3d", f"Öffnet als Hologramm: {res.get('meldung')}")
     s = next(x for x in h._sims.values() if x["status"] == "laeuft")
     for t, was, name in [("Biete Sim 1 Apfel, Gurke und Karotte an", "angebot", "Apfel, Gurke, Karotte"), ("Gib Sim 1 etwas zu essen", "angebot", None), ("Füttere Simulation 1", "angebot", None),
                          ("Gib Sim 1 einen Apfel", "angebot", "Apfel"), ("Stell Sim 1 ein Sofa hin", "geben", "Sofa"), ("Erfüll Sim 1 den Wunsch", "wunsch", None),

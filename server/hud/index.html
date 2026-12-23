@@ -30679,8 +30679,8 @@ async function telAct(a){const o=document.getElementById('tel-out');const say=t=
 async function smsSim(){const i=document.getElementById('sms-sim-text'),o=document.getElementById('sms-sim-out');const t=(i.value||'').trim();if(!t){o.textContent='Bitte zuerst einen SMS-Text eingeben.';return}o.textContent='Jarvis antwortet …';try{const r=await fetch('/j/sms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({aktion:'simulieren',text:t})});const d=await r.json();o.textContent=d.msg||d.detail||'Keine Antwort.'}catch(e){o.textContent='Fehler: '+e}}
 </script>
 <script>
-/* PUPPE: Ansicht „Haus“ der Simulationen: festes, warmes 3D wie ein Puppenhaus auf dem Tisch. Ein kleiner WebGL2-Zeichner (ein Zusammenhang für alle
-   Fenster, Schatten, Licht nach Tageszeit), Möbel und Figuren aus wenigen Grundkörpern, dahinter der große Pfleger mit seinen Händen.
+/* PUPPE: Modus „Realistisch“ der Simulationen: festes, warmes 3D wie ein kleines Zimmer auf dem Tisch. Ein kleiner WebGL2-Zeichner (ein Zusammenhang für alle
+   Fenster, Schatten, Licht nach Tageszeit), Möbel und Figuren aus wenigen Grundkörpern.
    Koordinaten wie in der Simulation: x nach rechts, y nach vorn zum Betrachter, z nach oben. */
 const PUPPE = (() => {
   const PAPPE = "#c9a27a", TAU = Math.PI * 2;
@@ -30797,8 +30797,8 @@ const PUPPE = (() => {
   /* Ihre Zeichnungen: einfache Flächen auf dem Blatt (u, v von 0 bis 1). Mit mehr Übung kommen Einzelheiten dazu */
   function motiv(M, P, k, g) {
     const Kr = (u, v, r, c, e = 1, sx = 1, sy = 1) => M.poly(Array.from({ length: 12 }, (_, i) => { const a = i / 12 * TAU; return P(u + Math.cos(a) * r * sx, v + Math.sin(a) * r * sy * .9, e); }), c), Re = (a, b, c, d, f, e = 1) => M.quad(P(a, b, e), P(c, b, e), P(c, d, e), P(a, d, e), f), Dr = (a, b, c, d, f, h, c1, e = 1) => M.tri(P(a, b, e), P(c, d, e), P(f, h, e), c1), St = (a, b, c, d, f, w = .015, e = 2) => { const l = Math.hypot(c - a, d - b) || 1, x = -(d - b) / l * w, y = (c - a) / l * w; M.quad(P(a - x, b - y, e), P(c - x, d - y, e), P(c + x, d + y, e), P(a + x, b + y, e), f); };
-    if (g > 2 && k !== "pfleger") { Re(.06, .06, .94, .24, "#9cc47a", .5); Re(.06, .24, .94, .92, "#cfe8f2", .4); }
-    if (k === "pfleger") { Re(.06, .06, .94, .92, g > 2 ? "#f1e2c4" : "#fffaf0", .4); Kr(.5, .52, .26, "#86ad62"); Kr(.26, .62, .1, "#6b9049", .8); Kr(.74, .62, .1, "#6b9049", .8); [.4, .6].forEach(u => { Kr(u, .58, .07, "#ffffff", 2); Kr(u, .57, .03, "#2f2a22", 3); }); St(.38, .4, .5, .35, "#5b3436"); St(.5, .35, .62, .4, "#5b3436"); if (g > 3) { St(.2, .16, .24, .3, "#d8605a"); Kr(.2, .33, .035, "#f0c39c", 2); } }
+    if (g > 2) { Re(.06, .06, .94, .24, "#9cc47a", .5); Re(.06, .24, .94, .92, "#cfe8f2", .4); }
+    if (k === "pfleger") { Kr(.4, .42, .15, "#e07a8a"); Kr(.6, .42, .15, "#e07a8a"); St(.29, .5, .5, .78, "#e07a8a"); St(.71, .5, .5, .78, "#e07a8a"); St(.4, .5, .5, .7, "#e07a8a"); St(.6, .5, .5, .7, "#e07a8a"); Kr(.5, .56, .13, "#e07a8a"); }
     else if (k === "tier") { Kr(.5, .38, .2, "#c98a45", 1, 1.25, .85); Kr(.68, .6, .13, "#d79a55", 2); Dr(.6, .68, .66, .72, .6, .82, "#c98a45", 2); Dr(.72, .72, .78, .67, .78, .82, "#c98a45", 2); [.64, .72].forEach(u => Kr(u, .62, .016, "#241c18", 3)); [.36, .62].forEach(u => St(u, .26, u, .13, "#a8713a", .025)); St(.28, .42, .14, .58, "#c98a45", .02); if (g > 2) Kr(.18, .82, .08, "#f6c945"); }
     else if (k === "gast") { [[.34, "#d8605a"], [.66, "#4a9a94"]].forEach(([u, c]) => { Kr(u, .66, .09, "#f0c39c", 2); Dr(u - .13, .28, u + .13, .28, u, .62, c, 1); St(u - .05, .28, u - .06, .12, "#4a6fa5", .018); St(u + .05, .28, u + .06, .12, "#4a6fa5", .018); }); St(.42, .46, .58, .46, "#f0c39c", .016); if (g > 2) Kr(.5, .84, .05, "#e8453c", 2); }
     else if (k === "sonne") { Kr(.5, .56, .17, "#f6c945", 2); for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; St(.5 + Math.cos(a) * .21, .56 + Math.sin(a) * .19, .5 + Math.cos(a) * .33, .56 + Math.sin(a) * .3, "#f0a93a", .014); } if (g > 3) { Kr(.44, .6, .018, "#5b3436", 3); Kr(.56, .6, .018, "#5b3436", 3); St(.43, .5, .57, .5, "#5b3436", .01, 3); } }
@@ -30968,13 +30968,6 @@ const PUPPE = (() => {
   }
   function falter(M, x, y, z, t) { const f = Math.sin(t * 16) * .9, c = Math.cos(f), s = Math.sin(f); M.rohr([x, y - .12, z], [x, y + .12, z], .018, .014, "#3a2a1e", 5); [-1, 1].forEach(e => { M.poly([[x, y + .02, z], [x + e * .26 * c, y + .2, z + .26 * s], [x + e * .32 * c, y + .06, z + .32 * s], [x + e * .1 * c, y - .02, z + .1 * s]], "#f29a3a", .25); M.poly([[x, y - .02, z], [x + e * .22 * c, y - .04, z + .22 * s], [x + e * .18 * c, y - .2, z + .18 * s]], "#f6c94a", .25); }); }
   function maus(M, t) { const g = "#8f8a86"; M.kugel(0, 0, .1, .1, g, 0, 1, 1.5, .95, 8, 6); M.kugel(0, .17, .11, .07, g, 0, .9, 1.2, .9, 7, 5); [-1, 1].forEach(e => { M.kugel(e * .055, .14, .18, .045, "#d9a5a0", 0, 1, .4, 1, 6, 4); M.kugel(e * .03, .23, .13, .012, "#241c18", 0, 1, 1, 1, 4, 3); }); M.rohr([0, -.14, .08], [Math.sin(t * 9) * .1, -.42, .1], .014, .006, "#d9a5a0", 4); }
-  /* Was die Hand des Pflegers hält */
-  const HALT = {
-    medizin: (M, p) => { const x = p[0], y = p[1] + 1.35, z = p[2] - .7; M.rohr([x + .5, y - .6, z + .2], [x + .1, y + .5, z], .06, .06, "#c9d2d6", 6); M.kugel(x, y + .75, z, .24, "#c9d2d6", 0, 1, 1.25, .4, 10, 5); M.kugel(x, y + .75, z + .07, .17, "#e07fa8", .2, 1, 1.2, .3, 8, 4); M.zyl(x - .9, y - .6, z - .1, .26, .5, "#8a5a3a", 10); M.zyl(x - .9, y - .6, z + .4, .14, .14, "#fffdf5", 8); },
-    waschen: (M, p, t) => { M.kissen(p[0] - .7, p[1] + .5, p[2] - .75, 1.3, .9, .34, "#f6d04a"); for (let i = 0; i < 9; i++) { const f = (t * .5 + i / 9) % 1; M.kugel(p[0] - .8 + (i * .37) % 1.6, p[1] + .5 + (i * .53) % 1, p[2] - .7 + f * 1.7, .07 + (i % 3) * .035, "#e4f4fb", .5, 1, 1, 1, 7, 5); } },
-    foto: (M, p) => { const x = p[0], y = p[1] + 1.1, z = p[2] - .5; M.kissen(x - .8, y - .3, z - .5, 1.6, .7, 1, "#3c4650"); M.rohr([x, y + .35, z - .02], [x, y + .75, z - .02], .36, .33, "#22292e", 14); M.rohr([x, y + .74, z - .02], [x, y + .77, z - .02], .24, .24, "#7fb8d8", 14, .5); M.box(x + .35, y + .35, z + .26, .28, .07, .16, "#fffbe0", .9); M.zyl(x - .5, y, z + .5, .1, .08, "#d8453c", 8); },
-    geben: (M, p) => { M.kissen(p[0] - .35, p[1] + .9, p[2] - 1, .7, .6, .5, "#e8c468"); M.box(p[0] - .06, p[1] + .89, p[2] - 1, .12, .62, .52, "#c0706a"); } };
-
   /* ---------- Figur ---------- */
   const HEMD = ["#f0c23c", "#d8605a", "#4a9a94", "#8a6fc0", "#6fae5a", "#ee8a4a", "#5a8fd0", "#e07fa8"], HAAR = ["#5b3a24", "#2f241e", "#c98a45", "#8f4a2c", "#d9c07a"], HAUT = ["#f0c39c", "#d9a077", "#a8714c", "#f6d3b4"];
   const POSE_AKT = { schlafen: "liegen", ausruhen: "sitzen", essen: "essen", trinken: "essen", lesen: "lesen", schreiben: "tisch", zeichnen: "tisch", arbeiten: "tisch", basteln: "basteln", spielen: "schuss", musik: "tanzen", giessen: "giessen", hinausschauen: "schauen",
@@ -31040,39 +31033,6 @@ const PUPPE = (() => {
     if (extra === "kanne") { M.zyl(hR[0], hR[1] + .1, hR[2] - .12, .12, .2, "#4a8080", 9); M.rohr([hR[0], hR[1] + .2, hR[2] - .06], [hR[0], hR[1] + .42, hR[2] + .04], .025, .035, "#4a8080", 5); for (let i = 0; i < 5; i++) { const f = (t * 1.6 + i / 5) % 1; M.kugel(hR[0], hR[1] + .44 + f * .06, hR[2] + .02 - f * .6, .025, "#6fb6d6", .2, 1, 1, 1, 5, 4); } }
   }
 
-  /* ---------- Der große Pfleger ---------- */
-  const PFL = { wesen: { haut: "#86ad62", dunkel: "#6b9049", jacke: "#6d5aa0", auge: "#ffffff", pup: "#2f2a22" }, jarvis: { haut: "#41566e", dunkel: "#2c3d50", jacke: "#223040", auge: "#0f1a24", pup: "#5fe1ff" } };
-  function hand(M, art, x, y, z, seite, greif, von, form) {
-    const f = PFL[art] || PFL.wesen, s = seite, em = 0, u0 = greif;     // Handfläche nach unten, Finger nach vorn (+y); greif 0 = offen, 1 = zu
-    M.kugel(x, y, z, .85, f.haut, em, .95, 1.05, .42, 12, 7);
-    let u = u0; for (let i = 0; i < 4; i++) { u = form === "daumen" || form === "faust" ? 1.15 : form === "finger" ? ((s < 0 ? 3 - i : i) === 0 ? -.05 : 1.15) : u0; const a = x + (i - 1.5) * .42, l = [.85, 1.05, 1, .8][i], k = [a + (i - 1.5) * .06, y + .7 + l * .55, z - .05 - u * .15], e = u > 1 ? [a, y + .55, z - .72] : [a + (i - 1.5) * .08, y + .75 + l * (1.05 - u * .5), z - .15 - u * .85]; if (u > 1) { k[1] = y + 1; k[2] = z - .12; } M.rohr([a, y + .55, z + .02], k, .22, .2, f.haut, 8); M.rohr(k, e, .2, .16, f.haut, 8); M.kugel(...e, .165, f.dunkel, 0, 1, 1, 1, 7, 5); }
-    u = u0; const hoch = form === "daumen", d = hoch ? [x + s * -.75, y + .35, z + .45] : [x + s * -.95, y + .35, z - .08], d2 = hoch ? [x + s * -.8, y + .3, z + 1.35] : [x + s * (-1.15 + u * .5), y + .85, z - .2 - u * .6]; M.rohr([x + s * -.5, y - .1, z], d, .26, .22, f.haut, 8); M.rohr(d, d2, .22, .16, f.haut, 8); M.kugel(...d2, .165, f.dunkel, 0, 1, 1, 1, 7, 5);
-    const g = [x, y - .9, z + .08]; M.rohr([x, y - .4, z], g, .6, .62, f.haut, 10); M.rohr(g, [g[0] + (von[0] - g[0]) * .1, g[1] + (von[1] - g[1]) * .1, g[2] + (von[2] - g[2]) * .1], .82, .86, hexm(f.jacke, .18), 12); const w = von.w || 0;     // im Zimmer: Ellenbogen über der Rückwand, sonst ginge der Arm durch die Wand
-    if (y > -1.2 && x > -.6 && w && x < w + .6) { const el = [x * .72 + von[0] * .28, -.9, Math.max(5.9, z + 1.5)]; M.rohr(g, el, .74, 1, f.jacke, 12); M.kugel(...el, 1.02, f.jacke, 0, 1, 1, 1, 12, 7); M.rohr(el, von, 1, 1.3, f.jacke, 12); }
-    else if (w) { const el = [x + s * .7, -3, 2.4]; M.rohr(g, el, .74, 1, f.jacke, 12); M.kugel(...el, 1.02, f.jacke, 0, 1, 1, 1, 12, 7); M.rohr(el, von, 1, 1.3, f.jacke, 12); }
-    else M.rohr(g, von, .74, 1.25, f.jacke, 12);
-  }
-  function pfleger(M, art, W, A, t) {
-    const nurH = art === "haende", f = PFL[nurH ? "wesen" : art]; if (!f) return; const w = W.w, cx = w / 2 + Math.sin(t * .35) * .25, nah = A.nah || 0, y = -7 + nah * 1.6, z = 6.7 - nah * .2 + Math.sin(t * .8) * .06, r = 3.1, X0 = M.X;
-    if (!nurH) {
-    M.rohr([cx, y - 1, -3], [cx, y - .6, z - 2.2], 4.8, 3.3, f.jacke, 16); M.rohr([cx, y - .5, z - 2.6], [cx, y - .3, z - 1.2], 1.4, 1.2, f.dunkel, 12); [-1, 1].forEach(s => M.kugel(cx + s * 3.6, y - .8, z - 3.6, 1.9, f.jacke, 0, 1.1, 1, .9, 12, 7)); [-1, 1].forEach(s => M.quad([cx + s * .2, y + 2.6 - .2, z - 5], [cx + s * 1.9, y + 2.1, z - 2.9], [cx + s * 1.1, y + 1.5, z - 2.2], [cx + s * .15, y + 2.5, z - 4], hexm(f.jacke, .2)));
-    const zx = A.blick[0] - cx, zy = A.blick[1] - y, dr = Math.max(-.45, Math.min(.45, -zx / 14)), ni = .34 + nah * .1; M.X = xf(cx, y, z, dr, 1, -ni);
-    M.kugel(0, 0, 0, r, f.haut, 0, 1, .92, .9, 18, 12); M.kugel(0, .5, -1.1, r * .72, f.haut, 0, 1.05, .95, .75, 14, 8);
-    if (art === "wesen") { [-1, 1].forEach(s => { M.kugel(s * 3.25, -.35, .75, 1.05, f.haut, 0, 1, .5, 1.15, 12, 8); M.kugel(s * 3.35, .02, .75, .68, "#b98a86", 0, 1, .4, 1.15, 10, 7); }); M.kugel(0, 2.95, -.3, .5, f.dunkel, 0, 1.2, 1, .8, 10, 7); [-.8, 0, .8].forEach(a => M.rohr([a * .6, -.6, 2.5], [a, -.9, 3.6 - Math.abs(a) * .4], .2, .03, "#4c6b35", 6)); }
-    else { [-1, 1].forEach(s => { M.rohr([s * 2.85, -.1, .1], [s * 3.5, -.1, .1], .85, .7, f.dunkel, 14); M.rohr([s * 3.45, -.1, .1], [s * 3.56, -.1, .1], .4, .4, "#5fe1ff", 14, .9); }); M.kugel(0, .75, .3, 2.6, f.auge, 0, .98, .92, .62, 16, 9); }
-    const zu = (t % 5.3) < .16, froh = A.froh || 0, bx = Math.max(-.32, Math.min(.32, zx * .04)), bz = -.18;
-    [-1, 1].forEach(s => { const ex = s * 1.12; if (art === "jarvis") { zu ? M.box(ex - .5, 2.95, .35, 1, .1, .1, f.pup, .95) : M.kugel(ex + bx * .7, 2.93, .4 + bz * .5, .42, f.pup, .95, 1, .35, froh > .5 ? .55 : 1.15, 12, 7); return; }
-      M.kugel(ex, 2.32, .62, .78, zu ? f.haut : f.auge, 0, 1, .75, froh > .5 ? .8 : 1, 12, 8); if (!zu) { M.kugel(ex + bx, 2.86, .62 + bz, .33, f.pup, 0, 1, .4, 1, 10, 6); M.kugel(ex + bx + .1, 3.0, .76 + bz, .09, "#ffffff", .6, 1, .5, 1, 6, 4); } M.rohr([ex - .7, 2.75, 1.5 + s * .13], [ex + .7, 2.75, 1.5 - s * .13], .13, .13, "#4c6b35", 6); });
-    const kau = A.kaut ? Math.abs(Math.sin(t * 7)) * .22 : 0, mc = art === "jarvis" ? "#5fe1ff" : "#5b3436", me = art === "jarvis" ? .9 : 0, my = art === "jarvis" ? 3.0 : 2.95, mz = art === "jarvis" ? -.75 : -1.22, k = .12 + froh * .3; let p0 = null;
-    for (let i = 0; i <= 8; i++) { const a = (i / 8 - .5) * 1.9, p = [a, my - a * a * .25, mz + a * a * k - kau * .4]; if (p0) M.rohr(p0, p, .09 + kau * .6, .09 + kau * .6, mc, 6, me); p0 = p; }
-    M.X = X0; }
-    const sch = s => Object.assign([cx + s * 4.6, y + .5, 3.2], { w });
-    for (const s of [-1, 1]) { const H = A.hand && A.hand.s === s ? A.hand : null, ru = [s < 0 ? -3.4 : w + 3.4, 2.6 + Math.sin(t * .6 + s) * .1, .15], p = H ? H.p : A.augen && !nurH ? [ru[0] + (cx + s * 1.25 - ru[0]) * A.augen, ru[1] + (y + 2.6 - ru[1]) * A.augen, ru[2] + (z + .35 - ru[2]) * A.augen] : A.beide ? [A.beide[0] + s * 1.5, A.beide[1] - .5, .85] : ru, ki = H ? H.kipp || 0 : A.augen && !nurH ? A.augen * 1.35 : 0;
-      if (ki) { const v = sch(s), c = Math.cos(ki), q = Math.sin(ki), a = [v[0] - p[0], v[1] - p[1], v[2] - p[2]]; M.X = xf(p[0], p[1], p[2], 0, 1, ki); hand(M, art, 0, 0, 0, s, .1, Object.assign([a[0], c * a[1] + q * a[2], -q * a[1] + c * a[2]], { w: 0 })); M.X = X0; }
-      else hand(M, art, p[0], p[1], p[2], s, H ? H.greif : A.beide ? .5 : .35, sch(s), H && H.form);
-      if (H && H.ding) H.ding(M, p); }
-  }
-
   /* ---------- WebGL ---------- */
   let gl = null, cvG = null, pr = null, prS = null, U = {}, US = {}, tex = null, fb = null, dyn = null, tot = false; const SM = 2048, stat = new Map();
   const VS = `#version 300 es
@@ -31103,7 +31063,7 @@ const PUPPE = (() => {
       tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SM, SM); for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) gl.texParameteri(gl.TEXTURE_2D, a, b);
       fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       dyn = puffer(); cvG.addEventListener("webglcontextlost", e => { e.preventDefault(); gl = null; stat.clear(); });
-    } catch (e) { console.warn("[Puppenhaus] " + e.message); gl = null; tot = true; }
+    } catch (e) { console.warn("[Realistisch] " + e.message); gl = null; tot = true; }
     return !!gl;
   }
   const puffer = () => { const v = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); [[0, 3, 0], [1, 3, 12], [2, 4, 24]].forEach(([i, n, o]) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 40, o); }); return { v, b, n: 0 }; };
@@ -31119,10 +31079,10 @@ const PUPPE = (() => {
     aus: { L: [.5, .7, 1], Lc: [.07, .1, .2], Ah: [.13, .17, .29], Al: [.07, .09, .16], bg: ["#0b1020", "#121a30", "#0e1222"], tisch: "#303850", nebel: [.04, .06, .12, .08] } };
   const lichtVon = (W, T) => { const l = W.licht || "auto"; if (W.strom === false) { const v = ((480 + (T || 0)) % 1440) / 60; return v >= 8 && v < 18 ? "abend" : "aus"; } if (l !== "auto" && LICHT[l]) return l; const u = ((480 + (T || 0)) % 1440) / 60; return u >= 7 && u < 19 ? "tag" : u >= 19 && u < 22 ? "abend" : "nacht"; };
 
-  /* Kamera so weit weg, dass das ganze Haus ins Bild passt (Platz oben für den Pfleger) */
+  /* Kamera so weit weg, dass das ganze Haus ins Bild passt */
   function kamera(W, o, cw, ch) {
     const w = W.w, h = W.h, asp = cw / ch, rot = o.rotH || 0, kp = o.kippH ?? .42, zm = o.zoomH || 1, fov = .5, th = Math.tan(fov / 2), re = Math.min(.5, (o.rechts || 0) / cw), hz = W.stufe === "karton" ? 2.6 : 4;
-    const Z0 = [w / 2, h * .5, 1.35], ri = [Math.sin(rot) * Math.cos(kp), Math.cos(rot) * Math.cos(kp), Math.sin(kp)], ek = [0, w].flatMap(x => [0, h].flatMap(y => [0, hz].map(z => [x, y, z]))); if (o.pfleger !== "aus" && o.pfleger !== "haende" && !o.knapp) ek.push([w / 2, -8, 9.2, 1]);
+    const Z0 = [w / 2, h * .5, 1.35], ri = [Math.sin(rot) * Math.cos(kp), Math.cos(rot) * Math.cos(kp), Math.sin(kp)], ek = [0, w].flatMap(x => [0, h].flatMap(y => [0, hz].map(z => [x, y, z])));
     let lo = 5, hi = 220, hu = 0; const O = 1, U = o.unten ?? -.95;
     for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2, e = Z0.map((v, j) => v + ri[j] * m), b = blick(e, Z0); let ok = true, u0 = 9, u1 = -9;
       for (const p of ek) { const r = [p[0] - e[0], p[1] - e[1], p[2] - e[2]], t = dot(r, b.f), u = dot(r, b.u) / t / th; if (t < 1 || !p[3] && Math.abs(dot(r, b.s) / t / th / asp) > .96 - re) { ok = false; break; } u0 = Math.min(u0, u); u1 = Math.max(u1, u); }
@@ -31183,9 +31143,9 @@ const PUPPE = (() => {
   /* ---------- Ein Bild zeichnen ---------- */
   function draw(cv, ctx, cw, ch, W, st, o, H) {
     if (!start()) return null;
-    const now = performance.now(), t = now / 1000, G = cv._ph || (cv._ph = { figs: {}, ding: new Map(), last: now, handI: null, erst: true, froh: 0, nah: 0 }), dt = Math.min(.2, (now - G.last) / 1000); G.last = now;
+    const now = performance.now(), t = now / 1000, G = cv._ph || (cv._ph = { figs: {}, ding: new Map(), last: now, handI: null, erst: true }), dt = Math.min(.2, (now - G.last) / 1000); G.last = now;
     if (G.W !== H.sid) { G.W = H.sid; G.ding.clear(); G.figs = {}; G.erst = true; G.handI = null; }
-    const art = o.pfleger || "wesen", K = kamera(W, o, cw, ch), li = lichtVon(W, st.T), Q = LICHT[li], uhr = ((480 + st.T) % 1440) / 60, dunkel = li !== "tag";
+    const K = kamera(W, o, cw, ch), li = lichtVon(W, st.T), Q = LICHT[li], uhr = ((480 + st.T) % 1440) / 60, dunkel = li !== "tag";
     /* Was sich bewegt hat, gleitet; Neues kommt von oben herein */
     const e = st.e || {}, bewegt = [], fest = [], schuss = e.pose === "schuss" && !st.walk, ids = new Set();
     for (const d of W.dinge) { if (d.virtuell || d.plattform && !d.hoehe) continue; ids.add(d.id); let g = G.ding.get(d.id);
@@ -31200,7 +31160,7 @@ const PUPPE = (() => {
     let P = stat.get(cv); if (!P) { P = puffer(); stat.set(cv, P); if (stat.size > 40) { const k = stat.keys().next().value; const x = stat.get(k); gl.deleteBuffer(x.b); gl.deleteVertexArray(x.v); stat.delete(k); } }
     if (P.key !== key) { const M = Mesh(); M.box(-60, -30, -.62, 60 * 2 + W.w, 30 + W.h + 14, .3, Q.tisch); haus(M, W, C);
       for (const d of fest) ding(M, d, C); fuell(P, M, true); P.key = key; P.feuer = feuer.slice(); }
-    /* Bewegtes: Figuren, TV-Bild, Feuer, Pfleger */
+    /* Bewegtes: Figuren, TV-Bild, Feuer */
     const M = Mesh(); for (const d of bewegt) ding(M, d, C); for (const d of fest) if (d.tv && d.tv.an && !d.modell) sendung(M, d, t);
     for (const [x, y, z, r] of [...P.feuer, ...fest.filter(d => d.brennt).map(d => [d.x + d.b / 2, d.y + d.t / 2, (d.z || 0) + d.hoehe * .5, Math.max(d.b, d.t) * .35])]) for (let i = 0; i < 6; i++) { const a = i / 6 * TAU, f = .6 + .4 * Math.sin(t * 9 + i * 2); M.zyl(x + Math.cos(a) * r * .5, y + Math.sin(a) * r * .5, z, r * .4, (.6 + f) * (i ? .7 : 1.1) * Math.min(1, r / .3), i % 2 ? "#ffb03a" : "#ff6a2a", 6, 0, .95); }
     const figs = []; let ich = null;
@@ -31222,27 +31182,12 @@ const PUPPE = (() => {
       if (W.wetter || fx === "schnuppe") for (const d of fest) if (!d.modell && /fenster/i.test(d.n) && W.stufe !== "karton") himmel(M, d, t, W.wetter || "sonne", nacht || li === "abend" && W.licht !== "abend" && uhr > 20, fx === "schnuppe" && k < 12 ? (k / 1.6) % 1 : null);
       if (fx === "schmetterling" && k < 40) falter(M, W.w / 2 + Math.sin(t * .5) * W.w * .33, W.h * .55 + Math.sin(t * .83) * 2, 2 + Math.sin(t * 1.7) * .5, t);
       if (fx === "maus" && k < 9) { const f = k / 9, z = W.dinge.find(d => d.id === st.note.objekt), a = [W.w + .5, W.h - 1], q = z ? [z.x + z.b / 2, z.y + z.t + .3] : [2, 2], u = f < .45 ? f / .45 : f < .55 ? 1 : 1 - (f - .55) / .45; M.X = xf(a[0] + (q[0] - a[0]) * u, a[1] + (q[1] - a[1]) * u + Math.sin(u * 9) * .2, 0, Math.atan2(-(q[0] - a[0]) * (f < .5 ? 1 : -1), (q[1] - a[1]) * (f < .5 ? 1 : -1)), 1.3); maus(M, t); M.X = null; } }
-    /* Ball: fliegt vom Fuß zum Tor, der Pfleger hält oder nicht */
-    let A = { blick: ich ? [ich.x, ich.y] : [W.w / 2, 5], hand: null };
+    /* Ball: fliegt vom Fuß zum Tor, mal rein, mal prallt er ab */
     const bd = W.dinge.find(BAL), tor = W.dinge.find(d => /\btor\b/i.test(d.n) && !d.modell);
     if (schuss && ich && bd) { const f = (t * .8) % 1, nr = Math.floor(t * .8), zi = tor ? [tor.x + tor.b / 2, tor.y + tor.t / 2] : [W.w / 2, W.h - 1], halt = (nr * 7919) % 5 >= (e.tore ?? 3), seit = ((nr * 31) % 3 - 1) * .55, fl = f < .3 ? 0 : Math.min(1, (f - .3) / .35), aus = f > .65 && halt ? (f - .65) / .35 : 0;
-      const a = [ich.x - Math.sin(ich.r) * .5, ich.y + Math.cos(ich.r) * .5], z = [zi[0], zi[1] + seit], p = [a[0] + (z[0] - a[0]) * (fl - aus), a[1] + (z[1] - a[1]) * (fl - aus)]; ball(M, p[0], p[1], .24 + Math.sin(fl * Math.PI) * .7, t * 9 * (fl > 0 && fl < 1), bd.farbe);
-      if (e.ziel || (st.note && st.note.hand === "ball")) { const s = zi[0] < W.w / 2 ? -1 : 1; A.hand = { s, p: [zi[0] - s * -.2, zi[1] - 1.1 + (halt ? seit : -seit * .8) * Math.min(1, fl * 1.6), 1.1], greif: halt && fl > .9 ? .9 : .25 }; } A.froh = 1; }
-    /* Hand des Pflegers: kommt, tut etwas, geht wieder */
-    const n = st.note && st.note.hand ? st.note : H.hand; if (n && n.i !== G.handI) { if (G.handI != null || H.live) { G.h = n; G.ht = now; } G.handI = n.i; } else if (!n && G.handI == null) G.handI = -1;
-    if (G.h && !A.hand) { const da = { putzen: 3600, zimmer: 3600, raum: 2600, licht: 1700, streicheln: 4200, kitzeln: 3600, trost: 6000, waschen: 4200, medizin: 3400, augen: 5200, foto: 3000, hochheben: 2600 }[G.h.hand] || 2100, f = (now - G.ht) / da;
-      if (f < 1) { const k = G.h.hand, zi = G.h.pos || [W.w / 2, W.h / 2, 0], s = zi[0] < W.w / 2 ? -1 : 1, rh = [s < 0 ? -3.4 : W.w + 3.4, 2.6, .15], q = f < .3 ? f / .3 : f > .65 ? (1 - f) / .35 : 1, w = q * q * (3 - 2 * q); let p = [zi[0], zi[1] - 1.3, 1.7];
-          if (k === "putzen" || k === "zimmer") p = [W.w / 2 + Math.sin(f * 16) * W.w * .32, W.h * .5 + Math.cos(f * 11) * 1.6, .75]; if (k === "licht") p = [s < 0 ? -1 : W.w + 1, .5, 6]; if (k === "raum") p = [W.w + .8, W.h / 2 - 1, 1.6]; if (k === "mitessen" || k === "ball") p = null;
-          let form = "", kipp = 0, gr = f < .5 ? .75 : .2, hd = null; const fx = ich ? ich.x : W.w / 2, fy = ich ? ich.y : W.h / 2, vz = fx < W.w / 2 ? -1 : 1, koerper = /^(streicheln|kitzeln|highfive|hochheben|trost|medizin|waschen|lob|nein|faust|foto)$/.test(k); if (koerper && ich && ich.versteckt) p = [W.w / 2, W.h * .5, 2.4];
-          else if (k === "streicheln") { form = "finger"; p = [fx - .63 * vz + Math.sin(f * 22) * .22, fy - 1.95, (ich && ich.liegt ? 1.75 : ich && ich.pose === "sitzen" ? 1.7 : 2.35)]; } else if (k === "kitzeln") { p = [fx, fy - 2.1, 1.35]; gr = .4 + Math.sin(f * 60) * .35; } else if (k === "highfive") { p = [fx, fy - .75, 1.5 + (Math.abs(f - .5) < .06 ? -.15 : 0)]; kipp = 1.35; }
-          else if (k === "hochheben") { p = [fx, fy - .3, (ich ? ich.z : 0) - .35]; gr = .1; } else if (k === "trost") p = null; else if (k === "medizin") { p = [fx, fy - 2.6, 2.1]; gr = .8; } else if (k === "waschen") { p = [fx + Math.sin(f * 24) * .4, fy - 1.4, 2.3]; gr = .6; }
-          else if (k === "lob" || k === "nein" || k === "faust") { form = k === "lob" ? "daumen" : k === "nein" ? "finger" : "faust"; p = [fx + vz * -2.2 + (k === "nein" ? Math.sin(f * 40) * .35 : 0), fy - .8, 2.4 + (k === "faust" ? Math.abs(Math.sin(f * 14)) * .6 : 0)]; } else if (k === "zeigen") { form = "finger"; p = [zi[0], zi[1] - 1.9, Math.max(1.5, (zi[2] || 0) + 1.3)]; } else if (k === "foto") { p = [fx + vz * -1.5, Math.min(W.h - 1, fy + 1.4) - 1, 3.1]; gr = .8; if (Math.abs(f - .5) < .035) G.blitz = now; } else if (k === "augen") p = null;
-          if (k === "trost" && ich) A.beide = [fx, fy]; if (k === "augen") A.augen = w; hd = HALT[k] ? (m, x) => HALT[k](m, x, t) : null; if (k === "geben" && f > .55) hd = null;
-          if (p) A.hand = { form, kipp: kipp * w, s: koerper && p ? -vz : s, p: rh.map((v, i) => v + (p[i] - v) * w + (i === 2 ? Math.sin(Math.PI * q) * 4.2 : 0)), greif: gr, ding: hd || (k === "putzen" || k === "zimmer") && !hd ? hd || ((m, x) => m.kissen(x[0] - .8, x[1] + .3, x[2] - .75, 1.6, 1.2, .3, "#f2c14e")) : null }; } else G.h = null; }
-    if (ich && ich.pose === "getragen" && !ich.rutsche && !A.hand) A.hand = { s: ich.x < W.w / 2 ? -1 : 1, p: [ich.x, ich.y - .3, ich.z - .38], greif: .1 };
-    const zus = e.aktion === "mitessen" && !st.walk; if (zus) { const b = Math.sin(t * 1.1) * .5 + .5, s = 1; A.kaut = b < .4; A.hand = { s, p: [W.w / 2 + 2.6 - b * .3, -4.2 + (1 - b) * 1.6, 5 - (1 - b) * 1.2], greif: .85, ding: (m, x) => { m.kugel(x[0] - .1, x[1] + 1.2, x[2] - .75, .95, "#d8453c", 0, 1, 1, .92, 14, 9); m.rohr([x[0] - .1, x[1] + 1.2, x[2] + .05], [x[0], x[1] + 1.25, x[2] + .5], .06, .05, "#6b4a35", 5); } }; }
-    const froh = e.aktion === "freuen" || zus || A.froh ? 1 : 0; G.froh += (froh - G.froh) * Math.min(1, dt * 4); G.nah += ((zus || H.offen ? .8 : 0) - G.nah) * Math.min(1, dt * 1.5); A.froh = G.froh; A.nah = G.nah;
-    if (art !== "aus" && !H.klein) pfleger(M, art, W, A, t);
+      const a = [ich.x - Math.sin(ich.r) * .5, ich.y + Math.cos(ich.r) * .5], z = [zi[0], zi[1] + seit], p = [a[0] + (z[0] - a[0]) * (fl - aus), a[1] + (z[1] - a[1]) * (fl - aus)]; ball(M, p[0], p[1], .24 + Math.sin(fl * Math.PI) * .7, t * 9 * (fl > 0 && fl < 1), bd.farbe); }
+    const n = st.note && st.note.hand ? st.note : H.hand;       // Foto: kurz blitzen
+    if (n && n.i !== G.handI) { if ((G.handI != null || H.live) && n.hand === "foto") G.blitz = now + 900; G.handI = n.i; } else if (!n && G.handI == null) G.handI = -1;
     gl.bindVertexArray(dyn.v); fuell(dyn, M, false);
     /* Schattenkarte */
     const Ld = nrm(Q.L), mi = [W.w / 2, W.h / 2, 1], bL = blick(mi.map((v, i) => v + Ld[i] * 40), mi), r = Math.max(W.w, W.h) * .85 + 3, So = mm(new Float32Array([1 / r, 0, 0, 0, 0, 1 / r, 0, 0, 0, 0, -2 / 70, 0, 0, 0, -1.15, 1]), bL.m);
@@ -31263,7 +31208,7 @@ const PUPPE = (() => {
     const v = ctx.createRadialGradient(cw / 2, ch * .55, Math.min(cw, ch) * .45, cw / 2, ch * .55, Math.max(cw, ch) * .75); v.addColorStop(0, "rgba(20,12,8,0)"); v.addColorStop(1, "rgba(20,12,8,.38)"); ctx.fillStyle = v; ctx.fillRect(0, 0, cw, ch);
     const M0 = K.s2w(cw / 2, ch / 2), view = { WX: W.w, WY: W.h, mitte: [K.zi[0], K.zi[1]], s2w: K.s2w, d2w: (dx, dy) => { const a = K.s2w(cw / 2 + Math.max(-200, Math.min(200, dx)), ch / 2 + Math.max(-ch * .2, Math.min(ch * .2, dy))); return [a[0] - M0[0], a[1] - M0[1]]; }, hits: [], pj: K.pj };
     for (const d of W.dinge) { if (d.virtuell || d.muell && !d.requisit) continue; const a = K.pj(d.x + d.b / 2, d.y + d.t / 2, (d.z || 0) + (d.hoehe || 0) * .5), b = K.pj(d.x + d.b, d.y + d.t / 2, (d.z || 0) + (d.hoehe || 0) * .5); view.hits.push({ x: a[0], y: a[1], r: Math.max(16, Math.hypot(b[0] - a[0], b[1] - a[1]) * 1.1, 0), d }); }
-    G.dreiecke = [P.n / 3, dyn.n / 3]; if (G.blitz && now - G.blitz < 260) { ctx.fillStyle = `rgba(255,255,255,${.75 * (1 - (now - G.blitz) / 260)})`; ctx.fillRect(0, 0, cw, ch); }
+    G.dreiecke = [P.n / 3, dyn.n / 3]; if (G.blitz && now > G.blitz && now - G.blitz < 260) { ctx.fillStyle = `rgba(255,255,255,${.75 * (1 - (now - G.blitz) / 260)})`; ctx.fillRect(0, 0, cw, ch); }
     return { view, figs, gast, licht: li, tier: G.tier && W.tier ? { name: W.tier.name, pos: K.pj(G.tier.p[0], G.tier.p[1], .8) } : null };
   }
   function ding(M, d, C) {
@@ -31273,7 +31218,7 @@ const PUPPE = (() => {
   }
   const MASS = [[/kühlschrank/, 1, 1, 2.1], [/klavier|\bherd|werkbank|computer/, 2, 1, 1.5], [/kamin|schaukel(?!stuhl)/, 2, 1, 2.1], [/schlagzeug|\bzelt/, 2, 2, 1.5], [/rutsche|blumenkasten/, 3, 1, 1.4], [/aquarium/, 2, 1, 1.5], [/kleines (?:puppen)?haus|puppenhaus/, 1, 1, 1], [/spiegel|teleskop|\bofen/, 1, 1, 1.8], [/vorrat|regal|bücher/, 2, 1, 2.2], [/bett/, 2, 4, .7], [/\bbad\b|toilette|dusche|wanne/, 2, 2, 2.2], [/tisch/, 3, 2, .9], [/sofa|couch/, 3, 1, .9], [/kommode|schrank/, 2, 1, 1.1], [/fernseher|\btv\b/, 2, 1, 1.6], [/lampe/, 1, 1, 1.8], [/teppich/, 4, 3, .1], [/bild|fenster/, 2, 1, 1.1], [/tor\b/, 1, 2, 1.3], [/trampolin/, 2, 2, .5], [/staffelei|gitarre/, 1, 1, 1.6], [/ball|tasse/, .7, .7, .5], [/./, 1, 1, 1.1]];
   const weg = cv => { const x = stat.get(cv); if (x && gl) { gl.deleteBuffer(x.b); gl.deleteVertexArray(x.v); } stat.delete(cv); };
-  return { haustier, himmel, KLEID, HALT, FEST, draw, weg, kamera, sendung, ok: start, lichtVon, Mesh, moebel, haus, figur, pfleger, ding, POSE_AKT, PFL, xf };
+  return { haustier, himmel, KLEID, FEST, draw, weg, kamera, sendung, ok: start, lichtVon, Mesh, moebel, haus, figur, ding, POSE_AKT, xf };
 })();
 /* /PUPPE */
 </script>
@@ -31281,7 +31226,7 @@ const PUPPE = (() => {
 /* ================= Simulationen: kleine abgeschlossene KIs beobachten =================
    Fenster „Simulationen“ (Menü Werkzeuge): Neu (Anzahl, Welt, Gehirn, Gefühlswerte, Charakter, Tempo, Dauer, Befehle für alle
    oder je Simulation, Zeitplan), Läuft (alle Simulationen je Versuch), Auswertung (wann wurde wem langweilig, wer hat sich selbst
-   beschäftigt, Anteile). Jede Simulation hat ein eigenes Anzeige-Fenster (Typ „sim“) mit 2D, 3D (drehbar), Haus (Puppenhaus, Modul PUPPE) oder Text,
+   beschäftigt, Anteile). Jede Simulation hat ein eigenes Anzeige-Fenster (Typ „sim“) mit 2D, 3D (drehbar), Realistisch (Modul PUPPE) oder Text,
    live oder im Zeitraffer (Zeitleiste zum Spulen, Geschwindigkeit wählbar). Die Fenster laufen in der Monitorwand mit.
    Sprache (Server): „Starte 4 Simulationen ohne Aufgabe“, „Gib Simulation 2 den Befehl: …“, „Zeig mir den Zeitraffer von Simulation 1 in 3D“. */
 /* SIMWELT: die Welt einer Simulation zu einer Sim-Minute T (gebaut, gepflanzt, gewachsen, umgestellt, angemalt, abgebaut).
@@ -31309,7 +31254,7 @@ function simWeltAt(W, T) {
     out.push(x);
   }
   const R = { ...W, dinge: out };
-  if (W.haus0) { Object.assign(R, W.haus0); for (const [t, p] of W.haus_hist || []) { if (t > T) break; Object.assign(R, p); } }     // Puppenhaus: Größe, Ausbau, Licht zu dieser Zeit
+  if (W.haus0) { Object.assign(R, W.haus0); for (const [t, p] of W.haus_hist || []) { if (t > T) break; Object.assign(R, p); } }     // Größe, Ausbau, Licht, Wetter, Haustier … zu dieser Zeit
   W._at = { T, W: R }; return R;
 }
 /* /SIMWELT */
@@ -31324,7 +31269,7 @@ const SIMS = (() => {
     verwelkt: ["Welk", "#a1887f"], geerntet: ["Geerntet", "#ff7043"], abgebaut: ["Abgebaut", "#90a4ae"], umgestellt: ["Umgestellt", "#80cbc4"], angemalt: ["Angemalt", "#ba68c8"],
     aufgeraeumt: ["Aufgeräumt", "#4db6ac"], regen: ["Regen", "#4fc3f7"], hergestellt: ["Neu gemacht", "#f06292"], verbrannt: ["Verkohlt", "#8d6e63"],
     gott: ["Von oben", "#ffd54f"], zeichen: ["Zeichen", "#ffb547"], wunsch: ["Wunsch", "#f7a8c9"], verstanden: ["Verstanden", "#7cf29a"], falsch: ["Nicht gemeint", "#ff8a65"], angebot: ["Angeboten", "#e8c468"],
-    gegessen: ["Gegessen", "#ffcc80"], pflege: ["Pfleger", "#9ccc65"], licht: ["Licht", "#ffe082"], tv: ["Fernseher", "#80cbc4"], marken: ["Klebeband", "#eceff1"], ruft: ["Ruft dich", "#ffb547"],
+    gegessen: ["Gegessen", "#ffcc80"], pflege: ["Pflege", "#9ccc65"], licht: ["Licht", "#ffe082"], tv: ["Fernseher", "#80cbc4"], marken: ["Klebeband", "#eceff1"], ruft: ["Ruft dich", "#ffb547"],
     wort: ["Neues Wort", "#7cf29a"], wetter: ["Wetter", "#90caf9"], tier: ["Haustier", "#ffcc80"], gast: ["Besuch", "#f48fb1"], kleidung: ["Kleidung", "#ce93d8"], fest: ["Fest", "#ffd54f"], geschenk: ["Geschenk", "#f06292"],
     spiel: ["Spiel", "#4dd0e1"], brief: ["Brief", "#fff59d"], foto: ["Foto", "#eceff1"], koennen: ["Können", "#aed581"], ziel: ["Lebensziel", "#ffca28"], bild: ["Zeichnung", "#ffab91"], tagebuch: ["Tagebuch", "#bcaaa4"],
     traum: ["Traum", "#b39ddb"], ereignis: ["Überraschung", "#ffb74d"], krank: ["Krank", "#ff8a80"], gesund: ["Gesund", "#a5d6a7"], erfolg: ["Erfolg", "#ffd740"] };
@@ -31446,6 +31391,63 @@ const SIMS = (() => {
       const n2 = 9; for (let i = 1; i <= n2; i++) { y = gy * i / n2; x = gx + (x - gx) * .55 + (q() - .5) * 26 * (1 - i / n2); ctx.lineTo(x, y); } ctx.stroke();
       ctx.globalAlpha = .12; ctx.fillStyle = "#e1f5fe"; ctx.fillRect(0, 0, cw, ch); ctx.restore(); }
   }
+  /* ---------- Pflegen im Bild (in jeder Ansicht gleich): Handgriffe als Licht-Zeichen, Traum, Wörter, Gefühl, Haustier, Besuch, Kleidung, Wetter ---------- */
+  const GRIFF = { geben: "✨", angebot: "🍽", tablett: "🍽", lob: "👍", nein: "👎", streicheln: "🤚", kitzeln: "🪶", highfive: "🙌", hochheben: "⬆", trost: "🫶", medizin: "💊", waschen: "🫧", faust: "✊", foto: "📷", licht: "💡", putzen: "🧽", zimmer: "🔨", raum: "↔", ball: "⚽", mitessen: "🍎", zeigen: "👆", augen: "🙈", stellen: "↔" };
+  const AMKOERPER = /^(lob|nein|streicheln|kitzeln|highfive|hochheben|trost|medizin|waschen|faust|foto|mitessen|augen|tablett|angebot)$/, GRIFF_MS = 2400;
+  const schlaeft = st => !!st.e && !st.walk && st.e.aktion === "schlafen", versteckt = st => !!st.e && !st.walk && st.e.aktion === "versteck";
+  function letzteNote(L, T, min, ok) { for (let i = L.note.length - 1; i >= 0; i--) { const n = L.note[i]; if (n.t > T) continue; if (T - n.t > min) return null; if (ok(n)) return n; } return null; }
+  /* Was du tust, leuchtet dort auf, wo es passiert (statt einer Hand): Ring, Lichtsäule und ein aufsteigendes Bild */
+  function griff(ctx, cv, cw, ch, L, st, sid, head, PP, k) {
+    const n = letzteNote(L, st.T, 60, x => x.hand), G = cv._gr, now = performance.now(), i = n ? n.i : -1;
+    if (!G || G.sid !== sid) { cv._gr = { sid, i, t0: -1e9 }; return; }
+    if (i !== G.i) { G.i = i; G.n = n; G.t0 = n ? now : -1e9; }
+    const f = (now - G.t0) / GRIFF_MS; if (!(f < 1) || !G.n) return;
+    const p = AMKOERPER.test(G.n.hand) || !G.n.pos ? head || PP(st.pos) : PP(G.n.pos), a = f < .15 ? f / .15 : 1 - (f - .15) / .85, R = Math.max(16, Math.min(46, k * 1.5));
+    ctx.save(); ctx.globalAlpha = Math.max(0, a); ctx.shadowColor = "#5fe1ff"; ctx.shadowBlur = 16; ctx.strokeStyle = "#a9f0ff"; ctx.lineWidth = 2;
+    for (const o of [0, .35]) { const q = Math.min(1, Math.max(0, f * 1.5 - o)); if (q <= 0 || q >= 1) continue; ctx.globalAlpha = a * (1 - q); ctx.beginPath(); ctx.ellipse(p[0], p[1], R * (.4 + q), R * (.4 + q) * .62, 0, 0, 7); ctx.stroke(); }
+    ctx.shadowBlur = 0; ctx.globalAlpha = a * .5; const g = ctx.createLinearGradient(0, p[1] - R * 3, 0, p[1]); g.addColorStop(0, "rgba(95,225,255,0)"); g.addColorStop(1, "rgba(95,225,255,.55)"); ctx.fillStyle = g; ctx.fillRect(p[0] - R * .35, p[1] - R * 3, R * .7, R * 3);
+    ctx.globalAlpha = a; bildZ(ctx, GRIFF[G.n.hand] || "✨", p[0] + (/^(nein|kitzeln|waschen|putzen)$/.test(G.n.hand) ? Math.sin(f * 26) * 7 : 0), Math.max(18, p[1] - R * (.6 + f * 1.3)), Math.max(20, R * .8)); ctx.restore();
+  }
+  function bildZ(ctx, b, x, y, px) { ctx.font = `${Math.round(px)}px system-ui, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#e9f6ff"; ctx.fillText(b, x, y); ctx.textAlign = "left"; }
+  function schild(ctx, t, x, y, holo) { ctx.font = "600 11px system-ui, sans-serif"; const w = ctx.measureText(t).width + 10; ctx.fillStyle = holo ? "rgba(4,12,22,.8)" : "rgba(0,0,0,.55)"; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 8, w, 15, 7); ctx.fill(); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = holo ? "#d6f6ff" : "#fff"; ctx.fillText(t, x, y); ctx.textAlign = "left"; }
+  /* Schlaf und Traum, gesprochene Wörter, Gefühl neben dem Kopf */
+  function amKopf(ctx, cw, L, st, kopf, o) {
+    if (!kopf || st.tot || o.weg) return; const { holo, small, mini, gefuehl } = o, e = st.e, x0 = kopf[0], y0 = kopf[1], now = performance.now();
+    if (o.schlaf) { ctx.fillStyle = "#e9f0ff"; ctx.textBaseline = "middle"; for (let i = 0; i < 3; i++) { const q = (now / 2600 + i / 3) % 1; ctx.globalAlpha = 1 - q; ctx.font = `700 ${10 + q * 12}px system-ui, sans-serif`; ctx.fillText("z", x0 + 8 + q * 22, y0 - q * 34); } ctx.globalAlpha = 1;
+      const tr = mini ? null : letzteNote(L, st.T, 420, n => n.traum);
+      if (tr) { const x = Math.min(cw - 40, x0 + 54), y = Math.max(34, y0 - 40 + Math.sin(now / 900) * 3), blase = (a, b, r1, r2) => { ctx.beginPath(); ctx.ellipse(a, b, r1, r2, 0, 0, 7); ctx.fill(); if (holo) ctx.stroke(); };
+        ctx.fillStyle = holo ? "rgba(4,18,34,.88)" : "rgba(240,244,255,.9)"; ctx.strokeStyle = "rgba(180,140,255,.8)"; ctx.lineWidth = 1.2; blase(x, y, 27, 20); blase(x - 26, y + 19, 5, 5); blase(x - 36, y + 27, 3, 3); bildZ(ctx, tr.traum, x, y + 1, 22); } }
+    if (e && e.laut && !st.walk && !mini) { ctx.font = `700 ${small ? 13 : 16}px system-ui, sans-serif`; const w = ctx.measureText(e.laut).width + 18, x = Math.max(4, Math.min(cw - w - 4, x0 + 20)), y = Math.max(4, y0 - 4);
+      ctx.fillStyle = holo ? "rgba(6,30,46,.95)" : "#fffdf5"; ctx.strokeStyle = "#5fe1ff"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.roundRect(x, y, w, 25, 12); ctx.fill(); if (holo) ctx.stroke(); ctx.beginPath(); ctx.moveTo(x + 7, y + 20); ctx.lineTo(x - 5, y + 30); ctx.lineTo(x + 17, y + 24); ctx.fill(); ctx.fillStyle = holo ? "#d6f6ff" : "#2c211b"; ctx.textBaseline = "middle"; ctx.fillText(e.laut, x + 9, y + 13.5); }
+    if (!o.schlaf && gefuehl && !mini) bildZ(ctx, gefuehl, x0 - 24, y0 + 10, small ? 14 : 17);
+  }
+  /* Haustier und Besuch laufen im Hologramm mit: ruhige Wege in der Nähe, nie durch Möbel hindurch stehen bleiben */
+  function begleiter(cv, W, st, sid, k) {
+    const ab = Math.max(1.2, Math.min(4, 34 / (k || 30)));       // in großen Welten mehr Abstand, sonst liegen die Bilder übereinander
+    const now = performance.now(), sp = P3(st.pos), side = W.art === "seite", key = sid + "|" + W.w + "|" + W.art; let G = cv._bg; if (!G || G.key !== key) G = cv._bg = { key, last: now }; const dt = Math.min(.2, (now - G.last) / 1000); G.last = now;
+    const frei = p => side || !W.dinge.some(d => !d.wand && !d.flach && !d.virtuell && (d.hoehe || 0) > .15 && p[0] > d.x - .3 && p[0] < d.x + d.b + .3 && p[1] > d.y - .3 && p[1] < d.y + d.t + .3), kl = p => [Math.max(.6, Math.min(W.w - .6, p[0])), side ? sp[1] : Math.max(.6, Math.min(W.h - .6, p[1])), sp[2]];
+    const platz = (r0, r1) => { for (let i = 0; i < 14; i++) { const a = Math.random() * 6.28, r = r0 + Math.random() * (r1 - r0), p = kl(side ? [sp[0] + Math.cos(a) * r, 0] : [sp[0] + Math.cos(a) * r, sp[1] + Math.sin(a) * r]); if (frei(p)) return p; } return kl([sp[0] + r0, sp[1]]); };
+    const lauf = (g, v) => { const d = g.z.map((q, i) => q - g.p[i]), l = Math.hypot(d[0], d[1]); if (l > .05) { const k = Math.min(l, v * dt * Math.max(1, l / 6)) / l; g.p = [g.p[0] + d[0] * k, g.p[1] + d[1] * k, g.p[2]]; } g.p[2] += (sp[2] - g.p[2]) * Math.min(1, dt * 4); g.geht = l > .05; }, R = [], nacht = schlaeft(st);
+    const eins = (n, name, neu, v, r0, r1, ruhe) => { let g = G[n]; if (!name) { G[n] = null; return; } if (!g || g.name !== name) { const p = platz(r0, r1); g = G[n] = { name, p, z: p, bis: now + 2000 }; } if (now > g.bis || Math.hypot(g.p[0] - sp[0], g.p[1] - sp[1]) > r1 + 5) { g.bis = now + ruhe * (.6 + Math.random()); if (!nacht) g.z = platz(r0, r1); } lauf(g, v); R.push({ art: n, name, bild: neu, p: g.p, geht: g.geht }); };
+    const t = W.tier; eins("tier", t && t.name, t && TIERB[t.art], 1.4, ab, ab + 2.8, 6000); eins("gast", W.gast && W.gast.name, "", 1.7, ab, ab + .7, 9000); return R;
+  }
+  const TIERB = { hamster: "🐹", katze: "🐱", hund: "🐶", vogel: "🐦", hase: "🐰", schildkroete: "🐢" }, KLEIDB = { muetze: "🧢", strohhut: "👒", krone: "👑", zipfel: "🎅", party: "🥳", schleife: "🎀", schal: "🧣", brille: "👓", umhang: "🦸" };
+  const FESTB = { geburtstag: "🎂", weihnachten: "🎄", silvester: "🎆", ostern: "🐣", halloween: "🎃", sommerfest: "🏮" }, WETTERB = { sonne: "☀️", wolken: "⛅", regen: "🌧️", gewitter: "⛈️", schnee: "❄️", wind: "🌬️", regenbogen: "🌈" };
+  function tierZ(ctx, x, y, k, b, name, small) { const r = Math.max(9, k * .45); ctx.strokeStyle = "rgba(255,181,71,.8)"; ctx.shadowColor = "#ffb547"; ctx.shadowBlur = 10; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.ellipse(x, y + r * .55, r, r * .45, 0, 0, 7); ctx.stroke(); ctx.shadowBlur = 0; bildZ(ctx, b || "🐾", x, y - r * .2, r * 1.5); if (!small && k > 9) schild(ctx, name, x, y + r * 1.5, true); }
+  /* Kleidung als kleine Bilder an der Figur: Kopfbedeckung oben auf dem Kopf, der Rest daneben */
+  function kleidZ(ctx, W, sid, head, k) { const K = (W.kleid || {})[sid]; if (!K || !head) return; const px = Math.max(12, Math.min(26, k * .75)); if (KLEIDB[K.kopf]) bildZ(ctx, KLEIDB[K.kopf], head[0], head[1] - px * .3, px); let i = 0; for (const s of ["gesicht", "hals", "ruecken"]) if (KLEIDB[K[s]]) bildZ(ctx, KLEIDB[K[s]], head[0] + px * 1.05, head[1] + px * (.9 + i++ * .9), px * .8); }
+  /* Wetter fällt hinter der Welt vorbei (vor dem Zeichnen der Welt aufrufen), Regenbogen steht dahinter */
+  function wetterHinten(ctx, cw, ch, W) {
+    const w = W.wetter, t = performance.now(); if (!w || w === "sonne") return; ctx.save();
+    if (w === "regen" || w === "gewitter") { ctx.strokeStyle = "rgba(120,200,255,.3)"; ctx.lineWidth = 1; ctx.beginPath(); for (let i = 0; i < 80; i++) { const x = (i * 137.5 + t * .06) % (cw + 40) - 20, y = (i * 71.3 + t * .36) % (ch + 30) - 15; ctx.moveTo(x, y); ctx.lineTo(x - 4, y + 12); } ctx.stroke(); if (w === "gewitter" && t % 7000 < 120) { ctx.fillStyle = "rgba(200,225,255,.22)"; ctx.fillRect(0, 0, cw, ch); } }
+    else if (w === "schnee") { ctx.fillStyle = "rgba(225,240,255,.55)"; for (let i = 0; i < 70; i++) { const x = (i * 97.3 + Math.sin(t / 1400 + i) * 14 + t * .008) % cw, y = (i * 61.7 + t * (.025 + (i % 5) * .006)) % ch; ctx.beginPath(); ctx.arc(x, y, 1 + i % 3 * .6, 0, 7); ctx.fill(); } }
+    else if (w === "wind" || w === "wolken") { ctx.strokeStyle = `rgba(190,220,245,${w === "wind" ? .28 : .12})`; ctx.lineWidth = w === "wind" ? 1.2 : 16; ctx.lineCap = "round"; for (let i = 0; i < 9; i++) { const v = w === "wind" ? .22 : .012, x = (i * 211 + t * v * (1 + i % 3 * .4)) % (cw + 240) - 180, y = ch * ((i * .37) % (w === "wind" ? 1 : .35)) + 12; ctx.beginPath(); ctx.moveTo(x, y); ctx.bezierCurveTo(x + 40, y - 9, x + 80, y + 9, x + 130, y); ctx.stroke(); } }
+    else if (w === "regenbogen") ["#ff5c7a", "#ff9f43", "#ffd166", "#7cf29a", "#4fc3f7", "#b48cff"].forEach((c, i) => { ctx.strokeStyle = hex(c, "44"); ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(cw / 2, ch * .95, Math.min(cw * .48, ch * .85) - i * 7, Math.PI, 0); ctx.stroke(); });
+    ctx.restore();
+  }
+  /* Nacht, Licht aus, Stromausfall: das Hologramm wird dunkler (vor Beschriftung am Kopf) */
+  function dunkler(ctx, cw, ch, W) { const a = W.strom === false ? .5 : { aus: .5, nacht: .34, abend: .14 }[W.licht] || 0; if (a) { ctx.fillStyle = `rgba(2,3,16,${a})`; ctx.fillRect(0, 0, cw, ch); } }
+  function lageZ(ctx, W, x, y) { const t = [W.wetter && W.wetter !== "sonne" && WETTERB[W.wetter], FESTB[W.fest], W.strom === false && "🔌 Stromausfall"].filter(Boolean).join(" "); if (t) { ctx.font = "15px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillStyle = "#e9f6ff"; ctx.fillText(t, x, y); } }
   const beben = st => st.note && st.note.art === "gott" && st.note.beben && st.T - st.note.t < 10;
   function scan(ctx, cw, ch) { ctx.fillStyle = "rgba(0,0,0,.2)"; for (let y = 0; y < ch; y += 3) ctx.fillRect(0, y, cw, 1); }
   const frei = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];     // zwei Rechtecke überlappen
@@ -31551,16 +31553,17 @@ const SIMS = (() => {
     const S0 = setup(cv); if (!S0 || !L.welt) return; const { ctx, cw, ch } = S0;
     const Wd = o.editor ? L.welt : simWeltAt(L.welt, st.T), side = Wd.art === "seite", WW = Wd.w, HH = Wd.h, small = cw < 360;
     if (beben(st)) ctx.translate((Math.random() - .5) * 7, (Math.random() - .5) * 5);
-    const Z = o.editor ? 1 : (o.zoom2 || 1), k = Math.min((cw - 16) / WW, (ch - 16) / HH) * Z;
-    let ox = (cw - WW * k) / 2, oy = (ch - HH * k) / 2;
+    const aw = cw - (o.panel || 0), ah = Math.max(120, ch - (o.deckt || 0)), Z = o.editor ? 1 : (o.zoom2 || 1), k = Math.min((aw - 16) / WW, (ah - 16) / HH) * Z;      // aw, ah: was neben einem offenen Feld frei bleibt
+    let ox = (aw - WW * k) / 2, oy = (ah - HH * k) / 2;
     const fp = P3(st.pos), mitte = o.editor ? null : o.folgen && !o.nofig ? [fp[0], side ? fp[2] + 1 : fp[1]] : o.pan2 || null;    // [x, y] (von der Seite: [x, Höhe])
-    if (mitte) { ox = cw / 2 - mitte[0] * k; oy = side ? ch / 2 - (HH - mitte[1]) * k : ch / 2 - mitte[1] * k; }
+    if (mitte) { ox = aw / 2 - mitte[0] * k; oy = side ? ah / 2 - (HH - mitte[1]) * k : ah / 2 - mitte[1] * k; }
     const X = x => ox + x * k, Y = side ? z => oy + (HH - z) * k : y => oy + y * k;
-    const view = { d2w: (dx, dy) => [dx / k, side ? -dy / k : dy / k], s2w: (sx, sy) => [(sx - ox) / k, side ? HH - (sy - oy) / k : (sy - oy) / k], WX: WW, WY: HH, hits: [], side };
-    view.mitte = mitte || view.s2w(cw / 2, ch / 2);
+    const view = { d2w: (dx, dy) => [dx / k, side ? -dy / k : dy / k], s2w: (sx, sy) => [(sx - ox) / k, side ? HH - (sy - oy) / k : (sy - oy) / k], WX: WW, WY: HH, hits: [], side, cx: aw / 2, cy: ah / 2 };
+    view.mitte = mitte || view.s2w(aw / 2, ah / 2);
     if (!o.editor) cv._v = view;
     const PP = p => { p = P3(p); return [X(p[0]), side ? Y(p[2]) : Y(p[1])]; };
-    holoBg(ctx, cw, ch);
+    holoBg(ctx, cw, ch); if (!o.editor) wetterHinten(ctx, cw, ch, Wd);
+    if (Wd.boden && !side) { ctx.fillStyle = hex(Wd.boden, "1c"); ctx.fillRect(ox, oy, WW * k, HH * k); }
     const step = o.editor && k >= 5 ? 1 : k >= 9 ? 1 : k >= 4.5 ? 2 : k >= 2.2 ? 4 : 8;
     ctx.strokeStyle = o.editor ? "rgba(0,200,255,.13)" : "rgba(0,200,255,.08)"; ctx.lineWidth = 1; ctx.beginPath();
     for (let x = 0; x <= WW; x += step) { ctx.moveTo(X(x), oy); ctx.lineTo(X(x), oy + HH * k); }
@@ -31644,12 +31647,15 @@ const SIMS = (() => {
       ctx.font = "600 9.5px ui-monospace, monospace"; ctx.fillStyle = m.col; ctx.textBaseline = "bottom"; const t = (m.name || "").toUpperCase(), tw = ctx.measureText(t).width; ctx.fillText(t, top[0] - tw / 2, top[1] - 4); }
     const kat = (KAT[(e || {}).kat] || KAT.warten)[0], rr = Math.max(5, k * .42);
     if (st.walk && e && !side && !o.nofig) { const [a, b] = PP(e.pos), [px, py] = PP(st.pos); ctx.setLineDash([3, 4]); ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(a, b); ctx.stroke(); ctx.setLineDash([]); }
-    const head = o.nofig ? [0, 0] : fig(st.pos, kat, rr, !!st.tot);
+    const weg = versteckt(st), head = o.nofig || weg ? PP(st.pos) : fig(st.pos, kat, rr, !!st.tot);
+    if (!o.editor && !o.nofig) dunkler(ctx, cw, ch, Wd);
     if (e && !st.walk && !st.tot && !o.nofig && ARBEIT.has(e.aktion)) { const d = Wd.dinge.find(x => x.id === e.objekt);
       const p = d ? [X(d.x + d.b / 2), side ? Y((d.z || 0) + (d.hoehe || 1) * .6) : Y(d.y + d.t / 2)] : head; wirkung(ctx, p[0], p[1], e.aktion, Math.max(12, k * 1.1), d && d.farbe); }
-    if (!o.nofig && o.bubble !== false && e && e.gedanke && !st.walk && !st.tot) bubble(ctx, head[0], head[1] - 4, e.gedanke, cw, small, st.note ? 36 : 4);
+    if (!o.nofig && !o.editor) pflegeZ(ctx, cv, cw, ch, L, st, o, Wd, head, PP, k, small, view, (b, k2) => { const [x, y] = PP(b.p); if (b.art === "tier") tierZ(ctx, x, side ? y - k2 * .5 : y, k2, b.bild, b.name, small); else { const top = fig(b.p, "#ffd166", Math.max(4, k * .32), false); if (!small) schild(ctx, b.name, top[0], top[1] - 10, true); } });
+    if (!o.nofig && o.bubble !== false && o.gedanken !== false && e && e.gedanke && !st.walk && !st.tot && !weg && !(e.laut || schlaeft(st))) bubble(ctx, head[0], head[1] - 4, e.gedanke, cw, small, st.note ? 36 : 4);
+    if (!o.nofig && !o.editor) { lageZ(ctx, Wd, 8, 24); cv._griff(); }
     if (!small) { const t = `${WW} × ${HH} · ${side ? "VON DER SEITE" : Wd.art === "raum" ? "3D-WELT VON OBEN" : "VON OBEN"}${Z > 1.05 ? ` · ${Z.toFixed(1).replace(".0", "")}×` : ""}`; ctx.font = "600 10px ui-monospace, monospace"; ctx.fillStyle = "#5fe1ff";
-      if (ox > ctx.measureText(t).width + 16) { ctx.textBaseline = "top"; ctx.fillText(t, 8, 8); } else if (ch - oy - HH * k > 14) { ctx.textBaseline = "bottom"; ctx.fillText(t, ox, ch - 2); } }
+      if (ox > ctx.measureText(t).width + 16) { ctx.textBaseline = "top"; ctx.fillText(t, 8, 8); } else if (ah - oy - HH * k > 14) { ctx.textBaseline = "bottom"; ctx.fillText(t, ox, ah - 2); } }
     rain(ctx, cw, ch, st);
     gottFx(ctx, cw, ch, st, PP);
     scan(ctx, cw, ch);
@@ -32105,17 +32111,17 @@ const SIMS = (() => {
     const raw = (x, y, z) => { const cx = x - WX / 2, cy = y - WY / 2, rx = cx * ca - cy * sa, ry = cx * sa + cy * ca; return [(rx - ry) * .866, (rx + ry) * .5 - z]; };
     const bb = [0, WX].flatMap(x => [0, WY].flatMap(y => [0, top].map(z => raw(x, y, z))));
     const bx0 = Math.min(...bb.map(p => p[0])), bx1 = Math.max(...bb.map(p => p[0])), by0 = Math.min(...bb.map(p => p[1])), by1 = Math.max(...bb.map(p => p[1]));
-    const k = Math.min((cw - 24) / (bx1 - bx0), (ch - 40) / (by1 - by0)) * Z;
-    let ox = cw / 2 - (bx0 + bx1) / 2 * k, oy = ch / 2 + 8 - (by0 + by1) / 2 * k;
+    const aw = cw - (o.panel || 0), ah = Math.max(120, ch - (o.deckt || 0)), k = Math.min((aw - 24) / (bx1 - bx0), (ah - 40) / (by1 - by0)) * Z;
+    let ox = aw / 2 - (bx0 + bx1) / 2 * k, oy = ah / 2 + 8 - (by0 + by1) / 2 * k;
     const fp = P3(st.pos), mitte = o.folgen && !o.nofig ? [fp[0], fp[1], fp[2] + .8] : o.pan3 ? [o.pan3[0], o.pan3[1], 0] : null;
-    if (mitte) { const r0 = raw(...mitte); ox = cw / 2 - r0[0] * k; oy = ch / 2 - r0[1] * k; }
+    if (mitte) { const r0 = raw(...mitte); ox = aw / 2 - r0[0] * k; oy = ah / 2 - r0[1] * k; }
     const P = (x, y, z = 0) => { const cx = x - WX / 2, cy = y - WY / 2, rx = cx * ca - cy * sa, ry = cx * sa + cy * ca; return [ox + (rx - ry) * k * .866, oy + (rx + ry) * k * .5 - z * k, rx + ry]; };
     // Bildschirm -> Boden (für Verschieben, Zoomen zur Maus, Antippen)
     const d2w = (dx, dy) => { const A = dx / (k * .866), Bv = dy / (k * .5), rx = (A + Bv) / 2, ry = (Bv - A) / 2; return [rx * ca + ry * sa, -rx * sa + ry * ca]; };
     const s2w = (sx, sy) => { const w = d2w(sx - ox, sy - oy); return [w[0] + WX / 2, w[1] + WY / 2]; };
-    const view = { d2w, s2w, mitte: mitte ? mitte.slice(0, 2) : s2w(cw / 2, ch / 2), WX, WY, hits: [] };
+    const view = { d2w, s2w, mitte: mitte ? mitte.slice(0, 2) : s2w(aw / 2, ah / 2), WX, WY, hits: [], cx: aw / 2, cy: ah / 2 };
     cv._v = view;
-    holoBg(ctx, cw, ch);
+    holoBg(ctx, cw, ch); if (!o.editor) wetterHinten(ctx, cw, ch, Wd);
     const line = (p, q, col, w = 1) => { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); };
     const step = k >= 9 ? 1 : k >= 4.5 ? 2 : k >= 2.2 ? 4 : 8;
     ctx.strokeStyle = "rgba(0,200,255,.16)"; ctx.lineWidth = 1; ctx.beginPath();
@@ -32135,6 +32141,7 @@ const SIMS = (() => {
     for (const d of Wd.dinge) { const f = o.editor ? 0 : abbF(st, d); for (const p of parts3d(d)) items.push({ ...p, on: e && e.objekt === d.id, d, abb: f }); }
     // Blöcke aus dem Welt-Designer: Böden/Wasser flach, Wände (und von der Seite alle festen Blöcke) als Kästen
     const flat = (x, y, b, t, z, col, a) => { const q = [[x, y], [x + b, y], [x + b, y + t], [x, y + t]].map(v => P(v[0], v[1], z)); ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fillStyle = hex(col, a); ctx.fill(); };
+    if (Wd.boden && !side) flat(0, 0, WX, WY, 0, Wd.boden, "1c");
     const BD = { n: "", plattform: false };
     for (const [x, y, n, typ, hh, m] of runs(Wd)) {
       const c = BLK[typ] || "#888";
@@ -32146,7 +32153,9 @@ const SIMS = (() => {
     }
     const figs = [];
     for (const m of others(L)) { if (!m.L.akt.length && !m.L.start) continue; const s2 = stateAt(m.L, st.T); figs.push({ fig: 1, p: s2.pos, col: m.col, name: m.name, dead: !!s2.tot }); }
-    if (!o.nofig) figs.push({ fig: 1, self: 1, p: st.pos, col: (KAT[(e || {}).kat] || KAT.warten)[0], dead: !!st.tot });
+    const weg = versteckt(st), mit = o.nofig || o.editor ? [] : begleiter(cv, Wd, st, o.sid, k);
+    for (const b of mit) figs.push({ fig: 1, p: b.p, col: "#ffd166", name: b.name, tier: b.art === "tier" ? b : null });
+    if (!o.nofig && !weg) figs.push({ fig: 1, self: 1, p: st.pos, col: (KAT[(e || {}).kat] || KAT.warten)[0], dead: !!st.tot });
     for (const f of figs) items.push({ ...f, x: f.p[0], y: f.p[1], z: f.p[2] });
     const key = p => p.fig || p.sph || p.cyl || p.cone ? P(p.x, p.y, p.z)[2] + .3 : p.deko === "feuer" || p.deko === "rauch" ? P(p.x + p.b / 2, p.y + p.t / 2, p.z)[2] + 1.5 : p.deko && !p.senk ? P(p.x + p.b / 2, p.y + p.t / 2, p.z)[2] - 2 : P(p.x + p.b / 2, p.y + p.t / 2, p.z)[2] + p.z * .12;
     items.sort((u, v) => key(u) - key(v));
@@ -32190,6 +32199,7 @@ const SIMS = (() => {
     for (let it of items) {
       if (it.fig) {
         const g = P(it.x, it.y, it.z), col = it.dead ? "#666666" : it.col;
+        if (it.tier) { tierZ(ctx, g[0], g[1] - k * .35, k, it.tier.bild, it.name, small); continue; }
         ctx.strokeStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 14; ctx.lineWidth = 1.6;
         if (!it.dead) [.5, .9].forEach((r, i) => { ctx.globalAlpha = 1 - i * .5; ctx.beginPath(); ctx.ellipse(g[0], g[1], k * r, k * r * .5, 0, 0, 7); ctx.stroke(); });
         ctx.globalAlpha = 1;
@@ -32247,17 +32257,30 @@ const SIMS = (() => {
         }
       }
     }
+    if (!o.nofig && !o.editor) dunkler(ctx, cw, ch, Wd);
     if (e && !st.walk && !st.tot && !o.nofig && ARBEIT.has(e.aktion)) { const d = Wd.dinge.find(x => x.id === e.objekt), p = d ? P(d.x + d.b / 2, d.y + d.t / 2, (d.z || 0) + Math.min(d.hoehe || 1, 2) * .6) : head || P(...P3(st.pos));
       wirkung(ctx, p[0], p[1], e.aktion, Math.max(14, k * 1.2), d && d.farbe); }
     if (st.gefahr && !st.tot) { const gp = P3(st.gefahr.pos || st.pos), g = P(gp[0], gp[1], gp[2]), pul = 1 + .25 * Math.sin(performance.now() / 180);
       ctx.shadowColor = "#ff4d4d"; ctx.shadowBlur = 16; ctx.strokeStyle = "#ff5c5c"; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(g[0], g[1], k * 1.6 * pul, k * .8 * pul, 0, 0, 7); ctx.stroke(); ctx.shadowBlur = 0;
       ctx.font = "700 10px ui-monospace, monospace"; ctx.fillStyle = "#ff8080"; ctx.textBaseline = "top"; ctx.fillText("⚠ " + ({ tier: "TIER", feuer: "FEUER", sturm: "UNWETTER" }[st.gefahr.gefahr] || "GEFAHR"), g[0] + 10, g[1] + 6); }
-    if (!small) { ctx.font = "600 10px ui-monospace, monospace"; ctx.fillStyle = "#5fe1ff"; ctx.textBaseline = "bottom"; ctx.fillText(`${WX} × ${side ? Wd.h : WY}${Wd.art === "raum" ? " × " + HZ : ""} · ${side ? "SEITEN-WELT" : Wd.art === "raum" ? "3D-WELT" : "FLACHE WELT"}${Z > 1.05 ? ` · ${Z.toFixed(1).replace(".0", "")}×` : ""}`, 8, ch - 6); }
+    if (!small) { ctx.font = "600 10px ui-monospace, monospace"; ctx.fillStyle = "#5fe1ff"; ctx.textBaseline = "bottom"; ctx.fillText(`${WX} × ${side ? Wd.h : WY}${Wd.art === "raum" ? " × " + HZ : ""} · ${side ? "SEITEN-WELT" : Wd.art === "raum" ? "3D-WELT" : "FLACHE WELT"}${Z > 1.05 ? ` · ${Z.toFixed(1).replace(".0", "")}×` : ""}`, 8, ah - 6); }
     rain(ctx, cw, ch, st);
     gottFx(ctx, cw, ch, st, p => { const g = P(...P3(p)); return [g[0], g[1]]; });
     scan(ctx, cw, ch);
-    if (o.bubble !== false && e && e.gedanke && !st.walk && head && !st.tot) bubble(ctx, head[0], head[1] - 4, e.gedanke, cw, small, st.note ? 36 : 4);
+    if (!o.nofig && !o.editor) { const PG = p => { const g = P(...P3(p)); return [g[0], g[1]]; }; pflegeZ(ctx, cv, cw, ch, L, st, o, Wd, head || PG(st.pos), PG, k, small, view, null); lageZ(ctx, Wd, 8, 8); }
+    if (o.bubble !== false && o.gedanken !== false && e && e.gedanke && !st.walk && head && !st.tot && !e.laut && !schlaeft(st)) bubble(ctx, head[0], head[1] - 4, e.gedanke, cw, small, st.note ? 36 : 4);
+    if (!o.nofig && !o.editor) cv._griff();
     banner(ctx, cw, st);
+  }
+
+  /* Alles vom Pflegen, was am Hologramm hängt (2D und 3D): Begleiter (2D), Kleidung, Kopf-Zeichen, Licht-Zeichen, Antippen der Figuren */
+  function pflegeZ(ctx, cv, cw, ch, L, st, o, W, head, PP, k, small, view, mitZ) {
+    const c = o.karte || {}, X = (c.pflege || {}).leben || {}, weg = versteckt(st), mini = ch < 200 || cw < 260;
+    if (mitZ) for (const b of begleiter(cv, W, st, o.sid, k)) mitZ(b, k);
+    if (!weg) { if (!mini && !st.tot) kleidZ(ctx, W, o.sid, head, k); view.hits.push({ x: head[0], y: head[1] + k * .5, r: Math.max(16, k * .9), figur: { selbst: true, id: o.sid } }); }
+    for (const m of others(L)) if (m.L.akt.length || m.L.start) { const p = PP(stateAt(m.L, st.T).pos); view.hits.push({ x: p[0], y: p[1], r: Math.max(16, k * .9), figur: { id: m.id } }); }
+    amKopf(ctx, cw, L, st, head, { holo: true, small, mini, weg, schlaf: schlaeft(st), gefuehl: o.zr ? "" : X.krank ? "🤒" : (X.gefuehl || {}).bild });
+    cv._griff = () => griff(ctx, cv, cw, ch, L, st, o.sid, weg ? null : head, PP, k);      // zuletzt, damit keine Gedankenblase darüber liegt
   }
 
   /* ---------- Zeitleiste (Farben je Kategorie, Marken für Befehle/Ereignisse) ---------- */
@@ -32273,38 +32296,35 @@ const SIMS = (() => {
     const x = X(T); ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.moveTo(x - 5, 0); ctx.lineTo(x + 5, 0); ctx.lineTo(x, 6); ctx.fill(); ctx.fillRect(x - .75, 0, 1.5, ch);
   }
 
-  /* ---------- Ansicht „Haus“: festes 3D wie ein Puppenhaus (Modul PUPPE), Beschriftung wie in den anderen Ansichten ---------- */
+  /* ---------- Modus „Realistisch“: festes 3D mit Möbeln, Licht und Schatten (Modul PUPPE), Beschriftung wie in den anderen Ansichten ---------- */
   function drawHaus(cv, L, st, o) {
     const S0 = setup(cv); if (!S0 || !L.welt) return; const { ctx, cw, ch } = S0, W = simWeltAt(L.welt, st.T), small = cw < 360, mini = ch < 240 || cw < 330;      // mini (Monitorwand): nur das Zimmer, so groß wie möglich
     const c = o.karte || {}, figs = [{ id: o.sid, nr: c.nr || 1, st, selbst: true, name: c.name, krank: !o.zr && ((c.pflege || {}).leben || {}).krank }];
     for (const m of others(L)) if (m.L.akt.length || m.L.start) figs.push({ id: m.id, nr: m.nr || 2, st: stateAt(m.L, st.T), name: m.name });
-    let hand = null; for (let i = L.note.length - 1; i >= 0; i--) { const n = L.note[i]; if (n.t > st.T) continue; if (st.T - n.t > 60) break; if (n.hand) { hand = n; break; } }
+    const hand = letzteNote(L, st.T, 60, n => n.hand);
     const f0 = P3(st.pos), zf = o.folgen ? [f0[0], f0[1], 1] : o.panH ? [o.panH[0], o.panH[1], 1.2] : null;
-    let R = null; try { R = PUPPE.draw(cv, ctx, cw, ch, W, st, { ...o, ...(mini ? { pfleger: "aus" } : {}), zielH: zf, rechts: o.panel || 0, knapp: o.deckt > 0, unten: o.deckt > 0 ? -1 + 2 * Math.min(.62, o.deckt / ch) : mini || o.zr || !(((c.pflege || {}).zeichen || []).length + ((c.pflege || {}).wuensche || []).length) ? -.94 : -1 + 2 * Math.min(.3, (cw < 480 ? 104 : 66) / ch) }, { sid: o.sid, figs, parts3d, polyFaces, hand, offen: (((c.pflege || {}).zeichen) || []).length > 0, klein: cw < 200 }); } catch (e) { if (!cv._phF) { cv._phF = 1; console.warn("[Puppenhaus]", e); } }
+    let R = null; try { R = PUPPE.draw(cv, ctx, cw, ch, W, st, { ...o, zielH: zf, rechts: o.panel || 0, unten: o.deckt > 0 ? -1 + 2 * Math.min(.62, o.deckt / ch) : mini || o.zr || !(((c.pflege || {}).zeichen || []).length + ((c.pflege || {}).wuensche || []).length) ? -.94 : -1 + 2 * Math.min(.3, (cw < 480 ? 104 : 66) / ch) }, { sid: o.sid, figs, parts3d, polyFaces, hand }); } catch (e) { if (!cv._phF) { cv._phF = 1; console.warn("[Realistisch]", e); } }
     if (!R) return draw3d(cv, L, st, o);       // Gerät ohne WebGL2: Hologramm
     const ich = R.figs.find(f => f.selbst), e = st.e; cv._v = R.view;
     for (const f of R.figs) if (!f.F.versteckt) R.view.hits.push({ x: f.kopf[0], y: f.kopf[1] + 22, r: 26, figur: f });
-    const Le = (c.pflege || {}).leben, namen = [...(figs.length > 1 ? R.figs.filter(f => !f.F.versteckt) : []), ...(R.gast ? [R.gast] : [])]; if (!small) for (const f of namen) { ctx.font = "600 11px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.fillStyle = "rgba(0,0,0,.55)"; const w = ctx.measureText(f.name || "").width + 10; ctx.beginPath(); ctx.roundRect(f.kopf[0] - w / 2, f.kopf[1] - 18, w, 15, 7); ctx.fill(); ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(f.name || "", f.kopf[0], f.kopf[1] - 10); ctx.textAlign = "left"; }
-    if (ich.F.schlaf && !st.tot) { ctx.fillStyle = "#e9f0ff"; for (let i = 0; i < 3; i++) { const q = (performance.now() / 2600 + i / 3) % 1; ctx.globalAlpha = 1 - q; ctx.font = `700 ${10 + q * 12}px system-ui, sans-serif`; ctx.fillText("z", ich.kopf[0] + 8 + q * 22, ich.kopf[1] - q * 34); } ctx.globalAlpha = 1; }
-    /* Traumblase, gesprochene Wörter und ein kleines Gefühlsbild am Kopf */
-    if (ich.F.schlaf && !st.tot && !mini) { let tr = ""; for (let i = L.note.length - 1; i >= 0; i--) { const n = L.note[i]; if (n.t > st.T) continue; if (st.T - n.t > 420) break; if (n.traum) { tr = n.traum; break; } }
-      if (tr) { const x = Math.min(cw - 40, ich.kopf[0] + 54), y = Math.max(34, ich.kopf[1] - 40 + Math.sin(performance.now() / 900) * 3); ctx.fillStyle = "rgba(240,244,255,.9)"; ctx.beginPath(); ctx.ellipse(x, y, 27, 20, 0, 0, 7); ctx.fill(); for (const [a, b, r] of [[-26, 19, 5], [-36, 27, 3]]) { ctx.beginPath(); ctx.arc(x + a, y + b, r, 0, 7); ctx.fill(); } ctx.font = "22px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#222"; ctx.fillText(tr, x, y + 1); ctx.textAlign = "left"; } }
-    if (!ich.F.versteckt && e && e.laut && !st.walk && !mini) { ctx.font = `700 ${small ? 13 : 16}px system-ui, sans-serif`; const w = ctx.measureText(e.laut).width + 18, x = Math.max(4, Math.min(cw - w - 4, ich.kopf[0] + 20)), y = Math.max(4, ich.kopf[1] - 4); ctx.fillStyle = "#fffdf5"; ctx.beginPath(); ctx.roundRect(x, y, w, 25, 12); ctx.fill(); ctx.beginPath(); ctx.moveTo(x + 7, y + 18); ctx.lineTo(x - 5, y + 30); ctx.lineTo(x + 17, y + 24); ctx.fill(); ctx.fillStyle = "#2c211b"; ctx.textBaseline = "middle"; ctx.fillText(e.laut, x + 9, y + 13.5); }
-    if (!ich.F.versteckt && !ich.F.schlaf && !o.zr && !mini && Le && Le.gefuehl && Le.gefuehl.bild) { ctx.font = `${small ? 14 : 17}px system-ui, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#222"; ctx.fillText(Le.gefuehl.bild, ich.kopf[0] - 24, ich.kopf[1] + 10); ctx.textAlign = "left"; }
+    const Le = (c.pflege || {}).leben, namen = [...(figs.length > 1 ? R.figs.filter(f => !f.F.versteckt) : []), ...(R.gast ? [R.gast] : [])]; if (!small) for (const f of namen) schild(ctx, f.name || "", f.kopf[0], f.kopf[1] - 10);
+    amKopf(ctx, cw, L, st, ich.kopf, { small, mini, weg: ich.F.versteckt, schlaf: ich.F.schlaf, gefuehl: !o.zr && Le && Le.gefuehl && Le.gefuehl.bild });
     rain(ctx, cw, ch, st); gottFx(ctx, cw, ch, st, p => { const g = R.view.pj(...P3(p)); return [g[0], g[1]]; });
     if (o.gedanken !== false && !mini && e && e.gedanke && !st.walk && !st.tot && !ich.F.schlaf && !ich.F.versteckt) bubble(ctx, ich.kopf[0], ich.kopf[1] - 2, e.gedanke, cw, small, st.note ? 36 : 4);
     if (o.zr || !(st.note && /^(zeichen|wunsch)$/.test(st.note.art))) banner(ctx, cw, st);      // live steht das Zeichen schon unten mit den Deutungen
+    griff(ctx, cv, cw, ch, L, st, o.sid, ich.F.versteckt ? null : ich.kopf, p => R.view.pj(...P3(p)), 26);
   }
 
   /* ---------- Fenster je Simulation ---------- */
   function win(W, body, d) {
     d.ansicht = d.ansicht || "2d"; d.speed = d.speed || 60;
+    if (!d.rl) { d.rl = 1; if (d.ansicht === "haus" && !d.neuH) d.ansicht = "3d"; } delete d.neuH;      // früher ging „Haus“ von selbst auf: einmal zurück zum Hologramm, „Realistisch“ nur noch auf Wunsch
     body.innerHTML = `<div class="smw">
-      <div class="smw-bar"><span class="smw-seg" data-g="ansicht"><button data-v="2d">2D</button><button data-v="3d">3D</button><button data-v="haus" title="Puppenhaus: festes Zimmer auf dem Tisch, du bist der große Pfleger">Haus</button><button data-v="text">Text</button></span>
+      <div class="smw-bar"><span class="smw-seg" data-g="ansicht"><button data-v="2d">2D</button><button data-v="3d">3D</button><button data-v="haus" title="Realistisch: Möbel, Figur und Licht wie echt statt Hologramm">Realistisch</button><button data-v="text">Text</button></span>
         <span class="smw-seg" data-g="modus"><button data-v="live">Live</button><button data-v="zr">Zeitraffer</button></span>
         <span class="smw-st"></span><span class="sp"></span>
         <span class="smw-tog"><button class="smw-b" data-t="waerme" title="Wärmekarte: wo die KI viel Zeit verbringt (an/aus)">Wärme</button><button class="smw-b" data-t="weg" title="Laufweg mit Uhrzeiten (an/aus)">Weg</button></span>
-        <button class="smw-b smw-pb" data-s="pflege" title="Pfleger sein: anbieten, deuten, geben, Licht, Fernseher, mitspielen">🖐<span class="smw-lt"> Pflegen</span></button>
+        <button class="smw-b smw-pb" data-s="pflege" title="Pflegen: anbieten, deuten, geben, Licht, Fernseher, mitspielen">🖐<span class="smw-lt"> Pflegen</span></button>
         <button class="smw-b smw-gb" data-s="gott" title="Gott-Modus: von oben eingreifen (wegnehmen, anzünden, Blitz, Regen, schenken …) und Rucksack bearbeiten">⚡<span class="smw-lt"> Gott</span></button>
         <button class="smw-b" data-s="pause" title="Pausieren / weiter">⏸</button><button class="smw-b" data-s="main" title="In der Monitorwand groß in die Mitte">Groß</button>
         <button class="smw-b" data-s="list" title="Alle Simulationen">☰</button></div>
@@ -32329,7 +32349,7 @@ const SIMS = (() => {
     }
     async function loadCard() {
       try { const c = await (await fetch(`/j/sim/${d.sid}`, { cache: "no-store" })).json(); if (c.fehler) return; V.card = c; V.ct = performance.now(); if (!L.welt) L.welt = c.welt_def;
-        if (!d.aw) { d.aw = 1; if (c.haus && c.art !== "seite") { d.ansicht = "haus"; seg(); } }
+        if (!d.aw) { d.aw = 1; if (c.haus && c.art !== "seite") { d.ansicht = "3d"; seg(); } }
         if (d.title !== c.name) { d.title = c.name; SHOW.retitle(W.id); } } catch { }
     }
     const liveT = () => { const c = V.card; if (!c) return L.tEnd; let t = c.t; if (c.status === "laeuft" && !c.denkt) { t += (performance.now() - V.ct) / 1000 * (RATE[c.tempo] ?? 1); t = Math.min(t, (c.figur || {}).bis ?? t); } return Math.max(0, t); };
@@ -32342,7 +32362,7 @@ const SIMS = (() => {
       $b('[data-s="main"]').hidden = !d.wall; $b('[data-s="play"]').textContent = V.play ? "⏸" : "▶";
       const gottOk = !d.zr && !(V.card && V.card.status === "fertig"); $b(".smw-gb").hidden = !gottOk; $b(".smw-gb").classList.toggle("on", !$b(".smw-gott").hidden);
       if (!gottOk) { $b(".smw-gott").hidden = true; $b(".smw-ziel").hidden = true; V.ziel = null; }
-      { const c0 = V.card || {}, pfl = gottOk && c0.art !== "seite"; $b(".smw-pb").hidden = !pfl; if (!pfl) $b(".smw-ph").hidden = true; $b(".smw-pb").classList.toggle("on", !$b(".smw-ph").hidden);
+      { const c0 = V.card || {}, pfl = gottOk; $b(".smw-pb").hidden = !pfl; if (!pfl) $b(".smw-ph").hidden = true; $b(".smw-pb").classList.toggle("on", !$b(".smw-ph").hidden);
         $b('[data-v="haus"]').hidden = c0.art === "seite"; if (c0.art === "seite" && d.ansicht === "haus") d.ansicht = "3d"; zeichenUi(); }
       $b(".smw-tog").hidden = d.ansicht !== "2d";
       $b(".smw-zoom").hidden = d.ansicht === "text"; if (d.ansicht === "text") $b(".smw-pick").hidden = true;
@@ -32384,7 +32404,7 @@ const SIMS = (() => {
       const st = stateAt(L, V.T);
       /* Live: Meldungen oben verschwinden nach 12 echten Sekunden, auch wenn die Sim-Uhr steht (KI denkt nach) */
       if (!d.zr && st.note) { const n = st.note; n._seen = n._seen || now; if (now - n._seen > 12000) st.note = null; }
-      if (d.ansicht === "text") text(V.T); else (d.ansicht === "haus" ? drawHaus : d.ansicht === "3d" ? draw3d : draw2d)(cv, L, st, d.ansicht === "haus" ? { ...d, karte: V.card, panel: box.classList.contains("breit") && !phEl.hidden ? 370 : 0, deckt: !box.classList.contains("breit") && !phEl.hidden ? phEl.offsetHeight + 8 : 0 } : d);
+      if (d.ansicht === "text") text(V.T); else (d.ansicht === "haus" ? drawHaus : d.ansicht === "3d" ? draw3d : draw2d)(cv, L, st, { ...d, karte: V.card, panel: box.classList.contains("breit") && !phEl.hidden ? 370 : 0, deckt: !box.classList.contains("breit") && !phEl.hidden ? phEl.offsetHeight + 8 : d.ansicht !== "haus" && !zeiEl.hidden ? zeiEl.offsetHeight + 12 : 0 });
       if (d.zr) { const t1 = tMax(); scrub.max = t1; if (document.activeElement !== scrub) scrub.value = V.T; drawStrip(strip, L, V.T, 0, t1); $b(".smw-tt").textContent = `${clock(V.T)} / ${dauer(t1)}`; }
       if (!V.infoT || now - V.infoT > (d.zr && V.play ? 60 : 250)) { V.infoT = now; info(st); }
     }
@@ -32402,7 +32422,7 @@ const SIMS = (() => {
         if (!P0.hidden && V.gtab === tab) { P0.hidden = true; } else { V.gtab = tab; P0.hidden = false; $b(".smw-pick").hidden = $b(".smw-ph").hidden = true; gottUi(true); } seg(); }
       else if (s === "pflege") { const P0 = $b(".smw-ph"); P0.hidden = !P0.hidden; if (!P0.hidden) { $b(".smw-gott").hidden = $b(".smw-pick").hidden = true; pflegeUi(true); } seg(); }
     });
-    /* ---------- Pfleger sein: Zeichen deuten, anbieten, geben, Zimmer, Heft ---------- */
+    /* ---------- Pflegen: Zeichen deuten, anbieten, geben, Zimmer, Heft ---------- */
     const phEl = $b(".smw-ph"), zeiEl = $b(".smw-zei"); V.teller = new Set();
     const pflege = async (was, x = {}) => { const j = await post({ aktion: "pflege", id: d.sid, was, ...x }); if (!res(j)) return false;
       if (V.card) V.card.pflege = j.pflege; pflegeUi(true); zeichenUi(); await loadCard(); await loadLog(true); pflegeUi(true); seg(); return true; };
@@ -32429,7 +32449,7 @@ const SIMS = (() => {
           ${gl("Fest feiern")}<div class="smw-pc">${X.feste.map(([k, b, n]) => chip("fest", `${b} ${n}`, n, X.fest === k)).join("")}${X.fest ? chip("fest", "Abbauen", "vorbei") : ""}</div>
           ${gl("Wände und Boden")}<div class="smw-pc fl">${[["blau", "#8aabb5"], ["grün", "#9db98a"], ["gelb", "#e3c877"], ["rosa", "#e3a9b5"], ["weiß", "#e9e4d8"], ["lila", "#a794c0"], ["orange", "#dba070"], ["türkis", "#7fb9b4"], ["rot", "#c07a72"], ["grau", "#a9aeb0"]].map(([n, f]) => `<button class="smw-fl" data-pq="wand" data-n="${n}" title="Wand ${n}" aria-label="Wand ${n}" style="--c:${f}"></button>`).join("")}<small>Wand</small></div>
           <div class="smw-pc fl">${[["hell", "#e8dcc0"], ["holz", "#d3ad7c"], ["dunkel", "#9a7350"], ["grau", "#c4c6c4"], ["weiß", "#eeeae0"], ["rot", "#b87862"], ["blau", "#9fb8c4"], ["grün", "#a9bd94"]].map(([n, f]) => `<button class="smw-fl" data-pq="boden" data-n="${n}" title="Boden ${n}" aria-label="Boden ${n}" style="--c:${f}"></button>`).join("")}<small>Boden</small></div>
-          ${gl("Wetter vor dem Fenster")}<div class="smw-pc">${X.wetter_alle.map(([k, b, n]) => chip("wetter", `${b} ${n}`, k, X.wetter[0] === k)).join("")}</div>
+          ${gl("Wetter")}<div class="smw-pc">${X.wetter_alle.map(([k, b, n]) => chip("wetter", `${b} ${n}`, k, X.wetter[0] === k)).join("")}</div>
           ${gl("Überraschungen")}<div class="smw-pc">${["aus", "ruhig", "normal", "turbulent"].map(k => chip("erzaehler", k[0].toUpperCase() + k.slice(1), k, X.erzaehler === k)).join("")}</div>
           <div class="smw-pc">${chip("melden", "Aufs Handy melden, wenn sie mich braucht", X.melden ? "aus" : "an", X.melden)}</div>`;
       if (tab === "spiel") { const st = X.spiele, Z = [["gefunden", "gefunden"], ["geraten", "erraten"], ["sie", "Siege für sie"], ["ssp_du", "Schnick: du"], ["ssp_sie", "Schnick: sie"]].filter(([k]) => st[k]).map(([k, n]) => `${n} <b>${st[k]}</b>`).join(" · "), rk = S && S.art !== "ssp" ? S.auswahl.map(a => `<button class="smw-b" data-pq="raten" data-n="${E(a)}"${(S.raus || []).includes(a) ? " disabled" : ""}>${E(a)}</button>`).join("") : "";
@@ -32472,7 +32492,7 @@ const SIMS = (() => {
           <div class="smw-gl">Zimmer</div><div class="smw-gg">${B("putzen", "🧽", "Putzen")}${P.stufe === "karton" ? B("zimmer", "🏠", "Zimmer bauen") : B("raum", "↔", "Vergrößern")}${B("ball", "⚽", "Ball spielen")}${B("mitessen", "🍎", "Zusammen essen")}${P.diorama ? B("einrichten", "📐", "Nach Modell") : ""}</div>
           <div class="smw-gl">Licht</div><div class="smw-pc">${[["auto", "Nach Uhr"], ["tag", "Tag"], ["abend", "Abend"], ["nacht", "Nacht"], ["aus", "Aus"]].map(([k, n]) => `<button data-pl="${k}" class="${P.licht === k ? "on" : ""}">${n}</button>`).join("")}</div>
           ${P.tv ? `<div class="smw-gl">Fernseher</div><div class="smw-pc"><button data-ptv="aus" class="${P.tv.an ? "" : "on"}">Aus</button>${P.kanaele.map((n, i) => `<button data-ptv="${E(n)}" class="${P.tv.an && P.tv.kanal === i ? "on" : ""}">${E(n)}${ic(n)}</button>`).join("")}</div>` : ""}
-          <div class="smw-gl">Ansicht und Hilfe</div><div class="smw-pc">${[["wesen", "Grünes Wesen"], ["jarvis", "Jarvis"], ["haende", "Nur Hände"], ["aus", "Niemand"]].map(([k, n]) => `<button data-pp="${k}" class="${(d.pfleger || "wesen") === k ? "on" : ""}">${n}</button>`).join("")}<button data-pg2="1" class="${d.gedanken !== false ? "on" : ""}" title="Ohne Gedanken musst du wirklich beobachten">Gedanken zeigen</button></div>
+          <div class="smw-gl">Ansicht und Hilfe</div><div class="smw-pc"><button data-pg2="1" class="${d.gedanken !== false ? "on" : ""}" title="Ohne Gedanken musst du wirklich beobachten">Gedanken zeigen</button></div>
           <div class="smw-pr"><button class="smw-b${P.auto ? " go" : ""}" data-pau="1">${P.auto ? "✓ Jarvis pflegt selbst (antippen = ich mache es)" : "Jarvis selbst pflegen lassen"}</button></div>`
         : tab !== "heft" ? lebenUi(tab, P, c) : (P.leben ? lebenUi("heft", P, c) : "") + `<div class="smw-gl">Mag</div><div class="smw-pc lese">${mag.filter(x => x[1].mag > 0).map(([n]) => `<span class="ja">♥ ${E(n)}</span>`).join("") || "<small>noch nichts beobachtet</small>"}</div>
           <div class="smw-gl">Mag nicht</div><div class="smw-pc lese">${mag.filter(x => x[1].mag < 0).map(([n]) => `<span class="nein">✕ ${E(n)}</span>`).join("") || "<small>noch nichts beobachtet</small>"}</div>
@@ -32495,13 +32515,12 @@ const SIMS = (() => {
       if ((b = q("[data-pwn]"))) { b.disabled = true; await pflege("wunsch_nein", { ding: b.dataset.pwn }); return; }
       if (q("[data-px]")) { phEl.hidden = true; seg(); return; }
       if ((b = q("[data-pq]"))) { const w = b.dataset.pq; b.disabled = true; const x = { ...(b.dataset.n ? { name: b.dataset.n } : {}), ...(b.dataset.w ? { wahl: b.dataset.w } : {}) }; await pflege(w, x); b.disabled = false; return; }
-      if ((b = q("[data-pzr]"))) { d.zr = true; if (d.ansicht === "text") d.ansicht = "haus"; V.T = +b.dataset.pzr + .5; V.play = false; phEl.hidden = true; seg(); SHOW.save(); toast("Zeitraffer steht an dieser Stelle. „Live“ bringt dich zurück.", "ok"); return; }
+      if ((b = q("[data-pzr]"))) { d.zr = true; if (d.ansicht === "text") d.ansicht = "3d"; V.T = +b.dataset.pzr + .5; V.play = false; phEl.hidden = true; seg(); SHOW.save(); toast("Zeitraffer steht an dieser Stelle. „Live“ bringt dich zurück.", "ok"); return; }
       if (q("[data-pbild]")) { bildSichern(); return; }
       if ((b = q("[data-pt]"))) { V.ptab = b.dataset.pt; pflegeUi(true); phEl.scrollTop = 0; return; }
       if ((b = q("[data-pe]"))) { const n = b.dataset.pe; if (!V.teller.delete(n)) { if (V.teller.size >= 5) { toast("Auf das Tablett passen fünf Dinge."); return; } V.teller.add(n); } pflegeUi(true); return; }
       if ((b = q("[data-pl]"))) { await pflege("licht", { name: b.dataset.pl }); return; }
       if ((b = q("[data-ptv]"))) { await pflege("tv", { name: b.dataset.ptv }); return; }
-      if ((b = q("[data-pp]"))) { d.pfleger = b.dataset.pp; if (d.ansicht !== "haus") d.ansicht = "haus"; SHOW.save(); seg(); pflegeUi(true); return; }
       if (q("[data-pg2]")) { d.gedanken = d.gedanken === false; SHOW.save(); pflegeUi(true); return; }
       if (q("[data-pau]")) { await pflege("auto", { name: ((V.card || {}).pflege || {}).auto ? "aus" : "an" }); return; }
       if ((b = q("[data-pa]"))) { const w = b.dataset.pa; b.disabled = true; const x = w === "angebot" ? { name: [...V.teller].join(", ") } : {}; if (await pflege(w, x) && w === "angebot") { V.teller.clear(); pflegeUi(true); } b.disabled = false; }
@@ -32584,7 +32603,7 @@ const SIMS = (() => {
     const haus = () => d.ansicht === "haus", ZK = () => haus() ? "zoomH" : d.ansicht === "3d" ? "zoom" : "zoom2", PK = () => haus() ? "panH" : d.ansicht === "3d" ? "pan3" : "pan2", ZMIN = () => haus() ? .6 : d.ansicht === "3d" ? .5 : 1, ZMAX = 14;
     const zoomBy = (f, sx, sy) => {
       const v = cv._v; if (!v) return; const k0 = d[ZK()] || 1, k1 = Math.max(ZMIN(), Math.min(ZMAX, k0 * f)); if (k1 === k0) return;
-      if (!d.folgen) { const r = cv.getBoundingClientRect(), px = sx == null ? r.width / 2 : sx, py = sy == null ? r.height / 2 : sy, w = v.d2w(px - r.width / 2, py - r.height / 2), g = 1 - k0 / k1;
+      if (!d.folgen) { const r = cv.getBoundingClientRect(), px = sx == null ? v.cx ?? r.width / 2 : sx, py = sy == null ? v.cy ?? r.height / 2 : sy, w = v.d2w(px - (v.cx ?? r.width / 2), py - (v.cy ?? r.height / 2)), g = 1 - k0 / k1;
         setPan([v.mitte[0] + w[0] * g, v.mitte[1] + w[1] * g]); }
       d[ZK()] = k1; if (k1 <= ZMIN() + .01 && !d.folgen) setPan(null); zoomUi();
     };
@@ -32645,7 +32664,7 @@ const SIMS = (() => {
       if (x.brennt) teile.push("🔥 brennt");
       if (x.modell) teile.push("Pappmodell: das wünscht sie sich"); if (x.teile) teile.push("Darauf: " + x.teile.join(", "));
       const fest = x.plattform || x.treppe || x.leiter, live = !d.zr && V.card && V.card.status !== "fertig", wasser = /teich|see|pool|wasser|brunnen/i.test(x.n);
-      const wu = live && ((V.card.pflege || {}).wuensche || []).some(w => w.id === x.id), um = live && !x.requisit && !fest && L.welt && L.welt.haus;
+      const wu = live && ((V.card.pflege || {}).wuensche || []).some(w => w.id === x.id), um = live && !x.requisit && !fest && L.welt && (L.welt.haus || V.card.pflege);
       const ga = live ? [wu && ["wunsch", "✓", "Wunsch erfüllen"], um && ["stellen", "↔", "Umstellen"], !fest && ["wegnehmen", "✋", "Wegnehmen"], x.brennt ? ["loeschen", "💧", "Löschen"] : !fest && !wasser && ["anzuenden", "🔥", "Anzünden"], !fest && !wasser && !x.brennt && ["blitz", "⚡", "Blitz"],
         (x.verbrannt || x.stufe < 0 || (x._bau != null && x._bau < 100)) && ["reparieren", "✨", x._bau != null && x._bau < 100 ? "Fertig bauen" : "Heil machen"], ["anmalen", "🎨", "Anmalen"],
         !fest && (x.b || 1) * (x.t || 1) <= 9 && ["einpacken", "🎒", "Einpacken"]].filter(Boolean) : [];
@@ -32691,7 +32710,7 @@ const SIMS = (() => {
     if (ex) { const dd = { ...ex.data, ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== undefined && v !== "")) }, g = ex.el.getBoundingClientRect(); SHOW.close(ex.id, true); return SHOW.open(dd, { g: { x: g.left, y: g.top, w: g.width, h: g.height }, dock: "" }); }
     const d = { type: "sim", sid, title: c ? c.name : "Simulation", ansicht: "2d", speed: 60, ...simAnz() };
     for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "") d[k] = v;
-    if (extra.ansicht) d.aw = 1;
+    if (extra.ansicht) { d.aw = 1; if (extra.ansicht === "haus") d.neuH = 1; }
     return SHOW.open(d, opt);
   }
 
@@ -32715,7 +32734,7 @@ const SIMS = (() => {
 
   /* ---------- Fenster „Simulationen“: Neu, Läuft, Auswertung ---------- */
   const DEF = () => ({ vorlage: "langeweile", anzahl: 4, welt: "zimmer", dinge: "", art: "oben", groesse: 32, spiel: "aus", gemeinsam: false, gehirn: "ki", modell: "", ki_quelle: "lokal",
-    gefuehle: "an", charakter: "neutral", tempo: "normal", dauer: 0, modus: "alle", befehle: "", einzeln: [], plan: [], name: "" });
+    gefuehle: "an", charakter: "neutral", tempo: "normal", dauer: 0, pflege: "aus", modus: "alle", befehle: "", einzeln: [], plan: [], name: "" });
   function ensure() {
     if ($("#sim-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "sim-bg"; bg.hidden = true; bg.dataset.act = "sim-close";
@@ -32749,11 +32768,11 @@ const SIMS = (() => {
   }
   const CHAR = () => Object.keys((S.d || {}).charaktere || { neutral: 1 });
   const fromCommon = i => { const f = S.form, ch = CHAR();
-    return { name: "", welt: f.welt, dinge: f.dinge, art: f.art, groesse: f.groesse, spiel: f.spiel, gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, tempo: f.tempo, befehle: f.befehle,
+    return { name: "", welt: f.welt, dinge: f.dinge, art: f.art, groesse: f.groesse, spiel: f.spiel, gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, tempo: f.tempo, pflege: f.pflege, befehle: f.befehle,
       gefuehle: f.gefuehle === "haelfte" ? (i % 2 === 0 ? "an" : "aus") : f.gefuehle, charakter: f.charakter === "gemischt" ? ch[i % ch.length] : f.charakter }; };
   /* Felder einer Simulation (oben: für alle; unten: je Simulation einzeln) */
   function fields(o, at, einzeln) {
-    const D = S.d || {}, ew = (D.eigene_welten || {})[o.welt], lock = ew ? ` disabled title="${ew.haus ? "gehört fest zum Puppenhaus" : "kommt aus deiner Welt im Welt-Designer"}"` : "";
+    const D = S.d || {}, ew = (D.eigene_welten || {})[o.welt], lock = ew ? ` disabled title="${ew.haus ? "gehört fest zu diesem Zimmer" : "kommt aus deiner Welt im Welt-Designer"}"` : "";
     if (ew) { o.art = ew.art; o.groesse = ew.w; }
     return `<label>Welt<select ${at("welt")}>${opts(D.welten || {}, o.welt)}</select></label>
       <label>Welt-Art<select ${at("art")}${lock}>${opts(D.arten || { oben: "2D von oben", seite: "2D von der Seite", raum: "3D mit Höhe" }, o.art || "oben")}</select></label>
@@ -32765,7 +32784,8 @@ const SIMS = (() => {
       <label>Woher<select ${at("ki_quelle")}>${opts({ lokal: "Lokal auf dem Server (kostenlos)", alle: "Wie Jarvis (auch externe KI, kann kosten)" }, o.ki_quelle)}</select></label>` : ""}
       <label>Gefühlswerte<select ${at("gefuehle")}>${opts(einzeln ? { an: "An", aus: "Aus (KI sieht nur Uhr, Welt, Aufgaben)" } : { an: "An (Energie, Langeweile, Neugier, Stimmung)", aus: "Aus (KI sieht nur Uhr, Welt, Aufgaben)", haelfte: "Hälfte mit, Hälfte ohne" }, o.gefuehle)}</select></label>
       <label>Charakter<select ${at("charakter")}>${opts(einzeln ? (D.charaktere || {}) : { ...(D.charaktere || {}), gemischt: "Gemischt (jede anders)" }, o.charakter)}</select></label>
-      <label>Tempo<select ${at("tempo")}>${opts(D.tempi || {}, o.tempo)}</select></label>`;
+      <label>Tempo<select ${at("tempo")}>${opts(D.tempi || {}, o.tempo)}</select></label>
+      <label title="Pflegen kannst du in jeder Welt. „Aus“ heißt: erst, wenn du dich das erste Mal kümmerst.">Pflegen<select ${at("pflege")}${ew && ew.haus ? " disabled" : ""}>${opts({ an: "An (zeigt Zeichen, Gefühle, Wünsche)", aus: "Aus (für ungestörte Versuche)" }, ew && ew.haus ? "an" : o.pflege || "aus")}</select></label>`;
   }
   function rNeu(B) {
     const f = S.form, D = S.d || {}, frei = Math.max(0, (D.max || 32) - running().length);
@@ -32801,7 +32821,7 @@ const SIMS = (() => {
         <p class="hint">Während eine KI auf ihr Modell wartet, steht ihre eigene Uhr. So bleiben die Simulationen vergleichbar.</p></details>`;
   }
   function vorlage(k) {
-    const f = S.form, v = ((S.d || {}).vorlagen || {})[k]; f.vorlage = k;
+    const f = S.form, v = ((S.d || {}).vorlagen || {})[k]; f.vorlage = k; f.pflege = v ? v.pflege || "aus" : "an";
     if (!v) return;
     f.befehle = v.befehl || ""; f.plan = (v.plan || []).map(p => ({ wert: p.nach_min % 60 ? p.nach_min : p.nach_min / 60, einheit: p.nach_min % 60 ? "min" : "std", befehl: p.befehl }));
     f.charakter = v.charakter || "neutral"; f.gefuehle = v.gefuehle || "an"; f.einzeln = [];
@@ -32848,12 +32868,12 @@ const SIMS = (() => {
   }
   async function start() {
     const f = S.form, lines = t => String(t || "").split(/\n+/).map(x => x.trim()).filter(Boolean);
-    const cfg = { welt: f.welt, dinge: f.dinge, art: f.art, groesse: +f.groesse || 32, spielwerte: f.spiel !== "aus", gefahren: f.spiel === "gefahren", gemeinsam: !!f.gemeinsam, gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, gefuehle: f.gefuehle === "haelfte" ? "haelfte" : f.gefuehle === "an",
+    const cfg = { welt: f.welt, dinge: f.dinge, art: f.art, groesse: +f.groesse || 32, spielwerte: f.spiel !== "aus", gefahren: f.spiel === "gefahren", gemeinsam: !!f.gemeinsam, pflege: f.pflege === "an", gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, gefuehle: f.gefuehle === "haelfte" ? "haelfte" : f.gefuehle === "an",
       charakter: f.charakter, tempo: f.tempo, dauer_min: (+f.dauer || 0) * 60, befehle: f.modus === "alle" ? lines(f.befehle) : [],
       plan: f.plan.filter(p => p.befehl.trim()).map(p => ({ nach_min: (+p.wert || 0) * (p.einheit === "std" ? 60 : p.einheit === "tag" ? 1440 : 1), befehl: p.befehl })) };
     const einzeln = f.modus === "einzeln" ? f.einzeln.slice(0, f.anzahl).map(o => ({ name: o.name || "", welt: o.welt, dinge: o.dinge || "", art: o.art || "oben", groesse: +o.groesse || 32,
       spielwerte: (o.spiel || "aus") !== "aus", gefahren: o.spiel === "gefahren", gehirn: o.gehirn, modell: o.modell || "",
-      ki_quelle: o.ki_quelle, gefuehle: o.gefuehle === "an", charakter: o.charakter, tempo: o.tempo, befehle: lines(o.befehle) })) : null;
+      ki_quelle: o.ki_quelle, gefuehle: o.gefuehle === "an", charakter: o.charakter, tempo: o.tempo, pflege: o.pflege === "an", befehle: lines(o.befehle) })) : null;
     const j = await post({ aktion: "start", anzahl: f.anzahl, einstellungen: cfg, einzeln, versuch_name: f.name || ((S.d.vorlagen || {})[f.vorlage] || {}).n || "" });
     if (!res(j)) return;
     S.d = await get(); open(false);

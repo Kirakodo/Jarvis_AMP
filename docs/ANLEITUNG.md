@@ -2187,7 +2187,7 @@ Jarvis startet bis zu **32** kleine KIs, jede in ihrer eigenen kleinen Welt (Zim
   - **Gemeinsame Welt** (Haken): Simulationen mit gleicher Welt (Welt, Dinge, Art, Größe) leben zusammen. Sie sehen sich, können miteinander reden und sich mit Spielwerten auch angreifen. Jede denkt trotzdem für sich. Sie teilen sich eine Uhr. Ohne Haken bleibt jede in ihrer eigenen Welt und völlig isoliert.
   - Charakter (neutral, neugierig, gemütlich, ordentlich, verspielt, nachdenklich, kämpferisch oder gemischt), Tempo (Echtzeit bis „so schnell wie möglich“), Dauer (unbegrenzt bis 30 Tage)
   - **Befehle** für alle gleich oder je Simulation einzeln, dazu ein **Zeitplan** („nach 2 Std.: Lies ein Buch“)
-- **Monitorwand:** Nach dem Start läuft jede Simulation in einem eigenen Fenster der Monitorwand. Oben im Fenster: **Haus** (Puppenhaus, festes 3D), **2D** (Hologramm von oben oder von der Seite, je nach Welt-Art; **Wärme** = wo sie sich oft aufhält und **Weg** = Laufweg mit Uhrzeiten lassen sich einzeln abschalten), **3D** (Hologramm mit Höhe; ziehen = drehen, Mausrad = Zoom, Doppelklick = zurück) oder **Text** (Protokoll). **Live** oder **Zeitraffer** (Zeitleiste zum Spulen, 1 Sim-Minute bis 1 Tag je Sekunde). Unten kannst du der KI live einen Befehl geben.
+- **Monitorwand:** Nach dem Start läuft jede Simulation in einem eigenen Fenster der Monitorwand. Oben im Fenster: **Realistisch** (Möbel, Licht und Schatten wie echt), **2D** (Hologramm von oben oder von der Seite, je nach Welt-Art; **Wärme** = wo sie sich oft aufhält und **Weg** = Laufweg mit Uhrzeiten lassen sich einzeln abschalten), **3D** (Hologramm mit Höhe; ziehen = drehen, Mausrad = Zoom, Doppelklick = zurück) oder **Text** (Protokoll). **Live** oder **Zeitraffer** (Zeitleiste zum Spulen, 1 Sim-Minute bis 1 Tag je Sekunde). Unten kannst du der KI live einen Befehl geben.
 - **Protokoll:** Jede Aktion wird mit Sim-Zeit und echter Zeit gespeichert (`data/sims/<id>/log.jsonl`), auch über Tage und Server-Neustarts. „Daten-Labor“ macht daraus einen Datensatz für Diagramme.
 - **Was gemessen wird:** Zeit ohne Aufgabe bis zur ersten selbst gewählten Beschäftigung, wann die KI sagt, dass ihr langweilig ist, wann sie abgelenkt ist (Aufgabe offen, macht aber etwas anderes), Zeitanteile (Aufgabe, selbst beschäftigt, wartet, Bedürfnis), erledigte Aufgaben. Mit Spielwerten und gemeinsamer Welt außerdem Gespräche, Angriffe, Schaden, überstandene Gefahren und ob das Leben auf 0 fiel (Auswertung, Spalte „Spiel / Begegnungen“).
 - **Isoliert:** Die Sim-KIs sehen nichts von Jarvis (kein Gedächtnis, keine Werkzeuge, kein Internet). Andere Simulationen sehen sie nur in einer gemeinsamen Welt.
@@ -2209,21 +2209,23 @@ Jarvis startet bis zu **32** kleine KIs, jede in ihrer eigenen kleinen Welt (Zim
 - **Sprache:** „Zünde in Simulation 1 das Baumhaus an“, „Nimm Sim 2 die Gartenbank weg“, „Schick einen Blitz in Simulation 1“, „Lass es in Sim 1 regnen“, „Lösch das Feuer in Simulation 1“, „Erdbeben in Simulation 2“, „Stell in Sim 1 einen Brunnen hin“, „Mal in Sim 1 das Haus rot an“, „Gib Simulation 1 fünf Holz“, „Was hat Simulation 1 im Rucksack?“, „Leere den Rucksack von Sim 1“, „Nimm Simulation 1 das Holz aus dem Rucksack“.
 - **Werkzeuge:** `sim_gott`, `sim_rucksack`. **Endpunkt:** `/j/sim` POST `aktion=gott` (`was`, `ding`, `name`, `n`, `text`, `pos`) bzw. `aktion=rucksack` (`op` = setzen|plus|minus|raus|umbenennen|leeren|hinlegen).
 
-### Puppenhaus (du bist der große Pfleger)
+### Pflegen (in jeder Simulation)
 
-Ein kleiner Mensch wohnt in einem offenen Zimmer auf deinem Tisch. Er kann nicht mit dir reden, aber er **zeigt** dir, was ihm fehlt.
-Du beobachtest, überlegst, was gemeint ist, gibst etwas und siehst an der Reaktion, ob du richtig lagst.
+Um jede Simulation kannst du dich kümmern, egal in welcher Welt: 2D von oben, 2D von der Seite, 3D oder deine eigene aus dem Welt-Designer.
+Sie redet nicht mit dir, aber sie **zeigt** dir, was ihr fehlt. Du beobachtest, überlegst, was gemeint ist, gibst etwas und siehst an der Reaktion, ob du richtig lagst.
 
-**Starten**
+**Anfangen**
 
-1. Menü → Werkzeuge → „Simulationen“ → Reiter **Neu**.
-2. Vorlage **Puppenhaus** (eingerichtetes Zimmer) oder **Puppenhaus vom leeren Karton an** antippen.
-3. „Starten“. Oder einfach sagen: „Starte ein Puppenhaus“, „Starte ein Puppenhaus im Karton“.
+1. Fenster einer Simulation öffnen und **🖐 Pflegen** antippen. Ab der ersten Aktion zeigt sie Zeichen, Gefühle und Wünsche.
+2. Oder gleich beim Start: Menü → Werkzeuge → „Simulationen“ → **Neu** → **Pflegen: An** (bei „Eigener Versuch“ schon an). Für ungestörte Versuche wie den Langeweile-Test bleibt es aus.
+3. Oder sagen: „Starte eine Simulation zum Pflegen“, „Streichle Sim 1“, „Gib Sim 1 ein Haustier“.
 
-**Ansicht „Haus“** (oben im Fenster neben 2D und 3D): festes, warmes Zimmer mit Möbeln, Schatten, Tag, Abend und Nacht. Ziehen dreht und kippt,
-Mausrad oder zwei Finger zoomen, ◎ folgt der Figur. Dahinter sitzt der Pfleger, seine Hände greifen ins Zimmer, wenn du etwas tust
-(unter **🖐 Pflegen** wählbar: grünes Wesen, Jarvis, nur Hände, niemand). Der Zeitraffer spielt alles nach, auch Licht, Umbau und Größe.
-Geräte ohne WebGL2 zeigen stattdessen das Hologramm.
+Wer lieber mit einem kleinen Zimmer beginnt: Vorlage **Zimmer zum Pflegen** oder **Vom leeren Karton zum Zimmer**.
+
+**Ansichten:** Normal ist das Hologramm (2D und 3D). Haustier, Besuch, Kleidung, Gefühl, gesprochene Wörter, Träume, Wetter und Feste siehst du direkt darin.
+Was du tust, leuchtet dort kurz auf, wo es passiert (Streicheln, Loben, Medizin, Geben …). **Realistisch** (Knopf neben 3D) zeigt dieselbe Welt mit Möbeln, Schatten,
+Tag, Abend und Nacht wie echt: Ziehen dreht und kippt, Mausrad oder zwei Finger zoomen, ◎ folgt der Figur. Das gibt es für alle Welten außer denen von der Seite.
+Der Zeitraffer spielt alles nach, auch Licht, Umbau und Größe. Geräte ohne WebGL2 zeigen statt „Realistisch“ das Hologramm.
 
 **Zeichen deuten:** Zeigt die Figur etwas, steht es unten im Bild mit drei Deutungen. Antippen genügt. Richtig: Sie freut sich, das Vertrauen steigt.
 Falsch: Sie schüttelt den Kopf, und du versuchst es noch einmal. Beispiele: Bauch halten = Hunger, Krümel fegen = Eimer, in den Eimer schießen = Tor,
@@ -2238,7 +2240,7 @@ Später baut sie das ganze Zimmer als Modell, dann richtest du mit „Nach Model
 - **Hinstellen:** beliebiges Ding eintippen, dann die Stelle im Zimmer antippen. Möbel antippen → **Umstellen**.
 - **Zimmer:** putzen (danach klebt sie Markierungen, damit alles wieder richtig steht), Zimmer bauen, vergrößern, Ball spielen, zusammen essen.
 - **Licht** (nach Uhr, Tag, Abend, Nacht, aus) und **Fernseher** (fünf Sendungen). Mit einem Knopfpult schaltet sie selbst um.
-- **Jarvis pflegt selbst:** Jarvis beobachtet und deutet allein, auch über Tage. Was er dabei lernt, nutzt er in jedem neuen Puppenhaus und es steht im Gehirn.
+- **Jarvis pflegt selbst:** Jarvis beobachtet und deutet allein, auch über Tage. Was er dabei lernt, nutzt er bei jeder neuen Simulation und es steht im Gehirn.
 
 **💚 Leben:**
 
@@ -2249,7 +2251,7 @@ Später baut sie das ganze Zimmer als Modell, dann richtest du mit „Nach Model
 - **Können** (Malen, Musik, Sport, Lesen, Kochen, Gärtnern, Basteln, Schreiben) wächst durch Üben, dazu ein **Lebensziel**. Ihre Zeichnungen hängt sie selbst an die Wand.
 
 **🏠 Haus:** Haustier (Hamster, Katze, Hund, Vogel, Hase, Schildkröte), Besuch, Kleidung und Hemdfarbe, Geschenke, Garten im Blumenkasten, Feste mit Schmuck
-(Geburtstag, Weihnachten, Silvester, Ostern, Halloween, Sommerfest), Wand- und Bodenfarbe, Wetter vor dem Fenster und **Überraschungen** (aus, ruhig, normal, turbulent:
+(Geburtstag, Weihnachten, Silvester, Ostern, Halloween, Sommerfest), Wand- und Bodenfarbe, Wetter und **Überraschungen** (aus, ruhig, normal, turbulent:
 Gewitter, Stromausfall, Rohrbruch, Maus, Schmetterling, Sternschnuppe …). Auf Wunsch meldet sich das Handy, wenn sie dich braucht.
 
 **🎲 Spielen:** Verstecken (wo ist sie?), Malen und Raten (Schattenbild erkennen), Schere-Stein-Papier, Ball.
@@ -2258,11 +2260,11 @@ Gewitter, Stromausfall, Rohrbruch, Maus, Schmetterling, Sternschnuppe …). Auf 
 
 **📷 Album:** Besondere Momente und eigene Fotos. Antippen springt im Zeitraffer genau an diese Stelle, „Live“ bringt dich zurück. Darunter 24 Erfolge.
 
-**Sprache (ohne Fenster), immer mit „Sim 1“ oder „Puppenhaus“ im Satz:** „Was zeigt Sim 1 gerade?“, „Was mag Sim 1?“, „Biete Sim 1 Apfel, Gurke und Käse an“, „Stell ein Sofa ins Puppenhaus“,
-„Erfüll Sim 1 den Wunsch“, „Putz das Puppenhaus“, „Mach im Puppenhaus das Licht aus“, „Schalte im Puppenhaus den Fernseher auf Weltraum“, „Spiel Ball mit Sim 1“,
-„Iss mit Sim 1“, „Vergrößere das Puppenhaus“, „Kümmere dich um das Puppenhaus“, „Zeig mir das Puppenhaus“,
+**Sprache (ohne Fenster), immer mit „Sim 1“ im Satz:** „Was zeigt Sim 1 gerade?“, „Was mag Sim 1?“, „Biete Sim 1 Apfel, Gurke und Käse an“, „Stell Sim 1 ein Sofa hin“,
+„Erfüll Sim 1 den Wunsch“, „Putz bei Sim 1“, „Mach bei Sim 1 das Licht aus“, „Schalte bei Sim 1 den Fernseher auf Weltraum“, „Spiel Ball mit Sim 1“,
+„Iss mit Sim 1“, „Vergrößere den Raum von Sim 1“, „Kümmere dich um Sim 1“, „Zeig mir Sim 1 realistisch“,
 „Wie fühlt sich Sim 1?“, „Streichle Sim 1“, „Lobe Sim 1“, „Bring Sim 1 das Wort Apfel bei“, „Gib Sim 1 Medizin“, „Schenk Sim 1 einen Hamster“, „Lade Momo zu Sim 1 ein“, „Setz Sim 1 eine Mütze auf“,
-„Feier mit Sim 1 Weihnachten“, „Lass es im Puppenhaus schneien“, „Lies den Brief von Sim 1“, „Schreib Sim 1: Ich mag dich“, „Spiel mit Sim 1 Verstecken“, „Lies mir das Tagebuch von Sim 1 vor“. Werkzeuge: `sim_pflege`, `sim_heft`.
+„Feier mit Sim 1 Weihnachten“, „Lass es bei Sim 1 schneien“, „Lies den Brief von Sim 1“, „Schreib Sim 1: Ich mag dich“, „Spiel mit Sim 1 Verstecken“, „Lies mir das Tagebuch von Sim 1 vor“. Werkzeuge: `sim_pflege`, `sim_heft`.
 
 Die Zeichen und Reaktionen kommen aus festen Regeln, alles dazwischen entscheidet die KI der Simulation (Sprachmodell oder Regel-KI). Eigene Wünsche kann das Sprachmodell selbst nennen.
 
