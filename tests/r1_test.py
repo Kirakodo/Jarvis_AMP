@@ -552,6 +552,38 @@ for k, v in _svm.items():
         sys.modules.pop(k, None)
     else:
         sys.modules[k] = v
+# Handshake-Diagnose in der Start-Hülle
+_fm = _types.ModuleType("mtkclient"); _fl = _types.ModuleType("mtkclient.Library"); _fp = _types.ModuleType("mtkclient.Library.Port")
+
+
+class _FPort:
+    def __init__(self):
+        self.debug = lambda m: None
+        self.cdc = _types.SimpleNamespace(pid=0x2000, interface=1)
+
+    def run_handshake(self):
+        self.debug("Handshake attempt 1 failed: [Errno 10060] Operation timed out")
+        return False
+
+
+_fp.Port = _FPort
+_fl.Port = _fp
+_fm.Library = _fl
+_svm2 = {k: sys.modules.get(k) for k in ("mtkclient", "mtkclient.Library", "mtkclient.Library.Port", "usb", "usb.core")}
+sys.modules.update({"mtkclient": _fm, "mtkclient.Library": _fl, "mtkclient.Library.Port": _fp, "usb": _fu, "usb.core": _fc})
+import io as _io, contextlib as _cl
+_buf = _io.StringIO()
+with _cl.redirect_stdout(_buf):
+    exec(h.R1_MTK_START.replace("runpy.run_module(", "(lambda *a, **k: None)("), {})
+    _hp = _FPort()
+    _hok = _hp.run_handshake()
+for k, v in _svm2.items():
+    if v is None:
+        sys.modules.pop(k, None)
+    else:
+        sys.modules[k] = v
+check(_hok is False and "Handshake ohne Antwort" in _buf.getvalue() and "timed out" in _buf.getvalue() and "PID 2000" in _buf.getvalue(),
+      f"Start-Hülle zeigt, warum der Handshake scheitert ({_buf.getvalue().strip()[:140]})")
 check(_r == "cfg0" and _FDev.n >= 3, f"Start-Hülle: ohne aktive Konfiguration nimmt mtkclient Konfiguration 1 aus dem Deskriptor ({_r}, {_FDev.n} Versuche)")
 
 
