@@ -20,7 +20,7 @@ duckdns_update() {  # haelt die DuckDNS-Adresse auf der aktuellen IP des Servers
   local r
   r=$("$R/openjarvis/.venv/bin/python" -c "import urllib.request,sys; print(urllib.request.urlopen(sys.argv[1], timeout=10).read().decode())" \
       "https://www.duckdns.org/update?domains=${sub}&token=${DUCKDNS_TOKEN}&ip=" 2>/dev/null)
-  [[ "$r" == OK* ]] || echo "WARNUNG: DuckDNS-Update fehlgeschlagen (Name oder Token pruefen)."
+  [[ "$r" == OK* ]] || echo "WARNUNG: DuckDNS-Update fehlgeschlagen (Name oder Token prüfen)."
 }
 
 acme_cert() {  # setzt JARVIS_HUD_CERT/KEY auf das echte Zertifikat; Rueckgabe 1 = nicht verfuegbar
@@ -43,7 +43,7 @@ acme_cert() {  # setzt JARVIS_HUD_CERT/KEY auf das echte Zertifikat; Rueckgabe 1
     fi
     "$LEGO" "${args[@]}" renew --days 30 >> "$R/data/logs/acme.log" 2>&1 || echo "WARNUNG: Zertifikat-Erneuerung fehlgeschlagen, siehe data/logs/acme.log"
   else
-    echo "Hole Zertifikat fuer $JARVIS_DOMAIN bei Let's Encrypt (dauert bis zu 2 Minuten) ..."
+    echo "Hole Zertifikat für $JARVIS_DOMAIN bei Let's Encrypt (dauert bis zu 2 Minuten) ..."
     "$LEGO" "${args[@]}" run >> "$R/data/logs/acme.log" 2>&1 \
       || { echo "WARNUNG: Zertifikat nicht erhalten, siehe data/logs/acme.log. Nutze eigenes Zertifikat."; return 1; }
   fi

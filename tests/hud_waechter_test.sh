@@ -53,7 +53,7 @@ warte 10 '[[ -f $T/loop.pid ]]'; source "$T/loop.pid"
 hud_ok() { curl -sk --noproxy '*' -m 3 -o /dev/null "https://127.0.0.1:$PORT/"; }
 
 # 1) Absturz beim Start
-check 'warte 15 "grep -q \"beim Start abgestuerzt\" $T/konsole.txt"' "Absturz beim Start wird in der Konsole gemeldet"
+check 'warte 15 "grep -q \"beim Start abgestürzt\" $T/konsole.txt"' "Absturz beim Start wird in der Konsole gemeldet"
 check 'grep -q "Testfehler: kaputter Start" "$T/konsole.txt"' "Meldung zeigt die letzten Zeilen aus hud.log"
 check '! grep -q "on_event is deprecated" "$T/konsole.txt"' "FastAPI-Hinweise werden im Auszug ausgeblendet"
 check '[[ -f $T/data/hud.ausfall ]]' "Ausfall wird für die Push-Meldung gemerkt (data/hud.ausfall)"

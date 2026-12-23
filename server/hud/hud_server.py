@@ -141,8 +141,46 @@ _online: dict[str, dict] = {}   # geraet -> {"ip", "seen", "since", "requests"}
 _stats = {"requests": 0, "logins_failed": 0, "day": time.strftime("%Y-%m-%d")}
 
 
+# Meldungen mit Bereich vorne ("Discord: …") stehen als "[Discord] …" in der Konsole, der Rest als "[Jarvis] …".
+# Verbunden/Getrennt/Anfrage bleiben immer "[Jarvis] …": AMP liest daraus die Geräteliste (jarvis.kvp).
+KON_BEREICHE = {"Status": "Status", "Discord": "Discord", "Minecraft-Netzwerk": "Minecraft", "AMP": "AMP", "Kamera": "Kamera",
+                "Kamera-Erkennung": "Kamera", "Home Assistant (Jarvis)": "Home Assistant", "Weltblick (Jarvis)": "Weltblick",
+                "Spotify": "Spotify", "Amazon": "Amazon", "Sprachmodell": "Sprachmodell", "Anzeige": "Anzeige",
+                "Netz-Radar": "Netz-Radar", "Cyber-Protokoll": "Sicherheit"}
+
+
+def _kon_zeile(msg: str) -> str:
+    """Eine Meldung = genau eine Zeile (Umbrüche im Text würden die Konsole zerreißen)."""
+    msg = " ".join(str(msg).split())
+    kopf, trenn, rest = msg.partition(": ")
+    if trenn and rest and kopf in KON_BEREICHE:
+        return f"[{KON_BEREICHE[kopf]}] {rest}"
+    return f"[Jarvis] {msg}"
+
+
+def _kon_tafel(titel: str, zeilen) -> str:
+    """Überschrift und Zeilen (Name, Wert) mit gerader zweiter Spalte, wie beim Discord-Bot-Server."""
+    zeilen = [(str(n), " ".join(str(w).split())) for n, w in zeilen]
+    breit = max((len(n) for n, _ in zeilen), default=0) + 2
+    return "\n".join([f"──── {titel} " + "─" * max(4, 50 - len(titel)),
+                      *[f"  {n:<{breit}}{w}".rstrip() for n, w in zeilen], "─" * 56])
+
+
 def event(msg: str) -> None:
-    line = f"[Jarvis] {msg}"
+    _kon_write(_kon_zeile(msg))
+
+
+def _kon_antwort(text: str) -> None:
+    """Antwort auf einen Konsolen-Befehl. Mehrere Zeilen (Tafel, Log einer Instanz) stehen eingerückt darunter:
+    Fremder Text kann so nie wie eine echte Meldung aussehen (AMP liest "Jarvis ist bereit"/"Gerät verbunden" am Zeilenanfang)."""
+    zeilen = [z for z in str(text).splitlines() if z.strip()]
+    if len(zeilen) < 2:
+        event(zeilen[0] if zeilen else "")
+    else:
+        _kon_write("\n".join("  " + z.replace("\r", "") for z in zeilen))
+
+
+def _kon_write(line: str) -> None:
     if EVENT_LOG:
         try:
             with open(EVENT_LOG, "a", encoding="utf-8") as fh:
@@ -167,8 +205,15 @@ def _seen(device: str, ip: str) -> None:
 
 
 CONSOLE_CMDS = os.environ.get("JARVIS_CONSOLE_CMDS", "")
-CONSOLE_HELP = ("Befehle: geraete | kick <id> | ban <id> | unban <id> | gesperrt | hilfe "
-                "(<id> z. B. handy-ab12cd34, siehe 'geraete')")
+CONSOLE_BEFEHLE = (("status", "Geräte, Anfragen, CPU und RAM"), ("geraete", "wer ist online, mit ID"),
+                   ("kick <id>", "Gerät abmelden (<id> z. B. handy-ab12cd34)"), ("ban <id>", "Gerät sperren"),
+                   ("unban <id>", "Gerät wieder freigeben"), ("gesperrt", "alle gesperrten Geräte"), ("hilfe", "diese Liste"))
+
+
+def _kon_status() -> list[tuple[str, str]]:
+    return [("Geräte", f"{len(_online)} online"), ("Anfragen heute", f"{_stats['requests']}"),
+            ("Fehl-Logins", f"{_stats['logins_failed']}"),
+            ("Auslastung", f"CPU {psutil.cpu_percent(None):.0f} %, RAM {psutil.virtual_memory().percent:.0f} %")]
 
 
 def console_command(line: str) -> str:
@@ -178,7 +223,7 @@ def console_command(line: str) -> str:
         return ""
     cmd, arg = parts[0].lower().lstrip("/"), (parts[1] if len(parts) > 1 else "")
     if cmd in ("kick", "ban", "unban") and not arg:
-        return f"Bitte Geraete-ID angeben: {cmd} <id>. " + CONSOLE_HELP
+        return f"Bitte die Geräte-ID angeben: {cmd} <id>. „geraete“ zeigt alle IDs."
     if cmd == "kick":
         return device_kick(arg, by="AMP")
     if cmd == "ban":
@@ -187,15 +232,17 @@ def console_command(line: str) -> str:
         return device_unban(arg)
     if cmd in ("gesperrt", "bans", "banlist"):
         b = _mod()["banned"]
-        return ("Gesperrt: " + ", ".join(b)) if b else "Kein Geraet gesperrt."
+        return _kon_tafel("Gesperrte Geräte", [(k, "seit " + time.strftime("%d.%m. %H:%M", time.localtime(v.get("ts") or 0))) for k, v in b.items()]) if b else "Kein Gerät gesperrt."
     if cmd in ("geraete", "geräte", "devices", "list", "players"):
         if not _online:
-            return "Kein Geraet online."
+            return "Kein Gerät online."
         names = _kv_get("device_names", {}) or {}
-        return "Online: " + "; ".join(f"{k} ({names.get(k) or '-'}, {v['ip']})" for k, v in _online.items())
+        return _kon_tafel(f"Geräte online ({len(_online)})", [(k, " · ".join(x for x in (names.get(k), v["ip"]) if x)) for k, v in _online.items()])
+    if cmd == "status":
+        return _kon_tafel("Status", _kon_status())
     if cmd in ("hilfe", "help", "?"):
-        return CONSOLE_HELP
-    return f"Unbekannter Befehl: {cmd}. " + CONSOLE_HELP
+        return _kon_tafel("Befehle", CONSOLE_BEFEHLE)
+    return f"Den Befehl „{cmd}“ gibt es nicht. „hilfe“ zeigt alle Befehle."
 
 
 def _console_poll() -> None:
@@ -217,7 +264,7 @@ def _console_poll() -> None:
         except Exception as e:  # noqa: BLE001
             out = f"Fehler: {e}"
         if out:
-            event(out)
+            _kon_antwort(out)
 
 
 async def _presence_loop() -> None:
@@ -239,9 +286,9 @@ async def _presence_loop() -> None:
             _stats.update(requests=0, logins_failed=0, day=time.strftime("%Y-%m-%d"))
         if now - last_status >= 600:
             last_status = now
-            vm = psutil.virtual_memory()
-            event(f"Status: {len(_online)} Gerät(e) online, {_stats['requests']} Anfragen heute, "
-                  f"{_stats['logins_failed']} Fehl-Logins heute, CPU {psutil.cpu_percent(None):.0f} %, RAM {vm.percent:.0f} %")
+            fehl = f" · {_stats['logins_failed']} Fehl-Logins" if _stats["logins_failed"] else ""
+            event(f"Status: {len(_online)} {'Gerät' if len(_online) == 1 else 'Geräte'} online · {_stats['requests']} Anfragen heute{fehl}"
+                  f" · CPU {psutil.cpu_percent(None):.0f} % · RAM {psutil.virtual_memory().percent:.0f} %")
 
 
 @app.on_event("startup")
@@ -39007,7 +39054,7 @@ AMP_CONSOLE_HELP = ("AMP-Befehle: amp liste | amp status <instanz> | amp start|s
 async def amp_console_cmd(rest: str) -> str:
     p = rest.strip().split(None, 2)
     if not p or p[0].lower() in ("hilfe", "help", "?"):
-        return AMP_CONSOLE_HELP
+        return _kon_tafel("AMP-Befehle", [(x, "") for x in _re.split(r" \|\|? ", AMP_CONSOLE_HELP.removeprefix("AMP-Befehle: "))])
     cmd, a1, a2 = p[0].lower(), (p[1] if len(p) > 1 else ""), (p[2] if len(p) > 2 else "")
     try:
         if cmd in ("liste", "list", "instanzen", "ls"):
@@ -39063,7 +39110,7 @@ async def amp_console_cmd(rest: str) -> str:
     except ValueError as exc:
         return f"AMP: {exc}"
     r = await amp_nl(rest, force=True)
-    return r or ("Nicht verstanden. " + AMP_CONSOLE_HELP)
+    return r or "Nicht verstanden. „amp hilfe“ zeigt alle Befehle."
 
 
 def _amp_console_run(rest: str) -> None:
@@ -39073,8 +39120,7 @@ def _amp_console_run(rest: str) -> None:
                 out = await amp_console_cmd(rest)
             except Exception as exc:  # noqa: BLE001
                 out = f"AMP: Fehler: {exc}"
-            for ln in str(out).splitlines() or [""]:
-                event(ln)
+            _kon_antwort(out)
     try:
         asyncio.get_running_loop().create_task(go())
     except RuntimeError:
@@ -39082,7 +39128,7 @@ def _amp_console_run(rest: str) -> None:
 
 
 _amp_prev_console_command = console_command
-CONSOLE_HELP = CONSOLE_HELP + " | amp hilfe (AMP-Panel steuern)"
+CONSOLE_BEFEHLE += (("amp hilfe", "AMP-Panel und Root-Server steuern"),)
 
 
 def console_command(line: str) -> str:  # noqa: F811 - "amp …" in der AMP-Konsole von Jarvis
@@ -40716,7 +40762,9 @@ async def rs_console_cmd(rest: str) -> str:
             return "Jarvis-SSH-Schlüssel (in ~/.ssh/authorized_keys eintragen):\n" + rs_pubkey()
     except AmpError as exc:
         return f"Server: {exc}"
-    return "Server-Befehle: server liste | server status <name> | server befehl <name> <befehl> | server installiere <name> <paket> | server updates <name> | server job | server schluessel"
+    return _kon_tafel("Server-Befehle", (("server liste", "alle Root-Server"), ("server status <name>", "Zustand"), ("server befehl <name> <befehl>", "Befehl ausführen"),
+                                         ("server installiere <name> <paket>", "Paket installieren"), ("server updates <name>", "Updates einspielen"),
+                                         ("server job", "laufende Arbeit zeigen"), ("server schluessel", "SSH-Schlüssel zeigen")))
 
 
 _rs_prev_console_command = console_command
@@ -40733,8 +40781,7 @@ def console_command(line: str) -> str:  # noqa: F811 - "server …" in der AMP-K
                     out = await rs_console_cmd(rest)
                 except Exception as exc:  # noqa: BLE001
                     out = f"Server: Fehler: {exc}"
-                for ln in str(out).splitlines() or [""]:
-                    event(ln)
+                _kon_antwort(out)
         try:
             asyncio.get_running_loop().create_task(go())
         except RuntimeError:

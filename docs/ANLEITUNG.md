@@ -1090,11 +1090,16 @@ Hinweise:
 5. In der AMP-Konsole stehen danach alle fertigen Adressen, zum Beispiel:
    ```
    Jarvis ist bereit: https://jarvis.example.com:8765
-   Erreichbar unter:
-     https://jarvis.example.com:8765
-     https://203.0.113.10:8765
-   Port (AMP): 8765
-   Zertifikat-Fingerabdruck SHA-256: AB:12:…
+   ──── Jarvis 2.0.181 ────────────────────────────────────
+     Erreichbar unter  https://jarvis.example.com:8765
+                       https://203.0.113.10:8765
+     Port (AMP)        8765
+     Zertifikat        selbst erstellt, Fingerabdruck siehe unten
+     Sprachmodell      qwen3.5:4b (Kontext 8192)
+     …
+     Zertifikat-Fingerabdruck SHA-256:
+       AB:12:…
+   ────────────────────────────────────────────────────────
    ```
    Der Port ist immer der in AMP eingestellte. Mehrere Adressen (Domain, IPv4, IPv6, Hostname) werden alle gezeigt.
    Eigene Domains trägst du unter **Configuration → Jarvis → Eigene Adressen** ein (mehrere mit Komma).
@@ -1117,7 +1122,10 @@ Kostenlos über Let's Encrypt, erneuert sich alle 60 Tage selbst. Zwei Wege: Duc
 5. **Update**, dann **Restart**. In der Konsole steht danach:
    ```
    Jarvis ist bereit: https://jarvis-beispiel.duckdns.org:8765
-   Zertifikat: Let's Encrypt fuer jarvis-beispiel.duckdns.org, gueltig bis …, erneuert sich automatisch. Kein Fingerabdruck noetig.
+   ──── Jarvis 2.0.181 ────────────────────────────────────
+     …
+     Zertifikat        Let's Encrypt für jarvis-beispiel.duckdns.org, gültig bis …
+                       Erneuert sich automatisch. Kein Fingerabdruck nötig.
    ```
 6. PC: nichts zu tun. Wer die alte Adresse (IP + Fingerabdruck) nutzt, bekommt weiter das eigene Zertifikat.
    Nur die neue Adresse liefert das echte Zertifikat. Optional kann der PC auf die neue Adresse wechseln
@@ -1162,7 +1170,7 @@ Nachteil: Erneuern geht von Hand (Jarvis warnt 30 Tage vorher in der Konsole).
    - `zwischen.crt`: das Intermediate-Zertifikat (das Root-CA-Zertifikat darf mit hinein, muss aber nicht)
    Jeweils den ganzen Block mit `-----BEGIN CERTIFICATE-----` und `-----END CERTIFICATE-----` einfügen.
 6. **Restart**. Die Konsole zeigt `Jarvis ist bereit: https://jarvis.example.com:8765` und
-   `Zertifikat: eigenes für jarvis.example.com, gültig bis …`. Passt etwas nicht, steht dort der Grund,
+   in der Tafel darunter `Zertifikat  eigenes für jarvis.example.com, gültig bis …`. Passt etwas nicht, steht dort der Grund,
    und Jarvis läuft mit dem selbst erstellten Zertifikat weiter.
 7. PC: in `remote.json` die neue Adresse eintragen, `fingerprint` löschen und `jarvis-server.pem` löschen.
 
@@ -2604,7 +2612,7 @@ Rechts in der AMP-Konsole stehen alle verbundenen Geräte. Ein Klick auf ein Ger
 
 - **Kick** = abmelden. Handy/Browser müssen das Passwort neu eingeben. Das PC-Programm (Passwort fest hinterlegt) ist 10 Minuten ausgesperrt.
 - **Ban** = sperren, bis du es wieder freigibst. Das Gerät sieht die Meldung „Gerät gesperrt“.
-- Befehle unten in der AMP-Konsole: `geraete` (wer ist online, mit ID), `kick <id>`, `ban <id>`, `unban <id>`, `gesperrt`, `hilfe`.
+- Befehle unten in der AMP-Konsole: `geraete` (wer ist online, mit ID), `kick <id>`, `ban <id>`, `unban <id>`, `gesperrt`, `status`, `hilfe`.
 - Dasselbe geht im HUD: Kachel **Systeme → Geräte online → alle…**, Gerät wählen, **Kick**, **Sperren** oder **Entsperren**.
 
 ### Erweiterte Einstellungen (ohne Fetch)

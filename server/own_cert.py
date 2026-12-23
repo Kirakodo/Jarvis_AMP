@@ -25,7 +25,7 @@ rel = f"jarvis/data/tls/eigenes/"
 
 
 def show_csr() -> None:
-    print(f"Zertifikatsanforderung (CSR) fuer {domain} liegt in {rel}jarvis.csr.")
+    print(f"Zertifikatsanforderung (CSR) für {domain} liegt in {rel}jarvis.csr.")
     print("Kompletten Block (mit BEGIN- und END-Zeile) beim Anbieter ins CSR-Feld kopieren:")
     print(csr_f.read_text(encoding="ascii").strip())
 
@@ -44,7 +44,7 @@ if not key_f.exists():
     sys.exit(1)
 
 if not crt_f.exists():
-    print(f"Eigenes Zertifikat: noch keine Datei {rel}zertifikat.crt. Bis dahin laeuft das selbst erstellte Zertifikat.")
+    print(f"Eigenes Zertifikat: noch keine Datei {rel}zertifikat.crt. Bis dahin läuft das selbst erstellte Zertifikat.")
     if csr_f.exists():
         show_csr()
     sys.exit(1)
@@ -61,7 +61,7 @@ pub = key.public_key().public_bytes(serialization.Encoding.DER, serialization.Pu
 leaf = next((c for c in certs if c.public_key().public_bytes(
     serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo) == pub), None)
 if leaf is None:
-    print("FEHLER eigenes Zertifikat: Das Zertifikat passt nicht zum Schluessel in key.pem.")
+    print("FEHLER eigenes Zertifikat: Das Zertifikat passt nicht zum Schlüssel in key.pem.")
     print("Wurde beim Anbieter genau die CSR aus jarvis.csr verwendet? Sonst dort neu ausstellen lassen.")
     sys.exit(1)
 
@@ -71,7 +71,7 @@ except x509.ExtensionNotFound:
     names = [a.value for a in leaf.subject.get_attributes_for_oid(NameOID.COMMON_NAME)]
 names = [str(n).lower() for n in names]
 if domain not in names and not any(n.startswith("*.") and domain.split(".", 1)[-1] == n[2:] for n in names):
-    print(f"FEHLER eigenes Zertifikat: gilt fuer {', '.join(names)}, nicht fuer {domain}.")
+    print(f"FEHLER eigenes Zertifikat: gilt für {', '.join(names)}, nicht für {domain}.")
     sys.exit(1)
 
 now = datetime.datetime.now(datetime.timezone.utc)

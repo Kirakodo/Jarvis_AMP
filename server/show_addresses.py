@@ -48,11 +48,9 @@ pem = open(cert, encoding="ascii").read()
 pem = pem[:pem.index("-----END CERTIFICATE-----") + 25]  # nur das erste Zertifikat (bei einer Kette)
 fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest().upper()
 
-print(f"Jarvis ist bereit: {urls[0]}")
-print("Erreichbar unter:")
-for u in urls:
-    print(f"  {u}")
-print(f"Port (AMP): {port}")
+zeilen: list[tuple[str, str]] = [("Erreichbar unter" if i == 0 else "", u) for i, u in enumerate(urls)]
+zeilen.append(("Port (AMP)", port))
+alt = ""
 if real:
     try:
         import datetime
@@ -64,11 +62,26 @@ if real:
     if fb and os.path.isfile(fb):
         fpem = open(fb, encoding="ascii").read()
         ffp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(fpem[:fpem.index("-----END CERTIFICATE-----") + 25])).hexdigest().upper()
-        print("Alte Verbindungen (IP-Adresse, PC mit Fingerabdruck) gehen weiter, Fingerabdruck SHA-256: "
-              + ":".join(ffp[i:i + 2] for i in range(0, len(ffp), 2)))
+        alt = ":".join(ffp[i:i + 2] for i in range(0, len(ffp), 2))
     if mode == "2":
-        print(f"Zertifikat: eigenes fuer {domain}, gueltig bis {until}. Vor Ablauf beim Anbieter erneuern. Kein Fingerabdruck noetig.")
+        zeilen += [("Zertifikat", f"eigenes für {domain}, gültig bis {until}"), ("", "Vor Ablauf beim Anbieter erneuern. Kein Fingerabdruck nötig.")]
     else:
-        print(f"Zertifikat: Let's Encrypt fuer {domain}, gueltig bis {until}, erneuert sich automatisch. Kein Fingerabdruck noetig.")
+        zeilen += [("Zertifikat", f"Let's Encrypt für {domain}, gültig bis {until}"), ("", "Erneuert sich automatisch. Kein Fingerabdruck nötig.")]
 else:
-    print("Zertifikat-Fingerabdruck SHA-256: " + ":".join(fp[i:i + 2] for i in range(0, len(fp), 2)))
+    zeilen.append(("Zertifikat", "selbst erstellt, Fingerabdruck siehe unten"))
+for z in os.environ.get("JARVIS_TAFEL", "").splitlines():
+    name, _, wert = z.partition("=")
+    if name and wert:
+        zeilen.append((name, wert))
+
+titel = os.environ.get("JARVIS_TAFEL_TITEL", "") or "Jarvis"
+breit = max(len(n) for n, _ in zeilen) + 2
+# Die erste Zeile braucht AMP genau so (Console.AppReadyRegex), App und Installer verweisen auf die Namen darunter.
+out = [f"Jarvis ist bereit: {urls[0]}", f"──── {titel} " + "─" * max(4, 50 - len(titel))]
+out += [f"  {n:<{breit}}{w}" for n, w in zeilen]
+if not real:
+    out += ["  Zertifikat-Fingerabdruck SHA-256:", "    " + ":".join(fp[i:i + 2] for i in range(0, len(fp), 2))]
+elif alt:
+    out += ["  Alte Verbindungen (IP-Adresse, PC mit Fingerabdruck) gehen weiter, Fingerabdruck SHA-256:", "    " + alt]
+out.append("─" * 56)
+print("\n".join(out), flush=True)
