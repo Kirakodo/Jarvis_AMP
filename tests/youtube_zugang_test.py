@@ -1,7 +1,7 @@
 """YouTube für die Discord-Musik-Bots, ausfallsicher (Sven 18.12.: „darf nie passieren, auch nach Neuaufsetzen,
 auch wenn HA ausfällt“). Prüft ohne Netz:
 - Cookies prüfen (cookies.txt / JSON-Export, nur angemeldete), speichern, für die eigenen Bots bereitlegen,
-- Abgleich: der Bot-Server bekommt die Cookies beim Ping, solange sein Stand abweicht (auch neu aufgesetzt),
+- Abgleich: der Botserver bekommt die Cookies beim Ping, solange sein Stand abweicht (auch neu aufgesetzt),
 - Cookies aus Home Assistant holen (/config/youtube_cookies.txt), alte Integration -> klarer Hinweis,
 - Heimweg: HA lädt den Ton zu /j/heim/daten/<tok>, der Bot liest einmal /j/heim/strom/<tok> (danach gesperrt),
 - Reihenfolge: gesperrte Clients -> Home Assistant -> Spiegel; HA weg -> Spiegel,
@@ -71,9 +71,9 @@ check(h.ytc_setzen(GUT, "Jarvis").get("neu") is False, "gleiche Cookies nochmal 
 ck.unlink()
 h.ytc_lokal_schreiben()
 check(ck.exists(), "Datei weg (z. B. neu aufgesetzt) -> wird aus Jarvis neu geschrieben")
-check("Discord-Bots → Bot-Server → YouTube" in h._dc_grund("Sign in to confirm you're not a bot"), "Sperr-Grund sagt, wo die Cookies hingehören")
+check("Discord-Bots → Botserver → YouTube" in h._dc_grund("Sign in to confirm you're not a bot"), "Sperr-Grund sagt, wo die Cookies hingehören")
 
-# --- Abgleich mit dem Bot-Server
+# --- Abgleich mit dem Botserver
 from fastapi.testclient import TestClient  # noqa: E402
 
 s = h._secrets_load()
@@ -82,10 +82,10 @@ h._secrets_save(s)
 c = TestClient(h.app)
 hd = {"X-Bot-Key": "k" * 32}
 j = c.post("/j/discord/bruecke", json={"art": "ping", "yt_hash": ""}, headers=hd).json()
-check(j.get("yt_cookies") == h._ytc_text() and j.get("yt_hash") == h._ytc_hash(h._ytc_text()), "Bot-Server ohne Cookies bekommt sie beim Ping")
+check(j.get("yt_cookies") == h._ytc_text() and j.get("yt_hash") == h._ytc_hash(h._ytc_text()), "Botserver ohne Cookies bekommt sie beim Ping")
 j = c.post("/j/discord/bruecke", json={"art": "ping", "yt_hash": h._ytc_hash(h._ytc_text()),
                                          "status": {"yt": {"token": True, "cookies": True}}}, headers=hd).json()
-check("yt_cookies" not in j and h._dcs["status"]["yt"]["token"], "gleicher Stand -> keine Cookies, Status des Bot-Servers gemerkt")
+check("yt_cookies" not in j and h._dcs["status"]["yt"]["token"], "gleicher Stand -> keine Cookies, Status des Botservers gemerkt")
 check(c.post("/j/discord/bruecke", json={"art": "ping"}, headers={"X-Bot-Key": "falsch"}).status_code == 401, "falscher Schlüssel -> nichts")
 info = c.get("/j/discord").json().get("botserver", {}).get("youtube") or h.ytc_info()
 check(info.get("cookies") and info.get("quelle") == "Jarvis", f"Fenster zeigt den Cookie-Stand ({info.get('quelle')})")
@@ -134,7 +134,7 @@ async def heimweg():
         tok = r["pfad"].rsplit("/", 1)[-1]
         check(r["titel"] == "Sweet Dreams" and pc_calls[-1][0] == "yt_ton" and pc_calls[-1][2] == HA and pc_calls[-1][1]["job"] == tok,
               "Auftrag an die HA-Brücke mit Auftragsnummer")
-        check(r["pfad"] in h.PUBLIC_PATHS, "Strom-Adresse ist ohne Passwort lesbar (Bot-Server, ffmpeg)")
+        check(r["pfad"] in h.PUBLIC_PATHS, "Strom-Adresse ist ohne Passwort lesbar (Botserver, ffmpeg)")
         check(f"/j/heim/daten/{tok}" not in h.PUBLIC_PATHS, "Hochladen nur mit Jarvis-Anmeldung (HA)")
 
         async def stuecke():
@@ -149,7 +149,7 @@ async def heimweg():
         check((await ac.get(r["pfad"])).status_code in (401, 404), "zweites Lesen geht nicht")
         check((await ac.post("/j/heim/daten/unbekannt", content=b"x")).status_code == 404, "unbekannter Auftrag -> 404")
         j = (await ac.post("/j/discord/bruecke", json={"art": "heim_ton", "quelle": "ytsearch1:x"}, headers=hd)).json()
-        check(j.get("ok") and j.get("pfad", "").startswith("/j/heim/strom/"), "Bot-Server fragt über die Brücke nach dem Heimweg")
+        check(j.get("ok") and j.get("pfad", "").startswith("/j/heim/strom/"), "Botserver fragt über die Brücke nach dem Heimweg")
         check(not h.ytc_info().get("heim_fehler") and h.ytc_info().get("heim_ok_t"), "Heimweg ok wird angezeigt")
         r2 = await h.heim_ton_job("ytsearch1:Kaputt")
         tok2 = r2["pfad"].rsplit("/", 1)[-1]

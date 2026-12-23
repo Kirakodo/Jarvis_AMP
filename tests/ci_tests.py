@@ -90,7 +90,7 @@ TESTS: list[dict] = [
     dict(name="Standort simulieren (Orte, Routen, Tempo, Geräte, Sprache)", cmd=[["py", "tests/standort_sim_test.py"]], s=33),
     dict(name="Discord-Automatik (Willkommen, Protokoll, Moderation, Geplant, Level, Hinweise, devsven-Abgleich, Sprache)", cmd=[["py", "tests/discord_auto_test.py"]], s=31),
     dict(name="Discord eigene Automatisierungen (Wenn/Dann, Support, FAQ, Allgemein, Sprache)", cmd=[["py", "tests/discord_regeln_test.py"]], s=32),
-    dict(name="Discord-Bot-Server (Verbinden, Umziehen, Weiterleiten, Brücke, Zurückholen, Sprache)", cmd=[["py", "tests/discord_botserver_test.py"]], s=32),
+    dict(name="Devsven Botserver (Verbinden, Umziehen, Weiterleiten, Brücke, Zurückholen, Sprache)", cmd=[["py", "tests/discord_botserver_test.py"]], s=32),
     dict(name="WLAN-Sensor (RuView)", cmd=[["py", "tests/ruview_test.py"]], s=41),
     dict(name="Daten-Labor (Pandas, Tableau, Gephi)", cmd=[["py", "tests/daten_test.py"]], s=66),
     dict(name="SMS-Anbindung (Satelliten-SMS, Twilio-Attrappe)", cmd=[["py", "tests/sms_test.py"]], s=36),

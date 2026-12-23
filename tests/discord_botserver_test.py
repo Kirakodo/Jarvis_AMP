@@ -1,7 +1,7 @@
-"""Discord-Bots auf eigenem Bot-Server (Kirakodo/Devsven_DiscordBot_AMP): Verbinden, Umziehen (Tokens, Einstellungen,
+"""Discord-Bots auf eigenem Botserver (Kirakodo/Devsven_DiscordBot_AMP): Verbinden, Umziehen (Tokens, Einstellungen,
 devsven-Zugang, Spotify, KI ziehen mit), Fenster/Werkzeuge leiten weiter, Jarvis startet keine eigenen Bots mehr,
 Brücke (Schlüssel, voller Jarvis, KI, Push/Gedächtnis nachgereicht, Spotify-Schlüssel), App-Alarme, Sprache, Zurückholen.
-Der Bot-Server ist hier nachgebaut (kein Netz). Aufruf: python tests/discord_botserver_test.py
+Der Botserver ist hier nachgebaut (kein Netz). Aufruf: python tests/discord_botserver_test.py
 """
 import asyncio
 import os
@@ -40,7 +40,7 @@ def check(ok, msg):
 KEY = "dcb_" + "test" * 6
 TOKEN = "MTIzNDU2Nzg5MDEyMzQ1Njc4" + "." + "GaBcDe" + "." + "abcdefghijklmnopqrstuvwxyz0123456789AB"  # Attrappe
 
-# ---------- nachgebauter Bot-Server ----------
+# ---------- nachgebauter Botserver ----------
 bs = FastAPI()
 seen: list = []
 B = {"umzug": None, "aus": False}
@@ -89,7 +89,7 @@ async def _get():
 
 @bs.post("/j/discord")
 async def _post(r: Request):
-    return {"ok": True, "meldung": "vom Bot-Server", "echo": await r.json()}
+    return {"ok": True, "meldung": "vom Botserver", "echo": await r.json()}
 
 
 @bs.get("/j/discord/auto")
@@ -105,7 +105,7 @@ async def _sp():
 @bs.post("/api/werkzeug")
 async def _wz(r: Request):
     d = await r.json()
-    return {"ergebnis": {"meldung": f"Bot-Server führte {d['name']} aus", "args": d["args"]}}
+    return {"ergebnis": {"meldung": f"Botserver führte {d['name']} aus", "args": d["args"]}}
 
 
 @bs.post("/api/alarm")
@@ -151,9 +151,9 @@ async def main():
     h._kv_set("user_name", "Sven")
     h._kv_set("anderes", "bleibt")
 
-    check(not h._dc_extern(), "Ohne Bot-Server: Bots laufen in Jarvis")
+    check(not h._dc_extern(), "Ohne Botserver: Bots laufen in Jarvis")
     g = (await c.get("/j/discord")).json()
-    check("bots" in g and g.get("botserver", {}).get("verbunden") is False, f"Fenster zeigt Bot-Server-Stand {g.get('botserver')}")
+    check("bots" in g and g.get("botserver", {}).get("verbunden") is False, f"Fenster zeigt Botserver-Stand {g.get('botserver')}")
 
     # Verbinden
     r = await h.dcs_verbinden("1.2.3.4:8790", "zu-kurz")
@@ -187,17 +187,17 @@ async def main():
     check([x["type"] for x in sec.get("systems", [])] == ["devsven"] and sec["systems"][0]["password"] == "dsvkey", "Nur der devsven-Zugang zieht mit")
     kv = u.get("kv", {})
     check({"discord_besitzer", "dca_xp", "dcx_offen", "user_name"} <= set(kv) and "anderes" not in kv, f"Einstellungen/Verläufe ziehen mit: {sorted(kv)}")
-    check(u.get("jarvis", {}).get("port") == h.PORT, "Bot-Server erfährt Jarvis' Port (für die Brücke)")
+    check(u.get("jarvis", {}).get("port") == h.PORT, "Botserver erfährt Jarvis' Port (für die Brücke)")
 
     # Jarvis startet keine eigenen Bots mehr
     r = await h.dc_start("b1")
-    check("Bot-Server" in (r.get("fehler") or ""), f"dc_start in Jarvis verweigert: {r}")
+    check("Botserver" in (r.get("fehler") or ""), f"dc_start in Jarvis verweigert: {r}")
 
     # Fenster leitet weiter
     g = (await c.get("/j/discord")).json()
-    check(g["bots"][0]["name"] == "DJ" and g["botserver"]["extern"], "GET /j/discord kommt vom Bot-Server + Bot-Server-Stand")
+    check(g["bots"][0]["name"] == "DJ" and g["botserver"]["extern"], "GET /j/discord kommt vom Botserver + Botserver-Stand")
     r = (await c.post("/j/discord", json={"aktion": "play", "id": "b1", "suche": "Get Lucky"})).json()
-    check(r.get("meldung") == "vom Bot-Server" and r["echo"]["suche"] == "Get Lucky", "POST /j/discord geht an den Bot-Server")
+    check(r.get("meldung") == "vom Botserver" and r["echo"]["suche"] == "Get Lucky", "POST /j/discord geht an den Botserver")
     r = (await c.get("/j/discord/auto", params={"bot": "b1"})).json()
     check(r.get("auto", {}).get("bot") == "b1", "Automatik-Reiter mit ?bot= weitergeleitet")
     r = (await c.get("/j/discord/spotify")).json()
@@ -205,22 +205,22 @@ async def main():
 
     # Werkzeuge laufen dort (Rückfragen bleiben in Jarvis)
     r = await h.tool_run("discord_laeuft", {"bot": "DJ"}, ctx)
-    check("Bot-Server führte discord_laeuft aus" in (r.get("meldung") or ""), f"Werkzeug weitergeleitet: {r}")
+    check("Botserver führte discord_laeuft aus" in (r.get("meldung") or ""), f"Werkzeug weitergeleitet: {r}")
     r = await h.tool_run("discord_kick_ban", {"aktion": "kick", "nutzer": "Tom"}, ctx)
     check(r.get("_needs_ok"), "Kick fragt weiter in Jarvis nach")
     r = await h.tool_run("discord_kick_ban", {"aktion": "kick", "nutzer": "Tom"}, ctx, confirmed=True)
-    check("discord_kick_ban" in (r.get("meldung") or ""), "Nach Ja läuft Kick auf dem Bot-Server")
+    check("discord_kick_ban" in (r.get("meldung") or ""), "Nach Ja läuft Kick auf dem Botserver")
     r = await h.tool_run("discord_zeigen", {"tab": "server"}, ctx)
     check(r.get("_client", {}).get("discord", {}).get("tab") == "server", "Fenster öffnen bleibt in Jarvis")
 
-    # Bot-Server aus: verständliche Meldung
+    # Botserver aus: verständliche Meldung
     async def down(*a, **k):
         raise httpx.ConnectError("weg")
     h._dcs_req = down
     r = await h.tool_run("discord_laeuft", {}, ctx)
-    check("nicht erreichbar" in (r.get("fehler") or ""), f"Bot-Server aus: {r.get('fehler')}")
+    check("nicht erreichbar" in (r.get("fehler") or ""), f"Botserver aus: {r.get('fehler')}")
     g = (await c.get("/j/discord")).json()
-    check(g.get("bots") == [] and g.get("fehler") and g["botserver"]["online"] is False, "Fenster zeigt: Bot-Server nicht erreichbar")
+    check(g.get("bots") == [] and g.get("fehler") and g["botserver"]["online"] is False, "Fenster zeigt: Botserver nicht erreichbar")
     h._dcs_req = fake_req
 
     # Brücke
@@ -228,7 +228,7 @@ async def main():
     check(r.status_code == 401, "Brücke mit falschem Schlüssel: 401")
     hb = {"X-Bot-Key": KEY}
     r = (await c.post("/j/discord/bruecke", json={"art": "ping", "status": {"version": "v9"}}, headers=hb)).json()
-    check(r.get("ok") and r.get("extern") and h.dcs_info()["version"] == "v9", "Ping: Bot-Server meldet sich")
+    check(r.get("ok") and r.get("extern") and h.dcs_info()["version"] == "v9", "Ping: Botserver meldet sich")
 
     async def fake_ai(msgs, mt=300, temp=0.8, **k):
         return {"text": "KI: " + msgs[-1]["content"], "source": "extern"}
@@ -247,12 +247,12 @@ async def main():
     r = (await c.post("/j/discord/bruecke", json={"art": "paket", "eintraege": [
         {"art": "push", "text": "Neues Ticket", "title": "Discord · Support", "kind": "discord"},
         {"art": "fakt", "text": "Bot ist auf Server X", "kind": "fakt", "source": "Discord", "ref": "discord:b1:1", "unique_ref": True}]}, headers=hb)).json()
-    check(r.get("ok") and pushes == [("Neues Ticket", "Discord · Support", "discord")], "Push vom Bot-Server kommt aufs Handy")
+    check(r.get("ok") and pushes == [("Neues Ticket", "Discord · Support", "discord")], "Push vom Botserver kommt aufs Handy")
     check(fakten and fakten[0][0] == "Bot ist auf Server X" and fakten[0][2].get("unique_ref"), "Gelerntes kommt ins Gedächtnis")
     r = (await c.post("/j/discord/bruecke", json={"art": "spotify", "spotify_refresh_token": "rt2"}, headers=hb)).json()
-    check(r.get("ok") and h._secrets_load()["spotify_refresh_token"] == "rt2", "Neuer Spotify-Schlüssel vom Bot-Server übernommen")
+    check(r.get("ok") and h._secrets_load()["spotify_refresh_token"] == "rt2", "Neuer Spotify-Schlüssel vom Botserver übernommen")
 
-    # Spotify-Schlüssel, den Jarvis austauscht, geht an den Bot-Server
+    # Spotify-Schlüssel, den Jarvis austauscht, geht an den Botserver
     s = h._secrets_load()
     s["spotify_refresh_token"] = "rt3"
     h._secrets_save(s)
@@ -271,7 +271,7 @@ async def main():
     except asyncio.CancelledError:
         pass
     h.asyncio.sleep = real_sleep
-    check(B.get("spotify", {}).get("spotify_refresh_token") == "rt3" and h._kv_get("dcs_sp_gemeldet") == "rt3", "Spotify-Schlüssel an den Bot-Server")
+    check(B.get("spotify", {}).get("spotify_refresh_token") == "rt3" and h._kv_get("dcs_sp_gemeldet") == "rt3", "Spotify-Schlüssel an den Botserver")
 
     # App-Überwachung → Discord
     h.alarm_raise("site:shop", "rot", "Apps", "Shop ist nicht erreichbar")
@@ -283,11 +283,11 @@ async def main():
     check([a["art"] for a in al] == ["raise", "clear"] and al[0]["key"] == "site:shop", f"App-Alarm einmal gemeldet + Entwarnung: {al}")
 
     # Sprache
-    for satz, soll in (("Zieh die Discord-Bots auf den Bot-Server um", "umziehen"), ("Discord-Bot-Server Status", "status"),
-                       ("Hol die Discord-Bots zurück in Jarvis", "zurueckholen"), ("Lagere die Discord-Bots auf den Bot-Server aus", "umziehen")):
+    for satz, soll in (("Zieh die Discord-Bots auf den Botserver um", "umziehen"), ("Devsven Botserver Status", "status"), ("Discord-Bot-Server Status", "status"),
+                       ("Hol die Discord-Bots zurück in Jarvis", "zurueckholen"), ("Lagere die Discord-Bots auf den Botserver aus", "umziehen")):
         r = h.dc_nl(satz)
         check(r and r["tool"][0] == "discord_server" and r["tool"][1]["was"] == soll, f"„{satz}“ -> {r}")
-    r = h.dc_nl("Verbinde den Discord-Bot-Server https://5.6.7.8:8790 Schlüssel " + KEY)
+    r = h.dc_nl("Verbinde den Devsven Botserver https://5.6.7.8:8790 Schlüssel " + KEY)
     check(r and r["tool"][1] == {"was": "verbinden", "url": "https://5.6.7.8:8790", "schluessel": KEY}, f"Verbinden per Sprache: {r}")
     r = h.dc_nl("Spiel Get Lucky im Discord")
     check(r and r["tool"][0] == "discord_abspielen", "Musik-Sätze gehen weiter")
@@ -309,7 +309,7 @@ async def main():
     r = await h.tool_run("discord_server", {"was": "zurueckholen"}, ctx, confirmed=True)
     check(r.get("ok") and not h._dc_extern() and B["aus"], f"Zurückgeholt, dort aus: {r.get('meldung')}")
     check(h._dc_bots()[0]["name"] == "DJ vom Server" and h._kv_get("discord_log")[0]["frage"] == "vom Server"
-          and h._kv_get("dca_xp")["b1:1:2"]["xp"] == 50 and h._kv_get("fremd") is None, "Stand vom Bot-Server übernommen (nur Discord-Daten)")
+          and h._kv_get("dca_xp")["b1:1:2"]["xp"] == 50 and h._kv_get("fremd") is None, "Stand vom Botserver übernommen (nur Discord-Daten)")
     check(started == [], "Bots mit Autostart aus bleiben aus")
     g = (await c.get("/j/discord")).json()
     check(g["botserver"]["verbunden"] and not g["botserver"]["extern"] and g["bots"][0]["name"] == "DJ vom Server", "Fenster wieder aus Jarvis")
@@ -318,8 +318,8 @@ async def main():
 
     # Fenster-Code
     html = (ROOT / "server" / "hud" / "index.html").read_text(encoding="utf-8")
-    check('["server", "Bot-Server"]' in html and "function rSrv" in html and "dcb-srv-move" in html and "/j/discord/server" in html,
-          "Fenster hat den Reiter Bot-Server")
+    check('["server", "Botserver"]' in html and "function rSrv" in html and "dcb-srv-move" in html and "/j/discord/server" in html,
+          "Fenster hat den Reiter Botserver")
     check("confirm(" not in html[html.index("function rSrv"):html.index("function rSrv") + 6000], "Keine Browser-Dialoge (zweimal tippen)")
 
     await c.aclose()
