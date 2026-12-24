@@ -174,31 +174,42 @@ final class Pin {
         return p;
     }
 
+    private static SSLSocketFactory fabrik;
+    private static String fabrikFp = "";
+
+    /** Einmal je Fingerabdruck: spart bei jeder Anfrage das Laden aller System-Zertifikate, und Android kann die TLS-Sitzung fortsetzen. */
+    private static synchronized SSLSocketFactory fabrik(final String fp) throws Exception {
+        if (fabrik != null && fp.equals(fabrikFp)) return fabrik;
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init((java.security.KeyStore) null);
+        final X509TrustManager sys = (X509TrustManager) tmf.getTrustManagers()[0];
+        TrustManager pinned = new X509TrustManager() {
+            public void checkClientTrusted(X509Certificate[] ch, String a) {}
+            public void checkServerTrusted(X509Certificate[] ch, String a) throws java.security.cert.CertificateException {
+                try {
+                    if (ch != null && ch.length > 0 && fp.equals(sha256(ch[0]))) return;
+                } catch (Exception ignored) {}
+                sys.checkServerTrusted(ch, a);
+            }
+            public X509Certificate[] getAcceptedIssuers() { return sys.getAcceptedIssuers(); }
+        };
+        SSLContext sc = SSLContext.getInstance("TLS");
+        sc.init(null, new TrustManager[]{pinned}, null);
+        fabrik = sc.getSocketFactory();
+        fabrikFp = fp;
+        return fabrik;
+    }
+
+    // Der Fingerabdruck ist strenger als der Name im Zertifikat (Adresse ist meist eine IP)
+    private static final HostnameVerifier JEDER_NAME = (h, s) -> true;
+
     /** HTTPS-Verbindung für eigene Anfragen der App (z. B. Teilen von Dateien), mit demselben Pinning. */
     static HttpsURLConnection open(Context ctx, String url) throws Exception {
         HttpsURLConnection c = (HttpsURLConnection) new java.net.URL(url).openConnection();
-        final String fp = pin(ctx);
+        String fp = pin(ctx);
         if (!fp.isEmpty()) {
-            TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-            tmf.init((java.security.KeyStore) null);
-            final X509TrustManager sys = (X509TrustManager) tmf.getTrustManagers()[0];
-            TrustManager pinned = new X509TrustManager() {
-                public void checkClientTrusted(X509Certificate[] ch, String a) {}
-                public void checkServerTrusted(X509Certificate[] ch, String a) throws java.security.cert.CertificateException {
-                    try {
-                        if (ch != null && ch.length > 0 && fp.equals(sha256(ch[0]))) return;
-                    } catch (Exception ignored) {}
-                    sys.checkServerTrusted(ch, a);
-                }
-                public X509Certificate[] getAcceptedIssuers() { return sys.getAcceptedIssuers(); }
-            };
-            SSLContext sc = SSLContext.getInstance("TLS");
-            sc.init(null, new TrustManager[]{pinned}, null);
-            SSLSocketFactory f = sc.getSocketFactory();
-            c.setSSLSocketFactory(f);
-            // Der Fingerabdruck ist strenger als der Name im Zertifikat (Adresse ist meist eine IP)
-            HostnameVerifier any = (h, s) -> true;
-            c.setHostnameVerifier(any);
+            c.setSSLSocketFactory(fabrik(fp));
+            c.setHostnameVerifier(JEDER_NAME);
         }
         return c;
     }

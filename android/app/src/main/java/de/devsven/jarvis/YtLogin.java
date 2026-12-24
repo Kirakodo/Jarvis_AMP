@@ -41,6 +41,9 @@ public class YtLogin extends Activity {
         web.loadUrl(URL);
     }
 
+    @Override protected void onStart() { super.onStart(); MainActivity.andereWeb++; web.resumeTimers(); }
+    @Override protected void onStop() { MainActivity.andereWeb--; super.onStop(); }
+
     private void pruefen(String url) {
         if (fertig || url == null || !url.contains("youtube.com")) return;
         String ck = CookieManager.getInstance().getCookie("https://www.youtube.com");

@@ -59,11 +59,30 @@ final class Net {
         return send(ctx, path, type, body, timeout);
     }
 
+    /** Merkt sich die laufende Anfrage, damit sie sich von außen abbrechen lässt (Netzwechsel). */
+    static final class Leitung {
+        private HttpsURLConnection c;
+        private boolean ab;
+        synchronized void setze(HttpsURLConnection n) { c = n; if (ab && n != null) n.disconnect(); }
+        synchronized void abbrechen() { ab = true; if (c != null) c.disconnect(); }
+    }
+
+    /** Long-Poll: die Verbindung bleibt nach der Antwort offen, die nächste Abfrage braucht keinen neuen TLS-Aufbau. */
+    static Result warten(Context ctx, String path, int timeout, Leitung l) throws Exception {
+        return send(ctx, path, null, null, timeout, l);
+    }
+
     private static Result send(Context ctx, String path, String type, byte[] body, int timeout) throws Exception {
+        return send(ctx, path, type, body, timeout, null);
+    }
+
+    private static Result send(Context ctx, String path, String type, byte[] body, int timeout, Leitung l) throws Exception {
         SharedPreferences p = Pin.prefs(ctx);
         String base = Pin.base(ctx);
         if (base.isEmpty()) throw new Exception("Nicht eingerichtet");
         HttpsURLConnection c = Pin.open(ctx, base + path);
+        boolean behalten = false;
+        if (l != null) l.setze(c);
         try {
             c.setRequestMethod(body == null ? "GET" : "POST");
             c.setUseCaches(false);
@@ -95,9 +114,11 @@ final class Net {
                 is.close();
                 r.body = o.toString("UTF-8");
             }
+            behalten = l != null && r.code == 200;
             return r;
         } finally {
-            c.disconnect();
+            if (l != null) l.setze(null);
+            if (!behalten) c.disconnect();
         }
     }
 }

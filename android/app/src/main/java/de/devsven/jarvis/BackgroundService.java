@@ -1,13 +1,16 @@
 package de.devsven.jarvis;
 
 import android.Manifest;
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -23,6 +26,8 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.widget.Toast;
 
@@ -35,7 +40,7 @@ import java.util.concurrent.Executors;
 
 /**
  * Jarvis im Hintergrund:
- * - meldet jede Minute die Werte dieses Handys (RAM, Speicher, Akku, Netz) an den Server,
+ * - meldet die Werte dieses Handys (RAM, Speicher, Akku, Netz) an den Server: jede Minute, bei ausgeschaltetem Display alle 15 Minuten,
  * - zeigt den schwebenden Kreis über anderen Apps (wenn eingeschaltet),
  * - hört auf das Wachwort (wenn eingeschaltet),
  * - schreibt im Zuhör-Modus weiter mit, wenn die App zu oder das Display aus ist,
@@ -47,7 +52,7 @@ import java.util.concurrent.Executors;
 public class BackgroundService extends Service {
     static final String STOP = "de.devsven.jarvis.STOP", REFRESH = "de.devsven.jarvis.REFRESH", SHOT = "de.devsven.jarvis.SHOT",
             LISTEN_STOP = "de.devsven.jarvis.LISTEN_STOP";
-    private static final long EVERY_MS = 60_000;
+    private static final long EVERY_MS = 60_000, STANDBY_MS = 15 * 60_000;
     /** Laufender Dienst (für den Kreis direkt aus der App, ohne neuen Dienst-Start). */
     private static volatile BackgroundService self;
 
@@ -64,7 +69,22 @@ public class BackgroundService extends Service {
             ex.execute(BackgroundService.this::checkListen);
             ex.execute(() -> Widgets.tick(BackgroundService.this));
             bubble();  // Kreis selbst heilen (z. B. wenn Android ihn entfernt hat)
-            h.postDelayed(this, EVERY_MS);
+            tickT = SystemClock.elapsedRealtime();
+            // Display aus: niemand sieht die Werte. Nur im Zuhör-Modus weiter jede Minute (merkt, wenn er am PC beendet wurde).
+            boolean wach = getSystemService(PowerManager.class).isInteractive() || Pin.prefs(BackgroundService.this).getBoolean("listenOn", false);
+            h.postDelayed(this, wach ? EVERY_MS : STANDBY_MS);
+        }
+    };
+    private long tickT;
+    /** Display an/aus: Werte und Widgets sofort nachholen, danach wieder im Minutentakt. */
+    private final BroadcastReceiver display = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            h.removeCallbacks(tick);
+            boolean an = Intent.ACTION_SCREEN_ON.equals(i.getAction());
+            long rest = (an ? EVERY_MS : STANDBY_MS) - (SystemClock.elapsedRealtime() - tickT);
+            h.postDelayed(tick, Pin.prefs(c).getBoolean("listenOn", false) ? Math.min(rest, EVERY_MS) : Math.max(0, rest));
+            if (an) { bubble(); hoeren(); }
         }
     };
 
@@ -162,7 +182,10 @@ public class BackgroundService extends Service {
         Absturz.installieren(this);
         bubble = new Bubble(this);
         self = this;
-        wake = new WakeListener(this);
+        wake = new WakeListener(this, () -> h.post(() -> apply(false)));
+        IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        f.addAction(Intent.ACTION_SCREEN_OFF);
+        registerReceiver(display, f);  // nur vom System, keine anderen Apps
         foreground(false, false);
         Push.start(this);  // Benachrichtigungen vom eigenen Server (Long-Poll)
         DiagHost.start(this);  // Diagnose aus der Ferne (vom PC/Handy/HUD)
@@ -220,19 +243,33 @@ public class BackgroundService extends Service {
         wake.setListen(wantListen, this::listenEnded);
         // Solange die App offen ist, hört das HUD selbst zu (Mikro nicht doppelt belegen). Am Echo/R1 hört immer das HUD:
         // zwei Aufnahmen gleichzeitig schaltet Android 11 eine davon stumm (Sven 20.12.: „hört mich nicht“).
-        if (wantMic && micType && !MainActivity.visible && !Diagnose.jarvisGeraet(this)) {
-            if (!wake.running()) wake.start();
-        } else if (wake.running()) {
-            wake.stop();
-        }
+        hoeren();
         if (!wantMic && micType) foreground(false, false);
         else getSystemService(NotificationManager.class).notify(1, note());
+    }
+
+    /** Mikrofon an oder aus, je nach Schaltern, App-Fenster und Ruhezeit. */
+    private void hoeren() {
+        SharedPreferences p = Pin.prefs(this);
+        boolean listen = p.getBoolean("listenOn", false);
+        boolean want = micType && (listen || p.getBoolean("wakeBg", false)) && !MainActivity.visible && !Diagnose.jarvisGeraet(this);
+        // In der Ruhezeit wurde das Gehörte früher nur weggeworfen: Mikrofon und Prozessor blieben die ganze Nacht an.
+        int ruhe = want && !listen ? wake.ruhe() : 0;
+        AlarmManager am = getSystemService(AlarmManager.class);
+        PendingIntent weiter = PendingIntent.getForegroundService(this, 5, new Intent(this, BackgroundService.class).setAction(REFRESH), PendingIntent.FLAG_IMMUTABLE);
+        if (ruhe > 0) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + ruhe * 60_000L, weiter);
+        else am.cancel(weiter);
+        if (want && ruhe == 0) {
+            if (!wake.running()) wake.start();
+        } else if (wake.running()) wake.stop();
     }
 
     @Override
     public void onDestroy() {
         if (self == this) self = null;
-        Push.stop();
+        Push.stop(this);
+        DiagHost.stop();
+        try { unregisterReceiver(display); } catch (Exception ignored) {}
         h.removeCallbacksAndMessages(null);
         wake.stop();
         bubble.hide();

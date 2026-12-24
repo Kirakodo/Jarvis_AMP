@@ -45,6 +45,9 @@ public class SetupActivity extends Activity {
         web.loadUrl("file:///android_asset/setup/index.html" + (rund() ? "?rund=1" : ""));
     }
 
+    @Override protected void onStart() { super.onStart(); MainActivity.andereWeb++; web.resumeTimers(); }
+    @Override protected void onStop() { MainActivity.andereWeb--; super.onStop(); }
+
     /** Rund (Echo Spot) oder fast quadratisch und klein (R1, Uhr): die Seite nimmt dann das Kreis-Layout. */
     private boolean rund() {
         if (Build.VERSION.SDK_INT >= 23 && getResources().getConfiguration().isScreenRound()) return true;

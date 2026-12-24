@@ -6,4 +6,4 @@
     android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen|keyguard"
     android:initialLayout="@layout/widget_aufgaben" android:previewLayout="@layout/widget_aufgaben"
     android:configure="de.devsven.jarvis.WidgetSetup" android:widgetFeatures="reconfigurable"
-    android:description="@string/w_aufgaben_desc" android:updatePeriodMillis="1800000" />
+    android:description="@string/w_aufgaben_desc" android:updatePeriodMillis="0" />

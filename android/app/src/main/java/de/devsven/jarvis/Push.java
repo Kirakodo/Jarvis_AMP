@@ -9,15 +9,21 @@ import android.app.RemoteInput;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.drawable.Icon;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
+import android.os.SystemClock;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
  * Push-Benachrichtigungen direkt vom eigenen Jarvis-Server, ohne Google-Dienste oder andere fremde Server:
- * Ein Faden im Hintergrund-Dienst fragt GET /j/push/wait (Long-Poll, bis 50 s). Neue Meldungen kommen damit sofort an.
+ * Ein Faden im Hintergrund-Dienst fragt GET /j/push/wait (Long-Poll). Neue Meldungen kommen damit sofort an.
+ * Seit 24.12. ist das die einzige Dauer-Verbindung der App (Strom im Standby): bis 280 s am Stück, und der Server sagt darüber auch
+ * Bescheid, wenn die Diagnose (DiagHost), die Fernsteuerung (FernService) oder das schlafende HUD (MainActivity) gebraucht werden.
  * Jede Art hat einen eigenen Android-Kanal (Ton/Vibration auch in den Android-Einstellungen einstellbar).
  * Android spiegelt die Benachrichtigungen auf die Wear-OS-Uhr: kurzer Titel, erster Satz, Knöpfe mit Symbol,
  * „Antworten“ per Sprache oder Schnellantwort (geht an Jarvis, die Antwort erscheint in derselben Benachrichtigung).
@@ -31,6 +37,14 @@ final class Push {
 
     private static volatile Thread loop;
     private static volatile boolean run;
+    /** Server kann alles über diese eine Verbindung (Antwort „buendel“); sonst fragen DiagHost/FernService selbst wie früher. */
+    private static volatile boolean buendel, fernDrin, hudDrin;
+    private static volatile long okT;
+    private static volatile Net.Leitung leitung;
+    private static final Object WARTEN = new Object();
+    private static boolean angestossen;
+    private static ConnectivityManager.NetworkCallback netz;
+    private static volatile Network netzJetzt;
 
     // Art -> [Kanal-Name, Wichtigkeit]
     private static final Object[][] KINDS = {
@@ -68,35 +82,115 @@ final class Push {
         if (loop != null && loop.isAlive()) return;
         Context c = ctx.getApplicationContext();
         run = true;
-        loop = new Thread(() -> {
-            long backoff = 5000;
-            while (run) {
-                try {
-                    long since = Pin.prefs(c).getLong("pushLast", -1);
-                    Net.Result r = Net.get(c, "/j/push/wait?wait=50&since=" + since, 70000);
-                    if (r.code == 404) { sleep(10 * 60_000); continue; }  // alter Server ohne Push
-                    if (r.code != 200) { sleep(backoff); backoff = Math.min(backoff * 2, 5 * 60_000); continue; }
-                    backoff = 5000;
-                    JSONObject j = new JSONObject(r.body);
-                    JSONArray items = j.optJSONArray("items");
-                    long last = j.optLong("last", since);
-                    if (items != null) for (int i = 0; i < items.length(); i++) {
-                        JSONObject it = items.getJSONObject(i);
-                        try { show(c, it); } catch (Exception ignored) {}
-                        last = Math.max(last, it.optLong("id", last));
-                    }
-                    Pin.prefs(c).edit().putLong("pushLast", last).apply();
-                } catch (InterruptedException e) {
-                    break;
-                } catch (Exception e) {
-                    // Server kurz weg, Netz aus: später wieder
-                    sleep(backoff);
-                    backoff = Math.min(backoff * 2, 5 * 60_000);
-                }
-            }
-        }, "jarvis-push");
+        netzBeobachten(c);
+        loop = new Thread(() -> schleife(c), "jarvis-push");
         loop.setDaemon(true);
         loop.start();
+    }
+
+    private static void schleife(Context c) {
+        PushTakt takt = new PushTakt();
+        long backoff = 5000;
+        int schnell = 0;
+        while (run && Thread.currentThread() == loop) {
+            long t0 = SystemClock.elapsedRealtime();
+            boolean mitFern = FernService.da(), hud = MainActivity.hudDa();
+            try {
+                long since = Pin.prefs(c).getLong("pushLast", -1);
+                int wait = takt.sekunden(buendel);
+                Net.Leitung l = new Net.Leitung();
+                leitung = l;
+                fernDrin = mitFern;
+                hudDrin = hud;
+                Net.Result r = Net.warten(c, "/j/push/wait?wait=" + wait + "&since=" + since + "&spar=1&host=" + Uri.encode(DiagHost.hostId(c))
+                        + "&name=" + Uri.encode(DiagHost.name(c)) + "&os=" + Uri.encode(DiagHost.os()) + "&fern=" + (mitFern ? 1 : 0)
+                        + "&hud=" + (hud ? 1 : 0), (wait + 20) * 1000, l);
+                if (r.code == 404) { buendel = false; schlaf(10 * 60_000); continue; }  // alter Server ohne Push
+                if (r.code != 200) { buendel = false; schlaf(backoff); backoff = Math.min(backoff * 2, 5 * 60_000); continue; }
+                backoff = 5000;
+                okT = SystemClock.elapsedRealtime();
+                takt.gehalten(okT - t0);
+                JSONObject j = new JSONObject(r.body);
+                boolean b = j.optInt("buendel") == 1;
+                if (b != buendel) { buendel = b; DiagHost.wecken(false); FernService.wecken(false); }
+                boolean was = uebernehmen(c, j, since);
+                // Kommt die Antwort immer sofort (Auftrag wird nicht abgeholt, Fehler am Server), nicht im Kreis fragen
+                schnell = okT - t0 < 1000 ? schnell + 1 : 0;
+                if (schnell >= (was ? 5 : 3)) schlaf(3000);
+            } catch (InterruptedException e) {
+                break;
+            } catch (Exception e) {
+                if (!run) break;
+                boolean gewollt;
+                synchronized (WARTEN) { gewollt = angestossen; angestossen = false; }
+                if (gewollt) { backoff = 5000; continue; }  // Netzwechsel: sofort neu verbinden
+                takt.abgerissen(SystemClock.elapsedRealtime() - t0);
+                // Server kurz weg, Netz aus: später wieder (kommt das Netz zurück, sofort)
+                try { schlaf(backoff); } catch (InterruptedException ie) { break; }
+                backoff = Math.min(backoff * 2, 5 * 60_000);
+            }
+        }
+    }
+
+    /** Antwort verarbeiten: Meldungen zeigen, Diagnose/Fernsteuerung/HUD wecken. true = es war etwas dabei. */
+    private static synchronized boolean uebernehmen(Context c, JSONObject j, long since) throws Exception {
+        JSONArray items = j.optJSONArray("items");
+        boolean was = items != null && items.length() > 0, diag = j.optInt("diag") == 1, fern = j.optInt("fern") == 1, hud = j.optInt("wecken") == 1;
+        // Handy schläft sonst gleich wieder ein: kurz wach halten, bis alles erledigt ist (gibt sich selbst frei)
+        if (was || diag || fern || hud) wachHalten(c, hud || diag ? 30_000 : 10_000);
+        long last = j.optLong("last", since), gezeigt = Pin.prefs(c).getLong("pushLast", -1);
+        if (items != null) for (int i = 0; i < items.length(); i++) {
+            JSONObject it = items.getJSONObject(i);
+            long id = it.optLong("id", last);
+            // Hintergrund-Job und Dienst können gleichzeitig abholen: jede Meldung nur einmal (kleinere Nummern = Server neu)
+            if (gezeigt < 0 || id > gezeigt || gezeigt > last) try { show(c, it); } catch (Exception ignored) {}
+            last = Math.max(last, id);
+        }
+        if (last != gezeigt) Pin.prefs(c).edit().putLong("pushLast", last).apply();
+        if (diag) DiagHost.wecken(true);
+        if (fern) FernService.wecken(true);
+        if (hud) MainActivity.hudWecken();
+        return was || diag || fern || hud;
+    }
+
+    /** Einmal ohne Warten abholen (PushJob). */
+    static void abholen(Context c) throws Exception {
+        long since = Pin.prefs(c).getLong("pushLast", -1);
+        Net.Result r = Net.get(c, "/j/push/wait?wait=0&since=" + since, 20000);
+        if (r.code == 200) uebernehmen(c, new JSONObject(r.body), since);
+    }
+
+    private static void wachHalten(Context c, long ms) {
+        try { c.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:push").acquire(ms); } catch (Exception ignored) {}
+    }
+
+    /** Neues Netz (WLAN/Mobilfunk): die alte Verbindung ist tot, Android merkt das erst nach Minuten. Sofort neu verbinden. */
+    private static void netzBeobachten(Context c) {
+        if (netz != null) return;
+        ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
+        long t0 = SystemClock.elapsedRealtime();
+        ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network n) {
+                // Direkt nach dem Anmelden nennt Android nur das vorhandene Netz
+                boolean neu = !n.equals(netzJetzt), erst = netzJetzt == null && SystemClock.elapsedRealtime() - t0 < 2000;
+                netzJetzt = n;
+                if (neu && !erst) neuVerbinden();
+            }
+            @Override public void onLost(Network n) { if (n.equals(netzJetzt)) netzJetzt = null; }
+        };
+        try { cm.registerDefaultNetworkCallback(cb); netz = cb; } catch (Exception ignored) {}
+    }
+
+    /** Laufende Abfrage abbrechen bzw. Wartezeit beenden und sofort neu fragen. Nicht im Haupt-Faden aufrufen. */
+    static void neuVerbinden() {
+        Net.Leitung l = leitung;
+        synchronized (WARTEN) { angestossen = true; WARTEN.notifyAll(); }
+        if (l != null) l.abbrechen();
+    }
+
+    /** HUD geladen oder geschlossen: der Server soll wissen, ob es sich wecken lässt (Geräte-Befehle, Ansagen). */
+    static void hudMelden() {
+        if (gebuendelt() && hudDrin != MainActivity.hudDa()) new Thread(Push::neuVerbinden, "jarvis-push-hud").start();
     }
 
     static boolean running() {
@@ -104,14 +198,41 @@ final class Push {
         return run && t != null && t.isAlive();
     }
 
-    static synchronized void stop() {
+    /** Hat der Dienst zuletzt wirklich Antwort bekommen? Sonst holt der Hintergrund-Job selbst ab. */
+    static boolean frisch() { return running() && okT > 0 && SystemClock.elapsedRealtime() - okT < 10 * 60_000; }
+
+    /** Läuft alles über diese eine Verbindung? */
+    static boolean gebuendelt() { return running() && buendel; }
+
+    static boolean fernGebuendelt() { return gebuendelt() && fernDrin; }
+
+    static synchronized void stop(Context ctx) {
         run = false;
-        if (loop != null) loop.interrupt();
+        buendel = false;
+        okT = 0;
+        Thread t = loop;
         loop = null;
+        if (netz != null) {
+            try { ctx.getApplicationContext().getSystemService(ConnectivityManager.class).unregisterNetworkCallback(netz); } catch (Exception ignored) {}
+            netz = null;
+            netzJetzt = null;
+        }
+        if (t != null) t.interrupt();
+        Net.Leitung l = leitung;
+        if (l != null) new Thread(l::abbrechen, "jarvis-push-ende").start();
+        FernService.wecken(false);  // fragt ab jetzt wieder selbst
     }
 
-    private static void sleep(long ms) {
-        try { Thread.sleep(ms); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+    private static void schlaf(long ms) throws InterruptedException {
+        long ende = SystemClock.elapsedRealtime() + ms;
+        synchronized (WARTEN) {
+            while (!angestossen) {
+                long rest = ende - SystemClock.elapsedRealtime();
+                if (rest <= 0) break;
+                WARTEN.wait(rest);
+            }
+            angestossen = false;
+        }
     }
 
     static int idOf(JSONObject it) {

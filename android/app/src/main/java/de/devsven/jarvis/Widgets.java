@@ -46,6 +46,10 @@ public final class Widgets {
 
         @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
             draw(c);
+            // Nach einem Neustart meldet Android jede Widget-Art einzeln: eine Prüfung reicht für alle
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (geprueft != 0 && now - geprueft < 10_000) return;
+            geprueft = now;
             check(c, goAsync(), false);
         }
 
@@ -327,7 +331,31 @@ public final class Widgets {
     /** Vom Hintergrund-Dienst: Ergebnis der letzten Anfrage übernehmen (kein eigener Netzaufruf). */
     static void report(Context c, int state) {
         save(c, state);
+        // Nur neu zeichnen, wenn sich etwas geändert hat (früher jede Minute alle Widgets). Alle 30 Min trotzdem (heute/morgen).
+        long daten = prefs(c).getLong("data_t", 0), now = System.currentTimeMillis();
+        if (state == bildState && daten == bildDaten && now - bildT < 30 * 60_000L && now >= bildT) return;
         draw(c);
+    }
+
+    private static volatile long geprueft, bildDaten = -1, bildT;
+    private static volatile int bildState = -99;
+
+    /** Liegt überhaupt ein Jarvis-Widget auf dem Startbildschirm? */
+    static boolean vorhanden(Context c) {
+        AppWidgetManager m = AppWidgetManager.getInstance(c);
+        for (Class<?> k : ALL) if (m.getAppWidgetIds(new ComponentName(c, k)).length > 0) return true;
+        return false;
+    }
+
+    /** Aus dem 15-Minuten-Job (PushJob), statt updatePeriodMillis je Widget-Art. */
+    static void auffrischen(Context c) {
+        if (!vorhanden(c)) return;
+        if (hasData(c)) {
+            // Android verschiebt den Job um einige Minuten: etwas früher zählt auch, sonst fiele jeder zweite Lauf aus
+            if (System.currentTimeMillis() - prefs(c).getLong("data_t", 0) >= (interval(c) - 5) * 60_000L) { fetch(c); draw(c); }
+            return;
+        }
+        if (System.currentTimeMillis() - Pin.prefs(c).getLong("w_ok", 0) > 25 * 60_000L) { pruefen(c); draw(c); }
     }
 
     /** Vom Hintergrund-Dienst (jede Minute): Daten neu holen, wenn die eingestellte Zeit um ist. */
@@ -372,14 +400,7 @@ public final class Widgets {
             try {
                 if (hasData(app) && (force || System.currentTimeMillis() - prefs(app).getLong("data_t", 0) > 60_000)) {
                     fetch(app);
-                } else {
-                    int st;
-                    if (Pin.base(app).isEmpty()) st = 3;
-                    else {
-                        try { st = stateOf(Net.get(app, "/j/status")); } catch (Exception e) { st = 1; }
-                    }
-                    save(app, st);
-                }
+                } else pruefen(app);
                 draw(app);
             } finally {
                 pr.finish();
@@ -387,9 +408,21 @@ public final class Widgets {
         }).start();
     }
 
+    private static void pruefen(Context c) {
+        int st;
+        if (Pin.base(c).isEmpty()) st = 3;
+        else {
+            try { st = stateOf(Net.get(c, "/j/status")); } catch (Exception e) { st = 1; }
+        }
+        save(c, st);
+    }
+
     private static void save(Context c, int st) {
-        SharedPreferences.Editor e = Pin.prefs(c).edit().putInt("w_state", st);
-        if (st == 0) e.putLong("w_ok", System.currentTimeMillis());
+        SharedPreferences p = Pin.prefs(c);
+        long now = System.currentTimeMillis();
+        if (p.getInt("w_state", -1) == st && (st != 0 || Math.abs(now - p.getLong("w_ok", 0)) < 55_000)) return;  // nichts Neues: nicht schreiben
+        SharedPreferences.Editor e = p.edit().putInt("w_state", st);
+        if (st == 0) e.putLong("w_ok", now);
         e.apply();
     }
 
@@ -399,6 +432,7 @@ public final class Widgets {
 
     /** Nach Einrichtung/Anmeldung aufrufen, damit die Widgets sofort neu prüfen. */
     static void refresh(Context c) {
+        if (vorhanden(c))
         c.sendBroadcast(new Intent(c, Leiste.class).setAction(ACTION_CHECK));
     }
 
@@ -408,6 +442,7 @@ public final class Widgets {
         SharedPreferences p = Pin.prefs(c);
         int st = p.getInt("w_state", -1);
         JSONObject d = data(c);
+        bildState = st; bildDaten = prefs(c).getLong("data_t", 0); bildT = System.currentTimeMillis();
         for (Class<?> k : ALL) {
             for (int id : m.getAppWidgetIds(new ComponentName(c, k))) {
                 try {
