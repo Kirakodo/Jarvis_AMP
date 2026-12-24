@@ -193,13 +193,14 @@ async def main():
     r = await h.j_ki_optimieren(Req({"messen": False}))
     j = json.loads(r.body)
     w = j["wahl"]
-    check(r.status_code == 200 and w["frei"] == f"ollama:{FREI}", f"Optimieren: Ohne Filter -> unzensiert {w}")
-    check(w["chat"] == "lokal" and h.ki_aufgabe_pick("chat").get("id") == "lokal",
-          f"Optimieren: zu langsames Lightning nicht fürs Gespräch {w['chat']}")
-    check(not any(v == f"ollama:{FREI}" for k, v in w.items() if k != "frei"), f"unzensiertes Modell nur für Ohne Filter: {w}")
+    check(r.status_code == 200 and all(v == "auto" for v in w.values()) and h.ki_aufgabe_pick("frei").get("id") == f"ollama:{FREI}",
+          f"Optimieren: alles Automatisch, Ohne Filter -> unzensiert {w}")
+    check(h.ki_aufgabe_pick("chat").get("id") == "lokal",
+          f"Optimieren: zu langsames Lightning nicht fürs Gespräch {h.ki_aufgabe_pick('chat')}")
+    check(not any(h.ki_aufgabe_pick(k).get("id") == f"ollama:{FREI}" for k in w if k != "frei"), "unzensiertes Modell nur für Ohne Filter")
     lt = {m["id"]: m for m in j["modelle"]}[f"ollama:{LIGHT}"]
     check(any("zu langsam" in x for x in lt["hinweise"]) and dict(lt["werte"])["Tempo"] == "1 Wörter/s", f"Lightning-Hinweis: {lt['hinweise']}")
-    check("optimiert" in j["meldung"] and j["optimiert"]["zeilen"], "Meldung + Zeilen gespeichert")
+    check("Automatisch" in j["meldung"] and j["optimiert"]["zeilen"], "Meldung + Zeilen gespeichert")
 
     # Per Sprache
     T = h.TOOLS["ki_aufgaben"]["fn"]

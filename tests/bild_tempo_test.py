@@ -57,8 +57,10 @@ check(h._vision_fit(tiny, "image/jpeg", 1024)[0] is tiny, "kleines Bild bleibt u
 check(h.VISION_PX_DETAIL > h.VISION_PX_LOCAL, "Text abschreiben nutzt mehr Pixel")
 
 # 2) Reihenfolge + Zwischenspeicher
+h._db_init()
+h.ki_modus_setzen("beste")  # hier geht es um die Reihenfolge der Internet-KIs; „Lokal zuerst“ prüft ki_lokal_test.py
 calls = []
-SECRETS = {}
+SECRETS = {"ai_anthropic_key": "k", "ai_anthropic_model": "claude"}
 
 
 async def fake_local(model, raw, mime, prompt, max_tokens, detail, timeout):
@@ -84,19 +86,18 @@ h._ai_confs = lambda: [{"provider": "anthropic", "model": "claude", "url": "x", 
 async def run_order():
     calls.clear()
     t, how = await h.vision_describe(jpeg(10, 10), "image/jpeg", "Bild A")
-    check(how == "anthropic" and calls == [("extern",)], f"Standard-Reihenfolge: externe KI zuerst, lokal nicht gefragt ({calls})")
+    check(how == "anthropic" and calls == [("extern",)], f"Beste Antwort: externe KI zuerst, lokal nicht gefragt ({calls})")
     calls.clear()
     await h.vision_describe(jpeg(10, 10), "image/jpeg", "Bild A")
     check(calls == [], "gleiches Bild + gleiche Frage kommt aus dem Zwischenspeicher")
-    SECRETS["ai_order"] = "lokal,anthropic"
+    h.ki_modus_setzen("sparsam")
     calls.clear()
     t, how = await h.vision_describe(jpeg(11, 11), "image/jpeg", "Bild B")
     check(how.startswith("lokal") and calls[0][0] == "lokal" and calls[0][1] <= 90,
-          f"lokal vorne: lokal zuerst, höchstens 90 s Wartezeit wenn extern als Ersatz da ({calls})")
+          f"Lokal zuerst: lokal gefragt, höchstens 90 s Wartezeit wenn extern als Ersatz da ({calls})")
     calls.clear()
     await h.vision_describe(jpeg(12, 12), "image/jpeg", "Bild C", local_only=True, detail=True)
     check(calls and all(c[0] == "lokal" for c in calls) and calls[0][2] is True, "local_only fragt nur lokal, detail wird weitergegeben")
-    SECRETS.pop("ai_order")
 
 
 asyncio.run(run_order())

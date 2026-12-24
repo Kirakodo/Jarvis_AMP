@@ -651,7 +651,7 @@ Auch mehrere nacheinander, er prüft jedes Ergebnis und merkt sich Wichtiges. Ei
 - **Werkzeuge in Bereichen:** Die KI bekommt bei jeder Frage die Kern-Werkzeuge ganz und die großen Familien (AMP, Mail,
   Android, Kameras, Sims …) nur als eine Zeile. Passt die Frage zu einem Bereich, kommt er ganz mit, sonst lädt die KI ihn
   bei Bedarf nach (`werkzeuge_bereich`). Spart rund zwei Drittel des Prompts: schneller und günstiger. Abschalten:
-  Einstellungen → KI-Modell → **Werkzeuge in Bereichen**.
+  Einstellungen → KI → Für Fortgeschrittene → **Nur passende Werkzeuge mitschicken**.
 
 - **Antwort kommt sofort:** Die externe KI wird gestreamt. Der Text erscheint Wort für Wort, und Jarvis spricht schon ab dem ersten Satz.
 - **Tonfall:** passt sich an (Technik sachlich, Smalltalk locker, Sorgen ruhig, spät abends leise). Fest einstellbar unter Werkzeuge → Allgemein.
@@ -755,8 +755,8 @@ Alles geht per Sprache; das Fenster **Programmieren** (Gruppe Develop) zeigt Pro
 (in Aufträgen sind nur Test-, Prüf-, Bau- und Lese-Befehle erlaubt).
 
 **Datenschutz und Kosten:** Einstellung *KI*: „sparsam“ (Standard) programmiert mit dem kostenlosen lokalen Modell und fragt, bevor eine
-Bezahl-KI Geld kostet. „nur lokal“ schickt nie Code an externe KIs („Programmieren nur mit lokaler KI“). „automatisch“ nutzt deine
-KI-Reihenfolge und kann Geld kosten. *Schritte je Auftrag* begrenzt, wie lange ein Auftrag höchstens arbeitet.
+Bezahl-KI Geld kostet. „nur lokal“ schickt nie Code an externe KIs („Programmieren nur mit lokaler KI“). „automatisch“ richtet sich nach
+Einstellungen → KI und kann Geld kosten. *Schritte je Auftrag* begrenzt, wie lange ein Auftrag höchstens arbeitet.
 
 ### KI-Team mit Ruflo (möglichst ohne Bezahl-KI)
 
@@ -896,7 +896,7 @@ Per Sprache, ohne Fenster: „Übersetze live aus dem Englischen“, „Dolmetsc
 „Übersetze das Video <Link> auf Deutsch über den Lautsprecher im Wohnzimmer“, „Übersetze den Ton vom PC als Untertitel“,
 „Übersetze Guten Morgen ins Spanische“ (einmalig, Jarvis spricht es in der Zielsprache), „Übersetzung beenden“.
 
-- Spracherkennung: alle Whisper-Sprachen (~100), Sprache wird automatisch erkannt. Übersetzen: KI-Reihenfolge, wahlweise **nur lokale KI**.
+- Spracherkennung: alle Whisper-Sprachen (~100), Sprache wird automatisch erkannt. Übersetzen: wie unter Einstellungen → KI, wahlweise **nur lokale KI**.
 - Stimmen: Piper-Stimme je Sprache (37 Sprachen, wird beim ersten Mal geladen), sonst die Stimme des Geräts.
 - Spricht ein Gerät die Übersetzung und hört gleichzeitig zu, ignoriert es den eigenen Ton (kein Echo).
 - Link- und Kamera-Übersetzungen laufen am Server weiter, auch nach einem Neustart.
@@ -2697,13 +2697,21 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 | Leistung | Modell im Speicher halten, gleichzeitige Anfragen | 30 Minuten, 1 |
 | System | Verlauf je Gerät speichern, Log-Level, Repo-Zweig | An, Normal, `main` |
 
-**Sprachmodell:** Das Modell läuft immer auf dem Server (Ollama), nie auf dem Handy oder PC. Steht im AMP-Feld noch der alte Standard `qwen3.5:2b`, nimmt Jarvis automatisch `qwen3.5:4b` (behalten: `JARVIS_MODEL_KEEP=1` in `jarvis/data/settings.env`). `qwen3.5` versteht auch Bilder, darum dient es zugleich als Bild-Modell für Fotos und KI-Blick. Im HUD unter **Einstellungen → Alle Geräte → KI-Modell** gilt die Wahl für alle Geräte; „Server-Standard“ folgt dem Modell, mit dem der Server startet.
+**Sprachmodell:** Das Modell läuft immer auf dem Server (Ollama), nie auf dem Handy oder PC. Steht im AMP-Feld noch der alte Standard `qwen3.5:2b`, nimmt Jarvis automatisch `qwen3.5:4b` (behalten: `JARVIS_MODEL_KEEP=1` in `jarvis/data/settings.env`). `qwen3.5` versteht auch Bilder, darum dient es zugleich als Bild-Modell für Fotos und KI-Blick. Wechseln: **Einstellungen → Alle Geräte → KI → Für Fortgeschrittene**, gilt für alle Geräte.
 
-**Modell-Updates:** Unter **Einstellungen → Alle Geräte → KI-Modell → Modell auf Updates prüfen** (oder „Prüfe das Modell auf Updates“) schaut Jarvis in der Ollama-Bibliothek nach einer neuen Version des Modells und nach Nachfolgern in gleicher Größe (z. B. `qwen3.5:4b` → `qwen3.6:4b`, `qwen4:4b`) und ob sie in RAM und Platte passen. „Aktualisieren“ lädt, testet (Antwort, Rechnen, Werkzeuge, Bild, Tempo) und stellt erst dann um (`JARVIS_MODEL` in `jarvis/data/settings.env`). Fällt ein Test durch, bleibt das bisherige Modell. Der Server prüft einmal am Tag selbst und meldet Neues (Push-Art Updates).
+**Modell-Updates:** Unter **Einstellungen → Alle Geräte → KI → Für Fortgeschrittene → Alle Modelle prüfen** (oder „Prüfe das Modell auf Updates“) schaut Jarvis in der Ollama-Bibliothek nach einer neuen Version des Modells und nach Nachfolgern in gleicher Größe (z. B. `qwen3.5:4b` → `qwen3.6:4b`, `qwen4:4b`) und ob sie in RAM und Platte passen. „Aktualisieren“ lädt, testet (Antwort, Rechnen, Werkzeuge, Bild, Tempo) und stellt erst dann um (`JARVIS_MODEL` in `jarvis/data/settings.env`). Fällt ein Test durch, bleibt das bisherige Modell. Der Server prüft einmal am Tag selbst und meldet Neues (Push-Art Updates).
 
-**NVIDIA Nemotron 3.5:** Jarvis kennt `nemotron-3.5-bolt:e4b` (8B, 4B wirksam, versteht Bilder, Werkzeuge, ca. 7,5 GB) und `nemotron-3.5-lightning:30b` (nur Text, ca. 20 GB RAM). Passt Bolt in RAM und Platte, richtet der Server es einmal von selbst ein (10 Minuten nach dem Start): laden, testen, umstellen und das lokale Modell in der KI-Reihenfolge **vor Claude** stellen. Antwortet es nicht, übernimmt Claude. Vor Claude kommt es nur, wenn es mindestens 4 Wörter/s schafft (`JARVIS_LOKAL_VORNE_TPS`), sonst springt es nur ein. Per Hand: **Einstellungen → Alle Geräte → KI-Modell → „NVIDIA Nemotron 3.5 Bolt einrichten“** oder „Richte Nemotron ein“; zurück: „Zurück zum Standard-Modell“ (dann antwortet Claude wieder zuerst). Selbst-Einrichtung aus: `JARVIS_NEMOTRON_AUTO=0` in `jarvis/data/settings.env`. Braucht Ollama ab 0.40.10 (holt „Aktualisiere den Server“).
+**NVIDIA Nemotron 3.5:** Jarvis kennt `nemotron-3.5-bolt:e4b` (8B, 4B wirksam, versteht Bilder, Werkzeuge, ca. 7,5 GB) und `nemotron-3.5-lightning:30b` (nur Text, ca. 20 GB RAM). Passt Bolt in RAM und Platte, richtet der Server es einmal von selbst ein (10 Minuten nach dem Start): laden, testen, umstellen und das lokale Modell **vor Claude** stellen. Antwortet es nicht, übernimmt Claude. Vor Claude kommt es nur, wenn es mindestens 4 Wörter/s schafft (`JARVIS_LOKAL_VORNE_TPS`), sonst springt es nur ein. Per Hand: **Einstellungen → Alle Geräte → KI → Für Fortgeschrittene → Hauptmodell wechseln** oder „Richte Nemotron ein“; zurück: „Zurück zum Standard-Modell“ (dann antwortet Claude wieder zuerst). Selbst-Einrichtung aus: `JARVIS_NEMOTRON_AUTO=0` in `jarvis/data/settings.env`. Braucht Ollama ab 0.40.10 (holt „Aktualisiere den Server“).
 
-**KI-Reihenfolge:** Unter **Einstellungen → Alle Geräte → KI-Reihenfolge** (oder „Stell die KI-Reihenfolge auf Claude, lokal, Gemini“) legst du fest, welche KI Jarvis zuerst fragt. Das lokale Modell ist ein eigener Eintrag; steht es vorne, antwortet es zuerst. Antwortet eine KI nicht, kommt die nächste.
+**KI einstellen:** Alles steht an einer Stelle: **Einstellungen → Alle Geräte → KI**.
+
+| Einstellung | Was passiert |
+|---|---|
+| **Nur lokal** | Keine Internet-KI, auch nicht für Dateien und Gedächtnis. Websuche und YouTube-Videos gehen dann nicht. |
+| **Lokal zuerst** (Standard) | Dein Server antwortet. Eine Internet-KI springt nur ein, wenn kein Modell die Aufgabe gut kann, ein Fehler kommt oder der Server zu lange braucht (90 Sekunden, einstellbar). |
+| **Beste Antwort** | Die KI mit der besten Note antwortet, meist eine Internet-KI. Hintergrund-Arbeit und kurze Zwischenschritte bleiben lokal. |
+
+Darunter steht je Aufgabe (Gespräch, Programmieren, Bilder …), wer gerade antwortet und wer einspringt. Dort kannst du eine KI fest wählen oder **Internet erlaubt** ausschalten. Die Zahl oben zeigt, wie viel dein Server in den letzten 7 Tagen selbst beantwortet hat. Per Sprache: „Nur lokal“, „Lokal zuerst“, „Nimm Claude fürs Programmieren“, „Bilder nie ins Internet“, „Wie viel macht die lokale KI?“. Nur für eine Frage: „Frag Claude, …“ oder „Antworte lokal: …“. Ab 48 GB RAM bleibt das Modell 24 Stunden geladen, damit auch die erste Frage schnell geht (alter Wert: `JARVIS_KEEPALIVE_KEEP=1` in `jarvis/data/settings.env`).
 
 Der Port wird in AMP unter **Configuration → Network** eingestellt.
 

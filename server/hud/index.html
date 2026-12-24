@@ -558,7 +558,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .ai-order .ao.off .ao-go { opacity: 1; }
   .ao-sum { font-size: 13px; line-height: 1.5; padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line); margin: 6px 0 2px; color: var(--muted); }
   .ao-sum b { color: var(--text); font-weight: 600; } .ao-sum .warn { color: var(--warn); }
-  .ai-order .ao b { flex-basis: calc(100% - 2.4em); } .ai-order .ao .ao-ctl { width: 100%; justify-content: flex-end; margin-top: -2px; }
+  .ai-order .ao b { flex-basis: 130px; } .ai-order details > summary { cursor: pointer; color: var(--accent); font-size: 13px; padding: 6px 0; }
   /* KI-Modell (Einstellungen → Alle Geräte) */
   .set-sec label small { display: block; font-size: .82em; opacity: .62; margin-top: 2px; line-height: 1.35; }
   .mdl-hero { border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px 14px; margin: 8px 0 6px; background: linear-gradient(180deg, rgba(var(--acc-rgb), .07), transparent); }
@@ -597,10 +597,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .mdl-upd b { font-weight: 500; } .mdl-upd .tag { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--accent); }
   .mdl-upd .small-btn { padding: 5px 11px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
   /* KI je Aufgabe + Steckbrief je Modell */
-  .kia-opt { border: 1px solid var(--line-strong); border-radius: 12px; padding: 11px 13px; margin: 8px 0; font-size: 13.5px; line-height: 1.45;
-    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; background: rgba(var(--acc-rgb), .06); }
-  .kia-opt > span { flex: 1 1 60%; min-width: 0; } .kia-opt small { display: block; opacity: .7; font-size: 12.5px; }
-  .kia-opt .small-btn, .kia-mods .small-btn { padding: 5px 11px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
+  .kia-mods .small-btn { padding: 5px 11px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
   .kia-list .kia-a { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0; }
   .kia-list .kia-a > div { flex: 1 1 220px; min-width: 0; }
   .kia-list .kia-a b { font-weight: 500; display: block; }
@@ -608,11 +605,24 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .kia-list .kia-a small.jetzt { opacity: .9; color: var(--accent); } .kia-list .kia-a small.warn { color: var(--warn); opacity: 1; }
   .kia-list .kia-a small.ok { color: var(--ok, #34d399); opacity: .9; } .kia-list .kia-a small.emp { color: var(--ok, #34d399); opacity: 1; margin-top: 3px; }
   .kia-list .kia-a small .small-btn { padding: 2px 9px; font-size: 11.5px; margin-left: 6px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
-  .kia-basis { border: 1px solid var(--line-strong); border-radius: 12px; padding: 4px 13px 8px; margin: 8px 0; }
-  .kia-basis .kia-a { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 0; } .kia-basis .kia-a + .kia-a { border-top: 1px solid var(--line); }
-  .kia-basis .kia-a > div { flex: 1 1 220px; min-width: 0; } .kia-basis b { font-weight: 500; display: block; }
-  .kia-basis small { display: block; font-size: 12px; opacity: .65; line-height: 1.4; } .kia-basis small.warn { color: var(--warn); opacity: 1; }
-  .kia-basis select { flex: 0 1 230px; min-width: 0; max-width: 100%; } .kia-basis h5 { margin: 8px 0 2px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; opacity: .6; font-weight: 500; }
+  .kia-list .kia-a .kia-r { flex: 1 1 230px; min-width: 0; display: flex; flex-direction: column; gap: 6px; } .kia-list .kia-a .kia-r select { flex: none; width: 100%; max-width: none; }
+  .kia-list .kia-a .kia-wer { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; margin: 5px 0 1px; font-size: 13.5px; }
+  .kia-ort { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--warn); color: var(--warn); white-space: nowrap; }
+  .kia-ort.lok { border-color: var(--ok); color: var(--ok); }
+  .kia-netz { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); }
+  .kia-btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .kia-btns .small-btn, .ki-warn .small-btn { padding: 6px 12px; font-size: 12.5px; color: var(--text); border-color: var(--line-strong); white-space: nowrap; }
+  .ki-modi { display: grid; gap: 8px; margin: 8px 0; }
+  .ki-modi button { display: block; width: 100%; text-align: left; padding: 11px 13px 11px 40px; position: relative; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--text); cursor: pointer; line-height: 1.4; }
+  .ki-modi button::before { content: ""; position: absolute; left: 13px; top: 14px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--muted); box-sizing: border-box; }
+  .ki-modi button.on { border-color: var(--accent); background: rgba(var(--acc-rgb), .09); } .ki-modi button.on::before { border: 4px solid var(--accent); }
+  .ki-modi b { display: block; font-size: 15px; font-weight: 600; } .ki-modi small { display: block; font-size: 12.5px; opacity: .75; }
+  .ki-stat { font-size: 13px; line-height: 1.5; margin: 10px 0; } .ki-stat small { display: block; opacity: .7; font-size: 12.5px; }
+  .ki-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--warn); margin: 5px 0; } .ki-bar i { display: block; background: var(--ok); }
+  .ki-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 1px solid var(--warn); border-radius: 12px; padding: 10px 13px; margin: 8px 0; font-size: 13.5px; line-height: 1.45; }
+  .ki-warn > span { flex: 1 1 200px; min-width: 0; }
+  .ki-mehr { margin: 12px 0 4px; } .ki-mehr > summary { cursor: pointer; color: var(--accent); padding: 8px 0; }
+  .ai-order .ao-grp { font-size: 12.5px; color: var(--muted); margin: 10px 0 2px; }
   .kia-pruef { font-size: 12.5px; margin: 4px 0 8px; } .kia-pruef .kia-pr-h { margin: 6px 0 4px; font-weight: 500; }
   .kia-pruef .kia-pr { display: flex; flex-wrap: wrap; gap: 2px 12px; justify-content: space-between; padding: 4px 2px; border-bottom: 1px solid var(--line); }
   .kia-pruef .kia-pr.ok span:first-child { color: var(--ok, #34d399); } .kia-pruef .kia-pr.warn span:first-child { color: var(--warn); }
@@ -3058,41 +3068,38 @@ body.mobile #holo .ho-tag span{display:none}
 
     <!-- ======== Alle Geräte (Server) ======== -->
     <h4 class="set-grp" data-scope="all">KI und Gedächtnis</h4>
-    <section class="set-sec" data-scope="all" data-sec="ki-reihenfolge">
-    <h3>KI-Reihenfolge</h3>
-    <div class="ao-sum" id="ai-order-sum"></div>
+    <section class="set-sec" data-scope="all" data-sec="ki">
+    <h3>KI</h3>
+    <p class="hint set-intro">Wähle, wie viel ins Internet gehen darf. Wer welche Aufgabe übernimmt, entscheidet Jarvis dann selbst.</p>
+    <div class="ki-modi" id="ki-modi" role="radiogroup" aria-label="Wie viel darf ins Internet?"><div class="mdl-load">Lädt …</div></div>
+    <div class="ki-stat" id="ki-stat"></div>
+    <div id="ki-warn"></div>
+    <h4 class="set-sub">Wer macht was?</h4>
+    <div class="kia-list" id="kia-list"></div>
+    <p class="hint" id="ki-immer"></p>
+    <div class="kia-btns" id="kia-btns"></div>
+    <div class="kia-pruef" id="kia-pruef"></div>
+    <h4 class="set-sub">Meine KIs</h4>
     <div id="ai-order-list" class="ai-order"></div>
-    <p class="hint">Jarvis fragt von oben nach unten. Antwortet eine KI nicht (kein Internet, Fehler, Limit), kommt die nächste. Graue Einträge werden übersprungen, bis sie eingerichtet sind. <b>Lokaler Agent</b> = läuft auf deinem Server, ohne Schlüssel; welches davon das aktive Modell ist, stellst du unter KI-Modell ein. Per Sprache: „Stell die KI-Reihenfolge auf Nemotron, Claude, Gemini“, „Schalte Gemini aus“, „Lade Nemotron dazu“.</p>
-    </section>
-
-    <section class="set-sec" data-scope="all" data-sec="modell">
-    <h3>KI-Modell</h3>
-    <p class="hint">Die lokale KI läuft auf deinem Server (nicht auf dem Handy oder PC) und gilt für alle Geräte. Sie braucht keinen Schlüssel und kein Internet.</p>
+    <p class="hint">Per Sprache: „Nur lokal“, „Lokal zuerst“, „Nimm Claude fürs Programmieren“, „Bilder nie ins Internet“, „Wie viel macht die lokale KI?“. Nur für eine Frage: „Frag Claude, …“ oder „Antworte lokal: …“.</p>
+    <details class="ki-mehr"><summary>Für Fortgeschrittene</summary>
+    <p class="hint">Musst du nicht anfassen. Das Hauptmodell läuft auf deinem Server und macht dort die meiste Arbeit.</p>
     <div class="mdl-hero" id="mdl-hero"><div class="mdl-load">Lädt …</div></div>
     <div class="mdl-emp" id="mdl-emp"></div>
-    <div class="row"><label for="opt-mdl-zuerst">Zuerst fragen<small>An: die lokale KI antwortet vor Claude &amp; Co. Aus: sie springt nur ein, wenn keine andere antwortet.</small></label><input type="checkbox" class="switch" id="opt-mdl-zuerst"></div>
-    <div class="row"><label for="opt-local-tools">Darf Werkzeuge benutzen<small>Home Assistant, Gedächtnis, Termine, Suche … Aus: sie antwortet nur mit Text.</small></label><input type="checkbox" class="switch" id="opt-local-tools"></div>
-    <div class="row"><label for="opt-tool-bereiche">Werkzeuge in Bereichen<small>Spart Zeit und Kosten: die KI bekommt nur die Werkzeuge, die zur Frage passen (AMP, Mail, Kameras …), den Rest holt sie bei Bedarf. Aus: bei jeder Frage alle.</small></label><input type="checkbox" class="switch" id="opt-tool-bereiche"></div>
-    <h4 class="set-sub">Modell wechseln</h4>
+    <div class="row"><label for="ki-warte">So lange auf den Server warten<small>Hat er bis dahin nicht angefangen zu antworten, springt eine Internet-KI ein (wenn sie darf).</small></label><select id="ki-warte" aria-label="So lange auf den Server warten"></select></div>
+    <div class="row"><label for="opt-local-tools">Lokale KI darf Werkzeuge benutzen<small>Home Assistant, Gedächtnis, Termine, Suche … Aus: sie antwortet nur mit Text.</small></label><input type="checkbox" class="switch" id="opt-local-tools"></div>
+    <div class="row"><label for="opt-tool-bereiche">Nur passende Werkzeuge mitschicken<small>Spart Zeit und Kosten: die KI bekommt nur die Werkzeuge, die zur Frage passen, den Rest holt sie bei Bedarf.</small></label><input type="checkbox" class="switch" id="opt-tool-bereiche"></div>
+    <div class="row" id="kia-stt-row" hidden><label for="kia-stt">Spracherkennung<small>Wandelt um, was du sagst. Genauer = langsamer.</small><small class="warn" id="kia-stt-st" hidden></small></label><select data-kia-stt id="kia-stt" aria-label="Spracherkennung"></select></div>
+    <h4 class="set-sub">Hauptmodell wechseln</h4>
     <div class="mdl-list" id="mdl-list"></div>
-    <p class="hint">„Verwenden“ lädt das Modell auf den Server und testet es (Antwort, Rechnen, Werkzeuge, Bild, Tempo). Nur wenn alles klappt, stellt Jarvis um, sonst bleibt das bisherige. Das alte Modell bleibt geladen, du kannst jederzeit zurück.</p>
+    <p class="hint">„Verwenden“ lädt das Modell und testet es. Nur wenn alles klappt, stellt Jarvis um. Das alte bleibt geladen, du kannst jederzeit zurück.</p>
     <h4 class="set-sub">Updates</h4>
     <div class="mdl-upd" id="mdl-upd"></div>
     <button class="wide-btn" id="btn-mdl-check">Alle Modelle prüfen</button>
-    <p class="hint">Geprüft werden alle Modelle auf dem Server, nicht nur das aktive. Das aktive wird vor dem Umstellen gesichert und getestet, die anderen werden nur neu geladen. Der Server prüft einmal am Tag selbst und meldet Neues. Per Sprache: „Prüfe alle Modelle auf Updates“, „Aktualisiere alle Modelle“, „Richte Nemotron ein“, „Zurück zum Standard-Modell“, „Welches Modell ist das beste?“. Antwortet ein lokales Modell zuerst und ist zu langsam, stellt Jarvis es von selbst nach hinten und schickt dir eine Nachricht.</p>
-    </section>
-
-    <section class="set-sec" data-scope="all" data-sec="ki-aufgaben">
-    <h3>KI je Aufgabe</h3>
-    <p class="hint">Für jede Art von Frage eine eigene KI: z. B. Claude fürs Programmieren, ein lokales Modell für Hintergrund-Arbeit, das unzensierte Modell nur „ohne Filter“. <b>Auto</b> = deine KI-Reihenfolge, aber eine KI, die für die Aufgabe schlecht geeignet ist, wird übersprungen. Fällt die gewählte KI aus, antwortet die nächste aus der Reihenfolge.</p>
-    <div class="kia-basis" id="kia-basis"></div>
-    <div class="kia-opt" id="kia-opt"></div>
-    <div class="kia-list" id="kia-list"><div class="mdl-load">Lädt …</div></div>
-    <div class="kia-pruef" id="kia-pruef"></div>
-    <h4 class="set-sub">Meine Modelle</h4>
-    <p class="hint">Werte jedes Modells und wofür es gut geeignet ist (Note 0 bis 5 je Aufgabe). Tempo und Selbsttest kommen aus „Optimieren“ bzw. „Bestes Modell finden“.</p>
+    <p class="hint">Der Server prüft einmal am Tag selbst. Per Sprache: „Aktualisiere alle Modelle“, „Welches Modell ist das beste?“.</p>
+    <h4 class="set-sub">Werte und Noten je KI</h4>
     <div class="kia-mods" id="kia-mods"></div>
-    <p class="hint">Per Sprache: „Optimiere die KI-Modelle“, „Nimm Claude fürs Programmieren“, „Nimm Qwen 3 Coder fürs Programmieren“ (wird geladen), „Stell Bilder auf Auto“, „Welche KI nutzt du wofür?“, „Prüfe die KI-Zuordnung“, „Wofür ist Nemotron gut?“. Im Chat steht unter jeder Antwort, welches Modell geantwortet hat.</p>
+    </details>
     </section>
 
     <section class="set-sec conn-in" data-scope="all" data-sec="c-claude">
@@ -4111,7 +4118,7 @@ body.mobile #holo .ho-tag span{display:none}
   <div class="dlg-body">
     <p class="hint">Nur Adressen, Schlüssel, Tokens und Passwörter. Was ein Dienst tun soll, stellst du unter Einstellungen → Alle Geräte ein. Alles wird nur auf dem Jarvis-Server gespeichert (<code>jarvis/data/secrets.json</code>) und hier nur gekürzt gezeigt. Ein leeres Feld lässt den gespeicherten Wert unverändert, „löschen“ entfernt ihn.</p>
     <h3>Externe KI</h3>
-    <p class="hint">Jarvis fragt die Anbieter in dieser Reihenfolge. Antwortet einer nicht, nimmt er den nächsten, zuletzt das lokale Modell.</p>
+    <p class="hint">Hier trägst du nur die Schlüssel ein. Wann eine Internet-KI gefragt wird und welche zuerst, stellst du unter Einstellungen → Alle Geräte → KI ein.</p>
     <div id="prov-list"></div>
     <h3>Claude (Admin-Key)</h3>
     <div class="conn-sec">
@@ -5514,7 +5521,7 @@ $("#btn-reset-layout").onclick = () => { jConfirm("Alle Kacheln zurück an ihren
   const keep = { custom: layout.custom || [], look: layout.look, tcfg: layout.tcfg }; layout = Object.assign(structuredClone(DEFAULT_LAYOUT), keep); saveLayout(); renderLayout(); syncSettingsUI(); try { applyMobileTiles(); DS.refresh(); } catch {} toast("Kacheln zurückgesetzt"); }); };
 
 /* ================= Einstellungen ================= */
-const openDrawer = on => { const was = document.body.classList.contains("drawer-open"); document.body.classList.toggle("drawer-open", on); if (on && typeof MDL !== "undefined") { MDL.load(); AIORD.load(); } if (on && !was && typeof CONN !== "undefined") CONN.load(true); };
+const openDrawer = on => { const was = document.body.classList.contains("drawer-open"); document.body.classList.toggle("drawer-open", on); if (on && typeof MDL !== "undefined") { MDL.load(); AIORD.load(); KIA.load(); } if (on && !was && typeof CONN !== "undefined") CONN.load(true); };
 $("#btn-settings").onclick = () => openDrawer(true);
 $("#btn-close-settings").onclick = $("#drawer-bg").onclick = () => openDrawer(false);
 document.addEventListener("keydown", e => { if (e.key === "Escape") { openDrawer(false); setEditing(false); if (document.body.classList.contains("lab-open")) openLab(false); } });
@@ -5581,7 +5588,7 @@ async function checkHealth() {
 setInterval(checkHealth, 8000);
 
 let serverMain = "";
-async function loadModels() {  // Ersatz im HUD nimmt immer das aktive Modell des Servers (Einstellungen → KI-Modell)
+async function loadModels() {  // Ersatz im HUD nimmt immer das aktive Modell des Servers (Einstellungen → KI)
   try {
     const j = await (await fetch("/models")).json();
     const list = (j.models || []).filter(m => !/(embed|bge-|minilm|rerank|whisper)/i.test(m));
@@ -10122,70 +10129,61 @@ new MutationObserver(() => { const r = !!$("#btn-mic")?.classList.contains("rec"
 
 /* ================= Updates ================= */
 let updInfo = null;
-/* KI je Aufgabe (Alle Geräte): je Aufgabe Auto oder feste KI, Steckbrief (Werte + Eignung) je Modell, Optimieren */
+/* Einstellungen → Alle Geräte → KI: wie viel ins Internet darf, wer welche Aufgabe macht, Zahlen, Probleme mit Knopf, Werte je KI */
 const KIA = (() => {
   const esc = escapeHtml; let d = null, timer = null;
   const note = n => `<span class="kia-bar ${n >= 4 ? "gut" : n <= 2 ? "schwach" : ""}"><i style="width:${n * 20}%"></i></span><span class="kia-n">${n}/5</span>`;
+  const ort = lok => `<span class="kia-ort ${lok ? "lok" : ""}">${lok ? "Dein Server" : "Internet"}</span>`;
+  function kopf() {
+    $("#ki-modi").innerHTML = (d.modi || []).map(m => `<button role="radio" data-ki-modus="${esc(m.id)}" aria-checked="${m.id === d.modus}" class="${m.id === d.modus ? "on" : ""}"><b>${esc(m.name)}</b><small>${esc(m.info)}</small></button>`).join("");
+    const z = d.statistik || {};
+    $("#ki-stat").innerHTML = !z.gesamt ? `<small>Hier siehst du bald, wie viel dein Server selbst beantwortet hat.</small>`
+      : `Letzte 7 Tage: <b>${z.prozent_lokal} %</b> der Antworten kamen von deinem Server (${z.lokal} von ${z.gesamt}).<div class="ki-bar" role="img" aria-label="${z.prozent_lokal} Prozent Server"><i style="width:${z.prozent_lokal}%"></i></div>` +
+        `<small>${z.je_ki.map(k => `${esc(k.name)}: ${k.n}${k.lokal ? "" : " (Internet)"}`).join(" · ")}</small>`;
+    $("#ki-warn").innerHTML = (d.warnungen || []).map(w => `<div class="ki-warn"><span>${esc(w.text)}</span>` +
+      (w.aktion === "zugang" ? `<button class="small-btn" data-act="conn-open">${esc(w.knopf)}</button>` : `<button class="small-btn" data-ki-fix="${esc(w.aktion)}">${esc(w.knopf)}</button>`) + `</div>`).join("") +
+      (d.messen_laeuft ? `<div class="ki-warn"><span>Die Modelle auf deinem Server werden gerade getestet. Das Fenster kann zu sein.</span></div>` : "");
+    $("#ki-immer").textContent = d.modus === "lokal" ? "Websuche und YouTube-Videos brauchen eine Internet-KI und gehen deshalb gerade nicht."
+      : "Websuche und YouTube-Videos brauchen immer eine Internet-KI. Bei Programmier-Aufträgen fragt Jarvis dich, bevor eine bezahlte KI hilft. Die Suche im Gedächtnis nutzt Gemini oder OpenAI, wenn ein Schlüssel da ist (ändern unter Gedächtnis und Lernen).";
+  }
+  function aufgabe(a) {
+    const j = a.jetzt || {}, e = j.ersatz || {}, em = a.empfohlen || {}, z = a.zuletzt, n = m => m.eignung[a.id] || 0, wahlM = d.modelle.find(m => m.id === a.wahl);
+    const zust = m => m.selbst_aus ? ", aus" : m.bereit ? "" : m.zustand === "passt_nicht" ? ", zu groß" : m.zustand === "schluessel" ? ", Schlüssel fehlt" : ", wird geladen";
+    const sort = d.modelle.filter(m => m.lokal || d.modus !== "lokal").filter(m => (m.zustand !== "passt_nicht" && m.zustand !== "schluessel" && !m.selbst_aus) || m.id === a.wahl)
+      .sort((x, y) => y.lokal - x.lokal || y.bereit - x.bereit || n(y) - n(x));
+    const opts = `<option value="auto">Automatisch</option>` + sort.map(m => `<option value="${esc(m.id)}" ${m.id === a.wahl ? "selected" : ""}>${esc(m.name)} (${m.lokal ? "Server" : "Internet"}, Note ${n(m)}${zust(m)})</option>`).join("");
+    const jetztNote = n(d.modelle.find(m => m.id === j.id) || { eignung: {} });
+    const tip = a.wahl === "auto" && em.id && !em.bereit && String(em.id).startsWith("ollama:") && (em.note > jetztNote || !j.lokal && d.modus !== "beste")
+      ? `<small class="emp">Tipp: ${esc(em.name)} könnte das auf deinem Server besser. <button class="small-btn" data-kia-nimm="${esc(a.id)}" data-ki="${esc(em.id)}">Laden und nehmen</button></small>` : "";
+    const lad = wahlM && !wahlM.bereit && wahlM.zustand === "laden" ? `<small class="warn">${esc(wahlM.name)} wird geladen, bis dahin antwortet ${esc(j.name || "die nächste KI")}.</small>` : "";
+    const zl = z && !z.ok && z.gewaehlt_name ? `<small class="warn">Zuletzt (${new Date(z.t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}) ist ${esc(z.antwort_name)} für ${esc(z.gewaehlt_name)} eingesprungen.</small>` : "";
+    return `<div class="kia-a"><div><b>${esc(a.name)}</b><small>${esc(a.info)}</small>` +
+      (j.name ? `<span class="kia-wer">${ort(j.lokal)} ${esc(j.name)}</span><small>${j.lokal && j.wie === "auto" ? "" : esc(j.grund || "") + ". "}${e.name ? `Klappt es nicht, hilft ${esc(e.name)}${e.lokal ? "" : " (Internet)"}.` : "Kein Ersatz."}</small>` : `<small class="warn">Keine KI bereit.</small>`) + lad + zl + tip +
+      `</div><div class="kia-r"><select data-kia-auf="${esc(a.id)}" aria-label="KI für ${esc(a.name)}">${opts}</select>` +
+      (d.modus === "lokal" ? "" : `<label class="kia-netz">Internet erlaubt<input type="checkbox" class="switch" data-ki-netz="${esc(a.id)}" ${a.netz !== false ? "checked" : ""}></label>`) + `</div></div>`;
+  }
   function render() {
-    if (!d) return;
-    const opt = $("#kia-opt"), o = d.optimiert;
-    opt.innerHTML = `<span><b>${o ? "Zuletzt optimiert: " + esc(new Date(o.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })) : "Noch nicht optimiert"}</b>` +
-      `<small>${d.messen_laeuft ? "Die lokalen Modelle werden gerade gemessen, danach optimiert Jarvis noch einmal." : "Optimieren misst ungemessene lokale Modelle und stellt jede Aufgabe auf die am besten geeignete KI."}</small></span>` +
-      `<button class="small-btn" data-kia-opt ${d.messen_laeuft ? "disabled" : ""}>${d.messen_laeuft ? "Misst …" : "Optimieren"}</button>` +
-      `<button class="small-btn" data-kia-auto>Alles auf Auto</button>` +
-      `<button class="small-btn" data-kia-pruef ${d.pruefung && d.pruefung.laeuft ? "disabled" : ""} title="Fragt jede Aufgabe einmal kurz und zeigt, welche KI wirklich antwortet">${d.pruefung && d.pruefung.laeuft ? "Prüft …" : "Zuordnung prüfen"}</button>`;
-    const sm = d.sprachmodell || {}, lokale = d.modelle.filter(m => m.lokal && m.zustand !== "passt_nicht");
-    const chatA = d.aufgaben.find(a => a.id === "chat") || {};
-    $("#kia-basis").innerHTML = `<h5>Grundmodelle</h5>` +
-      `<div class="kia-a"><div><b>Sprachmodell (aktives lokales Modell)</b><small>Läuft auf deinem Server, springt ein, wenn keine Internet-KI antwortet. Wechseln lädt und testet das Modell, klappt der Test nicht, bleibt das alte.</small>` +
-      (sm.laeuft ? `<small class="warn">${esc(sm.schritt || "Wird umgestellt …")}</small>` : "") + `</div>` +
-      `<select data-kia-sprach ${sm.laeuft ? "disabled" : ""} aria-label="Sprachmodell">${lokale.map(m => { const n = m.id === "lokal" ? sm.name : m.id.replace(/^ollama:/, "");
-        return `<option value="${esc(n)}" ${m.id === "lokal" ? "selected" : ""}>${esc(m.name)}${m.id === "lokal" ? " (aktiv)" : m.bereit ? "" : " (wird geladen)"}</option>`; }).join("")}</select></div>` +
-      `<div class="kia-a"><div><b>Chat-Modell (Gespräch)</b><small>Wer bei normalen Fragen im Chat zuerst antwortet. Gleiche Einstellung wie „Gespräch (Chat)“ unten.</small></div>` +
-      `<select data-kia-auf="chat" aria-label="Chat-Modell"><option value="auto">Auto${chatA.jetzt && chatA.jetzt.name ? " (" + esc(chatA.jetzt.name) + ")" : ""}</option>` +
-      d.modelle.filter(m => (m.bereit && !m.aus) || m.id === chatA.wahl || m.zustand === "laden").map(m => `<option value="${esc(m.id)}" ${m.id === chatA.wahl ? "selected" : ""}>${(chatA.empfohlen || {}).id === m.id ? "★ Empfohlen: " : ""}${esc(m.name)} · ${m.eignung.chat || 0}/5${m.bereit ? "" : " (wird geladen)"}</option>`).join("") + `</select></div>` +
-      `<div class="kia-a" id="kia-stt-row" hidden><div><b>Spracherkennung (was du sagst)</b><small>Whisper-Modell, das deine Sprache in Text umwandelt. Genauer = langsamer.</small><small class="warn" id="kia-stt-st" hidden></small></div>` +
-      `<select data-kia-stt aria-label="Spracherkennung"></select></div>`;
-    sttLoad();
-    const bereit = d.modelle.filter(m => m.bereit && !m.aus);
-    const zust = m => m.aus ? " (aus)" : m.bereit ? "" : m.zustand === "passt_nicht" ? " (zu groß)" : m.zustand === "schluessel" ? " (Schlüssel fehlt)" : " (wird geladen)";
-    const zeit = t => new Date(t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
-    $("#kia-list").innerHTML = d.aufgaben.map(a => {
-      const em = a.empfohlen || {}, note = m => m.eignung[a.id] || 0;
-      const sortiert = d.modelle.slice().sort((x, y) => (y.id === em.id) - (x.id === em.id) || (y.bereit && !y.aus) - (x.bereit && !x.aus) || note(y) - note(x));
-      const opts = [`<option value="auto">Auto${a.jetzt && a.jetzt.name ? " (" + esc(a.jetzt.name) + ")" : ""}</option>`].concat(sortiert.map(m =>
-        `<option value="${esc(m.id)}" ${m.id === a.wahl ? "selected" : ""} ${(m.zustand === "passt_nicht" || m.zustand === "schluessel" || m.aus) && m.id !== a.wahl ? "disabled" : ""}>` +
-        `${m.id === em.id ? "★ Empfohlen: " : ""}${esc(m.name)} · ${note(m)}/5${zust(m)}</option>`));
-      const j = a.jetzt || {}, z = a.zuletzt;
-      const emp = em.id && em.id !== a.wahl && !(a.wahl === "auto" && em.id === j.id)
-        ? `<small class="emp">★ Empfohlen: ${esc(em.name)} (${em.note}/5${em.bereit ? "" : ", wird beim Übernehmen geladen"}) <button class="small-btn" data-kia-nimm="${esc(a.id)}" data-ki="${esc(em.id)}">Übernehmen</button></small>`
-        : em.id ? `<small class="ok">★ Empfohlenes Modell ist eingestellt</small>` : "";
-      const wahlM = d.modelle.find(m => m.id === a.wahl);
-      const lad = wahlM && !wahlM.bereit && wahlM.zustand === "laden" ? `<small class="warn">${esc(wahlM.name)} wird geladen, bis dahin antwortet ${esc(j.name || "die nächste KI")}.</small>` : "";
-      const zl = z ? `<small class="${z.ok ? "ok" : "warn"}">Zuletzt (${zeit(z.t)}): ${esc(z.antwort_name)} hat geantwortet${z.ok ? " ✓" : z.gewaehlt_name ? ` statt ${esc(z.gewaehlt_name)} (Ersatz)` : ""}</small>` : "";
-      return `<div class="kia-a"><div><b>${esc(a.name)}</b><small>${esc(a.info)}</small>` +
-        (j.name ? `<small class="jetzt">Antwortet jetzt: ${esc(j.name)}${j.wie === "auto" ? " (Auto hat umgestellt)" : ""}</small>` : `<small class="warn">Keine KI bereit</small>`) + lad + emp + zl +
-        `</div><select data-kia-auf="${esc(a.id)}" aria-label="KI für ${esc(a.name)}">${opts.join("")}</select></div>`;
-    }).join("");
+    if (!d || !$("#kia-list")) return;
+    kopf();
+    $("#kia-list").innerHTML = d.aufgaben.map(aufgabe).join("");
+    const pl = d.pruefung && d.pruefung.laeuft, fest = d.aufgaben.some(a => a.wahl !== "auto");
+    $("#kia-btns").innerHTML = (fest ? `<button class="small-btn" data-kia-opt>Alles auf Automatisch</button>` : "") +
+      `<button class="small-btn" data-kia-pruef ${pl ? "disabled" : ""}>${pl ? "Prüft …" : "Ausprobieren, wer antwortet"}</button>`;
     const pr = d.pruefung;
     $("#kia-pruef").innerHTML = !pr ? "" : `<div class="kia-pr-h">${pr.laeuft ? "Prüfung läuft …" : esc(pr.meldung || "")}</div>` + (pr.ergebnisse || []).map(e =>
       `<div class="kia-pr ${e.ok ? "ok" : "warn"}"><span>${e.ok ? "✓" : "⚠"} ${esc(e.name)}</span><span>${e.antwort_name ? esc(e.antwort_name) : "keine Antwort" + (e.fehler ? ": " + esc(e.fehler) : "")}${e.ok ? "" : e.erwartet_name ? ` (erwartet ${esc(e.erwartet_name)})` : ""} · ${String(e.sekunden).replace(".", ",")} s</span></div>`).join("");
-    const N = Object.fromEntries(d.aufgaben.map(a => [a.id, a.name]));
+    const w = $("#ki-warte"); if (w && d.warte_wahl) w.innerHTML = [...new Set([...d.warte_wahl, d.warte])].sort((a, b) => a - b).map(x => `<option value="${x}" ${x === d.warte ? "selected" : ""}>${x} Sekunden</option>`).join("");
     $("#kia-mods").innerHTML = d.modelle.filter(m => m.lokal || m.bereit).map(m => {
-      const tags = [m.lokal ? `<span class="tag">Lokal</span>` : `<span class="tag">Internet</span>`];
-      if (m.aktiv) tags.push(`<span class="tag">Aktives Modell</span>`);
-      if (m.aus) tags.push(`<span class="tag warn">aus</span>`); else if (!m.bereit) tags.push(`<span class="tag warn">nicht bereit</span>`);
-      const w = m.werte.map(([k, v]) => `<div><span>${esc(k)}</span>${esc(v)}</div>`).join("");
+      const tags = [ort(m.lokal)];
+      if (m.aktiv) tags.push(`<span class="tag">Hauptmodell</span>`);
+      if (m.selbst_aus) tags.push(`<span class="tag warn">aus</span>`); else if (m.gesperrt) tags.push(`<span class="tag warn">gesperrt</span>`); else if (!m.bereit) tags.push(`<span class="tag warn">nicht bereit</span>`);
+      const we = m.werte.map(([k, v]) => `<div><span>${esc(k)}</span>${esc(v)}</div>`).join("");
       const e = d.aufgaben.map(a => `<div title="${esc(a.info)}"><span>${esc(a.name)}</span>${note(m.eignung[a.id] || 0)}</div>`).join("");
-      const gut = (m.gut.length ? `<div><span class="ok">Gut für:</span> ${esc(m.gut.join(", "))}</div>` : "") +
-        (m.schwach.length ? `<div><span class="warn">Weniger gut für:</span> ${esc(m.schwach.join(", "))}</div>` : "") +
-        (m.hinweise.length ? `<div><span class="warn">Hinweis:</span> ${esc(m.hinweise.join(" · "))}</div>` : "");
-      const go = m.zustand === "laden" ? `<button class="small-btn" data-kia-laden="${esc(m.id.replace(/^ollama:/, ""))}">Laden</button>`
-        : m.zustand === "schluessel" ? `<button class="small-btn" data-act="conn-open">Einrichten</button>` : "";
-      return `<div class="kia-m ${m.aktiv ? "aktiv" : ""} ${m.bereit && !m.aus ? "" : "off"}"><div class="kia-h"><b>${esc(m.name)}</b>${tags.join("")}${go}</div>` +
-        (m.kurz ? `<p class="kia-kurz">${esc(m.kurz)}</p>` : "") + `<div class="kia-w">${w}</div><div class="kia-e">${e}</div><div class="kia-gut">${gut}</div></div>`;
+      return `<div class="kia-m ${m.aktiv ? "aktiv" : ""} ${m.bereit && !m.aus ? "" : "off"}"><div class="kia-h"><b>${esc(m.name)}</b>${tags.join("")}</div>` +
+        (m.kurz ? `<p class="kia-kurz">${esc(m.kurz)}</p>` : "") + `<div class="kia-w">${we}</div><div class="kia-e">${e}</div>` +
+        (m.hinweise.length ? `<div class="kia-gut"><span class="warn">Hinweis:</span> ${esc(m.hinweise.join(" · "))}</div>` : "") + `</div>`;
     }).join("") || `<div class="mdl-load">Keine Modelle gefunden.</div>`;
-    clearTimeout(timer); if (d.messen_laeuft || (d.pruefung && d.pruefung.laeuft) || d.modelle.some(m => m.zustand === "laden" && d.aufgaben.some(a => a.wahl === m.id))) timer = setTimeout(load, 8000);
+    clearTimeout(timer); if (d.messen_laeuft || pl || d.modelle.some(m => m.zustand === "laden" && d.aufgaben.some(a => a.wahl === m.id))) timer = setTimeout(load, 8000);
   }
   async function sttLoad() {
     try { const j = await (await fetch("/stt/model", { cache: "no-store" })).json(); const sel = $("[data-kia-stt]"); if (!sel || !j.models) return;
@@ -10195,12 +10193,13 @@ const KIA = (() => {
   }
   async function load() {
     if (!$("#kia-list")) return;
+    sttLoad();
     try { const r = await fetch("/j/ki/aufgaben", { cache: "no-store" }); if (!r.ok) throw 0; d = await r.json(); render(); }
-    catch { $("#kia-list").innerHTML = `<div class="mdl-load">Nur mit Verbindung zum Server.</div>`; }
+    catch { $("#ki-modi").innerHTML = `<div class="mdl-load">Nur mit Verbindung zum Server.</div>`; }
   }
   async function send(url, body, method, msg) {
     try { const r = await jpost(url, body, method); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status);
-      d = j; render(); toast(j.meldung || msg(j)); }
+      d = j; render(); toast(msg ? msg(j) : j.meldung || "Gespeichert"); if (typeof AIORD !== "undefined") AIORD.load(); }
     catch (e) { toast("Ging nicht: " + (e.message || e)); load(); }
   }
   document.addEventListener("change", async e => {
@@ -10208,61 +10207,48 @@ const KIA = (() => {
       try { const r = await jpost("/stt/model", { model: e.target.value }); if (!r.ok) throw 0; toast("Spracherkennung wird umgestellt …"); if (typeof STTM !== "undefined") STTM.load(true); setTimeout(sttLoad, 1500); }
       catch { toast("Spracherkennung konnte nicht umgestellt werden"); } return;
     }
-    if (e.target.closest("[data-kia-sprach]")) {
-      try { const r = await jpost("/j/model/update", { ziel: e.target.value, vorne: false }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.status);
-        toast("Sprachmodell wird geladen und getestet …"); if (typeof MDL !== "undefined") MDL.load(); setTimeout(load, 1500); }
-      catch (err) { toast("Sprachmodell: " + (err.message || err)); load(); } return;
-    }
+    if (e.target.id === "ki-warte") return send("/j/ki/aufgaben", { warte: +e.target.value }, "PUT", () => `Jarvis wartet jetzt bis zu ${e.target.value} Sekunden auf deinen Server`);
+    const n = e.target.closest("[data-ki-netz]"); if (n) return send("/j/ki/aufgaben", { aufgabe: n.dataset.kiNetz, netz: n.checked }, "PUT");
     const s = e.target.closest("[data-kia-auf]"); if (!s) return;
-    send("/j/ki/aufgaben", { aufgabe: s.dataset.kiaAuf, ki: s.value }, "PUT", j => `${j.aufgabe}: ${j.wahl === "auto" ? "Auto" : j.jetzt}`);
+    send("/j/ki/aufgaben", { aufgabe: s.dataset.kiaAuf, ki: s.value }, "PUT", j => j.meldung || `${j.aufgabe}: ${j.wahl === "auto" ? "Automatisch" : j.jetzt}`);
   });
-  document.addEventListener("click", async e => {
+  document.addEventListener("click", e => {
+    const mo = e.target.closest("[data-ki-modus]"); if (mo) return send("/j/ki/aufgaben", { modus: mo.dataset.kiModus }, "PUT", j => (j.modi.find(m => m.id === j.modus) || {}).name + " ist eingestellt");
+    const fx = e.target.closest("[data-ki-fix]"); if (fx && !fx.disabled) { fx.disabled = true; return send("/j/ki/beheben", { aktion: fx.dataset.kiFix }, "POST").then(() => { if (typeof MDL !== "undefined") MDL.load(); }); }
     const pf = e.target.closest("[data-kia-pruef]"); if (pf && !pf.disabled) { pf.disabled = true; pf.textContent = "Prüft …"; return send("/j/ki/aufgaben/pruefen", {}, "POST", () => "Prüfung läuft"); }
-    const nm = e.target.closest("[data-kia-nimm]"); if (nm) { nm.disabled = true; return send("/j/ki/aufgaben", { aufgabe: nm.dataset.kiaNimm, ki: nm.dataset.ki }, "PUT", j => `${j.aufgabe}: ${j.jetzt || "gewählt"}`); }
-    const o = e.target.closest("[data-kia-opt]"); if (o && !o.disabled) { o.disabled = true; o.textContent = "Optimiert …"; return send("/j/ki/optimieren", { messen: true }, "POST", () => "Optimiert"); }
-    if (e.target.closest("[data-kia-auto]") && d) {
-      for (const a of d.aufgaben) if (a.wahl !== "auto") await jpost("/j/ki/aufgaben", { aufgabe: a.id, ki: "auto" }, "PUT").catch(() => {});
-      toast("Alle Aufgaben auf Auto"); return load();
-    }
-    const l = e.target.closest("[data-kia-laden]");
-    if (l) { l.disabled = true; l.textContent = "Lädt …";
-      try { const r = await jpost("/j/model/laden", { name: l.dataset.kiaLaden }); if (!r.ok) throw 0; toast("Wird auf den Server geladen, das dauert ein paar Minuten"); }
-      catch { toast("Laden ging nicht"); l.disabled = false; l.textContent = "Laden"; } }
+    const nm = e.target.closest("[data-kia-nimm]"); if (nm) { nm.disabled = true; return send("/j/ki/aufgaben", { aufgabe: nm.dataset.kiaNimm, ki: nm.dataset.ki }, "PUT"); }
+    const o = e.target.closest("[data-kia-opt]"); if (o && !o.disabled) { o.disabled = true; return send("/j/ki/optimieren", { messen: true }, "POST", () => "Alles steht auf Automatisch"); }
   });
   setTimeout(load, 2700);
   return { load };
 })();
-/* KI-Reihenfolge (Alle Geräte): alle KIs (Claude, Gemini, …, jedes lokale Modell wie Nemotron) verschieben, an/aus */
+/* „Meine KIs“: jede KI an/aus, laden, einrichten. Reihenfolge nur unter den Internet-KIs (wer von ihnen zuerst einspringt) */
 const AIORD = (() => {
   let d = null;
   const list = () => d.ai_list || String(d.ai_order || "").split(",").filter(Boolean).map(id => ({ id, name: id, bereit: true, zustand: "bereit" }));
   const off = () => String(d.ai_off || "").split(",").filter(Boolean);
   const ZU = { schluessel: "Schlüssel fehlt", laden: "noch nicht geladen", passt_nicht: "zu groß für den Server" };
-  function summary(L) {
-    const use = L.filter(x => x.bereit && !x.aus), box = $("#ai-order-sum"); if (!box) return;
-    box.innerHTML = !use.length ? `<span class="warn">Keine KI bereit. Richte unter Einstellungen → Zugangsdaten → Externe KI einen Schlüssel ein oder schalte den lokalen Agenten an.</span>`
-      : `Zuerst antwortet <b>${escapeHtml(use[0].name)}</b>${use[0].lokal ? " (lokal)" : ""}.` + (use.length > 1 ? ` Danach: ${use.slice(1).map(x => escapeHtml(x.name)).join(", ")}.` : " Es gibt keinen Ersatz.");
-  }
   async function load() {
     const box = $("#ai-order-list"); if (!box) return;
     try { d = await (await fetch("/j/secrets", { cache: "no-store" })).json(); } catch { box.textContent = "Nur mit Verbindung zum Server."; return; }
-    const L = list(), n = L.length;
-    summary(L);
-    box.innerHTML = L.map((x, i) => {
-      const z = x.zustand || (x.bereit ? "bereit" : "schluessel");
-      const tags = [x.lokal ? `<span class="ao-tag lok">Lokaler Agent</span>` : `<span class="ao-tag">Internet</span>`];
-      if (x.aktiv) tags.push(`<span class="ao-tag lok">Aktives Modell</span>`);
-      if (x.erste) tags.push(`<span class="ao-tag first">antwortet zuerst</span>`);
-      if (!x.aus && ZU[z]) tags.push(`<span class="ao-tag">${ZU[z]}</span>`);
+    const zeile = (x, i, n) => {
+      const z = x.zustand || (x.bereit ? "bereit" : "schluessel"), aus = off().includes(x.id), tags = [];
+      if (x.aktiv) tags.push(`<span class="ao-tag lok">Hauptmodell</span>`);
+      if (x.gesperrt && !aus) tags.push(`<span class="ao-tag">gerade gesperrt</span>`);
+      if (!aus && ZU[z]) tags.push(`<span class="ao-tag">${ZU[z]}</span>`);
       const go = z === "schluessel" ? `<button class="ao-go" data-act="conn-open" title="Schlüssel eintragen">Einrichten</button>`
-        : z === "laden" ? `<button class="ao-go" data-ao-laden="${escapeHtml(x.id.replace(/^ollama:/, ""))}" title="Auf den Server laden, das aktive Modell bleibt">Laden</button>` : "";
-      const parts = String(x.info || "").split(" · "), sub = x.lokal ? [parts[1] || "", z === "passt_nicht" ? parts.slice(2).join(" · ") : ""].filter(Boolean).join(" · ") : "";
-      return `<div class="ao ${x.bereit ? "" : "off"} ${x.aus ? "aus" : ""} ${x.erste ? "erste" : ""}" data-ao="${escapeHtml(x.id)}"><span class="pos">${i + 1}.</span>` +
-        `<b>${escapeHtml(x.name)}<span class="ao-tags">${tags.join("")}</span>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}</b><span class="ao-ctl">${go}` +
-        `<button class="ao-sw ${x.aus ? "" : "on"}" data-ao-sw title="${x.aus ? "Einschalten" : "Ausschalten (wird übersprungen)"}">${x.aus ? "Aus" : "An"}</button>` +
-        `<button class="x-btn" data-ao-dir="-1" title="Nach oben" ${i ? "" : "disabled"}><svg class="i"><use href="#i-up"/></svg></button>` +
-        `<button class="x-btn" data-ao-dir="1" title="Nach unten" ${i < n - 1 ? "" : "disabled"}><svg class="i"><use href="#i-down"/></svg></button></span></div>`;
-    }).join("");
+        : z === "laden" ? `<button class="ao-go" data-ao-laden="${escapeHtml(x.id.replace(/^ollama:/, ""))}" title="Auf den Server laden, das Hauptmodell bleibt">Laden</button>` : "";
+      return `<div class="ao ${x.bereit ? "" : "off"} ${aus ? "aus" : ""}" data-ao="${escapeHtml(x.id)}"><b>${escapeHtml(x.name)}<span class="ao-tags">${tags.join("")}</span></b><span class="ao-ctl">${go}` +
+        (z === "bereit" ? `<button class="ao-sw ${aus ? "" : "on"}" data-ao-sw title="${aus ? "Einschalten" : "Ausschalten (wird nicht benutzt)"}">${aus ? "Aus" : "An"}</button>` : "") +
+        (n > 1 && z === "bereit" ? `<button class="x-btn" data-ao-dir="-1" title="Nach oben" ${i ? "" : "disabled"}><svg class="i"><use href="#i-up"/></svg></button>` +
+          `<button class="x-btn" data-ao-dir="1" title="Nach unten" ${i < n - 1 ? "" : "disabled"}><svg class="i"><use href="#i-down"/></svg></button>` : "") + `</span></div>`;
+    };
+    const L = list(), lok = L.filter(x => x.lokal).sort((a, b) => b.bereit - a.bereit || !!b.aktiv - !!a.aktiv), net = L.filter(x => !x.lokal).sort((a, b) => b.bereit - a.bereit), nb = net.filter(x => x.bereit).length;
+    const auf = [...box.querySelectorAll("details")].map(x => x.open);
+    const rest = (R, t, k) => R.length ? `<details ${auf[k] ? "open" : ""}><summary>${t} (${R.length})</summary>${R.map(x => zeile(x, 0, 0)).join("")}</details>` : `<details hidden></details>`;
+    box.innerHTML = `<p class="ao-grp">Auf deinem Server, kostenlos</p>` + (lok.filter(x => x.bereit).map(x => zeile(x, 0, 0)).join("") || `<div class="ao off"><b>Noch keine</b></div>`) +
+      rest(lok.filter(x => !x.bereit), "Weitere Modelle zum Laden", 0) +
+      `<p class="ao-grp">Internet, kostet je Antwort${nb > 1 ? ". Die oberste wird zuerst gefragt." : ""}</p>` + net.slice(0, nb).map((x, i) => zeile(x, i, nb)).join("") + rest(net.slice(nb), "Weitere einrichten", 1);
   }
   async function save(body, msg) {
     try { const r = await jpost("/j/secrets", body, "PUT"); if (!r.ok) throw 0; toast(msg); }
@@ -10284,15 +10270,16 @@ const AIORD = (() => {
       const o = off(), was = o.includes(p);
       return save({ ai_off: (was ? o.filter(x => x !== p) : [...o, p]).join(",") }, nm + (was ? " ist wieder an" : " ist aus"));
     }
-    const order = list().map(x => x.id), i = order.indexOf(p), j = i + +b.dataset.aoDir;
-    if (j < 0 || j >= order.length) return; [order[i], order[j]] = [order[j], order[i]];
-    const names = Object.fromEntries(list().map(x => [x.id, x.name]));
-    save({ ai_order: order.join(",") }, "KI-Reihenfolge: " + order.slice(0, 3).map(x => names[x] || x).join(", ") + " …");
+    const L = list(), net = L.filter(x => !x.lokal && x.bereit).map(x => x.id), i = net.indexOf(p), j = i + +b.dataset.aoDir;
+    if (i < 0 || j < 0 || j >= net.length) return;
+    const order = L.map(x => x.id), a = order.indexOf(net[i]), c = order.indexOf(net[j]); [order[a], order[c]] = [order[c], order[a]];
+    const erste = order.find(x => net.includes(x));
+    save({ ai_order: order.join(",") }, "Von den Internet-KIs wird zuerst gefragt: " + (L.find(x => x.id === erste) || {}).name);
   });
   setTimeout(load, 2600);
   return { load };
 })();
-/* KI-Modell (Einstellungen → Alle Geräte): aktive lokale KI, zuerst fragen, Werkzeuge, Modell wechseln, Updates.
+/* Einstellungen → KI → Fortgeschrittene: Hauptmodell, Werkzeuge, Modell wechseln, Updates.
    Der Server testet jedes Modell vor dem Umstellen und bleibt sonst beim alten. */
 const MDL = (() => {
   const gb = b => b ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : "";
@@ -10307,23 +10294,20 @@ const MDL = (() => {
   function hero(j) {
     const r = j.reihe || {}, z = j.zuletzt, t = z && z.ok && z.modell === j.modell && z.test;
     const chips = [];
-    if (r.aus) chips.push(`<span class="mdl-chip warn">In der KI-Reihenfolge ausgeschaltet</span>`);
-    else if (r.zuerst) chips.push(`<span class="mdl-chip on">Antwortet zuerst</span>`);
-    else if (r.rang) chips.push(`<span class="mdl-chip on">Ersatz – springt ein nach ${esc((r.vor || []).join(", "))}</span>`);
+    if (r.aus) chips.push(`<span class="mdl-chip warn">Ausgeschaltet</span>`);
     chips.push(j.bild_modell === j.modell ? `<span class="mdl-chip on">Versteht Bilder</span>` : `<span class="mdl-chip">Nur Text</span>`);
     const tl = $("#opt-local-tools"); chips.push(`<span class="mdl-chip ${tl && tl.checked ? "on" : ""}">Werkzeuge ${tl && tl.checked ? "an" : "aus"}</span>`);
     const bt = (j.bench || {})[j.modell], tp = bt && bt.tempo ? bt.tempo : t && t.tempo;
-    if (tp) chips.push(`<span class="mdl-chip ${tp < (j.vorne_tps || 4) ? "warn" : ""}" title="Für „Zuerst fragen“ nötig: ${j.vorne_tps || 4} Wörter/s">${String(tp).replace(".", ",")} Wörter/s${tp < (j.vorne_tps || 4) ? " – langsam" : ""}</span>`);
+    if (tp) chips.push(`<span class="mdl-chip ${tp < (j.vorne_tps || 4) ? "warn" : ""}" title="Zum Mitreden nötig: ${j.vorne_tps || 4} Wörter/s">${String(tp).replace(".", ",")} Wörter/s${tp < (j.vorne_tps || 4) ? ", langsam" : ""}</span>`);
     if (j.ram) chips.push(`<span class="mdl-chip">Server-RAM ${gb(j.ram)}</span>`);
     let body = "";
     if (j.laeuft) body = `<div class="mdl-tests"><span class="bad">${esc(j.schritt || "läuft")}${j.prozent != null ? " – " + j.prozent + " %" : ""}</span></div>` +
       `<div class="mdl-bar ${j.prozent == null ? "busy" : ""}"><i style="width:${j.prozent || 0}%"></i></div>`;
     else if (z) body = `<div class="mdl-tests">${t ? "Letzter Test: " + t.tests.map(x => `<span class="${x.ok ? "ok" : "bad"}">${x.ok ? "✓" : "✗"} ${esc(x.test)}</span>`).join(" · ")
       : `<span class="${z.ok ? "" : "bad"}">${esc(z.meldung || "")}</span>`}<br><span style="opacity:.7">${new Date(z.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</span></div>`;
-    $("#mdl-hero").innerHTML = `<div class="mdl-top"><span class="dot ${j.laeuft || r.aus ? "warn" : ""}"></span>${j.laeuft ? (j.art === "bench" ? "Modelle werden getestet …" : "Wird umgestellt …") : "Aktiv auf dem Server"}</div>` +
+    $("#mdl-hero").innerHTML = `<div class="mdl-top"><span class="dot ${j.laeuft || r.aus ? "warn" : ""}"></span>${j.laeuft ? (j.art === "bench" ? "Modelle werden getestet …" : "Wird umgestellt …") : "Hauptmodell auf deinem Server"}</div>` +
       `<div class="mdl-name">${esc(j.titel && j.titel !== j.modell ? j.titel : nice(j.modell, j))}</div><div class="mdl-id">${esc(j.modell || "?")}${j.modell === j.standard ? " · Standard" : ""}</div>` +
       `<div class="mdl-chips">${chips.join("")}</div>${body}`;
-    const zu = $("#opt-mdl-zuerst"); if (zu) zu.checked = !!r.zuerst;
   }
   function list(j) {
     const p = j.pruefung || {}, inst = new Set(j.installiert || []), seen = new Set(), rows = [];
@@ -10409,11 +10393,6 @@ const MDL = (() => {
       try { const r = await jpost("/j/assist/settings", { local_tools: e.target.checked }, "PUT"); if (!r.ok) throw 0; toast(e.target.checked ? "Lokale KI darf Werkzeuge benutzen" : "Lokale KI antwortet nur mit Text"); }
       catch { toast("Konnte nicht speichern"); }
       if (last) hero(last);
-    } else if (e.target.id === "opt-mdl-zuerst") {
-      const an = e.target.checked;
-      try { const r = await jpost("/j/model/zuerst", { an }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || "Konnte nicht speichern");
-        show(j); toast(an ? "Lokale KI antwortet zuerst" : "Lokale KI springt nur ein"); if (typeof AIORD !== "undefined") AIORD.load(); }
-      catch (err) { e.target.checked = !an; toast(err.message || "Konnte nicht speichern"); }
     }
   });
   async function load() {
@@ -11525,14 +11504,9 @@ const CONN = {
   async load(quiet) {
     try { this.data = await (await fetch("/j/secrets", { cache: "no-store" })).json(); } catch { if (!quiet) toast("Server nicht erreichbar"); return; }
     const d = this.data, order = d.ai_order.split(",");
-    $("#prov-list").innerHTML = order.map((p, i) => {
-      if (p === "lokal" || p.startsWith("ollama:")) { const x = (d.ai_list || []).find(y => y.id === p) || { name: "Lokales Modell (Server)", bereit: true };
-        return `<div class="prov" data-prov="${escapeHtml(p)}"><div class="prov-head"><span class="pos">${i + 1}.</span><b><span class="set-dot ${x.bereit && !x.aus ? "on" : ""}"></span>${escapeHtml(x.name)}${x.aus ? " (aus)" : ""}</b>
-        <button class="x-btn" data-act="prov-move" data-dir="-1" title="Nach oben"><svg class="i"><use href="#i-up"/></svg></button><button class="x-btn" data-act="prov-move" data-dir="1" title="Nach unten"><svg class="i"><use href="#i-down"/></svg></button></div>
-        <p class="hint">${escapeHtml(x.info || "")} Läuft auf dem Server, kein Schlüssel nötig. Einstellungen → Alle Geräte → KI-Modell / KI-Reihenfolge.</p></div>`; }
+    $("#prov-list").innerHTML = order.map(p => {
       const pr = d.presets[p]; if (!pr) return "";
-      return `<div class="prov" data-prov="${p}"><div class="prov-head"><span class="pos">${i + 1}.</span><b><span class="set-dot ${d.set["ai_" + p + "_key"] ? "on" : ""}"></span>${pr.name}</b>
-        <button class="x-btn" data-act="prov-move" data-dir="-1" title="Nach oben"><svg class="i"><use href="#i-up"/></svg></button><button class="x-btn" data-act="prov-move" data-dir="1" title="Nach unten"><svg class="i"><use href="#i-down"/></svg></button></div>
+      return `<div class="prov" data-prov="${p}"><div class="prov-head"><b><span class="set-dot ${d.set["ai_" + p + "_key"] ? "on" : ""}"></span>${pr.name}</b></div>
         <div class="prov-grid">
           ${p === "custom" ? `<div style="grid-column:1/-1"><label>Adresse (OpenAI-kompatibel)</label><input type="text" data-f="ai_custom_url" value="${escapeHtml(d.ai_custom_url || "")}" placeholder="https://…/v1"></div>` : ""}
           <div><label>API-Schlüssel</label><input type="password" data-f="ai_${p}_key" placeholder="${escapeHtml(d["ai_" + p + "_key"] || "noch nicht eingetragen")}" autocomplete="new-password"></div>
@@ -11566,11 +11540,7 @@ const CONN = {
   },
   async click(b) {
     const act = b.dataset.act, prov = b.closest("[data-prov]"), st = (prov || b.parentElement).querySelector(".st");
-    if (act === "prov-move") {
-      const order = this.data.ai_order.split(","), p = prov.dataset.prov, i = order.indexOf(p), j = i + +b.dataset.dir;
-      if (j < 0 || j >= order.length) return; [order[i], order[j]] = [order[j], order[i]];
-      await this.save({ ai_order: order.join(",") });
-    } else if (act === "conn-save") {
+    if (act === "conn-save") {
       const body = {};
       if (b.dataset.sec === "prov") prov.querySelectorAll("[data-f]").forEach(i => { if (i.value.trim() || !i.dataset.f.endsWith("_key")) body[i.dataset.f] = i.value.trim(); });
       if (b.dataset.sec === "wa") { if ($("#c-wa-phone").value.trim()) body.whatsapp_phone = $("#c-wa-phone").value.trim(); if ($("#c-wa-key").value.trim()) body.whatsapp_key = $("#c-wa-key").value.trim(); body.push_timers = $("#c-push-timers").checked; }
@@ -11768,7 +11738,7 @@ document.addEventListener("click", e => {
   else if (act === "cal-refresh") loadCalendar();
   else if (act === "conn-open") CONN.open(true, b.dataset.head);
   else if (act === "conn-close") CONN.open(false);
-  else if (["prov-move", "conn-save", "conn-test", "conn-clear"].includes(act)) CONN.click(b);
+  else if (["conn-save", "conn-test", "conn-clear"].includes(act)) CONN.click(b);
   else if (act === "hist-open") HIST.open(true);
   else if (act === "hist-close") HIST.open(false);
   else if (act === "wk-close") WK.open(false);
@@ -18036,7 +18006,7 @@ const ZOOM = (() => {
     notes: [["Aufgabenliste (Home Assistant)", "conn", "Home Assistant"]],
     clock: [["Anzeige", "drawer", "Gerät und Ansicht"]],
     camera: [["Tätigkeiten und Regeln", "rules"]],
-    chat: [["Stimme", "drawer", "Ton und Vorlesen"], ["Externe KI", "zd", "Externe KI"], ["Gesprächsverlauf", "act:hist-open"]],
+    chat: [["Stimme", "drawer", "Ton und Vorlesen"], ["KI", "drawer", "KI"], ["Externe KI", "zd", "Externe KI"], ["Gesprächsverlauf", "act:hist-open"]],
     home: [["Home Assistant", "conn", "Home Assistant"]],
     mail: [["E-Mail-Konten und Mail-Wächter", "conn", "E-Mail-Konten"]],
     sites: [["Websites überwachen", "conn", "Websites und GitHub"]],
@@ -29625,6 +29595,7 @@ const SETUI = (() => {
       hits++; sec.classList.add("open");
       if (words.every(w => head.includes(w))) continue;   // Überschrift passt: ganzen Abschnitt zeigen
       const match = kids.filter(c => !c.hidden && words.every(w => textOf(c).includes(w)));
+      match.forEach(c => { if (c.tagName === "DETAILS") c.open = true; });
       if (match.length) kids.forEach(c => { if (match.includes(c)) c.classList.add("set-hit"); else if (!c.classList.contains("upd-box")) c.classList.add("set-miss"); });
     }
     dw.querySelector(".set-empty").hidden = !words.length || !!hits;
