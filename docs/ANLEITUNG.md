@@ -1036,6 +1036,8 @@ Home Assistant ist zu Hause immer an und wird zur Brücke von Jarvis zu den Ger�
 (kein WLAN): Jarvis konfiguriert es per Bluetooth über Home Assistant, ohne PC.
 - **Automatisch:** Home Assistant meldet gefundene Meshtastic-/ThinkKira-Geräte (Bluetooth, WLAN) unter
   Einstellungen → Geräte & Dienste → **Entdeckt**. **Hinzufügen** → Name → fertig.
+  ThinkKira M5 und SX stehen dort mit vollem Gerätenamen und Adresse, auch wenn nur Jarvis sie schon kennt (dann dauert es bis zu
+  10 Minuten). Ein GAT am USB-Kabel taucht dort nicht auf, darum kümmert sich die Brücke (Punkt 5).
 - **Von Hand:** Einstellungen → Geräte & Dienste → Integration hinzufügen → **Jarvis** → **ESP-/ThinkKira-Gerät
   anschließen** → Gerät aus der Liste (Bluetooth, USB) oder WLAN-Adresse eintragen.
 - Das Gerät steht danach in Jarvis im Fenster **Geräte** (mit „(HA)“), in Home Assistant gibt es den Sensor

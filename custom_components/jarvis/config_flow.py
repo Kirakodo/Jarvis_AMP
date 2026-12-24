@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
+import aiohttp
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import SelectOptionDict, SelectSelector, SelectSelectorConfig, SelectSelectorMode
+from homeassistant.loader import async_get_custom_components
 
 from .api import JarvisAuthError, JarvisCertError, JarvisClient, JarvisError, normalize_url, parse_fingerprint
 from .bruecke import host_ok
@@ -40,6 +42,16 @@ def _guess(name: str) -> dict:
         if "thinkkira" in n and (any(t.startswith(w.lower()) for t in n.split()) or n.endswith(w.lower())):
             return {"typ": "thinkkira", "modell": k}
     return {"typ": "thinkkira"} if "thinkkira" in n else {"typ": "meshtastic"}
+
+
+async def _wlan_geraet(hass, ip: str) -> dict:
+    """Voller Name und Modell direkt vom ThinkKira-Gerät (M5, SX). In der Netzsuche steht nur die Kurzbezeichnung."""
+    try:
+        async with async_get_clientsession(hass).get(f"http://{ip}/json/report", timeout=aiohttp.ClientTimeout(total=8), allow_redirects=False) as r:
+            d = (await r.json(content_type=None))["data"]["thinkkira"]
+        return {"name": str(d.get("name") or "").strip()[:60], "modell": str(d.get("modell") or "").strip().lower()[:10], "kurz": str(d.get("kurz") or "").strip()[:10]}
+    except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
 
 
 async def _check(hass, data: dict) -> tuple[dict, dict]:
@@ -128,9 +140,10 @@ class JarvisConfigFlow(ConfigFlow, domain=DOMAIN):
             vol.Optional(CONF_NAME, default=""): str,
         }))
 
-    def _make(self, v: str, adr: str, name: str) -> ConfigFlowResult:
+    def _make(self, v: str, adr: str, name: str, modell: str = "") -> ConfigFlowResult:
+        art = {"typ": "thinkkira", "modell": modell} if modell in [m for m, _ in _MODELL] else _guess(name)
         return self.async_create_entry(title=name or adr, data={CONF_ART: ART_GERAET, CONF_VERBINDUNG: v, CONF_ADRESSE: adr,
-                                                                CONF_NAME: name, **_guess(name)})
+                                                                CONF_NAME: name, **art})
 
     # ---------- von Home Assistant selbst gefunden ----------
     async def async_step_bluetooth(self, discovery_info) -> ConfigFlowResult:
@@ -139,6 +152,9 @@ class JarvisConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="jarvis_fehlt")
         await self.async_set_unique_id(f"ble-{discovery_info.address.lower()}")
         self._abort_if_unique_id_configured()
+        for b in self.hass.data.get(DOMAIN, {}).values():
+            if (tk := getattr(b, "thinkkira", None)) and discovery_info.address.upper() in tk.ble_adressen():
+                return self.async_abort(reason="usb_bruecke")  # dasselbe GAT steckt schon am USB
         name = discovery_info.name or ""
         if not name or name.upper().replace("-", ":") == discovery_info.address.upper():
             name = "Meshtastic-Gerät"
@@ -158,25 +174,54 @@ class JarvisConfigFlow(ConfigFlow, domain=DOMAIN):
         if not host_ok(ip):
             return self.async_abort(reason="not_supported")
         t = discovery_info.properties or {}
+        if t.get("thinkkira") and "thinkkira" in await async_get_custom_components(self.hass):
+            return self.async_abort(reason="usb_bruecke")  # die eigene ThinkKira-Integration bietet es an
         host = discovery_info.hostname.removesuffix(".local.")
         kurz, modell = str(t.get("shortname") or "").strip(), str(t.get("tk_model") or "").strip()
-        name = " ".join(x for x in ((f"ThinkKira {modell.upper()}" if modell else "ThinkKira") if t.get("thinkkira") else "", kurz) if x) or host or ip
+        genau = await _wlan_geraet(self.hass, ip) if t.get("thinkkira") else {}
+        kurz, modell = genau.get("kurz") or kurz, genau.get("modell") or modell
+        name = genau.get("name") or " ".join(x for x in ((f"ThinkKira {modell.upper()}" if modell else "ThinkKira") if t.get("thinkkira") else "", kurz) if x) or host or ip
         if any(e.data.get(CONF_ADRESSE) == ip for e in self._async_current_entries()):
             return self.async_abort(reason="already_configured")
         if not host.lower().startswith("meshtastic"):
             await self.async_set_unique_id(f"wlan-{discovery_info.hostname.lower()}")
             self._abort_if_unique_id_configured(updates={CONF_ADRESSE: ip})
+        return await self._wlan_anbieten(ip, name, modell)
+
+    async def async_step_integration_discovery(self, discovery_info: dict[str, Any]) -> ConfigFlowResult:
+        """ThinkKira im WLAN, das Jarvis schon kennt: In der Netzsuche verdecken sich Geräte mit gleichem Namen gegenseitig."""
+        ip = str(discovery_info.get("adresse") or "")
+        if not self._has_server() or not host_ok(ip):
+            return self.async_abort(reason="not_supported")
+        if "thinkkira" in await async_get_custom_components(self.hass):
+            return self.async_abort(reason="usb_bruecke")
+        if any(e.data.get(CONF_ADRESSE) == ip for e in self._async_current_entries()):
+            return self.async_abort(reason="already_configured")
+        genau = await _wlan_geraet(self.hass, ip)
+        if not genau:
+            return self.async_abort(reason="not_supported")
+        return await self._wlan_anbieten(ip, genau["name"] or str(discovery_info.get("name") or "ThinkKira"), genau["modell"])
+
+    async def _wlan_anbieten(self, ip: str, name: str, modell: str) -> ConfigFlowResult:
+        # Neue Adresse vom Router: schon hinzugefügtes Gerät umziehen, wenn es unter der alten nicht mehr antwortet
+        for e in self._async_current_entries():
+            alt = e.data.get(CONF_ADRESSE)
+            if modell and e.data.get(CONF_VERBINDUNG) == "wlan" and e.data.get(CONF_NAME) == name and e.data.get("modell") == modell \
+                    and (await _wlan_geraet(self.hass, alt)).get("name") != name:
+                self.hass.config_entries.async_update_entry(e, data={**e.data, CONF_ADRESSE: ip}, unique_id=f"wlan-{ip}")
+                self.hass.config_entries.async_schedule_reload(e.entry_id)
+                return self.async_abort(reason="already_configured")
         # Die Geräte heißen im WLAN alle „Meshtastic“, mal mit, mal ohne Nummer dahinter: nur die Adresse unterscheidet sie sicher
         await self.async_set_unique_id(f"wlan-{ip}")
         self._abort_if_unique_id_configured()
-        self._found = {"v": "wlan", "adr": ip, "name": name}
+        self._found = {"v": "wlan", "adr": ip, "name": name, "modell": modell}
         self.context["title_placeholders"] = {"name": f"{name} · WLAN · {ip}"}
         return await self.async_step_bestaetigen()
 
     async def async_step_bestaetigen(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         f = self._found
         if user_input is not None:
-            return self._make(f["v"], f["adr"], str(user_input.get(CONF_NAME) or "").strip() or f["name"])
+            return self._make(f["v"], f["adr"], str(user_input.get(CONF_NAME) or "").strip() or f["name"], f.get("modell") or "")
         return self.async_show_form(step_id="bestaetigen", description_placeholders={"name": f["name"], "adresse": f["adr"]},
                                     data_schema=vol.Schema({vol.Optional(CONF_NAME, default=f["name"]): str}))
 

@@ -117,6 +117,12 @@ def chip_nummer(b: bytes) -> str:
     return b.hex() if len(b) == 16 and len(set(b)) > 1 else ""
 
 
+def ble_adresse(chip: str) -> str:
+    """Bluetooth-Adresse des nRF52: Sie steckt in der hinteren Hälfte der Chip-Nummer."""
+    b = bytes.fromhex(chip)[8:14] if len(chip) == 32 else b""
+    return ":".join(f"{x:02X}" for x in (b[5] | 0xC0, *b[4::-1])) if b else ""
+
+
 def _adressen(netze: list[dict]) -> list[str]:
     """Eigene Adressen im Heimnetz, ohne die internen Netze von Home Assistant (hassio, docker)."""
     alle = [n for n in netze if not re.match(r"^(hassio|docker|veth|br-|lo)", n.get("name") or "")]
@@ -124,6 +130,9 @@ def _adressen(netze: list[dict]) -> list[str]:
 
 
 class ThinkKiraBruecke:
+    def ble_adressen(self) -> set[str]:
+        return {ble_adresse(i) for i in self.geraete} - {""}
+
     def __init__(self, hass: HomeAssistant, bridge: JarvisBridge) -> None:
         self.hass, self.bridge = hass, bridge
         self.id = bridge.id

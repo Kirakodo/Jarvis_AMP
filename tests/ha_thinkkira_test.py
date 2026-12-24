@@ -388,6 +388,8 @@ async def main():
 
 
 asyncio.run(asyncio.wait_for(main(), 200))
+check(thinkkira.ble_adresse("001122334455667782874862bbdf0000") == "DF:BB:62:48:87:82" and not thinkkira.ble_adresse(""),
+      "Bluetooth-Adresse aus der Chip-Nummer: ein GAT am USB steht nicht noch einmal unter Entdeckt")
 print("ALLES OK" if not fehler else f"{len(fehler)} FEHLER: " + "; ".join(fehler))
 sys.stdout.flush()
 os._exit(1 if fehler else 0)
