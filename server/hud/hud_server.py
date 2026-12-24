@@ -43669,6 +43669,8 @@ def _esp_clean(d: dict, old: dict | None = None) -> dict:
     for k in ("name", "adresse", "port", "notiz", "mac", "version", "hw", "ha_device", "quelle", "ble", "bruecke", "chip_id"):
         if k in d and d[k] is not None:
             o[k] = str(d[k]).strip()[:200]
+    if d.get("name"):
+        o["name_auto"] = bool(d.get("name_auto"))
     if d.get("typ"):
         t = str(d["typ"]).lower().strip()
         o["typ"] = t if t in ESP_TYPES else "esp"
@@ -43700,6 +43702,38 @@ def _esp_auto_name(n) -> bool:
     return bool(_re.match(r"^(Meshtastic|ESP|ThinkKira) \d{1,3}(\.\d{1,3}){3}$", str(n or "").strip()))
 
 
+def _esp_name_offen(x: dict) -> bool:
+    """Name ist nur ein Notbehelf (Adresse oder Name aus dem Router): Sobald das Gerät seinen eigenen nennt, gilt der."""
+    return _esp_auto_name(x.get("name")) or bool(x.get("name_auto"))
+
+
+async def _esp_netz_name(ip: str) -> str:
+    """Name, unter dem Home Assistant (z. B. über den Router) diese Adresse kennt."""
+    if not _ha_ready():
+        return ""
+    for s in await ha_states():
+        a = s.get("attributes") or {}
+        if ip in (a.get("ip"), a.get("ip_address")) and str(s.get("entity_id")).startswith("device_tracker."):
+            for n in (a.get("friendly_name"), a.get("host_name")):
+                n = str(n or "").strip()[:60]
+                if n and ip not in n and not _re.fullmatch(r"[0-9A-Fa-f:.\-]+", n):
+                    return n
+    return ""
+
+
+def _esp_doppelte(lst: list[dict]) -> dict[str, str]:
+    """{Nummer: Name des Haupteintrags} für Einträge, hinter denen dasselbe Gerät steckt (gleiche Chip-Nummer)."""
+    chips: dict[str, list] = {}
+    for x in lst:
+        if x.get("chip_id"):
+            chips.setdefault(x["chip_id"], []).append(x)
+    out = {}
+    for g in chips.values():
+        g.sort(key=lambda x: (not x.get("online"), _esp_name_offen(x), -float(x.get("seen") or 0)))
+        out.update({x["id"]: g[0]["name"] for x in g[1:]})
+    return out
+
+
 def esp_upsert(d: dict, from_scan: bool = False) -> dict:
     lst = _esp_list()
     old = None
@@ -43715,7 +43749,7 @@ def esp_upsert(d: dict, from_scan: bool = False) -> dict:
     if old and from_scan:
         # Suche überschreibt nie selbst vergebene Namen/Notizen, nur Technik
         d = {k: v for k, v in d.items() if k not in ("name", "notiz") or not old.get(k)
-             or (k == "name" and _esp_auto_name(old.get("name")) and (not _esp_auto_name(v)
+             or (k == "name" and _esp_name_offen(old) and (not _esp_auto_name(v)
                  or (str(v).startswith("ThinkKira") and not str(old.get("name")).startswith("ThinkKira"))))}
         if old.get("typ") not in ("esp", "", None) and d.get("typ") == "esp":
             d.pop("typ")
@@ -46460,6 +46494,8 @@ async def esp_status(dev: str, x: dict) -> dict:
                         for k in ("modell", "version"):
                             if p.get(k) and not info.get(k):
                                 info[k] = p[k]
+                        if p.get("name") and not _esp_auto_name(p["name"]) and not (r.get("geraet") or {}).get("name"):
+                            r["geraet"] = {**(r.get("geraet") or {}), "name": p["name"]}
                         if (p.get("info") or {}).get("akku") is not None:
                             info.setdefault("info", {})["akku"] = p["info"]["akku"]
                 except ValueError:
@@ -46478,13 +46514,14 @@ async def esp_status(dev: str, x: dict) -> dict:
             upd = {k: info[k] for k in ("version", "hw", "modell") if info.get(k)}
             if cid:
                 upd["chip_id"] = cid
-            if _esp_auto_name(x.get("name")) and (r.get("geraet") or {}).get("name"):
+            if _esp_name_offen(x) and (r.get("geraet") or {}).get("name"):
                 upd["name"] = r["geraet"]["name"]  # "Meshtastic 10.…" durch den echten Gerätenamen ersetzen
             if info.get("typ") == "thinkkira":
                 upd["typ"] = "thinkkira"
                 if _esp_auto_name(x.get("name")) and "name" not in upd:
                     m = TK_MODELS.get(info.get("modell") or x.get("modell") or "")
                     upd["name"] = f"{m['name'] if m else 'ThinkKira'} {x['adresse'].split('.')[-1]}" if x.get("adresse") else "ThinkKira"
+                    upd["name_auto"] = True
             if (info.get("info") or {}).get("akku") is not None:
                 st["akku"] = info["info"]["akku"]
             if upd:
@@ -46494,7 +46531,9 @@ async def esp_status(dev: str, x: dict) -> dict:
             g = r.get("geraet") or {}
             st.update(online=True, **{k: v for k, v in (g.get("info") or {}).items()})
             x = esp_upsert({"id": x["id"], **{k: g[k] for k in ("version", "hw", "mac") if g.get(k)},
-                            **({"typ": g["typ"]} if x.get("typ") == "esp" and g.get("typ") else {})})
+                            **({"typ": g["typ"]} if x.get("typ") == "esp" and g.get("typ") else {}),
+                            **({"modell": g["modell"]} if x.get("typ") == "esp" and g.get("modell") else {}),
+                            **({"name": g["name"]} if _esp_name_offen(x) and g.get("name") and not _esp_auto_name(g["name"]) and g["name"] != x["adresse"] else {})})
         elif x.get("verbindung") == "usb":
             ports = (await _esp_pc(dev, "esp_usb_list", {}, 60)).get("ports") or []
             st["online"] = any(p["port"] == x.get("port") for p in ports)
@@ -46507,6 +46546,12 @@ async def esp_status(dev: str, x: dict) -> dict:
                     x = esp_upsert({"id": x["id"], "version": h["sw"], "ha_device": h["device"]})
     except ValueError as exc:
         st["fehler"] = str(exc)[:300]
+    if _esp_auto_name(x.get("name")) and x.get("adresse") and x.get("verbindung", "wlan") == "wlan":
+        try:
+            if nm := await _esp_netz_name(x["adresse"]):
+                x = esp_upsert({"id": x["id"], "name": nm, "name_auto": True})
+        except Exception:  # noqa: BLE001 - nur Komfort
+            pass
     lat = await esp_latest(x)
     if lat.get("version"):
         st["neueste"] = lat["version"]
@@ -46772,7 +46817,7 @@ def _esp_recheck_auto() -> None:
     """Als Meshtastic eingetragene WLAN-Geräte im Hintergrund nachprüfen: ThinkKira wird so von selbst umgestellt."""
     now = time.time()
     todo = [x for x in _esp_list() if x.get("verbindung", "wlan") == "wlan" and x.get("adresse")
-            and (x.get("typ") == "meshtastic" or (x.get("typ") == "thinkkira" and not x.get("modell")))
+            and (x.get("typ") == "meshtastic" or _esp_name_offen(x) or (x.get("typ") == "thinkkira" and not x.get("modell")))
             and now - _esp_recheck_t.get(x["id"], 0) > 600][:12]
     if not todo or not _esp_pc_online():
         return
@@ -46785,7 +46830,7 @@ def _esp_recheck_auto() -> None:
                 await asyncio.wait_for(esp_status("hud", x), 60)
             except Exception:  # noqa: BLE001
                 pass
-    _bg_spawn("Geräte nachprüfen", run, info="Jarvis prüft, ob als Meshtastic eingetragene Geräte ThinkKira sind.")
+    _bg_spawn("Geräte nachprüfen", run, info="Jarvis fragt Geräte ohne eigenen Namen, wie sie heißen und ob sie ThinkKira sind.")
 
 
 @app.get("/j/esp")
@@ -46795,7 +46840,8 @@ async def esp_get():
     except Exception:  # noqa: BLE001
         pass
     lst = _esp_list()
-    return JSONResponse({"geraete": [_esp_public(x) for x in lst], "pc": bool(_pc_target("")), "handy": [{"netze": _esp_phones[k]["netze"], "name": (_devices.get(k) or {}).get("name", "")} for k in _esp_phone_list()], "ha": _ha_ready(),
+    dop = _esp_doppelte(lst)
+    return JSONResponse({"geraete": [{**_esp_public(x), **({"doppelt": dop[x["id"]]} if x["id"] in dop else {})} for x in lst], "pc": bool(_pc_target("")), "handy": [{"netze": _esp_phones[k]["netze"], "name": (_devices.get(k) or {}).get("name", "")} for k in _esp_phone_list()], "ha": _ha_ready(),
                          "ha_bruecke": [{"netze": (_esp_phones.get(k) or {}).get("netze", [])} for k in _esp_ha_list()],
                          "suche": {k: v for k, v in _esp_scan_state.items()},
                          "modelle": {k: {"name": v["name"], "geraet": v["geraet"], "repo": v["repo"], "seiten": list(v["pages"]),

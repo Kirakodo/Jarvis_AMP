@@ -1048,6 +1048,9 @@ Home Assistant ist zu Hause immer an und wird zur Brücke von Jarvis zu den Ger�
   (Fenster Geräte → Einstellungen → `bluetooth.mode` = `NO_PIN`, einmal per USB am PC).
 - Firmware per USB: beim ThinkKira GAT geht das normale Update auch über Home Assistant (ab Integration 1.5.0), sonst nur am PC
   oder Jarvis-Knoten. WLAN-Updates gehen auch über Home Assistant.
+- **Namen:** Einträge, die nur eine Adresse als Namen haben, fragt Jarvis beim Öffnen des Fensters selbst nach ihrem Namen. Antworten sie
+  nicht, gilt der Name aus Home Assistant (Router-Anbindung, z. B. FRITZ!Box). Ein selbst vergebener Name bleibt immer. „Doppelt“ heißt:
+  gleiches Gerät wie ein anderer Eintrag, der überzählige lässt sich entfernen.
 - Gerät in Home Assistant entfernen: Es bleibt in Jarvis, nur die Brücke über Home Assistant fällt weg.
 
 **5. GAT am Home-Assistant-Rechner in ThinkKira-App und -Programm (ab Integration 1.5.0)**

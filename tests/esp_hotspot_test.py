@@ -273,5 +273,43 @@ a = h.esp_upsert({"typ": "meshtastic", "name": "Meshtastic 10.139.141.9", "adres
 b = h.esp_upsert({"typ": "thinkkira", "name": "ThinkKira 10.139.141.9", "adresse": "10.139.141.9", "verbindung": "wlan"}, from_scan=True)
 check(b["name"] == "ThinkKira 10.139.141.9", "Suche ersetzt Auto-Namen Meshtastic … durch ThinkKira …")
 
+# ---- Einträge ohne eigenen Namen bekommen einen: vom Gerät, sonst aus Home Assistant; doppelte werden nur markiert ----
+h._esp_store([])
+u = h.esp_upsert({"typ": "esp", "name": "ESP 10.139.141.29", "adresse": "10.139.141.29", "verbindung": "wlan"}, from_scan=True)
+m = h.esp_upsert({"typ": "meshtastic", "name": "Meshtastic 10.139.141.57", "adresse": "10.139.141.57", "verbindung": "wlan"}, from_scan=True)
+antwort = {}
+async def pc_namen(dev, action, args, timeout=30.0):
+    g = antwort.get((action, args.get("adresse")))
+    if not g:
+        raise ValueError("Gerät antwortet nicht")
+    return {"geraet": g}
+async def ha_da(force=False):
+    return [{"entity_id": "sensor.x", "attributes": {"ip": "10.139.141.29", "friendly_name": "falsch"}},
+            {"entity_id": "device_tracker.steckdose", "attributes": {"ip": "10.139.141.29", "friendly_name": "Steckdose Flur"}},
+            {"entity_id": "device_tracker.y", "attributes": {"ip": "10.139.141.57", "friendly_name": "10.139.141.57", "host_name": "AA:BB:CC:DD:EE:FF"}}]
+orig = h._esp_pc, h.esp_latest, h.ha_states, h._ha_ready
+h._esp_pc, h.esp_latest, h.ha_states, h._ha_ready = pc_namen, no_latest, ha_da, lambda s=None: True
+def eintrag(x):
+    return next(y for y in h._esp_list() if y["id"] == x["id"])
+try:
+    asyncio.run(h.esp_status("hud", eintrag(u)))
+    asyncio.run(h.esp_status("hud", eintrag(m)))
+    check(eintrag(u)["name"] == "Steckdose Flur" and eintrag(m)["name"] == "Meshtastic 10.139.141.57", f"Name aus Home Assistant: {eintrag(u)['name']} / {eintrag(m)['name']}")
+    antwort[("esp_probe", "10.139.141.29")] = {"typ": "thinkkira", "name": "ThinkKira SXNr2", "modell": "sx", "adresse": "10.139.141.29"}
+    antwort[("tk_cmd", "10.139.141.57")] = {"name": "ThinkKira M5Nr1", "chip_id": "ab" * 16, "hw": "THINKNODE_M5"}
+    asyncio.run(h.esp_status("hud", eintrag(u)))
+    asyncio.run(h.esp_status("hud", eintrag(m)))
+    check((eintrag(u)["name"], eintrag(u)["typ"], eintrag(u)["modell"]) == ("ThinkKira SXNr2", "thinkkira", "sx"), f"Gerät nennt sich selbst: ersetzt den Behelf ({eintrag(u)['name']})")
+    check(eintrag(m)["name"] == "ThinkKira M5Nr1", f"Meshtastic-Eintrag mit echtem Namen ({eintrag(m)['name']})")
+    z = h.esp_upsert({"typ": "thinkkira", "modell": "m5", "name": "ThinkKira M5Nr1", "adresse": "10.139.141.60", "verbindung": "wlan", "chip_id": "ab" * 16})
+    h._esp_store([{**y, "online": y["id"] == z["id"]} for y in h._esp_list()])
+    check(h._esp_doppelte(h._esp_list()) == {m["id"]: "ThinkKira M5Nr1"} and len(h._esp_list()) == 3, "doppelter Eintrag nur markiert, nichts gelöscht")
+    h.esp_upsert({"id": u["id"], "name": "Balkon"})
+    antwort[("tk_cmd", "10.139.141.29")] = {"name": "ThinkKira SXNr2"}
+    asyncio.run(h.esp_status("hud", eintrag(u)))
+    check(eintrag(u)["name"] == "Balkon", "selbst vergebener Name bleibt")
+finally:
+    h._esp_pc, h.esp_latest, h.ha_states, h._ha_ready = orig
+
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
 sys.exit(1 if fehler else 0)
