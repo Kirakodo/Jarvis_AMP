@@ -7,9 +7,10 @@ from datetime import timedelta
 
 from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_interval
 
 from .api import JarvisClient, JarvisError
@@ -24,6 +25,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.CONVERSATION, Platform.STT, Platform.TTS, Platform.BINARY_SENSOR]
 GERAET_PLATFORMS = [Platform.SENSOR]
+TK_DATEN = "thinkkira_bruecke"  # Übergabe der ThinkKira-Integration: hass.data und Dispatcher-Signal
 
 
 def jarvis_entry(hass: HomeAssistant) -> ConfigEntry | None:
@@ -51,6 +53,32 @@ def geraet_payload(entry: ConfigEntry, jid: str = "") -> dict:
     return g
 
 
+def _thinkkira_einrichten(hass: HomeAssistant, entry: ConfigEntry, bridge: JarvisBridge) -> None:
+    """ThinkKira-Geräte: Ist die ThinkKira-Integration da, holt Jarvis sie von dort, sonst macht es die eigene Brücke."""
+    def neu() -> ThinkKiraBruecke:
+        tk = ThinkKiraBruecke(hass, bridge)
+        tk.erkannt = lambda _g: _gat_erkannt(hass, tk)
+        return tk
+
+    @callback
+    def geaendert() -> None:
+        if hass.data.get(TK_DATEN) is not None:
+            if bridge.thinkkira_fremd:
+                _gat_erkannt(hass, bridge.thinkkira)
+        elif bridge.thinkkira_fremd:
+            entry.async_create_background_task(hass, bridge.thinkkira_uebernehmen(), "jarvis_thinkkira_zurueck")
+
+    bridge.thinkkira_neu = neu
+    b = hass.data.get(TK_DATEN)
+    if getattr(b, "schnittstelle", 0) == 1:
+        bridge.thinkkira = b
+        _gat_erkannt(hass, b)
+    else:
+        bridge.thinkkira = neu()
+        bridge.thinkkira.start()
+    entry.async_on_unload(async_dispatcher_connect(hass, TK_DATEN, geaendert))
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.data.get(CONF_ART) == ART_GERAET:
         return await _setup_geraet(hass, entry)
@@ -64,9 +92,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if d.get(CONF_BRIDGE, True):
         bridge = JarvisBridge(hass, client, bridge_id(entry))
         bridge.start()
-        bridge.thinkkira = ThinkKiraBruecke(hass, bridge)
-        bridge.thinkkira.erkannt = lambda _g: _gat_erkannt(hass, bridge.thinkkira)
-        bridge.thinkkira.start()
+        _thinkkira_einrichten(hass, entry, bridge)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = bridge
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_reload))

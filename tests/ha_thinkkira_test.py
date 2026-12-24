@@ -385,6 +385,68 @@ async def main():
     tk2 = thinkkira.ThinkKiraBruecke(br.hass, br)
     tk2._daten.update(await tk2._store.async_load())
     check(len(tk2.kunden()) == 1, "Kopplung bleibt nach Neustart")
+    await uebergabe(br.hass)
+
+
+class Fremd:
+    """Übergabe der ThinkKira-Integration (hass.data["thinkkira_bruecke"])"""
+    schnittstelle = 1
+
+    def __init__(self):
+        self.rufe = []
+
+    def geraete(self):
+        return [{"id": "ab" * 16, "modell": "sx", "name": "SX", "version": "0.8.14", "adresse": "192.168.1.9", "port": "", "weg": "wlan"}]
+
+    def kennt(self, a):
+        return a.get("adresse") == "192.168.1.9" or a.get("port") == "/dev/gat"
+
+    async def tk_raw(self, a):
+        self.rufe.append(a)
+        return {"frames_b64": ["QUJD"]}
+
+    async def auftrag(self, a):
+        self.rufe.append(a)
+        if a["aktion"] == "job":
+            return {"fertig": True, "ok": False, "meldung": "Akku leer"}
+        return {"job": "j1"} if a["aktion"] == "update" else {"geraete": []}
+
+
+async def uebergabe(hass) -> None:
+    """Die ThinkKira-Integration übernimmt M5, SX und GAT, Jarvis reicht nur noch weiter, alles andere bleibt direkt."""
+    br = bruecke.JarvisBridge(hass, None, "ha-uebergabe")
+    br.thinkkira_neu = lambda: thinkkira.ThinkKiraBruecke(hass, br)
+    br.thinkkira, b = br.thinkkira_neu(), Fremd()
+    br.belegt.add("usb:x")
+    try:
+        await br.thinkkira_abgeben(b)
+        check(False, "während eines Updates keine Übergabe")
+    except bruecke.BridgeError:
+        check(not br.thinkkira_fremd, "während eines Updates keine Übergabe")
+    br.belegt.clear()
+    await br.thinkkira_abgeben(b)
+    r = [await br._a_tk_raw({"verbindung": "usb", "port": "/dev/gat", "senden_b64": ["AA=="], "kunde": "x"}),
+         await br._a_lan_radio({"base": "http://192.168.1.9/api/v1", "put_b64": ["AA=="], "drain_s": 3})]
+    check(r == [{"frames_b64": ["QUJD"]}, {"frames": ["QUJD"]}] and b.rufe[0]["kunde"] == "x" and b.rufe[1]["adresse"] == "192.168.1.9",
+          "GAT am USB und SX im WLAN laufen über die ThinkKira-Integration")
+    try:
+        await br._a_lan_upload({"quelle": "https://github.com/Kirakodo/ThinkKiraSX/releases/download/v0.8.15/thinkkira-sx.bin", "ziel": "http://192.168.1.9/update"})
+        check(False, "Update über die ThinkKira-Integration")
+    except bruecke.BridgeError as err:
+        check(str(err) == "Akku leer" and any(a.get("tag") == "v0.8.15" for a in b.rufe), "Update über die ThinkKira-Integration, Fehler kommt an")
+    n, direkt = len(b.rufe), []
+
+    async def http(url, *_a, **_k):
+        direkt.append(url)
+        return {"status": 200, "body_b64": ""}
+    br._http = http
+    await br._a_lan_radio({"base": "http://192.168.1.50/api/v1", "put_b64": ["AA=="], "drain_s": 1})
+    check(len(b.rufe) == n and direkt, "andere Geräte weiter direkt über Jarvis")
+    await br.thinkkira_uebernehmen()
+    eigen = br.thinkkira
+    await br.thinkkira_uebernehmen()
+    check(not br.thinkkira_fremd and br.thinkkira is eigen, "ThinkKira-Integration weg: Jarvis übernimmt wieder, nur einmal")
+    await br.stop()
 
 
 asyncio.run(asyncio.wait_for(main(), 200))
