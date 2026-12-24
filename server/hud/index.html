@@ -21324,6 +21324,7 @@ const ESPDEV = (() => {
         ${i.leds ? `<div>LEDs<b>${E(i.leds)}</b></div>` : ""}${i.power ? `<div>Schalter<b>${E(i.power)}</b></div>` : ""}
         <div>Zuletzt gesehen<b>${x.seen ? ago(x.seen) : "–"}</b></div></div>
       ${x.notiz ? `<div class="hint" style="margin-top:6px">${E(x.notiz)}</div>` : ""}
+      ${x.fremd_text ? `<div class="hint mid" style="margin-top:6px">${E(x.fremd_text)} Den Eintrag kannst du entfernen (Alle Geräte → ✕), am Gerät ändert sich nichts.</div>` : ""}
       ${st && st.fehler && !st.online ? fixBtns(st.fehler) : ""}
       ${st && st.antworten && st.antworten.length ? `<pre class="am-out">${E(st.antworten.join("\n"))}</pre>` : ""}</div>
       <div class="am-card"><h4>Aktionen</h4><div class="am-btns"><button class="small-btn go" data-act="esp-status">⟳ Status prüfen</button>

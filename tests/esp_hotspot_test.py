@@ -69,7 +69,7 @@ def fake(neu: bool):
     return _ph
 
 
-h._ph = fake(True)
+orig_ph, h._ph = h._ph, fake(True)
 r = asyncio.run(h._ph_scan(PH, {}))
 k = next(a for c, a in calls if c == "lan_knock")
 check(k.get("zweiter_lauf") and k.get("mdns") and k["timeout_ms"] >= 900, "Suche fragt zweiten Durchlauf + mDNS mit längerer Wartezeit an")
@@ -310,6 +310,73 @@ try:
     check(eintrag(u)["name"] == "Balkon", "selbst vergebener Name bleibt")
 finally:
     h._esp_pc, h.esp_latest, h.ha_states, h._ha_ready = orig
+
+# ---- falsche Treffer: andere Geräte im Heimnetz sind weder ESP noch Meshtastic ----
+def seite(html, server=""):
+    return lambda p: (200, html, {"Server": server} if server else {}) if p == "/" else (404, b"", {})
+MESH = {"service": "_meshtastic._tcp.local."}
+drucker = seite(b"<html><title>HP OfficeJet</title></html>", "HP HTTP Server")
+check(h._esp_probe("192.168.178.29", {}, get=drucker) is None, "Drucker wird nicht als ESP eingetragen")
+check(h._esp_probe("192.168.178.57", dict(MESH), get=seite(b"<html>x</html>")) is None, "neues Gerät unter alter Meshtastic-Adresse: kein Meshtastic")
+check(h._esp_probe("192.168.178.57", {}, get=seite(b"<html>Hilfe zu Meshtastic</html>")) is None, "Webseite, auf der Meshtastic nur vorkommt")
+r = h._esp_probe("192.168.178.57", {**MESH, "p4403": True}, get=seite(b"<html>x</html>"))
+check(r and r["typ"] == "meshtastic", "offener Meshtastic-Port zählt weiter")
+r = h._esp_probe("192.168.178.29", {"zeigen": True}, get=drucker)
+check(r and r["fremd"] and r["name"] == "HP OfficeJet", "eingetragenes fremdes Gerät nennt seinen Namen")
+
+# Shelly Plus 2PM: Espressif-MAC, eigene Webseite, alles andere 404
+SHELLY = b'{"name":null,"id":"shellyplus2pm-80646fdb7084","mac":"80646FDB7084","slot":0,"model":"SNSW-102P16EU","gen":2,"ver":"1.4.4","app":"Plus2PM","auth_en":false}'
+def shelly(p):
+    return (200, SHELLY, {"Server": "ShellyHTTP/1.0.0"}) if p == "/shelly" else (200, b"\x1f\x8b\x08gzip", {"Server": "ShellyHTTP/1.0.0"}) if p == "/" else (404, b"Not Found", {})
+for hint in ({}, dict(MESH), {"esp": True, "mac": "80:64:6f:db:70:84"}):
+    check(h._esp_probe("192.168.178.57", hint, get=shelly) is None, f"Shelly wird nicht eingetragen ({hint})")
+r = h._esp_probe("192.168.178.57", {"zeigen": True}, get=shelly)
+check(r and r["fremd"] and r["name"] == "shellyplus2pm-80646fdb7084" and r["info"]["titel"] == "Shelly Plus2PM", f"Shelly unter altem Eintrag beim Namen genannt ({r and r['name']})")
+def stumm(p):
+    raise OSError("refused")
+check(h._esp_probe("192.168.178.29", {}, get=stumm) is None, "Smart Home Controller ohne Webseite wird nicht eingetragen")
+
+async def _ph_fremd(phone, action, args, timeout=40):
+    if action == "lan_knock":
+        return {"offen": {"10.139.141.29": [80], "10.139.141.30": [80]}, "lebt": [], "arp": {"10.139.141.30": "24:0a:c4:11:22:33"},
+                "mdns": {"10.139.141.29": ["_http._tcp.local."]}, "geprueft": 254, "netze": NET}
+    if action == "lan_http":
+        return {"antworten": [{"status": 200 if q["url"].endswith("/") else 404, "body_b64": base64.b64encode(b"<title>TV</title>").decode()} for q in args["anfragen"]]}
+    return {}
+h._ph = _ph_fremd
+r = asyncio.run(h._ph_scan(PH, {}))["geraete"]
+check([(g["adresse"], g["typ"]) for g in r] == [("10.139.141.30", "esp")], f"Suche: Fernseher nicht, ESP an der MAC-Adresse schon ({[g['adresse'] for g in r]})")
+h._esp_store([])
+alt = [h.esp_upsert({"typ": t, "name": f"{n} 10.139.141.{i}", "adresse": f"10.139.141.{i}", "verbindung": "wlan"}, from_scan=True)
+       for t, n, i in (("esp", "ESP", 29), ("meshtastic", "Meshtastic", 57))]
+async def pc_ueber_handy(dev, action, args, timeout=30.0):
+    if action == "tk_cmd":
+        raise ValueError("Gerät antwortet nicht")
+    d = await h._esp_phone_do(PH, action, args)
+    if d.get("fehler"):
+        raise ValueError(d["fehler"])
+    return d
+orig = h._esp_pc, h.esp_latest
+h._esp_pc, h.esp_latest = pc_ueber_handy, no_latest
+try:
+    for x in alt:
+        asyncio.run(h.esp_status("hud", x))
+    y = [h._esp_public(x) for x in h._esp_list()]
+    check(len(y) == 2 and all(x["fremd"] and x["name"] == "TV" and x["typ_name"] == "unbekanntes Gerät" and "„TV“" in x["fremd_text"] for x in y),
+          f"alte falsche Einträge werden erklärt, nicht gelöscht ({[(x['name'], x['typ_name']) for x in y]})")
+finally:
+    h._esp_pc, h.esp_latest = orig
+
+async def _ziel404(*_a, **_k):
+    raise RuntimeError("Handy: Gerät lehnt ab (HTTP 404)")
+orig_call, h.pc_call = h.pc_call, _ziel404
+h._ph = orig_ph
+try:
+    asyncio.run(h._ph(PH, "lan_radio", {}))
+    check(False, "404 verständlich")
+except ValueError as exc:
+    check("kein Meshtastic oder ThinkKira" in str(exc), f"404 verständlich: {exc}")
+h.pc_call = orig_call
 
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
 sys.exit(1 if fehler else 0)
