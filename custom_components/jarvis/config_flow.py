@@ -260,7 +260,7 @@ class JarvisOptionsFlow(OptionsFlow):
         kunden = [SelectOptionDict(value=k["id"], label=k["name"]) for k in tk.kunden()]
         schema = {vol.Optional("entfernen", default=[]): SelectSelector(SelectSelectorConfig(options=kunden, multiple=True,
                                                                                              mode=SelectSelectorMode.LIST))} if kunden else {}
-        geraete = ", ".join(f"{g['name']} ({g['version'] or 'Update-Modus'})" for g in tk.geraete.values()) or "-"
+        geraete = ", ".join(f"{g['name']} ({g['version'] or 'Update-Modus'})" for g in (tk.liste() if hasattr(tk, "liste") else [g for g in tk.geraete() if g.get("weg") == "usb" or g.get("port")])) or "-"
         return self.async_show_form(step_id="thinkkira", data_schema=vol.Schema(schema),
                                     description_placeholders={"code": f"{code[:3]} {code[3:]}", "geraete": geraete})
 

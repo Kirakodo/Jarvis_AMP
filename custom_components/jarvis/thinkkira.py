@@ -137,6 +137,7 @@ class ThinkKiraBruecke:
         self.hass, self.bridge = hass, bridge
         self.id = bridge.id
         self._store = Store(hass, 1, f"jarvis_thinkkira_{bridge.id}", private=True)
+        self._geladen = False
         self._daten: dict = {"kunden": [], "usb": {}}  # usb: Seriennummer -> Gerät (auch im Update-Modus erkennbar)
         self._code = {"code": "", "bis": 0.0, "falsch": 0}
         self.erkannt = None  # wird mit jedem neu erkannten Gerät gerufen
@@ -165,10 +166,19 @@ class ThinkKiraBruecke:
         if self._runner:
             await self._runner.cleanup()
             self._runner = None
+        if self._geladen:  # ausstehendes Speichern gleich erledigen: Die ThinkKira-Integration liest die Kopplungen danach
+            await self._store.async_save(self._daten)
+
+    def update_laeuft(self) -> bool:
+        return any(not j["fertig"] for j in self.jobs.values())
+
+    def liste(self) -> list[dict]:
+        return list(self.geraete.values())
 
     async def _lauf(self) -> None:
         with contextlib.suppress(Exception):
             self._daten.update(await self._store.async_load() or {})
+            self._geladen = True
         while not await self._server():
             await asyncio.sleep(15)  # nach dem Neuladen hält der alte Server den Port noch kurz
         n = 0

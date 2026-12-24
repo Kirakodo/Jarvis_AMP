@@ -31,6 +31,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -331,7 +332,10 @@ class JarvisBridge:
         self._links: dict[str, _Link] = {}
         self._auf: dict[str, asyncio.Lock] = {}  # je Anschluss nur einmal öffnen
         self.belegt: set[str] = set()  # hier läuft gerade ein Firmware-Update
-        self.thinkkira = None  # ThinkKira-Brücke (thinkkira.py)
+        self.thinkkira = None  # ThinkKira-Brücke: die eigene (thinkkira.py) oder die der ThinkKira-Integration
+        self.thinkkira_neu = None  # baut die eigene ThinkKira-Brücke
+        self._tk_wechsel = asyncio.Lock()
+        self._tk_seit = 0.0
         self._busy = 0.0
         self._last_nets = 0.0
         self._last_stats = 0.0
@@ -345,7 +349,7 @@ class JarvisBridge:
         self._task = self.hass.async_create_background_task(self._loop(), "jarvis_bridge")
 
     async def stop(self) -> None:
-        if self.thinkkira:
+        if self.thinkkira and not self.thinkkira_fremd:
             await self.thinkkira.stop()
         if self._task:
             self._task.cancel()
@@ -355,6 +359,47 @@ class JarvisBridge:
             await self._drop(k)
         if self._lan:
             await self._lan.close()
+
+    # ----- ThinkKira-Integration: Ist sie da, ist sie für M5, SX und GAT zuständig und reicht sie an Jarvis weiter
+    @property
+    def thinkkira_fremd(self) -> bool:
+        return hasattr(self.thinkkira, "tk_raw")
+
+    async def thinkkira_abgeben(self, b) -> None:
+        """Port 8287, mDNS und USB-Leitungen freigeben, ab jetzt über die ThinkKira-Integration (b) gehen."""
+        async with self._tk_wechsel:
+            if self.thinkkira is b:
+                return
+            if self.belegt or (self.thinkkira and not self.thinkkira_fremd and self.thinkkira.update_laeuft()):
+                raise BridgeError("Gerade läuft ein Firmware-Update.")
+            alt, fremd = self.thinkkira, self.thinkkira_fremd
+            self._tk_seit = time.monotonic()
+            self.thinkkira = b  # zuerst umstellen: Ein Auftrag dazwischen öffnet den Anschluss sonst wieder
+            if alt and not fremd:
+                await alt.stop()
+            for k in [k for k in self._links if k.startswith("usb:")]:
+                await self._drop(k)
+
+    async def thinkkira_uebernehmen(self) -> None:
+        """Die ThinkKira-Integration ist weg: wieder selbst zuständig."""
+        async with self._tk_wechsel:
+            if self.thinkkira_fremd or not self.thinkkira:
+                self.thinkkira = self.thinkkira_neu() if self.thinkkira_neu else None
+                if self.thinkkira:
+                    self.thinkkira.start()
+
+    def _tk_zustaendig(self, ziel: dict):
+        b = self.thinkkira if self.thinkkira_fremd else None
+        return b if b and all(ziel.values()) and b.kennt(ziel) else None
+
+    @staticmethod
+    async def _tk_fragen(auftrag):
+        try:
+            return await auftrag
+        except BridgeError:
+            raise
+        except Exception as err:  # noqa: BLE001
+            raise BridgeError(str(err)[:300] or type(err).__name__) from err
 
     async def _loop(self) -> None:
         fails = 0
@@ -698,6 +743,11 @@ class JarvisBridge:
         """Meshtastic-HTTP-API: Pakete schicken, dann fromradio leeren (wie die Jarvis-App am Handy)."""
         base = str(a.get("base") or "")
         check_url(base)
+        ziel = {"adresse": urlsplit(base).hostname or ""}
+        if b := self._tk_zustaendig(ziel):
+            r = await self._tk_fragen(b.tk_raw({**ziel, "senden_b64": list(a.get("put_b64") or []), "drain_s": a.get("drain_s") or 4,
+                                                "stop_leer": bool(a.get("stop_leer")), "kunde": "jarvis"}))
+            return {"frames": r["frames_b64"]}
         for b64 in a.get("put_b64") or []:
             r = None
             for t in range(3):  # ESP im Stromsparmodus antwortet manchmal zu spät: nochmal
@@ -735,12 +785,32 @@ class JarvisBridge:
                 await asyncio.sleep(0.25)
         return {"frames": frames}
 
+    async def _tk_update(self, src: str, adresse: str) -> dict | None:
+        """Update eines M5/SX macht die ThinkKira-Integration, wenn sie das Gerät kennt."""
+        m = re.match(r"^https://github\.com/Kirakodo/ThinkKira(?:M5|SX)/releases/download/(v[0-9][0-9A-Za-z.-]*)/", src)
+        b = self._tk_zustaendig({"adresse": adresse}) if m else None
+        g = next((g for g in b.geraete() if g.get("adresse") == adresse), None) if b else None
+        if not g:
+            return None
+        j = (await self._tk_fragen(b.auftrag({"aktion": "update", "id": g["id"], "tag": m.group(1)})))["job"]
+        ende = time.monotonic() + 280
+        while time.monotonic() < ende:
+            await asyncio.sleep(1)
+            d = await self._tk_fragen(b.auftrag({"aktion": "job", "job": j}))
+            if d.get("fertig"):
+                if not d.get("ok"):
+                    raise BridgeError(d.get("meldung") or "Update fehlgeschlagen")
+                return {"status": 200, "groesse": 0, "text": "OK"}
+        raise BridgeError("Das Update dauert zu lange. Bitte den Stand in Home Assistant bei ThinkKira ansehen.")
+
     async def _a_lan_upload(self, a: dict) -> dict:
         """Firmware von einer https-Adresse holen und ans Gerät hochladen (ESP-OTA)."""
         src, ziel = str(a.get("quelle") or ""), str(a.get("ziel") or "")
         if not src.startswith("https://"):
             raise BridgeError("Firmware nur von https-Adressen")
         check_url(ziel)
+        if r := await self._tk_update(src, urlsplit(ziel).hostname or ""):
+            return r
         from homeassistant.helpers.aiohttp_client import async_get_clientsession  # noqa: PLC0415
         async with async_get_clientsession(self.hass).get(src, timeout=aiohttp.ClientTimeout(total=120)) as r:
             if r.status >= 400:
@@ -851,11 +921,23 @@ class JarvisBridge:
             if ln.dead or time.monotonic() - ln.t > IDLE_CLOSE:
                 await self._drop(k)
 
+    async def _ist_gat(self, port: str) -> bool:
+        key = self.usb_key(port)
+        return any(self.usb_key(p["port"]) == key and p["vid"] == "239a" for p in (await self._a_usb_list({}))["ports"])
+
     async def _a_tk_raw(self, a: dict) -> dict:
         """ToRadio-Pakete per Bluetooth/USB schicken, FromRadio abholen.
         {verbindung, ble|port, senden_b64, warten_ms} oder mit drain_s/stop_leer wie lan_radio; zu = schließen;
         kunde: wer fragt (mehrere gleichzeitig am selben Gerät)."""
         v = str(a.get("verbindung") or "")
+        ziel = {"usb": {"port": str(a.get("port") or "")}, "wlan": {"adresse": str(a.get("adresse") or "")}}.get(v)
+        if ziel and (b := self._tk_zustaendig(ziel)):
+            mehr = {k: a[k] for k in ("warten_ms", "drain_s", "stop_leer", "zu") if a.get(k) is not None}
+            return await self._tk_fragen(b.tk_raw({**ziel, **mehr, "senden_b64": list(a.get("senden_b64") or a.get("put_b64") or []),
+                                                   "kunde": str(a.get("kunde") or "jarvis")[:80]}))
+        # Kurz nach der Übergabe fragt die ThinkKira-Integration die Anschlüsse noch ab. Was sie danach nicht kennt, ist ein anderes Gerät.
+        if v == "usb" and self.thinkkira_fremd and not a.get("zu") and time.monotonic() - self._tk_seit < 60 and await self._ist_gat(ziel["port"]):
+            raise BridgeError("Die ThinkKira-Integration erkennt das Gerät gerade noch. Bitte gleich nochmal versuchen.")
         if v == "wlan":
             r = await self._a_lan_radio({"base": f"http://{a.get('adresse')}/api/v1", "put_b64": a.get("senden_b64") or [],
                                          "drain_s": max(1.0, float(a.get("warten_ms") or 1000) / 1000), "stop_leer": True})
@@ -908,4 +990,4 @@ class JarvisBridge:
     async def _a_tk_bruecke(self, a: dict) -> dict:
         if not self.thinkkira:
             raise BridgeError("Die ThinkKira-Brücke läuft in Home Assistant nicht.")
-        return await self.thinkkira.auftrag(a)
+        return await self._tk_fragen(self.thinkkira.auftrag(a))

@@ -1066,6 +1066,9 @@ einrichten. App und PC-Programm im selben WLAN finden es über die Pi-Brücke. J
    Dort steht der Code (oder zu Jarvis sagen: „Zeig mir den ThinkKira-Code“).
 2. ThinkKira-App oder -Programm → **Start** → **Nochmal suchen** → **Home Assistant** antippen → Code eintippen → **Koppeln**.
 
+- **Mit der Integration [ThinkKira](https://github.com/Kirakodo/ThinkKiraHA) (ab 0.3.0, dazu Jarvis-Integration ab 1.6.0):** Sie ist dann für M5, SX und
+  GAT zuständig (USB, Koppeln, Updates) und gibt die Geräte an Jarvis weiter. Umstellen musst du nichts, schon gekoppelte Programme bleiben gekoppelt.
+  Alle anderen Geräte laufen weiter direkt über Jarvis. Ohne ThinkKira-Integration macht Jarvis alles selbst wie bisher.
 - App, PC-Programm und Jarvis können gleichzeitig mit dem GAT arbeiten, sie teilen sich den Anschluss.
 - **Firmware-Update** aus App, Programm oder Jarvis: läuft über das USB-Kabel, ohne Update-Laufwerk. Bricht es ab, bleibt das Gerät in der
   Liste, einfach nochmal starten.
