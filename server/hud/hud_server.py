@@ -3138,9 +3138,24 @@ SECRET_FIELDS = {f"ai_{p}_key" for p in AI_PRESETS} | {"whatsapp_key", "ical_url
 PLAIN_FIELDS = {f"ai_{p}_model" for p in AI_PRESETS} | {"ai_custom_url", "ai_order", "ai_off", "push_timers"}
 
 
+_secrets_lock = threading.RLock()
+
+
+def _datei_geduldig(tun):
+    """Windows sperrt eine Datei kurz, wenn ein anderer Faden oder der Virenscanner sie gerade offen hat: bis rund 1 s neu versuchen."""
+    for i in range(10):
+        try:
+            return tun()
+        except PermissionError:
+            if i == 9:
+                raise
+            time.sleep(0.02 * (i + 1))
+
+
 def _secrets_load() -> dict:
     try:
-        d = _json.loads(SECRETS_FILE.read_text(encoding="utf-8"))
+        with _secrets_lock:
+            d = _json.loads(_datei_geduldig(lambda: SECRETS_FILE.read_text(encoding="utf-8")))
         return d if isinstance(d, dict) else {}
     except Exception:
         return {}
@@ -3149,10 +3164,11 @@ def _secrets_load() -> dict:
 def _secrets_save(d: dict) -> None:
     SECRETS_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = SECRETS_FILE.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(_json.dumps(d, ensure_ascii=False, indent=1))
-    tmp.replace(SECRETS_FILE)
+    with _secrets_lock:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(_json.dumps(d, ensure_ascii=False, indent=1))
+        _datei_geduldig(lambda: tmp.replace(SECRETS_FILE))
     try:
         os.chmod(SECRETS_FILE, 0o600)
     except OSError:
