@@ -21346,7 +21346,11 @@ const ESPDEV = (() => {
   // Gibt es auf jedem ThinkKira-Gerät (M5, SX, GAT), „help“ nennt alle Befehle des Geräts
   const TKCMDS = [["help", "Hilfe"], ["info", "Geräte-Infos"], ["status", "Status"], ["update", "Update suchen"], ["nodes", "Knoten"], ["funk", "Funk-Statistik"], ["suchen", "Gerät suchen"], ["mqtt", "MQTT"]];
   // „Name<Tab>Wert“ als Spalten
-  const tkSpalten = z => { const w = Math.min(24, Math.max(0, ...z.map(l => l.indexOf("\t"))) + 2); return z.map(l => { const i = l.indexOf("\t"); return i < 0 ? l : i ? l.slice(0, i).padEnd(w) + (i >= w ? " " : "") + l.slice(i + 1) : l.slice(1); }); };
+  // Schmales Fenster (Handy): Beschreibung eingerückt unter langen Namen, sonst bricht sie mitten in der Spalte um
+  const tkSpalten = z => {
+    const schmal = innerWidth < 700, w = Math.min(schmal ? 14 : 24, Math.max(0, ...z.map(l => l.indexOf("\t"))) + 2);
+    return z.map(l => { const i = l.indexOf("\t"); return i < 0 ? l : !i ? l.slice(1) : i < w ? l.slice(0, i).padEnd(w) + l.slice(i + 1) : l.slice(0, i) + (schmal ? "\n    " : " ") + l.slice(i + 1); });
+  };
   async function renderCtl(B, x) {
     const quick = { tasmota: ["Power ON", "Power OFF", "Power TOGGLE", "Status 0", "Status 8", "Status 11"], espeasy: ["reboot"], esphome: [], esp: ["/", "/json"] };
     let extra = "";
