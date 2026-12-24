@@ -20707,7 +20707,9 @@ const AMPX = (() => {
   #rs-dlg .rs-key { font: 11.5px var(--mono); word-break: break-all; user-select: all; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
   #rs-dlg .rs-chip-row button small { opacity: .75; }
   #esp-dlg .esp-frame { width: 100%; height: min(72vh, 860px); border: 1px solid var(--line); border-radius: 12px; background: #0b1220; }
-  #esp-dlg .esp-tk-app { height: calc(100dvh - 190px); min-height: 420px; }
+  /* ThinkKira-Programm: füllt das Fenster, sein eigenes Menü unten muss ohne Scrollen zu sehen sein */
+  #esp-dlg.tk-app #esp-list { flex-wrap: nowrap; overflow-x: auto; } #esp-dlg.tk-app #esp-list button { flex: none; }
+  #esp-dlg.tk-app .esp-tk-app { display: block; }
   #esp-dlg .esp-mdl { flex: 0 1 150px; }
   #esp-dlg .drawer-head h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   @media (max-width: 640px) { #esp-dlg .esp-sub, #esp-dlg #esp-head-st { display: none; } }
@@ -21216,6 +21218,14 @@ const ESPDEV = (() => {
       + (upd ? ` <span class="dv-pill mid">${upd} Update${upd > 1 ? "s" : ""}</span>` : "");
   }
   // Fenster zu: Das ThinkKira-Programm fragt sonst weiter alle Geräte ab. Nach einer Minute beenden, ein laufendes Update abwarten.
+  function tkHoehe() {
+    const f = $("#esp-tk-app"), k = f && f.closest(".dlg-body"); if (!f || $("#esp-dlg").hidden) return;
+    k.scrollTop = 0;
+    const nav = $("#m-nav"), oben = nav && nav.offsetHeight ? Math.min(...[nav, ...nav.querySelectorAll("*")].map(e => e.getBoundingClientRect()).filter(r => r.height).map(r => r.top)) : innerHeight;
+    const unten = Math.min(k.getBoundingClientRect().bottom, innerHeight, oben);  // der Mikrofon-Knopf ragt über die Leiste hinaus
+    f.style.height = Math.max(360, Math.floor(unten - f.getBoundingClientRect().top - 10)) + "px";
+  }
+  addEventListener("resize", () => requestAnimationFrame(tkHoehe));
   let ruhe = 0;
   function tkRuhe() {
     clearTimeout(ruhe);
@@ -21247,8 +21257,10 @@ const ESPDEV = (() => {
   function show(t) {
     if (t) S.tab = t; tabs();
     const B = $("#esp-body"), x = cur();
+    $("#esp-dlg").classList.toggle("tk-app", S.id === "@tk");
     if (S.id === "@tk") { // läuft weiter, solange es zu sehen ist: Neuladen der Liste baut es nicht neu auf
       if (!$("#esp-tk-app")) B.innerHTML = '<iframe class="esp-frame esp-tk-app" id="esp-tk-app" src="/j/tk/app/" allow="clipboard-write; geolocation" title="ThinkKira-Programm"></iframe>';
+      tkHoehe(); setTimeout(tkHoehe, 500);  // Leiste und Fenster fahren erst ein
       return;
     }
     if (S.id === "@all") return renderAll(B);
