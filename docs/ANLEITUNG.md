@@ -1051,6 +1051,7 @@ Home Assistant ist zu Hause immer an und wird zur Brücke von Jarvis zu den Ger�
 - **Namen:** Einträge, die nur eine Adresse als Namen haben, fragt Jarvis beim Öffnen des Fensters selbst nach ihrem Namen. Antworten sie
   nicht, gilt der Name aus Home Assistant (Router-Anbindung, z. B. FRITZ!Box). Ein selbst vergebener Name bleibt immer. „Doppelt“ heißt:
   gleiches Gerät wie ein anderer Eintrag, der überzählige lässt sich entfernen.
+- **ThinkKira-Programm schließen:** Knopf „✕ Programm schließen“ oben links, der Zurück-Pfeil oder am Handy die Zurück-Taste. Alle führen zu „Alle Geräte“.
 - **ThinkKira-App und Jarvis gleichzeitig:** Den Zustand von M5 und SX fragt Jarvis im WLAN so ab, dass App und Jarvis sich nicht stören.
   Befehle und Einstellungen können sich noch in die Quere kommen: Jarvis versucht es dann mehrmals und schreibt nie halb gelesene Einstellungen.
 - **Suchen trägt nichts mehr von selbst ein.** Neues steht unter Alle Geräte → „Neu gefunden“, eingetragen wird nur, was du ankreuzt. Ausnahmen:
@@ -1068,6 +1069,9 @@ einrichten. App und PC-Programm im selben WLAN finden es über die Pi-Brücke. J
    Dort steht der Code (oder zu Jarvis sagen: „Zeig mir den ThinkKira-Code“).
 2. ThinkKira-App oder -Programm → **Start** → **Nochmal suchen** → **Home Assistant** antippen → Code eintippen → **Koppeln**.
 
+- **Mit der Integration [ThinkKira](https://github.com/Kirakodo/ThinkKiraHA) (ab 0.3.0, dazu Jarvis-Integration ab 1.6.0):** Sie ist dann für M5, SX und
+  GAT zuständig (USB, Koppeln, Updates) und gibt die Geräte an Jarvis weiter. Umstellen musst du nichts, schon gekoppelte Programme bleiben gekoppelt.
+  Alle anderen Geräte laufen weiter direkt über Jarvis. Ohne ThinkKira-Integration macht Jarvis alles selbst wie bisher.
 - App, PC-Programm und Jarvis können gleichzeitig mit dem GAT arbeiten, sie teilen sich den Anschluss.
 - **Firmware-Update** aus App, Programm oder Jarvis: läuft über das USB-Kabel, ohne Update-Laufwerk. Bricht es ab, bleibt das Gerät in der
   Liste, einfach nochmal starten.
