@@ -378,5 +378,67 @@ except ValueError as exc:
     check("kein Meshtastic oder ThinkKira" in str(exc), f"404 verständlich: {exc}")
 h.pc_call = orig_call
 
+# ---- Suche schlägt nur vor, Entferntes kommt nicht wieder, ein Gerät = ein Eintrag (Liste wuchs bei Sven von 7 auf 11) ----
+CHIP = "00112233445566778899aabbccddeeff"
+BLE = h._esp_ble_von_chip(CHIP)
+funde = [{"typ": "thinkkira", "modell": "m5", "name": "M5Nr1", "adresse": "10.0.0.21"},
+         {"typ": "thinkkira", "modell": "sx", "name": "SXNr1", "adresse": "10.0.0.99"},
+         {"typ": "thinkkira", "modell": "sx", "name": "SXNeu", "adresse": "10.0.0.40"},
+         {"typ": "wled", "name": "Regal", "adresse": "10.0.0.50", "mac": "aabbccddee01"},
+         {"typ": "meshtastic", "name": "TKG1_8782", "verbindung": "ble", "ble": BLE, "mac": BLE, "bruecke": "ha"}]
+async def _scan(dev, action, args, timeout=30.0):
+    return {"geraete": [dict(f) for f in funde], "netze": ["10.0.0.0/24"], "ha": True}
+orig, h._esp_pc = h._esp_pc, _scan
+h._esp_store([]); h._kv_set("esp_entfernt", []); h._kv_set("esp_vorschlaege", [])
+gat = h.esp_upsert({"typ": "thinkkira", "modell": "gat", "name": "GATNr1", "verbindung": "usb", "port": "ha:/dev/x", "chip_id": CHIP})
+h.esp_upsert({"typ": "thinkkira", "modell": "m5", "name": "M5Nr1", "adresse": "10.0.0.21"})
+sx = h.esp_upsert({"typ": "thinkkira", "modell": "sx", "name": "SXNr1", "adresse": "10.0.0.22"})
+post = lambda **k: cl.post("/j/esp", json=k, headers={"x-jarvis-device": "hud"}).json()
+def stand():
+    d = cl.get("/j/esp").json()
+    return sorted(x["name"] for x in d["geraete"]), sorted(x["name"] for x in d["vorschlaege"])
+for _ in range(3):
+    msg = post(aktion="suchen")
+check(stand() == (["GATNr1", "M5Nr1", "SXNr1"], ["Regal", "SXNeu"]), f"dreimal suchen: Liste wächst nicht, Neues nur als Vorschlag ({stand()})")
+check("noch nicht eingetragen" in msg["meldung"] and "SXNeu" in msg["meldung"], f"Meldung: {msg['meldung']}")
+check(h._esp_find(sx["id"])["adresse"] == "10.0.0.99", "neue Adresse vom Router landet beim alten Eintrag")
+check(h._esp_find(gat["id"])["verbindung"] == "usb", "GAT per Bluetooth gefunden: bleibt der USB-Eintrag")
+v = {x["name"]: x["id"] for x in cl.get("/j/esp").json()["vorschlaege"]}
+j = post(aktion="uebernehmen", ids=[v["Regal"]])
+check(j.get("ok") and stand() == (["GATNr1", "M5Nr1", "Regal", "SXNr1"], ["SXNeu"]), f"Auswahl eintragen ({j})")
+rid = next(x["id"] for x in h._esp_list() if x["name"] == "Regal")
+post(aktion="loeschen_viele", ids=[rid])
+post(aktion="suchen")
+d = cl.get("/j/esp").json()
+check(stand()[0] == ["GATNr1", "M5Nr1", "SXNr1"] and [x["entfernt"] for x in d["vorschlaege"] if x["name"] == "Regal"] == [True], "Entferntes bleibt weg, Vorschlag ist gekennzeichnet")
+h.esp_upsert({"id": rid, "version": "1"})
+j = post(aktion="speichern", geraet={"id": rid, "name": "Regal", "adresse": "10.0.0.50"})
+check(stand()[0] == ["GATNr1", "M5Nr1", "SXNr1"] and j["id"] == rid, f"laufende Prüfung und Home Assistant legen Entferntes nicht neu an ({j['meldung']})")
+post(aktion="speichern", geraet={"name": "Regal", "adresse": "10.0.0.50", "typ": "wled"})
+check("Regal" in stand()[0] and not h._esp_war_entfernt({"adresse": "10.0.0.50"}), "selbst wieder eintragen geht")
+asyncio.run(h.esp_scan("hud", thinkkira=True))
+check("SXNeu" in stand()[0], "Suche im ThinkKira-Programm trägt erkannte ThinkKira ein")
+post(aktion="loeschen", id=next(x["id"] for x in h._esp_list() if x["name"] == "SXNeu"))
+asyncio.run(h.esp_scan("hud", thinkkira=True))
+check("SXNeu" not in stand()[0], "aber keine, die entfernt wurden")
+h.esp_upsert({"typ": "meshtastic", "name": "TKG1_8782", "verbindung": "ble", "ble": BLE, "mac": BLE, "bruecke": "ha"})
+h.esp_upsert({"typ": "esp", "fremd": True, "name": "Shelly Web Admin", "adresse": "10.0.0.61"})
+g = {x["name"]: x for x in cl.get("/j/esp").json()["geraete"]}
+check(g["TKG1_8782"].get("doppelt") == "GATNr1" and not g["GATNr1"].get("doppelt") and g["Shelly Web Admin"].get("fremd_text"), "Altlasten zum Aufräumen markiert")
+# GAT an der Brücke entfernt: nur noch Vorschlag, sonst käme es alle 15 s wieder
+post(aktion="loeschen_viele", ids=[gat["id"], g["TKG1_8782"]["id"]])
+async def _gat(*_a, **_k):
+    return {"geraete": [{"port": "/dev/x", "modell": "gat", "id": CHIP, "name": "GATNr1"}]}
+o2, h._esp_pc_only, o3, h._esp_ha_list = h._esp_pc_only, _gat, h._esp_ha_list, lambda: ["ha-1"]
+o4, h._esp_is_ha = h._esp_is_ha, lambda b: True
+h._tka_knoten_t[0] = 0
+asyncio.run(h._tka_knoten_geraete())
+check("GATNr1" not in stand()[0] and "GATNr1" in stand()[1], f"entferntes GAT an der Brücke: nur Vorschlag ({stand()})")
+post(aktion="uebernehmen", ids=[x["id"] for x in cl.get("/j/esp").json()["vorschlaege"] if x["name"] == "GATNr1"])
+h._tka_knoten_t[0] = 0
+asyncio.run(h._tka_knoten_geraete())
+check(stand()[0].count("GATNr1") == 1, "wieder eingetragen: einmal da")
+h._esp_pc_only, h._esp_ha_list, h._esp_is_ha, h._esp_pc = o2, o3, o4, orig
+
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
 sys.exit(1 if fehler else 0)
