@@ -43,7 +43,7 @@ retry() {  # retry <befehl...>: bis zu 4 Versuche mit Pause
   return 1
 }
 
-echo "[1/11] uv"
+echo "[1/12] uv"
 if [[ ! -x "$UV" ]]; then
   dl "https://github.com/astral-sh/uv/releases/latest/download/uv-${UVARCH}-unknown-linux-gnu.tar.gz" uv.tgz
   tar -xzf uv.tgz -C tools/bin --strip-components=1
@@ -85,7 +85,7 @@ if [[ -n "$UV_TAG" && "$UV_TAG" != "$UV_HAVE" ]]; then
   rm -rf tools/uv.new uv.tgz
 fi
 
-echo "[2/11] OpenJarvis"
+echo "[2/12] OpenJarvis"
 OJ_SHA="$(gh_sha open-jarvis/OpenJarvis main)"
 if [[ -x openjarvis/.venv/bin/python ]] && aktuell openjarvis/.jarvis-ref "$OJ_SHA"; then
   echo "  OpenJarvis ist aktuell (${OJ_SHA:0:7}), nichts zu laden."
@@ -135,7 +135,7 @@ busy "RE-Labor (Disassembler)" leise "$UV" pip install --python openjarvis/.venv
   || leise "$UV" pip install --python openjarvis/.venv/bin/python --upgrade capstone \
   || echo "  Hinweis: Disassembler (capstone) für das RE-Labor nicht installiert"
 
-echo "[3/11] Piper-Sprachdienst"
+echo "[3/12] Piper-Sprachdienst"
 [[ -d tts/.venv ]] || leise "$UV" venv --python 3.12 tts/.venv
 BUSY_WATCH="$UV_CACHE_DIR" retry busy "Piper installieren" leise "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts
 V=de_DE-thorsten-high
@@ -156,7 +156,7 @@ if [[ "${JARVIS_POCKET:-1}" == "1" ]]; then
   fi
 fi
 
-echo "[4/11] Ollama"
+echo "[4/12] Ollama"
 OL_TAG="$(gh_latest ollama/ollama)"
 if [[ -x tools/ollama/bin/ollama ]] && aktuell tools/ollama/.jarvis-version "$OL_TAG"; then
   echo "  Ollama ist aktuell ($OL_TAG), nichts zu laden."
@@ -179,7 +179,7 @@ PYEOF
 fi
 echo "  Ollama $(tools/ollama/bin/ollama --version 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | tail -n 1) installiert."
 
-echo "[5/11] lego (echte Zertifikate von Let's Encrypt)"
+echo "[5/12] lego (echte Zertifikate von Let's Encrypt)"
 # Fest auf lego v4: v5 hat eine neue Befehlszeile (Fehler "flag provided but not defined: -accept-tos")
 LEGO_TAG="${JARVIS_LEGO_VERSION:-v4.35.2}"
 if [[ ! -x tools/lego/lego ]] || [[ "$(cat tools/lego/version 2>/dev/null)" != "$LEGO_TAG" ]]; then
@@ -216,7 +216,7 @@ else
   echo "  Hinweis: Kein ADB für ARM gefunden. Für das Android-Handy einmal als root: apt install adb"
 fi
 
-echo "[6/11] Grundeinstellungen"
+echo "[6/12] Grundeinstellungen"
 mkdir -p data/.openjarvis
 [[ -f data/.openjarvis/config.toml ]] || cp app/server/config.toml data/.openjarvis/config.toml
 if [[ ! -s data/api.key ]]; then
@@ -229,7 +229,7 @@ BR=$(grep -E '^JARVIS_REPO_BRANCH=' data/settings.env 2>/dev/null | tail -1 | cu
 APP_SHA="$(gh_sha Kirakodo/Jarvis_AMP "${BR:-main}")"
 if [[ -n "$APP_SHA" ]]; then echo "$APP_SHA" > app/VERSION; else rm -f app/VERSION; fi
 
-echo "[7/11] Weltblick (God's Eye View, Open Source)"
+echo "[7/12] Weltblick (God's Eye View, Open Source)"
 # Globus mit Live-Daten als Seite im HUD. Aus mit JARVIS_WELTBLICK=0 in data/settings.env.
 # Quellcode: github.com/bilawalsidhu/gods-eye-view (MIT). Stand fest (JARVIS_WELTBLICK_REF), damit ein Update nichts kaputt macht.
 WB_ON="$(setting JARVIS_WELTBLICK)"
@@ -240,7 +240,7 @@ if [[ -z "$NODE_VER" ]]; then
   NODE_VER="$(PY -c "import json,urllib.request; d=json.load(urllib.request.urlopen('https://nodejs.org/dist/index.json', timeout=20)); print(next(x['version'] for x in d if x['version'].startswith('v24.')))" 2>/dev/null || true)"
 fi
 NODE_VER="${NODE_VER:-v24.24.0}"
-node_install() {  # Node fuer Weltblick und Crucible
+node_install() {  # Node fuer Weltblick, Crucible und Ruflo
   local narch=x64; [[ $ARCH == arm64 ]] && narch=arm64
   if [[ "$(cat tools/node/version 2>/dev/null)" != "$NODE_VER" ]]; then
     echo "  Lade Node ${NODE_VER} (ca. 30 MB) ..."
@@ -285,7 +285,7 @@ fi
 
 rm -rf tools/tailscale  # frueher genutzt, nicht mehr noetig
 
-echo "[8/11] 3D-Scan lokal (TripoSR, beim ersten Mal ca. 3 GB)"
+echo "[8/12] 3D-Scan lokal (TripoSR, beim ersten Mal ca. 3 GB)"
 # Macht aus einem Foto ein 3D-Modell, ohne Cloud. Aus mit JARVIS_SCAN3D_LOCAL=0 in data/settings.env.
 # Code: app/server/scan3d (TripoSR, MIT). Pakete in scan3d/.venv (PyTorch nur CPU), Modelle in scan3d/models.
 S3_ON="$(setting JARVIS_SCAN3D_LOCAL)"
@@ -318,7 +318,7 @@ elif ! s3_install; then
   echo "  WARNUNG: 3D-Scan lokal konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut 'Update' klicken."
 fi
 
-echo "[9/11] 3D-Scan Photogrammetrie (COLMAP + OpenMVS, beim ersten Mal ca. 1-2 GB)"
+echo "[9/12] 3D-Scan Photogrammetrie (COLMAP + OpenMVS, beim ersten Mal ca. 1-2 GB)"
 # Baut aus vielen Fotos rundum (12-60) ein genaues 3D-Modell, nur mit der CPU. Aus mit JARVIS_SCAN3D_PHOTO=0.
 # Programme aus conda-forge (COLMAP: BSD, OpenMVS: AGPL) ueber micromamba, ohne root, in scan3d/pgm.
 PG_ON="$(setting JARVIS_SCAN3D_PHOTO)"
@@ -355,7 +355,7 @@ else
   rm -f scan3d/pgm-error.txt
 fi
 
-echo "[10/11] Slicer für den 3D-Drucker (PrusaSlicer, beim ersten Mal ca. 150-250 MB)"
+echo "[10/12] Slicer für den 3D-Drucker (PrusaSlicer, beim ersten Mal ca. 150-250 MB)"
 # Der 3D-Designer macht damit G-Code fuer den Drucker (Creality Ender 3: Datei auf die SD-Karte). Aus mit JARVIS_SLICER=0.
 SL_ON="$(setting JARVIS_SLICER)"
 if [[ "$SL_ON" == "0" ]]; then
@@ -366,7 +366,7 @@ elif ! BUSY_WATCH="$R/slicer" busy "PrusaSlicer laden" bash "$R/app/server/slice
   echo "  WARNUNG: Der Slicer konnte nicht installiert werden. Jarvis läuft trotzdem, im 3D-Designer gehen dann STL/3MF für den eigenen Slicer. Später erneut 'Update' klicken."
 fi
 
-echo "[11/11] Crucible (3D-Szenen für Jarvis, beim ersten Mal ca. 60-200 MB)"
+echo "[11/12] Crucible (3D-Szenen für Jarvis, beim ersten Mal ca. 60-200 MB)"
 # Offene 3D-Engine mit MCP-Server (github.com/codepawl/crucible, MIT): "Bau mir eine 3D-Szene von ...", Bilder, Videos, GLB.
 # Braucht Node und einen Chrome ohne Bildschirm (wird ohne root mitgebracht). Aus mit JARVIS_CRUCIBLE=0.
 CR_ON="$(setting JARVIS_CRUCIBLE)"
@@ -376,6 +376,16 @@ if [[ "$CR_ON" == "0" ]]; then
 elif ! node_install || ! BUSY_WATCH="$R/crucible" busy "Crucible laden" bash "$R/app/server/crucible_install.sh" "$R"; then
   rm -f crucible/ready
   echo "  WARNUNG: Crucible konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut 'Update' klicken."
+fi
+
+echo "[12/12] Ruflo (KI-Team der Programmier-KI, ca. 350 MB)"
+# Verwaltet Architekt, Entwickler, Tester, Pruefer (github.com/ruvnet/ruflo, MIT). Laeuft nur intern, kein offener Port. Aus mit JARVIS_RUFLO=0.
+if [[ "$(setting JARVIS_RUFLO)" == "0" ]]; then
+  echo "  Ruflo ist aus (JARVIS_RUFLO=0)."
+  rm -f ruflo/ready
+elif ! node_install || ! BUSY_WATCH="$R/ruflo" busy "Ruflo laden" bash "$R/app/server/ruflo_install.sh" "$R"; then
+  rm -f ruflo/ready
+  echo "  WARNUNG: Ruflo konnte nicht installiert werden. Jarvis läuft trotzdem, Programmier-Aufträge auch. Später erneut 'Update' klicken."
 fi
 
 # Uebersicht der Bausteine fuer das HUD (Einstellungen > Updates, Werkzeug server_update)
@@ -394,14 +404,15 @@ B_LEGO="$(cat tools/lego/version 2>/dev/null)" \
 B_SCRCPY="$SCRCPY_VER" \
 B_COLMAP="$( [[ -f scan3d/pgm/ready ]] && ls scan3d/pgm/conda-meta 2>/dev/null | grep -oE '^colmap-[0-9.]+' | head -1 | cut -d- -f2)" \
 B_CRUCIBLE="$( [[ -f crucible/ready ]] && cat crucible/version 2>/dev/null)" \
+B_RUFLO="$( [[ -f ruflo/ready ]] && cat ruflo/version 2>/dev/null)" \
 B_SLICER="$( [[ -f slicer/ready ]] && slicer/prusa-slicer --help 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" \
 B_NEU="$(IFS=,; echo "${GELADEN[*]:-}")" \
 PY - <<'PYEOF' || true
 import json, os, time
 names = [("UV", "uv (Python-Werkzeug)"), ("OJ", "OpenJarvis"), ("OL", "Ollama"), ("PIPER", "Piper (Stimme)"), ("POCKET", "Pocket TTS (natürliche Stimme)"),
-         ("FW", "faster-whisper (Spracherkennung)"), ("NODE", "Node (Weltblick, Crucible)"), ("TORCH", "PyTorch (3D-Scan)"),
+         ("FW", "faster-whisper (Spracherkennung)"), ("NODE", "Node (Weltblick, Crucible, Ruflo)"), ("TORCH", "PyTorch (3D-Scan)"),
          ("TRIMESH", "trimesh (3D)"), ("MANIFOLD", "manifold3d (3D-Designer)"), ("COLMAP", "COLMAP (Photogrammetrie)"),
-         ("SLICER", "PrusaSlicer"), ("CRUCIBLE", "Crucible (3D-Szenen)"), ("LEGO", "lego (Zertifikate)"), ("SCRCPY", "scrcpy (Android-Bildschirm)")]
+         ("SLICER", "PrusaSlicer"), ("CRUCIBLE", "Crucible (3D-Szenen)"), ("RUFLO", "Ruflo (KI-Team)"), ("LEGO", "lego (Zertifikate)"), ("SCRCPY", "scrcpy (Android-Bildschirm)")]
 rows = [{"name": n, "version": os.environ.get("B_" + k, "").strip()} for k, n in names if os.environ.get("B_" + k, "").strip()]
 neu = [x.strip() for x in os.environ.get("B_NEU", "").split(",") if x.strip()]
 os.makedirs("data", exist_ok=True)

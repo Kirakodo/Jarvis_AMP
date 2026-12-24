@@ -120,6 +120,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/geist_test.py"]], s=67),
     dict(name="Programmier-KI Teil 3 (Code-Index/Systemkarte, Repo-Fragen, Ehrlichkeits-Prüfungen, Pakete, Wissens-DB, Repos, Oberfläche)", on="linux",
          cmd=[["py", "tests/programmieren3_test.py"]], s=30),
+    dict(name="Ruflo + sparsame Code-KI (lokal zuerst, Bezahl-KI nur nach Ja, KI-Team, Sperrliste, Programmier-Test, Sprache)", on="linux",
+         cmd=[["py", "tests/ruflo_test.py"]], s=25),
     dict(name="Crucible 3D (Bauen als Gedanke, Bild-Prüfung, Versionen, Video, 3D-Designer, Sprache, Fenster, MCP)", on="linux",
          cmd=[["py", "tests/crucible_test.py"]], s=30),
     dict(name="Rabbit R1 umflashen (nachgebauter R1, Sicherung, Wiederherstellen, Einmal-Anmeldung)", on="linux",
