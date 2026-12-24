@@ -43666,7 +43666,7 @@ def _esp_find(name: str, lst: list[dict] | None = None) -> dict:
 
 def _esp_clean(d: dict, old: dict | None = None) -> dict:
     o = dict(old or {})
-    for k in ("name", "adresse", "port", "notiz", "mac", "version", "hw", "ha_device", "quelle", "ble", "bruecke", "chip_id"):
+    for k in ("name", "adresse", "port", "notiz", "mac", "version", "hw", "ha_device", "quelle", "ble", "bruecke", "chip_id", "geraet_name"):
         if k in d and d[k] is not None:
             o[k] = str(d[k]).strip()[:200]
     if d.get("name"):
@@ -45670,15 +45670,18 @@ def _tk_hw_name(mesh_pb2, v: int) -> str:
         return str(v)
 
 
+# M5 und SX haben im WLAN für alle Programme nur eine Warteschlange: Ist die ThinkKira-App verbunden, holt sie einen Teil der
+# Antworten weg, die für Jarvis gedacht waren. Anmelden ändert nichts am Gerät und darf deshalb wiederholt werden, Befehle nicht.
+_TK_ANMELDEN = 3
+_TK_GETEILT = " Vielleicht ist gerade die ThinkKira-App damit verbunden, dann bitte nochmal versuchen."
+
+
 def _tk_http_cmd(host: str, cmds: list[str], wait: float) -> dict:
     """ThinkKira per WLAN ohne TCP-Port: Meshtastic-HTTP-API (/api/v1/toradio, /fromradio), wie der Konfigurator."""
     _esp_pip("meshtastic", "meshtastic")
     from meshtastic.protobuf import mesh_pb2  # noqa: PLC0415
     base = f"http://{host}/api/v1"
     put = lambda tr: _esp_req(base + "/toradio", "PUT", tr.SerializeToString(), {"Content-Type": "application/x-protobuf"}, timeout=6)  # noqa: E731
-    tr = mesh_pb2.ToRadio()
-    tr.want_config_id = int.from_bytes(os.urandom(4), "little") or 1
-    put(tr)
     my, meta, answers = 0, {}, []
 
     def drain(until: float):
@@ -45706,9 +45709,15 @@ def _tk_http_cmd(host: str, cmds: list[str], wait: float) -> dict:
             if cmds_sent[0] and _TKK_ENDE in answers:
                 return
     cmds_sent = [False]
-    drain(time.time() + 8)
+    for n in range(_TK_ANMELDEN):
+        tr = mesh_pb2.ToRadio()
+        tr.want_config_id = int.from_bytes(os.urandom(4), "little") or 1
+        put(tr)
+        drain(time.time() + (4 if n else 8))
+        if my:
+            break
     if not my:
-        raise RuntimeError("Gerät antwortet nicht über die WLAN-Schnittstelle")
+        raise RuntimeError("Gerät antwortet nicht über die WLAN-Schnittstelle." + _TK_GETEILT)
     for c in cmds:
         p = mesh_pb2.MeshPacket()
         setattr(p, "to", my)
@@ -46061,10 +46070,8 @@ async def _ph_probe_many(phone: str, ips: list[str], hints: dict | None = None) 
 async def _ph_tk_cmd(phone: str, host: str, cmds: list[str], wait: float, roh: list | None = None) -> dict:
     """ThinkKira-Befehle (Port 287) übers Handy: Meshtastic-HTTP-API, Pakete baut der Server."""
     mesh_pb2 = (await asyncio.to_thread(_esp_pip, "meshtastic.protobuf.mesh_pb2", "meshtastic"))
-    tr = mesh_pb2.ToRadio()
-    tr.want_config_id = int.from_bytes(os.urandom(4), "little") or 1
-    r = await _ph_radio(phone, host, [base64.b64encode(tr.SerializeToString()).decode()], 8, True, 40)
     my, meta, answers = 0, {}, []
+    wlan = not isinstance(host, dict)
 
     def eat(frames):
         nonlocal my
@@ -46085,9 +46092,16 @@ async def _ph_tk_cmd(phone: str, host: str, cmds: list[str], wait: float, roh: l
                 meta.update(name=fr.node_info.user.long_name, kurz=fr.node_info.user.short_name, hw=_tk_hw_name(mesh_pb2, fr.node_info.user.hw_model))
             elif kind == "packet" and fr.packet.decoded.portnum == TK_PORT:
                 answers.append(fr.packet.decoded.payload.decode("utf-8", "replace"))
-    eat(r.get("frames"))
+    for n in range(_TK_ANMELDEN if wlan else 1):
+        tr = mesh_pb2.ToRadio()
+        tr.want_config_id = int.from_bytes(os.urandom(4), "little") or 1
+        r = await _ph_radio(phone, host, [base64.b64encode(tr.SerializeToString()).decode()], 4 if n else 8, True, 40)
+        eat(r.get("frames"))
+        if my:
+            break
     if not my:
-        raise ValueError(f"Gerät antwortet nicht über {'die WLAN-Schnittstelle' if not isinstance(host, dict) else _ph_host_name(host)} ({_ph_ueber(phone)})")
+        raise ValueError(f"Gerät antwortet nicht über {'die WLAN-Schnittstelle' if wlan else _ph_host_name(host)} ({_ph_ueber(phone)})."
+                         + (_TK_GETEILT if wlan else ""))
     puts = []
     for port, c in [(TK_PORT, c.encode()) for c in cmds] + list(roh or []):
         p = mesh_pb2.MeshPacket()
@@ -46106,6 +46120,9 @@ async def _ph_tk_cmd(phone: str, host: str, cmds: list[str], wait: float, roh: l
     return {"antworten": answers, "geraet": meta, "verbindung": host.get("verbindung") if isinstance(host, dict) else "wlan", "ueber": _ph_name(phone)}
 
 
+_TK_ABSCHNITTE = {"device", "position", "power", "network", "display", "lora", "bluetooth"}  # schickt jedes Gerät beim Anmelden
+
+
 async def _ph_tk_read(phone: str, host: str) -> dict:
     """Komplette Konfiguration eines Meshtastic/ThinkKira-Geräts übers Handy lesen (HTTP-API, Protobuf baut der Server)."""
     def mods():
@@ -46113,41 +46130,44 @@ async def _ph_tk_read(phone: str, host: str) -> dict:
         from meshtastic.protobuf import localonly_pb2, mesh_pb2  # noqa: PLC0415
         return mesh_pb2, localonly_pb2
     mesh_pb2, localonly_pb2 = await asyncio.to_thread(mods)
-    tr = mesh_pb2.ToRadio()
-    tr.want_config_id = int.from_bytes(os.urandom(4), "little") or 1
-    r = await _ph_radio(phone, host, [base64.b64encode(tr.SerializeToString()).decode()], 15, True, 60)
-    my, meta, chans = 0, {}, []
+    my, meta, chans, da = 0, {}, {}, set()
     lc, lmc = localonly_pb2.LocalConfig(), localonly_pb2.LocalModuleConfig()
-    for f in r.get("frames") or []:
-        fr = mesh_pb2.FromRadio()
-        try:
-            fr.ParseFromString(base64.b64decode(f))
-        except Exception:  # noqa: BLE001
-            continue
-        kind = fr.WhichOneof("payload_variant")
-        if kind == "my_info":
-            my = fr.my_info.my_node_num
-        elif kind == "metadata":
-            meta["firmware"] = fr.metadata.firmware_version
-        elif kind == "node_info" and my and fr.node_info.num == my:
-            u = fr.node_info.user
-            meta.update(name=u.long_name, kurz=u.short_name, hw=_tk_hw_name(mesh_pb2, u.hw_model), id=u.id)
-        elif kind == "config":
-            sec = fr.config.WhichOneof("payload_variant")
-            if sec and sec in lc.DESCRIPTOR.fields_by_name:
-                getattr(lc, sec).CopyFrom(getattr(fr.config, sec))
-        elif kind == "moduleConfig":
-            sec = fr.moduleConfig.WhichOneof("payload_variant")
-            if sec and sec in lmc.DESCRIPTOR.fields_by_name:
-                getattr(lmc, sec).CopyFrom(getattr(fr.moduleConfig, sec))
-        elif kind == "channel" and fr.channel.role:
-            c = fr.channel
-            chans.append({"nr": c.index, "name": c.settings.name or ("Primär" if c.role == 1 else ""), "rolle": int(c.role)})
+    for n in range(_TK_ANMELDEN if not isinstance(host, dict) else 1):
+        vorher = (my, len(da), len(chans))
+        tr = mesh_pb2.ToRadio()
+        tr.want_config_id = int.from_bytes(os.urandom(4), "little") or 1
+        r = await _ph_radio(phone, host, [base64.b64encode(tr.SerializeToString()).decode()], 6 if n else 15, True, 60)
+        for f in r.get("frames") or []:
+            fr = mesh_pb2.FromRadio()
+            try:
+                fr.ParseFromString(base64.b64decode(f))
+            except Exception:  # noqa: BLE001
+                continue
+            kind = fr.WhichOneof("payload_variant")
+            if kind == "my_info":
+                my = fr.my_info.my_node_num
+            elif kind == "metadata":
+                meta["firmware"] = fr.metadata.firmware_version
+            elif kind == "node_info" and my and fr.node_info.num == my:
+                u = fr.node_info.user
+                meta.update(name=u.long_name, kurz=u.short_name, hw=_tk_hw_name(mesh_pb2, u.hw_model), id=u.id)
+            elif kind in ("config", "moduleConfig"):
+                quelle, ziel = (fr.config, lc) if kind == "config" else (fr.moduleConfig, lmc)
+                sec = quelle.WhichOneof("payload_variant")
+                if sec and sec in ziel.DESCRIPTOR.fields_by_name:
+                    getattr(ziel, sec).CopyFrom(getattr(quelle, sec))
+                    da.add(sec)
+            elif kind == "channel" and fr.channel.role:
+                c = fr.channel
+                chans[c.index] = {"nr": c.index, "name": c.settings.name or ("Primär" if c.role == 1 else ""), "rolle": int(c.role)}
+        # Fehlt etwas, hat es ein anderes Programm abgeholt: nochmal anmelden und ergänzen, bis nichts Neues mehr kommt
+        if my and (_TK_ABSCHNITTE <= da or (n and vorher == (my, len(da), len(chans)))):
+            break
     if not my:
         if isinstance(host, dict):
             raise ValueError(f"Gerät antwortet nicht über {_ph_host_name(host)} ({_ph_ueber(phone)}).")
-        raise ValueError(f"{host} antwortet nicht über die WLAN-Schnittstelle ({_ph_ueber(phone)}). Ist WLAN am Gerät an und das Gerät im Netz?")
-    return {"my": my, "geraet": meta, "lc": lc, "lmc": lmc, "kanaele": chans}
+        raise ValueError(f"{host} antwortet nicht über die WLAN-Schnittstelle ({_ph_ueber(phone)}). Ist WLAN am Gerät an und das Gerät im Netz?" + _TK_GETEILT)
+    return {"my": my, "geraet": meta, "lc": lc, "lmc": lmc, "kanaele": [chans[k] for k in sorted(chans)], "da": da}
 
 
 async def _ph_tk_admin(phone: str, host: str, my: int, am) -> None:
@@ -46180,6 +46200,9 @@ async def _ph_tk_cfg(phone: str, args: dict) -> dict:
         if len(parts) < 2:
             raise ValueError("feld wie lora.region, device.role, network.wifi_ssid, display.screen_on_secs")
         sec = parts[0]
+        if sec != "version" and sec not in d["da"] and (sec in d["lc"].DESCRIPTOR.fields_by_name or sec in d["lmc"].DESCRIPTOR.fields_by_name):
+            # Geschrieben wird immer der ganze Abschnitt: ohne die alten Werte gingen alle anderen darin verloren
+            raise ValueError(f"Nichts geändert: Das Gerät hat den Abschnitt {sec} nicht geschickt." + _TK_GETEILT)
         if sec in d["lc"].DESCRIPTOR.fields_by_name and sec != "version":
             v = _tk_set_field(d["lc"], parts, args.get("wert", ""))
             getattr(am.set_config, sec).CopyFrom(getattr(d["lc"], sec))
@@ -46604,17 +46627,46 @@ async def _ha_esphome(x: dict) -> dict:
             "sensoren": pick(lambda e: e["entity_id"].split(".")[0] in ("sensor", "binary_sensor"))}
 
 
+async def _tk_bericht(dev: str, x: dict) -> dict:
+    """Was ein ThinkKira-Gerät im WLAN über sich verrät (/json/report). Leer: kein WLAN, keine Antwort oder ältere Firmware."""
+    if x.get("verbindung", "wlan") != "wlan" or not x.get("adresse"):
+        return {}
+    try:
+        d = ((await _esp_http(dev, x, "/json/report")).get("json") or {}).get("data") or {}
+        tk = d["thinkkira"]
+        return {"name": str(tk.get("name") or ""), "modell": tk.get("modell") if tk.get("modell") in TK_MODELS else "", "version": str(tk.get("version") or ""),
+                "akku": (d.get("power") or {}).get("battery_percent"), "rssi": (d.get("wifi") or {}).get("rssi"),
+                "uptime": (d.get("airtime") or {}).get("seconds_since_boot")}
+    except (ValueError, KeyError, AttributeError, TypeError):
+        return {}
+
+
 async def esp_status(dev: str, x: dict) -> dict:
     typ, st = x.get("typ"), {"online": False, "t": time.time()}
     try:
         if typ in ("thinkkira", "meshtastic"):
             info, r, cmd_err = {"name": x.get("name")}, {}, None
-            try:
-                r = await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": ["info", "get"], "warten": 4}, 90)
-                _tk_apply_info(info, r)
-                st.update(online=True, antworten=(r.get("antworten") or [])[:10], geraet=r.get("geraet") or {})
-            except ValueError as exc:
-                cmd_err = exc
+            # WLAN: zuerst der Bericht. Er nimmt niemandem Antworten weg und klappt auch, während die ThinkKira-App verbunden ist.
+            # Angemeldet wird nur, um die Chip-Nummer zu lernen oder wenn sich das Gerät anders nennt als zuletzt.
+            ber = await _tk_bericht(dev, x) if typ == "thinkkira" else {}
+            bekannt = bool(ber and x.get("chip_id") and ber["name"] == x.get("geraet_name") and ber["modell"] == x.get("modell"))
+            if not bekannt:
+                try:
+                    r = await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": ["info", "get"], "warten": 4}, 90)
+                    _tk_apply_info(info, r)
+                    st.update(online=True, antworten=(r.get("antworten") or [])[:10], geraet=r.get("geraet") or {})
+                except ValueError as exc:
+                    cmd_err = exc
+            if ber:
+                if x.get("modell") and ber["modell"] and ber["modell"] != x["modell"] and not (r.get("geraet") or {}).get("chip_id"):
+                    raise ValueError(f"Unter dieser Adresse antwortet gerade ein anderes Gerät („{ber['name']}“), nicht {x['name']}.")
+                st["online"] = True
+                info.update(typ="thinkkira", version=ber["version"], modell=ber["modell"] or info.get("modell") or x.get("modell") or "")
+                for k in ("rssi", "uptime"):
+                    if ber[k] is not None:
+                        st[k] = ber[k]
+                if ber["akku"] is not None:
+                    info.setdefault("info", {})["akku"] = ber["akku"]
             if info.get("typ") != "thinkkira" and (typ == "meshtastic" or not x.get("modell")) and x.get("verbindung", "wlan") == "wlan" and x.get("adresse"):
                 # Kennung unabhängig vom Befehlsweg: Bericht (neue Firmware) oder Header an /api/v1/toradio (ältere)
                 try:
@@ -46650,6 +46702,8 @@ async def esp_status(dev: str, x: dict) -> dict:
             upd = {k: info[k] for k in ("version", "hw", "modell") if info.get(k)}
             if cid:
                 upd["chip_id"] = cid
+                if ber:
+                    upd["geraet_name"] = ber["name"]
             if _esp_name_offen(x) and (r.get("geraet") or {}).get("name"):
                 upd["name"] = r["geraet"]["name"]  # "Meshtastic 10.…" durch den echten Gerätenamen ersetzen
             if info.get("typ") == "thinkkira":
