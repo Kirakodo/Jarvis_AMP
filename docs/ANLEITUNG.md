@@ -1053,6 +1053,8 @@ Home Assistant ist zu Hause immer an und wird zur Brücke von Jarvis zu den Ger�
   gleiches Gerät wie ein anderer Eintrag, der überzählige lässt sich entfernen.
 - **Nicht eingetragen** werden Shelly, Drucker, Fernseher, Smart-Home-Zentralen und anderes im Heimnetz. Steht so etwas noch von früher in
   der Liste, zeigt Jarvis „unbekanntes Gerät“ mit dem gemeldeten Namen, entfernen über Alle Geräte → ✕.
+- **ThinkKira-App und Jarvis gleichzeitig:** Den Zustand von M5 und SX fragt Jarvis im WLAN so ab, dass App und Jarvis sich nicht stören.
+  Befehle und Einstellungen können sich noch in die Quere kommen: Jarvis versucht es dann mehrmals und schreibt nie halb gelesene Einstellungen.
 - Gerät in Home Assistant entfernen: Es bleibt in Jarvis, nur die Brücke über Home Assistant fällt weg.
 
 **5. GAT am Home-Assistant-Rechner in ThinkKira-App und -Programm (ab Integration 1.5.0)**
