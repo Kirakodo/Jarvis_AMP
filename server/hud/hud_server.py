@@ -43765,6 +43765,7 @@ import contextlib as _contextlib
 import urllib.request as _urlreq
 import urllib.parse as _urlparse_mod
 import urllib.error as _urlerr
+import html.parser as _html_parser_mod
 
 
 # HTTPS für urllib: Windows-Zertifikatsspeicher + certifi zusammen. Python auf Windows lädt fehlende Stammzertifikate nicht
@@ -76528,12 +76529,16 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
         log(f"WLAN: {exc}")
         return ("TECHO5 läuft auf dem Echo Spot, aber er ist noch nicht im WLAN. " + str(exc)
                 + " Die Sicherung liegt am PC in " + str(sich) + ".")
-    up = str(a.get("url") or "")
-    return ("TECHO5 läuft auf dem Echo Spot. Jetzt noch das Jarvis-Add-on: Setup-Seite des Spots im Browser öffnen "
-            "(Adresse zeigt der Spot), Add-ons › „Install your own add-on“, Adresse " + T5_EINTRAG_URL
-            + " eintragen, installieren, in den Einstellungen des Add-ons Jarvis-Adresse" + (f" ({up})" if up else "")
-            + ", Passwort und den Zertifikat-Fingerabdruck aus Jarvis › Echo Spot › Ohne Android eintragen, "
-            "unter „Clock style“ Jarvis wählen. Die Sicherung liegt am PC in " + str(sich) + ".")
+    # Sven (24.12.): „so wie alles andere bitte auch“: Add-on, HA, Uhr und Sprache gleich mit einrichten
+    try:
+        offen = _t5_einrichten(job, log, a2, ip, ser, 99, 99)
+    except Exception as exc:  # noqa: BLE001
+        offen = [f"Einrichten brach ab ({exc}). Im Fenster „Echo einrichten“ drücken, das macht dort weiter."]
+    if not offen:
+        return ("TECHO5 läuft auf dem Echo Spot und ist fertig eingerichtet: WLAN, Home Assistant, Jarvis-Add-on, Uhr und Sprache. "
+                "Die Sicherung liegt am PC in " + str(sich) + ".")
+    return ("TECHO5 läuft auf dem Echo Spot, im WLAN (" + ip + "). Noch offen: " + " ".join(offen)
+            + " Die Sicherung liegt am PC in " + str(sich) + ".")
 
 
 # Sven (24.12.): „WLAN bitte auch bei TECHO5 automatisch eintragen“: der Spot stand nach dem Umbau mit TECHO5 ohne WLAN da.
@@ -76663,6 +76668,243 @@ def _spot_t5_wlan(job: dict, log, a: dict) -> str:
     return f"Der Echo ist im WLAN (Adresse {ip}). Home Assistant findet ihn jetzt als ESPHome-Gerät."
 
 
+class _T5Formen(_html_parser_mod.HTMLParser):
+    """Die Formulare der TECHO5-Setup-Seite, so wie ein Browser sie absenden würde (Felder mit ihren Werten)."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.formen: list[dict] = []
+        self._f: dict | None = None
+        self._sel: str = ""
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "form":
+            self._f = {"action": a.get("action") or "", "felder": {}, "optionen": {}}
+            self.formen.append(self._f)
+        elif self._f is None:
+            return
+        elif tag == "input" and a.get("name"):
+            t = (a.get("type") or "text").lower()
+            if t in ("checkbox", "radio"):
+                if "checked" in a:
+                    self._f["felder"][a["name"]] = a.get("value") or "on"
+            elif t not in ("submit", "button", "file", "image", "reset"):
+                self._f["felder"][a["name"]] = a.get("value") or ""
+        elif tag == "select" and a.get("name"):
+            self._sel = a["name"]
+            self._f["optionen"][self._sel] = []
+        elif tag == "option" and self._sel:
+            v = a.get("value") or ""
+            self._f["optionen"][self._sel].append(v)
+            if "selected" in a or self._sel not in self._f["felder"]:
+                self._f["felder"][self._sel] = v
+        elif tag == "textarea" and a.get("name"):
+            self._f["felder"][a["name"]] = ""
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self._f = None
+        elif tag == "select":
+            self._sel = ""
+
+
+def _t5_form(html_text: str, what: str, **gleich: str) -> dict | None:
+    """Das Formular mit dem versteckten Feld what (und weiteren Feldern mit diesen Werten), oder None."""
+    p = _T5Formen()
+    p.feed(html_text or "")
+    for f in p.formen:
+        if f["felder"].get("what") == what and all(f["felder"].get(k) == v for k, v in gleich.items()):
+            return f
+    return None
+
+
+class _T5Seite:
+    """Die Setup-Seite des Spots mit TECHO5 (http://<ip>:8181/setup), mit eigenem Cookie wie ein Browser."""
+
+    def __init__(self, ip: str, port: int = 8181):
+        import http.cookiejar  # noqa: PLC0415
+        self.basis = f"http://{ip}:{port}"
+        self.jar = http.cookiejar.CookieJar()
+        self.op = _urlreq.build_opener(_urlreq.HTTPCookieProcessor(self.jar))
+
+    def token(self) -> str:
+        return next((c.value for c in self.jar if c.name in ("techo5_setup", "__Secure-techo5_setup")), "")
+
+    def hol(self, pfad: str, felder: dict | None = None, timeout: float = 30) -> str:
+        daten = _urlparse_mod.urlencode(felder).encode() if felder is not None else None
+        req = _urlreq.Request(self.basis + pfad, data=daten, headers={"User-Agent": "Jarvis"})
+        try:
+            with self.op.open(req, timeout=timeout) as r:  # noqa: S310 - nur die Adresse des Spots im eigenen Netz
+                return r.read(4 << 20).decode("utf-8", "replace")
+        except _urlerr.HTTPError as e:
+            return e.read(1 << 16).decode("utf-8", "replace")
+
+    def senden(self, form: dict, **werte: str) -> str:
+        f = {**form["felder"], **werte, "token": self.token()}
+        return self.hol(form.get("action") or "/setup/save", f, 90)
+
+
+def _t5_ha_ruf(d: dict) -> dict:
+    """HA-Schritt auf dem Server (dort liegt der HA-Zugang); läuft Jarvis selbst als Server, direkt."""
+    if PREFS_UPSTREAM:
+        with httpx.Client(timeout=90, verify=_backend_verify()) as c:
+            r = c.post(PREFS_UPSTREAM + "/j/techo5/ha", json=d, headers=_auth_headers())
+        try:
+            return r.json()
+        except Exception:  # noqa: BLE001
+            return {"fehler": f"Server antwortet mit {r.status_code}"}
+    return asyncio.run(_t5_ha_schritt(d))
+
+
+T5_SETUP_PORT = 8181
+
+
+def _t5_einrichten(job: dict, log, a: dict, ip: str, ser: str, p0: float, p1: float) -> list[str]:
+    """Alles, was am Spot mit TECHO5 sonst von Hand ginge: in HA anmelden, Jarvis-Add-on über die Setup-Seite installieren und
+    einstellen, Uhr/Hintergrund/Sprech-Ansicht/Sprach-Assistent auf Jarvis. Gibt zurück, was noch von Hand fehlt."""
+    name = str(a.get("name") or "Echo")[:40]
+    offen: list[str] = []
+    warte = float(a.get("_warte", 1.0))  # Tests: kürzere Pausen
+
+    def schritt(t: str, f: float) -> None:
+        _r1_step(job, log, t, round(p0 + (p1 - p0) * f))
+
+    def schlaf(sek: float) -> None:
+        time.sleep(sek * warte)
+
+    sich = _spot_dir() / "techo5-sicherung" / ser if ser else None
+    key = ""
+    for kf in ([sich / "home-assistant.key", sich / "api.psk"] if sich else []):
+        if kf.is_file():
+            key = kf.read_text(encoding="utf-8").strip()
+            break
+    schritt("Echo in Home Assistant anmelden", 0.0)
+    if key:
+        r = _t5_ha_ruf({"schritt": "anmelden", "ip": ip, "key": key})
+        log("Home Assistant: " + str(r.get("ergebnis") or r.get("fehler")))
+        if r.get("fehler") and "nicht eingerichtet" in str(r["fehler"]):
+            return ["Home Assistant ist in Jarvis nicht eingerichtet: Einstellungen › Home Assistant, dann „Echo einrichten“ nochmal."]
+    else:
+        log("Den Home-Assistant-Schlüssel vom Umbau finde ich nicht. Ich suche den Echo trotzdem in HA.")
+    g: dict = {}
+    for _ in range(18):
+        g = _t5_ha_ruf({"schritt": "geraet", "ip": ip, "name": name})
+        if g.get("setup_page") and g.get("let_in"):
+            break
+        schlaf(5)
+    if not (g.get("setup_page") and g.get("let_in")):
+        return ["Der Echo ist in Home Assistant noch nicht angemeldet (" + str(g.get("fehler") or "nicht gefunden") + "). In HA "
+                "unter Einstellungen › Geräte & Dienste das ESPHome-Gerät „" + name + "“ hinzufügen, dann „Echo einrichten“."]
+    log(f"In Home Assistant gefunden: {g.get('name') or name}.")
+    schritt("Setup-Seite öffnen und hereinlassen", 0.2)
+    seite = _T5Seite(ip, int(a.get("_port") or T5_SETUP_PORT))
+    drin = False
+    for _versuch in range(2):
+        r = _t5_ha_ruf({"schritt": "setup_an", "ip": ip, "name": name})
+        if r.get("fehler"):
+            raise RuntimeError(r["fehler"])
+        schlaf(3)
+        seite.hol("/setup/wait", {})
+        schlaf(1)
+        r = _t5_ha_ruf({"schritt": "einlassen", "ip": ip, "name": name})
+        if r.get("fehler"):
+            raise RuntimeError(r["fehler"])
+        for _ in range(10):
+            try:
+                drin = bool(_json.loads(seite.hol("/setup/state") or "{}").get("in"))
+            except ValueError:
+                drin = False
+            if drin:
+                break
+            schlaf(2)
+        if drin:
+            break
+        log("Hereinlassen hat nicht geklappt, ich versuche es nochmal.")
+    if not drin:
+        raise RuntimeError("Die Setup-Seite des Echos hat Jarvis nicht hereingelassen.")
+    log("Jarvis ist auf der Setup-Seite des Echos.")
+    # Die Add-ons stehen im Reiter System (tabs.go bei TECHO5), die Zeile des Add-ons offen über ?addon=jarvis
+    seiten = ("/setup?tab=system&addon=jarvis", "/setup?tab=addons&addon=jarvis", "/setup?all=1&addon=jarvis")
+
+    def finde(what: str, **gleich: str) -> dict | None:
+        for pfad in seiten:
+            f = _t5_form(seite.hol(pfad), what, **gleich)
+            if f:
+                return f
+        return None
+
+    try:
+        schritt("Jarvis-Add-on installieren", 0.35)
+        if not finde("addon-settings", id="jarvis"):
+            f = finde("addon-own-look")
+            if not f:
+                raise RuntimeError("Auf der Setup-Seite fehlt „Install your own add-on“ (TECHO5 zu alt?).")
+            seite.senden(f, url=T5_EINTRAG_URL)
+            f = finde("addon-own-install")
+            if not f:
+                raise RuntimeError("Der Echo hat den Add-on-Eintrag nicht angenommen (Adresse " + T5_EINTRAG_URL + ").")
+            seite.senden(f, understood="yes")
+            log("Add-on wird installiert …")
+            for _ in range(60):
+                schlaf(4)
+                if finde("addon-settings", id="jarvis"):
+                    break
+            else:
+                raise RuntimeError("Das Jarvis-Add-on ist nach 4 Minuten nicht fertig installiert.")
+        log("Jarvis-Add-on ist installiert.")
+        schritt("Add-on einstellen (Jarvis-Adresse, Passwort)", 0.7)
+        f = finde("addon-settings", id="jarvis") or {"felder": {}, "action": "/setup/save"}
+        werte = {"set_server": str(a.get("url") or ""), "set_fingerabdruck": str(a.get("fp") or ""), "set_name": name,
+                 "secret_passwort": BACKEND_PASSWORD or ""}
+        werte = {k: v for k, v in werte.items() if v and (k in f["felder"] or k.startswith("secret_"))}
+        if not werte.get("set_server"):
+            offen.append("Jarvis-Adresse im Add-on eintragen (Jarvis kennt seine Server-Adresse hier nicht).")
+        seite.senden(f, **werte)
+        log("Add-on eingestellt: " + ", ".join(k.split("_", 1)[1] for k in werte))
+    finally:
+        try:
+            seite.hol("/setup/done", {"token": seite.token()})
+        except Exception:  # noqa: BLE001
+            pass
+    schritt("Uhr und Sprache auf Jarvis stellen", 0.85)
+    schlaf(5)  # das Add-on meldet sich beim Echo, erst dann bietet HA die Jarvis-Wahl an
+    r = {}
+    for _ in range(6):
+        r = _t5_ha_ruf({"schritt": "jarvis", "ip": ip, "name": name})
+        if r.get("fehler") or all("keine Jarvis-Wahl" not in x for x in r.get("log") or []):
+            break
+        schlaf(10)
+    for x in r.get("log") or []:
+        log(x)
+        if "keine Jarvis-Wahl" in x:
+            offen.append(x.split(":")[0] + " in Home Assistant auf Jarvis stellen" + (
+                " (dafür in HA eine Sprach-Pipeline mit Jarvis als Gesprächs-Agent anlegen)" if "Sprach" in x else "") + ".")
+    if r.get("fehler"):
+        offen.append(str(r["fehler"]))
+    return offen
+
+
+def _t5_serial(a: dict) -> str:
+    ser = str(a.get("serial") or "")
+    if not ser:
+        sich = _spot_dir() / "techo5-sicherung"
+        sers = [p.name for p in sich.iterdir() if p.is_dir()] if sich.is_dir() else []
+        ser = sers[0] if len(sers) == 1 else ""
+    return ser
+
+
+def _spot_t5_einrichten(job: dict, log, a: dict) -> str:
+    """Knopf „Echo einrichten“: WLAN prüfen (sonst eintragen), dann alles Weitere (Add-on, HA) ohne Handarbeit."""
+    _r1_step(job, log, "TECHO5-Werkzeuge laden", 2)
+    _r1_tools(job, log, 2, 5, mtk=False)
+    a = {**a, "serial": _t5_serial(a)}
+    ip = _t5_wlan_lauf(job, log, a, 6, 10, nur_pruefen=True) or _t5_wlan_lauf(job, log, a, 6, 25)
+    offen = _t5_einrichten(job, log, a, ip, a["serial"], 30, 99)
+    return (f"Der Echo ist fertig eingerichtet: WLAN ({ip}), Jarvis-Add-on, Home Assistant, Uhr und Sprache." if not offen
+            else f"Der Echo ist im WLAN ({ip}) und das Add-on ist drauf. Noch von Hand: " + " ".join(offen))
+
+
 # Sven (23.12.): „gib mir die option beides zu fläschen“: Rückweg TECHO5 -> Android (LineageOS + Jarvis-App).
 # Weg laut TECHO5 (docs/install.md): über die USB-Konsole `rebootto recovery` (TWRP), dort LineageOS aufspielen.
 # Danach wie beim Umflashen: Jarvis-App, Startbildschirm, WLAN, Anmeldung. Daten werden neu angelegt.
@@ -76725,6 +76967,8 @@ def _spot_pc_do(action: str, a: dict) -> dict:
         return _r1_job_start("Echo Spot auf Alexa zurücksetzen", lambda j, log: _spot_restore(j, log, a), _spot_pc, "Spot")
     if action == "spot_update":
         return _r1_job_start("Echo aktualisieren", lambda j, log: _spot_update(j, log, a), _spot_pc, "Spot")
+    if action == "spot_t5_einrichten":
+        return _r1_job_start("Echo mit TECHO5 einrichten", lambda j, log: _spot_t5_einrichten(j, log, a), _spot_pc, "Spot")
     if action == "spot_t5_wlan":
         return _r1_job_start("WLAN auf den Echo (TECHO5)", lambda j, log: _spot_t5_wlan(j, log, a), _spot_pc, "Spot")
     if action == "spot_android":
@@ -76803,8 +77047,8 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
         args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin",
                 "url": up, "fp": _r1_server_fp(up), "modell": modell}
         action = {"flash": "spot_flash", "update": "spot_update", "techo5": "spot_techo5", "android": "spot_android",
-                  "t5_wlan": "spot_t5_wlan"}.get(art, "spot_einrichten")
-        if action in ("spot_techo5", "spot_android"):
+                  "t5_wlan": "spot_t5_wlan", "t5_einrichten": "spot_t5_einrichten"}.get(art, "spot_einrichten")
+        if action in ("spot_techo5", "spot_android", "spot_t5_einrichten"):
             args.update(ja=bool(ja), name=name or "Echo")
     r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
     if r.get("fehler"):
@@ -76813,7 +77057,7 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
     titel = {"spot_flash": f"{gn} umflashen", "spot_einrichten": f"Jarvis auf dem {gn} einrichten",
              "spot_restore": f"{gn} auf Alexa zurücksetzen", "spot_update": f"{gn} aktualisieren",
              "spot_techo5": f"{gn} auf TECHO5 umbauen", "spot_android": f"{gn} zurück auf Android",
-             "spot_t5_wlan": f"WLAN auf den {gn} (TECHO5)"}[action]
+             "spot_t5_wlan": f"WLAN auf den {gn} (TECHO5)", "spot_t5_einrichten": f"{gn} mit TECHO5 einrichten"}[action]
     _spot_srv.update(ziel=z["id"], job={"id": r.get("job"), "titel": titel, "t": time.time(), "seen": time.time(), "prozent": 0,
                                         "fertig": False, "ziel_name": z["name"], "art": action, "geraet_name": gn,
                                         "sicherung": bool(sicherung) if action == "spot_flash" else None})
@@ -76823,6 +77067,9 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
         return {"meldung": f"Ich setze den Echo Spot über {wo} zurück auf Fire OS mit Alexa"
                            + (f" (Sicherung {name})" if name else " (frisch von Amazon)") + ". Ich sage dir jeden Schritt.",
                 "job": r.get("job"), "ziel": z["id"]}
+    if action == "spot_t5_einrichten":
+        return {"meldung": f"Ich richte den {gn} mit TECHO5 über {wo} ein: WLAN, Home Assistant, Jarvis-Add-on, Uhr und Sprache. "
+                           "Etwa 5 bis 10 Minuten.", "job": r.get("job"), "ziel": z["id"]}
     if action == "spot_t5_wlan":
         return {"meldung": f"Ich trage das WLAN „{ssid or 'vom PC'}“ über {wo} per USB auf dem {gn} ein und prüfe, ob er sich verbindet. "
                            "Etwa 3 Minuten.", "job": r.get("job"), "ziel": z["id"]}
@@ -76932,6 +77179,9 @@ async def spot_post(request: Request):
                                                  bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
                                                  str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or ""),
                                                  modell=str(d.get("modell") or "")[:20]))
+        if a == "t5_einrichten":  # Spot mit TECHO5 fertig einrichten (WLAN, HA, Add-on): löscht nichts, kein Ja nötig
+            return JSONResponse(await spot_start(dev, "t5_einrichten", True, str(d.get("ziel") or ""), str(d.get("ssid") or "")[:32],
+                                                 str(d.get("passwort") or "")[:63], name=str(d.get("name") or "Echo")[:40]))
         if a == "t5_wlan":  # WLAN per USB auf den Spot mit TECHO5 (löscht nichts, kein Ja nötig)
             return JSONResponse(await spot_start(dev, "t5_wlan", True, str(d.get("ziel") or ""), str(d.get("ssid") or "")[:32],
                                                  str(d.get("passwort") or "")[:63]))
@@ -77488,6 +77738,130 @@ async def techo5_ereignis(request: Request):
 @app.get("/j/techo5/ping")
 async def techo5_ping():
     return JSONResponse({"ok": True, "jarvis": True})
+
+
+# Sven (24.12.): „WLAN bitte auch bei TECHO5 automatisch eintragen so wie alles andere bitte auch“. Was am Spot mit TECHO5 sonst
+# von Hand ginge, macht Jarvis über Home Assistant (HA-Token liegt nur auf dem Server): Gerät in HA anmelden (ESPHome mit dem
+# Schlüssel aus dem Umbau), Setup-Seite einschalten und den PC dort hereinlassen („Let in from Home Assistant“), danach Uhr,
+# Hintergrund, Sprech-Ansicht und Sprach-Assistent auf Jarvis stellen. Das Add-on selbst installiert der PC über die Setup-Seite.
+T5_HA_WAHL = (("clock_style", "Uhr-Stil"), ("screen_skin", "Hintergrund"), ("turn_screen", "Sprech-Ansicht"),
+              ("assistant", "Sprach-Assistent"), ("assist_pipeline", "Sprach-Assistent"))
+_T5_HA_TPL = ("{% set ns = namespace(o=[]) %}{% for e in integration_entities('esphome') %}{% set d = device_id(e) %}"
+              "{% set ns.o = ns.o + [[e, device_attr(d, 'name') or '', device_attr(d, 'configuration_url') or '', d or '']] %}"
+              "{% endfor %}{{ ns.o | tojson }}")
+
+
+async def _t5_ha_flow(ip: str, key: str) -> str:
+    """Den Spot als ESPHome-Gerät in HA anmelden (Konfigurationsablauf über die REST-API). Gibt zurück, wie es ausging."""
+    async def weiter(f: dict) -> str:
+        for _ in range(6):
+            typ, step = f.get("type"), str(f.get("step_id") or "")
+            if typ == "create_entry":
+                return "angemeldet"
+            if typ == "abort":
+                return {"already_configured": "schon angemeldet", "reauth_successful": "Schlüssel erneuert",
+                        "already_in_progress": "läuft schon"}.get(f.get("reason"), "abgebrochen: " + str(f.get("reason")))
+            if typ != "form":
+                return f"unerwartet: {typ}"
+            if step == "user":
+                body = {"host": ip, "port": 6053}
+            elif "encryption" in step or "reauth" in step:
+                body = {"noise_psk": key}
+            elif step == "discovery_confirm":
+                body = {}
+            else:
+                return f"Schritt {step} kenne ich nicht"
+            f = await ha_req("POST", f"config/config_entries/flow/{f['flow_id']}", body, timeout=40)
+        return "zu viele Schritte"
+    f = await ha_req("POST", "config/config_entries/flow", {"handler": "esphome", "show_advanced_options": False}, timeout=30)
+    erg = await weiter(f)
+    if erg == "läuft schon":  # HA hat den Spot schon entdeckt: diesen Ablauf fortsetzen
+        for g in await ha_req("GET", "config/config_entries/flow") or []:
+            if g.get("handler") == "esphome":
+                erg = await weiter(await ha_req("GET", f"config/config_entries/flow/{g['flow_id']}"))
+                if erg in ("angemeldet", "schon angemeldet", "Schlüssel erneuert"):
+                    break
+    return erg
+
+
+async def _t5_ha_geraet(ip: str, name: str) -> dict:
+    """Die Entitäten des Spots in HA: am Gerät, dessen Link auf diese Adresse zeigt (sonst am Namen)."""
+    s = _secrets_load()
+    url = s["ha_url"].rstrip("/").removesuffix("/api")
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.post(f"{url}/api/template", json={"template": _T5_HA_TPL}, headers={"Authorization": f"Bearer {s['ha_token']}"})
+    r.raise_for_status()
+    zeilen = _json.loads(r.text or "[]")
+    dev = next((z[3] for z in zeilen if ip and f"//{ip}:" in z[2]), "") or next(
+        (z[3] for z in zeilen if name and _pc_norm(z[1]) == _pc_norm(name)), "")
+    ents = [z[0] for z in zeilen if dev and z[3] == dev]
+    def such(dom: str, endung: str) -> str:
+        return next((e for e in ents if e.startswith(dom + ".") and e.endswith("_" + endung)), "")
+    out = {"geraet": dev, "name": next((z[1] for z in zeilen if z[3] == dev), ""), "setup_page": such("switch", "setup_page"),
+           "let_in": such("button", "setup_let_in")}
+    for k, _n in T5_HA_WAHL:
+        out[k] = such("select", k)
+    return out
+
+
+async def _t5_ha_jarvis(g: dict) -> list[str]:
+    """Uhr-Stil, Hintergrund, Sprech-Ansicht und Sprach-Assistent auf Jarvis stellen, wo HA es anbietet."""
+    st = {x["entity_id"]: x for x in await ha_states(force=True)}
+    log: list[str] = []
+    for k, n in T5_HA_WAHL:
+        e = g.get(k)
+        if not e or e not in st:
+            continue
+        opts = st[e].get("attributes", {}).get("options") or []
+        wahl = next((o for o in opts if "jarvis" in str(o).lower()), "")
+        if not wahl:
+            log.append(f"{n}: keine Jarvis-Wahl (" + ", ".join(map(str, opts[:6])) + ")")
+            continue
+        if st[e].get("state") != wahl:
+            await ha_req("POST", "services/select/select_option", {"entity_id": e, "option": wahl})
+        log.append(f"{n}: {wahl}")
+    return log
+
+
+@app.post("/j/techo5/ha")
+async def techo5_ha(request: Request):
+    """HA-Schritte für die Einrichtung des Spots mit TECHO5 (vom PC aufgerufen, der am Spot hängt)."""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Anfrage unlesbar"}, status_code=400)
+    r = await _t5_ha_schritt(d if isinstance(d, dict) else {})
+    return JSONResponse(r, status_code=400 if r.get("_400") else 200)
+
+
+async def _t5_ha_schritt(d: dict) -> dict:
+    schritt, ip, name = str(d.get("schritt") or ""), str(d.get("ip") or "")[:45], str(d.get("name") or "")[:40]
+    if ip and not _re.match(r"^\d{1,3}(\.\d{1,3}){3}$", ip):
+        return ({"fehler": "Adresse ungültig"} | {"_400": True})
+    if not _ha_ready(_secrets_load()):
+        return ({"fehler": "Home Assistant ist in Jarvis nicht eingerichtet (Einstellungen › Home Assistant)."})
+    try:
+        if schritt == "anmelden":
+            key = str(d.get("key") or "")
+            if not _re.match(r"^[A-Za-z0-9+/]{43}=$", key):
+                return ({"fehler": "Schlüssel ungültig"} | {"_400": True})
+            return ({"ok": True, "ergebnis": await _t5_ha_flow(ip, key)})
+        g = await _t5_ha_geraet(ip, name)
+        if schritt == "geraet":
+            return ({"ok": bool(g["geraet"]), **g})
+        if not g["geraet"]:
+            return ({"fehler": "Den Echo finde ich in Home Assistant nicht."})
+        if schritt in ("setup_an", "einlassen"):
+            e = g["setup_page"] if schritt == "setup_an" else g["let_in"]
+            if not e:
+                return ({"fehler": "HA zeigt den Schalter dafür nicht (" + schritt + ")."})
+            await ha_req("POST", "services/switch/turn_on" if schritt == "setup_an" else "services/button/press", {"entity_id": e})
+            return ({"ok": True})
+        if schritt == "jarvis":
+            return ({"ok": True, "log": await _t5_ha_jarvis(g)})
+    except Exception as exc:  # noqa: BLE001
+        return ({"fehler": f"Home Assistant: {exc}"})
+    return ({"fehler": "Schritt unbekannt"} | {"_400": True})
 
 
 @app.get("/j/techo5/stand")
