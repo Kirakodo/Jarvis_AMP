@@ -2148,7 +2148,7 @@ Pop, Flex, Input, Studio, Link, Sub, Show 1./2. Gen., Show 5 (3. Gen.), Show 8 (
 
 Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Meshtastic und die eigene Firmware ThinkKira (M5, SX, GAT).
 
-- **Fenster:** Menü → Werkzeuge → „Geräte (ESP)“, oder Kachel „ESP-Geräte“. Reiter Übersicht, Steuern/Befehle, Update, Einstellungen, Bearbeiten. Für ThinkKira zusätzlich Konfigurator, Loader, Designer, Karte, Übersicht (die Web-Werkzeuge der Firmware, über Jarvis geladen).
+- **Fenster:** Menü → Werkzeuge → „Geräte (ESP)“, oder Kachel „ESP-Geräte“. Reiter Übersicht, Steuern/Befehle, Update, Einstellungen, Bearbeiten. Unter Befehle zeigt bei jedem ThinkKira-Gerät `help`, was es kann, dazu `info`, `status`, `update`, `neustart`, `nodes`, `funk`, `suchen` und mehr (ab Firmware M5 0.9.16, SX 0.8.15, GAT 0.9.19). Für ThinkKira zusätzlich Konfigurator, Loader, Designer, Karte, Übersicht (die Web-Werkzeuge der Firmware, über Jarvis geladen).
 - **ThinkKira-Programm in Jarvis:** Im Fenster Geräte ganz vorn **ThinkKira-Programm** antippen, oder sagen: „Öffne ThinkKira“. Es ist dieselbe Oberfläche wie am PC und in der App: Start, Karte, Gerät, Designer, Firmware.
   - Alle ThinkKira-Geräte aus der Geräteliste sind dabei, egal ob Jarvis sie über WLAN, den PC, einen Jarvis-Knoten oder Home Assistant erreicht. Ein GAT am Knoten erscheint von selbst, ohne Koppeln. **Nochmal suchen** lässt Jarvis das Heimnetz durchsuchen.
   - Geht auch von unterwegs. Firmware lädt Jarvis. GAT-Update geht am USB des Knotens oder PCs, nicht über Bluetooth.
