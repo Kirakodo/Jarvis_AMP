@@ -20706,6 +20706,7 @@ const AMPX = (() => {
   #rs-dlg .rs-key { font: 11.5px var(--mono); word-break: break-all; user-select: all; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
   #rs-dlg .rs-chip-row button small { opacity: .75; }
   #esp-dlg .esp-frame { width: 100%; height: min(72vh, 860px); border: 1px solid var(--line); border-radius: 12px; background: #0b1220; }
+  #esp-dlg .esp-tk-app { height: calc(100dvh - 190px); min-height: 420px; }
   #esp-dlg .esp-mdl { flex: 0 1 150px; }
   #esp-dlg .drawer-head h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   @media (max-width: 640px) { #esp-dlg .esp-sub, #esp-dlg #esp-head-st { display: none; } }
@@ -21206,20 +21207,31 @@ const ESPDEV = (() => {
   }
   async function load() {
     S.d = await get();
-    if (S.id !== "@new" && S.id !== "@all" && !cur()) S.id = list().length ? "@all" : "@new";
-    $("#esp-list").innerHTML = (list().length ? `<button class="${S.id === "@all" ? "on" : ""}" data-act="esp-pick" data-id="@all"><i>☰</i>Alle Geräte<small>${list().length} eingetragen</small></button>` : "") + list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="esp-pick" data-id="${E(x.id)}" title="${E(x.adresse || x.port || "")}">${dot(x)}${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.bruecke === "ha" ? " (HA)" : ""}${x.update ? " · ⬆" : ""}</small></button>`).join("")
+    if (S.id !== "@new" && S.id !== "@all" && S.id !== "@tk" && !cur()) S.id = list().length ? "@all" : "@new";
+    $("#esp-list").innerHTML = `<button class="${S.id === "@tk" ? "on" : ""}" data-act="esp-pick" data-id="@tk"><i>⌁</i>ThinkKira-Programm<small>wie am PC und Handy</small></button>` + (list().length ? `<button class="${S.id === "@all" ? "on" : ""}" data-act="esp-pick" data-id="@all"><i>☰</i>Alle Geräte<small>${list().length} eingetragen</small></button>` : "") + list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="esp-pick" data-id="${E(x.id)}" title="${E(x.adresse || x.port || "")}">${dot(x)}${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.bruecke === "ha" ? " (HA)" : ""}${x.update ? " · ⬆" : ""}</small></button>`).join("")
       + `<button class="${S.id === "@new" ? "on" : ""}" data-act="esp-pick" data-id="@new"><i>＋</i>Gerät hinzufügen</button>`;
     const upd = list().filter(x => x.update).length, n = list().length;
     $("#esp-head-st").innerHTML = (n ? `<span class="dv-pill ${S.d.pc ? "ok" : "bad"}" title="Der PC ist die Brücke ins Heimnetz, zu USB und Bluetooth">${S.d.pc ? "PC verbunden" : "PC-HUD aus"}</span>${(S.d.ha_bruecke || []).length ? ` <span class="dv-pill ok" title="Home Assistant ist die Brücke ins Heimnetz, zu Bluetooth (auch über ESPHome-Proxys) und zu USB am Home-Assistant-Rechner">Home Assistant</span>` : ""}${(S.d.handy || []).length ? ` <span class="dv-pill ok" title="Die Jarvis-App am Handy sucht und steuert Geräte im Hotspot/WLAN des Handys">${(S.d.handy[0].netze || []).some(n => n.hotspot) ? "Handy-Hotspot" : "Handy"}</span>` : ""}` : "")
       + (upd ? ` <span class="dv-pill mid">${upd} Update${upd > 1 ? "s" : ""}</span>` : "");
   }
+  // Fenster zu: Das ThinkKira-Programm fragt sonst weiter alle Geräte ab. Nach einer Minute beenden, ein laufendes Update abwarten.
+  let ruhe = 0;
+  function tkRuhe() {
+    clearTimeout(ruhe);
+    ruhe = setTimeout(() => {
+      const f = $("#esp-tk-app"); if (!f || !$("#esp-dlg").hidden) return;
+      try { if (f.contentDocument.querySelector(".tk-fw-g.lauf, [data-vorgang]")) return tkRuhe(); } catch {}
+      f.remove();
+    }, 60000);
+  }
   async function open(on, id, tab) {
     ensure(); $("#esp-dlg").hidden = $("#esp-bg").hidden = !on;
-    if (!on) return;
+    if (!on) return tkRuhe();
     openDrawer(false);
     if (id) S.id = id;
+    if (/^(programm|thinkkira)$/i.test(tab || "")) { S.id = "@tk"; tab = ""; }
     if (tab) { const t = String(tab).toLowerCase(); S.tab = ALIAS[t] || (TOOLPAGES[t] ? "tk:" + t : t); }
-    $("#esp-body").innerHTML = '<span class="hint">Lade…</span>';
+    if (S.id !== "@tk" || !$("#esp-tk-app")) $("#esp-body").innerHTML = '<span class="hint">Lade…</span>';
     await load();
     if (S.tab.startsWith("tk:") && S.id === "@new") return renderTool($("#esp-body"), null, S.tab.slice(3));
     show(S.tab);
@@ -21234,6 +21246,10 @@ const ESPDEV = (() => {
   function show(t) {
     if (t) S.tab = t; tabs();
     const B = $("#esp-body"), x = cur();
+    if (S.id === "@tk") { // läuft weiter, solange es zu sehen ist: Neuladen der Liste baut es nicht neu auf
+      if (!$("#esp-tk-app")) B.innerHTML = '<iframe class="esp-frame esp-tk-app" id="esp-tk-app" src="/j/tk/app/" allow="clipboard-write; geolocation" title="ThinkKira-Programm"></iframe>';
+      return;
+    }
     if (S.id === "@all") return renderAll(B);
     if (!x) return renderNew(B);
     if (S.tab === "info") return renderInfo(B, x);

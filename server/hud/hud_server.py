@@ -44033,6 +44033,8 @@ new MutationObserver(tidy).observe(document.documentElement,{childList:true,subt
 
 @app.get("/j/tk/{model}/{page}")
 async def tk_page(model: str, page: str, geraet: str = ""):
+    if model == "app":  # diese Route steht vor /j/tk/app/…
+        return await tka_seite(page)
     m = TK_MODELS.get(model)
     if not m or page not in m["pages"]:
         return Response("Diese Seite gibt es für dieses Modell nicht.", status_code=404)
@@ -44054,6 +44056,247 @@ async def tk_page(model: str, page: str, geraet: str = ""):
 # Die Seite schickt Meshtastic-Stream-Rahmen (0x94 0xC3 Länge Daten) an /j/tk/link/<gerät>; der Server reicht sie über
 # die Brücke weiter, die das Gerät schon hat (PC: WLAN/USB/Bluetooth, Knoten: USB, Handy: WLAN/Hotspot). Kein neues Verbinden.
 _tk_links: dict[str, dict] = {}
+
+
+# ---------- ThinkKira-Programm in Jarvis (Sven 24.12.2026): dieselbe Oberfläche wie am PC und in der App ----------
+# Die fertige Oberfläche kommt aus dem Release „oberflaeche“ des Repos ThinkKira. Sie sieht Jarvis wie eine Pi-Brücke, nur ohne
+# Koppeln (angemeldet ist man schon) und mit allen ThinkKira-Geräten aus der Geräteliste, egal über welchen Weg Jarvis sie erreicht.
+_TKA_ZIP = "https://github.com/Kirakodo/ThinkKira/releases/download/oberflaeche/thinkkira-oberflaeche.zip"
+_tka_dateien: dict = {"hash": "", "d": {}}
+_tka: dict[str, dict] = {}  # Gerät -> offene Verbindung mit einer Schlange je Fenster („kunden“)
+_tka_knoten_t = [0.0]
+
+
+async def _tka_datei(name: str) -> bytes | None:
+    roh, st = await _tk_fetch("m5", "", "", "oberflaeche.zip", 600, url=_TKA_ZIP)
+    if st == 200:
+        h = _hashlib.sha256(roh).hexdigest()
+        if h != _tka_dateien["hash"]:
+            try:
+                with _zipfile.ZipFile(io.BytesIO(roh)) as z:
+                    neu = {i.filename.removeprefix("./"): z.read(i) for i in z.infolist() if not i.is_dir() and i.file_size < 20_000_000}
+                if "index.html" in neu:
+                    _tka_dateien.update(hash=h, d=neu)
+            except (_zipfile.BadZipFile, OSError):
+                pass
+    return _tka_dateien["d"].get(name)
+
+
+async def _tka_knoten_geraete() -> None:
+    """GAT an einer Pi-Brücke: von selbst in die Geräteliste, ohne Eintragen."""
+    if time.time() - _tka_knoten_t[0] < 15:
+        return
+    _tka_knoten_t[0] = time.time()
+
+    async def einer(kid: str) -> None:
+        try:
+            r = await _esp_pc_only("hud", "knoten_thinkkira", {"aktion": "stand"}, 8, target=kid)
+        except ValueError:
+            return
+        for g in r.get("geraete") or []:
+            if not g.get("port") or g.get("modell") not in TK_MODELS:
+                continue
+            alt = next((x for x in _esp_list() if g.get("id") and x.get("chip_id") == g["id"]), None)
+            esp_upsert({**({"id": alt["id"]} if alt else {}), "typ": "thinkkira", "modell": g["modell"], "name": g.get("name") or "", "verbindung": "usb",
+                        "port": f"{kid}:{g['port']}", "chip_id": g.get("id") or "", **({"version": g["version"]} if g.get("version") else {})}, from_scan=True)
+    await asyncio.gather(*(einer(k) for k in _knoten_ids()))
+
+
+def _tka_geraete() -> list[dict]:
+    return [{"id": x["id"], "modell": x["modell"], "name": x.get("name") or "", "kurz": "", "version": x.get("version") or "", "weg": x.get("verbindung") or "wlan",
+             "ueber": _tk_link_weg(x), "online": x.get("online") is not False} for x in _esp_list() if x.get("modell") in TK_MODELS]
+
+
+async def _tka_pumpe(gid: str, v: dict) -> None:
+    fehler = 0
+    try:
+        while v["kunden"] and not v["zu"]:
+            for n in [n for n, k in v["kunden"].items() if time.time() - k["t"] > 45]:
+                v["kunden"].pop(n, None)
+            pend, v["pend"] = v["pend"], []
+            try:
+                r = await _esp_pc("hud", "tk_raw", {**_tk_args(v["x"]), "kunde": "programm", "senden_b64": pend, "warten_ms": 300 if pend else 1200}, 40)
+            except Exception as exc:  # noqa: BLE001
+                fehler += 1
+                v["fehler"] = str(exc)[:300]
+                if fehler >= (3 if v["da"] else 1):
+                    return
+                v["pend"] = pend + v["pend"]
+                await asyncio.sleep(1.5)
+                continue
+            fehler, v["fehler"], v["da"] = 0, "", True
+            fr = r.get("frames_b64") or []
+            for k in v["kunden"].values():
+                k["q"] += fr
+                del k["q"][:-5000]
+            if not fr and not v["pend"]:
+                await asyncio.sleep(0.15)
+    finally:
+        v["zu"] = True
+        if _tka.get(gid) is v:
+            _tka.pop(gid, None)
+        if v["x"].get("verbindung") in ("usb", "ble"):
+            try:
+                await _esp_pc("hud", "tk_raw", {**_tk_args(v["x"]), "kunde": "programm", "zu": True}, 15)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+async def _tka_auf(x: dict, sitzung: str) -> dict:
+    v = _tka.get(x["id"])
+    if not v or v["zu"]:
+        v = _tka[x["id"]] = {"x": x, "pend": [], "kunden": {}, "da": False, "zu": False, "fehler": ""}
+    v["kunden"][sitzung] = {"q": [], "t": time.time()}
+    if not v.get("task"):
+        v["task"] = asyncio.get_running_loop().create_task(_tka_pumpe(x["id"], v))
+    ende = time.time() + 28
+    while not v["da"] and not v["zu"] and time.time() < ende:
+        await asyncio.sleep(0.05)
+    if not v["da"] or v["zu"]:
+        v["kunden"].pop(sitzung, None)
+        raise ValueError(v["fehler"] or "Das Gerät antwortet nicht.")
+    return {"ok": True}
+
+
+async def _tka_schliessen(gid: str) -> None:
+    v = _tka.get(gid)
+    if v:
+        v["zu"] = True
+        await asyncio.wait([v["task"]], timeout=20)
+
+
+async def _tka_lesen(sitzungen: list[str]) -> dict:
+    """Ein Abruf für alle Geräte eines Fensters: Der Browser hat je Server nur wenige Verbindungen gleichzeitig."""
+    ende = time.time() + 2.5
+    while True:
+        kunden = {n: k for v in _tka.values() if not v["zu"] for n, k in v["kunden"].items()}
+        out, zu = {}, []
+        for s in sitzungen:
+            k = kunden.get(s)
+            if not k:
+                zu.append(s)
+                continue
+            k["t"] = time.time()
+            if k["q"]:
+                out[s], k["q"][:] = k["q"][:400], k["q"][400:]
+        if out or zu or time.time() >= ende:
+            return {"rahmen": out, "zu": zu}
+        await asyncio.sleep(0.04)
+
+
+async def _tka_live(url: str, daten) -> int:
+    """Live-Standort des GAT an die eingetragene Adresse schicken (der Browser darf das nicht selbst). Nur ins Internet, nie ins eigene Netz."""
+    u = _urlparse_mod.urlsplit(url)
+    if u.scheme != "https" or not u.hostname or not isinstance(daten, dict) or len(_json.dumps(daten)) > 4000:
+        raise ValueError("Die Live-Adresse muss mit https:// beginnen.")
+    try:
+        ips = {i[4][0] for i in await asyncio.to_thread(_socket.getaddrinfo, u.hostname, u.port or 443, 0, _socket.SOCK_STREAM)}
+    except OSError:
+        raise ValueError("Die Live-Adresse ist nicht erreichbar.") from None
+    if not ips or not all(_ipaddress.ip_address(i.split("%")[0]).is_global for i in ips):
+        raise ValueError("Live-Adressen im eigenen Netz gehen über Jarvis nicht.")
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as cl:
+            return (await cl.post(url, json=daten)).status_code
+    except httpx.HTTPError:
+        raise ValueError("Die Live-Adresse ist nicht erreichbar.") from None
+
+
+@app.api_route("/j/tk/app/api/{pfad:path}", methods=["GET", "POST"])
+async def tka_api(pfad: str, request: Request):
+    dev = request.headers.get("x-jarvis-device", "") or "hud"
+    teile, d = [t for t in pfad.split("/") if t], {}
+    if request.method == "POST":
+        try:
+            d = await request.json()
+        except Exception:  # noqa: BLE001
+            d = None
+        if not isinstance(d, dict):
+            return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    was, post = (teile or [""])[0], request.method == "POST"
+    sitzung = _re.sub(r"[^A-Za-z0-9]", "", str(d.get("sitzung") or ""))[:40]
+    try:
+        if was == "geraete" and not post:
+            await _tka_knoten_geraete()
+            return JSONResponse({"geraete": _tka_geraete()}, headers={"Cache-Control": "no-store"})
+        if was == "suchen" and post:
+            _tka_knoten_t[0] = 0.0
+            lauf = asyncio.get_running_loop().create_task(esp_scan(dev))
+            lauf.add_done_callback(lambda f: f.cancelled() or f.exception())
+            hinweis = ""
+            try:
+                await asyncio.wait_for(asyncio.shield(lauf), 45)
+            except asyncio.TimeoutError:
+                pass
+            except ValueError as exc:
+                hinweis = str(exc)[:300]
+            await _tka_knoten_geraete()
+            return JSONResponse({"geraete": _tka_geraete(), "hinweis": hinweis})
+        if was == "adresse" and post:
+            r = await _esp_pc(dev, "esp_probe", {"adresse": str(d.get("adresse") or "").strip()[:120]}, 40)
+            x = esp_upsert(r["geraet"], from_scan=True)
+            _esp_learn()
+            if x.get("modell") not in TK_MODELS:
+                raise ValueError(f"{x['name']} ist kein ThinkKira-Gerät. Es steht jetzt im Fenster Geräte.")
+            return JSONResponse({"id": x["id"], "geraete": _tka_geraete()})
+        if was == "lesen" and post:
+            return JSONResponse(await _tka_lesen([str(s)[:40] for s in (d.get("sitzungen") or [])][:40]))
+        if was == "live" and post:
+            return JSONResponse({"status": await _tka_live(str(d.get("url") or ""), d.get("daten"))})
+        if was == "job" and not post and len(teile) == 2:
+            j = await _esp_pc(dev, "esp_job", {"job": teile[1]}, 20)
+            return JSONResponse({k: j.get(k) for k in ("fertig", "ok", "prozent", "meldung")} | {"schritt": (str(j.get("log") or "").strip().splitlines() or [""])[-1][:200]})
+        if was == "g" and post and len(teile) == 3:
+            x = next((y for y in _esp_list() if y["id"] == teile[1] and y.get("modell") in TK_MODELS), None)
+            if not x:
+                return JSONResponse({"fehler": "Das Gerät gibt es in Jarvis nicht mehr."}, status_code=404)
+            if teile[2] == "update":
+                await _tka_schliessen(x["id"])  # esptool bzw. das UF2-Laufwerk braucht den Anschluss allein
+                r = await esp_update(dev, x)
+                if not r.get("job"):
+                    raise ValueError(r.get("meldung") or "Das Update ließ sich nicht starten.")
+                _esp_start_watch(dev, r, x["name"])
+                return JSONResponse({"job": r["job"]})
+            if not sitzung or teile[2] not in ("auf", "senden", "zu"):
+                return JSONResponse({"fehler": "Gibt es nicht"}, status_code=404)
+            if teile[2] == "auf":
+                return JSONResponse(await _tka_auf(x, sitzung))
+            v = _tka.get(x["id"])
+            if teile[2] == "zu":
+                if v:
+                    v["kunden"].pop(sitzung, None)
+                return JSONResponse({"ok": True})
+            if not v or v["zu"] or sitzung not in v["kunden"]:
+                return JSONResponse({"fehler": (v or {}).get("fehler") or "Verbindung neu aufbauen"}, status_code=410)
+            rahmen = [str(b) for b in (d.get("rahmen") or [])][:50]
+            for b in rahmen:
+                if len(base64.b64decode(b, validate=True)) > 512:
+                    raise ValueError("Rahmen zu lang")
+            v["kunden"][sitzung]["t"] = time.time()
+            v["pend"] += rahmen
+            return JSONResponse({"ok": True})
+        return JSONResponse({"fehler": "Gibt es nicht"}, status_code=404)
+    except ValueError as exc:
+        return JSONResponse({"fehler": str(exc)[:400]}, status_code=503)
+
+
+@app.get("/j/tk/app")
+async def tka_ohne_strich():
+    return Response(status_code=307, headers={"Location": "/j/tk/app/"})
+
+
+@app.get("/j/tk/app/{pfad:path}")
+async def tka_seite(pfad: str):
+    name = pfad or "index.html"
+    data = await _tka_datei(name)
+    if data is None:
+        return Response("Die ThinkKira-Oberfläche ist gerade nicht erreichbar (GitHub). Bitte später noch einmal öffnen." if name == "index.html" else "Gibt es nicht",
+                        status_code=502 if name == "index.html" else 404, media_type="text/plain; charset=utf-8")
+    mime = _mimetypes.guess_type(name)[0] or "application/octet-stream"
+    if name.endswith((".js", ".mjs")):  # Windows liefert hier je nach Registry text/plain, dann startet das Modul nicht
+        mime = "text/javascript"
+    return Response(data, media_type=mime + ("; charset=utf-8" if mime.startswith("text/") else ""),
+                    headers={"Cache-Control": "private, max-age=31536000, immutable" if name.startswith("assets/") else "no-store"})
 
 
 def _tk_link_weg(x: dict) -> str:
@@ -45939,6 +46182,17 @@ async def _esp_pc_only(dev: str, action: str, args: dict, timeout: float, target
     return r
 
 
+_esp_job_port: dict[str, str] = {}  # Auftrag -> Anschluss am Jarvis-Knoten
+
+
+def _esp_job_merken(r: dict, port: str) -> dict:
+    if isinstance(r, dict) and r.get("job"):
+        _esp_job_port[str(r["job"])] = port
+        for k in list(_esp_job_port)[:-100]:
+            _esp_job_port.pop(k, None)
+    return r
+
+
 async def _esp_pc(dev: str, action: str, args: dict, timeout: float = 30.0) -> dict:
     """Auftrag an die passende Brücke: PC (Heimnetz, USB, Bluetooth) oder Handy (Hotspot/WLAN, wenn die App offen ist)."""
     if action == "esp_job" and str(args.get("job") or "").startswith("h"):
@@ -45946,12 +46200,14 @@ async def _esp_pc(dev: str, action: str, args: dict, timeout: float = 30.0) -> d
         if not j:
             raise ValueError("Kein solcher Auftrag")
         return dict(j)
+    if action == "esp_job" and not args.get("port"):  # Auftrag läuft auf dem Knoten, nicht am PC
+        args = {**args, "port": _esp_job_port.get(str(args.get("job") or ""), "")}
     # USB am Jarvis-Knoten (Pi): Anschluss heißt "knoten-…:/dev/ttyUSB0", der Auftrag geht genau an diesen Knoten
     km = _re.match(r"^(knoten-[0-9a-f]{6,20}):(/dev/.+)$", str(args.get("port") or ""))
     if km:
         if not _knoten_online(km.group(1)):
             raise ValueError(f"Der Jarvis-Knoten „{_knoten_name(km.group(1))}“, an dem das Gerät hängt, ist gerade offline.")
-        return await _esp_pc_only(dev, action, {**args, "port": km.group(2)}, timeout, target=km.group(1))
+        return _esp_job_merken(await _esp_pc_only(dev, action, {**args, "port": km.group(2)}, timeout, target=km.group(1)), args["port"])
     has = _esp_ha_list()
     hm = _re.match(r"^ha:(.+)$", str(args.get("port") or ""))
     if hm:  # USB am Home-Assistant-Rechner
@@ -46705,7 +46961,8 @@ async def _t_geraet_entfernen(a, ctx):
     return {"meldung": esp_delete(a["geraet"])}
 
 
-@_tool("geraete_zeigen", "Das Fenster Geräte (ESP & ThinkKira) öffnen; seite: uebersicht|steuern|update|einstellungen|konfigurator|loader|designer|karte",
+@_tool("geraete_zeigen", "Das Fenster Geräte (ESP & ThinkKira) öffnen; seite: uebersicht|steuern|update|einstellungen|konfigurator|loader|designer|karte, "
+                         "programm = das ganze ThinkKira-Programm wie am PC und Handy",
        {"geraet": ("text", False, ""), "seite": ("text", False, "")}, "lesen", group=_ESPG)
 async def _t_geraete_zeigen(a, ctx):
     gid = ""
@@ -46727,7 +46984,7 @@ _R_ESP_DEV = r"(?:esp(?:-|\s)?(?:geräte?|gerät|module?|s)?|esp32|esp8266|tasmo
 _R_ESP_SCAN = _re.compile(r"\b(such\w*|scann\w*|find\w*)\b.*" + _R_ESP_DEV, _re.I)
 _R_ESP_LIST = _re.compile(r"\b(welche|meine|liste|zeig mir (?:alle )?)\b.*" + _R_ESP_DEV + r"|\bwie geht es meinen\s+" + _R_ESP_DEV, _re.I)
 _R_ESP_OPEN = _re.compile(r"\b(öffne|zeig\w*)\b.*\b(geräte-?fenster|fenster geräte|esp-?fenster|thinkkira-?(?:konfigurator|loader|designer))\b"
-                          r"|\böffne\s+(?:die\s+)?(?:esp-?geräte|geräte)\b", _re.I)
+                          r"|\böffne\s+(?:die\s+)?(?:esp-?geräte|geräte)\b|\böffne\s+(?:das\s+)?thinkkira(?:-?\s?programm)?[\s.!]*$", _re.I)
 _R_ESP_UPD = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:mach\w*\s+|spiel\w*\s+|installier\w*\s+)?(?:ein\s+|das\s+)?(?:firmware-?)?update\s+(?:für\s+|von\s+|auf\s+)?(.+?)"
                          r"(?:\s+per\s+(usb|wlan|bluetooth))?(?:\s+(?:auf|ein|durch))?[\s.!?]*$|^\s*(?:jarvis[\s,]*)?(?:update|aktualisier\w*)\s+(.+?)(?:\s+per\s+(usb|wlan|bluetooth))?[\s.!?]*$", _re.I)
 _R_ESP_RST = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:starte?|start)\s+(.+?)\s+neu[\s.!]*$", _re.I)
@@ -46740,7 +46997,7 @@ async def esp_nl(text: str, dev: str):
     low = t.lower()
     if _R_ESP_OPEN.search(low):
         m = _re.search(r"thinkkira-?(konfigurator|loader|designer)", low)
-        return {"say": "Ich öffne die Geräte.", "espdev": {"id": "", "tab": m.group(1) if m else ""}}
+        return {"say": "Ich öffne die Geräte.", "espdev": {"id": "", "tab": m.group(1) if m else "programm" if _re.search(r"thinkkira(?:-?\s?programm)?[\s.!]*$", low) else ""}}
     if _R_ESP_SCAN.search(low) and not _re.search(r"\b(netflix|film|serie|mail|datei)\b", low):
         return (await esp_scan(dev))["meldung"]
     lst = _esp_list()
@@ -71405,7 +71662,7 @@ def _tkb_verwalten(a: dict) -> dict:
     elif was == "loesen":
         with _tkb_mx:
             _tkb_kunden_speichern([k for k in _tkb_kunden() if k.get("id") != str(a.get("kunde") or "")])
-    return {"geraete": [_tkb_zeigen(g) for g in list(_tkb_geraete.values())], "code": _tkb_code["code"] if time.time() < _tkb_code["bis"] else "",
+    return {"geraete": [{**_tkb_zeigen(g), "port": g["port"]} for g in list(_tkb_geraete.values())], "code": _tkb_code["code"] if time.time() < _tkb_code["bis"] else "",
             "kunden": [{k: x.get(k) for k in ("id", "name", "zuletzt")} for x in _tkb_kunden()]}
 
 

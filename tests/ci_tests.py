@@ -157,6 +157,7 @@ TESTS: list[dict] = [
     dict(name="RE-Labor (Reverse Engineering: Firmware, PE, APK, PCAP, 3D)", cmd=[["py", "tests/re_test.py"]], s=37),
     dict(name="ThinkKira per USB: richtiges Gerät prüfen, Werte behalten, GAT am Knoten, Wetter mit Ort", cmd=[["py", "tests/tk_usb_test.py"]], s=30),
     dict(name="ThinkKira-Brücke am Knoten: koppeln, zwei Programme am GAT, Sperre, Update", cmd=[["py", "tests/tk_bruecke_test.py"]], s=35),
+    dict(name="ThinkKira-Programm in Jarvis: Oberfläche, Geräteliste, mehrere Fenster, Update", cmd=[["py", "tests/tk_programm_test.py"]], s=35),
     dict(name="RE-Labor: Geräte anschließen, erkennen, zerlegen (nachgebaute Brücken)", cmd=[["py", "tests/re_geraete_test.py"]], s=40),
     dict(name="HUD: wiederhergestellte Fenster bleiben nicht leer (Was ist neu & Co.)", cmd=[["py", "tests/fenster_arten_test.py"]], s=1),
     dict(name="HUD: jede Kachel hat ihre eigene Vorlage (sonst startet das HUD nicht)", cmd=[["py", "tests/kachel_vorlagen_test.py"]], s=1),
