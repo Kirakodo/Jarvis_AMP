@@ -1976,6 +1976,14 @@ Was der Knoten kann:
 
 - **ESP/ThinkKira per USB am Knoten:** erscheinen im Fenster Geräte mit dem Anschluss „… (am <Knoten>)“. Update, Befehle und
   Einstellungen gehen dann immer über genau diesen Knoten.
+- **GAT am Knoten im ThinkKira-Programm und in der App (ThinkKira-Brücke):** Steckt ein ThinkKiraGAT per USB am Knoten, finden es
+  das ThinkKira-Programm am PC und die App im selben WLAN von selbst. Einmal koppeln:
+  1. In Jarvis: Funktionen → Werkzeuge → Knoten → Reiter **ThinkKira** → **Code zeigen** (oder sagen: „Zeig mir den ThinkKira-Code“).
+  2. Im ThinkKira-Programm oder in der App auf der Startseite die gefundene Brücke antippen und den Code eintippen.
+
+  Der Code gilt 10 Minuten und für ein Programm. PC und Handy können danach gleichzeitig mit dem GAT arbeiten und es aktualisieren.
+  Im Reiter ThinkKira kann man gekoppelte Programme wieder entfernen. Die Brücke antwortet nur im Heimnetz (Port 8287, unverschlüsselt);
+  von unterwegs geht der Weg über Jarvis. M5 und SX laufen über ihr eigenes WLAN und folgen an der Brücke später.
 - **Heimnetz, Bluetooth, RuView:** ist am PC kein HUD offen, übernimmt der Knoten die Aufträge, die sonst der PC macht. Ein PC mit offenem HUD geht vor.
 - **Updates** holt sich der Knoten selbst, kurz nach dem Server (wie der PC, mit Rollback). Neues Image nur für eine neue Grundlage nötig.
 - **Neu einrichten** (andere Adresse/Passwort): per SSH `sudo jarvis-knoten-setup --neu`. SSH ist aus; einschalten mit `SSH=ja` und

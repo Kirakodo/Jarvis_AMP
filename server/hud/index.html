@@ -25391,7 +25391,7 @@ const KNOT = (() => {
   const E = s => escapeHtml(String(s ?? ""));
   const ago = t => { if (!t) return "nie"; const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
   const post = async b => { try { return await jantwort(await jpost("/j/knoten", b)); } catch (e) { return { fehler: e.message }; } };
-  const TABS = [["info", "Zustand"], ["usb", "USB"], ["wlan", "WLAN"], ["bluetooth", "Bluetooth"], ["gpio", "GPIO"], ["befehl", "Befehl"]];
+  const TABS = [["info", "Zustand"], ["usb", "USB"], ["wlan", "WLAN"], ["bluetooth", "Bluetooth"], ["thinkkira", "ThinkKira"], ["gpio", "GPIO"], ["befehl", "Befehl"]];
 
   function ensure() {
     if ($("#knot-dlg")) return;
@@ -25445,6 +25445,10 @@ const KNOT = (() => {
         <div class="wn-row"><input type="text" id="kn-ssid" placeholder="WLAN-Name" value="${E(S.ssid || "")}"><input type="password" id="kn-wpw" placeholder="Passwort" autocomplete="off">
           <button class="small-btn go" data-act="knot-wlan" data-u="verbinden">Verbinden</button></div>`;
     }
+    if (S.tab === "thinkkira") return `<h4>Geräte an der Brücke</h4>${(x.geraete || []).length ? `<ul class="kn-ul">${x.geraete.map(g => `<li><b>${E(g.name || "ThinkKira")}</b> <small>${E((g.modell || "").toUpperCase())}${g.version ? " · v" + E(g.version) : ""}</small></li>`).join("")}</ul>` : '<p class="hint">Kein GAT erkannt. Per USB an den Knoten stecken.</p>'}
+        ${x.code ? `<p>Code für Programm und App: <b class="kn-code">${E(x.code)}</b></p><p class="hint">Gilt 10 Minuten und für ein Gerät. In ThinkKira auf die Pi-Brücke tippen und eingeben.</p>` : '<p class="hint">Damit das GAT im ThinkKira-Programm und in der App auftaucht, dort einmal mit einem Code koppeln (gleiches WLAN).</p>'}
+        <div class="wn-row"><button class="small-btn go" data-act="knot-tk" data-u="code">${x.code ? "Neuer Code" : "Code zeigen"}</button></div>
+        ${(x.kunden || []).length ? `<h4>Gekoppelt</h4><ul class="kn-ul">${x.kunden.map(k => `<li><b>${E(k.name)}</b> <small>zuletzt ${ago(k.zuletzt)}</small> <button class="small-btn" data-act="knot-tk" data-u="loesen" data-k="${E(k.id)}">Entfernen</button></li>`).join("")}</ul>` : ""}`;
     if (S.tab === "bluetooth") return `${(x.geraete || []).length ? `<ul class="kn-ul">${x.geraete.map(g => `<li><b>${E(g.name)}</b> <small>${E(g.adresse)}${g.gekoppelt ? " · gekoppelt" : ""}</small></li>`).join("")}</ul>` : '<p class="hint">Nichts gefunden.</p>'}
         <div class="wn-row"><button class="small-btn" data-act="knot-tab" data-t="bluetooth" data-f="1">Nochmal suchen</button></div>`;
     return "";
@@ -25513,6 +25517,10 @@ const KNOT = (() => {
       }
       return run("wlan", { unter: b.dataset.u });
     }
+    if (a === "knot-tk") {
+      if (b.dataset.u === "loesen" && !(await jConfirm("Kopplung entfernen? Dieses Programm sieht das GAT erst nach einem neuen Code wieder.", { ok: "Entfernen" }))) return;
+      return run("thinkkira", { unter: b.dataset.u, kunde: b.dataset.k || "" });
+    }
     if (a === "knot-power") {
       const u = b.dataset.u;
       if (!(await jConfirm(u === "neustart" ? `${nameOf(S.sel)} neu starten?` : `${nameOf(S.sel)} herunterfahren? Danach nur per Strom aus/an wieder starten.`, { ok: u === "neustart" ? "Neu starten" : "Herunterfahren", danger: u !== "neustart" }))) return;
@@ -25557,6 +25565,7 @@ try { renderSheet(); } catch {}
   #knot-dlg .fn-edit input { flex: 1 1 140px; min-width: 0; }
   #knot-dlg .kn-tabs { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; }
   #knot-dlg .kn-tabs .on { background: var(--accent, #22d3ee); color: #001018; border-color: transparent; }
+  #knot-dlg .kn-code { font-size: 1.6em; letter-spacing: .2em; }
   #knot-dlg .kn-out { flex: 1 1 100%; min-width: 0; }
   #knot-dlg .kn-out h4 { margin: 10px 0 4px; font-size: 13px; opacity: .8; }
   #knot-dlg .kn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 6px; }

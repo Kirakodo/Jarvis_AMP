@@ -43523,6 +43523,7 @@ _AGENT2_SYS = _AGENT2_SYS.replace(
 import ipaddress as _ipaddress
 import concurrent.futures as _cf
 import tempfile as _tempfile
+import contextlib as _contextlib
 import urllib.request as _urlreq
 import urllib.parse as _urlparse_mod
 import urllib.error as _urlerr
@@ -44940,8 +44941,11 @@ def _esp_usb_flash(args: dict) -> dict:
         return "Firmware aufgespielt, das Gerät startet neu."
     if not uf2 and not port:
         raise RuntimeError("USB-Anschluss fehlt")
-    _tk_raw_close(port=port)
-    return _esp_job(f"USB-Update {args.get('name') or port}", work_uf2 if uf2 else work_esp)
+
+    def work(log):
+        with _tk_sperre(port):
+            return (work_uf2 if uf2 else work_esp)(log)
+    return _esp_job(f"USB-Update {args.get('name') or port}", work)
 
 
 # ---------- Rohe Verbindung für die ThinkKira-Werkzeuge (Konfigurator, Designer, Karte) ----------
@@ -44949,6 +44953,36 @@ def _esp_usb_flash(args: dict) -> dict:
 _tk_raw_s: dict[str, dict] = {}
 _tk_raw_mx = threading.Lock()
 _tk_raw_sweeper = [False]
+_tk_raw_auf = threading.Lock()  # nur ein Aufbau gleichzeitig (sonst öffnen zwei Kunden denselben Anschluss)
+_tk_raw_nr = [0]
+_tk_belegt: dict[str, int] = {}  # Anschluss -> laufende Aufträge (Update, Abfrage): solange öffnet ihn kein Werkzeug
+
+
+@_contextlib.contextmanager
+def _tk_sperre(port: str):
+    """Der Anschluss gehört diesem Auftrag: offene Werkzeug-Verbindungen schließen und bis zum Ende keine neuen zulassen."""
+    port = str(port or "")
+    with _tk_raw_auf:
+        with _tk_raw_mx:
+            _tk_belegt[port] = _tk_belegt.get(port, 0) + 1
+        _tk_raw_close(port=port)
+    try:
+        yield
+    finally:
+        with _tk_raw_mx:
+            _tk_belegt[port] -= 1
+            if _tk_belegt[port] <= 0:
+                _tk_belegt.pop(port, None)
+
+
+def _tk_mit_sperre(fn):
+    @_functools.wraps(fn)
+    def g(args: dict) -> dict:
+        if str(args.get("verbindung") or "") != "usb" or not args.get("port"):
+            return fn(args)
+        with _tk_sperre(args["port"]):
+            return fn(args)
+    return g
 
 
 def _tk_raw_key(a: dict) -> str:
@@ -44971,15 +45005,20 @@ def _tk_raw_sweep() -> None:
     while True:
         time.sleep(10)
         with _tk_raw_mx:
-            idle = [k for k, v in _tk_raw_s.items() if time.time() - v["t"] > 45]
+            for v in _tk_raw_s.values():
+                for n in [n for n, k in v["kunden"].items() if time.time() - k["t"] > 45]:
+                    v["kunden"].pop(n, None)
+            idle = [k for k, v in _tk_raw_s.items() if not v["kunden"] and time.time() - v["t"] > 45]
         for k in idle:
             _tk_raw_close(key=k)
 
 
 def _tk_raw_open(a: dict) -> dict:
     _esp_pip("meshtastic", "meshtastic")
-    q, ev = _collections.deque(), threading.Event()
+    kunden: dict[str, dict] = {}  # jedes Werkzeug bekommt alle Rahmen (eigene Schlange)
     v = str(a.get("verbindung") or "")
+    if _tk_belegt.get(str(a.get("port") or "")):
+        raise RuntimeError("Das Gerät ist gerade mit einem anderen Auftrag beschäftigt (Update oder Abfrage).")
     if v == "usb":
         from meshtastic.serial_interface import SerialInterface as Base  # noqa: PLC0415
     else:
@@ -44987,12 +45026,14 @@ def _tk_raw_open(a: dict) -> dict:
 
     class Raw(Base):  # noProto: die Bibliothek spricht kein eigenes Protokoll, wir reichen nur Rahmen durch
         def _handleFromRadio(self, b):
-            q.append(bytes(b))
-            ev.set()
+            for k in list(kunden.values()):
+                k["q"].append(bytes(b))
+                k["ev"].set()
 
         def _disconnected(self):
             self._jv_dead = True
-            ev.set()
+            for k in list(kunden.values()):
+                k["ev"].set()
             try:
                 super()._disconnected()
             except Exception:  # noqa: BLE001
@@ -45006,11 +45047,13 @@ def _tk_raw_open(a: dict) -> dict:
     if not _tk_raw_sweeper[0]:
         _tk_raw_sweeper[0] = True
         threading.Thread(target=_tk_raw_sweep, daemon=True).start()
-    return {"iface": iface, "q": q, "ev": ev, "t": time.time(), "port": str(a.get("port") or "")}
+    _tk_raw_nr[0] += 1
+    return {"iface": iface, "kunden": kunden, "nr": _tk_raw_nr[0], "mx": threading.Lock(), "t": time.time(), "port": str(a.get("port") or "")}
 
 
 def _tk_raw(a: dict) -> dict:
-    """Rahmen ans Gerät schicken und Antworten abholen: {senden_b64: [ToRadio], warten_ms} -> {frames_b64: [FromRadio]}."""
+    """Rahmen ans Gerät schicken und Antworten abholen: {senden_b64: [ToRadio], warten_ms} -> {frames_b64: [FromRadio]}.
+    kunde: wer fragt (mehrere Werkzeuge gleichzeitig am selben Gerät), nur_senden: Antworten holt ein anderer Aufruf ab."""
     v = str(a.get("verbindung") or "wlan")
     frames = [base64.b64decode(f) for f in (a.get("senden_b64") or [])[:300]]
     wait = max(0.0, min(5.0, float(a.get("warten_ms") or 1000) / 1000))
@@ -45034,43 +45077,55 @@ def _tk_raw(a: dict) -> dict:
                 break
             time.sleep(0.15)
         return {"frames_b64": [base64.b64encode(b).decode() for b in out]}
-    key = _tk_raw_key(a)
+    key, kunde = _tk_raw_key(a), str(a.get("kunde") or "jarvis")[:80]
     if a.get("zu"):
-        _tk_raw_close(key=key)
-        return {"frames_b64": []}
-    with _tk_raw_mx:
-        sess = _tk_raw_s.get(key)
-    if sess and getattr(sess["iface"], "_jv_dead", False):
-        _tk_raw_close(key=key)
-        sess = None
-    if not sess:
-        sess = _tk_raw_open(a)
         with _tk_raw_mx:
-            _tk_raw_s[key] = sess
-    sess["t"] = time.time()
+            sess = _tk_raw_s.get(key)
+            if sess:
+                sess["kunden"].pop(kunde, None)
+            leer = bool(sess) and not sess["kunden"]
+        if leer:
+            _tk_raw_close(key=key)
+        return {"frames_b64": []}
+    with _tk_raw_auf:
+        with _tk_raw_mx:
+            sess = _tk_raw_s.get(key)
+        if sess and getattr(sess["iface"], "_jv_dead", False):
+            _tk_raw_close(key=key)
+            sess = None
+        if not sess:
+            sess = _tk_raw_open(a)
+            with _tk_raw_mx:
+                _tk_raw_s[key] = sess
+        with _tk_raw_mx:
+            ich = sess["kunden"].setdefault(kunde, {"q": _collections.deque(maxlen=5000), "ev": threading.Event(), "t": 0.0})
+    sess["t"] = ich["t"] = time.time()
     from meshtastic.protobuf import mesh_pb2  # noqa: PLC0415
     for b in frames:
         tr = mesh_pb2.ToRadio()
         tr.ParseFromString(b)
-        sess["iface"]._sendToRadioImpl(tr)
+        with sess["mx"]:
+            sess["iface"]._sendToRadioImpl(tr)
+    if a.get("nur_senden"):
+        return {"frames_b64": [], "nr": sess["nr"]}
     end = time.time() + wait
     while len(out) < 400:
-        while sess["q"]:
-            out.append(sess["q"].popleft())
+        while ich["q"] and len(out) < 400:
+            out.append(ich["q"].popleft())
         if getattr(sess["iface"], "_jv_dead", False) and not out:
             _tk_raw_close(key=key)
             raise RuntimeError("Verbindung zum Gerät verloren (Kabel gezogen oder Neustart?)")
         if out:
-            if sess["ev"].wait(0.12):
-                sess["ev"].clear()
+            if ich["ev"].wait(0.12):
+                ich["ev"].clear()
                 continue
             break
         rem = end - time.time()
         if rem <= 0:
             break
-        sess["ev"].wait(min(rem, 0.25))
-        sess["ev"].clear()
-    return {"frames_b64": [base64.b64encode(b).decode() for b in out]}
+        ich["ev"].wait(min(rem, 0.25))
+        ich["ev"].clear()
+    return {"frames_b64": [base64.b64encode(b).decode() for b in out], "nr": sess["nr"]}
 
 
 def _esp_backup_dir() -> Path:
@@ -45117,7 +45172,11 @@ def _esp_usb_backup(args: dict) -> dict:
         if p.wait(timeout=60) != 0 or not f.is_file():
             raise RuntimeError("Backup ging nicht (USB-Kabel, Anschluss belegt?). Details im Log.")
         return f"Backup gespeichert: {f.name} ({f.stat().st_size // 1024} KB) in {f.parent}."
-    return _esp_job(f"Backup {args.get('name') or port}", work)
+
+    def gesperrt(log):
+        with _tk_sperre(port):
+            return work(log)
+    return _esp_job(f"Backup {args.get('name') or port}", gesperrt)
 
 
 # ---------- ThinkKira/Meshtastic: Befehle (Port 287) und Einstellungen per WLAN, USB oder Bluetooth ----------
@@ -45221,6 +45280,7 @@ def _tk_http_cmd(host: str, cmds: list[str], wait: float) -> dict:
     return {"antworten": answers, "geraet": meta}
 
 
+@_tk_mit_sperre
 def _tk_cmd(args: dict) -> dict:
     cmds = [str(c)[:200] for c in (args.get("befehle") or ([args["befehl"]] if args.get("befehl") else [])) if str(c).strip()]
     wait = max(1.0, min(30.0, float(args.get("warten") or 3)))
@@ -45289,6 +45349,7 @@ def _tk_set_field(msg, path: list[str], val: str):
     return v
 
 
+@_tk_mit_sperre
 def _tk_cfg(args: dict) -> dict:
     """Meshtastic-Einstellungen eines ThinkKira/Meshtastic-Geräts: lesen | setzen | name | neustart | aus | werkseinstellungen"""
     a = str(args.get("aktion") or "lesen")
@@ -71266,6 +71327,319 @@ def _kn_power(a: dict) -> dict:
     return {"meldung": "Knoten fährt herunter." if what == "poweroff" else "Knoten startet neu (ca. 1 Minute)."}
 
 
+# ----- ThinkKira-Brücke: ein GAT am USB des Knotens im ThinkKira-Programm (PC) und in der App zeigen -----
+# Kleiner eigener Server nur fürs Heimnetz (nicht der HUD-Dienst, der bleibt auf 127.0.0.1). Programm und App finden ihn
+# per mDNS („_thinkkira._tcp“) und koppeln sich einmal mit einem Code, den Jarvis zeigt. Danach reicht er Meshtastic-Rahmen
+# durch und spielt auf Wunsch die neueste Firmware auf. Mehrere Programme gleichzeitig gehen (je ein „kunde“ in _tk_raw).
+_TKB_PORT = 8287
+_TKB_USB = {"239A:8029": "gat", "239A:0029": "gat", "239A:802A": "gat", "239A:002A": "gat"}  # M5/SX folgen (Sven 24.12.2026: erst GAT)
+_TKB_DATEI = Path.home() / ".openjarvis" / "thinkkira-bruecke.json"
+_tkb_mx = threading.Lock()
+_tkb_code = {"code": "", "bis": 0.0, "falsch": 0}
+_tkb_geraete: dict[str, dict] = {}  # Chip-Nummer -> {id, modell, name, version, port}
+_tkb_ports: dict[tuple, dict] = {}  # (Anschluss, USB-Seriennummer) -> {id, naechste}
+_tkb_sitz: dict[str, tuple] = {}  # Sitzung eines Programms -> (Nummer der USB-Verbindung, zuletzt)
+_tkb_jobs: dict[str, str] = {}  # Chip-Nummer -> letzter Update-Auftrag
+_tkb_fertig: set[str] = set()  # beendete Aufträge, nach denen schon neu gefragt wurde (neue Version)
+
+
+def _tkb_kunden() -> list[dict]:
+    try:
+        return list(_json.loads(_TKB_DATEI.read_text(encoding="utf-8")).get("kunden") or [])
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def _tkb_kunden_speichern(l: list[dict]) -> None:
+    _TKB_DATEI.parent.mkdir(parents=True, exist_ok=True)
+    neu = _TKB_DATEI.with_suffix(".neu")
+    neu.write_text(_json.dumps({"kunden": l[-30:]}), encoding="utf-8")
+    try:
+        neu.chmod(0o600)
+    except OSError:
+        pass
+    neu.replace(_TKB_DATEI)
+
+
+def _tkb_hash(token: str) -> str:
+    return _hashlib.sha256(token.encode()).hexdigest()
+
+
+def _tkb_koppeln(code: str, name: str) -> str:
+    """Code prüfen und einen eigenen Schlüssel für dieses Programm ausgeben. Fünf falsche Versuche machen den Code ungültig."""
+    with _tkb_mx:
+        if not _tkb_code["code"] or time.time() > _tkb_code["bis"]:
+            raise PermissionError("Der Code ist abgelaufen. In Jarvis einen neuen zeigen lassen.")
+        if not _secrets.compare_digest(_tkb_code["code"].encode(), str(code).encode()):
+            _tkb_code["falsch"] += 1
+            if _tkb_code["falsch"] >= 5:
+                _tkb_code["code"] = ""
+                raise PermissionError("Zu oft falsch. In Jarvis einen neuen Code zeigen lassen.")
+            raise PermissionError("Der Code stimmt nicht.")
+        _tkb_code["code"] = ""  # gilt nur für ein Programm
+        token = _secrets.token_urlsafe(32)
+        _tkb_kunden_speichern(_tkb_kunden() + [{"id": _secrets.token_hex(5), "name": (str(name).strip() or "ThinkKira")[:40],
+                                                "hash": _tkb_hash(token), "t": time.time(), "zuletzt": time.time()}])
+        return token
+
+
+def _tkb_kunde(token: str) -> dict | None:
+    if not token:
+        return None
+    h = _tkb_hash(token)
+    with _tkb_mx:
+        l = _tkb_kunden()
+        k = next((k for k in l if _secrets.compare_digest(str(k.get("hash") or ""), h)), None)
+        if k and time.time() - float(k.get("zuletzt") or 0) > 600:
+            k["zuletzt"] = time.time()
+            _tkb_kunden_speichern(l)
+        return k
+
+
+def _tkb_verwalten(a: dict) -> dict:
+    """Vom Fenster „Jarvis-Knoten“: stand | code | loesen (kunde)."""
+    was = str(a.get("aktion") or "stand")
+    if was == "code":
+        with _tkb_mx:
+            _tkb_code.update(code=f"{_secrets.randbelow(10 ** 6):06d}", bis=time.time() + 600, falsch=0)
+    elif was == "loesen":
+        with _tkb_mx:
+            _tkb_kunden_speichern([k for k in _tkb_kunden() if k.get("id") != str(a.get("kunde") or "")])
+    return {"geraete": [_tkb_zeigen(g) for g in list(_tkb_geraete.values())], "code": _tkb_code["code"] if time.time() < _tkb_code["bis"] else "",
+            "kunden": [{k: x.get(k) for k in ("id", "name", "zuletzt")} for x in _tkb_kunden()]}
+
+
+def _tkb_zeigen(g: dict) -> dict:
+    return {k: g.get(k, "") for k in ("id", "modell", "name", "kurz", "version")}
+
+
+def _tkb_suchen() -> None:
+    """Angesteckte ThinkKira-Geräte erkennen. Jeden Anschluss nur einmal fragen, bis er neu angesteckt wird."""
+    if _tk_belegt:
+        return  # gerade läuft ein Update: Anschlüsse wechseln, nichts anfassen
+    fertig = {k for k, j in list(_esp_pc_jobs.items()) if j["fertig"]}
+    if fertig - _tkb_fertig:
+        _tkb_ports.clear()  # nach jedem Update/jeder Sicherung neu fragen, sonst bliebe die alte Version stehen
+    _tkb_fertig.clear()
+    _tkb_fertig.update(fertig)
+    da = {}
+    for p in _esp_usb_ports():
+        modell = _TKB_USB.get(f"{p['vid']}:{p['pid']}".upper())
+        if modell:
+            da[(p["port"], p.get("seriennr") or "")] = modell
+    for k in [k for k in _tkb_ports if k not in da]:
+        weg = _tkb_ports.pop(k)
+        if (_tkb_geraete.get(weg.get("id") or "") or {}).get("port") == k[0]:
+            _tkb_geraete.pop(weg["id"], None)
+    for k, modell in da.items():
+        st = _tkb_ports.setdefault(k, {"id": "", "naechste": 0.0, "mal": 0})
+        if st["id"] or time.time() < st["naechste"]:
+            continue
+        st["mal"] += 1
+        st["naechste"] = time.time() + min(300, 10 * st["mal"])
+        try:
+            r = _tk_cmd({"verbindung": "usb", "port": k[0], "befehle": ["get"], "warten": 3})
+        except Exception as exc:  # noqa: BLE001 - startet gerade oder anderes nRF52-Gerät
+            print(f"[thinkkira-bruecke] {k[0]} antwortet nicht: {str(exc)[:120]}", flush=True)
+            continue
+        g = r.get("geraet") or {}
+        if not g.get("chip_id"):
+            continue
+        m = next((x.split("|") for x in r.get("antworten") or [] if x.startswith("m|")), [])
+        st["id"] = g["chip_id"]
+        _tkb_geraete[g["chip_id"]] = {"id": g["chip_id"], "modell": modell, "name": g.get("name") or TK_MODELS[modell]["name"],
+                                      "kurz": g.get("kurz") or "", "version": m[2] if len(m) > 2 else "", "port": k[0]}
+        print(f"[thinkkira-bruecke] {g.get('name')} an {k[0]} erkannt", flush=True)
+
+
+def _tkb_raw(g: dict, kunde: str, sitzung: str, **kw) -> dict:
+    """Wie _tk_raw. Wurde die USB-Verbindung inzwischen neu aufgebaut (Update, Abfrage durch Jarvis, Kabel), kennt das Gerät
+    diese Sitzung nicht mehr: ConnectionResetError, das Programm verbindet sich dann neu."""
+    sid = f"{kunde}:{g['id']}:{sitzung}"
+    a = {"verbindung": "usb", "port": g["port"], "kunde": "bruecke:" + sid, **kw}
+    alt = _tkb_sitz.get(sid)
+    if alt:
+        with _tk_raw_mx:
+            sess = _tk_raw_s.get(_tk_raw_key(a))
+            weiter = sess and sess["nr"] == alt[0] and a["kunde"] in sess["kunden"]
+        if not weiter:
+            _tkb_sitz.pop(sid, None)
+            raise ConnectionResetError("Verbindung neu aufbauen")
+    r = _tk_raw(a)
+    if kw.get("zu"):
+        _tkb_sitz.pop(sid, None)
+    else:
+        if alt and r["nr"] != alt[0]:
+            _tkb_sitz.pop(sid, None)
+            raise ConnectionResetError("Verbindung neu aufbauen")
+        _tkb_sitz[sid] = (r["nr"], time.time())
+        for k in [k for k, v in list(_tkb_sitz.items()) if time.time() - v[1] > 120]:
+            _tkb_sitz.pop(k, None)
+    return r
+
+
+def _tkb_update(g: dict) -> dict:
+    alt = _esp_pc_jobs.get(_tkb_jobs.get(g["id"], ""))
+    if alt and not alt["fertig"]:
+        return {"job": alt["id"]}  # läuft schon (PC und Handy gleichzeitig getippt)
+    m = TK_MODELS[g["modell"]]
+    r = _esp_usb_flash({"url": f"https://github.com/{m['repo']}/releases/latest/download/{m['uf2']}", "format": "uf2", "port": g["port"],
+                        "name": g["name"], "modell": g["modell"], "chip_id": g["id"]})
+    _tkb_jobs[g["id"]] = r["job"]
+    return {"job": r["job"]}
+
+
+def _tkb_antwort(methode: str, pfad: str, token: str, body: dict) -> tuple[int, dict]:
+    teile = [t for t in pfad.split("?")[0].split("/") if t]
+    if teile[:1] != ["tk"]:
+        return 404, {"fehler": "Gibt es nicht"}
+    was = teile[1] if len(teile) > 1 else ""
+    if methode == "GET" and was == "info":
+        return 200, {"art": "thinkkira-bruecke", "version": 1, "id": _tkb_id(), "name": _socket.gethostname(),
+                     "modelle": sorted({g["modell"] for g in list(_tkb_geraete.values())})}
+    if methode == "POST" and was == "koppeln":
+        try:
+            return 200, {"token": _tkb_koppeln(str(body.get("code") or ""), str(body.get("name") or "")), "id": _tkb_id()}
+        except PermissionError as exc:
+            return 403, {"fehler": str(exc)}
+    k = _tkb_kunde(token)
+    if not k:
+        return 401, {"fehler": "Nicht gekoppelt"}
+    if methode == "GET" and was == "geraete":
+        return 200, {"geraete": [_tkb_zeigen(g) for g in list(_tkb_geraete.values())]}
+    if methode == "GET" and was == "job" and len(teile) == 3:
+        j = _esp_pc_jobs.get(teile[2])
+        if not j or teile[2] not in _tkb_jobs.values():
+            return 404, {"fehler": "Kein solcher Auftrag"}
+        return 200, {x: j[x] for x in ("fertig", "ok", "prozent", "meldung")} | {"schritt": (j["log"].strip().splitlines() or [""])[-1][:200]}
+    if methode == "POST" and was == "g" and len(teile) == 4:
+        g = _tkb_geraete.get(teile[2])
+        if not g:
+            return 404, {"fehler": "Das Gerät steckt gerade nicht an der Brücke."}
+        if teile[3] == "update":
+            return 200, _tkb_update(g)
+        sitzung = _re.sub(r"[^A-Za-z0-9]", "", str(body.get("sitzung") or ""))[:40]
+        if teile[3] not in ("senden", "lesen", "zu") or not sitzung:
+            return 404, {"fehler": "Gibt es nicht"}
+        try:
+            if teile[3] == "zu":
+                return 200, _tkb_raw(g, k["id"], sitzung, zu=True)
+            if teile[3] == "senden":
+                return 200, _tkb_raw(g, k["id"], sitzung, senden_b64=[str(x) for x in (body.get("rahmen") or [])][:50], nur_senden=True)
+            return 200, {"rahmen": _tkb_raw(g, k["id"], sitzung, warten_ms=2500)["frames_b64"]}
+        except ConnectionResetError as exc:
+            return 410, {"fehler": str(exc)}
+        except Exception as exc:  # noqa: BLE001
+            return 503, {"fehler": str(exc)[:200]}
+    return 404, {"fehler": "Gibt es nicht"}
+
+
+def _tkb_id() -> str:
+    try:
+        return (Path.home() / ".openjarvis" / "knoten-id").read_text(encoding="ascii").strip()[:64]
+    except OSError:
+        return "knoten"
+
+
+def _tkb_server(port: int = _TKB_PORT, host: str = "0.0.0.0"):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: PLC0415
+
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = 60
+
+        def log_message(self, *a):
+            pass
+
+        def _raus(self, code: int, d: dict | None):
+            b = _json.dumps(d).encode() if d is not None else b""
+            self.send_response(code)
+            # Zugriff schützt der Schlüssel, keine Cookies: die Oberfläche läuft unter file:// (PC) bzw. https://localhost (App)
+            for n, v in (("Access-Control-Allow-Origin", "*"), ("Access-Control-Allow-Headers", "Authorization, Content-Type"),
+                         ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"), ("Access-Control-Allow-Private-Network", "true"),
+                         ("Access-Control-Max-Age", "600"), ("Cache-Control", "no-store"), ("Content-Type", "application/json"),
+                         ("Content-Length", str(len(b)))):
+                self.send_header(n, v)
+            self.end_headers()
+            self.wfile.write(b)
+
+        def _los(self, methode: str):
+            try:
+                ip = _ipaddress.ip_address(self.client_address[0].split("%")[0])
+                n = int(self.headers.get("Content-Length") or 0)
+                if n < 0 or n > 200_000 or not (ip.is_private or ip.is_link_local or ip.is_loopback):
+                    self.close_connection = True
+                    return self._raus(403, {"fehler": "Nur im Heimnetz"})
+                roh = self.rfile.read(n) if n else b""
+                try:
+                    body = _json.loads(roh) if roh else {}
+                except ValueError:
+                    body = {}
+                h = self.headers.get("Authorization") or ""
+                self._raus(*_tkb_antwort(methode, self.path, h[7:] if h.startswith("Bearer ") else "", body if isinstance(body, dict) else {}))
+            except (BrokenPipeError, ConnectionError, TimeoutError):
+                self.close_connection = True
+            except Exception as exc:  # noqa: BLE001
+                print(f"[thinkkira-bruecke] {methode} {self.path[:60]}: {str(exc)[:160]}", flush=True)
+                self.close_connection = True
+                self._raus(500, {"fehler": "Fehler in der Brücke"})
+
+        def do_OPTIONS(self):
+            self._raus(204, None)
+
+        def do_GET(self):
+            self._los("GET")
+
+        def do_POST(self):
+            self._los("POST")
+
+    ThreadingHTTPServer.daemon_threads = True
+    return ThreadingHTTPServer((host, port), H)
+
+
+def _tkb_mdns() -> None:
+    """Im WLAN bekannt machen: avahi liest den Ordner selbst neu ein."""
+    ziel = Path("/etc/avahi/services/thinkkira-bruecke.service")
+    text = ('<?xml version="1.0" standalone="no"?><!DOCTYPE service-group SYSTEM "avahi-service.dtd">\n<service-group>'
+            '<name replace-wildcards="yes">ThinkKira-Bruecke %h</name><service><type>_thinkkira._tcp</type>'
+            f"<port>{_TKB_PORT}</port><txt-record>bruecke=1</txt-record></service></service-group>\n")
+    try:
+        if not ziel.parent.is_dir() or (ziel.is_file() and ziel.read_text(encoding="utf-8") == text):
+            return
+    except OSError:
+        pass
+    f = Path(_tempfile.mkdtemp(prefix="jarvis-avahi-")) / ziel.name
+    f.write_text(text, encoding="utf-8")
+    rc, out = _kn_run(["install", "-m", "644", str(f), str(ziel)], 20, sudo=True)
+    _shutil.rmtree(f.parent, ignore_errors=True)
+    if rc:
+        print(f"[thinkkira-bruecke] mDNS nicht eingerichtet: {out[:160]}", flush=True)
+
+
+def _tkb_lauf() -> None:
+    _tkb_mdns()
+    while True:  # nach einem Update hält der alte Dienst den Port noch kurz
+        try:
+            srv = _tkb_server()
+            break
+        except OSError as exc:
+            print(f"[thinkkira-bruecke] Port {_TKB_PORT} belegt ({exc}), neuer Versuch", flush=True)
+            time.sleep(10)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    while True:
+        try:
+            _tkb_suchen()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[thinkkira-bruecke] Suche: {str(exc)[:160]}", flush=True)
+        time.sleep(4)
+
+
+@app.on_event("startup")
+async def _tkb_start() -> None:
+    if IS_PC and os.name != "nt" and os.environ.get("JARVIS_HEADLESS") == "1":
+        threading.Thread(target=_tkb_lauf, daemon=True).start()
+
+
 _kn_prev_pc_do = _pc_do
 
 
@@ -71275,7 +71649,8 @@ def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - Jarvis-Knoten: Syst
     if os.name == "nt":
         return {"fehler": "Das geht nur an einem Jarvis-Knoten (Linux)."}
     fn = {"knoten_info": lambda a: _kn_info(), "knoten_usb": lambda a: _kn_usb(), "knoten_wlan": _kn_wlan, "knoten_bluetooth": lambda a: _kn_bt(),
-          "knoten_gpio": _kn_gpio, "knoten_befehl": _kn_befehl, "knoten_strom": _kn_power}.get(action)
+          "knoten_gpio": _kn_gpio, "knoten_befehl": _kn_befehl, "knoten_strom": _kn_power,
+          "knoten_thinkkira": _tkb_verwalten}.get(action)
     if not fn:
         return {"fehler": f"Unbekannte Knoten-Aktion {action}"}
     try:
@@ -71378,6 +71753,13 @@ async def _t_knoten_befehl(a, ctx):
     return {"meldung": f"{x['name']} (Code {r.get('code')}):\n{out[-3000:] or '(keine Ausgabe)'}"}
 
 
+@_tool("knoten_thinkkira_code", "Code zeigen, mit dem das ThinkKira-Programm (PC) oder die ThinkKira-App (Handy) sich einmal mit der Pi-Brücke koppelt",
+       {"knoten": _KN_ARG}, "normal", group=_KNG)
+async def _t_knoten_tk_code(a, ctx):
+    x, r = await knoten_call(a.get("knoten") or "", "knoten_thinkkira", {"aktion": "code"}, 30)
+    return {"meldung": f"Der Code für die ThinkKira-Brücke „{x['name']}“ ist {' '.join(r['code'])}. Er gilt 10 Minuten."}
+
+
 @_tool("knoten_fenster", "Fenster „Jarvis-Knoten“ öffnen (Verwaltung der Knoten: Zustand, USB, WLAN, Bluetooth, GPIO, Befehl, Knoten hinzufügen)",
        {}, "lesen", group=_KNG)
 async def _t_knoten_fenster(a, ctx):
@@ -71433,7 +71815,8 @@ async def knoten_action(request: Request):
                 "wlan": ("knoten_wlan", {"aktion": d.get("unter") or "status", "ssid": d.get("ssid") or "", "passwort": d.get("passwort") or ""}, 90),
                 "bluetooth": ("knoten_bluetooth", {}, 60), "gpio": ("knoten_gpio", {"pin": d.get("pin"), "wert": d.get("wert")}, 30),
                 "befehl": ("knoten_befehl", {"befehl": d.get("befehl") or "", "timeout": 120}, 150),
-                "strom": ("knoten_strom", {"aktion": d.get("unter") or "neustart"}, 30)}
+                "strom": ("knoten_strom", {"aktion": d.get("unter") or "neustart"}, 30),
+                "thinkkira": ("knoten_thinkkira", {"aktion": d.get("unter") or "stand", "kunde": d.get("kunde") or ""}, 30)}
         if a not in acts:
             return JSONResponse({"fehler": "Unbekannte Aktion"})
         action, args, t = acts[a]
