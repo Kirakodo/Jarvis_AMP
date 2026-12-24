@@ -31452,7 +31452,8 @@ const SIMS = (() => {
     gegessen: ["Gegessen", "#ffcc80"], pflege: ["Pflege", "#9ccc65"], licht: ["Licht", "#ffe082"], tv: ["Fernseher", "#80cbc4"], marken: ["Klebeband", "#eceff1"], ruft: ["Ruft dich", "#ffb547"],
     wort: ["Neues Wort", "#7cf29a"], wetter: ["Wetter", "#90caf9"], tier: ["Haustier", "#ffcc80"], gast: ["Besuch", "#f48fb1"], kleidung: ["Kleidung", "#ce93d8"], fest: ["Fest", "#ffd54f"], geschenk: ["Geschenk", "#f06292"],
     spiel: ["Spiel", "#4dd0e1"], brief: ["Brief", "#fff59d"], foto: ["Foto", "#eceff1"], koennen: ["Können", "#aed581"], ziel: ["Lebensziel", "#ffca28"], bild: ["Zeichnung", "#ffab91"], tagebuch: ["Tagebuch", "#bcaaa4"],
-    traum: ["Traum", "#b39ddb"], ereignis: ["Überraschung", "#ffb74d"], krank: ["Krank", "#ff8a80"], gesund: ["Gesund", "#a5d6a7"], erfolg: ["Erfolg", "#ffd740"] };
+    traum: ["Traum", "#b39ddb"], ereignis: ["Überraschung", "#ffb74d"], krank: ["Krank", "#ff8a80"], gesund: ["Gesund", "#a5d6a7"], erfolg: ["Erfolg", "#ffd740"],
+    entdeckt: ["Entdeckt", "#7cf29a"], umgelernt: ["Umgelernt", "#ffb547"], eingriff: ["Eingriff von dir", "#ff8a65"], tor: ["Tor", "#ff8a65"] };
   /* Gott-Modus: was man von oben tun kann (Server: sim_gott). ding = braucht ein angetipptes Ding */
   const GOTT_WELT = [["blitz", "⚡", "Blitz"], ["loeschen", "💧", "Feuer löschen"], ["regen", "🌧", "Regen"], ["unwetter", "⛈", "Unwetter"], ["tier", "🐺", "Wildes Tier"],
     ["erdbeben", "🌋", "Erdbeben"], ["wachsen", "🌱", "Pflanzen reif"]];
@@ -31539,6 +31540,17 @@ const SIMS = (() => {
     ctx.beginPath(); ctx.roundRect(bx, by, w, h, 8); ctx.fill(); ctx.stroke();
     ctx.beginPath(); ctx.arc(x, by + h + 5, 3, 0, 7); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.arc(x + 2, by + h + 11, 1.8, 0, 7); ctx.fill();
     ctx.fillStyle = "#e9f6ff"; ctx.textBaseline = "top"; lines.forEach((l, i) => ctx.fillText(l, bx + 7, by + 5 + i * lh));
+  }
+  /* Lern-Simulation: was beim Versuch passiert ist, direkt am Ding (erst, wenn die KI da ist). ✓ = so vorhergesagt */
+  const WIRK_FARBE = { "es leuchtet": "#fff59d", "es wird warm": "#ff8a65", "es klingt": "#80deea", "es schwebt": "#b39ddb", "es wächst": "#a5d97a", "es wird unsichtbar": "#cfd8dc", "das Tor geht auf": "#ffb74d" };
+  function ergebnisZ(ctx, W, st, ort, cw, k, small) {
+    const e = st.e, v = e && e.versuch; if (!v || st.walk) return;
+    const d = W.dinge.find(x => x.id === e.objekt); if (!d) return; const [x, y] = ort(d), nix = v.r === "nichts", col = WIRK_FARBE[v.r] || "#9be7ff";
+    if (!nix) { const r = Math.max(16, k * 2.2) * (1 + .12 * Math.sin(performance.now() / 260)), g = ctx.createRadialGradient(x, y, 2, x, y, r); g.addColorStop(0, col + "cc"); g.addColorStop(1, col + "00"); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); }
+    if (small) return;
+    const txt = `${v.ok ? "✓" : "!"} ${v.r}`; ctx.font = "600 12px system-ui, sans-serif"; const w = ctx.measureText(txt).width + 16, bx = Math.max(4, Math.min(cw - w - 4, x - w / 2)), by = y + Math.max(12, k * 1.3);
+    ctx.fillStyle = "rgba(4,12,22,.92)"; ctx.strokeStyle = v.ok ? "#7cf29a" : "#ffb547"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.roundRect(bx, by, w, 21, 10); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(txt, bx + 8, by + 11);
   }
   function banner(ctx, cw, st) {
     const n = st.note; if (!n) return;
@@ -31832,6 +31844,7 @@ const SIMS = (() => {
     if (e && !st.walk && !st.tot && !o.nofig && ARBEIT.has(e.aktion)) { const d = Wd.dinge.find(x => x.id === e.objekt);
       const p = d ? [X(d.x + d.b / 2), side ? Y((d.z || 0) + (d.hoehe || 1) * .6) : Y(d.y + d.t / 2)] : head; wirkung(ctx, p[0], p[1], e.aktion, Math.max(12, k * 1.1), d && d.farbe); }
     if (!o.nofig && !o.editor) pflegeZ(ctx, cv, cw, ch, L, st, o, Wd, head, PP, k, small, view, (b, k2) => { const [x, y] = PP(b.p); if (b.art === "tier") tierZ(ctx, x, side ? y - k2 * .5 : y, k2, b.bild, b.name, small); else { const top = fig(b.p, "#ffd166", Math.max(4, k * .32), false); if (!small) schild(ctx, b.name, top[0], top[1] - 10, true); } });
+    if (!o.nofig) ergebnisZ(ctx, Wd, st, d => [X(d.x + d.b / 2), side ? Y((d.z || 0) + (d.hoehe || 1) / 2) : Y(d.y + d.t / 2)], cw, k, small);
     if (!o.nofig && o.bubble !== false && o.gedanken !== false && e && e.gedanke && !st.walk && !st.tot && !weg && !(e.laut || schlaeft(st))) bubble(ctx, head[0], head[1] - 4, e.gedanke, cw, small, st.note ? 36 : 4);
     if (!o.nofig && !o.editor) { lageZ(ctx, Wd, 8, 24); cv._griff(); }
     if (!small) { const t = `${WW} × ${HH} · ${side ? "VON DER SEITE" : Wd.art === "raum" ? "3D-WELT VON OBEN" : "VON OBEN"}${Z > 1.05 ? ` · ${Z.toFixed(1).replace(".0", "")}×` : ""}`; ctx.font = "600 10px ui-monospace, monospace"; ctx.fillStyle = "#5fe1ff";
@@ -32448,6 +32461,7 @@ const SIMS = (() => {
     gottFx(ctx, cw, ch, st, p => { const g = P(...P3(p)); return [g[0], g[1]]; });
     scan(ctx, cw, ch);
     if (!o.nofig && !o.editor) { const PG = p => { const g = P(...P3(p)); return [g[0], g[1]]; }; pflegeZ(ctx, cv, cw, ch, L, st, o, Wd, head || PG(st.pos), PG, k, small, view, null); lageZ(ctx, Wd, 8, 8); }
+    if (!o.nofig) ergebnisZ(ctx, Wd, st, d => { const g = P(d.x + d.b / 2, d.y + d.t / 2, (d.z || 0) + (d.hoehe || 1) / 2); return [g[0], g[1]]; }, cw, k, small);
     if (o.bubble !== false && o.gedanken !== false && e && e.gedanke && !st.walk && head && !st.tot && !e.laut && !schlaeft(st)) bubble(ctx, head[0], head[1] - 4, e.gedanke, cw, small, st.note ? 36 : 4);
     if (!o.nofig && !o.editor) cv._griff();
     banner(ctx, cw, st);
@@ -32495,6 +32509,45 @@ const SIMS = (() => {
     griff(ctx, cv, cw, ch, L, st, o.sid, ich.F.versteckt ? null : ich.kopf, p => R.view.pj(...P3(p)), 26);
   }
 
+  /* ---------- Lern-Simulation: Lernkurve, Regel-Baukasten ---------- */
+  const LF = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];      // feste Reihenfolge je KI
+  const hirnTxt = c => (c.lern || {}).hirn === "null" ? "Von null" : (c.modell || (S.d || {}).standard_modell || "Sprachmodell");
+  const RN = { "": "immer", tag: "nur am Tag", nacht: "nur nachts" };
+  /* Linien [{n, f, p: [[versuch, wert]], strich}] über Versuche. marken [{v, text}] = Eingriffe. Mit Fadenkreuz und Werten beim Darüberfahren/Antippen */
+  function kurve(el, o) {
+    const w = Math.max(240, Math.round(el.clientWidth || 340)), h = o.h || 150, max = Math.max(1, o.max || 1), xm = Math.max(10, ...o.serien.flatMap(s => s.p.map(p => p[0]))), key = JSON.stringify([w, o]); if (el._k === key) return; el._k = key;
+    const e = o.einheit || "", l = e ? 46 : 30, r = 12, ob = (o.marken || []).length ? 20 : 8, un = 22, X = v => l + (w - l - r) * v / xm, Y = v => ob + (h - ob - un) * (1 - v / max);
+    const pfad = p => p.map((q, i) => i ? `H${X(q[0]).toFixed(1)}V${Y(q[1]).toFixed(1)}` : `M${X(q[0]).toFixed(1)} ${Y(q[1]).toFixed(1)}`).join("") + (p.length ? `H${X(xm)}` : "");
+    const st = max <= 5 ? 1 : max <= 12 ? Math.ceil(max / 4) : max / 4, yt = []; for (let y = 0; y < max - st * .4; y += st) yt.push(Math.round(y)); yt.push(max);
+    el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${E(o.titel || "Lernkurve")}">
+      ${yt.map(y => `<line class="g" x1="${l}" x2="${w - r}" y1="${Y(y)}" y2="${Y(y)}"/><text x="${l - 5}" y="${Y(y) + 3.5}" text-anchor="end">${y}${e}</text>`).join("")}
+      <text x="${l}" y="${h - 6}">0</text><text x="${w - r}" y="${h - 6}" text-anchor="end">${xm} Versuche</text>
+      ${(o.marken || []).map((m, i) => `<line class="m" x1="${X(Math.min(xm, m.v))}" x2="${X(Math.min(xm, m.v))}" y1="${ob - 4}" y2="${h - un}"/><text class="mt" x="${X(Math.min(xm, m.v))}" y="${ob - 8}" text-anchor="middle">${i + 1}</text>`).join("")}
+      ${o.serien.map(s => `<path d="${pfad(s.p)}" fill="none" stroke="${s.f}" stroke-width="2" stroke-linejoin="round"${s.strich ? ' stroke-dasharray="5 4"' : ""}/>`).join("")}
+      <line class="x" y1="${ob}" y2="${h - un}" hidden/></svg><div class="smk-t" hidden></div>
+      ${o.legende === false ? "" : `<div class="smk-l">${o.serien.map(s => `<span><i style="border-top:2px ${s.strich ? "dashed" : "solid"} ${s.f}"></i>${E(s.n)}${s.p.length ? ` <b>${s.p[s.p.length - 1][1]}${e}</b>` : ""}</span>`).join("")}</div>`}`;
+    el._o = { o, X, xm, l, w, r, e };
+    if (el._an) return; el._an = 1;
+    const weg = () => { const x = el.querySelector(".x"), t = el.querySelector(".smk-t"); if (x) x.setAttribute("hidden", ""); if (t) t.hidden = true; };
+    el.addEventListener("pointermove", ev => { const q = el._o, svg = el.querySelector("svg"), t = el.querySelector(".smk-t"), x = el.querySelector(".x"); if (!q || !svg) return; const b = svg.getBoundingClientRect(), v = Math.max(0, Math.min(q.xm, Math.round((ev.clientX - b.left - q.l) / (q.w - q.l - q.r) * q.xm)));
+      if (ev.clientY > b.bottom) return weg(); const wert = p => { let y = null; for (const z of p) { if (z[0] > v) break; y = z[1]; } return y; }, m = (q.o.marken || []).filter(m => Math.abs(m.v - v) <= q.xm * .02);
+      x.removeAttribute("hidden"); x.setAttribute("x1", q.X(v)); x.setAttribute("x2", q.X(v)); t.hidden = false;
+      t.innerHTML = `<b>Versuch ${v}</b>${q.o.serien.map(s => `<span><i style="background:${s.f}"></i>${E(s.n)}: ${wert(s.p) ?? "–"}${wert(s.p) == null ? "" : q.e}</span>`).join("")}${m.map(z => `<span>✋ ${E(z.text)}</span>`).join("")}`;
+      t.style.left = Math.max(0, Math.min(q.w - t.offsetWidth, q.X(v) + (q.X(v) > q.w / 2 ? -t.offsetWidth - 8 : 8))) + "px"; });
+    el.addEventListener("pointerleave", weg);
+  }
+  const mini = (lk, w = 90, h = 24) => { const p = lk.kurve || [], xm = Math.max(1, ...p.map(q => q[0])), m = Math.max(1, lk.regeln), pf = i => p.map((q, n) => `${n ? "L" : "M"}${(q[0] / xm * (w - 4) + 2).toFixed(1)} ${(h - 3 - (h - 6) * q[i] / m).toFixed(1)}`).join("");
+    return p.length > 1 ? `<svg class="smk-m" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><path d="${pf(3)}" stroke="#8a94a6" stroke-dasharray="3 3"/><path d="${pf(2)}" stroke="var(--accent)"/></svg>` : ""; };
+  /* Regel zusammenklicken: Ding (+ Ding) -> Wirkung, wann. regelSatz liest die Felder als Satz, den der Server versteht */
+  function regelBau(dinge, tor, knopf) {
+    const d = Object.fromEntries(dinge.map(n => [n, n])), w = ((S.d || {}).wirkungen || ["das Tor geht auf", "es leuchtet", "es wird warm", "es klingt", "es schwebt", "es wächst", "es wird unsichtbar"]).filter(x => tor || !/Tor/.test(x));
+    return `<div class="rbau"><select data-rb="a" aria-label="Erstes Ding">${opts(d, dinge[0])}</select><select data-rb="b" aria-label="Zweites Ding">${opts({ "": "allein", ...Object.fromEntries(dinge.map(n => [n, "+ " + n])) }, "")}</select>
+      <select data-rb="r" aria-label="Was passiert">${opts(Object.fromEntries(w.map(x => [x, x])), w[tor ? 1 : 0])}</select><select data-rb="n" aria-label="Wann">${opts(RN, "")}</select>${knopf}</div>`;
+  }
+  const regelSatz = box => { const g = k => box.querySelector(`[data-rb="${k}"]`).value, a = g("a"), b = g("b"); return `${a}${b && b !== a ? " und " + b : ""}: ${g("r")}${g("n") ? ` (${RN[g("n")]})` : ""}`; };
+  const hirnOpts = () => { const D = S.d || {}; return { null: "Von null (Neugier, kein Sprachmodell)", "ki:": `Sprachmodell: ${D.standard_modell || "Standard"}`, ...Object.fromEntries((D.modelle_lokal || []).filter(m => m !== D.standard_modell).map(m => ["ki:" + m, "Sprachmodell: " + m])) }; };
+  const hirnCfg = v => String(v || "null") === "null" ? { gehirn: "null", modell: "" } : { gehirn: "ki", modell: String(v).slice(3) };
+
   /* ---------- Fenster je Simulation ---------- */
   function win(W, body, d) {
     d.ansicht = d.ansicht || "2d"; d.speed = d.speed || 60;
@@ -32504,6 +32557,7 @@ const SIMS = (() => {
         <span class="smw-seg" data-g="modus"><button data-v="live">Live</button><button data-v="zr">Zeitraffer</button></span>
         <span class="smw-st"></span><span class="sp"></span>
         <span class="smw-tog"><button class="smw-b" data-t="waerme" title="Wärmekarte: wo die KI viel Zeit verbringt (an/aus)">Wärme</button><button class="smw-b" data-t="weg" title="Laufweg mit Uhrzeiten (an/aus)">Weg</button></span>
+        <button class="smw-b smw-lb" data-s="lern" hidden title="Was sie lernt: Versuch, Lernkurve, Notizbuch, Eingreifen">🧠<span class="smw-lt"> Lernen</span></button>
         <button class="smw-b smw-pb" data-s="pflege" title="Pflegen: anbieten, deuten, geben, Licht, Fernseher, mitspielen">🖐<span class="smw-lt"> Pflegen</span></button>
         <button class="smw-b smw-gb" data-s="gott" title="Gott-Modus: von oben eingreifen (wegnehmen, anzünden, Blitz, Regen, schenken …) und Rucksack bearbeiten">⚡<span class="smw-lt"> Gott</span></button>
         <button class="smw-b" data-s="pause" title="Pausieren / weiter">⏸</button><button class="smw-b" data-s="main" title="In der Monitorwand groß in die Mitte">Groß</button>
@@ -32511,7 +32565,9 @@ const SIMS = (() => {
       <div class="smw-stage"><canvas class="smw-cv"></canvas><div class="smw-log" hidden></div><div class="smw-wait">Lädt Protokoll …</div>
         <div class="smw-zoom"><button class="smw-b" data-z="in" title="Hineinzoomen (Mausrad, zwei Finger)">+</button><button class="smw-b" data-z="out" title="Herauszoomen">−</button>
           <button class="smw-b" data-z="folgen" title="Der KI folgen: Bild bleibt auf ihr, auch beim Zoomen">◎</button><button class="smw-b" data-z="reset" title="Ganze Welt zeigen">⟲</button></div>
-        <div class="smw-pick" hidden></div><div class="smw-ziel" hidden></div><div class="smw-gott" hidden></div><div class="smw-zei" hidden></div><div class="smw-gott smw-ph" hidden></div></div>
+        <div class="smw-pick" hidden></div><div class="smw-ziel" hidden></div><div class="smw-gott" hidden></div><div class="smw-zei" hidden></div><div class="smw-gott smw-ph" hidden></div><div class="smw-lk" hidden></div></div>
+      <div class="smw-lern" hidden><div class="smw-lh"><span class="smw-seg">${[["jetzt", "Lernt gerade"], ["buch", "Notizbuch"], ["ein", "Eingreifen"]].map(([k, n]) => `<button data-lt="${k}">${n}</button>`).join("")}</span></div>
+        <div data-lp="jetzt"><div class="sml-j"></div><div class="sml-z"></div><div class="smk sml-k"></div><div class="sml-m"></div></div><div data-lp="buch" hidden></div><div data-lp="ein" hidden></div></div>
       <div class="smw-info"></div>
       <div class="smw-zr" hidden><button class="smw-b" data-s="play" title="Abspielen / anhalten">▶</button>
         <select class="smw-speed" title="Geschwindigkeit">${SPEEDS.map(([v, n]) => `<option value="${v}"${v === d.speed ? " selected" : ""}>${n}</option>`).join("")}</select>
@@ -32529,7 +32585,8 @@ const SIMS = (() => {
     }
     async function loadCard() {
       try { const c = await (await fetch(`/j/sim/${d.sid}`, { cache: "no-store" })).json(); if (c.fehler) return; V.card = c; V.ct = performance.now(); if (!L.welt) L.welt = c.welt_def;
-        if (!d.aw) { d.aw = 1; if (c.haus && c.art !== "seite") { d.ansicht = "3d"; seg(); } }
+        if (c.lern && !d.lw) { d.lw = 1; d.waerme ??= false; d.weg ??= false; }      // beim Lernen zählt, was am Ding passiert: Wärmekarte und Laufweg erst auf Wunsch
+        if (!d.aw) { d.aw = 1; if (c.haus && c.art !== "seite") { d.ansicht = "3d"; seg(); } if (c.lern && !S.d) get().then(j => { S.d = S.d || j; seg(); }); }
         if (d.title !== c.name) { d.title = c.name; SHOW.retitle(W.id); } } catch { }
     }
     const liveT = () => { const c = V.card; if (!c) return L.tEnd; let t = c.t; if (c.status === "laeuft" && !c.denkt) { t += (performance.now() - V.ct) / 1000 * (RATE[c.tempo] ?? 1); t = Math.min(t, (c.figur || {}).bis ?? t); } return Math.max(0, t); };
@@ -32545,19 +32602,71 @@ const SIMS = (() => {
       { const c0 = V.card || {}, pfl = gottOk; $b(".smw-pb").hidden = !pfl; if (!pfl) $b(".smw-ph").hidden = true; $b(".smw-pb").classList.toggle("on", !$b(".smw-ph").hidden);
         $b('[data-v="haus"]').hidden = c0.art === "seite"; if (c0.art === "seite" && d.ansicht === "haus") d.ansicht = "3d"; zeichenUi(); }
       $b(".smw-tog").hidden = d.ansicht !== "2d";
+      lernSeg();
       $b(".smw-zoom").hidden = d.ansicht === "text"; if (d.ansicht === "text") $b(".smw-pick").hidden = true;
       try { zoomUi(); } catch { }
       body.querySelectorAll("[data-t]").forEach(b => b.classList.toggle("on", d[b.dataset.t] !== false));
       const c = V.card; $b('[data-s="pause"]').hidden = !c || c.status === "fertig"; if (c) $b('[data-s="pause"]').textContent = c.status === "pause" ? "▶" : "⏸";
     }
+    /* ---------- Lern-Simulation: Was macht sie, was lernt sie, lernt sie wirklich? Eingreifen ---------- */
+    const lpEl = $b(".smw-lern"), lkEl = $b(".smw-lk");
+    function lernSeg() {
+      const lk = (V.card || {}).lern, an = !!lk, auf = an && d.lp !== false; if (box.classList.contains("lernt") !== auf) { box.classList.toggle("lernt", auf); fit(); } lpEl.hidden = !auf; $b(".smw-lb").hidden = !an; $b(".smw-lb").classList.toggle("on", auf); lkEl.hidden = !an;
+      if (!an) return;
+      if (d.ansicht === "haus") d.ansicht = "3d";
+      for (const q of [".smw-pb", ".smw-gb", ".smw-cmd", ".smw-gott", ".smw-ph", '[data-v="haus"]']) $b(q).hidden = true;
+      const t = d.lt || "jetzt"; lpEl.querySelectorAll("[data-lt]").forEach(b => b.classList.toggle("on", b.dataset.lt === t)); lpEl.querySelectorAll("[data-lp]").forEach(b => { b.hidden = b.dataset.lp !== t; });
+      setHtml(lkEl, `<b>${lk.kann} / ${lk.regeln}</b>${mini(lk)}`);
+      if (auf) { if (t === "buch") lernBuch(lk); else if (t === "ein") lernEin(lk); }
+    }
+    const dName = id => { const W0 = L.welt || {}; return ((W0.dinge || []).find(x => x.id === id) || (W0.entfernt || []).find(x => x.id === id) || { n: id }).n; };
+    function lernJetzt(st) {      // jedes Bild: der Versuch kommt aus dem Protokoll, so stimmt er auch im Zeitraffer
+      const c = V.card || {}, lk = c.lern; if (!lk || lpEl.hidden || (d.lt || "jetzt") !== "jetzt") return;
+      const e = st.e, v = e && e.versuch, da = v && !st.walk, denkt = !d.zr && c.denkt && !(v && st.T < e.t + (e.geh || 0) + e.dauer - .01);
+      setHtml($b(".sml-j"), !v ? '<p class="smw-gtip">Sie schaut sich noch um. Gleich kommt der erste Versuch.</p>' : `<div class="sml-v"><small>Versuch ${v.n}${v.nacht ? " · nachts" : ""}${denkt ? " · überlegt den nächsten …" : ""}</small><b>${E(v.dinge.map(dName).join(" + "))}</b>${e.gedanke ? `<em>„${E(e.gedanke)}“</em>` : ""}</div>
+        <div class="sml-p"><div><small>Sie erwartet</small><span>${E(v.erw)}</span></div><div class="${da ? (v.ok ? "ok" : "neu") : ""}"><small>Es passiert</small><span>${da ? E(v.r) : "…"}</span>${da ? `<i>${v.ok ? "✓ richtig vorhergesagt" : "! überrascht, sie schreibt es auf"}</i>` : ""}</div></div>`);
+      const bis = d.zr && v ? v.n : 1e9, K = lk.kurve.filter(p => p[0] <= bis), z = K[K.length - 1] || [0, 0, 0, 0, lk.regeln];
+      setHtml($b(".sml-z"), `<div><b>${z[2]} von ${z[4] || lk.regeln}</b><small>Regeln verstanden</small></div><div><b>${z[3]}</b><small>schafft ihr Zwilling</small></div><div><b>${d.zr ? "–" : lk.treffer + " %"}</b><small>letzte Vorhersagen richtig</small></div>`);
+      const M = lk.marken.filter(m => m.v <= bis);
+      kurve($b(".sml-k"), { max: Math.max(lk.regeln, ...lk.kurve.map(p => p[4])), titel: "Lernkurve: verstandene Regeln je Versuch", marken: M.map(m => ({ v: m.v, text: m.text })),
+        serien: [{ n: "Sie, mit Notizbuch", f: "#338ced", p: K.map(p => [p[0], p[2]]) }, { n: "Zwilling, nur letzte 12", f: "#e76624", strich: 1, p: K.map(p => [p[0], p[3]]) }] });
+      setHtml($b(".sml-m"), (M.length ? `<ol>${M.map(m => `<li><small>Versuch ${m.v}</small> ${E(m.text)}${m.geheim ? ` <small>${E(m.geheim)}</small>` : ""}</li>`).join("")}</ol>` : "") + `<p class="smw-gtip">Der Zwilling erlebt dasselbe, merkt sich aber nur die letzten 12 Versuche. Der Abstand zwischen beiden ist das, was sie wirklich gelernt hat.${lk.hirn === "ki" ? " Beim Sprachmodell prüft der Server alle 10 Versuche." : ""}</p>`);
+    }
+    function lernBuch(lk) {
+      const B = lk.buch || [], zeile = x => `<div class="sml-b${x.sicher ? " ok" : ""}"><span><b>${E(x.was)}</b> ${E(x.wirkung)}</span><small>${E(x.txt)}</small></div>`, si = B.filter(x => x.sicher), ve = B.filter(x => !x.sicher);
+      setHtml(lpEl.querySelector('[data-lp="buch"]'), `<div class="smw-gl">Sicher (${si.length})</div>${si.map(zeile).join("") || '<p class="smw-gtip">Noch nichts oft genug gesehen.</p>'}<div class="smw-gl">Vermutung (${ve.length})</div>${ve.map(zeile).join("") || '<p class="smw-gtip">Keine offenen Vermutungen.</p>'}
+        ${(lk.notizen || []).length ? `<div class="smw-gl">Ihre eigenen Gedanken</div>${[...lk.notizen].reverse().map(n => `<div class="sml-b"><span>„${E(n.txt)}“</span><small>Versuch ${n.v}</small></div>`).join("")}` : ""}
+        ${lk.nichts_n ? `<details class="sml-d"><summary>${lk.nichts_n}× ausprobiert, es passiert nichts</summary><p class="smw-gtip">${E(lk.nichts.join(" · "))}</p></details>` : ""}${lk.verworfen ? `<p class="smw-gtip">${lk.verworfen} ungültige Antworten hat der Server verworfen. Sie kann nur ausprobieren, was in ihrer Welt steht.</p>` : ""}`);
+    }
+    function lernEin(lk) {
+      const el = lpEl.querySelector('[data-lp="ein"]'), n = (lk.dinge || []).map(x => x.n), zu = (V.card || {}).status === "fertig"; if (!n.length) return;
+      setHtml(el, (zu ? '<p class="smw-gtip">Dieser Versuch ist beendet. Umziehen oder eine zweite KI geht trotzdem.</p>' : `<p class="smw-gtip">Sie erfährt nichts davon. Jeder Eingriff steht als Strich in der Lernkurve.</p>
+          <div class="sml-e"><button class="smw-b go" data-lx="regel_aendern">Eine Regel heimlich ändern</button></div>
+          <div class="smw-gl">Neue Regel</div>${regelBau(n, !!lk.tor, '<button class="smw-b" data-lx="regel">Regel setzen</button>')}
+          <div class="smw-gl">Dinge</div><form class="sml-e" data-lf="ding_dazu"><input name="t" maxlength="30" placeholder="z. B. Glocke (leer = Überraschung)" aria-label="Neues Ding"><button class="smw-b">Dazulegen</button></form>
+          <div class="sml-e"><select data-lv="weg" aria-label="Ding wegnehmen">${opts(Object.fromEntries(n.map(x => [x, x])), n[0])}</select><button class="smw-b" data-lx="ding_weg">Wegnehmen</button></div>`)
+        + `<div class="smw-gl">Vergleichen</div><div class="sml-e"><select data-lv="hirn" aria-label="Gehirn der zweiten KI">${opts(hirnOpts(), lk.hirn === "null" ? "ki:" : "null")}</select><button class="smw-b" data-lx="zweite">Zweite KI starten</button></div>
+          <p class="smw-gtip">Gleiche Welt, gleiche Regeln, eigene Kopie. Sie fängt bei null an.</p><div class="sml-e"><button class="smw-b" data-lx="umzug">In eine neue Welt umziehen</button></div>
+          <p class="smw-gtip">Ihr Notizbuch kommt mit, die halbe Welt ist neu. Daneben startet ein Neuling ohne Notizen: So siehst du, ob das Gelernte hilft.</p>
+          <div class="smw-gl">Die wahren Regeln</div>${lk.wahrheit ? lk.wahrheit.map(r => `<div class="sml-b${r.kann ? " ok" : ""}"><span>${E(r.txt)}</span><small>${r.kann ? "hat sie verstanden" : "kennt sie noch nicht"}</small>${zu ? "" : `<button class="smw-b" data-lx="regel_weg" data-t0="${E(r.id)}" title="Diese Regel gilt nicht mehr" aria-label="Regel entfernen">✕</button>`}</div>`).join("") : '<div class="sml-e"><button class="smw-b" data-lx="aufloesen">Regeln verraten</button></div><p class="smw-gtip">Im Moment kennst du sie auch nicht.</p>'}`);
+    }
+    const lernTun = async (was, text = "", x = {}) => { const j = await post({ aktion: "lern", id: d.sid, was, text, ...x }); if (!res(j)) return false; if (V.card && j.lern) V.card.lern = j.lern; seg(); loadLog(true); if ((j.sims || []).length) { S.d = await get(); if (j.sims.length > 1) { if (!d.wall) SHOW.close(W.id, true); WALL.open(undefined, { sims: j.sims, nurSims: true }); } else openWin(j.sims[0]); } return true; };
+    lpEl.addEventListener("click", async e => {
+      const t = e.target.closest("[data-lt]"); if (t) { d.lt = t.dataset.lt; if (d.lt === "ein" && !S.d) S.d = await get(); lpEl.scrollTop = 0; seg(); SHOW.save(); return; }
+      const b = e.target.closest("[data-lx]"); if (!b) return; e.preventDefault(); const w = b.dataset.lx, v = k => (lpEl.querySelector(`[data-lv="${k}"]`) || {}).value;
+      if ((w === "aufloesen" || w === "ding_weg" || w === "regel_weg") && !confirmLeise(b)) return;
+      b.disabled = true; await lernTun(w, w === "regel" ? regelSatz(b.closest(".rbau")) : w === "ding_weg" ? v("weg") : b.dataset.t0 || "", w === "zweite" ? hirnCfg(v("hirn")) : {}); b.disabled = false;
+    });
+    lpEl.addEventListener("submit", async e => { e.preventDefault(); const i = e.target.querySelector("input"); if (await lernTun(e.target.dataset.lf, i.value.trim())) i.value = ""; });
     function info(st) {
-      const c = V.card || {}, e = st.e, w = (e && e.werte) || c.werte || {}, kat = KAT[(e || {}).kat] || KAT.warten;
+      lernJetzt(st);
+      const c = V.card || {}, e = st.e, w = (e && e.werte) || c.werte || {}, kat = c.lern && e ? ["#00a888", "Probiert aus"] : KAT[(e || {}).kat] || KAT.warten;
       setHtml($b(".smw-st"), `<i class="smw-dot ${c.status === "laeuft" ? (c.denkt ? "think" : "on") : ""}"></i><span>${E(clock(st.T))}${d.zr ? "" : ` · ${E(stTxt(c))}`}</span>`);
-      const bars = (c.gefuehle !== undefined ? `<span class="smw-vals${c.gefuehle ? "" : " off"}" title="${c.gefuehle ? "Gefühlswerte (die KI sieht sie)" : "Nur gemessen, die KI sieht diese Werte nicht"}">${[["energie", "E"], ["langeweile", "L"], ["neugier", "N"], ["stimmung", "S"]].map(([k, n]) => `<span title="${k}: ${w[k] ?? "–"}"><b>${n}</b><i style="--v:${(w[k] ?? 0)}%"></i></span>`).join("")}</span>` : "")
+      const bars = c.lern ? "" : (c.gefuehle !== undefined ? `<span class="smw-vals${c.gefuehle ? "" : " off"}" title="${c.gefuehle ? "Gefühlswerte (die KI sieht sie)" : "Nur gemessen, die KI sieht diese Werte nicht"}">${[["energie", "E"], ["langeweile", "L"], ["neugier", "N"], ["stimmung", "S"]].map(([k, n]) => `<span title="${k}: ${w[k] ?? "–"}"><b>${n}</b><i style="--v:${(w[k] ?? 0)}%"></i></span>`).join("")}</span>` : "")
         + (Object.keys(c.inventar || {}).length || (!d.zr && c.status !== "fertig") ? `<button class="smw-inv" data-s="rucksack" title="Rucksack öffnen und bearbeiten (was die KI bei sich trägt)">🎒 ${Object.keys(c.inventar || {}).length ? E(Object.entries(c.inventar).map(([k, v]) => v + " " + k).join(" · ")) : "leer"}</button>` : "")
         + (c.spielwerte ? `<span class="smw-vals rpg" title="Spielwerte (die KI sieht sie)">${[["hunger", "Hunger", "#ffb74d"], ["leben", "Leben", "#ff5c7a"], ["verteidigung", "Verteidigung", "#5ce1e6"]].map(([k, n, col]) => `<span title="${n}: ${w[k] ?? "–"}"><b>${n.slice(0, 2)}</b><i style="--v:${(w[k] ?? 0)}%;--c:${col}"></i></span>`).join("")}</span>` : "");
       setHtml($b(".smw-info"), `<span class="smw-kat" style="--k:${kat[0]}">${E(kat[1])}</span><span class="smw-now">${E(e ? (st.walk ? "geht zu: " : "") + e.text : "startet …")}${e && e.aufgabe ? ` <small>für „${E(e.aufgabe)}“</small>` : ""}</span>${bars}
-        <small class="smw-meta">${E([c.charakter_n, c.welt_n, c.art_n, c.groesse ? c.groesse + " Blöcke" : "", (c.mitglieder || []).length ? `gemeinsame Welt (${c.mitglieder.length + 1})` : "", c.gehirn === "regeln" ? "Regel-KI" : (c.modell || "Sprachmodell")].filter(Boolean).join(" · "))}</small>`);
+        <small class="smw-meta">${E([c.charakter_n, c.welt_n, c.art_n, c.groesse ? c.groesse + " Blöcke" : "", (c.mitglieder || []).length ? `gemeinsame Welt (${c.mitglieder.length + 1})` : "", c.lern ? hirnTxt(c) : c.gehirn === "regeln" ? "Regel-KI" : (c.modell || "Sprachmodell")].filter((x, i) => x && !(c.lern && !i)).join(" · "))}</small>`);
     }
     /* Nur neu zeichnen, was sich geändert hat: sonst verschwinden Knöpfe (🎒) zwischen Antippen und Loslassen und der Tipp geht verloren */
     function setHtml(el, h) { if (el._h !== h) { el._h = h; el.innerHTML = h; } }
@@ -32598,6 +32707,7 @@ const SIMS = (() => {
       else if (s === "main") WALL.makeMain(W.id);
       else if (s === "list") open(true, { tab: "laeuft" });
       else if (s === "pause" && V.card) { res(await post({ aktion: V.card.status === "pause" ? "weiter" : "pause", id: d.sid })); await loadCard(); seg(); }
+      else if (s === "lern") { d.lp = d.lp === false; seg(); SHOW.save(); }
       else if (s === "gott" || s === "rucksack") { if (d.zr) return; const P0 = $b(".smw-gott"), tab = s === "rucksack" ? "rucksack" : "welt";
         if (!P0.hidden && V.gtab === tab) { P0.hidden = true; } else { V.gtab = tab; P0.hidden = false; $b(".smw-pick").hidden = $b(".smw-ph").hidden = true; gottUi(true); } seg(); }
       else if (s === "pflege") { const P0 = $b(".smw-ph"); P0.hidden = !P0.hidden; if (!P0.hidden) { $b(".smw-gott").hidden = $b(".smw-pick").hidden = true; pflegeUi(true); } seg(); }
@@ -32833,8 +32943,9 @@ const SIMS = (() => {
       let best = null, bd = 1e9;
       for (const h of v.hits) { const dd = Math.hypot(h.x - p[0], h.y - p[1]); if (dd < h.r && dd < bd) { bd = dd; best = h; } }
       if (!best) { pickEl.hidden = true; return; }
+      if (best.figur && (V.card || {}).lern) { if (best.figur.selbst) { d.lp = true; d.lt = "jetzt"; seg(); } return; }
       if (best.figur) { if (best.figur.selbst && !$b(".smw-pb").hidden && phEl.hidden) { phEl.hidden = false; $b(".smw-gott").hidden = pickEl.hidden = true; pflegeUi(true); seg(); } else if (!best.figur.selbst) openWin(best.figur.id); return; }
-      const x = best.d, st = stateAt(L, V.T), e = st.e, teile = [];
+      const x = best.d, st = stateAt(L, V.T), e = st.e, teile = [], lk = (V.card || {}).lern;
       if (x._bau != null && x._bau < 100) teile.push(`Baustelle: ${Math.round(x._bau)} % fertig`);
       if (x.pflanze) teile.push(["Samen", "Keimling", "Jungpflanze", "ausgewachsen", "erntereif"][Math.max(0, x.stufe ?? 3)] + (x.stufe < 0 ? " · vertrocknet" : "") + (x.durst ? " · braucht Wasser" : "") + (x.frucht ? ` · ${x.frucht} reif` : ""));
       if (x.neu_t != null) teile.push(`entstanden ${clock(x.neu_t)}` + (x.von_sim === d.sid ? " (von dieser KI)" : x.von_sim ? " (von einer anderen KI)" : ""));
@@ -32845,10 +32956,11 @@ const SIMS = (() => {
       if (x.modell) teile.push("Pappmodell: das wünscht sie sich"); if (x.teile) teile.push("Darauf: " + x.teile.join(", "));
       const fest = x.plattform || x.treppe || x.leiter, live = !d.zr && V.card && V.card.status !== "fertig", wasser = /teich|see|pool|wasser|brunnen/i.test(x.n);
       const wu = live && ((V.card.pflege || {}).wuensche || []).some(w => w.id === x.id), um = live && !x.requisit && !fest && L.welt && (L.welt.haus || V.card.pflege);
-      const ga = live ? [wu && ["wunsch", "✓", "Wunsch erfüllen"], um && ["stellen", "↔", "Umstellen"], !fest && ["wegnehmen", "✋", "Wegnehmen"], x.brennt ? ["loeschen", "💧", "Löschen"] : !fest && !wasser && ["anzuenden", "🔥", "Anzünden"], !fest && !wasser && !x.brennt && ["blitz", "⚡", "Blitz"],
+      const weiss = lk ? (lk.buch || []).filter(b => b.k.split("+").includes(x.id)) : [];
+      const ga = lk ? (live && (lk.dinge || []).some(q => q.id === x.id) ? [["wegnehmen", "✋", "Wegnehmen"]] : []) : live ? [wu && ["wunsch", "✓", "Wunsch erfüllen"], um && ["stellen", "↔", "Umstellen"], !fest && ["wegnehmen", "✋", "Wegnehmen"], x.brennt ? ["loeschen", "💧", "Löschen"] : !fest && !wasser && ["anzuenden", "🔥", "Anzünden"], !fest && !wasser && !x.brennt && ["blitz", "⚡", "Blitz"],
         (x.verbrannt || x.stufe < 0 || (x._bau != null && x._bau < 100)) && ["reparieren", "✨", x._bau != null && x._bau < 100 ? "Fertig bauen" : "Heil machen"], ["anmalen", "🎨", "Anmalen"],
         !fest && (x.b || 1) * (x.t || 1) <= 9 && ["einpacken", "🎒", "Einpacken"]].filter(Boolean) : [];
-      pickEl.innerHTML = `<b style="color:${E(x.farbe || "#9cf")}">${E(x.n)}</b><small>${E(teile.join(" · "))}</small>${jetzt ? `<small class="jetzt">${E(jetzt)}</small>` : ""}${(x.akt || []).length ? `<small>Möglich: ${E(x.akt.slice(0, 8).join(", "))}</small>` : ""}`
+      pickEl.innerHTML = `<b style="color:${E(x.farbe || "#9cf")}">${E(x.n)}</b><small>${E(teile.join(" · "))}</small>${jetzt ? `<small class="jetzt">${E(jetzt)}</small>` : ""}${lk ? (weiss.length ? `<small>Sie weiß: ${E(weiss.slice(0, 5).map(b => `${b.was}: ${b.wirkung}`).join(" · "))}</small>` : "<small>Darüber weiß sie noch nichts.</small>") : (x.akt || []).length ? `<small>Möglich: ${E(x.akt.slice(0, 8).join(", "))}</small>` : ""}`
         + (ga.length ? `<div class="smw-pa" data-id="${E(x.id)}">${ga.map(([k, ic, n]) => `<button class="smw-b" data-pg="${k}" title="${E(n)} (von oben)">${ic} ${E(n)}</button>`).join("")}</div>
           <div class="smw-pf" hidden>${Object.entries(FARBEN).map(([n, c]) => `<button data-pf="${E(n)}" title="${E(n)}" style="--c:${c}"></button>`).join("")}</div>` : "");
       pickEl.classList.toggle("aktiv", !!ga.length);
@@ -32861,6 +32973,7 @@ const SIMS = (() => {
         if (w === "anmalen") { pickEl.querySelector(".smw-pf").hidden = false; clearTimeout(pickT); return; }
         if (w === "wegnehmen" && !confirmLeise(g)) return;
         pickEl.hidden = true;
+        if ((V.card || {}).lern) { await lernTun("ding_weg", dName(id)); return; }
         if (w === "wunsch") { await pflege("wunsch", { ding: id }); return; }
         if (w === "stellen") { zielModus({ txt: "Tippe auf die neue Stelle", ki: "Klebeband folgen", go: pos => pflege("stellen", { ding: id, ...(pos ? { pos } : {}) }) }); return; }
         await gotte(w, id); return; }
@@ -32873,7 +32986,7 @@ const SIMS = (() => {
     const box = $b(".smw"), cmdIn = $b(".smw-cmd input"), fit = () => { const r = body.getBoundingClientRect();
       /* Während getippt wird (Handy-Tastatur macht das Fenster flach) nie in den Mini-Modus: sonst verschwindet das Eingabefeld samt Tastatur */
       if (document.activeElement !== cmdIn) box.classList.toggle("tiny", r.height < 300 || r.width < 330);
-      box.classList.toggle("kurz", r.height < 480); box.classList.toggle("breit", r.width >= 760 && r.height >= 420);
+      box.classList.toggle("kurz", r.height < (box.classList.contains("lernt") ? 400 : 480)); box.classList.toggle("breit", r.width >= 760 && r.height >= (box.classList.contains("lernt") ? 320 : 420));
       if (document.activeElement === cmdIn) box.scrollTop = box.scrollHeight; };
     cmdIn.addEventListener("focus", () => setTimeout(() => { box.scrollTop = box.scrollHeight; fit(); }, 250));
     cmdIn.addEventListener("blur", () => setTimeout(fit, 300));
@@ -32891,6 +33004,7 @@ const SIMS = (() => {
     const d = { type: "sim", sid, title: c ? c.name : "Simulation", ansicht: "2d", speed: 60, ...simAnz() };
     for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== "") d[k] = v;
     if (extra.ansicht) { d.aw = 1; if (extra.ansicht === "haus") d.neuH = 1; }
+    if (c && c.lern && !opt.g && innerWidth > 1000) { const w = Math.min(1060, innerWidth - 80), h = Math.min(660, innerHeight - 120); opt = { ...opt, g: { x: (innerWidth - w) / 2, y: (innerHeight - h) / 2 + 20, w, h }, dock: "" }; }      // Bild und Lernkurve nebeneinander
     return SHOW.open(d, opt);
   }
 
@@ -32913,8 +33027,8 @@ const SIMS = (() => {
   };
 
   /* ---------- Fenster „Simulationen“: Neu, Läuft, Auswertung ---------- */
-  const DEF = () => ({ vorlage: "langeweile", anzahl: 4, welt: "zimmer", dinge: "", art: "oben", groesse: 32, spiel: "aus", gemeinsam: false, gehirn: "ki", modell: "", ki_quelle: "lokal",
-    gefuehle: "an", charakter: "neutral", tempo: "normal", dauer: 0, pflege: "aus", modus: "alle", befehle: "", einzeln: [], plan: [], name: "" });
+  const DEF = () => ({ lern: true, lw: "lernraum", ldinge: "", lregeln: "geheim", ltext: "", ln: 10, lki: ["null", "ki:"], ltempo: "schnell", ldauer: 0, vorlage: "", anzahl: 1, welt: "zimmer", dinge: "", art: "oben", groesse: 32, spiel: "aus", gemeinsam: false, gehirn: "ki", modell: "", ki_quelle: "lokal",
+    gefuehle: "aus", charakter: "neutral", tempo: "normal", dauer: 0, pflege: "aus", modus: "alle", befehle: "", einzeln: [], plan: [], name: "" });
   function ensure() {
     if ($("#sim-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "sim-bg"; bg.hidden = true; bg.dataset.act = "sim-close";
@@ -32967,12 +33081,34 @@ const SIMS = (() => {
       <label>Tempo<select ${at("tempo")}>${opts(D.tempi || {}, o.tempo)}</select></label>
       <label title="Pflegen kannst du in jeder Welt. „Aus“ heißt: erst, wenn du dich das erste Mal kümmerst.">Pflegen<select ${at("pflege")}${ew && ew.haus ? " disabled" : ""}>${opts({ an: "An (zeigt Zeichen, Gefühle, Wünsche)", aus: "Aus (für ungestörte Versuche)" }, ew && ew.haus ? "an" : o.pflege || "aus")}</select></label>`;
   }
+  const DAUER = { 0: "Unbegrenzt (bis ich stoppe)", 1: "1 Stunde", 6: "6 Stunden", 24: "1 Tag", 72: "3 Tage", 168: "1 Woche", 720: "30 Tage" };
+  const artSeg = f => `<div class="dx-seg sim-seg sim-art"><button data-act="sim-art" data-k="1" class="${f.lern ? "on" : ""}">Lernexperiment</button><button data-act="sim-art" data-k="" class="${f.lern ? "" : "on"}">Klassisch</button></div>`;
+  function rNeuLern(B, frei) {
+    const f = S.form, D = S.d || {}, ew = (D.eigene_welten || {})[f.lw] || {}, H = hirnOpts(), welten = Object.fromEntries(Object.entries(D.welten || { lernraum: "Lernraum (Wand mit Tor)" }).filter(([k]) => k === "lernraum" || !((D.eigene_welten || {})[k] || {}).haus).sort((a, b) => (b[0] === "lernraum") - (a[0] === "lernraum") || b[0].startsWith("w:") - a[0].startsWith("w:")));
+    if (f.lregeln === "welt" && !ew.regeln) f.lregeln = "geheim";
+    f.lki = f.lki.slice(0, Math.max(1, frei));
+    B.innerHTML = `${artSeg(f)}<p class="hint">Eine KI ist in einer Welt eingeschlossen und weiß nur, welche Dinge es gibt. Kein Internet, keine Werkzeuge, kein Gedächtnis von Jarvis. Sie probiert frei aus, sagt jedes Mal vorher, was passiert, und schreibt auf, was wirklich war.</p>
+      ${frei ? "" : `<div class="sim-warn">Es laufen schon ${running().length} Simulationen (höchstens ${D.max}). Bitte erst welche beenden.</div>`}
+      <h3>Wer lernt?</h3><div class="sim-kis">${f.lki.map((k, i) => `<div class="sim-ki"><b>Sim ${i + 1}</b><select data-lk="${i}" aria-label="Gehirn von Sim ${i + 1}">${opts(H, k)}</select>${f.lki.length > 1 ? `<button class="small-btn" data-act="sim-kidel" data-i="${i}" aria-label="Sim ${i + 1} entfernen">✕</button>` : ""}</div>`).join("")}</div>
+      <div class="sim-go"><button class="small-btn klein" data-act="sim-kiadd"${f.lki.length >= Math.min(8, frei) ? " disabled" : ""}>+ Noch eine KI</button><span class="hint">Alle bekommen dieselbe Welt und dieselben Regeln, jede in ihrer eigenen Kopie. Nur Modelle, die auf dem Server laufen.</span></div>
+      <h3>Welt</h3><div class="sim-grid"><label>Umgebung<select data-f="lw">${opts(welten, f.lw)}</select></label>
+        <label class="sim-wide">Dinge<input type="text" data-f="ldinge" value="${E(f.ldinge)}" placeholder="${f.lw === "lernraum" ? E("leer = " + (D.lern_dinge || []).join(", ")) : "zusätzlich, z. B. Glocke, Spiegel"}"></label></div>
+      <div class="sim-go"><button class="small-btn klein" data-act="sim-tab" data-tab="welten">Eigene Welt bauen</button><span class="hint">Im Welt-Designer stellst du Wände und Dinge auf und legst die Regeln gleich mit fest.</span></div>
+      <h3>Regeln</h3><div class="sim-grid"><label>Wer denkt sie sich aus?<select data-f="lregeln">${opts({ geheim: "Jarvis, auch für mich geheim", ...(ew.regeln ? { welt: `Die ${ew.regeln} Regeln dieser Welt` } : {}), eigene: "Ich" }, f.lregeln)}</select></label>
+        ${f.lregeln === "geheim" ? `<label>Wie viele?<input type="number" min="3" max="30" data-f="ln" value="${E(f.ln)}"></label>` : ""}</div>
+      ${f.lregeln === "eigene" ? `<textarea data-f="ltext" rows="4" aria-label="Eigene Regeln" placeholder="Eine Zeile = eine Regel, z. B.&#10;Kugel und Ring öffnen das Tor, aber nur nachts&#10;Kegel wird warm">${E(f.ltext)}</textarea>` : ""}
+      <h3>Ablauf</h3><div class="sim-grid"><label>Tempo<select data-f="ltempo">${opts(D.tempi || {}, f.ltempo)}</select></label><label>Dauer (Sim-Zeit)<select data-f="ldauer">${opts(DAUER, String(f.ldauer))}</select></label>
+        <label>Name des Versuchs<input type="text" data-f="name" value="${E(f.name)}" placeholder="z. B. Von null gegen Sprachmodell"></label></div>
+      <div class="sim-go"><button class="small-btn go" data-act="sim-start"${frei ? "" : " disabled"}>Experiment starten</button></div>
+      <details class="sim-set"><summary>Einstellungen</summary><label class="chk"><input type="checkbox" data-set="lernen"${D.lernen !== false ? " checked" : ""}> Ergebnisse ins Gehirn (Quelle „Simulation“)</label></details>`;
+  }
   function rNeu(B) {
     const f = S.form, D = S.d || {}, frei = Math.max(0, (D.max || 32) - running().length);
+    if (f.lern) return rNeuLern(B, frei);
     f.anzahl = Math.max(1, Math.min(frei || 1, f.anzahl));
     if (f.modus === "einzeln") while (f.einzeln.length < f.anzahl) f.einzeln.push(fromCommon(f.einzeln.length));
     const V = D.vorlagen || {}, atF = k => `data-f="${k}"`;
-    B.innerHTML = `${frei ? "" : `<div class="sim-warn">Es laufen schon ${running().length} Simulationen (höchstens ${D.max}). Bitte erst welche beenden.</div>`}
+    B.innerHTML = `${artSeg(f)}<p class="hint">Mit Befehlen, Zeitplan und Charakter. Pflegen, Gefühls- und Spielwerte sind aus, du kannst sie einzeln einschalten.</p>${frei ? "" : `<div class="sim-warn">Es laufen schon ${running().length} Simulationen (höchstens ${D.max}). Bitte erst welche beenden.</div>`}
       <datalist id="sim-models">${(D.modelle || []).map(m => `<option value="${E(m)}">`).join("")}</datalist>
       <h3>Vorlage</h3><div class="sim-chips">${Object.entries(V).map(([k, v]) => `<button data-act="sim-vorlage" data-k="${k}" class="${f.vorlage === k ? "on" : ""}" title="${E(v.txt)}">${E(v.n)}</button>`).join("")}<button data-act="sim-vorlage" data-k="" class="${f.vorlage ? "" : "on"}">Eigener Versuch</button></div>
       ${f.vorlage && V[f.vorlage] ? `<p class="hint">${E(V[f.vorlage].txt)}</p>` : ""}
@@ -33001,13 +33137,35 @@ const SIMS = (() => {
         <p class="hint">Während eine KI auf ihr Modell wartet, steht ihre eigene Uhr. So bleiben die Simulationen vergleichbar.</p></details>`;
   }
   function vorlage(k) {
-    const f = S.form, v = ((S.d || {}).vorlagen || {})[k]; f.vorlage = k; f.pflege = v ? v.pflege || "aus" : "an";
-    if (!v) return;
+    const f = S.form, v = ((S.d || {}).vorlagen || {})[k]; f.vorlage = k; f.pflege = v ? v.pflege || "aus" : "aus";
+    if (!v) { f.gefuehle = "aus"; f.spiel = "aus"; return; }
     f.befehle = v.befehl || ""; f.plan = (v.plan || []).map(p => ({ wert: p.nach_min % 60 ? p.nach_min : p.nach_min / 60, einheit: p.nach_min % 60 ? "min" : "std", befehl: p.befehl }));
     f.charakter = v.charakter || "neutral"; f.gefuehle = v.gefuehle || "an"; f.einzeln = [];
     const eh = k => ((S.d.eigene_welten || {})[k] || {}).haus; if (v.welt) f.welt = v.welt; else if (eh(f.welt)) { f.welt = "zimmer"; f.groesse = 32; } if (v.anzahl) f.anzahl = v.anzahl;
   }
+  function cardLern(c) {
+    const k = c.lern, j = k.jetzt, a = k.letzter;
+    return `<div class="sim-card" style="--k:var(--accent)"><div class="sim-ch"><i class="smw-dot ${c.status === "laeuft" ? (c.denkt ? "think" : "on") : ""}"></i><b>${E(c.name)}</b><small>${E(c.uhr)} · ${E(stTxt(c))}</small></div>
+      <div class="sim-lz"><span><b>${k.kann}</b> von ${k.regeln} Regeln</span>${mini(k, 110, 28)}</div>
+      <div class="sim-now">${j ? `Probiert ${E(j.was)}, erwartet: ${E(j.erw)}` : a ? `Zuletzt ${E(a.was)}: ${E(a.r)}` : "Schaut sich um"}</div>${j && j.warum ? `<div class="sim-ged">„${E(j.warum)}“</div>` : ""}
+      <div class="sim-tags"><span>${E(hirnTxt(c))}</span><span>${E(c.welt_n)}</span><span>${k.v} Versuche</span><span>Zwilling ${k.zwilling}</span>${k.marken.length ? `<span>${k.marken.length} Eingriff${k.marken.length > 1 ? "e" : ""}</span>` : ""}</div>
+      <div class="sim-btns"><button class="small-btn" data-act="sim-win" data-id="${c.id}">Fenster</button><button class="small-btn" data-act="sim-zr" data-id="${c.id}">Zeitraffer</button>
+        ${c.status !== "fertig" ? `<button class="small-btn" data-act="sim-ein" data-id="${c.id}">Eingreifen</button><button class="small-btn" data-act="sim-ctl" data-w="${c.status === "pause" ? "weiter" : "pause"}" data-id="${c.id}">${c.status === "pause" ? "Weiter" : "Pause"}</button><button class="small-btn" data-act="sim-ctl" data-w="stopp" data-id="${c.id}">Beenden</button>` : ""}
+        <button class="small-btn" data-act="sim-dx" data-id="${c.id}" title="Protokoll als Datensatz ins Daten-Labor">Daten-Labor</button><button class="small-btn" data-act="sim-del" data-id="${c.id}">Löschen</button></div></div>`;
+  }
+  /* Auswertung eines Lern-Versuchs: alle KIs in einem Bild */
+  function rAuswLern(B, v, vs, ss) {
+    const neu = ss.length === 2 && ss[1].name === "Neuling" ? ss : null, ab = c => c.lern.ab80 == null ? null : c.lern.ab80;
+    const ab0 = c => ab(c) == null ? "noch nicht" : ab(c) === 0 ? "von Anfang an" : `ab Versuch ${ab(c)}`;
+    B.innerHTML = `<div class="sim-ah"><select data-act-ch="sim-av">${vs.map(x => `<option value="${x.id}"${x.id === v.id ? " selected" : ""}>${E(x.name)}</option>`).join("")}</select><button class="small-btn" data-act="sim-vwall" data-v="${v.id}" data-zr="1">Als Zeitraffer in der Monitorwand</button></div>
+      ${neu ? `<p>Hilft das Gelernte in der neuen Welt? <b>${E(ss[0].name)}</b> startete mit ${(ss[0].lern.kurve[0] || [])[2] || 0} von ${ss[0].lern.regeln} Regeln, 80 % kann sie ${E(ab0(ss[0]))}. Der Neuling: ${E(ab0(ss[1]))}.</p>` : ""}
+      <h3>Lernkurven</h3><p class="hint">Wie viel Prozent der Regeln sagt sie richtig vorher?</p><div class="smk" id="sim-lk"></div>
+      <table class="sim-tab"><thead><tr><th>Simulation</th><th>Gehirn</th><th>Versuche</th><th>Regeln verstanden</th><th>Zwilling</th><th>80 % verstanden</th><th>Vorhersagen richtig</th><th>Eingriffe</th></tr></thead><tbody>${ss.map((s, i) => { const k = s.lern; return `<tr><td><i class="sim-f" style="background:${LF[i % 8]}"></i><button class="link" data-act="sim-win" data-id="${s.id}">${E(s.name)}</button></td><td>${E(hirnTxt(s))}</td><td>${k.v}</td><td><b>${k.kann}</b> von ${k.regeln}</td><td>${k.zwilling}</td><td>${E(ab0(s))}</td><td>${k.treffer} %</td><td>${k.marken.length ? k.marken.map(m => `<small>${m.v}: ${E(m.text)}</small>`).join("") : "–"}</td></tr>`; }).join("")}</tbody></table>
+      <h3>Was sie gelernt haben</h3><ul class="sim-sum">${ss.map(s => `<li>${E((s.zusammenfassung || {}).text || "")}</li>`).join("")}</ul>`;
+    kurve($("#sim-lk"), { h: 230, max: 100, einheit: " %", serien: ss.slice(0, 8).map((s, i) => ({ n: s.name, f: LF[i], p: s.lern.kurve.map(p => [p[0], Math.round(100 * p[2] / Math.max(1, p[4]))]) })), marken: ss.length === 1 ? ss[0].lern.marken.map(m => ({ v: m.v, text: m.text })) : [] });
+  }
   function card(c) {
+    if (c.lern) return cardLern(c);
     const kat = KAT[(c.figur || {}).kat] || KAT.warten, z = c.zusammenfassung || {}, an = z.anteil || {};
     return `<div class="sim-card" style="--k:${kat[0]}"><div class="sim-ch"><i class="smw-dot ${c.status === "laeuft" ? (c.denkt ? "think" : "on") : ""}"></i><b>${E(c.name)}</b><small>${E(c.uhr)} · ${E(stTxt(c))}</small></div>
       <div class="sim-now">${E(c.figur.text)}</div>${c.figur.gedanke ? `<div class="sim-ged">„${E(c.figur.gedanke)}“</div>` : ""}
@@ -33022,13 +33180,14 @@ const SIMS = (() => {
     if (!vs.length) { B.innerHTML = '<div class="sw-empty">Noch keine Simulationen. Lege unter „Neu“ welche an.</div>'; return; }
     B.innerHTML = vs.map(v => { const ss = v.sims.map(id => by[id]).filter(Boolean).sort((a, b) => a.nr - b.nr), on = ss.some(s => s.status !== "fertig");
       return `<section class="sim-v"><div class="sim-vh"><b>${E(v.name)}</b><small>${ss.length} Simulation${ss.length === 1 ? "" : "en"}${on ? "" : " · beendet"}</small><span class="sp"></span>
-        <button class="small-btn" data-act="sim-vwall" data-v="${v.id}">Monitorwand</button>${on ? `<button class="small-btn" data-act="sim-vcmd" data-v="${v.id}">Befehl an alle</button><button class="small-btn" data-act="sim-vctl" data-w="pause" data-v="${v.id}">Alle pausieren</button><button class="small-btn" data-act="sim-vctl" data-w="weiter" data-v="${v.id}">Alle weiter</button><button class="small-btn" data-act="sim-vctl" data-w="stopp" data-v="${v.id}">Alle beenden</button>` : ""}
+        <button class="small-btn" data-act="sim-vwall" data-v="${v.id}">Monitorwand</button>${on ? `${ss.every(s => s.lern) ? "" : `<button class="small-btn" data-act="sim-vcmd" data-v="${v.id}">Befehl an alle</button>`}<button class="small-btn" data-act="sim-vctl" data-w="pause" data-v="${v.id}">Alle pausieren</button><button class="small-btn" data-act="sim-vctl" data-w="weiter" data-v="${v.id}">Alle weiter</button><button class="small-btn" data-act="sim-vctl" data-w="stopp" data-v="${v.id}">Alle beenden</button>` : ""}
         <button class="small-btn" data-act="sim-ausw" data-v="${v.id}">Auswertung</button></div><div class="sim-cards">${ss.map(card).join("")}</div></section>`; }).join("");
   }
   function rAusw(B) {
     const D = S.d || {}, vs = D.versuche || [];
     if (!vs.length) { B.innerHTML = '<div class="sw-empty">Noch nichts auszuwerten.</div>'; return; }
     const v = vs.find(x => x.id === S.ausw) || vs[0], by = Object.fromEntries((D.sims || []).map(s => [s.id, s])), ss = v.sims.map(id => by[id]).filter(Boolean).sort((a, b) => a.nr - b.nr);
+    if (ss.length && ss.every(s => s.lern)) return rAuswLern(B, v, vs, ss);
     const sn = ss.map(s => ((s.zusammenfassung || {}).selbst_nach || [])[0]).filter(Boolean).map(x => x.min);
     const lw = ss.map(s => ((s.zusammenfassung || {}).langweilig_nach || [])[0]).filter(Boolean).map(x => x.min);
     const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
@@ -33046,9 +33205,17 @@ const SIMS = (() => {
           <td>${z.erledigt || 0}</td><td>${z.abgelenkt || 0}</td><td>${s.spielwerte ? `Leben ${E((s.werte || {}).leben ?? "–")}${z.tot ? `<small>Leben 0 nach ${E(dauer(z.tot.t))}: ${E(z.tot.warum)}</small>` : ""}` : "–"}${z.angriffe || z.angegriffen || z.geredet || z.gefahren ? `<small>${[z.geredet ? z.geredet + "× geredet" : "", z.angriffe ? z.angriffe + "× angegriffen" : "", z.angegriffen ? z.angegriffen + "× angegriffen worden" : "", z.gefahren ? z.gefahren + " Gefahren" : ""].filter(Boolean).join(", ")}</small>` : ""}</td><td>${(z.top || []).slice(0, 3).map(([k, n]) => E(((D.aktionen || {})[k] || {}).text || k) + " " + n + "×").join(", ")}</td></tr>`; }).join("")}</tbody></table>
       <h3>Was Jarvis daraus gelernt hat</h3><ul class="sim-sum">${ss.map(s => `<li>${E((s.zusammenfassung || {}).text || "")}</li>`).join("")}</ul>`;
   }
+  async function startLern() {
+    const f = S.form, j = await post({ aktion: "start", anzahl: f.lki.length, versuch_name: f.name || "Lernexperiment", einzeln: f.lki.map(hirnCfg),
+      einstellungen: { modus: "lernen", welt: f.lw, dinge: f.ldinge, tempo: f.ltempo, dauer_min: (+f.ldauer || 0) * 60, regeln: f.lregeln === "welt" ? "" : f.lregeln, regeln_text: f.lregeln === "eigene" ? f.ltext : "", regeln_n: +f.ln || 10 } });
+    if (!res(j)) return;
+    S.d = await get(); open(false);
+    if (j.sims.length === 1) openWin(j.sims[0].id); else WALL.open(undefined, { sims: j.sims.map(s => s.id), nurSims: true });
+  }
   async function start() {
+    if (S.form.lern) return startLern();
     const f = S.form, lines = t => String(t || "").split(/\n+/).map(x => x.trim()).filter(Boolean);
-    const cfg = { welt: f.welt, dinge: f.dinge, art: f.art, groesse: +f.groesse || 32, spielwerte: f.spiel !== "aus", gefahren: f.spiel === "gefahren", gemeinsam: !!f.gemeinsam, pflege: f.pflege === "an", gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, gefuehle: f.gefuehle === "haelfte" ? "haelfte" : f.gefuehle === "an",
+    const cfg = { modus: "klassisch", welt: f.welt, dinge: f.dinge, art: f.art, groesse: +f.groesse || 32, spielwerte: f.spiel !== "aus", gefahren: f.spiel === "gefahren", gemeinsam: !!f.gemeinsam, pflege: f.pflege === "an", gehirn: f.gehirn, modell: f.modell, ki_quelle: f.ki_quelle, gefuehle: f.gefuehle === "haelfte" ? "haelfte" : f.gefuehle === "an",
       charakter: f.charakter, tempo: f.tempo, dauer_min: (+f.dauer || 0) * 60, befehle: f.modus === "alle" ? lines(f.befehle) : [],
       plan: f.plan.filter(p => p.befehl.trim()).map(p => ({ nach_min: (+p.wert || 0) * (p.einheit === "std" ? 60 : p.einheit === "tag" ? 1440 : 1), befehl: p.befehl })) };
     const einzeln = f.modus === "einzeln" ? f.einzeln.slice(0, f.anzahl).map(o => ({ name: o.name || "", welt: o.welt, dinge: o.dinge || "", art: o.art || "oben", groesse: +o.groesse || 32,
@@ -33068,6 +33235,10 @@ const SIMS = (() => {
     if (a === "sim-ereset") { const f = S.form, o = f.einzeln[0] || fromCommon(0); f.einzeln = f.einzeln.map((x, i) => ({ ...o, name: x.name })); return show(); }
     if (a === "sim-padd") { S.form.plan.push({ wert: 2, einheit: "std", befehl: "" }); return show(); }
     if (a === "sim-pdel") { S.form.plan.splice(+b.dataset.i, 1); return show(); }
+    if (a === "sim-art") { S.form.lern = !!b.dataset.k; return show(); }
+    if (a === "sim-kiadd") { S.form.lki.push("null"); return show(); }
+    if (a === "sim-kidel") { S.form.lki.splice(+b.dataset.i, 1); return show(); }
+    if (a === "sim-ein") { open(false); return openWin(b.dataset.id, { zr: false, lp: true, lt: "ein" }); }
     if (a === "sim-start") { b.disabled = true; await start(); b.disabled = false; return; }
     const id = b.dataset.id, v = b.dataset.v;
     if (a === "sim-win") { open(false); return openWin(id, { zr: false }); }
@@ -33086,7 +33257,8 @@ const SIMS = (() => {
   });
   document.addEventListener("input", e => {
     const el = e.target; if (!el.closest || !el.closest("#sim-dlg")) return; const f = S.form;
-    if (el.dataset.f) { f[el.dataset.f] = el.type === "range" ? +el.value : el.type === "checkbox" ? el.checked : el.value; if (el.type === "range") { el.nextElementSibling.textContent = el.value; const g = $("[data-act='sim-start']"); if (g) g.textContent = `${el.value} Simulation${+el.value === 1 ? "" : "en"} starten`; } if (el.tagName === "SELECT" && (el.dataset.f === "gehirn" || el.dataset.f === "welt" || el.dataset.f === "art")) show(); if (f.modus === "alle") f.einzeln = []; }
+    if (el.dataset.lk) { f.lki[+el.dataset.lk] = el.value; return; }
+    if (el.dataset.f) { f[el.dataset.f] = el.type === "range" ? +el.value : el.type === "checkbox" ? el.checked : el.value; if (el.type === "range") { el.nextElementSibling.textContent = el.value; const g = $("[data-act='sim-start']"); if (g) g.textContent = `${el.value} Simulation${+el.value === 1 ? "" : "en"} starten`; } if (el.tagName === "SELECT" && (el.dataset.f === "gehirn" || el.dataset.f === "welt" || el.dataset.f === "art" || el.dataset.f === "lw" || el.dataset.f === "lregeln")) { if (el.dataset.f === "lw") f.lregeln = ((S.d.eigene_welten || {})[f.lw] || {}).regeln ? "welt" : f.lregeln === "welt" ? "geheim" : f.lregeln; show(); } if (f.modus === "alle") f.einzeln = []; }
     if (el.dataset.e) { const o = f.einzeln[+el.dataset.e]; if (o) { o[el.dataset.k] = el.value; if (el.tagName === "SELECT" && (el.dataset.k === "welt" || el.dataset.k === "gehirn" || el.dataset.k === "art")) show(); } }
     if (el.dataset.p) f.plan[+el.dataset.p][el.dataset.k] = el.value;
   });
@@ -33103,7 +33275,7 @@ const SIMS = (() => {
     const box = $("#simt-box"); if (!box) return;
     const j = await get(), ss = (j.sims || []).filter(s => s.status !== "fertig");
     if (!ss.length) { box.innerHTML = '<span class="hint">Keine Simulation läuft. Antippen für einen neuen Versuch.</span>'; return; }
-    box.innerHTML = ss.slice(0, 5).map(s => `<div class="site-row" data-act="simt-win" data-id="${s.id}"><span class="dot ${s.status === "laeuft" ? "ok" : ""}"></span><span>${E(s.name)}<small>${E(s.figur.text)}</small></span><small>${E(s.uhr)}</small></div>`).join("")
+    box.innerHTML = ss.slice(0, 5).map(s => `<div class="site-row" data-act="simt-win" data-id="${s.id}"><span class="dot ${s.status === "laeuft" ? "ok" : ""}"></span><span>${E(s.name)}<small>${s.lern ? `${s.lern.kann} von ${s.lern.regeln} Regeln · ` : ""}${E(s.figur.text)}</small></span><small>${E(s.uhr)}</small></div>`).join("")
       + (ss.length > 5 ? `<div class="hint" style="font-size:11.5px;margin-top:4px">+ ${ss.length - 5} weitere</div>` : "");
   }
   /* ---------- Welt-Designer: eigene Welten mit Blöcken (Wand, Wasser, Böden, Leiter) und Dingen, oder von Jarvis bauen lassen ---------- */
@@ -33120,9 +33292,9 @@ const SIMS = (() => {
     if (id === "neu" || !id) { wdSet({ id: "", name: "Neue Welt", art: "oben", w: 32, h: 32, boden: "#2b3542", bloecke: [], dinge: [] }); return; }
     const W = await wget("/j/sim/welten/" + encodeURIComponent(id)); if (W.fehler) { toast(W.fehler, "err"); return; } wdSet(W);
   }
-  const wdSnap = () => JSON.stringify({ b: WD.W.bloecke, d: WD.W.dinge, n: WD.W.name, a: WD.W.art, w: WD.W.w });
+  const wdSnap = () => JSON.stringify({ b: WD.W.bloecke, d: WD.W.dinge, n: WD.W.name, a: WD.W.art, w: WD.W.w, r: WD.W.regeln || [] });
   function wdPush() { WD.undo.push(wdSnap()); if (WD.undo.length > 60) WD.undo.shift(); WD.redo = []; WD.dirty = true; }
-  function wdRestore(snap) { const o = JSON.parse(snap), W = WD.W; W.bloecke = o.b; W.dinge = o.d; W.name = o.n; W.art = o.a; W.w = W.h = o.w; WD.bm = new Map(W.bloecke.map(b => [b[0] + "," + b[1], b])); WD.sel = null; WD.dirty = true; W._ver = (W._ver || 0) + 1; }
+  function wdRestore(snap) { const o = JSON.parse(snap), W = WD.W; W.bloecke = o.b; W.dinge = o.d; W.name = o.n; W.art = o.a; W.w = W.h = o.w; W.regeln = o.r || []; WD.bm = new Map(W.bloecke.map(b => [b[0] + "," + b[1], b])); WD.sel = null; WD.dirty = true; W._ver = (W._ver || 0) + 1; }
   function wdSync() { WD.W.bloecke = [...WD.bm.values()]; WD.W._ver = (WD.W._ver || 0) + 1; }
   const wdSide = () => WD.W && WD.W.art === "seite";
   function wdGeo(cv) { const W = WD.W, cw = cv.clientWidth, ch = cv.clientHeight, k = Math.min((cw - 16) / W.w, (ch - 16) / W.w), ox = (cw - W.w * k) / 2, oy = (ch - W.w * k) / 2; return { k, ox, oy }; }
@@ -33208,9 +33380,17 @@ const SIMS = (() => {
             ${W.art === "raum" ? `<label class="swd-sz">Wandhöhe<input type="number" min="1" max="${W.w}" data-wd="hgt" value="${WD.hgt}"></label>` : ""}`}
         </div>
         <div class="swd-cvbox"><canvas id="swd-cv"></canvas><span class="swd-tip">${WD.view === "3d" ? "Ziehen = drehen · Mausrad = Zoom" : wdSide() ? "Von der Seite: unten ist der Boden. Feste Blöcke tragen, Leitern verbinden Ebenen." : "Von oben. Wand und Wasser sind Hindernisse, Böden nur Farbe."}</span></div>
-        <div id="swd-props" class="swd-props"></div>`}
+        <div id="swd-props" class="swd-props"></div><div id="swd-regeln" class="swd-props"></div>`}
       </section></div>`;
-    wdProps(); wdInfo(); wdRedraw();
+    wdProps(); wdInfo(); wdRedraw(); wdRegeln();
+  }
+  /* Regeln dieser Welt für Lernexperimente: was passiert, wenn sie ein Ding berührt oder zwei zusammenbringt */
+  function wdRegeln() {
+    const box = $("#swd-regeln"), W = WD.W; if (!box || !W) return; const TOR = /^(tor|tür|tuer|pforte|schranke|gitter)(?![a-zäöüß])/i, ds = W.dinge.filter(d => !d.plattform && !d.treppe && !d.leiter && !TOR.test(d.n)), nm = Object.fromEntries(W.dinge.map(d => [d.id, d.n]));
+    const R = (W.regeln || []).filter(r => r.k.split("+").every(i => nm[i])), namen = [...new Set(ds.map(d => d.n))];
+    box.innerHTML = `<b>Regeln für Lernexperimente (${R.length})</b><p class="hint">Was passiert, wenn die KI ein Ding berührt oder zwei zusammenbringt? Sie muss es selbst herausfinden. Ein Ding namens „Tor“ in einer Lücke in der Wand sperrt alles dahinter, bis eine Regel es öffnet.</p>
+      ${R.map(r => `<div class="sml-b"><span>${E(r.k.split("+").map(i => nm[i]).join(" + "))}: ${E(r.r)}${r.n ? ` (${RN[r.n]})` : ""}</span><button class="small-btn" data-wact="regel-weg" data-id="${E(r.id)}" aria-label="Regel entfernen">✕</button></div>`).join("")}
+      ${namen.length > 1 ? regelBau(namen, W.dinge.some(d => TOR.test(d.n)), '<button class="small-btn" data-wact="regel">Regel hinzufügen</button>') : '<span class="hint">Stell zuerst mindestens zwei Dinge auf.</span>'}`;
   }
   async function wdAct(a, b) {
     const W = WD.W;
@@ -33223,13 +33403,15 @@ const SIMS = (() => {
       WD.busy = false; if (res(j)) { wdSet(j.welt); WD.desc = ""; await wdLoadList(); } return show();
     }
     if (!W) return;
+    if (a === "regel") { wdSync(); const j = await wpost({ aktion: "regel", welt: W, text: regelSatz(b.closest(".rbau")) }); if (!j.ok) { res(j); return; } wdPush(); W.regeln = j.regeln; wdInfo(); return wdRegeln(); }
+    if (a === "regel-weg") { wdPush(); W.regeln = (W.regeln || []).filter(r => r.id !== b.dataset.id); wdInfo(); return wdRegeln(); }
     if (a === "undo" && WD.undo.length) { WD.redo.push(wdSnap()); wdRestore(WD.undo.pop()); return show(); }
     if (a === "redo" && WD.redo.length) { WD.undo.push(wdSnap()); wdRestore(WD.redo.pop()); return show(); }
     if (a === "save") { wdSync(); const j = await wpost({ aktion: "speichern", welt: W }); if (res(j)) { wdSet(j.welt, true); await wdLoadList(); } return show(); }
     if (a === "kopie") { const j = await wpost({ aktion: "kopie", id: W.id }); if (res(j)) { wdSet(j.welt); await wdLoadList(); } return show(); }
     if (a === "archiv") { const j = await wpost({ aktion: "archiv", id: W.id, an: !W.archiv }); if (res(j)) { WD.W = null; await wdLoadList(); } return show(); }
-    if (a === "start") { if (WD.dirty) { await wdAct("save"); } if (!S.form) S.form = DEF(); S.d = await get(); Object.assign(S.form, { welt: "w:" + W.id, art: W.art, groesse: W.w }); return show("neu"); }
-    if (a === "ding-weg") { wdPush(); W.dinge = W.dinge.filter(d => d.id !== WD.sel); WD.sel = null; wdProps(); wdInfo(); return wdRedraw(); }
+    if (a === "start") { if (WD.dirty) { await wdAct("save"); } if (!S.form) S.form = DEF(); S.d = await get(); Object.assign(S.form, { welt: "w:" + W.id, art: W.art, groesse: W.w, lw: "w:" + W.id, lregeln: (W.regeln || []).length ? "welt" : "geheim" }); return show("neu"); }
+    if (a === "ding-weg") { wdPush(); W.dinge = W.dinge.filter(d => d.id !== WD.sel); WD.sel = null; wdProps(); wdInfo(); wdRegeln(); return wdRedraw(); }
     if (a === "ding-kopie") { const d = W.dinge.find(x => x.id === WD.sel); if (!d) return; wdPush(); const c = { ...d, akt: [...(d.akt || [])], id: d.id.replace(/_[0-9a-f]{4}$/, "") + "_" + Math.random().toString(16).slice(2, 6), x: Math.min(W.w - d.b, d.x + 1) }; W.dinge.push(c); WD.sel = c.id; wdProps(); wdInfo(); return wdRedraw(); }
   }
   // Bedienung im Designer (eigene Handler, damit sie nicht mit dem Formular „Neu“ kollidieren)
@@ -33411,6 +33593,33 @@ try { renderSheet(); } catch {}
   .smw-row em { display: block; color: var(--muted); font-size: 12px; } .smw-row small { color: var(--muted); }
   .smw-row.ev { background: color-mix(in srgb, var(--k) 12%, transparent); }
   .smw-info { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-top: 1px solid var(--line); font-size: 12.5px; flex-wrap: wrap; min-height: 30px; }
+  /* Lern-Simulation: breit = Spalte rechts, schmal = unter dem Bild */
+  .smw-lb { color: var(--accent); border-color: rgba(var(--acc-rgb), .5); white-space: nowrap; } .smw-lb.on { color: #04121c; background: var(--accent); border-color: var(--accent); }
+  .smw-lern { overflow-y: auto; padding: 0 10px 12px; border-top: 1px solid var(--line); background: rgba(var(--dk-rgb, 8,12,18), .94); font-size: 13px; line-height: 1.4; min-width: 0; overscroll-behavior: contain; }
+  .smw.lernt .smw-info { display: none; }
+  .smw.lernt:not(.breit) .smw-stage { flex: 1 1 38%; min-height: 150px; } .smw.lernt:not(.breit) .smw-lern { flex: 1 1 62%; min-height: 150px; }
+  .smw.lernt.breit { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 36%, 420px); grid-template-rows: auto minmax(0, 1fr) auto auto; }
+  .smw.lernt.breit > .smw-bar { grid-column: 1 / -1; } .smw.lernt.breit > .smw-lern { grid-column: 2; grid-row: 2 / -1; border-top: none; border-left: 1px solid var(--line); } .smw.lernt.breit > .smw-stage, .smw.lernt.breit > .smw-info, .smw.lernt.breit > .smw-zr { grid-column: 1; }
+  .smw.tiny .smw-lern { display: none; } .smw.tiny.lernt { display: flex; }
+  .smw-lk { display: none; } .smw.tiny .smw-lk:not([hidden]) { display: flex; align-items: center; gap: 8px; position: absolute; left: 6px; bottom: 6px; padding: 3px 9px; border-radius: 9px; background: rgba(4,12,22,.85); color: #e9f6ff; font-size: 13px; pointer-events: none; }
+  .smk-m path { fill: none; stroke-width: 1.6; stroke-linejoin: round; }
+  .smw-lh { position: sticky; top: 0; z-index: 2; padding: 8px 0; background: rgb(var(--dk-rgb, 8,12,18)); } .smw-lh .smw-seg { display: flex; } .smw-lh button { flex: 1; padding: 6px 4px; white-space: nowrap; }
+  .smw-lern .smw-gl { color: var(--accent); margin: 14px 0 5px; } .smw-lern .smw-gtip { color: var(--muted); font-size: 12px; } .smw-lern .go { color: var(--accent); border-color: var(--accent); }
+  .sml-v { display: flex; flex-direction: column; gap: 2px; } .sml-v small, .sml-p small { color: var(--muted); font-size: 11.5px; } .sml-v b { font-size: 17px; font-weight: 600; color: var(--text); } .sml-v em { color: var(--muted); }
+  .sml-p { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 12px; } .sml-p > div { padding: 7px 10px; border-radius: 9px; background: rgba(255,255,255,.05); display: flex; flex-direction: column; min-width: 0; min-height: 72px; } .sml-p span { font-weight: 600; color: var(--text); overflow-wrap: anywhere; } .sml-p i { font-style: normal; font-size: 11.5px; }
+  .sml-p .ok { background: rgba(124,242,154,.12); } .sml-p .ok i { color: #7cf29a; } .sml-p .neu { background: rgba(255,181,71,.14); } .sml-p .neu i { color: #ffb547; }
+  .sml-z { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; } .sml-z > div { min-width: 0; } .sml-z b { display: block; font: 600 17px var(--display); color: var(--text); white-space: nowrap; } .sml-z small { color: var(--muted); font-size: 11.5px; line-height: 1.25; display: block; }
+  .smk { position: relative; min-width: 0; touch-action: pan-y; } .smk svg { display: block; max-width: 100%; } .smk text { fill: var(--muted); font: 11px var(--mono); } .smk .g { stroke: rgba(255,255,255,.09); } .smk .x { stroke: rgba(255,255,255,.5); } .smk .x[hidden] { display: none; } .smk .m { stroke: #ffb547; stroke-dasharray: 2 3; } .smk .mt { fill: #ffb547; }
+  .smk-l { display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: 12px; color: var(--muted); margin-top: 4px; } .smk-l i { display: inline-block; width: 18px; margin-right: 5px; vertical-align: 4px; } .smk-l b { color: var(--text); }
+  .smk-t { position: absolute; top: 8px; z-index: 3; padding: 6px 9px; border-radius: 8px; background: rgba(4,12,22,.96); border: 1px solid var(--line); color: #e9f6ff; font-size: 12px; pointer-events: none; display: flex; flex-direction: column; gap: 1px; max-width: 220px; } .smk-t[hidden] { display: none; } .smk-t i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+  .sml-m ol { margin: 8px 0 0; padding-left: 20px; font-size: 12.5px; } .sml-m li::marker { color: #ffb547; } .sml-m small { color: var(--muted); }
+  .sml-b { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 10px; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.07); font-size: 13px; } .sml-b > span { flex: 1 1 170px; min-width: 0; overflow-wrap: anywhere; } .sml-b b { font-weight: 600; } .sml-b small { color: var(--muted); font-size: 11.5px; } .sml-b.ok small { color: #7cf29a; }
+  .sml-e, .rbau { display: flex; flex-wrap: wrap; gap: 6px; margin: 5px 0; } .sml-e input, .sml-e select, .rbau select { flex: 1 1 120px; min-width: 0; background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 7px; color: var(--text); padding: 6px 8px; font: inherit; font-size: 13px; }
+  .smw-lern .smw-b { white-space: nowrap; padding: 6px 11px; font-size: 12.5px; color: var(--text); } .smw-lern .sml-b .smw-b { padding: 1px 8px; } .sml-d summary { cursor: pointer; margin-top: 12px; color: var(--muted); font-size: 12.5px; }
+  #sim-dlg .rbau .small-btn { white-space: nowrap; } #sim-dlg #swd-regeln .hint { margin: 4px 0 8px; } #sim-dlg #swd-regeln > b { font-size: 13px; }
+  #sim-dlg .sim-art { display: inline-flex; } #sim-dlg .sim-kis { display: flex; flex-direction: column; gap: 6px; max-width: 560px; } #sim-dlg .sim-ki { display: flex; align-items: center; gap: 10px; } #sim-dlg .sim-ki b { white-space: nowrap; font-size: 13px; } #sim-dlg .sim-ki select { flex: 1; min-width: 0; }
+  #sim-dlg .sim-go .klein { font-size: 12.5px; padding: 5px 12px; white-space: nowrap; } #sim-dlg .sim-go .hint { flex: 1 1 220px; }
+  #sim-dlg .sim-lz { display: flex; align-items: center; justify-content: space-between; gap: 10px; } #sim-dlg .sim-lz b { font: 600 20px var(--display); color: var(--accent); } #sim-dlg .sim-f { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
   .smw-kat { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--k); color: var(--k); white-space: nowrap; }
   .smw-now { flex: 1 1 160px; min-width: 0; } .smw-now small { color: var(--muted); }
   .smw-meta { color: var(--muted); font-size: 11px; }

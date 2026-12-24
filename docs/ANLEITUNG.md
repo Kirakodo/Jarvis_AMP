@@ -2230,6 +2230,25 @@ Jarvis sammelt Daten und analysiert sie mit dem PyData-Stack (Pandas, NumPy, Sci
 
 ## Simulationen (kleine abgeschlossene KIs beobachten)
 
+Es gibt zwei Arten: das **Lernexperiment** (Standard) und **Klassisch** (mit Befehlen, Charakter und auf Wunsch Pflegen, Gefühls- und Spielwerten).
+
+### Lernexperiment: Was macht sie, was lernt sie, wie lernt sie?
+
+Eine KI ist in einer Welt eingeschlossen, die du baust. Sie erfährt nur, welche Dinge es gibt. Dass die Welt geheime Regeln hat („Kugel und Ring öffnen das Tor, aber nur nachts“), muss sie selbst herausfinden.
+
+- **Starten:** Menü → Werkzeuge → „Simulationen“ → **Neu**. Je KI das **Gehirn** wählen: **Von null** (nur Neugier, kein Sprachmodell) oder ein **Sprachmodell**, das auf dem Server läuft. Alle KIs eines Versuchs bekommen dieselbe Welt und dieselben Regeln, jede in ihrer eigenen Kopie.
+- **Regeln:** Jarvis denkt sie sich aus (auch für dich geheim) oder du schreibst sie auf, eine je Zeile. Im **Welt-Designer** legst du sie direkt zur Welt fest. Ein Ding namens „Tor“ in einer Wandlücke sperrt alles dahinter, bis eine Regel es öffnet. Morgens um 6 geht es wieder zu.
+- **Ablauf eines Versuchs:** Sie sagt vorher, was passiert, probiert es aus und vergleicht. Was wirklich passiert, entscheidet der Server, nicht das Modell.
+- **Lernt gerade:** Versuch, Grund, Erwartung, Ergebnis und die **Lernkurve** (wie viele Regeln sagt sie richtig vorher). Der **Zwilling** erlebt dasselbe, merkt sich aber nur die letzten 12 Versuche. Der Abstand zwischen beiden ist echtes Lernen. Beim Sprachmodell prüft der Server alle 10 Versuche mit zwei getrennten Anfragen.
+- **Notizbuch:** was sie sicher weiß, was sie vermutet, wo sie umgelernt hat, beim Sprachmodell auch ihre eigenen Vermutungen.
+- **Eingreifen** (sie erfährt nichts davon, jeder Eingriff steht als Strich in der Lernkurve): Regel heimlich ändern, neue Regel, Ding dazulegen oder wegnehmen, zweite KI mit anderem Gehirn starten, **in eine neue Welt umziehen** (Notizbuch kommt mit, daneben startet ein Neuling ohne Notizen), Regeln verraten.
+- **Eingeschlossen:** kein Internet, keine Werkzeuge, kein Gedächtnis von Jarvis, keine anderen Simulationen, nur Modelle auf dem Server (Ollama-Cloud-Modelle sind gesperrt). Antworten, die nicht in ihre Welt passen, verwirft der Server. Antwortet das Modell nicht, pausiert der Versuch.
+- **Sprache (ohne Fenster):** „Starte eine Lern-Simulation“, „Starte eine Simulation mit Regeln: Kugel leuchtet; Ring klingt“, „Was hat Sim 1 heute gelernt?“, „Warum macht sie das?“, „Ändere heimlich eine Regel“, „Neue Regel für Sim 1: Kugel und Ring leuchten nachts“, „Leg Sim 1 eine Glocke hinein“, „Nimm Sim 1 den Kegel weg“, „Setz eine zweite KI zu Sim 1“, „Zieh Sim 1 in eine neue Welt um“, „Lös die Regeln von Sim 1 auf“.
+- **Gehirn:** Was sie gelernt hat, steht als Fakt in Jarvis' Gehirn (Quelle „Simulation“).
+- **Werkzeuge:** `sim_starten` (`modus`, `regeln`), `sim_gelernt`, `sim_eingreifen`. **Endpunkt:** `/j/sim` POST `aktion=lern` (`was` = regel_aendern|regel|regel_weg|ding_dazu|ding_weg|zweite|umzug|aufloesen, `text`).
+
+### Klassisch
+
 Jarvis startet bis zu **32** kleine KIs, jede in ihrer eigenen kleinen Welt (Zimmer, Werkstatt, Garten oder eine Welt, die du selbst beschreibst). Du schaust zu, was jede einzelne KI wann macht, z. B. wann einer KI ohne Aufgabe langweilig wird und sie sich selbst beschäftigt.
 
 - **Fenster:** Menü → Werkzeuge → „Simulationen“ (oder Kachel „Simulationen“). Reiter **Neu**, **Läuft**, **Auswertung**.
@@ -2275,7 +2294,7 @@ Sie redet nicht mit dir, aber sie **zeigt** dir, was ihr fehlt. Du beobachtest, 
 **Anfangen**
 
 1. Fenster einer Simulation öffnen und **🖐 Pflegen** antippen. Ab der ersten Aktion zeigt sie Zeichen, Gefühle und Wünsche.
-2. Oder gleich beim Start: Menü → Werkzeuge → „Simulationen“ → **Neu** → **Pflegen: An** (bei „Eigener Versuch“ schon an). Für ungestörte Versuche wie den Langeweile-Test bleibt es aus.
+2. Oder gleich beim Start: Menü → Werkzeuge → „Simulationen“ → **Neu** → **Klassisch** → **Pflegen: An**. Für ungestörte Versuche wie den Langeweile-Test bleibt es aus.
 3. Oder sagen: „Starte eine Simulation zum Pflegen“, „Streichle Sim 1“, „Gib Sim 1 ein Haustier“.
 
 Wer lieber mit einem kleinen Zimmer beginnt: Vorlage **Zimmer zum Pflegen** oder **Vom leeren Karton zum Zimmer**.
