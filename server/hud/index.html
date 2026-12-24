@@ -26014,6 +26014,11 @@ const SPOT = (() => {
       <p><b>2. Android (LineageOS) + Jarvis-App</b>: Jarvis startet TECHO5 ins TWRP, spielt LineageOS neu auf und richtet die Jarvis-App ein. TECHO5 ist danach weg. Dauer 20–30 Minuten.</p>
       <div class="wn-row"><button class="small-btn go" data-act="spot-t5-android" ${running() ? "disabled" : ""}>Zurück zu Android</button></div>
       <p class="hint">WLAN nimmt Jarvis vom gemerkten WLAN (Reiter Umflashen). Startet TWRP nicht von selbst: Spot vom Strom, Lautstärke-leiser halten, Strom wieder an.</p></div>
+      <div class="r1-card"><h4>WLAN für den Echo mit TECHO5</h4>
+      <p class="hint">Steht der Echo mit TECHO5 ohne WLAN da? Jarvis trägt es über das USB-Kabel ein (nur der Schlüssel geht auf den Echo), startet ihn neu und prüft, ob er sich verbindet. Leer lassen: Jarvis nimmt das gemerkte WLAN oder das WLAN dieses PCs.</p>
+      <div class="wn-row"><input type="text" id="spot-t5-ssid" placeholder="WLAN-Name" maxlength="32" autocomplete="off" value="${E(S.t5ssid || "")}">
+        <input type="password" id="spot-t5-pw" placeholder="WLAN-Passwort" maxlength="63" autocomplete="new-password">
+        <button class="small-btn go" data-act="spot-t5-wlan" ${running() ? "disabled" : ""}>WLAN über USB eintragen</button></div></div>
       <div class="r1-card"><h4>Danach: Jarvis-Add-on</h4><ol class="r1-ul">
         <li>Setup-Seite des Spots im Browser öffnen (Adresse zeigt der Spot).</li>
         <li>Add-ons › „Install your own add-on“, diese Adresse eintragen: <code>${E(ein)}</code> <button class="small-btn" data-act="spot-t5-copy" data-u="${E(ein)}">Kopieren</button></li>
@@ -26413,6 +26418,17 @@ const SPOT = (() => {
       if (!(await jConfirm("Echo Spot auf TECHO5 umbauen?\n\nJarvis sichert zuerst alles (auch Android) auf den PC. Danach sind Android und die Jarvis-App auf dem Spot weg. Zurück geht hier mit „Zurück zu Android“.\n\nDauer 30–50 Minuten, nicht abstecken.",
         { title: "Echo Spot ohne Android", ok: "Ja, umbauen", danger: true }))) return;
       const r = await post({ aktion: "techo5", ja: true, ziel, name: S.t5name });
+      if (r.fehler) return toast(r.fehler, "err");
+      toast(r.meldung || "Läuft", "ok"); await load(false); tick(); return;
+    }
+    if (a === "spot-t5-wlan") {
+      S.t5ssid = ($("#spot-t5-ssid")?.value || "").trim();
+      const pw = $("#spot-t5-pw")?.value || "";
+      if (pw && (pw.length < 8 || pw.length > 63)) return toast("Das WLAN-Passwort hat 8 bis 63 Zeichen.", "warn");
+      if (pw && !S.t5ssid) return toast("Bitte auch den WLAN-Namen eintragen.", "warn");
+      const ziel = S.ziel || pick();
+      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Jarvis am PC öffnen, Echo per USB anstecken.", "warn");
+      const r = await post({ aktion: "t5_wlan", ziel, ssid: S.t5ssid, passwort: pw });
       if (r.fehler) return toast(r.fehler, "err");
       toast(r.meldung || "Läuft", "ok"); await load(false); tick(); return;
     }
