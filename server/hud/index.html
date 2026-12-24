@@ -21182,6 +21182,8 @@ const ESPDEV = (() => {
   const post = async b => { try { return await jantwort(await jpost("/j/esp", b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, /…$/.test(m) ? "info" : "ok"); return true; };
   const list = () => (S.d && S.d.geraete) || [];
+  const vor = () => (S.d && S.d.vorschlaege) || [];
+  const muell = () => list().filter(x => x.doppelt || x.fremd_text);
   const cur = () => list().find(x => x.id === S.id);
   const tk = x => x && (x.typ === "thinkkira" || x.modell);
   const VIA = { wlan: "WLAN", usb: "USB", ble: "Bluetooth" };
@@ -21211,7 +21213,7 @@ const ESPDEV = (() => {
   async function load() {
     S.d = await get();
     if (S.id !== "@new" && S.id !== "@all" && S.id !== "@tk" && !cur()) S.id = list().length ? "@all" : "@new";
-    $("#esp-list").innerHTML = `<button class="${S.id === "@tk" ? "on" : ""}" data-act="esp-pick" data-id="@tk"><i>⌁</i>ThinkKira-Programm<small>wie am PC und Handy</small></button>` + (list().length ? `<button class="${S.id === "@all" ? "on" : ""}" data-act="esp-pick" data-id="@all"><i>☰</i>Alle Geräte<small>${list().length} eingetragen</small></button>` : "") + list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="esp-pick" data-id="${E(x.id)}" title="${E(x.adresse || x.port || "")}">${dot(x)}${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.bruecke === "ha" ? " (HA)" : ""}${x.update ? " · ⬆" : ""}</small></button>`).join("")
+    $("#esp-list").innerHTML = `<button class="${S.id === "@tk" ? "on" : ""}" data-act="esp-pick" data-id="@tk"><i>⌁</i>ThinkKira-Programm<small>wie am PC und Handy</small></button>` + (list().length ? `<button class="${S.id === "@all" ? "on" : ""}" data-act="esp-pick" data-id="@all"><i>☰</i>Alle Geräte<small>${list().length} eingetragen${vor().length ? ` · ${vor().length} neu gefunden` : ""}</small></button>` : "") + list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="esp-pick" data-id="${E(x.id)}" title="${E(x.adresse || x.port || "")}">${dot(x)}${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.bruecke === "ha" ? " (HA)" : ""}${x.doppelt ? " · doppelt" : ""}${x.online === false ? " · nicht erreichbar" : ""}${x.update ? " · ⬆" : ""}</small></button>`).join("")
       + `<button class="${S.id === "@new" ? "on" : ""}" data-act="esp-pick" data-id="@new"><i>＋</i>Gerät hinzufügen</button>`;
     const upd = list().filter(x => x.update).length, n = list().length;
     $("#esp-head-st").innerHTML = (n ? `<span class="dv-pill ${S.d.pc ? "ok" : "bad"}" title="Der PC ist die Brücke ins Heimnetz, zu USB und Bluetooth">${S.d.pc ? "PC verbunden" : "PC-HUD aus"}</span>${(S.d.ha_bruecke || []).length ? ` <span class="dv-pill ok" title="Home Assistant ist die Brücke ins Heimnetz, zu Bluetooth (auch über ESPHome-Proxys) und zu USB am Home-Assistant-Rechner">Home Assistant</span>` : ""}${(S.d.handy || []).length ? ` <span class="dv-pill ok" title="Die Jarvis-App am Handy sucht und steuert Geräte im Hotspot/WLAN des Handys">${(S.d.handy[0].netze || []).some(n => n.hotspot) ? "Handy-Hotspot" : "Handy"}</span>` : ""}` : "")
@@ -21273,7 +21275,7 @@ const ESPDEV = (() => {
     return renderEdit(B, x);
   }
   const pcHint = () => !S.d || S.d.pc ? "" : (S.d.ha_bruecke || []).length
-    ? '<div class="am-card"><div class="hint mid">Brücke ist Home Assistant: Geräte im Heimnetz, per Bluetooth (z. B. ThinkKira GAT) und per USB am Home-Assistant-Rechner gehen (suchen, Status, Befehle, Einstellungen, Konfigurator). Firmware per USB aufspielen geht nur am PC.</div></div>'
+    ? '<div class="am-card"><div class="hint mid">Brücke ist Home Assistant: Geräte im Heimnetz, per Bluetooth (z. B. ThinkKira GAT) und per USB am Home-Assistant-Rechner gehen (suchen, Status, Befehle, Einstellungen, Konfigurator). Das ThinkKira GAT bekommt seine Firmware dort auch per USB. Andere Geräte per USB flashen: am PC.</div></div>'
     : (S.d.handy || []).length
     ? '<div class="am-card"><div class="hint mid">Brücke ist das Handy: Geräte im Hotspot/WLAN des Handys gehen (suchen, Status, steuern, Einstellungen, WLAN-Update). Für USB und Bluetooth am PC das Jarvis-HUD öffnen.</div></div>'
     : '<div class="am-card"><div class="hint mid">Gerade keine Brücke zu den Geräten. Am PC das Jarvis-HUD öffnen (Heimnetz, USB, Bluetooth), in Home Assistant die Jarvis-Integration einrichten (immer an, mit Bluetooth) oder am Handy die Jarvis-App (Geräte im Hotspot/WLAN des Handys).</div></div>';
@@ -21288,12 +21290,31 @@ const ESPDEV = (() => {
     return `<div class="am-btns" style="margin-top:6px">${b.join("")}<button class="small-btn" data-act="esp-status">⟳ Nochmal</button></div>`;
   }
 
+  /* Funde der Suche: erst nach Auswahl eintragen */
+  const vorCard = () => !vor().length ? "" : `<div class="am-card" id="esp-vor"><h4>Neu gefunden, noch nicht eingetragen (${vor().length})</h4>
+      <div class="am-list">${vor().map(x => `<div class="am-it"><label style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;cursor:pointer"><input type="checkbox" data-vor="${E(x.id)}" ${tk(x) && !x.entfernt ? "checked" : ""}>
+        <span class="nm" style="min-width:0"><b>${E(x.name || x.adresse)}</b><small>${E(x.typ_name)} · ${E(VIA[x.verbindung || "wlan"] || "")} ${E(x.adresse || x.port || x.ble || "")}${x.entfernt ? ' · <span class="mid">hattest du entfernt</span>' : ""}</small></span></label></div>`).join("")}</div>
+      <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="esp-vor-add">＋ Ausgewählte eintragen</button><button class="small-btn" data-act="esp-vor-weg">Ausblenden</button></div></div>`;
+  /* Nicht erreichbare beim Öffnen leise nachprüfen (z. B. nach einem Update), damit der Punkt stimmt */
+  let prueft = 0;
+  async function nachpruefen() {
+    const l = list().filter(x => x.online === false && !x.fremd_text).slice(0, 8);
+    if (!l.length || Date.now() - prueft < 60000) return;
+    prueft = Date.now();
+    for (const x of l) { if ($("#esp-dlg").hidden) return; const j = await post({ aktion: "status", id: x.id }); if (j.status) S.st[x.id] = j.status; }
+    if ($("#esp-dlg").hidden) return;
+    await load();
+    if (S.id === "@all" && !(S.sel && S.sel.size) && !($("#esp-all-q") || {}).value && !$("#esp-vor")) show();
+  }
+
   /* ---------- Alle Geräte: Liste mit Status, Öffnen, Entfernen (einzeln oder mehrere) ---------- */
   function renderAll(B) {
     const l = list(), sel = S.sel = S.sel || new Set();
     for (const id of [...sel]) if (!l.some(x => x.id === id)) sel.delete(id);
     const off = l.filter(x => x.online === false).length;
-    B.innerHTML = `${pcHint()}<div class="am-card"><h4>Alle Geräte (${l.length})</h4>
+    const mu = muell();
+    B.innerHTML = `${pcHint()}${vorCard()}${mu.length ? `<div class="am-card"><h4>Aufräumen</h4><div class="hint mid">${mu.length === 1 ? "Ein Eintrag ist" : mu.length + " Einträge sind"} doppelt oder kein ESP/ThinkKira: ${E(mu.map(x => x.name).join(", "))}</div>
+      <div class="am-btns" style="margin-top:8px"><button class="small-btn warn" data-act="esp-all-clean">✕ Alle ${mu.length} entfernen</button></div></div>` : ""}<div class="am-card"><h4>Alle Geräte (${l.length})</h4>
       <div class="am-btns"><button class="small-btn go" data-act="esp-scan">⌕ Neu suchen</button><button class="small-btn" data-act="esp-all-status">⟳ Alle prüfen</button>
         <button class="small-btn" data-act="esp-pick" data-id="@new">＋ Hinzufügen</button>
         <button class="small-btn warn" data-act="esp-all-del" ${sel.size ? "" : "disabled"}>✕ Ausgewählte entfernen${sel.size ? ` (${sel.size})` : ""}</button>
@@ -21301,11 +21322,13 @@ const ESPDEV = (() => {
       <input type="search" id="esp-all-q" placeholder="Filtern (Name, Typ, Adresse) …" style="width:100%;margin-top:8px"></div>
       <div class="am-card"><div class="am-list" id="esp-all-list">${l.map(x => `<div class="am-it" data-q="${E((x.name + " " + x.typ_name + " " + (x.adresse || x.port || "")).toLowerCase())}">
           <label style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;cursor:pointer"><input type="checkbox" data-sel="${E(x.id)}" ${sel.has(x.id) ? "checked" : ""}>
-            <span class="nm" style="min-width:0"><b>${dot(x)} ${E(x.name)}</b><small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")} ${E(x.adresse || x.port || x.ble || "")}${x.version ? " · " + E(x.version) : ""}${x.update ? ` · <b class="mid">Update ${E(x.neueste)}</b>` : ""} · ${x.seen ? "gesehen " + ago(x.seen) : "noch nie gesehen"}</small>
+            <span class="nm" style="min-width:0"><b>${dot(x)} ${E(x.name)}</b><small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")} ${E(x.adresse || x.port || x.ble || "")}${x.version ? " · " + E(x.version) : ""}${x.update ? ` · <b class="mid">Update ${E(x.neueste)}</b>` : ""} · ${x.seen ? "gesehen " + ago(x.seen) : "noch nie gesehen"}${x.doppelt ? ` · <span class="mid">doppelt: gleiches Gerät wie ${E(x.doppelt)}</span>` : ""}</small>
             ${x.status && x.status.fehler && !x.online ? `<small class="bad">${E(x.status.fehler)}</small>` : ""}</span></label>
           <span class="am-btns" style="flex:0 0 auto"><button class="small-btn" data-act="esp-pick" data-id="${E(x.id)}">Öffnen</button><button class="small-btn warn" data-act="esp-all-del1" data-id="${E(x.id)}" aria-label="Entfernen">✕</button></span></div>`).join("") || '<span class="hint">Noch keine Geräte. „Neu suchen“ oder „Hinzufügen“.</span>'}</div>
-        <div class="hint" style="margin-top:6px">Entfernen löscht das Gerät nur aus Jarvis, am Gerät selbst ändert sich nichts. Per Sprache: „Zeig meine Geräte“, „Entferne Meshtastic 10.139.141.1“.</div></div>`;
+        <div class="hint" style="margin-top:6px"><i class="ok">●</i> erreichbar · <i class="bad">●</i> gerade nicht erreichbar (aus, schläft oder startet nach einem Update neu) · ○ noch nie gesehen</div>
+        <div class="hint" style="margin-top:6px">Entfernen löscht das Gerät nur aus Jarvis, am Gerät selbst ändert sich nichts. Es kommt nicht von selbst wieder. Per Sprache: „Zeig meine Geräte“, „Entferne Meshtastic 10.139.141.1“.</div></div>`;
     B.querySelectorAll("input[data-sel]").forEach(cb => cb.onchange = () => act("esp-all-sel", cb));
+    nachpruefen();
     $("#esp-all-q").oninput = e => { const q = e.target.value.toLowerCase(); B.querySelectorAll("#esp-all-list .am-it").forEach(r => r.hidden = q && !r.dataset.q.includes(q)); };
   }
 
@@ -21324,6 +21347,7 @@ const ESPDEV = (() => {
         ${i.leds ? `<div>LEDs<b>${E(i.leds)}</b></div>` : ""}${i.power ? `<div>Schalter<b>${E(i.power)}</b></div>` : ""}
         <div>Zuletzt gesehen<b>${x.seen ? ago(x.seen) : "–"}</b></div></div>
       ${x.notiz ? `<div class="hint" style="margin-top:6px">${E(x.notiz)}</div>` : ""}
+      ${x.fremd_text ? `<div class="hint mid" style="margin-top:6px">${E(x.fremd_text)} Den Eintrag kannst du entfernen (Alle Geräte → ✕), am Gerät ändert sich nichts.</div>` : ""}
       ${st && st.fehler && !st.online ? fixBtns(st.fehler) : ""}
       ${st && st.antworten && st.antworten.length ? `<pre class="am-out">${E(st.antworten.join("\n"))}</pre>` : ""}</div>
       <div class="am-card"><h4>Aktionen</h4><div class="am-btns"><button class="small-btn go" data-act="esp-status">⟳ Status prüfen</button>
@@ -21517,7 +21541,7 @@ const ESPDEV = (() => {
     if (a === "esp-scan") {
       toast("Suche im Heimnetz … (ca. 30 s)", "info");
       const j = await post({ aktion: "suchen" }); if (!res(j)) return;
-      await load(); if (S.id === "@new" && j.gefunden && j.gefunden.length) S.id = j.gefunden[0]; return show("info");
+      S.id = "@all"; await load(); return show("info");
     }
     if (a === "esp-addr") { const ip = $("#esp-n-ip").value.trim(); if (!ip) return; const j = await post({ aktion: "adresse", adresse: ip }); if (res(j)) { S.id = j.id; await load(); show("info"); } return; }
     if (a === "esp-usb") { toast("Frage nach USB-Geräten …", "info"); const j = await post({ aktion: "usb_liste" }); if (res(j, " ")) { S.ports = j.ports || []; renderFound(); } return; }
@@ -21541,11 +21565,18 @@ const ESPDEV = (() => {
       const j = await post({ aktion: "speichern", geraet: g }); if (res(j)) { S.id = j.id; await load(); show("info"); } return;
     }
     if (a === "esp-all-sel") { const s2 = S.sel = S.sel || new Set(); if (b.checked) s2.add(b.dataset.sel); else s2.delete(b.dataset.sel); const btn = $("#esp-dlg [data-act='esp-all-del']"); if (btn) { btn.disabled = !s2.size; btn.textContent = `✕ Ausgewählte entfernen${s2.size ? ` (${s2.size})` : ""}`; } return; }
-    if (a === "esp-all-del" || a === "esp-all-deloff" || a === "esp-all-del1") {
-      const ids = a === "esp-all-del1" ? [b.dataset.id] : a === "esp-all-deloff" ? list().filter(y => y.online === false).map(y => y.id) : [...(S.sel || [])];
+    if (a === "esp-vor-add") {
+      const ids = [...document.querySelectorAll("#esp-vor input[data-vor]:checked")].map(i => i.dataset.vor);
+      if (!ids.length) { toast("Bitte erst Geräte ankreuzen"); return; }
+      if (res(await post({ aktion: "uebernehmen", ids }))) { await load(); show(); }
+      return;
+    }
+    if (a === "esp-vor-weg") { if (res(await post({ aktion: "verwerfen" }))) { await load(); show(); } return; }
+    if (a === "esp-all-del" || a === "esp-all-deloff" || a === "esp-all-del1" || a === "esp-all-clean") {
+      const ids = a === "esp-all-del1" ? [b.dataset.id] : a === "esp-all-clean" ? muell().map(y => y.id) : a === "esp-all-deloff" ? list().filter(y => y.online === false).map(y => y.id) : [...(S.sel || [])];
       if (!ids.length) return;
       const names = list().filter(y => ids.includes(y.id)).map(y => y.name);
-      if (!(await jConfirm(`${names.length === 1 ? names[0] : names.length + " Geräte"} aus Jarvis entfernen? Am Gerät selbst ändert sich nichts.`, { title: "Entfernen?", ok: "Entfernen", danger: true }))) return;
+      if (!(await jConfirm(`${names.length === 1 ? names[0] : names.length + " Geräte (" + names.join(", ") + ")"} aus Jarvis entfernen? Am Gerät selbst ändert sich nichts.`, { title: "Entfernen?", ok: "Entfernen", danger: true }))) return;
       if (res(await post({ aktion: "loeschen_viele", ids }))) { S.sel = new Set(); S.id = "@all"; await load(); show(); }
       return;
     }
