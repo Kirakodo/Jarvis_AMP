@@ -166,7 +166,26 @@ with TestClient(h.app) as cl:
     check("FRITZ" in str(res.get("fehler")), "Ohne HA-Schalter und Zugang: Hinweis auf FRITZ!Box")
     s = h._secrets_load()
     s.update({"cy_fritz_user": "jarvis", "cy_fritz_pass": "geheim"})
-    h._secrets_save(s)
+    # Windows sperrt die Datei kurz, wenn sie gerade gelesen wird: Speichern und Lesen versuchen es noch einmal
+    P, gesperrt = type(h.SECRETS_FILE), {"replace": 2, "read_text": 0}
+    echt = {n: getattr(P, n) for n in gesperrt}
+
+    def zickig(n):
+        def f(self, *a, **k):
+            if gesperrt[n] > 0 and self.name.startswith("secrets."):
+                gesperrt[n] -= 1
+                raise PermissionError(13, "Access is denied")
+            return echt[n](self, *a, **k)
+        return f
+    for n in gesperrt:
+        setattr(P, n, zickig(n))
+    try:
+        h._secrets_save(s)
+        gesperrt["read_text"] = 2
+        check(h._secrets_load().get("cy_fritz_user") == "jarvis", "Zugangsdaten: kurz gesperrte Datei wird trotzdem gespeichert und gelesen")
+    finally:
+        for n in gesperrt:
+            setattr(P, n, echt[n])
     res = run(h.tool_run("cyber_sperren", {"geraet": "192.168.178.40", "sperren": "nein"}, {"dev": "pc1", "person": "", "origin": "test"}, confirmed=True))
     check(PCS[-1][0] == "cy_fritz" and PCS[-1][1]["sperren"] is False and "wieder" in str(res.get("meldung")), "Freigeben über TR-064 am PC")
     j = cl.get("/j/cyber/netz", headers=hd).json()
