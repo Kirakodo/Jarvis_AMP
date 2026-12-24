@@ -43661,7 +43661,7 @@ def _esp_find(name: str, lst: list[dict] | None = None) -> dict:
 
 def _esp_clean(d: dict, old: dict | None = None) -> dict:
     o = dict(old or {})
-    for k in ("name", "adresse", "port", "notiz", "mac", "version", "hw", "ha_device", "quelle", "ble", "bruecke"):
+    for k in ("name", "adresse", "port", "notiz", "mac", "version", "hw", "ha_device", "quelle", "ble", "bruecke", "chip_id"):
         if k in d and d[k] is not None:
             o[k] = str(d[k]).strip()[:200]
     if d.get("typ"):
@@ -43953,20 +43953,22 @@ async def _tk_weather(request: Request):
     try:
         d = await request.json()
         server, token = str(d.get("server") or "").rstrip("/"), str(d.get("token") or "")
-        lat, lon = float(d.get("lat") or 0), float(d.get("lon") or 0)
+        lat, lon, ort = float(d.get("lat") or 0), float(d.get("lon") or 0), str(d.get("ort") or "").strip()[:80]
     except (ValueError, TypeError):
-        return Response("Server-Adresse, Token oder Position fehlt", status_code=400)
+        return Response("Server-Adresse, Token oder Ort fehlt", status_code=400)
     if not _re.fullmatch(r"https?://[A-Za-z0-9.\-]+(:\d{1,5})?", server) or not _re.fullmatch(r"[A-Za-z0-9_\-]{8,100}", token) \
-            or abs(lat) > 90 or abs(lon) > 180 or (lat == 0 and lon == 0):
-        return Response("Server-Adresse, Token oder Position fehlt", status_code=400)
+            or abs(lat) > 90 or abs(lon) > 180 or (lat == 0 and lon == 0 and not ort):
+        return Response("Server-Adresse, Token oder Ort fehlt", status_code=400)
     try:
         async with httpx.AsyncClient(timeout=30.0, verify=False) as cl:
-            r = await cl.get(f"{server}/api/v1/weather", params={"format": "kira", "lat": round(lat, 4), "lon": round(lon, 4)},
+            r = await cl.get(f"{server}/api/v1/weather", params={"format": "kira", **({"ort": ort} if ort else {"lat": round(lat, 4), "lon": round(lon, 4)})},
                              headers={"Authorization": f"Bearer {token}"})
     except httpx.HTTPError:
         return Response("WeatherNow-Server nicht erreichbar", status_code=502)
     if r.status_code in (401, 429):
         return Response("API-Token falsch" if r.status_code == 401 else "Zu viele Fehlversuche, später nochmal", status_code=403)
+    if r.status_code == 404 and ort:
+        return Response("Ort nicht gefunden", status_code=404)
     return Response(r.text, status_code=r.status_code, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
 
 
@@ -44056,9 +44058,8 @@ _tk_links: dict[str, dict] = {}
 def _tk_link_weg(x: dict) -> str:
     v = x.get("verbindung", "wlan")
     if v == "usb":
-        return "USB am Jarvis-Knoten" if str(x.get("port") or "").startswith("knoten-") else "USB am PC"
-    if v == "usb" and str(x.get("port") or "").startswith("ha:"):
-        return "USB an Home Assistant"
+        p = str(x.get("port") or "")
+        return "USB am Jarvis-Knoten" if p.startswith("knoten-") else "USB an Home Assistant" if p.startswith("ha:") else "USB am PC"
     ha = bool(_esp_ha_list())
     if v == "ble":
         return "Bluetooth über Home Assistant" if ha and (x.get("bruecke") == "ha" or not _pc_target("")) else "Bluetooth am PC"
@@ -44710,6 +44711,123 @@ def _esp_usb_info(args: dict) -> dict:
             "flash": g(r"Detected flash size: ([^\n]+)"), "features": g(r"Features: ([^\n]+)"), "ausgabe": txt[-1500:]}
 
 
+# ---------- ThinkKira per USB: vor dem Schreiben prüfen, ob wirklich das gemeinte Gerät am Anschluss steckt ----------
+# Anschluss-Namen (COM5, /dev/ttyUSB0) wechseln beim Umstecken. Fest ist nur die Chip-Nummer (device_id der Firmware,
+# beim ESP32-S3 dieselben 16 Bytes wie im eFuse). Den Typ verrät schon der USB-Chip.
+_TK_USB_VID = {"1A86": "m5", "303A": "sx", "239A": "gat"}
+_TK_EFUSE_ID = 0x6000705C
+
+
+def _tk_chip_id(b) -> str:
+    h = bytes(b or b"").hex()
+    return h if len(h) == 32 and len(set(bytes.fromhex(h))) > 1 else ""
+
+
+def _tk_modell_von_hw(hw: str) -> str:
+    hw = str(hw or "").upper()
+    return "m5" if hw == "107" or "M5" in hw else "sx" if hw in ("110", "132") or "HELTEC_V4" in hw else "gat" if hw in ("255", "PRIVATE_HW") else ""
+
+
+def _tk_efuse_id(port: str) -> str:
+    """Chip-Nummer eines ESP32-S3 aus dem Chip lesen (geht auch ohne laufende Firmware). Das Gerät bleibt im Lade-Modus."""
+    d = Path(_tempfile.mkdtemp(prefix="jarvis-tk-"))
+    try:
+        r = _subprocess.run(_esp_esptool_cmd() + ["--port", port, "--chip", "esp32s3", "--after", "no_reset", "dump_mem", hex(_TK_EFUSE_ID), "16", str(d / "id")],
+                            capture_output=True, timeout=60, creationflags=0x08000000 if os.name == "nt" else 0)
+        return _tk_chip_id((d / "id").read_bytes()) if r.returncode == 0 and (d / "id").is_file() else ""
+    except _subprocess.TimeoutExpired:
+        return ""
+    finally:
+        _shutil.rmtree(d, ignore_errors=True)
+
+
+def _tk_esp_wecken(port: str) -> None:
+    """Gerät aus dem Lade-Modus wieder normal starten (wenn doch nichts geschrieben wird)."""
+    try:
+        _subprocess.run(_esp_esptool_cmd() + ["--port", port, "--chip", "esp32s3", "--after", "watchdog_reset", "chip_id"],
+                        capture_output=True, timeout=60, creationflags=0x08000000 if os.name == "nt" else 0)
+    except (OSError, _subprocess.TimeoutExpired):
+        pass
+
+
+def _tk_usb_pruefen(args: dict, log) -> None:
+    """Wirft einen Fehler, wenn am Anschluss ein anderes Gerät steckt als das ausgewählte. Schreibt nichts."""
+    port, modell, soll = str(args.get("port") or ""), str(args.get("modell") or ""), str(args.get("chip_id") or "").lower()
+    if not port or not modell:
+        return
+    name = TK_MODELS[modell]["name"] if modell in TK_MODELS else modell
+    vid = next((p["vid"].upper() for p in _esp_usb_ports() if p["port"] == port), "")
+    ist = _TK_USB_VID.get(vid, "")
+    if ist and ist != modell:
+        raise RuntimeError(f"An {port} steckt ein {TK_MODELS[ist]['name']}, nicht {name}. Nichts geschrieben. Bitte das richtige Gerät anstecken "
+                           "oder den Anschluss unter „Bearbeiten“ ändern.")
+    falsch = f"An {port} steckt ein anderes Gerät als „{args.get('name') or name}“. Nichts geschrieben. Bitte das richtige Gerät anstecken."
+    if soll and modell != "gat":
+        log("Prüfe, ob das richtige Gerät angesteckt ist …", 3)
+        da = _tk_efuse_id(port)
+        if not da:
+            _tk_esp_wecken(port)
+            raise RuntimeError("Die Chip-Nummer ließ sich nicht lesen, deshalb wurde nichts geschrieben. Kabel prüfen, Konfigurator schließen und nochmal versuchen.")
+        if sorted(bytes.fromhex(da)) != sorted(bytes.fromhex(soll)):  # Reihenfolge der Bytes ist je nach Leseweg anders
+            _tk_esp_wecken(port)
+            raise RuntimeError(falsch)
+        return
+    log("Frage das Gerät, wer es ist …", 3)
+    try:
+        g = _tk_cmd({"verbindung": "usb", "port": port, "befehle": [], "warten": 1}).get("geraet") or {}
+    except Exception as exc:  # noqa: BLE001 - leeres Gerät oder Lade-Modus: antwortet nicht
+        log(f"Das Gerät antwortet nicht ({str(exc)[:120]}), der USB-Chip passt aber zu {name}." if ist else f"Das Gerät antwortet nicht ({str(exc)[:120]}).")
+        return
+    da, mod = str(g.get("chip_id") or ""), _tk_modell_von_hw(g.get("hw"))
+    if (soll and da and da != soll) or (mod and mod != modell):
+        raise RuntimeError(falsch)
+
+
+def _tk_flash_teile(f: Path) -> list[tuple[str, Path]]:
+    """Komplett-Abbild so aufteilen, dass die gemerkten Werte im Gerät bleiben (NVS 0x9000–0xE000: Bluetooth-Kopplung,
+    SX-Design). Das Abbild füllt diesen Bereich nur mit 0xFF. Sicherungen haben dort Inhalt und werden ganz geschrieben."""
+    a, b = 0x9000, 0xE000
+    data = f.read_bytes()
+    if len(data) < 0x10000 or data[a:b].strip(b"\xff"):
+        return [("0x0", f)]
+    t1, t2 = f.with_name(f.name + ".teil1"), f.with_name(f.name + ".teil2")
+    t1.write_bytes(data[:a])
+    t2.write_bytes(data[b:])
+    return [("0x0", t1), (hex(b), t2)]
+
+
+def _esp_uf2_einhaengen() -> tuple[Path | None, str]:
+    """Raspberry Pi/Linux ohne Oberfläche: Update-Laufwerk (UF2) selbst einhängen. Liefert (Ordner, Gerät)."""
+    if os.name == "nt" or not _shutil.which("lsblk"):
+        return None, ""
+    rc, out = _kn_run(["lsblk", "-J", "-b", "-o", "NAME,FSTYPE,TRAN,SIZE,MOUNTPOINT"], 10)
+    try:
+        devs = _json.loads(out).get("blockdevices") or [] if rc == 0 else []
+    except ValueError:
+        return None, ""
+    for d in devs:
+        if d.get("tran") != "usb":
+            continue
+        for p in [d, *(d.get("children") or [])]:
+            # Nur kleine FAT-Laufwerke, die niemand benutzt: UF2-Laufwerke sind rund 32 MB groß, USB-Sticks viel größer
+            if p.get("fstype") != "vfat" or p.get("mountpoint") or int(p.get("size") or 0) > 256 * 1024 * 1024:
+                continue
+            dev, ziel = "/dev/" + str(p["name"]), Path(_tempfile.mkdtemp(prefix="jarvis-uf2-"))
+            rc, _o = _kn_run(["mount", "-t", "vfat", "-o", f"uid={os.getuid()},gid={os.getgid()},nosuid,nodev,noexec", dev, str(ziel)], 20, sudo=True)
+            if rc == 0 and (ziel / "INFO_UF2.TXT").is_file():
+                return ziel, dev
+            _esp_uf2_aushaengen(ziel)
+    return None, ""
+
+
+def _esp_uf2_aushaengen(ziel: Path) -> None:
+    _kn_run(["umount", "-l", str(ziel)], 20, sudo=True)
+    try:
+        ziel.rmdir()
+    except OSError:
+        pass
+
+
 def _esp_uf2_drive() -> Path | None:
     cands = []
     if os.name == "nt":
@@ -44734,7 +44852,17 @@ def _esp_usb_flash(args: dict) -> dict:
 
     def work_uf2(log):
         f = _esp_fw_file(args)
-        drv = _esp_uf2_drive()
+        selbst, dev = None, ""
+
+        def suchen():
+            nonlocal selbst, dev
+            if (d := _esp_uf2_drive()):
+                return d
+            selbst, dev = _esp_uf2_einhaengen()
+            return selbst
+        drv = suchen()
+        if not drv:
+            _tk_usb_pruefen(args, log)
         if not drv and port:
             log("Schicke das Gerät in den Update-Modus (1200-Baud) …", 15)
             try:
@@ -44745,12 +44873,31 @@ def _esp_usb_flash(args: dict) -> dict:
                 log(f"Update-Modus per USB ging nicht ({exc}).")
             for _ in range(20):
                 time.sleep(1)
-                if (drv := _esp_uf2_drive()):
+                if (drv := suchen()):
                     break
         if not drv:
             raise RuntimeError("Kein Update-Laufwerk gefunden. Gerät per USB anstecken und zweimal kurz Reset drücken, bis ein Laufwerk erscheint, dann nochmal.")
         log(f"Kopiere {f.name} auf {drv} …", 50)
-        _shutil.copyfile(f, drv / "firmware.uf2")
+        if not selbst:
+            _shutil.copyfile(f, drv / "firmware.uf2")
+            return "Firmware kopiert. Das Gerät startet gleich neu."
+        fehler = None
+        try:
+            with open(f, "rb") as q, open(drv / "firmware.uf2", "wb") as z:
+                _shutil.copyfileobj(q, z)
+                z.flush()
+                os.fsync(z.fileno())
+        except OSError as exc:  # das Gerät startet nach dem letzten Block sofort neu, das Laufwerk ist dann mitten im Schreiben weg
+            fehler = exc
+        finally:
+            _esp_uf2_aushaengen(selbst)
+        log("Warte, bis das Gerät neu gestartet ist …", 90)
+        for _ in range(40):
+            if not Path(dev).exists() and any(p["vid"].upper() == "239A" for p in _esp_usb_ports()):
+                return "Firmware aufgespielt, das Gerät ist neu gestartet."
+            time.sleep(1)
+        if fehler:
+            raise RuntimeError(f"Kopieren abgebrochen ({fehler}). Bitte nochmal versuchen.")
         return "Firmware kopiert. Das Gerät startet gleich neu."
 
     def work_esp(log):
@@ -44764,7 +44911,10 @@ def _esp_usb_flash(args: dict) -> dict:
         cmd = _esp_esptool_cmd() + ["--port", port, "-b", str(int(args.get("baud") or 460800))]
         if str(args.get("chip") or "").startswith("esp32s3"):
             cmd += ["--chip", "esp32s3", "--after", "watchdog_reset"]
-        cmd += ["write_flash"] + (["--erase-all"] if args.get("loeschen") and addr == "0x0" else []) + [addr, str(f)]
+        ganz = bool(args.get("loeschen")) or addr != "0x0" or not args.get("modell")
+        teile = [(addr, f)] if ganz else _tk_flash_teile(f)
+        _tk_usb_pruefen(args, log)
+        cmd += ["write_flash"] + (["--erase-all"] if args.get("loeschen") and addr == "0x0" else []) + [t for a, p in teile for t in (a, str(p))]
         log("Starte: esptool " + " ".join(cmd[3:]), 5)
         p = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, creationflags=0x08000000 if os.name == "nt" else 0)
         buf = b""
@@ -44996,6 +45146,8 @@ def _tk_iface(args: dict):
 
 def _tk_meta(iface) -> dict:
     out = {}
+    if (cid := _tk_chip_id(getattr(getattr(iface, "myInfo", None), "device_id", b""))):
+        out["chip_id"] = cid
     try:
         mi = iface.getMyNodeInfo() or {}
         u = mi.get("user") or {}
@@ -45041,6 +45193,8 @@ def _tk_http_cmd(host: str, cmds: list[str], wait: float) -> dict:
             kind = fr.WhichOneof("payload_variant")
             if kind == "my_info":
                 my = fr.my_info.my_node_num
+                if (cid := _tk_chip_id(fr.my_info.device_id)):
+                    meta["chip_id"] = cid
             elif kind == "metadata":
                 meta["firmware"] = fr.metadata.firmware_version
             elif kind == "node_info" and my and fr.node_info.num == my:
@@ -45412,6 +45566,8 @@ async def _ph_tk_cmd(phone: str, host: str, cmds: list[str], wait: float, roh: l
             kind = fr.WhichOneof("payload_variant")
             if kind == "my_info":
                 my = fr.my_info.my_node_num
+                if (cid := _tk_chip_id(fr.my_info.device_id)):
+                    meta["chip_id"] = cid
             elif kind == "metadata":
                 meta["firmware"] = fr.metadata.firmware_version
             elif kind == "node_info" and my and fr.node_info.num == my:
@@ -45941,7 +46097,15 @@ async def esp_status(dev: str, x: dict) -> dict:
                     info["modell"] = "m5" if "M5" in hw or "THINKNODE" in hw else "sx" if "HELTEC" in hw or "V4" in hw else ""
             if cmd_err and not st["online"]:
                 raise cmd_err
+            cid = (r.get("geraet") or {}).get("chip_id") or ""
+            if cid and x.get("chip_id") and cid != x["chip_id"]:
+                st.update(online=False, antworten=[], geraet={})
+                wo = f"An {x.get('port')}" if x.get("verbindung") == "usb" else "Unter dieser Adresse"
+                raise ValueError(f"{wo} antwortet gerade ein anderes Gerät"
+                                 + (f" („{r['geraet']['name']}“)" if r["geraet"].get("name") else "") + f", nicht {x['name']}.")
             upd = {k: info[k] for k in ("version", "hw", "modell") if info.get(k)}
+            if cid:
+                upd["chip_id"] = cid
             if _esp_auto_name(x.get("name")) and (r.get("geraet") or {}).get("name"):
                 upd["name"] = r["geraet"]["name"]  # "Meshtastic 10.…" durch den echten Gerätenamen ersetzen
             if info.get("typ") == "thinkkira":
@@ -46115,7 +46279,8 @@ async def esp_update(dev: str, x: dict, url: str = "", datei: str = "", loeschen
                 a = {"url": f"https://github.com/{m['repo']}/releases/download/{tag}/{m['uf2']}", "format": "uf2"}
             else:
                 a = {"url": f"https://github.com/{m['repo']}/releases/download/{tag}/{m['factory']}", "chip": m["chip"]}
-            r = await _esp_pc(dev, "esp_usb_flash", {**a, "port": x["port"], "loeschen": loeschen, "name": x["name"], "chip": m.get("chip", "")}, 60)
+            r = await _esp_pc(dev, "esp_usb_flash", {**a, "port": x["port"], "loeschen": loeschen, "name": x["name"], "chip": m.get("chip", ""),
+                                                      "modell": model, "chip_id": x.get("chip_id", "")}, 60)
             return {"meldung": f"Update von {x['name']} auf ThinkKira {tag or 'neueste'} per USB läuft. Ich sage Bescheid, wenn es fertig ist.",
                     "job": r.get("job")}
         # WLAN/Bluetooth: Update startet das Gerät selbst (Updater aus GitHub). Befehl "upd" ab der Firmware, die ihn kennt.
@@ -46282,6 +46447,9 @@ async def esp_post(request: Request):
             g = d.get("geraet") or {}
             if not isinstance(g, dict):
                 raise ValueError("geraet fehlt")
+            g.pop("chip_id", None)
+            if not g.get("id"):  # neu eingetragen: Am selben Anschluss kann jetzt ein anderes Gerät stecken
+                g["chip_id"] = ""
             x = esp_upsert(g)
             if isinstance(g.get("zugang"), dict):
                 lst = _esp_list()
@@ -46353,7 +46521,8 @@ async def esp_post(request: Request):
             else:
                 m = TK_MODELS.get(x.get("modell") or "") or {}
                 r = await _esp_pc(dev, "esp_usb_flash", {"port": x["port"], "backup": str(d.get("backup") or ""), "adresse_flash": "0x0",
-                                                         "name": x["name"], "chip": m.get("chip", "")}, 60)
+                                                         "name": x["name"], "chip": m.get("chip", ""),
+                                                         "modell": x.get("modell") or "", "chip_id": x.get("chip_id", "")}, 60)
             _esp_start_watch(dev, r, x["name"])
             return JSONResponse(r)
         if a == "konfig":
@@ -46539,9 +46708,13 @@ async def esp_nl(text: str, dev: str):
         if x:
             if via == "usb" and x.get("verbindung") != "usb":
                 ports = (await _esp_pc(dev, "esp_usb_list", {}, 60)).get("ports") or []
-                p = next((p for p in ports if p.get("esp") or p.get("nrf")), None)
-                if not p:
-                    return f"Ich sehe kein Gerät am USB. Bitte {x['name']} per USB an den PC stecken."
+                ports = [p for p in ports if (p.get("esp") or p.get("nrf"))
+                         and (not x.get("modell") or _TK_USB_VID.get(str(p.get("vid") or "").upper(), x["modell"]) == x["modell"])]
+                if not ports:
+                    return f"Ich sehe {x['name']} nicht am USB. Bitte per USB an den PC oder Jarvis-Knoten stecken."
+                if len(ports) > 1 and x.get("modell"):
+                    return f"Am USB stecken {len(ports)} passende Geräte. Bitte nur {x['name']} anstecken oder es im Fenster Geräte auswählen."
+                p = ports[0]
                 x = esp_upsert({"id": x["id"], "verbindung": "usb", "port": p["port"]})
             return {"tool": ("geraet_update", {"geraet": x["name"]})}
     m = _R_ESP_RST.match(t)
