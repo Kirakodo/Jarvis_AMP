@@ -72256,9 +72256,9 @@ def _r1_check() -> dict:
             if _r1_pc["job"] else None}
 
 
-def _r1_run(cmd: list[str], timeout: float = 30.0, cwd: str | None = None) -> tuple[int, str]:
+def _r1_run(cmd: list[str], timeout: float = 30.0, cwd: str | None = None, env: dict | None = None) -> tuple[int, str]:
     try:
-        r = _subprocess.run(cmd, capture_output=True, timeout=timeout, cwd=cwd, stdin=_subprocess.DEVNULL, creationflags=_r1_nw())
+        r = _subprocess.run(cmd, capture_output=True, timeout=timeout, cwd=cwd, stdin=_subprocess.DEVNULL, creationflags=_r1_nw(), env=env)
     except FileNotFoundError:
         return 127, f"{Path(cmd[0]).name} fehlt"
     except _subprocess.TimeoutExpired:
@@ -74786,8 +74786,11 @@ def _t5_werkzeuge(log) -> Path:
 def _t5_lauf(job: dict, log, cmd: list[str], cwd: Path, p0: float, p1: float, schritte: int, timeout: float, fehler: str) -> None:
     """Ein TECHO5-Werkzeug laufen lassen, jede Zeile ins Protokoll; „== Schritt“ schiebt den Fortschritt weiter."""
     log("$ " + " ".join(Path(c).name if i < 2 else c for i, c in enumerate(cmd)))
+    # Sven (24.12.): install-spot.py brach am PC beim Release-Manifest ab („CERTIFICATE_VERIFY_FAILED … unable to get issuer
+    # certificate“). Python auf Windows kennt nur die Stammzertifikate, die Windows schon geladen hat; Jarvis selbst nimmt certifi
+    # dazu, das Werkzeug lief ohne. Jetzt gleiche Zertifikate wie Jarvis (_spot_env: SSL_CERT_FILE = certifi), Prüfung bleibt an.
     pr = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, stdin=_subprocess.DEVNULL, cwd=str(cwd),
-                           creationflags=_r1_nw(), env={**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})
+                           creationflags=_r1_nw(), env=_spot_env())
     t0, n, tail = time.time(), 0, []
     for raw in iter(pr.stdout.readline, b""):
         if job.get("abbrechen") and job.get("abbrechbar"):
@@ -74807,6 +74810,53 @@ def _t5_lauf(job: dict, log, cmd: list[str], cwd: Path, p0: float, p1: float, sc
     code = pr.wait()
     if code != 0:
         raise RuntimeError(f"{fehler}: " + (next((t for t in reversed(tail) if t.strip()), "") or f"Code {code}")[:300])
+
+
+T5_RELEASE = "https://github.com/HuskerMinion/techo5-spot/releases/latest/download/manifest.json"
+
+
+def _spot_techo5_sicher(job: dict, log, a: dict) -> str:
+    """Sven (24.12.): Umbau brach vor dem Aufspielen ab, danach stand der Spot im Android-Startbildschirm statt in Jarvis.
+    Bricht der Umbau ab, solange am Spot noch LineageOS läuft: Mikrofon freigeben und Jarvis wieder starten (Sperre und App prüft
+    danach die Auto-Pflege). Der Fehler wird trotzdem gemeldet."""
+    try:
+        return _spot_techo5(job, log, a)
+    except BaseException:
+        try:
+            st = _spot_state()
+            ser = st.get("geraet") or ""
+            if st.get("zustand") == "adb" and ser and _r1_sh("getprop ro.lineage.version", 15).strip():
+                log("Umbau abgebrochen, am Spot läuft noch Android. Jarvis kommt wieder nach vorn …")
+                # (die Auto-Pflege wartet, solange dieser Auftrag läuft, und prüft Sperre/App danach selbst)
+                _adb_pc_run(ser, "shell", f"pm grant {R1_PKG} android.permission.RECORD_AUDIO", timeout=15)
+                code, o = _adb_pc_run(ser, "shell", f"am start -n {R1_PKG}/.MainActivity --ez geraet true", timeout=20)
+                log("Jarvis am Spot wieder gestartet." if code == 0 and b"Error" not in o
+                    else "Jarvis am Spot starten ging nicht: " + o.decode(errors="ignore").strip()[-160:])
+        except Exception as exc2:  # noqa: BLE001
+            log(f"Jarvis am Spot wieder starten ging nicht: {exc2}. Einmal „Nur Jarvis einrichten“ (Reiter Umflashen) hilft.")
+        raise
+
+
+def _t5_release_pruefen(log) -> None:
+    """Vor dem Umbau (Spot noch unberührt): kommt der PC sicher an das TECHO5-Release? Jarvis lädt es einmal selbst (heilt
+    fehlende Windows-Zertifikate über _urlopen_heil, auch für die Weiterleitung zu githubusercontent) und prüft dann mit
+    denselben Zertifikaten wie das Werkzeug. Scheitert das, bricht Jarvis ab, bevor am Spot etwas geändert wird."""
+    with _urlopen_heil(_urlreq.Request(T5_RELEASE, headers={"User-Agent": "techo5-installer"}), timeout=60, log=log) as r:
+        r.read(1 << 20)
+    env = _spot_env()
+    cmd = [_sys.executable, "-c", "import sys,urllib.request as u;u.urlopen(u.Request(sys.argv[1],"
+           "headers={'User-Agent':'techo5-installer'}),timeout=60).read(1)", T5_RELEASE]
+    code, out = _r1_run(cmd, 90, env=env)
+    if code != 0 and "CERTIFICATE_VERIFY_FAILED" in out:
+        log("Zertifikat für GitHub-Downloads fehlt auf diesem PC. Jarvis lässt Windows es nachladen …")
+        for u in (T5_RELEASE, "https://release-assets.githubusercontent.com/", "https://objects.githubusercontent.com/"):
+            _ssl_heilen(u)
+        code, out = _r1_run(cmd, 90, env=env)
+    if code != 0:
+        raise RuntimeError("Der PC kommt nicht sicher an das TECHO5-Release auf GitHub (" + (out.strip().splitlines() or ["?"])[-1][-200:]
+                           + "). Am Spot ist nichts geändert. Meist prüft ein Virenschutz HTTPS (Avast, Kaspersky, ESET „Web-Schutz“): "
+                           "kurz ausschalten oder Windows-Updates installieren, dann nochmal „Auf TECHO5 umbauen“.")
+    log("TECHO5-Release auf GitHub erreichbar, Zertifikat geprüft.")
 
 
 def _spot_techo5(job: dict, log, a: dict) -> str:
@@ -74844,6 +74894,8 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
     if ssid and pw:
         pwf.write_text(pw, encoding="utf-8")
         args += ["--wifi", ssid, "--wifi-passphrase-file", str(pwf)]
+    _r1_step(job, log, "TECHO5-Release prüfen", 45)
+    _t5_release_pruefen(log)
     job["abbrechbar"] = False
     _r1_step(job, log, "TECHO5 aufspielen", 46, "Nicht abstecken! Der Spot startet mehrmals neu. Das dauert 15 bis 30 Minuten.")
     try:
@@ -74928,7 +74980,7 @@ def _spot_pc_do(action: str, a: dict) -> dict:
     if action == "spot_techo5":
         if not a.get("ja"):
             return {"fehler": "Umbau auf TECHO5 löscht Android auf dem Spot. Nur mit ausdrücklichem Ja (ja=true)."}
-        return _r1_job_start("Echo Spot auf TECHO5 umbauen", lambda j, log: _spot_techo5(j, log, a), _spot_pc, "Spot")
+        return _r1_job_start("Echo Spot auf TECHO5 umbauen", lambda j, log: _spot_techo5_sicher(j, log, a), _spot_pc, "Spot")
     if action == "spot_leisten":
         return echo_leisten_alle(not bool(a.get("an")))
     if action == "spot_bericht":
