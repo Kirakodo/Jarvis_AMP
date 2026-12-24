@@ -9,6 +9,7 @@ Nur einfache Bausteine, die Logik (Protobuf, Auswertung) bleibt am Server:
 - tk_raw: Meshtastic-Rahmen per Bluetooth oder USB (Konfigurator, Designer, Befehle, Einstellungen)
 - ble_list: Meshtastic/ThinkKira-Geräte, die Home Assistant per Bluetooth sieht (z. B. ThinkKira GAT)
 - usb_list: USB-Anschlüsse am Home-Assistant-Rechner
+- tk_bruecke: ThinkKira-Brücke (thinkkira.py): angesteckte GAT, Code zum Koppeln, Firmware per USB
 - yt_cookies: YouTube-Cookies aus /config/youtube_cookies.txt an Jarvis (für die Discord-Musik-Bots)
 - yt_ton: Heimweg für die Musik-Bots. YouTube sperrt Rechenzentrums-IPs, nicht die Heim-IP: HA holt den Ton
   und lädt ihn Stück für Stück zu Jarvis hoch (/j/heim/daten/<auftrag>), der Bot spielt ihn von dort.
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import contextlib
 import hashlib
 import json
@@ -141,12 +143,27 @@ def frame(b: bytes) -> bytes:
 
 # ---------------------------------------------------------------- Bluetooth / USB-Verbindungen
 class _Link:
-    """Eine offene Verbindung zu einem Gerät (Bluetooth oder USB). Empfangene FromRadio-Pakete landen in q."""
+    """Eine offene Verbindung zu einem Gerät (Bluetooth oder USB). Jeder, der mitliest (Jarvis, ThinkKira-Programme),
+    hat seine eigene Schlange und bekommt alle FromRadio-Pakete."""
 
     def __init__(self) -> None:
-        self.q: asyncio.Queue[bytes] = asyncio.Queue()
+        self.kunden: dict[str, dict] = {}
         self.t = time.monotonic()
         self.dead = False
+
+    def kunde(self, name: str) -> dict:
+        k = self.kunden.setdefault(name, {"q": collections.deque(maxlen=5000), "t": 0.0, "ev": asyncio.Event()})
+        self.t = k["t"] = time.monotonic()
+        return k
+
+    def rein(self, b: bytes) -> None:
+        for k in self.kunden.values():
+            k["q"].append(b)
+            k["ev"].set()
+
+    def aufraeumen(self) -> None:
+        for n in [n for n, k in self.kunden.items() if time.monotonic() - k["t"] > IDLE_CLOSE]:
+            self.kunden.pop(n)
 
     async def send(self, pkt: bytes) -> None:
         raise NotImplementedError
@@ -229,7 +246,7 @@ class _BleLink(_Link):
                     raise
                 if not b:
                     break
-                await self.q.put(bytes(b))
+                self.rein(bytes(b))
 
     async def wait_note(self, sec: float) -> bool:
         try:
@@ -255,6 +272,7 @@ class _UsbLink(_Link):
         super().__init__()
         self.hass, self.port, self.ser, self.buf = hass, port, None, bytearray()
         self._task: asyncio.Task | None = None
+        self._schreiben = asyncio.Lock()
 
     async def open(self) -> None:
         try:
@@ -267,7 +285,10 @@ class _UsbLink(_Link):
             self.ser = await self.hass.async_add_executor_job(
                 lambda: serial.Serial(self.port, 115200, timeout=0.2, write_timeout=5, exclusive=True))
         except Exception as err:  # noqa: BLE001
-            raise BridgeError(f"USB-Anschluss {self.port} ließ sich nicht öffnen ({str(err)[:160]}). Ist er belegt?") from err
+            if re.search(r"busy|lock|temporarily", str(err), re.I):
+                raise BridgeError("Der USB-Anschluss ist gerade von einer anderen Integration oder einem Add-on in Home Assistant "
+                                  "belegt.") from err
+            raise BridgeError(f"USB-Anschluss {self.port} ließ sich nicht öffnen ({str(err)[:160]}).") from err
         # Gerät wecken wie die Meshtastic-Bibliothek: 32 × START2
         await self.hass.async_add_executor_job(self.ser.write, b"\xc3" * 32)
         await asyncio.sleep(0.1)
@@ -280,13 +301,16 @@ class _UsbLink(_Link):
                 if data:
                     self.buf += data
                     for f in frames_from(self.buf):
-                        await self.q.put(f)
+                        self.rein(f)
         except Exception:  # noqa: BLE001
             self.dead = True
+        for k in list(self.kunden.values()):
+            k["ev"].set()
 
     async def send(self, pkt: bytes) -> None:
         self.t = time.monotonic()
-        await self.hass.async_add_executor_job(self.ser.write, frame(pkt))
+        async with self._schreiben:  # mehrere Programme gleichzeitig: Rahmen nie vermischen
+            await self.hass.async_add_executor_job(self.ser.write, frame(pkt))
 
     async def close(self) -> None:
         await super().close()
@@ -305,6 +329,9 @@ class JarvisBridge:
         self._started = False
         self._task: asyncio.Task | None = None
         self._links: dict[str, _Link] = {}
+        self._auf: dict[str, asyncio.Lock] = {}  # je Anschluss nur einmal öffnen
+        self.belegt: set[str] = set()  # hier läuft gerade ein Firmware-Update
+        self.thinkkira = None  # ThinkKira-Brücke (thinkkira.py)
         self._busy = 0.0
         self._last_nets = 0.0
         self._last_stats = 0.0
@@ -318,6 +345,8 @@ class JarvisBridge:
         self._task = self.hass.async_create_background_task(self._loop(), "jarvis_bridge")
 
     async def stop(self) -> None:
+        if self.thinkkira:
+            await self.thinkkira.stop()
         if self._task:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -775,23 +804,41 @@ class JarvisBridge:
             key = "ble:" + addr.upper()
         elif v == "usb":
             addr = str(a.get("port") or "")
-            key = "usb:" + addr
+            key = self.usb_key(addr)
         else:
             raise BridgeError("verbindung muss ble oder usb sein")
-        ln = self._links.get(key)
-        if ln and ln.dead:
-            await self._drop(key)
-            ln = None
-        if not ln:
-            ln = _BleLink(self.hass, addr) if v == "ble" else _UsbLink(self.hass, addr)
-            try:
-                await ln.open()
-            except Exception:
-                await ln.close()
-                raise
-            self._links[key] = ln
-        ln.t = time.monotonic()
+        async with self._auf.setdefault(key, asyncio.Lock()):
+            if key in self.belegt:
+                raise BridgeError("Auf dieses Gerät wird gerade eine Firmware aufgespielt.")
+            ln = self._links.get(key)
+            if ln and ln.dead:
+                await self._drop(key)
+                ln = None
+            if not ln:
+                ln = _BleLink(self.hass, addr) if v == "ble" else _UsbLink(self.hass, addr)
+                try:
+                    await ln.open()
+                except BaseException:
+                    await ln.close()
+                    raise
+                self._links[key] = ln
+            ln.t = time.monotonic()
         return key, ln
+
+    @staticmethod
+    def usb_key(port: str) -> str:
+        """/dev/serial/by-id/… und /dev/ttyACM0 sind derselbe Anschluss."""
+        return "usb:" + os.path.realpath(port)
+
+    async def usb_sperren(self, port: str) -> str:
+        """Anschluss für ein Firmware-Update allein haben (belegt), offene Verbindungen schließen."""
+        key = self.usb_key(port)
+        async with self._auf.setdefault(key, asyncio.Lock()):
+            if key in self.belegt:
+                raise BridgeError("Auf dieses Gerät wird gerade eine Firmware aufgespielt.")
+            self.belegt.add(key)
+            await self._drop(key)
+        return key
 
     async def _drop(self, key: str) -> None:
         ln = self._links.pop(key, None)
@@ -800,22 +847,29 @@ class JarvisBridge:
 
     async def _sweep(self) -> None:
         for k, ln in list(self._links.items()):
+            ln.aufraeumen()
             if ln.dead or time.monotonic() - ln.t > IDLE_CLOSE:
                 await self._drop(k)
 
     async def _a_tk_raw(self, a: dict) -> dict:
         """ToRadio-Pakete per Bluetooth/USB schicken, FromRadio abholen.
-        {verbindung, ble|port, senden_b64, warten_ms} oder mit drain_s/stop_leer wie lan_radio; zu = schließen."""
+        {verbindung, ble|port, senden_b64, warten_ms} oder mit drain_s/stop_leer wie lan_radio; zu = schließen;
+        kunde: wer fragt (mehrere gleichzeitig am selben Gerät)."""
         v = str(a.get("verbindung") or "")
         if v == "wlan":
             r = await self._a_lan_radio({"base": f"http://{a.get('adresse')}/api/v1", "put_b64": a.get("senden_b64") or [],
                                          "drain_s": max(1.0, float(a.get("warten_ms") or 1000) / 1000), "stop_leer": True})
             return {"frames_b64": r["frames"]}
+        name = str(a.get("kunde") or "jarvis")[:80]
         if a.get("zu"):
-            key = ("ble:" + str(a.get("ble") or a.get("adresse") or "").upper()) if v == "ble" else "usb:" + str(a.get("port") or "")
-            await self._drop(key)
+            key = ("ble:" + str(a.get("ble") or a.get("adresse") or "").upper()) if v == "ble" else self.usb_key(str(a.get("port") or ""))
+            if ln := self._links.get(key):
+                ln.kunden.pop(name, None)
+                if not ln.kunden:
+                    await self._drop(key)
             return {"frames_b64": []}
         key, ln = await self._link(a)
+        ich = ln.kunde(name)
         try:
             for b64 in (a.get("senden_b64") or a.get("put_b64") or [])[:300]:
                 await ln.send(base64.b64decode(b64))
@@ -827,8 +881,8 @@ class JarvisBridge:
             while len(out) < 600:
                 await ln.pull()
                 got = 0
-                while not ln.q.empty():
-                    out.append(ln.q.get_nowait())
+                while ich["q"]:
+                    out.append(ich["q"].popleft())
                     got += 1
                 if ln.dead and not out:
                     raise BridgeError("Verbindung zum Gerät verloren (Kabel gezogen, Neustart oder außer Reichweite?)")
@@ -842,7 +896,7 @@ class JarvisBridge:
                     await ln.wait_note(min(rem, 0.4))
                 else:
                     await asyncio.sleep(min(rem, 0.15))
-            ln.t = time.monotonic()
+            ln.t = ich["t"] = time.monotonic()
             return {"frames_b64": [base64.b64encode(b).decode() for b in out]}
         except BridgeError:
             await self._drop(key)
@@ -851,3 +905,7 @@ class JarvisBridge:
             await self._drop(key)
             raise BridgeError(f"Gerät: {str(err)[:200] or type(err).__name__}") from err
 
+    async def _a_tk_bruecke(self, a: dict) -> dict:
+        if not self.thinkkira:
+            raise BridgeError("Die ThinkKira-Brücke läuft in Home Assistant nicht.")
+        return await self.thinkkira.auftrag(a)

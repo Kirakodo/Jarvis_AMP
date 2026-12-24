@@ -16,6 +16,7 @@ from .const import (
     ART_GERAET, CONF_ADRESSE, CONF_ART, CONF_BRIDGE, CONF_FINGERPRINT, CONF_JARVIS_ID, CONF_NAME, CONF_PASSWORD,
     CONF_URL, CONF_VERBINDUNG, CONF_VERIFY_SSL, DOMAIN, bridge_id,
 )
+from .thinkkira import ThinkKiraBruecke
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,6 +62,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if d.get(CONF_BRIDGE, True):
         bridge = JarvisBridge(hass, client, bridge_id(entry))
         bridge.start()
+        bridge.thinkkira = ThinkKiraBruecke(hass, bridge)
+        bridge.thinkkira.erkannt = lambda g: _gat_erkannt(hass, bridge.thinkkira, g)
+        bridge.thinkkira.start()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = bridge
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_reload))
@@ -69,6 +73,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if e.data.get(CONF_ART) == ART_GERAET and e.state is ConfigEntryState.SETUP_RETRY:
             hass.config_entries.async_schedule_reload(e.entry_id)
     return True
+
+
+def _gat_erkannt(hass: HomeAssistant, tk: ThinkKiraBruecke, g: dict) -> None:
+    """Von Hand angelegten USB-Eintrag übernehmen: fester Anschluss, Modell und richtiger Name, damit das Gerät nicht doppelt auftaucht."""
+    for e in hass.config_entries.async_entries(DOMAIN):
+        d = e.data
+        if d.get(CONF_ART) != ART_GERAET or d.get(CONF_VERBINDUNG) != "usb" or (tk.am_anschluss(d.get(CONF_ADRESSE, "")) or {}).get("id") != g["id"]:
+            continue
+        neu = {**d, CONF_ADRESSE: g["port"], "typ": "thinkkira", "modell": g["modell"]}
+        titel = g["name"] if "TinyUSB" in e.title or e.title.startswith("/dev/") else e.title
+        if hass.config_entries.async_update_entry(e, data=neu, title=titel):
+            hass.config_entries.async_schedule_reload(e.entry_id)
 
 
 async def _setup_geraet(hass: HomeAssistant, entry: ConfigEntry) -> bool:

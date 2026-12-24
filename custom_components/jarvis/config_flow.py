@@ -37,7 +37,7 @@ def _guess(name: str) -> dict:
     """ThinkKira-Modell am Namen erkennen (z. B. "ThinkKira GAT 1a2b")."""
     n = (name or "").lower()
     for k, w in _MODELL:
-        if "thinkkira" in n and w.lower() in n.split() + [n[-3:]]:
+        if "thinkkira" in n and (any(t.startswith(w.lower()) for t in n.split()) or n.endswith(w.lower())):
             return {"typ": "thinkkira", "modell": k}
     return {"typ": "thinkkira"} if "thinkkira" in n else {"typ": "meshtastic"}
 
@@ -139,9 +139,16 @@ class JarvisConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="jarvis_fehlt")
         await self.async_set_unique_id(f"ble-{discovery_info.address.lower()}")
         self._abort_if_unique_id_configured()
-        self._found = {"v": "ble", "adr": discovery_info.address, "name": discovery_info.name or discovery_info.address}
-        self.context["title_placeholders"] = {"name": self._found["name"]}
+        name = discovery_info.name or ""
+        if not name or name.upper().replace("-", ":") == discovery_info.address.upper():
+            name = "Meshtastic-Gerät"
+        self._found = {"v": "ble", "adr": discovery_info.address, "name": name}
+        self.context["title_placeholders"] = {"name": f"{name} · Bluetooth · {discovery_info.address}"}
         return await self.async_step_bestaetigen()
+
+    async def async_step_usb(self, discovery_info) -> ConfigFlowResult:
+        """GAT am USB: nichts einzurichten, die ThinkKira-Brücke (thinkkira.py) findet es selbst."""
+        return self.async_abort(reason="usb_bruecke")
 
     async def async_step_zeroconf(self, discovery_info) -> ConfigFlowResult:
         """Meshtastic/ThinkKira im WLAN (_meshtastic._tcp)."""
@@ -150,11 +157,20 @@ class JarvisConfigFlow(ConfigFlow, domain=DOMAIN):
         ip = str(getattr(discovery_info, "host", "") or "")
         if not host_ok(ip):
             return self.async_abort(reason="not_supported")
-        name = (discovery_info.properties or {}).get("shortname") or discovery_info.hostname.removesuffix(".local.") or ip
-        await self.async_set_unique_id(f"wlan-{discovery_info.hostname.lower()}")
-        self._abort_if_unique_id_configured(updates={CONF_ADRESSE: ip})
+        t = discovery_info.properties or {}
+        host = discovery_info.hostname.removesuffix(".local.")
+        kurz, modell = str(t.get("shortname") or "").strip(), str(t.get("tk_model") or "").strip()
+        name = " ".join(x for x in ((f"ThinkKira {modell.upper()}" if modell else "ThinkKira") if t.get("thinkkira") else "", kurz) if x) or host or ip
+        if any(e.data.get(CONF_ADRESSE) == ip for e in self._async_current_entries()):
+            return self.async_abort(reason="already_configured")
+        if not host.lower().startswith("meshtastic"):
+            await self.async_set_unique_id(f"wlan-{discovery_info.hostname.lower()}")
+            self._abort_if_unique_id_configured(updates={CONF_ADRESSE: ip})
+        # Die Geräte heißen im WLAN alle „Meshtastic“, mal mit, mal ohne Nummer dahinter: nur die Adresse unterscheidet sie sicher
+        await self.async_set_unique_id(f"wlan-{ip}")
+        self._abort_if_unique_id_configured()
         self._found = {"v": "wlan", "adr": ip, "name": name}
-        self.context["title_placeholders"] = {"name": name}
+        self.context["title_placeholders"] = {"name": f"{name} · WLAN · {ip}"}
         return await self.async_step_bestaetigen()
 
     async def async_step_bestaetigen(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -176,13 +192,38 @@ class JarvisConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class JarvisOptionsFlow(OptionsFlow):
-    """Adresse, Passwort oder Fingerabdruck aendern."""
+    """Adresse, Passwort oder Fingerabdruck aendern, ThinkKira-Programme koppeln."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if self._thinkkira():
+            return self.async_show_menu(step_id="init", menu_options=["thinkkira", "verbindung"])
+        return await self.async_step_verbindung()
+
+    def _thinkkira(self):
+        return getattr(self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id), "thinkkira", None)
+
+    async def async_step_thinkkira(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Code für das ThinkKira-Programm oder die App zeigen, gekoppelte Programme entfernen."""
+        tk = self._thinkkira()
+        if not tk:
+            return self.async_abort(reason="bruecke_aus")
+        if user_input is not None:
+            if user_input.get("entfernen"):
+                await tk.loesen(user_input["entfernen"])
+            return self.async_abort(reason="fertig")
+        code = tk.code() or tk.neuer_code()
+        kunden = [SelectOptionDict(value=k["id"], label=k["name"]) for k in tk.kunden()]
+        schema = {vol.Optional("entfernen", default=[]): SelectSelector(SelectSelectorConfig(options=kunden, multiple=True,
+                                                                                             mode=SelectSelectorMode.LIST))} if kunden else {}
+        geraete = ", ".join(f"{g['name']} ({g['version'] or 'Update-Modus'})" for g in tk.geraete.values()) or "-"
+        return self.async_show_form(step_id="thinkkira", data_schema=vol.Schema(schema),
+                                    description_placeholders={"code": f"{code[:3]} {code[3:]}", "geraete": geraete})
+
+    async def async_step_verbindung(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             data, errors = await _check(self.hass, user_input)
             if not errors:
                 return self.async_create_entry(title="", data=data)
         current = {**self.config_entry.data, **self.config_entry.options}
-        return self.async_show_form(step_id="init", data_schema=_schema(user_input or current, options=True), errors=errors)
+        return self.async_show_form(step_id="verbindung", data_schema=_schema(user_input or current, options=True), errors=errors)

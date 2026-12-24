@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import JarvisError
-from .const import CONF_JARVIS_ID, geraet_device_info
+from .const import CONF_ADRESSE, CONF_JARVIS_ID, CONF_VERBINDUNG, DOMAIN, geraet_device_info
 
 SCAN_INTERVAL = timedelta(seconds=60)
 
@@ -52,3 +52,10 @@ class JarvisGeraetSensor(SensorEntity):
         self._attr_extra_state_attributes = {k: x.get(k) for k in ("typ_name", "version", "neueste", "update", "verbindung", "adresse", "ble", "port", "hw")
                                              if x.get(k) not in (None, "")}
         self._attr_extra_state_attributes["jarvis_id"] = jid
+        # Am USB von Home Assistant weiß die eigene Brücke es sofort und genauer als Jarvis
+        d = self.entry.data
+        for b in self.hass.data.get(DOMAIN, {}).values() if d.get(CONF_VERBINDUNG) == "usb" and self.hass else ():
+            tk = getattr(b, "thinkkira", None)
+            if tk and (g := tk.am_anschluss(d[CONF_ADRESSE])):
+                self._attr_native_value = "online"
+                self._attr_extra_state_attributes["version"] = g["version"] or "Update-Modus"
