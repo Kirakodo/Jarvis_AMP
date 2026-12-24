@@ -43723,16 +43723,108 @@ async def _esp_netz_name(ip: str) -> str:
     return ""
 
 
+def _esp_ble_von_chip(chip: str) -> str:
+    """Bluetooth-Adresse des ThinkKira GAT (nRF52): Sie steckt in der hinteren Hälfte der Chip-Nummer."""
+    try:
+        b = bytes.fromhex(chip or "")[8:14] if len(chip or "") == 32 else b""
+    except ValueError:
+        return ""
+    return ":".join(f"{x:02X}" for x in (b[5] | 0xC0, *b[4::-1])) if b else ""
+
+
+def _esp_mac(x: dict) -> str:
+    m = _re.sub(r"[:\-.]", "", str(x.get("mac") or x.get("ble") or "").lower())
+    return m if _re.fullmatch(r"[0-9a-f]{12}", m) else ""  # unter "ble" kann auch ein Name stehen
+
+
 def _esp_doppelte(lst: list[dict]) -> dict[str, str]:
-    """{Nummer: Name des Haupteintrags} für Einträge, hinter denen dasselbe Gerät steckt (gleiche Chip-Nummer)."""
+    """{Nummer: Name des Haupteintrags} für Einträge, hinter denen dasselbe Gerät steckt (gleiche Chip-Nummer, auch per Bluetooth)."""
+    funk = {_esp_ble_von_chip(x["chip_id"]).replace(":", "").lower(): x["chip_id"] for x in lst if x.get("modell") == "gat" and x.get("chip_id")}
     chips: dict[str, list] = {}
     for x in lst:
-        if x.get("chip_id"):
-            chips.setdefault(x["chip_id"], []).append(x)
+        if c := x.get("chip_id") or (funk.get(_esp_mac(x)) if x.get("verbindung") == "ble" else ""):
+            chips.setdefault(c, []).append(x)
     out = {}
     for g in chips.values():
-        g.sort(key=lambda x: (not x.get("online"), _esp_name_offen(x), -float(x.get("seen") or 0)))
+        g.sort(key=lambda x: (not x.get("chip_id"), not x.get("online"), _esp_name_offen(x), -float(x.get("seen") or 0)))
         out.update({x["id"]: g[0]["name"] for x in g[1:]})
+    return out
+
+
+def _esp_gleich(d: dict, lst: list[dict], funde: list[dict] | None = None) -> dict | None:
+    """Eintrag, hinter dem dasselbe Gerät steckt wie hinter diesem Fund, egal ob über USB, Bluetooth oder WLAN."""
+    mac, via = _esp_mac(d), d.get("verbindung") or "wlan"
+    for x in lst:
+        if d.get("chip_id") and x.get("chip_id") == d["chip_id"] or mac and _esp_mac(x) == mac:
+            return x
+        if mac and via == "ble" and x.get("modell") == "gat" and _esp_ble_von_chip(x.get("chip_id") or "").replace(":", "").lower() == mac:
+            return x
+    if via == "usb":
+        return next((x for x in lst if x.get("verbindung") == "usb" and d.get("port") and x.get("port") == d["port"]), None)
+    if via != "wlan" or not d.get("adresse"):
+        return None
+    wlan = [x for x in lst if x.get("verbindung", "wlan") == "wlan"]
+    if x := next((x for x in wlan if x.get("adresse") == d["adresse"]), None):
+        return x
+    # Neue Adresse vom Router: gleiches Modell, gleicher eigener Name, und unter der alten Adresse meldet sich keins mehr
+    da = {f.get("adresse") for f in funde or []}
+    if d.get("modell") and d.get("name") and not _esp_auto_name(d["name"]) and sum(f.get("name") == d["name"] for f in funde or []) == 1:
+        alt = [x for x in wlan if x.get("modell") == d["modell"] and x.get("name") == d["name"] and x.get("adresse") not in da]
+        return alt[0] if len(alt) == 1 else None
+    return None
+
+
+# Entfernte Geräte merkt sich Jarvis: Sie kommen nie von selbst zurück, nur wenn Sven sie wieder einträgt.
+def _esp_entfernt_liste() -> list[dict]:
+    return [x for x in (_kv_get("esp_entfernt", []) or []) if isinstance(x, dict)]
+
+
+def _esp_war_entfernt(d: dict) -> dict | None:
+    mac = _esp_mac(d)
+    for e in _esp_entfernt_liste():
+        if d.get("chip_id") and e.get("chip_id") == d["chip_id"] or mac and e.get("mac") == mac:
+            return e
+        if not (mac and e.get("mac")) and not (d.get("chip_id") and e.get("chip_id")) and any(d.get(k) and e.get(k) == d[k] for k in ("adresse", "port")):
+            return e
+    return None
+
+
+def _esp_entfernen(ids: set[str]) -> list[str]:
+    lst = _esp_list()
+    weg = [x for x in lst if x["id"] in ids]
+    if weg:
+        neu = [{"id": x["id"], "name": x.get("name"), "chip_id": x.get("chip_id") or "", "mac": _esp_mac(x), "adresse": x.get("adresse") or "",
+                "port": x.get("port") or "", "t": time.time()} for x in weg]
+        _kv_set("esp_entfernt", (_esp_entfernt_liste() + neu)[-300:])
+        _esp_store([x for x in lst if x["id"] not in ids])
+        _esp_learn()
+    return [x["name"] for x in weg]
+
+
+def _esp_eintragen(d: dict, from_scan: bool = False) -> dict:
+    """Von Sven gewollt eintragen: hebt ein früheres Entfernen auf und nimmt den Fund aus den Vorschlägen."""
+    while e := _esp_war_entfernt(d):
+        _kv_set("esp_entfernt", [x for x in _esp_entfernt_liste() if x != e])
+    x = esp_upsert(d, from_scan=from_scan)
+    _kv_set("esp_vorschlaege", [v for v in _esp_vorschlaege() if not _esp_gleich(v, [x])])
+    return x
+
+
+def _esp_vorschlaege() -> list[dict]:
+    return [x for x in (_kv_get("esp_vorschlaege", []) or []) if isinstance(x, dict) and x.get("id")]
+
+
+def _esp_vorschlagen(funde: list[dict], ersetzen: bool = False) -> list[dict]:
+    """Gefundene, noch nicht eingetragene Geräte zur Auswahl merken. Eingetragen wird erst, wenn Sven sie auswählt."""
+    alt = _esp_vorschlaege()
+    out = [] if ersetzen else list(alt)
+    for g in funde:
+        if v := _esp_gleich(g, out):
+            v.update(g)
+            continue
+        v = _esp_gleich(g, alt)
+        out.append({**g, "id": v["id"] if v else "v" + _secrets.token_hex(5), "t": time.time()})
+    _kv_set("esp_vorschlaege", out[-100:])
     return out
 
 
@@ -43741,6 +43833,8 @@ def esp_upsert(d: dict, from_scan: bool = False) -> dict:
     old = None
     if d.get("id"):
         old = next((x for x in lst if x["id"] == d["id"]), None)
+        if not old and any(e.get("id") == d["id"] for e in _esp_entfernt_liste()):
+            return _esp_clean(d, {"id": d["id"], "name": d.get("name") or "Gerät"})  # inzwischen entfernt: laufende Prüfung legt es nicht neu an
     mac = _esp_norm(d.get("mac")).replace(" ", "")
     if not old and mac:
         old = next((x for x in lst if _esp_norm(x.get("mac")).replace(" ", "") == mac), None)
@@ -43767,8 +43861,7 @@ def esp_upsert(d: dict, from_scan: bool = False) -> dict:
 
 def esp_delete(name: str) -> str:
     x = _esp_find(name)
-    _esp_store([y for y in _esp_list() if y["id"] != x["id"]])
-    _esp_learn()
+    _esp_entfernen({x["id"]})
     return f"{x['name']} ist aus Jarvis entfernt. Am Gerät selbst ändert sich nichts."
 
 
@@ -44145,8 +44238,12 @@ async def _tka_knoten_geraete() -> None:
             usb = [x for x in _esp_list() if x.get("verbindung") == "usb"]
             gleich = [x for x in usb if ha and x.get("port") in (f"ha:{g['port']}", f"ha:{g.get('dev') or ''}")]  # schon in Home Assistant angelegt
             alt = next(iter(gleich), None) or next((x for x in _esp_list() if g.get("id") and x.get("chip_id") == g["id"]), None)
-            esp_upsert({**({"id": alt["id"]} if alt else {}), "typ": "thinkkira", "modell": g["modell"], "name": g.get("name") or "", "verbindung": "usb",
-                        "port": f"{'ha' if ha else kid}:{g['port']}", "bruecke": "ha" if ha else "", "chip_id": g.get("id") or "", **({"version": g["version"]} if g.get("version") else {})}, from_scan=True)
+            neu = {**({"id": alt["id"]} if alt else {}), "typ": "thinkkira", "modell": g["modell"], "name": g.get("name") or "", "verbindung": "usb",
+                   "port": f"{'ha' if ha else kid}:{g['port']}", "bruecke": "ha" if ha else "", "chip_id": g.get("id") or "", **({"version": g["version"]} if g.get("version") else {})}
+            if not alt and _esp_war_entfernt(neu):  # von Sven entfernt: nur noch vorschlagen
+                _esp_vorschlagen([neu])
+                continue
+            esp_upsert(neu, from_scan=True)
             if gleich:  # dasselbe Gerät steckte vorher am PC: der alte USB-Eintrag wäre jetzt doppelt
                 doppelt = {x["id"] for x in usb if x["id"] != alt["id"] and (x in gleich or x.get("chip_id") == g["id"])}
                 if doppelt:
@@ -44273,7 +44370,7 @@ async def tka_api(pfad: str, request: Request):
             return JSONResponse({"geraete": _tka_geraete()}, headers={"Cache-Control": "no-store"})
         if was == "suchen" and post:
             _tka_knoten_t[0] = 0.0
-            lauf = asyncio.get_running_loop().create_task(esp_scan(dev))
+            lauf = asyncio.get_running_loop().create_task(esp_scan(dev, thinkkira=True))
             lauf.add_done_callback(lambda f: f.cancelled() or f.exception())
             hinweis = ""
             try:
@@ -44286,7 +44383,7 @@ async def tka_api(pfad: str, request: Request):
             return JSONResponse({"geraete": _tka_geraete(), "hinweis": hinweis})
         if was == "adresse" and post:
             r = await _esp_pc(dev, "esp_probe", {"adresse": str(d.get("adresse") or "").strip()[:120]}, 40)
-            x = esp_upsert(r["geraet"], from_scan=True)
+            x = _esp_eintragen(r["geraet"], from_scan=True)
             _esp_learn()
             if x.get("modell") not in TK_MODELS:
                 raise ValueError(f"{x['name']} ist kein ThinkKira-Gerät. Es steht jetzt im Fenster Geräte.")
@@ -46821,7 +46918,8 @@ def _esp_start_watch(dev: str, r: dict, name: str) -> None:
         asyncio.get_running_loop().create_task(_esp_job_watch(dev, r["job"], name))
 
 
-async def esp_scan(dev: str, netze: list | None = None) -> dict:
+async def esp_scan(dev: str, netze: list | None = None, thinkkira: bool = False) -> dict:
+    """Heimnetz durchsuchen. Neues wird nur vorgeschlagen; thinkkira=True (Suche im ThinkKira-Programm) trägt sicher erkannte ThinkKira gleich ein."""
     if _esp_scan_state["laeuft"]:
         return {"meldung": "Die Suche läuft schon.", "neu": 0}
     _esp_scan_state.update(laeuft=True, fehler="")
@@ -46830,24 +46928,35 @@ async def esp_scan(dev: str, netze: list | None = None) -> dict:
     except ValueError as exc:
         _esp_scan_state.update(laeuft=False, fehler=str(exc))
         raise
-    before = {x["id"] for x in _esp_list()}
-    found = [esp_upsert(g, from_scan=True) for g in r.get("geraete") or []]
-    neu = [x for x in found if x["id"] not in before]
-    _esp_scan_state.update(laeuft=False, t=time.time(), neu=len(neu), netze=r.get("netze") or [])
+    funde, found, offen = r.get("geraete") or [], [], []
+    for g in funde:
+        alt = _esp_gleich(g, _esp_list(), funde)
+        if alt and (alt.get("verbindung") or "wlan") != (g.get("verbindung") or "wlan"):
+            found.append(alt)  # dasselbe Gerät auf einem zweiten Weg (z. B. GAT am USB und per Bluetooth): bleibt ein Eintrag
+        elif alt or (thinkkira and g.get("modell") and not _esp_war_entfernt(g)):
+            found.append(esp_upsert({**g, **({"id": alt["id"]} if alt else {})}, from_scan=True))
+        else:
+            offen.append(g)
+    found = list({x["id"]: x for x in found}.values())
+    vor = _esp_vorschlagen(offen, ersetzen=True)
+    _esp_scan_state.update(laeuft=False, t=time.time(), neu=len(vor), netze=r.get("netze") or [])
     _esp_learn()
-    names = ", ".join(f"{x['name']} ({TK_MODELS[x['modell']]['name'] if x.get('modell') else ESP_TYPES.get(x['typ'], 'ESP')})" for x in found[:15])
+    def namen(l):
+        return ", ".join(f"{x.get('name') or x.get('adresse')} ({TK_MODELS[x['modell']]['name'] if x.get('modell') else ESP_TYPES.get(x.get('typ'), 'ESP')})" for x in l[:15])
     wo = "Im Netz" if r.get("handy") and (r.get("pc") or r.get("ha")) else "Im Handy-Netz" if r.get("handy") else \
         "Im Heimnetz und per Bluetooth (über Home Assistant)" if r.get("ha") and not r.get("pc") else "Im Heimnetz"
-    msg = (f"{wo} ({', '.join(r.get('netze_info') or r.get('netze') or []) or '?'}) gefunden: {len(found)} Gerät(e)" + (f", davon {len(neu)} neu" if neu else "")
-           + (f": {names}." if found else ". Keine ESP-Geräte im WLAN entdeckt."))
-    if r.get("handy") and not found:
+    msg = f"{wo} ({', '.join(r.get('netze_info') or r.get('netze') or []) or '?'}): " + (
+        (f"{len(found)} bekannte(s) Gerät(e) da" if found else "keine bekannten Geräte da")
+        + (f". Neu gefunden, noch nicht eingetragen: {namen(vor)}. Im Fenster Geräte auswählen, was du eintragen willst." if vor else ", nichts Neues.")
+        if found or vor else "keine ESP-Geräte im WLAN entdeckt.")
+    if r.get("handy") and not found and not vor:
         if not r.get("handy_neu"):
             msg += " Tipp: Jarvis-App aktualisieren, die neue Version sucht im Hotspot gründlicher."
         elif r.get("handy_antworten"):
             msg += f" Im Handy-Netz antworten {r['handy_antworten']} Adresse(n), aber keine davon als bekanntes ESP-Gerät. Mit „Adresse prüfen“ kannst du eine IP gezielt eintragen."
         else:
             msg += " Im Handy-Netz hat nichts geantwortet: Sind die Geräte wirklich mit diesem Hotspot verbunden und ist bei ThinkKira WLAN an?"
-    return {"meldung": msg, "neu": len(neu), "gefunden": [x["id"] for x in found], "ms": r.get("ms")}
+    return {"meldung": msg, "neu": len(vor), "gefunden": [x["id"] for x in found], "vorschlaege": [x["id"] for x in vor], "ms": r.get("ms")}
 
 
 # ---------------- Endpunkte für Fenster, Kachel, Widget ----------------
@@ -46858,7 +46967,7 @@ def _esp_recheck_auto() -> None:
     """Als Meshtastic eingetragene WLAN-Geräte im Hintergrund nachprüfen: ThinkKira wird so von selbst umgestellt."""
     now = time.time()
     todo = [x for x in _esp_list() if x.get("verbindung", "wlan") == "wlan" and x.get("adresse")
-            and (x.get("typ") == "meshtastic" or _esp_name_offen(x) or (x.get("typ") == "thinkkira" and not x.get("modell")))
+            and (x.get("typ") == "meshtastic" or _esp_name_offen(x) or x.get("online") is False or (x.get("typ") == "esp" and "fremd" not in x) or (x.get("typ") == "thinkkira" and not x.get("modell")))
             and now - _esp_recheck_t.get(x["id"], 0) > 600][:12]
     if not todo or not _esp_pc_online():
         return
@@ -46885,6 +46994,7 @@ async def esp_get():
     return JSONResponse({"geraete": [{**_esp_public(x), **({"doppelt": dop[x["id"]]} if x["id"] in dop else {})} for x in lst], "pc": bool(_pc_target("")), "handy": [{"netze": _esp_phones[k]["netze"], "name": (_devices.get(k) or {}).get("name", "")} for k in _esp_phone_list()], "ha": _ha_ready(),
                          "ha_bruecke": [{"netze": (_esp_phones.get(k) or {}).get("netze", [])} for k in _esp_ha_list()],
                          "suche": {k: v for k, v in _esp_scan_state.items()},
+                         "vorschlaege": [{**_esp_public(v), "entfernt": bool(_esp_war_entfernt(v))} for v in _esp_vorschlaege() if not _esp_gleich(v, lst)],
                          "modelle": {k: {"name": v["name"], "geraet": v["geraet"], "repo": v["repo"], "seiten": list(v["pages"]),
                                          "neueste": (_tk_latest.get(k) or (0, ""))[1]} for k, v in TK_MODELS.items()},
                          "typen": ESP_TYPES, "jobs": list(_esp_watch.values())[-10:]})
@@ -46909,7 +47019,9 @@ async def esp_post(request: Request):
             g.pop("chip_id", None)
             if not g.get("id"):  # neu eingetragen: Am selben Anschluss kann jetzt ein anderes Gerät stecken
                 g["chip_id"] = ""
-            x = esp_upsert(g)
+            if g.get("id") and any(e.get("id") == g["id"] for e in _esp_entfernt_liste()):  # z. B. Home Assistant meldet es beim Start wieder
+                return JSONResponse({"ok": True, "id": g["id"], "meldung": "Das Gerät ist in Jarvis entfernt und bleibt es."})
+            x = esp_upsert(g) if g.get("id") else _esp_eintragen(g)
             if isinstance(g.get("zugang"), dict):
                 lst = _esp_list()
                 for y in lst:
@@ -46922,13 +47034,20 @@ async def esp_post(request: Request):
             return JSONResponse({"ok": True, "meldung": esp_delete(str(d.get("id") or ""))})
         if a == "loeschen_viele":  # Übersicht: mehrere Geräte auf einmal entfernen (nur aus Jarvis, am Gerät ändert sich nichts)
             ids = {str(i) for i in (d.get("ids") or []) if i}
-            lst = _esp_list()
-            weg = [x["name"] for x in lst if x["id"] in ids]
+            weg = _esp_entfernen(ids)
             if not weg:
                 raise ValueError("Keine Geräte ausgewählt.")
-            _esp_store([x for x in lst if x["id"] not in ids])
-            _esp_learn()
             return JSONResponse({"ok": True, "meldung": f"{len(weg)} Gerät(e) entfernt: {', '.join(weg[:8])}{' …' if len(weg) > 8 else ''}."})
+        if a == "uebernehmen":  # Vorschläge der Suche eintragen
+            ids = {str(i) for i in (d.get("ids") or []) if i}
+            neu = [_esp_eintragen({k: v for k, v in g.items() if k not in ("id", "t")}, from_scan=True) for g in _esp_vorschlaege() if g["id"] in ids]
+            if not neu:
+                raise ValueError("Keine Geräte ausgewählt.")
+            _esp_learn()
+            return JSONResponse({"ok": True, "ids": [x["id"] for x in neu], "meldung": f"Eingetragen: {', '.join(x['name'] for x in neu[:8])}{' …' if len(neu) > 8 else ''}."})
+        if a == "verwerfen":
+            _kv_set("esp_vorschlaege", [])
+            return JSONResponse({"ok": True, "meldung": "Vorschläge ausgeblendet."})
         if a == "status_alle":  # Übersicht: alle Geräte nacheinander prüfen
             out = {}
             for x in _esp_list()[:40]:
@@ -46943,7 +47062,7 @@ async def esp_post(request: Request):
             return JSONResponse(await esp_scan(dev, d.get("netze")))
         if a == "adresse":  # eine Adresse direkt prüfen und eintragen
             r = await _esp_pc(dev, "esp_probe", {"adresse": str(d.get("adresse") or "").strip()}, 40)
-            x = esp_upsert(r["geraet"], from_scan=True)
+            x = _esp_eintragen(r["geraet"], from_scan=True)
             _esp_learn()
             return JSONResponse({"ok": True, "id": x["id"], "meldung": f"{x['name']} ({ESP_TYPES.get(x['typ'])}) eingetragen."})
         if a == "usb_liste":
@@ -47025,7 +47144,7 @@ async def _t_geraete_liste(a, ctx):
     return {"meldung": f"{len(lst)} Geräte: " + "; ".join(rows)}
 
 
-@_tool("geraete_suchen", "Heimnetz (WLAN) nach ESP-Geräten und ThinkKira/Meshtastic-Geräten durchsuchen und neue eintragen (über den PC, dauert ~30 s)",
+@_tool("geraete_suchen", "Heimnetz (WLAN) nach ESP-Geräten und ThinkKira/Meshtastic-Geräten durchsuchen; neue werden nur vorgeschlagen, Sven wählt sie im Fenster Geräte aus (über den PC, dauert ~30 s)",
        {}, "normal", group=_ESPG)
 async def _t_geraete_suchen(a, ctx):
     return await esp_scan(_esp_dev(ctx))
@@ -47094,7 +47213,7 @@ async def _t_geraet_anlegen(a, ctx):
         old = _esp_find(a["name"])
     except ValueError:
         old = None
-    x = esp_upsert({**a, **({"id": old["id"]} if old else {})})
+    x = esp_upsert({**a, "id": old["id"]}) if old else _esp_eintragen(dict(a))
     _esp_learn()
     return {"meldung": f"{x['name']} ist {'geändert' if old else 'eingetragen'}."}
 
