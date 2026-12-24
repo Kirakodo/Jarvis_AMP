@@ -13,7 +13,7 @@ PC, Handy, Uhr und Home Assistant greifen alle auf denselben Jarvis zu.
 | Server (AMP-Instanz) | Gehirn: OpenJarvis, lokales Sprachmodell (Ollama `qwen3.5:4b`), Gedächtnis, Stimme, HUD |
 | PC (Windows/Linux) | HUD mit Spracherkennung, Mikrofon, Lautsprecher, PC-Steuerung |
 | Handy / Uhr | Android-App mit Widgets und schwebendem Kreis, Wear-OS-App |
-| Raspberry Pi (Knoten) | ohne Bildschirm, immer an: Brücke für USB, WLAN, Bluetooth, GPIO und Heimnetz |
+| Raspberry Pi (Knoten) | ohne Bildschirm, immer an: Brücke für USB, WLAN, Bluetooth, GPIO und Heimnetz. Ein ThinkKiraGAT am USB erscheint auch im [ThinkKira-Programm und in der App](docs/ANLEITUNG.md#jarvis-knoten-raspberry-pi-ohne-bildschirm) |
 | Rabbit R1 | wird per USB vollautomatisch zum Jarvis-Gerät umgeflasht ([Anleitung](docs/ANLEITUNG.md#rabbit-r1-als-jarvis-gerät)) |
 | Echo Spot (2017) | statt Alexa: per USB vollautomatisch LineageOS + Jarvis, runde Ansicht ([Anleitung](docs/ANLEITUNG.md#echo-spot-als-jarvis-gerät)) |
 
@@ -22,7 +22,7 @@ PC, Handy, Uhr und Home Assistant greifen alle auf denselben Jarvis zu.
 - **Reden:** per Stimme oder Text, mit Wachwort, Unterbrechen, Zuhör-Modus und Meeting-Modus (zeigt Infos zu den Themen, über die gerade geredet wird). Live-Übersetzer für alle Sprachen: jede Quelle rein (Mikro, PC-Ton, Link, Kamera), jede raus (Gerät, Untertitel, HA-Lautsprecher). Fast alles geht per Sprache, ohne ein Fenster zu öffnen.
 - **Gedächtnis:** lernt aus Gesprächen, Mails, Kalendern, OneDrive und Home Assistant. Alles landet im Gehirn (Wissens-Netz).
 - **Alltag:** Termine, Timer, Wecker, Aufgaben, Notizen, mehrere Mail-Konten, Versand über STRATO mit Mail-Designs, Wetter (WeatherNow), Nachrichten, Morgen-Briefing, „Wo gibt es …?“ und Einkaufsliste (Regalblick).
-- **Zuhause:** Home Assistant schalten, durchsuchen und ändern, Jarvis als Sprachassistent in HA, ESP-Geräte und ThinkKira, WLAN-Sensor (RuView: Anwesenheit und Sturz ohne Kamera).
+- **Zuhause:** Home Assistant schalten, durchsuchen und ändern, Jarvis als Sprachassistent in HA, ESP-Geräte und ThinkKira (mit dem ganzen ThinkKira-Programm direkt in Jarvis), WLAN-Sensor (RuView: Anwesenheit und Sturz ohne Kamera).
 - **Cyber-Protokoll:** Lockdown, stiller Alarm, Tür-/Fenster-Wache, Ghost-Modus, Stimm-Schlüssel, Dead-Man-Switch, Hacker-Terminal, Netz-Radar, Decoy-Netz, Signal-Scanner, Bedrohungs-Feed, Datenleck-Check, Einsatz-Briefing, Krypto-Wächter, Biosignal, Acumen-Modus, Digitaler Zwilling, Tresor.
 - **Daten:** Daten sammeln (Datei, Link, Home Assistant, Sammler im Hintergrund), mit Pandas analysieren, Diagramme wie in Tableau, Netze wie in Gephi, Export für Tableau, Gephi, Excel und Jupyter.
 - **Simulationen:** bis zu 32 kleine, abgeschlossene KIs in eigenen Welten, jede mit eigenem Modell und eigenen Einstellungen beobachten (2D von oben/von der Seite oder 3D, Text, live oder im Zeitraffer in der Monitorwand), auf Wunsch mit Spielwerten (Hunger, Leben, Verteidigung) und gemeinsamer Welt, als **Puppenhaus**, in dem du der große Pfleger bist (Zeichen deuten, Wünsche aus Pappe erfüllen), eigene Welten im Welt-Designer (selbst bauen oder von Jarvis bauen lassen), Befehle geben und messen, wann einer KI ohne Aufgabe langweilig wird.

@@ -127,7 +127,6 @@ check([base64.b64decode(f) for f in r["frames_b64"]] == [b"f1", b"f2"] and reqs[
       f"PC/WLAN: PUT toradio, dann fromradio leeren ({r})")
 
 # ---- PC: USB-Sitzung bleibt offen, wird vor esptool/Befehlen geschlossen ----
-import collections  # noqa: E402
 import threading  # noqa: E402
 opened, closed = [], []
 
@@ -137,15 +136,16 @@ class FakeIface:
         self.sess = sess
 
     def _sendToRadioImpl(self, tr):
-        self.sess["q"].append(b"R:" + tr.SerializeToString())
-        self.sess["ev"].set()
+        for k in self.sess["kunden"].values():
+            k["q"].append(b"R:" + tr.SerializeToString())
+            k["ev"].set()
 
     def close(self):
         closed.append(1)
 
 
 def fake_open(a):
-    s = {"q": collections.deque(), "ev": threading.Event(), "t": time.time(), "port": a.get("port")}
+    s = {"kunden": {}, "nr": len(opened) + 1, "mx": threading.Lock(), "t": time.time(), "port": a.get("port")}
     s["iface"] = FakeIface(s)
     opened.append(a.get("port"))
     return s

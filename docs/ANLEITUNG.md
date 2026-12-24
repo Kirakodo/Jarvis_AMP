@@ -1976,6 +1976,14 @@ Was der Knoten kann:
 
 - **ESP/ThinkKira per USB am Knoten:** erscheinen im Fenster Geräte mit dem Anschluss „… (am <Knoten>)“. Update, Befehle und
   Einstellungen gehen dann immer über genau diesen Knoten.
+- **GAT am Knoten im ThinkKira-Programm und in der App (ThinkKira-Brücke):** Steckt ein ThinkKiraGAT per USB am Knoten, finden es
+  das ThinkKira-Programm am PC und die App im selben WLAN von selbst. Einmal koppeln:
+  1. In Jarvis: Funktionen → Werkzeuge → Knoten → Reiter **ThinkKira** → **Code zeigen** (oder sagen: „Zeig mir den ThinkKira-Code“).
+  2. Im ThinkKira-Programm oder in der App auf der Startseite die gefundene Brücke antippen und den Code eintippen.
+
+  Der Code gilt 10 Minuten und für ein Programm. PC und Handy können danach gleichzeitig mit dem GAT arbeiten und es aktualisieren.
+  Im Reiter ThinkKira kann man gekoppelte Programme wieder entfernen. Die Brücke antwortet nur im Heimnetz (Port 8287, unverschlüsselt);
+  von unterwegs geht der Weg über Jarvis. M5 und SX laufen über ihr eigenes WLAN und folgen an der Brücke später.
 - **Heimnetz, Bluetooth, RuView:** ist am PC kein HUD offen, übernimmt der Knoten die Aufträge, die sonst der PC macht. Ein PC mit offenem HUD geht vor.
 - **Updates** holt sich der Knoten selbst, kurz nach dem Server (wie der PC, mit Rollback). Neues Image nur für eine neue Grundlage nötig.
 - **Neu einrichten** (andere Adresse/Passwort): per SSH `sudo jarvis-knoten-setup --neu`. SSH ist aus; einschalten mit `SSH=ja` und
@@ -2141,16 +2149,23 @@ Pop, Flex, Input, Studio, Link, Sub, Show 1./2. Gen., Show 5 (3. Gen.), Show 8 (
 Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Meshtastic und die eigene Firmware ThinkKira (M5, SX, GAT).
 
 - **Fenster:** Menü → Werkzeuge → „Geräte (ESP)“, oder Kachel „ESP-Geräte“. Reiter Übersicht, Steuern/Befehle, Update, Einstellungen, Bearbeiten. Für ThinkKira zusätzlich Konfigurator, Loader, Designer, Karte, Übersicht (die Web-Werkzeuge der Firmware, über Jarvis geladen).
+- **ThinkKira-Programm in Jarvis:** Im Fenster Geräte ganz vorn **ThinkKira-Programm** antippen, oder sagen: „Öffne ThinkKira“. Es ist dieselbe Oberfläche wie am PC und in der App: Start, Karte, Gerät, Designer, Firmware.
+  - Alle ThinkKira-Geräte aus der Geräteliste sind dabei, egal ob Jarvis sie über WLAN, den PC, einen Jarvis-Knoten oder Home Assistant erreicht. Ein GAT am Knoten erscheint von selbst, ohne Koppeln. **Nochmal suchen** lässt Jarvis das Heimnetz durchsuchen.
+  - Geht auch von unterwegs. Firmware lädt Jarvis. GAT-Update geht am USB des Knotens oder PCs, nicht über Bluetooth.
+  - Nicht dabei: MQTT für das GAT und „Ohne Internet aktualisieren“. Ein neues Gerät ohne ThinkKira am PC mit dem ThinkKira-Programm aufspielen.
+  - Die Oberfläche kommt aus dem Release `oberflaeche` des Repos ThinkKira und ist nach jeder neuen Version spätestens nach 10 Minuten aktuell.
 - **Verbindung:** Heimnetz, USB und Bluetooth laufen über den **PC-Client** (Jarvis-HUD am PC muss offen sein). Der Server selbst sieht das Heimnetz nicht.
 - **Unterwegs übers Handy:** Ist die Jarvis-App (ab Brücke api 10) offen, meldet sie ihre lokalen Netze (Hotspot/WLAN). Jarvis sucht dann auch dort, und Geräte in diesem Netz werden übers Handy gesteuert, geprüft und per WLAN aktualisiert (Firmware aus dem Internet). PC und Handy zusammen: Suche läuft über beide. USB und Bluetooth gehen nur am PC.
 - **Suchen:** Netz-Scan (Ports, ARP mit Espressif-Kennungen, mDNS), USB-Liste, Bluetooth-Suche oder Adresse eintragen.
 - **Update:**
-  - ThinkKira per USB: ESP32 mit esptool, GAT per UF2-Laufwerk. Firmware kommt aus dem neuesten GitHub-Release.
+  - ThinkKira per USB: ESP32 mit esptool, GAT per UF2-Laufwerk (am Jarvis-Knoten hängt Jarvis das Laufwerk selbst ein). Firmware kommt aus dem neuesten GitHub-Release.
+  - Vor dem Schreiben per USB prüft Jarvis USB-Chip und Chip-Nummer. Steckt am Anschluss ein anderes Gerät, wird nichts geschrieben. Ein neues Gerät am selben Anschluss einfach neu eintragen.
+  - Ohne „Gerät komplett löschen“ bleiben die gemerkten Werte im Gerät (Bluetooth-Kopplung, Design beim SX).
   - ThinkKira per WLAN: Befehl `upd` (ab Firmware mit Fern-Update; ältere Geräte einmal per USB oder Menü aktualisieren).
   - Tasmota/WLED/ESPEasy per OTA, ESPHome über Home Assistant (`update.install`).
 - **Sprache (ohne Fenster):** „Wie geht es meinen ESP-Geräten?“, „Suche ESP-Geräte“, „Update ThinkKira per USB“, „Starte Wohnzimmer LED neu“, „Schalte Flur Tasmota an“, „Status von ThinkKira M5“, „Öffne den ThinkKira Loader“.
 - **Werkzeuge:** Gruppe „ESP & ThinkKira“ (`geraete_*`, `geraet_*`). Update und Entfernen fragen nach.
-- **Endpunkte:** `/j/esp` (GET Liste, POST `aktion=…`), `/j/tk/<m5|sx|gat>/<seite>` und `/j/tk/<modell>/fw`.
+- **Endpunkte:** `/j/esp` (GET Liste, POST `aktion=…`), `/j/tk/<m5|sx|gat>/<seite>` und `/j/tk/<modell>/fw`, ThinkKira-Programm `/j/tk/app/` (Schnittstelle `/j/tk/app/api/…`).
 
 ## WLAN-Sensor (RuView)
 

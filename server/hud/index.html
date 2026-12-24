@@ -20707,6 +20707,9 @@ const AMPX = (() => {
   #rs-dlg .rs-key { font: 11.5px var(--mono); word-break: break-all; user-select: all; background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
   #rs-dlg .rs-chip-row button small { opacity: .75; }
   #esp-dlg .esp-frame { width: 100%; height: min(72vh, 860px); border: 1px solid var(--line); border-radius: 12px; background: #0b1220; }
+  /* ThinkKira-Programm: füllt das Fenster, sein eigenes Menü unten muss ohne Scrollen zu sehen sein */
+  #esp-dlg.tk-app #esp-list { flex-wrap: nowrap; overflow-x: auto; } #esp-dlg.tk-app #esp-list button { flex: none; }
+  #esp-dlg.tk-app .esp-tk-app { display: block; }
   #esp-dlg .esp-mdl { flex: 0 1 150px; }
   #esp-dlg .drawer-head h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   @media (max-width: 640px) { #esp-dlg .esp-sub, #esp-dlg #esp-head-st { display: none; } }
@@ -21207,20 +21210,39 @@ const ESPDEV = (() => {
   }
   async function load() {
     S.d = await get();
-    if (S.id !== "@new" && S.id !== "@all" && !cur()) S.id = list().length ? "@all" : "@new";
-    $("#esp-list").innerHTML = (list().length ? `<button class="${S.id === "@all" ? "on" : ""}" data-act="esp-pick" data-id="@all"><i>☰</i>Alle Geräte<small>${list().length} eingetragen</small></button>` : "") + list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="esp-pick" data-id="${E(x.id)}" title="${E(x.adresse || x.port || "")}">${dot(x)}${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.bruecke === "ha" ? " (HA)" : ""}${x.update ? " · ⬆" : ""}</small></button>`).join("")
+    if (S.id !== "@new" && S.id !== "@all" && S.id !== "@tk" && !cur()) S.id = list().length ? "@all" : "@new";
+    $("#esp-list").innerHTML = `<button class="${S.id === "@tk" ? "on" : ""}" data-act="esp-pick" data-id="@tk"><i>⌁</i>ThinkKira-Programm<small>wie am PC und Handy</small></button>` + (list().length ? `<button class="${S.id === "@all" ? "on" : ""}" data-act="esp-pick" data-id="@all"><i>☰</i>Alle Geräte<small>${list().length} eingetragen</small></button>` : "") + list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="esp-pick" data-id="${E(x.id)}" title="${E(x.adresse || x.port || "")}">${dot(x)}${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.bruecke === "ha" ? " (HA)" : ""}${x.update ? " · ⬆" : ""}</small></button>`).join("")
       + `<button class="${S.id === "@new" ? "on" : ""}" data-act="esp-pick" data-id="@new"><i>＋</i>Gerät hinzufügen</button>`;
     const upd = list().filter(x => x.update).length, n = list().length;
     $("#esp-head-st").innerHTML = (n ? `<span class="dv-pill ${S.d.pc ? "ok" : "bad"}" title="Der PC ist die Brücke ins Heimnetz, zu USB und Bluetooth">${S.d.pc ? "PC verbunden" : "PC-HUD aus"}</span>${(S.d.ha_bruecke || []).length ? ` <span class="dv-pill ok" title="Home Assistant ist die Brücke ins Heimnetz, zu Bluetooth (auch über ESPHome-Proxys) und zu USB am Home-Assistant-Rechner">Home Assistant</span>` : ""}${(S.d.handy || []).length ? ` <span class="dv-pill ok" title="Die Jarvis-App am Handy sucht und steuert Geräte im Hotspot/WLAN des Handys">${(S.d.handy[0].netze || []).some(n => n.hotspot) ? "Handy-Hotspot" : "Handy"}</span>` : ""}` : "")
       + (upd ? ` <span class="dv-pill mid">${upd} Update${upd > 1 ? "s" : ""}</span>` : "");
   }
+  // Fenster zu: Das ThinkKira-Programm fragt sonst weiter alle Geräte ab. Nach einer Minute beenden, ein laufendes Update abwarten.
+  function tkHoehe() {
+    const f = $("#esp-tk-app"), k = f && f.closest(".dlg-body"); if (!f || $("#esp-dlg").hidden) return;
+    k.scrollTop = 0;
+    const nav = $("#m-nav"), oben = nav && nav.offsetHeight ? Math.min(...[nav, ...nav.querySelectorAll("*")].map(e => e.getBoundingClientRect()).filter(r => r.height).map(r => r.top)) : innerHeight;
+    const unten = Math.min(k.getBoundingClientRect().bottom, innerHeight, oben);  // der Mikrofon-Knopf ragt über die Leiste hinaus
+    f.style.height = Math.max(360, Math.floor(unten - f.getBoundingClientRect().top - 10)) + "px";
+  }
+  addEventListener("resize", () => requestAnimationFrame(tkHoehe));
+  let ruhe = 0;
+  function tkRuhe() {
+    clearTimeout(ruhe);
+    ruhe = setTimeout(() => {
+      const f = $("#esp-tk-app"); if (!f || !$("#esp-dlg").hidden) return;
+      try { if (f.contentDocument.querySelector(".tk-fw-g.lauf, [data-vorgang]")) return tkRuhe(); } catch {}
+      f.remove();
+    }, 60000);
+  }
   async function open(on, id, tab) {
     ensure(); $("#esp-dlg").hidden = $("#esp-bg").hidden = !on;
-    if (!on) return;
+    if (!on) return tkRuhe();
     openDrawer(false);
     if (id) S.id = id;
+    if (/^(programm|thinkkira)$/i.test(tab || "")) { S.id = "@tk"; tab = ""; }
     if (tab) { const t = String(tab).toLowerCase(); S.tab = ALIAS[t] || (TOOLPAGES[t] ? "tk:" + t : t); }
-    $("#esp-body").innerHTML = '<span class="hint">Lade…</span>';
+    if (S.id !== "@tk" || !$("#esp-tk-app")) $("#esp-body").innerHTML = '<span class="hint">Lade…</span>';
     await load();
     if (S.tab.startsWith("tk:") && S.id === "@new") return renderTool($("#esp-body"), null, S.tab.slice(3));
     show(S.tab);
@@ -21235,6 +21257,12 @@ const ESPDEV = (() => {
   function show(t) {
     if (t) S.tab = t; tabs();
     const B = $("#esp-body"), x = cur();
+    $("#esp-dlg").classList.toggle("tk-app", S.id === "@tk");
+    if (S.id === "@tk") { // läuft weiter, solange es zu sehen ist: Neuladen der Liste baut es nicht neu auf
+      if (!$("#esp-tk-app")) B.innerHTML = '<iframe class="esp-frame esp-tk-app" id="esp-tk-app" src="/j/tk/app/" allow="clipboard-write; geolocation" title="ThinkKira-Programm"></iframe>';
+      tkHoehe(); setTimeout(tkHoehe, 500);  // Leiste und Fenster fahren erst ein
+      return;
+    }
     if (S.id === "@all") return renderAll(B);
     if (!x) return renderNew(B);
     if (S.tab === "info") return renderInfo(B, x);
@@ -25392,7 +25420,7 @@ const KNOT = (() => {
   const E = s => escapeHtml(String(s ?? ""));
   const ago = t => { if (!t) return "nie"; const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
   const post = async b => { try { return await jantwort(await jpost("/j/knoten", b)); } catch (e) { return { fehler: e.message }; } };
-  const TABS = [["info", "Zustand"], ["usb", "USB"], ["wlan", "WLAN"], ["bluetooth", "Bluetooth"], ["gpio", "GPIO"], ["befehl", "Befehl"]];
+  const TABS = [["info", "Zustand"], ["usb", "USB"], ["wlan", "WLAN"], ["bluetooth", "Bluetooth"], ["thinkkira", "ThinkKira"], ["gpio", "GPIO"], ["befehl", "Befehl"]];
 
   function ensure() {
     if ($("#knot-dlg")) return;
@@ -25446,6 +25474,10 @@ const KNOT = (() => {
         <div class="wn-row"><input type="text" id="kn-ssid" placeholder="WLAN-Name" value="${E(S.ssid || "")}"><input type="password" id="kn-wpw" placeholder="Passwort" autocomplete="off">
           <button class="small-btn go" data-act="knot-wlan" data-u="verbinden">Verbinden</button></div>`;
     }
+    if (S.tab === "thinkkira") return `<h4>Geräte an der Brücke</h4>${(x.geraete || []).length ? `<ul class="kn-ul">${x.geraete.map(g => `<li><b>${E(g.name || "ThinkKira")}</b> <small>${E((g.modell || "").toUpperCase())}${g.version ? " · v" + E(g.version) : ""}</small></li>`).join("")}</ul>` : '<p class="hint">Kein GAT erkannt. Per USB an den Knoten stecken.</p>'}
+        ${x.code ? `<p>Code für Programm und App: <b class="kn-code">${E(x.code)}</b></p><p class="hint">Gilt 10 Minuten und für ein Gerät. In ThinkKira auf die Pi-Brücke tippen und eingeben.</p>` : '<p class="hint">Damit das GAT im ThinkKira-Programm und in der App auftaucht, dort einmal mit einem Code koppeln (gleiches WLAN).</p>'}
+        <div class="wn-row"><button class="small-btn go" data-act="knot-tk" data-u="code">${x.code ? "Neuer Code" : "Code zeigen"}</button></div>
+        ${(x.kunden || []).length ? `<h4>Gekoppelt</h4><ul class="kn-ul">${x.kunden.map(k => `<li><b>${E(k.name)}</b> <small>zuletzt ${ago(k.zuletzt)}</small> <button class="small-btn" data-act="knot-tk" data-u="loesen" data-k="${E(k.id)}">Entfernen</button></li>`).join("")}</ul>` : ""}`;
     if (S.tab === "bluetooth") return `${(x.geraete || []).length ? `<ul class="kn-ul">${x.geraete.map(g => `<li><b>${E(g.name)}</b> <small>${E(g.adresse)}${g.gekoppelt ? " · gekoppelt" : ""}</small></li>`).join("")}</ul>` : '<p class="hint">Nichts gefunden.</p>'}
         <div class="wn-row"><button class="small-btn" data-act="knot-tab" data-t="bluetooth" data-f="1">Nochmal suchen</button></div>`;
     return "";
@@ -25514,6 +25546,10 @@ const KNOT = (() => {
       }
       return run("wlan", { unter: b.dataset.u });
     }
+    if (a === "knot-tk") {
+      if (b.dataset.u === "loesen" && !(await jConfirm("Kopplung entfernen? Dieses Programm sieht das GAT erst nach einem neuen Code wieder.", { ok: "Entfernen" }))) return;
+      return run("thinkkira", { unter: b.dataset.u, kunde: b.dataset.k || "" });
+    }
     if (a === "knot-power") {
       const u = b.dataset.u;
       if (!(await jConfirm(u === "neustart" ? `${nameOf(S.sel)} neu starten?` : `${nameOf(S.sel)} herunterfahren? Danach nur per Strom aus/an wieder starten.`, { ok: u === "neustart" ? "Neu starten" : "Herunterfahren", danger: u !== "neustart" }))) return;
@@ -25558,6 +25594,7 @@ try { renderSheet(); } catch {}
   #knot-dlg .fn-edit input { flex: 1 1 140px; min-width: 0; }
   #knot-dlg .kn-tabs { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; }
   #knot-dlg .kn-tabs .on { background: var(--accent, #22d3ee); color: #001018; border-color: transparent; }
+  #knot-dlg .kn-code { font-size: 1.6em; letter-spacing: .2em; }
   #knot-dlg .kn-out { flex: 1 1 100%; min-width: 0; }
   #knot-dlg .kn-out h4 { margin: 10px 0 4px; font-size: 13px; opacity: .8; }
   #knot-dlg .kn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 6px; }

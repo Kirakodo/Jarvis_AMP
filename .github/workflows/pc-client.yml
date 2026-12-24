@@ -52,7 +52,7 @@ jobs:
     needs: aenderungen
     if: needs.aenderungen.outputs.testen == 'ja'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30  # ein langsamer Windows-Läufer braucht für einen Teil schon knapp 20 Minuten
     strategy:
       fail-fast: false
       matrix:
