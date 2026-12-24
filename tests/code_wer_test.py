@@ -128,6 +128,7 @@ async def main():
     for f in (h._db_init, h._notes_init, h._listen_init, h._p3_init, h._thoughts_init, h._agk_init):
         f()
     h.CODE_DIR = tmp / "code"
+    h.code_cfg_set(ki="auto")  # hier geht es um die KI-Reihenfolge; sparsam prüft ruflo_test.py
     h.code_cfg_set(pruefen=False)
     h.httpx.AsyncClient = Mock
 

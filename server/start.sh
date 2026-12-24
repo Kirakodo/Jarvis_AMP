@@ -183,7 +183,7 @@ trap stop_all TERM INT
 # Schalter: HUD > Einstellungen > Updates (Standard: an).
 export JARVIS_SELFUPDATE=1
 rm -f data/selfupdate.req
-# install.sh ausfuehren, Ausgabe in die Konsole, Schritte "[n/11] ..." fuer den Wartungs-Ersatz merken.
+# install.sh ausfuehren, Ausgabe in die Konsole, Schritte "[n/12] ..." fuer den Wartungs-Ersatz merken.
 # Ergebnis ist NUR der Code von install.sh (21.12.: vorher zaehlte der Code der Lese-Schleife, die letzte Zeile
 # "Update fertig ..." passte nicht zum Muster -> Code 1 -> jedes Auto-Update galt als fehlgeschlagen).
 install_mit_schritten() {

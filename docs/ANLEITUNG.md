@@ -411,7 +411,7 @@ für einen Raspberry Pi“, „Entwirf mir eine Halterung für ein 20-mm-Rohr“
 „Schichthöhe 0,16“, „Baumstützen“, „Farbwechsel bei 5 mm“, „Der Druck löst sich vom Bett“, „Welches Filament für
 draußen?“, „Sind die Wände dick genug?“, „Mach ein Paket für Printables“. Erstellte Modelle und gelöste Druckprobleme
 landen im Gedächtnis.
-Der Slicer kommt mit dem Update (Schritt 10/11, ca. 150 bis 250 MB, ohne root: das Paket `prusa-slicer` samt fehlender
+Der Slicer kommt mit dem Update (Schritt 10/12, ca. 150 bis 250 MB, ohne root: das Paket `prusa-slicer` samt fehlender
 Bibliotheken wird mit apt in `jarvis/slicer` geladen). Aus mit `JARVIS_SLICER=0` in `data/settings.env`. Ohne Slicer
 gehen STL/3MF für den eigenen Slicer weiter. Booleans und Schnitte nutzen `manifold3d`, Vereinfachen `fast-simplification`.
 
@@ -478,7 +478,7 @@ Jarvis nutzt sie für ganze Szenen: Landschaften, Räume, Produkte, Stimmungsbil
 - **Einstellungen:** KI (auto/lokal), Bild-Prüfungen, Backend (auto/gpu/cpu), Speicher, Bildgröße, Video-Länge, Licht,
   Leerlauf (danach schläft Crucible und gibt RAM frei), An/Aus.
 
-**Installation:** kommt mit dem Update (Schritt 11/11): Node, `@codepawlhq/crucible` in `jarvis/crucible/pkg` und ein
+**Installation:** kommt mit dem Update (Schritt 11/12): Node, `@codepawlhq/crucible` in `jarvis/crucible/pkg` und ein
 Browser ohne Fenster (vorhandenes Chrome/Chromium, sonst Chrome Headless Shell, fehlende Bibliotheken ohne root).
 Aus mit `JARVIS_CRUCIBLE=0` in `data/settings.env`, feste Version mit `JARVIS_CRUCIBLE_VERSION`. Szenen liegen in
 `jarvis/data/crucible/szenen/`. Ohne Grafikkarte rendert Crucible auf der CPU (langsamer, geht aber).
@@ -754,8 +754,39 @@ Alles geht per Sprache; das Fenster **Programmieren** (Gruppe Develop) zeigt Pro
 `git push` und `git remote` per Befehl sind gesperrt. Tests/Prüfen/Bauen laufen ohne Rückfrage, andere Befehle fragen vorher
 (in Aufträgen sind nur Test-, Prüf-, Bau- und Lese-Befehle erlaubt).
 
-**Datenschutz und Kosten:** Einstellung *KI*: „automatisch“ nutzt deine KI-Reihenfolge, „nur lokal“ schickt keinen Code an externe KIs
-(„Programmieren nur mit lokaler KI“). *Schritte je Auftrag* begrenzt, wie viel ein Auftrag höchstens kostet.
+**Datenschutz und Kosten:** Einstellung *KI*: „sparsam“ (Standard) programmiert mit dem kostenlosen lokalen Modell und fragt, bevor eine
+Bezahl-KI Geld kostet. „nur lokal“ schickt nie Code an externe KIs („Programmieren nur mit lokaler KI“). „automatisch“ nutzt deine
+KI-Reihenfolge und kann Geld kosten. *Schritte je Auftrag* begrenzt, wie lange ein Auftrag höchstens arbeitet.
+
+### KI-Team mit Ruflo (möglichst ohne Bezahl-KI)
+
+[Ruflo](https://github.com/ruvnet/ruflo) (MIT, früher claude-flow) verwaltet Teams von KI-Agenten. Es hat keine eigene KI, das Denken macht
+das lokale Modell auf dem Server. Große Aufgaben werden dafür klein gemacht:
+
+1. **Architekt** zerlegt den Auftrag in höchstens fünf kleine Pakete.
+2. **Entwickler** erledigt sie nacheinander, jedes mit frischem Kopf (lokale Modelle verlieren sonst den Faden).
+3. **Tester** lässt die echten Tests des Projekts laufen.
+4. **Prüfer** liest alle Änderungen und schickt echte Mängel einmal zurück.
+
+Ruflo führt Team und Aufgaben, schätzt Schwierigkeit und Risiko und macht einfache Umformungen in JavaScript/TypeScript ganz ohne KI.
+Das Team arbeitet nacheinander, nicht gleichzeitig: der Server rechnet immer nur eine KI-Antwort auf einmal. Fällt Ruflo aus, laufen Aufträge weiter.
+
+- **Starten:** jeder Programmier-Auftrag nutzt das Team von selbst (Aufwand mittel oder hoch), oder „Starte das KI-Team für …“.
+- **Zusehen:** Fenster **Programmieren** → Aufträge: wer arbeitet gerade, welche Pakete sind fertig, wie viele Antworten waren kostenlos. Mit Stopp.
+- **Wenn es lokal nicht reicht:** Jarvis fragt. „Ja, nimm die Bezahl-KI“ gilt nur für diesen Auftrag, „nein, lokal weiter“ macht kostenlos weiter.
+  In den Einstellungen auch „nie“ oder „erlaubt“. „Programmier nur noch kostenlos“ stellt auf „nie“.
+- **Was kann mein Modell?** „Teste das Programmier-Modell“ gibt jedem geladenen Modell vier kleine echte Aufgaben, rechnet das Ergebnis nach und
+  misst das Tempo. Das beste programmiert danach. „Womit programmierst du?“ sagt den Stand.
+- **Einmal von selbst:** Rund 25 Minuten nach dem Update testet Jarvis die vorhandenen Modelle. Reicht keines, lädt es ein passendes Programmier-Modell,
+  wenn Arbeitsspeicher und Platte reichen (aus mit `JARVIS_CODEMODELL_AUTO=0`). Das Ergebnis kommt als Push.
+- **Gratis-Internet-KI** (OpenRouter, Standard aus): springt nur ein, wenn das lokale Modell gar nicht antwortet. Der Code verlässt dabei den Server.
+
+**Grenzen:** Lokale Modelle schaffen kleine, klar beschriebene Änderungen gut. Bei großen Umbauten, sehr großen Dateien und kniffligen Fehlern ist eine
+Bezahl-KI deutlich besser und schneller. Ohne Grafikkarte dauert ein Auftrag eher Minuten bis Stunden als Sekunden.
+
+**Installation und Sicherheit:** kommt mit dem Update (Schritt 12/12, ca. 350 MB, `jarvis/ruflo`), feste Version mit Prüfsummen, ohne Installations-Skripte.
+Ruflo öffnet keinen Port, bekommt keine Schlüssel und kann nur die Werkzeuge nutzen, die Jarvis freigibt (keine Befehle, kein Netz, kein GitHub).
+Dateien ändert allein Jarvis. Aus mit `JARVIS_RUFLO=0`.
 
 **VS Code / JetBrains / Claude Code (MCP):** Server-Adresse `https://<dein-jarvis>/j/code/mcp` (HTTP), Anmeldung wie das HUD
 (Basic, Benutzer `jarvis`, dein HUD-Passwort). Beispiel VS Code `.vscode/mcp.json`:

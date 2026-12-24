@@ -124,6 +124,7 @@ async def main():
     h._thoughts_init()
     h._agk_init()
     h.CODE_DIR = tmp / "code"
+    h.code_cfg_set(ki="auto")  # hier geht es um die KI-Reihenfolge; sparsam prüft ruflo_test.py
     h.code_cfg_set(pruefen=False)
     h.httpx.AsyncClient = MockClient
     h._secrets_load = lambda: {"github_token": "attrappe"}

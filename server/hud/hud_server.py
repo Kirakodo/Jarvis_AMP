@@ -102624,9 +102624,10 @@ import shutil  # noqa: E402
 CODE_DIR = DATA_DIR / "code"
 PUSH_KINDS["code"] = "Programmieren (Aufträge fertig, Rückfragen)"
 FACT_KINDS.setdefault("projekt", "Projekt")
-_CODE_CFG_DEF = {"ki": "auto", "max_schritte": 30, "befehle": "tests_frei", "pruefen": True, "fremde_repos": False,
+_CODE_CFG_DEF = {"ki": "sparsam", "max_schritte": 30, "befehle": "tests_frei", "pruefen": True, "fremde_repos": False,
                  "aufwand": "mittel", "plan_modus": False, "regeln": "", "erlaubt": [], "verboten": [], "sandbox": False,
-                 "pr_waechter": True, "pr_autofix": False, "wer": "jarvis"}  # wer = wer Code-Aufträge macht: Jarvis-Code-KI oder Claude
+                 "pr_waechter": True, "pr_autofix": False, "wer": "jarvis",
+                 "bezahl": "fragen", "gratis_online": False, "team": True, "codemodell": ""}  # wer = wer Code-Aufträge macht: Jarvis-Code-KI oder Claude
 # Aufwand: Faktor für die Schrittgrenze, Antwortlänge, Sicherheits-Blick am Ende
 _CODE_AUFWAND = {"schnell": {"f": 0.5, "tok": 1500, "pruefen": False, "name": "schnell"},
                  "niedrig": {"f": 0.6, "tok": 1800, "pruefen": False, "name": "niedrig"},
@@ -102664,13 +102665,15 @@ def code_cfg() -> dict:
     s = _kv_get("code_cfg", {}) or {}
     out = {**_CODE_CFG_DEF, **{k: v for k, v in s.items() if k in _CODE_CFG_DEF}}
     out["max_schritte"] = max(5, min(80, int(out.get("max_schritte") or 30)))
-    out["ki"] = out["ki"] if out["ki"] in ("auto", "lokal") else "auto"
+    out["ki"] = out["ki"] if out["ki"] in ("sparsam", "auto", "lokal") else "sparsam"  # sparsam = lokal zuerst, Bezahl-KI nur nach Ja
+    out["bezahl"] = out["bezahl"] if out["bezahl"] in ("fragen", "nie", "erlaubt") else "fragen"
+    out["codemodell"] = str(out.get("codemodell") or "")[:100]
     out["befehle"] = out["befehle"] if out["befehle"] in ("tests_frei", "fragen") else "tests_frei"
     out["aufwand"] = out["aufwand"] if out["aufwand"] in _CODE_AUFWAND else "mittel"
     for k in ("erlaubt", "verboten"):
         v = out.get(k) or []
         out[k] = [x.strip() for x in (v.split(",") if isinstance(v, str) else v) if str(x).strip()][:40]
-    for k in ("plan_modus", "sandbox", "pr_waechter", "pr_autofix", "pruefen", "fremde_repos"):
+    for k in ("plan_modus", "sandbox", "pr_waechter", "pr_autofix", "pruefen", "fremde_repos", "gratis_online", "team"):
         out[k] = bool(out.get(k))
     out["regeln"] = str(out.get("regeln") or "")[:4000]
     out["wer"] = "claude" if out.get("wer") == "claude" else "jarvis"
@@ -103374,7 +103377,7 @@ async def code_pr_review(repo: str, nummer: int, kommentieren: bool = False, art
             {"role": "user", "content": f"Pull Request #{nummer} in {repo}: {pr.get('title')}\n{(pr.get('body') or '')[:1500]}\n\n"
                                         + (f"Review-Regeln (REVIEW.md):\n{regeln}\n\n" if regeln else "")
                                         + f"Diff:\n```diff\n{diff[:40000]}\n```"}]
-    r = await ai_chat(msgs, max_tokens=2500, temperature=0.2, external=_code_extern(), timeout=240)
+    r = await _code_ki(msgs, max_tokens=2500, temperature=0.2, timeout=240)
     txt = str((r or {}).get("text") or "").strip()
     if not txt:
         raise RuntimeError("Keine KI erreichbar")
@@ -103432,8 +103435,7 @@ async def code_pruefen(name: str = "", art: str = "review", pfad: str = "", frag
                                           + (_CODE_SCHWERE if art in ("review", "sicherheit") else "")},
             {"role": "user", "content": (kontext + "\n\n" if kontext else "") + (f"Frage/Fehlerbeschreibung: {frage}\n\n" if frage else "")
                                         + f"Code ({wo}):\n```\n{stueck}\n```"}]
-    r = await ai_chat(msgs, max_tokens=3500 if art in ("tests", "doku", "uebersetzen", "architektur") else 2200, temperature=0.2,
-                      external=_code_extern(), timeout=300)
+    r = await _code_ki(msgs, max_tokens=3500 if art in ("tests", "doku", "uebersetzen", "architektur") else 2200, temperature=0.2, timeout=300)
     txt = str((r or {}).get("text") or "").strip()
     if not txt:
         raise RuntimeError("Keine KI erreichbar" + (" (nur lokal eingestellt)" if not _code_extern() else ""))
@@ -103844,7 +103846,7 @@ async def code_frage(name: str = "", frage: str = "") -> dict:
                                           "„dazu habe ich im Code nichts gefunden“ statt zu raten. Erfinde keine Funktionen. Am Ende: Sicherheit hoch/mittel/niedrig."},
             {"role": "user", "content": (f"Projekt-Überblick:\n{karte[:2000]}\n\n" if karte else "") + f"Frage: {frage}\n\nCode-Stellen:\n"
                                         + ("\n\n".join(teile)[:24000] or "(keine passenden Stellen gefunden)")}]
-    r = await ai_chat(msgs, max_tokens=1600, temperature=0.1, external=_code_extern(), timeout=200)
+    r = await _code_ki(msgs, max_tokens=1600, temperature=0.1, timeout=200)
     txt = str((r or {}).get("text") or "").strip()
     if not txt:
         raise RuntimeError("Keine KI erreichbar")
@@ -104145,7 +104147,7 @@ async def code_vervollstaendigen(name: str = "", pfad: str = "", vor: str = "", 
                                           "(höchstens 12 Zeilen), passend zu Stil und Einrückung, ohne Erklärung und ohne ```. Nichts erfinden: "
                                           "nur Namen, die im sichtbaren Code oder der Sprache selbst vorkommen."},
             {"role": "user", "content": f"{kontext}\nDatei: {pfad or '?'} {sprache}\n\n{vor}<CURSOR>{nach}"}]
-    r = await ai_chat(msgs, max_tokens=300, temperature=0.1, external=_code_extern(), timeout=30)
+    r = await _code_ki(msgs, max_tokens=300, temperature=0.1, timeout=30, streng=False)
     t = str((r or {}).get("text") or "")
     t = _re.sub(r"^```\w*\n?|\n?```\s*$", "", t.strip("\n"))
     return t
@@ -104191,10 +104193,10 @@ async def code_beobachten(name: str = "", url: str = "", log: str = "") -> dict:
         teile.append(f"Log {log}: {len(zeilen)} Zeilen gelesen, {len(fehlerz)} mit Fehler/Warnung.")
     bewertung = ""
     if fehlerz or (mess and (mess.get("status", 200) >= 400 or mess.get("ms", 0) > 1500)):
-        r = await ai_chat([{"role": "system", "content": "Werte Betriebsdaten einer App aus (Deutsch, kurz): Was ist das Hauptproblem, wahrscheinliche "
+        r = await _code_ki([{"role": "system", "content": "Werte Betriebsdaten einer App aus (Deutsch, kurz): Was ist das Hauptproblem, wahrscheinliche "
                                                          "Ursache im Code (Datei/Funktion, wenn erkennbar), was als Nächstes prüfen. Nichts erfinden."},
                            {"role": "user", "content": "\n".join(teile) + "\n\nLog-Auszug:\n" + "\n".join(fehlerz)[-6000:]}],
-                          max_tokens=700, temperature=0.2, external=_code_extern(), timeout=120)
+                          max_tokens=700, temperature=0.2, timeout=120, streng=False)
         bewertung = str((r or {}).get("text") or "").strip()
     return {"text": "\n".join(teile) + (("\n\n" + bewertung) if bewertung else ""), "messung": mess, "log_fehler": len(fehlerz)}
 
@@ -104503,7 +104505,7 @@ nennen statt beschönigen. Unsicher bei einer Stelle: in unsicher nennen. Keine 
 _CODE_PLAN_SYS = ("\n\nPLAN-MODUS: Du darfst noch NICHTS ändern (kein aendern/schreiben/zelle/befehl außer Lesen). Untersuche das Projekt "
                   "gründlich, dann gib mit plan einen genauen Plan (welche Dateien, was genau, wie getestet wird) und beende mit fertig "
                   "(zusammenfassung = der Plan in Worten). Der Nutzer gibt den Plan frei, erst dann wird umgesetzt.")
-_CODE_AENDERND = ("aendern", "ersetzen", "schreiben", "zelle", "befehl", "tests")
+_CODE_AENDERND = ("aendern", "ersetzen", "schreiben", "umformen", "zelle", "befehl", "tests")
 _CODE_NUR_LESEN = _re.compile(r"^\s*(?:ls|cat|head|tail|wc|git\s+(?:status|diff|log|show|branch))\b")
 
 
@@ -104767,6 +104769,8 @@ async def _code_do(n: str, w: str, a: dict, agent: bool = True) -> str:
         return code_aendern(n, a.get("pfad") or "", str(a.get("alt") or ""), str(a.get("neu") or ""), alle=bool(a.get("alle")))
     if w == "schreiben":
         return code_aendern(n, a.get("pfad") or "", inhalt=str(a.get("inhalt") or ""))
+    if w == "umformen":  # fertige Umformung durch Ruflo, ganz ohne KI
+        return await code_umformen(n, a.get("pfad") or "", str(a.get("art") or ""))
     if w == "zelle":
         return code_zelle(n, a.get("pfad") or "", int(a.get("nr") or 0), str(a.get("inhalt") or ""), str(a.get("art") or ""))
     if w == "befehl":
@@ -104827,7 +104831,7 @@ fertig {"zusammenfassung": "Ergebnis kurz und genau, mit Datei:Zeile"}."""
 async def _code_unteragent(n: str, aufgabe: str, max_schritte: int = 10) -> str:
     msgs = [{"role": "system", "content": _CODE_SUB_SYS}, {"role": "user", "content": "Aufgabe: " + str(aufgabe)[:1500]}]
     for _ in range(max_schritte):
-        r = await ai_chat(msgs, max_tokens=1200, temperature=0.1, external=_code_extern(), timeout=180, json_mode=True)
+        r = await _code_ki(msgs, max_tokens=1200, temperature=0.1, timeout=180, json_mode=True)
         d = _agent_json(str((r or {}).get("text") or ""))
         w = _pc_norm(str(d.get("werkzeug") or "")).replace(" ", "_")
         args = d.get("args") if isinstance(d.get("args"), dict) else {}
@@ -104848,7 +104852,17 @@ async def _code_unteragenten(n: str, aufgaben: list) -> str:
     aufgaben = [str(x) for x in (aufgaben or []) if str(x).strip()][:4]
     if not aufgaben:
         return "aufgaben fehlt"
-    res = await asyncio.gather(*[_code_unteragent(n, x) for x in aufgaben], return_exceptions=True)
+    if code_cfg()["ki"] == "auto":
+        res = await asyncio.gather(*[_code_unteragent(n, x) for x in aufgaben], return_exceptions=True)
+    else:  # das lokale Modell rechnet ohnehin nur eine Anfrage auf einmal
+        res = []
+        for x in aufgaben:
+            try:
+                res.append(await _code_unteragent(n, x))
+            except (CodeStopp, CodeBezahlFrage):
+                raise
+            except Exception as exc:  # noqa: BLE001
+                res.append(exc)
     return "\n\n".join(f"[{i + 1}] {x}\n→ {r if not isinstance(r, Exception) else 'Fehler: ' + str(r)}" for i, (x, r) in enumerate(zip(aufgaben, res)))
 
 
@@ -104858,10 +104872,10 @@ async def _code_compact(msgs: list, a: dict) -> list:
     text = "\n".join(f"{m['role']}: {str(m['content'])[:700]}" for m in alt)[:20000]
     s = ""
     try:
-        r = await ai_chat([{"role": "system", "content": "Fasse den bisherigen Arbeitsverlauf eines Programmier-Agenten knapp zusammen: "
+        r = await _code_ki([{"role": "system", "content": "Fasse den bisherigen Arbeitsverlauf eines Programmier-Agenten knapp zusammen: "
                                                          "was er gefunden hat (Dateien, Stellen), was er geändert hat, was getestet ist, was noch offen ist. "
                                                          "Höchstens 15 Zeilen, Fakten mit Datei:Zeile."},
-                           {"role": "user", "content": text}], max_tokens=700, temperature=0.1, external=_code_extern(), timeout=120)
+                           {"role": "user", "content": text}], max_tokens=700, temperature=0.1, timeout=120)
         s = str((r or {}).get("text") or "").strip()
     except Exception as exc:  # noqa: BLE001
         print(f"[Code] Zusammenfassen: {exc}", flush=True)
@@ -104883,7 +104897,12 @@ async def _code_vor_fertig(n: str, a: dict, testcmd: str) -> str:
         return ""
     if testcmd:
         bg_note("Prüft vor dem Abschluss die Tests")
+        if a.get("team"):  # im Fenster sichtbar: jetzt arbeitet der Tester
+            a["team"]["rolle"] = "Tester"
+            _code_auftrag_save(a)
         t = await code_tests(n)
+        if a.get("team"):
+            a["team"]["rolle"] = "Entwickler"
         a["tests"] = {"befehl": t.get("befehl"), "ok": t.get("ok"), "ausgabe": t["ausgabe"][-1500:]}
         a["tests_schritt"] = len(a.get("schritte") or [])
         if not t.get("ok"):
@@ -104927,7 +104946,7 @@ async def _code_agent(aid: str) -> dict:
             await asyncio.to_thread(code_karte, n, True)
     except Exception as exc:  # noqa: BLE001
         print(f"[Code] Kontext auffrischen: {exc}", flush=True)
-    sysmsg = _CODE_AGENT_SYS + (_CODE_PLAN_SYS if nur_plan else "") + "\n\n" + _code_kontext_prompt(n, info)
+    sysmsg = _CODE_AGENT_SYS + (_RF_UMFORMEN_SYS if _rf_bereit() and not nur_plan else "") + (_CODE_PLAN_SYS if nur_plan else "") + "\n\n" + _code_kontext_prompt(n, info)
     try:
         er = agk_erfahrungen(a["ziel"], n=3)  # Gelerntes aus früheren Fehlern (Agenten-Kern)
         if er:
@@ -104958,7 +104977,6 @@ async def _code_agent(aid: str) -> dict:
     a["nachpruefung"] = 0
     regeln_pfad = [r for r in _code_regeln(root) if r["paths"]]
     gezeigt: set = set()
-    fehl = 0
     a["status"] = "laeuft"
     _code_auftrag_save(a)
     ci = bool(a.get("auto"))  # Auftrag mit eigenem Pull Request: die ganze Testreihe läuft auf GitHub, hier nur passende einzelne Tests
@@ -104972,110 +104990,134 @@ async def _code_agent(aid: str) -> dict:
             a["basis"] = {"ok": None, "fehler": str(exc)[:200]}
     cp = {"sid": aid, "schritt": 0}
     tok = _CODE_CP.set(cp)
+    tok_job = _CODE_JOB.set(a)
     grenze = max(4, int(cfg["max_schritte"] * auf["f"]))
     try:
-        for _i in range(grenze):
-            if run.get("stop"):
-                a["status"] = "gestoppt"
-                break
-            r = await ai_chat(msgs, max_tokens=auf["tok"], temperature=0.2, external=_code_extern(), timeout=240, json_mode=True)
-            raw = str((r or {}).get("text") or "")
-            d = _agent_json(raw)
-            w = _pc_norm(str(d.get("werkzeug") or d.get("tool") or "")).replace(" ", "_")
-            args = d.get("args") if isinstance(d.get("args"), dict) else {}
-            if not w:
-                fehl += 1
-                if fehl >= 3 or not raw.strip():
-                    raise RuntimeError("Die KI antwortet nicht im richtigen Format" + ("" if raw.strip() else " (keine KI erreichbar)"))
-                msgs += [{"role": "assistant", "content": raw[:2000]}, {"role": "user", "content": "Bitte nur EIN JSON-Objekt mit werkzeug und args."}]
-                continue
+        async def _lauf(msgs: list, grenze: int) -> None:
             fehl = 0
-            if d.get("gedanke"):
-                bg_note(str(d["gedanke"])[:120])
-            cp["schritt"] = len(a.get("schritte") or []) + 1
-            if w == "plan":
-                a["plan"] = [str(s)[:200] for s in (args.get("schritte") or [])][:12]
-                res = "Plan gespeichert." + (" Untersuche weiter, wenn nötig, dann fertig." if nur_plan else " Arbeite ihn jetzt Schritt für Schritt ab.")
-            elif w == "fertig" and not nur_plan and a["nachpruefung"] < 2 and (mangel := await _code_vor_fertig(n, a, testcmd)):
-                a["nachpruefung"] += 1
-                res = "NOCH NICHT FERTIG:\n" + mangel + "\nBehebe das. Wenn es wirklich nicht geht: fertig mit offen = was fehlt und warum."
-            elif w == "fertig":
-                a["zusammenfassung"] = str(args.get("zusammenfassung") or d.get("gedanke") or "")[:1500]
-                a["offen"] = [str(x)[:300] for x in (args.get("offen") or []) if str(x).strip()][:10] if isinstance(args.get("offen"), list) else \
-                    ([str(args["offen"])[:300]] if args.get("offen") else [])
-                a["unsicher"] = [x if isinstance(x, dict) else {"pfad": "", "grund": str(x)} for x in (args.get("unsicher") or [])][:10] \
-                    if isinstance(args.get("unsicher"), list) else []
-                if args.get("absicht"):
-                    a["absicht"] = str(args["absicht"])[:1500]
-                a["status"] = "plan_wartet" if nur_plan else "fertig"
-                break
-            elif w == "frage":
-                a["frage"] = str(args.get("text") or "")[:600]
-                a["status"] = "frage"
-                break
-            elif nur_plan and w in _CODE_AENDERND and not (w == "befehl" and _CODE_NUR_LESEN.match(str(args.get("befehl") or ""))
-                                                       and not _CODE_KETTE.search(str(args.get("befehl") or ""))):
-                res = "PLAN-MODUS: noch nichts ändern. Erst plan, dann fertig; der Nutzer gibt frei."
-            elif w == "merken":
-                res = code_merken(n, str(args.get("text") or ""), args.get("dateien") if isinstance(args.get("dateien"), list) else None)
-            elif w == "entscheidung":
-                t_ = " ".join(str(args.get("text") or "").split())[:300]
-                if t_:
-                    a.setdefault("entscheidungen", []).append(t_)
-                    a["entscheidungen"] = a["entscheidungen"][-20:]
-                res = "Festgehalten. Gilt für den Rest des Auftrags." if t_ else "text fehlt"
-            elif w == "schnipsel":
-                if args.get("code"):
-                    wid = code_wissen_add("schnipsel", str(args.get("titel") or "Schnipsel"), str(args["code"]), sprache=str(args.get("sprache") or ""),
-                                          projekt=_code_haupt(n), quelle=f"Auftrag {aid}")
-                    res = f"In der Wissens-Datenbank gespeichert (#{wid})."
+            for _i in range(grenze):
+                if run.get("stop"):
+                    a["status"] = "gestoppt"
+                    break
+                r = await _code_ki(msgs, max_tokens=auf["tok"], temperature=0.2, timeout=240, json_mode=True)
+                raw = str((r or {}).get("text") or "")
+                d = _agent_json(raw)
+                w = _pc_norm(str(d.get("werkzeug") or d.get("tool") or "")).replace(" ", "_")
+                args = d.get("args") if isinstance(d.get("args"), dict) else {}
+                if not w:
+                    fehl += 1
+                    if fehl >= 3 and _code_bezahl_auto(a, "falsches Antwortformat"):
+                        fehl = 0
+                        continue
+                    if fehl >= 3 or not raw.strip():
+                        if code_cfg()["ki"] == "sparsam" and not a.get("bezahl_ok"):
+                            raise CodeBezahlFrage("Das lokale Modell antwortet nicht im richtigen Format")
+                        raise RuntimeError("Die KI antwortet nicht im richtigen Format" + ("" if raw.strip() else " (keine KI erreichbar)"))
+                    msgs += [{"role": "assistant", "content": raw[:2000]}, {"role": "user", "content": "Bitte nur EIN JSON-Objekt mit werkzeug und args."}]
+                    continue
+                fehl = 0
+                if d.get("gedanke"):
+                    bg_note(str(d["gedanke"])[:120])
+                cp["schritt"] = len(a.get("schritte") or []) + 1
+                if w == "plan":
+                    if not a.get("team"):  # im KI-Team ist der Plan die Liste der Pakete
+                        a["plan"] = [str(s)[:200] for s in (args.get("schritte") or [])][:12]
+                    res = "Plan gespeichert." + (" Untersuche weiter, wenn nötig, dann fertig." if nur_plan else " Arbeite ihn jetzt Schritt für Schritt ab.")
+                elif w == "fertig" and not nur_plan and a["nachpruefung"] < 2 and (mangel := await _code_vor_fertig(n, a, testcmd)):
+                    a["nachpruefung"] += 1
+                    res = "NOCH NICHT FERTIG:\n" + mangel + "\nBehebe das. Wenn es wirklich nicht geht: fertig mit offen = was fehlt und warum."
+                elif w == "fertig":
+                    a["zusammenfassung"] = str(args.get("zusammenfassung") or d.get("gedanke") or "")[:1500]
+                    a["offen"] = [str(x)[:300] for x in (args.get("offen") or []) if str(x).strip()][:10] if isinstance(args.get("offen"), list) else \
+                        ([str(args["offen"])[:300]] if args.get("offen") else [])
+                    a["unsicher"] = [x if isinstance(x, dict) else {"pfad": "", "grund": str(x)} for x in (args.get("unsicher") or [])][:10] \
+                        if isinstance(args.get("unsicher"), list) else []
+                    if args.get("absicht"):
+                        a["absicht"] = str(args["absicht"])[:1500]
+                    a["status"] = "plan_wartet" if nur_plan else "fertig"
+                    break
+                elif w == "frage":
+                    a["frage"] = str(args.get("text") or "")[:600]
+                    a["status"] = "frage"
+                    break
+                elif nur_plan and w in _CODE_AENDERND and not (w == "befehl" and _CODE_NUR_LESEN.match(str(args.get("befehl") or ""))
+                                                           and not _CODE_KETTE.search(str(args.get("befehl") or ""))):
+                    res = "PLAN-MODUS: noch nichts ändern. Erst plan, dann fertig; der Nutzer gibt frei."
+                elif w == "merken":
+                    res = code_merken(n, str(args.get("text") or ""), args.get("dateien") if isinstance(args.get("dateien"), list) else None)
+                elif w == "entscheidung":
+                    t_ = " ".join(str(args.get("text") or "").split())[:300]
+                    if t_:
+                        a.setdefault("entscheidungen", []).append(t_)
+                        a["entscheidungen"] = a["entscheidungen"][-20:]
+                    res = "Festgehalten. Gilt für den Rest des Auftrags." if t_ else "text fehlt"
+                elif w == "schnipsel":
+                    if args.get("code"):
+                        wid = code_wissen_add("schnipsel", str(args.get("titel") or "Schnipsel"), str(args["code"]), sprache=str(args.get("sprache") or ""),
+                                              projekt=_code_haupt(n), quelle=f"Auftrag {aid}")
+                        res = f"In der Wissens-Datenbank gespeichert (#{wid})."
+                    else:
+                        res = "code fehlt"
+                elif w == "skill":
+                    sk = _code_skills(root).get(str(args.get("name") or ""))
+                    res = Path(sk["pfad"]).read_text("utf-8", "ignore")[:8000] if sk else "Diesen Skill gibt es nicht."
+                elif w == "unteragent":
+                    bg_note(f"{len(args.get('aufgaben') or [])} Recherche-Helfer laufen")
+                    res = await _code_unteragenten(n, args.get("aufgaben") or ([args["aufgabe"]] if args.get("aufgabe") else []))
                 else:
-                    res = "code fehlt"
-            elif w == "skill":
-                sk = _code_skills(root).get(str(args.get("name") or ""))
-                res = Path(sk["pfad"]).read_text("utf-8", "ignore")[:8000] if sk else "Diesen Skill gibt es nicht."
-            elif w == "unteragent":
-                bg_note(f"{len(args.get('aufgaben') or [])} Recherche-Helfer laufen")
-                res = await _code_unteragenten(n, args.get("aufgaben") or ([args["aufgabe"]] if args.get("aufgabe") else []))
+                    try:
+                        res = await _code_do(n, w, args, agent=True)
+                        pf = str(args.get("pfad") or "")
+                        if w in ("lesen", "aendern", "ersetzen", "schreiben", "zelle") and pf:
+                            neu = [r_ for r_ in regeln_pfad if r_["name"] not in gezeigt and _code_regel_passt(r_, pf)]
+                            for r_ in neu:
+                                gezeigt.add(r_["name"])
+                            if neu:
+                                res += "\n\nRegeln für diesen Pfad:\n" + "\n".join(f"[{r_['name']}] {r_['text']}" for r_ in neu)
+                        if w in ("aendern", "ersetzen", "schreiben", "zelle", "umformen") and pf:
+                            try:
+                                rel_pf = _code_path(root, pf).relative_to(root).as_posix()
+                            except Exception:  # noqa: BLE001
+                                rel_pf = pf
+                            sx = await _code_syntax(n, rel_pf)
+                            if sx:
+                                res += "\nPRÜFUNG: " + sx + " – bitte korrigieren."
+                            res += await _code_hook(n, "aenderung", pf)
+                    except Exception as exc:  # noqa: BLE001
+                        res = f"FEHLER: {exc}"
+                a.setdefault("schritte", []).append({"t": time.time(), "w": w, "kurz": _code_kurz(w, args),
+                                                     "ok": not str(res).startswith(("FEHLER", "Nicht erlaubt", "PLAN-MODUS", "NOCH NICHT"))
+                                                     and "\nPRÜFUNG: " not in str(res)})
+                a["schritte"] = a["schritte"][-150:]
+                _code_auftrag_save(a)
+                msgs += [{"role": "assistant", "content": _json.dumps(d, ensure_ascii=False)[:4000]},
+                         {"role": "user", "content": "Ergebnis:\n" + _code_tail(str(res), 7000)}]
+                if len(msgs) > 28:  # Compaction: ältere Schritte zusammenfassen statt wegwerfen
+                    bg_note("Fasst die bisherigen Schritte zusammen")
+                    msgs = await _code_compact(msgs, a)
             else:
-                try:
-                    res = await _code_do(n, w, args, agent=True)
-                    pf = str(args.get("pfad") or "")
-                    if w in ("lesen", "aendern", "ersetzen", "schreiben", "zelle") and pf:
-                        neu = [r_ for r_ in regeln_pfad if r_["name"] not in gezeigt and _code_regel_passt(r_, pf)]
-                        for r_ in neu:
-                            gezeigt.add(r_["name"])
-                        if neu:
-                            res += "\n\nRegeln für diesen Pfad:\n" + "\n".join(f"[{r_['name']}] {r_['text']}" for r_ in neu)
-                    if w in ("aendern", "ersetzen", "schreiben", "zelle") and pf:
-                        try:
-                            rel_pf = _code_path(root, pf).relative_to(root).as_posix()
-                        except Exception:  # noqa: BLE001
-                            rel_pf = pf
-                        sx = await _code_syntax(n, rel_pf)
-                        if sx:
-                            res += "\nPRÜFUNG: " + sx + " – bitte korrigieren."
-                        res += await _code_hook(n, "aenderung", pf)
-                except Exception as exc:  # noqa: BLE001
-                    res = f"FEHLER: {exc}"
-            a.setdefault("schritte", []).append({"t": time.time(), "w": w, "kurz": _code_kurz(w, args),
-                                                 "ok": not str(res).startswith(("FEHLER", "Nicht erlaubt", "PLAN-MODUS", "NOCH NICHT"))
-                                                 and "\nPRÜFUNG: " not in str(res)})
-            a["schritte"] = a["schritte"][-150:]
-            _code_auftrag_save(a)
-            msgs += [{"role": "assistant", "content": _json.dumps(d, ensure_ascii=False)[:4000]},
-                     {"role": "user", "content": "Ergebnis:\n" + _code_tail(str(res), 7000)}]
-            if len(msgs) > 28:  # Compaction: ältere Schritte zusammenfassen statt wegwerfen
-                bg_note("Fasst die bisherigen Schritte zusammen")
-                msgs = await _code_compact(msgs, a)
+                a["status"] = "grenze"
+                a["zusammenfassung"] = a.get("zusammenfassung") or f"Schrittgrenze ({grenze}) erreicht. Bisheriges bleibt als Änderung liegen; „mach weiter“ setzt fort."
+
+        if not nur_plan and _team_an(a, cfg):
+            await _team_lauf(n, a, run, sysmsg, erst, grenze, _lauf)
         else:
-            a["status"] = "grenze"
-            a["zusammenfassung"] = a.get("zusammenfassung") or f"Schrittgrenze ({grenze}) erreicht. Bisheriges bleibt als Änderung liegen; „mach weiter“ setzt fort."
+            await _lauf(msgs, grenze)
+            if a["status"] == "grenze" and _code_bezahl_auto(a, "Schrittgrenze erreicht"):
+                await _lauf(msgs, grenze)
+        _code_nach_grenze(a)
+    except CodeStopp:
+        a["status"] = "gestoppt"
+    except CodeBezahlFrage as exc:
+        _code_bezahl_frage(a, str(exc))
     except Exception as exc:  # noqa: BLE001
         a["status"] = "fehler"
         a["fehler"] = str(exc)[:400]
     finally:
         _CODE_CP.reset(tok)
+        for x in (a.get("team") or {}).get("pakete") or []:
+            if x.get("status") == "laeuft":
+                x["status"] = "offen"
     a["verlauf"] = a.get("verlauf") or ("Schritte: " + "; ".join(x["kurz"] for x in (a.get("schritte") or [])[-30:]))
     # Abschluss: Hook, Tests, Änderungen, Sicherheits-Blick, ggf. Branch des PRs aktualisieren
     try:
@@ -105113,6 +105155,7 @@ async def _code_agent(aid: str) -> dict:
                 a["push"] = await _code_push_branch(n, a["push_branch"], "Jarvis: " + (a.get("zusammenfassung") or "CI-Fehler behoben")[:90])
     except Exception as exc:  # noqa: BLE001
         print(f"[Code] Abschluss: {exc}", flush=True)
+    _CODE_JOB.reset(tok_job)
     a["ende"] = time.time()
     _code_auftrag_save(a)
     if a["status"] == "plan_wartet" and run.get("vorab"):  # Sven hat die Freigabe schon vorher erteilt: gleich umsetzen
@@ -105206,6 +105249,7 @@ def _code_auftrag_text(a: dict) -> str:
         s += " Tests: " + ("bestanden." if a["tests"].get("ok") else "FEHLGESCHLAGEN.")
         if (a.get("basis") or {}).get("ok") is False:
             s += " (Sie liefen schon vorher nicht.)"
+    s += _code_ki_text(a)
     if a.get("offen"):
         s += " Nicht erledigt: " + "; ".join(a["offen"][:4]) + "."
     if a.get("unsicher"):
@@ -105257,7 +105301,7 @@ async def _code_worktree(n: str, info: dict, aid: str, branch: str = "", start: 
 
 async def code_auftrag_start_async(ziel: str, projekt: str = "", modus: str = "", parallel: bool | None = None, name: str = "",
                                    aufwand: str = "", push_branch: str = "", worktree_branch: str = "", worktree_start: str = "HEAD",
-                                   warten: bool = False, auto: dict | None = None) -> dict:
+                                   warten: bool = False, auto: dict | None = None, team: bool = False) -> dict:
     ziel = str(ziel or "").strip()
     if len(ziel) < 2:
         raise RuntimeError("Was genau soll ich programmieren?")
@@ -105275,6 +105319,8 @@ async def code_auftrag_start_async(ziel: str, projekt: str = "", modus: str = ""
          "name": str(name or "")[:80], "aufwand": aufwand if aufwand in _CODE_AUFWAND else ""}
     if push_branch:
         a["push_branch"] = push_branch
+    if team:
+        a["team_wunsch"] = True
     if auto:  # {"merge": bool}: am Ende selbst einen Pull Request öffnen (und nach grünen Prüfungen mergen)
         a["auto"] = auto
     if warten:
@@ -105326,7 +105372,8 @@ def code_auftrag_fortsetzen(ref: str = "", text: str = "", freigeben: bool = Fal
         if a.get("status") != "plan_wartet":
             raise RuntimeError("Dieser Auftrag hat keinen Plan, der auf Freigabe wartet.")
         a["modus"], a["freigegeben"] = "direkt", True
-    a["fortsetzung"] = str(text or "")[:2000]
+    text = _code_bezahl_antwort(a, str(text or ""))
+    a["fortsetzung"] = text[:2000]
     a["status"] = "laeuft"
     _code_auftrag_save(a)
     _code_runs[a["id"]] = {"stop": False}
@@ -105429,7 +105476,7 @@ def _code_show() -> dict:
        "|waehlen|kontext (Sprachen, Frameworks, Stil, Tests, Regeln neu erkennen)|merken (text: Dauerhaftes zum Projekt)|notizen"
        "|regeln (text: eigene Jarvis-Regeln für ALLE Projekte, leer = zeigen)|hook (art aenderung|auftrag, befehl; {datei} = geänderte Datei, leer = aus)"
        "|skills|befehle (Slash-Befehle aus .claude/commands)|einstellungen|fenster. "
-       "Einstellungen: ki auto|lokal (lokal = Code verlässt den Server nie), max_schritte, aufwand schnell|niedrig|mittel|hoch, "
+       "Einstellungen: ki sparsam|auto|lokal (sparsam = lokal zuerst, Bezahl-KI nur nach Ja; lokal = Code verlässt den Server nie), max_schritte, aufwand schnell|niedrig|mittel|hoch, "
        "plan_modus an|aus (Aufträge erst planen, dann nach Freigabe ändern), befehle tests_frei|fragen, erlaubt/verboten (Befehls-Anfänge, "
        "Komma-getrennt, z. B. „npm run dev, make*“), sandbox an|aus (Befehle ohne Netz), pruefen an|aus, pr_waechter an|aus, "
        "pr_autofix an|aus (rote Checks bei Jarvis-PRs selbst reparieren und hochladen), fremde_repos an|aus.",
@@ -105437,7 +105484,7 @@ def _code_show() -> dict:
         "name": ("text", False, "Projekt- oder Repo-Name (z. B. Jarvis_AMP oder Kirakodo/WeatherNow)"),
         "text": ("text", False, "merken/regeln: der Text"), "art": ("text", False, "hook: aenderung|auftrag"),
         "befehl": ("text", False, "hook: Befehl"),
-        "ki": ("text", False, "auto|lokal"), "max_schritte": ("ganz", False, "5-80"), "aufwand": ("text", False, "schnell|niedrig|mittel|hoch"),
+        "ki": ("text", False, "sparsam|auto|lokal"), "max_schritte": ("ganz", False, "5-80"), "aufwand": ("text", False, "schnell|niedrig|mittel|hoch"),
         "plan_modus": ("text", False, "an|aus"), "befehle": ("text", False, "tests_frei|fragen"), "erlaubt": ("text", False, "Befehle, Komma-getrennt"),
         "verboten": ("text", False, "Befehle, Komma-getrennt"), "sandbox": ("text", False, "an|aus"), "pruefen": ("text", False, "an|aus"),
         "pr_waechter": ("text", False, "an|aus"), "pr_autofix": ("text", False, "an|aus"), "fremde_repos": ("text", False, "an|aus"),
@@ -105529,8 +105576,12 @@ TOOLS["code_projekt"]["ask"] = lambda a: ("Programmier-Hook setzen: " + str(a.ge
                                           + ", ".join(f"{k}={a[k]}" for k in _CODE_PROJ_HEIKEL if a.get(k) not in (None, "")) + ")")
 
 
+_CODE_KI_NAME = {"sparsam": "sparsam (kostenloses lokales Modell zuerst, Bezahl-KI nur nach deinem Ja)", "lokal": "nur lokal (Code bleibt auf dem Server)",
+                 "auto": "automatisch (KI-Reihenfolge, kann Geld kosten)"}
+
+
 def _code_cfg_text(c: dict) -> str:
-    return (f"Einstellungen: Code-Aufträge macht {'Claude' if c['wer'] == 'claude' else 'die Jarvis-Code-KI'}, KI {'nur lokal (Code bleibt auf dem Server)' if c['ki'] == 'lokal' else 'automatisch (KI-Reihenfolge)'}, "
+    return (f"Einstellungen: Code-Aufträge macht {'Claude' if c['wer'] == 'claude' else 'die Jarvis-Code-KI'}, KI {_CODE_KI_NAME[c['ki']]}, "
             f"höchstens {c['max_schritte']} Schritte je Auftrag, Aufwand {c['aufwand']}, Plan-Modus {'an' if c['plan_modus'] else 'aus'}, "
             f"Befehle {'Tests/Prüfen ohne Rückfrage' if c['befehle'] == 'tests_frei' else 'immer fragen'}"
             + (f", erlaubt: {', '.join(c['erlaubt'])}" if c["erlaubt"] else "") + (f", verboten: {', '.join(c['verboten'])}" if c["verboten"] else "")
@@ -106244,7 +106295,7 @@ async def j_code_stand(projekt: str = ""):
     out = {"projekte": {k: {kk: vv for kk, vv in v.items() if kk != "protokoll"} | {"protokoll": (v.get("protokoll") or [])[-30:]} for k, v in p.items()},
            "aktiv": _code_aktiv_name(), "einstellungen": code_cfg(), "auftraege": list(reversed(_code_auftraege()))[:15],
            "prs": list(reversed(_kv_get("code_prs", []) or []))[:10], "plaene": _code_plaene(),
-           "github": bool(_secrets_load().get("github_token"))}
+           "github": bool(_secrets_load().get("github_token")), "team": code_team_stand()}
     if p:
         try:
             out["diff"] = await code_diff(projekt or "")
@@ -106531,7 +106582,8 @@ a{color:var(--acc)}code{font:12px ui-monospace,Consolas,monospace}
 h2{margin:0 0 8px;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--acc)}
 h3{margin:10px 0 6px;font-size:13px;color:var(--txt)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.mut{color:var(--mut);font-size:12px}
-input,textarea,select{background:var(--pan2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit;min-width:0}
+input,textarea,select{background:var(--pan2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit;min-width:0;max-width:100%}
+label{max-width:100%}
 textarea{width:100%;min-height:64px;resize:vertical}input.grow{flex:1 1 180px}
 button{background:#11233a;color:var(--txt);border:1px solid #24496e;border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer;white-space:nowrap}
 button:hover{border-color:var(--acc)}button.pri{background:#0f3b55;border-color:var(--acc)}button:disabled{opacity:.5}
@@ -106543,6 +106595,8 @@ pre:empty{display:none}
 .st{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}.st.laeuft{color:var(--acc)}.st.fertig{color:var(--ok)}
 .st.fehler,.st.frage,.st.grenze,.st.unterbrochen,.st.plan_wartet{color:var(--warn)}ol,ul{margin:4px 0 0 18px;padding:0}
 .steps{font:12px ui-monospace,Consolas,monospace;color:var(--mut);max-height:180px;overflow:auto}
+.ct{margin:6px 0;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--pan2)}.ctp{margin-top:4px}
+.ctb{height:6px;border-radius:3px;background:var(--line);margin:8px 0;overflow:hidden}.ctb i{display:block;height:100%;background:var(--acc)}
 .ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
 .grid2{display:grid;gap:12px}@media(min-width:1000px){.grid2{grid-template-columns:1fr 1fr}}
 .list{display:flex;flex-direction:column}.li{display:flex;gap:8px;align-items:center;padding:6px 4px;border-top:1px solid var(--line);cursor:pointer;min-width:0}
@@ -106629,16 +106683,21 @@ pre:empty{display:none}
 <!-- Einstellungen -->
 <div class="wrap hide" id="v-einst" style="grid-template-columns:1fr"><div class="main"><section class="card"><h2>Einstellungen</h2><div class="row">
 <label>Code-Aufträge macht <select id="c-wer"><option value="jarvis">die Jarvis-Code-KI</option><option value="claude">Claude (kostet API-Geld)</option></select></label>
-<label>KI <select id="c-ki"><option value="auto">automatisch (KI-Reihenfolge)</option><option value="lokal">nur lokal (Code bleibt auf dem Server, auch offline)</option></select></label>
+<label>KI <select id="c-ki"><option value="sparsam">sparsam (lokal zuerst, kostenlos)</option><option value="lokal">nur lokal (Code bleibt auf dem Server, auch offline)</option><option value="auto">automatisch (KI-Reihenfolge, kann Geld kosten)</option></select></label>
+<label>Bezahl-KI <select id="c-bez"><option value="fragen">nur nach Rückfrage</option><option value="nie">nie</option><option value="erlaubt">erlaubt, wenn lokal nicht reicht</option></select></label>
+<label>Lokales Modell <select id="c-mod"><option value="">automatisch das beste</option></select></label>
 <label>Schritte je Auftrag <input id="c-max" type="number" min="5" max="80" style="width:70px"></label>
 <label>Befehle <select id="c-bef"><option value="tests_frei">Tests/Prüfen ohne Rückfrage</option><option value="fragen">immer fragen</option></select></label>
 <label>Aufwand <select id="c-auf"><option value="schnell">schnell</option><option value="niedrig">niedrig</option><option value="mittel">mittel</option><option value="hoch">hoch</option></select></label></div>
 <div class="row" style="margin-top:6px"><label><input type="checkbox" id="c-pr"> Sicherheits-Blick nach Aufträgen</label><label><input type="checkbox" id="c-plan"> Immer erst Plan zeigen</label>
 <label><input type="checkbox" id="c-sb"> Befehle ohne Netz (Sandbox)</label><label><input type="checkbox" id="c-pw"> PR-Wächter</label><label><input type="checkbox" id="c-af"> Rote Checks selbst reparieren</label>
-<label><input type="checkbox" id="c-fr"> Fremde Repos erlauben</label></div>
+<label><input type="checkbox" id="c-fr"> Fremde Repos erlauben</label><label><input type="checkbox" id="c-team"> KI-Team (Architekt, Entwickler, Tester, Prüfer)</label>
+<label><input type="checkbox" id="c-gra"> Gratis-Internet-KI als Ersatz (OpenRouter, Code verlässt den Server)</label></div>
 <div class="row" style="margin-top:8px"><input class="grow" id="c-erl" placeholder="Erlaubte Befehle (Komma, z. B. npm run e2e*)"><input class="grow" id="c-ver" placeholder="Verbotene Befehle (Komma, z. B. docker*)"></div>
 <textarea id="c-reg" placeholder="Eigene Regeln für alle Projekte (wie eine globale CLAUDE.md, z. B. Team-Konventionen)" style="margin-top:8px"></textarea>
 <div class="row" style="margin-top:6px"><button class="pri" id="b-cfg">Speichern</button></div></section>
+<section class="card"><h2>Kostenlos programmieren (KI-Team mit Ruflo)</h2><div id="ct-info" class="mut">–</div>
+<div class="row" style="margin-top:8px"><button class="pri" id="b-cmt">Programmier-Test starten</button><span class="mut">Vier kleine echte Aufgaben je lokalem Modell. Dauert einige Minuten.</span></div></section>
 <section class="card"><h2>Editoren (VS Code, JetBrains, Claude Code)</h2><div class="mut">MCP-Server <code id="mcp"></code> (HTTP, Anmeldung wie Jarvis). Vervollständigung für Editoren: <code id="vv"></code> (POST vor/nach/pfad).
 Hochladen nur per Pull Request, nie direkt main.</div></section></div></div>
 
@@ -106647,6 +106706,18 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];let
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const say=(t,e)=>{try{parent.toast&&parent.toast(t,e?"err":"")}catch{}};
 async function post(b,url="/j/code/aktion"){const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({projekt:sel,...b})});const j=await r.json().catch(()=>({}));if(!r.ok||j.fehler){say(j.fehler||"Fehler",1);throw new Error(j.fehler||"Fehler")}return j}
+const ROLLEN=["Architekt","Entwickler","Tester","Prüfer"];
+function teamHtml(a){const z=a.ki_zahl||{},t=a.team;let h="";
+ if(t){const pk=t.pakete||[],f=pk.filter(p=>p.status==="fertig").length,an=a.status==="laeuft"?t.rolle:"";
+  h+=`<div class="ct"><div class="row">${ROLLEN.map(r=>`<span class="st ${r===an?"laeuft":""}">${r}</span>`).join("")}<span class="mut">${pk.length?f+" von "+pk.length+" Paketen fertig":"Aufgabe wird zerlegt"}</span></div>
+  ${pk.length?`<div class="ctb"><i style="width:${Math.round(f*100/pk.length)}%"></i></div>`:""}${pk.map((p,i)=>`<div class="ctp"><span class="${p.status==="fertig"?"ok":p.status==="laeuft"?"warn":"mut"}">${p.status==="fertig"?"✓":p.status==="laeuft"?"▶":"○"}</span> ${i+1}. ${esc(p.titel)}${p.stufe?` <span class="mut">(${esc(p.stufe)})</span>`:""}</div>`).join("")}
+  ${t.pruefer?`<div class="mut">Prüfer: ${esc(t.pruefer)}</div>`:""}${(t.risiko||[]).some(x=>x.risiko==="hoch")?`<div class="warn">Hohes Risiko: ${t.risiko.filter(x=>x.risiko==="hoch").map(x=>esc(x.datei)).join(", ")}</div>`:""}</div>`;}
+ if(z.lokal||z.gratis||z.bezahlt)h+=`<div class="mut">KI: ${z.lokal||0} lokale Antworten (kostenlos)${z.gratis?", "+z.gratis+" gratis online":""}, ${z.bezahlt?z.bezahlt+" von der Bezahl-KI":"keine Bezahl-KI"}</div>`;
+ return h}
+function ctInfo(){const t=S.team||{},r=t.ruflo||{},z=t.zahl||{},x=t.test||{};if(!$("#ct-info"))return;
+ $("#ct-info").innerHTML=`<div>Es programmiert: <b>${esc(t.modell_titel||"kein lokales Modell")}</b></div><div>${esc(t.test_text||"Noch nicht getestet, was dieses Modell auf deinem Server kann.")}</div>${(x.aufgaben||[]).map(a=>`<span class="${a.ok?"ok":"bad"}">${a.ok?"✓":"✗"} ${esc(a.name)}</span>`).join(" · ")}
+ <div>Antworten bisher: ${z.lokal||0} lokal, ${z.gratis||0} gratis online, ${z.bezahlt||0} bezahlt</div><div>Ruflo: ${r.bereit?"bereit"+(r.version?" ("+esc(r.version)+")":"")+(r.laeuft?", läuft":""):"nicht installiert, kommt mit dem nächsten Server-Update. Aufträge laufen auch ohne."}</div>`;
+ const m=$("#c-mod");if(document.activeElement!==m){m.innerHTML='<option value="">automatisch das beste</option>'+(t.modelle||[]).map(n=>`<option value="${esc(n.name)}">${esc(n.titel)}${n.punkte?" · Test "+esc(n.punkte):""}</option>`).join("");m.value=(S.einstellungen||{}).codemodell||"";}}
 const show=(id,t)=>{const e=$(id);e.hidden=false;e.textContent=t};
 function diffHtml(d){return esc(d).split("\n").map(l=>l.startsWith("+")&&!l.startsWith("+++")?`<span class="add">${l}</span>`:l.startsWith("-")&&!l.startsWith("---")?`<span class="del">${l}</span>`:l.startsWith("@@")?`<span class="hunk">${l}</span>`:l).join("\n")}
 const STAT={laeuft:"läuft",fertig:"fertig",fehler:"Fehler",frage:"Rückfrage",grenze:"Schrittgrenze",gestoppt:"gestoppt",unterbrochen:"unterbrochen",plan_wartet:"Plan wartet"};
@@ -106662,8 +106733,8 @@ async function load(){const r=await fetch("/j/code/stand"+(sel?"?projekt="+encod
  const g=S.git||{};$("#pj-git").textContent=g.git?`⎇ ${g.branch}${g.offen?" · "+g.offen+" offen":""}${g.vor!=null?` · ↑${g.vor} ↓${g.hinter}`:""}`:"";
  if(p&&p.karte&&$("#karte").textContent==="–")$("#karte").textContent=p.karte;
  const d=S.diff||{};$("#diff").innerHTML=d.diff?esc(d.stat)+"\n\n"+diffHtml(d.diff):(d.fehler?esc(d.fehler):"Keine offenen Änderungen.");
- $("#au").innerHTML=(S.auftraege||[]).filter(a=>!sel||a.projekt===sel||a.projekt.startsWith(sel+"~")).map(a=>`<div class="au"><div class="row"><b style="flex:1">${esc((a.name||a.ziel).slice(0,140))}</b><span class="st ${a.status}">${esc(STAT[a.status]||a.status)}</span>${a.status==="laeuft"?`<button data-stop="${a.id}">Stopp</button>`:""}${a.status==="plan_wartet"?`<button class="pri" data-frei="${a.id}">Plan freigeben</button>`:""}${["frage","grenze","unterbrochen","gestoppt","fehler","fertig"].includes(a.status)?`<button data-fort="${a.id}">Fortsetzen</button>`:""}${a.status!=="laeuft"?`<button data-fork="${a.id}">Verzweigen</button>`:""}<a href="/j/code/auftrag/${a.id}/export" target="_blank"><button>Export</button></a></div>
- ${a.plan&&a.plan.length?`<ol>${a.plan.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>`:""}${a.zusammenfassung?`<div>${esc(a.zusammenfassung)}</div>`:""}${a.frage?`<div class="warn">Rückfrage: ${esc(a.frage)}</div>`:""}${a.fehler?`<div class="bad">${esc(a.fehler)}</div>`:""}
+ $("#au").innerHTML=(S.auftraege||[]).filter(a=>!sel||a.projekt===sel||a.projekt.startsWith(sel+"~")).map(a=>`<div class="au"><div class="row"><b style="flex:1">${esc((a.name||a.ziel).slice(0,140))}</b><span class="st ${a.status}">${esc(STAT[a.status]||a.status)}</span>${a.status==="laeuft"?`<button data-stop="${a.id}">Stopp</button>`:""}${a.status==="plan_wartet"?`<button class="pri" data-frei="${a.id}">Plan freigeben</button>`:""}${a.bezahl_frage&&a.status==="frage"?`<button class="pri" data-bez="nein" data-aid="${a.id}">Lokal weiter</button><button data-bez="ja" data-aid="${a.id}">Bezahl-KI nehmen</button>`:""}${["frage","grenze","unterbrochen","gestoppt","fehler","fertig"].includes(a.status)?`<button data-fort="${a.id}">Fortsetzen</button>`:""}${a.status!=="laeuft"?`<button data-fork="${a.id}">Verzweigen</button>`:""}<a href="/j/code/auftrag/${a.id}/export" target="_blank"><button>Export</button></a></div>
+ ${teamHtml(a)}${!(a.team&&(a.team.pakete||[]).length)&&a.plan&&a.plan.length?`<ol>${a.plan.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>`:""}${a.zusammenfassung?`<div>${esc(a.zusammenfassung)}</div>`:""}${a.frage?`<div class="warn">Rückfrage: ${esc(a.frage)}</div>`:""}${a.fehler?`<div class="bad">${esc(a.fehler)}</div>`:""}
  ${a.tests?`<div class="${a.tests.ok?"ok":"bad"}">Tests (${esc(a.tests.befehl)}): ${a.tests.ok?"bestanden":"fehlgeschlagen"}${a.basis?` · vorher ${a.basis.ok===true?"bestanden":a.basis.ok===false?"fehlgeschlagen":"?"}`:""}</div>`:""}
  ${(a.offen||[]).length?`<div class="warn">Nicht erledigt:<ul>${a.offen.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}
  ${(a.unsicher||[]).length?`<div class="warn">Unsicher:<ul>${a.unsicher.map(x=>`<li>${esc(x.pfad||"?")}: ${esc(x.grund||"")}</li>`).join("")}</ul></div>`:""}
@@ -106679,7 +106750,7 @@ async function load(){const r=await fetch("/j/code/stand"+(sel?"?projekt="+encod
   $("#pe-url").value=(p.beobachten||{}).url||"";$("#pe-log").value=(p.beobachten||{}).log||"";if(!$("#bo-url").value)$("#bo-url").value=(p.beobachten||{}).url||"";}
  $("#pe-notizen").innerHTML=p&&(p.notizen||[]).length?"<ul>"+p.notizen.slice(-30).reverse().map(x=>`<li>${esc(x.text)}</li>`).join("")+"</ul>":"Noch nichts.";
  $("#archiv").innerHTML=Object.keys(P).filter(k=>P[k].archiviert).map(k=>`<div class="li"><span class="t">${esc(k)} <span class="mut">${esc(P[k].repo||"")}</span></span><button data-reakt="${esc(k)}">Zurückholen</button></div>`).join("")||'<div class="mut">Nichts archiviert.</div>';
- const c=S.einstellungen||{};if(!["INPUT","TEXTAREA","SELECT"].includes(document.activeElement.tagName)){$("#c-wer").value=c.wer||"jarvis";$("#c-ki").value=c.ki;$("#c-max").value=c.max_schritte;$("#c-bef").value=c.befehle;$("#c-pr").checked=!!c.pruefen;
+ const c=S.einstellungen||{};if(!["INPUT","TEXTAREA","SELECT"].includes(document.activeElement.tagName)){$("#c-wer").value=c.wer||"jarvis";$("#c-ki").value=c.ki;$("#c-bez").value=c.bezahl||"fragen";$("#c-team").checked=!!c.team;$("#c-gra").checked=!!c.gratis_online;ctInfo();$("#c-max").value=c.max_schritte;$("#c-bef").value=c.befehle;$("#c-pr").checked=!!c.pruefen;
  $("#c-auf").value=c.aufwand;$("#c-plan").checked=!!c.plan_modus;$("#c-sb").checked=!!c.sandbox;$("#c-pw").checked=!!c.pr_waechter;$("#c-af").checked=!!c.pr_autofix;$("#c-fr").checked=!!c.fremde_repos;
  $("#c-erl").value=(c.erlaubt||[]).join(", ");$("#c-ver").value=(c.verboten||[]).join(", ");$("#c-reg").value=c.regeln||"";}}
 async function loadBaum(p){if(!sel)return;try{const j=await post({aktion:"baum",pfad:p});dir=j.pfad;const teile=dir?dir.split("/"):[];
@@ -106756,7 +106827,9 @@ document.addEventListener("click",async e=>{const a=e.target.closest("a[data-rw]
  else if(b.id==="b-warch"||b.id==="b-wback"){await post({aktion:b.id==="b-warch"?"archiv":"wiederherstellen",id:W.cur.id},"/j/code/wissen");loadWissen();openW(W.cur.id);}
  else if(b.id==="b-wsave"){const body={titel:$("#we-t").value,inhalt:$("#we-i").value,sprache:$("#we-s").value,projekt:$("#we-p").value,tags:$("#we-g").value};
   const j=b.dataset.id?await post({aktion:"aendern",id:+b.dataset.id,...body},"/j/code/wissen"):await post({aktion:"neu",art:"schnipsel",...body},"/j/code/wissen");say("Gespeichert");await loadWissen();openW(b.dataset.id||j.id);}
- else if(b.id==="b-cfg"){await post({aktion:"einstellungen",wer:$("#c-wer").value,ki:$("#c-ki").value,max_schritte:+$("#c-max").value,befehle:$("#c-bef").value,pruefen:$("#c-pr").checked,aufwand:$("#c-auf").value,plan_modus:$("#c-plan").checked,sandbox:$("#c-sb").checked,pr_waechter:$("#c-pw").checked,pr_autofix:$("#c-af").checked,fremde_repos:$("#c-fr").checked,erlaubt:$("#c-erl").value,verboten:$("#c-ver").value,regeln:$("#c-reg").value});say("Gespeichert");}
+ else if(b.dataset.bez){const j=await post({aktion:"bezahl",id:b.dataset.aid,antwort:b.dataset.bez},"/j/code/team");say(j.meldung);}
+ else if(b.id==="b-cmt"){const j=await post({aktion:"test"},"/j/code/team");say(j.meldung);}
+ else if(b.id==="b-cfg"){await post({aktion:"einstellungen",wer:$("#c-wer").value,ki:$("#c-ki").value,bezahl:$("#c-bez").value,team:$("#c-team").checked,gratis_online:$("#c-gra").checked,codemodell:$("#c-mod").value,max_schritte:+$("#c-max").value,befehle:$("#c-bef").value,pruefen:$("#c-pr").checked,aufwand:$("#c-auf").value,plan_modus:$("#c-plan").checked,sandbox:$("#c-sb").checked,pr_waechter:$("#c-pw").checked,pr_autofix:$("#c-af").checked,fremde_repos:$("#c-fr").checked,erlaubt:$("#c-erl").value,verboten:$("#c-ver").value,regeln:$("#c-reg").value});say("Gespeichert");}
  }catch(x){}finally{b.disabled=false;if(!b.dataset.top&&!b.dataset.pt&&!b.dataset.gh)load();}});
 $("#q").addEventListener("keydown",e=>{if(e.key==="Enter")$("#b-q").click()});$("#sym").addEventListener("keydown",e=>{if(e.key==="Enter")$("#b-sym").click()});
 if(location.hash==="#wissen")setTop("wissen");else if(location.hash==="#repos")setTop("repos");
@@ -106906,7 +106979,8 @@ def _cr_installiert() -> bool:
 
 
 class _CrucibleMCP:
-    """crucible-mcp als Kindprozess, JSON-RPC über stdin/stdout (eine Nachricht je Zeile)."""
+    """MCP-Server als Kindprozess, JSON-RPC über stdin/stdout (eine Nachricht je Zeile). Hier crucible-mcp, Ruflo erbt davon."""
+    NAME = "Crucible"
 
     def __init__(self) -> None:
         self.proc = None
@@ -106926,24 +107000,29 @@ class _CrucibleMCP:
     def laeuft(self) -> bool:
         return self.proc is not None and self.proc.returncode is None
 
+    def _vorbereiten(self) -> tuple[list, dict, str]:
+        """Befehl, Umgebung und Arbeitsordner."""
+        for d in (CR_JOBS, CR_ASSETS, CR_SZENEN, CR_BILDER):
+            d.mkdir(parents=True, exist_ok=True)
+        cmd = _cr_cmd()
+        env = dict(os.environ)
+        if Path(cmd[0]).parent.name == "bin":
+            env["PATH"] = str(Path(cmd[0]).parent) + os.pathsep + env.get("PATH", "")
+        env.setdefault("CRUCIBLE_CHROME_ARGS", "--no-sandbox")
+        env["HOME"] = env.get("HOME") or str(DATA_DIR)
+        return cmd, env, str(CR_DATA)
+
     async def start(self) -> None:
         if self.laeuft():
             return
         async with self.lock:
             if self.laeuft():
                 return
-            for d in (CR_JOBS, CR_ASSETS, CR_SZENEN, CR_BILDER):
-                d.mkdir(parents=True, exist_ok=True)
-            cmd = _cr_cmd()
-            env = dict(os.environ)
-            if Path(cmd[0]).parent.name == "bin":
-                env["PATH"] = str(Path(cmd[0]).parent) + os.pathsep + env.get("PATH", "")
-            env.setdefault("CRUCIBLE_CHROME_ARGS", "--no-sandbox")
-            env["HOME"] = env.get("HOME") or str(DATA_DIR)
+            cmd, env, cwd = self._vorbereiten()
             self.err = ""
             self.proc = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                                                              stderr=asyncio.subprocess.PIPE, env=env, limit=256 * 1024 * 1024,
-                                                             cwd=str(CR_DATA))
+                                                             cwd=cwd)
             self.gen += 1
             self.started = time.time()
             asyncio.create_task(self._lesen(self.proc))
@@ -106958,14 +107037,14 @@ class _CrucibleMCP:
             except Exception as exc:  # noqa: BLE001
                 self.err = str(exc)[:300]
                 await self.stop()
-                raise RuntimeError("Crucible startet nicht: " + (self.err or "keine Antwort") +
+                raise RuntimeError(f"{self.NAME} startet nicht: " + (self.err or "keine Antwort") +
                                    (" | " + " ".join(list(self.stderr)[-3:])[:300] if self.stderr else "")) from exc
             self.last = time.time()
-            print(f"[Crucible] gestartet ({self.info.get('version', '?')}, {len(self.tools)} Werkzeuge, {_cr_backend()})", flush=True)
+            print(f"[{self.NAME}] gestartet ({self.info.get('version', '?')}, {len(self.tools)} Werkzeuge)", flush=True)
 
     async def _senden(self, msg: dict) -> None:
         if not self.laeuft():
-            raise RuntimeError("Crucible läuft nicht")
+            raise RuntimeError(f"{self.NAME} läuft nicht")
         self.proc.stdin.write((_json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
         await self.proc.stdin.drain()
 
@@ -107000,7 +107079,7 @@ class _CrucibleMCP:
             self.err = str(exc)[:300]
         for f in list(self.pending.values()):
             if not f.done():
-                f.set_exception(RuntimeError("Crucible wurde beendet" + (": " + " ".join(list(self.stderr)[-2:])[:300] if self.stderr else "")))
+                f.set_exception(RuntimeError(f"{self.NAME} wurde beendet" + (": " + " ".join(list(self.stderr)[-2:])[:300] if self.stderr else "")))
 
     async def _fehler_lesen(self, proc) -> None:
         try:
@@ -107038,7 +107117,7 @@ class _CrucibleMCP:
                 await p.wait()
             except Exception:  # noqa: BLE001
                 pass
-        print("[Crucible] beendet", flush=True)
+        print(f"[{self.NAME}] beendet", flush=True)
 
 
 CRUCIBLE = _CrucibleMCP()
@@ -114279,6 +114358,925 @@ async def wahr_api(request: Request):
         return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
     neu = regeln_text(rules_apply_text(wahr_text(text, asked, _device_id(request)), asked), asked)
     return JSONResponse({"text": neu, "geaendert": neu.strip() != text.strip()})
+
+
+# =====================================================================
+# Ruflo + sparsame Code-KI (Sven 24.12.: „Integriere ruflo in jarvis“, „so wenig wie möglich auf Bezahl-KIs zugreifen“):
+# github.com/ruvnet/ruflo (früher claude-flow, MIT) plant und verwaltet Agenten-Teams, hat aber selbst keine KI. Darum:
+#   - Das Denken macht das lokale Modell (Ollama, kostenlos). Es bekommt für Code einen großen Kontext, genug Zeit und
+#     kleine Aufgaben. Eine Bezahl-KI kommt nur nach einem ausdrücklichen Ja (Einstellung „bezahl“: fragen|nie|erlaubt).
+#   - KI-Team im Programmier-Auftrag: Architekt zerlegt in kleine Pakete, Entwickler macht sie nacheinander (je mit frischem
+#     Verlauf), Tester lässt die echten Tests laufen, Prüfer liest den Diff und schickt Mängel einmal zurück.
+#   - Ruflo führt Team und Aufgaben, schätzt je Paket die Schwierigkeit (lernt aus Erfolg/Misserfolg), bewertet das Risiko
+#     der geänderten Dateien und macht einfache Umformungen ganz ohne KI. Fällt Ruflo aus, läuft der Auftrag ohne es weiter.
+#   - Programmier-Test: misst mit echten kleinen Aufgaben, welches lokale Modell auf diesem Server programmieren kann.
+# Ruflo läuft nur über stdin/stdout (kein offener Port), ohne Schlüssel, mit eigenem Ordner und fester Werkzeug-Liste.
+# =====================================================================
+RUFLO_DIR = Path(os.environ.get("JARVIS_RUFLO_DIR", DATA_DIR.parent / "ruflo"))
+RF_DATA = DATA_DIR / "ruflo"  # home + arbeit gehören zusammen (Ruflo prüft beides gegeneinander)
+_CODE_JOB: contextvars.ContextVar = contextvars.ContextVar("code_job", default=None)  # laufender Programmier-Auftrag
+# Nur diese Ruflo-Werkzeuge sind erreichbar. Nicht dabei: Befehle ausführen, Netz, GitHub, Browser, Föderation, eigene KI-Aufrufe.
+_RF_ERLAUBT = ("swarm_init", "swarm_status", "swarm_shutdown", "agent_spawn", "agent_list", "agent_status", "agent_update", "agent_terminate",
+               "task_create", "task_list", "task_status", "task_update", "task_complete", "task_assign", "hooks_model-route",
+               "hooks_model-outcome", "hooks_model-stats", "hooks_codemod", "analyze_file-risk", "hive-mind_init", "hive-mind_status",
+               "hive-mind_consensus", "workflow_create", "workflow_list", "workflow_status", "system_status", "system_health")
+_RF_UMFORMEN = {"var-to-const": "var durch const/let ersetzen", "remove-console": "console.log entfernen", "add-logging": "Protokoll-Ausgaben einbauen"}
+_RF_UMFORMEN_SYS = ("\nZusätzliches Werkzeug (sofort, ohne KI, nur .js/.ts/.jsx/.tsx): umformen {\"pfad\": \"…\", \"art\": \"" + "|".join(_RF_UMFORMEN) + "\"}")
+
+
+class CodeStopp(RuntimeError):
+    """Der Nutzer hat den Auftrag gestoppt, während die KI schreibt."""
+
+
+class CodeBezahlFrage(RuntimeError):
+    """Das lokale Modell kommt nicht weiter; eine Bezahl-KI nur nach Rückfrage."""
+
+
+# ---------------- Lokales Code-Modell ----------------
+def _code_modell_rang(name: str) -> tuple:
+    """Wie gut ist ein geladenes Modell zum Programmieren? Zuerst zählt der eigene Programmier-Test, sonst Name und Stärke."""
+    t = (_kv_get("code_modell_test", {}) or {}).get(name) or {}
+    b = (_kv_get("model_bench", {}) or {}).get(name) or {}
+    schaetz = _mdl_staerke(name) + (1.5 if "coder" in name.lower() or "coding" in name.lower() else 0) - (0.5 if _KIA_R_UNZ.search(name) else 0)
+    if b.get("t") and not b.get("ok"):
+        schaetz -= 2
+    if t.get("von"):
+        return (1 if t["punkte"] else -1, t["punkte"] / t["von"], schaetz)
+    return (0, 0.0, schaetz)
+
+
+def _code_modelle() -> list[str]:
+    namen = [n for n in dict.fromkeys([LOCAL_MODEL, *_ollama_inst["names"]]) if n and not _NO_CHAT_RE.search(n) and not _re.search(_MDL_KOPIE, n)]
+    aus = _ai_off(_secrets_load())
+    return [n for n in namen if f"ollama:{n}" not in aus and not (n == LOCAL_MODEL and "lokal" in aus)] or namen[:1]
+
+
+def code_modell() -> str:
+    """Modell für die Programmier-KI: fest eingestellt, sonst Wahl aus „KI je Aufgabe“, sonst das beste geladene."""
+    c = _code_modelle()
+    fest = code_cfg()["codemodell"]
+    if fest and fest in c:
+        return fest
+    w = _ai_local_model(_kia_wahl().get("code", "auto") or "")
+    if w and w in c:
+        return w
+    return max(c, key=_code_modell_rang)
+
+
+async def _code_ctx(modell: str) -> int:
+    """Kontext-Größe passend zum Arbeitsspeicher. Zu klein = die KI vergisst mitten im Auftrag, was sie gelesen hat."""
+    try:
+        v = int(os.environ.get("JARVIS_CODE_KONTEXT", "0") or 0)
+        if v:
+            return max(4096, min(131072, v))
+        gr = int(((await _mdl_local()).get(modell) or {}).get("size") or 5e9)
+        frei = psutil.virtual_memory().total * 0.85 - gr * 1.1
+        return 32768 if frei > 10e9 else 16384 if frei > 4e9 else 8192
+    except Exception:  # noqa: BLE001
+        return 8192
+
+
+def _code_kuerzen(msgs: list, zeichen: int) -> list:
+    """Verlauf in den Kontext einpassen: erst alte lange Ergebnisse kürzen, dann alte Schritte weglassen. Auftrag und Letztes bleiben."""
+    m = [dict(x) for x in msgs]
+    summe = lambda: sum(len(str(x.get("content") or "")) for x in m)  # noqa: E731
+    for grenze in (1500, 400):
+        for i in range(2, len(m) - 3):
+            if summe() <= zeichen:
+                return m
+            c = str(m[i]["content"])
+            if len(c) > grenze:
+                m[i]["content"] = c[:grenze // 2] + "\n… (gekürzt) …\n" + c[-grenze // 2:]
+    while len(m) > 6 and summe() > zeichen:
+        del m[2:4]
+    zu_viel = summe() - zeichen
+    if zu_viel > 0:  # nur noch wenige, sehr lange Nachrichten: die längste in der Mitte kürzen
+        x = max(m, key=lambda y: len(str(y.get("content") or "")))
+        c = str(x["content"])
+        rest = max(1000, len(c) - zu_viel - 40)
+        x["content"] = c[:rest * 2 // 3] + "\n… (gekürzt) …\n" + c[-rest // 3:]
+    return m
+
+
+async def _code_lokal(msgs: list, max_tokens: int, temperature: float, json_mode: bool = False, modell: str = "") -> dict:
+    """Antwort vom lokalen Code-Modell. Gestreamt: kein starres Zeitlimit, solange es schreibt, und „Stopp“ wirkt sofort."""
+    await _ollama_installed_refresh()
+    m = modell or code_modell()
+    ctx = await _code_ctx(m)
+    body = {"model": m, "messages": _code_kuerzen(msgs, max(6000, int((ctx - max_tokens - 300) * 3))), "stream": True, "think": False,
+            "options": {"temperature": temperature, "num_predict": max_tokens, "num_ctx": ctx}}
+    if json_mode:
+        body["format"] = "json"
+    a = _CODE_JOB.get()
+    text, ende, t0 = [], {}, time.time()
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=900.0)) as c:
+            async with c.stream("POST", OLLAMA + "/api/chat", json=body) as r:
+                if r.status_code != 200:
+                    raise ValueError(f"HTTP {r.status_code}: {(await r.aread()).decode('utf-8', 'replace')[:200]}")
+                async for line in r.aiter_lines():
+                    if a and (_code_runs.get(a["id"]) or {}).get("stop"):
+                        raise CodeStopp("gestoppt")
+                    if not line.strip():
+                        continue
+                    d = _json.loads(line)
+                    if d.get("error"):
+                        raise ValueError(str(d["error"])[:200])
+                    text.append((d.get("message") or {}).get("content") or "")
+                    if d.get("done"):
+                        ende = d
+                    if time.time() - t0 > 2700:
+                        raise ValueError("nach 45 Minuten abgebrochen")
+    except (httpx.HTTPError, ValueError) as exc:
+        return {"text": "", "source": "", "model": m, "error": str(exc)[:250] or type(exc).__name__}
+    return {"text": _strip_think("".join(text)), "source": "lokal", "model": m, "sek": time.time() - t0, "tokens": ende.get("eval_count") or 0,
+            "tps": (ende.get("eval_count") or 0) / (ende["eval_duration"] / 1e9) if ende.get("eval_duration") else 0.0,
+            "lese_tps": (ende.get("prompt_eval_count") or 0) / (ende["prompt_eval_duration"] / 1e9) if ende.get("prompt_eval_duration") else 0.0}
+
+
+# ---------------- Weiche: lokal, gratis, bezahlt ----------------
+def _code_bezahl_kis() -> list[dict]:
+    """Eingerichtete Internet-KIs, die fürs Programmieren geeignetste zuerst (Ausgeschaltete und Verbotene fehlen)."""
+    try:
+        s = _secrets_load()
+        k = [c for c in _ai_confs() if c.get("model")]
+        w = _kia_wahl().get("code", "auto")
+        return sorted(k, key=lambda c: (c["provider"] != w, -_kia_note_schnell(s, c["provider"], "code")))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Code] Bezahl-KIs: {exc}", flush=True)
+        return []
+
+
+def _code_zaehlen(art: str, modell: str = "") -> None:
+    a = _CODE_JOB.get()
+    if a is not None:
+        z = a.setdefault("ki_zahl", {"lokal": 0, "gratis": 0, "bezahlt": 0})
+        z[art] = z.get(art, 0) + 1
+        if modell:
+            a["ki_modell"] = modell
+    g = _kv_get("code_ki_zahl", {}) or {}
+    g[art] = int(g.get(art) or 0) + 1
+    _kv_set("code_ki_zahl", g)
+
+
+async def _code_gratis(msgs: list, max_tokens: int, temperature: float, timeout: float) -> str:
+    """OpenRouters kostenlose Modelle (nur wenn eingeschaltet). Der Code geht dabei ins Internet, Anbieter wechselt, Tagesgrenze."""
+    s = _secrets_load()
+    if not code_cfg()["gratis_online"] or "openrouter" in _ai_off(s):
+        return ""
+    conf = _ai_one(s, "openrouter")
+    return (await _ai_call({**conf, "model": "openrouter/free"}, msgs, max_tokens, temperature, max(timeout, 120)) or "") if conf else ""
+
+
+async def _code_ki(msgs: list, max_tokens: int = 1500, temperature: float = 0.2, timeout: float = 240, json_mode: bool = False,
+                   streng: bool = True) -> dict:
+    """Alle KI-Antworten der Programmier-KI laufen hier durch. auto = KI-Reihenfolge wie im Chat, lokal = nie ins Internet,
+    sparsam = lokal, dann (wenn eingeschaltet) gratis online, Bezahl-KI nur mit Erlaubnis."""
+    c = code_cfg()
+    if IS_PC or c["ki"] == "auto":
+        r = await ai_chat(msgs, max_tokens=max_tokens, temperature=temperature, external=True, timeout=timeout, json_mode=json_mode) or {}
+        if r.get("text"):
+            _code_zaehlen("bezahlt" if r.get("source") == "extern" else "lokal", str(r.get("model") or ""))
+        return r
+    a = _CODE_JOB.get()
+    darf = c["ki"] == "sparsam" and bool((a or {}).get("bezahl_ok"))
+    r: dict = {}
+    if not darf:
+        r = await _code_lokal(msgs, max_tokens, temperature, json_mode)
+        if r.get("text"):
+            _code_zaehlen("lokal", r["model"])
+            return r
+        if c["ki"] == "lokal":  # früherer Weg als Ersatz (aktives Modell, kleiner Kontext)
+            r2 = await ai_chat(msgs, max_tokens=max_tokens, temperature=temperature, external=False, timeout=timeout, json_mode=json_mode) or {}
+            if r2.get("text"):
+                _code_zaehlen("lokal", str(r2.get("model") or ""))
+            return r2 if r2.get("text") else r
+        g = await _code_gratis(msgs, max_tokens, temperature, timeout)
+        if g:
+            _code_zaehlen("gratis", "openrouter/free")
+            return {"text": g, "source": "gratis", "model": "openrouter/free"}
+        darf = c["bezahl"] == "erlaubt"
+    if darf:
+        for k in _code_bezahl_kis():
+            t = await _ai_call(k, msgs, max_tokens, temperature, timeout)
+            if t:
+                _code_zaehlen("bezahlt", k["model"])
+                return {"text": t, "source": "extern", "provider": k["provider"], "model": k["model"]}
+        if not r:  # Bezahl-KI erlaubt, aber nicht erreichbar: lokal weiter
+            r = await _code_lokal(msgs, max_tokens, temperature, json_mode)
+            if r.get("text"):
+                _code_zaehlen("lokal", r["model"])
+                return r
+    if not streng:
+        return {"text": "", "source": "", "error": r.get("error", "")}
+    grund = f"Das lokale Modell {r.get('model') or ''} antwortet nicht" + (f" ({r['error']})" if r.get("error") else "")
+    if a is not None:
+        raise CodeBezahlFrage(grund)
+    raise RuntimeError(grund + ". Eine Bezahl-KI nehme ich ohne dein Ja nicht (Einstellungen der Programmier-KI: Bezahl-KI = erlaubt).")
+
+
+def _code_bezahl_auto(a: dict, grund: str) -> bool:
+    """Bezahl-KI grundsätzlich erlaubt: ab jetzt für diesen Auftrag nehmen. True = jetzt umgeschaltet."""
+    c = code_cfg()
+    if c["ki"] != "sparsam" or c["bezahl"] != "erlaubt" or a.get("bezahl_ok") or not _code_bezahl_kis():
+        return False
+    a["bezahl_ok"] = True
+    a.setdefault("entscheidungen", []).append(f"Bezahl-KI übernimmt: {grund}")
+    bg_note("Das lokale Modell kommt nicht weiter, die Bezahl-KI übernimmt")
+    return True
+
+
+def _code_bezahl_frage(a: dict, grund: str) -> None:
+    """Auftrag anhalten und fragen, statt still Geld auszugeben."""
+    kis = _code_bezahl_kis()
+    if a.get("bezahl_ok") or (kis and code_cfg()["bezahl"] == "erlaubt"):  # war schon erlaubt und hat auch nicht geantwortet
+        a["status"], a["fehler"] = "fehler", grund + ". Auch die Internet-KI hat nicht geantwortet."
+        return
+    if code_cfg()["bezahl"] == "nie" or not kis:
+        a["status"] = "fehler"
+        a["fehler"] = grund + (". Bezahl-KI ist ausgeschaltet." if code_cfg()["bezahl"] == "nie" else ". Es ist keine Internet-KI eingerichtet.")
+        return
+    a["status"], a["bezahl_frage"] = "frage", True
+    a["frage"] = (f"{grund}. Soll ich nur für diesen Auftrag {_PROV_NAMES.get(kis[0]['provider'], kis[0]['provider'])} nehmen (kostet Geld)? "
+                  "Sag „ja, nimm die Bezahl-KI“ oder „nein, lokal weiter“.")
+
+
+def _code_nach_grenze(a: dict) -> None:
+    c = code_cfg()
+    if a.get("status") == "grenze" and c["ki"] == "sparsam" and c["bezahl"] == "fragen" and not a.get("bezahl_ok") and _code_bezahl_kis():
+        _code_bezahl_frage(a, "Das lokale Modell ist mit den erlaubten Schritten nicht fertig geworden (Bisheriges bleibt)")
+
+
+_R_CT_NEIN = _re.compile(r"\b(?:nein|nee|nicht|kein\w*|ohne|lokal\w*|kostenlos\w*)\b", _re.I)
+_R_CT_JA = _re.compile(r"\b(?:ja|jo|jap|klar|okay|ok|gerne?|nimm|mach|bezahl\w*|darfst|erlaubt)\b", _re.I)
+
+
+def _code_bezahl_antwort(a: dict, text: str) -> str:
+    """Antwort auf „Soll ich die Bezahl-KI nehmen?“. Ohne klares Ja geht es kostenlos lokal weiter."""
+    if not a.pop("bezahl_frage", None):
+        return text
+    if _R_CT_JA.search(text) and not _R_CT_NEIN.search(text):
+        a["bezahl_ok"] = True
+        return "Mach mit dem bisherigen Stand weiter."
+    a.pop("bezahl_ok", None)
+    return "Mach mit dem bisherigen Stand weiter, in kleineren Schritten." + (f" Hinweis: {text}" if len(text) > 25 else "")
+
+
+def _code_ki_text(a: dict) -> str:
+    z = a.get("ki_zahl") or {}
+    if not any(z.values()):
+        return ""
+    t = [f"{z['lokal']} lokale Antworten (kostenlos)"] if z.get("lokal") else []
+    t += [f"{z['gratis']} gratis online"] if z.get("gratis") else []
+    t += [f"{z['bezahlt']} von der Bezahl-KI" if z.get("bezahlt") else "keine Bezahl-KI"]
+    return " KI: " + ", ".join(t) + "."
+
+
+# ---------------- Ruflo-Prozess ----------------
+def _rf_js() -> Path:
+    return RUFLO_DIR / "pkg" / "node_modules" / "@claude-flow" / "cli" / "bin" / "mcp-server.js"
+
+
+def _rf_bereit() -> bool:
+    if PREFS_UPSTREAM or os.environ.get("JARVIS_RUFLO", "1") == "0":
+        return False
+    return bool(os.environ.get("JARVIS_RUFLO_CMD")) or (_rf_js().exists() and bool(_cr_node()))
+
+
+class _RufloMCP(_CrucibleMCP):
+    NAME = "Ruflo"
+
+    def _vorbereiten(self) -> tuple[list, dict, str]:
+        e = os.environ.get("JARVIS_RUFLO_CMD", "")
+        cmd = [str(x) for x in _json.loads(e)] if e else [_cr_node(), str(_rf_js())]
+        for d in ("home", "arbeit"):
+            (RF_DATA / d).mkdir(parents=True, exist_ok=True)
+        # Bewusst fast leere Umgebung: keine Schlüssel oder Tokens von Jarvis, kein Nachladen von Paketen, keine Meldungen nach außen
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(RF_DATA / "home"), "LANG": "C.UTF-8", "NODE_ENV": "production", "NO_COLOR": "1",
+               "RUFLO_AUTO_UPDATE": "0", "CLAUDE_FLOW_AUTO_UPDATE": "false", "RUFLO_FUNNEL": "0", "DO_NOT_TRACK": "1",
+               "npm_config_offline": "true", "npm_config_registry": "http://127.0.0.1:9/", "HF_HUB_OFFLINE": "1",
+               "HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9", "NODE_USE_ENV_PROXY": "1"}
+        for k in ("SYSTEMROOT", "LD_LIBRARY_PATH"):
+            if os.environ.get(k):
+                env[k] = os.environ[k]
+        return cmd, env, str(RF_DATA / "arbeit")
+
+
+RUFLO = _RufloMCP()
+
+
+async def ruflo(name: str, args: dict | None = None, timeout: float = 30) -> dict:
+    """Ein Ruflo-Werkzeug aufrufen (nur aus der festen Liste). Gibt das Ergebnis als dict."""
+    if name not in _RF_ERLAUBT:
+        raise RuntimeError(f"Das Ruflo-Werkzeug „{name}“ ist in Jarvis nicht freigegeben.")
+    if not _rf_bereit():
+        raise RuntimeError("Ruflo ist nicht installiert. In AMP einmal Stop, Update, Start (oder JARVIS_RUFLO=0 steht in den Einstellungen).")
+    args = dict(args or {})
+    if name == "hooks_codemod":  # nur Text rein, Text raus: Dateien schreibt allein Jarvis (mit Sperren und Checkpoint)
+        args = {k: args[k] for k in ("intent", "code", "language") if k in args}
+        if not args.get("code"):
+            raise RuntimeError("code fehlt")
+    if name == "agent_spawn":
+        args.pop("config", None)
+    for versuch in (0, 1):
+        res = await RUFLO.call(name, args, timeout)
+        text = "\n".join(str(c.get("text") or "") for c in res.get("content") or [] if c.get("type") == "text")
+        if "policy-anchor" in text and not versuch:  # Ruflos Selbstschutz passt nicht mehr zum Ordner: Stand beiseitelegen, neu anfangen
+            await RUFLO.stop()
+            if RF_DATA.exists():
+                RF_DATA.rename(RF_DATA.with_name(f"ruflo-alt-{int(time.time())}"))
+            continue
+        break
+    try:
+        d = _json.loads(text)
+    except ValueError:
+        d = {"text": text[:4000]}
+    d = d if isinstance(d, dict) else {"ergebnis": d}
+    if res.get("isError"):
+        raise RuntimeError(str(d.get("error") or text)[:300])
+    return d
+
+
+async def _rf(name: str, args: dict | None = None) -> dict:
+    """Wie ruflo(), aber der Auftrag läuft ohne Ruflo weiter, wenn es klemmt."""
+    if not _rf_bereit():
+        return {}
+    try:
+        return await ruflo(name, args, 15)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Ruflo] {name}: {str(exc)[:200]}", flush=True)
+        return {}
+
+
+async def _rf_waechter() -> None:
+    while True:
+        await asyncio.sleep(60)
+        try:
+            if RUFLO.laeuft() and not RUFLO.busy and not _code_runs and time.time() - RUFLO.last > 900:
+                await RUFLO.stop()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Ruflo] Wächter: {exc}", flush=True)
+
+
+async def code_umformen(n: str, pfad: str, art: str) -> str:
+    art = art.strip().lower()
+    if art not in _RF_UMFORMEN:
+        raise RuntimeError("art = " + " | ".join(_RF_UMFORMEN))
+    sprache = {".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "jsx", ".ts": "typescript", ".tsx": "tsx"}.get(Path(pfad).suffix.lower())
+    if not sprache:
+        raise RuntimeError("umformen geht nur bei JavaScript- und TypeScript-Dateien")
+    _n, info = _code_projekt(n)
+    alt = _code_path(_code_root(info), pfad).read_text("utf-8")
+    d = await ruflo("hooks_codemod", {"intent": art, "code": alt, "language": sprache})
+    neu = d.get("output")
+    if not d.get("success") or not isinstance(neu, str):
+        raise RuntimeError("Umformen ging nicht: " + str(d.get("error") or d.get("reason") or "keine Ausgabe")[:200])
+    if neu == alt:
+        return "Nichts zu tun, die Datei ist schon so."
+    code_aendern(n, pfad, inhalt=neu)
+    return f"{pfad}: {_RF_UMFORMEN[art]}, {d.get('edits', '?')} Stellen (ohne KI)."
+
+
+# ---------------- KI-Team ----------------
+_TEAM_ROLLEN = (("architekt", "system-architect", "Architekt"), ("entwickler", "coder", "Entwickler"), ("tester", "tester", "Tester"),
+                ("pruefer", "reviewer", "Prüfer"))
+_TEAM_ARCHITEKT = """Du bist der Software-Architekt eines kleinen Teams, das ein Repository ändert. Zerlege das Ziel in möglichst wenige, kleine Pakete,
+die ein einfacher Entwickler einzeln und nacheinander erledigen kann. Kleines Ziel = genau EIN Paket. Höchstens 5.
+Jedes Paket ändert am besten nur eine oder zwei Dateien und ist für sich prüfbar. Kein Paket nur für „analysieren“ oder „testen“ (das passiert ohnehin).
+Erfinde keine Dateien. Antworte NUR mit JSON:
+{"pakete": [{"titel": "kurz", "auftrag": "genau, was zu ändern ist", "dateien": ["pfad"], "fertig_wenn": "woran man es erkennt",
+ "en": "one short English sentence describing the task"}]}"""
+_TEAM_PRUEFER = """Du bist der Prüfer (Code-Review) eines kleinen Teams. Prüfe den Diff nur gegen das Ziel: Ist es erreicht? Gibt es echte Fehler
+(Logik, vergessene Stellen, Absturz, Sicherheitslücke)? Keine Geschmacksfragen, nichts erfinden. Ist alles gut: leere Liste. Antworte NUR mit JSON:
+{"maengel": [{"datei": "pfad", "was": "was falsch ist und wie es richtig ist", "schwere": "hoch|mittel|niedrig"}]}"""
+
+
+def _team_an(a: dict, cfg: dict) -> bool:
+    if a.get("fortsetzung") is not None and not (a.get("freigegeben") and not a.get("team")):
+        return any(p.get("status") != "fertig" for p in (a.get("team") or {}).get("pakete") or [])
+    if a.get("team_wunsch"):
+        return True
+    return bool(cfg["team"]) and cfg["ki"] != "auto" and (a.get("aufwand") or cfg["aufwand"]) in ("mittel", "hoch")
+
+
+async def _team_planen(n: str, a: dict, erst: str) -> list[dict]:
+    _n, info = _code_projekt(n)
+    plan = ("\nFreigegebener Plan: " + " | ".join(a["plan"])) if a.get("plan") else ""
+    roh: list = []
+    try:
+        r = await _code_ki([{"role": "system", "content": _TEAM_ARCHITEKT},
+                            {"role": "user", "content": _code_kontext_prompt(n, info)[:6000] + "\n\n" + erst + plan}], 1400, 0.1, 300, json_mode=True)
+        d = _agent_json(str(r.get("text") or ""))
+        roh = d.get("pakete") if isinstance(d.get("pakete"), list) else []
+    except (CodeStopp, CodeBezahlFrage):
+        raise
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Code-Team] Architekt: {exc}", flush=True)
+    pakete = []
+    for x in roh[:5]:
+        if isinstance(x, dict) and str(x.get("auftrag") or x.get("titel") or "").strip():
+            pakete.append({"titel": str(x.get("titel") or x.get("auftrag"))[:120], "auftrag": str(x.get("auftrag") or x.get("titel"))[:1500],
+                           "dateien": [str(f)[:200] for f in x.get("dateien") or [] if isinstance(f, str)][:6] if isinstance(x.get("dateien"), list) else [],
+                           "fertig_wenn": str(x.get("fertig_wenn") or "")[:300], "en": str(x.get("en") or "")[:300], "status": "offen"})
+    return pakete or [{"titel": (a.get("name") or a["ziel"])[:120], "auftrag": a["ziel"][:3000], "dateien": [], "fertig_wenn": "", "en": "", "status": "offen"}]
+
+
+async def _team_ruflo_start(tm: dict) -> None:
+    """Team und Aufgaben in Ruflo anlegen, Schwierigkeit je Paket schätzen lassen."""
+    sw = await _rf("swarm_init", {"topology": "hierarchical", "maxAgents": len(_TEAM_ROLLEN) + 1, "strategy": "specialized"})
+    if not sw.get("swarmId"):
+        return
+    tm["ruflo"] = {"swarm": sw["swarmId"], "agenten": {}}
+    for k, typ, name in _TEAM_ROLLEN:
+        g = await _rf("agent_spawn", {"agentType": typ, "name": f"Jarvis {name}", "swarmId": sw["swarmId"]})
+        if g.get("agentId"):
+            tm["ruflo"]["agenten"][k] = g["agentId"]
+    for p in tm["pakete"]:
+        await _team_ruflo_paket(tm, p)
+
+
+async def _team_ruflo_paket(tm: dict, p: dict) -> None:
+    ru = tm.get("ruflo")
+    if not ru:
+        return
+    was = p.get("en") or p["titel"]
+    rt = await _rf("hooks_model-route", {"task": was})
+    p["_klasse"] = rt.get("model") if rt.get("model") in ("haiku", "sonnet", "opus") else ""  # Ruflos Klassen, lernt aus Erfolg/Misserfolg
+    k = rt.get("complexity")
+    p["stufe"] = ("leicht" if k < 0.2 else "mittel" if k < 0.4 else "schwer") if isinstance(k, (int, float)) else ""
+    t = await _rf("task_create", {"type": "feature", "description": was, "swarmId": ru["swarm"],
+                                  "assignTo": [ru["agenten"]["entwickler"]] if ru["agenten"].get("entwickler") else []})
+    p["_aufgabe"] = t.get("taskId") or ""
+
+
+async def _team_ruflo_paket_ende(p: dict, ok: bool) -> None:
+    if p.get("_aufgabe"):
+        await _rf("task_complete" if ok else "task_update", {"taskId": p["_aufgabe"], **({} if ok else {"status": "failed"})})
+    if p.get("_klasse"):  # daraus lernt Ruflo, wie schwer solche Aufgaben für das lokale Modell sind
+        await _rf("hooks_model-outcome", {"task": p.get("en") or p["titel"], "model": p["_klasse"], "outcome": "success" if ok else "failure"})
+
+
+async def _team_risiko(diff: str) -> list[dict]:
+    """Ruflos Risiko-Schätzung je geänderter Datei (ohne KI)."""
+    zahl: dict = {}
+    datei = ""
+    for z in diff.splitlines():
+        if z.startswith("+++ "):
+            datei = z[4:].removeprefix("b/").strip()
+            if datei != "/dev/null":
+                zahl[datei] = [0, 0]
+        elif datei in zahl and z[:1] in "+-" and z and not z.startswith("---"):
+            zahl[datei][z[0] == "-"] += 1
+    out = []
+    for f, (plus, minus) in list(zahl.items())[:15]:
+        d = await _rf("analyze_file-risk", {"path": f, "additions": plus, "deletions": minus})
+        if d.get("risk"):
+            out.append({"datei": f, "risiko": {"high": "hoch", "critical": "hoch", "medium": "mittel"}.get(d["risk"], "niedrig"), "zeilen": plus + minus})
+    return out
+
+
+async def _team_pruefen(n: str, a: dict, tm: dict) -> dict | None:
+    """Prüfer: Diff gegen das Ziel. Echte Mängel kommen als ein Nachbesserungs-Paket zurück (höchstens eine Runde)."""
+    d = await code_diff(n)
+    if not d["diff"]:
+        return None
+    tm["risiko"] = await _team_risiko(d["diff"])
+    zeilen = sum(1 for z in d["diff"].splitlines() if z[:1] in ("+", "-") and not z.startswith(("+++", "---")))
+    if zeilen <= 12 and (a.get("tests") or {}).get("ok") and not any(x["risiko"] == "hoch" for x in tm["risiko"]):
+        tm["pruefer"] = "übersprungen (sehr kleine Änderung, Tests grün, kein hohes Risiko)"
+        return None
+    tm["rolle"] = "Prüfer"
+    _code_auftrag_save(a)
+    bg_note("KI-Team: der Prüfer liest die Änderungen")
+    riskant = [x["datei"] for x in tm["risiko"] if x["risiko"] == "hoch"]
+    try:
+        r = await _code_ki([{"role": "system", "content": _TEAM_PRUEFER},
+                            {"role": "user", "content": f"Ziel: {a['ziel'][:2500]}\n" + (f"Besonders genau ansehen (hohes Risiko): {', '.join(riskant)}\n" if riskant else "")
+                             + f"\nDiff:\n```diff\n{d['diff'][:24000]}\n```"}], 1200, 0.1, 300, json_mode=True)
+        m = _agent_json(str(r.get("text") or "")).get("maengel")
+    except (CodeStopp, CodeBezahlFrage):
+        raise
+    except Exception as exc:  # noqa: BLE001
+        tm["pruefer"] = f"ging nicht: {str(exc)[:150]}"
+        return None
+    if not isinstance(m, list):
+        tm["pruefer"] = "Antwort war nicht lesbar, bitte selbst ansehen"
+        return None
+    ernst = [x for x in m if isinstance(x, dict) and x.get("was") and _pc_norm(str(x.get("schwere") or "mittel")) != "niedrig"][:4]
+    tm["pruefer"] = f"{len(ernst)} Mängel gefunden, gehen zurück an den Entwickler" if ernst else "keine Mängel gefunden"
+    if not ernst:
+        return None
+    return {"titel": "Nachbessern nach der Prüfung", "status": "offen", "en": "fix issues found in code review", "fertig_wenn": "Mängel behoben, Tests grün",
+            "auftrag": "Der Prüfer hat diese Punkte gefunden. Prüf jeden im Code: stimmt er, beheb ihn; stimmt er nicht, lass es und sag das in der Zusammenfassung.\n"
+                       + "\n".join(f"- {x.get('datei') or '?'}: {str(x['was'])[:400]}" for x in ernst),
+            "dateien": list(dict.fromkeys(str(x["datei"]) for x in ernst if x.get("datei")))[:6]}
+
+
+async def _team_lauf(n: str, a: dict, run: dict, sysmsg: str, erst: str, grenze: int, lauf) -> None:
+    tm = a.get("team") or {}
+    if not tm.get("pakete"):
+        a["team"] = tm = {"pakete": [], "rolle": "Architekt"}
+        _code_auftrag_save(a)
+        bg_note("KI-Team: der Architekt zerlegt die Aufgabe")
+        tm["pakete"] = await _team_planen(n, a, erst)
+        await _team_ruflo_start(tm)
+    pakete, zusatz = tm["pakete"], str(a.get("fortsetzung") or "")
+    gesamt: dict = {"offen": [], "unsicher": []}
+    i = 0
+    while i < len(pakete):
+        p = pakete[i]
+        if p["status"] != "fertig":
+            if run.get("stop"):
+                raise CodeStopp("gestoppt")
+            a["plan"] = [x["titel"] for x in pakete]
+            a["status"], a["nachpruefung"], p["status"], tm["rolle"] = "laeuft", 0, "laeuft", "Entwickler"
+            _code_auftrag_save(a)
+            bg_note(f"KI-Team: Paket {i + 1} von {len(pakete)}: {p['titel'][:80]}")
+            fertige = [f"{x['titel']}: {x.get('ergebnis', '')[:200]}" for x in pakete[:i] if x["status"] == "fertig"]
+            dateien = p["dateien"] or [r[0] for r in await asyncio.to_thread(_code_relevant, n, p["auftrag"], 5)]
+            text = (f"Gesamtziel (nur zur Einordnung): {a['ziel'][:1200]}\n\nDEIN PAKET ({i + 1} von {len(pakete)}): {p['titel']}\n{p['auftrag']}"
+                    + (f"\nFertig, wenn: {p['fertig_wenn']}" if p.get("fertig_wenn") else "")
+                    + ("\nWahrscheinliche Dateien (erst ansehen): " + ", ".join(dateien) if dateien else "")
+                    + ("\nSchon erledigt:\n- " + "\n- ".join(fertige) if fertige else "")
+                    + (f"\nDer Nutzer sagt dazu: {zusatz}" if zusatz else "")
+                    + "\n\nMach nur dieses Paket. Kein plan nötig: Stelle suchen, lesen, ändern, testen, dann fertig.")
+            zusatz = ""
+            schritte = max(10, int(grenze * (1.0 if p.get("stufe") == "schwer" or p.get("_klasse") == "opus" else 0.7)))
+            kopf = [{"role": "system", "content": sysmsg}, {"role": "user", "content": text}]
+            await lauf(kopf, schritte)
+            if a["status"] == "grenze" and _code_bezahl_auto(a, f"Paket „{p['titel'][:60]}“ lokal nicht geschafft"):
+                a["status"] = "laeuft"
+                await lauf(kopf, schritte)
+            if a["status"] != "fertig":
+                p["status"] = "offen"
+                if a["status"] == "grenze":
+                    await _team_ruflo_paket_ende(p, False)
+                return
+            p["status"], p["ergebnis"] = "fertig", a.get("zusammenfassung") or ""
+            await _team_ruflo_paket_ende(p, True)
+            for k in gesamt:
+                gesamt[k] += a.get(k) or []
+        i += 1
+        if i == len(pakete) and not tm.get("geprueft"):
+            tm["geprueft"] = True
+            nach = await _team_pruefen(n, a, tm)
+            if nach:
+                await _team_ruflo_paket(tm, nach)
+                pakete.append(nach)
+    a["status"], tm["rolle"] = "fertig", ""
+    a["plan"] = [x["titel"] for x in pakete]
+    a["zusammenfassung"] = "\n".join((f"{j + 1}. " if len(pakete) > 1 else "") + (x.get("ergebnis") or x["titel"]) for j, x in enumerate(pakete))[:1500]
+    a["offen"], a["unsicher"] = gesamt["offen"][:10], gesamt["unsicher"][:10]
+    if tm.get("ruflo"):
+        for g in tm["ruflo"]["agenten"].values():
+            await _rf("agent_terminate", {"agentId": g})
+        await _rf("swarm_shutdown", {"swarmId": tm["ruflo"]["swarm"]})
+
+
+# ---------------- Programmier-Test: Was kann das lokale Modell auf DIESEM Server? ----------------
+_CMT_SYS = ("Du bist ein Programmier-Agent. Antworte IMMER mit genau EINEM JSON-Objekt, sonst nichts.\nWerkzeuge: "
+            'schreiben {"werkzeug": "schreiben", "args": {"pfad": "…", "inhalt": "ganze Datei"}}, '
+            'aendern {"werkzeug": "aendern", "args": {"pfad": "…", "alt": "genauer alter Text, kommt genau einmal vor", "neu": "neuer Text"}}, '
+            'lesen {"werkzeug": "lesen", "args": {"pfad": "…", "von": 1, "bis": 50}}')
+_CMT_KORB = ("def summe(preise):\n    gesamt = 0\n    for p in preise:\n        gesamt += p\n    return gesamt\n\n\n"
+             "def rabatt(preise, prozent):\n    s = summe(preise)\n    return s - s * prozent\n\n\n"
+             "def versand(preise):\n    return 0 if summe(preise) > 50 else 4.9\n")
+_CODE_MODELL_AUFGABEN = (
+    ("Funktion schreiben", "Schreib die Datei dauer.py mit der Funktion minuten(text). Sie rechnet Texte wie „1h30m“, „45m“ oder „2h“ in Minuten um "
+     "(ganze Zahl). Leerer Text ergibt 0.", None,
+     "assert minuten('1h30m') == 90 and minuten('45m') == 45 and minuten('2h') == 120 and minuten('') == 0"),
+    ("Fehler beheben", f"Datei korb.py:\n```python\n{_CMT_KORB}```\nrabatt([100], 10) soll 90 ergeben (prozent ist 10 für 10 %). Beheb das mit aendern.",
+     _CMT_KORB, "assert rabatt([100], 10) == 90 and summe([1, 2]) == 3 and versand([60]) == 0"),
+    ("Sonderfälle beachten", "Schreib die Datei gruppen.py mit der Funktion gruppiere(liste, n). Sie teilt eine Liste in Teillisten der Länge n, die letzte darf "
+     "kürzer sein. Ist n kleiner als 1, wirft sie ValueError.", None,
+     "assert gruppiere([1,2,3,4,5], 2) == [[1,2],[3,4],[5]] and gruppiere([], 3) == []\ntry:\n    gruppiere([1], 0)\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError"),
+    ("Richtiges Werkzeug", "Ziel: In app/login.py die Meldung ändern. Ergebnis der Suche: app/login.py:212: return 'Falsch'. "
+     "Du hast die Datei noch nicht gesehen. Sieh dir zuerst die Stelle an.", None, ""))
+
+
+def _cmt_harmlos(code: str) -> bool:
+    """Test-Code der KI wird ausgeführt: nur reine Rechen-Funktionen zulassen."""
+    import ast
+    try:
+        baum = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return False
+    for k in ast.walk(baum):
+        if isinstance(k, (ast.Import, ast.ImportFrom)):
+            namen = [x.name for x in k.names] if isinstance(k, ast.Import) else [k.module or ""]
+            if any(x not in ("re", "math", "typing", "__future__") for x in namen):
+                return False
+        if isinstance(k, ast.Name) and k.id in ("open", "exec", "eval", "compile", "globals", "vars", "getattr", "setattr", "input", "breakpoint", "__import__", "__builtins__"):
+            return False
+        if isinstance(k, ast.Attribute) and k.attr.startswith("_"):
+            return False
+    return True
+
+
+async def _cmt_pruefen(d: dict, vorher: str | None, probe: str) -> bool:
+    w, args = _pc_norm(str(d.get("werkzeug") or "")), d.get("args") if isinstance(d.get("args"), dict) else {}
+    if not probe:
+        return w == "lesen" and str(args.get("pfad") or "").endswith("app/login.py")
+    if w == "aendern" and vorher is not None:
+        alt = str(args.get("alt") or "")
+        if not alt or vorher.count(alt) != 1:
+            return False
+        code = vorher.replace(alt, str(args.get("neu") or ""))
+    elif w == "schreiben":
+        code = str(args.get("inhalt") or "")
+    else:
+        return False
+    if not _cmt_harmlos(code):
+        return False
+    with _tempfile.TemporaryDirectory(prefix="jarvis-cmt-") as t:
+        p = await asyncio.create_subprocess_exec(_sys.executable, "-I", "-c", code + "\n\n" + probe, cwd=t, env={"PATH": "/usr/bin:/bin"},
+                                                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        try:
+            return await asyncio.wait_for(p.wait(), 10) == 0
+        except asyncio.TimeoutError:
+            p.kill()
+            await p.wait()
+            return False
+
+
+async def code_modell_test(modell: str = "") -> dict:
+    """Vier kleine echte Aufgaben, Ergebnis wird ausgeführt und nachgerechnet. Merkt Punkte und Tempo je Modell."""
+    m = modell or code_modell()
+    erg, zeit, tps, lese = [], [], [], []
+    for name, aufgabe, vorher, probe in _CODE_MODELL_AUFGABEN:
+        r = await _code_lokal([{"role": "system", "content": _CMT_SYS}, {"role": "user", "content": aufgabe}], 700, 0.0, True, m)
+        if r.get("error"):
+            raise RuntimeError(f"{m}: {r['error']}")
+        erg.append({"name": name, "ok": await _cmt_pruefen(_agent_json(r["text"]), vorher, probe)})
+        zeit.append(r["sek"])
+        tps.append(r["tps"])
+        lese.append(r["lese_tps"])
+    x = {"punkte": sum(e["ok"] for e in erg), "von": len(erg), "aufgaben": erg, "tps": round(max(tps), 1), "lese_tps": round(max(lese), 1), "t": int(time.time())}
+    # Grobe Schätzung je Agenten-Schritt: rund 2000 neue Token lesen, 250 schreiben
+    x["schritt_s"] = round((2000 / x["lese_tps"] if x["lese_tps"] else 0) + (250 / x["tps"] if x["tps"] else 0)) or round(sum(zeit) / len(zeit))
+    alle = _kv_get("code_modell_test", {}) or {}
+    alle[m] = x
+    _kv_set("code_modell_test", alle)
+    return {"modell": m, **x}
+
+
+def _cmt_text(m: str, x: dict) -> str:
+    fehlt = [e["name"] for e in x["aufgaben"] if not e["ok"]]
+    s = f"{_ai_local_title(m)} löst {x['punkte']} von {x['von']} Programmier-Aufgaben" + (f" (nicht: {', '.join(fehlt)})" if fehlt else "")
+    return s + f", schreibt {_kia_zahl(x['tps'])} Wörter/s und braucht grob {_dauer_kurz(x['schritt_s'])} je Schritt. Ein kleiner Auftrag (etwa 12 Schritte) dauert also rund {_dauer_kurz(x['schritt_s'] * 12)}."
+
+
+def _dauer_kurz(s: float) -> str:
+    return f"{max(1, round(s))} Sekunden" if s < 90 else f"{round(s / 60)} Minuten" if s < 5400 else f"{_kia_zahl(round(s / 3600, 1))} Stunden"
+
+
+async def _cmt_alle(hoechstens: int = 4) -> str:
+    """Die stärksten geladenen Modelle testen, bestes Ergebnis als Satz."""
+    await _ollama_installed_refresh(0)
+    fehler = ""
+    for m in sorted(_code_modelle(), key=lambda n: _code_modell_rang(n)[2], reverse=True)[:hoechstens]:
+        bg_note(f"Programmier-Test: {_ai_local_title(m)}")
+        try:
+            await code_modell_test(m)
+        except CodeStopp:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            fehler = str(exc)[:200]
+            print(f"[Code] Programmier-Test {m}: {exc}", flush=True)
+        if m != LOCAL_MODEL:
+            await _mdl_ollama("generate", {"model": m, "keep_alive": 0})  # wieder aus dem RAM
+    b = code_modell()
+    x = (_kv_get("code_modell_test", {}) or {}).get(b)
+    if not x:
+        raise RuntimeError("Der Programmier-Test ging nicht: " + (fehler or "kein lokales Modell bereit"))
+    return "Programmiert wird jetzt mit: " + _cmt_text(b, x)
+
+
+_CODE_MODELL_KANDIDATEN = ("qwen3-coder:30b", "qwen3.5:9b")  # nur wenn das Vorhandene die Aufgaben nicht schafft
+
+
+async def _codemodell_auto() -> None:
+    """Einmal von selbst: vorhandene Modelle testen. Reicht keines, ein passendes Programmier-Modell laden (nur wenn RAM und Platte
+    es hergeben) und mittesten. Ergebnis als Push. Aus: JARVIS_CODEMODELL_AUTO=0."""
+    if os.environ.get("JARVIS_CODEMODELL_AUTO", "1") == "0" or _kv_get("codemodell_auto", None) or code_cfg()["ki"] == "auto":
+        return
+    for _ in range(60):  # andere Modell-Arbeit (Laden, Umstellen) erst fertig werden lassen
+        if not _mdl_lock.locked() and not _code_runs:
+            break
+        await asyncio.sleep(120)
+    else:
+        return
+    text = await _cmt_alle()
+    best = code_modell()
+    x = (_kv_get("code_modell_test", {}) or {}).get(best) or {}
+    if x.get("punkte", 0) < x.get("von", 1):
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
+            for k in _CODE_MODELL_KANDIDATEN:
+                if k in _ollama_inst["names"] or _code_modell_rang(k)[2] <= _code_modell_rang(best)[2]:
+                    continue
+                rem = await _mdl_remote(c, k)
+                if not rem or rem.get("fehler") or not _mdl_fit(rem["size"] + 15_000_000_000)[0]:  # 15 GB Reserve
+                    continue
+                async with _mdl_lock:
+                    _mdl.update(state="läuft", art="", ziel=k, step=f"{k} laden (Programmier-Modell)", pct=None, t=time.time())
+                    try:
+                        await _mdl_pull(k)
+                    finally:
+                        _mdl.update(state="", step="", pct=None)
+                await _ollama_installed_refresh(0)
+                await code_modell_test(k)
+                best = code_modell()
+                text = "Programmiert wird jetzt mit: " + _cmt_text(best, _kv_get("code_modell_test", {})[best])
+                break
+    _kv_set("codemodell_auto", {"t": int(time.time()), "ergebnis": text})
+    push_app(text, title="Jarvis Programmieren", kind="code", url="/j/code/fenster")
+    fact_add(text, kind="projekt", source="Programmieren", ref="code:modell", unique_ref=True)
+
+
+@app.on_event("startup")
+async def _ct_start() -> None:
+    if PREFS_UPSTREAM:
+        return
+    if not _kv_get("code_sparsam_neu", None):  # einmalig: „automatisch“ war nur der alte Standard, Sven will so wenig Bezahl-KI wie möglich
+        s = _kv_get("code_cfg", {}) or {}
+        if s.get("ki") == "auto":
+            s["ki"] = "sparsam"
+            _kv_set("code_cfg", s)
+        _kv_set("code_sparsam_neu", int(time.time()))
+    asyncio.create_task(_rf_waechter())
+
+    async def spaeter():
+        await asyncio.sleep(1500)
+        try:
+            await _codemodell_auto()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Code] Programmier-Modell einrichten: {exc}", flush=True)
+    if not IS_PC:
+        asyncio.create_task(spaeter())
+
+
+# ---------------- Stand, Werkzeug, Sprache ----------------
+def code_team_stand() -> dict:
+    m = "" if IS_PC else code_modell()
+    t = _kv_get("code_modell_test", {}) or {}
+    return {"modell": m, "modell_titel": _ai_local_title(m) if m else "", "test": t.get(m) or {}, "test_text": _cmt_text(m, t[m]) if t.get(m) else "",
+            "modelle": [] if IS_PC else [{"name": n, "titel": _ai_local_title(n), "punkte": f"{t[n]['punkte']}/{t[n]['von']}" if t.get(n) else ""} for n in _code_modelle()],
+            "zahl": _kv_get("code_ki_zahl", {}) or {}, "bezahl_kis": [_PROV_NAMES.get(c["provider"], c["provider"]) for c in _code_bezahl_kis()],
+            "ruflo": {"bereit": _rf_bereit(), "laeuft": RUFLO.laeuft(), "version": _rf_version(), "fehler": RUFLO.err}}
+
+
+def _rf_version() -> str:
+    try:
+        return (RUFLO_DIR / "version").read_text("utf-8").strip()
+    except OSError:
+        return ""
+
+
+def code_team_text() -> str:
+    c, s = code_cfg(), code_team_stand()
+    z = s["zahl"]
+    alles = sum(z.values())
+    out = f"Programmiert wird {_CODE_KI_NAME[c['ki']]}, mit {s['modell_titel'] or 'keinem lokalen Modell'}. "
+    out += s["test_text"] + " " if s["test_text"] else "Den Programmier-Test habe ich mit diesem Modell noch nicht gemacht. "
+    if alles:
+        out += f"Bisher {z.get('lokal', 0)} von {alles} Antworten lokal und kostenlos, {z.get('bezahlt', 0)} von einer Bezahl-KI. "
+    out += f"KI-Team {'an' if c['team'] else 'aus'}, Ruflo " + ("bereit" if s["ruflo"]["bereit"] else "nicht installiert (Aufträge laufen trotzdem)") + "."
+    x = next((y for y in reversed(_code_auftraege()) if y.get("team")), None)
+    if x and x.get("status") == "laeuft":
+        pk = x["team"].get("pakete") or []
+        out += f" Gerade läuft „{(x.get('name') or x['ziel'])[:60]}“: {x['team'].get('rolle') or 'Team'} arbeitet, {sum(p['status'] == 'fertig' for p in pk)} von {len(pk)} Paketen fertig."
+    return out
+
+
+def _cmt_start() -> str:
+    _bg_spawn("Programmier-Test der lokalen Modelle", lambda: _cmt_melden())
+    return "Ich teste jetzt, wie gut die lokalen Modelle programmieren. Das dauert je nach Server einige Minuten, das Ergebnis kommt als Push."
+
+
+async def _cmt_melden() -> dict:
+    try:
+        t = await _cmt_alle()
+        push_app(t, title="Jarvis Programmieren", kind="code", url="/j/code/fenster")
+        return {"meldung": t}
+    except Exception as exc:  # noqa: BLE001
+        t = str(exc)[:300]
+        push_app(t, title="Jarvis Programmieren", kind="code", level="warn", url="/j/code/fenster")
+        return {"fehler": t}
+
+
+def _code_bezahl_offen() -> dict | None:
+    return next((x for x in reversed(_code_auftraege()) if x.get("status") == "frage" and x.get("bezahl_frage")), None)
+
+
+async def code_team_aktion(a: dict) -> dict:
+    akt = _pc_norm(str(a.get("aktion") or "status"))
+    if akt.startswith(("start", "neu", "auftrag")):
+        r = await code_auftrag_start_async(str(a.get("ziel") or ""), str(a.get("projekt") or ""), team=True)
+        return {"ok": True, "id": r["id"], "meldung": f"Das KI-Team arbeitet jetzt im Projekt {r['projekt']}. Du siehst den Fortschritt im Fenster Programmieren, am Ende kommt ein Push."}
+    if akt.startswith("test"):
+        return {"ok": True, "meldung": _cmt_start()}
+    if akt.startswith("einst"):
+        an = lambda v: None if v in (None, "") else v if isinstance(v, bool) else _pc_norm(str(v)) in ("an", "ein", "ja", "true", "1")  # noqa: E731
+        m = a.get("modell")
+        if m:
+            await _ollama_installed_refresh(0)
+            m = "" if _pc_norm(str(m)) in ("auto", "automatisch") else _mdl_alias(str(m))
+            if m and m not in _code_modelle():
+                return {"fehler": f"{m} ist nicht geladen. Geladen sind: {', '.join(_code_modelle())}"}
+        c = code_cfg_set(ki=a.get("ki") or None, bezahl=a.get("bezahl") or None, team=an(a.get("team")), gratis_online=an(a.get("gratis_online")), codemodell=m)
+        return {"ok": True, "meldung": code_team_text(), "einstellungen": c}
+    if akt.startswith("bezahl"):
+        x = _code_auftrag_get(str(a.get("id") or "")) if a.get("id") else _code_bezahl_offen()
+        if not x or not x.get("bezahl_frage"):
+            return {"fehler": "Gerade wartet kein Auftrag auf diese Antwort."}
+        ja = an_ja(a.get("antwort"))
+        code_auftrag_fortsetzen(x["id"], "ja" if ja else "nein")
+        return {"ok": True, "meldung": "Gut, für diesen Auftrag nehme ich die Bezahl-KI." if ja else "Gut, ich mache kostenlos mit dem lokalen Modell weiter."}
+    if akt.startswith("ruflo"):
+        args = a.get("args")
+        if isinstance(args, str):
+            args = _json.loads(args or "{}")
+        w = str(a.get("werkzeug") or "system_status")
+        return {"ok": True, "werkzeug": w, "ergebnis": _json.dumps(await ruflo(w, args), ensure_ascii=False)[:8000]}
+    return {"ok": True, "meldung": code_team_text(), "stand": code_team_stand()}
+
+
+def an_ja(v) -> bool:
+    return v is True or (_R_CT_JA.search(str(v or "")) is not None and not _R_CT_NEIN.search(str(v or "")))
+
+
+@_tool("code_team", "Programmieren mit KI-Team (Ruflo) und möglichst ohne Bezahl-KI. aktion status (welches Modell programmiert, was es kann, Kosten, Team)"
+       "|start (ziel: Programmier-Auftrag vom KI-Team: Architekt, Entwickler, Tester, Prüfer)|test (kann das lokale Modell programmieren? misst Können und Tempo)"
+       "|einstellen (ki sparsam|lokal|auto, bezahl fragen|nie|erlaubt, team an|aus, gratis_online an|aus, modell = Name oder auto)"
+       "|bezahl (antwort ja|nein: Antwort auf die Rückfrage, ob ein Auftrag eine Bezahl-KI nehmen darf)"
+       "|ruflo (werkzeug + args als JSON: " + ", ".join(_RF_ERLAUBT) + ").",
+       {"aktion": ("text", True, "status|start|test|einstellen|bezahl|ruflo"), "ziel": ("text", False, "start: was programmiert werden soll"),
+        "projekt": ("text", False, "Projekt (leer = aktives)"), "ki": ("text", False, "sparsam|lokal|auto"), "bezahl": ("text", False, "fragen|nie|erlaubt"),
+        "team": ("text", False, "an|aus"), "gratis_online": ("text", False, "an|aus (kostenlose Internet-KI von OpenRouter, Code verlässt den Server)"),
+        "modell": ("text", False, "lokales Modell oder auto"), "antwort": ("text", False, "ja|nein"), "werkzeug": ("text", False, "Ruflo-Werkzeug"),
+        "args": ("text", False, "JSON für das Ruflo-Werkzeug")}, "kritisch", group="Programmieren")
+async def _t_code_team(a, ctx):
+    try:
+        r = await code_team_aktion(a)
+        r.pop("stand", None)
+        return r
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:400]}
+
+
+# Rückfrage nur, wenn es Geld kosten oder Code ins Internet schicken kann
+_CT_HEIKEL = lambda a: (_pc_norm(str(a.get("aktion") or "")).startswith("einst") and (a.get("ki") == "auto" or a.get("bezahl") == "erlaubt" or an_ja(a.get("gratis_online")) or _pc_norm(str(a.get("gratis_online") or "")) in ("an", "ein"))) \
+    or (_pc_norm(str(a.get("aktion") or "")).startswith("bezahl") and an_ja(a.get("antwort")))  # noqa: E731
+TOOLS["code_team"]["lesen_wenn"] = lambda a: not _CT_HEIKEL(a)
+TOOLS["code_team"]["ask"] = lambda a: ("Für diesen Programmier-Auftrag die Bezahl-KI nehmen (kostet Geld)" if _pc_norm(str(a.get("aktion") or "")).startswith("bezahl")
+                                       else "Programmier-KI umstellen, sodass Code ins Internet gehen oder Geld kosten kann")
+
+_R_CT_STAND = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:wom?it|mit\s+welche[mr]\s+(?:modell|ki)|welche[s]?\s+(?:modell|ki))\s+programmier\w*(?:\s+(?:du|jarvis|gerade|jetzt))*|"
+                          r"(?:was|wie)\s+(?:macht|ist|läuft|arbeitet)\s+(?:das\s+|dein\s+)?(?:ki-?team|ruflo)(?:\s+gerade)?|(?:ruflo|ki-?team)[\s-]*(?:status|stand))\s*[?.!]*\s*$", _re.I)
+_R_CT_TEST = _re.compile(r"\b(?:test\w*|prüf\w*|pruef\w*|miss)\s+(?:mal\s+)?(?:das|die|dein\w*|mein\w*)\s+(?:lokalen?\s+)?(?:programmier|code)-?\s?(?:modell\w*|ki)\b", _re.I)
+_R_CT_LOS = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:lass|starte|nimm|setz)\s+(?:das\s+|ein\s+|dein\s+)?(?:ki-?team|ruflo)\s+(?:an\s+|auf\s+|für\s+|mit\s+|folgendes\s*:?\s*)?(.{8,})$", _re.I | _re.S)
+_R_CT_NIE = _re.compile(r"\bprogrammier\w*\b.{0,40}\b(?:nur\s+(?:noch\s+)?(?:lokal|kostenlos)|ohne\s+bezahl\w*|nie\w*\s+(?:mit\s+)?(?:einer\s+)?bezahl\w*)", _re.I)
+_R_CT_SPAR = _re.compile(r"\bprogrammier\w*\b.{0,30}\b(?:sparsam|so\s+billig\s+wie\s+möglich)\b", _re.I)
+_ct_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - KI-Team und sparsames Programmieren per Sprache
+    t = (text or "").strip()
+    if PREFS_UPSTREAM or _listen_active(dev) or len(t) > 1500:
+        return await _ct_prev_phase2(text, dev)
+    try:
+        s = ""
+        if len(t) < 90 and not _pending.get(dev) and _re.search(r"\b(?:bezahl\w*|lokal\s+weiter|kostenlos\s+weiter)", t, _re.I) and _code_bezahl_offen():
+            s = (await code_team_aktion({"aktion": "bezahl", "antwort": t})).get("meldung", "")
+        elif _R_CT_STAND.match(t):
+            s = code_team_text()
+        elif len(t) < 120 and _R_CT_TEST.search(t):
+            s = _cmt_start()
+        elif len(t) < 120 and not t.endswith("?") and _R_CT_NIE.search(t):
+            code_cfg_set(ki="sparsam", bezahl="nie")
+            s = "Gemerkt: Programmiert wird nur noch kostenlos, ohne Bezahl-KI. Kommt das lokale Modell nicht weiter, sage ich dir das."
+        elif len(t) < 120 and not t.endswith("?") and _R_CT_SPAR.search(t):
+            code_cfg_set(ki="sparsam", bezahl="fragen")
+            s = "Gemerkt: Beim Programmieren nehme ich zuerst das lokale Modell und frage dich, bevor eine Bezahl-KI Geld kostet."
+        else:
+            m = _R_CT_LOS.match(t)
+            if m:
+                s = (await code_team_aktion({"aktion": "start", "ziel": m.group(1)}))["meldung"]
+        if s:
+            return {"handled": True, "say": s, "display": s}
+    except Exception as exc:  # noqa: BLE001
+        return {"handled": True, "say": f"Das ging nicht: {str(exc)[:200]}", "display": f"Das ging nicht: {str(exc)[:300]}"}
+    return await _ct_prev_phase2(text, dev)
+
+
+@app.post("/j/code/team")
+async def j_code_team(request: Request):
+    try:
+        b = await request.json()
+        r = await code_team_aktion(b if isinstance(b, dict) else {})
+        return r if not r.get("fehler") else JSONResponse(r, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": str(exc)[:300]}, status_code=400)
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:

@@ -1,0 +1,14 @@
+{
+  "name": "jarvis-ruflo",
+  "private": true,
+  "description": "Ruflo (MIT, github.com/ruvnet/ruflo) fuer Jarvis: feste Version, grosse ungenutzte Teile durch ein leeres Paket ersetzt",
+  "dependencies": { "@claude-flow/cli": "3.88.1" },
+  "overrides": {
+    "onnxruntime-node": "file:./leer",
+    "onnxruntime-web": "file:./leer",
+    "@huggingface/transformers": "file:./leer",
+    "@xenova/transformers": "file:./leer",
+    "@anthropic-ai/claude-agent-sdk": "file:./leer",
+    "sharp": "file:./leer"
+  }
+}
