@@ -13,7 +13,7 @@ PC, Handy, Uhr und Home Assistant greifen alle auf denselben Jarvis zu.
 | Server (AMP-Instanz) | Gehirn: OpenJarvis, lokales Sprachmodell (Ollama `qwen3.5:4b`), Gedächtnis, Stimme, HUD |
 | PC (Windows/Linux) | HUD mit Spracherkennung, Mikrofon, Lautsprecher, PC-Steuerung |
 | Handy / Uhr | Android-App mit Widgets und schwebendem Kreis, Wear-OS-App |
-| Raspberry Pi (Knoten) | ohne Bildschirm, immer an: Brücke für USB, WLAN, Bluetooth, GPIO und Heimnetz. Ein ThinkKiraGAT am USB erscheint auch im [ThinkKira-Programm und in der App](docs/ANLEITUNG.md#jarvis-knoten-raspberry-pi-ohne-bildschirm) |
+| Raspberry Pi (Knoten) | ohne Bildschirm, immer an: Brücke für USB, WLAN, Bluetooth, GPIO und Heimnetz. Ein ThinkKiraGAT am USB erscheint auch im [ThinkKira-Programm und in der App](docs/ANLEITUNG.md#jarvis-knoten-raspberry-pi-ohne-bildschirm), ebenso an einem [Pi mit Home Assistant](docs/ANLEITUNG.md#jarvis-in-home-assistant) |
 | Rabbit R1 | wird per USB vollautomatisch zum Jarvis-Gerät umgeflasht ([Anleitung](docs/ANLEITUNG.md#rabbit-r1-als-jarvis-gerät)) |
 | Echo Spot (2017) | statt Alexa: per USB vollautomatisch LineageOS + Jarvis, runde Ansicht ([Anleitung](docs/ANLEITUNG.md#echo-spot-als-jarvis-gerät)) |
 

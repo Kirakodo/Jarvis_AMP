@@ -66,6 +66,8 @@ class Fake(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def _handle(self):
+        # Gesendetes immer abholen: Bleibt es ungelesen, bricht Windows die Verbindung beim Schließen ab (ReadError beim Client)
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
         gesehen.append((self.command, self.path, self.headers.get("Host")))
         if self.headers.get("Host", "").split(":")[0] not in ("localhost", "127.0.0.1"):
             return self._send(421, {"error": "misdirected"})

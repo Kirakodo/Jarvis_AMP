@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_time_interval
 
 from .api import JarvisClient, JarvisError
 from .bruecke import JarvisBridge
@@ -16,6 +18,7 @@ from .const import (
     ART_GERAET, CONF_ADRESSE, CONF_ART, CONF_BRIDGE, CONF_FINGERPRINT, CONF_JARVIS_ID, CONF_NAME, CONF_PASSWORD,
     CONF_URL, CONF_VERBINDUNG, CONF_VERIFY_SSL, DOMAIN, bridge_id,
 )
+from .thinkkira import ThinkKiraBruecke
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,6 +64,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if d.get(CONF_BRIDGE, True):
         bridge = JarvisBridge(hass, client, bridge_id(entry))
         bridge.start()
+        bridge.thinkkira = ThinkKiraBruecke(hass, bridge)
+        bridge.thinkkira.erkannt = lambda _g: _gat_erkannt(hass, bridge.thinkkira)
+        bridge.thinkkira.start()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = bridge
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_reload))
@@ -68,7 +74,47 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for e in hass.config_entries.async_entries(DOMAIN):
         if e.data.get(CONF_ART) == ART_GERAET and e.state is ConfigEntryState.SETUP_RETRY:
             hass.config_entries.async_schedule_reload(e.entry_id)
+    async def bekannte(_jetzt=None) -> None:
+        await _bekannte_anbieten(hass, client)
+
+    entry.async_create_background_task(hass, bekannte(), "jarvis_bekannte_geraete")
+    entry.async_on_unload(async_track_time_interval(hass, bekannte, timedelta(minutes=10)))
     return True
+
+
+async def _bekannte_anbieten(hass: HomeAssistant, client: JarvisClient) -> None:
+    """ThinkKira-Geräte im WLAN, die Jarvis kennt, unter „Entdeckt“ anbieten (ergänzt die Netzsuche von Home Assistant)."""
+    try:
+        liste = (await client.get_json("/j/esp")).get("geraete") or []
+    except JarvisError as err:
+        _LOGGER.debug("Geräteliste von Jarvis nicht erreichbar: %s", err)
+        return
+    da = {e.data.get(CONF_ADRESSE) for e in hass.config_entries.async_entries(DOMAIN)}
+    for g in liste:
+        if g.get("modell") in ("m5", "sx") and g.get("adresse") and g["adresse"] not in da:
+            await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_INTEGRATION_DISCOVERY},
+                                                      data={"adresse": g["adresse"], "name": g.get("name", "")})
+
+
+def _usb_uebernehmen(hass: HomeAssistant, e: ConfigEntry, tk: ThinkKiraBruecke) -> bool:
+    """Von Hand angelegten USB-Eintrag übernehmen: fester Anschluss, Modell und richtiger Name, damit das Gerät nicht doppelt auftaucht."""
+    d = e.data
+    g = tk.am_anschluss(d.get(CONF_ADRESSE, "")) if d.get(CONF_ART) == ART_GERAET and d.get(CONF_VERBINDUNG) == "usb" else None
+    if not g:
+        return False
+    return hass.config_entries.async_update_entry(
+        e, data={**d, CONF_ADRESSE: g["port"], "typ": "thinkkira", "modell": g["modell"]},
+        title=g["name"] if "TinyUSB" in e.title or e.title.startswith("/dev/") else e.title)
+
+
+def _gat_erkannt(hass: HomeAssistant, tk: ThinkKiraBruecke) -> None:
+    ble = {f"ble-{a.lower()}" for a in tk.ble_adressen()}  # dasselbe Gerät nicht noch einmal per Bluetooth anbieten
+    for f in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+        if f["context"].get("unique_id") in ble:
+            hass.config_entries.flow.async_abort(f["flow_id"])
+    for e in hass.config_entries.async_entries(DOMAIN):
+        if _usb_uebernehmen(hass, e, tk) and e.state is ConfigEntryState.LOADED:
+            hass.config_entries.async_schedule_reload(e.entry_id)
 
 
 async def _setup_geraet(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -76,6 +122,8 @@ async def _setup_geraet(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not main or main.state is not ConfigEntryState.LOADED:
         raise ConfigEntryNotReady("Jarvis-Server ist in Home Assistant noch nicht eingerichtet")
     client: JarvisClient = main.runtime_data
+    if tk := getattr(hass.data.get(DOMAIN, {}).get(main.entry_id), "thinkkira", None):
+        _usb_uebernehmen(hass, entry, tk)
     try:
         r = await client.post_json("/j/esp", {"aktion": "speichern", "geraet": geraet_payload(entry, entry.data.get(CONF_JARVIS_ID, ""))})
     except JarvisError as err:

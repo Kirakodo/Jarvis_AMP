@@ -54,13 +54,28 @@
     "abort": {
       "already_configured": "Diese Jarvis-Adresse ist schon eingerichtet.",
       "jarvis_fehlt": "Bitte zuerst den Jarvis-Server in Home Assistant einrichten.",
-      "not_supported": "Diese Adresse wird nicht unterstützt."
+      "not_supported": "Diese Adresse wird nicht unterstützt.",
+      "usb_bruecke": "Das Gerät läuft von selbst über die ThinkKira-Brücke."
     },
     "flow_title": "{name}"
   },
   "options": {
     "step": {
       "init": {
+        "title": "Jarvis",
+        "menu_options": {
+          "thinkkira": "ThinkKira-Programm oder App koppeln",
+          "verbindung": "Verbindung zu Jarvis ändern"
+        }
+      },
+      "thinkkira": {
+        "title": "ThinkKira koppeln",
+        "description": "**Code: {code}**\n\n1. ThinkKira-Programm oder App öffnen (gleiches WLAN) → **Start** → **Nochmal suchen**.\n2. **Home Assistant** (Pi-Brücke) antippen.\n3. Code eintippen → **Koppeln**.\n\nDer Code gilt 10 Minuten und für ein Programm.\n\nAm USB erkannt: {geraete}",
+        "data": {
+          "entfernen": "Gekoppelte Programme entfernen"
+        }
+      },
+      "verbindung": {
         "title": "Jarvis-Verbindung ändern",
         "data": {
           "url": "Adresse von Jarvis",
@@ -79,6 +94,10 @@
       "invalid_auth": "Passwort falsch.",
       "cert": "Zertifikat passt nicht. Fingerabdruck aus der AMP-Konsole prüfen.",
       "bad_fingerprint": "Der Fingerabdruck muss 64 Hex-Zeichen haben."
+    },
+    "abort": {
+      "fertig": "Fertig.",
+      "bruecke_aus": "Die Brücke ist ausgeschaltet. Bitte unter „Verbindung zu Jarvis ändern“ einschalten."
     }
   },
   "entity": {

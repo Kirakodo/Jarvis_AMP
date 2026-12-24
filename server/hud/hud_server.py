@@ -44093,17 +44093,24 @@ async def _tka_knoten_geraete() -> None:
     _tka_knoten_t[0] = time.time()
 
     async def einer(kid: str) -> None:
+        ha = _esp_is_ha(kid)
         try:
-            r = await _esp_pc_only("hud", "knoten_thinkkira", {"aktion": "stand"}, 8, target=kid)
+            r = await _esp_pc_only("hud", "tk_bruecke" if ha else "knoten_thinkkira", {"aktion": "stand"}, 8, target=kid)
         except ValueError:
             return
         for g in r.get("geraete") or []:
             if not g.get("port") or g.get("modell") not in TK_MODELS:
                 continue
-            alt = next((x for x in _esp_list() if g.get("id") and x.get("chip_id") == g["id"]), None)
+            usb = [x for x in _esp_list() if x.get("verbindung") == "usb"]
+            gleich = [x for x in usb if ha and x.get("port") in (f"ha:{g['port']}", f"ha:{g.get('dev') or ''}")]  # schon in Home Assistant angelegt
+            alt = next(iter(gleich), None) or next((x for x in _esp_list() if g.get("id") and x.get("chip_id") == g["id"]), None)
             esp_upsert({**({"id": alt["id"]} if alt else {}), "typ": "thinkkira", "modell": g["modell"], "name": g.get("name") or "", "verbindung": "usb",
-                        "port": f"{kid}:{g['port']}", "chip_id": g.get("id") or "", **({"version": g["version"]} if g.get("version") else {})}, from_scan=True)
-    await asyncio.gather(*(einer(k) for k in _knoten_ids()))
+                        "port": f"{'ha' if ha else kid}:{g['port']}", "bruecke": "ha" if ha else "", "chip_id": g.get("id") or "", **({"version": g["version"]} if g.get("version") else {})}, from_scan=True)
+            if gleich:  # dasselbe Gerät steckte vorher am PC: der alte USB-Eintrag wäre jetzt doppelt
+                doppelt = {x["id"] for x in usb if x["id"] != alt["id"] and (x in gleich or x.get("chip_id") == g["id"])}
+                if doppelt:
+                    _esp_store([x for x in _esp_list() if x["id"] not in doppelt])
+    await asyncio.gather(*(einer(k) for k in [*_knoten_ids(), *_esp_ha_list()[:1]]))
 
 
 def _tka_geraete() -> list[dict]:
@@ -44800,12 +44807,14 @@ def _tk_apply_info(r: dict, rr: dict) -> None:
             r["version"] = p[1] if len(p) > 1 else ""
             if len(p) > 11 and p[11] not in ("-1", ""):
                 r.setdefault("info", {})["akku"] = int(p[11]) if p[11].lstrip("-").isdigit() else p[11]
+        elif ln.startswith("m|") and ln.count("|") >= 2:  # Antwort auf "get", das GAT kennt nur diese: "m|kira|0.9.18"
+            r["typ"], r["version"] = "thinkkira", ln.split("|")[2]
     md = rr.get("geraet") or {}
     if md.get("hw"):
         hw = md["hw"].upper()
         r["hw"] = md["hw"]
         if r.get("typ") == "thinkkira" or md.get("thinkkira"):
-            r["modell"] = "m5" if "M5" in hw or "THINKNODE" in hw else "sx" if "HELTEC" in hw or "V4" in hw else "gat" if "GAT" in hw or "NRF" in hw else r.get("modell", "")
+            r["modell"] = "m5" if "M5" in hw or "THINKNODE" in hw else "sx" if "HELTEC" in hw or "V4" in hw else "gat" if "GAT" in hw or "NRF" in hw or "RAK4631" in hw else r.get("modell", "")
     if md.get("name"):
         r["name"] = r.get("name") if r.get("name") and not r["name"].startswith(("Meshtastic", "ESP ")) else md["name"]
     if md.get("firmware") and r.get("typ") != "thinkkira":
@@ -46317,14 +46326,23 @@ async def _esp_ha_do(ha: str, action: str, args: dict, timeout: float = 30.0) ->
         link = {"verbindung": v, "ble": str(args.get("ble") or (args.get("adresse") if v == "ble" else "") or ""), "port": str(args.get("port") or "")}
         if action == "tk_raw":
             return await _ph(ha, "tk_raw", {**link, "senden_b64": list(args.get("senden_b64") or []), "warten_ms": args.get("warten_ms") or 1000,
-                                            "zu": bool(args.get("zu"))}, 45)
+                                            "kunde": str(args.get("kunde") or ""), "zu": bool(args.get("zu"))}, 45)
         if action == "tk_cmd":
             cmds = [str(c)[:200] for c in (args.get("befehle") or ([args["befehl"]] if args.get("befehl") else [])) if str(c).strip()]
             return await asyncio.wait_for(_ph_tk_cmd(ha, link, cmds, max(1.0, min(30.0, float(args.get("warten") or 3)))), timeout + 60)
         return await asyncio.wait_for(_ph_tk_cfg(ha, {**args, "_link": link}), timeout + 90)
+    if action == "esp_job":
+        return await _ph(ha, "tk_bruecke", {"aktion": "job", "job": str(args.get("job") or "")}, timeout)
+    if action == "esp_usb_flash" and args.get("modell") == "gat" and not args.get("datei") and not args.get("loeschen"):
+        # GAT: Home Assistant spielt die DFU-Datei desselben Releases über das Kabel auf (thinkkira.py), ohne Update-Laufwerk
+        tm = _re.match(rf"^https://github\.com/{_re.escape(TK_MODELS['gat']['repo'])}/releases/download/(v[0-9][0-9A-Za-z.-]*)/", str(args.get("url") or ""))
+        if tm:
+            r = await _ph(ha, "tk_bruecke", {"aktion": "update", "port": str(args.get("port") or ""), "tag": tm.group(1),
+                                             "chip_id": str(args.get("chip_id") or "")}, timeout)
+            return _esp_job_merken(r, "ha:" + str(args.get("port") or ""))
     if action.startswith("esp_usb"):
-        raise ValueError("Firmware per USB aufspielen, sichern oder auslesen geht am Home-Assistant-Rechner nicht. "
-                         "Bitte das Gerät dafür an den PC (Jarvis-HUD offen) oder an einen Jarvis-Knoten stecken.")
+        raise ValueError("Am Home-Assistant-Rechner geht per USB nur das normale Update des ThinkKira GAT. Zum Sichern, Löschen, Auslesen oder "
+                         "für eigene Dateien das Gerät an den PC (Jarvis-HUD offen) oder an einen Jarvis-Knoten stecken.")
     if v != "wlan":
         raise ValueError("Das geht über Home Assistant nur per WLAN, Bluetooth oder USB-Befehle.")
     return await asyncio.wait_for(_esp_phone_do(ha, action, args), timeout + 60)
@@ -72017,6 +72035,9 @@ async def _t_knoten_befehl(a, ctx):
 @_tool("knoten_thinkkira_code", "Code zeigen, mit dem das ThinkKira-Programm (PC) oder die ThinkKira-App (Handy) sich einmal mit der Pi-Brücke koppelt",
        {"knoten": _KN_ARG}, "normal", group=_KNG)
 async def _t_knoten_tk_code(a, ctx):
+    if not _knoten_ids() and (has := _esp_ha_list()):  # Pi mit Home Assistant: die Jarvis-Integration ist die Brücke
+        r = await _ph(has[0], "tk_bruecke", {"aktion": "code"}, 30)
+        return {"meldung": f"Der Code für die ThinkKira-Brücke „Home Assistant“ ist {' '.join(r['code'])}. Er gilt 10 Minuten."}
     x, r = await knoten_call(a.get("knoten") or "", "knoten_thinkkira", {"aktion": "code"}, 30)
     return {"meldung": f"Der Code für die ThinkKira-Brücke „{x['name']}“ ist {' '.join(r['code'])}. Er gilt 10 Minuten."}
 

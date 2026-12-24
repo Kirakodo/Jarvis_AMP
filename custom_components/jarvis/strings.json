@@ -54,13 +54,28 @@
     "abort": {
       "already_configured": "This Jarvis address is already set up.",
       "jarvis_fehlt": "Please set up the Jarvis server in Home Assistant first.",
-      "not_supported": "This address is not supported."
+      "not_supported": "This address is not supported.",
+      "usb_bruecke": "The device is handled by the ThinkKira bridge."
     },
     "flow_title": "{name}"
   },
   "options": {
     "step": {
       "init": {
+        "title": "Jarvis",
+        "menu_options": {
+          "thinkkira": "Pair ThinkKira program or app",
+          "verbindung": "Change Jarvis connection"
+        }
+      },
+      "thinkkira": {
+        "title": "Pair ThinkKira",
+        "description": "**Code: {code}**\n\n1. Open the ThinkKira program or app (same WiFi) → **Start** → search again.\n2. Tap **Home Assistant** (Pi bridge).\n3. Enter the code and pair.\n\nThe code is valid for 10 minutes and one program.\n\nFound on USB: {geraete}",
+        "data": {
+          "entfernen": "Remove paired programs"
+        }
+      },
+      "verbindung": {
         "title": "Change Jarvis connection",
         "data": {
           "url": "Jarvis address",
@@ -79,6 +94,10 @@
       "invalid_auth": "Wrong password.",
       "cert": "Certificate does not match the fingerprint.",
       "bad_fingerprint": "The fingerprint must be 64 hex characters."
+    },
+    "abort": {
+      "fertig": "Done.",
+      "bruecke_aus": "The bridge is turned off. Please turn it on in the connection settings."
     }
   },
   "entity": {

@@ -103,6 +103,13 @@ async def fake_pc_call(dev, action, args, timeout=25.0, target=""):
                     "netze": [{"name": "eth0", "ip": "192.168.1.5", "netz": "192.168.1.0/24", "hotspot": False}]}
         if action == "lan_http":
             return {"antworten": [{"status": 0, "fehler": "zu"} for _ in args["anfragen"]]}
+        if action == "tk_bruecke":
+            if args["aktion"] == "update":
+                return {"job": "a1"}
+            if args["aktion"] == "job":
+                return {"id": "a1", "fertig": True, "ok": True, "prozent": 100, "meldung": "Fertig", "log": "x"}
+            return {"geraete": [{"id": "ab12" * 8, "modell": "gat", "name": "GAT Küche", "kurz": "GAT", "version": "0.9.17",
+                                 "port": "/dev/serial/by-id/usb-GAT", "dev": "/dev/ttyACM0"}], "code": "123456", "kunden": []}
         return {"fehler": "unbekannt " + action}
     if action == "esp_usb_list":
         return {"ports": [{"port": "COM5", "beschreibung": "CP210x"}]}
@@ -197,6 +204,36 @@ with TestClient(h.app) as cl:
         check(False, "ohne Brücke müsste es eine Meldung geben")
     except ValueError as exc:
         check("Home Assistant" in str(exc), f"Meldung nennt Home Assistant als Weg ({str(exc)[:80]}…)")
+
+    # ---- GAT am USB von Home Assistant im ThinkKira-Programm von Jarvis ----
+    cl.get("/j/poll", params={"since": 0, "mode": "ha", "art": "ha", "name": "Home Assistant"}, headers=hd)  # nach 20 s Stille gälte die Brücke als weg
+    alt = cl.post("/j/esp", json={"aktion": "speichern", "geraet": {"name": "ThinkKira GAT562", "verbindung": "usb", "port": "ha:/dev/ttyACM0",
+                                                                     "bruecke": "ha", "typ": "thinkkira"}}).json()["id"]
+    h.esp_upsert({"name": "GAT am PC", "verbindung": "usb", "port": "COM5", "modell": "gat", "chip_id": "ab12" * 8})
+    h._tka_knoten_t[0] = 0
+    g = [x for x in cl.get("/j/tk/app/api/geraete").json()["geraete"] if x["weg"] == "usb"]
+    check(len(g) == 1 and g[0]["id"] == alt and g[0]["version"] == "0.9.17", f"vorhandener Eintrag übernommen, nicht doppelt ({g})")
+    x = h._esp_find(alt)
+    check(x["port"] == "ha:/dev/serial/by-id/usb-GAT" and x["modell"] == "gat" and x["chip_id"] == "ab12" * 8, "Anschluss, Modell und Chip-Nummer eingetragen")
+
+    async def neueste(*_a, **_k):
+        return "v0.9.18"
+    h.tk_latest_tag = neueste
+    r = cl.post(f"/j/tk/app/api/g/{alt}/update", json={}).json()
+    u = next((a for t, n, a in calls if n == "tk_bruecke" and a["aktion"] == "update"), {})
+    check(r.get("job") == "a1" and u.get("tag") == "v0.9.18" and u.get("chip_id") == "ab12" * 8, f"Update über Home Assistant ({r}, {u})")
+    r = cl.get("/j/tk/app/api/job/a1").json()
+    check(r["fertig"] and r["ok"] and calls[-1][0] == HA, f"Fortschritt aus Home Assistant ({r})")
+    try:
+        asyncio.run(h._esp_ha_do(HA, "esp_usb_flash", {"verbindung": "usb", "port": "/dev/ttyACM0", "modell": "gat", "datei": "x.uf2"}))
+        check(False, "eigene Datei")
+    except ValueError as exc:
+        check("an den PC" in str(exc), "eigene Datei geht über Home Assistant nicht, mit Hinweis")
+    info = {"name": "GAT"}
+    h._tk_apply_info(info, {"antworten": ["m|kira|0.9.18"], "geraet": {"hw": "RAK4631", "firmware": "2.8.3.2f2e934"}})
+    check(info.get("version") == "0.9.18" and info.get("modell") == "gat", f"GAT zeigt die ThinkKira-Version, nicht die von Meshtastic ({info})")
+    m = asyncio.run(h._t_knoten_tk_code({}, {}))["meldung"]
+    check("1 2 3 4 5 6" in m and "Home Assistant" in m, "Code zum Koppeln per Sprache")
 
 print("FERTIG" if not fehler else f"{len(fehler)} FEHLER")
 sys.exit(1 if fehler else 0)
