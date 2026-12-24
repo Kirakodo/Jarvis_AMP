@@ -21343,7 +21343,10 @@ const ESPDEV = (() => {
 
   /* ---------- Steuern / Befehle ---------- */
   const COLORS = [["rot", "#ff3030"], ["orange", "#ff7a00"], ["gelb", "#ffd000"], ["grün", "#20d060"], ["türkis", "#00dcc8"], ["blau", "#2060ff"], ["lila", "#a000ff"], ["pink", "#ff0078"], ["weiß", "#ffffff"], ["warmweiß", "#ffb050"]];
-  const TKCMDS = [["info", "Geräte-Infos"], ["stats", "Funk-Statistik"], ["get", "Modus"], ["upd", "Update-Stand"], ["upd|check", "Update suchen"], ["wifil", "Gemerkte WLANs"], ["ping", "Ping an Nachbarn"], ["lang|de", "Sprache Deutsch"]];
+  // Gibt es auf jedem ThinkKira-Gerät (M5, SX, GAT), „help“ nennt alle Befehle des Geräts
+  const TKCMDS = [["help", "Hilfe"], ["info", "Geräte-Infos"], ["status", "Status"], ["update", "Update suchen"], ["nodes", "Knoten"], ["funk", "Funk-Statistik"], ["suchen", "Gerät suchen"], ["mqtt", "MQTT"]];
+  // „Name<Tab>Wert“ als Spalten
+  const tkSpalten = z => { const w = Math.min(24, Math.max(0, ...z.map(l => l.indexOf("\t"))) + 2); return z.map(l => { const i = l.indexOf("\t"); return i < 0 ? l : i ? l.slice(0, i).padEnd(w) + (i >= w ? " " : "") + l.slice(i + 1) : l.slice(1); }); };
   async function renderCtl(B, x) {
     const quick = { tasmota: ["Power ON", "Power OFF", "Power TOGGLE", "Status 0", "Status 8", "Status 11"], espeasy: ["reboot"], esphome: [], esp: ["/", "/json"] };
     let extra = "";
@@ -21355,8 +21358,8 @@ const ESPDEV = (() => {
     else if (x.typ === "esphome") extra = `<div class="am-card"><h4>Schalter (über Home Assistant)</h4><div class="am-btns" id="esp-ha-sw"><span class="hint">Lade…</span></div></div>`;
     const qs = tk(x) || x.typ === "meshtastic" ? TKCMDS : (quick[x.typ] || []).map(c => [c, c]);
     const ph = { tasmota: "Tasmota-Befehl, z. B. Dimmer 40 oder Backlog Power ON; Delay 50; Power OFF", espeasy: "ESPEasy-Befehl, z. B. GPIO,12,1", wled: "WLED-JSON, z. B. {\"on\":true,\"bri\":128}",
-      esphome: "Schalter-Name + an/aus, oder switch/relais/turn_on", esp: "Pfad, z. B. /status" }[x.typ] || "ThinkKira-Befehl (Port 287), z. B. info";
-    B.innerHTML = `${pcHint()}${extra}<div class="am-card"><h4>${tk(x) || x.typ === "meshtastic" ? "ThinkKira-Befehle (Port 287)" : "Befehl"}</h4>
+      esphome: "Schalter-Name + an/aus, oder switch/relais/turn_on", esp: "Pfad, z. B. /status" }[x.typ] || "ThinkKira-Befehl, z. B. help";
+    B.innerHTML = `${pcHint()}${extra}<div class="am-card"><h4>${tk(x) || x.typ === "meshtastic" ? "ThinkKira-Konsole" : "Befehl"}</h4>
       ${qs.length ? `<div class="am-btns">${qs.map(([c, n]) => `<button class="small-btn" data-act="esp-cmd" data-c="${E(c)}">${E(n)}</button>`).join("")}</div>` : ""}
       <div class="am-con rs-term" id="esp-con" style="height:min(36vh,360px);margin-top:8px">${E((S.con[x.id] || []).join("\n")) || '<span class="hint">Antworten erscheinen hier.</span>'}</div>
       <div class="am-cin"><input type="text" id="esp-cin" placeholder="${E(ph)}" autocomplete="off" spellcheck="false"><button class="small-btn go" data-act="esp-send">Senden</button></div></div>`;
@@ -21372,7 +21375,7 @@ const ESPDEV = (() => {
     const log = S.con[x.id] = S.con[x.id] || [];
     log.push("› " + c); const box = $("#esp-con"); if (box) box.textContent = log.join("\n") + "\n…";
     const j = await post({ aktion: "befehl", id: x.id, befehl: c });
-    log.push(j.fehler ? "✗ " + j.fehler : (j.antworten && j.antworten.length ? j.antworten.join("\n") : (j.meldung || "ok")));
+    log.push(j.fehler ? "✗ " + j.fehler : (j.antworten && j.antworten.length ? tkSpalten(j.antworten).join("\n") : (j.meldung || "ok")));
     if (log.length > 200) log.splice(0, log.length - 200);
     const b2 = $("#esp-con"); if (b2) { b2.textContent = log.join("\n"); b2.scrollTop = b2.scrollHeight; }
     if (j.fehler) sfx("error");

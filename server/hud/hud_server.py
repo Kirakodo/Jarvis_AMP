@@ -45437,6 +45437,35 @@ def _esp_usb_backup(args: dict) -> dict:
 
 # ---------- ThinkKira/Meshtastic: Befehle (Port 287) und Einstellungen per WLAN, USB oder Bluetooth ----------
 TK_PORT = 287
+# Gerätekonsole der ThinkKira-Firmware (ab M5 0.9.16, SX 0.8.15, GAT 0.9.19), bei allen gleich: „c|<Befehl>“ -> Pakete
+# „c|zeile\nzeile…“, am Ende „c|end“. Zeile mit Tab = Name und Wert. Befehle mit „|“ gehen roh ans Gerät.
+_TKK_ENDE = "c|end"
+_TKK_ROH = {"get", "kget", "wifil", "wpl"}  # kennt nur die Maschinen-Seite, kein Konsolenbefehl
+
+
+def _tk_konsole_zeilen(ans: list[str]) -> list[str] | None:
+    """Lesbare Zeilen einer Konsolen-Antwort. None = das Gerät kennt die Konsole nicht (ältere Firmware)."""
+    zeilen = [z for a in ans if a.startswith("c|") and a != _TKK_ENDE for z in a[2:].split("\n") if z]
+    return zeilen if zeilen or _TKK_ENDE in ans else None
+
+
+async def _tk_konsole(dev: str, x: dict, b: str) -> dict:
+    wort = b.split()[0].lower()
+    if "|" not in b and wort not in _TKK_ROH:
+        # „update“ fragt am Gerät erst im Internet nach
+        r = await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": ["c|" + b], "warten": 20 if wort in ("update", "upd") else 5}, 90)
+        z = _tk_konsole_zeilen(r.get("antworten") or [])
+        if z is not None:
+            if x.get("modell") == "gat" and wort in ("update", "upd") and (neu := (await esp_latest(x)).get("version")):
+                z.append(f"Neueste\t{neu}")  # kein WLAN: selbst nachsehen kann das GAT nicht
+            return {"meldung": f"{x['name']}: " + ("; ".join(t.strip("\t").replace("\t", ": ") for t in z) or "erledigt."), "antworten": z}
+        if not any(a.startswith("err|") for a in r.get("antworten") or []):
+            return {"meldung": f"{x['name']}: Keine Antwort. Ältere Firmware hat noch keine Konsole, dann hilft ein Update.", "antworten": []}
+        if wort in ("help", "hilfe", "?"):
+            return {"meldung": f"{x['name']}: Diese Firmware hat noch keine Konsole. Nach einem Update gibt es help, info, status, update und mehr.", "antworten": []}
+    r = await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": [b], "warten": 4}, 90)
+    ans = r.get("antworten") or []
+    return {"meldung": f"{x['name']}: " + ("; ".join(ans[:12]) if ans else "Befehl gesendet, keine Antwort."), "antworten": ans}
 
 
 def _tk_iface(args: dict):
@@ -45518,6 +45547,8 @@ def _tk_http_cmd(host: str, cmds: list[str], wait: float) -> dict:
                 answers.append(fr.packet.decoded.payload.decode("utf-8", "replace"))
             elif kind == "config_complete_id" and not cmds_sent[0]:
                 return
+            if cmds_sent[0] and _TKK_ENDE in answers:
+                return
     cmds_sent = [False]
     drain(time.time() + 8)
     if not my:
@@ -45560,7 +45591,9 @@ def _tk_cmd(args: dict) -> dict:
         for c in cmds:
             iface.sendData(c.encode(), destinationId=my, portNum=TK_PORT, wantAck=False)
             time.sleep(0.2)
-        time.sleep(wait)
+        ende = time.time() + wait
+        while time.time() < ende and _TKK_ENDE not in answers:
+            time.sleep(0.1)
         try:
             pub.unsubscribe(on_rx, "meshtastic.receive")
         except Exception:  # noqa: BLE001
@@ -46570,9 +46603,9 @@ async def esp_control(dev: str, x: dict, befehl: str) -> dict:
         await _esp_http(dev, x, "/" + b, body="", methode="POST")
         return {"meldung": f"{x['name']}: erledigt."}
     if typ in ("thinkkira", "meshtastic"):
-        r = await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": [b], "warten": 4}, 90)
-        ans = r.get("antworten") or []
-        return {"meldung": f"{x['name']}: " + ("; ".join(ans[:12]) if ans else "Befehl gesendet, keine Antwort."), "antworten": ans}
+        if not b:
+            raise ValueError("Welcher Befehl? „help“ zeigt alle.")
+        return await _tk_konsole(dev, x, b)
     if typ == "esp":
         path = b if b.startswith("/") else "/" + b
         r = await _esp_http(dev, x, path)
@@ -46920,7 +46953,8 @@ async def _t_geraet_status(a, ctx):
 
 @_tool("geraet_steuern", "ESP-Gerät steuern: befehl 'an' | 'aus' | 'umschalten' | 'helligkeit 50' | 'farbe rot' | 'effekt 9' | 'preset 2' "
                          "oder roher Befehl der Firmware: Tasmota-Befehl (z. B. 'Dimmer 40', 'Status 8'), WLED-JSON, ESPEasy-Befehl "
-                         "('GPIO,12,1'), ESPHome-Schaltername oder ThinkKira-Befehl auf Port 287 ('info', 'stats', 'lang|de', 'led|1')",
+                         "('GPIO,12,1'), ESPHome-Schaltername oder ThinkKira-Befehl: 'help' zeigt alle des Geräts, z. B. 'info', 'status', 'update', "
+                         "'neustart', 'nodes', 'funk', 'suchen', 'live an', 'sprache de', oder roh auf Port 287 ('led|1')",
        {"geraet": _ESPP, "befehl": ("text", True, "")}, "normal", group=_ESPG)
 async def _t_geraet_steuern(a, ctx):
     return await esp_control(_esp_dev(ctx), _esp_find(a.get("geraet", "")), a["befehl"])
