@@ -73,6 +73,8 @@ class Fake(BaseHTTPRequestHandler):
             return self._send(401, {"error": "unauthorized"})
         if self.command == "POST" and self.path == "/api/v1/recording/start":
             return self._send(200, {"recording_id": "rec_1", "success": True})
+        # Gesendetes immer abholen: Bleibt es ungelesen, bricht Windows die Verbindung beim Schließen ab (ReadError beim Client)
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
         f = FIX.get(self.path)
         return self._send(200, f()) if f else self._send(404, {"error": "not found"})
 
