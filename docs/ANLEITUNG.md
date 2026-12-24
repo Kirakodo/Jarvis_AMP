@@ -1052,6 +1052,8 @@ Home Assistant ist zu Hause immer an und wird zur Brücke von Jarvis zu den Ger�
   nicht, gilt der Name aus Home Assistant (Router-Anbindung, z. B. FRITZ!Box). Ein selbst vergebener Name bleibt immer. „Doppelt“ heißt:
   gleiches Gerät wie ein anderer Eintrag, der überzählige lässt sich entfernen.
 - **ThinkKira-Programm schließen:** Knopf „✕ Programm schließen“ oben links, der Zurück-Pfeil oder am Handy die Zurück-Taste. Alle führen zu „Alle Geräte“.
+- **ThinkKira-App und Jarvis gleichzeitig:** Den Zustand von M5 und SX fragt Jarvis im WLAN so ab, dass App und Jarvis sich nicht stören.
+  Befehle und Einstellungen können sich noch in die Quere kommen: Jarvis versucht es dann mehrmals und schreibt nie halb gelesene Einstellungen.
 - **Suchen trägt nichts mehr von selbst ein.** Neues steht unter Alle Geräte → „Neu gefunden“, eingetragen wird nur, was du ankreuzt. Ausnahmen:
   ThinkKira-Geräte bei der Suche im ThinkKira-Programm und das GAT am USB der Brücke. Dasselbe Gerät über USB, Bluetooth und WLAN bleibt ein Eintrag.
 - **Entferntes bleibt weg**, bis du es selbst wieder einträgst.

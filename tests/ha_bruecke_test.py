@@ -60,6 +60,8 @@ def _fr(**kw) -> str:
             f.node_info.user.long_name, f.node_info.user.short_name = v
         elif k == "lora":
             f.config.lora.region = v
+        elif k == "bluetooth":
+            f.config.bluetooth.enabled = v
         elif k == "antwort":
             f.packet.decoded.portnum = h.TK_PORT
             f.packet.decoded.payload = v.encode()
@@ -76,7 +78,7 @@ def fake_device(puts: list[str]) -> list[str]:
         tr = mesh_pb2.ToRadio()
         tr.ParseFromString(base64.b64decode(p))
         if tr.WhichOneof("payload_variant") == "want_config_id":
-            out += [_fr(my_info=MY), _fr(fw="2.6.11.kira"), _fr(user=("ThinkKira GAT", "GAT")), _fr(lora=3)]
+            out += [_fr(my_info=MY), _fr(fw="2.6.11.kira"), _fr(user=("ThinkKira GAT", "GAT")), _fr(lora=3), _fr(bluetooth=True)]
         elif tr.packet.decoded.portnum == h.TK_PORT:
             out.append(_fr(antwort="i|gat|0.9.6|" + tr.packet.decoded.payload.decode()))
         elif tr.packet.decoded.portnum == 6:
@@ -156,14 +158,14 @@ with TestClient(h.app) as cl:
           f"Einstellungen lesen über HA ({r.get('localConfig')})")
     admin_seen.clear()
     r = asyncio.run(h._esp_pc("hud", "tk_cfg", {**h._tk_args(x), "aktion": "setzen", "feld": "bluetooth.mode", "wert": "NO_PIN"}, 30))
-    check("über Home Assistant" in r.get("meldung", "") and admin_seen and admin_seen[-1].set_config.bluetooth.mode == 2,
+    check("über Home Assistant" in r.get("meldung", "") and admin_seen and admin_seen[-1].set_config.bluetooth.mode == 2 and admin_seen[-1].set_config.bluetooth.enabled,
           f"Einstellung setzen über HA: {r.get('meldung')}")
 
     # Werkzeug-Rahmen (Konfigurator im Fenster)
     tr = mesh_pb2.ToRadio()
     tr.want_config_id = 7
     r = asyncio.run(h._esp_pc("hud", "tk_raw", {**h._tk_args(x), "senden_b64": [base64.b64encode(tr.SerializeToString()).decode()]}, 30))
-    check(len(r.get("frames_b64") or []) == 4, "Konfigurator-Rahmen gehen über HA durch")
+    check(len(r.get("frames_b64") or []) == 5, "Konfigurator-Rahmen gehen über HA durch")
 
     # ---- PC online: ohne Brücken-Wunsch geht der PC vor, mit "bruecke=ha" bleibt es bei HA ----
     h._devices["pc-1"] = {"seen": time.time(), "mode": "pc", "name": "PC"}
