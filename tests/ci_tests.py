@@ -136,6 +136,8 @@ TESTS: list[dict] = [
          on="windows", cmd=[["py", "tests/r1_winusb_windows_test.py"]], s=90),
     dict(name="Audio am PC/Handy/Echo Spot (Ausgabe/Eingang wählen, Pegel, Programme, Sprache, Fenster)", cmd=[["py", "tests/audio_test.py"]], s=48),
     dict(name="Simulationen (isolierte KIs, Protokoll, Langeweile-Messung)", cmd=[["py", "tests/sim_test.py"]], s=68),
+    dict(name="Simulationen Lernexperiment (geheime Regeln, Notizbuch, Lernkurve, Zwilling, Isolation, Eingriffe, Umzug, Sprache)",
+         cmd=[["py", "tests/sim_lernen_test.py"]], s=40),
     dict(name="Simulationen verändern ihre Welt (Bauen, Pflanzen, Ernten, Zeitraffer)",
          cmd=[["py", "tests/sim_welt_test.py"], ["node", "tests/simwelt_test.js"], ["node", "tests/simform_test.js"]], s=64),
     dict(name="Simulationen Gott-Modus (Eingreifen, Rucksack, Feuer, Sprache)", cmd=[["py", "tests/sim_gott_test.py"]], s=66),

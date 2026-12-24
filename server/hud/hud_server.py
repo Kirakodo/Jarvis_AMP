@@ -59104,16 +59104,18 @@ async def _sim_pull_model(model: str) -> None:
     _sim_models["t"] = 0.0
 
 
-async def _sim_ai(s: dict, msgs: list) -> dict:
+async def _sim_ai(s: dict, msgs: list, n: int = 220, temp: float = 0.9) -> dict:
     """Eine Entscheidung vom Modell dieser Simulation (eigenes Modell möglich, sonst Jarvis' lokales Modell oder wie Jarvis)."""
     if s.get("ki_quelle") == "alle":
-        return await ai_chat(msgs, max_tokens=220, temperature=0.9, external=True, timeout=60, json_mode=True)
+        return await ai_chat(msgs, max_tokens=n, temperature=temp, external=True, timeout=60, json_mode=True)
     model = (s.get("modell") or "").strip()
+    if s.get("lern") and _siml_wolke(model or LOCAL_MODEL):
+        return {"text": "", "source": "", "error": f"{model or LOCAL_MODEL} rechnet im Internet. In eine Lern-Simulation darf nur ein Modell, das auf dem Server läuft."}
     if not model or model == LOCAL_MODEL:
-        return await ai_chat(msgs, max_tokens=220, temperature=0.9, external=False, timeout=60, json_mode=True)
+        return await ai_chat(msgs, max_tokens=n, temperature=temp, external=False, timeout=60, json_mode=True)
     if model in _sim_pull and not _sim_pull[model].done():
         await asyncio.shield(_sim_pull[model])
-    body = {"model": model, "messages": msgs, "stream": False, "format": "json", "think": False, "options": {"temperature": 0.9, "num_predict": 220}}
+    body = {"model": model, "messages": msgs, "stream": False, "format": "json", "think": False, "options": {"temperature": temp, "num_predict": n}}
     try:
         async with httpx.AsyncClient(timeout=180.0) as c:
             r = await c.post(OLLAMA + "/api/chat", json=body)
@@ -59486,6 +59488,8 @@ def sim_welt_clean(d: dict) -> dict:
         if c:
             W["dinge"].append(c)
     _sim_place_free(W, [x for x in W["dinge"] if "x" not in x])
+    if d.get("regeln"):
+        W["regeln"] = siml_regeln_clean(d["regeln"], W)
     return W
 
 
@@ -59982,6 +59986,8 @@ def _sim_welt_key(cfg: dict) -> tuple:
 
 
 def _sim_make_world(cfg: dict) -> dict:
+    if cfg.get("welt") == "lernraum":
+        return _siml_welt(cfg.get("dinge") or "")
     if cfg.get("welt") in PH_WELTEN:
         return _ph_welt(cfg["welt"], cfg.get("dinge") or "")
     if str(cfg.get("welt") or "").startswith("w:"):      # eigene Welt aus dem Designer
@@ -60010,7 +60016,7 @@ def _sim_new_state(nr: int, cfg: dict, versuch: str, vname: str, vt: float, W: d
         start = list(_sim_free_cell(W, start[0], start[1])) + [0]
     s = {"id": "s" + _secrets.token_hex(4), "nr": nr, "name": str(cfg.get("name") or f"Sim {nr}")[:40], "versuch": versuch, "versuch_name": vname,
          "versuch_t": vt, "erstellt": time.time(), "status": "laeuft",
-         "welt": cfg.get("welt") if cfg.get("welt") in SIM_WELTEN or cfg.get("welt") == "leer" or str(cfg.get("welt") or "").startswith("w:") else "zimmer",
+         "welt": cfg.get("welt") if cfg.get("welt") in SIM_WELTEN or cfg.get("welt") in ("leer", "lernraum") or str(cfg.get("welt") or "").startswith("w:") else "zimmer",
          "art": W.get("art") or "oben", "groesse": W["w"], "modell": str(cfg.get("modell") or "").strip()[:80],
          "gehirn": "regeln" if cfg.get("gehirn") == "regeln" else "ki", "ki_quelle": "alle" if cfg.get("ki_quelle") == "alle" else "lokal",
          "gefuehle": bool(cfg.get("gefuehle", True)), "charakter": ch, "tempo": cfg.get("tempo") if cfg.get("tempo") in SIM_TEMPO else "normal",
@@ -60059,6 +60065,8 @@ def sim_start(anzahl: int, cfg: dict, einzeln: list | None = None, versuch_name:
         if isinstance(c.get("befehle"), str):
             c["befehle"] = [x for x in _re.split(r"\n+", c["befehle"]) if x.strip()]
         cfgs.append(c)
+    if cfg.get("modus") == "lernen":
+        return siml_start(cfgs, vid, vname, vt)
     # Gemeinsame Welt: Simulationen mit gleicher Welt-Einstellung leben zusammen in einer Welt (sehen sich, reden, dürfen sich angreifen).
     # Jede denkt trotzdem für sich mit ihrem eigenen Modell. Getrennte Welten bleiben unerreichbar.
     gruppen: dict = {}
@@ -60121,6 +60129,8 @@ def _sim_open_tasks(s: dict) -> list:
 
 def sim_command(s: dict, text: str, quelle: str = "live") -> None:
     text = str(text or "").strip()[:300]
+    if s.get("lern"):
+        raise RuntimeError(f"{s['name']} lernt frei und bekommt keine Befehle. Du kannst eingreifen: Regel ändern, Ding dazulegen oder wegnehmen.")
     if not text:
         raise RuntimeError("Welcher Befehl?")
     # Ein neuer Befehl von Hand ersetzt die noch offenen (außer „… danach/auch/und …“: dann kommt er hinten dran)
@@ -61608,6 +61618,10 @@ def sim_gott(s: dict, was: str, ding: str = "", name: str = "", n=None, text: st
     was = str(was or "").strip().lower()
     if was not in SIM_GOTT:
         raise RuntimeError("Was soll passieren? " + ", ".join(v[0] for v in SIM_GOTT.values()) + ".")
+    if s.get("lern"):
+        if was not in ("wegnehmen", "hinstellen"):
+            raise RuntimeError("In einer Lern-Simulation geht das nicht, es würde den Versuch verfälschen. Du kannst Regeln ändern und Dinge dazulegen oder wegnehmen.")
+        return siml_tun(s, "ding_weg" if was == "wegnehmen" else "ding_dazu", ding if was == "wegnehmen" else name)["meldung"]
     W, f, t = _sim_world(s), s["figur"], float(s["t"])
     th = _sim_ding_finden(W, ding) if ding else None
     if SIM_GOTT[was][1] and not th:
@@ -62085,7 +62099,8 @@ def _sim_step(s: dict, dt_real: float) -> None:
 def _sim_advance(s: dict, t_neu: float) -> bool:
     """Werte und Uhr bis t_neu, Zeitplan, Dauer, Tod. False = Simulation ist zu Ende."""
     nxt = [p for p in s.get("plan") or [] if not p.get("gesendet")]
-    _sim_values_tick(s, t_neu - s["t"])
+    if not s.get("lern"):           # Lern-Simulation: kein Hunger, keine Langeweile
+        _sim_values_tick(s, t_neu - s["t"])
     try:
         _sim_welt_tick(s, t_neu)          # Pflanzen wachsen, trocknen aus, tragen Früchte
     except Exception as exc:  # noqa: BLE001
@@ -62093,7 +62108,8 @@ def _sim_advance(s: dict, t_neu: float) -> bool:
     dm = t_neu - s["t"]
     s["t"] = t_neu
     try:
-        _ph_tick(s, dm)
+        if not s.get("lern"):
+            _ph_tick(s, dm)
     except Exception as exc:  # noqa: BLE001
         print(f"[Simulation] Puppenhaus: {exc!r}", flush=True)
     for p in nxt:
@@ -62142,6 +62158,9 @@ def _sim_group_step(ms: list, dt_real: float) -> None:
                 sim_finish(m, m.get("_ende_grund") or "Leben auf 0.")
                 continue
             if m["t"] >= float(m["figur"].get("bis") or 0) - 1e-6 and m["id"] not in _sim_wait:
+                if m.get("lern"):
+                    weiter = siml_schritt(m) or weiter
+                    continue
                 try:
                     _sim_welt_ende(m)        # erst wird wahr, was die Aktion gebaut/gepflanzt hat, dann entscheidet die KI (sieht das Ergebnis)
                 except Exception as exc:  # noqa: BLE001
@@ -62171,6 +62190,11 @@ def _sim_group_step(ms: list, dt_real: float) -> None:
 
 def sim_summary(s: dict) -> dict:
     st = s.get("statistik") or {}
+    if s.get("lern"):
+        hirn = "Gehirn von null" if s["lern"]["hirn"] == "null" else f"Sprachmodell {s.get('modell') or LOCAL_MODEL}"
+        return {"text": f"{s['name']} (Lern-Simulation, {_sim_world(s)['name']}, {hirn}) nach {sim_dauer_txt(s['t'])}: {siml_text(s)}", "anteil": {"selbst": 100} if s["lern"]["v"] else {},
+                "selbst_nach": [], "langweilig_nach": [], "top": sorted((st.get("akt") or {}).items(), key=lambda x: -x[1])[:5], "ereignisse": s.get("n_ev") or 0, "sim_min": round(s["t"], 1),
+                "denk_s": round(float(s.get("denkzeit") or 0) / max(1, int(s.get("n_denk") or 0)), 1)}
     mins = st.get("min") or {}
     tot = sum(mins.values()) or 1
     anteil = {k: round(100 * v / tot) for k, v in sorted(mins.items(), key=lambda x: -x[1])}
@@ -62246,6 +62270,8 @@ def sim_finish(s: dict, why: str = "Beendet.") -> None:
         print(f"[Simulation] Welt: {exc!r}", flush=True)
     s["status"] = "fertig"
     s["ende"] = time.time()
+    if s.get("lern"):
+        _siml_kurve(s)
     t = _sim_wait.pop(s["id"], None)
     if t:
         t.cancel()
@@ -62275,7 +62301,10 @@ def sim_card(s: dict, full: bool = False) -> dict:
               "aufgaben": s.get("aufgaben") or [], "plan": s.get("plan") or [], "zusammenfassung": sim_summary(s), "inventar": s.get("inventar") or {},
               "welt_stand": {k: int((s.get("statistik") or {}).get(k) or 0) for k in ("gebaut", "baustellen", "gepflanzt", "geerntet", "werke", "aufgeraeumt", "abgebaut", "umgestellt")}})
     c["haus"] = bool(_sim_world(s).get("haus"))
-    c["pflege"] = ph_karte(s, full)
+    c["pflege"] = None if s.get("lern") else ph_karte(s, full)
+    c["lern"] = siml_karte(s, full)
+    if c["lern"]:
+        c["figur"]["text"] = f.get("frei") or ("überlegt …" if c["denkt"] else "wartet" if f.get("aktion") else "startet …")
     if full:
         c["welt_def"] = _sim_world(s)
         c["letzte"] = (s.get("letzte") or [])[-30:]
@@ -62312,14 +62341,15 @@ def sim_to_daten(s: dict) -> dict:
     pd = _dx_pd()
     rows = []
     for e in sim_log_read(s["id"], 0, 200000):
-        w = e.get("werte") or {}
+        w, v = e.get("werte") or {}, e.get("versuch") or {}
         rows.append({"sim_minute": e.get("t"), "sim_zeit": sim_clock(e.get("t") or 0), "echte_zeit": _dt.datetime.fromtimestamp(e.get("rt") or 0).strftime("%Y-%m-%d %H:%M:%S"),
                      "typ": e.get("typ"), "aktion": e.get("aktion") or e.get("art") or "", "objekt": e.get("objekt") or "", "kategorie": e.get("kat") or "",
                      "dauer_min": e.get("dauer"), "text": e.get("text") or "", "gedanke": e.get("gedanke") or "",
                      "energie": w.get("energie"), "langeweile": w.get("langeweile"), "neugier": w.get("neugier"), "stimmung": w.get("stimmung"),
                      "hunger": w.get("hunger"), "leben": w.get("leben"), "verteidigung": w.get("verteidigung"),
                      "x": (e.get("pos") or [None])[0], "y": (e.get("pos") or [None, None])[1], "hoehe": (e.get("pos") or [0, 0, 0])[2] if len(e.get("pos") or []) > 2 else 0,
-                     "minuten_ohne_aufgabe": e.get("nach_min")})
+                     "minuten_ohne_aufgabe": e.get("nach_min"),
+                     **({x: v.get(y) for x, y in (("versuch", "n"), ("erwartet", "erw"), ("ergebnis", "r"), ("richtig", "ok"))} if s.get("lern") else {})})
     df = pd.DataFrame(rows)
     return dx_new(f"Simulation {s['name']} ({s.get('versuch_name')})", df, f"Simulation {s['id']}", sim_summary(s)["text"])
 
@@ -62371,6 +62401,884 @@ async def _sim_startup() -> None:
             _sim_log(s, {"typ": "system", "text": "Server neu gestartet, Simulation läuft weiter."})
             s["figur"]["bis"] = min(float(s["figur"].get("bis") or 0), s["t"] + 5)
     _sim_ensure_loop()
+
+
+# ---------------------------------------------------------------------------
+# Lernen (Sven, 24.12.): eine KI, eingeschlossen in einer Welt, die Sven baut. Sie handelt frei und man sieht: was macht sie, was lernt sie, wie lernt sie.
+# Die Welt hat geheime Regeln (Ding berührt oder zwei Dinge zusammen -> Wirkung, manche nur nachts oder nur am Tag). Der KI sagt niemand etwas davon.
+# Vor jedem Versuch sagt sie vorher, was passiert, danach wird verglichen. Was sie gesehen hat, steht in ihrem Notizbuch.
+#   Gehirn „null“: lernt nur aus Neugier und eigenen Versuchen (kein Sprachmodell). Gehirn „ki“: ein lokales Sprachmodell plant und sagt vorher.
+# Was wahr ist, entscheidet immer der Server. Prüfung: Wie viele Regeln sagt sie richtig vorher, für Tag und Nacht? Daraus wird die Lernkurve.
+# Zwilling = dieselben Erlebnisse, aber nur die letzten 12 Versuche im Kopf. Ist die KI besser als er, hat sie wirklich etwas behalten.
+# Eingeschlossen: nur lokale Modelle, keine Werkzeuge, kein Gedächtnis von Jarvis, keine anderen Simulationen. Ungültige Antworten verwirft der Server.
+# Zustand in s["lern"] (L). Eingriffe stehen als Markierung in der Lernkurve.
+# ---------------------------------------------------------------------------
+SIML_NICHTS, SIML_TOR = "nichts", "das Tor geht auf"
+SIML_WIRKUNG = ["es leuchtet", "es wird warm", "es klingt", "es schwebt", "es wächst", "es wird unsichtbar"]
+SIML_WIRK_WORT = [(r"leucht|\blicht|\bhell|glüh|glueh|strahl", "es leuchtet"), (r"\bwarm|heiß|heiss|wärm|waerm", "es wird warm"), (r"kling|\bton\b|töne|musik|läut|laeut|summ", "es klingt"),
+                  (r"schweb|flieg", "es schwebt"), (r"wächs|waechs|wachs|größer|groesser", "es wächst"), (r"unsichtbar|verschwind", "es wird unsichtbar")]
+SIML_DINGE = ["Würfel", "Kugel", "Kegel", "Säule", "Ring", "Kristall", "Stern", "Scheibe"]      # die letzten zwei stehen hinter dem Tor
+SIML_NEU = ["Prisma", "Spirale", "Glocke", "Spiegel", "Feder", "Muschel", "Kompass", "Maske"]
+SIML_FARBEN = {"Würfel": "#ef5350", "Kugel": "#4fc3f7", "Kegel": "#ffb74d", "Säule": "#b0bec5", "Ring": "#ffd54f", "Kristall": "#ba68c8", "Stern": "#fff176", "Scheibe": "#4db6ac"}
+SIML_KURZ = 12            # so viele Versuche behält der Zwilling
+SIML_MAX_DINGE = 16       # mehr Dinge sind Dekoration (sonst gäbe es Tausende Paare)
+SIML_TOR_RX = _re.compile(r"^(tor|tür|tuer|pforte|schranke|gitter)\b", _re.I)
+SIML_KI_PRUEF = 10        # Sprachmodell: nach so vielen Versuchen eine Prüfung (zwei Anfragen, die KI erfährt nichts davon)
+
+
+def _siml_wolke(modell: str) -> bool:
+    """Ollama-Modelle mit „cloud“ im Tag laufen nicht auf dem Server, sondern im Internet."""
+    return bool(_re.search(r"[:-]cloud$", str(modell or "").strip(), _re.I))
+
+
+def _siml_nacht(t: float) -> bool:
+    h = int(SIM_START_MIN + (t or 0)) % 1440 // 60
+    return h < 6 or h >= 20
+
+
+def _siml_dinge(W: dict) -> list[dict]:
+    """Dinge, mit denen die KI etwas ausprobieren kann (ohne Bauteile der Welt und ohne das Tor)."""
+    return [d for d in W["dinge"] if not any(d.get(k) for k in ("plattform", "treppe", "leiter", "virtuell", "muell")) and not d.get("tor") and not SIML_TOR_RX.match(d["n"])][:SIML_MAX_DINGE]
+
+
+def _siml_welt(dinge="") -> dict:
+    """Lernraum: ein großer Raum, eine Wand mit Tor, dahinter stehen die letzten Dinge."""
+    namen = _sim_parse_dinge(dinge)[:SIML_MAX_DINGE]
+    namen = namen if len(namen) >= 2 else SIML_DINGE
+    hinten = max(1, round(len(namen) / 4)) if len(namen) >= 4 else 0
+    W = {"name": "Lernraum", "w": 26, "h": 16, "art": "oben", "boden": "#1f2a38", "wand": "#3d4b5e", "eigen": True, "dinge": [], "bloecke": []}
+    used: set = {"tor"}
+    if hinten:
+        W["bloecke"] = [[18, y, "wand", 1] for y in range(16) if y not in (7, 8)]
+        W["dinge"].append({"id": "tor", "n": "Tor", "x": 18, "y": 7, "b": 1, "t": 2, "z": 0, "hoehe": 1.6, "farbe": "#ff8a65", "akt": [], "tor": True})
+    vorn = len(namen) - hinten
+    sp = max(1, (vorn + 1) // 2)
+    for i, n in enumerate(namen):
+        d = _sim_ding(n, i, used)
+        d.update({"b": 2, "t": 2, "akt": ["benutzen"], "farbe": SIML_FARBEN.get(d["n"], SIM_FARBEN[i % len(SIM_FARBEN)])})
+        if i < vorn:
+            d["x"], d["y"] = round(1.5 + (i % sp) * 14 / max(1, sp - 1)) if sp > 1 else 7, 2 if i < sp else 12
+        else:
+            d["x"], d["y"] = 22, round(2 + (i - vorn) * 10 / max(1, hinten - 1)) if hinten > 1 else 7
+        W["dinge"].append(d)
+    return W
+
+
+def _siml_bereiche(W: dict, start: list) -> tuple[list, list]:
+    """(vorn, hinten): welche Dinge man bei geschlossenem Tor erreicht und welche erst, wenn es offen ist."""
+    ds = [d["id"] for d in _siml_dinge(W)]
+    tor = [d for d in W["dinge"] if d.get("tor")]
+    if not tor or W.get("art") == "seite":
+        return ds, []
+    zu = set(_sim_blocked(W)) | {(x, y) for d in tor for x in range(int(d["x"]), int(d["x"] + d["b"])) for y in range(int(d["y"]), int(d["y"] + d["t"]))}
+    st = [(int(start[0]), int(start[1]))]
+    da = set(st)
+    while st:
+        c = st.pop()
+        for q in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
+            if 0 <= q[0] < W["w"] and 0 <= q[1] < W["h"] and q not in zu and q not in da:
+                da.add(q)
+                st.append(q)
+    vorn = [d["id"] for d in _siml_dinge(W) if any((x, y) in da for x in range(int(d["x"]) - 1, int(d["x"] + d["b"]) + 1) for y in range(int(d["y"]) - 1, int(d["y"] + d["t"]) + 1))]
+    return vorn, [i for i in ds if i not in vorn]
+
+
+# --- Regeln ---
+def _siml_key(ids) -> str:
+    return "+".join(sorted({str(i) for i in ids if i}))
+
+
+def _siml_regel_id() -> str:
+    return "r" + _secrets.token_hex(3)
+
+
+def _siml_erfinden(vorn: list, hinten: list, n: int = 10, vorhanden: list | None = None, R=None) -> list[dict]:
+    """n geheime Regeln erfinden (jede Kombination höchstens einmal). Ein Tor bekommt immer einen Öffner aus Dingen davor."""
+    R = R or _random
+    out = [dict(r) for r in vorhanden or []]
+    belegt = {r["k"] for r in out}
+    paare = lambda a, b: [_siml_key((x, y)) for x in a for y in b if x != y]      # noqa: E731
+    vk = sorted(set(list(vorn) + paare(vorn, vorn)) - belegt)
+    hk = sorted(set(list(hinten) + paare(hinten, hinten) + paare(hinten, vorn)) - belegt)
+    R.shuffle(vk)
+    R.shuffle(hk)
+    n = max(1, min(int(n or 10), 40, (len(vk) + len(hk) + len(out)) // 2 or 1))
+
+    def neu(k, r, w=""):
+        out.append({"id": _siml_regel_id(), "k": k, "r": r, "n": w})
+    if hinten and vk and not any(r["r"] == SIML_TOR for r in out):
+        i = next((i for i, k in enumerate(vk) if "+" in k), 0)
+        neu(vk.pop(i), SIML_TOR)
+    zeit = ["tag", "nacht"]
+    while len(out) < n and (vk or hk):
+        aus_hk = bool(hk) and (not vk or sum(1 for r in out if set(r["k"].split("+")) & set(hinten)) < round(n * .3))
+        neu((hk if aus_hk else vk).pop(), R.choice(SIML_WIRKUNG), zeit.pop() if zeit and not aus_hk and n >= 4 else "")
+    return out
+
+
+def _siml_wirk(text: str, bekannt=()) -> str:
+    """Freien Text („Licht geht an“, „nichts“, „das Tor öffnet sich“) auf eine Wirkung abbilden."""
+    t = str(text or "").strip().strip(".!„“\"").lower()
+    if not t or _re.search(r"\bnichts\b|\bkeine? (?:wirkung|reaktion)|passiert nix|^nein$", t):
+        return SIML_NICHTS
+    if _re.search(r"\b(?:tor|tür|tuer|pforte|schranke|gitter)\b", t) and _re.search(r"auf|öffn|oeffn|offen", t):
+        return SIML_TOR
+    for b in bekannt:
+        if b.lower() == t or b.lower() in t:
+            return b
+    return next((w for rx, w in SIML_WIRK_WORT if _re.search(rx, t)), t[:60])
+
+
+def siml_regel_parse(text: str, W: dict) -> dict:
+    """„Kugel und Ring öffnen das Tor, aber nur nachts“ -> {k, r, n}. RuntimeError, wenn etwas fehlt."""
+    t = _re.sub(r"\s+", " ", str(text or "")).strip()[:200]
+    low = t.lower()
+    gef = []
+    for d in sorted(_siml_dinge(W), key=lambda d: -len(d["n"])):
+        m = _re.search(r"(?<![a-zäöüß])" + _re.escape(d["n"].lower()) + r"(?:n|en|s|es|e)?(?![a-zäöüß])", low)
+        if m:
+            gef.append((m.start(), d["id"]))
+            low = low[:m.start()] + " " * (m.end() - m.start()) + low[m.end():]
+    if not gef:
+        raise RuntimeError("In der Regel fehlt ein Ding aus dieser Welt. Da sind: " + ", ".join(d["n"] for d in _siml_dinge(W)) + ".")
+    if len(gef) > 2:
+        raise RuntimeError("Eine Regel hat ein Ding oder zwei Dinge, nicht mehr.")
+    n = "nacht" if _re.search(r"\bnachts?\b|im dunkeln", low) else "tag" if _re.search(r"\btagsüber|\btagsueber|\bam tag\b|\btags\b|\bbei tag\b", low) else ""
+    rest = _re.sub(r"\b(?:aber |und )?(?:nur )?(?:in der |bei )?(?:nachts?|tagsüber|tagsueber|am tag|tags|bei tag)\b", " ", low)
+    r = _siml_wirk(rest)
+    if r not in SIML_WIRKUNG + [SIML_TOR, SIML_NICHTS]:
+        m = _re.search(r"(?:->|→|=|:|\bdann\b)\s*(.+)$", rest)
+        r = _re.sub(r"\s+", " ", _re.sub(r"\(\s*\)", " ", m.group(1))).strip(" .,!")[:40] if m else ""
+    if not r:
+        raise RuntimeError("Was soll dann passieren? Zum Beispiel „leuchtet“, „wird warm“, „klingt“, „schwebt“, „wächst“, „wird unsichtbar“, „öffnet das Tor“, "
+                           "oder frei mit Doppelpunkt: „Kugel und Ring: es regnet Konfetti“.")
+    if r == SIML_NICHTS:
+        raise RuntimeError("Dass nichts passiert, ist schon der Normalfall. Dafür braucht es keine Regel.")
+    if r == SIML_TOR and not any(d.get("tor") or SIML_TOR_RX.match(d["n"]) for d in W["dinge"]):
+        raise RuntimeError("In dieser Welt gibt es kein Tor. Stell zuerst ein Ding mit dem Namen „Tor“ in eine Wandlücke.")
+    return {"id": _siml_regel_id(), "k": _siml_key(i for _, i in gef), "r": r, "n": n}
+
+
+def siml_regeln_clean(regeln, W: dict) -> list[dict]:
+    """Regeln einer gespeicherten Welt prüfen (nur Dinge, die es gibt)."""
+    ids = {d["id"] for d in _siml_dinge(W)}
+    out, da = [], set()
+    for r in (regeln if isinstance(regeln, list) else [])[:40]:
+        if not isinstance(r, dict):
+            continue
+        ks = [x for x in str(r.get("k") or "").split("+") if x]
+        wirk = str(r.get("r") or "").strip()[:60]
+        n = r.get("n") if r.get("n") in ("tag", "nacht") else ""
+        k = _siml_key(ks)
+        if not wirk or not 1 <= len(set(ks)) <= 2 or not set(ks) <= ids or (k, n) in da:
+            continue
+        da.add((k, n))
+        out.append({"id": r["id"] if _re.fullmatch(r"r[0-9a-f]{6}", str(r.get("id") or "")) else _siml_regel_id(), "k": k, "r": wirk, "n": n})
+    return out
+
+
+def _siml_name(s_or_w: dict, k: str) -> str:
+    W = _sim_world(s_or_w) if "welt_def" in s_or_w else s_or_w
+    nm = {d["id"]: d["n"] for d in (W.get("entfernt") or []) + W["dinge"]}
+    return " + ".join(nm.get(i, i) for i in k.split("+"))
+
+
+def siml_regel_txt(W: dict, r: dict) -> str:
+    return f"{_siml_name(W, r['k'])}: {r['r']}" + {"nacht": " (nur nachts)", "tag": " (nur am Tag)"}.get(r.get("n") or "", "")
+
+
+def _siml_wahr(L: dict, k: str, nacht: bool) -> str:
+    """Was wirklich passiert. Das weiß nur der Server."""
+    z = "nacht" if nacht else "tag"
+    return next((r["r"] for r in L["regeln"] if r["k"] == k and r.get("n") in ("", None, z)), SIML_NICHTS)
+
+
+# --- Zustand ---
+def _siml_vorbereiten(cfg: dict) -> tuple[dict, list, bool]:
+    """Welt und Regeln für einen Lern-Versuch: (Welt, Regeln, geheim). Alle KIs eines Versuchs bekommen genau dasselbe."""
+    W = _sim_make_world(cfg)
+    for d in W["dinge"]:
+        if d.get("tor") or (SIML_TOR_RX.match(d["n"]) and not any(x.get("tor") for x in W["dinge"])):
+            d["tor"] = True
+            d["akt"] = []
+    start = _sim_new_state(1, {**cfg, "pflege": False}, "", "", 0, W)["figur"]["pos"]
+    vorn, hinten = _siml_bereiche(W, start)
+    if len(vorn) < 2:
+        raise RuntimeError("Zum Lernen braucht die Welt mindestens 2 Dinge, die man erreicht. Trag welche ein, z. B. „Kugel, Ring, Glocke“.")
+    texte = cfg.get("regeln_text") or ""
+    texte = [x for x in (texte if isinstance(texte, list) else _re.split(r"[\n;]+", str(texte))) if str(x).strip()]
+    eigene = [siml_regel_parse(x, W) for x in texte] or ([] if cfg.get("regeln") == "geheim" else siml_regeln_clean(W.get("regeln"), W))
+    W.pop("regeln", None)
+    if eigene:
+        return W, siml_regeln_clean(eigene, W), False
+    return W, _siml_erfinden(vorn, hinten, cfg.get("regeln_n") or 10), True
+
+
+def _siml_init(s: dict, cfg: dict, regeln: list, geheim: bool) -> dict:
+    W = _sim_world(s)
+    vorn, hinten = _siml_bereiche(W, s["figur"]["pos"])
+    s["gehirn"] = "ki" if cfg.get("gehirn") == "ki" else "regeln"
+    s["ki_quelle"], s["gefuehle"], s["spielwerte"], s["gefahren"] = "lokal", False, False, False      # eingeschlossen: nur lokale Modelle
+    s.pop("pflege", None)
+    s["aufgaben"], s["plan"], s["idle_seit"] = [], [], None
+    L = {"hirn": "ki" if s["gehirn"] == "ki" else "null", "regeln": [dict(r) for r in regeln], "geheim": bool(geheim), "vorn": vorn, "hinten": hinten, "tor_auf": False,
+         "start": list(s["figur"]["pos"]), "v": 0, "ok": 0, "letzte_ok": [], "wissen": {}, "kurz": [], "notizen": [], "kurve": [[0, 0.0, 0, 0, len(regeln)]], "marken": [],
+         "jetzt": None, "letzter": None, "verworfen": 0, "kann": []}
+    s["lern"] = L
+    return L
+
+
+def _siml_erwartet(L: dict, k: str, nacht: bool) -> str:
+    """Vorhersage aus dem Notizbuch: letztes Ergebnis zu dieser Tageszeit, sonst zur anderen, sonst „nichts“."""
+    e = L["wissen"].get(k) or {}
+    x = e.get("n" if nacht else "t") or e.get("t" if nacht else "n")
+    return x["r"] if x else SIML_NICHTS
+
+
+def _siml_erwartet_kurz(L: dict, k: str, nacht: bool) -> str:
+    """Dasselbe, aber nur aus den letzten 12 Versuchen (Zwilling)."""
+    same = [x[2] for x in L["kurz"] if x[0] == k and x[1] == int(nacht)]
+    alle = [x[2] for x in L["kurz"] if x[0] == k]
+    return (same or alle or [SIML_NICHTS])[-1]
+
+
+def _siml_note(L: dict, k: str, nacht: bool, r: str, t: float) -> str:
+    """Ergebnis ins Notizbuch. Rückgabe: "" | entdeckt | umgelernt."""
+    e = L["wissen"].setdefault(k, {})
+    z = "n" if nacht else "t"
+    x, v, art = e.get(z), L["v"], ""
+    vorher = _siml_erwartet(L, k, nacht)
+    if x and x["r"] == r:
+        x.update({"n": x["n"] + 1, "s": v})
+    else:
+        if x:
+            art = "umgelernt"
+        elif r != SIML_NICHTS and not any(y["r"] == r for y in e.values()):
+            art = "entdeckt"
+        e[z] = {"r": r, "n": 1, "s": v, "t": round(t, 1), "rt": int(time.time()), **({"alt": x["r"]} if x else {})}
+    e[z]["u"] = int(vorher != r)
+    L["kurz"] = (L["kurz"] + [[k, int(nacht), r]])[-SIML_KURZ:]
+    return art
+
+
+def _siml_pruefen(L: dict, erw) -> list[str]:
+    """Welche Regeln werden richtig vorhergesagt, für Tag und Nacht?"""
+    return [r["id"] for r in L["regeln"] if all(erw(L, r["k"], n) == _siml_wahr(L, r["k"], n) for n in (False, True))]
+
+
+def _siml_kurve(s: dict, ki: int | None = None, zw: int | None = None) -> None:
+    """Ein Punkt in der Lernkurve. Beim Sprachmodell kommen die Werte aus der eigenen Prüfung."""
+    L = s["lern"]
+    if L["hirn"] == "null":
+        L["kann"] = _siml_pruefen(L, _siml_erwartet)
+        ki, zw = len(L["kann"]), len(_siml_pruefen(L, _siml_erwartet_kurz))
+    elif ki is None:
+        return
+    p = [L["v"], round(s["t"], 1), ki, zw, len(L["regeln"])]
+    K = L["kurve"]
+    if K and K[-1][0] == p[0]:
+        K[-1] = p
+    else:
+        K.append(p)
+    if len(K) > 700:           # ältere Hälfte ausdünnen, der Verlauf bleibt
+        L["kurve"] = K[:350:2] + K[350:]
+
+
+def _siml_marke(s: dict, text: str, geheim: str = "") -> None:
+    """Eingriff von Sven: Markierung in der Lernkurve. Die KI erfährt nichts davon."""
+    L = s["lern"]
+    L["marken"] = (L["marken"] + [{"v": L["v"], "t": round(s["t"], 1), "text": text[:160], **({"geheim": geheim[:160]} if geheim else {})}])[-60:]
+    _sim_log(s, {"typ": "ereignis", "art": "eingriff", "text": text})
+    _siml_kurve(s)
+
+
+# --- Notizbuch ---
+def siml_buch(s: dict, n: int = 60) -> list[dict]:
+    """Notizbuch in Sätzen: erst Wirkungen, dann was nichts tut. st: sicher | vermutung."""
+    L, out = s["lern"], []
+    W = _sim_world(s)
+    da = {d["id"] for d in W["dinge"]}
+    for k, e in L["wissen"].items():
+        t, m = e.get("t"), e.get("n")
+        bel = sum(x["n"] for x in (t, m) if x)
+        sicher = bel >= 3
+        if t and m and t["r"] != m["r"]:
+            z = [(x, w) for x, w in ((t, "am Tag"), (m, "nachts")) if x["r"] != SIML_NICHTS]
+            txt = "; ".join(f"{x['r']} nur {w}" if len(z) == 1 else f"{w}: {x['r']}" for x, w in z)
+            wirk, sicher = z[0][0]["r"], t["n"] >= 2 and m["n"] >= 2
+        else:
+            wirk = txt = (t or m)["r"]
+        teile = [f"{bel}× gesehen" + (", sicher" if sicher else ", noch Vermutung")]
+        if not (t and m):
+            teile.append("nachts noch nicht geprüft" if t else "am Tag noch nicht geprüft")
+        um = next((x for x in sorted((x for x in (t, m) if x), key=lambda x: -x["s"]) if x.get("alt")), None)
+        if um:
+            teile.append(f"früher: {um['alt']}, sie hat umgelernt")
+        if not set(k.split("+")) <= da:
+            teile.append("das Ding gibt es nicht mehr")
+        out.append({"k": k, "was": _siml_name(s, k), "wirkung": txt, "nichts": wirk == SIML_NICHTS, "sicher": sicher, "belege": bel, "um": bool(um), "txt": ", ".join(teile),
+                    "s": max(x["s"] for x in (t, m) if x), "rt": max(x["rt"] for x in (t, m) if x)})
+    out.sort(key=lambda x: (x["nichts"], not x["um"], -x["belege"], x["was"]))
+    return out[:n]
+
+
+# --- Gehirn „von null“: Neugier ---
+def _siml_ort(s: dict, oid: str) -> list:
+    th = _sim_thing(s, oid)
+    return [th["x"] + th["b"] / 2, th["y"] + th["t"] / 2] if th else [0, 0]
+
+
+def _siml_waehlen(s: dict, nacht: bool) -> tuple[str, str]:
+    """Nächster Versuch aus Neugier: (Kombination, Grund). Neues lockt, Überraschungen werden geprüft, Altes ab und zu wiederholt."""
+    L = s["lern"]
+    ids = L["vorn"] + L["hinten"]
+    keys = ids + [_siml_key((a, b)) for i, a in enumerate(ids) for b in ids[i + 1:]]
+    hinten, z, v = set(L["hinten"]), "n" if nacht else "t", L["v"]
+    zahl, treff = {}, {}
+    oeffner = None
+    for k, e in L["wissen"].items():
+        for zz, x in e.items():
+            for i in k.split("+"):
+                zahl[i] = zahl.get(i, 0) + 1
+                treff[i] = treff.get(i, 0) + (x["r"] != SIML_NICHTS)
+        if _siml_erwartet(L, k, nacht) == SIML_TOR and not set(k.split("+")) & hinten and set(k.split("+")) <= set(ids):
+            oeffner = oeffner or k
+    p0 = s["figur"]["pos"]
+    orte = {i: _siml_ort(s, i) for i in ids}
+    weit = {i: ((o[0] - p0[0]) ** 2 + (o[1] - p0[1]) ** 2) ** .5 for i, o in orte.items()}
+    best, bw = None, -1e9
+    for k in keys:
+        teile = k.split("+")
+        if not L["tor_auf"] and hinten and set(teile) & hinten and not oeffner:
+            continue
+        e = L["wissen"].get(k) or {}
+        x = e.get(z)
+        p = .55 / (1 + x["n"] * 1.6) if x else 1.0 if not e else .8
+        if x and x.get("u"):
+            p += .9
+        if x:
+            p += min((v - x["s"]) / 160, .8 if x["r"] != SIML_NICHTS else .35)
+        p += _random.random() * .18 + sum(.12 * treff.get(i, 0) / zahl[i] for i in teile if zahl.get(i)) - min(weit[i] for i in teile) * .012
+        if p > bw:
+            best, bw = k, p
+    if best is None:
+        best = _random.choice([k for k in keys if not set(k.split("+")) & hinten])
+    if not L["tor_auf"] and set(best.split("+")) & hinten:
+        ziel = next(i for i in best.split("+") if i in hinten)
+        return oeffner, f"Ich will zu {_siml_name(s, ziel)} hinter dem Tor. Ich weiß, wie es aufgeht."
+    e = L["wissen"].get(best) or {}
+    x = e.get(z)
+    if not e:
+        g = "Das habe ich noch nie probiert."
+    elif not x:
+        g = "Ist es nachts genauso wie am Tag?" if nacht else "Ist es am Tag genauso wie nachts?"
+    elif x.get("u"):
+        g = "Das hat mich überrascht. Ich prüfe es noch einmal."
+    else:
+        g = "Ich will wissen, ob das immer noch stimmt."
+    return best, g
+
+
+# --- Ablauf ---
+def _siml_tor(s: dict, auf: bool) -> None:
+    """Tor öffnen/schließen, sichtbar in der Welt (mit Uhrzeit, damit der Zeitraffer stimmt)."""
+    L, t = s["lern"], round(float(s["t"]), 2)
+    L["tor_auf"] = auf
+    for d in _sim_world(s)["dinge"]:
+        if d.get("tor"):
+            d.setdefault("orig", {"n": d["n"], "farbe": d["farbe"], "hoehe": d.get("hoehe")})
+            p = {"n": d["orig"]["n"] + " (offen)", "farbe": "#7cf29a", "hoehe": .1} if auf else dict(d["orig"])
+            d["hist"] = (d.get("hist") or [])[-119:] + [[t, p]]
+            d.update(p)
+
+
+def _siml_versuch(s: dict, k: str, warum: str, erw: str | None = None, ms: int = 0, von: str = "neugier") -> None:
+    """Versuch starten: hingehen, ausprobieren. Ergebnis steht mit im Protokoll (die Ansicht zeigt es erst, wenn sie da ist)."""
+    L, W, f = s["lern"], _sim_world(s), s["figur"]
+    teile = k.split("+")
+    p0 = list(f["pos"]) + [0] * (3 - len(f["pos"]))
+    if len(teile) == 2:       # erst zum näheren Ding, dann damit zum anderen
+        teile.sort(key=lambda i: sum((a - b) ** 2 for a, b in zip(_siml_ort(s, i), p0)))
+    weg = [p0]
+    for i in teile:
+        weg += _sim_route(W, weg[-1], _sim_spot(s, _sim_thing(s, i)))[1:]
+    geh, mins = round(_sim_len(weg) / 4.0, 2), 20.0
+    an = s["t"] + geh
+    nacht = _siml_nacht(an)
+    erw = _siml_erwartet(L, k, nacht) if erw is None else erw
+    r = _siml_wahr(L, k, nacht)
+    ok = erw == r
+    L["v"] += 1
+    L["jetzt"] = {"k": k, "nacht": nacht, "erw": erw, "r": r, "ok": ok, "v": L["v"], "warum": warum[:240]}
+    name = _siml_name(s, "+".join(teile))
+    txt = f"probiert {name} zusammen" if len(teile) == 2 else f"berührt {name}"
+    f.update({"aktion": "benutzen" if "benutzen" in SIM_AKT else "anschauen", "objekt": teile[-1], "kat": "selbst", "seit": s["t"], "bis": an + mins, "gedanke": warum[:240], "frei": txt,
+              "aufgabe": None, "pos": weg[-1], "von": p0, "geh": geh})
+    f.pop("welt", None)
+    st = s["statistik"]
+    st["min"]["selbst"] = float(st["min"].get("selbst") or 0) + geh + mins
+    if s.get("tempo") in ("sehr_schnell", "max") and L["v"] > 1500 and ok and L["v"] % 10:
+        return          # Tausende Versuche: Bekanntes nur noch jedes zehnte Mal ins Protokoll, gezählt wird alles
+    ev = {"typ": "aktion", "aktion": f["aktion"], "objekt": teile[-1], "text": txt, "kat": "selbst", "dauer": mins, "geh": geh, "von": p0, "pos": weg[-1], "gedanke": warum[:240],
+          "von_ki": von, "versuch": {"n": L["v"], "dinge": teile, "erw": erw, "r": r, "ok": ok, "nacht": nacht}}
+    if len(weg) > 2:
+        ev["weg"] = [[round(c, 2) for c in p] for p in weg]
+    if ms:
+        ev["denk_ms"] = ms
+    _sim_log(s, ev)
+
+
+def _siml_ende(s: dict) -> None:
+    """Versuch ist vorbei: vergleichen, aufschreiben, Tor bewegen, ab und zu prüfen."""
+    L, j = s["lern"], s["lern"].get("jetzt")
+    if not j:
+        return
+    L["jetzt"] = None
+    art = _siml_note(L, j["k"], j["nacht"], j["r"], s["t"])
+    L["letzter"] = {**j, "name": _siml_name(s, j["k"]), "t": round(s["t"], 1)}
+    L["ok"] += int(j["ok"])
+    L["letzte_ok"] = (L["letzte_ok"] + [int(j["ok"])])[-50:]
+    if art:
+        alt = L["wissen"][j["k"]]["n" if j["nacht"] else "t"].get("alt")
+        _sim_log(s, {"typ": "ereignis", "art": art, "text": f"{L['letzter']['name']}: {j['r']}" + (f" (früher: {alt})" if art == "umgelernt" else "") + "."})
+    if j["r"] == SIML_TOR and not L["tor_auf"]:
+        _siml_tor(s, True)
+    if L["hirn"] == "null" and (L["v"] <= 20 or L["v"] % 5 == 0 or art):
+        _siml_kurve(s)
+
+
+def _siml_tor_zu(s: dict) -> None:
+    """Jeden Morgen um 6 fällt das Tor zu. Steht sie dahinter, geht sie vorher hinaus."""
+    L = s["lern"]
+    tag = int((SIM_START_MIN + s["t"] - 360) // 1440)       # Tage beginnen um 6 Uhr
+    if L.get("tor_tag") is None:
+        L["tor_tag"] = tag
+    if tag == L["tor_tag"]:
+        return
+    L["tor_tag"] = tag
+    if L["tor_auf"]:
+        _siml_tor(s, False)
+        if any(i in L["hinten"] for i in str((L.get("letzter") or {}).get("k") or "").split("+")):
+            s["figur"]["pos"] = list(L["start"])
+        _sim_log(s, {"typ": "ereignis", "art": "tor", "text": "6 Uhr: Das Tor ist wieder zu."})
+
+
+def siml_schritt(s: dict) -> bool:
+    """Ein Versuch ist fertig: auswerten und den nächsten anstoßen. True = sofort weiter (Neugier), False = das Sprachmodell denkt."""
+    L = s["lern"]
+    _siml_ende(s)
+    _siml_tor_zu(s)
+    if L["hirn"] == "null":
+        s["n_regel"] = int(s.get("n_regel") or 0) + 1
+        k, g = _siml_waehlen(s, _siml_nacht(s["t"]))
+        _siml_versuch(s, k, g)
+        if s.get("tempo") == "max" and L["v"] - (L["marken"][-1]["v"] if L["marken"] else 0) >= 4000:
+            s["tempo"] = "schnell"         # alles oft genug geprüft: nicht endlos Rechenzeit verbrauchen
+            _sim_log(s, {"typ": "system", "text": "4000 Versuche ohne Eingriff. Ab jetzt läuft sie im Tempo „schnell“ weiter."})
+        return True
+    _sim_wait[s["id"]] = asyncio.create_task(_siml_denken(s["id"]))
+    return False
+
+
+# --- Gehirn „ki“: lokales Sprachmodell. Es bekommt nur, was hier in den Texten steht. ---
+SIML_SYS = ("Du lebst allein in einer geschlossenen, erfundenen Welt. Niemand erklärt dir etwas. Es gibt feste Regeln: Berührst du ein Ding oder bringst du zwei Dinge zusammen, "
+            "passiert manchmal etwas, meistens nichts. Manche Regeln gelten nur nachts oder nur am Tag. Regeln können sich ändern. Dein Vorwissen über Dinge hilft hier nicht. "
+            "Du willst herausfinden, wie diese Welt funktioniert. Probiere Neues, prüfe Überraschungen nach, und sag vor jedem Versuch vorher, was passieren wird. "
+            "Antworte nur mit JSON auf Deutsch.")
+
+
+def _siml_wissen_txt(s: dict, kurz: bool = False) -> str:
+    """Notizbuch für das Modell. kurz = nur die letzten 12 Versuche (Zwilling)."""
+    L = s["lern"]
+    if kurz:
+        return "\n".join(f"- {_siml_name(s, k)} ({'nachts' if n else 'am Tag'}): {r}" for k, n, r in L["kurz"]) or "(leer)"
+    wirk, nichts = [], []
+    for k, e in L["wissen"].items():
+        nm = _siml_name(s, k)
+        if all(x["r"] == SIML_NICHTS for x in e.values()) and not any(x.get("alt") for x in e.values()):
+            nichts.append(nm + (" (nur am Tag probiert)" if "n" not in e else " (nur nachts probiert)" if "t" not in e else ""))
+        else:
+            wirk.append(f"- {nm}: " + ", ".join(f"{'am Tag' if z == 't' else 'nachts'} {x['n']}× {x['r']}" + (f" (früher {x['alt']})" if x.get("alt") else "") for z, x in sorted(e.items(), reverse=True)))
+    return "\n".join(wirk[-60:]) + ("\n- Nichts passiert bei: " + "; ".join(nichts[-90:]) if nichts else "") or "(leer)"
+
+
+def _siml_prompt(s: dict, hinweis: str = "") -> list:
+    L = s["lern"]
+    nacht = _siml_nacht(s["t"])
+    nm = lambda ids: ", ".join(_siml_name(s, i) for i in ids)      # noqa: E731
+    u = [f"Es ist {sim_clock(s['t']).split('· ')[-1]} Uhr, {'Nacht' if nacht else 'Tag'}. Das war Versuch {L['v']}.", "Diese Dinge erreichst du: " + nm(L["vorn"] + (L["hinten"] if L["tor_auf"] else [])) + "."]
+    if L["hinten"]:
+        u.append("Es gibt ein Tor. " + ("Es ist gerade offen." if L["tor_auf"] else f"Es ist zu. Dahinter siehst du: {nm(L['hinten'])}. Da kommst du gerade nicht hin."))
+    u.append("Dein Notizbuch:\n" + _siml_wissen_txt(s))
+    if L["notizen"]:
+        u.append("Deine eigenen Vermutungen:\n" + "\n".join(f"- {x['txt']}" for x in L["notizen"][-8:]))
+    j = L.get("letzter")
+    if j:
+        u.append(f"Letzter Versuch: {j['name']}. Du hast erwartet: {j['erw']}. Passiert ist: {j['r']}." + ("" if j["ok"] else " Das war anders als gedacht."))
+    offen = [_siml_name(s, k) for k in (L["vorn"] + (L["hinten"] if L["tor_auf"] else [])) if k not in L["wissen"]]
+    if offen:
+        u.append("Einzeln noch nie berührt: " + ", ".join(offen) + ".")
+    if hinweis:
+        u.append(hinweis)
+    u.append('Was probierst du als Nächstes? {"dinge": ["ein Ding"] oder ["Ding", "Ding"], "vorhersage": "nichts" oder was passiert, "warum": "dein Grund in einem kurzen Satz", '
+             '"vermutung": "eine Vermutung über die Welt in einem Satz, oder leer"}')
+    return [{"role": "system", "content": SIML_SYS}, {"role": "user", "content": "\n\n".join(u)}]
+
+
+def _siml_json(txt: str) -> dict | None:
+    mm = _re.search(r"\{.*\}", txt or "", _re.S)
+    try:
+        d = _json.loads(mm.group(0)) if mm else None
+    except ValueError:
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def _siml_ids(s: dict, dinge) -> list | None:
+    """Namen aus der Antwort -> erreichbare Dinge. None = ungültig (gibt es nicht oder hinter dem Tor)."""
+    L = s["lern"]
+    if isinstance(dinge, str):
+        dinge = _re.split(r"\s*(?:\+|,|\bund\b)\s*", dinge)
+    if not isinstance(dinge, list) or not 1 <= len(dinge) <= 2:
+        return None
+    da = {_siml_name(s, i).lower(): i for i in L["vorn"] + (L["hinten"] if L["tor_auf"] else [])}
+    out = [da.get(_re.sub(r"^(?:der|die|das|den|dem)\s+", "", str(x).strip().lower())) for x in dinge]
+    return None if None in out else list(dict.fromkeys(out))
+
+
+async def _siml_pruefung_ki(s: dict, kurz: bool) -> list[str] | None:
+    """Prüfung fürs Sprachmodell: eine getrennte Anfrage nur mit dem Notizbuch (oder nur den letzten 12 Versuchen). Die KI in der Welt erfährt davon nichts."""
+    L = s["lern"]
+    R = _random.Random(L["v"])
+    ids = L["vorn"] + L["hinten"]
+    echt = [r["k"] for r in L["regeln"]]
+    andere = [k for k in ids + [_siml_key((a, b)) for i, a in enumerate(ids) for b in ids[i + 1:]] if k not in echt]
+    fragen = [(k, n) for k in dict.fromkeys(echt + R.sample(andere, min(5, len(andere)))) for n in (False, True)]
+    R.shuffle(fragen)
+    wirk = sorted({x["r"] for e in L["wissen"].values() for x in e.values()} | {SIML_NICHTS})
+    msgs = [{"role": "system", "content": "Du beantwortest Fragen zu einer erfundenen Welt nur aus den Notizen. Steht etwas nur für eine Tageszeit da, nimm es auch für die andere an. Steht nichts da, antworte "
+                                          "„nichts“. Antworte nur mit JSON."},
+            {"role": "user", "content": "Notizen:\n" + _siml_wissen_txt(s, kurz) + "\n\nMögliche Antworten: " + "; ".join(wirk) + "\n\nWas passiert?\n"
+             + "\n".join(f"{i + 1}. {_siml_name(s, k)}, {'nachts' if n else 'am Tag'}" for i, (k, n) in enumerate(fragen)) + '\n\nFormat: {"1": "…", "2": "…"}'}]
+    d = _siml_json((await _sim_ai(s, msgs, 900, 0.1)).get("text") or "")
+    if not d:
+        return None
+    a = {f: _siml_wirk(d.get(str(i + 1)), wirk) for i, f in enumerate(fragen)}
+    return _siml_pruefen(L, lambda _L, k, n: a.get((k, n), ""))
+
+
+async def _siml_denken(sid: str) -> None:
+    """Das Sprachmodell plant den nächsten Versuch. Der Server nimmt nur gültige Dinge an, alles andere wird verworfen."""
+    s = _sims.get(sid)
+    if not s:
+        return
+    L = s["lern"]
+    try:
+        if L["v"] and L["v"] % SIML_KI_PRUEF == 0 and L.get("gepr") != L["v"]:
+            L["gepr"] = L["v"]
+            a, b = await _siml_pruefung_ki(s, False), await _siml_pruefung_ki(s, True)
+            if a is not None and b is not None:
+                L["kann"] = a
+                _siml_kurve(s, len(a), len(b))
+        hinweis = ""
+        for _ in range(2):
+            t0 = time.time()
+            r = await _sim_ai(s, _siml_prompt(s, hinweis), 260, 0.7)
+            dt = time.time() - t0
+            s["denkzeit"], s["n_denk"] = float(s.get("denkzeit") or 0) + dt, int(s.get("n_denk") or 0) + 1
+            if s.get("status") not in ("laeuft", "pause"):
+                return
+            d = _siml_json(r.get("text") or "")
+            ids = _siml_ids(s, d.get("dinge")) if d else None
+            if ids:
+                L["fehler"] = 0
+                v = str(d.get("vermutung") or "").strip()[:160]
+                if len(v) > 8 and not any(x["txt"].lower() == v.lower() for x in L["notizen"]):
+                    L["notizen"] = (L["notizen"] + [{"v": L["v"], "t": round(s["t"], 1), "txt": v}])[-24:]
+                bek = {x["r"] for e in L["wissen"].values() for x in e.values()}
+                _siml_versuch(s, _siml_key(ids), str(d.get("warum") or "").strip() or "Ich probiere das aus.", _siml_wirk(d.get("vorhersage"), bek), int(dt * 1000), "ki")
+                return
+            if r.get("error"):
+                raise RuntimeError(str(r["error"])[:160])
+            L["verworfen"] += 1
+            hinweis = "Deine letzte Antwort ging nicht. Nimm nur ein oder zwei Dinge aus der Liste, die du erreichst, genau so geschrieben."
+        s["figur"].update({"bis": s["t"] + 10, "aktion": "warten", "objekt": "", "kat": "warten", "gedanke": "", "frei": ""})
+        _sim_log(s, {"typ": "system", "text": "Antwort verworfen: Sie wollte etwas, das es in ihrer Welt nicht gibt oder das sie nicht erreicht."})
+    except Exception as exc:  # noqa: BLE001
+        L["fehler"] = int(L.get("fehler") or 0) + 1
+        s["figur"]["bis"] = s["t"] + 5
+        if L["fehler"] == 1:
+            _sim_log(s, {"typ": "system", "text": f"Das Sprachmodell antwortet nicht ({str(exc)[:140]}). Sie wartet."})
+        if L["fehler"] >= 5 and s.get("status") == "laeuft":
+            s["status"] = "pause"
+            _sim_log(s, {"typ": "system", "text": "Fünfmal keine Antwort vom Sprachmodell: pausiert. Mit „weiter“ versucht sie es wieder, oder wähle ein anderes Modell."})
+            L["fehler"] = 0
+        await asyncio.sleep(0 if L["fehler"] < 2 else 2)
+    finally:
+        _sim_wait.pop(sid, None)
+        if time.time() - float(s.get("_saved") or 0) > 5:
+            _sim_save(s)
+
+
+# --- Eingreifen ---
+def _siml_bereich_neu(s: dict) -> None:
+    L = s["lern"]
+    L["vorn"], L["hinten"] = _siml_bereiche(_sim_world(s), L["start"])
+
+
+def _siml_frei_machen(s: dict, k_weg: str = "") -> None:
+    """Läuft gerade ein Versuch mit einem Ding, das es nicht mehr gibt: abbrechen."""
+    j = s["lern"].get("jetzt")
+    if j and k_weg in j["k"].split("+"):
+        s["lern"]["jetzt"] = None
+        s["figur"]["bis"] = s["t"]
+
+
+def siml_tun(s: dict, was: str, text: str = "", cfg: dict | None = None) -> dict:
+    """Eingriff von Sven. Rückgabe {meldung, sims?}. was: regel_aendern | regel | regel_weg | ding_dazu | ding_weg | zweite | umzug | aufloesen."""
+    L = s.get("lern")
+    if not L:
+        raise RuntimeError(f"{s['name']} ist keine Lern-Simulation. Starte eine mit „Starte eine Lern-Simulation“.")
+    W, was, text, cfg = _sim_world(s), str(was or "").strip().lower(), str(text or "").strip(), cfg or {}
+    if s.get("status") == "fertig" and was not in ("umzug", "zweite", "aufloesen"):
+        raise RuntimeError(f"{s['name']} ist schon beendet.")
+    if was == "aufloesen":
+        L["geheim"] = False
+        return {"meldung": f"Die {len(L['regeln'])} Regeln: " + "; ".join(siml_regel_txt(W, r) for r in L["regeln"]) + "."}
+    if was == "regel_aendern":
+        ids = _siml_ids_frei(s, text)
+        kand = [r for r in L["regeln"] if r["r"] != SIML_TOR and (not ids or r["k"] == _siml_key(ids))]
+        if not kand:
+            raise RuntimeError("Dazu gibt es keine Regel, die ich ändern kann." if ids else "Hier gibt es keine Regel, die ich ändern kann.")
+        r = _random.choice([x for x in kand if x["id"] in L["kann"]] or kand)      # am spannendsten: eine, die sie schon kann
+        alt = siml_regel_txt(W, r)
+        r["r"] = _random.choice([x for x in SIML_WIRKUNG if x != r["r"]])
+        _siml_marke(s, "Eine Regel wurde heimlich geändert.", f"{alt} → {r['r']}")
+        return {"meldung": f"{s['name']}: Eine Regel ist heimlich geändert" + (". Welche, bleibt geheim" if L["geheim"] else f" ({alt} → {r['r']})") + ". Sie weiß nichts davon."}
+    if was == "regel":
+        r = siml_regel_parse(text, W)
+        L["regeln"] = [x for x in L["regeln"] if not (x["k"] == r["k"] and (x.get("n") == r["n"] or not r["n"] or not x.get("n")))] + [r]
+        _siml_marke(s, "Neue Regel von dir.", siml_regel_txt(W, r))
+        return {"meldung": f"{s['name']}: Regel gilt ab jetzt: {siml_regel_txt(W, r)}. Sie weiß nichts davon."}
+    if was == "regel_weg":
+        r = next((x for x in L["regeln"] if x["id"] == text), None)
+        if not r or len(L["regeln"]) < 2:
+            raise RuntimeError("Diese Regel gibt es nicht." if not r else "Die letzte Regel bleibt, sonst gibt es nichts zu lernen.")
+        L["regeln"].remove(r)
+        L["kann"] = [i for i in L["kann"] if i != r["id"]]
+        _siml_marke(s, "Eine Regel gilt nicht mehr.", siml_regel_txt(W, r))
+        return {"meldung": f"{s['name']}: Diese Regel gilt nicht mehr: {siml_regel_txt(W, r)}."}
+    if was == "ding_dazu":
+        if len(_siml_dinge(W)) >= SIML_MAX_DINGE:
+            raise RuntimeError(f"Mehr als {SIML_MAX_DINGE} Dinge gehen zum Lernen nicht.")
+        da = {d["n"].lower() for d in W["dinge"] + (W.get("entfernt") or [])}
+        n = (_sim_parse_dinge(text) or [next((x for x in SIML_NEU if x.lower() not in da), "Ding")])[0]
+        if n.lower() in {d["n"].lower() for d in W["dinge"]}:
+            raise RuntimeError(f"{n} gibt es in dieser Welt schon.")
+        d = _sim_ding(n, len(W["dinge"]), {x["id"] for x in W["dinge"] + (W.get("entfernt") or [])})
+        d.update({"b": 2, "t": 2, "akt": ["benutzen"], "neu_t": round(float(s["t"]), 2)})
+        W["dinge"].append(d)
+        _sim_place_free(W, [d])
+        if "x" not in d:
+            W["dinge"].remove(d)
+            raise RuntimeError("In dieser Welt ist kein Platz mehr.")
+        _siml_bereich_neu(s)
+        vor = [i for i in L["vorn"] if i != d["id"]]
+        neu = [d["id"], _siml_key((d["id"], _random.choice(vor)))]
+        for k in neu:
+            L["regeln"].append({"id": _siml_regel_id(), "k": k, "r": _random.choice(SIML_WIRKUNG), "n": ""})
+        _siml_marke(s, f"Neues Ding: {d['n']}.", "; ".join(siml_regel_txt(W, r) for r in L["regeln"][-2:]))
+        return {"meldung": f"{s['name']}: {d['n']} liegt jetzt in der Welt, mit 2 neuen geheimen Regeln."}
+    if was == "ding_weg":
+        th = _sim_ding_finden(W, text) if text else None
+        if not th:
+            raise RuntimeError(f"„{text}“ finde ich in dieser Welt nicht." if text else "Welches Ding soll weg?")
+        if th.get("tor"):
+            raise RuntimeError("Das Tor gehört zur Welt, das bleibt.")
+        if len([i for i in L["vorn"] if i != th["id"]]) < 2:
+            raise RuntimeError("Mindestens 2 Dinge müssen bleiben, sonst gibt es nichts zu lernen.")
+        _sim_remove(s, th["id"])
+        _siml_frei_machen(s, th["id"])
+        L["regeln"] = [r for r in L["regeln"] if th["id"] not in r["k"].split("+")]
+        _siml_bereich_neu(s)
+        if (L["hinten"] and not any(r["r"] == SIML_TOR for r in L["regeln"])) or not L["regeln"]:
+            L["regeln"] = _siml_erfinden(L["vorn"], L["hinten"], len(L["regeln"]) + 1, L["regeln"])
+        _siml_marke(s, f"Weggenommen: {th['n']}.")
+        return {"meldung": f"{s['name']}: {th['n']} ist weg, samt den Regeln dazu."}
+    if was in ("zweite", "umzug"):
+        if len([x for x in _sims.values() if x.get("status") in ("laeuft", "pause")]) + (2 if was == "umzug" else 1) > SIM_MAX:
+            raise RuntimeError(f"Höchstens {SIM_MAX} Simulationen gleichzeitig: bitte erst welche beenden.")
+        c0 = {"gehirn": s["gehirn"] if s["gehirn"] == "ki" else "null", "modell": s.get("modell") or "", "tempo": s.get("tempo"), "welt": s.get("welt")}
+        if was == "zweite":
+            c = {**c0, **{k: v for k, v in cfg.items() if k in ("gehirn", "modell") and v}}
+            if cfg.get("gehirn") == "null":
+                c["modell"] = ""
+            nr = 1 + max(x.get("nr") or 0 for x in _sims.values() if x.get("versuch") == s["versuch"])
+            n = _siml_anlegen(nr, c, s["versuch"], s["versuch_name"], s["versuch_t"], _siml_welt_kopie(W), L["regeln"], L["geheim"], f"Sim {nr}")
+            _sim_ensure_loop()
+            return {"meldung": f"{n['name']} ist dazugekommen: gleiche Welt, gleiche Regeln, eigene Kopie. Sie fängt bei null an.", "sims": [n["id"]]}
+        W2 = _siml_welt_kopie(W, True)
+        alt = [dict(r) for r in L["regeln"]]
+        _random.shuffle(alt)
+        tor = [r for r in alt if r["r"] == SIML_TOR]
+        rest = [r for r in alt if r["r"] != SIML_TOR]
+        bleibt = tor + rest[:len(rest) // 2]
+        neu = _siml_erfinden(L["vorn"], L["hinten"], len(alt), bleibt)
+        vid, vt, vn = _secrets.token_hex(3), time.time(), f"Umzug von {s['name']}"[:60]
+        a = _siml_anlegen(1, c0, vid, vn, vt, W2, neu, L["geheim"], f"{s['name']} (umgezogen)"[:40])
+        b = _siml_anlegen(2, c0, vid, vn, vt, _siml_welt_kopie(W2), neu, L["geheim"], "Neuling")
+        La = a["lern"]
+        La["wissen"] = {k: {z: {"r": x["r"], "n": 1, "s": 0, "t": 0.0, "rt": int(time.time()), "u": 0} for z, x in e.items()} for k, e in L["wissen"].items() if set(k.split("+")) <= set(L["vorn"] + L["hinten"])}
+        La["notizen"] = [dict(x) for x in L["notizen"][-8:]]
+        La["kurve"] = []
+        _siml_kurve(a, len(_siml_pruefen(La, _siml_erwartet)), 0)
+        _sim_log(a, {"typ": "system", "text": f"Umgezogen mit Notizbuch ({len(La['wissen'])} Einträge). {len(bleibt)} von {len(neu)} Regeln sind wie früher, die anderen sind neu."})
+        for x in (a, b):
+            _sim_save(x)
+        _sim_ensure_loop()
+        return {"meldung": f"{s['name']} ist in eine neue Welt umgezogen und nimmt ihr Notizbuch mit. {len(bleibt)} von {len(neu)} Regeln sind wie früher. Daneben startet ein Neuling ohne Notizen. "
+                           "In der Auswertung siehst du, ob das Gelernte hilft.", "sims": [a["id"], b["id"]], "versuch": vid}
+    raise RuntimeError("Was soll passieren? Regel heimlich ändern, neue Regel, Ding dazu, Ding weg, zweite KI, Umzug oder Regeln auflösen.")
+
+
+def _siml_ids_frei(s: dict, text: str) -> list:
+    """Dinge aus einem Satzteil („Kugel und Ring“), leer = keine genannt."""
+    low = str(text or "").lower()
+    return [d["id"] for d in _siml_dinge(_sim_world(s)) if d["n"].lower() in low][:2]
+
+
+def _siml_welt_kopie(W: dict, neu_stellen: bool = False) -> dict:
+    """Kopie der Welt, wie sie jetzt ist, ohne Verlauf. neu_stellen: Dinge vor dem Tor tauschen die Plätze."""
+    N = _json.loads(_json.dumps({k: v for k, v in W.items() if k not in ("entfernt", "_at")}))
+    for d in N["dinge"]:
+        if d.get("orig"):
+            d.update(d.pop("orig"))
+        for k in ("hist", "neu_t"):
+            d.pop(k, None)
+    if neu_stellen:
+        N["name"] = ("Neue Welt: " + W["name"].replace("Neue Welt: ", ""))[:40]
+        ds = _siml_dinge(N)
+        vorn, _h = _siml_bereiche(N, [N["w"] / 2 - 2.5, N["h"] / 2 + 1.5, 0])
+        for gr in ([d for d in ds if d["id"] in vorn], [d for d in ds if d["id"] not in vorn]):
+            pl = [(d["x"], d["y"], d.get("z") or 0) for d in gr]
+            _random.shuffle(pl)
+            if len({(d["b"], d["t"]) for d in gr}) == 1:
+                for d, (x, y, z) in zip(gr, pl):
+                    d.update({"x": x, "y": y, "z": z})
+    return N
+
+
+def _siml_anlegen(nr: int, cfg: dict, versuch: str, vname: str, vt: float, W: dict, regeln: list, geheim: bool, name: str = "") -> dict:
+    s = _sim_new_state(nr, {**cfg, "pflege": False, "spielwerte": False, "befehle": [], "plan": []}, versuch, vname, vt, W)
+    _siml_init(s, cfg, regeln, geheim)
+    if name:
+        s["name"] = name[:40]
+    _sims[s["id"]] = s
+    L = s["lern"]
+    hirn = "von null (Neugier, kein Sprachmodell)" if L["hirn"] == "null" else f"lokales Sprachmodell {s.get('modell') or LOCAL_MODEL}"
+    _sim_log(s, {"typ": "system", "text": f"Lern-Simulation gestartet: {W['name']}, Gehirn {hirn}, {len(regeln)} {'geheime ' if geheim else ''}Regeln, {len(L['vorn']) + len(L['hinten'])} Dinge. "
+                                          "Sie weiß nichts über diese Welt.", "pos": s["figur"]["pos"], "gruppe": []})
+    if any(d.get("tor") for d in W["dinge"]) and L["hinten"] and not any(r["r"] == SIML_TOR for r in regeln):
+        _sim_log(s, {"typ": "system", "text": "Hinweis: Keine Regel öffnet das Tor. Alles dahinter bleibt unerreichbar."})
+    _sim_save(s)
+    return s
+
+
+def siml_start(cfgs: list, vid: str, vname: str, vt: float) -> list[dict]:
+    """Lern-Versuch starten. Gleiche Welt-Einstellung = gleiche Welt und gleiche Regeln (jede KI in ihrer eigenen Kopie), damit der Vergleich fair ist."""
+    welten: dict = {}
+    fertig = []
+    for i, c in enumerate(cfgs):
+        c = {**c, "welt": c.get("welt") or "lernraum"}
+        key = (_sim_welt_key(c), str(c.get("regeln_text") or ""), c.get("regeln") or "", c.get("regeln_n") or 0)
+        if key not in welten:
+            welten[key] = _siml_vorbereiten(c)
+        fertig.append((i + 1, c, *welten[key]))
+    out = [_siml_anlegen(nr, c, vid, vname, vt, _json.loads(_json.dumps(W)), R, g, str(c.get("name") or "")) for nr, c, W, R, g in fertig]
+    _sim_ensure_loop()
+    return out
+
+
+# --- Anzeige und Texte ---
+def siml_zahlen(s: dict) -> dict:
+    L = s["lern"]
+    K = L["kurve"][-1] if L["kurve"] else [0, 0, 0, 0, len(L["regeln"])]
+    lo = L["letzte_ok"]
+    # ab wann (Versuch) hat sie mindestens 80 % der Regeln richtig vorhergesagt?
+    ab = next((p[0] for p in L["kurve"] if p[4] and p[2] >= .8 * p[4]), None)
+    return {"v": L["v"], "kann": K[2], "zwilling": K[3], "regeln": len(L["regeln"]), "treffer": round(100 * sum(lo) / len(lo)) if lo else 0, "ab80": ab, "verworfen": L["verworfen"]}
+
+
+def siml_text(s: dict) -> str:
+    """Was hat sie gelernt? Ein kurzer Absatz (Sprache, Auswertung, Gehirn)."""
+    L, z = s["lern"], siml_zahlen(s)
+    if not L["v"]:
+        return "Sie hat noch nichts ausprobiert."
+    b = [x for x in siml_buch(s, 999) if not x["nichts"]]
+    si, ve = [x for x in b if x["sicher"]], [x for x in b if not x["sicher"]]
+    t = f"{z['v']} Versuche, sie sagt {z['kann']} von {z['regeln']} Regeln richtig vorher. Ihr Zwilling mit nur {SIML_KURZ} Erinnerungen schafft {z['zwilling']}."
+    if L["hirn"] == "ki" and len(L["kurve"]) < 2:
+        t = f"{z['v']} Versuche, die erste Prüfung kommt nach {SIML_KI_PRUEF}."
+    if si:
+        t += " Sicher weiß sie: " + "; ".join(f"{x['was']}: {x['wirkung']}" for x in si[:6]) + (f" und {len(si) - 6} weitere" if len(si) > 6 else "") + "."
+    if ve:
+        t += " Noch Vermutung: " + "; ".join(f"{x['was']}: {x['wirkung']}" for x in ve[:3]) + "."
+    um = [x["was"] for x in b if x["um"]]
+    if um:
+        t += f" Umgelernt hat sie bei {', '.join(um[:3])}."
+    return t
+
+
+def siml_heute(s: dict) -> str:
+    ab = _dt.datetime.now(_tz()).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    neu = [x for x in siml_buch(s, 999) if x["rt"] >= ab and not x["nichts"]]
+    return (f"Heute neu: {len(neu)} Entdeckung{'en' if len(neu) != 1 else ''}. " if neu else "Heute kam nichts Neues dazu. ") + siml_text(s)
+
+
+def siml_warum(s: dict) -> str:
+    L, j, a = s["lern"], s["lern"].get("jetzt"), s["lern"].get("letzter")
+    if not j:
+        return f"{s['name']} überlegt gerade." + (f" Zuletzt: {a['name']}, passiert ist: {a['r']}." if a else "")
+    was = _siml_name(s, j["k"])
+    t = f"{s['name']} probiert {was}, weil sie denkt: „{j['warum']}“ Sie erwartet: {j['erw']}."
+    if a:
+        t += f" Davor: {a['name']}, erwartet {a['erw']}, passiert ist {a['r']}." + ("" if a["ok"] else " Das war eine Überraschung.")
+    return t
+
+
+def siml_karte(s: dict, full: bool = False) -> dict | None:
+    """Für die Ansicht. Die wahren Regeln gibt es nur, wenn sie für Sven nicht geheim sind."""
+    L = s.get("lern")
+    if not L:
+        return None
+    W = _sim_world(s)
+    an = s["t"] >= float(s["figur"].get("seit") or 0) + float(s["figur"].get("geh") or 0)
+    j = L.get("jetzt")
+    c = {**siml_zahlen(s), "hirn": L["hirn"], "geheim": L["geheim"], "tor": ("offen" if L["tor_auf"] else "zu") if L["hinten"] else "", "kurve": L["kurve"][:: max(1, len(L["kurve"]) // 160)] + L["kurve"][-1:]}
+    c["marken"] = [{k: v for k, v in m.items() if k != "geheim" or not L["geheim"]} for m in L["marken"]]
+    c["jetzt"] = {"was": _siml_name(s, j["k"]), "warum": j["warum"], "erw": j["erw"], "r": j["r"] if an else "", "ok": j["ok"] if an else None, "v": j["v"]} if j else None
+    c["letzter"] = {"was": L["letzter"]["name"], **{k: L["letzter"][k] for k in ("erw", "r", "ok", "v")}} if L.get("letzter") else None
+    if full:
+        b = siml_buch(s, 999)
+        c["buch"] = [x for x in b if not x["nichts"]][:60]
+        c["nichts"] = [x["was"] for x in b if x["nichts"]][:120]
+        c["nichts_n"] = sum(1 for x in b if x["nichts"])
+        c["notizen"] = L["notizen"][-10:]
+        c["dinge"] = [{"id": d["id"], "n": d["n"]} for d in _siml_dinge(W)]
+        c["wahrheit"] = None if L["geheim"] else [{"id": r["id"], "txt": siml_regel_txt(W, r), "kann": r["id"] in L["kann"]} for r in L["regeln"]]
+        c["text"] = siml_text(s)
+    return c
+
+
+def siml_gemeint(a: dict) -> bool:
+    """Start ohne klassische Wünsche (Befehl, Zeitplan, Charakter, Gefühle, Spielwerte, Pflegen, gemeinsame Welt …) = Lern-Simulation."""
+    m = str(a.get("modus") or "").lower()
+    if m:
+        return m.startswith("lern")
+    if a.get("welt") in PH_WELTEN or "befehl" in a or "befehle" in a or any(a.get(k) not in (None, "", False, "nein") for k in ("plan", "vorlage", "pflege", "spielwerte", "gefahren", "gemeinsam", "charakter")) \
+            or a.get("gefuehle") is not None:
+        return False
+    return not any(isinstance(e, dict) and set(e) & {"befehl", "befehle", "charakter", "plan", "gefuehle"} for e in (_sim_einzeln_from(a.get("einzeln")) or []))
 
 
 # ---------------------------------------------------------------------------
@@ -65087,15 +65995,16 @@ async def sim_get_all():
         v = vers.setdefault(s["versuch"], {"id": s["versuch"], "name": s.get("versuch_name"), "t": s.get("versuch_t"), "sims": []})
         v["sims"].append(s["id"])
     return JSONResponse({"sims": [sim_card(s) for s in ss], "versuche": sorted(vers.values(), key=lambda v: -(v["t"] or 0)), "max": SIM_MAX,
-                         "welten": {**{k: v["name"] for k, v in SIM_WELTEN.items()}, "leer": "Leere Welt (nur meine Dinge)",
+                         "welten": {**{k: v["name"] for k, v in SIM_WELTEN.items()}, "leer": "Leere Welt (nur meine Dinge)", "lernraum": "Lernraum (Wand mit Tor)",
                                     **{"w:" + W["id"]: f"★ {W['name']} ({SIM_ARTEN[W['art']]}, {W['w']})" for W in sim_welten_list()}},
-                         "eigene_welten": {**{k: {"art": "oben", "w": SIM_WELTEN[k]["w"], "haus": True} for k in PH_WELTEN},
-                                           **{"w:" + W["id"]: {"art": W["art"], "w": W["w"]} for W in sim_welten_list()}}, "charaktere": {k: v[0] for k, v in SIM_CHARAKTER.items()},
+                         "eigene_welten": {**{k: {"art": "oben", "w": SIM_WELTEN[k]["w"], "haus": True} for k in PH_WELTEN}, "lernraum": {"art": "oben", "w": 26, "lernraum": True},
+                                           **{"w:" + W["id"]: {"art": W["art"], "w": W["w"], "regeln": len(W.get("regeln") or [])} for W in sim_welten_list()}}, "charaktere": {k: v[0] for k, v in SIM_CHARAKTER.items()},
                          "arten": SIM_ARTEN, "groesse": SIM_GROESSE,
                          "tempi": {k: v[1] for k, v in SIM_TEMPO.items()}, "vorlagen": SIM_VORLAGEN,
                          "aktionen": {k: {"kat": v[0], "text": v[4]} for k, v in SIM_AKT.items()},
                          "gott": {k: {"n": v[0], "ding": v[1], "icon": v[2]} for k, v in SIM_GOTT.items()},
-                         "modelle": await sim_model_list(), "standard_modell": LOCAL_MODEL, "lernen": _flag(_secrets_load(), "sim_learn", True)},
+                         "modelle": (mo := await sim_model_list()), "modelle_lokal": [m for m in mo if not _siml_wolke(m)], "wirkungen": [SIML_TOR, *SIML_WIRKUNG], "lern_dinge": SIML_DINGE,
+                         "standard_modell": LOCAL_MODEL, "lernen": _flag(_secrets_load(), "sim_learn", True)},
                         headers={"Cache-Control": "no-store"})
 
 
@@ -65128,6 +66037,13 @@ async def sim_welten_post(request: Request):
         if a == "speichern":
             W = sim_welt_save(d.get("welt") or {})
             return JSONResponse({"ok": True, "welt": W, "meldung": f"Welt „{W['name']}“ gespeichert."})
+        if a in ("regel", "regeln"):         # Regel in Worten prüfen (ohne Speichern) / Regeln lesbar machen
+            W = sim_welt_clean(d.get("welt") or {})
+            R = W.get("regeln") or []
+            if a == "regel":
+                neu = siml_regel_parse(str(d.get("text") or ""), W)
+                R = siml_regeln_clean([r for r in R if not (r["k"] == neu["k"] and r["n"] == neu["n"])] + [neu], W)
+            return JSONResponse({"ok": True, "regeln": [{**r, "txt": siml_regel_txt(W, r)} for r in R]})
         if a == "bauen":
             if not str(d.get("beschreibung") or "").strip():
                 raise RuntimeError("Beschreib kurz, wie die Welt aussehen soll.")
@@ -65193,12 +66109,20 @@ async def sim_post(request: Request):
         ss = [sim_get(str(i)) for i in ids]
         if not ss:
             raise RuntimeError("Keine Simulation gewählt.")
+        if a == "befehl" and len(ss) > 1:
+            ss = [s for s in ss if not s.get("lern")] or ss
         if a == "befehl":
             for s in ss:
                 if s.get("status") == "fertig":
                     continue
                 sim_command(s, str(d.get("text") or ""), "live")
             return JSONResponse({"ok": True, "meldung": f"Befehl an {len(ss)} Simulation{'en' if len(ss) != 1 else ''} gegeben."})
+        if a == "lern":
+            r = siml_tun(ss[0], str(d.get("was") or ""), str(d.get("text") or ""), {"gehirn": str(d.get("gehirn") or ""), "modell": str(d.get("modell") or "")})
+            _sim_save(ss[0])
+            return JSONResponse({"ok": True, **r, "lern": siml_karte(ss[0], True)})
+        if a in ("pflege", "rucksack") and ss[0].get("lern"):
+            raise RuntimeError("Eine Lern-Simulation wird nicht gepflegt und hat keinen Rucksack. Sie soll nur aus ihrer Welt lernen.")
         if a == "gott":
             msgs = []
             for s in ss:
@@ -65216,6 +66140,8 @@ async def sim_post(request: Request):
             _sim_save(ss[0])
             return JSONResponse({"ok": True, "meldung": m, "inventar": ss[0].get("inventar") or {}})
         if a == "plan":
+            if any(s.get("lern") for s in ss):
+                raise RuntimeError("Eine Lern-Simulation bekommt keine Befehle, sie entscheidet selbst.")
             for s in ss:
                 s["plan"].append({"nach_min": s["t"] + max(0.0, float(d.get("in_min") or 0)), "befehl": str(d.get("text") or "")[:300], "gesendet": False})
                 _sim_save(s)
@@ -65301,7 +66227,9 @@ def _sim_einzeln_from(v) -> list | None:
             if e.get(k):
                 c[k] = str(e[k])[:200]
         if e.get("gehirn"):
-            c["gehirn"] = "regeln" if str(e["gehirn"]).startswith("regel") else "ki"
+            c["gehirn"] = str(e["gehirn"]) if str(e["gehirn"]) == "null" else "regeln" if str(e["gehirn"]).startswith("regel") else "ki"
+        elif e.get("modell"):
+            c["gehirn"] = "ki"
         if e.get("gefuehle") is not None:
             g = e["gefuehle"]
             c["gefuehle"] = g if isinstance(g, bool) else str(g).lower() not in ("false", "nein", "aus", "ohne", "0")
@@ -65317,9 +66245,14 @@ def _sim_einzeln_from(v) -> list | None:
 def _sim_cfg_from(a: dict) -> dict:
     b = a.get("befehl") or a.get("befehle") or ""
     wl = str(a.get("welt") or "").strip()
-    if wl and wl not in SIM_WELTEN and wl != "leer" and not wl.startswith("w:"):
+    if wl and wl not in SIM_WELTEN and wl not in ("leer", "lernraum") and not wl.startswith("w:"):
         ww = sim_welt_find(wl)          # eigene Welt aus dem Designer, beim Namen genannt
         a["welt"] = "w:" + ww["id"] if ww else ""
+    if siml_gemeint(a):
+        g = str(a.get("gehirn") or "").lower()
+        return {"modus": "lernen", "welt": a.get("welt") or "lernraum", "dinge": a.get("dinge") or "", "modell": a.get("modell") or "", "gehirn": "ki" if a.get("modell") or g.startswith(("ki", "sprach")) else "null",
+                "tempo": a.get("tempo") or "schnell", "dauer_min": float(a.get("dauer_std") or 0) * 60, "befehle": [], "art": "raum" if a.get("art") == "raum" else "oben", "groesse": a.get("groesse"),
+                "regeln_text": a.get("regeln") or "", "regeln_n": a.get("regeln_n") or 0}
     cfg = {"welt": a.get("welt") or ("leer" if a.get("dinge") else "zimmer"), "dinge": a.get("dinge") or "", "modell": a.get("modell") or "", "gehirn": "regeln" if str(a.get("gehirn") or "").startswith("regel") else "ki",
            "gefuehle": a.get("gefuehle") if isinstance(a.get("gefuehle"), bool) or a.get("gefuehle") == "haelfte" else True,
            "charakter": a.get("charakter") or "neutral", "tempo": a.get("tempo") or "normal",
@@ -65345,12 +66278,15 @@ def _sim_cfg_from(a: dict) -> dict:
     return cfg
 
 
-@_tool("sim_starten", "Simulationen: kleine abgeschlossene KIs in einer eigenen Welt starten (zum Beobachten, z. B. wann einer KI ohne Aufgabe langweilig wird). "
+@_tool("sim_starten", "Simulationen: kleine abgeschlossene KIs in einer eigenen Welt starten (zum Beobachten). Standard (modus lernen): eingeschlossene KI findet aus Neugier die geheimen Regeln ihrer Welt heraus, "
+       "gehirn null (lernt von null, ohne Sprachmodell) oder ki/modell (nur lokale Modelle), regeln = eigene Regeln, z. B. „Kugel und Ring öffnen das Tor, aber nur nachts“, sonst erfindet Jarvis geheime. "
+       "modus klassisch (auch wenn befehl, charakter, spielwerte, pflege, plan oder vorlage gesetzt sind): Alltag mit Befehlen, z. B. wann einer KI ohne Aufgabe langweilig wird. "
        "anzahl 1–32, befehl (leer = keine Aufgabe), welt zimmer|werkstatt|garten oder Name einer eigenen Welt aus dem Welt-Designer, gehirn ki|regeln, gefuehle true|false|haelfte, "
        "welt puppenhaus|karton = kleines offenes Zimmer zum Pflegen, pflege true = Pflegen in jeder anderen Welt gleich an (Werkzeuge sim_pflege, sim_heft), "
        "charakter neutral|neugierig|faul|ordentlich|verspielt|gruebler|kaempferisch|gemischt, art oben|seite|raum, groesse (Blöcke), spielwerte, gefahren, gemeinsam, tempo echtzeit|langsam|normal|schnell|sehr_schnell|max, dauer_std (0 = unbegrenzt), "
        "vorlage langeweile|eine_aufgabe|spaeter|vergleich|mit_ohne_gefuehle",
-       {"anzahl": ("ganz", False, "1–32"), "befehl": ("text", False, "leer = keine Aufgabe"), "welt": ("text", False, ""), "gehirn": ("text", False, ""),
+       {"modus": ("text", False, "lernen | klassisch"), "regeln": ("text", False, "nur lernen: eigene Regeln, mit ; getrennt"),
+        "anzahl": ("ganz", False, "1–32"), "befehl": ("text", False, "nur klassisch, leer = keine Aufgabe"), "welt": ("text", False, ""), "gehirn": ("text", False, ""),
         "gefuehle": ("text", False, ""), "charakter": ("text", False, ""), "tempo": ("text", False, ""), "dauer_std": ("zahl", False, ""),
         "vorlage": ("text", False, ""), "name": ("text", False, "Name des Versuchs"),
         "dinge": ("text", False, "eigene Welt: was drin ist, z. B. „Bett, Hund, Fernseher“ (mit welt=zimmer usw. zusätzlich)"),
@@ -65374,6 +66310,13 @@ async def _t_sim_starten(a, ctx):
         ss = sim_start(n, _sim_cfg_from(a), ez, str(a.get("name") or ""))
     except RuntimeError as exc:
         return {"fehler": str(exc)}
+    if ss[0].get("lern"):
+        L, W = ss[0]["lern"], _sim_world(ss[0])
+        hirne = list(dict.fromkeys("von null" if s["lern"]["hirn"] == "null" else (s.get("modell") or "lokales Sprachmodell") for s in ss))
+        return {"meldung": f"{len(ss)} Lern-Simulation{'en laufen' if len(ss) != 1 else ' läuft'} ({W['name']}, Gehirn {', '.join(hirne)}): {len(L['vorn']) + len(L['hinten'])} Dinge, "
+                           f"{len(L['regeln'])} {'geheime ' if L['geheim'] else ''}Regeln. {'Sie wissen' if len(ss) > 1 else 'Sie weiß'} nichts davon und "
+                           f"{'finden' if len(ss) > 1 else 'findet'} es selbst heraus. Frag mich jederzeit „Was hat Sim 1 gelernt?“.",
+                "_client": {"sim": {"ids": [s["id"] for s in ss], "wand": len(ss) > 1}}}
     b = _sim_cfg_from(a)["befehle"]
     c0 = _sim_cfg_from(a)
     extra = [SIM_ARTEN[ss[0]["art"]], f"{_sim_world(ss[0])['w']} Blöcke"] + (["mit Spielwerten" + (" und Gefahren" if ss[0]["gefahren"] else "")] if ss[0]["spielwerte"] else []) + \
@@ -65691,6 +66634,11 @@ async def _t_sim_aendern(a, ctx):
         return {"fehler": "Keine passende laufende Simulation gefunden."}
     ja = lambda v: v is True or str(v).lower() in ("1", "true", "ja", "an", "mit", "ein")   # noqa: E731
     gemacht = []
+    if any(s.get("lern") for s in ss):
+        if any(a.get(k) not in (None, "") for k in ("charakter", "gefuehle", "spielwerte", "gefahren")):
+            return {"fehler": "Eine Lern-Simulation hat keinen Charakter und keine Gefühls- oder Spielwerte. Ändern kannst du Modell, Dauer und Name."}
+        if a.get("modell") and any(s.get("lern") and s["lern"]["hirn"] == "null" for s in ss) or a.get("gehirn"):
+            return {"fehler": "Das Gehirn bleibt für den ganzen Versuch gleich. Sag „Setz eine zweite KI mit Modell … zu Sim 1“, dann laufen beide nebeneinander."}
     for s in ss:
         neu = []
         ch = str(a.get("charakter") or "").lower().replace("ä", "ae").replace("ü", "ue")
@@ -65790,7 +66738,7 @@ async def _t_sim_einstellungen(a, ctx):
 
 
 _SIM_W = r"(?:simulation(?:en)?|sims?\b|sim-?kis?)"
-_SIM_START = _re.compile(r"\b(?:start(?:e)?|beginne|mach|lass)\b.{0,30}?(?:(\d{1,2}|eine?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|zwanzig|dreißig|zweiunddreißig)\s+)?"
+_SIM_START = _re.compile(r"\b(?:start(?:e)?|beginne|mach|lass)\b.{0,30}?(?:(\d{1,2}|eine?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|zwanzig|dreißig|zweiunddreißig)\s+)?(?:lern-?\s*)?"
                          + _SIM_W + r"(?:\s+(?:laufen|an|starten))?(.*)$", _re.I)
 _SIM_ZAHL = {"ein": 1, "eine": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10, "elf": 11, "zwölf": 12,
             "zwanzig": 20, "dreißig": 30, "zweiunddreißig": 32}
@@ -66166,8 +67114,117 @@ def _ph_nl_gilt(r: tuple) -> bool:
     return any(s.get("pflege") for s in ss) or bool(ss) and r[1]["was"] in PHL_EINDEUTIG or r[1]["was"] in ("raum", "licht", "ball", "mitessen", "tv", "einrichten", "zimmer", "wunsch") or (r[1]["was"] == "angebot" and not ss)
 
 
+_SIML_JA = ("1", "true", "ja", "an")
+
+
+def _siml_pick(a: dict, laufend: bool = True) -> list[dict]:
+    """Gemeinte Lern-Simulation(en). Ohne Angabe die laufende, wenn es nur eine gibt."""
+    ss = [s for s in _sim_pick(a, laufend) if s.get("lern")]
+    if not ss and laufend:
+        ss = [s for s in _sim_pick(a, False) if s.get("lern")][:1]
+    if not ss:
+        raise RuntimeError("Gerade läuft keine Lern-Simulation. Sag „Starte eine Lern-Simulation“.")
+    if len(ss) > 1 and not str(a.get("sim") or "").strip():
+        lauf = [s for s in ss if s.get("status") != "fertig"]
+        ss = [s for s in (lauf or ss) if s["versuch"] == (lauf or ss)[0]["versuch"]]
+    return ss
+
+
+@_tool("sim_gelernt", "Lern-Simulationen (eingeschlossene KI findet geheime Regeln ihrer Welt heraus): was hat sie gelernt, warum macht sie das gerade, welche Vermutungen hat sie. "
+       "was: gelernt|heute|warum|regeln (die wahren Regeln, nur wenn sie nicht geheim sind)",
+       {"sim": ("text", False, "Nummer/Name, leer = die laufende"), "was": ("text", False, "gelernt = Standard")}, "lesen", group=_SIMG)
+async def _t_sim_gelernt(a, ctx):
+    try:
+        ss = _siml_pick(a)
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    w = str(a.get("was") or "gelernt").lower()
+    if w.startswith("regel"):
+        s = ss[0]
+        L = s["lern"]
+        if L["geheim"]:
+            return {"meldung": f"{len(L['regeln'])} geheime Regeln, die auch du nicht siehst. Mit „Löse die Regeln von {s['name']} auf“ verrate ich sie."}
+        return {"meldung": f"{s['name']}: " + "; ".join(siml_regel_txt(_sim_world(s), r) + (" (kann sie)" if r["id"] in L["kann"] else "") for r in L["regeln"]) + "."}
+    if w.startswith("warum"):
+        return {"meldung": " ".join(siml_warum(s) for s in ss[:3])}
+    return {"meldung": " ".join(f"{s['name']}: " + (siml_heute(s) if w.startswith("heute") else siml_text(s)) for s in ss[:4])[:1800], "sims": [siml_karte(s) for s in ss[:4]]}
+
+
+@_tool("sim_eingreifen", "Lern-Simulation heimlich verändern (die KI erfährt nichts davon, in der Lernkurve steht eine Markierung). was: regel_aendern (heimlich eine Regel ändern, text = Dinge oder leer) | "
+       "regel (text = neue Regel, z. B. „Kugel und Ring öffnen das Tor, aber nur nachts“) | ding_dazu (text = Name) | ding_weg (text = Name) | "
+       "zweite (zweite KI bei null in derselben Welt, gehirn null|ki, modell) | umzug (mit Notizbuch in eine neue Welt, daneben ein Neuling) | aufloesen (die geheimen Regeln verraten)",
+       {"was": ("text", True, ""), "sim": ("text", False, "Nummer/Name, leer = die laufende"), "text": ("text", False, ""), "gehirn": ("text", False, "null|ki"), "modell": ("text", False, "")},
+       "normal", group=_SIMG)
+async def _t_sim_eingreifen(a, ctx):
+    try:
+        ss = _siml_pick(a, str(a.get("was") or "") not in ("umzug", "aufloesen"))
+        alle = str(a.get("sim") or "").lower().startswith("alle")
+        if len(ss) > 1 and not alle:
+            raise RuntimeError("In welcher Simulation? Sag zum Beispiel „bei Sim 1“ oder „bei allen Sims“.")
+        out = []
+        for s in ss:
+            g = str(a.get("gehirn") or "")
+            out.append(siml_tun(s, str(a.get("was") or ""), str(a.get("text") or ""), {"gehirn": "ki" if a.get("modell") or g.startswith(("ki", "sprach")) else "null" if g else "", "modell": a.get("modell") or ""}))
+            _sim_save(s)
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    c = {"_client": {"sim": {"ids": [i for r in out for i in r.get("sims", [])], "wand": True}}} if any(r.get("sims") for r in out) else {}
+    return {"meldung": out[0]["meldung"] if len(out) == 1 else f"{len(out)} Simulationen: {out[0]['meldung']}", **c}
+
+
+def _siml_nl(t: str) -> tuple[str, dict] | None:
+    """Lern-Simulationen per Sprache: „Was hat Sim 1 heute gelernt?“, „Warum macht sie das?“, „Ändere heimlich eine Regel“."""
+    low = t.lower()
+    lern = [s for s in _sims.values() if s.get("lern") and s.get("status") != "fertig"]
+    sagt_sim = bool(_re.search(_SIM_W, low))
+    mm = _re.search(r"(?:simulation|sim)\s*(\d{1,2})", low)
+    sim = mm.group(1) if mm else "alle" if _re.search(r"\balle[nr]?\s+(?:simulation|sim)", low) else ""
+    gemeint = [s for s in sim_find(sim) if s.get("lern")] if sagt_sim else lern
+    if not gemeint or _sim_is_start(t):
+        return None
+    ohne = _re.sub(r"\b(?:bei|in|für|fuer|von|der|die|den)?\s*(?:\bder\s+)?(?:simulation(?:en)?|sims?)\b\s*\d{0,2}", " ", t, flags=_re.I)
+    ohne = _re.sub(r"\s+", " ", _re.sub(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?", "", ohne, flags=_re.I)).strip(" .!?")
+    lo = ohne.lower()
+    if not sagt_sim:      # ohne „Sim“ nur ganz eindeutige Sätze, solange eine Lern-Simulation läuft
+        if _re.fullmatch(r"warum (?:macht|tut|probiert) (?:sie|die ki) (?:das|es)(?: (?:gerade|jetzt))?", lo):
+            return "sim_gelernt", {"sim": "", "was": "warum"}
+        if _re.fullmatch(r"(?:änder\w*|aender\w*) (?:heimlich|unbemerkt) (?:eine|irgendeine) regel", lo):
+            return "sim_eingreifen", {"sim": "", "was": "regel_aendern"}
+        return None
+    E = lambda was, text="", **k: ("sim_eingreifen", {"sim": sim, "was": was, **({"text": text} if text else {}), **k})      # noqa: E731
+    if _re.search(r"\bwarum\b|\bwieso\b|\bweshalb\b", lo):
+        return "sim_gelernt", {"sim": sim, "was": "warum"}
+    if _re.search(r"\b(?:was|welche\w*|wie viel\w*)\b.*(?:gelernt|versteht|verstanden|herausgefunden|weiß|weiss|vermutet|entdeckt)", lo) or _re.search(r"notizbuch|lernkurve", lo) and not _re.search(r"zieh|umzug", lo):
+        return "sim_gelernt", {"sim": sim, "was": "heute" if "heute" in lo else "gelernt"}
+    if _re.search(r"\bregeln?\b.*\bauf(?:lösen|loesen)?$|\bverrat\w*.*\bregeln?\b|\blös\w*.*\bregeln?\b", lo):
+        return E("aufloesen")
+    if _re.search(r"\b(?:welche|was sind|zeig\w*|nenn\w*)\b.*\bregeln\b", lo):
+        return "sim_gelernt", {"sim": sim, "was": "regeln"}
+    m = _re.search(r"\b(?:neue\s+)?regel\s*:\s*(.+)$", ohne, _re.I)
+    if m:
+        return E("regel", m.group(1).strip(" „“\""))
+    if _re.search(r"\b(?:änder|aender|tausch|wechsel|verdreh)\w*\b.*\bregel", lo):
+        m = _re.search(r"\bregel\s+(?:für|fuer|von|mit|zu)\s+(.+)$", ohne, _re.I)
+        return E("regel_aendern", m.group(1) if m else "")
+    if _re.search(r"\bumzug\b|\bzieh\w*\b.*\bum\b|neue welt", lo):
+        return E("umzug")
+    if _re.search(r"\bzweite\s+ki\b|\bnoch eine ki\b|\bweitere ki\b", lo):
+        md = _re.search(r"\bmodell\s+([a-z0-9][\w.:/-]+)", t, _re.I)
+        return E("zweite", **({"gehirn": "ki", "modell": md.group(1)} if md else {"gehirn": "ki"} if "sprachmodell" in lo else {"gehirn": "null"} if "null" in lo else {}))
+    if _re.search(r"\b(?:nimm|entfern\w*)\b", lo) and not _re.search(r"\bgib\b", lo):
+        n = _sim_nl_ding(ohne)
+        return E("ding_weg", n) if n else None
+    if _re.search(r"\b(?:leg|stell|tu|pack)\w*\b.*\b(?:hin|hinein|rein|dazu|in)\b|\bneues ding\b", lo):
+        n = _sim_nl_ding(ohne)
+        return E("ding_dazu", "" if _re.search(r"neues ding", lo) else n)
+    return None
+
+
 def sim_nl(text: str) -> tuple[str, dict] | None:
     t = (text or "").strip()
+    r = _siml_nl(t)
+    if r:
+        return r
     r = _sim_nl_pflege(t)
     if r and _ph_nl_gilt(r):
         return r
@@ -66266,6 +67323,11 @@ def sim_nl(text: str) -> tuple[str, dict] | None:
         rest = (m.group(2) or "").strip()
         a = {"anzahl": n}
         low = t.lower()
+        rm = _re.search(r"\bregeln?\s*:\s*(.+)$", t, _re.I)
+        if rm:
+            return "sim_starten", {**a, "modus": "lernen", "regeln": rm.group(1).strip(), **{k: v for k, v in _sim_nl_attrs(low[:rm.start()], t[:rm.start()]).items() if k in ("modell", "gehirn") and v != "regeln"}}
+        if _re.search(r"\blern-?\s*(?:simulation|sim)|zum lernen|\blernen\b|geheime\w* regeln?|von null", low):
+            a["modus"] = "lernen"
         pm = list(_re.finditer(r"\bnach\s+(\d+(?:[.,]\d+)?)\s*(min\w*|stunden?|std\.?|tagen?|tage?)\s*:?\s*(?:den\s+befehl\s*:?\s*|befehl\s*:?\s*)?(.+?)(?=\s*(?:;|,?\s+(?:und\s+)?nach\s+\d)|$)", t, _re.I))
         if pm:
             a["plan"] = "; ".join(f"{p.group(1)} {p.group(2)}: {p.group(3).strip(' .!')}" for p in pm)
@@ -66312,7 +67374,7 @@ def sim_nl(text: str) -> tuple[str, dict] | None:
             a["dinge"] = wm.group(1).strip()
             if not a.get("welt") or _re.search(r"\b(welt|raum)\s+mit", t, _re.I):
                 a["welt"] = a.get("welt") if a.get("welt") and not _re.search(r"\b(welt|raum)\s+mit", t, _re.I) else "leer"
-        a.update({k: v for k, v in _sim_nl_attrs(low, t).items() if k != "gefuehle" or v is False})
+        a.update({k: v for k, v in _sim_nl_attrs(low, t).items() if (k != "gefuehle" or v is False) and not (a.get("modus") and v == "regeln")})
         if _re.search(r"hälfte|haelfte|halb mit", low):
             a["gefuehle"] = "haelfte"
         if "charakter" in low and _re.search(r"verschieden|gemischt|unterschiedlich", low):
