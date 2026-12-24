@@ -816,7 +816,7 @@ check("const LEISE_START" in html and 'echoDev() ? "aus"' in html and "window.ja
 _ma_ = (ROOT / "android/app/src/main/java/de/devsven/jarvis/MainActivity.java").read_text(encoding="utf-8")
 _ab_ = (ROOT / "android/app/src/main/java/de/devsven/jarvis/Absturz.java").read_text(encoding="utf-8")
 check("leise=1" in _ma_ and "onTrimMemory" in _ma_ and "jarvisWenigSpeicher" in _ma_ and "Absturz.geraetStart(this)" in _ma_
-      and "static void geraetStart" in _ab_ and "api() { return 25; }" in _ma_, "App api 25: stilles Neuladen, Speicher-Warnung ans HUD, Geräte-Neustart gemerkt")
+      and "static void geraetStart" in _ab_ and "api() { return 26; }" in _ma_, "App api 26: stilles Neuladen, Speicher-Warnung ans HUD, Geräte-Neustart gemerkt")
 check('["zustand", "Zustand"]' in html and 'S.tab === "zustand"' in html and "function zustandHtml(" in html and 'tab: "zustand"' in html,
       "Fenster Echo Spot: Reiter Zustand zuerst, „Abstürze prüfen“ gut sichtbar")
 check("Echo Spot" in rb_["meldung"] and "echo_bericht" in h.TOOLS and 'data-act="spot-bericht"' in html and "function berichtHtml(" in html,
@@ -864,7 +864,7 @@ check('s = g || (spar() ? "klassisch" : cfg.std)' in html and "main.bloom = !sp"
 # Sven (20.12.): „Der Echo ist ziemlich langsam“ – Sparmodus: keine Leucht-Filter auf drehenden SVGs, Ringe im Ruhezustand still,
 # keine Bild-Schleifen ohne Arbeit, Fenster-Beobachter nicht bei reinem Text, Echo-Zeile nur bei Änderung
 check("body.echo:not(.echo-schoen) .core svg { filter: none; }" in html and "animation-play-state: paused !important" in html
-      and 'z("schoen", "Effekte (langsamer)"' in html and 'r === "ruhe" && document.body.classList.contains("echo")' in html
+      and 'z("schoen", "Effekte (langsamer)"' in html and 'r === "ruhe" && (ruheHandy() || document.body.classList.contains("echo")' in html
       and 'if (r === "aus") setTimeout(() => requestAnimationFrame(loop), 250)' in html and "if (!an && !pv) { CLOCK.last = now; setTimeout" in html
       and html.count("l.every(nurText)") == 2 and "if (K.eiZ !== z)" in html and "if (spar && !coreState)" in html, "Echo-Sparmodus (flüssiger, Effekte abschaltbar)")
 # Sven (20.12.): Jarvis hört von selbst auf, wenn niemand mit ihm redet (Echo: kein zweiter Klick)

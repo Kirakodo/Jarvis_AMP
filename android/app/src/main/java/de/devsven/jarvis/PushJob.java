@@ -13,14 +13,14 @@ import android.content.Intent;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
  * Unsichtbar im Hintergrund, auch wenn die App zu ist und „Im Hintergrund“ aus ist: Android startet diesen Job
  * etwa alle 15 Minuten (sobald Netz da ist, auch nach einem Neustart). Er holt neue Jarvis-Benachrichtigungen
  * vom eigenen Server und prüft, ob es eine neue App-Version gibt. Keine dauerhafte Benachrichtigung nötig.
- * Läuft der Hintergrund-Dienst (Long-Poll, sofortige Zustellung), tut der Job nur die Update-Prüfung.
+ * Läuft der Hintergrund-Dienst und bekommt er Antwort (Long-Poll, sofortige Zustellung), tut der Job nur die Update-Prüfung.
+ * Er frischt auch die Widgets auf: Android weckte das Handy dafür früher extra, je Widget-Art alle 30 Minuten.
  */
 public class PushJob extends JobService {
     private static final int JOB_ID = 4711;
@@ -42,9 +42,16 @@ public class PushJob extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
-        if (Pin.prefs(this).getBoolean("quit", false)) return false;  // per „Beenden“ ganz aus
+        boolean aus = Pin.prefs(this).getBoolean("quit", false);  // per „Beenden“ ganz aus: nur noch Widgets
+        if (aus && !Widgets.vorhanden(this)) return false;
         worker = new Thread(() -> {
-            try { check(getApplicationContext(), !Push.running()); } catch (Exception ignored) {}
+            Context c = getApplicationContext();
+            try { Widgets.auffrischen(c); } catch (Exception ignored) {}
+            if (!aus) {
+                boolean frisch = Push.frisch();
+                if (!frisch && Push.running()) Push.neuVerbinden();  // hängt: Verbindung neu aufbauen
+                try { check(c, !frisch); } catch (Exception ignored) {}
+            }
             jobFinished(params, false);
         }, "jarvis-push-job");
         worker.start();
@@ -59,21 +66,7 @@ public class PushJob extends JobService {
 
     /** Neue Meldungen abholen (ohne Warten) und App-Update prüfen. */
     static void check(Context c, boolean fetch) throws Exception {
-        if (fetch) {
-            long since = Pin.prefs(c).getLong("pushLast", -1);
-            Net.Result r = Net.get(c, "/j/push/wait?wait=0&since=" + since, 20000);
-            if (r.code == 200) {
-                JSONObject j = new JSONObject(r.body);
-                JSONArray items = j.optJSONArray("items");
-                long last = j.optLong("last", since);
-                if (items != null) for (int i = 0; i < items.length(); i++) {
-                    JSONObject it = items.getJSONObject(i);
-                    try { Push.show(c, it); } catch (Exception ignored) {}
-                    last = Math.max(last, it.optLong("id", last));
-                }
-                Pin.prefs(c).edit().putLong("pushLast", last).apply();
-            }
-        }
+        if (fetch) Push.abholen(c);
         // App-Update: einmal je Version melden (auch wenn der Server die Meldung schon geschickt hat, nicht doppelt)
         String have = BuildConfigLite.version(c);
         Net.Result u = Net.get(c, "/j/app/latest?have=" + Uri.encode(have) + "&geraet=" + Uri.encode(Geraet.art(c)), 20000);

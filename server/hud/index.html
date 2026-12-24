@@ -4615,6 +4615,82 @@ body.mobile #holo .ho-tag span{display:none}
 
 <script>
 "use strict";
+/* ================= Schlafen, wenn die App zu ist (Sven 24.12.: Leistung und Strom im Standby) =================
+   Android hält JavaScript in einer verdeckten App nicht an: Das HUD fragte auch bei ausgeschaltetem Display alle 2,5 s den Server.
+   Ist die App eine Minute verdeckt, fragt sie hier nach (jarvisSchlafen). Läuft nichts Wichtiges, gibt das HUD Mikrofon und
+   Ton-Ausgabe frei, danach hält die App alle Zeitgeber an. Aufwachen: App öffnen oder Server-Auftrag (Wecker, Ansage, Geräte-Befehl)
+   über die Push-Verbindung der App. Echo/R1 schlafen nie. */
+const SCHLAF = (() => {
+  const S = { an: false, ton: new Set(), mikro: new Set(), medien: new Set(), pause: [] };
+  const AC = window.AudioContext, md = navigator.mediaDevices, HM = window.HTMLMediaElement;
+  if (AC) window.AudioContext = class extends AC {
+    constructor(...a) { super(...a); for (const c of S.ton) if (c.state === "closed") S.ton.delete(c); S.ton.add(this); }
+  };
+  if (md && md.getUserMedia) {
+    const gum = md.getUserMedia.bind(md);
+    md.getUserMedia = async c => { const s = await gum(c); for (const x of S.mikro) if (!lebt(x)) S.mikro.delete(x); S.mikro.add(s); return s; };
+  }
+  if (HM) { const play = HM.prototype.play;
+    HM.prototype.play = function () { for (const m of S.medien) if (m.paused) S.medien.delete(m); S.medien.add(this); return play.call(this); }; }
+  const lebt = s => s.getTracks().some(t => t.readyState === "live");
+  const spielt = m => !m.paused && !m.ended && !m.muted;
+  /* Grund, warum das HUD wach bleiben muss ("" = darf schlafen) */
+  function grund() {
+    if (!window.JarvisApp) return "keine App";
+    if (!document.hidden) return "sichtbar";
+    if (document.body.classList.contains("echo")) return "Jarvis-Gerät";
+    if (coreState || abortCtl || isSpeaking()) return "Antwort läuft";
+    if (Date.now() < wake.awaitUntil) return "wartet auf Antwort";
+    if (recorder && recorder.state === "recording") return "Aufnahme";
+    if (LISTEN.on || LISTEN.state.busy) return "Zuhör-Modus";
+    if (RING.item) return "Wecker klingelt";
+    if (Object.keys(LANB.wait).length) return "Geräte-Auftrag";
+    if ([...S.mikro].some(s => s !== wake.stream && lebt(s))) return "Mikrofon oder Kamera";
+    if ([...S.medien, ...document.querySelectorAll("audio,video")].some(spielt)) return "Wiedergabe";
+    return "";
+  }
+  function schlafen() {
+    let g; try { g = grund(); } catch (e) { g = "Fehler: " + e.message; }
+    S.grund = g; if (g) return 0;
+    S.an = true;
+    try { if (wake.on) wake.stop(); } catch {}   // offenes Mikrofon hält das Handy wach; beim Öffnen startet es wieder (visibilitychange)
+    S.pause = [...S.ton].filter(c => c.state === "running"); S.pause.forEach(c => c.suspend().catch(() => {}));
+    return 1;
+  }
+  function wach() {
+    if (!S.an) return 0; S.an = false;
+    S.pause.forEach(c => { if (c.state === "suspended") c.resume().catch(() => {}); }); S.pause = [];
+    poll(); checkHealth(); return 1;
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) wach(); });
+  window.jarvisSchlafen = schlafen; window.jarvisWach = wach;
+  return { S, grund, schlafen, wach };
+})();
+/* Handy im Ruhezustand: weniger Bilder pro Sekunde (das Display schafft bis 120, jedes Bild kostet Akku) */
+const ruheHandy = () => !coreState && document.body.classList.contains("mobile") && !document.body.classList.contains("echo");
+const SPARBILD = (() => {
+  let beruehrt = Date.now(), alt = 0, liste = [], listeT = 0;
+  addEventListener("pointerdown", () => { beruehrt = Date.now(); }, { capture: true, passive: true });
+  const takt = () => Date.now() - beruehrt > 30000 ? 66 : 33;   // 30 Bilder/s, unberührt nach 30 s 15 Bilder/s
+  /* Die Ringe des Kreises drehen sich gleich schnell weiter, aber in diesem Takt statt mit jedem Bild */
+  function drehen() {
+    let next = 250;
+    try {
+      const jetzt = performance.now(), an = ruheHandy() && !document.hidden;
+      if (jetzt - listeT > 2000) { listeT = jetzt; const core = document.getElementById("core"), da = new Map(liste.map(x => [x.a, x]));
+        // Zeit selbst mitzählen: currentTime/playState abzufragen würde jedes Mal den Stil neu berechnen
+        liste = (core && core.offsetParent ? core.getAnimations({ subtree: true }) : []).filter(a => a.animationName === "spin").map(a => da.get(a) || { a, t: +a.currentTime || 0, steht: false }); }
+      if (an && liste.length) { next = takt(); const dt = Math.min(200, jetzt - alt);
+        for (const x of liste) { if (!x.steht) { x.a.pause(); x.steht = true; } x.t += dt; x.a.currentTime = x.t; } }
+      else for (const x of liste) if (x.steht) { x.steht = false; x.a.play(); }
+      alt = jetzt;
+    } catch {}
+    setTimeout(drehen, next);
+  }
+  setTimeout(drehen, 3000);
+  return { takt };
+})();
+
 /* Android-App (WebView) hat keine Browser-Stimme: Ersatz, damit das HUD trotzdem startet (Sprache kommt von Piper) */
 if (!("speechSynthesis" in window)) {
   window.speechSynthesis = { speaking: false, pending: false, onvoiceschanged: null, getVoices: () => [], cancel() {}, pause() {}, resume() {},
@@ -7626,6 +7702,7 @@ function animateLevel() {
     if (Math.abs(lvl - _lvlAlt) > .015 || (lvl === 0 && _lvlAlt !== 0)) { _lvlAlt = lvl; core.style.setProperty("--lvl", lvl.toFixed(3)); }
   }
   if (spar && !coreState) { setTimeout(() => requestAnimationFrame(animateLevel), 200); return; }
+  if (ruheHandy()) { setTimeout(() => requestAnimationFrame(animateLevel), wake.on ? SPARBILD.takt() : 200); return; }
   requestAnimationFrame(animateLevel);
 }
 
@@ -8550,7 +8627,7 @@ const wake = {
     this._stat = setInterval(() => dlog("status", { ctx: this.ctx && this.ctx.state, on: this.on, paused: this.paused, busy: this.busy, noise: +this.noise.toFixed(4), level: +micLevel.toFixed(4), chunks: this._n || 0, coreState }), 5000);
   },
   stop() {
-    this.on = false; this.reset();
+    this.on = false; this.reset(); clearInterval(this._stat);
     if (this.stream) this.stream.getTracks().forEach(t => t.stop());
     if (this.ctx) this.ctx.close();
     this.stream = this.ctx = this.an = null; micLevel = 0; syncWakeUI(); setCore(coreState);
@@ -10721,7 +10798,14 @@ async function poll() {
     const blk = $("#dev-blocked"); if (blk) blk.remove();
     J.ok = true; J.polled = true; J.last = d.last; J.items = d.items || []; J.alarms = d.alarms || []; J.devices = d.devices || []; J.quiet = !!d.quiet;
     J.skew = d.now * 1000 - Date.now();
-    if (!first) for (const e of d.events || []) onServerEvent(e);
+    if (!first) for (const e of d.events || []) {
+      if (d.now - e.ts > 180) {   // nach Schlaf/Netzausfall nachgeholt: Altes nicht mehr klingeln, vorlesen oder öffnen
+        if (e.type === "ring" || e.type === "open-url") continue;
+        if (e.type === "announce") e.data.quiet = true;
+      }
+      onServerEvent(e);
+    }
+    if (!first && (d.events || []).length >= 100) setTimeout(poll, 50);   // noch mehr nachzuholen
     else { const f = J.items.find(i => i.state === "fired"); if (f) RING.start(f, true); }
     renderTimers(); renderDevices(); applyAlarms(first);
     if (first) fetch("/j/status", { cache: "no-store" }).then(x => x.json()).then(j => { if (j.amp_url) localStorage.setItem("jarvis.ampUrl", j.amp_url); }).catch(() => {});
@@ -11547,7 +11631,8 @@ const CORE_FX = (() => {
 })();
 // Im Ruhezustand am Echo/R1 nur 5-mal pro Sekunde nachsehen statt jedes Bild (jede Bild-Anfrage hält die schwache Grafik wach)
 (function fxLoop() { let r; try { r = CORE_FX.frame(); } catch {}
-  if (r === "ruhe" && document.body.classList.contains("echo") && !document.body.classList.contains("echo-schoen")) setTimeout(() => requestAnimationFrame(fxLoop), 200);
+  if (r === "ruhe" && (ruheHandy() || document.body.classList.contains("echo") && !document.body.classList.contains("echo-schoen"))) setTimeout(() => requestAnimationFrame(fxLoop), 200);
+  else if (ruheHandy()) setTimeout(() => requestAnimationFrame(fxLoop), SPARBILD.takt());
   else requestAnimationFrame(fxLoop); })();
 
 /* ================= Start-Sequenz und Begrüßung ================= */
@@ -16716,7 +16801,7 @@ const KERN3D = (() => {
   function loop(now) {
     // Kein 3D-Kreis und keine Vorschau offen: nur 4-mal pro Sekunde nachsehen statt jedes Bild
     if (!an && !pv) { CLOCK.last = now; setTimeout(() => requestAnimationFrame(loop), 250); return; }
-    requestAnimationFrame(loop);
+    if (ruheHandy()) setTimeout(() => requestAnimationFrame(loop), SPARBILD.takt() - 8); else requestAnimationFrame(loop);   // gezeichnet wird am Handy ohnehin höchstens 30-mal pro Sekunde
     const dt = Math.min(.05, (now - CLOCK.last) / 1000); CLOCK.last = now;
     if (document.hidden) return;
     const slow = isMobileDev() || document.body.classList.contains("echo") || matchMedia("(prefers-reduced-motion: reduce)").matches;

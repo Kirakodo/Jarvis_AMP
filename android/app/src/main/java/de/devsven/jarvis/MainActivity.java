@@ -104,6 +104,57 @@ public class MainActivity extends Activity {
     }
     private final Handler ui = new Handler(Looper.getMainLooper());
 
+    // ---------- Schlafen, wenn die App zu ist (Sven 24.12.: Strom im Standby) ----------
+    /** Andere Fenster der App mit eigener WebView (Einrichten, YouTube-Anmeldung). pauseTimers gilt für alle WebViews zugleich. */
+    static volatile int andereWeb;
+    private static final long SCHLAF_NACH = 60_000;
+    private boolean schlaeft, nachladen;
+    private final Runnable einschlafen = this::einschlafen;
+
+    /** Ist ein HUD geladen (sichtbar oder schlafend)? Dann kann der Server es wecken. */
+    static boolean hudDa() {
+        MainActivity a = current.get();
+        return a != null && a.web != null && !a.isDestroyed() && !a.nachladen;
+    }
+
+    /**
+     * Android hält JavaScript in einer verdeckten App nicht an: Das HUD fragte auch bei ausgeschaltetem Display alle 2,5 s den Server.
+     * Nach einer Minute im Hintergrund fragt die App das HUD, ob noch etwas läuft (Vorlesen, Aufnahme, Musik, Wecker …).
+     * Wenn nicht, stehen alle Zeitgeber still, bis die App aufgeht oder der Server über die Push-Verbindung weckt.
+     */
+    private void einschlafen() {
+        ui.removeCallbacks(einschlafen);
+        if (visible || schlaeft || web == null || geraet() || isDestroyed()) return;
+        // Ohne die Weck-Möglichkeit (alter Server) wach bleiben wie bisher. „Im Hintergrund“ aus = es soll ohnehin nichts laufen.
+        if (andereWeb > 0 || !Push.gebuendelt() && !BackgroundService.off(this)) { ui.postDelayed(einschlafen, SCHLAF_NACH); return; }
+        WebView w = web;
+        w.evaluateJavascript("(function(){try{return window.jarvisSchlafen?jarvisSchlafen():-1}catch(e){return 0}})()", r -> {
+            if (visible || w != web || isDestroyed()) return;
+            if ("1".equals(r) && andereWeb == 0) { schlaeft = true; w.pauseTimers(); Push.hudMelden(); }
+            else ui.postDelayed(einschlafen, "-1".equals(r) ? 10 * SCHLAF_NACH : SCHLAF_NACH);
+        });
+    }
+
+    private void aufwachen() {
+        ui.removeCallbacks(einschlafen);
+        if (web == null) return;
+        web.resumeTimers();
+        if (!schlaeft) return;
+        schlaeft = false;
+        web.evaluateJavascript("window.jarvisWach&&jarvisWach()", null);
+    }
+
+    /** Vom Server über Push: Wecker, Ansage oder Befehl für dieses Handy. HUD kurz laufen lassen, es holt sich den Auftrag selbst. */
+    static void hudWecken() {
+        MainActivity a = current.get();
+        if (a == null) return;
+        a.ui.post(() -> {
+            if (visible || a.web == null || a.isDestroyed()) return;
+            a.aufwachen();
+            a.ui.postDelayed(a.einschlafen, SCHLAF_NACH);
+        });
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -150,10 +201,16 @@ public class MainActivity extends Activity {
             web.clearSslPreferences();
             web.loadUrl(base + "/?app=1");
         }
-        if (web != null) web.onResume();
+        if (web != null) {
+            web.onResume();
+            aufwachen();
+            if (nachladen) { nachladen = false; web.loadUrl(base + "/?app=1&leise=1"); }
+        }
         if (geraet()) { immersive(true); Besitzer.sperren(this); Besitzer.mikroFrei(this); Besitzer.raender(web); }
         PushJob.schedule(this);  // unsichtbare Prüfung auf Benachrichtigungen/Updates, auch wenn die App zu ist
-        Widgets.refresh(this); // Widgets: Verbindung neu prüfen (z. B. nach Anmeldung)
+        // Widgets: Verbindung neu prüfen (z. B. nach Anmeldung), aber nicht bei jedem kurzen Wechsel zwischen Apps
+        long jetzt = SystemClock.elapsedRealtime();
+        if (Pin.prefs(this).getInt("w_state", -1) != 0 || widgetT == 0 || jetzt - widgetT > 5 * 60_000) { widgetT = jetzt; Widgets.refresh(this); }
         visible = true;
         BackgroundService.bubbleNow();
         BackgroundService.refresh(this, true);
@@ -195,8 +252,28 @@ public class MainActivity extends Activity {
             BackgroundService.refresh(this, false);
         }
         if (web != null) web.onPause();
+        ui.removeCallbacks(einschlafen);
+        ui.postDelayed(einschlafen, SCHLAF_NACH);
         CookieManager.getInstance().flush();
         super.onPause();
+    }
+
+    private static long widgetT;
+
+    /** Fenster zu (z. B. aus „Zuletzt verwendet“ gewischt), der Hintergrund-Dienst läuft weiter: ohne destroy() fragte das alte HUD
+     *  unsichtbar für immer weiter, und jedes neue Öffnen legte ein weiteres daneben. */
+    @Override
+    protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
+        WebView w = web;
+        web = null;
+        if (w != null) {
+            try { ((android.view.ViewGroup) w.getParent()).removeView(w); } catch (Exception ignored) {}
+            w.resumeTimers();
+            w.destroy();
+        }
+        super.onDestroy();
+        Push.hudMelden();
     }
 
     @Override
@@ -209,7 +286,11 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handle(intent, false);
+        if (web == null) return;
+        aufwachen();
+        boolean neu = nachladen;
+        nachladen = false;
+        handle(intent, neu);
     }
 
     private View fullView;
@@ -356,6 +437,8 @@ public class MainActivity extends Activity {
     /** WebView anlegen (beim Start und nachdem ihr Zeichen-Prozess gestorben ist). */
     private void neuesWeb() {
         web = new WebView(this);
+        web.resumeTimers();
+        schlaeft = false;
         web.setBackgroundColor(Color.parseColor("#050B14"));
         web.setSoundEffectsEnabled(false);  // kein Android-Klickton beim Tippen (Sven 17.12.: nervt)
         // Kein Dehnen/Federn der ganzen Seite am Rand (Android 12+), Sven 21.12.: „scrollt nach oben, unten, links, rechts“
@@ -378,6 +461,8 @@ public class MainActivity extends Activity {
         if (alt != web || isFinishing() || isDestroyed()) return;
         neuesWeb();  // sofort, damit nie eine tote WebView benutzt wird
         if (geraet()) { immersive(true); Besitzer.raender(web); }
+        // Im Hintergrund nicht gleich wieder alles laden (Android brauchte den Speicher gerade): erst beim nächsten Öffnen
+        if (!visible && !geraet()) { nachladen = true; Push.hudMelden(); return; }
         WebView neu = web;
         ui.postDelayed(() -> { if (neu == web) neu.loadUrl(base + "/?app=1&leise=1"); }, absturz ? 1500 : 300);  // leise: kein Startbild, keine Begrüßung (Sven 22.12.: sah wie ein Neustart aus)
     }
@@ -826,6 +911,7 @@ public class MainActivity extends Activity {
         Executors.newSingleThreadExecutor().execute(() -> {
             String loc = upload(files, text);
             ui.post(() -> {
+                if (web == null) return;
                 if (loc == null) {
                     Toast.makeText(this, "Teilen ging nicht. Bitte in Jarvis erst anmelden und nochmal teilen.", Toast.LENGTH_LONG).show();
                     return;
@@ -913,6 +999,7 @@ public class MainActivity extends Activity {
         errorShown = true;
         HudDialog.show(this, "J.A.R.V.I.S · VERBINDUNG", "Jarvis nicht erreichbar", msg, null, "Nochmal", "Verbindung ändern", false, (ok, v) -> {
             errorShown = false;
+            if (web == null) return;
             if (ok) web.loadUrl(base + "/?app=1");
             else startActivity(new Intent(this, SetupActivity.class));
         });
@@ -986,11 +1073,12 @@ public class MainActivity extends Activity {
     }
 
     private void lockResult(String r) {
+        if (web == null) return;
         web.evaluateJavascript("window.HPW&&HPW.devResult(" + JSONObject.quote(r) + ")", null);
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 25; }
+        @JavascriptInterface public int api() { return 26; }
         /** api 24: Abstürze der letzten 7 Tage (App, WebView, Android-Gründe) als JSON für das Geräte-Fenster am Echo. */
         @JavascriptInterface public String abstuerze() { return Absturz.bericht(MainActivity.this).toString(); }
         /** api 20: läuft die App als Jarvis-Gerät (Spot/R1)? Dann kein „Was ist neu“, eigene Lautstärke-Anzeige. */

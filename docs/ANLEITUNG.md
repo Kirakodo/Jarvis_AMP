@@ -1485,11 +1485,16 @@ Home-Taste (oder Wischen aus der unteren Ecke) und hört sofort zu. Auch die Tas
 Ein „Hey Jarvis“ bei ausgeschaltetem Display gibt es nicht, das dürfen nur System-Assistenten.
 
 **Im Hintergrund:** Nach dem ersten Öffnen läuft Jarvis als Dienst weiter (dauerhafte Benachrichtigung „Jarvis ist verbunden“)
-und meldet jede Minute die Werte des Handys (Akku, RAM, Speicher, Netz) an den Server, auch bei geschlossener App und nach
-einem Neustart. **Komplett beenden:** Mehr → **App beenden**, im Kreis-Menü **Jarvis beenden** oder **Beenden** in der
+und meldet die Werte des Handys (Akku, RAM, Speicher, Netz) an den Server (Display an: jede Minute, Display aus: alle
+15 Minuten), auch bei geschlossener App und nach einem Neustart. **Komplett beenden:** Mehr → **App beenden**, im Kreis-Menü **Jarvis beenden** oder **Beenden** in der
 Benachrichtigung. Dann sind Fenster, Kreis, Wachwort und Dienst aus, auch nach einem Neustart, bis du die App wieder öffnest.
 **Zurück-Taste:** schließt erst die offene Rückfrage, das Mehr-Menü oder Fenster, dann geht es zum Chat, danach in den Hintergrund. Falls das Handy den Dienst
 trotzdem beendet: Einstellungen → Apps → Jarvis → Akku → **Nicht eingeschränkt**.
+
+**Strom sparen im Standby:** Ist die App eine Minute zu und läuft nichts mehr (Musik, Aufnahme, Antwort, Wecker …), schläft die
+Oberfläche. Offen bleibt nur eine einzige Verbindung zum Server, die sich höchstens alle paar Minuten erneuert. Darüber weckt der Server
+die App sofort für Meldungen, Wecker, Ansagen, Diagnose und Fernsteuerung. Am meisten Strom kostet das **Wachwort im Hintergrund**,
+weil dafür das Mikrofon anbleibt. In der Ruhezeit geht es ganz aus und danach von selbst wieder an.
 
 **Schwebender Kreis** (Mehr → **Kreis**): Android fragt einmal nach „Über anderen Apps einblenden“. Danach schwebt der
 Jarvis-Kreis über allen Apps, sobald du Jarvis verlässt. Ziehen = verschieben. Tippen = Menü: **Sprechen**,

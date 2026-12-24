@@ -42,6 +42,16 @@ public class FernService extends AccessibilityService {
     private volatile String sid = "";
     private volatile int wantW = 1080, quality = 60;
     private Thread loop;
+    private static final Object WARTEN = new Object();
+    private static boolean gerufen;
+
+    /** Bedienungshilfe läuft: die Push-Verbindung meldet dieses Handy dann als steuerbar. */
+    static boolean da() { return self != null; }
+
+    /** Push-Verbindung: jemand will steuern (true) oder die Art der Verbindung hat sich geändert (false). */
+    static void wecken(boolean neu) {
+        synchronized (WARTEN) { if (neu) gerufen = true; WARTEN.notifyAll(); }
+    }
 
     /** Ist die Bedienungshilfe in Android eingeschaltet? */
     static boolean enabled(Context c) {
@@ -104,6 +114,11 @@ public class FernService extends AccessibilityService {
                 if (Pin.base(this).isEmpty() || Pin.prefs(this).getString("device", "").isEmpty()) {
                     Thread.sleep(30000);
                     continue;
+                }
+                // Läuft Push, reicht deren Verbindung (Strom im Standby). Sonst wie früher selbst fragen.
+                synchronized (WARTEN) {
+                    while (alive && !gerufen && Push.fernGebuendelt()) WARTEN.wait();
+                    gerufen = false;
                 }
                 String name = Pin.prefs(this).getString("fernName", "");
                 if (name.isEmpty()) name = (Build.MANUFACTURER.substring(0, 1).toUpperCase() + Build.MANUFACTURER.substring(1) + " " + Build.MODEL).trim();

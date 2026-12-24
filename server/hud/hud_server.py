@@ -3776,6 +3776,8 @@ def _kv_set(k: str, v) -> None:
 
 def emit(etype: str, data: dict) -> None:
     _q("INSERT INTO events(ts, type, data) VALUES(?, ?, ?)", (time.time(), etype, _json.dumps(data, ensure_ascii=False)))
+    if _app_offen:
+        _app_wecken_fuer(etype, data)
 
 
 # Geraete, die das HUD offen haben (aus /j/poll): Name, Wachwort an?, zuletzt gesehen
@@ -4094,7 +4096,7 @@ async def devices_all():
     for dev in set(known) | set(_devices) | set(_mod()["banned"]):
         k, live = known.get(dev) or {}, _devices.get(dev) or {}
         seen = max(k.get("seen", 0), live.get("seen", 0))
-        online = now - live.get("seen", 0) < 30
+        online = now - live.get("seen", 0) < 30 or _app_da(dev)
         st, st_ts = (live.get("stats"), live.get("stats_ts")) if live.get("stats") else (k.get("stats"), k.get("stats_ts"))
         if _is_ha_dev(dev) and (not st_ts or now - st_ts > 90):  # HA hat kein HUD: Werte direkt aus Home Assistant
             hs = await _ha_sys_stats()
@@ -5122,7 +5124,7 @@ def _in_quiet(now: _dt.datetime | None = None) -> bool:
 def _speaker_device() -> str:
     online = {d["id"] for d in _devices_list() if d["ago"] < 15}
     last = _kv_get("last_active_device", "")
-    if last in online:
+    if last in online or _app_da(last):  # schlafende Handy-App: wird für die Ansage geweckt
         return last
     return sorted(online)[0] if online else ""
 
@@ -5360,29 +5362,130 @@ async def _dienst_ausfall_start() -> None:
         asyncio.create_task(_dienst_ausfall_loop())
 
 
-@app.get("/j/push/wait")
-async def push_wait(request: Request, since: int = -1, wait: int = 50):
-    """Long-Poll der Android-App: wartet bis zu `wait` Sekunden auf neue Meldungen (id > since)."""
+# Eine Verbindung statt drei (Sven 24.12.: Strom im Standby). Die App (ab api 26) hält nur noch die Push-Abfrage offen, auf Wunsch
+# mehrere Minuten (spar=1). Darüber sagt der Server Bescheid, wenn ein Diagnose-Auftrag (diag) oder eine Fernsteuerung (fern) wartet
+# und wenn das schlafende HUD gebraucht wird (wecken). host/name/os = Kennung wie bei /j/diag/host/poll und /j/fern/host/hello.
+PUSH_WAIT_ALT, PUSH_WAIT_SPAR = 55, 290
+_app_offen: dict[str, dict] = {}    # Gerät -> {n: offene Abfragen, t: zuletzt, hud: HUD noch geladen?}
+_app_weck: dict[str, float] = {}    # Gerät -> seit wann das HUD geweckt werden soll
+
+
+_push_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _app_da(dev: str) -> bool:
+    """Handy-App über Push verbunden und ihr HUD geladen (es schläft vielleicht, lässt sich aber wecken)."""
+    a = _app_offen.get(dev)
+    return bool(a and a["hud"] and (a["n"] > 0 or time.time() - a["t"] < 20))
+
+
+def _push_anstossen() -> None:
+    """Alle wartenden Push-Abfragen sofort neu prüfen lassen."""
     global _push_ev
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:  # aus einem Arbeits-Faden: im Server-Faden erledigen lassen
+        if _push_loop is not None and not _push_loop.is_closed():
+            _push_loop.call_soon_threadsafe(_push_anstossen)
+        return
+    if _push_ev is not None:
+        _push_ev.set()
+    _push_ev = asyncio.Event()
+
+
+def _app_wecken(dev: str) -> None:
+    if _app_da(dev) and time.time() - (_devices.get(dev) or {}).get("seen", 0) > 5:  # fragt das HUD selbst, ist es wach
+        _app_weck[dev] = time.time()
+        _push_anstossen()
+
+
+def _app_wecken_fuer(etype: str, data: dict) -> None:
+    """Ereignisse, die ein schlafendes HUD sofort braucht: Wecker/Timer, Ansage dort, Auftrag oder Link für genau dieses Gerät."""
+    if etype == "ring":
+        ziele = list(_app_offen)
+    elif etype == "announce":
+        ziele = [] if data.get("quiet") else [data.get("speaker")]
+    elif etype == "pc-call":
+        ziele = [data.get("target")]
+    elif etype in ("open-url", "geosim"):
+        ziele = [data.get("dev")]
+    else:
+        return
+    for dev in ziele:
+        if dev:
+            _app_wecken(dev)
+
+
+def _app_gastgeber(host: str, dev: str, name: str, os_: str, fern: int, ip: str, neu: bool) -> dict:
+    """Diagnose- und Fernsteuerungs-Dienst der App gelten als verbunden, solange die Push-Abfrage offen ist. Antwort: was ansteht."""
+    if not host.startswith("and-") or not _FERN_ID.match(host):
+        return {}
+    now, was = time.time(), {}
+    _diag_hosts[host] = {"name": name[:60] or host, "art": "android", "os": os_[:40], "seen": now}
+    if neu:
+        for j in _diag_hjobs.get(host) or []:
+            j.pop("_gesagt", None)  # neue Abfrage und der Auftrag liegt noch da: noch einmal Bescheid sagen
+    jobs = [j for j in _diag_hjobs.get(host) or [] if not j.get("_gesagt")]
+    if jobs:
+        for j in jobs:
+            j["_gesagt"] = 1
+        was["diag"] = 1
+    if neu:
+        for s in _fern_sess.values():
+            if s["host"] == host:
+                s.pop("_gesagt", None)
+    if fern:
+        h = _fern_hosts.setdefault(host, {"name": name[:60] or host, "art": "android", "os": os_[:40], "mons": [], "ver": "1", "hinweis": ""})
+        h.update({"seen": now, "dev": dev, "ip": ip})
+        s = next((s for s in _fern_sess.values() if s["host"] == host and not s["stop"] and not s["taken"] and not s.get("_gesagt")), None)
+        if s:
+            s["_gesagt"] = was["fern"] = 1
+    return was
+
+
+@app.get("/j/push/wait")
+async def push_wait(request: Request, since: int = -1, wait: int = 50, spar: int = 0, host: str = "", name: str = "", os: str = "",  # noqa: A002
+                    fern: int = 0, hud: int = 0):
+    """Long-Poll der Android-App: wartet bis zu `wait` Sekunden auf neue Meldungen (id > since)."""
+    global _push_ev, _push_loop
+    _push_loop = asyncio.get_running_loop()
     _push_load()
     dev = _device_id(request)
     _push_seen[dev] = time.time()
     seq = _push_state["seq"]
+    extra = {"buendel": 1} if spar else {}
     if since < 0 or since > seq:  # erster Start der App oder Server neu: nichts Altes nachschieben
-        return JSONResponse({"last": seq, "items": []}, headers={"Cache-Control": "no-store"})
-    end = time.time() + max(0, min(int(wait), 55))
-    while True:
-        items = [x for x in _push_state["q"] if x["id"] > since and time.time() - x.get("t", 0) < 6 * 3600]
-        if items or time.time() >= end or await request.is_disconnected():
-            _push_seen[dev] = time.time()
-            return JSONResponse({"last": _push_state["seq"], "items": items[-10:]}, headers={"Cache-Control": "no-store"})
-        if _push_ev is None:
-            _push_ev = asyncio.Event()
-        ev = _push_ev
-        try:
-            await asyncio.wait_for(ev.wait(), timeout=min(10.0, max(0.1, end - time.time())))
-        except asyncio.TimeoutError:
-            pass
+        return JSONResponse({"last": seq, "items": [], **extra}, headers={"Cache-Control": "no-store"})
+    end = time.time() + max(0, min(int(wait), PUSH_WAIT_SPAR if spar else PUSH_WAIT_ALT))
+    if spar and dev != "?":
+        a = _app_offen.setdefault(dev, {"n": 0, "t": 0.0, "hud": False})
+        a["n"] += 1
+        a["hud"] = bool(hud)
+        _known_touch(dev)
+    neu = True
+    try:
+        while True:
+            if _push_ev is None:
+                _push_ev = asyncio.Event()
+            ev = _push_ev
+            items = [x for x in _push_state["q"] if x["id"] > since and time.time() - x.get("t", 0) < 6 * 3600]
+            was: dict = {}
+            if spar and dev != "?":
+                _app_offen[dev]["t"] = _push_seen[dev] = time.time()
+                was = _app_gastgeber(host, dev, name, os, fern, _client_ip(request), neu)
+                neu = False
+                if time.time() - _app_weck.pop(dev, 0) < 60:
+                    was["wecken"] = 1
+            if items or was or time.time() >= end or await request.is_disconnected():
+                _push_seen[dev] = time.time()
+                return JSONResponse({"last": _push_state["seq"], "items": items[-10:], **extra, **was}, headers={"Cache-Control": "no-store"})
+            try:
+                await asyncio.wait_for(ev.wait(), timeout=min(10.0, max(0.1, end - time.time())))
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        if spar and dev != "?":
+            _app_offen[dev]["n"] = max(0, _app_offen[dev]["n"] - 1)
 
 
 @app.post("/j/push/act")
@@ -29630,7 +29733,7 @@ def nf_devices() -> list[dict]:
         seen = max(k.get("seen", 0), live.get("seen", 0))
         st, st_ts = (live.get("stats"), live.get("stats_ts")) if live.get("stats") else (k.get("stats"), k.get("stats_ts"))
         out.append({"id": dev, "name": _clean_dev_name(names.get(dev)) or _clean_dev_name(live.get("name")) or _clean_dev_name(k.get("name")) or _dev_fallback_name(dev),
-                    "online": now - live.get("seen", 0) < 30, "seen": seen, "mode": live.get("mode") or k.get("mode", ""),
+                    "online": now - live.get("seen", 0) < 30 or _app_da(dev), "seen": seen, "mode": live.get("mode") or k.get("mode", ""),
                     "stats": st or {}, "stats_ts": st_ts or 0})
     out.sort(key=lambda d: (not d["online"], -(d["seen"] or 0)))
     return out
@@ -47556,6 +47659,7 @@ def fern_start(hid: str, dev: str, mon: int | None = None) -> dict:
     ev = _fern_kick.get(hid)
     if ev:
         ev.set()
+    _push_anstossen()   # Handy-App: hört nur über die Push-Verbindung zu
     emit("fern", {"host": hid, "aktiv": True, "von": s["vname"]})
     return {"sid": sid, "id": hid, "name": _fern_name(hid), "art": h.get("art", "pc"), "mons": mons, "mon": s["mon"]}
 
@@ -50660,12 +50764,14 @@ async def diag_call(geraet: str, args: dict, dev: str = "?", timeout: float = 24
         _diag_hwait[jid] = fut
         _diag_hjobs.setdefault(hid, []).append({"jid": jid, "args": args})
         _diag_hkick.setdefault(hid, asyncio.Event()).set()
+        _push_anstossen()   # Handy-App: hört nur über die Push-Verbindung zu
         try:
             r = await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError:
             raise ValueError("Das Gerät hat nicht rechtzeitig geantwortet.") from None
         finally:
             _diag_hwait.pop(jid, None)
+            _diag_hjobs[hid] = [j for j in _diag_hjobs.get(hid) or [] if j["jid"] != jid]  # niemand wartet mehr: nicht später noch ausführen
     else:
         raise ValueError("Unbekanntes Gerät")
     return _diag_remember(geraet, r if isinstance(r, dict) else {"fehler": "leere Antwort"})
@@ -50895,15 +51001,16 @@ async def diag_engine():
 
 
 @app.get("/j/diag/host/poll")
-async def diag_host_poll(request: Request, id: str = "", name: str = "", art: str = "", os: str = ""):  # noqa: A002
+async def diag_host_poll(request: Request, id: str = "", name: str = "", art: str = "", os: str = "", warten: float = 25):  # noqa: A002
     if not _FERN_ID.match(id or ""):
         return JSONResponse({"detail": "ID fehlt"}, status_code=400)
     _diag_hosts[id] = {"name": name[:60] or id, "art": art[:20], "os": os[:40], "seen": time.time()}
-    end = time.time() + 25
+    end = time.time() + max(1.0, min(25.0, warten))
     while time.time() < end:
         q = _diag_hjobs.get(id) or []
         if q:
-            return JSONResponse(q.pop(0))
+            j = q.pop(0)
+            return JSONResponse({"jid": j["jid"], "args": j["args"]})
         ev = _diag_hkick.setdefault(id, asyncio.Event())
         ev.clear()
         try:

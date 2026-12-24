@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -30,7 +29,7 @@ import java.util.regex.Pattern;
  * Solange die App offen ist, pausiert es, dann hört das HUD selbst zu.
  */
 final class WakeListener {
-    private static final int RATE = 16000, CHUNK = 2048;
+    private static final int RATE = 16000, CHUNK = 2048, BLOCK = 4;  // solange niemand spricht, 4 Stücke auf einmal lesen (Prozessor schläft dazwischen)
     private static final float CHUNK_MS = CHUNK * 1000f / RATE;
     private static final Pattern WAKE_RE = Pattern.compile(
             "(^|[\\s,.!?])(hey\\s+|hallo\\s+|okay\\s+|ok\\s+|he\\s+)?(jarvis|jarwis|jarvi|javis|jawis|jervis|dschar?[vw]is|tschar?[vw]is|schar?[vw]is|char?[vw]is|j\\.a\\.r\\.v\\.i\\.s\\.?)(?=$|[\\s,.!?:;])",
@@ -42,14 +41,17 @@ final class WakeListener {
     }
 
     private final Context ctx;
+    /** Mikrofon weg oder Ruhezeit beginnt: der Dienst entscheidet neu. */
+    private final Runnable neu;
     private final java.util.concurrent.ExecutorService sttQ = java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile boolean run, listen;
     private Ended onEnded;
     private Thread th;
     private PowerManager.WakeLock lock;
 
-    WakeListener(Context c) {
+    WakeListener(Context c, Runnable neu) {
         ctx = c.getApplicationContext();
+        this.neu = neu;
     }
 
     boolean running() {
@@ -66,51 +68,90 @@ final class WakeListener {
         return run && listen;
     }
 
-    @SuppressLint("MissingPermission")
-    void start() {
+    synchronized void start() {
         if (run) return;
         run = true;
-        PowerManager pm = ctx.getSystemService(PowerManager.class);
-        lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:wake");
-        lock.acquire();
-        th = new Thread(this::loop, "jarvis-wake");
+        PowerManager.WakeLock l = ctx.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:wake");
+        l.setReferenceCounted(false);
+        l.acquire();
+        lock = l;
+        th = new Thread(() -> {
+            try { loop(); } finally {
+                // Endet das Zuhören von selbst (Mikrofon belegt, Fehler), darf das Handy nicht für immer wach gehalten werden
+                l.release();
+                synchronized (WakeListener.this) { if (th == Thread.currentThread()) { run = false; th = null; } }
+            }
+        }, "jarvis-wake");
         th.start();
     }
 
-    void stop() {
+    synchronized void stop() {
         run = false;
         if (th != null) th.interrupt();
         th = null;
-        if (lock != null && lock.isHeld()) lock.release();
+        if (lock != null) lock.release();
         lock = null;
     }
 
+    private boolean aktiv() { return run && th == Thread.currentThread(); }
+
     @SuppressLint("MissingPermission")
-    private void loop() {
+    private AudioRecord mikro() {
         int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        AudioRecord rec;
+        AudioRecord rec = null;
         try {
+            // 2 Sekunden Puffer: nichts geht verloren, während ein Satz zur Erkennung geschickt wird
             rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT, Math.max(min, CHUNK * 4));
+                    AudioFormat.ENCODING_PCM_16BIT, Math.max(min, RATE * 2 * 2));
             rec.startRecording();
-        } catch (Exception e) {
-            run = false;
-            return;
+            if (rec.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) return rec;
+        } catch (Exception ignored) {}
+        if (rec != null) rec.release();
+        return null;
+    }
+
+    private void loop() {
+        long pause = 1000;
+        while (aktiv()) {
+            AudioRecord rec = mikro();
+            long t0 = System.currentTimeMillis();
+            if (rec != null) {
+                try {
+                    if (!hoeren(rec)) return;
+                } finally {
+                    try { rec.stop(); } catch (Exception ignored) {}
+                    rec.release();
+                }
+            }
+            // Mikrofon belegt oder von Android getrennt: neu öffnen, mit immer längerer Pause (bis 1 Minute)
+            if (System.currentTimeMillis() - t0 > 60_000) pause = 1000;
+            try { Thread.sleep(pause); } catch (InterruptedException e) { return; }
+            pause = Math.min(pause * 2, 60_000);
         }
-        short[] buf = new short[CHUNK];
+    }
+
+    /** Zuhören, bis gestoppt (false) oder das Mikrofon ausfällt (true). */
+    private boolean hoeren(AudioRecord rec) {
+        short[] buf = new short[CHUNK * BLOCK];
         List<short[]> pre = new ArrayList<>();
         List<short[]> seg = null;
-        float noise = 0.004f, voiced = 0, silence = 0;
-        try {
-            while (run) {
-                int n = rec.read(buf, 0, CHUNK);
-                if (n <= 0) continue;
-                short[] c = java.util.Arrays.copyOf(buf, n);
-                if (MainActivity.visible || (!listen && quiet())) { pre.clear(); seg = null; voiced = 0; continue; }
+        float noise = 0.004f, voiced = 0, silence = 0, sens = 1;
+        long cfgT = 0;
+        while (aktiv()) {
+            int n = rec.read(buf, 0, seg == null && voiced == 0 ? buf.length : CHUNK);
+            if (n <= 0) return true;  // Fehler (z. B. Mikrofon getrennt); früher drehte die Schleife hier mit voller Last leer
+            long now = System.currentTimeMillis();
+            if (now - cfgT > 5000 || now < cfgT) {  // Einstellungen nicht 8-mal pro Sekunde neu lesen
+                cfgT = now;
+                sens = listen ? listenSens() : sens();
+                if (!listen && ruhe() > 0) { neu.run(); return false; }
+            }
+            if (MainActivity.visible) { pre.clear(); seg = null; voiced = 0; continue; }
+            for (int o = 0; o < n; o += CHUNK) {
+                short[] c = java.util.Arrays.copyOfRange(buf, o, Math.min(n, o + CHUNK));
                 double sum = 0;
                 for (short s : c) { double v = s / 32768.0; sum += v * v; }
                 float rms = (float) Math.sqrt(sum / c.length);
-                float sens = listen ? listenSens() : sens();
                 // Höhere Empfindlichkeit = leiser reicht (Vortrag, leise Sprache), aber nie unter dem Grundrauschen
                 float thr = Math.max(0.012f / sens, noise * Math.max(1.4f, 3.2f / sens));
                 if (seg == null) {
@@ -137,10 +178,8 @@ final class WakeListener {
                     }
                 }
             }
-        } finally {
-            try { rec.stop(); } catch (Exception ignored) {}
-            rec.release();
         }
+        return false;
     }
 
     private JSONObject cfg() {
@@ -168,20 +207,11 @@ final class WakeListener {
         return String.valueOf(Math.min(8, Math.max(1, Math.round(g))));
     }
 
-    /** Ruhezeit aus dem HUD (z. B. 22:00 bis 07:00). */
-    private boolean quiet() {
+    /** Minuten bis zum Ende der Ruhezeit aus dem HUD (z. B. 22:00 bis 07:00), 0 = gerade keine. */
+    int ruhe() {
         JSONObject c = cfg();
-        int a = mins(c.optString("quietFrom", "")), b = mins(c.optString("quietTo", ""));
-        if (a < 0 || b < 0 || a == b) return false;
         Calendar now = Calendar.getInstance();
-        int n = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
-        return a < b ? n >= a && n < b : n >= a || n < b;
-    }
-
-    private static int mins(String v) {
-        Matcher m = Pattern.compile("^(\\d{1,2})(?::(\\d{2}))?$").matcher(v.trim());
-        if (!m.find()) return -1;
-        return Integer.parseInt(m.group(1)) * 60 + (m.group(2) == null ? 0 : Integer.parseInt(m.group(2)));
+        return new Ruhezeit(c.optString("quietFrom", ""), c.optString("quietTo", "")).rest(now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE));
     }
 
     private void check(List<short[]> seg) {
