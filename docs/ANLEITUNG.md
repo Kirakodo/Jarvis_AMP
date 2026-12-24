@@ -1044,8 +1044,24 @@ Home Assistant ist zu Hause immer an und wird zur Brücke von Jarvis zu den Ger�
   Sensor **Geräte-Brücke** zeigt, ob sie mit Jarvis verbunden ist.
 - Bluetooth mit PIN: Home Assistant kann keine PIN eingeben. Am Gerät einmal Bluetooth auf „ohne PIN“ stellen
   (Fenster Geräte → Einstellungen → `bluetooth.mode` = `NO_PIN`, einmal per USB am PC).
-- Firmware per USB aufspielen geht nur am PC oder Jarvis-Knoten, WLAN-Updates gehen auch über Home Assistant.
+- Firmware per USB: beim ThinkKira GAT geht das normale Update auch über Home Assistant (ab Integration 1.5.0), sonst nur am PC
+  oder Jarvis-Knoten. WLAN-Updates gehen auch über Home Assistant.
 - Gerät in Home Assistant entfernen: Es bleibt in Jarvis, nur die Brücke über Home Assistant fällt weg.
+
+**5. GAT am Home-Assistant-Rechner in ThinkKira-App und -Programm (ab Integration 1.5.0)**
+
+Steckt ein ThinkKira GAT per USB am Rechner mit Home Assistant (z. B. Raspberry Pi), erkennt die Integration es von selbst. Nichts
+einrichten. App und PC-Programm im selben WLAN finden es über die Pi-Brücke. Je Programm einmal koppeln:
+1. Home Assistant → Einstellungen → Geräte & Dienste → **Jarvis** → Zahnrad (**Konfigurieren**) → **ThinkKira-Programm oder App koppeln**.
+   Dort steht der Code (oder zu Jarvis sagen: „Zeig mir den ThinkKira-Code“).
+2. ThinkKira-App oder -Programm → **Start** → **Nochmal suchen** → **Home Assistant** antippen → Code eintippen → **Koppeln**.
+
+- App, PC-Programm und Jarvis können gleichzeitig mit dem GAT arbeiten, sie teilen sich den Anschluss.
+- **Firmware-Update** aus App, Programm oder Jarvis: läuft über das USB-Kabel, ohne Update-Laufwerk. Bricht es ab, bleibt das Gerät in der
+  Liste, einfach nochmal starten.
+- „Belegt“: Eine andere Integration oder ein Add-on (z. B. Meshtastic) benutzt den Anschluss. Dort das Gerät entfernen.
+- Findet die Suche nichts: Adresse von Home Assistant im Heimnetz von Hand eintragen. Home Assistant in Docker braucht `network_mode: host`.
+- Programme entfernen: am selben Ort wie der Code.
 
 Hinweise:
 - Damit Jarvis Geräte schalten kann, braucht er seine eigene Home-Assistant-Verbindung im HUD

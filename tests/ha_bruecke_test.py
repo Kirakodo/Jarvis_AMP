@@ -229,6 +229,9 @@ with TestClient(h.app) as cl:
         check(False, "eigene Datei")
     except ValueError as exc:
         check("an den PC" in str(exc), "eigene Datei geht über Home Assistant nicht, mit Hinweis")
+    info = {"name": "GAT"}
+    h._tk_apply_info(info, {"antworten": ["m|kira|0.9.18"], "geraet": {"hw": "RAK4631", "firmware": "2.8.3.2f2e934"}})
+    check(info.get("version") == "0.9.18" and info.get("modell") == "gat", f"GAT zeigt die ThinkKira-Version, nicht die von Meshtastic ({info})")
     m = asyncio.run(h._t_knoten_tk_code({}, {}))["meldung"]
     check("1 2 3 4 5 6" in m and "Home Assistant" in m, "Code zum Koppeln per Sprache")
 

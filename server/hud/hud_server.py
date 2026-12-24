@@ -44807,12 +44807,14 @@ def _tk_apply_info(r: dict, rr: dict) -> None:
             r["version"] = p[1] if len(p) > 1 else ""
             if len(p) > 11 and p[11] not in ("-1", ""):
                 r.setdefault("info", {})["akku"] = int(p[11]) if p[11].lstrip("-").isdigit() else p[11]
+        elif ln.startswith("m|") and ln.count("|") >= 2:  # Antwort auf "get", das GAT kennt nur diese: "m|kira|0.9.18"
+            r["typ"], r["version"] = "thinkkira", ln.split("|")[2]
     md = rr.get("geraet") or {}
     if md.get("hw"):
         hw = md["hw"].upper()
         r["hw"] = md["hw"]
         if r.get("typ") == "thinkkira" or md.get("thinkkira"):
-            r["modell"] = "m5" if "M5" in hw or "THINKNODE" in hw else "sx" if "HELTEC" in hw or "V4" in hw else "gat" if "GAT" in hw or "NRF" in hw else r.get("modell", "")
+            r["modell"] = "m5" if "M5" in hw or "THINKNODE" in hw else "sx" if "HELTEC" in hw or "V4" in hw else "gat" if "GAT" in hw or "NRF" in hw or "RAK4631" in hw else r.get("modell", "")
     if md.get("name"):
         r["name"] = r.get("name") if r.get("name") and not r["name"].startswith(("Meshtastic", "ESP ")) else md["name"]
     if md.get("firmware") and r.get("typ") != "thinkkira":

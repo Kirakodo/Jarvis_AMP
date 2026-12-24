@@ -21411,7 +21411,7 @@ const ESPDEV = (() => {
       return renderCfg(B, x);
     }
     const g = c.geraet || {}, rows = [...flat(c.localConfig || {}).map(r => r), ...flat(c.moduleConfig || {})];
-    B.innerHTML = `${pcHint()}<div class="am-card"><h4>${E(g.name || x.name)} ${g.kurz ? "(" + E(g.kurz) + ")" : ""} · ${E(g.hw || "")} · Firmware ${E(g.firmware || "?")}</h4>
+    B.innerHTML = `${pcHint()}<div class="am-card"><h4>${E(g.name || x.name)} ${g.kurz ? "(" + E(g.kurz) + ")" : ""} · ${E(g.hw || "")} · ${x.typ === "thinkkira" && x.version ? "ThinkKira " + E(x.version) : "Firmware " + E(g.firmware || "?")}</h4>
         <div class="am-row"><input type="text" id="esp-c-name" placeholder="Langer Name" value="${E(g.name || "")}"><input type="text" id="esp-c-kurz" placeholder="Kurz (4)" maxlength="4" style="flex:0 1 90px" value="${E(g.kurz || "")}"><button class="small-btn" data-act="esp-c-owner">Name speichern</button></div>
         <div class="am-btns"><button class="small-btn" data-act="esp-cfg-reload">⟳ Neu lesen</button><button class="small-btn warn" data-act="esp-c-do" data-a="neustart">⏻ Neustart</button><button class="small-btn warn" data-act="esp-c-do" data-a="aus">Ausschalten</button><button class="small-btn warn" data-act="esp-c-do" data-a="werkseinstellungen">Werkseinstellungen</button></div>
         ${(c.kanaele || []).length ? `<div class="hint" style="margin-top:6px">Kanäle: ${c.kanaele.map(k => E(`${k.nr}: ${k.name || "?"}`)).join(" · ")}</div>` : ""}</div>
