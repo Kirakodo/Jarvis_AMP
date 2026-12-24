@@ -1849,7 +1849,9 @@ async def stt(file: UploadFile, language: str = Form("de"), hotword: str = Form(
     try:
         result = await asyncio.to_thread(_stt_run, raw, hotword)
     except Exception as exc:  # noqa: BLE001
-        return JSONResponse({"detail": f"Spracherkennung fehlgeschlagen: {exc}"}, status_code=500)
+        fehlt = "NotFound" in type(exc).__name__ or "snapshot" in str(exc)
+        return JSONResponse({"detail": "Das Modell der Spracherkennung ist noch nicht geladen (der Server braucht dafür einmal Internet)." if fehlt
+                             else f"Spracherkennung fehlgeschlagen: {str(exc)[:200]}"}, status_code=503 if fehlt else 500)
     return JSONResponse(result)
 
 
@@ -2789,7 +2791,7 @@ def _srv_request(sha: str, why: str) -> bool:
 def _bausteine() -> dict:
     """Versionen der Server-Bausteine (Ollama, Piper, Node ...), schreibt install.sh bei jedem Update nach data/bausteine.json."""
     try:
-        d = json.loads((DATA_DIR / "bausteine.json").read_text(encoding="utf-8"))
+        d = _json.loads((DATA_DIR / "bausteine.json").read_text(encoding="utf-8"))
         return d if isinstance(d, dict) else {}
     except Exception:  # noqa: BLE001
         return {}
@@ -3729,10 +3731,24 @@ DB_FILE = DATA_DIR / "jarvis.db"
 _db_lock = threading.Lock()
 
 
+_db_con: dict = {"key": None, "con": None}
+
+
 def _db():
+    """Verbindung zur Datenbank (immer unter _db_lock nutzen). Am Server bleibt sie offen: neu öffnen kostete je Abfrage rund 0,5 ms
+    statt 0,02 ms. Datei ersetzt oder gelöscht (Sicherung zurückgespielt) = neu öffnen. Windows sperrt offene Dateien: dort wie früher."""
+    try:
+        st = os.stat(DB_FILE)
+        key = (str(DB_FILE), st.st_dev, st.st_ino)
+    except OSError:
+        key = None
+    if key and _db_con["key"] == key:
+        return _db_con["con"]
     DB_FILE.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(DB_FILE, timeout=10, check_same_thread=False)
     con.row_factory = sqlite3.Row
+    if os.name != "nt" and key:
+        _db_con.update(key=key, con=con)
     return con
 
 
@@ -4586,6 +4602,7 @@ async def items_action(iid: int, action: str, request: Request):
 
 
 async def _items_loop() -> None:
+    putzen = 0.0
     while True:
         await asyncio.sleep(1)
         try:
@@ -4603,7 +4620,9 @@ async def _items_loop() -> None:
             for it in _q("SELECT id FROM items WHERE state='fired' AND fired<?", (now - 600,)):
                 _q("UPDATE items SET state='done' WHERE id=?", (it["id"],))
                 emit("item-done", {"id": it["id"]})
-            _q("DELETE FROM events WHERE ts<?", (now - 86400,))
+            if now >= putzen:  # durchsucht alle Ereignisse: alle 10 Minuten reicht (lief jede Sekunde)
+                putzen = now + 600
+                _q("DELETE FROM events WHERE ts<?", (now - 86400,))
         except Exception as exc:  # noqa: BLE001
             print(f"Timer-Schleife: {exc}", flush=True)
 
@@ -8515,7 +8534,8 @@ async def embed(texts: list[str], query: bool = False):
             return m, model, prov == chain[0]
         except Exception as exc:  # noqa: BLE001
             _emb["cool"][prov] = time.time() + 600
-            _emb["error"] = f"{prov}: {str(exc)[:160]}"
+            weg = "connection" in str(exc).lower() or isinstance(exc, (httpx.ConnectError, httpx.TimeoutException))
+            _emb["error"] = f"{prov}: " + ("gerade nicht erreichbar, neuer Versuch in 10 Minuten" if weg else str(exc)[:160])
     return None, "", False
 
 
@@ -47229,11 +47249,6 @@ async def _t_geraet_update(a, ctx):
     r = await esp_update(_esp_dev(ctx), x, a.get("url", ""), "", str(a.get("loeschen") or "").lower() in ("true", "ja", "1"))
     _esp_start_watch(_esp_dev(ctx), r, x["name"])
     return r
-
-
-@_tool("geraet_neustart", "ESP- oder ThinkKira-Gerät neu starten", {"geraet": _ESPP}, "normal", group=_ESPG)
-async def _t_geraet_neustart(a, ctx):
-    return {"meldung": await esp_restart(_esp_dev(ctx), _esp_find(a.get("geraet", "")))}
 
 
 @_tool("geraet_einstellung", "Einstellungen eines ThinkKira- oder Meshtastic-Geräts lesen oder ändern (per WLAN, USB oder Bluetooth). "
@@ -102431,11 +102446,23 @@ async def _t_geraet_befehl(a, ctx):
     return r if r.get("fehler") else {"ergebnis": r.get("meldung") or "erledigt"}
 
 
-@_tool("geraet_neustart", "Ein mit Jarvis verbundenes Gerät neu starten, herunterfahren, in den Energiesparmodus schicken, "
+# Ein Werkzeug für alles, was neu starten kann (früher zwei mit demselben Namen: das für ESP/ThinkKira war dadurch weg)
+@_tool("geraet_neustart", "Ein Gerät neu starten: mit Jarvis verbundene (PC, Handy, Knoten, Home Assistant) und ESP-/ThinkKira-Geräte. "
+       "Nur verbundene Jarvis-Geräte auch herunterfahren, in den Energiesparmodus schicken, "
        f"aktualisieren und neu starten oder (HA) den Host neu starten. befehl = {_DEVB_RISKY}",
-       {"geraet": ("text", True, "Name des Geräts, 'Home Assistant', 'PC' oder 'Handy'"), "befehl": ("text", True, _DEVB_RISKY)}, "kritisch")
+       {"geraet": ("text", True, "Name des Geräts, 'Home Assistant', 'PC' oder 'Handy'"), "befehl": ("text", False, _DEVB_RISKY + " (leer = neustart)")}, "kritisch")
 async def _t_geraet_neustart(a, ctx):
-    r = await geraet_befehl(a["geraet"], a["befehl"], ctx.get("dev", "?"))
+    ger, bef = str(a["geraet"]), str(a.get("befehl") or "neustart")
+    if (bef if bef in _DEVB else _devb_ids(bef)) == "neustart":
+        esp = _esp_list()
+        genau = any(_esp_norm(ger) == _esp_norm(x.get("name")) for x in esp)
+        if esp and (genau or not _devb_pick(ger)):
+            try:
+                x = _esp_find(ger, esp)
+            except ValueError as exc:
+                return {"fehler": str(exc)}
+            return {"ergebnis": await esp_restart(_esp_dev(ctx), x)}
+    r = await geraet_befehl(ger, bef, ctx.get("dev", "?"))
     return r if r.get("fehler") else {"ergebnis": r.get("meldung") or "erledigt"}
 
 
@@ -110972,7 +110999,7 @@ async def vl_build(vid: str, engine: str = "") -> dict:
             if not voice_id:
                 raise RuntimeError("ElevenLabs hat keine Stimme angelegt.")
     except Exception as exc:
-        _vl_update(vid, lambda v: v.update(bau={**(v.get("bau") or {}), "status": "fehler", "fehler": str(exc)[:400]}))
+        _vl_update(vid, lambda v, e=exc: v.update(bau={**(v.get("bau") or {}), "status": "fehler", "fehler": str(e)[:400]}))
         _vl_log(f"Stimme von {x['name']} bauen ging nicht: {str(exc)[:200]}")
         raise RuntimeError(str(exc)[:400]) from exc
     _vl_update(vid, lambda v: v.update(bau={"status": "fertig", "engine": engine, "ts": time.time(), "sekunden": total, "voice_id": voice_id}))
@@ -111984,7 +112011,7 @@ async def vl_build(vid: str, engine: str = "") -> dict:  # noqa: F811 - plus Die
                 det = r.text[:200]
             raise RuntimeError(det or f"Sprachdienst {r.status_code}")
     except Exception as exc:
-        _vl_update(vid, lambda v: v.update(bau={**(v.get("bau") or {}), "status": "fehler", "fehler": str(exc)[:400]}))
+        _vl_update(vid, lambda v, e=exc: v.update(bau={**(v.get("bau") or {}), "status": "fehler", "fehler": str(e)[:400]}))
         raise RuntimeError(str(exc)[:400]) from exc
     _vl_update(vid, lambda v: v.update(bau={"status": "fertig", "engine": "omnivoice", "ts": time.time(), "sekunden": total, "voice_id": ""}))
     _vl_tts_cache.clear()

@@ -866,7 +866,7 @@ check('s = g || (spar() ? "klassisch" : cfg.std)' in html and "main.bloom = !sp"
 check("body.echo:not(.echo-schoen) .core svg { filter: none; }" in html and "animation-play-state: paused !important" in html
       and 'z("schoen", "Effekte (langsamer)"' in html and 'r === "ruhe" && document.body.classList.contains("echo")' in html
       and 'if (r === "aus") setTimeout(() => requestAnimationFrame(loop), 250)' in html and "if (!an && !pv) { CLOCK.last = now; setTimeout" in html
-      and html.count("l.every(nurText)") == 2 and "if (K.eiZ !== z)" in html and "if (spar && !coreState)" in html, "Echo-Sparmodus (flüssiger, Effekte abschaltbar)")
+      and html.count("!l.some(wichtig)") == 2 and html.count(": !nurText(m) && (m.target") == 2 and "if (K.eiZ !== z)" in html and "if (spar && !coreState)" in html, "Echo-Sparmodus (flüssiger, Effekte abschaltbar)")
 # Sven (20.12.): Jarvis hört von selbst auf, wenn niemand mit ihm redet (Echo: kein zweiter Klick)
 check("const STILLE = {" in html and 'stop("leer")' in html and 'stop("fertig")' in html and 'rec._ende === "leer"' in html
       and 'id="opt-stille"' in html and '"followup", "stille"' in html and 'z("stille", "Aufhören zuzuhören"' in html

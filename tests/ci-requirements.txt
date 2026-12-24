@@ -21,3 +21,4 @@ pyserial
 imageio-ffmpeg
 aiohttp
 trimesh
+pyflakes
