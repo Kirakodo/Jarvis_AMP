@@ -112909,6 +112909,18 @@ def _ki_gut_genug(s: dict, p: str, aufgabe: str) -> int:
     return 0 if _kia_nur_frei(p, aufgabe) else _kia_note_schnell(s, p, aufgabe)
 
 
+def _kia_spezial(p: str, aufgabe: str) -> tuple[int, int]:
+    """Entscheidet bei gleicher Note: Stärke + Spezialisierung (z. B. Qwen Coder beim Programmieren), dann das stärkere Modell."""
+    m, n = _ai_local_model(p) or "", 0
+    for pat, her, _info, plus in _KIA_LOKAL:
+        if m and _re.search(pat, m, _re.I):
+            n += plus.get(aufgabe, 0)
+            if her:
+                break
+    st = _mdl_staerke(m, _ollama_inst["sizes"].get(m, 0)) if m else 0
+    return -(st + n), -st  # kleiner = besser (zum Sortieren)
+
+
 def _ki_kette(aufgabe: str, s: dict | None = None) -> tuple[list[str], dict]:
     """Wer macht die Aufgabe, wer springt danach ein? (Kette der KI-Ids, {wie, grund}). Das ist die einzige Stelle, die das entscheidet."""
     s = _secrets_load() if s is None else s
@@ -112926,8 +112938,9 @@ def _ki_kette(aufgabe: str, s: dict | None = None) -> tuple[list[str], dict]:
     bench = _kv_get("model_bench", {}) or {}
     haupt = bereit.index("lokal") if "lokal" in bereit else -1
     rate = {p: aufgabe != "frei" and 0 <= haupt < bereit.index(p) and not (bench.get(_ai_local_model(p)) or {}).get("t") for p in lok}
-    lok.sort(key=lambda p: (-(note[p] - (3 if rate[p] else 0)), bereit.index(p)))
-    netz.sort(key=lambda p: (note[p] < 4, bereit.index(p)))  # deine Reihenfolge, aber zuerst die dafür wirklich guten
+    lok.sort(key=lambda p: (-(note[p] - (3 if rate[p] else 0)), _kia_spezial(p, aufgabe), bereit.index(p)))
+    # Beste Antwort: beste Note für diese Aufgabe. Sonst (nur Einspringen) deine Reihenfolge, aber zuerst die dafür wirklich guten
+    netz.sort(key=lambda p: (-note[p] if modus == "beste" else note[p] < 4, bereit.index(p)))
     gut = [p for p in lok if note[p] >= _KIA_GUT]
     rest = [p for p in lok if p not in gut]
     einmal, wahl = _KI_EINMAL.get(), _kia_wahl()[aufgabe]
@@ -113320,6 +113333,16 @@ def _ki_warnungen(s: dict, modelle: list[dict], auf: list[dict]) -> list[dict]:
     return w
 
 
+def _kia_tipp(k: str, jetzt: dict, vor: list[dict], modelle: list[dict]) -> bool:
+    """Lohnt es sich, das empfohlene, noch nicht geladene lokale Modell für diese Aufgabe zu laden?"""
+    if not vor or vor[0]["bereit"] or not _ai_local_model(vor[0]["id"]):
+        return False
+    if not jetzt.get("lokal"):
+        return _ki_modus() != "beste"
+    note = next((x["eignung"].get(k, 0) for x in modelle if x["id"] == jetzt["id"]), 0)
+    return (-vor[0]["note"], _kia_spezial(vor[0]["id"], k)) < (-note, _kia_spezial(jetzt["id"], k))
+
+
 async def ki_beheben(aktion: str) -> dict:
     if aktion == "laden":
         r = await model_laden(_MDL_STANDARD if LOCAL_MODEL in _ollama_inst["names"] else LOCAL_MODEL)
@@ -113358,14 +113381,14 @@ async def ki_aufgaben_status() -> dict:
                 and x["eignung"].get(k, 0) >= _KIA_GUT and (x["lokal"] or _ki_netz_ok(k))]
         if modus != "beste":  # „Lokal zuerst“: Internet-KIs nur vorschlagen, wenn kein Modell auf dem Server taugt
             kand = [x for x in kand if x["lokal"]] or kand
-        kand.sort(key=lambda x: (-x["eignung"].get(k, 0), not x["bereit"], modelle.index(x)))
+        kand.sort(key=lambda x: (-x["eignung"].get(k, 0), not x["bereit"], _kia_spezial(x["id"], k), modelle.index(x)))
         vor = [{"id": x["id"], "name": x["name"], "note": x["eignung"].get(k, 0), "bereit": x["bereit"]} for x in kand[:3]]
         letzte = next((e for e in reversed(_kia_log) if e["aufgabe"] == k), None)
         auf.append({"id": k, "name": n, "info": info, "live": live, "wahl": wahl[k], "wahl_name": names.get(wahl[k], ""), "netz": _ki_netz_ok(k),
                     "zahl": stat["je_aufgabe"].get(k) or {"lokal": 0, "netz": 0},
                     "jetzt": jetzt, "beste": {"id": beste["id"], "name": beste["name"], "note": beste["eignung"].get(k, 0)}
                     if beste and beste["bereit"] and not beste["aus"] else {},
-                    "empfohlen": vor[0] if vor else {}, "vorschlaege": vor,
+                    "empfohlen": vor[0] if vor else {}, "tipp": _kia_tipp(k, jetzt, vor, modelle), "vorschlaege": vor,
                     "zuletzt": {**letzte, "antwort_name": _kia_name_of(letzte["antwort"]), "gewaehlt_name": _kia_name_of(letzte["gewaehlt"]) if letzte["gewaehlt"] else ""}
                     if letzte else None})
     return {"modus": modus, "modi": [{"id": i, "name": n, "info": t} for i, n, t in KI_MODI], "statistik": stat,

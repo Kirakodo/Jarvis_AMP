@@ -3074,7 +3074,8 @@ body.mobile #holo .ho-tag span{display:none}
     <div class="ki-modi" id="ki-modi" role="radiogroup" aria-label="Wie viel darf ins Internet?"><div class="mdl-load">Lädt …</div></div>
     <div class="ki-stat" id="ki-stat"></div>
     <div id="ki-warn"></div>
-    <h4 class="set-sub">Wer macht was?</h4>
+    <h4 class="set-sub">KI je Aufgabe</h4>
+    <p class="hint">Nicht jede KI kann alles gleich gut. „Automatisch“ nimmt für jede Aufgabe die passende. Du kannst auch selbst eine KI fest auswählen, zum Beispiel ein Programmier-Modell fürs Programmieren.</p>
     <div class="kia-list" id="kia-list"></div>
     <p class="hint" id="ki-immer"></p>
     <div class="kia-btns" id="kia-btns"></div>
@@ -10152,8 +10153,7 @@ const KIA = (() => {
     const sort = d.modelle.filter(m => m.lokal || d.modus !== "lokal").filter(m => (m.zustand !== "passt_nicht" && m.zustand !== "schluessel" && !m.selbst_aus) || m.id === a.wahl)
       .sort((x, y) => y.lokal - x.lokal || y.bereit - x.bereit || n(y) - n(x));
     const opts = `<option value="auto">Automatisch</option>` + sort.map(m => `<option value="${esc(m.id)}" ${m.id === a.wahl ? "selected" : ""}>${esc(m.name)} (${m.lokal ? "Server" : "Internet"}, Note ${n(m)}${zust(m)})</option>`).join("");
-    const jetztNote = n(d.modelle.find(m => m.id === j.id) || { eignung: {} });
-    const tip = a.wahl === "auto" && em.id && !em.bereit && String(em.id).startsWith("ollama:") && (em.note > jetztNote || !j.lokal && d.modus !== "beste")
+    const tip = a.wahl === "auto" && a.tipp
       ? `<small class="emp">Tipp: ${esc(em.name)} könnte das auf deinem Server besser. <button class="small-btn" data-kia-nimm="${esc(a.id)}" data-ki="${esc(em.id)}">Laden und nehmen</button></small>` : "";
     const lad = wahlM && !wahlM.bereit && wahlM.zustand === "laden" ? `<small class="warn">${esc(wahlM.name)} wird geladen, bis dahin antwortet ${esc(j.name || "die nächste KI")}.</small>` : "";
     const zl = z && !z.ok && z.gewaehlt_name ? `<small class="warn">Zuletzt (${new Date(z.t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}) ist ${esc(z.antwort_name)} für ${esc(z.gewaehlt_name)} eingesprungen.</small>` : "";

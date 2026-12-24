@@ -238,6 +238,32 @@ async def main():
     code, _ = await put({"modus": "quatsch"})
     check(code == 400 and (await put({"warte": 7}))[0] == 400 and (await put({"warte": 180}))[0] == 200 and h._ki_warte() == 180, "falsche Werte abgelehnt")
 
+    # Passende KI je Aufgabe: ein geladenes, getestetes Programmier-Modell übernimmt nur das Programmieren
+    await put({"modus": "sparsam"})
+    a = {x["id"]: x for x in (await h.ki_aufgaben_status())["aufgaben"]}
+    check(a["code"]["tipp"] and "coder" in a["code"]["empfohlen"]["id"], f"Tipp fürs Programmieren: {a['code']['empfohlen']}")
+    MODELLE["qwen3.5:4b"] = {"size": 3_400_000_000, "ps": "4.7B", "cap": ["completion", "vision", "tools"]}
+    await h._ollama_installed_refresh(0)
+    b = h._kv_get("model_bench", {})
+    h._kv_set("model_bench", {**b, "qwen3.5:4b": {"tempo": 14.0, "werkzeuge": True, "bild": True, "ok": True, "staerke": 2, "t": 1}})
+    check(all(h.ki_aufgabe_pick(k)["id"] == "lokal" for k in ("code", "denken", "text", "chat")), "kleines schnelles Modell verdrängt das starke nicht")
+    MODELLE.pop("qwen3.5:4b")
+    CODER = "qwen3-coder:30b"
+    MODELLE[CODER] = {"size": 19_000_000_000, "ps": "30B", "cap": ["completion", "tools"]}
+    await h._ollama_installed_refresh(0)
+    check(h.ki_aufgabe_pick("code")["id"] == "lokal", "ungetestetes Modell verdrängt das Hauptmodell nicht")
+    b = h._kv_get("model_bench", {})
+    h._kv_set("model_bench", {**b, CODER: {"tempo": 9.0, "werkzeuge": True, "bild": False, "ok": True, "staerke": 4, "t": 1}})
+    await h.ki_aufgaben_status()
+    check(h.ki_aufgabe_pick("code")["id"] == f"ollama:{CODER}" and h.ki_aufgabe_pick("chat")["id"] == "lokal"
+          and h.ki_aufgabe_pick("text")["id"] == "lokal", "getestet: Programmieren macht der Spezialist, Rest das Hauptmodell")
+    code, _ = await put({"aufgabe": "code", "ki": "lokal"})
+    check(code == 200 and h.ki_aufgabe_pick("code")["id"] == "lokal" and h.ki_aufgabe_pick("code")["wie"] == "fest", "feste Wahl gilt immer")
+    await put({"aufgabe": "code", "ki": "auto"})
+    MODELLE.pop(CODER)
+    h._kv_set("model_bench", b)
+    await h._ollama_installed_refresh(0)
+
     # Kein lokales Modell -> Warnung mit Knopf; Knöpfe wirken
     await put({"modus": "sparsam"})
     s = h._secrets_load()
