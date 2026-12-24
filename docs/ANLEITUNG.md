@@ -1051,8 +1051,11 @@ Home Assistant ist zu Hause immer an und wird zur Brücke von Jarvis zu den Ger�
 - **Namen:** Einträge, die nur eine Adresse als Namen haben, fragt Jarvis beim Öffnen des Fensters selbst nach ihrem Namen. Antworten sie
   nicht, gilt der Name aus Home Assistant (Router-Anbindung, z. B. FRITZ!Box). Ein selbst vergebener Name bleibt immer. „Doppelt“ heißt:
   gleiches Gerät wie ein anderer Eintrag, der überzählige lässt sich entfernen.
-- **Nicht eingetragen** werden Shelly, Drucker, Fernseher, Smart-Home-Zentralen und anderes im Heimnetz. Steht so etwas noch von früher in
-  der Liste, zeigt Jarvis „unbekanntes Gerät“ mit dem gemeldeten Namen, entfernen über Alle Geräte → ✕.
+- **Suchen trägt nichts mehr von selbst ein.** Neues steht unter Alle Geräte → „Neu gefunden“, eingetragen wird nur, was du ankreuzt. Ausnahmen:
+  ThinkKira-Geräte bei der Suche im ThinkKira-Programm und das GAT am USB der Brücke. Dasselbe Gerät über USB, Bluetooth und WLAN bleibt ein Eintrag.
+- **Entferntes bleibt weg**, bis du es selbst wieder einträgst.
+- **Aufräumen:** Doppelte und fremde Einträge (Shelly, Drucker, Fernseher, Smart-Home-Zentralen) entfernst du dort alle auf einmal.
+- **Punkt vor dem Namen:** grün = erreichbar, orange = gerade nicht erreichbar (aus, schläft oder startet nach einem Update neu).
 - Gerät in Home Assistant entfernen: Es bleibt in Jarvis, nur die Brücke über Home Assistant fällt weg.
 
 **5. GAT am Home-Assistant-Rechner in ThinkKira-App und -Programm (ab Integration 1.5.0)**
