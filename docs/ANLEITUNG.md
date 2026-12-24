@@ -1051,8 +1051,6 @@ Home Assistant ist zu Hause immer an und wird zur Brücke von Jarvis zu den Ger�
 - **Namen:** Einträge, die nur eine Adresse als Namen haben, fragt Jarvis beim Öffnen des Fensters selbst nach ihrem Namen. Antworten sie
   nicht, gilt der Name aus Home Assistant (Router-Anbindung, z. B. FRITZ!Box). Ein selbst vergebener Name bleibt immer. „Doppelt“ heißt:
   gleiches Gerät wie ein anderer Eintrag, der überzählige lässt sich entfernen.
-- **Nicht eingetragen** werden Shelly, Drucker, Fernseher, Smart-Home-Zentralen und anderes im Heimnetz. Steht so etwas noch von früher in
-  der Liste, zeigt Jarvis „unbekanntes Gerät“ mit dem gemeldeten Namen, entfernen über Alle Geräte → ✕.
 - **ThinkKira-App und Jarvis gleichzeitig:** Den Zustand von M5 und SX fragt Jarvis im WLAN so ab, dass App und Jarvis sich nicht stören.
   Befehle und Einstellungen können sich noch in die Quere kommen: Jarvis versucht es dann mehrmals und schreibt nie halb gelesene Einstellungen.
 - **Suchen trägt nichts mehr von selbst ein.** Neues steht unter Alle Geräte → „Neu gefunden“, eingetragen wird nur, was du ankreuzt. Ausnahmen:
