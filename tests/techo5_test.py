@@ -182,6 +182,16 @@ for r in ("/j/techo5/takt", "/j/techo5/ereignis", "/j/techo5/stand", "/j/techo5/
     ok(f'"{r}"' in srv, f"Route {r}")
 ok('PUBLIC_PATHS.add("/j/techo5/eintrag.json")' in srv, "Eintrag ohne Passwort erreichbar (Setup-Seite des Echos)")
 ok('if not a.get("ja")' in srv and 'd.get("ja") is not True' in srv, "Umbau auf TECHO5 nur mit ausdrücklichem Ja")
+# Sven (24.12.): CERTIFICATE_VERIFY_FAILED beim Release-Manifest am PC
+_lauf = srv[srv.index("def _t5_lauf"):srv.index("def _t5_lauf") + 1500]
+ok("env=_spot_env()" in _lauf, "TECHO5-Werkzeuge bekommen dieselben Zertifikate wie Jarvis (certifi)")
+_um = srv[srv.index("def _spot_techo5(job"):]
+ok(_um.index("_t5_release_pruefen(log)") < _um.index('job["abbrechbar"] = False') < _um.index("install-spot.py"),
+   "Release wird geprüft, bevor am Spot etwas geändert wird")
+ok("_spot_techo5_sicher(j, log, a)" in srv and "am start -n {R1_PKG}/.MainActivity" in srv[srv.index("def _spot_techo5_sicher"):srv.index("def _t5_release_pruefen")],
+   "Abbruch bei laufendem Android startet Jarvis wieder")
+ok("verify_mode" not in _lauf and "CERT_NONE" not in srv[srv.index("def _t5_release_pruefen"):srv.index("def _t5_release_pruefen") + 2500],
+   "Zertifikatsprüfung bleibt an")
 ok("--include-system" in srv and srv.index("backup-spot.py") < srv.index("install-spot.py\"), *args"), "Erst ganze Sicherung, dann Umbau")
 html = (HUD / "index.html").read_text(encoding="utf-8")
 ok('["techo5", "Android oder TECHO5"]' in html and 'aktion: "techo5", ja: true' in html, "Fenster Echo Spot: Reiter Android oder TECHO5, TECHO5 mit Bestätigung")
