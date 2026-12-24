@@ -807,7 +807,11 @@ def _host_info() -> dict:
                     ips.append(a.address)
     except Exception:
         pass
-    return {**_HOST_INFO, "local_ips": ips[:6]}
+    try:  # Jarvis-Version dieses Geräts (Fenster Geräte: welcher Stand läuft wo)
+        jv = _vname(_current_version())
+    except Exception:  # noqa: BLE001
+        jv = ""
+    return {**_HOST_INFO, "local_ips": ips[:6], "jarvis_version": jv}
 
 
 @app.get("/stats")
@@ -71622,6 +71626,10 @@ def _r1_job_start(titel: str, fn, store: dict | None = None, name: str = "R1") -
 
     def run():
         try:
+            try:  # erste Zeile: welche Jarvis-Version das macht (Protokolle eindeutig zuordnen)
+                log(f"Jarvis {_vlabel(_current_version()) or '?'} · {_platform.system()} · {time.strftime('%d.%m. %H:%M')}")
+            except Exception:  # noqa: BLE001
+                pass
             job["meldung"] = fn(job, log) or "fertig"
             job["ok"] = True
             job["prozent"] = 100
@@ -72364,8 +72372,9 @@ try:  # Handshake-Diagnose: warum der Preloader nicht antwortet (sonst nur im De
     # Beim Warten auf den Preloader schaut mtkclient nur alle 0,3 s nach; der R1 zeigt ihn nur ~1 s -> alle 0,05 s nachsehen
     import types as _ty
     _pm.time = _ty.SimpleNamespace(sleep=lambda x: time.sleep(0.05 if x >= 0.3 else x), time=time.time, monotonic=time.monotonic)
-except Exception:
-    pass
+    print("[Jarvis] Start-Hülle aktiv: schnelle Suche + Handshake-Diagnose", flush=True)
+except Exception as _e:
+    print("[Jarvis] Handshake-Diagnose nicht aktiv: " + type(_e).__name__ + ": " + str(_e)[:150], flush=True)
 runpy.run_module("mtkclient.mtk", run_name="__main__", alter_sys=True)
 """
 

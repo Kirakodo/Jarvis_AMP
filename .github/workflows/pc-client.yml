@@ -57,14 +57,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, von: 8, teil: 1 }
-          - { os: windows-latest, von: 8, teil: 2 }
-          - { os: windows-latest, von: 8, teil: 3 }
-          - { os: windows-latest, von: 8, teil: 4 }
-          - { os: windows-latest, von: 8, teil: 5 }
-          - { os: windows-latest, von: 8, teil: 6 }
-          - { os: windows-latest, von: 8, teil: 7 }
-          - { os: windows-latest, von: 8, teil: 8 }
+          - { os: windows-latest, von: 10, teil: 1 }
+          - { os: windows-latest, von: 10, teil: 2 }
+          - { os: windows-latest, von: 10, teil: 3 }
+          - { os: windows-latest, von: 10, teil: 4 }
+          - { os: windows-latest, von: 10, teil: 5 }
+          - { os: windows-latest, von: 10, teil: 6 }
+          - { os: windows-latest, von: 10, teil: 7 }
+          - { os: windows-latest, von: 10, teil: 8 }
+          - { os: windows-latest, von: 10, teil: 9 }
+          - { os: windows-latest, von: 10, teil: 10 }
           - { os: ubuntu-latest, von: 3, teil: 1 }
           - { os: ubuntu-latest, von: 3, teil: 2 }
           - { os: ubuntu-latest, von: 3, teil: 3 }
