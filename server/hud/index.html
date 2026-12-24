@@ -2368,7 +2368,6 @@ body.mobile #holo .ho-tag span{display:none}
   <symbol id="i-brain" viewBox="0 0 24 24"><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 3 3h0a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3z"/><path d="M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-3 3h0a3 3 0 0 1-3-3"/></symbol>
   <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11.5 12.4 19a5 5 0 0 1-7.1-7.1l8-8a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.7 1.7 0 0 1-2.4-2.4l7.3-7.3"/></symbol>
   <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></symbol>
-  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
   <symbol id="i-apps" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-att-pic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="15.5" cy="9" r="1.8"/><path d="M3 17l5-5 4 4 3-3 6 6"/></symbol>
@@ -5296,7 +5295,7 @@ window.AUTO_MSG = (() => {
   addEventListener("keydown", e => { if (e.key === "Enter") mark(e); }, true);
   addEventListener("change", mark, true);
   // Anfragen, die nebenbei laufen oder eigene Anzeigen haben (Chat, Sprache, Live-Bilder …), bekommen kein Popup
-  const SKIP = /^\/(api\/|v1\/|prefs\/|local\/(mini|log|pc)|stt|tts|speak|voice\/(say|test)|j\/(chat|history|intent|ui\/popups|anpassungen|stt|tts|log|dlog|hud\/(ping|shared|log)|pc\/(claim|result)|gedanken|thoughts|cyber\/puls|device-stats|vision\/(detect|ki)|vact|cam\/frame|android\/(input|frame|screen)|windows\/\d+\/(input|frame|screen)|linux\/\d+\/(input|frame|screen)|listen|zuhoeren|stream|events|ha\/assist|amp\/(console|konsole)|rs\/\w+\/term|beat|heartbeat))/i;
+  const SKIP = /^\/(api\/|v1\/|prefs\/|local\/(mini|log|pc|diag\?probe)|stt|tts|speak|voice\/(say|test)|j\/(chat|history|intent|ui\/popups|anpassungen|stt|tts|log|dlog|hud\/(ping|shared|log)|pc\/(claim|result)|gedanken|thoughts|cyber\/puls|device-stats|vision\/(detect|ki)|vact|cam\/frame|android\/(input|frame|screen)|windows\/\d+\/(input|frame|screen)|linux\/\d+\/(input|frame|screen)|listen|zuhoeren|stream|events|ha\/assist|amp\/(console|konsole)|rs\/\w+\/term|beat|heartbeat))/i;
   const SAVE_BTN = /speicher|übernehm|sichern|hinzufüg|anleg|eintrag|lösch|entfern|setz|änder|ändern|aktualisier|verbind|trenn|anwend|erstell|hochlad|umbenenn|verschieb|zurücksetz|installier|import|export|merk|lern|aktivier|deaktivier|einricht|senden|bestätig|^ok$|^ja$|^fertig$/i;
   const PAST = [[/speicher/i, "Gespeichert"], [/übernehm|anwend/i, "Übernommen"], [/lösch/i, "Gelöscht"], [/entfern/i, "Entfernt"], [/hinzufüg/i, "Hinzugefügt"],
     [/anleg|erstell/i, "Angelegt"], [/eintrag/i, "Eingetragen"], [/verschieb/i, "Verschoben"], [/umbenenn/i, "Umbenannt"], [/zurücksetz/i, "Zurückgesetzt"],
@@ -8336,8 +8335,11 @@ const MIC = (() => {
     }
     const ws = document.getElementById("opt-wakesens"); if (ws) ws.value = get("wake").sens;
   }
+  let micCtl = [], micT = 0;   // Felder nur jede Sekunde neu suchen, nicht 7-mal
   setInterval(() => {
-    document.querySelectorAll(".mic-ctl[data-use]").forEach(el => {
+    if (document.hidden) return;
+    if (Date.now() - micT > 1000) { micT = Date.now(); micCtl = [...document.querySelectorAll(".mic-ctl[data-use]")]; }
+    micCtl.forEach(el => {
       if (!el.offsetParent) return;
       const u = el.dataset.use, m = el.querySelector(".mc-meter"); if (!m) return;
       const l = lvl[u] || 0, t = thr[u] || 0;
@@ -9467,7 +9469,7 @@ document.addEventListener("click", e => {
   else if (act === "conv-pick") { CONV.pick(+b.dataset.id); CONV.show(false); }
   else if (act === "conv-del") jConfirm("Diese Unterhaltung aus der Liste löschen? (Im Gesprächsverlauf bleibt sie erhalten.)", { ok: "Löschen", danger: true }).then(y => { if (y) CONV.del(+b.dataset.id); });
   else if (act === "export") exportChat();
-  else if (act === "copy") { navigator.clipboard.writeText(b.closest(".msg")._msg.content); toast("Kopiert"); }
+  else if (act === "copy") kopiereText(b.closest(".msg")._msg.content).then(ok => ok ? toast("Kopiert") : toast("Kopieren ging nicht, bitte markieren", "err"));
   else if (act === "say") speak(b.closest(".msg")._msg.content);
   else if (act === "mic") toggleMic();
   else if (act === "chatonly-off") document.body.classList.remove("chatonly");
@@ -22844,7 +22846,7 @@ const REL = (() => {
         <div class="am-btns" style="margin-top:8px">${S.warten ? `<button class="small-btn warn" data-act="re-g-stop">Warten abbrechen (${wl} s)</button>` : `<button class="small-btn go" data-act="re-g-warten">Jetzt einstecken und erkennen</button>`}
           <button class="small-btn" data-act="re-g-suchen">Neu suchen</button></div>
         <div class="hint" style="margin-top:6px">${G.t ? `Brücken: ${qs || "keine"}` : (G.brucken || []).length ? "Brücken bereit: " + G.brucken.map(b => E(b.name)).join(", ") : "Keine Brücke erreichbar: am PC das Jarvis-HUD öffnen oder einen Jarvis-Knoten einschalten."}</div>
-        ${(G.fehler || []).length ? `<div class="hint bad">${G.fehler.slice(0, 3).map(E).join("<br>")}</div>` : ""}</div>
+        ${(G.fehler || []).length ? `<div class="hint bad">${[].concat(G.fehler).slice(0, 3).map(E).join("<br>")}</div>` : ""}</div>
       <div class="am-card"><h4>Per WLAN oder Bluetooth</h4>
         <div class="am-row"><input type="text" id="re-g-ip" placeholder="IP im Heimnetz, z. B. 192.168.178.40"><input type="text" id="re-g-nm" placeholder="Name (optional)"><button class="small-btn" data-act="re-g-netz">Dazunehmen</button></div>
         <div class="am-row"><button class="small-btn" data-act="re-g-bt">Bluetooth-Geräte suchen</button><span class="hint">Am besten über einen Knoten oder den PC in der Nähe.</span></div>
@@ -24750,8 +24752,6 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "stimmelernen", n: "S
 { const st = document.createElement("style"); st.textContent = `
   #vl-dlg { width: min(1100px, 98vw); }
   #vl-dlg .dlg-body { overflow-x: hidden; }
-  #vl-dlg .drawer-head .esp-sub { font-size: 11px; letter-spacing: .04em; text-transform: none; opacity: .7; margin-left: 10px; font-weight: 400; }
-  @media (max-width: 700px) { #vl-dlg .drawer-head .esp-sub { display: none; } }
   #vl-dlg .tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; }
   #vl-dlg .vl-intro { color: var(--muted); font-size: 13px; line-height: 1.5; }
   #vl-dlg .vl-ps { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 10px; }
@@ -25693,16 +25693,6 @@ const R1 = (() => {
       ${!j.fertig && j.abbrechbar === false ? `<p class="hint">Jetzt nicht abziehen: Der R1 wird gerade beschrieben.</p>` : ""}
       ${j.log ? `<details class="r1-log"${(window.__r1Log || { open: true }).open ? " open" : ""}><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
   }
-  /** Absturz-Bericht vom Echo (PC holt ihn per USB): Befunde mit Ampel und Behebung, Datei für Claude/Jarvis. */
-  function berichtHtml(r) {
-    if (r.fehler) return `<div class="r1-card"><p class="bad">${E(r.fehler)}</p></div>`;
-    const farbe = { ok: "ok", info: "hint", warn: "warn", bad: "bad" };
-    return (r.berichte || []).map(b => `<div class="r1-card"><h4>Bericht: ${E(b.geraet)}</h4><ul class="r1-ul">${(b.befunde || []).map(x =>
-      `<li class="${farbe[x.stufe] || ""}"><b>${E(x.text)}</b>${x.rat ? `<br><small>${E(x.rat)}</small>` : ""}</li>`).join("") || "<li>Nichts Auffälliges.</li>"}</ul>
-      ${(b.neustarts || []).length ? `<h4 class="r1-h">Neustarts (3 Tage)</h4><ul class="r1-ul">${b.neustarts.slice().reverse().map(n =>
-        `<li><b>${E(n.zeit)}</b> ${E(n.text)}${n.rat ? `<br><small>${E(n.rat)}</small>` : ""}${n.geheilt ? `<br><small class="ok">${E(n.geheilt)}</small>` : ""}</li>`).join("")}</ul>` : ""}
-      <p class="hint">Alle Rohdaten: ${E(b.datei || "")}</p></div>`).join("");
-  }
   function zielCard(z) {
     const sel = (S.ziel || pick()) === z.id;
     const st = z.fehler ? `<span class="bad">${E(z.fehler)}</span>` : z.hinderung ? `<span class="bad">${E(z.hinderung)}</span>`
@@ -25980,6 +25970,16 @@ const SPOT = (() => {
         <li>In Home Assistant beim Spot die Sprach-Pipeline mit Jarvis als Gesprächs-Agent wählen.</li></ol></div>`;
   }
   async function t5Laden() { try { S.t5 = await (await fetch("/j/techo5/stand", { cache: "no-store" })).json(); } catch { S.t5 = { geraete: [] }; } if (S.tab === "techo5") render(); }
+  /** Absturz-Bericht vom Echo (PC holt ihn per USB): Befunde mit Ampel und Behebung, Datei für Claude/Jarvis. */
+  function berichtHtml(r) {
+    if (r.fehler) return `<div class="r1-card"><p class="bad">${E(r.fehler)}</p></div>`;
+    const farbe = { ok: "ok", info: "hint", warn: "warn", bad: "bad" };
+    return (r.berichte || []).map(b => `<div class="r1-card"><h4>Bericht: ${E(b.geraet)}</h4><ul class="r1-ul">${(b.befunde || []).map(x =>
+      `<li class="${farbe[x.stufe] || ""}"><b>${E(x.text)}</b>${x.rat ? `<br><small>${E(x.rat)}</small>` : ""}</li>`).join("") || "<li>Nichts Auffälliges.</li>"}</ul>
+      ${(b.neustarts || []).length ? `<h4 class="r1-h">Neustarts (3 Tage)</h4><ul class="r1-ul">${b.neustarts.slice().reverse().map(n =>
+        `<li><b>${E(n.zeit)}</b> ${E(n.text)}${n.rat ? `<br><small>${E(n.rat)}</small>` : ""}${n.geheilt ? `<br><small class="ok">${E(n.geheilt)}</small>` : ""}</li>`).join("")}</ul>` : ""}
+      <p class="hint">Alle Rohdaten: ${E(b.datei || "")}</p></div>`).join("");
+  }
   /** Reiter Zustand (Sven 22.12.: „Abstürze prüfen gibt es nicht“, der Knopf war unten im Umflashen-Reiter versteckt):
    *  läuft Jarvis am Gerät stabil? Neustarts, Abstürze, Wärme, Mikro, alles über das USB-Kabel am PC. */
   function zustandHtml() {
@@ -27549,7 +27549,8 @@ const WKURVE = (() => {
   }, true);
   // Nur nachrechnen, wenn überhaupt eine Liste offen ist (sonst suchte das alle 450 ms das ganze HUD ab, Echo langsam, Sven 20.12.)
   const offen = () => { const b = document.body.classList; return b.contains("pg-on") || b.contains("drawer-open") || !!document.getElementById("echo-s")?.classList.contains("on") || document.getElementsByClassName("jsel-list").length > 0; };
-  setInterval(() => { if (echo()) { if (offen()) jetzt(); } else if (document.querySelector("[data-wk]")) for (const c of document.querySelectorAll("[data-wk]")) { c.style.transform = ""; c.style.opacity = ""; delete c.dataset.wk; } }, 450);
+  let warEcho = false;
+  setInterval(() => { if (echo()) { warEcho = true; if (offen()) jetzt(); } else if (warEcho) for (const c of document.querySelectorAll("[data-wk]")) { c.style.transform = ""; c.style.opacity = ""; delete c.dataset.wk; } }, 450);
   return { jetzt, zeilen, vorne };
 })();
 /* ================= Visi: Jarvis als Gesicht statt Kreis (Sven 19.12.) =================
@@ -28822,7 +28823,7 @@ const SOLO = (() => {
   FRAMES.designer = ["#ds", () => cls("ds-open")];
   /* Funktionen, die ein Anzeige-Fenster öffnen (Meeting, Claude-Aufträge, Anzeige, Kacheln groß k_…): das neue Fenster wird der Startbildschirm */
   const WINS = {
-    meeting: () => { if (!(LISTEN.on && LISTEN.state && LISTEN.state.mode === "meeting")) { if (LISTEN.on) LISTEN.stop(); LISTEN.toggle("meeting"); } else if (typeof MEET !== "undefined" && MEET.show) MEET.show(); },
+    meeting: () => { if (!(LISTEN.on && LISTEN.state && LISTEN.state.mode === "meeting")) { if (LISTEN.on) LISTEN.stop(); LISTEN.toggle("meeting"); } else LISTEN.meetWin(); },
     claude: () => runAct("claude"), show: () => runAct("show"),
   };
   for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "news", "github", "apps", "sites", "amp", "rootsrv", "mcn", "esp", "ruview", "daten", "re", "sim"])
@@ -30394,7 +30395,7 @@ const DIAG = (() => {
     let l = [];
     if (!S.demo) {
       try { l = (await (await fetch("/j/diag/geraete", { cache: "no-store" })).json()).geraete || []; } catch { l = []; }
-      if (S.local === null) { try { const r = await jpost("/local/diag", { aktion: "admin" }); S.local = r.ok ? await r.json() : false; } catch { S.local = false; } }
+      if (S.local === null) { try { const r = await jpost("/local/diag?probe=1", { aktion: "admin" }); S.local = r.ok ? await r.json() : false; } catch { S.local = false; } }
       if (S.local) { const me = l.find(x => x.hier && x.art === "pc"); S.me = (me && me.id) || ""; l = l.filter(x => x !== me); l.unshift({ id: "lokal", name: (me && me.name) || "Dieser PC", art: "pc", hier: true, online: true }); }
       if (app(12)) l.unshift({ id: "app", name: "Dieses Handy", art: "android", hier: true, online: true });
     } else l = (await S.demo({ aktion: "geraete" })).geraete;
@@ -34202,6 +34203,26 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "uebersetzer", n: "Li
   html body .drawer-head > span:not(.drag-handle) > * { max-width: 100%; min-width: 0; }
   html body .drawer-head > :is(button, a, .icon-btn, .small-btn) { flex: none; }
   html body :is(.dlg, .drawer) { max-width: 100vw; box-sizing: border-box; }
+  /* Überall gleich: Titel links, alle Knöpfe zusammen rechts (vorher verteilten sich Knöpfe über die Mitte oder der Titel rutschte weg) */
+  html body:not(.echo) .drawer-head > h2 { margin-right: auto; }
+  html body .drawer-head > span:not(.drag-handle) > :is(span, b, small, .dv-pill, .chip) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html body .drawer-head > span.am-sp { text-overflow: ellipsis; white-space: nowrap; }
+  /* Untertitel neben dem Titel: klein, keine Großbuchstaben; am Handy weg (Platz) */
+  html body .drawer-head h2 > .esp-sub { font: 400 11px var(--sans); letter-spacing: .04em; text-transform: none; text-shadow: none; color: var(--muted); margin-left: 4px; }
+  @media (max-width: 700px) { html body .drawer-head h2 > .esp-sub { display: none; } }
+  /* Einstellungen, Designer, Gedanken: gleiche Überschrift wie jedes andere Fenster */
+  html body :is(.drawer, #th-dlg) > .drawer-head > h2, html body .ds-head > h2 { font: 600 16px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); text-shadow: 0 0 14px rgba(var(--acc-rgb), .5); }
+  html body.mobile :is(.drawer, #th-dlg) > .drawer-head > h2, html body.mobile .ds-head > h2 { font-size: 14px; letter-spacing: .12em; }
+  html body :is(.drawer, #th-dlg) > .drawer-head, html body .ds-head { background: linear-gradient(90deg, rgba(var(--acc-rgb), .12), transparent 70%); }
+  /* Bausteine der Werkzeug-Fenster (Karten, Zeilen, Knopfreihen): Grundform für jedes Fenster, auch neue. :where = jede eigene Regel gewinnt */
+  :where(section.dlg, .sw) :where(.am-row) { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
+  :where(section.dlg, .sw) :where(.am-row) > :where(input[type=text], input[type=password], input[type=search], input:not([type]), select) { flex: 1 1 180px; min-width: 0; }
+  :where(section.dlg, .sw) :where(.am-btns) { display: flex; gap: 6px; flex-wrap: wrap; }
+  :where(section.dlg, .sw) :where(.am-card) { position: relative; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: rgba(var(--acc-rgb), .03); font-size: 13px; }
+  :where(section.dlg, .sw) :where(.am-card) > :where(h4) { margin: 0 0 8px; font: 600 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
+  /* Schritt-Listen haben eigene Nummern: die allgemeine Listen-Regel (JLIST) nicht zusätzlich */
+  .am-card ol.dv-steps > li { padding: 10px 12px; margin: 0; }
+  .am-card ol.dv-steps > li::before { content: none; }
 </style>
 <style id="tk-views">
   /* ================= Ansichten (Handy) und Funktionen im Fenster / an der Monitorwand ================= */
@@ -34523,7 +34544,7 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "maildesign", n: "Mai
   #mdes-dlg .mdes-card { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 8px; background: rgba(0,0,0,.14); min-width: 0; }
   #mdes-dlg .mdes-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
   #mdes-dlg .mdes-thumb { position: relative; height: 250px; overflow: hidden; border-radius: 8px; background: #fff; }
-  #mdes-dlg .mdes-thumb iframe { position: absolute; left: 0; top: 0; width: 680px; height: 760px; border: 0; transform: scale(.34); transform-origin: 0 0; pointer-events: none; }
+  #mdes-dlg .mdes-thumb iframe { position: absolute; left: 0; top: 0; width: 294.2%; height: 294.2%; border: 0; transform: scale(.34); transform-origin: 0 0; pointer-events: none; }
   #mdes-dlg .mdes-thumb-hit { position: absolute; inset: 0; background: none; border: 0; cursor: pointer; }
   #mdes-dlg .mdes-meta b { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 13.5px; } #mdes-dlg .mdes-meta small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.4; margin-top: 3px; }
   #mdes-dlg .mdes-nr { display: inline-grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; background: var(--accent-dim); color: var(--accent); font: 600 11px var(--mono); }
@@ -34546,7 +34567,7 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "maildesign", n: "Mai
     #mdes-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
     #mdes-dlg .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
     #mdes-dlg .mdes-grid { grid-template-columns: 1fr; }
-    #mdes-dlg .mdes-thumb { height: 230px; } #mdes-dlg .mdes-thumb iframe { transform: scale(.5); width: 700px; height: 460px; }
+    #mdes-dlg .mdes-thumb { height: 230px; } #mdes-dlg .mdes-thumb iframe { transform: scale(.5); width: 200%; height: 200%; }
     #mdes-dlg .mdes-ed { grid-template-columns: 1fr; }
     #mdes-dlg .mdes-ed .mdes-pv { display: none; } #mdes-dlg .mdes-ed.pv .mdes-pv { display: flex; } #mdes-dlg .mdes-ed.pv .mdes-form > :not(.mdes-act) { display: none; }
     #mdes-dlg .mdes-pvbtn { display: inline-flex; }
@@ -35368,13 +35389,15 @@ const VIEWS = (() => {
     F("r1", "Rabbit R1", "i-phone", "#r1-dlg"),
     F("spot", "Echo Spot", "i-wave", "#spot-dlg"),
     F("audio", "Audio", "i-eq", "#aud-dlg"),
+    F("stimmelernen", "Stimme lernen", "i-wave", "#vl-dlg"),
     F("voice", "Stimme", "i-wave", "#lab", { isOpen: () => cls("lab-open"), close: () => openLab(false), bodyKey: "voice" }),
     F("settings", "Einstellungen", "i-gear", ".drawer", { isOpen: () => cls("drawer-open"), close: () => openDrawer(false), bodyKey: "settings" }),
     F("designer", "Designer", "i-brush", "#ds", { isOpen: () => cls("ds-open"), close: () => DS.open(false), dock: false }),
   ].filter(f => typeof ACT !== "function" || ACT(f.id) || ["hist"].includes(f.id));
   const FE = id => FEATS.find(f => f.id === id);
   const elOf = f => $(f.sel);
-  const featOf = el => FEATS.find(f => elOf(f) === el);
+  const FSEL = new Map([...FEATS].reverse().map(f => [f.sel, f]));   // direkt nachschlagen statt je Fenster alle Funktionen durchsuchen
+  const featOf = el => (el && ((el.id && FSEL.get("#" + el.id)) || (el.classList.contains("drawer") && FSEL.get(".drawer")))) || undefined;
   const isOpenF = f => { try { return !!f.isOpen(); } catch { return false; } };
   /* Alles, was am Handy eine eigene Ansicht wird: die Funktionen oben und alle übrigen Dialoge (Verbindungen, Mail, Dokument …) */
   const PAGE_SEL = "section.dlg[id], .drawer, #lab, #kg, #wb, #s3, #s3v, #s3l, #ds, #doc-dlg";
@@ -35528,9 +35551,12 @@ const VIEWS = (() => {
   let q = false;
   // Reine Text-Änderungen (Uhr, Zähler, Werte) öffnen/schließen nie ein Fenster: dafür nicht das ganze HUD absuchen (Echo langsam, Sven 20.12.)
   const nurText = m => m.type === "childList" && [...m.addedNodes, ...m.removedNodes].every(n => n.nodeType === 3);
+  // Ob ein Fenster offen ist, steht nur am body oder am Fenster selbst: Klassen/hidden an Knöpfen, Kreis, Kacheln … sind egal
+  const wichtig = m => m.type === "attributes" ? m.target === body || m.target.matches(PAGE_SEL + ", .sw") : !nurText(m) && (m.target === body || !!m.target.closest(PAGE_SEL + ", .sw")
+    || [...m.addedNodes, ...m.removedNodes].some(n => n.nodeType === 1 && n.matches(PAGE_SEL + ", .sw")));
   let scanT = 0;
   new MutationObserver(l => {
-    if (q || l.every(nurText)) return; q = true;
+    if (q || !l.some(wichtig)) return; q = true;
     // Am Echo/R1 höchstens alle 300 ms (schwacher Prozessor), sonst im nächsten Bild
     const w = body.classList.contains("echo") ? Math.max(0, 300 - (performance.now() - scanT)) : 0;
     const los = () => requestAnimationFrame(() => { q = false; scanT = performance.now(); scan(); });
@@ -35927,7 +35953,7 @@ const HUB = (() => {
     { id: "g-dev", n: "Develop", i: "i-git", g: "tools", hub: ["code", "claude", "sx", "re"], say: ["develop", "die develop-gruppe", "develop-gruppe", "entwicklung", "entwickeln", "programmier-gruppe", "programmier-werkzeuge", "programmierwerkzeuge"] },
     { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "crucible", "mcn", "dcb"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
-    { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
+    { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice", "stimmelernen", "audio"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
   ];
   /* Kamera-Funktionen (bisher nur über die Kamera-Kachel/Sprache) als Menüpunkte der Gruppe Kamera.
      Mimik nur, wenn das Modul MIMIK da ist (Gesicht & Mimik). */
@@ -36135,7 +36161,10 @@ const HUB = (() => {
   }
   let q = false;
   const nurText = m => m.type === "childList" && [...m.addedNodes, ...m.removedNodes].every(n => n.nodeType === 3);
-  new MutationObserver(l => { if (q || l.every(nurText)) return; q = true; requestAnimationFrame(() => { q = false; scan(); }); })
+  const FENSTER = "section.dlg, .drawer, #lab, #kg, #wb, #s3, #s3v, #s3l, #ds, #hub-pop, .sw";
+  const wichtig = m => m.type === "attributes" ? m.target === document.body || m.target.matches(FENSTER) : !nurText(m) && (m.target === document.body || !!m.target.closest(FENSTER)
+    || [...m.addedNodes, ...m.removedNodes].some(n => n.nodeType === 1 && n.matches(FENSTER)));
+  new MutationObserver(l => { if (q || !l.some(wichtig)) return; q = true; requestAnimationFrame(() => { q = false; scan(); }); })
     .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden", "class"], childList: true });
 
   /* ---- Menü/Leiste/Widget: Gruppen-id öffnet die Gruppe ---- */
@@ -36703,7 +36732,8 @@ window.__r1Log = window.__r1Log || { open: true, top: null, unten: true };
 document.addEventListener("toggle", e => { if (e.target.classList && e.target.classList.contains("r1-log")) window.__r1Log.open = e.target.open; }, true);
 document.addEventListener("scroll", e => { const p = e.target; if (p.classList && p.classList.contains("r1-pre")) {
   window.__r1Log.top = p.scrollTop; window.__r1Log.unten = p.scrollTop + p.clientHeight >= p.scrollHeight - 8; } }, true);
-new MutationObserver(() => { document.querySelectorAll("details.r1-log > pre.r1-pre").forEach(p => {
+new MutationObserver(l => { const neu = l.flatMap(m => [...m.addedNodes]).filter(n => n.nodeType === 1 && n.isConnected);   // nur Neues ansehen, nicht jedes Mal das ganze HUD
+  neu.flatMap(n => [n, ...n.getElementsByClassName("r1-pre")]).filter(p => p.matches("details.r1-log > pre.r1-pre")).forEach(p => {
   if (p.dataset.pos) return; p.dataset.pos = "1";
   p.scrollTop = window.__r1Log.unten || window.__r1Log.top == null ? p.scrollHeight : window.__r1Log.top; }); })
   .observe(document.documentElement, { childList: true, subtree: true });
@@ -36725,12 +36755,12 @@ new MutationObserver(() => { document.querySelectorAll("details.r1-log > pre.r1-
     const b = document.createElement("button"); b.type = "button"; b.className = "jcopy-btn"; b.textContent = "Kopieren";
     b.title = "Protokoll in die Zwischenablage kopieren"; pre.parentNode.insertBefore(b, pre); };
   const scan = n => { if (!n || n.nodeType !== 1) return; if (n.tagName === "PRE") setze(n); else n.querySelectorAll("pre").forEach(setze); };
-  async function kopiere(t) {
+  const kopiere = window.kopiereText = async t => {
     try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(t); return true; } } catch (_) {}
     try { if (window.JarvisApp && typeof window.JarvisApp.copy === "function") { window.JarvisApp.copy(t); return true; } } catch (_) {}
     const ta = document.createElement("textarea"); ta.value = t; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
     document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand("copy"); } catch (_) {} ta.remove(); return ok;
-  }
+  };
   document.addEventListener("click", async e => {
     const b = e.target.closest && e.target.closest(".jcopy-btn"); if (!b) return;
     e.preventDefault(); e.stopPropagation();
@@ -37398,7 +37428,7 @@ HOLOSET.load();
       return el === document.documentElement || el === document.body || !!el.closest('#grid [data-panel="core"]') || el.id === "grid"; }
     return true; };
   function qcPruefen() { if (!document.body) return; const qf = document.getElementById("qc-float");
-    if (!mob() || !qf) { document.body.classList.remove("qc-zu"); return; }
+    if (!mob() || !qf) { if (document.body.classList.contains("qc-zu")) document.body.classList.remove("qc-zu"); return; }   // remove() meldet auch ohne Änderung: war eine Dauerschleife
     const y = innerHeight - (parseFloat(getComputedStyle(qf).bottom) || 100) - 30, m = innerWidth / 2;
     const frei = [m - 130, m, m + 130].every(x => unterHaupt(Math.max(2, Math.min(innerWidth - 2, x)), y));
     if (document.body.classList.contains("qc-zu") === frei) document.body.classList.toggle("qc-zu", !frei); }
