@@ -793,7 +793,6 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .ds.set-searching .ds-tabs { opacity: .45; }
   body.mobile #conn-dlg, body.mobile #as-dlg { left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: 0; }
   body.mobile #conn-dlg .drawer-head, body.mobile #as-dlg .drawer-head, body.mobile #lab .drawer-head { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
-  body.mobile #conn-dlg .drawer-head h2, body.mobile #as-dlg .drawer-head h2, body.mobile #lab .drawer-head h2 { font-size: 18px; }
   body.mobile #conn-dlg .dlg-body, body.mobile #as-dlg .dlg-body { padding: 4px 14px calc(24px + env(safe-area-inset-bottom, 0px)); }
   body.mobile .lab { left: 0; top: 0; width: 100%; height: 100%; max-height: none; border-radius: 0; border: 0; transform: none !important; }
   body.mobile .lab .lab-body { padding: 4px 14px calc(24px + env(safe-area-inset-bottom, 0px)); gap: 0; }
@@ -15904,7 +15903,6 @@ window.DSZ = DSZ;
     /* Werkzeuge am Handy: ganzer Bildschirm wie das Gedaechtnis, Reiter als Raster, nichts laeuft seitlich raus */
     #as-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
     #as-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
-    #as-dlg .drawer-head h2 { font-size: 18px; }
     #as-dlg .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
     #as-dlg .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; position: sticky; top: -8px; z-index: 2; background: var(--surf); padding: 8px 0; margin: -8px 0 6px; }
     #as-dlg .tabs button { padding: 9px 4px; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -34206,13 +34204,20 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "uebersetzer", n: "Li
   /* Überall gleich: Titel links, alle Knöpfe zusammen rechts (vorher verteilten sich Knöpfe über die Mitte oder der Titel rutschte weg) */
   html body:not(.echo) .drawer-head > h2 { margin-right: auto; }
   html body .drawer-head > span:not(.drag-handle) > :is(span, b, small, .dv-pill, .chip) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html body .drawer-head .dv-pill { display: block; }   /* als flex gäbe es kein „…“ */
+  html body .drawer-head .dv-pill::before { display: inline-block; margin-right: 6px; vertical-align: middle; }
+  /* Handy: Titel hat Vorrang vor der Status-Marke, beide mit „…“; Kopf überall gleich hoch */
+  html body.mobile:not(.echo) .drawer-head > h2 { display: block; font-size: 14px; letter-spacing: .1em; }
+  html body.mobile:not(.echo) .drawer-head > h2:has(+ span:not(:empty)) { flex-shrink: 0; max-width: 64%; }
+  html body.mobile:not(.echo) .drawer-head > span:not(.drag-handle) { flex: 1 1 0; }
+  html body.mobile:not(.echo):not(.solo) section.dlg.pg:not(.in-sw) > .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
   html body .drawer-head > span.am-sp { text-overflow: ellipsis; white-space: nowrap; }
   /* Untertitel neben dem Titel: klein, keine Großbuchstaben; am Handy weg (Platz) */
   html body .drawer-head h2 > .esp-sub { font: 400 11px var(--sans); letter-spacing: .04em; text-transform: none; text-shadow: none; color: var(--muted); margin-left: 4px; }
   @media (max-width: 700px) { html body .drawer-head h2 > .esp-sub { display: none; } }
   /* Einstellungen, Designer, Gedanken: gleiche Überschrift wie jedes andere Fenster */
   html body :is(.drawer, #th-dlg) > .drawer-head > h2, html body .ds-head > h2 { font: 600 16px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); text-shadow: 0 0 14px rgba(var(--acc-rgb), .5); }
-  html body.mobile :is(.drawer, #th-dlg) > .drawer-head > h2, html body.mobile .ds-head > h2 { font-size: 14px; letter-spacing: .12em; }
+  html body.mobile :is(.drawer, #th-dlg) > .drawer-head > h2, html body.mobile .ds-head > h2 { font-size: 14px; letter-spacing: .1em; }
   html body :is(.drawer, #th-dlg) > .drawer-head, html body .ds-head { background: linear-gradient(90deg, rgba(var(--acc-rgb), .12), transparent 70%); }
   /* Bausteine der Werkzeug-Fenster (Karten, Zeilen, Knopfreihen): Grundform für jedes Fenster, auch neue. :where = jede eigene Regel gewinnt */
   :where(section.dlg, .sw) :where(.am-row) { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; font-size: 13px; }
@@ -34544,7 +34549,7 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "maildesign", n: "Mai
   #mdes-dlg .mdes-card { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 8px; background: rgba(0,0,0,.14); min-width: 0; }
   #mdes-dlg .mdes-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
   #mdes-dlg .mdes-thumb { position: relative; height: 250px; overflow: hidden; border-radius: 8px; background: #fff; }
-  #mdes-dlg .mdes-thumb iframe { position: absolute; left: 0; top: 0; width: 294.2%; height: 294.2%; border: 0; transform: scale(.34); transform-origin: 0 0; pointer-events: none; }
+  #mdes-dlg .mdes-thumb iframe { position: absolute; left: 0; top: 0; width: 294.2%; max-width: none; height: 294.2%; border: 0; transform: scale(.34); transform-origin: 0 0; pointer-events: none; }
   #mdes-dlg .mdes-thumb-hit { position: absolute; inset: 0; background: none; border: 0; cursor: pointer; }
   #mdes-dlg .mdes-meta b { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 13.5px; } #mdes-dlg .mdes-meta small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.4; margin-top: 3px; }
   #mdes-dlg .mdes-nr { display: inline-grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; background: var(--accent-dim); color: var(--accent); font: 600 11px var(--mono); }
@@ -34567,7 +34572,7 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "maildesign", n: "Mai
     #mdes-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
     #mdes-dlg .dlg-body { padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px)); flex: 1; }
     #mdes-dlg .mdes-grid { grid-template-columns: 1fr; }
-    #mdes-dlg .mdes-thumb { height: 230px; } #mdes-dlg .mdes-thumb iframe { transform: scale(.5); width: 200%; height: 200%; }
+    #mdes-dlg .mdes-thumb { height: 230px; } #mdes-dlg .mdes-thumb iframe { transform: scale(.5); width: 200%; max-width: none; height: 200%; }
     #mdes-dlg .mdes-ed { grid-template-columns: 1fr; }
     #mdes-dlg .mdes-ed .mdes-pv { display: none; } #mdes-dlg .mdes-ed.pv .mdes-pv { display: flex; } #mdes-dlg .mdes-ed.pv .mdes-form > :not(.mdes-act) { display: none; }
     #mdes-dlg .mdes-pvbtn { display: inline-flex; }
