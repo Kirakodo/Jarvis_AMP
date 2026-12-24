@@ -39,6 +39,10 @@ export OLLAMA_CONTEXT_LENGTH="$(opt OLLAMA_CONTEXT_LENGTH 8192)"
 # Alter Standard 4096 (AMP-Feld) reicht dem 4B-Modell mit Werkzeugen nicht: 8192. Behalten: JARVIS_CTX_KEEP=1 in settings.env.
 [[ "$OLLAMA_CONTEXT_LENGTH" == "4096" && "$(opt JARVIS_CTX_KEEP 0)" != "1" ]] && export OLLAMA_CONTEXT_LENGTH=8192
 export OLLAMA_KEEP_ALIVE="$(opt OLLAMA_KEEP_ALIVE 30m)"
+# Viel RAM: das Modell bleibt geladen, sonst dauert die erste Frage nach einer Pause so lange, dass eine Internet-KI einspringt.
+# Nur der alte Standard 30m wird ersetzt. Behalten: JARVIS_KEEPALIVE_KEEP=1 in settings.env.
+if [[ "$OLLAMA_KEEP_ALIVE" == "30m" && "$(opt JARVIS_KEEPALIVE_KEEP 0)" != "1" ]] && \
+   (( $(awk '/MemTotal/ {printf "%d", $2/1048576}' /proc/meminfo 2>/dev/null || echo 0) >= 48 )); then export OLLAMA_KEEP_ALIVE=24h; fi
 export OLLAMA_NUM_PARALLEL="$(opt OLLAMA_NUM_PARALLEL 1)"
 # Tempo auf der CPU: Flash-Attention und kleinerer Zwischenspeicher (KV-Cache) sparen Rechenzeit und RAM
 export OLLAMA_FLASH_ATTENTION="$(opt OLLAMA_FLASH_ATTENTION 1)"

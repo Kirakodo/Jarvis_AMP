@@ -104,6 +104,7 @@ TESTS: list[dict] = [
     dict(name="Nemotron 3.5 (lokales Modell vor Claude, Selbsttest, Attrappe)", cmd=[["py", "tests/nemotron_test.py"]], s=110),
     dict(name="KI-Reihenfolge (alle KIs inkl. Nemotron, an/aus, Attrappe)", cmd=[["py", "tests/ki_reihenfolge_test.py"]], s=51),
     dict(name="Qwen 4 unzensiert (Selbst-Einrichtung, Rückfall, Sprache, Attrappe)", cmd=[["py", "tests/unzensiert_test.py"]], s=85),
+    dict(name="KI lokal zuerst (Nur lokal, Einspringen, Sperre, Zahlen, Sprache, Attrappe)", cmd=[["py", "tests/ki_lokal_test.py"]], s=60),
     dict(name="KI je Aufgabe (Modell je Aufgabe, Steckbrief, Optimieren, Sprache, Attrappe)", cmd=[["py", "tests/ki_aufgaben_test.py"]], s=57),
     dict(name="Android-Handys: Google Play als Option (HUD, Sprache, Umschalter)", on="linux",
          cmd=[["py", "tests/android_gplay_test.py"], ["bash", "tests/android_gplay_ctl_test.sh"]], s=10),
