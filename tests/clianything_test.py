@@ -170,7 +170,8 @@ async def main():
     os.environ["JARVIS_GEHEIM"] = "ja"
     x = await h._ca_exec("testo", ["umgebung"], "server", "")
     check("geheim-123456" not in x["ausgabe"] and "•••" in x["ausgabe"] and "GEHEIM=nein" in x["ausgabe"], f"Schlüssel kommt an, erscheint aber nie; Jarvis-Umgebung bleibt verborgen ({x['ausgabe'].strip()})")
-    for bad in ("/etc/passwd", "../../../hud_server.py", "--out=/root/x", str(tmp / "hud_server.py")):
+    # /etc und /root gibt es unter Windows nicht, dort zählen sie als normaler Text
+    for bad in ("../../../hud_server.py", str(tmp / "hud_server.py"), f"--out={tmp / 'x'}", "~/x", *(("/etc/passwd", "--out=/root/x") if os.name != "nt" else ("C:\\neu\\x",))):
         try:
             await h._ca_exec("testo", ["pdf", bad, "x"], "server", "")
             check(False, f"Pfad {bad} müsste gesperrt sein")
@@ -215,6 +216,7 @@ async def main():
     h.pc_call = pc_call
     h._pc_target = lambda dev="": "pc1"
     h._ca_pc_cache.clear()
+    os.environ.pop("LOCALAPPDATA", None)  # der Testordner liegt unter Windows in AppData, das ist sonst zu Recht gesperrt
     (tmp / "Rechnung.txt").write_text("42 Euro", encoding="utf-8")
     os.environ["HOME"] = os.environ["USERPROFILE"] = str(tmp / "zuhause")
     stelle(pc, "testo")
