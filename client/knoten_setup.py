@@ -5,7 +5,11 @@ Drei Wege, alle gleichwertig:
 1. Datei jarvis.txt auf der SD-Karte (Boot-Partition, am PC lesbar): WLAN, Jarvis-Adresse, Passwort eintragen.
 2. Einrichtungsseite im Browser: http://jarvis-knoten.local (im Heimnetz) oder über den Hotspot „Jarvis-Setup“
    (Passwort jarvis-setup, Seite http://10.42.0.1), den der Knoten aufmacht, wenn er kein Netz findet.
+   Beschreibt Jarvis die Karte selbst (Geräte → Raspberry Pi), ist jarvis.txt schon ausgefüllt: nur noch Strom an.
 3. Per SSH/Tastatur: sudo jarvis-knoten-setup (fragt alles im Terminal ab).
+
+Netz: Kabel und WLAN dürfen beide da sein. Steckt ein Kabel, geht alles darüber, sonst über WLAN (eingebaut oder Stick).
+Das wechselt auch im Betrieb von selbst (NetworkManager: Kabel hat Vorrang, WLAN verbindet sich immer wieder neu).
 
 Aufruf: knoten_setup.py --dienst   (beim Start, wartet bis eingerichtet)
         knoten_setup.py            (im Terminal fragen)   --neu: Verbindung vergessen und neu einrichten
@@ -114,7 +118,10 @@ def scrub_txt() -> None:
         if k == "JARVIS_ADRESSE":
             lines.append(f"# Übernommen am {time.strftime('%d.%m.%Y %H:%M')} (Passwörter wurden aus dieser Datei gelöscht)")
         lines.append(line)
-    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with open(p, "w", encoding="utf-8", newline="\r\n") as f:
+        f.write("\n".join(lines) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
 
 
 # ---------------------------------------------------------------- Netz
@@ -150,19 +157,32 @@ def wlan_scan() -> list[str]:
     return nets[:30]
 
 
+def wlan_geraet() -> str:
+    """Eingebautes WLAN oder Stick ("" = keins)."""
+    _rc, out = run(["nmcli", "-t", "-f", "DEVICE,TYPE", "dev"])
+    return next((ln.split(":")[0] for ln in out.splitlines() if ln.endswith(":wifi")), "")
+
+
 def wlan_connect(ssid: str, pw: str, cc: str) -> bool:
     if not ssid or not shutil.which("nmcli"):
         return False
     wlan_country(cc)
     hotspot_off()
     run(["nmcli", "connection", "delete", "id", WLAN_CON])
-    cmd = ["nmcli", "connection", "add", "type", "wifi", "ifname", "wlan0", "con-name", WLAN_CON, "ssid", ssid,
-           "connection.autoconnect", "yes", "connection.autoconnect-priority", "10"]
+    # ifname *: eingebautes WLAN oder Stick, auch wenn er erst später steckt. retries 0: ohne Ende neu versuchen.
+    cmd = ["nmcli", "connection", "add", "type", "wifi", "ifname", "*", "con-name", WLAN_CON, "ssid", ssid,
+           "connection.autoconnect", "yes", "connection.autoconnect-priority", "10", "connection.autoconnect-retries", "0",
+           "802-11-wireless.powersave", "2"]
+    if ssid not in wlan_scan():
+        cmd += ["802-11-wireless.hidden", "yes"]
     if pw:
         cmd += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", pw]
     rc, out = run(cmd)
     if rc != 0:
         log(f"WLAN anlegen fehlgeschlagen: {out[-200:]}")
+        return False
+    if not wlan_geraet():
+        log(f"WLAN {ssid} gespeichert. Dieser Pi hat kein WLAN: Kabel einstecken oder einen WLAN-Stick nehmen.")
         return False
     rc, out = run(["nmcli", "connection", "up", "id", WLAN_CON], 60)
     log(f"WLAN {ssid}: {'verbunden' if rc == 0 else 'nicht verbunden: ' + out[-200:]}")
@@ -173,7 +193,10 @@ def hotspot_on() -> None:
     if not shutil.which("nmcli"):
         return
     wlan_country("")
-    rc, out = run(["nmcli", "dev", "wifi", "hotspot", "ifname", "wlan0", "con-name", HOTSPOT_CON, "ssid", HOTSPOT_SSID, "password", HOTSPOT_PW], 40)
+    dev = wlan_geraet()
+    if not dev:
+        return
+    rc, out = run(["nmcli", "dev", "wifi", "hotspot", "ifname", dev, "con-name", HOTSPOT_CON, "ssid", HOTSPOT_SSID, "password", HOTSPOT_PW], 40)
     log("Hotspot „Jarvis-Setup“ an (http://10.42.0.1)" if rc == 0 else f"Hotspot geht nicht: {out[-200:]}")
 
 
@@ -185,6 +208,22 @@ def hotspot_off() -> None:
 def hotspot_active() -> bool:
     _rc, out = run(["nmcli", "-t", "-f", "NAME", "connection", "show", "--active"])
     return HOTSPOT_CON in out.splitlines()
+
+
+def hotspot_benutzt() -> bool:
+    """Ist gerade jemand mit dem Hotspot verbunden (Einrichtungsseite offen)?"""
+    dev = wlan_geraet()
+    return bool(dev and "Station " in run(["iw", "dev", dev, "station", "dump"])[1])
+
+
+def uhr_warten(sek: float = 60) -> None:
+    """Der Pi hat keine Uhr mit Batterie: erst die Zeit aus dem Netz, dann Zertifikate prüfen."""
+    if not Path("/run/systemd/timesync").exists():
+        return
+    end = time.time() + sek
+    t0 = time.monotonic()
+    while not Path("/run/systemd/timesync/synchronized").exists() and time.monotonic() - t0 < sek and time.time() < end + 10:
+        time.sleep(2)
 
 
 # ---------------------------------------------------------------- Jarvis-Server
@@ -203,6 +242,10 @@ def server_check(url: str, pw: str, fp: str) -> tuple[str, str]:
     try:
         with socket.create_connection((host, port), timeout=10) as s:
             ssl.create_default_context().wrap_socket(s, server_hostname=host).close()
+    except ssl.SSLCertVerificationError as exc:
+        if exc.verify_code == 9:  # "noch nicht gültig": die Uhr des Pi steht noch falsch
+            return "", "Jarvis-Server nicht erreichbar (die Uhr ist noch nicht gestellt)."
+        trusted = False
     except (OSError, ssl.SSLError):
         trusted = False
     if want and want != seen:
@@ -243,6 +286,7 @@ def write_remote(url: str, pw: str, fp: str, name: str) -> None:
     os.chown(tmp, pw_.pw_uid, pw_.pw_gid)
     os.chown(cfg, pw_.pw_uid, pw_.pw_gid)
     tmp.replace(p)
+    os.sync()  # der Strom kann jederzeit weg sein
     run(["systemctl", "restart", "jarvis-knoten.service"])
 
 
@@ -284,11 +328,12 @@ def apply(c: dict, wait_net: float = 120) -> str:
             return "Jarvis-Adresse fehlt."
         if not c.get("JARVIS_PASSWORT"):
             return "Jarvis-Passwort fehlt."
-        end = time.time() + wait_net
+        uhr_warten()
+        end = time.monotonic() + wait_net
         err = ""
         while True:
             fp, err = server_check(url, c["JARVIS_PASSWORT"], c.get("FINGERABDRUCK", ""))
-            if not err or "nicht erreichbar" not in err and "antwortet nicht" not in err or time.time() > end:
+            if not err or "nicht erreichbar" not in err and "antwortet nicht" not in err or time.monotonic() > end:
                 break
             time.sleep(10)
         if err:
@@ -391,31 +436,38 @@ def serve_setup() -> ThreadingHTTPServer | None:
 
 
 # ---------------------------------------------------------------- Abläufe
-def dienst() -> None:
-    """Beim Start: jarvis.txt übernehmen, sonst Einrichtungsseite (+ Hotspot ohne Netz), bis eingerichtet."""
-    c = read_txt()
-    if c.get("JARVIS_ADRESSE") and c.get("JARVIS_PASSWORT"):
-        err = apply(c, 180)
-        if not err:
-            scrub_txt()
-        else:
-            _status["fehler"] = "jarvis.txt: " + err
-    elif c.get("WLAN_NAME") and c.get("WLAN_PASSWORT"):
-        wlan_connect(c["WLAN_NAME"], c["WLAN_PASSWORT"], c.get("WLAN_LAND", "DE"))
-    if configured():
-        hotspot_off()
-        log("Knoten ist eingerichtet")
-        return
-    srv = serve_setup()
-    t0 = time.time()
-    while not configured():
-        if not online() and time.time() - t0 > 90 and not hotspot_active():
+def dienst(pause: float = 10, nochmal: float = 300) -> None:
+    """Beim Start: jarvis.txt übernehmen, sonst Einrichtungsseite (+ Hotspot ohne Netz), bis eingerichtet.
+    Klappt es nicht (Router startet noch, Server aus …), alle 5 Minuten neu, ohne dass jemand etwas tun muss."""
+    srv = None
+    t0 = time.monotonic()
+    naechster, wlan_da = 0.0, False
+    while True:
+        c = read_txt()
+        voll = bool(c.get("JARVIS_ADRESSE") and c.get("JARVIS_PASSWORT"))
+        jetzt = time.monotonic()
+        if naechster is not None and jetzt >= naechster and not (naechster and hotspot_benutzt()):
+            if voll:
+                err = apply(c, 180 if not naechster else 60)
+                _status["fehler"] = f"jarvis.txt: {err}" if err else ""
+                if not err:
+                    scrub_txt()
+                elif "Passwort" in err or "Fingerabdruck" in err:
+                    naechster = None  # hilft kein Wiederholen (und der Server sperrt nach Fehlversuchen)
+            elif c.get("WLAN_NAME") and not wlan_da:
+                wlan_da = wlan_connect(c["WLAN_NAME"], c.get("WLAN_PASSWORT", ""), c.get("WLAN_LAND", "DE"))
+            if naechster is not None:
+                naechster = time.monotonic() + nochmal
+        if configured():
+            break
+        if not srv:
+            srv = serve_setup()
+        if time.monotonic() - t0 > 90 and not hotspot_active() and not online():
             hotspot_on()
-        time.sleep(10)
-    if hotspot_active():
-        hotspot_off()
+        time.sleep(pause)
+    hotspot_off()
     if srv:
-        time.sleep(30)  # Erfolgsseite noch kurz zeigen
+        time.sleep(min(30, pause * 3))  # Erfolgsseite noch kurz zeigen
         srv.shutdown()
     log("Knoten ist eingerichtet")
 

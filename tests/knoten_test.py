@@ -83,6 +83,8 @@ def test_bridge():
     home = Path(tempfile.mkdtemp(prefix="knoten-home-"))
     cfg = home / ".openjarvis"
     cfg.mkdir()
+    (cfg / "hud").mkdir()
+    (cfg / "hud" / "hud_server.py").write_text("")  # HUD-Dienst installiert = volle Version
     (cfg / "remote.json").write_text(json.dumps({"url": "https://x", "password": "p", "name": "Werkstatt-Pi"}))
     env = {**os.environ, "HOME": str(home), "JARVIS_HUD_PORT": str(srv.server_address[1])}
     p = subprocess.Popen([sys.executable, "-I", str(ROOT / "client" / "knoten.py")], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

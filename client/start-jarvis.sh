@@ -31,7 +31,9 @@ start_hud() {
   unset JARVIS_BACKEND_PASSWORD
   log "HUD gestartet, Server $url"
 }
-wait_hud() { for _ in $(seq 1 45); do up && return 0; sleep 1; done; return 1; }
+# Ein kleiner Pi übersetzt den HUD-Dienst nach einem Update erst: dort länger warten
+WARTEN=45; [ "${JARVIS_HEADLESS:-}" = 1 ] && WARTEN=200
+wait_hud() { for _ in $(seq 1 $WARTEN); do up && return 0; sleep 1; done; return 1; }
 restore_backup() {
   local name dir
   name="$(cat "$HUD/.backup/latest.txt" 2>/dev/null)"; [ -n "$name" ] || return 1

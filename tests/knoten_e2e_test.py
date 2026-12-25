@@ -55,7 +55,7 @@ home = tmp / "pi"
 cfg = home / ".openjarvis"
 hud_copy(cfg / "hud")
 (cfg / "launcher").mkdir()
-for f in ("knoten.py", "knoten_setup.py", "start-jarvis.sh"):
+for f in ("knoten.py", "knoten_setup.py", "knoten_leicht.py", "start-jarvis.sh"):
     shutil.copy2(ROOT / "client" / f, cfg / "launcher" / f)
 (cfg / "remote.json").write_text(json.dumps({"url": f"https://127.0.0.1:{SRV_PORT}", "password": PW, "fingerprint": fp, "name": "Test-Pi"}))
 procs.append(subprocess.Popen([sys.executable, "-I", "hud_server.py"], cwd=cfg / "hud", stdout=open(cfg / "hud" / "out.log", "wb"),
@@ -110,6 +110,34 @@ try:
     check(r.get("ok") and "vom-knoten" in r["daten"]["ausgabe"], f"Befehl auf dem Knoten: {r}")
     r = api("/j/knoten", {"aktion": "name", "id": kid, "name": "Keller"})
     check(api("/j/knoten")["knoten"][0]["name"] == "Keller", "Umbenennen")
+    # Leichte Version (alte Pis): ohne HUD-Dienst direkt am Server, Aktionen aus hud_server.py gezogen
+    alt = tmp / "pi-alt"
+    al = alt / ".openjarvis" / "launcher"
+    al.mkdir(parents=True)
+    for f in ("knoten.py", "knoten_setup.py", "knoten_leicht.py"):
+        shutil.copy2(ROOT / "client" / f, al / f)
+    subprocess.run([sys.executable, "-I", str(al / "knoten_leicht.py"), "--aktionen", str(ROOT / "server/hud/hud_server.py"), str(al / "knoten_aktionen.py")], check=True)
+    (alt / ".openjarvis" / "remote.json").write_text(json.dumps({"url": f"https://127.0.0.1:{SRV_PORT}", "password": PW, "fingerprint": fp, "name": "Alter-Pi"}))
+    aenv = {**base_env, "HOME": str(alt)}
+    r = subprocess.run([sys.executable, "-I", str(al / "knoten.py"), "--pruefen"], env=aenv, capture_output=True, text=True, timeout=60)
+    check(r.returncode == 0, f"leichte Version: Probelauf {r.stderr[-300:]}")
+    procs.append(subprocess.Popen([sys.executable, "-I", str(al / "knoten.py")], stdout=open(tmp / "alt.log", "wb"), stderr=subprocess.STDOUT, env=aenv))
+    kl = []
+    end = time.time() + 30
+    while time.time() < end and not kl:
+        kl = [k for k in api("/j/knoten").get("knoten") or [] if k["online"] and k["leicht"]]
+        time.sleep(1)
+    check(bool(kl) and kl[0]["name"] == "Alter-Pi", f"leichter Knoten meldet sich: {kl}")
+    lid = kl[0]["id"] if kl else ""
+    time.sleep(4)
+    r = api("/j/knoten", {"aktion": "info", "id": lid})
+    check(r.get("ok") and r["daten"].get("leicht") and "karte" in r["daten"], f"leichter Knoten: Zustand {str(r)[:160]}")
+    r = api("/j/knoten", {"aktion": "befehl", "id": lid, "befehl": "echo leicht"})
+    check(r.get("ok") and "leicht" in r["daten"]["ausgabe"], "leichter Knoten: Befehl")
+    r = api("/j/knoten", {"aktion": "thinkkira", "id": lid})
+    check("leichte Version" in str(r.get("fehler")), f"leichter Knoten: sagt klar, was nicht geht: {r}")
+    r = api("/j/geraet-befehl", {"geraet": lid, "befehl": "update"})
+    check(r.get("ok"), f"leichter Knoten: Update-Befehl {r}")
     for p in (srv / "err.log", cfg / "hud" / "err.log"):
         t = p.read_text(encoding="utf-8", errors="replace")
         check("Traceback" not in t, f"keine Fehler in {p.parent.name}/err.log" + ("" if "Traceback" not in t else ":\n" + t[-2000:]))
