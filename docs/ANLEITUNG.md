@@ -281,7 +281,7 @@ Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit 
 | Sicherheit | Sicherheit · Deepfake-Prüfer |
 | Simulieren | Android · Windows · Linux · Standort simulieren · Simulationen |
 | Kamera | Kamera-Fenster · Gesicht & Mimik · Tätigkeiten · Kamera-Analyse |
-| Kommunikation | Mail-Designer (Platz für Neues) |
+| Kommunikation | Postfach · Mail-Designer |
 | **Develop** | Programmieren · Claude-Aufträge · Sicherheitstests · RE-Labor |
 | Labore | Verbund-Geist · Daten-Labor · Acumen · Digitaler Zwilling |
 | Kreativ | 3D-Scan · Avatar-Modus · Crucible (3D-Szenen) · Minecraft-Netzwerk · Discord-Bots |
@@ -1729,6 +1729,15 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   Schalter für Mail-Wächter, Melden, Lernen und Ablage im Ordner „Gesendet“. „Testen“ prüft Empfangen und Senden und findet die Sonderordner.
   Gmail braucht ein App-Passwort (Bestätigung in zwei Schritten). Eine frühere Gmail-Verbindung übernimmt Jarvis beim Start als Konto „Gmail“.
   Passwörter liegen nur auf dem Server (`jarvis/data/secrets.json`), das HUD zeigt sie nie an.
+- **Postfach** (Funktionen → Kommunikation → Postfach, oder Knopf „Postfach“ in der Kachel Mails): alle eingetragenen Konten in einem Fenster,
+  einzeln oder zusammen.
+  - Lesen: alle Ordner, Suche (auch `von:anna`, `an:`, `betreff:`), Filter Ungelesen, Markiert, Mit Anhang. HTML-Mails laufen abgeschottet:
+    keine Skripte, Bilder aus dem Netz erst nach „Bilder laden“ (nur https, nie aus dem Heimnetz).
+  - Bearbeiten: antworten, allen antworten, weiterleiten, neue Mail mit Kopie, Blindkopie und Anhängen, Entwürfe weiter schreiben, Signatur je Konto.
+  - Aufräumen: archivieren, verschieben, Spam, Papierkorb, markieren, gelesen/ungelesen, auch viele auf einmal, mit „Rückgängig“.
+    Ordner anlegen, umbenennen, löschen und leeren. Endgültiges Löschen fragt vorher.
+  - Anhänge landen am PC im Browser-Download, in der Android-App unter `Download/Jarvis` (ab Android 10).
+  - Per Sprache: „Öffne mein Postfach“, „Zeig mir die Entwürfe von …“, „Öffne eine neue Mail“, „Leg einen Mailordner Reisen an“, „Leere den Mail-Papierkorb“ (fragt vorher).
 - **Versandkonto und Mail-Designer** (Funktionen → Mail-Designer, oder in den E-Mail-Konten „Versandkonto (STRATO) & Mail-Designs…“):
   - Reiter *Versand*: ein STRATO-Postfach (z. B. noreply@devsven.de) mit dem Passwort des Postfachs eintragen. Ist es aktiv, gehen **alle**
     Mails von Jarvis über `smtp.strato.de` (465, SSL) raus, aus jedem Konto, auch ganz ohne eigenes Postfach.

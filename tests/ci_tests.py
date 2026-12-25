@@ -174,6 +174,8 @@ TESTS: list[dict] = [
          cmd=[["node", "tests/geraete_seiten_test.js"]], s=110),
     dict(name="Gruppen im Menü selbst einstellen (Designer, Sprache, alle Geräte, Rückgängig)", cmd=[["py", "tests/gruppen_test.py"]], s=60),
     dict(name="Fenster-Design (Server-Fenster nie weiß, gleiche Kopfzeile in allen Gruppen-Fenstern)", cmd=[["py", "tests/fenster_design_test.py"]], s=69),
+    dict(name="Postfach (alle Konten: Ordner, Suche, Lesen, Verschieben, Senden, Sprache)", cmd=[["py", "tests/postfach_test.py"]], s=69),
+    dict(name="Fenster Postfach im echten Browser (PC und Handy)", on="linux", cmd=[["node", "tests/postfach_fenster_test.js"]], s=120),
     dict(name="Versandkonto + Mail-Designer", cmd=[["py", "tests/maildesign_test.py"]], s=69),
     dict(name="Selbst-Anpassung (Popups abbestellen, CSS, Code-Auftrag)", cmd=[["py", "tests/anpassen_test.py"]], s=65),
     dict(name="Schutz vor versteckten Anweisungen (Prompt-Injection, git-Backup-Kampagne)", cmd=[["py", "tests/injektion_test.py"]], s=57),

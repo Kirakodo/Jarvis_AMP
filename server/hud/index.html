@@ -2865,7 +2865,7 @@ body.mobile #holo .ho-tag span{display:none}
 
 <template id="tpl-mail">
   <section class="panel" data-panel="mail">
-    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-mail"/></svg>Mails</span><button class="small-btn" data-act="ml-new" title="Neue Mail schreiben">+ Neu</button><button class="small-btn" data-act="ml-read" title="Zusammenfassung vorlesen">Vorlesen</button><button class="small-btn" data-act="ml-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-mail"/></svg>Mails</span><button class="small-btn" data-act="pf-open-win" title="Alle Postfächer öffnen">Postfach</button><button class="small-btn" data-act="ml-new" title="Neue Mail schreiben">+ Neu</button><button class="small-btn" data-act="ml-read" title="Zusammenfassung vorlesen">Vorlesen</button><button class="small-btn" data-act="ml-refresh" title="Aktualisieren"><svg class="i"><use href="#i-refresh"/></svg></button></div>
     <div class="panel-body" id="ml-list" style="max-height:340px;overflow-y:auto"><span class="hint">Lade…</span></div>
   </section>
 </template>
@@ -5457,7 +5457,7 @@ window.AUTO_MSG = (() => {
         const method = String((o && o.method) || "GET").toUpperCase();
         if (method === "GET" || method === "HEAD") return;
         const path = typeof u === "string" ? u.replace(/^https?:\/\/[^/]+/, "") : "";
-        if (!path.startsWith("/") || SKIP.test(path)) return;
+        if (!path.startsWith("/") || SKIP.test(path) || path.startsWith("/j/postfach/")) return;   // das Postfach meldet selbst
         if (Date.now() - lastAct > 2500) return;   // nur Anfragen direkt nach einer Bedienung
         watch(p, path, method);
       } catch {}
@@ -11849,6 +11849,7 @@ function showAnswer(j) {
   if (j.deepfake && typeof DFP !== "undefined") DFP.voice(j.deepfake);
   if (j.uebersetzer && typeof UE !== "undefined") UE.voice(j.uebersetzer);
   if (j.ue_say && typeof UE !== "undefined") UE.say(j.ue_say.text, j.ue_say.lang);
+  if (j.postfach && typeof PF !== "undefined") PF.voice(j.postfach);
   if (j.maildesign && typeof MDES !== "undefined") MDES.voice(j.maildesign);
   if (j.sim && typeof SIMS !== "undefined") SIMS.voice(j.sim);
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
@@ -16150,6 +16151,7 @@ const ASSIST = {
     if (c.deepfake && typeof DFP !== "undefined") DFP.voice(c.deepfake);
     if (c.uebersetzer && typeof UE !== "undefined") UE.voice(c.uebersetzer);
     if (c.ue_say && typeof UE !== "undefined") UE.say(c.ue_say.text, c.ue_say.lang);
+    if (c.postfach && typeof PF !== "undefined") PF.voice(c.postfach);
     if (c.maildesign && typeof MDES !== "undefined") MDES.voice(c.maildesign);
     if (c.sim && typeof SIMS !== "undefined") SIMS.voice(c.sim);
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
@@ -29460,7 +29462,7 @@ const SOLO = (() => {
   };
   /* Alle weiteren Fenster-Funktionen (Dialog mit eigener id) */
   const shown = sel => { const e = $(sel); return !!e && !e.hidden; };
-  for (const [id, sel] of [["amp", "#amp-dlg"], ["mcn", "#mcn-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["maildesign", "#mdes-dlg"],
+  for (const [id, sel] of [["amp", "#amp-dlg"], ["mcn", "#mcn-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["postfach", "#pf-dlg"], ["maildesign", "#mdes-dlg"],
     ["fern", "#fern-dlg"], ["diag", "#dg-dlg"], ["sim", "#sim-dlg"], ["android", "#and-dlg"], ["windows", "#win-dlg"], ["linux", "#lnx-dlg"], ["assist", "#as-dlg"],
     ["convs", "#convs"]]) FRAMES[id] = [sel, () => shown(sel)];
   FRAMES.sms = FRAMES.telefon = [".drawer", () => cls("drawer-open")];
@@ -35231,6 +35233,625 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "maildesign", n: "Mai
   }`; document.head.appendChild(st); }
 </script>
 <script>
+/* ================= Postfach (PF): alle E-Mail-Konten in einem Fenster, Gruppe Kommunikation =================
+   PC: Ordner | Liste | Mail nebeneinander. Handy: immer eine Ansicht (Liste, Ordner, Mail, Schreiben), Zurück geht eine Ebene hoch.
+   Server: Abschnitt „Postfach“ in hud_server.py (/j/postfach/*). HTML-Mails laufen im iframe ohne Skripte, Bilder aus dem Netz erst nach Klick.
+   Per Sprache: „Öffne das Postfach“, „Öffne das Postfach Firma“, „Zeig die gesendeten Mails“, „Leere den Papierkorb im Postfach Privat“. */
+const PF = (() => {
+  const LS = { get(k, d) { try { return JSON.parse(localStorage.getItem("jarvis.pf." + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem("jarvis.pf." + k, JSON.stringify(v)); } catch {} } };
+  const S = { konten: null, aus: [], ord: {}, neu: {}, prob: {}, offen: new Set(), konto: "alle", ordner: "INBOX", q: "", filt: "alle", ueberall: false, list: [], total: 0, seite: 0, mehr: false,
+    probleme: [], sel: new Set(), mail: null, cur: "", view: "liste", comp: null, lauf: 0, mlauf: 0, bilder: false, sum: "", undoT: 0, laedt: false, fehler: "" };
+  const E = s => escapeHtml(String(s ?? ""));
+  const IC = {
+    inbox: '<path d="M4 13 6.5 5h11L20 13v6H4z"/><path d="M4 13h4.5l1.5 2.5h4l1.5-2.5H20"/>', drafts: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/>',
+    sent: '<path d="M21 3 10 14M21 3l-7 18-4-7-7-4z"/>', archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9M10 13h4"/>',
+    junk: '<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M12 8v5M12 16h.01"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+    folder: '<path d="M3 6h6l2 2h10v11H3z"/>', reply: '<path d="M10 5 4 11l6 6"/><path d="M4 11h10a6 6 0 0 1 6 6v2"/>', all: '<path d="m12 5-6 6 6 6M7 5l-5 6 5 6"/><path d="M6 11h9a6 6 0 0 1 6 6v2"/>',
+    fwd: '<path d="m14 5 6 6-6 6"/><path d="M20 11H10a6 6 0 0 0-6 6v2"/>', dots: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>', back: '<path d="m15 5-7 7 7 7"/>',
+    seen: '<path d="m3 10 9-6 9 6v10H3z"/><path d="m3 10 9 6 9-6"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>', move: '<path d="M3 6h6l2 2h10v11H3z"/><path d="M9 13.5h6M12.5 11l2.5 2.5-2.5 2.5"/>',
+    star: '<path d="m12 3 2.7 5.7 6.3.8-4.6 4.3 1.2 6.2L12 17l-5.6 3 1.2-6.2L3 9.5l6.3-.8z"/>' };
+  const ic = k => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[k]}</svg>`;
+  const use = k => `<svg class="i"><use href="#${k}"/></svg>`;
+  const ARTN = { inbox: "Posteingang", drafts: "Entwürfe", sent: "Gesendet", archive: "Archiv", junk: "Spam", trash: "Papierkorb" };
+  const key = x => [x.konto, x.raw, x.v, x.uid].join("|");
+  const konto = id => (S.konten || []).find(k => k.id === id);
+  const D = () => $("#pf-dlg");
+  const an = () => D() && !D().hidden;
+  const breit = () => { const d = D(); return d && d.clientWidth > 860; };
+  const get = async (p, kw = {}) => {
+    const u = new URLSearchParams(Object.entries(kw).filter(([, v]) => v !== "" && v != null));
+    const r = await fetch("/j/postfach/" + p + (u.size ? "?" + u : ""), { cache: "no-store" }); const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.msg || j.detail || "Server nicht erreichbar"); return j;
+  };
+  const post = async (p, b) => { const r = await jpost("/j/postfach/" + p, b); const j = await r.json().catch(() => ({})); if (!r.ok || j.ok === false) throw new Error(j.msg || j.detail || "Server nicht erreichbar"); return j; };
+  const gut = m => { if (m) toast(m, "ok"); }, schlecht = e => { SFX.play("error"); toast(e.message || String(e), "err"); };
+  const zeit = ts => { if (!ts) return ""; const d = new Date(ts * 1000), n = new Date(); return d.toDateString() === n.toDateString() ? d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString("de-DE", d.getFullYear() === n.getFullYear() ? { day: "numeric", month: "short" } : { day: "2-digit", month: "2-digit", year: "2-digit" }); };
+  const zeitLang = ts => ts ? new Date(ts * 1000).toLocaleString("de-DE", { weekday: "short", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  const gross = n => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1).replace(".", ",") + " MB";
+  const leute = l => (l || []).map(p => p.name ? `${p.name} <${p.addr}>` : p.addr).join(", ");
+  const feld = l => (l || []).map(p => p.name ? `"${p.name.replace(/["\\]/g, "")}" <${p.addr}>` : p.addr).join(", ");
+  const ref = x => ({ konto: x.konto, raw: x.raw, uid: x.uid, v: x.v, message_id: x.message_id });
+  const ordName = () => { if (S.ueberall) return "Überall"; if (S.konto === "alle") return ARTN[S.ordner === "INBOX" ? "inbox" : S.ordner.slice(1)] || S.ordner; const o = (S.ord[S.konto] || []).find(o => o.raw === S.ordner || "@" + o.art === S.ordner); return o ? o.kurz : S.ordner === "INBOX" ? "Posteingang" : ARTN[S.ordner.slice(1)] || S.ordner; };
+  const artHier = () => S.konto === "alle" ? (S.ordner === "INBOX" ? "inbox" : S.ordner.slice(1)) : ((S.ord[S.konto] || []).find(o => o.raw === S.ordner || "@" + o.art === S.ordner) || {}).art || (S.ordner === "INBOX" ? "inbox" : "");
+
+  function ensure() {
+    if (D()) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "pf-bg"; bg.hidden = true; bg.dataset.act = "pf-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "pf-dlg"; d.hidden = true; d.dataset.toast = "aus"; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Postfach");
+    d.innerHTML = `<div class="drawer-head"><h2>${use("i-mail")}Postfach<span class="esp-sub" id="pf-sub"></span></h2>
+        <button class="icon-btn" data-act="pf-reload" aria-label="Neu laden" title="Neue Mails holen">${use("i-refresh")}</button>
+        <button class="icon-btn" data-act="pf-close" aria-label="Schließen">${use("i-x")}</button></div>
+      <div class="dlg-body"><div class="pf" data-view="liste">
+        <nav class="pf-nav" id="pf-nav" aria-label="Konten und Ordner"></nav>
+        <div class="pf-mid"><div class="pf-tools" id="pf-tools"></div><div class="pf-info" id="pf-info"></div><div class="pf-list" id="pf-list" role="list"></div><div class="pf-undo" id="pf-undo" role="status" hidden></div></div>
+        <div class="pf-read" id="pf-read"></div></div></div>`;
+    document.body.append(bg, d);
+    new ResizeObserver(schmal).observe(d);
+  }
+  /* „schmal“ nach der Breite des Fensters (auch als kleines Fenster am PC), nicht nach dem Gerät */
+  function schmal() { const d = D(), s = d.clientWidth <= 860; if (d.clientWidth && d.classList.contains("schmal") !== s) d.classList.toggle("schmal", s); const f = $("#pf-html"); if (f && f._mass) f._mass(); }
+  const view = v => { S.view = v; const w = D() && D().querySelector(".pf"); if (w) w.dataset.view = v; };
+
+  async function open(on, o = {}) {
+    ensure(); D().hidden = $("#pf-bg").hidden = !on;
+    if (!on) { pop(null); return; }
+    openDrawer(false); schmal();
+    const neu = !S.konten;
+    if (o.konto !== undefined || o.ordner || o.suche) { S.konto = o.konto || "alle"; S.ordner = "INBOX"; S.q = o.suche || ""; S.filt = "alle"; S.ueberall = !!o.suche && !o.ordner; S.sel.clear(); S.mail = null; view("liste"); }
+    if (neu) { $("#pf-nav").innerHTML = ""; $("#pf-list").innerHTML = '<div class="pf-leer">Lade…</div>'; }
+    if (!S.comp) { const alt = LS.get("angefangen", null); if (alt && (alt.text || alt.an || alt.betreff)) S.comp = { ...alt, anh: [], von_mail: alt.von_mail || null }; }
+    await konten(); if (!an()) return;
+    if (o.ordner) await waehleName(o.ordner);
+    if (S.konto !== "alle" && !konto(S.konto)) S.konto = "alle";
+    if (S.konto !== "alle") { S.offen.add(S.konto); ordner(S.konto); }
+    nav(); tools(); liste(); lesen();
+    if (o.neu) schreiben({});
+  }
+  async function waehleName(n) {   // Ordner aus der Sprache: @trash oder ein Name
+    if (n[0] === "@") { S.ordner = n; return; }
+    const w = n.toLowerCase(), art = Object.keys(ARTN).find(k => ARTN[k].toLowerCase() === w); if (art) { S.ordner = art === "inbox" ? "INBOX" : "@" + art; return; }
+    for (const k of S.konto === "alle" ? S.konten : [konto(S.konto)].filter(Boolean)) { await ordner(k.id); const o = (S.ord[k.id] || []).find(o => o.kurz.toLowerCase() === w || o.name.toLowerCase() === w); if (o) { S.konto = k.id; S.ordner = o.raw; return; } }
+    toast(`Den Ordner „${n}“ gibt es nicht.`, "warn");
+  }
+  async function konten() {
+    try { const j = await get("konten"); S.konten = j.konten; S.aus = j.aus; S.fehler = ""; } catch (e) { S.konten = S.konten || []; S.fehler = e.message; }
+    zaehler();
+  }
+  async function zaehler() {
+    try { const j = await get("zaehler"); S.neu = j.neu; S.prob = j.probleme; if (an()) nav(); } catch {}
+  }
+  async function ordner(k, frisch) {
+    try { const j = await get("ordner", { konto: k, frisch: frisch ? 1 : "" }); S.ord[k] = j.ordner; S.neu[k] = (j.ordner.find(o => o.art === "inbox") || {}).neu || 0; delete S.prob[k]; } catch (e) { S.prob[k] = e.message; }
+    if (an()) { nav(); kopf(); }
+  }
+
+  /* ---------- Konten und Ordner ---------- */
+  function nav() {
+    const N = $("#pf-nav"); if (!N) return;
+    const st = N.scrollTop, ks = S.konten || [], summe = ks.reduce((n, k) => n + (S.neu[k.id] || 0), 0);
+    const zeile = (kid, raw, art, name, neu, tiefe, menu) => { const auf = !S.ueberall && S.konto === kid && (S.ordner === raw || "@" + art === S.ordner);
+      return `<div class="pf-ord${auf ? " on" : ""}" style="--t:${tiefe || 0}"><button data-act="pf-ord" data-k="${E(kid)}" data-o="${E(raw)}"${auf ? ' aria-current="true"' : ""}>${ic(IC[art] ? art : "folder")}<span>${E(name)}</span>${neu ? `<b>${neu}</b>` : ""}</button>${menu ? `<button class="pf-om" data-act="pf-omenu" data-k="${E(kid)}" data-o="${E(raw)}" aria-label="${E(name)}: Ordner bearbeiten" title="Ordner bearbeiten">${ic("dots")}</button>` : ""}</div>`; };
+    N.innerHTML = `<button class="small-btn go pf-neu" data-act="pf-neu"${ks.length ? "" : " disabled"}>${ic("drafts")}Neue Mail</button>
+      ${ks.length > 1 ? `<div class="pf-kt"><div class="pf-kh st"><span>Alle Konten</span></div>${zeile("alle", "INBOX", "inbox", "Posteingang", summe)}${["drafts", "sent", "archive", "junk", "trash"].map(a => zeile("alle", "@" + a, a, ARTN[a])).join("")}</div>` : ""}
+      ${ks.map(k => { const auf = S.offen.has(k.id) || ks.length === 1, os = S.ord[k.id];
+        return `<div class="pf-kt"><button class="pf-kh" data-act="pf-konto" data-k="${E(k.id)}" aria-expanded="${auf}"><i style="background:${E(k.color)}"></i><span><b>${E(k.name)}</b>${k.name !== k.address ? `<small>${E(k.address)}</small>` : ""}</span>${S.prob[k.id] ? `<em title="${E(S.prob[k.id])}">!</em>` : S.neu[k.id] && !auf ? `<b class="pf-n">${S.neu[k.id]}</b>` : ""}${use(auf ? "i-up" : "i-down")}</button>
+        ${auf ? (S.prob[k.id] ? `<div class="pf-bad">${E(S.prob[k.id])}</div><button class="small-btn" data-act="conn-open" data-head="E-Mail-Konten">Zugang prüfen</button>` : os ? os.map(o => zeile(k.id, o.raw, o.art, o.kurz, o.art === "trash" || o.art === "junk" || o.art === "sent" ? 0 : o.art === "drafts" ? o.gesamt : o.neu, o.tiefe, true)).join("") + `<button class="pf-plus" data-act="pf-oneu" data-k="${E(k.id)}">${use("i-plus")}Neuer Ordner</button>` : '<div class="hint pf-lad">Lade Ordner…</div>') : ""}</div>`; }).join("")}
+      ${S.aus.length ? `<div class="hint pf-lad">Ausgeschaltet: ${S.aus.map(E).join(", ")}</div>` : ""}
+      <button class="pf-plus" data-act="conn-open" data-head="E-Mail-Konten">${use("i-gear")}Konten verwalten</button>`;
+    N.scrollTop = st;
+    $("#pf-sub").textContent = ks.length ? ` · ${summe} ungelesen` : "";
+  }
+
+  /* ---------- Liste ---------- */
+  function tools() {
+    const T = $("#pf-tools"); if (!T) return;
+    T.innerHTML = `<div class="pf-t1"><button class="small-btn pf-omb" data-act="pf-ordner" aria-label="Konten und Ordner">${ic("menu")}</button><div class="pf-titel" id="pf-titel"></div><button class="small-btn go pf-neu2" data-act="pf-neu" aria-label="Neue Mail">${ic("drafts")}<span>Neu</span></button></div>
+      <form class="pf-such" id="pf-such" role="search">${use("i-search")}<input type="search" id="pf-q" placeholder="Suchen, z. B. rechnung oder von:anna" value="${E(S.q)}" autocomplete="off" enterkeyhint="search" aria-label="Mails durchsuchen"></form>
+      <div class="pf-filt" id="pf-filt"></div>`;
+    kopf();
+  }
+  function kopf() {
+    const t = $("#pf-titel"), f = $("#pf-filt"); if (!t || !f) return;
+    const k = konto(S.konto), n = S.sel.size;
+    t.innerHTML = `<b>${E(ordName())}</b><small>${E(k ? k.name : "Alle Konten")}${S.list.length || S.total ? ` · ${S.total}${S.q || S.filt !== "alle" ? " Treffer" : ""}` : ""}</small>`;
+    if (n) {
+      const alle = S.list.filter(x => S.sel.has(key(x))), art = artHier(), weg = ["trash", "junk", "drafts"].includes(art) && !S.ueberall;
+      const b = (a, i, tx) => `<button class="small-btn pf-ib" data-act="pf-viele" data-do="${a}" title="${tx}" aria-label="${tx}">${i}</button>`;
+      f.innerHTML = `<div class="pf-selbar"><button class="small-btn pf-ib" data-act="pf-selx" aria-label="Auswahl aufheben" title="Auswahl aufheben">${use("i-x")}</button><b>${n}</b>${n < S.list.length ? '<button class="small-btn" data-act="pf-selalle">Alle</button>' : ""}<span class="pf-sp"></span>
+        ${alle.some(x => x.unread) ? b("gelesen", ic("seen"), "Als gelesen markieren") : b("ungelesen", use("i-mail"), "Als ungelesen markieren")}${alle.every(x => x.flagged) ? b("entmarkieren", ic("star"), "Markierung entfernen") : b("markieren", ic("star"), "Markieren")}
+        ${art === "archive" || art === "drafts" ? "" : b("archivieren", ic("archive"), "Archivieren")}${b("verschieben", ic("move"), "Verschieben")}${art === "junk" ? b("posteingang", ic("inbox"), "Kein Spam, in den Posteingang") : art === "sent" || art === "drafts" ? "" : b("spam", ic("junk"), "Spam")}
+        ${weg ? b("endgueltig", ic("trash"), "Endgültig löschen") : b("papierkorb", ic("trash"), "In den Papierkorb")}</div>`;
+    } else f.innerHTML = [["alle", "Alle"], ["ungelesen", "Ungelesen"], ["markiert", "Markiert"], ["anhang", "Mit Anhang"]].map(([i, tx]) => `<button class="pf-chip${S.filt === i ? " on" : ""}" data-act="pf-filt" data-f="${i}" aria-pressed="${S.filt === i}">${tx}</button>`).join("") +
+      (S.q ? `<button class="pf-chip${S.ueberall ? " on" : ""}" data-act="pf-ueberall" aria-pressed="${S.ueberall}">In allen Ordnern</button>` : "");
+  }
+  async function liste(o = {}) {
+    if (!$("#pf-list")) return;
+    if (!(S.konten || []).length) {
+      $("#pf-list").innerHTML = `<div class="pf-leer">${ic("inbox")}<b>${S.fehler ? "Der Server antwortet nicht" : "Noch kein Postfach eingerichtet"}</b><span>${S.fehler ? E(S.fehler) : "Trag deine E-Mail-Konten einmal ein, dann siehst du hier alle Mails."}</span>${S.fehler ? '<button class="small-btn go" data-act="pf-reload">Nochmal versuchen</button>' : '<button class="small-btn go" data-act="conn-open" data-head="E-Mail-Konten">Konto hinzufügen</button>'}</div>`;
+      $("#pf-info").innerHTML = ""; kopf(); return;
+    }
+    const lauf = ++S.lauf, seite = o.weiter ? S.seite + 1 : 0;
+    if (!o.weiter && !o.still) { S.list = []; S.total = 0; S.mehr = false; S.sel.clear(); $("#pf-list").innerHTML = '<div class="pf-leer">Lade Mails…</div>'; kopf(); }
+    S.laedt = true;
+    try {
+      const j = await get("liste", { konto: S.konto, ordner: S.ueberall && S.q ? "*" : S.ordner, seite: seite || "", q: S.q, filter: S.filt });
+      if (lauf !== S.lauf) return;
+      const da = new Set(o.weiter ? S.list.map(key) : []);
+      S.list = o.weiter ? S.list.concat(j.list.filter(x => !da.has(key(x)))) : j.list;
+      S.total = j.total; S.mehr = j.mehr; S.seite = seite; S.probleme = j.probleme || []; S.lfehler = "";
+      const gibt = new Set(S.list.map(key)); S.sel.forEach(k => gibt.has(k) || S.sel.delete(k));
+    } catch (e) { if (lauf !== S.lauf) return; if (o.still) return; S.lfehler = e.message; if (!o.weiter) S.list = []; else schlecht(e); }
+    finally { if (lauf === S.lauf) S.laedt = false; }
+    malen();
+  }
+  function malen() {
+    const L = $("#pf-list"); if (!L) return; const st = L.scrollTop;
+    kopf(); info();
+    if (S.lfehler) { L.innerHTML = `<div class="pf-leer">${use("i-warn")}<b>Das hat nicht geklappt</b><span>${E(S.lfehler)}</span><button class="small-btn go" data-act="pf-reload">Nochmal versuchen</button></div>`; return; }
+    if (!S.list.length) { L.innerHTML = `<div class="pf-leer">${ic(IC[artHier()] ? artHier() : "folder")}<b>${S.q ? "Nichts gefunden" : S.filt !== "alle" ? "Keine passenden Mails" : "Hier ist alles leer"}</b>${S.q && !S.ueberall ? '<button class="small-btn go" data-act="pf-ueberall">In allen Ordnern suchen</button>' : ""}</div>`; return; }
+    const multi = S.konto === "alle" && S.konten.length > 1, an_ = ["sent", "drafts"].includes(artHier());
+    L.innerHTML = S.list.map(x => { const k = key(x), wer = an_ ? (x.an ? "An " + x.an : "(kein Empfänger)") : x.from || x.addr, sel = S.sel.has(k);
+      return `<div class="pf-it${x.unread ? " neu" : ""}${sel ? " sel" : ""}${S.cur === k ? " on" : ""}" role="listitem" data-key="${E(k)}">
+        <button class="pf-av" data-act="pf-sel" style="--k:${E(x.farbe)}" role="checkbox" aria-checked="${sel}" aria-label="${E(wer)} auswählen" title="Auswählen">${sel ? ic("check") : E((wer.replace(/^An /, "").match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase())}</button>
+        <button class="pf-tx" data-act="pf-mail"><span class="pf-l1"><b>${E(wer)}</b>${x.answered ? `<i title="Beantwortet">${ic("reply")}</i>` : ""}${x.clip ? `<i title="Mit Anhang">${use("i-clip")}</i>` : ""}<time>${E(zeit(x.ts))}</time></span>
+          <span class="pf-l2">${x.prio === "hoch" ? '<em class="hoch" title="Wichtig">!</em>' : ""}${E(x.subject)}</span>
+          ${multi || S.ueberall || (x.labels || []).length ? `<span class="pf-l3">${multi ? `<u style="--k:${E(x.farbe)}">${E(x.konto_name)}</u>` : ""}${S.ueberall ? `<u>${E(x.ordner)}</u>` : ""}${(x.labels || []).slice(0, 3).map(l => `<u>${E(l)}</u>`).join("")}</span>` : ""}</button>
+        <button class="pf-st${x.flagged ? " on" : ""}" data-act="pf-stern" aria-pressed="${x.flagged}" aria-label="${x.flagged ? "Markierung entfernen" : "Markieren"}">${ic("star")}</button></div>`; }).join("") +
+      (S.mehr ? `<button class="small-btn pf-mehr" data-act="pf-mehr">Weitere Mails laden (${S.list.length} von ${S.total})</button>` : "");
+    L.scrollTop = st;
+  }
+  function info() {
+    const I = $("#pf-info"); if (!I) return; const c = S.comp;
+    I.innerHTML = (c && !(breit() && S.view === "schreiben") && S.view !== "schreiben" ? `<div class="pf-hinw"><span>Angefangene Mail: ${E(c.betreff || c.an || "ohne Betreff")}</span><button class="small-btn go" data-act="pf-weiter">Weiter schreiben</button></div>` : "") +
+      (S.probleme || []).map(p => `<div class="pf-hinw bad"><span>${E(p.name)}: ${E(p.msg)}</span><button class="small-btn" data-act="conn-open" data-head="E-Mail-Konten">Zugang prüfen</button></div>`).join("");
+  }
+  const zurAuswahl = k => S.list.find(x => key(x) === k);
+
+  /* ---------- Aktionen ---------- */
+  const WEG = ["papierkorb", "spam", "archivieren", "verschieben", "posteingang", "endgueltig"];
+  async function tun(aktion, xs, extra = {}) {
+    if (!xs.length) return false;
+    if (aktion === "endgueltig") { if (!await jConfirm(xs.length === 1 ? "Diese Mail endgültig löschen? Das lässt sich nicht rückgängig machen." : `${xs.length} Mails endgültig löschen? Das lässt sich nicht rückgängig machen.`, { ok: "Endgültig löschen", danger: true })) return false; extra = { ...extra, bestaetigt: true }; }
+    const ks = new Set(xs.map(key));
+    try {
+      const j = await post("aktion", { aktion, mails: xs.map(ref), ...extra });
+      if (WEG.includes(aktion)) {
+        const i = S.list.findIndex(x => ks.has(key(x))), offen = S.mail && ks.has(S.cur);
+        S.list = S.list.filter(x => !ks.has(key(x))); S.total = Math.max(0, S.total - ks.size); ks.forEach(k => S.sel.delete(k));
+        if (offen) { const nx = breit() && S.list[Math.min(i, S.list.length - 1)]; S.mail = null; S.cur = ""; if (nx && S.view !== "schreiben") oeffnen(nx, true); else { if (S.view === "mail") view("liste"); lesen(); } }
+        rueck(j); if (S.list.length < 12 && S.mehr) liste({ still: true });
+      } else {
+        const f = { gelesen: ["unread", false], ungelesen: ["unread", true], markieren: ["flagged", true], entmarkieren: ["flagged", false] }[aktion];
+        S.list.forEach(x => { if (ks.has(key(x))) x[f[0]] = f[1]; }); if (S.mail && ks.has(S.cur)) { S.mail[f[0]] = f[1]; leiste(); }
+        if (!extra.still && xs.length > 1) gut(j.msg);
+      }
+      malen(); nachher([...new Set(xs.map(x => x.konto)), extra.ziel_konto].filter(Boolean)); return true;
+    } catch (e) { schlecht(e); if (WEG.includes(aktion)) liste({ still: true }); return false; }
+  }
+  let nachT = 0;
+  function nachher(ks) { clearTimeout(nachT); nachT = setTimeout(() => { zaehler(); ks.forEach(k => S.ord[k] && ordner(k)); try { loadMail(true); } catch {} }, 700); }
+  function rueck(j) {
+    const U = $("#pf-undo"); if (!U) return; clearTimeout(S.undoT);
+    U.innerHTML = `<span>${E(j.msg)}</span>${(j.zurueck || []).length ? '<button class="small-btn go" data-act="pf-undo">Rückgängig</button>' : ""}`; U.hidden = false; S.zurueck = j.zurueck || [];
+    S.undoT = setTimeout(() => { U.hidden = true; }, 12000);
+  }
+  async function undo() { const z = S.zurueck || []; $("#pf-undo").hidden = true; if (!z.length) return; try { const j = await post("aktion", { aktion: "verschieben", mails: z }); gut(j.msg); nachher([...new Set(z.map(x => x.konto))]); liste({ still: true }); } catch (e) { schlecht(e); } }
+
+  /* ---------- Menü (Verschieben, Mehr, Ordner) ---------- */
+  function pop(html, titel) {
+    const alt = $("#pf-pop"); if (alt) alt.remove(); if (!html) return;
+    const p = document.createElement("div"); p.id = "pf-pop"; p.innerHTML = `<div class="pf-pop-bg" data-act="pf-popx"></div><div class="pf-pop-in" role="dialog" aria-label="${E(titel)}"><div class="pf-pop-h"><b>${E(titel)}</b><button class="icon-btn" data-act="pf-popx" aria-label="Schließen">${use("i-x")}</button></div><div class="pf-pop-b">${html}</div></div>`;
+    D().appendChild(p); (p.querySelector("[autofocus]") || p.querySelector(".pf-pop-b button") || p.querySelector("button")).focus({ preventScroll: true });
+  }
+  const punkt = (a, i, t, x = "") => `<button class="pf-mp" data-act="${a}" ${x}>${i}<span>${t}</span></button>`;
+  async function wohin(xs) {
+    S.ziel = xs; const eig = xs[0].konto; pop('<div class="hint">Lade Ordner…</div>', "Verschieben nach");
+    await Promise.all((xs.every(x => x.konto === eig) ? [eig] : [...new Set(xs.map(x => x.konto))]).filter(k => !S.ord[k]).map(k => ordner(k)));
+    if (!$("#pf-pop")) return;
+    const reihe = [konto(eig), ...S.konten.filter(k => k.id !== eig)].filter(Boolean);
+    const kt = k => `<div class="pf-ziel" data-k="${E(k.id)}"><div class="pf-zk"><i style="background:${E(k.color)}"></i>${E(k.name)}</div>${S.ord[k.id] ? S.ord[k.id].map(o => o.raw === xs[0].raw && k.id === eig && xs.every(x => x.raw === o.raw && x.konto === eig) ? "" : punkt("pf-ziel", ic(IC[o.art] ? o.art : "folder"), E(o.kurz), `data-k="${E(k.id)}" data-o="${E(o.raw)}" style="--t:${o.tiefe}"`)).join("") : punkt("pf-zielk", use("i-down"), "Ordner anzeigen", `data-k="${E(k.id)}"`)}</div>`;
+    pop(`<input type="search" class="pf-zf" id="pf-zf" placeholder="Ordner suchen" aria-label="Ordner suchen" autocomplete="off"${breit() ? " autofocus" : ""}>${reihe.map(kt).join("")}${punkt("pf-zielneu", use("i-plus"), "Neuer Ordner…", `data-k="${E(eig)}"`)}`, "Verschieben nach");
+  }
+  async function ziel(k, o) { const xs = S.ziel || []; pop(null); await tun("verschieben", xs, { ziel: o, ziel_konto: k }); }
+  function ordMenu(k, o) {
+    const x = (S.ord[k] || []).find(y => y.raw === o); if (!x) return; const da = `data-k="${E(k)}" data-o="${E(o)}"`, fest = !!x.art;
+    pop(punkt("pf-otun", ic("seen"), "Alles als gelesen markieren", da + ' data-do="gelesen"') + (["sent", "drafts", "trash", "junk"].includes(x.art) ? "" : punkt("pf-oneu", use("i-plus"), "Neuer Unterordner…", da)) +
+      (fest ? "" : punkt("pf-otun", ic("drafts"), "Umbenennen…", da + ' data-do="umbenennen"')) + punkt("pf-otun", ic("trash"), x.art === "trash" || x.art === "junk" ? "Endgültig leeren…" : "Leeren (in den Papierkorb)…", da + ' data-do="leeren"') +
+      (fest ? "" : punkt("pf-otun", use("i-x"), "Ordner löschen…", da + ' data-do="loeschen"')), x.kurz);
+  }
+  async function ordTun(k, o, was) {
+    const x = (S.ord[k] || []).find(y => y.raw === o) || { kurz: o }, b = { konto: k, ordner: o, aktion: was }; pop(null);
+    if (was === "umbenennen") { const n = await jPrompt("Neuer Name für den Ordner:", x.kurz, { ok: "Umbenennen" }); if (!n || !n.trim()) return; b.name = n.trim(); }
+    if (was === "leeren") { const end = x.art === "trash" || x.art === "junk"; if (!await jConfirm(end ? `Alle ${x.gesamt} Mails in „${x.kurz}“ endgültig löschen? Das lässt sich nicht rückgängig machen.` : `Alle ${x.gesamt} Mails aus „${x.kurz}“ in den Papierkorb legen?`, { ok: end ? "Endgültig löschen" : "Leeren", danger: true })) return; b.bestaetigt = true; }
+    if (was === "loeschen") { if (!await jConfirm(`Ordner „${x.kurz}“ löschen?${x.gesamt ? ` ${x.gesamt} Mails kommen in den Papierkorb.` : ""}`, { ok: "Löschen", danger: true })) return; b.bestaetigt = true; }
+    try { const j = await post("ordner", b); gut(j.msg); if (S.konto === k && S.ordner === o && j.raw) S.ordner = j.raw; await ordner(k, true); liste({ still: S.konto !== k && S.konto !== "alle" }); nachher([]); } catch (e) { schlecht(e); }
+  }
+  async function ordNeu(k, unter) {
+    pop(null); const n = await jPrompt("Wie soll der Ordner heißen?", "", { ok: "Anlegen" }); if (!n || !n.trim()) return null;
+    try { const j = await post("ordner", { konto: k, aktion: "neu", name: n.trim(), unter: unter || "" }); gut(j.msg); await ordner(k, true); return j.raw; } catch (e) { schlecht(e); return null; }
+  }
+
+  /* ---------- Mail lesen ---------- */
+  async function oeffnen(x, still) {
+    const lauf = ++S.mlauf; S.cur = key(x); S.mail = null; S.sum = ""; S.bilder = false; if (!(still && S.view === "liste" && !breit())) view("mail");
+    if (S.list.length) malen(); $("#pf-read").innerHTML = '<div class="pf-leer">Lade Mail…</div>';
+    try {
+      const m = await get("mail", { konto: x.konto, uid: x.uid, ordner: x.raw, v: x.v, message_id: x.message_id }); if (lauf !== S.mlauf) return;
+      S.mail = { ...m, unread: x.unread, flagged: x.flagged }; S.bilder = LS.get("bilder", []).includes(m.addr);
+      if (m.v !== x.v || m.uid !== x.uid) { Object.assign(x, { v: m.v, uid: m.uid }); S.cur = key(x); }
+      if (S.view !== "schreiben") lesen();
+      if (x.unread) tun("gelesen", [x], { still: true });
+    } catch (e) { if (lauf === S.mlauf) $("#pf-read").innerHTML = `<div class="pf-leer">${use("i-warn")}<b>Die Mail ließ sich nicht öffnen</b><span>${E(e.message)}</span><button class="small-btn" data-act="pf-zur">Zurück</button></div>`; }
+  }
+  const istEntwurf = m => ((S.ord[m.konto] || []).find(o => o.raw === m.raw) || {}).art === "drafts" || artHier() === "drafts" && !S.ueberall;
+  function leiste() {
+    const B = $("#pf-akt"), m = S.mail; if (!B || !m) return;
+    const b = (a, i, t, kl = "", tx) => `<button class="small-btn ${kl}" data-act="${a}" title="${t}" aria-label="${t}">${i}${tx === "" ? "" : `<span>${tx || t}</span>`}</button>`;
+    const art = artHier(), weg = ["trash", "junk", "drafts"].includes(art) && !S.ueberall, viele = m.an.length + m.cc.length > 1;
+    B.innerHTML = `${b("pf-zur", ic("back"), "Zurück zur Liste", "pf-zurb", "")}${istEntwurf(m) ? b("pf-bearb", ic("drafts"), "Weiter schreiben", "go") : b("pf-antw", ic("reply"), "Antworten", "go") + (viele ? b("pf-antwa", ic("all"), "Allen antworten", "", "Allen") : "") + b("pf-wl", ic("fwd"), "Weiterleiten")}<span class="pf-sp"></span>
+      ${b("pf-m", ic("star"), m.flagged ? "Markierung entfernen" : "Markieren", "pf-ib" + (m.flagged ? " on" : ""), "").replace("data-act", `data-do="${m.flagged ? "entmarkieren" : "markieren"}" data-act`)}
+      ${art === "archive" || art === "drafts" ? "" : b("pf-m", ic("archive"), "Archivieren", "pf-ib", "").replace("data-act", 'data-do="archivieren" data-act')}
+      ${b("pf-m", ic("move"), "Verschieben", "pf-ib", "").replace("data-act", 'data-do="verschieben" data-act')}
+      ${b("pf-m", ic("trash"), weg ? "Endgültig löschen" : "In den Papierkorb", "pf-ib", "").replace("data-act", `data-do="${weg ? "endgueltig" : "papierkorb"}" data-act`)}
+      ${b("pf-menu", ic("dots"), "Mehr", "pf-ib", "")}`;
+  }
+  const FERN = /<(?:img|source|video|input)\b[^>]*\b(?:src|srcset|poster)\s*=\s*["']?\s*(?:https?:)?\/\/|\bbackground\s*=\s*["']?\s*(?:https?:)?\/\/|url\(\s*["']?\s*(?:https?:)?\/\//i;
+  function lesen() {
+    const R = $("#pf-read"); if (!R) return; if (S.view === "schreiben" && S.comp) return rSchreiben(); const m = S.mail;
+    if (!m) { R.innerHTML = `<div class="pf-leer">${use("i-mail")}<b>Keine Mail geöffnet</b><span>Wähl links eine Mail aus.</span></div>`; return; }
+    const fern = m.html && FERN.test(m.html);
+    R.innerHTML = `<div class="pf-akt" id="pf-akt"></div><div class="pf-msg"><h3 class="pf-betr">${E(m.subject || "(ohne Betreff)")}</h3>
+      <div class="pf-kopf"><span class="pf-av" style="--k:${E(m.farbe)}" aria-hidden="true">${E(((m.from || "?").match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase())}</span><div><b>${E(m.from)}</b> <small>${E(m.addr)}</small><div class="pf-an">An ${E(leute(m.an) || m.konto_addr)}${m.cc.length ? `<br>Kopie an ${E(leute(m.cc))}` : ""}${m.bcc.length ? `<br>Blindkopie an ${E(leute(m.bcc))}` : ""}</div><div class="pf-an">${E(zeitLang(m.ts))} · ${E(m.konto_name)} · ${E(m.ordner)}</div>
+        ${m.prio !== "normal" || m.labels.length ? `<div class="pf-l3">${m.prio !== "normal" ? `<u>Priorität ${E(m.prio)}</u>` : ""}${m.labels.map(l => `<u>${E(l)}<button data-act="pf-labelx" data-l="${E(l)}" aria-label="Label ${E(l)} entfernen">×</button></u>`).join("")}</div>` : ""}</div></div>
+      <div class="pf-ki"><button class="small-btn" data-act="pf-sum" data-toast="aus">${use("i-think")}Zusammenfassen</button>${m.abmelden.web || m.abmelden.mail ? `<button class="small-btn" data-act="pf-abm">Newsletter abbestellen</button>` : ""}</div>
+      <div class="pf-sum" id="pf-sum"${S.sum ? "" : " hidden"}>${E(S.sum)}</div>
+      ${fern && !S.bilder ? `<div class="pf-hinw"><span>Bilder aus dem Netz sind aus, damit der Absender nicht sieht, wann du liest.</span><button class="small-btn go" data-act="pf-bilder">Bilder laden</button><button class="small-btn" data-act="pf-bildimmer">Immer bei diesem Absender</button></div>` : ""}
+      ${m.anhaenge.length ? `<div class="pf-anh">${m.anhaenge.map(a => `<div class="pf-a"><button data-act="pf-anh" data-nr="${a.nr}" title="${E(a.name)}">${use("i-clip")}<span><b>${E(a.name)}</b><small>${gross(a.groesse)}</small></span></button><button class="icon-btn" data-act="pf-anhs" data-nr="${a.nr}" aria-label="${E(a.name)} speichern" title="Speichern">${use("i-export")}</button></div>`).join("")}</div>` : ""}
+      ${m.html ? '<iframe class="pf-html" id="pf-html" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" title="Inhalt der Mail"></iframe>' : `<div class="pf-text">${text(m.text) || '<span class="hint">(kein Text)</span>'}</div>`}</div>`;
+    leiste(); R.querySelector(".pf-msg").scrollTop = 0; if (m.html) html(m);
+  }
+  const LINK = /(https?:\/\/[^\s<>"„“”]+[^\s<>"„“”.,;:!?)\]}'])|([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/g;
+  function text(t) {   // reiner Text: Links klickbar, Zitate leiser
+    return String(t || "").split("\n").map(z => { const c = z.replace(LINK, (w, u, a) => `\u0001${u ? "u" : "a"}${w}\u0002`); const h = E(c).replace(/\u0001([ua])([^\u0002]*)\u0002/g, (_, art, w) => `<a href="${art === "u" ? "" : "mailto:"}${w}" data-pfl="1" rel="noopener noreferrer">${w}</a>`); return /^\s*>/.test(z) ? `<span class="pf-zit">${h}</span>` : h; }).join("\n");
+  }
+  function html(m) {
+    const f = $("#pf-html"); if (!f) return;
+    const doc = new DOMParser().parseFromString(m.html, "text/html");   // wird nur gelesen, lädt und startet nichts
+    doc.querySelectorAll("script,meta,base,link,iframe,frame,frameset,object,embed,applet,portal,noscript,template").forEach(e => e.remove());
+    doc.querySelectorAll("*").forEach(e => { for (const a of [...e.attributes]) if (/^on/i.test(a.name) || a.name === "srcdoc" || a.name === "ping" || /^\s*(?:javascript|vbscript):/i.test(a.value.replace(/[\u0000-\u0020]+/g, ""))) e.removeAttribute(a.name); });
+    /* Bilder: nur eingebettete oder (nach Klick) https aus dem Internet, nie Adressen im Heimnetz oder dieses HUD */
+    const bildOk = u => { u = String(u || "").trim(); if (/^data:image\//i.test(u)) return u; if (!S.bilder) return ""; try { const x = new URL(u.replace(/^\/\//, "https://").replace(/^http:/i, "https:")); return x.protocol === "https:" && x.host !== location.host && /\.[a-z][a-z0-9-]+$/i.test(x.hostname) && !/\.(local|lan|home|internal|box|arpa|localhost)$/i.test(x.hostname) ? x.href : ""; } catch { return ""; } };
+    const cssOk = t => t.replace(/url\(\s*(["']?)([^"')]*)\1\s*\)/gi, (_, _q, u) => { const w = bildOk(u); return w ? `url("${w.replace(/["\\]/g, "")}")` : "none"; });
+    doc.querySelectorAll("[src], [srcset], [background], [poster]").forEach(e => { for (const a of ["src", "background"]) if (e.hasAttribute(a)) { const w = bildOk(e.getAttribute(a)); if (w) e.setAttribute(a, w); else e.removeAttribute(a); } e.removeAttribute("srcset"); e.removeAttribute("poster"); });
+    doc.querySelectorAll("[style]").forEach(e => { const t = e.getAttribute("style"); if (/url\(/i.test(t)) e.setAttribute("style", cssOk(t)); });
+    doc.querySelectorAll("style").forEach(e => { e.textContent = cssOk(e.textContent); });
+    const csp = `default-src 'none'; style-src 'unsafe-inline'; img-src data:${S.bilder ? " https:" : ""}; font-src data:; form-action 'none'`;
+    const bst = [...doc.head.querySelectorAll("style")].map(s => s.outerHTML).join(""), attr = ["style", "bgcolor", "dir", "class"].map(a => doc.body.getAttribute(a) ? ` ${a}="${E(doc.body.getAttribute(a))}"` : "").join("");
+    f.addEventListener("load", () => {
+      const d = f.contentDocument; if (!d || !d.body) return;
+      const mass = () => { d.body.style.zoom = ""; const w = d.documentElement.scrollWidth, c = f.clientWidth; if (c && w > c + 4) d.body.style.zoom = Math.max(.45, c / w); f.style.height = Math.max(60, Math.ceil(d.body.getBoundingClientRect().height * 1 + 24)) + "px"; };
+      mass(); d.querySelectorAll("img").forEach(i => i.addEventListener("load", mass)); setTimeout(mass, 400); f._mass = mass;
+      d.addEventListener("click", e => { const a = e.target.closest && e.target.closest("a[href], area[href]"); if (a) { e.preventDefault(); link(a.getAttribute("href"), a.textContent); } });
+    }, { once: true });
+    f.srcdoc = `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><base target="_blank" href="https://mail.invalid/"><style>html{background:#fff;color:#1a1a1a;overflow-x:auto;overflow-y:hidden}body{margin:12px;font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif;overflow-wrap:break-word}img{max-width:100%;height:auto}blockquote{margin:0 0 0 8px;padding-left:10px;border-left:3px solid #ccd}pre{white-space:pre-wrap}</style>${bst}</head><body${attr}>${doc.body.innerHTML}</body></html>`;
+  }
+  async function link(h, t) {
+    h = String(h || "").trim();
+    if (/^mailto:/i.test(h)) { let u; try { u = new URL(h); } catch { return; } return schreiben({ an: decodeURIComponent(u.pathname), betreff: u.searchParams.get("subject") || "", text: u.searchParams.get("body") || "", konto: S.mail && S.mail.konto, von: S.mail && S.mail.an_mich }); }
+    if (/^tel:/i.test(h)) { location.href = h; return; }
+    if (h.startsWith("//")) h = "https:" + h; if (!/^https?:\/\//i.test(h)) return;
+    let host; try { host = new URL(h).hostname; } catch { return; }
+    const zeigt = (String(t || "").trim().match(/^(?:https?:\/\/)?((?:[\w-]+\.)+[a-z]{2,})(?:[/?#]\S*)?$/i) || [])[1], kern = s => s.toLowerCase().replace(/^www\./, "");
+    if (zeigt && kern(zeigt) !== kern(host) && !kern(host).endsWith("." + kern(zeigt)) && !await jConfirm(`Vorsicht: Im Text steht ${zeigt}, der Link führt aber zu ${host}. Trotzdem öffnen?`, { ok: "Öffnen", danger: true })) return;
+    try { if (window.JarvisApp && JarvisApp.openExternal) return JarvisApp.openExternal(h); } catch {}
+    window.open(h, "_blank", "noopener,noreferrer");
+  }
+  function mehrMenu() {
+    const m = S.mail; if (!m) return; const p = (d, i, t) => punkt("pf-m", i, t, `data-do="${d}"`);
+    pop(p("ungelesen", use("i-mail"), "Als ungelesen markieren") + (artHier() === "junk" ? p("posteingang", ic("inbox"), "Kein Spam, in den Posteingang") : p("spam", ic("junk"), "Als Spam ablegen")) + (artHier() !== "inbox" && artHier() !== "junk" ? p("posteingang", ic("inbox"), "In den Posteingang") : "") +
+      punkt("pf-label", use("i-plus"), "Label hinzufügen…") + punkt("pf-prio", use("i-warn"), "Priorität setzen…") + punkt("pf-regel", use("i-bolt"), "Regel für diesen Absender…") + punkt("pf-suchabs", use("i-search"), "Alle Mails dieses Absenders") +
+      punkt("pf-eml", use("i-export"), "Mail als Datei speichern (.eml)") + punkt("pf-kopf", use("i-att-files"), "Text kopieren"), "Mehr");
+  }
+  async function alt(aktion, zielw) {   // vorhandene Funktionen: Label und Priorität
+    const m = S.mail; pop(null); if (!m) return;
+    try { const j = await (await jpost("/j/mail/aktion", { konto: m.konto, uid: m.uid, ordner: m.raw, message_id: m.message_id, aktion, ziel: zielw })).json(); if (!j.ok) throw new Error(j.msg || "Fehler"); gut(j.msg); const x = zurAuswahl(S.cur) || m; const n = await get("mail", { konto: m.konto, uid: m.uid, ordner: m.raw, v: m.v, message_id: m.message_id }); Object.assign(S.mail, n); Object.assign(x, { prio: n.prio, labels: n.labels }); lesen(); malen(); } catch (e) { schlecht(e); }
+  }
+  async function regel() {
+    const m = S.mail; await ordner(m.konto); const os = (S.ord[m.konto] || []).filter(o => !["inbox", "drafts", "sent"].includes(o.art));
+    pop(`<p class="hint">Gilt ab jetzt für neue Mails von ${E(m.addr)}.</p>` + os.map(o => punkt("pf-regelz", ic(IC[o.art] ? o.art : "folder"), "Immer nach „" + E(o.kurz) + "“", `data-z="${E(o.art === "archive" ? "archiv" : o.name)}"`)).join("") + punkt("pf-regelp", use("i-warn"), "Immer wichtig", 'data-p="hoch"') + punkt("pf-regelp", use("i-down"), "Immer unwichtig", 'data-p="niedrig"') + punkt("pf-regela", use("i-x"), "Regeln für diesen Absender ausschalten"), "Regel");
+  }
+  async function regelTun(b) { const m = S.mail; pop(null); try { gut((await post("regel", { absender: m.addr, ...b })).msg); } catch (e) { schlecht(e); } }
+
+  /* ---------- Anhänge ---------- */
+  const anhUrl = (m, nr, inl) => "/j/postfach/anhang?" + new URLSearchParams({ konto: m.konto, uid: m.uid, ordner: m.raw, v: m.v, message_id: m.message_id, nr, ...(inl ? { inline: 1 } : {}) });
+  async function holen(nr, inl) { const r = await fetch(anhUrl(S.mail, nr, inl), { cache: "no-store" }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Anhang ließ sich nicht laden"); return r.blob(); }
+  const b64 = blob => new Promise((r, j) => { const f = new FileReader(); f.onload = () => r(String(f.result).split(",")[1] || ""); f.onerror = () => j(new Error("Datei ließ sich nicht lesen")); f.readAsDataURL(blob); });
+  async function speichern(nr, name, typ) {
+    try {
+      const bl = await holen(nr);
+      if (window.JarvisApp) {
+        if (!(JarvisApp.api && JarvisApp.api() >= 27 && JarvisApp.saveFile)) return toast("Zum Speichern von Anhängen bitte zuerst die Jarvis-App aktualisieren.", "warn");
+        const w = JarvisApp.saveFile(name, typ || "application/octet-stream", await b64(bl)); if (/^Fehler/.test(w)) throw new Error(w); return gut("Gespeichert: " + w);
+      }
+      const a = document.createElement("a"); a.href = URL.createObjectURL(bl); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 8000); gut("Gespeichert: " + name);
+    } catch (e) { schlecht(e); }
+  }
+  async function zeigen(nr) {
+    const a = S.mail.anhaenge.find(x => x.nr === nr); if (!a) return;
+    const bild = /^image\/(png|jpeg|gif|webp)$/.test(a.typ), pdf = a.typ === "application/pdf" && !window.JarvisApp && !document.body.classList.contains("mobile");
+    if (!bild && !pdf) return speichern(nr, a.name, a.typ);
+    try {
+      const u = URL.createObjectURL(await holen(nr, true));
+      pop(`<div class="pf-vor">${bild ? `<img src="${u}" alt="${E(a.name)}">` : `<iframe src="${u}" title="${E(a.name)}"></iframe>`}</div><button class="small-btn go" data-act="pf-anhs" data-nr="${nr}">${use("i-export")}Speichern</button>`, a.name); $("#pf-pop").classList.add("gross");
+      setTimeout(() => URL.revokeObjectURL(u), 600000);
+    } catch (e) { schlecht(e); }
+  }
+
+  /* ---------- Schreiben ---------- */
+  const merke = () => { const c = S.comp; if (!c) return LS.set("angefangen", null); const { anh, ...r } = c; LS.set("angefangen", { ...r, text: String(r.text || "").slice(0, 200000) }); };
+  const signatur = k => { const s = ((konto(k) || {}).signature || "").trim(); return s ? "\n\n-- \n" + s : ""; };
+  const re = (s, vor, rx) => rx.test(s || "") ? s : vor + (s || "");
+  async function schreiben(o) {
+    if (S.comp && (S.comp.text || "").trim() !== (S.comp.start || "").trim() && !await jConfirm("Du hast noch eine angefangene Mail. Verwerfen und neu beginnen?", { ok: "Verwerfen", danger: true })) { view("schreiben"); lesen(); info(); return; }
+    const k = konto(o.konto) || konto(S.konto) || S.konten.find(x => x.default) || S.konten[0]; if (!k) return;
+    const sig = signatur(k.id), text = (o.text || "") + sig + (o.zitat || "");
+    S.comp = { konto: k.id, von: o.von && [k.address, ...k.aliases].includes(o.von) ? o.von : k.address, an: o.an || "", cc: o.cc || "", bcc: o.bcc || "", betreff: o.betreff || "", text: o.roh ?? text, sig: o.roh != null ? "" : sig, anh: [], alt: o.alt || [], alt_von: o.alt_von || null, original: o.original || null, eml: !!o.eml, in_reply_to: o.in_reply_to || "", references: o.references || "", entwurf: o.entwurf || null, ki: !!o.ki, titel: o.titel || "Neue Mail", bezug: o.bezug || null };
+    S.comp.start = S.comp.text; view("schreiben"); lesen(); info(); merke();
+    const f = o.an ? $("#pf-c-text") : $("#pf-c-an"); if (f && breit()) { f.focus(); if (o.an) f.setSelectionRange(0, 0); }
+  }
+  function antwort(alle) {
+    const m = S.mail; if (!m) return; const meine = new Set(m.identitaeten.map(x => x.toLowerCase())), selbst = meine.has(m.addr);
+    const an_ = selbst ? m.an : m.antwort_an, weg = new Set([...an_.map(p => p.addr.toLowerCase()), ...meine]);
+    const cc = alle ? [...(selbst ? [] : m.an), ...m.cc].filter(p => { const a = p.addr.toLowerCase(); if (weg.has(a)) return false; weg.add(a); return true; }) : [];
+    schreiben({ konto: m.konto, von: selbst ? m.addr : m.an_mich, an: feld(an_), cc: feld(cc), betreff: re(m.subject, "Re: ", /^(re|aw)\s*:/i), in_reply_to: m.message_id, references: m.references, original: { konto: m.konto, raw: m.raw }, bezug: { konto: m.konto, raw: m.raw, uid: m.uid }, titel: alle ? "Allen antworten" : "Antwort", ki: true,
+      zitat: `\n\nAm ${new Date(m.ts * 1000).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })} schrieb ${m.from} <${m.addr}>:\n` + m.text.slice(0, 60000).split("\n").map(z => ">" + (z[0] === ">" ? "" : " ") + z).join("\n") });
+  }
+  function weiter() {
+    const m = S.mail; if (!m) return;
+    schreiben({ konto: m.konto, von: m.an_mich, betreff: re(m.subject, "WG: ", /^(wg|fwd?)\s*:/i), titel: "Weiterleiten", alt: m.anhaenge, alt_von: ref(m), eml: !!m.html,
+      zitat: `\n\n---------- Weitergeleitete Nachricht ----------\nVon: ${m.from} <${m.addr}>\nDatum: ${zeitLang(m.ts)}\nBetreff: ${m.subject}\nAn: ${leute(m.an)}\n\n${m.text}` });
+  }
+  function bearbeiten() {
+    const m = S.mail; if (!m) return;
+    schreiben({ konto: m.konto, von: m.addr, an: feld(m.an), cc: feld(m.cc), bcc: feld(m.bcc), betreff: m.subject, roh: m.text, alt: m.anhaenge, alt_von: ref(m), entwurf: ref(m), in_reply_to: m.in_reply_to, references: m.references.replace(m.in_reply_to, "").trim(), titel: "Entwurf" });
+  }
+  function rSchreiben() {
+    const R = $("#pf-read"), c = S.comp; if (!R || !c) return; const mehr = c.cc || c.bcc || c.offen;
+    const z = (id, n, v, ph = "") => `<div class="pf-f"><label for="pf-c-${id}">${n}</label><input type="text" id="pf-c-${id}" data-c="${id}" value="${E(v)}" placeholder="${ph}" autocomplete="off" ${id === "betreff" ? "" : 'inputmode="email" autocapitalize="off" spellcheck="false"'}></div>`;
+    R.innerHTML = `<div class="pf-akt"><button class="small-btn pf-zurb" data-act="pf-czur" aria-label="Zurück, Mail bleibt offen" title="Zurück, Mail bleibt offen">${ic("back")}</button><b class="pf-ct">${E(c.titel)}</b><span class="pf-sp"></span><button class="small-btn go" data-act="pf-senden" data-toast="aus">${use("i-send")}<span>Senden</span></button></div>
+      <div class="pf-msg pf-comp"><div class="pf-f"><label for="pf-c-von">Von</label><select id="pf-c-von">${S.konten.flatMap(k => [k.address, ...k.aliases].map(a => `<option value="${E(k.id + "|" + a)}"${k.id === c.konto && a === c.von ? " selected" : ""}>${E(a)}${k.name !== k.address ? ` (${E(k.name)})` : ""}</option>`)).join("")}</select></div>
+        ${z("an", "An", c.an, "name@beispiel.de, mehrere mit Komma")}${mehr ? z("cc", "Kopie", c.cc) + z("bcc", "Blindkopie", c.bcc) : '<button class="small-btn pf-ccb" data-act="pf-cc">Kopie / Blindkopie</button>'}${z("betreff", "Betreff", c.betreff)}
+        <div class="pf-jv"><button class="small-btn" data-act="pf-ki" aria-expanded="${!!c.kioffen}">${use("i-think")}Jarvis formuliert</button>${c.kioffen ? `<textarea id="pf-c-ki" rows="2" placeholder="Stichworte genügen, z. B. Danke, Donnerstag passt mir">${E(c.stich || "")}</textarea><button class="small-btn go" data-act="pf-kitun" data-toast="aus">Text schreiben</button>` : ""}</div>
+        <textarea class="pf-ctext" id="pf-c-text" data-c="text" aria-label="Text der Mail" placeholder="Schreib deine Mail…">${E(c.text)}</textarea>
+        <div class="pf-anh" id="pf-c-anh"></div>
+        <div class="pf-cb"><button class="small-btn" data-act="pf-datei">${use("i-clip")}Anhang</button><button class="small-btn" data-act="pf-entw" data-toast="aus">Als Entwurf speichern</button><button class="small-btn" data-act="pf-verw">Verwerfen</button><input type="file" id="pf-c-file" multiple hidden></div></div>`;
+    chips();
+  }
+  function chips() {
+    const B = $("#pf-c-anh"), c = S.comp; if (!B || !c) return;
+    const ch = (n, g, a) => `<div class="pf-a"><span class="pf-an1">${use("i-clip")}<span><b>${E(n)}</b><small>${g}</small></span></span><button class="icon-btn" ${a} aria-label="${E(n)} entfernen" title="Entfernen">${use("i-x")}</button></div>`;
+    B.innerHTML = (c.eml ? ch("Originalmail.eml", "die ganze Mail mit Bildern", 'data-act="pf-ax" data-w="eml"') : "") + c.alt.map((a, i) => ch(a.name, gross(a.groesse), `data-act="pf-ax" data-w="alt" data-i="${i}"`)).join("") + c.anh.map((a, i) => ch(a.name, gross(a.groesse), `data-act="pf-ax" data-w="neu" data-i="${i}"`)).join("");
+  }
+  async function dateien(fl) {
+    const c = S.comp; if (!c) return;
+    for (const f of fl) {
+      if ([...c.alt, ...c.anh].reduce((n, a) => n + a.groesse, 0) + f.size > 25 * 1048576) { toast(`„${f.name}“ passt nicht mehr: zusammen höchstens 25 MB.`, "warn"); continue; }
+      try { c.anh.push({ name: f.name, typ: f.type, groesse: f.size, daten: await b64(f) }); } catch (e) { schlecht(e); }
+    }
+    chips();
+  }
+  const paket = () => { const c = S.comp; return { konto: c.konto, von: c.von, an: c.an, cc: c.cc, bcc: c.bcc, betreff: c.betreff, text: c.text, in_reply_to: c.in_reply_to, references: c.references, original: c.original, entwurf: c.entwurf,
+    anhaenge: c.anh.map(({ name, typ, daten }) => ({ name, typ, daten })), anhaenge_von: c.alt_von && (c.alt.length || c.eml) ? { ...c.alt_von, nrs: c.alt.map(a => a.nr), original: c.eml } : null }; };
+  function fertig() { const k = S.comp.konto; S.comp = null; merke(); view(S.mail && breit() ? "mail" : "liste"); if (S.mail && artHier() === "drafts") { S.mail = null; S.cur = ""; } lesen(); liste({ still: true }); nachher([k]); }
+  async function senden(b) {
+    const c = S.comp; if (!c || S.sendet) return;
+    if (!(c.an + c.cc + c.bcc).trim()) { toast("Bitte einen Empfänger eintragen.", "warn"); $("#pf-c-an").focus(); return; }
+    if (!c.betreff.trim() && !await jConfirm("Die Mail hat keinen Betreff. Trotzdem senden?", { ok: "Senden" })) return;
+    if (/\b(anhang|anhänge|angehängt|im anhang|anbei)\b/i.test(c.text.split(/\n(?:-- \n|Am .+ schrieb |-{5,})/)[0]) && !c.anh.length && !c.alt.length && !c.eml && !await jConfirm("Du schreibst von einem Anhang, es ist aber keiner dabei. Trotzdem senden?", { ok: "Trotzdem senden" })) return;
+    S.sendet = true; b.disabled = true; const t = b.innerHTML; b.textContent = "Sende…";
+    try { const j = await post("senden", paket()); SFX.play("confirm"); gut(j.msg); fertig(); } catch (e) { schlecht(e); b.disabled = false; b.innerHTML = t; } finally { S.sendet = false; }
+  }
+  async function kiText(b) {
+    const c = S.comp; c.stich = $("#pf-c-ki").value.trim(); if (!c.stich) return toast("Gib ein paar Stichworte ein.", "warn");
+    b.disabled = true; const t = b.textContent; b.textContent = "Jarvis schreibt…";
+    try {
+      const r = c.bezug ? await jpost("/j/mail/draft", { uid: c.bezug.uid, konto: c.bezug.konto, ordner: c.bezug.raw, instruction: c.stich }) : await jpost("/j/mail/compose", { instruction: c.stich, to: c.an, von: c.von });
+      const j = await r.json(); if (!r.ok || !j.body) throw new Error(j.detail || "Die KI hat keinen Text geliefert.");
+      const i = c.sig && c.text.includes(c.sig) ? c.text.indexOf(c.sig) : c.text.search(/\n\nAm .+ schrieb /); c.text = j.body.trim() + (i >= 0 ? c.text.slice(i) : ""); if (!c.bezug && j.subject && !c.betreff) c.betreff = j.subject;
+      c.kioffen = false; merke(); rSchreiben(); toast("Entwurf fertig. Bitte prüfen.", "info");
+    } catch (e) { schlecht(e); b.disabled = false; b.textContent = t; }
+  }
+  /* Vorschläge beim Tippen in An/Kopie/Blindkopie */
+  let sugT = 0;
+  function vorschlag(el) {
+    clearTimeout(sugT); const w = el.value.split(/[,;]/).pop().trim(); const altB = $("#pf-sug"); if (altB) altB.remove(); if (w.length < 2) return;
+    sugT = setTimeout(async () => { try { const j = await get("kontakte", { q: w }); if (!el.isConnected || document.activeElement !== el || !j.list.length) return; const b = document.createElement("div"); b.id = "pf-sug"; b.innerHTML = j.list.map(p => `<button type="button" data-act="pf-sug" data-v="${E(feld([p]))}"><b>${E(p.name || p.addr)}</b>${p.name ? `<small>${E(p.addr)}</small>` : ""}</button>`).join(""); if ($("#pf-sug")) $("#pf-sug").remove(); el.parentElement.appendChild(b); } catch {} }, 180);
+  }
+
+  /* ---------- Bedienung ---------- */
+  function waehle(k, o) { S.konto = k; S.ordner = o; S.q = ""; S.filt = "alle"; S.ueberall = false; S.sel.clear(); if (S.view !== "schreiben") { S.mail = null; S.cur = ""; } if (!breit() || S.view !== "schreiben") view("liste"); if (k !== "alle") S.offen.add(k); nav(); tools(); lesen(); liste(); if (k !== "alle" && !S.ord[k]) ordner(k); }
+  async function act(a, b) {
+    const it = b.closest(".pf-it"), x = it && zurAuswahl(it.dataset.key), m = S.mail, dd = b.dataset;
+    switch (a) {
+      case "pf-close": return open(false);
+      case "pf-reload": await konten(); if (S.konto !== "alle") ordner(S.konto, true); nav(); return liste({ still: !!S.list.length });
+      case "pf-neu": return schreiben({});
+      case "pf-weiter": view("schreiben"); lesen(); return info();
+      case "pf-ordner": return view(S.view === "ordner" ? "liste" : "ordner");
+      case "pf-konto": if (S.offen.has(dd.k)) S.offen.delete(dd.k); else { S.offen.add(dd.k); if (!S.ord[dd.k] || S.prob[dd.k]) ordner(dd.k); } return nav();
+      case "pf-ord": return waehle(dd.k, dd.o);
+      case "pf-omenu": return ordMenu(dd.k, dd.o);
+      case "pf-oneu": return void await ordNeu(dd.k, dd.o);
+      case "pf-otun": return ordTun(dd.k, dd.o, dd.do);
+      case "pf-filt": S.filt = dd.f; return liste();
+      case "pf-ueberall": S.ueberall = !S.ueberall; nav(); return liste();
+      case "pf-mehr": b.disabled = true; b.textContent = "Lade…"; return liste({ weiter: true });
+      case "pf-mail": if (!x) return; if (S.sel.size && !breit()) return act("pf-sel", b); if (S.view === "schreiben") { info(); } return oeffnen(x);
+      case "pf-sel": if (!x) return; { const k = key(x); if (S.sel.has(k)) S.sel.delete(k); else S.sel.add(k); } return malen();
+      case "pf-selx": S.sel.clear(); return malen();
+      case "pf-selalle": S.list.forEach(y => S.sel.add(key(y))); return malen();
+      case "pf-stern": return x && tun(x.flagged ? "entmarkieren" : "markieren", [x]);
+      case "pf-viele": { const xs = S.list.filter(y => S.sel.has(key(y))); if (dd.do === "verschieben") return wohin(xs); if (await tun(dd.do, xs)) { S.sel.clear(); malen(); } return; }
+      case "pf-m": { pop(null); const y = m && (zurAuswahl(S.cur) || m); if (!y) return; if (dd.do === "verschieben") return wohin([y]); const ok = await tun(dd.do, [y]); if (ok && dd.do === "ungelesen") { S.mail = null; S.cur = ""; view("liste"); lesen(); malen(); } return; }
+      case "pf-ziel": return ziel(dd.k, dd.o);
+      case "pf-zielk": { b.disabled = true; await ordner(dd.k); return wohin(S.ziel); }
+      case "pf-zielneu": { const xs = S.ziel, r = await ordNeu(dd.k); if (r) { S.ziel = xs; ziel(dd.k, r); } return; }
+      case "pf-undo": return undo();
+      case "pf-popx": return pop(null);
+      case "pf-zur": view("liste"); S.mlauf++; if (!breit()) { S.mail = null; S.cur = ""; malen(); } return;
+      case "pf-antw": return antwort(false);
+      case "pf-antwa": return antwort(true);
+      case "pf-wl": return weiter();
+      case "pf-bearb": return bearbeiten();
+      case "pf-menu": return mehrMenu();
+      case "pf-bilder": S.bilder = true; return lesen();
+      case "pf-bildimmer": LS.set("bilder", [...new Set([...LS.get("bilder", []), m.addr])].slice(-300)); S.bilder = true; return lesen();
+      case "pf-anh": return zeigen(+dd.nr);
+      case "pf-anhs": { const an1 = m.anhaenge.find(y => y.nr === +dd.nr); return an1 && speichern(an1.nr, an1.name, an1.typ); }
+      case "pf-eml": pop(null); return speichern(-1, (m.subject || "Mail").replace(/[^\p{L}\p{N} .,()-]+/gu, "_").slice(0, 80) + ".eml", "message/rfc822");
+      case "pf-kopf": pop(null); try { await navigator.clipboard.writeText(m.text); gut("Text kopiert."); } catch { toast("Kopieren ist hier nicht erlaubt.", "warn"); } return;
+      case "pf-suchabs": pop(null); S.q = "von:" + m.addr; S.ueberall = true; S.filt = "alle"; view("liste"); tools(); nav(); return liste();
+      case "pf-sum": { const B = $("#pf-sum"); B.hidden = false; B.textContent = "Jarvis liest…"; try { const j = await (await fetch(`/j/mail/${m.uid}?` + new URLSearchParams({ summary: 1, konto: m.konto, ordner: m.raw }), { cache: "no-store" })).json(); if (S.mail !== m) return; S.sum = j.summary || "Gerade ist keine KI erreichbar."; B.textContent = S.sum; if (settings.voice && j.summary) speak(j.summary); } catch { B.textContent = "Server nicht erreichbar."; } return; }
+      case "pf-abm": if (m.abmelden.web) { const h = new URL(m.abmelden.web).hostname; if (await jConfirm(`Zum Abbestellen öffnet sich die Seite ${h}. Nur machen, wenn du den Newsletter wirklich bestellt hast.`, { ok: "Öffnen" })) link(m.abmelden.web, ""); return; } return schreiben({ konto: m.konto, von: m.an_mich, an: m.abmelden.mail.an, betreff: m.abmelden.mail.betreff, roh: m.abmelden.mail.text, titel: "Abbestellen" });
+      case "pf-label": { pop(null); const l = await jPrompt("Label hinzufügen:", "", { ok: "Hinzufügen" }); return l && l.trim() && alt("label", l.trim()); }
+      case "pf-labelx": return alt("label_weg", dd.l);
+      case "pf-prio": return pop(["hoch", "normal", "niedrig"].map(p => punkt("pf-priow", p === m.prio ? ic("check") : ic("star"), p[0].toUpperCase() + p.slice(1), `data-p="${p}"`)).join(""), "Priorität");
+      case "pf-priow": return alt("prioritaet", dd.p);
+      case "pf-regel": return regel();
+      case "pf-regelz": return regelTun({ aktion: "neu", ziel: dd.z });
+      case "pf-regelp": return regelTun({ aktion: "neu", prioritaet: dd.p });
+      case "pf-regela": return regelTun({ aktion: "aus" });
+      case "pf-czur": view(S.mail && breit() ? "mail" : "liste"); lesen(); return info();
+      case "pf-cc": S.comp.offen = true; return rSchreiben();
+      case "pf-datei": return $("#pf-c-file").click();
+      case "pf-ax": { const c = S.comp; if (dd.w === "eml") c.eml = false; else (dd.w === "alt" ? c.alt : c.anh).splice(+dd.i, 1); return chips(); }
+      case "pf-ki": S.comp.kioffen = !S.comp.kioffen; rSchreiben(); return S.comp.kioffen && $("#pf-c-ki").focus();
+      case "pf-kitun": return kiText(b);
+      case "pf-senden": return senden(b);
+      case "pf-entw": b.disabled = true; try { gut((await post("entwurf", paket())).msg); fertig(); } catch (e) { schlecht(e); b.disabled = false; } return;
+      case "pf-verw": if (S.comp.text !== S.comp.start || S.comp.anh.length) if (!await jConfirm("Diese Mail verwerfen?", { ok: "Verwerfen", danger: true })) return; S.comp = null; merke(); view(S.mail && breit() ? "mail" : "liste"); lesen(); return info();
+      case "pf-sug": { const el = b.closest(".pf-f").querySelector("input"), t = el.value.split(/([,;])/); t.pop(); el.value = t.join("").replace(/;/g, ",").replace(/,\s*$/, ", ") + dd.v + ", "; S.comp[el.dataset.c] = el.value; $("#pf-sug").remove(); el.focus(); return merke(); }
+    }
+  }
+  /** Zurück-Taste am Handy: erst Menü zu, dann eine Ebene hoch. false = Fenster schließen. */
+  function raus() {
+    if ($("#pf-pop")) { pop(null); return true; }
+    if (S.sel.size) { S.sel.clear(); malen(); return true; }
+    if (breit() || S.view === "liste") return false;
+    act(S.view === "schreiben" ? "pf-czur" : "pf-zur", D()); return true;
+  }
+  document.addEventListener("click", e => {
+    const l = e.target.closest("#pf-dlg a[data-pfl]"); if (l) { e.preventDefault(); link(l.getAttribute("href"), l.textContent); return; }
+    const b = e.target.closest("[data-act^='pf-']"); if (b && b.closest("#pf-dlg, #pf-bg")) { e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    if ($("#pf-sug") && !e.target.closest("#pf-sug")) $("#pf-sug").remove();
+    const o = e.target.closest('[data-act="pf-open-win"], [data-mact="postfach"]'); if (o) { e.preventDefault(); open(true, o.dataset.konto !== undefined ? { konto: o.dataset.konto } : {}); }
+  });
+  document.addEventListener("submit", e => { if (e.target.id !== "pf-such") return; e.preventDefault(); S.q = $("#pf-q").value.trim(); if (!S.q) S.ueberall = false; $("#pf-q").blur(); nav(); liste(); });
+  document.addEventListener("search", e => { if (e.target.id === "pf-q" && !e.target.value && S.q) { S.q = ""; S.ueberall = false; nav(); liste(); } }, true);
+  document.addEventListener("input", e => {
+    const t = e.target; if (!t.closest("#pf-dlg")) return;
+    if (t.id === "pf-zf") { const w = t.value.toLowerCase(); D().querySelectorAll(".pf-ziel .pf-mp").forEach(p => { p.hidden = !!w && !p.textContent.toLowerCase().includes(w); }); return; }
+    if (S.comp && t.id === "pf-c-ki") { S.comp.stich = t.value; return; }
+    if (S.comp && t.dataset.c) { S.comp[t.dataset.c] = t.value; if (["an", "cc", "bcc"].includes(t.dataset.c)) vorschlag(t); clearTimeout(S.mT); S.mT = setTimeout(merke, 400); }
+  });
+  document.addEventListener("change", e => {
+    if (e.target.id === "pf-c-file") { dateien([...e.target.files]); e.target.value = ""; }
+    if (e.target.id === "pf-c-von" && S.comp) { const c = S.comp, rein = c.text === c.start, i = e.target.value.indexOf("|"), k = e.target.value.slice(0, i), neu = signatur(k); if (c.sig && c.text.includes(c.sig)) c.text = c.text.replace(c.sig, () => neu); else if (!c.sig && neu && c.text === c.start) c.text += neu; c.sig = neu; c.konto = k; c.von = e.target.value.slice(i + 1); if (rein) c.start = c.text; $("#pf-c-text").value = c.text; merke(); }
+  });
+  ["dragover", "drop"].forEach(ev => document.addEventListener(ev, e => { if (!S.comp || !e.target.closest || !e.target.closest("#pf-dlg .pf-comp") || ![...(e.dataTransfer || {}).types || []].includes("Files")) return; e.preventDefault(); e.stopPropagation(); if (ev === "drop") dateien([...e.dataTransfer.files]); }, true));
+  document.addEventListener("keydown", e => {
+    if (!an() || e.ctrlKey || e.altKey || e.metaKey) return; const feldA = /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "");
+    if (e.key === "Escape") { if ($("#pf-sug")) return $("#pf-sug").remove(); if (feldA && !$("#pf-pop")) return document.activeElement.blur(); if (raus()) { e.stopPropagation(); return; } return open(false); }
+    if (feldA || $("#pf-pop") || S.view === "schreiben" || !D().contains(document.activeElement) && document.activeElement !== document.body) return;
+    const i = S.list.findIndex(x => key(x) === S.cur);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { const x = S.list[Math.max(0, Math.min(S.list.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]; if (x && breit()) { e.preventDefault(); oeffnen(x); const el = D().querySelector(".pf-it.on"); if (el) el.scrollIntoView({ block: "nearest" }); } }
+    if (e.key === "Delete") { const xs = S.sel.size ? S.list.filter(x => S.sel.has(key(x))) : i >= 0 ? [S.list[i]] : []; if (xs.length) { e.preventDefault(); tun(["trash", "junk", "drafts"].includes(artHier()) && !S.ueberall ? "endgueltig" : "papierkorb", xs); } }
+  });
+  setInterval(() => { if (!an() || document.hidden || S.laedt || S.sel.size || S.seite || !(S.konten || []).length) return; zaehler(); if (!S.q) liste({ still: true }); }, 60000);
+  return { open, raus, voice(c) { open(true, c || {}); }, S };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "maildesign"), 0, { id: "postfach", n: "Postfach", i: "i-mail", g: "tools", m: "postfach" });
+{ const st = document.createElement("style"); st.textContent = `
+  #pf-dlg { width: min(1400px, 98vw); height: 92vh; }
+  #pf-dlg > .dlg-body { padding: 0 !important; overflow: hidden !important; flex: 1 1 auto; min-height: 0; display: flex; scrollbar-gutter: auto !important; }
+  #pf-dlg .pf { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: 236px minmax(280px, 380px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); container-type: inline-size; }
+  #pf-dlg .i { width: 17px; height: 17px; flex: none; }
+  #pf-dlg .small-btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; } #pf-dlg .small-btn .i { width: 15px; height: 15px; }
+  #pf-dlg :is(.pf-nav, .pf-list, .pf-msg, .pf-pop-b) { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+  #pf-dlg .pf-ib { padding: 6px 8px; justify-content: center; } #pf-dlg .pf-ib .i { width: 17px; height: 17px; } #pf-dlg .pf-ib.on { color: var(--warn); }
+  #pf-dlg .pf-sp { flex: 1 1 0; }
+  #pf-dlg .pf-nav { overflow-y: auto; padding: 12px 10px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  #pf-dlg .pf-neu { justify-content: center; padding: 9px; flex: none; margin-bottom: 4px; }
+  #pf-dlg .pf-kt { display: flex; flex-direction: column; flex: none; min-width: 0; }
+  #pf-dlg .pf-kh { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 6px; background: none; border: 0; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; border-radius: 8px; min-width: 0; }
+  #pf-dlg .pf-kh.st { cursor: default; color: var(--muted); font-size: 12px; } #pf-dlg button.pf-kh:hover { background: rgba(var(--acc-rgb), .07); }
+  #pf-dlg .pf-kh > i, #pf-dlg .pf-zk > i { width: 9px; height: 9px; border-radius: 50%; flex: none; } #pf-dlg .pf-kh > span { flex: 1; min-width: 0; } #pf-dlg .pf-kh span b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #pf-dlg .pf-kh small { display: block; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #pf-dlg .pf-kh .i { width: 14px; color: var(--muted); }
+  #pf-dlg .pf-kh em { color: var(--bad); font-style: normal; font-weight: 700; } #pf-dlg .pf-n { color: var(--accent); font-size: 12px; }
+  #pf-dlg .pf-ord { display: flex; align-items: center; border-radius: 8px; padding-left: calc(var(--t) * 14px); min-width: 0; }
+  #pf-dlg .pf-ord > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 7px 8px; background: none; border: 0; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+  #pf-dlg .pf-ord span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #pf-dlg .pf-ord b { color: var(--accent); font-size: 12px; } #pf-dlg .pf-ord .i { color: var(--muted); }
+  #pf-dlg .pf-ord:hover { background: rgba(var(--acc-rgb), .07); } #pf-dlg .pf-ord.on { background: var(--accent-dim); } #pf-dlg .pf-ord.on .i { color: var(--accent); }
+  #pf-dlg .pf-om { background: none; border: 0; color: var(--muted); padding: 6px; cursor: pointer; opacity: 0; border-radius: 6px; } #pf-dlg .pf-ord:hover .pf-om, #pf-dlg .pf-om:focus-visible { opacity: 1; }
+  #pf-dlg .pf-plus { display: flex; align-items: center; gap: 9px; background: none; border: 0; color: var(--muted); font: inherit; font-size: 12.5px; padding: 7px 8px; cursor: pointer; text-align: left; border-radius: 8px; flex: none; } #pf-dlg .pf-plus:hover { color: var(--text); } #pf-dlg .pf-plus .i { width: 15px; }
+  #pf-dlg .pf-bad { color: var(--bad); font-size: 12px; padding: 4px 8px 8px; overflow-wrap: anywhere; } #pf-dlg .pf-lad { padding: 4px 8px; font-size: 12px; overflow-wrap: anywhere; }
+  #pf-dlg .pf-mid { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--line); }
+  #pf-dlg .pf-tools { padding: 10px 12px 8px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--line); flex: none; }
+  #pf-dlg .pf-t1 { display: flex; align-items: center; gap: 8px; } #pf-dlg .pf-omb, #pf-dlg .pf-neu2 { display: none; }
+  #pf-dlg .pf-titel { flex: 1; min-width: 0; } #pf-dlg .pf-titel b { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #pf-dlg .pf-titel small { color: var(--muted); font-size: 12px; }
+  #pf-dlg .pf-such { position: relative; margin: 0; } #pf-dlg .pf-such .i { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); width: 15px; pointer-events: none; } #pf-dlg .pf-such input { width: 100%; padding: 8px 10px 8px 33px; }
+  #pf-dlg .pf-filt { display: flex; gap: 6px; flex-wrap: wrap; min-height: 32px; align-items: center; }
+  #pf-dlg .pf-chip { border: 1px solid var(--line); background: none; color: var(--muted); border-radius: 99px; font: inherit; font-size: 12px; padding: 5px 11px; cursor: pointer; white-space: nowrap; } #pf-dlg .pf-chip.on { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
+  #pf-dlg .pf-selbar { display: flex; align-items: center; gap: 5px; flex: 1; flex-wrap: wrap; }
+  #pf-dlg .pf-list { flex: 1; min-height: 0; overflow-y: auto; }
+  #pf-dlg .pf-it { display: flex; align-items: flex-start; gap: 10px; padding: 10px 8px 10px 12px; border-bottom: 1px solid var(--line); position: relative; }
+  #pf-dlg .pf-it:hover { background: rgba(var(--acc-rgb), .04); } #pf-dlg .pf-it.on { background: var(--accent-dim); } #pf-dlg .pf-it.sel { background: rgba(var(--acc-rgb), .14); }
+  #pf-dlg .pf-av { width: 34px; height: 34px; flex: none; border-radius: 50%; border: 1.5px solid var(--k); background: color-mix(in srgb, var(--k) 16%, transparent); color: var(--text); font: 600 14px var(--sans, inherit); display: grid; place-items: center; padding: 0; } #pf-dlg button.pf-av { cursor: pointer; } #pf-dlg .pf-it.sel .pf-av { background: var(--accent); border-color: var(--accent); color: var(--on-acc, #031014); }
+  #pf-dlg .pf-tx { flex: 1; min-width: 0; background: none; border: 0; padding: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; display: block; }
+  #pf-dlg .pf-l1 { display: flex; align-items: center; gap: 6px; font-size: 13.5px; } #pf-dlg .pf-l1 b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #pf-dlg .pf-l1 i { display: flex; color: var(--muted); } #pf-dlg .pf-l1 i .i { width: 13px; height: 13px; } #pf-dlg .pf-l1 time { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  #pf-dlg .pf-l2 { display: block; color: var(--muted); font-size: 13px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+  #pf-dlg .pf-it.neu .pf-l1 b { font-weight: 700; } #pf-dlg .pf-it.neu .pf-l2 { color: var(--text); font-weight: 600; } #pf-dlg .pf-it.neu .pf-l1 time { color: var(--accent); }
+  #pf-dlg .pf-l2 .hoch { color: var(--bad); font-style: normal; font-weight: 800; margin-right: 5px; }
+  #pf-dlg .pf-l3 { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 5px; } #pf-dlg .pf-l3 u { text-decoration: none; font-size: 11px; color: var(--muted); border: 1px solid var(--k, var(--line)); border-radius: 5px; padding: 1px 6px; } #pf-dlg .pf-l3 u button { background: none; border: 0; color: inherit; cursor: pointer; padding: 0 0 0 5px; font-size: 13px; }
+  #pf-dlg .pf-st { background: none; border: 0; color: var(--line-strong); padding: 4px; cursor: pointer; } #pf-dlg .pf-st:hover { color: var(--muted); } #pf-dlg .pf-st.on { color: var(--warn); } #pf-dlg .pf-st.on path, #pf-dlg .pf-ib.on path { fill: currentColor; }
+  #pf-dlg .pf-mehr { margin: 12px auto; display: flex; }
+  #pf-dlg .pf-leer { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 48px 20px; text-align: center; color: var(--muted); font-size: 13px; } #pf-dlg .pf-leer > .i { width: 34px; height: 34px; opacity: .6; } #pf-dlg .pf-leer b { color: var(--text); font-size: 14.5px; } #pf-dlg .pf-leer span { max-width: 360px; overflow-wrap: anywhere; }
+  #pf-dlg .pf-hinw { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; background: rgba(var(--acc-rgb), .08); border-bottom: 1px solid var(--line); font-size: 12.5px; } #pf-dlg .pf-hinw span { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; } #pf-dlg .pf-hinw.bad span { color: var(--bad); } #pf-dlg .pf-msg .pf-hinw { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; }
+  #pf-dlg .pf-undo { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: var(--surf); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 8px 26px rgba(0,0,0,.5); font-size: 13px; z-index: 3; } #pf-dlg .pf-undo[hidden] { display: none; } #pf-dlg .pf-undo span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #pf-dlg .pf-read { display: flex; flex-direction: column; min-width: 0; min-height: 0; } #pf-dlg .pf-read > .pf-leer { flex: 1; }
+  #pf-dlg .pf-akt { display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex: none; } #pf-dlg .pf-akt .small-btn { min-height: 34px; } #pf-dlg .pf-zurb { display: none; } #pf-dlg .pf-ct { font-size: 15px; }
+  #pf-dlg .pf-msg { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px 24px; } #pf-dlg .pf-betr { font: 600 19px/1.35 var(--sans, inherit); letter-spacing: normal; text-transform: none; color: var(--text); margin: 0 0 12px; overflow-wrap: anywhere; }
+  #pf-dlg .pf-kopf { display: flex; gap: 12px; margin-bottom: 12px; font-size: 13.5px; } #pf-dlg .pf-kopf > div { min-width: 0; overflow-wrap: anywhere; } #pf-dlg .pf-kopf small, #pf-dlg .pf-an { color: var(--muted); font-size: 12.5px; } #pf-dlg .pf-an { line-height: 1.5; }
+  #pf-dlg .pf-ki { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; } #pf-dlg .pf-sum { border-left: 3px solid var(--accent); padding: 8px 12px; background: rgba(var(--acc-rgb), .06); border-radius: 0 8px 8px 0; font-size: 13.5px; line-height: 1.5; margin-bottom: 12px; } #pf-dlg .pf-sum[hidden] { display: none; }
+  #pf-dlg .pf-anh { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; } #pf-dlg .pf-anh:empty { display: none; } #pf-dlg .pf-a { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 10px; max-width: 100%; min-width: 0; }
+  #pf-dlg .pf-a > button:first-child, #pf-dlg .pf-an1 { display: flex; align-items: center; gap: 8px; background: none; border: 0; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; padding: 7px 4px 7px 10px; min-width: 0; } #pf-dlg .pf-a > button:first-child { cursor: pointer; } #pf-dlg .pf-a b { display: block; font-weight: 500; max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #pf-dlg .pf-a small { color: var(--muted); } #pf-dlg .pf-a .icon-btn { border: 0; background: none; flex: none; }
+  #pf-dlg .pf-html { width: 100%; border: 0; border-radius: 10px; background: #fff; display: block; min-height: 60px; }
+  #pf-dlg .pf-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14.5px; line-height: 1.6; max-width: 78ch; user-select: text; } #pf-dlg .pf-text a { color: var(--accent); } #pf-dlg .pf-text .pf-zit { color: var(--muted); }
+  #pf-dlg .pf-comp { display: flex; flex-direction: column; gap: 9px; } #pf-dlg .pf-f { position: relative; display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 8px; } #pf-dlg .pf-f label { color: var(--muted); font-size: 12.5px; margin: 0; } #pf-dlg .pf-f input, #pf-dlg .pf-f select { width: 100%; padding: 8px 10px; }
+  #pf-dlg .pf-ccb { align-self: flex-start; margin-left: 90px; } #pf-dlg .pf-jv { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; } #pf-dlg .pf-jv textarea { width: 100%; }
+  #pf-dlg .pf-ctext { flex: 1 0 240px; resize: vertical; min-height: 240px; font-size: 14.5px; line-height: 1.55; padding: 11px 12px; font-family: inherit; } #pf-dlg .pf-cb { display: flex; gap: 6px; flex-wrap: wrap; }
+  #pf-sug { position: absolute; left: 90px; right: 0; top: 100%; z-index: 5; background: var(--surf); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.55); overflow: hidden; } #pf-sug button { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--text); font: inherit; font-size: 13px; padding: 9px 12px; cursor: pointer; } #pf-sug button:hover, #pf-sug button:focus { background: var(--accent-dim); } #pf-sug small { display: block; color: var(--muted); }
+  #pf-pop { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; } #pf-pop .pf-pop-bg { position: absolute; inset: 0; background: rgba(0,0,0,.55); }
+  #pf-pop .pf-pop-in { position: relative; width: min(400px, 100%); max-height: min(620px, 100%); display: flex; flex-direction: column; background: var(--surf); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.6); } #pf-pop.gross .pf-pop-in { width: min(1000px, 100%); max-height: 100%; }
+  #pf-pop .pf-pop-h { display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px 16px; } #pf-pop .pf-pop-h b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #pf-pop .pf-pop-b { overflow-y: auto; padding: 0 10px 12px; } #pf-pop .pf-pop-b > .hint { padding: 0 6px; }
+  #pf-pop .pf-mp { display: flex; align-items: center; gap: 11px; width: 100%; padding: 10px 8px 10px calc(8px + var(--t, 0) * 16px); background: none; border: 0; border-radius: 8px; color: var(--text); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; } #pf-pop .pf-mp[hidden] { display: none; } #pf-pop .pf-mp:hover, #pf-pop .pf-mp:focus-visible { background: var(--accent-dim); } #pf-pop .pf-mp .i { color: var(--muted); } #pf-pop .pf-mp span { min-width: 0; overflow-wrap: anywhere; }
+  #pf-pop .pf-zk { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; padding: 10px 8px 4px; } #pf-pop .pf-zf { width: 100%; padding: 8px 10px; }
+  #pf-pop .pf-vor { margin-bottom: 10px; } #pf-pop .pf-vor img { display: block; max-width: 100%; max-height: 72vh; margin: 0 auto; border-radius: 8px; } #pf-pop .pf-vor iframe { width: 100%; height: 72vh; border: 0; background: #fff; border-radius: 8px; }
+  @container (max-width: 1080px) { #pf-dlg .pf-read .pf-akt .small-btn:not(.go) > span { display: none; } }
+  #pf-dlg.schmal .pf { grid-template-columns: minmax(0, 1fr); } #pf-dlg.schmal .pf > * { display: none; border-right: 0; }
+  #pf-dlg.schmal .pf[data-view="liste"] .pf-mid, #pf-dlg.schmal .pf[data-view="mail"] .pf-read, #pf-dlg.schmal .pf[data-view="schreiben"] .pf-read, #pf-dlg.schmal .pf[data-view="ordner"] .pf-nav { display: flex; }
+  #pf-dlg.schmal .pf-omb, #pf-dlg.schmal .pf-neu2, #pf-dlg.schmal .pf-zurb { display: inline-flex; } #pf-dlg.schmal .pf-om { opacity: 1; padding: 11px; } #pf-dlg.schmal .pf-ord > button:first-child, #pf-dlg.schmal .pf-kh, #pf-dlg.schmal .pf-plus { padding-top: 11px; padding-bottom: 11px; font-size: 14px; }
+  #pf-dlg.schmal .pf-msg { padding: 14px 12px calc(20px + env(safe-area-inset-bottom, 0px)); } #pf-dlg.schmal .pf-akt { padding: 8px 10px; gap: 4px; } #pf-dlg.schmal .pf-akt .small-btn, #pf-dlg.schmal .pf-selbar .small-btn, #pf-dlg.schmal .pf-t1 .small-btn { min-height: 40px; min-width: 40px; justify-content: center; } #pf-dlg.schmal .pf-st { padding: 9px 7px; } #pf-dlg.schmal .pf-av { width: 38px; height: 38px; } #pf-dlg.schmal .pf-chip { padding: 8px 12px; }
+  #pf-dlg.schmal .pf-akt [data-act="pf-wl"] span, #pf-dlg.schmal .pf-akt [data-act="pf-antwa"] span, #pf-dlg.schmal .pf-akt:has([data-act="pf-antwa"]) [data-act="pf-antw"] span { display: none; } #pf-dlg.schmal #pf-akt .small-btn { flex: 1 1 36px; min-width: 0; padding-inline: 6px; } #pf-dlg.schmal #pf-akt .go { flex-grow: 2; } #pf-dlg.schmal #pf-akt .pf-sp { display: none; } #pf-dlg.schmal .pf-f { grid-template-columns: 66px minmax(0, 1fr); } #pf-dlg.schmal .pf-ccb { margin-left: 74px; } #pf-dlg.schmal #pf-sug { left: 74px; } #pf-dlg.schmal .pf-undo { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+  #pf-dlg.schmal input, #pf-dlg.schmal textarea, #pf-dlg.schmal select { font-size: 16px; }
+  @media (max-width: 760px) {
+    #pf-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    #pf-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+    #pf-pop { place-items: end center; padding: 0; } #pf-pop .pf-pop-in { width: 100%; max-height: 82%; border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+  }`; document.head.appendChild(st);
+}
+</script>
+<script>
 "use strict";
 /* ================= Cyber-Protokoll (Sven, 14.12.): Lockdown, Stiller Alarm, Tür-/Fenster-Wache, Ghost-Modus,
    Stimm-Schlüssel, Dead-Man-Switch + Hacker-Terminal. Server: Abschnitt "Cyber-Protokoll" in hud_server.py (/j/cyber).
@@ -36034,6 +36655,7 @@ const VIEWS = (() => {
     F("avatar", "Avatar-Modus", "i-avatar", "#av-dlg"),
     F("deepfake", "Deepfake-Prüfer", "i-dfcheck", "#df-dlg"),
     F("uebersetzer", "Live-Übersetzer", "i-lang", "#ue-dlg"),
+    F("postfach", "Postfach", "i-mail", "#pf-dlg"),
     F("maildesign", "Mail-Designer", "i-mail", "#mdes-dlg"),
     F("fern", "Fernsteuerung", "i-screen", "#fern-dlg"),
     F("diag", "Diagnose", "i-cpu", "#dg-dlg"),
@@ -36131,7 +36753,7 @@ const VIEWS = (() => {
   function back(el) {
     el = el || pages().sort((a, b) => (+getComputedStyle(b).zIndex || 0) - (+getComputedStyle(a).zIndex || 0))[0];
     if (!el) return false;
-    { const M = { "esp-dlg": ESPDEV, "knot-dlg": KNOT, "rv-dlg": RVW, "spot-dlg": SPOT }[el.id]; if (M && M.raus()) return true; }  // Geräte-Seiten: aus einem Gerät/Werkzeug erst zurück zur Übersicht
+    { const M = { "esp-dlg": ESPDEV, "knot-dlg": KNOT, "rv-dlg": RVW, "spot-dlg": SPOT, "pf-dlg": PF }[el.id]; if (M && M.raus()) return true; }  // Geräte-Seiten: aus einem Gerät/Werkzeug erst zurück zur Übersicht
     const f = featOf(el);
     if (f) H.stack = H.stack.filter(x => x !== f.id);
     closeEl(el);
@@ -36607,7 +37229,7 @@ const HUB = (() => {
     { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
     { id: "g-kamera", n: "Kamera", i: "i-cam", g: "tools", hub: ["camwin", "mimik", "vrules", "vxwin"], noName: true, say: ["kamera-gruppe", "kamera-werkzeuge", "kamera-funktionen", "kamerawerkzeuge"] },
-    { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["maildesign"], keep: true, say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
+    { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["postfach", "maildesign"], keep: true, say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
     /* Sven (21.12.): alles fürs Programmieren in einer eigenen Gruppe "Develop" (Programmieren, Claude-Aufträge, Sicherheitstests, RE-Labor). */
     { id: "g-dev", n: "Develop", i: "i-git", g: "tools", hub: ["code", "claude", "sx", "re"], say: ["develop", "die develop-gruppe", "develop-gruppe", "entwicklung", "entwickeln", "programmier-gruppe", "programmier-werkzeuge", "programmierwerkzeuge"] },
     { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["geist", "daten", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },

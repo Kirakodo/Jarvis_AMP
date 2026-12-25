@@ -1058,6 +1058,37 @@ public class MainActivity extends Activity {
         return saved;
     }
 
+    /** Speichert eine Datei in Downloads/Jarvis (Android 10+) und bietet an, sie zu öffnen. Installationspakete werden nur gespeichert. */
+    String saveFile(String name, String mime, String b64) {
+        if (Build.VERSION.SDK_INT < 29) return "Fehler: Speichern geht erst ab Android 10";
+        name = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+        if (name.isEmpty() || name.startsWith(".")) name = "Anhang" + name;
+        if (mime == null || !mime.matches("[\\w.+-]+/[\\w.+-]+")) mime = "application/octet-stream";
+        Uri u = null;
+        try {
+            byte[] d = android.util.Base64.decode(b64 == null ? "" : b64, android.util.Base64.DEFAULT);
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/Jarvis");
+            u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (u == null) return "Fehler: Downloads nicht erreichbar";
+            try (java.io.OutputStream o = getContentResolver().openOutputStream(u)) {
+                if (o == null) throw new java.io.IOException("Downloads nicht beschreibbar");
+                o.write(d);
+            }
+        } catch (Exception e) {
+            if (u != null) try { getContentResolver().delete(u, null, null); } catch (Exception ignored) { }
+            return "Fehler: " + e.getMessage();
+        }
+        if (!name.toLowerCase(java.util.Locale.ROOT).endsWith(".apk") && !mime.contains("android.package")) {
+            Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(u, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent ch = Intent.createChooser(view, "Öffnen mit").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            ui.post(() -> { try { startActivity(ch); } catch (Exception ignored) { } });
+        }
+        return "Download/Jarvis/" + name;
+    }
+
     /**
      * Schnittstelle für das HUD: window.JarvisApp.
      * Das HUD prüft mit `window.JarvisApp`, ob es in der App läuft, und nutzt nur, was da ist.
@@ -1078,7 +1109,9 @@ public class MainActivity extends Activity {
     }
 
     final class Bridge {
-        @JavascriptInterface public int api() { return 26; }
+        @JavascriptInterface public int api() { return 27; }
+        /** api 27: Datei (z. B. Mail-Anhang, Base64) in Downloads/Jarvis speichern und öffnen. Antwort: Ablageort oder "Fehler: …". */
+        @JavascriptInterface public String saveFile(String name, String mime, String b64) { return MainActivity.this.saveFile(name, mime, b64); }
         /** api 24: Abstürze der letzten 7 Tage (App, WebView, Android-Gründe) als JSON für das Geräte-Fenster am Echo. */
         @JavascriptInterface public String abstuerze() { return Absturz.bericht(MainActivity.this).toString(); }
         /** api 20: läuft die App als Jarvis-Gerät (Spot/R1)? Dann kein „Was ist neu“, eigene Lautstärke-Anzeige. */

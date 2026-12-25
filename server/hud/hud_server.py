@@ -3131,7 +3131,7 @@ async def _forward_services(request: Request, call_next):
             r = await c.request(request.method, PREFS_UPSTREAM + request.url.path, params=request.query_params,
                                 content=await request.body(), headers=headers)
         return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type"),
-                        headers={k: v for k, v in r.headers.items() if k.lower() in ("x-seq", "x-w", "x-h", "x-mon", "x-mons")})  # Windows-Bildschirm
+                        headers={k: v for k, v in r.headers.items() if k.lower() in ("x-seq", "x-w", "x-h", "x-mon", "x-mons", "content-disposition", "x-content-type-options")})  # Windows-Bildschirm, Anhänge
     except httpx.HTTPError as exc:
         return _upstream_fehler(exc)
 
@@ -7550,7 +7550,7 @@ def _smtp_s(a: dict):
 
 
 def _mail_build(a: dict, von: str, to: list, subject: str, body: str, cc: list | None = None, bcc: list | None = None,
-                in_reply_to: str = "", references: str = "") -> _EmailMessage:
+                in_reply_to: str = "", references: str = "", signatur: bool = True) -> _EmailMessage:
     msg = _EmailMessage()
     msg["From"] = _formataddr((a["sender_name"], von)) if a["sender_name"] else von
     if to:
@@ -7566,24 +7566,39 @@ def _mail_build(a: dict, von: str, to: list, subject: str, body: str, cc: list |
         msg["In-Reply-To"] = in_reply_to
         msg["References"] = (str(references or "") + " " + in_reply_to).strip()
     sig = a["signature"].strip()
-    if sig and sig not in body:
+    if signatur and sig and sig not in body:
         body = body.rstrip() + "\n\n-- \n" + sig
     msg.set_content(body)
     return msg
 
 
+def _mail_anhaengen(msg, a: dict, anhaenge: list | None, design: bool = True) -> None:
+    """Anhänge [(Name, Typ, Bytes)] an die fertige Mail. Das Mail-Design kommt vorher rein (danach ist die Mail mehrteilig)."""
+    if not anhaenge:
+        return
+    if design:
+        _md_apply(msg, a.get("id", ""))
+    for name, typ, daten in anhaenge:
+        haupt, _, unter = (typ or _mimetypes.guess_type(name)[0] or "").partition("/")
+        if not unter or haupt in ("multipart", "message") or not _re.fullmatch(r"[\w.+-]+/[\w.+-]+", f"{haupt}/{unter}"):
+            haupt, unter = "application", "octet-stream"
+        msg.add_attachment(daten, maintype=haupt, subtype=unter, filename=" ".join(str(name).split()) or "Anhang")
+
+
 def _mail_send_sync(to, subject: str, body: str, in_reply_to: str = "", references: str = "", konto=None, von: str = "",
-                    cc=None, bcc=None) -> dict:
-    """Senden über das passende Konto. von = Absender-Adresse (auch ein Alias); sonst die Hauptadresse des Kontos."""
+                    cc=None, bcc=None, anhaenge: list | None = None, signatur: bool = True, orig: dict | None = None) -> dict:
+    """Senden über das passende Konto. von = Absender-Adresse (auch ein Alias); sonst die Hauptadresse des Kontos.
+    orig = {konto, raw} der beantworteten Mail, wenn sie nicht im Posteingang dieses Kontos liegt."""
     a = _mail_acc_for_sender(von) if von and not konto else _mail_acc(konto)
     _, vaddr = _parseaddr(str(von or "").lower())
     sender = vaddr if vaddr in _mail_addrs(a) else a["address"]
     to_l, cc_l, bcc_l = _mail_rcpts(to), _mail_rcpts(cc or []), _mail_rcpts(bcc or [])
     if not (to_l or cc_l or bcc_l):
         raise RuntimeError("Kein Empfänger angegeben.")
-    if not str(body or "").strip():
+    if not str(body or "").strip() and not anhaenge:
         raise RuntimeError("Die Mail hat keinen Text.")
-    msg = _mail_build(a, sender, to_l, subject, body, cc_l, bcc_l, in_reply_to, references)
+    msg = _mail_build(a, sender, to_l, subject, body, cc_l, bcc_l, in_reply_to, references, signatur)
+    _mail_anhaengen(msg, a, anhaenge)
     with _smtp_s(a) as smtp:
         smtp.send_message(msg, from_addr=sender, to_addrs=[_parseaddr(x)[1] for x in to_l + cc_l + bcc_l])
     saved = False
@@ -7597,8 +7612,9 @@ def _mail_send_sync(to, subject: str, body: str, in_reply_to: str = "", referenc
             print(f"Mail: Ablage in Gesendet ({a['address']}): {exc}", flush=True)
     if in_reply_to:
         try:  # Original als beantwortet markieren
-            with _imap_s(a) as m:
-                m.select("INBOX")
+            oa = _mail_acc(orig["konto"]) if isinstance(orig, dict) and orig.get("konto") else a
+            with _imap_s(oa) as m:
+                m.select(_mq(orig["raw"]) if isinstance(orig, dict) and orig.get("raw") else "INBOX")
                 for u in _uids(m, "HEADER", "Message-ID", _imap_q(in_reply_to)):
                     m.uid("STORE", u, "+FLAGS", "(\\Answered)")
         except Exception:  # noqa: BLE001
@@ -7609,11 +7625,13 @@ def _mail_send_sync(to, subject: str, body: str, in_reply_to: str = "", referenc
     return {"von": sender, "konto": a["name"], "an": to_l, "cc": cc_l, "bcc": bcc_l, "gesendet_abgelegt": saved or not a["save_sent"]}
 
 
-def _mail_save_draft_sync(konto, to, subject: str, body: str, von: str = "", cc=None, in_reply_to: str = "", references: str = "") -> str:
+def _mail_save_draft_sync(konto, to, subject: str, body: str, von: str = "", cc=None, in_reply_to: str = "", references: str = "",
+                          bcc=None, anhaenge: list | None = None, signatur: bool = True) -> str:
     a = _mail_acc_for_sender(von) if von and not konto else _mail_acc(konto)
     _, vaddr = _parseaddr(str(von or "").lower())
     sender = vaddr if vaddr in _mail_addrs(a) else a["address"]
-    msg = _mail_build(a, sender, _mail_rcpts(to or []), subject, body, _mail_rcpts(cc or []), None, in_reply_to, references)
+    msg = _mail_build(a, sender, _mail_rcpts(to or []), subject, body, _mail_rcpts(cc or []), _mail_rcpts(bcc or []), in_reply_to, references, signatur)
+    _mail_anhaengen(msg, a, anhaenge, design=False)
     with _imap_s(a) as m:
         raw = _mail_special_sync(m, a, "drafts", create=True)
         typ, _ = m.append(_mq(raw), "(\\Draft \\Seen)", _imaplib.Time2Internaldate(time.time()), msg.as_bytes())
@@ -72989,6 +73007,938 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Mail-Designer + Ve
             return {"handled": True, "say": str(exc)[:300]}
     return await _md_prev_phase2(text, dev)
 
+
+# ---------------- Postfach: alle E-Mail-Konten in einem Fenster (Gruppe Kommunikation) ----------------
+# Das Fenster „Postfach“ im HUD ist ein ganzes Mailprogramm: Konten und Ordner mit Zählern, gemeinsamer Posteingang, Suche, Lesen mit
+# HTML und Anhängen, mehrere Mails auf einmal verschieben/löschen/markieren (mit Rückgängig), Ordner anlegen/umbenennen/löschen/leeren,
+# Schreiben mit Anhängen, Entwürfe. Endpunkte /j/postfach/*. Endgültig gelöscht wird nur aus Papierkorb/Spam/Entwürfen und nur nach Ja.
+# Mails werden über Ordner + UID + UIDVALIDITY („v“) angesprochen; passt v nicht mehr, zählt die Message-ID.
+PF_SEITE = 50
+PF_ANH_MAX = 25 * 1024 * 1024
+PF_ALLE_ORDNER = 40            # so viele Ordner je Konto höchstens bei „Überall suchen“
+_PF_ART = {"sent": "Gesendet", "drafts": "Entwürfe", "trash": "Papierkorb", "junk": "Spam", "archive": "Archiv"}
+_pf_pool: dict[str, list] = {}     # offene IMAP-Verbindungen je Konto (kurz halten, damit Klicks schnell gehen)
+_pf_lock = threading.Lock()
+_pf_ordner_cache: dict[str, dict] = {}
+_pf_roh_cache: dict[tuple, bytes] = {}
+
+
+def _pf_key(a: dict) -> str:
+    return _hashlib.sha256("\0".join(str(a.get(k)) for k in ("id", "imap_host", "imap_port", "imap_sec", "user", "password")).encode("utf-8", "replace")).hexdigest()
+
+
+def _pf_zu(m) -> None:
+    try:
+        m.logout()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _pf_pool_raeumen(alle: bool = False) -> None:
+    alt = []
+    with _pf_lock:
+        for k in list(_pf_pool):
+            keep = []
+            for t, m in _pf_pool[k]:
+                (alt if alle or time.time() - t > 80 else keep).append((t, m))
+            if keep:
+                _pf_pool[k] = keep
+            else:
+                _pf_pool.pop(k)
+    for _, m in alt:
+        _pf_zu(m)
+
+
+@_contextmanager
+def _pf_imap(a: dict):
+    """IMAP-Verbindung aus dem Vorrat (höchstens 2 je Konto, 80 s) oder neu. Nach einem Fehler wird sie geschlossen."""
+    k, m = _pf_key(a), None
+    while m is None:
+        with _pf_lock:
+            lst = _pf_pool.get(k) or []
+            hit = lst.pop() if lst else None
+        if not hit:
+            break
+        try:
+            if time.time() - hit[0] < 80 and hit[1].noop()[0] == "OK":
+                m = hit[1]
+                break
+        except Exception:  # noqa: BLE001
+            pass
+        _pf_zu(hit[1])
+    if m is None:
+        m = _imap(a)
+    try:
+        yield m
+    except BaseException:
+        _pf_zu(m)
+        raise
+    with _pf_lock:
+        lst = _pf_pool.setdefault(k, [])
+        voll = len(lst) >= 2
+        if not voll:
+            lst.append((time.time(), m))
+    if voll:
+        _pf_zu(m)
+    else:
+        t = threading.Timer(85, _pf_pool_raeumen)
+        t.daemon = True
+        t.start()
+
+
+def _pf_acc(konto) -> dict:
+    """Genau das Konto mit dieser id (aus dem Fenster), sonst wie überall nach Name/Adresse."""
+    a = next((x for x in _mail_accounts() if x["id"] == str(konto or "")), None)
+    a = a or _mail_acc(konto)
+    if not a.get("imap_host") or a["id"] == "versand":
+        raise RuntimeError("Dieses Konto hat kein Postfach zum Lesen.")
+    return a
+
+
+def _pf_raw(m, a: dict, ordner: str) -> str:
+    """Ordner aus dem Fenster: Rohname (genau), @sent/@trash … oder ein Name."""
+    o = str(ordner or "INBOX")
+    if o.upper() == "INBOX" or o == "Posteingang":
+        return "INBOX"
+    if o.startswith("@") and o[1:] in _PF_ART:
+        raw = _mail_special_sync(m, a, o[1:])
+        if not raw:
+            raise RuntimeError(f"Das Konto {a['address']} hat keinen Ordner „{_PF_ART[o[1:]]}“.")
+        return raw
+    if any(f["raw"] == o for f in _mail_folders_sync(m, a)):
+        return o
+    return _mail_folder_raw(m, a, o)
+
+
+def _pf_arten(m, a: dict) -> dict[str, str]:
+    """Rohname -> Art (sent, drafts, trash, junk, archive). Auch Ordner, die nur dem Namen nach passen."""
+    out = {}
+    for k in _PF_ART:
+        raw = _mail_special_sync(m, a, k)
+        if raw:
+            out.setdefault(raw, k)
+    return out
+
+
+def _pf_select(m, a: dict, ordner: str, readonly: bool = True) -> tuple[str, str, int]:
+    """Ordner öffnen -> (Rohname, UIDVALIDITY, Anzahl Mails)."""
+    raw = _pf_raw(m, a, ordner)
+    typ, d = m.select(_mq(raw), readonly=readonly)
+    if typ != "OK":
+        raise RuntimeError(f"Ordner „{_utf7_dec(raw)}“ ließ sich nicht öffnen.")
+    v = m.response("UIDVALIDITY")[1]
+    v = v[0].decode() if v and isinstance(v[0], bytes) else ""
+    try:
+        n = int(d[0])
+    except (TypeError, ValueError, IndexError):
+        n = 0
+    return raw, v, n
+
+
+def _pf_anzeige(raw: str) -> str:
+    return "Posteingang" if raw == "INBOX" else _utf7_dec(raw)
+
+
+def _pf_status(m, raw: str) -> tuple[int, int]:
+    """(gesamt, ungelesen) eines Ordners."""
+    try:
+        typ, d = m.status(_mq(raw), "(MESSAGES UNSEEN)")
+    except _imaplib.IMAP4.abort:
+        raise
+    except Exception:  # noqa: BLE001
+        return 0, 0
+    txt = b" ".join(x if isinstance(x, bytes) else x[0] + x[1] for x in (d or []) if x) if typ == "OK" else b""
+    g, u = _re.search(rb"MESSAGES (\d+)", txt), _re.search(rb"UNSEEN (\d+)", txt)
+    return int(g.group(1)) if g else 0, int(u.group(1)) if u else 0
+
+
+def _pf_ordner_sync(a: dict, frisch: bool = False) -> dict:
+    c = _pf_ordner_cache.get(a["id"])
+    if c and not frisch and time.time() - c["t"] < 45:
+        return c["d"]
+    with _pf_imap(a) as m:
+        fs = _mail_folders_sync(m, a, force=frisch)
+        art = _pf_arten(m, a)
+        rows = []
+        for f in fs:
+            r = f["raw"]
+            teile = f["name"].split(f["delim"]) if f["delim"] else [f["name"]]
+            if len(teile) > 1 and teile[0].upper() == "INBOX":
+                teile = teile[1:]
+            if teile[0] in ("[Gmail]", "[Google Mail]") and len(teile) > 1:
+                teile = teile[1:]
+            inbox = r.upper() == "INBOX"
+            rows.append({"raw": "INBOX" if inbox else r, "name": "Posteingang" if inbox else f["name"], "kurz": "Posteingang" if inbox else teile[-1],
+                         "art": "inbox" if inbox else art.get(r, ""), "tiefe": 0 if inbox or r in art else len(teile) - 1})
+        if not any(x["art"] == "inbox" for x in rows):
+            rows.insert(0, {"raw": "INBOX", "name": "Posteingang", "kurz": "Posteingang", "art": "inbox", "tiefe": 0})
+        reihe = ["inbox", "drafts", "sent", "archive", "junk", "trash"]
+        rows.sort(key=lambda x: (0, reihe.index(x["art"]), "") if x["art"] in reihe else (1, 0, x["name"].lower()))
+        for i, x in enumerate(rows):
+            x["gesamt"], x["neu"] = _pf_status(m, x["raw"]) if i < 80 else (0, 0)
+    d = {"konto": a["id"], "ordner": rows}
+    _pf_ordner_cache[a["id"]] = {"t": time.time(), "d": d}
+    return d
+
+
+def _pf_frisch(kid: str) -> None:
+    """Nach einer Änderung: Zähler, Listen und die Mail-Kachel neu holen."""
+    _pf_ordner_cache.pop(kid, None)
+    _mail_acc_cache.pop(kid, None)
+    _mail_cache["t"] = 0.0
+
+
+def _pf_people(v) -> list[dict]:
+    """Kopfzeile -> [{name, addr}]. Erst zerlegen, dann entschlüsseln (Komma im Namen)."""
+    try:
+        paare = _getaddresses([str(v or "").replace("\r", " ").replace("\n", " ")])
+    except Exception:  # noqa: BLE001
+        paare = []
+    return [{"name": _hdr(n).strip(), "addr": ad.strip()} for n, ad in paare if "@" in ad][:200]
+
+
+def _pf_kopf(m, a: dict, raw: str, v: str, uids: list[bytes]) -> list[dict]:
+    """Listeneinträge mit Gelesen/Markiert/Beantwortet/Anhang in einem Abruf."""
+    if not uids:
+        return []
+    typ, data = m.uid("fetch", b",".join(uids), "(UID FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID CONTENT-TYPE)])")
+    if typ != "OK":
+        raise RuntimeError("Der Mailserver hat die Liste nicht geliefert.")
+    teile = []
+    for p in data or []:
+        if isinstance(p, tuple):
+            teile.append([p[0], p[1]])
+        elif teile and isinstance(p, bytes):  # manche Server schicken FLAGS/UID erst nach den Kopfzeilen
+            teile[-1][0] += b" " + p
+    out = []
+    for info, kopf in teile:
+        mu = _re.search(rb"\bUID (\d+)", info)
+        if not mu:
+            continue
+        fl = _re.search(rb"FLAGS \(([^)]*)\)", info)
+        flags = (fl.group(1) if fl else b"").lower()
+        gr = _re.search(rb"RFC822\.SIZE (\d+)", info)
+        msg = _email.message_from_bytes(kopf)
+        von = (_pf_people(msg.get("From")) or [{"name": "", "addr": ""}])[0]
+        an = _pf_people(msg.get("To")) + _pf_people(msg.get("Cc"))
+        out.append({"konto": a["id"], "konto_name": a["name"], "konto_addr": a["address"], "farbe": a["color"], "uid": mu.group(1).decode(), "v": v,
+                    "raw": raw, "ordner": _pf_anzeige(raw), "from": von["name"] or von["addr"], "addr": von["addr"].lower(),
+                    "an": ", ".join(x["name"] or x["addr"] for x in an[:4]), "subject": _hdr(msg.get("Subject")).strip() or "(ohne Betreff)",
+                    "ts": _mail_ts(msg.get("Date")), "message_id": (msg.get("Message-ID") or "").strip(),
+                    "unread": b"\\seen" not in flags, "flagged": b"\\flagged" in flags, "answered": b"\\answered" in flags,
+                    "clip": msg.get_content_type() in ("multipart/mixed", "application/pdf") or msg.get_content_maintype() in ("application", "image"),
+                    "kb": int(gr.group(1)) // 1024 if gr else 0})
+    pos = {u.decode(): i for i, u in enumerate(uids)}
+    out.sort(key=lambda x: pos.get(x["uid"], 0))
+    return _mail_meta_attach(out)
+
+
+def _pf_suchworte(q: str) -> list[tuple[str, str]]:
+    """„von:anna rechnung "offener Betrag"“ -> [(FROM, anna), (TEXT, rechnung), (TEXT, offener Betrag)]"""
+    out = []
+    for feld, g, w in _re.findall(r'(?:(von|an|betreff|from|to|subject):)?(?:"([^"]+)"|(\S+))', str(q or "")[:200], _re.I):
+        wert = (g or w).strip()
+        if wert:
+            out.append(({"von": "FROM", "from": "FROM", "an": "TO", "to": "TO", "betreff": "SUBJECT", "subject": "SUBJECT"}.get(feld.lower(), "TEXT"), wert))
+    return out[:8]
+
+
+def _pf_uids(m, a: dict, q: str, filt: str) -> list[bytes]:
+    """UIDs im offenen Ordner, neueste zuerst. Umlaute gehen als Literal (nur eins je Suche), weitere über ihr längstes Stück ohne Umlaut."""
+    crit, lit = [], None
+    crit += {"ungelesen": ["UNSEEN"], "markiert": ["FLAGGED"]}.get(filt, [])
+    if filt == "anhang":
+        crit += ["X-GM-RAW", '"has:attachment"'] if a["provider"] == "gmail" else ["HEADER", "Content-Type", '"multipart/mixed"']
+    for key, val in _pf_suchworte(q):
+        if val.isascii():
+            crit += [key, _imap_q(val)]
+        elif lit is None:
+            lit = (key, val)
+        else:
+            stueck = max(_re.findall(r"[\x21-\x7e]+", val) or [""], key=len)
+            if len(stueck) > 2:
+                crit += [key, _imap_q(stueck)]
+    caps = {c.upper() if isinstance(c, str) else c.decode().upper() for c in (m.capabilities or ())}
+    for sortiert in ((True, False) if "SORT" in caps else (False,)):
+        c = list(crit)
+        if lit:
+            c.append(lit[0])
+            m.literal = lit[1].encode("utf-8")
+        elif not c:
+            c = ["ALL"]
+        try:
+            if sortiert:
+                typ, d = m.uid("SORT", "(REVERSE DATE)", "UTF-8", *c)
+            else:
+                typ, d = m.uid("SEARCH", *(["CHARSET", "UTF-8"] if lit else []), *c)
+        except _imaplib.IMAP4.abort:
+            raise
+        except _imaplib.IMAP4.error:
+            typ, d = "NO", []
+        finally:
+            m.literal = None
+        if typ == "OK":
+            ids = b" ".join(x for x in (d or []) if isinstance(x, bytes)).split()
+            return ids if sortiert else sorted(ids, key=int, reverse=True)
+    raise RuntimeError("Der Mailserver hat die Suche abgelehnt.")
+
+
+def _pf_liste_sync(a: dict, ordner: str, seite: int, q: str, filt: str, bis: bool = False) -> dict:
+    """Eine Seite eines Ordners. bis=True: alles bis zum Ende dieser Seite (zum Mischen mehrerer Konten)."""
+    with _pf_imap(a) as m:
+        if ordner == "*":  # überall suchen (ohne Papierkorb und Spam)
+            art, items, n = _pf_arten(m, a), [], 0
+            fs = [f for f in _mail_folders_sync(m, a) if art.get(f["raw"]) not in ("trash", "junk")]
+            if a["provider"] == "gmail":  # „Alle Nachrichten“ enthält schon alles
+                fs = [f for f in fs if f["special"] == "archive"] or fs
+            for f in fs[:PF_ALLE_ORDNER]:
+                try:
+                    raw, v, da = _pf_select(m, a, f["raw"])
+                    ids = _pf_uids(m, a, q, filt) if da else []
+                except RuntimeError:
+                    continue
+                n += len(ids)
+                items += _pf_kopf(m, a, raw, v, ids[:PF_SEITE])
+            items.sort(key=lambda x: -x["ts"])
+            return {"list": items[:PF_SEITE * 2], "total": n}
+        raw, v, da = _pf_select(m, a, ordner)
+        ids = _pf_uids(m, a, q, filt) if da else []
+        von = 0 if bis else seite * PF_SEITE
+        return {"list": _pf_kopf(m, a, raw, v, ids[von:(seite + 1) * PF_SEITE]), "total": len(ids)}
+
+
+def _pf_finden(m, x: dict, v: str) -> str:
+    """UID der Mail im offenen Ordner: direkt, wenn UIDVALIDITY passt, sonst über die Message-ID."""
+    uid, mid = str(x.get("uid") or ""), str(x.get("message_id") or "").strip()
+    if uid.isdigit() and x.get("v") and str(x["v"]) == v:
+        return uid
+    if mid:
+        found = _uids(m, "HEADER", "Message-ID", _imap_q(mid))
+        if found:
+            return found[-1].decode()
+    elif uid.isdigit() and not x.get("v"):
+        return uid
+    raise RuntimeError("Die Mail liegt nicht mehr in diesem Ordner. Bitte neu laden.")
+
+
+def _pf_roh_sync(x: dict) -> tuple[dict, str, str, str, bytes]:
+    """Ganze Mail holen -> (Konto, Rohname, UIDVALIDITY, UID, Bytes). Die letzten Mails bleiben kurz im Speicher (Anhänge)."""
+    a = _pf_acc(x.get("konto"))
+    ck = (a["id"], str(x.get("raw") or x.get("ordner") or "INBOX"), str(x.get("v") or ""), str(x.get("uid") or ""))
+    if ck[2] and ck in _pf_roh_cache:
+        return a, ck[1], ck[2], ck[3], _pf_roh_cache[ck]
+    with _pf_imap(a) as m:
+        raw, v, _n = _pf_select(m, a, ck[1])
+        uid = _pf_finden(m, x, v)
+        _, data = m.uid("fetch", uid.encode(), "(BODY.PEEK[])")
+        roh = next((p[1] for p in data or [] if isinstance(p, tuple)), None)
+        if not roh:
+            raise RuntimeError("Die Mail liegt nicht mehr in diesem Ordner. Bitte neu laden.")
+    with _pf_lock:
+        if len(roh) < 30 * 1024 * 1024:
+            _pf_roh_cache[(a["id"], raw, v, uid)] = roh
+        while len(_pf_roh_cache) > 6 or sum(len(b) for b in _pf_roh_cache.values()) > 60 * 1024 * 1024:
+            _pf_roh_cache.pop(next(iter(_pf_roh_cache)))
+    return a, raw, v, uid, roh
+
+
+def _pf_teile(msg) -> list:
+    """Alle Blätter einer Mail in fester Reihenfolge (angehängte Mails bleiben ganz)."""
+    if msg.get_content_type() == "message/rfc822" or not msg.is_multipart():
+        return [msg]
+    out = []
+    for p in msg.get_payload():
+        out += _pf_teile(p)
+    return out
+
+
+def _pf_bytes(p) -> bytes:
+    if p.get_content_type() == "message/rfc822":
+        k = p.get_payload()
+        return k[0].as_bytes() if isinstance(k, list) and k else b""
+    return p.get_payload(decode=True) or b""
+
+
+def _pf_dateiname(p, nr: int) -> str:
+    name = _re.sub(r"[\x00-\x1f\\/:*?\"<>|]+", "_", _hdr(p.get_filename()) if p.get_filename() else "").strip(" .")
+    if name:
+        return name[:180]
+    if p.get_content_type() == "message/rfc822":
+        k = p.get_payload()
+        s = _hdr(k[0].get("Subject")) if isinstance(k, list) and k else ""
+        return (_re.sub(r"[^\w .,()-]+", "_", s).strip()[:80] or "Nachricht") + ".eml"
+    return f"Anhang-{nr + 1}" + (_mimetypes.guess_extension(p.get_content_type()) or ".bin")
+
+
+def _pf_text(p) -> str:
+    roh = p.get_payload(decode=True) or b""
+    try:
+        return roh.decode(p.get_content_charset() or "utf-8")
+    except (LookupError, UnicodeDecodeError):
+        try:
+            return roh.decode("utf-8")
+        except UnicodeDecodeError:
+            return roh.decode("cp1252", "replace")
+
+
+def _pf_html_text(h: str) -> str:
+    """HTML -> lesbarer Text mit Zeilen (zum Zitieren und für Mails ohne Text-Fassung)."""
+    h = _re.sub(r"(?is)<(script|style|head|title)\b[^>]*>.*?</\1\s*>|<!--.*?-->", " ", h)
+    h = _re.sub(r"\s+", " ", h)
+    h = _re.sub(r"(?i)<br\s*/?>|</(?:p|div|tr|h[1-6]|table|ul|ol|blockquote)\s*>", "\n", h)
+    h = _re.sub(r"(?i)<li\b[^>]*>", "\n- ", h)
+    h = _html.unescape(_re.sub(r"<[^>]+>", " ", h)).replace("\xa0", " ").replace("\u200c", "").replace("\u200b", "")
+    h = "\n".join(_re.sub(r"[ \t]+", " ", z).strip() for z in h.split("\n"))
+    return _re.sub(r"\n{3,}", "\n\n", h).strip()
+
+
+def _pf_zerlegen(msg) -> dict:
+    """Text, HTML (mit eingebetteten Bildern) und Anhänge einer Mail."""
+    plain, html, anh, bilder = [], [], [], {}
+    teile = _pf_teile(msg)
+    for nr, p in enumerate(teile):
+        ct, disp = p.get_content_type(), p.get_content_disposition()
+        if ct in ("text/plain", "text/html") and disp != "attachment" and not p.get_filename():
+            (html if ct == "text/html" else plain).append(_pf_text(p))
+            continue
+        cid = str(p.get("Content-ID") or "").strip().strip("<>")
+        if cid and ct.startswith("image/"):
+            bilder[cid] = (nr, p)
+        anh.append({"nr": nr, "name": _pf_dateiname(p, nr), "typ": ct, "groesse": len(_pf_bytes(p)), "cid": cid})
+    h, benutzt, platz = "\n<hr>\n".join(html), set(), 15 * 1024 * 1024
+
+    def bild(mm):
+        nonlocal platz
+        cid = _urlunquote(mm.group(1))
+        hit = bilder.get(cid) or bilder.get(_html.unescape(cid))
+        if not hit or hit[1].get_content_type() not in ("image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"):
+            return mm.group(0)
+        daten = _pf_bytes(hit[1])
+        if len(daten) > platz:
+            return mm.group(0)
+        platz -= len(daten)
+        benutzt.add(hit[0])
+        return f"data:{hit[1].get_content_type()};base64," + base64.b64encode(daten).decode()
+    if h and bilder:
+        h = _re.sub(r"cid:([^\"'\s)>]+)", bild, h)
+    text = "\n\n".join(x.strip() for x in plain if x.strip())
+    return {"text": (text or _pf_html_text(h))[:400000], "html": h[:20 * 1024 * 1024], "nur_html": bool(h) and not text,
+            "anhaenge": [{k: v for k, v in x.items() if k != "cid"} for x in anh if x["nr"] not in benutzt]}
+
+
+def _pf_abmelden(msg) -> dict:
+    """Newsletter abbestellen (List-Unsubscribe): Webseite und/oder Mail."""
+    out = {}
+    for u in _re.findall(r"<([^>]+)>", str(msg.get("List-Unsubscribe") or "").replace("\r", "").replace("\n", "")):
+        u = u.strip()
+        if u.lower().startswith("https://"):
+            out.setdefault("web", u[:2000])
+        elif u.lower().startswith("mailto:"):
+            p = _urlparse(u)
+            an = _urlunquote(p.path)
+            if _MAIL_EMAIL.match(an):
+                qs = _parse_qs(p.query)
+                out.setdefault("mail", {"an": an, "betreff": (qs.get("subject") or ["unsubscribe"])[0][:200], "text": (qs.get("body") or ["unsubscribe"])[0][:500]})
+    return out
+
+
+def _pf_mail_sync(x: dict) -> dict:
+    a, raw, v, uid, roh = _pf_roh_sync(x)
+    msg = _email.message_from_bytes(roh)
+    von = (_pf_people(msg.get("From")) or [{"name": _hdr(msg.get("From")), "addr": ""}])[0]
+    an, cc = _pf_people(msg.get("To")), _pf_people(msg.get("Cc"))
+    meine = _mail_addrs(a)
+    alle = [p["addr"].lower() for p in an + cc] + _addrs(msg.get("Delivered-To"), msg.get("X-Original-To"))
+    mid = (msg.get("Message-ID") or "").strip()
+    meta = _mail_meta_get(a["id"], mid or f"uid:{uid}") or {}
+    d = _pf_zerlegen(msg)
+    return {"konto": a["id"], "konto_name": a["name"], "konto_addr": a["address"], "farbe": a["color"], "raw": raw, "ordner": _pf_anzeige(raw), "v": v, "uid": uid,
+            "from": von["name"] or von["addr"], "addr": von["addr"].lower(), "an": an, "cc": cc, "bcc": _pf_people(msg.get("Bcc")),
+            "antwort_an": _pf_people(msg.get("Reply-To")) or [von], "an_mich": next((z for z in alle if z in meine), a["address"]), "identitaeten": meine,
+            "subject": _hdr(msg.get("Subject")).strip(), "ts": _mail_ts(msg.get("Date")), "message_id": mid,
+            "in_reply_to": (msg.get("In-Reply-To") or "").strip(), "references": " ".join(str(msg.get("References") or "").split()),
+            "abmelden": _pf_abmelden(msg), "prio": meta.get("prio", "normal"), "labels": meta.get("labels", []), "kurz": meta.get("kurz", ""),
+            "kb": len(roh) // 1024, **d}
+
+
+def _pf_verschieben_konto(m, quelle: dict, uids: list[str], ziel_acc: dict, ziel: str) -> tuple[int, str]:
+    """In ein anderes Konto: dort ablegen, dann hier in den Papierkorb (nichts geht verloren, wenn etwas schiefgeht)."""
+    n = 0
+    with _pf_imap(ziel_acc) as m2:
+        zraw = _pf_raw(m2, ziel_acc, ziel)
+        for uid in uids:
+            _, data = m.uid("fetch", uid.encode(), "(FLAGS BODY.PEEK[])")
+            tup = next((p for p in data or [] if isinstance(p, tuple)), None)
+            if not tup:
+                continue
+            rest = b" ".join(p for p in data if isinstance(p, bytes))
+            flags = "(\\Seen)" if b"\\seen" in (tup[0] + rest).lower() else None
+            ts = _mail_ts(_email.message_from_bytes(tup[1]).get("Date")) or time.time()
+            typ, _ = m2.append(_mq(zraw), flags, _imaplib.Time2Internaldate(ts), tup[1])
+            if typ != "OK":
+                raise RuntimeError(f"Ablegen in {ziel_acc['address']} fehlgeschlagen.")
+            _mail_uid_move(m, quelle, uid, _mail_special_sync(m, quelle, "trash", create=True))
+            n += 1
+    _pf_frisch(ziel_acc["id"])
+    return n, f"{ziel_acc['name']}: {_pf_anzeige(zraw)}"
+
+
+_PF_FLAGS = {"gelesen": ("+", "\\Seen"), "ungelesen": ("-", "\\Seen"), "markieren": ("+", "\\Flagged"), "entmarkieren": ("-", "\\Flagged")}
+_PF_ZIEL = {"archivieren": "archive", "papierkorb": "trash", "spam": "junk"}
+
+
+def _pf_aktion_sync(d: dict) -> dict:
+    akt = str(d.get("aktion") or "")
+    mails = [x for x in (d.get("mails") or []) if isinstance(x, dict)][:1000]
+    if not mails:
+        raise RuntimeError("Keine Mail ausgewählt.")
+    if akt not in _PF_FLAGS and akt not in _PF_ZIEL and akt not in ("verschieben", "posteingang", "endgueltig"):
+        raise RuntimeError("Unbekannte Aktion.")
+    if akt == "endgueltig" and d.get("bestaetigt") is not True:
+        raise RuntimeError("Endgültig löschen braucht dein Ja.")
+    gruppen: dict[tuple, list] = {}
+    for x in mails:
+        ziel = "INBOX" if akt == "posteingang" else str(x.get("ziel") or d.get("ziel") or "") if akt == "verschieben" else ""
+        gruppen.setdefault((str(x.get("konto") or ""), str(x.get("raw") or x.get("ordner") or "INBOX"), ziel), []).append(x)
+    fertig, probleme, zurueck, wohin = 0, [], [], []
+    for (kid, ordner, ziel), xs in gruppen.items():
+        try:
+            a = _pf_acc(kid)
+            with _pf_imap(a) as m:
+                raw, v, _n = _pf_select(m, a, ordner, readonly=False)
+                paare = []
+                for x in xs:
+                    try:
+                        paare.append((_pf_finden(m, x, v), x))
+                    except RuntimeError as exc:
+                        probleme.append(str(exc))
+                if not paare:
+                    continue
+                satz = ",".join(u for u, _ in paare)
+                if akt in _PF_FLAGS:
+                    op, flag = _PF_FLAGS[akt]
+                    typ, _ = m.uid("STORE", satz, op + "FLAGS", f"({flag})")
+                    if typ != "OK":
+                        raise RuntimeError("Der Mailserver hat das Markieren abgelehnt.")
+                    fertig += len(paare)
+                elif akt == "endgueltig":
+                    if _pf_arten(m, a).get(raw) not in ("trash", "junk", "drafts"):
+                        raise RuntimeError("Endgültig gelöscht wird nur aus Papierkorb, Spam oder Entwürfen.")
+                    m.uid("STORE", satz, "+FLAGS", "(\\Deleted)")
+                    caps = {c.upper() if isinstance(c, str) else c.decode().upper() for c in (m.capabilities or ())}
+                    typ, _ = m.uid("EXPUNGE", satz) if "UIDPLUS" in caps else m.expunge()
+                    if typ != "OK":
+                        raise RuntimeError("Der Mailserver hat das Löschen abgelehnt.")
+                    fertig += len(paare)
+                else:
+                    zk = str(d.get("ziel_konto") or "")
+                    if akt == "verschieben" and zk and zk != a["id"]:
+                        n, name = _pf_verschieben_konto(m, a, [u for u, _ in paare], _pf_acc(zk), ziel)
+                        fertig += n
+                        wohin.append(name)
+                    else:
+                        if akt == "verschieben" and not ziel:
+                            raise RuntimeError("Wohin? Bitte einen Ordner wählen.")
+                        zraw = _mail_special_sync(m, a, _PF_ZIEL[akt], create=True) if akt in _PF_ZIEL else _pf_raw(m, a, ziel)
+                        if zraw == raw:
+                            raise RuntimeError(f"Die Mail liegt schon in „{_pf_anzeige(raw)}“.")
+                        _mail_uid_move(m, a, satz, zraw)
+                        fertig += len(paare)
+                        wohin.append(_pf_anzeige(zraw))
+                        zurueck += [{"konto": a["id"], "raw": zraw, "uid": "", "v": "", "message_id": x["message_id"], "ziel": raw} for _, x in paare if x.get("message_id")]
+            _pf_frisch(a["id"])
+        except Exception as exc:  # noqa: BLE001 - ein Konto darf die anderen nicht aufhalten
+            probleme.append(str(exc)[:200])
+    if not fertig:
+        raise RuntimeError(probleme[0] if probleme else "Nichts geändert.")
+    was = _pf_mails(fertig)
+    ort = " und ".join(dict.fromkeys(wohin))
+    msg = {"gelesen": f"{was} als gelesen markiert.", "ungelesen": f"{was} als ungelesen markiert.", "markieren": f"{was} markiert.",
+           "entmarkieren": "Markierung entfernt.", "endgueltig": f"{was} endgültig gelöscht."}.get(akt) or f"{was} nach „{ort}“ verschoben."
+    return {"ok": True, "anzahl": fertig, "msg": msg + (f" {len(probleme)} nicht: {probleme[0]}" if probleme else ""), "zurueck": zurueck}
+
+
+def _pf_mails(n: int) -> str:
+    return "1 Mail" if n == 1 else f"{n} Mails"
+
+
+def _pf_ordner_aktion_sync(d: dict) -> dict:
+    a, akt = _pf_acc(d.get("konto")), str(d.get("aktion") or "")
+    with _pf_imap(a) as m:
+        fs = _mail_folders_sync(m, a, force=True)
+        delim = next((f["delim"] for f in fs if f["delim"]), "/")
+        name = _re.sub(r"[\x00-\x1f\"\\%*]+", "", str(d.get("name") or "")).strip()[:80]
+        if akt == "neu":
+            if not name:
+                raise RuntimeError("Wie soll der Ordner heißen?")
+            if d.get("unter"):
+                name = _utf7_dec(_pf_raw(m, a, str(d["unter"]))) + delim + name.replace(delim, "-")
+                raw = _utf7_enc(name)
+                typ, dd = m.create(_mq(raw))
+                if typ != "OK":
+                    raise RuntimeError("Ordner ließ sich nicht anlegen: " + ((dd or [b""])[0] or b"").decode("utf-8", "replace")[:120])
+                m.subscribe(_mq(raw))
+            else:
+                if any(f["name"].lower() == name.lower() for f in fs):
+                    raise RuntimeError(f"Den Ordner „{name}“ gibt es schon.")
+                raw = _mail_create_sync(m, a, name)
+            msg = f"Ordner „{_utf7_dec(raw)}“ angelegt."
+        else:
+            raw = _pf_raw(m, a, str(d.get("ordner") or ""))
+            art, zeig = _pf_arten(m, a).get(raw, ""), _pf_anzeige(raw)
+            if akt == "gelesen":
+                _r, _v, n = _pf_select(m, a, raw, readonly=False)
+                if n:
+                    m.uid("STORE", "1:*", "+FLAGS.SILENT", "(\\Seen)")
+                msg = f"Alles in „{zeig}“ ist gelesen."
+            elif akt == "leeren":
+                if d.get("bestaetigt") is not True:
+                    raise RuntimeError("Leeren braucht dein Ja.")
+                _r, _v, n = _pf_select(m, a, raw, readonly=False)
+                if n and art in ("trash", "junk"):
+                    m.uid("STORE", "1:*", "+FLAGS.SILENT", "(\\Deleted)")
+                    typ, _ = m.expunge()
+                    if typ != "OK":
+                        raise RuntimeError("Der Mailserver hat das Leeren abgelehnt.")
+                    msg = f"„{zeig}“ geleert, {_pf_mails(n)} endgültig gelöscht."
+                elif n:
+                    _mail_uid_move(m, a, "1:*", _mail_special_sync(m, a, "trash", create=True))
+                    msg = f"{_pf_mails(n)} aus „{zeig}“ in den Papierkorb gelegt."
+                else:
+                    msg = f"„{zeig}“ ist schon leer."
+            elif akt in ("umbenennen", "loeschen"):
+                if raw == "INBOX" or art:
+                    raise RuntimeError(f"„{zeig}“ ist ein fester Ordner und bleibt.")
+                if akt == "umbenennen":
+                    if not name:
+                        raise RuntimeError("Wie soll der Ordner heißen?")
+                    vor = raw.rsplit(delim, 1)[0] + delim if delim in raw else ""
+                    neu = vor + _utf7_enc(name.replace(delim, "-"))
+                    typ, dd = m.rename(_mq(raw), _mq(neu))
+                    if typ != "OK":
+                        raise RuntimeError("Umbenennen abgelehnt: " + ((dd or [b""])[0] or b"").decode("utf-8", "replace")[:120])
+                    m.subscribe(_mq(neu))
+                    raw, msg = neu, f"Ordner heißt jetzt „{_utf7_dec(neu)}“."
+                else:
+                    if d.get("bestaetigt") is not True:
+                        raise RuntimeError("Löschen braucht dein Ja.")
+                    if any(f["raw"].startswith(raw + delim) for f in fs):
+                        raise RuntimeError(f"„{zeig}“ hat Unterordner. Bitte zuerst die Unterordner löschen.")
+                    _r, _v, n = _pf_select(m, a, raw, readonly=False)
+                    if n:
+                        _mail_uid_move(m, a, "1:*", _mail_special_sync(m, a, "trash", create=True))
+                    m.select("INBOX")
+                    typ, dd = m.delete(_mq(raw))
+                    if typ != "OK":
+                        raise RuntimeError("Löschen abgelehnt: " + ((dd or [b""])[0] or b"").decode("utf-8", "replace")[:120])
+                    msg = f"Ordner „{zeig}“ gelöscht." + (f" In den Papierkorb gelegt: {_pf_mails(n)}." if n else "")
+                    raw = "INBOX"
+            else:
+                raise RuntimeError("Unbekannte Aktion.")
+    _mail_folder_cache.pop(a["id"], None)
+    _pf_frisch(a["id"])
+    return {"ok": True, "msg": msg, "raw": raw}
+
+
+def _pf_anhaenge(d: dict) -> list[tuple[str, str, bytes]]:
+    """Anhänge aus dem Fenster (Base64) und aus einer vorhandenen Mail (Weiterleiten, Entwurf)."""
+    out = []
+    for x in (d.get("anhaenge") or [])[:50]:
+        try:
+            daten = base64.b64decode(str(x.get("daten") or "").split(",", 1)[-1], validate=True)
+        except Exception:  # noqa: BLE001
+            raise RuntimeError(f"Der Anhang „{x.get('name')}“ ist beschädigt.") from None
+        out.append((str(x.get("name") or "Anhang")[:180], str(x.get("typ") or ""), daten))
+    q = d.get("anhaenge_von")
+    if isinstance(q, dict) and (q.get("nrs") or q.get("original")):
+        _a, _r, _v, _u, roh = _pf_roh_sync(q)
+        teile = _pf_teile(_email.message_from_bytes(roh))
+        for nr in (q.get("nrs") or [])[:50]:
+            if isinstance(nr, int) and 0 <= nr < len(teile):
+                out.append((_pf_dateiname(teile[nr], nr), teile[nr].get_content_type(), _pf_bytes(teile[nr])))
+        if q.get("original"):
+            out.append(("Originalmail.eml", "application/octet-stream", roh))
+    if sum(len(x[2]) for x in out) > PF_ANH_MAX:
+        raise RuntimeError(f"Die Anhänge sind zusammen größer als {PF_ANH_MAX // 1024 // 1024} MB. Das nehmen die meisten Mailserver nicht an.")
+    return out
+
+
+def _pf_entwurf_weg(d: dict) -> None:
+    """Der bearbeitete alte Entwurf verschwindet, sobald der neue liegt oder die Mail raus ist."""
+    q = d.get("entwurf")
+    if not (isinstance(q, dict) and q.get("uid")):
+        return
+    try:
+        _pf_aktion_sync({"aktion": "endgueltig", "bestaetigt": True, "mails": [q]})
+    except Exception as exc:  # noqa: BLE001
+        print(f"Postfach: alter Entwurf blieb liegen: {exc}", flush=True)
+
+
+def _pf_senden_sync(d: dict, entwurf: bool) -> dict:
+    von, konto = str(d.get("von") or ""), str(d.get("konto") or "")
+    text = str(d.get("text") or "").replace("\r\n", "\n")
+    betreff = " ".join(str(d.get("betreff") or "").split())[:900]
+    anh = _pf_anhaenge(d)
+    bezug = " ".join(str(d.get("in_reply_to") or "").split())
+    refs = " ".join(str(d.get("references") or "").split())
+    a = _pf_acc(konto) if konto and konto != "versand" else _mail_acc_for_sender(von)
+    kw = {"anhaenge": anh, "signatur": False}
+    if entwurf:
+        name = _mail_save_draft_sync(a, d.get("an") or "", betreff, text, von, d.get("cc") or "", bezug, refs, bcc=d.get("bcc") or "", **kw)
+        _pf_entwurf_weg(d)
+        _pf_frisch(a["id"])
+        return {"ok": True, "msg": f"Entwurf in „{name}“ gespeichert."}
+    r = _mail_send_sync(d.get("an") or "", betreff, text, bezug, refs, a, von, d.get("cc") or "", d.get("bcc") or "", orig=d.get("original"), **kw)
+    _pf_entwurf_weg(d)
+    _pf_frisch(a["id"])
+    return {"ok": True, "msg": f"Gesendet von {r['von']}." + ("" if r["gesendet_abgelegt"] else " Die Kopie in „Gesendet“ hat nicht geklappt."), "von": r["von"]}
+
+
+async def _pf_lauf(fn, *a):
+    """Aufruf im Thread; Fehler kommen als lesbarer Satz zurück."""
+    try:
+        return JSONResponse(await asyncio.to_thread(fn, *a), headers={"Cache-Control": "no-store"})
+    except RuntimeError as exc:
+        return JSONResponse({"ok": False, "msg": str(exc)[:400], "detail": str(exc)[:400]}, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        t = exc.args[0] if exc.args else exc
+        t = t.decode("utf-8", "replace") if isinstance(t, bytes) else str(exc)
+        return JSONResponse({"ok": False, "msg": f"Mailserver: {t[:300]}", "detail": f"Mailserver: {t[:300]}"}, status_code=502)
+
+
+async def _pf_json(request: Request) -> dict:
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+@app.get("/j/postfach/konten")
+async def pf_konten():
+    alle = _mail_accounts_all()
+    an = {a["id"] for a in _mail_accounts()}
+    konten = [{k: a[k] for k in ("id", "name", "address", "aliases", "color", "group", "signature", "default", "provider")} for a in alle if a["id"] in an]
+    return JSONResponse({"konten": konten, "aus": [a["address"] for a in alle if a["id"] not in an], "senden": _gmail_ready()}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/postfach/zaehler")
+async def pf_zaehler():
+    """Ungelesene im Posteingang je Konto (alle gleichzeitig)."""
+    def eins(a):
+        with _pf_imap(a) as m:
+            return _pf_status(m, "INBOX")[1]
+    accs = _mail_accounts()
+    r = await asyncio.gather(*(asyncio.to_thread(eins, a) for a in accs), return_exceptions=True)
+    return JSONResponse({"neu": {a["id"]: x for a, x in zip(accs, r) if isinstance(x, int)},
+                         "probleme": {a["id"]: str(x)[:200] for a, x in zip(accs, r) if isinstance(x, BaseException)}}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/postfach/ordner")
+async def pf_ordner(konto: str = "", frisch: int = 0):
+    return await _pf_lauf(lambda: _pf_ordner_sync(_pf_acc(konto), bool(frisch)))
+
+
+@app.get("/j/postfach/liste")
+async def pf_liste(konto: str = "alle", ordner: str = "INBOX", seite: int = 0, q: str = "", filter: str = "alle"):  # noqa: A002
+    seite = max(0, min(int(seite), 400))
+    if konto not in ("", "alle"):
+        def eins():
+            r = _pf_liste_sync(_pf_acc(konto), ordner, seite, q, filter)
+            return {**r, "mehr": ordner != "*" and (seite + 1) * PF_SEITE < r["total"], "seite": seite}
+        return await _pf_lauf(eins)
+    accs = _mail_accounts()
+    res = await asyncio.gather(*(asyncio.to_thread(_pf_liste_sync, a, ordner, min(seite, 19), q, filter, True) for a in accs), return_exceptions=True)
+    items, total, probleme = [], 0, []
+    for a, r in zip(accs, res):
+        if isinstance(r, BaseException):
+            if not (ordner.startswith("@") and "keinen Ordner" in str(r)):
+                probleme.append({"konto": a["id"], "name": a["name"], "msg": str(r)[:200]})
+            continue
+        items += r["list"]
+        total += r["total"]
+    items.sort(key=lambda x: -x["ts"])
+    if ordner == "*":
+        return JSONResponse({"list": items[:200], "total": total, "mehr": False, "seite": 0, "probleme": probleme})
+    return JSONResponse({"list": items[seite * PF_SEITE:(seite + 1) * PF_SEITE], "total": total, "mehr": (seite + 1) * PF_SEITE < total and seite < 19,
+                         "seite": seite, "probleme": probleme}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/postfach/mail")
+async def pf_mail(konto: str, uid: str, ordner: str = "INBOX", v: str = "", message_id: str = ""):
+    return await _pf_lauf(_pf_mail_sync, {"konto": konto, "uid": uid, "raw": ordner, "v": v, "message_id": message_id})
+
+
+@app.get("/j/postfach/anhang")
+async def pf_anhang(konto: str, uid: str, nr: int = -1, ordner: str = "INBOX", v: str = "", message_id: str = "", inline: int = 0):
+    """Ein Anhang, mit nr=-1 die ganze Mail als .eml. Im Browser angezeigt werden nur Bilder und PDF, alles andere wird geladen."""
+    def holen():
+        _a, _r, _v, _u, roh = _pf_roh_sync({"konto": konto, "uid": uid, "raw": ordner, "v": v, "message_id": message_id})
+        msg = _email.message_from_bytes(roh)
+        if nr < 0:
+            return (_re.sub(r"[^\w .,()-]+", "_", _hdr(msg.get("Subject"))).strip()[:80] or "Nachricht") + ".eml", "message/rfc822", roh
+        teile = _pf_teile(msg)
+        if nr >= len(teile):
+            raise RuntimeError("Diesen Anhang gibt es nicht.")
+        return _pf_dateiname(teile[nr], nr), teile[nr].get_content_type(), _pf_bytes(teile[nr])
+    try:
+        name, typ, daten = await asyncio.to_thread(holen)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": str(exc)[:300]}, status_code=400)
+    zeigen = bool(inline) and typ in ("image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf")
+    return Response(daten, media_type=typ if zeigen else "application/octet-stream",
+                    headers={"Content-Disposition": f"{'inline' if zeigen else 'attachment'}; filename*=UTF-8''{_quote(name, safe='')}",
+                             "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
+
+
+@app.get("/j/postfach/kontakte")
+async def pf_kontakte(q: str = ""):
+    """Vorschläge beim Tippen: Absender, die schon geschrieben haben."""
+    s = _re.sub(r"[%_\\]", "", str(q or "")).strip()[:60]
+    if len(s) < 2:
+        return JSONResponse({"list": []})
+    rows = _q("SELECT addr, MAX(sender) AS sender, COUNT(*) AS n FROM mail_meta WHERE addr<>'' AND (addr LIKE ? OR sender LIKE ?) "
+              "AND addr NOT LIKE '%noreply%' AND addr NOT LIKE '%no-reply%' GROUP BY addr ORDER BY n DESC, MAX(ts) DESC LIMIT 8", (f"%{s}%", f"%{s}%"))
+    return JSONResponse({"list": [{"addr": r["addr"], "name": "" if r["sender"] == r["addr"] else r["sender"]} for r in rows or []]})
+
+
+@app.post("/j/postfach/aktion")
+async def pf_aktion(request: Request):
+    return await _pf_lauf(_pf_aktion_sync, await _pf_json(request))
+
+
+@app.post("/j/postfach/ordner")
+async def pf_ordner_aktion(request: Request):
+    return await _pf_lauf(_pf_ordner_aktion_sync, await _pf_json(request))
+
+
+@app.post("/j/postfach/senden")
+async def pf_senden(request: Request):
+    """Senden nur durch den Klick auf „Senden“ im Fenster (das ist das Ja)."""
+    return await _pf_lauf(_pf_senden_sync, await _pf_json(request), False)
+
+
+@app.post("/j/postfach/entwurf")
+async def pf_entwurf(request: Request):
+    return await _pf_lauf(_pf_senden_sync, await _pf_json(request), True)
+
+
+@app.post("/j/postfach/regel")
+async def pf_regel(request: Request):
+    d = await _pf_json(request)
+    r = await TOOLS["mail_regeln"]["fn"]({k: str(d.get(k) or "") for k in ("aktion", "absender", "ziel", "prioritaet", "label")}, {"dev": "hud"})
+    return JSONResponse({"ok": "fehler" not in r, "msg": r.get("ergebnis") or r.get("fehler") or "", "regeln": r.get("regeln", [])})
+
+
+# ---------- Werkzeuge (Sprache, ohne Fenster) ----------
+@_tool("mail_postfach_zeigen", "Fenster Postfach öffnen: alle Mails sehen und bearbeiten, wahlweise ein Konto, einen Ordner, eine Suche oder eine neue Mail",
+       {"konto": ("text", False, "Konto; leer = alle Konten"), "ordner": ("text", False, "z. B. Gesendet, Papierkorb oder ein eigener Ordner"),
+        "suche": ("text", False, "Suchbegriff"), "neu": ("text", False, "ja = leere neue Mail öffnen")}, "lesen", group="E-Mail")
+async def _t_mail_postfach_zeigen(a, ctx):
+    c = {"suche": str(a.get("suche") or ""), "ordner": str(a.get("ordner") or ""), "neu": str(a.get("neu") or "").lower() in ("ja", "true", "1")}
+    if a.get("konto"):
+        hits = _mail_match(str(a["konto"]))
+        if not hits:
+            return {"fehler": f"Kein E-Mail-Konto passt zu „{a['konto']}“."}
+        c["konto"] = hits[0]["id"] if len(hits) == 1 else "alle"
+    return {"ok": True, "meldung": "Das Postfach ist offen.", "_client": {"postfach": c}}
+
+
+@_tool("mail_ordner_neu", "Ordner in einem Postfach anlegen, umbenennen oder alles darin als gelesen markieren",
+       {"aktion": ("text", True, "neu, umbenennen oder gelesen"), "konto": ("text", False, "Konto; leer = Standardkonto"),
+        "ordner": ("text", False, "vorhandener Ordner (umbenennen, gelesen)"), "name": ("text", False, "neuer Name")}, "normal", group="E-Mail")
+async def _t_mail_ordner_neu(a, ctx):
+    akt = {"anlegen": "neu", "erstellen": "neu"}.get(str(a["aktion"]).lower().strip(), str(a["aktion"]).lower().strip())
+    if akt not in ("neu", "umbenennen", "gelesen"):
+        return {"fehler": "aktion: neu, umbenennen oder gelesen."}
+    if akt == "umbenennen" and not a.get("ordner"):
+        return {"fehler": "Welcher Ordner soll umbenannt werden?"}
+    try:
+        r = await asyncio.to_thread(_pf_ordner_aktion_sync, {"konto": _mail_acc(a.get("konto"))["id"], "aktion": akt, "ordner": a.get("ordner") or "INBOX", "name": a.get("name") or ""})
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+    return {"ok": True, "meldung": r["msg"]}
+
+
+@_tool("mail_ordner_loeschen", "Ordner in einem Postfach löschen (Mails kommen in den Papierkorb) oder Papierkorb/Spam endgültig leeren. Fragt vorher nach",
+       {"aktion": ("text", True, "loeschen oder leeren"), "ordner": ("text", True, "Ordner, z. B. Papierkorb, Spam oder ein eigener"),
+        "konto": ("text", False, "Konto; leer = Standardkonto")}, "kritisch", group="E-Mail")
+async def _t_mail_ordner_loeschen(a, ctx):
+    akt = "leeren" if "leer" in str(a["aktion"]).lower() else "loeschen"
+    try:
+        r = await asyncio.to_thread(_pf_ordner_aktion_sync, {"konto": _mail_acc(a.get("konto"))["id"], "aktion": akt, "ordner": a["ordner"], "bestaetigt": True})
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+    return {"ok": True, "meldung": r["msg"]}
+
+
+def _pf_ask_loeschen(a: dict) -> str:
+    try:
+        wo = _mail_acc(a.get("konto"))["address"]
+    except RuntimeError:
+        wo = str(a.get("konto") or "dem Standardkonto")
+    return (f"den Ordner „{a.get('ordner')}“ in {wo} leeren (Papierkorb und Spam werden dabei endgültig gelöscht)" if "leer" in str(a.get("aktion")).lower()
+            else f"den Ordner „{a.get('ordner')}“ in {wo} löschen (die Mails kommen in den Papierkorb)")
+
+
+TOOLS["mail_ordner_loeschen"]["ask"] = _pf_ask_loeschen
+
+
+# ---------- Sprache (schnell, ohne KI) ----------
+_PF_AUF = _re.compile(r"^(?:jarvis[\s,]+)?(?:bitte\s+)?(?:(?:öffne|oeffne|zeig(?:e)?(?: mir)?|mach|geh(?:e)? (?:in|zu))\s+)(?:bitte\s+)?(?:(?:das|den|die|mein(?:e|en)?|ins|zum|alle)\s+)*"
+                      r"(?P<was>mail-?postfach|e-?mail-?postfach|postfächer|postfaecher|postfach|mail-?programm|mail-?fenster|papierkorb|spam-?ordner|entwürfe|entwuerfe|gesendete[nr]? (?:e-?)?mails|posteingangs?-?fenster)\b"
+                      r"\s*(?:(?:von|vom|für|fuer|bei|in|im)\s+)?(?P<rest>.*?)\s*(?:\b(?:auf|an|bitte)\b\s*)*[.!?]*$", _re.I)
+
+
+async def _pf_intent(text: str, low: str, dev: str) -> dict | None:
+    m = _PF_AUF.match(text)
+    if m:
+        was, rest = m.group("was").lower(), m.group("rest").strip(" .!?")
+        ordner = "@trash" if was == "papierkorb" else "@junk" if was.startswith("spam") else "@drafts" if was.startswith("entw") else "@sent" if was.startswith("gesend") else ""
+        if ordner and rest and not _re.search(r"mail|postfach|konto|@", low) and not _mail_accs_in_text(low):
+            return None  # „Zeig den Papierkorb von OneDrive“ ist etwas anderes
+        if ordner in ("@trash",) and not rest and not _re.search(r"mail|postfach", low):
+            return None
+        rest = _re.sub(r"^(?:(?:konto|postfach|den mails|mails|meine[nrm]?|dem|das)\s*)+", "", rest, flags=_re.I).strip()
+        c = {"ordner": ordner}
+        if rest:
+            hits = _mail_accs_in_text(rest.lower()) or _mail_match(rest)
+            if not hits:
+                return {"handled": True, "say": f"Ein Postfach „{rest[:60]}“ kenne ich nicht, {USER_TITLE}. Ich öffne alle.", "postfach": c}
+            c["konto"] = hits[0]["id"] if len(hits) == 1 else "alle"
+            name = hits[0]["name"] if len(hits) == 1 else "alle passenden Konten"
+            return {"handled": True, "say": f"Das Postfach {name}, {USER_TITLE}.", "postfach": c}
+        return {"handled": True, "say": f"Dein Postfach, {USER_TITLE}.", "postfach": c}
+    if _re.match(r"^(?:jarvis[\s,]+)?(?:öffne|oeffne|zeig(?:e)?(?: mir)?|mach)\s+(?:bitte\s+)?(?:ein(?:e)?\s+)?(?:neue|leere)\s+(?:e-?)?mail(?:\s+auf)?[.!]?$", low):
+        return {"handled": True, "say": "Eine neue Mail.", "postfach": {"neu": True}}
+    m = _re.match(r"^(?:jarvis[\s,]+)?(?:leg(?:e)?|erstell(?:e)?|mach(?:e)?)\s+(?:bitte\s+)?(?:einen\s+)?(?:neuen\s+)?mail-?ordner\s+[„\"]?(.+?)[“\"]?(?:\s+(?:im|in|bei|für)\s+(?:konto\s+|postfach\s+)?(\S+))?(?:\s+an)?[.!]?$", text, _re.I)
+    if m:
+        return await _tool_say(dev, "mail_ordner_neu", {"aktion": "neu", "name": m.group(1).strip(), "konto": m.group(2) or ""}, "{meldung}")
+    m = _re.match(r"^(?:jarvis[\s,]+)?(?:leere?|mach)\s+(?:bitte\s+)?(?:den\s+)?(?:mail-?(papierkorb|spam)(?:-?ordner)?|(papierkorb|spam)(?:-?ordner)?\s+(?:im|in|vom|von|bei)\s+(?:meinem\s+)?(?:postfach|konto|den mails|mails))\s*(.*?)(?:\s+leer)?[.!]?$", text, _re.I)
+    if m:
+        rest = m.group(3).strip()
+        accs = _mail_match(rest) if rest else []
+        return await _tool_say(dev, "mail_ordner_loeschen", {"aktion": "leeren", "ordner": (m.group(1) or m.group(2)).capitalize(), "konto": accs[0]["id"] if accs else ""}, "{meldung}")
+    return None
+
+
+_pf_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - „Öffne das Postfach …“
+    if PREFS_UPSTREAM or _listen_active(dev):
+        return await _pf_prev_phase2(text, dev)
+    t = (text or "").strip()
+    if len(t) < 160:
+        try:
+            r = await _pf_intent(t, t.lower(), dev)
+            if r:
+                return r
+        except RuntimeError as exc:
+            return {"handled": True, "say": str(exc)[:300]}
+    return await _pf_prev_phase2(text, dev)
+
+
 # Neue GET-Seiten vor die Weltblick-Auffangseite einsortieren (sonst 404)
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
@@ -118375,7 +119325,7 @@ _RG_DINGE = r"licht\w*|lampe\w*|heizung\w*|rol+(?:ä|a)?l*(?:a|ä|ae)den|jalousi
 _RG_BEREICHE: dict[str, tuple[str, tuple, str, str]] = {
     "mail": ("Mails verschicken", (r"\be?-?mails?\b", r"\b(?:ver|ab)?(?:schick|send)\w*|\bbeantwort\w*|\bweiter(?:leit|zuleit)\w*"), r"^mail_(?:senden|weiterleiten)$", ""),
     "mail_weg": ("Mails löschen", (r"\be?-?mails?\b", r"\bl(?:ö|oe)sch\w*|\bpapierkorb\b|\baufr(?:ä|ae)um\w*"),
-                 r"^mail_(?:papierkorb|aufraeumen|werbung_papierkorb|alles_loeschen)$", ""),
+                 r"^mail_(?:papierkorb|aufraeumen|werbung_papierkorb|alles_loeschen|ordner_loeschen)$", ""),
     "sms": ("SMS verschicken", (r"\bsms\b",), r"^sms_senden$", ""),
     "anruf": ("anrufen", (r"\bruf\w*\b.*\ban\b|\banruf\w*|\banzurufen\b",), r"^tel_anrufen$", ""),
     "kauf": ("bestellen", (r"\bbestell\w*|\bkauf\w*",), r"^amazon_bestellen$", ""),
