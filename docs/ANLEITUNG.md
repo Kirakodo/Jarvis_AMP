@@ -276,7 +276,7 @@ Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit 
 | Gedächtnis | Gedächtnis · Verlauf · Gehirn |
 | Mitschreiben & Übersetzen | Zuhören · Meeting · Live-Übersetzer (Karten-Seite) |
 | Server | AMP · Root-Server · Hacker-Terminal |
-| Geräte | Geräte (ESP) · Knoten · Rabbit R1 · Echo Spot · WLAN-Sensor · Netz-Radar · Signale |
+| Geräte | Geräte (ESP) · Cluster · Knoten · Rabbit R1 · Echo Spot · WLAN-Sensor · Netz-Radar · Signale |
 | Fernwartung | Fernsteuerung · Diagnose |
 | Sicherheit | Sicherheit · Deepfake-Prüfer |
 | Simulieren | Android · Windows · Linux · Standort simulieren · Simulationen |
@@ -2670,6 +2670,34 @@ Prüft alle 5 Minuten, ob eine eigene App mit allem, was sie braucht, läuft.
 
 Andere Apps können dasselbe Format liefern: `{"ok": true, "checks": {"datenbank": {"ok": true, "msg": "12 ms"}}}`.
 Zugangsdaten liegen nur in `jarvis/data/secrets.json` auf dem Server.
+
+## Cluster: PC und Raspberry Pi rechnen mit
+
+Ist dein PC an oder läuft ein Jarvis-Knoten (Raspberry Pi), nimmt er dem Server Arbeit ab. Handy-App und Home-Assistant-Integration
+rechnen nicht mit. Es ist nichts einzustellen: Das Gerät meldet sich von selbst, sobald es den neuen Jarvis-Stand hat.
+
+**Deine Programme gehen vor.** Jarvis rechnet mit niedrigster Priorität und höchstens auf der Hälfte der Kerne (Pi: 75 %, änderbar). Brauchen
+andere Programme den Rechner, hört er nach spätestens 3 Sekunden auf und macht erst nach 10 Sekunden Ruhe weiter. Bei Spiel/Vollbild, Akku,
+knappem Arbeitsspeicher oder zu warmem Pi sofort. Angefangene Arbeit geht an den Server zurück, es geht nichts verloren.
+
+**Grafikkarte:** Einmal im Fenster Cluster auf „KI auf diesem PC einrichten“ drücken (oder „Richte die KI auf meinem PC ein“). Jarvis lädt
+Ollama (rund 2 GB, mit Prüfsumme) und dieselben Modelle wie der Server nach `.openjarvis/hud/data/ollama`. NVIDIA rechnet über CUDA, AMD über
+ROCm oder Vulkan, Intel über Vulkan, ohne passende Karte die CPU. Läuft auf dem PC schon ein eigenes Ollama mit demselben Modell, nimmt
+Jarvis dieses. „KI entfernen“ löscht alles wieder.
+
+| Wird schneller | Wird nicht schneller |
+| --- | --- |
+| viele Bilder und gescannte Seiten | eine einzelne Antwort (wird nicht auf Geräte zerlegt) |
+| lange Aufnahmen und Videos abschreiben (Stücke gleichzeitig) | Licht schalten, Websuche, Wetter |
+| Lernen, Hintergrund-Arbeit, Programmieren | alles, was eine Internet-KI beantwortet |
+| mit guter Grafikkarte auch der Chat | Sprachmodell auf dem Raspberry Pi (zu langsam) |
+
+- **Kopfzeile am PC:** zeigt, wie viel CPU und Grafikkarte Jarvis gerade nutzt. ⏻ schaltet das Mitrechnen auf diesem PC sofort aus oder an.
+- **Kachel „Cluster“** (unter „Systeme“): Summe aller Geräte (CPU, RAM, Disk, Grafik), Verlauf 24 Stunden, Liste der Geräte.
+- **Fenster** (Werkzeuge → Geräte → Cluster): an/aus und Anteil je Gerät, KI einrichten/entfernen, erledigte Aufgaben.
+- **Sprache:** „Welche Geräte rechnen mit?“, „Mein PC soll nicht mitrechnen“, „Cluster an/aus“, „Nimm höchstens 30 Prozent vom PC“.
+- Passt zu „Lokal zuerst“: Schreibt das lokale Modell auf dem PC schnell genug, springt seltener eine Bezahl-KI ein.
+- Ganz abschalten: `JARVIS_CLUSTER=0` (Server oder Gerät).
 
 ## Design
 

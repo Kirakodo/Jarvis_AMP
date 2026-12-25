@@ -1714,6 +1714,20 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .sg-item b { display: block; font-weight: 600; }
   .sg-item small { display: block; color: var(--muted); font-size: 12px; margin: 2px 0 4px; }
   .sg-btns { display: flex; gap: 6px; align-items: center; } .sg-btns span { margin-left: auto; color: var(--muted); font: 500 10.5px var(--mono); }
+  /* Cluster: Schalter + Anzeige in der PC-Kopfzeile, Kachel mit der Summe aller Geräte */
+  #head-cluster { padding: 0; gap: 0; overflow: hidden; white-space: nowrap; flex: none; } #head-cluster[hidden] { display: none; }
+  #head-cluster button { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; white-space: nowrap; }
+  #head-cluster #hc-an { padding: 3px 10px 3px 7px; border-left: 1px solid var(--line); margin-left: 5px; } #head-cluster button:hover, #head-cluster button:focus-visible { color: var(--hi); background: rgba(var(--acc-rgb), .14); }
+  #head-cluster.akt { color: var(--accent); border-color: rgba(var(--acc-rgb), .5); } #head-cluster.akt .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: cluPuls 1.4s ease-in-out infinite; }
+  #head-cluster.platz { color: var(--warn); } #head-cluster.platz .dot { background: var(--warn); } #head-cluster.aus #hc-text { opacity: .7; }
+  #head-cluster svg.i { width: 14px; height: 14px; } #conn { white-space: nowrap; } #hc-kurz { display: none; }
+  @media (max-width: 1759px) { #hc-text { display: none; } #hc-kurz { display: inline; } #head-cluster svg.i { display: none; } body:not(.mobile) header:has(#head-cluster:not([hidden])) .head-center { padding: 6px 8px; font-size: 12px; } }
+  body.mobile #head-cluster { display: none; } @keyframes cluPuls { 50% { opacity: .35; } } @media (prefers-reduced-motion: reduce) { #head-cluster .dot { animation: none !important; } }
+  #rings-cluster.vier { grid-template-columns: repeat(4, 1fr); } #rings-cluster .ring[hidden] { display: none; }
+  .clu-g { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 7px; align-items: center; font-size: 12px; padding: 3px 0; } .clu-g i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .clu-g span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .clu-g small { color: var(--muted); font: 500 10.5px var(--mono); white-space: nowrap; }
+  .clu-g.gut i { background: var(--ok); } .clu-g.akt i { background: var(--accent); box-shadow: 0 0 6px var(--accent); } .clu-g.warn i { background: var(--warn); }
+  .sh-legend i { font-style: normal; font: 500 10.5px var(--mono); } .sh-legend .c { color: var(--accent); } .sh-legend .r { color: #a78bfa; } .sh-legend .d { color: #4BE39A; } .sh-legend .g { color: #fbbf24; } .sh-gpu { stroke: #fbbf24; }
   .sh-wrap svg { display: block; width: 100%; height: 64px; margin: 2px 0 8px; }
   .sh-wrap polyline { fill: none; stroke-width: 1.3; vector-effect: non-scaling-stroke; }
   .sh-cpu { stroke: var(--accent); } .sh-ram { stroke: #a78bfa; } .sh-disk { stroke: #4BE39A; opacity: .7; }
@@ -2405,6 +2419,7 @@ body.mobile #holo .ho-tag span{display:none}
   <div class="head-center" id="head-clock">--:--:--<span>|</span>--</div>
   <div class="head-right">
     <span class="chip update" id="head-update" title="Update verfügbar" hidden>Update</span>
+    <span class="chip" id="head-cluster" hidden><button type="button" id="hc-info"><span class="dot"></span><svg class="i"><use href="#i-net"/></svg><span id="hc-text">Cluster</span><span id="hc-kurz"></span></button><button type="button" id="hc-an" aria-label="Mitrechnen an oder aus">⏻</button></span>
     <span class="chip" id="head-weather" title="Wetter">–</span>
     <span class="chip alarm" id="head-alarm" title="Aktive Warnungen" hidden></span>
     <button class="icon-btn" data-act="hist-open" title="Gesprächsverlauf aller Geräte durchsuchen"><svg class="i"><use href="#i-hist"/></svg>Verlauf</button>
@@ -2579,6 +2594,17 @@ body.mobile #holo .ho-tag span{display:none}
       <div class="ring-group" id="rg-local" hidden><div class="rg-title"><span id="rg-local-name">DIESES GERÄT</span><span><span id="rg-local-up"></span> <button class="small-btn" data-act="devd-open" id="rg-local-det" hidden>Details</button></span></div><div class="rings" id="rings-local"></div><div class="rg-foot" id="rg-local-foot"></div></div>
       <div class="rg-title"><span>GERÄTE ONLINE</span><span id="dev-count">–</span></div>
       <div class="dev-list" id="dev-list"><span class="hint">–</span></div>
+    </div>
+  </section>
+</template>
+
+<template id="tpl-cluster">
+  <section class="panel" data-panel="cluster">
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-net"/></svg>Cluster</span><button class="small-btn" data-act="clu-open" title="Cluster-Fenster: Geräte, Anteil, KI einrichten">Öffnen</button></div>
+    <div class="panel-body">
+      <div class="ring-group" id="rg-cluster"><div class="rg-title"><span>CLUSTER</span><span id="clu-n"></span></div><div class="rings" id="rings-cluster"></div><div class="rg-foot" id="clu-foot"></div></div>
+      <div class="sh-wrap" id="clu-hist"><div class="rg-title"><span>CLUSTER 24 H</span><span class="sh-legend" id="clu-legend"></span></div><svg id="clu-chart" viewBox="0 0 300 64" preserveAspectRatio="none"></svg></div>
+      <div id="clu-ger"></div>
     </div>
   </section>
 </template>
@@ -4705,6 +4731,7 @@ if (!("speechSynthesis" in window)) {
 /* ================= Zustand & Speicher ================= */
 const PANELS = {
   system:  { name: "Systeme (Ringe)" },
+  cluster: { name: "Cluster (alle Geräte in Summe)" },
   calendar: { name: "Termine" },
   timers:  { name: "Timer & Erinnerungen" },
   weather: { name: "Wetter" },
@@ -4733,7 +4760,7 @@ const PANELS = {
   sim:     { name: "Simulationen", hide: true },
 };
 const DEFAULT_LAYOUT = {
-  left: ["system", "weather", "camera"],
+  left: ["system", "cluster", "weather", "camera"],
   center: ["core"],
   right: ["chat", "timers", "calendar", "clock"],
   hidden: [],
@@ -5437,6 +5464,9 @@ function normalizeLayout() {
     layout[c] = (layout[c] || []).filter(id => PANELS[id] && !seen.has(id) && seen.add(id));
   }
   layout.hidden = (layout.hidden || []).filter(id => PANELS[id]);
+  if (!seen.has("cluster")) for (const c of ["left", "center", "right"]) {  // Cluster gehört direkt unter die Server-Kachel (auch in schon gespeicherten Aufteilungen)
+    const i = layout[c].indexOf("system"); if (i >= 0) { layout[c].splice(i + 1, 0, "cluster"); seen.add("cluster"); if (layout.hidden.includes("system")) layout.hidden.push("cluster"); break; }
+  }
   for (const id of Object.keys(PANELS)) if (!seen.has(id)) { (id === "core" ? layout.center : layout.right).push(id); if (PANELS[id].hide) layout.hidden.push(id); }
 }
 
@@ -18025,6 +18055,7 @@ const ZOOM = (() => {
   /* Je Kachel: Einstellungen [Name, Ort, Überschrift] und optional mehr Details */
   const SET = {
     system: [["Server-Grenzwerte", "drawer", "Server und Updates"], ["Geräte verwalten", "devd"]],
+    cluster: [["Cluster-Fenster (Geräte, Anteil, KI einrichten)", "act:clu-open"]],
     weather: [["Wetter-Anzeige und Stadt", "drawer", "Wetter"], ["Standort", "drawer", "Standort"]],
     calendar: [["Kalender", "conn", "Kalender"], ["Google-Zugang", "zd", "Google Kalender"], ["iCal-Links", "zd", "iCal-Kalender"]],
     timers: [["Töne", "drawer", "Ton und Vorlesen"]],
@@ -18052,7 +18083,7 @@ const ZOOM = (() => {
     suggest: [["Gedächtnis und Lernen", "conn", "Gedächtnis und Lernen"]],
   };
   const SAY = {
-    system: "„Wie ausgelastet ist der Server?“",
+    system: "„Wie ausgelastet ist der Server?“", cluster: "„Welche Geräte rechnen mit?“",
     weather: "„Wie wird das Wetter morgen?“", calendar: "„Was steht heute an?“", timers: "„Stell einen Timer auf zehn Minuten“",
     notes: "„Was steht auf meiner Liste?“", mail: "„Habe ich neue Mails?“", news: "„Was gibt es Neues?“",
   };
@@ -18171,7 +18202,7 @@ const ZOOM = (() => {
   });
 
   /* ---------- Sprache ---------- */
-  const ALIAS = { system: ["systeme", "system", "server", "auslastung"], weather: ["wetter"], clock: ["uhr", "laufzeit"], camera: ["kamera", "bildschirm"],
+  const ALIAS = { system: ["systeme", "system", "server", "auslastung"], cluster: ["cluster-kachel", "cluster", "rechenverbund"], weather: ["wetter"], clock: ["uhr", "laufzeit"], camera: ["kamera", "bildschirm"],
     chat: ["unterhaltung", "chat"], calendar: ["termine", "kalender"], timers: ["timer", "erinnerungen", "wecker"], notes: ["notizen", "aufgaben"],
     home: ["home assistant", "smart home", "haus"], mail: ["mails", "e-mails", "mail"], sites: ["websites", "webseiten"], apps: ["app-systeme", "app systeme", "apps"],
     github: ["github", "git hub"], news: ["nachrichten", "news"], suggest: ["vorschläge"],
@@ -28949,7 +28980,7 @@ const SOLO = (() => {
     meeting: () => { if (!(LISTEN.on && LISTEN.state && LISTEN.state.mode === "meeting")) { if (LISTEN.on) LISTEN.stop(); LISTEN.toggle("meeting"); } else LISTEN.meetWin(); },
     claude: () => runAct("claude"), show: () => runAct("show"),
   };
-  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "news", "github", "apps", "sites", "amp", "rootsrv", "mcn", "esp", "ruview", "daten", "re", "sim"])
+  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "cluster", "news", "github", "apps", "sites", "amp", "rootsrv", "mcn", "esp", "ruview", "daten", "re", "sim"])
     WINS["k_" + k] = () => runAct("k_" + k);
   const OWN = {
     listen: { t: "Zuhören", r: listen },
@@ -29873,6 +29904,7 @@ const TC = (() => {
   /* Teile je Kachel: [Schlüssel, Name, CSS-Auswahl, Sprach-Wörter] */
   const PARTS = {
     system: [["ring", "Server-Ringe", "#rg-server", "ringe server auslastung"], ["chart", "Verlauf 24 Std.", ".sh-wrap", "verlauf diagramm kurve"], ["local", "Dieses Gerät", "#rg-local", "dieses gerät gerät pc"], ["devs", "Geräte online", ".panel-body > .rg-title, #dev-list", "geräte online liste"]],
+    cluster: [["ring", "Ringe (Summe)", "#rg-cluster", "ringe summe auslastung"], ["chart", "Verlauf 24 Std.", "#clu-hist", "verlauf diagramm kurve"], ["ger", "Geräte-Liste", "#clu-ger", "geräte liste"]],
     weather: [["main", "Temperatur und Ort", ".weather-main", "temperatur ort"], ["det", "Feuchte, Wind, Gefühlt", ".panel-body > .tiles", "feuchte wind gefühlt details"], ["rain", "Regen in 2 Std. (WeatherNow)", "#wn-box", "regen weathernow niederschlag"],
       ["warn", "Warnungen", "#wx-warn", "warnung warnungen unwetter"], ["hours", "Stunden-Vorhersage", "#wx-hours", "stunden stündlich"], ["days", "Tage-Vorhersage", "#wx-days", "tage vorhersage woche"], ["radar", "Regenradar", "#wx-radar", "radar karte"]],
     clock: [["time", "Uhrzeit", "#c-time", "uhrzeit zeit"], ["date", "Datum", "#c-date", "datum"], ["up", "Laufzeit", ".panel-body > .tiles", "laufzeit sitzung"]],
@@ -34307,7 +34339,7 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "uebersetzer", n: "Li
     telefon: () => ZOOM.goSet("conn", "Telefon"),
     convs: () => { setMobileTab("chat"); const b = $('[data-act="convs-open"]'); if (b) b.click(); },
   };
-  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "news", "github", "apps", "sites", "amp", "rootsrv", "mcn", "esp", "ruview", "daten", "re", "sim"]) W["k_" + k] = big(k);
+  for (const k of ["mail", "home", "calendar", "notes", "weather", "timers", "system", "cluster", "news", "github", "apps", "sites", "amp", "rootsrv", "mcn", "esp", "ruview", "daten", "re", "sim"]) W["k_" + k] = big(k);
   const _run = runAct;
   runAct = function (id) {
     if (!ACT(id) && W[id]) { try { return W[id](); } catch (e) { console.warn("Widget-Aktion", id, e); return; } }
@@ -36077,7 +36109,7 @@ const HUB = (() => {
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
     { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
     { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "cterm"], say: ["server", "meine server"] },
-    { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "knoten", "r1", "spot", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
+    { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "cluster", "knoten", "r1", "spot", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
     { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
@@ -36105,6 +36137,8 @@ const HUB = (() => {
     { id: "crucible", n: "Crucible", i: "i-cube", run: () => SHOW.open({ type: "web", title: "Crucible", url: "/j/crucible/fenster" }) },
     /* Verbund-Geist (Server /j/geist/fenster): alle Geräte als ein Geist, Schwarm, Wissen aufsaugen, Selbst verbessern, Lage, Not-Aus */
     { id: "geist", n: "Verbund-Geist", i: "i-brain", run: () => SHOW.open({ type: "web", title: "Verbund-Geist", url: "/j/geist/fenster" }) },
+    /* Cluster (Server /j/cluster/fenster): PC und Raspberry Pi rechnen mit */
+    { id: "cluster", n: "Cluster", i: "i-net", run: () => SHOW.open({ type: "web", title: "Cluster", url: "/j/cluster/fenster" }) },
   ];
   for (const c of CAM_ACTS) {
     if (ACT(c.id) || (c.need && !c.need())) continue;
@@ -36121,7 +36155,7 @@ const HUB = (() => {
   const V = () => (typeof VIEWS !== "undefined" ? VIEWS : null);
   /* Mitglieder, die ein Anzeige-Fenster öffnen (keine eigene Ansicht: Web-Fenster vom Server, Kamera-Fenster …):
      bekommen die Reiter oben im Anzeige-Fenster und öffnen am PC groß wie die übrigen Gruppen-Fenster. */
-  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster" };
+  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster" };
   const SWT = { camwin: d => d.type === "cam", mimik: d => d.type === "tile" && d.id === "camera", vrules: d => d.type === "vrules", vxwin: d => d.type === "vx", meeting: d => d.type === "meeting", show: d => d.type === "ask" };
   const ohneAnker = u => String(u || "").split("#")[0];   // „…/fenster#auftrag“ (Sprache, Push) ist dieselbe Funktion
   const webWin = id => {
@@ -37860,6 +37894,68 @@ HOLOSET.load();
     if (!tS.ok) e.preventDefault();
   }, { passive: false });
   window.NOSCROLL = { fix, pruefe, zoom, qcPruefen };
+})();
+</script>
+<script>
+"use strict";
+/* ================= Cluster: Kachel (Summe aller Geräte) und Schalter in der PC-Kopfzeile =================
+   Kachel: /j/cluster (Server + PCs + Raspberry Pis zusammen). Kopfzeile nur am PC: /local/cluster zeigt, wie viel Jarvis von
+   DIESEM PC gerade nutzt; ⏻ schaltet das Mitrechnen sofort aus oder an, Klick auf den Text öffnet das Fenster. */
+const CLU = (() => {
+  const C = 2 * Math.PI * 30, KEYS = [["cpu", "CPU"], ["ram", "RAM"], ["disk", "Disk"], ["gpu", "Grafik"]], R = v => Math.round(+v || 0);
+  const Z = { rechnet: ["akt", "rechnet mit"], bereit: ["gut", "bereit"], platz: ["warn", "macht Platz"], aus: ["", "aus"] };
+  async function kachel() {
+    const box = $("#rings-cluster"); if (!box || !vis("cluster") || document.hidden) return;
+    let d; try { const r = await fetch("/j/cluster", { cache: "no-store" }); if (!r.ok) throw 0; d = await r.json(); } catch { $("#clu-foot").textContent = "Server nicht erreichbar"; return; }
+    if (!box.firstChild) box.innerHTML = KEYS.map(([k, n]) => `<div class="ring"><svg viewBox="0 0 70 70"><circle class="tick" cx="35" cy="35" r="34"/><circle class="bg" cx="35" cy="35" r="30"/>
+      <circle class="fg" id="rc-${k}" cx="35" cy="35" r="30" stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg><b id="rc-${k}-v">–</b><small>${n}</small></div>`).join("");
+    const s = d.summe, gpu = s.gpu !== null && s.gpu !== undefined;
+    for (const [k] of KEYS) if (k !== "gpu" || gpu) setRing("rc-" + k, s[k]);
+    $("#rc-gpu").closest(".ring").hidden = !gpu; box.classList.toggle("vier", gpu);
+    $("#clu-n").textContent = d.an ? `${s.geraete} ${s.geraete === 1 ? "Gerät" : "Geräte"}` : "aus";
+    $("#clu-foot").textContent = [`${s.kerne} Kerne`, `${R(s.ram_belegt_gb)}/${R(s.ram_gb)} GB`, s.vram_gb ? `${R(s.vram_gb)} GB Grafik` : "", s.arbeit ? `${s.arbeit} ${s.arbeit === 1 ? "Aufgabe läuft" : "Aufgaben laufen"}` : `${s.erledigt} erledigt`].filter(Boolean).join(" · ");
+    $("#clu-ger").innerHTML = d.geraete.map(g => {
+      const z = !g.online ? ["", "offline"] : !g.an ? Z.aus : Z[g.zustand] || Z.bereit;
+      return `<div class="clu-g ${z[0]}" title="${escapeHtml(g.grund || z[1])}"><i></i><span>${escapeHtml(g.name)}</span><small>${!g.online || !g.an || z === Z.platz ? z[1] : g.id === "server" ? `CPU ${R(g.cpu)} %` : `Jarvis ${R(g.cpu_jarvis)} %${g.gpu !== null && g.gpu !== undefined ? ` · Grafik ${R(g.gpu_jarvis)} %` : ""}`}</small></div>`;
+    }).join("");
+  }
+  async function verlauf() {
+    const el = $("#clu-chart"); if (!el || !vis("cluster")) return;
+    let j; try { j = await (await fetch("/j/cluster/verlauf?hours=24", { cache: "no-store" })).json(); } catch { return; }
+    const p = j.points || [], W = 300, H = 64, t0 = Date.now() / 1000 - 86400;
+    if (p.length < 2) { el.innerHTML = '<text x="150" y="36" text-anchor="middle" class="sh-empty">Verlauf sammelt sich, sobald ein Gerät mitrechnet</text>'; $("#clu-legend").textContent = ""; return; }
+    const X = t => ((t - t0) / 86400 * W).toFixed(1), Y = v => (H - Math.max(0, Math.min(100, v)) / 100 * H).toFixed(1), lim = (j.limits || {}).cpu || 90, l = p[p.length - 1];
+    const line = k => p.filter(q => q[k] !== null && q[k] !== undefined).map(q => `${X(q.ts)},${Y(q[k])}`).join(" ");
+    el.innerHTML = [6, 12, 18].map(h => `<line class="sh-grid" x1="${W * h / 24}" x2="${W * h / 24}" y1="0" y2="${H}"/>`).join("") + `<line class="sh-lim" x1="0" x2="${W}" y1="${Y(lim)}" y2="${Y(lim)}"/>`
+      + ["disk", "ram", "gpu", "cpu"].map(k => `<polyline class="sh-${k}" points="${line(k)}"/>`).join("");
+    $("#clu-legend").innerHTML = `<i class="c">CPU ${R(l.cpu)}</i> <i class="r">RAM ${R(l.ram)}</i> <i class="d">Disk ${R(l.disk)}</i>` + (l.gpu !== null && l.gpu !== undefined ? ` <i class="g">Grafik ${R(l.gpu)}</i>` : "");
+  }
+  /* ---- Kopfzeile am PC ---- */
+  let an = true, t = 0;
+  function zeige(s) {
+    const c = $("#head-cluster"); an = !!s.an; c.hidden = false;
+    const gpu = (s.gpus || []).length, laeuft = s.an && s.zustand === "rechnet";
+    c.classList.toggle("akt", laeuft); c.classList.toggle("on", s.an && s.zustand === "bereit" && s.verbunden); c.classList.toggle("platz", s.an && s.zustand === "platz"); c.classList.toggle("aus", !s.an);
+    const su = s.setup || {};
+    $("#hc-text").textContent = !s.an ? "Cluster aus" : su.laeuft ? `KI wird eingerichtet ${su.p || 0} %` : s.zustand === "platz" ? "macht Platz" : laeuft ? `CPU ${R(s.cpu_jarvis)} %${gpu ? ` · Grafik ${R(s.gpu_jarvis)} %` : ""}` : "Cluster bereit";
+    $("#hc-kurz").textContent = !s.an ? "aus" : laeuft ? `${R(Math.max(s.cpu_jarvis, gpu ? s.gpu_jarvis : 0))} %` : "Cluster";  // schmale Kopfzeile: nur der höhere Wert
+    $("#hc-info").title = !s.an ? "Dieser PC rechnet nicht für Jarvis mit. Klick: Cluster-Fenster" : `Dieser PC hilft Jarvis beim Rechnen, deine Programme gehen vor.\nJarvis nutzt gerade ${R(s.cpu_jarvis)} % der CPU${gpu ? ` und ${R(s.gpu_jarvis)} % der Grafikkarte` : ""} (höchstens ${s.anteil} % der Kerne).${s.grund ? "\n" + s.grund : ""}${s.fehler ? "\n" + s.fehler : ""}\nKlick: Cluster-Fenster`;
+    $("#hc-an").title = s.an ? "Mitrechnen auf diesem PC ausschalten" : "Mitrechnen auf diesem PC einschalten"; $("#hc-an").setAttribute("aria-pressed", String(!!s.an));
+  }
+  async function kopf(body) {
+    if (MODE !== "pc") return;
+    const nr = ++t;
+    try {
+      const r = body ? await jpost("/local/cluster", body) : await fetch("/local/cluster", { cache: "no-store", headers: { "x-jarvis-device": DEVICE_ID } });
+      if (!r.ok) throw 0; const j = await r.json(); if (nr === t) zeige(j); return j;
+    } catch { if (body) toast("Geht gerade nicht", "err"); else $("#head-cluster").hidden = true; }
+  }
+  $("#hc-an").onclick = async e => { e.stopPropagation(); const j = await kopf({ an: !an }); if (j) { SFX.play("confirm"); toast(j.an ? "Dieser PC rechnet wieder mit. Deine Programme gehen vor." : "Dieser PC rechnet nicht mehr mit."); setTimeout(kachel, 1200); } };
+  $("#hc-info").onclick = () => runAct("cluster");
+  document.addEventListener("click", e => { if (e.target.closest('[data-act="clu-open"]')) { e.preventDefault(); runAct("cluster"); } });
+  setInterval(() => { if (!document.hidden) kopf(); }, 3000); setInterval(kachel, 5000); setInterval(verlauf, 60000);
+  setTimeout(() => { kopf(); kachel(); verlauf(); }, 1500);
+  return { kachel, verlauf, kopf };
 })();
 </script>
 </body>

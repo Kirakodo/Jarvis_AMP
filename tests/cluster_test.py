@@ -1,0 +1,363 @@
+"""Cluster: PC und Raspberry Pi rechnen für den Server mit.
+
+Echter HUD-Server (in diesem Prozess, über HTTP erreichbar) + echter Rechenhelfer (assets/jarvis_cluster.py) + zwei Ollama-Attrappen
+(Server langsam, PC schnell). Prüft: Anmelden, Tempo messen, Bilder/Chat/Lernen auf dem Helfer, Ausfall mitten in der Antwort,
+Platz machen für andere Programme, an/aus auf beiden Seiten, Summe für die Kachel, Abschrift in Stücken, Texterkennung, Sprache,
+HUD am PC (/local/cluster).
+Aufruf: python tests/cluster_test.py
+"""
+import asyncio
+import importlib.util
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+ROOT = Path(__file__).resolve().parent.parent
+tmp = Path(tempfile.mkdtemp(prefix="hud-cluster-"))
+shutil.copy2(ROOT / "server" / "hud" / "hud_server.py", tmp / "hud_server.py")
+(tmp / "autoupdate.flag").write_text("0", encoding="ascii")
+for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_", "OLLAMA_")) or k.lower() in ("http_proxy", "https_proxy", "all_proxy")]:
+    os.environ.pop(k)
+fehler = []
+
+
+def check(ok, was):
+    print(("OK   " if ok else "FEHL ") + was, flush=True)
+    if not ok:
+        fehler.append(was)
+
+
+def port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Ollama:
+    """Attrappe: schreibt mit fester Geschwindigkeit, zählt die Anfragen."""
+
+    def __init__(self, name, tps, modelle):
+        self.name, self.tps, self.modelle, self.n, self.gleich, self.max, self.bodies, self.stirb = name, tps, modelle, {}, 0, 0, [], False
+        self.abgebrochen = 0
+        o = self
+
+        class H(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def _json(self, d, code=200):
+                b = json.dumps(d).encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_GET(self):
+                if self.path == "/api/tags":
+                    return self._json({"models": [{"name": m, "digest": d, "size": 3_000_000_000} for m, d in o.modelle.items()]})
+                self._json({"models": [{"name": m, "size": 100, "size_vram": 100} for m in o.modelle]})
+
+            def do_POST(self):
+                b = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                o.n[self.path] = o.n.get(self.path, 0) + 1
+                o.bodies.append(b)
+                if self.path == "/api/embed":
+                    return self._json({"embeddings": [[1.0, 0.0, 0.5]] * len(b["input"])})
+                if self.path != "/api/chat":
+                    return self._json({})
+                o.gleich += 1
+                o.max = max(o.max, o.gleich)
+                try:
+                    woerter = min(20, (b.get("options") or {}).get("num_predict") or 20)
+                    teile = [{"message": {"content": f"{o.name}{i} "}} for i in range(woerter)]
+                    ende = {"done": True, "message": {"content": ""}, "eval_count": woerter, "eval_duration": int(woerter / o.tps * 1e9)}
+                    if not b.get("stream"):
+                        time.sleep(woerter / o.tps)
+                        return self._json({**ende, "message": {"content": "".join(t["message"]["content"] for t in teile)}})
+                    self.send_response(200)
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    for t in [*teile, ende]:
+                        if o.stirb and t is teile[woerter // 2]:
+                            t = {"error": "Grafikkarte weg"}
+                        z = json.dumps(t).encode() + b"\n"
+                        self.wfile.write(f"{len(z):x}\r\n".encode() + z + b"\r\n")
+                        self.wfile.flush()
+                        time.sleep(1 / o.tps)
+                    self.wfile.write(b"0\r\n\r\n")
+                except OSError:
+                    o.abgebrochen += 1
+                finally:
+                    o.gleich -= 1
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.srv.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.srv.server_port}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+
+M = "qwen3.5:4b"
+o_srv = Ollama("S", 10, {M: "aaa", "nomic-embed-text:latest": "eee"})
+o_pc = Ollama("P", 100, {M: "aaa", "nomic-embed-text:latest": "eee"})
+P = port()
+os.environ.update(HF_HUB_OFFLINE="1", JARVIS_OLLAMA=o_srv.url, JARVIS_CLUSTER_OLLAMA=o_pc.url, JARVIS_MODEL=M, JARVIS_HUD_PORT=str(P), JARVIS_VISION_MODEL=M)
+os.chdir(tmp)
+sys.path.insert(0, str(tmp))
+import hud_server as h  # noqa: E402
+import numpy as np  # noqa: E402
+import uvicorn  # noqa: E402
+
+srv = uvicorn.Server(uvicorn.Config(h.app, host="127.0.0.1", port=P, log_level="warning"))
+threading.Thread(target=srv.run, daemon=True).start()
+bis = lambda f, s=20: next((True for _ in range(int(s * 10)) if f() or time.sleep(0.1)), False)  # noqa: E731
+check(bis(lambda: srv.started and h._clu["loop"], 60), "Server läuft")
+run = lambda co, t=60: asyncio.run_coroutine_threadsafe(co, h._clu["loop"]).result(t)  # noqa: E731
+h._kv_set("model_bench", {M: {"tempo": 10.0, "ok": True, "t": int(time.time()), "werkzeuge": True, "bild": True}})
+
+check(h._clu_bereit() == [] and h.clu_uebersicht()["summe"]["geraete"] == 1, "ohne Helfer: Server allein, Kachel zeigt trotzdem Werte")
+r = run(h._ai_local_once([{"role": "user", "content": "Hallo"}], 10, 0.5))
+check(r["text"].startswith("S0"), "ohne Helfer antwortet der Server wie bisher")
+
+# ---- Helfer (PC) ----
+spec = importlib.util.spec_from_file_location("jarvis_cluster", ROOT / "server" / "hud" / "assets" / "jarvis_cluster.py")
+jc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(jc)
+check(isinstance(jc.grafikkarten(), list) and jc.vollbild() in (True, False), "Grafikkarten- und Vollbild-Erkennung laufen auf diesem System")
+if os.name == "nt":
+    check(all(isinstance(x, float) for x in jc._Pdh().lesen({os.getpid()})), "Windows-Zähler für die Grafikkarte lesbar")
+jc.vollbild = lambda: False
+jc.grafikkarten = lambda: [{"name": "Test-Radeon", "hersteller": "AMD", "vram_gb": 8.0}]
+last = {"cpu": 5.0}
+
+
+class Test(jc.Helfer):
+    """Echte Schleifen, nur die Messwerte kommen aus dem Test (CI-Rechner sind immer belegt)."""
+
+    def messen(self):
+        self.mess.update(cpu=last["cpu"], ich=2.0 if self.jobs else 0.0, gpu=40.0 if self.jobs else 1.0, gpu_ich=40.0 if self.jobs else 0.0, vram=2.0)
+
+
+hp = Test(f"http://127.0.0.1:{P}", dict, lambda: True, tmp / "pc", art="pc", start_warten=0.1)
+hp.ps = type("Ps", (), {"__getattr__": lambda s, n: getattr(h.psutil, n), "sensors_battery": lambda s: None,
+                        "virtual_memory": lambda s: type("V", (), {"total": 32 * 1024**3, "available": 20 * 1024**3})()})()
+check(not (tmp / "pc").exists(), "Der Helfer legt beim Start keine Dateien an")
+hp.start()
+check(bis(lambda: h._clu_bereit()), "PC meldet sich am Server und ist bereit")
+hid = hp.id
+check(bis(lambda: h._clu_tempo(M) > 30), f"Tempo auf dem PC wird von selbst gemessen: {h._clu_tempo(M)} Wörter/s")
+check(h._mdl_tempo_bekannt(M) == h._clu_tempo(M), "KI je Aufgabe kennt das bessere Tempo (Lokal zuerst springt seltener ins Internet)")
+
+# ---- KI ----
+o_srv.n.clear()
+r = run(h._ai_local_once([{"role": "user", "content": "Hallo"}], 10, 0.5))
+check(r["text"].startswith("P0") and r["text"].endswith("P9") and not o_srv.n.get("/api/chat"), f"Antwort kommt vom schnelleren PC: {r['text'][:20]}")
+check(o_pc.bodies[-1]["options"].get("num_ctx") == h.KI_CTX, "gleiche Textlänge wie am Server")
+
+
+async def stueck():
+    return [x async for x in h._ollama_stream(M, [{"role": "user", "content": "Hallo"}], 20, 0.5, 30)]
+s = run(stueck())
+check(len(s) == 20 and s[0] == "P0 ", "Chat-Antwort fließt Stück für Stück vom PC")
+
+
+async def viele(n):
+    async def eins(i):
+        return await h._vision_local(M, b"\x89PNG" + bytes([i]) * 40, "image/png", "Was ist das?", 20, False, 60.0)
+    return await asyncio.gather(*(eins(i) for i in range(n)))
+o_pc.max, t0 = 0, time.time()
+s = run(viele(12))
+check(all(x.startswith("P") for x in s) and o_pc.max >= 2, f"12 Bilder in {time.time() - t0:.1f} s, bis zu {o_pc.max} gleichzeitig auf der Grafikkarte (Server allein: 24 s)")
+check(o_pc.bodies[-1]["messages"][0]["images"], "das Bild kommt am PC an")
+
+
+async def lernen(n, frage):
+    return await h._embed_with("lokal", ["Text"] * n, {}, frage)
+v = o_pc.n.get("/api/embed", 0)
+e, name = run(lernen(5, False))
+check(len(e) == 5 and name == "ollama:nomic-embed-text" and o_pc.n.get("/api/embed", 0) == v + 1, "Lernen (viele Texte) rechnet der PC")
+run(lernen(1, True))
+check(o_pc.n["/api/embed"] == v + 1, "eine einzelne Suchfrage bleibt am Server")
+o_pc.modelle["nomic-embed-text:latest"] = "neu"
+hp._ollama_da(o_pc.url)
+hp.weck.set()
+bis(lambda: h._clu_helfer[hid]["status"]["modelle"]["nomic-embed-text:latest"] == "neu", 12)
+run(lernen(5, False))
+check(o_pc.n["/api/embed"] == v + 1, "anderer Modell-Stand auf dem PC: Vektoren rechnet nur der Server (sonst passen sie nicht zusammen)")
+
+o_pc.stirb = True
+r = run(h._ai_local_once([{"role": "user", "content": "Hallo"}], 10, 0.5))
+check(r["text"].startswith("S0") and "P" not in r["text"], "PC fällt mitten in der Antwort aus: der Server antwortet vollständig")
+o_pc.stirb = False
+h._clu_helfer[hid]["pause"] = 0
+
+# ---- Deine Programme gehen vor ----
+tok = {}
+
+
+async def hinter():
+    h._KI_TASK.set("hintergrund")
+    return await h._ai_local_once([{"role": "user", "content": "lange"}], 20, 0.5)
+o_pc.tps = 4
+f = asyncio.run_coroutine_threadsafe(hinter(), h._clu["loop"])
+check(bis(lambda: hp.jobs), "Hintergrund-Arbeit läuft auf dem PC")
+last["cpu"], t0 = 95.0, time.time()
+check(bis(lambda: hp.grund and not hp.jobs, 8), f"anderes Programm braucht den PC: nach {time.time() - t0:.1f} s frei ({hp.grund})")
+r = f.result(40)
+check(r["text"].startswith("S0") and r["text"].count("S") == 20, "die Arbeit geht nicht verloren, der Server macht sie fertig")
+o_pc.tps = 100
+check(bis(lambda: h._clu_helfer[hid]["status"]["zustand"] == "platz", 12) and not h._clu_bereit(), "Server sieht „macht Platz“ und schickt nichts mehr")
+check("macht gerade Platz" in h.clu_text(), h.clu_text()[:110])
+last["cpu"] = 5.0
+check(not bis(lambda: not hp.grund, 5) and bis(lambda: not hp.grund, 15), "erst nach 10 Sekunden Ruhe wieder dabei")
+check(bis(lambda: h._clu_bereit(), 12), "Server verteilt wieder")
+
+# ---- an/aus ----
+hp.setzen(an=False)
+check(bis(lambda: h.clu_cfg()["geraete"][hid]["an"] is False and not h._clu_bereit(), 12), "am PC ausgeschaltet: Server weiß es sofort")
+check(json.loads((tmp / "pc" / "cluster.json").read_text(encoding="utf-8"))["an"] is False, "bleibt nach Neustart aus")
+s = run(h.phase2_intent("Mein PC soll wieder mitrechnen", "test"))
+check(s and "rechnet wieder mit" in s["say"] and bis(lambda: hp.einst["an"], 12), f"per Sprache wieder an: {s and s['say']}")
+s = run(h.phase2_intent("Nimm höchstens 30 Prozent vom PC", "test"))
+check("höchstens 30 %" in s["say"] and bis(lambda: hp.einst["anteil"] == 30, 12), s["say"])
+s = run(h.phase2_intent("Schalte den Cluster aus", "test"))
+check(s["handled"] and not h.clu_cfg()["an"] and not h._clu_bereit(), s["say"])
+run(h.phase2_intent("Cluster an", "test"))
+s = run(h.phase2_intent("Welche Geräte rechnen gerade mit?", "test"))
+check(bis(lambda: h._clu_bereit(), 15) and "Kerne" in s["say"], s["say"][:160])
+for t, soll in (("Mein PC soll nicht mehr mitrechnen", True), ("Wie viel nutzt du gerade von meinem PC?", True), ("Schalte das Licht aus", False), ("Mach den PC aus", False)):
+    treffer = bool(h._R_CLU_AUS.match(t) or h._R_CLU_STAND.match(t))
+    check(treffer == soll, f"Sprache: „{t}“ {'gehört' if soll else 'gehört nicht'} zum Cluster")
+
+# ---- Summe für die Kachel ----
+u = h.clu_uebersicht()
+S, g = u["summe"], u["geraete"]
+check(S["geraete"] == 2 and S["kerne"] == sum(x["kerne"] for x in g) and abs(S["ram_gb"] - sum(x["ram_gb"] for x in g)) < 0.2 and S["vram_gb"] == 8.0,
+      f"Summe: {S['geraete']} Geräte, {S['kerne']} Kerne, {S['ram_gb']} GB RAM, {S['vram_gb']} GB Grafikspeicher")
+check(S["erledigt"] > 15 and S["gpu"] is not None, f"erledigte Aufgaben gezählt: {S['erledigt']}")
+with urllib.request.urlopen(f"http://127.0.0.1:{P}/j/cluster/fenster") as x:
+    check(b"CLUSTER" in x.read(), "Fenster lädt")
+with urllib.request.urlopen(f"http://127.0.0.1:{P}/j/cluster/verlauf") as x:
+    check("points" in json.loads(x.read()), "Verlauf lädt")
+
+# ---- Texterkennung ----
+if os.name != "nt":
+    b = tmp / "bin"
+    b.mkdir()
+    (b / "tesseract").write_text("#!/bin/sh\necho Rechnung Nummer 5\n")
+    (b / "tesseract").chmod(0o755)
+    alt = os.environ["PATH"]
+    os.environ["PATH"] = f"{b}:{alt}"
+    hp.weck.set()
+    check(bis(lambda: h._clu_helfer[hid]["status"]["ocr"], 12) and run(h._clu_ocr(b"bild", "image/png")) == "Rechnung Nummer 5", "Texterkennung einer Seite auf dem PC")
+    os.environ["PATH"] = alt
+
+# ---- Abschrift in Stücken ----
+rate, wer = 16000, []
+ton = (np.sin(np.arange(rate * 400) / 20) * 8000).astype("<i2")
+for sek in (88, 181, 268):
+    ton[rate * sek: rate * sek + 8000] = 0
+st = h._clu_schnitte(ton.tobytes())
+check(b"".join(st) == ton.tobytes() and [round(len(x) / 32000) for x in st[:3]] == [88, 93, 87], f"geschnitten wird in den Pausen: {[round(len(x) / 32000) for x in st]} s")
+
+
+class Seg:
+    def __init__(self, t):
+        self.text = t
+
+
+class Whisper:
+    def detect_language(self, x):
+        return "de", 0.9, []
+
+    def transcribe(self, x, **kw):
+        def g():
+            wer.append("server")
+            time.sleep(0.6)
+            yield Seg(f"[{round(len(x) / 16000)}]")
+        return g(), None
+
+
+async def fern(hh, art, kopf, daten, grenze):
+    wer.append("pc")
+    await asyncio.sleep(0.2)
+    if wer.count("pc") == 2 and kaputt[0]:
+        raise h._CluWeg("PC wird gebraucht")
+    return f"[{round(len(daten) / 32000)}]"
+kaputt = [False]
+echt, h._clu_text, h._stt_get = h._clu_text, fern, lambda: Whisper()
+h._clu_helfer[hid]["status"]["whisper"] = [h._stt_wanted()]
+soll = " ".join(f"[{round(len(x) / 32000)}]" for x in st)
+bis(lambda: h._clu_bereit())
+for k in (False, True):
+    kaputt[0] = k
+    wer.clear()
+    h._clu_helfer[hid]["status"]["whisper"] = [h._stt_wanted()]
+    t = h._clu_abschrift(ton.tobytes())
+    check(t == soll and {"server", "pc"} <= set(wer), f"lange Aufnahme auf Server + PC, Reihenfolge stimmt{', PC steigt mittendrin aus' if k else ''}: {t}")
+check(h._clu_abschrift(ton.tobytes()[: 32000 * 60]) is None, "kurze Aufnahmen macht der Server allein")
+h._clu_text = echt
+
+# ---- Nur feste Auftragsarten, fremde Helfer-Ids abgelehnt ----
+hp._starten({"id": "a" * 16, "art": "befehl", "body": "rm"})
+check(not hp.jobs, "Der Helfer führt nur seine festen Auftragsarten aus")
+try:
+    urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{P}/j/cluster/holen", data=b'{"status":{"id":"../x"}}', headers={"Content-Type": "application/json"}))
+    check(False, "ungültiger Helfer abgelehnt")
+except urllib.error.HTTPError as x:
+    check(x.code == 400, "ungültiger Helfer abgelehnt")
+
+# ---- PC weg ----
+hp.ende()
+time.sleep(9)   # die letzte wartende Anfrage läuft noch aus
+h._clu_helfer[hid]["t"] -= 60
+r = run(h._ai_local_once([{"role": "user", "content": "Hallo"}], 10, 0.5))
+check(r["text"].startswith("S0") and "nicht online" in h.clu_text(), "PC aus: der Server macht alles allein")
+
+# ---- HUD am PC: Schalter in der Kopfzeile ----
+if shutil.which("openssl"):
+    pc = tmp / "hud-pc"
+    pc.mkdir()
+    shutil.copy2(ROOT / "server" / "hud" / "hud_server.py", pc)
+    shutil.copytree(ROOT / "server" / "hud" / "assets", pc / "assets")
+    (pc / "index.html").write_text("x")
+    P2 = port()
+    p = subprocess.Popen([sys.executable, "-I", "hud_server.py"], cwd=pc, stdout=open(pc / "out.log", "wb"), stderr=subprocess.STDOUT,
+                         env={**os.environ, "HOME": str(pc), "USERPROFILE": str(pc), "JARVIS_HUD_PORT": str(P2), "JARVIS_BACKEND": f"https://127.0.0.1:{port()}/api"})
+
+    def lokal(body=None, kopf=True):
+        r = urllib.request.Request(f"http://127.0.0.1:{P2}/local/cluster", data=json.dumps(body).encode() if body else None,
+                                   headers={"Content-Type": "application/json", **({"X-Jarvis-Device": "pc-test"} if kopf else {})})
+        try:
+            with urllib.request.urlopen(r, timeout=5) as x:
+                return json.loads(x.read())
+        except urllib.error.HTTPError as x:
+            return {"code": x.code}
+        except OSError:
+            return {}
+    try:
+        check(bis(lambda: "an" in lokal(), 90), f"Kopfzeile am PC bekommt Werte: {lokal()}")
+        check(lokal(kopf=False).get("code") == 403, "fremde Webseiten können den Schalter nicht lesen oder drücken")
+        check(lokal({"an": False})["zustand"] == "aus" and (pc / "data" / "cluster.json").exists(), "Schalter wirkt sofort, auch ohne Server")
+    finally:
+        p.terminate()
+        p.wait(20)
+    check("Traceback" not in (pc / "out.log").read_text(encoding="utf-8", errors="replace"), "keine Fehler im HUD-Dienst am PC")
+
+print(f"\n{len(fehler)} Fehler" + (": " + "; ".join(fehler) if fehler else ""))
+sys.stdout.flush()
+os._exit(1 if fehler else 0)
