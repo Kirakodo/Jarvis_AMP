@@ -2359,7 +2359,11 @@ _PC_FILES = {"server/hud/index.html": "index.html", "server/hud/hud_server.py": 
              "client/uninstall-jarvis.ps1": "../launcher/uninstall-jarvis.ps1",
              "client/install-jarvis.sh": "../launcher/install-jarvis.sh", "client/start-jarvis.sh": "../launcher/start-jarvis.sh",
              "server/tts/tts_server.py": "../tts/tts_server.py",
-             "client/knoten.py": "../launcher/knoten.py", "client/knoten_setup.py": "../launcher/knoten_setup.py"}
+             "client/knoten.py": "../launcher/knoten.py", "client/knoten_setup.py": "../launcher/knoten_setup.py",
+             "client/knoten_leicht.py": "../launcher/knoten_leicht.py"}
+
+
+HEADLESS = os.environ.get("JARVIS_HEADLESS") == "1"  # Jarvis-Knoten (Raspberry Pi ohne Bildschirm)
 
 
 def _install_update(sha: str) -> int:
@@ -2387,12 +2391,17 @@ def _install_update(sha: str) -> int:
                 if not (str(dest).startswith(str(HERE.resolve())) or str(dest).startswith(str((HERE.parent / "launcher").resolve()))
                         or (rel == "server/tts/tts_server.py" and dest.parent.is_dir())):
                     continue
+                n += 1
+                neu = tar.extractfile(m).read()
+                if dest.is_file() and dest.stat().st_size == len(neu) and dest.read_bytes() == neu:
+                    continue  # unverändert: nichts schreiben (schont die SD-Karte am Knoten)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 part = dest.with_name(dest.name + ".neu")
-                part.write_bytes(tar.extractfile(m).read())
+                part.write_bytes(neu)
                 part.replace(dest)
-                n += 1
     VERSION_FILE.write_text(sha, encoding="ascii")
+    if HEADLESS and hasattr(os, "sync"):
+        os.sync()  # Knoten: der Strom kann jederzeit weg sein
     return n
 
 
@@ -2405,7 +2414,7 @@ UPDATE_OK = HERE / "update-ok"
 UPDATE_BAD = HERE / "update-bad.txt"
 UPDATE_ROLLBACK = HERE / "update-rollback.json"
 BACKUP_ROOT = HERE / ".backup"
-UPDATE_CONFIRM_SECS = int(os.environ.get("JARVIS_UPDATE_CONFIRM_SECONDS", "60") or 60)
+UPDATE_CONFIRM_SECS = int(os.environ.get("JARVIS_UPDATE_CONFIRM_SECONDS", "300" if HEADLESS else "60") or 60)
 
 
 def _update_log(msg: str) -> None:
@@ -2630,11 +2639,19 @@ async def _pc_follow_target() -> str:
     return ""                                             # Server holt das Update noch, erst danach der PC
 
 
+def _knoten_update_pause() -> bool:
+    """Knoten sammeln Updates: von selbst höchstens eins am Tag (jedes Update schreibt rund 40 MB auf die SD-Karte)."""
+    try:
+        return HEADLESS and abs(time.time() - VERSION_FILE.stat().st_mtime) < 86400
+    except OSError:
+        return False
+
+
 async def _autoupdate_loop() -> None:
     await asyncio.sleep(120)
     while True:
         try:
-            if _autoupdate_on() and time.time() - _last_activity["t"] > AUTOUPDATE_IDLE:
+            if _autoupdate_on() and time.time() - _last_activity["t"] > AUTOUPDATE_IDLE and not _knoten_update_pause():
                 sha = await _pc_follow_target()
                 if sha and sha != _current_version() and sha not in _bad_shas() \
                         and not await _stand_pruefen(_current_version(), sha, "automatisch"):
@@ -3924,13 +3941,13 @@ def _known_touch(dev: str, force: bool = False, **extra) -> None:
 
 
 @app.get("/j/poll")
-async def poll(request: Request, since: int = 0, wake: int = 0, name: str = "", mode: str = "", art: str = "", ab: int = 0, aud: int = 0):
+async def poll(request: Request, since: int = 0, wake: int = 0, name: str = "", mode: str = "", art: str = "", ab: int = 0, aud: int = 0, leicht: int = 0):
     dev = _device_id(request)
     old = _devices.get(dev) or {}
     name = _clean_dev_name(name)
     _devices[dev] = {**old, "seen": time.time(), "wake": bool(wake), "name": name[:40], "mode": mode[:10], "art": art[:12],
                      "ip": _client_ip(request), "ua": request.headers.get("user-agent", "")[:200],
-                     "since": old.get("since") or time.time(), "aud": bool(aud)}
+                     "since": old.get("since") or time.time(), "aud": bool(aud), "leicht": bool(leicht)}
     _known_touch(dev)
     if since <= 0 and not ab:  # ab=1: "since" gilt auch bei 0 (Knoten an einem Server, der noch kein Ereignis hatte)
         r = _q("SELECT MAX(id) AS m FROM events", one=True)
@@ -22058,7 +22075,8 @@ _pc_claimed: dict[str, float] = {}
 def _pc_target(dev: str) -> str:
     """Ein PC mit offenem Jarvis-HUD: am liebsten das fragende Geraet, sonst der zuletzt aktive PC."""
     now = time.time()
-    pcs = [(k, v) for k, v in _devices.items() if v.get("mode") == "pc" and now - v.get("seen", 0) < 20]
+    # Leichte Knoten (alte/kleine Pis) können nur die knoten_*-Aktionen, keine PC-Aufträge
+    pcs = [(k, v) for k, v in _devices.items() if v.get("mode") == "pc" and now - v.get("seen", 0) < 20 and not v.get("leicht")]
     if not pcs:
         return ""
     for k, _v in pcs:
@@ -44502,7 +44520,7 @@ async def _tka_knoten_geraete() -> None:
                 doppelt = {x["id"] for x in usb if x["id"] != alt["id"] and (x in gleich or x.get("chip_id") == g["id"])}
                 if doppelt:
                     _esp_store([x for x in _esp_list() if x["id"] not in doppelt])
-    await asyncio.gather(*(einer(k) for k in [*_knoten_ids(), *_esp_ha_list()[:1]]))
+    await asyncio.gather(*(einer(k) for k in [*_knoten_ids(voll=True), *_esp_ha_list()[:1]]))
 
 
 def _tka_geraete() -> list[dict]:
@@ -46705,7 +46723,7 @@ async def _esp_pc(dev: str, action: str, args: dict, timeout: float = 30.0) -> d
         return await _esp_ha_do(has[0], action, {**args, "port": hm.group(1)}, timeout)
     if action in ("esp_usb_list", "tk_ble_scan") and has:  # PC/Knoten und Home Assistant zusammen
         return await _esp_with_ha(dev, action, args, timeout, has[0])
-    if action == "esp_usb_list" and _knoten_ids():
+    if action == "esp_usb_list" and _knoten_ids(voll=True):
         return await _esp_usb_list_all(dev, timeout)
     pc, phones = bool(_pc_target(dev)), _esp_phone_list()
     if action == "esp_scan":
@@ -46776,8 +46794,8 @@ def _esp_ha_ble_found(lst: list) -> list[dict]:
 
 async def _esp_with_ha(dev: str, action: str, args: dict, timeout: float, ha: str) -> dict:
     """USB-Anschlüsse oder Bluetooth-Geräte von PC/Knoten und Home Assistant zusammen."""
-    pc = bool(_pc_target(dev)) or (action == "esp_usb_list" and _knoten_ids())
-    other = (_esp_usb_list_all(dev, timeout) if action == "esp_usb_list" and _knoten_ids() else _esp_pc_only(dev, action, args, timeout)) if pc else None
+    pc = bool(_pc_target(dev)) or (action == "esp_usb_list" and _knoten_ids(voll=True))
+    other = (_esp_usb_list_all(dev, timeout) if action == "esp_usb_list" and _knoten_ids(voll=True) else _esp_pc_only(dev, action, args, timeout)) if pc else None
     jobs = [_esp_ha_do(ha, action, args, timeout)] + ([other] if other else [])
     rs = await asyncio.gather(*jobs, return_exceptions=True)
     ok = [r for r in rs if isinstance(r, dict)]
@@ -72956,10 +72974,12 @@ _KNOTEN_TTL = 20
 _KNG = "Jarvis-Knoten"
 
 
-def _knoten_ids(online: bool = True) -> list[str]:
+def _knoten_ids(online: bool = True, voll: bool = False) -> list[str]:
+    """voll=True: nur Knoten mit HUD-Dienst (ESP/R1/Echo flashen, Heimnetz), ohne die leichten auf alten Pis."""
     now = time.time()
     return [k for k, v in _devices.items()
-            if v.get("art") == "knoten" and v.get("mode") == "pc" and (not online or now - v.get("seen", 0) < _KNOTEN_TTL)]
+            if v.get("art") == "knoten" and v.get("mode") == "pc" and (not online or now - v.get("seen", 0) < _KNOTEN_TTL)
+            and not (voll and v.get("leicht"))]
 
 
 def _knoten_online(kid: str) -> bool:
@@ -72981,7 +73001,7 @@ def knoten_list() -> list[dict]:
         live, kn = _devices.get(k) or {}, known.get(k) or {}
         seen = max(float(live.get("seen") or 0), float(kn.get("seen") or 0))
         out.append({"id": k, "name": _knoten_name(k), "online": now - float(live.get("seen") or 0) < _KNOTEN_TTL,
-                    "seen": seen, "ip": live.get("ip") or kn.get("ip", "")})
+                    "seen": seen, "ip": live.get("ip") or kn.get("ip", ""), "leicht": bool(live.get("leicht"))})
     return sorted(out, key=lambda x: (not x["online"], -x["seen"]))
 
 
@@ -73025,7 +73045,7 @@ def _pc_target_real(dev: str) -> str:
 
 async def _esp_usb_list_all(dev: str, timeout: float) -> dict:
     """USB-Anschlüsse vom PC (falls HUD offen) und von allen Knoten zusammen. Anschlüsse am Knoten tragen dessen ID."""
-    targets = ([("", _pc_target_real(dev))] if _pc_target_real(dev) else []) + [(k, k) for k in _knoten_ids()]
+    targets = ([("", _pc_target_real(dev))] if _pc_target_real(dev) else []) + [(k, k) for k in _knoten_ids(voll=True)]
     rs = await asyncio.gather(*[_esp_pc_only(dev, "esp_usb_list", {}, timeout, target=t) for _k, t in targets], return_exceptions=True)
     if not any(isinstance(r, dict) for r in rs):
         raise ValueError(str(rs[0]) if rs else "Kein PC und kein Knoten erreichbar.")
@@ -73040,6 +73060,9 @@ async def _esp_usb_list_all(dev: str, timeout: float) -> dict:
 
 
 # ----- am Knoten selbst (läuft im HUD-Dienst des Geräts, Linux) -----
+# Der Teil zwischen den Marken läuft auf alten Pis auch ohne HUD-Dienst (client/knoten_leicht.py zieht ihn heraus):
+# nur os, time, Path, psutil, _json, _re, _socket, _subprocess, HERE und _esp_usb_ports verwenden.
+# <knoten-aktionen>
 def _kn_run(cmd: list[str], timeout: float = 20.0, sudo: bool = False) -> tuple[int, str]:
     if sudo and os.geteuid() != 0 and _shutil_which("sudo"):
         cmd = ["sudo", "-n", *cmd]
@@ -73220,6 +73243,38 @@ def _kn_power(a: dict) -> dict:
     _subprocess.Popen(["sh", "-c", f"sleep 3; {' '.join(pre)} systemctl {what}"], start_new_session=True,
                       stdin=_subprocess.DEVNULL, stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL)
     return {"meldung": "Knoten fährt herunter." if what == "poweroff" else "Knoten startet neu (ca. 1 Minute)."}
+
+
+def _kn_karte() -> dict:
+    """SD-Karte: wie viel wurde seit dem Start geschrieben, ist sie geschont?"""
+    src = next((p[0] for p in (ln.split() for ln in _kn_read("/proc/mounts").splitlines()) if len(p) > 1 and p[1] == "/"), "")
+    n = _re.sub(r"(mmcblk\d+|nvme\d+n\d+)p\d+$|([a-z]+)\d+$", r"\1\2", src.rsplit("/", 1)[-1])
+    st = _kn_read(f"/sys/block/{n}/stat").split() if n else []
+    if len(st) < 7:
+        return {}
+    mb = int(st[6]) * 512 / 1e6
+    tage = max((time.time() - psutil.boot_time()) / 86400, 1 / 24)
+    return {"geraet": n, "name": _kn_read(f"/sys/block/{n}/device/name"), "geschrieben_mb": round(mb), "pro_tag_mb": round(mb / tage) if tage >= 0.25 else None,
+            "geschont": Path("/etc/systemd/journald.conf.d/50-jarvis-schonen.conf").exists()}
+
+
+def _kn_schonen() -> dict:
+    s = next((p for p in (HERE / "assets" / "pi-schonen.sh", HERE / "pi-schonen.sh") if p.exists()), None)
+    if not s:
+        return {"meldung": "Die Karte ist schon auf wenig Schreiben eingestellt."}
+    rc, out = _kn_run(["bash", str(s)], 180, sudo=True)
+    if rc != 0:
+        raise RuntimeError(out[-300:] or "Einstellen fehlgeschlagen")
+    return {"meldung": "Die Karte wird jetzt geschont. Ganz wirksam nach dem nächsten Neustart.", "karte": _kn_karte()}
+
+
+def _kn_do(action: str, a: dict):
+    """Knoten-Aktion ausführen, None = kennt dieser Knoten nicht."""
+    fn = {"knoten_info": lambda a: {**_kn_info(), "karte": _kn_karte()}, "knoten_usb": lambda a: _kn_usb(), "knoten_wlan": _kn_wlan,
+          "knoten_bluetooth": lambda a: _kn_bt(), "knoten_gpio": _kn_gpio, "knoten_befehl": _kn_befehl, "knoten_strom": _kn_power,
+          "knoten_schonen": lambda a: _kn_schonen()}.get(action)
+    return fn(a) if fn else None
+# </knoten-aktionen>
 
 
 # ----- ThinkKira-Brücke: ein GAT am USB des Knotens im ThinkKira-Programm (PC) und in der App zeigen -----
@@ -73543,13 +73598,9 @@ def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - Jarvis-Knoten: Syst
         return _kn_prev_pc_do(action, args)
     if os.name == "nt":
         return {"fehler": "Das geht nur an einem Jarvis-Knoten (Linux)."}
-    fn = {"knoten_info": lambda a: _kn_info(), "knoten_usb": lambda a: _kn_usb(), "knoten_wlan": _kn_wlan, "knoten_bluetooth": lambda a: _kn_bt(),
-          "knoten_gpio": _kn_gpio, "knoten_befehl": _kn_befehl, "knoten_strom": _kn_power,
-          "knoten_thinkkira": _tkb_verwalten}.get(action)
-    if not fn:
-        return {"fehler": f"Unbekannte Knoten-Aktion {action}"}
     try:
-        return fn(args)
+        r = _tkb_verwalten(args) if action == "knoten_thinkkira" else _kn_do(action, args)
+        return r if r is not None else {"fehler": f"Unbekannte Knoten-Aktion {action}"}
     except Exception as exc:  # noqa: BLE001
         return {"fehler": str(exc)[:300]}
 
@@ -73658,10 +73709,10 @@ async def _t_knoten_tk_code(a, ctx):
     return {"meldung": f"Der Code für die ThinkKira-Brücke „{x['name']}“ ist {' '.join(r['code'])}. Er gilt 10 Minuten."}
 
 
-@_tool("knoten_fenster", "Fenster „Jarvis-Knoten“ öffnen (Verwaltung der Knoten: Zustand, USB, WLAN, Bluetooth, GPIO, Befehl, Knoten hinzufügen)",
+@_tool("knoten_fenster", "Fenster „Raspberry Pi“ öffnen (SD-Karte beschreiben, Verwaltung der Knoten: Zustand, USB, WLAN, Bluetooth, GPIO, Befehl, Knoten hinzufügen)",
        {}, "lesen", group=_KNG)
 async def _t_knoten_fenster(a, ctx):
-    return {"meldung": "Ich öffne die Knoten.", "_client": {"knoten": True}}
+    return {"meldung": "Ich öffne Raspberry Pi.", "_client": {"knoten": True}}
 
 
 _CLIENT_KEYS = (*_CLIENT_KEYS, "knoten")
@@ -73713,7 +73764,7 @@ async def knoten_action(request: Request):
                 "wlan": ("knoten_wlan", {"aktion": d.get("unter") or "status", "ssid": d.get("ssid") or "", "passwort": d.get("passwort") or ""}, 90),
                 "bluetooth": ("knoten_bluetooth", {}, 60), "gpio": ("knoten_gpio", {"pin": d.get("pin"), "wert": d.get("wert")}, 30),
                 "befehl": ("knoten_befehl", {"befehl": d.get("befehl") or "", "timeout": 120}, 150),
-                "strom": ("knoten_strom", {"aktion": d.get("unter") or "neustart"}, 30),
+                "strom": ("knoten_strom", {"aktion": d.get("unter") or "neustart"}, 30), "schonen": ("knoten_schonen", {}, 200),
                 "thinkkira": ("knoten_thinkkira", {"aktion": d.get("unter") or "stand", "kunde": d.get("kunde") or ""}, 30)}
         if a not in acts:
             return JSONResponse({"fehler": "Unbekannte Aktion"})
@@ -73732,6 +73783,461 @@ async def _kn_learn_result(x: dict, what: str, r: dict) -> None:
     else:
         names = [" ".join(v for v in (d.get("hersteller"), d.get("name")) if v) or d.get("id", "") for d in r.get("usb") or []]
         _kn_learn(x, "usb", "per USB angeschlossen: " + (", ".join(names) or "nichts"))
+
+
+# ---------------- Raspberry Pi: SD-Karte über Jarvis beschreiben (Geräte → Raspberry Pi, auch per Sprache) ----------------
+# Der Server wählt Image (Release „raspberry-pi“) und WLAN, geschrieben wird am PC oder Knoten, in dem die Karte steckt
+# (assets/jarvis_sd.py). WLAN und Jarvis-Zugang kommen immer gleich mit drauf: Karte in den Pi, Strom an, fertig.
+# Jarvis-Adresse und -Passwort nimmt das Gerät aus seiner eigenen Anmeldung, sie gehen nicht über die Leitung.
+_PI64, _PI32 = "jarvis-knoten-pi.img.xz", "jarvis-knoten-pi-32bit.img.xz"
+# id: (Name, Image, leichte Version, WLAN eingebaut)
+PI_MODELLE = {
+    "pi5": ("Raspberry Pi 5 / 500", _PI64, False, True), "pi4": ("Raspberry Pi 4 / 400", _PI64, False, True),
+    "pi3": ("Raspberry Pi 3 B / B+", _PI64, False, True), "pi3a": ("Raspberry Pi 3 A+", _PI64, True, True),
+    "zero2": ("Raspberry Pi Zero 2 W", _PI64, True, True), "zerow": ("Raspberry Pi Zero W", _PI32, True, True),
+    "zero": ("Raspberry Pi Zero", _PI32, True, False), "pi2": ("Raspberry Pi 2", _PI32, True, False), "pi1": ("Raspberry Pi 1", _PI32, True, False),
+}
+PI_LEICHT = "Leichte Version: Zustand, USB, WLAN, Bluetooth, GPIO und Befehle gehen. ESP, ThinkKira, R1 oder Echo flashen, Heimnetz-Suche und Mitrechnen gehen nicht."
+PI_OHNE_WLAN = "Dieser Pi hat kein eingebautes WLAN: Kabel einstecken oder einen WLAN-Stick nehmen. Er nimmt von selbst, was da ist."
+_pi_srv: dict = {"ziele": [], "job": None, "watch": False, "gefragt": {}, "offen": {}}
+_pi_img_c: dict = {}
+_sd_mod_c: list = [None, 0.0]
+
+
+# ----- am Gerät mit der Karte (PC oder Knoten) -----
+def _sd():
+    p = HERE / "assets" / "jarvis_sd.py"
+    mt = p.stat().st_mtime
+    if _sd_mod_c[0] is None or (mt != _sd_mod_c[1] and _sd_mod_c[0].stand().get("fertig", True)):
+        import importlib.util as _iu  # noqa: PLC0415
+        spec = _iu.spec_from_file_location("jarvis_sd", p)
+        m = _iu.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        _sd_mod_c[:] = [m, mt]
+    return _sd_mod_c[0]
+
+
+def _sd_zugang() -> dict:
+    """Jarvis-Adresse, Passwort und Fingerabdruck dieses Geräts (remote.json), so wie der neue Pi sie braucht."""
+    try:
+        c = _json.loads((HERE.parent / "remote.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        c = {}
+    url = str(c.get("url") or PREFS_UPSTREAM or "").rstrip("/")
+    pw = str(c.get("password") or BACKEND_PASSWORD or "")
+    if not url or not pw:
+        raise RuntimeError("Auf diesem Gerät ist kein Jarvis-Server mit Passwort eingetragen.")
+    host = (_re.match(r"^https?://\[?([^/\]:]+)", url) or [None, ""])[1].lower()
+    if host in ("localhost", "::1") or host.startswith("127."):
+        raise RuntimeError("Dieses Gerät spricht Jarvis nur über „localhost“ an, das findet ein Pi nicht. Bitte ein Gerät nehmen, das die richtige Adresse nutzt.")
+    return {"JARVIS_ADRESSE": url, "JARVIS_PASSWORT": pw, "FINGERABDRUCK": str(c.get("fingerprint") or "")}
+
+
+def _sd_pc_do(action: str, a: dict) -> dict:
+    m = _sd()
+    if action == "sd_karten":
+        k = m.karten()
+        ssid = ""
+        try:
+            ssid = _rv_wlan_pc().get("ssid", "")
+        except Exception:  # noqa: BLE001
+            pass
+        return {"karten": k, "wlan": ssid, "os": "windows" if os.name == "nt" else _sys.platform}
+    if action == "sd_start":
+        w = a.get("wlan") if isinstance(a.get("wlan"), dict) else {}
+        if w.get("vom_pc"):
+            w = _rv_wlan_pc()
+            if not w.get("ssid") or not w.get("passwort"):
+                raise RuntimeError("Das WLAN-Passwort konnte ich an diesem Gerät nicht lesen. Bitte WLAN-Name und Passwort eintragen (Geräte → Raspberry Pi), ich merke es mir.")
+        konf = {"NAME": str(a.get("name") or "Jarvis-Pi")[:40], "WLAN_NAME": w.get("ssid") or "", "WLAN_PASSWORT": w.get("passwort") or "", "WLAN_LAND": "DE", **_sd_zugang()}
+        return m.start(str(a.get("karte") or ""), a.get("quelle") or {}, konf, direkt=HEADLESS)
+    if action == "sd_stand":
+        return m.stand()
+    if action == "sd_abbrechen":
+        return m.abbrechen()
+    return {"fehler": f"Unbekannte Karten-Aktion {action}"}
+
+
+_sd_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - SD-Karte für den Raspberry Pi beschreiben
+    if action.startswith("sd_"):
+        try:
+            return _sd_pc_do(action, args or {})
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": str(exc)[:400]}
+    return _sd_prev_pc_do(action, args)
+
+
+# ----- Server: Karten suchen, Auftrag starten, beobachten, melden -----
+async def _pi_image(datei: str) -> dict:
+    c = _pi_img_c.get(datei)
+    if c and time.time() - c["t"] < 60:
+        return c["q"]
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as cl:
+        r = await cl.get(f"https://api.github.com/repos/{REPO}/releases/tags/raspberry-pi", headers={"Accept": "application/vnd.github+json"})
+        if r.status_code != 200:
+            raise RuntimeError(f"GitHub zeigt das Pi-Image gerade nicht (Fehler {r.status_code}). In ein paar Minuten nochmal.")
+        assets = {x.get("name"): x for x in r.json().get("assets") or []}
+        x = assets.get(datei)
+        if not x or x.get("state", "uploaded") != "uploaded":
+            raise RuntimeError("Das Image für diesen Pi wird gerade neu gebaut. In etwa 20 Minuten nochmal.")
+        sha = str(x.get("digest") or "").removeprefix("sha256:")
+        if not _re.fullmatch(r"[0-9a-f]{64}", sha) and (s := assets.get(datei + ".sha256")):
+            sha = ((await cl.get(s["browser_download_url"])).text.split() or [""])[0].lower()
+    if not _re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise RuntimeError("Zum Pi-Image fehlt die Prüfsumme. In ein paar Minuten nochmal.")
+    q = {"url": x["browser_download_url"], "groesse": int(x["size"]), "sha256": sha}
+    _pi_img_c[datei] = {"t": time.time(), "q": q}
+    return q
+
+
+async def pi_suchen(dev: str) -> dict:
+    """SD-Karten an allen PCs mit offenem Jarvis und allen Knoten."""
+    pcs = [(k, _knoten_name(k)) for k, v in _devices.items()
+           if v.get("mode") == "pc" and v.get("art") != "knoten" and time.time() - v.get("seen", 0) < 20]
+    ts = pcs + [(k, _knoten_name(k)) for k in _knoten_ids(voll=True)]
+    if not ts:
+        raise RuntimeError("Dafür brauche ich einen PC mit offenem Jarvis (oder einen Jarvis-Knoten), in dem die SD-Karte steckt.")
+    rs = await asyncio.gather(*[_esp_pc_only(dev, "sd_karten", {}, 70, target=t) for t, _n in ts], return_exceptions=True)
+    out = []
+    for (t, n), r in zip(ts, rs):
+        z = {"id": t, "name": n, "hier": t == dev, "karten": [], "wlan": ""}
+        if isinstance(r, dict):
+            z.update(karten=r.get("karten") or [], wlan=r.get("wlan") or "", os=r.get("os") or "")
+        else:
+            z["fehler"] = "Jarvis dort ist noch zu alt. Einmal aktualisieren, dann geht es." if "Unbekannte" in str(r) else str(r)[:200]
+        out.append(z)
+    out.sort(key=lambda z: (not z["hier"], not z["karten"]))
+    _pi_srv["ziele"] = out
+    return {"ziele": out}
+
+
+def _pi_alle() -> list[tuple[dict, dict]]:
+    return [(z, k) for z in _pi_srv["ziele"] for k in z["karten"]]
+
+
+def _pi_karte_finden(wunsch: str = "", ziel: str = "") -> tuple[dict, dict] | None:
+    """Karte aus der letzten Suche: per Kennung, Laufwerk („E“), Name oder Größe. Ohne Angabe nur, wenn es genau eine gibt."""
+    alle = [(z, k) for z, k in _pi_alle() if not ziel or z["id"] == ziel]
+    w = str(wunsch or "").strip()
+    if not w:
+        return alle[0] if len(alle) == 1 else None
+    treffer = [x for x in alle if x[1]["id"] == w]
+    if not treffer and (m := _re.fullmatch(r"(?:laufwerk\s*)?([a-z]):?\\?", w, _re.I)):
+        treffer = [x for x in alle if any(lw[:2].upper() == m.group(1).upper() + ":" for lw in x[1]["laufwerke"])]
+    if not treffer:
+        n = _pc_norm(w)
+        treffer = [x for x in alle if n and (n in _pc_norm(x[1]["text"]) or n in _pc_norm(x[0]["name"]))]
+    return treffer[0] if len(treffer) == 1 else None
+
+
+def _pi_karten_text() -> str:
+    a = _pi_alle()
+    if not a:
+        f = [f"{z['name']}: {z['fehler']}" for z in _pi_srv["ziele"] if z.get("fehler")]
+        return "Ich sehe keine SD-Karte. Steck sie in den Kartenleser am PC." + (" (" + "; ".join(f) + ")" if f else "")
+    return ("Ich sehe diese Karte: " if len(a) == 1 else f"Ich sehe {len(a)} Karten: ") + "; ".join(f"{k['text']} an {z['name']}" for z, k in a) + "."
+
+
+def _pi_modell(t: str) -> str:
+    """Pi-Modell aus einem Satz („Pi 4“, „Zero 2 W“, „Raspberry Pi 3 A+“)."""
+    t = " " + _re.sub(r"[-_]", " ", str(t or "").lower()) + " "
+    if t.strip() in PI_MODELLE:
+        return t.strip()
+    zahl = {"eins": "1", "zwei": "2", "drei": "3", "vier": "4", "fünf": "5", "fuenf": "5"}
+    t = _re.sub(r"\b(eins|zwei|drei|vier|fünf|fuenf)\b", lambda m: zahl[m.group(1)], t)
+    if _re.search(r"\bzero\b", t):
+        return "zero2" if _re.search(r"zero\s*(w\s*)?2", t) else "zerow" if _re.search(r"zero\s*(w\b|mit wlan)", t) else "zero"
+    m = _re.search(r"\b(?:pi|raspberry|modell|cm|compute module)\s*([1-5])(?:00)?\s*(a\b)?", t)
+    if not m:
+        return ""
+    return "pi3a" if m.group(1) == "3" and m.group(2) else f"pi{m.group(1)}"
+
+
+def _pi_name() -> str:
+    belegt = {_pc_norm(x["name"]) for x in knoten_list()} | {_pc_norm(n) for n in _kv_get("pi_namen", []) or []}
+    return next(n for i in range(1, 1000) if _pc_norm(n := f"Jarvis-Pi {i}") not in belegt)
+
+
+async def pi_start(dev: str, karte: str, modell: str, ziel: str = "", name: str = "", wlan: str = "", ssid: str = "", passwort: str = "") -> dict:
+    """Karte beschreiben. wlan: '' = gemerktes WLAN, sonst das des PCs; 'neu' = ssid/passwort (wird gemerkt); 'pc'; 'kein' (nur Kabel)."""
+    j = _pi_srv.get("job")
+    if j and not j.get("fertig") and time.time() - j.get("seen", 0) < 120:
+        raise RuntimeError(f"Es wird schon eine Karte beschrieben ({round(j.get('prozent') or 0)} %).")
+    if modell not in PI_MODELLE:
+        raise RuntimeError("Für welchen Raspberry Pi ist die Karte?")
+    if not _pi_srv["ziele"]:
+        await pi_suchen(dev)
+    f = _pi_karte_finden(karte, ziel)
+    if not f:
+        raise RuntimeError(_pi_karten_text() + (" Welche soll ich nehmen?" if _pi_alle() else ""))
+    z, k = f
+    if k.get("gesperrt"):
+        raise RuntimeError(k["gesperrt"])
+    if wlan == "kein":
+        w, wtxt = {}, "ohne WLAN (nur Kabel)"
+    else:
+        s, p = ("", "") if wlan == "pc" else _geraete_wlan(ssid[:32], passwort[:63]) if wlan == "neu" else _geraete_wlan()
+        if wlan == "neu" and not s:
+            raise RuntimeError("WLAN-Name fehlt.")
+        if s:
+            w, wtxt = {"ssid": s, "passwort": p}, f"WLAN „{s}“"
+        elif z.get("wlan"):
+            w, wtxt = {"vom_pc": True}, f"WLAN „{z['wlan']}“"
+        else:
+            raise RuntimeError("Welches WLAN soll der Pi nehmen? Trag es einmal unter Geräte → Raspberry Pi ein, dann merke ich es mir.")
+    m = PI_MODELLE[modell]
+    q = await _pi_image(m[1])
+    name = _re.sub(r"[\"\r\n]", "", name or "").strip()[:40] or _pi_name()
+    r = await _esp_pc_only(dev, "sd_start", {"karte": k["id"], "quelle": q, "name": name, "wlan": w}, 90, target=z["id"])
+    _kv_set("pi_namen", [*(x for x in _kv_get("pi_namen", []) or [] if x != name), name][-50:])
+    _pi_srv["job"] = {"id": r.get("job"), "ziel": z["id"], "ziel_name": z["name"], "karte": k["text"], "modell": modell, "modell_name": m[0], "name": name,
+                      "wlan": wtxt, "t": time.time(), "seen": time.time(), "prozent": 0, "schritt": "Startet", "fertig": False}
+    _pi_srv["ziele"] = []
+    asyncio.get_running_loop().create_task(_pi_watch(dev))
+    return {"meldung": f"Ich beschreibe die Karte {k['text']} an {z['name']} für {m[0]} als „{name}“, {wtxt} und Jarvis-Zugang sind gleich mit drauf."
+            + (" Bitte gleich am PC die Windows-Abfrage mit „Ja“ bestätigen." if z.get("os") == "windows" else "")
+            + " Ich sage dir Bescheid, wenn sie fertig ist." + (" " + PI_OHNE_WLAN if not m[3] else "") + (" " + PI_LEICHT if m[2] else ""), "job": r.get("job")}
+
+
+async def _pi_watch(dev: str) -> None:
+    if _pi_srv["watch"]:
+        return
+    _pi_srv["watch"] = True
+    fails, letzt, hint = 0, {}, ""
+    try:
+        while True:
+            await asyncio.sleep(2)
+            j = _pi_srv.get("job") or {}
+            try:
+                x = await _esp_pc_only(dev, "sd_stand", {}, 20, target=j.get("ziel", ""))
+                if x.get("id") != j.get("id"):
+                    x = {"fertig": True, "ok": False, "meldung": "Jarvis wurde dort zwischendurch neu gestartet. Bitte die Karte nochmal beschreiben."}
+                fails = 0
+            except ValueError:
+                fails += 1
+                if fails < 60:
+                    continue
+                x = {"fertig": True, "ok": False, "meldung": f"{j.get('ziel_name')} antwortet nicht mehr."}
+            j.update({k: x.get(k) for k in ("prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar", "abgebrochen")}, seen=time.time())
+            snap = {k: j.get(k) for k in ("id", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar")} | {"prozent": round(j.get("prozent") or 0)}
+            if snap != letzt:
+                letzt = snap
+                emit("pi-job", snap)
+            if x.get("hinweis") and "Abfrage" in x["hinweis"] and x["hinweis"] != hint:
+                hint = x["hinweis"]
+                announce("Raspberry Pi: " + hint, "warn", source="Raspberry Pi")
+            if x.get("fertig"):
+                if x.get("ok"):
+                    m = PI_MODELLE[j["modell"]]
+                    announce(f"Die SD-Karte für „{j['name']}“ ist fertig. Karte in den {m[0]} stecken, "
+                             + ("" if m[3] else "Kabel oder WLAN-Stick einstecken, ") + "Strom an. Nach 3 bis 5 Minuten meldet er sich von selbst.",
+                             "info", push_too=True, source="Raspberry Pi")
+                    try:
+                        fact_add(f"Am {time.strftime('%d.%m.%Y')} wurde über Jarvis eine SD-Karte für einen {m[0]} beschrieben (Name „{j['name']}“, {j['wlan']}).",
+                                 "fakt", "Jarvis-Knoten", f"pi:{_pc_norm(j['name'])}", "ok", unique_ref=True)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"[pi] lernen: {exc}", flush=True)
+                elif not x.get("abgebrochen"):
+                    announce("SD-Karte: " + str(x.get("meldung") or "Das hat nicht geklappt."), "warn", push_too=True, source="Raspberry Pi")
+                return
+    finally:
+        _pi_srv["watch"] = False
+
+
+def pi_status_text() -> str:
+    j = _pi_srv.get("job")
+    if not j:
+        return "Es wird gerade keine SD-Karte beschrieben."
+    if not j.get("fertig"):
+        return f"Die SD-Karte für „{j['name']}“ ist bei {round(j.get('prozent') or 0)} Prozent, Schritt „{j.get('schritt')}“." + (f" {j['hinweis']}" if j.get("hinweis") else "")
+    return f"Die SD-Karte für „{j['name']}“ ist fertig." if j.get("ok") else "Zuletzt: " + str(j.get("meldung") or "abgebrochen")
+
+
+async def pi_abbrechen(dev: str) -> dict:
+    j = _pi_srv.get("job")
+    if not j or j.get("fertig"):
+        return {"meldung": "Es wird gerade keine SD-Karte beschrieben."}
+    return await _esp_pc_only(dev, "sd_abbrechen", {}, 20, target=j["ziel"])
+
+
+@app.get("/j/pi")
+async def pi_get():
+    return JSONResponse({"job": _pi_srv.get("job"), "wlan_gemerkt": _geraete_wlan_name(), "name": _pi_name(),
+                         "modelle": [{"id": k, "n": v[0], "leicht": v[2], "wlan": v[3]} for k, v in PI_MODELLE.items()],
+                         "leicht": PI_LEICHT, "ohne_wlan": PI_OHNE_WLAN}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/pi")
+async def pi_post(request: Request):
+    """aktion: suchen | start (karte, ziel, modell, name, wlan, ssid, passwort) | abbrechen"""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    dev, a = _device_id(request), str(d.get("aktion") or "")
+    s = lambda k: str(d.get(k) or "")  # noqa: E731
+    try:
+        if a == "suchen":
+            return JSONResponse(await pi_suchen(dev))
+        if a == "start":
+            if not s("karte"):
+                return JSONResponse({"fehler": "Bitte eine Karte auswählen."})
+            return JSONResponse(await pi_start(dev, s("karte"), s("modell"), s("ziel"), s("name"), s("wlan"), s("ssid"), s("passwort")))
+        if a == "abbrechen":
+            return JSONResponse(await pi_abbrechen(dev))
+        return JSONResponse({"fehler": "Unbekannte Aktion"})
+    except (ValueError, RuntimeError, httpx.HTTPError) as exc:
+        return JSONResponse({"fehler": str(exc) or "GitHub ist nicht erreichbar."})
+
+
+# ----- Werkzeuge -----
+@_tool("pi_karten", "Welche SD-Karten stecken gerade in einem PC oder Jarvis-Knoten (zum Beschreiben für einen Raspberry Pi)?", {}, "lesen", group=_KNG)
+async def _t_pi_karten(a, ctx):
+    try:
+        await pi_suchen((ctx or {}).get("dev", ""))
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    return {"meldung": _pi_karten_text(), "karten": [{"karte": k["id"], "text": k["text"], "geraet": z["name"]} for z, k in _pi_alle()]}
+
+
+@_tool("pi_karte_beschreiben", "SD-Karte für einen Raspberry Pi beschreiben (flashen): Jarvis-Image, WLAN und Jarvis-Zugang kommen automatisch mit drauf. "
+       "LÖSCHT die Karte. Vorher pi_karten aufrufen und bei mehreren Karten fragen, welche.",
+       {"modell": ("text", True, "|".join(PI_MODELLE)), "karte": ("text", False, "Kennung aus pi_karten oder Laufwerk, leer = die einzige"),
+        "name": ("text", False, "Name des Pi in Jarvis, leer = automatisch"), "wlan": ("text", False, "leer = automatisch, 'kein' = nur Kabel")},
+       "kritisch", group=_KNG)
+async def _t_pi_beschreiben(a, ctx):
+    dev = (ctx or {}).get("dev", "")
+    try:
+        g = _pi_srv["gefragt"].pop(_pi_schluessel(a), None)
+        if g and time.time() - g[1] < 600:
+            karte = g[0]          # genau die Karte, die in der Rückfrage genannt wurde
+        else:
+            await pi_suchen(dev)
+            f = _pi_karte_finden(a.get("karte") or "")
+            if not f:
+                return {"fehler": _pi_karten_text() + (" Welche soll ich nehmen?" if _pi_alle() else "")}
+            karte = f[1]["id"]
+        if not _pi_srv["ziele"]:
+            await pi_suchen(dev)
+        return await pi_start(dev, karte, _pi_modell(a.get("modell") or ""), name=str(a.get("name") or ""), wlan="kein" if str(a.get("wlan") or "") == "kein" else "")
+    except (RuntimeError, ValueError, httpx.HTTPError) as exc:
+        return {"fehler": str(exc) or "GitHub ist nicht erreichbar."}
+
+
+def _pi_schluessel(a: dict) -> str:
+    return _json.dumps({k: str(a.get(k) or "") for k in ("modell", "karte", "name", "wlan")}, sort_keys=True)
+
+
+def _pi_frage(a: dict) -> str:
+    m = PI_MODELLE.get(_pi_modell(a.get("modell") or ""), ("Raspberry Pi",))[0]
+    f = _pi_karte_finden(a.get("karte") or "")
+    if not f:
+        return f"eine SD-Karte für {m} beschreiben und alles darauf löschen"
+    _pi_srv["gefragt"][_pi_schluessel(a)] = (f[1]["id"], time.time())
+    return f"die Karte {f[1]['text']} an {f[0]['name']} für {m} beschreiben und alles darauf löschen"
+
+
+TOOLS["pi_karte_beschreiben"]["ask"] = _pi_frage
+
+
+@_tool("pi_karte_status", "Wie weit ist das Beschreiben der SD-Karte für den Raspberry Pi?", {}, "lesen", group=_KNG)
+async def _t_pi_status(a, ctx):
+    return {"meldung": pi_status_text()}
+
+
+@_tool("pi_karte_abbrechen", "Beschreiben der SD-Karte für den Raspberry Pi abbrechen", {}, "normal", group=_KNG)
+async def _t_pi_abbrechen(a, ctx):
+    try:
+        return await pi_abbrechen((ctx or {}).get("dev", ""))
+    except ValueError as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("knoten_schonen", "SD-Karte eines Raspberry-Pi-Knotens schonen (Protokolle, Auslagerung und Zwischenspeicher in den Arbeitsspeicher). Neue Karten sind schon so eingestellt.",
+       {"knoten": _KN_ARG}, "normal", group=_KNG)
+async def _t_knoten_schonen(a, ctx):
+    x, r = await knoten_call(a.get("knoten") or "", "knoten_schonen", {}, 200)
+    return {"meldung": f"{x['name']}: {r.get('meldung', 'erledigt')}"}
+
+
+# ----- feste Sprachbefehle -----
+_PI_KARTE = r"(?:(?:micro[- ]?)?sd[- ]?karten?|speicherkarten?|pi[- ]?karten?|karten?)"
+_PI_PI = r"(?:raspberry\w*|pi|pis|zero)"
+_PI_FLASH = _re.compile(rf"\b(?:flash\w*|flasch(?:e|en|t|st)?|beschreib\w*|bespiel\w*)\b.*\b(?:{_PI_KARTE}|{_PI_PI})\b|\b(?:{_PI_KARTE}|{_PI_PI})\b.*\b(?:flash\w*|flaschen|beschreib\w*|bespiel\w*)\b"
+                        rf"|\b(?:mach\w*|bereite?|erstell\w*|schreib\w*)\b.*\b{_PI_KARTE}\b.*\b{_PI_PI}\b", _re.I)
+_PI_STAND = _re.compile(rf"\b(?:wie weit|wie lange|fortschritt|status|schon fertig|ist)\b.*\b(?:sd[- ]?karte|speicherkarte|pi[- ]?karte)\b.*(?:\bfertig\b|\?|$)", _re.I)
+_PI_STOPP = _re.compile(rf"\b(?:brich|abbrech\w*|stopp\w*|abbruch)\b.*\b(?:sd[- ]?karte|speicherkarte|pi[- ]?karte)\b", _re.I)
+_PI_LISTE = _re.compile(r"\b(?:welche|siehst du|erkennst du|steckt)\b.*\b(?:sd[- ]?karten?|speicherkarten?)\b", _re.I)
+_PI_ANDERS = _re.compile(r"\b(?:thinkkira|esp\w*|m5\w*|gat|rabbit|r1|echo|spot|anleitung|erklär\w*|warum|was ist|kaufen?|bestell\w*|empfiehl\w*)\b", _re.I)
+PI_FRAGE = "Für welchen Raspberry Pi ist die Karte: Pi 5, 4, 3, 2, 1, Zero, Zero W oder Zero 2 W?"
+
+
+async def pi_nl(t: str, dev: str):
+    offen = _pi_srv["offen"].get(dev)
+    if offen and time.time() - offen["t"] > 180:
+        _pi_srv["offen"].pop(dev, None)
+        offen = None
+    if offen and len(t) < 60 and not _PI_FLASH.search(t):   # Antwort auf „Für welchen Pi?“ bzw. „Welche Karte?“
+        if _re.fullmatch(r"\W*(nein|abbrechen|stopp|egal|doch nicht)\W*", t, _re.I):
+            _pi_srv["offen"].pop(dev, None)
+            return "Gut, ich lasse die Karte, wie sie ist."
+        mo = offen.get("modell") or _pi_modell(t) or _pi_modell("pi " + t)
+        kw = offen.get("karte") or ""
+        if offen.get("modell") and not kw:
+            m = _re.search(r"\b([d-z])\b", t, _re.I)
+            f = _pi_karte_finden(m.group(1) if m else t)
+            kw = f[1]["id"] if f else ""
+            if not kw:
+                return None
+        if mo:
+            _pi_srv["offen"].pop(dev, None)
+            return await _pi_nl_los(dev, mo, kw)
+        return None
+    if _PI_ANDERS.search(t):
+        return None
+    if _PI_STOPP.search(t):
+        return {"tool": ("pi_karte_abbrechen", {})}
+    if _PI_LISTE.search(t):
+        return {"tool": ("pi_karten", {})}
+    if _PI_FLASH.search(t):
+        return await _pi_nl_los(dev, _pi_modell(t), "")
+    if _PI_STAND.search(t):
+        return {"tool": ("pi_karte_status", {})}
+    return None
+
+
+async def _pi_nl_los(dev: str, modell: str, karte: str):
+    await pi_suchen(dev)
+    if not _pi_alle():
+        return _pi_karten_text()
+    if not modell:
+        _pi_srv["offen"][dev] = {"t": time.time(), "karte": karte}
+        return PI_FRAGE
+    if not karte and len(_pi_alle()) > 1:
+        _pi_srv["offen"][dev] = {"t": time.time(), "modell": modell}
+        return _pi_karten_text() + " Welche soll ich nehmen?"
+    f = _pi_karte_finden(karte)
+    return {"tool": ("pi_karte_beschreiben", {"modell": modell, "karte": f[1]["id"] if f else karte})}
+
+
+_pi_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - SD-Karte für den Raspberry Pi per Sprache
+    t = (text or "").strip()
+    if not PREFS_UPSTREAM and not _listen_active(dev) and len(t) < 160:
+        try:
+            r = await pi_nl(t, dev)
+            if isinstance(r, dict):
+                return await _tool_say(dev, r["tool"][0], r["tool"][1], "{meldung}")
+            if r:
+                return {"handled": True, "say": r, "display": r}
+        except (RuntimeError, ValueError) as exc:
+            return {"handled": True, "say": str(exc)[:400], "display": str(exc)[:400]}
+    return await _pi_prev_phase2(text, dev)
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
@@ -75324,7 +75830,7 @@ def _r1_targets(dev: str) -> list[tuple[str, str]]:
     pc = _pc_target_real(dev)
     if pc:
         out.append((pc, (_devices.get(pc) or {}).get("name") or "PC"))
-    out += [(k, _knoten_name(k)) for k in _knoten_ids()]
+    out += [(k, _knoten_name(k)) for k in _knoten_ids(voll=True)]
     return out
 
 
@@ -80135,7 +80641,7 @@ TOOL_BEREICHE = [
                                       "geraet_entfernen", "geraete_liste", "geraete_suchen", "geraete_zeigen"),
      ("esp", "tasmota", "wled", "esphome", "espeasy", "meshtastic", "thinkkira", "lora", "firmware", "led", "steckdose", "geraet", "gerät"),
      "ESP-Geräte (Tasmota, WLED, ESPHome …) und ThinkKira: suchen, steuern, Status, Firmware-Update, Einstellungen"),
-    ("knoten", "Jarvis-Knoten (Pi)", ("knoten_",), ("knoten", "raspberry", "pi ", "gpio", "bluetooth", "usb"),
+    ("knoten", "Jarvis-Knoten (Raspberry Pi) und SD-Karten", ("knoten_", "pi_karte"), ("knoten", "raspberry", "sd-karte", "sd karte", "speicherkarte", "pi ", "gpio", "bluetooth", "usb"),
      "Jarvis-Knoten (Raspberry Pi ohne Bildschirm): Zustand, USB, WLAN, Bluetooth, GPIO, Befehl, Strom"),
     ("r1", "Rabbit R1", ("r1_", "adb", "fastboot"), ("rabbit", "r1", "adb", "fastboot", "flash"),
      "Rabbit R1 zum Jarvis-Gerät umflashen, Status, Wiederherstellen; adb/fastboot"),
@@ -81369,7 +81875,7 @@ def reg_merge(quelle: str, quelle_name: str, r: dict) -> list[dict]:
 def _reg_quellen(dev: str) -> list[tuple[str, str]]:
     pc = _pc_target_real(dev)
     out = [(pc, (_kv_get("device_names", {}) or {}).get(pc) or (_devices.get(pc) or {}).get("name") or "PC")] if pc else []
-    return out + [(k, _knoten_name(k)) for k in _knoten_ids()]
+    return out + [(k, _knoten_name(k)) for k in _knoten_ids(voll=True)]
 
 
 async def reg_suchen(dev: str = "") -> dict:
