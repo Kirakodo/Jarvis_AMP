@@ -307,7 +307,10 @@ async def main():
     x = [x for x in h._pb_ablaeufe().values() if x["quelle"] == "beobachtet"]
     check(n == 1 and x[0]["programme"] == ["EXCEL", "sevdesk"], f"Ablauf vom PC übernommen ({n})")
     check(len(KI) == 1 and KI[0][1].get("external") is False and x[0]["name"] == "Artikel in der Kasse speichern", "Name kommt nur von der lokalen KI")
-    check(await h._pb_ernten("pc1") == 0 and len(pushes) == 1, "kein zweites Mal melden")
+    noch = await h._pb_ernten("pc1")
+    # Nur diese Meldung zählen: Das Ergebnis des Auftrags davor kann auf langsamen Runnern erst jetzt eintreffen
+    gelernt = [t for t in pushes if t.startswith("Ich habe beim Zuschauen gelernt")]
+    check(noch == 0 and len(gelernt) == 1, f"kein zweites Mal melden ({noch}, {pushes})")
     r = await h.tool_run("prog_lernen", {"aktion": "an"}, ctx)
     check(r.get("_needs_ok") and not P.stand()["an"], "die KI kann das Lernen nicht ohne Ja einschalten")
     r = await h.phase2_intent("Schalte das Hintergrund-Lernen aus", "handy")
