@@ -78596,7 +78596,7 @@ def _spot_t5_einrichten(job: dict, log, a: dict) -> str:
     ip = _t5_wlan_sicher(job, log, a, 6, 25)
     offen = _t5_einrichten(job, log, a, ip, a["serial"], 30, 99)
     return (f"Der Echo ist fertig eingerichtet: WLAN ({ip}), Jarvis-Add-on, Home Assistant, Uhr und Sprache." if not offen
-            else f"Der Echo ist im WLAN ({ip}) und das Add-on ist drauf. Noch von Hand: " + " ".join(offen))
+            else f"Der Echo ist im WLAN ({ip}). Noch offen: " + " ".join(offen))
 
 
 # Sven (23.12.): „gib mir die option beides zu fläschen“: Rückweg TECHO5 -> Android (LineageOS + Jarvis-App).
@@ -79465,10 +79465,19 @@ async def techo5_ping():
 # von Hand ginge, macht Jarvis über Home Assistant (HA-Token liegt nur auf dem Server): Gerät in HA anmelden (ESPHome mit dem
 # Schlüssel aus dem Umbau), Setup-Seite einschalten und den PC dort hereinlassen („Let in from Home Assistant“), danach Uhr,
 # Hintergrund, Sprech-Ansicht und Sprach-Assistent auf Jarvis stellen. Das Add-on selbst installiert der PC über die Setup-Seite.
-T5_HA_WAHL = (("clock_style", "Uhr-Stil"), ("screen_skin", "Hintergrund"), ("turn_screen", "Sprech-Ansicht"),
-              ("assistant", "Sprach-Assistent"), ("assist_pipeline", "Sprach-Assistent"))
+# Sven (25.12.): der Echo stand angemeldet in HA, Jarvis fand ihn trotzdem nicht. Neuere HA bilden die Entitäts-IDs aus dem
+# Namen (auch übersetzt), nicht aus der ObjectID von TECHO5. Darum: erst die ObjectID (wie TECHO5 sie meldet, siehe echod),
+# dann der Anzeigename ohne Gerätenamen. Schlüssel -> (Wort fürs Protokoll, ObjectIDs, Namen in HA).
+T5_HA_ENT = {"setup_page": ("switch", ("setup_page",), ("setup page",)),
+             "let_in": ("button", ("setup_let_in",), ("let in from home assistant",))}
+T5_HA_WAHL = (("clock_style", "Uhr-Stil", ("screen_clock_style",), ("clock style", "uhr-stil")),
+              ("screen_skin", "Hintergrund", ("screen_skin",), ("screen skin",)),
+              ("turn_screen", "Sprech-Ansicht", ("screen_turn_style", "turn_screen"), ("turn screen",)),
+              ("assistant", "Sprach-Assistent", ("assistant", "assistent", "assist_pipeline"),
+               ("assistant", "assistent", "assist pipeline", "sprachassistent")))
 _T5_HA_TPL = ("{% set ns = namespace(o=[]) %}{% for e in integration_entities('esphome') %}{% set d = device_id(e) %}"
-              "{% set ns.o = ns.o + [[e, device_attr(d, 'name') or '', device_attr(d, 'configuration_url') or '', d or '']] %}"
+              "{% set ns.o = ns.o + [[e, device_attr(d, 'name_by_user') or device_attr(d, 'name') or '', "
+              "device_attr(d, 'configuration_url') or '', d or '', state_attr(e, 'friendly_name') or '']] %}"
               "{% endfor %}{{ ns.o | tojson }}")
 
 
@@ -79481,6 +79490,7 @@ async def _t5_ha_flow(ip: str, key: str) -> str:
                 return "angemeldet"
             if typ == "abort":
                 return {"already_configured": "schon angemeldet", "reauth_successful": "Schlüssel erneuert",
+                        "already_configured_updates": "schon angemeldet",
                         "already_in_progress": "läuft schon"}.get(f.get("reason"), "abgebrochen: " + str(f.get("reason")))
             if typ != "form":
                 return f"unerwartet: {typ}"
@@ -79515,13 +79525,26 @@ async def _t5_ha_geraet(ip: str, name: str) -> dict:
     zeilen = _json.loads(r.text or "[]")
     dev = next((z[3] for z in zeilen if ip and f"//{ip}:" in z[2]), "") or next(
         (z[3] for z in zeilen if name and _pc_norm(z[1]) == _pc_norm(name)), "")
-    ents = [z[0] for z in zeilen if dev and z[3] == dev]
-    def such(dom: str, endung: str) -> str:
-        return next((e for e in ents if e.startswith(dom + ".") and e.endswith("_" + endung)), "")
-    out = {"geraet": dev, "name": next((z[1] for z in zeilen if z[3] == dev), ""), "setup_page": such("switch", "setup_page"),
-           "let_in": such("button", "setup_let_in")}
-    for k, _n in T5_HA_WAHL:
-        out[k] = such("select", k)
+    ents = [(z[0], str(z[4] if len(z) > 4 else "")) for z in zeilen if dev and z[3] == dev]
+    gname = next((z[1] for z in zeilen if z[3] == dev), "")
+
+    def such(dom: str, oids: tuple, namen: tuple) -> str:
+        for o in oids:  # ObjectID vorn: „_screen_clock_style“ trifft nicht „_screen_night_clock_style“
+            e = next((e for e, _f in ents if e.startswith(dom + ".") and (e == f"{dom}.{o}" or e.endswith("_" + o))), "")
+            if e:
+                return e
+        for e, f in ents:
+            rest = f.strip()
+            if gname and rest.lower().startswith(gname.lower()):
+                rest = rest[len(gname):].strip()
+            if e.startswith(dom + ".") and rest.lower() in namen:
+                return e
+        return ""
+    out = {"geraet": dev, "name": gname}
+    for k, (dom, oids, namen) in T5_HA_ENT.items():
+        out[k] = such(dom, oids, namen)
+    for k, _n, oids, namen in T5_HA_WAHL:
+        out[k] = such("select", oids, namen)
     return out
 
 
@@ -79529,7 +79552,7 @@ async def _t5_ha_jarvis(g: dict) -> list[str]:
     """Uhr-Stil, Hintergrund, Sprech-Ansicht und Sprach-Assistent auf Jarvis stellen, wo HA es anbietet."""
     st = {x["entity_id"]: x for x in await ha_states(force=True)}
     log: list[str] = []
-    for k, n in T5_HA_WAHL:
+    for k, n, _o, _m in T5_HA_WAHL:
         e = g.get(k)
         if not e or e not in st:
             continue

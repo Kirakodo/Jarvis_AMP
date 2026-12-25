@@ -145,8 +145,22 @@ spot = ThreadingHTTPServer(("127.0.0.1", 0), Spot)
 threading.Thread(target=spot.serve_forever, daemon=True).start()
 SPOT_PORT = spot.server_address[1]
 NODE = "echo"
-ENTS = [f"switch.{NODE}_setup_page", f"button.{NODE}_setup_let_in", f"select.{NODE}_clock_style", f"select.{NODE}_screen_skin",
-        f"select.{NODE}_turn_screen", f"select.{NODE}_assistant", f"sensor.{NODE}_wifi"]
+# (Entität, Anzeigename in HA, Art). Wie TECHO5 sie meldet (ObjectID), dazu eine Falle: die Nacht-Uhr hat auch „Jarvis“.
+ENTS_ID = [(f"switch.{NODE}_setup_page", "Echo Setup page", "setup_page"), (f"button.{NODE}_setup_let_in", "Echo Let in from Home Assistant", "let_in"),
+           (f"select.{NODE}_screen_clock_style", "Echo Clock style", "clock_style"),
+           (f"select.{NODE}_screen_night_clock_style", "Echo Night clock style", "nacht"),
+           (f"select.{NODE}_screen_skin", "Echo Screen skin", "screen_skin"), (f"select.{NODE}_screen_turn_style", "Echo Turn screen", "turn_screen"),
+           (f"select.{NODE}_assistant", "Echo Assistant", "assistant"), (f"sensor.{NODE}_wifi", "Echo Wi-Fi", "wifi")]
+# Neuere HA bilden die Entitäts-ID aus dem Namen (und auf Deutsch): nur der Anzeigename passt dann
+ENTS_NAME = [(f"switch.{NODE}_setup_page_2", "Echo Setup page", "setup_page"),
+             (f"button.{NODE}_let_in_from_home_assistant", "Echo Let in from Home Assistant", "let_in"),
+             (f"select.{NODE}_clock_style_2", "Echo Clock style", "clock_style"), (f"select.{NODE}_night_clock_style", "Echo Night clock style", "nacht"),
+             (f"select.{NODE}_screen_skin_2", "Echo Screen skin", "screen_skin"), (f"select.{NODE}_turn_screen_2", "Echo Turn screen", "turn_screen"),
+             (f"select.{NODE}_assistent", "Echo Assistent", "assistant")]
+ENTS = list(ENTS_ID)
+ART = {e: k for e, _n, k in ENTS_ID + ENTS_NAME}
+OPTS = {"clock_style": ["Classic", "Big", "Jarvis (Add-on)"], "nacht": ["Dim", "Jarvis (Add-on)"], "screen_skin": ["Default", "Jarvis (Jarvis)"],
+        "turn_screen": ["Full", "Jarvis"], "assistant": ["Home Assistant", "Jarvis"]}
 
 
 class Ha(BaseHTTPRequestHandler):
@@ -168,12 +182,10 @@ class Ha(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/api/states":
             st = []
-            for e in ENTS:
-                attrs = {"friendly_name": e}
+            for e, fn, k in ENTS:
+                attrs = {"friendly_name": fn}
                 if e.startswith("select."):
-                    k = e.split(f"{NODE}_", 1)[1]
-                    opts = {"clock_style": ["Classic", "Big", "Jarvis (Add-on)"], "screen_skin": ["Default", "Jarvis (Jarvis)"],
-                            "turn_screen": ["Full", "Jarvis"], "assistant": ["Home Assistant", "Jarvis"]}[k]
+                    opts = OPTS[k]
                     attrs["options"] = opts
                     st.append({"entity_id": e, "state": HA["optionen"].get(e, opts[0]), "attributes": attrs})
                 else:
@@ -200,12 +212,12 @@ class Ha(BaseHTTPRequestHandler):
                 return self._json({"type": "create_entry", "flow_id": "f1", "title": "Echo"})
             return self._json({"type": "form", "flow_id": "f1", "step_id": "encryption_key", "errors": {"base": "invalid_psk"}})
         if p == "/api/template":
-            rows = [[e, "Echo", f"http://127.0.0.1:{SPOT_PORT}", "dev1"] for e in ENTS] if HA["angemeldet"] else []
-            rows.append(["switch.anderer_setup_page", "Küche", "http://10.0.0.9:8181", "dev2"])
+            rows = [[e, "Echo", f"http://127.0.0.1:{SPOT_PORT}", "dev1", fn] for e, fn, _k in ENTS] if HA["angemeldet"] else []
+            rows.append(["switch.anderer_setup_page", "Küche", "http://10.0.0.9:8181", "dev2", "Küche Setup page"])
             return self._json(rows) if False else self._raw(json.dumps(rows))
         if p.startswith("/api/services/"):
             HA["dienste"].append((p[len("/api/services/"):], b))
-            if p.endswith("button/press") and b.get("entity_id") == f"button.{NODE}_setup_let_in" and SPOT["waiting"]:
+            if p.endswith("button/press") and ART.get(b.get("entity_id")) == "let_in" and SPOT["waiting"]:
                 SPOT["in"] = True
             if p.endswith("select/select_option"):
                 HA["optionen"][b["entity_id"]] = b["option"]
@@ -273,8 +285,8 @@ ok(st.get("server") == a["url"] and st.get("passwort") == "jarvis-pw" and st.get
 ok("test" not in SPOT.get("settings_raw", {}), "Einstellungen gespeichert, nicht nur getestet")
 ok(SPOT["tokenfehler"] == 0, "Jedes Formular mit dem Token der Seite")
 ok(SPOT["done"], "Setup-Seite danach mit Done verlassen")
-ok(HA["optionen"] == {f"select.{NODE}_clock_style": "Jarvis (Add-on)", f"select.{NODE}_screen_skin": "Jarvis (Jarvis)",
-                      f"select.{NODE}_turn_screen": "Jarvis", f"select.{NODE}_assistant": "Jarvis"},
+ok(HA["optionen"] == {f"select.{NODE}_screen_clock_style": "Jarvis (Add-on)", f"select.{NODE}_screen_skin": "Jarvis (Jarvis)",
+                      f"select.{NODE}_screen_turn_style": "Jarvis", f"select.{NODE}_assistant": "Jarvis"},
    "Uhr-Stil, Hintergrund, Sprech-Ansicht und Sprach-Assistent auf Jarvis")
 ok(offen == [], f"Nichts mehr von Hand zu tun ({offen})")
 
@@ -283,6 +295,18 @@ SPOT.update(done=False)
 n_flow = len(HA["flow"])
 offen2 = h._t5_einrichten({}, lambda m, *x: None, a, "127.0.0.1", ser, 30, 99)
 ok(offen2 == [] and SPOT["done"], "Zweiter Lauf: läuft durch, nichts doppelt")
+
+# Sven (25.12.): HA mit Entitäts-IDs aus dem Namen (Deutsch) und schon angemeldet (already_configured_updates)
+ENTS[:] = ENTS_NAME
+HA["optionen"].clear()
+HA["dienste"].clear()
+SPOT.update(done=False)
+offen4 = h._t5_einrichten({}, lambda m, *x: None, a, "127.0.0.1", ser, 30, 99)
+ok(offen4 == [] and SPOT["done"], f"IDs aus dem Namen: Echo gefunden, hereingelassen, eingerichtet ({offen4})")
+ok(HA["optionen"] == {f"select.{NODE}_clock_style_2": "Jarvis (Add-on)", f"select.{NODE}_screen_skin_2": "Jarvis (Jarvis)",
+                      f"select.{NODE}_turn_screen_2": "Jarvis", f"select.{NODE}_assistent": "Jarvis"},
+   "IDs aus dem Namen: Uhr, Hintergrund, Sprech-Ansicht, Assistent auf Jarvis, Nacht-Uhr bleibt")
+ENTS[:] = ENTS_ID
 
 # ohne HA in Jarvis: klare Meldung statt Absturz
 s = h._secrets_load()
