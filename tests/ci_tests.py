@@ -119,6 +119,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/programmieren2_test.py"]], s=30),
     dict(name="Verbund-Geist (alle Geräte ein Geist, Schwarm, Wissen aufsaugen, Selbst verbessern mit Ja, Lage-Blitz, roter Look, Not-Aus)",
          cmd=[["py", "tests/geist_test.py"]], s=67),
+    dict(name="Cluster (PC und Raspberry Pi rechnen mit, Vorrang für andere Programme, Ausfall, Summe, Kopfzeile, Sprache)",
+         cmd=[["py", "tests/cluster_test.py"]], s=150),
     dict(name="Programmier-KI Teil 3 (Code-Index/Systemkarte, Repo-Fragen, Ehrlichkeits-Prüfungen, Pakete, Wissens-DB, Repos, Oberfläche)", on="linux",
          cmd=[["py", "tests/programmieren3_test.py"]], s=30),
     dict(name="Ruflo + sparsame Code-KI (lokal zuerst, Bezahl-KI nur nach Ja, KI-Team, Sperrliste, Programmier-Test, Sprache)", on="linux",

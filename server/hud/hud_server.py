@@ -143,7 +143,7 @@ _stats = {"requests": 0, "logins_failed": 0, "day": time.strftime("%Y-%m-%d")}
 
 # Meldungen mit Bereich vorne ("Discord: …") stehen als "[Discord] …" in der Konsole, der Rest als "[Jarvis] …".
 # Verbunden/Getrennt/Anfrage bleiben immer "[Jarvis] …": AMP liest daraus die Geräteliste (jarvis.kvp).
-KON_BEREICHE = {"Status": "Status", "Discord": "Discord", "Minecraft-Netzwerk": "Minecraft", "AMP": "AMP", "Kamera": "Kamera",
+KON_BEREICHE = {"Status": "Status", "Cluster": "Cluster", "Discord": "Discord", "Minecraft-Netzwerk": "Minecraft", "AMP": "AMP", "Kamera": "Kamera",
                 "Kamera-Erkennung": "Kamera", "Home Assistant (Jarvis)": "Home Assistant", "Weltblick (Jarvis)": "Weltblick",
                 "Spotify": "Spotify", "Amazon": "Amazon", "Sprachmodell": "Sprachmodell", "Anzeige": "Anzeige",
                 "Netz-Radar": "Netz-Radar", "Cyber-Protokoll": "Sicherheit"}
@@ -3364,6 +3364,19 @@ async def ai_chat(messages: list, max_tokens: int = 300, temperature: float = 0.
     return await _ai_local_once(messages, max_tokens, temperature, json_mode)
 
 
+def _ollama_strom(c, body: dict, live: bool = True, sammeln: bool = True):
+    """Gestreamte Antwort eines lokalen Modells: vom Server selbst oder, wenn das schneller geht, von einem Helfer im Cluster
+    (PC/Raspberry Pi). sammeln = der Aufrufer zeigt den Text erst am Ende (fällt der Helfer aus, rechnet der Server neu)."""
+    f = globals().get("_clu_strom")
+    return f(c, body, live, sammeln) if f and not IS_PC else c.stream("POST", OLLAMA + "/api/chat", json=body)
+
+
+async def _ollama_post(c, pfad: str, body: dict, live: bool = True, **kw):
+    """Wie c.post(OLLAMA + pfad), nur dass auch ein Helfer im Cluster antworten kann."""
+    f = globals().get("_clu_post")
+    return await f(c, pfad, body, live, **kw) if f and not IS_PC else await c.post(OLLAMA + pfad, json=body, **kw)
+
+
 async def _ai_local_once(messages: list, max_tokens: int, temperature: float, json_mode: bool = False, model: str = "") -> dict:
     """Eine Antwort vom Server-Modell. Gestreamt, damit klar ist, ob es schreibt: Hintergrund-Arbeit bekommt viel Zeit und macht
     Platz, sobald du etwas fragst. Wartest du, und eine Internet-KI darf einspringen, gibt es eine Obergrenze (_ki_fristen)."""
@@ -3387,18 +3400,20 @@ async def _ai_local_once(messages: list, max_tokens: int, temperature: float, js
     for versuch in range(4):
         text, t0 = [], time.time()
         if hinter:
-            while _ki_live["n"] and time.time() - t0 < 300:
+            while _ki_live["n"] and time.time() - t0 < 300 and not _clu_frei(m):
                 await asyncio.sleep(0.5)
             t0 = time.time()
         else:
             _ki_live["n"] += 1
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=erste)) as c:
-                async with c.stream("POST", OLLAMA + "/api/chat", json=body) as r:
+                async with _ollama_strom(c, body, live=not hinter) as r:
                     if r.status_code != 200:
                         raise ValueError(f"HTTP {r.status_code}: {(await r.aread()).decode('utf-8', 'replace')[:200]}")
                     async for line in r.aiter_lines():
                         if not line.strip():
+                            if time.time() - t0 > gesamt:
+                                raise ValueError(f"nach {gesamt:.0f} s abgebrochen")
                             continue
                         d = _json.loads(line)
                         if d.get("error"):
@@ -3406,7 +3421,7 @@ async def _ai_local_once(messages: list, max_tokens: int, temperature: float, js
                         text.append((d.get("message") or {}).get("content") or "")
                         if time.time() - t0 > gesamt:
                             raise ValueError(f"nach {gesamt:.0f} s abgebrochen")
-                        if hinter and _ki_live["n"] and versuch < 3 and not d.get("done"):
+                        if hinter and not getattr(r, "fern", False) and _ki_live["n"] and versuch < 3 and not d.get("done"):
                             raise _KiVorrang()
         except _KiVorrang:
             continue
@@ -8703,7 +8718,7 @@ async def _embed_with(prov: str, texts: list[str], s: dict, query: bool) -> tupl
             r.raise_for_status()
             return [d["embedding"] for d in sorted(r.json()["data"], key=lambda d: d["index"])], "text-embedding-3-small"
         model = s.get("mem_embed_model") or "nomic-embed-text"
-        r = await c.post(OLLAMA + "/api/embed", json={"model": model, "input": [t[:4000] for t in texts]}, timeout=180.0)
+        r = await _ollama_post(c, "/api/embed", {"model": model, "input": [t[:4000] for t in texts]}, live=query, timeout=180.0)
         r.raise_for_status()
         return r.json()["embeddings"], "ollama:" + model
 
@@ -9843,7 +9858,7 @@ async def _vision_local(model: str, raw: bytes, mime: str, prompt: str, max_toke
             "messages": [{"role": "user", "content": prompt, "images": [base64.b64encode(img).decode()]}]}
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0)) as c:
-            r = await c.post(OLLAMA + "/api/chat", json=body)
+            r = await _ollama_post(c, "/api/chat", body)
         r.raise_for_status()
         return _strip_think(r.json().get("message", {}).get("content", ""))
     except Exception as exc:  # noqa: BLE001
@@ -9984,7 +9999,8 @@ async def _scan_page(img: bytes, mime: str) -> tuple[str, str]:
     if mime in _WEB_IMG:
         txt, how = await vision_describe(img, mime, _SCAN_PROMPT, 4000, detail=True)
     if not txt:
-        txt = await asyncio.to_thread(_ocr_bytes, img, ".jpg" if mime == "image/jpeg" else ".png")
+        txt = await _clu_ocr(img, mime) if "_clu_ocr" in globals() else ""
+        txt = txt or await asyncio.to_thread(_ocr_bytes, img, ".jpg" if mime == "image/jpeg" else ".png")
         how = "Texterkennung" if txt else ""
     return txt, how
 
@@ -9998,7 +10014,7 @@ async def _pdf_scan_text(path: Path) -> tuple[str, str]:
     texts: list[str] = [""] * n
     hows: set[str] = set()
     done = 0
-    sem = asyncio.Semaphore(SCAN_PARALLEL)
+    sem = asyncio.Semaphore(SCAN_PARALLEL + _clu_plaetze())  # mit starken Helfern im Cluster mehr Seiten gleichzeitig
     _file_step(f"Gescannt: {n} Seite{'n' if n > 1 else ''} gefunden, Texterkennung startet")
 
     async def one(i: int) -> None:
@@ -10307,6 +10323,9 @@ def _media_transcribe(path: Path, limit_s: int = 1800) -> str:
     pcm = pr.stdout or b""
     if len(pcm) < 16000:
         return ""
+    fern = _clu_abschrift(pcm[: len(pcm) // 2 * 2])  # lange Aufnahme: Stücke gleichzeitig auf Server, PC und Pi
+    if fern is not None:
+        return fern
     x = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
     with _stt_lock:
         segs, _ = _stt_get().transcribe(x, beam_size=1, vad_filter=True, condition_on_previous_text=False)
@@ -25945,7 +25964,7 @@ async def _ollama_stream(model: str, messages: list, max_tokens: int, temperatur
     body = {"model": model, "messages": messages, "stream": True, "think": _env("JARVIS_THINK", "0") == "1",
             "options": {"temperature": temperature, "num_predict": max_tokens}}
     async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, read=timeout)) as c:
-        async with c.stream("POST", OLLAMA + "/api/chat", json=body) as r:
+        async with _ollama_strom(c, body, sammeln=False) as r:
             if r.status_code != 200:
                 txt = (await r.aread()).decode("utf-8", "replace")[:300]
                 _ai_last_error["ollama"] = f"HTTP {r.status_code}: {txt}"
@@ -50247,7 +50266,9 @@ def _mdl_empfehlung() -> dict:
 
 def _mdl_tempo_bekannt(name: str) -> float | None:
     x = (_kv_get("model_bench", {}) or {}).get(name)
-    return x["tempo"] if x and x.get("tempo") else None
+    eigen = x["tempo"] if x and x.get("tempo") else None
+    fern = _clu_tempo(name)   # ein Helfer im Cluster (z. B. PC mit Grafikkarte) schreibt gerade schneller als der Server
+    return max(eigen or 0.0, fern) or None
 
 
 async def _tempo_waechter(messen: bool = False) -> str:
@@ -59357,7 +59378,7 @@ async def _sim_ai(s: dict, msgs: list, n: int = 220, temp: float = 0.9) -> dict:
     body = {"model": model, "messages": msgs, "stream": False, "format": "json", "think": False, "options": {"temperature": temp, "num_predict": n}}
     try:
         async with httpx.AsyncClient(timeout=180.0) as c:
-            r = await c.post(OLLAMA + "/api/chat", json=body)
+            r = await _ollama_post(c, "/api/chat", body, live=False)
         if r.status_code == 404 and model not in _sim_pull:
             _sim_log(s, {"typ": "system", "text": f"Modell {model} ist nicht da, Jarvis lädt es (das kann dauern)."})
             _sim_pull[model] = _bg_spawn(f"Modell laden: {model}", lambda: _sim_pull_model(model), info="Jarvis lädt das lokale Modell für die Simulation.")
@@ -113459,6 +113480,8 @@ def _ki_zu_lang(modell: str) -> None:
 
 
 def _ki_oft_zu_lang(modell: str) -> bool:
+    if _clu_tempo(modell) >= _VORNE_TPS:
+        return False
     return sum(time.time() - t < 86400 for t in (_kv_get("ki_zu_lang", {}) or {}).get(modell, [])) >= 3
 
 
@@ -116994,7 +117017,7 @@ async def _code_lokal(msgs: list, max_tokens: int, temperature: float, json_mode
     text, ende, t0 = [], {}, time.time()
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=900.0)) as c:
-            async with c.stream("POST", OLLAMA + "/api/chat", json=body) as r:
+            async with _ollama_strom(c, body, live=False) as r:
                 if r.status_code != 200:
                     raise ValueError(f"HTTP {r.status_code}: {(await r.aread()).decode('utf-8', 'replace')[:200]}")
                 async for line in r.aiter_lines():
@@ -117806,6 +117829,960 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
 
+
+# =====================================================================
+# Cluster: PC und Raspberry Pi rechnen mit (Sven, 24.12.)
+# Jeder PC und jeder Jarvis-Knoten (Pi) bietet dem Server freie Rechenleistung an (Helfer: assets/jarvis_cluster.py, läuft dort im
+# HUD-Dienst). Das Gerät holt sich Aufträge ab, der Server ruft es nie an. Deine Programme gehen immer vor: Der Helfer hört dann auf,
+# und der Server macht dieselbe Arbeit selbst weiter. Handy-App und Home-Assistant-Integration rechnen nicht mit.
+# Verteilt wird nur, was dadurch wirklich schneller wird:
+#   ki        ganze Fragen an dasselbe Modell (Bilder, gescannte Seiten, Lernen, Hintergrund, Programmieren; Chat nur, wenn der
+#             Helfer gemessen deutlich schneller schreibt). Eine einzelne Antwort wird nicht auf mehrere Geräte zerlegt.
+#   abschrift lange Aufnahmen in Stücken gleichzeitig auf allen Geräten
+#   ocr       Texterkennung einzelner Seiten
+# „Lokal zuerst“ (KI je Aufgabe) bleibt die einzige Stelle, die die KI wählt: Ein Helfer macht nur das lokale Modell schneller
+# (_mdl_tempo_bekannt), dadurch springt seltener eine Bezahl-KI ein.
+# =====================================================================
+CLU_AN = os.environ.get("JARVIS_CLUSTER", "1") != "0"
+_clu: dict = {"loop": None, "whisper_t": 0.0, "wunsch": {}, "wunsch_t": 0.0, "digest": {}, "digest_t": 0.0, "cpu": 0.0, "cpu_alt": None,
+              "lokal": 0, "ocr": 0, "dirty": False}
+_clu_helfer: dict[str, dict] = {}
+_clu_jobs: dict[str, "_CluJob"] = {}
+_clu_lk = threading.RLock()
+
+
+def _clu_modell(n: str) -> str:
+    n = str(n or "").strip()
+    return n if not n or ":" in n.rsplit("/", 1)[-1] else n + ":latest"
+
+
+class _CluWeg(Exception):
+    """Helfer hat zurückgegeben oder ist weg: Der Server rechnet selbst."""
+
+
+class _CluJob:
+    def __init__(self, h: dict, art: str, kopf: dict, daten: bytes = b"", live: bool = False):
+        self.id, self.h, self.art, self.kopf, self.daten, self.live = _cr_uuid.uuid4().hex[:16], h, art, kopf, daten, live
+        self.q: asyncio.Queue = asyncio.Queue()
+        self.t = self.puls = time.time()
+        self.geholt = self.stop = False
+        _clu_jobs[self.id] = self
+        h["warte"].append(self)
+        h["ev"].set()
+
+    def ende(self) -> None:
+        self.stop = True
+        _clu_jobs.pop(self.id, None)
+        if self in self.h["warte"]:
+            self.h["warte"].remove(self)
+        self.h["ev"].set()   # Platz ist frei: wartende Aufträge sofort nachschieben
+
+    async def ereignisse(self):
+        """("puls", None) jede Sekunde, ("teile", Zeilen), zuletzt ("fertig", Antwort). Sonst _CluWeg."""
+        while True:
+            try:
+                a, d = await asyncio.wait_for(self.q.get(), 1.0)
+            except asyncio.TimeoutError:
+                jetzt = time.time()
+                if not self.geholt and jetzt - self.t > 5:
+                    raise _CluWeg("nicht abgeholt") from None
+                if self.geholt and jetzt - self.puls > 15:
+                    self.h["pause"] = jetzt + 30
+                    raise _CluWeg("keine Verbindung mehr") from None
+                yield "puls", None
+                continue
+            if a == "weg":
+                raise _CluWeg(d)
+            yield a, d
+            if a == "fertig":
+                return
+
+
+# ---------------- Einstellungen und Zahlen ----------------
+def clu_cfg() -> dict:
+    c = _kv_get("cluster", {}) or {}
+    return {"an": c.get("an", True) is not False, "geraete": c.get("geraete") or {}}
+
+
+def _clu_cfg_geraet(hid: str, **kw) -> dict:
+    with _clu_lk:
+        c = clu_cfg()
+        g = c["geraete"].setdefault(hid, {})
+        g.update({k: v for k, v in kw.items() if v is not None})
+        _kv_set("cluster", c)
+        return g
+
+
+def clu_setzen(hid: str = "", an=None, anteil=None) -> dict:
+    """hid leer = ganzer Cluster (nur an/aus), sonst ein Gerät."""
+    if not hid:
+        with _clu_lk:
+            c = clu_cfg()
+            c["an"] = bool(an)
+            _kv_set("cluster", c)
+        if not an:
+            for j in list(_clu_jobs.values()):
+                j.q.put_nowait(("weg", "ausgeschaltet"))
+        event("Cluster: " + ("an" if an else "aus"))
+        return c
+    alt = clu_cfg()["geraete"].get(hid) or {}
+    g = _clu_cfg_geraet(hid, an=None if an is None else bool(an), anteil=None if anteil is None else max(10, min(100, int(anteil))),
+                        ts=max(int(time.time()), int(alt.get("ts") or 0) + 1))
+    h = _clu_helfer.get(hid)
+    if h:
+        h["status"].update({k: g[k] for k in ("an", "anteil") if k in g})
+        h["ev"].set()
+    return g
+
+
+def _clu_zahl(h: dict, art: str, sek: float) -> None:
+    z = h["zahl"]
+    z["n"] = z.get("n", 0) + 1
+    z["sek"] = round(z.get("sek", 0) + max(0.0, sek), 1)
+    z[art] = z.get(art, 0) + 1
+    _clu["dirty"] = True
+
+
+# ---------------- Wer rechnet mit? ----------------
+def _clu_da(h: dict) -> bool:
+    return time.time() - h["t"] < 25
+
+
+def _clu_bereit() -> list[dict]:
+    if IS_PC or not _clu_helfer or not CLU_AN:
+        return []
+    out = [h for h in list(_clu_helfer.values()) if _clu_da(h) and h["status"].get("an") and h["status"].get("zustand") in ("bereit", "rechnet")
+           and time.time() > h.get("pause", 0)]
+    return out if out and clu_cfg()["an"] else []
+
+
+def _clu_platz(h: dict, art: str, geholt: bool = False) -> int:
+    """Freie Plätze: gemeldete freie + dort gerade laufende, minus alles, was der Server dem Gerät schon gegeben hat
+    (geholt = nur, was es schon abgeholt hat)."""
+    ki = art == "ki"
+    if h["status"].get("zustand") not in ("bereit", "rechnet"):
+        return 0
+    dort = sum((a == "ki") == ki for a in h["status"].get("jobs") or [])
+    hier = sum((j.art == "ki") == ki for j in list(_clu_jobs.values()) if j.h is h and (j.geholt or not geholt))
+    return int((h["annehmen"] or {}).get("ki" if ki else "cpu") or 0) + dort - hier
+
+
+def _clu_eigen(m: str) -> float:
+    x = (_kv_get("model_bench", {}) or {}).get(m) or {}
+    return float(x.get("tempo") or 0)
+
+
+def _clu_kann(h: dict, m: str) -> bool:
+    return bool(h["status"].get("ki")) and _clu_modell(m) in (h["status"].get("modelle") or {})
+
+
+def _clu_waehle(m: str, live: bool) -> dict | None:
+    """Helfer für eine KI-Frage, None = der Server macht es selbst."""
+    best, eigen = None, None
+    for h in _clu_bereit():
+        if not _clu_kann(h, m) or _clu_platz(h, "ki") < 1:
+            continue
+        eigen = _clu_eigen(m) if eigen is None else eigen
+        tps = h["tempo"].get(_clu_modell(m), 0.0)
+        if live:   # du wartest: nur, wenn es gemessen schneller geht
+            if tps < max(5.0, eigen * (0.7 if _ki_live["n"] > 1 or _clu["lokal"] else 1.3)):
+                continue
+        elif tps and tps < eigen * 0.3 or (tps < eigen and not _clu["lokal"]):   # Server frei und schneller
+            continue
+        if best is None or tps > best["tempo"].get(_clu_modell(m), 0.0):
+            best = h
+    return best
+
+
+async def _clu_waehle_warten(m: str, live: bool, warten: bool) -> dict | None:
+    """Ist ein viel schnellerer Helfer nur kurz belegt, lohnt sich Warten (z. B. 40 gescannte Seiten auf der Grafikkarte)."""
+    h = _clu_waehle(m, live)
+    if h or not warten:
+        return h
+    eigen, t0 = _clu_eigen(m), time.time()
+    while time.time() - t0 < 30 and any(_clu_kann(x, m) and x["tempo"].get(_clu_modell(m), 0) >= max(8.0, 3 * eigen) for x in _clu_bereit()):
+        await asyncio.sleep(0.2)
+        h = _clu_waehle(m, live)
+        if h:
+            return h
+    return None
+
+
+def _clu_frei(m: str) -> bool:
+    return _clu_waehle(m, False) is not None
+
+
+def _clu_tempo(m: str) -> float:
+    """Wörter/s des schnellsten bereiten Helfers für dieses Modell (0 = keiner)."""
+    return max([h["tempo"].get(_clu_modell(m), 0.0) for h in _clu_bereit() if _clu_kann(h, m) and h["annehmen"].get("ki") is not None
+                and not h["status"].get("grund")] or [0.0])
+
+
+def _clu_plaetze() -> int:
+    """So viele Bilder/Seiten können Helfer mit Grafikkarte zusätzlich gleichzeitig nehmen."""
+    return min(6, sum(max(0, _clu_platz(h, "ki")) for h in _clu_bereit() if h["status"].get("ki") and h["status"].get("gpus")))
+
+
+def _clu_merke_tempo(h: dict, m: str, d: dict) -> None:
+    n, ns = d.get("eval_count") or 0, d.get("eval_duration") or 0
+    if n >= 8 and ns:
+        m, neu = _clu_modell(m), n / (ns / 1e9)
+        alt = h["tempo"].get(m)
+        h["tempo"][m] = round(neu if not alt else alt * 0.7 + neu * 0.3, 1)
+        _clu["dirty"] = True
+
+
+# ---------------- KI-Fragen: Server oder Helfer ----------------
+class _CluStrom:
+    """Sieht für den Aufrufer aus wie die gestreamte Antwort von Ollama. Fällt der Helfer aus, rechnet der Server neu."""
+    status_code, fern = 200, True
+
+    def __init__(self, c, job: _CluJob, body: dict, sammeln: bool):
+        self.c, self.job, self.body, self.sammeln, self.gen = c, job, body, sammeln, None
+
+    async def aread(self) -> bytes:
+        return b""
+
+    def aiter_lines(self):
+        self.gen = self._zeilen()
+        return self.gen
+
+    async def _zeilen(self):
+        gesammelt: list[str] = []
+        raus, t0 = False, time.time()
+        try:
+            async for a, d in self.job.ereignisse():
+                if a == "teile":
+                    for z in d:
+                        e = _json.loads(z)
+                        if e.get("error"):
+                            raise _CluWeg(str(e["error"])[:200])
+                        if e.get("done"):
+                            _clu_merke_tempo(self.job.h, self.body["model"], e)
+                        gesammelt.append(z)
+                    if not self.sammeln:
+                        for z in gesammelt:
+                            raus = True
+                            yield z
+                        gesammelt.clear()
+                elif self.job.live and not gesammelt and not raus and time.time() - t0 > 25:
+                    raise _CluWeg("zu lange kein Wort")
+                yield ""   # Lebenszeichen: Aufrufer prüft „Stopp“ und seine Zeitgrenze
+            for z in gesammelt:
+                yield z
+            return
+        except (_CluWeg, ValueError) as exc:
+            self.job.ende()
+            _clu_weg(self.job, exc)
+            if raus:
+                raise httpx.ReadError("Der Helfer im Cluster ist mitten in der Antwort ausgefallen") from None
+        self.fern = False
+        async with self.c.stream("POST", OLLAMA + "/api/chat", json=self.body) as r:
+            if r.status_code != 200:
+                raise ValueError(f"HTTP {r.status_code}: {(await r.aread()).decode('utf-8', 'replace')[:200]}")
+            async for z in r.aiter_lines():
+                yield z
+
+
+def _clu_weg(job: _CluJob, exc) -> None:
+    h = job.h
+    h["zurueck"] = h.get("zurueck", 0) + 1
+    if not isinstance(exc, _CluWeg) or str(exc).startswith("Fehler"):
+        h["pause"] = time.time() + 60
+        print(f"[Cluster] {h['name']}: {str(exc)[:200]}, der Server rechnet selbst weiter", flush=True)
+
+
+def _clu_body(body: dict) -> dict:
+    return {**body, "options": {"num_ctx": KI_CTX, **(body.get("options") or {})}}
+
+
+@_contextlib.asynccontextmanager
+async def _clu_strom(c, body: dict, live: bool, sammeln: bool):
+    h = await _clu_waehle_warten(body["model"], live, not live)
+    if not h:
+        _clu["lokal"] += 1
+        try:
+            async with c.stream("POST", OLLAMA + "/api/chat", json=body) as r:
+                yield r
+        finally:
+            _clu["lokal"] -= 1
+        return
+    job = _CluJob(h, "ki", {"pfad": "/api/chat", "body": _clu_body(body)}, live=live)
+    r = _CluStrom(c, job, body, sammeln)
+    try:
+        yield r
+    finally:
+        job.ende()
+        if r.gen is not None:
+            await r.gen.aclose()
+
+
+async def _clu_digests() -> dict:
+    if time.time() - _clu["digest_t"] > 300:
+        _clu["digest_t"] = time.time()
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as c:
+                r = await c.get(OLLAMA + "/api/tags")
+            _clu["digest"] = {_clu_modell(m["name"]): str(m.get("digest") or "")[:12] for m in r.json().get("models") or [] if m.get("name")}
+        except (httpx.HTTPError, ValueError):
+            pass
+    return _clu["digest"]
+
+
+async def _clu_post(c, pfad: str, body: dict, live: bool, **kw):
+    m, h = body["model"], None
+    if _clu_bereit():
+        if pfad == "/api/embed":
+            # Vektoren sind nur mit genau demselben Modell-Stand vergleichbar. Eine einzelne Suchfrage bleibt am Server.
+            if not live and len(body.get("input") or []) > 1:
+                soll = (await _clu_digests()).get(_clu_modell(m))
+                h = next((x for x in _clu_bereit() if _clu_kann(x, m) and _clu_platz(x, "ki") > 0 and soll
+                          and x["status"]["modelle"][_clu_modell(m)] == soll and (x["status"].get("gpus") or _clu["lokal"])), None)
+        else:
+            h = await _clu_waehle_warten(m, live, True)
+    if h:
+        job, t0 = _CluJob(h, "ki", {"pfad": pfad, "body": _clu_body(body) if pfad == "/api/chat" else body}, live=live), time.time()
+        grenze = kw.get("timeout") or c.timeout.read or 300.0
+        text, letzte = [], {}
+        try:
+            async for a, d in job.ereignisse():
+                for z in d if a == "teile" else ():
+                    letzte = _json.loads(z)
+                    if letzte.get("error"):
+                        raise _CluWeg(str(letzte["error"])[:200])
+                    text.append((letzte.get("message") or {}).get("content") or "")
+                if a == "fertig":
+                    if pfad == "/api/chat":
+                        _clu_merke_tempo(h, m, letzte)
+                    antwort = d.get("antwort") or {**letzte, "message": {"role": "assistant", "content": "".join(text)}}
+                    return httpx.Response(200, json=antwort, request=httpx.Request("POST", OLLAMA + pfad))
+                if time.time() - t0 > (min(grenze, 60.0) if live and not text else grenze):
+                    raise _CluWeg("dauert zu lange")
+        except (_CluWeg, ValueError) as exc:
+            _clu_weg(job, exc)
+        finally:
+            job.ende()
+    _clu["lokal"] += 1
+    try:
+        return await c.post(OLLAMA + pfad, json=body, **kw)
+    finally:
+        _clu["lokal"] -= 1
+
+
+# ---------------- Texterkennung und Abschrift ----------------
+async def _clu_text(h: dict, art: str, kopf: dict, daten: bytes, grenze: float) -> str:
+    job, t0 = _CluJob(h, art, kopf, daten), time.time()
+    try:
+        async for a, d in job.ereignisse():
+            if a == "fertig":
+                return str(d.get("text") or "")
+            if time.time() - t0 > grenze:
+                raise _CluWeg("dauert zu lange")
+    except _CluWeg as exc:
+        _clu_weg(job, exc)
+        raise
+    finally:
+        job.ende()
+    raise _CluWeg("ohne Antwort")
+
+
+async def _clu_ocr(img: bytes, mime: str) -> str:
+    _clu["ocr"] += 1
+    try:   # ein Pi hilft erst, wenn am Server schon mehrere Seiten gleichzeitig laufen
+        h = next((x for x in sorted(_clu_bereit(), key=lambda x: x["status"].get("art") != "pc") if x["status"].get("ocr")
+                  and _clu_platz(x, "ocr") > 0 and (x["status"].get("art") == "pc" or _clu["ocr"] > 2)), None)
+        return await _clu_text(h, "ocr", {"mime": mime}, img, 120.0) if h else ""
+    except _CluWeg:
+        return ""
+    finally:
+        _clu["ocr"] -= 1
+
+
+CLU_STUECK_S = 90
+
+
+def _clu_schnitte(pcm: bytes, sek: int = CLU_STUECK_S) -> list[bytes]:
+    """Ton (16 kHz, 16 Bit) in Stücke teilen, immer an der leisesten Stelle in der Nähe (nicht mitten im Wort)."""
+    x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    n = len(x) // 1600
+    laut = np.sqrt((x[: n * 1600].reshape(n, 1600) ** 2).mean(axis=1)) if n else np.zeros(0)
+    if n > 4:
+        laut = np.convolve(laut, np.ones(3) / 3, mode="same")
+    out, a = [], 0
+    while n - a > sek * 15:   # Rest unter dem 1,5-Fachen bleibt ein Stück
+        von, bis = a + sek * 10 - 100, a + sek * 10 + 100
+        b = von + int(np.argmin(laut[von:bis]))
+        out.append(pcm[a * 3200: b * 3200])
+        a = b
+    return out + [pcm[a * 3200:]]
+
+
+def _clu_abschrift(pcm: bytes) -> str | None:
+    """Lange Aufnahme gleichzeitig auf Server und Helfern abschreiben. None = der Server macht es wie bisher allein.
+    Jeder nimmt sich das nächste Stück; ist nichts mehr offen, rechnet ein freies Gerät ein noch laufendes Stück mit (schnellster gewinnt)."""
+    loop = _clu["loop"]
+    if IS_PC or loop is None or len(pcm) < 2 * CLU_STUECK_S * 32000:
+        return None
+    _clu["whisper_t"] = time.time()   # Helfer ohne Whisper-Modell laden es jetzt einmal nach
+    name = _stt_wanted()
+    helfer = [h for h in _clu_bereit() if name in (h["status"].get("whisper") or []) and _clu_platz(h, "abschrift") > 0]
+    if not helfer:
+        return None
+    teile = _clu_schnitte(pcm)
+    fertig: list = [None] * len(teile)
+    offen, dran, cond = list(range(len(teile))), {}, threading.Condition()
+    zahl = {"aktiv": 0}
+
+    def laut(b: bytes):
+        return np.frombuffer(b, dtype="<i2").astype(np.float32) / 32768.0
+    sprache = None
+    try:
+        with _stt_lock:
+            sprache, sicher, _alle = _stt_get().detect_language(laut(pcm[: 30 * 32000]))
+        sprache = sprache if sicher > 0.5 else None
+    except Exception:  # noqa: BLE001
+        sprache = None
+
+    def lokal(i: int) -> str | None:
+        with _stt_lock:
+            segs, _ = _stt_get().transcribe(laut(teile[i]), beam_size=1, vad_filter=True, condition_on_previous_text=False, language=sprache)
+            t = []
+            for sg in segs:
+                if fertig[i] is not None:   # ein anderes Gerät war schneller
+                    return None
+                t.append(sg.text.strip())
+        return " ".join(t).strip()
+
+    def fern(h: dict, i: int) -> str | None:
+        f = asyncio.run_coroutine_threadsafe(_clu_text(h, "abschrift", {"modell": name, "sprache": sprache}, teile[i], 900.0), loop)
+        while True:
+            try:
+                return f.result(0.5)
+            except (TimeoutError, _fut.TimeoutError):
+                if f.done():
+                    raise
+                if fertig[i] is not None:
+                    f.cancel()
+                    return None
+
+    def mitmachen(tun) -> None:
+        fehl = 0
+        try:
+            while True:
+                with cond:
+                    if offen:
+                        i = offen.pop(0)
+                    else:
+                        i = next((k for k in range(len(teile)) if fertig[k] is None and dran.get(k, 0) == 1), -1)
+                        if i < 0:
+                            return
+                    dran[i] = dran.get(i, 0) + 1
+                try:
+                    t = tun(i)
+                except Exception:  # noqa: BLE001
+                    t, fehl = None, fehl + 1
+                with cond:
+                    dran[i] -= 1
+                    if t is not None and fertig[i] is None:
+                        fertig[i] = t
+                    elif fertig[i] is None and not dran[i] and i not in offen:
+                        offen.insert(0, i)
+                    cond.notify_all()
+                if fehl >= 1:
+                    return
+        finally:
+            with cond:
+                zahl["aktiv"] -= 1
+                cond.notify_all()
+    import concurrent.futures as _fut  # noqa: PLC0415
+    wer = [lokal] + [lambda i, h=h: fern(h, i) for h in helfer]
+    zahl["aktiv"] = len(wer)
+    ctx = contextvars.copy_context()
+    for tun in wer:
+        threading.Thread(target=lambda tun=tun: ctx.copy().run(mitmachen, tun), daemon=True).start()
+    with cond:
+        while any(x is None for x in fertig) and zahl["aktiv"] > 0:
+            cond.wait(1.0)
+    if any(x is None for x in fertig):   # letzter Rest: der Server selbst
+        for i, x in enumerate(fertig):
+            if x is None:
+                fertig[i] = lokal(i) or ""
+    event(f"Cluster: Aufnahme in {len(teile)} Stücken auf {len(helfer) + 1} Geräten abgeschrieben")
+    return " ".join(x for x in fertig if x).strip()
+
+
+# ---------------- Leitung zu den Helfern ----------------
+async def _clu_wunsch() -> dict:
+    """Welche Modelle ein Helfer haben sollte: dieselben, die der Server benutzt."""
+    if time.time() - _clu["wunsch_t"] > 120:
+        _clu["wunsch_t"] = time.time()
+        try:
+            inst = set(await _ollama_installed_refresh())
+            s = _secrets_load()
+            tok = _KI_TASK.set("bild")
+            try:
+                bild = await _vision_model()
+            finally:
+                _KI_TASK.reset(tok)
+            namen = [LOCAL_MODEL, bild, s.get("mem_embed_model") or "nomic-embed-text", code_modell()]
+            out = []
+            for n in namen:
+                da = n if n in inst else _clu_modell(n) if _clu_modell(n or "") in inst else ""
+                if da and not _re.search(_MDL_KOPIE, da) and da not in [m["name"] for m in out]:
+                    out.append({"name": da, "gb": round(_ollama_inst["sizes"].get(da, 0) / 1e9, 1)})
+            _clu["wunsch"] = {"modelle": out}
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Cluster] Modellliste: {exc}", flush=True)
+    return {**_clu["wunsch"], "whisper": _stt_wanted() if time.time() - _clu["whisper_t"] < 3600 else ""}
+
+
+@app.post("/j/cluster/holen")
+async def j_cluster_holen(request: Request):
+    """Ein Helfer meldet seinen Zustand und wartet kurz auf Arbeit."""
+    try:
+        b = await request.json()
+        st = b["status"]
+        hid = str(st["id"])
+        assert _re.fullmatch(r"(?:pc|pi)-[0-9a-f]{10}", hid)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiger Helfer"}, status_code=400)
+    if not CLU_AN:
+        return JSONResponse({"detail": "Cluster ist am Server abgeschaltet"}, status_code=404)
+    cfg = clu_cfg()["geraete"].get(hid) or {}
+    h = _clu_helfer.get(hid)
+    if h is None:
+        h = _clu_helfer[hid] = {"id": hid, "warte": [], "ev": asyncio.Event(), "zurueck": 0,
+                                "tempo": dict((_kv_get("cluster_tempo", {}) or {}).get(hid) or {}),
+                                "zahl": dict((_kv_get("cluster_zahl", {}) or {}).get(hid) or {})}
+        event(f"Cluster: {str(st.get('name'))[:40]} rechnet mit ({st.get('kerne')} Kerne)")
+    h.update(t=time.time(), status=st, annehmen=b.get("annehmen") or {}, name=cfg.get("name") or str(st.get("name") or "PC")[:40])
+    if int(st.get("ts") or 0) > int(cfg.get("ts") or 0) or not cfg:   # am Gerät umgestellt: gilt
+        cfg = _clu_cfg_geraet(hid, an=bool(st.get("an")), anteil=int(st.get("anteil") or 50), ts=int(st.get("ts") or 0), art=st.get("art"),
+                              name=cfg.get("name") or h["name"])
+    ende = time.time() + max(0.0, min(10.0, float(b.get("warten") or 0)))
+    neu = int(cfg.get("ts") or 0) > int(st.get("ts") or 0)
+    jobs: list = []
+    while True:
+        h["ev"].clear()
+        for j in list(h["warte"]):
+            k = "ki" if j.art == "ki" else "cpu"
+            if _clu_platz(h, k, geholt=True) > 0:
+                h["warte"].remove(j)
+                j.geholt, j.puls = True, time.time()
+                jobs.append({"id": j.id, "art": j.art, "live": j.live, **j.kopf})
+        if jobs or neu or h.get("befehl") or time.time() >= ende or await request.is_disconnected():
+            break
+        try:
+            await asyncio.wait_for(h["ev"].wait(), max(0.05, min(2.0, ende - time.time())))
+        except asyncio.TimeoutError:
+            pass
+        h["t"] = time.time()
+        cfg = clu_cfg()["geraete"].get(hid) or cfg
+        neu = int(cfg.get("ts") or 0) > int(st.get("ts") or 0)
+    return {"jobs": jobs, "einst": {k: cfg.get(k) for k in ("an", "anteil", "ts")}, "befehl": h.pop("befehl", ""), "wunsch": await _clu_wunsch()}
+
+
+@app.get("/j/cluster/daten")
+async def j_cluster_daten(job: str = "", helfer: str = ""):
+    j = _clu_jobs.get(job)
+    if not j or j.h["id"] != helfer:
+        return JSONResponse({"detail": "Auftrag gibt es nicht mehr"}, status_code=410)
+    return Response(j.daten, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/cluster/ergebnis")
+async def j_cluster_ergebnis(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    j = _clu_jobs.get(str(b.get("job") or ""))
+    if not j or j.stop or j.h["id"] != b.get("helfer"):
+        return {"stop": True}
+    j.puls = j.h["t"] = time.time()
+    if b.get("teile"):
+        j.q.put_nowait(("teile", [str(z) for z in b["teile"]]))
+    if b.get("zurueck"):
+        j.q.put_nowait(("weg", str(b["zurueck"])[:200]))
+    elif b.get("fehler"):
+        j.q.put_nowait(("weg", "Fehler: " + str(b["fehler"])[:200]))
+    elif b.get("fertig"):
+        _clu_zahl(j.h, j.art, float(b.get("sek") or 0))
+        j.q.put_nowait(("fertig", {"text": b.get("text"), "antwort": b.get("antwort")}))
+    return {"stop": False}
+
+
+# ---------------- Messen, Verlauf ----------------
+def _clu_server() -> dict:
+    vm, du = psutil.virtual_memory(), psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\" if os.name == "nt" else "/")
+    return {"id": "server", "name": "Server", "art": "server", "zustand": "rechnet" if _clu["lokal"] else "bereit", "grund": "", "an": True, "online": True,
+            "cpu": round(_clu["cpu"], 1), "kerne": psutil.cpu_count() or 1, "ram_gb": round(vm.total / 1024**3, 1),
+            "ram_belegt_gb": round((vm.total - vm.available) / 1024**3, 1), "disk_gb": round(du.total / 1024**3), "disk_belegt_gb": round(du.used / 1024**3),
+            "gpus": [], "gpu": None, "vram_gb": 0, "vram_belegt_gb": 0, "tempo": _clu_eigen(LOCAL_MODEL), "ki": True, "zahl": {}}
+
+
+def clu_uebersicht() -> dict:
+    cfg, ger = clu_cfg(), [_clu_server()]
+    for hid, g in cfg["geraete"].items():
+        h = _clu_helfer.get(hid)
+        an_netz = bool(h and _clu_da(h))
+        st = h["status"] if an_netz else {}
+        ger.append({**{k: st.get(k) for k in ("os", "zustand", "grund", "cpu", "cpu_jarvis", "kerne", "threads", "ram_gb", "ram_belegt_gb", "disk_gb",
+                                              "disk_belegt_gb", "gpus", "gpu", "gpu_jarvis", "vram_gb", "vram_belegt_gb", "ki", "ki_eigen", "ocr", "whisper", "setup")},
+                    "id": hid, "name": g.get("name") or "Gerät", "art": g.get("art") or hid[:2], "online": an_netz, "an": g.get("an", True), "anteil": g.get("anteil", 50),
+                    "tempo": h["tempo"].get(_clu_modell(LOCAL_MODEL), 0) if h else 0, "zahl": h["zahl"] if h else (_kv_get("cluster_zahl", {}) or {}).get(hid) or {},
+                    "modelle": sorted(st.get("modelle") or {}), "arbeit": [j.art for j in list(_clu_jobs.values()) if j.h is h]})
+    dabei = [g for g in ger if g["online"] and g["an"] and (cfg["an"] or g["id"] == "server")]
+
+    def su(k):
+        return sum(float(g.get(k) or 0) for g in dabei)
+    kerne, mit_gpu = su("kerne") or 1, [g for g in dabei if g.get("gpus")]
+    werte = [g["gpu"] for g in mit_gpu if g.get("gpu") is not None]
+    summe = {"geraete": len(dabei), "kerne": int(su("kerne")), "cpu": round(sum((g["cpu"] or 0) * g["kerne"] for g in dabei) / kerne, 1),
+             "cpu_jarvis": round(sum((g.get("cpu_jarvis") or 0) * g["kerne"] for g in dabei) / kerne, 1),
+             "ram_gb": round(su("ram_gb"), 1), "ram_belegt_gb": round(su("ram_belegt_gb"), 1), "disk_gb": int(su("disk_gb")), "disk_belegt_gb": int(su("disk_belegt_gb")),
+             "gpus": [x["name"] for g in mit_gpu for x in g["gpus"]], "gpu": round(sum(werte) / len(werte), 1) if werte else None,
+             "vram_gb": round(su("vram_gb"), 1), "vram_belegt_gb": round(su("vram_belegt_gb"), 1),
+             "arbeit": len(_clu_jobs), "erledigt": sum(int(g["zahl"].get("n") or 0) for g in ger), "sek": round(sum(float(g["zahl"].get("sek") or 0) for g in ger))}
+    summe["ram"] = round(100 * summe["ram_belegt_gb"] / summe["ram_gb"], 1) if summe["ram_gb"] else 0
+    summe["disk"] = round(100 * summe["disk_belegt_gb"] / summe["disk_gb"], 1) if summe["disk_gb"] else 0
+    return {"an": cfg["an"], "modell": LOCAL_MODEL, "summe": summe, "geraete": ger}
+
+
+async def _clu_messen(h: dict, m: str) -> None:
+    """Einmal messen, wie schnell das Gerät mit diesem Modell schreibt (danach lernt Jarvis aus jeder echten Antwort dazu)."""
+    h["bench_t"] = time.time()
+    job = _CluJob(h, "ki", {"pfad": "/api/chat", "body": _clu_body({"model": _clu_modell(m), "think": False, "options": {"temperature": 0, "num_predict": 64},
+                                                                    "messages": [{"role": "user", "content": "Beschreibe in fünf Sätzen einen Herbsttag."}]})})
+    try:
+        async for a, d in job.ereignisse():
+            for z in d if a == "teile" else ():
+                e = _json.loads(z)
+                if e.get("done"):
+                    _clu_merke_tempo(h, m, e)
+        print(f"[Cluster] {h['name']}: {m} schreibt {h['tempo'].get(_clu_modell(m), 0)} Wörter/s", flush=True)
+    except (_CluWeg, ValueError):
+        pass
+    finally:
+        job.ende()
+
+
+async def _clu_loop() -> None:
+    n = 0
+    while True:
+        await asyncio.sleep(5)
+        n += 1
+        try:
+            t = psutil.cpu_times()
+            ges, ruhe = sum(t[:8]), t.idle + getattr(t, "iowait", 0.0)
+            alt, _clu["cpu_alt"] = _clu["cpu_alt"], (ges, ruhe)
+            if alt and ges > alt[0]:
+                _clu["cpu"] = max(0.0, min(100.0, 100.0 * (1 - (ruhe - alt[1]) / (ges - alt[0]))))
+            for h in _clu_bereit():
+                if h["status"].get("ki") and _clu_platz(h, "ki") > 0 and time.time() - h.get("bench_t", 0) > 600:
+                    m = next((x["name"] for x in _clu["wunsch"].get("modelle") or [] if not _NO_CHAT_RE.search(x["name"]) and _clu_kann(h, x["name"])
+                              and not h["tempo"].get(_clu_modell(x["name"]))), "")
+                    if m:
+                        _bg_wrap_clu(_clu_messen(h, m))
+            if n % 12 == 0 and _clu_helfer:
+                s = clu_uebersicht()["summe"]
+                _q("INSERT OR REPLACE INTO clu_hist(ts, cpu, ram, disk, gpu) VALUES(?, ?, ?, ?, ?)", (int(time.time()), s["cpu"], s["ram"], s["disk"], s["gpu"]))
+                if n % 720 == 0:
+                    _q("DELETE FROM clu_hist WHERE ts<?", (int(time.time()) - 7 * 86400,))
+                if _clu["dirty"]:
+                    _clu["dirty"] = False
+                    for k, f in (("cluster_tempo", "tempo"), ("cluster_zahl", "zahl")):
+                        _kv_set(k, {**(_kv_get(k, {}) or {}), **{i: h[f] for i, h in _clu_helfer.items()}})
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Cluster] {type(exc).__name__}: {exc}", flush=True)
+
+
+_clu_tasks: set = set()
+
+
+def _bg_wrap_clu(co) -> None:
+    t = asyncio.get_running_loop().create_task(co)
+    _clu_tasks.add(t)
+    t.add_done_callback(_clu_tasks.discard)
+
+
+@app.get("/j/cluster")
+async def j_cluster():
+    return JSONResponse(clu_uebersicht(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/cluster/verlauf")
+async def j_cluster_verlauf(hours: float = 24):
+    rows = _q("SELECT ts, cpu, ram, disk, gpu FROM clu_hist WHERE ts>=? ORDER BY ts", (int(time.time() - max(1.0, min(168.0, hours)) * 3600),))
+    schritt = max(1, len(rows) // 288)
+    return JSONResponse({"points": rows[::schritt], "limits": _mon_limits()}, headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Bedienen: Fenster, Werkzeuge, Sprache ----------------
+def _clu_finde(name: str) -> list[str]:
+    """Geräte zu einem gesprochenen Namen („mein PC“, „der Pi“, „alle“, Gerätename)."""
+    ger, n = clu_cfg()["geraete"], _pc_norm(name or "")
+    if not n or n in ("alle", "alles", "cluster", "der cluster", "alle geraete", "alle geräte"):
+        return list(ger)
+    genau = [i for i, g in ger.items() if i == name or _pc_norm(g.get("name") or "") == n]
+    if genau:
+        return genau
+    art = "pi" if _re.search(r"\b(?:pi|raspberry\w*|knoten)\b", n) else "pc" if _re.search(r"\b(?:pc|rechner|computer|laptop)s?\b", n) else ""
+    if art:
+        ids = [i for i in ger if i.startswith(art)]
+        an_netz = [i for i in ids if i in _clu_helfer and _clu_da(_clu_helfer[i])]
+        return an_netz or ids
+    return [i for i, g in ger.items() if _difflib.SequenceMatcher(None, _pc_norm(g.get("name") or ""), n).ratio() > 0.75]
+
+
+def _clu_namen(ids: list[str]) -> str:
+    g = clu_cfg()["geraete"]
+    return " und ".join(g[i].get("name") or "Gerät" for i in ids)
+
+
+_CLU_KEINS = "Bisher rechnet kein PC und kein Raspberry Pi mit. Das Gerät braucht den neuen Jarvis-Stand und muss eingeschaltet sein, dann meldet es sich von selbst."
+
+
+def clu_text() -> str:
+    u = clu_uebersicht()
+    ger, s = [g for g in u["geraete"] if g["id"] != "server"], u["summe"]
+    if not ger:
+        return _CLU_KEINS
+    if not u["an"]:
+        return "Der Cluster ist aus, der Server rechnet allein. Sag „Cluster an“, dann helfen deine Geräte wieder mit."
+    z = []
+    for g in ger:
+        if not g["online"]:
+            z.append(f"{g['name']}: nicht online")
+        elif not g["an"]:
+            z.append(f"{g['name']}: Mitrechnen ist ausgeschaltet")
+        elif g["zustand"] == "platz":
+            z.append(f"{g['name']}: macht gerade Platz ({g['grund']})")
+        else:
+            z.append(f"{g['name']}: {'rechnet gerade mit' if g['zustand'] == 'rechnet' else 'bereit'}, Jarvis nutzt {round(g['cpu_jarvis'] or 0)} % der CPU"
+                     + (f" und {round(g['gpu_jarvis'] or 0)} % der Grafikkarte" if g.get("gpus") else ""))
+    return (". ".join(z) + f". Zusammen mit dem Server {s['geraete']} {'Geräte' if s['geraete'] != 1 else 'Gerät'}, {s['kerne']} Kerne, {round(s['ram_gb'])} GB Arbeitsspeicher"
+            + (f" und {round(s['vram_gb'])} GB Grafikspeicher" if s["vram_gb"] else "") + f". Bisher {s['erledigt']} Aufgaben abgenommen.")
+
+
+def clu_schalten(geraet: str = "", an=None, anteil=None) -> dict:
+    if geraet == "" and an is not None and anteil is None:
+        clu_setzen("", an=an)
+        return {"ok": True, "meldung": "Der Cluster ist an. PC und Pi rechnen wieder mit, wenn sie Luft haben." if an else "Der Cluster ist aus, der Server rechnet allein."}
+    ids = _clu_finde(geraet)
+    if not ids:
+        return {"fehler": _CLU_KEINS if not clu_cfg()["geraete"] else f"Ich finde kein Gerät „{geraet}“ im Cluster."}
+    for i in ids:
+        clu_setzen(i, an=an, anteil=anteil)
+    wer, viele = _clu_namen(ids), len(ids) > 1
+    if anteil is not None:
+        return {"ok": True, "meldung": f"{wer}: Jarvis nimmt dort höchstens {clu_cfg()['geraete'][ids[0]]['anteil']} % der CPU-Kerne."}
+    return {"ok": True, "meldung": f"{wer} {'rechnen' if viele else 'rechnet'} " + ("wieder mit. Deine Programme gehen weiter vor." if an else "nicht mehr mit.")}
+
+
+def clu_einrichten(geraet: str = "", weg: bool = False) -> dict:
+    ids = [i for i in _clu_finde(geraet or "pc") if i in _clu_helfer and _clu_da(_clu_helfer[i])]
+    if not ids:
+        return {"fehler": "Dafür muss das Gerät eingeschaltet und mit Jarvis verbunden sein."}
+    for i in ids:
+        _clu_helfer[i]["befehl"] = "entfernen" if weg else "einrichten"
+        _clu_helfer[i]["ev"].set()
+    if weg:
+        return {"ok": True, "meldung": f"Ich entferne die KI von {_clu_namen(ids)}."}
+    return {"ok": True, "meldung": f"Ich richte die KI auf {_clu_namen(ids)} ein. Das lädt einmal einige GB im Hintergrund, der Fortschritt steht im Fenster Cluster."}
+
+
+@app.post("/j/cluster")
+async def j_cluster_post(request: Request):
+    try:
+        b = await request.json()
+        akt = str(b.get("aktion") or "")
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    if akt == "schalten":
+        r = clu_schalten(str(b.get("geraet") or ""), b.get("an"), b.get("anteil"))
+    elif akt in ("einrichten", "entfernen"):
+        r = clu_einrichten(str(b.get("geraet") or ""), akt == "entfernen")
+    elif akt == "vergessen":
+        with _clu_lk:
+            c = clu_cfg()
+            c["geraete"].pop(str(b.get("geraet") or ""), None)
+            _kv_set("cluster", c)
+        r = {"ok": True, "meldung": "Gerät aus der Liste genommen. Es kommt von selbst wieder, sobald es sich meldet."}
+    else:
+        r = {"fehler": "aktion?"}
+    return r if r.get("ok") else JSONResponse(r, status_code=400)
+
+
+@_tool("cluster_status", "Cluster: welche Geräte (PC, Raspberry Pi) für Jarvis mitrechnen, wie viel CPU/Grafikkarte Jarvis dort gerade nutzt, Summe von Kernen, "
+                         "RAM und Grafikspeicher", {}, "lesen", group="Cluster")
+async def _t_cluster_status(a, ctx):
+    return {"ok": True, "meldung": clu_text()}
+
+
+@_tool("cluster_einstellen", "Cluster: Mitrechnen an/aus oder Anteil setzen. geraet leer + an = ganzer Cluster; geraet z. B. „mein PC“, „Pi“, Gerätename. "
+                             "anteil = höchstens so viel Prozent der CPU-Kerne (10 bis 100)",
+       {"geraet": ("text", False, "Gerät oder leer für alle"), "an": ("text", False, "ja|nein"), "anteil": ("ganz", False, "10 bis 100")}, "normal", group="Cluster")
+async def _t_cluster_einstellen(a, ctx):
+    an = None if a.get("an") in (None, "") else _pc_norm(str(a["an"])) not in ("nein", "aus", "false", "0")
+    if an is None and a.get("anteil") is None:
+        return {"fehler": "an oder anteil fehlt"}
+    return clu_schalten(str(a.get("geraet") or ""), an, a.get("anteil"))
+
+
+@_tool("cluster_ki_einrichten", "Cluster: KI (Sprach- und Bildmodell) auf einem PC einrichten, damit dessen Grafikkarte oder CPU für Jarvis rechnet. Lädt einige GB. "
+                                "entfernen = ja löscht sie dort wieder",
+       {"geraet": ("text", False, "z. B. mein PC"), "entfernen": ("text", False, "ja|nein")}, "normal", group="Cluster")
+async def _t_cluster_ki_einrichten(a, ctx):
+    return clu_einrichten(str(a.get("geraet") or ""), an_ja(a.get("entfernen")))
+
+
+TOOL_BEREICHE.append(("cluster", "Cluster", ("cluster_",),
+                      ("cluster", "mitrechne", "mitrechnen", "rechenleistung", "grafikkarte", "graka", "gpu", "auslastung vom pc", "helfer"),
+                      "PC und Raspberry Pi rechnen für Jarvis mit: Stand, an/aus, Anteil, KI auf dem PC einrichten"))
+_TB_NAME["cluster"] = "Cluster"
+
+_CLU_G = r"(?P<g>(?:mein(?:en|em)?|der|den|dem|die)?\s*(?:pcs?|rechner|computer|laptop|raspberry(?:\s+pi)?|pi|knoten))"
+_R_CLU_STAND = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:was\s+macht|wie\s+(?:läuft|geht\s+es)|status)\s+(?:der\s+|dem\s+|vom\s+)?cluster|cluster[\s-]*(?:status|stand)|"
+                           r"(?:wer|welche\s+ger(?:ä|ae)te|was)\s+rechnet?\w*\s+(?:gerade\s+|alles\s+)*mit|rechnet\s+(?:mein|der)\s+(?:pc|rechner|pi|raspberry\s+pi)\s+(?:gerade\s+)?mit|"
+                           r"wie\s?viel\s+(?:nutzt|nimmst|nutzt\s+du|brauchst)\s+(?:du\s+|jarvis\s+)?(?:gerade\s+)?(?:von\s+|vom\s+)?(?:mein(?:em|en)?\s+)?(?:pc|rechner))(?:\s+gerade)?\s*[?.!]*\s*$", _re.I)
+_R_CLU_AUS = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:" + _CLU_G + r"\s+soll\s+(?:jetzt\s+|bitte\s+)?(?P<n>nicht\s+(?:mehr\s+)?|wieder\s+)?(?:für\s+dich\s+)?mitrechnen|"
+                         r"(?:schalte?\s+|mach\w*\s+)?(?:den\s+|das\s+)?(?:cluster|mitrechnen)(?:\s+(?:auf|am|an)\s+" + _CLU_G.replace("?P<g>", "?P<g2>") + r")?\s+(?P<s>an|ein|aus|ab))\s*[.!]*\s*$", _re.I)
+_R_CLU_ANTEIL = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:nimm|nutze?|verwende)\s+(?:dir\s+)?(?:höchstens|hoechstens|maximal|nur|bis\s+zu)?\s*(\d{1,3})\s*(?:%|prozent)\s+(?:von|vom)\s+(.{2,30}?)\s*[.!]*\s*$", _re.I)
+_R_CLU_KI = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:richte?|installiere?)\s+(?:bitte\s+)?(?:die\s+|deine\s+)?ki\s+(?:auf|am)\s+(.{2,30}?)(?:\s+ein)?\s*[.!]*\s*$", _re.I)
+_clu_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Cluster per Sprache
+    t = (text or "").strip()
+    if PREFS_UPSTREAM or len(t) > 120 or _listen_active(dev):
+        return await _clu_prev_phase2(text, dev)
+    r = None
+    try:
+        if _R_CLU_STAND.match(t):
+            r = {"meldung": clu_text()}
+        elif t and not t.endswith("?"):
+            m, a, k = _R_CLU_AUS.match(t), _R_CLU_ANTEIL.match(t), _R_CLU_KI.match(t)
+            if m:
+                an = m["s"].lower() in ("an", "ein") if m["s"] else not (m["n"] or "").lower().startswith("nicht")
+                r = clu_schalten((m["g"] or m["g2"] or "").strip(), an)
+            elif a and _clu_finde(a[2]):
+                r = clu_schalten(a[2], anteil=int(a[1]))
+            elif k and _re.search(r"\b(?:pcs?|rechner|computer|laptop)\b", k[1], _re.I):
+                r = clu_einrichten(k[1])
+    except Exception as exc:  # noqa: BLE001
+        print(f"Cluster Sprache: {exc}", flush=True)
+    if r:
+        s = r.get("meldung") or r.get("fehler")
+        return {"handled": True, "say": s, "display": s}
+    return await _clu_prev_phase2(text, dev)
+
+
+_CLU_HTML = r"""<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cluster</title><style>
+:root{--acc:#22d3ee;--bg:#050b14;--pan:rgba(16,30,46,.75);--txt:#dbe7f3;--mut:#8aa0b5;--rot:#ff4d5e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 system-ui,sans-serif;padding:12px}
+h2{font-size:15px;margin:0 0 8px;color:var(--acc);letter-spacing:.04em}.k{background:var(--pan);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:12px;margin:0 0 12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}button{white-space:nowrap;background:rgba(34,211,238,.12);color:var(--txt);border:1px solid rgba(34,211,238,.4);border-radius:8px;padding:7px 12px;cursor:pointer;font:inherit}
+button:disabled{opacity:.5}select{background:#0b1624;color:var(--txt);border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:6px 9px;font:inherit}
+.gs{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px}.g{border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:10px;min-width:0}
+.g.weg{opacity:.6}.kopf{display:flex;justify-content:space-between;gap:8px;align-items:center}.kopf b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.z{font-size:12px;white-space:nowrap}.z.gut{color:#4ade80}.z.akt{color:var(--acc)}.z.warn{color:#fbbf24}.z.aus,.mut{color:var(--mut)}.mut{font-size:12px}
+.b{display:grid;grid-template-columns:52px 1fr auto;gap:8px;align-items:center;margin:6px 0;font-size:12px}.b>div{height:7px;border-radius:4px;background:rgba(255,255,255,.08);position:relative;overflow:hidden}
+.b i{position:absolute;inset:0 auto 0 0;background:rgba(138,160,181,.55)}.b i.j{background:var(--acc)}.su{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+.su div{border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:8px}.su b{display:block;font-size:20px}.fe{color:#fca5a5}ul{margin:4px 0;padding-left:18px}label.sw{display:flex;gap:8px;align-items:center}</style></head><body>
+<div class="k"><div class="kopf"><h2>CLUSTER</h2><label class="sw"><input type="checkbox" id="an"> Mitrechnen an</label></div><div class="su" id="su"></div><div id="msg" class="mut" style="margin-top:8px"></div></div>
+<div class="k"><h2>GERÄTE</h2><div class="gs" id="ger"></div></div>
+<div class="k"><h2>WAS WIRD SCHNELLER?</h2><ul><li><b>Deutlich:</b> viele Bilder und gescannte Seiten, lange Aufnahmen und Videos abschreiben, Lernen im Hintergrund, Programmieren.</li>
+<li><b>Mit Grafikkarte im PC:</b> auch Chat-Antworten und einzelne Bilder.</li><li><b>Nicht:</b> Eine einzelne Antwort wird nicht auf mehrere Geräte zerlegt. Licht schalten, Websuche und Wetter hängen nicht an der Rechenleistung.
+Ein Raspberry Pi hilft bei Texterkennung und Aufnahmen, für das Sprachmodell ist er zu langsam.</li></ul>
+<div class="mut">Deine Programme gehen immer vor: Brauchen sie den Rechner, läuft ein Spiel oder ist der Laptop auf Akku, hört Jarvis nach spätestens 3 Sekunden auf, und der Server macht weiter.</div></div>
+<script>
+const $=s=>document.querySelector(s),dev=(()=>{try{return localStorage.getItem("jarvis.device")||""}catch{return""}})();
+const E=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])),R=v=>Math.round(+v||0);
+const post=b=>fetch("/j/cluster",{method:"POST",headers:{"content-type":"application/json","x-jarvis-device":dev},body:JSON.stringify(b)}).then(r=>r.json());
+const Z={rechnet:["rechnet mit","akt"],bereit:["bereit","gut"],platz:["macht Platz","warn"],aus:["aus","aus"]};let fest=0;
+const bar=(n,v,j,t)=>`<div class="b"><span>${n}</span><div><i style="width:${R(v)}%"></i>${j?`<i class="j" style="width:${R(j)}%"></i>`:""}</div><span>${t}</span></div>`;
+function karte(g){const s=g.id==="server",z=!g.online?["offline","aus"]:!g.an?Z.aus:Z[g.zustand]||Z.bereit,u=g.setup||{},n=(g.zahl||{}).n||0;
+ return `<div class="g ${g.online?"":"weg"}"><div class="kopf"><b>${E(g.name)}</b><span class="z ${z[1]}">● ${z[0]}</span></div>`+
+ (g.online?(g.grund&&g.an?`<div class="mut">${E(g.grund)}</div>`:"")+bar("CPU",g.cpu,g.cpu_jarvis,R(g.cpu)+" %"+(s?"":` (Jarvis ${R(g.cpu_jarvis)} %)`))+
+ bar("RAM",100*g.ram_belegt_gb/(g.ram_gb||1),0,`${R(g.ram_belegt_gb)} / ${R(g.ram_gb)} GB`)+((g.gpus||[]).length&&g.gpu!==null?bar("Grafik",g.gpu,g.gpu_jarvis,`${R(g.gpu)} % (Jarvis ${R(g.gpu_jarvis)} %)`):"")+
+ `<div class="mut">${g.kerne} Kerne${(g.gpus||[]).map(x=>" · "+E(x.name)+(x.vram_gb?` ${R(x.vram_gb)} GB`:"")).join("")}</div>`+
+ `<div class="mut">${g.tempo?`Sprachmodell: ${R(g.tempo)} Wörter/s`:s?"Sprachmodell: noch nicht gemessen":g.ki?"Sprachmodell wird gemessen":g.art==="pc"?"Noch keine KI auf diesem Gerät":"Hilft bei Texterkennung und Aufnahmen"}</div>`:"")+
+ (s?"":`<div class="mut">${n} Aufgaben erledigt${g.zahl&&g.zahl.sek?` (${Math.round(g.zahl.sek/60)} Min. Rechenzeit)`:""}</div>
+ <div class="row" style="margin-top:8px"><button data-an="${g.an?0:1}" data-g="${E(g.id)}">${g.an?"⏻ Ausschalten":"⏻ Einschalten"}</button><select data-t="${E(g.id)}" title="So viel der CPU-Kerne darf Jarvis höchstens nehmen">${[25,50,75,100].concat([25,50,75,100].includes(g.anteil)?[]:[g.anteil]).sort((a,b)=>a-b).map(v=>`<option value="${v}" ${v===g.anteil?"selected":""}>höchstens ${v} %</option>`).join("")}</select>`+
+ (g.online?u.laeuft?`<span class="mut">${E(u.schritt)} ${u.p||0} %</span>`:g.art==="pc"?(g.ki_eigen?`<button data-w="${E(g.id)}">KI entfernen</button>`:"")+`<button data-e="${E(g.id)}">${g.ki?"KI-Modelle abgleichen":"KI auf diesem PC einrichten"}</button>`:g.ocr?"":`<button data-e="${E(g.id)}">Texterkennung einrichten</button>`:`<button data-v="${E(g.id)}">Aus der Liste nehmen</button>`)+
+ `</div>${u.fehler?`<div class="fe mut">${E(u.fehler)}</div>`:""}`)+`</div>`;}
+async function load(){if(Date.now()<fest)return;let d;try{d=await(await fetch("/j/cluster",{cache:"no-store"})).json()}catch{return}const s=d.summe;$("#an").checked=d.an;
+ $("#su").innerHTML=[["Geräte",s.geraete],["CPU",R(s.cpu)+" %",s.kerne+" Kerne"],["RAM",R(s.ram)+" %",`${R(s.ram_belegt_gb)} von ${R(s.ram_gb)} GB`],["Festplatte",R(s.disk)+" %",`${s.disk_belegt_gb} von ${s.disk_gb} GB`]].concat(s.gpus.length?[["Grafik",s.gpu===null?"–":R(s.gpu)+" %",s.vram_gb?R(s.vram_gb)+" GB Speicher":s.gpus.length+" Karte(n)"]]:[],[["Läuft gerade",s.arbeit,s.erledigt+" erledigt"]]).map(x=>`<div><span class="mut">${x[0]}</span><b>${x[1]}</b><span class="mut">${x[2]||""}</span></div>`).join("");
+ if(!document.activeElement||document.activeElement.tagName!=="SELECT")$("#ger").innerHTML=d.geraete.map(karte).join("")+(d.geraete.length<2?`<div class="g mut">Noch kein PC und kein Raspberry Pi dabei. Sobald sie den neuen Jarvis-Stand haben und an sind, erscheinen sie hier von selbst.</div>`:"");}
+const tun=async b=>{let j;try{j=await post(b)}catch{j={fehler:"Server nicht erreichbar"}}$("#msg").textContent=j.meldung||j.fehler||"";load()};
+document.addEventListener("change",e=>{if(e.target.id==="an")tun({aktion:"schalten",geraet:"",an:e.target.checked});const g=e.target.dataset.t;if(g){const v=+e.target.value;e.target.blur();tun({aktion:"schalten",geraet:g,anteil:v})}});
+document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;b.disabled=true;
+ if(d.an)tun({aktion:"schalten",geraet:d.g,an:d.an==="1"});else if(d.e)tun({aktion:"einrichten",geraet:d.e});else if(d.w)tun({aktion:"entfernen",geraet:d.w});else if(d.v)tun({aktion:"vergessen",geraet:d.v})});
+load();setInterval(()=>{if(!document.hidden)load()},3000);
+</script></body></html>"""
+
+
+@app.get("/j/cluster/fenster")
+async def j_cluster_fenster():
+    return HTMLResponse(_CLU_HTML)
+
+
+# ---------------- Am PC / Pi: Helfer starten, Anzeige in der Kopfzeile ----------------
+_clu_lokaler_helfer: list = [None]
+
+
+@app.on_event("startup")
+async def _clu_start() -> None:
+    if not CLU_AN:
+        return
+    if not IS_PC:
+        _clu["loop"] = asyncio.get_running_loop()
+        _q("CREATE TABLE IF NOT EXISTS clu_hist (ts INTEGER PRIMARY KEY, cpu REAL, ram REAL, disk REAL, gpu REAL)")
+        asyncio.create_task(_clu_loop())
+        return
+    try:
+        import importlib.util as _iu  # noqa: PLC0415
+        spec = _iu.spec_from_file_location("jarvis_cluster", HERE / "assets" / "jarvis_cluster.py")
+        m = _iu.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        _clu_lokaler_helfer[0] = m.Helfer(PREFS_UPSTREAM, _auth_headers, _backend_verify, DATA_DIR, lambda t: print(f"[Cluster] {t}", flush=True),
+                                          start_warten=float(os.environ.get("JARVIS_CLUSTER_WARTEN", "20")))
+        _clu_lokaler_helfer[0].start()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Cluster] Rechenhelfer startet nicht: {type(exc).__name__}: {exc}", flush=True)
+
+
+@app.on_event("shutdown")
+async def _clu_ende() -> None:
+    if _clu_lokaler_helfer[0]:
+        await asyncio.to_thread(_clu_lokaler_helfer[0].ende)
+
+
+@app.api_route("/local/cluster", methods=["GET", "POST"])
+async def local_cluster(request: Request):
+    """Mitrechnen auf diesem PC: Stand für die Kopfzeile, an/aus."""
+    bad = _local_only(request)
+    if bad:
+        return bad
+    h = _clu_lokaler_helfer[0]
+    if not h:
+        return JSONResponse({"detail": "Kein Rechenhelfer"}, status_code=404)
+    if request.method == "POST":
+        try:
+            b = await request.json()
+        except Exception:  # noqa: BLE001
+            return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+        await asyncio.to_thread(h.setzen, b.get("an"), b.get("anteil"))
+    st = h.status()
+    return JSONResponse({**{k: st[k] for k in ("an", "anteil", "zustand", "grund", "cpu_jarvis", "gpu_jarvis", "gpus", "jobs", "setup", "ki")},
+                         "verbunden": time.time() - h.verbunden < 30, "fehler": h.fehler}, headers={"Cache-Control": "no-store"})
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
 
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen
