@@ -2206,7 +2206,7 @@ async def _vtags_start() -> None:
 #   App/Uhr:       eigene Releases, nur wenn android/app bzw. android/wear geändert (android-app.yml).
 # Welche Dateien sich geändert haben, sagt GitHub (compare). Geht das nicht (offline, > 300 Dateien): wie früher updaten.
 _chg_cache: dict = {}
-_SRV_FREMD = ("android/", "pi/", "client/", "docs/", "tests/", ".github/", ".claude/", "custom_components/")
+_SRV_FREMD = ("android/", "rund-firmware/", "pi/", "client/", "docs/", "tests/", ".github/", ".claude/", "custom_components/")
 _SRV_FREMD_DATEIEN = {"hacs.json", "version-basis.txt"}
 
 
@@ -75913,6 +75913,12 @@ def _r1_server_fp(url: str) -> str:
         return ""
 
 
+def _r1_echter_name(url: str) -> bool:
+    """Hat diese Adresse ein echtes Zertifikat (dann braucht es keinen Fingerabdruck)?"""
+    host = (_re.match(r"^https?://\[?([^/\]:]+)", url or "") or [None, ""])[1].lower()
+    return bool(host) and host in [n.strip().lower() for n in os.environ.get("JARVIS_HUD_CERT_NAMES", "").split(",") if n.strip()]
+
+
 def _geraete_wlan(ssid: str = "", passwort: str = "") -> tuple[str, str]:
     """WLAN für neue Geräte (Spot, R1 …): einmal im Fenster eingetragen, merkt Jarvis es sich (secrets.json) für alle weiteren.
     Leer = gemerktes WLAN (oder leer, dann nimmt der PC sein eigenes)."""
@@ -78196,22 +78202,43 @@ _SPOT_ZEIT = _re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
 _SPOT_JA = ("1", "ja", "an", "true", "ein", "on", "zeigen", "anzeigen", "yes")
 
 
-def _spot_wert(k: str, v):
+# Rundes Display (Waveshare ESP32-S3 AMOLED 1,75 Zoll, Sven 25.12.): dieselben Einstellungen, soweit das Display sie kann.
+# Gemalt wird auf dem Server (assets/jarvis_rund.py), das Gerät zeigt nur das fertige Bild.
+_RUND_OHNE = {"start", "karussell", "karussell_sek", "karussell_effekt", "blinken", "kreis_puls", "spruch", "spruch_farbe", "termine_ort", "termine_heute_fett",
+              "termine_trenner", "ha_spalten", "hintergrund_bild", "hintergrund_abdunkeln", "hintergrund_tempo", "textschatten", "trennlinien", "wischen", "animation"}
+_RUND_TIPP = ("sprechen", "seite", "menue", "nichts")
+_RUND_ANDERS = {"tippen": ("wahl", "sprechen", _RUND_TIPP), "doppeltippen": ("wahl", "seite", _RUND_TIPP), "lange_druecken": ("wahl", "menue", _RUND_TIPP),
+                "hintergrund": ("wahl", "verlauf", ("schwarz", "verlauf", "farbe", "sterne", "aurora", "ringe", "raster", "sonnenuntergang", "ozean")),
+                "kreis_stil": ("wahl", "punkt", ("punkt", "ring", "welle", "kern")),
+                "reihenfolge": ("liste", [x for x in SPOT_BAUSTEINE if x != "spruch"], tuple(x for x in SPOT_BAUSTEINE if x != "spruch"))}
+RUND_SCHEMA = {k: _RUND_ANDERS.get(k, v) for k, v in SPOT_SCHEMA.items() if k not in _RUND_OHNE and not k.startswith(("visi_", "echo_"))}
+
+
+def _ansicht_schema(geraet: str = "spot") -> dict:
+    return RUND_SCHEMA if geraet == "rund" else SPOT_SCHEMA
+
+
+def _ansicht_std(geraet: str = "spot") -> dict:
+    return {k: (list(v[1]) if isinstance(v[1], list) else v[1]) for k, v in _ansicht_schema(geraet).items()}
+
+
+def _spot_wert(k: str, v, schema: dict | None = None):
     """Einen Wert für Einstellung k prüfen. Gibt (ok, wert) zurück."""
-    art, std = SPOT_SCHEMA[k][0], SPOT_SCHEMA[k][1]
+    schema = schema or SPOT_SCHEMA
+    art, std = schema[k][0], schema[k][1]
     if art == "bool":
         return True, v if isinstance(v, bool) else str(v).strip().lower() in _SPOT_JA
     if art == "wahl":
         v = str(v or "").strip().lower().replace("ü", "ue").replace("ö", "oe").replace("ä", "ae").replace("ß", "ss")
-        if v not in SPOT_SCHEMA[k][2] and v.replace(" ", "_") in SPOT_SCHEMA[k][2]:
+        if v not in schema[k][2] and v.replace(" ", "_") in schema[k][2]:
             v = v.replace(" ", "_")
-        return (True, v) if v in SPOT_SCHEMA[k][2] else (False, None)
+        return (True, v) if v in schema[k][2] else (False, None)
     if art == "zahl":
         try:
             n = int(float(str(v).replace(",", ".").strip().rstrip("%s ").strip()))
         except (TypeError, ValueError):
             return False, None
-        lo, hi = SPOT_SCHEMA[k][2]
+        lo, hi = schema[k][2]
         return True, 0 if (k == "zurueck_sek" and n <= 0) else max(lo, min(n, hi))
     if art == "farbe":
         v = str(v or "").strip()
@@ -78231,7 +78258,7 @@ def _spot_wert(k: str, v):
             v = f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
         return (True, v) if (v == "" or _re.fullmatch(r"\d{4}-\d{2}-\d{2}", v)) else (False, None)
     if art == "text":
-        return True, _re.sub(r"\s+", " ", str(v or "")).strip()[:SPOT_SCHEMA[k][2]]
+        return True, _re.sub(r"\s+", " ", str(v or "")).strip()[:schema[k][2]]
     if art == "url":  # nur https, keine Zeichen, die aus url("…") ausbrechen
         v = str(v or "").strip()
         return (True, v) if (v == "" or _re.fullmatch(r"https://[^\s\"'()<>\\]{4,500}", v)) else (False, None)
@@ -78253,20 +78280,21 @@ def _spot_wert(k: str, v):
         seen: list = []
         for i in items:
             i = str(i).strip().lower()
-            if i in SPOT_SCHEMA[k][2] and i not in seen:
+            if i in schema[k][2] and i not in seen:
                 seen.append(i)
         return True, seen + [x for x in std if x not in seen]  # fehlende Bausteine hinten anhängen
     return False, None
 
 
-def _spot_ansicht_clean(a: dict | None, base: dict | None = None) -> dict:
-    out = {**SPOT_ANSICHT_STD, **(base or {})}
+def _spot_ansicht_clean(a: dict | None, base: dict | None = None, geraet: str = "spot") -> dict:
+    schema = _ansicht_schema(geraet)
+    out = {**_ansicht_std(geraet), **(base or {})}
     for k, v in (a or {}).items():
-        if k in SPOT_SCHEMA:
-            ok, w = _spot_wert(k, v)
+        if k in schema:
+            ok, w = _spot_wert(k, v, schema)
             if ok:
                 out[k] = w
-    return {k: out[k] for k in SPOT_SCHEMA}
+    return {k: out[k] for k in schema}
 
 
 def _spot_tasten_clean(t: dict | None, base: dict | None = None) -> dict:
@@ -78284,7 +78312,7 @@ def _spot_tasten_clean(t: dict | None, base: dict | None = None) -> dict:
 
 
 # Sven (19.12.): alle Zifferblatt-Einstellungen auch für den Rabbit R1 (eigene Werte, gleiche Einstellungen)
-ANSICHT_GERAETE = {"spot": ("spot_ansicht", "Echo Spot"), "r1": ("r1_ansicht", "Rabbit R1")}
+ANSICHT_GERAETE = {"spot": ("spot_ansicht", "Echo Spot"), "r1": ("r1_ansicht", "Rabbit R1"), "rund": ("rund_ansicht", "Rundes Display")}
 R1_TASTEN = {"laut_kurz": "Rad hoch", "laut_lang": "Rad hoch lang", "laut_doppelt": "Rad hoch doppelt",
              "leise_kurz": "Rad runter", "leise_lang": "Rad runter lang", "leise_doppelt": "Rad runter doppelt",
              "mute_kurz": "Seitentaste kurz", "mute_lang": "Seitentaste lang", "mute_doppelt": "Seitentaste doppelt"}
@@ -78292,28 +78320,33 @@ R1_TASTEN = {"laut_kurz": "Rad hoch", "laut_lang": "Rad hoch lang", "laut_doppel
 
 def _ag(geraet: str | None) -> str:
     g = str(geraet or "spot").strip().lower().replace(" ", "")
+    if g.startswith("rund") or g in ("amoled", "display", "waveshare", "esp32"):
+        return "rund"
     return "r1" if g in ("r1", "rabbit", "rabbitr1", "rabbit-r1") else "spot"
 
 
 def _tasten_namen(geraet: str = "spot") -> dict:
-    return R1_TASTEN if _ag(geraet) == "r1" else SPOT_TASTEN
+    g = _ag(geraet)
+    return {} if g == "rund" else R1_TASTEN if g == "r1" else SPOT_TASTEN  # rundes Display: Taste fest (kurz = sprechen, lang = Mikrofon)
 
 
 def spot_ansicht_get(geraet: str = "spot") -> dict:
     c = _kv_get(ANSICHT_GERAETE[_ag(geraet)][0], {}) or {}
-    return {"ansicht": _spot_ansicht_clean(c.get("ansicht")), "tasten": _spot_tasten_clean(c.get("tasten"))}
+    return {"ansicht": _spot_ansicht_clean(c.get("ansicht"), geraet=_ag(geraet)), "tasten": _spot_tasten_clean(c.get("tasten"))}
 
 
 def spot_ansicht_set(ansicht: dict | None = None, tasten: dict | None = None, geraet: str = "spot") -> dict:
     g = _ag(geraet)
     cur = spot_ansicht_get(g)
-    neu = {"ansicht": _spot_ansicht_clean(ansicht, cur["ansicht"]), "tasten": _spot_tasten_clean(tasten, cur["tasten"])}
+    neu = {"ansicht": _spot_ansicht_clean(ansicht, cur["ansicht"], g), "tasten": _spot_tasten_clean(tasten, cur["tasten"])}
     _kv_set(ANSICHT_GERAETE[g][0], neu)
     emit("spot-ansicht", {**neu, "geraet": g})  # das Gerät (und jedes offene Fenster) übernimmt sofort
+    if g == "rund":
+        _rund_neu_malen()
     gname, tn = ANSICHT_GERAETE[g][1], _tasten_namen(g)
     try:
         a, t = neu["ansicht"], neu["tasten"]
-        teile = [f"Start: {'Uhr-Ansicht' if a['start'] == 'zifferblatt' else 'Jarvis'}", f"Uhr {a['uhr']} ({a['uhr_stil']}, {a['uhr_groesse']} %)",
+        teile = ([f"Start: {'Uhr-Ansicht' if a['start'] == 'zifferblatt' else 'Jarvis'}"] if "start" in a else []) + [f"Uhr {a['uhr']} ({a['uhr_stil']}, {a['uhr_groesse']} %)",
                  f"Hintergrund {a['hintergrund']}", f"Schrift {a['schrift']}", f"Reihenfolge {', '.join(a['reihenfolge'])}"]
         if a.get("karussell"):
             teile.append(f"Seiten wechseln alle {a['karussell_sek']} s")
@@ -78324,8 +78357,8 @@ def spot_ansicht_set(ansicht: dict | None = None, tasten: dict | None = None, ge
         if a.get("kreis") and a.get("kreis_stil") == "visi":
             teile.append(f"Jarvis als Visi ({a.get('visi_platz')}, Aussehen {a.get('visi_aussehen')})")
         tx = ", ".join(f"{tn[k]} = {SPOT_AKTIONEN.get(v.split(':')[0], v)}" + (f" „{v[7:]}“" if v.startswith("befehl:") else "")
-                       for k, v in t.items())
-        fact_add(f"Sven hat die Anzeige auf seinem {gname} so eingestellt: {', '.join(teile)}. Tasten am {gname}: {tx}.",
+                       for k, v in t.items() if k in tn)
+        fact_add(f"Sven hat die Anzeige auf seinem {gname} so eingestellt: {', '.join(teile)}." + (f" Tasten am {gname}: {tx}." if tx else ""),
                  "fakt", gname, f"{g}:ansicht" if g != "spot" else "spot:ansicht", "ok", unique_ref=True)
         _graph_cache["t"] = 0.0
     except Exception:  # noqa: BLE001
@@ -78347,9 +78380,9 @@ def spot_ansicht_vorlage(name: str, geraet: str = "spot") -> dict:
 async def spot_ansicht_api(geraet: str = "spot"):
     g = _ag(geraet)
     return JSONResponse({**spot_ansicht_get(g), "geraet": g, "geraet_name": ANSICHT_GERAETE[g][1], "tasten_namen": _tasten_namen(g), "aktionen": SPOT_AKTIONEN,
-                         "std": {"ansicht": SPOT_ANSICHT_STD, "tasten": SPOT_TASTEN_STD},
+                         "std": {"ansicht": _ansicht_std(g), "tasten": SPOT_TASTEN_STD},
                          "schema": {k: {"art": v[0], "std": v[1], **({"opts": list(v[2])} if v[0] in ("wahl", "liste") else {}),
-                                        **({"min": v[2][0], "max": v[2][1]} if v[0] == "zahl" else {})} for k, v in SPOT_SCHEMA.items()},
+                                        **({"min": v[2][0], "max": v[2][1]} if v[0] == "zahl" else {})} for k, v in _ansicht_schema(g).items()},
                          "vorlagen": {k: n for k, (n, _) in SPOT_VORLAGEN.items()}},
                         headers={"Cache-Control": "no-store"})
 
@@ -78657,7 +78690,7 @@ def _spot_feld(name: str) -> str:
     return n2 if n2 in SPOT_SCHEMA else _SPOT_FELD.get(n, "")
 
 
-@_tool("spot_ansicht", "Aussehen von Jarvis auf dem Echo Spot oder Rabbit R1 (geraet=r1) ändern oder abfragen (rundes Zifferblatt, sehr viele Einstellungen). "
+@_tool("spot_ansicht", "Aussehen von Jarvis auf dem Echo Spot, Rabbit R1 (geraet=r1) oder runden Display (geraet=rund) ändern oder abfragen (rundes Zifferblatt, sehr viele Einstellungen). "
        "einstellung = Schlüssel, wert = neuer Wert (an/aus, Zahl, Farbe #rrggbb, HH:MM, Auswahl). Wichtige Schlüssel: "
        "uhr (digital|analog|wort|aus), uhr_stil (duenn|normal|fett|segment|umriss|neon), uhr_groesse (50–170 %), uhr_12h, sekunden, blinken, "
        "analog_stil (striche|zahlen|roemisch|punkte|minimal), zeiger_farbe, datum, datum_format (lang|kurz|wochentag|zahl), kw, gruss, gruss_name, "
@@ -78676,7 +78709,7 @@ def _spot_feld(name: str) -> str:
        "kontrast, textschatten, breite, abstand, trennlinien, wischen, doppeltippen, lange_druecken; je Baustein <baustein>_farbe und <baustein>_groesse. "
        "vorlage = eine ganze Vorlage (standard|nachttisch|kueche|minimal|analog|info|smarthome|wecker|sternenhimmel|polarlicht|wortuhr|buero|retro|familie|ozean). Ohne alles: aktuelle Ansicht sagen.",
        {"einstellung": ("text", False, ""), "wert": ("text", False, ""), "vorlage": ("text", False, ""),
-        "geraet": ("text", False, "spot (Echo Spot, Standard) oder r1 (Rabbit R1): gleiche Einstellungen, eigene Werte")}, "normal", group=_SPOTG)
+        "geraet": ("text", False, "spot (Echo Spot, Standard), r1 (Rabbit R1) oder rund (rundes AMOLED-Display): gleiche Einstellungen, eigene Werte")}, "normal", group=_SPOTG)
 async def _t_spot_ansicht(a, ctx):
     g = _ag(a.get("geraet")); gn = ANSICHT_GERAETE[g][1]
     v = str(a.get("vorlage") or "").strip().lower().replace("ü", "ue")
@@ -78688,11 +78721,14 @@ async def _t_spot_ansicht(a, ctx):
     k = _spot_feld(a.get("einstellung"))
     if not k:
         if a.get("einstellung"):
-            return {"fehler": f"Die Einstellung „{a.get('einstellung')}“ kenne ich nicht.", "einstellungen": list(SPOT_SCHEMA)}
+            return {"fehler": f"Die Einstellung „{a.get('einstellung')}“ kenne ich nicht.", "einstellungen": list(_ansicht_schema(g))}
         return {"geraet": gn, "ansicht": spot_ansicht_get(g)["ansicht"], "vorlagen": {x: n for x, (n, _) in SPOT_VORLAGEN.items()}}
-    ok, _w = _spot_wert(k, a.get("wert", ""))
+    schema = _ansicht_schema(g)
+    if k not in schema:
+        return {"fehler": f"„{k}“ gibt es auf dem {gn} nicht.", "einstellungen": list(schema)}
+    ok, _w = _spot_wert(k, a.get("wert", ""), schema)
     if not ok:
-        sch = SPOT_SCHEMA[k]
+        sch = schema[k]
         return {"fehler": f"„{a.get('wert')}“ passt nicht zu {k}." + (f" Möglich: {', '.join(sch[2])}." if sch[0] == "wahl" else "")
                 + (f" Bereich {sch[2][0]}–{sch[2][1]}." if sch[0] == "zahl" else "")}
     neu = spot_ansicht_set({k: a.get("wert", "")}, geraet=g)["ansicht"]
@@ -78712,6 +78748,8 @@ _SPOT_TASTE_NAMEN = {"rad hoch": "laut", "rad rauf": "laut", "rad runter": "leis
         "geraet": ("text", False, "spot oder r1 (Rabbit R1: Rad hoch = lauter, Rad runter = leiser, Seitentaste = mute)")}, "normal", group=_SPOTG)
 async def _t_spot_taste(a, ctx):
     g = _ag(a.get("geraet")); gn, tn = ANSICHT_GERAETE[g][1], _tasten_namen(g)
+    if not tn:
+        return {"fehler": f"Beim {gn} ist die Taste fest: kurz = mit Jarvis sprechen, lang = Mikrofon aus/an. Was Tippen tut, stellst du unter Aussehen ein."}
     t = _SPOT_TASTE_NAMEN.get(str(a.get("taste") or "").strip().lower())
     if not t:
         cur = spot_ansicht_get(g)["tasten"]
@@ -78731,6 +78769,1086 @@ async def _t_spot_taste(a, ctx):
     v = neu[key]
     return {"meldung": f"{gn}: {tn[key]} = " + (f"„{v[7:]}“" if v.startswith("befehl:") else SPOT_AKTIONEN[v]) + "."
             + (" Hinweis: Meldet der Spot Mute als Ein/Aus-Taste, geht kurz nicht (Bildschirm aus)." if g == "spot" and t == "mute" and art != "lang" else "")}
+
+
+# ---------------- Rundes AMOLED-Display (Waveshare ESP32-S3-Touch-AMOLED-1.75) als Jarvis-Gerät ----------------
+# Sven (25.12.): „bereite vor, dass ich es mit Jarvis flashen und die Oberfläche wie alle anderen Sachen konfigurieren kann“.
+# Eigene Firmware in rund-firmware/ (Release „rund-display“, nur von main). Der PC (oder ein Knoten) am USB-Kabel sichert, flasht und trägt
+# WLAN, Server-Adresse und Schlüssel ein. Danach holt sich das Display alles vom Server: Bilder, Aufträge, Sprache (assets/jarvis_rund.py).
+_RUND_PATH = HERE / "assets" / "jarvis_rund.py"
+_rund_mod: list = [None]
+_rund_pc: dict = {"job": None}
+_rund_srv: dict = {"ziel": "", "job": None, "watch": False}
+_rund_meld: dict = {"t": 0.0, "text": ""}
+_rund_fw: dict = {"t": 0.0, "d": {}}
+RUND_NAME = "Rundes Display"
+RUND_RELEASE = "https://github.com/Kirakodo/Jarvis_AMP/releases/download/rund-display/"
+RUND_ORIGINAL = ("https://raw.githubusercontent.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75/119f7c8907853ed73fcbf33f4452674d73cd53f7/"
+                 "firmware/ESP32-S3-Touch-AMOLED-1.75_FactoryOnly_20260824.bin", "dfe97bc7c4257ce802da750e77eb855ac871872f42c048564b3dde3de0a887af")
+RUND_RETTUNG = "BOOT-Taste gedrückt halten, kurz RESET drücken (oder das Kabel neu einstecken), BOOT loslassen. Dann nochmal starten."
+RUND_RISIKO = ("Die vorhandene Software auf dem Display wird durch Jarvis ersetzt. Kaputtgehen kann es dabei nicht: Der Startmodus des Chips "
+               "ist fest eingebaut, man kann immer neu flashen oder zum Original zurück.")
+RUND_SCHRITTE = ("Display prüfen", "Sicherung", "Firmware laden", "Firmware aufspielen", "Display startet", "WLAN und Server eintragen", "Verbindung prüfen")
+
+
+# ----- Am PC/Knoten: Display am USB-Kabel -----
+def _rund_dir(anlegen: bool = True) -> Path:
+    d = Path(os.environ.get("JARVIS_RUND_DIR") or (Path.home() / ".openjarvis" / "rund"))
+    if anlegen:  # nur beim Sichern/Laden, reines Nachsehen legt nichts an
+        d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _rund_mac(s: str) -> str:
+    m = _re.sub(r"[^0-9a-f]", "", str(s or "").lower())
+    return m if len(m) == 12 else ""
+
+
+def _rund_frage(port: str, was: str, warten: float = 5.0, **k) -> dict:
+    """Einen Befehl an die Jarvis-Firmware auf dem Display. Leer = antwortet nicht (andere Firmware oder startet noch)."""
+    ser = _esp_pip("serial", "pyserial")
+    zeile = ("\nJARVIS " + _json.dumps({"was": was, **k}, ensure_ascii=False) + "\n").encode("utf-8")
+    ende, buf, naechste = time.time() + warten, b"", 0.0
+    s = ser.Serial(port, 115200, timeout=0.15, write_timeout=2)
+    try:
+        while time.time() < ende:
+            if time.time() >= naechste:
+                naechste = time.time() + (1.2 if was != "setzen" else 99)  # setzen startet neu, nie doppelt schicken
+                s.write(zeile)
+            buf += s.read(512)
+            *zeilen, buf = buf.split(b"\n")
+            buf = buf[-8192:]
+            for z in zeilen:
+                if z.startswith(b"JARVIS {"):
+                    try:
+                        d = _json.loads(z[7:].decode("utf-8", "replace"))
+                    except ValueError:
+                        continue
+                    if d.get("zu") == was:
+                        return d
+    finally:
+        s.close()
+    return {}
+
+
+def _rund_frage_still(port: str, was: str = "hallo", warten: float = 3.0, **k) -> dict:
+    try:
+        return _rund_frage(port, was, warten, **k)
+    except Exception:  # noqa: BLE001 - Anschluss belegt oder gerade weg
+        return {}
+
+
+def _rund_ports() -> list[dict]:
+    return [{"port": p["port"], "mac": _rund_mac(p.get("seriennr"))} for p in _esp_usb_ports() if p["vid"].upper() == "303A"]
+
+
+def _rund_sicherungen() -> list[dict]:
+    d = _rund_dir(False)
+    out = []
+    for f in sorted(d.glob("sicherung-*.bin.gz"), reverse=True) if d.is_dir() else []:
+        out.append({"name": f.name, "mb": round(f.stat().st_size / 1e6, 1), "datum": time.strftime("%d.%m.%Y %H:%M", time.localtime(f.stat().st_mtime))})
+    return out
+
+
+def _rund_check() -> dict:
+    """Welche ESP32-S3 hängen hier am USB, und läuft darauf schon Jarvis? Verändert nichts."""
+    d, aus = _rund_dir(False), []
+    lauf = _rund_pc.get("job") and not _rund_pc["job"].get("fertig")
+    try:
+        ports = _rund_ports()
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+    for p in ports:
+        with _tk_raw_mx:
+            belegt = bool(_tk_belegt.get(p["port"]))
+        st = {} if lauf or belegt else _rund_frage_still(p["port"], "status")
+        aus.append({**p, "mac": st.get("id") or p["mac"], "jarvis": st.get("geraet") == "jarvis-rund",
+                    **{k: st.get(k) for k in ("name", "version", "ssid", "url", "wlan", "ip", "server", "abgemeldet", "teile", "eingerichtet") if k in st}})
+    return {"os": "windows" if os.name == "nt" else _sys.platform, "knoten": HEADLESS or (Path.home() / ".openjarvis" / "knoten-id").exists(),
+            "server": PREFS_UPSTREAM, "displays": aus, "zustand": "jarvis" if any(x["jarvis"] for x in aus) else "da" if aus else "keins",
+            "frei_gb": _r1_free_gb(d if d.is_dir() else Path.home()), "ordner": str(d), "sicherungen": _rund_sicherungen()}
+
+
+def _rund_chip(port: str) -> dict:
+    """Chip fragen (esptool, schreibt nichts): Ist das wirklich ein ESP32-S3 mit 16 MB Flash und 8 MB PSRAM?"""
+    code, txt = _r1_run(_esp_esptool_cmd() + ["--port", port, "--after", "watchdog_reset", "flash_id"], 60)
+    g = lambda rx: (_re.search(rx, txt) or [None, ""])[1].strip()  # noqa: E731
+    chip, mac = g(r"Chip is ([^\n]+)"), _rund_mac(g(r"MAC: ([0-9a-fA-F:]{17})"))
+    if code != 0 or not mac:
+        z = txt.strip().splitlines()[-1][:160] if txt.strip() else ""
+        raise RuntimeError(f"Das Display an {port} antwortet nicht im Lade-Modus. {RUND_RETTUNG}" + (f" ({z})" if z else ""))
+    psram = g(r"PSRAM (\d+) ?MB")
+    d = {"port": port, "mac": mac, "chip": chip, "flash": g(r"Detected flash size: ([^\n]+)"), "psram": f"{psram}MB" if psram else ""}
+    d["passt"] = "ESP32-S3" in chip and d["flash"].upper() == "16MB" and psram == "8"
+    if not d["passt"]:
+        d["grund"] = (f"An {port} steckt ein anderes Gerät ({chip or 'unbekannter Chip'}, Flash {d['flash'] or '?'}, PSRAM {d['psram'] or 'keins'}). "
+                      "Das runde Display hat einen ESP32-S3 mit 16 MB Flash und 8 MB PSRAM.")
+    return d
+
+
+def _rund_esptool(job: dict, log, port: str, args: list[str], p0: float, p1: float, timeout: float = 900) -> None:
+    """esptool mit Fortschritt (p0 bis p1 Prozent). Abbrechen geht nur, solange der Auftrag abbrechbar ist."""
+    cmd = _esp_esptool_cmd() + ["--port", port, "--chip", "esp32s3", "-b", "921600", "--after", "watchdog_reset"] + args
+    p = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, stdin=_subprocess.DEVNULL, creationflags=_r1_nw())
+    buf, zuletzt, ende, letzte = b"", -1, time.time() + timeout, ""
+    teile, teil, vor = max(1, sum(1 for x in args if x.startswith("0x")) if "write_flash" in args else 1), 0, 0
+    try:
+        while True:
+            ch = p.stdout.read(64)
+            if not ch:
+                break
+            if time.time() > ende:
+                raise RuntimeError("esptool hängt. Kabel neu einstecken und nochmal versuchen.")
+            if job.get("abbrechen") and job.get("abbrechbar"):
+                raise _R1Stop()
+            buf += ch
+            *zeilen, buf = _re.split(rb"[\r\n\x08]+", buf)
+            for z in zeilen:
+                t = z.decode("utf-8", "replace").strip()
+                if not t:
+                    continue
+                m = _re.search(r"\(\s*(\d{1,3}) ?%\)", t)
+                if m:
+                    pct = int(m.group(1))
+                    if pct < vor:
+                        teil += 1
+                    vor = pct
+                    ges = min(1.0, (teil + pct / 100) / teile)
+                    job["prozent"] = max(job["prozent"], int(p0 + (p1 - p0) * ges))
+                    if pct // 10 != zuletzt:
+                        zuletzt = pct // 10
+                        log(t)
+                else:
+                    letzte = t
+                    log(t)
+        if p.wait(timeout=60) != 0:
+            raise RuntimeError(f"esptool meldet einen Fehler: {letzte[:200]}. {RUND_RETTUNG}")
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait(timeout=10)
+
+
+def _rund_laden(url: str, sha: str, log=lambda *_a: None) -> Path:
+    """Datei holen und prüfen (Prüfsumme). Was schon richtig da ist, wird nicht nochmal geladen."""
+    if not _re.match(r"^https://(github\.com/Kirakodo/|raw\.githubusercontent\.com/waveshareteam/)", url):
+        raise RuntimeError("Unbekannte Adresse für die Firmware.")
+    if not _re.fullmatch(r"[0-9a-f]{64}", sha or ""):
+        raise RuntimeError("Prüfsumme der Firmware fehlt.")
+    ziel = _rund_dir() / f"{sha[:16]}.bin"
+    if ziel.is_file() and _hashlib.sha256(ziel.read_bytes()).hexdigest() == sha:
+        log("Firmware ist schon da.")
+        return ziel
+    log("Lade " + url.rsplit("/", 1)[-1])
+    ctx, req = _ssl_ctx(), _urlreq.Request(url, headers={"User-Agent": "Jarvis"})
+    kw = {"context": ctx} if ctx is not None else {}
+    with _urlreq.urlopen(req, timeout=300, **kw) as r:  # noqa: S310 - nur https, Adresse oben geprüft
+        b = r.read(32 * 1024 * 1024)
+    if _hashlib.sha256(b).hexdigest() != sha:
+        raise RuntimeError("Die geladene Firmware ist beschädigt (Prüfsumme falsch). Bitte nochmal versuchen.")
+    tmp = ziel.with_suffix(".neu")
+    tmp.write_bytes(b)
+    tmp.replace(ziel)
+    return ziel
+
+
+def _rund_release() -> dict:
+    """rund.json aus dem Release: version, app {datei, sha256, laenge}, komplett {datei, sha256, laenge}."""
+    try:
+        d = _json.loads(_diag_holen(RUND_RELEASE + "rund.json"))
+        return d if isinstance(d, dict) and d.get("version") and d.get("app") and d.get("komplett") else {}
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"Die Display-Firmware ist gerade nicht ladbar ({str(exc)[:120]}). Internet prüfen und nochmal versuchen.") from None
+
+
+def _rund_port_finden(mac: str, port: str, warten: float = 40) -> str:
+    """Nach einem Neustart meldet sich das Display neu an, manchmal mit anderem Anschluss."""
+    ende = time.time() + warten
+    while time.time() < ende:
+        ps = _rund_ports()
+        for p in ps:
+            if (mac and p["mac"] == mac) or (not p["mac"] and p["port"] == port):
+                return p["port"]
+        time.sleep(1)
+    raise RuntimeError("Das Display ist nach dem Neustart nicht wieder aufgetaucht. Kabel kurz ab- und wieder anstecken, dann „Nur einrichten“ drücken.")
+
+
+def _rund_hallo(mac: str, port: str, warten: float = 60) -> tuple[str, dict]:
+    ende = time.time() + warten
+    while time.time() < ende:
+        try:
+            port = _rund_port_finden(mac, port, max(1, ende - time.time()))
+            st = _rund_frage(port, "status", 4)
+            if st.get("geraet") == "jarvis-rund":
+                return port, st
+        except (OSError, ValueError):  # Anschluss gerade weg (startet neu)
+            pass
+        time.sleep(1)
+    return port, {}
+
+
+def _rund_einrichten(job: dict, log, a: dict, port: str, mac: str, p0: float) -> str:
+    """WLAN, Server-Adresse, Schlüssel und Name über USB eintragen, dann prüfen, ob es sich wirklich verbindet."""
+    _r1_step(job, log, "WLAN und Server eintragen", p0)
+    ssid, pw = str(a.get("ssid") or ""), str(a.get("passwort") or "")
+    if not ssid:
+        w = _rv_wlan_pc()
+        ssid, pw = w.get("ssid") or "", w.get("passwort") or ""
+        if not ssid:
+            raise RuntimeError("Welches WLAN? Dieser Computer hängt nicht am WLAN. Bitte WLAN-Name und Passwort eintragen und „Nur einrichten“ drücken.")
+        log(f"Nehme das WLAN dieses Computers: {ssid}")
+    if not str(a.get("url") or "").startswith("https://"):
+        raise RuntimeError("Die Server-Adresse fehlt. Bitte die Adresse deines Jarvis-Servers eintragen (https://…:Port).")
+    felder = {"ssid": ssid, "pw": pw, "url": a["url"].rstrip("/"), "fp": a.get("fp") or (_adb_pc_fp() if a.get("fp_pc") else ""), "name": a.get("name") or RUND_NAME}
+    if a.get("token"):
+        felder["token"] = a["token"]
+    if not _rund_frage(port, "setzen", 8, **felder):
+        raise RuntimeError("Das Display hat die Einstellungen nicht angenommen. Kabel neu einstecken und „Nur einrichten“ drücken.")
+    job["abbrechbar"] = True
+    _r1_step(job, log, "Verbindung prüfen", p0 + (99 - p0) * 0.4)
+    time.sleep(3)
+    ende, st = time.time() + float(os.environ.get("JARVIS_RUND_WARTE") or 90), {}
+    while time.time() < ende:
+        if job.get("abbrechen"):
+            raise _R1Stop()
+        port, neu = _rund_hallo(mac, port, 20)
+        st = neu or st
+        if neu:
+            log(f"WLAN {'verbunden, ' + str(neu.get('ip')) if neu.get('wlan') else 'noch nicht'} · Server {'verbunden' if neu.get('server') else 'noch nicht'}")
+        if neu.get("wlan") and neu.get("server"):
+            t = neu.get("teile") or {}
+            fehlt = [n for k, n in (("touch", "Touch"), ("lautsprecher", "Lautsprecher"), ("mikrofon", "Mikrofon")) if t.get(k) is False]
+            if t.get("wachwort") is False:
+                log("Wachwort: " + str(t.get("wachwort_info") or "aus"))
+            return (f"„{felder['name']}“ ist verbunden (WLAN {ssid}, {neu.get('ip')})."
+                    + (f" Achtung, antwortet nicht: {', '.join(fehlt)}." if fehlt else " Touch, Lautsprecher und Mikrofon sind da."))
+        time.sleep(2)
+    if not st:
+        raise RuntimeError("Das Display antwortet nach dem Einrichten nicht mehr über USB. Kabel neu einstecken und „Nur einrichten“ drücken.")
+    if not st.get("wlan"):
+        warum = {1: f"Das WLAN „{ssid}“ ist für das Display nicht zu sehen. Es kann nur 2,4 GHz.",
+                 4: f"Das WLAN „{ssid}“ lehnt ab, meist ist das Passwort falsch."}.get(st.get("wlan_status"), f"Es kommt nicht ins WLAN „{ssid}“ (Passwort prüfen, nur 2,4 GHz).")
+        raise RuntimeError(warum + " Bitte WLAN unten eintragen und „Nur einrichten“ drücken. Die Firmware ist drauf.")
+    raise RuntimeError(f"Im WLAN ist es ({st.get('ip')}), aber der Jarvis-Server antwortet ihm nicht: {felder['url']}. Adresse und Port prüfen und „Nur einrichten“ drücken."
+                       + (" Der Server kennt den Schlüssel nicht." if st.get("abgemeldet") else ""))
+
+
+def _rund_soll(a: dict, port: str, mac: str) -> None:
+    soll = _rund_mac(a.get("mac"))
+    if soll and mac and soll != mac:
+        raise RuntimeError(f"An {port} steckt ein anderes Gerät als vorhin geprüft. Nichts geschrieben. Bitte „Neu prüfen“ drücken.")
+
+
+def _rund_flash(job: dict, log, a: dict) -> str:
+    port = str(a.get("port") or "")
+    with _tk_sperre(port):
+        _r1_step(job, log, "Display prüfen", 1)
+        vorher = _rund_frage_still(port, "status")
+        c = _rund_chip(port)
+        if not c["passt"]:
+            raise RuntimeError(c["grund"] + " Nichts geschrieben.")
+        _rund_soll(a, port, c["mac"])
+        log(f"{c['chip']}, Flash {c['flash']}, PSRAM {c['psram']}, Nummer {c['mac']}")
+        jarvis = vorher.get("geraet") == "jarvis-rund"
+        p = 4
+        if a.get("sicherung") and not jarvis:
+            _r1_step(job, log, "Sicherung", 4, "")
+            port = _rund_port_finden(c["mac"], port)
+            _rund_sichern(job, log, port, c["mac"], 4, 45)
+            p = 45
+        _r1_step(job, log, "Firmware laden", p)
+        rel = _rund_release()
+        f = _rund_laden(RUND_RELEASE + rel["komplett"]["datei"], rel["komplett"]["sha256"], log)
+        _r1_step(job, log, "Firmware aufspielen", p + 4)
+        port = _rund_port_finden(c["mac"], port)
+        job["abbrechbar"] = False
+        teile = _tk_flash_teile(f) if jarvis else [("0x0", f)]  # schon Jarvis: gemerkte Einstellungen im Gerät lassen
+        try:
+            _rund_esptool(job, log, port, ["write_flash", "--flash_size", "16MB"] + [t for ad, d in teile for t in (ad, str(d))], p + 4, 78)
+        finally:
+            for _ad, d in teile:
+                if d != f:
+                    d.unlink(missing_ok=True)
+        _r1_step(job, log, "Display startet", 79)
+        port, st = _rund_hallo(c["mac"], port, 60)
+        if not st:
+            raise RuntimeError("Die Firmware ist drauf, aber das Display meldet sich nicht. Kurz RESET drücken oder das Kabel neu einstecken, dann „Nur einrichten“ drücken.")
+        return f"Firmware {st.get('version')} ist drauf. " + _rund_einrichten(job, log, a, port, c["mac"], 84)
+
+
+def _rund_nur_einrichten(job: dict, log, a: dict) -> str:
+    port = str(a.get("port") or "")
+    with _tk_sperre(port):
+        _r1_step(job, log, "Display prüfen", 5)
+        port, st = _rund_hallo(_rund_mac(a.get("mac")), port, 15)
+        if not st:
+            raise RuntimeError("Auf dem Gerät antwortet keine Jarvis-Firmware. Bitte zuerst „Jarvis aufspielen“.")
+        _rund_soll(a, port, _rund_mac(st.get("id")))
+        job["abbrechbar"] = False
+        return _rund_einrichten(job, log, a, port, _rund_mac(st.get("id")), 25)
+
+
+def _rund_sichern(job: dict, log, port: str, mac: str, p0: float, p1: float) -> str:
+    import gzip  # noqa: PLC0415
+    d = _rund_dir()
+    if _r1_free_gb(d) < 0.2:
+        raise RuntimeError("Zu wenig Platz für die Sicherung (200 MB nötig).")
+    roh, name = d / f"lesen-{mac}.tmp", f"sicherung-{mac}-{time.strftime('%Y%m%d-%H%M%S')}.bin.gz"
+    try:
+        _rund_esptool(job, log, port, ["read_flash", "0x0", "0x1000000", str(roh)], p0, p1, 1800)
+        if roh.stat().st_size != 0x1000000:
+            raise RuntimeError("Die Sicherung ist unvollständig. Nichts am Display verändert, bitte nochmal versuchen.")
+        with open(roh, "rb") as q, gzip.open(d / (name + ".neu"), "wb", 5) as z:
+            _shutil.copyfileobj(q, z, 1 << 20)
+        (d / (name + ".neu")).replace(d / name)
+    finally:
+        roh.unlink(missing_ok=True)
+        (d / (name + ".neu")).unlink(missing_ok=True)
+    log(f"Gesichert: {name}")
+    return name
+
+
+def _rund_zurueck(job: dict, log, a: dict) -> str:
+    """Zurück: eigene Sicherung oder das Original vom Hersteller."""
+    import gzip  # noqa: PLC0415
+    port, name = str(a.get("port") or ""), str(a.get("sicherung") or "original")
+    with _tk_sperre(port):
+        _r1_step(job, log, "Display prüfen", 1)
+        c = _rund_chip(port)
+        if not c["passt"]:
+            raise RuntimeError(c["grund"] + " Nichts geschrieben.")
+        _rund_soll(a, port, c["mac"])
+        _r1_step(job, log, "Firmware laden", 5)
+        tmp = None
+        if name == "original":
+            f = _rund_laden(*RUND_ORIGINAL, log)
+        else:
+            q = _rund_dir() / _re.sub(r"[^A-Za-z0-9._-]", "_", name)
+            if not q.name.startswith("sicherung-") or not q.is_file():
+                raise RuntimeError("Diese Sicherung gibt es auf diesem Computer nicht mehr.")
+            if c["mac"] not in q.name:
+                raise RuntimeError("Diese Sicherung gehört zu einem anderen Display. Nichts geschrieben.")
+            f = tmp = _rund_dir() / "zurueck.tmp"
+            with gzip.open(q, "rb") as e, open(f, "wb") as z:
+                _shutil.copyfileobj(e, z, 1 << 20)
+        try:
+            _r1_step(job, log, "Firmware aufspielen", 15)
+            port = _rund_port_finden(c["mac"], port)
+            job["abbrechbar"] = False
+            _rund_esptool(job, log, port, ["write_flash", "--flash_size", "keep", "0x0", str(f)], 15, 98)
+        finally:
+            if tmp:
+                tmp.unlink(missing_ok=True)
+    return "Das Display läuft wieder mit der Original-Software." if name == "original" else "Das Display ist wieder auf dem Stand der Sicherung."
+
+
+def _rund_pc_do(action: str, a: dict) -> dict:
+    if action == "rund_check":
+        return _rund_check()
+    if action == "rund_chip":
+        port = str(a.get("port") or "")
+        with _tk_sperre(port):
+            st = _rund_frage_still(port, "status")
+            if st.get("geraet") == "jarvis-rund":
+                return {"port": port, "mac": st.get("id"), "jarvis": True, "version": st.get("version"), "passt": True, "chip": "ESP32-S3", "flash": f"{st.get('flash_mb')}MB",
+                        "psram": f"{st.get('psram_mb')}MB"}
+            return _rund_chip(port)
+    if action in ("rund_flash", "rund_zurueck", "rund_einrichten"):
+        if not a.get("port"):
+            return {"fehler": "USB-Anschluss fehlt"}
+        if action != "rund_einrichten" and a.get("ja") is not True:
+            return {"fehler": "Das überschreibt die Software auf dem Display. Nur mit ausdrücklichem Ja (ja=true)."}
+        titel, fn = {"rund_flash": ("Jarvis auf das runde Display", _rund_flash), "rund_zurueck": ("Rundes Display zurücksetzen", _rund_zurueck),
+                     "rund_einrichten": ("Rundes Display einrichten", _rund_nur_einrichten)}[action]
+        return _r1_job_start(titel, lambda j, log: fn(j, log, a), _rund_pc, "Display")
+    if action == "rund_finden":
+        return {"meldung": "Das Display piept."} if _rund_frage_still(str(a.get("port") or ""), "finden") else {"fehler": "Das Display antwortet nicht über USB."}
+    if action == "rund_wlan_suche":
+        r = _rund_frage_still(str(a.get("port") or ""), "wlan", 15)
+        return {"netze": r.get("netze") or []} if r else {"fehler": "Das Display antwortet nicht über USB."}
+    if action == "rund_job":
+        j = _rund_pc.get("job")
+        return dict(j) if j else {"fehler": "Kein Auftrag"}
+    if action == "rund_cancel":
+        j = _rund_pc.get("job")
+        if not j or j.get("fertig"):
+            return {"meldung": "Es läuft nichts."}
+        if not j.get("abbrechbar"):
+            return {"fehler": "Jetzt nicht abbrechen: Das Display wird gerade beschrieben. Bitte das Kabel stecken lassen."}
+        j["abbrechen"] = True
+        return {"meldung": "Wird abgebrochen …"}
+    return {"fehler": f"Unbekannte Aktion {action}"}
+
+
+_rund_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - rundes Display (am PC/Knoten)
+    if action.startswith("rund_"):
+        try:
+            return _rund_pc_do(action, args or {})
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": str(exc)[:400]}
+    return _rund_prev_pc_do(action, args)
+
+
+# ----- Server: Daten, Sprache und Firmware für die Displays -----
+async def _rund_daten() -> dict:
+    """Alles fürs Display. Es hat eigene Seiten für Wetter und Heute, darum immer Wetter, Termine und Aufgaben."""
+    a = spot_ansicht_get("rund")["ansicht"]
+    out: dict = {"wetter": None, "termine": [], "aufgaben": [], "ha": [], "meldung": ""}
+    try:
+        w = await _widget_weather()
+        if w:
+            out["wetter"] = {k: w.get(k) for k in ("temp", "feel", "desc", "icon", "max", "min", "rain", "wind", "hum", "place")}
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        now = _dt.datetime.now(_tz())
+        evs, _e = await calendar_events(a["termine_tage"])
+        out["termine"] = [{"title": e.get("title", ""), "start": e.get("start", ""), "allday": bool(e.get("allday"))}
+                          for e in evs if _dt.datetime.fromisoformat(e["end"]) > now and (a["termine_ganztags"] or not e.get("allday"))][:8]
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        out["aufgaben"] = [r["text"] for r in _q("SELECT text FROM notes WHERE kind='task' AND done=0 "
+                                                  "ORDER BY CASE WHEN due IS NULL THEN 1 ELSE 0 END, due, ts DESC LIMIT 20")]
+    except Exception:  # noqa: BLE001
+        pass
+    if a["ha"]:
+        try:
+            await ha_states()
+            for eid in a["ha"]:
+                st = _ha_state_of(eid)
+                if st:
+                    u, roh = (st.get("attributes") or {}).get("unit_of_measurement") or "", str(st.get("state"))
+                    wert = {"on": "An", "off": "Aus", "open": "Offen", "closed": "Zu", "home": "Da", "not_home": "Weg", "unavailable": "–", "unknown": "–"}.get(roh, roh)
+                    if u and _re.fullmatch(r"-?\d+\.\d+", roh):
+                        wert = f"{float(roh):.1f}".replace(".", ",")
+                    out["ha"].append({"id": eid, "name": _ha_name(st), "roh": roh, "wert": wert + (f" {u}" if u else "")})
+        except Exception:  # noqa: BLE001
+            pass
+    if a["meldungen"] and _rund_meld["text"] and time.time() - _rund_meld["t"] < a["meldung_min"] * 60:
+        out["meldung"] = _rund_meld["text"]
+    return out
+
+
+async def _rund_stimme(text: str) -> bytes:
+    """Jarvis' Stimme als PCM (16 Bit, 16 kHz, mono) für den Lautsprecher im Display."""
+    text = _speech_text(text)
+    if not text:
+        return b""
+    cfg = _tel_stimm_cfg()
+    fx = cfg["fx"]
+    pitch, tempo, audio = max(0.7, min(1.3, fx["pitch"])), max(0.6, min(1.6, fx["tempo"])), b""
+    if cfg["voice"] in _CLOUD_VOICES:
+        try:
+            audio, _mt = await cloud_tts(cfg["voice"], sprech_norm(text, irisch_lang(text)), tempo=tempo)
+            pitch = 1.0
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Display] Online-Stimme: {exc}", flush=True)
+            cfg = {**cfg, "voice": cloud_ersatz(cfg["voice"]), "speaker": ""}
+    if not audio:
+        body = {"text": text, "voice": cfg["voice"], "length_scale": round(pitch / tempo, 3), "noise_scale": max(0.3, min(1.0, fx["expr"])),
+                "noise_w_scale": 0.8, "sentence_silence": max(0.2, min(0.6, fx["pause"] + 0.1)), **({"speaker": cfg["speaker"]} if cfg["speaker"] else {})}
+        async with httpx.AsyncClient(base_url=TTS, timeout=40.0) as cl:
+            r = await cl.post("/synthesize", json=body)
+        if r.status_code != 200 or not r.content:
+            raise RuntimeError(f"Sprachdienst {r.status_code}")
+        audio = r.content
+
+    def pcm() -> bytes:
+        from faster_whisper import decode_audio  # noqa: PLC0415
+        x = decode_audio(io.BytesIO(audio), sampling_rate=int(16000 / pitch)).astype(np.float32)
+        spitze = float(np.max(np.abs(x))) if x.size else 0.0
+        if spitze > 0.01:
+            x = x * min(3.0, 0.92 / spitze)
+        return (np.clip(x, -1, 1) * 32767).astype("<i2").tobytes()
+    return await asyncio.to_thread(pcm)
+
+
+async def _rund_sprachrunde(pcm: bytes, g) -> dict:
+    """Aufnahme vom Display -> Text -> Jarvis -> Antwort (Weg wie bei Home Assistant)."""
+    import wave  # noqa: PLC0415
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(pcm)
+    r = await asyncio.to_thread(_stt_run, b.getvalue(), "Jarvis")
+    frage = str(r.get("text") or "").strip()
+    if not frage:
+        return {}
+    if time.time() - getattr(g, "verlauf_t", 0) > HA_CONV_TTL:
+        g.verlauf = []
+    g.verlauf_t = time.time()
+    g.verlauf.append({"role": "user", "content": frage, "ts": time.time()})
+    del g.verlauf[:-30]
+    res = await _ha_assist_run(frage, list(g.verlauf), dev="rund-" + g.id, ua="Jarvis Rundes Display")
+    text = str(res.get("text") or "").strip()
+    if text and not res.get("error"):
+        g.verlauf.append({"role": "assistant", "content": text, "ts": time.time()})
+    return {"frage": frage, "text": _speech_text(text), "sag": _speech_text(res.get("say") or text), "weiter": bool(res.get("confirm"))}
+
+
+async def _rund_firmware(frisch: bool = False) -> dict:
+    if frisch or time.time() - _rund_fw["t"] > (1800 if _rund_fw["d"] else 120):
+        _rund_fw["t"] = time.time()
+        try:
+            _rund_fw["d"] = await asyncio.to_thread(_rund_release)
+        except RuntimeError as exc:
+            print(f"[Display] {exc}", flush=True)
+    return _rund_fw["d"]
+
+
+def _rund():
+    if _rund_mod[0] is None:  # einmal laden: Zustand der Displays lebt im Modul
+        import importlib.util as _iu  # noqa: PLC0415
+        spec = _iu.spec_from_file_location("jarvis_rund", _RUND_PATH)
+        m = _iu.module_from_spec(spec)
+        spec.loader.exec_module(m)
+
+        async def _schalten(eid: str):
+            await ha_req("POST", "services/homeassistant/toggle", {"entity_id": eid})
+            _ha_cache["t"] = 0.0
+
+        m.DATEN = _rund_daten
+        m.ANSICHT = lambda: spot_ansicht_get("rund")["ansicht"]
+        m.HA_SCHALTEN = _schalten
+        m.FRAGE = _rund_sprachrunde
+        m.STIMME = _rund_stimme
+        m.LADEN = lambda: _kv_get("rund_geraete", {}) or {}
+        m.SPEICHERN = lambda d: _kv_set("rund_geraete", d)
+        m.LOG = lambda t: print(t, flush=True)
+        m.GEAENDERT = lambda: emit("rund", {})
+        m.zeitzone(_tz())
+        _rund_mod[0] = m
+        m.laden()
+    return _rund_mod[0]
+
+
+def _rund_da() -> bool:
+    """Gibt es schon ein Display? (ohne das Modul unnötig zu laden)"""
+    return not IS_PC and bool(_rund_mod[0].GERAETE if _rund_mod[0] else _kv_get("rund_geraete", {}))
+
+
+def _rund_neu_malen(frisch: bool = True) -> None:
+    if not _rund_da():
+        return
+    try:
+        asyncio.get_running_loop().create_task(_rund().alle_zeichnen(frisch))
+    except RuntimeError:  # kein Loop (Test, Thread): das Display bekommt es beim nächsten Minutenwechsel
+        pass
+
+
+_rund_prev_announce = announce
+
+
+def announce(text: str, level: str = "info", push_too: bool = False, source: str = "", actions: list | None = None) -> None:  # noqa: F811 - auch aufs Display
+    _rund_prev_announce(text, level, push_too, source, actions)
+    if _rund_da() and source != RUND_NAME:
+        _rund_meld.update(t=time.time(), text=" ".join(str(text or "").split())[:200])
+        a = spot_ansicht_get("rund")["ansicht"]
+        if a["ring_meldungen"]:
+            for g in _rund().GERAETE.values():
+                if g.online() and not g.z["dnd"]:
+                    g.auftrag("meldung")
+        _rund_neu_malen()
+
+
+@app.on_event("startup")
+async def _rund_minuten() -> None:
+    if IS_PC:
+        return
+
+    async def lauf():
+        while not _rund_da():
+            await asyncio.sleep(20)
+        await _rund().minuten()
+    asyncio.create_task(lauf())
+
+
+# ----- Schnittstelle für das Display: eigener Schlüssel je Gerät statt HUD-Passwort -----
+PUBLIC_PATHS |= {"/j/rund/takt", "/j/rund/bild", "/j/rund/ereignis", "/j/rund/sprich", "/j/rund/antwort", "/j/rund/ton", "/j/rund/firmware"}
+_RUND_KEIN = {"Cache-Control": "no-store"}
+
+
+def _rund_wer(request: Request):
+    """Das Display hinter dieser Anfrage oder None. Diese Wege gehen am HUD-Passwort vorbei, darum prüft jeder zuerst hier."""
+    if IS_PC or not _rund_da():
+        return None
+    return _rund().pruefen(request.headers.get("x-jarvis-rund", ""), request.headers.get("x-jarvis-device", ""))
+
+
+def _rund_nein() -> Response:
+    return Response("Unbekanntes Display", status_code=401, headers=_RUND_KEIN)
+
+
+@app.get("/j/rund/takt")
+async def rund_takt(request: Request):
+    g = _rund_wer(request)
+    if not g:
+        return _rund_nein()
+    q = request.query_params
+
+    def zahl(k):
+        try:
+            return int(q.get(k) or 0)
+        except ValueError:
+            return 0
+    info = {"fw": (q.get("fw") or "")[:20], "ip": (q.get("ip") or "")[:40], "rssi": zahl("rssi"), "heap": zahl("heap"), "psram": zahl("psram"), "an": zahl("an"),
+            "sr": zahl("sr") == 1, "mikro": zahl("mikro") == 1, "codec": zahl("codec") == 1}
+    return JSONResponse(await g.takt(zahl("n"), zahl("a"), info), headers=_RUND_KEIN)
+
+
+@app.get("/j/rund/bild")
+async def rund_bild(request: Request, v: str = ""):
+    if not _rund_wer(request):
+        return _rund_nein()
+    b = _rund().BILDER.get(v)
+    return Response(b, media_type="application/octet-stream") if b else Response("weg", status_code=404)
+
+
+@app.post("/j/rund/ereignis")
+async def rund_ereignis(request: Request):
+    g = _rund_wer(request)
+    if not g:
+        return _rund_nein()
+    try:
+        d = _json.loads((await _rund_body(request, 4096)) or b"{}")
+        await g.ereignis(str(d.get("ev") or "")[:20], str(d.get("id") or "")[:120], int(d.get("wert") or 0))
+    except (ValueError, TypeError, AttributeError):
+        return JSONResponse({"fehler": "Anfrage unlesbar"}, status_code=400)
+    return JSONResponse({"ok": True}, headers=_RUND_KEIN)
+
+
+async def _rund_body(request: Request, hoechstens: int) -> bytes:
+    b = bytearray()
+    async for teil in request.stream():
+        b += teil
+        if len(b) > hoechstens:
+            raise ValueError("zu groß")
+    return bytes(b)
+
+
+@app.post("/j/rund/sprich")
+async def rund_sprich(request: Request):
+    g = _rund_wer(request)
+    if not g:
+        return _rund_nein()
+    try:
+        pcm = await _rund_body(request, 16000 * 2 * 40)
+    except ValueError:
+        return JSONResponse({"fehler": "Aufnahme zu lang"}, status_code=413)
+    return JSONResponse({"id": g.sprich(pcm[:len(pcm) // 2 * 2])}, headers=_RUND_KEIN)
+
+
+@app.get("/j/rund/antwort")
+async def rund_antwort(request: Request, id: str = ""):  # noqa: A002
+    g = _rund_wer(request)
+    return JSONResponse(await g.job(id), headers=_RUND_KEIN) if g else _rund_nein()
+
+
+@app.get("/j/rund/ton")
+async def rund_ton(request: Request, id: str = ""):  # noqa: A002
+    g = _rund_wer(request)
+    if not g:
+        return _rund_nein()
+    b = await g.ton(id)
+    return Response(b, media_type="audio/l16", headers=_RUND_KEIN) if b else Response("", status_code=404)
+
+
+@app.get("/j/rund/firmware")
+async def rund_firmware(request: Request):
+    if not _rund_wer(request):
+        return _rund_nein()
+    fw = await _rund_firmware()
+    if not fw:
+        return Response("Keine Firmware", status_code=503)
+    try:
+        f = await asyncio.to_thread(_rund_laden, RUND_RELEASE + fw["app"]["datei"], fw["app"]["sha256"])
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Display] Firmware: {exc}", flush=True)
+        return Response("Firmware nicht ladbar", status_code=502)
+    return Response(await asyncio.to_thread(f.read_bytes), media_type="application/octet-stream")
+
+
+# ----- Server: flashen über PC/Knoten, Displays verwalten -----
+def _rund_adresse() -> str:
+    return _kv_get("rund_url", "") or _kv_get("r1_url", "") or PREFS_UPSTREAM or ""
+
+
+async def rund_suchen(dev: str) -> dict:
+    ts = _r1_targets(dev)
+    if not ts:
+        raise RuntimeError("Dafür brauche ich einen PC mit offenem Jarvis oder einen Raspberry Pi mit Jarvis, an dem das Display per USB steckt.")
+    rs = await asyncio.gather(*[_esp_pc_only(dev, "rund_check", {}, 45, target=t) for t, _n in ts], return_exceptions=True)
+    return {"ziele": [{"id": t, "name": n, **r} if isinstance(r, dict) else {"id": t, "name": n, "fehler": str(r)[:200]} for (t, n), r in zip(ts, rs)]}
+
+
+def _rund_ein_display(ziele: list[dict], ziel: str, port: str, mac: str = "") -> tuple[dict, dict]:
+    """Genau ein Display am USB finden. Bei mehreren muss Sven wählen."""
+    ls = [(z, d) for z in ziele for d in z.get("displays") or [] if (not ziel or ziel in (z["id"], z["name"])) and (not port or d["port"] == port) and (not mac or d["mac"] == mac)]
+    if not ls:
+        raise RuntimeError("Am USB steckt gerade kein passendes Display. Mit einem USB-C-Datenkabel an den PC anstecken (manche Kabel laden nur) und nochmal versuchen. "
+                           "Taucht es nicht auf: " + RUND_RETTUNG)
+    if len(ls) > 1:
+        jarvis = [x for x in ls if x[1].get("jarvis")]
+        if len(jarvis) != 1 or port:
+            raise RuntimeError("Es stecken mehrere ESP32-S3-Geräte am USB (" + ", ".join(f"{d['port']} an {z['name']}" for z, d in ls) + "). Bitte im Fenster „Rundes Display“ das richtige wählen "
+                               "oder die anderen kurz abziehen.")
+        ls = jarvis
+    return ls[0]
+
+
+async def rund_start(dev: str, art: str, ziel: str = "", port: str = "", sicherung: bool = True, ssid: str = "", passwort: str = "", url: str = "",
+                     name: str = "", ja: bool = False, sicherung_name: str = "", mac: str = "") -> dict:
+    j = _rund_srv.get("job")
+    if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 120:
+        raise RuntimeError(f"Am Display läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
+    if art != "einrichten" and not ja:
+        raise RuntimeError("Das ersetzt die Software auf dem Display. Bitte mit „Ja“ bestätigen.")
+    if url.strip():
+        url = url.strip() if "://" in url else "https://" + url.strip()  # „192.168.1.10:8443“ reicht
+        if not _re.fullmatch(r"https://[A-Za-z0-9.\-\[\]:]{1,200}/?", url):
+            raise RuntimeError("Die Server-Adresse muss so aussehen: https://192.168.1.10:8443")
+        _kv_set("rund_url", url.rstrip("/"))
+    z, d = _rund_ein_display((await rund_suchen(dev))["ziele"], ziel, port, _rund_mac(mac))
+    c = await _esp_pc_only(dev, "rund_chip", {"port": d["port"]}, 90, target=z["id"])
+    if not c.get("passt"):
+        raise RuntimeError(c.get("grund") or "Das ist nicht das runde Display.")
+    gid = _rund_mac(c.get("mac"))
+    args: dict = {"port": d["port"], "mac": gid, "ja": bool(ja)}
+    if art == "zurueck":
+        args["sicherung"] = sicherung_name or "original"
+    else:
+        up = _rund_adresse() or str(z.get("server") or "")  # der PC kennt die Adresse oft besser als der Server selbst
+        if not up:
+            raise RuntimeError("Ich kenne die Adresse deines Jarvis-Servers nicht. Bitte im Fenster „Rundes Display“ bei „WLAN und Server“ eintragen.")
+        ssid, passwort = _geraete_wlan(ssid[:32], passwort[:63])
+        alt = _rund().GERAETE.get(gid)
+        name = " ".join((name or (alt.g.get("name") if alt else "") or RUND_NAME).split())[:30]
+        args.update(sicherung=bool(sicherung), ssid=ssid, passwort=passwort, url=up, fp=_r1_server_fp(up), fp_pc=not _r1_echter_name(up), name=name, token=_rund().anmelden(gid, name))
+        namen = _kv_get("device_names", {}) or {}
+        if namen.get("rund-" + gid) != name:
+            _kv_set("device_names", {**namen, "rund-" + gid: name})
+    action = {"flash": "rund_flash", "zurueck": "rund_zurueck"}.get(art, "rund_einrichten")
+    r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
+    titel = {"rund_flash": "Jarvis auf das runde Display", "rund_zurueck": "Rundes Display zurücksetzen", "rund_einrichten": "Rundes Display einrichten"}[action]
+    _rund_srv.update(ziel=z["id"], job={"id": r.get("job"), "titel": titel, "t": time.time(), "seen": time.time(), "prozent": 0, "fertig": False, "ziel_name": z["name"],
+                                        "art": action, "geraet": gid, "name": name, "sicherung": bool(sicherung and not d.get("jarvis")) if action == "rund_flash" else False})
+    asyncio.get_running_loop().create_task(_rund_watch(dev, z["id"]))
+    txt = {"rund_flash": f"Ich spiele Jarvis über {z['name']} auf das runde Display" + (" und sichere vorher den jetzigen Inhalt" if _rund_srv["job"]["sicherung"] else "")
+           + ". Bitte das Kabel stecken lassen, am Display musst du nichts tun.",
+           "rund_zurueck": f"Ich setze das runde Display über {z['name']} zurück. Bitte das Kabel stecken lassen.",
+           "rund_einrichten": f"Ich trage WLAN und Server-Adresse über {z['name']} ins Display ein und prüfe die Verbindung."}[action]
+    return {"meldung": txt, "job": r.get("job"), "ziel": z["id"]}
+
+
+async def _rund_watch(dev: str, target: str) -> None:
+    if _rund_srv.get("watch"):
+        return
+    _rund_srv["watch"] = True
+    fails, vorher = 0, {}
+    try:
+        while True:
+            await asyncio.sleep(2)
+            j = _rund_srv.get("job") or {}
+            try:
+                x = await _esp_pc_only(dev, "rund_job", {}, 20, target=target)
+                fails = 0
+            except ValueError:
+                fails += 1
+                if fails > 60:
+                    j.update(fertig=True, ok=False, meldung="Keine Antwort mehr vom Computer, an dem das Display steckt.")
+                    emit("rund-job", {k: j.get(k) for k in ("id", "titel", "fertig", "ok", "meldung")})
+                    announce(f"{RUND_NAME}: Keine Antwort mehr vom Computer, an dem es steckt.", "warn", push_too=True, source=RUND_NAME)
+                    return
+                continue
+            j.update({k: x.get(k) for k in ("prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar")}, log=str(x.get("log") or "")[-4000:], seen=time.time())
+            snap = {k: j.get(k) for k in ("id", "titel", "prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar")}
+            if snap != vorher:
+                vorher = snap
+                emit("rund-job", snap)
+            if x.get("fertig"):
+                ok = bool(x.get("ok"))
+                announce((f"{RUND_NAME}: " if ok else f"{RUND_NAME}, Fehler: ") + str(x.get("meldung") or ""), "info" if ok else "warn", push_too=True, source=RUND_NAME)
+                if ok:
+                    if j.get("art") == "rund_zurueck":
+                        _rund().entfernen(j.get("geraet") or "")
+                    _rund_merken(j.get("geraet") or "")
+                return
+    finally:
+        _rund_srv["watch"] = False
+
+
+def _rund_merken(gid: str) -> None:
+    """Ins Gehirn: welche Displays es gibt."""
+    try:
+        g = _rund().GERAETE.get(gid)
+        fact_add(f"Svens rundes AMOLED-Display (Waveshare ESP32-S3, 1,75 Zoll) heißt „{g.name}“ und läuft als Jarvis-Gerät mit Uhr, Wetter, Terminen und Sprache."
+                 if g else "Svens rundes AMOLED-Display (Waveshare ESP32-S3, 1,75 Zoll) läuft nicht mehr mit Jarvis.", "fakt", RUND_NAME, f"rund:{gid}", "ok", unique_ref=True)
+        _graph_cache["t"] = 0.0
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _rund_geraet(name: str = ""):
+    """Display per Nummer oder Name. Ohne Name: das einzige (oder das verbundene)."""
+    gs = list(_rund().GERAETE.values())
+    if not gs:
+        raise RuntimeError("Es ist noch kein rundes Display eingerichtet. Anstecken und sagen: „Spiel Jarvis auf das runde Display“.")
+    n = _pc_norm(name or "")
+    if n:
+        tr = [g for g in gs if g.id == name or _pc_norm(g.name) == n] or [g for g in gs if n in _pc_norm(g.name)]
+        if len(tr) == 1:
+            return tr[0]
+        if tr or n not in ("rundesdisplay", "display", "dasrundedisplay"):
+            raise RuntimeError("Welches Display? Es gibt: " + ", ".join(g.name for g in gs))
+    an = [g for g in gs if g.online()]
+    if len(gs) == 1 or len(an) == 1:
+        return (an or gs)[0]
+    raise RuntimeError("Welches Display? Es gibt: " + ", ".join(g.name for g in gs))
+
+
+def _rund_an(g) -> None:
+    if not g.online():
+        raise RuntimeError(f"„{g.name}“ ist gerade nicht verbunden. Hat es Strom und WLAN? Sonst per USB an den PC und „Nur einrichten“ drücken.")
+
+
+async def rund_update(g) -> dict:
+    _rund_an(g)
+    fw = await _rund_firmware(True)
+    if not fw:
+        raise RuntimeError("Die neue Firmware ist gerade nicht ladbar. Bitte später nochmal.")
+    if fw["version"] == g.info.get("fw"):
+        return {"meldung": f"„{g.name}“ hat schon die neueste Firmware ({fw['version']})."}
+    await asyncio.to_thread(_rund_laden, RUND_RELEASE + fw["app"]["datei"], fw["app"]["sha256"])
+    g.info.pop("update", None)
+    g.update_ab = time.time()
+    g.auftrag("update", sha=fw["app"]["sha256"], laenge=int(fw["app"]["laenge"]))
+    emit("rund", {})
+    return {"meldung": f"„{g.name}“ holt sich Firmware {fw['version']} über WLAN und startet dann neu (etwa 1 Minute)."}
+
+
+def rund_status_text() -> str:
+    j = _rund_srv.get("job")
+    if j and not j.get("fertig"):
+        return f"{j.get('titel')}: {j.get('prozent', 0)} %, Schritt „{j.get('schritt') or '…'}“."
+    gs = [g.bericht() for g in _rund().GERAETE.values()] if _rund_da() else []
+    if not gs:
+        return "Es ist noch kein rundes Display eingerichtet." + (f" Letzter Versuch: {j.get('meldung')}" if j and j.get("ok") is False else "")
+    return " ".join(f"„{g['name']}“ ist {'verbunden' if g['online'] else 'nicht verbunden'}" + (f", Firmware {g['version']}" if g["version"] else "")
+                    + (f", Lautstärke {g['zustand']['laut']} %" if g["online"] else "") + (", Mikrofon aus" if g["zustand"]["mikro_aus"] else "") + "." for g in gs)
+
+
+@app.get("/j/rund")
+async def rund_get():
+    fw = await _rund_firmware()
+    j, up = _rund_srv.get("job"), _rund_adresse()
+    return JSONResponse({"geraete": [g.bericht() for g in _rund().GERAETE.values()], "firmware": fw.get("version") or "", "job": dict(j) if j else None,
+                         "wlan_gemerkt": _geraete_wlan_name(), "server": up, "text": rund_status_text(), "risiko": RUND_RISIKO, "rettung": RUND_RETTUNG,
+                         "schritte": list(RUND_SCHRITTE), "seiten": _rund().SEITEN_NAMEN}, headers=_RUND_KEIN)
+
+
+@app.get("/j/rund/vorschau.png")
+async def rund_vorschau(seite: str = "uhr", nacht: int = 0, id: str = ""):  # noqa: A002
+    """Genau das Bild, das der Server auch dem Display schickt (für Fenster und Designer)."""
+    m = _rund()
+    a, d = m.ansicht(), await m.daten()
+    t = _dt.datetime.now(_tz())
+    if nacht:
+        a = {**a, "nacht": True}
+        h, mi = a["nacht_von"].split(":")
+        t = t.replace(hour=int(h), minute=int(mi)) + _dt.timedelta(minutes=1)
+    elif seite == "uhr" and not id:
+        a = {**a, "nacht": False}
+    g = m.GERAETE.get(id)
+
+    def png() -> bytes:
+        b = io.BytesIO()
+        m.malen(seite if seite in m.SEITEN else "uhr", a, d, t, g.z if g else m.STD_ZUSTAND)[0].save(b, "PNG", compress_level=3)
+        return b.getvalue()
+    return Response(await asyncio.to_thread(png), media_type="image/png", headers=_RUND_KEIN)
+
+
+@app.post("/j/rund")
+async def rund_post(request: Request):
+    """aktion: suchen | pruefen (ziel, port) | flash | einrichten | zurueck (sicherung_name|original) | abbrechen | usb_finden | wlan_suche |
+    setzen (id, laut, hell, mikro_aus, dnd, wachwort, drehung, name) | sagen (id, text) | finden | neustart | update | hoeren | entfernen"""
+    try:
+        d = await request.json()
+    except Exception:  # noqa: BLE001
+        d = None
+    if not isinstance(d, dict):
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    dev, a = _device_id(request), str(d.get("aktion") or "")
+    ziel, port = str(d.get("ziel") or ""), str(d.get("port") or "")
+    try:
+        if a == "suchen":
+            return JSONResponse(await rund_suchen(dev))
+        if a in ("pruefen", "usb_finden", "wlan_suche"):
+            return JSONResponse(await _esp_pc_only(dev, {"pruefen": "rund_chip", "usb_finden": "rund_finden", "wlan_suche": "rund_wlan_suche"}[a], {"port": port}, 90, target=ziel))
+        if a in ("flash", "einrichten", "zurueck"):
+            return JSONResponse(await rund_start(dev, a, ziel, port, bool(d.get("sicherung", True)), str(d.get("ssid") or ""), str(d.get("passwort") or ""),
+                                                 str(d.get("server") or ""), str(d.get("name") or ""), d.get("ja") is True, str(d.get("sicherung_name") or ""), str(d.get("mac") or "")))
+        if a == "abbrechen":
+            return JSONResponse(await _esp_pc_only(dev, "rund_cancel", {}, 20, target=_rund_srv["ziel"]) if _rund_srv.get("ziel") else {"meldung": "Es läuft nichts."})
+        g = _rund_geraet(str(d.get("id") or ""))
+        return JSONResponse(await _rund_tun(g, a, d))
+    except (ValueError, RuntimeError) as exc:
+        return JSONResponse({"fehler": str(exc)})
+
+
+async def _rund_tun(g, a: str, d: dict) -> dict:
+    if a == "setzen":
+        neu = {k: d[k] for k in ("laut", "hell", "mikro_aus", "dnd", "wachwort", "drehung", "name") if k in d}
+        await g.einstellen(neu)
+        if "name" in neu:
+            _kv_set("device_names", {**(_kv_get("device_names", {}) or {}), "rund-" + g.id: g.name})
+            _rund_merken(g.id)
+        return {"meldung": "Gespeichert." if g.online() else f"Gespeichert. „{g.name}“ übernimmt es, sobald es wieder verbunden ist.", "geraet": g.bericht()}
+    if a == "entfernen":
+        n = g.name
+        _rund().entfernen(g.id)
+        _rund_merken(g.id)
+        return {"meldung": f"„{n}“ ist entfernt. Es kommt nicht mehr an Jarvis heran. Neu verbinden: per USB anstecken und „Nur einrichten“."}
+    if a == "update":
+        return await rund_update(g)
+    _rund_an(g)
+    if a == "sagen":
+        text = str(d.get("text") or "").strip()
+        if not text:
+            raise RuntimeError("Was soll ich sagen?")
+        await g.sagen(text[:900])
+        return {"meldung": f"„{g.name}“ zeigt es an." if g.z["dnd"] else f"„{g.name}“ sagt es."}
+    if a in ("finden", "neustart", "hoeren"):
+        g.auftrag(a)
+        return {"meldung": {"finden": f"„{g.name}“ piept und leuchtet.", "neustart": f"„{g.name}“ startet neu.", "hoeren": f"„{g.name}“ hört dir zu."}[a]}
+    if a == "zeigen":
+        s = str(d.get("seite") or "uhr")
+        if s not in _rund().SEITEN:
+            raise RuntimeError("Diese Seite gibt es nicht. Möglich: " + ", ".join(_rund().SEITEN_NAMEN.values()))
+        g.auftrag("zeige", seite=s)
+        return {"meldung": f"„{g.name}“ zeigt {_rund().SEITEN_NAMEN[s]}."}
+    raise RuntimeError("Unbekannte Aktion")
+
+
+# ----- Werkzeuge: alles auch per Sprache, ohne Fenster -----
+_RUNDG = "Rundes Display"
+_CLIENT_KEYS = (*_CLIENT_KEYS, "rund")
+_RUND_DP = {"display": ("text", False, "Name des Displays, leer = das einzige")}
+
+
+def _rund_nein_wort(v, std: str) -> bool:
+    return str(v or std).strip().lower() not in _SPOT_NEIN
+
+
+@_tool("rund_flashen", "Jarvis auf das runde AMOLED-Display (Waveshare ESP32-S3, 1,75 Zoll, per USB am PC oder Raspberry Pi) spielen und einrichten: prüfen, sichern, flashen, "
+       "WLAN und Server eintragen, Verbindung testen. Ersetzt die Software auf dem Display. „Flash das runde Display“, „Spiel Jarvis auf das ESP-Display“. sicherung=nein ohne Sicherung.",
+       {"sicherung": ("text", False, "ja|nein, Standard ja"), "name": ("text", False, "Name, z. B. Schreibtisch"), "ziel": ("text", False, "nur wenn ein bestimmter PC/Pi genannt ist")},
+       "kritisch", group=_RUNDG)
+async def _t_rund_flashen(a, ctx):
+    try:
+        r = await rund_start((ctx or {}).get("dev", ""), "flash", str(a.get("ziel") or ""), sicherung=_rund_nein_wort(a.get("sicherung"), "ja"), name=str(a.get("name") or ""), ja=True)
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+    return {**r, "_client": {"rund": {"open": True}}}
+
+
+TOOLS["rund_flashen"]["ask"] = lambda a: ("Jarvis auf das runde Display am USB-Kabel spielen" + (" (vorher Sicherung)" if _rund_nein_wort(a.get("sicherung"), "ja") else " OHNE Sicherung")
+                                          + ". Die Software darauf wird ersetzt")
+
+
+@_tool("rund_original", "Rundes Display zurück auf die Original-Software vom Hersteller oder auf die eigene Sicherung (sicherung=Dateiname). Per USB.",
+       {"sicherung": ("text", False, "leer = Original vom Hersteller")}, "kritisch", group=_RUNDG)
+async def _t_rund_original(a, ctx):
+    try:
+        r = await rund_start((ctx or {}).get("dev", ""), "zurueck", ja=True, sicherung_name=str(a.get("sicherung") or ""))
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+    return {**r, "_client": {"rund": {"open": True}}}
+
+
+TOOLS["rund_original"]["ask"] = lambda a: "das runde Display auf die Original-Software zurücksetzen (Jarvis darauf wird gelöscht)"
+
+
+@_tool("rund_einrichten", "WLAN, Server-Adresse und Name eines runden Displays über USB neu eintragen (löscht nichts). Für neues WLAN oder neue Server-Adresse.",
+       {"wlan": ("text", False, "WLAN-Name, leer = gemerktes WLAN"), "passwort": ("text", False, ""), "server": ("text", False, "https://Adresse:Port, leer = bekannt"),
+        "name": ("text", False, "")}, "normal", group=_RUNDG)
+async def _t_rund_einrichten(a, ctx):
+    try:
+        return await rund_start((ctx or {}).get("dev", ""), "einrichten", ssid=str(a.get("wlan") or ""), passwort=str(a.get("passwort") or ""), url=str(a.get("server") or ""),
+                                name=str(a.get("name") or ""))
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("rund_status", "Rundes Display: verbunden, Firmware, Lautstärke, läuft gerade ein Flashen? Auch was am USB-Kabel steckt.", {}, "lesen", group=_RUNDG)
+async def _t_rund_status(a, ctx):
+    out = {"antwort": rund_status_text()}
+    try:
+        z = (await rund_suchen((ctx or {}).get("dev", "")))["ziele"]
+        out["am_usb"] = [{"computer": x["name"], "anschluss": d["port"], "jarvis": d.get("jarvis")} for x in z for d in x.get("displays") or []]
+    except RuntimeError as exc:
+        out["hinweis"] = str(exc)
+    return out
+
+
+@_tool("rund_einstellen", "Rundes Display einstellen: was = lautstaerke|helligkeit (0 bis 100, auch +10/-10), mikrofon|wachwort|nicht_stoeren (an|aus), drehung (0|90|180|270), name. "
+       "„Mach das runde Display leiser“, „Mikrofon am Display aus“. Aussehen (Uhr, Farben, Ring) geht mit spot_ansicht geraet=rund.",
+       {"was": ("text", True, ""), "wert": ("text", True, ""), **_RUND_DP}, "normal", group=_RUNDG)
+async def _t_rund_einstellen(a, ctx):
+    was, wert = str(a.get("was") or "").strip().lower().replace("ä", "ae").replace("ö", "oe").replace(" ", "_"), str(a.get("wert") or "").strip()
+    k = {"lautstaerke": "laut", "laut": "laut", "ton": "laut", "helligkeit": "hell", "hell": "hell", "mikrofon": "mikro_aus", "mikro": "mikro_aus", "wachwort": "wachwort",
+         "nicht_stoeren": "dnd", "dnd": "dnd", "drehung": "drehung", "drehen": "drehung", "name": "name"}.get(was)
+    if not k:
+        return {"fehler": "Das kenne ich nicht. Möglich: Lautstärke, Helligkeit, Mikrofon, Wachwort, Nicht stören, Drehung, Name."}
+    try:
+        g = _rund_geraet(str(a.get("display") or ""))
+        v: object = wert
+        if k in ("laut", "hell", "drehung"):
+            m = _re.search(r"([+-]?)\s*(\d{1,3})", wert)
+            if m:
+                v = g.z[k] + int(m.group(1) + m.group(2)) if m.group(1) else int(m.group(2))
+            else:
+                schritt = {"lauter": 15, "heller": 15, "leiser": -15, "dunkler": -15}.get(wert.lower())
+                v = None if schritt is None else g.z[k] + schritt
+            if v is None or (k == "drehung" and v not in (0, 90, 180, 270)):
+                return {"fehler": "Drehung geht mit 0, 90, 180 oder 270 Grad." if k == "drehung" else "Bitte eine Zahl von 0 bis 100."}
+        elif k != "name":
+            an = wert.lower() not in _SPOT_NEIN
+            v = not an if k == "mikro_aus" else an
+        r = await _rund_tun(g, "setzen", {k: v})
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+    z = g.z
+    return {"meldung": f"„{g.name}“: " + {"laut": f"Lautstärke {z['laut']} %", "hell": f"Helligkeit {z['hell']} %", "mikro_aus": "Mikrofon " + ("aus" if z["mikro_aus"] else "an"),
+                                          "wachwort": "Wachwort " + ("an" if z["wachwort"] else "aus"), "dnd": "Nicht stören " + ("an" if z["dnd"] else "aus"),
+                                          "drehung": f"um {z['drehung']} Grad gedreht", "name": "neuer Name gespeichert"}[k] + ("." if g.online() else ". Gilt, sobald es wieder verbunden ist.")}
+
+
+@_tool("rund_machen", "Etwas auf dem runden Display tun: aktion = sagen (text), zeigen (seite uhr|wetter|heute|zuhause|menue), finden (piepen), hoeren (Mikrofon öffnen), neustart, update (Firmware über WLAN). "
+       "„Sag auf dem runden Display: Essen ist fertig“, „Zeig das Wetter auf dem Display“, „Wo ist das Display?“, „Aktualisiere das runde Display“.",
+       {"aktion": ("text", True, "sagen|zeigen|finden|hoeren|neustart|update"), "text": ("text", False, ""), "seite": ("text", False, ""), **_RUND_DP}, "normal", group=_RUNDG)
+async def _t_rund_machen(a, ctx):
+    akt = str(a.get("aktion") or "").strip().lower().replace("ö", "oe")
+    if akt not in ("sagen", "zeigen", "finden", "hoeren", "neustart", "update"):
+        return {"fehler": "Möglich: sagen, zeigen, finden, hoeren, neustart, update."}
+    s = str(a.get("seite") or "").strip().lower().replace("ü", "ue")
+    s = {"schnellmenue": "menue", "termine": "heute", "kalender": "heute", "aufgaben": "heute", "smarthome": "zuhause", "licht": "zuhause"}.get(s, s)
+    try:
+        return await _rund_tun(_rund_geraet(str(a.get("display") or "")), akt, {"text": a.get("text"), "seite": s or "uhr"})
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("rund_fenster", "Fenster „Rundes Display“ öffnen (flashen, einrichten, Geräte) oder mit reiter=ansicht das Aussehen", {"reiter": ("text", False, "geraete|ansicht")}, "lesen", group=_RUNDG)
+async def _t_rund_fenster(a, ctx):
+    if str(a.get("reiter") or "").strip().lower() in ("ansicht", "aussehen"):
+        return {"meldung": "Ich öffne das Aussehen vom runden Display.", "_client": {"spot": {"open": True, "tab": "ansicht", "geraet": "rund"}}}
+    return {"meldung": "Ich öffne das Fenster Rundes Display.", "_client": {"rund": {"open": True}}}
 
 
 _CLIENT_KEYS = (*_CLIENT_KEYS, "spot")
@@ -80828,8 +81946,10 @@ TOOL_BEREICHE = [
      "Jarvis-Knoten (Raspberry Pi ohne Bildschirm): Zustand, USB, WLAN, Bluetooth, GPIO, Befehl, Strom"),
     ("r1", "Rabbit R1", ("r1_", "adb", "fastboot"), ("rabbit", "r1", "adb", "fastboot", "flash"),
      "Rabbit R1 zum Jarvis-Gerät umflashen, Status, Wiederherstellen; adb/fastboot"),
-    ("spot", "Echo Spot", ("spot_",), ("echo spot", "echo-spot", "alexa", "lineage", "umflash", "zifferblatt", "rabbit", "r1 "),
+    ("spot", "Echo Spot", ("spot_",), ("echo spot", "echo-spot", "alexa", "lineage", "umflash", "zifferblatt", "rabbit", "r1 ", "rundes display", "runden display", "runde display"),
      "Amazon Echo Spot zum Jarvis-Gerät umflashen (statt Alexa), Status, zurück zu Alexa"),
+    ("rund", "Rundes Display", ("rund_",), ("rundes display", "runden display", "runde display", "amoled", "esp-display", "esp display", "waveshare", "rundes esp"),
+     "Rundes AMOLED-Display (ESP32-S3) mit Jarvis flashen, einrichten, Aussehen, Lautstärke, etwas ansagen oder zeigen"),
     ("raum", "WLAN-Sensor (RuView)", ("raum_",), ("raum", "ruview", "wlan-sensor", "anwesen", "jemand", "zuhause", "sturz", "atmung", "puls", "vital", "bewegung"),
      "WLAN als Raumsensor: Anwesenheit, Personen, Bewegung, Sturz, Atmung/Puls, Server/Knoten einrichten"),
     ("deepfake", "Deepfake-Prüfer", ("deepfake_",), ("deepfake", "deep fake", "fake", "gefälscht", "gefaelscht", "manipuliert", "faktencheck"),

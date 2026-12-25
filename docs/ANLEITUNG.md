@@ -276,7 +276,7 @@ Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit 
 | Gedächtnis | Gedächtnis · Verlauf · Gehirn |
 | Mitschreiben & Übersetzen | Zuhören · Meeting · Live-Übersetzer (Karten-Seite) |
 | Server | AMP · Root-Server · Hacker-Terminal |
-| Geräte | Geräte (ESP) · Cluster · Knoten · Rabbit R1 · Echo Spot · WLAN-Sensor · Netz-Radar · Signale |
+| Geräte | Geräte (ESP) · Cluster · Knoten · Rabbit R1 · Echo Spot · Rundes Display · WLAN-Sensor · Netz-Radar · Signale |
 | Fernwartung | Fernsteuerung · Diagnose |
 | Sicherheit | Sicherheit · Deepfake-Prüfer |
 | Simulieren | Android · Windows · Linux · Standort simulieren · Simulationen |
@@ -2283,6 +2283,40 @@ Pop, Flex, Input, Studio, Link, Sub, Show 1./2. Gen., Show 5 (3. Gen.), Show 8 (
 - Tasten: Lauter, Leiser und Mute je kurz, lang und doppelt. Möglich sind Lauter, Leiser, Ton aus/an, Mit Jarvis sprechen, Uhr ↔ Jarvis, Chat zeigen, Termine, Wetter, Nichts oder ein eigener Befehl (z. B. „Mach das Licht im Wohnzimmer an“).
 - Per Sprache: „Zeig auf dem Echo Spot die Uhr analog“, „Termine auf dem Spot aus“, „Leiser lang am Spot soll das Licht ausmachen“.
 - Meldet der Spot die Mute-Taste als Ein/Aus-Taste, schaltet kurz immer den Bildschirm aus. Lang geht trotzdem.
+## Rundes Display als Jarvis-Gerät
+
+Waveshare **ESP32-S3-Touch-AMOLED-1.75** (rund, 466 × 466 Punkte, Mikrofon, Lautsprecher). Eigene Firmware in `rund-firmware/`,
+gebaut auf GitHub (Release `rund-display`). Der Server malt die Seiten, das Display zeigt sie: Uhr, Wetter, Heute, Zuhause und
+Schnellmenü. Entsperren ist nicht nötig, zurück zum Original geht immer.
+
+So geht es:
+
+1. Display mit einem USB-C-**Daten**kabel an den PC stecken (Jarvis muss dort offen sein). Ein Raspberry Pi mit Jarvis geht auch.
+2. In Jarvis **Werkzeuge → Geräte → Rundes Display** öffnen.
+3. Unter „WLAN, Server und Name“ nur etwas eintragen, wenn es anders sein soll als gemerkt. Das Display kann nur 2,4 GHz.
+4. **„Jarvis aufspielen“** drücken. Jarvis prüft erst, was da steckt, und fragt dann nach.
+5. Kabel stecken lassen, bis „Verbindung prüfen“ fertig ist. Danach reicht jedes USB-Netzteil.
+
+| Am Display | Was passiert |
+|---|---|
+| Tippen oder „Jarvis“ sagen | mit Jarvis sprechen |
+| Links/rechts wischen | nächste Seite |
+| Von oben wischen oder lange drücken | Schnellmenü (Lautstärke, Helligkeit, Mikrofon, Nicht stören) |
+
+| Sprache | Was passiert |
+|---|---|
+| „Flash das runde Display“ | prüfen, sichern, aufspielen, verbinden (Jarvis fragt vorher nach) |
+| „Mach das runde Display leiser“ | Lautstärke, genauso Helligkeit, Mikrofon, Nicht stören, Drehung |
+| „Zeig auf dem runden Display die Uhr analog“ | Aussehen ändern, auch Vorlagen |
+| „Sag auf dem runden Display: Essen ist fertig“ | Durchsage |
+| „Setz das runde Display aufs Original zurück“ | Software vom Hersteller oder die eigene Sicherung |
+
+- **Aussehen:** Knopf „Aussehen“ oder Designer → Rundes Display. Die Vorschau ist genau das Bild, das das Display bekommt.
+- **Neues WLAN oder neue Server-Adresse:** anstecken, eintragen, „WLAN und Server eintragen“. Das löscht nichts.
+- **Updates** kommen danach über WLAN (Knopf „Aktualisieren“).
+- **Display wird nicht gefunden:** BOOT gedrückt halten, kurz RESET drücken, BOOT loslassen, dann „Neu prüfen“.
+- **Sicherungen** liegen auf dem PC in `~/.openjarvis/rund/`.
+
 ## ESP-Geräte und ThinkKira
 
 Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Meshtastic und die eigene Firmware ThinkKira (M5, SX, GAT).

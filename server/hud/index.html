@@ -1919,7 +1919,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   /* Designer: Gerät wählen, Vorschau PC/Handy, Echo Spot / R1 (Modul DSZ) */
   .ds-head h2 small { font: 500 12px var(--sans); color: var(--muted); letter-spacing: 0; margin-left: 4px; }
   .ds-ziel { padding: 8px 10px 0; }
-  .ds-zw { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .ds-zw { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; } @media (max-width: 760px) { .ds-zw { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   .ds-zw button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 4px 6px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 12.5px; white-space: nowrap; min-width: 0; }
   .ds-zw button svg { width: 20px; height: 20px; }
   .ds-zw button span { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -11855,6 +11855,7 @@ function showAnswer(j) {
   if (j.knoten && typeof KNOT !== "undefined") KNOT.open(true);
   if (j.r1 && typeof R1 !== "undefined") R1.voice(j.r1);
   if (j.spot && typeof SPOT !== "undefined") SPOT.voice(j.spot);
+  if (j.rund && typeof RUND !== "undefined") RUND.voice(j.rund);
   if (j.audio && typeof AUD !== "undefined") AUD.voice(j.audio);
   if (j.diag && typeof DIAG !== "undefined") DIAG.voice(j.diag);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
@@ -15681,8 +15682,8 @@ applyLook(); applyBar(); DS.applyPanels();
    „PC und Handy eigenes Farbthema“ (getrennt) aus = Farbthema wie bisher für alle Geräte gleich (/j/hud/theme). */
 const DSZ = (() => {
   const Z = { ziel: "", st: null, ftab: "kacheln", dtab: "ansicht", fk: null, last: {}, pubT: 0, fT: 0, presets: null };
-  const NAME = { pc: "PC", handy: "Handy", spot: "Echo Spot", r1: "Rabbit R1" };
-  const ICON = { pc: "i-pc", handy: "i-phone", spot: "i-wave", r1: "i-core" };
+  const NAME = { pc: "PC", handy: "Handy", spot: "Echo Spot", r1: "Rabbit R1", rund: "Rundes Display" };
+  const ICON = { pc: "i-pc", handy: "i-phone", spot: "i-wave", r1: "i-core", rund: "i-clock" };
   const E = s => escapeHtml(String(s ?? ""));
   const hudArt = k => k === "pc" || k === "handy";
   const LOOK_KEYS = ["zoom", "alpha", "radius", "glow", "compact"];
@@ -15794,7 +15795,7 @@ const DSZ = (() => {
   /* ---- Kopf: Gerät wählen + PC/Handy getrennt ---- */
   function kopf() {
     const own = eigen();
-    $("#ds-ziel").innerHTML = `<div class="ds-zw" role="tablist" aria-label="Gerät">${["pc", "handy", "spot", "r1"].map(k => `<button role="tab" data-ziel="${k}" class="${Z.ziel === k ? "on" : ""}" aria-selected="${Z.ziel === k}">
+    $("#ds-ziel").innerHTML = `<div class="ds-zw" role="tablist" aria-label="Gerät">${["pc", "handy", "spot", "r1", "rund"].map(k => `<button role="tab" data-ziel="${k}" class="${Z.ziel === k ? "on" : ""}" aria-selected="${Z.ziel === k}">
         <svg class="i"><use href="#${ICON[k]}"/></svg><span>${NAME[k]}</span>${own === k ? "<small>dieses Gerät</small>" : ""}</button>`).join("")}</div>
       ${hudArt(Z.ziel) ? `<label class="ds-getrennt"><input type="checkbox" class="switch" id="ds-getrennt" ${getrennt() ? "checked" : ""}><span>PC und Handy mit eigenem Farbthema</span></label>
         <p class="hint ds-zh">${Z.ziel === own ? `Änderungen gelten für alle ${Z.ziel === "pc" ? "PCs" : "Handys"} mit Jarvis.` : `Du gestaltest ${Z.ziel === "pc" ? "die PC-App" : "die Handy-App"} von hier aus. Sie übernimmt es beim nächsten Abgleich (spätestens nach einer Minute).`}</p>` : ""}`;
@@ -15817,7 +15818,7 @@ const DSZ = (() => {
     if (typeof VISI !== "undefined") try { VISI.zu(); } catch {}
     const tabs = hudArt(Z.ziel) ? TABS_F(Z.ziel) : TABS_D, cur = hudArt(Z.ziel) ? Z.ftab : Z.dtab;
     $("#ds-tabs-z").innerHTML = tabs.map(([k, n]) => `<button data-ztab="${k}" class="${cur === k ? "on" : ""}">${n}</button>`).join("")
-      + (hudArt(Z.ziel) ? "" : `<button data-zeinr class="ds-tab-x" title="Umflashen, Einrichten, Android-Leisten">Einrichten…</button>`);
+      + (hudArt(Z.ziel) ? "" : `<button data-zeinr class="ds-tab-x" title="${Z.ziel === "rund" ? "Flashen, WLAN, Server-Adresse" : "Umflashen, Einrichten, Android-Leisten"}">Einrichten…</button>`);
     $("#ds-fremd").hidden = !hudArt(Z.ziel) && cur !== "gruppen"; $("#ds-dev").hidden = hudArt(Z.ziel) || cur === "gruppen";
     if (cur === "gruppen") { try { SPOT.unmount(); } catch {} pv(); HUB.designer($("#ds-fremd")); return; }   // Gruppen gelten für alle Geräte: überall dieselbe Ansicht
     if (hudArt(Z.ziel)) { try { SPOT.unmount(); } catch {} fremd(); pv(); }
@@ -15952,7 +15953,7 @@ const DSZ = (() => {
     Z.fk = null; kopf(); if (Z.ziel === eigen()) { try { syncLookUI(); } catch {} pv(); } else zeichnen(true);
   });
   $("#ds-tabs-z").addEventListener("click", e => {
-    if (e.target.closest("[data-zeinr]")) { const g = Z.ziel; DS.open(false); try { SPOT.open(true, g === "r1" ? "ansicht" : "umflashen", g); } catch {} return; }
+    if (e.target.closest("[data-zeinr]")) { const g = Z.ziel; DS.open(false); try { if (g === "rund") RUND.open(true); else SPOT.open(true, g === "r1" ? "ansicht" : "umflashen", g); } catch {} return; }
     const b = e.target.closest("[data-ztab]"); if (!b) return;
     if (hudArt(Z.ziel)) Z.ftab = b.dataset.ztab; else Z.dtab = b.dataset.ztab;
     zeichnen(true);
@@ -16155,6 +16156,7 @@ const ASSIST = {
     if (c.knoten && typeof KNOT !== "undefined") KNOT.open(true);
     if (c.r1 && typeof R1 !== "undefined") R1.voice(c.r1);
     if (c.spot && typeof SPOT !== "undefined") SPOT.voice(c.spot);
+    if (c.rund && typeof RUND !== "undefined") RUND.voice(c.rund);
     if (c.audio && typeof AUD !== "undefined") AUD.voice(c.audio);
     if (c.diag && typeof DIAG !== "undefined") DIAG.voice(c.diag);
     if (c.hud) HUDCMD.run(c.hud);
@@ -26196,34 +26198,224 @@ try { renderSheet(); } catch {}
 </script>
 <style>
   /* ================= Rabbit R1 ================= */
-  #r1-dlg .r1-card { padding: 10px 12px; margin: 8px 0; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: var(--radius, 12px); background: rgba(255,255,255,.03); min-width: 0; }
-  #r1-dlg .r1-card h4 { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  #r1-dlg .r1-card p { margin: 6px 0; overflow-wrap: anywhere; }
-  #r1-dlg .r1-risk { border-color: rgba(229, 192, 123, .55); }
-  #r1-dlg .r1-job.ok { border-color: rgba(80, 200, 120, .6); }
-  #r1-dlg .r1-job.bad { border-color: rgba(230, 90, 90, .6); }
-  #r1-dlg .r1-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
-  #r1-dlg .r1-bar i { display: block; height: 100%; background: var(--accent, #22d3ee); transition: width .4s; }
-  #r1-dlg .r1-pct { font-size: 12.5px; opacity: .8; margin-top: 4px; }
-  #r1-dlg .r1-do { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: rgba(229, 192, 123, .14); }
-  #r1-dlg .r1-do svg { flex: 0 0 auto; width: 20px; height: 20px; }
-  #r1-dlg .r1-do b { overflow-wrap: anywhere; }
-  #r1-dlg .r1-steps { margin: 6px 0; padding-left: 20px; font-size: 13px; }
-  #r1-dlg .r1-steps li { opacity: .55; margin: 2px 0; }
-  #r1-dlg .r1-steps li.done { opacity: .9; }
-  #r1-dlg .r1-steps li.done::marker { color: rgb(80, 200, 120); }
-  #r1-dlg .r1-steps li.now { opacity: 1; font-weight: 600; color: var(--accent, #22d3ee); }
-  #r1-dlg .r1-pre { margin: 6px 0; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
-  #r1-dlg .r1-h { margin: 14px 0 6px; font-size: 13.5px; opacity: .85; }
-  #r1-dlg .r1-chk { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 6px; }
-  #r1-dlg .r1-chk span { min-width: 0; }
-  #r1-dlg details { margin: 8px 0; }
-  #r1-dlg summary { cursor: pointer; }
-  #r1-dlg .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
-  #r1-dlg .wn-row input { flex: 1 1 140px; min-width: 0; }
-  #r1-dlg .r1-go { margin-top: 12px; }
-  #r1-dlg .r1-ul { margin: 4px 0; padding-left: 18px; }
-  #r1-dlg .r1-ul li { margin: 6px 0; overflow-wrap: anywhere; }
+  :is(#r1-dlg, #rund-dlg) .r1-card { padding: 10px 12px; margin: 8px 0; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: var(--radius, 12px); background: rgba(255,255,255,.03); min-width: 0; }
+  :is(#r1-dlg, #rund-dlg) .r1-card h4 { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  :is(#r1-dlg, #rund-dlg) .r1-card p { margin: 6px 0; overflow-wrap: anywhere; }
+  :is(#r1-dlg, #rund-dlg) .r1-risk { border-color: rgba(229, 192, 123, .55); }
+  :is(#r1-dlg, #rund-dlg) .r1-job.ok { border-color: rgba(80, 200, 120, .6); }
+  :is(#r1-dlg, #rund-dlg) .r1-job.bad { border-color: rgba(230, 90, 90, .6); }
+  :is(#r1-dlg, #rund-dlg) .r1-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
+  :is(#r1-dlg, #rund-dlg) .r1-bar i { display: block; height: 100%; background: var(--accent, #22d3ee); transition: width .4s; }
+  :is(#r1-dlg, #rund-dlg) .r1-pct { font-size: 12.5px; opacity: .8; margin-top: 4px; }
+  :is(#r1-dlg, #rund-dlg) .r1-do { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: rgba(229, 192, 123, .14); }
+  :is(#r1-dlg, #rund-dlg) .r1-do svg { flex: 0 0 auto; width: 20px; height: 20px; }
+  :is(#r1-dlg, #rund-dlg) .r1-do b { overflow-wrap: anywhere; }
+  :is(#r1-dlg, #rund-dlg) .r1-steps { margin: 6px 0; padding-left: 20px; font-size: 13px; }
+  :is(#r1-dlg, #rund-dlg) .r1-steps li { opacity: .55; margin: 2px 0; }
+  :is(#r1-dlg, #rund-dlg) .r1-steps li.done { opacity: .9; }
+  :is(#r1-dlg, #rund-dlg) .r1-steps li.done::marker { color: rgb(80, 200, 120); }
+  :is(#r1-dlg, #rund-dlg) .r1-steps li.now { opacity: 1; font-weight: 600; color: var(--accent, #22d3ee); }
+  :is(#r1-dlg, #rund-dlg) .r1-pre { margin: 6px 0; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+  :is(#r1-dlg, #rund-dlg) .r1-h { margin: 14px 0 6px; font-size: 13.5px; opacity: .85; }
+  :is(#r1-dlg, #rund-dlg) .r1-chk { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 6px; }
+  :is(#r1-dlg, #rund-dlg) .r1-chk span { min-width: 0; }
+  :is(#r1-dlg, #rund-dlg) details { margin: 8px 0; }
+  :is(#r1-dlg, #rund-dlg) summary { cursor: pointer; }
+  :is(#r1-dlg, #rund-dlg) .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+  :is(#r1-dlg, #rund-dlg) .wn-row input { flex: 1 1 140px; min-width: 0; }
+  :is(#r1-dlg, #rund-dlg) .r1-go { margin-top: 12px; }
+  :is(#r1-dlg, #rund-dlg) .r1-ul { margin: 4px 0; padding-left: 18px; }
+  :is(#r1-dlg, #rund-dlg) .r1-ul li { margin: 6px 0; overflow-wrap: anywhere; }
+</style>
+<script>
+/* ================= Rundes Display: ESP32-S3 mit rundem AMOLED-Bildschirm (Waveshare, 1,75 Zoll) als Jarvis-Gerät =================
+   Sven (25.12.): vom PC aus flashen und die Oberfläche einstellen wie bei allen anderen Geräten. Aufbau wie Cluster (GK), Aussehen im
+   gemeinsamen Fenster SPOT (geraet "rund") und im Designer. Server: /j/rund, Firmware: rund-firmware/. */
+const RUND = (() => {
+  const S = { d: null, z: null, busy: false, sich: true, poll: 0, netze: [], prueft: "" };
+  const E = s => escapeHtml(String(s ?? ""));
+  const post = async b => { try { return await jantwort(await jpost("/j/rund", b)); } catch (e) { return { fehler: e.message }; } };
+  const melde = r => { toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return !r.fehler; };
+  const running = () => S.d && S.d.job && !S.d.job.fertig;
+  const offen = () => { const d = $("#rund-dlg"); return !!d && !d.hidden; };
+  const ein = id => ((S.d && S.d.geraete) || []).find(g => g.id === id) || {};
+
+  function ensure() {
+    if ($("#rund-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "rund-bg"; bg.hidden = true; bg.dataset.act = "rund-close";
+    const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "rund-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Rundes Display");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-clock"/></svg>Rundes Display</h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="rund-reload" aria-label="Neu prüfen" title="Neu prüfen"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="rund-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body" id="rund-body"></div>`;
+    document.body.append(bg, d);
+  }
+  async function load(search = true, auto = false) {
+    try { S.d = await jantwort(await fetch("/j/rund", { cache: "no-store" })); } catch { S.d = { ...(S.d || {}), fehler: "Server nicht erreichbar." }; }
+    render(auto);
+    if (search) { S.busy = true; render(true); S.z = await post({ aktion: "suchen" }); S.busy = false; render(true); }
+  }
+  function jobCard(j) {
+    const SCH = (S.d && S.d.schritte) || [], cur = SCH.indexOf(j.schritt), steps = SCH.filter(s => s !== "Sicherung" || j.sicherung !== false || j.schritt === s);
+    return `<div class="r1-card r1-job ${j.fertig ? (j.ok ? "ok" : "bad") : ""}" id="rund-job"><h4>${E(j.titel || "Auftrag")}${j.ziel_name ? ` <small>über ${E(j.ziel_name)}</small>` : ""}</h4>
+      <div class="r1-bar"><i style="width:${+j.prozent || 0}%"></i></div><div class="r1-pct">${+j.prozent || 0} % · ${E(j.fertig ? (j.ok ? "fertig" : "abgebrochen") : (j.schritt || "…"))}</div>
+      ${j.hinweis && !j.fertig ? `<div class="r1-do"><svg class="i"><use href="#i-warn"/></svg><b>${E(j.hinweis)}</b></div>` : ""}
+      ${j.fertig ? `<p class="${j.ok ? "ok" : "bad"}">${E(j.meldung || "")}</p>` : j.art === "rund_flash" ? `<ol class="r1-steps">${steps.map(s => { const i = SCH.indexOf(s);
+        return `<li class="${i < cur ? "done" : i === cur ? "now" : ""}">${E(s)}</li>`; }).join("")}</ol>` : ""}
+      ${j.fertig ? "" : j.abbrechbar === false ? '<p class="hint">Bitte das Kabel stecken lassen: Das Display wird gerade beschrieben.</p>' : '<button type="button" class="small-btn" data-act="rund-cancel">Abbrechen</button>'}
+      ${j.log ? `<details class="r1-log"><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
+  }
+  const seit = t => { const s = Date.now() / 1000 - t; return !t ? "noch nie" : s < 90 ? "gerade eben" : s < 5400 ? `vor ${Math.round(s / 60)} Min.` : s < 129600 ? `vor ${Math.round(s / 3600)} Std.` : "am " + new Date(t * 1000).toLocaleDateString("de-DE"); };
+  const regler = (g, k, n, v) => `<label class="rund-rg"><span>${n}</span><input type="range" min="${k === "hell" ? 5 : 0}" max="100" value="${+v}" id="rund-${k}-${E(g.id)}" data-act="rund-set" data-k="${k}" data-id="${E(g.id)}" aria-label="${n}"><output>${+v} %</output></label>`;
+  /* ---------- je Display eine Karte: Bild, Zustand, Regler, Schalter, Knöpfe ---------- */
+  function karte(g) {
+    const z = g.zustand || {}, i = { id: g.id }, neu = g.update && g.update !== g.version;
+    const sw = (k, text, an) => GK.sw(an, text, `data-act="rund-set" data-k="${k}" data-id="${E(g.id)}"`);
+    return GK.card({ n: E(g.name), weg: !g.online, warn: !!neu, z: g.aktualisiert && !g.online ? ["aktualisiert sich", "akt"] : g.online ? ["verbunden", "gut"] : ["nicht verbunden", "aus"],
+      body: `<div class="rund-kopf"><img class="rund-bild" alt="Bild auf dem Display" src="/j/rund/vorschau.png?id=${encodeURIComponent(g.id)}&t=${Math.floor(Date.now() / 60000)}">
+          <div>${GK.mut(g.online ? `${E(g.ip || "")}${g.version ? ` · Firmware ${E(g.version)}` : ""}` : `zuletzt ${E(seit(g.gesehen))}`)}${neu ? `<div class="gk-mut rund-neu">Neue Firmware ${E(g.update)}</div>` : ""}
+          ${g.online && g.rssi != null ? GK.bar("WLAN", GK.sig(g.rssi), GK.sig(g.rssi) + " %") : ""}${g.online && (g.codec === false || g.mikro === false) ? '<div class="gk-fe">Ton oder Mikrofon meldet sich nicht. „Neu starten“ hilft oft.</div>' : ""}</div></div>
+        ${regler(g, "laut", "Lautstärke", z.laut)}${regler(g, "hell", "Helligkeit", z.hell)}
+        <div class="gk-row">${sw("mikro", "Mikrofon", !z.mikro_aus)}${sw("wachwort", "Hört auf „Jarvis“", z.wachwort)}${sw("dnd", "Nicht stören", z.dnd)}</div>
+        <details><summary>Name, Drehung, etwas sagen</summary>
+          <div class="wn-row"><input type="text" id="rund-name-${E(g.id)}" value="${E(g.name)}" maxlength="30" autocomplete="off" aria-label="Name">${GK.btn("Umbenennen", "rund-name", i)}</div>
+          <div class="wn-row"><span>Drehung</span><select data-act="rund-set" data-k="drehung" data-id="${E(g.id)}" aria-label="Drehung">${[0, 90, 180, 270].map(w => `<option value="${w}" ${+z.drehung === w ? "selected" : ""}>${w}°</option>`).join("")}</select></div>
+          <div class="wn-row"><input type="text" id="rund-text-${E(g.id)}" placeholder="z. B. Essen ist fertig" maxlength="900" autocomplete="off" aria-label="Was soll das Display sagen?">${GK.btn("Sagen", "rund-sagen", i, "", g.online ? "" : "disabled")}</div></details>`,
+      btns: (neu ? GK.btn("Aktualisieren", "rund-tun", { ...i, t: "update" }, "go", g.online ? "" : "disabled") : "") + GK.btn("Aussehen", "rund-ansicht", {}, neu ? "" : "go")
+        + GK.btn("Finden", "rund-tun", { ...i, t: "finden" }, "", g.online ? "" : "disabled") + GK.btn("Neu starten", "rund-tun", { ...i, t: "neustart" }, "", g.online ? "" : "disabled") + GK.btn("Entfernen", "rund-weg", i) });
+  }
+  /* ---------- je USB-Anschluss eine Karte (ein Computer ohne Display bekommt auch eine) ---------- */
+  function usbKarten(z) {
+    const wo = z.knoten ? "Raspberry Pi" : z.os === "windows" ? "Windows-PC" : "PC";
+    if (z.fehler) return [GK.card({ n: E(z.name), weg: true, z: ["geht hier nicht", "warn"], body: `<div class="gk-fe">${E(z.fehler)}</div>` })];
+    if (!(z.displays || []).length) return [GK.card({ n: E(z.name), z: ["bereit", "akt"], body: GK.mut(`${wo} · kein Display am USB-Kabel`) })];
+    return z.displays.map(d => { const i = { z: z.id, p: d.port, m: d.mac }, pr = S.prueft === z.id + d.port;
+      return GK.card({ n: d.jarvis ? E(d.name || "Rundes Display") : "ESP32-S3 am USB", z: d.jarvis ? ["mit Jarvis", "gut"] : ["steckt hier", "akt"],
+        body: GK.mut(`${E(z.name)} · ${E(d.port)} · ${E(d.mac || "")}`) + (d.jarvis ? GK.mut(`Firmware ${E(d.version || "?")} · WLAN „${E(d.ssid || "–")}“ ${d.ip ? "verbunden, " + E(d.ip) : "nicht verbunden"}${d.url ? " · Server " + E(d.url) : ""}`) : GK.mut("Vor dem Flashen prüft Jarvis, ob es wirklich das runde Display ist.")),
+        btns: GK.btn(pr ? "Prüfe …" : d.jarvis ? "Neu flashen" : "Jarvis aufspielen", "rund-flash", i, d.jarvis ? "" : "go", S.prueft ? "disabled" : "")
+          + (d.jarvis ? GK.btn("WLAN und Server eintragen", "rund-ein", i, "go", S.prueft ? "disabled" : "") + GK.btn("WLANs suchen", "rund-wlan", i) + GK.btn("Piepen", "rund-piep", i) : "")
+          + GK.btn("Zum Original", "rund-orig", i, "", S.prueft ? "disabled" : "") }); });
+  }
+  function render(auto) {
+    const B = $("#rund-body"); if (!B) return;
+    const d = S.d || {}, j = d.job, lauf = running(), gs = d.geraete || [], zl = (S.z && S.z.ziele) || [], usb = zl.flatMap(z => z.displays || []);
+    const bs = zl.flatMap(z => (z.sicherungen || []).map(b => ({ ...b, z: z.id, zn: z.name }))), on = gs.filter(g => g.online).length, neu = gs.filter(g => g.update && g.update !== g.version).length;
+    const srv = d.server || (zl.find(z => z.server) || {}).server || "";
+    let h = GK.sec("RUNDES DISPLAY", GK.tiles([["Displays", gs.length ? `${on}/${gs.length}` : "0", gs.length ? "verbunden" : "noch keins eingerichtet", on ? "gut" : ""],
+        ["Am USB-Kabel", S.busy && !zl.length ? "…" : usb.length ? "ja" : "nein", S.busy ? "frage PC und Pi" : usb.length ? E(usb[0].port) : "nur zum Flashen nötig", usb.length ? "gut" : ""],
+        ["Firmware", d.firmware ? E(d.firmware) : "–", !d.firmware ? "gerade nicht abrufbar" : neu ? `${neu} zu aktualisieren` : gs.length ? "alles aktuell" : "bereit", neu ? "warn kl" : "kl"],
+        ["WLAN", d.wlan_gemerkt ? "gemerkt" : "vom PC", d.wlan_gemerkt ? E(d.wlan_gemerkt) : "oder unten eintragen", "kl"],
+        j ? ["Auftrag", lauf ? `${+j.prozent || 0} %` : j.ok ? "fertig" : "Fehler", E(j.titel || ""), lauf ? "" : j.ok ? "gut" : "warn"] : null])
+      + `<div class="gk-row">${GK.btn("⟳ Neu prüfen", "rund-reload", {}, "", S.busy ? "disabled" : "")}${GK.btn("Aussehen einstellen", "rund-ansicht")}</div>`
+      + (d.fehler ? `<div class="gk-fe gk-msg">${E(d.fehler)}</div>` : ""));
+    if (j) h += jobCard(j);
+    if (gs.length) h += GK.sec("GERÄTE", GK.grid(gs.map(karte)));
+    if (!lauf) {
+      h += GK.sec("AM USB-KABEL", (S.z && S.z.fehler ? `<div class="gk-fe">${E(S.z.fehler)}</div>` : GK.grid(zl.flatMap(usbKarten), S.busy ? "Frage PC und Raspberry Pi …" : "Kein PC und kein Raspberry Pi mit Jarvis an. Jarvis am PC öffnen, dann „Neu prüfen“."))
+        + `<label class="r1-chk"><input type="checkbox" id="rund-sich" ${S.sich ? "checked" : ""} data-act="rund-sich"> <span><b>Vorher sichern</b> (empfohlen, 16 MB, wenige Minuten). Damit kommst du genau auf den jetzigen Stand zurück.</span></label>`);
+      h += GK.sec("WLAN, SERVER UND NAME", `<div class="wn-row"><input type="text" id="rund-ssid" list="rund-netze" placeholder="${d.wlan_gemerkt ? "WLAN: " + E(d.wlan_gemerkt) + " (gemerkt)" : "WLAN-Name"}" maxlength="32" autocomplete="off" aria-label="WLAN-Name">
+          <input type="password" id="rund-pw" placeholder="WLAN-Passwort" maxlength="63" autocomplete="new-password" aria-label="WLAN-Passwort"></div>
+        <datalist id="rund-netze">${S.netze.map(n => `<option value="${E(n)}">`).join("")}</datalist>
+        <div class="wn-row"><input type="text" id="rund-url" placeholder="${srv ? "Server: " + E(srv) : "Server, z. B. https://192.168.1.10:8443"}" autocomplete="off" aria-label="Server-Adresse mit Port">
+          <input type="text" id="rund-neu" placeholder="Name, z. B. Schreibtisch" maxlength="30" autocomplete="off" aria-label="Name des Displays"></div>`
+        + GK.mut("Leer lassen heißt: Jarvis nimmt das gemerkte WLAN und die bekannte Adresse. Das Display kann nur 2,4 GHz. Ändern geht jederzeit: Display anstecken, hier eintragen, „WLAN und Server eintragen“ drücken."));
+      if (bs.length) h += GK.sec("SICHERUNGEN", GK.grid(bs.map(b => GK.card({ n: E(b.datum || b.name), z: ["gesichert", "gut"], body: GK.mut(`${E(b.mb)} MB · auf ${E(b.zn)}`), btns: GK.btn("Zurückspielen", "rund-restore", { z: b.z, n: b.name }) }))));
+    }
+    h += GK.info(["<b>Bedienen:</b> tippen = mit Jarvis sprechen, wischen = nächste Seite (Uhr, Wetter, Heute, Zuhause), von oben wischen = Schnellmenü. Alles änderbar unter „Aussehen“.",
+        d.risiko ? `<b>Vor dem Flashen:</b> ${E(d.risiko)}` : "", "Ein USB-C-<b>Daten</b>kabel nehmen (manche Kabel laden nur).", d.rettung ? `<b>Display wird nicht gefunden?</b> ${E(d.rettung)}` : ""].filter(Boolean),
+      "Per Sprache: „Flash das runde Display“, „Mach das runde Display leiser“, „Zeig auf dem runden Display die Uhr analog“, „Sag auf dem runden Display: Essen ist fertig“.");
+    GK.setz(B, h, auto);
+  }
+  const wert = id => ($("#" + id)?.value || "").trim();
+  async function start(b, art) {
+    const ziel = b.dataset.z, port = b.dataset.p;
+    if (!/^(https:\/\/)?[A-Za-z0-9.\-[\]:]*\/?$/.test(wert("rund-url"))) return toast("Die Server-Adresse muss so aussehen: https://192.168.1.10:8443", "err");
+    /* vor dem Löschen erst wissen, was da steckt: Chip fragen (schreibt nichts) und zeigen */
+    const felder = { ssid: wert("rund-ssid"), passwort: $("#rund-pw")?.value || "", server: wert("rund-url"), name: wert("rund-neu") };
+    let c = {};
+    if (art !== "einrichten") {
+      S.prueft = ziel + port; render(true); c = await post({ aktion: "pruefen", ziel, port }); S.prueft = ""; render(true);
+      if (c.fehler || !c.passt) return toast(c.fehler || c.grund || "Das ist nicht das runde Display.", "err");
+      const was = `Gefunden an ${port}: ${c.chip || "ESP32-S3"}, ${c.flash || "?"} Speicher, Kennung ${c.mac || "?"}.`;
+      const ok = art === "flash" ? await jConfirm(`${was}\n\n${(S.d && S.d.risiko) || ""}\n\n${c.jarvis ? "Darauf läuft schon Jarvis, eine Sicherung ist nicht nötig." : S.sich ? "Vorher wird der jetzige Inhalt gesichert." : "OHNE Sicherung. Zurück geht dann nur zur Software vom Hersteller."}\n\nJetzt flashen?`, { title: "Jarvis aufspielen", ok: "Flashen", danger: true })
+        : await jConfirm(`${was}\n\n${b.dataset.n ? "Diese Sicherung zurückspielen?" : "Die Original-Software vom Hersteller aufspielen?"} Jarvis auf dem Display wird dabei gelöscht.`, { title: "Rundes Display zurücksetzen", ok: "Zurücksetzen", danger: true });
+      if (!ok) return;
+    }
+    const r = await post({ aktion: art, ziel, port, mac: c.mac || b.dataset.m || "", ja: art !== "einrichten", sicherung: S.sich, sicherung_name: b.dataset.n || "", ...(art === "zurueck" ? {} : felder) });
+    if (!melde(r)) return;
+    await load(false); tick();
+  }
+  function tick() {
+    clearTimeout(S.poll); if (!offen() || !running()) return;
+    S.poll = setTimeout(async () => { await load(false, true); if (running()) tick(); else if (offen()) load(true, true); }, 4000);
+  }
+  async function act(a, b) {
+    const id = b.dataset.id;
+    if (a === "rund-close") return open(false);
+    if (a === "rund-reload") return load(true);
+    if (a === "rund-sich") { S.sich = b.checked; return; }
+    if (a === "rund-ansicht") { open(false); try { SPOT.open(true, "ansicht", "rund"); } catch {} return; }
+    if (a === "rund-set") {
+      const k = b.dataset.k, v = b.type === "checkbox" ? b.checked : +b.value, feld = k === "mikro" ? { mikro_aus: !v } : { [k]: v };
+      const g = ein(id); if (g.zustand) Object.assign(g.zustand, feld);
+      if (b.type === "range") b.blur();   // sonst hält der Regler das Auffrischen an
+      const r = await post({ aktion: "setzen", id, ...feld }); if (r.fehler || !g.online) melde(r); if (r.fehler) load(false); return;
+    }
+    if (a === "rund-name") { if (melde(await post({ aktion: "setzen", id, name: wert("rund-name-" + id) }))) { document.activeElement?.blur(); load(false); } return; }
+    if (a === "rund-sagen") { const t = wert("rund-text-" + id); if (!t) return toast("Bitte erst einen Text eintragen.", "warn"); if (melde(await post({ aktion: "sagen", id, text: t }))) $("#rund-text-" + id).value = ""; return; }
+    if (a === "rund-tun") { melde(await post({ aktion: b.dataset.t, id })); return load(false, true); }
+    if (a === "rund-weg") {
+      if (!(await jConfirm(`„${ein(id).name || "Display"}“ aus Jarvis entfernen? Es kommt dann nicht mehr an Jarvis heran. Neu verbinden geht per USB-Kabel.`, { title: "Rundes Display", ok: "Entfernen", danger: true }))) return;
+      melde(await post({ aktion: "entfernen", id })); return load(false);
+    }
+    if (a === "rund-flash") return start(b, "flash");
+    if (a === "rund-ein") return start(b, "einrichten");
+    if (a === "rund-orig") return start(b, "zurueck");
+    if (a === "rund-restore") {
+      const ds = ((((S.z || {}).ziele || []).find(z => z.id === b.dataset.z) || {}).displays) || [];
+      if (ds.length !== 1) return toast(ds.length ? "Es stecken mehrere Geräte an diesem Computer. Bitte nur das runde Display anstecken und neu prüfen." : "Bitte das Display an diesen Computer anstecken und neu prüfen.", "warn");
+      return start({ dataset: { z: b.dataset.z, n: b.dataset.n, p: ds[0].port, m: ds[0].mac } }, "zurueck");
+    }
+    if (a === "rund-piep") return melde(await post({ aktion: "usb_finden", ziel: b.dataset.z, port: b.dataset.p }));
+    if (a === "rund-wlan") {
+      const r = await post({ aktion: "wlan_suche", ziel: b.dataset.z, port: b.dataset.p }); if (r.fehler) return melde(r);
+      S.netze = [...new Set((r.netze || []).map(n => typeof n === "string" ? n : n.ssid || n.name).filter(Boolean))]; render(true);
+      toast(S.netze.length ? `${S.netze.length} WLANs gefunden, unten bei „WLAN-Name“ auswählen` : "Kein WLAN mit 2,4 GHz gefunden", S.netze.length ? "ok" : "warn"); $("#rund-ssid")?.focus(); return;
+    }
+    if (a === "rund-cancel") { melde(await post({ aktion: "abbrechen" })); return load(false); }
+  }
+  setInterval(async () => { if (!offen() || document.hidden || S.busy || S.prueft || running() || S.frisch) return; S.frisch = true; try { await load(false, true); if (running()) tick(); } finally { S.frisch = false; } }, 5000);
+  async function open(on) {
+    ensure(); $("#rund-dlg").hidden = $("#rund-bg").hidden = !on;
+    if (!on) { clearTimeout(S.poll); return; }
+    openDrawer(false);
+    $("#rund-body").innerHTML = '<span class="hint">Lade…</span>';
+    await load(true); tick();
+  }
+  const spaet = b => b.tagName === "SELECT" || (b.tagName === "INPUT" && b.type !== "checkbox");
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='rund-']");
+    if (b && b.closest("#rund-dlg, #rund-bg")) { if (spaet(b)) return; if (b.tagName !== "INPUT") e.preventDefault(); GK.mit(b, () => act(b.dataset.act, b)); return; }
+    if (e.target.closest('[data-mact="rund"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("change", e => { const b = e.target.closest && e.target.closest("#rund-dlg [data-act^='rund-']"); if (b && spaet(b)) act(b.dataset.act, b); });
+  document.addEventListener("input", e => { const b = e.target; if (b && b.type === "range" && b.closest && b.closest("#rund-dlg")) { const o = b.parentElement.querySelector("output"); if (o) o.textContent = b.value + " %"; } });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && offen()) open(false); });
+  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (!offen() || !S.d) return;
+      if (ev.type === "rund") load(false, true);
+      else if (ev.type === "rund-job" && ev.data) { S.d.job = { ...(S.d.job || {}), ...ev.data }; const c = $("#rund-job"); if (c && !ev.data.fertig) c.outerHTML = jobCard(S.d.job); else { load(!!ev.data.fertig, true); tick(); } } }; }
+  return { open, voice: c => open(!!(c && c.open !== false)) };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "rund", n: "Rundes Display", i: "i-clock", g: "tools", m: "rund" });
+try { renderSheet(); } catch {}
+</script>
+<style>
+  #rund-dlg .rund-kopf { display: flex; gap: 12px; align-items: center; margin: 8px 0; } #rund-dlg .rund-kopf > div { flex: 1 1 0; min-width: 0; }
+  #rund-dlg .rund-bild { width: 96px; height: 96px; border-radius: 50%; background: #000; flex: none; box-shadow: 0 0 0 3px #111, 0 0 0 4px rgba(255,255,255,.15); }
+  #rund-dlg .rund-neu { color: #fbbf24; }
+  #rund-dlg .rund-rg { display: grid; grid-template-columns: 78px 1fr 46px; gap: 8px; align-items: center; margin: 4px 0; font-size: 13px; }
+  #rund-dlg .rund-rg input { width: 100%; min-width: 0; } #rund-dlg .rund-rg output { text-align: right; font-variant-numeric: tabular-nums; }
+  #rund-dlg .wn-row > span { flex: 0 0 auto; }
 </style>
 <script>
 /* ================= Amazon Echo Spot (1. Gen.) zum Jarvis-Gerät machen (USB am PC oder Jarvis-Knoten) ================= */
@@ -26233,7 +26425,9 @@ const SPOT = (() => {
   const R = () => (S.mount && S.mount.isConnected ? S.mount : null) || $("#spot-dlg") || document.createElement("div");
   const E = s => escapeHtml(String(s ?? ""));
   const post = async b => { try { return await jantwort(await jpost("/j/spot", b)); } catch (e) { return { fehler: e.message }; } };
-  const GN = () => S.geraet === "r1" ? "Rabbit R1" : "Echo Spot";   // gleiche Ansicht-/Tasten-Einstellungen für Spot und R1
+  const GERAETE = { spot: "Echo Spot", r1: "Rabbit R1", rund: "Rundes Display" }, geraetVon = g => GERAETE[g] ? g : "spot";
+  const GN = () => GERAETE[S.geraet];   // gleiche Ansicht-Einstellungen für Spot, R1 und rundes Display (dort ohne Tasten, der Server nennt die passenden Felder)
+  const rund = () => S.geraet === "rund", DER = () => rund() ? "Das runde Display" : "Der " + GN();
   const ZU = { keins: "Echo nicht erkannt (normal, bis du ihn in den Fastboot-Modus bringst)", fastboot: "Echo im Fastboot-Modus", twrp: "Echo entsperrt (TWRP)",
     adb: "Echo läuft (Fire OS oder LineageOS)", adb_gesperrt: "Echo läuft, USB-Debugging am Gerät bestätigen" };
   const SCHRITTE = ["Werkzeuge vorbereiten", "LineageOS laden und prüfen", "Entsperren (amonet-rook)", "Komplette Sicherung", "In TWRP starten",
@@ -26308,7 +26502,7 @@ const SPOT = (() => {
       <details class="r1-wl"><summary>Diese Echos gehen (noch) nicht</summary><p class="hint">${E((d.nein || []).join(" · "))}</p></details>`;
   }
   const TABS = [["zustand", "Übersicht"], ["umflashen", "Umflashen"], ["ansicht", "Ansicht"], ["tasten", "Tasten"], ["techo5", "Android oder TECHO5"]];
-  const tabsFor = () => S.geraet === "r1" ? TABS.filter(t => t[0] !== "umflashen" && t[0] !== "techo5") : TABS;
+  const tabsFor = () => rund() ? TABS.filter(t => t[0] === "ansicht") : S.geraet === "r1" ? TABS.filter(t => t[0] !== "umflashen" && t[0] !== "techo5") : TABS;
   /** Reiter TECHO5 (Sven 23.12.: „Echo ohne Android stabiler“, Schnellmenü und Fenster auch dort): Umbau vom PC + Jarvis-Add-on. */
   function techo5Html() {
     const t = S.t5 || {}, gs = t.geraete || [], j = (S.d || {}).job;
@@ -26398,13 +26592,13 @@ const SPOT = (() => {
     S.frisch = true; try { await uebLaden(true); } finally { S.frisch = false; }
   }, 5000);
   function render(auto) {
-    if (S.mount && S.mount.isConnected) { S.mount.classList.toggle("geraet-r1", S.geraet === "r1"); S.mount.innerHTML = designHtml(); prevVisi(); prevRing(); filtern(); return; }
+    if (S.mount && S.mount.isConnected) { S.mount.classList.toggle("geraet-r1", S.geraet === "r1"); S.mount.classList.toggle("geraet-rund", rund()); S.mount.innerHTML = designHtml(); prevVisi(); prevRing(); filtern(); return; }
     const B = $("#spot-body"); if (!B) return;
     const h2 = $("#spot-dlg .drawer-head h2"); if (h2) h2.lastChild.textContent = GN();
-    $("#spot-dlg").classList.toggle("geraet-r1", S.geraet === "r1");
+    $("#spot-dlg").classList.toggle("geraet-r1", S.geraet === "r1"); $("#spot-dlg").classList.toggle("geraet-rund", rund());
     /* Übersicht ohne Reiter, jede andere Seite mit Zurück-Knopf (beim R1 zurück ins Fenster Rabbit R1) */
-    const r1 = S.geraet === "r1", zur = r1 ? '<button type="button" class="small-btn gk-zur" data-act="spot-r1">‹ Rabbit R1</button>' : '<button type="button" class="small-btn gk-zur" data-act="spot-tab" data-t="zustand">‹ Alle Echos</button>';
-    const tabs = !r1 && S.tab === "zustand" ? "" : GK.nav(zur, tabsFor().filter(t => r1 || t[0] !== "zustand").map(([k, n]) => `<button type="button" class="small-btn ${S.tab === k ? "on" : ""}" data-act="spot-tab" data-t="${k}">${r1 && k === "zustand" ? "Zustand" : n}</button>`).join(""));
+    const r1 = S.geraet === "r1", zur = rund() ? '<button type="button" class="small-btn gk-zur" data-act="spot-rund">‹ Rundes Display</button>' : r1 ? '<button type="button" class="small-btn gk-zur" data-act="spot-r1">‹ Rabbit R1</button>' : '<button type="button" class="small-btn gk-zur" data-act="spot-tab" data-t="zustand">‹ Alle Echos</button>';
+    const tabs = !r1 && S.tab === "zustand" ? "" : GK.nav(zur, rund() ? "" : tabsFor().filter(t => r1 || t[0] !== "zustand").map(([k, n]) => `<button type="button" class="small-btn ${S.tab === k ? "on" : ""}" data-act="spot-tab" data-t="${k}">${r1 && k === "zustand" ? "Zustand" : n}</button>`).join(""));
     if (S.tab === "ansicht") { B.innerHTML = tabs + ansichtHtml(); prevVisi(); prevRing(); return; }
     if (S.tab === "tasten") { B.innerHTML = tabs + tastenHtml(); return; }
     if (S.tab === "zustand") { GK.setz(B, tabs + zustandHtml(), auto); return; }
@@ -26483,7 +26677,7 @@ const SPOT = (() => {
     schrift_dicke: "Schriftstärke", trennlinien: "Linien zwischen Teilen", tageszeit_farbe: "Farbe wechselt mit Tageszeit", wischen: "Wischen = Seite wechseln",
     doppeltippen: "Doppelt tippen", lange_druecken: "Lange drücken", karussell_effekt: "Seitenwechsel-Effekt",
   };
-  const O = { zifferblatt: "Uhr-Ansicht", jarvis: "Jarvis (Kreis + Chat)", sprechen: "Mit Jarvis sprechen", seite: "Nächste Seite", nichts: "Nichts",
+  const O = { zifferblatt: "Uhr-Ansicht", jarvis: "Jarvis (Kreis + Chat)", sprechen: "Mit Jarvis sprechen", seite: "Nächste Seite", menue: "Schnellmenü", nichts: "Nichts",
     schwarz: "Schwarz", verlauf: "Verlauf", farbe: "Eigene Farbe", sterne: "Sterne", aurora: "Polarlicht", ringe: "Ringe", raster: "Raster", sonnenuntergang: "Sonnenuntergang", ozean: "Ozean", neon: "Neon", standard: "Standard", schmal: "Schmal",
     rund: "Rund", mono: "Mono", serif: "Serif", aus: "Aus", sekunden: "Sekunden-Lauf", minuten: "Minuten-Lauf", stunden: "Stunden-Lauf", leuchten: "Leuchtend",
     digital: "Digital", analog: "Analog (Zeiger)", wort: "In Worten", duenn: "Dünn", normal: "Normal", fett: "Fett", segment: "Segment (Wecker)", umriss: "Umriss",
@@ -26549,21 +26743,30 @@ const SPOT = (() => {
       <button class="icon-btn" data-act="spot-runter" data-i="${i}" ${i < v.length - 1 ? "" : "disabled"} aria-label="Nach unten">▼</button></li>`).join("")}</ol>`;
     return "";
   }
+  /* Rundes Display: Der Server malt die Seiten selbst, die Vorschau ist genau dieses Bild (kommt nach jedem Speichern neu) */
+  const SEITEN = ["uhr", "wetter", "heute", "zuhause", "menue"];
+  const prevUrl = () => `/j/rund/vorschau.png?seite=${SEITEN[(S.prevPage || 0) % SEITEN.length]}&nacht=${S.prevNacht ? 1 : 0}&t=${Date.now()}`;
+  const prevHtml = (a, t) => rund() ? `<img alt="Vorschau rundes Display" src="${prevUrl()}">` : SPOTFACE.html(a, S.face || {}, t, true, S.prevPage || 0, S.geraet === "r1");
+  function prevBild() {
+    clearTimeout(S.pbT);
+    S.pbT = setTimeout(() => { const n = new Image(); n.onload = () => { const i = rund() && R().querySelector(".spot-prev img"); if (i) i.src = n.src; }; n.src = prevUrl(); }, 150);   // erst laden, dann tauschen: kein Flackern
+  }
+  const gruppen = sch => GRUPPEN.filter(([, ks]) => ks.some(k => sch[k]));   // nur Gruppen, die dieses Gerät kennt
   function ansichtHtml() {
     if (!S.cfg) { loadCfg(); return '<p class="hint">Lade…</p>'; }
     if (S.cfg.fehler) return '<p class="bad">Server nicht erreichbar.</p>';
     const a = S.cfg.ansicht, sch = S.cfg.schema || {}, vl = S.cfg.vorlagen || {};
     const vor = `<div class="spot-vorl">${Object.entries(vl).map(([k, n]) => `<button class="small-btn" data-act="spot-vorlage" data-v="${k}">${E(n)}</button>`).join("")}</div>`;
-    return `<div class="spot-ans"><div class="spot-prev-wrap"><div class="spot-prev-box"><div class="spot-prev">${SPOTFACE.html(a, S.face || {}, new Date(), true, S.prevPage || 0, S.geraet === "r1")}</div><div class="echo-pv"></div></div>
+    return `<div class="spot-ans"><div class="spot-prev-wrap"><div class="spot-prev-box"><div class="spot-prev">${prevHtml(a, new Date())}</div><div class="echo-pv"></div></div>
         <div class="wn-row spot-prev-btns"><button class="small-btn" data-act="spot-prev-seite">Nächste Seite</button>
           <label class="r1-chk"><input type="checkbox" data-act="spot-prev-nacht" ${S.prevNacht ? "checked" : ""}> <span>Nacht zeigen</span></label></div>
         <div class="wn-row spot-prev-btns"><span>Ring zeigen</span><select data-act="spot-prev-ring">${[["hoert", "hört zu"], ["denkt", "denkt"], ["spricht", "spricht"], ["mikro", "Mikrofon aus"],
           ["meldung", "neue Meldung"], ["ruhe", "wartet"], ["vol", "Lautstärke"]].map(([k, n]) => `<option value="${k}" ${(S.prevRing || "hoert") === k ? "selected" : ""}>${n}</option>`).join("")}</select></div>
-        <p class="hint">Vorschau. Der ${GN()} übernimmt jede Änderung sofort.</p></div>
+        <p class="hint">Vorschau. ${DER()} übernimmt jede Änderung sofort.</p></div>
       <div class="spot-form"><h4 class="r1-h">Vorlagen</h4>${vor}
-        ${GRUPPEN.map(([n, ks], i) => `<details class="spot-grp" ${(S.open && n in S.open ? S.open[n] : i < 2) ? "open" : ""} data-g="${E(n)}"><summary>${E(n)}</summary>${ks.map(k => feld(k, a, sch)).join("")}</details>`).join("")}
+        ${gruppen(sch).map(([n, ks], i) => `<details class="spot-grp" ${(S.open && n in S.open ? S.open[n] : i < 2) ? "open" : ""} data-g="${E(n)}"><summary>${E(n)}</summary>${ks.map(k => feld(k, a, sch)).join("")}</details>`).join("")}
         <div class="wn-row"><button class="small-btn" data-act="spot-reset">Alles zurücksetzen</button></div>
-        <p class="hint">${S.geraet === "r1" ? "Oder sagen: „Zeig auf dem R1 die Uhr analog“, „R1 Vorlage Nachttisch“, „Zeig auf dem R1 Visi groß“."
+        <p class="hint">${rund() ? "Oder sagen: „Zeig auf dem runden Display die Uhr analog“, „Rundes Display Vorlage Nachttisch“, „Ring auf dem runden Display grün“." : S.geraet === "r1" ? "Oder sagen: „Zeig auf dem R1 die Uhr analog“, „R1 Vorlage Nachttisch“, „Zeig auf dem R1 Visi groß“."
           : "Oder sagen: „Zeig auf dem Echo Spot die Uhr analog“, „Spot-Hintergrund Sterne“, „Echo Spot Vorlage Nachttisch“, „Zeig auf dem Spot Visi groß“."}</p></div></div>`;
   }
   /* ---- Designer-Ansicht (SPOT.mount): Vorschau immer daneben, Optionen nach Teil, Suche, Bausteine als Schalter ---- */
@@ -26576,12 +26779,12 @@ const SPOT = (() => {
     ["gruss", "Begrüßung"], ["kreis", "Jarvis-Kreis"], ["ha", "HA-Werte"], ["woche", "Wochentage"], ["mond", "Mondphase"], ["jahr", "Jahr"], ["spruch", "Spruch"],
     ["sekunden", "Sekunden"], ["nacht", "Nachtmodus"], ["karussell", "Seiten wechseln"]];
   function vorschauHtml(a) {
-    return `<div class="spot-prev-box"><div class="spot-prev">${SPOTFACE.html(a, S.face || {}, prevNow(), true, S.prevPage || 0, S.geraet === "r1")}</div><div class="echo-pv"></div></div>
+    return `<div class="spot-prev-box"><div class="spot-prev">${prevHtml(a, prevNow())}</div><div class="echo-pv"></div></div>
       <div class="wn-row spot-prev-btns"><button class="small-btn" data-act="spot-prev-seite">Nächste Seite</button>
         <label class="r1-chk"><input type="checkbox" data-act="spot-prev-nacht" ${S.prevNacht ? "checked" : ""}> <span>Nacht</span></label></div>
       <div class="wn-row spot-prev-btns"><span>Ring</span><select data-act="spot-prev-ring">${[["hoert", "hört zu"], ["denkt", "denkt"], ["spricht", "spricht"], ["mikro", "Mikrofon aus"],
         ["meldung", "neue Meldung"], ["ruhe", "wartet"], ["vol", "Lautstärke"]].map(([k, n]) => `<option value="${k}" ${(S.prevRing || "hoert") === k ? "selected" : ""}>${n}</option>`).join("")}</select></div>
-      <p class="hint">Live-Vorschau. Der ${GN()} übernimmt jede Änderung sofort.</p>`;
+      <p class="hint">Live-Vorschau. ${DER()} übernimmt jede Änderung sofort.</p>`;
   }
   function designHtml() {
     if (!S.cfg) { loadCfg(); return '<p class="hint">Lade…</p>'; }
@@ -26589,18 +26792,18 @@ const SPOT = (() => {
     const a = S.cfg.ansicht, sch = S.cfg.schema || {}, t = S.teil || "ansicht", vl = S.cfg.vorlagen || {};
     let h = "";
     if (t === "vorlagen") {
-      h = `<h4 class="r1-h">Vorlagen für den ${GN()}</h4><p class="hint">Eine Vorlage stellt Zifferblatt, Farben, Ring und Tasten auf einmal ein. Danach kannst du alles weiter anpassen.</p>
+      h = `<h4 class="r1-h">Vorlagen für ${rund() ? "das runde Display" : "den " + GN()}</h4><p class="hint">Eine Vorlage stellt Zifferblatt, Farben, Ring und Tasten auf einmal ein. Danach kannst du alles weiter anpassen.</p>
         <div class="dsd-vorl">${Object.entries(vl).map(([k, n]) => `<button class="dsd-vk" data-act="spot-vorlage" data-v="${k}"><b>${E(n)}</b></button>`).join("")}</div>
-        <h4 class="r1-h">Zurücksetzen</h4><div class="wn-row"><button class="small-btn" data-act="spot-reset">Ansicht und Tasten auf Standard</button></div>
-        <p class="hint">${S.geraet === "r1" ? "Oder sagen: „R1 Vorlage Nachttisch“." : "Oder sagen: „Echo Spot Vorlage Nachttisch“."}</p>`;
+        <h4 class="r1-h">Zurücksetzen</h4><div class="wn-row"><button class="small-btn" data-act="spot-reset">${rund() ? "Aussehen" : "Ansicht und Tasten"} auf Standard</button></div>
+        <p class="hint">${rund() ? "Oder sagen: „Rundes Display Vorlage Nachttisch“." : S.geraet === "r1" ? "Oder sagen: „R1 Vorlage Nachttisch“." : "Oder sagen: „Echo Spot Vorlage Nachttisch“."}</p>`;
     } else {
       h = `<label class="dsd-such"><svg class="i"><use href="#i-search"/></svg><input type="search" data-dsd-such placeholder="Einstellung suchen …" value="${E(S.q)}" autocomplete="off"></label>`;
       if (t === "ansicht") h += `<div class="dsd-chips" data-dsd-chips>${CHIPS.filter(([k]) => sch[k]).map(([k, n]) => `<button class="dsd-chip ${a[k] ? "on" : ""}" data-act="spot-chip" data-k="${k}" aria-pressed="${a[k] ? "true" : "false"}">${n}</button>`).join("")}</div>`;
-      if (t === "bedienung") h += `<p class="hint dsd-intro">${S.geraet === "r1" ? "Was Bildschirm, Rad und Seitentaste am R1 tun." : "Was Tippen, Wischen und die drei Tasten oben am Echo Spot tun."} Alles stellst du hier ein, am Gerät selbst musst du nichts tun.</p>`;
+      if (t === "bedienung") h += `<p class="hint dsd-intro">${rund() ? "Was Tippen, doppelt Tippen, lange Drücken und Wischen auf dem runden Display tun." : S.geraet === "r1" ? "Was Bildschirm, Rad und Seitentaste am R1 tun." : "Was Tippen, Wischen und die drei Tasten oben am Echo Spot tun."} Alles stellst du hier ein, am Gerät selbst musst du nichts tun.</p>`;
       if (t === "ring") h += `<p class="hint dsd-intro">${S.geraet === "r1" ? "Der Lichtrand des R1 (eckig)." : "Der Lichtring am Rand des runden Bildschirms, wie bei Alexa."} Wähle links unter „Ring“ einen Zustand, um ihn live zu sehen.</p>`;
-      const grs = GRUPPEN.filter(([n]) => TEIL_GR[t] && TEIL_GR[t](n));
+      const grs = gruppen(sch).filter(([n]) => TEIL_GR[t] && TEIL_GR[t](n));
       h += grs.map(([n, ks], i) => `<details class="spot-grp" ${(S.open && n in S.open ? S.open[n] : (t !== "ansicht" || i < 2)) ? "open" : ""} data-g="${E(n)}"><summary>${E(n)}</summary>${ks.map(k => feld(k, a, sch)).join("")}</details>`).join("");
-      if (t === "bedienung") h += `<details class="spot-grp" open data-g="Tasten"><summary>Tasten</summary>${tastenHtml()}</details>`;
+      if (t === "bedienung" && !rund()) h += `<details class="spot-grp" open data-g="Tasten"><summary>Tasten</summary>${tastenHtml()}</details>`;
       h += '<p class="hint dsd-leer" hidden>Nichts gefunden.</p>';
     }
     return `<div class="dsd"><div class="dsd-pv">${vorschauHtml(a)}</div><div class="dsd-opts spot-form">${h}</div></div>`;
@@ -26620,10 +26823,10 @@ const SPOT = (() => {
   }
   document.addEventListener("input", e => { const b = e.target; if (b && b.matches && b.matches("#ds-dev [data-dsd-such]")) { S.q = b.value; filtern(); } });
   function prevNow() { const d = new Date(); if (S.prevNacht && S.cfg) { const [h, m] = String(S.cfg.ansicht.nacht_von).split(":").map(Number); d.setHours(h, (m || 0) + 1); } return d; }
-  function redrawPrev() { const p = R().querySelector(".spot-prev"); if (p && (S.mount || S.tab === "ansicht") && S.cfg) { SPOTFACE.patch(p, SPOTFACE.html(S.cfg.ansicht, S.face || {}, prevNow(), true, S.prevPage || 0, S.geraet === "r1")); prevVisi(); prevRing(); } }
+  function redrawPrev() { if (rund()) { if (S.mount || S.tab === "ansicht") { prevBild(); prevRing(); } return; } const p = R().querySelector(".spot-prev"); if (p && (S.mount || S.tab === "ansicht") && S.cfg) { SPOTFACE.patch(p, SPOTFACE.html(S.cfg.ansicht, S.face || {}, prevNow(), true, S.prevPage || 0, S.geraet === "r1")); prevVisi(); prevRing(); } }
   /** Lichtring in der Vorschau, genau wie am Gerät (gleiche Darstellung aus dem Modul ECHO). */
   function prevRing() { const r = R().querySelector(".echo-pv"); if (r && S.cfg) { try { ECHO.pv(r, S.cfg.ansicht, S.prevRing || "hoert", S.geraet === "r1"); } catch {} } }
-  function prevVisi() { const p = R().querySelector(".spot-prev"); if (typeof VISI !== "undefined") { try { VISI.slots(p, "spotvor"); } catch {} } }
+  function prevVisi() { if (rund()) return; const p = R().querySelector(".spot-prev"); if (typeof VISI !== "undefined") { try { VISI.slots(p, "spotvor"); } catch {} } }
   function tastenHtml() {
     if (!S.cfg) { loadCfg(); return '<p class="hint">Lade…</p>'; }
     if (S.cfg.fehler) return '<p class="bad">Server nicht erreichbar.</p>';
@@ -26729,7 +26932,7 @@ const SPOT = (() => {
     }
     if (a === "spot-tb") { const v = b.value.trim(); if (v) { S.cfg.tasten[b.dataset.k] = "befehl:" + v; saveSoon({ tasten: { [b.dataset.k]: "befehl:" + v } }); } return true; }
     if (a === "spot-reset") {
-      if (!(await jConfirm(`Ansicht und Tasten des ${GN()} auf Standard zurücksetzen?`, { title: GN(), ok: "Zurücksetzen" }))) return true;
+      if (!(await jConfirm(rund() ? "Aussehen des runden Displays auf Standard zurücksetzen?" : `Ansicht und Tasten des ${GN()} auf Standard zurücksetzen?`, { title: GN(), ok: "Zurücksetzen" }))) return true;
       clearTimeout(S.save); S.offen = null;
       const r = await post0("/j/spot/ansicht", { zuruecksetzen: true }); if (!r.fehler) S.cfg = { ...S.cfg, ansicht: r.ansicht, tasten: r.tasten }; render(); return true;
     }
@@ -26756,6 +26959,7 @@ const SPOT = (() => {
   async function act(a, b) {
     if (await optAct(a, b)) return;
     if (a === "spot-close") return open(false);
+    if (a === "spot-rund") { await open(false); try { RUND.open(true); } catch {} return; }
     if (a === "spot-r1") { await open(false); try { R1.open(true); } catch {} return; }
     if (a === "spot-bef") {   // Neustart, App-Update … am Echo (gleiche Befehle wie im Fenster Geräte)
       const x = (S.dev || []).find(y => y.id === b.dataset.id), c = x && (x.befehle || []).find(y => y.id === b.dataset.b); if (!c) return;
@@ -26829,9 +27033,9 @@ const SPOT = (() => {
     if (!on) { clearTimeout(S.poll); return; }
     if (S.mount) { S.mount = null; try { DS.open(false); } catch {} }
     openDrawer(false);
-    const g = geraet === "r1" ? "r1" : "spot";
+    const g = geraetVon(geraet);
     if (g !== S.geraet) { geraetWechsel(); S.geraet = g; S.cfg = null; S.face = null; }
-    S.tab = tab && tabsFor().some(t => t[0] === tab) ? tab : "zustand";   // ohne Ziel immer zuerst die Übersicht
+    S.tab = tab && tabsFor().some(t => t[0] === tab) ? tab : g === "rund" ? "ansicht" : "zustand";   // ohne Ziel immer zuerst die Übersicht
     if (S.tab !== "umflashen") { S.cfg = null; render(); if (S.tab === "zustand" && g === "spot") uebLaden().then(tick); if (S.tab === "techo5") { t5Laden(); load(true).then(tick); } return; }
     $("#spot-body").innerHTML = '<span class="hint">Lade…</span>';
     await load(true); tick();
@@ -26866,7 +27070,7 @@ const SPOT = (() => {
   /* Designer (Modul DSZ): Ansicht/Bedienung/Ring/Vorlagen des Echo Spot bzw. R1 direkt im Designer zeigen */
   async function mount(el, geraet, teil) {
     S.mount = el || null; if (!el) return;
-    const g = geraet === "r1" ? "r1" : "spot";
+    const g = geraetVon(geraet);
     if (g !== S.geraet) { geraetWechsel(); S.geraet = g; S.cfg = null; S.face = null; S.prevPage = 0; }
     if (teil !== S.teil) S.q = "";
     S.teil = teil || "ansicht";
@@ -26876,7 +27080,7 @@ const SPOT = (() => {
   }
   function unmount() { S.mount = null; }
   /* Zurück-Geste: aus Ansicht, Tasten, Umflashen … erst zur Übersicht */
-  function raus() { if (S.tab === "zustand" || S.geraet === "r1" || document.body.classList.contains("fern-side")) return false; S.tab = "zustand"; render(); uebLaden(); return true; }
+  function raus() { if (S.tab === "zustand" || S.geraet !== "spot" || document.body.classList.contains("fern-side")) return false; S.tab = "zustand"; render(); uebLaden(); return true; }
   return { open, mount, unmount, raus, voice: c => open(!!(c && c.open !== false), c && c.tab, c && c.geraet, c && c.modell) };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "spot", n: "Echo Spot", i: "i-wave", g: "tools", m: "spot" });
@@ -28977,6 +29181,7 @@ try { renderSheet(); } catch {}
   :is(#spot-dlg, #ds-dev) .spot-ans { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
   :is(#spot-dlg, #ds-dev) .spot-prev-wrap { flex: 0 0 auto; margin: 0 auto; text-align: center; }
   :is(#spot-dlg, #ds-dev) .spot-prev { width: 240px; height: 240px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 6px #111, 0 0 0 7px rgba(255,255,255,.15); position: relative; }
+  :is(#spot-dlg, #ds-dev) .spot-prev > img { display: block; width: 100%; height: 100%; }
   :is(#spot-dlg.geraet-r1, #ds-dev.geraet-r1) .spot-prev { width: 180px; height: 240px; border-radius: 14px; }
   :is(#spot-dlg, #ds-dev) .spot-prev-box { position: relative; display: inline-block; }
   .echo-pv { position: absolute; inset: 0; pointer-events: none; border-radius: 50%; overflow: hidden; }
@@ -35839,6 +36044,7 @@ const VIEWS = (() => {
     F("knoten", "Raspberry Pi", "i-plug", "#knot-dlg"),
     F("r1", "Rabbit R1", "i-phone", "#r1-dlg"),
     F("spot", "Echo Spot", "i-wave", "#spot-dlg"),
+    F("rund", "Rundes Display", "i-clock", "#rund-dlg"),
     F("audio", "Audio", "i-eq", "#aud-dlg"),
     F("stimmelernen", "Stimme lernen", "i-wave", "#vl-dlg"),
     F("voice", "Stimme", "i-wave", "#lab", { isOpen: () => cls("lab-open"), close: () => openLab(false), bodyKey: "voice" }),
@@ -36312,7 +36518,7 @@ const VIEWS = (() => {
   const NAMES = { mem: ["gedächtnis"], think: ["gedanken"], hist: ["verlauf", "gesprächsverlauf"], kg: ["gehirn", "wissensnetz"], wb: ["weltblick"], scan3d: ["3d-scan", "3d scan"],
     sim: ["simulationen", "simulationsfenster"], amp: ["amp", "amp-steuerung", "amp-fenster"], rootsrv: ["root-server", "root server", "rootserver"], espdev: ["esp-geräte", "esp geräte", "geräte"],
     ruview: ["wlan-sensor", "wlan sensor", "ruview"], cyber: ["sicherheit", "cyber-protokoll", "cyber protokoll", "cyber"], cynetz: ["netz-radar", "netzradar", "netzwerk-radar"], cysig: ["signal-scanner", "signalscanner"], cyacu: ["acumen", "acumen-modus"], cyzw: ["digitaler zwilling", "digitalen zwilling", "zwilling"], cterm: ["hacker-terminal", "hacker terminal", "cyber-terminal", "jarvis-terminal"], daten: ["daten-labor", "datenlabor"], re: ["re-labor", "relabor", "reverse engineering"], fern: ["fernsteuerung"],
-    diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge", "ki-werkzeuge", "ki werkzeuge"], knoten: ["raspberry pi", "raspberry", "raspberrys", "raspberry pis", "pi", "knoten", "jarvis-knoten", "sd-karte beschreiben"], r1: ["rabbit r1", "rabbit", "r1"], spot: ["echo spot", "echo-spot", "spot"], audio: ["audio", "audio-einstellungen", "ton", "toneinstellungen", "ton-einstellungen", "sound", "lautstärkemixer"], voice: ["stimme"], settings: ["einstellungen"] };
+    diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge", "ki-werkzeuge", "ki werkzeuge"], knoten: ["raspberry pi", "raspberry", "raspberrys", "raspberry pis", "pi", "knoten", "jarvis-knoten", "sd-karte beschreiben"], r1: ["rabbit r1", "rabbit", "r1"], rund: ["rundes display", "runde display", "das runde display", "rundes amoled", "esp-display"], spot: ["echo spot", "echo-spot", "spot"], audio: ["audio", "audio-einstellungen", "ton", "toneinstellungen", "ton-einstellungen", "sound", "lautstärkemixer"], voice: ["stimme"], settings: ["einstellungen"] };
   const featByName = t => { t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "").replace(/[-\s]?fenster$/, ""); return FEATS.find(f => f.dock && ((NAMES[f.id] || []).includes(t) || norm(f.n) === t)); };
   async function addByName(t) {
     t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "");
@@ -36396,7 +36602,7 @@ const HUB = (() => {
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
     { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
     { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "cterm"], say: ["server", "meine server"] },
-    { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "cluster", "knoten", "r1", "spot", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
+    { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "cluster", "knoten", "r1", "spot", "rund", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
     { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
@@ -36673,7 +36879,7 @@ const HUB = (() => {
   /* ---- Auswahlmenü für Gruppen ohne eigene Fenster (Anzeige) ---- */
   /* Sven (21.12.): kein kleines Auswahlmenü mehr. Gruppen, deren Funktionen keine eigenen Fenster haben (Mitschreiben,
      Anzeige), öffnen wie Kreativ groß über den ganzen Bildschirm: Kopf mit Gruppenname, darunter je Funktion eine große Karte. */
-  const INFO = { listen: "Nur mitschreiben, am Ende Notizen und Aufgaben", meeting: "Mitschreiben mit Info-Karten zu den Themen", uebersetzer: "Jede Quelle live übersetzen",
+  const INFO = { rund: "Kleines rundes Display: flashen, WLAN, Aussehen", listen: "Nur mitschreiben, am Ende Notizen und Aufgaben", meeting: "Mitschreiben mit Info-Karten zu den Themen", uebersetzer: "Jede Quelle live übersetzen",
     show: "Bilder, Dateien, Seiten in Fenstern zeigen", wall: "Alle Fenster als Monitorwand", screen: "Bildschirm teilen und zeigen", wb: "Weltblick: Karte, Nachrichten, Lage" };
   let pop = null;
   function menu(h) {
@@ -36704,7 +36910,7 @@ const HUB = (() => {
   function strip(el, id, h) {
     let s = el.querySelector(":scope > .hub-tabs");
     const ms = h ? members(h) : [];   // ohne Gruppe (im Designer herausgenommen): gleiche Kopfzeile, keine Reiter
-    const vid = id === "spot" && el.classList.contains("geraet-r1") && ms.includes("r1") ? "r1" : id;  // Spot-Fenster zeigt gerade die R1-Ansicht
+    const vid = id !== "spot" ? id : ["r1", "rund"].find(g => el.classList.contains("geraet-" + g) && ms.includes(g)) || id;  // Spot-Fenster zeigt gerade die Ansicht von R1 oder rundem Display
     const html = ms.map(m => { const a = ACT(m); return `<button type="button" data-hubtab="${m}" class="${m === vid ? "on" : ""}" title="${esc(a.n)}"><svg class="i"><use href="#${a.i}"/></svg><span>${esc(a.n)}</span></button>`; }).join("");
     if (el.matches("section.dlg, section.lab") && !el.classList.contains("hub-win")) el.classList.add("hub-win");   // PC: alle Fenster einer Gruppe gleich groß, kein Springen beim Laden/Wechseln
     if (s && s.dataset.k === vid + "|" + (h ? h.n : "") + "|" + ms.join(",")) { kopf(el, id, s); return; }
@@ -36794,7 +37000,7 @@ const HUB = (() => {
     e.preventDefault(); e.stopPropagation();
     const s = b.closest(".hub-tabs"), to = b.dataset.hubtab, from = s.dataset.from, h = hubOf(to);
     if (h) setLast(h.id, to);
-    if (from === "spot" && to === "spot" && s.closest(".geraet-r1")) { try { SPOT.open(true, "ansicht", "spot"); } catch {} return; }  // aus der R1-Ansicht zurück zum Echo Spot
+    if (from === "spot" && to === "spot" && s.closest(".geraet-r1, .geraet-rund")) { try { SPOT.open(true, "ansicht", "spot"); } catch {} return; }  // aus der Ansicht von R1/rundem Display zurück zum Echo Spot
     swap(from, to);
   }, true);
   function scan() {
