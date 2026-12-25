@@ -265,7 +265,7 @@ else:
 ok('aktion: "t5_wlan"' in html and 'data-act="spot-t5-wlan"' in html, "Fenster: WLAN über USB eintragen")
 ok('if a == "t5_wlan"' in srv and 'action == "spot_t5_wlan"' in srv, "Server: Aktion WLAN über USB")
 _um2 = srv[srv.index("def _spot_techo5(job"):srv.index("def _spot_techo5(job") + 6000]
-ok("nur_pruefen=True" in _um2, "Nach dem Umbau prüft Jarvis das WLAN und trägt es sonst ein")
+ok("_t5_wlan_sicher(" in _um2 and "nur_pruefen=True" in srv[srv.index("def _t5_wlan_sicher("):][:1500], "Nach dem Umbau prüft Jarvis das WLAN und trägt es sonst ein")
 ad = json.loads((ROOT / "techo5-addon" / "addon.json").read_text(encoding="utf-8"))
 ok(ad["root"] is False and ad["id"] == "jarvis" and "screen.face" in ad["capabilities"], "addon.json: ohne root, Gesicht")
 go = (ROOT / "techo5-addon" / "main.go").read_text(encoding="utf-8")

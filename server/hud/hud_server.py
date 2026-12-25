@@ -77115,6 +77115,7 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
     _spot_wait(job, ("adb",), 90, "Der Spot kommt nach „adb root“ nicht zurück.")
     if _r1_sh("id -u", 15).strip() != "0":
         raise RuntimeError("Am Spot gibt es keinen Root-Zugang über USB (adb root). Ohne ihn kann TECHO5 nicht aufgespielt werden.")
+    kern = _r1_sh("uname -r", 15).strip()
     _r1_step(job, log, "TECHO5-Werkzeuge laden", 10)
     tools = _t5_werkzeuge(log)
     sich = _spot_dir() / "techo5-sicherung"
@@ -77127,6 +77128,12 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
     pwf = _spot_dir() / "techo5-wlan.txt"
     args = ["--serial", ser, "--name", str(a.get("name") or "Echo")[:40], "--force", "--backups", str(sich),
             "--work", str(_spot_dir() / "techo5-bau"), "--adb", adb, "--fastboot", fb]
+    if not kern.endswith(T5_BT_KERN):
+        # Sven (25.12.): nach dem Umbau „insmod: can't insert amzn-bcmdhd.ko: invalid module format“. Der Bluetooth-Kernel von
+        # TECHO5 passt nur zum WLAN-Treiber des LineageOS aus der TECHO5-Anleitung (4.9.337-g4174e0b4d0e2). Jarvis spielt das
+        # Kiosk-LineageOS auf (anderer Kernel) -> dessen eigenen Kernel behalten, dann lädt der WLAN-Treiber.
+        args.append("--no-bluetooth")
+        log(f"LineageOS-Kernel {kern or '?'}: TECHO5 behält diesen Kernel, damit das WLAN geht (ohne Bluetooth).")
     if ssid and pw:
         pwf.write_text(pw, encoding="utf-8")
         args += ["--wifi", ssid, "--wifi-passphrase-file", str(pwf)]
@@ -77143,7 +77150,7 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
     _r1_step(job, log, "WLAN prüfen", 99)
     a2 = {**a, "serial": ser}
     try:
-        ip = _t5_wlan_lauf(job, log, a2, 99, 99, nur_pruefen=True) or _t5_wlan_lauf(job, log, a2, 99, 99)
+        ip = _t5_wlan_sicher(job, log, a2, 99, 99)
         log(f"Echo ist im WLAN ({ip}).")
     except RuntimeError as exc:
         log(f"WLAN: {exc}")
@@ -77231,6 +77238,111 @@ sys.exit(4)
 """
 
 
+T5_BT_KERN = "-g4174e0b4d0e2"  # LineageOS-Kernel, zu dem der Bluetooth-Kernel von TECHO5 passt (install-spot.py, build-kernel.sh)
+
+
+class _T5Treiber(RuntimeError):
+    """TECHO5 lädt den WLAN-Treiber nicht (Kernel passt nicht zum Treiber aus LineageOS)."""
+
+
+# Start-Abbild auf den Spot mit TECHO5: über die USB-Konsole in Fastboot (rebootto bootloader), boot schreiben, neu starten,
+# warten bis die Konsole wieder antwortet.
+_T5_BOOT = r"""
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from techo5lib import CONSOLE_TECHO5, Console, Fastboot
+ser, fbexe, img = sys.argv[2], sys.argv[3], sys.argv[4]
+c, fb = Console(ser, CONSOLE_TECHO5), Fastboot(ser, fbexe)
+ok = lambda: "UNIT-OK" in (c.run("echo UNIT-OK", 8) or "")
+print("== Echo in den Fastboot-Modus", flush=True)
+if not fb.present():
+    if not ok():
+        print("FEHLER: KONSOLE", flush=True); sys.exit(3)
+    c.run("sync; (sleep 2; rebootto bootloader || /usr/local/bin/rebootto bootloader) >/dev/null 2>&1 &", 5)
+    ende = time.time() + 150
+    while time.time() < ende and not fb.present():
+        time.sleep(3)
+    if not fb.present():
+        print("FEHLER: FASTBOOT", flush=True); sys.exit(6)
+print("== Start-Abbild schreiben", flush=True)
+code, out = fb.run("flash", "boot", img, timeout=300)
+print(out[-300:], flush=True)
+if code != 0:
+    print("FEHLER: FLASH", flush=True); sys.exit(7)
+print("== Echo startet neu", flush=True)
+fb.run("reboot", timeout=30)
+time.sleep(15)
+for _ in range(3):
+    if fb.present():
+        fb.run("continue", timeout=30)
+    time.sleep(10)
+ende = time.time() + 300
+while time.time() < ende:
+    if ok():
+        print("ECHO-OK", flush=True); sys.exit(0)
+    time.sleep(5)
+print("FEHLER: KONSOLE nach dem Neustart", flush=True)
+sys.exit(3)
+"""
+
+
+def _t5_kernel_heilen(job: dict, log, a: dict, p0: float, p1: float) -> None:
+    """Sven (25.12.): TECHO5 lief, aber „amzn-bcmdhd.ko: invalid module format“: der Bluetooth-Kernel von TECHO5 passt nicht zum
+    WLAN-Treiber des Kiosk-LineageOS. Jarvis baut das Start-Abbild neu mit dem Kernel aus der Sicherung des LineageOS-Starts
+    (install-spot.py --build-only --no-bluetooth, nichts wird gelöscht) und schreibt nur die boot-Partition."""
+    ser = str(a.get("serial") or "")
+    sich = _spot_dir() / "techo5-sicherung"
+    if not ser or not (sich / ser / "boot-lineage-18.1.img").is_file():
+        raise RuntimeError("Der WLAN-Treiber passt nicht zum Kernel von TECHO5, und am PC fehlt die Sicherung des LineageOS-Starts "
+                           f"({sich / (ser or '<Seriennummer>') / 'boot-lineage-18.1.img'}). Dann bitte zurück zu Android "
+                           "(„Zurück zu Android“) und nochmal „Auf TECHO5 umbauen“: das nimmt jetzt den passenden Kernel.")
+    tools = _t5_werkzeuge(log)
+    _spot_win_drivers(job, log, p0, p0)
+    _t5_release_pruefen(log)
+    py, fb = _sys.executable, _r1_tool("fastboot")
+    mid = p0 + (p1 - p0) * 0.4
+    _r1_step(job, log, "Start-Abbild mit passendem Kernel bauen", p0)
+    _t5_lauf(job, log, [py, str(tools / "tools" / "install-spot.py"), "--build-only", "--no-bluetooth", "--serial", ser,
+                        "--name", str(a.get("name") or "Echo")[:40], "--force", "--backups", str(sich),
+                        "--work", str(_spot_dir() / "techo5-bau"), "--adb", _r1_tool("adb"), "--fastboot", fb],
+             tools, p0, mid, 3, 1800, "Start-Abbild bauen")
+    img = sich / ser / "techo5-spot-linux-boot.img"
+    if not img.is_file():
+        raise RuntimeError("Das neue Start-Abbild für TECHO5 fehlt nach dem Bauen (" + str(img) + ").")
+    skript = _spot_dir() / "techo5-boot.py"
+    skript.write_text(_T5_BOOT, encoding="utf-8")
+    alt = job.get("abbrechbar")
+    job["abbrechbar"] = False
+    _r1_step(job, log, "Start-Abbild schreiben", mid, "Nicht abstecken! Der Echo startet zweimal neu.")
+    out: list[str] = []
+    log2 = lambda m, *x: (out.append(str(m)), log(m, *x))  # noqa: E731
+    try:
+        _t5_lauf(job, log2, [py, str(skript), str(tools / "tools"), ser, fb, str(img)], tools, mid, p1, 3, 900, "Start-Abbild schreiben")
+    except RuntimeError:
+        txt = "\n".join(out)
+        if "FASTBOOT" in txt:
+            raise RuntimeError("Der Echo ging nicht in den Fastboot-Modus. Echo kurz vom Strom, dann nochmal „Echo einrichten“. "
+                               "Am Echo ist nichts geändert.") from None
+        raise
+    finally:
+        job["abbrechbar"] = alt
+    log("Start-Abbild mit LineageOS-Kernel geschrieben, Echo läuft wieder.")
+
+
+def _t5_wlan_sicher(job: dict, log, a: dict, p0: float, p1: float) -> str:
+    """WLAN prüfen, sonst eintragen. Lädt TECHO5 den WLAN-Treiber nicht, tauscht Jarvis erst den Kernel und prüft dann nochmal."""
+    try:
+        return _t5_wlan_lauf(job, log, a, p0, p0, nur_pruefen=True) or _t5_wlan_lauf(job, log, a, p0, p1)
+    except _T5Treiber as e:
+        log(f"Der WLAN-Treiber lädt nicht ({e}). Das liegt nicht am Passwort: der Kernel von TECHO5 passt nicht zum Treiber. "
+            "Jarvis nimmt jetzt den Kernel vom LineageOS (ohne Bluetooth).")
+    _t5_kernel_heilen(job, log, a, p0, p1)
+    try:
+        return _t5_wlan_lauf(job, log, a, p1, p1, nur_pruefen=True) or _t5_wlan_lauf(job, log, a, p1, p1)
+    except _T5Treiber as e:
+        raise RuntimeError(f"Der WLAN-Treiber lädt auch mit dem LineageOS-Kernel nicht ({e}). Bitte ein Bild vom Protokoll schicken.") from None
+
+
 def _t5_wlan_daten(a: dict) -> tuple[str, str, str]:
     """WLAN für den Spot: im Fenster eingegeben, sonst gemerkt, sonst das WLAN dieses PCs. (ssid, passwort, woher)"""
     ssid, pw = _geraete_wlan(str(a.get("ssid") or ""), str(a.get("passwort") or ""))
@@ -77266,6 +77378,8 @@ def _t5_wlan_lauf(job: dict, log, a: dict, p0: float, p1: float, nur_pruefen: bo
         txt = "\n".join(out)
         if "NICHT-IM-WLAN" in txt:
             grund = txt.rsplit("NICHT-IM-WLAN", 1)[1].strip()[:160]
+            if "insmod" in grund or "invalid module format" in grund:
+                raise _T5Treiber(grund) from None
             if nur_pruefen:
                 return ""
             raise RuntimeError(f"Der Echo kommt nicht ins WLAN „{ssid}“" + (f" ({grund})" if grund else "")
@@ -77284,7 +77398,11 @@ def _t5_wlan_lauf(job: dict, log, a: dict, p0: float, p1: float, nur_pruefen: bo
 def _spot_t5_wlan(job: dict, log, a: dict) -> str:
     _r1_step(job, log, "TECHO5-Werkzeuge laden", 2)
     _r1_tools(job, log, 2, 6, mtk=False)
-    ip = _t5_wlan_lauf(job, log, a, 10, 99)
+    a = {**a, "serial": _t5_serial(a)}
+    try:
+        ip = _t5_wlan_lauf(job, log, a, 10, 99)
+    except _T5Treiber:
+        ip = _t5_wlan_sicher(job, log, a, 10, 99)
     return f"Der Echo ist im WLAN (Adresse {ip}). Home Assistant findet ihn jetzt als ESPHome-Gerät."
 
 
@@ -77519,7 +77637,7 @@ def _spot_t5_einrichten(job: dict, log, a: dict) -> str:
     _r1_step(job, log, "TECHO5-Werkzeuge laden", 2)
     _r1_tools(job, log, 2, 5, mtk=False)
     a = {**a, "serial": _t5_serial(a)}
-    ip = _t5_wlan_lauf(job, log, a, 6, 10, nur_pruefen=True) or _t5_wlan_lauf(job, log, a, 6, 25)
+    ip = _t5_wlan_sicher(job, log, a, 6, 25)
     offen = _t5_einrichten(job, log, a, ip, a["serial"], 30, 99)
     return (f"Der Echo ist fertig eingerichtet: WLAN ({ip}), Jarvis-Add-on, Home Assistant, Uhr und Sprache." if not offen
             else f"Der Echo ist im WLAN ({ip}) und das Add-on ist drauf. Noch von Hand: " + " ".join(offen))
