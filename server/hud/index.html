@@ -36116,7 +36116,7 @@ const HUB = (() => {
     { id: "g-dev", n: "Develop", i: "i-git", g: "tools", hub: ["code", "claude", "sx", "re"], say: ["develop", "die develop-gruppe", "develop-gruppe", "entwicklung", "entwickeln", "programmier-gruppe", "programmier-werkzeuge", "programmierwerkzeuge"] },
     { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "crucible", "mcn", "dcb"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
-    { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice", "stimmelernen", "audio"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
+    { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "clia", "voice", "stimmelernen", "audio"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
   ];
   /* Kamera-Funktionen (bisher nur über die Kamera-Kachel/Sprache) als Menüpunkte der Gruppe Kamera.
      Mimik nur, wenn das Modul MIMIK da ist (Gesicht & Mimik). */
@@ -36134,6 +36134,8 @@ const HUB = (() => {
     /* Verbund-Geist (Server /j/geist/fenster): alle Geräte als ein Geist, Schwarm, Wissen aufsaugen, Selbst verbessern, Lage, Not-Aus */
     { id: "geist", n: "Verbund-Geist", i: "i-brain", run: () => SHOW.open({ type: "web", title: "Verbund-Geist", url: "/j/geist/fenster" }) },
     /* Cluster (Server /j/cluster/fenster): PC und Raspberry Pi rechnen mit */
+    /* CLI-Anything (Server /j/clianything/fenster): echte Programme per Befehl bedienen */
+    { id: "clia", n: "Programm-Steuerung", i: "i-bolt", run: () => SHOW.open({ type: "web", title: "Programm-Steuerung", url: "/j/clianything/fenster" }) },
     { id: "cluster", n: "Cluster", i: "i-net", run: () => SHOW.open({ type: "web", title: "Cluster", url: "/j/cluster/fenster" }) },
   ];
   for (const c of CAM_ACTS) {
@@ -36151,7 +36153,7 @@ const HUB = (() => {
   const V = () => (typeof VIEWS !== "undefined" ? VIEWS : null);
   /* Mitglieder, die ein Anzeige-Fenster öffnen (keine eigene Ansicht: Web-Fenster vom Server, Kamera-Fenster …):
      bekommen die Reiter oben im Anzeige-Fenster und öffnen am PC groß wie die übrigen Gruppen-Fenster. */
-  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster" };
+  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster", clia: "/j/clianything/fenster" };
   const SWT = { camwin: d => d.type === "cam", mimik: d => d.type === "tile" && d.id === "camera", vrules: d => d.type === "vrules", vxwin: d => d.type === "vx", meeting: d => d.type === "meeting", show: d => d.type === "ask" };
   const ohneAnker = u => String(u || "").split("#")[0];   // „…/fenster#auftrag“ (Sprache, Push) ist dieselbe Funktion
   const webWin = id => {

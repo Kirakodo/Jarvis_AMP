@@ -286,7 +286,7 @@ Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit 
 | Labore | Verbund-Geist · Daten-Labor · Acumen · Digitaler Zwilling |
 | Kreativ | 3D-Scan · Avatar-Modus · Crucible (3D-Szenen) · Minecraft-Netzwerk · Discord-Bots |
 | Anzeige | Anzeige · Monitorwand · Bildschirm · Weltblick (Karten-Seite) |
-| KI & Stimme | KI-Werkzeuge · Stimme |
+| KI & Stimme | KI-Werkzeuge · Programm-Steuerung · Stimme |
 
 Alles Bisherige geht weiter: „Öffne AMP“, Widgets, Favoriten/Leiste, Kacheln „Schnellstart“, Wand-Ansichten, „Zuletzt offen“.
 Neu per Sprache: „Öffne Develop“, „Öffne Labore“, „Öffne Server“, „Öffne virtuelle Geräte“ … Einzelne Funktionen lassen sich im Designer
@@ -482,6 +482,28 @@ Jarvis nutzt sie für ganze Szenen: Landschaften, Räume, Produkte, Stimmungsbil
 Browser ohne Fenster (vorhandenes Chrome/Chromium, sonst Chrome Headless Shell, fehlende Bibliotheken ohne root).
 Aus mit `JARVIS_CRUCIBLE=0` in `data/settings.env`, feste Version mit `JARVIS_CRUCIBLE_VERSION`. Szenen liegen in
 `jarvis/data/crucible/szenen/`. Ohne Grafikkarte rendert Crucible auf der CPU (langsamer, geht aber).
+
+## Programm-Steuerung (CLI-Anything)
+
+[CLI-Anything](https://github.com/HKUDS/CLI-Anything) (Apache 2.0) macht richtige Programme per Befehl steuerbar: LibreOffice, GIMP,
+Blender, Inkscape, Audacity, Kdenlive, Calibre, FreeCAD, OBS und rund 100 weitere. Jarvis nutzt das von selbst, auf dem Server und am PC.
+Fenster **Programm-Steuerung** in der Gruppe **KI & Stimme**, alles geht auch per Sprache ohne Fenster.
+
+- **Aufgabe geben:** „Mach aus der letzten Datei ein PDF“, „Nutze Inkscape, um aus dem Logo ein PNG zu machen“. Jarvis wählt das Programm,
+  liest dessen Anleitung, arbeitet Schritt für Schritt (als Gedanke), prüft das Ergebnis und meldet sich. Was geklappt hat, merkt er sich.
+- **Dateien:** Namen aus Jarvis' Dokumenten oder vom PC. Jarvis arbeitet an einer Kopie. Ergebnisse stehen im Fenster zum Herunterladen, vom PC
+  zusätzlich unter `Downloads/Jarvis`.
+- **Rückfragen:** Jede neue Steuerung und jedes fehlende Programm installiert Jarvis erst nach deinem Ja, danach läuft es von selbst. Skripte
+  ausführen sowie Löschen oder Versenden in Diensten fragt jedes Mal.
+- **Katalog:** „offiziell“ kommt aus dem CLI-Anything-Projekt, „Community“ ist fremder Code. Einträge, die ein Skript aus dem Netz starten
+  würden, installiert Jarvis nicht.
+- **Per Sprache:** „Installiere die Steuerung für GIMP“, „Entferne die Steuerung für GIMP“, „Welche Programme kannst du steuern?“,
+  „Bau eine Steuerung für <Programm> aus https://github.com/…“ (macht die Programmier-KI nach der CLI-Anything-Methode).
+- **Schlüssel:** Braucht eine Steuerung einen Zugang, trägst du ihn unter **Installiert** ein. Er bleibt auf dem Server, die KI sieht ihn nicht.
+  Am PC gelten die Umgebungsvariablen von Windows.
+
+Programme auf dem Server installiert Jarvis über den Root-Server-Zugang; läuft Jarvis in einem AMP-Container, geht das nur am PC (winget).
+Alles liegt in `jarvis/data/clianything/`, jede Steuerung in einer eigenen Umgebung ohne Jarvis' Zugangsdaten.
 
 ## Android-Handy (Simulation auf dem Server)
 
