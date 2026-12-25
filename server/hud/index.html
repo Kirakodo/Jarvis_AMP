@@ -339,7 +339,6 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   body.mobile.chatonly .qc { margin-left: auto; } body.mobile.chatonly .qc ~ .co-list, body.mobile.chatonly .qc ~ .co-exp { margin-left: 4px; } body.mobile.chatonly [data-panel="chat"] .panel-head { gap: 5px; padding: 8px 8px; }
   body.mobile.chatonly .co-btn { flex: none; }
   @media (max-width: 370px) { body.mobile.chatonly .qc-btn, body.mobile.chatonly .co-btn { width: 32px !important; height: 32px !important; } body.mobile.chatonly .qc { gap: 3px; } }
-  body.mobile.typing .qc { display: none; }
   /* Sven 17.12.: Handy-Startansicht ohne Unterhaltung. Nur Kreis + schwebende Ton-Knöpfe; Chat per langem Druck aufs Mikro */
   .qc-float { display: none; }
   .qc.qc-core { display: none; }  /* Sven 19.12.: am PC unter dem Kreis (Modul AUD macht sie sichtbar) */
@@ -1527,7 +1526,6 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   /* Tippen am Handy: Kreis und untere Leiste weg, damit der Verlauf über der Tastatur lesbar bleibt */
   body.mobile.typing [data-panel="core"], body.mobile.typing .m-nav, body.mobile.typing .m-mic { display: none !important; }
   body.mobile.typing #grid { padding-bottom: 6px; }
-  body.mobile.typing [data-panel="chat"] .panel-head .small-btn { display: none; }
   /* Nur Unterhaltung (Widget "Chat"): Vollbild-Chat, ruhig wie ein Assistent – dunkle Fläche, Begrüßung in der Mitte,
      runde Eingabeleiste unten mit +, Mikro und Live. Alles in Jarvis-Farben. */
   .co-btn, .co-in, .co-hero { display: none; }
@@ -16933,16 +16931,41 @@ const FTHEME = (() => {
     const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
     const acc = v("--accent") || "#22d3ee", txt = v("--text") || "#cfeff7", mut = v("--muted") || "#7fa9b8", line = v("--line") || "rgba(34,211,238,.16)",
       ls = v("--line-strong") || line, bg = v("--surf") || v("--bg") || "#0b1520", hi = v("--hi") || "#e6fdff", rgb = v("--acc-rgb") || "34, 211, 238";
-    const font = getComputedStyle(document.body).fontFamily;
-    return `:root{color-scheme:dark;--acc:${acc};--accent:${acc};--txt:${txt};--text:${txt};--mut:${mut};--muted:${mut};--line:${line};--ls:${ls};--hi:${hi};--bg:${bg};--acc-rgb:${rgb}}
+    const font = getComputedStyle(document.body).fontFamily, disp = v("--display") || "Orbitron, monospace", mono = v("--mono") || "monospace", dk = v("--dk-rgb") || "5, 11, 20";
+    /* Schriften mitgeben: die Seite kennt „Rajdhani“/„Orbitron“ sonst nicht und nimmt die Systemschrift (Sven 25.12.: „Develop im falschen Design“) */
+    const F = (n, d, w) => `@font-face{font-family:"${n}";src:url("/assets/fonts/${d}.woff2") format("woff2");font-weight:${w};font-display:swap}`;
+    const schrift = F("Orbitron", "orbitron", "400 900") + F("Rajdhani", "rajdhani-400", 400) + F("Rajdhani", "rajdhani-500", 500) + F("Rajdhani", "rajdhani-600", "600 700") + F("JetBrains Mono", "jetbrains-mono", "100 800");
+    return schrift + `:root{color-scheme:dark;--acc:${acc};--accent:${acc};--txt:${txt};--text:${txt};--mut:${mut};--muted:${mut};--line:${line};--ls:${ls};--hi:${hi};--bg:${bg};--acc-rgb:${rgb}}
 html{background:${bg} !important}body{font-family:${font} !important}
-::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:rgba(${rgb},.25);border-radius:8px}::-webkit-scrollbar-track{background:transparent}`;
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:rgba(${rgb},.25);border-radius:8px}::-webkit-scrollbar-track{background:transparent}` + bausteine({ rgb, disp, mono, dk });
   }
+  /* Bausteine der /fenster-Seiten (Programmieren, Claude-Aufträge, Crucible, Verbund-Geist …) wie in jedem Dialog (.devx, .am-card):
+     Reiter mit Strich, Karten, kleine Orbitron-Überschriften, Knöpfe, Felder. Der eigene Seitentitel entfällt, er steht schon im Fensterkopf. */
+  const bausteine = ({ rgb, disp, mono, dk }) => `
+html[data-jf] body{font-size:15px;background:linear-gradient(180deg,rgba(${rgb},.05),transparent 140px) !important}
+html[data-jf] body h2{font:600 10.5px/1.4 ${disp};letter-spacing:.16em;text-transform:uppercase;color:var(--acc);opacity:.9}
+html[data-jf] body h3{font-weight:600;color:var(--txt)}
+html[data-jf] body .top{background:var(--bg);padding:0 12px;border-bottom:1px solid var(--line)}
+html[data-jf] body .top h1{display:none}
+html[data-jf] body .top .tabs{gap:0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0}
+html[data-jf] body .top .tabs button{flex:none;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:10px 14px 9px;color:var(--mut);font:600 11.5px/1.2 ${disp};letter-spacing:.08em;text-transform:uppercase}
+html[data-jf] body .top .tabs button.on{color:var(--acc);border-bottom-color:var(--acc);background:linear-gradient(0deg,rgba(${rgb},.14),transparent);text-shadow:0 0 10px rgba(${rgb},.55)}
+html[data-jf] body :is(.card,.k),html[data-jf] body>.wrap>.main:not(:has(.card)){background:rgba(${rgb},.03);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+html[data-jf] body :is(input:not([type=checkbox],[type=radio],[type=range],[type=color]),textarea,select){background-color:rgba(0,0,0,.3);border:1px solid var(--line);border-radius:8px;color:var(--txt)}
+html[data-jf] body :is(input,textarea,select):focus{outline:none;border-color:var(--acc)}
+html[data-jf] body select{appearance:none;padding-right:28px;background-image:linear-gradient(45deg,transparent 50%,var(--acc) 50%),linear-gradient(135deg,var(--acc) 50%,transparent 50%);background-size:5px 5px;background-position:calc(100% - 15px) 55%,calc(100% - 10px) 55%;background-repeat:no-repeat}
+html[data-jf] body select option{background:var(--bg);color:var(--txt)}
+html[data-jf] body button:not(.rot,.ok,.no):not(.top *){background:rgba(${rgb},.04);border:1px solid var(--line);border-radius:8px;color:var(--txt)}
+html[data-jf] body button:not(.rot,.ok,.no):not(.top *):hover{border-color:var(--acc)}
+html[data-jf] body button:is(.pri,.on,.go):not(.top *){background:rgba(${rgb},.16);border-color:var(--acc);color:var(--acc)}
+html[data-jf] body pre,html[data-jf] body code{font-family:${mono}}
+html[data-jf] body pre{background:rgba(${dk},.6);border-color:var(--line)}`;
   function apply(f) {
     try {
       const doc = f.contentDocument; if (!doc || !doc.head) return;
       let st = doc.getElementById("jarvis-thema");
       if (!st) { st = doc.createElement("style"); st.id = "jarvis-thema"; doc.head.appendChild(st); }
+      if (/\/fenster$/.test(doc.location.pathname)) doc.documentElement.dataset.jf = "1";
       st.textContent = css();
     } catch {}
   }
@@ -34282,7 +34305,8 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "uebersetzer", n: "Li
   html body.mobile:not(.echo) .drawer-head > h2 { display: block; font-size: 14px; letter-spacing: .1em; }
   html body.mobile:not(.echo) .drawer-head > h2:has(+ span:not(:empty)) { flex-shrink: 0; max-width: 64%; }
   html body.mobile:not(.echo) .drawer-head > span:not(.drag-handle) { flex: 1 1 0; }
-  html body.mobile:not(.echo):not(.solo) section.dlg.pg:not(.in-sw) > .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+  html body.mobile:not(.echo):not(.solo) :is(section.dlg, section.lab).pg:not(.in-sw) > .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px !important; border-width: 0 0 1px; min-height: 57px; }
+  html body .drawer-head > span > .dv-pill { width: fit-content; }   /* sonst zieht sich die Status-Marke über die ganze Breite */
   html body .drawer-head > span.am-sp { text-overflow: ellipsis; white-space: nowrap; }
   /* Untertitel neben dem Titel: klein, keine Großbuchstaben; am Handy weg (Platz) */
   html body .drawer-head h2 > .esp-sub { font: 400 11px var(--sans); letter-spacing: .04em; text-transform: none; text-shadow: none; color: var(--muted); margin-left: 4px; }
@@ -35582,6 +35606,7 @@ const VIEWS = (() => {
       if (document.querySelector(".jd-bg") || !$("#m-sheet").hidden || (typeof SOLO !== "undefined" && SOLO.id)) return _b();
       const pop = $("#wl-pop"); if (pop && !pop.hidden) { pop.hidden = true; return true; }
       if (mob() && pages().length) return back();
+      if (mob()) { const W = SHOW.list().filter(W => !W.min && !W.data.wall).sort((a, b) => (+b.el.style.zIndex || 0) - (+a.el.style.zIndex || 0))[0]; if (W) { SHOW.close(W.id); return true; } }   // Programmieren, Kamera …: wie jede andere Ansicht
       return _b();
     }; }
   /* Menü "Mehr": Zuletzt offene Ansichten */
@@ -36065,8 +36090,9 @@ const HUB = (() => {
      bekommen die Reiter oben im Anzeige-Fenster und öffnen am PC groß wie die übrigen Gruppen-Fenster. */
   const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster" };
   const SWT = { camwin: d => d.type === "cam", mimik: d => d.type === "tile" && d.id === "camera", vrules: d => d.type === "vrules", vxwin: d => d.type === "vx", meeting: d => d.type === "meeting", show: d => d.type === "ask" };
+  const ohneAnker = u => String(u || "").split("#")[0];   // „…/fenster#auftrag“ (Sprache, Push) ist dieselbe Funktion
   const webWin = id => {
-    const t = WEB[id] ? (d => d.type === "web" && d.url === WEB[id]) : SWT[id];
+    const t = WEB[id] ? (d => d.type === "web" && ohneAnker(d.url) === WEB[id]) : SWT[id];
     return (t && typeof SHOW !== "undefined" ? SHOW.list().find(W => W.data && t(W.data)) : null) || null;
   };
   /* Sven (21.12.): alle Gruppen öffnen wie Kreativ (3D-Scan): am PC über den ganzen Bildschirm, Reiter oben */
@@ -36099,6 +36125,7 @@ const HUB = (() => {
     // schon offen: nach vorne holen
     const openNow = v && ms.find(id => v.isOpen(id));
     if (openNow) { const W = v.winOf(openNow); if (W) { SHOW.restore(W.id); SHOW.focus(W.id); } return true; }
+    const offen = ms.map(webWin).find(W => W && !W.data.wall); if (offen) { SHOW.restore(offen.id); return true; }
     const id = ms.includes(last) ? last : ms[0];
     if (v && v.FE(id)) v.open(id); else runAct(id);
     return true;
@@ -36124,6 +36151,18 @@ const HUB = (() => {
     }
     const my = ++swapping;
     const W = v.winOf(from) || webWin(from);
+    /* Groß geöffnetes Anzeige-Fenster (Programmieren …) -> Funktion mit eigener Ansicht: genauso öffnen wie über das Menü,
+       nicht als Fenster mit zweiter Kopfzeile (Sven 25.12.: „Develop landet im falschen Design“) */
+    if (W && W === webWin(from) && !W.data.wall && (SHOW.mob() || W.dock === "max")) {
+      document.body.classList.add("hub-swap"); v.open(to);
+      let n = 0; const look = () => {
+        if (my === swapping && !v.isOpen(to) && ++n <= 90) return requestAnimationFrame(look);
+        if (SHOW.get(W.id) && (v.isOpen(to) || my !== swapping)) SHOW.close(W.id, true);
+        requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove("hub-swap")));
+      };
+      requestAnimationFrame(look);
+      return;
+    }
     if (W) {
       const r = W.el.getBoundingClientRect(), wall = !!W.data.wall;
       v.toWindow(to, wall ? { wall: 1 } : {}, { g: { x: r.left, y: r.top, w: r.width, h: r.height }, quiet: true });
@@ -36158,7 +36197,7 @@ const HUB = (() => {
       document.addEventListener("keydown", e => { if (e.key === "Escape" && pop && !pop.hidden) pop.hidden = true; });
     }
     pop.dataset.h = h.id; pop.setAttribute("aria-label", h.n);
-    pop.innerHTML = `<div class="hub-page-head"><svg class="i"><use href="#${h.i}"/></svg><b>${esc(h.n)}</b><button type="button" class="hub-page-x" data-hubx title="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>`
+    pop.innerHTML = `<div class="hub-page-head"><button type="button" class="hub-back" data-hubx title="Zurück" aria-label="Zurück"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><svg class="i"><use href="#${h.i}"/></svg><b>${esc(h.n)}</b><button type="button" class="icon-btn hub-page-x" data-hubx title="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>`
       + `<div class="hub-tabs" aria-label="${esc(h.n)}">` + members(h).map(id => { const a = ACT(id);
       return `<button type="button" data-hid="${id}" title="${esc(a.n)}"><svg class="i"><use href="#${a.i}"/></svg><span>${esc(a.n)}</span></button>`; }).join("") + `</div>`
       + `<div class="hub-page-grid">` + members(h).map(id => { const a = ACT(id);
@@ -36194,14 +36233,25 @@ const HUB = (() => {
     const a = ACT(id); if (!a) return;
     const reBtn = () => `<button type="button" class="icon-btn" data-hubre="${id}" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>`;
     if (el.classList.contains("sw")) {
+      if (!el.classList.contains("devx")) el.classList.add("devx");
       let k = el.querySelector(":scope > .hub-head");
       if (k && k.dataset.id === id) return;
       if (!k) { k = document.createElement("div"); k.className = "hub-head"; s.before(k); }
       k.dataset.id = id;
-      k.innerHTML = `<h2><svg class="i"><use href="#${a.i}"/></svg>${esc(a.n)}</h2><span class="hub-head-sp"></span>${reBtn()}`;
+      /* Groß geöffnet ist das hier der einzige Kopf (Fensterleiste ausgeblendet, siehe tk-hub): dieselben Knöpfe an derselben Stelle wie
+         in jedem Dialog, am Handy Zurück-Pfeil links. Als freies Fenster/an der Wand kommt die Fensterleiste zurück und .hub-nur verschwindet. */
+      k.innerHTML = `<button type="button" class="hub-back hub-nur" data-hubzu title="Zurück" aria-label="Zurück"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>`
+        + `<h2><svg class="i"><use href="#${a.i}"/></svg>${esc(a.n)}</h2>${reBtn()}`
+        + `<button type="button" class="icon-btn hub-frei hub-nur" data-hubfrei title="Als Fenster öffnen (frei verschieben, andocken, mehrere gleichzeitig, an die Monitorwand legen)" aria-label="Als Fenster öffnen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="i"><rect x="3" y="5" width="13" height="11" rx="1.5"/><path d="M8 19h12a1 1 0 0 0 1-1V9"/></svg></button>`
+        + `<button type="button" class="icon-btn hub-x hub-nur" data-hubzu title="Schließen" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button>`;
       return;
     }
     const head = headOf(el); if (!head) return;
+    /* Handy: Suche/Filter (Gehirn, Weltblick) unter die Reiter, damit der Kopf eine Zeile bleibt wie überall */
+    if (document.body.classList.contains("mobile") && !el.querySelector(":scope > .hub-extra")) {
+      const extra = [...head.querySelectorAll(":scope > .kg-search, :scope > .kg-filters, :scope > .wb-ask")];
+      if (extra.length) { const x = document.createElement("div"); x.className = "hub-extra"; x.append(...extra); s.after(x); }
+    }
     if (!el.classList.contains("devx") && !el.matches("#s3, #kg, #wb")) el.classList.add("devx", "hub-devx");
     if (!head.querySelector(RELOAD)) {
       const x = [...head.querySelectorAll("button")].pop();
@@ -36209,6 +36259,31 @@ const HUB = (() => {
       if (x && /schlie|close|zur[uü]ck/i.test((x.getAttribute("aria-label") || "") + (x.title || "") + (x.dataset.act || ""))) x.before(t.content.firstChild); else head.append(t.content.firstChild);
     }
   }
+  /* Knöpfe im Kopf groß geöffneter Anzeige-Fenster */
+  document.addEventListener("click", e => {
+    const b = e.target.closest(".hub-head [data-hubzu], .hub-head [data-hubfrei]"); if (!b) return; e.preventDefault(); e.stopPropagation();
+    const id = b.closest(".sw").dataset.id; if (b.hasAttribute("data-hubzu")) SHOW.close(id); else SHOW.dock(id, "");
+  }, true);
+  /* Handy, untere Leiste: Programmieren, Kamera … gehen zu wie jede andere Ansicht (blieben vorher über den Kacheln liegen). Ein laufendes Meeting wird nur abgelegt. */
+  document.addEventListener("click", e => {
+    if (!document.body.classList.contains("mobile") || !e.target.closest("#m-nav [data-mtab], #m-nav [data-mact=mem]")) return;
+    for (const W of SHOW.list()) if (!W.min && !W.data.wall && W.el.querySelector(":scope > .hub-head")) W.data.type === "meeting" ? SHOW.minimize(W.id) : SHOW.close(W.id, true);
+  }, true);
+  /* Fenster einer Gruppe öffnen sofort groß mit fertigem Kopf (vorher erst klein, dann sprang es auf den ganzen Bildschirm),
+     egal ob über Menü, Reiter, Sprache oder Chat. Wiederhergestellte, freie und Wand-Fenster bleiben, wie sie waren. */
+  const gehoert = d => !!d && (Object.values(WEB).includes(ohneAnker(d.url)) || Object.values(SWT).some(t => t(d)));
+  if (typeof SHOW !== "undefined") { const _o = SHOW.open;
+    SHOW.open = function (d, o = {}) {
+      const gross = gehoert(d) && !d.wall && !o.g && !o.restore && o.dock === undefined;
+      if (gross && d.type === "web") {   // schon offen: nach vorne holen statt ein zweites Mal öffnen
+        const da = SHOW.list().find(W => W.data.type === "web" && !W.data.wall && ohneAnker(W.data.url) === ohneAnker(d.url));
+        if (da && (da.data.url === d.url || !String(d.url).includes("#"))) { SHOW.restore(da.id); return da.id; }
+        if (da) SHOW.close(da.id, true);
+      }
+      const id = _o.call(this, d, gross ? { ...o, dock: "max" } : o);
+      if (gross) try { scan(); } catch {}
+      return id;
+    }; }
   function neuLaden(id) {
     const v = V(), W = webWin(id);
     if (W) {
@@ -36291,7 +36366,6 @@ const HUB = (() => {
   body:not(.mobile) section.lab.hub-win:not(.in-sw) { left: 0 !important; top: 0 !important; transform: none !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: 100vh !important; border-radius: 0 !important; border-width: 0 !important; box-shadow: none !important; display: flex; flex-direction: column; }
   body:not(.mobile) section.lab.hub-win:not(.in-sw) > .lab-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
   /* Gruppen-Seite (Mitschreiben, Anzeige): Reiter wie in jedem Gruppen-Fenster */
-  #hub-pop > .hub-tabs { padding: 10px 20px; }
   section.lab.hub-win > .drawer-head { display: flex; align-items: center; gap: 8px; }
   section.lab.hub-win > .drawer-head > h2 { margin-right: auto; }
   /* Während des Wechsels: kein Überblenden/Verschieben, damit nichts durchblitzt */
@@ -36303,27 +36377,46 @@ const HUB = (() => {
   .sw > .hub-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px; flex: none; position: relative; border-bottom: 1px solid var(--line);
     background: linear-gradient(90deg, rgba(var(--acc-rgb), .12), transparent 70%); }
   .sw > .hub-head::after { content: ""; position: absolute; left: 0; bottom: -1px; height: 1px; width: 38%; background: linear-gradient(90deg, var(--accent), transparent); box-shadow: 0 0 8px var(--accent); }
-  .sw > .hub-head h2 { margin: 0; display: flex; align-items: center; gap: 10px; min-width: 0; font: 600 16px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent);
+  .sw > .hub-head h2 { margin: 0 auto 0 0; display: flex; align-items: center; gap: 10px; min-width: 0; font: 600 16px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent);
     text-shadow: 0 0 14px rgba(var(--acc-rgb), .5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sw > .hub-head h2 svg { width: 20px; height: 20px; flex: none; filter: drop-shadow(0 0 6px rgba(var(--acc-rgb), .6)); }
-  .sw > .hub-head .hub-head-sp { flex: 1; }
   .sw.clear > .hub-head { display: none; }
+  .sw > .hub-head { gap: 8px; min-height: 61px; box-sizing: border-box; padding: 14px 16px; }
+  .sw > .hub-head > .hub-nur { display: none; }
+  .hub-extra { display: flex; flex-direction: column; gap: 6px; flex: none; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  .hub-extra > .kg-filters { display: flex; flex: none; } .hub-extra > :is(.kg-search, .wb-ask) { width: 100%; flex: none; max-width: none; box-sizing: border-box; }
+  .hub-back { display: none; align-items: center; justify-content: center; flex: none; width: 40px; height: 40px; margin: 0 2px 0 -6px; border: 0; background: none; color: var(--accent); cursor: pointer; border-radius: 50%; }
+  .hub-back svg { width: 24px; height: 24px; }
+  /* Groß geöffnetes Anzeige-Fenster einer Gruppe = sieht aus wie jeder Gruppen-Dialog: ein Kopf, kein Rahmen, gleicher Hintergrund (Echo/R1 behalten ihre eigene Anordnung) */
+  body:not(.echo) .sw[data-dock="max"]:not(.on-wall, .clear):has(> .hub-head) { border: 0; border-radius: 0; box-shadow: none; background: linear-gradient(180deg, rgba(var(--acc-rgb), .05), transparent 140px), var(--surf, var(--panel)); }
+  body:not(.echo) .sw[data-dock="max"]:not(.on-wall, .clear):has(> .hub-head) > .sw-head { display: none; }
+  body:not(.mobile) .sw[data-dock="max"]:not(.on-wall, .clear) > .hub-head > .hub-nur:not(.hub-back) { display: inline-flex; }
+  body.mobile:not(.echo) .sw[data-dock="max"]:not(.on-wall, .clear) > .hub-head > .hub-back, body.mobile .hub-page-head > .hub-back { display: inline-flex; }
+  body.mobile:not(.echo) .sw[data-dock="max"]:not(.on-wall, .clear):has(> .hub-head) { height: calc(100% - 64px - env(safe-area-inset-bottom, 0px)) !important; }
+  body.mobile .sw > .hub-head, body.mobile .hub-page-head { min-height: calc(57px + env(safe-area-inset-top, 0px)); padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+  body.mobile .sw > .hub-head h2, body.mobile .hub-page-head b { display: block; font-size: 14px; letter-spacing: .1em; }
+  body.mobile .sw > .hub-head h2 > svg, body.mobile:not(.echo) :is(#s3, #kg, #wb) > .kg-head h2 > svg { display: none; }
+  body.mobile .hub-page-head > .hub-page-x, body.mobile .hub-page-head > svg.i { display: none; }
+  /* 3D-Scan, Gehirn, Weltblick (.kg-head): gleicher Kopf wie die übrigen Gruppen-Fenster */
+  body:not(.echo) :is(#s3, #kg, #wb) > .kg-head { min-height: 61px; box-sizing: border-box; padding: 8px 16px; gap: 8px; position: relative; background: linear-gradient(90deg, rgba(var(--acc-rgb), .12), transparent 70%); }
+  body:not(.echo) :is(#s3, #kg, #wb) > .kg-head h2 { margin-right: auto; font: 600 16px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); text-shadow: 0 0 14px rgba(var(--acc-rgb), .5); }
+  body.mobile:not(.echo) :is(#s3, #kg, #wb) > .kg-head { min-height: 57px; padding: 8px 14px; } body.mobile:not(.echo) :is(#s3, #kg, #wb) > .kg-head h2 { font-size: 14px; letter-spacing: .1em; }
+  body:not(.mobile) #kg > .kg-head { flex-wrap: nowrap; } body:not(.mobile) #kg > .kg-head > .kg-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; } body:not(.mobile) #kg > .kg-head > .kg-filters > * { flex: none; }
+  body:not(.mobile) #kg > .kg-head > .kg-stats { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 60px; }
   /* Gruppen-Seite (Mitschreiben, Anzeige): ganzer Bildschirm wie 3D-Scan, große Karten je Funktion */
   .hub-page { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; background: var(--surf, #07111d); }
   .hub-page[hidden] { display: none !important; }
-  .hub-page-head { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
-  .hub-page-head > .i { width: 22px; height: 22px; stroke: var(--accent); }
-  .hub-page-head b { font: 700 18px/1 var(--display, inherit); letter-spacing: .2em; text-transform: uppercase; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  body.mobile .hub-page-head b { font-size: 15px; letter-spacing: .12em; }
-  .hub-page-x { flex: none; margin-left: auto; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--fg, #dbe7f3); cursor: pointer; }
-  .hub-page-x .i { width: 18px; height: 18px; }
+  .hub-page-head { display: flex; align-items: center; gap: 10px; min-height: 61px; box-sizing: border-box; padding: 14px 16px; border-bottom: 1px solid var(--line); background: linear-gradient(90deg, rgba(var(--acc-rgb), .12), transparent 70%); }
+  .hub-page-head > .i { width: 20px; height: 20px; stroke: var(--accent); }
+  .hub-page-head b { font: 600 16px var(--display, inherit); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); text-shadow: 0 0 14px rgba(var(--acc-rgb), .5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .hub-page-x { flex: none; margin-left: auto; }
   .hub-page-grid { flex: 1 1 auto; overflow-y: auto; padding: 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; align-content: start; }
   .hub-page-grid > button { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 20px; min-height: 140px; border-radius: 14px; border: 1px solid var(--line); background: rgba(var(--acc-rgb, 34, 211, 238), .04); color: var(--fg, #dbe7f3); cursor: pointer; text-align: left; font: inherit; }
   .hub-page-grid > button:hover { border-color: var(--accent); background: var(--accent-dim); }
   .hub-page-grid > button .i { width: 30px; height: 30px; stroke: var(--accent); }
   .hub-page-grid > button b { font: 700 16px/1.2 var(--body, inherit); }
   .hub-page-grid > button small { color: var(--muted); font-size: 13px; line-height: 1.35; }
-  body.mobile .hub-page { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
+  body.mobile .hub-page { bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
   body.mobile .hub-page-grid { grid-template-columns: 1fr 1fr; padding: 12px; gap: 10px; }
   body.mobile .hub-page-grid > button { min-height: 120px; padding: 14px; }
   .hub-pop { position: fixed; z-index: 90; min-width: 220px; padding: 8px; border-radius: 14px; border: 1px solid var(--line-strong); background: rgba(var(--panel-rgb, 8, 20, 34), .97); box-shadow: 0 18px 50px rgba(0,0,0,.55); display: flex; flex-direction: column; gap: 4px; }
