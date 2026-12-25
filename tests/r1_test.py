@@ -149,6 +149,13 @@ if os.environ.get("FAKE_MTK_CFG"):
         print("DeviceClass - [LIB]: Couldn't get device configuration."); sys.stdout.flush()
         time.sleep(0.02)
     time.sleep(30)
+if os.environ.get("FAKE_MTK_HS"):
+    print("[Jarvis] Start-Hülle aktiv: schnelle Suche + Handshake-Diagnose")
+    for _ in range(8):
+        print("[Jarvis] Handshake ohne Antwort nach 1 ms (PID 20ff, Schnittstelle 0): NotImplementedError: Operation not supported or unimplemented on this platform")
+        print("Preloader - [LIB]: Status: Handshake failed, retrying..."); sys.stdout.flush()
+        time.sleep(0.02)
+    time.sleep(30)
 if os.environ.get("FAKE_MTK_ENUM"):
     for _ in range(40):
         print("Port - [LIB]: \x1b[33mUSB enumeration error: [Errno None] Other error - retrying...\x1b[0m"); sys.stdout.flush()
@@ -518,6 +525,28 @@ check("usbser" in m and "nicht für Jarvis frei" in m, f"„Couldn't get device 
 check(any("Preloader-Treiber: usbser" in x for x in _jl) and sum("device configuration" in x for x in _jl) == 1
       and not any("fallback" in x.lower() for x in _jl), "Protokoll zeigt den Treiber am Preloader, Fehlerzeile nur einmal")
 check(not h._r1_ase_ok(), "AllSigningEqual-Prüfung ist unter Linux aus")
+
+# ------------------------------------------------------------------ R1-Preloader 20FF: Handshake ohne WinUSB (NotImplementedError)
+os.environ["FAKE_MTK_HS"] = "1"
+_d = tmp / "hs20ff"
+_d.mkdir()
+_sv = h._r1_com_treiber
+h._r1_com_treiber = lambda: [{"id": "USB\\VID_0E8D&PID_20FF\\5&1", "dienst": "usbccgp", "inf": "usb.inf", "problem": ""}]
+_jl = []
+try:
+    h._r1_mtk({}, lambda m, p=None: _jl.append(str(m)), ["reset"], _d, 0, 1, timeout=60)
+    m = ""
+except RuntimeError as e:
+    m = str(e)
+h._r1_com_treiber = _sv
+os.environ.pop("FAKE_MTK_HS")
+check("nicht für Jarvis frei" in m and "usbccgp" in m, f"Handshake mit NotImplementedError -> Abbruch mit Treiber-Info statt Endlosschleife ({m[:140]})")
+check(sum("Handshake ohne Antwort" in x for x in _jl) == 1 and any("Preloader-Treiber: usbccgp" in x for x in _jl),
+      "Protokoll: Handshake-Grund einmal + Treiber am Preloader")
+_w = h.R1_WIN_WINUSB
+check(all(f"USB\\VID_0E8D&PID_{x}" in _w for x in ("2000", "20FF", "2001", "0003")) and "PID_(0003|2000|2001|201D|20FF|3000)" in _w,
+      "WinUSB-INF + Aufräumen kennen auch 20FF (R1-Preloader) und 2001 (DA)")
+check(0x20FF in h.R1_MTK_PIDS, "USB-Suche kennt 20FF")
 
 
 # ------------------------------------------------------------------ Start-Hülle: Konfiguration aus dem Deskriptor (Windows + WinUSB)
