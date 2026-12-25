@@ -33,6 +33,8 @@ PKGS="python3 python3-venv python3-pip curl ca-certificates tar sudo network-man
 apt-get install -y -qq --no-install-recommends $PKGS
 # Raspberry Pi: pinctrl (GPIO) und vcgencmd (Strom/Temperatur)
 apt-cache show raspi-utils >/dev/null 2>&1 && apt-get install -y -qq --no-install-recommends raspi-utils || true
+# Cluster: Texterkennung, damit der Pi beim Lesen gescannter Seiten mithilft
+apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-deu || echo "Hinweis: tesseract nicht installiert"
 # USB-Geräte flashen (Android/MediaTek z. B. Rabbit R1, ESP): adb, fastboot, libusb, pyserial
 for p in adb fastboot python3-serial libusb-1.0-0; do apt-get install -y -qq --no-install-recommends "$p" || echo "Hinweis: $p nicht installiert"; done
 cat > /etc/udev/rules.d/51-jarvis-knoten.rules <<'EOF'
