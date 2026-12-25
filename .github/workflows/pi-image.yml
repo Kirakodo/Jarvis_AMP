@@ -1,10 +1,12 @@
-# Jarvis-Knoten: SD-Karten-Image für Raspberry Pi (ohne Bildschirm) testen, bauen und bereitstellen.
-# Ergebnis: https://github.com/Kirakodo/Jarvis_AMP/releases/download/raspberry-pi/jarvis-knoten-pi.img.xz
+# Jarvis-Knoten: SD-Karten-Images für Raspberry Pi (ohne Bildschirm) testen, bauen und bereitstellen.
+# Ergebnis im Release "raspberry-pi" (Jarvis lädt es beim Beschreiben einer Karte selbst, Geräte → Raspberry Pi):
+#   jarvis-knoten-pi.img.xz        64 Bit: Pi 3, 4, 400, 5, 500, Zero 2 W, CM3/4/5
+#   jarvis-knoten-pi-32bit.img.xz  32 Bit, leichte Version: Pi 1, 2, Zero, Zero W, CM1 (läuft bis zum Pi 4)
 #
-# Test: Brücke, Routing, Werkzeuge, Einrichtung (tests/knoten_test.py) und ein echter Durchlauf Server <-> Knoten
-# (zwei HUD-Dienste mit eigenem Zertifikat, knoten.py dazwischen). Bau: Raspberry Pi OS Lite 64 Bit + Jarvis-Knoten
-# auf einem ARM64-Runner (chroot, kein Emulator). Veröffentlicht wird nur von main.
-# HUD-Änderungen brauchen kein neues Image: der Knoten holt sie sich selbst (wie der PC).
+# Test: Brücke, Routing, Werkzeuge, Einrichtung (tests/knoten_test.py), Karte beschreiben (tests/pi_sd_test.py) und ein
+# echter Durchlauf Server <-> Knoten. Bau: Raspberry Pi OS Lite + Jarvis (64 Bit ohne Emulator, 32 Bit mit qemu als ARMv6).
+# Veröffentlicht wird nur von main, mit jeder Jarvis-Version, die etwas am Pi ändert. Kommen mehrere schnell
+# hintereinander, wird nur die neueste gebaut.
 name: Pi-Image
 
 on:
@@ -12,26 +14,33 @@ on:
     branches: [main]
     paths:
       - "pi/**"
-      - "client/knoten.py"
-      - "client/knoten_setup.py"
+      - "client/knoten*.py"
       - "client/install-jarvis.sh"
       - "client/start-jarvis.sh"
-      - "tests/knoten_test.py"
+      - "server/hud/**"
+      - "version-basis.txt"
+      - "tests/pi_image_probe.py"
       - ".github/workflows/pi-image.yml"
   pull_request:
     paths:
       - "pi/**"
-      - "client/knoten.py"
-      - "client/knoten_setup.py"
+      - "client/knoten*.py"
       - "client/install-jarvis.sh"
       - "client/start-jarvis.sh"
       - "server/hud/hud_server.py"
-      - "tests/knoten_test.py"
+      - "server/hud/assets/jarvis_sd.py"
+      - "server/hud/assets/pi-schonen.sh"
+      - "tests/knoten*_test.py"
+      - "tests/pi_*.py"
       - ".github/workflows/pi-image.yml"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: pi-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -45,33 +54,43 @@ jobs:
           python-version: "3.12"
       - name: Skripte ohne Syntaxfehler
         run: |
-          bash -n pi/install-knoten.sh && bash -n pi/build-image.sh && bash -n client/start-jarvis.sh
-          python -m py_compile client/knoten.py client/knoten_setup.py
+          bash -n pi/install-knoten.sh && bash -n pi/build-image.sh && bash -n client/start-jarvis.sh && bash -n server/hud/assets/pi-schonen.sh
+          python -m py_compile client/knoten.py client/knoten_setup.py client/knoten_leicht.py server/hud/assets/jarvis_sd.py
       - name: Pakete
         run: pip install fastapi uvicorn httpx psutil numpy python-multipart
       - name: Brücke, Routing, Werkzeuge, Einrichtung
         run: python tests/knoten_test.py
+      - name: Karte beschreiben (nachgebaute Karten)
+        run: python tests/pi_sd_test.py
       - name: Durchlauf Server <-> Knoten (echte HUD-Dienste)
         run: python tests/knoten_e2e_test.py
 
   image:
-    name: Image bauen (Raspberry Pi OS Lite 64 Bit)
+    name: Image bauen (${{ matrix.bit }} Bit)
     needs: test
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { bit: 64, datei: jarvis-knoten-pi }
+          - { bit: 32, datei: jarvis-knoten-pi-32bit }
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0  # für die Versionsnummer (.github/scripts/version.sh)
       - name: Werkzeuge
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq parted e2fsprogs xz-utils
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq parted e2fsprogs dosfstools xz-utils ${{ matrix.bit == 32 && 'qemu-user-static binfmt-support' || '' }}
       - name: Image bauen
-        run: sudo -E pi/build-image.sh dist
+        run: sudo -E pi/build-image.sh dist ${{ matrix.bit }}
       - name: Als Artefakt (Pull Request)
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: jarvis-knoten-pi
+          name: ${{ matrix.datei }}
           path: dist/
           retention-days: 3
           compression-level: 0
@@ -79,19 +98,41 @@ jobs:
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
+          DATEI: ${{ matrix.datei }}.img.xz
         run: |
-          NOTE="Jarvis-Knoten für Raspberry Pi 3, 4, 5 und Zero 2 W (ohne Bildschirm), Version $(.github/scripts/version.sh) (Stand ${GITHUB_SHA:0:7}).
+          gh release view raspberry-pi >/dev/null 2>&1 \
+            || gh release create raspberry-pi --title "Jarvis-Knoten (Raspberry Pi)" --notes "Wird gebaut …" --target "$GITHUB_SHA" --prerelease || true
+          # Erst unter anderem Namen hochladen, dann tauschen: der feste Link ist nur einen Moment weg statt minutenlang
+          cd dist
+          for f in "$DATEI" "$DATEI.sha256"; do mv "$f" "neu-$f"; done
+          gh release upload raspberry-pi "neu-$DATEI" "neu-$DATEI.sha256" --clobber
+          id() { gh api "repos/$GITHUB_REPOSITORY/releases/tags/raspberry-pi" --jq ".assets[] | select(.name==\"$1\") | .id"; }
+          for f in "$DATEI.sha256" "$DATEI"; do
+            NEU="$(id "neu-$f")"; ALT="$(id "$f")"
+            [ -z "$ALT" ] || gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$ALT"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$NEU" -f name="$f" --jq .name
+          done
 
-          1. jarvis-knoten-pi.img.xz herunterladen.
-          2. Raspberry Pi Imager: Gerät wählen, Betriebssystem \"Eigenes Image verwenden\", diese Datei, SD-Karte, Schreiben (Einstellungen anpassen: Nein).
-          3. SD-Karte am PC öffnen (Laufwerk bootfs), jarvis.txt ausfüllen (WLAN, Jarvis-Adresse, Passwort, Fingerabdruck). Die Werte zeigt Jarvis im Fenster Knoten unter \"Knoten hinzufügen\".
-          4. Karte in den Pi, Strom an. Nach 2-3 Minuten erscheint er in Jarvis.
+  text:
+    name: Release-Text
+    needs: image
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTE="Jarvis-Knoten für Raspberry Pi (ohne Bildschirm), Version $(.github/scripts/version.sh) (Stand ${GITHUB_SHA:0:7}).
+
+          Am einfachsten in Jarvis: Geräte → Raspberry Pi → Karte beschreiben. WLAN und Jarvis-Zugang kommen gleich mit drauf, danach nur Karte in den Pi und Strom an.
+
+          - jarvis-knoten-pi.img.xz: Pi 3, 4, 400, 5, 500, Zero 2 W, Compute Module 3/4/5 (64 Bit).
+          - jarvis-knoten-pi-32bit.img.xz: Pi 1, Pi 2, Zero, Zero W, Compute Module 1 (32 Bit, leichte Version ohne Flashen von ESP/ThinkKira/Echo).
+
+          Von Hand: Raspberry Pi Imager, \"Eigenes Image verwenden\", Einstellungen anpassen: Nein. Danach auf dem Laufwerk bootfs die Datei jarvis.txt ausfüllen.
           Ohne PC: jarvis.txt leer lassen, mit dem WLAN \"Jarvis-Setup\" (Passwort jarvis-setup) verbinden, http://10.42.0.1 öffnen.
-          Updates kommen danach automatisch (wie am PC)."
-          if gh release view raspberry-pi >/dev/null 2>&1; then
-            gh release upload raspberry-pi dist/jarvis-knoten-pi.img.xz dist/jarvis-knoten-pi.img.xz.sha256 --clobber
-            gh release edit raspberry-pi --notes "$NOTE" --prerelease
-          else
-            gh release create raspberry-pi dist/jarvis-knoten-pi.img.xz dist/jarvis-knoten-pi.img.xz.sha256 \
-              --title "Jarvis-Knoten (Raspberry Pi)" --notes "$NOTE" --target "$GITHUB_SHA" --prerelease
-          fi
+          Updates kommen danach automatisch, höchstens einmal am Tag (schont die Karte)."
+          gh release edit raspberry-pi --notes "$NOTE" --prerelease

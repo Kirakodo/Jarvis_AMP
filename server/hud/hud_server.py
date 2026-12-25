@@ -2359,7 +2359,11 @@ _PC_FILES = {"server/hud/index.html": "index.html", "server/hud/hud_server.py": 
              "client/uninstall-jarvis.ps1": "../launcher/uninstall-jarvis.ps1",
              "client/install-jarvis.sh": "../launcher/install-jarvis.sh", "client/start-jarvis.sh": "../launcher/start-jarvis.sh",
              "server/tts/tts_server.py": "../tts/tts_server.py",
-             "client/knoten.py": "../launcher/knoten.py", "client/knoten_setup.py": "../launcher/knoten_setup.py"}
+             "client/knoten.py": "../launcher/knoten.py", "client/knoten_setup.py": "../launcher/knoten_setup.py",
+             "client/knoten_leicht.py": "../launcher/knoten_leicht.py"}
+
+
+HEADLESS = os.environ.get("JARVIS_HEADLESS") == "1"  # Jarvis-Knoten (Raspberry Pi ohne Bildschirm)
 
 
 def _install_update(sha: str) -> int:
@@ -2387,12 +2391,17 @@ def _install_update(sha: str) -> int:
                 if not (str(dest).startswith(str(HERE.resolve())) or str(dest).startswith(str((HERE.parent / "launcher").resolve()))
                         or (rel == "server/tts/tts_server.py" and dest.parent.is_dir())):
                     continue
+                n += 1
+                neu = tar.extractfile(m).read()
+                if dest.is_file() and dest.stat().st_size == len(neu) and dest.read_bytes() == neu:
+                    continue  # unverändert: nichts schreiben (schont die SD-Karte am Knoten)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 part = dest.with_name(dest.name + ".neu")
-                part.write_bytes(tar.extractfile(m).read())
+                part.write_bytes(neu)
                 part.replace(dest)
-                n += 1
     VERSION_FILE.write_text(sha, encoding="ascii")
+    if HEADLESS and hasattr(os, "sync"):
+        os.sync()  # Knoten: der Strom kann jederzeit weg sein
     return n
 
 
@@ -2405,7 +2414,7 @@ UPDATE_OK = HERE / "update-ok"
 UPDATE_BAD = HERE / "update-bad.txt"
 UPDATE_ROLLBACK = HERE / "update-rollback.json"
 BACKUP_ROOT = HERE / ".backup"
-UPDATE_CONFIRM_SECS = int(os.environ.get("JARVIS_UPDATE_CONFIRM_SECONDS", "60") or 60)
+UPDATE_CONFIRM_SECS = int(os.environ.get("JARVIS_UPDATE_CONFIRM_SECONDS", "300" if HEADLESS else "60") or 60)
 
 
 def _update_log(msg: str) -> None:
@@ -2630,11 +2639,19 @@ async def _pc_follow_target() -> str:
     return ""                                             # Server holt das Update noch, erst danach der PC
 
 
+def _knoten_update_pause() -> bool:
+    """Knoten sammeln Updates: von selbst höchstens eins am Tag (jedes Update schreibt rund 40 MB auf die SD-Karte)."""
+    try:
+        return HEADLESS and abs(time.time() - VERSION_FILE.stat().st_mtime) < 86400
+    except OSError:
+        return False
+
+
 async def _autoupdate_loop() -> None:
     await asyncio.sleep(120)
     while True:
         try:
-            if _autoupdate_on() and time.time() - _last_activity["t"] > AUTOUPDATE_IDLE:
+            if _autoupdate_on() and time.time() - _last_activity["t"] > AUTOUPDATE_IDLE and not _knoten_update_pause():
                 sha = await _pc_follow_target()
                 if sha and sha != _current_version() and sha not in _bad_shas() \
                         and not await _stand_pruefen(_current_version(), sha, "automatisch"):
@@ -3924,13 +3941,13 @@ def _known_touch(dev: str, force: bool = False, **extra) -> None:
 
 
 @app.get("/j/poll")
-async def poll(request: Request, since: int = 0, wake: int = 0, name: str = "", mode: str = "", art: str = "", ab: int = 0, aud: int = 0):
+async def poll(request: Request, since: int = 0, wake: int = 0, name: str = "", mode: str = "", art: str = "", ab: int = 0, aud: int = 0, leicht: int = 0):
     dev = _device_id(request)
     old = _devices.get(dev) or {}
     name = _clean_dev_name(name)
     _devices[dev] = {**old, "seen": time.time(), "wake": bool(wake), "name": name[:40], "mode": mode[:10], "art": art[:12],
                      "ip": _client_ip(request), "ua": request.headers.get("user-agent", "")[:200],
-                     "since": old.get("since") or time.time(), "aud": bool(aud)}
+                     "since": old.get("since") or time.time(), "aud": bool(aud), "leicht": bool(leicht)}
     _known_touch(dev)
     if since <= 0 and not ab:  # ab=1: "since" gilt auch bei 0 (Knoten an einem Server, der noch kein Ereignis hatte)
         r = _q("SELECT MAX(id) AS m FROM events", one=True)
@@ -22058,7 +22075,8 @@ _pc_claimed: dict[str, float] = {}
 def _pc_target(dev: str) -> str:
     """Ein PC mit offenem Jarvis-HUD: am liebsten das fragende Geraet, sonst der zuletzt aktive PC."""
     now = time.time()
-    pcs = [(k, v) for k, v in _devices.items() if v.get("mode") == "pc" and now - v.get("seen", 0) < 20]
+    # Leichte Knoten (alte/kleine Pis) können nur die knoten_*-Aktionen, keine PC-Aufträge
+    pcs = [(k, v) for k, v in _devices.items() if v.get("mode") == "pc" and now - v.get("seen", 0) < 20 and not v.get("leicht")]
     if not pcs:
         return ""
     for k, _v in pcs:
@@ -44502,7 +44520,7 @@ async def _tka_knoten_geraete() -> None:
                 doppelt = {x["id"] for x in usb if x["id"] != alt["id"] and (x in gleich or x.get("chip_id") == g["id"])}
                 if doppelt:
                     _esp_store([x for x in _esp_list() if x["id"] not in doppelt])
-    await asyncio.gather(*(einer(k) for k in [*_knoten_ids(), *_esp_ha_list()[:1]]))
+    await asyncio.gather(*(einer(k) for k in [*_knoten_ids(voll=True), *_esp_ha_list()[:1]]))
 
 
 def _tka_geraete() -> list[dict]:
@@ -46705,7 +46723,7 @@ async def _esp_pc(dev: str, action: str, args: dict, timeout: float = 30.0) -> d
         return await _esp_ha_do(has[0], action, {**args, "port": hm.group(1)}, timeout)
     if action in ("esp_usb_list", "tk_ble_scan") and has:  # PC/Knoten und Home Assistant zusammen
         return await _esp_with_ha(dev, action, args, timeout, has[0])
-    if action == "esp_usb_list" and _knoten_ids():
+    if action == "esp_usb_list" and _knoten_ids(voll=True):
         return await _esp_usb_list_all(dev, timeout)
     pc, phones = bool(_pc_target(dev)), _esp_phone_list()
     if action == "esp_scan":
@@ -46776,8 +46794,8 @@ def _esp_ha_ble_found(lst: list) -> list[dict]:
 
 async def _esp_with_ha(dev: str, action: str, args: dict, timeout: float, ha: str) -> dict:
     """USB-Anschlüsse oder Bluetooth-Geräte von PC/Knoten und Home Assistant zusammen."""
-    pc = bool(_pc_target(dev)) or (action == "esp_usb_list" and _knoten_ids())
-    other = (_esp_usb_list_all(dev, timeout) if action == "esp_usb_list" and _knoten_ids() else _esp_pc_only(dev, action, args, timeout)) if pc else None
+    pc = bool(_pc_target(dev)) or (action == "esp_usb_list" and _knoten_ids(voll=True))
+    other = (_esp_usb_list_all(dev, timeout) if action == "esp_usb_list" and _knoten_ids(voll=True) else _esp_pc_only(dev, action, args, timeout)) if pc else None
     jobs = [_esp_ha_do(ha, action, args, timeout)] + ([other] if other else [])
     rs = await asyncio.gather(*jobs, return_exceptions=True)
     ok = [r for r in rs if isinstance(r, dict)]
@@ -72956,10 +72974,12 @@ _KNOTEN_TTL = 20
 _KNG = "Jarvis-Knoten"
 
 
-def _knoten_ids(online: bool = True) -> list[str]:
+def _knoten_ids(online: bool = True, voll: bool = False) -> list[str]:
+    """voll=True: nur Knoten mit HUD-Dienst (ESP/R1/Echo flashen, Heimnetz), ohne die leichten auf alten Pis."""
     now = time.time()
     return [k for k, v in _devices.items()
-            if v.get("art") == "knoten" and v.get("mode") == "pc" and (not online or now - v.get("seen", 0) < _KNOTEN_TTL)]
+            if v.get("art") == "knoten" and v.get("mode") == "pc" and (not online or now - v.get("seen", 0) < _KNOTEN_TTL)
+            and not (voll and v.get("leicht"))]
 
 
 def _knoten_online(kid: str) -> bool:
@@ -72981,7 +73001,7 @@ def knoten_list() -> list[dict]:
         live, kn = _devices.get(k) or {}, known.get(k) or {}
         seen = max(float(live.get("seen") or 0), float(kn.get("seen") or 0))
         out.append({"id": k, "name": _knoten_name(k), "online": now - float(live.get("seen") or 0) < _KNOTEN_TTL,
-                    "seen": seen, "ip": live.get("ip") or kn.get("ip", "")})
+                    "seen": seen, "ip": live.get("ip") or kn.get("ip", ""), "leicht": bool(live.get("leicht"))})
     return sorted(out, key=lambda x: (not x["online"], -x["seen"]))
 
 
@@ -73025,7 +73045,7 @@ def _pc_target_real(dev: str) -> str:
 
 async def _esp_usb_list_all(dev: str, timeout: float) -> dict:
     """USB-Anschlüsse vom PC (falls HUD offen) und von allen Knoten zusammen. Anschlüsse am Knoten tragen dessen ID."""
-    targets = ([("", _pc_target_real(dev))] if _pc_target_real(dev) else []) + [(k, k) for k in _knoten_ids()]
+    targets = ([("", _pc_target_real(dev))] if _pc_target_real(dev) else []) + [(k, k) for k in _knoten_ids(voll=True)]
     rs = await asyncio.gather(*[_esp_pc_only(dev, "esp_usb_list", {}, timeout, target=t) for _k, t in targets], return_exceptions=True)
     if not any(isinstance(r, dict) for r in rs):
         raise ValueError(str(rs[0]) if rs else "Kein PC und kein Knoten erreichbar.")
@@ -73040,6 +73060,9 @@ async def _esp_usb_list_all(dev: str, timeout: float) -> dict:
 
 
 # ----- am Knoten selbst (läuft im HUD-Dienst des Geräts, Linux) -----
+# Der Teil zwischen den Marken läuft auf alten Pis auch ohne HUD-Dienst (client/knoten_leicht.py zieht ihn heraus):
+# nur os, time, Path, psutil, _json, _re, _socket, _subprocess, HERE und _esp_usb_ports verwenden.
+# <knoten-aktionen>
 def _kn_run(cmd: list[str], timeout: float = 20.0, sudo: bool = False) -> tuple[int, str]:
     if sudo and os.geteuid() != 0 and _shutil_which("sudo"):
         cmd = ["sudo", "-n", *cmd]
@@ -73220,6 +73243,38 @@ def _kn_power(a: dict) -> dict:
     _subprocess.Popen(["sh", "-c", f"sleep 3; {' '.join(pre)} systemctl {what}"], start_new_session=True,
                       stdin=_subprocess.DEVNULL, stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL)
     return {"meldung": "Knoten fährt herunter." if what == "poweroff" else "Knoten startet neu (ca. 1 Minute)."}
+
+
+def _kn_karte() -> dict:
+    """SD-Karte: wie viel wurde seit dem Start geschrieben, ist sie geschont?"""
+    src = next((p[0] for p in (ln.split() for ln in _kn_read("/proc/mounts").splitlines()) if len(p) > 1 and p[1] == "/"), "")
+    n = _re.sub(r"(mmcblk\d+|nvme\d+n\d+)p\d+$|([a-z]+)\d+$", r"\1\2", src.rsplit("/", 1)[-1])
+    st = _kn_read(f"/sys/block/{n}/stat").split() if n else []
+    if len(st) < 7:
+        return {}
+    mb = int(st[6]) * 512 / 1e6
+    tage = max((time.time() - psutil.boot_time()) / 86400, 1 / 24)
+    return {"geraet": n, "name": _kn_read(f"/sys/block/{n}/device/name"), "geschrieben_mb": round(mb), "pro_tag_mb": round(mb / tage) if tage >= 0.25 else None,
+            "geschont": Path("/etc/systemd/journald.conf.d/50-jarvis-schonen.conf").exists()}
+
+
+def _kn_schonen() -> dict:
+    s = next((p for p in (HERE / "assets" / "pi-schonen.sh", HERE / "pi-schonen.sh") if p.exists()), None)
+    if not s:
+        return {"meldung": "Die Karte ist schon auf wenig Schreiben eingestellt."}
+    rc, out = _kn_run(["bash", str(s)], 180, sudo=True)
+    if rc != 0:
+        raise RuntimeError(out[-300:] or "Einstellen fehlgeschlagen")
+    return {"meldung": "Die Karte wird jetzt geschont. Ganz wirksam nach dem nächsten Neustart.", "karte": _kn_karte()}
+
+
+def _kn_do(action: str, a: dict):
+    """Knoten-Aktion ausführen, None = kennt dieser Knoten nicht."""
+    fn = {"knoten_info": lambda a: {**_kn_info(), "karte": _kn_karte()}, "knoten_usb": lambda a: _kn_usb(), "knoten_wlan": _kn_wlan,
+          "knoten_bluetooth": lambda a: _kn_bt(), "knoten_gpio": _kn_gpio, "knoten_befehl": _kn_befehl, "knoten_strom": _kn_power,
+          "knoten_schonen": lambda a: _kn_schonen()}.get(action)
+    return fn(a) if fn else None
+# </knoten-aktionen>
 
 
 # ----- ThinkKira-Brücke: ein GAT am USB des Knotens im ThinkKira-Programm (PC) und in der App zeigen -----
@@ -73543,13 +73598,9 @@ def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - Jarvis-Knoten: Syst
         return _kn_prev_pc_do(action, args)
     if os.name == "nt":
         return {"fehler": "Das geht nur an einem Jarvis-Knoten (Linux)."}
-    fn = {"knoten_info": lambda a: _kn_info(), "knoten_usb": lambda a: _kn_usb(), "knoten_wlan": _kn_wlan, "knoten_bluetooth": lambda a: _kn_bt(),
-          "knoten_gpio": _kn_gpio, "knoten_befehl": _kn_befehl, "knoten_strom": _kn_power,
-          "knoten_thinkkira": _tkb_verwalten}.get(action)
-    if not fn:
-        return {"fehler": f"Unbekannte Knoten-Aktion {action}"}
     try:
-        return fn(args)
+        r = _tkb_verwalten(args) if action == "knoten_thinkkira" else _kn_do(action, args)
+        return r if r is not None else {"fehler": f"Unbekannte Knoten-Aktion {action}"}
     except Exception as exc:  # noqa: BLE001
         return {"fehler": str(exc)[:300]}
 
@@ -75324,7 +75375,7 @@ def _r1_targets(dev: str) -> list[tuple[str, str]]:
     pc = _pc_target_real(dev)
     if pc:
         out.append((pc, (_devices.get(pc) or {}).get("name") or "PC"))
-    out += [(k, _knoten_name(k)) for k in _knoten_ids()]
+    out += [(k, _knoten_name(k)) for k in _knoten_ids(voll=True)]
     return out
 
 
@@ -81118,7 +81169,7 @@ def reg_merge(quelle: str, quelle_name: str, r: dict) -> list[dict]:
 def _reg_quellen(dev: str) -> list[tuple[str, str]]:
     pc = _pc_target_real(dev)
     out = [(pc, (_kv_get("device_names", {}) or {}).get(pc) or (_devices.get(pc) or {}).get("name") or "PC")] if pc else []
-    return out + [(k, _knoten_name(k)) for k in _knoten_ids()]
+    return out + [(k, _knoten_name(k)) for k in _knoten_ids(voll=True)]
 
 
 async def reg_suchen(dev: str = "") -> dict:

@@ -7,15 +7,17 @@
 # Danach einrichten: Einrichtungsseite http://<Gerät>/ im Heimnetz, oder sudo jarvis-knoten-setup im Terminal.
 #
 # Optionen: --source <Repo-Ordner> (statt GitHub)   --image (Bau des SD-Karten-Images: nichts starten)
+#           --leicht (kleine/alte Pis: ohne HUD-Dienst, client/knoten_leicht.py; bei unter 800 MB Speicher oder 32 Bit von selbst)
 #           --user <Name> (Standard jarvis)   --sha <Commit> (Stand der Quelle, für die Update-Prüfung)
 set -euo pipefail
 
 REPO="Kirakodo/Jarvis_AMP" BRANCH="main"
-SOURCE="" IMAGE=0 U="jarvis" SHA=""
+SOURCE="" IMAGE=0 U="jarvis" SHA="" LEICHT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --source) SOURCE="$2"; shift 2 ;;
     --image) IMAGE=1; shift ;;
+    --leicht) LEICHT=1; shift ;;
     --user) U="$2"; shift 2 ;;
     --branch) BRANCH="$2"; shift 2 ;;
     --sha) SHA="$2"; shift 2 ;;
@@ -24,19 +26,26 @@ while [ $# -gt 0 ]; do
 done
 [ "$(id -u)" = 0 ] || { echo "Bitte als root starten (sudo)."; exit 1; }
 say() { echo; echo "== $* =="; }
+if [ "$IMAGE" = 0 ]; then
+  [ "$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)" -ge 800 ] || LEICHT=1
+  [ "$(getconf LONG_BIT)" = 64 ] || LEICHT=1
+  [ "$LEICHT" = 0 ] || echo "Kleiner Raspberry Pi: leichte Version (Zustand, USB, WLAN, Bluetooth, GPIO, Befehle)."
+fi
 export DEBIAN_FRONTEND=noninteractive
 
 say "Systempakete"
 apt-get update -qq
 PKGS="python3 python3-venv python3-pip curl ca-certificates tar sudo network-manager bluez rfkill iw avahi-daemon usbutils
-      openssh-server util-linux"
+      openssh-server util-linux python3-psutil python3-serial"
 apt-get install -y -qq --no-install-recommends $PKGS
 # Raspberry Pi: pinctrl (GPIO) und vcgencmd (Strom/Temperatur)
 apt-cache show raspi-utils >/dev/null 2>&1 && apt-get install -y -qq --no-install-recommends raspi-utils || true
+if [ "$LEICHT" = 0 ]; then
 # Cluster: Texterkennung, damit der Pi beim Lesen gescannter Seiten mithilft
 apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-deu || echo "Hinweis: tesseract nicht installiert"
 # USB-Geräte flashen (Android/MediaTek z. B. Rabbit R1, ESP): adb, fastboot, libusb, pyserial
 for p in adb fastboot python3-serial libusb-1.0-0; do apt-get install -y -qq --no-install-recommends "$p" || echo "Hinweis: $p nicht installiert"; done
+fi
 cat > /etc/udev/rules.d/51-jarvis-knoten.rules <<'EOF'
 # Jarvis-Knoten: USB-Geräte ohne root ansprechen (MediaTek-Bootrom/Preloader, Google/Fastboot/ADB)
 SUBSYSTEM=="usb", ATTR{idVendor}=="0e8d", MODE="0666"
@@ -67,7 +76,7 @@ echo "$U ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/010-jarvis-knoten
 chmod 440 /etc/sudoers.d/010-jarvis-knoten
 H="$(getent passwd "$U" | cut -d: -f6)"
 
-say "Jarvis (HUD-Dienst ohne Fenster)"
+say "Jarvis"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 if [ -z "$SOURCE" ]; then
   curl -fsSL "https://codeload.github.com/$REPO/tar.gz/$BRANCH" -o "$TMP/j.tgz"
@@ -76,6 +85,14 @@ if [ -z "$SOURCE" ]; then
   chmod -R a+rX "$TMP"
 fi
 SOURCE="$(cd "$SOURCE" && pwd)"
+L="$H/.openjarvis/launcher"
+if [ "$LEICHT" = 1 ]; then
+  runuser -u "$U" -- mkdir -p "$L"
+  for f in knoten.py knoten_setup.py knoten_leicht.py; do install -o "$U" -g "$(id -gn "$U")" -m 644 "$SOURCE/client/$f" "$L/$f"; done
+  python3 -I "$L/knoten_leicht.py" --aktionen "$SOURCE/server/hud/hud_server.py" "$L/knoten_aktionen.py"
+  printf '%s' "$SHA" > "$L/knoten-stand"
+  chown "$U:" "$L/knoten_aktionen.py" "$L/knoten-stand"
+else
 HAD_REMOTE=0; [ -f "$H/.openjarvis/remote.json" ] && HAD_REMOTE=1
 ARGS=(--unattended --no-start --no-voice --source "$SOURCE" --branch "$BRANCH")
 [ "$HAD_REMOTE" = 1 ] || ARGS+=(--skip-server-check --url https://127.0.0.1:9 --password noch-nicht-eingerichtet)
@@ -87,6 +104,7 @@ if [ -n "$SHA" ]; then printf '%s' "$SHA" > "$H/.openjarvis/hud/VERSION"; chown 
 runuser -u "$U" -- "$H/.openjarvis/venv/bin/python" -m pip install --disable-pip-version-check -q pyserial "esptool>=4.7,<5" || true
 # Am Knoten nicht gebraucht: Desktop-Verknüpfungen
 rm -f "$H/.local/share/applications/jarvis.desktop" "$H/Desktop/jarvis.desktop"
+fi
 
 say "Dienste"
 cat > /usr/local/sbin/jarvis-knoten-setup <<EOF
@@ -136,6 +154,9 @@ for b in /boot/firmware /boot; do
     break
   fi
 done
+
+say "SD-Karte schonen"
+bash "$SOURCE/server/hud/assets/pi-schonen.sh" || echo "Hinweis: Karte schonen nicht ganz eingestellt"
 
 if [ "$IMAGE" = 1 ]; then
   systemctl enable jarvis-knoten.service jarvis-knoten-setup.service NetworkManager.service avahi-daemon.service
