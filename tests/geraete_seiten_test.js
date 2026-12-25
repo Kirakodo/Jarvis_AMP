@@ -1,0 +1,170 @@
+/* Gruppe „Geräte“ im Aufbau der Cluster-Seite (Sven 25.12.: „alle Seiten in der Gruppe Geräte … wie die Unterseite Cluster“).
+   Startet das HUD und Chrome, gibt den Seiten nachgestellte Geräte und prüft am PC und am Handy: Kacheln oben, Karten je Gerät, Hinweise unten,
+   nichts ragt über den Rand, Detailseiten kommen zurück zur Übersicht, Knöpfe treffen das richtige Gerät, Eingaben überleben das Auffrischen.
+   Aufruf: node tests/geraete_seiten_test.js [Ordner für Bilder]   (nur Node ab 22 und Chrome, keine Pakete) */
+"use strict";
+const { spawn } = require("child_process"), fs = require("fs"), os = require("os"), path = require("path"), net = require("net");
+const ROOT = path.join(__dirname, ".."), BILDER = process.argv[2] || "";
+const CHROME = [process.env.CHROME, "/opt/pw-browsers/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find(p => p && fs.existsSync(p) && fs.statSync(p).isFile());
+const PY = process.env.PYTHON || "python3";
+const warte = ms => new Promise(r => setTimeout(r, ms));
+const fehler = []; let geprueft = 0;
+const ok = (b, t) => { geprueft++; if (!b) { fehler.push(t); console.log("FEHL " + t); } };
+const freierPort = () => new Promise(r => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+async function bis(f, ms, was) { const t = Date.now(); for (;;) { try { const x = await f(); if (x) return x; } catch {} if (Date.now() - t > ms) throw new Error("Zeit abgelaufen: " + was); await warte(150); } }
+
+/* Läuft in der Seite vor allem anderen: nachgestellte Geräte statt Server, Aufträge werden nur notiert */
+function attrappe() {
+  const jetzt = Date.now() / 1000, min = Date.now() / 60000 | 0;
+  const bef = [{ id: "neustart", n: "Neu starten", hint: "Startet das Gerät neu.", kritisch: true }, { id: "app_update", n: "App aktualisieren", hint: "Lädt die neue App." }];
+  const D = window.__D = {
+    "/j/esp": { geraete: [
+      { id: "e1", name: "Lampe Flur", typ: "tasmota", typ_name: "Tasmota", verbindung: "wlan", adresse: "192.168.178.51", version: "14.2.0", neueste: "14.3.0", update: true, online: true, seen: jetzt - 40, status: { online: true, rssi: -58 } },
+      { id: "e2", name: "ThinkKira M5", typ: "thinkkira", typ_name: "ThinkKira", modell: "m5", verbindung: "wlan", adresse: "192.168.178.60", version: "0.9.4", neueste: "0.9.4", online: true, seen: jetzt - 90, status: { online: true, akku: 76, rssi: -67 } },
+      { id: "e3", name: "Lichtband <b>Küche</b>", typ: "wled", typ_name: "WLED", verbindung: "wlan", adresse: "192.168.178.52", version: "0.15.1", online: false, seen: jetzt - 90000, status: {} }],
+      pc: true, handy: [], ha: true, ha_bruecke: [], suche: {}, vorschlaege: [], jobs: [], typen: { tasmota: "Tasmota" }, modelle: { m5: { name: "ThinkKira M5", geraet: "M5", repo: "x/y", seiten: ["konfigurator", "loader"], neueste: "0.9.4" } } },
+    "/j/knoten": { knoten: [{ id: "k1", name: "Pi Wohnzimmer", online: true, seen: jetzt, ip: "192.168.178.70" }, { id: "k2", name: "Pi Werkstatt", online: false, seen: jetzt - 86400, ip: "192.168.178.71" }], image: "", skript: "" },
+    "/j/pi": { job: null, modelle: [{ id: "pi4", n: "Raspberry Pi 4", wlan: true }, { id: "pi5", n: "Raspberry Pi 5", wlan: true }], wlan_gemerkt: "Heimnetz", name: "Pi", leicht: false },
+    "/j/r1": { wlan_gemerkt: "Heimnetz", job: null, geraet: { jarvis: true, t: jetzt - 864000, ueber: "PC", sicherung: "r1-sicherung.img" }, risiko: "Beim Umflashen kann etwas schiefgehen.", text: "" },
+    "/j/spot": { wlan_gemerkt: "Heimnetz", job: null, geraet: { jarvis: true, t: jetzt - 432000 }, risiko: "Beim Umflashen kann etwas schiefgehen.", text: "", modelle: {}, wege: {}, nein: [], geste: "" },
+    "/j/techo5/stand": { geraete: [{ name: "Echo Küche", verbunden: true, version: "1.2", fehler: [] }], eintrag: "", adresse: "", fingerabdruck: "" },
+    "/j/ruview": { conf: true, art: "server", url: "", ok: true, msg: "", server: { eingerichtet: true, zustand: "running", laeuft: true, modus: "esp32", erlaubt: "192.168.178.0/24", version: "0.6" }, zuletzt: "gerade eben",
+      hist: Array.from({ length: 180 }, (_, i) => [min - 179 + i, i > 60 && i < 150 ? 1 : 0, 1]), knoten: [{ mac: "aa:bb", nr: 1, name: "Board Wohnzimmer", chip: "ESP32-S3", ssid: "Heimnetz", fertig: true }], job: null, setup: {},
+      raum: { anwesend: true, personen: 1, bewegung_kraft: 34, bewegung_text: "bewegt sich leicht", rssi: -55, atmung: 14, puls: 68, sturz: false, demo: false, quelle: "esp32", frisch: true, sicherheit: 91, knoten: [{ id: 1, rssi: -54, hz: 20 }], plaetze: [], keypoints: [] } },
+    "/j/cyber/netz": { pc: true, auto: true, koeder: {}, feed: [], lecks: [], leck_mails: [], fritz: { host: "", user: "", pass: false }, netz: { t: jetzt - 300, netze: ["192.168.178.0/24"], gateway: "192.168.178.1", ms: 900 },
+      radar: [{ id: "n1", anzeige: "fritz.box", ip: "192.168.178.1", mac: "aa:01", hersteller: "AVM", art: "Router", dienste: ["http"], online: true, router: true }, { id: "n2", anzeige: "PC Büro", ip: "192.168.178.20", mac: "aa:02", hersteller: "ASUS", art: "PC", online: true, ich: true },
+        { id: "n3", anzeige: "Unbekannt", ip: "192.168.178.99", mac: "aa:03", hersteller: "Tuya", art: "Smart Home", online: true, fremd: true }, { id: "n4", anzeige: "Tablet", ip: "192.168.178.41", mac: "aa:04", hersteller: "Samsung", art: "Tablet", online: false, gesperrt: true }],
+      signale: { t: jetzt - 600, fehler: [], wlan: [{ ssid: "Heimnetz", bssid: "aa:10", signal: 88, kanal: 6, auth: "WPA3", bekannt: true }, { ssid: "Gast offen", bssid: "aa:11", signal: 41, kanal: 11, auth: "offen", offen: true }],
+        bluetooth: [{ name: "", adresse: "bb:01", rssi: -71, tracker: "AirTag" }, { name: "Kopfhörer", adresse: "bb:02", rssi: -52 }] } },
+    "/j/devices": { devices: [{ id: "d1", name: "Echo Spot Schlafzimmer", own_name: "Echo Spot", online: true, seen: jetzt, ip: "192.168.178.80", wake: true, stats: { cpu: 22, ram_percent: 61, ram_used_gb: .6, ram_total_gb: 1, disk_percent: 48, battery: { temp_c: 41 }, net: "WLAN", os: "Android 11", app_version: "2.0.180" }, befehle: bef },
+      { id: "d2", name: "Handy", online: true, seen: jetzt, stats: { os: "Android 15" }, befehle: bef }] },
+  };
+  window.__POST = [];
+  const echt = window.fetch.bind(window), antwort = o => new Response(JSON.stringify(o), { status: 200, headers: { "Content-Type": "application/json" } });
+  window.fetch = async (u, o = {}) => {
+    const p = new URL(typeof u === "string" ? u : u.url, location.href).pathname, m = (o.method || (u && u.method) || "GET").toUpperCase();
+    if (m === "GET" && D[p]) return antwort(D[p]);
+    if (m === "POST" && (D[p] || p === "/j/geraet-befehl")) {
+      const b = JSON.parse(o.body || "{}"); __POST.push([p, b]);
+      if (p === "/j/knoten" && b.aktion === "info") return antwort({ ok: true, daten: { modell: "Raspberry Pi 4 Model B", system: "Raspberry Pi OS", temperatur_c: 52, cpu_prozent: 12, ram_mb: [812, 3792], speicher_gb: [6.4, 29], laufzeit_h: 120, ips: ["192.168.178.70"], wlan: { ssid: "Heimnetz", signal: 74 }, jarvis: "verbunden", karte: { geraet: "sd", geschont: true, geschrieben_mb: 120, pro_tag_mb: 24 } } });
+      if (p === "/j/pi") return antwort({ ziele: [] });
+      return antwort({ ok: true, meldung: "OK" });
+    }
+    return echt(u, o);
+  };
+}
+
+(async () => {
+  if (!CHROME || typeof WebSocket === "undefined") { console.log("::error::Chrome oder Node ab 22 fehlt"); process.exit(1); }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hud-gseiten-")), port = await freierPort();
+  fs.cpSync(path.join(ROOT, "server", "hud"), path.join(tmp, "hud"), { recursive: true });
+  fs.writeFileSync(path.join(tmp, "hud", "autoupdate.flag"), "0");
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPEN)?JARVIS_/.test(k)));
+  const log = fs.openSync(path.join(tmp, "hud.log"), "w");
+  const srv = spawn(PY, ["hud_server.py"], { cwd: path.join(tmp, "hud"), stdio: ["ignore", log, log],
+    env: { ...env, HOME: tmp, USERPROFILE: tmp, HF_HUB_OFFLINE: "1", JARVIS_HUD_PORT: String(port), JARVIS_DATA_DIR: path.join(tmp, "data") } });
+  const chr = spawn(CHROME, ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--remote-debugging-port=0", "--no-first-run", "--user-data-dir=" + path.join(tmp, "chrome"), "about:blank"], { stdio: "ignore" });
+  const ende = code => { srv.kill("SIGKILL"); chr.kill("SIGKILL"); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }); } catch {} process.exit(code); };
+  try {
+    const url = `http://127.0.0.1:${port}/`;
+    const zeile = await bis(() => fs.readFileSync(path.join(tmp, "chrome", "DevToolsActivePort"), "utf8").trim().split("\n"), 30000, "Chrome");
+    await bis(async () => (await fetch(url)).ok, 90000, "HUD-Server");
+    const ws = new WebSocket(`ws://127.0.0.1:${zeile[0]}${zeile[1]}`); await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+    let nr = 0; const offen = new Map(), krach = [];
+    ws.onmessage = m => { const d = JSON.parse(m.data), p = offen.get(d.id); if (d.method === "Runtime.exceptionThrown") krach.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text); if (p) { offen.delete(d.id); d.error ? p[1](new Error(d.error.message)) : p[0](d.result); } };
+    const cdp = (method, params = {}, sessionId) => new Promise((r, j) => { const id = ++nr; offen.set(id, [r, j]); ws.send(JSON.stringify({ id, method, params, sessionId })); });
+
+    for (const mob of [false, true]) {
+      const wo = mob ? "Handy" : "PC";
+      const { browserContextId } = await cdp("Target.createBrowserContext");
+      const { targetId } = await cdp("Target.createTarget", { url: "about:blank", browserContextId });
+      const { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true });
+      const c = (m, p) => cdp(m, p, sessionId);
+      await c("Emulation.setDeviceMetricsOverride", { width: mob ? 412 : 1440, height: mob ? 830 : 900, deviceScaleFactor: BILDER ? 2 : 1, mobile: mob });
+      if (mob) { await c("Emulation.setTouchEmulationEnabled", { enabled: true }); await c("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Mobile Safari/537.36" }); }
+      const js = async (f, ...a) => { const r = await c("Runtime.evaluate", { expression: `(${f})(...${JSON.stringify(a)})`, awaitPromise: true, returnByValue: true });
+        if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
+      const bild = async n => { if (BILDER) { await warte(500); fs.mkdirSync(BILDER, { recursive: true }); fs.writeFileSync(path.join(BILDER, `${n}-${mob ? "handy" : "pc"}.png`), Buffer.from((await c("Page.captureScreenshot", { format: "png" })).data, "base64")); } };
+      await c("Page.enable"); await c("Runtime.enable");
+      await c("Page.addScriptToEvaluateOnNewDocument", { source: `(${attrappe})()` });
+      await c("Page.navigate", { url });
+      await bis(() => js(() => typeof HUB !== "undefined" && typeof NOSCROLL !== "undefined"), 40000, "HUD geladen"); await warte(BILDER ? 9000 : 1500);
+      const auf = id => js(id => { SHOW.closeAll(); FRONT.clear(); runAct(id); }, id);
+      const klick = (dlg, sel) => js((d, s) => { const b = document.querySelector(`#${d} ${s}`); if (!b) return false; b.click(); return true; }, dlg, sel);
+      const da = (dlg, sel, was) => bis(() => js((d, s) => { const e = document.querySelector(`#${d} ${s}`); return !!e && e.checkVisibility(); }, dlg, sel), 6000, was).catch(() => false);
+      /* Ragt etwas über den Rand? (Text darf mit … enden) */
+      const breit = dlg => js(d => { const b = document.querySelector(`#${d} .dlg-body`), r = b.getBoundingClientRect(); return [...b.querySelectorAll("*")].filter(e => e.checkVisibility() && !e.closest("svg, canvas, .rv-strip")).filter(e => { const q = e.getBoundingClientRect(); return q.width && q.right > r.right + 1; }).slice(0, 3).map(e => e.tagName + "." + e.className + " " + e.textContent.trim().slice(0, 30)); }, dlg);
+
+      const SEITEN = [["espdev", "esp-dlg", 3], ["knoten", "knot-dlg", 2], ["r1", "r1-dlg", 1], ["spot", "spot-dlg", 2], ["ruview", "rv-dlg", 2], ["cynetz", null, 4], ["cysig", null, 4]];
+      for (const [id, dlgFest, karten] of SEITEN) {
+        await auf(id);
+        const dlg = await bis(() => js(d => { const e = d ? document.getElementById(d) : [...document.querySelectorAll("section.gk-dlg")].find(x => !x.hidden && x.checkVisibility()); return e && !e.hidden && e.querySelector(".gk-su") ? e.id : ""; }, dlgFest), 8000, `${wo}: ${id} zeigt keine Kacheln`).catch(e => { ok(false, e.message); return ""; });
+        if (!dlg) { await bild(id + "-FEHLER"); continue; }
+        await bis(() => js((d, n) => document.querySelectorAll(`#${d} .gk-g`).length >= n, dlg, karten), 6000, "").catch(() => 0);
+        const m = await js(d => { const e = document.getElementById(d), B = e.querySelector(".dlg-body"), k = e.querySelector(".gk-k"), cs = getComputedStyle(k), h = getComputedStyle(k.querySelector("h2")); return { n: e.querySelectorAll(".gk-g").length, ueber: [...e.querySelectorAll(".gk-k h2")].map(x => x.textContent), info: !!e.querySelector(".gk-ul"),
+          mass: `${cs.borderTopLeftRadius} ${h.fontSize} ${h.textTransform}`, kaputt: /undefined|NaN|\[object/.test(B.innerText), zurueck: !!e.querySelector(".gk-zur") }; }, dlg);
+        ok(m.n >= karten, `${wo}: ${id}: ${m.n} Karten statt ${karten}`);
+        ok(m.info, `${wo}: ${id}: „Gut zu wissen“ fehlt`);
+        ok(m.mass === "12px 10.5px uppercase", `${wo}: ${id}: anderes Maß als Cluster (${m.mass})`);
+        ok(!m.kaputt, `${wo}: ${id}: undefined/NaN im Text`);
+        ok(!m.zurueck, `${wo}: ${id}: Übersicht hat einen Zurück-Knopf`);
+        ok(await bis(() => js(d => { const s = document.querySelector(`#${d} > .hub-tabs`), o = s && s.querySelector(".on"); if (!o) return false; const a = s.getBoundingClientRect(), r = o.getBoundingClientRect(); return r.left >= a.left - 1 && r.right <= a.right + 1; }, dlg), 3000, "").catch(() => false), `${wo}: ${id}: offener Reiter steht nicht im Bild`);
+        const b = await breit(dlg); ok(!b.length, `${wo}: ${id}: ragt über den Rand: ${b.join(" | ")}`);
+        await bild(id);
+        if (BILDER) { await js(d => { const b = document.querySelector(`#${d} .dlg-body`); b.scrollTop = b.clientHeight * .85; }, dlg); await bild(id + "-unten"); }
+      }
+
+      /* ESP: Knopf in der Karte trifft genau dieses Gerät, Detailseite und zurück, Auswahl und Filter überleben das Auffrischen */
+      await auf("espdev"); await da("esp-dlg", ".gk-g", "ESP");
+      ok(await js(() => !document.querySelector("#esp-dlg .gk-g b b")), `${wo}: ESP: Name nicht maskiert`);
+      await js(() => { __POST.length = 0; }); await klick("esp-dlg", '[data-act="esp-cmd"][data-g="e1"][data-c="an"]'); await warte(500);
+      ok(await js(() => __POST.some(([p, b]) => p === "/j/esp" && b.aktion === "befehl" && b.id === "e1" && b.befehl === "an")), `${wo}: ESP: „An“ geht nicht an die Lampe`);
+      await js(() => { const c = document.querySelector('#esp-dlg [data-sel="e3"]'); c.click(); __D["/j/esp"].geraete[0].name = "Lampe neu"; });
+      ok(await da("esp-dlg", '.gk-g[data-q*="lampe neu"]', "auffrischen"), `${wo}: ESP: Übersicht hält sich nicht frisch`);
+      ok(await js(() => document.querySelector('#esp-dlg [data-sel="e3"]').checked), `${wo}: ESP: Auswahl geht beim Auffrischen verloren`);
+      await klick("esp-dlg", '[data-act="esp-pick"][data-id="e2"]'); ok(await da("esp-dlg", '.gk-zur', "Detail"), `${wo}: ESP: Detail ohne Zurück`); await bild("espdev-geraet");
+      { const b = await breit("esp-dlg"); ok(!b.length, `${wo}: ESP-Detail ragt über den Rand: ${b.join(" | ")}`); }
+      await klick("esp-dlg", ".gk-zur"); ok(await da("esp-dlg", ".gk-su", "zurück"), `${wo}: ESP: Zurück führt nicht zur Übersicht`);
+
+      /* Raspberry Pi: Werte von selbst, Detail, zurück, Name ändern */
+      await auf("knoten"); ok(await da("knot-dlg", ".gk-b", "Pi-Werte"), `${wo}: Pi: keine Balken`);
+      await js(() => { __POST.length = 0; }); await klick("knot-dlg", '[data-act="knot-sel"][data-id="k1"]'); ok(await da("knot-dlg", '[data-act="knot-alle"]', "Pi-Detail"), `${wo}: Pi: Detail ohne Zurück`); await warte(600); await bild("knoten-geraet");
+      ok(await js(() => __POST.some(([p, b]) => p === "/j/knoten" && b.id === "k1")), `${wo}: Pi: Detail fragt den Pi nicht`);
+      { const b = await breit("knot-dlg"); ok(!b.length, `${wo}: Pi-Detail ragt über den Rand: ${b.join(" | ")}`); }
+      await klick("knot-dlg", '[data-act="knot-alle"]'); ok(await da("knot-dlg", ".gk-su", "zurück"), `${wo}: Pi: Zurück führt nicht zur Übersicht`);
+
+      /* Echo Spot: alle Unterseiten gehen auf und zurück, nur Echos in der Liste, Befehl geht an das Echo */
+      await auf("spot"); await da("spot-dlg", ".gk-g", "Spot");
+      ok(await js(() => !/Handy/.test([...document.querySelectorAll("#spot-dlg .gk-g .gk-n")].map(x => x.textContent).join())), `${wo}: Spot: fremdes Gerät in der Liste`);
+      await js(() => { __POST.length = 0; }); await klick("spot-dlg", '[data-act="spot-bef"][data-b="app_update"]'); await warte(500);
+      ok(await js(() => __POST.some(([p, b]) => p === "/j/geraet-befehl" && b.geraet === "d1" && b.befehl === "app_update")), `${wo}: Spot: Befehl geht nicht an das Echo`);
+      for (const t of ["ansicht", "tasten", "umflashen", "techo5"]) {
+        ok(await klick("spot-dlg", `[data-act="spot-tab"][data-t="${t}"]`), `${wo}: Spot: Knopf ${t} fehlt`);
+        ok(await da("spot-dlg", ".gk-zur", t), `${wo}: Spot: ${t} ohne Zurück`); await warte(500); await bild("spot-" + t);
+        await klick("spot-dlg", ".gk-zur"); ok(await da("spot-dlg", ".gk-su", "zurück"), `${wo}: Spot: ${t}: Zurück führt nicht zur Übersicht`);
+      }
+      /* R1: Ansicht führt ins gemeinsame Fenster und zurück zum R1 */
+      await auf("r1"); await da("r1-dlg", '[data-act="r1-ansicht"]', "R1"); await klick("r1-dlg", '[data-act="r1-ansicht"]');
+      ok(await da("spot-dlg", '[data-act="spot-r1"]', "R1-Ansicht"), `${wo}: R1: Ansicht ohne Zurück`); await klick("spot-dlg", '[data-act="spot-r1"]'); ok(await da("r1-dlg", ".gk-su", "R1"), `${wo}: R1: Zurück führt nicht zum R1`);
+
+      /* WLAN-Sensor: Schalter schaltet wirklich, Reiter zurück */
+      await auf("ruview"); await da("rv-dlg", '[data-act="rv-an"]', "Sensor");
+      for (const t of ["setup", "knoten", "hilfe"]) { await klick("rv-dlg", `[data-act="rv-tab"][data-tab="${t}"]`); ok(await da("rv-dlg", ".gk-zur", t), `${wo}: Sensor: ${t} ohne Zurück`); await bild("ruview-" + t); await klick("rv-dlg", ".gk-zur"); ok(await da("rv-dlg", ".gk-su", "zurück"), `${wo}: Sensor: ${t}: Zurück geht nicht`); }
+      await js(() => { __D["/j/ruview"].server.laeuft = false; __D["/j/ruview"].server.zustand = "exited"; }); await auf("ruview"); await bis(() => js(() => { const i = document.querySelector('#rv-dlg [data-act="rv-an"]'); return i && !i.checked; }), 6000, "Sensor aus").catch(() => ok(false, `${wo}: Sensor: Schalter zeigt nicht „aus“`));
+      await js(() => { __POST.length = 0; }); await klick("rv-dlg", '[data-act="rv-an"]'); await warte(500);
+      ok(await js(() => __POST.some(([p, b]) => p === "/j/ruview" && b.aktion === "start" && b.modus === "esp32" && b.erlaubt === "192.168.178.0/24")), `${wo}: Sensor: Einschalten startet nicht mit den alten Einstellungen`);
+
+      /* Netz-Radar: Filter, Eintippen bleibt beim Auffrischen */
+      await auf("cynetz"); const nd = await bis(() => js(() => { const e = [...document.querySelectorAll("section.gk-dlg")].find(x => !x.hidden && x.checkVisibility() && x.querySelector("#cy-fu")); return e && e.id; }), 6000, "Netz-Radar");
+      await klick(nd, '[data-act="cy-nfil"][data-f="fremd"]'); ok(await js(d => document.querySelectorAll(`#${d} .gk-g`).length === 1, nd), `${wo}: Radar: Filter „Fremd“ geht nicht`);
+      await js(() => { const i = document.querySelector("#cy-fu"); i.focus(); i.value = "sven"; __D["/j/cyber/netz"].radar[2].anzeige = "Steckdose"; }); await warte(7000);
+      ok(await js(() => document.querySelector("#cy-fu").value === "sven"), `${wo}: Radar: Eingabe geht beim Auffrischen verloren`);
+      await js(() => document.activeElement.blur()); ok(await bis(() => js(d => /Steckdose/.test(document.querySelector(`#${d} .gk-gs`).textContent), nd), 9000, "").catch(() => false), `${wo}: Radar: hält sich nicht frisch`);
+      ok(await js(() => document.querySelector("#cy-fu").value === "sven"), `${wo}: Radar: Eingabe nach dem Auffrischen weg`);
+      await cdp("Target.disposeBrowserContext", { browserContextId });
+    }
+    ok(!krach.length, "Fehler in der Seite: " + [...new Set(krach)].slice(0, 5).join(" || "));
+    console.log(fehler.length ? `${fehler.length} von ${geprueft} Prüfungen falsch` : `OK: ${geprueft} Prüfungen, Gruppe Geräte wie Cluster (PC und Handy)`);
+    ende(fehler.length ? 1 : 0);
+  } catch (e) { console.log("::error::" + (e.stack || e)); try { console.log(fs.readFileSync(path.join(tmp, "hud.log"), "utf8").slice(-2000)); } catch {} ende(1); }
+})();
