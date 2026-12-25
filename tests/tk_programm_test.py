@@ -74,7 +74,7 @@ async def tag(model, force=False):
     return "v0.9.19"
 h._tk_fetch, h._esp_pc_only, h.tk_latest_tag = fetch, pc, tag
 h._pc_target = lambda d="": "pc"
-h._knoten_ids = lambda online=True: [KN]
+h._knoten_ids = lambda online=True, voll=False: [KN]
 h._esp_store([])
 h.esp_upsert({"typ": "thinkkira", "modell": "sx", "name": "Kira SX", "adresse": "10.0.0.5", "verbindung": "wlan"})
 h.esp_upsert({"typ": "tasmota", "name": "Steckdose", "adresse": "10.0.0.6", "verbindung": "wlan"})
