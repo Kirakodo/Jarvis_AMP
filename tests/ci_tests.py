@@ -131,6 +131,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/spot_test.py"], ["node", "tests/spot_face_test.js"]], s=25),
     dict(name="Echo Spot ohne Android (TECHO5): Jarvis-Add-on, Uhr, Schnellmenü, Fenster, Kreis, Umbau nur mit Ja",
          cmd=[["py", "tests/techo5_test.py"]], s=70),
+    dict(name="Echo Spot mit TECHO5 ohne Handarbeit einrichten (HA-Anmeldung, Setup-Seite, Jarvis-Add-on, Uhr/Sprache)", on="linux",
+         cmd=[["py", "tests/techo5_einrichten_test.py"]], s=70),
     dict(name="Echo Spot am Windows-PC: Werkzeuge + USB-Treiber wirklich einrichten (adb/fastboot, UsbDk, Fastboot/MediaTek, libusb, firebreak)",
          on="windows", cmd=[["py", "tests/spot_windows_test.py"]], s=72),
     dict(name="Rabbit R1 am Windows-PC: WinUSB-Treiber selbst einrichten (wie Zadig, Speicherintegrität bleibt an) + Rückbau",

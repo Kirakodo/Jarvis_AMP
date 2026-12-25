@@ -26019,13 +26019,16 @@ const SPOT = (() => {
       <div class="wn-row"><input type="text" id="spot-t5-ssid" placeholder="WLAN-Name" maxlength="32" autocomplete="off" value="${E(S.t5ssid || "")}">
         <input type="password" id="spot-t5-pw" placeholder="WLAN-Passwort" maxlength="63" autocomplete="new-password">
         <button class="small-btn go" data-act="spot-t5-wlan" ${running() ? "disabled" : ""}>WLAN über USB eintragen</button></div></div>
-      <div class="r1-card"><h4>Danach: Jarvis-Add-on</h4><ol class="r1-ul">
+      <div class="r1-card"><h4>Echo mit TECHO5 fertig einrichten</h4>
+      <p class="hint">Macht Jarvis nach dem Umbau von selbst. Für einen Echo, der schon TECHO5 hat: Jarvis prüft das WLAN (trägt es sonst über USB ein), meldet den Echo in Home Assistant an, installiert und stellt das Jarvis-Add-on ein und stellt Uhr, Hintergrund und Sprache auf Jarvis.</p>
+      <div class="wn-row"><button class="small-btn go" data-act="spot-t5-einrichten" ${running() ? "disabled" : ""}>Echo einrichten</button></div></div>
+      <details class="r1-card"><summary>Von Hand (falls Jarvis es nicht kann)</summary><ol class="r1-ul">
         <li>Setup-Seite des Spots im Browser öffnen (Adresse zeigt der Spot).</li>
         <li>Add-ons › „Install your own add-on“, diese Adresse eintragen: <code>${E(ein)}</code> <button class="small-btn" data-act="spot-t5-copy" data-u="${E(ein)}">Kopieren</button></li>
         <li>„Look at it“, Haken setzen, Install.</li>
         <li>Beim Add-on Einstellungen: Jarvis-Adresse <code>${E(adr)}</code>, dein Jarvis-Passwort${t.fingerabdruck ? ` und Zertifikat-Fingerabdruck <code style="word-break:break-all">${E(t.fingerabdruck)}</code> <button class="small-btn" data-act="spot-t5-copy" data-u="${E(t.fingerabdruck)}">Kopieren</button>` : ""}, dann Test.</li>
         <li>Bildschirm › „Clock style“: Jarvis, „Turn screen“: Jarvis, „Screen skin“: Jarvis.</li>
-        <li>In Home Assistant beim Spot die Sprach-Pipeline mit Jarvis als Gesprächs-Agent wählen.</li></ol></div>`;
+        <li>In Home Assistant beim Spot die Sprach-Pipeline mit Jarvis als Gesprächs-Agent wählen.</li></ol></details>`;
   }
   async function t5Laden() { try { S.t5 = await (await fetch("/j/techo5/stand", { cache: "no-store" })).json(); } catch { S.t5 = { geraete: [] }; } if (S.tab === "techo5") render(); }
   /** Absturz-Bericht vom Echo (PC holt ihn per USB): Befunde mit Ampel und Behebung, Datei für Claude/Jarvis. */
@@ -26418,6 +26421,15 @@ const SPOT = (() => {
       if (!(await jConfirm("Echo Spot auf TECHO5 umbauen?\n\nJarvis sichert zuerst alles (auch Android) auf den PC. Danach sind Android und die Jarvis-App auf dem Spot weg. Zurück geht hier mit „Zurück zu Android“.\n\nDauer 30–50 Minuten, nicht abstecken.",
         { title: "Echo Spot ohne Android", ok: "Ja, umbauen", danger: true }))) return;
       const r = await post({ aktion: "techo5", ja: true, ziel, name: S.t5name });
+      if (r.fehler) return toast(r.fehler, "err");
+      toast(r.meldung || "Läuft", "ok"); await load(false); tick(); return;
+    }
+    if (a === "spot-t5-einrichten") {
+      S.t5ssid = ($("#spot-t5-ssid")?.value || "").trim();
+      const pw = $("#spot-t5-pw")?.value || "";
+      const ziel = S.ziel || pick();
+      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Jarvis am PC öffnen, Echo per USB anstecken.", "warn");
+      const r = await post({ aktion: "t5_einrichten", ziel, ssid: S.t5ssid, passwort: pw, name: ($("#spot-t5-name")?.value || "Echo").trim() || "Echo" });
       if (r.fehler) return toast(r.fehler, "err");
       toast(r.meldung || "Läuft", "ok"); await load(false); tick(); return;
     }
