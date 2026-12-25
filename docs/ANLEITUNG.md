@@ -2028,9 +2028,10 @@ Server entfernen, erlaubte Versionen, Einstellungen). Neue Server aus `[servers]
     Jarvis danach nur noch, wenn du „Repariere das Minecraft-Netzwerk“ sagst.
   - „Sind die Via-Plugins aktuell?“ nennt den Stand je Server, im Fenster steht er unter jedem Server. Einen Start über das AMP-Panel oder devsven.de merkt Jarvis erst
     bei der nächsten Prüfung.
-- **Neuer Server in AMP, Zugriff für devsven.de:** Legst du in AMP einen neuen Minecraft-Server an, kommt nach etwa 2 Minuten eine Meldung aufs Handy
-  („Neuer Minecraft-Server“). **Zugriff geben** gibt dem AMP-Benutzer von devsven.de „Verwalten“ für genau diesen Server, ein ausgeschalteter Server geht dafür
-  an. **Nein** lässt alles, wie es ist, und Jarvis fragt nicht noch einmal. Ohne deinen Knopf vergibt Jarvis nie Rechte.
+- **Neuer Server in AMP, Zugriff für devsven.de:** Legst du in AMP einen neuen Minecraft-Server an, gibt Jarvis dem AMP-Benutzer von devsven.de
+  nach etwa 2 Minuten von selbst „Verwalten“ für genau diesen Server und schickt eine kurze Info. Ein ausgeschalteter Server geht dafür an.
+  Andere Spiele bekommt die Webseite nie. Die Frage mit **Zugriff geben** und **Nein** kommt nur noch, wenn es dreimal nicht klappt, du den Server schon
+  einmal abgelehnt hast oder devsven.de plötzlich einen anderen AMP-Benutzer nennt.
   Eingerichtet wird der Server danach auf devsven.de unter Minecraft › Neue Server.
   Per Sprache: „Gib devsven.de Zugriff auf den Server Skyblock 2“ (Jarvis fragt vorher), „Auf welche Minecraft-Server fehlt devsven.de der Zugriff?“.
 - **Spieler ansehen:** „Wer spielt gerade?“, „Wer ist gebannt?“, „Wer steht auf der Whitelist?“.

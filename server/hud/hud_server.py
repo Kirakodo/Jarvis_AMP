@@ -103130,10 +103130,12 @@ async def _mcn_via_startup():
         asyncio.get_running_loop().create_task(_mcn_via_loop())
 
 
-# ---------------- Neue Server: Zugriff für die Webseite nur mit Svens Ja je Server (23.12.2026) ----------------
-# Legt Sven in AMP einen Minecraft-Server an, kommt der AMP-Benutzer von devsven.de dort nicht hinein. Jarvis meldet jeden solchen Server
-# einmal mit den Knöpfen „Zugriff geben“ und „Nein“. Ohne Knopf (oder bestätigten Auftrag im Chat) passiert nichts.
-_MCZ_KV = "mc_web_zugriff"   # {Instanz-ID: {"t": gemeldet, "w": gemeldet, während die Einrichtung wartet, "nein": abgelehnt}}
+# ---------------- Neue Server: Zugriff für die Webseite von selbst (Svens dauerhafte Freigabe vom 25.12.2026) ----------------
+# Legt Sven in AMP einen Minecraft-Server an, kommt der AMP-Benutzer von devsven.de dort nicht hinein. Jarvis gibt ihm „Verwalten“ für genau
+# diesen Server und schickt eine Info. Gefragt wird nur noch mit den Knöpfen „Zugriff geben“ und „Nein“, wenn es nicht klappt, der Server
+# schon einmal abgelehnt wurde oder die Webseite plötzlich einen anderen AMP-Benutzer nennt.
+_MCZ_KV = "mc_web_zugriff"   # {Instanz-ID: {"t": gemeldet, "w": gemeldet, während die Einrichtung wartet, "nein": abgelehnt, "a": von selbst gegeben, "v": Fehlversuche}}
+_MCZ_WER = "mc_web_benutzer"   # der bekannte AMP-Benutzer der Webseite; nur er bekommt Rechte von selbst
 
 
 def _mcz_stand() -> dict:
@@ -103159,15 +103161,37 @@ async def _mcz_abfragen() -> tuple[str, list[dict]]:
 
 
 async def _mcz_runde() -> int:
-    """Neue Server ohne Zugriff melden. Rückgabe: Zahl der Meldungen."""
+    """Neuen Servern den Zugriff geben, sonst nachfragen. Rückgabe: Zahl der Meldungen."""
     wer, fehlt = await _mcz_abfragen()
     if not wer:
         return 0
     d, n = _mcz_stand(), 0
     neu = {k: v for k, v in d.items() if v.get("nein") or k in {f["id"].lower() for f in fehlt}}
+    bekannt = str(_kv_get(_MCZ_WER, "") or "")
+    if fehlt and not bekannt:
+        _kv_set(_MCZ_WER, wer)
+        bekannt = wer
     for f in fehlt:
         k = f["id"].lower()
         m = dict(neu.get(k) or {})
+        if bekannt.lower() == wer.lower() and not m.get("nein") and int(m.get("v") or 0) < 3:
+            if m.get("a") and time.time() - float(m["a"]) < 300:   # gerade gegeben, die Webseite sieht es gleich
+                continue
+            if not m.get("a"):
+                try:
+                    await mcz_geben(f["id"], wer)
+                except Exception as exc:  # noqa: BLE001 - noch zweimal versuchen, danach Sven fragen
+                    neu[k] = {**m, "v": int(m.get("v") or 0) + 1}
+                    event(f"Zugriff für devsven.de auf „{f['name']}“: {exc}")
+                    if neu[k]["v"] < 3:
+                        continue
+                    m = neu[k]
+                else:
+                    neu[k] = {"a": time.time()}
+                    push_app(f"„{f['name']}“ ist neu in AMP. devsven.de darf ihn jetzt verwalten"
+                             + (", die Einrichtung geht von selbst weiter." if f["wartet"] else " und einrichten."), "Neuer Minecraft-Server", kind="system")
+                    n += 1
+                    continue
         # Nach „Nein“ meldet sich Jarvis erst wieder, wenn Sven den Server auf der Webseite selbst einrichten lässt
         if (m.get("w") if f["wartet"] else m.get("t") or m.get("nein")):
             continue
@@ -103178,7 +103202,7 @@ async def _mcz_runde() -> int:
                  "Neuer Minecraft-Server", kind="system",
                  actions=[{"l": "Zugriff geben", "tool": "amp_webseite_zugriff", "args": {"instanz": f["id"], "benutzer": wer}},
                           {"l": "Nein", "tool": "amp_webseite_zugriff", "args": {"instanz": f["id"], "aktion": "nein"}}])
-        neu[k] = {"t": time.time(), **({"w": time.time()} if f["wartet"] else {})}
+        neu[k] = {**{x: m[x] for x in ("a", "v", "nein") if x in m}, "t": time.time(), **({"w": time.time()} if f["wartet"] else {})}
         n += 1
     if neu != d:
         _kv_set(_MCZ_KV, neu)
@@ -103186,7 +103210,7 @@ async def _mcz_runde() -> int:
 
 
 async def mcz_geben(instanz: str, benutzer: str = "") -> dict:
-    """Der Webseite „Verwalten“ für genau eine Instanz geben (nur nach Svens Ja)."""
+    """Der Webseite „Verwalten“ für genau eine Minecraft-Instanz geben."""
     i = await amp_find(instanz)
     if "minecraft" not in i["modul"].lower() or i["selbst"]:
         raise AmpError(f"„{i['name']}“ ist kein Minecraft-Server. Die Webseite bekommt hier nur Zugriff auf Minecraft-Server.")
@@ -103206,6 +103230,7 @@ async def mcz_geben(instanz: str, benutzer: str = "") -> dict:
     d = _mcz_stand()
     d.pop(i["id"].lower(), None)
     _kv_set(_MCZ_KV, d)
+    _kv_set(_MCZ_WER, wer)
     return {"ok": True, "ergebnis": f"devsven.de darf „{i['name']}“ jetzt verwalten. Die Einrichtung geht dort von selbst weiter."}
 
 
