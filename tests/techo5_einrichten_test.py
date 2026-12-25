@@ -291,5 +291,24 @@ h._secrets_save(s)
 offen3 = h._t5_einrichten({}, lambda m, *x: None, a, "127.0.0.1", ser, 30, 99)
 ok(offen3 and "Home Assistant ist in Jarvis nicht eingerichtet" in offen3[0], "Ohne HA: klare Meldung, was zu tun ist")
 
+# Sven (25.12.): „Auf TECHO5 umbauen“ gedrückt, obwohl TECHO5 schon läuft -> fertig einrichten statt „muss mit LineageOS laufen“
+_alt = (h._r1_tools, h._spot_win_drivers, h._spot_state, h._t5_konsole_da, h._spot_t5_einrichten)
+h._r1_tools = lambda *x, **k: None
+h._spot_win_drivers = lambda *x, **k: None
+h._spot_state = lambda: {"zustand": "keins"}
+h._t5_konsole_da = lambda log, a: True
+h._spot_t5_einrichten = lambda job, log, a: "EINGERICHTET"
+try:
+    r = h._spot_techo5({}, lambda m, *x: None, {})
+    ok(r == "EINGERICHTET", "Umbau bei schon laufendem TECHO5: richtet fertig ein statt abzubrechen")
+    h._t5_konsole_da = lambda log, a: False
+    try:
+        h._spot_techo5({}, lambda m, *x: None, {})
+        ok(False, "Ohne Echo am USB: Fehler erwartet")
+    except RuntimeError as e:
+        ok("weder mit Android" in str(e) and "LineageOS laufen" not in str(e), "Ohne Echo am USB: klare Meldung (Android oder TECHO5)")
+finally:
+    h._r1_tools, h._spot_win_drivers, h._spot_state, h._t5_konsole_da, h._spot_t5_einrichten = _alt
+
 print("\nAlles gut." if not fehler else f"\n{len(fehler)} Fehler.")
 sys.exit(1 if fehler else 0)

@@ -77062,6 +77062,34 @@ def _t5_release_pruefen(log) -> None:
     log("TECHO5-Release auf GitHub erreichbar, Zertifikat geprüft.")
 
 
+_T5_DA = r"""
+import sys
+sys.path.insert(0, sys.argv[1])
+from techo5lib import CONSOLE_TECHO5, Console, list_consoles
+if list_consoles(CONSOLE_TECHO5):
+    print("TECHO5-DA"); sys.exit(0)
+if sys.argv[2] and "UNIT-OK" in (Console(sys.argv[2], CONSOLE_TECHO5).run("echo UNIT-OK", 8) or ""):
+    print("TECHO5-DA"); sys.exit(0)
+print("KEINE-KONSOLE")
+"""
+
+
+def _t5_konsole_da(log, a: dict) -> bool:
+    """Steckt ein Echo mit TECHO5 am USB (Konsole da)? Dann braucht es keinen Umbau mehr."""
+    try:
+        tools = _t5_werkzeuge(log)
+        skript = _spot_dir() / "techo5-da.py"
+        skript.write_text(_T5_DA, encoding="utf-8")
+        for _ in range(3):
+            code, out = _r1_run([_sys.executable, str(skript), str(tools / "tools"), _t5_serial(a)], 40, env=_spot_env())
+            if "TECHO5-DA" in out:
+                return True
+            time.sleep(3)
+    except Exception as e:  # noqa: BLE001
+        log(f"TECHO5-Prüfung ging nicht: {e}")
+    return False
+
+
 def _spot_techo5(job: dict, log, a: dict) -> str:
     """Echo Spot mit LineageOS -> TECHO5. Erst ganze Sicherung, dann Umbau. Danach Jarvis-Add-on über die Setup-Seite."""
     os.environ.pop("ANDROID_SERIAL", None)
@@ -77070,7 +77098,12 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
     _spot_win_drivers(job, log, 5, 7)
     st = _spot_state()
     if st["zustand"] != "adb" or not st.get("geraet"):
-        raise RuntimeError("Der Echo Spot muss mit LineageOS laufen und per USB am PC stecken (Daten-Kabel). Dann nochmal starten.")
+        # Sven (25.12.): Umbau gedrückt, obwohl TECHO5 schon läuft -> nicht abbrechen, sondern fertig einrichten.
+        if _t5_konsole_da(log, a):
+            log("Auf dem Echo läuft schon TECHO5. Jarvis richtet ihn jetzt fertig ein (WLAN, Home Assistant, Add-on).")
+            return _spot_t5_einrichten(job, log, a)
+        raise RuntimeError("Jarvis findet den Echo nicht am USB-Kabel, weder mit Android (LineageOS) noch mit TECHO5. "
+                           "Daten-Kabel direkt am PC einstecken (kein Hub), Echo am Strom lassen, dann nochmal starten.")
     ser = st["geraet"]
     os.environ["ANDROID_SERIAL"] = ser
     if (st.get("modell") or "rook") != "rook":
