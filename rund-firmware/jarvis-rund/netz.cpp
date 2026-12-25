@@ -1,0 +1,598 @@
+// WLAN und Gespräch mit dem Jarvis-Server. Der Server malt alle Seiten, das Gerät holt sie als Bild.
+#include <NetworkClientSecure.h>
+#include <Update.h>
+#include <WiFi.h>
+#include <cJSON.h>
+#include <esp_ota_ops.h>
+#include <esp_wifi.h>
+#include <mbedtls/platform.h>
+#include <mbedtls/sha256.h>
+#include <miniz.h>
+#include <sys/time.h>
+#include "geraet.h"
+
+extern const uint8_t bundleStart[] asm("_binary_x509_crt_bundle_start");
+extern const uint8_t bundleEnde[] asm("_binary_x509_crt_bundle_end");
+
+// ---------------------------------------------------------------- eine Verbindung zum Server
+class Leitung {
+ public:
+  int laenge = 0;  // Bytes, die von der Antwort noch kommen
+
+  bool oeffnen() {
+    if (c && c->connected() && laenge == 0) return true;
+    zu();
+    String host;
+    int port;
+    bool tls;
+    if (!adresse(host, port, tls)) return false;
+    if (tls) {
+      if (einr.fp.length()) sicher.setInsecure();  // Prüfung gleich danach über den Fingerabdruck
+      else sicher.setCACertBundle(bundleStart, bundleEnde - bundleStart);
+      sicher.setHandshakeTimeout(12);
+      if (!sicher.connect(host.c_str(), port, 8000)) return false;
+      if (einr.fp.length() && !sicher.verify(einr.fp.c_str(), nullptr)) {  // vor dem ersten gesendeten Byte
+        sicher.stop();
+        hinweis("Falsches Zertifikat", 8000);
+        return false;
+      }
+      c = &sicher;
+    } else {
+      if (!offen.connect(host.c_str(), port, 8000)) return false;
+      c = &offen;
+    }
+    c->setNoDelay(true);
+    return true;
+  }
+
+  // Gibt den HTTP-Status zurück (0 = keine Verbindung). Danach laenge/lesen/alles.
+  int anfrage(const char *art, const String &pfad, const uint8_t *daten = nullptr, size_t n = 0, const char *typ = "application/json",
+              uint32_t warteMs = 20000) {
+    for (int versuch = 0; versuch < 2; versuch++) {
+      bool alt = c && c->connected() && laenge == 0;
+      if (!oeffnen()) return 0;
+      String host;
+      int port;
+      bool tls;
+      adresse(host, port, tls);
+      String k = String(art) + " " + pfad + " HTTP/1.1\r\nHost: " + host + ":" + port + "\r\nX-Jarvis-Rund: " + einr.token +
+                 "\r\nX-Jarvis-Device: rund-" + geraeteId() + "\r\nConnection: keep-alive\r\n";
+      if (daten || !strcmp(art, "POST")) k += String("Content-Type: ") + typ + "\r\nContent-Length: " + n + "\r\n";
+      k += "\r\n";
+      bool ok = c->write((const uint8_t *)k.c_str(), k.length()) == k.length();
+      for (size_t i = 0; ok && i < n;) {
+        size_t m = n - i > 4096 ? 4096 : n - i;
+        size_t w = c->write(daten + i, m);
+        if (!w) ok = false;
+        i += w;
+      }
+      int status = ok ? kopf(warteMs) : 0;
+      if (status) return status;
+      zu();
+      if (!alt) return 0;  // nur bei einer alten, inzwischen geschlossenen Verbindung noch einmal
+    }
+    return 0;
+  }
+
+  int lesen(uint8_t *b, int n, uint32_t warteMs = 10000) {
+    if (n > laenge) n = laenge;
+    int da = 0;
+    uint32_t t = millis();
+    while (da < n) {
+      int m = c->available() ? c->read(b + da, n - da) : 0;
+      if (m > 0) { da += m; t = millis(); continue; }
+      if (!c->connected() && !c->available()) break;
+      if (millis() - t > warteMs) break;
+      vTaskDelay(1);
+    }
+    laenge -= da;
+    if (da < n) zu();
+    return da;
+  }
+
+  char *alles(int hoechstens = 65536) {  // mit free() freigeben
+    if (laenge > hoechstens) { zu(); return nullptr; }
+    int n = laenge;
+    char *b = (char *)ps_malloc(n + 1);
+    if (!b) { zu(); return nullptr; }
+    int m = lesen((uint8_t *)b, n);
+    if (m < n) { free(b); return nullptr; }
+    b[n] = 0;
+    return b;
+  }
+
+  void leeren() { uint8_t b[256]; while (laenge > 0 && lesen(b, sizeof b) > 0) {} }
+  void zu() { if (c) c->stop(); c = nullptr; laenge = 0; }
+
+ private:
+  NetworkClientSecure sicher;
+  NetworkClient offen;
+  NetworkClient *c = nullptr;
+
+  static bool adresse(String &host, int &port, bool &tls) {
+    String u = einr.url;
+    if (u.startsWith("https://")) { tls = true; port = 443; u = u.substring(8); }
+    else if (u.startsWith("http://")) { tls = false; port = 80; u = u.substring(7); }
+    else return false;
+    int s = u.indexOf('/');
+    if (s >= 0) u = u.substring(0, s);
+    int d = u.lastIndexOf(':');
+    if (d > 0) { port = u.substring(d + 1).toInt(); u = u.substring(0, d); }
+    host = u;
+    return host.length() > 0;
+  }
+
+  bool zeile(char *b, int max, uint32_t ende) {
+    int n = 0;
+    while ((int32_t)(ende - millis()) > 0) {
+      if (!c->available()) {
+        if (!c->connected()) return false;
+        vTaskDelay(2);
+        continue;
+      }
+      int z = c->read();
+      if (z < 0) continue;
+      if (z == '\n') { b[n && b[n - 1] == '\r' ? n - 1 : n] = 0; return true; }
+      if (n < max - 1) b[n++] = z;
+    }
+    return false;
+  }
+
+  int kopf(uint32_t warteMs) {
+    char b[256];
+    uint32_t ende = millis() + warteMs;
+    if (!zeile(b, sizeof b, ende) || strncmp(b, "HTTP/1.", 7)) return 0;
+    int status = atoi(b + 9);
+    laenge = -1;
+    while (true) {
+      if (!zeile(b, sizeof b, ende)) return 0;
+      if (!b[0]) break;
+      if (!strncasecmp(b, "content-length:", 15)) laenge = atoi(b + 15);
+    }
+    if (status == 204) laenge = 0;
+    if (laenge < 0) return 0;  // ohne Länge (chunked) schickt Jarvis hier nichts
+    z.letzterServer = millis();
+    return status;
+  }
+};
+
+static Leitung takt, arbeit;
+
+// ---------------------------------------------------------------- Bilder
+struct Platz { char v[20]; uint16_t *px; uint32_t zuletzt; };
+constexpr int PLAETZE = 9;
+static Platz plaetze[PLAETZE];
+
+void bilderStart() {
+  for (auto &p : plaetze) { p.v[0] = 0; p.zuletzt = 0; p.px = (uint16_t *)ps_malloc(BREIT * HOCH * 2); }
+}
+const uint16_t *bildDa(const char *v) {  // nur unter Sperre aufrufen
+  if (!v || !*v) return nullptr;
+  for (auto &p : plaetze)
+    if (p.px && !strcmp(p.v, v)) { p.zuletzt = millis(); return p.px; }
+  return nullptr;
+}
+static Seite *neueSeiten = nullptr;  // Liste, die gerade geladen wird
+static bool gebraucht(const char *v) {
+  for (int i = 0; i < MAX_SEITEN; i++)
+    for (const Seite *l : {(const Seite *)z.seiten, (const Seite *)neueSeiten})
+      if (l && (!strcmp(l[i].v, v) || !strcmp(l[i].v2, v))) return true;
+  return false;
+}
+static bool bildHolen(const char *v) {
+  {
+    Sperre s;
+    for (auto &p : plaetze) if (p.px && !strcmp(p.v, v)) return true;
+  }
+  int st = takt.anfrage("GET", String("/j/rund/bild?v=") + v);
+  if (st != 200) { takt.leeren(); return false; }
+  int n = takt.laenge;
+  uint8_t *roh = (uint8_t *)takt.alles(BREIT * HOCH * 2 + 1024);
+  if (!roh) return false;
+  Platz *ziel = nullptr;
+  {
+    Sperre s;  // zuerst freie Plätze, dann alte Bilder, die keine Seite mehr braucht, sonst das am längsten nicht gezeigte
+    int bester = -1;
+    for (auto &p : plaetze) {
+      if (!p.px || (p.v[0] && millis() - p.zuletzt < 1500)) continue;
+      int rang = !p.v[0] ? 2 : !gebraucht(p.v) ? 1 : 0;
+      if (rang > bester || (rang == bester && p.zuletzt < ziel->zuletzt)) { bester = rang; ziel = &p; }
+    }
+    if (ziel) ziel->v[0] = 0;
+  }
+  bool ok = false;
+  if (ziel) {
+    tinfl_decompressor *d = (tinfl_decompressor *)ps_malloc(sizeof(tinfl_decompressor));
+    if (d) {
+      tinfl_init(d);
+      size_t ein = n, aus = BREIT * HOCH * 2;
+      tinfl_status r = tinfl_decompress(d, roh, &ein, (uint8_t *)ziel->px, (uint8_t *)ziel->px, &aus,
+                                        TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+      ok = r == TINFL_STATUS_DONE && aus == BREIT * HOCH * 2;
+      free(d);
+    }
+    if (ok) { Sperre s; strlcpy(ziel->v, v, sizeof ziel->v); ziel->zuletzt = millis(); }
+  }
+  free(roh);
+  return ok;
+}
+
+// ---------------------------------------------------------------- Takt: Zustand vom Server übernehmen
+static const char *txt(cJSON *o, const char *k, const char *std = "") {
+  cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
+  return cJSON_IsString(v) ? v->valuestring : std;
+}
+static double zahl(cJSON *o, const char *k, double std) {
+  cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
+  return cJSON_IsNumber(v) ? v->valuedouble : cJSON_IsBool(v) ? cJSON_IsTrue(v) : std;
+}
+static uint32_t farbe(cJSON *o, const char *k, uint32_t std) {
+  const char *s = txt(o, k);
+  return s[0] == '#' && strlen(s) == 7 ? strtoul(s + 1, nullptr, 16) : std;
+}
+template <size_t N> static void kopie(char (&ziel)[N], const char *q) { strlcpy(ziel, q, N); }
+
+static uint32_t stand = 0, auftragNr = 0;
+
+static void vorgaben(cJSON *c) {
+  Vorgaben v = z.vor;
+  v.hell = zahl(c, "hell", v.hell);
+  v.laut = zahl(c, "laut", v.laut);
+  v.zurueck = zahl(c, "zurueck", v.zurueck);
+  v.drehung = zahl(c, "drehung", v.drehung);
+  v.stille = zahl(c, "stille", v.stille);
+  v.mikroAus = zahl(c, "mikro_aus", v.mikroAus);
+  v.wachwort = zahl(c, "wachwort", v.wachwort);
+  v.schutz = zahl(c, "schutz", v.schutz);
+  v.rand = zahl(c, "rand", v.rand);
+  v.randDicke = zahl(c, "rand_dicke", v.randDicke);
+  v.randFarbe = farbe(c, "rand_farbe", v.randFarbe);
+  v.sekundenZeiger = zahl(c, "sekunden_zeiger", v.sekundenZeiger);
+  v.zeigerFarbe = farbe(c, "zeiger_farbe", v.zeigerFarbe);
+  kopie(v.tippen, txt(c, "tippen", v.tippen));
+  kopie(v.doppelt, txt(c, "doppelt", v.doppelt));
+  kopie(v.lang, txt(c, "lang", v.lang));
+  if (cJSON *r = cJSON_GetObjectItemCaseSensitive(c, "ring")) {
+    v.ringAn = zahl(r, "an", 1);
+    v.ringRuhe = zahl(r, "ruhe", 0);
+    v.ring.stil = zahl(r, "stil", 0);
+    v.ring.breite = zahl(r, "breite", 100) / 100;
+    v.ring.hell = zahl(r, "hell", 100) / 100;
+    v.ring.tempo = zahl(r, "tempo", 100) / 100;
+    v.ring.glanz = zahl(r, "glanz", 1);
+    v.ring.animation = zahl(r, "animation", 1);
+    static const char *const N[8] = {"ruhe_farbe", "hoert", "denkt", "spricht", "meldung", "fehler", "lautstaerke", "laden"};
+    for (int i = 0; i < 8; i++) v.farbe[i] = farbe(r, N[i], v.farbe[i]);
+    v.farbeMikro = farbe(r, "mikro", v.farbeMikro);
+  }
+  bool ton = v.laut != z.vor.laut;
+  { Sperre s; z.vor = v; }
+  if (ton) tonLautstaerke(v.laut);
+}
+
+static void seitenLesen(cJSON *liste) {
+  static Seite *neu = (Seite *)ps_calloc(MAX_SEITEN, sizeof(Seite));
+  int n = 0;
+  memset(neu, 0, sizeof(Seite) * MAX_SEITEN);
+  cJSON *e;
+  cJSON_ArrayForEach(e, liste) {
+    if (n >= MAX_SEITEN) break;
+    Seite &s = neu[n++];
+    kopie(s.id, txt(e, "id"));
+    kopie(s.v, txt(e, "v"));
+    kopie(s.v2, txt(e, "v2"));
+    s.ab2 = zahl(e, "ab2", 0);
+    s.bis = zahl(e, "bis", 0);
+    kopie(s.links, txt(e, "links"));
+    kopie(s.rechts, txt(e, "rechts"));
+    kopie(s.hoch, txt(e, "hoch"));
+    kopie(s.runter, txt(e, "runter"));
+    cJSON *f;
+    cJSON_ArrayForEach(f, cJSON_GetObjectItemCaseSensitive(e, "f")) {
+      if (s.n >= MAX_FLAECHEN || cJSON_GetArraySize(f) < 5) break;
+      Flaeche &g = s.f[s.n++];
+      g.x = cJSON_GetArrayItem(f, 0)->valueint;
+      g.y = cJSON_GetArrayItem(f, 1)->valueint;
+      g.w = cJSON_GetArrayItem(f, 2)->valueint;
+      g.h = cJSON_GetArrayItem(f, 3)->valueint;
+      cJSON *id = cJSON_GetArrayItem(f, 4);
+      kopie(g.id, cJSON_IsString(id) ? id->valuestring : "");
+    }
+  }
+  neueSeiten = neu;
+  // Erst die Bilder holen, dann umschalten: so ist nie eine Seite ohne Bild dran.
+  for (int i = 0; i < n; i++) {
+    if (neu[i].v[0]) bildHolen(neu[i].v);
+    if (neu[i].v2[0]) bildHolen(neu[i].v2);
+  }
+  Sperre s;
+  memcpy(z.seiten, neu, sizeof(Seite) * MAX_SEITEN);
+  z.nSeiten = n;
+}
+
+static void aktualisieren(cJSON *a) {
+  const char *soll = txt(a, "sha");
+  int n = zahl(a, "laenge", 0);
+  hinweis("Neue Firmware …", 120000);
+  phaseSetzen(LADEN, 0);
+  bool ok = false;
+  if (takt.anfrage("GET", "/j/rund/firmware", nullptr, 0, "", 60000) == 200 && takt.laenge == n && n > 0 && Update.begin(n)) {
+    mbedtls_sha256_context h;
+    mbedtls_sha256_init(&h);
+    mbedtls_sha256_starts(&h, 0);
+    uint8_t *b = (uint8_t *)malloc(4096);
+    int da = 0;
+    while (b && da < n) {
+      int m = takt.lesen(b, 4096, 20000);
+      if (m <= 0 || Update.write(b, m) != (size_t)m) break;
+      mbedtls_sha256_update(&h, b, m);
+      da += m;
+      z.laut = (float)da / n;
+      z.letzterServer = millis();
+    }
+    free(b);
+    uint8_t ist[32];
+    char hex[65];
+    mbedtls_sha256_finish(&h, ist);
+    for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", ist[i]);
+    ok = da == n && !strcasecmp(hex, soll);
+    if (ok) ok = Update.end(); else Update.abort();
+  }
+  if (ok) {
+    hinweis("Fertig, Neustart", 5000);
+    delay(800);
+    ESP.restart();
+  }
+  takt.zu();
+  phaseSetzen(FEHLER);
+  hinweis("Update nicht geklappt", 6000);
+  arbeitMelden("update", "fehler");
+}
+
+static void auftraege(cJSON *liste) {
+  cJSON *a;
+  cJSON_ArrayForEach(a, liste) {
+    uint32_t nr = zahl(a, "nr", 0);
+    if (nr <= auftragNr) continue;
+    auftragNr = nr;
+    String was = txt(a, "was");
+    if (was == "zeige") { Sperre s; kopie(z.zeige, txt(a, "seite")); z.neuMalen = 1; }
+    else if (was == "ton") arbeitTon(txt(a, "id"));
+    else if (was == "hoeren") arbeitSprechen();
+    else if (was == "meldung") phaseSetzen(MELDUNG);
+    else if (was == "finden") arbeitTon("finden");
+    else if (was == "neustart") { delay(300); ESP.restart(); }
+    else if (was == "update") { aktualisieren(a); return; }
+  }
+}
+
+static bool taktEinmal() {
+  char pfad[260];
+  snprintf(pfad, sizeof pfad, "/j/rund/takt?n=%lu&a=%lu&fw=%s&rssi=%d&ip=%s&heap=%lu&psram=%lu&sr=%d&mikro=%d&codec=%d&an=%lu",
+           (unsigned long)stand, (unsigned long)auftragNr, RUND_VERSION, WiFi.RSSI(), WiFi.localIP().toString().c_str(),
+           (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getFreePsram(), tonStatus.sr, tonStatus.mikro, tonStatus.codec,
+           (unsigned long)(millis() / 1000));
+  int st = takt.anfrage("GET", pfad, nullptr, 0, "", 45000);
+  if (st == 401 || st == 403) {
+    takt.leeren();
+    z.abgemeldet = true;
+    return false;
+  }
+  if (st != 200) { takt.leeren(); return false; }
+  char *b = takt.alles();
+  if (!b) return false;
+  cJSON *j = cJSON_Parse(b);
+  free(b);
+  if (!j) return false;
+  z.abgemeldet = false;
+  double t = zahl(j, "zeit", 0);
+  if (t > 1.7e9) {
+    timeval tv = {(time_t)t, (suseconds_t)((t - (time_t)t) * 1e6)};
+    settimeofday(&tv, nullptr);
+    z.zeitDa = true;
+  }
+  { Sperre s; z.vor.versatz = zahl(j, "versatz", z.vor.versatz); }
+  if (!auftragNr) auftragNr = zahl(j, "auftrag_ab", 0);  // nach einem Neustart nichts Altes wiederholen
+  if (cJSON *c = cJSON_GetObjectItemCaseSensitive(j, "vor")) vorgaben(c);
+  if (cJSON *s = cJSON_GetObjectItemCaseSensitive(j, "seiten")) seitenLesen(s);
+  stand = zahl(j, "n", stand);
+  if (!z.online) {
+    z.online = true;
+    esp_ota_mark_app_valid_cancel_rollback();  // neue Firmware hat WLAN und Server gefunden: behalten
+  }
+  z.neuMalen = 1;
+  auftraege(cJSON_GetObjectItemCaseSensitive(j, "auftraege"));
+  cJSON_Delete(j);
+  return true;
+}
+
+static void netzTask(void *) {
+  uint32_t warte = 1000, wlanSeit = 0, start = millis();
+  String verbunden;
+  for (;;) {
+    if (!einr.ssid.length() || !einr.url.length()) { z.wlan = z.online = false; vTaskDelay(500); continue; }
+    String soll = einr.ssid + "\n" + einr.pw;
+    if (soll != verbunden) {
+      WiFi.disconnect();
+      WiFi.begin(einr.ssid.c_str(), einr.pw.length() ? einr.pw.c_str() : nullptr);
+      verbunden = soll;
+      wlanSeit = millis();
+      takt.zu();
+      stand = 0;
+    }
+    if (WiFi.status() != WL_CONNECTED) {
+      if (z.wlan) z.neuMalen = 1;
+      z.wlan = z.online = false;
+      if (millis() - wlanSeit > 20000) verbunden = "";  // ganz neu verbinden
+      vTaskDelay(300);
+    } else {
+      if (!z.wlan) { z.wlan = true; z.neuMalen = 1; }
+      if (taktEinmal()) {
+        warte = 1000;
+      } else {
+        if (z.online && millis() - z.letzterServer > 40000) { z.online = false; z.neuMalen = 1; }
+        stand = 0;
+        vTaskDelay(z.abgemeldet ? 15000 : warte);
+        warte = min<uint32_t>(warte * 2, 15000);
+      }
+    }
+    // Neue Firmware, die nach 5 Minuten nie einen Server sah: zurück zur alten
+    if (!z.online && millis() - start > 300000) {
+      esp_ota_img_states_t st;
+      if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY)
+        esp_ota_mark_app_invalid_rollback_and_reboot();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Arbeit: Ereignisse, Sprechen, Töne (eigene Verbindung)
+enum ArbeitArt : uint8_t { A_EREIGNIS, A_SPRECHEN, A_TON };
+struct Auftrag { ArbeitArt art; char ev[12]; char id[48]; int wert; };
+static QueueHandle_t arbeitQ;
+static volatile bool stopp, laeuft;
+
+bool arbeitMelden(const char *ev, const char *id, int wert) {
+  Auftrag a = {A_EREIGNIS, "", "", wert};
+  kopie(a.ev, ev);
+  kopie(a.id, id);
+  return xQueueSend(arbeitQ, &a, 0) == pdTRUE;
+}
+bool arbeitSprechen() {
+  if (laeuft) return false;
+  Auftrag a = {A_SPRECHEN, "", "", 0};
+  return xQueueSend(arbeitQ, &a, 0) == pdTRUE;
+}
+bool arbeitTon(const char *id) {
+  Auftrag a = {A_TON, "", "", 0};
+  kopie(a.id, id);
+  return xQueueSend(arbeitQ, &a, 0) == pdTRUE;
+}
+void arbeitStopp() { stopp = true; }
+bool arbeitLaeuft() { return laeuft; }
+
+static void spielen(const char *id) {
+  if (arbeit.anfrage("GET", String("/j/rund/ton?id=") + id, nullptr, 0, "", 30000) != 200) { arbeit.leeren(); return; }
+  phaseSetzen(SPRICHT);
+  digitalWrite(P_VERSTAERKER, HIGH);
+  constexpr int N = 1024;
+  static int16_t b[N];
+  while (arbeit.laenge > 1 && !stopp) {
+    int m = arbeit.lesen((uint8_t *)b, sizeof b) / 2;
+    if (m <= 0) break;
+    float s = 0;
+    for (int i = 0; i < m; i += 4) s += (float)b[i] * b[i];
+    float l = sqrtf(s / (m / 4 + 1)) / 6000;
+    z.laut = z.laut * 0.5f + (l > 1 ? 1 : l) * 0.5f;
+    tonSpielen(b, m);
+  }
+  if (arbeit.laenge > 0) arbeit.zu();  // abgebrochen
+  static const int16_t still[1600] = {0};
+  tonSpielen(still, 1600);
+  delay(60);
+  digitalWrite(P_VERSTAERKER, LOW);
+}
+
+static bool runde() {  // eine Frage und ihre Antwort; true = Jarvis wartet auf eine Antwort, gleich weiter zuhören
+  if (z.vor.mikroAus) { hinweis("Mikrofon ist aus"); return false; }
+  if (!tonStatus.mikro) { hinweis("Mikrofon nicht gefunden"); return false; }
+  phaseSetzen(HOERT);
+  aufnahmeStart();
+  arbeit.oeffnen();  // schon beim Zuhören verbinden, dann geht das Senden sofort
+  while (!stopp && !aufnahmeFertig(z.vor.stille)) vTaskDelay(20);
+  size_t n = aufnahmeEnde();
+  if (stopp || !aufnahmeGesprochen()) return false;
+  phaseSetzen(DENKT);
+  String id;
+  bool weiter = false, klappt = false;
+  if (arbeit.anfrage("POST", "/j/rund/sprich", (const uint8_t *)aufnahmePuffer(), n * 2, "audio/l16", 30000) == 200) {
+    char *b = arbeit.alles();
+    cJSON *j = b ? cJSON_Parse(b) : nullptr;
+    if (j) id = txt(j, "id");
+    cJSON_Delete(j);
+    free(b);
+  } else {
+    arbeit.leeren();
+  }
+  uint32_t t0 = millis();
+  while (id.length() && !stopp && millis() - t0 < 180000) {
+    if (arbeit.anfrage("GET", "/j/rund/antwort?id=" + id, nullptr, 0, "", 40000) != 200) { arbeit.leeren(); break; }
+    char *b = arbeit.alles();
+    cJSON *j = b ? cJSON_Parse(b) : nullptr;
+    free(b);
+    if (!j) break;
+    bool fertig = zahl(j, "fertig", 0);
+    if (fertig) {
+      klappt = true;
+      weiter = zahl(j, "weiter", 0);
+      const char *seite = txt(j, "seite");
+      if (*seite) { Sperre s; kopie(z.zeige, seite); z.neuMalen = 1; }
+      String ton = txt(j, "ton");
+      cJSON_Delete(j);
+      if (ton.length() && !stopp) spielen(ton.c_str());
+      break;
+    }
+    cJSON_Delete(j);
+  }
+  if (stopp && id.length()) {
+    arbeit.zu();
+    arbeitMelden("stopp", id.c_str());
+  } else if (!klappt) {
+    phaseSetzen(FEHLER);
+    hinweis("Jarvis antwortet nicht");
+    delay(1500);
+  }
+  return weiter && !stopp;
+}
+
+static void finden() {
+  phaseSetzen(MELDUNG);
+  hinweis("Hier bin ich!", 9000);
+  tonLautstaerke(90);
+  for (int i = 0; i < 6 && !stopp; i++) { tonPieps(880, 180); tonPieps(1320, 220); delay(700); }
+  digitalWrite(P_VERSTAERKER, LOW);
+  tonLautstaerke(z.vor.laut);
+}
+
+static void arbeitTask(void *) {
+  Auftrag a;
+  for (;;) {
+    if (xQueueReceive(arbeitQ, &a, portMAX_DELAY) != pdTRUE) continue;
+    if (a.art == A_EREIGNIS) {
+      cJSON *j = cJSON_CreateObject();
+      cJSON_AddStringToObject(j, "ev", a.ev);
+      cJSON_AddStringToObject(j, "id", a.id);
+      cJSON_AddNumberToObject(j, "wert", a.wert);
+      char *t = cJSON_PrintUnformatted(j);
+      if (z.wlan) { arbeit.anfrage("POST", "/j/rund/ereignis", (const uint8_t *)t, strlen(t)); arbeit.leeren(); }
+      cJSON_free(t);
+      cJSON_Delete(j);
+      continue;
+    }
+    stopp = false;
+    laeuft = true;
+    if (a.art == A_TON) { if (!strcmp(a.id, "finden")) finden(); else spielen(a.id); }
+    else if (!z.online) hinweis("Keine Verbindung zu Jarvis");
+    else for (int i = 0; i < 8 && runde(); i++) {}
+    aufnahmeEnde();
+    wachGehoert = false;
+    laeuft = false;
+    phaseSetzen(RUHE);
+  }
+}
+
+static void *psCalloc(size_t n, size_t g) {  // TLS-Puffer in den großen Speicher, sonst reicht der kleine nicht für zwei Verbindungen
+  void *p = heap_caps_calloc(n, g, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return p ? p : heap_caps_calloc(n, g, MALLOC_CAP_8BIT);
+}
+
+void netzStart() {
+  mbedtls_platform_set_calloc_free(psCalloc, heap_caps_free);
+  arbeitQ = xQueueCreate(12, sizeof(Auftrag));
+  WiFi.persistent(false);
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname((String("jarvis-rund-") + geraeteId().substring(8)).c_str());
+  WiFi.setAutoReconnect(true);
+  WiFi.setSleep(false);
+  xTaskCreatePinnedToCore(netzTask, "netz", 12288, nullptr, 3, nullptr, 0);
+  xTaskCreatePinnedToCore(arbeitTask, "arbeit", 12288, nullptr, 3, nullptr, 0);
+}

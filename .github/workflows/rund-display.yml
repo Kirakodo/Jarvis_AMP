@@ -1,0 +1,95 @@
+# Firmware fürs runde Display (Waveshare ESP32-S3-Touch-AMOLED-1.75, Sven 25.12.). Prüft den Zeichen-Code am PC, baut mit arduino-cli und
+# legt jarvis-rund.bin (Update über WLAN), jarvis-rund.factory.bin (zum Flashen) und rund.json ins Release „rund-display“.
+# Jarvis holt sie von dort (hud_server.py, RUND_RELEASE). Veröffentlicht wird nur von main, sonst nur Artefakt.
+name: Rundes Display
+
+on:
+  push:
+    branches: [main]
+    paths: ["rund-firmware/**", ".github/workflows/rund-display.yml"]
+  pull_request:
+    paths: ["rund-firmware/**", ".github/workflows/rund-display.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rund-display-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CORE: "3.3.10"          # arduino-esp32
+  CLI: "1.5.0"            # arduino-cli
+  WAVESHARE_REV: 119f7c8907853ed73fcbf33f4452674d73cd53f7   # Bibliotheken vom Hersteller (Display, Touch)
+  ESP_SR_REV: 5233ce752c3f8391c7f0f87349402a5f4e82bbfc      # Weckwort-Modell „Jarvis“ von Espressif
+  INDEX: https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+
+jobs:
+  build:
+    name: Firmware bauen und prüfen
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # für version.sh
+      - name: Zeichen-Code am PC prüfen
+        run: |
+          set -e
+          g++ -std=c++17 -O1 -Wall -o "$RUNNER_TEMP/malen_test" rund-firmware/test/malen_test.cpp rund-firmware/jarvis-rund/malen.cpp
+          "$RUNNER_TEMP/malen_test"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.arduino15
+          key: arduino-${{ env.CLI }}-esp32-${{ env.CORE }}
+      - name: arduino-cli und ESP32-Paket
+        run: |
+          set -e
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/arduino/arduino-cli/releases/download/v${CLI}/arduino-cli_${CLI}_Linux_64bit.tar.gz" | tar xz -C "$RUNNER_TEMP/bin" arduino-cli
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          arduino-cli config init --overwrite --additional-urls "$INDEX"
+          arduino-cli config set network.connection_timeout 600s
+          arduino-cli core list | grep -q "esp32:esp32 *$CORE" || { arduino-cli core update-index; arduino-cli core install "esp32:esp32@$CORE"; rm -rf ~/.arduino15/staging; }
+      - name: Bibliotheken und Weckwort-Modell (feste Stände)
+        run: |
+          set -e
+          holen() { git init -q "$1"; git -C "$1" sparse-checkout set --no-cone "${@:4}"; git -C "$1" fetch -q --depth 1 --filter=blob:none "$2" "$3"; git -C "$1" checkout -q FETCH_HEAD; }
+          holen "$RUNNER_TEMP/ws" https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75 "$WAVESHARE_REV" GFX_Library_for_Arduino/ SensorLib/
+          holen "$RUNNER_TEMP/sr" https://github.com/espressif/esp-sr "$ESP_SR_REV" /model/pack_model.py /model/wakenet_model/wn9_jarvis_tts/
+          mkdir -p "$RUNNER_TEMP/modelle"
+          mv "$RUNNER_TEMP/sr/model/wakenet_model/wn9_jarvis_tts" "$RUNNER_TEMP/modelle/"
+          python3 "$RUNNER_TEMP/sr/model/pack_model.py" -m "$RUNNER_TEMP/modelle" -o srmodels.bin
+      - name: Bauen
+        run: |
+          set -e
+          VER="$(.github/scripts/version.sh)"
+          [ "$GITHUB_REF" = refs/heads/main ] || VER="$VER-test"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          GFX="$(find "$RUNNER_TEMP/ws" -type d -name GFX_Library_for_Arduino | head -1)"; SENSOR="$(find "$RUNNER_TEMP/ws" -type d -name SensorLib | head -1)"
+          arduino-cli compile -b "esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,CDCOnBoot=cdc,PartitionScheme=app3M_fat9M_16MB" \
+            --build-property "compiler.cpp.extra_flags=-DRUND_VERSION=\"\\\"$VER\\\"\"" --build-property upload.maximum_size=4194304 \
+            --library "$GFX" --library "$SENSOR" --build-path "$RUNNER_TEMP/bau" rund-firmware/jarvis-rund
+          python3 rund-firmware/paket.py "$RUNNER_TEMP/bau" "$RUNNER_TEMP/modelle/srmodels.bin" "$RUNNER_TEMP/rel" "$VER"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rund-display
+          path: ${{ runner.temp }}/rel/
+      - name: Release rund-display
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          cd "$RUNNER_TEMP/rel"
+          NOTE="Jarvis-Firmware fürs runde Display (Waveshare ESP32-S3-Touch-AMOLED-1.75), Version $VER. Stand $GITHUB_SHA. Aufspielen in Jarvis: Geräte › Rundes Display. Weckwort-Modell von Espressif (esp-sr)."
+          if gh release view rund-display >/dev/null 2>&1; then
+            gh release upload rund-display jarvis-rund.bin jarvis-rund.factory.bin --clobber
+            gh release upload rund-display rund.json --clobber
+            gh release edit rund-display --notes "$NOTE" --prerelease
+          else
+            gh release create rund-display jarvis-rund.bin jarvis-rund.factory.bin rund.json --title "Jarvis fürs runde Display" --notes "$NOTE" --target "$GITHUB_SHA" --prerelease
+          fi

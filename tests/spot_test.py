@@ -632,7 +632,7 @@ check("ECHO.dnd()" in html and 'classList.contains("r1face") || (typeof ECHO' in
 check(h.SPOT_TASTEN_STD["mute_kurz"] == "mikro" and {"mikro", "nicht_stoeren", "schnell"} <= set(h.SPOT_AKTIONEN), "Mute-Taste = Mikrofon aus wie bei Alexa")
 check("boolean geraet()" in java and "volumeStill(" in java and "brightness(float v)" in java and "fullscreen && !geraet()" in java, "App: Jarvis-Gerät ohne Android-Leisten/-Regler")
 check("service call alarm 3 s16" in src and "auto_time_zone 0" in src and "--ez geraet true" in src, "Zeitzone ohne root fest, App startet als Jarvis-Gerät")
-check('const SPOT = (() => {' in html and 'F("spot", "Echo Spot"' in html and '"spot", "ruview"' in html, "HUD: Fenster Echo Spot, Gruppe Geräte")
+check('const SPOT = (() => {' in html and 'F("spot", "Echo Spot"' in html and '"spot", "rund", "ruview"' in html, "HUD: Fenster Echo Spot, Gruppe Geräte")
 check('classList.toggle("rund"' in html and "body.rund .dlg" in html, "HUD: runde Ansicht für 480×480")
 check("const SPOTFACE = (() => {" in html and "window.jarvisKey = key" in html and 'data-act="spot-tab"' in html, "HUD: Zifferblatt, Tasten, Reiter Ansicht/Tasten")
 java = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "MainActivity.java").read_text(encoding="utf-8")

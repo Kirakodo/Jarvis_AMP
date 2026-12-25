@@ -143,6 +143,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/techo5_test.py"]], s=70),
     dict(name="Echo Spot mit TECHO5 ohne Handarbeit einrichten (HA-Anmeldung, Setup-Seite, Jarvis-Add-on, Uhr/Sprache)", on="linux",
          cmd=[["py", "tests/techo5_einrichten_test.py"]], s=70),
+    dict(name="Rundes Display (ESP32-S3): prüfen, sichern, flashen, WLAN/Server, Seiten, Sprache, Update (nachgebautes Display)",
+         cmd=[["py", "tests/rund_test.py"]], s=70),
     dict(name="Echo Spot am Windows-PC: Werkzeuge + USB-Treiber wirklich einrichten (adb/fastboot, UsbDk, Fastboot/MediaTek, libusb, firebreak)",
          on="windows", cmd=[["py", "tests/spot_windows_test.py"]], s=72),
     dict(name="Rabbit R1 am Windows-PC: WinUSB-Treiber selbst einrichten (wie Zadig, Speicherintegrität bleibt an) + Rückbau",

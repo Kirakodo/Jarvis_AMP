@@ -27,6 +27,10 @@ function attrappe() {
     "/j/pi": { job: null, modelle: [{ id: "pi4", n: "Raspberry Pi 4", wlan: true }, { id: "pi5", n: "Raspberry Pi 5", wlan: true }], wlan_gemerkt: "Heimnetz", name: "Pi", leicht: false },
     "/j/r1": { wlan_gemerkt: "Heimnetz", job: null, geraet: { jarvis: true, t: jetzt - 864000, ueber: "PC", sicherung: "r1-sicherung.img" }, risiko: "Beim Umflashen kann etwas schiefgehen.", text: "" },
     "/j/spot": { wlan_gemerkt: "Heimnetz", job: null, geraet: { jarvis: true, t: jetzt - 432000 }, risiko: "Beim Umflashen kann etwas schiefgehen.", text: "", modelle: {}, wege: {}, nein: [], geste: "" },
+    "/j/rund": { geraete: [{ id: "aabbccddeeff", name: "Schreibtisch", online: true, gesehen: jetzt, version: "2.0.182", ip: "192.168.178.90", rssi: -57, codec: true, mikro: true, update: "2.0.190", zustand: { laut: 60, hell: 80, mikro_aus: false, dnd: false, wachwort: true, drehung: 0 } },
+        { id: "aabbccddee00", name: "Bad <b>oben</b>", online: false, gesehen: jetzt - 7200, version: "2.0.190", ip: "", zustand: { laut: 40, hell: 50, mikro_aus: true, dnd: false, wachwort: false, drehung: 90 } }],
+      firmware: "2.0.190", job: null, wlan_gemerkt: "Heimnetz", server: "https://192.168.178.10:8443", text: "", risiko: "Die Software auf dem Display wird ersetzt.", rettung: "BOOT halten, RESET drücken.",
+      schritte: ["Display prüfen", "Sicherung", "Firmware laden", "Firmware aufspielen", "Display startet", "WLAN und Server eintragen", "Verbindung prüfen"], seiten: { uhr: "Uhr" } },
     "/j/techo5/stand": { geraete: [{ name: "Echo Küche", verbunden: true, version: "1.2", fehler: [] }], eintrag: "", adresse: "", fingerabdruck: "" },
     "/j/ruview": { conf: true, art: "server", url: "", ok: true, msg: "", server: { eingerichtet: true, zustand: "running", laeuft: true, modus: "esp32", erlaubt: "192.168.178.0/24", version: "0.6" }, zuletzt: "gerade eben",
       hist: Array.from({ length: 180 }, (_, i) => [min - 179 + i, i > 60 && i < 150 ? 1 : 0, 1]), knoten: [{ mac: "aa:bb", nr: 1, name: "Board Wohnzimmer", chip: "ESP32-S3", ssid: "Heimnetz", fertig: true }], job: null, setup: {},
@@ -47,6 +51,10 @@ function attrappe() {
     if (m === "POST" && (D[p] || p === "/j/geraet-befehl")) {
       const b = JSON.parse(o.body || "{}"); __POST.push([p, b]);
       if (p === "/j/knoten" && b.aktion === "info") return antwort({ ok: true, daten: { modell: "Raspberry Pi 4 Model B", system: "Raspberry Pi OS", temperatur_c: 52, cpu_prozent: 12, ram_mb: [812, 3792], speicher_gb: [6.4, 29], laufzeit_h: 120, ips: ["192.168.178.70"], wlan: { ssid: "Heimnetz", signal: 74 }, jarvis: "verbunden", karte: { geraet: "sd", geschont: true, geschrieben_mb: 120, pro_tag_mb: 24 } } });
+      if (p === "/j/rund" && b.aktion === "suchen") return antwort({ ziele: [{ id: "pc1", name: "PC Büro", os: "windows", server: "", displays: [{ port: "COM7", mac: "aabbccddee11", jarvis: false }, { port: "COM8", mac: "aabbccddeeff", jarvis: true, name: "Schreibtisch", version: "2.0.182", ssid: "Heimnetz", wlan: true, ip: "192.168.178.90", url: "https://192.168.178.10:8443" }],
+        sicherungen: [{ name: "a.bin", mb: 16, datum: "25.12.2026 21:00" }] }, { id: "k1", name: "Pi Wohnzimmer", knoten: true, displays: [], sicherungen: [] }] });
+      if (p === "/j/rund" && b.aktion === "pruefen") return antwort(b.port === "COM7" ? { port: "COM7", mac: "aabbccddee11", chip: "ESP32-S3 (QFN56)", flash: "16MB", psram: "8MB", passt: true } : { passt: false, grund: "Anderes Gerät" });
+      if (p === "/j/rund" && b.aktion === "flash") { D[p].job = { titel: "Jarvis auf das runde Display", ziel_name: "PC Büro", art: "rund_flash", prozent: 42, schritt: "Firmware aufspielen", sicherung: true, fertig: false, abbrechbar: false, log: "Schreibe 42 %" }; return antwort({ meldung: "Läuft" }); }
       if (p === "/j/pi") return antwort({ ziele: [] });
       return antwort({ ok: true, meldung: "OK" });
     }
@@ -95,7 +103,7 @@ function attrappe() {
       /* Ragt etwas über den Rand? (Text darf mit … enden) */
       const breit = dlg => js(d => { const b = document.querySelector(`#${d} .dlg-body`), r = b.getBoundingClientRect(); return [...b.querySelectorAll("*")].filter(e => e.checkVisibility() && !e.closest("svg, canvas, .rv-strip")).filter(e => { const q = e.getBoundingClientRect(); return q.width && q.right > r.right + 1; }).slice(0, 3).map(e => e.tagName + "." + e.className + " " + e.textContent.trim().slice(0, 30)); }, dlg);
 
-      const SEITEN = [["espdev", "esp-dlg", 3], ["knoten", "knot-dlg", 2], ["r1", "r1-dlg", 1], ["spot", "spot-dlg", 2], ["ruview", "rv-dlg", 2], ["cynetz", null, 4], ["cysig", null, 4]];
+      const SEITEN = [["espdev", "esp-dlg", 3], ["knoten", "knot-dlg", 2], ["r1", "r1-dlg", 1], ["spot", "spot-dlg", 2], ["rund", "rund-dlg", 5], ["ruview", "rv-dlg", 2], ["cynetz", null, 4], ["cysig", null, 4]];
       for (const [id, dlgFest, karten] of SEITEN) {
         await auf(id);
         const dlg = await bis(() => js(d => { const e = d ? document.getElementById(d) : [...document.querySelectorAll("section.gk-dlg")].find(x => !x.hidden && x.checkVisibility()); return e && !e.hidden && e.querySelector(".gk-su") ? e.id : ""; }, dlgFest), 8000, `${wo}: ${id} zeigt keine Kacheln`).catch(e => { ok(false, e.message); return ""; });
@@ -146,6 +154,30 @@ function attrappe() {
       /* R1: Ansicht führt ins gemeinsame Fenster und zurück zum R1 */
       await auf("r1"); await da("r1-dlg", '[data-act="r1-ansicht"]', "R1"); await klick("r1-dlg", '[data-act="r1-ansicht"]');
       ok(await da("spot-dlg", '[data-act="spot-r1"]', "R1-Ansicht"), `${wo}: R1: Ansicht ohne Zurück`); await klick("spot-dlg", '[data-act="spot-r1"]'); ok(await da("r1-dlg", ".gk-su", "R1"), `${wo}: R1: Zurück führt nicht zum R1`);
+
+      /* Rundes Display: Regler und Schalter treffen das richtige Gerät, Aussehen mit Server-Bild und zurück, Flashen erst nach Prüfung und Ja */
+      await auf("rund"); await da("rund-dlg", '[data-act="rund-flash"]', "Rund");
+      ok(await js(() => !document.querySelector("#rund-dlg .gk-n b b")), `${wo}: Rund: Name nicht maskiert`);
+      ok(await bis(() => js(() => { const i = document.querySelector("#rund-dlg .rund-bild"); return i && i.naturalWidth === 466; }), 9000, "").catch(() => false), `${wo}: Rund: Bild vom Display fehlt`);
+      await js(() => { __POST.length = 0; const q = k => document.querySelector(`#rund-dlg [data-k="${k}"][data-id="aabbccddeeff"]`); q("mikro").click(); const l = q("laut"); l.value = 35; l.dispatchEvent(new Event("input", { bubbles: true })); l.dispatchEvent(new Event("change", { bubbles: true })); }); await warte(400);
+      ok(await js(() => __POST.some(([p, b]) => p === "/j/rund" && b.aktion === "setzen" && b.id === "aabbccddeeff" && b.mikro_aus === true) && __POST.some(([, b]) => b.laut === 35)), `${wo}: Rund: Mikrofon/Lautstärke kommen nicht an`);
+      await klick("rund-dlg", '[data-act="rund-ansicht"]'); ok(await da("spot-dlg", '[data-act="spot-rund"]', "Aussehen"), `${wo}: Rund: Aussehen ohne Zurück`);
+      ok(await bis(() => js(() => { const i = document.querySelector("#spot-dlg .spot-prev img"); return i && i.naturalWidth === 466 && document.querySelectorAll("#spot-dlg .spot-grp").length > 6; }), 9000, "").catch(() => false), `${wo}: Rund: Vorschau oder Einstellungen fehlen`);
+      ok(await js(() => ![...document.querySelectorAll("#spot-dlg .spot-grp")].some(g => g.children.length < 2) && !/undefined|Echo Spot/.test(document.querySelector("#spot-body").innerText)), `${wo}: Rund: leere Gruppe oder falsches Gerät im Text`);
+      { const b = await breit("spot-dlg"); ok(!b.length, `${wo}: Rund-Aussehen ragt über den Rand: ${b.join(" | ")}`); }
+      { const alt = await js(() => document.querySelector("#spot-dlg .spot-prev img").src); await js(() => { const s = document.querySelector('#spot-dlg select[data-k="uhr"]'); s.value = "analog"; s.dispatchEvent(new Event("change", { bubbles: true })); });
+        ok(await bis(() => js(a => { const i = document.querySelector("#spot-dlg .spot-prev img"); return i.src !== a; }, alt), 6000, "").catch(() => false), `${wo}: Rund: Vorschau bleibt nach einer Änderung stehen`); await warte(700); await bild("rund-aussehen");
+        ok(await js(async () => (await (await fetch("/j/spot/ansicht?geraet=rund")).json()).ansicht.uhr === "analog"), `${wo}: Rund: Aussehen nicht gespeichert`); }
+      await klick("spot-dlg", '[data-act="spot-rund"]'); await da("rund-dlg", '[data-act="rund-flash"][data-p="COM7"]', "Rund");
+      await js(() => { __POST.length = 0; document.querySelector("#rund-ssid").value = "Neues Netz"; document.querySelector("#rund-url").value = "192.168.178.11:8443"; });
+      await klick("rund-dlg", '[data-act="rund-flash"][data-p="COM7"]'); const jw = await bis(() => js(() => { const b = [...document.querySelectorAll("button")].find(x => x.checkVisibility() && x.textContent.trim() === "Flashen"); return !!b; }), 6000, "").catch(() => false);
+      ok(jw && await js(() => __POST.some(([, b]) => b.aktion === "pruefen") && !__POST.some(([, b]) => b.aktion === "flash")), `${wo}: Rund: Flashen fragt nicht vorher`); await bild("rund-frage");
+      await js(() => [...document.querySelectorAll("button")].find(x => x.checkVisibility() && x.textContent.trim() === "Flashen").click()); ok(await da("rund-dlg", "#rund-job", "Auftrag"), `${wo}: Rund: kein Fortschritt`);
+      ok(await js(() => __POST.some(([, b]) => b.aktion === "flash" && b.ja === true && b.port === "COM7" && b.mac === "aabbccddee11" && b.ssid === "Neues Netz" && b.server === "192.168.178.11:8443")), `${wo}: Rund: WLAN/Server/Anschluss gehen beim Flashen verloren`); await bild("rund-flashen");
+      await js(() => { __D["/j/rund"].job = null; });
+      /* und im Designer */
+      await js(() => { SHOW.closeAll(); FRONT.clear(); DS.open(true); }); await bis(() => js(() => { const b = document.querySelector('#ds-ziel [data-ziel="rund"]'); if (b) b.click(); return !!b; }), 6000, "").catch(() => 0);
+      ok(await bis(() => js(() => { const i = document.querySelector("#ds-dev .spot-prev img"); return i && i.naturalWidth === 466; }), 9000, "").catch(() => false), `${wo}: Rund: fehlt im Designer`); await bild("rund-designer"); await js(() => DS.open(false));
 
       /* WLAN-Sensor: Schalter schaltet wirklich, Reiter zurück */
       await auf("ruview"); await da("rv-dlg", '[data-act="rv-an"]', "Sensor");

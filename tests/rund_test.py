@@ -1,0 +1,452 @@
+"""Rundes AMOLED-Display (Waveshare ESP32-S3, 1,75 Zoll) als Jarvis-Gerät: kompletter Ablauf ohne echtes Display.
+
+1. Am PC: Display am USB finden, Chip prüfen (falsches Gerät -> nichts geschrieben), sichern, Firmware laden (Prüfsumme),
+   aufspielen, WLAN/Server/Schlüssel eintragen, Verbindung prüfen, Fehlertexte, zurück auf Original/Sicherung.
+   esptool und der serielle Anschluss sind kleine Nachbauten mit gemeinsamem Zustand (der Flash ist eine Datei).
+2. Am Server: eigener Schlüssel je Display (ohne: 401), Takt mit Seiten und Aufträgen, Bilder, Tippen, Sprachrunde, Ton, Update, Entfernen.
+3. Aussehen (geraet=rund), Vorschau, Werkzeuge per Sprache, Werkzeug-Bereich, und: Firmware und Server passen zusammen.
+Kein Netz nötig. Aufruf: python tests/rund_test.py
+"""
+import asyncio
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import types
+import zlib
+from pathlib import Path
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+ROOT = Path(__file__).resolve().parent.parent
+fehler = []
+
+
+def check(ok, msg):
+    print(("OK   " if ok else "FEHL ") + msg)
+    if not ok:
+        fehler.append(msg)
+
+
+tmp = Path(tempfile.mkdtemp(prefix="rund-test-"))
+hud = tmp / "hud"
+shutil.copytree(ROOT / "server" / "hud", hud, ignore=shutil.ignore_patterns("data"))
+(hud / "autoupdate.flag").write_text("0", encoding="ascii")
+for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_"))]:
+    os.environ.pop(k)
+os.environ.update(HF_HUB_OFFLINE="1", CI="1", JARVIS_HUD_PASSWORD="geheim-test", JARVIS_RUND_DIR=str(tmp / "rund"), JARVIS_RUND_WARTE="3")
+os.chdir(hud)
+sys.path.insert(0, str(hud))
+import hud_server as h  # noqa: E402
+
+h._db_init()
+h._p3_init()
+MAC = "3c842711aabb"
+ZUST = tmp / "chip.json"
+FLASH = tmp / "flash.bin"
+
+
+def chip(**kw):
+    d = json.loads(ZUST.read_text()) if ZUST.exists() else {}
+    if kw:
+        d.update(kw)
+        ZUST.write_text(json.dumps(d))
+    return d
+
+
+chip(psram=8, flash="16MB", chip="ESP32-S3 (QFN56) (revision v0.2)", wlan_ok=True, server_ok=True, jarvis=False, geschrieben=0)
+FLASH.write_bytes(b"\x11" * 0x1000000)
+
+# ---- Nachbauten: esptool (eigener Prozess) und serieller Anschluss ----
+(tmp / "esptool_nachbau.py").write_text(f'''
+import json, sys
+from pathlib import Path
+Z, F = Path({str(ZUST)!r}), Path({str(FLASH)!r})
+z, a = json.loads(Z.read_text()), sys.argv[1:]
+print("esptool.py v4.8")
+if "flash_id" in a:
+    print("Chip is " + z["chip"]); print(f"Features: WiFi, BLE" + (f", Embedded PSRAM {{z['psram']}}MB (AP_3v3)" if z["psram"] else ""))
+    print("MAC: 3c:84:27:11:aa:bb"); print("Detected flash size: " + z["flash"])
+elif "read_flash" in a:
+    for p in range(0, 101, 5): print(f"{{p * 167772}} ({{p}} %)", end="\\b" * 12)
+    Path(a[-1]).write_bytes(F.read_bytes())
+elif "write_flash" in a:
+    i = a.index("--flash_size") + 2
+    b = bytearray(F.read_bytes())
+    for ad, d in zip(a[i::2], a[i + 1::2]):
+        t = Path(d).read_bytes(); b[int(ad, 16):int(ad, 16) + len(t)] = t
+        for p in range(0, 101, 10): print(f"Writing at 0x{{p:08x}}... ({{p}} %)")
+    F.write_bytes(bytes(b)); z["jarvis"] = b"JARVISRUND" in bytes(b[0x10000:0x10100]); z["geschrieben"] += 1; z["adressen"] = a[i::2]
+    Z.write_text(json.dumps(z))
+''', encoding="utf-8")
+
+
+class Seriell:
+    def __init__(self, port, baud, **kw):
+        self.aus = b"boot...\n"
+
+    def write(self, b):
+        z = chip()
+        if not z["jarvis"]:
+            return
+        d = json.loads(b.decode("utf-8").split("JARVIS ", 1)[1])
+        if d["was"] == "setzen":
+            chip(gesetzt=d)
+        s = z.get("gesetzt") or {}
+        an = bool(s) and z["wlan_ok"]
+        self.aus += ("\nJARVIS " + json.dumps({"zu": d["was"], "geraet": "jarvis-rund", "version": "2.0.1", "id": MAC, "name": s.get("name", ""), "ssid": s.get("ssid", ""), "wlan": an,
+                     "wlan_status": 3 if an else 4, "ip": "192.168.1.77" if an else "", "server": an and z["server_ok"], "abgemeldet": False, "flash_mb": 16, "psram_mb": 8,
+                     "teile": {"touch": True, "lautsprecher": True, "mikrofon": True, "wachwort": True}, "netze": [{"ssid": "Zuhause", "rssi": -50}]}) + "\r\n").encode()
+
+    def read(self, n):
+        a, self.aus = self.aus[:n], self.aus[n:]
+        if not a:
+            time.sleep(0.01)
+        return a
+
+    def close(self):
+        pass
+
+
+APP = b"\xe9" + b"JARVISRUND-APP" * 200
+KOMPLETT = bytearray(b"\xff" * 0x12000)
+KOMPLETT[0] = 0xE9
+KOMPLETT[0x10000:0x1000A] = b"JARVISRUND"
+KOMPLETT = bytes(KOMPLETT)
+sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+REL = {"version": "2.0.2", "app": {"datei": "jarvis-rund.bin", "sha256": sha(APP), "laenge": len(APP)},
+       "komplett": {"datei": "jarvis-rund.factory.bin", "sha256": sha(KOMPLETT), "laenge": len(KOMPLETT)}}
+ORIGINAL = b"\xe9ORIGINAL" + b"\x22" * 5000
+h.RUND_ORIGINAL = (h.RUND_ORIGINAL[0], sha(ORIGINAL))
+netz = {"kaputt": False, "geholt": []}
+
+
+class Antwort:
+    def __init__(self, b):
+        self.b = b
+
+    def read(self, n=-1):
+        return self.b
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def urlopen(req, **kw):
+    u = req.full_url
+    netz["geholt"].append(u)
+    b = json.dumps(REL).encode() if u.endswith("rund.json") else APP if u.endswith("jarvis-rund.bin") else KOMPLETT if u.endswith("factory.bin") else ORIGINAL
+    return Antwort(b[:-1] + b"X" if netz["kaputt"] and not u.endswith(".json") else b)
+
+
+h._urlreq = types.SimpleNamespace(Request=h._urlreq.Request, urlopen=urlopen)
+_pip = h._esp_pip
+h._esp_pip = lambda mod, pkg: types.SimpleNamespace(Serial=Seriell) if mod == "serial" else _pip(mod, pkg)
+h._esp_esptool_cmd = lambda: [sys.executable, str(tmp / "esptool_nachbau.py")]
+PORTS = [{"port": "COM7", "vid": "303A", "pid": "1001", "seriennr": "3C:84:27:11:AA:BB"}, {"port": "COM3", "vid": "1A86", "pid": "55D4", "seriennr": ""}]
+h._esp_usb_ports = lambda: PORTS
+h._rv_wlan_pc = lambda: {"ssid": "WLAN-vom-PC", "passwort": "pcpw", "kanal": 6}
+_sleep = time.sleep
+_frage, _hallo = h._rund_frage, h._rund_hallo   # der Nachbau antwortet sofort: kurze Wartezeiten reichen
+h._rund_frage = lambda port, was, warten=5.0, **k: _frage(port, was, min(warten, 0.3), **k)
+h._rund_hallo = lambda mac, port, warten=60: _hallo(mac, port, min(warten, 2))
+
+
+def auftrag(action, **a):
+    r = h._pc_do(action, a)
+    if r.get("fehler"):
+        return r
+    for _ in range(1200):
+        j = h._pc_do("rund_job", {})
+        if j["fertig"]:
+            return j
+        _sleep(0.05)
+    return {"fehler": "hängt"}
+
+
+print("== 1. PC")
+r = h._pc_do("rund_check", {})
+check([d["port"] for d in r["displays"]] == ["COM7"] and r["displays"][0]["mac"] == MAC and not r["displays"][0]["jarvis"] and r["zustand"] == "da", "Display am USB gefunden, andere Anschlüsse nicht")
+check(not (tmp / "rund").exists(), "Nachsehen legt keinen Ordner an")
+r = h._pc_do("rund_flash", {"port": "COM7"})
+check("ja=true" in r.get("fehler", ""), "Ohne ausdrückliches Ja wird nicht geflasht")
+chip(psram=2)
+j = auftrag("rund_flash", port="COM7", ja=True)
+check(j["ok"] is False and "anderes Gerät" in j["meldung"] and chip()["geschrieben"] == 0, "ESP32-S3 mit 2 MB PSRAM (z. B. ThinkKira SX): abgelehnt, nichts geschrieben")
+chip(psram=8)
+j = auftrag("rund_flash", port="COM7", ja=True, mac="aabbccddeeff")
+check(j["ok"] is False and "anderes Gerät als vorhin" in j["meldung"] and chip()["geschrieben"] == 0, "Anderes Gerät als bestätigt: nichts geschrieben")
+netz["kaputt"] = True
+j = auftrag("rund_flash", port="COM7", ja=True, mac=MAC)
+check(j["ok"] is False and "beschädigt" in j["meldung"] and chip()["geschrieben"] == 0, "Falsche Prüfsumme: nichts geschrieben")
+netz["kaputt"] = False
+basis = dict(port="COM7", ja=True, mac=MAC, url="https://jarvis.test:8443/", fp="ab" * 32, token="tok-1", name="Schreibtisch")
+j = auftrag("rund_flash", sicherung=True, **basis)
+g = chip().get("gesetzt") or {}
+check(j["ok"] is True and "Schreibtisch" in j["meldung"] and "192.168.1.77" in j["meldung"], "Sichern, Flashen, Einrichten läuft durch: " + str(j.get("meldung")))
+check(g.get("ssid") == "WLAN-vom-PC" and g.get("pw") == "pcpw" and g.get("url") == "https://jarvis.test:8443" and g.get("token") == "tok-1" and g.get("fp") == "ab" * 32,
+      "WLAN vom PC, Server, Schlüssel und Fingerabdruck eingetragen")
+check(chip()["adressen"] == ["0x0"], "Erstes Mal: ganzes Abbild ab 0x0")
+check("pcpw" not in j["log"] and "tok-1" not in j["log"], "Passwort und Schlüssel stehen nicht im Protokoll")
+sich = h._rund_sicherungen()
+check(len(sich) == 1 and MAC in sich[0]["name"] and not list((tmp / "rund").glob("*.tmp")), "Eine Sicherung, keine Reste")
+r = h._pc_do("rund_check", {})
+check(r["displays"][0]["jarvis"] and r["displays"][0]["wlan"] and r["zustand"] == "jarvis", "Danach als Jarvis-Display erkannt")
+j = auftrag("rund_flash", sicherung=True, **basis)
+check(j["ok"] and chip()["adressen"] == ["0x0", "0xe000"] and len(h._rund_sicherungen()) == 1, "Nochmal flashen: Einstellungen im Gerät bleiben, keine zweite Sicherung")
+chip(wlan_ok=False)
+j = auftrag("rund_einrichten", **{**basis, "ssid": "Falsch", "passwort": "x"})
+check(j["ok"] is False and "Passwort falsch" in j["meldung"] and "2,4 GHz" not in j["meldung"], "Falsches WLAN-Passwort: klare Meldung")
+chip(wlan_ok=True, server_ok=False)
+j = auftrag("rund_einrichten", **basis)
+check(j["ok"] is False and "https://jarvis.test:8443" in j["meldung"] and "Port prüfen" in j["meldung"], "Server nicht erreichbar: klare Meldung")
+chip(server_ok=True)
+check(h._pc_do("rund_wlan_suche", {"port": "COM7"}).get("netze"), "WLAN-Suche über das Display")
+j = auftrag("rund_zurueck", port="COM7", ja=True, mac=MAC, sicherung=sich[0]["name"])
+check(j["ok"] and FLASH.read_bytes() == b"\x11" * 0x1000000, "Sicherung zurückgespielt, Byte für Byte gleich")
+j = auftrag("rund_einrichten", **basis)
+check(j["ok"] is False and "Jarvis aufspielen" in j["meldung"], "Nur einrichten ohne Jarvis-Firmware: sagt, was zu tun ist")
+j = auftrag("rund_zurueck", port="COM7", ja=True, mac=MAC, sicherung="sicherung-000000000000-1.bin.gz")
+check(j["ok"] is False, "Fehlende Sicherung: Abbruch")
+j = auftrag("rund_zurueck", port="COM7", ja=True, mac=MAC)
+check(j["ok"] and FLASH.read_bytes().startswith(ORIGINAL), "Original vom Hersteller aufgespielt")
+
+print("== 2. Server")
+from fastapi.testclient import TestClient  # noqa: E402
+
+gesagt, fragen = [], []
+
+
+async def stimme(text):
+    gesagt.append(text)
+    return b"\x01\x00" * 800
+
+
+async def assist(text, hist, dev="", ua="", wer=""):
+    fragen.append((text, dev, len(hist)))
+    return {"text": "**Es** ist sonnig 🌞", "say": "", "confirm": None}
+
+
+async def wetter():
+    return {"temp": 3, "feel": -1, "desc": "Regen", "icon": "🌦", "max": 5, "min": -2, "rain": 70, "wind": 18, "hum": 88, "place": "Test"}
+
+
+async def termine(tage=7):
+    t = h._dt.datetime.now(h._tz()) + h._dt.timedelta(hours=2)
+    return [{"title": "Zahnarzt", "start": t.isoformat(), "end": (t + h._dt.timedelta(hours=1)).isoformat()}], []
+
+
+geschaltet = []
+
+
+async def ha_req(m, p, body=None, timeout=15.0):
+    geschaltet.append((p, body))
+    return {}
+
+
+async def ha_states(force=False):
+    return []
+
+
+h._rund_stimme, h._ha_assist_run, h._widget_weather, h.calendar_events, h.ha_req, h.ha_states = stimme, assist, wetter, termine, ha_req, ha_states
+h._ha_state_of = lambda eid: {"entity_id": eid, "state": "on", "attributes": {"friendly_name": "Licht"}}
+h._stt_run = lambda raw, hot="Jarvis": {"text": "Wie wird das Wetter?" if len(raw) > 1000 else ""}
+events = []
+_emit = h.emit
+h.emit = lambda t, d: (events.append((t, d)), _emit(t, d))[1]
+fakten = []
+_fact = h.fact_add
+h.fact_add = lambda *a, **k: (fakten.append(a[0]), _fact(*a, **k))[1]
+
+
+async def pc_only(dev, action, args, timeout, target=""):
+    r = await asyncio.to_thread(h._pc_do, action, args)
+    if r.get("fehler"):
+        raise ValueError(r["fehler"])
+    return r
+
+
+h._esp_pc_only = pc_only
+h._r1_targets = lambda dev: [("pc-1", "Büro-PC")]
+AUTH = ("jarvis", "geheim-test")
+
+
+def takt_bis(c, kopf, ok):
+    """Neu gemalt wird im Hintergrund: Takt holen, bis die Änderung da ist (wie das Gerät)."""
+    for _ in range(60):
+        t = c.get("/j/rund/takt?n=0&a=0", headers=kopf).json()
+        if ok(t):
+            break
+        _sleep(0.1)
+    return t
+
+
+async def _warte(co):
+    return await co
+
+
+with TestClient(h.app) as c:
+    check(c.get("/j/rund").status_code == 401, "Verwaltung nur mit HUD-Passwort")
+    for p in ("takt", "bild?v=x", "antwort?id=x", "ton?id=x", "firmware"):
+        check(c.get("/j/rund/" + p).status_code == 401, f"/j/rund/{p}: ohne Schlüssel gesperrt")
+    check(c.post("/j/rund/ereignis", json={}).status_code == 401 and c.post("/j/rund/sprich", content=b"x").status_code == 401, "Ereignis und Sprache: ohne Schlüssel gesperrt")
+    d = c.get("/j/rund", auth=AUTH).json()
+    check(d["geraete"] == [] and d["firmware"] == "2.0.2" and d["schritte"][0] == "Display prüfen", "Stand ohne Display")
+    r = c.post("/j/rund", json={"aktion": "suchen"}, auth=AUTH).json()
+    check(r["ziele"][0]["displays"][0]["port"] == "COM7", "Suchen über den PC")
+    r = c.post("/j/rund", json={"aktion": "flash", "ziel": "pc-1", "port": "COM7"}, auth=AUTH).json()
+    check("Ja" in r.get("fehler", ""), "Flashen ohne Ja: abgelehnt")
+    r = c.post("/j/rund", json={"aktion": "flash", "ja": True, "ziel": "pc-1", "port": "COM7", "server": "http://unsicher"}, auth=AUTH).json()
+    check("https://" in r.get("fehler", ""), "Server-Adresse nur mit https")
+    r = c.post("/j/rund", json={"aktion": "flash", "ja": True, "ziel": "pc-1", "port": "COM7", "server": "https://10.0.0.5:8443", "ssid": "Heim", "passwort": "pw123456",
+                                "name": "Küche", "sicherung": False}, auth=AUTH).json()
+    check("Kabel stecken lassen" in r.get("meldung", ""), "Flashen gestartet: " + str(r))
+    for _ in range(200):
+        d = c.get("/j/rund", auth=AUTH).json()
+        if d["job"] and d["job"]["fertig"]:
+            break
+        _sleep(0.1)
+    check(d["job"]["ok"] and any("Küche" in f for f in fakten), "Auftrag fertig, steht im Gehirn: " + str(d["job"].get("meldung")))
+    tok = chip()["gesetzt"]["token"]
+    check(tok not in json.dumps(h._kv_get("rund_geraete", {})) and tok not in json.dumps(d), "Server merkt sich nur die Prüfsumme des Schlüssels")
+    K = {"X-Jarvis-Rund": tok, "X-Jarvis-Device": "rund-" + MAC}
+    check(c.get("/j/rund/takt", headers={**K, "X-Jarvis-Device": "rund-000000000000"}).status_code == 401, "Schlüssel gilt nur für sein Display")
+    check(c.get("/", headers=K).status_code == 401 and c.get("/j/rund", headers=K).status_code == 401, "Schlüssel öffnet sonst nichts")
+    t = c.get("/j/rund/takt?n=0&a=0&fw=2.0.1&rssi=-55&ip=192.168.1.77&sr=1&mikro=1&codec=1", headers=K)
+    t0 = t.json()
+    check(t.status_code == 200 and "content-length" in t.headers and [s["id"] for s in t0["seiten"]] == ["uhr", "wetter", "heute", "menue"], "Erster Takt: alle Seiten")
+    v = t0["vor"]
+    check(v["ring"]["ruhe"] == 0 and len(v["ring"]["hoert"]) == 7 and v["tippen"] == "sprechen" and v["doppelt"] == "seite:wetter" and v["lang"] == "seite:menue", "Vorgaben fürs Gerät")
+    u = t0["seiten"][0]
+    for k in (u["v"], u["v2"]):
+        b = c.get("/j/rund/bild?v=" + k, headers=K)
+        check(b.status_code == 200 and len(zlib.decompress(b.content)) == 466 * 466 * 2, "Bild geladen, richtige Größe")
+    check(abs(u["ab2"] - time.time()) <= 61 and u["ab2"] % 60 == 0, "Nächste Minute liegt schon bereit")
+    check(c.get("/j/rund/bild?v=gibtsnicht", headers=K).status_code == 404, "Unbekanntes Bild: 404")
+    d = c.get("/j/rund", auth=AUTH).json()["geraete"][0]
+    check(d["online"] and d["name"] == "Küche" and d["ip"] == "192.168.1.77", "Display ist verbunden")
+
+    # Bedienung am Gerät
+    n = t0["n"]
+    c.post("/j/rund/ereignis", headers=K, json={"ev": "laut", "id": "", "wert": 35})
+    t1 = c.get(f"/j/rund/takt?n={n}&a=0", headers=K).json()
+    check(t1["vor"]["laut"] == 35 and t1["n"] > n, "Lautstärke am Gerät geändert, Server weiß es")
+    c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "ansicht": {"ha": ["light.kueche", "sensor.x"], "farbe": "#ff0000", "visi_platz": "gross", "tippen": "menue"}})
+    t2 = takt_bis(c, K, lambda t: any(s["id"] == "zuhause" for s in t["seiten"]))
+    z = next(s for s in t2["seiten"] if s["id"] == "zuhause")
+    check(any(f[4] == "ha:light.kueche" for f in z["f"]) and not any("sensor.x" in f[4] for f in z["f"]) and t2["vor"]["tippen"] == "seite:menue" and t2["vor"]["ring"]["hoert"] == "#ff0000",
+          "Aussehen geändert: Seite Zuhause da, nur Schaltbares tippbar, Farbe und Tippen übernommen")
+    c.post("/j/rund/ereignis", headers=K, json={"ev": "tippen", "id": "ha:light.kueche"})
+    c.post("/j/rund/ereignis", headers=K, json={"ev": "tippen", "id": "ha:light.fremd"})
+    check([b["entity_id"] for _p, b in geschaltet] == ["light.kueche"], "Tippen schaltet nur, was auf dem Display steht")
+    check(c.post("/j/rund/ereignis", headers=K, content=b"kein json").status_code == 400, "Kaputtes Ereignis: 400")
+
+    # Sprache
+    i = c.post("/j/rund/sprich", headers={**K, "Content-Type": "audio/l16"}, content=b"\x05\x00" * 16000).json()["id"]
+    a = c.get("/j/rund/antwort?id=" + i, headers=K).json()
+    check(a["fertig"] and a["seite"].startswith("antwort") and fragen[-1][1] == "rund-" + MAC and gesagt[-1] == "Es ist sonnig", "Sprachrunde: Frage, Antwort-Seite, Stimme ohne Sonderzeichen")
+    check(len(c.get("/j/rund/ton?id=" + a["ton"], headers=K).content) == 1600, "Ton zur Antwort")
+    check(any(s["id"] == a["seite"] for s in c.get("/j/rund/takt?n=0&a=0", headers=K).json()["seiten"]), "Antwort-Seite ist im Takt")
+    i = c.post("/j/rund/sprich", headers=K, content=b"\x00" * 100).json()["id"]
+    a = c.get("/j/rund/antwort?id=" + i, headers=K).json()
+    check(a["fertig"] and not a["seite"] and not a["ton"], "Nichts verstanden: bleibt still")
+    check(c.post("/j/rund/sprich", headers=K, content=b"\x00" * 1400000).status_code == 413, "Zu lange Aufnahme: abgelehnt")
+    check(c.get("/j/rund/antwort?id=weg", headers=K).json() == {"fertig": True}, "Alte Runde nach Server-Neustart: Gerät wartet nicht ewig")
+
+    # Aufträge
+    t3 = c.get("/j/rund/takt?n=0&a=0", headers=K).json()
+    nr = max([t3["auftrag_ab"], 1] + [x["nr"] for x in t3["auftraege"]])
+    r = c.post("/j/rund", auth=AUTH, json={"aktion": "sagen", "text": "Essen ist fertig"}).json()
+    au = c.get(f"/j/rund/takt?n=0&a={nr}", headers=K).json()["auftraege"]
+    check("sagt es" in r["meldung"] and [x["was"] for x in au] == ["zeige", "ton"], "Ansage: Text zeigen, dann Ton")
+    nr = max(x["nr"] for x in au)
+    antw = []
+    th = threading.Thread(target=lambda: antw.append(c.get(f"/j/rund/takt?n={c.get('/j/rund/takt?n=0&a=0', headers=K).json()['n']}&a={nr}", headers=K).json()))
+    th.start()
+    _sleep(0.6)
+    t = time.time()
+    c.post("/j/rund", auth=AUTH, json={"aktion": "finden"})
+    th.join(10)
+    check(antw and any(x["was"] == "finden" for x in antw[0]["auftraege"]) and time.time() - t < 2, "Auftrag weckt das wartende Display sofort")
+    r = c.post("/j/rund", auth=AUTH, json={"aktion": "update"}).json()
+    au = c.get(f"/j/rund/takt?n=0&a={nr}", headers=K).json()["auftraege"]
+    up = next((x for x in au if x["was"] == "update"), {})
+    f = c.get("/j/rund/firmware", headers=K).content
+    check("2.0.2" in r["meldung"] and up.get("sha") == sha(f) and up.get("laenge") == len(f) and f == APP, "Update über WLAN: Prüfsumme und Länge passen zur Datei")
+    c.post("/j/rund", auth=AUTH, json={"aktion": "setzen", "drehung": 90, "name": "Flur", "laut": 500, "wachwort": False})
+    v = c.get("/j/rund/takt?n=0&a=0", headers=K).json()["vor"]
+    check(v["drehung"] == 90 and v["laut"] == 100 and v["wachwort"] is False and h._kv_get("device_names", {}).get("rund-" + MAC) == "Flur", "Einstellungen vom PC, Grenzen eingehalten")
+
+    # Neuer Schlüssel: alter gilt, bis der neue benutzt wurde
+    neu = h._rund().anmelden(MAC)
+    check(c.get("/j/rund/takt?n=0", headers=K).status_code == 200, "Abgebrochenes Einrichten sperrt das Display nicht aus")
+    K2 = {**K, "X-Jarvis-Rund": neu}
+    check(c.get("/j/rund/takt?n=0", headers=K2).status_code == 200 and c.get("/j/rund/takt?n=0", headers=K).status_code == 401, "Neuer Schlüssel benutzt: alter ist weg")
+
+    print("== 3. Aussehen, Vorschau, Sprache")
+    s = c.get("/j/spot/ansicht?geraet=rund", auth=AUTH).json()
+    check(s["geraet"] == "rund" and "visi_platz" not in s["schema"] and "echo_dnd" not in s["schema"] and "menue" in s["schema"]["tippen"]["opts"] and s["tasten_namen"] == {}, "Nur Einstellungen, die das Display kann")
+    check(set(s["schema"]) == set(s["ansicht"]) == set(s["std"]["ansicht"]), "Schema, Werte und Standard passen zusammen")
+    sp = c.get("/j/spot/ansicht", auth=AUTH).json()
+    check(sp["ansicht"]["farbe"] == "" and "visi_platz" in sp["schema"], "Echo Spot bleibt unberührt")
+    quelle = (hud / "assets" / "jarvis_rund.py").read_text(encoding="utf-8") + (hud / "hud_server.py").read_text(encoding="utf-8").split("async def _rund_daten()")[1].split("# ----- Werkzeuge: alles auch per Sprache")[0]
+    bau = h.SPOT_BAUSTEINE
+    tot = [k for k in h.RUND_SCHEMA if f'"{k}"' not in quelle and f"'{k}'" not in quelle and not (k.rsplit("_", 1)[0] in bau and k.endswith(("_farbe", "_groesse")))]
+    check(not tot, f"Jede angebotene Einstellung wirkt auch {tot}")
+    bilder = set()
+    for q in ("seite=uhr", "seite=uhr&nacht=1", "seite=wetter", "seite=heute", "seite=zuhause", "seite=menue"):
+        b = c.get("/j/rund/vorschau.png?" + q, auth=AUTH)
+        check(b.status_code == 200 and b.content[:4] == b"\x89PNG", "Vorschau " + q)
+        bilder.add(sha(b.content))
+    check(len(bilder) == 6, "Alle Vorschauen verschieden")
+    for v in h.SPOT_VORLAGEN:
+        r = c.post("/j/spot/ansicht", auth=AUTH, json={"geraet": "rund", "vorlage": v}).json()
+        if not r.get("ok") or c.get("/j/rund/vorschau.png", auth=AUTH).status_code != 200:
+            check(False, "Vorlage " + v)
+
+    async def tool(name, **a):
+        return await h.TOOLS[name]["fn"](a, {"dev": "pc-1"})
+    lauf = lambda co: c.portal.call(_warte, co)  # noqa: E731 - in der Schleife des Servers
+    check("Flur" in lauf(tool("rund_status"))["antwort"], "Sprache: Status")
+    check("50 %" in lauf(tool("rund_einstellen", was="Lautstärke", wert="50"))["meldung"] and "65 %" in lauf(tool("rund_einstellen", was="lautstärke", wert="lauter"))["meldung"], "Sprache: Lautstärke und lauter")
+    check("Mikrofon aus" in lauf(tool("rund_einstellen", was="mikrofon", wert="aus"))["meldung"] and h._rund().GERAETE[MAC].z["mikro_aus"] is True, "Sprache: Mikrofon aus")
+    check("fehler" in lauf(tool("rund_einstellen", was="drehung", wert="45")), "Sprache: ungültige Drehung")
+    check("Wetter" in lauf(tool("rund_machen", aktion="zeigen", seite="wetter"))["meldung"], "Sprache: Seite zeigen")
+    check("analog" in lauf(tool("spot_ansicht", geraet="rund", einstellung="uhr", wert="analog"))["meldung"], "Sprache: Uhr analog")
+    check("gibt es" in lauf(tool("spot_ansicht", geraet="rund", einstellung="visi_platz", wert="gross"))["fehler"], "Sprache: sagt, was das Display nicht kann")
+    check(h.TOOLS["rund_flashen"]["risk"] == "kritisch" and h.TOOLS["rund_original"]["risk"] == "kritisch", "Flashen fragt immer nach")
+    check(h._tb_of("rund_flashen") == "rund" and "rund" in h._tb_match("Flash das runde Display") and "spot" in h._tb_match("Mach die Uhr am runden Display rot"), "Werkzeug-Bereich")
+    r = c.post("/j/rund", auth=AUTH, json={"aktion": "entfernen", "id": MAC}).json()
+    check("entfernt" in r["meldung"] and c.get("/j/rund/takt", headers=K2).status_code == 401, "Entfernt: Display kommt nicht mehr rein")
+
+print("== 4. Firmware passt zum Server")
+fw = ROOT / "rund-firmware" / "jarvis-rund"
+if fw.is_dir():
+    cpp = "".join(f.read_text(encoding="utf-8") for f in fw.glob("*.*") if f.suffix in (".cpp", ".ino", ".h") and f.name != "schrift.h")
+    for p in ("takt", "bild", "ereignis", "sprich", "antwort", "ton", "firmware"):
+        check(f"/j/rund/{p}" in cpp and f"/j/rund/{p}" in h.PUBLIC_PATHS, f"Weg /j/rund/{p} auf beiden Seiten")
+    m = h._rund()
+    g = m.Geraet("x", {})
+    v = g.vorgaben()
+    fehlt = [k for k in (*v, *v["ring"]) if f'"{k}"' not in cpp]
+    check(not fehlt, f"Firmware liest jede Vorgabe {fehlt}")
+    par = (fw / "partitions.csv").read_text()
+    check(re.search(r"app0,.*0x10000,\s*0x400000", par) and re.search(r"nvs,.*0x9000,\s*0x5000", par), "Aufteilung passt zu dem, was beim Neuflashen erhalten bleibt")
+check(not h._teil_server("rund-firmware/jarvis-rund/netz.cpp") and h._teil_server("server/hud/assets/jarvis_rund.py"), "Firmware-Quellen lösen kein Server-Update aus")
+
+print()
+shutil.rmtree(tmp, ignore_errors=True)
+print("FEHLER: " + "; ".join(fehler) if fehler else "Alles ok")
+sys.stdout.flush()
+os._exit(1 if fehler else 0)
