@@ -1723,6 +1723,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   #head-cluster svg.i { width: 14px; height: 14px; } #conn { white-space: nowrap; } #hc-kurz { display: none; }
   @media (max-width: 1759px) { #hc-text { display: none; } #hc-kurz { display: inline; } #head-cluster svg.i { display: none; } body:not(.mobile) header:has(#head-cluster:not([hidden])) .head-center { padding: 6px 8px; font-size: 12px; } }
   body.mobile #head-cluster { display: none; } @keyframes cluPuls { 50% { opacity: .35; } } @media (prefers-reduced-motion: reduce) { #head-cluster .dot { animation: none !important; } }
+  /* Hintergrund-Lernen am PC: ein Klick schaltet an oder aus */
+  #head-lernen { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; font: inherit; font-size: 12px; background: none; } #head-lernen[hidden], body.mobile #head-lernen { display: none; } #head-lernen:hover { color: var(--hi); }
+  #head-lernen svg.i { width: 14px; height: 14px; } @media (max-width: 1599px) { #hl-text { display: none; } } @media (max-width: 1400px) { body:not(.mobile) header:has(#head-lernen:not([hidden])) h1 { font-size: 15px; letter-spacing: .08em; } }
+  #head-lernen.akt { color: var(--accent); border-color: rgba(var(--acc-rgb), .5); } #head-lernen.akt .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent); } #head-lernen.platz { color: var(--warn); } #head-lernen.platz .dot { background: var(--warn); }
   #rings-cluster.vier { grid-template-columns: repeat(4, 1fr); } #rings-cluster .ring[hidden] { display: none; }
   .clu-g { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 7px; align-items: center; font-size: 12px; padding: 3px 0; } .clu-g i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
   .clu-g span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .clu-g small { color: var(--muted); font: 500 10.5px var(--mono); white-space: nowrap; }
@@ -2420,6 +2424,7 @@ body.mobile #holo .ho-tag span{display:none}
   <div class="head-right">
     <span class="chip update" id="head-update" title="Update verfügbar" hidden>Update</span>
     <span class="chip" id="head-cluster" hidden><button type="button" id="hc-info"><span class="dot"></span><svg class="i"><use href="#i-net"/></svg><span id="hc-text">Cluster</span><span id="hc-kurz"></span></button><button type="button" id="hc-an" aria-label="Mitrechnen an oder aus">⏻</button></span>
+    <button type="button" class="chip" id="head-lernen" hidden><span class="dot"></span><svg class="i"><use href="#i-brain"/></svg><span id="hl-text">Lernen aus</span></button>
     <span class="chip" id="head-weather" title="Wetter">–</span>
     <span class="chip alarm" id="head-alarm" title="Aktive Warnungen" hidden></span>
     <button class="icon-btn" data-act="hist-open" title="Gesprächsverlauf aller Geräte durchsuchen"><svg class="i"><use href="#i-hist"/></svg>Verlauf</button>
@@ -36218,7 +36223,7 @@ const HUB = (() => {
     { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["geist", "daten", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
     { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "crucible", "mcn", "dcb"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
-    { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "clia", "voice", "stimmelernen", "audio"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
+    { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "clia", "plern", "voice", "stimmelernen", "audio"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
   ];
   /* Kamera-Funktionen (bisher nur über die Kamera-Kachel/Sprache) als Menüpunkte der Gruppe Kamera.
      Mimik nur, wenn das Modul MIMIK da ist (Gesicht & Mimik). */
@@ -36238,6 +36243,8 @@ const HUB = (() => {
     /* Cluster (Server /j/cluster/fenster): PC und Raspberry Pi rechnen mit */
     /* CLI-Anything (Server /j/clianything/fenster): echte Programme per Befehl bedienen */
     { id: "clia", n: "Programm-Steuerung", i: "i-bolt", run: () => SHOW.open({ type: "web", title: "Programm-Steuerung", url: "/j/clianything/fenster" }) },
+    /* Programme am PC bedienen und lernen (Server /j/programme/fenster) */
+    { id: "plern", n: "Programme lernen", i: "i-brain", run: () => SHOW.open({ type: "web", title: "Programme lernen", url: "/j/programme/fenster" }) },
     { id: "cluster", n: "Cluster", i: "i-net", run: () => SHOW.open({ type: "web", title: "Cluster", url: "/j/cluster/fenster" }) },
   ];
   for (const c of CAM_ACTS) {
@@ -36255,7 +36262,7 @@ const HUB = (() => {
   const V = () => (typeof VIEWS !== "undefined" ? VIEWS : null);
   /* Mitglieder, die ein Anzeige-Fenster öffnen (keine eigene Ansicht: Web-Fenster vom Server, Kamera-Fenster …):
      bekommen die Reiter oben im Anzeige-Fenster und öffnen am PC groß wie die übrigen Gruppen-Fenster. */
-  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster", clia: "/j/clianything/fenster" };
+  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster", clia: "/j/clianything/fenster", plern: "/j/programme/fenster" };
   const SWT = { camwin: d => d.type === "cam", mimik: d => d.type === "tile" && d.id === "camera", vrules: d => d.type === "vrules", vxwin: d => d.type === "vx", meeting: d => d.type === "meeting", show: d => d.type === "ask" };
   const ohneAnker = u => String(u || "").split("#")[0];   // „…/fenster#auftrag“ (Sprache, Push) ist dieselbe Funktion
   const webWin = id => {
@@ -38056,6 +38063,32 @@ const CLU = (() => {
   setInterval(() => { if (!document.hidden) kopf(); }, 3000); setInterval(kachel, 5000); setInterval(verlauf, 60000);
   setTimeout(() => { kopf(); kachel(); verlauf(); }, 1500);
   return { kachel, verlauf, kopf };
+})();
+</script>
+<script>
+"use strict";
+/* ================= Hintergrund-Lernen: Schalter in der PC-Kopfzeile (/local/programme, Standard aus) ================= */
+const LERNEN = (() => {
+  const b = $("#head-lernen"); let s = null, nr = 0;
+  function zeige(j) {
+    s = j; b.hidden = !j.moeglich; if (!j.moeglich) return;
+    const zeigt = !!j.zeigen, pause = (j.an || zeigt) && j.zustand === "pausiert";
+    b.classList.toggle("akt", (j.an || zeigt) && !pause); b.classList.toggle("platz", pause); b.setAttribute("aria-pressed", String(!!j.an));
+    $("#hl-text").textContent = zeigt ? "schaut zu" : pause ? "Lernen Pause" : j.an ? "Lernt mit" : "Lernen aus";
+    b.setAttribute("aria-label", "Hintergrund-Lernen: " + $("#hl-text").textContent); b.title = (zeigt ? `Jarvis schaut zu: „${j.zeigen}“. Sag „fertig gezeigt“.` : pause ? "Dieses Fenster ist gesperrt (Bank, Bezahlen, Passwörter oder deine Sperrliste), Jarvis merkt sich hier nichts."
+      : j.an ? "Jarvis merkt sich, welche Knöpfe und Kürzel du benutzt. Nie, was du tippst, keine Passwörter, keine Bankseiten." : "Jarvis lernt nicht mit.") + (j.fehler ? "\n" + j.fehler : "") + `\nKlick: ${j.an ? "ausschalten" : "einschalten"}`;
+  }
+  async function lade(body) {
+    if (MODE !== "pc") return;
+    const n = ++nr;
+    try {
+      const r = body ? await jpost("/local/programme", body) : await fetch("/local/programme", { cache: "no-store", headers: { "x-jarvis-device": DEVICE_ID } });
+      if (!r.ok) throw 0; const j = await r.json(); if (n === nr) zeige(j); return j;
+    } catch { if (body) toast("Geht gerade nicht", "err"); else b.hidden = true; }
+  }
+  b.onclick = async () => { const j = await lade({ an: !(s && s.an) }); if (j) { SFX.play("confirm"); toast(j.an ? "Jarvis lernt jetzt im Hintergrund mit. Nochmal klicken schaltet es aus." : "Jarvis lernt nicht mehr mit."); setTimeout(lade, 900); } };
+  setInterval(() => { if (!document.hidden) lade(); }, 4000); setTimeout(lade, 1800);
+  return { lade };
 })();
 </script>
 </body>

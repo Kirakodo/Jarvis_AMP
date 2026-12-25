@@ -286,7 +286,7 @@ Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit 
 | Labore | Verbund-Geist · Daten-Labor · Acumen · Digitaler Zwilling |
 | Kreativ | 3D-Scan · Avatar-Modus · Crucible (3D-Szenen) · Minecraft-Netzwerk · Discord-Bots |
 | Anzeige | Anzeige · Monitorwand · Bildschirm · Weltblick (Karten-Seite) |
-| KI & Stimme | KI-Werkzeuge · Programm-Steuerung · Stimme |
+| KI & Stimme | KI-Werkzeuge · Programm-Steuerung · Programme lernen · Stimme |
 
 Alles Bisherige geht weiter: „Öffne AMP“, Widgets, Favoriten/Leiste, Kacheln „Schnellstart“, Wand-Ansichten, „Zuletzt offen“.
 Neu per Sprache: „Öffne Develop“, „Öffne Labore“, „Öffne Server“, „Öffne virtuelle Geräte“ … Einzelne Funktionen lassen sich im Designer
@@ -515,6 +515,24 @@ Fenster **Programm-Steuerung** in der Gruppe **KI & Stimme**, alles geht auch pe
 
 Programme auf dem Server installiert Jarvis über den Root-Server-Zugang; läuft Jarvis in einem AMP-Container, geht das nur am PC (winget).
 Alles liegt in `jarvis/data/clianything/`, jede Steuerung in einer eigenen Umgebung ohne Jarvis' Zugangsdaten.
+
+## Programme lernen (am Windows-PC)
+
+Jarvis bedient auch Programme, für die es keine Anbindung gibt: Er liest Knöpfe, Menüs und Felder über die Windows-Bedienungshilfen und klickt
+und tippt wie du. Fenster **Programme lernen** in der Gruppe **KI & Stimme**.
+
+- **Machen lassen:** „Trag in <Programm> den Kunden Müller ein“. Klickst oder tippst du selbst, wartet Jarvis. Was geklappt hat, merkt er sich.
+- **Vormachen:** „Ich zeige dir, wie ich eine Rechnung ablege“, am PC vormachen, dann „Fertig gezeigt“. Danach genügt die Aufgabe in deinen Worten.
+- **Im Hintergrund lernen (erst ausgeschaltet):** Schalter **Lernen aus / Lernt mit** oben in der Kopfzeile am PC, oder „Schalte das Hintergrund-Lernen
+  an“. Was sich mindestens dreimal wiederholt, wird ein Ablauf. Jedes Programm wird für sich betrachtet, dazu Programme, zwischen denen du
+  kopierst und einfügst, und die ganze Reihenfolge. Wechselst du zwischendurch woanders hin, stört das nicht.
+- **Rückfragen:** Löschen, Senden, Kaufen, Installieren, Drucken und Ähnliches macht Jarvis nur nach deinem Ja.
+- **Nie gelernt, nie bedient:** Passwortfelder, Bank, Bezahlen, Passwort-Manager, privates Surfen und deine eigene Sperrliste („Lerne nichts in
+  Outlook“). Beim Zuschauen nie gemerkt: was du tippst, Fenstertitel, Inhalte von Listen und Links. Nur beim Vormachen merkt er sich auch Feldinhalte.
+- **Wo es liegt:** Die Aufzeichnung bleibt 14 Tage auf dem PC (`programme/ereignisse.jsonl` im Datenordner), fertige Abläufe liegen auf deinem Jarvis-Server.
+  „Alles Beobachtete löschen“ löscht wirklich. Beim Bedienen bekommt die KI, die du eingestellt hast, den Text des Fensters zu sehen.
+
+**Geht nicht:** Spiele und Programme, die ihre Knöpfe selbst malen, Fenster mit Admin-Rechten, Mac und Linux.
 
 ## Android-Handy (Simulation auf dem Server)
 

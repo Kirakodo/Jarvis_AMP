@@ -187,7 +187,8 @@ with TestClient(h.app) as cl:
         for n in gesperrt:
             setattr(P, n, echt[n])
     res = run(h.tool_run("cyber_sperren", {"geraet": "192.168.178.40", "sperren": "nein"}, {"dev": "pc1", "person": "", "origin": "test"}, confirmed=True))
-    check(PCS[-1][0] == "cy_fritz" and PCS[-1][1]["sperren"] is False and "wieder" in str(res.get("meldung")), "Freigeben über TR-064 am PC")
+    fritz = [p[1] for p in PCS if p[0] == "cy_fritz"]      # dazwischen fragen Hintergrund-Schleifen den PC auch nach anderem
+    check(bool(fritz) and fritz[-1]["sperren"] is False and "wieder" in str(res.get("meldung")), f"Freigeben über TR-064 am PC ({res})")
     j = cl.get("/j/cyber/netz", headers=hd).json()
     check(j["fritz"]["pass"] is True and "geheim" not in str(j), "FRITZ!Box-Passwort bleibt geheim")
 
