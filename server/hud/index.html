@@ -1721,7 +1721,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   #head-cluster.akt { color: var(--accent); border-color: rgba(var(--acc-rgb), .5); } #head-cluster.akt .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: cluPuls 1.4s ease-in-out infinite; }
   #head-cluster.platz { color: var(--warn); } #head-cluster.platz .dot { background: var(--warn); } #head-cluster.aus #hc-text { opacity: .7; }
   #head-cluster svg.i { width: 14px; height: 14px; } #conn { white-space: nowrap; } #hc-kurz { display: none; }
-  @media (max-width: 1599px) { #hc-text { display: none; } #hc-kurz { display: inline; } #head-cluster svg.i { display: none; } body:not(.mobile) header:has(#head-cluster:not([hidden])) .head-center { padding: 6px 8px; font-size: 12px; } }
+  @media (max-width: 1759px) { #hc-text { display: none; } #hc-kurz { display: inline; } #head-cluster svg.i { display: none; } body:not(.mobile) header:has(#head-cluster:not([hidden])) .head-center { padding: 6px 8px; font-size: 12px; } }
   body.mobile #head-cluster { display: none; } @keyframes cluPuls { 50% { opacity: .35; } } @media (prefers-reduced-motion: reduce) { #head-cluster .dot { animation: none !important; } }
   #rings-cluster.vier { grid-template-columns: repeat(4, 1fr); } #rings-cluster .ring[hidden] { display: none; }
   .clu-g { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 7px; align-items: center; font-size: 12px; padding: 3px 0; } .clu-g i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }

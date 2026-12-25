@@ -104,7 +104,7 @@ async function bis(f, ms, was) { const t = Date.now(); for (;;) { try { const x 
       }
       if (teil === 0) {
         // Server-Seiten: Schrift wirklich geladen, kein zweiter Titel, Sprung mit #… ist dieselbe Funktion
-        for (const u of ["/j/code/fenster", "/j/claude/fenster#x", "/j/crucible/fenster", "/j/geist/fenster"]) {
+        for (const u of ["/j/code/fenster", "/j/claude/fenster#x", "/j/crucible/fenster", "/j/geist/fenster", "/j/cluster/fenster"]) {
           await s.js(allesZu); await s.js(u => { SHOW.open({ type: "web", title: "Test", url: u }); }, u); await gleich(`${u} aus Sprache/Chat`);
           const f = await bis(() => s.js(async () => { const d = document.querySelector(".sw iframe").contentDocument; if (!d.getElementById("jarvis-thema")) return null; await d.fonts.load("15px Rajdhani"); await d.fonts.ready;
             const h = d.querySelector(".top h1"); return { rajdhani: [...d.fonts].some(x => x.family.includes("Rajdhani") && x.status === "loaded"), h1: !!h && h.checkVisibility(), h2: getComputedStyle(d.querySelector("h2")).fontFamily }; }), 8000, "Seite " + u);
