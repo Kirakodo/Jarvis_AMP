@@ -292,6 +292,17 @@ Alles Bisherige geht weiter: „Öffne AMP“, Widgets, Favoriten/Leiste, Kachel
 Neu per Sprache: „Öffne Develop“, „Öffne Labore“, „Öffne Server“, „Öffne virtuelle Geräte“ … Einzelne Funktionen lassen sich im Designer
 (Reiter **Leiste**) weiter anheften.
 
+#### Gruppen selbst einstellen
+
+**Designer → Gruppen** (oder PC: **Funktionen → Gruppen anpassen…**). Die Einteilung gilt für alle Geräte, egal an welchem du sie änderst:
+
+- Gruppe antippen: Name, Symbol, Bereich im Menü und Reihenfolge der Funktionen ändern, Funktionen hinzufügen oder in eine andere Gruppe legen.
+- **+ Neue Gruppe** legt eine an, ▲▼ sortiert. **Gruppe löschen** lässt ihre Funktionen einzeln im Menü stehen.
+- **Rückgängig** nimmt die letzten Änderungen zurück, **Standard** stellt die Tabelle oben wieder her.
+- Neue Funktionen aus Updates kommen in ihre Standard-Gruppe, sonst einzeln ins Menü. Es verschwindet nie etwas.
+- Per Sprache: „Verschiebe Crucible in die Gruppe Labore“, „Nimm AMP aus der Gruppe Server“, „Erstelle eine Gruppe Werkbank mit AMP und Knoten“,
+  „Benenne die Gruppe Labore in Forschung um“, „Lösche die Gruppe Kreativ“, „Gruppen rückgängig“, „Gruppen einstellen“ (öffnet den Designer).
+
 ## Handgesten vor der Kamera
 
 Jarvis erkennt Handgesten, wenn die Kamera des Geräts läuft (Google MediaPipe, Apache 2.0, läuft nur im Browser, es

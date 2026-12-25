@@ -1854,7 +1854,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .apps-pop .ap-grid button:hover { border-color: var(--accent); }
   .apps-pop .ap-grid button svg.i { width: 22px; height: 22px; color: var(--accent); }
   .apps-pop .ap-grid .pin { position: absolute; top: 4px; right: 5px; width: 12px !important; height: 12px !important; opacity: .7; }
-  .apps-pop .ap-foot { margin-top: 10px; display: flex; justify-content: flex-end; }
+  .apps-pop .ap-foot { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; position: sticky; bottom: -12px; margin-bottom: -12px; padding: 10px 0 12px; background: var(--surf, #07111d); }
   /* ---------- HUD-Designer ---------- */
   .ds-bg { position: fixed; inset: 0; z-index: 45; background: rgba(0,0,0,.25); }
   .ds { position: fixed; top: 0; right: 0; bottom: 0; width: 410px; max-width: 100%; z-index: 46; background: var(--surf); border-left: 1px solid var(--line-strong);
@@ -2496,7 +2496,7 @@ body.mobile #holo .ho-tag span{display:none}
   <div class="ds-pv" id="ds-pv" hidden></div>
   <nav class="ds-tabs" id="ds-tabs-z" hidden></nav>
   <nav class="ds-tabs" id="ds-tabs-hud">
-    <button data-dstab="tiles" class="on">Kacheln</button><button data-dstab="add">Hinzufügen</button><button data-dstab="bar">Leiste</button><button data-dstab="look">Aussehen</button><button data-dstab="visi">Visi</button><button data-dstab="presets">Vorlagen</button>
+    <button data-dstab="tiles" class="on">Kacheln</button><button data-dstab="add">Hinzufügen</button><button data-dstab="bar">Leiste</button><button data-dstab="gruppen">Gruppen</button><button data-dstab="look">Aussehen</button><button data-dstab="visi">Visi</button><button data-dstab="presets">Vorlagen</button>
   </nav>
   <div class="ds-body">
     <section data-dspane="tiles">
@@ -2519,6 +2519,7 @@ body.mobile #holo .ho-tag span{display:none}
       <p class="hint" id="ds-bar-hint"></p>
       <div id="ds-bar"></div>
     </section>
+    <section data-dspane="gruppen" hidden></section>
     <section data-dspane="visi" hidden>
       <div id="ds-visi"></div>
     </section>
@@ -15277,7 +15278,7 @@ function renderSheet() {
   let h = "";
   if (fav.length) h += `<div class="m-sec">Favoriten</div><div class="m-grid">${fav.map(id => actBtn(ACT(id))).join("")}</div>`;
   for (const [g, gn] of ACT_GROUPS) {
-    const list = ACTS.filter(a => a.g === g && a.id !== "mem" && a.id !== "g-mem" && !a.in && !fav.includes(a.id));
+    const list = ACTS.filter(a => a.g === g && a.id !== "mem" && !a.unten && !a.in && !fav.includes(a.id));
     if (list.length) h += `<div class="m-sec">${gn}</div><div class="m-grid">${list.map(a => actBtn(a)).join("")}</div>`;
   }
   box.innerHTML = h;
@@ -15305,11 +15306,11 @@ function appsPop(on) {
   let p = $("#apps-pop");
   if (on === undefined) on = !p || p.hidden;
   if (!p) { p = document.createElement("div"); p.id = "apps-pop"; p.className = "apps-pop"; p.hidden = true; document.body.appendChild(p);
-    p.addEventListener("click", e => { const b = e.target.closest("[data-aid]"); if (b) { appsPop(false); runAct(b.dataset.aid); } else if (e.target.id === "ap-edit") { appsPop(false); DS.open(true, "bar"); } }); }
+    p.addEventListener("click", e => { const b = e.target.closest("[data-aid]"); if (b) { appsPop(false); runAct(b.dataset.aid); } else if (e.target.id === "ap-edit") { appsPop(false); DS.open(true, "bar"); } else if (e.target.id === "ap-gruppen") { appsPop(false); DS.open(true, "gruppen"); } }); }
   if (on) {
     const bar = barList("bar");
     p.innerHTML = ACT_GROUPS.map(([g, gn]) => `<h4>${gn}</h4><div class="ap-grid">${ACTS.filter(a => a.g === g && !a.in).map(a => `<button data-aid="${a.id}" title="${escapeHtml(a.n)}"><svg class="i"><use href="#${a.i}"/></svg>${escapeHtml(a.n)}${bar.includes(a.id) ? '<svg class="i pin"><use href="#i-star"/></svg>' : ""}</button>`).join("")}</div>`).join("")
-      + `<div class="ap-foot"><button class="small-btn" id="ap-edit">Leiste anpassen…</button></div>`;
+      + `<div class="ap-foot"><button class="small-btn" id="ap-edit">Leiste anpassen…</button><button class="small-btn" id="ap-gruppen">Gruppen anpassen…</button></div>`;
     const r = $("#btn-apps").getBoundingClientRect(); p.style.top = (r.bottom + 8) + "px"; p.style.right = Math.max(10, innerWidth - r.right) + "px";
   }
   p.hidden = !on; $("#btn-apps").classList.toggle("active", on);
@@ -15620,7 +15621,7 @@ const DS = (() => {
     S.tab = t;
     document.querySelectorAll("#ds [data-dstab]").forEach(b => b.classList.toggle("on", b.dataset.dstab === t));
     document.querySelectorAll("#ds [data-dspane]").forEach(p => p.hidden = p.dataset.dspane !== t);
-    if (t === "tiles") renderTiles(); else if (t === "add") { if (!keepForm) renderAdd(); } else if (t === "bar") renderBar(); else if (t === "look") { syncLookUI(); try { syncSettingsUI(); } catch {} } else if (t === "presets") renderPresets();
+    if (t === "tiles") renderTiles(); else if (t === "add") { if (!keepForm) renderAdd(); } else if (t === "bar") renderBar(); else if (t === "look") { syncLookUI(); try { syncSettingsUI(); } catch {} } else if (t === "presets") renderPresets(); else if (t === "gruppen") HUB.designer($("#ds [data-dspane=gruppen]"));
     if (typeof VISI !== "undefined") { if (t === "visi") VISI.designer(); else VISI.zu(); }
   }
   document.querySelector("#ds-tabs-hud").addEventListener("click", e => { const b = e.target.closest("[data-dstab]"); if (b) setTab(b.dataset.dstab); });
@@ -15738,7 +15739,7 @@ const DSZ = (() => {
       const lk = { ...t.look }; if (!getrennt()) { delete lk.theme; delete lk.accent; }
       layout.look = Object.assign(look(), lk); lay = true; a.look = ts.look;
     }
-    if (Array.isArray(t.leiste) && (ts.leiste || 0) > (a.leiste || 0)) { settings[k === "pc" ? "bar" : "mFav"] = t.leiste.filter(id => ACT(id)); set = true; a.leiste = ts.leiste; }
+    if (Array.isArray(t.leiste) && (ts.leiste || 0) > (a.leiste || 0)) { settings[k === "pc" ? "bar" : "mFav"] = t.leiste.filter(id => ACT(id) || /^g-/.test(id));   /* eigene Gruppen kommen evtl. erst gleich vom Server */ set = true; a.leiste = ts.leiste; }
     if (t.kacheln && (ts.kacheln || 0) > (a.kacheln || 0)) { kachelnSetzen(k, t.kacheln); lay = true; a.kacheln = ts.kacheln; }
     merke(a);
     if (lay) { saveLayout(); applyLook(); try { syncLookUI(); } catch {} try { STATUS.apply(); } catch {} try { renderLayout(); applyMobileTiles(); } catch {} }
@@ -15792,8 +15793,8 @@ const DSZ = (() => {
       : "Gilt überall: HUD am PC, am Handy und in der App. Geht auch per Sprache, z. B. „Jarvis, stell das Farbthema auf Waldgrün“.";
     const h = $("#ds .ds-head h2"); if (h) h.innerHTML = `<svg class="i"><use href="#i-brush"/></svg> Designer <small>${NAME[Z.ziel] || ""}</small>`;
   }
-  const TABS_F = k => [["kacheln", "Kacheln"], ["leiste", k === "handy" ? "Menü" : "Leiste"], ["aussehen", "Aussehen"], ["vorlagen", "Vorlagen"]];
-  const TABS_D = [["ansicht", "Zifferblatt"], ["bedienung", "Bedienung"], ["ring", "Lichtring"], ["vorlagen", "Vorlagen"]];
+  const TABS_F = k => [["kacheln", "Kacheln"], ["leiste", k === "handy" ? "Menü" : "Leiste"], ["gruppen", "Gruppen"], ["aussehen", "Aussehen"], ["vorlagen", "Vorlagen"]];
+  const TABS_D = [["ansicht", "Zifferblatt"], ["bedienung", "Bedienung"], ["ring", "Lichtring"], ["vorlagen", "Vorlagen"], ["gruppen", "Gruppen"]];
   function zeichnen(nurInhalt) {
     const own = eigen(), eig = Z.ziel === own && hudArt(own);
     document.body.classList.toggle("ds-wide", !hudArt(Z.ziel));
@@ -15806,7 +15807,8 @@ const DSZ = (() => {
     const tabs = hudArt(Z.ziel) ? TABS_F(Z.ziel) : TABS_D, cur = hudArt(Z.ziel) ? Z.ftab : Z.dtab;
     $("#ds-tabs-z").innerHTML = tabs.map(([k, n]) => `<button data-ztab="${k}" class="${cur === k ? "on" : ""}">${n}</button>`).join("")
       + (hudArt(Z.ziel) ? "" : `<button data-zeinr class="ds-tab-x" title="Umflashen, Einrichten, Android-Leisten">Einrichten…</button>`);
-    $("#ds-fremd").hidden = !hudArt(Z.ziel); $("#ds-dev").hidden = hudArt(Z.ziel);
+    $("#ds-fremd").hidden = !hudArt(Z.ziel) && cur !== "gruppen"; $("#ds-dev").hidden = hudArt(Z.ziel) || cur === "gruppen";
+    if (cur === "gruppen") { try { SPOT.unmount(); } catch {} pv(); HUB.designer($("#ds-fremd")); return; }   // Gruppen gelten für alle Geräte: überall dieselbe Ansicht
     if (hudArt(Z.ziel)) { try { SPOT.unmount(); } catch {} fremd(); pv(); }
     else { $("#ds-pv").hidden = true; try { SPOT.mount($("#ds-dev"), Z.ziel, Z.dtab); } catch (e) { $("#ds-dev").innerHTML = '<p class="bad">Echo-Ansicht nicht verfügbar.</p>'; } }
   }
@@ -36101,6 +36103,8 @@ const VIEWS = (() => {
 const HUB = (() => {
   /* Sven (17.12.): einmal logisch neu sortiert, höchstens 4 neue Gruppen (neu: Sicherheit, Kamera, Kommunikation;
      "Virtuelle Geräte" heißt jetzt "Simulieren" und nimmt Standort + Simulationen dazu). */
+  /* DEF = Standard (Reihenfolge = Reihenfolge im Menü). Eigene Einteilung aus dem Designer (Reiter Gruppen) liegt auf dem Server, siehe stand().
+     Je Zeile { id, n, i, g, hub: […] } in genau dieser Form lassen: hud_server.py liest sie für Sprachbefehle. */
   const DEF = [
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
     { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
@@ -36111,9 +36115,9 @@ const HUB = (() => {
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
     { id: "g-kamera", n: "Kamera", i: "i-cam", g: "tools", hub: ["camwin", "mimik", "vrules", "vxwin"], noName: true, say: ["kamera-gruppe", "kamera-werkzeuge", "kamera-funktionen", "kamerawerkzeuge"] },
     { id: "g-komm", n: "Kommunikation", i: "i-chat", g: "tools", hub: ["maildesign"], keep: true, say: ["kommunikation", "kommunikations-gruppe", "bots und mails"] },
-    { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["geist", "daten", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
     /* Sven (21.12.): alles fürs Programmieren in einer eigenen Gruppe "Develop" (Programmieren, Claude-Aufträge, Sicherheitstests, RE-Labor). */
     { id: "g-dev", n: "Develop", i: "i-git", g: "tools", hub: ["code", "claude", "sx", "re"], say: ["develop", "die develop-gruppe", "develop-gruppe", "entwicklung", "entwickeln", "programmier-gruppe", "programmier-werkzeuge", "programmierwerkzeuge"] },
+    { id: "g-labor", n: "Labore", i: "i-chart", g: "tools", hub: ["geist", "daten", "cyacu", "cyzw"], say: ["labore", "labor", "die labore"] },
     { id: "g-kreativ", n: "Kreativ", i: "i-cube", g: "tools", hub: ["scan3d", "avatar", "crucible", "mcn", "dcb"], say: ["kreativ", "kreativ-werkzeuge", "kreativwerkzeuge"] },
     { id: "g-anzeige", n: "Anzeige", i: "i-img", g: "tools", hub: ["show", "wall", "screen", "wb"], menu: true, say: ["anzeige-gruppe"] },
     { id: "g-ki", n: "KI & Stimme", i: "i-bolt", g: "setup", hub: ["assist", "voice", "stimmelernen", "audio"], say: ["ki & stimme", "ki und stimme", "ki-einstellungen"] },
@@ -36161,29 +36165,160 @@ const HUB = (() => {
   /* Sven (21.12.): alle Gruppen öffnen wie Kreativ (3D-Scan): am PC über den ganzen Bildschirm, Reiter oben */
   const big = W => { if (!W || W.data.wall || SHOW.mob() || W.dock === "max") return; try { SHOW.dock(W.id, "max"); } catch {} };
 
-  /* ---- In ACTS eintragen: Gruppe an die Stelle ihres ersten Mitglieds, Mitglieder bekommen a.in ---- */
-  function install() {
+  /* ---- Eigene Einteilung (Designer › Gruppen, Sprache) ----
+     Sven (25.12.): alle Gruppen und was darin ist selbst einstellen, gilt für alle Geräte. Server kv "hud_gruppen" (/j/hud/gruppen, Ereignis "hud-gruppen"),
+     hier als Kopie in localStorage, damit das Menü beim Start sofort stimmt (auch offline). gruppen null = Standard (DEF).
+     Neue Funktionen aus Updates (noch nirgends eingeteilt) kommen in ihre Standard-Gruppe, sonst einzeln ins Menü: es verschwindet nie etwas. */
+  const CKEY = "jarvis.hub.cfg";
+  let cfg = null, wartet = null;
+  try { cfg = JSON.parse(localStorage.getItem(CKEY) || "null"); } catch {}
+  const eigene = () => !!(cfg && Array.isArray(cfg.gruppen));
+  function stand() {
+    if (!eigene()) return { gruppen: DEF.map(d => ({ id: d.id, n: d.n, i: d.i, g: d.g, ids: [...d.hub] })), einzeln: [], weg: [] };
+    const st = structuredClone({ gruppen: cfg.gruppen, einzeln: cfg.einzeln || [], weg: cfg.weg || [] });
+    const da = new Set([...st.einzeln, ...st.gruppen.flatMap(g => g.ids)]);
     for (const d of DEF) {
-      const ms = d.hub.filter(id => ACT(id)); if (ms.length < (d.keep ? 1 : 2) || ACT(d.id)) continue;  // keep: Gruppe bleibt auch mit einem Mitglied (Sven 21.12.: Kommunikation für den Mail-Designer)
-      const at = Math.min(...ms.map(id => ACTS.findIndex(a => a.id === id)));
-      ACTS.splice(at, 0, { id: d.id, n: d.n, i: d.i, g: d.g, m: d.id, hub: d.hub, menu: !!d.menu });
-      for (const id of ms) ACT(id).in = d.id;
+      const rest = d.hub.filter(id => !da.has(id)), g = st.gruppen.find(g => g.id === d.id);
+      if (g) g.ids.push(...rest); else if (rest.length && !st.weg.includes(d.id)) st.gruppen.push({ id: d.id, n: d.n, i: d.i, g: d.g, ids: rest });
     }
-    // Werkzeuge in fester Reihenfolge: Gruppen wie in DEF (Weltblick steckt in Anzeige), Unbekanntes (neue Funktionen) dahinter
-    const ORD = ["g-server", "g-geraete", "g-fern", "g-sicher", "g-vm", "g-kamera", "g-komm", "g-dev", "g-labor", "g-kreativ", "g-anzeige"];
-    const tools = ACTS.filter(a => a.g === "tools"), rest = ACTS.filter(a => a.g !== "tools");
-    const rank = a => { const i = ORD.indexOf(a.id); return i < 0 ? ORD.length : i; };
-    const sorted = tools.map((a, i) => [a, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0]);
-    const firstTool = ACTS.findIndex(a => a.g === "tools");
-    if (firstTool >= 0) { ACTS.length = 0; ACTS.push(...rest.slice(0, firstTool), ...sorted, ...rest.slice(firstTool)); }
+    return st;
+  }
+  /* ---- In ACTS eintragen: je Bereich erst die Gruppen, dann einzelne Funktionen; Mitglieder bekommen a.in. Läuft bei jeder Änderung neu. ---- */
+  function install() {
+    const einzel = ACTS.filter(a => !a.hub), da = new Set(einzel.map(a => a.id)), hubs = [];
+    for (const a of einzel) delete a.in;
+    for (const g of stand().gruppen) {
+      const d = DEF.find(d => d.id === g.id) || {}, ms = g.ids.filter(id => da.has(id));
+      if (ms.length < (eigene() || d.keep ? 1 : 2)) continue;  // keep: Gruppe bleibt auch mit einem Mitglied (Sven 21.12.: Kommunikation für den Mail-Designer)
+      hubs.push({ id: g.id, n: g.n, i: document.getElementById(g.i) ? g.i : "i-layout", g: g.g, m: g.id, hub: g.ids, menu: !!d.menu,
+        /* Handy: Gedächtnis hat unten einen eigenen Knopf. Selbst geändert -> auch im Menü „Mehr“ zeigen */
+        unten: g.id === "g-mem" && g.n === d.n && String(g.ids) === String(d.hub) });
+      for (const id of ms) einzel.find(a => a.id === id).in = g.id;
+    }
+    const neu = ACT_GROUPS.flatMap(([b]) => [...hubs.filter(h => h.g === b), ...einzel.filter(a => a.g === b)]);
+    neu.push(...einzel.filter(a => !neu.includes(a)));
+    ACTS.length = 0; ACTS.push(...neu);
     try { applyBar(); } catch {} try { renderSheet(); } catch {}
   }
+  /** Einteilung übernehmen: Menü, offene Fenster (Reiter) und Gruppen-Seite sofort neu */
+  function anwenden(neu) {
+    cfg = neu; try { localStorage.setItem(CKEY, JSON.stringify(cfg)); } catch {}
+    install(); scan();
+    if (pop && !pop.hidden) { const h = ACT(pop.dataset.h); if (h && h.hub) seite(h); else pop.hidden = true; }
+    const p = document.getElementById("apps-pop"); if (p && !p.hidden) appsPop(true);
+  }
+  function vomServer(j) {
+    if (!j || !("gruppen" in j) || wartet) return;
+    const c = { ts: +j.ts || 0, gruppen: Array.isArray(j.gruppen) ? j.gruppen : null, einzeln: j.einzeln || [], weg: j.weg || [], zurueck: !!j.kann_zurueck };
+    if (cfg && cfg.ts === c.ts && cfg.zurueck === c.zurueck) return;
+    anwenden(c); GR.zeichnen();
+  }
+  async function holen() { if (wartet) return; try { const r = await fetch("/j/hud/gruppen", { cache: "no-store" }); if (r.ok) vomServer(await r.json()); } catch {} }
+  async function senden(body) {
+    try {
+      const r = await fetch("/j/hud/gruppen", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.detail || "Server nicht erreichbar");
+      return j;
+    } catch (e) { toast("Gruppen nicht gespeichert: " + (e.message || e), "err"); return null; }
+  }
+  /** Änderung hier im Designer: sofort zeigen, gesammelt an den Server (gilt dann für alle Geräte) */
+  function speichern(st) {
+    const drin = new Set(st.gruppen.flatMap(g => g.ids));
+    /* alles, was jetzt einzeln steht, bleibt auch nach Updates einzeln */
+    st.einzeln = [...new Set([...st.einzeln, ...DEF.flatMap(d => d.hub), ...ACTS.filter(a => !a.hub).map(a => a.id)])].filter(id => !drin.has(id));
+    anwenden({ ts: (cfg && cfg.ts) || 0, ...st, zurueck: true });
+    clearTimeout(wartet);
+    const t = wartet = setTimeout(async () => {
+      const j = await senden({ gruppen: cfg.gruppen, einzeln: cfg.einzeln, weg: cfg.weg });
+      if (wartet !== t) return;   // inzwischen weiter geändert: der nächste Stand geht gleich raus
+      wartet = null; if (j) vomServer(j); else { cfg.ts = -1; holen(); }
+    }, 500);
+  }
+
+  /* ---- Designer: Reiter „Gruppen“ (gleich für PC, Handy, Echo Spot und R1) ---- */
+  const GR = (() => {
+    let box = null, auf = "", bild = "";
+    const BER = () => ACT_GROUPS, name = id => (ACT(id) || {}).n || "";
+    const opt = (v, n, on) => `<option value="${esc(v)}" ${on ? "selected" : ""}>${esc(n)}</option>`;
+    const sym = i => `<svg class="i"><use href="#${esc(i)}"/></svg>`;
+    function zeile(st, id, gid) {
+      return `<div class="ds-tile" data-grf="${esc(id)}"><span class="nm">${sym(ACT(id).i)}${esc(name(id))}</span>`
+        + (gid ? `<button class="mv" data-gr="fup" title="Nach oben">▲</button><button class="mv" data-gr="fdown" title="Nach unten">▼</button>` : "")
+        + `<select data-gr="wohin" title="Gruppe">${opt("", "Einzeln im Menü", !gid)}${st.gruppen.map(g => opt(g.id, g.n, g.id === gid)).join("")}</select></div>`;
+    }
+    function karte(st, g) {
+      const ids = g.ids.filter(ACT), offen = auf === g.id;
+      let h = `<div class="gr-k ${offen ? "auf" : ""}" data-grg="${esc(g.id)}"><div class="ds-tile"><button class="gr-t" data-gr="auf" aria-expanded="${offen}" title="Gruppe einstellen">${sym(document.getElementById(g.i) ? g.i : "i-layout")}<span><b>${esc(g.n)}</b><small>${ids.map(name).map(esc).join(" · ") || "leer, erscheint nicht im Menü"}</small></span></button>
+        <button class="mv" data-gr="up" title="Nach oben">▲</button><button class="mv" data-gr="down" title="Nach unten">▼</button></div>`;
+      if (!offen) return h + `</div>`;
+      const frei = ACTS.filter(a => !a.hub && !g.ids.includes(a.id)).sort((a, b) => a.n.localeCompare(b.n, "de"));
+      h += `<div class="gr-in"><div class="gr-kopf"><button class="mv gr-sym" data-gr="sym" title="Symbol ändern" aria-expanded="${bild === g.id}">${sym(g.i)}</button><input type="text" maxlength="40" data-gr="name" value="${esc(g.n)}" aria-label="Name der Gruppe"></div>`;
+      if (bild === g.id) h += `<div class="gr-syms">${[...document.querySelectorAll('symbol[id^="i-"]')].map(s => `<button data-gr="symw" data-i="${s.id}" class="${s.id === g.i ? "on" : ""}" aria-label="Symbol ${s.id.slice(2)}">${sym(s.id)}</button>`).join("")}</div>`;
+      h += `<div class="row"><label>Bereich im Menü</label><select data-gr="bereich">${BER().map(([b, n]) => opt(b, n, b === g.g)).join("")}</select></div>`
+        + ids.map(id => zeile(st, id, g.id)).join("")
+        + `<select class="gr-plus" data-gr="plus" aria-label="Funktion hinzufügen">${opt("", "+ Funktion hinzufügen …", true)}${frei.map(a => { const h = hubOf(a.id); return opt(a.id, a.n + (h ? ` (aus ${h.n})` : ""), false); }).join("")}</select>`
+        + `<button class="wide-btn" data-gr="del">Gruppe löschen (Funktionen bleiben im Menü)</button></div>`;
+      return h + `</div>`;
+    }
+    function zeichnen(ziel, neu) {
+      if (ziel) { if (box && box !== ziel) box.querySelector(":scope > .gr")?.remove(); box = ziel; }
+      if (!box || !box.isConnected || !box.querySelector(".gr") && !ziel) return;
+      if (!neu && !ziel && box.contains(document.activeElement) && document.activeElement.matches("input[data-gr]")) return;  // gerade am Tippen: nicht unterbrechen
+      const st = stand(), einzel = ACTS.filter(a => !a.hub && !a.in).map(a => a.id);
+      box.innerHTML = `<div class="gr"><p class="hint"><b>Gilt für alle Geräte.</b> Tippe auf eine Gruppe, um Name, Symbol und Inhalt zu ändern. Per Sprache z. B. „Verschiebe Crucible in die Gruppe Labore“.</p>
+        <div class="gr-acts"><button class="small-btn" data-gr="neu">+ Neue Gruppe</button><button class="small-btn" data-gr="zurueck" ${cfg && cfg.zurueck ? "" : "disabled"}>Rückgängig</button><button class="small-btn" data-gr="std" ${eigene() ? "" : "disabled"}>Standard</button></div>`
+        + BER().map(([b, n]) => { const gs = st.gruppen.filter(g => g.g === b); return gs.length ? `<h3>${esc(n)}</h3>` + gs.map(g => karte(st, g)).join("") : ""; }).join("")
+        + `<h3>Einzeln im Menü</h3>${einzel.map(id => zeile(st, id, "")).join("") || '<p class="hint">Alles steckt in Gruppen.</p>'}</div>`;
+    }
+    async function klick(e) {
+      const b = e.target.closest("[data-gr]"); if (!b || !box || !box.contains(b)) return;
+      const t = b.dataset.gr, wahl = b.matches("select, input"); if (wahl !== (e.type === "change")) return;
+      const st = stand(), gid = (b.closest("[data-grg]") || { dataset: {} }).dataset.grg || "", g = st.gruppen.find(x => x.id === gid), id = (b.closest("[data-grf]") || { dataset: {} }).dataset.grf;
+      const fertig = () => { speichern(st); zeichnen(null, true); };
+      const holt = (x, ziel) => { for (const q of st.gruppen) q.ids = q.ids.filter(y => y !== x); const z = st.gruppen.find(q => q.id === ziel); if (z) z.ids.push(x); };
+      /* mit dem sichtbaren Nachbarn tauschen (unbekannte Funktionen anderer Geräte bleiben an ihrer Stelle) */
+      const tausch = (arr, x, d, zaehlt) => { const sicht = arr.filter(zaehlt), n = sicht[sicht.indexOf(x) + d]; if (!n) return false; const i = arr.indexOf(x), j = arr.indexOf(n); [arr[i], arr[j]] = [arr[j], arr[i]]; return true; };
+      if (t === "auf") { auf = auf === gid ? "" : gid; bild = ""; return zeichnen(null, true); }
+      if (t === "sym") { bild = bild === gid ? "" : gid; return zeichnen(null, true); }
+      if (t === "symw") { g.i = b.dataset.i; bild = ""; return fertig(); }
+      if (t === "name") { const n = b.value.trim().replace(/\s+/g, " "); if (!n) { b.value = g.n; return toast("Die Gruppe braucht einen Namen", "err"); } if (n === g.n) return; g.n = n; return fertig(); }
+      if (t === "bereich") { g.g = b.value; return fertig(); }
+      if (t === "up" || t === "down") { if (tausch(st.gruppen, g, t === "up" ? -1 : 1, x => x.g === g.g)) fertig(); return; }
+      if (t === "fup" || t === "fdown") { if (tausch(g.ids, id, t === "fup" ? -1 : 1, x => !!ACT(x))) fertig(); return; }
+      if (t === "wohin") { holt(id, b.value); return fertig(); }
+      if (t === "plus") { if (!b.value) return; holt(b.value, gid); return fertig(); }
+      if (t === "del") {
+        st.gruppen = st.gruppen.filter(x => x.id !== gid); st.weg = [...new Set([...st.weg, gid])]; auf = "";
+        fertig(); return toast(`Gruppe „${g.n}“ gelöscht. „Rückgängig“ holt sie zurück.`, "ok");
+      }
+      if (t === "neu") {
+        const n = String(await jPrompt("Wie soll die neue Gruppe heißen?", "", { ok: "Anlegen" }) || "").trim().replace(/\s+/g, " ").slice(0, 40); if (!n) return;
+        const s2 = stand(), nid = "g-u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+        s2.gruppen.push({ id: nid, n, i: "i-layout", g: "tools", ids: [] }); auf = nid; speichern(s2); zeichnen(null, true);
+        box.querySelector(`[data-grg="${nid}"]`)?.scrollIntoView({ block: "center" }); return;
+      }
+      if (t === "zurueck" || t === "std") {
+        if (t === "std" && !await jConfirm("Alle Gruppen auf Standard zurücksetzen? Das gilt für alle Geräte. „Rückgängig“ holt deine Einteilung zurück.", { ok: "Zurücksetzen" })) return;
+        if (wartet) { clearTimeout(wartet); wartet = null; if (!await senden({ gruppen: cfg.gruppen, einzeln: cfg.einzeln, weg: cfg.weg })) return; }  // letzte Änderung erst sichern
+        const j = await senden(t === "std" ? { standard: true } : { rueckgaengig: true });
+        if (j) { vomServer(j); zeichnen(null, true); toast(t === "std" ? "Gruppen wieder wie im Standard" : "Letzte Änderung zurückgenommen", "ok"); } else holen();
+      }
+    }
+    document.addEventListener("click", klick); document.addEventListener("change", klick);
+    return { zeichnen };
+  })();
+
+  /* Funktionen ohne eigenes Fenster (Zuhören, Bildschirm, Dokument, Visi …) können keine Reiter zeigen. Steckt eine davon in der Gruppe,
+     öffnet die Gruppe als Karten-Seite, sonst käme man von dort nicht zu den anderen. */
+  const reiterGeht = id => !!((V() && V().FE(id)) || WEB[id] || SWT[id]);
+  const istSeite = h => !!h.menu || members(h).some(id => !reiterGeht(id));
 
   /* ---- Gruppe öffnen ---- */
   function openHub(h, opt = {}) {
     if (typeof h === "string") h = ACT(h); if (!h || !h.hub) return false;
     const ms = members(h); if (!ms.length) return false;
-    if (h.menu) return menu(h, opt.anchor);
+    if (ms.length === 1 && !reiterGeht(ms[0])) { runAct(ms[0]); return true; }
+    if (istSeite(h)) return menu(h);
     const v = V(), last = lastAll()[h.id];
     // schon offen: nach vorne holen
     const openNow = v && ms.find(id => v.isOpen(id));
@@ -36259,32 +36394,36 @@ const HUB = (() => {
         setTimeout(() => big(webWin(id)), 300); });
       document.addEventListener("keydown", e => { if (e.key === "Escape" && pop && !pop.hidden) pop.hidden = true; });
     }
+    seite(h);
+    if (pop.hidden) sfx("open");   // Öffnen-Ton wie bei jeder anderen Gruppe
+    pop.hidden = false;
+    return true;
+  }
+  function seite(h) {
     pop.dataset.h = h.id; pop.setAttribute("aria-label", h.n);
     pop.innerHTML = `<div class="hub-page-head"><button type="button" class="hub-back" data-hubx title="Zurück" aria-label="Zurück"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button><svg class="i"><use href="#${h.i}"/></svg><b>${esc(h.n)}</b><button type="button" class="icon-btn hub-page-x" data-hubx title="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>`
       + `<div class="hub-tabs" aria-label="${esc(h.n)}">` + members(h).map(id => { const a = ACT(id);
       return `<button type="button" data-hid="${id}" title="${esc(a.n)}"><svg class="i"><use href="#${a.i}"/></svg><span>${esc(a.n)}</span></button>`; }).join("") + `</div>`
       + `<div class="hub-page-grid">` + members(h).map(id => { const a = ACT(id);
       return `<button type="button" data-hid="${id}"><svg class="i"><use href="#${a.i}"/></svg><b>${esc(a.n)}</b>${INFO[id] ? `<small>${esc(INFO[id])}</small>` : ""}</button>`; }).join("") + `</div>`;
-    if (pop.hidden) sfx("open");   // Öffnen-Ton wie bei jeder anderen Gruppe
-    pop.hidden = false;
-    return true;
   }
 
   /* ---- Reiter in jedem offenen Mitglied ---- */
   const headOf = el => el && el.querySelector(":scope > .drawer-head, :scope > .kg-head, :scope > .ds-head, :scope > .sw-head");
   function strip(el, id, h) {
     let s = el.querySelector(":scope > .hub-tabs");
-    const ms = members(h);
+    const ms = h ? members(h) : [];   // ohne Gruppe (im Designer herausgenommen): gleiche Kopfzeile, keine Reiter
     const vid = id === "spot" && el.classList.contains("geraet-r1") && ms.includes("r1") ? "r1" : id;  // Spot-Fenster zeigt gerade die R1-Ansicht
     const html = ms.map(m => { const a = ACT(m); return `<button type="button" data-hubtab="${m}" class="${m === vid ? "on" : ""}" title="${esc(a.n)}"><svg class="i"><use href="#${a.i}"/></svg><span>${esc(a.n)}</span></button>`; }).join("");
     if (el.matches("section.dlg, section.lab") && !el.classList.contains("hub-win")) el.classList.add("hub-win");   // PC: alle Fenster einer Gruppe gleich groß, kein Springen beim Laden/Wechseln
-    if (s && s.dataset.k === vid + "|" + ms.join(",")) { kopf(el, id, s); return; }
+    if (s && s.dataset.k === vid + "|" + (h ? h.n : "") + "|" + ms.join(",")) { kopf(el, id, s); return; }
     if (!s) {
       const head = headOf(el); if (!head) return;
-      s = document.createElement("div"); s.className = "hub-tabs"; s.setAttribute("aria-label", h.n);
+      s = document.createElement("div"); s.className = "hub-tabs";
       head.after(s);
     }
-    s.dataset.k = vid + "|" + ms.join(","); s.dataset.from = id; s.innerHTML = html;
+    s.hidden = !h; s.setAttribute("aria-label", h ? h.n : "");
+    s.dataset.k = vid + "|" + (h ? h.n : "") + "|" + ms.join(","); s.dataset.from = id; s.innerHTML = html;
     kopf(el, id, s);
   }
   /* ---- Gleiche Kopfzeile in jedem Gruppen-Fenster (Sven 21.12.: „Überschriften überall, alles gleich“) ----
@@ -36293,7 +36432,7 @@ const HUB = (() => {
      Anzeige-Fenster (Programmieren, Claude-Aufträge, Kamera …) bekommen die Kopfzeile unter dem Fensterkopf. */
   const RELOAD = '[data-hubre], [aria-label="Neu laden"], [title="Neu laden"], [aria-label^="Aktualis"], [title^="Aktualis"], [data-act$="-reload"], [data-act$="-refresh"]';
   function kopf(el, id, s) {
-    const a = ACT(id); if (!a) return;
+    const a = ACT(id); if (!a || el.matches("#ds, .drawer")) return;   // Designer und Einstellungen behalten ihren eigenen Kopf
     const reBtn = () => `<button type="button" class="icon-btn" data-hubre="${id}" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>`;
     if (el.classList.contains("sw")) {
       if (!el.classList.contains("devx")) el.classList.add("devx");
@@ -36373,7 +36512,14 @@ const HUB = (() => {
       const el = v.el(id); if (!el) continue;
       if (v.isOpen(id)) { strip(el, id, h); setLast(h.id, id); }
     }
+    /* Aus allen Gruppen herausgenommen: Fenster sieht weiter aus wie die übrigen, nur ohne Reiter */
+    for (const a of ACTS) {
+      if (a.hub || a.in) continue;
+      const W = v.FE(a.id) ? null : webWin(a.id), el = W ? W.el : v.isOpen(a.id) ? v.el(a.id) : null;
+      if (el && (STD.has(a.id) || el.querySelector(":scope > .hub-tabs"))) { const neu = !el.querySelector(":scope > .hub-tabs"); strip(el, a.id, null); if (W && neu) big(W); }
+    }
   }
+  const STD = new Set(DEF.flatMap(d => d.hub));
   let q = false;
   const nurText = m => m.type === "childList" && [...m.addedNodes, ...m.removedNodes].every(n => n.nodeType === 3);
   const FENSTER = "section.dlg, .drawer, #lab, #kg, #wb, #s3, #s3v, #s3l, #ds, #hub-pop, .sw";
@@ -36390,17 +36536,43 @@ const HUB = (() => {
   /* ---- Sprache: "Öffne Labore" … (nur Gruppennamen, Funktionsnamen laufen wie bisher) ---- */
   const nrm = s => String(s || "").toLowerCase().replace(/[„“"'‚‘.!?…]/g, "").replace(/\s+/g, " ").trim();
   function byName(t) {
-    t = nrm(t).replace(/^(?:mir\s+)?(?:bitte\s+)?(?:das|die|den|der|meine|meinen)\s+/, "").replace(/[-\s]?(?:fenster|gruppe|bereich)$/, "").trim();
-    return ACTS.find(a => { const d = DEF.find(d => d.id === a.id) || {}; return a.hub && members(a).length && ((!d.noName && nrm(a.n) === t) || (d.say || []).includes(t)); });
+    const kurz = x => nrm(x).replace(/^(?:mir\s+)?(?:bitte\s+)?(?:(?:das|die|den|der|meine|meinen)\s+)?(?:gruppe\s+)?(?:(?:das|die|den|der|meine|meinen)\s+)?/, "").replace(/[-\s]?(?:fenster|gruppe|bereich)$/, "").trim();
+    t = kurz(t); if (!t) return;
+    const hs = ACTS.filter(a => a.hub && members(a).length), def = a => DEF.find(d => d.id === a.id) || {};
+    return hs.find(a => (nrm(a.n) === t || kurz(a.n) === t) && !(def(a).noName && a.n === def(a).n)) || hs.find(a => (def(a).say || []).includes(t));   // eigener Name geht vor
+  }
+  /** „Verschiebe Crucible in die Gruppe Labore“ … ohne KI. Kennt der Server Gruppe oder Funktion nicht, geht der Satz normal an Jarvis. */
+  function befehl(t) {
+    t = String(t || "").replace(/[„“"‚‘]/g, "").replace(/[.!?]+\s*$/, "").replace(/^bitte\s+|\s+bitte$/gi, "").trim(); let m;
+    if (!/gruppe/i.test(t)) return null;
+    if ((m = t.match(/^(?:verschieb|schieb|pack|leg|steck|räum|nimm|füg|tu)\w*\s+(.+?)\s+(?:in|zu|zur)\s+(?:(?:die|der|meine)\s+)?gruppe\s+(.+?)(?:\s+(?:hinzu|rein|ein))?$/i))) return { aktion: "verschieben", funktion: m[1], ziel: m[2] };
+    if ((m = t.match(/^(?:nimm|hol|entfern)\w*\s+(.+?)\s+aus\s+(?:der|seiner|ihrer)\s+gruppe(?:\s+.+?)?(?:\s+(?:heraus|raus))?$/i))) return { aktion: "herausnehmen", funktion: m[1] };
+    if ((m = t.match(/^(?:benenn|nenn)\w*\s+(?:die\s+)?gruppe\s+(.+?)\s+(?:in\s+|um\s+in\s+|zu\s+)(.+?)(?:\s+um)?$/i))) return { aktion: "umbenennen", gruppe: m[1], ziel: m[2] };
+    if ((m = t.match(/^(?:erstell|leg|mach|bau)\w*\s+(?:mir\s+)?(?:eine\s+)?(?:neue\s+)?gruppe\s+(.+?)(?:\s+an)?\s+mit\s+(.+?)(?:\s+an)?$/i))) return { aktion: "anlegen", gruppe: m[1], funktion: m[2] };
+    if ((m = t.match(/^(?:erstell|leg|mach|bau)\w*\s+(?:mir\s+)?(?:im\s+(?:jarvis-?)?menü\s+)?(?:eine\s+)?(?:neue\s+)?(?:menü-?)?gruppe\s+(.+?)(?:\s+im\s+menü)?(?:\s+an)?$/i)) && /menü/i.test(t)) return { aktion: "anlegen", gruppe: m[1] };
+    if ((m = t.match(/^(?:lösch|entfern)\w*\s+(?:die\s+)?gruppe\s+(.+)$/i))) return { aktion: "loeschen", gruppe: m[1] };
+    if (/^(?:mach\w*\s+)?(?:die\s+)?(?:letzte\s+änderung\s+an\s+den\s+)?(?:menü-?)?gruppen\s+rückgängig$/i.test(t)) return { aktion: "rueckgaengig" };
+    if (/^(?:setz\w*\s+)?(?:die\s+)?(?:menü-?)?gruppen\s+(?:wieder\s+)?auf\s+standard(?:\s+zurück)?$/i.test(t)) return { aktion: "standard" };
+    return null;
   }
   { const _ti = tryIntent;
     tryIntent = async function (text, full) {
       const low = nrm(String(text || "").replace(/^(hey\s+)?jarvis[,\s]+/i, ""));
       const m = low.match(/^(?:öffne|öffnen|mach)\w*\s+(?:mir\s+)?(?:bitte\s+)?(.+?)(?:\s+auf)?(?:\s+bitte)?$/);
+      if (/^(?:(?:bitte\s+)?gruppen|die gruppen|menü-?gruppen)\s+(?:im designer\s+)?(?:einstellen|bearbeiten|anpassen|ändern)$|^(?:öffne|zeig)\w*\s+(?:mir\s+)?(?:den\s+)?designer\s+gruppen$/.test(low)) {
+        DS.open(true, "gruppen"); const say = "Hier stellst du die Gruppen ein. Das gilt für alle Geräte."; return full ? { handled: true, say, display: say } : say;
+      }
+      const bf = befehl(String(text || "").replace(/^(hey\s+)?jarvis[,\s]+/i, ""));
+      if (bf) {
+        try {
+          const r = await fetch("/j/hud/gruppen/befehl", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bf) }), j = r.ok ? await r.json() : null;
+          if (j && j.meldung) { holen(); return full ? { handled: true, say: j.meldung, display: j.meldung } : j.meldung; }
+        } catch {}   // nicht verstanden (z. B. Lichtgruppe): normal weiter an Jarvis
+      }
       const h = m && byName(m[1]);
-      if (h && !(h.id === "g-mem")) {
+      if (h && !h.unten) {
         openHub(h);
-        const say = h.menu ? `${h.n}: such dir aus, was ich öffnen soll.` : `${h.n} ist offen. Oben wechselst du zwischen ${members(h).map(id => ACT(id).n).join(", ")}.`;
+        const say = istSeite(h) ? `${h.n}: such dir aus, was ich öffnen soll.` : `${h.n} ist offen. Oben wechselst du zwischen ${members(h).map(id => ACT(id).n).join(", ")}.`;
         return full ? { handled: true, say, display: say } : say;
       }
       return _ti(text, full);
@@ -36408,12 +36580,16 @@ const HUB = (() => {
 
   install();
   setTimeout(scan, 600);
-  return { DEF, open: openHub, swap, last: lastAll, hubOf, members };
+  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev && ev.type === "hud-gruppen") vomServer(ev.data); }; }
+  setTimeout(holen, 1300); setInterval(() => { if (!document.hidden) holen(); }, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) holen(); });
+  return { DEF, stand, befehl, designer: el => { GR.zeichnen(el); }, open: openHub, swap, last: lastAll, hubOf, members };
 })();
 </script>
 <style id="tk-hub">
   /* Gruppen-Reiter oben im Fenster */
   .hub-tabs { display: flex; gap: 6px; padding: 8px 14px; overflow-x: auto; scrollbar-width: none; flex: none; border-bottom: 1px solid var(--line); background: rgba(var(--dk-rgb, 5, 11, 20), .35); }
+  .hub-tabs[hidden] { display: none; }
   .hub-tabs::-webkit-scrollbar { display: none; }
   .hub-tabs > button { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted, #9fb3c8); font: 600 12.5px/1.1 var(--body, inherit); cursor: pointer; white-space: nowrap; }
   .hub-tabs > button .i { width: 15px; height: 15px; }
@@ -36488,6 +36664,23 @@ const HUB = (() => {
   .hub-pop button { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 0; background: transparent; color: var(--fg, #dbe7f3); font: 600 14px/1.2 var(--body, inherit); cursor: pointer; text-align: left; }
   .hub-pop button:hover { background: var(--accent-dim); color: var(--accent); }
   .hub-pop .i { width: 18px; height: 18px; }
+  /* Designer › Gruppen */
+  /* Gruppen gelten für alle Geräte: Vorschau und Hinweis „gilt für alle Handys/PCs“ passen hier nicht und nehmen Platz weg */
+  #ds:has([data-dspane="gruppen"]:not([hidden]), [data-dspane="z"]:not([hidden]) > #ds-fremd:not([hidden]) > .gr) :is(.ds-pv, .ds-getrennt, .ds-zh) { display: none; }
+  .gr-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+  .gr-acts button:disabled { opacity: .4; }
+  .gr-k > .ds-tile { margin-bottom: 6px; } .gr-k.auf { border: 1px solid var(--line-strong); border-radius: 12px; padding: 6px; margin-bottom: 10px; }
+  .gr-t { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; border: 0; background: none; color: var(--text); text-align: left; padding: 2px; font: inherit; cursor: pointer; }
+  .gr-t > svg { width: 20px; height: 20px; flex: none; color: var(--accent); } .gr-t > span { min-width: 0; }
+  .gr-t b, .gr-t small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .gr-t b { font-size: 14px; } .gr-t small { color: var(--muted); font-size: 12px; }
+  .gr-in { padding: 4px 2px; } .gr-in .row { margin: 8px 0; }
+  .gr-kopf { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .gr-kopf input { flex: 1; min-width: 0; background: rgba(0,0,0,.3); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--text); font: inherit; }
+  .gr .gr-sym { width: 38px; height: 38px; flex: none; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--accent); padding: 0; } .gr .gr-sym svg { width: 20px; height: 20px; }
+  .gr-syms { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 6px; margin-bottom: 8px; max-height: 190px; overflow-y: auto; }
+  .gr-syms button { height: 38px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); padding: 0; } .gr-syms button svg { width: 18px; height: 18px; } .gr-syms button.on { border-color: var(--accent); color: var(--accent); }
+  .gr .ds-tile select { max-width: 140px; } .gr .gr-plus { width: 100%; margin: 2px 0 10px; padding: 8px 10px; }
+  body.mobile .gr .mv { width: 36px; height: 36px; flex: none; }
 </style>
 
 <!-- ======= HUD-Passwort sicher anzeigen ======= -->
