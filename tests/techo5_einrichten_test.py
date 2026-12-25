@@ -310,5 +310,71 @@ try:
 finally:
     h._r1_tools, h._spot_win_drivers, h._spot_state, h._t5_konsole_da, h._spot_t5_einrichten = _alt
 
+# Sven (25.12.): „insmod: can't insert amzn-bcmdhd.ko: invalid module format“ -> nicht „Passwort falsch“, sondern Kernel tauschen
+_alt = (h._t5_wlan_lauf, h._t5_kernel_heilen)
+_ruf = []
+def _wl(job, log, a, p0, p1, nur_pruefen=False):
+    _ruf.append(("pruefen" if nur_pruefen else "schreiben"))
+    if not any(r == "heilen" for r in _ruf):
+        raise h._T5Treiber("wifi: insmod failed: invalid module format")
+    return "192.168.1.50"
+h._t5_wlan_lauf = _wl
+h._t5_kernel_heilen = lambda job, log, a, p0, p1: _ruf.append("heilen")
+try:
+    ip = h._t5_wlan_sicher({}, lambda m, *x: None, {"serial": "G070TEST"}, 6, 25)
+    ok(ip == "192.168.1.50" and _ruf == ["pruefen", "heilen", "pruefen"], f"Treiber-Fehler: Kernel getauscht, dann im WLAN ({_ruf})")
+finally:
+    h._t5_wlan_lauf, h._t5_kernel_heilen = _alt
+try:
+    h._t5_kernel_heilen({}, lambda m, *x: None, {"serial": "GIBTSNICHT"}, 0, 10)
+    ok(False, "Ohne Sicherung: Fehler erwartet")
+except RuntimeError as e:
+    ok("boot-lineage-18.1.img" in str(e), "Ohne Sicherung des LineageOS-Starts: klare Meldung")
+_q = h.__dict__["_t5_wlan_lauf"]
+import inspect as _insp
+_src = _insp.getsource(_q)
+ok("_T5Treiber" in _src and _src.index("invalid module format") < _src.index("Meist ist das Passwort falsch"),
+   "Treiber-Fehler wird vor „Passwort falsch“ erkannt")
+_um = _insp.getsource(h._spot_techo5)
+ok('"--no-bluetooth"' in _um and "T5_BT_KERN" in _um, "Umbau: ohne Bluetooth-Kernel, wenn LineageOS nicht der passende Kernel ist")
+
+# Start-Abbild schreiben: Konsole -> Fastboot -> flash boot -> Neustart -> Konsole wieder da (simuliert)
+import tempfile as _tf, subprocess as _sp, os as _os
+_t5tools = Path("/tmp/claude-0/ext/techo5-spot/tools")
+if _t5tools.is_dir():
+    with _tf.TemporaryDirectory() as _d:
+        _d = Path(_d)
+        st = _d / "zustand"
+        st.write_text("techo5")
+        (_d / "sim.py").write_text(f"""import sys
+st = open({str(st)!r}).read()
+cmd = sys.argv[2]
+if st != "techo5":
+    sys.exit(1)
+if "rebootto bootloader" in cmd:
+    open({str(st)!r}, "w").write("fastboot")
+print("UNIT-OK" if "UNIT-OK" in cmd else "")
+""")
+        (_d / "fb.py").write_text(f"""import sys
+st = open({str(st)!r}).read()
+a = sys.argv[1:]
+if a[:1] == ["devices"]:
+    print("G070TEST\\tfastboot" if st == "fastboot" else ""); sys.exit(0)
+a = a[2:]
+if a[:2] == ["flash", "boot"]:
+    open({str(_d / "geschrieben")!r}, "w").write(open(a[2], "rb").read().decode()); print("OKAY"); sys.exit(0)
+if a[:1] == ["reboot"]:
+    open({str(st)!r}, "w").write("techo5"); sys.exit(0)
+sys.exit(0)
+""")
+        (_d / "boot.img").write_text("NEUES-ABBILD")
+        (_d / "boot-skript.py").write_text(h._T5_BOOT)
+        r = _sp.run([sys.executable, str(_d / "boot-skript.py"), str(_t5tools), "G070TEST", str(_d / "fb.py"), str(_d / "boot.img")],
+                    capture_output=True, text=True, timeout=200, env={**_os.environ, "TECHO5_CONSOLE_SIM": str(_d / "sim.py")})
+        ok(r.returncode == 0 and "ECHO-OK" in r.stdout and (_d / "geschrieben").read_text() == "NEUES-ABBILD",
+           "Start-Abbild: Fastboot über die Konsole, boot geschrieben, Echo wieder da" + ("" if r.returncode == 0 else " " + r.stdout[-300:]))
+else:
+    print("--   Start-Abbild-Probe übersprungen (techo5-spot fehlt)")
+
 print("\nAlles gut." if not fehler else f"\n{len(fehler)} Fehler.")
 sys.exit(1 if fehler else 0)
