@@ -2209,6 +2209,14 @@ ausgeschaltet.
 | „Setz den Echo Spot auf Alexa zurück“ | gesicherten Stand zurückschreiben (sonst frisches Fire OS) |
 | „Richte Jarvis auf dem Echo Spot neu ein“ | nur App, Startbildschirm, WLAN, Anmeldung (löscht nichts) |
 
+### Echo Spot mit TECHO5 (ohne Android)
+
+Fenster **Echo Spot** → Reiter **Android oder TECHO5**:
+
+- **Auf TECHO5 umbauen:** braucht einen Spot mit LineageOS am USB-Kabel. Hat er schon TECHO5, erkennt Jarvis das und richtet ihn nur fertig ein.
+- **WLAN über USB eintragen:** WLAN-Name und Passwort eintippen. Ein gemerktes WLAN steht schon im Feld. Ohne Eintrag nimmt Jarvis das WLAN des PCs, das geht nur, wenn der PC selbst im WLAN ist.
+- **Echo einrichten:** WLAN, Home Assistant, Jarvis-Add-on, Uhr und Sprache für einen Spot, der schon TECHO5 hat.
+
 ### Nach dem Flashen: nichts mehr am Gerät eintippen
 
 - Der PC trägt beim Flashen alles selbst ein: WLAN des PCs, Server-Adresse + Port, Fingerabdruck und die Anmeldung (Einmal-Link). Mit root direkt, ohne root übernimmt die App die Adresse beim ersten Start. Jarvis prüft danach, ob es geklappt hat.

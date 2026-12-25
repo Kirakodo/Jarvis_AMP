@@ -291,5 +291,42 @@ h._secrets_save(s)
 offen3 = h._t5_einrichten({}, lambda m, *x: None, a, "127.0.0.1", ser, 30, 99)
 ok(offen3 and "Home Assistant ist in Jarvis nicht eingerichtet" in offen3[0], "Ohne HA: klare Meldung, was zu tun ist")
 
+# Sven (25.12.): „Auf TECHO5 umbauen“ bei einem Spot, der schon TECHO5 hat, verlangte LineageOS
+tl = tmp / "t5tools" / "tools"
+tl.mkdir(parents=True, exist_ok=True)
+
+
+def konsolen(liste):
+    (tl / "techo5lib.py").write_text(f"CONSOLE_TECHO5 = 'x'\ndef list_consoles(k):\n    return {liste!r}\n", encoding="utf-8")
+
+
+def umbau(zustand):
+    logs.clear()
+    h._spot_state = lambda: {"zustand": zustand}
+    try:
+        return h._spot_techo5({}, lambda m, *x: logs.append(str(m)), {"name": "Bad"})
+    except RuntimeError as exc:
+        return "FEHLER " + str(exc)
+
+
+h._r1_tools = h._spot_win_drivers = lambda *x, **k: None
+h._t5_werkzeuge = lambda log: tl.parent
+gerufen: list[dict] = []
+h._spot_t5_einrichten = lambda j, log, a: gerufen.append(a) or "Fertig."
+konsolen([("COM7", ser)])
+r = umbau("keins")
+ok(r.startswith("TECHO5 war schon") and gerufen and gerufen[0]["serial"] == ser and gerufen[0]["name"] == "Bad",
+   f"Spot hat schon TECHO5: fertig einrichten statt Fehler ({r})")
+konsolen([("COM7", "")])
+ok(umbau("keins").startswith("TECHO5 war schon") and gerufen[-1]["serial"] == "", "TECHO5 ohne USB-Seriennummer wird auch erkannt")
+konsolen([])
+n = len(gerufen)
+r = umbau("keins")
+ok("keinen Echo Spot" in r and len(gerufen) == n, "Nichts am Kabel: sagt, was zu prüfen ist")
+ok("USB-Debugging zulassen" in umbau("adb_gesperrt"), "USB nicht freigegeben: eigene Meldung")
+ok("TWRP" in umbau("twrp") and "Fastboot" in umbau("fastboot"), "TWRP/Fastboot: eigene Meldung")
+(tl / "techo5lib.py").write_text("raise ImportError('kaputt')\n", encoding="utf-8")
+ok("keinen Echo Spot" in umbau("keins") and any("Suche ging nicht" in x for x in logs), "TECHO5-Suche kaputt: steht im Protokoll")
+
 print("\nAlles gut." if not fehler else f"\n{len(fehler)} Fehler.")
 sys.exit(1 if fehler else 0)
