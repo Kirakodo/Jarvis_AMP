@@ -103,6 +103,7 @@ jobs:
           gh release view raspberry-pi >/dev/null 2>&1 \
             || gh release create raspberry-pi --title "Jarvis-Knoten (Raspberry Pi)" --notes "Wird gebaut …" --target "$GITHUB_SHA" --prerelease || true
           # Erst unter anderem Namen hochladen, dann tauschen: der feste Link ist nur einen Moment weg statt minutenlang
+          sudo chown -R "$(id -u)" dist   # der Bau lief als root
           cd dist
           for f in "$DATEI" "$DATEI.sha256"; do mv "$f" "neu-$f"; done
           gh release upload raspberry-pi "neu-$DATEI" "neu-$DATEI.sha256" --clobber
