@@ -77510,6 +77510,7 @@ def _t5_einrichten(job: dict, log, a: dict, ip: str, ser: str, p0: float, p1: fl
     name = str(a.get("name") or "Echo")[:40]
     offen: list[str] = []
     warte = float(a.get("_warte", 1.0))  # Tests: kürzere Pausen
+    ha_ruf = a.get("_ha") or _t5_ha_ruf  # ohne PC (auf dem Server): HA direkt, Setup-Seite über die Brücke im Heimnetz
 
     def schritt(t: str, f: float) -> None:
         _r1_step(job, log, t, round(p0 + (p1 - p0) * f))
@@ -77525,15 +77526,16 @@ def _t5_einrichten(job: dict, log, a: dict, ip: str, ser: str, p0: float, p1: fl
             break
     schritt("Echo in Home Assistant anmelden", 0.0)
     if key:
-        r = _t5_ha_ruf({"schritt": "anmelden", "ip": ip, "key": key})
+        r = ha_ruf({"schritt": "anmelden", "ip": ip, "key": key})
         log("Home Assistant: " + str(r.get("ergebnis") or r.get("fehler")))
         if r.get("fehler") and "nicht eingerichtet" in str(r["fehler"]):
             return ["Home Assistant ist in Jarvis nicht eingerichtet: Einstellungen › Home Assistant, dann „Echo einrichten“ nochmal."]
     else:
-        log("Den Home-Assistant-Schlüssel vom Umbau finde ich nicht. Ich suche den Echo trotzdem in HA.")
+        if not a.get("_ha"):
+            log("Den Home-Assistant-Schlüssel vom Umbau finde ich nicht. Ich suche den Echo trotzdem in HA.")
     g: dict = {}
     for _ in range(18):
-        g = _t5_ha_ruf({"schritt": "geraet", "ip": ip, "name": name})
+        g = ha_ruf({"schritt": "geraet", "ip": ip, "name": name})
         if g.get("setup_page") and g.get("let_in"):
             break
         schlaf(5)
@@ -77542,16 +77544,16 @@ def _t5_einrichten(job: dict, log, a: dict, ip: str, ser: str, p0: float, p1: fl
                 "unter Einstellungen › Geräte & Dienste das ESPHome-Gerät „" + name + "“ hinzufügen, dann „Echo einrichten“."]
     log(f"In Home Assistant gefunden: {g.get('name') or name}.")
     schritt("Setup-Seite öffnen und hereinlassen", 0.2)
-    seite = _T5Seite(ip, int(a.get("_port") or T5_SETUP_PORT))
+    seite = a.get("_seite") or _T5Seite(ip, int(a.get("_port") or T5_SETUP_PORT))
     drin = False
     for _versuch in range(2):
-        r = _t5_ha_ruf({"schritt": "setup_an", "ip": ip, "name": name})
+        r = ha_ruf({"schritt": "setup_an", "ip": ip, "name": name})
         if r.get("fehler"):
             raise RuntimeError(r["fehler"])
         schlaf(3)
         seite.hol("/setup/wait", {})
         schlaf(1)
-        r = _t5_ha_ruf({"schritt": "einlassen", "ip": ip, "name": name})
+        r = ha_ruf({"schritt": "einlassen", "ip": ip, "name": name})
         if r.get("fehler"):
             raise RuntimeError(r["fehler"])
         for _ in range(10):
@@ -77600,9 +77602,12 @@ def _t5_einrichten(job: dict, log, a: dict, ip: str, ser: str, p0: float, p1: fl
         schritt("Add-on einstellen (Jarvis-Adresse, Passwort)", 0.7)
         f = finde("addon-settings", id="jarvis") or {"felder": {}, "action": "/setup/save"}
         werte = {"set_server": str(a.get("url") or ""), "set_fingerabdruck": str(a.get("fp") or ""), "set_name": name,
-                 "secret_passwort": BACKEND_PASSWORD or ""}
+                 "secret_passwort": BACKEND_PASSWORD or PASSWORD or ""}
+        if a.get("_name_lassen") and f["felder"].get("set_name"):  # schon eingerichtet: Name im Add-on bleibt
+            werte["set_name"] = ""
+        job["t5_name"] = werte["set_name"] or f["felder"].get("set_name") or name
         werte = {k: v for k, v in werte.items() if v and (k in f["felder"] or k.startswith("secret_"))}
-        if not werte.get("set_server"):
+        if not (werte.get("set_server") or f["felder"].get("set_server")):
             offen.append("Jarvis-Adresse im Add-on eintragen (Jarvis kennt seine Server-Adresse hier nicht).")
         seite.senden(f, **werte)
         log("Add-on eingestellt: " + ", ".join(k.split("_", 1)[1] for k in werte))
@@ -77615,7 +77620,7 @@ def _t5_einrichten(job: dict, log, a: dict, ip: str, ser: str, p0: float, p1: fl
     schlaf(5)  # das Add-on meldet sich beim Echo, erst dann bietet HA die Jarvis-Wahl an
     r = {}
     for _ in range(6):
-        r = _t5_ha_ruf({"schritt": "jarvis", "ip": ip, "name": name})
+        r = ha_ruf({"schritt": "jarvis", "ip": ip, "name": name})
         if r.get("fehler") or all("keine Jarvis-Wahl" not in x for x in r.get("log") or []):
             break
         schlaf(10)
@@ -77757,6 +77762,188 @@ def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - Echo Spot umflashen
 _spot_srv: dict = {"ziel": "", "job": None, "watch": False}
 
 
+# ----- Echo mit TECHO5 ohne PC einrichten (Sven 25.12.: „Kann ich den Echo jetzt vom Handy aus einrichten, weil mein PC aus ist“,
+# „Baue dafür einen separaten Button“). Steht der Echo schon im WLAN, braucht es kein USB: Der Server steuert Home Assistant selbst,
+# und die Setup-Seite des Echos im Heimnetz ruft Home Assistant (Jarvis-Integration, lan_http) oder die Jarvis-App am Handy für ihn ab.
+T5_OHNE = "ohne-pc"
+_spot_ohne: dict = {}
+
+
+def _t5_bruecken(ip: str = "") -> list[str]:
+    """Wer kommt ins Heimnetz: zuerst wer sicher im selben Netz ist. Home Assistant vor dem Handy (immer an)."""
+    return list(dict.fromkeys([b for b in (_esp_ha_for(ip), _esp_phone_for(ip)) if b] + _esp_ha_list() + _esp_phone_list()))
+
+
+class _T5SeiteBruecke:
+    """Wie _T5Seite, aber jede Anfrage läuft über eine Brücke im Heimnetz (Home Assistant oder Handy). Eigenes Cookie,
+    Weiterleitungen nur auf derselben Seite. Bleibt bei der ersten Brücke, die den Echo erreicht (der Einlass gilt nur für sie)."""
+
+    def __init__(self, ip: str, port: int, bruecken: list[str], ruf, log=lambda *_a: None, pause: float = 3.0):
+        self.basis, self.bruecken, self.ruf, self.log, self.pause = f"http://{ip}:{port}", bruecken, ruf, log, pause
+        self.fest, self.cookies = "", {}
+
+    def token(self) -> str:
+        return self.cookies.get("techo5_setup") or self.cookies.get("__Secure-techo5_setup") or ""
+
+    def _anfrage(self, q: dict, timeout: float) -> dict:
+        grund = ""
+        for versuch in range(1 if self.fest else 6):  # die Setup-Seite braucht nach dem Einschalten kurz
+            for b in [self.fest] if self.fest else self.bruecken:
+                try:
+                    x = (self.ruf(b, "lan_http", {"anfragen": [q]}, timeout + 20).get("antworten") or [{}])[0]
+                except (ValueError, RuntimeError) as exc:
+                    x = {"fehler": str(exc)}
+                if x.get("status"):
+                    if not self.fest:
+                        self.fest = b
+                        self.log(f"Verbindung zum Echo {_ph_ueber(b)}.")
+                    return x
+                grund = f"{_ph_name(b)}: {x.get('fehler') or 'keine Antwort'}"
+            if not self.fest:
+                time.sleep(self.pause)
+        raise RuntimeError(f"Die Setup-Seite des Echos ({self.basis}) ist nicht erreichbar ({grund[:200]}).")
+
+    def hol(self, pfad: str, felder: dict | None = None, timeout: float = 30) -> str:
+        daten = _urlparse_mod.urlencode(felder).encode() if felder is not None else None
+        for _ in range(4):
+            q: dict = {"url": self.basis + pfad, "methode": "GET" if daten is None else "POST", "timeout": timeout, "headers": {}}
+            if self.cookies:
+                q["headers"]["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+            if daten is not None:
+                q["body_b64"] = base64.b64encode(daten).decode()
+                q["headers"]["Content-Type"] = "application/x-www-form-urlencoded"
+            st, body, hd = _ph_resp(self._anfrage(q, timeout))
+            hd = {str(k).lower(): str(v) for k, v in hd.items()}
+            m = _re.match(r"\s*([^=;\s]+)=([^;]*)", hd.get("set-cookie", ""))
+            if m and m.group(1).endswith("techo5_setup"):
+                self.cookies[m.group(1)] = m.group(2)
+            ziel = _urlparse_mod.urljoin(self.basis + pfad, hd.get("location", ""))
+            if st in (301, 302, 303, 307, 308) and hd.get("location") and ziel.startswith(self.basis + "/"):
+                pfad, daten = ziel[len(self.basis):], None
+                continue
+            return body.decode("utf-8", "replace")
+        raise RuntimeError("Die Setup-Seite des Echos leitet im Kreis weiter.")
+
+    senden = _T5Seite.senden
+
+
+def _t5_ohne_lauf(job: dict, log, a: dict, e: dict, warten) -> str:
+    """Läuft im Hintergrund auf dem Server. e = der Echo aus Home Assistant, warten(coro, sek) führt etwas in der Hauptschleife aus."""
+    def ha(d: dict) -> dict:
+        return warten(_t5_ha_schritt({**d, "geraet": e["geraet"]}), 120)
+
+    def bruecke(b: str, action: str, args: dict, sek: float) -> dict:
+        return warten(_ph(b, action, args, sek), sek + 10)
+    pause = float(a.get("_warte", 1.0))
+    job["abbrechbar"] = False
+    log(f"Echo in Home Assistant: {e['name']}" + (f" ({e['ip']})" if e.get("ip") else ""))
+    ip, port = e.get("ip") or "", int(e.get("port") or T5_SETUP_PORT)
+    if not ip:  # HA kennt nur einen Namen: Setup-Seite einschalten und im Heimnetz danach suchen
+        _r1_step(job, log, "Echo im Heimnetz suchen", 5)
+        x = ha({"schritt": "setup_an", "name": e["name"]})
+        if x.get("fehler"):
+            raise RuntimeError(x["fehler"])
+        time.sleep(4 * pause)
+        treffer: list[str] = []
+        for b in _t5_bruecken():
+            try:
+                treffer = sorted((bruecke(b, "lan_knock", {"ports": [T5_SETUP_PORT], "timeout_ms": 600, "zweiter_lauf": True}, 90).get("offen") or {}))
+            except (ValueError, RuntimeError) as exc:
+                log(f"Suche {_ph_ueber(b)}: {exc}")
+            if treffer:
+                break
+        if len(treffer) != 1:
+            raise RuntimeError("Ich finde den Echo nicht im Heimnetz." if not treffer else "Im Heimnetz sind mehrere passende Geräte: " + ", ".join(treffer) + ".")
+        ip = treffer[0]
+        log(f"Gefunden: {ip}")
+    seite = _T5SeiteBruecke(ip, port, _t5_bruecken(ip), bruecke, log, 3 * pause)
+    start = time.time()
+    offen = _t5_einrichten(job, log, {**a, "name": a.get("name") or e["name"], "_name_lassen": not a.get("name"), "_ha": ha, "_seite": seite},
+                           ip, "", 8, 92)
+    if not job.get("t5_name"):  # gar nicht bis zum Add-on gekommen
+        raise RuntimeError(" ".join(offen) or "Das Add-on ließ sich nicht einstellen.")
+    _r1_step(job, log, "Warten, bis sich der Echo bei Jarvis meldet", 93)
+    da = False
+    for _ in range(30):
+        g = _t5().GERAETE.get(str(job["t5_name"]).strip()[:60])
+        da = bool(g and g.gesehen > start)
+        if da:
+            break
+        time.sleep(3 * pause)
+    if not da:
+        raise RuntimeError("Das Jarvis-Add-on ist eingestellt, hat sich aber noch nicht bei Jarvis gemeldet. Kurz warten. Bleibt es dabei: Echo kurz vom Strom "
+                           "nehmen und nochmal „Ohne PC einrichten“ drücken." + (" Noch offen: " + " ".join(offen) if offen else ""))
+    log("Der Echo ist mit Jarvis verbunden.")
+    return f"Der Echo „{job['t5_name']}“ ist mit Jarvis verbunden." + (" Noch offen: " + " ".join(offen) if offen else " Uhr und Sprache stehen auf Jarvis.")
+
+
+async def _t5_ha_echos() -> list[dict]:
+    """Alle Echos mit TECHO5, die in Home Assistant angemeldet sind: [{geraet, name, ip, port}]"""
+    zeilen, out = await _t5_ha_zeilen(), []
+    for dev in dict.fromkeys(z[3] for z in zeilen if z[3]):
+        g = _t5_ha_ents(zeilen, dev)
+        if not (g["setup_page"] and g["let_in"]):
+            continue
+        u = _re.match(r"^http://(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})", next((z[2] for z in zeilen if z[3] == dev and z[2]), ""))
+        out.append({"geraet": dev, "name": g["name"] or "Echo", "ip": u.group(1) if u else "", "port": int(u.group(2)) if u else T5_SETUP_PORT})
+    return out
+
+
+async def t5_ohne_pc(dev: str, name: str = "", url: str = "", geraet: str = "") -> dict:
+    """Echo mit TECHO5 übers Heimnetz fertig einrichten, ohne PC und ohne USB."""
+    j = _spot_srv.get("job")
+    if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 120:
+        raise RuntimeError(f"Am Spot läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
+    if not _ha_ready(_secrets_load()):
+        raise RuntimeError("Ohne PC geht es nur über Home Assistant, und das ist in Jarvis noch nicht eingerichtet (Einstellungen › Home Assistant).")
+    if not _t5_bruecken():
+        raise RuntimeError("Ich komme gerade nicht in dein Heimnetz. Entweder in Home Assistant die Jarvis-Integration starten (Geräte-Brücke an), "
+                           "oder das Handy ins gleiche WLAN wie den Echo bringen und die Jarvis-App offen lassen.")
+    try:
+        echos = await _t5_ha_echos()
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"Home Assistant antwortet nicht ({str(exc)[:160]}).") from None
+    if not echos:
+        raise RuntimeError("In Home Assistant ist kein Echo mit TECHO5 angemeldet. Ohne PC geht nur ein Echo, der schon TECHO5 hat, im WLAN ist und "
+                           "in Home Assistant steht. Der Umbau selbst braucht das USB-Kabel an einem PC oder Raspberry Pi mit Jarvis.")
+    passt = [e for e in echos if (e["geraet"] == geraet if geraet else not name or _pc_norm(e["name"]) == _pc_norm(name))]
+    if len(passt) != 1:
+        return {"auswahl": echos, "meldung": "Welcher Echo? " + ", ".join(e["name"] for e in echos)}
+    e = passt[0]
+    up = (url or _kv_get("r1_url", "") or _kv_get("jarvis_url", "") or PREFS_UPSTREAM or "").rstrip("/")
+    schleife = asyncio.get_running_loop()
+
+    def warten(coro, sek: float):
+        return asyncio.run_coroutine_threadsafe(coro, schleife).result(sek)
+    titel = "Echo ohne PC einrichten"
+    r = _r1_job_start(titel, lambda jb, log: _t5_ohne_lauf(jb, log, {"url": up, "fp": _r1_server_fp(up) if up else ""}, e, warten), _spot_ohne, "Echo")
+    _spot_srv.update(ziel=T5_OHNE, job={"id": r["job"], "titel": titel, "t": time.time(), "seen": time.time(), "prozent": 0, "fertig": False,
+                                        "ziel_name": "das Heimnetz", "art": "spot_t5_ohne", "geraet_name": "Echo Spot", "sicherung": None})
+    schleife.create_task(_spot_watch(dev, T5_OHNE))
+    return {"meldung": f"Ich richte „{e['name']}“ übers Heimnetz ein: Jarvis-Add-on, Uhr und Sprache. Etwa 5 Minuten, der PC kann aus bleiben.",
+            "job": r["job"], "ziel": T5_OHNE}
+
+
+def _jarvis_url_merken(request: Request) -> str:
+    """Die Adresse, unter der dieses Gerät Jarvis gerade erreicht: die trägt Jarvis in Geräte ein, wenn kein PC sie nennt."""
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    if not host or host.startswith(("127.", "localhost", "[::1]", "jarvis.intern", "testserver")):
+        return ""
+    u = _av_base(request)
+    if u != _kv_get("jarvis_url", ""):
+        _kv_set("jarvis_url", u)
+    return u
+
+
+async def _spot_abbrechen(dev: str) -> dict:
+    if _spot_srv["ziel"] != T5_OHNE:
+        return await _esp_pc_only(dev, "spot_cancel", {}, 20, target=_spot_srv["ziel"])
+    j = _spot_ohne.get("job")
+    if not j or j.get("fertig"):
+        return {"meldung": "Es läuft nichts."}
+    return {"fehler": "Das Einrichten lässt sich nicht abbrechen. Es löscht nichts und ist in ein paar Minuten fertig."}
+
+
 async def spot_suchen(dev: str) -> dict:
     ts = _r1_targets(dev)
     if not ts:
@@ -77843,7 +78030,7 @@ async def _spot_watch(dev: str, target: str) -> None:
             await asyncio.sleep(3)
             j = _spot_srv.get("job") or {}
             try:
-                x = await _esp_pc_only(dev, "spot_job", {}, 20, target=target)
+                x = dict(_spot_ohne.get("job") or {"fehler": "Kein Auftrag"}) if target == T5_OHNE else await _esp_pc_only(dev, "spot_job", {}, 20, target=target)
                 fails = 0
             except ValueError:
                 fails += 1
@@ -77871,7 +78058,9 @@ async def _spot_watch(dev: str, target: str) -> None:
                     g["spot"] = {"name": "Echo Spot", "jarvis": jarvis, "t": time.time(), "ueber": j.get("ziel_name"), "sicherung": j.get("sicherung")}
                     _kv_set("r1_geraete", g)
                     try:
-                        fact_add((f"Svens Amazon {j.get('geraet_name') or 'Echo Spot'} läuft jetzt mit LineageOS und der Jarvis-App als Startbildschirm und "
+                        fact_add(f"Svens Amazon Echo Spot läuft mit TECHO5 (ohne Android) und dem Jarvis-Add-on (Stand {time.strftime('%d.%m.%Y')})."
+                                 if str(j.get("art") or "").startswith(("spot_t5", "spot_techo5")) else
+                                 (f"Svens Amazon {j.get('geraet_name') or 'Echo Spot'} läuft jetzt mit LineageOS und der Jarvis-App als Startbildschirm und "
                                   f"Sprachassistent statt Alexa (umgeflasht am {time.strftime('%d.%m.%Y')} über {j.get('ziel_name')}"
                                   + (", Sicherung liegt dort)." if j.get("sicherung") else ").")) if jarvis else
                                  f"Svens Amazon Echo Spot wurde am {time.strftime('%d.%m.%Y')} auf Fire OS mit Alexa zurückgesetzt.",
@@ -77897,7 +78086,8 @@ def spot_status_text() -> str:
 
 
 @app.get("/j/spot")
-async def spot_get():
+async def spot_get(request: Request):
+    _jarvis_url_merken(request)
     j = _spot_srv.get("job")
     return JSONResponse({"wlan_gemerkt": _geraete_wlan_name(), "job": dict(j) if j else None, "geraet": (_kv_get("r1_geraete", {}) or {}).get("spot"),
                          "risiko": SPOT_RISIKO, "geste": SPOT_GESTE, "text": spot_status_text(),
@@ -77926,6 +78116,8 @@ async def spot_post(request: Request):
         if a == "t5_einrichten":  # Spot mit TECHO5 fertig einrichten (WLAN, HA, Add-on): löscht nichts, kein Ja nötig
             return JSONResponse(await spot_start(dev, "t5_einrichten", True, str(d.get("ziel") or ""), str(d.get("ssid") or "")[:32],
                                                  str(d.get("passwort") or "")[:63], name=str(d.get("name") or "Echo")[:40]))
+        if a == "t5_ohne_pc":  # dasselbe übers Heimnetz (Home Assistant oder Handy), ohne PC und USB
+            return JSONResponse(await t5_ohne_pc(dev, url=_jarvis_url_merken(request), geraet=str(d.get("geraet") or "")[:80]))
         if a == "t5_wlan":  # WLAN per USB auf den Spot mit TECHO5 (löscht nichts, kein Ja nötig)
             return JSONResponse(await spot_start(dev, "t5_wlan", True, str(d.get("ziel") or ""), str(d.get("ssid") or "")[:32],
                                                  str(d.get("passwort") or "")[:63]))
@@ -77937,7 +78129,7 @@ async def spot_post(request: Request):
         if a == "abbrechen":
             if not _spot_srv.get("ziel"):
                 return JSONResponse({"meldung": "Es läuft nichts."})
-            return JSONResponse(await _esp_pc_only(dev, "spot_cancel", {}, 20, target=_spot_srv["ziel"]))
+            return JSONResponse(await _spot_abbrechen(dev))
         if a == "job":
             return JSONResponse({"job": _spot_srv.get("job")})
         if a == "bericht":  # Absturz-/Mikro-/Wärme-Bericht vom Echo/R1 über den PC mit dem USB-Gerät
@@ -78009,6 +78201,18 @@ async def _t_echo_update(a, ctx):
     return {**r, "_client": {"spot": {"open": True}}}
 
 
+@_tool("echo_ohne_pc_einrichten", "Echo Spot mit TECHO5 fertig einrichten, ohne PC und ohne USB-Kabel: Jarvis-Add-on, Uhr und Sprache auf Jarvis, übers "
+       "Heimnetz (Home Assistant oder Handy). Geht auch vom Handy, wenn der PC aus ist. Der Echo muss schon TECHO5 haben und in Home Assistant "
+       "stehen. Löscht nichts. „Richte den Echo ohne PC ein“, „Richte den Echo vom Handy aus ein“.",
+       {"name": ("text", False, "nur bei mehreren Echos: Name in Home Assistant")}, "normal", group=_SPOTG)
+async def _t_echo_ohne_pc(a, ctx):
+    try:
+        r = await t5_ohne_pc((ctx or {}).get("dev", ""), name=str(a.get("name") or "")[:40])
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+    return {**r, "_client": {"spot": {"open": True, "tab": "techo5"}}}
+
+
 @_tool("echo_anleitung", "Welche Amazon Echos sich zum Jarvis-Gerät umflashen lassen (Spot, Show 5/8, Dot 2/3 …) und welche nicht, und je "
        "Modell genau: wo die USB-Buchse ist und wie man sie freilegt, wie der Fastboot-/Start-Modus geht, was man selbst tun muss. "
        "modell leer = Übersicht aller.", {"modell": ("text", False, "z. B. Echo Show 5, Dot 3, rook")}, "lesen", group=_SPOTG)
@@ -78064,7 +78268,7 @@ async def _t_spot_cancel(a, ctx):
     if not _spot_srv.get("ziel"):
         return {"meldung": "Es läuft nichts."}
     try:
-        return await _esp_pc_only((ctx or {}).get("dev", ""), "spot_cancel", {}, 20, target=_spot_srv["ziel"])
+        return await _spot_abbrechen((ctx or {}).get("dev", ""))
     except ValueError as exc:
         return {"fehler": str(exc)}
 
@@ -78565,16 +78769,26 @@ async def _t5_ha_flow(ip: str, key: str) -> str:
     return erg
 
 
-async def _t5_ha_geraet(ip: str, name: str) -> dict:
-    """Die Entitäten des Spots in HA: am Gerät, dessen Link auf diese Adresse zeigt (sonst am Namen)."""
+async def _t5_ha_zeilen() -> list:
+    """Alle ESPHome-Entitäten in HA: [Entität, Gerätename, Link, Geräte-ID, Anzeigename]"""
     s = _secrets_load()
     url = s["ha_url"].rstrip("/").removesuffix("/api")
     async with httpx.AsyncClient(timeout=20) as c:
         r = await c.post(f"{url}/api/template", json={"template": _T5_HA_TPL}, headers={"Authorization": f"Bearer {s['ha_token']}"})
     r.raise_for_status()
-    zeilen = _json.loads(r.text or "[]")
-    dev = next((z[3] for z in zeilen if ip and f"//{ip}:" in z[2]), "") or next(
+    return _json.loads(r.text or "[]")
+
+
+async def _t5_ha_geraet(ip: str, name: str, geraet: str = "") -> dict:
+    """Die Entitäten des Spots in HA: am Gerät mit dieser ID, sonst am Link auf diese Adresse, sonst am Namen."""
+    zeilen = await _t5_ha_zeilen()
+    dev = next((z[3] for z in zeilen if geraet and z[3] == geraet), "") or next(
+        (z[3] for z in zeilen if ip and f"//{ip}:" in z[2]), "") or next(
         (z[3] for z in zeilen if name and _pc_norm(z[1]) == _pc_norm(name)), "")
+    return _t5_ha_ents(zeilen, dev)
+
+
+def _t5_ha_ents(zeilen: list, dev: str) -> dict:
     ents = [(z[0], str(z[4] if len(z) > 4 else "")) for z in zeilen if dev and z[3] == dev]
     gname = next((z[1] for z in zeilen if z[3] == dev), "")
 
@@ -78640,7 +78854,7 @@ async def _t5_ha_schritt(d: dict) -> dict:
             if not _re.match(r"^[A-Za-z0-9+/]{43}=$", key):
                 return ({"fehler": "Schlüssel ungültig"} | {"_400": True})
             return ({"ok": True, "ergebnis": await _t5_ha_flow(ip, key)})
-        g = await _t5_ha_geraet(ip, name)
+        g = await _t5_ha_geraet(ip, name, str(d.get("geraet") or ""))
         if schritt == "geraet":
             return ({"ok": bool(g["geraet"]), **g})
         if not g["geraet"]:

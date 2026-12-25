@@ -2207,6 +2207,7 @@ ausgeschaltet.
 | „… ohne Sicherung“ | Umflashen ohne Sicherung |
 | „Wie weit ist der Echo Spot?“ | Fortschritt und was du gerade tun sollst |
 | „Setz den Echo Spot auf Alexa zurück“ | gesicherten Stand zurückschreiben (sonst frisches Fire OS) |
+| „Richte den Echo ohne PC ein“ | Echo, der schon TECHO5 hat: Add-on, Uhr und Sprache übers Heimnetz (Home Assistant oder Handy), ohne PC und Kabel |
 | „Richte Jarvis auf dem Echo Spot neu ein“ | nur App, Startbildschirm, WLAN, Anmeldung (löscht nichts) |
 
 ### Nach dem Flashen: nichts mehr am Gerät eintippen
