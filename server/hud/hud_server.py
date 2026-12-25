@@ -73933,6 +73933,9 @@ def _r1_usb_backend():
     return be
 
 
+R1_MTK_PIDS = (0x0003, 0x2000, 0x2001, 0x201D, 0x20FF, 0x3000)  # MediaTek BROM/Preloader/DA (wie mtkclient usb_ids)
+
+
 def _r1_preloader_usb():
     """R1 im Preloader direkt per USB finden (ohne COM-Port/Treiber)."""
     be = _r1_usb_backend()
@@ -73940,7 +73943,10 @@ def _r1_preloader_usb():
         return None
     try:
         import usb.core as _uc  # noqa: PLC0415
-        return _uc.find(idVendor=0x0E8D, idProduct=0x2000, backend=be)
+        for pid in R1_MTK_PIDS[1:]:  # Preloader (R1: 20FF), nicht BROM
+            if d := _uc.find(idVendor=0x0E8D, idProduct=pid, backend=be):
+                return d
+        return None
     except Exception:  # noqa: BLE001
         return None
 
@@ -74101,7 +74107,7 @@ def _r1_stream(job: dict, log, cmd: list[str], p0: float, p1: float, cwd: str | 
             q.put(buf)
         q.put(None)
     threading.Thread(target=pump, daemon=True).start()
-    t0, tail, last, enum_err, com_err, cfg_err = time.time(), [], -1.0, 0, 0, 0
+    t0, tail, last, enum_err, com_err, cfg_err, hs_err = time.time(), [], -1.0, 0, 0, 0, 0
     while True:
         if job.get("abbrechen") and job.get("abbrechbar"):
             p.kill()
@@ -74145,6 +74151,17 @@ def _r1_stream(job: dict, log, cmd: list[str], p0: float, p1: float, cwd: str | 
                 raise _R1UsbBind()
             continue
         if "trying fallback backend" in s.lower():
+            continue
+        if "[jarvis] handshake ohne antwort" in s.lower() and "notimplementederror" in s.lower():
+            hs_err += 1
+            if hs_err == 1:
+                log(s[:300])
+                for d in _r1_com_treiber()[:4]:
+                    log(f"  Preloader-Treiber: {d.get('dienst') or 'keiner'} ({d.get('inf') or '-'}), Problem {d.get('problem') or '0'}")
+            if hs_err >= 3:  # Windows lässt nichts senden: an dieser Kennung hängt kein WinUSB
+                p.kill()
+                job["winusb_dran"] = False
+                raise _R1UsbBind()
             continue
         if "usb enumeration error" in s.lower():
             enum_err += 1
@@ -74364,7 +74381,7 @@ $altHash = @(Get-ChildItem "$env:SystemRoot\System32\DriverStore\FileRepository"
 Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'usb2ser' -Quiet) -or ($altHash -contains (Get-FileHash $_.FullName).Hash) } | ForEach-Object {
   & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Add-Content $log; Add-Content $log "alt entfernt: $($_.Name) ($LASTEXITCODE)" }
 # 1b) gemerkte Preloader-Anschlüsse (COM…) vergessen, damit Windows beim nächsten Einstecken den neuen Treiber nimmt
-Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_200[0-9A-F]' | ForEach-Object {
+Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_(0003|200[0-9A-F]|201D|20FF|3000)' | ForEach-Object {
   & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "Anschluss vergessen: $($_.FriendlyName)" }
 $ErrorActionPreference = 'Stop'
 # 2) MediaTek-CDC-Treiber von Windows Update (nutzt usbser.sys von Windows)
@@ -74388,9 +74405,9 @@ Set-Content -Path (Join-Path $t 'ok.txt') -Value 'ok'
 R1_WIN_INBOX = r"""$t = Join-Path $env:TEMP 'jarvis-r1-treiber'; New-Item -ItemType Directory -Force $t | Out-Null
 $log = Join-Path $t 'treiber.log'; Add-Content $log "Plan B (Windows-eigener Treiber) $(Get-Date -Format s)"
 $pnp = "$env:SystemRoot\System32\pnputil.exe"
-Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','usb2ser' -Quiet) -and -not (Select-String -Path $_.FullName -Pattern 'winusb' -Quiet) } | ForEach-Object {
+Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','VID_0E8D&PID_20FF','usb2ser' -Quiet) -and -not (Select-String -Path $_.FullName -Pattern 'winusb' -Quiet) } | ForEach-Object {
   & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Add-Content $log; Add-Content $log "Herstellertreiber entfernt: $($_.Name) ($LASTEXITCODE)" }
-Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_200[0-9A-F]' | ForEach-Object {
+Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_(0003|200[0-9A-F]|201D|20FF|3000)' | ForEach-Object {
   & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "Anschluss vergessen: $($_.FriendlyName)" }
 & $pnp /scan-devices 2>&1 | Out-Null
 Set-Content -Path (Join-Path $t 'ok.txt') -Value 'inbox'
@@ -74406,7 +74423,7 @@ def _r1_com_treiber() -> list[dict]:
     if os.name != "nt":
         return []
     c, out = _r1_run(["powershell", "-NoProfile", "-Command",
-                      "Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_2000' | ForEach-Object { $d=$_; "
+                      "Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_(0003|2000|2001|201D|20FF|3000)' | ForEach-Object { $d=$_; "
                       "$pr = $d | Get-PnpDeviceProperty DEVPKEY_Device_Service,DEVPKEY_Device_DriverInfPath -ErrorAction SilentlyContinue; "
                       "[pscustomobject]@{id=$d.InstanceId; dienst=[string]($pr | ? KeyName -eq 'DEVPKEY_Device_Service').Data; "
                       "inf=[string]($pr | ? KeyName -eq 'DEVPKEY_Device_DriverInfPath').Data; problem=[string]$d.Problem} } | ConvertTo-Json -Compress"], 60)
@@ -74436,7 +74453,8 @@ def _r1_winusb_ok() -> bool:
             t = (b.decode("utf-16", "ignore") if b[:2] in (b"\xff\xfe", b"\xfe\xff") else b.decode("latin-1")).lower()
         except OSError:
             continue
-        if "vid_0e8d&pid_2000" in t and "winusb" in t:
+        # 20FF = Preloader-Kennung des Rabbit R1 (ältere Jarvis-INF hatte nur 2000) -> fehlt sie, richtet Jarvis WinUSB neu ein
+        if "vid_0e8d&pid_2000" in t and "vid_0e8d&pid_20ff" in t and "winusb" in t:
             return _r1_ase_ok()
     return False
 
@@ -74494,9 +74512,9 @@ if (Get-Service UsbDk -ErrorAction SilentlyContinue) {
   $f = @((Get-ItemProperty $k -ErrorAction SilentlyContinue).UpperFilters | Where-Object { $_ -and $_ -ne 'UsbDk' })
   if ($f.Count) { Set-ItemProperty $k UpperFilters $f -Type MultiString } else { Remove-ItemProperty $k UpperFilters -ErrorAction SilentlyContinue }
   & sc.exe delete UsbDk 2>&1 | ForEach-Object { "$_" } | Add-Content $log; Add-Content $log "UsbDk entfernt" }
-Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','usb2ser' -Quiet) } | ForEach-Object {
+Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Path $_.FullName -Pattern 'VID_0E8D&PID_2000','VID_0E8D&PID_20FF','usb2ser' -Quiet) } | ForEach-Object {
   & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Out-Null; Add-Content $log "alter Treiber entfernt: $($_.Name)" }
-Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_2000' | ForEach-Object {
+Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_(0003|2000|2001|201D|20FF|3000)' | ForEach-Object {
   $sv = [string]($_ | Get-PnpDeviceProperty DEVPKEY_Device_Service -ErrorAction SilentlyContinue).Data
   if ($sv -ieq 'WINUSB') { Add-Content $log "Anschluss hat schon WinUSB, bleibt: $($_.InstanceId)" }
   else { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "alter Anschluss entfernt: $($_.InstanceId) ($sv)" } }
@@ -74524,10 +74542,20 @@ DriverVer   = 12/20/2026,1.0.0.0
 %Anbieter% = Geraete,NTamd64,NTarm64
 
 [Geraete.NTamd64]
+%Name% = USB_Install, USB\VID_0E8D&PID_0003
 %Name% = USB_Install, USB\VID_0E8D&PID_2000
+%Name% = USB_Install, USB\VID_0E8D&PID_2001
+%Name% = USB_Install, USB\VID_0E8D&PID_201D
+%Name% = USB_Install, USB\VID_0E8D&PID_20FF
+%Name% = USB_Install, USB\VID_0E8D&PID_3000
 
 [Geraete.NTarm64]
+%Name% = USB_Install, USB\VID_0E8D&PID_0003
 %Name% = USB_Install, USB\VID_0E8D&PID_2000
+%Name% = USB_Install, USB\VID_0E8D&PID_2001
+%Name% = USB_Install, USB\VID_0E8D&PID_201D
+%Name% = USB_Install, USB\VID_0E8D&PID_20FF
+%Name% = USB_Install, USB\VID_0E8D&PID_3000
 
 [USB_Install]
 Include = winusb.inf
