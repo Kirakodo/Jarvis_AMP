@@ -79832,6 +79832,257 @@ async def _t_design_geraeteart(a, ctx):
     return {"meldung": " ".join(teile)}
 
 
+# ---------------- Designer: Gruppen im Menü selbst einstellen (gilt für alle Geräte) ----------------
+# Sven (25.12.): alle Gruppen und was darin ist selbst einstellen, gilt dann bei allen Geräten.
+# kv "hud_gruppen" = {"ts": ms, "gruppen": [{"id", "n" Name, "i" Symbol, "g" Bereich im Menü, "ids": [Funktionen]}] | None, "einzeln": [...], "weg": [...]}
+#   gruppen None = Standard (HUB.DEF im HUD). einzeln = stehen bewusst ohne Gruppe im Menü, weg = gelöschte Standard-Gruppen.
+#   Neue Funktionen aus Updates stehen nirgends davon: sie kommen in ihre Standard-Gruppe, sonst einzeln ins Menü (nie verschwunden).
+# Die Standard-Gruppen und Funktionsnamen stehen nur in index.html (ACTS, HUB.DEF) und werden für Sprachbefehle von dort gelesen.
+HUD_GRUPPEN_KEY = "hud_gruppen"
+HUD_GRUPPEN_ALT = "hud_gruppen_verlauf"  # letzte Stände für „Rückgängig“
+HUD_GRUPPEN_BEREICHE = {"jarvis": "Jarvis", "tools": "Werkzeuge", "setup": "Anpassen"}
+_HUD_GRP_CACHE: dict = {}
+
+
+def _hud_grp_katalog() -> dict:
+    """{"funktionen": {id: Name}, "gruppen": [Standard-Gruppen]} aus index.html."""
+    p = Path(__file__).resolve().parent / "index.html"
+    try:
+        m = p.stat().st_mtime
+        if _HUD_GRP_CACHE.get("m") != m:
+            t = p.read_text(encoding="utf-8")
+            fn = {i: n for i, n in _re.findall(r'\{ id: "([a-z0-9]+)", n: "([^"]+)", i: "i-', t)}
+            blk = t.split("const HUB = (() =>", 1)[1].split("const DEF = [", 1)[1].split("\n  ];", 1)[0]
+            gr = [{"id": i, "n": n, "i": s, "g": g, "ids": _re.findall(r'"([^"]+)"', h)} for i, n, s, g, h in
+                  _re.findall(r'\{ id: "(g-[a-z]+)", n: "([^"]+)", i: "(i-[a-z0-9-]+)", g: "([a-z]+)", hub: \[([^\]]*)\]', blk)]
+            for i, n in _re.findall(r'\bF\("([a-z0-9]+)", "([^"]+)", "i-', t):  # Netz-Radar & Co. haben ihren Namen nur in VIEWS.FEATS
+                if i not in fn and any(i in g["ids"] for g in gr):
+                    fn[i] = n
+            _HUD_GRP_CACHE.update(m=m, d={"funktionen": fn, "gruppen": gr})
+    except Exception as e:  # noqa: BLE001
+        print(f"[gruppen] Katalog nicht lesbar: {e!r}", flush=True)
+    return _HUD_GRP_CACHE.get("d") or {"funktionen": {}, "gruppen": []}
+
+
+def _hud_gruppen_clean(d) -> dict:
+    d = d if isinstance(d, dict) else {}
+    out = {"ts": int(d.get("ts") or 0) if isinstance(d.get("ts"), (int, float)) else 0, "gruppen": None, "einzeln": [], "weg": []}
+    if not isinstance(d.get("gruppen"), list):
+        return out
+    gruppen, da, gids = [], set(), set()
+    for g in d["gruppen"][:60]:
+        if not isinstance(g, dict):
+            continue
+        gid, n = str(g.get("id") or ""), " ".join(str(g.get("n") or "").split())[:40]
+        if not _re.fullmatch(r"g-[a-z0-9]{1,24}", gid) or gid in gids or not n:
+            continue
+        gids.add(gid)
+        ids = [x for x in dict.fromkeys(_hud_ids(g.get("ids"))) if x not in da and not x.startswith("g-")]  # jede Funktion nur in einer Gruppe
+        da.update(ids)
+        i = str(g.get("i") or "")
+        gruppen.append({"id": gid, "n": n, "i": i if _re.fullmatch(r"i-[a-z0-9-]{1,30}", i) else "i-layout",
+                        "g": g.get("g") if g.get("g") in HUD_GRUPPEN_BEREICHE else "tools", "ids": ids})
+    out["gruppen"] = gruppen
+    out["einzeln"] = [x for x in dict.fromkeys(_hud_ids(d.get("einzeln"))) if x not in da and not x.startswith("g-")]
+    out["weg"] = [x for x in dict.fromkeys(_hud_ids(d.get("weg"))) if x not in gids and x.startswith("g-")]
+    return out
+
+
+def hud_gruppen_get() -> dict:
+    return _hud_gruppen_clean(_kv_get(HUD_GRUPPEN_KEY, {}))
+
+
+def _hud_gruppen_antwort() -> dict:
+    return {**hud_gruppen_get(), "kann_zurueck": bool(_kv_get(HUD_GRUPPEN_ALT, []))}
+
+
+def _hud_gruppen_speichern(neu: dict, verlauf: bool = True) -> dict:
+    alt = hud_gruppen_get()
+    neu = _hud_gruppen_clean(neu)
+    if all(alt[k] == neu[k] for k in ("gruppen", "einzeln", "weg")):
+        return _hud_gruppen_antwort()
+    if verlauf:
+        v = _kv_get(HUD_GRUPPEN_ALT, [])
+        _kv_set(HUD_GRUPPEN_ALT, ([*v, alt] if isinstance(v, list) else [alt])[-30:])
+    neu["ts"] = max(int(time.time() * 1000), alt["ts"] + 1)
+    _kv_set(HUD_GRUPPEN_KEY, neu)
+    emit("hud-gruppen", _hud_gruppen_antwort())
+    return _hud_gruppen_antwort()
+
+
+def hud_gruppen_rueckgaengig() -> dict | None:
+    v = _kv_get(HUD_GRUPPEN_ALT, [])
+    if not isinstance(v, list) or not v:
+        return None
+    _kv_set(HUD_GRUPPEN_ALT, v[:-1])
+    return _hud_gruppen_speichern(v[-1], verlauf=False)
+
+
+def hud_gruppen_stand() -> dict:
+    """Alles ausgeschrieben, wie es das HUD zeigt (gleiche Regeln wie HUB.stand in index.html)."""
+    d, std = hud_gruppen_get(), _hud_grp_katalog()["gruppen"]
+    if d["gruppen"] is None:
+        return {"gruppen": [{**g, "ids": list(g["ids"])} for g in std], "einzeln": [], "weg": []}
+    da = {x for g in d["gruppen"] for x in g["ids"]} | set(d["einzeln"])
+    for s in std:
+        rest = [x for x in s["ids"] if x not in da]
+        g = next((g for g in d["gruppen"] if g["id"] == s["id"]), None)
+        if g:
+            g["ids"] += rest
+        elif rest and s["id"] not in d["weg"]:
+            d["gruppen"].append({**s, "ids": rest})
+    return {k: d[k] for k in ("gruppen", "einzeln", "weg")}
+
+
+@app.get("/j/hud/gruppen")
+async def hud_gruppen_api():
+    return JSONResponse(_hud_gruppen_antwort(), headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/hud/gruppen")
+async def hud_gruppen_put(request: Request):
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        b = None
+    if not isinstance(b, dict):
+        return JSONResponse({"detail": "Ungueltige Daten"}, status_code=400)
+    if b.get("rueckgaengig") is True:
+        d = hud_gruppen_rueckgaengig()
+        return JSONResponse({"ok": True, **d}) if d else JSONResponse({"detail": "Es gibt nichts rückgängig zu machen"}, status_code=409)
+    if b.get("standard") is True:
+        return JSONResponse({"ok": True, **_hud_gruppen_speichern({})})
+    if not isinstance(b.get("gruppen"), list):
+        return JSONResponse({"detail": "gruppen muss eine Liste sein"}, status_code=400)
+    return JSONResponse({"ok": True, **_hud_gruppen_speichern(b)})
+
+
+@app.post("/j/hud/gruppen/befehl")
+async def hud_gruppen_befehl(request: Request):
+    """Sprachbefehl aus dem HUD ohne KI. fehler = HUD gibt den Satz normal an Jarvis weiter."""
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001
+        b = None
+    if not isinstance(b, dict):
+        return JSONResponse({"detail": "Ungueltige Daten"}, status_code=400)
+    return JSONResponse(hud_gruppen_aktion(b))
+
+
+def _hud_grp_wort(s) -> str:
+    w = " ".join(_re.findall(r"[a-z0-9]+", _norm_de(str(s or ""))))
+    return _re.sub(r"^(?:(?:den|die|das|der|dem|mein|meine|meinen|gruppe|funktion) )+(?=.)", "", w)
+
+
+def _hud_grp_finde(wort: str, namen: dict) -> str:
+    """id zum gesprochenen Namen: genau, sonst eindeutiger Teil."""
+    w = _hud_grp_wort(wort)
+    if not w:
+        return ""
+    n = {k: _hud_grp_wort(v) for k, v in namen.items()}
+    for treffer in ([k for k, v in n.items() if v == w or k == w], [k for k, v in n.items() if v.replace(" ", "") == w.replace(" ", "")],
+                    [k for k, v in n.items() if len(w) > 2 and (v.startswith(w) or f" {w}" in f" {v}")]):
+        if treffer:
+            return treffer[0] if len(treffer) == 1 else ""
+    return ""
+
+
+def hud_gruppen_aktion(a: dict) -> dict:
+    akt = _norm_de(str(a.get("aktion") or "zeigen")).strip()
+    st, fn = hud_gruppen_stand(), _hud_grp_katalog()["funktionen"]
+    gn = {g["id"]: g["n"] for g in st["gruppen"]}
+    grp = lambda gid: next(g for g in st["gruppen"] if g["id"] == gid)  # noqa: E731
+    name = lambda i: fn.get(i, i)  # noqa: E731
+
+    def speichern(meldung: str) -> dict:
+        drin = {x for g in st["gruppen"] for x in g["ids"]}
+        # alles, was jetzt einzeln steht, bleibt auch nach Updates einzeln
+        st["einzeln"] = [x for x in dict.fromkeys([*st["einzeln"], *fn, *(x for g in _hud_grp_katalog()["gruppen"] for x in g["ids"])]) if x not in drin]
+        _hud_gruppen_speichern(st)
+        return {"meldung": meldung + " Das gilt auf allen Geräten."}
+
+    def funktionen() -> tuple[list, list]:
+        roh = a.get("funktion")
+        ganz = _hud_grp_finde(roh, fn) if isinstance(roh, str) else ""
+        teile = [str(x) for x in roh] if isinstance(roh, list) else [roh] if ganz else _re.split(r"\s*,\s*|\s+und\s+", str(roh or ""))
+        teile = [x for x in teile if x.strip()]
+        ids = [_hud_grp_finde(x, fn) for x in teile]
+        return list(dict.fromkeys(x for x in ids if x)), [t for t, i in zip(teile, ids) if not i]
+
+    if akt.startswith("zeig"):
+        return {"meldung": "Deine Gruppen: " + "; ".join(f"{g['n']} ({', '.join(name(x) for x in g['ids'] if x in fn) or 'leer'})" for g in st["gruppen"]) + "."}
+    if akt.startswith("rueck"):
+        return {"meldung": "Die letzte Änderung an den Gruppen ist zurückgenommen. Das gilt auf allen Geräten."} if hud_gruppen_rueckgaengig() \
+            else {"fehler": "Es gibt nichts rückgängig zu machen."}
+    if akt.startswith("standard"):
+        _hud_gruppen_speichern({})
+        return {"meldung": "Die Gruppen sind wieder wie im Standard, auf allen Geräten. Mit „Gruppen rückgängig“ kommt deine Einteilung zurück."}
+    if akt.startswith("anleg"):
+        n = " ".join(str(a.get("gruppe") or "").split())[:40]
+        if not n:
+            return {"fehler": "Wie soll die neue Gruppe heißen?"}
+        if any(_hud_grp_wort(x) == _hud_grp_wort(n) for x in gn.values()):
+            return {"fehler": f"Die Gruppe „{n}“ gibt es schon."}
+        ids, fremd = funktionen()
+        if fremd:
+            return {"fehler": f"Diese Funktion kenne ich nicht: {', '.join(fremd)}."}
+        for g in st["gruppen"]:
+            g["ids"] = [x for x in g["ids"] if x not in ids]
+        st["gruppen"].append({"id": "g-u" + _secrets.token_hex(4), "n": n[:1].upper() + n[1:], "i": "i-layout", "g": "tools", "ids": ids})
+        return speichern(f"Gruppe „{n[:1].upper() + n[1:]}“ angelegt" + (f" mit {', '.join(name(x) for x in ids)}." if ids else ". Sie erscheint im Menü, sobald eine Funktion darin ist."))
+    if akt.startswith(("verschieb", "heraus")):
+        ids, fremd = funktionen()
+        if fremd or not ids:
+            return {"fehler": f"Diese Funktion kenne ich nicht: {', '.join(fremd) or '?'}."}
+        ziel = ""
+        if akt.startswith("verschieb"):
+            ziel = _hud_grp_finde(a.get("ziel") or a.get("gruppe"), gn)
+            if not ziel:
+                return {"fehler": f"Die Gruppe „{a.get('ziel') or a.get('gruppe') or ''}“ kenne ich nicht. Es gibt: {', '.join(gn.values())}."}
+        elif not any(x in g["ids"] for g in st["gruppen"] for x in ids):
+            return {"fehler": f"{', '.join(name(x) for x in ids)} steht in keiner Gruppe."}
+        for g in st["gruppen"]:
+            g["ids"] = [x for x in g["ids"] if x not in ids] + (ids if g["id"] == ziel else [])
+        wer = ", ".join(name(x) for x in ids)
+        return speichern(f"{wer}: jetzt in der Gruppe „{gn[ziel]}“." if ziel else f"{wer}: jetzt einzeln im Menü.")
+    gid = _hud_grp_finde(a.get("gruppe"), gn)
+    if not gid:
+        return {"fehler": f"Die Gruppe „{a.get('gruppe') or ''}“ kenne ich nicht. Es gibt: {', '.join(gn.values())}."}
+    if akt.startswith("umbenenn"):
+        n = " ".join(str(a.get("ziel") or "").split())[:40]
+        if not n:
+            return {"fehler": "Wie soll die Gruppe heißen?"}
+        n = n[:1].upper() + n[1:]
+        grp(gid)["n"] = n
+        return speichern(f"Die Gruppe „{gn[gid]}“ heißt jetzt „{n}“.")
+    if akt.startswith("loesch"):
+        frei = [name(x) for x in grp(gid)["ids"] if x in fn]
+        st["gruppen"] = [g for g in st["gruppen"] if g["id"] != gid]
+        st["weg"] = [*st["weg"], gid]
+        return speichern(f"Die Gruppe „{gn[gid]}“ ist weg." + (f" Einzeln im Menü stehen jetzt: {', '.join(frei)}." if frei else ""))
+    if akt.startswith("position"):
+        try:
+            pos = max(1, int(float(str(a.get("position") or a.get("ziel") or ""))))
+        except ValueError:
+            return {"fehler": "An welche Stelle? Nenne eine Zahl, 1 ist ganz vorn."}
+        g = grp(gid)
+        reihe = [x for x in st["gruppen"] if x["g"] == g["g"] and x["id"] != gid]
+        reihe.insert(pos - 1, g)
+        st["gruppen"] = [x for x in st["gruppen"] if x["g"] != g["g"]] + reihe
+        return speichern(f"Die Gruppe „{g['n']}“ steht jetzt an Stelle {reihe.index(g) + 1} bei „{HUD_GRUPPEN_BEREICHE[g['g']]}“.")
+    return {"fehler": "Unbekannte Aktion. Möglich: zeigen, anlegen, umbenennen, loeschen, verschieben, herausnehmen, position, rueckgaengig, standard."}
+
+
+@_tool("design_gruppen", "Gruppen im Jarvis-Menü (HUD) einstellen, gilt auf allen Geräten. NICHT für Lichtgruppen, Chat- oder Rechte-Gruppen. "
+       "aktion = zeigen | anlegen (gruppe = Name, funktion optional) | umbenennen (gruppe, ziel = neuer Name) | loeschen (gruppe; ihre Funktionen bleiben einzeln im Menü) | "
+       "verschieben (funktion, ziel = Gruppe) | herausnehmen (funktion) | position (gruppe, position = Zahl) | rueckgaengig | standard. "
+       "funktion = Name aus dem Menü, mehrere mit Komma.",
+       {"aktion": ("text", True, "siehe oben"), "gruppe": ("text", False, "Gruppenname"), "funktion": ("text", False, "z. B. Crucible, AMP"),
+        "ziel": ("text", False, "Zielgruppe oder neuer Name"), "position": ("zahl", False, "1 = ganz vorn")}, "normal", group=_VISIG)
+async def _t_design_gruppen(a, ctx):
+    return hud_gruppen_aktion(a or {})
+
+
 # ---------------- Werkzeuge in Bereichen (kürzerer Prompt) ----------------
 # Sven (14.12.): Werkzeuge aufräumen. Bisher gingen bei JEDER Frage alle ~300 Werkzeuge mit Beschreibung an die KI (~18.000 Tokens).
 # Jetzt: Kern-Werkzeuge immer ganz, große Familien als "Bereich" in einer Zeile. Passt die Frage (oder die letzten Fragen)
@@ -79911,9 +80162,9 @@ TOOL_BEREICHE = [
       "aktualisier", "update", "herunterfahr", "ausschalt", "energiespar", "reboot"),
      "Mit Jarvis verbundene Geräte (PC, Handy, Uhr, HA): wer ist online, Werte (CPU, RAM, Akku …), umbenennen, "
      "neu starten, aktualisieren, beides, herunterfahren, Energiesparen, HA-Updates/Neustart"),
-    ("visi", "Visi, Jarvis-Kreis & Design", ("visi_", "kreis_", "design_"), ("design", "farbthema", "akzent", "visi", "kreis", "kugel", "gyroskop", "glut", "auge", "gesicht", "gefühl", "gefuehl", "fühl", "fuehl", "stimmung", "laune", "figur", "aussehen",
+    ("visi", "Visi, Jarvis-Kreis & Design", ("visi_", "kreis_", "design_"), ("design", "gruppe", "farbthema", "akzent", "visi", "kreis", "kugel", "gyroskop", "glut", "auge", "gesicht", "gefühl", "gefuehl", "fühl", "fuehl", "stimmung", "laune", "figur", "aussehen",
                                          "fröhlich", "froehlich", "traurig", "wütend", "wuetend", "freust", "lächel", "laechel"),
-     "Jarvis als Visi-Gesicht: Gefühl zeigen, Aussehen (Figur, Kopf, Körper, Farben), wo Visi statt Kreis erscheint; Stil des Jarvis-Kreises je Gerät (klassisch, Auge, Glut-Kugel, Gyroskop); Design von PC und Handy getrennt (Farbthema, Größe …)"),
+     "Jarvis als Visi-Gesicht: Gefühl zeigen, Aussehen (Figur, Kopf, Körper, Farben), wo Visi statt Kreis erscheint; Stil des Jarvis-Kreises je Gerät (klassisch, Auge, Glut-Kugel, Gyroskop); Design von PC und Handy getrennt (Farbthema, Größe …); Gruppen im Menü anlegen, umbenennen, füllen"),
     ("gpflege", "Gedächtnis pflegen", ("gedaechtnis_",), ("gedächtnis", "gedaechtnis", "erinnerung", "vergiss", "lösch", "loesch", "übernehm",
                                                          "uebernehm", "bestätig", "aufräum", "aufraeum", "filter"),
      "Gedächtnis aufräumen: prüfen, Einträge auswählen, nach Filter sammeln löschen/übernehmen/ablehnen"),
