@@ -241,6 +241,7 @@ tmp = Path(tempfile.mkdtemp(prefix="t5-einrichten-"))
 hud = tmp / "hud"
 hud.mkdir()
 shutil.copy2(ROOT / "server" / "hud" / "hud_server.py", hud / "hud_server.py")
+shutil.copytree(ROOT / "server" / "hud" / "assets", hud / "assets")
 (hud / "autoupdate.flag").write_text("0", encoding="ascii")
 for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_"))]:
     os.environ.pop(k)
@@ -307,6 +308,92 @@ ok(HA["optionen"] == {f"select.{NODE}_clock_style_2": "Jarvis (Add-on)", f"selec
                       f"select.{NODE}_turn_screen_2": "Jarvis", f"select.{NODE}_assistent": "Jarvis"},
    "IDs aus dem Namen: Uhr, Hintergrund, Sprech-Ansicht, Assistent auf Jarvis, Nacht-Uhr bleibt")
 ENTS[:] = ENTS_ID
+
+# Sven (25.12.): „Echo vom Handy aus einrichten, weil mein PC aus ist“, „separaten Button“: der Server macht es übers Heimnetz.
+# Nachgebaute Brücke (Home Assistant, lan_http wie in bruecke.py: keine Weiterleitung, Köpfe, Body als base64).
+import asyncio
+import base64
+import http.client
+import time
+
+BRUECKE = {"rufe": [], "tot": 0}
+
+
+def _bruecke(q):
+    u = urllib.parse.urlsplit(q["url"])
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=10)
+    try:
+        c.request(q["methode"], u.path + ("?" + u.query if u.query else ""), base64.b64decode(q["body_b64"]) if q.get("body_b64") else None, q["headers"])
+        r = c.getresponse()
+        return {"status": r.status, "headers": dict(r.getheaders()), "body_b64": base64.b64encode(r.read()).decode()}
+    finally:
+        c.close()
+
+
+async def _pc_call(dev, action, args, timeout=25.0, target=""):
+    BRUECKE["rufe"].append((target, action))
+    if action != "lan_http":
+        return {"fehler": "unerwartet " + action}
+    if BRUECKE["tot"]:  # Setup-Seite noch nicht oben
+        BRUECKE["tot"] -= 1
+        return {"antworten": [{"status": 0, "fehler": "Connection refused"}]}
+    return {"antworten": [await asyncio.to_thread(_bruecke, q) for q in args["anfragen"]]}
+
+
+async def _ohne_pc(melden=True, **k):
+    h._spot_srv["job"] = None  # der Beobachter endet hier mit der Schleife des vorigen Laufs
+    r = await h.t5_ohne_pc("handy1", **k)
+    if "job" not in r:
+        return r, {}
+    j = h._spot_ohne["job"]
+    for _ in range(600):
+        if melden and SPOT["settings"].get("name"):
+            h._t5().geraet(SPOT["settings"]["name"]).gesehen = time.time()
+        if j["fertig"]:
+            break
+        await asyncio.sleep(0.05)
+    return r, j
+
+
+def frisch():
+    HA["optionen"].clear()
+    HA["dienste"].clear()
+    SPOT.update({"in": False}, waiting="", seen="", installed=False, settings={}, done=False, tokenfehler=0)
+    BRUECKE["rufe"].clear()
+
+
+_alt = (h.pc_call, h._t5_ohne_lauf, h.BACKEND_PASSWORD, h.PASSWORD)
+_lauf = h._t5_ohne_lauf
+h.pc_call = _pc_call
+h._t5_ohne_lauf = lambda job, log, a, e, w: _lauf(job, log, {**a, "_warte": 0.01}, e, w)
+h.BACKEND_PASSWORD, h.PASSWORD = "", "server-pw"
+try:
+    try:
+        asyncio.run(h.t5_ohne_pc("handy1", url="https://jarvis.example:8765"))
+        ok(False, "Ohne PC, ohne Brücke: Fehler erwartet")
+    except RuntimeError as e:
+        ok("Heimnetz" in str(e), "Ohne PC, ohne Brücke ins Heimnetz: klare Meldung")
+    h._devices["homeassistant-1"] = {"mode": "ha", "seen": time.time() + 600}
+    frisch()
+    BRUECKE["tot"] = 2
+    r, j = asyncio.run(_ohne_pc(url="https://jarvis.example:8765"))
+    print("   | " + j.get("log", "").replace("\n", "\n   | "))
+    ok(j.get("ok") is True and "verbunden" in j["meldung"] and "Noch offen" not in j["meldung"], f"Ohne PC: Echo eingerichtet ({j.get('meldung')})")
+    ok(SPOT["installed"] and SPOT["done"] and SPOT["tokenfehler"] == 0, "Ohne PC: Add-on über die Brücke installiert, Seite verlassen")
+    ok(SPOT["settings"].get("server") == "https://jarvis.example:8765" and SPOT["settings"].get("passwort") == "server-pw",
+       "Ohne PC: Server-Adresse und Passwort vom Server")
+    ok(BRUECKE["rufe"] and all(x == ("homeassistant-1", "lan_http") for x in BRUECKE["rufe"]), "Ohne PC: alles über Home Assistant, kein PC gefragt")
+    ok(len(HA["optionen"]) == 4, "Ohne PC: Uhr, Hintergrund, Sprech-Ansicht, Assistent auf Jarvis")
+    # Echo meldet sich nicht: nicht „fertig“ behaupten
+    frisch()
+    h._t5().GERAETE.clear()
+    r, j = asyncio.run(_ohne_pc(melden=False, url="https://jarvis.example:8765"))
+    ok(j.get("ok") is False and "noch nicht bei Jarvis gemeldet" in j["meldung"], "Ohne PC: ohne Meldung des Echos kein „fertig“")
+    r, j = asyncio.run(_ohne_pc(name="Küche"))
+    ok(r.get("auswahl") and r["auswahl"][0]["ip"] == "127.0.0.1", "Ohne PC: unbekannter Name -> Auswahl der Echos")
+finally:
+    h.pc_call, h._t5_ohne_lauf, h.BACKEND_PASSWORD, h.PASSWORD = _alt
+    h._devices.pop("homeassistant-1", None)
 
 # ohne HA in Jarvis: klare Meldung statt Absturz
 s = h._secrets_load()

@@ -26461,7 +26461,7 @@ const SPOT = (() => {
       ${j.fertig ? `<p class="${j.ok ? "ok" : "bad"}">${E(j.meldung || "")}</p>` : (j.art === "spot_flash" ? `<ol class="r1-steps">${steps.map(s => { const i = SCHRITTE.indexOf(s);
         return `<li class="${i < cur ? "done" : i === cur ? "now" : ""}">${E(s)}</li>`; }).join("")}</ol>` : "")}
       ${!j.fertig && j.abbrechbar !== false ? `<button class="small-btn" data-act="spot-cancel">Abbrechen</button>` : ""}
-      ${!j.fertig && j.abbrechbar === false ? `<p class="hint">Jetzt nicht abziehen: Der Spot wird gerade beschrieben.</p>` : ""}
+      ${!j.fertig && j.abbrechbar === false ? `<p class="hint">${j.art === "spot_t5_ohne" ? "Du kannst das Fenster schließen, Jarvis macht weiter und meldet sich." : "Jetzt nicht abziehen: Der Spot wird gerade beschrieben."}</p>` : ""}
       ${j.log ? `<details class="r1-log"${(window.__r1Log || { open: true }).open ? " open" : ""}><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
   }
   /* Sven (20.12.): „hängt oder ich sehe keinen Fortschritt mehr“ (Sicherung userdata ~6 min ohne Anzeige). Laufender Teil live. */
@@ -26514,6 +26514,10 @@ const SPOT = (() => {
       <p class="hint">TECHO5 ist ein kleines Linux statt Android (stabiler, weniger Speicher). Jarvis läuft dort als Add-on: Uhr mit Jarvis-Kreis als Startbild, Schnellmenü (Lautstärke, Ton aus, Zuhause-Schalter), Fenster Wetter und Heute (Termine, Aufgaben), Jarvis-Kreis beim Sprechen. Sprache geht über Home Assistant an Jarvis.</p>
       ${gs.length ? `<ul class="r1-ul">${gs.map(g => `<li><b>${E(g.name)}</b> ${g.verbunden ? '<span class="ok">verbunden</span>' : '<span class="bad">nicht verbunden</span>'}
         <small>Add-on ${E(g.version || "?")}${g.fehler && g.fehler.length ? " · " + E(g.fehler[g.fehler.length - 1]) : ""}</small></li>`).join("")}</ul>` : '<p class="hint">Noch kein Echo mit TECHO5 und Jarvis-Add-on verbunden.</p>'}</div>
+      <div class="r1-card"><h4>Ohne PC einrichten</h4>
+      <p class="hint">Für einen Echo, der schon TECHO5 hat und in Home Assistant angemeldet ist. Der PC kann aus bleiben, ein Kabel braucht es nicht: Jarvis installiert das Add-on und stellt Uhr, Hintergrund und Sprache übers Heimnetz ein. Das läuft über Home Assistant, sonst über dieses Handy, wenn es im gleichen WLAN ist.</p>
+      <div class="wn-row"><button class="small-btn go" data-act="spot-t5-ohne" ${running() ? "disabled" : ""}>Ohne PC einrichten</button></div>
+      ${S.t5wahl ? `<p class="hint">Welcher Echo?</p><div class="wn-row">${S.t5wahl.map(x => `<button class="small-btn" data-act="spot-t5-ohne" data-g="${E(x.geraet)}">${E(x.name)}${x.ip ? " · " + E(x.ip) : ""}</button>`).join("")}</div>` : ""}</div>
       <div class="r1-card r1-risk"><h4><svg class="i"><use href="#i-warn"/></svg> Was soll auf den Spot?</h4>
       <p class="hint">Du kannst jederzeit hin und her wechseln. Spot dabei am USB-Kabel lassen und nicht abstecken.</p>
       <p><b>1. TECHO5 + Jarvis-Add-on</b> (ohne Android): Jarvis sichert erst <b>alles</b> auf den PC und spielt dann TECHO5 auf. Android und die Jarvis-App sind danach weg. Dauer 30–50 Minuten.</p>
@@ -26527,7 +26531,7 @@ const SPOT = (() => {
       <div class="wn-row"><input type="text" id="spot-t5-ssid" placeholder="WLAN-Name" maxlength="32" autocomplete="off" value="${E(S.t5ssid || "")}">
         <input type="password" id="spot-t5-pw" placeholder="WLAN-Passwort" maxlength="63" autocomplete="new-password">
         <button class="small-btn go" data-act="spot-t5-wlan" ${running() ? "disabled" : ""}>WLAN über USB eintragen</button></div></div>
-      <div class="r1-card"><h4>Echo mit TECHO5 fertig einrichten</h4>
+      <div class="r1-card"><h4>Mit PC und USB-Kabel fertig einrichten</h4>
       <p class="hint">Macht Jarvis nach dem Umbau von selbst. Für einen Echo, der schon TECHO5 hat: Jarvis prüft das WLAN (trägt es sonst über USB ein), meldet den Echo in Home Assistant an, installiert und stellt das Jarvis-Add-on ein und stellt Uhr, Hintergrund und Sprache auf Jarvis.</p>
       <div class="wn-row"><button class="small-btn go" data-act="spot-t5-einrichten" ${running() ? "disabled" : ""}>Echo einrichten</button></div></div>
       <details class="r1-card"><summary>Von Hand (falls Jarvis es nicht kann)</summary><ol class="r1-ul">
@@ -26568,7 +26572,7 @@ const SPOT = (() => {
       btns: GK.btn("Ansicht", "spot-tab", { t: "ansicht" }) + GK.btn("Tasten", "spot-tab", { t: "tasten" }) + bef });
   }
   const t5Karte = g => GK.card({ n: E(g.name), weg: !g.verbunden, z: g.verbunden ? ["verbunden", "gut"] : ["nicht verbunden", "aus"], body: GK.mut(`TECHO5 (ohne Android) · Add-on ${E(g.version || "?")}`) + (g.fehler && g.fehler.length ? `<div class="gk-fe">${E(g.fehler[g.fehler.length - 1])}</div>` : ""),
-    btns: GK.btn("Einrichten oder WLAN", "spot-tab", { t: "techo5" }) + GK.btn("Zurück zu Android", "spot-tab", { t: "techo5" }) });
+    btns: GK.btn("Ohne PC einrichten", "spot-t5-ohne") + GK.btn("Einrichten oder WLAN", "spot-tab", { t: "techo5" }) + GK.btn("Zurück zu Android", "spot-tab", { t: "techo5" }) });
   function uebHtml() {
     const d = S.d || {}, j = d.job, g = d.geraet, dv = S.dev || [], t5 = (S.t5 || {}).geraete || [], an = dv.filter(x => x.online).length + t5.filter(x => x.verbunden).length, n = dv.length + t5.length;
     const st = (S.ber && S.ber.berichte) || [], schlecht = st.flatMap(b => b.befunde || []).filter(x => x.stufe === "bad" || x.stufe === "warn").length;
@@ -26986,6 +26990,15 @@ const SPOT = (() => {
       const r = await post({ aktion: "techo5", ja: true, ziel, name: S.t5name });
       if (r.fehler) return toast(r.fehler, "err");
       toast(r.meldung || "Läuft", "ok"); await load(false); tick(); return;
+    }
+    if (a === "spot-t5-ohne") {
+      b.disabled = true;
+      const r = await post({ aktion: "t5_ohne_pc", geraet: b.dataset.g || "" });
+      S.t5wahl = r.auswahl || null;
+      if (r.fehler || r.auswahl) render();
+      if (r.fehler) return toast(r.fehler, "err");
+      toast(r.meldung || "Läuft", r.auswahl ? "warn" : "ok"); if (r.auswahl) return;
+      await load(false); tick(); return;
     }
     if (a === "spot-t5-einrichten") {
       S.t5ssid = ($("#spot-t5-ssid")?.value || "").trim();
