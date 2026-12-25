@@ -1140,7 +1140,7 @@ Hinweise:
 - `android/`: eigene Android-App (WebView mit Zertifikat-Fingerabdruck), gebaut von `.github/workflows/android-app.yml`
 - `assets/`: Logo, Banner, App-Icon (`jarvis.ico`) und das Bild für AMP
 - `client/jarvis.ico`: Icon für die Desktop-Verknüpfung
-- `pi/`: Jarvis-Knoten (Raspberry Pi ohne Bildschirm): Image-Bau, Installation, `jarvis.txt`; `client/knoten.py`, `client/knoten_setup.py` laufen am Knoten
+- `pi/`: Jarvis-Knoten (Raspberry Pi ohne Bildschirm): Image-Bau, Installation, `jarvis.txt`; `client/knoten.py`, `client/knoten_setup.py`, `client/knoten_leicht.py` (alte Pis) laufen am Knoten; `server/hud/assets/jarvis_sd.py` beschreibt SD-Karten
 - `extras/jarvis-status.php`: Prüfseite für eine eigene PHP-App (Datenbank, HiDrive, AMP, Speicher), siehe „Apps und Systeme überwachen“
 - `docs/PHASENPLAN.md`: HUD-Funktionen in drei Phasen (Phase 1 umgesetzt)
 
@@ -2011,18 +2011,37 @@ Server entfernen, erlaubte Versionen, Einstellungen). Neue Server aus `[servers]
 
 Ein Raspberry Pi (oder ein anderer kleiner Linux-Rechner) ohne Bildschirm wird zur festen Brücke von Jarvis zu Hause: immer an,
 verbunden mit dem AMP-Server. Jarvis nutzt darüber USB, WLAN, Bluetooth, GPIO und das Heimnetz, auch wenn am PC kein HUD offen ist.
-Steuern geht per Sprache/Chat an jedem Jarvis-Gerät (PC, Handy, Uhr) oder im Fenster **Knoten** (Funktionen → Werkzeuge → Knoten).
+Steuern geht per Sprache/Chat an jedem Jarvis-Gerät (PC, Handy, Uhr) oder im Fenster **Raspberry Pi** (Geräte → Raspberry Pi).
 
-**Image** (Raspberry Pi 3, 4, 5, Zero 2 W, 64 Bit, Grundlage Raspberry Pi OS Lite):
-[jarvis-knoten-pi.img.xz herunterladen](https://github.com/Kirakodo/Jarvis_AMP/releases/download/raspberry-pi/jarvis-knoten-pi.img.xz)
+**Karte beschreiben (empfohlen, am Windows- oder Linux-PC mit Jarvis):**
+1. SD-Karte in den Kartenleser am PC stecken.
+2. **Geräte → Raspberry Pi** öffnen: Karte, Raspberry Pi und WLAN wählen, **Karte beschreiben**. Oder ohne Fenster sagen:
+   „Flash die SD-Karte für den Pi 4“. Jarvis nennt die Karte und fragt vor dem Löschen nach.
+3. Windows-Abfrage am PC mit **Ja** bestätigen. Jarvis meldet sich, wenn die Karte fertig ist.
+4. Karte in den Pi, Strom an. Nach 3 bis 5 Minuten (ältere Pis länger) steht er im Fenster.
 
-Einrichten:
-1. Image mit dem **Raspberry Pi Imager** auf die SD-Karte schreiben: Gerät wählen → Betriebssystem „Eigenes Image verwenden“ → Datei →
-   SD-Karte → Schreiben. Bei „Einstellungen anpassen?“ **Nein**.
-2. SD-Karte am PC öffnen (Laufwerk **bootfs**), `jarvis.txt` mit dem Editor öffnen und ausfüllen: `WLAN_NAME`, `WLAN_PASSWORT`,
-   `JARVIS_ADRESSE`, `JARVIS_PASSWORT`, `FINGERABDRUCK`. Die passenden Werte für Adresse und Fingerabdruck zeigt Jarvis im Fenster
-   **Knoten → Knoten hinzufügen** (Knopf „Kopieren“). Speichern.
-3. Karte in den Pi, Strom an. Nach 2–3 Minuten steht er im Fenster Knoten. Die Passwörter löscht der Pi danach aus `jarvis.txt`.
+WLAN und Jarvis-Zugang kommen immer gleich mit drauf. Beschrieben werden nur SD-Karten und Wechselmedien im Kartenleser, nie eine
+eingebaute Platte, die Systemplatte oder eine externe Festplatte. Steckt ein Netzwerkkabel, nimmt der Pi das Kabel, sonst das WLAN
+(eingebaut oder Stick), auch wenn sich das im Betrieb ändert.
+
+**Images** (mit jeder Jarvis-Version neu gebaut, Grundlage Raspberry Pi OS Lite):
+| Raspberry Pi | Image | Umfang |
+| --- | --- | --- |
+| 5, 500, 4, 400, 3 B, 3 B+ | [64 Bit](https://github.com/Kirakodo/Jarvis_AMP/releases/download/raspberry-pi/jarvis-knoten-pi.img.xz) | alles |
+| 3 A+, Zero 2 W | 64 Bit | leichte Version |
+| 1, 2, Zero, Zero W | [32 Bit](https://github.com/Kirakodo/Jarvis_AMP/releases/download/raspberry-pi/jarvis-knoten-pi-32bit.img.xz) | leichte Version |
+
+Leichte Version: diese Pis haben zu wenig Arbeitsspeicher oder einen zu alten Prozessor. Zustand, USB, WLAN, Bluetooth, GPIO und Befehle
+gehen. ESP/ThinkKira/R1/Echo flashen, Heimnetz-Suche und Mitrechnen im Cluster gehen nicht. Pi 1, 2 und Zero haben kein eingebautes
+WLAN: Kabel oder WLAN-Stick nehmen.
+
+**Karte schonen** (im Image immer an): Protokolle, Zwischendateien und Auslagerung liegen im Arbeitsspeicher, geschrieben wird gebündelt,
+Jarvis aktualisiert sich höchstens einmal am Tag. Im Zustand steht, wie viel auf die Karte geschrieben wurde. Einen älteren Pi stellst du
+mit **Karte schonen** im Zustand oder „Schone die Karte vom Pi“ um. Protokolle sind dadurch nach einem Neustart weg.
+
+**Von Hand** (anderer PC): Image mit dem **Raspberry Pi Imager** schreiben („Eigenes Image verwenden“, Einstellungen anpassen: **Nein**),
+dann auf dem Laufwerk **bootfs** die Datei `jarvis.txt` ausfüllen. Die Werte zeigt Jarvis unter **Raspberry Pi → Von Hand einrichten**.
+Die Passwörter löscht der Pi danach aus `jarvis.txt`.
 
 Ohne PC: `jarvis.txt` leer lassen. Findet der Pi kein Netz, öffnet er nach etwa 2 Minuten das WLAN **Jarvis-Setup**
 (Passwort `jarvis-setup`). Am Handy damit verbinden, `http://10.42.0.1` öffnen und alles eintragen. Mit LAN-Kabel geht die

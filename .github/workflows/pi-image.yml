@@ -68,14 +68,14 @@ jobs:
   image:
     name: Image bauen (${{ matrix.bit }} Bit)
     needs: test
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ matrix.auf }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { bit: 64, datei: jarvis-knoten-pi }
-          - { bit: 32, datei: jarvis-knoten-pi-32bit }
+          - { bit: 64, datei: jarvis-knoten-pi, auf: ubuntu-24.04-arm }
+          - { bit: 32, datei: jarvis-knoten-pi-32bit, auf: ubuntu-24.04 }  # hier meldet sich qemu für ARM selbst an
     steps:
       - uses: actions/checkout@v6
         with:
