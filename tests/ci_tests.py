@@ -168,6 +168,8 @@ TESTS: list[dict] = [
     dict(name="Gesamtprüfung (unbekannte Namen, doppelte Werkzeuge, Datenbank, Fensterköpfe, Dauerschleifen)", cmd=[["py", "tests/gesamtpruefung_test.py"]], s=80),
     dict(name="Fenster im echten Browser (jede Gruppe auf jedem Weg gleich, PC und Handy, Symbole beim Tippen)", on="linux",
          cmd=[["node", "tests/fenster_browser_test.js"]], s=120),
+    dict(name="Geräte-Seiten wie Cluster (Kacheln, Karten, Zurück, Auffrischen, PC und Handy)", on="linux",
+         cmd=[["node", "tests/geraete_seiten_test.js"]], s=110),
     dict(name="Gruppen im Menü selbst einstellen (Designer, Sprache, alle Geräte, Rückgängig)", cmd=[["py", "tests/gruppen_test.py"]], s=60),
     dict(name="Fenster-Design (Server-Fenster nie weiß, gleiche Kopfzeile in allen Gruppen-Fenstern)", cmd=[["py", "tests/fenster_design_test.py"]], s=69),
     dict(name="Versandkonto + Mail-Designer", cmd=[["py", "tests/maildesign_test.py"]], s=69),

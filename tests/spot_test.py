@@ -817,8 +817,8 @@ _ma_ = (ROOT / "android/app/src/main/java/de/devsven/jarvis/MainActivity.java").
 _ab_ = (ROOT / "android/app/src/main/java/de/devsven/jarvis/Absturz.java").read_text(encoding="utf-8")
 check("leise=1" in _ma_ and "onTrimMemory" in _ma_ and "jarvisWenigSpeicher" in _ma_ and "Absturz.geraetStart(this)" in _ma_
       and "static void geraetStart" in _ab_ and "api() { return 26; }" in _ma_, "App api 26: stilles Neuladen, Speicher-Warnung ans HUD, Geräte-Neustart gemerkt")
-check('["zustand", "Zustand"]' in html and 'S.tab === "zustand"' in html and "function zustandHtml(" in html and 'tab: "zustand"' in html,
-      "Fenster Echo Spot: Reiter Zustand zuerst, „Abstürze prüfen“ gut sichtbar")
+check('["zustand", "Übersicht"]' in html and 'S.tab === "zustand"' in html and "function zustandHtml(" in html and 'tab: "zustand"' in html,
+      "Fenster Echo Spot: Übersicht zuerst, „Abstürze prüfen“ gut sichtbar")
 check("Echo Spot" in rb_["meldung"] and "echo_bericht" in h.TOOLS and 'data-act="spot-bericht"' in html and "function berichtHtml(" in html,
       "Bericht per Sprache und im Fenster Echo Spot")
 r5 = h._spot_pc_do("spot_leisten", {"an": True})

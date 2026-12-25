@@ -20830,8 +20830,7 @@ const AMPX = (() => {
   #rs-dlg .rs-chip-row button small { opacity: .75; }
   #esp-dlg .esp-frame { width: 100%; height: min(72vh, 860px); border: 1px solid var(--line); border-radius: 12px; background: #0b1220; }
   /* ThinkKira-Programm: füllt das Fenster, sein eigenes Menü unten muss ohne Scrollen zu sehen sein */
-  #esp-dlg.tk-app #esp-list { flex-wrap: nowrap; overflow-x: auto; } #esp-dlg.tk-app #esp-list button { flex: none; }
-  #esp-dlg #esp-list .esp-raus { position: sticky; left: 0; z-index: 1; background: #0b1622; border-color: var(--accent); font-weight: 600; }
+  #esp-dlg .gk-q { width: min(100%, 320px); }
   #esp-dlg.tk-app .esp-tk-app { display: block; }
   #esp-dlg .esp-mdl { flex: 0 1 150px; }
   #esp-dlg .drawer-head h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -21297,9 +21296,86 @@ const MCNW = (() => {
 setTimeout(() => { if (vis("mcn")) MCNT.tile(); }, 2000);
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "mcn", n: "Minecraft-Netzwerk", i: "i-cube", g: "tools", m: "mcn" });
 try { renderSheet(); } catch {}
+/* ================= Geräte-Seiten im Aufbau der Cluster-Seite (Sven 25.12.: „alle Seiten in der Gruppe Geräte wie Cluster“) =================
+   Ein Baustein für ESP, Raspberry Pi, R1, Echo Spot, WLAN-Sensor, Netz-Radar und Signal-Scanner: oben die Summe als Kacheln mit Schalter
+   oder Hauptknopf, dann je Gerät eine Karte mit Zustand, Balken und Knöpfen, unten kurze Hinweise. Maße wie _CLU_HTML (hud_server.py).
+   Texte (Name, Zustand, Kacheln, Zeilen) kommen fertig maskiert von der Seite. */
+const GK = (() => {
+  const pct = v => Math.max(0, Math.min(100, Math.round(+v || 0)));
+  const sec = (t, body, right = "", id = "") => `<div class="gk-k"${id ? ` id="${id}"` : ""}><div class="gk-kopf"><h2>${t}</h2>${right}</div>${body}</div>`;
+  const tiles = l => `<div class="gk-su">${l.filter(Boolean).map(([n, v, s, c]) => `<div><span class="gk-mut">${n}</span><b class="${c || ""}">${v}</b><span class="gk-mut">${s || ""}</span></div>`).join("")}</div>`;
+  const bar = (n, v, t, teil) => `<div class="gk-b"><span>${n}</span><div><i${teil === undefined ? ' class="j"' : ""} style="width:${pct(v)}%"></i>${teil ? `<i class="j" style="width:${pct(teil)}%"></i>` : ""}</div><span>${t}</span></div>`;
+  const mut = t => t ? `<div class="gk-mut">${t}</div>` : "";
+  /* z = [Text, gut|akt|warn|aus]; vorn = Häkchen vor dem Namen; q = Suchtext */
+  const card = ({ n, z, weg, warn, vorn = "", body = "", btns = "", q = "" }) => `<div class="gk-g${weg ? " weg" : ""}${warn ? " warn" : ""}"${q ? ` data-q="${q}"` : ""}><div class="gk-kopf"><span class="gk-n">${vorn}<b>${n}</b></span>${z ? `<span class="gk-z ${z[1]}">● ${z[0]}</span>` : ""}</div>${body}${btns ? `<div class="gk-row">${btns}</div>` : ""}</div>`;
+  const grid = (l, leer) => `<div class="gk-gs">${l.join("") || `<div class="gk-g gk-mut">${leer || "Noch nichts da."}</div>`}</div>`;
+  const sw = (an, text, attr) => `<label class="gk-sw"><input type="checkbox" ${attr} ${an ? "checked" : ""}> ${text}</label>`;
+  const btn = (t, act, data = {}, cls = "", mehr = "") => `<button type="button" class="small-btn ${cls}" data-act="${act}"${Object.entries(data).map(([k, v]) => ` data-${k}="${escapeHtml(String(v ?? ""))}"`).join("")} ${mehr}>${t}</button>`;
+  /* Detailseite: links zurück zur Übersicht, daneben die Reiter */
+  const nav = (zur, tabs = "") => `<div class="gk-nav">${zur}${tabs}</div>`;
+  const info = (punkte, unten) => sec("GUT ZU WISSEN", `<ul class="gk-ul">${punkte.map(p => `<li>${p}</li>`).join("")}</ul>${unten ? mut(unten) : ""}`);
+  /* Neu zeichnen, ohne Eingaben, Häkchen, Aufgeklapptes oder die Scroll-Stelle zu verlieren. auto = von selbst (alle paar Sekunden):
+     dann gar nicht, solange jemand tippt oder auswählt oder sich nichts geändert hat. */
+  const key = e => e.id || e.dataset.vor || e.dataset.sel || "";
+  function setz(el, html, auto) {
+    if (!el) return false;
+    const f = document.activeElement;
+    if (auto && ((f && el.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName) && !/^(checkbox|radio)$/.test(f.type)) || (el.__gk === html && el.firstChild))) return false;
+    const alt = new Map(), auf = [...el.querySelectorAll("details")].map(d => d.open), roll = el.closest(".dlg-body"), y = roll ? roll.scrollTop : 0;
+    if (auto) el.querySelectorAll("input, select, textarea").forEach(e => { const k = key(e); if (!k || e.type === "file") return;
+      if (e.type === "checkbox") { if (e.checked !== e.defaultChecked && !e.dataset.act) alt.set(k, e.checked); } else if (e.tagName !== "SELECT" && e.value !== e.defaultValue) alt.set(k, e.value); });
+    el.innerHTML = html; el.__gk = html;
+    if (auto) {
+      el.querySelectorAll("input, textarea").forEach(e => { const k = key(e); if (alt.has(k)) { if (e.type === "checkbox") e.checked = alt.get(k); else e.value = alt.get(k); } });
+      const neu = el.querySelectorAll("details"); if (neu.length === auf.length) neu.forEach((d, i) => { d.open = auf[i]; });
+      if (roll) roll.scrollTop = y;
+    }
+    return true;
+  }
+  /* Knopf sperren, solange sein Auftrag läuft */
+  async function mit(b, lauf) { const k = b && b.tagName === "BUTTON" ? b : null; if (k) k.disabled = true; try { return await lauf(); } finally { if (k) k.disabled = false; } }
+  /* Signalstärke in %: dBm (−100 … −40) oder schon Prozent */
+  const sig = r => r == null || r === "" || isNaN(+r) ? 0 : +r < 0 ? pct((+r + 100) * 1.6) : pct(r);
+  { const st = document.createElement("style"); st.id = "tk-gk"; st.textContent = `
+  .gk-dlg .dlg-body { font-size: 15px; line-height: 1.45; }
+  .gk-dlg .gk-k { background: rgba(var(--acc-rgb), .03); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 0 0 12px; min-width: 0; }
+  .gk-dlg .gk-k > .gk-kopf { margin-bottom: 8px; flex-wrap: wrap; }
+  .gk-dlg .gk-k h2 { margin: 0; font: 600 10.5px/1.4 var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--accent); opacity: .9; }
+  .gk-dlg .gk-kopf { display: flex; justify-content: space-between; gap: 8px; align-items: center; min-width: 0; }
+  .gk-dlg .gk-n { display: flex; gap: 8px; align-items: center; min-width: 0; } .gk-dlg .gk-n b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gk-dlg .gk-n input { flex: none; }
+  .gk-dlg .gk-mut { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; } .gk-dlg .gk-msg { margin-top: 8px; } .gk-dlg .gk-msg:empty { display: none; }
+  .gk-dlg .gk-su { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+  .gk-dlg .gk-su > div { border: 1px solid rgba(255,255,255,.08); border-radius: 10px; padding: 8px; min-width: 0; }
+  .gk-dlg .gk-su b { display: block; font-size: 20px; line-height: 1.35; overflow-wrap: anywhere; } .gk-dlg .gk-su b.kl { font-size: 15px; line-height: 1.8; }
+  .gk-dlg .gk-gs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 10px; }
+  .gk-dlg .gk-g { border: 1px solid rgba(255,255,255,.1); border-radius: 10px; padding: 10px; min-width: 0; display: flex; flex-direction: column; } .gk-dlg .gk-g[hidden] { display: none; }
+  .gk-dlg .gk-g.weg > :not(.gk-row) { opacity: .6; } .gk-dlg .gk-g.warn { border-color: rgba(251,191,36,.55); }
+  .gk-dlg .gk-z { font-size: 12px; white-space: nowrap; flex: none; } .gk-dlg .gk-z.gut, .gk-dlg .gk-su b.gut { color: #4ade80; } .gk-dlg .gk-z.akt { color: var(--accent); }
+  .gk-dlg .gk-z.warn, .gk-dlg .gk-su b.warn { color: #fbbf24; } .gk-dlg .gk-z.aus, .gk-dlg .gk-su b.aus { color: var(--muted); }
+  .gk-dlg .gk-b { display: grid; grid-template-columns: 58px 1fr auto; gap: 8px; align-items: center; margin: 6px 0; font-size: 12px; }
+  .gk-dlg .gk-b > div { height: 7px; border-radius: 4px; background: rgba(255,255,255,.08); position: relative; overflow: hidden; }
+  .gk-dlg .gk-b i { position: absolute; inset: 0 auto 0 0; background: rgba(138,160,181,.55); transition: width .4s; } .gk-dlg .gk-b i.j { background: var(--accent); }
+  .gk-dlg .gk-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; } .gk-dlg .gk-g > .gk-row { margin-top: auto; padding-top: 8px; }
+  .gk-dlg .gk-row input:not([type=checkbox], [type=radio]) { flex: 1 1 140px; min-width: 0; }
+  .gk-dlg .gk-sw { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+  .gk-dlg .gk-ul { margin: 4px 0; padding-left: 18px; } .gk-dlg .gk-ul li { margin: 3px 0; }
+  .gk-dlg .gk-fe { font-size: 12px; color: #fca5a5; overflow-wrap: anywhere; }
+  .gk-dlg .dlg-body .small-btn { font-size: 14px; line-height: 1.3; padding: 7px 12px; border-radius: 8px; white-space: nowrap; max-width: 100%; }
+  .gk-dlg .dlg-body .small-btn:disabled { opacity: .5; }
+  .gk-dlg .gk-nav { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; } .gk-dlg .gk-nav:empty { display: none; }
+  .gk-dlg .gk-nav .small-btn.on { background: rgba(var(--acc-rgb), .16); border-color: var(--accent); color: var(--accent); }
+  .gk-dlg .gk-nav .gk-zur { color: var(--accent); }
+  /* Detailseiten: vorhandene Karten im selben Maß */
+  .gk-dlg .dlg-body :is(.am-card, .r1-card) { border-radius: 12px; padding: 12px 14px; margin: 0 0 12px; border-color: var(--line); background: rgba(var(--acc-rgb), .03); }
+  .gk-dlg .dlg-body .am-grid > div { border-color: rgba(255,255,255,.08); background: none; padding: 8px; } .gk-dlg .dlg-body .am-grid > div > b { font: 600 17px/1.35 var(--body, inherit); }
+  @media (max-width: 760px) { .gk-dlg .gk-su { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); } .gk-dlg .gk-k { padding: 12px; } }
+  `; document.head.append(st); }
+  return { sec, tiles, bar, mut, card, grid, sw, btn, nav, info, setz, mit, sig, pct };
+})();
 /* ================= Geräte: ESP (Tasmota, WLED, ESPHome, ESPEasy, Meshtastic) und ThinkKira ================= */
 const ESPDEV = (() => {
-  const S = { id: "", tab: "info", d: null, st: {}, cfg: {}, con: {}, ports: null, ble: null, job: null };
+  const S = { id: "@all", tab: "info", d: null, st: {}, cfg: {}, con: {}, ports: null, ble: null, job: null };
   const E = s => escapeHtml(String(s ?? ""));
   const get = async () => { try { return await (await fetch("/j/esp", { cache: "no-store" })).json(); } catch { return { geraete: [], fehler: "Server nicht erreichbar." }; } };
   const post = async b => { try { return await jantwort(await jpost("/j/esp", b)); } catch (e) { return { fehler: e.message }; } };
@@ -21325,19 +21401,18 @@ const ESPDEV = (() => {
   function ensure() {
     if ($("#esp-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "esp-bg"; bg.hidden = true; bg.dataset.act = "esp-close";
-    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "esp-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Geräte");
+    const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "esp-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Geräte");
     d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-plug"/></svg>Geräte<span class="esp-sub"> · ESP &amp; ThinkKira</span></h2><span class="am-sp" id="esp-head-st"></span>
         <button class="icon-btn" data-act="esp-scan" aria-label="Heimnetz durchsuchen" title="Heimnetz nach ESP-Geräten durchsuchen"><svg class="i"><use href="#i-search"/></svg></button>
         <button class="icon-btn" data-act="esp-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-act="esp-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
-      <div class="dlg-body"><div class="dv-dev rs-chip-row" id="esp-list"></div><div class="tabs" role="tablist" id="esp-tabs"></div><div id="esp-body"></div></div>`;
+      <div class="dlg-body"><div class="gk-nav" id="esp-list"></div><div id="esp-body"></div></div>`;
     document.body.append(bg, d);
   }
   async function load() {
     S.d = await get();
-    if (S.id !== "@new" && S.id !== "@all" && S.id !== "@tk" && !cur()) S.id = list().length ? "@all" : "@new";
-    $("#esp-list").innerHTML = S.id === "@tk" ? '<button class="esp-raus" data-act="esp-pick" data-id="@all"><i>✕</i>Programm schließen<small>zu Alle Geräte</small></button>' : `<button data-act="esp-pick" data-id="@tk"><i>⌁</i>ThinkKira-Programm<small>wie am PC und Handy</small></button>` + (list().length ? `<button class="${S.id === "@all" ? "on" : ""}" data-act="esp-pick" data-id="@all"><i>☰</i>Alle Geräte<small>${list().length} eingetragen${vor().length ? ` · ${vor().length} neu gefunden` : ""}</small></button>` : "") + list().map(x => `<button class="${x.id === S.id ? "on" : ""}" data-act="esp-pick" data-id="${E(x.id)}" title="${E(x.adresse || x.port || "")}">${dot(x)}${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.bruecke === "ha" ? " (HA)" : ""}${x.doppelt ? " · doppelt" : ""}${x.online === false ? " · nicht erreichbar" : ""}${x.update ? " · ⬆" : ""}</small></button>`).join("")
-      + `<button class="${S.id === "@new" ? "on" : ""}" data-act="esp-pick" data-id="@new"><i>＋</i>Gerät hinzufügen</button>`;
+    if (S.id !== "@new" && S.id !== "@all" && S.id !== "@tk" && !cur()) S.id = "@all";
+    leiste();
     const upd = list().filter(x => x.update).length, n = list().length;
     $("#esp-head-st").innerHTML = (n ? `<span class="dv-pill ${S.d.pc ? "ok" : "bad"}" title="Der PC ist die Brücke ins Heimnetz, zu USB und Bluetooth">${S.d.pc ? "PC verbunden" : "PC-HUD aus"}</span>${(S.d.ha_bruecke || []).length ? ` <span class="dv-pill ok" title="Home Assistant ist die Brücke ins Heimnetz, zu Bluetooth (auch über ESPHome-Proxys) und zu USB am Home-Assistant-Rechner">Home Assistant</span>` : ""}${(S.d.handy || []).length ? ` <span class="dv-pill ok" title="Die Jarvis-App am Handy sucht und steuert Geräte im Hotspot/WLAN des Handys">${(S.d.handy[0].netze || []).some(n => n.hotspot) ? "Handy-Hotspot" : "Handy"}</span>` : ""}` : "")
       + (upd ? ` <span class="dv-pill mid">${upd} Update${upd > 1 ? "s" : ""}</span>` : "");
@@ -21367,20 +21442,21 @@ const ESPDEV = (() => {
     if (id) S.id = id;
     if (/^(programm|thinkkira)$/i.test(tab || "")) { S.id = "@tk"; tab = ""; }
     if (tab) { const t = String(tab).toLowerCase(); S.tab = ALIAS[t] || (TOOLPAGES[t] ? "tk:" + t : t); }
-    if (S.id !== "@tk" || !$("#esp-tk-app")) $("#esp-body").innerHTML = '<span class="hint">Lade…</span>';
+    else if (!id && S.id !== "@tk") S.id = "@all";   // ohne Ziel immer zuerst die Übersicht
+    if (S.id !== "@tk" || !$("#esp-tk-app")) { $("#esp-list").innerHTML = ""; $("#esp-body").innerHTML = '<span class="hint">Lade…</span>'; }
     await load();
     if (S.tab.startsWith("tk:") && S.id === "@new") return renderTool($("#esp-body"), null, S.tab.slice(3));
     show(S.tab);
   }
-  function tabs() {
-    const x = cur(), t = tabsFor(x);
-    $("#esp-tabs").hidden = !x;
-    if (!x) return;
-    if (!t.some(([k]) => k === S.tab)) S.tab = "info";
-    $("#esp-tabs").innerHTML = t.map(([k, n]) => `<button data-act="esp-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+  /* Zeile oben: in der Übersicht leer, sonst zurück zur Übersicht und die Reiter des Geräts */
+  function leiste() {
+    const x = cur(), t = tabsFor(x), box = $("#esp-list");
+    if (x && !t.some(([k]) => k === S.tab)) S.tab = "info";
+    box.innerHTML = S.id === "@all" ? "" : S.id === "@tk" ? '<button type="button" class="small-btn gk-zur esp-raus" data-act="esp-pick" data-id="@all">‹ Alle Geräte<small> · Programm schließen</small></button>'
+      : '<button type="button" class="small-btn gk-zur" data-act="esp-pick" data-id="@all">‹ Alle Geräte</button>' + t.map(([k, n]) => `<button type="button" data-act="esp-tab" data-tab="${k}" class="small-btn ${k === S.tab ? "on" : ""}">${n}</button>`).join("");
   }
   function show(t) {
-    if (t) S.tab = t; tabs();
+    if (t) S.tab = t; leiste();
     const B = $("#esp-body"), x = cur();
     $("#esp-dlg").classList.toggle("tk-app", S.id === "@tk");
     if (S.id === "@tk") { // läuft weiter, solange es zu sehen ist: Neuladen der Liste baut es nicht neu auf
@@ -21427,35 +21503,61 @@ const ESPDEV = (() => {
     for (const x of l) { if ($("#esp-dlg").hidden) return; const j = await post({ aktion: "status", id: x.id }); if (j.status) S.st[x.id] = j.status; }
     if ($("#esp-dlg").hidden) return;
     await load();
-    if (S.id === "@all" && !(S.sel && S.sel.size) && !($("#esp-all-q") || {}).value && !$("#esp-vor")) show();
+    if (S.id === "@all") renderAll($("#esp-body"), true);
   }
 
-  /* ---------- Alle Geräte: Liste mit Status, Öffnen, Entfernen (einzeln oder mehrere) ---------- */
-  function renderAll(B) {
+  /* ---------- Übersicht: Summe, je Gerät eine Karte mit Zustand, Balken und Knöpfen (Aufbau wie Cluster) ---------- */
+  const akkuVon = x => { const s = S.st[x.id] || x.status || {}, i = x.info || {}; return s.akku ?? i.akku; };
+  const rssiVon = x => { const s = S.st[x.id] || x.status || {}, i = x.info || {}; return s.rssi ?? i.rssi; };
+  function geraetKarte(x) {
+    const sel = S.sel || new Set(), st = S.st[x.id] || x.status || {}, ak = akkuVon(x), rs = rssiVon(x), g = { g: x.id };
+    const z = x.fremd_text ? ["kein ESP", "warn"] : x.online === false ? ["nicht erreichbar", "aus"] : x.update ? ["Update da", "akt"] : x.seen ? ["erreichbar", "gut"] : ["noch nie gesehen", "aus"];
+    const schalt = ["tasmota", "wled", "espeasy"].includes(x.typ), seiten = ((S.d.modelle || {})[x.modell] || {}).seiten || [];
+    return GK.card({ n: E(x.name), z, weg: x.online === false, warn: !!(x.doppelt || x.fremd_text), q: E((x.name + " " + x.typ_name + " " + (x.adresse || x.port || "")).toLowerCase()),
+      vorn: `<input type="checkbox" data-sel="${E(x.id)}" ${sel.has(x.id) ? "checked" : ""} aria-label="${E(x.name)} auswählen" title="Auswählen (mehrere entfernen)">`,
+      body: GK.mut(`${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.bruecke === "ha" ? " (Home Assistant)" : ""} ${E(x.adresse || x.port || x.ble || "")}`)
+        + (ak != null ? GK.bar("Akku", ak, E(ak) + " %") : "") + (rs != null ? GK.bar("Funk", GK.sig(rs), E(rs) + (+rs < 0 ? " dBm" : " %")) : "")
+        + GK.mut(x.version ? `Firmware ${E(x.version)}${x.update ? ` · neu: <b class="mid">${E(x.neueste)}</b>` : x.neueste ? " · aktuell" : ""}` : "")
+        + GK.mut(x.seen ? "Zuletzt gesehen " + E(ago(x.seen)) : "") + (x.doppelt ? `<div class="gk-fe">Doppelt: gleiches Gerät wie ${E(x.doppelt)}</div>` : "")
+        + (x.fremd_text ? `<div class="gk-fe">${E(x.fremd_text)}</div>` : "") + (st.fehler && !st.online ? `<div class="gk-fe">${E(st.fehler)}</div>` : ""),
+      btns: GK.btn("Öffnen", "esp-pick", { id: x.id }) + (x.update ? GK.btn("⬆ Update", "esp-update", g, "go") : "")
+        + (schalt && x.online !== false ? GK.btn("An", "esp-cmd", { ...g, c: "an" }) + GK.btn("Aus", "esp-cmd", { ...g, c: "aus" }) : "")
+        + GK.btn("⟳ Prüfen", "esp-status", g) + (x.online === false ? "" : GK.btn("⏻ Neu starten", "esp-restart", g))
+        + (seiten.includes("konfigurator") && x.online !== false ? GK.btn("⚙ Konfigurator", "esp-pick", { id: x.id, tab: "tk:konfigurator" }) : "")
+        + GK.btn("Entfernen", "esp-all-del1", { id: x.id }) });
+  }
+  function renderAll(B, auto) {
     const l = list(), sel = S.sel = S.sel || new Set();
     for (const id of [...sel]) if (!l.some(x => x.id === id)) sel.delete(id);
-    const off = l.filter(x => x.online === false).length;
-    const mu = muell();
-    B.innerHTML = `${pcHint()}${vorCard()}${mu.length ? `<div class="am-card"><h4>Aufräumen</h4><div class="hint mid">${mu.length === 1 ? "Ein Eintrag ist" : mu.length + " Einträge sind"} doppelt oder kein ESP/ThinkKira: ${E(mu.map(x => x.name).join(", "))}</div>
-      <div class="am-btns" style="margin-top:8px"><button class="small-btn warn" data-act="esp-all-clean">✕ Alle ${mu.length} entfernen</button></div></div>` : ""}<div class="am-card"><h4>Alle Geräte (${l.length})</h4>
-      <div class="am-btns"><button class="small-btn go" data-act="esp-scan">⌕ Neu suchen</button><button class="small-btn" data-act="esp-all-status">⟳ Alle prüfen</button>
-        <button class="small-btn" data-act="esp-pick" data-id="@new">＋ Hinzufügen</button>
-        <button class="small-btn warn" data-act="esp-all-del" ${sel.size ? "" : "disabled"}>✕ Ausgewählte entfernen${sel.size ? ` (${sel.size})` : ""}</button>
-        ${off ? `<button class="small-btn warn" data-act="esp-all-deloff">✕ Nicht erreichbare entfernen (${off})</button>` : ""}</div>
-      <input type="search" id="esp-all-q" placeholder="Filtern (Name, Typ, Adresse) …" style="width:100%;margin-top:8px"></div>
-      <div class="am-card"><div class="am-list" id="esp-all-list">${l.map(x => `<div class="am-it" data-q="${E((x.name + " " + x.typ_name + " " + (x.adresse || x.port || "")).toLowerCase())}">
-          <label style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;cursor:pointer"><input type="checkbox" data-sel="${E(x.id)}" ${sel.has(x.id) ? "checked" : ""}>
-            <span class="nm" style="min-width:0"><b>${dot(x)} ${E(x.name)}</b><small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")} ${E(x.adresse || x.port || x.ble || "")}${x.version ? " · " + E(x.version) : ""}${x.update ? ` · <b class="mid">Update ${E(x.neueste)}</b>` : ""} · ${x.seen ? "gesehen " + ago(x.seen) : "noch nie gesehen"}${x.doppelt ? ` · <span class="mid">doppelt: gleiches Gerät wie ${E(x.doppelt)}</span>` : ""}</small>
-            ${x.status && x.status.fehler && !x.online ? `<small class="bad">${E(x.status.fehler)}</small>` : ""}</span></label>
-          <span class="am-btns" style="flex:0 0 auto"><button class="small-btn" data-act="esp-pick" data-id="${E(x.id)}">Öffnen</button><button class="small-btn warn" data-act="esp-all-del1" data-id="${E(x.id)}" aria-label="Entfernen">✕</button></span></div>`).join("") || '<span class="hint">Noch keine Geräte. „Neu suchen“ oder „Hinzufügen“.</span>'}</div>
-        <div class="hint" style="margin-top:6px"><i class="ok">●</i> erreichbar · <i class="bad">●</i> gerade nicht erreichbar (aus, schläft oder startet nach einem Update neu) · ○ noch nie gesehen</div>
-        <div class="hint" style="margin-top:6px">Entfernen löscht das Gerät nur aus Jarvis, am Gerät selbst ändert sich nichts. Es kommt nicht von selbst wieder. Per Sprache: „Zeig meine Geräte“, „Entferne Meshtastic 10.139.141.1“.</div></div>`;
-    B.querySelectorAll("input[data-sel]").forEach(cb => cb.onchange = () => act("esp-all-sel", cb));
-    nachpruefen();
-    $("#esp-all-q").oninput = e => { const q = e.target.value.toLowerCase(); B.querySelectorAll("#esp-all-list .am-it").forEach(r => r.hidden = q && !r.dataset.q.includes(q)); };
+    const off = l.filter(x => x.online === false).length, da = l.filter(x => x.online !== false && x.seen).length, upd = l.filter(x => x.update).length, mu = muell(), d = S.d || {};
+    const br = [d.pc && "PC", (d.ha_bruecke || []).length && "Home Assistant", (d.handy || []).length && "Handy"].filter(Boolean);
+    const html = GK.sec("ESP &amp; THINKKIRA", GK.tiles([["Geräte", l.length, `${l.filter(tk).length} ThinkKira`], ["Erreichbar", da, off ? `${off} gerade nicht` : l.length ? "alle da" : "", da ? "gut" : ""],
+        ["Updates", upd, upd ? "warten" : "alles aktuell", upd ? "warn" : ""], ["Neu gefunden", vor().length, vor().length ? "unten auswählen" : "nichts Neues"], ["Brücke", E(br[0] || "keine"), E(br.slice(1).join(", ")) || (br.length ? "verbunden" : "nicht verbunden"), (br[0] || "").length > 8 ? "kl" : br.length ? "" : "warn"]])
+        + `<div class="gk-row">${GK.btn("⌕ Neu suchen", "esp-scan", {}, "go")}${GK.btn("⟳ Alle prüfen", "esp-all-status")}${GK.btn("＋ Gerät hinzufügen", "esp-pick", { id: "@new" })}${GK.btn("⌁ ThinkKira-Programm", "esp-pick", { id: "@tk" })}</div>`)
+      + (d.fehler ? `<div class="gk-k"><div class="gk-fe">${E(d.fehler)}</div></div>` : pcHint()) + vorCard() + jobCard()
+      + (mu.length ? GK.sec("AUFRÄUMEN", `<div class="gk-mut">${mu.length === 1 ? "Ein Eintrag ist" : mu.length + " Einträge sind"} doppelt oder kein ESP/ThinkKira: ${E(mu.map(x => x.name).join(", "))}</div><div class="gk-row">${GK.btn(`Alle ${mu.length} entfernen`, "esp-all-clean", {}, "warn")}</div>`) : "")
+      + GK.sec("GERÄTE", `<div id="esp-all-list">${GK.grid(l.map(geraetKarte), "Noch keine Geräte. „Neu suchen“ findet Tasmota, WLED, ESPHome, ESPEasy, Meshtastic und ThinkKira von selbst.")}</div>`
+        + (l.length ? `<div class="gk-row">${GK.btn(`Ausgewählte entfernen${sel.size ? ` (${sel.size})` : ""}`, "esp-all-del", {}, "warn", sel.size ? "" : "disabled")}${off ? GK.btn(`Nicht erreichbare entfernen (${off})`, "esp-all-deloff", {}, "warn") : ""}</div>` : ""),
+        l.length > 4 ? '<input type="search" id="esp-all-q" class="gk-q" placeholder="Filtern (Name, Typ, Adresse) …" aria-label="Filtern">' : "")
+      + GK.info(["<b>Updates:</b> Das Gerät startet danach neu und ist kurz nicht erreichbar.", "<b>Entfernen</b> löscht nur den Eintrag in Jarvis, am Gerät ändert sich nichts. Es kommt nicht von selbst wieder."],
+        "Per Sprache: „Zeig meine Geräte“, „Suche meine ESP-Geräte“, „Update …“, „Entferne …“.");
+    if (GK.setz(B, html, auto)) filtern();
+    if (!auto) nachpruefen();
   }
+  function filtern() {
+    const i = $("#esp-all-q"), q = i ? i.value.toLowerCase() : "";
+    document.querySelectorAll("#esp-all-list .gk-g[data-q]").forEach(r => { r.hidden = !!q && !r.dataset.q.includes(q); });
+  }
+  document.addEventListener("input", e => { if (e.target && e.target.id === "esp-all-q") filtern(); });
+  document.addEventListener("change", e => { const cb = e.target; if (cb && cb.dataset && cb.dataset.sel && cb.closest("#esp-all-list")) act("esp-all-sel", cb); });
+  /* Wie bei Cluster: die Übersicht hält sich selbst frisch */
+  setInterval(async () => {
+    const d = $("#esp-dlg"); if (!d || d.hidden || document.hidden || S.id !== "@all" || S.frisch) return;
+    S.frisch = true;
+    try { await load(); if (S.id === "@all" && !d.hidden) renderAll($("#esp-body"), true); } finally { S.frisch = false; }
+  }, 5000);
 
-  /* ---------- Übersicht ---------- */
+  /* ---------- Ein Gerät ---------- */
   function renderInfo(B, x) {
     const st = S.st[x.id] || x.status || null, i = x.info || {};
     const wo = x.verbindung === "usb" ? `USB ${x.port || "?"}` : x.verbindung === "ble" ? `Bluetooth ${x.ble || ""}` : x.adresse;
@@ -21470,7 +21572,7 @@ const ESPDEV = (() => {
         ${i.leds ? `<div>LEDs<b>${E(i.leds)}</b></div>` : ""}${i.power ? `<div>Schalter<b>${E(i.power)}</b></div>` : ""}
         <div>Zuletzt gesehen<b>${x.seen ? ago(x.seen) : "–"}</b></div></div>
       ${x.notiz ? `<div class="hint" style="margin-top:6px">${E(x.notiz)}</div>` : ""}
-      ${x.fremd_text ? `<div class="hint mid" style="margin-top:6px">${E(x.fremd_text)} Den Eintrag kannst du entfernen (Alle Geräte → ✕), am Gerät ändert sich nichts.</div>` : ""}
+      ${x.fremd_text ? `<div class="hint mid" style="margin-top:6px">${E(x.fremd_text)} Den Eintrag kannst du entfernen (Alle Geräte → Entfernen), am Gerät ändert sich nichts.</div>` : ""}
       ${st && st.fehler && !st.online ? fixBtns(st.fehler) : ""}
       ${st && st.antworten && st.antworten.length ? `<pre class="am-out">${E(st.antworten.join("\n"))}</pre>` : ""}</div>
       <div class="am-card"><h4>Aktionen</h4><div class="am-btns"><button class="small-btn go" data-act="esp-status">⟳ Status prüfen</button>
@@ -21656,11 +21758,11 @@ const ESPDEV = (() => {
 
   /* ---------- Aktionen ---------- */
   async function act(a, b) {
-    const x = cur();
+    const x = (b && b.dataset && b.dataset.g && list().find(y => y.id === b.dataset.g)) || cur();   // data-g: Knopf in einer Karte der Übersicht
     if (a === "esp-close") return open(false);
     if (a === "esp-reload") { S.st = {}; await load(); return show(); }
     if (a === "esp-tab") return show(b.dataset.tab);
-    if (a === "esp-pick") { S.id = b.dataset.id; await load(); return show(S.id === "@new" ? "info" : S.tab === "edit" ? "info" : S.tab); }
+    if (a === "esp-pick") { S.id = b.dataset.id; S.tab = b.dataset.tab || "info"; await load(); $("#esp-dlg .dlg-body").scrollTop = 0; return show(); }
     if (a === "esp-scan") {
       toast("Suche im Heimnetz … (ca. 30 s)", "info");
       const j = await post({ aktion: "suchen" }); if (!res(j)) return;
@@ -21687,7 +21789,7 @@ const ESPDEV = (() => {
       if (!g.adresse && !g.port && !g.ble) { toast("Adresse, USB-Anschluss oder Bluetooth fehlt"); return; }
       const j = await post({ aktion: "speichern", geraet: g }); if (res(j)) { S.id = j.id; await load(); show("info"); } return;
     }
-    if (a === "esp-all-sel") { const s2 = S.sel = S.sel || new Set(); if (b.checked) s2.add(b.dataset.sel); else s2.delete(b.dataset.sel); const btn = $("#esp-dlg [data-act='esp-all-del']"); if (btn) { btn.disabled = !s2.size; btn.textContent = `✕ Ausgewählte entfernen${s2.size ? ` (${s2.size})` : ""}`; } return; }
+    if (a === "esp-all-sel") { const s2 = S.sel = S.sel || new Set(); if (b.checked) s2.add(b.dataset.sel); else s2.delete(b.dataset.sel); const btn = $("#esp-dlg [data-act='esp-all-del']"); if (btn) { btn.disabled = !s2.size; btn.textContent = `Ausgewählte entfernen${s2.size ? ` (${s2.size})` : ""}`; } return; }
     if (a === "esp-vor-add") {
       const ids = [...document.querySelectorAll("#esp-vor input[data-vor]:checked")].map(i => i.dataset.vor);
       if (!ids.length) { toast("Bitte erst Geräte ankreuzen"); return; }
@@ -21716,13 +21818,15 @@ const ESPDEV = (() => {
       return;
     }
     if (!x) return;
-    if (a === "esp-e-del") { if (!(await jConfirm(`${x.name} aus Jarvis entfernen? Am Gerät selbst ändert sich nichts.`, { title: "Gerät entfernen?", ok: "Entfernen", danger: true }))) return; if (res(await post({ aktion: "loeschen", id: x.id }))) { S.id = ""; await load(); show("info"); } return; }
+    if (a === "esp-e-del") { if (!(await jConfirm(`${x.name} aus Jarvis entfernen? Am Gerät selbst ändert sich nichts.`, { title: "Gerät entfernen?", ok: "Entfernen", danger: true }))) return; if (res(await post({ aktion: "loeschen", id: x.id }))) { S.id = "@all"; await load(); show("info"); } return; }
     if (a === "esp-status") {
       const j = await post({ aktion: "status", id: x.id });
       if (j.status) S.st[x.id] = j.status; else S.st[x.id] = { online: false, fehler: j.fehler };
-      await load(); if (S.tab === "info" && cur() && cur().id === x.id) renderInfo($("#esp-body"), cur()); return;
+      await load(); if (S.id === "@all") { toast(`${x.name}: ${(j.status || {}).online ? "erreichbar" : j.fehler || (j.status || {}).fehler || "nicht erreichbar"}`, (j.status || {}).online ? "ok" : "err"); return show(); }
+      if (S.tab === "info" && cur() && cur().id === x.id) renderInfo($("#esp-body"), cur()); return;
     }
     if (a === "esp-restart") { if (!(await jConfirm(`${x.name} neu starten?`, { title: "Neustart", ok: "Neu starten" }))) return; res(await post({ aktion: "neustart", id: x.id })); return; }
+    if (a === "esp-cmd" && S.id === "@all") { res(await post({ aktion: "befehl", id: x.id, befehl: b.dataset.c }), `${x.name}: ${b.dataset.c}`); return; }
     if (a === "esp-cmd") return sendCmd(x, b.dataset.c);
     if (a === "esp-fx") { const v = $("#esp-fx").value.trim(); if (v) sendCmd(x, /^\d+$/.test(v) ? "effekt " + v : v); return; }
     if (a === "esp-send") { const inp = $("#esp-cin"), c = inp.value.trim(); if (!c) return; inp.value = ""; return sendCmd(x, c); }
@@ -21775,7 +21879,7 @@ const ESPDEV = (() => {
     }
   }
   document.addEventListener("click", e => {
-    const b = e.target.closest("[data-act^='esp-']"); if (b && b.closest("#esp-dlg, #esp-bg")) { e.preventDefault(); act(b.dataset.act, b); return; }
+    const b = e.target.closest("[data-act^='esp-']"); if (b && b.closest("#esp-dlg, #esp-bg")) { e.preventDefault(); if (b.closest(".gk-g")) GK.mit(b, () => act(b.dataset.act, b)); else act(b.dataset.act, b); return; }
     const t = e.target.closest("[data-act^='espt-']"); if (t) { e.preventDefault(); if (t.dataset.act === "espt-open") open(true, t.dataset.id || "", "info"); else if (t.dataset.act === "espt-refresh") tile(); return; }
     if (e.target.closest('[data-act="espdev-open-win"], [data-mact="espdev"]')) { e.preventDefault(); open(true); }
   });
@@ -21794,7 +21898,7 @@ const ESPDEV = (() => {
     box.innerHTML = l.slice(0, tcOpt("esp", "max", 12)).map(x => `<div class="site-row" data-act="espt-open" data-id="${E(x.id)}" style="cursor:pointer"><span class="dot ${x.online === false ? "bad" : x.seen ? "ok" : ""}"></span>
       <span>${E(x.name)}<small>${E(x.typ_name)} · ${E(VIA[x.verbindung] || "")}${x.version ? " · " + E(x.version) : ""}${x.update ? ` · <b class="mid">Update ${E(x.neueste)}</b>` : ""}</small></span><small>${x.seen ? ago(x.seen) : ""}</small></div>`).join("");
   }
-  const raus = () => { if (S.id !== "@tk") return false; S.id = "@all"; load().then(() => show("info")); return true; };
+  const raus = () => { if (S.id === "@all") return false; S.id = "@all"; load().then(() => show("info")); return true; };
   return { open, tile, raus, voice(c) { open(true, (c && c.id) || undefined, c && c.tab); } };
 })();
 { const _espPrevRefresh = refreshPanels; refreshPanels = function () { _espPrevRefresh(); if (vis("esp")) ESPDEV.tile(); }; }
@@ -21810,17 +21914,17 @@ const RVW = (() => {
   const get = async (voll) => { try { return await (await fetch("/j/ruview" + (voll ? "?voll=1" : ""), { cache: "no-store" })).json(); } catch { return { conf: false, fehler: "Server nicht erreichbar." }; } };
   const post = async b => { try { return await jantwort(await jpost("/j/ruview", b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung || j.msg; if (m) toast(m, /…$/.test(m) ? "info" : "ok"); return true; };
-  const TABS = [["live", "Live"], ["setup", "Einrichten"], ["knoten", "Boards"], ["hilfe", "Hilfe"]];
+  const TABS = [["live", "Übersicht"], ["setup", "Einrichten"], ["knoten", "Boards"], ["hilfe", "Hilfe"]];
   const ALIAS = { einrichten: "setup", einrichtung: "setup", server: "setup", live: "live", hilfe: "hilfe", knoten: "knoten", boards: "knoten", board: "knoten" };
   const cmd = st => `curl -fsSL ${(st && st.setup_url) || "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/ruview/ruview-setup.sh"} | bash`;
   function ensure() {
     if ($("#rv-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "rv-bg"; bg.hidden = true; bg.dataset.act = "rv-close";
-    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "rv-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "WLAN-Sensor");
+    const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "rv-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "WLAN-Sensor");
     d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-net"/></svg>WLAN-Sensor<span class="esp-sub"> · RuView</span></h2><span class="am-sp" id="rv-head-st"></span>
         <button class="icon-btn" data-act="rv-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-act="rv-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
-      <div class="dlg-body"><div class="tabs" role="tablist" id="rv-tabs"></div><div id="rv-body"></div></div>`;
+      <div class="dlg-body"><div class="gk-nav" id="rv-tabs"></div><div id="rv-body"></div></div>`;
     document.body.append(bg, d);
   }
   async function open(on, tab) {
@@ -21828,15 +21932,14 @@ const RVW = (() => {
     clearInterval(S.tm);
     if (!on) return;
     openDrawer(false);
-    if (tab) S.tab = ALIAS[String(tab).toLowerCase()] || S.tab;
-    $("#rv-body").innerHTML = '<span class="hint">Lade…</span>';
+    S.tab = (tab && ALIAS[String(tab).toLowerCase()]) || "live";
+    $("#rv-tabs").innerHTML = ""; $("#rv-body").innerHTML = '<span class="hint">Lade…</span>';
     S.d = await get(true);
-    if (!S.d.conf && S.tab === "live" && !tab) S.tab = "setup";
     show();
     S.tm = setInterval(async () => {
       if ($("#rv-dlg").hidden || document.hidden || S.busy) return;
       if (S.tab === "live" || (S.tab === "setup" && S.d && ((S.d.server && S.d.server.zustand === "working") || (S.d.setup && !S.d.setup.fertig)))
-        || (S.tab === "knoten" && S.d && S.d.job && !S.d.job.fertig)) { S.d = await get(); show(); }
+        || (S.tab === "knoten" && S.d && S.d.job && !S.d.job.fertig)) { const t = S.tab, d = await get(); if (t !== S.tab || S.busy || (d.fehler && S.d)) return; S.d = d; show("", true); }
     }, 2500);
   }
   function head() {
@@ -21845,56 +21948,59 @@ const RVW = (() => {
       : d.ok === false ? '<span class="dv-pill bad">nicht erreichbar</span>'
       : `<span class="dv-pill ${r.demo ? "bad" : "ok"}" title="${E(r.quelle)}">${r.demo ? "Demo-Daten" : "echte Messung"}</span>${d.art === "server" ? ` <span class="dv-pill ok">Server${sv.modus ? " · " + E(sv.modus) : ""}</span>` : ' <span class="dv-pill ok">eigener RuView</span>'}`;
   }
-  function show(t) {
+  function show(t, auto) {
     if (t) S.tab = t;
     head();
-    $("#rv-tabs").innerHTML = TABS.map(([k, n]) => `<button data-act="rv-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+    if (!auto) $("#rv-tabs").innerHTML = S.tab === "live" ? "" : GK.btn("‹ Übersicht", "rv-tab", { tab: "live" }, "gk-zur") + TABS.slice(1).map(([k, n]) => GK.btn(n, "rv-tab", { tab: k }, k === S.tab ? "on" : "")).join("");
     const B = $("#rv-body");
     if (S.tab === "setup") return renderSetup(B);
     if (S.tab === "hilfe") return renderHelp(B);
     if (S.tab === "knoten") return renderBoards(B);
-    return renderLive(B);
+    return renderLive(B, auto);
   }
 
-  /* ---------- Live ---------- */
-  function renderLive(B) {
-    const d = S.d || {};
-    if (!d.conf) { B.innerHTML = `<div class="am-card"><h4>Noch nicht eingerichtet</h4><div class="hint">RuView macht aus WLAN einen Raumsensor (ohne Kamera). Zum Start einmal einrichten: auf dem Jarvis-Server oder mit eigenem RuView-Server.</div>
-      <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="rv-tab" data-tab="setup">Einrichten</button><button class="small-btn" data-act="rv-tab" data-tab="hilfe">Was brauche ich?</button></div></div>`; return; }
-    if (d.ok === false) { B.innerHTML = `<div class="am-card"><h4>Nicht erreichbar</h4><div class="bad">${E(d.msg)}</div><div class="am-btns" style="margin-top:8px"><button class="small-btn" data-act="rv-reload">Nochmal</button><button class="small-btn" data-act="rv-tab" data-tab="setup">Einrichten</button></div></div>`; return; }
-    const r = d.raum || {};
-    if (!r.frisch) { B.innerHTML = `<div class="am-card"><h4>Keine frischen Messwerte</h4><div class="hint">${E({ stale: "Die Knoten senden gerade nichts (aus, kein WLAN oder Adresse falsch).", "no data yet": "Noch keine Messwerte angekommen." }[r.status_text] || r.status_text || "")}</div></div>${nodes(r)}`; return; }
-    const an = r.anwesend, n = r.personen || 0;
+  /* ---------- Übersicht: Summe mit Schalter, Raum, Geräte (Aufbau wie Cluster) ---------- */
+  function renderLive(B, auto) {
+    const d = S.d || {}, r = d.raum || {}, sv = d.server || {}, an = r.anwesend, n = r.personen || 0, da = d.conf && d.ok !== false && r.frisch;
+    const eigen = d.art === "eigen", laeuft = !!sv.laeuft, arbeit = sv.zustand === "working";
+    const zu = !d.conf ? ["aus", "nicht eingerichtet", "aus"] : d.ok === false ? ["weg", "nicht erreichbar", "warn"] : !r.frisch ? ["wartet", "keine Messwerte", "warn"] : r.demo ? ["Demo", "simulierte Werte", "warn"] : ["misst", "echte Messung", "gut"];
+    const strich = v => v == null || v === "" ? "–" : E(v);
+    const summe = GK.tiles([["Sensor", zu[0], zu[1], zu[2]], ["Anwesend", da ? (an ? "ja" : "nein") : "–", da ? (r.sicherheit != null ? `Sicherheit ${E(r.sicherheit)} %` : "") : d.zuletzt ? "zuletzt " + E(d.zuletzt) : "", da && an ? "gut" : ""],
+      ["Personen", da ? E(n) : "–", da ? E(r.bewegung_text || "") : ""], ["Bewegung", da ? strich(r.bewegung_kraft) : "–", da ? "Stärke 0 bis 100" : ""],
+      ["Atmung", da && r.atmung != null ? E(r.atmung) : "–", da && r.atmung != null ? "pro Minute" : "noch nicht frei"], ["Puls", da && r.puls != null ? E(r.puls) : "–", da && r.puls != null ? "Schätzung" : "noch nicht frei"],
+      ["Sturz", da ? (r.sturz ? "erkannt!" : "nein") : "–", r.sturz ? "bitte nachsehen" : "", r.sturz ? "warn" : ""]]);
+    const schalter = sv.eingerichtet && !eigen ? GK.sw(laeuft, arbeit ? "wird umgestellt …" : "Sensor an", `data-act="rv-an" ${arbeit ? "disabled" : ""}`) : d.conf ? "" : GK.btn("Einrichten", "rv-tab", { tab: "setup" }, "go");
+    const grund = !d.conf ? "RuView macht aus WLAN einen Raumsensor, ohne Kamera. Einmal einrichten: auf dem Jarvis-Server oder mit eigenem RuView-Server."
+      : d.ok === false ? `<span class="gk-fe">${E(d.msg)}</span>` : !r.frisch ? E({ stale: "Die Knoten senden gerade nichts (aus, kein WLAN oder Adresse falsch).", "no data yet": "Noch keine Messwerte angekommen." }[r.status_text] || r.status_text || "")
+      : r.demo ? "Demo-Modus: Das sind simulierte Werte. Für echte Werte unter „Board hinzufügen“ einen ESP32-S3 zum Sensor machen." : "";
     const big = r.sturz ? ["bad", "Möglicher Sturz!"] : an ? ["ok", n > 1 ? `${n} Personen` : "1 Person"] : ["hint", "Niemand da"];
-    const vit = r.atmung != null || r.puls != null
-      ? `<div>Atmung<b>${r.atmung != null ? E(r.atmung) + " /min" : "–"}</b></div><div>Puls<b>${r.puls != null ? E(r.puls) : "–"}</b><small class="hint">Schätzung</small></div>`
-      : `<div style="grid-column:span 2">Atmung &amp; Puls<b class="hint" style="font-size:12px">noch nicht freigegeben</b><small class="hint">${E(r.vital_grund ? "RuView braucht eine Kalibrierung mit genau einer Person (echte Knoten)." : "")}</small></div>`;
-    B.innerHTML = `${r.demo ? '<div class="am-card"><div class="hint mid">Demo-Modus: Das sind simulierte Werte. Echte Messung braucht ESP32-S3-Knoten (siehe Hilfe).</div></div>' : ""}
-      <div class="am-card rv-live"><canvas id="rv-room" width="320" height="200" aria-label="Raum von oben"></canvas>
-        <div class="rv-big"><b class="${big[0]}">${big[1]}</b><span>${E(r.bewegung_text || "")}</span>${d.zuletzt && !an ? `<small class="hint">zuletzt jemand da: ${E(d.zuletzt)}</small>` : ""}</div></div>
-      <div class="am-card"><h4>Messwerte</h4><div class="am-grid">
-        <div>Anwesend<b class="${an ? "ok" : ""}">${an ? "ja" : "nein"}</b><small class="hint">${r.sicherheit != null ? `Sicherheit ${E(r.sicherheit)} %` : ""}</small></div>
-        <div>Personen<b>${E(n)}</b></div><div>Bewegung<b>${E(r.bewegung_kraft ?? "–")}</b><div class="am-bar"><i style="width:${Math.min(100, +r.bewegung_kraft || 0)}%"></i></div></div>
-        <div>WLAN-Signal<b>${r.rssi != null ? E(r.rssi) + " dBm" : "–"}</b></div>${vit}
-        <div>Sturz<b class="${r.sturz ? "bad" : ""}">${r.sturz ? "erkannt!" : "nein"}</b></div>
-        <div>Messung<b style="font-size:12px">${E(r.quelle || "?")}</b><small class="hint">${r.alter_ms != null ? `vor ${E(r.alter_ms)} ms` : ""}</small></div></div></div>
-      ${strip(d.hist || [])}${nodes(r)}
-      <div class="am-card"><h4>Aktionen</h4><div class="am-btns"><button class="small-btn" data-act="rv-test">⟳ Verbindung testen</button>
-        <button class="small-btn" data-act="rv-rec" data-a="aufnahme_start">● Aufnahme starten</button><button class="small-btn" data-act="rv-rec" data-a="aufnahme_stop">■ Aufnahme stoppen</button></div>
-        <div class="hint" style="margin-top:6px">Per Sprache: „Ist jemand zuhause?“, „Wie viele Leute sind im Raum?“, „Wann war zuletzt jemand da?“, „Puls laut WLAN-Sensor“.</div></div>`;
-    draw(r);
-  }
-  function nodes(r) {
-    const k = r.knoten || [];
-    return `<div class="am-card"><h4>Knoten (ESP32)</h4>${k.length ? `<div class="am-grid">${k.map(x => `<div>Knoten ${E(x.id)}<b class="${x.alt ? "bad" : "ok"}">${x.rssi != null ? E(Math.round(x.rssi)) + " dBm" : "?"}</b><small class="hint">${x.hz ? E(x.hz) + " Hz" : ""}${x.alt ? " · keine Daten" : ""}</small></div>`).join("")}</div>`
-      : '<div class="hint">Keine echten Knoten verbunden.</div>'}</div>`;
+    const raum = !da ? "" : GK.sec("RAUM", `<div class="rv-live"><canvas id="rv-room" width="320" height="200" aria-label="Raum von oben"></canvas>
+        <div class="rv-big"><b class="${big[0]}">${big[1]}</b><span>${E(r.bewegung_text || "")}</span>${d.zuletzt && !an ? `<small class="hint">zuletzt jemand da: ${E(d.zuletzt)}</small>` : ""}</div></div>${strip(d.hist || [])}`);
+    /* Geräte: RuView-Server, Boards aus Jarvis und was gerade im Raum sendet (gleiche Nummer = dasselbe Board) */
+    const rk = da || d.ok ? r.knoten || [] : [], boards = d.knoten || [], frei = rk.filter(k => !boards.some(b => String(b.nr) === String(k.id)));
+    const werte = k => k ? (k.rssi != null ? GK.bar("Funk", GK.sig(k.rssi), E(Math.round(k.rssi)) + " dBm") : "") + GK.mut(k.hz ? E(k.hz) + " Messungen pro Sekunde" : "") : "";
+    const karten = [
+      sv.eingerichtet && !eigen ? GK.card({ n: "RuView auf dem Jarvis-Server", weg: !laeuft, z: arbeit ? ["wird umgestellt", "akt"] : laeuft ? ["läuft", "gut"] : ["aus", "aus"],
+        body: GK.mut([sv.version && "Version " + E(sv.version), laeuft && ({ demo: "Demo-Modus", esp32: "echte Knoten" }[sv.modus] || E(sv.modus))].filter(Boolean).join(" · ")) + (sv.zustand === "error" ? `<div class="gk-fe">${E(sv.meldung)}</div>` : ""),
+        btns: (laeuft && sv.modus !== "demo" ? GK.btn("Demo-Modus", "rv-srv", { a: "start", m: "demo" }) : "") + (laeuft && sv.modus !== "esp32" ? GK.btn("Echte Knoten", sv.erlaubt ? "rv-srv" : "rv-tab", sv.erlaubt ? { a: "start", m: "esp32" } : { tab: "setup" }) : "") + GK.btn("⬆ Aktualisieren", "rv-srv", { a: "update" }) + GK.btn("⚙ Einstellen", "rv-tab", { tab: "setup" }) })
+        : eigen ? GK.card({ n: "Eigener RuView-Server", weg: d.ok === false, z: d.ok === false ? ["nicht erreichbar", "warn"] : ["verbunden", "gut"], body: GK.mut(E(d.url)), btns: GK.btn("⟳ Testen", "rv-test") + GK.btn("⚙ Einstellen", "rv-conn") }) : "",
+      ...boards.map(b => { const k = rk.find(x => String(x.id) === String(b.nr)); return GK.card({ n: E(b.name || "Knoten " + b.nr), weg: !k || k.alt, z: !b.fertig ? ["nicht fertig", "warn"] : k && !k.alt ? ["sendet", "gut"] : ["sendet nichts", "aus"],
+        body: GK.mut(`Nr. ${E(b.nr)} · ${E(b.chip || "ESP32")}${b.ssid ? " · WLAN " + E(b.ssid) : ""}`) + werte(k) + (b.meldung && !b.fertig ? `<div class="gk-fe">${E(b.meldung)}</div>` : ""), btns: GK.btn("Neu aufspielen", "rv-tab", { tab: "knoten" }) + GK.btn("Entfernen", "rv-kdel", { mac: b.mac }) }); }),
+      ...frei.map(k => GK.card({ n: "Knoten " + E(k.id), weg: k.alt, z: k.alt ? ["keine Daten", "aus"] : ["sendet", "gut"], body: werte(k) })),
+    ].filter(Boolean);
+    const html = GK.sec("WLAN-SENSOR", summe + `<div class="gk-mut gk-msg">${grund}</div>`, schalter) + raum
+      + GK.sec("GERÄTE", GK.grid(karten, "Noch kein Sensor dabei. Mit „Board hinzufügen“ wird ein ESP32-S3 am USB-Kabel dazu.") + `<div class="gk-row">${GK.btn("＋ Board hinzufügen", "rv-tab", { tab: "knoten" }, "go")}${d.conf ? GK.btn("⟳ Verbindung testen", "rv-test") : ""}
+          ${da ? GK.btn("● Aufnahme starten", "rv-rec", { a: "aufnahme_start" }) + GK.btn("■ Aufnahme stoppen", "rv-rec", { a: "aufnahme_stop" }) : ""}${GK.btn("⚙ Einrichten", "rv-tab", { tab: "setup" })}${GK.btn("Hilfe", "rv-tab", { tab: "hilfe" })}</div>`)
+      + GK.info(["<b>Zuverlässig:</b> ob jemand da ist und sich bewegt, auch im Dunkeln und durch Wände.", "<b>Ungefähr:</b> Personenzahl, Sturz, Atmung und Puls. Kein Medizingerät."],
+        "Per Sprache: „Ist jemand zuhause?“, „Wie viele Leute sind im Raum?“, „Wann war zuletzt jemand da?“, „Puls laut WLAN-Sensor“.");
+    if (GK.setz(B, html, auto) && da) draw(r);
   }
   function strip(h) {
     if (!h.length) return "";
     const now = Date.now() / 60000 | 0, from = now - 180, cells = [];
     const m = new Map(h.map(x => [x[0], x]));
     for (let i = from; i <= now; i += 3) { const x = m.get(i) || m.get(i + 1) || m.get(i + 2); cells.push(`<i class="${!x ? "" : x[1] ? "on" : "off"}" title="${new Date(i * 60000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}${x ? (x[1] ? ` · ${x[2] || 1} Person(en)` : " · niemand") : " · keine Messung"}"></i>`); }
-    return `<div class="am-card"><h4>Anwesenheit, letzte 3 Stunden</h4><div class="rv-strip">${cells.join("")}</div><div class="rv-ax"><span>vor 3 h</span><span>jetzt</span></div></div>`;
+    return `<div class="gk-mut" style="margin:10px 0 4px">Anwesenheit, letzte 3 Stunden</div><div class="rv-strip">${cells.join("")}</div><div class="rv-ax"><span>vor 3 h</span><span>jetzt</span></div>`;
   }
   const BONES = [[5, 6], [5, 7], [7, 9], [6, 8], [8, 10], [5, 11], [6, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [0, 5], [0, 6]];
   function draw(r) {
@@ -22006,16 +22112,23 @@ const RVW = (() => {
 
   async function act(a, b) {
     if (a === "rv-close") return open(false);
-    if (a === "rv-tab") { S.tab = b.dataset.tab; if (S.tab === "setup" || S.tab === "live") S.d = await get(true); return show(); }
+    if (a === "rv-tab") { S.tab = b.dataset.tab; if (S.tab === "setup" || S.tab === "live") S.d = await get(true); $("#rv-dlg .dlg-body").scrollTop = 0; return show(); }
     if (a === "rv-reload") { S.d = await get(true); return show(); }
     if (a === "rv-copy") { const t = (b.parentElement.querySelector("code") || {}).textContent || ""; try { await navigator.clipboard.writeText(t); toast("Kopiert"); } catch { toast("Bitte markieren und kopieren"); } return; }
     if (a === "rv-conn") { open(false); CONN.open(true, "RuView"); return; }
     if (a === "rv-test") { S.busy = true; const j = await post({ aktion: "test" }); S.busy = false; toast(j.msg || j.fehler || "?", j.ok ? "ok" : "err"); S.d = await get(true); return show(); }
     if (a === "rv-myip") { const j = await post({ aktion: "meine_ip" }); S.ip = j.ip || ""; if ($("#rv-allow")) $("#rv-allow").value = S.ip; if (!S.ip) toast("Keine öffentliche IP erkannt (bist du gerade zu Hause im WLAN?)", "err"); return; }
+    if (a === "rv-an") {
+      const an = b.checked, sv = (S.d || {}).server || {}, m = sv.modus || "demo";
+      if (an && m === "esp32" && !sv.erlaubt) return show("setup");
+      if (!an && !(await jConfirm("WLAN-Sensor ausschalten? Jarvis merkt dann nicht mehr, ob jemand da ist.", { title: "WLAN-Sensor", ok: "Ausschalten" }))) return show();
+      if (res(await post(an ? { aktion: "start", modus: m, ...(m === "esp32" ? { erlaubt: sv.erlaubt } : {}) } : { aktion: "stop" }))) { S.d = await get(true); if (S.d.server) S.d.server.zustand = "working"; }
+      return show();
+    }
     if (a === "rv-srv") {
       const body = { aktion: b.dataset.a };
       if (b.dataset.m) body.modus = b.dataset.m;
-      if (b.dataset.m === "esp32") { body.erlaubt = ($("#rv-allow").value || "").trim(); if (!body.erlaubt) { toast("Bitte die öffentliche IP deines Heimnetzes eintragen (Knopf „Meine IP“, wenn du zu Hause bist)."); return; } }
+      if (b.dataset.m === "esp32") { body.erlaubt = ($("#rv-allow") ? $("#rv-allow").value : ((S.d || {}).server || {}).erlaubt || "").trim(); if (!body.erlaubt) { toast("Bitte die öffentliche IP deines Heimnetzes eintragen (Knopf „Meine IP“, wenn du zu Hause bist)."); return; } }
       if (b.dataset.a === "stop" && !(await jConfirm("RuView auf dem Server stoppen?", { title: "WLAN-Sensor", ok: "Stoppen" }))) return;
       if (res(await post(body))) { S.d = await get(true); if (S.d.server) S.d.server.zustand = "working"; show(); }
       return;
@@ -22066,7 +22179,7 @@ const RVW = (() => {
     box.innerHTML = `<div class="site-row"><span class="dot ${r.sturz ? "bad" : r.anwesend ? "ok" : ""}"></span><span>${r.sturz ? "Möglicher Sturz!" : r.anwesend ? (n > 1 ? `${n} Personen im Raum` : "1 Person im Raum") : "Niemand da"}<small>${E(r.bewegung_text || "")}${r.demo ? " · Demo-Daten" : ""}</small></span>
       <small>${r.puls != null ? `♥ ${E(r.puls)}` : ""}${r.atmung != null ? ` · ${E(r.atmung)}/min` : ""}</small></div>${!r.anwesend && j.zuletzt ? `<div class="hint" style="font-size:11.5px;margin-top:4px">zuletzt jemand da: ${E(j.zuletzt)}</div>` : ""}`;
   }
-  return { open, tile, voice(c) { open(true, c && c.tab); } };
+  return { open, tile, raus() { if (S.tab === "live") return false; show("live"); return true; }, voice(c) { open(true, c && c.tab); } };
 })();
 { const _rvPrevRefresh = refreshPanels; refreshPanels = function () { _rvPrevRefresh(); if (vis("ruview")) RVW.tile(); }; }
 setTimeout(() => { if (vis("ruview")) RVW.tile(); }, 1900);
@@ -25593,7 +25706,7 @@ try { renderSheet(); } catch {}
 <script>
 /* ================= Jarvis-Knoten: Raspberry Pi & Co. ohne Bildschirm verwalten (Zustand, USB, WLAN, Bluetooth, GPIO, Befehl) ================= */
 const KNOT = (() => {
-  const S = { d: null, sel: "", tab: "info", out: {}, busy: false, edit: "", setup: null, pi: null, ziele: null, sucht: false, neu: null };
+  const S = { d: null, sel: "", tab: "info", out: {}, werte: {}, werteT: {}, busy: false, edit: "", setup: null, pi: null, ziele: null, sucht: false, neu: null };
   const F = { karte: "", modell: "", name: "", wlan: "", ssid: "", pw: "" };   // Auswahl zum Beschreiben
   const E = s => escapeHtml(String(s ?? ""));
   const ago = t => { if (!t) return "nie"; const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
@@ -25603,7 +25716,7 @@ const KNOT = (() => {
   function ensure() {
     if ($("#knot-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "knot-bg"; bg.hidden = true; bg.dataset.act = "knot-close";
-    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "knot-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Raspberry Pi");
+    const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "knot-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Raspberry Pi");
     d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-plug"/></svg>Raspberry Pi</h2><span class="am-sp"></span>
         <button class="icon-btn" data-act="knot-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-act="knot-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
@@ -25612,9 +25725,9 @@ const KNOT = (() => {
   }
   async function load() {
     try { S.d = await (await fetch("/j/knoten", { cache: "no-store" })).json(); } catch { S.d = { knoten: [], fehler: "Server nicht erreichbar." }; }
-    if (!S.sel || !(S.d.knoten || []).some(k => k.id === S.sel)) { const on = (S.d.knoten || []).find(k => k.online); S.sel = on ? on.id : ""; }
+    if (!(S.d.knoten || []).some(k => k.id === S.sel)) S.sel = "";
     render();
-    if (S.sel && !S.out[S.sel + ":" + S.tab]) run(S.tab);
+    if (!S.sel) werteHolen(true); else if (!S.out[S.sel + ":" + S.tab] && !["gpio", "befehl"].includes(S.tab)) run(S.tab);
   }
 
   /* ---------- SD-Karte beschreiben ---------- */
@@ -25663,7 +25776,7 @@ const KNOT = (() => {
       <div class="wn-row"><button class="small-btn go" data-act="knot-pistart" ${sel && m && !S.sucht ? "" : "disabled"}>Karte beschreiben</button></div>
       <p class="hint">WLAN und Jarvis-Zugang kommen gleich mit drauf. Steckt ein Kabel, nimmt der Pi das Kabel, sonst das WLAN, auch im Betrieb. Oder sag: „Flash die SD-Karte für den Pi 4“.</p></div>`;
   }
-  const piHtml = () => `<section class="pi-box" id="pi-box"><h3>SD-Karte beschreiben</h3>${S.pi ? (S.pi.job && !S.neu ? piJob(S.pi.job) : piForm()) : '<p class="hint">Server nicht erreichbar.</p>'}</section>`;
+  const piHtml = () => `<section class="gk-k pi-box" id="pi-box"><div class="gk-kopf"><h2>SD-KARTE BESCHREIBEN</h2></div>${S.pi ? (S.pi.job && !S.neu ? piJob(S.pi.job) : piForm()) : '<p class="hint">Server nicht erreichbar.</p>'}</section>`;
   function piRender() { const b = $("#pi-box"); if (b) b.outerHTML = piHtml(); }
   async function piStart() {
     merken();
@@ -25723,27 +25836,52 @@ const KNOT = (() => {
     return "";
   }
   const nameOf = id => ((S.d && S.d.knoten) || []).find(k => k.id === id)?.name || id;
-  function card(k) {
-    const sel = k.id === S.sel;
-    return `<div class="fn-card kn-card ${k.online ? "" : "off"} ${sel ? "sel" : ""}"><div class="fn-ic"><svg class="i"><use href="#i-plug"/></svg></div>
-      <div class="fn-tx"><b>${E(k.name)}</b><small>${k.online ? '<span class="ok">online</span>' : "offline · zuletzt " + ago(k.seen)}${k.ip ? " · " + E(k.ip) : ""}</small></div>
-      <div class="fn-btns">${k.online && !sel ? `<button class="small-btn go" data-act="knot-sel" data-id="${E(k.id)}">Öffnen</button>` : ""}
-        <button class="small-btn" data-act="knot-more" data-id="${E(k.id)}" title="Umbenennen, vergessen">⋯</button></div>
-      ${S.edit === k.id ? `<div class="fn-edit wn-row"><input type="text" id="kn-name" value="${E(k.name)}" maxlength="40"><button class="small-btn" data-act="knot-m" data-a="name">Umbenennen</button>
-        <button class="small-btn" data-act="knot-m" data-a="vergessen">Vergessen</button></div>` : ""}
-      ${sel && k.online ? `<div class="kn-tabs">${TABS.map(([t, n]) => `<button class="small-btn ${t === S.tab ? "on" : ""}" data-act="knot-tab" data-t="${t}">${n}</button>`).join("")}</div>
-        <div class="kn-out" id="kn-out">${panel()}</div>` : ""}</div>`;
+  /* ---------- Übersicht: Summe, je Pi eine Karte mit Balken und Knöpfen, dann SD-Karte (Aufbau wie Cluster) ---------- */
+  const infoVon = id => { const r = S.werte[id]; return r && r.daten ? r.daten : null; };
+  const paar = a => Array.isArray(a) && +a[1] ? 100 * a[0] / a[1] : 0;
+  const gb = mb => (mb / 1024).toFixed(1).replace(".", ",");
+  function karte(k) {
+    const x = infoVon(k.id), r = S.werte[k.id], sd = (x && x.karte) || {}, i = { id: k.id };
+    const heiss = x && +x.temperatur_c >= 75, z = !k.online ? ["offline", "aus"] : heiss ? ["sehr warm", "warn"] : r && r.fehler ? ["antwortet nicht", "warn"] : ["online", "gut"];
+    return GK.card({ n: E(k.name), z, weg: !k.online,
+      body: GK.mut([x && E(x.modell), k.ip && E(k.ip)].filter(Boolean).join(" · ")) + (!k.online ? GK.mut("Zuletzt da: " + E(ago(k.seen)))
+          : x ? GK.bar("CPU", x.cpu_prozent, `${Math.round(+x.cpu_prozent || 0)} %`) + (x.ram_mb ? GK.bar("RAM", paar(x.ram_mb), `${gb(x.ram_mb[0])} / ${gb(x.ram_mb[1])} GB`) : "") + (x.speicher_gb ? GK.bar("Speicher", paar(x.speicher_gb), `${E(x.speicher_gb[0])} / ${E(x.speicher_gb[1])} GB`) : "")
+            + GK.mut([x.temperatur_c != null && `${E(x.temperatur_c)} °C`, x.laufzeit_h != null && `läuft seit ${E(x.laufzeit_h)} Std.`, x.wlan && x.wlan.ssid ? `WLAN ${E(x.wlan.ssid)} ${E(x.wlan.signal)} %` : "Netzwerkkabel"].filter(Boolean).join(" · ")) + GK.mut([x.strom && "Strom: " + E(x.strom), x.jarvis && "Jarvis-Stand " + E(x.jarvis)].filter(Boolean).join(" · "))
+            + (sd.geraet && !sd.geschont ? `<div class="gk-fe">SD-Karte wird noch nicht geschont.</div>` : "")
+          : r && r.fehler ? `<div class="gk-fe">${E(r.fehler)}</div>` : GK.mut("Werte werden geholt …"))
+        + (S.edit === k.id ? `<div class="gk-row"><input type="text" id="kn-name" value="${E(k.name)}" maxlength="40" aria-label="Name">${GK.btn("Speichern", "knot-m", { a: "name" }, "go")}</div>` : ""),
+      btns: (k.online ? GK.btn("Öffnen", "knot-sel", i) + (sd.geraet && !sd.geschont ? GK.btn("Karte schonen", "knot-schonen", i, "go") : "") + GK.btn("⏻ Neu starten", "knot-power", { ...i, u: "neustart" }) + GK.btn("Herunterfahren", "knot-power", { ...i, u: "herunterfahren" }) : "")
+        + GK.btn(S.edit === k.id ? "Fertig" : "Umbenennen", "knot-more", i) + (k.online ? "" : GK.btn("Aus der Liste nehmen", "knot-m", { a: "vergessen", id: k.id })) });
   }
-  function render() {
+  function summe(l) {
+    const on = l.filter(k => k.online), w = on.map(k => infoVon(k.id)).filter(Boolean), su = f => w.reduce((s, x) => s + (+f(x) || 0), 0);
+    const ram = [su(x => (x.ram_mb || [])[0]), su(x => (x.ram_mb || [])[1])], sp = [su(x => (x.speicher_gb || [])[0]), su(x => (x.speicher_gb || [])[1])], t = w.map(x => +x.temperatur_c).filter(x => x > 0), mt = t.length ? Math.max(...t) : 0;
+    return GK.tiles([["Raspberry Pis", l.length, `${on.length} online`, on.length ? "gut" : ""], ["CPU", w.length ? Math.round(su(x => x.cpu_prozent) / w.length) + " %" : "–", w.length > 1 ? "im Schnitt" : ""],
+      ["RAM", ram[1] ? Math.round(paar(ram)) + " %" : "–", ram[1] ? `${gb(ram[0])} von ${gb(ram[1])} GB` : ""], ["Speicher", sp[1] ? Math.round(paar(sp)) + " %" : "–", sp[1] ? `${Math.round(sp[0])} von ${Math.round(sp[1])} GB` : ""],
+      ["Temperatur", mt ? Math.round(mt) + " °C" : "–", mt ? (mt >= 75 ? "zu warm" : mt >= 65 ? "warm" : "in Ordnung") + (t.length > 1 ? ", wärmster" : "") : "", mt >= 75 ? "warn" : ""],
+      ["SD-Karte", piLaeuft() ? Math.round(+S.pi.job.prozent || 0) + " %" : piKarten().length || "–", piLaeuft() ? "wird beschrieben" : S.sucht ? "suche …" : piKarten().length ? "steckt am PC" : "keine gefunden"]]);
+  }
+  /* Werte aller Pis, die gerade an sind, höchstens alle 12 Sekunden je Gerät */
+  async function werteHolen(neu) {
+    const l = ((S.d && S.d.knoten) || []).filter(k => k.online && (neu || Date.now() - (S.werteT[k.id] || 0) > 12000));
+    await Promise.all(l.map(async k => { S.werteT[k.id] = Date.now(); const r = await post({ aktion: "info", id: k.id }); if (r.daten || !infoVon(k.id)) S.werte[k.id] = r; if (r.daten) S.out[k.id + ":info"] = r; if (!S.sel) render(true); }));
+  }
+  function render(auto) {
     const B = $("#knot-body"); if (!B) return;
     const l = (S.d && S.d.knoten) || [];
     merken();
-    let h = piHtml() + (l.length ? '<h3 class="pi-h">Deine Raspberry Pis</h3>' : "");
-    h += S.d && S.d.fehler ? `<p class="hint">${E(S.d.fehler)}</p>` : "";
-    h += l.length ? `<div class="fn-list">${l.map(card).join("")}</div>` : `<div class="dv-empty"><b>Noch kein Knoten</b>Ein Raspberry Pi ohne Bildschirm wird zur festen Brücke von Jarvis: USB, WLAN, Bluetooth, GPIO und Heimnetz – immer an.</div>`;
+    const offen = l.find(k => k.id === S.sel);
+    if (offen) {
+      GK.setz(B, GK.nav(`<button type="button" class="small-btn gk-zur" data-act="knot-alle">‹ Alle Raspberry Pis</button>`, TABS.map(([t, n]) => `<button type="button" class="small-btn ${t === S.tab ? "on" : ""}" data-act="knot-tab" data-t="${t}">${n}</button>`).join(""))
+        + GK.sec(E(offen.name), offen.online ? `<div class="kn-out" id="kn-out">${panel()}</div>` : '<p class="hint">Gerade offline.</p>', `<span class="gk-z ${offen.online ? "gut" : "aus"}">● ${offen.online ? "online" : "offline"}</span>`), auto);
+      return;
+    }
+    let h = GK.sec("RASPBERRY PI", summe(l) + (S.d && S.d.fehler ? `<div class="gk-fe gk-msg">${E(S.d.fehler)}</div>` : ""), GK.btn("＋ Neuer Raspberry Pi", "knot-neu", {}, "go"))
+      + GK.sec("GERÄTE", GK.grid(l.map(karte), "Noch kein Raspberry Pi dabei. Ein Pi ohne Bildschirm wird zur festen Brücke von Jarvis: USB, WLAN, Bluetooth, GPIO und Heimnetz, immer an. Unten die SD-Karte beschreiben, dann erscheint er hier von selbst."))
+      + piHtml();
     const fp = S.setup && S.setup.fingerprint && !(S.setup.echte_namen || []).includes(location.hostname.toLowerCase()) ? S.setup.fingerprint : "";
     const vals = `JARVIS_ADRESSE=${location.origin}\nJARVIS_PASSWORT=(dein Jarvis-Passwort)${fp ? "\nFINGERABDRUCK=" + fp : ""}`;
-    h += `<details class="fn-add"><summary>Von Hand einrichten oder anderes Gerät</summary>
+    h += `<details class="gk-k fn-add"><summary>Von Hand einrichten oder anderes Gerät</summary>
       <div class="fn-how"><b>1. Image laden</b><a href="${E((S.d && S.d.image) || "")}" target="_blank" rel="noopener">jarvis-knoten-pi.img.xz herunterladen</a> (Raspberry Pi 3, 4, 5, Zero 2 W)<br>
         <a href="${E(((S.d && S.d.image) || "").replace("-pi.img", "-pi-32bit.img"))}" target="_blank" rel="noopener">jarvis-knoten-pi-32bit.img.xz herunterladen</a> (Raspberry Pi 1, 2, Zero, Zero W, leichte Version)</div>
       <div class="fn-how"><b>2. Auf die SD-Karte</b>Raspberry Pi Imager → Gerät wählen → Betriebssystem: „Eigenes Image verwenden“ → die Datei → SD-Karte → Schreiben (Einstellungen anpassen: Nein).</div>
@@ -25753,9 +25891,17 @@ const KNOT = (() => {
       <div class="fn-how"><b>Ohne PC</b>jarvis.txt leer lassen: Der Pi macht nach ca. 2 Minuten das WLAN <b>Jarvis-Setup</b> auf (Passwort <code>jarvis-setup</code>). Am Handy verbinden und <code>http://10.42.0.1</code> öffnen.</div>
       <div class="fn-how"><b>Anderes Gerät</b> (Orange Pi, Mini-PC mit Debian/Ubuntu/Armbian): im Terminal
         <div class="wn-row"><code class="fn-cmd" id="kn-curl">curl -fsSL ${E((S.d && S.d.skript) || "")} | sudo bash</code><button class="small-btn" data-act="knot-copy" data-c="kn-curl">Kopieren</button></div>
-        danach <code>sudo jarvis-knoten-setup</code>.</div></details>`;
-    B.innerHTML = h;
+        danach <code>sudo jarvis-knoten-setup</code>.</div></details>`
+      + GK.info(["<b>„Öffnen“</b> zeigt USB, WLAN, Bluetooth, ThinkKira, GPIO und Befehle des Raspberry Pi.", "<b>Neuer Pi:</b> SD-Karte in den PC stecken, beschreiben lassen, in den Pi stecken, Strom an. Fertig."],
+        "Per Sprache: „Flash die SD-Karte für den Pi 4“, „Schalte GPIO 17 am Pi an“, „Starte den Pi neu“.");
+    GK.setz(B, h, auto);
   }
+  /* Wie bei Cluster: die Übersicht hält sich selbst frisch */
+  setInterval(async () => {
+    const d = $("#knot-dlg"); if (!d || d.hidden || document.hidden || S.sel || S.frisch) return;
+    S.frisch = true;
+    try { let j; try { j = await (await fetch("/j/knoten", { cache: "no-store" })).json(); } catch { return; } S.d = j; if (!S.sel && !d.hidden) { render(true); await werteHolen(); } } finally { S.frisch = false; }
+  }, 5000);
   async function run(tab, extra = {}) {
     if (!S.sel) return;
     S.tab = tab; S.busy = true; render();
@@ -25765,18 +25911,20 @@ const KNOT = (() => {
   }
   async function act(a, b) {
     if (a === "knot-close") return open(false);
-    if (a === "knot-reload") { S.out = {}; await piLoad(); await load(); if (!piLaeuft()) piSuchen(); return; }
+    if (a === "knot-reload") { S.out = {}; await piLoad(); await load(); if (!piLaeuft() && !S.sel) piSuchen(); return; }
+    if (a === "knot-alle") { S.sel = ""; render(); return werteHolen(); }
+    if (a === "knot-neu") { const p = $("#pi-box"); if (p) p.scrollIntoView({ behavior: "smooth", block: "start" }); if (S.pi && S.pi.job && S.pi.job.fertig) S.neu = true; return piLaeuft() ? null : piSuchen(); }
     if (a === "knot-pisuch") return piSuchen();
     if (a === "knot-karte") { merken(); F.karte = b.dataset.id; return piRender(); }
     if (a === "knot-pistart") return piStart();
     if (a === "knot-pineu") { S.neu = true; piRender(); return piSuchen(); }
     if (a === "knot-pistop") { if (!(await jConfirm("Beschreiben abbrechen? Die Karte ist danach leer.", { ok: "Abbrechen", cancel: "Weiter beschreiben" }))) return; const r = await ppost({ aktion: "abbrechen" }); return toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); }
-    if (a === "knot-schonen") { toast("Ich stelle die Karte auf wenig Schreiben ein…"); const r = await post({ aktion: "schonen", id: S.sel }); toast(r.fehler || (r.daten && r.daten.meldung) || "OK", r.fehler ? "err" : "ok"); return run("info"); }
-    if (a === "knot-sel") { S.sel = b.dataset.id; S.tab = "info"; render(); return run("info"); }
+    if (a === "knot-schonen") { toast("Ich stelle die Karte auf wenig Schreiben ein…"); const r = await post({ aktion: "schonen", id: b.dataset.id || S.sel }); toast(r.fehler || (r.daten && r.daten.meldung) || "OK", r.fehler ? "err" : "ok"); return S.sel ? run("info") : werteHolen(true); }
+    if (a === "knot-sel") { S.sel = b.dataset.id; S.tab = "info"; S.edit = ""; render(); $("#knot-body").scrollTop = 0; return run("info"); }
     if (a === "knot-tab") { const t = b.dataset.t; S.tab = t; if (t === "gpio" || t === "befehl") return render(); if (b.dataset.f || !S.out[S.sel + ":" + t]) return run(t); return render(); }
-    if (a === "knot-more") { S.edit = S.edit === b.dataset.id ? "" : b.dataset.id; return render(); }
+    if (a === "knot-more") { S.edit = S.edit === b.dataset.id ? "" : b.dataset.id; render(); const i = $("#kn-name"); if (i) { i.focus(); i.select(); } return; }
     if (a === "knot-m") {
-      const id = S.edit;
+      const id = b.dataset.id || S.edit;
       let r = {};
       if (b.dataset.a === "name") r = await post({ aktion: "name", id, name: ($("#kn-name").value || "").trim() });
       if (b.dataset.a === "vergessen") { if (!(await jConfirm(`${nameOf(id)} aus der Liste entfernen? Meldet er sich wieder, erscheint er neu.`))) return; r = await post({ aktion: "vergessen", id }); }
@@ -25800,9 +25948,9 @@ const KNOT = (() => {
       return run("thinkkira", { unter: b.dataset.u, kunde: b.dataset.k || "" });
     }
     if (a === "knot-power") {
-      const u = b.dataset.u;
-      if (!(await jConfirm(u === "neustart" ? `${nameOf(S.sel)} neu starten?` : `${nameOf(S.sel)} herunterfahren? Danach nur per Strom aus/an wieder starten.`, { ok: u === "neustart" ? "Neu starten" : "Herunterfahren", danger: u !== "neustart" }))) return;
-      const r = await post({ aktion: "strom", id: S.sel, unter: u });
+      const u = b.dataset.u, id = b.dataset.id || S.sel;
+      if (!(await jConfirm(u === "neustart" ? `${nameOf(id)} neu starten?` : `${nameOf(id)} herunterfahren? Danach nur per Strom aus/an wieder starten.`, { ok: u === "neustart" ? "Neu starten" : "Herunterfahren", danger: u !== "neustart" }))) return;
+      const r = await post({ aktion: "strom", id, unter: u });
       return toast(r.fehler || (r.daten && r.daten.meldung) || "OK", r.fehler ? "err" : "ok");
     }
     if (a === "knot-copy") { const el = $("#" + b.dataset.c); try { await navigator.clipboard.writeText(el.textContent); toast("Kopiert", "ok"); } catch { toast("Bitte markieren und kopieren", "warn"); } }
@@ -25810,7 +25958,7 @@ const KNOT = (() => {
   async function open(on) {
     ensure(); $("#knot-dlg").hidden = $("#knot-bg").hidden = !on;
     if (!on) return;
-    openDrawer(false);
+    openDrawer(false); S.sel = ""; S.edit = "";   // immer zuerst die Übersicht
     $("#knot-body").innerHTML = '<span class="hint">Lade…</span>';
     if (!S.setup) { try { S.setup = await (await fetch("/j/fern/setup", { cache: "no-store" })).json(); } catch { S.setup = {}; } }
     S.neu = null; await piLoad(); await load();
@@ -25824,22 +25972,22 @@ const KNOT = (() => {
       if (!S.neu) { const c = $("#pi-job"); if (c) c.outerHTML = piJob(S.pi.job); else if (S.pi.job.fertig !== true) piRender(); } } }; }
   document.addEventListener("click", e => {
     const b = e.target.closest("[data-act^='knot-']");
-    if (b && b.closest("#knot-dlg, #knot-bg")) { e.preventDefault(); act(b.dataset.act, b); return; }
+    if (b && b.closest("#knot-dlg, #knot-bg")) { e.preventDefault(); if (b.closest(".gk-g")) GK.mit(b, () => act(b.dataset.act, b)); else act(b.dataset.act, b); return; }
     if (e.target.closest('[data-mact="knoten"]')) { e.preventDefault(); open(true); }
   });
   document.addEventListener("keydown", e => {
     if (e.key === "Escape" && $("#knot-dlg") && !$("#knot-dlg").hidden) open(false);
     if (e.key === "Enter" && e.target && e.target.id === "kn-cmd") { e.preventDefault(); act("knot-cmd", e.target); }
+    if (e.key === "Enter" && e.target && e.target.id === "kn-name") { e.preventDefault(); const k = $('#knot-dlg [data-act="knot-m"][data-a="name"]'); if (k) k.click(); }
   });
-  return { open };
+  return { open, raus() { if (!S.sel) return false; act("knot-alle"); return true; } };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "knoten", n: "Raspberry Pi", i: "i-plug", g: "tools", m: "knoten" });
 try { renderSheet(); } catch {}
 </script>
 <style>
   /* ================= Jarvis-Knoten ================= */
-  #knot-dlg .pi-box { padding: 12px 14px; margin: 6px 0 14px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: var(--radius, 12px); background: rgba(255,255,255,.03); max-width: 760px; }
-  #knot-dlg .pi-box h3, #knot-dlg .pi-h { margin: 0 0 8px; font-size: 15px; }
+  #knot-dlg .pi-form, #knot-dlg .pi-job { max-width: 760px; }
   #knot-dlg .pi-form { display: flex; flex-direction: column; gap: 10px; }
   #knot-dlg .pi-form .hint { margin: 0; }
   #knot-dlg .pi-f { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
@@ -25857,18 +26005,6 @@ try { renderSheet(); } catch {}
   #knot-dlg .pi-pct { font-size: 13px; opacity: .85; }
   #knot-dlg .pi-do { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: rgba(229, 192, 123, .14); }
   #knot-dlg .pi-steps { margin: 8px 0; padding-left: 20px; }
-  #knot-dlg .fn-list { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }
-  #knot-dlg .fn-card { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: var(--radius, 12px); background: rgba(255,255,255,.03); }
-  #knot-dlg .fn-card.off { opacity: .6; }
-  #knot-dlg .fn-card.sel { border-color: var(--accent, #22d3ee); }
-  #knot-dlg .fn-ic svg { width: 26px; height: 26px; }
-  #knot-dlg .fn-tx { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  #knot-dlg .fn-tx b { overflow-wrap: anywhere; }
-  #knot-dlg .fn-btns { display: flex; gap: 6px; }
-  #knot-dlg .fn-edit { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; }
-  #knot-dlg .fn-edit input { flex: 1 1 140px; min-width: 0; }
-  #knot-dlg .kn-tabs { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; }
-  #knot-dlg .kn-tabs .on { background: var(--accent, #22d3ee); color: #001018; border-color: transparent; }
   #knot-dlg .kn-code { font-size: 1.6em; letter-spacing: .2em; }
   #knot-dlg .kn-out { flex: 1 1 100%; min-width: 0; }
   #knot-dlg .kn-out h4 { margin: 10px 0 4px; font-size: 13px; opacity: .8; }
@@ -25883,7 +26019,7 @@ try { renderSheet(); } catch {}
   #knot-dlg .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
   #knot-dlg .wn-row input { flex: 1 1 140px; min-width: 0; }
   #knot-dlg .kn-pw { margin-top: 10px; }
-  #knot-dlg details { margin: 8px 0; }
+  #knot-dlg details:not(.gk-k) { margin: 8px 0; }
   #knot-dlg summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
   #knot-dlg .fn-how { margin: 10px 0; line-height: 1.45; }
   #knot-dlg .fn-how > b { display: block; }
@@ -25903,16 +26039,16 @@ const R1 = (() => {
   function ensure() {
     if ($("#r1-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "r1-bg"; bg.hidden = true; bg.dataset.act = "r1-close";
-    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "r1-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Rabbit R1");
+    const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "r1-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Rabbit R1");
     d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-phone"/></svg>Rabbit R1</h2><span class="am-sp"></span>
         <button class="icon-btn" data-act="r1-reload" aria-label="Neu prüfen" title="Neu prüfen"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-act="r1-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
       <div class="dlg-body" id="r1-body"></div>`;
     document.body.append(bg, d);
   }
-  async function load(search = true) {
+  async function load(search = true, auto = false) {
     try { S.d = await (await fetch("/j/r1", { cache: "no-store" })).json(); } catch { S.d = { fehler: "Server nicht erreichbar." }; }
-    render();
+    render(auto);
     if (search) { S.busy = true; render(); S.z = await post({ aktion: "suchen" }); S.busy = false; render(); }
   }
   const running = () => S.d && S.d.job && !S.d.job.fertig;
@@ -25928,47 +26064,43 @@ const R1 = (() => {
       ${!j.fertig && j.abbrechbar === false ? `<p class="hint">Jetzt nicht abziehen: Der R1 wird gerade beschrieben.</p>` : ""}
       ${j.log ? `<details class="r1-log"${(window.__r1Log || { open: true }).open ? " open" : ""}><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
   }
+  /* ---------- Übersicht: Summe, je Computer eine Karte mit Knöpfen, Sicherungen (Aufbau wie Cluster) ---------- */
   function zielCard(z) {
-    const sel = (S.ziel || pick()) === z.id;
-    const st = z.fehler ? `<span class="bad">${E(z.fehler)}</span>` : z.hinderung ? `<span class="bad">${E(z.hinderung)}</span>`
-      : `${E(ZU[z.zustand] || z.zustand)} · ${E(z.frei_gb)} GB frei`;
-    return `<label class="r1-ziel ${sel ? "sel" : ""} ${z.fehler || z.hinderung ? "off" : ""}"><input type="radio" name="r1-ziel" value="${E(z.id)}" ${sel ? "checked" : ""} ${z.fehler || z.hinderung ? "disabled" : ""} data-act="r1-ziel">
-      <span><b>${E(z.name)}</b> <small>${z.knoten ? "Jarvis-Knoten" : z.os === "windows" ? "Windows-PC" : "PC"}</small><br><small>${st}</small>
-      ${z.usbdk_stoert && z.usbdk_stoert.length ? `<br><small class="bad">UsbDk stört hier USB-Geräte (${E(z.usbdk_stoert.slice(0, 3).join(", "))}). Bitte entfernen.</small>` : ""}
-      ${z.os === "windows" && z.usbdk ? `<br><button class="small-btn" data-act="r1-usbdk-weg" data-z="${E(z.id)}">USB-Treiber UsbDk entfernen</button>` : ""}</span></label>`;
+    const zu = !!(z.fehler || z.hinderung), da = z.zustand && z.zustand !== "keins", i = { z: z.id };
+    return GK.card({ n: E(z.name), weg: zu, z: zu ? ["geht hier nicht", "warn"] : da ? [z.zustand === "adb_gesperrt" ? "R1 wartet auf Ja" : "R1 steckt hier", z.zustand === "adb_gesperrt" ? "warn" : "gut"] : ["bereit", "akt"],
+      body: GK.mut(`${z.knoten ? "Raspberry Pi" : z.os === "windows" ? "Windows-PC" : "PC"}${z.frei_gb != null ? ` · ${E(z.frei_gb)} GB frei` : ""}`)
+        + (zu ? `<div class="gk-fe">${E(z.fehler || z.hinderung)}</div>` : GK.mut(E(ZU[z.zustand] || z.zustand || "")))
+        + (z.usbdk_stoert && z.usbdk_stoert.length ? `<div class="gk-fe">UsbDk stört hier USB-Geräte (${E(z.usbdk_stoert.slice(0, 3).join(", "))}). Bitte entfernen.</div>` : ""),
+      btns: (zu ? "" : GK.btn("Zum Jarvis-Gerät machen", "r1-start", i, da || (S.ziel || pick()) === z.id ? "go" : "", S.busy ? "disabled" : "") + GK.btn("Nur Jarvis einrichten", "r1-setup", i, "", 'title="R1 hat schon Android: nur App, Startbildschirm, WLAN und Anmeldung"'))
+        + (z.os === "windows" && z.usbdk ? GK.btn("USB-Treiber UsbDk entfernen", "r1-usbdk-weg", i) : "") });
   }
   function pick() {
     const l = ((S.z && S.z.ziele) || []).filter(z => !z.fehler && !z.hinderung);
     const s = l.find(z => z.zustand && z.zustand !== "keins") || l.find(z => z.knoten) || l.find(z => z.os !== "windows") || l[0];
     return s ? s.id : "";
   }
-  function render() {
+  function render(auto) {
     const B = $("#r1-body"); if (!B) return;
-    const d = S.d || {}, j = d.job, g = d.geraet;
-    let h = d.fehler ? `<p class="bad">${E(d.fehler)}</p>` : "";
+    const d = S.d || {}, j = d.job, g = d.geraet, lauf = running(), zl = (S.z && S.z.ziele) || [];
+    const bs = zl.flatMap(z => (z.sicherungen || []).map(b => ({ ...b, ziel: z.id, zn: z.name }))), dran = zl.find(z => z.zustand && z.zustand !== "keins" && !z.fehler), frei = zl.filter(z => !z.fehler && !z.hinderung);
+    const seit = g ? "seit " + E(new Date(g.t * 1000).toLocaleDateString("de-DE")) : "noch nicht umgeflasht";
+    let h = GK.sec("RABBIT R1", GK.tiles([["System", g ? (g.jarvis ? "Jarvis" : "Original") : "–", seit, g && g.jarvis ? "gut" : ""], ["Am USB-Kabel", S.busy ? "…" : dran ? "ja" : "nein", S.busy ? "frage PC und Pi" : dran ? E(dran.name) : "aus ist normal", dran ? "gut" : ""],
+        ["Computer", S.busy && !zl.length ? "…" : zl.length, zl.length ? `${frei.length} bereit` : ""], ["Sicherungen", bs.length, bs.length ? E(bs[0].datum || bs[0].name) : "noch keine"],
+        ["WLAN", d.wlan_gemerkt ? "gemerkt" : "vom PC", d.wlan_gemerkt ? E(d.wlan_gemerkt) : "oder unten eintragen", "kl"], j ? ["Auftrag", lauf ? `${+j.prozent || 0} %` : j.ok ? "fertig" : "Fehler", E(j.titel || ""), lauf ? "" : j.ok ? "gut" : "warn"] : null])
+      + `<div class="gk-row">${GK.btn("⟳ Neu prüfen", "r1-reload", {}, "", S.busy ? "disabled" : "")}<button type="button" class="small-btn" data-act="r1-ansicht">Ansicht einstellen</button>${GK.btn("Tasten belegen", "r1-tasten")}</div>`
+      + (d.fehler ? `<div class="gk-fe gk-msg">${E(d.fehler)}</div>` : ""));
     if (j) h += jobCard(j);
-    if (g && !running()) h += `<p class="ok">${g.jarvis ? "Dein R1 läuft mit Jarvis" : "Dein R1 ist auf dem Original"} (seit ${E(new Date(g.t * 1000).toLocaleDateString("de-DE"))}).</p>`;
-    if (!running()) {
-      const zl = (S.z && S.z.ziele) || [];
-      h += `<div class="r1-card r1-risk"><h4><svg class="i"><use href="#i-warn"/></svg> Bevor du startest</h4><p>${E(d.risiko || "")}</p>
-        <p class="hint">R1 mindestens zu 80 % laden. Ein USB-C-<b>Daten</b>kabel nehmen (manche Kabel laden nur). Am besten über einen Jarvis-Knoten (Raspberry Pi) oder einen Linux-PC.</p></div>
-        <h4 class="r1-h">Wo steckt der R1?</h4>
-        ${S.busy ? '<p class="hint">Frage PC und Knoten…</p>' : S.z && S.z.fehler ? `<p class="bad">${E(S.z.fehler)}</p>` : zl.length ? `<div class="r1-ziele">${zl.map(zielCard).join("")}</div>` : '<p class="hint">…</p>'}
-        <label class="r1-chk"><input type="checkbox" id="r1-sich" ${S.sich ? "checked" : ""} data-act="r1-sich"> <span><b>Vorher komplett sichern</b> (empfohlen, ca. 11 GB, ~20 Min.). Nur damit kommst du zurück zum Original.</span></label>
+    if (!lauf) {
+      h += GK.sec("WO STECKT DER R1?", (S.z && S.z.fehler ? `<div class="gk-fe">${E(S.z.fehler)}</div>` : GK.grid(zl.map(zielCard), S.busy ? "Frage PC und Raspberry Pi …" : "Kein PC und kein Raspberry Pi mit Jarvis an. Jarvis am PC öffnen, dann „Neu prüfen“."))
+        + `<label class="r1-chk"><input type="checkbox" id="r1-sich" ${S.sich ? "checked" : ""} data-act="r1-sich"> <span><b>Vorher komplett sichern</b> (empfohlen, ca. 11 GB, ~20 Min.). Nur damit kommst du zurück zum Original.</span></label>
         <details class="r1-wl" ${!d.wlan_gemerkt && /WLAN bitte/.test((d.job && (d.job.ergebnis || d.job.meldung || d.job.text)) || "") ? "open" : ""}><summary>WLAN für den R1${d.wlan_gemerkt ? ": „" + E(d.wlan_gemerkt) + "“ (gemerkt)" : " (sonst nimmt Jarvis das WLAN des PCs/Knotens)"}</summary>
           <div class="wn-row"><input type="text" id="r1-ssid" placeholder="WLAN-Name" autocomplete="off"><input type="password" id="r1-pw" placeholder="Passwort" autocomplete="off"></div>
-          <p class="hint">Einmal eintragen reicht: Jarvis merkt sich das WLAN (nur auf deinem Server) und nimmt es für alle weiteren Geräte. Leer lassen = gemerktes WLAN bzw. das WLAN des PCs.</p></details>
-        <div class="wn-row r1-go"><button class="small-btn go" data-act="r1-start" ${S.busy ? "disabled" : ""}>R1 zum Jarvis-Gerät machen</button>
-          <button class="small-btn" data-act="r1-setup" title="R1 hat schon Android: nur App, Startbildschirm, WLAN und Anmeldung">Nur Jarvis einrichten</button></div>
-        <p class="hint">Oder sagen: „Mach meinen Rabbit R1 zum Jarvis-Gerät“. Jarvis sagt dir, wann du den R1 ausschalten und anstecken sollst.</p>`;
-      const bs = zl.flatMap(z => (z.sicherungen || []).map(b => ({ ...b, ziel: z.id, zn: z.name })));
-      if (bs.length) h += `<h4 class="r1-h">Sicherungen</h4><ul class="r1-ul">${bs.map(b => `<li><b>${E(b.datum || b.name)}</b> <small>${E(b.gb)} GB · auf ${E(b.zn)}</small>
-          <button class="small-btn" data-act="r1-restore" data-z="${E(b.ziel)}" data-n="${E(b.name)}">Original wiederherstellen</button></li>`).join("")}</ul>`;
+          <p class="hint">Einmal eintragen reicht: Jarvis merkt sich das WLAN (nur auf deinem Server) und nimmt es für alle weiteren Geräte. Leer lassen = gemerktes WLAN bzw. das WLAN des PCs.</p></details>`);
+      if (bs.length) h += GK.sec("SICHERUNGEN", GK.grid(bs.map(b => GK.card({ n: E(b.datum || b.name), z: ["gesichert", "gut"], body: GK.mut(`${E(b.gb)} GB · auf ${E(b.zn)}`), btns: GK.btn("Original wiederherstellen", "r1-restore", { z: b.ziel, n: b.name }) }))));
+      h += GK.info([d.risiko ? `<b>Bevor du startest:</b> ${E(d.risiko)}` : "", "R1 mindestens zu 80 % laden und ein USB-C-<b>Daten</b>kabel nehmen (manche Kabel laden nur).", "Am besten geht es über einen Raspberry Pi mit Jarvis oder einen Linux-PC."].filter(Boolean),
+        "Per Sprache: „Mach meinen Rabbit R1 zum Jarvis-Gerät“, „Zeig auf dem R1 Visi groß“. Jarvis sagt dir, wann du den R1 ausschalten und anstecken sollst.");
     }
-    h += `<h4 class="r1-h">Ansicht am R1</h4><div class="wn-row"><button class="small-btn" data-act="r1-ansicht">Ansicht einstellen</button>
-      <button class="small-btn" data-act="r1-tasten">Tasten belegen</button></div>
-      <p class="hint">Alle Einstellungen wie beim Echo Spot (Uhr, Bausteine, Nacht, Visi …), nur für den R1. Oder sagen: „Zeig auf dem R1 Visi groß“.</p>`;
-    B.innerHTML = h;
+    GK.setz(B, h, auto);
   }
   async function start(art) {
     const ziel = S.ziel || pick();
@@ -26013,13 +26145,14 @@ const R1 = (() => {
   function tick() {
     clearTimeout(S.poll);
     if (!$("#r1-dlg") || $("#r1-dlg").hidden || !running()) return;
-    S.poll = setTimeout(async () => { await load(false); tick(); }, 4000);
+    S.poll = setTimeout(async () => { await load(false, true); tick(); }, 4000);
   }
   async function act(a, b) {
     if (a === "r1-close") return open(false);
     if (a === "r1-reload") return load(true);
     if (a === "r1-ziel") { S.ziel = b.value; return render(); }
     if (a === "r1-sich") { S.sich = b.checked; return; }
+    if (b.dataset.z && (a === "r1-start" || a === "r1-setup")) S.ziel = b.dataset.z;
     if (a === "r1-start") return start("start");
     if (a === "r1-setup") return start("einrichten");
     if (a === "r1-usbdk-weg") {
@@ -26037,6 +26170,8 @@ const R1 = (() => {
       toast(r.meldung, "ok"); await load(false); tick();
     }
   }
+  /* Wie bei Cluster: die Übersicht hält sich selbst frisch (PC und Pi fragt nur „Neu prüfen“) */
+  setInterval(async () => { const d = $("#r1-dlg"); if (!d || d.hidden || document.hidden || S.busy || running() || S.frisch) return; S.frisch = true; try { await load(false, true); if (running()) tick(); } finally { S.frisch = false; } }, 5000);
   async function open(on) {
     ensure(); $("#r1-dlg").hidden = $("#r1-bg").hidden = !on;
     if (!on) { clearTimeout(S.poll); return; }
@@ -26080,11 +26215,6 @@ try { renderSheet(); } catch {}
   #r1-dlg .r1-steps li.now { opacity: 1; font-weight: 600; color: var(--accent, #22d3ee); }
   #r1-dlg .r1-pre { margin: 6px 0; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
   #r1-dlg .r1-h { margin: 14px 0 6px; font-size: 13.5px; opacity: .85; }
-  #r1-dlg .r1-ziele { display: flex; flex-direction: column; gap: 6px; }
-  #r1-dlg .r1-ziel { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; cursor: pointer; min-width: 0; }
-  #r1-dlg .r1-ziel span { min-width: 0; overflow-wrap: anywhere; }
-  #r1-dlg .r1-ziel.sel { border-color: var(--accent, #22d3ee); }
-  #r1-dlg .r1-ziel.off { opacity: .6; cursor: default; }
   #r1-dlg .r1-chk { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 6px; }
   #r1-dlg .r1-chk span { min-width: 0; }
   #r1-dlg details { margin: 8px 0; }
@@ -26112,7 +26242,7 @@ const SPOT = (() => {
   function ensure() {
     if ($("#spot-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "spot-bg"; bg.hidden = true; bg.dataset.act = "spot-close";
-    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "spot-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Echo Spot");
+    const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "spot-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Echo Spot");
     d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-wave"/></svg>Echo Spot</h2><span class="am-sp"></span>
         <button class="icon-btn" data-act="spot-reload" aria-label="Neu prüfen" title="Neu prüfen"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-act="spot-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
@@ -26177,7 +26307,7 @@ const SPOT = (() => {
         ${x.xda ? `<p class="hint">Fotos und Details: <a href="${E(x.xda)}" target="_blank" rel="noopener">XDA-Thread</a></p>` : ""}</div>
       <details class="r1-wl"><summary>Diese Echos gehen (noch) nicht</summary><p class="hint">${E((d.nein || []).join(" · "))}</p></details>`;
   }
-  const TABS = [["zustand", "Zustand"], ["umflashen", "Umflashen"], ["ansicht", "Ansicht"], ["tasten", "Tasten"], ["techo5", "Android oder TECHO5"]];
+  const TABS = [["zustand", "Übersicht"], ["umflashen", "Umflashen"], ["ansicht", "Ansicht"], ["tasten", "Tasten"], ["techo5", "Android oder TECHO5"]];
   const tabsFor = () => S.geraet === "r1" ? TABS.filter(t => t[0] !== "umflashen" && t[0] !== "techo5") : TABS;
   /** Reiter TECHO5 (Sven 23.12.: „Echo ohne Android stabiler“, Schnellmenü und Fenster auch dort): Umbau vom PC + Jarvis-Add-on. */
   function techo5Html() {
@@ -26223,24 +26353,61 @@ const SPOT = (() => {
         `<li><b>${E(n.zeit)}</b> ${E(n.text)}${n.rat ? `<br><small>${E(n.rat)}</small>` : ""}${n.geheilt ? `<br><small class="ok">${E(n.geheilt)}</small>` : ""}</li>`).join("")}</ul>` : ""}
       <p class="hint">Alle Rohdaten: ${E(b.datei || "")}</p></div>`).join("");
   }
-  /** Reiter Zustand (Sven 22.12.: „Abstürze prüfen gibt es nicht“, der Knopf war unten im Umflashen-Reiter versteckt):
-   *  läuft Jarvis am Gerät stabil? Neustarts, Abstürze, Wärme, Mikro, alles über das USB-Kabel am PC. */
-  function zustandHtml() {
-    const j = (S.d || {}).job;
-    return (j ? jobCard(j) : "") + `<div class="r1-card"><h4>Läuft Jarvis am ${E(GN())} stabil?</h4>
-      <p class="hint">Startet er neu, stürzt ab, hört nicht oder wird warm: Jarvis am PC prüft ihn über das USB-Kabel (Neustart-Gründe, Abstürze, Temperatur, Speicher, Mikrofon) und behebt, was er kann. Jeden Neustart merkt Jarvis von selbst.</p>
-      <div class="wn-row"><button class="small-btn go" data-act="spot-bericht" ${S.berB ? "disabled" : ""}>${S.berB ? "Prüfe…" : "Abstürze prüfen"}</button></div>
-      <p class="hint">Oder sagen: „Jarvis, warum startet der Echo neu?“</p></div>${S.ber ? berichtHtml(S.ber) : ""}`;
+  /* ---------- Übersicht: Summe, je Echo eine Karte mit Zustand, Balken und Knöpfen (Aufbau wie Cluster) ---------- */
+  const istEcho = x => /spot|echo|rook/i.test(`${x.name || ""} ${x.own_name || ""} ${(x.stats || {}).host || ""} ${(x.stats || {}).os || ""}`);
+  async function uebLaden(auto) {
+    const hol = async (u, s) => { try { return await (await fetch(u, { cache: "no-store" })).json(); } catch { return s; } };
+    const [d, t, v] = await Promise.all([hol("/j/spot", { ...(S.d || {}), fehler: "Server nicht erreichbar." }), hol("/j/techo5/stand", S.t5 || { geraete: [] }), hol("/j/devices", { devices: S.dev || [] })]);
+    S.d = d; S.t5 = t; S.dev = (v.devices || []).filter(x => !x.is_ha && istEcho(x));
+    if (S.tab === "zustand" && S.geraet === "spot" && !(S.mount && S.mount.isConnected)) render(auto);
   }
-  function render() {
+  function echoKarte(x) {
+    const s = x.stats || {}, b = s.battery || null, i = { id: x.id };
+    const bef = (x.befehle || []).map(c => GK.btn(E(c.n), "spot-bef", { ...i, b: c.id }, "", `title="${E(c.hint)}"`)).join("");
+    return GK.card({ n: E(x.name), weg: !x.online, z: x.banned ? ["gesperrt", "warn"] : x.online ? ["online", "gut"] : ["offline", "aus"],
+      body: GK.mut(["Android mit Jarvis-App", s.app_version && "App " + E(s.app_version), s.jarvis_version && "Stand " + E(s.jarvis_version)].filter(Boolean).join(" · "))
+        + (s.cpu != null ? GK.bar("CPU", s.cpu, Math.round(s.cpu) + " %") : "") + (s.ram_percent != null ? GK.bar("RAM", s.ram_percent, s.ram_total_gb ? `${E(s.ram_used_gb)} / ${E(s.ram_total_gb)} GB` : Math.round(s.ram_percent) + " %") : "")
+        + (s.disk_percent != null ? GK.bar("Speicher", s.disk_percent, Math.round(s.disk_percent) + " %") : "")
+        + GK.mut([b && b.temp_c != null && E(b.temp_c) + " °C", s.net && E(s.net), x.ip && E(x.ip)].filter(Boolean).join(" · ")) + GK.mut(x.online ? "Hört auf das Wachwort: " + (x.wake ? "ja" : "nein") : x.seen ? "Zuletzt da: " + E(ago(x.seen)) : ""),
+      btns: GK.btn("Ansicht", "spot-tab", { t: "ansicht" }) + GK.btn("Tasten", "spot-tab", { t: "tasten" }) + bef });
+  }
+  const t5Karte = g => GK.card({ n: E(g.name), weg: !g.verbunden, z: g.verbunden ? ["verbunden", "gut"] : ["nicht verbunden", "aus"], body: GK.mut(`TECHO5 (ohne Android) · Add-on ${E(g.version || "?")}`) + (g.fehler && g.fehler.length ? `<div class="gk-fe">${E(g.fehler[g.fehler.length - 1])}</div>` : ""),
+    btns: GK.btn("Einrichten oder WLAN", "spot-tab", { t: "techo5" }) + GK.btn("Zurück zu Android", "spot-tab", { t: "techo5" }) });
+  function uebHtml() {
+    const d = S.d || {}, j = d.job, g = d.geraet, dv = S.dev || [], t5 = (S.t5 || {}).geraete || [], an = dv.filter(x => x.online).length + t5.filter(x => x.verbunden).length, n = dv.length + t5.length;
+    const st = (S.ber && S.ber.berichte) || [], schlecht = st.flatMap(b => b.befunde || []).filter(x => x.stufe === "bad" || x.stufe === "warn").length;
+    return GK.sec("ECHO SPOT", GK.tiles([["Echos", S.dev ? n : "…", S.dev ? `${an} online` : "", an ? "gut" : ""], ["Mit Android", dv.length, "LineageOS + Jarvis-App"], ["Mit TECHO5", t5.length, "ohne Android"],
+        ["System", g ? (g.jarvis ? "Jarvis" : "Alexa") : "–", g ? "seit " + E(new Date(g.t * 1000).toLocaleDateString("de-DE")) : "noch nicht umgeflasht", g && g.jarvis ? "gut" : ""],
+        ["Prüfung", S.berB ? "läuft" : st.length ? (schlecht ? schlecht : "gut") : "–", S.berB ? "über USB" : st.length ? (schlecht ? "Auffälligkeiten" : "nichts Auffälliges") : "noch nicht geprüft", st.length ? (schlecht ? "warn" : "gut") : ""],
+        j ? ["Auftrag", running() ? `${+j.prozent || 0} %` : j.ok ? "fertig" : "Fehler", E(j.titel || ""), running() ? "" : j.ok ? "gut" : "warn"] : null])
+        + (d.fehler ? `<div class="gk-fe gk-msg">${E(d.fehler)}</div>` : ""), GK.btn("＋ Echo umflashen", "spot-tab", { t: "umflashen" }, "go"))
+      + (j ? jobCard(j) : "")
+      + GK.sec("GERÄTE", GK.grid([...dv.map(echoKarte), ...t5.map(t5Karte)], S.dev ? "Noch kein Echo mit Jarvis dabei. „Echo umflashen“ macht aus einem Echo Spot (und einigen anderen Echos) ein Jarvis-Gerät." : "Lade …")
+        + `<div class="gk-row">${GK.btn("Ansicht einstellen", "spot-tab", { t: "ansicht" })}${GK.btn("Tasten belegen", "spot-tab", { t: "tasten" })}${GK.btn("Android oder TECHO5", "spot-tab", { t: "techo5" })}</div>`)
+      + stabilHtml()
+      + GK.info(["<b>Mit Android:</b> alle Funktionen der Jarvis-App, runde Ansicht frei einstellbar.", "<b>Mit TECHO5:</b> kleines Linux statt Android, stabiler und sparsamer. Hin und her wechseln geht jederzeit."],
+        "Per Sprache: „Mach meinen Echo Spot zum Jarvis-Gerät“, „Zeig auf dem Echo Spot die Uhr analog“, „Starte den Echo neu“.");
+  }
+  /** Läuft Jarvis am Gerät stabil? Neustarts, Abstürze, Wärme, Mikro, alles über das USB-Kabel am PC (Sven 22.12.). */
+  const stabilHtml = () => GK.sec(`LÄUFT JARVIS AM ${E(GN()).toUpperCase()} STABIL?`, `<div class="gk-mut">Startet er neu, stürzt ab, hört nicht oder wird warm: Jarvis am PC prüft ihn über das USB-Kabel (Neustart-Gründe, Abstürze, Temperatur, Speicher, Mikrofon) und behebt, was er kann. Jeden Neustart merkt Jarvis von selbst. Oder sagen: „Jarvis, warum startet der Echo neu?“</div>
+      <div class="gk-row"><button class="small-btn go" data-act="spot-bericht" ${S.berB ? "disabled" : ""}>${S.berB ? "Prüfe…" : "Abstürze prüfen"}</button></div>`) + (S.ber ? berichtHtml(S.ber) : "");
+  function zustandHtml() { return S.geraet === "r1" ? ((S.d || {}).job ? jobCard(S.d.job) : "") + stabilHtml() : uebHtml(); }
+  /* Wie bei Cluster: die Übersicht hält sich selbst frisch */
+  setInterval(async () => {
+    const d = $("#spot-dlg"); if (!d || d.hidden || document.hidden || S.tab !== "zustand" || S.geraet !== "spot" || S.frisch) return;
+    S.frisch = true; try { await uebLaden(true); } finally { S.frisch = false; }
+  }, 5000);
+  function render(auto) {
     if (S.mount && S.mount.isConnected) { S.mount.classList.toggle("geraet-r1", S.geraet === "r1"); S.mount.innerHTML = designHtml(); prevVisi(); prevRing(); filtern(); return; }
     const B = $("#spot-body"); if (!B) return;
     const h2 = $("#spot-dlg .drawer-head h2"); if (h2) h2.lastChild.textContent = GN();
     $("#spot-dlg").classList.toggle("geraet-r1", S.geraet === "r1");
-    const tabs = `<div class="spot-tabs">${tabsFor().map(([k, n]) => `<button class="small-btn ${S.tab === k ? "on" : ""}" data-act="spot-tab" data-t="${k}">${n}</button>`).join("")}</div>`;
+    /* Übersicht ohne Reiter, jede andere Seite mit Zurück-Knopf (beim R1 zurück ins Fenster Rabbit R1) */
+    const r1 = S.geraet === "r1", zur = r1 ? '<button type="button" class="small-btn gk-zur" data-act="spot-r1">‹ Rabbit R1</button>' : '<button type="button" class="small-btn gk-zur" data-act="spot-tab" data-t="zustand">‹ Alle Echos</button>';
+    const tabs = !r1 && S.tab === "zustand" ? "" : GK.nav(zur, tabsFor().filter(t => r1 || t[0] !== "zustand").map(([k, n]) => `<button type="button" class="small-btn ${S.tab === k ? "on" : ""}" data-act="spot-tab" data-t="${k}">${r1 && k === "zustand" ? "Zustand" : n}</button>`).join(""));
     if (S.tab === "ansicht") { B.innerHTML = tabs + ansichtHtml(); prevVisi(); prevRing(); return; }
     if (S.tab === "tasten") { B.innerHTML = tabs + tastenHtml(); return; }
-    if (S.tab === "zustand") { B.innerHTML = tabs + zustandHtml(); return; }
+    if (S.tab === "zustand") { GK.setz(B, tabs + zustandHtml(), auto); return; }
     if (S.tab === "techo5") { B.innerHTML = tabs + techo5Html(); return; }
     const d = S.d || {}, j = d.job, g = d.geraet;
     let h = tabs + (d.fehler ? `<p class="bad">${E(d.fehler)}</p>` : "");
@@ -26520,9 +26687,10 @@ const SPOT = (() => {
   }
   async function optAct(a, b) {
     if (a === "spot-tab") {
-      S.tab = b.dataset.t; render();
-      if (S.tab === "umflashen" && !S.d) load(true);
-      if (S.tab === "techo5") { t5Laden(); if (!S.d) load(true); }
+      S.tab = b.dataset.t; render(); { const k = $("#spot-body"); if (k) k.scrollTop = 0; }
+      if (S.tab === "zustand" && S.geraet === "spot") uebLaden();
+      if (S.tab === "umflashen" && !S.z) load(true).then(tick);
+      if (S.tab === "techo5") { t5Laden(); if (!S.z) load(true).then(tick); }
       if (S.tab === "ansicht" && !S.ha) { S.ha = []; try { S.ha = (await (await fetch("/j/ha?all=1")).json()).entities || []; render(); } catch {} }
       return true;
     }
@@ -26583,11 +26751,18 @@ const SPOT = (() => {
   function tick() {
     clearTimeout(S.poll);
     if (!$("#spot-dlg") || $("#spot-dlg").hidden || !running()) return;
-    S.poll = setTimeout(async () => { await load(false); tick(); }, 4000);
+    S.poll = setTimeout(async () => { if (S.tab === "zustand" && S.geraet === "spot") await uebLaden(true); else await load(false); tick(); }, 4000);
   }
   async function act(a, b) {
     if (await optAct(a, b)) return;
     if (a === "spot-close") return open(false);
+    if (a === "spot-r1") { await open(false); try { R1.open(true); } catch {} return; }
+    if (a === "spot-bef") {   // Neustart, App-Update … am Echo (gleiche Befehle wie im Fenster Geräte)
+      const x = (S.dev || []).find(y => y.id === b.dataset.id), c = x && (x.befehle || []).find(y => y.id === b.dataset.b); if (!c) return;
+      if (c.kritisch && !(await jConfirm(`${x.name}: ${c.n}?\n\n${c.hint}`, { ok: c.n, danger: true }))) return;
+      let r; try { r = await jantwort(await jpost("/j/geraet-befehl", { geraet: x.id, befehl: c.id })); } catch (e) { r = { fehler: e.message }; }
+      return toast(r.fehler || r.meldung || `${c.n}: erledigt`, r.fehler ? "err" : "ok");
+    }
     if (a === "spot-reload") return load(true);
     if (a === "spot-ziel") { S.ziel = b.value; return render(); }
     if (a === "spot-modell") { S.modell = b.value; return render(); }
@@ -26656,9 +26831,8 @@ const SPOT = (() => {
     openDrawer(false);
     const g = geraet === "r1" ? "r1" : "spot";
     if (g !== S.geraet) { geraetWechsel(); S.geraet = g; S.cfg = null; S.face = null; }
-    if (tab && tabsFor().some(t => t[0] === tab)) S.tab = tab;
-    if (!tabsFor().some(t => t[0] === S.tab)) S.tab = "zustand";
-    if (S.tab !== "umflashen") { S.cfg = null; render(); return; }
+    S.tab = tab && tabsFor().some(t => t[0] === tab) ? tab : "zustand";   // ohne Ziel immer zuerst die Übersicht
+    if (S.tab !== "umflashen") { S.cfg = null; render(); if (S.tab === "zustand" && g === "spot") uebLaden().then(tick); if (S.tab === "techo5") { t5Laden(); load(true).then(tick); } return; }
     $("#spot-body").innerHTML = '<span class="hint">Lade…</span>';
     await load(true); tick();
   }
@@ -26667,7 +26841,7 @@ const SPOT = (() => {
     const b = e.target.closest("[data-act^='spot-']");
     if (b && b.closest("#spot-dlg, #spot-bg, #ds-dev")) {
       if (viaChange(b)) return;  // Auswahl, Text, Zahl, Zeit und Farbe melden sich über „change“
-      if (b.tagName !== "INPUT") e.preventDefault(); act(b.dataset.act, b); return; }
+      if (b.tagName !== "INPUT") e.preventDefault(); if (b.dataset.act === "spot-bef") GK.mit(b, () => act(b.dataset.act, b)); else act(b.dataset.act, b); return; }
     if (e.target.closest('[data-mact="spot"]')) { e.preventDefault(); open(true); }
   });
   document.addEventListener("change", e => { const b = e.target.closest && e.target.closest("#spot-dlg [data-act^='spot-'], #ds-dev [data-act^='spot-']"); if (b && viaChange(b)) act(b.dataset.act, b); });
@@ -26701,7 +26875,9 @@ const SPOT = (() => {
     if (!S.ha) { S.ha = []; try { S.ha = (await (await fetch("/j/ha?all=1")).json()).entities || []; } catch {} }
   }
   function unmount() { S.mount = null; }
-  return { open, mount, unmount, voice: c => open(!!(c && c.open !== false), c && c.tab, c && c.geraet, c && c.modell) };
+  /* Zurück-Geste: aus Ansicht, Tasten, Umflashen … erst zur Übersicht */
+  function raus() { if (S.tab === "zustand" || S.geraet === "r1" || document.body.classList.contains("fern-side")) return false; S.tab = "zustand"; render(); uebLaden(); return true; }
+  return { open, mount, unmount, raus, voice: c => open(!!(c && c.open !== false), c && c.tab, c && c.geraet, c && c.modell) };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "spot", n: "Echo Spot", i: "i-wave", g: "tools", m: "spot" });
 /* ================= Audio: Tonausgabe, Toneingang, Lautstärken, Pegel, Programme (PC) und Lautstärken am Handy/Echo Spot =================
@@ -34944,7 +35120,7 @@ const CYB = (() => {
     for (const [k, h] of Object.entries(SH)) {
       if (document.getElementById(h.dlg)) continue;
       const bg = document.createElement("div"); bg.className = "dlg-bg cy-shell-bg"; bg.id = h.dlg.replace(/-dlg$/, "-bg"); bg.hidden = true; bg.dataset.act = "cy-close"; bg.dataset.sh = k;
-      const d = document.createElement("section"); d.className = "dlg devx cy-shell"; d.id = h.dlg; d.dataset.sh = k; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", h.n);
+      const d = document.createElement("section"); d.className = "dlg devx cy-shell" + (["cynetz", "cysig"].includes(k) ? " gk-dlg" : ""); d.id = h.dlg; d.dataset.sh = k; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", h.n);
       d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#${h.i}"/></svg>${E(h.n)}</h2><span class="am-sp cy-head-st"></span>
         <button class="icon-btn" data-act="cy-reload" aria-label="Neu laden" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="icon-btn" data-act="cy-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>`
@@ -34971,7 +35147,8 @@ const CYB = (() => {
     openDrawer(false);
     $("#cy-body").innerHTML = '<span class="hint">Lade…</span>';
     await load(); show();
-    S.tm = setInterval(async () => { if (!isOn() || document.hidden || S.busy) return; if (["lage", "lockdown", "deadman"].includes(S.tab) && !document.activeElement?.closest?.("#cy-body input, #cy-body textarea")) { S.d = await get(); show(); } }, 6000);
+    S.tm = setInterval(async () => { if (!isOn() || document.hidden || S.busy) return; if (["lage", "lockdown", "deadman"].includes(S.tab) && !document.activeElement?.closest?.("#cy-body input, #cy-body textarea")) { S.d = await get(); show(); }
+      else if (["netz", "signale"].includes(S.tab)) { const t = S.tab, n = await getN(); if (n && t === S.tab && isOn() && !S.busy) { S.n = n; show("", true); } } }, 6000);
   }
   function head() {
     const d = S.d || {};
@@ -34980,7 +35157,7 @@ const CYB = (() => {
       + (d.ghost && d.ghost.an ? '<span class="dv-pill mid">GHOST</span> ' : "")
       + (d.schluessel && d.schluessel.aktiv ? '<span class="dv-pill ok">Schlüssel</span>' : "");
   }
-  function show(t) {
+  function show(t, auto) {
     if (t) S.tab = t;
     if (!S.d) { $("#cy-body").innerHTML = '<div class="am-card"><div class="bad">Server nicht erreichbar.</div></div>'; return; }
     head();
@@ -34993,7 +35170,7 @@ const CYB = (() => {
     if (NETZ.includes(S.tab) && !S.n) { B.innerHTML = '<div class="am-card"><div class="bad">Netz-Daten nicht erreichbar.</div></div>'; return; }
     ({ lage: renderLage, lockdown: renderLockdown, ghost: renderGhost, schluessel: renderKey, deadman: renderDms,
        netz: renderNetz, decoy: renderDecoy, signale: renderSig, feed: renderFeed, leck: renderLeck,
-       briefing: renderBrief, krypto: renderKrypto, bio: renderBio, acumen: renderAcu, zwilling: renderZw, tresor: renderTresor }[S.tab] || renderLage)(B);
+       briefing: renderBrief, krypto: renderKrypto, bio: renderBio, acumen: renderAcu, zwilling: renderZw, tresor: renderTresor }[S.tab] || renderLage)(B, auto);
   }
   const sw = (k, label, hint) => { const c = (S.d || {}).conf || {}; return `<div class="row cy-row"><label>${E(label)}${hint ? `<small class="hint">${E(hint)}</small>` : ""}</label><input type="checkbox" class="switch" data-cyf="${k}" ${c[k] ? "checked" : ""}></div>`; };
   const tx = (k, label, ph, typ = "text") => { const c = (S.d || {}).conf || {}; const im = { email: "email", tel: "tel" }[typ]; if (im) typ = "text"; return `<div class="am-row"><span style="min-width:150px">${E(label)}</span><input type="${typ}"${im ? ` inputmode="${im}"` : ""} data-cyf="${k}" value="${E(c[k] ?? "")}" placeholder="${E(ph || "")}" autocomplete="off" style="flex:1;min-width:160px"></div>`; };
@@ -35108,26 +35285,25 @@ const CYB = (() => {
       <line x1="5" y1="100" x2="195" y2="100" /><line x1="100" y1="5" x2="100" y2="195" />
       <path class="cy-sweep" d="M100 100 L100 5 A95 95 0 0 1 182 52 Z" />${dots}</svg>`;
   }
-  function renderNetz(B) {
-    const n = S.n, lst = n.radar || [], on = lst.filter(g => g.online), fremd = on.filter(g => g.fremd);
-    const row = g => `<div class="cy-dev ${g.fremd ? "fremd" : ""} ${g.online ? "" : "off"}">
-        <span class="cy-dot ${g.fremd ? "bad" : g.online ? "ok" : ""}"></span>
-        <span class="cy-dv-n"><b>${E(g.anzeige)}</b><small class="hint">${E(g.ip || "")}${g.mac ? " · " + E(g.mac) : ""}${g.hersteller ? " · " + E(g.hersteller) : ""}${g.art ? " · " + E(g.art) : ""}${g.dienste.length ? " · " + E(g.dienste.join(", ")) : ""}${g.koeder ? ' · <span class="bad">Köder angefasst</span>' : ""}${g.gesperrt ? ' · <span class="bad">gesperrt</span>' : ""}</small></span>
-        <span class="am-btns">${g.router || g.ich ? "" : g.fremd ? `<button class="small-btn" data-act="cy-nv" data-id="${E(g.id)}">Vertraut</button>` : `<button class="small-btn" data-act="cy-nv" data-id="${E(g.id)}" data-an="0">Fremd</button>`}
-          <button class="small-btn" data-act="cy-nname" data-id="${E(g.id)}">Name</button>
-          ${g.router || g.ich ? "" : `<button class="small-btn ${g.gesperrt ? "go" : "cy-red"}" data-act="cy-nsp" data-id="${E(g.id)}" data-an="${g.gesperrt ? 0 : 1}">${g.gesperrt ? "Freigeben" : "Sperren"}</button>`}
-          ${g.online ? "" : `<button class="small-btn" data-act="cy-nweg" data-id="${E(g.id)}">Vergessen</button>`}</span></div>`;
-    B.innerHTML = `${noPc()}<div class="cy-radar-wrap"><div class="am-card cy-radar-card">${radarSvg(lst)}</div>
-        <div class="am-card"><h4>Heimnetz</h4><div class="am-grid"><div>Online<b>${on.length}</b></div><div>Fremd<b class="${fremd.length ? "bad" : "ok"}">${fremd.length}</b></div>
-          <div>Bekannt<b>${lst.length}</b></div><div>Gesucht<b style="font-size:13px">${when(n.netz.t)}</b></div></div>
-          <div class="hint" style="margin-top:6px">${E((n.netz.netze || []).join(", "))}${n.netz.gateway ? " · Router " + E(n.netz.gateway) : ""}</div>
-          <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-nscan">Jetzt scannen</button></div>
-          <div class="row cy-row"><label>Alle 30 Minuten selbst suchen<small class="hint">Push bei neuen fremden Geräten</small></label><input type="checkbox" class="switch" data-act="cy-nauto" ${n.auto ? "checked" : ""}></div></div></div>
-      <div class="am-card"><h4>Geräte</h4>${lst.length ? `<div class="cy-list">${lst.map(row).join("")}</div>` : '<div class="hint">Noch keine Suche. Beim ersten Scan gelten alle Geräte als vertraut, danach ist jedes neue Gerät erst einmal fremd.</div>'}</div>
-      <div class="am-card"><h4>Sperren über die FRITZ!Box</h4><div class="hint">Am einfachsten: FRITZ!Box-Integration in Home Assistant (Schalter „Internetzugang“). Sonst hier einen FRITZ!Box-Benutzer eintragen.</div>
-        <div class="am-row"><input type="text" id="cy-fh" placeholder="fritz.box" value="${E(n.fritz.host)}" style="width:140px"><input type="text" id="cy-fu" placeholder="Benutzer" value="${E(n.fritz.user)}" autocomplete="off" style="width:140px">
-          <input type="password" id="cy-fp" placeholder="${n.fritz.pass ? "•••••• (gespeichert)" : "Passwort"}" autocomplete="new-password" style="width:160px"><button class="small-btn go" data-act="cy-nfritz">Speichern</button></div></div>
-      <div class="hint">Per Sprache: „Scanne mein Netz“, „Welche Geräte sind im Netz?“, „Sperre das Gerät 192.168.178.40“, „Gib das Gerät Handy frei“.</div>`;
+  /* Aufbau wie Cluster: Summe mit Schalter, je Gerät eine Karte mit Zustand und Knöpfen */
+  function renderNetz(B, auto) {
+    const n = S.n, lst = n.radar || [], on = lst.filter(g => g.online), fremd = on.filter(g => g.fremd), zu = lst.filter(g => g.gesperrt).length, q = S.nq || "alle";
+    const F = [["alle", "Alle", lst.length], ["online", "Online", on.length], ["fremd", "Fremd", lst.filter(g => g.fremd).length], ["zu", "Gesperrt", zu]];
+    const zeig = lst.filter(g => q === "online" ? g.online : q === "fremd" ? g.fremd : q === "zu" ? g.gesperrt : true);
+    const karte = g => GK.card({ n: E(g.anzeige), weg: !g.online, warn: g.fremd || g.koeder, z: g.gesperrt ? ["gesperrt", "warn"] : g.fremd ? [g.online ? "fremd" : "fremd, offline", "warn"] : g.router ? ["Router", "akt"] : g.ich ? ["dieser PC", "akt"] : g.online ? ["online", "gut"] : ["offline", "aus"],
+      body: GK.mut([g.ip, g.mac].filter(Boolean).map(E).join(" · ")) + GK.mut([g.hersteller, g.art].filter(Boolean).map(E).join(" · ")) + GK.mut((g.dienste || []).length ? "Dienste: " + E(g.dienste.join(", ")) : "") + (g.koeder ? '<div class="gk-fe">Hat einen Köder angefasst.</div>' : ""),
+      btns: (g.router || g.ich ? "" : g.fremd ? GK.btn("Vertraut", "cy-nv", { id: g.id }, "go") : GK.btn("Als fremd markieren", "cy-nv", { id: g.id, an: 0 })) + GK.btn("Umbenennen", "cy-nname", { id: g.id })
+        + (g.router || g.ich ? "" : GK.btn(g.gesperrt ? "Freigeben" : "Sperren", "cy-nsp", { id: g.id, an: g.gesperrt ? 0 : 1 }, g.gesperrt ? "go" : "cy-red")) + (g.online ? "" : GK.btn("Vergessen", "cy-nweg", { id: g.id })) });
+    GK.setz(B, GK.sec("NETZ-RADAR", GK.tiles([["Online", on.length, "gerade im Netz", on.length ? "gut" : ""], ["Fremd", fremd.length, fremd.length ? "bitte ansehen" : "alles vertraut", fremd.length ? "warn" : "gut"], ["Bekannt", lst.length, "je gesehen"], ["Gesperrt", zu, "ohne Internet"], ["Gesucht", n.netz.t ? when(n.netz.t) : "nie", E((n.netz.netze || []).join(", ")), "kl"]])
+        + `<div class="gk-msg">${noPc()}</div><div class="gk-row">${GK.btn("⌕ Jetzt scannen", "cy-nscan", {}, "go")}</div>`, GK.sw(n.auto, "Alle 30 Min. selbst suchen", 'data-act="cy-nauto" title="Push bei neuen fremden Geräten"'))
+      + (lst.length ? GK.sec("RADAR", `<div class="cy-radar-card">${radarSvg(lst)}</div>${GK.mut(n.netz.gateway ? "Router " + E(n.netz.gateway) : "")}`) : "")
+      + GK.sec("GERÄTE", GK.grid(zeig.map(karte), lst.length ? "Hier ist gerade keins dabei." : "Noch keine Suche. Beim ersten Scan gelten alle Geräte als vertraut, danach ist jedes neue Gerät erst einmal fremd."),
+        lst.length ? `<span class="gk-nav" style="margin:0">${F.map(([k, t, z]) => `<button type="button" class="small-btn ${k === q ? "on" : ""}" data-act="cy-nfil" data-f="${k}">${t} ${z}</button>`).join("")}</span>` : "")
+      + GK.sec("SPERREN ÜBER DIE FRITZ!BOX", `<div class="gk-mut">Am einfachsten: FRITZ!Box-Integration in Home Assistant (Schalter „Internetzugang“). Sonst hier einen FRITZ!Box-Benutzer eintragen.</div>
+        <div class="gk-row"><input type="text" id="cy-fh" placeholder="fritz.box" value="${E(n.fritz.host)}"><input type="text" id="cy-fu" placeholder="Benutzer" value="${E(n.fritz.user)}" autocomplete="off">
+          <input type="password" id="cy-fp" placeholder="${n.fritz.pass ? "•••••• (gespeichert)" : "Passwort"}" autocomplete="new-password">${GK.btn("Speichern", "cy-nfritz", {}, "go")}</div>`)
+      + GK.info(["<b>Fremd</b> ist jedes Gerät, das nach dem ersten Scan neu dazukommt. Kennst du es, tippe auf „Vertraut“.", "<b>Sperren</b> nimmt dem Gerät den Internetzugang, im Heimnetz bleibt es."],
+        "Per Sprache: „Scanne mein Netz“, „Welche Geräte sind im Netz?“, „Sperre das Gerät 192.168.178.40“, „Gib das Gerät Handy frei“."), auto);
   }
   /* ---------- Decoy ---------- */
   function renderDecoy(B) {
@@ -35142,18 +35318,19 @@ const CYB = (() => {
       <div class="hint">Per Sprache: „Köder an“, „Köder aus“, „Hat jemand die Köder angefasst?“. Eingetippte Passwörter speichert Jarvis nur gekürzt.</div>`;
   }
   /* ---------- Signale ---------- */
-  function renderSig(B) {
-    const s = S.n.signale || {}, w = s.wlan || [], b = s.bluetooth || [];
-    const bar = v => `<span class="cy-bar"><i style="width:${Math.max(4, Math.min(100, v || 0))}%"></i></span>`;
-    const rssi = r => r == null ? 0 : Math.max(0, Math.min(100, (r + 100) * 1.6));
-    B.innerHTML = `${noPc()}<div class="am-card"><h4>Signal-Scanner</h4><div class="hint">WLAN-Netze und Bluetooth-Geräte in der Nähe des PCs bzw. Knotens. Warnt vor offenen WLANs und Trackern (AirTag, SmartTag, Tile), die dir folgen.</div>
-        <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="cy-sscan">Jetzt scannen</button><span class="hint">zuletzt ${when(s.t)}</span></div>
-        ${(s.fehler || []).length ? `<div class="hint bad">${E(s.fehler.join("; "))}</div>` : ""}</div>
-      ${b.some(x => x.tracker) ? `<div class="am-card alarm"><h4>Tracker in der Nähe</h4>${b.filter(x => x.tracker).map(x => `<div>${E(x.tracker)} · ${E(x.adresse)} · ${E(x.rssi)} dBm</div>`).join("")}</div>` : ""}
-      <div class="am-card"><h4>WLAN (${w.length})</h4>${w.length ? `<div class="cy-list">${w.map(x => `<div class="cy-sig"><span><b>${E(x.ssid || "(versteckt)")}</b><small class="hint">${E(x.bssid)}${x.kanal ? " · Kanal " + E(x.kanal) : ""} · ${E(x.auth || "?")}${x.offen ? ' · <span class="bad">offen</span>' : ""}</small></span>${bar(x.signal)}
-          ${x.ssid ? `<button class="small-btn" data-act="cy-wbek" data-ssid="${E(x.ssid)}" data-an="${x.bekannt ? 0 : 1}">${x.bekannt ? "bekannt ✓" : "Bekannt"}</button>` : ""}</div>`).join("")}</div>` : '<div class="hint">Noch nichts gefunden.</div>'}</div>
-      <div class="am-card"><h4>Bluetooth (${b.length})</h4>${b.length ? `<div class="cy-list">${b.map(x => `<div class="cy-sig"><span><b class="${x.tracker ? "bad" : ""}">${E(x.name || x.tracker || "unbenannt")}</b><small class="hint">${E(x.adresse)} · ${E(x.rssi)} dBm</small></span>${bar(rssi(x.rssi))}</div>`).join("")}</div>` : '<div class="hint">Noch nichts gefunden.</div>'}</div>
-      <div class="hint">Per Sprache: „Scanne die Signale“, „Ist ein Tracker in meiner Nähe?“.</div>`;
+  function renderSig(B, auto) {
+    const s = S.n.signale || {}, w = s.wlan || [], b = s.bluetooth || [], tr = b.filter(x => x.tracker), offen = w.filter(x => x.offen);
+    const wk = x => GK.card({ n: E(x.ssid || "(versteckt)"), warn: x.offen && !x.bekannt, z: x.offen ? ["offen", "warn"] : x.bekannt ? ["bekannt", "gut"] : ["verschlüsselt", "akt"],
+      body: GK.bar("Signal", x.signal, `${Math.round(+x.signal || 0)} %`) + GK.mut([E(x.bssid), x.kanal && "Kanal " + E(x.kanal), E(x.auth || "?")].filter(Boolean).join(" · ")),
+      btns: x.ssid ? GK.btn(x.bekannt ? "Nicht mehr bekannt" : "Als bekannt merken", "cy-wbek", { ssid: x.ssid, an: x.bekannt ? 0 : 1 }) : "" });
+    const bk = x => GK.card({ n: E(x.name || x.tracker || "unbenannt"), warn: !!x.tracker, z: x.tracker ? ["Tracker", "warn"] : ["in der Nähe", "akt"],
+      body: (x.rssi != null ? GK.bar("Signal", GK.sig(x.rssi), E(x.rssi) + " dBm") : "") + GK.mut(E(x.adresse)) + (x.tracker ? `<div class="gk-fe">${E(x.tracker)}: Gehört er dir nicht, prüfe Taschen, Jacke und Auto.</div>` : "") });
+    GK.setz(B, GK.sec("SIGNAL-SCANNER", GK.tiles([["WLAN", w.length, "Netze in der Nähe"], ["Offen", offen.length, offen.length ? "ohne Passwort" : "keins ohne Passwort", offen.length ? "warn" : w.length ? "gut" : ""], ["Bluetooth", b.length, "Geräte in der Nähe"],
+          ["Tracker", tr.length, tr.length ? "bitte nachsehen" : "keiner gefunden", tr.length ? "warn" : b.length ? "gut" : ""], ["Zuletzt", s.t ? when(s.t) : "nie", "", "kl"]])
+        + `<div class="gk-msg">${noPc()}</div>${(s.fehler || []).length ? `<div class="gk-fe">${E(s.fehler.join("; "))}</div>` : ""}`, GK.btn("⌕ Jetzt scannen", "cy-sscan", {}, "go"))
+      + (tr.length ? GK.sec("TRACKER IN DER NÄHE", GK.grid(tr.map(bk))) : "")
+      + GK.sec("WLAN", GK.grid(w.map(wk), "Noch nichts gefunden.")) + GK.sec("BLUETOOTH", GK.grid(b.filter(x => !x.tracker).map(bk), tr.length ? "Sonst nichts gefunden." : "Noch nichts gefunden."))
+      + GK.info(["<b>Gemessen wird</b> am PC bzw. am Raspberry Pi, nicht am Handy.", "<b>Warnung</b> gibt es bei offenen WLANs und bei Trackern (AirTag, SmartTag, Tile), die dir folgen könnten."], "Per Sprache: „Scanne die Signale“, „Ist ein Tracker in meiner Nähe?“."), auto);
   }
   /* ---------- Bedrohungs-Feed ---------- */
   function renderFeed(B) {
@@ -35399,6 +35576,7 @@ const CYB = (() => {
     if (a === "cy-tab") { if (SOLO[b.dataset.tab]) return open(true, b.dataset.tab); S.tab = b.dataset.tab; await load(); return show(); }
     if (a === "cy-reload") { S.n = null; await load(); return show(); }
     if (NETA.has(a)) return netAct(a, b);
+    if (a === "cy-nfil") { S.nq = b.dataset.f; return show(); }
     if (a === "cy-wache") return wache();
     if (a === "cy-ld") { if (!(await jConfirm("Protokoll Lockdown jetzt auslösen? PCs werden gesperrt, Rollläden gehen zu.", { title: "Lockdown", ok: "Auslösen" }))) return; b.disabled = true; S.busy = true; res(await post({ aktion: "lockdown" })); S.busy = false; S.d = await get(); return show("lockdown"); }
     if (a === "cy-aus") { let pin = ($("#cy-pin") || {}).value || ""; if (S.d.schluessel.aktiv && !pin) { pin = await jPrompt("Stimm-Schlüssel: Code eingeben", "", { ok: "Aufheben", tag: "J.A.R.V.I.S · LOCKDOWN" }); if (!pin) return; } res(await post({ aktion: "aufheben", pin, oeffnen: !!b.dataset.oeffnen })); S.d = await get(); return show(); }
@@ -35428,7 +35606,7 @@ const CYB = (() => {
       + (n ? `<div class="site-row"><span class="dot ${fr.length ? "bad" : on.length ? "ok" : ""}"></span><span>Netz: ${on.length} online${fr.length ? ", " + fr.length + " fremd" : ""}<small>${fd.length ? fd.length + " Punkt(e) im Bedrohungs-Feed" : "Feed sauber"}</small></span></div>` : "");
   }
   function flag(j) { const p = $("#cyt-box"); if (p && vis("cyber") && Date.now() - (flag.t || 0) > 20000) { flag.t = Date.now(); tile(); } }
-  return { SH, open, tile, flag, refresh() { if (isOn()) get().then(d => { S.d = d; show(); }); if (vis("cyber")) tile(); }, voice(c) { open(true, c && c.tab); } };
+  return { SH, open, tile, flag, refresh() { if (isOn()) get().then(d => { S.d = d; show("", ["netz", "signale"].includes(S.tab)); }); if (vis("cyber")) tile(); }, voice(c) { open(true, c && c.tab); } };
 })();
 { const _cyPrevRefresh = refreshPanels; refreshPanels = function () { _cyPrevRefresh(); if (vis("cyber")) CYB.tile(); }; }
 setTimeout(() => { if (vis("cyber")) CYB.tile(); }, 2100);
@@ -35747,7 +35925,7 @@ const VIEWS = (() => {
   function back(el) {
     el = el || pages().sort((a, b) => (+getComputedStyle(b).zIndex || 0) - (+getComputedStyle(a).zIndex || 0))[0];
     if (!el) return false;
-    if (el.id === "esp-dlg" && ESPDEV.raus()) return true;  // ThinkKira-Programm: erst zurück zu „Alle Geräte“
+    { const M = { "esp-dlg": ESPDEV, "knot-dlg": KNOT, "rv-dlg": RVW, "spot-dlg": SPOT }[el.id]; if (M && M.raus()) return true; }  // Geräte-Seiten: aus einem Gerät/Werkzeug erst zurück zur Übersicht
     const f = featOf(el);
     if (f) H.stack = H.stack.filter(x => x !== f.id);
     closeEl(el);
@@ -36537,6 +36715,7 @@ const HUB = (() => {
     }
     s.hidden = !h; s.setAttribute("aria-label", h ? h.n : "");
     s.dataset.k = vid + "|" + (h ? h.n : "") + "|" + ms.join(","); s.dataset.from = id; s.innerHTML = html;
+    requestAnimationFrame(() => { const on = s.querySelector(".on"); if (on) s.scrollLeft = on.offsetLeft - s.offsetLeft - (s.clientWidth - on.offsetWidth) / 2; });   // Handy: der offene Reiter steht im Bild
     kopf(el, id, s);
   }
   /* ---- Gleiche Kopfzeile in jedem Gruppen-Fenster (Sven 21.12.: „Überschriften überall, alles gleich“) ----
