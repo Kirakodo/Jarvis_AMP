@@ -26100,7 +26100,7 @@ try { renderSheet(); } catch {}
 <script>
 /* ================= Rabbit R1 zum Jarvis-Gerät machen (USB am PC oder Jarvis-Knoten) ================= */
 const R1 = (() => {
-  const S = { d: null, z: null, busy: false, sich: true, ziel: "", poll: 0 };
+  const S = { d: null, z: null, busy: false, sich: true, dev: false, ziel: "", poll: 0 };
   const E = s => escapeHtml(String(s ?? ""));
   const post = async b => { try { return await jantwort(await jpost("/j/r1", b)); } catch (e) { return { fehler: e.message }; } };
   const ZU = { keins: "R1 nicht erkannt (aus ist normal)", preloader: "R1 im Start-Modus", fastboot: "R1 im Fastboot-Modus", fastbootd: "R1 im Fastboot-Modus",
@@ -26165,6 +26165,7 @@ const R1 = (() => {
     if (!lauf) {
       h += GK.sec("WO STECKT DER R1?", (S.z && S.z.fehler ? `<div class="gk-fe">${E(S.z.fehler)}</div>` : GK.grid(zl.map(zielCard), S.busy ? "Frage PC und Raspberry Pi …" : "Kein PC und kein Raspberry Pi mit Jarvis an. Jarvis am PC öffnen, dann „Neu prüfen“."))
         + `<label class="r1-chk"><input type="checkbox" id="r1-sich" ${S.sich ? "checked" : ""} data-act="r1-sich"> <span><b>Vorher komplett sichern</b> (empfohlen, ca. 11 GB, ~20 Min.). Nur damit kommst du zurück zum Original.</span></label>
+        <label class="r1-chk"><input type="checkbox" id="r1-dev" ${S.dev ? "checked" : ""} data-act="r1-dev"> <span><b>Entwicklermodus ist frei</b> (offizieller Rabbit-Weg, ohne Start-Modus). Der R1 bleibt dabei an und läuft mit rabbitOS. Keine Sicherung, zurück geht mit dem Rabbit Flash Tool.</span></label>
         <details class="r1-wl" ${!d.wlan_gemerkt && /WLAN bitte/.test((d.job && (d.job.ergebnis || d.job.meldung || d.job.text)) || "") ? "open" : ""}><summary>WLAN für den R1${d.wlan_gemerkt ? ": „" + E(d.wlan_gemerkt) + "“ (gemerkt)" : " (sonst nimmt Jarvis das WLAN des PCs/Knotens)"}</summary>
           <div class="wn-row"><input type="text" id="r1-ssid" placeholder="WLAN-Name" autocomplete="off"><input type="password" id="r1-pw" placeholder="Passwort" autocomplete="off"></div>
           <p class="hint">Einmal eintragen reicht: Jarvis merkt sich das WLAN (nur auf deinem Server) und nimmt es für alle weiteren Geräte. Leer lassen = gemerktes WLAN bzw. das WLAN des PCs.</p></details>`);
@@ -26180,7 +26181,7 @@ const R1 = (() => {
     const tz = await treiberBedarf(ziel, art);
     let treiber_ok = false;
     if (art === "start") {  // eine Abfrage für alles: Umflashen + (falls nötig) Treiber
-      const ok = await jConfirm(`${(S.d && S.d.risiko) || ""}\n\n${S.sich ? "Vorher wird alles gesichert." : "OHNE Sicherung: kein Zurück zum Original!"}`
+      const ok = await jConfirm(`${(S.d && S.d.risiko) || ""}\n\n${S.dev ? "Entwicklermodus-Weg: keine Sicherung, zurück zu rabbitOS mit dem Rabbit Flash Tool." : S.sich ? "Vorher wird alles gesichert." : "OHNE Sicherung: kein Zurück zum Original!"}`
         + (tz ? "\n\n" + treiberText(tz) : "") + "\n\nJetzt umflashen?",
         { title: "Rabbit R1 umflashen", ok: "Umflashen", danger: true });
       if (!ok) return;
@@ -26189,7 +26190,7 @@ const R1 = (() => {
       treiber_ok = await treiberFrage(ziel, art, tz);
       if (treiber_ok === null) return;
     }
-    const r = await post({ aktion: art, ziel, sicherung: S.sich, ssid: ($("#r1-ssid")?.value || "").trim(), passwort: $("#r1-pw")?.value || "", treiber_ok });
+    const r = await post({ aktion: art, ziel, sicherung: S.sich && !S.dev, weg: S.dev ? "entwickler" : "auto", ssid: ($("#r1-ssid")?.value || "").trim(), passwort: $("#r1-pw")?.value || "", treiber_ok });
     if (r.fehler) return toast(r.fehler, "err");
     toast(r.meldung || "Läuft", "ok");
     await load(false); tick();
@@ -26224,6 +26225,7 @@ const R1 = (() => {
     if (a === "r1-reload") return load(true);
     if (a === "r1-ziel") { S.ziel = b.value; return render(); }
     if (a === "r1-sich") { S.sich = b.checked; return; }
+    if (a === "r1-dev") { S.dev = b.checked; return; }
     if (b.dataset.z && (a === "r1-start" || a === "r1-setup")) S.ziel = b.dataset.z;
     if (a === "r1-start") return start("start");
     if (a === "r1-setup") return start("einrichten");

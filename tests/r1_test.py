@@ -86,6 +86,8 @@ if a[:1] == ["install"]:
     print("Performing Streamed Install\\nSuccess"); sys.exit(0)
 if a[:2] == ["reboot", "-p"]:
     put(mode="aus"); sys.exit(0)
+if a[:2] == ["reboot", "bootloader"]:
+    put(mode="fastboot"); sys.exit(0)
 if a[:1] == ["shell"]:
     c = a[1]
     if "sys.boot_completed" in c: print("1")
@@ -109,6 +111,10 @@ if a[:2] == ["getvar", "is-userspace"]:
     print("is-userspace: " + ("yes" if s["mode"] == "fastbootd" else "no"), file=sys.stderr); sys.exit(0)
 if a[:2] == ["getvar", "unlocked"]:
     print("unlocked: " + ("yes" if s.get("unlocked") else "no"), file=sys.stderr); sys.exit(0)
+if a[:2] == ["flashing", "unlock"] and not s.get("unlocked") and not s.get("nounlock"):
+    put(unlocked=True); print("OKAY", file=sys.stderr); sys.exit(0)
+if a[:1] == ["reboot-bootloader"]:
+    put(mode="fastboot"); print("OKAY"); sys.exit(0)
 if a[:2] == ["flashing", "unlock"]:
     print("FAILED (remote: 'not allowed')" if s.get("unlocked") else "OKAY", file=sys.stderr); sys.exit(1 if s.get("unlocked") else 0)
 if a[:1] == ["reboot-fastboot"]:
@@ -291,6 +297,26 @@ xml = h._r1_prefs_xml("https://jarvis.example:8765", "ab" * 32)
 check('<string name="url">https://jarvis.example:8765</string>' in xml and '<string name="pin">' + "ab" * 32 in xml, "Prefs-XML wie Pin.java")
 check("Sicherung liegt" in (j.get("meldung") or ""), f"Meldung nennt den Ort der Sicherung: {j.get('meldung')}")
 check(state().get("unlocked") and state().get("flashed_system"), "R1 entsperrt und system geschrieben")
+
+# ------------------------------------------------------------------ 1b) Entwicklermodus-Weg (rabbitOS mit adb, kein Start-Modus)
+LOG.unlink()
+STATE.unlink()
+state(mode="adb")
+r = h._pc_do("r1_flash", {"sicherung": True, "url": "https://jarvis.example:8765", "fp": "ab" * 32, "einmal": "T2"})
+j = wait_job(90)
+L = flog()
+check(j.get("ok") is True, f"Entwicklermodus-Weg fertig: {j.get('meldung')}\n{j.get('log', '')[-1200:] if not j.get('ok') else ''}")
+check("mtk " not in L and "adb -s R1TEST reboot bootloader" in L, "kein mtkclient, R1 per adb in den Bootloader")
+check(L.find("fastboot flashing unlock") < L.find("fastboot -w") and state().get("flashed_system"), "erst entsperren, dann löschen + system")
+check("keine Komplett-Sicherung" in (j.get("log") or ""), "Protokoll sagt: keine Sicherung auf diesem Weg")
+
+LOG.unlink()
+STATE.unlink()
+state(mode="fastboot", nounlock=True)
+h._pc_do("r1_flash", {"sicherung": False, "weg": "entwickler", "url": "https://x"})
+j = wait_job(90)
+check(j.get("ok") is False and "Device modification" in (j.get("meldung") or "") and "fastboot -w" not in flog(),
+      f"nicht entsperrbar -> klare Meldung, nichts gelöscht: {j.get('meldung')}")
 
 # ------------------------------------------------------------------ 2) Sicherheit
 LOG.unlink()

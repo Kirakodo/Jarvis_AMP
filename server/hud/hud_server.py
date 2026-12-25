@@ -76062,7 +76062,7 @@ def _r1_winusb_ok() -> bool:
         except OSError:
             continue
         # 20FF = Preloader-Kennung des Rabbit R1 (ältere Jarvis-INF hatte nur 2000) -> fehlt sie, richtet Jarvis WinUSB neu ein
-        if "vid_0e8d&pid_2000" in t and "vid_0e8d&pid_20ff" in t and "winusb" in t:
+        if "vid_0e8d&pid_2000" in t and "vid_0e8d&pid_20ff" in t and "vid_18d1&pid_4ee0" in t and "winusb" in t:
             return _r1_ase_ok()
     return False
 
@@ -76150,6 +76150,10 @@ DriverVer   = 12/20/2026,1.0.0.0
 %Anbieter% = Geraete,NTamd64,NTarm64
 
 [Geraete.NTamd64]
+%NameFb% = Fb_Install, USB\VID_18D1&PID_4EE0
+%NameFb% = Fb_Install, USB\VID_18D1&PID_D00D
+%NameFb% = Fb_Install, USB\VID_0E8D&PID_201C
+%NameFb% = Fb_Install, USB\VID_0BB4&PID_0C01
 %Name% = USB_Install, USB\VID_0E8D&PID_0003
 %Name% = USB_Install, USB\VID_0E8D&PID_2000
 %Name% = USB_Install, USB\VID_0E8D&PID_2001
@@ -76158,6 +76162,10 @@ DriverVer   = 12/20/2026,1.0.0.0
 %Name% = USB_Install, USB\VID_0E8D&PID_3000
 
 [Geraete.NTarm64]
+%NameFb% = Fb_Install, USB\VID_18D1&PID_4EE0
+%NameFb% = Fb_Install, USB\VID_18D1&PID_D00D
+%NameFb% = Fb_Install, USB\VID_0E8D&PID_201C
+%NameFb% = Fb_Install, USB\VID_0BB4&PID_0C01
 %Name% = USB_Install, USB\VID_0E8D&PID_0003
 %Name% = USB_Install, USB\VID_0E8D&PID_2000
 %Name% = USB_Install, USB\VID_0E8D&PID_2001
@@ -76179,9 +76187,25 @@ AddReg = Dev_AddReg
 [Dev_AddReg]
 HKR,,DeviceInterfaceGUIDs,0x10000,"{4B5A7C61-9E2D-4F3B-8A61-0C3D52A7E8F1}"
 
+; Fastboot (Entwicklermodus-Weg): WinUSB mit der Android-Schnittstelle, die fastboot.exe sucht
+[Fb_Install]
+Include = winusb.inf
+Needs   = WINUSB.NT
+
+[Fb_Install.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[Fb_Install.HW]
+AddReg = Fb_AddReg
+
+[Fb_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{F72FE0D4-CBCB-407d-8814-9ED673D0DD6B}"
+
 [Strings]
 Anbieter = "Jarvis"
 Name     = "MediaTek PreLoader (Jarvis WinUSB)"
+NameFb   = "Rabbit R1 Fastboot (Jarvis WinUSB)"
 '@
 Set-Content -Path (Join-Path $t 'jarvis_r1_winusb.inf') -Value $inf -Encoding ASCII
 $os = '2:6.1,2:6.2,2:6.3,2:10.0'
@@ -76773,25 +76797,8 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
         "" if verbunden else " Die Jarvis-Adresse muss einmal am R1 eingegeben werden.") + ("" if ssid else " WLAN bitte am R1 einrichten (hier war keins zu finden).")
 
 
-def _r1_flash(job: dict, log, a: dict) -> str:
-    os.environ.pop("ANDROID_SERIAL", None)
-    d = _r1_dir()
-    backup = bool(a.get("sicherung"))
-    _r1_step(job, log, "Werkzeuge vorbereiten", 1)
-    _r1_tools(job, log, 1, 6, treiber_ok=bool(a.get("treiber_ok")))
-    if (m := _r1_nur_echo()):
-        raise RuntimeError(f"Am Kabel hängt ein {ECHO_MODELLE[m]['name']}, kein R1. Am Gerät wurde nichts verändert. Bitte den Echo abziehen und den R1 anstecken.")
-    need = 5.0 + (R1_BACKUP_GB if backup else 0) - (3.5 if (d / "base" / "system.img").is_file() else 0)
-    if _r1_free_gb(d) < need:
-        raise RuntimeError(f"Zu wenig Platz in {d}: {_r1_free_gb(d)} GB frei, gebraucht werden etwa {round(need)} GB"
-                           + (" (davon ~11 GB für die Sicherung)." if backup else "."))
-    _r1_step(job, log, "Basis-Image laden und prüfen", 6)
-    xz = _r1_download(job, log, R1_BASE["system"]["url"], d / "base" / "system.img.xz", R1_BASE["system"]["sha256"],
-                      R1_BASE["system"]["groesse"], 6, 20)
-    img = _r1_unxz(job, log, xz, d / "base" / "system.img", R1_BASE["system"]["entpackt"], 20, 26)
-    vb = _r1_download(job, log, R1_BASE["vbmeta"]["url"], d / "base" / "vbmeta.img", R1_BASE["vbmeta"]["sha256"], 4096, 26, 27)
-    an = ("R1 ausschalten (Einstellungen › Ausschalten), USB-Kabel abziehen, bis der Bildschirm ganz dunkel ist, dann wieder einstecken. "
-          "Zeigt er nur die Lade-Animation: Kabel nochmal abziehen und neu einstecken (Jarvis fängt ihn in der ersten Sekunde ab).")
+def _r1_flash_mtk(job: dict, log, d: Path, backup: bool, an: str) -> Path | None:
+    """Weg über den MediaTek-Start-Modus (mtkclient): optional Komplett-Sicherung, seccfg entsperren, FASTBOOT senden."""
     bdir = None
     if backup:
         _r1_step(job, log, "Komplette Sicherung", 28, an)
@@ -76821,9 +76828,100 @@ def _r1_flash(job: dict, log, a: dict) -> str:
     _r1_step(job, log, "In den Fastboot-Modus", 59, "Falls nichts passiert: USB-Kabel am R1 kurz abziehen und wieder einstecken.")
     _r1_boot_fastboot(job, log)
     job["hinweis"] = ""
+    return bdir
+
+
+R1_DEV_HINWEIS = ("R1 einschalten (rabbitOS mit Entwicklermodus) und per USB-Datenkabel anstecken. Fragt der R1 nach USB-Debugging: "
+                  "„Zulassen“ tippen. Kommt nichts: R1 mit dem offiziellen Rabbit Flash Tool (Chrome) in den Fastboot-Modus bringen.")
+
+
+def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
+    """Entwicklermodus-Weg: R1 per adb in den Bootloader (fastboot) schicken oder warten, bis er dort ist (Rabbit Flash Tool)."""
+    t0, gesagt, gesendet = time.time(), "", 0.0
+    while time.time() - t0 < wait:
+        if job.get("abbrechen") and job.get("abbrechbar", True):
+            raise _R1Stop()
+        st = _r1_state()
+        z = st["zustand"]
+        if z in ("adb", "fastboot", "fastbootd") and (m := echo_modell(st.get("info") or "") or _r1_nur_echo()):  # nie einen Echo umflashen
+            raise RuntimeError(f"Am Kabel hängt ein {ECHO_MODELLE[m]['name']}. Am Gerät wurde nichts verändert. Bitte den Echo abziehen und nur den R1 anstecken.")
+        if z == "fastbootd":  # fastbootd (Android-Userspace) entsperrt nicht -> in den echten Bootloader
+            _r1_fb(job, log, "reboot-bootloader", ok_fail=True, timeout=60)
+            time.sleep(5)
+            continue
+        if z == "fastboot":
+            log("R1 ist im Fastboot-Modus.")
+            return
+        if z == "adb_gesperrt" and gesagt != z:
+            gesagt = z
+            job["hinweis"] = "Am R1 „USB-Debugging zulassen“ antippen (Haken bei „Immer zulassen“)."
+            log(job["hinweis"])
+        elif z == "adb" and time.time() - gesendet > 60:
+            gesendet = time.time()
+            log("R1 per adb gefunden (" + (st.get("info") or st.get("geraet") or "") + "). Schicke ihn in den Fastboot-Modus …")
+            c, out = _r1_adb("-s", st["geraet"], "reboot", "bootloader", timeout=30)
+            if c != 0:
+                log("adb reboot bootloader: " + out.strip()[-200:])
+        elif z == "preloader" and gesagt != z:
+            gesagt = z
+            log("Der R1 ist im Start-Modus. Für den Entwicklermodus-Weg bitte normal einschalten (rabbitOS) und anstecken.")
+        elif z == "keins" and not gesagt:
+            gesagt = z
+            job["hinweis"] = R1_DEV_HINWEIS
+            log("Warte auf den R1 (adb oder fastboot) …")
+        time.sleep(2)
+    raise RuntimeError("Der R1 kam nicht in den Fastboot-Modus. Ist der Entwicklermodus in rabbitOS frei und USB-Debugging an? "
+                       "Sonst den R1 mit dem offiziellen Rabbit Flash Tool in den Fastboot-Modus bringen und nochmal starten.")
+
+
+def _r1_flash(job: dict, log, a: dict) -> str:
+    os.environ.pop("ANDROID_SERIAL", None)
+    d = _r1_dir()
+    backup = bool(a.get("sicherung"))
+    _r1_step(job, log, "Werkzeuge vorbereiten", 1)
+    _r1_tools(job, log, 1, 6, treiber_ok=bool(a.get("treiber_ok")))
+    if (m := _r1_nur_echo()):
+        raise RuntimeError(f"Am Kabel hängt ein {ECHO_MODELLE[m]['name']}, kein R1. Am Gerät wurde nichts verändert. Bitte den Echo abziehen und den R1 anstecken.")
+    need = 5.0 + (R1_BACKUP_GB if backup else 0) - (3.5 if (d / "base" / "system.img").is_file() else 0)
+    if _r1_free_gb(d) < need:
+        raise RuntimeError(f"Zu wenig Platz in {d}: {_r1_free_gb(d)} GB frei, gebraucht werden etwa {round(need)} GB"
+                           + (" (davon ~11 GB für die Sicherung)." if backup else "."))
+    _r1_step(job, log, "Basis-Image laden und prüfen", 6)
+    xz = _r1_download(job, log, R1_BASE["system"]["url"], d / "base" / "system.img.xz", R1_BASE["system"]["sha256"],
+                      R1_BASE["system"]["groesse"], 6, 20)
+    img = _r1_unxz(job, log, xz, d / "base" / "system.img", R1_BASE["system"]["entpackt"], 20, 26)
+    vb = _r1_download(job, log, R1_BASE["vbmeta"]["url"], d / "base" / "vbmeta.img", R1_BASE["vbmeta"]["sha256"], 4096, 26, 27)
+    an = ("R1 ausschalten (Einstellungen › Ausschalten), USB-Kabel abziehen, bis der Bildschirm ganz dunkel ist, dann wieder einstecken. "
+          "Zeigt er nur die Lade-Animation: Kabel nochmal abziehen und neu einstecken (Jarvis fängt ihn in der ersten Sekunde ab).")
+    bdir = None
+    weg = str(a.get("weg") or "auto")
+    zst = _r1_state(quick=True)["zustand"] if weg != "mtk" else "keins"
+    if weg == "entwickler" or (weg == "auto" and zst in ("adb", "adb_gesperrt", "fastboot", "fastbootd")):
+        # Offizieller Rabbit-Entwicklermodus: rabbitOS gibt adb frei bzw. der R1 ist schon in fastboot -> kein kurzer Start-Modus,
+        # kein mtkclient. Eine Komplett-Sicherung gibt es auf diesem Weg nicht; zurück zu rabbitOS geht mit dem Rabbit Flash Tool.
+        if backup:
+            log("Entwicklermodus-Weg: keine Komplett-Sicherung möglich (die braucht den Start-Modus). Zurück zu rabbitOS geht mit dem "
+                "offiziellen Rabbit Flash Tool.")
+        job["sicherung"], job["weg_dev"] = False, True
+        _r1_step(job, log, "In den Fastboot-Modus", 54, R1_DEV_HINWEIS)
+        _r1_dev_fastboot(job, log)
+        job["hinweis"] = ""
+        job["abbrechbar"] = False
+    else:
+        bdir = _r1_flash_mtk(job, log, d, backup, an)
     _r1_step(job, log, "Basis-Android aufspielen", 61)
     log(_r1_fb(job, log, "getvar", "unlocked", ok_fail=True)[-200:])
     _r1_fb(job, log, "flashing", "unlock", ok_fail=True)  # „not allowed“ = schon entsperrt
+    if job.get("weg_dev"):
+        u = _r1_fb(job, log, "getvar", "unlocked", ok_fail=True).lower()
+        if "unlocked: yes" not in u:
+            job["hinweis"] = "Am R1 das Entsperren bestätigen, falls er danach fragt."
+            time.sleep(20)
+            u = _r1_fb(job, log, "getvar", "unlocked", ok_fail=True).lower()
+            job["hinweis"] = ""
+        if "unlocked: no" in u:
+            raise RuntimeError("Der R1 lässt sich nicht entsperren. In OS3 unter Einstellungen › r1 › Entwickler bei „Device modification“ "
+                               "auf „unlock“ stellen (R1 muss dabei an und online sein), dann nochmal umflashen. Am R1 wurde nichts gelöscht.")
     _r1_fb(job, log, "-w", ok_fail=True)
     _r1_fb(job, log, "--disable-verity", "--disable-verification", "flash", "vbmeta", str(vb), timeout=120)
     _r1_fb(job, log, "reboot-fastboot", ok_fail=True, timeout=60)
@@ -77037,7 +77135,7 @@ def _geraete_wlan_name() -> str:
 
 
 async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: str = "", ssid: str = "", passwort: str = "",
-                   url: str = "", name: str = "", treiber_ok: bool = False) -> dict:
+                   url: str = "", name: str = "", treiber_ok: bool = False, weg: str = "auto") -> dict:
     j = _r1_srv.get("job")
     if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 120:
         raise RuntimeError(f"Am R1 läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
@@ -77057,7 +77155,7 @@ async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: s
             up = PREFS_UPSTREAM or ""
         ssid, passwort = _geraete_wlan(ssid, passwort)
         args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin",
-                "treiber_ok": bool(treiber_ok)}
+                "treiber_ok": bool(treiber_ok), "weg": weg if weg in ("auto", "entwickler", "mtk") else "auto"}
         args["url"] = up
         args["fp"] = _r1_server_fp(up)
         action = "r1_flash" if art == "flash" else "r1_einrichten"
@@ -77065,7 +77163,8 @@ async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: s
     _r1_srv.update(ziel=z["id"], job={"id": r.get("job"), "titel": {"r1_flash": "R1 umflashen", "r1_einrichten": "Jarvis auf dem R1 einrichten",
                                                                       "r1_restore": "R1 auf Original zurücksetzen"}[action],
                                       "t": time.time(), "seen": time.time(), "prozent": 0, "fertig": False, "ziel_name": z["name"],
-                                      "sicherung": bool(sicherung) if action == "r1_flash" else None, "art": action})
+                                      "sicherung": (bool(sicherung) and weg != "entwickler") if action == "r1_flash" else None,
+                                      "art": action, "weg": weg})
     asyncio.get_running_loop().create_task(_r1_watch(dev, z["id"]))
     wo = z["name"] + (" (Jarvis-Knoten)" if z.get("knoten") else "")
     if action == "r1_restore":
@@ -77165,7 +77264,7 @@ async def r1_post(request: Request):
             return JSONResponse(await r1_start(dev, {"start": "flash", "einrichten": "setup", "wiederherstellen": "restore"}[a],
                                                bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
                                                str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or ""),
-                                               treiber_ok=d.get("treiber_ok") is True))
+                                               treiber_ok=d.get("treiber_ok") is True, weg=str(d.get("weg") or "auto")))
         if a == "usbdk_entfernen":
             return JSONResponse(await _esp_pc_only(dev, "r1_usbdk_entfernen", {}, 30, target=str(d.get("ziel") or "")))
         if a == "abbrechen":
@@ -77205,11 +77304,13 @@ async def _t_r1_usbdk_entfernen(a, ctx):
        "Sicherung, Bootloader entsperren, Android-Basis aufspielen, Jarvis-App als Startbildschirm/Sprachassistent, WLAN und Anmeldung "
        "einrichten. LÖSCHT den R1 und ersetzt rabbitOS. sicherung=true (Standard, empfohlen) sichert vorher alles (~11 GB) für ein Zurück. "
        "ziel nur, wenn der Nutzer ein bestimmtes Gerät nennt (z. B. Knoten-Name).",
-       {"sicherung": ("text", False, "ja|nein, Standard ja"), "ziel": ("text", False, "")}, "kritisch", group=_R1G)
+       {"sicherung": ("text", False, "ja|nein, Standard ja"), "ziel": ("text", False, ""),
+        "weg": ("text", False, "auto|entwickler (offizieller Rabbit-Entwicklermodus: per adb/fastboot, ohne Start-Modus und ohne Sicherung)|mtk")},
+       "kritisch", group=_R1G)
 async def _t_r1_umflashen(a, ctx):
     sich = str(a.get("sicherung") or "ja").strip().lower() not in ("nein", "false", "0", "aus", "ohne")
     try:
-        r = await r1_start((ctx or {}).get("dev", ""), "flash", sich, str(a.get("ziel") or ""))
+        r = await r1_start((ctx or {}).get("dev", ""), "flash", sich, str(a.get("ziel") or ""), weg=str(a.get("weg") or "auto").strip().lower())
     except (RuntimeError, ValueError) as exc:
         return {"fehler": str(exc)}
     return {**r, "_client": {"r1": {"open": True}}}
@@ -77301,6 +77402,7 @@ SPOT_GESTE = ("Spot vom Strom nehmen. Alle drei Tasten oben (Lauter, Leiser, Mut
 SPOT_UDEV = """SUBSYSTEM=="usb", ATTR{idVendor}=="1949", MODE="0666"
 SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", MODE="0666"
 SUBSYSTEM=="usb", ATTR{idVendor}=="0bb4", ATTR{idProduct}=="0c01", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="2b23", MODE="0666"
 SUBSYSTEM=="usb", ATTR{idVendor}=="0e8d", MODE="0666"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="0e8d", MODE="0666"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1949", MODE="0666"

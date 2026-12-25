@@ -142,6 +142,11 @@ c = h._pc_do("r1_check", {})
 check(c.get("zustand") == "keins", f"ein Echo am Kabel gilt nicht als R1: {c.get('zustand')}")
 c = h._pc_do("spot_check", {})
 check(c.get("zustand") == "adb" and c.get("modell") == "rook" and c.get("knoten"), f"Echo erkannt: {c.get('zustand')} {c.get('modell')}")
+try:
+    h._r1_dev_fastboot({}, lambda *x: None, wait=5)
+    check(False, "Entwicklermodus-Weg lehnt einen Echo ab")
+except RuntimeError as exc:
+    check("Echo" in str(exc) and "reboot" not in befehle(), f"Entwicklermodus-Weg lehnt einen Echo ab: {exc}")
 zustand(geraet="gsi_r1\nr1")
 check(h._pc_do("r1_check", {}).get("zustand") == "adb", "ein echter R1 wird weiter erkannt")
 zustand(geraet="")
