@@ -76518,12 +76518,149 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
     finally:
         pwf.unlink(missing_ok=True)
     os.environ.pop("ANDROID_SERIAL", None)
+    # Sven (24.12.): nach dem Umbau stand der Spot ohne WLAN da. Jetzt prüfen und, wenn er nicht drin ist, über USB eintragen.
+    _r1_step(job, log, "WLAN prüfen", 99)
+    a2 = {**a, "serial": ser}
+    try:
+        ip = _t5_wlan_lauf(job, log, a2, 99, 99, nur_pruefen=True) or _t5_wlan_lauf(job, log, a2, 99, 99)
+        log(f"Echo ist im WLAN ({ip}).")
+    except RuntimeError as exc:
+        log(f"WLAN: {exc}")
+        return ("TECHO5 läuft auf dem Echo Spot, aber er ist noch nicht im WLAN. " + str(exc)
+                + " Die Sicherung liegt am PC in " + str(sich) + ".")
     up = str(a.get("url") or "")
     return ("TECHO5 läuft auf dem Echo Spot. Jetzt noch das Jarvis-Add-on: Setup-Seite des Spots im Browser öffnen "
             "(Adresse zeigt der Spot), Add-ons › „Install your own add-on“, Adresse " + T5_EINTRAG_URL
             + " eintragen, installieren, in den Einstellungen des Add-ons Jarvis-Adresse" + (f" ({up})" if up else "")
             + ", Passwort und den Zertifikat-Fingerabdruck aus Jarvis › Echo Spot › Ohne Android eintragen, "
             "unter „Clock style“ Jarvis wählen. Die Sicherung liegt am PC in " + str(sich) + ".")
+
+
+# Sven (24.12.): „WLAN bitte auch bei TECHO5 automatisch eintragen“: der Spot stand nach dem Umbau mit TECHO5 ohne WLAN da.
+# TECHO5 hat am Spot keine eigene WLAN-Seite; eingetragen wird über die USB-Konsole, wie tools/show-wifi.py bei HuskerMinion/techo5
+# (dort nur für den Show): nur der WPA-Schlüssel (PBKDF2) geht auf das Gerät, nie das Passwort. Danach Neustart, warten auf eine
+# IP im WLAN, sonst den Grund aus /run/boot.log melden.
+_T5_WLAN = r"""
+import os, re, sys, time
+sys.path.insert(0, sys.argv[1])
+from techo5lib import CONSOLE_TECHO5, Console, console_exchange, list_consoles, wifi_conf
+ser, ssid, pwdatei, nur_pruefen = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] == "1"
+CONF = "/data/techo5-linux/wpa_supplicant.conf"
+FMT = r"ctrl_interface=/run/wpa\nupdate_config=0\nnetwork={\n\tssid=%s\n\tscan_ssid=1\n\tpsk=%s\n}\n"
+print("== Echo am USB-Kabel suchen", flush=True)
+c = None
+for _ in range(36):
+    ports = list_consoles(CONSOLE_TECHO5)
+    if not ser and len(ports) == 1:
+        port, ser = ports[0]
+        if not ser:
+            ser = (console_exchange(port, "tr ' ' '\\n' < /proc/cmdline | sed -n 's/^androidboot.serialno=//p'", 8) or "").strip()
+    if ser:
+        c = Console(ser, CONSOLE_TECHO5)
+        if "UNIT-OK" in (c.run("echo UNIT-OK", 8) or ""):
+            break
+        c = None
+    time.sleep(5)
+if c is None:
+    print("FEHLER: KONSOLE " + (c.waiting_hint() if c else "keine TECHO5-Konsole am USB"), flush=True)
+    sys.exit(3)
+print("Echo " + ser + " an " + str(c.port), flush=True)
+def ip():
+    o = c.run("ip -4 addr show wlan0 | sed -n 's/.*inet \\([0-9.]*\\).*/\\1/p'; grep 'wifi: ' /run/boot.log 2>/dev/null | tail -1", 8) or ""
+    zeilen = o.strip().split("\n")
+    return (zeilen[0].strip() if re.match(r"^\d+\.\d+\.\d+\.\d+$", zeilen[0].strip()) else ""), zeilen[-1].strip()
+jetzt, grund = ip()
+if jetzt:
+    print("IP=" + jetzt, flush=True)
+    print("Echo ist schon im WLAN.", flush=True)
+    sys.exit(0)
+if nur_pruefen:
+    print("NICHT-IM-WLAN " + grund, flush=True)
+    sys.exit(4)
+print("== WLAN eintragen", flush=True)
+kv = dict(z.split("=", 1) for z in wifi_conf(ssid, open(pwdatei, encoding="utf-8").read().rstrip("\r\n")).strip().split("\n"))
+q = lambda t: "'" + t.replace("'", "'\\''") + "'"
+o = c.run("mkdir -p %s && (umask 077; printf %s %s %s > %s.tmp) && mv -f %s.tmp %s && sync && echo WIFI-OK"
+          % (os.path.dirname(CONF), q(FMT), kv["ssid"], kv["psk"], CONF, CONF, CONF), 15)
+if "WIFI-OK" not in (o or ""):
+    print("FEHLER: SCHREIBEN " + str(o)[-200:], flush=True)
+    sys.exit(5)
+print("WLAN gespeichert (nur der Schlüssel). Echo startet neu.", flush=True)
+c.run("sync; (sleep 2; reboot || /bin/busybox.static reboot -f) >/dev/null 2>&1 &", 3)
+print("== Verbinden", flush=True)
+time.sleep(20)
+ende = time.time() + 200
+while time.time() < ende:
+    try:
+        jetzt, grund = ip()
+    except Exception:
+        jetzt, grund = "", ""
+    if jetzt:
+        print("IP=" + jetzt, flush=True)
+        sys.exit(0)
+    if "not associated" in grund:
+        break
+    time.sleep(5)
+print("NICHT-IM-WLAN " + grund, flush=True)
+sys.exit(4)
+"""
+
+
+def _t5_wlan_daten(a: dict) -> tuple[str, str, str]:
+    """WLAN für den Spot: im Fenster eingegeben, sonst gemerkt, sonst das WLAN dieses PCs. (ssid, passwort, woher)"""
+    ssid, pw = _geraete_wlan(str(a.get("ssid") or ""), str(a.get("passwort") or ""))
+    if ssid and pw:
+        return ssid, pw, "aus Jarvis"
+    w = _rv_wlan_pc()
+    if w.get("ssid") and w.get("passwort"):
+        return w["ssid"], w["passwort"], "vom PC"
+    return "", "", ""
+
+
+def _t5_wlan_lauf(job: dict, log, a: dict, p0: float, p1: float, nur_pruefen: bool = False) -> str:
+    """WLAN über die USB-Konsole auf den Spot mit TECHO5 schreiben (oder nur prüfen). Gibt die IP im WLAN zurück."""
+    tools = _t5_werkzeuge(log)
+    ssid, pw, woher = ("", "", "") if nur_pruefen else _t5_wlan_daten(a)
+    if not nur_pruefen and not (ssid and pw):
+        raise RuntimeError("Jarvis kennt kein WLAN für den Echo. Im Fenster Echo Spot › Android oder TECHO5 Name und Passwort eintragen, "
+                           "dann nochmal „WLAN über USB eintragen“.")
+    if not nur_pruefen:
+        if not 8 <= len(pw) <= 63:
+            raise RuntimeError("Das WLAN-Passwort muss 8 bis 63 Zeichen haben.")
+        log(f"WLAN „{ssid}“ ({woher}).")
+    skript, pwf = _spot_dir() / "techo5-wlan.py", _spot_dir() / "techo5-wlan.txt"
+    skript.write_text(_T5_WLAN, encoding="utf-8")
+    pwf.write_text(pw, encoding="utf-8")
+    out: list[str] = []
+    alt = log
+    log = lambda m, *x: (out.append(str(m)), alt(m, *x))  # noqa: E731
+    try:
+        _t5_lauf(job, log, [_sys.executable, str(skript), str(tools / "tools"), str(a.get("serial") or ""), ssid, str(pwf),
+                            "1" if nur_pruefen else "0"], tools, p0, p1, 3, 600, "WLAN")
+    except RuntimeError:
+        txt = "\n".join(out)
+        if "NICHT-IM-WLAN" in txt:
+            grund = txt.rsplit("NICHT-IM-WLAN", 1)[1].strip()[:160]
+            if nur_pruefen:
+                return ""
+            raise RuntimeError(f"Der Echo kommt nicht ins WLAN „{ssid}“" + (f" ({grund})" if grund else "")
+                               + ". Meist ist das Passwort falsch: im Fenster Echo Spot › Android oder TECHO5 neu eintragen und "
+                               "„WLAN über USB eintragen“ drücken.") from None
+        if "KONSOLE" in txt:
+            raise RuntimeError("Der Echo antwortet nicht am USB-Kabel. Kabel direkt am PC einstecken (kein Hub), Echo am Strom lassen, "
+                               "dann nochmal.") from None
+        raise
+    finally:
+        pwf.unlink(missing_ok=True)
+    m = _re.search(r"IP=(\d+\.\d+\.\d+\.\d+)", "\n".join(out))
+    return m.group(1) if m else ""
+
+
+def _spot_t5_wlan(job: dict, log, a: dict) -> str:
+    _r1_step(job, log, "TECHO5-Werkzeuge laden", 2)
+    _r1_tools(job, log, 2, 6, mtk=False)
+    ip = _t5_wlan_lauf(job, log, a, 10, 99)
+    return f"Der Echo ist im WLAN (Adresse {ip}). Home Assistant findet ihn jetzt als ESPHome-Gerät."
 
 
 # Sven (23.12.): „gib mir die option beides zu fläschen“: Rückweg TECHO5 -> Android (LineageOS + Jarvis-App).
@@ -76588,6 +76725,8 @@ def _spot_pc_do(action: str, a: dict) -> dict:
         return _r1_job_start("Echo Spot auf Alexa zurücksetzen", lambda j, log: _spot_restore(j, log, a), _spot_pc, "Spot")
     if action == "spot_update":
         return _r1_job_start("Echo aktualisieren", lambda j, log: _spot_update(j, log, a), _spot_pc, "Spot")
+    if action == "spot_t5_wlan":
+        return _r1_job_start("WLAN auf den Echo (TECHO5)", lambda j, log: _spot_t5_wlan(j, log, a), _spot_pc, "Spot")
     if action == "spot_android":
         if not a.get("ja"):
             return {"fehler": "Zurück zu Android löscht TECHO5 auf dem Spot. Nur mit ausdrücklichem Ja (ja=true)."}
@@ -76663,7 +76802,8 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
         ssid, passwort = _geraete_wlan(ssid, passwort)
         args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin",
                 "url": up, "fp": _r1_server_fp(up), "modell": modell}
-        action = {"flash": "spot_flash", "update": "spot_update", "techo5": "spot_techo5", "android": "spot_android"}.get(art, "spot_einrichten")
+        action = {"flash": "spot_flash", "update": "spot_update", "techo5": "spot_techo5", "android": "spot_android",
+                  "t5_wlan": "spot_t5_wlan"}.get(art, "spot_einrichten")
         if action in ("spot_techo5", "spot_android"):
             args.update(ja=bool(ja), name=name or "Echo")
     r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
@@ -76672,7 +76812,8 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
     gn = (ECHO_MODELLE.get(args.get("modell") or z.get("modell") or "") or {}).get("kurz") or "Echo Spot"
     titel = {"spot_flash": f"{gn} umflashen", "spot_einrichten": f"Jarvis auf dem {gn} einrichten",
              "spot_restore": f"{gn} auf Alexa zurücksetzen", "spot_update": f"{gn} aktualisieren",
-             "spot_techo5": f"{gn} auf TECHO5 umbauen", "spot_android": f"{gn} zurück auf Android"}[action]
+             "spot_techo5": f"{gn} auf TECHO5 umbauen", "spot_android": f"{gn} zurück auf Android",
+             "spot_t5_wlan": f"WLAN auf den {gn} (TECHO5)"}[action]
     _spot_srv.update(ziel=z["id"], job={"id": r.get("job"), "titel": titel, "t": time.time(), "seen": time.time(), "prozent": 0,
                                         "fertig": False, "ziel_name": z["name"], "art": action, "geraet_name": gn,
                                         "sicherung": bool(sicherung) if action == "spot_flash" else None})
@@ -76682,6 +76823,9 @@ async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel:
         return {"meldung": f"Ich setze den Echo Spot über {wo} zurück auf Fire OS mit Alexa"
                            + (f" (Sicherung {name})" if name else " (frisch von Amazon)") + ". Ich sage dir jeden Schritt.",
                 "job": r.get("job"), "ziel": z["id"]}
+    if action == "spot_t5_wlan":
+        return {"meldung": f"Ich trage das WLAN „{ssid or 'vom PC'}“ über {wo} per USB auf dem {gn} ein und prüfe, ob er sich verbindet. "
+                           "Etwa 3 Minuten.", "job": r.get("job"), "ziel": z["id"]}
     if action == "spot_android":
         return {"meldung": f"Ich bringe den {gn} über {wo} zurück auf Android mit der Jarvis-App: TWRP, LineageOS, Jarvis einrichten. "
                            "Etwa 20 bis 30 Minuten, nicht abstecken.", "job": r.get("job"), "ziel": z["id"]}
@@ -76788,6 +76932,9 @@ async def spot_post(request: Request):
                                                  bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
                                                  str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or ""),
                                                  modell=str(d.get("modell") or "")[:20]))
+        if a == "t5_wlan":  # WLAN per USB auf den Spot mit TECHO5 (löscht nichts, kein Ja nötig)
+            return JSONResponse(await spot_start(dev, "t5_wlan", True, str(d.get("ziel") or ""), str(d.get("ssid") or "")[:32],
+                                                 str(d.get("passwort") or "")[:63]))
         if a in ("techo5", "android"):  # Umbau TECHO5 <-> Android (löscht das andere System): nur mit ausdrücklichem Ja
             if d.get("ja") is not True:
                 return JSONResponse({"fehler": "Der Umbau löscht das andere System auf dem Spot. Bitte im Fenster mit „Ja, umbauen“ bestätigen."})

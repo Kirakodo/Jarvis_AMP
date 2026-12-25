@@ -235,6 +235,37 @@ try:
     _rueck("adb", "18.1"); ok(False, "Rückweg bei laufendem Android bricht ab")
 except RuntimeError as e:
     ok("Nur Jarvis einrichten" in str(e) and "lineage:lineage.zip:True" not in schritte, "Rückweg bei laufendem Android: nichts gelöscht, Hinweis")
+# Sven (24.12.): WLAN per USB auf den Spot mit TECHO5 (wie tools/show-wifi.py), ohne Echo mit nachgebauter Konsole
+import hashlib as _hl, os as _os, subprocess as _sp, tempfile as _tf
+_n = [x for x in baum.body if isinstance(x, _ast.Assign) and any(getattr(t, "id", "") == "_T5_WLAN" for t in x.targets)]
+ok(len(_n) == 1, "_T5_WLAN vorhanden")
+_lib = Path("/tmp/claude-0/ext/techo5-spot/tools")
+if len(_n) == 1 and (_lib / "techo5lib.py").is_file():
+    with _tf.TemporaryDirectory() as _d:
+        _d = Path(_d)
+        (_d / "w.py").write_text(_ast.literal_eval(_n[0].value).replace("time.sleep(20)", "time.sleep(0)"), encoding="utf-8")
+        (_d / "pw.txt").write_text("geheimespasswort", encoding="utf-8")
+        (_d / "sim.py").write_text("""import sys, os
+c = sys.argv[2]; st = sys.argv[0] + ".st"
+if "UNIT-OK" in c: print("UNIT-OK")
+elif "WIFI-OK" in c: open(st, "w").write(c); print("WIFI-OK")
+elif "ip -4 addr" in c: print("192.168.1.77" if os.path.exists(st) else "\\nwifi: not associated")
+""", encoding="utf-8")
+        _env = {**_os.environ, "TECHO5_CONSOLE_SIM": str(_d / "sim.py")}
+        _r = _sp.run([sys.executable, str(_d / "w.py"), str(_lib), "G070", "Lucky_Camp", str(_d / "pw.txt"), "1"], capture_output=True, text=True, env=_env, timeout=60)
+        ok(_r.returncode == 4 and "NICHT-IM-WLAN" in _r.stdout, "WLAN-Prüfung: nicht im WLAN wird erkannt, nichts geschrieben")
+        _r = _sp.run([sys.executable, str(_d / "w.py"), str(_lib), "G070", "Lucky_Camp", str(_d / "pw.txt"), "0"], capture_output=True, text=True, env=_env, timeout=60)
+        _cmd = (_d / "sim.py.st").read_text() if (_d / "sim.py.st").exists() else ""
+        _psk = _hl.pbkdf2_hmac("sha1", b"geheimespasswort", b"Lucky_Camp", 4096, 32).hex()
+        ok(_r.returncode == 0 and "IP=192.168.1.77" in _r.stdout, "WLAN eintragen: Echo verbindet sich, IP gemeldet")
+        ok(_psk in _cmd and b"Lucky_Camp".hex() in _cmd and "geheimespasswort" not in _cmd and "/data/techo5-linux/wpa_supplicant.conf" in _cmd,
+           "Nur der WPA-Schlüssel geht auf den Echo, nie das Passwort")
+else:
+    print("HINWEIS: techo5-spot nicht geklont, Konsolen-Test übersprungen")
+ok('aktion: "t5_wlan"' in html and 'data-act="spot-t5-wlan"' in html, "Fenster: WLAN über USB eintragen")
+ok('if a == "t5_wlan"' in srv and 'action == "spot_t5_wlan"' in srv, "Server: Aktion WLAN über USB")
+_um2 = srv[srv.index("def _spot_techo5(job"):srv.index("def _spot_techo5(job") + 6000]
+ok("nur_pruefen=True" in _um2, "Nach dem Umbau prüft Jarvis das WLAN und trägt es sonst ein")
 ad = json.loads((ROOT / "techo5-addon" / "addon.json").read_text(encoding="utf-8"))
 ok(ad["root"] is False and ad["id"] == "jarvis" and "screen.face" in ad["capabilities"], "addon.json: ohne root, Gesicht")
 go = (ROOT / "techo5-addon" / "main.go").read_text(encoding="utf-8")
