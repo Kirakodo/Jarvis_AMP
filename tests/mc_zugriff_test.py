@@ -1,4 +1,4 @@
-"""Neuer Minecraft-Server in AMP: Jarvis meldet ihn einmal, vergibt das Recht für devsven.de aber nur nach dem Knopf und nur für diesen Server.
+"""Neuer Minecraft-Server in AMP: Jarvis gibt devsven.de von selbst Zugriff, nur auf Minecraft und nur dem bekannten Benutzer. Sonst fragt er mit Knöpfen.
 
 Aufruf: python tests/mc_zugriff_test.py
 """
@@ -40,6 +40,7 @@ inst = {A: {"n": "Hub", "an": True}, B: {"n": "Skyblock 2", "an": True}, C: {"n"
         J: {"n": "Jarvis Minecraft", "an": True, "selbst": True}}
 web = {A: {"lage": "ok"}, B: {"lage": "fehlt"}, C: {"lage": "aus"}}
 rollen, mitglied, stufen, calls, pushes, gesendet = [], [], [], [], [], []
+wer = ["Webseite"]
 
 
 async def instances(force=False):
@@ -49,7 +50,7 @@ async def instances(force=False):
 
 async def dsv(x, aktion, timeout=150.0, pfad="", **kw):
     gesendet.append((aktion, pfad, kw))
-    return {"ok": True, "benutzer": "Webseite", "server": [{"id": i, "titel": inst[i]["n"], **w} for i, w in web.items()]}
+    return {"ok": True, "benutzer": wer[0], "server": [{"id": i, "titel": inst[i]["n"], **w} for i, w in web.items()]}
 
 
 async def call(method, args=None, iid="", timeout=30.0):
@@ -91,39 +92,68 @@ async def druecken(a, dev="app-1"):
     return await h.TOOLS[a["tool"]]["fn"](a["args"], {"dev": dev})
 
 
-async def main():
-    n = await h._mcz_runde()
-    check(n == 1 and "Skyblock 2" in pushes[0]["text"] and "Webseite" in pushes[0]["text"], "Genau der neue Server ohne Zugriff wird gemeldet, mit Name und Benutzer")
-    check([a["l"] for a in pushes[0]["actions"]] == ["Zugriff geben", "Nein"], "Zwei Knöpfe")
-    check({x["id"] for x in gesendet[0][2]["gesehen"]} == {A, B, C}, "Die Webseite bekommt nur Minecraft-Instanzen genannt, nicht Jarvis selbst")
-    check(not mitglied and not rollen and not stufen, "Ohne Knopf werden keine Rechte vergeben")
-    check(await h._mcz_runde() == 0, "Derselbe Server wird nicht noch einmal gemeldet")
+def alt(k, sek=700):
+    """Merker eines Servers altern lassen"""
+    d = h._mcz_stand()
+    d[k.lower()] = {x: (v - sek if x in ("a", "t", "w") else v) for x, v in d[k.lower()].items()}
+    h._kv_set(h._MCZ_KV, d)
 
-    r = await druecken(pushes[0]["actions"][0], "discord")
-    check(bool(r.get("fehler")) and not mitglied, "Von Discord aus gibt es keinen Zugriff")
-    r = await druecken(pushes[0]["actions"][0])
-    check("darf" in r.get("ergebnis", "") and mitglied == [("u1", "r0", True)] and rollen[0]["name"].startswith("Skyblock 2"), "Knopf gibt dem Benutzer der Webseite Zugriff")
+
+async def main():
+    # Von selbst
+    n = await h._mcz_runde()
+    check(n == 1 and "Skyblock 2" in pushes[0]["text"] and not pushes[0]["actions"], "Neuer Server: nur eine Info, keine Frage")
+    check(mitglied == [("u1", "r0", True)] and rollen[0]["name"].startswith("Skyblock 2"), "Der Benutzer der Webseite bekommt Zugriff")
     check(stufen and all(s[1] == B and s[2] == "verwalten" for s in stufen), "Rechte nur für genau diese Instanz")
+    check({x["id"] for x in gesendet[0][2]["gesehen"]} == {A, B, C}, "Die Webseite bekommt nur Minecraft-Instanzen genannt, nicht Jarvis selbst")
+    check(await h._mcz_runde() == 0 and len(mitglied) == 1, "Kein zweites Mal, solange die Webseite es noch nicht gesehen hat")
+    alt(B)
+    check(await h._mcz_runde() == 1 and len(mitglied) == 1 and len(pushes[-1]["actions"]) == 2, "Kommt sie trotzdem nicht hinein: einmal nachfragen statt endlos Rechte setzen")
+    check(await h._mcz_runde() == 0, "und nur einmal")
+    r = await druecken(pushes[-1]["actions"][0], "discord")
+    check(bool(r.get("fehler")) and len(mitglied) == 1, "Von Discord aus gibt es keinen Zugriff")
     web[B]["lage"] = "ok"
     check(await h._mcz_runde() == 0 and not h._mcz_stand(), "Danach ist Ruhe")
 
     web[C]["wartet"] = True
-    check(await h._mcz_runde() == 1 and "wartet" in pushes[-1]["text"], "Ausgeschalteter Server wird gemeldet, sobald die Einrichtung auf ihn wartet")
     stufen.clear()
     rollen.append({"id": "alt", "name": h._amp_quick_name({"name": "Giftflut 2"}, "verwalten")})
-    await druecken(pushes[-1]["actions"][0])
+    check(await h._mcz_runde() == 1 and "Einrichtung" in pushes[-1]["text"], "Ausgeschalteter Server: sobald die Einrichtung auf ihn wartet")
     check(inst[C]["an"] and stufen == [(rollen[-1]["name"], C, "verwalten")], "Aus: Instanz geht an, auch eine schon vorhandene Rolle bekommt die Feinrechte")
     web[C] = {"lage": "ok"}
 
+    # Klappt es nicht, fragt Jarvis nach dem dritten Versuch
     D = A.replace("1", "6")
     inst[D] = {"n": "Bauwelt", "an": True}
-    check(await h._mcz_runde() == 1, "Server, den AMP der Webseite gar nicht zeigt, wird gemeldet")
     vorher = len(mitglied)
+
+    async def kaputt():
+        raise h.AmpError("AMP sagt nein")
+    h.amp_users = kaputt
+    erg = [await h._mcz_runde() for _ in range(4)]
+    check(erg == [0, 0, 1, 0] and [a["l"] for a in pushes[-1]["actions"]] == ["Zugriff geben", "Nein"], "Dreimal gescheitert: eine Frage mit Knöpfen")
+    h.amp_users = users
     await druecken(pushes[-1]["actions"][1])
     check(await h._mcz_runde() == 0 and len(mitglied) == vorher, "„Nein“: keine Rechte, keine weitere Frage")
     web[D] = {"lage": "aus", "wartet": True}
-    check(await h._mcz_runde() == 1, "Nach „Nein“ fragt Jarvis nur wieder, wenn Sven den Server selbst einrichten lässt")
+    check(await h._mcz_runde() == 1 and len(mitglied) == vorher, "Nach „Nein“ fragt Jarvis, wenn Sven den Server selbst einrichten lässt, und gibt nichts von selbst")
     check(await h._mcz_runde() == 0, "und auch das nur einmal")
+    await druecken(pushes[-1]["actions"][0])
+    check(len(mitglied) == vorher + 1, "Der Knopf gibt den Zugriff")
+    web[D] = {"lage": "ok"}
+    await h._mcz_runde()
+
+    # Fremder Benutzername aus der Antwort der Webseite, ausgeblendeter Server
+    F, G = A.replace("1", "7"), A.replace("1", "8")
+    inst[F] = {"n": "Test F", "an": True}
+    wer[0] = "Fremder"
+    vorher = len(mitglied)
+    check(await h._mcz_runde() == 1 and len(pushes[-1]["actions"]) == 2 and len(mitglied) == vorher, "Anderer AMP-Benutzer als bisher: nur fragen, nichts geben")
+    wer[0] = "Webseite"
+    inst.pop(F)
+    inst[G] = {"n": "Test G", "an": True}
+    web[G] = {"lage": "fehlt", "weg": True}
+    check(await h._mcz_runde() == 0 and len(mitglied) == vorher, "Auf der Webseite ausgeblendet: bleibt ohne Zugriff")
 
     r = await h.TOOLS["amp_webseite_zugriff"]["fn"]({"instanz": "Valheim"}, {"dev": "app-1"})
     check("kein Minecraft-Server" in r.get("fehler", ""), "Andere Spiele bekommt die Webseite nie")
