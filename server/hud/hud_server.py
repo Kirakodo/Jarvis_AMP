@@ -86821,20 +86821,148 @@ def _sx_ziel_name(ziel: str) -> str:
 
 
 # ---------------- Werkzeug/Umgebung ----------------
-_sx_docker_cache = {"t": 0.0, "ok": False}
+SX_SETUP_URL = "https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/server/strix/strix-setup.sh"
+_sx_docker_cache: dict = {"t": 0.0, "lage": None}
+_sx_setup: dict = {}
 
 
-async def _sx_docker_ok() -> bool:
-    if time.time() - _sx_docker_cache["t"] < 30:
-        return _sx_docker_cache["ok"]
-    ok = False
+# Docker darf nur root, und wer an den Docker-Socket darf, ist root. Darum bekommt Jarvis ihn nicht: ein Umschalter auf dem
+# Server (server/strix/strix-setup.sh, wie bei Handys/PCs/WLAN-Sensor) startet Strix, Jarvis legt nur Aufträge ab.
+def _sx_ctl() -> Path:
+    return ctl_pick("JARVIS_STRIX_CTL", "/var/lib/jarvis-strix-ctl", "strix")
+
+
+def _sx_ctl_status() -> dict:
     try:
-        p = await asyncio.create_subprocess_exec("docker", "info", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        ok = await asyncio.wait_for(p.wait(), 12) == 0
+        return dict(ln.split("=", 1) for ln in (_sx_ctl() / "status").read_text(encoding="utf-8", errors="replace").splitlines() if "=" in ln)
+    except OSError:
+        return {}
+
+
+def _sx_auftrag(action: str, **felder) -> None:
+    d = _sx_ctl()
+    zeilen = [f"{k}=" + base64.b64encode(str(v).encode("utf-8")).decode() for k, v in {"action": action, **felder}.items() if v not in (None, "")]
+    tmp = d / f".r.{_secrets.token_hex(6)}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as fh:
+        fh.write("\n".join(zeilen) + "\n")
+    os.replace(tmp, d / f"req-{time.time_ns()}")
+
+
+async def _sx_docker_direkt() -> bool:
+    """Darf Jarvis selbst an Docker (z. B. eigener Rechner)?"""
+    p = None
+    try:
+        p = await asyncio.create_subprocess_exec("docker", "info", "-f", "{{.ServerVersion}}", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out = (await asyncio.wait_for(p.communicate(), 12))[0]
+        return p.returncode == 0 and bool(out.strip())
     except Exception:  # noqa: BLE001
-        ok = False
-    _sx_docker_cache.update(t=time.time(), ok=ok)
-    return ok
+        if p and p.returncode is None:
+            p.kill()
+        return False
+
+
+async def _sx_docker_lage(frisch: bool = False) -> dict:
+    """{ok, weg: umschalter|direkt|"", docker, strix, text}: kommt Jarvis an Docker, worüber, und wenn nicht, warum."""
+    c = _sx_docker_cache
+    if c["lage"] and not frisch and time.time() - c["t"] < (120 if c["lage"]["ok"] else 20):
+        return c["lage"]
+    lage: dict = {"ok": False, "weg": "", "docker": "", "strix": "", "text": ""}
+    st = _sx_ctl_status()
+    if st:
+        lage["weg"] = "umschalter"
+        t0 = time.time()
+        if st.get("bau") != "laeuft":
+            try:
+                _sx_auftrag("status")
+                while time.time() - t0 < 10:
+                    await asyncio.sleep(0.3)
+                    st = _sx_ctl_status() or st
+                    if float(st.get("t") or 0) >= int(t0):
+                        break
+            except (OSError, ValueError):
+                pass
+        antwortet = st.get("bau") == "laeuft" or float(st.get("t") or 0) >= int(t0)
+        lage.update(docker=st.get("docker", ""), strix=st.get("strix", ""))
+        lage["ok"] = bool(antwortet and lage["docker"] and lage["strix"])
+        if not antwortet:
+            lage["text"] = "Der Umschalter auf dem Server antwortet nicht. „Beheben“ richtet ihn neu ein."
+        elif not lage["docker"]:
+            lage["text"] = "Docker läuft auf dem Server gerade nicht. „Beheben“ startet es."
+        elif not lage["strix"]:
+            lage["text"] = "Strix wird gerade geladen …" if st.get("bau") == "laeuft" else "Docker läuft, aber Strix ließ sich nicht laden. „Beheben“ versucht es noch einmal."
+    elif await _sx_docker_direkt():
+        lage.update(ok=True, weg="direkt")
+    elif not IS_PC:
+        sock = Path("/var/run/docker.sock")
+        warum = ("Docker läuft, ist für Jarvis aber gesperrt." if sock.exists()
+                 else "Jarvis läuft in einem eigenen AMP-Container und sieht Docker dort nicht." if in_container()
+                 else "Docker läuft auf dem Server nicht oder fehlt.")
+        lage["text"] = warum + " „Beheben“ richtet das ein. Jarvis bekommt dabei keine Root-Rechte: der Server startet Strix für ihn."
+    else:
+        lage["text"] = "Docker läuft hier nicht."
+    c.update(t=time.time(), lage=lage)
+    return lage
+
+
+def _sx_setup_skript() -> str:
+    """Das Einrichtungs-Skript aus dieser Jarvis-Version, sonst von GitHub."""
+    try:
+        return (HERE.parent / "strix" / "strix-setup.sh").read_text(encoding="utf-8")
+    except OSError:
+        return f"set -eo pipefail\ncurl -fsSL {SX_SETUP_URL} | bash\n"
+
+
+async def sx_docker_einrichten(passwort: str = "", host: str = "", benutzer: str = "") -> dict:
+    """Docker für die Sicherheitstests einrichten, über Jarvis' eigenen Server-Zugang (wie beim WLAN-Sensor)."""
+    if IS_PC:
+        raise RuntimeError("Das geht nur auf dem Jarvis-Server.")
+    if (await _sx_docker_lage(True))["ok"]:
+        return {"meldung": "Docker läuft und ist für die Sicherheitstests erreichbar."}
+    if _sx_setup.get("status") == "läuft" and time.time() - _sx_setup["t"] < 1200:
+        return {"meldung": "Die Einrichtung läuft schon …"}
+    try:
+        x = await _rv_this_rs()
+        if passwort:
+            if not x:
+                x = rs_save({"name": "Jarvis-Server", "host": (host or await _rv_public_ip()).strip(), "user": (benutzer or "root").strip(), "port": 22})
+            await rs_install_key(x["id"], passwort)
+        if not x:
+            return {"brauche_zugang": True, "host": await _rv_public_ip(),
+                    "meldung": "Ich brauche einmal Zugang zu deinem Server: Sicherheitstests → Einstellungen, dort das root-Passwort eingeben. "
+                               "Jarvis trägt dann seinen eigenen Schlüssel ein, das Passwort wird nicht gespeichert."}
+        r = await rs_script(x, _sx_setup_skript(), "Docker für Sicherheitstests einrichten")
+    except AmpError as exc:
+        if not passwort and "Anmeldung abgelehnt" in str(exc):  # eingetragen, aber der Jarvis-Schlüssel fehlt dort noch
+            return {"brauche_zugang": True, "host": x["host"], "meldung": "Der Server lässt Jarvis noch nicht rein. Gib einmal das root-Passwort ein (Sicherheitstests → Einstellungen)."}
+        raise RuntimeError(str(exc)) from None
+    _sx_setup.clear()
+    _sx_setup.update(status="läuft", t=time.time(), text="Wird eingerichtet …")
+    asyncio.get_running_loop().create_task(_sx_setup_watch(r["job"]))
+    return {"meldung": f"Ich richte Docker für die Sicherheitstests auf {x['name']} ein (etwa 2 bis 5 Minuten). Ich sage Bescheid."}
+
+
+async def _sx_setup_watch(jid: str) -> None:
+    log, fertig = "", False
+    while time.time() - _sx_setup["t"] < 1200 and not fertig:
+        await asyncio.sleep(4)
+        try:
+            j = await rs_job(jid)
+        except Exception:  # noqa: BLE001 - Server kurz weg: weiter warten
+            continue
+        log, fertig = str(j.get("log") or "").strip(), bool(j.get("fertig"))
+        if log:
+            _sx_setup["text"] = log.splitlines()[-1][:200]
+    lage = await _sx_docker_lage(True)
+    if lage["ok"]:
+        _sx_setup.update(status="fertig", text="Docker ist für die Sicherheitstests bereit.")
+    else:
+        zeile = next((z for z in reversed(log.splitlines()) if "FEHLER" in z), (log.splitlines() or [""])[-1])
+        _sx_setup.update(status="fehler", text=("Einrichtung hat nicht geklappt: " + (zeile.replace("FEHLER:", "").strip() or lage["text"]))[:300])
+    try:
+        announce("Sicherheitstests: " + _sx_setup["text"], "info" if lage["ok"] else "warn", push_too=True, source="Sicherheitstests")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _sx_llm(s: dict | None = None) -> dict:
@@ -86854,28 +86982,29 @@ def _sx_llm(s: dict | None = None) -> dict:
     return {"provider": "", "model": "", "env": {}, "ok": False}
 
 
-async def _sx_werkzeug() -> dict:
+async def _sx_werkzeug(frisch: bool = False) -> dict:
     s = _secrets_load()
     llm = _sx_llm(s)
-    docker = await _sx_docker_ok()
-    strix = SX_BIN.is_file()
+    lage = await _sx_docker_lage(frisch)
+    docker, ums = lage["ok"], lage["weg"] == "umschalter"
+    strix = bool(lage["strix"]) if ums else SX_BIN.is_file()
     job = _sx_install.get("job") or {}
     modus = _kv_get("strix_modus", "")  # "", "echt", "demo"
     pv = _sys.version_info
-    python_ok = (pv.major, pv.minor) >= (3, 12)
+    python_ok = ums or (pv.major, pv.minor) >= (3, 12)  # der Umschalter bringt sein eigenes Python mit
     echt_moeglich = strix and docker and llm["ok"]
     check = [
         {"id": "python", "name": "Python 3.12+ auf dem Server", "ok": python_ok, "wert": f"{pv.major}.{pv.minor}.{pv.micro}",
          "hinweis": "" if python_ok else "Strix braucht Python 3.12 oder neuer. Aktualisiere den Server bzw. die Jarvis-Bausteine (Einstellungen → Bausteine)."},
-        {"id": "docker", "name": "Docker läuft und ist erreichbar", "ok": docker, "aktion": "",
-         "hinweis": "" if docker else "Strix startet die Tests in einem Docker-Abbild. Docker muss auf dem Server laufen und für die Jarvis-Instanz erreichbar sein "
-                    "(bei AMP: dem Container den Docker-Socket /var/run/docker.sock geben bzw. privilegiert starten). Ist Docker da, aber nicht erreichbar, läuft Jarvis ohne root – dann den Socket freigeben."},
-        {"id": "strix", "name": "Strix geladen", "ok": strix, "aktion": "" if strix else "werkzeug",
-         "hinweis": "" if strix else "Einmal laden (pip install strix-agent in eine eigene Umgebung)."},
+        {"id": "docker", "name": "Docker läuft und ist erreichbar", "ok": docker, "aktion": "" if docker or IS_PC else "docker",
+         "wert": f"Docker {lage['docker']}" if docker and lage["docker"] else "", "hinweis": lage["text"]},
+        {"id": "strix", "name": "Strix geladen", "ok": strix, "wert": lage["strix"] if ums else "",
+         "aktion": "werkzeug" if not strix and lage["weg"] == "direkt" else "",
+         "hinweis": "" if strix else "Einmal laden (pip install strix-agent in eine eigene Umgebung)." if lage["weg"] == "direkt" else "Kommt beim Beheben von Docker automatisch mit."},
         {"id": "key", "name": "KI-Schlüssel für Strix", "ok": llm["ok"], "wert": (llm["provider"] + " · " + llm["model"]) if llm["ok"] else "",
          "hinweis": "" if llm["ok"] else "Hinterlege einen KI-Schlüssel (Einstellungen → Verbindungen). Claude wird zuerst genommen."},
     ]
-    return {"strix": strix, "docker": docker, "key": llm["ok"], "provider": llm["provider"], "modell": llm["model"],
+    return {"strix": strix, "docker": docker, "weg": lage["weg"], "setup": dict(_sx_setup), "setup_befehl": f"curl -fsSL {SX_SETUP_URL} | bash", "key": llm["ok"], "provider": llm["provider"], "modell": llm["model"],
             "python_ok": python_ok, "python_ver": f"{pv.major}.{pv.minor}.{pv.micro}", "check": check,
             "modus": modus or ("echt" if echt_moeglich else "demo"), "modus_gesetzt": modus, "echt_moeglich": echt_moeglich,
             "install": {"status": job.get("status", ""), "text": job.get("text", "")}}
@@ -86913,9 +87042,9 @@ async def _sx_tools_install() -> dict:
 _SX_TITEL_K = ("title", "name", "titel", "vulnerability", "vuln_type", "type", "summary", "finding")
 _SX_SCHWERE_K = ("severity", "schwere", "cvss", "cvss_score", "risk", "level", "priority")
 _SX_BESCHR_K = ("description", "details", "detail", "beschreibung", "explanation", "impact", "summary", "body")
-_SX_POC_K = ("poc", "proof_of_concept", "proof", "reproduction", "reproduction_steps", "steps", "exploit", "payload", "request", "evidence")
+_SX_POC_K = ("poc", "poc_script_code", "poc_description", "proof_of_concept", "proof", "reproduction", "reproduction_steps", "steps", "exploit", "payload", "request", "evidence")
 _SX_ORT_K = ("location", "url", "endpoint", "file", "path", "target", "affected", "component", "where", "ort")
-_SX_FIX_K = ("recommendation", "remediation", "fix", "mitigation", "solution", "empfehlung", "how_to_fix", "advice")
+_SX_FIX_K = ("recommendation", "remediation", "remediation_steps", "fix", "mitigation", "solution", "empfehlung", "how_to_fix", "advice")
 _SX_CVSS_K = ("cvss", "cvss_score", "cvss_vector", "score")
 _SX_OWASP_K = ("owasp", "owasp_category", "category", "cwe")
 
@@ -86958,7 +87087,11 @@ def _sx_dig_findings(obj, acc: list) -> None:
                 _sx_dig_findings(v, acc)
     elif isinstance(obj, list):
         for it in obj:
-            _sx_dig_findings(it, acc)
+            # Strix schreibt vulnerabilities.json als reine Liste von Funden
+            if isinstance(it, dict) and _sx_pick(it, _SX_TITEL_K) and _sx_pick(it, _SX_SCHWERE_K):
+                acc.append(_sx_finding(it))
+            else:
+                _sx_dig_findings(it, acc)
 
 
 def _sx_parse_results(run_dir: Path, stdout: str = "") -> dict:
@@ -87102,7 +87235,96 @@ async def _sx_demo(rid: str, m: dict) -> None:
     m["demo"] = True
 
 
+_SX_RAHMEN = _re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\u2500-\u257f\u2800-\u28ff]")  # Farben, Rahmen, Ladekreisel der Strix-Ausgabe
+
+
+def _sx_code_packen(ordner: Path, ziel: Path) -> None:
+    """Ordner für den Umschalter einpacken (nur Dateien und Ordner, ohne nachladbare Pakete)."""
+    import tarfile
+    weg = {"node_modules", ".venv", "venv", "__pycache__"}
+
+    def nur(ti):
+        return ti if (ti.isfile() or ti.isdir()) and not weg & set(ti.name.split("/")) else None
+    tmp = ziel.with_name("." + ziel.name)
+    with tarfile.open(tmp, "w") as tf:
+        tf.add(ordner, arcname=".", filter=nur)
+    os.replace(tmp, ziel)
+
+
+async def _sx_lauf_umschalter(rid: str, m: dict) -> None:
+    """Echter Test über den Umschalter auf dem Server: Auftrag ablegen, Ausgabe verfolgen, Ergebnisse holen."""
+    import tarfile
+    s, d, rundir = _secrets_load(), _sx_ctl(), _sx_run_dir(rid)
+    env = _sx_llm(s)["env"]
+    ziel, github = m["ziel"], ""
+    if _re.match(r"github\.com/", ziel, _re.I):
+        ziel = "https://" + ziel
+    try:
+        if not _re.match(r"https?://", ziel, _re.I):
+            ordner = Path(ziel).expanduser()
+            if not ordner.is_dir():
+                raise RuntimeError(f"Den Ordner „{ziel}“ gibt es auf dem Server nicht.")
+            _sx_job_update(rid, schritt="Code übertragen …", prozent=2)
+            await asyncio.to_thread(_sx_code_packen, ordner, d / f"in-{rid}.tar")
+            ziel = "upload"
+        elif _re.match(r"https://github\.com/", ziel, _re.I):
+            github = str(s.get("github_token") or "").strip()
+        (d / f"puls-{rid}").touch()
+        _sx_auftrag("start", id=rid, ziel=ziel, modus="voll" if m.get("scan_mode") == "voll" else "schnell", instruktion=m.get("instruktion"),
+                    llm=env.get("STRIX_LLM"), key=env.get("LLM_API_KEY"), base=env.get("LLM_API_BASE"), github=github)
+        _sx_job_update(rid, schritt="Strix startet (der erste Lauf lädt ein großes Docker-Abbild) …", prozent=4)
+        t0, pr, letzte, gestoppt = time.time(), 4, "", False
+        while not (d / f"ende-{rid}").is_file():
+            await asyncio.sleep(2)
+            (d / f"puls-{rid}").touch()
+            if _sx_jobs.get(rid, {}).get("_stop") and not gestoppt:
+                gestoppt = True
+                _sx_auftrag("stop", id=rid)
+            try:
+                log = (d / f"log-{rid}").read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                if time.time() - t0 > 300:
+                    raise RuntimeError("Der Umschalter auf dem Server hat den Test nicht gestartet. Einstellungen → Docker → „Beheben“.") from None
+                continue
+            zeile = next((z.strip() for z in reversed(_SX_RAHMEN.sub(" ", log).splitlines()) if _re.search(r"\w", z)), "")
+            if zeile and zeile != letzte:
+                letzte, pr = zeile, min(90, pr + 1)
+                _sx_job_update(rid, prozent=pr, schritt=zeile[-160:])
+        if _sx_jobs.get(rid, {}).get("_stop"):
+            raise asyncio.CancelledError
+        try:
+            log = (d / f"log-{rid}").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            log = ""
+        (rundir / "ausgabe.log").write_text(log, encoding="utf-8")
+        rc = (d / f"ende-{rid}").read_text(encoding="ascii", errors="replace").strip()
+        _sx_job_update(rid, prozent=93, schritt="Ergebnisse auswerten …")
+        if (d / f"out-{rid}.tgz").is_file():
+            def auspacken():
+                with tarfile.open(d / f"out-{rid}.tgz") as tf:
+                    tf.extractall(rundir, filter="data")
+            await asyncio.to_thread(auspacken)
+        res = await asyncio.to_thread(_sx_parse_results, rundir)
+        m.update(funde=res["funde"], bericht=res["bericht"], exit=rc)
+        if rc not in ("0", "2") and not res["funde"]:  # 2 = Strix hat Lücken gefunden
+            raise RuntimeError(f"Strix ist mit einem Fehler beendet (Rückgabe {rc}). Letzte Ausgabe: " + " ".join(_SX_RAHMEN.sub(" ", log).split())[-300:])
+    except asyncio.CancelledError:
+        try:
+            _sx_auftrag("stop", id=rid)
+        except OSError:
+            pass
+        raise
+    finally:
+        for n in (f"in-{rid}.tar", f"puls-{rid}", f"log-{rid}", f"out-{rid}.tgz", f"ende-{rid}"):
+            try:
+                (d / n).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 async def _sx_lauf_echt(rid: str, m: dict) -> None:
+    if (await _sx_docker_lage())["weg"] == "umschalter":
+        return await _sx_lauf_umschalter(rid, m)
     s = _secrets_load()
     llm = _sx_llm(s)
     rundir = _sx_run_dir(rid)
@@ -87198,7 +87420,7 @@ async def sx_start(ziel: str, art: str = "", instruktion: str = "", scan_mode: s
     modus = modus if modus in ("echt", "demo") else w["modus"]
     if modus == "echt" and not w["echt_moeglich"]:
         fehlt = [t for t, ok in (("Strix", w["strix"]), ("Docker", w["docker"]), ("KI-Schlüssel", w["key"])) if not ok]
-        raise RuntimeError("Für einen echten Test fehlt noch: " + ", ".join(fehlt) + ". Du kannst Strix im Fenster laden; ohne das läuft ein Demo-Test.")
+        raise RuntimeError("Für einen echten Test fehlt noch: " + ", ".join(fehlt) + ". Unter Einstellungen im Fenster kannst du das beheben; ohne das läuft ein Demo-Test.")
     rid = _secrets.token_hex(5)
     m = {"id": rid, "ziel": z["ziel"], "name": z.get("name"), "art": z.get("art") or art or _sx_ziel_art(z["ziel"]),
          "instruktion": (instruktion or "").strip()[:2000], "scan_mode": "schnell" if scan_mode != "voll" else "voll",
@@ -87222,9 +87444,9 @@ async def sx_start(ziel: str, art: str = "", instruktion: str = "", scan_mode: s
 
 # ---------------- HTTP ----------------
 @app.get("/j/strix")
-async def sx_get():
+async def sx_get(frisch: int = 0):
     jobs = [_sx_job_view(j) for j in sorted(_sx_jobs.values(), key=lambda j: -j["t0"])[:12]]
-    return JSONResponse({"laeufe": [_sx_card(m) for m in _sx_list()], "jobs": jobs, "werkzeug": await _sx_werkzeug(),
+    return JSONResponse({"laeufe": [_sx_card(m) for m in _sx_list()], "jobs": jobs, "werkzeug": await _sx_werkzeug(bool(frisch)),
                          "ziele": _sx_ziele(), "schwere": {k: {"name": v[0], "farbe": v[1]} for k, v in SX_SCHWERE.items()},
                          "arten": SX_ARTEN}, headers={"Cache-Control": "no-store"})
 
@@ -87286,6 +87508,8 @@ async def sx_post(request: Request):
             return JSONResponse({"ok": True})
         if a == "werkzeug":
             return JSONResponse({"ok": True, **(await _sx_tools_install())})
+        if a == "docker":
+            return JSONResponse({"ok": True, **(await sx_docker_einrichten(str(d.get("passwort") or ""), str(d.get("host") or ""), str(d.get("benutzer") or "")))})
         if a == "prompt":
             m = _sx_load(rid)
             if not m:
@@ -87360,6 +87584,18 @@ async def _t_sx_beheben(a, ctx):
     return {"meldung": f"Behebungs-Prompt für „{m.get('name')}“ erstellt ({len(m['funde'])} Funde).", "prompt": p, "_client": {"strix": {"id": m["id"], "tab": "beheben"}}}
 
 
+@_tool("sicherheit_docker_einrichten", "Sicherheitstests-Labor: Docker auf dem Jarvis-Server für echte Strix-Tests einrichten bzw. reparieren "
+       "(„Docker läuft und ist erreichbar“ ist rot), über Jarvis' eigenen Server-Zugang.", {}, "normal", group=_SXG)
+async def _t_sx_docker(a, ctx):
+    try:
+        r = await sx_docker_einrichten()
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+    if r.get("brauche_zugang"):
+        r["_client"] = {"strix": {"tab": "einstellungen"}}
+    return r
+
+
 @_tool("sicherheitstests_zeigen", "Das Fenster Sicherheitstests (Strix) öffnen. tab: neu|laeufe|lauf|funde|beheben|einstellungen",
        {"tab": ("text", False, "")}, "lesen", group=_SXG)
 async def _t_sx_zeigen(a, ctx):
@@ -87385,10 +87621,15 @@ _SX_JA = _re.compile(r"\b(?:ja[,.! ]*(?:ist\s+)?mein(?:e|s|er)?|gehört\s+mir|is
 _SX_ZIEL = _re.compile(r"\b(?:strix|repos?|repository|projekt\w*|github|gitlab|bitbucket|apps?|anwendung\w*|web[-\s]?seite|webseite\w*|website\w*|homepage|domain\w*|url)\b|\.git\b", _re.I)
 
 
+_SX_DOCKER = _re.compile(r"\b(?:richte?\w*|beheb\w*|reparier\w*|einricht\w*)\b.*\bdocker\b.*\bsicherheitstests?\b|\bdocker\b.*\bsicherheitstests?\b.*\b(?:einrichten|beheben|reparieren)\b", _re.I)
+
+
 async def sx_nl(text: str, dev: str = "") -> dict | None:
     t = (text or "").strip()
     if not t:
         return None
+    if _SX_DOCKER.search(t):
+        return {"tool": ("sicherheit_docker_einrichten", {})}
     if _SX_FIX.search(t):
         return {"tool": ("sicherheit_beheben", {})}
     if _SX_FUNDE.search(t) and _SX_WORT and _re.search(r"sicherheit|lücken|schwachstell|fund", t, _re.I):

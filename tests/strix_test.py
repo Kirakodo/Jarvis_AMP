@@ -37,6 +37,108 @@ def check(ok, msg):
         fehler.append(str(msg)[:300])
 
 
+async def docker_umschalter(c):
+    """Docker „Beheben“ und ein echter Lauf über den Umschalter. Den Umschalter (root, Docker) spielt hier eine Attrappe."""
+    import base64
+    import io
+    import tarfile
+
+    async def kein_docker():
+        return False
+    h._sx_docker_direkt = kein_docker
+    lage = await h._sx_docker_lage(True)
+    check(not lage["ok"] and "Beheben" in lage["text"], f"Docker gesperrt: Grund + Beheben {lage}")
+    w = (await c.get("/j/strix?frisch=1")).json()["werkzeug"]
+    pkt = next(x for x in w["check"] if x["id"] == "docker")
+    check(not pkt["ok"] and pkt["aktion"] == "docker" and w["modus"] == "demo", f"Prüfpunkt mit Aktion: {pkt}")
+
+    # Beheben ohne Zugang -> einmal Passwort; mit Passwort -> Skript läuft auf dem Server
+    ctl, gelaufen = h._sx_ctl(), {}
+
+    async def ip():
+        return "198.51.100.7"
+
+    async def key(name, pw):
+        gelaufen["pw"] = pw
+
+    async def script(x, text, titel=""):
+        gelaufen["text"] = text
+        ctl.mkdir(parents=True, exist_ok=True)
+        (ctl / "status").write_text("docker=29.1.0\nstrix=1.8.1\nbau=\nt=0\n", encoding="utf-8")
+        return {"job": "j1", "server": "x"}
+
+    async def job(jid=""):
+        return {"fertig": True, "code": 0, "log": "Fertig."}
+    h._rv_public_ip, h.rs_install_key, h.rs_script, h.rs_job = ip, key, script, job
+    r = (await c.post("/j/strix", json={"aktion": "docker"})).json()
+    check(r.get("brauche_zugang") and r.get("host") == "198.51.100.7", f"Beheben ohne Zugang fragt einmal nach: {r}")
+
+    async def lauf(rid, ziel):
+        code = {}
+        if ziel == "upload":
+            with tarfile.open(ctl / f"in-{rid}.tar") as tf:
+                code["namen"] = sorted(tf.getnames())
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            d = json.dumps([{"title": "Lücke", "severity": "high"}]).encode()
+            ti = tarfile.TarInfo("strix_runs/x/vulnerabilities.json")
+            ti.size = len(d)
+            tf.addfile(ti, io.BytesIO(d))
+        (ctl / f"log-{rid}").write_text("\u2502 Strix läuft \u2502\n", encoding="utf-8")
+        (ctl / f"out-{rid}.tgz").write_bytes(buf.getvalue())
+        (ctl / f"ende-{rid}").write_text("2\n", encoding="utf-8")
+        return code
+
+    auftraege = []
+
+    async def attrappe():
+        while True:
+            for f in sorted(ctl.glob("req-*")) if ctl.is_dir() else []:
+                a = {k: base64.b64decode(v).decode() for k, v in (z.split("=", 1) for z in f.read_text().splitlines())}
+                a["rechte"] = oct(f.stat().st_mode & 0o777)
+                f.unlink()
+                if a["action"] == "status":
+                    (ctl / "status").write_text(f"docker=29.1.0\nstrix=1.8.1\nbau=\nt={int(__import__('time').time()) + 1}\n", encoding="utf-8")
+                else:
+                    auftraege.append(a)
+                    if a["action"] == "start":
+                        a.update(await lauf(a["id"], a["ziel"]))
+            await asyncio.sleep(0.05)
+    att = asyncio.create_task(attrappe())
+    r = (await c.post("/j/strix", json={"aktion": "docker", "passwort": "pw123", "host": "198.51.100.7"})).json()
+    check(r.get("ok") and gelaufen.get("pw") == "pw123" and "strix-setup.sh" in gelaufen.get("text", ""), f"Beheben mit Zugang: {r}")
+    check(not any(x.get("password") for x in h._rs_list()), "Passwort nicht gespeichert")
+    for _ in range(80):
+        if h._sx_setup.get("status") != "läuft":
+            break
+        await asyncio.sleep(0.1)
+    check(h._sx_setup.get("status") == "fertig", f"Einrichtung meldet fertig: {h._sx_setup}")
+
+    h._secrets_load_alt = h._secrets_load
+    h._secrets_load = lambda: {**h._secrets_load_alt(), "ai_anthropic_key": "sk-test", "github_token": "gh-geheim"}
+    w = (await c.get("/j/strix?frisch=1")).json()["werkzeug"]
+    check(w["docker"] and w["strix"] and w["weg"] == "umschalter" and w["modus"] == "echt", f"Danach echt bereit: {[(x['id'], x['ok']) for x in w['check']]}")
+    code = tmp / "projekt"
+    (code / "node_modules").mkdir(parents=True)
+    (code / "app.py").write_text("x", encoding="utf-8")
+    (code / "node_modules" / "gross.js").write_text("x", encoding="utf-8")
+    os.symlink("/etc/passwd", code / "verweis")
+    for ziel in (str(code), "github.com/Kirakodo/WeatherNow", "https://meine-app.de"):
+        s = await h.sx_start(ziel, erlaubt=True)
+        for _ in range(100):
+            m = h._sx_load(s["lauf"])
+            if m["status"] != "läuft":
+                break
+            await asyncio.sleep(0.1)
+        check(m["status"] == "fertig" and len(m["funde"]) == 1 and not m.get("demo"), f"Echter Lauf {ziel}: {m['status']} {m.get('fehler')}")
+    a, b, d = [x for x in auftraege if x["action"] == "start"]
+    check(a["ziel"] == "upload" and "./app.py" in a["namen"] and not any("node_modules" in n or "verweis" in n for n in a["namen"]), f"Ordner wird ohne Verweise/Pakete übertragen: {a.get('namen')}")
+    check(b["ziel"].startswith("https://github.com/") and b.get("github") == "gh-geheim" and "github" not in d, "GitHub-Zugang nur für GitHub-Ziele")
+    check(a["rechte"] == "0o600" and not [p.name for p in ctl.iterdir() if p.name != "status"], f"Aufträge nur für Jarvis lesbar, alles aufgeräumt {[p.name for p in ctl.iterdir()]}")
+    att.cancel()
+    h._secrets_load = h._secrets_load_alt
+
+
 async def main():
     h._db_init()
     tr = httpx.ASGITransport(app=h.app)
@@ -80,6 +182,16 @@ async def main():
     check([x["schwere"] for x in f] == ["kritisch", "hoch", "mittel"], f"Parser: nach Schwere sortiert: {[x['schwere'] for x in f]}")
     check(any(x["titel"] == "Missing HttpOnly" and x["ort"] == "Set-Cookie" for x in f), "Parser: verschachtelte Funde gefunden")
     check("Strix-Bericht" in parsed["bericht"], "Parser: Bericht (Markdown) übernommen")
+
+    # Echtes Format von strix-agent 1.8.1: vulnerabilities.json ist eine reine Liste
+    echt = h._sx_run_dir("echtformat")
+    (echt / "strix_runs" / "x").mkdir(parents=True)
+    (echt / "strix_runs" / "x" / "vulnerabilities.json").write_text(json.dumps([
+        {"id": "vuln-0001", "title": "IDOR", "severity": "high", "cvss": 8.1, "endpoint": "/api/konto/7", "description": "Fremdes Konto lesbar.",
+         "poc_script_code": "curl /api/konto/8", "remediation_steps": "Besitzer prüfen."}]), encoding="utf-8")
+    ef = h._sx_parse_results(echt)["funde"]
+    check(len(ef) == 1 and ef[0]["schwere"] == "hoch" and ef[0]["ort"] == "/api/konto/7" and ef[0]["poc"] == "curl /api/konto/8"
+          and ef[0]["empfehlung"] == "Besitzer prüfen.", f"Parser: echte Strix-Liste {ef}")
 
     # ---------- Behebungs-Prompt ----------
     m = {"id": rid, "name": "meine-app.de", "ziel": "https://meine-app.de", "art": "web", "funde": f}
@@ -134,6 +246,12 @@ async def main():
     check(r and "strix" in r, f"Sprache: Fenster öffnen {r}")
     r = await h.sx_nl("Wie wird das Wetter morgen?")
     check(r is None, f"Sprache: Fremdes wird nicht gefangen {r}")
+
+    r = await h.sx_nl("Richte Docker für die Sicherheitstests ein")
+    check(r and r["tool"][0] == "sicherheit_docker_einrichten", f"Sprache: Docker einrichten {r}")
+
+    if os.name != "nt":
+        await docker_umschalter(c)
 
     # ---------- Bereich + Gehirn ----------
     check(any(b[0] == "sicherheitstests" for b in h.TOOL_BEREICHE) and h._TB_NAME.get("sicherheitstests"), "Werkzeug-Bereich registriert")
