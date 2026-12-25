@@ -75664,13 +75664,28 @@ def _r1_stream(job: dict, log, cmd: list[str], p0: float, p1: float, cwd: str | 
             continue
         if "[jarvis] handshake ohne antwort" in s.lower() and "notimplementederror" in s.lower():
             hs_err += 1
-            if hs_err == 1:
-                log(s[:300])
-                for d in _r1_com_treiber()[:4]:
-                    log(f"  Preloader-Treiber: {d.get('dienst') or 'keiner'} ({d.get('inf') or '-'}), Problem {d.get('problem') or '0'}")
-            if hs_err >= 3:  # Windows lässt nichts senden: an dieser Kennung hängt kein WinUSB
+            if hs_err == 1 or hs_err % 5 == 0:
+                if hs_err == 1:
+                    log(s[:300])
+                ds = _r1_com_treiber()
+                if hs_err == 1:
+                    for d in ds[:4]:
+                        log(f"  Preloader-Treiber: {d.get('dienst') or 'keiner'} ({d.get('inf') or '-'}), Problem {d.get('problem') or '0'}, "
+                            f"{(d.get('id') or '?')[-40:]}")
+                # WinUSB hängt dran, startete aber nicht (erstes Einstecken: Windows richtet ihn zu langsam ein, der R1 ist schon weg)
+                # -> beim nächsten Einstecken ist er da: neu einstecken lassen statt Treiber neu bauen
+                job["winusb_dran"] = any((d.get("dienst") or "").lower() == "winusb" for d in ds)
+                if job["winusb_dran"]:
+                    job["hinweis"] = ("WinUSB ist am R1, startete aber noch nicht. USB-Kabel am R1 abziehen, 5 Sekunden warten, "
+                                      "im selben Anschluss wieder einstecken (bis zu 3-mal).")
+                    if hs_err == 1:
+                        log("WinUSB hängt am R1, startete beim ersten Einstecken aber noch nicht. Bitte R1 abziehen, 5 Sekunden warten, "
+                            "im selben Anschluss wieder einstecken.")
+            if hs_err >= (40 if job.get("winusb_dran") else 3):  # Windows lässt nichts senden
                 p.kill()
-                job["winusb_dran"] = False
+                if job.get("winusb_dran"):
+                    raise RuntimeError("Windows startet den WinUSB-Treiber am R1 nicht (Gerät meldet „Start fehlgeschlagen“), auch nach "
+                                       "mehrmaligem Einstecken. Bitte das Protokoll an Claude schicken.")
                 raise _R1UsbBind()
             continue
         if "usb enumeration error" in s.lower():
@@ -76026,7 +76041,7 @@ Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Pa
   & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Out-Null; Add-Content $log "alter Treiber entfernt: $($_.Name)" }
 Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_(0003|2000|2001|201D|20FF|3000)' | ForEach-Object {
   $sv = [string]($_ | Get-PnpDeviceProperty DEVPKEY_Device_Service -ErrorAction SilentlyContinue).Data
-  if ($sv -ieq 'WINUSB') { Add-Content $log "Anschluss hat schon WinUSB, bleibt: $($_.InstanceId)" }
+  if ($sv -ieq 'WINUSB' -and [string]$_.Problem -ne 'CM_PROB_FAILED_START') { Add-Content $log "Anschluss hat schon WinUSB, bleibt: $($_.InstanceId)" }
   else { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "alter Anschluss entfernt: $($_.InstanceId) ($sv)" } }
 # Windows zieht sonst den Windows-eigenen Treiber (usbser, Microsoft-signiert) dem lokal signierten WinUSB vor, auch wenn unserer genau passt.
 # Richtlinie "AllSigningEqual" (Microsoft): alle Signaturen gleich -> der genau passende Treiber (Hardware-ID) gewinnt. Alter Wert wird gemerkt.
@@ -76325,10 +76340,19 @@ try:  # Handshake-Diagnose: warum der Preloader nicht antwortet (sonst nur im De
             ok = False
         finally:
             self.debug = dbg
-        if not ok and _n[0] < 6:
+        if not ok:
             _n[0] += 1
             c = getattr(self, "cdc", None)
             info = f"PID {getattr(c, 'pid', 0):04x}, Schnittstelle {getattr(c, 'interface', '?')}" if c else ""
+            if _n[0] == 1 and c is not None:
+                try:  # USB-Aufbau (Klassen, Endpunkte) für die Fehlersuche
+                    cf = getattr(c, "configuration", None)
+                    dv = getattr(c, "device", None)
+                    print("[Jarvis] USB-Aufbau: Geräteklasse %02x, " % getattr(dv, "bDeviceClass", 0) + "; ".join(
+                        "Schnittstelle %d Klasse %02x EP %s" % (i.bInterfaceNumber, i.bInterfaceClass, ",".join("%02x" % e.bEndpointAddress for e in i))
+                        for i in (cf or [])), flush=True)
+                except Exception as _e2:
+                    print("[Jarvis] USB-Aufbau nicht lesbar: " + type(_e2).__name__, flush=True)
             print(f"[Jarvis] Handshake ohne Antwort nach {int((time.time() - t0) * 1000)} ms ({info}): "
                   + (" | ".join(m[:120] for m in msgs[-3:]) or "kein Grund gemeldet"), flush=True)
         elif ok:

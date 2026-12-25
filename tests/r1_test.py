@@ -151,7 +151,7 @@ if os.environ.get("FAKE_MTK_CFG"):
     time.sleep(30)
 if os.environ.get("FAKE_MTK_HS"):
     print("[Jarvis] Start-Hülle aktiv: schnelle Suche + Handshake-Diagnose")
-    for _ in range(8):
+    for _ in range(int(os.environ.get("FAKE_MTK_HS_N") or 8)):
         print("[Jarvis] Handshake ohne Antwort nach 1 ms (PID 20ff, Schnittstelle 0): NotImplementedError: Operation not supported or unimplemented on this platform")
         print("Preloader - [LIB]: Status: Handshake failed, retrying..."); sys.stdout.flush()
         time.sleep(0.02)
@@ -547,6 +547,24 @@ _w = h.R1_WIN_WINUSB
 check(all(f"USB\\VID_0E8D&PID_{x}" in _w for x in ("2000", "20FF", "2001", "0003")) and "PID_(0003|2000|2001|201D|20FF|3000)" in _w,
       "WinUSB-INF + Aufräumen kennen auch 20FF (R1-Preloader) und 2001 (DA)")
 check(0x20FF in h.R1_MTK_PIDS, "USB-Suche kennt 20FF")
+
+# ------------------------------------------------------------------ WinUSB hängt dran, startet aber nicht (erstes Einstecken)
+os.environ["FAKE_MTK_HS"] = "1"; os.environ["FAKE_MTK_HS_N"] = "45"
+_d = tmp / "hsfail"
+_d.mkdir()
+_sv = h._r1_com_treiber
+h._r1_com_treiber = lambda: [{"id": "USB\\VID_0E8D&PID_20FF\\919129A67160012003D7", "dienst": "WINUSB", "inf": "oem141.inf", "problem": "CM_PROB_FAILED_START"}]
+_jl, _job = [], {}
+try:
+    h._r1_mtk(_job, lambda m, p=None: _jl.append(str(m)), ["reset"], _d, 0, 1, timeout=60)
+    m = ""
+except RuntimeError as e:
+    m = str(e)
+h._r1_com_treiber = _sv
+os.environ.pop("FAKE_MTK_HS"); os.environ.pop("FAKE_MTK_HS_N")
+check("startet den WinUSB-Treiber am R1 nicht" in m, f"WinUSB dran, Start fehlgeschlagen -> erst nach vielen Versuchen klare Meldung ({m[:120]})")
+check(any("im selben Anschluss wieder einstecken" in x for x in _jl) and "einstecken" in (_job.get("hinweis") or "")
+      and not any("richtet den Treiber neu ein" in x for x in _jl), "Hinweis neu einstecken, kein Treiber-Neubau")
 
 
 # ------------------------------------------------------------------ Start-Hülle: Konfiguration aus dem Deskriptor (Windows + WinUSB)
