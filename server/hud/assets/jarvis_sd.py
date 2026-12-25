@@ -344,6 +344,8 @@ class Fat:
         cl = self.kette(struct.unpack("<H", e[26:28])[0] | (struct.unpack("<H", e[20:22])[0] << 16 if self.fat32 else 0))
         if len(inhalt) > len(cl) * self.cl:
             raise RuntimeError("Die Einstellungen passen nicht in jarvis.txt (zu lange Werte).")
+        # kürzer als vorher: mit Leerzeilen auffüllen, sonst hat die Datei mehr Cluster als ihre Größe (Dateisystemfehler)
+        inhalt = inhalt.ljust((len(cl) - 1) * self.cl + 1, b"\n")
         voll = inhalt + b"\0" * (len(cl) * self.cl - len(inhalt))
         for i, c in enumerate(cl):
             self.schreiben(self.ort(c), voll[i * self.cl:(i + 1) * self.cl])
@@ -595,7 +597,7 @@ def aufspielen(ziel, stuecke, sha_xz: str, gesamt: int, konfig: bytes, melden=la
         fat.ersetzen(JARVIS_TXT, konfig)
         ziel.schreiben(0, kopf)
         ziel.sync(True)
-        if fat.inhalt(JARVIS_TXT) != konfig or ziel.lesen(0, 512) != kopf[:512]:
+        if fat.inhalt(JARVIS_TXT).rstrip() != konfig.rstrip() or ziel.lesen(0, 512) != kopf[:512]:
             raise RuntimeError("Die Einstellungen ließen sich nicht auf die Karte schreiben. Bitte eine andere Karte nehmen.")
         melden("Karte auswerfen", 99)
         return {"bytes": pos}

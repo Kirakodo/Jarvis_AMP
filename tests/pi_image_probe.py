@@ -28,7 +28,7 @@ try:
     with tempfile.TemporaryDirectory() as m:
         subprocess.run(["mount", "-o", "ro", loop + "p1", m], check=True)
         try:
-            assert (Path(m) / "jarvis.txt").read_bytes() == sd.konfig_text(konf), "jarvis.txt stimmt nicht"
+            assert (Path(m) / "jarvis.txt").read_bytes().rstrip() == sd.konfig_text(konf).rstrip(), "jarvis.txt stimmt nicht"
             assert (Path(m) / "config.txt").exists()
         finally:
             subprocess.run(["umount", m], check=True)

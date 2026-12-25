@@ -168,11 +168,18 @@ def test_schreiben():
     check([s for i, (s, _p) in enumerate(stand) if not i or stand[i - 1][0] != s][-4:] == ["Karte fertig schreiben", "Karte prüfen", "WLAN und Jarvis-Zugang eintragen", "Karte auswerfen"]
           and all(a[1] <= b[1] + 0.01 for a, b in zip(stand, stand[1:])), f"Fortschritt läuft vorwärts: {stand[-1]}")
     f = sd.Fat(lambda o, n: d[o:o + n], None, sd.boot_start(d))
-    check(f.inhalt(sd.JARVIS_TXT) == kt, "jarvis.txt auf der Karte ausgefüllt")
+    check(f.inhalt(sd.JARVIS_TXT).rstrip() == kt.rstrip(), "jarvis.txt auf der Karte ausgefüllt")
+    # kürzer als die Vorlage: Größe muss trotzdem zur Clusterkette passen (sonst meldet fsck einen Fehler)
+    kurz = bytearray(d)
+    fk = sd.Fat(lambda o, n: bytes(kurz[o:o + n]), lambda o, b: kurz.__setitem__(slice(o, o + len(b)), b), sd.boot_start(d))
+    n = len(fk.kette(struct.unpack("<H", fk.eintrag(sd.JARVIS_TXT)[1][26:28])[0]))
+    fk.ersetzen(sd.JARVIS_TXT, b"NAME=x\r\n")
+    g = struct.unpack("<I", fk.eintrag(sd.JARVIS_TXT)[1][28:32])[0]
+    check(n > 1 and (n - 1) * fk.cl < g <= n * fk.cl and fk.inhalt(sd.JARVIS_TXT).strip() == b"NAME=x", f"kurzer Text passt zur Clusterkette ({n} Cluster, {g} Bytes)")
     if shutil.which("mtype"):
         (TMP / "boot.img").write_bytes(d[sd.MIB:5 * sd.MIB])
         t = subprocess.run(["mtype", "-i", str(TMP / "boot.img"), "::jarvis.txt"], capture_output=True)
-        check(t.stdout == kt, f"fremdes Programm (mtools) liest dieselbe Datei {t.stderr[:100]}")
+        check(t.stdout.rstrip() == kt.rstrip(), f"fremdes Programm (mtools) liest dieselbe Datei {t.stderr[:100]}")
     if os.name != "nt":
         ks = laden("knoten_setup", ROOT / "client/knoten_setup.py")
         (TMP / "jarvis.txt").write_bytes(kt)
@@ -185,7 +192,7 @@ def test_schreiben():
     sd.aufspielen(z, teile(lzma.compress(img16)), "", len(img16), kt)
     z.zu()
     d = p.read_bytes()
-    check(sd.Fat(lambda o, n: d[o:o + n], None, sd.boot_start(d)).inhalt(sd.JARVIS_TXT) == kt, "auch mit FAT16")
+    check(sd.Fat(lambda o, n: d[o:o + n], None, sd.boot_start(d)).inhalt(sd.JARVIS_TXT).rstrip() == kt.rstrip(), "auch mit FAT16")
 
     def scheitert(was, text, **k):
         z = frisch()
