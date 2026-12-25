@@ -16159,6 +16159,7 @@ const ASSIST = {
     if (c.r1 && typeof R1 !== "undefined") R1.voice(c.r1);
     if (c.spot && typeof SPOT !== "undefined") SPOT.voice(c.spot);
     if (c.rund && typeof RUND !== "undefined") RUND.voice(c.rund);
+    if (c.wege && typeof WEGE !== "undefined") WEGE.voice(c.wege);
     if (c.audio && typeof AUD !== "undefined") AUD.voice(c.audio);
     if (c.diag && typeof DIAG !== "undefined") DIAG.voice(c.diag);
     if (c.hud) HUDCMD.run(c.hud);
@@ -25769,7 +25770,7 @@ const KNOT = (() => {
     return `<div class="pi-form">
       <div class="pi-f"><span>1. SD-Karte</span>${S.sucht ? '<p class="hint">Ich suche Karten…</p>' : alle.length ? `<div class="pi-karten">${alle.map(({ z, k }) => `<button type="button" class="pi-karte ${k.id === F.karte ? "sel" : ""}" data-act="knot-karte" data-id="${E(k.id)}" ${k.gesperrt ? "disabled" : ""} aria-pressed="${k.id === F.karte}">
           <b>${E(k.name)} · ${E(k.gb)}</b><small>${E([z.name, ...(k.laufwerke || [])].join(" · "))}${k.gesperrt ? "<br>" + E(k.gesperrt) : k.sd ? "" : "<br>Kartenleser oder USB-Stick"}</small></button>`).join("")}</div>`
-        : `<p class="hint">${E(S.sfehler || "Keine SD-Karte gefunden. Karte in den Leser am PC stecken und neu suchen.")}</p>`}
+        : `<p class="hint">${E(S.sfehler || "Keine SD-Karte gefunden. Karte in einen Leser am PC oder Raspberry Pi stecken und neu suchen.")}</p>`}
         ${fehl.length ? `<p class="hint">${fehl.map(z => E(`${z.name}: ${z.fehler}`)).join("<br>")}</p>` : ""}
         <div class="wn-row"><button class="small-btn" data-act="knot-pisuch" ${S.sucht ? "disabled" : ""}>Neu suchen</button></div></div>
       <label class="pi-f"><span>2. Welcher Raspberry Pi?</span><select id="pi-modell"><option value="">Bitte wählen</option>${(p.modelle || []).map(x => `<option value="${E(x.id)}" ${x.id === F.modell ? "selected" : ""}>${E(x.n)}</option>`).join("")}</select></label>
@@ -25863,7 +25864,7 @@ const KNOT = (() => {
     return GK.tiles([["Raspberry Pis", l.length, `${on.length} online`, on.length ? "gut" : ""], ["CPU", w.length ? Math.round(su(x => x.cpu_prozent) / w.length) + " %" : "–", w.length > 1 ? "im Schnitt" : ""],
       ["RAM", ram[1] ? Math.round(paar(ram)) + " %" : "–", ram[1] ? `${gb(ram[0])} von ${gb(ram[1])} GB` : ""], ["Speicher", sp[1] ? Math.round(paar(sp)) + " %" : "–", sp[1] ? `${Math.round(sp[0])} von ${Math.round(sp[1])} GB` : ""],
       ["Temperatur", mt ? Math.round(mt) + " °C" : "–", mt ? (mt >= 75 ? "zu warm" : mt >= 65 ? "warm" : "in Ordnung") + (t.length > 1 ? ", wärmster" : "") : "", mt >= 75 ? "warn" : ""],
-      ["SD-Karte", piLaeuft() ? Math.round(+S.pi.job.prozent || 0) + " %" : piKarten().length || "–", piLaeuft() ? "wird beschrieben" : S.sucht ? "suche …" : piKarten().length ? "steckt am PC" : "keine gefunden"]]);
+      ["SD-Karte", piLaeuft() ? Math.round(+S.pi.job.prozent || 0) + " %" : piKarten().length || "–", piLaeuft() ? "wird beschrieben" : S.sucht ? "suche …" : piKarten().length ? "gefunden" : "keine gefunden"]]);
   }
   /* Werte aller Pis, die gerade an sind, höchstens alle 12 Sekunden je Gerät */
   async function werteHolen(neu) {
@@ -25880,7 +25881,7 @@ const KNOT = (() => {
         + GK.sec(E(offen.name), offen.online ? `<div class="kn-out" id="kn-out">${panel()}</div>` : '<p class="hint">Gerade offline.</p>', `<span class="gk-z ${offen.online ? "gut" : "aus"}">● ${offen.online ? "online" : "offline"}</span>`), auto);
       return;
     }
-    let h = GK.sec("RASPBERRY PI", summe(l) + (S.d && S.d.fehler ? `<div class="gk-fe gk-msg">${E(S.d.fehler)}</div>` : ""), GK.btn("＋ Neuer Raspberry Pi", "knot-neu", {}, "go"))
+    let h = GK.sec("RASPBERRY PI", summe(l) + (S.d && S.d.fehler ? `<div class="gk-fe gk-msg">${E(S.d.fehler)}</div>` : ""), GK.btn("Geräte flashen", "wege-open") + GK.btn("＋ Neuer Raspberry Pi", "knot-neu", {}, "go"))
       + GK.sec("GERÄTE", GK.grid(l.map(karte), "Noch kein Raspberry Pi dabei. Ein Pi ohne Bildschirm wird zur festen Brücke von Jarvis: USB, WLAN, Bluetooth, GPIO und Heimnetz, immer an. Unten die SD-Karte beschreiben, dann erscheint er hier von selbst."))
       + piHtml();
     const fp = S.setup && S.setup.fingerprint && !(S.setup.echte_namen || []).includes(location.hostname.toLowerCase()) ? S.setup.fingerprint : "";
@@ -25987,6 +25988,73 @@ const KNOT = (() => {
   return { open, raus() { if (!S.sel) return false; act("knot-alle"); return true; } };
 })();
 ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "knoten", n: "Raspberry Pi", i: "i-plug", g: "tools", m: "knoten" });
+/* ================= Geräte flashen und einrichten ohne PC =================
+   Sven (25.12.): eigener Knopf dafür, und steckt ein Gerät an einem Raspberry Pi, vom Handy aus komplett umflashen. Hier steht, was wo
+   steckt und welcher Weg der beste ist; die Knöpfe öffnen das passende Fenster (dort mit Sicherung, Warnung und Fortschritt). */
+const WEGE = (() => {
+  const S = { d: null, busy: false };
+  const E = s => escapeHtml(String(s ?? ""));
+  const WEG = { netz: ["Heimnetz, ohne Kabel", "gut"], knoten: ["Raspberry Pi", "gut"], pc: ["PC", "akt"], ha: ["Home Assistant", "akt"] };
+  const offen = () => $("#wege-dlg") && !$("#wege-dlg").hidden;
+  function ensure() {
+    if ($("#wege-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "wege-bg"; bg.hidden = true; bg.dataset.act = "wege-close";
+    const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "wege-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Geräte flashen");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-bolt"/></svg>Geräte flashen</h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="wege-reload" aria-label="Neu suchen" title="Neu suchen"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="wege-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body" id="wege-body"></div>`;
+    document.body.append(bg, d);
+  }
+  const knopf = (m, erster) => GK.btn(E(m.n), "wege-auf", { f: m.fenster, t: m.tab || "" }, erster ? "go" : "");
+  function render() {
+    const B = $("#wege-body"); if (!B) return;
+    const d = S.d || {}, l = d.geraete || [], lf = d.laeuft || [], o = d.orte || [];
+    let h = GK.sec("OHNE PC EINRICHTEN UND UMFLASHEN", GK.mut("Jarvis sucht an jedem Raspberry Pi, am PC und im Heimnetz und zeigt dir je Gerät den besten Weg.")
+      + `<div class="gk-row">${GK.btn("⟳ Neu suchen", "wege-reload", {}, "", S.busy ? "disabled" : "")}</div>`
+      + (d.fehler ? `<div class="gk-fe gk-msg">${E(d.fehler)}</div>` : "") + (S.busy ? "" : (d.hinweise || []).map(x => `<div class="gk-fe">${E(x)}</div>`).join("")));
+    if (lf.length) h += GK.sec("LÄUFT GERADE", GK.grid(lf.map(x => GK.card({ n: E(x.name), z: [`${+x.prozent || 0} %`, "akt"], body: GK.bar("Stand", x.prozent, `${+x.prozent || 0} %`) + GK.mut(E([x.ort && "über " + x.ort, x.schritt].filter(Boolean).join(" · "))) + (x.hinweis ? `<div class="gk-fe">${E(x.hinweis)}</div>` : ""), btns: knopf({ n: "Ansehen", fenster: x.fenster }, true) }))));
+    h += GK.sec("GEFUNDENE GERÄTE", GK.grid(l.map(g => GK.card({ n: E(g.name), z: WEG[g.weg] || [E(g.weg), ""],
+        body: GK.mut(E([g.weg === "netz" ? g.ort : "steckt an " + g.ort, g.zustand].filter(Boolean).join(" · "))) + GK.mut(E(g.text)), btns: (g.mach || []).map((m, i) => knopf(m, !i)).join("") })),
+        S.busy ? "Suche an Raspberry Pi, PC und im Heimnetz …" : "Nichts gefunden."));
+    if (o.length) h += GK.sec("HIER KANNST DU ANSTECKEN", GK.grid(o.map((x, i) => GK.card({ n: E(x.name), z: [i ? "geht" : "empfohlen", i ? "akt" : "gut"], body: GK.mut(x.knoten ? "Raspberry Pi, braucht keinen PC" : "PC mit offenem Jarvis") }))));
+    h += GK.info(["<b>Echo Spot mit TECHO5</b>, der schon im WLAN ist: Einrichten geht ganz ohne Kabel.", "<b>Umflashen</b> geht bei jedem Gerät nur per USB-Kabel, am Raspberry Pi genauso wie am PC. Das Handy steuert alles.",
+      "<b>Am Gerät selbst</b> musst du manchmal Tasten drücken oder es neu einstecken (Echo Spot, Rabbit R1). Jarvis sagt dir wann.", "Zum Umflashen braucht es einen Raspberry Pi 3B, 4 oder 5. Für Sicherungen sollte seine SD-Karte 32 GB oder mehr haben."],
+      "Per Sprache: „Was steckt am Raspberry Pi?“, „Mach den Echo zum Jarvis-Gerät“, „Flash das runde Display“.");
+    GK.setz(B, h);
+  }
+  async function load() {
+    if (S.busy) return;
+    S.busy = true; render();
+    try { S.d = await jantwort(await jpost("/j/wege", {})); } catch (e) { S.d = { fehler: e.message || "Server nicht erreichbar." }; }
+    S.busy = false; if (offen()) render();
+  }
+  function auf(f, t) {
+    open(false);
+    if (f === "spot") return SPOT.open(true, t || undefined, "spot");
+    if (f === "r1") return R1.open(true);
+    if (f === "rund") return RUND.open(true);
+    if (f === "espdev") return ESPDEV.open(true);
+    if (f === "knoten") return KNOT.open(true);
+  }
+  function open(on) {
+    ensure(); $("#wege-dlg").hidden = $("#wege-bg").hidden = !on;
+    if (!on) return;
+    openDrawer(false); return load();
+  }
+  document.addEventListener("click", e => {
+    if (e.target.closest('[data-mact="wege"]')) { e.preventDefault(); open(true); return; }
+    const b = e.target.closest("[data-act^='wege-']"); if (!b) return;
+    e.preventDefault();
+    if (b.dataset.act === "wege-close") open(false);
+    else if (b.dataset.act === "wege-reload") load();
+    else if (b.dataset.act === "wege-open") { KNOT.open(false); open(true); }
+    else if (b.dataset.act === "wege-auf") auf(b.dataset.f, b.dataset.t);
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && offen()) open(false); });
+  return { open, voice: c => open(!!(c && c.open !== false)) };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "wege", n: "Geräte flashen", i: "i-bolt", g: "tools", m: "wege" });
 try { renderSheet(); } catch {}
 </script>
 <style>
@@ -26431,7 +26499,7 @@ const SPOT = (() => {
   const GN = () => GERAETE[S.geraet];   // gleiche Ansicht-Einstellungen für Spot, R1 und rundes Display (dort ohne Tasten, der Server nennt die passenden Felder)
   const rund = () => S.geraet === "rund", DER = () => rund() ? "Das runde Display" : "Der " + GN();
   const ZU = { keins: "Echo nicht erkannt (normal, bis du ihn in den Fastboot-Modus bringst)", fastboot: "Echo im Fastboot-Modus", twrp: "Echo entsperrt (TWRP)",
-    adb: "Echo läuft (Fire OS oder LineageOS)", adb_gesperrt: "Echo läuft, USB-Debugging am Gerät bestätigen" };
+    techo5: "Echo läuft mit TECHO5", adb: "Echo läuft (Fire OS oder LineageOS)", adb_gesperrt: "Echo läuft, USB-Debugging am Gerät bestätigen" };
   const SCHRITTE = ["Werkzeuge vorbereiten", "LineageOS laden und prüfen", "Entsperren (amonet-rook)", "Komplette Sicherung", "In TWRP starten",
     "LineageOS aufspielen", "Warte auf den ersten Start", "Jarvis-Firmware einrichten", "Jarvis-App aufspielen", "Mit deinem Jarvis verbinden"];
 
@@ -26482,7 +26550,7 @@ const SPOT = (() => {
   }
   function pick() {
     const l = ((S.z && S.z.ziele) || []).filter(z => !z.fehler && !z.hinderung);
-    const s = l.find(z => z.zustand && z.zustand !== "keins") || l.find(z => !z.knoten) || l[0];
+    const s = l.find(z => z.zustand && z.zustand !== "keins") || l.find(z => z.knoten) || l[0];
     return s ? s.id : "";
   }
   // Welcher Echo (Spot, Show 5/8, Dot 2/3 …): am Kabel erkannt oder gewählt, mit genauer Anleitung (USB, Start-Modus)
@@ -26520,7 +26588,7 @@ const SPOT = (() => {
       ${S.t5wahl ? `<p class="hint">Welcher Echo?</p><div class="wn-row">${S.t5wahl.map(x => `<button class="small-btn" data-act="spot-t5-ohne" data-g="${E(x.geraet)}">${E(x.name)}${x.ip ? " · " + E(x.ip) : ""}</button>`).join("")}</div>` : ""}</div>
       <div class="r1-card r1-risk"><h4><svg class="i"><use href="#i-warn"/></svg> Was soll auf den Spot?</h4>
       <p class="hint">Du kannst jederzeit hin und her wechseln. Spot dabei am USB-Kabel lassen und nicht abstecken.</p>
-      <p><b>1. TECHO5 + Jarvis-Add-on</b> (ohne Android): Jarvis sichert erst <b>alles</b> auf den PC und spielt dann TECHO5 auf. Android und die Jarvis-App sind danach weg. Dauer 30–50 Minuten.</p>
+      <p><b>1. TECHO5 + Jarvis-Add-on</b> (ohne Android): Jarvis sichert erst <b>alles</b> auf den Computer, an dem der Echo steckt (PC oder Raspberry Pi), und spielt dann TECHO5 auf. Android und die Jarvis-App sind danach weg. Dauer 30–50 Minuten.</p>
       <div class="wn-row"><input type="text" id="spot-t5-name" placeholder="Name (z. B. Schlafzimmer)" maxlength="40" value="${E(S.t5name || "Echo")}" autocomplete="off">
         <button class="small-btn go" data-act="spot-t5-start" ${running() ? "disabled" : ""}>Auf TECHO5 umbauen</button></div>
       <p><b>2. Android (LineageOS) + Jarvis-App</b>: Jarvis startet TECHO5 ins TWRP, spielt LineageOS neu auf und richtet die Jarvis-App ein. TECHO5 ist danach weg. Dauer 20–30 Minuten.</p>
@@ -26984,8 +27052,8 @@ const SPOT = (() => {
     if (a === "spot-t5-start") {
       S.t5name = ($("#spot-t5-name")?.value || "Echo").trim() || "Echo";
       const ziel = S.ziel || pick();
-      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Jarvis am PC öffnen, Spot per USB anstecken.", "warn");
-      if (!(await jConfirm("Echo Spot auf TECHO5 umbauen?\n\nJarvis sichert zuerst alles (auch Android) auf den PC. Danach sind Android und die Jarvis-App auf dem Spot weg. Zurück geht hier mit „Zurück zu Android“.\n\nDauer 30–50 Minuten, nicht abstecken.",
+      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Den Echo per USB an einen Raspberry Pi mit Jarvis stecken oder Jarvis am PC öffnen.", "warn");
+      if (!(await jConfirm("Echo Spot auf TECHO5 umbauen?\n\nJarvis sichert zuerst alles (auch Android) auf den Computer, an dem der Echo steckt. Danach sind Android und die Jarvis-App auf dem Spot weg. Zurück geht hier mit „Zurück zu Android“.\n\nDauer 30–50 Minuten, nicht abstecken.",
         { title: "Echo Spot ohne Android", ok: "Ja, umbauen", danger: true }))) return;
       const r = await post({ aktion: "techo5", ja: true, ziel, name: S.t5name });
       if (r.fehler) return toast(r.fehler, "err");
@@ -27004,7 +27072,7 @@ const SPOT = (() => {
       S.t5ssid = ($("#spot-t5-ssid")?.value || "").trim();
       const pw = $("#spot-t5-pw")?.value || "";
       const ziel = S.ziel || pick();
-      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Jarvis am PC öffnen, Echo per USB anstecken.", "warn");
+      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Den Echo per USB an einen Raspberry Pi mit Jarvis stecken oder Jarvis am PC öffnen.", "warn");
       const r = await post({ aktion: "t5_einrichten", ziel, ssid: S.t5ssid, passwort: pw, name: ($("#spot-t5-name")?.value || "Echo").trim() || "Echo" });
       if (r.fehler) return toast(r.fehler, "err");
       toast(r.meldung || "Läuft", "ok"); await load(false); tick(); return;
@@ -27015,14 +27083,14 @@ const SPOT = (() => {
       if (pw && (pw.length < 8 || pw.length > 63)) return toast("Das WLAN-Passwort hat 8 bis 63 Zeichen.", "warn");
       if (pw && !S.t5ssid) return toast("Bitte auch den WLAN-Namen eintragen.", "warn");
       const ziel = S.ziel || pick();
-      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Jarvis am PC öffnen, Echo per USB anstecken.", "warn");
+      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Den Echo per USB an einen Raspberry Pi mit Jarvis stecken oder Jarvis am PC öffnen.", "warn");
       const r = await post({ aktion: "t5_wlan", ziel, ssid: S.t5ssid, passwort: pw });
       if (r.fehler) return toast(r.fehler, "err");
       toast(r.meldung || "Läuft", "ok"); await load(false); tick(); return;
     }
     if (a === "spot-t5-android") {
       const ziel = S.ziel || pick();
-      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Jarvis am PC öffnen, Spot per USB anstecken.", "warn");
+      if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Den Echo per USB an einen Raspberry Pi mit Jarvis stecken oder Jarvis am PC öffnen.", "warn");
       if (!(await jConfirm("Echo Spot zurück auf Android?\n\nJarvis startet TECHO5 ins TWRP, spielt LineageOS neu auf und richtet die Jarvis-App ein. TECHO5 und seine Einstellungen sind danach weg.\n\nDauer 20–30 Minuten, nicht abstecken.",
         { title: "Zurück zu Android", ok: "Ja, umbauen", danger: true }))) return;
       const r = await post({ aktion: "android", ja: true, ziel });
@@ -36677,6 +36745,7 @@ const VIEWS = (() => {
     F("linux", "Linux", "i-pc", "#lnx-dlg"),
     F("assist", "KI-Werkzeuge", "i-bolt", "#as-dlg"),
     F("knoten", "Raspberry Pi", "i-plug", "#knot-dlg"),
+    F("wege", "Geräte flashen", "i-bolt", "#wege-dlg"),
     F("r1", "Rabbit R1", "i-phone", "#r1-dlg"),
     F("spot", "Echo Spot", "i-wave", "#spot-dlg"),
     F("rund", "Rundes Display", "i-clock", "#rund-dlg"),
@@ -37153,7 +37222,7 @@ const VIEWS = (() => {
   const NAMES = { mem: ["gedächtnis"], think: ["gedanken"], hist: ["verlauf", "gesprächsverlauf"], kg: ["gehirn", "wissensnetz"], wb: ["weltblick"], scan3d: ["3d-scan", "3d scan"],
     sim: ["simulationen", "simulationsfenster"], amp: ["amp", "amp-steuerung", "amp-fenster"], rootsrv: ["root-server", "root server", "rootserver"], espdev: ["esp-geräte", "esp geräte", "geräte"],
     ruview: ["wlan-sensor", "wlan sensor", "ruview"], cyber: ["sicherheit", "cyber-protokoll", "cyber protokoll", "cyber"], cynetz: ["netz-radar", "netzradar", "netzwerk-radar"], cysig: ["signal-scanner", "signalscanner"], cyacu: ["acumen", "acumen-modus"], cyzw: ["digitaler zwilling", "digitalen zwilling", "zwilling"], cterm: ["hacker-terminal", "hacker terminal", "cyber-terminal", "jarvis-terminal"], daten: ["daten-labor", "datenlabor"], re: ["re-labor", "relabor", "reverse engineering"], fern: ["fernsteuerung"],
-    diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge", "ki-werkzeuge", "ki werkzeuge"], knoten: ["raspberry pi", "raspberry", "raspberrys", "raspberry pis", "pi", "knoten", "jarvis-knoten", "sd-karte beschreiben"], r1: ["rabbit r1", "rabbit", "r1"], rund: ["rundes display", "runde display", "das runde display", "rundes amoled", "esp-display"], spot: ["echo spot", "echo-spot", "spot"], audio: ["audio", "audio-einstellungen", "ton", "toneinstellungen", "ton-einstellungen", "sound", "lautstärkemixer"], voice: ["stimme"], settings: ["einstellungen"] };
+    diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge", "ki-werkzeuge", "ki werkzeuge"], knoten: ["raspberry pi", "raspberry", "raspberrys", "raspberry pis", "pi", "knoten", "jarvis-knoten", "sd-karte beschreiben"], wege: ["geräte flashen", "ohne pc flashen", "geräte ohne pc"], r1: ["rabbit r1", "rabbit", "r1"], rund: ["rundes display", "runde display", "das runde display", "rundes amoled", "esp-display"], spot: ["echo spot", "echo-spot", "spot"], audio: ["audio", "audio-einstellungen", "ton", "toneinstellungen", "ton-einstellungen", "sound", "lautstärkemixer"], voice: ["stimme"], settings: ["einstellungen"] };
   const featByName = t => { t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "").replace(/[-\s]?fenster$/, ""); return FEATS.find(f => f.dock && ((NAMES[f.id] || []).includes(t) || norm(f.n) === t)); };
   async function addByName(t) {
     t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "");
@@ -37237,7 +37306,7 @@ const HUB = (() => {
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
     { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
     { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "cterm"], say: ["server", "meine server"] },
-    { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "cluster", "knoten", "r1", "spot", "rund", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
+    { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "cluster", "knoten", "wege", "r1", "spot", "rund", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
     { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
