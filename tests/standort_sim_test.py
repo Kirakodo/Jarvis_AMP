@@ -77,8 +77,8 @@ async def main():
     time.sleep(0.05)
     g = h._gs_load()["geraete"][PC]
     check(g["pause_t"] and abs(h._gs_strecke(g) - s1) < 2 and h._gs_pos(g, r)["pause"], "Pause hält die Position fest")
+    t_weiter = time.time()      # vor dem Aufruf: Die Route läuft schon weiter, während er noch speichert
     h.gs_pause(PC, False)
-    t_weiter = time.time()
     g = h._gs_load()["geraete"][PC]
     check(not g["pause_t"] and abs(g["start_m"] - s1) < 2, "Weiter: läuft ab der Pausenstelle")
     h.gs_tempo(PC, 5)
