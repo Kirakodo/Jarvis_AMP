@@ -63758,6 +63758,36 @@ def _ph_moebel(W: dict) -> list:
             and d["id"] != "tablett" and not d.get("pflanze") and not d.get("beet")]
 
 
+def _ph_ordnen(s: dict, ziele: dict) -> int:
+    """Möbel an die Zielplätze stellen {id: [x, y]}, ohne dass etwas ineinander steht. Was inzwischen dort steht, rückt zur Seite;
+    passt es in ein volles Zimmer nirgends, rückt das Möbel vom Zielplatz weg, notfalls bleibt alles, wie es war."""
+    W = _sim_world(s)
+    M = _ph_moebel(W)
+    vorher = {d["id"]: [d["x"], d["y"]] for d in M}
+
+    def eng(d: dict) -> bool:
+        return any(o is not d and abs(float(o.get("z") or 0) - float(d.get("z") or 0)) < .01 and d["x"] < o["x"] + o["b"] and o["x"] < d["x"] + d["b"]
+                   and d["y"] < o["y"] + o["t"] and o["y"] < d["y"] + d["t"] for o in M)
+
+    n = 0
+    for i, p in ziele.items():
+        d = _sim_d(W, i)
+        if d and [d["x"], d["y"]] != list(p):
+            _sim_patch(s, i, {"x": p[0], "y": p[1]})
+            n += 1
+    for d in sorted(M, key=lambda d: d["id"] in ziele):
+        if eng(d) if d["id"] in ziele else _sim_belegt(W, d["x"], d["y"], d["b"], d["t"], 0, d):
+            p = _sim_platz(W, d["b"], d["t"], [d["x"], d["y"], 0], ohne=d)
+            if p:
+                _sim_patch(s, d["id"], {"x": p[0], "y": p[1]})
+    if any(eng(d) for d in M):
+        n = 0
+        for d in M:
+            if [d["x"], d["y"]] != vorher[d["id"]]:
+                _sim_patch(s, d["id"], {"x": vorher[d["id"]][0], "y": vorher[d["id"]][1]})
+    return n
+
+
 def _ph_neues(W: dict, n: str, nahe=None) -> dict | None:
     """Neues Möbel mit passender Größe und freiem Platz (Regale & Co. an der Wand, Bilder/Uhr an der Rückwand)."""
     m = _ph_m(n)
@@ -64130,10 +64160,7 @@ def _ph_ende(s: dict) -> None:
     elif was == "tablett":
         _ph_tablett_ende(s, a)
     elif was == "zurueck":
-        for i, p in (a.get("pos") or {}).items():
-            d = _sim_d(W, i)
-            if d:
-                _sim_patch(s, i, {"x": p[0], "y": p[1]})
+        _ph_ordnen(s, a.get("pos") or {})
         _ph_ev(s, "umgestellt", "Sie hat die Möbel wieder an ihren Platz geschoben.")
         if not W.get("marken"):
             P["reaktion"].insert(0, {"aktion": "schieben", "objekt": "", "minuten": 12, "frei": "klebt mit weißem Band Markierungen um jedes Möbel", "gedanke": "Damit beim nächsten Mal jeder weiß, wo alles hingehört.",
@@ -64434,11 +64461,7 @@ def ph_putzen(s: dict) -> str:
     s["statistik"]["aufgeraeumt"] = int(s["statistik"].get("aufgeraeumt") or 0) + n
     M = [d for d in _ph_moebel(W) if d.get("rand") or _re.search(r"tisch|stuhl|sofa|sessel", d["n"].lower())]
     if W.get("marken"):
-        k = 0
-        for d in M:
-            if d.get("marke") and [d["x"], d["y"]] != d["marke"]:
-                _sim_patch(s, d["id"], {"x": d["marke"][0], "y": d["marke"][1]})
-                k += 1
+        _ph_ordnen(s, {d["id"]: d["marke"] for d in M if d.get("marke")})
         _ph_vertrauen(s, 3)
         _ph_ev(s, "pflege", "Geputzt. Jedes Möbel steht wieder genau auf seiner Markierung.", hand="putzen")
         _ph_reagieren(s, _ph_freude(s, "prüft die Markierungen und nickt zufrieden", "Alles genau da, wo es hingehört. Du hast es dir gemerkt."))
@@ -64526,7 +64549,7 @@ def ph_raum(s: dict, wer: str = "") -> str:
     w0 = W["w"]
     _ph_haus(s, w=w0 + 6)
     for d in [d for d in W["dinge"] if d.get("rand") and not d.get("modell") and d["y"] >= 1 and d["x"] + d["b"] >= w0 and d["x"] > 0]:       # was an der alten rechten Wand stand, wandert mit der Wand
-        _sim_patch(s, d["id"], {"x": d["x"] + 6})
+        _sim_patch(s, d["id"], {"x": d["x"] + 6, **({"marke": [d["marke"][0] + 6, d["marke"][1]]} if d.get("marke") else {})})
     _ph_ev(s, "pflege", "Rechts kommt ein neues Stück dazu. Jetzt ist mehr Platz.", hand="raum", pos=[w0 + 3, W["h"] / 2, 0])
     z = _ph_ak(s, "raum")
     if z:
@@ -64584,22 +64607,10 @@ def ph_einrichten(s: dict, wer: str = "") -> str:
     dio = next((d for d in W["dinge"] if d.get("plan")), None)
     if not dio:
         raise RuntimeError(f"{s['name']} hat noch kein kleines Zimmer aus Pappe gebaut, nach dem du einrichten kannst.")
-    n = 0
-    for i, p in dio["plan"].items():
-        d = _sim_d(W, i)
-        if d and [d["x"], d["y"]] != p:
-            _sim_patch(s, i, {"x": p[0], "y": p[1]})
-            n += 1
     _sim_remove(s, dio["id"])
+    n = _ph_ordnen(s, dio["plan"])
     if W.get("marken"):
         _ph_marken(s)
-    # was seit dem Modell dazukam und jetzt im Weg steht, rückt zur Seite
-    M = _ph_moebel(W)
-    for d in M:
-        if d["id"] not in dio["plan"] and _sim_belegt(W, d["x"], d["y"], d["b"], d["t"], 0, d):
-            p = _sim_platz(W, d["b"], d["t"], [d["x"], d["y"], 0], ohne=d)
-            if p:
-                _sim_patch(s, d["id"], {"x": p[0], "y": p[1]})
     _ph_ev(s, "pflege", f"{n} Möbel stehen jetzt so wie im kleinen Modell.", hand="putzen")
     z = _ph_ak(s, "einrichten")
     if z:

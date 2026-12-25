@@ -249,6 +249,7 @@ def main() -> int:
         return 0
 
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+    os.environ.setdefault("PYTHONUNBUFFERED", "1")  # sonst fehlt bei os._exit() die Ausgabe, auch die Fehlermeldung
     rot, zeiten = [], []
     for t in meine:
         print(f"::group::{t['name']}", flush=True)
