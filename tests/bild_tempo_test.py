@@ -171,13 +171,20 @@ h._ffmpeg = lambda: "ffmpeg"
 h.df_probe = lambda p: {"dauer": 65.0, "video": True, "audio": True}
 
 
+zeiten = {}      # Überschneidung messen statt Gesamtdauer: langsame Runner brauchen allein drumherum über 1 s
+
+
 def frames(path, dauer, n, width=448):
+    zeiten["bilder"] = [time.monotonic()]
     time.sleep(1)
+    zeiten["bilder"].append(time.monotonic())
     return [jpeg(64, 36)] * n
 
 
 def transcribe(path, limit_s=1800):
+    zeiten["ton"] = [time.monotonic()]
     time.sleep(1)
+    zeiten["ton"].append(time.monotonic())
     return "Hallo Jarvis, das ist ein Test."
 
 
@@ -194,7 +201,8 @@ async def run_media():
     dt = time.time() - t0
     check("Garten" in txt and "Abschrift: Hallo Jarvis" in txt and "1:05" in txt, "Video: Beschreibung + Abschrift + Dauer")
     check("Standbilder" in how and "Whisper" in how, f"Quelle genannt ({how})")
-    check(dt < 1.8, f"Bilder und Ton laufen gleichzeitig ({dt:.1f} s statt 2 s)")
+    (b0, b1), (a0, a1) = zeiten["bilder"], zeiten["ton"]
+    check(max(b0, a0) < min(b1, a1), f"Bilder und Ton laufen gleichzeitig ({dt:.1f} s, Überschneidung {min(b1, a1) - max(b0, a0):.1f} s)")
 
 
 asyncio.run(run_media())

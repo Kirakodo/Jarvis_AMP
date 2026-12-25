@@ -127,6 +127,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/ruflo_test.py"]], s=25),
     dict(name="Crucible 3D (Bauen als Gedanke, Bild-Prüfung, Versionen, Video, 3D-Designer, Sprache, Fenster, MCP)", on="linux",
          cmd=[["py", "tests/crucible_test.py"]], s=30),
+    dict(name="CLI-Anything (Aufgabe -> Programm wählen, Rückfrage vor dem Installieren, Schutz, PC-Weg, selbst bauen, Sprache, Fenster)",
+         cmd=[["py", "tests/clianything_test.py"]], s=45),
     dict(name="Rabbit R1 umflashen (nachgebauter R1, Sicherung, Wiederherstellen, Einmal-Anmeldung)", on="linux",
          cmd=[["py", "tests/r1_test.py"]], s=25),
     dict(name="Echo Spot umflashen (nachgebauter Spot, firebreak, LineageOS, zurück zu Alexa) + Zifferblatt/Tasten", on="linux",
@@ -247,6 +249,7 @@ def main() -> int:
         return 0
 
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+    os.environ.setdefault("PYTHONUNBUFFERED", "1")  # sonst fehlt bei os._exit() die Ausgabe, auch die Fehlermeldung
     rot, zeiten = [], []
     for t in meine:
         print(f"::group::{t['name']}", flush=True)
