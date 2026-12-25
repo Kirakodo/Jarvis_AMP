@@ -13701,7 +13701,24 @@ def _dsv_app_msg(a: dict) -> str:
     return "; ".join(bad or warn)[:200]
 
 
+def _dsv_build_warnung(apps: list) -> list:
+    """Sven (25.12.): Ein roter GitHub-Build ist kein Ausfall, die App läuft ja weiter. Er bleibt als Warnung
+    sichtbar, macht aber keinen Alarm. Echte Fehler (Webseite, API, Datenbank, SSL …) bleiben Fehler."""
+    for a in apps:
+        l = a.get("letzte") if isinstance(a, dict) else None
+        if not isinstance(l, dict):
+            continue
+        rot = [c for c in l.get("checks") or [] if c.get("status") == "err"]
+        builds = [c for c in rot if c.get("key") == "github"]
+        for c in builds:
+            c["status"] = "warn"
+        if builds and len(builds) == len(rot) and l.get("gesamt") == "err":
+            l["gesamt"] = "warn"
+    return apps
+
+
 def _dsv_store(sid: str, j: dict) -> None:
+    _dsv_build_warnung(j.get("apps") or [])
     old = _dsv_cache.get(sid) or {}
     _dsv_cache[sid] = {"ts": time.time(), "apps": j.get("apps") or [], "pruefungen": j.get("pruefungen") or old.get("pruefungen") or [],
                        "adsense_pub": j.get("adsense_pub") or old.get("adsense_pub") or "",
@@ -13712,7 +13729,7 @@ def _dsv_store(sid: str, j: dict) -> None:
 def _dsv_merge(sid: str, apps: list) -> None:
     c = _dsv_cache.setdefault(sid, {"ts": time.time(), "apps": []})
     by = {a["id"]: a for a in c["apps"]}
-    for a in apps:
+    for a in _dsv_build_warnung(apps):
         if isinstance(a, dict) and a.get("id"):
             by[a["id"]] = a
     c["apps"] = list(by.values())
