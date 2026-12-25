@@ -62634,17 +62634,21 @@ def sim_to_daten(s: dict) -> dict:
 
 async def _sim_loop() -> None:
     last = time.time()
+    bekannt: set = set()
     while True:
         await asyncio.sleep(0.5)
         now = time.time()
         dt, last = min(5.0, now - last), now
         gruppen: dict = {}
+        vorher, bekannt = bekannt, set()
         for s in list(_sims.values()):
             if s.get("status") == "laeuft":
+                bekannt.add(s["id"])
                 gruppen.setdefault(s.get("gruppe") or s["id"], []).append(s)
         for ms in gruppen.values():
             try:
-                _sim_group_step(ms, dt)
+                # Gerade gestartet: Hing der Server vor dem Start, zählt diese Zeit nicht mit
+                _sim_group_step(ms, dt if any(m["id"] in vorher for m in ms) else min(dt, 0.5))
             except Exception as exc:  # noqa: BLE001
                 print(f"[Simulation] {ms[0].get('id')}: {exc!r}", flush=True)
         for s in list(_sims.values()):
