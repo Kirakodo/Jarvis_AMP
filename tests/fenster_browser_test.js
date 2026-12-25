@@ -134,6 +134,22 @@ async function bis(f, ms, was) { const t = Date.now(); for (;;) { try { const x 
       ok(await s.js(() => { const r = document.querySelector("#input").getBoundingClientRect(); return r.bottom <= innerHeight && r.height > 20; }), "Handy: Eingabefeld sichtbar über der Tastatur");
       await s.zu();
     }
+    /* Handy: Rückfrage/Meldung antippen, während die Kacheln noch auf „Anpassen“ standen (Sven 25.12.: „Bestätigungsabfrage öffnet nur das“, leerer Chat) */
+    async function rueckfrage() {
+      const s = await seite(true, "?app=1");
+      const da = sel => s.js(q => { const e = document.querySelector(q); if (!e || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false; const r = e.getBoundingClientRect(); return r.height > 10 && r.top >= 0 && r.bottom <= innerHeight; }, sel);
+      for (const [weg, auf] of [["Meldung angetippt", () => { jarvisOpen("/?act=chatonly&push=0"); }], ["Mikrofon lang gedrückt", () => { MLP.open(); }]]) {
+        await s.js(() => { setMobileTab("tiles"); document.querySelector("#m-sort-btn").click(); });
+        ok(await s.js(() => document.body.classList.contains("m-sort")), "Handy: Kacheln anpassen an");
+        await s.js(auf); await s.js(() => { history.push({ role: "assistant", content: "Soll ich GIMP installieren?" }); renderMessages(); CONFIRM.show({ id: "x", text: "Soll ich GIMP auf dem Server installieren? Das lädt etwa 300 MB." }); });
+        ok(await wird(() => da("#messages .msg:last-child")), `Handy: ${weg}: Frage steht im Chat`);
+        ok(await wird(() => da(".composer")), `Handy: ${weg}: Eingabefeld da`);
+        ok(await s.js(() => { const c = document.querySelector("#confirm-bar").getBoundingClientRect(), e = document.querySelector(".composer").getBoundingClientRect(); return c.width > innerWidth * .85 && c.bottom <= e.top; }), `Handy: ${weg}: Ja/Nein-Leiste breit und über dem Eingabefeld`);
+        await s.js(() => { CONFIRM.hide(); setMobileTab("tiles"); });
+        ok(await s.js(() => !document.body.classList.contains("m-sort") && document.querySelector("#m-sort-btn").textContent === "Anpassen"), "Handy: Anpassen ist beim Zurückkommen beendet");
+      }
+      await s.zu();
+    }
     /* Designer › Gruppen (Sven 25.12.: „alle Gruppen und was darin ist selbst einstellen, gilt bei allen Geräten“): am PC ändern, am Handy ankommen.
        Danach müssen selbst angelegte Gruppen genauso aussehen wie die eingebauten. Läuft nach den anderen, weil es für alle offenen Seiten gilt. */
     async function eigeneGruppen() {
@@ -194,7 +210,7 @@ async function bis(f, ms, was) { const t = Date.now(); for (;;) { try { const x 
       await k2("[data-gr=zurueck]"); ok(await wird(() => s.js(() => !!ACTS.find(a => a.n === "Meine Lieblinge"))), "Gruppen: Rückgängig holt die eigene Einteilung zurück");
       await s.zu();
     }
-    if (process.env.NUR !== "gruppen") await Promise.all([gruppen(false, 0, 2), gruppen(false, 1, 2), gruppen(true, 0, 2), gruppen(true, 1, 2), tippen()]);
+    if (process.env.NUR !== "gruppen") await Promise.all([gruppen(false, 0, 2), gruppen(false, 1, 2), gruppen(true, 0, 2), gruppen(true, 1, 2), tippen(), rueckfrage()]);
     await eigeneGruppen();
     console.log(fehler.length ? `\n${fehler.length} von ${geprueft} Prüfungen falsch` : `ALLES OK (${geprueft} Prüfungen)`);
     ende(fehler.length ? 1 : 0);
