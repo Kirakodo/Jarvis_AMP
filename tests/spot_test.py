@@ -816,7 +816,7 @@ check("const LEISE_START" in html and 'echoDev() ? "aus"' in html and "window.ja
 _ma_ = (ROOT / "android/app/src/main/java/de/devsven/jarvis/MainActivity.java").read_text(encoding="utf-8")
 _ab_ = (ROOT / "android/app/src/main/java/de/devsven/jarvis/Absturz.java").read_text(encoding="utf-8")
 check("leise=1" in _ma_ and "onTrimMemory" in _ma_ and "jarvisWenigSpeicher" in _ma_ and "Absturz.geraetStart(this)" in _ma_
-      and "static void geraetStart" in _ab_ and "api() { return 26; }" in _ma_, "App api 26: stilles Neuladen, Speicher-Warnung ans HUD, Geräte-Neustart gemerkt")
+      and "static void geraetStart" in _ab_ and "api() { return 27; }" in _ma_, "App api 27: stilles Neuladen, Speicher-Warnung ans HUD, Geräte-Neustart gemerkt")
 check('["zustand", "Übersicht"]' in html and 'S.tab === "zustand"' in html and "function zustandHtml(" in html and 'tab: "zustand"' in html,
       "Fenster Echo Spot: Übersicht zuerst, „Abstürze prüfen“ gut sichtbar")
 check("Echo Spot" in rb_["meldung"] and "echo_bericht" in h.TOOLS and 'data-act="spot-bericht"' in html and "function berichtHtml(" in html,
