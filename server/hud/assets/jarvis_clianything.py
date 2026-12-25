@@ -161,6 +161,14 @@ def heikel(c: dict, args: list[str]) -> str:
     return ""
 
 
+def _da(p: Path) -> bool:
+    """Gibt es den Pfad? Ohne Leserecht (z. B. /root) zählt er als vorhanden, also als gesperrt."""
+    try:
+        return p.exists()
+    except OSError:
+        return True
+
+
 class CliAnything:
     def __init__(self, ordner: Path, *, pc: bool, uv: str = "", node: str = "", log=print, gesperrt: list | None = None):
         self.dir = Path(ordner)
@@ -490,7 +498,7 @@ class CliAnything:
                     tabu += [Path(x) for x in ("/etc", "/bin", "/usr", "/boot", "/root", "/proc", "/sys", "/dev")]
                 if not any(p == t.resolve() or t.resolve() in p.parents for t in tabu):
                     continue
-            elif not re.match(r"^(?:[A-Za-z]:|~|\\\\)", teil) and not p.exists() and (str(p.parent) == p.anchor or not p.parent.exists()):
+            elif not re.match(r"^(?:[A-Za-z]:|~|\\\\)", teil) and not _da(p) and (str(p.parent) == p.anchor or not _da(p.parent)):
                 continue  # kein Dateipfad auf diesem Rechner, z. B. „/api/v1/…“
             raise RuntimeError(f"Auf „{teil[:120]}“ darf die Steuerung nicht zugreifen. Dateien liegen im Arbeitsordner, nur den Dateinamen angeben.")
 
