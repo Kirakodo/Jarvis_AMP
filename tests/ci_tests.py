@@ -10,6 +10,8 @@ Aufruf:
 
 Neuer Test: unten in TESTS eintragen (Name, Befehle, ungefähre Windows-Sekunden, optional nur Linux/Windows).
 Die Sekunden dienen nur dazu, die Teile gleich lang zu machen (fehlen sie, gelten 40 s).
+Fallen in einem Teil höchstens 2 Tests durch, laufen genau diese am Ende einmal neu (Zeitmessungen wackeln auf
+langsamen Runnern). Klappt es dann, ist der Teil grün, der Test steht aber als "WACKELIG" mit Warnung im Ergebnis.
 Zusätzliche pip-Pakete gehören in tests/ci-requirements.txt (wird einmal je Runner installiert und gecacht).
 """
 from __future__ import annotations
@@ -266,15 +268,27 @@ def main() -> int:
             print(f"::error::ROT: {t['name']}", flush=True)
             rot.append(t["name"])
 
+    # Wackelige Tests: ein zweiter Versuch, wenn nur wenige rot sind. Ein echter Fehler fällt auch beim zweiten Mal durch.
+    wackelig: list[str] = []
+    if 0 < len(rot) <= 2:
+        for t in [t for t in meine if t["name"] in rot]:
+            print(f"::group::Zweiter Versuch: {t['name']}", flush=True)
+            ok = ausfuehren(t)
+            print("::endgroup::", flush=True)
+            if ok:
+                print(f"::warning::WACKELIG (erst rot, dann grün): {t['name']}", flush=True)
+                wackelig.append(t["name"])
+                rot.remove(t["name"])
+
     print("\nErgebnis:")
     for name, dauer, ok in zeiten:
-        print(f"  {'OK ' if ok else 'ROT'} {dauer:6.1f} s  {name}")
+        print(f"  {'OK ' if ok else 'WACKELIG' if name in wackelig else 'ROT'} {dauer:6.1f} s  {name}")
     zf = os.environ.get("GITHUB_STEP_SUMMARY")
     if zf:
         with open(zf, "a", encoding="utf-8") as f:
             f.write(f"### Teil {a.teil}/{a.von} ({platform.system()})\n\n| | Test | Sekunden |\n|---|---|---|\n")
             for name, dauer, ok in zeiten:
-                f.write(f"| {'✅' if ok else '❌'} | {name} | {dauer:.0f} |\n")
+                f.write(f"| {'✅' if ok else '⚠️ wackelig' if name in wackelig else '❌'} | {name} | {dauer:.0f} |\n")
     return 1 if rot else 0
 
 

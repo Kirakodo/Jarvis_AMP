@@ -227,6 +227,24 @@ async def main():
     cm = next(i for g2 in h._sys_overview()["groups"] for i in g2["items"] if i.get("app_id") == "challengeme")
     check(cm["ok"] and cm["warn"] and "Werbung App" in cm["detail"], f"Warnung von devsven sichtbar: {cm['detail']}")
     check(g["Regalblick"]["bad"] == ["Regalblick"], "Gruppe Regalblick gestört")
+    # Roter GitHub-Build: nur Warnung, kein Alarm. Fällt dazu die Webseite aus, kommt der Alarm (ohne den Build im Text)
+    cml = APPS["challengeme"]["letzte"]
+    vorher = json.loads(json.dumps(cml))
+    cml["checks"].append({"key": "github", "name": "GitHub-Build", "bereich": "Technik", "status": "err", "text": "fehlgeschlagen · ha-v1.6.0 · vor 14 Min"})
+    cml["gesamt"] = "err"
+    alarme.clear()
+    for _ in range(3):
+        await h._sys_check(x)
+    cm = next(i for g2 in h._sys_overview()["groups"] for i in g2["items"] if i.get("app_id") == "challengeme")
+    check(not any("ChallengeMe" in m for _, m in alarme), f"roter Build macht keinen Alarm: {alarme}")
+    check(cm["ok"] and cm["warn"] and "GitHub-Build" in cm["detail"], f"roter Build bleibt als Warnung sichtbar: {cm['detail']}")
+    cml["checks"].append({"key": "online", "name": "Webseite", "bereich": "Erreichbarkeit", "status": "err", "text": "Code 502"})
+    for _ in range(2):
+        await h._sys_check(x)
+    m = [m for _, m in alarme if "ChallengeMe" in m]
+    check(m and "Code 502" in m[0] and "GitHub-Build" not in m[0], f"echter Ausfall alarmiert weiter: {m}")
+    APPS["challengeme"]["letzte"] = vorher
+    await h._sys_check(x)
     # devsven prüft nicht mehr (Cronjobs stehen): Jarvis meldet es an der Zeile devsven.de
     alt_zeit = APPS["regalblick"]["letzte"]["zeit"]
     APPS["regalblick"]["letzte"]["zeit"] = int(time.time()) - 3600
