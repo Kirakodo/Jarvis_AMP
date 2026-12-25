@@ -77062,6 +77062,42 @@ def _t5_release_pruefen(log) -> None:
     log("TECHO5-Release auf GitHub erreichbar, Zertifikat geprüft.")
 
 
+_T5_SUCHE = r"""
+import sys
+sys.path.insert(0, sys.argv[1])
+from techo5lib import CONSOLE_TECHO5, list_consoles
+for _p, u in list_consoles(CONSOLE_TECHO5):
+    print("TECHO5-KONSOLE=" + (u or ""))
+"""
+
+
+def _t5_am_kabel(log) -> tuple[bool, str]:
+    """Steckt ein Echo am USB, auf dem schon TECHO5 läuft? Den sieht adb nicht, nur seine USB-Konsole. (gefunden, Seriennummer)"""
+    log("Kein Android am USB-Kabel. Jarvis sieht nach, ob auf dem Spot schon TECHO5 läuft …")
+    try:
+        code, out = _r1_run([_sys.executable, "-c", _T5_SUCHE, str(_t5_werkzeuge(log) / "tools")], 60, env=_spot_env())
+    except Exception as exc:  # noqa: BLE001 - z. B. kein Internet für die Werkzeuge
+        log(f"TECHO5-Suche ging nicht: {exc}")
+        return False, ""
+    sers = _re.findall(r"^TECHO5-KONSOLE=(.*?)\s*$", out, _re.M)
+    if not sers:
+        log("Auch kein TECHO5 am USB-Kabel gefunden." if code == 0 else "TECHO5-Suche ging nicht: " + out.strip()[-200:])
+    return bool(sers), (sers[0][:16] if len(sers) == 1 else "")
+
+
+def _t5_kein_android(zustand: str) -> str:
+    """Was am Kabel steckt, wenn der Umbau auf TECHO5 kein laufendes Android findet, und was Sven dann tun soll."""
+    if zustand == "adb_gesperrt":
+        return ("Der Spot steckt am USB, hat diesen PC aber noch nicht freigegeben. Auf dem Spot „USB-Debugging zulassen“ antippen "
+                "(Haken bei „Immer“), dann nochmal starten.")
+    if zustand in ("twrp", "fastboot"):
+        return ("Der Spot steht im " + ("TWRP" if zustand == "twrp" else "Fastboot-Modus") + ", nicht in Android. Strom ab, 10 Sekunden warten, "
+                "Strom an, warten bis Android läuft, dann nochmal starten.")
+    return ("Der PC sieht am USB-Kabel keinen Echo Spot, weder mit Android (LineageOS) noch mit TECHO5. 1. Spot am Strom lassen und warten, bis "
+            "er fertig gestartet ist. 2. Ein USB-Kabel nehmen, das Daten kann (viele laden nur), direkt am PC, kein Hub. "
+            "3. Bei Android muss USB-Debugging an sein. Dann nochmal starten.")
+
+
 def _spot_techo5(job: dict, log, a: dict) -> str:
     """Echo Spot mit LineageOS -> TECHO5. Erst ganze Sicherung, dann Umbau. Danach Jarvis-Add-on über die Setup-Seite."""
     os.environ.pop("ANDROID_SERIAL", None)
@@ -77070,7 +77106,12 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
     _spot_win_drivers(job, log, 5, 7)
     st = _spot_state()
     if st["zustand"] != "adb" or not st.get("geraet"):
-        raise RuntimeError("Der Echo Spot muss mit LineageOS laufen und per USB am PC stecken (Daten-Kabel). Dann nochmal starten.")
+        if st["zustand"] == "keins":
+            da, t5ser = _t5_am_kabel(log)
+            if da:  # Sven (25.12.): Spot hatte schon TECHO5, der Umbau verlangte trotzdem LineageOS. Statt Fehler: fertig einrichten.
+                log("Auf dem Spot läuft schon TECHO5, ein Umbau ist nicht nötig. Jarvis richtet ihn fertig ein (WLAN, Home Assistant, Add-on).")
+                return "TECHO5 war schon auf dem Spot. " + _spot_t5_einrichten(job, log, {**a, "serial": t5ser or a.get("serial") or ""})
+        raise RuntimeError(_t5_kein_android(st["zustand"]))
     ser = st["geraet"]
     os.environ["ANDROID_SERIAL"] = ser
     if (st.get("modell") or "rook") != "rook":
