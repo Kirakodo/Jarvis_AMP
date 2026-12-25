@@ -23046,7 +23046,7 @@ const SX = (() => {
   const ORD = ["kritisch", "hoch", "mittel", "niedrig", "info"];
   const FALL = { kritisch: ["Kritisch", "#ff4d6d"], hoch: ["Hoch", "#ff7a45"], mittel: ["Mittel", "#e5c07b"], niedrig: ["Niedrig", "#5fa8ff"], info: ["Hinweis", "#8a94a6"] };
   const S = { d: null, id: "", tab: "neu", m: null, busy: false, neuErl: false, modus: "", tiefe: "schnell" };
-  const get = async () => { try { return await (await fetch("/j/strix", { cache: "no-store" })).json(); } catch { return { laeufe: [], jobs: [], fehler: "Server nicht erreichbar." }; } };
+  const get = async frisch => { try { return await (await fetch("/j/strix" + (frisch ? "?frisch=1" : ""), { cache: "no-store" })).json(); } catch { return { laeufe: [], jobs: [], fehler: "Server nicht erreichbar." }; } };
   const getOne = async id => { try { return await (await fetch(`/j/strix/${encodeURIComponent(id)}`, { cache: "no-store" })).json(); } catch (e) { return { fehler: e.message }; } };
   const post = async b => { try { return await jantwort(await jpost("/j/strix", b)); } catch (e) { return { fehler: e.message }; } };
   const res = (j, ok) => { if (!j || j.fehler) { toast((j && j.fehler) || "Fehler", "err"); sfx("error"); return false; } const m = ok || j.meldung; if (m) toast(m, "ok"); return true; };
@@ -23100,7 +23100,7 @@ const SX = (() => {
     return `<div class="am-card"><h4>Umgebung</h4><div class="dx-stack">
         ${p(w.strix, "Strix " + (w.strix ? "da" : "nicht geladen"))} ${p(w.docker, "Docker " + (w.docker ? "läuft" : "aus"))} ${p(w.key, w.key ? "KI: " + E(w.provider) : "kein KI-Schlüssel")}
         <span class="dv-pill ${w.modus === "demo" ? "mid" : "ok"}">${w.modus === "demo" ? "Demo (Attrappe)" : "Echter Test"}</span></div>
-      ${w.echt_moeglich ? "" : `<div class="am-row" style="margin-top:6px">${w.strix ? "" : `<button class="small-btn go" data-act="sx-tools"${inst.status === "läuft" ? " disabled" : ""}>Strix laden (~ein paar MB)</button>`}<span class="hint">${E(inst.text || (w.docker ? "" : "Für echte Tests muss Docker auf dem Server laufen."))}${w.key ? "" : " KI-Schlüssel unter Einstellungen → Verbindungen hinterlegen."}</span></div>`}
+      ${w.echt_moeglich ? "" : `<div class="am-row" style="margin-top:6px">${w.docker ? "" : '<button class="small-btn go" data-act="sx-tab" data-tab="einstellungen">Docker beheben</button>'}${w.strix || w.weg !== "direkt" ? "" : `<button class="small-btn go" data-act="sx-tools"${inst.status === "läuft" ? " disabled" : ""}>Strix laden (~ein paar MB)</button>`}<span class="hint">${E(inst.text || (w.docker ? "" : "Für echte Tests braucht Jarvis Docker auf dem Server."))}${w.key ? "" : " KI-Schlüssel unter Einstellungen → Verbindungen hinterlegen."}</span></div>`}
       ${w.echt_moeglich ? "" : '<div class="hint" style="margin-top:4px">Ohne echte Umgebung läuft ein Demo-Test mit Beispiel-Funden, damit du den Ablauf und den Behebungs-Prompt siehst.</div>'}</div>`;
   }
   function rNeu(B) {
@@ -23178,14 +23178,21 @@ const SX = (() => {
   /* ---------- Einstellungen ---------- */
   function rEinst(B) {
     const w = (S.d || {}).werkzeug || {}, zl = (S.d || {}).ziele || [], arten = (S.d || {}).arten || {};
-    const g = w.modus_gesetzt || "";
+    const g = w.modus_gesetzt || "", su = w.setup || {};
     B.innerHTML = `<div class="am-card"><h4>Standard-Testart</h4>
         <div class="am-row"><select id="sx-defmodus"><option value=""${!g ? " selected" : ""}>Automatisch (echt wenn möglich, sonst Demo)</option><option value="echt"${g === "echt" ? " selected" : ""}>Immer echt (Docker)</option><option value="demo"${g === "demo" ? " selected" : ""}>Immer Demo</option></select>
           <button class="small-btn go" data-act="sx-defmodus">Speichern</button></div>
         <div class="hint">${w.echt_moeglich ? "Echte Tests sind startklar." : "Solange nicht alles bereit ist, läuft ein Demo-Test."}</div></div>
       <div class="am-card"><h4>Echt-Modus einrichten</h4>
-        <div class="dx-list">${((w.check) || []).map(ch => `<div class="am-it"><span class="nm"><b>${ch.ok ? "✓" : "•"} ${E(ch.name)}</b>${ch.wert ? ` <small class="hint">${E(ch.wert)}</small>` : ""}${ch.hinweis ? `<small class="${ch.ok ? "hint" : "mid"}">${E(ch.hinweis)}</small>` : ""}</span>
-          <span>${ch.ok ? '<span class="dv-pill ok">ok</span>' : ch.aktion === "werkzeug" ? `<button class="small-btn go" data-act="sx-tools"${(w.install || {}).status === "läuft" ? " disabled" : ""}>Strix laden</button>` : '<span class="dv-pill bad">offen</span>'}</span></div>`).join("")}</div>
+        <div class="dx-list">${((w.check) || []).map(ch => `<div class="am-it"><span class="nm"><b>${ch.ok ? "✓" : "•"} ${E(ch.name)}</b>${ch.wert ? ` <small class="hint">${E(ch.wert)}</small>` : ""}${ch.hinweis ? `<small style="display:block" class="${ch.ok ? "hint" : "mid"}">${E(ch.hinweis)}</small>` : ""}</span>
+          <span>${ch.ok ? '<span class="dv-pill ok">ok</span>' : ch.aktion === "werkzeug" ? `<button class="small-btn go" data-act="sx-tools"${(w.install || {}).status === "läuft" ? " disabled" : ""}>Strix laden</button>` : ch.aktion === "docker" ? `<button class="small-btn go" data-act="sx-docker"${su.status === "läuft" ? " disabled" : ""}>${su.status === "läuft" ? "Läuft …" : "Beheben"}</button>` : '<span class="dv-pill bad">offen</span>'}</span></div>`).join("")}</div>
+        ${su.status && !w.docker ? `<div class="${su.status === "fehler" ? "bad" : "hint"}" style="margin-top:6px">${E(su.text)}</div>` : ""}
+        ${S.zugang && !w.docker ? `<div class="am-card" style="margin-top:8px"><div class="hint">Einmal Zugang zum Server: Jarvis trägt seinen eigenen Schlüssel ein. Das Passwort wird <b>nicht</b> gespeichert.</div>
+          <div class="am-row"><span>Adresse</span><input type="text" id="sx-za-host" value="${E(S.zugang.host || "")}" placeholder="IP oder Name des Servers"></div>
+          <div class="am-row"><span>Benutzer</span><input type="text" id="sx-za-user" value="root"></div>
+          <div class="am-row"><span>Passwort</span><input type="password" id="sx-za-pw" autocomplete="new-password" placeholder="root-Passwort"></div>
+          <div class="am-btns" style="margin-top:6px"><button class="small-btn go" data-act="sx-docker" data-zugang="1">Zugang geben und beheben</button></div></div>` : ""}
+        ${!w.docker && w.setup_befehl ? `<details style="margin-top:8px"><summary class="hint">Lieber selbst per SSH?</summary><div class="dv-cmd"><code>${E(w.setup_befehl)}</code><button class="small-btn" data-act="sx-copycmd">Kopieren</button></div></details>` : ""}
         <div class="am-row"><button class="small-btn" data-act="sx-reload">Erneut prüfen</button><span class="hint">${E((w.install || {}).text || "")}</span></div></div>
       <div class="am-card"><h4>Gemerkte Ziele (${zl.length})</h4>${zl.length ? `<div class="dx-list">${zl.map(z => `<div class="dx-ds"><b>${E(z.name)}</b><small>${E(arten[z.art] || z.art)} · ${E(z.ziel)}</small>
           <span class="dx-ds-b"><label><input type="checkbox" data-act="sx-erl-z" data-id="${E(z.id)}"${z.erlaubt ? " checked" : ""}> meins</label><button class="small-btn warn" data-act="sx-ziel-del" data-id="${E(z.id)}">✕</button></span></div>`).join("")}</div>` : '<div class="hint">Noch keine.</div>'}</div>`;
@@ -23201,13 +23208,23 @@ const SX = (() => {
       if (S.id && (S.tab === "lauf" || S.tab === "beheben")) { const j = jobs().find(x => x.id === S.id); if (j || (S.m && S.m.status === "läuft")) S.m = await getOne(S.id); }
       if (!$("#sx-dlg").hidden) show();
     }
-    if (!$("#sx-dlg").hidden && (aktiv() || (S.m && S.m.status === "läuft"))) timer = setTimeout(() => tick(false), 2000);
+    if (!$("#sx-dlg").hidden && (aktiv() || (S.m && S.m.status === "läuft") || (S.tab === "einstellungen" && (((S.d || {}).werkzeug || {}).setup || {}).status === "läuft"))) timer = setTimeout(() => tick(false), 2000);
   }
 
   async function act(a, b) {
     const d = () => b && b.dataset.id;
     if (a === "sx-close") return open(false);
-    if (a === "sx-reload") { S.d = await get(); if (S.id) S.m = await getOne(S.id); return show(); }
+    if (a === "sx-docker") {
+      const body = { aktion: "docker" };
+      if (b.dataset.zugang) { body.host = ($("#sx-za-host").value || "").trim(); body.benutzer = ($("#sx-za-user").value || "root").trim(); body.passwort = $("#sx-za-pw").value || "";
+        if (!body.host || !body.passwort) { toast("Bitte Adresse und Passwort eintragen.", "err"); return; } }
+      b.disabled = true; const j = await post(body); b.disabled = false;
+      if (j.brauche_zugang) { S.zugang = { host: j.host || "" }; toast(j.meldung, "info"); }
+      else if (res(j)) S.zugang = null;
+      S.d = await get(); show("einstellungen"); return tick(true);
+    }
+    if (a === "sx-copycmd") { try { await navigator.clipboard.writeText(((S.d || {}).werkzeug || {}).setup_befehl || ""); toast("Kopiert.", "ok"); } catch { toast("Kopieren ging nicht – markiere den Text.", "err"); } return; }
+    if (a === "sx-reload") { S.d = await get(true); if (S.id) S.m = await getOne(S.id); return show(); }
     if (a === "sx-tab") return show(b.dataset.tab);
     if (a === "sx-open") return pick(d(), "lauf");
     if (a === "sx-tools") { b.disabled = true; res(await post({ aktion: "werkzeug" })); S.d = await get(); return show(); }
