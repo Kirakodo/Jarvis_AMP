@@ -279,6 +279,14 @@ class _Nvml:
                 vram.append(m[2] / 1024**3)
         return {"grad": max(grad, default=None), "last": max(last, default=None), "vram": max(vram, default=None), "grenze": min(grenze, default=None)}
 
+    def bremse(self) -> list:
+        """Warum taktet die Karte gerade herunter? Leer = gar nicht oder nur im Leerlauf."""
+        g, x = set(), self.c.c_ulonglong()
+        for h in self.karten:
+            if self.dll.nvmlDeviceGetCurrentClocksThrottleReasons(h, self.c.byref(x)) == 0:
+                g |= {t for b, t in ((0x20, "zu warm"), (0x40, "zu warm"), (0x04, "Stromgrenze erreicht"), (0x80, "Netzteil liefert zu wenig")) if x.value & b}
+        return sorted(g)
+
 
 _CPU_FUEHLER = ("coretemp", "k10temp", "zenpower", "cpu_thermal", "cpu-thermal", "soc_thermal", "x86_pkg_temp")
 
@@ -388,7 +396,7 @@ class Wuchs:
         return self.hoch >= self.dauer
 
 
-def aufraeumen(ps, ordner: Path) -> list:
+def aufraeumen(ps, ordner: Path, nur_zeigen: bool = False) -> list:
     """Übrig gebliebene KI-Prozesse von Jarvis beenden (nach Absturz oder hartem Ende des HUD). Nur Programme aus dem Jarvis-Ordner,
     die nicht mehr zu diesem Jarvis gehören. Ollama und andere Programme, die du selbst installiert hast, bleiben unberührt."""
     ich, weg = os.getpid(), []
@@ -406,7 +414,8 @@ def aufraeumen(ps, ordner: Path) -> list:
                 continue
             if any(e.pid == ich for e in p.parents()) or time.time() - p.create_time() < 30:
                 continue
-            p.kill()
+            if not nur_zeigen:
+                p.kill()
             weg.append(p.info["name"])
         except (ps.Error, OSError):
             continue

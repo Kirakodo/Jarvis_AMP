@@ -51439,6 +51439,7 @@ def _diag():
         m.PROGRESS = lambda t, p: emit("diag-prog", {"geraet": DIAG_SELF, "schritt": t, "p": p})
         m.PLAN_EVENT = lambda plan: emit("diag-plan", {"geraet": DIAG_SELF, "plan": plan})
         m.ECHO_BERICHT = lambda ser: _echo_bericht(ser)   # Diagnose › Neustarts/Abstürze › „Abstürze prüfen“ (USB-Echo/R1)
+        m.HELFER = lambda: _clu_lokaler_helfer[0]   # Rechenhelfer auf diesem Gerät (Punkte Grafikkarte, KI-Reste)
         _diag_mod_c[:] = [m, mt]
     return _diag_mod_c[0]
 
@@ -52396,7 +52397,7 @@ def _diag_summary(d: dict, name: str) -> str:
 
 
 @_tool("diagnose", "Tiefe Gerätediagnose (Hardware, SMART, RAM, Temperaturen, Akku, Treiber, BIOS/Firmware, Updates, Autostart, Speicher, "
-                   "Datenmüll, Fehlerprotokolle, Dienste) für ein Gerät: PC, Server, Raspberry Pi/Knoten, Handy, Echo Spot, R1, Uhr (über das Handy), "
+                   "Datenmüll, Fehlerprotokolle, Dienste, Grafikkarte, Speicherlecks, übrig gebliebene KI-Prozesse, was das Gerät ausbremst, ruckeln lässt oder laggt) für ein Gerät: PC, Server, Raspberry Pi/Knoten, Handy, Echo Spot, R1, Uhr (über das Handy), "
                    "Home Assistant (Integrationen, nicht erreichbare Geräte, Updates, Reparatur-Hinweise). Jeder Punkt mit Problem hat Reparaturen. "
                    "Ohne Fenster: liefert eine Zusammenfassung mit Punkt-Nummern.",
        {"geraet": ("text", False, "z. B. 'PC', 'Server', 'Pi', 'Echo', 'Handy', 'Home Assistant', leer = dieses Gerät"), "tief": ("text", False, "ja für Tiefenscan"),
@@ -52565,7 +52566,12 @@ _CLIENT_KEYS = (*_CLIENT_KEYS, "diag")
 
 _R_DIAG = _re.compile(r"\b(?:geräte?diagnose|systemdiagnose|diagnose|systemcheck|system-check|gerätecheck|tiefenscan|tiefen-scan)\b"
                       r"|\b(?:prüf|scan|check|untersuch|durchsuch|analysier)\w*\b.*\b(?:pc|rechner|computer|laptop|system|gerät|server|pi|raspberry|bios|hardware|spot|echo|r1|rabbit)\b.*\b(?:fehler|probleme?|tief|gründlich|komplett|durch)\b"
-                      r"|\b(?:spot|echo|r1|rabbit)\b.*\b(?:flacker\w*|flimmer\w*|hängt|spinnt|ruckelt)|\b(?:flacker\w*|flimmer\w*)\b.*\b(?:spot|echo|r1|rabbit)\b"
+                      r"|\b(?:spot|echo|r1|rabbit)\b.*\b(?:flacker\w*|flimmer\w*|hängt|spinnt|ruckelt)"
+                      r"|\b(?:pc|rechner|computer|laptop|server)\b.*\b(?:ruckelt|laggt|lagt|hakt|stockt|so langsam|zu langsam|überhitzt|zu (?:heiß|warm))\b"
+                      r"|\b(?:was|wer|welche\w*)\b.*\b(?:bremst|macht|frisst|verlangsamt)\b.*\b(?:pc|rechner|computer|laptop|server)\b(?=.*(?:brems|langsam|arbeitsspeicher|ram|speicher))"
+                      r"|\b(?:bremst|verlangsamt)\b.*\b(?:pc|rechner|computer|laptop|server)\b"
+                      r"|\bspeicherlecks?\b|\b(?:such|prüf|find|check)\w*\b.*\b(?:grafikkarte|arbeitsspeicher|ram)\b"
+                      r"|\b(?:flacker\w*|flimmer\w*)\b.*\b(?:spot|echo|r1|rabbit)\b"
                       r"|\b(?:such|find)\w*\b.*\b(?:fehler|probleme?)\b.*\b(?:pc|rechner|computer|laptop|system|gerät|server|bios|hardware)\b", _re.I)
 _R_DIAG_FIX = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:behebe?|reparier\w*|repariere|fix\w*|räum\w*)\s+(?:bitte\s+)?(?:den\s+|die\s+|das\s+)?(?:punkt\s+)?(.+?)(?:\s+(?:auf|am|beim)\s+(?:dem\s+|meinem\s+)?(pc|server|pi|rechner|laptop))?[\s.!?]*$", _re.I)
 _R_DIAG_SAFE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:behebe?|reparier\w*|fix\w*)\s+(?:bitte\s+)?(?:alle\s+|die\s+)*(?:sicheren?\s+)(?:punkte|probleme|fehler|sachen)?"

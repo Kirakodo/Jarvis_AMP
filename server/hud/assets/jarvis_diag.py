@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 11
+VERSION = 12
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -2126,6 +2126,9 @@ def _do_fix(pt: dict, fx: dict, opts: dict, raw: dict) -> dict:
     more = _do_ev(key, pt, fx, opts, raw)
     if more is not None:
         return more
+    more = _do_bremsen(key, pt, fx)
+    if more is not None:
+        return more
     more = _do_bsod(key, pt, fx, opts, raw)
     if more is not None:
         return more
@@ -2363,7 +2366,7 @@ def _do_fix_lx(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) -
 
 
 # ====================================================================== Mehr Aktionen: zu jedem Problem etwas, das Jarvis selbst tun kann
-_MULTI = ("space", "ev", "bsod", "sfc", "ram", "temp", "bat", "av", "os", "upd", "sb", "start", "shell", "geraete")
+_MULTI = ("gpu", "leck", "bremse", "kireste", "space", "ev", "bsod", "sfc", "ram", "temp", "bat", "av", "os", "upd", "sb", "start", "shell", "geraete")
 _CACHE_DIRS = {".cache", ".npm", ".nuget", ".gradle", ".m2", ".yarn", ".pnpm-store", ".cargo", ".rustup", ".conda", ".p2", ".vscode-server",
                "npm-cache", "pip", "cache", "caches", "temp", "tmp", "crashdumps", "code cache", "gpucache"}
 # Bekannte Windows-Ordner, die sich sauber auf ein anderes Laufwerk umziehen lassen (Wert in „User Shell Folders“)
@@ -2703,7 +2706,7 @@ def _do_more(key: str, pt: dict, fx: dict, opts: dict, raw: dict, end: bool) -> 
                    pid=x["pid"], prog=x["name"]) for x in procs]
         det = [f"{x['name']} (PID {x['pid']}): " + (f"{x['v']:.0f} % CPU" if by == "cpu" else _gb(x["v"])) for x in procs]
         return {"ok": True, "meldung": "Diese Programme brauchen gerade am meisten:", "details": det, "punkt": _set_dyn(pt["id"], fixes)}
-    if key in ("ram.kill", "temp.kill"):
+    if key in ("ram.kill", "temp.kill", "gpu.kill", "leck.kill", "bremse.kill"):
         pid, name = int(fx.get("pid") or 0), str(fx.get("prog") or "")
         cur = ""
         if psutil:
@@ -5338,6 +5341,283 @@ def _safe(fn):
         return None
 
 
+# ====================================================================== Was bremst das Gerät? (Sven, 26.12.: Lags, Speicherlecks, Schutz)
+HELFER = None                          # vom HUD gesetzt: Rechenhelfer (Cluster) auf diesem Gerät
+SPEICHER_FILE = BASE / "speicher.json"   # Speicherverbrauch je Programm bei den letzten Prüfungen (findet Speicherlecks)
+_clu_c: list = [None]
+_SYSTEM = {"system", "registry", "memory compression", "memcompression", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "smss.exe",
+           "svchost.exe", "dwm.exe", "explorer.exe", "fontdrvhost.exe", "msmpeng.exe", "systemd", "init", "sshd", "dockerd", "containerd"}
+
+
+def _clu():
+    """jarvis_cluster.py (Messwerte der Grafikkarte, Schutz-Grenzen), liegt daneben. None = fehlt (z. B. auf einem Pi ohne HUD)."""
+    if _clu_c[0] is None:
+        import importlib.util as iu  # noqa: PLC0415
+        try:
+            sp = iu.spec_from_file_location("jarvis_cluster_diag", Path(__file__).with_name("jarvis_cluster.py"))
+            m = iu.module_from_spec(sp)
+            sp.loader.exec_module(m)
+            _clu_c[0] = m
+        except Exception:  # noqa: BLE001
+            _clu_c[0] = False
+    return _clu_c[0] or None
+
+
+def _helfer():
+    return HELFER() if HELFER else None
+
+
+def _kill_fix(pid: int, name: str, was: str) -> dict:
+    return F(f"kill:{pid}", f"„{name[:40]}“ beenden", "mittel", f"Beendet das Programm {name} (PID {pid}). {was}".strip(),
+             "Ungespeicherte Arbeit in diesem Programm geht verloren. Gehört es zu einem Dienst, startet es evtl. von selbst neu.", "", pid=pid, prog=name)
+
+
+def _fremd(pid: int, name: str) -> bool:
+    """Programm, das der Nutzer beenden darf (nicht Windows, nicht Jarvis)."""
+    n = name.lower()
+    return pid not in (0, 1, 4, os.getpid(), os.getppid()) and n not in _SYSTEM and "jarvis" not in n and not n.startswith(("python", "llama-server", "ollama"))
+
+
+def _gpu_werte() -> dict:
+    """Messwerte der Grafikkarte: last, vram, gesamt (GB), grad, bremse, programme [(PID, Name, 3D-%, MB)], jarvis (%)."""
+    c = _clu()
+    karten = c.grafikkarten() if c else []
+    if not karten:
+        return {}
+    k = max(karten, key=lambda g: g["vram_gb"])
+    w = {"name": k["name"], "gesamt": k["vram_gb"], "last": None, "vram": None, "grad": None, "bremse": [], "programme": [], "jarvis": None}
+    if IS_WIN:
+        h = _helfer()
+        eigene = h._eigene_pids() if h else set()
+        p = c._Pdh()
+        time.sleep(1.5)
+        w["last"], w["jarvis"], w["vram"] = p.lesen(eigene)
+        for pid, (last, mb) in sorted(p.je_pid.items(), key=lambda x: -x[1][1]):
+            try:
+                n = psutil.Process(pid).name() if psutil else ""
+            except psutil.Error:
+                continue
+            if mb >= 50 or last >= 3:
+                w["programme"].append((pid, n, last, mb))
+    if k["hersteller"] == "NVIDIA":
+        try:
+            n = c._Nvml()
+            d = n.lesen()
+            w.update(grad=d["grad"], bremse=n.bremse(), vram=max(w["vram"] or 0, d["vram"] or 0), last=max(w["last"] or 0, d["last"] or 0))
+        except Exception:  # noqa: BLE001 - kein Treiber
+            pass
+    return w
+
+
+def _gpu_punkt(w: dict | None = None) -> dict | None:
+    w = _gpu_werte() if w is None else w
+    if not w:
+        return None
+    voll = w["vram"] / w["gesamt"] if w["vram"] and w["gesamt"] else 0
+    text, st = [], "ok"
+    if (w["grad"] or 0) >= 90 or "Netzteil liefert zu wenig" in w["bremse"]:
+        st = "fehler"
+    elif voll >= 0.9 or (w["last"] or 0) >= 85 or (w["grad"] or 0) >= 83 or "zu warm" in w["bremse"]:
+        st = "warn"
+    if voll >= 0.9:
+        text.append("Der Grafikspeicher ist fast voll. Dann lagert das System in den Arbeitsspeicher aus, und Spiele und Fenster ruckeln.")
+    if (w["last"] or 0) >= 85:
+        text.append("Die Grafikkarte ist fast ausgelastet.")
+    if (w["grad"] or 0) >= 83 or "zu warm" in w["bremse"]:
+        text.append("Die Karte ist sehr warm und wird langsamer.")
+    if "Netzteil liefert zu wenig" in w["bremse"]:
+        text.append("Die Karte bekommt zu wenig Strom.")
+    werte = [f"{w['last']:.0f} % Last" if w["last"] is not None else "", f"{w['vram']:.1f} von {w['gesamt']:.0f} GB belegt" if w["vram"] and w["gesamt"] else "",
+             f"{w['grad']:.0f} °C" if w["grad"] is not None else "Temperatur nicht lesbar", "bremst: " + ", ".join(w["bremse"]) if w["bremse"] else ""]
+    det = [f"{n} (PID {pid}): {mb:.0f} MB Grafikspeicher, {last:.0f} % 3D" for pid, n, last, mb in w["programme"][:10]]
+    if w["jarvis"] is not None:
+        det.insert(0, f"Davon rechnet Jarvis: {w['jarvis']:.0f} %")
+    fx, h = [], _helfer()
+    if h and h.einst.get("an") and (h.turbo.laeuft() or (w["jarvis"] or 0) >= 5):
+        fx.append(F("jarvis", "Jarvis von der Grafikkarte nehmen", "gering", "Schaltet das Mitrechnen auf diesem Gerät aus. Grafik- und Arbeitsspeicher der KI werden sofort frei.",
+                    "Antworten kommen dann vom Server und dauern evtl. länger.", "Jederzeit wieder an mit ⏻ in der Kopfzeile."))
+    fx += [_kill_fix(pid, n, f"Es belegt {mb:.0f} MB Grafikspeicher.") for pid, n, last, mb in w["programme"] if _fremd(pid, n) and (mb >= 200 or last >= 20)][:5]
+    if (w["grad"] or 0) >= 83 or "zu warm" in w["bremse"]:
+        fx.append(selbst("staub", "Grafikkarte reinigen", "kabel", ["PC ausschalten und den Netzstecker ziehen.", "Seitenwand öffnen, Lüfter der Grafikkarte festhalten und mit Druckluft ausblasen.",
+                                                                    "Prüfen, ob sich alle Lüfter drehen, dann wieder schließen."], "im PC-Gehäuse, die Karte im obersten langen Steckplatz"))
+    if "Netzteil liefert zu wenig" in w["bremse"]:
+        fx.append(selbst("strom", "Stromstecker der Grafikkarte prüfen", "strom", ["PC ausschalten und den Netzstecker ziehen.", "Alle Stromstecker an der Grafikkarte abziehen und fest wieder einstecken.",
+                                                                                "Bleibt es so: Netzteil prüfen lassen oder ersetzen."], "an der Oberkante der Grafikkarte"))
+    return P("gpu", "hardware", f"Grafikkarte: {w['name']}", st, " · ".join(x for x in werte if x), " ".join(text), det, fx)
+
+
+def _speicher_liste() -> list[tuple]:
+    """[(PID, Startzeit, Name, eigener Speicher in GB)]"""
+    out = []
+    for p in psutil.process_iter(["name", "create_time", "memory_info"]):
+        m = p.info["memory_info"]
+        if m and p.info["create_time"]:
+            gb = (getattr(m, "private", None) or max(0, m.rss - getattr(m, "shared", 0))) / 1024 ** 3
+            if gb >= 0.3:
+                out.append((p.pid, int(p.info["create_time"]), p.info["name"] or "?", gb))
+    return out
+
+
+def _win_speicher() -> dict:
+    """Zugesagter Speicher (RAM + Auslagerung) und Treiber-Speicher in GB. Wächst der Treiber-Speicher, hat ein Treiber ein Leck."""
+    import ctypes  # noqa: PLC0415
+    z = ctypes.c_size_t
+
+    class Info(ctypes.Structure):
+        _fields_ = [("cb", ctypes.c_uint)] + [(n, z) for n in ("commit", "grenze", "spitze", "ram", "frei", "cache", "kern", "kern_seiten", "treiber", "seite")] \
+            + [("griffe", ctypes.c_uint), ("prozesse", ctypes.c_uint), ("threads", ctypes.c_uint)]
+    i = Info()
+    i.cb = ctypes.sizeof(Info)
+    if not ctypes.WinDLL("psapi").GetPerformanceInfo(ctypes.byref(i), i.cb):
+        return {}
+    f = i.seite / 1024 ** 3
+    return {"commit": i.commit * f, "grenze": i.grenze * f, "treiber": i.treiber * f}
+
+
+def _leck_punkt(jetzt: float | None = None, liste: list | None = None, win: dict | None = None) -> dict | None:
+    """Speicherlecks: Programme, die seit einer früheren Prüfung (mindestens 10 Minuten alt) stark gewachsen sind."""
+    if not psutil:
+        return None
+    jetzt, liste = jetzt or time.time(), _speicher_liste() if liste is None else liste
+    win = (_win_speicher() if IS_WIN else {}) if win is None else win
+    alt = _load(SPEICHER_FILE) or {}
+    neu, lecks = {}, []
+    for pid, start, name, gb in liste:
+        k = f"{pid}-{start}"
+        v = [x for x in alt.get(k) or [] if jetzt - x[0] < 7 * 86400]
+        frueher = [x for x in v if jetzt - x[0] >= 600]
+        if frueher:
+            t0, g0 = min(frueher, key=lambda x: x[1])
+            if gb - g0 >= 1.0 and gb >= g0 * 1.5:
+                lecks.append((pid, name, g0, gb, (jetzt - t0) / 3600))
+        neu[k] = [*v[-19:], [round(jetzt), round(gb, 2)]]
+    BASE.mkdir(parents=True, exist_ok=True)
+    _save(SPEICHER_FILE, neu)
+    lecks.sort(key=lambda x: x[2] - x[3])
+    vm = psutil.virtual_memory()
+    frei = vm.available / 1024 ** 3
+    commit = win["commit"] / win["grenze"] if win.get("grenze") else 0
+    st, text = "ok", []
+    if lecks:
+        st = "warn"
+        text.append("Diese Programme brauchen immer mehr Arbeitsspeicher. Beenden oder neu starten gibt ihn sofort und vollständig frei, der RAM nimmt keinen Schaden.")
+    if win.get("treiber", 0) >= 4:
+        st = "warn"
+        text.append(f"Treiber belegen {win['treiber']:.1f} GB. Das ist ungewöhnlich viel und deutet auf ein Speicherleck in einem Treiber hin. Ein Neustart gibt es frei, danach Treiber aktualisieren.")
+    if commit >= 0.9 or vm.percent >= 92:
+        st = "fehler" if commit >= 0.95 else "warn"
+        text.append("Der Speicher ist fast voll. Programme können abstürzen, und alles wird langsam.")
+    groesste = sorted(liste, key=lambda x: -x[3])[:6]
+    det = [f"{n} (PID {pid}): von {a:.1f} auf {b:.1f} GB in {f'{h:.0f} Stunden' if h >= 2 else f'{h * 60:.0f} Minuten'}" for pid, n, a, b, h in lecks[:6]]
+    det += [f"{n} (PID {pid}): {gb:.1f} GB" for pid, _s, n, gb in groesste]
+    if win.get("grenze"):
+        det.append(f"Zugesagt: {win['commit']:.0f} von {win['grenze']:.0f} GB (RAM + Auslagerung) · Treiber {win['treiber']:.1f} GB")
+    h = _helfer()
+    det += [f"Von Jarvis selbst behoben {time.strftime('%d.%m. %H:%M', time.localtime(t))}: {x}" for t, x in (h.geheilt if h else [])]
+    if not any(jetzt - x[0] >= 600 for v in alt.values() for x in v):
+        det.append("Für Lecks vergleicht Jarvis mit früheren Prüfungen. Prüfe in 10 Minuten oder später noch einmal.")
+    wen = [(pid, n, f"Es ist von {a:.1f} auf {b:.1f} GB gewachsen.") for pid, n, a, b, _h in lecks]
+    if vm.percent >= 85 or commit >= 0.9:
+        wen += [(pid, n, f"Es belegt {gb:.1f} GB.") for pid, _s, n, gb in groesste if gb >= 1]
+    fx, da = [], set()
+    for pid, n, was in wen:
+        if _fremd(pid, n) and pid not in da:
+            da.add(pid)
+            fx.append(_kill_fix(pid, n, was))
+    return P("leck", "system", "Speicherlecks", st, (f"{len(lecks)} {'Programm wächst' if len(lecks) == 1 else 'Programme wachsen'} ständig" if lecks else "Kein Programm wächst auffällig")
+             + f" · {frei:.1f} GB frei", " ".join(text), det, fx[:6])
+
+
+def _bremse_werte() -> dict:
+    """CPU-Last, Takt-Grenze durch Wärme/Strom (100 = keine) und die Programme mit der meisten Last (in % der ganzen CPU)."""
+    procs, kerne = [], psutil.cpu_count() or 1
+    for p in psutil.process_iter(["name"]):
+        try:
+            p.cpu_percent(None)
+            procs.append(p)
+        except psutil.Error:
+            continue
+    grenze, c, z = 100.0, _clu(), None
+    if IS_WIN and c:
+        try:
+            z = c._Pdh()
+            z.takt = z._neu(r"\Processor Information(_Total)\% Performance Limit")
+        except Exception:  # noqa: BLE001
+            z = None
+    psutil.cpu_percent(None)
+    time.sleep(1.5)
+    last, prog = psutil.cpu_percent(None), []
+    for p in procs:
+        try:
+            v = p.cpu_percent(None) / kerne
+            if v >= 3:
+                prog.append((p.pid, p.info["name"] or "?", v))
+        except psutil.Error:
+            continue
+    if z:
+        z.dll.PdhCollectQueryData(z.q)
+        grenze = min((v for _n, v in z._werte(z.takt) if v > 0), default=100.0)
+    grad = c.cpu_temperatur(psutil)[0] if c else None
+    return {"last": last, "takt": grenze, "grad": grad, "programme": sorted(prog, key=lambda x: -x[2])[:8]}
+
+
+def _bremse_punkt(w: dict | None = None) -> dict | None:
+    if w is None:
+        if not psutil:
+            return None
+        w = _bremse_werte()
+    st, text = "ok", []
+    if w["last"] >= 85:
+        st = "warn"
+        text.append("Der Prozessor ist fast ausgelastet.")
+    if w["takt"] < 80:
+        st = "warn"
+        text.append(f"Der Prozessor läuft gebremst (höchstens {w['takt']:.0f} % seiner Leistung). Ursache ist meist Wärme, der Energiesparplan oder der Akkubetrieb.")
+    if (w["grad"] or 0) >= 85:
+        st = "fehler" if w["grad"] >= 95 else "warn"
+        text.append(f"Der Prozessor ist mit {w['grad']:.0f} °C sehr warm.")
+    fx = [_kill_fix(pid, n, f"Es braucht gerade {v:.0f} % des Prozessors.") for pid, n, v in w["programme"] if _fremd(pid, n) and v >= 10][:5]
+    if IS_WIN and w["takt"] < 80:
+        fx.append(F("plan", "Energiesparplan „Ausbalanciert“ einschalten", "gering", "Stellt den Windows-Energiesparplan auf „Ausbalanciert“.", "Etwas mehr Stromverbrauch als im Energiesparmodus.",
+                    "Der alte Plan steht danach in der Meldung und lässt sich in den Windows-Energieoptionen wieder wählen."))
+    if (w["grad"] or 0) >= 85 or w["takt"] < 80:
+        fx.append(selbst("staub", "Prozessor-Kühler reinigen", "kabel", ["Gerät ausschalten und den Netzstecker ziehen.", "Gehäuse öffnen und Kühler und Lüfter mit Druckluft ausblasen (Lüfter dabei festhalten).",
+                                                                       "Prüfen, ob sich alle Lüfter drehen. Hilft das nicht: Wärmeleitpaste erneuern."], "Kühler auf der Hauptplatine"))
+    return P("bremse", "system", "Prozessor-Last und Drosselung", st, f"{w['last']:.0f} % Last" + (f" · gebremst auf {w['takt']:.0f} %" if w["takt"] < 80 else " · nicht gebremst" if IS_WIN else "")
+             + (f" · {w['grad']:.0f} °C" if w["grad"] else ""), " ".join(text), [f"{n} (PID {pid}): {v:.0f} %" for pid, n, v in w["programme"]], fx)
+
+
+def _kireste_punkt() -> dict | None:
+    h, c = _helfer(), _clu()
+    if not h or not c:
+        return None
+    n = len(c.aufraeumen(psutil, h.daten, nur_zeigen=True))
+    s = h.schutz.status()
+    det = [f"{t}: {'nicht lesbar' if s[k]['grad'] is None else str(s[k]['grad']) + ' °C'}, Pause ab {s[k]['grenze']} °C" for k, t in (("cpu", "Prozessor"), ("gpu", "Grafikkarte"))]
+    return P("kireste", "system", "Jarvis-KI auf diesem Gerät", "warn" if n else "ok", f"{n} übrig gebliebene KI-Prozesse" if n else f"Keine übrig gebliebenen KI-Prozesse · {h.grund or 'läuft normal'}",
+             "Diese Prozesse gehören zu keinem laufenden Jarvis mehr und belegen nur Speicher." if n else "", det,
+             [F("weg", "Übrig gebliebene KI-Prozesse beenden", "gering", "Beendet nur KI-Programme aus dem Jarvis-Ordner, die zu keinem laufenden Jarvis mehr gehören.", "Keins.", "")] if n else [])
+
+
+def _do_bremsen(key: str, pt: dict, fx: dict) -> dict | None:
+    if key == "gpu.jarvis":
+        h = _helfer()
+        if not h:
+            raise RuntimeError("Auf diesem Gerät rechnet Jarvis nicht mit.")
+        h.setzen(an=False)
+        return {"ok": True, "meldung": "Jarvis rechnet auf diesem Gerät nicht mehr mit, die Grafikkarte ist frei. Wieder an mit ⏻ in der Kopfzeile.", "punkt": _drop_dyn(pt["id"], fx["id"])}
+    if key == "kireste.weg":
+        n = len(_clu().aufraeumen(psutil, _helfer().daten))
+        return {"ok": True, "meldung": f"{n} KI-Prozesse beendet, der Speicher ist wieder frei.", "punkt": _mark_done(pt["id"], f"{n} beendet")}
+    if key == "bremse.plan" and IS_WIN:
+        alt = re.search(r"\((.+)\)", _run(["powercfg", "/getactivescheme"], 15)[1])
+        code, out = _run(["powercfg", "/setactive", "SCHEME_BALANCED"], 15)
+        if code:
+            raise RuntimeError(f"Energiesparplan ließ sich nicht umstellen: {out[-200:]}")
+        return {"ok": True, "meldung": "Energiesparplan steht auf „Ausbalanciert“." + (f" Vorher: {alt[1]}." if alt else ""), "punkt": _drop_dyn(pt["id"], fx["id"])}
+    return None
+
+
 def scan(tief: bool = False) -> dict:
     t0 = time.time()
     _prog("Starte Prüfung…", 3)
@@ -5350,6 +5630,15 @@ def scan(tief: bool = False) -> dict:
         pts.append(_geraete_point(gl))
     except Exception as exc:  # noqa: BLE001
         print(f"[diag] Geräte: {exc}", flush=True)
+    _prog("Suche, was das Gerät ausbremst…", 95)
+    for f in (_gpu_punkt, _leck_punkt, _bremse_punkt, _kireste_punkt):
+        try:
+            if p := f():
+                pts.append(p)
+        except Abgebrochen:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"[diag] {f.__name__}: {exc}", flush=True)
     try:
         _more_fixes(pts, d.get("_raw") or {})
     except Exception as exc:  # noqa: BLE001 - Zusatz-Aktionen dürfen die Prüfung nie kaputt machen

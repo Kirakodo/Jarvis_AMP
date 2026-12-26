@@ -1931,6 +1931,17 @@ Systemdateien und Virenschutz. Geht unter Windows, Linux, am Raspberry Pi und in
   (das Passwort geht nur über das USB-Kabel), **Jarvis-App einrichten** installiert die App und trägt Server-Adresse, Port und
   Fingerabdruck ein. Danach am Gerät nur noch mit dem Jarvis-Passwort anmelden.
 
+**Was bremst das Gerät?** Die Diagnose prüft auch, warum ein Gerät ruckelt oder langsam ist, bei Jarvis und bei fremden Programmen:
+
+- **Grafikkarte:** Last, Speicher, Temperatur und ob sie sich selbst bremst. Unter Windows auch, welche Programme sie belegen.
+- **Speicherlecks:** Programme, deren Verbrauch seit einer früheren Prüfung stark gewachsen ist, und unter Windows auch Treiber. Dafür mindestens zweimal
+  im Abstand von 10 Minuten prüfen. Belegter Speicher ist nach dem Beenden des Programms wieder ganz frei.
+- **Prozessor:** Last je Programm und Drosselung.
+- **Jarvis-KI:** übrig gebliebene KI-Prozesse.
+
+Jeder Punkt hat passende Knöpfe (Programm beenden, Jarvis von der Grafikkarte nehmen, Energiesparplan umstellen). Per Sprache: „Mein PC ruckelt“,
+„Was bremst meinen PC?“, „Such nach Speicherlecks“, danach „Behebe Punkt 2“.
+
 ## Fernsteuerung (wie TeamViewer)
 
 Jedes Gerät im Jarvis-Netz kann jedes andere steuern: vom Handy den PC, vom PC einen anderen PC, das Handy oder einen Raspberry Pi.
