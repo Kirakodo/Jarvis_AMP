@@ -127,6 +127,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/cluster_test.py"]], s=150),
     dict(name="Qwen 4 (35B) am PC mit llama.cpp (Download, Grafikkarte, ohne Filter, Vorrang für Spiele, Server-Umstellung, Attrappen)",
          cmd=[["py", "tests/qwen4_test.py"]], s=130),
+    dict(name="Schutz (Temperatur, RAM, Grafikspeicher, Spiele im Fenster, übrig gebliebene KI-Prozesse, wachsender Verbrauch, Server-Pause)",
+         cmd=[["py", "tests/schutz_test.py"]], s=25),
     dict(name="Programmier-KI Teil 3 (Code-Index/Systemkarte, Repo-Fragen, Ehrlichkeits-Prüfungen, Pakete, Wissens-DB, Repos, Oberfläche)", on="linux",
          cmd=[["py", "tests/programmieren3_test.py"]], s=30),
     dict(name="Ruflo + sparsame Code-KI (lokal zuerst, Bezahl-KI nur nach Ja, KI-Team, Sperrliste, Programmier-Test, Sprache)", on="linux",

@@ -122253,6 +122253,8 @@ def _clu_waehle(m: str, live: bool, body: dict | None = None) -> dict | None:
     """Helfer für eine KI-Frage, None = der Server macht es selbst."""
     best, eigen, best_tps = None, None, 0.0
     for h in _clu_bereit():
+        if not live and h["annehmen"].get("nur_live"):   # kleine Grafikkarte und jemand sitzt am PC: keine Hintergrund-Arbeit
+            continue
         z = _clu_welches(h, m, body)
         # Auf Qwen 4 am PC bleibt immer ein Platz für dich frei: zwei Antworten gleichzeitig halbieren dort das Tempo
         if not z or _clu_platz(h, "ki") < (2 if z in _clu_turbo(h) and not live else 1):
@@ -122303,7 +122305,8 @@ def _clu_tempo(m: str) -> float:
 
 def _clu_plaetze() -> int:
     """So viele Bilder/Seiten können Helfer mit Grafikkarte zusätzlich gleichzeitig nehmen."""
-    return min(6, sum(max(0, _clu_platz(h, "ki") - bool(_clu_turbo(h))) for h in _clu_bereit() if h["status"].get("ki") and h["status"].get("gpus")))
+    return min(6, sum(max(0, _clu_platz(h, "ki") - bool(_clu_turbo(h))) for h in _clu_bereit()
+                      if h["status"].get("ki") and h["status"].get("gpus") and not h["annehmen"].get("nur_live")))
 
 
 def _clu_merke_tempo(h: dict, m: str, d: dict, fest: bool = False) -> None:
@@ -122368,6 +122371,7 @@ class _CluStrom:
             if raus:
                 raise httpx.ReadError("Der Helfer im Cluster ist mitten in der Antwort ausgefallen") from None
         self.fern, self.modell = False, self.body["model"]
+        await _schutz_warten(self.job.live)
         async with self.c.stream("POST", OLLAMA + "/api/chat", json=self.body) as r:
             if r.status_code != 200:
                 raise ValueError(f"HTTP {r.status_code}: {(await r.aread()).decode('utf-8', 'replace')[:200]}")
@@ -122387,14 +122391,96 @@ def _clu_body(body: dict, modell: str = "") -> dict:
     return {**body, "model": modell or body["model"], "options": {"num_ctx": KI_CTX, **(body.get("options") or {})}}
 
 
+# ---------------- Schutz am Server: gleiche Grenzen wie auf PC und Pi (Klasse Schutz in assets/jarvis_cluster.py) ----------------
+_schutz: dict = {"mod": None, "s": None, "wuchs": None, "grund": "", "notfall": "", "geheilt": []}
+
+
+def _clu_modul():
+    """assets/jarvis_cluster.py, None = fehlt."""
+    if _schutz["mod"] is None:
+        import importlib.util as _iu  # noqa: PLC0415
+        try:
+            spec = _iu.spec_from_file_location("jarvis_cluster", HERE / "assets" / "jarvis_cluster.py")
+            m = _iu.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            _schutz["mod"] = m
+        except Exception as exc:  # noqa: BLE001
+            _schutz["mod"] = False
+            print(f"[Cluster] Schutz und Rechenhelfer nicht verfügbar: {type(exc).__name__}: {exc}", flush=True)
+    return _schutz["mod"] or None
+
+
+def _schutz_messen() -> None:
+    m = _clu_modul()
+    if not m:
+        return
+    s = _schutz["s"] = _schutz["s"] or m.Schutz(psutil, "server")
+    s.cpu_messen()
+    vm = psutil.virtual_memory()
+    knapp, frei, grad = m.ram_grenzen(vm.total / 1024**3)[0], vm.available / 1024**3, s.grad["cpu"]
+    alt = _schutz["grund"]
+    _schutz["grund"] = s.grund() or (f"Arbeitsspeicher ist knapp (nur noch {frei:.1f} GB frei)" if frei < knapp else "")
+    # Eine Antwort, auf die du wartest, darf bis hier weiterlaufen. Danach wartet auch sie.
+    _schutz["notfall"] = f"CPU ist {round(grad)} °C warm" if grad is not None and grad >= s.grenze["cpu"] + 8 else ""
+    if bool(alt) != bool(_schutz["grund"]):
+        print(f"[Schutz] {'Server macht Pause: ' + _schutz['grund'] if _schutz['grund'] else 'Server rechnet weiter'}", flush=True)
+
+
+async def _schutz_loop() -> None:
+    n = 0
+    while True:
+        try:
+            await asyncio.to_thread(_schutz_messen)
+            m, n = _clu_modul(), n + 1
+            if m and n % 20 == 0:   # einmal je Minute: nimmt Jarvis selbst immer mehr Speicher?
+                w = _schutz["wuchs"] = _schutz["wuchs"] or m.Wuchs(4.0)
+                if w.messen("hud", m.eigener_speicher(psutil, os.getpid())):
+                    import gc  # noqa: PLC0415
+                    gc.collect()
+                    # Nachts zwischen 3 und 5 Uhr, wenn gerade nichts läuft: neu starten gibt alles frei (start.sh startet Jarvis sofort wieder)
+                    if 3 <= time.localtime().tm_hour < 5 and EVENT_LOG and not _ki_live["n"] and not _clu["lokal"] and not _code_runs:
+                        print(f"[Schutz] Jarvis brauchte immer mehr Speicher ({w.jetzt:.1f} GB): startet neu", flush=True)
+                        os._exit(0)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Schutz] {type(exc).__name__}: {exc}", flush=True)
+        await asyncio.sleep(3)
+
+
+async def _schutz_warten(live: bool) -> None:
+    """Vor jeder Rechnung am Server: zu heiß oder Speicher voll = warten. Hintergrund bis 10 Minuten, eine Antwort für dich höchstens 45 s
+    und nur im Notfall. Danach meldet sich ein Fehler, und der Aufrufer nimmt eine andere KI oder versucht es später."""
+    t0 = time.time()
+    while g := _schutz["notfall"] if live else _schutz["grund"] or _schutz["notfall"]:
+        if time.time() - t0 > (45 if live else 600):
+            raise httpx.ConnectTimeout(f"Der Server macht eine Schutzpause: {g}")
+        await asyncio.sleep(0.5)
+
+
+class _SchutzStrom:
+    """Antwort von Ollama, hört aber mitten im Text auf, wenn der Server zu heiß wird (die Verbindung schließt, Ollama rechnet nicht weiter)."""
+
+    def __init__(self, r, live: bool):
+        self._r, self._live = r, live
+
+    def __getattr__(self, n):
+        return getattr(self._r, n)
+
+    async def aiter_lines(self):
+        async for z in self._r.aiter_lines():
+            yield z
+            if g := _schutz["notfall"] or (not self._live and _schutz["grund"]):
+                raise httpx.ReadTimeout(f"Der Server macht eine Schutzpause: {g}")
+
+
 @_contextlib.asynccontextmanager
 async def _clu_strom(c, body: dict, live: bool, sammeln: bool):
     h = await _clu_waehle_warten(body["model"], live, not live, body)
     if not h:
+        await _schutz_warten(live)
         _clu["lokal"] += 1
         try:
             async with c.stream("POST", OLLAMA + "/api/chat", json=body) as r:
-                yield r
+                yield _SchutzStrom(r, live)
         finally:
             _clu["lokal"] -= 1
         return
@@ -122427,7 +122513,7 @@ async def _clu_post(c, pfad: str, body: dict, live: bool, **kw):
             # Vektoren sind nur mit genau demselben Modell-Stand vergleichbar. Eine einzelne Suchfrage bleibt am Server.
             if not live and len(body.get("input") or []) > 1:
                 soll = (await _clu_digests()).get(_clu_modell(m))
-                h = next((x for x in _clu_bereit() if _clu_kann(x, m) and _clu_platz(x, "ki") > 0 and soll
+                h = next((x for x in _clu_bereit() if _clu_kann(x, m) and _clu_platz(x, "ki") > 0 and not x["annehmen"].get("nur_live") and soll
                           and x["status"]["modelle"][_clu_modell(m)] == soll and (x["status"].get("gpus") or _clu["lokal"])), None)
         else:
             h = await _clu_waehle_warten(m, live, True, body)
@@ -122454,6 +122540,7 @@ async def _clu_post(c, pfad: str, body: dict, live: bool, **kw):
             _clu_weg(job, exc)
         finally:
             job.ende()
+    await _schutz_warten(live)
     _clu["lokal"] += 1
     try:
         return await c.post(OLLAMA + pfad, json=body, **kw)
@@ -122707,7 +122794,8 @@ async def j_cluster_ergebnis(request: Request):
 # ---------------- Messen, Verlauf ----------------
 def _clu_server() -> dict:
     vm, du = psutil.virtual_memory(), psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\" if os.name == "nt" else "/")
-    return {"id": "server", "name": "Server", "art": "server", "zustand": "rechnet" if _clu["lokal"] else "bereit", "grund": "", "an": True, "online": True,
+    return {"id": "server", "name": "Server", "art": "server", "zustand": "platz" if _schutz["grund"] else "rechnet" if _clu["lokal"] else "bereit", "grund": _schutz["grund"],
+            "schutz": _schutz["s"].status() if _schutz["s"] else None, "geheilt": [], "an": True, "online": True,
             "cpu": _cpu_prozent(), "kerne": psutil.cpu_count() or 1, "ram_gb": round(vm.total / 1024**3, 1),
             "ram_belegt_gb": round((vm.total - vm.available) / 1024**3, 1), "disk_gb": round(du.total / 1024**3), "disk_belegt_gb": round(du.used / 1024**3),
             "gpus": [], "gpu": None, "vram_gb": 0, "vram_belegt_gb": 0, "tempo": _clu_eigen(LOCAL_MODEL), "ki": True, "zahl": {}}
@@ -122720,7 +122808,7 @@ def clu_uebersicht() -> dict:
         an_netz = bool(h and _clu_da(h))
         st = h["status"] if an_netz else {}
         ger.append({**{k: st.get(k) for k in ("os", "zustand", "grund", "cpu", "cpu_jarvis", "kerne", "threads", "ram_gb", "ram_belegt_gb", "disk_gb",
-                                              "disk_belegt_gb", "gpus", "gpu", "gpu_jarvis", "vram_gb", "vram_belegt_gb", "ki", "ki_eigen", "ocr", "whisper", "setup", "turbo")},
+                                              "disk_belegt_gb", "gpus", "gpu", "gpu_jarvis", "vram_gb", "vram_belegt_gb", "ki", "ki_eigen", "ocr", "whisper", "setup", "turbo", "schutz", "geheilt")},
                     "id": hid, "name": g.get("name") or "Gerät", "art": g.get("art") or hid[:2], "online": an_netz, "an": g.get("an", True), "anteil": g.get("anteil", 50),
                     "tempo": _clu_tps(h, _clu_welches(h, LOCAL_MODEL, None, "chat")) if h else 0, "tempo_qwen4": h["tempo"].get(_MDL_QWEN4, 0) if h else 0, "zahl": h["zahl"] if h else (_kv_get("cluster_zahl", {}) or {}).get(hid) or {},
                     "nur_hintergrund": bool(h and an_netz and (z := _clu_welches(h, LOCAL_MODEL, None, "chat")) in _clu_turbo(h) and _clu_tps(h, z) and not _clu_lohnt(h, z, LOCAL_MODEL)),
@@ -122746,7 +122834,7 @@ async def _clu_messen(h: dict, m: str) -> None:
     """Einmal messen, wie schnell das Gerät mit diesem Modell schreibt (danach lernt Jarvis aus jeder echten Antwort dazu)."""
     h["bench_t"] = time.time()
     job = _CluJob(h, "ki", {"pfad": "/api/chat", "body": _clu_body({"model": _clu_modell(m), "think": False, "options": {"temperature": 0, "num_predict": 64},
-                                                                    "messages": [{"role": "user", "content": "Beschreibe in fünf Sätzen einen Herbsttag."}]})})
+                                                                    "messages": [{"role": "user", "content": "Beschreibe in fünf Sätzen einen Herbsttag."}]})}, live=True)   # kurz, läuft auch auf kleinen Karten, während du am PC sitzt
     try:
         async for a, d in job.ereignisse():
             for z in d if a == "teile" else ():
@@ -122894,6 +122982,8 @@ def clu_text() -> str:
             q = (g.get("turbo") or {}).get("modelle") and " mit Qwen 4 (35B)"
             z.append(f"{g['name']}: {'rechnet gerade mit' if g['zustand'] == 'rechnet' else 'bereit'}{q or ''}, Jarvis nutzt {round(g['cpu_jarvis'] or 0)} % der CPU"
                      + (f" und {round(g['gpu_jarvis'] or 0)} % der Grafikkarte" if g.get("gpus") else ""))
+    if _schutz["grund"]:
+        z.append(f"Server: macht gerade Pause ({_schutz['grund']})")
     return (". ".join(z) + f". Zusammen mit dem Server {s['geraete']} {'Geräte' if s['geraete'] != 1 else 'Gerät'}, {s['kerne']} Kerne, {round(s['ram_gb'])} GB Arbeitsspeicher"
             + (f" und {round(s['vram_gb'])} GB Grafikspeicher" if s["vram_gb"] else "") + f". Bisher {s['erledigt']} Aufgaben abgenommen.")
 
@@ -123052,7 +123142,10 @@ button:disabled{opacity:.5}select{background:#0b1624;color:var(--txt);border:1px
 <div class="k"><h2>WAS WIRD SCHNELLER?</h2><ul><li><b>Deutlich:</b> viele Bilder und gescannte Seiten, lange Aufnahmen und Videos abschreiben, Lernen im Hintergrund, Programmieren.</li>
 <li><b>Mit Grafikkarte im PC:</b> auch Chat-Antworten und einzelne Bilder. Ab 6 GB Grafikspeicher und 32 GB RAM antwortet dort Qwen 4 (35B).</li><li><b>Nicht:</b> Eine einzelne Antwort wird nicht auf mehrere Geräte zerlegt. Licht schalten, Websuche und Wetter hängen nicht an der Rechenleistung.
 Ein Raspberry Pi hilft bei Texterkennung und Aufnahmen, für das Sprachmodell ist er zu langsam.</li></ul>
-<div class="mut">Deine Programme gehen immer vor: Brauchen sie den Rechner, läuft ein Spiel oder ist der Laptop auf Akku, hört Jarvis nach spätestens 3 Sekunden auf, und der Server macht weiter.</div></div>
+<div class="mut">Deine Programme gehen immer vor: Brauchen sie den Rechner, läuft ein Spiel oder ist der Laptop auf Akku, hört Jarvis nach spätestens 3 Sekunden auf, und der Server macht weiter. Spiele erkennt er auch im Fenster.</div></div>
+<div class="k"><h2>SCHUTZ</h2><ul><li><b>Temperatur:</b> Ab 85 °C an der CPU (Raspberry Pi 80 °C) oder 80 °C an der Grafikkarte macht Jarvis Pause, bis es 10 °C kühler ist. Ist eine Temperatur nicht lesbar, nimmt er höchstens die halbe CPU und macht auf der Grafikkarte regelmäßig Pausen.</li>
+<li><b>Speicher:</b> Ein Teil von RAM und Grafikspeicher bleibt immer frei. Übrig gebliebene KI-Prozesse beendet Jarvis selbst, und braucht er selbst immer mehr Speicher, startet er den Teil neu.</li>
+<li><b>Kleine Grafikkarte (unter 8 GB):</b> Solange du am PC sitzt, rechnet er dort nur Antworten, auf die du wartest.</li></ul></div>
 <script>
 const $=s=>document.querySelector(s),dev=(()=>{try{return localStorage.getItem("jarvis.device")||""}catch{return""}})();
 const E=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])),R=v=>Math.round(+v||0);
@@ -123064,12 +123157,14 @@ function qwen(g){const t=g.turbo;if(!t||g.art!=="pc")return"";const n="Qwen 4 (3
  if(!da)return t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:`<div class="mut">${n}: noch nicht eingerichtet</div>`;
  const z=t.laedt?"lädt gerade in den Speicher":t.geladen?"läuft mit der Grafikkarte"+(/abliter/i.test(t.geladen)?" (ohne Filter)":""):(t.modelle||[]).length?"startet gleich":"pausiert, deine Programme brauchen den Speicher";
  return `<div class="mut"><b>${n}</b>: ${z}${g.tempo_qwen4?`, ${R(g.tempo_qwen4)} Wörter/s`:""}${t.bild?", sieht auch Bilder":""}</div>`+(g.nur_hintergrund?`<div class="mut">Schreibt langsamer als der Server, hilft darum nur im Hintergrund.</div>`:"")+(da<2?`<div class="mut">Ohne Filter: ${t.ohne_filter?E(t.ohne_filter)+", macht der Server":"noch nicht geladen"}</div>`:"")+(t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:"");}
+function schutz(g){const x=g.schutz;if(!x)return"";const T=(n,w)=>w.grad===null?`${n} nicht lesbar`:`${n} ${w.grad} °C (Pause ab ${w.grenze} °C)`;
+ return `<div class="mut">Temperatur: ${T("CPU",x.cpu)}${(g.gpus||[]).length?" · "+T("Grafik",x.gpu):""}</div>`+(g.geheilt||[]).map(h=>`<div class="mut">🔧 ${new Date(h[0]*1000).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})} ${E(h[1])}</div>`).join("");}
 function karte(g){const s=g.id==="server",z=!g.online?["offline","aus"]:!g.an?Z.aus:Z[g.zustand]||Z.bereit,u=g.setup||{},n=(g.zahl||{}).n||0;
  return `<div class="g ${g.online?"":"weg"}"><div class="kopf"><b>${E(g.name)}</b><span class="z ${z[1]}">● ${z[0]}</span></div>`+
  (g.online?(g.grund&&g.an?`<div class="mut">${E(g.grund)}</div>`:"")+bar("CPU",g.cpu,g.cpu_jarvis,R(g.cpu)+" %"+(s?"":` (Jarvis ${R(g.cpu_jarvis)} %)`))+
  bar("RAM",100*g.ram_belegt_gb/(g.ram_gb||1),0,`${R(g.ram_belegt_gb)} / ${R(g.ram_gb)} GB`)+((g.gpus||[]).length&&g.gpu!==null?bar("Grafik",g.gpu,g.gpu_jarvis,`${R(g.gpu)} % (Jarvis ${R(g.gpu_jarvis)} %)`):"")+
  `<div class="mut">${g.kerne} Kerne${(g.gpus||[]).map(x=>" · "+E(x.name)+(x.vram_gb?` ${R(x.vram_gb)} GB`:"")).join("")}</div>`+
- `<div class="mut">${g.tempo?`Sprachmodell: ${R(g.tempo)} Wörter/s`:s?"Sprachmodell: noch nicht gemessen":g.ki?"Sprachmodell wird gemessen":g.art==="pc"?"Noch keine KI auf diesem Gerät":"Hilft bei Texterkennung und Aufnahmen"}</div>`+(s?"":qwen(g)):"")+
+ `<div class="mut">${g.tempo?`Sprachmodell: ${R(g.tempo)} Wörter/s`:s?"Sprachmodell: noch nicht gemessen":g.ki?"Sprachmodell wird gemessen":g.art==="pc"?"Noch keine KI auf diesem Gerät":"Hilft bei Texterkennung und Aufnahmen"}</div>`+(s?"":qwen(g))+schutz(g):"")+
  (s?"":`<div class="mut">${n} Aufgaben erledigt${g.zahl&&g.zahl.sek?` (${Math.round(g.zahl.sek/60)} Min. Rechenzeit)`:""}</div>
  <div class="row" style="margin-top:8px"><button data-an="${g.an?0:1}" data-g="${E(g.id)}">${g.an?"⏻ Ausschalten":"⏻ Einschalten"}</button><select data-t="${E(g.id)}" title="So viel der CPU-Kerne darf Jarvis höchstens nehmen">${[25,50,75,100].concat([25,50,75,100].includes(g.anteil)?[]:[g.anteil]).sort((a,b)=>a-b).map(v=>`<option value="${v}" ${v===g.anteil?"selected":""}>höchstens ${v} %</option>`).join("")}</select>`+
  (g.online?u.laeuft?`<span class="mut">${E(u.schritt)} ${u.p||0} %</span>`:g.art==="pc"?(g.ki_eigen?`<button data-w="${E(g.id)}">KI entfernen</button>`:"")+((g.turbo||{}).passt&&(g.turbo.da||[]).length<(g.turbo.ohne_filter?1:2)?`<button data-q="${E(g.id)}">Qwen 4 einrichten</button>`:"")+`<button data-e="${E(g.id)}">${g.ki?"KI-Modelle abgleichen":"KI auf diesem PC einrichten"}</button>`:g.ocr?"":`<button data-e="${E(g.id)}">Texterkennung einrichten</button>`:`<button data-v="${E(g.id)}">Aus der Liste nehmen</button>`)+
@@ -123102,14 +123197,15 @@ async def _clu_start() -> None:
         _clu["loop"] = asyncio.get_running_loop()
         _q("CREATE TABLE IF NOT EXISTS clu_hist (ts INTEGER PRIMARY KEY, cpu REAL, ram REAL, disk REAL, gpu REAL)")
         asyncio.create_task(_clu_loop())
+        _bg_wrap_clu(_schutz_loop())
+        return
+    m = _clu_modul()
+    if not m:
         return
     try:
-        import importlib.util as _iu  # noqa: PLC0415
-        spec = _iu.spec_from_file_location("jarvis_cluster", HERE / "assets" / "jarvis_cluster.py")
-        m = _iu.module_from_spec(spec)
-        spec.loader.exec_module(m)
         _clu_lokaler_helfer[0] = m.Helfer(PREFS_UPSTREAM, _auth_headers, _backend_verify, DATA_DIR, lambda t: print(f"[Cluster] {t}", flush=True),
                                           start_warten=float(os.environ.get("JARVIS_CLUSTER_WARTEN", "20")))
+        _clu_lokaler_helfer[0].neustart = _restart_self
         _clu_lokaler_helfer[0].start()
     except Exception as exc:  # noqa: BLE001
         print(f"[Cluster] Rechenhelfer startet nicht: {type(exc).__name__}: {exc}", flush=True)
@@ -123137,7 +123233,7 @@ async def local_cluster(request: Request):
             return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
         await asyncio.to_thread(h.setzen, b.get("an"), b.get("anteil"))
     st = h.status()
-    return JSONResponse({**{k: st[k] for k in ("an", "anteil", "zustand", "grund", "cpu_jarvis", "gpu_jarvis", "gpus", "jobs", "setup", "ki")},
+    return JSONResponse({**{k: st[k] for k in ("an", "anteil", "zustand", "grund", "cpu_jarvis", "gpu_jarvis", "gpus", "jobs", "setup", "ki", "schutz", "geheilt")}, "spiel": h.spiel,
                          "verbunden": time.time() - h.verbunden < 30, "fehler": h.fehler}, headers={"Cache-Control": "no-store"})
 
 
