@@ -2578,6 +2578,8 @@ async def update_install(request: Request):
         return JSONResponse({"ok": True, "files": 0, "version": _vname(sha), "aktuell": True})
     if await _stand_pruefen(_current_version(), sha, "Update von Hand"):
         return JSONResponse({"ok": True, "files": 0, "version": _vname(sha), "aktuell": True, "nur_nummer": True})
+    if (was := _flash_laeuft()):
+        return JSONResponse({"detail": f"Hier läuft gerade „{was}“. Das Update geht erst, wenn das fertig ist."}, status_code=409)
     try:
         n = await asyncio.to_thread(_apply_update, sha, "Update von Hand")
     except Exception as e:  # noqa: BLE001
@@ -2639,6 +2641,23 @@ async def _pc_follow_target() -> str:
     return ""                                             # Server holt das Update noch, erst danach der PC
 
 
+def _flash_laeuft() -> str:
+    """Wird hier gerade ein Gerät beschrieben (R1, Echo, rundes Display, ESP, SD-Karte)? Dann kein Update und kein Neustart:
+    ein abgebrochener Schreibvorgang kann das Gerät unbrauchbar machen. Leer = nein, sonst der Titel des Auftrags."""
+    g = globals()
+    jobs = [(g.get(n) or {}).get("job") for n in ("_r1_pc", "_spot_pc", "_rund_pc")] + list((g.get("_esp_pc_jobs") or {}).values())
+    for j in jobs:
+        if j and not j.get("fertig") and time.time() - j.get("t", 0) < 6 * 3600:
+            return str(j.get("titel") or "Auftrag")
+    m = (g.get("_sd_mod_c") or [None])[0]
+    try:
+        if m is not None and not m.stand().get("fertig", True):
+            return "SD-Karte beschreiben"
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 def _knoten_update_pause() -> bool:
     """Knoten sammeln Updates: von selbst höchstens eins am Tag (jedes Update schreibt rund 40 MB auf die SD-Karte)."""
     try:
@@ -2651,10 +2670,12 @@ async def _autoupdate_loop() -> None:
     await asyncio.sleep(120)
     while True:
         try:
-            if _autoupdate_on() and time.time() - _last_activity["t"] > AUTOUPDATE_IDLE and not _knoten_update_pause():
+            if _autoupdate_on() and time.time() - _last_activity["t"] > AUTOUPDATE_IDLE and not _knoten_update_pause() and not _flash_laeuft():
                 sha = await _pc_follow_target()
                 if sha and sha != _current_version() and sha not in _bad_shas() \
                         and not await _stand_pruefen(_current_version(), sha, "automatisch"):
+                    if _flash_laeuft():  # in der Zwischenzeit gestartet
+                        continue
                     n = await asyncio.to_thread(_apply_update, sha, "automatisches Update")
                     print(f"[update] automatisch installiert: {_vname(sha)} ({n} Dateien), Waechter prueft den Neustart", flush=True)
                     return
@@ -2786,6 +2807,10 @@ def _srv_busy() -> str:
         pass
     if globals().get("_wk_tasks"):
         return "Werkstatt baut gerade"
+    for n in ("_r1_srv", "_spot_srv", "_rund_srv", "_pi_srv"):  # am PC/Knoten wird gerade ein Gerät beschrieben
+        j = (globals().get(n) or {}).get("job")
+        if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 900:
+            return f"„{j.get('titel') or 'SD-Karte beschreiben'}“ läuft noch"
     return ""
 
 
@@ -53804,13 +53829,32 @@ def _rv_wlan_pc() -> dict:
             t2 = _rv_run(["netsh", "wlan", "show", "profile", f"name={prof}", "key=clear"], 20)
             pw = (_re.search(r"(?:Key Content|Schlüsselinhalt|Schl.sselinhalt|Contenu de la cl.)\s*:\s*(.+?)\s*$", t2, _re.M) or [None, ""])[1]
         return {"ssid": ssid, "passwort": pw, "kanal": int(kanal) if kanal else 0}
-    txt = _rv_run(["nmcli", "-t", "-f", "active,ssid,chan", "dev", "wifi"], 20)
-    for ln in txt.splitlines():
-        p = ln.split(":")
-        if len(p) >= 3 and p[0] in ("yes", "ja"):
-            pw = _rv_run(["nmcli", "-s", "-g", "802-11-wireless-security.psk", "connection", "show", p[1]], 20).strip()
-            return {"ssid": p[1], "passwort": pw, "kanal": int(p[2]) if p[2].isdigit() else 0}
-    return {"ssid": "", "passwort": "", "kanal": 0}
+    return _rv_wlan_linux()
+
+
+def _rv_wlan_linux() -> dict:
+    """Aktives WLAN über NetworkManager. Der Name der Verbindung ist oft ein anderer als der des WLANs, und das Passwort zeigt
+    NetworkManager nur root: Der Knoten darf sudo ohne Passwort, am normalen Linux-PC wird nichts mit sudo versucht.
+    gesichert=True ohne Passwort heißt: das WLAN hat eins, Jarvis konnte es nur nicht lesen."""
+    leer = {"ssid": "", "passwort": "", "kanal": 0}
+    for ln in _rv_run(["nmcli", "-t", "-f", "UUID,TYPE", "connection", "show", "--active"], 20).splitlines():
+        uuid, _t, typ = ln.strip().partition(":")
+        if typ != "802-11-wireless":
+            continue
+        felder = "802-11-wireless.ssid,802-11-wireless.mode,802-11-wireless-security.key-mgmt,802-11-wireless-security.psk"
+        cmd = ["nmcli", "-s", "-e", "no", "-g", felder, "connection", "show", "uuid", uuid]
+        w = (_kn_run(cmd, 20, sudo=HEADLESS)[1] if HEADLESS else _rv_run(cmd, 20)).split("\n") + [""] * 4
+        ssid, modus, schutz, pw = (x.strip("\r") for x in w[:4])
+        if not ssid or modus == "ap":  # der eigene Einrichtungs-Hotspot ist kein Heimnetz
+            continue
+        if _re.fullmatch(r"[0-9a-fA-F]{64}", pw):  # nur der fertige Schlüssel gespeichert, damit kommen andere Geräte nicht hinein
+            pw = ""
+        kanal = ""
+        for x in _rv_run(["nmcli", "-t", "-f", "ACTIVE,CHAN", "dev", "wifi"], 20).splitlines():
+            if x.startswith(("yes:", "ja:")):
+                kanal = x.partition(":")[2].strip()
+        return {"ssid": ssid, "passwort": pw, "kanal": int(kanal) if kanal.isdigit() else 0, "gesichert": bool(schutz.strip())}
+    return leer
 
 
 def _rv_ipv4(host: str) -> str:
@@ -74220,6 +74264,9 @@ def _kn_befehl(a: dict) -> dict:
 
 def _kn_power(a: dict) -> dict:
     akt = str(a.get("aktion") or "neustart").lower()
+    was = (globals().get("_flash_laeuft") or (lambda: ""))()
+    if was:
+        raise RuntimeError(f"Hier läuft gerade „{was}“. Neu starten geht erst, wenn das fertig ist, sonst kann das Gerät kaputtgehen.")
     what = "poweroff" if akt.startswith(("herunter", "aus", "stop", "shutdown")) else "reboot"
     pre = [] if os.geteuid() == 0 else ["sudo", "-n"]
     _subprocess.Popen(["sh", "-c", f"sleep 3; {' '.join(pre)} systemctl {what}"], start_new_session=True,
@@ -75373,11 +75420,13 @@ def _r1_check() -> dict:
     elif _sys.platform == "darwin":
         hinderung = "Am Mac geht das Umflashen hier noch nicht. Bitte Jarvis-Knoten (Raspberry Pi) oder einen Linux-/Windows-PC nehmen."
     st = _r1_state(quick=True)
+    if st["zustand"] in ("adb", "fastboot", "fastbootd", "adb_gesperrt") and _r1_nur_echo():
+        st = {"zustand": "keins"}
     return {"os": "windows" if nt else _sys.platform, "arch": arch, "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
             "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
             "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": (_r1_winusb_ok() and not _r1_usbdk()) if nt else True, "treiber_zustimmung": _r1_treiber_zustimmung(), "winusb": _r1_winusb_ok(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
             "basis_da": (d / "base" / "system.img").is_file(), "sicherungen": _r1_backups(),
-            "job": {k: (_r1_pc["job"] or {}).get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung")}
+            "job": {k: (_r1_pc["job"] or {}).get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung", "art")}
             if _r1_pc["job"] else None}
 
 
@@ -75525,6 +75574,22 @@ def _r1_state(quick: bool = False) -> dict:
     return {"zustand": "keins"}
 
 
+def _r1_nur_echo() -> str:
+    """Hängt am Kabel ein Echo und kein R1? Dann dessen Codename. Schützt davor, den Echo als R1 anzuzeigen oder umzuflashen."""
+    adb, fb, echo = _r1_tool("adb"), _r1_tool("fastboot"), ""
+    if adb:
+        for ln in _r1_run([adb, "devices"], 10)[1].splitlines()[1:]:
+            t = ln.split()
+            if len(t) >= 2 and t[1] in ("device", "recovery"):
+                m = echo_modell(_r1_run([adb, "-s", t[0], "shell", "getprop ro.product.device; getprop ro.product.model"], 10)[1])
+                if not m:
+                    return ""
+                echo = m
+    if fb and not echo and _r1_run([fb, "devices"], 8)[1].strip():
+        echo = echo_modell(_r1_run([fb, "getvar", "product"], 8)[1])
+    return echo
+
+
 def _r1_backups() -> list[dict]:
     out = []
     root = _r1_dir() / "sicherung"
@@ -75569,7 +75634,9 @@ def _r1_job_start(titel: str, fn, store: dict | None = None, name: str = "R1") -
             job["prozent"] = max(job["prozent"], min(100, int(pct)))
 
     def run():
+        modem = False
         try:
+            modem = _kn_modem_aus(log)
             try:  # erste Zeile: welche Jarvis-Version das macht (Protokolle eindeutig zuordnen)
                 log(f"Jarvis {_vlabel(_current_version()) or '?'} · {_platform.system()} · {time.strftime('%d.%m. %H:%M')}")
             except Exception:  # noqa: BLE001
@@ -75584,10 +75651,26 @@ def _r1_job_start(titel: str, fn, store: dict | None = None, name: str = "R1") -
             job["ok"] = False
             job["meldung"] = str(exc)[:500]
             log("Fehler: " + str(exc)[:500])
+        if modem:
+            _kn_run(["systemctl", "start", "ModemManager"], 30, sudo=True)
         job["hinweis"] = ""
         job["fertig"] = True
     threading.Thread(target=run, daemon=True).start()
     return {"job": job["id"], "meldung": f"{titel} läuft …"}
+
+
+def _kn_modem_aus(log) -> bool:
+    """Knoten: ModemManager hält neue USB-Anschlüsse für Modems und belegt sie. Der Preloader von R1 und Echo wartet nur etwa eine
+    Sekunde, und die TECHO5-Werkzeuge brechen ab, solange er läuft. Für die Dauer des Auftrags anhalten. True = danach wieder starten."""
+    if not HEADLESS or not _shutil_which("systemctl"):
+        return False
+    if _kn_run(["systemctl", "is-active", "--quiet", "ModemManager"], 10)[0] != 0:
+        return False
+    if _kn_run(["systemctl", "stop", "ModemManager"], 30, sudo=True)[0] != 0:
+        log("ModemManager ließ sich nicht anhalten, er kann den USB-Anschluss belegen.")
+        return False
+    log("ModemManager pausiert, damit er den USB-Anschluss nicht belegt.")
+    return True
 
 
 def _r1_step(job: dict, log, name: str, pct: float, hinweis: str = "") -> None:
@@ -76286,9 +76369,18 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok
                 raise RuntimeError("mtkclient ließ sich nicht installieren: " + out[-200:])
         import importlib as _il  # noqa: PLC0415
         _il.invalidate_caches()
+    _spot_udev(log)
     if not (_r1_tool("adb") and _r1_tool("fastboot")):
-        if _sys.platform.startswith("linux") and _r1_arch() != "x64":
+        if HEADLESS and _sys.platform.startswith("linux"):  # Knoten: selbst nachinstallieren (sudo ohne Passwort), niemand sitzt davor
+            log("Installiere adb und fastboot auf dem Knoten …", p0 + (p1 - p0) * 0.4)
+            _kn_run(["apt-get", "update", "-qq"], 300, sudo=True)
+            code, out = _kn_run(["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-qq", "--no-install-recommends",
+                                 "adb", "fastboot", "libusb-1.0-0"], 900, sudo=True)
+            if code != 0:
+                log("apt: " + out[-240:])
+        if not (_r1_tool("adb") and _r1_tool("fastboot")) and _sys.platform.startswith("linux") and _r1_arch() != "x64":
             raise RuntimeError("adb/fastboot fehlen. Am Pi/Knoten einmal ausführen: sudo apt install -y adb fastboot")
+    if not (_r1_tool("adb") and _r1_tool("fastboot")):
         osn = "windows" if os.name == "nt" else "darwin" if _sys.platform == "darwin" else "linux"
         log("Lade Android-Werkzeuge (adb, fastboot) von Google …", p0 + (p1 - p0) * 0.4)
         z = _r1_dir() / "platform-tools.zip"
@@ -76633,6 +76725,9 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
         try:
             w = _rv_wlan_pc()
             ssid, pw = w.get("ssid") or "", w.get("passwort") or ""
+            if w.get("gesichert") and not pw:
+                log(f"Das Passwort vom WLAN „{ssid}“ kann Jarvis hier nicht lesen. Bitte WLAN im Fenster eintragen.")
+                ssid = ""
         except Exception:  # noqa: BLE001
             ssid = ""
     if ssid:
@@ -76666,7 +76761,7 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
     url, fp = str(a.get("url") or "").rstrip("/"), str(a.get("fp") or "")
     if not url and PREFS_UPSTREAM:  # Der Server kennt seine öffentliche Adresse oft nicht, der PC schon (mit ihr ist er verbunden)
         url, fp = PREFS_UPSTREAM.rstrip("/"), fp or _adb_pc_fp()
-        log(f"Server-Adresse vom PC übernommen: {url}")
+        log(f"Server-Adresse {'vom Raspberry Pi' if HEADLESS else 'vom PC'} übernommen: {url}")
     verbunden = False
     if url and root:
         _r1_sh(f"am force-stop {R1_PKG}", 15)
@@ -76696,10 +76791,10 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
     if spot:
         return "Fertig: Der Echo Spot startet jetzt direkt in Jarvis (runde Ansicht). Mute-Taste lange drücken = mit Jarvis sprechen." + (
             f" {kiosk} (Jarvis ist jetzt das System)." if kiosk else "") + (
-            "" if verbunden else " Die Jarvis-Adresse muss einmal am Spot eingegeben werden.") + ("" if ssid else " WLAN bitte am Spot einrichten (am PC war keins zu finden).") + (
+            "" if verbunden else " Die Jarvis-Adresse muss einmal am Spot eingegeben werden.") + ("" if ssid else " WLAN bitte am Spot einrichten (hier war keins zu finden).") + (
             "" if gesperrt else " Android ließ sich nicht ganz sperren (ein anderes Konto oder eine andere Besitzer-App ist drauf), Einzelheiten im Protokoll.")
     return "Fertig: Der R1 startet jetzt direkt in Jarvis. Seitentaste lange drücken = mit Jarvis sprechen, Rad = lauter/leiser." + (
-        "" if verbunden else " Die Jarvis-Adresse muss einmal am R1 eingegeben werden.") + ("" if ssid else " WLAN bitte am R1 einrichten (am PC war keins zu finden).")
+        "" if verbunden else " Die Jarvis-Adresse muss einmal am R1 eingegeben werden.") + ("" if ssid else " WLAN bitte am R1 einrichten (hier war keins zu finden).")
 
 
 def _r1_flash_mtk(job: dict, log, d: Path, backup: bool, an: str) -> Path | None:
@@ -76748,6 +76843,8 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
             raise _R1Stop()
         st = _r1_state()
         z = st["zustand"]
+        if z in ("adb", "fastboot", "fastbootd") and (m := echo_modell(st.get("info") or "") or _r1_nur_echo()):  # nie einen Echo umflashen
+            raise RuntimeError(f"Am Kabel hängt ein {ECHO_MODELLE[m]['name']}. Am Gerät wurde nichts verändert. Bitte den Echo abziehen und nur den R1 anstecken.")
         if z == "fastbootd":  # fastbootd (Android-Userspace) entsperrt nicht -> in den echten Bootloader
             _r1_fb(job, log, "reboot-bootloader", ok_fail=True, timeout=60)
             time.sleep(5)
@@ -76783,6 +76880,8 @@ def _r1_flash(job: dict, log, a: dict) -> str:
     backup = bool(a.get("sicherung"))
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
     _r1_tools(job, log, 1, 6, treiber_ok=bool(a.get("treiber_ok")))
+    if (m := _r1_nur_echo()):
+        raise RuntimeError(f"Am Kabel hängt ein {ECHO_MODELLE[m]['name']}, kein R1. Am Gerät wurde nichts verändert. Bitte den Echo abziehen und den R1 anstecken.")
     need = 5.0 + (R1_BACKUP_GB if backup else 0) - (3.5 if (d / "base" / "system.img").is_file() else 0)
     if _r1_free_gb(d) < need:
         raise RuntimeError(f"Zu wenig Platz in {d}: {_r1_free_gb(d)} GB frei, gebraucht werden etwa {round(need)} GB"
@@ -76902,7 +77001,10 @@ _r1_prev_pc_do = _pc_do
 def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - Rabbit R1 umflashen (am PC/Knoten)
     if action.startswith("r1_"):
         try:
-            return _r1_pc_do(action, args or {})
+            r = _r1_pc_do(action, args or {})
+            if r.get("job") and action not in ("r1_check", "r1_job") and _r1_pc["job"]:
+                _r1_pc["job"]["art"] = action
+            return r
         except Exception as exc:  # noqa: BLE001
             return {"fehler": str(exc)[:400]}
     return _r1_prev_pc_do(action, args)
@@ -76947,7 +77049,29 @@ async def r1_suchen(dev: str) -> dict:
             out.append({"id": t, "name": n, **r})
         else:
             out.append({"id": t, "name": n, "fehler": str(r)[:200]})
+    _flash_uebernehmen(dev, _r1_srv, _r1_watch, out)
     return {"ziele": out}
+
+
+def _flash_uebernehmen(dev: str, srv: dict, watch, ziele: list[dict]) -> None:
+    """Läuft am PC/Knoten noch ein Auftrag, von dem der Server nichts (mehr) weiß (Server neu gestartet)? Weiter beobachten und zeigen."""
+    j = srv.get("job")
+    if srv.get("watch") or (j and not j.get("fertig")):
+        return
+    for z in ziele:
+        x = z.get("job") or {}
+        if x.get("id") and x.get("fertig") is False:
+            srv.update(ziel=z["id"], job={**x, "t": time.time(), "seen": time.time(), "ziel_name": z["name"], "art": x.get("art") or ""})
+            asyncio.get_running_loop().create_task(watch(dev, z["id"]))
+            return
+
+
+async def _usb_ziel(dev: str, ziel: str = "") -> str:
+    """Computer, an dem der Echo/R1 wirklich steckt (PC oder Knoten). Leer = keiner gefunden, dann wie bisher der PC."""
+    if ziel or len(_r1_targets(dev)) < 1:
+        return ziel
+    zs = [z for z in (await spot_suchen(dev))["ziele"] if not z.get("fehler")]
+    return next((z["id"] for z in zs if z.get("zustand") == "adb"), next((z["id"] for z in zs if z.get("zustand") not in (None, "keins")), ""))
 
 
 def _r1_pick(ziele: list[dict], want: str = "") -> dict:
@@ -77278,9 +77402,14 @@ SPOT_GESTE = ("Spot vom Strom nehmen. Alle drei Tasten oben (Lauter, Leiser, Mut
 SPOT_UDEV = """SUBSYSTEM=="usb", ATTR{idVendor}=="1949", MODE="0666"
 SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", MODE="0666"
 SUBSYSTEM=="usb", ATTR{idVendor}=="0bb4", ATTR{idProduct}=="0c01", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="2b23", MODE="0666"
 SUBSYSTEM=="usb", ATTR{idVendor}=="0e8d", MODE="0666"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="0e8d", MODE="0666"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1949", MODE="0666"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0104", MODE="0666"
+ATTRS{idVendor}=="0e8d", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="1949", ENV{ID_MM_DEVICE_IGNORE}="1"
+ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0104", ENV{ID_MM_DEVICE_IGNORE}="1"
 """
 # Windows: Treiber wie in firebreaks Anleitung (Fastboot WinUSB, MediaTek CDC, UsbDk, libusb) – ein Administrator-Schritt
 SPOT_WIN_SETUP = r"""$ErrorActionPreference = 'Stop'
@@ -77458,6 +77587,15 @@ def _spot_state() -> dict:
     return {"zustand": "keins"}
 
 
+def _t5_usb_da() -> bool:
+    """Steckt ein Gerät mit der USB-Konsole von TECHO5 (Linux-Gadget 1d6b:0104)? Fragt nur die Anschluss-Liste, öffnet nichts."""
+    try:
+        from serial.tools import list_ports  # noqa: PLC0415
+        return any(p.vid == 0x1D6B and p.pid == 0x0104 for p in list_ports.comports())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _spot_check() -> dict:
     """Was dieses Gerät (PC/Knoten) für den Spot kann und ob gerade einer steckt."""
     d = _spot_dir()
@@ -77469,19 +77607,26 @@ def _spot_check() -> dict:
     elif _sys.platform == "darwin":
         hinderung = "Am Mac geht das Umflashen hier noch nicht. Bitte Jarvis-Knoten (Raspberry Pi) oder einen Linux-/Windows-PC nehmen."
     st = _spot_state()
+    if st["zustand"] == "keins" and _t5_usb_da():
+        st = {"zustand": "techo5", "modell": "rook", "info": "Echo Spot mit TECHO5"}
     j = _spot_pc["job"]
     return {"os": "windows" if nt else _sys.platform, "arch": arch,
             "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
             "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
             "firebreak": _spot_fb_ok(), "usbdk": _r1_usbdk(), "hinderung": hinderung, "zustand": st["zustand"], "modell": st.get("modell", ""),
             "geraet": st.get("info") or st.get("geraet", ""), "sicherungen": _spot_backups(),
-            "job": {k: j.get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung")} if j else None}
+            "job": {k: j.get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung", "art")} if j else None}
 
 
 def _spot_udev(log) -> None:
     """Linux: USB-Rechte für Amazon/MediaTek/Fastboot setzen (Knoten darf sudo ohne Passwort; sonst Hinweis bei Fehler)."""
-    if os.name == "nt" or _sys.platform == "darwin" or Path("/etc/udev/rules.d/51-jarvis-spot.rules").is_file():
+    if os.name == "nt" or _sys.platform == "darwin":
         return
+    try:
+        if Path("/etc/udev/rules.d/51-jarvis-spot.rules").read_text(encoding="utf-8") == SPOT_UDEV:
+            return
+    except OSError:
+        pass
     if not (os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()):
         return  # normaler Linux-PC: nichts ungefragt mit sudo; fehlen Rechte, sagt firebreak die Befehle
     try:
@@ -77892,7 +78037,7 @@ def _spot_update(job: dict, log, a: dict) -> str:
     _spot_tools(job, log, 1, 6)
     st = _spot_state()
     if st["zustand"] not in ("adb", "twrp"):
-        raise RuntimeError("Der Echo ist nicht per USB am PC zu sehen. Micro-USB-Kabel anstecken (Daten-Kabel) und nochmal starten.")
+        raise RuntimeError("Der Echo ist nicht per USB " + _hier() + " zu sehen. Micro-USB-Kabel anstecken (Daten-Kabel) und nochmal starten.")
     if st.get("geraet"):
         os.environ["ANDROID_SERIAL"] = st["geraet"]
     m = st.get("modell") or str(a.get("modell") or "") or "rook"
@@ -78182,7 +78327,7 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
             log("Auf dem Echo läuft schon TECHO5. Jarvis richtet ihn jetzt fertig ein (WLAN, Home Assistant, Add-on).")
             return _spot_t5_einrichten(job, log, a)
         raise RuntimeError("Jarvis findet den Echo nicht am USB-Kabel, weder mit Android (LineageOS) noch mit TECHO5. "
-                           "Daten-Kabel direkt am PC einstecken (kein Hub), Echo am Strom lassen, dann nochmal starten.")
+                           "Daten-Kabel direkt " + _hier() + " einstecken (kein Hub), Echo am Strom lassen, dann nochmal starten.")
     ser = st["geraet"]
     os.environ["ANDROID_SERIAL"] = ser
     if (st.get("modell") or "rook") != "rook":
@@ -78234,7 +78379,7 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
     except RuntimeError as exc:
         log(f"WLAN: {exc}")
         return ("TECHO5 läuft auf dem Echo Spot, aber er ist noch nicht im WLAN. " + str(exc)
-                + " Die Sicherung liegt am PC in " + str(sich) + ".")
+                + " Die Sicherung liegt " + _hier() + " in " + str(sich) + ".")
     # Sven (24.12.): „so wie alles andere bitte auch“: Add-on, HA, Uhr und Sprache gleich mit einrichten
     try:
         offen = _t5_einrichten(job, log, a2, ip, ser, 99, 99)
@@ -78242,9 +78387,9 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
         offen = [f"Einrichten brach ab ({exc}). Im Fenster „Echo einrichten“ drücken, das macht dort weiter."]
     if not offen:
         return ("TECHO5 läuft auf dem Echo Spot und ist fertig eingerichtet: WLAN, Home Assistant, Jarvis-Add-on, Uhr und Sprache. "
-                "Die Sicherung liegt am PC in " + str(sich) + ".")
+                "Die Sicherung liegt " + _hier() + " in " + str(sich) + ".")
     return ("TECHO5 läuft auf dem Echo Spot, im WLAN (" + ip + "). Noch offen: " + " ".join(offen)
-            + " Die Sicherung liegt am PC in " + str(sich) + ".")
+            + " Die Sicherung liegt " + _hier() + " in " + str(sich) + ".")
 
 
 # Sven (24.12.): „WLAN bitte auch bei TECHO5 automatisch eintragen“: der Spot stand nach dem Umbau mit TECHO5 ohne WLAN da.
@@ -78422,6 +78567,11 @@ def _t5_wlan_sicher(job: dict, log, a: dict, p0: float, p1: float) -> str:
         raise RuntimeError(f"Der WLAN-Treiber lädt auch mit dem LineageOS-Kernel nicht ({e}). Bitte ein Bild vom Protokoll schicken.") from None
 
 
+def _hier() -> str:
+    """Wo dieser Auftrag läuft, für Meldungen."""
+    return "am Raspberry Pi" if HEADLESS else "am PC"
+
+
 def _t5_wlan_daten(a: dict) -> tuple[str, str, str]:
     """WLAN für den Spot: im Fenster eingegeben, sonst gemerkt, sonst das WLAN dieses PCs. (ssid, passwort, woher)"""
     ssid, pw = _geraete_wlan(str(a.get("ssid") or ""), str(a.get("passwort") or ""))
@@ -78429,7 +78579,7 @@ def _t5_wlan_daten(a: dict) -> tuple[str, str, str]:
         return ssid, pw, "aus Jarvis"
     w = _rv_wlan_pc()
     if w.get("ssid") and w.get("passwort"):
-        return w["ssid"], w["passwort"], "vom PC"
+        return w["ssid"], w["passwort"], "vom Raspberry Pi" if HEADLESS else "vom PC"
     return "", "", ""
 
 
@@ -78465,7 +78615,7 @@ def _t5_wlan_lauf(job: dict, log, a: dict, p0: float, p1: float, nur_pruefen: bo
                                + ". Meist ist das Passwort falsch: im Fenster Echo Spot › Android oder TECHO5 neu eintragen und "
                                "„WLAN über USB eintragen“ drücken.") from None
         if "KONSOLE" in txt:
-            raise RuntimeError("Der Echo antwortet nicht am USB-Kabel. Kabel direkt am PC einstecken (kein Hub), Echo am Strom lassen, "
+            raise RuntimeError("Der Echo antwortet nicht am USB-Kabel. Kabel direkt " + _hier() + " einstecken (kein Hub), Echo am Strom lassen, "
                                "dann nochmal.") from None
         raise
     finally:
@@ -78825,7 +78975,10 @@ _spot_prev_pc_do = _pc_do
 def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - Echo Spot umflashen (am PC/Knoten)
     if action.startswith("spot_"):
         try:
-            return _spot_pc_do(action, args or {})
+            r = _spot_pc_do(action, args or {})
+            if r.get("job") and action not in ("spot_check", "spot_job") and _spot_pc["job"]:
+                _spot_pc["job"]["art"] = action
+            return r
         except Exception as exc:  # noqa: BLE001
             return {"fehler": str(exc)[:400]}
     return _spot_prev_pc_do(action, args)
@@ -79022,8 +79175,9 @@ async def spot_suchen(dev: str) -> dict:
     if not ts:
         raise RuntimeError("Dafür brauche ich einen PC mit offenem Jarvis oder einen Jarvis-Knoten (Raspberry Pi), an dem der Spot per USB steckt.")
     rs = await asyncio.gather(*[_esp_pc_only(dev, "spot_check", {}, 45, target=t) for t, _n in ts], return_exceptions=True)
-    return {"ziele": [{"id": t, "name": n, **r} if isinstance(r, dict) else {"id": t, "name": n, "fehler": str(r)[:200]}
-                      for (t, n), r in zip(ts, rs)]}
+    out = [{"id": t, "name": n, **r} if isinstance(r, dict) else {"id": t, "name": n, "fehler": str(r)[:200]} for (t, n), r in zip(ts, rs)]
+    _flash_uebernehmen(dev, _spot_srv, _spot_watch, out)
+    return {"ziele": out}
 
 
 async def spot_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: str = "", ssid: str = "", passwort: str = "",
@@ -79206,9 +79360,9 @@ async def spot_post(request: Request):
         if a == "job":
             return JSONResponse({"job": _spot_srv.get("job")})
         if a == "bericht":  # Absturz-/Mikro-/Wärme-Bericht vom Echo/R1 über den PC mit dem USB-Gerät
-            return JSONResponse(_echo_bericht_server(await _esp_pc_only(dev, "spot_bericht", {}, 150, target=str(d.get("ziel") or ""))))
+            return JSONResponse(_echo_bericht_server(await _esp_pc_only(dev, "spot_bericht", {}, 150, target=await _usb_ziel(dev, str(d.get("ziel") or "")))))
         if a == "leisten":  # Android-Leisten am Echo/R1 ganz entfernen (an=false) oder zurückholen (an=true), über den PC mit dem USB-Gerät
-            return JSONResponse(await _esp_pc_only(dev, "spot_leisten", {"an": bool(d.get("an"))}, 120, target=str(d.get("ziel") or "")))
+            return JSONResponse(await _esp_pc_only(dev, "spot_leisten", {"an": bool(d.get("an"))}, 120, target=await _usb_ziel(dev, str(d.get("ziel") or ""))))
         return JSONResponse({"fehler": "Unbekannte Aktion"})
     except (ValueError, RuntimeError) as exc:
         return JSONResponse({"fehler": str(exc)})
@@ -79246,7 +79400,8 @@ TOOLS["spot_umflashen"]["ask"] = lambda a: (f"den {(ECHO_MODELLE.get(echo_modell
 async def _t_echo_android_leisten(a, ctx):
     an = str(a.get("an") or "nein").strip().lower() in ("ja", "true", "1", "an", "zurück", "zurueck")
     try:
-        return await _esp_pc_only((ctx or {}).get("dev", ""), "spot_leisten", {"an": an}, 120)
+        dev = (ctx or {}).get("dev", "")
+        return await _esp_pc_only(dev, "spot_leisten", {"an": an}, 120, target=await _usb_ziel(dev))
     except ValueError as exc:
         return {"fehler": str(exc)}
 
@@ -79257,7 +79412,8 @@ async def _t_echo_android_leisten(a, ctx):
        {}, "lesen", group=_SPOTG)
 async def _t_echo_bericht(a, ctx):
     try:
-        return _echo_bericht_server(await _esp_pc_only((ctx or {}).get("dev", ""), "spot_bericht", {}, 150))
+        dev = (ctx or {}).get("dev", "")
+        return _echo_bericht_server(await _esp_pc_only(dev, "spot_bericht", {}, 150, target=await _usb_ziel(dev)))
     except ValueError as exc:
         return {"fehler": str(exc)}
 
@@ -80175,6 +80331,7 @@ def _rund_check() -> dict:
         aus.append({**p, "mac": st.get("id") or p["mac"], "jarvis": st.get("geraet") == "jarvis-rund",
                     **{k: st.get(k) for k in ("name", "version", "ssid", "url", "wlan", "ip", "server", "abgemeldet", "teile", "eingerichtet") if k in st}})
     return {"os": "windows" if os.name == "nt" else _sys.platform, "knoten": HEADLESS or (Path.home() / ".openjarvis" / "knoten-id").exists(),
+            "job": {k: _rund_pc["job"].get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung", "art")} if _rund_pc["job"] else None,
             "server": PREFS_UPSTREAM, "displays": aus, "zustand": "jarvis" if any(x["jarvis"] for x in aus) else "da" if aus else "keins",
             "frei_gb": _r1_free_gb(d if d.is_dir() else Path.home()), "ordner": str(d), "sicherungen": _rund_sicherungen()}
 
@@ -80306,6 +80463,8 @@ def _rund_einrichten(job: dict, log, a: dict, port: str, mac: str, p0: float) ->
         ssid, pw = w.get("ssid") or "", w.get("passwort") or ""
         if not ssid:
             raise RuntimeError("Welches WLAN? Dieser Computer hängt nicht am WLAN. Bitte WLAN-Name und Passwort eintragen und „Nur einrichten“ drücken.")
+        if w.get("gesichert") and not pw:
+            raise RuntimeError(f"Das Passwort vom WLAN „{ssid}“ kann Jarvis hier nicht lesen. Bitte WLAN-Name und Passwort eintragen und „Nur einrichten“ drücken.")
         log(f"Nehme das WLAN dieses Computers: {ssid}")
     if not str(a.get("url") or "").startswith("https://"):
         raise RuntimeError("Die Server-Adresse fehlt. Bitte die Adresse deines Jarvis-Servers eintragen (https://…:Port).")
@@ -80496,7 +80655,10 @@ _rund_prev_pc_do = _pc_do
 def _pc_do(action: str, args: dict) -> dict:  # noqa: F811 - rundes Display (am PC/Knoten)
     if action.startswith("rund_"):
         try:
-            return _rund_pc_do(action, args or {})
+            r = _rund_pc_do(action, args or {})
+            if r.get("job") and action not in ("rund_check", "rund_job") and _rund_pc["job"]:
+                _rund_pc["job"]["art"] = action
+            return r
         except Exception as exc:  # noqa: BLE001
             return {"fehler": str(exc)[:400]}
     return _rund_prev_pc_do(action, args)
@@ -80794,7 +80956,9 @@ async def rund_suchen(dev: str) -> dict:
     if not ts:
         raise RuntimeError("Dafür brauche ich einen PC mit offenem Jarvis oder einen Raspberry Pi mit Jarvis, an dem das Display per USB steckt.")
     rs = await asyncio.gather(*[_esp_pc_only(dev, "rund_check", {}, 45, target=t) for t, _n in ts], return_exceptions=True)
-    return {"ziele": [{"id": t, "name": n, **r} if isinstance(r, dict) else {"id": t, "name": n, "fehler": str(r)[:200]} for (t, n), r in zip(ts, rs)]}
+    out = [{"id": t, "name": n, **r} if isinstance(r, dict) else {"id": t, "name": n, "fehler": str(r)[:200]} for (t, n), r in zip(ts, rs)]
+    _flash_uebernehmen(dev, _rund_srv, _rund_watch, out)
+    return {"ziele": out}
 
 
 def _rund_ein_display(ziele: list[dict], ziel: str, port: str, mac: str = "") -> tuple[dict, dict]:
@@ -81093,6 +81257,136 @@ async def _t_rund_einrichten(a, ctx):
                                 name=str(a.get("name") or ""))
     except (RuntimeError, ValueError) as exc:
         return {"fehler": str(exc)}
+
+
+# ----- Geräte flashen und einrichten: was steckt wo, und welcher Weg ist der beste? -----
+# Sven (25.12.): „wenn das Gerät an einem Knoten steckt will ich die beste Möglichkeit nutzen können und auch vom Handy aus das Gerät
+# komplett umflashen können (gilt für alle Geräte)“. Umflashen tun die vorhandenen Fenster; hier steht, was gerade geht.
+_CLIENT_KEYS = (*_CLIENT_KEYS, "wege")
+
+
+def _wege_ort(z: dict) -> dict:
+    kn = bool(z.get("knoten")) or bool(_KNOTEN_RE.match(str(z.get("id") or "")))
+    return {"ziel": z.get("id") or "", "ort": z.get("name") or "", "weg": "knoten" if kn else "pc"}
+
+
+def _wege_laufend() -> list[dict]:
+    out = []
+    for srv, f, n in ((_spot_srv, "spot", "Echo Spot"), (_r1_srv, "r1", "Rabbit R1"), (_rund_srv, "rund", RUND_NAME), (_pi_srv, "knoten", "SD-Karte")):
+        j = srv.get("job")
+        if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 300:
+            out.append({"name": j.get("titel") or n, "fenster": f, "ort": j.get("ziel_name") or "", "prozent": round(j.get("prozent") or 0),
+                        "schritt": j.get("schritt") or "", "hinweis": j.get("hinweis") or ""})
+    return out
+
+
+async def geraete_wege(dev: str) -> dict:
+    """Alles, was gerade an PC/Knoten steckt oder schon im Heimnetz ist, mit dem besten Weg und den passenden Fenstern."""
+    ts, ger, hinweise = _r1_targets(dev), [], []
+    laeuft = _wege_laufend()
+    leicht = [_knoten_name(k) for k in _knoten_ids() if k not in _knoten_ids(voll=True)]
+
+    async def still(co, leer):
+        try:
+            return await co
+        except (ValueError, RuntimeError, httpx.HTTPError, asyncio.TimeoutError) as exc:
+            print(f"[wege] {str(exc)[:160]}", flush=True)
+            return leer
+
+    async def nichts(leer):
+        return leer
+    da = bool(ts)
+    ha = _ha_ready(_secrets_load())
+    da_ha = bool(ha and _t5_bruecken())
+    karten = da and not any(x["fenster"] == "knoten" for x in laeuft)
+    spot, r1, rund, esp, sd, netz = await asyncio.gather(
+        still(spot_suchen(dev), {}) if da else nichts({}), still(r1_suchen(dev), {}) if da else nichts({}), still(rund_suchen(dev), {}) if da else nichts({}),
+        still(_esp_pc(dev, "esp_usb_list", {}, 45), {}), still(pi_suchen(dev), {}) if karten else nichts({}), still(_t5_ha_echos(), []) if ha else nichts([]))
+    zs = lambda x: [z for z in x.get("ziele") or [] if not z.get("fehler")]  # noqa: E731
+    t5_usb = next((z for z in zs(spot) if z.get("zustand") == "techo5"), None)
+    for e in netz:
+        usb = _wege_ort(t5_usb) if t5_usb and len(netz) == 1 else None
+        ger.append({"art": "echo", "name": e["name"], "weg": "netz", "ort": "Heimnetz" + (f" und USB an {usb['ort']}" if usb else ""), "ziel": usb["ziel"] if usb else "",
+                    "zustand": "läuft mit TECHO5",
+                    "text": ("Einrichten geht ohne Kabel und ohne PC." if da_ha else "Zum Einrichten fehlt gerade der Weg ins Heimnetz: Jarvis-Integration in Home Assistant starten oder die Jarvis-App im WLAN offen lassen.")
+                    + (" Umflashen geht über das Kabel." if usb else " Zum Umflashen das USB-Kabel an einen Raspberry Pi stecken."),
+                    "mach": [{"n": "Ohne PC einrichten", "fenster": "spot", "tab": "techo5"}] + ([{"n": "Umflashen", "fenster": "spot", "tab": "techo5"}] if usb else [])})
+    for z in zs(spot):
+        st = z.get("zustand")
+        if st in (None, "keins") or z.get("hinderung") or (st == "techo5" and len(netz) == 1):
+            continue
+        if st in ("adb", "adb_gesperrt", "fastboot") and not z.get("modell") and any(x["id"] == z["id"] and x.get("zustand") not in (None, "keins") for x in zs(r1)):
+            continue  # kein Echo erkannt, der R1 meldet sich dort
+        ger.append({"art": "echo", "name": (ECHO_MODELLE.get(z.get("modell") or "") or {}).get("name") or "Echo", **_wege_ort(z),
+                    "zustand": {"techo5": "läuft mit TECHO5", "twrp": "entsperrt (TWRP)", "fastboot": "im Startmodus", "adb": "läuft", "adb_gesperrt": "USB-Debugging am Gerät bestätigen"}.get(st, st),
+                    "text": "Umflashen und Einrichten gehen hier komplett über das Kabel.",
+                    "mach": [{"n": "Einrichten oder umflashen", "fenster": "spot", "tab": "techo5"}] if st == "techo5" else
+                    [{"n": "Umflashen", "fenster": "spot", "tab": "umflashen"}, {"n": "Android oder TECHO5", "fenster": "spot", "tab": "techo5"}]})
+    echo_an = {g["ziel"] for g in ger if g["art"] == "echo" and g["ziel"]}
+    for z in zs(r1):
+        if z.get("zustand") in (None, "keins") or z.get("hinderung") or z["id"] in echo_an:
+            continue
+        ger.append({"art": "r1", "name": "Rabbit R1", **_wege_ort(z), "zustand": {"preloader": "im Startmodus", "adb": "läuft", "adb_gesperrt": "USB-Debugging am Gerät bestätigen"}.get(z["zustand"], "im Fastboot-Modus"),
+                    "text": "Umflashen und Einrichten gehen hier komplett über das Kabel.", "mach": [{"n": "Umflashen", "fenster": "r1"}]})
+    jarvis_ports = set()
+    for z in zs(rund):
+        for d in z.get("displays") or []:
+            if d.get("jarvis"):
+                o = _wege_ort(z)
+                jarvis_ports.add((o["ziel"] if o["weg"] == "knoten" else "", d.get("port")))
+                ger.append({"art": "rund", "name": d.get("name") or RUND_NAME, **o, "zustand": "läuft mit Jarvis", "text": "Neu aufspielen und Einrichten gehen hier komplett über das Kabel.",
+                            "mach": [{"n": "Öffnen", "fenster": "rund"}]})
+    for p in esp.get("ports") or []:
+        port = str(p.get("port") or "")
+        km = _re.match(r"^(knoten-[0-9a-f]{6,20}):(.+)$", port)
+        if not (p.get("esp") or p.get("nrf")) or (km.group(1) if km else "", km.group(2) if km else port) in jarvis_ports:
+            continue
+        s3 = str(p.get("vid") or "").upper() == "303A"
+        ger.append({"art": "esp", "name": "ThinkKira GAT oder nRF52" if p.get("nrf") else "ESP-Gerät", "ziel": km.group(1) if km else "", "port": port,
+                    "ort": _knoten_name(km.group(1)) if km else "Home Assistant" if p.get("ha") else "PC", "weg": "knoten" if km else "ha" if p.get("ha") else "pc",
+                    "zustand": p.get("chip") or "am USB-Kabel",
+                    "text": "Hier geht nur das normale Update des ThinkKira GAT. Für alles andere an einen Raspberry Pi mit Jarvis stecken." if p.get("ha") else "Sichern, löschen und Firmware aufspielen gehen hier komplett über das Kabel.",
+                    "mach": [{"n": "Firmware aufspielen", "fenster": "espdev"}] + ([{"n": "Ist das runde Display", "fenster": "rund"}] if s3 and not p.get("ha") else [])})
+    for z in zs(sd):
+        for k in z.get("karten") or []:
+            ger.append({"art": "sd", "name": "SD-Karte", **_wege_ort(z), "zustand": k.get("text") or "", "text": k.get("gesperrt") or "Karte für einen neuen Raspberry Pi beschreiben.",
+                        "mach": [] if k.get("gesperrt") else [{"n": "Beschreiben", "fenster": "knoten"}]})
+    orte = [{"name": n, "knoten": k in _knoten_ids(voll=True)} for k, n in ts]
+    orte.sort(key=lambda o: not o["knoten"])
+    if not ts:
+        hinweise.append("Gerade ist kein Raspberry Pi mit Jarvis und kein PC an. Zum Umflashen muss das Gerät per USB-Kabel an einem davon stecken.")
+    elif not any(g["weg"] in ("knoten", "pc") for g in ger):
+        hinweise.append(f"Am USB-Kabel ist nichts zu sehen. Am besten steckst du das Gerät an „{orte[0]['name']}“.")
+    if leicht:
+        hinweise.append(", ".join(leicht) + (" ist" if len(leicht) == 1 else " sind") + " zu klein zum Umflashen (leichte Version). Dafür braucht es einen Raspberry Pi 3B, 4 oder 5.")
+    return {"geraete": ger, "laeuft": laeuft, "orte": orte, "hinweise": hinweise}
+
+
+def _wege_text(d: dict) -> str:
+    t = [f"{x['name']} läuft gerade ({x['prozent']} %)" for x in d["laeuft"]]
+    for g in d["geraete"]:
+        t.append(f"{g['name']} ({'im Heimnetz' if g['weg'] == 'netz' else 'an ' + g['ort']}, {g['zustand']}): {g['text'].rstrip('.')}")
+    return ". ".join(t + [h.rstrip(".") for h in d["hinweise"]]) + "."
+
+
+@app.post("/j/wege")
+async def wege_post(request: Request):
+    try:
+        return JSONResponse(await geraete_wege(_device_id(request)), headers={"Cache-Control": "no-store"})
+    except (ValueError, RuntimeError) as exc:
+        return JSONResponse({"fehler": str(exc)})
+
+
+@_tool("geraete_wege", "Welche Geräte (Echo Spot, Rabbit R1, rundes Display, ESP/ThinkKira, SD-Karten) stecken gerade an welchem PC oder Raspberry Pi oder sind im Heimnetz, "
+       "und was geht damit ohne PC vom Handy aus (umflashen, einrichten)? „Was steckt am Knoten?“, „Was kann ich ohne PC flashen?“. "
+       "oeffnen=ja zeigt das Fenster „Geräte flashen“.", {"oeffnen": ("text", False, "ja|nein, Standard nein")}, "lesen", group=_KNG)
+async def _t_geraete_wege(a, ctx):
+    try:
+        d = await geraete_wege((ctx or {}).get("dev", ""))
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+    auf = str(a.get("oeffnen") or "").strip().lower() in ("ja", "true", "1")
+    return {"meldung": _wege_text(d), "geraete": d["geraete"], **({"_client": {"wege": {"open": True}}} if auf else {})}
 
 
 @_tool("rund_status", "Rundes Display: verbunden, Firmware, Lautstärke, läuft gerade ein Flashen? Auch was am USB-Kabel steckt.", {}, "lesen", group=_RUNDG)
