@@ -276,7 +276,7 @@ Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit 
 | Gedächtnis | Gedächtnis · Verlauf · Gehirn |
 | Mitschreiben & Übersetzen | Zuhören · Meeting · Live-Übersetzer (Karten-Seite) |
 | Server | AMP · Root-Server · Hacker-Terminal |
-| Geräte | Geräte (ESP) · Cluster · Knoten · Rabbit R1 · Echo Spot · Rundes Display · WLAN-Sensor · Netz-Radar · Signale |
+| Geräte | Geräte (ESP) · Cluster · Knoten · Geräte flashen · Rabbit R1 · Echo Spot · Rundes Display · WLAN-Sensor · Netz-Radar · Signale |
 | Fernwartung | Fernsteuerung · Diagnose |
 | Sicherheit | Sicherheit · Deepfake-Prüfer |
 | Simulieren | Android · Windows · Linux · Standort simulieren · Simulationen |
@@ -2137,6 +2137,22 @@ Was der Knoten kann:
 - **Neu einrichten** (andere Adresse/Passwort): per SSH `sudo jarvis-knoten-setup --neu`. SSH ist aus; einschalten mit `SSH=ja` und
   `PI_PASSWORT=…` in `jarvis.txt` (Benutzer `jarvis`).
 - Fehlersuche: Protokolle auf dem Pi unter `/home/jarvis/.openjarvis/launcher/knoten.log` und `/var/lib/jarvis-knoten/setup.log`.
+
+### Geräte vom Handy aus flashen (ohne PC)
+
+1. Gerät per USB an den Raspberry Pi stecken.
+2. In der App: **Geräte → Geräte flashen** (oder „Welche Geräte kann ich flashen?“).
+3. Jarvis zeigt, was wo steckt, und bietet den besten Weg an: Heimnetz, dann Raspberry Pi, dann PC.
+
+| Gerät | Ohne PC |
+|---|---|
+| Echo Spot, Rabbit R1, rundes Display, ESP/ThinkKira, SD-Karte | komplett am Raspberry Pi (64 Bit, volle Version) |
+| Echo Spot mit TECHO5, schon im WLAN | Einrichten ganz ohne Kabel, über Home Assistant |
+
+- Zum Flashen muss das Gerät immer per Kabel an einem Raspberry Pi oder PC hängen. Tasten am Gerät drückst du weiter selbst.
+- Die leichte Version (Pi 1, 2, Zero, 3 A+) kann nicht flashen.
+- Sicherungen brauchen Platz auf der SD-Karte des Pi: Echo Spot etwa 13 GB, Rabbit R1 etwa 16 GB. Nimm eine Karte ab 32 GB.
+- Während ein Gerät beschrieben wird, startet der Raspberry Pi nicht neu und aktualisiert sich nicht.
 
 ## Rabbit R1 als Jarvis-Gerät
 

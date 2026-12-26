@@ -145,6 +145,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/techo5_test.py"]], s=70),
     dict(name="Echo Spot mit TECHO5 ohne Handarbeit einrichten (HA-Anmeldung, Setup-Seite, Jarvis-Add-on, Uhr/Sprache)", on="linux",
          cmd=[["py", "tests/techo5_einrichten_test.py"]], s=70),
+    dict(name="Geräte am Jarvis-Knoten vom Handy flashen, ohne PC (Übersicht, bester Weg, WLAN, Neustart-Schutz, ganzer Weg)", on="linux",
+         cmd=[["py", "tests/knoten_flashen_test.py"]], s=60),
     dict(name="Rundes Display (ESP32-S3): prüfen, sichern, flashen, WLAN/Server, Seiten, Sprache, Update (nachgebautes Display)",
          cmd=[["py", "tests/rund_test.py"]], s=70),
     dict(name="Echo Spot am Windows-PC: Werkzeuge + USB-Treiber wirklich einrichten (adb/fastboot, UsbDk, Fastboot/MediaTek, libusb, firebreak)",

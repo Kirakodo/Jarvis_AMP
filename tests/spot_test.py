@@ -599,7 +599,7 @@ check("immersive()" in setup_java and "onWindowFocusChanged" in setup_java, "Ein
 check(h._geraete_wlan() == ("", ""), "ohne Eintrag kein gemerktes WLAN")
 check(h._geraete_wlan("Heim", "geheim123") == ("Heim", "geheim123") and h._geraete_wlan() == ("Heim", "geheim123"), "WLAN einmal eintragen, für weitere Geräte gemerkt")
 check(h._geraete_wlan("Heim", "") == ("Heim", "geheim123") and h._geraete_wlan_name() == "Heim", "gleicher Name ohne Passwort nimmt das gemerkte")
-check("Server-Adresse vom PC übernommen" in src and "PREFS_UPSTREAM.rstrip" in src, "Server-Adresse kommt vom PC, wenn der Server sie nicht kennt")
+check("vom PC'} übernommen: {url}" in src and "PREFS_UPSTREAM.rstrip" in src, "Server-Adresse kommt vom PC, wenn der Server sie nicht kennt")
 check("--es einrichten_url" in src and "SetupActivity" in src, "ohne root: Adresse per Start-Extra, danach geprüft")
 check("echo_update" in h.TOOLS and 'data-act="spot-update"' in html and '"img"' in src and "Update suchen und einspielen" in (ROOT / "android/app/src/main/java/de/devsven/jarvis/Diagnose.java").read_text(encoding="utf-8"),
       "Update per Sprache, Fenster und Gerätediagnose")
