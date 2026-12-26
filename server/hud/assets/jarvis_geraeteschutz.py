@@ -227,7 +227,7 @@ def geraete() -> list[dict]:
         elif kabel and zustand in ("unauthorized", "authorizing"):  # noch nichts lesbar, nur für den Hinweis „am Gerät zulassen“
             vid = u[serie.upper()][0]
             g["art"] = gemerkt(serie) or ("r1" if vid in _VID_R1 else "echo" if vid in _VID_ECHO else "unklar" if vid in _VID_ANDROID else "fremd")
-        g["name"] = g["name"] or ("Gerät über WLAN" if ist_netz(serie) else "Android-Gerät")
+        g["name"] = g["name"] or (f"Gerät {serie[:40]}" if ist_netz(serie) else "Android-Gerät")
         out.append(g)
     return out
 

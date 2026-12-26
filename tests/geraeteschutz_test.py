@@ -76,6 +76,10 @@ for name, p, soll in (("Galaxy S25", S25, "fremd"), ("Galaxy A12 (gleicher Chip 
                       ("nichts lesbar", {}, "fremd"), ("MT6765 ohne Marke", UNKLAR, "unklar"),
                       ("R1 mit rabbitOS", RABBIT, "r1"), ("R1 mit Jarvis (GSI)", GSI, "r1"), ("Echo Spot Fire OS", ROOK, "echo"), ("Echo Spot LineageOS", LIN, "echo")):
     check(m.erkenne(p)[0] == soll, f"{name}: {m.erkenne(p)} (soll {soll})")
+# „r1“ irgendwo im Namen oder in der Versionsnummer macht noch keinen R1
+for p in ({"ro.product.model": "X1", "ro.build.fingerprint": "acme/x/y:14/UP1A.231005.007.r1/1:user"}, {"ro.product.model": "OPPO R11"},
+          {"ro.product.device": "gsi_arm64", "ro.build.fingerprint": "Android/gsi_arm64/generic:13/TQ3A.230805.001/1:userdebug/test-keys"}):
+    check(m.erkenne(p)[0] == "fremd", f"kein R1: {p}")
 for s in ("192.168.1.50:41234", "adb-R5CX123-abcDEF._adb-tls-connect._tcp", "adb-R5CX123-abcDEF (2)._adb-tls-connect._tcp", "emulator-5554", "localhost:5555", "[fe80::1]:5555", ""):
     check(m.ist_netz(s) and not m.hat_kabel(s, {s.upper()}), f"nie am Kabel: „{s}“")
 check(m.adb_zeilen("List of devices attached\nadb-R5 (2)._adb-tls-connect._tcp\tdevice\nR1TEST\tunauthorized\n* daemon started\n") ==
