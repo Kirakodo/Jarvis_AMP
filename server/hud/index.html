@@ -7986,7 +7986,8 @@ async function send(text, opts = {}) {
   }
   // Link(s) in der Nachricht: Seite einlesen und damit arbeiten (Zusammenfassung oder Antwort auf die Frage)
   const urls = typeof LINKS !== "undefined" ? LINKS.find(text) : [];
-  if (urls.length && /\b(kamera|cam|videostream|livestream|stream|webcam|überwach|erkennung)\b/i.test(text.replace(/https?:\/\/\S+/g, ""))) {
+  const ohneLink = LINKS.ohne(text);
+  if (urls.length && LINKS.KAMERA.test(ohneLink)) {
     setCore("thinking", "Suche den Videostream…");
     try {
       const nm = (text.match(/\b(?:namens|name|als)\s+[„"]?([^"“”,.]{2,40}?)[“"]?(?:\s*$|[,.])/i) || [])[1] || "";
@@ -7994,13 +7995,14 @@ async function send(text, opts = {}) {
       if (!r.ok) throw new Error(j.fehler || j.detail || "Fehler");
       await EXTCAM.load(); if (typeof VISION !== "undefined") { const sel = document.getElementById("cam-src"); if (sel) { sel.value = j.id; EXTCAM.start(j.id); } }
       sfx("confirm"); showAnswer({ say: `Ich habe den Videostream „${j.kamera}“ als Kamera hinzugefügt (${j.quelle}${j.live ? ", live" : ""}). Die Erkennung kann jetzt darauf laufen.` });
-    } catch (e) { setCore(""); showAnswer({ say: "Aus dem Link konnte ich keinen Videostream holen: " + e.message }); }
-    return;
+      return;
+    } catch (e) { toast("Kein Videostream im Link (" + e.message + "). Ich lese die Seite."); }   // nicht aufgeben: normal beantworten
   }
-  if (urls.length) { try { await LINKS.chat(text, urls); } catch (e) { setCore(""); toast("Link: " + e.message, "err"); } return; }
   // Timer, Notizen, Geräte, Mails, Termine, Websuche usw. erledigt der Server direkt (ohne Sprachmodell)
-  setCore("thinking", "Prüft…");
-  const seen = typeof VISION !== "undefined" ? await VISION.voice(text) : null;
+  // Mit Link antwortet die KI: der Server liest die Seite vorher selbst (Sven, 26.12.: egal wie es formuliert ist)
+  const nurKi = urls.length && !LINKS.BEFEHL.test(ohneLink);
+  setCore("thinking", nurKi ? "Liest den Link…" : "Prüft…");
+  const seen = !nurKi && typeof VISION !== "undefined" ? await VISION.voice(text) : null;
   if (seen) { sfx("confirm"); showAnswer({ say: seen }); return; }
   // Sven (14.12.): im Chat immer sehen, dass Jarvis arbeitet (feste Befehle wie „Zeig mir …“ können dauern)
   let pendEl = null; const pendT = setTimeout(() => {
@@ -8009,14 +8011,14 @@ async function send(text, opts = {}) {
     pendEl.querySelector(".content").innerHTML = '<span class="hint">Jarvis prüft und sucht …</span>';
   }, 400);
   let said = null;
-  try { said = typeof tryIntent !== "undefined" ? await tryIntent(text, true) : null; }
+  try { said = !nurKi && typeof tryIntent !== "undefined" ? await tryIntent(text, true) : null; }
   finally { clearTimeout(pendT); if (pendEl) pendEl.remove(); }
   if (said && said.listen === "add") { setCore(""); return; }
   if (said) { sfx("confirm"); if (said.listen && typeof LISTEN !== "undefined") LISTEN.fromServer(said); showAnswer(typeof said === "string" ? { say: said } : said); return; }
   const bot = { role: "assistant", content: "", time: nowTime() };
   const box = $("#messages"); const el = msgEl(bot); box.appendChild(el); box.scrollTop = box.scrollHeight;
-  el.querySelector(".content").innerHTML = '<span class="hint">Jarvis denkt nach…</span>';
-  setCore("thinking", "Denkt nach…"); setSendState(true);
+  el.querySelector(".content").innerHTML = `<span class="hint">${nurKi ? "Jarvis öffnet und liest den Link…" : "Jarvis denkt nach…"}</span>`;
+  setCore("thinking", nurKi ? "Liest den Link…" : "Denkt nach…"); setSendState(true);
   const ctl = abortCtl = new AbortController(); ctl.q = text; ctl.el = el; ctl.voice = lastVoice;
   const msgs = history.filter(m => !m.error && !m.greet).slice(-20).map(m => ({ role: m.role, content: histContent(m) }));
   try {
@@ -13658,31 +13660,18 @@ setTimeout(() => TASKS.load(), 4000);
 const LINK_RE = /https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]]/gi;
 const LINKS = {
   // Anmelde-Adressen (127.0.0.1:53682, Spotify/Google) nicht einlesen: die löst der Server ein
-  find(text) { return [...new Set(String(text || "").match(LINK_RE) || [])].filter(u => !/^https?:\/\/(127\.0\.0\.1|localhost):53682/i.test(u)).slice(0, 5); },
+  // Adressen ohne https:// (www.…, name.de/seite) zählen auch, Mail-Adressen und Dateinamen nicht
+  KURZ: /(?<![\p{L}\p{N}_@.\/:-])(?:www\.(?:[\p{L}\p{N}_-]+\.)+[a-z]{2,}|(?:[\p{L}\p{N}_-]+\.)+(?:de|com|net|org|eu|at|ch|io|info|shop|app|dev|tv|me|be|ms|gg|ai|co|uk|fr|nl|it|es|pl|online|store|news|blog)(?=\/\S))(?:\/[^\s<>"'`]*)?/giu,
+  // Nur diese festen Befehle brauchen den Link selbst, alles andere beantwortet die KI mit dem gelesenen Inhalt
+  BEFEHL: /^[^\p{L}]*(?:(?:hey|ok|okay)\s+)?(?:jarvis[^\p{L}]+)?(?:bitte\s+)?(?:spiel\p{L}*(?!\p{L})|play(?!\p{L})|erinner\p{L}*|übersetz\p{L}*\s.*(?:video|ton|stream|live))|deepfake|strix|sicherheitslücke|(^|\s)(timer|wecker)(\s|$)/iu,
+  KAMERA: /(?=.*(?:kamera|webcam|videostream|livestream|stream|erkennung))(?=.*(?:füg|hinzu|einbind|binde|verbind|anschlie|als kamera|überwach|laufen))/is,
+  ohne(text) { return String(text || "").replace(/https?:\/\/\S+/gi, " ").replace(this.KURZ, " ").replace(/\s+/g, " ").trim(); },
+  find(text) { const t = String(text || ""); return [...new Set([...(t.match(LINK_RE) || []), ...(t.replace(/https?:\/\/\S+/gi, " ").match(this.KURZ) || []).map(u => "https://" + u.replace(/[.,;:!?)\]]+$/, ""))])].filter(u => !/^https?:\/\/(127\.0\.0\.1|localhost):53682/i.test(u)).slice(0, 5); },
   async add(url, origin = "link") {
     try {
       const r = await jpost("/j/files/url", { url, origin }); const j = await r.json().catch(() => ({}));
       return j.ok ? j : { ok: false, msg: j.msg || j.detail || "Link nicht lesbar" };
     } catch { return { ok: false, msg: "Server nicht erreichbar" }; }
-  },
-  // Link(s) in der Unterhaltung: einlesen, dann Frage dazu beantworten (ohne Frage: Kurzfassung)
-  async chat(text, urls) {
-    setCore("thinking", "Liest den Link…");
-    let q = text; for (const u of urls) q = q.split(u).join(" ");
-    q = q.replace(/\s+/g, " ").trim();
-    if (q.replace(/[^\p{L}\p{N}]/gu, "").length < 4) q = "Fasse kurz zusammen, worum es geht (3 bis 5 Sätze), und nenne das Wichtigste.";
-    const got = [], parts = [], says = [];
-    for (const u of urls) {
-      const j = await this.add(u, "chat");
-      if (!j.ok) { parts.push(`**${u}**\n\n${j.msg}`); says.push(j.msg); continue; }
-      got.push({ id: j.id, name: j.name });
-      let a = "";
-      try { const r = await (await jpost(`/j/files/${j.id}/ask`, { q, history: [] })).json(); a = r.text || ""; } catch { a = "Server nicht erreichbar."; }
-      parts.push((urls.length > 1 ? `**${j.name}**\n\n` : "") + a); says.push(a);
-    }
-    showAnswer({ display: parts.join("\n\n"), say: says.join(" ") });
-    if (got.length) this.offerAfter(got);
-    return true;
   },
   offerAfter(got) {
     DOC.offer(got, got.length > 1 ? `<b>${got.length} Links</b> habe ich gelesen. Im Dokument-Fenster kannst du mehr dazu fragen.`
@@ -16283,7 +16272,7 @@ const ASSIST = {
     }
     let voice = settings.voice && !ctl.bg; if (voice) SPQ.begin();
     const content = el.querySelector(".content");
-    let raw = "", fin = null, buf = "", status = "";
+    let raw = "", fin = null, buf = "", status = "", gelesen = null;
     const show = () => { content.innerHTML = (raw ? renderMarkdown(cleanReply(raw)) : "") + (status && !fin ? `<div class="as-status">${escapeHtml(status)}</div>` : ""); box.scrollTop = box.scrollHeight; };
     const reader = r.body.getReader(), dec = new TextDecoder();
     try {
@@ -16301,7 +16290,7 @@ const ASSIST = {
           else if (ev.t === "local") { if (voice) SPQ.abort(); return { local: true, system: ev.system }; }
           else if (ev.t === "error") { if (!raw) { if (voice) SPQ.abort(); return null; } }
           else if (ev.t === "done") fin = ev;
-          else if (ev.t === "start" && ev.person) bot.person = ev.person;
+          else if (ev.t === "start") { if (ev.person) bot.person = ev.person; if (ev.links && ev.links.length) gelesen = ev.links; }
         }
       }
     } catch (e) {
@@ -16322,6 +16311,7 @@ const ASSIST = {
     if (typeof mirrorMsg !== "undefined") mirrorMsg(bot);
     if (fin.confirm) CONFIRM.show(fin.confirm); else CONFIRM.hide();
     this.client(fin.client);
+    if (gelesen) LINKS.offerAfter(gelesen);
     if (typeof VISI !== "undefined") { try { VISI.arbeit(false); VISI.antwort(fin.say || bot.content); } catch {} }
     const said = fin.say || bot.content;
     // schon Gesprochenes weiterlaufen lassen; nur eine ganz andere Sprech-Antwort (say, z. B. Home Assistant) beginnt neu
@@ -38581,7 +38571,11 @@ const FOLLOW = {
     const last = [...history].reverse().find(m => m.role === "assistant" && !m.greet && !m.error && m.content);
     if (!last) return false;
     if (last.ts && Date.now() / 1000 - last.ts > 3 * 3600) return false;
-    return this.REF.test(t) && !this.CMD.test(t);
+    if (this.CMD.test(t)) return false;
+    // Direkt nach einem Link oder einer Datei: „Was kostet das für zwei Kinder?“ meint den Inhalt, auch ohne „dazu“
+    const vor = [...history].reverse().filter(m => m.role === "user" && !m.error).find(m => m.content !== t);
+    if (vor && ((vor.files || []).length || (typeof LINKS !== "undefined" && LINKS.find(vor.content).length)) && (/\?\s*$/.test(t) || /^(und|was|wie|wo|wer|wann|warum|wieso|welche\p{L}*|gibt|ist|sind|hat|haben|kann|darf|muss|lohnt|kostet)(?!\p{L})/iu.test(t))) return true;
+    return this.REF.test(t);
   },
 };
 { const _ti = tryIntent; tryIntent = async function (text, full) { if (FOLLOW.is(text)) { console.info("[chat] Folgefrage im Gespräch: ohne feste Befehle"); return null; } return _ti(text, full); }; }
