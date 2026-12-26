@@ -41,7 +41,7 @@ ID = "00112233445566778899aabbccddeeff"
 AND = "ff112233445566778899aabbccddee01"
 ports = [{"port": "P1", "vid": "1A86"}]
 h._esp_usb_ports = lambda: ports
-h._esp_esptool_cmd = lambda: ["esptool"]
+h._esp_esptool_cmd = lambda port="": ["esptool"]
 h._tk_raw_close = lambda **k: None
 h.time.sleep = lambda s: None
 chip = {"id": ID, "rc": 0}

@@ -153,7 +153,7 @@ def urlopen(req, **kw):
 h._urlreq = types.SimpleNamespace(Request=h._urlreq.Request, urlopen=urlopen)
 _pip = h._esp_pip
 h._esp_pip = lambda mod, pkg: types.SimpleNamespace(Serial=Seriell) if mod == "serial" else _pip(mod, pkg)
-h._esp_esptool_cmd = lambda: [sys.executable, str(tmp / "esptool_nachbau.py")]
+h._esp_esptool_cmd = lambda port="": [sys.executable, str(tmp / "esptool_nachbau.py")]
 PORTS = [{"port": "COM7", "vid": "303A", "pid": "1001", "seriennr": "3C:84:27:11:AA:BB"}, {"port": "COM3", "vid": "1A86", "pid": "55D4", "seriennr": ""}]
 h._esp_usb_ports = lambda: PORTS
 h._rv_wlan_pc = lambda: {"ssid": "WLAN-vom-PC", "passwort": "pcpw", "kanal": 6}

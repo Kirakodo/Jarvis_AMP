@@ -21,7 +21,6 @@ from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
 PKG = "de.devsven.jarvis.helfer"
-NORMAL = "de.devsven.jarvis"
 API = os.environ.get("JARVIS_LINEAGE_API", "https://download.lineageos.org/api/v2/devices/{code}/builds")
 SAMLOADER = "https://github.com/topjohnwu/samloader-rs/releases/download/3.0.0/samloader-v3.0.0-{os}.zip"
 SAMLOADER_SHA = {"linux-x86_64": "da8517eaef5934df3717c76c6b4e383b269b145e1adece43674eb93097ab769e", "linux-aarch64": "db4a3ad7f446fa0d6641b6f92a0cf9860725ebf0c5bfc071d322e5a832c21064",
@@ -34,7 +33,7 @@ RISIKO = ("Umflashen löscht ALLES auf dem Handy: Fotos, Chats, Apps, Konten. Sa
 ENTWICKLER = ("Einstellungen → Telefoninfo → Softwareinformationen → 7-mal auf „Buildnummer“ tippen. Danach Einstellungen → Entwickleroptionen")
 PROPS = {"hersteller": "ro.product.manufacturer", "modell": "ro.product.model", "geraet": "ro.product.device", "name": "ro.product.marketname", "android": "ro.build.version.release",
          "sdk": "ro.build.version.sdk", "abi": "ro.product.cpu.abi", "oneui": "ro.build.version.oneui", "sperre": "ro.boot.flash.locked", "vb": "ro.boot.verifiedbootstate",
-         "oem": "sys.oem_unlock_allowed", "boot": "ro.boot.bootloader", "lineage": "ro.lineage.version", "serie": "ro.serialno", "sim": "gsm.sim.state"}
+         "oem": "sys.oem_unlock_allowed", "boot": "ro.boot.bootloader", "lineage": "ro.lineage.version", "serie": "ro.serialno"}
 
 
 def tabelle() -> dict:
@@ -49,13 +48,9 @@ def q(s: str) -> str:
     return "'" + str(s).replace("'", "'\\''") + "'"
 
 
-def eigenes(i: dict) -> str:
-    """Grund, warum das ein Handy in Benutzung ist und nie angefasst wird, sonst leer."""
-    if any(x.strip().upper() in ("READY", "LOADED", "PIN_REQUIRED", "PUK_REQUIRED", "NETWORK_LOCKED", "PERM_DISABLED") for x in str(i.get("sim") or "").split(",")):
-        return "Geschützt: In diesem Handy steckt eine SIM-Karte, es sieht nach deinem eigenen aus. Ist es wirklich ein altes, nimm erst die SIM heraus (eSIM am Handy löschen)."
-    if i.get("jarvis"):
-        return "Geschützt: Auf diesem Handy ist deine normale Jarvis-App, es sieht nach deinem eigenen aus. Ist es wirklich ein altes, deinstalliere dort erst die Jarvis-App."
-    return ""
+def geschuetzt(grund: str) -> str:
+    return (f"Geschützt: Das sieht nach deinem eigenen Handy aus, {grund}. Ist es wirklich ein altes, nimm erst die SIM heraus und deinstalliere dort die normale Jarvis-App."
+            if grund else "")
 
 
 def bewerten(i: dict) -> dict:
@@ -96,14 +91,14 @@ def bewerten(i: dict) -> dict:
     else:
         r["flash"], g = True, ""
     r["flash_grund"] = g
-    if e1 := eigenes(i):
+    if e1 := geschuetzt(i.get("eigen") or ""):
         r.update(app=False, app_grund=e1, flash=False, flash_grund=e1, eigen=True)
     return r
 
 
 class Handy:
     """d = Dienste vom HUD: run(cmd, timeout), stream(job, log, cmd, p0, p1, timeout, fehler), download(job, log, url, ziel, sha, groesse, p0, p1),
-    step(job, log, name, pct, hinweis), tools(job, log, p0, p1), adb(), sudo (bool), ordner (Path), fremd(props) -> bool, Stop (Ausnahme beim Abbrechen)."""
+    schutz (Modul jarvis_geraeteschutz: Kabel und „eigenes Handy“), step(job, log, name, pct, hinweis), tools(job, log, p0, p1), adb(), sudo (bool), ordner (Path), fremd(props) -> bool, Stop (Ausnahme beim Abbrechen)."""
 
     def __init__(self, d):
         self.d = d
@@ -111,7 +106,8 @@ class Handy:
 
     # ---------------- Was steckt am Kabel? ----------------
     def kabel(self) -> list[tuple[str, str, str]]:
-        """(Hersteller, Produkt, Seriennummer) von allem, was das Betriebssystem wirklich am USB-Kabel sieht. Nicht lesbar = leer = nichts erlaubt."""
+        """(Hersteller, Produkt, Seriennummer) von allem am USB-Kabel, auch ohne oder mit doppelter Seriennummer. Nur zum Zählen im Download-Modus,
+        ob ein Handy angefasst werden darf, entscheidet am_kabel()."""
         if os.name == "nt":
             _c, out = self.d.run(["powershell", "-NoProfile", "-Command", "(Get-PnpDevice -PresentOnly -InstanceId 'USB\\VID_*' -ErrorAction SilentlyContinue).InstanceId"], 20)
             return [(v.lower(), p.lower(), n.strip()) for v, p, n in re.findall(r"USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})\\([^\s\\]+)", out, re.I)]
@@ -129,11 +125,8 @@ class Handy:
         return sorted(p for v, p, _n in self.kabel() if v == VID)
 
     def am_kabel(self, serie: str) -> bool:
-        """Nur echte USB-Geräte. WLAN-Debugging (IP:Port, adb-…_adb-tls-connect._tcp) und Emulatoren fallen immer raus."""
-        serie = str(serie or "")
-        if not re.fullmatch(r"[A-Za-z0-9]{4,40}", serie):
-            return False
-        return any(n.lower() == serie.lower() for _v, _p, n in self.kabel())
+        """Gemeinsamer Geräteschutz: nur echte USB-Geräte, WLAN-Debugging und Emulatoren fallen immer raus."""
+        return bool(re.fullmatch(r"[A-Za-z0-9]{4,40}", str(serie or ""))) and self.d.schutz.hat_kabel(str(serie))
 
     def pruefen(self, serie: str) -> None:
         if not self.am_kabel(serie):
@@ -147,7 +140,7 @@ class Handy:
             raise RuntimeError("Das Handy nennt sein Modell nicht. Jarvis fasst es deshalb nicht an.")
         if i.get("serie") and i["serie"].lower() != serie.lower():
             raise RuntimeError("Die Seriennummer am Kabel passt nicht zum Handy. Jarvis fasst es deshalb nicht an.")
-        if g := eigenes(i):
+        if g := geschuetzt(self.d.schutz.eigenes(serie)):
             raise RuntimeError(g)
         return i
 
@@ -162,12 +155,11 @@ class Handy:
         if not self.d.adb():
             return []
         _c, out = self.d.run([self.d.adb(), "devices"], 15)
-        am = {n.lower() for _v, _p, n in self.kabel()}
-        return [(t[0], t[1]) for t in (ln.split() for ln in out.splitlines()[1:]) if len(t) >= 2 and re.fullmatch(r"[A-Za-z0-9]{4,40}", t[0]) and t[0].lower() in am]
+        return [(n, z) for n, z in self.d.schutz.adb_zeilen(out) if self.am_kabel(n)]
 
     def info(self, serie: str) -> dict:
         cmd = "; ".join(f'echo "{k}=$(getprop {p})"' for k, p in PROPS.items()) + '; echo "ram=$(head -1 /proc/meminfo)"; dumpsys battery | grep -E "^ *(level|temperature):"; ' \
-            f"dumpsys package {PKG} | grep -m1 versionName; echo \"jarvis=$(pm path {NORMAL})\""
+            f"dumpsys package {PKG} | grep -m1 versionName"
         i: dict = {}
         for ln in self.sh(serie, cmd).splitlines():
             k, _, v = ln.strip().partition("=")
@@ -175,8 +167,6 @@ class Handy:
                 i[k] = v.strip()
             elif k == "ram" and (m := re.search(r"(\d+)", v)):
                 i["ram_gb"] = round(int(m[1]) / 1024 / 1024, 1)
-            elif k == "jarvis":
-                i["jarvis"] = v.strip().startswith("package:")
             elif k == "versionName":
                 i["helfer"] = v.strip()
             elif m := re.match(r"level:\s*(\d+)", ln.strip()):
@@ -192,6 +182,8 @@ class Handy:
                 i = self.info(serie)
                 if self.d.fremd(i):
                     continue
+                if not (art == "recovery" and self.stand().get("serie") == serie):   # in der Recovery antwortet nur das Handy, das Jarvis gerade umflasht
+                    i["eigen"] = self.d.schutz.eigenes(serie)
                 out.append({"serie": serie, "zustand": "adb" if art == "device" else "recovery", **i, **bewerten(i)})
             elif art == "sideload" and self.stand().get("serie") == serie:   # nur, wenn Jarvis hier gerade umflasht: das kann auch ein R1 sein
                 m = self.stand().get("modell", "")

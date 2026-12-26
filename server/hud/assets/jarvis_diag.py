@@ -3787,9 +3787,15 @@ def _su(serial: str, cmd: str, timeout: float = 30) -> str:
     return out
 
 
+def _echo_oder_r1(serial: str) -> bool:
+    k = _sh(serial, "getprop ro.product.vendor.manufacturer; getprop ro.product.manufacturer; getprop ro.product.vendor.brand; "
+                    "getprop ro.product.brand; getprop ro.product.device; getprop ro.product.vendor.device", 15).lower().split()
+    return bool({"amazon", "rabbit", "rook", "gsi_r1"} & set(k)) and "samsung" not in k
+
+
 def _bl_daten(serial: str) -> dict:
     d = {"root": "uid=0" in _su(serial, "id")}
-    if not d["root"]:
+    if not d["root"] and _echo_oder_r1(serial):  # nie am Handy: das hier ändert Entwickler-Einstellungen und startet adb neu
         # Echo-LineageOS-Image: Root für ADB ist ab Werk aus und hat keine Entwickler-Optionen im Menü (Sven 19.12.).
         # echo_service gibt es frei; sonst Root-für-ADB per Einstellung (LineageOS: persist.sys.root_access 2 = nur ADB).
         _sh(serial, "echo_service adb root on 2>/dev/null; settings put global development_settings_enabled 1; "
@@ -4291,8 +4297,14 @@ def _kernel_start(serial: str, zurueck: bool) -> dict:
         return {"fehler": "Läuft schon: " + str(st.get("schritt", ""))}
     if not ("uid=0" in _su(serial, "id")):
         return {"fehler": "Braucht Root über USB. Bitte zuerst „Beleuchtung direkt im Treiber auf Maximum“ drücken (schaltet Root ein), dann nochmal."}
-    if "rook" not in _sh(serial, "getprop ro.product.device"):
+    if _sh(serial, "getprop ro.product.device").strip().lower() not in ("rook", "lineage_rook", "twrp_rook", "omni_rook"):
         return {"fehler": "Dieser Kernel ist nur für den Echo Spot (1. Gen., rook)."}
+    if not SCHUTZ:
+        return {"fehler": "Das geht nur am Jarvis-PC, an dem der Echo Spot per USB hängt (Geräteschutz fehlt)."}
+    try:
+        SCHUTZ(serial)
+    except Exception as e:  # noqa: BLE001 - ohne bestandene Prüfung wird nichts geschrieben
+        return {"fehler": str(e)[:300]}
     _kstand(serial, status="laeuft", schritt="Startet", prozent=1, meldung="")
     threading.Thread(target=_kernel_lauf, args=(serial, zurueck), daemon=True).start()
     return {"ok": True, "meldung": ("Alter Kernel wird zurückgespielt" if zurueck else "Kernel mit 60 Hz wird eingespielt")
@@ -4320,6 +4332,7 @@ _ADB_FX = {
 }
 
 
+SCHUTZ = None         # setzt hud_server: wirft einen Fehler, wenn das Gerät nicht der Echo Spot am USB-Kabel ist
 ECHO_BERICHT = None   # setzt der Jarvis-PC (hud_server): Absturz-/Neustart-Bericht für Echo/R1 per USB
 
 

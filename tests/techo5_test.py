@@ -213,6 +213,7 @@ def _rueck(zustand, lineage=""):
         _spot_tools=lambda *a: schritte.append("werkzeuge"),
         _spot_image=lambda *a: (schritte.append("image"), Path("/x/lineage.zip"))[1],
         _spot_state=lambda: {"zustand": zustand, "geraet": "G0"},
+        _ziel_binden=lambda art, st: st,
         _r1_sh=lambda c, t=0: lineage,
         _t5_werkzeuge=lambda log: Path("/tmp/t5"),
         _spot_dir=lambda: Path("/nicht/da"),

@@ -46,6 +46,7 @@ def raises(f, teil):
 spec = importlib.util.spec_from_file_location("jarvis_handy", ROOT / "server" / "hud" / "assets" / "jarvis_handy.py")
 jh = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(jh)
+spec = importlib.util.spec_from_file_location("jarvis_geraeteschutz", ROOT / "server" / "hud" / "assets" / "jarvis_geraeteschutz.py")
 
 # ==================== 1. Bewerten ====================
 S10 = {"hersteller": "samsung", "modell": "SM-G973F", "android": "12", "sdk": "31", "abi": "arm64-v8a", "oneui": "40100", "sperre": "1", "vb": "green", "oem": "1", "akku": 80, "serie": "R58M"}
@@ -78,7 +79,11 @@ class Samsung:
     def __init__(self, props, ordner):
         self.p, self.modus, self.apps, self.shell, self.geflasht, self.job, self.ordner, self.aus = dict(props), "device", {}, [], [], {}, ordner, set()
         self.serie = props["serie"]
-        art = types.SimpleNamespace(run=self.run, stream=self.stream, download=self.download, step=self.step, tools=lambda *a: None, adb=lambda: "adb", sudo=False, ordner=ordner,
+        self.schutz = importlib.util.module_from_spec(spec)   # der echte Geräteschutz, nur USB-Liste und adb sind nachgebaut
+        spec.loader.exec_module(self.schutz)
+        self.schutz.ADB, self.schutz.LAUF = (lambda: "adb"), (lambda c, t: self.run(c, t))
+        self.schutz.usb = lambda: {n.upper(): (v.upper(), p.upper()) for v, p, n in self.h.kabel() if n}
+        art = types.SimpleNamespace(schutz=self.schutz, run=self.run, stream=self.stream, download=self.download, step=self.step, tools=lambda *a: None, adb=lambda: "adb", sudo=False, ordner=ordner,
                                     fremd=lambda i: "rabbit" in (i.get("hersteller") or ""), Stop=Stop)
         self.h = jh.Handy(art)
         self.h.takt = 0.01
@@ -134,8 +139,12 @@ class Samsung:
             self.shell.append("uninstall")
         if a[0] == "shell":
             s = a[1]
+            if s == "getprop":
+                return 0, "[ro.product.model]: [" + self.p["modell"] + "]\n[gsm.sim.state]: [" + self.p.get("sim", "") + "]"
+            if s.startswith("pm path"):
+                return 0, ("package:/data/app/x.apk\n" if self.p.get("jarvis") else "") + "FERTIG"
             if s.startswith("echo "):
-                return 0, "\n".join(f"{k}={self.p.get(k, '')}" for k in jh.PROPS) + ("\njarvis=package:/data/app/x.apk" if self.p.get("jarvis") else "\njarvis=") + f"\nram=MemTotal: 7800000 kB\n  level: {self.p.get('akku')}\n"
+                return 0, "\n".join(f"{k}={self.p.get(k, '')}" for k in jh.PROPS) + f"\nram=MemTotal: 7800000 kB\n  level: {self.p.get('akku')}\n"
             self.shell.append(s)
             if s.startswith("pidof"):
                 return 0, "4711" if any("am start" in x for x in self.shell) else ""
@@ -225,9 +234,10 @@ check(s.h.finden() == [] and raises(lambda: s.los("einrichten", serie=""), "kein
 for w, teil in (({"sim": "ABSENT,LOADED"}, "SIM"), ({"sim": "PIN_REQUIRED"}, "SIM"), ({"jarvis": True}, "Jarvis-App")):
     s = Samsung({**S10, **w}, tmp / "w4")
     x = s.h.finden()[0]
-    check(x["eigen"] and not x["app"] and not x["flash"] and raises(lambda: s.los("einrichten"), teil) and raises(lambda: s.los("umflashen", ja="SM-G973F"), teil) and not s.shell and not s.geflasht and s.modus == "device",
+    check(x.get("eigen") and not x["app"] and not x["flash"] and raises(lambda: s.los("einrichten"), teil) and raises(lambda: s.los("umflashen", ja="SM-G973F"), teil) and not s.shell and not s.geflasht and s.modus == "device",
           f"eigenes Handy am USB-Kabel ({w}) bleibt unangetastet")
-check(not jh.eigenes({"sim": "ABSENT"}) and not jh.eigenes({"sim": "NOT_READY,ABSENT"}) and not jh.eigenes({}), "ohne SIM gilt es als altes Handy")
+s = Samsung({**S10, "sim": "NOT_READY,ABSENT"}, tmp / "w4b")
+check(s.h.finden()[0]["app"], "ohne SIM gilt es als altes Handy")
 s = Samsung(S10, tmp / "w5")
 check(raises(lambda: s.los("einrichten", ja="SM-A525F"), "Bestätigung") and not s.shell, "Einrichten nur mit Bestätigung für genau dieses Modell")
 s.usb_dazu = [("04e8", "685d", "")]
@@ -245,7 +255,7 @@ for n, v in (("idVendor", "04e8"), ("idProduct", "6860"), ("serial", "R58M")):
     (sysfs / n).write_text(v + "\n")
 os.environ["JARVIS_USB_SYSFS"] = str(tmp / "sysfs")
 s2 = jh.Handy(s.h.d)
-check(s2.kabel() == [("04e8", "6860", "R58M")] and s2.am_kabel("r58m") and not s2.am_kabel("RFCX1"), "Seriennummern kommen vom Betriebssystem (Linux)")
+check(s2.kabel() == [("04e8", "6860", "R58M")], "USB-Geräte kommen vom Betriebssystem (Linux)")
 os.environ.pop("JARVIS_USB_SYSFS")
 jh.os = types.SimpleNamespace(name="nt", environ=os.environ)
 s2.d = types.SimpleNamespace(run=lambda c, t: (0, "USB\\VID_04E8&PID_6860\\R58M\r\nUSB\\VID_04E8&PID_6860&MI_01\\6&1A2B&0&0001\r\n"))
@@ -316,6 +326,7 @@ bis = lambda f, s=20: next((True for _ in range(int(s * 10)) if f() or time.slee
 check(bis(lambda: srv.started and h._clu["loop"], 60), "Server läuft (mit Passwort)")
 run = lambda co, t=60: asyncio.run_coroutine_threadsafe(co, h._clu["loop"]).result(t)  # noqa: E731
 handy = Samsung(S10, tmp / "handy")
+check(h._geraeteschutz().hat_kabel("192.168.178.40:5555", {"192.168.178.40:5555"}) is False and h._handy_geraet(jh).d.schutz is h._geraeteschutz(), "Server nimmt den gemeinsamen Geräteschutz")
 h._handy_mod[0] = jh
 h._handy_geraet = lambda m: handy.h
 h._r1_targets = lambda dev: [("knoten-abc123", "Pi Büro")]

@@ -46582,7 +46582,21 @@ def _esp_usb_ports() -> list[dict]:
     return out
 
 
-def _esp_esptool_cmd() -> list[str]:
+# Hersteller-Kennungen (USB) von Handys, Tablets und deren Start-Modi: an so einem Anschluss wird nie etwas Richtung ESP geschickt
+_USB_HANDY = frozenset("04E8 18D1 0E8D 05C6 2717 12D1 339B 22B8 2A70 22D9 05AC 1949 2B23 0FCE 0421 1004 0B05 17EF 19D2 2916 0BB4 2AE5 1BBB 2D95 1EBF 3513 1782 2E04 2A45".split())
+
+
+def _esp_port_schutz(port: str) -> None:
+    """Geräteschutz: Hängt an dem Anschluss ein Handy (Modem-/Start-Anschluss), dann abbrechen, bevor etwas gesendet wird."""
+    p = next((p for p in _esp_usb_ports() if p["port"].lower() == port.lower()), None)
+    if p and str(p.get("vid") or "").upper() in _USB_HANDY:
+        raise RuntimeError(f"Schutz: An {port} hängt ein Handy oder Android-Gerät ({p.get('beschreibung') or p['vid']}), kein ESP. "
+                           "Es wurde nichts gesendet. Bitte den richtigen Anschluss wählen.")
+
+
+def _esp_esptool_cmd(port: str = "") -> list[str]:
+    if port:
+        _esp_port_schutz(port)
     try:
         import esptool  # noqa: F401,PLC0415
     except ImportError:
@@ -46595,7 +46609,7 @@ def _esp_usb_info(args: dict) -> dict:
     if not port:
         raise RuntimeError("USB-Anschluss fehlt")
     _tk_raw_close(port=port)
-    r = _subprocess.run(_esp_esptool_cmd() + ["--port", port, "flash_id"], capture_output=True, timeout=60,
+    r = _subprocess.run(_esp_esptool_cmd(port) + ["--port", port, "flash_id"], capture_output=True, timeout=60,
                         creationflags=0x08000000 if os.name == "nt" else 0)
     txt = (r.stdout + r.stderr).decode("utf-8", "replace")
     g = lambda rx: (_re.search(rx, txt) or [None, ""])[1].strip()  # noqa: E731
@@ -46626,7 +46640,7 @@ def _tk_efuse_id(port: str) -> str:
     """Chip-Nummer eines ESP32-S3 aus dem Chip lesen (geht auch ohne laufende Firmware). Das Gerät bleibt im Lade-Modus."""
     d = Path(_tempfile.mkdtemp(prefix="jarvis-tk-"))
     try:
-        r = _subprocess.run(_esp_esptool_cmd() + ["--port", port, "--chip", "esp32s3", "--after", "no_reset", "dump_mem", hex(_TK_EFUSE_ID), "16", str(d / "id")],
+        r = _subprocess.run(_esp_esptool_cmd(port) + ["--port", port, "--chip", "esp32s3", "--after", "no_reset", "dump_mem", hex(_TK_EFUSE_ID), "16", str(d / "id")],
                             capture_output=True, timeout=60, creationflags=0x08000000 if os.name == "nt" else 0)
         return _tk_chip_id((d / "id").read_bytes()) if r.returncode == 0 and (d / "id").is_file() else ""
     except _subprocess.TimeoutExpired:
@@ -46638,7 +46652,7 @@ def _tk_efuse_id(port: str) -> str:
 def _tk_esp_wecken(port: str) -> None:
     """Gerät aus dem Lade-Modus wieder normal starten (wenn doch nichts geschrieben wird)."""
     try:
-        _subprocess.run(_esp_esptool_cmd() + ["--port", port, "--chip", "esp32s3", "--after", "watchdog_reset", "chip_id"],
+        _subprocess.run(_esp_esptool_cmd(port) + ["--port", port, "--chip", "esp32s3", "--after", "watchdog_reset", "chip_id"],
                         capture_output=True, timeout=60, creationflags=0x08000000 if os.name == "nt" else 0)
     except (OSError, _subprocess.TimeoutExpired):
         pass
@@ -46723,7 +46737,8 @@ def _esp_uf2_aushaengen(ziel: Path) -> None:
 
 
 def _esp_uf2_drive() -> Path | None:
-    cands = []
+    """Das eine Update-Laufwerk (UF2). Stecken mehrere, bricht Jarvis ab, statt eins zu raten."""
+    cands, da = [], []
     if os.name == "nt":
         cands = [Path(f"{c}:/") for c in "DEFGHIJKLMNOPQRSTUVWXYZ"]
     else:
@@ -46733,11 +46748,14 @@ def _esp_uf2_drive() -> Path | None:
                 cands += [q for q in p.glob("*/*")] + [q for q in p.glob("*")]
     for d in cands:
         try:
-            if (d / "INFO_UF2.TXT").is_file():
-                return d
+            if (d / "INFO_UF2.TXT").is_file() and d not in da:
+                da.append(d)
         except OSError:
             continue
-    return None
+    if len(da) > 1:
+        raise RuntimeError("Schutz: Es stecken mehrere Geräte im Update-Modus (" + ", ".join(str(d) for d in da) + "). "
+                           "Nichts geschrieben. Bitte nur das eine anstecken.")
+    return da[0] if da else None
 
 
 _esp_uf2_mx = threading.Lock()  # das Update-Laufwerk verrät nicht, zu welchem GAT es gehört: immer nur eins auf einmal
@@ -46761,6 +46779,7 @@ def _esp_usb_flash(args: dict) -> dict:
         if not drv:
             _tk_usb_pruefen(args, log)
         if not drv and port:
+            _esp_port_schutz(port)
             log("Schicke das Gerät in den Update-Modus (1200-Baud) …", 15)
             try:
                 ser = _esp_pip("serial", "pyserial")
@@ -46809,7 +46828,7 @@ def _esp_usb_flash(args: dict) -> dict:
         addr = str(args.get("adresse_flash") or "")
         if not addr:
             addr = "0x0" if len(data) > 0x8002 and data[0x8000] == 0xAA and data[0x8001] == 0x50 else ("0x10000" if str(args.get("chip", "")).startswith("esp32") else "0x0")
-        cmd = _esp_esptool_cmd() + ["--port", port, "-b", str(int(args.get("baud") or 460800))]
+        cmd = _esp_esptool_cmd(port) + ["--port", port, "-b", str(int(args.get("baud") or 460800))]
         if str(args.get("chip") or "").startswith("esp32s3"):
             cmd += ["--chip", "esp32s3", "--after", "watchdog_reset"]
         ganz = bool(args.get("loeschen")) or addr != "0x0" or not args.get("modell")
@@ -47058,7 +47077,7 @@ def _esp_usb_backup(args: dict) -> dict:
         m = _re.match(r"(\d+)\s*MB", info.get("flash") or "")
         size = int(m.group(1)) * 1024 * 1024 if m else 8 * 1024 * 1024
         log(f"Chip {info.get('chip') or '?'}, Speicher {info.get('flash') or '8MB?'} – lese alles (einige Minuten) …", 5)
-        cmd = _esp_esptool_cmd() + ["--port", port, "-b", "921600", "read_flash", "0", hex(size), str(f)]
+        cmd = _esp_esptool_cmd(port) + ["--port", port, "-b", "921600", "read_flash", "0", hex(size), str(f)]
         p = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, creationflags=0x08000000 if os.name == "nt" else 0)
         buf = b""
         while True:
@@ -51059,9 +51078,10 @@ def _adb_hosts_loop() -> None:
                 _, pr = _adb_pc_run(ser, "shell", "getprop ro.product.model; getprop ro.build.version.release; getprop ro.lineage.version", timeout=15)
                 ln = (pr.decode(errors="ignore").splitlines() + ["", "", ""])[:3]
                 model = ln[0].strip() or x.get("modell") or ser
-                dev = (x.get("device") or "").lower()
-                nice = "Echo Spot" if dev == "rook" or "spot" in model.lower() else "Rabbit R1" if "r1" in model.lower() or "rabbit" in model.lower() else model
-                info = {"name": f"{nice} (USB am {pc})", "os": f"Android {ln[1].strip() or '?'}" + (f" · LineageOS {ln[2].strip()}" if ln[2].strip() else "")}
+                # Geräteschutz: Echo/R1 nur, wenn sicher erkannt und am Kabel. Sonst nur anzeigen, nie selbst etwas ändern (Auto-Pflege).
+                g = next((y for y in _geraeteschutz().geraete() if y["serie"] == ser), None) or {}
+                nice = "Echo Spot" if g.get("modell") == "rook" else "Rabbit R1" if g.get("art") == "r1" else model
+                info = {"name": f"{nice} ({'USB' if g.get('kabel') else 'WLAN'} am {pc})", "os": f"Android {ln[1].strip() or '?'}" + (f" · LineageOS {ln[2].strip()}" if ln[2].strip() else "")}
                 ev = threading.Event()
                 _adb_pc_state[ser] = {"stop": ev, **info}
                 threading.Thread(target=_adb_diag_host, args=(ser, info, ev), daemon=True, name=f"adb-diag-{ser}").start()
@@ -51070,7 +51090,7 @@ def _adb_hosts_loop() -> None:
                     _adb_pc_state[ser].update(echo_art="r1" if nice == "Rabbit R1" else "spot", pflege_t=time.time())
                     threading.Thread(target=_echo_pflege_lauf, args=(ser, _adb_pc_state[ser]["echo_art"], info["name"]),
                                      daemon=True, name=f"echo-auto-{ser}").start()
-                print(f"[adb] {info['name']} per USB erkannt: Diagnose + Fernsteuerung bereit", flush=True)
+                print(f"[adb] {info['name']} erkannt: Diagnose + Fernsteuerung bereit", flush=True)
             for ser in list(_adb_pc_state):
                 if ser not in da:
                     _adb_pc_state.pop(ser)["stop"].set()
@@ -52402,6 +52422,7 @@ def _diag():
         m.PROGRESS = lambda t, p: emit("diag-prog", {"geraet": DIAG_SELF, "schritt": t, "p": p})
         m.PLAN_EVENT = lambda plan: emit("diag-plan", {"geraet": DIAG_SELF, "plan": plan})
         m.ECHO_BERICHT = lambda ser: _echo_bericht(ser)   # Diagnose › Neustarts/Abstürze › „Abstürze prüfen“ (USB-Echo/R1)
+        m.SCHUTZ = lambda ser: _geraeteschutz().pruefe(ser, "echo", "rook")   # vor dem Kernel-Einspielen: nur der Echo Spot am Kabel
         m.HELFER = lambda: _clu_lokaler_helfer[0]   # Rechenhelfer auf diesem Gerät (Punkte Grafikkarte, KI-Reste)
         _diag_mod_c[:] = [m, mt]
     return _diag_mod_c[0]
@@ -55469,7 +55490,7 @@ def _rv_pc_knoten(args: dict) -> dict:
             if r.returncode != 0 or not (tmp / "nvs.bin").is_file():
                 raise RuntimeError("Einstellungen (NVS) ließen sich nicht bauen: " + r.stderr.decode("utf-8", "replace")[-200:])
             log(f"Einstellungen: WLAN „{w['ssid']}“, Ziel {ziel}:{int(args.get('ziel_port') or RV_UDP_PORT)}, Knoten {nr}.", 18)
-            cmd = _esp_esptool_cmd() + ["--chip", fw["chip"], "--port", port, "-b", str(int(args.get("baud") or 460800)),
+            cmd = _esp_esptool_cmd(port) + ["--chip", fw["chip"], "--port", port, "-b", str(int(args.get("baud") or 460800)),
                                         "write_flash", "--flash_mode", "dio", "--flash_size", "4MB", "0x0", str(boot), "0x8000", str(pt)]
             if ota and "otadata" in parts:
                 cmd += [hex(parts["otadata"][0]), str(ota)]
@@ -76900,13 +76921,11 @@ def _r1_check() -> dict:
     elif _sys.platform == "darwin":
         hinderung = "Am Mac geht das Umflashen hier noch nicht. Bitte Jarvis-Knoten (Raspberry Pi) oder einen Linux-/Windows-PC nehmen."
     st = _r1_state(quick=True)
-    if st["zustand"] in ("adb", "fastboot", "fastbootd", "adb_gesperrt") and _r1_nur_echo():
-        st = {"zustand": "keins"}
     return {"os": "windows" if nt else _sys.platform, "arch": arch, "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
             "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
-            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": (_r1_winusb_ok() and not _r1_usbdk()) if nt else True, "treiber_zustimmung": _r1_treiber_zustimmung(), "winusb": _r1_winusb_ok(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""),
+            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": (_r1_winusb_ok() and not _r1_usbdk()) if nt else True, "treiber_zustimmung": _r1_treiber_zustimmung(), "winusb": _r1_winusb_ok(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""), "fremd": st.get("fremd") or [],
             "basis_da": (d / "base" / "system.img").is_file(), "sicherungen": _r1_backups(),
-            "job": {k: (_r1_pc["job"] or {}).get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung", "art")}
+            "job": {k: (_r1_pc["job"] or {}).get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "frage", "meldung", "art")}
             if _r1_pc["job"] else None}
 
 
@@ -77026,52 +77045,138 @@ def _r1_usb_fastboot(dev) -> bool:
         _uu.dispose_resources(dev)
 
 
-# Hersteller normaler Handys: solche Geräte dürfen nie als R1 oder Echo gelten, auch wenn sie allein am Kabel stecken
-_HANDY_MARKEN = _re.compile(r"samsung|xiaomi|redmi|huawei|honor|oneplus|oppo|vivo|realme|motorola|sony|nokia|hmd|fairphone|\blge?\b|htc|asus|zte|wiko|gigaset", _re.I)
+# ----- Geräteschutz (assets/jarvis_geraeteschutz.py): nur das erkannte Gerät am USB-Kabel, immer mit fester Seriennummer -----
+# Sven (26.12.): Beim R1-Umflashen ging sein Handy aus (WLAN-Debugging am selben PC). „Sowas darf nicht und niemals passieren.“
+_schutz_c: list = [None]
+_schutz_lock = threading.Lock()
+_ZIEL = threading.local()   # das Gerät des Auftrags, der in diesem Faden läuft
+
+
+def _geraeteschutz():
+    """Fehlt die Datei oder ist sie kaputt, gibt es einen Fehler und damit kein Umflashen (nie ohne Schutz weiter)."""
+    with _schutz_lock:
+        if _schutz_c[0] is None:
+            import importlib.util as _iu  # noqa: PLC0415
+            spec = _iu.spec_from_file_location("jarvis_geraeteschutz", HERE / "assets" / "jarvis_geraeteschutz.py")
+            m = _iu.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            m.ADB, m.FASTBOOT = (lambda: _r1_tool("adb") or _adb_path()), (lambda: _r1_tool("fastboot"))
+            m.LAUF, m.ECHO, m.MERK = (lambda cmd, t: _r1_run(cmd, t)), echo_modell, _r1_dir(False) / "geraete-ok.json"
+            _schutz_c[0] = m
+    return _schutz_c[0]
+
+
+def _ziel_da(art: str):
+    z = getattr(_ZIEL, "z", None)
+    return z if z is not None and z.art == art else None
+
+
+def _ziel(art: str = "r1"):
+    if _ziel_da(art) is None:
+        _ZIEL.z = _geraeteschutz().Ziel(art)
+    return _ZIEL.z
+
+
+def _ziel_jetzt():
+    return getattr(_ZIEL, "z", None)
+
+
+def _ziel_binden(art: str, st: dict) -> dict:
+    """Ab hier gehen alle Befehle des Auftrags nur noch an dieses eine Gerät."""
+    if st.get("geraet") and st["zustand"] in ("adb", "twrp"):
+        _ziel(art).binde(st["geraet"])
+    elif st.get("geraet") and st["zustand"] in ("fastboot", "fastbootd"):
+        _ziel(art).binde_fb(st["geraet"])
+    return st
+
+
+def _schutz_wahl(art: str, liste: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(erkannte, unklare) Geräte am Kabel. Hat der Auftrag schon ein Gerät, zählt nur noch das."""
+    z = _ziel_da(art)
+    da = [g for g in liste if g.get("kabel", True)]
+    if z and z.serie and any(g["serie"] == z.serie for g in da):
+        return [g for g in da if g["serie"] == z.serie], []
+    return [g for g in da if g["art"] == art or z and g["serie"] in z.ok], [g for g in da if g["art"] == "unklar" and not (z and g["serie"] in z.ok)]
+
+
+def _schutz_fremd(art: str, liste: list[dict]) -> list[dict]:
+    """Geräte, die adb sieht und die Jarvis für diesen Auftrag nicht anfasst (nur zur Anzeige)."""
+    return [{"name": g["name"], "serie": g["serie"], "weg": "am USB-Kabel" if g["kabel"] else "über WLAN"} for g in liste if not (g["kabel"] and g["art"] == art)]
+
+
+def _schutz_frage(job: dict, log, art: str, serie: str, name: str, per_adb: bool = False) -> bool:
+    """Jarvis erkennt ein Gerät am Kabel nicht sicher: nur nach Ja zu genau dieser Seriennummer weiter. True = bestätigt."""
+    z, m = _ziel(art), _geraeteschutz()
+    if serie in (job.get("ja") or []):
+        if per_adb and (grund := m.eigenes(serie)):
+            raise m.Gesperrt(f"Schutz: „{name}“ ({serie}) wird nicht angefasst, {grund}. Bitte abziehen.")
+        z.ok.add(serie)
+        m.merke(serie, art)
+        job["frage"], job["hinweis"] = None, ""
+        log(f"Bestätigt: {serie} ist {'der R1' if art == 'r1' else 'der Echo'}.")
+        return True
+    if serie in (job.get("nein") or []):
+        raise m.Gesperrt(f"„{name}“ ({serie}) ist ein anderes Gerät. Es wurde nichts daran geändert. Bitte abziehen und nochmal starten.")
+    if (job.get("frage") or {}).get("serie") != serie:
+        was = "der Rabbit R1" if art == "r1" else "der Echo"
+        job["frage"] = {"serie": serie, "name": name, "text": f"Jarvis erkennt „{name}“ am USB-Kabel nicht sicher. Ist das {was}? Seriennummer: {serie}"}
+        job["hinweis"] = job["frage"]["text"] + " Bitte im Fenster antworten. Bis dahin passiert nichts."
+        log(job["frage"]["text"] + " Warte auf deine Antwort, vorher wird nichts gesendet.")
+    return False
+
+
+def _schutz_antwort(j: dict | None, a: dict) -> dict:
+    """Antwort auf _schutz_frage aus dem Fenster. Gilt nur für die gerade gefragte Seriennummer."""
+    f = (j or {}).get("frage") or {}
+    if not j or j.get("fertig") or not f or str(a.get("serie") or "") != f.get("serie"):
+        return {"fehler": "Dazu gibt es gerade keine Frage (mehr)."}
+    ja = a.get("ja") is True
+    j.setdefault("ja" if ja else "nein", []).append(f["serie"])
+    return {"meldung": "Danke, es geht weiter." if ja else "Gut, dieses Gerät bleibt unberührt."}
 
 
 def _r1_state(quick: bool = False) -> dict:
-    """keins | preloader | fastboot | fastbootd | adb | adb_gesperrt (am R1 „Zulassen“ tippen)"""
+    """keins | preloader | fastboot | fastbootd | adb | adb_gesperrt (am R1 „Zulassen“ tippen) | mehrere | unklar | fastboot_unklar.
+    Nur ein positiv erkannter R1 am USB-Kabel zählt. „unklar“ heißt: Jarvis fragt erst nach (_schutz_frage)."""
     if _r1_preloader_port() or _r1_preloader_usb() is not None:
         return {"zustand": "preloader", "geraet": "R1 im Start-Modus (Preloader)"}
-    fb = _r1_tool("fastboot")
-    if fb:
-        c, out = _r1_run([fb, "devices"], 8)
-        if c == 0 and out.strip():
-            if quick:
-                return {"zustand": "fastboot", "geraet": "Fastboot"}
-            c2, o2 = _r1_run([fb, "getvar", "is-userspace"], 8)
-            return {"zustand": "fastbootd" if "is-userspace: yes" in o2 else "fastboot", "geraet": out.split()[0]}
-    adb = _r1_tool("adb")
-    if adb:
-        c, out = _r1_run([adb, "devices"], 10)
-        devs = [ln.split()[:2] for ln in out.splitlines()[1:] if len(ln.split()) >= 2 and ln.split()[1] in ("device", "unauthorized", "recovery")]
-        for serial, mode in devs:
-            if mode == "unauthorized":
-                if len(devs) == 1:
-                    return {"zustand": "adb_gesperrt", "geraet": serial}
-                continue
-            c2, prod = _r1_run([adb, "-s", serial, "shell", "getprop ro.product.device; getprop ro.build.fingerprint"], 10)
-            # Mehrere Android-Geräte am Kabel: nur den R1 nehmen. Ist nur eins da, ist es der R1.
-            if quick or len(devs) == 1 or _re.search(r"rabbit|\br1\b|gsi_r1|\brook\b", prod, _re.I):
-                return {"zustand": "adb", "geraet": serial, "info": prod.replace("\n", " · ")[:160]}
-    return {"zustand": "keins"}
+    m, z = _geraeteschutz(), _ziel_da("r1")
+    fbs = m.fastboot_geraete()
+    sicher = [g for g in fbs if z and g["serie"] == z.fb] or [g for g in fbs if g["art"] == "r1" or z and g["serie"] in z.ok]
+    if len(sicher) > 1:
+        return {"zustand": "mehrere", "info": ", ".join(g["serie"] for g in sicher)}
+    if sicher:
+        user = "is-userspace: yes" in m.LAUF([m.FASTBOOT(), "-s", sicher[0]["serie"], "getvar", "is-userspace"], 8)[1] if not quick else False
+        return {"zustand": "fastbootd" if user else "fastboot", "geraet": sicher[0]["serie"]}
+    liste = m.geraete()
+    eigen, unklar = _schutz_wahl("r1", liste)
+    fremd = _schutz_fremd("r1", liste)
+    bereit = [g for g in eigen if g["zustand"] in ("device", "recovery")]
+    if len(bereit) > 1:
+        return {"zustand": "mehrere", "info": ", ".join(g["serie"] for g in bereit), "fremd": fremd}
+    if bereit:
+        return {"zustand": "adb", "geraet": bereit[0]["serie"], "info": bereit[0]["name"], "fremd": fremd}
+    zu = [g for g in [*eigen, *unklar] if g["zustand"] in ("unauthorized", "authorizing")]
+    if len(zu) == 1:
+        return {"zustand": "adb_gesperrt", "geraet": zu[0]["serie"], "fremd": fremd}
+    fbu = [g for g in fbs if g["art"] == "unklar"]
+    if len(fbu) == 1:
+        return {"zustand": "fastboot_unklar", "geraet": fbu[0]["serie"], "info": f"Gerät im Fastboot-Modus ({fbu[0]['produkt'] or 'ohne Namen'})", "fremd": fremd}
+    offen = [g for g in unklar if g["zustand"] in ("device", "recovery")]
+    if len(fbu) > 1 or len(offen) > 1:
+        return {"zustand": "mehrere", "info": ", ".join(g["serie"] for g in fbu or offen), "fremd": fremd}
+    if offen:
+        return {"zustand": "unklar", "geraet": offen[0]["serie"], "info": offen[0]["name"], "fremd": fremd}
+    return {"zustand": "keins", "fremd": fremd}
 
 
 def _r1_nur_echo() -> str:
-    """Hängt am Kabel ein Echo und kein R1? Dann dessen Codename. Schützt davor, den Echo als R1 anzuzeigen oder umzuflashen."""
-    adb, fb, echo = _r1_tool("adb"), _r1_tool("fastboot"), ""
-    if adb:
-        for ln in _r1_run([adb, "devices"], 10)[1].splitlines()[1:]:
-            t = ln.split()
-            if len(t) >= 2 and t[1] in ("device", "recovery"):
-                m = echo_modell(_r1_run([adb, "-s", t[0], "shell", "getprop ro.product.device; getprop ro.product.model"], 10)[1])
-                if not m:
-                    return ""
-                echo = m
-    if fb and not echo and _r1_run([fb, "devices"], 8)[1].strip():
-        echo = echo_modell(_r1_run([fb, "getvar", "product"], 8)[1])
-    return echo
+    """Hängt am Kabel ein Echo und kein R1? Dann dessen Codename (für eine klare Meldung)."""
+    m = _geraeteschutz()
+    da = [g for g in m.geraete() if g["kabel"]] + m.fastboot_geraete()
+    if any(g["art"] == "r1" for g in da):
+        return ""
+    return next((g["modell"] for g in da if g["art"] == "echo" and g["modell"]), "")
 
 
 def _r1_backups() -> list[dict]:
@@ -77097,6 +77202,10 @@ class _R1ComFehler(Exception):
     """mtkclient findet den Preloader als COM-Anschluss, kann ihn aber nicht öffnen (falscher/blockierter Treiber)."""
 
 
+class _R1Frage(Exception):
+    """mtkclient hat ein Gerät, das nicht sicher ein R1 ist (Text = Gerätenummer). Es wurde nur gelesen."""
+
+
 class _R1UsbBind(Exception):
     """mtkclient sieht den Preloader per USB, kommt aber nicht an ihn heran (WinUSB hängt noch nicht am Gerät)."""
 
@@ -77120,6 +77229,10 @@ def _r1_job_start(titel: str, fn, store: dict | None = None, name: str = "R1") -
     def run():
         modem = False
         try:
+            if name in ("R1", "Spot"):  # ab hier gilt der Geräteschutz für alles in diesem Faden
+                _ZIEL.z = _geraeteschutz().Ziel("r1" if name == "R1" else "echo")
+                if _geraeteschutz().usb() is None:
+                    raise _geraeteschutz().Gesperrt("Schutz: Jarvis kann hier nicht prüfen, welche Geräte am USB-Kabel hängen. Es wurde nichts gesendet.")
             modem = _kn_modem_aus(log)
             try:  # erste Zeile: welche Jarvis-Version das macht (Protokolle eindeutig zuordnen)
                 log(f"Jarvis {_vlabel(_current_version()) or '?'} · {_platform.system()} · {time.strftime('%d.%m. %H:%M')}")
@@ -77137,7 +77250,10 @@ def _r1_job_start(titel: str, fn, store: dict | None = None, name: str = "R1") -
             log("Fehler: " + str(exc)[:500])
         if modem:
             _kn_run(["systemctl", "start", "ModemManager"], 30, sudo=True)
-        job["hinweis"] = ""
+        if (z := _ziel_jetzt()) is not None:
+            z.ende()
+            _ZIEL.z = None
+        job["hinweis"], job["frage"] = "", None
         job["fertig"] = True
     threading.Thread(target=run, daemon=True).start()
     return {"job": job["id"], "meldung": f"{titel} läuft …"}
@@ -77205,6 +77321,19 @@ def _r1_stream(job: dict, log, cmd: list[str], p0: float, p1: float, cwd: str | 
         s = _re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", ln.decode("utf-8", "replace")).strip()
         if not s:
             continue
+        if s.startswith("[Jarvis-Schutz] "):
+            art, _, text = s[16:].partition(": ")
+            if art == "OK":
+                log("Schutz: Gerät im Start-Modus als R1 erkannt.")
+                _geraeteschutz().merke("mtk-" + text, "r1") if text != "ohne-nummer" else None
+                continue
+            try:
+                p.wait(timeout=15)
+            except _subprocess.TimeoutExpired:
+                p.kill()
+            if art == "FRAGE":
+                raise _R1Frage(text)
+            raise _geraeteschutz().Gesperrt(f"Schutz: {text}. Es wurde nichts geschrieben. Bitte abziehen und nur den R1 anstecken.")
         if "could not open port" in s.lower():
             com_err += 1
             if com_err == 1:
@@ -77966,8 +78095,79 @@ try:  # Handshake-Diagnose: warum der Preloader nicht antwortet (sonst nur im De
     print("[Jarvis] Start-Hülle aktiv: schnelle Suche + Handshake-Diagnose", flush=True)
 except Exception as _e:
     print("[Jarvis] Handshake-Diagnose nicht aktiv: " + type(_e).__name__ + ": " + str(_e)[:150], flush=True)
+# Geräteschutz: Der Start-Modus (Preloader) ist bei allen MediaTek-Geräten gleich, auch bei Handys. Vor dem ersten Befehl prüft
+# diese Hülle Chip, Partitionen und Hersteller. Vorher wird nur gelesen. Klappt das Prüfen nicht, läuft gar nichts.
+JARVIS_OK, JARVIS_HANDYS = __OK__, __HANDYS__
+
+
+def _schluss(art, text, mtk=None):
+    print("[Jarvis-Schutz] " + art + ": " + text, flush=True)
+    if art == "OK":
+        return
+    try:  # gelesen ist gelesen: Gerät normal neu starten statt im Lade-Modus stehen lassen
+        if mtk is not None:
+            mtk.daloader.shutdown(bootmode=0)
+    except BaseException:
+        pass
+    sys.stdout.flush()
+    import os
+    os._exit(7)
+
+
+def _pruefen(self, mtk):
+    import re
+    teile = {str(getattr(e, "name", "")).lower() for e in mtk.daloader.get_partition_data(parttype="user")}
+    fehlt = [x for x in ("boot_a", "init_boot_a", "vendor_boot_a", "vbmeta_a", "seccfg", "super") if x not in teile]
+    if fehlt:
+        _schluss("STOP", "Das Gerät im Start-Modus ist kein R1 (Aufteilung passt nicht, es fehlt " + ", ".join(fehlt) + ")", mtk)
+    meid = getattr(mtk.config, "meid", None)
+    meid = bytes(meid).hex() if meid else "ohne-nummer"
+    r1, andere = False, set()
+    for x in ("vbmeta_a", "vendor_boot_a", "init_boot_a", "vbmeta_b", "vendor_boot_b", "init_boot_b"):
+        if x in teile:
+            d = bytes(self.da_read_partition(x, display=False) or b"")
+            for marke, produkt, geraet in re.findall(rb"([A-Za-z0-9_.-]{2,40})/([A-Za-z0-9_.-]{1,60})/([A-Za-z0-9_.-]{1,60}):[0-9A-Z][0-9A-Za-z.]*/[A-Za-z0-9_.-]+/", d):
+                m = marke.decode().lower()
+                if m == "rabbit" or geraet.lower() == b"r1" and m not in JARVIS_HANDYS:
+                    r1 = True
+                elif m not in ("alps", "mediatek", "android", "google", "generic", "aosp"):
+                    andere.add(m)
+    if andere & set(JARVIS_HANDYS):
+        _schluss("STOP", "Das Gerät im Start-Modus ist ein Handy (" + ", ".join(sorted(andere)) + "), kein R1", mtk)
+    if r1 and not andere or meid in JARVIS_OK:
+        return _schluss("OK", meid)
+    _schluss("FRAGE", meid, mtk)
+
+
+try:
+    from mtkclient.config.mtk_config import MtkConfig as _MC
+    from mtkclient.Library.DA.mtk_da_handler import DaHandler as _DH
+    _hw, _cmds, _gut = _MC.init_hwcode, _DH.handle_da_cmds, []
+
+    def _init_hwcode(self, hwcode):
+        if hwcode != 0x766:
+            _schluss("STOP", "Das Gerät im Start-Modus ist kein R1 (Chip " + hex(hwcode or 0) + " statt 0x766)")
+        return _hw(self, hwcode)
+
+    def _handle(self, mtk, cmd, args):
+        if not _gut:
+            try:
+                _pruefen(self, mtk)
+            except Exception as e:
+                _schluss("STOP", "Das Gerät im Start-Modus lässt sich nicht prüfen (" + type(e).__name__ + ": " + str(e)[:120] + ")", mtk)
+            _gut.append(1)
+        return _cmds(self, mtk, cmd, args)
+    _MC.init_hwcode, _DH.handle_da_cmds = _init_hwcode, _handle
+except Exception as _e:
+    _schluss("STOP", "Der Schutz passt nicht zu dieser mtkclient-Version (" + type(_e).__name__ + ": " + str(_e)[:120] + ")")
 runpy.run_module("mtkclient.mtk", run_name="__main__", alter_sys=True)
 """
+
+
+def _r1_mtk_start() -> str:
+    m = _geraeteschutz()
+    ok = sorted({x[4:].lower() for x in (*m.gemerkte("r1"), *_ziel("r1").ok) if x.upper().startswith("MTK-")})
+    return R1_MTK_START.replace("__OK__", repr(ok)).replace("__HANDYS__", repr(sorted(m.HANDY_MARKEN)))
 
 
 def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, timeout: float = 5400) -> str:
@@ -77982,9 +78182,16 @@ def _r1_mtk(job: dict, log, lines: list[str], cwd: Path, p0: float, p1: float, t
     # Mit WinUSB (Zadig) direkt per USB.
     seriell = ["--serialport=DETECT"] if os.name == "nt" and not _r1_winusb_ok() else []
     try:
-        (cwd / "jarvis_mtk_start.py").write_text(R1_MTK_START, encoding="utf-8")
+        (cwd / "jarvis_mtk_start.py").write_text(_r1_mtk_start(), encoding="utf-8")
         out = _r1_stream(job, log, [_sys.executable, "jarvis_mtk_start.py", *seriell, "script", sc.name], p0, p1, cwd=str(cwd), timeout=timeout,
                          fehler="mtkclient")
+    except _R1Frage as e:  # Im Start-Modus steht keine Marke auf dem Gerät: erst fragen, bis dahin ist nichts geschrieben
+        while not _schutz_frage(job, log, "r1", f"mtk-{e}", "Gerät im Start-Modus (MediaTek)"):
+            if job.get("abbrechen"):
+                raise _R1Stop() from None
+            time.sleep(1)
+        job["hinweis"] = "Danke. R1 ausschalten, USB-Kabel ab, warten bis der Bildschirm dunkel ist, wieder einstecken."
+        return _r1_mtk(job, log, lines, cwd, p0, p1, timeout)
     except _R1ComFehler as e:
         # Mit Zustimmung: alten Treiber am Anschluss sofort austauschen und einmal neu versuchen (keine Extra-Klicks)
         stufe = int(job.get("com_heil") or 0)
@@ -78036,7 +78243,10 @@ def _r1_boot_fastboot(job: dict, log, wait: float = 600) -> None:
         if job.get("abbrechen") and job.get("abbrechbar"):
             raise _R1Stop()
         if _r1_state(quick=True)["zustand"] == "fastboot":
+            _ziel_binden("r1", _r1_state(quick=True))
             return
+        if _r1_state(quick=True)["zustand"] == "fastboot_unklar":
+            break  # _r1_wait: nur wenn es nach unserem Befehl neu dazukam, sonst Nachfrage
         dev = _r1_preloader_port()
         if dev:
             try:
@@ -78065,18 +78275,45 @@ def _r1_boot_fastboot(job: dict, log, wait: float = 600) -> None:
     _r1_wait(job, log, "fastboot", 90, "Der R1 meldet sich nicht im Fastboot-Modus (Windows: Fastboot-Treiber im Geräte-Manager prüfen).")
 
 
-def _r1_wait(job: dict, log, want: str, timeout: float, fehler: str) -> dict:
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        st = _r1_state()
-        if st["zustand"] == want or (want == "adb" and st["zustand"] == "adb_gesperrt"):
+def _r1_wait(job: dict, log, want: str, timeout: float, fehler: str, art: str = "r1") -> dict:
+    """Warten, bis das Gerät dieses Auftrags so da ist, und es fest binden. Ein anderes Gerät erfüllt das nie."""
+    z, t0 = _ziel(art), time.time()
+    while time.time() - t0 < (max(timeout, 1800) if job.get("frage") else timeout):  # offene Nachfrage: 30 Minuten Zeit zum Antworten
+        if job.get("abbrechen") and job.get("abbrechbar"):
+            raise _R1Stop()
+        st = _r1_state() if art == "r1" else _spot_state()
+        zs = st["zustand"]
+        if zs == "mehrere":
+            raise _geraeteschutz().Gesperrt(f"Schutz: Am Kabel hängen mehrere passende Geräte ({st.get('info')}). Bitte nur das eine anstecken.")
+        if want == "adb" and zs == "adb_gesperrt":
             return st
+        if zs == want or want == "adb" and zs == "twrp":
+            return _ziel_binden(art, st)
+        if zs == "fastboot_unklar" and want in ("fastboot", "fastbootd"):
+            # Nach unserem eigenen Befehl genau ein neues Fastboot-Gerät: das ist es. Sonst nachfragen.
+            neu = {g["serie"] for g in _geraeteschutz().fastboot_geraete()} - z.fb_vorher
+            if neu == {st["geraet"]} and not (z.serie and _geraeteschutz().hat_kabel(z.serie)) or _schutz_frage(job, log, art, st["geraet"], st["info"]):
+                z.fb = ""
+                z.ok.add(st["geraet"])
+                continue
+        if zs == "unklar" and want == "adb" and _schutz_frage(job, log, art, st["geraet"], st["info"], per_adb=True):
+            continue
         time.sleep(2)
     raise RuntimeError(fehler)
 
 
 def _r1_fb(job: dict, log, *args, ok_fail: bool = False, timeout: float = 120, p0: float = -1, p1: float = -1) -> str:
-    cmd = [_r1_tool("fastboot"), *args]
+    """fastboot, immer nur an das Gerät dieses Auftrags (-s Seriennummer) und nur, wenn es am Kabel hängt."""
+    ser = _ziel("r1").fb
+    if not ser:
+        raise _geraeteschutz().Gesperrt("Schutz: Es ist kein Gerät für Fastboot festgelegt. Es wurde nichts gesendet.")
+    for _ in range(10):
+        if _geraeteschutz().hat_kabel(ser):
+            break
+        time.sleep(1)
+    else:
+        raise _geraeteschutz().Gesperrt(f"Schutz: Der R1 ({ser}) ist nicht mehr am USB-Kabel. fastboot {args[0]} wurde nicht gesendet.")
+    cmd = [_r1_tool("fastboot"), "-s", ser, *args]
     if p0 >= 0:
         return _r1_stream(job, log, cmd, p0, p1, timeout=timeout, fehler="fastboot " + args[-2] if len(args) > 1 else "fastboot")
     code, out = _r1_run(cmd, timeout)
@@ -78087,7 +78324,18 @@ def _r1_fb(job: dict, log, *args, ok_fail: bool = False, timeout: float = 120, p
 
 
 def _r1_adb(*args, timeout: float = 60) -> tuple[int, str]:
-    return _r1_run([_r1_tool("adb"), *args], timeout)
+    """adb, immer nur an das Gerät dieses Auftrags. Ohne festes Gerät geht kein Befehl raus (nie „das einzige“ oder „das erste“)."""
+    z = _ziel_jetzt()
+    if z is None or not z.serie:
+        raise _geraeteschutz().Gesperrt("Schutz: Es ist kein Gerät festgelegt. adb " + str(args[0]) + " wurde nicht gesendet.")
+    if not _geraeteschutz().hat_kabel(z.serie):  # startet gerade neu oder abgezogen
+        return 1, f"error: device '{z.serie}' not found (nicht am USB-Kabel)"
+    if args[0] in ("reboot", "install", "push", "root"):  # vor den großen Schritten nochmal ganz prüfen
+        try:
+            _geraeteschutz().pruefe(z.serie, z.art, ok=z.ok)
+        except _geraeteschutz().Gesperrt as exc:
+            return 1, f"error: {exc}"
+    return _r1_run([_r1_tool("adb"), "-s", z.serie, *args], timeout)
 
 
 def _r1_sh(cmd: str, timeout: float = 60) -> str:
@@ -78130,13 +78378,13 @@ def _echo_kiosk_weg(job: dict, log, nm: str = "Spot") -> str:
         _r1_sh("rm -f /data/system/device_owner_2.xml /data/system/device_policies.xml; sync", 20)
         _r1_adb("reboot", timeout=30)
         time.sleep(8)
-        _r1_wait(job, log, "adb", 300, f"Der {nm} meldet sich nach dem Neustart nicht wieder per USB. Strom kurz ab und „Nur Jarvis einrichten“ wählen.")
+        _r1_wait(job, log, "adb", 300, f"Der {nm} meldet sich nach dem Neustart nicht wieder per USB. Strom kurz ab und „Nur Jarvis einrichten“ wählen.", "echo")
         for _ in range(90):
             if _r1_sh("getprop sys.boot_completed", 15).strip() == "1":
                 break
             time.sleep(3)
         _echo_root(log, nm)
-        _r1_wait(job, log, "adb", 60, f"Der {nm} hat sich nach „adb root“ nicht wieder gemeldet.")
+        _r1_wait(job, log, "adb", 60, f"Der {nm} hat sich nach „adb root“ nicht wieder gemeldet.", "echo")
     weg = []
     for p in pk:
         r = _r1_sh(f"pm uninstall {p} || pm uninstall --user 0 {p}", 60)
@@ -78152,19 +78400,21 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
     """Aus dem frischen Android die Jarvis-Firmware machen: App, Start, Assistent, WLAN, Sprache, Server, Anmeldung.
     art: "r1" (Rabbit R1) oder "spot" (Echo Spot mit LineageOS 18.1)."""
     spot = art == "spot"
-    nm = "Spot" if spot else "R1"
+    nm, art_z = ("Spot", "echo") if spot else ("R1", "r1")
     _r1_step(job, log, "Warte auf den ersten Start", p0, "Der Spot startet zum ersten Mal mit LineageOS (dauert 3–6 Minuten). Kabel stecken lassen."
              if spot else "Der R1 startet zum ersten Mal neu (dauert 2–4 Minuten). Kabel stecken lassen.")
     st = _r1_wait(job, log, "adb", 900 if spot else 600, (
         "Der Spot meldet sich nach dem Neustart nicht per USB. Steht etwas auf dem Bildschirm? Sonst: Strom kurz ab, wieder an "
         "und „Nur Jarvis einrichten“ wählen.") if spot else (
         "Der R1 meldet sich nach dem Neustart nicht per USB. Steht etwas auf dem Bildschirm? "
-        "Sonst: abziehen, R1 ausschalten, wieder einstecken und „Jarvis einrichten“ wählen."))
-    if st.get("geraet"):
-        os.environ["ANDROID_SERIAL"] = st["geraet"]  # alle weiteren adb-Befehle nur an dieses Gerät (falls noch ein Handy steckt)
+        "Sonst: abziehen, R1 ausschalten, wieder einstecken und „Jarvis einrichten“ wählen."), art_z)
     if st["zustand"] == "adb_gesperrt":
         job["hinweis"] = f"Am {nm}-Bildschirm „USB-Debugging zulassen“ bestätigen (Haken bei „Immer zulassen“, dann OK)."
-        st = _r1_wait(job, log, "adb", 300, f"USB-Debugging wurde am {nm} nicht zugelassen.")
+        t0 = time.time()
+        while (st := _r1_wait(job, log, "adb", 300, f"USB-Debugging wurde am {nm} nicht zugelassen.", art_z))["zustand"] == "adb_gesperrt":
+            if time.time() - t0 > 300:
+                raise RuntimeError(f"USB-Debugging wurde am {nm} nicht zugelassen.")
+            time.sleep(2)
         job["hinweis"] = ""
     for _ in range(90):
         if _r1_sh("getprop sys.boot_completed", 15).strip() == "1":
@@ -78177,7 +78427,7 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
         code, out = _r1_adb("root", timeout=30)
         log("adb root: " + out[-120:])
         time.sleep(4)
-    _r1_wait(job, log, "adb", 60, f"Der {nm} hat sich nach „adb root“ nicht wieder gemeldet.")
+    _r1_wait(job, log, "adb", 60, f"Der {nm} hat sich nach „adb root“ nicht wieder gemeldet.", art_z)
     root = _r1_sh("id -u", 15).strip() == "0"
     kiosk = ""
     if spot and root:  # vor allem anderen: die Kiosk-App des Images darf nicht das System sein
@@ -78285,6 +78535,7 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
 def _r1_flash_mtk(job: dict, log, d: Path, backup: bool, an: str) -> Path | None:
     """Weg über den MediaTek-Start-Modus (mtkclient): optional Komplett-Sicherung, seccfg entsperren, FASTBOOT senden."""
     bdir = None
+    _ziel("r1").fb_vorher = {g["serie"] for g in _geraeteschutz().fastboot_geraete()}
     if backup:
         _r1_step(job, log, "Komplette Sicherung", 28, an)
         bdir = d / "sicherung" / time.strftime("%Y-%m-%d_%H%M%S")
@@ -78322,36 +78573,50 @@ R1_DEV_HINWEIS = ("R1 einschalten (rabbitOS mit Entwicklermodus) und per USB-Dat
 
 def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
     """Entwicklermodus-Weg: R1 per adb in den Bootloader (fastboot) schicken oder warten, bis er dort ist (Rabbit Flash Tool)."""
-    t0, gesagt, gesendet = time.time(), "", 0.0
+    t0, gesagt, gesendet, versuche, z, m = time.time(), "", 0.0, 0, _ziel("r1"), _geraeteschutz()
     while time.time() - t0 < wait:
         if job.get("abbrechen") and job.get("abbrechbar", True):
             raise _R1Stop()
         st = _r1_state()
-        z = st["zustand"]
-        if z in ("adb", "fastboot", "fastbootd") and (m := echo_modell(st.get("info") or "") or _r1_nur_echo()):  # nie einen Echo umflashen
-            raise RuntimeError(f"Am Kabel hängt ein {ECHO_MODELLE[m]['name']}. Am Gerät wurde nichts verändert. Bitte den Echo abziehen und nur den R1 anstecken.")
-        if z == "fastbootd":  # fastbootd (Android-Userspace) entsperrt nicht -> in den echten Bootloader
+        zs = st["zustand"]
+        if zs in ("keins", "unklar", "fastboot_unklar") and (e := _r1_nur_echo()):  # nie einen Echo umflashen
+            raise RuntimeError(f"Am Kabel hängt ein {ECHO_MODELLE[e]['name']}. Am Gerät wurde nichts verändert. Bitte den Echo abziehen und nur den R1 anstecken.")
+        if zs == "mehrere":
+            raise m.Gesperrt(f"Schutz: Am Kabel hängen mehrere passende Geräte ({st.get('info')}). Es wurde nichts gesendet. Bitte nur den R1 anstecken.")
+        if (f := st.get("fremd")) and not job.get("fremd_gesagt"):
+            job["fremd_gesagt"] = True
+            log("Bleibt unberührt: " + ", ".join(f"{x['name']} ({x['weg']})" for x in f))
+        if zs == "fastbootd":  # fastbootd (Android-Userspace) entsperrt nicht -> in den echten Bootloader
+            _ziel_binden("r1", st)
             _r1_fb(job, log, "reboot-bootloader", ok_fail=True, timeout=60)
             time.sleep(5)
             continue
-        if z == "fastboot":
-            log("R1 ist im Fastboot-Modus.")
+        if zs == "fastboot":
+            _ziel_binden("r1", st)
+            log(f"R1 ist im Fastboot-Modus ({st['geraet']}).")
             return
-        if z == "adb_gesperrt" and gesagt != z:
-            gesagt = z
+        if zs in ("fastboot_unklar", "unklar"):
+            _schutz_frage(job, log, "r1", st["geraet"], st.get("info") or "Gerät", per_adb=zs == "unklar")
+        elif zs == "adb_gesperrt" and gesagt != zs:
+            gesagt = zs
             job["hinweis"] = "Am R1 „USB-Debugging zulassen“ antippen (Haken bei „Immer zulassen“)."
             log(job["hinweis"])
-        elif z == "adb" and time.time() - gesendet > 60:
-            gesendet = time.time()
-            log("R1 per adb gefunden (" + (st.get("info") or st.get("geraet") or "") + "). Schicke ihn in den Fastboot-Modus …")
-            c, out = _r1_adb("-s", st["geraet"], "reboot", "bootloader", timeout=30)
+        elif zs == "adb" and time.time() - gesendet > 60:
+            if versuche >= 3:
+                raise RuntimeError("Der R1 startet jedes Mal wieder normal statt in den Fastboot-Modus. Ist der Entwicklermodus frei? "
+                                   "Sonst den R1 mit dem offiziellen Rabbit Flash Tool in den Fastboot-Modus bringen und nochmal starten.")
+            gesendet, versuche = time.time(), versuche + 1
+            _ziel_binden("r1", st)
+            z.ok.add(st["geraet"])  # im Fastboot-Modus hat er dieselbe Seriennummer
+            log(f"R1 per adb gefunden ({st.get('info') or ''}, {st['geraet']}). Schicke ihn in den Fastboot-Modus …")
+            c, out = _r1_adb("reboot", "bootloader", timeout=30)
             if c != 0:
                 log("adb reboot bootloader: " + out.strip()[-200:])
-        elif z == "preloader" and gesagt != z:
-            gesagt = z
+        elif zs == "preloader" and gesagt != zs:
+            gesagt = zs
             log("Der R1 ist im Start-Modus. Für den Entwicklermodus-Weg bitte normal einschalten (rabbitOS) und anstecken.")
-        elif z == "keins" and not gesagt:
-            gesagt = z
+        elif zs == "keins" and not gesagt:
+            gesagt = zs
             job["hinweis"] = R1_DEV_HINWEIS
             log("Warte auf den R1 (adb oder fastboot) …")
         time.sleep(2)
@@ -78360,7 +78625,6 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
 
 
 def _r1_flash(job: dict, log, a: dict) -> str:
-    os.environ.pop("ANDROID_SERIAL", None)
     d = _r1_dir()
     backup = bool(a.get("sicherung"))
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
@@ -78381,7 +78645,7 @@ def _r1_flash(job: dict, log, a: dict) -> str:
     bdir = None
     weg = str(a.get("weg") or "auto")
     zst = _r1_state(quick=True)["zustand"] if weg != "mtk" else "keins"
-    if weg == "entwickler" or (weg == "auto" and zst in ("adb", "adb_gesperrt", "fastboot", "fastbootd")):
+    if weg == "entwickler" or (weg == "auto" and zst in ("adb", "adb_gesperrt", "fastboot", "fastbootd", "unklar", "fastboot_unklar", "mehrere")):
         # Offizieller Rabbit-Entwicklermodus: rabbitOS gibt adb frei bzw. der R1 ist schon in fastboot -> kein kurzer Start-Modus,
         # kein mtkclient. Eine Komplett-Sicherung gibt es auf diesem Weg nicht; zurück zu rabbitOS geht mit dem Rabbit Flash Tool.
         if backup:
@@ -78409,12 +78673,14 @@ def _r1_flash(job: dict, log, a: dict) -> str:
                                "auf „unlock“ stellen (R1 muss dabei an und online sein), dann nochmal umflashen. Am R1 wurde nichts gelöscht.")
     _r1_fb(job, log, "-w", ok_fail=True)
     _r1_fb(job, log, "--disable-verity", "--disable-verification", "flash", "vbmeta", str(vb), timeout=120)
+    _ziel("r1").fb_vorher = {g["serie"] for g in _geraeteschutz().fastboot_geraete()}
     _r1_fb(job, log, "reboot-fastboot", ok_fail=True, timeout=60)
     _r1_wait(job, log, "fastbootd", 180, "Der R1 kommt nicht in den Fastboot-Modus für Systempartitionen (fastbootd).")
     for part in ("userdata", "metadata"):
         _r1_fb(job, log, "format:ext4", part, ok_fail=True, timeout=300)
     _r1_fb(job, log, "flash", "system", str(img), timeout=1800, p0=63, p1=84)
     _r1_fb(job, log, "reboot", ok_fail=True, timeout=60)
+    _ziel("r1").serie = ""  # frisches System: neu erkennen (gleiche Seriennummer wie eben beim Beschreiben oder als R1 erkannt)
     msg = _r1_einrichten(job, log, a, 85, 99)
     if bdir:
         msg += f" Die Sicherung liegt auf {'diesem Knoten' if _r1_check()['knoten'] else 'diesem PC'} unter {bdir}."
@@ -78441,8 +78707,11 @@ def _r1_restore(job: dict, log, a: dict) -> str:
         log("", 5 + 15 * (i + 1) / (len(parts) + 1))
     _r1_step(job, log, "Original zurückschreiben", 21, "R1 ausschalten (Einstellungen › Ausschalten), USB-Kabel abziehen und wieder einstecken, sobald der Bildschirm dunkel ist. "
              "Ist er gerade in Jarvis: einfach anstecken, Jarvis schaltet ihn um.")
-    if _r1_state(quick=True)["zustand"] == "adb":
-        _r1_adb("reboot", "-p", timeout=20)
+    st = _r1_state(quick=True)
+    if st["zustand"] == "adb":  # nur ein erkannter R1 am Kabel, nie ein anderes Gerät
+        _ziel_binden("r1", st)
+        c, out = _r1_adb("reboot", "-p", timeout=20)
+        log("R1 schaltet sich aus." if c == 0 else "Ausschalten ging nicht: " + out[-200:])
     job["abbrechbar"] = False
     lines = ["w " + ",".join(parts) + " " + ",".join(f"{p}.img" for p in parts), "e metadata", "es userdata 8192"]
     if "seccfg.img" in want and a.get("sperren", True):
@@ -78477,6 +78746,8 @@ def _r1_pc_do(action: str, a: dict) -> dict:
             return {"fehler": "Jetzt nicht mehr abbrechen: Der R1 wird gerade beschrieben. Bitte Kabel stecken lassen, bis es fertig ist."}
         j["abbrechen"] = True
         return {"meldung": "Wird abgebrochen …"}
+    if action == "r1_antwort":
+        return _schutz_antwort(_r1_pc.get("job"), a)
     return {"fehler": f"Unbekannte R1-Aktion {action}"}
 
 
@@ -78679,9 +78950,9 @@ async def _r1_watch(dev: str, target: str) -> None:
                     announce("Rabbit R1: Keine Antwort mehr vom Gerät, an dem der R1 steckt.", "warn", push_too=True, source="Rabbit R1")
                     return
                 continue
-            j.update({k: x.get(k) for k in ("prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar")},
+            j.update({k: x.get(k) for k in ("prozent", "schritt", "hinweis", "frage", "fertig", "ok", "meldung", "abbrechbar")},
                      log=str(x.get("log") or "")[-4000:], seen=time.time())
-            snap = {k: j.get(k) for k in ("id", "titel", "prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar")}
+            snap = {k: j.get(k) for k in ("id", "titel", "prozent", "schritt", "hinweis", "frage", "fertig", "ok", "meldung", "abbrechbar")}
             if snap != last_snap:  # nur bei Änderung, sonst füllt sich die Ereignis-Tabelle
                 last_snap = snap
                 emit("r1-job", snap)
@@ -78756,6 +79027,8 @@ async def r1_post(request: Request):
             if not _r1_srv.get("ziel"):
                 return JSONResponse({"meldung": "Es läuft nichts."})
             return JSONResponse(await _esp_pc_only(dev, "r1_cancel", {}, 20, target=_r1_srv["ziel"]))
+        if a == "antwort":  # Geräteschutz: „Ist das der Rabbit R1?“ Ja/Nein zu genau dieser Seriennummer
+            return JSONResponse(await _esp_pc_only(dev, "r1_antwort", {"serie": str(d.get("serie") or "")[:64], "ja": d.get("ja") is True}, 20, target=_r1_srv["ziel"]))
         if a == "job":
             j = _r1_srv.get("job")
             return JSONResponse({"job": j})
@@ -79047,29 +79320,48 @@ def _spot_backups() -> list[dict]:
 
 
 def _spot_state() -> dict:
-    """keins | fastboot | twrp | adb | adb_gesperrt – was am Kabel hängt (Fire OS, TWRP oder LineageOS)."""
-    adb = _r1_tool("adb")
-    if adb:
-        c, out = _r1_run([adb, "devices"], 10)
-        devs = [ln.split()[:2] for ln in out.splitlines()[1:] if len(ln.split()) >= 2 and ln.split()[1] in ("device", "unauthorized", "recovery")]
-        for serial, mode in devs:
-            if mode == "unauthorized":
-                if len(devs) == 1:
-                    return {"zustand": "adb_gesperrt", "geraet": serial}
-                continue
-            c2, prod = _r1_run([adb, "-s", serial, "shell", "getprop ro.product.device; getprop ro.product.model; getprop ro.twrp.version"], 10)
-            m = echo_modell(prod)
-            if len(devs) == 1 or m:
-                lines = (prod.splitlines() + ["", "", ""])[:3]
-                return {"zustand": "twrp" if mode == "recovery" or lines[2].strip() else "adb", "geraet": serial, "modell": m,
-                        "info": " · ".join(x for x in lines if x.strip())[:160]}
-    fb = _r1_tool("fastboot")
-    if fb:
-        c, out = _r1_run([fb, "devices"], 8)
-        if c == 0 and out.strip():
-            c3, pr = _r1_run([fb, "getvar", "product"], 8)
-            return {"zustand": "fastboot", "geraet": out.split()[0], "modell": echo_modell(pr)}
-    return {"zustand": "keins"}
+    """keins | fastboot | twrp | adb | adb_gesperrt | mehrere: Echo am USB-Kabel (Fire OS, TWRP oder LineageOS).
+    Nur ein am Codenamen erkannter Echo zählt, andere Geräte stehen in „fremd“ und werden nicht angefasst."""
+    m, z = _geraeteschutz(), _ziel_da("echo")
+    liste = m.geraete()
+    eigen, _unklar = _schutz_wahl("echo", liste)
+    fremd = _schutz_fremd("echo", liste)
+    bereit = [g for g in eigen if g["zustand"] in ("device", "recovery")]
+    if len(bereit) > 1:
+        return {"zustand": "mehrere", "info": ", ".join(g["serie"] for g in bereit), "fremd": fremd}
+    if bereit:
+        g = bereit[0]
+        return {"zustand": "twrp" if g["zustand"] == "recovery" or g["twrp"].strip() else "adb", "geraet": g["serie"], "modell": g["modell"],
+                "info": " · ".join(x for x in (g["modell"], g["name"], g["twrp"]) if x)[:160], "lineage": g["lineage"], "fremd": fremd}
+    zu = [g for g in [*eigen, *_unklar] if g["zustand"] in ("unauthorized", "authorizing")]
+    if len(zu) == 1:
+        return {"zustand": "adb_gesperrt", "geraet": zu[0]["serie"], "fremd": fremd}
+    fbs = [g for g in m.fastboot_geraete() if g["art"] == "echo" or z and g["serie"] in z.ok]
+    if len(fbs) > 1:
+        return {"zustand": "mehrere", "info": ", ".join(g["serie"] for g in fbs), "fremd": fremd}
+    if fbs:
+        return {"zustand": "fastboot", "geraet": fbs[0]["serie"], "modell": fbs[0]["modell"], "fremd": fremd}
+    return {"zustand": "keins", "fremd": fremd}
+
+
+def _schutz_extern(job: dict, log) -> None:
+    """Vor jedem fremden Programm (firebreak, TECHO5): adb zeigt ihm nur den Echo (AdbFilter in _spot_env). Fastboot geht direkt über
+    USB, deshalb darf dort kein anderes Gerät stehen."""
+    z, m, t0 = _ziel("echo"), _geraeteschutz(), time.time()
+    while True:
+        steckt = bool(z.serie) and m.hat_kabel(z.serie)  # der Echo läuft gerade: dann ist jedes andere Fastboot-Gerät fremd
+        if _spot_state()["zustand"] == "mehrere":
+            raise m.Gesperrt("Schutz: Am Kabel hängen mehrere Echos. Es wurde nichts gesendet. Bitte nur den einen anstecken.")
+        fremd = [g for g in m.fastboot_geraete() if g["serie"] not in z.ok and (g["art"] != "echo" or steckt)]
+        if not fremd:
+            return
+        if len(fremd) > 1 or fremd[0]["art"] != "unklar" or steckt or time.time() - t0 > 1800:
+            raise m.Gesperrt("Schutz: Am Kabel hängt noch ein anderes Gerät im Fastboot-Modus (" + ", ".join(g["serie"] for g in fremd)
+                             + "). Es wurde nichts gesendet. Bitte abziehen und nochmal starten.")
+        _schutz_frage(job, log, "echo", fremd[0]["serie"], f"Gerät im Fastboot-Modus ({fremd[0]['produkt'] or 'ohne Namen'})")
+        if job.get("abbrechen") and job.get("abbrechbar"):
+            raise _R1Stop()
+        time.sleep(1)
 
 
 def _t5_usb_da() -> bool:
@@ -79093,14 +79385,14 @@ def _spot_check() -> dict:
         hinderung = "Am Mac geht das Umflashen hier noch nicht. Bitte Jarvis-Knoten (Raspberry Pi) oder einen Linux-/Windows-PC nehmen."
     st = _spot_state()
     if st["zustand"] == "keins" and _t5_usb_da():
-        st = {"zustand": "techo5", "modell": "rook", "info": "Echo Spot mit TECHO5"}
+        st = {"zustand": "techo5", "modell": "rook", "info": "Echo Spot mit TECHO5", "fremd": st.get("fremd")}
     j = _spot_pc["job"]
     return {"os": "windows" if nt else _sys.platform, "arch": arch,
             "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
             "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
             "firebreak": _spot_fb_ok(), "usbdk": _r1_usbdk(), "hinderung": hinderung, "zustand": st["zustand"], "modell": st.get("modell", ""),
-            "geraet": st.get("info") or st.get("geraet", ""), "sicherungen": _spot_backups(),
-            "job": {k: j.get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung", "art")} if j else None}
+            "geraet": st.get("info") or st.get("geraet", ""), "fremd": st.get("fremd") or [], "sicherungen": _spot_backups(),
+            "job": {k: j.get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "frage", "meldung", "art")} if j else None}
 
 
 def _spot_udev(log) -> None:
@@ -79161,6 +79453,12 @@ def _spot_env() -> dict:
     if os.name == "nt":
         tools.append(str(_spot_dir() / "libusb" / "VS2022" / "MS64" / "dll"))
     env["PATH"] = os.pathsep.join([*dict.fromkeys(tools), env.get("PATH", "")])
+    # Schutz: fremde Programme sprechen adb nur durch den Filter und sehen dort nur den Echo dieses Auftrags
+    z = _ziel("echo")
+    env.pop("ANDROID_SERIAL", None)
+    env["ANDROID_ADB_SERVER_PORT"] = str(z.port())
+    if z.serie:
+        env["ANDROID_SERIAL"] = z.serie
     if not env.get("SSL_CERT_FILE"):  # firebreak lädt selbst: certifi zusätzlich zum Windows-Speicher (wie bei Jarvis)
         try:
             import certifi  # noqa: PLC0415
@@ -79315,6 +79613,7 @@ def _spot_teil_tick(job: dict, teil: dict, ziel_dir: Path | None) -> float:
 
 def _spot_fb_lauf(job: dict, log, args: list[str], opts: list[str], p0: float, p1: float, timeout: float,
                   fehler: str) -> tuple[int, list[str]]:
+    _schutz_extern(job, log)
     cmd = [str(_spot_fb_py()), "-m", "firebreak", *args, *opts]
     log("$ firebreak " + " ".join([*args, *opts]))
     p = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, stdin=_subprocess.DEVNULL, cwd=str(_spot_dir()),
@@ -79391,7 +79690,7 @@ def _spot_wait(job: dict, want: tuple, timeout: float, fehler: str) -> dict:
             raise _R1Stop()
         st = _spot_state()
         if st["zustand"] in want:
-            return st
+            return _ziel_binden("echo", st)
         time.sleep(2)
     raise RuntimeError(fehler)
 
@@ -79447,10 +79746,7 @@ def _spot_twrp(job: dict, log, p0: float, p1: float) -> dict:
     """Spot in TWRP bringen (firebreak twrp schreibt nichts) und warten, bis adb im Recovery antwortet."""
     if _spot_state()["zustand"] != "twrp":
         _spot_fb(job, log, ["twrp"], p0, p1, timeout=900, fehler="TWRP starten")
-    st = _spot_wait(job, ("twrp",), 240, "Der Spot meldet sich nicht im TWRP (Recovery). Strom kurz ab und nochmal starten.")
-    if st.get("geraet"):
-        os.environ["ANDROID_SERIAL"] = st["geraet"]
-    return st
+    return _spot_wait(job, ("twrp",), 240, "Der Spot meldet sich nicht im TWRP (Recovery). Strom kurz ab und nochmal starten.")
 
 
 def _spot_lineage(job: dict, log, img: Path, p0: float, p1: float, daten_neu: bool = True) -> None:
@@ -79467,9 +79763,7 @@ def _spot_lineage(job: dict, log, img: Path, p0: float, p1: float, daten_neu: bo
         if versuch:
             log(f"Spot war kurz weg ({out.strip().splitlines()[-1][:120] if out.strip() else '?'}), warte und kopiere nochmal ({versuch + 1}/3) …")
         try:
-            st = _spot_wait(job, ("twrp",), 120, "")
-            if st.get("geraet"):
-                os.environ["ANDROID_SERIAL"] = st["geraet"]
+            _spot_wait(job, ("twrp",), 120, "")
         except RuntimeError:
             pass
         time.sleep(3 if versuch else 0)
@@ -79517,15 +79811,15 @@ def _spot_img_installiert() -> str:
 def _spot_update(job: dict, log, a: dict) -> str:
     """System-Update für ein Echo mit Jarvis: neuestes LineageOS-Image des Modells über TWRP drüber spielen, Daten bleiben.
     Gibt es kein neueres Image, sagt Jarvis das ehrlich (Android 11 bekommt seit 02/2024 keine Google-Patches mehr)."""
-    os.environ.pop("ANDROID_SERIAL", None)
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
     _spot_tools(job, log, 1, 6)
     st = _spot_state()
+    if st["zustand"] == "mehrere":
+        raise _geraeteschutz().Gesperrt(f"Schutz: Am Kabel hängen mehrere Echos ({st.get('info')}). Bitte nur den einen anstecken.")
     if st["zustand"] not in ("adb", "twrp"):
         raise RuntimeError("Der Echo ist nicht per USB " + _hier() + " zu sehen. Micro-USB-Kabel anstecken (Daten-Kabel) und nochmal starten.")
-    if st.get("geraet"):
-        os.environ["ANDROID_SERIAL"] = st["geraet"]
-    m = st.get("modell") or str(a.get("modell") or "") or "rook"
+    _ziel_binden("echo", st)
+    m = st["modell"]
     x = ECHO_MODELLE.get(m) or ECHO_MODELLE["rook"]
     _r1_step(job, log, "Neuestes Image suchen", 6)
     pick = _spot_image(job, log, 6, 8, m, nur_info=True)
@@ -79549,9 +79843,7 @@ def _spot_update(job: dict, log, a: dict) -> str:
     _r1_step(job, log, "In TWRP starten", 41, "Kabel und Strom stecken lassen.")
     if _spot_state()["zustand"] != "twrp":
         _r1_adb("reboot", "recovery", timeout=30)
-    st2 = _spot_wait(job, ("twrp",), 240, f"{x['kurz']} meldet sich nicht im TWRP. Strom kurz ab, dann nochmal „Update“.")
-    if st2.get("geraet"):
-        os.environ["ANDROID_SERIAL"] = st2["geraet"]
+    _spot_wait(job, ("twrp",), 240, f"{x['kurz']} meldet sich nicht im TWRP. Strom kurz ab, dann nochmal „Update“.")
     job["abbrechbar"] = False
     _r1_step(job, log, "Update aufspielen", 45, f"Kabel und Strom stecken lassen, bis {x['kurz']} neu startet.")
     try:
@@ -79576,7 +79868,6 @@ def _spot_update(job: dict, log, a: dict) -> str:
 
 
 def _spot_flash(job: dict, log, a: dict) -> str:
-    os.environ.pop("ANDROID_SERIAL", None)
     d = _spot_dir()
     backup = bool(a.get("sicherung"))
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
@@ -79604,8 +79895,8 @@ def _spot_flash(job: dict, log, a: dict) -> str:
     st1 = _spot_state()
     st = st1["zustand"]
     lin = ""
+    _ziel_binden("echo", st1)
     if st == "adb" and st1.get("geraet"):
-        os.environ["ANDROID_SERIAL"] = st1["geraet"]
         lin = _r1_sh("getprop ro.lineage.version", 15).strip()
     if st == "twrp":
         log(f"{x['kurz']} ist schon entsperrt (TWRP läuft).", 50)
@@ -79649,10 +79940,11 @@ def _spot_restore(job: dict, log, a: dict) -> str:
     name = str(a.get("sicherung") or "")
     if name and not _re.match(r"^[0-9A-Za-z_-]{1,40}$", name):
         raise RuntimeError("Ungültiger Name der Sicherung.")
-    os.environ.pop("ANDROID_SERIAL", None)
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
     _spot_tools(job, log, 1, 8)
-    if _spot_state()["zustand"] == "adb":
+    st = _spot_state()
+    if st["zustand"] == "adb":  # nur ein erkannter Echo am Kabel
+        _ziel_binden("echo", st)
         _r1_adb("reboot", "recovery", timeout=30)
     job["abbrechbar"] = False
     if name:
@@ -79697,6 +79989,7 @@ def _t5_werkzeuge(log) -> Path:
 
 def _t5_lauf(job: dict, log, cmd: list[str], cwd: Path, p0: float, p1: float, schritte: int, timeout: float, fehler: str) -> None:
     """Ein TECHO5-Werkzeug laufen lassen, jede Zeile ins Protokoll; „== Schritt“ schiebt den Fortschritt weiter."""
+    _schutz_extern(job, log)
     log("$ " + " ".join(Path(c).name if i < 2 else c for i, c in enumerate(cmd)))
     # Sven (24.12.): install-spot.py brach am PC beim Release-Manifest ab („CERTIFICATE_VERIFY_FAILED … unable to get issuer
     # certificate“). Python auf Windows kennt nur die Stammzertifikate, die Windows schon geladen hat; Jarvis selbst nimmt certifi
@@ -79737,7 +80030,7 @@ def _spot_techo5_sicher(job: dict, log, a: dict) -> str:
         try:
             st = _spot_state()
             ser = st.get("geraet") or ""
-            if st.get("zustand") == "adb" and ser and _r1_sh("getprop ro.lineage.version", 15).strip():
+            if st.get("zustand") == "adb" and ser and _ziel_binden("echo", st) and _r1_sh("getprop ro.lineage.version", 15).strip():
                 log("Umbau abgebrochen, am Spot läuft noch Android. Jarvis kommt wieder nach vorn …")
                 # (die Auto-Pflege wartet, solange dieser Auftrag läuft, und prüft Sperre/App danach selbst)
                 _adb_pc_run(ser, "shell", f"pm grant {R1_PKG} android.permission.RECORD_AUDIO", timeout=15)
@@ -79801,7 +80094,6 @@ def _t5_konsole_da(log, a: dict) -> bool:
 
 def _spot_techo5(job: dict, log, a: dict) -> str:
     """Echo Spot mit LineageOS -> TECHO5. Erst ganze Sicherung, dann Umbau. Danach Jarvis-Add-on über die Setup-Seite."""
-    os.environ.pop("ANDROID_SERIAL", None)
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
     _r1_tools(job, log, 1, 5, mtk=False)
     _spot_win_drivers(job, log, 5, 7)
@@ -79814,8 +80106,8 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
         raise RuntimeError("Jarvis findet den Echo nicht am USB-Kabel, weder mit Android (LineageOS) noch mit TECHO5. "
                            "Daten-Kabel direkt " + _hier() + " einstecken (kein Hub), Echo am Strom lassen, dann nochmal starten.")
     ser = st["geraet"]
-    os.environ["ANDROID_SERIAL"] = ser
-    if (st.get("modell") or "rook") != "rook":
+    _ziel_binden("echo", st)
+    if st["modell"] != "rook":
         raise RuntimeError("TECHO5 gibt es hier nur für den Echo Spot (rook).")
     _r1_step(job, log, "Root-Zugang am Spot", 8)
     _r1_sh("echo_service adb root on", 20)
@@ -79854,7 +80146,6 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
         _t5_lauf(job, log, [py, str(tools / "tools" / "install-spot.py"), *args], tools, 46, 99, 6, 3 * 3600, "TECHO5 aufspielen")
     finally:
         pwf.unlink(missing_ok=True)
-    os.environ.pop("ANDROID_SERIAL", None)
     # Sven (24.12.): nach dem Umbau stand der Spot ohne WLAN da. Jetzt prüfen und, wenn er nicht drin ist, über USB eintragen.
     _r1_step(job, log, "WLAN prüfen", 99)
     a2 = {**a, "serial": ser}
@@ -80372,7 +80663,7 @@ from techo5lib import CONSOLE_TECHO5, Console, list_consoles
 ser = sys.argv[2]
 if not ser:
     ports = [u for _p, u in list_consoles(CONSOLE_TECHO5) if u]
-    ser = ports[0][:16] if ports else ""
+    ser = ports[0][:16] if len(ports) == 1 else ""
 if not ser:
     print("KEINE-KONSOLE"); sys.exit(3)
 c = Console(ser, CONSOLE_TECHO5)
@@ -80384,12 +80675,12 @@ print("OK" if out is not None or c.gone else "KEINE-ANTWORT")
 
 def _spot_android(job: dict, log, a: dict) -> str:
     """Echo Spot mit TECHO5 -> wieder Android (LineageOS) mit Jarvis-App."""
-    os.environ.pop("ANDROID_SERIAL", None)
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
     _spot_tools(job, log, 1, 8)
     _r1_step(job, log, "LineageOS laden und prüfen", 8)
     img = _spot_image(job, log, 8, 20, "rook")
     st = _spot_state()
+    _ziel_binden("echo", st)
     if st["zustand"] == "adb" and _r1_sh("getprop ro.lineage.version", 15).strip():
         raise RuntimeError("Am Spot läuft schon Android (LineageOS). Für Jarvis darauf: „Nur Jarvis einrichten“.")
     if st["zustand"] != "twrp":
@@ -80451,6 +80742,8 @@ def _spot_pc_do(action: str, a: dict) -> dict:
             return {"fehler": "Jetzt nicht mehr abbrechen: Der Spot wird gerade beschrieben. Bitte Kabel und Strom stecken lassen, bis es fertig ist."}
         j["abbrechen"] = True
         return {"meldung": "Wird abgebrochen …"}
+    if action == "spot_antwort":
+        return _schutz_antwort(_spot_pc.get("job"), a)
     return {"fehler": f"Unbekannte Spot-Aktion {action}"}
 
 
@@ -80751,9 +81044,9 @@ async def _spot_watch(dev: str, target: str) -> None:
                     announce("Echo Spot: Keine Antwort mehr vom Gerät, an dem der Spot steckt.", "warn", push_too=True, source="Echo Spot")
                     return
                 continue
-            j.update({k: x.get(k) for k in ("prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar")},
+            j.update({k: x.get(k) for k in ("prozent", "schritt", "hinweis", "frage", "fertig", "ok", "meldung", "abbrechbar")},
                      log=str(x.get("log") or "")[-4000:], seen=time.time())
-            snap = {k: j.get(k) for k in ("id", "titel", "prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar")}
+            snap = {k: j.get(k) for k in ("id", "titel", "prozent", "schritt", "hinweis", "frage", "fertig", "ok", "meldung", "abbrechbar")}
             if snap != last_snap:
                 last_snap = snap
                 emit("spot-job", snap)
@@ -80843,6 +81136,8 @@ async def spot_post(request: Request):
             if not _spot_srv.get("ziel"):
                 return JSONResponse({"meldung": "Es läuft nichts."})
             return JSONResponse(await _spot_abbrechen(dev))
+        if a == "antwort":  # Geräteschutz: „Ist das der Echo?“ Ja/Nein zu genau dieser Seriennummer
+            return JSONResponse(await _esp_pc_only(dev, "spot_antwort", {"serie": str(d.get("serie") or "")[:64], "ja": d.get("ja") is True}, 20, target=_spot_srv["ziel"]))
         if a == "job":
             return JSONResponse({"job": _spot_srv.get("job")})
         if a == "bericht":  # Absturz-/Mikro-/Wärme-Bericht vom Echo/R1 über den PC mit dem USB-Gerät
@@ -81824,7 +82119,7 @@ def _rund_check() -> dict:
 
 def _rund_chip(port: str) -> dict:
     """Chip fragen (esptool, schreibt nichts): Ist das wirklich ein ESP32-S3 mit 16 MB Flash und 8 MB PSRAM?"""
-    code, txt = _r1_run(_esp_esptool_cmd() + ["--port", port, "--after", "watchdog_reset", "flash_id"], 60)
+    code, txt = _r1_run(_esp_esptool_cmd(port) + ["--port", port, "--after", "watchdog_reset", "flash_id"], 60)
     g = lambda rx: (_re.search(rx, txt) or [None, ""])[1].strip()  # noqa: E731
     chip, mac = g(r"Chip is ([^\n]+)"), _rund_mac(g(r"MAC: ([0-9a-fA-F:]{17})"))
     if code != 0 or not mac:
@@ -81841,7 +82136,7 @@ def _rund_chip(port: str) -> dict:
 
 def _rund_esptool(job: dict, log, port: str, args: list[str], p0: float, p1: float, timeout: float = 900) -> None:
     """esptool mit Fortschritt (p0 bis p1 Prozent). Abbrechen geht nur, solange der Auftrag abbrechbar ist."""
-    cmd = _esp_esptool_cmd() + ["--port", port, "--chip", "esp32s3", "-b", "921600", "--after", "watchdog_reset"] + args
+    cmd = _esp_esptool_cmd(port) + ["--port", port, "--chip", "esp32s3", "-b", "921600", "--after", "watchdog_reset"] + args
     p = _subprocess.Popen(cmd, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT, stdin=_subprocess.DEVNULL, creationflags=_r1_nw())
     buf, zuletzt, ende, letzte = b"", -1, time.time() + timeout, ""
     teile, teil, vor = max(1, sum(1 for x in args if x.startswith("0x")) if "write_flash" in args else 1), 0, 0
@@ -82526,8 +82821,8 @@ async def _rund_watch(dev: str, target: str) -> None:
                     announce(f"{RUND_NAME}: Keine Antwort mehr vom Computer, an dem es steckt.", "warn", push_too=True, source=RUND_NAME)
                     return
                 continue
-            j.update({k: x.get(k) for k in ("prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar")}, log=str(x.get("log") or "")[-4000:], seen=time.time())
-            snap = {k: j.get(k) for k in ("id", "titel", "prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar")}
+            j.update({k: x.get(k) for k in ("prozent", "schritt", "hinweis", "frage", "fertig", "ok", "meldung", "abbrechbar")}, log=str(x.get("log") or "")[-4000:], seen=time.time())
+            snap = {k: j.get(k) for k in ("id", "titel", "prozent", "schritt", "hinweis", "frage", "fertig", "ok", "meldung", "abbrechbar")}
             if snap != vorher:
                 vorher = snap
                 emit("rund-job", snap)
@@ -85894,7 +86189,9 @@ def _reg_adb(a: dict, *args, timeout: float = 30) -> tuple[int, str]:
     if not adb:
         raise RuntimeError("adb fehlt. Am Knoten ist es dabei; am PC einmal das Rabbit-R1-Fenster öffnen (lädt die platform-tools) oder Android-SDK installieren.")
     ser = str(a.get("adb") or a.get("seriennr") or "")
-    return _reg_run([adb, *(["-s", ser] if ser else []), *args], timeout)
+    if not ser:  # nie „das eine, das gerade da ist“: das kann ein Handy mit WLAN-Debugging sein
+        raise RuntimeError("Welches Android-Gerät? Bitte in der Liste auswählen (Seriennummer fehlt).")
+    return _reg_run([adb, "-s", ser, *args], timeout)
 
 
 def _reg_adb_info(a: dict) -> dict:
@@ -127661,7 +127958,7 @@ def _handy_udev() -> None:
 
 def _handy_fremd(i: dict) -> bool:
     """R1 und Echo haben eigene Fenster und Apps und gehören nie hierher."""
-    if _HANDY_MARKEN.search(i.get("hersteller") or ""):
+    if (_re.split(r"[\s/_-]", (i.get("hersteller") or "").strip().lower()) or [""])[0] in _geraeteschutz().HANDY_MARKEN:
         return False
     t = " ".join(str(i.get(k) or "") for k in ("hersteller", "modell", "geraet", "name"))
     return bool(echo_modell(t) or _re.search(r"rabbit|\br1\b|gsi|\bphh|k65v1|amazon|lenovo_echo", t, _re.I))
@@ -127671,7 +127968,7 @@ def _handy_geraet(m):
     import types as _types  # noqa: PLC0415
     ordner = Path(os.environ.get("JARVIS_HANDY_DIR") or (Path.home() / ".openjarvis" / "handy"))
     return m.Handy(_types.SimpleNamespace(
-        run=_r1_run, download=_r1_download, step=_r1_step, adb=lambda: _r1_tool("adb"), fremd=_handy_fremd, Stop=_R1Stop, ordner=ordner,
+        run=_r1_run, download=_r1_download, step=_r1_step, adb=lambda: _r1_tool("adb"), fremd=_handy_fremd, schutz=_geraeteschutz(), Stop=_R1Stop, ordner=ordner,
         sudo=HEADLESS and _sys.platform.startswith("linux"),
         tools=lambda job, log, p0, p1: (_handy_udev(), _r1_tools(job, log, p0, p1, mtk=False, pruefen=False)),
         stream=lambda job, log, cmd, p0, p1, timeout, fehler: _r1_stream(job, log, cmd, p0, p1, timeout=timeout, fehler=fehler)))
