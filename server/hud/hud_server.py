@@ -2819,7 +2819,8 @@ def _srv_busy() -> str:
         live = _srv_live_tasks()
         if live:
             return f"Gedanken laufen noch ({len(live)})"
-        if (_q("SELECT COUNT(*) AS n FROM files WHERE status='verarbeite'", one=True) or {}).get("n"):
+        # Nur, was wirklich gelesen wird: hängengebliebene Dateien hielten das Update sonst für immer auf
+        if globals().get("_bg_files"):
             return "Dateien werden noch gelesen"
     except Exception:  # noqa: BLE001
         pass
@@ -15786,6 +15787,27 @@ def _fort_merken(title: str, secs: float) -> None:
     _kv_set("fort_dauer", d)
 
 
+_FORT_DATEI = _re.compile(r"^„.*“ einlesen$")
+
+
+def _fort_erfahrung(title: str) -> list[float]:
+    """Dauer früherer gleicher Arbeiten, sortiert. Bei Dateien zählt zur Not jede andere Dateiart."""
+    d = _fort_dauern()
+    alt = d.get(_fort_key(title)) or []
+    if not alt and _FORT_DATEI.match(str(title or "")):
+        alt = [x for k, v in d.items() if _FORT_DATEI.match(k) for x in v]
+    return sorted(alt)
+
+
+def _fort_erwartet(alt: list[float], lief: float = 0.0) -> float | None:
+    """Restzeit aus früheren Dauern. Läuft es schon länger als üblich, zählen nur die, die auch länger brauchten."""
+    mitte = alt[len(alt) // 2] if alt else 0
+    if mitte <= lief:
+        lang = [x for x in alt if x > lief]
+        mitte = lang[len(lang) // 2] if lang else 0
+    return mitte - lief if mitte > lief else None
+
+
 def _fort_sagen(secs: float | None) -> str:
     if secs is None:
         return ""
@@ -15813,12 +15835,11 @@ def task_fort(t: dict, count: dict, n: int) -> dict:
             if f.total:
                 return {"pct": min(100, int(f.done * 100 / f.total)), "rest": f.rest(), "art": "gemessen",
                         "text": f.text or (f"{int(f.done)} von {int(f.total)} {f.was}" if f.was else "")}
-            alt = sorted(_fort_dauern().get(_fort_key(t["text"])) or [])
-            lief = f.uhr() - j.fort_t0
-            if len(alt) >= 2:
-                sonst = alt[len(alt) // 2]
-                return {"pct": min(95, int(lief * 100 / sonst)), "rest": sonst - lief if lief < sonst else None, "art": "erfahrung",
-                        "text": f.text or ("" if lief < sonst else "dauert länger als sonst")}
+            alt, lief = _fort_erfahrung(t["text"]), f.uhr() - j.fort_t0
+            if alt:
+                rest = _fort_erwartet(alt, lief)
+                return {"pct": min(95, int(lief * 100 / (lief + rest))) if rest else 95, "rest": rest, "art": "erfahrung",
+                        "text": f.text or ("" if lief < alt[len(alt) // 2] else "dauert länger als sonst")}
             if n < 2:
                 return {"pct": None, "rest": None, "art": "offen", "text": f.text}
         weg = sum(count.get(k, 0) for k in ("fertig", "Fehler", "abgebrochen"))
@@ -16161,10 +16182,12 @@ async def tasks_list(limit: int = 30):
             except (ValueError, KeyError, TypeError):
                 r["now"] = ""
             r["fort"] = task_fort(r, cnt, r["n"])
-    reading = _q("SELECT id, ts, name FROM files WHERE status='verarbeite' ORDER BY ts DESC LIMIT 20")
-    reading = [f for f in reading if f["id"] not in globals().get("_bg_files", ())]  # die stehen schon als Gedanke da
+        fid = globals().get("_bg_file_tids", {}).get(r["id"])
+        if fid:
+            r["datei"] = fid  # das Fenster springt von der wartenden Datei auf ihren Gedanken
+    reading = lese_warten()
     running = (_q("SELECT COUNT(*) AS n FROM tasks WHERE status='denkt'", one=True) or {}).get("n", 0)
-    return JSONResponse({"tasks": rows, "reading": reading, "running": running, "onedrive": od_stand()}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"tasks": rows, "reading": reading[:20], "reading_n": len(reading), "running": running, "onedrive": od_stand()}, headers={"Cache-Control": "no-store"})
 
 
 @app.delete("/j/tasks/{tid}")
@@ -16257,7 +16280,8 @@ def _th_stand(low: str) -> dict | None:
     run = _q("SELECT id, text FROM tasks WHERE status='denkt' ORDER BY id DESC LIMIT 4")
     if not run:
         return None  # nichts läuft: normal beantworten
-    return {"handled": True, "say": " ".join(f"„{t['text'][:60]}“: {task_fort_sagen(t['id']) or 'läuft, Restzeit noch unbekannt'}." for t in run)}
+    wart = len(lese_warten())
+    return {"handled": True, "say": (f"{wart} {'Datei wartet' if wart == 1 else 'Dateien warten'} noch aufs Einlesen. " if wart else "") + " ".join(f"„{t['text'][:60]}“: {task_fort_sagen(t['id']) or 'läuft, Restzeit noch unbekannt'}." for t in run)}
 
 
 async def _th_talk(low: str) -> dict | None:
@@ -27898,6 +27922,7 @@ async def weltblick_fallback(path: str, request: Request):
 _bg_cur: _contextvars.ContextVar = _contextvars.ContextVar("jarvis_bg_job", default=None)
 _bg_jobs: dict[int, "_BgJob"] = {}
 _bg_files: set[int] = set()
+_bg_file_tids: dict[int, int] = {}  # Gedanke -> Datei
 BG_DEVICE = "jarvis"
 BG_SHOW_AFTER = 3.0   # Routine-Laeufe erst zeigen, wenn sie laenger dauern
 BG_KEEP = 150         # so viele selbst gestartete Gedanken bleiben in der Liste
@@ -28707,6 +28732,10 @@ def _bg_file_title(fid: int) -> str:
 async def _bg_file_watch(a, kw, job: _BgJob) -> None:
     fid = a[0] if a else kw.get("fid")
     _bg_files.add(fid)
+    if job.tid:
+        _bg_file_tids[job.tid] = fid
+        while len(_bg_file_tids) > 200:
+            _bg_file_tids.pop(next(iter(_bg_file_tids)))
     try:
         last = ""
         while True:
@@ -28715,6 +28744,11 @@ async def _bg_file_watch(a, kw, job: _BgJob) -> None:
             if s and s != last:
                 last = s
                 job.note(s)
+                m = _re.search(r"\bSeite (\d+) von (\d+)", s)
+                if m:  # gescannte Seiten: echtes Tempo statt Erfahrung
+                    job.fort.set(int(m[1]), int(m[2]), "Seiten")
+                elif job.fort.total:
+                    job.fort.set(0, 0)
     finally:
         _bg_files.discard(fid)
 
@@ -28733,6 +28767,109 @@ def _bg_file_cancel(a, kw):
 
 
 _bg_wrap("_file_process", _bg_file_title, watch=_bg_file_watch, summary=_bg_file_done, on_cancel=_bg_file_cancel)
+
+
+# ---------------- Dateien weiterlesen, die ein Neustart unterbrochen hat ----------------
+# Früher blieben sie für immer auf „wird eingelesen“: nie gelernt, nicht anklickbar, und das Selbst-Update wartete auf sie.
+LESE_START = 20.0      # s nach dem Start, erst soll Jarvis bedienbar sein
+LESE_VERSUCHE = 3      # so oft darf dieselbe Datei beim Lesen unterbrochen werden, dann ist Schluss (sie könnte schuld sein)
+_lese_an: set[int] = set()
+
+
+def lese_warten() -> list[dict]:
+    """Dateien, die noch aufs Einlesen warten, in Reihenfolge, mit geschätzter Zeit bis zum Fertigsein."""
+    try:
+        rows = _q("SELECT id, ts, name, size, origin FROM files WHERE status='verarbeite' ORDER BY id")
+        rows = [r for r in rows if r["id"] not in _bg_files and r["id"] not in _lese_an]
+        summe: float | None = 0.0
+        for i, r in enumerate(rows, 1):
+            je = _fort_erwartet(_fort_erfahrung(f"„{r['name']}“ einlesen"))
+            summe = summe + je if summe is not None and je else None
+            r["platz"], r["rest"] = i, summe
+        return rows
+    except Exception as exc:  # noqa: BLE001 - die Liste der Gedanken muss immer laden
+        print(f"Wartende Dateien: {exc}", flush=True)
+        return []
+
+
+async def lese_datei(fid: int) -> None:
+    if fid in _lese_an or fid in _bg_files:
+        return
+    _lese_an.add(fid)
+    try:
+        await _file_process(fid)
+    finally:
+        _lese_an.discard(fid)
+
+
+async def lese_nachholen(ids: list[int]) -> int:
+    """Eine Datei nach der anderen. Zählt vorher mit: Reißt eine Datei den Server mehrmals mit, wird sie nicht noch einmal gelesen."""
+    n = 0
+    while True:
+        offen = [x for x in lese_warten() if x["id"] in ids]  # neu Hochgeladenes liest der Upload selbst ein
+        if not offen:
+            break
+        fid, name = offen[0]["id"], offen[0]["name"]
+        v = _kv_get("lese_versuche", {}) or {}
+        z = int(v.get(str(fid), 0)) + 1
+        if z > LESE_VERSUCHE:
+            _q("UPDATE files SET status='Fehler', how=? WHERE id=?", (f"Wurde beim Einlesen {LESE_VERSUCHE}-mal unterbrochen", fid))
+            emit("files", {"id": fid, "name": name, "status": "Fehler"})
+        else:
+            _kv_set("lese_versuche", {**v, str(fid): z})
+            try:
+                await lese_datei(fid)
+                n += 1
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Datei] {name}: {exc}", flush=True)
+            if (_q("SELECT status FROM files WHERE id=?", (fid,), one=True) or {}).get("status") == "verarbeite":
+                _q("UPDATE files SET status='Fehler', how='Ließ sich nicht einlesen' WHERE id=?", (fid,))
+        v = _kv_get("lese_versuche", {}) or {}
+        if v.pop(str(fid), None) is not None:
+            _kv_set("lese_versuche", v)
+    return n
+
+
+@app.on_event("startup")
+async def _lese_start() -> None:
+    if PREFS_UPSTREAM:
+        return
+
+    ids = [x["id"] for x in lese_warten()]
+
+    async def los() -> None:
+        await asyncio.sleep(LESE_START)
+        try:
+            n = await lese_nachholen(ids)
+            if n:
+                event(f"{n} unterbrochene {'Datei' if n == 1 else 'Dateien'} fertig eingelesen")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Datei] Weiterlesen: {exc}", flush=True)
+    if ids:
+        app.state.lese_task = asyncio.create_task(los())
+
+
+@app.post("/j/files/{fid}/lesen")
+async def files_lesen(fid: int, request: Request):
+    """Wartende oder fehlgeschlagene Datei sofort einlesen, mit {"stopp": true} gar nicht mehr."""
+    f = _q("SELECT id, name, status FROM files WHERE id=?", (fid,), one=True)
+    if not f:
+        return JSONResponse({"ok": False, "msg": "Die Datei gibt es nicht mehr."}, status_code=404)
+    try:
+        stopp = bool((await request.json()).get("stopp"))
+    except Exception:  # noqa: BLE001 - ohne Angaben: einlesen
+        stopp = False
+    if fid in _bg_files or fid in _lese_an:
+        return JSONResponse({"ok": not stopp, "msg": "Wird gerade eingelesen." + (" Du kannst den Gedanken beenden." if stopp else "")})
+    if stopp:
+        _q("UPDATE files SET status='Fehler', how='Abgebrochen' WHERE id=? AND status='verarbeite'", (fid,))
+        emit("files", {"id": fid, "name": f["name"], "status": "Fehler"})
+        return JSONResponse({"ok": True, "msg": f"„{f['name']}“ wird nicht eingelesen."})
+    if f["status"] not in ("verarbeite", "Fehler", "kein Text"):
+        return JSONResponse({"ok": True, "msg": "Ist schon eingelesen."})
+    _q("UPDATE files SET status='verarbeite' WHERE id=?", (fid,))
+    asyncio.create_task(lese_datei(fid))
+    return JSONResponse({"ok": True, "msg": f"„{f['name']}“ wird jetzt eingelesen."})
 _bg_wrap("link_add", lambda url, *a, **kw: f"Link einlesen: {str(url)[:120]}", nest=True,
          summary=lambda a, kw, r: ("Fehler", str(r.get("msg") or r.get("detail") or "")) if isinstance(r, dict) and r.get("ok") is False
          else str((r or {}).get("msg") or "Link übernommen.") if isinstance(r, dict) else "Erledigt.",

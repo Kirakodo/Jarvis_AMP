@@ -1491,6 +1491,9 @@ weiter“, „Beende den Gedanken“ (mit „alle“ für alle laufenden).
 Gemessen wird am Tempo (z. B. 6 von 20 Dateien), sonst geschätzt aus früheren gleichen Arbeiten („ca.“). Gibt es noch
 keine Erfahrung, steht dort „Restzeit noch unbekannt“. Per Sprache: „Wie weit bist du mit den Gedanken?“.
 
+**Wartet aufs Einlesen:** Startet der Server mitten im Einlesen neu, liest Jarvis die übrigen Dateien danach von selbst weiter,
+eine nach der anderen. Antippen zeigt Platz in der Reihe und Restzeit, dazu **Jetzt einlesen** und **Nicht einlesen**.
+
 Ohne Dateien: Lange Aufgaben (z. B. mit Aufzählung, „vergleiche …“, „plane …“) oder Nachrichten, die mit „Aufgabe:“
 beginnen, plant die KI in bis zu 8 Schritte, auch mit Websuche und Schritten, die auf andere warten. Lohnt sich das
 nicht, antwortet Jarvis ganz normal. Einstellungen → Gedächtnis und Lernen → **Gedanken**: „nur bei Dateien“ und wie
