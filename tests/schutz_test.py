@@ -182,12 +182,14 @@ ordner = tmp / "pc"
 schlaf = "import time; time.sleep(120)"
 if os.name != "nt":   # Ein fremdes und ein verwaistes „llama-server“: Eltern sind nicht mehr dieses Jarvis
     exe, fremd = ordner / "llama" / "programm" / "llama-server", tmp / "llama-server"
-    shutil.copy2(shutil.which("sleep"), exe)
-    shutil.copy2(shutil.which("sleep"), fremd)
-    # Neuere Ubuntu-Versionen haben nur ein Sammelprogramm „coreutils“, das am Aufrufnamen erkennt, was es tun soll: also als „sleep“ aufrufen
-    start = "(exec -a sleep '{}' 120) >/dev/null 2>&1 & echo $!; "
-    ids = [int(x) for x in subprocess.run(["bash", "-c", start.format(exe) + start.format(fremd)], capture_output=True, text=True).stdout.split()]
-    eigen = subprocess.Popen(["sleep", "120"], executable=str(exe))
+    # Kopie der bash, die selbst wartet. Nicht „sleep“: Bei neuem Ubuntu ist das ein Sammelprogramm, das unter fremdem Namen nicht läuft
+    shutil.copy2(shutil.which("bash"), exe)
+    shutil.copy2(shutil.which("bash"), fremd)
+    os.mkfifo(tmp / "warten")
+    warten = f"exec 3<>'{tmp / 'warten'}'; read -t 120 -u 3; :"
+    ids = [int(x) for x in subprocess.run(["bash", "-c", '"$0" -c "$2" >/dev/null 2>&1 & echo $!; "$1" -c "$2" >/dev/null 2>&1 & echo $!', str(exe), str(fremd), warten],
+                                          capture_output=True, text=True).stdout.split()]
+    eigen = subprocess.Popen([str(exe), "-c", warten])
     time.sleep(0.5)
     check(jc.aufraeumen(psutil, ordner) == [], "gerade gestartete Prozesse bleiben")
     echt, jc.time = jc.time, type("Z", (), {"time": staticmethod(lambda: time.time() + 60), "sleep": time.sleep})
