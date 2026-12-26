@@ -342,7 +342,7 @@ for d in (f"host:transport:{WLAN}", f"host:tport:serial:{WLAN}", f"host-serial:{
           f"host:disconnect:{WLAN}", "host:reconnect"):
     empfangen.clear()
     r = frage(d, "shell:reboot")
-    check(r.startswith(b"FAIL") and not empfangen, f"abgelehnt, ohne dass der adb-Server es sieht: {d} -> {r[:60]}")
+    check(r.startswith(b"FAIL") and not empfangen, f"abgelehnt, ohne dass der adb-Server es sieht: {d} -> {r[:60]} {empfangen}")
 empfangen.clear()
 check(b"antwort-G0SPOT" in frage("host:transport-any", "shell:reboot") and all(WLAN not in x[1] and x[0] in ("", "G0SPOT") for x in empfangen),
       f"„irgendein Gerät“ wird zum Echo, nie zum Handy: {empfangen}")

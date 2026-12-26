@@ -366,6 +366,15 @@ class AdbFilter:
     @staticmethod
     def _nein(c: socket.socket, text: str) -> None:
         c.sendall(b"FAIL" + _paket(text.encode()))
+        # Rest wegwerfen, bis das Programm auflegt: sonst verwirft Windows die Absage (Verbindungsabbruch wegen ungelesener Daten)
+        try:
+            c.shutdown(socket.SHUT_WR)
+            c.settimeout(2)
+            ende = time.monotonic() + 5
+            while time.monotonic() < ende and c.recv(4096):
+                pass
+        except OSError:
+            pass
 
     def _weiter(self, c: socket.socket, dienst: str) -> None:
         with self._server() as s:
