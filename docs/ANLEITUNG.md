@@ -2826,6 +2826,24 @@ rechnen nicht mit. Es ist nichts einzustellen: Das Gerät meldet sich von selbst
 **Deine Programme gehen vor.** Jarvis rechnet mit niedrigster Priorität und höchstens auf der Hälfte der Kerne (Pi: 75 %, änderbar). Brauchen
 andere Programme den Rechner, hört er nach spätestens 3 Sekunden auf und macht erst nach 10 Sekunden Ruhe weiter. Bei Spiel/Vollbild, Akku,
 knappem Arbeitsspeicher oder zu warmem Pi sofort. Angefangene Arbeit geht an den Server zurück, es geht nichts verloren.
+Spiele und 3D-Programme erkennt Jarvis auch im Fenster (Minecraft, Blender). Auf Grafikkarten unter 8 GB rechnet er nur Antworten, auf die du
+wartest, solange du am PC sitzt. Ist ein anderes Programm vorne, zeichnet das Jarvis-Fenster sparsamer.
+
+**Schutz für die Hardware (PC, Pi und Server):** Diese Grenzen sind fest eingebaut und gelten auch, wenn der Anteil auf 100 % steht.
+
+| Was | Jarvis macht Pause | weiter |
+|---|---|---|
+| CPU | ab 85 °C (Pi 80 °C), früher, wenn der Hersteller weniger erlaubt | 10 °C kühler |
+| Grafikkarte | ab 80 °C | 10 °C kühler |
+| Arbeitsspeicher | wenn weniger als 3 % (mindestens 1,5 GB) frei sind. Qwen 4 geht schon früher raus | sobald Platz ist |
+| Grafikspeicher | über 95 % voll: Qwen 4 wird beendet | nach 10 Minuten mit mehr Reserve |
+
+Lässt sich die CPU-Temperatur nicht lesen (oft unter Windows), nimmt Jarvis höchstens die halbe CPU. Ist die der Grafikkarte nicht lesbar, macht er
+nach 10 Minuten Rechnen 2 Minuten Pause. Am Server wartet zuerst die Hintergrund-Arbeit, deine Antworten erst bei weiteren 8 °C mehr. Kein Programm
+kann einen Defekt ganz ausschließen (Alter, Staub, Netzteil), Überlastung durch Jarvis verhindern diese Grenzen.
+
+**Speicher wird immer frei:** Jarvis beendet seine KI-Programme samt Unterprozessen, räumt nach einem Absturz übrig gebliebene weg und startet
+einen Teil neu, der immer mehr Speicher braucht. Was er behoben hat, steht im Fenster Cluster.
 
 **Grafikkarte:** Einmal im Fenster Cluster auf „KI auf diesem PC einrichten“ drücken (oder „Richte die KI auf meinem PC ein“). Jarvis lädt
 Ollama (rund 2 GB, mit Prüfsumme) und dieselben Modelle wie der Server nach `.openjarvis/hud/data/ollama`. NVIDIA rechnet über CUDA, AMD über

@@ -4731,11 +4731,13 @@ const SCHLAF = (() => {
   return { S, grund, schlafen, wach };
 })();
 /* Handy im Ruhezustand: weniger Bilder pro Sekunde (das Display schafft bis 120, jedes Bild kostet Akku) */
-const ruheHandy = () => !coreState && document.body.classList.contains("mobile") && !document.body.classList.contains("echo");
+/* Am PC genauso sparsam, sobald ein anderes Programm vorne ist (Klasse pc-neben, pc-spiel = ein Spiel läuft): Das Jarvis-Fenster brauchte
+   sonst dauernd 8 bis 19 % der Grafikkarte, und Minecraft ruckelte (Sven, 26.12.) */
+const ruheHandy = () => { const k = document.body.classList; return !coreState && (k.contains("mobile") || k.contains("pc-neben")) && !k.contains("echo"); };
 const SPARBILD = (() => {
   let beruehrt = Date.now(), alt = 0, liste = [], listeT = 0;
   addEventListener("pointerdown", () => { beruehrt = Date.now(); }, { capture: true, passive: true });
-  const takt = () => Date.now() - beruehrt > 30000 ? 66 : 33;   // 30 Bilder/s, unberührt nach 30 s 15 Bilder/s
+  const takt = () => document.body.classList.contains("pc-spiel") ? 250 : document.body.classList.contains("pc-neben") ? 66 : Date.now() - beruehrt > 30000 ? 66 : 33;   // 30 Bilder/s, unberührt nach 30 s 15 Bilder/s
   /* Die Ringe des Kreises drehen sich gleich schnell weiter, aber in diesem Takt statt mit jedem Bild */
   function drehen() {
     let next = 250;
@@ -39383,9 +39385,14 @@ const CLU = (() => {
     $("#clu-legend").innerHTML = `<i class="c">CPU ${R(l.cpu)}</i> <i class="r">RAM ${R(l.ram)}</i> <i class="d">Disk ${R(l.disk)}</i>` + (l.gpu !== null && l.gpu !== undefined ? ` <i class="g">Grafik ${R(l.gpu)}</i>` : "");
   }
   /* ---- Kopfzeile am PC ---- */
-  let an = true, t = 0;
+  let an = true, t = 0, spielt = false; const steht = new Set();
+  /* Anderes Programm vorne: Bewegungen im Jarvis-Fenster langsamer zeichnen, bei einem Spiel fast anhalten */
+  function neben() { const weg = MODE === "pc" && !document.hasFocus(), k = document.body.classList; k.toggle("pc-neben", weg); k.toggle("pc-spiel", weg && spielt);
+    if (weg && spielt) { for (const a of document.getAnimations()) if (a.playState === "running" && a.animationName !== "spin" && a.effect && a.effect.getTiming().iterations === Infinity) { a.pause(); steht.add(a); } }   // „spin“ regelt SPARBILD
+    else if (steht.size) { for (const a of steht) try { a.play(); } catch {} steht.clear(); } }
+  addEventListener("focus", neben); addEventListener("blur", () => setTimeout(neben, 300));
   function zeige(s) {
-    const c = $("#head-cluster"); an = !!s.an; c.hidden = false;
+    const c = $("#head-cluster"); an = !!s.an; c.hidden = false; spielt = !!s.spiel || /^Spiel/.test(s.grund || ""); neben();
     const gpu = (s.gpus || []).length, laeuft = s.an && s.zustand === "rechnet";
     c.classList.toggle("akt", laeuft); c.classList.toggle("on", s.an && s.zustand === "bereit" && s.verbunden); c.classList.toggle("platz", s.an && s.zustand === "platz"); c.classList.toggle("aus", !s.an);
     const su = s.setup || {};
