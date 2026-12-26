@@ -167,6 +167,8 @@ async def gedanken():
     check(f["Teile bauen"]["art"] == "gemessen" and f["Teile bauen"]["text"] == "0 von 4 Teilen", f"Gemeldet: {f['Teile bauen']}")
     e = f["„Neu 7.pdf“ einlesen"]
     check(e["art"] == "erfahrung" and 35 < e["rest"] <= 40, f"Aus Erfahrung geschätzt: {e}")
+    check(h._fort_erfahrung("„x.docx“ einlesen") == h._fort_erfahrung("„y.pdf“ einlesen") and not h._fort_erfahrung("Etwas"), "Andere Dateiart: Erfahrung mit Dateien zählt")
+    check([h._fort_erwartet([10, 20, 60], x) for x in (0, 5, 30, 70)] == [20, 15, 30, None], "Dauert es länger als üblich, zählen die langen Läufe")
     check(f["Etwas ganz Neues"]["pct"] is None and f["Etwas ganz Neues"]["rest"] is None, "Unbekanntes: ehrlich keine Zahl")
     a = await h._th_talk("wie weit bist du mit den gedanken?")
     check(a and "„Teile bauen“: 0 %" in a["say"] and "Restzeit noch unbekannt" in a["say"], a and a["say"])
@@ -179,6 +181,54 @@ async def gedanken():
     check(v["pct"] == 50 and 55 < v["rest"] < 65, f"Eigene Aufgabe, 2 von 4 Schritten in 60 s: {v}")
 
 
+async def weiterlesen():
+    """Neustart mitten im Einlesen: früher blieben Dateien für immer auf „wird eingelesen“ und hielten das Selbst-Update auf."""
+    h._q("DELETE FROM files")
+    h._q("DELETE FROM tasks")
+    h._kv_set("fort_dauer", {})
+    h._fort_dauer["d"] = None
+    h._bg_files.clear()
+    check(h.lese_warten() == [], "Nichts wartet")
+    for i in (1, 2, 3):
+        p = h.DATA_DIR / f"d{i}.txt"
+        p.write_text(f"Inhalt Nummer {i}", encoding="utf-8")
+        h._q("INSERT INTO files(id, ts, name, mime, size, path, status, origin, learned) VALUES(?, ?, ?, 'text/plain', 9, ?, 'verarbeite', 'upload', 1)", (i, time.time() - 9999, f"d{i}.txt", str(p)))
+    check(h._srv_busy() != "Dateien werden noch gelesen", f"Liegengebliebene Dateien halten das Update nicht auf: {h._srv_busy()!r}")
+    w = (await liste())["reading"]
+    check([(x["platz"], x["rest"]) for x in w] == [(1, None), (2, None), (3, None)], f"Ohne Erfahrung keine erfundene Zeit: {w}")
+    h._fort_merken("„a.txt“ einlesen", 30)
+    check([x["rest"] for x in h.lese_warten()] == [30, 60, 90], "Zeit je Datei zählt sich auf")
+    h._kv_set("lese_versuche", {"2": h.LESE_VERSUCHE})
+
+    async def ki(*a, **k):
+        return {"text": ""}
+    h.ai_chat = ki
+    h._q("INSERT INTO files(id, ts, name, mime, size, path, status, origin, learned) VALUES(50, 1, 'neu.txt', 'text/plain', 9, '/x', 'verarbeite', 'upload', 1)")
+    n = await asyncio.wait_for(h.lese_nachholen([1, 2, 3]), 30)
+    st = {x["id"]: (x["status"], x["how"]) for x in h._q("SELECT id, status, how FROM files")}
+    check(n == 2 and st[1][0] == st[3][0] == "fertig", f"Nach dem Neustart fertig gelesen: {st}")
+    check(st[2][0] == "Fehler" and "3-mal unterbrochen" in st[2][1], f"Datei, die den Server mitreißt, wird nicht endlos versucht: {st[2]}")
+    check(st[50][0] == "verarbeite" and not h._kv_get("lese_versuche", {}), "Neue Uploads bleiben beim Upload, Zähler aufgeräumt")
+    j = await liste()
+    check(sorted(t["datei"] for t in j["tasks"] if t.get("datei")) == [1, 3], "Gedanke kennt seine Datei")
+
+    class R:
+        def __init__(self, d):
+            self.d = d
+
+        async def json(self):
+            return self.d
+    a = json.loads((await h.files_lesen(50, R({"stopp": True}))).body)
+    check(a["ok"] and h._q("SELECT status FROM files WHERE id=50", one=True)["status"] == "Fehler", f"Nicht einlesen: {a}")
+    a = json.loads((await h.files_lesen(2, R({}))).body)
+    for _ in range(100):
+        if h._q("SELECT status FROM files WHERE id=2", one=True)["status"] != "verarbeite":
+            break
+        await asyncio.sleep(0.1)
+    check(a["ok"] and h._q("SELECT status FROM files WHERE id=2", one=True)["status"] == "fertig", f"Jetzt einlesen: {a}")
+    check((await h.files_lesen(999, R({}))).status_code == 404, "Unbekannte Datei: 404")
+
+
 async def main():
     h._db_init()
     h._p3_init()
@@ -188,6 +238,7 @@ async def main():
     await bedienbar()
     await onedrive()
     await gedanken()
+    await weiterlesen()
 
 asyncio.run(main())
 print(f"{len(fehler)} Fehler" if fehler else "Alles gut")

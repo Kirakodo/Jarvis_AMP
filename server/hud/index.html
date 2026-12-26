@@ -11904,6 +11904,8 @@ document.addEventListener("click", e => {
   else if (act === "th-del") TASKS.del(+b.dataset.id);
   else if (act === "th-clear") TASKS.clear();
   else if (act === "th-od") TASKS.odJetzt();
+  else if (act === "th-datei") TASKS.pickDatei(+b.dataset.id);
+  else if (act === "th-lesen" || act === "th-lesen-aus") TASKS.lesen(+b.dataset.id, act === "th-lesen-aus");
   else if (act === "hist-pick") HIST.pick(+b.dataset.id);
   else if (act === "boot-test") { openDrawer(false); try { DS.open(false); } catch {} runBoot(true); }
 });
@@ -13511,8 +13513,8 @@ const THOUGHTS = {
     const running = th.filter(x => x.status === "denkt").length;
     const head = task.status === "denkt" ? `${task.paused ? "⏸ pausiert · " : running ? running + " denken gerade · " : ""}${done}/${th.length}` : `${th.length} Gedanken · ${task.status === "fertig" ? "fertig" : task.status}`;
     const openRows = new Set([...d.querySelectorAll(".th-out")].map(o => +o.dataset.id));
-    d.innerHTML = `<summary><svg class="i"><use href="#i-brain"/></svg><span>GEDANKEN</span><span class="bar"><i style="width:${th.length ? Math.round(done / th.length * 100) : 0}%"></i></span><span class="cnt">${head}</span></summary>
-      <div class="th-list">${th.map(x => `<div class="th-row ${x.status}" data-th="${x.id}" title="${escapeHtml(x.status)}${x.via ? " · " + escapeHtml(viaText(x.via)) : ""}"><span class="dot"></span><span class="t"><small>${this.kindIcon[x.kind] || ""}</small>${escapeHtml(x.title)}</span><span class="s">${x.status === "wartet" ? "wartet" : this.secs(x)}</span></div>${x.status === "denkt" && x.output && !openRows.has(x.id) ? `<div class="th-now">${escapeHtml(String(x.output).split("\n")[0].slice(0, 220))}</div>` : ""}${openRows.has(x.id) ? this.outHtml(x) : ""}`).join("")}</div>`;
+    ruhig(d, `<summary><svg class="i"><use href="#i-brain"/></svg><span>GEDANKEN</span><span class="bar"><i style="width:${th.length ? Math.round(done / th.length * 100) : 0}%"></i></span><span class="cnt">${head}</span></summary>
+      <div class="th-list">${th.map(x => `<div class="th-row ${x.status}" data-th="${x.id}" title="${escapeHtml(x.status)}${x.via ? " · " + escapeHtml(viaText(x.via)) : ""}"><span class="dot"></span><span class="t"><small>${this.kindIcon[x.kind] || ""}</small>${escapeHtml(x.title)}</span><span class="s">${x.status === "wartet" ? "wartet" : this.secs(x)}</span></div>${x.status === "denkt" && x.output && !openRows.has(x.id) ? `<div class="th-now">${escapeHtml(String(x.output).split("\n")[0].slice(0, 220))}</div>` : ""}${openRows.has(x.id) ? this.outHtml(x) : ""}`).join("")}</div>`);
     d._data = task;
     d.querySelector(".th-list").onclick = async e => {
       const row = e.target.closest(".th-row"); if (!row) return;
@@ -13583,9 +13585,30 @@ const THOUGHTS = {
     return true;
   },
 };
+/* Ruhig neu zeichnen: nur ändern, was sich wirklich geändert hat. Ein neues innerHTML alle 2 s ließ alles flackern
+   (Animationen von vorn) und verschluckte Klicks, wenn der Knopf zwischen Drücken und Loslassen ersetzt wurde. data-k = gleicher Eintrag. */
+function ruhig(el, html) {
+  const t = document.createElement("template"); t.innerHTML = html;
+  const gleich = (a, b) => a.nodeType === b.nodeType && a.nodeName === b.nodeName && (a.nodeType !== 1 || (a.dataset?.k || "") === (b.dataset?.k || ""));
+  (function abgleich(alt, neu) {
+    let a = alt.firstChild;
+    for (const n of [...neu.childNodes]) {
+      let x = a;
+      if (x && !gleich(x, n)) { x = n.dataset?.k ? [...alt.children].find(c => gleich(c, n)) : null; if (x) alt.insertBefore(x, a); }
+      if (!x) { alt.insertBefore(n, a); continue; }
+      if (x === a) a = a.nextSibling;
+      if (x.isEqualNode(n)) continue;
+      if (x.nodeType !== 1) { x.nodeValue = n.nodeValue; continue; }
+      for (const { name } of [...x.attributes]) if (!n.hasAttribute(name)) x.removeAttribute(name);
+      for (const { name, value } of n.attributes) if (x.getAttribute(name) !== value) x.setAttribute(name, value);
+      abgleich(x, n);
+    }
+    while (a) { const w = a; a = a.nextSibling; w.remove(); }
+  })(el, t.content);
+}
 /* ---------- Menü „Gedanken“: alle Aufgaben, laufend und fertig ---------- */
 const TASKS = {
-  sel: 0, isOpen: false, timer: null,
+  sel: 0, datei: 0, last: null, isOpen: false, timer: null,
   ago(ts) { const s = Date.now() / 1000 - ts; return s < 60 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : new Date(ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }); },
   badge(n) { for (const id of ["th-badge", "m-th-badge"]) { const b = $("#" + id); if (b) { b.hidden = !n; b.textContent = n; } } },
   open(on) {
@@ -13615,7 +13638,7 @@ const TASKS = {
     const f = pruef ? { pct: null, rest: null, art: "offen", text: `${n(o.geprueft)} Einträge geprüft` } : { pct: o.pct, rest: o.rest, art: "gemessen", text: "" };
     const was = o.pausiert ? "⏸ pausiert" : pruef ? "Sucht nach neuen und geänderten Dateien" : o.laeuft ? `Liest gerade: ${escapeHtml(o.datei || "…")}`
       : o.naechster ? `Kurze Pause, weiter gegen ${new Date(o.naechster * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : "Automatisches Lernen ist aus";
-    return `<div class="th-task th-od ${o.laeuft && !o.pausiert ? "denkt" : ""}"><span class="dot"></span><b>OneDrive einlesen</b>
+    return `<div data-k="od" class="th-task th-od ${o.laeuft && !o.pausiert ? "denkt" : ""}"><span class="dot"></span><b>OneDrive einlesen</b>
       <small class="zahlen">${n(o.gelernt)} von ${n(o.gesamt)} Dateien gelernt · ${n(o.offen)} warten${o.fehler ? ` · ${n(o.fehler)} nicht lesbar` : ""}</small>
       ${this.fort(f, o.pausiert)}<small class="now">▸ ${was}</small>
       ${o.error ? `<small class="bad">${escapeHtml(o.error)}</small>` : ""}
@@ -13647,24 +13670,54 @@ const TASKS = {
   show(j) {
     this.badge(j.running || 0);
     if (!this.isOpen) return;
-    j.reading = j.reading || [];
-    const run = j.tasks.filter(t => t.status === "denkt"), old = j.tasks.filter(t => t.status !== "denkt");
-    $("#th-info").textContent = `${run.length ? run.length + " läuft gerade" : "Nichts läuft gerade"} · ${j.tasks.length} Aufgaben${j.reading.length ? " · " + j.reading.length + " Dateien werden eingelesen" : ""}`;
+    this.last = j; j.reading = j.reading || [];
+    if (this.datei) {  // gewählte Datei wird jetzt gelesen (oder ist fertig): auf ihren Gedanken springen
+      const t = j.tasks.find(t => t.datei === this.datei);
+      if (t && !j.reading.some(f => f.id === this.datei)) { this.datei = 0; this.sel = t.id; }
+    }
+    const wart = j.reading_n || j.reading.length, run = j.tasks.filter(t => t.status === "denkt"), old = j.tasks.filter(t => t.status !== "denkt");
+    $("#th-info").textContent = `${run.length ? run.length + " läuft gerade" : "Nichts läuft gerade"} · ${j.tasks.length} Aufgaben${wart ? ` · ${wart} ${wart === 1 ? "Datei wartet" : "Dateien warten"}` : ""}`;
     const card = t => { const c = t.count || {}, done = (c.fertig || 0) + (c.Fehler || 0) + (c.abgebrochen || 0);
-      return `<button class="th-task ${t.status}${t.id === this.sel ? " sel" : ""}" data-act="th-pick" data-id="${t.id}"><span class="dot"></span><b>${escapeHtml(t.text)}</b>
+      return `<button class="th-task ${t.status}${t.id === this.sel && !this.datei ? " sel" : ""}" data-k="t${t.id}" data-act="th-pick" data-id="${t.id}"><span class="dot"></span><b>${escapeHtml(t.text)}</b>
         <small>${t.device === "jarvis" ? "⚙ von selbst · " : ""}${t.status === "denkt" ? `${t.paused ? "⏸ pausiert" : (c.denkt || 0) + " denken"} · ${done}/${t.n} fertig` : `${t.n} Gedanken · ${escapeHtml(t.status)}`} · ${this.ago(t.ts)}${t.files.length ? " · 📎 " + t.files.length : ""}</small>
         ${t.status === "denkt" && t.now ? `<small class="now">▸ ${escapeHtml(t.now)}</small>` : ""}
         ${t.status === "denkt" ? this.fort(t.fort, t.paused) : ""}</button>`; };
-    $("#th-tasks").innerHTML = this.odCard(j.onedrive) + (run.length ? '<div class="th-sec">LÄUFT GERADE</div>' + run.map(card).join("") : "")
-      + (j.reading.length ? '<div class="th-sec">WIRD EINGELESEN</div>' + j.reading.map(f => `<div class="th-task denkt"><span class="dot"></span><b>${escapeHtml(f.name)}</b><small>Datei wird gelesen · ${this.ago(f.ts)}</small></div>`).join("") : "")
-      + (old.length ? '<div class="th-sec">FERTIG</div>' + old.map(card).join("") : "")
-      || '<span class="hint">Noch keine Gedanken. Häng im Chat über die Büroklammer Dateien an und schreib eine Aufgabe dazu, oder gib Jarvis eine größere Aufgabe (z. B. „Aufgabe: …“).</span>';
+    const datei = f => `<button class="th-task wartet${f.id === this.datei ? " sel" : ""}" data-k="f${f.id}" data-act="th-datei" data-id="${f.id}"><span class="dot"></span><b>${escapeHtml(f.name)}</b>
+      <small>${this.platz(f)}</small><small class="fort">${f.rest != null ? this.rest(f.rest) : "Restzeit noch unbekannt"}</small></button>`;
+    ruhig($("#th-tasks"), (this.odCard(j.onedrive) + (run.length ? '<div class="th-sec" data-k="s-lauf">LÄUFT GERADE</div>' + run.map(card).join("") : "")
+      + (j.reading.length ? '<div class="th-sec" data-k="s-warten">WARTET AUFS EINLESEN</div>' + j.reading.map(datei).join("")
+        + (wart > j.reading.length ? `<span class="hint" data-k="mehr">und ${wart - j.reading.length} weitere</span>` : "") : "")
+      + (old.length ? '<div class="th-sec" data-k="s-fertig">FERTIG</div>' + old.map(card).join("") : ""))
+      || '<span class="hint">Noch keine Gedanken. Häng im Chat über die Büroklammer Dateien an und schreib eine Aufgabe dazu, oder gib Jarvis eine größere Aufgabe (z. B. „Aufgabe: …“).</span>');
+    if (this.datei) { this.dateiDetail(); return; }
     if (!this.sel && j.tasks.length) this.sel = (run[0] || j.tasks[0]).id;
     if (this.sel) this.detail();
   },
-  async pick(id) { this.sel = id; await this.load(); if (window.matchMedia("(max-width: 760px)").matches) $("#th-detail").scrollIntoView({ behavior: "smooth", block: "start" }); },
+  platz(f) { return f.platz === 1 ? "Kommt als Nächstes dran" : f.platz ? `Platz ${f.platz} in der Reihe` : "Wartet"; },
+  /* Wartende Datei angetippt: was es ist, wann sie dran ist, sofort einlesen oder weglassen */
+  async dateiDetail() {
+    const id = this.datei; let f; try { const r = await fetch(`/j/files/${id}`, { cache: "no-store" }); f = await r.json(); if (r.status === 404) f = { id, weg: true }; } catch { return; }
+    if (this.datei !== id || !f.id) return;
+    const box = $("#th-detail"), w = (this.last?.reading || []).find(x => x.id === id);
+    if (box._id !== "f" + id) { box._id = "f" + id; box.innerHTML = ""; }
+    const offen = f.status === "verarbeite", kb = (f.size || 0) / 1024;
+    const von = { onedrive: "aus OneDrive", upload: "hochgeladen", link: "aus einem Link", aufgabe: "aus dem Chat" }[f.origin] || (f.origin ? "Quelle: " + f.origin : "");
+    ruhig(box, f.weg ? '<span class="hint">Diese Datei gibt es nicht mehr.</span>' : `<h3>${escapeHtml(f.name)}</h3>
+      <span class="hint th-meta">${escapeHtml(["Hinzugefügt " + new Date(f.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }), kb ? (kb < 1024 ? Math.max(1, Math.round(kb)) + " KB" : (kb / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " MB") : "", von].filter(Boolean).join(" · "))}</span>
+      <div class="th-info"><b>STAND</b>${w ? `${this.platz(w)}. Jarvis liest eine Datei nach der anderen.${w.rest != null ? ` Bis diese fertig ist: ${this.rest(w.rest)}.` : ""}` : offen ? "Wird gleich gelesen." : escapeHtml(f.status + (f.how ? ": " + f.how : ""))}</div>
+      ${f.summary ? `<div class="th-res">${escapeHtml(f.summary)}</div>` : ""}
+      <div class="acts">${offen || f.status === "Fehler" ? `<button class="small-btn" data-act="th-lesen" data-id="${id}">Jetzt einlesen</button>` : ""}${offen ? ` <button class="small-btn" data-act="th-lesen-aus" data-id="${id}">Nicht einlesen</button>` : ""}</div>`);
+  },
+  async lesen(id, stopp) {
+    const j = await (await jpost(`/j/files/${id}/lesen`, stopp ? { stopp: true } : {})).json().catch(() => ({}));
+    toast(j.msg || "Das ging nicht"); setTimeout(() => this.load(), 400);
+  },
+  zeigDetail() { if (window.matchMedia("(max-width: 760px)").matches) $("#th-detail").scrollIntoView({ behavior: "smooth", block: "start" }); },
+  pickDatei(id) { this.datei = id; if (this.last) this.show(this.last); this.zeigDetail(); },
+  pick(id) { this.datei = 0; this.sel = id; if (this.last) this.show(this.last); else this.load(); this.zeigDetail(); },
   async detail() {
-    let t; try { t = await (await fetch(`/j/tasks/${this.sel}?full=1`, { cache: "no-store" })).json(); } catch { return; }
+    const sel = this.sel; let t; try { t = await (await fetch(`/j/tasks/${sel}?full=1`, { cache: "no-store" })).json(); } catch { return; }
+    if (this.sel !== sel || this.datei) return;  // inzwischen etwas anderes angetippt
     if (!t || !t.id) { this.sel = 0; return; }
     const box = $("#th-detail");
     if (box._id !== t.id) {
@@ -13677,17 +13730,17 @@ const TASKS = {
     const info = box.querySelector(".th-info");
     info.hidden = !t.info; if (t.info && info._v !== t.info) { info._v = t.info; info.innerHTML = `<b>WORUM ES GEHT</b>${escapeHtml(t.info)}`; }
     const fo = box.querySelector(".th-fort");
-    fo.hidden = t.status !== "denkt"; if (!fo.hidden) fo.innerHTML = this.fort(t.fort, t.paused, true);
+    fo.hidden = t.status !== "denkt"; if (!fo.hidden) ruhig(fo, this.fort(t.fort, t.paused, true));
     const cur = box.querySelector(".th-cur");
     cur.hidden = !(t.status === "denkt" && t.now);
-    if (!cur.hidden) cur.innerHTML = `<span class="dot"></span><span><b>${t.paused ? "PAUSIERT BEI" : "GERADE"}</b>${escapeHtml(t.now)}</span>`;
+    if (!cur.hidden) ruhig(cur, `<span class="dot"></span><span><b>${t.paused ? "PAUSIERT BEI" : "GERADE"}</b>${escapeHtml(t.now)}</span>`);
     this.logFill(box.querySelector(".th-log"), t.log || []);
     const res = box.querySelector(".th-res");
     if (t.result && res._v !== t.result) { res._v = t.result; res.innerHTML = renderMarkdown(t.result); }
     res.hidden = !t.result;
-    box.querySelector(".acts").innerHTML = t.status === "denkt" ? (t.paused ? `<button class="small-btn" data-act="th-resume" data-id="${t.id}">Fortsetzen</button>` : `<button class="small-btn" data-act="th-pause" data-id="${t.id}">Pausieren</button>`)
+    ruhig(box.querySelector(":scope > .acts"), t.status === "denkt" ? (t.paused ? `<button class="small-btn" data-act="th-resume" data-id="${t.id}">Fortsetzen</button>` : `<button class="small-btn" data-act="th-pause" data-id="${t.id}">Pausieren</button>`)
         + ` <button class="small-btn" data-act="th-stop" data-id="${t.id}">Beenden</button>`
-      : `<button class="small-btn" data-act="th-del" data-id="${t.id}">Aus der Liste löschen</button>`;
+      : `<button class="small-btn" data-act="th-del" data-id="${t.id}">Aus der Liste löschen</button>`);
   },
   meta(t) {
     const d = new Date(t.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "medium" });
