@@ -36,6 +36,8 @@ tmp = Path(tempfile.mkdtemp(prefix="spot-win-"))
 hud = tmp / "hud"
 hud.mkdir()
 shutil.copy2(ROOT / "server" / "hud" / "hud_server.py", hud / "hud_server.py")
+(hud / "assets").mkdir(exist_ok=True)
+shutil.copy2(ROOT / "server" / "hud" / "assets" / "jarvis_geraeteschutz.py", hud / "assets")  # ohne ihn flasht Jarvis nicht
 (hud / "autoupdate.flag").write_text("0", encoding="ascii")
 for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_"))]:
     os.environ.pop(k)

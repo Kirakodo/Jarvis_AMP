@@ -69,12 +69,15 @@ def log(x):
 """
 (fake / "bin" / "adb").write_text("#!" + sys.executable + "\n" + COMMON + """
 a = sys.argv[1:]
+serie = a[1] if a[:1] == ["-s"] else ""
+if serie: a = a[2:]
 log("adb " + " ".join(a))
-if a[:1] == ["-s"]:
-    a = a[2:]
+with open(ST.with_name("ziele.txt"), "a", encoding="utf-8") as f: f.write("adb|" + serie + "|" + " ".join(a) + "\\n")
+if serie == "192.168.1.50:41234": print("Samsung"); sys.exit(0)
 s = st()
 if a[:1] == ["devices"]:
     print("List of devices attached")
+    print("192.168.1.50:41234\\tdevice")  # Svens Handy: WLAN-Debugging bleibt an und darf nie einen Befehl bekommen
     if s.get("mode") == "adb":
         print("R1TEST\\t" + ("unauthorized" if s.get("unauth") else "device"))
     sys.exit(0)
@@ -90,7 +93,9 @@ if a[:2] == ["reboot", "bootloader"]:
     put(mode="fastboot"); sys.exit(0)
 if a[:1] == ["shell"]:
     c = a[1]
-    if "sys.boot_completed" in c: print("1")
+    if c.strip() == "getprop":
+        print("[ro.product.model]: [gsi_r1]\\n[ro.product.vendor.device]: [r1]\\n[ro.product.vendor.brand]: [rabbit]\\n[ro.build.fingerprint]: [rabbit/gsi_r1/r1:13/TQ3A/1:user/test-keys]")
+    elif "sys.boot_completed" in c: print("1")
     elif c.strip() == "id -u": print("0" if s.get("root") else "2000")
     elif c.startswith("stat -c %u"): print("10123")
     elif "shared_prefs" in c: print("OK")
@@ -99,7 +104,11 @@ if a[:1] == ["shell"]:
 """, encoding="utf-8")
 (fake / "bin" / "fastboot").write_text("#!" + sys.executable + "\n" + COMMON + """
 a = sys.argv[1:]
+serie = a[1] if a[:1] == ["-s"] else ""
+if serie: a = a[2:]
 log("fastboot " + " ".join(a))
+with open(ST.with_name("ziele.txt"), "a", encoding="utf-8") as f: f.write("fastboot|" + serie + "|" + " ".join(a) + "\\n")
+if serie == "192.168.1.50:41234": print("Samsung"); sys.exit(0)
 s = st()
 fb = s.get("mode") in ("fastboot", "fastbootd")
 if a[:1] == ["devices"]:
@@ -107,6 +116,8 @@ if a[:1] == ["devices"]:
     sys.exit(0)
 if not fb:
     print("< waiting for any device >"); sys.exit(1)
+if a[:2] == ["getvar", "product"]:
+    print("product: " + s.get("produkt", "k65v1_64_bsp"), file=sys.stderr); sys.exit(0)
 if a[:2] == ["getvar", "is-userspace"]:
     print("is-userspace: " + ("yes" if s["mode"] == "fastbootd" else "no"), file=sys.stderr); sys.exit(0)
 if a[:2] == ["getvar", "unlocked"]:
@@ -135,8 +146,23 @@ print("OKAY", file=sys.stderr); sys.exit(0)
 for f in ("adb", "fastboot"):
     (fake / "bin" / f).chmod(0o755)
 (fake / "py" / "mtkclient" / "__init__.py").write_text("", encoding="utf-8")
+# wie mtkclient f591dcf: die zwei Stellen, an denen der Geräteschutz der Start-Hülle hängt
+for d in ("config", "Library/DA"):
+    (fake / "py" / "mtkclient" / d).mkdir(parents=True)
+(fake / "py" / "mtkclient" / "config" / "mtk_config.py").write_text("""class MtkConfig:
+    meid = bytes(range(16))
+    def init_hwcode(self, hwcode): self.hwcode = hwcode
+""", encoding="utf-8")
+(fake / "py" / "mtkclient" / "Library" / "DA" / "mtk_da_handler.py").write_text("""class DaHandler:
+    teile = {}
+    def da_read_partition(self, name, parttype="user", display=True): return self.teile.get(name, b"")
+    def handle_da_cmds(self, mtk, cmd, args): return args()
+""", encoding="utf-8")
 (fake / "py" / "mtkclient" / "mtk.py").write_text(COMMON + """
 import os
+from types import SimpleNamespace as NS
+from mtkclient.config.mtk_config import MtkConfig
+from mtkclient.Library.DA.mtk_da_handler import DaHandler
 a = sys.argv[1:]
 assert a[0] == "script", a
 lines = Path(a[1]).read_text(encoding="utf-8").splitlines()
@@ -171,7 +197,12 @@ time.sleep(0.6)
 while st().get("mode") not in ("aus", "preloader"):
     time.sleep(0.1)
 slow = float(os.environ.get("FAKE_MTK_SLOW") or 0)
-for ln in lines:
+konf = MtkConfig(); konf.init_hwcode(int(os.environ.get("FAKE_MTK_CHIP") or "0x766", 16))
+da = DaHandler()
+marke = os.environ.get("FAKE_MTK_MARKE", "rabbit/r1/r1:13/TP1A/7:user/release-keys").encode()
+da.teile = {t: b"AVB0..fingerprint" + bytes(1) + marke + bytes(9) for t in os.environ.get("FAKE_MTK_TEILE", "boot_a init_boot_a vendor_boot_a vbmeta_a seccfg super").split()}
+gt = NS(config=konf, daloader=NS(get_partition_data=lambda parttype=None: [NS(name=t) for t in da.teile], shutdown=lambda bootmode=0: log("mtk-neustart")))
+def befehl(ln):
     p = ln.split(" ")
     if p[0] == "r":
         parts, files = p[1].split(","), p[2].split(",")
@@ -195,6 +226,8 @@ for ln in lines:
     elif ln == "reset":
         put(mode="fastboot" if st().get("unlocked") and not st().get("written") else "aus")
         print("Reset command was sent. Disconnect usb cable to power off.")
+for ln in lines:
+    da.handle_da_cmds(gt, ln.split(" ")[0], lambda: befehl(ln))
 """, encoding="utf-8")
 (fake / "py" / "serial" / "__init__.py").write_text("class Serial:\n    def __init__(self, *a, **k): raise OSError('kein Gerät')\n", encoding="utf-8")
 (fake / "py" / "serial" / "tools" / "__init__.py").write_text("", encoding="utf-8")
@@ -229,6 +262,8 @@ BASE = f"http://127.0.0.1:{srv.server_address[1]}"
 hud = tmp / "hud"
 hud.mkdir()
 shutil.copy2(ROOT / "server" / "hud" / "hud_server.py", hud / "hud_server.py")
+(hud / "assets").mkdir()
+shutil.copy2(ROOT / "server" / "hud" / "assets" / "jarvis_geraeteschutz.py", hud / "assets")
 (hud / "autoupdate.flag").write_text("0", encoding="ascii")
 for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_"))]:
     os.environ.pop(k)
@@ -237,6 +272,7 @@ os.environ["JARVIS_R1_DIR"] = str(tmp / "r1dir")
 os.chdir(hud)
 sys.path.insert(0, str(hud))
 import hud_server as h  # noqa: E402
+h._geraeteschutz().usb = lambda: {} if state().get("mode") in (None, "aus") else {"R1TEST": ("2B23", "CAFE")}
 sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
 h.R1_BASE = {"system": {"url": BASE + "/system.img.xz", "sha256": sha((web / "system.img.xz").read_bytes()),
                         "groesse": (web / "system.img.xz").stat().st_size, "entpackt": len(raw)},
@@ -306,7 +342,7 @@ r = h._pc_do("r1_flash", {"sicherung": True, "url": "https://jarvis.example:8765
 j = wait_job(90)
 L = flog()
 check(j.get("ok") is True, f"Entwicklermodus-Weg fertig: {j.get('meldung')}\n{j.get('log', '')[-1200:] if not j.get('ok') else ''}")
-check("mtk " not in L and "adb -s R1TEST reboot bootloader" in L, "kein mtkclient, R1 per adb in den Bootloader")
+check("mtk " not in L and "adb reboot bootloader" in L, "kein mtkclient, R1 per adb in den Bootloader")
 check(L.find("fastboot flashing unlock") < L.find("fastboot -w") and state().get("flashed_system"), "erst entsperren, dann löschen + system")
 check("keine Komplett-Sicherung" in (j.get("log") or ""), "Protokoll sagt: keine Sicherung auf diesem Weg")
 
@@ -356,6 +392,47 @@ h._pc_do("r1_flash", {"sicherung": False})
 j = wait_job(30)
 h.R1_BASE["system"] = old
 check(j.get("ok") is False and "Prüfsumme" in j.get("meldung", "") and "mtk" not in flog(), f"falsches Basis-Image wird nicht benutzt: {j.get('meldung')}")
+
+# ------------------------------------------------------------------ 2b) Geräteschutz im Start-Modus (den haben auch MediaTek-Handys)
+def start_modus(antwort=None, **env):
+    """Umflashen mit einem Gerät im Start-Modus. antwort: True/False auf die Nachfrage. Gibt (Auftrag, geschrieben?) zurück."""
+    LOG.unlink(missing_ok=True)
+    STATE.unlink(missing_ok=True)
+    state(mode="aus")
+    os.environ.update(env)
+    h._pc_do("r1_flash", {"sicherung": False, "url": "https://x", "weg": "mtk"})
+
+    def tipp(j):
+        if j.get("frage") and antwort is not None:
+            state(mode="aus")
+            h._pc_do("r1_antwort", {"serie": j["frage"]["serie"], "ja": antwort})
+    j = wait_job(60, tipp)
+    for k in env:
+        os.environ.pop(k)
+    return j, bool(state().get("unlocked") or state().get("written") or state().get("erased") or "flash" in flog())
+
+
+j, w = start_modus(FAKE_MTK_CHIP="0x717")
+check(not j.get("ok") and not w and "Chip 0x717" in j.get("meldung", ""), f"anderer MediaTek-Chip: nichts geschrieben: {j.get('meldung')}")
+j, w = start_modus(FAKE_MTK_TEILE="boot recovery system vendor userdata vbmeta seccfg")
+check(not j.get("ok") and not w and "Aufteilung" in j.get("meldung", ""), f"andere Partitionen: nichts geschrieben: {j.get('meldung')}")
+for marke in ("samsung/a12nsxx/a12:12/SP1A.210812.016/A125FXXU3CWA1:user/release-keys", "Redmi/dandelion/dandelion:11/RP1A.200720.011/V12.5:user/release-keys"):
+    j, w = start_modus(FAKE_MTK_MARKE=marke)
+    check(not j.get("ok") and not w and "ist ein Handy" in j.get("meldung", "") and "mtk-neustart" in flog(),
+          f"Handy mit demselben Chip wie der R1: nichts geschrieben, normal neu gestartet: {j.get('meldung')}")
+_m = h._geraeteschutz()
+_m.MERK.unlink(missing_ok=True)
+j, w = start_modus(antwort=False, FAKE_MTK_MARKE="alps/k65/k65:13/TP1A/7:user/release-keys")
+check(not j.get("ok") and not w and "anderes Gerät" in j.get("meldung", ""), f"nicht sicher erkannt + Nein: nichts geschrieben: {j.get('meldung')}")
+j, w = start_modus(antwort=True, FAKE_MTK_MARKE="alps/k65/k65:13/TP1A/7:user/release-keys")
+check(j.get("ok") is True and w, f"nicht sicher erkannt + Ja zu dieser Nummer: geht weiter: {j.get('meldung')}")
+_m.MERK.unlink(missing_ok=True)
+da = fake / "py" / "mtkclient" / "Library" / "DA" / "mtk_da_handler.py"
+_alt = da.read_text(encoding="utf-8")
+da.write_text(_alt.replace("handle_da_cmds", "anders"), encoding="utf-8")
+j, w = start_modus()
+da.write_text(_alt, encoding="utf-8")
+check(not j.get("ok") and not w and "Schutz passt nicht" in j.get("meldung", ""), f"geänderte mtkclient-Version: gesperrt statt ungeschützt: {j.get('meldung')}")
 
 # ------------------------------------------------------------------ 3) Wiederherstellen
 LOG.unlink(missing_ok=True)
@@ -618,7 +695,7 @@ _fu.core = _fc
 _svm = {k: sys.modules.get(k) for k in ("usb", "usb.core")}
 sys.modules["usb"], sys.modules["usb.core"] = _fu, _fc
 _g = {}
-exec(h.R1_MTK_START.replace("runpy.run_module(", "(lambda *a, **k: None)("), _g)
+exec(h._r1_mtk_start().replace("runpy.run_module(", "(lambda *a, **k: None)("), _g)
 _r = _FDev().get_active_configuration()
 for k, v in _svm.items():
     if v is None:
@@ -641,13 +718,14 @@ class _FPort:
 
 _fp.Port = _FPort
 _fl.Port = _fp
+_fm.__path__, _fl.__path__ = [str(fake / "py" / "mtkclient")], [str(fake / "py" / "mtkclient" / "Library")]  # Schutz braucht config + DA
 _fm.Library = _fl
 _svm2 = {k: sys.modules.get(k) for k in ("mtkclient", "mtkclient.Library", "mtkclient.Library.Port", "usb", "usb.core")}
 sys.modules.update({"mtkclient": _fm, "mtkclient.Library": _fl, "mtkclient.Library.Port": _fp, "usb": _fu, "usb.core": _fc})
 import io as _io, contextlib as _cl
 _buf = _io.StringIO()
 with _cl.redirect_stdout(_buf):
-    exec(h.R1_MTK_START.replace("runpy.run_module(", "(lambda *a, **k: None)("), {})
+    exec(h._r1_mtk_start().replace("runpy.run_module(", "(lambda *a, **k: None)("), {})
     _hp = _FPort()
     _hok = _hp.run_handshake()
 for k, v in _svm2.items():
@@ -711,6 +789,11 @@ check(h._pc_do("r1_usbdk_entfernen", {}).get("meldung"), "Entfernen-Aktion antwo
 
 
 asyncio.run(server())
+# ------------------------------------------------------------------ Geräteschutz: über den ganzen Lauf kein Befehl ohne festes Ziel
+ziele = [z.split("|", 2) for z in (STATE.with_name("ziele.txt")).read_text(encoding="utf-8").splitlines()]
+check(len(ziele) > 50 and not [z for z in ziele if z[1] == "192.168.1.50:41234"], "das Handy am selben PC (WLAN-Debugging) bekam keinen einzigen Befehl")
+ohne = {z[2] for z in ziele if not z[1] and not z[2].startswith(("devices", "start-server"))}
+check(not ohne, f"jeder adb- und fastboot-Befehl ging an eine feste Seriennummer: {sorted(ohne)[:5]}")
 srv.shutdown()
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))

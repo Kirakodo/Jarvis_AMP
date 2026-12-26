@@ -2187,6 +2187,16 @@ Was der Knoten kann:
 - Sicherungen brauchen Platz auf der SD-Karte des Pi: Echo Spot etwa 13 GB, Rabbit R1 etwa 16 GB. Nimm eine Karte ab 32 GB.
 - Während ein Gerät beschrieben wird, startet der Raspberry Pi nicht neu und aktualisiert sich nicht.
 
+## Geräteschutz beim Umflashen
+
+Jarvis fasst beim Umflashen, Einrichten und Zurücksetzen nur das eine richtige Gerät an. WLAN-Debugging am Handy darf an bleiben.
+
+- **Nur am Kabel:** Es zählen nur Geräte, die laut Betriebssystem per USB an diesem PC oder Raspberry Pi hängen. Geräte über WLAN bekommen dabei keinen Befehl.
+- **Nur sicher erkannt:** R1 und Echo müssen sich eindeutig ausweisen. Handys sind gesperrt, auch solche mit demselben Chip wie der R1.
+- **Unklar:** Jarvis fragt im Fenster „Ist das der Rabbit R1?“ mit Seriennummer. Bis zu deinem Ja passiert nichts. Unklare Geräte mit SIM-Karte oder Jarvis-App bleiben auch nach Ja gesperrt.
+- **Mehrere passende Geräte:** Jarvis bricht ab. Nur das eine anstecken, dann nochmal starten.
+- Was Jarvis sieht, aber nicht anfasst, steht im Fenster unter „Wird nicht angefasst“.
+
 ## Rabbit R1 als Jarvis-Gerät
 
 Jarvis macht aus einem Rabbit R1 ein eigenes Jarvis-Gerät: Android mit der Jarvis-App als Startbildschirm und Sprachassistent.

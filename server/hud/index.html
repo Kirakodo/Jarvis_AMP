@@ -26478,12 +26478,19 @@ try { renderSheet(); } catch {}
 </style>
 <script>
 /* ================= Rabbit R1 zum Jarvis-Gerät machen (USB am PC oder Jarvis-Knoten) ================= */
+/* Geräteschutz beim Umflashen (Sven, 26.12.: Handy per WLAN-Debugging wurde beim R1-Umflashen getroffen) */
+const FLASHSCHUTZ = {
+  frage: (j, x) => j.frage && j.frage.serie ? `<div class="wn-row"><button class="small-btn go" data-act="${x}-antwort" data-ja="1" data-serie="${escapeHtml(j.frage.serie)}">Ja, das ist ${x === "r1" ? "mein R1" : "mein Echo"}</button>
+    <button class="small-btn" data-act="${x}-antwort" data-serie="${escapeHtml(j.frage.serie)}">Nein, anderes Gerät</button></div>` : "",
+  fremd: z => (z.fremd || []).length ? `<p class="hint">Wird nicht angefasst: ${z.fremd.map(f => `${escapeHtml(f.name)} (${escapeHtml(f.weg)})`).join(", ")}</p>` : "",
+};
 const R1 = (() => {
   const S = { d: null, z: null, busy: false, sich: true, dev: false, ziel: "", poll: 0 };
   const E = s => escapeHtml(String(s ?? ""));
   const post = async b => { try { return await jantwort(await jpost("/j/r1", b)); } catch (e) { return { fehler: e.message }; } };
   const ZU = { keins: "R1 nicht erkannt (aus ist normal)", preloader: "R1 im Start-Modus", fastboot: "R1 im Fastboot-Modus", fastbootd: "R1 im Fastboot-Modus",
-    adb: "R1 läuft (Android/Jarvis)", adb_gesperrt: "R1 läuft, USB-Debugging am R1 bestätigen" };
+    adb: "R1 läuft (Android/Jarvis)", adb_gesperrt: "R1 läuft, USB-Debugging am R1 bestätigen", mehrere: "Mehrere passende Geräte am Kabel, bitte nur eins anstecken",
+    unklar: "Unbekanntes Gerät am Kabel, Jarvis fragt vor jedem Schritt nach", fastboot_unklar: "Unbekanntes Gerät im Fastboot-Modus, Jarvis fragt vorher nach" };
   const SCHRITTE = ["Werkzeuge vorbereiten", "Basis-Image laden und prüfen", "Komplette Sicherung", "Bootloader entsperren", "In den Fastboot-Modus",
     "Basis-Android aufspielen", "Warte auf den ersten Start", "Jarvis-Firmware einrichten", "Jarvis-App aufspielen", "Mit deinem Jarvis verbinden"];
 
@@ -26511,6 +26518,7 @@ const R1 = (() => {
       ${j.hinweis ? `<div class="r1-do"><svg class="i"><use href="#i-warn"/></svg><b>${E(j.hinweis)}</b></div>` : ""}
       ${j.fertig ? `<p class="${j.ok ? "ok" : "bad"}">${E(j.meldung || "")}</p>` : (j.art === "r1_flash" ? `<ol class="r1-steps">${steps.map(s => { const i = SCHRITTE.indexOf(s);
         return `<li class="${i < cur ? "done" : i === cur ? "now" : ""}">${E(s)}</li>`; }).join("")}</ol>` : "")}
+      ${!j.fertig ? FLASHSCHUTZ.frage(j, "r1") : ""}
       ${!j.fertig && j.abbrechbar !== false ? `<button class="small-btn" data-act="r1-cancel">Abbrechen</button>` : ""}
       ${!j.fertig && j.abbrechbar === false ? `<p class="hint">Jetzt nicht abziehen: Der R1 wird gerade beschrieben.</p>` : ""}
       ${j.log ? `<details class="r1-log"${(window.__r1Log || { open: true }).open ? " open" : ""}><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
@@ -26520,7 +26528,7 @@ const R1 = (() => {
     const zu = !!(z.fehler || z.hinderung), da = z.zustand && z.zustand !== "keins", i = { z: z.id };
     return GK.card({ n: E(z.name), weg: zu, z: zu ? ["geht hier nicht", "warn"] : da ? [z.zustand === "adb_gesperrt" ? "R1 wartet auf Ja" : "R1 steckt hier", z.zustand === "adb_gesperrt" ? "warn" : "gut"] : ["bereit", "akt"],
       body: GK.mut(`${z.knoten ? "Raspberry Pi" : z.os === "windows" ? "Windows-PC" : "PC"}${z.frei_gb != null ? ` · ${E(z.frei_gb)} GB frei` : ""}`)
-        + (zu ? `<div class="gk-fe">${E(z.fehler || z.hinderung)}</div>` : GK.mut(E(ZU[z.zustand] || z.zustand || "")))
+        + (zu ? `<div class="gk-fe">${E(z.fehler || z.hinderung)}</div>` : GK.mut(E(ZU[z.zustand] || z.zustand || "")) + FLASHSCHUTZ.fremd(z))
         + (z.usbdk_stoert && z.usbdk_stoert.length ? `<div class="gk-fe">UsbDk stört hier USB-Geräte (${E(z.usbdk_stoert.slice(0, 3).join(", "))}). Bitte entfernen.</div>` : ""),
       btns: (zu ? "" : GK.btn("Zum Jarvis-Gerät machen", "r1-start", i, da || (S.ziel || pick()) === z.id ? "go" : "", S.busy ? "disabled" : "") + GK.btn("Nur Jarvis einrichten", "r1-setup", i, "", 'title="R1 hat schon Android: nur App, Startbildschirm, WLAN und Anmeldung"'))
         + (z.os === "windows" && z.usbdk ? GK.btn("USB-Treiber UsbDk entfernen", "r1-usbdk-weg", i) : "") });
@@ -26613,6 +26621,7 @@ const R1 = (() => {
       const r = await post({ aktion: "usbdk_entfernen", ziel: b.dataset.z });
       toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return load(true);
     }
+    if (a === "r1-antwort") { const r = await post({ aktion: "antwort", serie: b.dataset.serie, ja: b.dataset.ja === "1" }); toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return load(false); }
     if (a === "r1-cancel") { const r = await post({ aktion: "abbrechen" }); toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return load(false); }
     if (a === "r1-restore") {
       if (!(await jConfirm("Den R1 auf das Original-rabbitOS aus dieser Sicherung zurücksetzen? Jarvis auf dem R1 wird dabei gelöscht. Dauert 30–60 Minuten.", { title: "Rabbit R1", ok: "Wiederherstellen", danger: true }))) return;
@@ -26880,7 +26889,8 @@ const SPOT = (() => {
   const GN = () => GERAETE[S.geraet];   // gleiche Ansicht-Einstellungen für Spot, R1 und rundes Display (dort ohne Tasten, der Server nennt die passenden Felder)
   const rund = () => S.geraet === "rund", DER = () => rund() ? "Das runde Display" : "Der " + GN();
   const ZU = { keins: "Echo nicht erkannt (normal, bis du ihn in den Fastboot-Modus bringst)", fastboot: "Echo im Fastboot-Modus", twrp: "Echo entsperrt (TWRP)",
-    techo5: "Echo läuft mit TECHO5", adb: "Echo läuft (Fire OS oder LineageOS)", adb_gesperrt: "Echo läuft, USB-Debugging am Gerät bestätigen" };
+    techo5: "Echo läuft mit TECHO5", adb: "Echo läuft (Fire OS oder LineageOS)", adb_gesperrt: "Echo läuft, USB-Debugging am Gerät bestätigen",
+    mehrere: "Mehrere Echos am Kabel, bitte nur einen anstecken" };
   const SCHRITTE = ["Werkzeuge vorbereiten", "LineageOS laden und prüfen", "Entsperren (amonet-rook)", "Komplette Sicherung", "In TWRP starten",
     "LineageOS aufspielen", "Warte auf den ersten Start", "Jarvis-Firmware einrichten", "Jarvis-App aufspielen", "Mit deinem Jarvis verbinden"];
 
@@ -26909,6 +26919,7 @@ const SPOT = (() => {
       ${!j.fertig && j.teil ? teilZeile(j.teil) : ""}
       ${j.fertig ? `<p class="${j.ok ? "ok" : "bad"}">${E(j.meldung || "")}</p>` : (j.art === "spot_flash" ? `<ol class="r1-steps">${steps.map(s => { const i = SCHRITTE.indexOf(s);
         return `<li class="${i < cur ? "done" : i === cur ? "now" : ""}">${E(s)}</li>`; }).join("")}</ol>` : "")}
+      ${!j.fertig ? FLASHSCHUTZ.frage(j, "spot") : ""}
       ${!j.fertig && j.abbrechbar !== false ? `<button class="small-btn" data-act="spot-cancel">Abbrechen</button>` : ""}
       ${!j.fertig && j.abbrechbar === false ? `<p class="hint">${j.art === "spot_t5_ohne" ? "Du kannst das Fenster schließen, Jarvis macht weiter und meldet sich." : "Jetzt nicht abziehen: Der Spot wird gerade beschrieben."}</p>` : ""}
       ${j.log ? `<details class="r1-log"${(window.__r1Log || { open: true }).open ? " open" : ""}><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
@@ -26927,7 +26938,7 @@ const SPOT = (() => {
     const st = z.fehler ? `<span class="bad">${E(z.fehler)}</span>` : z.hinderung ? `<span class="bad">${E(z.hinderung)}</span>`
       : `${E(ZU[z.zustand] || z.zustand)}${z.modell && S.d && S.d.modelle && S.d.modelle[z.modell] ? ` (${E(S.d.modelle[z.modell].kurz)})` : ""} · ${E(z.frei_gb)} GB frei`;
     return `<label class="r1-ziel ${sel ? "sel" : ""} ${z.fehler || z.hinderung ? "off" : ""}"><input type="radio" name="spot-ziel" value="${E(z.id)}" ${sel ? "checked" : ""} ${z.fehler || z.hinderung ? "disabled" : ""} data-act="spot-ziel">
-      <span><b>${E(z.name)}</b> <small>${z.knoten ? "Jarvis-Knoten" : z.os === "windows" ? "Windows-PC" : "PC"}</small><br><small>${st}</small></span></label>`;
+      <span><b>${E(z.name)}</b> <small>${z.knoten ? "Jarvis-Knoten" : z.os === "windows" ? "Windows-PC" : "PC"}</small><br><small>${st}</small>${FLASHSCHUTZ.fremd(z)}</span></label>`;
   }
   function pick() {
     const l = ((S.z && S.z.ziele) || []).filter(z => !z.fehler && !z.hinderung);
@@ -27483,6 +27494,7 @@ const SPOT = (() => {
     if (a === "spot-bericht") { S.berB = true; render(); const r = await post({ aktion: "bericht" }); S.berB = false; S.ber = r; render();
       return r.fehler ? toast(r.fehler, "err") : null; }
     if (a === "spot-leisten") { const r = await post({ aktion: "leisten", an: b.dataset.an === "1" }); return toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); }
+    if (a === "spot-antwort") { const r = await post({ aktion: "antwort", serie: b.dataset.serie, ja: b.dataset.ja === "1" }); toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return load(false); }
     if (a === "spot-cancel") { const r = await post({ aktion: "abbrechen" }); toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return load(false); }
     if (a === "spot-restore") {
       const neu = b.dataset.n === "neu";

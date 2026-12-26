@@ -146,6 +146,7 @@ TESTS: list[dict] = [
          on="windows", cmd=[["py", "tests/programme_windows_test.py"]], s=60),
     dict(name="Rabbit R1 umflashen (nachgebauter R1, Sicherung, Wiederherstellen, Einmal-Anmeldung)", on="linux",
          cmd=[["py", "tests/r1_test.py"]], s=25),
+    dict(name="Geräteschutz (Umflashen trifft nie das Handy, auch nicht über WLAN-Debugging)", cmd=[["py", "tests/geraeteschutz_test.py"]], s=210),
     dict(name="Echo Spot umflashen (nachgebauter Spot, firebreak, LineageOS, zurück zu Alexa) + Zifferblatt/Tasten", on="linux",
          cmd=[["py", "tests/spot_test.py"], ["node", "tests/spot_face_test.js"]], s=25),
     dict(name="Echo Spot ohne Android (TECHO5): Jarvis-Add-on, Uhr, Schnellmenü, Fenster, Kreis, Umbau nur mit Ja",
