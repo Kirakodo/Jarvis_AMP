@@ -41,6 +41,7 @@ function attrappe() {
       signale: { t: jetzt - 600, fehler: [], wlan: [{ ssid: "Heimnetz", bssid: "aa:10", signal: 88, kanal: 6, auth: "WPA3", bekannt: true }, { ssid: "Gast offen", bssid: "aa:11", signal: 41, kanal: 11, auth: "offen", offen: true }],
         bluetooth: [{ name: "", adresse: "bb:01", rssi: -71, tracker: "AirTag" }, { name: "Kopfhörer", adresse: "bb:02", rssi: -52 }] } },
     "/j/devices": { devices: [{ id: "d1", name: "Echo Spot Schlafzimmer", own_name: "Echo Spot", online: true, seen: jetzt, ip: "192.168.178.80", wake: true, stats: { cpu: 22, ram_percent: 61, ram_used_gb: .6, ram_total_gb: 1, disk_percent: 48, battery: { temp_c: 41 }, net: "WLAN", os: "Android 11", app_version: "2.0.180" }, befehle: bef },
+      { id: "d3", name: "Altes Echo", online: false, seen: jetzt - 172800, stats: { os: "Android 11", host: "Amazon Echo Spot", app_version: "2.0.71" }, befehle: [] },
       { id: "d2", name: "Handy", online: true, seen: jetzt, stats: { os: "Android 15" }, befehle: bef }] },
   };
   window.__POST = [];
@@ -48,6 +49,7 @@ function attrappe() {
   window.fetch = async (u, o = {}) => {
     const p = new URL(typeof u === "string" ? u : u.url, location.href).pathname, m = (o.method || (u && u.method) || "GET").toUpperCase();
     if (m === "GET" && D[p]) return antwort(D[p]);
+    if (m === "DELETE" && p.startsWith("/j/devices/")) { const l = D["/j/devices"]; l.devices = l.devices.filter(x => "/j/devices/" + x.id !== p); return antwort({ ok: true }); }
     if (m === "POST" && (D[p] || p === "/j/geraet-befehl")) {
       const b = JSON.parse(o.body || "{}"); __POST.push([p, b]);
       if (p === "/j/knoten" && b.aktion === "info") return antwort({ ok: true, daten: { modell: "Raspberry Pi 4 Model B", system: "Raspberry Pi OS", temperatur_c: 52, cpu_prozent: 12, ram_mb: [812, 3792], speicher_gb: [6.4, 29], laufzeit_h: 120, ips: ["192.168.178.70"], wlan: { ssid: "Heimnetz", signal: 74 }, jarvis: "verbunden", karte: { geraet: "sd", geschont: true, geschrieben_mb: 120, pro_tag_mb: 24 } } });
@@ -146,6 +148,9 @@ function attrappe() {
       ok(await js(() => !/Handy/.test([...document.querySelectorAll("#spot-dlg .gk-g .gk-n")].map(x => x.textContent).join())), `${wo}: Spot: fremdes Gerät in der Liste`);
       await js(() => { __POST.length = 0; }); await klick("spot-dlg", '[data-act="spot-bef"][data-b="app_update"]'); await warte(500);
       ok(await js(() => __POST.some(([p, b]) => p === "/j/geraet-befehl" && b.geraet === "d1" && b.befehl === "app_update")), `${wo}: Spot: Befehl geht nicht an das Echo`);
+      ok(await js(() => document.querySelectorAll('#spot-dlg [data-act="spot-weg"]').length === 1), `${wo}: Spot: „Entfernen“ soll nur beim Echo stehen, das weg ist`);
+      await bild("spot-entfernen"); await klick("spot-dlg", '[data-act="spot-weg"][data-id="d3"]'); await warte(500); await js(() => document.querySelector(".jd-ok").click());
+      ok(await bis(() => js(() => { const t = document.querySelector("#spot-dlg .gk-g").innerText; return /Schlafzimmer/.test(t) && !/Altes Echo/.test(t); }), 6000, "").catch(() => false), `${wo}: Spot: entferntes Echo steht noch da`);
       for (const t of ["ansicht", "tasten", "umflashen", "techo5"]) {
         ok(await klick("spot-dlg", `[data-act="spot-tab"][data-t="${t}"]`), `${wo}: Spot: Knopf ${t} fehlt`);
         ok(await da("spot-dlg", ".gk-zur", t), `${wo}: Spot: ${t} ohne Zurück`); await warte(500); await bild("spot-" + t);
