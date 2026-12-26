@@ -1071,12 +1071,14 @@ Er kennt alle Geräte mit Raum und Zustand, wählt nach Name **und** Raum, fragt
 und sagt nur „erledigt“, wenn er wirklich geschaltet hat. Feste Befehle schalten nur noch sofort, wenn das Gerät eindeutig ist.
 
 **Svens HA-Wissen** (fest eingebaut, auch im Gehirn unter Quelle „HA-Wissen“): Grundregeln, Räume, Lichter, Rollläden, Modi,
-Dashboards, Labels/Kategorien, Theme Neon und wie man Dashboards baut. Der Helfer liest die Details selbst nach.
+Dashboards, Labels/Kategorien, Theme Neon und wie man Dashboards baut. Dazu seit 26.12.2026: Fehler suchen, Integrationen
+aufräumen, aktualisieren und veröffentlichen, KiraPortal und Lichtvorhang. Der Helfer liest die Details selbst nach.
 - Vor jeder Änderung an Automationen, Skripten, Szenen, Dashboards, Labels oder Helfern sichert Jarvis den alten Stand
   (Ordner `ha_backup`, Datum im Namen). Ohne Sicherung löscht er nichts. „Zeig mir die HA-Sicherungen“ listet sie.
 - Neue Automationen nur mit Entitäten, nicht mit Geräte-IDs (Ausnahme: bthome-Knöpfe).
 - Nachricht ans Handy nimmt die gerade vorhandene Verbindung (Fernzugriff oder Heimnetz).
 - Rückfrage bei: Notfall einschalten, Automation wieder einschalten, HA neu starten, Löschen.
+- Zwischen 19:50 und 20:10 Uhr startet Jarvis Home Assistant nicht neu (Erinnerungen um 20 Uhr).
 
 ## Jarvis in Home Assistant
 

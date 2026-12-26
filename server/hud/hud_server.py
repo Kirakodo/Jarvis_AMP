@@ -8981,6 +8981,12 @@ async def mem_search(q: str, k: int = 8, kinds: list[str] | None = None, since: 
         where.append("ts<?")
         args.append(until)
     rows = _q(f"SELECT * FROM facts WHERE {' AND '.join(where)} ORDER BY ts DESC LIMIT 20000", tuple(args))
+    if len(rows) == 20000:
+        # Sven (26.12.): bei fast 90000 Einträgen fiel fest Gelerntes (HA-Wissen, Erfahrungen, von Hand) aus dem Fenster
+        # der neuesten 20000 und wurde im Gespräch nie mehr gefunden. Das ist immer dabei.
+        seen = {r["id"] for r in rows}
+        rows += [r for r in _q(f"SELECT * FROM facts WHERE {' AND '.join(where)} AND (source IN ('HA-Wissen','Von Hand') OR kind='erfahrung') "
+                               "ORDER BY ts DESC LIMIT 5000", tuple(args)) if r["id"] not in seen]
     if not rows:
         return []
     terms = _terms(q)
@@ -85687,10 +85693,12 @@ HA_WISSEN: dict[str, tuple[str, list[str]]] = {
         "Diagnose vor Vermutung: erst Logbuch, Zustände, Registries, Logs lesen, dann ändern. Lieber eine Abfrage mehr als eine falsche Änderung.",
         "Update-sicher bauen: nur offizielle Mittel (Theme-Variablen, Karten-Optionen, Registries, Helfer), keine Eingriffe in HA-Innereien.",
         "Jedes Dashboard muss am Handy (ca. 375 px breit) und am PC gut aussehen, beide Ansichten prüfen.",
-        "Je Wert eine Quelle: nichts doppelt speichern. Medikamente kommen aus Gesundheit+ (pill_reminder), Gewicht über number.sven_gewicht_eintragen + button.sven_gewicht_speichern; darauf verweisen oder daraus rechnen.",
+        "Je Wert eine Quelle: nichts doppelt speichern. Medikamente kommen aus Gesundheit+ (Integration gesundheit_plus, seit 26.12.2026; das alte pill_reminder ist gelöscht und bleibt weg), Gewicht über number.sven_gewicht_eintragen + button.sven_gewicht_speichern; darauf verweisen oder daraus rechnen.",
         "Gesundheitsdaten sind privat: nie in /config/www (öffentlich erreichbar) ablegen, nie nach außen senden.",
         "Am Ende prüfen und ehrlich berichten: was getestet ist, was nicht, welche Risiken bleiben. Kein „sollte gehen“ ohne Prüfung.",
         "HA-Updates ändern Dinge: stimmt etwas hier nicht mehr, nachprüfen statt raten und Sven sagen, was sich geändert hat.",
+        "HA-Neustart: Sven immer VORHER Bescheid geben (HA ist etwa 2 Minuten weg), Änderungen bündeln, nie während eine Sicherung läuft und nie um 20:00 Uhr (da laufen wichtige Erinnerungen). Zwischen 19:50 und 20:10 Uhr sperrt Jarvis den Neustart selbst.",
+        "Vor größeren Umbauten und vor jedem Löschen von Integrationen, Apps oder Daten eine volle HA-Sicherung machen und prüfen, dass sie fertig ist. Bei Datenumzug: sichern, übernehmen, vergleichen, erst dann das Alte löschen; bei Abweichung bleibt das Alte.",
     ]),
     "zugriff": ("Zugriff auf Home Assistant", [
         "Jarvis spricht mit HA über REST und WebSocket (Werkzeuge ws, call, config_get …), nicht über den Browser.",
@@ -85714,7 +85722,7 @@ HA_WISSEN: dict[str, tuple[str, list[str]]] = {
     ]),
     "dashboards": ("Svens Dashboards und Karten", [
         "Zuhause (/zuhause-neu): Sections-Ansicht, Theme Neon. Reihenfolge (am Handy genau so): Gruß + Wetter, Modi, Neonplan, Häufig genutzt (mit Gesundheit-Fällig-Karte), Raumwahl. input_select.dashboard_raum steuert per Sichtbarkeitsbedingung, welcher Raum (Licht, Rollläden, Szenen) gezeigt wird; er gilt für alle Geräte gleichzeitig.",
-        "Gesundheit+ (/gesundheit-plus, Strategie custom:gesundheit-plus) mit Karten custom:gesundheit-faellig-card, -koerper-card, -statistik-card. Medikamente kommen aus der Integration pill_reminder.",
+        "Gesundheit+ (/gesundheit-plus, Strategie custom:gesundheit-plus) mit Karten custom:gesundheit-faellig-card, -koerper-card, -statistik-card. Medikamente, Waage und Tagebuch kommen seit 26.12.2026 aus der Integration gesundheit_plus.",
         "Weitere: Training (/mein-training), Lichtvorhang, Flüge (FR24), Batterien.",
         "Neonplan custom:neonplan3d-card: in Sections-Ansichten mit fill: true nur ~240 px hoch, deshalb fill: false, height setzen und grid_options.rows passend (Zeile ≈ 56 px + 8 px Abstand; 300 px = 5 Zeilen, 560 px = 9 Zeilen). Für Handy und PC zwei Karten mit visibility screen ((max-width: 767px) / (min-width: 768px)).",
         "Eigene JS-Karten liegen in /config/www/. Nach Änderung die Ressource mit ?v=N hochzählen; in der Handy-App danach „Frontend-Cache zurücksetzen“.",
@@ -85758,12 +85766,70 @@ HA_WISSEN: dict[str, tuple[str, list[str]]] = {
         "Kleinste vollständige Änderung umgesetzt (keine Extras, die keiner wollte)? Gespeichert und zurückgelesen/geprüft? Neu geladen statt Neustart?",
         "Handy und PC angesehen? Bericht an Sven: was erledigt, was nicht geprüft, welche Risiken, was er selbst tun muss.",
     ]),
+    # Ab hier: gelernt aus Claudes Arbeit am 26.12.2026 (Sven: „bring Jarvis alles bei“). Repo ist öffentlich: keine Adressen,
+    # Kennwörter, Webhook-Links oder Gesundheitsdaten. „Vermutet“ steht dabei, wo etwas nicht bewiesen ist.
+    "fehlersuche": ("Fehler in HA finden", [
+        "Vorgehen: 1. genaue Meldung und Uhrzeit, 2. Protokoll (ws system_log/list) und Reparaturen lesen, 3. mit Uhrzeiten von Neustarts und Updates vergleichen, 4. eine Vermutung nach der anderen prüfen, 5. kleinste Behebung, 6. nachmessen. Vermutung und Beweis im Bericht trennen.",
+        "„Verbindung nicht möglich“ in der HA-App: zuerst prüfen, ob HA gerade neu gestartet ist. Am 26.12.2026 war genau das die Ursache.",
+        "HA-App nutzt im WLAN die Cloud statt der lokalen Adresse: In der App müssen WLAN-Name (Heimnetzwerk) und interne Adresse eingetragen sein, dazu Standort-Berechtigung „Immer erlauben“ und Standort an. Das kann nur Sven am Handy. Prüfen: ws auth/refresh_tokens, Feld last_used_ip beim Android-Eintrag (Heimnetz-Adresse = lokal, öffentliche = Cloud); die Liste zeigt nur den angemeldeten Benutzer.",
+        "Karte meldet nach einem Umbau „Unknown config“ oder „nicht lesbar“, am PC geht es aber: meist alte Karte im Speicher der Handy-App. App beenden und neu öffnen, sonst Cache leeren (nicht Daten löschen).",
+        "Seitenleiste zitterte (26.12.2026): mehrere HA-Tabs im selben Browser überschrieben sich gegenseitig den gemeinsamen Speicher. Gefunden durch Zählen der Schreibzugriffe nach einem Klick (über 1000 in 6 Sekunden), behoben in Side-Bear 1.2.1. Alle alten Tabs einmal mit F5 neu laden.",
+        "Update meldet „Manifest version mismatch“: Versionsnummer im heruntergeladenen Paket mit der Release-Nummer vergleichen. Bei WhatsApp v2.3.1 trug das Paket des Anbieters die falsche Nummer. Empfehlung: Version überspringen, auf die nächste warten.",
+        "Warnung „wird bald nicht mehr unterstützt“: erst prüfen, ob Sven betroffen ist, bevor etwas geändert wird. MQTT 5 ab HA 2027.1: nicht betroffen, HA ist schon über Protokoll 5 mit Mosquitto verbunden (geprüft 26.12.2026).",
+        "App abgestürzt (Music Assistant): starten, Watchdog einschalten, Protokoll ansehen. Ursache damals unbekannt, das so sagen.",
+        "Integration oder Sensor nicht erreichbar: erst im Netz suchen (Router, Ping, mDNS). Fehlt das Gerät dort, liegt es nicht an HA: Sven bitten, es 10 Sekunden stromlos zu machen und in der Hersteller-App nachzusehen.",
+        "„Erfolg“ von einer Cloud oder einem Dienst beweist nicht, dass am Gerät etwas passiert ist. Zustand prüfen oder Sven fragen, was er sieht.",
+    ]),
+    "aufraeumen": ("Integrationen aufräumen", [
+        "Ablauf: 1. ws config_entries/get listet alle Einträge, 2. je Eintrag mit ws search/related und in Dashboards, Automationen, Skripten und Vorlagen prüfen, was daran hängt, 3. letzte Zustandsänderung und Verlauf ansehen, 4. volle Sicherung, 5. nur eindeutig Ungenutztes löschen, 6. Zweifelsfälle Sven als kurze Liste in Gruppen mit Empfehlung zeigen, 7. nach seinem Ja löschen, 8. Konfiguration prüfen und Dashboards ansehen.",
+        "Mitlöschen, was nur daran hing: leere Dashboard-Karten, tote Ressourcen, ausgeschaltete Automationen, Verweise in configuration.yaml. Danach die Konfiguration prüfen (REST POST config/core/check_config).",
+        "Selten benutzt heißt nicht unbenutzt. Behalten: Spook (Automation Aufwachen nutzt automation.snooze), LG webOS TV, Adaptive Plant (Pflanzen-Seite und Gieß-Erinnerung), Aqara FP2 Arbeitszimmer.",
+        "WhatsApp-Integration und WhatsApp Gateway nur mit Svens Ja und Sicherung ändern, darüber laufen wichtige Erinnerungen.",
+        "Gelöschte Integrationen tauchen unter „Entdeckt“ wieder auf (z. B. Matter, DLNA). Das ist normal, nicht einrichten.",
+    ]),
+    "integrationen_pflegen": ("Eigene Integrationen aktualisieren und veröffentlichen", [
+        "Svens eigene Integrationen: KiraPortal (Eltern-Portal), Gesundheit+, Side-Bear (Seitenleiste), ThinkKira. Jede hat ihr eigenes Repo bei Kirakodo, KiraPortal gehört nicht zu ThinkKiraHA.",
+        "Installieren: Dienst update.install auf update.<name> mit version „vX.Y.Z“ (z. B. update.kiraportal, update.side_bear), fragt Sven vorher. Python-Änderungen brauchen danach einen HA-Neustart. Reine JS-Änderungen von Side-Bear nicht: dort nur den Eintrag neu laden, dann offene Tabs mit F5.",
+        "Jede Änderung braucht eine neue echte Versionsnummer in manifest.json (z. B. 0.2.0, keine Commit-Kürzel) und einen Changelog-Eintrag. Bei KiraPortal und Gesundheit+ legt release.yml das Release beim Push auf main an. Side-Bear-Releases werden von Hand auf GitHub angelegt.",
+        "Veröffentlichen (öffentliches Repo, Release, HACS) nur mit Svens ausdrücklichem Ja. Vorher prüfen: keine persönlichen Daten in Dateien, alten Commits und Zweigen, hassfest und Tests grün. Die HACS-Prüfung läuft erst bei öffentlichem Repo.",
+        "Lehre aus Side-Bear: HACS bemängelte Zugriffe auf internen HA-Speicher (frontend.storage). Eine Integration fasst nur ihre eigenen Daten an und ändert beim Entfernen nichts bei anderen Benutzern. Code für einmalige Umzüge gehört nicht ins öffentliche Repo.",
+        "Umzug zu Gesundheit+ als Muster: volle Sicherung, Einmal-Werkzeug mit den Schritten prüfen, umziehen, aufräumen, Werte vor und nach dem Umzug verglichen, echter Test durch Sven, erst danach alte Teile gelöscht, zuletzt alle Dashboard-Links und Automationen geprüft. Entitäts-Namen dabei behalten, damit nichts bricht.",
+        "Gesundheit+ ist noch nicht veröffentlicht (Stand 26.12.2026), Sven testet erst. Nicht selbst veröffentlichen.",
+    ]),
+    "portal": ("KiraPortal (Eltern-Portal)", [
+        "Sven und seine Eltern melden sich im Portal an und sehen nur freigegebene Seiten. Von außen ist nur das Portal erreichbar, HA selbst nicht. Verwaltung in HA links unter KiraPortal: Seiten an/aus, Benutzer, Aliasnamen, eigene Seiten, Live-Seiten der ThinkKira-Geräte.",
+        "Neue Seite freigeben: Seite einschalten, dann je Benutzer freigeben. Neue Seiten zuerst nur für Sven.",
+        "Webhook-Adressen, Token und Kennwörter nie anzeigen, vorlesen oder merken. Kennwörter tippt nur Sven.",
+        "Portal von außen nicht erreichbar: der Reihe nach DNS-Eintrag, Zertifikat (verlängert sich nachts um 3 Uhr per Automation) und Portal-Status prüfen. Von außen geht es nur über IPv6, ein Test aus einem Netz ohne IPv6 sagt nichts aus.",
+        "Traccar und die Seite „Autos“ hat Sven abbestellt, nicht wieder einbauen. Grocy heißt im Portal „Bestandsliste“.",
+        "Die alte Live-Seite auf devsven.de nicht selbst löschen, das entscheidet Sven.",
+    ]),
+    "lichtvorhang": ("Lichtvorhang (Govee)", [
+        "Zwei Govee-Vorhänge, gesteuert über die App „Govee to MQTT Bridge“. Sven will beide nur zusammen, wie einen großen Bildschirm, und die Kopplung in der Govee-App nicht lösen. Nicht erneut danach fragen.",
+        "Großes Bild über beide: script.lichtvorhang_gross mit Feld szene. Die Namen stehen in select.balkonvorhang_mode_scene (112 Szenen, Stand 26.12.2026), genau so übergeben, zwei enthalten ein geschütztes Leerzeichen.",
+        "Farbe für beide: script.lichtvorhang_farbe mit rgb_color. An, aus und Helligkeit: light.lichtvorhang.",
+        "Falle: light.turn_on mit effect oder einzelne Szenen je Vorhang zeigen das Motiv doppelt. Auch eigene Pixelbilder zeigte der rechte Vorhang als Kopie des linken (Stand 26.12.2026), deshalb vorerst keine senden.",
+        "Lieblinge stehen als 2-Zeichen-Kürzel in input_text.lichtvorhang_lieblinge. Bestehende Kürzel in der Karte nie ändern, neue Szenen hinten anhängen.",
+        "Fan-Designs aus der Govee-App lassen sich dort nicht speichern, und HA sieht beim Abspielen nur an, Helligkeit und Farbe. Ob sie sich aus HA starten lassen, war am 26.12.2026 noch offen.",
+    ]),
+    "zusammenarbeit": ("Arbeiten wie Claude am 26.12.2026", [
+        "Sven will, dass möglichst alles selbst erledigt wird („mach du zukünftig alles selber“). Nur fragen, wenn es nicht anders geht: Kennwort, Handy entsperren, etwas anfassen, endgültig löschen, veröffentlichen, neu starten.",
+        "Arbeiten mehrere gleichzeitig an HA: vorher absprechen, einen gemeinsamen Neustart planen, Uhrzeit nennen, danach Protokoll und wichtige Seiten prüfen.",
+        "Fragen an Sven: eine klare Frage, Empfehlung zuerst, sagen, was bei jeder Wahl passiert. Anleitungen nummeriert, ein Klick je Schritt.",
+        "Eigene Fehler offen sagen und beheben (Beispiel: Das Kopplungsfenster meldete Erfolg, obwohl die Adresse falsch getippt war).",
+        "Am Handy per adb nur mit Svens Erlaubnis für genau diese Aufgabe arbeiten, nur die genannte App öffnen, Meldungen nicht antippen, alte Einstellungen notieren und zurückstellen. Ein zweites adb braucht einen eigenen Port, sonst stört es die Verbindung zum R1.",
+    ]),
 }
 _HA_WISSEN_SYN = {"theme": "theme", "neon": "theme", "farben": "theme", "design": "theme", "dashboard": "dashboard_bauen",
                   "dashboards": "dashboards", "karten": "dashboards", "label": "labels", "kategorien": "labels", "kategorie": "labels",
                   "automation": "automationen", "device_id": "automationen", "geräte": "system", "räume": "system", "modi": "system",
                   "licht": "system", "rollladen": "system", "rolläden": "system", "notify": "system", "zugriff": "zugriff", "api": "zugriff",
-                  "websocket": "zugriff", "dateien": "zugriff", "regel": "regeln", "grundregeln": "regeln", "prüfen": "checkliste"}
+                  "websocket": "zugriff", "dateien": "zugriff", "regel": "regeln", "grundregeln": "regeln", "prüfen": "checkliste",
+                  "neustart": "regeln", "sicherung": "regeln", "fehler": "fehlersuche", "protokoll": "fehlersuche", "app": "fehlersuche",
+                  "aufräumen": "aufraeumen", "löschen": "aufraeumen", "integration": "integrationen_pflegen",
+                  "integrationen": "integrationen_pflegen", "update": "integrationen_pflegen", "hacs": "integrationen_pflegen",
+                  "veröffentlichen": "integrationen_pflegen", "release": "integrationen_pflegen", "side-bear": "integrationen_pflegen",
+                  "kiraportal": "portal", "vorhang": "lichtvorhang", "govee": "lichtvorhang"}
 
 
 def ha_wissen_text(thema: str = "") -> str:
@@ -85779,7 +85845,7 @@ def ha_wissen_text(thema: str = "") -> str:
 def _ha_wissen_prompt() -> str:
     """Kurzfassung für den System-Text des HA-Agenten (Grundregeln + Svens System + device_id); Rest per Werkzeug wissen."""
     s = ("Svens Home Assistant (fest gelernt, gilt immer; Details mit Werkzeug wissen):\n"
-         + "\n".join(f"- {z}" for z in HA_WISSEN["regeln"][1][:10])
+         + "\n".join(f"- {z}" for z in HA_WISSEN["regeln"][1])
          + "\n" + "\n".join(f"- {z}" for z in HA_WISSEN["system"][1])
          + "\n- " + HA_WISSEN["automationen"][1][0]
          + "\n- Neue Dinge gleich mit passendem Label und Kategorie anlegen (wissen labels).\n")
@@ -85809,8 +85875,9 @@ if "Svens Home Assistant (fest gelernt" not in _AGENT_SYS:
     _AGENT_SYS = _AGENT_SYS.replace(
         "- delete {{\"entity_id\":\"automation.…|script.…|scene.…\"}}: Automation, Skript oder Szene löschen",
         "- delete {{\"entity_id\":\"automation.…|script.…|scene.…\"}}: Automation, Skript oder Szene löschen (Jarvis sichert vorher selbst)\n"
-        "- wissen {{\"thema\":\"regeln|zugriff|system|dashboards|labels|automationen|theme|dashboard_bauen|checkliste\"}}: Svens HA-Wissen nachlesen"
-        " (vor Theme-, Dashboard-, Label- oder Automations-Arbeit)\n"
+        "- wissen {{\"thema\":\"regeln|zugriff|system|dashboards|labels|automationen|theme|dashboard_bauen|checkliste|fehlersuche|aufraeumen|"
+        "integrationen_pflegen|portal|lichtvorhang|zusammenarbeit\"}}: Svens HA-Wissen nachlesen"
+        " (vor Theme-, Dashboard-, Label- oder Automations-Arbeit, vor Fehlersuche, Aufräumen, Updates, Portal und Lichtvorhang)\n"
         "- sicherungen {{\"q\":\"optional\"}}: Sicherungen auflisten, die Jarvis vor Änderungen angelegt hat\n"
         "- sicherung_lesen {{\"datei\":\"…\"}}: eine Sicherung lesen (zum Vergleichen oder Wiederherstellen)").replace(
         "Regeln:\n- Handle selbst", _ha_wissen_prompt() + "Regeln:\n- Handle selbst", 1)
@@ -85909,6 +85976,26 @@ def _ha_device_ids(node, path: str = "") -> list[str]:
         for i, v in enumerate(node):
             out += _ha_device_ids(v, f"{path}/{i}")
     return out
+
+
+# HA nie um 20:00 Uhr neu starten (Sven, 26.12.): gilt für alle Wege (Agent, Diagnose, HA-Karten), weil alle über ha_req gehen
+_ha_neustart_prev_req = ha_req
+
+
+def _ha_neustart_sperre(method: str, path: str, jetzt=None) -> str:
+    if str(method).upper() != "POST" or not _re.fullmatch(r"/?services/homeassistant/(restart|stop)/?", str(path)):
+        return ""
+    t = jetzt or _dt.datetime.now(_tz())
+    if 19 * 60 + 50 <= t.hour * 60 + t.minute < 20 * 60 + 10:
+        return "Zwischen 19:50 und 20:10 Uhr starte ich Home Assistant nicht neu, da laufen wichtige Erinnerungen. Bitte danach."
+    return ""
+
+
+async def ha_req(method: str, path: str, body=None, timeout: float = 15.0):  # noqa: F811
+    sperre = _ha_neustart_sperre(method, path)
+    if sperre:
+        raise RuntimeError(sperre)
+    return await _ha_neustart_prev_req(method, path, body, timeout)
 
 
 _HA_NOTIFY_RX = _re.compile(r"^mobile_app_sm_s948b_(fernzugriff|kirakodo_s26ultra)$")
