@@ -52,6 +52,8 @@ async function bis(f, ms, was) { const t = Date.now(); for (;;) { try { const x 
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
       await c("Page.enable"); await c("Page.navigate", { url: url + qs });
       await bis(() => js(() => typeof HUB !== "undefined" && typeof NOSCROLL !== "undefined"), 40000, "HUD geladen");
+      // Das HUD holt echte Wetterwarnungen; bei einer Warnung wechselt es mitten im Test die Akzentfarbe. Der Farbvergleich braucht einen festen Stand.
+      await js(() => { applyAlarms = () => {}; document.body.classList.remove("alarm-gelb", "alarm-orange", "alarm-rot"); document.getElementById("alarm-banner").hidden = true; });
       await warte(1500);
       return { c, js, groesse, zu: () => cdp("Target.disposeBrowserContext", { browserContextId }) };
     }
