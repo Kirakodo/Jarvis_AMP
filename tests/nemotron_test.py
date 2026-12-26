@@ -120,7 +120,7 @@ def check(ok, text):
 async def main():
     h._db_init()
     # RAM-Prüfung fest: bis 10 GB passt (Lightning mit 20 GB nicht), unabhängig vom Testrechner
-    h._mdl_fit = lambda size: ((True, "passt") if size < 10e9 else (False, "zu groß für den Arbeitsspeicher"))
+    h._mdl_fit = lambda size, name="": ((True, "passt") if size < 10e9 else (False, "zu groß für den Arbeitsspeicher"))
 
     # Namen, wie Sven sie sagt
     check(h._mdl_alias("Nemotron") == BOLT, "„Nemotron“ -> Bolt")
