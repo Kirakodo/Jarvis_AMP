@@ -1,0 +1,8 @@
+{
+  "name": "jarvis-rea",
+  "private": true,
+  "description": "Feste Version von REA (github.com/morluto/rea, MIT) fuer das RE-Labor von Jarvis",
+  "dependencies": {
+    "rea-agents": "7.2.0"
+  }
+}

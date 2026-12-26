@@ -2557,7 +2557,29 @@ Jarvis zerlegt Dateien, um zu verstehen, wie sie gebaut sind, und um passende ei
 - **Gehirn:** Methode, jede Datei (Art, Befunde), jede Antwort und jede Notiz werden als Fakt gelernt.
 - **Werkzeuge:** Gruppe „RE-Labor“ (`re_methode`, `re_liste`, `re_laden`, `re_analysieren`, `re_strings`, `re_verweise`, `re_code`, `re_protokoll`, `re_3d_nachbau`, `re_frage`, `re_untersuchen`, `re_notiz`, `re_dekompilieren`, `re_werkzeuge_installieren`, `re_zeigen`).
 - **Ablage:** `data/relabor/<id>/` (datei.bin, bericht.json, meta.json; jadx-Ausgabe in `jadx/`). Der Disassembler kommt mit dem AMP-Update (`capstone` 6, sonst 5 ohne Xtensa).
+- **REA, Ghidra und jadx (Reiter „REA“ und „Quellcode“):** siehe unten „Lesbarer Quellcode“.
 - **Endpunkte:** `/j/re` (GET Liste, POST `aktion=url|loeschen|umbenennen|neu_analysieren|code|verweise|hex|protokoll|nachbau|frage|auto|notiz|notiz_loeschen|werkzeuge|dekompilieren|quelltext`), `/j/re/{id}` (Bericht, `?q=` / `?kat=` für Strings), `/j/re/upload`, `/j/re/{id}/scad`.
+
+### Lesbarer Quellcode (REA, Ghidra, jadx)
+
+[REA](https://github.com/morluto/rea) prüft Dateien, Ghidra macht aus Maschinencode C-Pseudocode, jadx aus Android-Apps Java. Alles kostenlos und auf deinem Server, nichts geht nach draußen, Programme werden nie gestartet.
+
+- **Einrichten:** macht Jarvis selbst, etwa 4 Minuten nach dem Start. Server: REA, Ghidra, Java, jadx (etwa 1,6 GB in `tools/rea`). Windows-PC: nur REA (etwa 450 MB in `data/rea`). Feste Versionen mit Prüfsumme. Reiter „REA“ zeigt den Stand, dort auch „Einrichten“ und „Reparieren“. Abschalten: `JARVIS_REA=0`.
+- **Prüfung (Reiter „REA“):** Schutzfunktionen, benutzte Windows-Funktionen, Signatur, Programmiersprache, .NET-Klassen, Adressen in Electron- und Web-Apps. Einzelheiten als Tabellen im Reiter „Struktur“.
+
+| Datei | Quellcode |
+|---|---|
+| EXE, DLL, ELF, Mach-O, ESP32- und Cortex-M-Firmware | C-Pseudocode je Funktion (Ghidra) |
+| .NET (EXE, DLL) | alle Klassen und Methoden mit Originalnamen (IL) |
+| APK, DEX, JAR, CLASS | Java (jadx), dazu Web-Seiten aus dem Paket |
+| Electron (`app.asar`), ZIP | JavaScript/HTML, lesbar umgebrochen |
+
+- **Quellcode:** läuft als Gedanke weiter, wenn das Fenster zu ist. „Anhalten“ behält Fertiges, „Weitermachen“ setzt dort fort. Suchen nach Name, Adresse oder Text, „Lesbar erklären“ (die KI beschreibt und benennt die Stelle, der Name steht danach überall), „Umbenennen“, Download als ZIP. Ghidra braucht etwa 1,8 GB freien Arbeitsspeicher und 64-Bit-Linux auf Intel/AMD. Ergebnis ist zurückgewonnener Code, nicht der Original-Quelltext.
+- **Programm vom PC:** Reiter „REA“ → „Installierte Programme zeigen“ → Datei wählen → „Ins RE-Labor holen“ oder „Nur ansehen“ (REA prüft dann am PC). Der PC gibt nur Programmdateien heraus, keine Dokumente.
+- **Pakete:** Dateien aus APK/ZIP (z. B. `.so`) einzeln zerlegen.
+- **Sprache:** „Zerlege Notepad++ vom PC“, „Zeig mir den Quellcode von lampe.bin“, „Was macht die Funktion 0x42001234 in lampe.bin?“, „Suche im Quellcode von lampe.bin nach mqtt“, „Wie weit ist Ghidra?“, „Richte REA ein“.
+- **Fragen und „Selbst untersuchen“** nutzen Prüfung und Quellcode automatisch. Ergebnisse gehen ins Gehirn.
+- **Technik:** `assets/jarvis_rea.py`, Werkzeuge `re_rea_status`, `re_rea_einrichten`, `re_rea_analyse`, `re_quellcode`, `re_funktion_erklaeren`, `re_pc_programm`, Endpunkte `/j/re-rea` und `/j/re-rea/{id}/quellcode.zip`, Ablage `data/relabor/<id>/rea/`.
 
 ### Gerät anschließen und zerlegen (Reiter „Geräte“)
 
