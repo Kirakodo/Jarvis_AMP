@@ -2393,9 +2393,10 @@ Jarvis verwaltet ESP-Geräte im Heimnetz: Tasmota, WLED, ESPHome, ESPEasy, Mesht
   - ThinkKira per USB: ESP32 mit esptool, GAT per UF2-Laufwerk (am Jarvis-Knoten hängt Jarvis das Laufwerk selbst ein). Firmware kommt aus dem neuesten GitHub-Release.
   - Vor dem Schreiben per USB prüft Jarvis USB-Chip und Chip-Nummer. Steckt am Anschluss ein anderes Gerät, wird nichts geschrieben. Ein neues Gerät am selben Anschluss einfach neu eintragen.
   - Ohne „Gerät komplett löschen“ bleiben die gemerkten Werte im Gerät (Bluetooth-Kopplung, Design beim SX).
-  - ThinkKira per WLAN: Befehl `upd` (ab Firmware mit Fern-Update; ältere Geräte einmal per USB oder Menü aktualisieren).
+  - ThinkKira per WLAN: Befehl `upd` (ab Firmware mit Fern-Update; ältere Geräte einmal per USB oder Menü aktualisieren). Jarvis verfolgt das Gerät, bis die neue Version läuft, und sagt Bescheid, auch wenn es nicht geklappt hat (z. B. Akku unter 30 %, WLAN weg).
+  - **Mehrere gleichzeitig:** in der Übersicht **Alle aktualisieren** oder Geräte ankreuzen und **Ausgewählte aktualisieren**. Jedes Gerät hat seinen eigenen Balken. GATs am USB kommen nacheinander dran, weil ihr Update-Laufwerk nicht verrät, zu welchem Gerät es gehört.
   - Tasmota/WLED/ESPEasy per OTA, ESPHome über Home Assistant (`update.install`).
-- **Sprache (ohne Fenster):** „Wie geht es meinen ESP-Geräten?“, „Suche ESP-Geräte“, „Update ThinkKira per USB“, „Starte Wohnzimmer LED neu“, „Schalte Flur Tasmota an“, „Status von ThinkKira M5“, „Öffne den ThinkKira Loader“.
+- **Sprache (ohne Fenster):** „Wie geht es meinen ESP-Geräten?“, „Suche ESP-Geräte“, „Update ThinkKira per USB“, „Aktualisiere alle ThinkKira“, „Update M5Nr1 und SXNr2“, „Starte Wohnzimmer LED neu“, „Schalte Flur Tasmota an“, „Status von ThinkKira M5“, „Öffne den ThinkKira Loader“.
 - **Werkzeuge:** Gruppe „ESP & ThinkKira“ (`geraete_*`, `geraet_*`). Update und Entfernen fragen nach.
 - **Endpunkte:** `/j/esp` (GET Liste, POST `aktion=…`), `/j/tk/<m5|sx|gat>/<seite>` und `/j/tk/<modell>/fw`, ThinkKira-Programm `/j/tk/app/` (Schnittstelle `/j/tk/app/api/…`).
 

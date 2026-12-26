@@ -64,6 +64,7 @@ function attrappe() {
       if (p === "/j/rund" && b.aktion === "pruefen") return antwort(b.port === "COM7" ? { port: "COM7", mac: "aabbccddee11", chip: "ESP32-S3 (QFN56)", flash: "16MB", psram: "8MB", passt: true } : { passt: false, grund: "Anderes Gerät" });
       if (p === "/j/rund" && b.aktion === "flash") { D[p].job = { titel: "Jarvis auf das runde Display", ziel_name: "PC Büro", art: "rund_flash", prozent: 42, schritt: "Firmware aufspielen", sicherung: true, fertig: false, abbrechbar: false, log: "Schreibe 42 %" }; return antwort({ meldung: "Läuft" }); }
       if (p === "/j/pi") return antwort({ ziele: [] });
+      if (p === "/j/esp" && b.aktion === "update_viele") return antwort({ meldung: "Update läuft auf 2 Geräten gleichzeitig.", jobs: [{ job: "j1", name: "Lampe neu", id: "e1" }, { job: "j2", name: "ThinkKira M5", id: "e2" }], ergebnisse: [] });
       return antwort({ ok: true, meldung: "OK" });
     }
     return echt(u, o);
@@ -138,6 +139,20 @@ function attrappe() {
       await js(() => { const c = document.querySelector('#esp-dlg [data-sel="e3"]'); c.click(); __D["/j/esp"].geraete[0].name = "Lampe neu"; });
       ok(await da("esp-dlg", '.gk-g[data-q*="lampe neu"]', "auffrischen"), `${wo}: ESP: Übersicht hält sich nicht frisch`);
       ok(await js(() => document.querySelector('#esp-dlg [data-sel="e3"]').checked), `${wo}: ESP: Auswahl geht beim Auffrischen verloren`);
+      /* Mehrere gleichzeitig updaten: Knopf für alle mit Update, Knopf für die Auswahl, je Gerät ein eigener Balken */
+      await js(() => { __D["/j/esp"].geraete[1].update = true; __D["/j/esp"].geraete[1].neueste = "0.9.19"; });
+      ok(await bis(() => js(() => /Alle aktualisieren \(2\)/.test(document.querySelector('#esp-dlg [data-act="esp-all-upd"]')?.textContent || "")), 9000, "").catch(() => false), `${wo}: ESP: „Alle aktualisieren (2)“ fehlt`);
+      ok(await js(() => { const b = document.querySelector('#esp-dlg [data-act="esp-sel-upd"]'); return !b.disabled && b.textContent.includes("(1)"); }), `${wo}: ESP: „Ausgewählte aktualisieren (1)“ fehlt`);
+      await js(() => { __POST.length = 0; }); await klick("esp-dlg", '[data-act="esp-all-upd"]');
+      const frage = await bis(() => js(() => document.querySelector(".jd .jd-text")?.textContent), 4000, "Rückfrage zum Update").catch(() => ""); await js(() => document.querySelector(".jd-ok")?.click());
+      ok(await bis(() => js(() => __POST.some(([p, b]) => p === "/j/esp" && b.aktion === "update_viele" && b.ids.join() === "e1,e2")), 4000, "").catch(() => false), `${wo}: ESP: Update für mehrere geht nicht hinaus`);
+      ok(/2 Geräten gleichzeitig/.test(frage), `${wo}: ESP: Rückfrage nennt nicht beide Geräte`);
+      ok(await bis(() => js(() => document.querySelectorAll("#esp-job .esp-j").length === 2), 4000, "").catch(() => false), `${wo}: ESP: kein Balken je Gerät`);
+      await js(() => { onServerEvent({ type: "esp-job", data: { job: "j1", name: "Lampe neu", prozent: 40, fertig: false, schritt: "Lädt <b>…" } }); onServerEvent({ type: "esp-job", data: { job: "j2", name: "ThinkKira M5", prozent: 100, fertig: true, ok: true, meldung: "ThinkKira 0.9.19 ist installiert." } }); });
+      const jt = await js(() => [...document.querySelectorAll("#esp-job .esp-j")].map(e => e.innerText.replace(/\s+/g, " ") + e.querySelectorAll("b").length));
+      ok(jt.length === 2 && /40 % · Lädt <b>…/.test(jt[0]) && /0\.9\.19 ist installiert/.test(jt[1]) && jt[0].endsWith("1"), `${wo}: ESP: Balken falsch: ${jt.join(" | ")}`);
+      { const b = await breit("esp-dlg"); ok(!b.length, `${wo}: ESP-Updates ragen über den Rand: ${b.join(" | ")}`); }
+      await js(() => document.querySelector("#esp-job").scrollIntoView({ block: "center" })); await bild("espdev-updates");
       await klick("esp-dlg", '[data-act="esp-pick"][data-id="e2"]'); ok(await da("esp-dlg", '.gk-zur', "Detail"), `${wo}: ESP: Detail ohne Zurück`); await bild("espdev-geraet");
       { const b = await breit("esp-dlg"); ok(!b.length, `${wo}: ESP-Detail ragt über den Rand: ${b.join(" | ")}`); }
       await klick("esp-dlg", ".gk-zur"); ok(await da("esp-dlg", ".gk-su", "zurück"), `${wo}: ESP: Zurück führt nicht zur Übersicht`);
