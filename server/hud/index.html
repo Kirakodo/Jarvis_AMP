@@ -22792,9 +22792,10 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "daten", n: "Daten-La
 /* ================= RE-Labor: Reverse Engineering (Programme/Apps, Firmware, Netzwerk-Protokolle, 3D-Objekte) ================= */
 const REL = (() => {
   const S = { d: null, id: "", tab: "dateien", b: null, q: "", kat: "", tabelle: "", tf: "", code: null, ziel: "", hex: null, xref: null,
-    nr: 0, richtung: "ab", fk: null, scad: null, ans: null, src: null, busy: false, g: null, gid: "", warten: 0, bt: null, gt: 0 };
+    nr: 0, richtung: "ab", fk: null, scad: null, ans: null, src: null, busy: false, g: null, gid: "", warten: 0, bt: null, gt: 0,
+    r: null, rt: 0, rid: "", pcl: null, pcq: "", pcp: null, pcd: null, pcv: null, fl: null, fq: "", fn: null, fnb: false };
   const E = s => escapeHtml(String(s ?? ""));
-  const TABS = [["dateien", "Dateien"], ["geraete", "Geräte"], ["ueberblick", "Überblick"], ["strings", "Strings"], ["struktur", "Struktur"], ["code", "Code"],
+  const TABS = [["dateien", "Dateien"], ["geraete", "Geräte"], ["ueberblick", "Überblick"], ["strings", "Strings"], ["struktur", "Struktur"], ["code", "Code"], ["quellcode", "Quellcode"], ["rea", "REA"],
     ["protokoll", "Protokoll"], ["3d", "3D"], ["frage", "Fragen"], ["notizen", "Notizen"], ["methode", "Methode"]];
   const KAT = { url: "URLs", ip: "IP-Adressen", domain: "Domains", email: "E-Mail", pfad: "Pfade", format: "Formatstrings", schluessel: "Schlüssel/Passwörter" };
   const get = async () => { try { return await (await fetch("/j/re", { cache: "no-store" })).json(); } catch { return { dateien: [], fehler: "Server nicht erreichbar." }; } };
@@ -22804,7 +22805,7 @@ const REL = (() => {
   const cur = () => ((S.d || {}).dateien || []).find(x => x.id === S.id) || null;
   const mb = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : n > 1024 ? Math.round(n / 1024) + " KB" : n + " B";
   const ago = t => { if (!t) return ""; const s = Date.now() / 1000 - t; return s < 90 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : s < 86400 ? `vor ${Math.round(s / 3600)} Std.` : new Date(t * 1000).toLocaleDateString("de-DE"); };
-  const visible = k => { const b = S.b; if (k === "geraete") return true; if (!b) return k === "dateien" || k === "methode"; if (k === "protokoll") return !!b.netz; if (k === "3d") return !!b.d3; if (k === "code") return !!((b.code || {}).arch || ["apk", "dex", "jar", "class"].includes(b.art)); return true; };
+  const visible = k => { const b = S.b; if (k === "geraete" || k === "rea") return true; if (k === "quellcode") return !!(b && ((S.r || {}).datei || {}).code_art); if (!b) return k === "dateien" || k === "methode"; if (k === "protokoll") return !!b.netz; if (k === "3d") return !!b.d3; if (k === "code") return !!((b.code || {}).arch || ["apk", "dex", "jar", "class"].includes(b.art)); return true; };
   function ensure() {
     if ($("#re-dlg")) return;
     const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "re-bg"; bg.hidden = true; bg.dataset.act = "re-close";
@@ -22821,7 +22822,8 @@ const REL = (() => {
     openDrawer(false);
     $("#re-body").innerHTML = '<span class="hint">Lade…</span>';
     S.d = await get();
-    if (o.id) await pick(o.id); else if (!S.id && (S.d.dateien || []).length) await pick(S.d.dateien[0].id);
+    await rLoad(false, true);
+    if (o.id) await pick(o.id, true); else if (!S.id && (S.d.dateien || []).length) await pick(S.d.dateien[0].id);
     const t = String(o.tab || "").toLowerCase();
     if (t && TABS.some(x => x[0] === t)) S.tab = t; else if (!o.tab && !S.id) S.tab = "dateien";
     if (o.q != null) S.q = o.q; if (o.kat != null) S.kat = o.kat;
@@ -22833,12 +22835,14 @@ const REL = (() => {
     if (S.tab === "code" && S.ziel && !S.code) disasm(S.ziel);
     if (S.tab === "protokoll" && S.nr && !S.fk) feldkarte();
     if (S.tab === "geraete") gLoad(!S.g);
+    if (S.tab === "rea") reaAuf();
+    if (S.tab === "quellcode") { if (o.fnq != null) S.fq = o.fnq; if (o.fnq != null || !S.fl) await fnListe(0); if (o.fn) await fnAuf(o.fn); }
   }
-  async function pick(id) {
-    if (S.id === id && S.b) return;
-    S.id = id; S.b = null; S.code = null; S.hex = null; S.xref = null; S.fk = null; S.scad = null; S.ans = null; S.src = null; S.q = ""; S.kat = ""; S.tabelle = ""; S.ziel = ""; S.nr = 0;
+  async function pick(id, frisch) {
+    if (S.id === id && S.b && !frisch) return;
+    S.id = id; S.b = null; S.code = null; S.hex = null; S.xref = null; S.fk = null; S.scad = null; S.ans = null; S.src = null; S.q = ""; S.kat = ""; S.tabelle = ""; S.ziel = ""; S.nr = 0; S.fl = null; S.fq = ""; S.fn = null; S.pcv = null;
     if (!id) return;
-    const b = await getOne(id);
+    const [b] = await Promise.all([getOne(id), rLoad(false, true)]);
     if (b.fehler) { toast(b.fehler, "err"); S.id = ""; return; }
     S.b = b; S.tabelle = ((b.tabellen || [])[0] || {}).id || "";
     if (b.netz && b.netz.length) S.nr = (b.netz.find(f => !f.art && f.n) || b.netz[0]).nr;
@@ -22851,8 +22855,9 @@ const REL = (() => {
     const w = (S.d || {}).werkzeuge || {};
     $("#re-head-st").innerHTML = c ? `<span class="dv-pill ok">${E(c.art_text)}</span>` : (w.capstone ? "" : '<span class="dv-pill bad">Disassembler fehlt (AMP-Update)</span>');
     $("#re-tabs").innerHTML = TABS.filter(([k]) => visible(k)).map(([k, n]) => `<button data-act="re-tab" data-tab="${k}" role="tab" class="${k === S.tab ? "on" : ""}">${n}</button>`).join("");
+    { const L = $("#re-tabs"), on = L.querySelector(".on"); if (on && L.scrollWidth > L.clientWidth) L.scrollLeft = Math.max(0, on.offsetLeft - L.offsetLeft - (L.clientWidth - on.offsetWidth) / 2); }   // am Handy bleibt der gewählte Reiter sichtbar
     const B = $("#re-body");
-    ({ dateien: rDateien, geraete: rGeraete, ueberblick: rUeber, strings: rStrings, struktur: rStruktur, code: rCode, protokoll: rProto, "3d": r3d, frage: rFrage, notizen: rNotizen, methode: rMethode }[S.tab] || rDateien)(B, b);
+    ({ dateien: rDateien, geraete: rGeraete, ueberblick: rUeber, strings: rStrings, struktur: rStruktur, code: rCode, quellcode: rQuell, rea: rRea, protokoll: rProto, "3d": r3d, frage: rFrage, notizen: rNotizen, methode: rMethode }[S.tab] || rDateien)(B, b);
   }
 
   /* ---------- Dateien ---------- */
@@ -22863,7 +22868,7 @@ const REL = (() => {
         <label class="small-btn go">Datei wählen<input type="file" id="re-file" hidden></label></div>
         <div class="am-row"><input type="text" id="re-url" placeholder="oder Link: https://… (z. B. Firmware aus einem GitHub-Release)"><button class="small-btn go" data-act="re-url">Laden</button></div>
         <div class="hint">Jarvis arbeitet nur statisch: Programme werden nie ausgeführt. Nur eigene Dateien/Geräte oder mit Erlaubnis; kein Umgehen von Kopierschutz oder Lizenzen.</div>
-        <div class="am-btns" style="margin-top:6px"><button class="small-btn" data-act="re-tab" data-tab="geraete"><svg class="i"><use href="#i-re"/></svg> Gerät anschließen und zerlegen</button></div></div>
+        <div class="am-btns" style="margin-top:6px"><button class="small-btn" data-act="re-tab" data-tab="geraete"><svg class="i"><use href="#i-re"/></svg> Gerät anschließen und zerlegen</button><button class="small-btn" data-act="re-tab" data-tab="rea">Programm vom PC holen</button></div></div>
       <div class="am-card"><h4>Deine Dateien</h4>${ds.length ? `<div class="dx-list">${ds.map(m => `<div class="dx-ds${m.id === S.id ? " on" : ""}" data-act="re-pick" data-id="${E(m.id)}">
           <b>${E(m.name)}</b><small>${E(m.art_text)} · ${mb(m.groesse)} · ${ago(m.created)}${m.notizen ? ` · ${m.notizen} Notizen` : ""}</small>
           <small class="hint">${E((m.befunde || [])[0] || "")}</small>
@@ -22873,8 +22878,9 @@ const REL = (() => {
       <div class="am-card"><h4>Werkzeuge auf dem Server</h4><div class="dx-stack">
         <span class="dv-pill ${w.capstone ? "ok" : "bad"}">Disassembler Capstone ${E(w.capstone || "fehlt")}</span>
         <span class="dv-pill ${w.xtensa ? "ok" : "bad"}">Xtensa/ESP32 ${w.xtensa ? "ja" : "fehlt (Capstone 6)"}</span>
+        ${reaPille((S.r || {}).server)}
         <span class="dv-pill ${w.jadx ? "ok" : "mid"}">jadx (APK → Java) ${w.jadx ? "da" : "nicht geladen"}</span></div>
-        <div class="am-row">${w.jadx ? "" : `<button class="small-btn" data-act="re-tools"${job.status === "läuft" ? " disabled" : ""}>Werkzeuge laden (jadx + Java, ~60 MB)</button>`}<span class="hint">${E(job.text || "")}</span></div>
+        <div class="am-row"><button class="small-btn" data-act="re-tab" data-tab="rea">REA + Ghidra</button>${w.jadx ? "" : `<button class="small-btn" data-act="re-tools"${job.status === "läuft" ? " disabled" : ""}>Werkzeuge laden (jadx + Java, ~60 MB)</button>`}<span class="hint">${E(job.text || "")}</span></div>
         <div class="hint">Per Sprache: „Zerlege thinkkira.bin: welche Server ruft sie auf?“, „Welche URLs hat lampe.apk?“, „Wie geht Reverse Engineering bei Firmware?“, „Öffne das RE-Labor“.</div></div>`;
     const dz = $("#re-drop");
     dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("over"); });
@@ -22903,7 +22909,7 @@ const REL = (() => {
     B.innerHTML = `<div class="am-card"><h4>Steckbrief</h4><div class="am-grid">${(b.fakten || []).map(([k, v]) => `<div>${E(k)}<b>${E(v)}</b></div>`).join("")}</div></div>
       <div class="am-card"><h4>Befunde</h4>${(b.befunde || []).length ? `<ul class="re-ul">${b.befunde.map(x => `<li>${E(x)}</li>`).join("")}</ul>` : '<div class="hint">Keine besonderen Befunde.</div>'}
         <div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="re-tab" data-tab="frage">Selbst untersuchen lassen</button><button class="small-btn" data-act="re-tab" data-tab="strings">Strings</button>
-        ${(b.code || {}).arch ? '<button class="small-btn" data-act="re-tab" data-tab="code">Code</button>' : ""}${b.netz ? '<button class="small-btn" data-act="re-tab" data-tab="protokoll">Protokoll</button>' : ""}${b.d3 ? '<button class="small-btn" data-act="re-tab" data-tab="3d">3D-Nachbau</button>' : ""}
+        ${(b.code || {}).arch ? '<button class="small-btn" data-act="re-tab" data-tab="code">Code</button>' : ""}${visible("quellcode") ? '<button class="small-btn" data-act="re-tab" data-tab="quellcode">Quellcode</button>' : ""}${((S.r || {}).datei || {}).pruefbar ? '<button class="small-btn" data-act="re-tab" data-tab="rea">REA-Prüfung</button>' : ""}${b.netz ? '<button class="small-btn" data-act="re-tab" data-tab="protokoll">Protokoll</button>' : ""}${b.d3 ? '<button class="small-btn" data-act="re-tab" data-tab="3d">3D-Nachbau</button>' : ""}
         <button class="small-btn" data-act="re-renew">Neu zerlegen</button></div></div>
       ${b.entropie && b.entropie.length ? `<div class="am-card"><h4>Entropie-Karte</h4>${entStrip(b.entropie)}</div>` : ""}
       ${Object.keys(b.kategorien || {}).length ? `<div class="am-card"><h4>Wegweiser in den Strings</h4><div class="am-btns">${Object.entries(b.kategorien).map(([k, n]) => `<button class="small-btn" data-act="re-kat" data-k="${E(k)}">${E(KAT[k] || k)} · ${n}</button>`).join("")}</div></div>` : ""}`;
@@ -22937,7 +22943,7 @@ const REL = (() => {
 
   /* ---------- Struktur (Tabellen) ---------- */
   function rStruktur(B, b) {
-    const tabs = b.tabellen || [];
+    const tabs = [...(b.tabellen || []), ...((((S.r || {}).datei || {}).analyse || {}).tabellen || []).map(x => ({ ...x, titel: "REA: " + x.titel }))];
     const t = tabs.find(x => x.id === S.tabelle) || tabs[0];
     if (!t) { B.innerHTML = '<div class="hint">Keine Strukturdaten.</div>'; return; }
     const f = S.tf.toLowerCase();
@@ -22983,6 +22989,145 @@ const REL = (() => {
       out.push(`<span class="hint">${(h.offset + i).toString(16).toUpperCase().padStart(8, "0")}</span>  ${row.map(b => b.toString(16).padStart(2, "0")).join(" ").padEnd(47)}  ${E(row.map(b => b >= 32 && b < 127 ? String.fromCharCode(b) : ".").join(""))}`);
     }
     return out.join("\n");
+  }
+
+  /* ---------- REA + Ghidra: einrichten, prüfen, Programme vom PC, Quellcode ---------- */
+  const rPost = async b => { try { return await jantwort(await jpost("/j/re-rea", b)); } catch (e) { return { fehler: e.message }; } };
+  const laeuft = j => (j || {}).status === "läuft";
+  const da = t => S.tab === t && $("#re-dlg") && !$("#re-dlg").hidden;
+  function reaPille(s) {
+    if (!s) return "";
+    return `<span class="dv-pill ${s.bereit ? "ok" : laeuft(s.job) ? "mid" : "bad"}">REA ${s.bereit ? E(s.version) + (s.ghidra ? " + Ghidra " + E(s.ghidra) : "") : laeuft(s.job) ? "wird eingerichtet" : "nicht eingerichtet"}</span>`;
+  }
+  const balken = j => `<div class="hint">${E((j || {}).text || "")}${(j || {}).prozent ? ` · ${j.prozent} %` : ""}</div>${(j || {}).prozent ? `<span class="am-bar"><i style="width:${j.prozent}%"></i></span>` : ""}`;
+  async function rLoad(pc, still) {   // Stand holen; solange etwas läuft, alle 2 s nur die Fortschrittszeilen erneuern
+    const id = S.id; let j;
+    try { j = await (await fetch("/j/re-rea?" + new URLSearchParams({ id, pc: pc ? 1 : 0 }), { cache: "no-store" })).json(); } catch (e) { j = { fehler: e.message }; }
+    if (id !== S.id) return j;
+    const alt = S.r || {}; if (!j.pc && alt.pc) j.pc = alt.pc; S.r = j;
+    const dj = (j.datei || {}).job, aj = (alt.datei || {}).job;
+    const teil = [["re-r-jserver", (j.server || {}).job, (alt.server || {}).job], ["re-r-jpc", (j.pc || {}).job, (alt.pc || {}).job], ["re-r-jholen", j.pc_job, alt.pc_job], ["re-r-jdatei", dj, S.rid === id ? aj : null]];
+    S.rid = id;
+    let wechsel = false, irgend = false;
+    teil.forEach(([el, neu, war]) => {
+      if (laeuft(neu)) { irgend = true; const x = $("#" + el); if (x) x.innerHTML = balken(neu); }
+      if (laeuft(neu) !== laeuft(war)) wechsel = true;
+      if (laeuft(war) && neu && !laeuft(neu)) toast(neu.text || (neu.status === "fehler" ? "Fehler." : "Fertig."), neu.status === "fehler" ? "err" : "ok");
+    });
+    if (laeuft(alt.pc_job) && (j.pc_job || {}).status === "fertig") { S.d = await get(); if (da("rea") && j.pc_job.re_id) { S.id = ""; await pick(j.pc_job.re_id); show(); } }
+    if (wechsel && !still) { if (da("quellcode") && !laeuft(dj)) await fnListe(0); else if (da("rea") || da("quellcode")) show(); }
+    clearTimeout(S.rt);
+    if (irgend) S.rt = setTimeout(() => { if (da("rea") || da("quellcode")) rLoad(da("rea") && laeuft((S.r.pc || {}).job)); }, 2000);
+    return j;
+  }
+  async function reaAuf() {
+    await rLoad(true); if (!da("rea")) return; show();
+    const f = (S.r || {}).datei || {};
+    if (S.id && f.pruefbar && !(f.analyse || {}).t && S.r.server.bereit && !laeuft(f.job)) return reaPruefen();
+  }
+  async function reaPruefen() {
+    const id = S.id, b = $("#re-r-lauf"); if (b) b.innerHTML = '<span class="hint">REA prüft die Datei, meist 5 bis 20 Sekunden …</span>';
+    S.rt = setTimeout(() => { if (S.id === id) rLoad(false); }, 1200);
+    const j = await rPost({ aktion: "analyse", id });
+    if (S.id !== id) return;
+    res(j, j.fehler ? "" : "REA-Prüfung fertig."); await rLoad(false, true); if (da("rea")) show();
+  }
+  function befundKarte(a, titel) {
+    const g = a.signatur_pc || {};
+    return `<div class="am-card"><h4>${E(titel)}</h4>${(a.befunde || []).length ? `<ul class="re-ul">${a.befunde.map(x => `<li>${E(x)}</li>`).join("")}</ul>` : '<div class="hint">Nichts Auffälliges.</div>'}
+      ${(a.fakten || []).length || g.stand ? `<div class="am-grid" style="margin-top:8px">${g.stand ? `<div>Signatur laut Windows<b class="${g.stand === "gültig" ? "ok" : "mid"}">${E(g.stand)}${g.inhaber ? " · " + E(g.inhaber) : ""}</b></div>` : ""}${(a.fakten || []).map(([k, v]) => `<div>${E(k)}<b>${E(v)}</b></div>`).join("")}</div>` : ""}`;
+  }
+  function rRea(B, b) {
+    const R = S.r || {}, sv = R.server || {}, pc = R.pc || {}, f = (b && R.datei) || {}, a = f.analyse || {}, c = cur();
+    const stand = (x, wo, el) => `<div class="am-it"><span class="nm"><b>${wo === "pc" ? "PC" : "Server"}</b><small id="${el}" class="${(x.job || {}).status === "fehler" || x.fehler ? "bad" : ""}">${laeuft(x.job) ? balken(x.job)
+        : x.fehler ? E(x.fehler) : x.bereit ? `REA ${E(x.version)}${x.ghidra ? ` · Ghidra ${E(x.ghidra)}${x.jadx ? " · jadx " + E(x.jadx) : ""}` : wo === "pc" ? " · Ghidra läuft auf dem Server" : x.ghidra_moeglich ? " · Ghidra fehlt noch" : " · ohne Ghidra (braucht 64-Bit-Linux auf Intel/AMD)"}${x.aktuell ? "" : " · neuere Version wartet"}`
+        : (x.job || {}).status === "fehler" ? E(x.job.text) : x.moeglich === false ? "Für dieses System gibt es REA nicht." : x.an === false ? "Automatisch einrichten ist aus (JARVIS_REA=0)." : "Noch nicht eingerichtet. Jarvis macht das von selbst, oder du startest es hier."}</small></span>
+      ${x.moeglich === false || laeuft(x.job) || (wo === "pc" && x.fehler) ? "" : `<button class="small-btn${x.bereit && x.aktuell ? "" : " go"}" data-act="re-r-ein" data-wo="${wo}" data-neu="${x.bereit && x.aktuell ? 1 : ""}">${x.bereit && x.aktuell ? "Reparieren" : x.bereit ? "Aktualisieren" : "Einrichten"}</button>`}</div>`;
+    const einrichten = `<div class="am-card"><h4>REA und Ghidra</h4>${stand(sv, "server", "re-r-jserver")}${R.pc_da ? stand(pc, "pc", "re-r-jpc") : '<div class="hint">PC: Jarvis ist dort gerade nicht offen.</div>'}
+        <div class="hint">REA liest Aufbau, Schutzfunktionen, Signaturen, .NET und Web-Apps. Ghidra macht aus Maschinencode lesbaren C-Pseudocode, jadx aus Android-Apps Java. Alles kostenlos, alles bleibt bei dir, Programme werden nie gestartet.</div></div>`;
+    const tb = a.tabellen || [];
+    const datei = c ? `${a.t ? befundKarte(a, "REA-Prüfung · " + c.name) + `
+        ${tb.length ? `<h4 style="margin-top:12px">Details</h4><div class="am-btns">${tb.map(x => `<button class="small-btn" data-act="re-r-tab" data-t="${E(x.id)}">${E(x.titel)} · ${x.zeilen.length + (x.mehr || 0)}</button>`).join("")}</div>` : ""}
+        ${(a.schritte || []).some(x => !x.ok) ? `<div class="hint mid" style="margin-top:6px">Nicht gelungen: ${a.schritte.filter(x => !x.ok).map(x => E(`${x.name} (${x.text})`)).join(", ")}</div>` : ""}`
+        : `<div class="am-card"><h4>REA-Prüfung · ${E(c.name)}</h4>${f.pruefbar ? "" : '<div class="hint">Für diese Dateiart hat REA keine eigene Prüfung. Struktur, Strings und Fragen gehen wie immer.</div>'}`}
+        <div id="re-r-lauf"></div><div id="re-r-jdatei">${laeuft(f.job) ? balken(f.job) : ""}</div>
+        <div class="am-btns" style="margin-top:8px">${f.pruefbar ? `<button class="small-btn${a.t ? "" : " go"}" data-act="re-r-pruef"${sv.bereit && !laeuft(f.job) ? "" : " disabled"}>${a.t ? "Neu prüfen" : "Mit REA prüfen"}</button>` : ""}${f.code_art ? '<button class="small-btn go" data-act="re-tab" data-tab="quellcode">Quellcode</button>' : ""}</div></div>
+      ${(f.teile || []).length ? `<div class="am-card"><h4>Im Paket (${f.teile.length})</h4><div class="hint">Jede Datei lässt sich einzeln zerlegen, zum Beispiel die Bibliotheken einer App.</div><div class="am-list">${f.teile.map(x => `<div class="am-it"><span class="nm">${E(x.pfad.split("/").pop())}<small>${E(x.pfad)} · ${mb(x.groesse)}</small></span><button class="small-btn" data-act="re-r-aus" data-p="${E(x.pfad)}">Zerlegen</button></div>`).join("")}</div></div>` : ""}` : "";
+    const pq = S.pcq.toLowerCase(), pl = (S.pcl || []).filter(p => !pq || (p.name + " " + p.hersteller).toLowerCase().includes(pq));
+    const holen = `<div class="am-card"><h4>Programm vom PC</h4>${R.pc_da ? `
+        <div id="re-r-jholen" class="${(R.pc_job || {}).status === "fehler" ? "bad" : ""}">${laeuft(R.pc_job) ? balken(R.pc_job) : (R.pc_job || {}).status === "fehler" ? E(R.pc_job.text) : ""}</div>
+        ${S.pcp ? `<div class="am-row"><button class="small-btn" data-act="re-r-pzur">‹ Zurück</button><b>${E(S.pcp.name)}</b><span class="hint">${E(S.pcp.version || "")}</span></div>
+          ${S.pcd ? S.pcd.length ? `<div class="am-list">${S.pcd.slice(0, 120).map((d, i) => `<div class="am-it"><span class="nm"><span>${E(d.name)}${i === 0 ? ' <span class="dv-pill ok">empfohlen</span>' : ""}</span><small>${mb(d.groesse)}</small></span>
+            <span class="am-btns"><button class="small-btn go" data-act="re-r-holen" data-p="${E(d.pfad)}">Ins RE-Labor holen</button><button class="small-btn" data-act="re-r-anseh" data-p="${E(d.pfad)}">Nur ansehen</button></span></div>`).join("")}</div>` : '<div class="hint">In diesem Ordner liegt nichts zum Zerlegen.</div>' : '<span class="hint">Lese den Programmordner …</span>'}`
+        : S.pcl ? `<div class="am-row"><input type="search" id="re-r-pq" placeholder="Programm suchen …" value="${E(S.pcq)}"></div><div class="am-list">${pl.slice(0, 200).map(p => `<div class="am-it"><button class="lnk nm" data-act="re-r-prog" data-n="${E(p.name)}">${E(p.name)}<small>${E([p.version, p.hersteller].filter(Boolean).join(" · "))}</small></button><button class="small-btn" data-act="re-r-prog" data-n="${E(p.name)}">Auswählen</button></div>`).join("") || '<div class="hint">Nichts gefunden.</div>'}</div>`
+        : '<div class="am-btns"><button class="small-btn go" data-act="re-r-pl">Installierte Programme zeigen</button></div>'}
+        ${S.pcp ? "" : `<div class="am-row"><input type="text" id="re-r-pfad" placeholder="oder Pfad am PC, z. B. D:\\Tools\\meinprogramm.exe"><button class="small-btn" data-act="re-r-pfad">Holen</button></div>`}
+        <div class="hint">Jarvis kopiert nur die Datei, am PC wird nichts geändert. Nur eigene Programme oder mit Erlaubnis.</div>`
+        : '<div class="hint">Öffne Jarvis am PC, dann kannst du hier installierte Programme auswählen und zerlegen lassen.</div>'}</div>`;
+    const v = S.pcv, nur = v ? v.laeuft ? `<div class="am-card"><h4>Am PC ansehen</h4><div class="hint">REA prüft ${E(v.name)} am PC …</div></div>`
+      : befundKarte(v, "Am PC angesehen · " + v.name) + (v.tabellen || []).map(x => `<details style="margin-top:6px"><summary>${E(x.titel)} · ${x.zeilen.length + (x.mehr || 0)}</summary><div class="re-tw"><table class="re-tab"><tr>${x.spalten.map(y => `<th>${E(y)}</th>`).join("")}</tr>${x.zeilen.slice(0, 300).map(z => `<tr>${z.map(y => `<td>${E(y)}</td>`).join("")}</tr>`).join("")}</table></div></details>`).join("")
+        + `<div class="am-btns" style="margin-top:8px"><button class="small-btn go" data-act="re-r-holen" data-p="${E(v.pfad)}">Ins RE-Labor holen</button></div></div>` : "";
+    B.innerHTML = (sv.bereit ? nur + datei + holen + einrichten : einrichten + nur + datei + holen) + '<div class="hint">Per Sprache: „Zerlege Notepad++ vom PC“, „Zeig mir den Quellcode von lampe.bin“, „Was macht die Funktion 0x42001234 in lampe.bin?“, „Suche im Quellcode nach mqtt“, „Wie weit ist Ghidra?“.</div>';
+    const q = $("#re-r-pq"); if (q) q.addEventListener("input", () => { clearTimeout(q._t); q._t = setTimeout(() => { S.pcq = q.value; show(); const n = $("#re-r-pq"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250); });
+    const pf = $("#re-r-pfad"); if (pf) pf.addEventListener("keydown", e => { if (e.key === "Enter") rAct("re-r-pfad", pf); });
+  }
+  async function fnListe(ab) {
+    const id = S.id, f = ((S.r || {}).datei || {}); if (!f.quellcode && !laeuft(f.job)) { S.fl = null; if (da("quellcode")) show(); return; }
+    if (!f.quellcode) return;
+    const j = await rPost({ aktion: "funktionen", id, suche: S.fq, ab });
+    if (id !== S.id) return;
+    if (j.fehler) { toast(j.fehler, "err"); return; }
+    if (ab && S.fl) j.funktionen = [...S.fl.funktionen, ...j.funktionen];
+    S.fl = j; if (da("quellcode")) show();
+  }
+  async function fnAuf(a) {
+    const j = await rPost({ aktion: "funktion", id: S.id, a });
+    if (!res(j, " ")) return;
+    S.fn = j; if (da("quellcode")) { show(); const x = $("#re-r-fn"); if (x) x.scrollIntoView({ block: "nearest" }); }
+  }
+  function rQuell(B) {
+    const f = (S.r || {}).datei || {}, sv = (S.r || {}).server || {}, j = f.job || {}, l = laeuft(j) && j.was === "quellcode", L = S.fl, x = S.fn;
+    const c = f.code_art === "c", braucht = c ? !sv.ghidra : f.code_art === "java" ? !sv.jadx : f.code_art === "net" ? !sv.bereit : false;
+    B.innerHTML = `<div class="am-card"><h4>Quellcode${f.code_text ? " · " + E(f.code_text) : ""}</h4>
+        ${l ? `<div id="re-r-jdatei">${balken(j)}</div><div class="hint">Läuft weiter, auch wenn du das Fenster schließt.</div>` : j.status === "fehler" && j.was === "quellcode" ? `<div class="bad">${E(j.text)}</div>` : ""}
+        ${!l && f.quellcode ? `<div>${f.quellcode} ${E(f.einheit)}${f.offen ? ' <span class="dv-pill mid">unvollständig</span>' : ""}</div>` : ""}
+        ${!l && !f.quellcode ? `<div>${c ? "Ghidra zerlegt das Programm und schreibt jede Funktion als lesbaren C-Pseudocode. Kleine Dateien brauchen etwa eine Minute, große auch länger." : f.code_art === "java" ? "jadx übersetzt die App zurück in lesbares Java. Dazu kommen Web-Seiten und Skripte aus dem Paket." : f.code_art === "net" ? "Jarvis liest alle Klassen und Methoden mit ihren Originalnamen aus." : "Jarvis holt JavaScript, HTML und Einstellungen aus dem Paket und bricht verkleinerten Code lesbar um."}</div>` : ""}
+        <div class="am-btns" style="margin-top:8px">${l ? `<button class="small-btn warn" data-act="re-r-stopp">Anhalten</button>` : braucht ? `<button class="small-btn go" data-act="re-tab" data-tab="rea">${laeuft(sv.job) ? "Einrichtung läuft …" : "Erst " + (c ? "Ghidra" : f.code_art === "java" ? "jadx" : "REA") + " einrichten"}</button>`
+          : `${!f.quellcode || f.offen ? `<button class="small-btn go" data-act="re-r-code">${f.quellcode ? "Weitermachen" : "Quellcode erzeugen"}</button>` : ""}${f.quellcode ? `<button class="small-btn" data-act="re-r-code" data-neu="1">Neu erzeugen</button>` : ""}`}
+          ${f.quellcode && !l ? `<a class="small-btn" href="/j/re-rea/${encodeURIComponent(S.id)}/quellcode.zip" download>Als ZIP herunterladen</a>` : ""}</div>
+        <div class="hint" style="margin-top:6px">Zurückgewonnen aus der fertigen Datei, nicht der Original-Quelltext. Namen und Typen sind teils geraten.</div></div>
+      ${L ? `<div class="re-q2"><div class="am-card"><div class="am-row"><input type="search" id="re-r-fq" placeholder="Name, Adresse oder Text im Code …" value="${E(S.fq)}"><button class="small-btn" data-act="re-r-fq">Suchen</button></div>
+          <div class="re-list re-fl">${L.funktionen.map(y => `<button class="re-f${x && x.a === y.a ? " on" : ""}" data-act="re-r-fn" data-a="${E(y.a)}"><b>${E(y.name || y.n)}</b>${y.erklaert ? ' <span class="dv-pill ok">erklärt</span>' : ""}<small>${E([y.name ? y.n : "", y.a === y.n ? "" : y.a, y.g ? y.g + " B" : ""].filter(Boolean).join(" · "))}</small>${y.z ? `<small class="mono">${E(y.z)}</small>` : ""}</button>`).join("") || '<div class="hint">Keine Treffer.</div>'}
+          ${!S.fq && L.funktionen.length < L.gesamt ? `<button class="small-btn" data-act="re-r-mehr">Mehr (${L.gesamt - L.funktionen.length})</button>` : ""}</div></div>
+        <div class="am-card" id="re-r-fn">${x ? `<h4>${E(x.name || x.n)}</h4><div class="am-btns"><button class="small-btn go" data-act="re-r-erkl"${S.fnb ? " disabled" : ""}>${S.fnb ? "Jarvis liest …" : x.erklaerung ? "Neu erklären" : "Lesbar erklären"}</button><button class="small-btn" data-act="re-r-name">Umbenennen</button></div>
+          ${x.erklaerung ? `<div class="re-ans" style="margin:8px 0">${E(x.erklaerung.replace(/```\w*\n?/g, ""))}</div>` : ""}
+          <pre class="am-out re-asm">${E(x.code).replace(/\b(?:thunk_)?(?:FUN|fn)_([0-9a-fA-F]{6,16})\b/g, (h, a) => `<a href="#" data-act="re-r-fn" data-a="0x${a}">${h}</a>`)}</pre>${x.gekuerzt ? '<div class="hint">Gekürzt, vollständig im ZIP.</div>' : ""}` : '<div class="hint">Eine Stelle aus der Liste antippen. Jarvis kann jede Stelle erklären und lesbar umschreiben.</div>'}</div></div>` : ""}`;
+    const q = $("#re-r-fq"); if (q) q.addEventListener("keydown", e => { if (e.key === "Enter") rAct("re-r-fq", q); });
+    const on = B.querySelector(".re-f.on"); if (on) { const w = on.parentElement; w.scrollTop = Math.max(0, on.offsetTop - w.offsetTop - 60); }
+  }
+  async function rAct(a, b) {
+    if (a === "re-r-ein") { b.disabled = true; const j = await rPost({ aktion: "einrichten", wo: b.dataset.wo, neu: !!b.dataset.neu }); res(j); await rLoad(true, true); return show(); }
+    if (a === "re-r-pruef") { b.disabled = true; return reaPruefen(); }
+    if (a === "re-r-tab") { S.tabelle = b.dataset.t; S.tf = ""; return show("struktur"); }
+    if (a === "re-r-aus") { b.disabled = true; b.textContent = "Zerlege …"; const j = await rPost({ aktion: "auspacken", id: S.id, pfad: b.dataset.p }); if (res(j)) { S.d = await get(); S.id = ""; await pick(j.datei.id); show("ueberblick"); } else b.disabled = false; return; }
+    if (a === "re-r-pl") { b.disabled = true; b.textContent = "Lese …"; const j = await rPost({ aktion: "pc_programme" }); if (res(j, " ")) S.pcl = j.programme || []; return show(); }
+    if (a === "re-r-prog") { S.pcp = (S.pcl || []).find(p => p.name === b.dataset.n); S.pcd = null; show(); const j = await rPost({ aktion: "pc_dateien", ordner: S.pcp.ordner, name: S.pcp.name }); S.pcd = res(j, " ") ? j.dateien || [] : []; return show(); }
+    if (a === "re-r-pzur") { S.pcp = S.pcd = null; return show(); }
+    if (a === "re-r-holen" || a === "re-r-pfad") {
+      const p = a === "re-r-pfad" ? ($("#re-r-pfad").value || "").trim().replace(/^"|"$/g, "") : b.dataset.p; if (!p) return toast("Bitte einen Pfad eingeben.", "err");
+      b.disabled = true; const j = await rPost({ aktion: "pc_holen", pfad: p, name: (S.pcp || {}).name || "" }); res(j); b.disabled = false; await rLoad(false, true); return show();
+    }
+    if (a === "re-r-anseh") { const n = b.dataset.p.split(/[\\/]/).pop(); S.pcv = { laeuft: true, name: n }; show(); const j = await rPost({ aktion: "pc_ansehen", pfad: b.dataset.p }); S.pcv = res(j, " ") ? j.analyse : null; if (da("rea")) { show(); $("#re-body").scrollIntoView({ block: "start" }); } return; }
+    if (a === "re-r-code") { b.disabled = true; const j = await rPost({ aktion: "quellcode", id: S.id, neu: !!b.dataset.neu }); res(j); if (b.dataset.neu) S.fl = S.fn = null; await rLoad(false, true); return show(); }
+    if (a === "re-r-stopp") { b.disabled = true; return void res(await rPost({ aktion: "stopp", id: S.id })); }
+    if (a === "re-r-fq") { S.fq = ($("#re-r-fq").value || "").trim(); return fnListe(0); }
+    if (a === "re-r-mehr") { b.disabled = true; return fnListe(S.fl.funktionen.length); }
+    if (a === "re-r-fn") return fnAuf(b.dataset.a);
+    if (a === "re-r-erkl") {
+      const w = S.fn.a, id = S.id; S.fnb = true; show(); const j = await rPost({ aktion: "erklaeren", id, a: w }); S.fnb = false;
+      if (res(j, " ") && S.id === id && S.fn && S.fn.a === w) { await fnAuf(w); if (j.name) await fnListe(0); } else if (da("quellcode")) show(); return;
+    }
+    if (a === "re-r-name") { const n = await jPrompt("Name für diese Funktion:", S.fn.name || S.fn.n, { title: "Umbenennen" }); if (n == null) return; if (res(await rPost({ aktion: "benennen", id: S.id, a: S.fn.a, name: n }))) { await fnAuf(S.fn.a); await fnListe(0); } return; }
   }
 
   /* ---------- Protokoll (Netzwerk) ---------- */
@@ -23141,9 +23286,10 @@ const REL = (() => {
   }
   async function act(a, b) {
     if (a.startsWith("re-g-")) return gAct(a, b);
+    if (a.startsWith("re-r-")) return rAct(a, b);
     if (a === "re-close") return open(false);
     if (a === "re-reload") { S.d = await get(); if (S.id) { const id = S.id; S.id = ""; await pick(id); } return show(); }
-    if (a === "re-tab") { show(b.dataset.tab); if (S.tab === "geraete") return gLoad(!S.g); if (S.tab === "code" && !S.code && (S.b.code || {}).arch) disasm("einstieg"); return; }
+    if (a === "re-tab") { show(b.dataset.tab); if (S.tab === "geraete") return gLoad(!S.g); if (S.tab === "rea") return reaAuf(); if (S.tab === "quellcode") { if (!S.fl) await fnListe(0); return; } if (S.tab === "code" && !S.code && (S.b.code || {}).arch) disasm("einstieg"); return; }
     if (a === "re-pick" || a === "re-open") { await pick(b.dataset.id); return show(b.dataset.tab || "ueberblick"); }
     if (a === "re-url") { const u = ($("#re-url").value || "").trim(); if (!u) return; b.disabled = true; b.textContent = "Lade …"; const j = await post({ aktion: "url", url: u }); b.disabled = false; b.textContent = "Laden"; if (res(j)) { S.d = await get(); S.id = ""; await pick(j.datei.id); show("ueberblick"); } return; }
     if (a === "re-ren") { const m = ((S.d || {}).dateien || []).find(x => x.id === b.dataset.id) || {}; const n = await jPrompt("Neuer Name:", m.name || "", { title: "Umbenennen" }); if (!n) return; res(await post({ aktion: "umbenennen", id: b.dataset.id, name: n })); S.d = await get(); return show(); }
@@ -24475,7 +24621,11 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "re", n: "RE-Labor", 
   #re-dlg .re-bars > div { display: flex; align-items: center; gap: 8px; font: 11px var(--mono); color: var(--muted); }
   #re-dlg .re-bars i { display: block; height: 10px; background: var(--accent); border-radius: 2px; min-width: 1px; max-width: 70%; } #re-dlg .re-bars small { color: #e5c07b; }
   #re-dlg .re-ans { white-space: pre-wrap; line-height: 1.5; }
-  @media (max-width: 720px) { #re-head-st { display: none; } #re-dlg .re-s { flex-wrap: wrap; } #re-dlg pre.re-asm { font-size: 11px; } #re-dlg .re-bars i { max-width: 55%; } }`; document.head.append(st); }
+  #re-dlg .re-ans { overflow-wrap: anywhere; } #re-dlg details summary { cursor: pointer; color: var(--accent); }
+  #re-dlg .re-q2 { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); gap: 10px; align-items: start; } #re-dlg .re-q2 > .am-card { margin: 0; min-width: 0; }
+  #re-dlg .re-f { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 7px 6px; color: var(--text); font: 12.5px var(--mono); cursor: pointer; overflow-wrap: anywhere; }
+  #re-dlg .re-f b { font-weight: 500; } #re-dlg .re-f small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; } #re-dlg .re-f.on { background: rgba(var(--acc-rgb), .1); } #re-dlg .re-f.on b { color: var(--accent); }
+  @media (max-width: 720px) { #re-head-st { display: none; } #re-dlg .re-q2 { grid-template-columns: minmax(0, 1fr); } #re-dlg .re-fl { max-height: 34vh; } #re-dlg .re-s { flex-wrap: wrap; } #re-dlg pre.re-asm { font-size: 11px; } #re-dlg .re-bars i { max-width: 55%; } }`; document.head.append(st); }
 try { renderSheet(); } catch {}
 
 /* ================= Avatar-Modus: KI-Bilder, KI-Stimme, KI-Videos nur von Personen mit eigener Zustimmung ================= */
