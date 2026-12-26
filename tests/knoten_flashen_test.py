@@ -68,13 +68,15 @@ ADB = """
 if a[:1] == ["-s"]: a = a[2:]
 if a[:1] == ["devices"]:
     print("List of devices attached")
+    print("192.168.1.50:41234\\tdevice")  # Handy mit WLAN-Debugging
     if s.get("geraet"): print("SER1\\tdevice")
     sys.exit(0)
 if not s.get("geraet"): print("error: no devices"); sys.exit(1)
 if a[:1] == ["install"]: print("Success")
 if a[:1] == ["shell"]:
     c = a[1]
-    if "ro.product.device" in c: print(s["geraet"])
+    if c.strip() == "getprop": print("\\n".join(f"[{k}]: [{v}]" for k, v in zip(("ro.product.device", "ro.product.model"), s["geraet"].split("\\n"))))
+    elif "ro.product.device" in c: print(s["geraet"])
     elif "sys.boot_completed" in c: print("1")
     elif "ro.lineage.version" in c: print("18.1")
     elif c.strip() == "id -u": print("0")
@@ -115,6 +117,13 @@ hud.mkdir()
 for f in ("hud_server.py", "index.html"):
     shutil.copy2(ROOT / "server" / "hud" / f, hud / f)
 shutil.copytree(ROOT / "server" / "hud" / "assets", hud / "assets")
+# Welche Geräte am Kabel hängen, sagt sonst das Betriebssystem. Hier die Kopie im Testordner auf den Nachbau umstellen (gilt auch für den zweiten Prozess)
+with open(hud / "assets" / "jarvis_geraeteschutz.py", "a", encoding="utf-8") as f:
+    f.write(f"""
+
+def usb():
+    return {{"SER1": ("1949", "0001")}} if json.loads(Path({str(ST)!r}).read_text()).get("geraet") else {{}}
+""")
 sys.path.insert(0, str(hud))
 os.chdir(hud)
 import hud_server as h  # noqa: E402
@@ -282,7 +291,7 @@ def kopie(ziel):
     t = t.replace('"/etc/udev/rules.d/51-jarvis-spot.rules', f'"{tmp}/udev.rules').replace("cat > /etc/udev/rules.d/51-jarvis-spot.rules", f"cat > {tmp}/udev.rules")
     (ziel / "hud_server.py").write_text(t, encoding="utf-8")
     shutil.copy2(ROOT / "server" / "hud" / "index.html", ziel / "index.html")
-    shutil.copytree(ROOT / "server" / "hud" / "assets", ziel / "assets")
+    shutil.copytree(hud / "assets", ziel / "assets")  # mit nachgebauter USB-Liste
     (ziel / "autoupdate.flag").write_text("0", encoding="ascii")
 
 

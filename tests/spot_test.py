@@ -68,13 +68,16 @@ def log(x):
 # mode: aus | fastboot | fireos (adb) | twrp (adb recovery) | lineage (adb)
 (fake / "bin" / "adb").write_text("#!" + sys.executable + "\n" + COMMON + """
 a = sys.argv[1:]
+serie = a[1] if a[:1] == ["-s"] else ""
+if serie: a = a[2:]
 log("adb " + " ".join(a))
-if a[:1] == ["-s"]:
-    a = a[2:]
+with open(ST.with_name("ziele.txt"), "a", encoding="utf-8") as f: f.write("adb|" + serie + "|" + " ".join(a) + "\\n")
+if serie == "192.168.1.50:41234": print("Samsung"); sys.exit(0)
 s = st()
 m = s.get("mode")
 if a[:1] == ["devices"]:
     print("List of devices attached")
+    print("192.168.1.50:41234\\tdevice")  # Svens Handy: WLAN-Debugging bleibt an und darf nie einen Befehl bekommen
     if m in ("fireos", "lineage"):
         print("G0SPOT\\t" + ("unauthorized" if s.get("unauth") else "device"))
     elif m == "twrp":
@@ -107,7 +110,10 @@ if a[:1] == ["reboot"]:
     sys.exit(0)
 if a[:1] == ["shell"]:
     c = a[1]
-    if "ro.product.device" in c:
+    if c.strip() == "getprop":
+        print("[ro.product.device]: [rook]\\n[ro.product.model]: [Echo Spot]\\n[ro.product.manufacturer]: [Amazon]"
+              + ("\\n[ro.twrp.version]: [3.7.0_9-0]" if m == "twrp" else "\\n[ro.lineage.version]: [18.1-20261202-UNOFFICIAL-rook]" if m == "lineage" else ""))
+    elif "ro.product.device" in c:
         print("rook\\nEcho Spot\\n" + ("3.7.0_9-0" if m == "twrp" else ""))
     elif "ro.twrp.version" in c: print("3.7.0_9-0" if m == "twrp" else "")
     elif "RECORD_AUDIO" in c and "versionName" in c:  # Echo-Bericht: Version + Mikro-Freigabe
@@ -184,7 +190,11 @@ if a[:1] == ["shell"]:
 """, encoding="utf-8")
 (fake / "bin" / "fastboot").write_text("#!" + sys.executable + "\n" + COMMON + """
 a = sys.argv[1:]
+serie = a[1] if a[:1] == ["-s"] else ""
+if serie: a = a[2:]
 log("fastboot " + " ".join(a))
+with open(ST.with_name("ziele.txt"), "a", encoding="utf-8") as f: f.write("fastboot|" + serie + "|" + " ".join(a) + "\\n")
+if serie == "192.168.1.50:41234": print("Samsung"); sys.exit(0)
 if a[:1] == ["devices"]:
     if st().get("mode") == "fastboot": print("G0SPOT\\tfastboot")
     sys.exit(0)
@@ -269,6 +279,8 @@ BASE = f"http://127.0.0.1:{srv.server_address[1]}"
 hud = tmp / "hud"
 hud.mkdir()
 shutil.copy2(ROOT / "server" / "hud" / "hud_server.py", hud / "hud_server.py")
+(hud / "assets").mkdir()
+shutil.copy2(ROOT / "server" / "hud" / "assets" / "jarvis_geraeteschutz.py", hud / "assets")
 (hud / "autoupdate.flag").write_text("0", encoding="ascii")
 for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_"))]:
     os.environ.pop(k)
@@ -281,6 +293,7 @@ os.environ["HOME"] = str(tmp / "home")  # eigener adb-Schlüssel, den Jarvis in 
 os.chdir(hud)
 sys.path.insert(0, str(hud))
 import hud_server as h  # noqa: E402
+h._geraeteschutz().usb = lambda: {} if state().get("mode") in (None, "aus") else {"G0SPOT": ("1949", "0001")}
 sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
 h.SPOT_IMG_REPOS = []
 h.SPOT_IMG_FEST = {"tag": "rook-test", "url": BASE + "/rook.zip", "sha256": sha((web / "rook.zip").read_bytes()), "groesse": (web / "rook.zip").stat().st_size}
@@ -898,6 +911,11 @@ check("window.jarvisKeyCode" in html and "jarvisKeyCode(" in (ROOT / "android/ap
       "unbekannte Spot-Taste = Mute, Code wird gemerkt")
 h._adb_pc, h._urlopen_heil = _ap, _uo
 h._urlreq.urlopen, h._ssl_heilen = _orig_open, _orig_heil
+# ------------------------------------------------------------------ Geräteschutz: über den ganzen Lauf kein Befehl ohne festes Ziel
+ziele = [z.split("|", 2) for z in (STATE.with_name("ziele.txt")).read_text(encoding="utf-8").splitlines()]
+check(len(ziele) > 50 and not [z for z in ziele if z[1] == "192.168.1.50:41234"], "das Handy am selben PC (WLAN-Debugging) bekam keinen einzigen Befehl")
+ohne = {z[2] for z in ziele if not z[1] and not z[2].startswith(("devices", "start-server"))}
+check(not ohne, f"jeder adb- und fastboot-Befehl ging an eine feste Seriennummer: {sorted(ohne)[:5]}")
 srv.shutdown()
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n" + ("ALLES OK" if not fehler else f"{len(fehler)} FEHLER"))
