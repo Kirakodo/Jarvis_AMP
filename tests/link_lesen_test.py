@@ -126,6 +126,11 @@ check(h.ohne_links("Mach https://x.de/licht-an auf") == "Mach auf", "Adresse zä
 for a, soll in (("127.0.0.1", 0), ("192.168.178.1", 0), ("::1", 0), ("::ffff:10.0.0.1", 0), ("169.254.1.1", 0), ("100.64.0.1", 0), ("8.8.8.8", 1)):
     check(h._ip_oeffentlich(a) == bool(soll), f"öffentlich {a}: {bool(soll)}")
 
+# Befehle, die den Link selbst brauchen, bleiben fest; Fragen zum Inhalt nicht (im HUD gilt dieselbe Liste, siehe fragebogen_test.js)
+for t, soll in (("Ist dieser Link Betrug: X", 1), ("Ist der Link sicher X", 1), ("Merk dir den Link X", 1), ("Notiere X", 1), ("Öffne X am PC", 1), ("Spiel X", 1),
+                ("Verbinde den Discord-Bot-Server X", 1), ("Starte die Simulation X", 1), ("Teste X auf Sicherheitslücken", 1),
+                ("Prüfe den Link X", 0), ("Merk dir was auf der Seite steht X", 0), ("Was steht da? X", 0), ("Übersetze X", 0), ("X", 0)):
+    check(bool(h._LINK_BEFEHL.search(h.ohne_links(t.replace("X", "https://shop.example.com/a")))) == bool(soll), f"{'fester Befehl' if soll else 'an die KI'}: {t}")
 echt_public = h._url_public
 h._url_public = lambda u: u.startswith(U) or echt_public(u)
 gesucht: list = []

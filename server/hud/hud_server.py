@@ -126289,7 +126289,11 @@ async def _t_link_lesen(a, ctx):
 
 # Feste Befehle sehen nur den Text ohne Adresse: „…/lichterzauber“ ist kein Lichtbefehl. Nur Befehle, die einen Link brauchen, bekommen ihn.
 _LINK_BEFEHL = _re.compile(r"^\W*(?:(?:hey|ok|okay)\s+)?(?:jarvis\W+)?(?:bitte\s+)?(?:spiel\w*\b|play\b|(?:ü|ue)bersetz\w*\b.*\b(?:video|ton|stream|live\w*))|\bdeepfake|\bstrix\b|"
-                           r"\bsicherheitsl(?:ü|ue)cke", _re.I)
+                           r"\bsicherheitsl(?:ü|ue)cke|"
+                           # Betrugs-Prüfung, Link notieren, am PC öffnen, Bot-Server verbinden, Simulation starten
+                           r"\b(?:betrug|phishing|scam)\b|\bist\s+(?:das|der\s+link|diese\s+(?:seite|adresse))\s+(?:echt|sicher|fake|seri(?:ö|oe)s)\b|"
+                           r"^\W*(?:jarvis\W+)?(?:bitte\s+)?(?:merke?|notiere?)(?:\s+(?:dir|mir|bitte|den|diesen|die|diese|link|seite|adresse))*\W*$|"
+                           r"\b(?:ö|oe)ffne\b.*\b(?:pc|computer|rechner|laptop)\b|\bverbind\w*\b.*\bbot|\bstarte?\b.*\bsimulation", _re.I)
 _link_prev_phase2 = phase2_intent
 
 
