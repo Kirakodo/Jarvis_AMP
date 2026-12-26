@@ -1631,7 +1631,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .confirm-bar button { border-radius: 8px; padding: 5px 14px; border: 1px solid var(--line-strong); background: rgba(255,255,255,.04); }
   .confirm-bar button.yes { border-color: var(--ok); color: var(--ok); }
   /* Handy: volle Breite, über Mikrofon bzw. Eingabeleiste statt darauf */
-  body.mobile:not(.echo) .confirm-bar { left: 12px; right: 12px; transform: none; max-width: none; bottom: calc(100px + env(safe-area-inset-bottom)); }
+  body.mobile:not(.echo) .confirm-bar { left: 12px; right: 12px; transform: none; max-width: none; bottom: max(calc(100px + env(safe-area-inset-bottom)), var(--co-oben, 0px)); }
   body.mobile:not(.echo) .confirm-bar span { flex: 1; min-width: 0; max-height: 40vh; overflow-y: auto; } body.mobile:not(.echo) .confirm-bar button { flex: none; padding: 9px 16px; }
   .pick-list { max-height: 46vh; overflow-y: auto; display: grid; gap: 2px; font-size: 12.5px; margin-top: 6px; }
   .pick-list label { display: flex; gap: 8px; align-items: center; }
@@ -8100,7 +8100,14 @@ function setSendState(busy) {
   b.classList.toggle("stop", stop); b.title = stop ? "Stoppen" : (busy ?? abortCtl) ? "Senden (Laufendes läuft als Gedanke weiter)" : "Senden";
   b.innerHTML = `<svg class="i"><use href="#i-${stop ? "stop" : "send"}"/></svg>`;
 }
-function autoGrow() { const t = $("#input"); if (!t) return; t.style.height = "40px"; t.style.height = Math.min(140, t.scrollHeight) + "px"; t.closest(".composer")?.classList.toggle("has-text", !!t.value.trim()); setSendState(); }
+function autoGrow() { const t = $("#input"); if (!t) return; t.style.height = "40px"; t.style.height = Math.min(140, t.scrollHeight) + "px"; t.closest(".composer")?.classList.toggle("has-text", !!t.value.trim()); setSendState(); coOben(); }
+/* Handy: die Ja/Nein-Leiste steht immer über dem Eingabefeld, auch wenn es mehrzeilig wird */
+function coOben() {
+  const bar = $("#confirm-bar"), c = document.querySelector(".composer"); if (!bar || bar.hidden) return;
+  const r = c && c.offsetParent ? c.getBoundingClientRect() : null;
+  bar.style.setProperty("--co-oben", r && r.height ? Math.max(0, Math.round(innerHeight - r.top + 8)) + "px" : "0px");
+}
+addEventListener("resize", () => coOben());
 
 /* ---- Weiter fragen, während Jarvis arbeitet: das Laufende wird ein Gedanke, die neue Frage kommt sofort dran ---- */
 const CHATBG = {
@@ -12200,7 +12207,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && WB.isOpen)
 /* ---------- Rückfrage-Leiste (Ja / Nein) ---------- */
 const CONFIRM = {
   cur: null,
-  show(c) { this.cur = c; $("#cf-text").textContent = c.text; $("#confirm-bar").hidden = false; SFX.play("open"); },
+  show(c) { this.cur = c; $("#cf-text").textContent = c.text; $("#confirm-bar").hidden = false; coOben(); SFX.play("open"); },
   hide() { this.cur = null; $("#confirm-bar").hidden = true; },
   async answer(yes) {
     const c = this.cur; if (!c) return; this.hide();
