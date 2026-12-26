@@ -21749,11 +21749,11 @@ const ESPDEV = (() => {
     const br = [d.pc && "PC", (d.ha_bruecke || []).length && "Home Assistant", (d.handy || []).length && "Handy"].filter(Boolean);
     const html = GK.sec("ESP &amp; THINKKIRA", GK.tiles([["Geräte", l.length, `${l.filter(tk).length} ThinkKira`], ["Erreichbar", da, off ? `${off} gerade nicht` : l.length ? "alle da" : "", da ? "gut" : ""],
         ["Updates", upd, upd ? "warten" : "alles aktuell", upd ? "warn" : ""], ["Neu gefunden", vor().length, vor().length ? "unten auswählen" : "nichts Neues"], ["Brücke", E(br[0] || "keine"), E(br.slice(1).join(", ")) || (br.length ? "verbunden" : "nicht verbunden"), (br[0] || "").length > 8 ? "kl" : br.length ? "" : "warn"]])
-        + `<div class="gk-row">${GK.btn("⌕ Neu suchen", "esp-scan", {}, "go")}${GK.btn("⟳ Alle prüfen", "esp-all-status")}${GK.btn("＋ Gerät hinzufügen", "esp-pick", { id: "@new" })}${GK.btn("⌁ ThinkKira-Programm", "esp-pick", { id: "@tk" })}</div>`)
+        + `<div class="gk-row">${GK.btn("⌕ Neu suchen", "esp-scan", {}, "go")}${upd ? GK.btn(upd > 1 ? `⬆ Alle aktualisieren (${upd})` : "⬆ Update installieren", "esp-all-upd", {}, "go") : ""}${GK.btn("⟳ Alle prüfen", "esp-all-status")}${GK.btn("＋ Gerät hinzufügen", "esp-pick", { id: "@new" })}${GK.btn("⌁ ThinkKira-Programm", "esp-pick", { id: "@tk" })}</div>`)
       + (d.fehler ? `<div class="gk-k"><div class="gk-fe">${E(d.fehler)}</div></div>` : pcHint()) + vorCard() + jobCard()
       + (mu.length ? GK.sec("AUFRÄUMEN", `<div class="gk-mut">${mu.length === 1 ? "Ein Eintrag ist" : mu.length + " Einträge sind"} doppelt oder kein ESP/ThinkKira: ${E(mu.map(x => x.name).join(", "))}</div><div class="gk-row">${GK.btn(`Alle ${mu.length} entfernen`, "esp-all-clean", {}, "warn")}</div>`) : "")
       + GK.sec("GERÄTE", `<div id="esp-all-list">${GK.grid(l.map(geraetKarte), "Noch keine Geräte. „Neu suchen“ findet Tasmota, WLED, ESPHome, ESPEasy, Meshtastic und ThinkKira von selbst.")}</div>`
-        + (l.length ? `<div class="gk-row">${GK.btn(`Ausgewählte entfernen${sel.size ? ` (${sel.size})` : ""}`, "esp-all-del", {}, "warn", sel.size ? "" : "disabled")}${off ? GK.btn(`Nicht erreichbare entfernen (${off})`, "esp-all-deloff", {}, "warn") : ""}</div>` : ""),
+        + (l.length ? `<div class="gk-row">${GK.btn(`⬆ Ausgewählte aktualisieren${sel.size ? ` (${sel.size})` : ""}`, "esp-sel-upd", {}, "", sel.size ? "" : "disabled")}${GK.btn(`Ausgewählte entfernen${sel.size ? ` (${sel.size})` : ""}`, "esp-all-del", {}, "warn", sel.size ? "" : "disabled")}${off ? GK.btn(`Nicht erreichbare entfernen (${off})`, "esp-all-deloff", {}, "warn") : ""}</div>` : ""),
         l.length > 4 ? '<input type="search" id="esp-all-q" class="gk-q" placeholder="Filtern (Name, Typ, Adresse) …" aria-label="Filtern">' : "")
       + GK.info(["<b>Updates:</b> Das Gerät startet danach neu und ist kurz nicht erreichbar.", "<b>Entfernen</b> löscht nur den Eintrag in Jarvis, am Gerät ändert sich nichts. Es kommt nicht von selbst wieder."],
         "Per Sprache: „Zeig meine Geräte“, „Suche meine ESP-Geräte“, „Update …“, „Entferne …“.");
@@ -21799,11 +21799,16 @@ const ESPDEV = (() => {
       ${jobCard()}`;
     if (!st) act("esp-status");
   }
+  /* Aufträge (Update, Backup): mehrere gleichzeitig, jeder mit eigenem Balken. Laufende kommen auch nach dem Neuöffnen vom Server. */
+  const jobs = () => { S.jobs = S.jobs || new Map(); for (const j of (S.d && S.d.jobs) || []) if (j.job && (S.jobs.has(j.job) || !j.fertig) && !(S.jobs.get(j.job) || {}).fertig) S.jobs.set(j.job, j); return S.jobs; };
+  const jobNeu = l => { const m = jobs(); for (const [k, v] of [...m]) if (v.fertig) m.delete(k); for (const j of l) if (!m.has(j.job)) m.set(j.job, { ...j, prozent: 0, fertig: false }); };
   function jobCard() {
-    const j = S.job; if (!j) return "";
-    return `<div class="am-card" id="esp-job"><h4>${E(j.name || "Auftrag")}</h4><div class="am-bar"><i style="width:${+j.prozent || 0}%"></i></div>
-      <div class="hint ${j.fertig ? (j.ok ? "ok" : "bad") : ""}" style="margin-top:6px">${j.fertig ? E(j.meldung || "fertig") : `${+j.prozent || 0} % · läuft …`}</div>
-      <button class="small-btn" data-act="esp-joblog" style="margin-top:6px">Log</button><pre class="am-out" id="esp-joblog" hidden></pre></div>`;
+    const l = [...jobs().values()], n = l.filter(j => !j.fertig).length;
+    return `<div class="am-card" id="esp-job"${l.length ? "" : " hidden"}><h4>${n > 1 ? `${n} Aufträge laufen` : n ? "Auftrag läuft" : "Fertig"}</h4>${l.map(j => `<div class="esp-j" data-job="${E(j.job)}" style="margin-top:10px">
+        <div class="am-row" style="margin:0"><b>${E(j.name || "Auftrag")}</b><span class="am-sp"></span><button class="small-btn" data-act="esp-joblog" data-job="${E(j.job)}">Log</button></div>
+        <div class="am-bar"><i style="width:${+j.prozent || 0}%"></i></div>
+        <div class="hint ${j.fertig ? (j.ok ? "ok" : "bad") : ""}" style="margin-top:6px">${j.fertig ? E(j.meldung || "fertig") : `${+j.prozent || 0} % · ${E(j.schritt || "läuft …")}`}</div>
+        <pre class="am-out" hidden></pre></div>`).join("")}</div>`;
   }
 
   /* ---------- Steuern / Befehle ---------- */
@@ -22005,7 +22010,17 @@ const ESPDEV = (() => {
       if (!g.adresse && !g.port && !g.ble) { toast("Adresse, USB-Anschluss oder Bluetooth fehlt"); return; }
       const j = await post({ aktion: "speichern", geraet: g }); if (res(j)) { S.id = j.id; await load(); show("info"); } return;
     }
-    if (a === "esp-all-sel") { const s2 = S.sel = S.sel || new Set(); if (b.checked) s2.add(b.dataset.sel); else s2.delete(b.dataset.sel); const btn = $("#esp-dlg [data-act='esp-all-del']"); if (btn) { btn.disabled = !s2.size; btn.textContent = `Ausgewählte entfernen${s2.size ? ` (${s2.size})` : ""}`; } return; }
+    if (a === "esp-all-sel") { const s2 = S.sel = S.sel || new Set(); if (b.checked) s2.add(b.dataset.sel); else s2.delete(b.dataset.sel); for (const [k, t] of [["esp-all-del", "Ausgewählte entfernen"], ["esp-sel-upd", "⬆ Ausgewählte aktualisieren"]]) { const btn = $(`#esp-dlg [data-act='${k}']`); if (btn) { btn.disabled = !s2.size; btn.textContent = t + (s2.size ? ` (${s2.size})` : ""); } } return; }
+    if (a === "esp-all-upd" || a === "esp-sel-upd") {
+      const l = a === "esp-all-upd" ? list().filter(y => y.update) : list().filter(y => (S.sel || new Set()).has(y.id));
+      if (!l.length) return;
+      if (!(await jConfirm(`${l.length === 1 ? `Firmware von ${l[0].name}` : `Firmware auf ${l.length} Geräten gleichzeitig (${l.map(y => y.name).join(", ")})`} jetzt updaten? ${l.length === 1 ? "Das Gerät startet dabei neu" : "Die Geräte starten dabei neu"}, bitte nicht ausschalten.`, { title: "Update", ok: "Updaten" }))) return;
+      toast(l.length === 1 ? "Starte das Update …" : `Starte ${l.length} Updates …`, "info");
+      const j = await post({ aktion: "update_viele", ids: l.map(y => y.id) });
+      if (!j.fehler) { S.sel = new Set(); jobNeu(j.jobs || []); }
+      const nein = (j.ergebnisse || []).filter(e => !e.ok); if (nein.length) { toast(j.meldung, "err"); } else res(j);
+      await load(); if (S.id === "@all") show(); return;
+    }
     if (a === "esp-vor-add") {
       const ids = [...document.querySelectorAll("#esp-vor input[data-vor]:checked")].map(i => i.dataset.vor);
       if (!ids.length) { toast("Bitte erst Geräte ankreuzen"); return; }
@@ -22056,7 +22071,7 @@ const ESPDEV = (() => {
       }
       if (!(await jConfirm(`Firmware von ${x.name} jetzt updaten${body.loeschen ? " und vorher ALLES löschen" : ""}? Das Gerät startet dabei neu.`, { title: "Update", ok: "Updaten", danger: body.loeschen }))) return;
       const j = await post(body); if (!res(j)) return;
-      if (j.job) { S.job = { job: j.job, name: x.name, prozent: 0, fertig: false }; show(S.tab); }
+      if (j.job) { jobNeu([{ job: j.job, name: x.name }]); show(S.tab); }
       return;
     }
     if (a === "esp-ld-read") {
@@ -22071,16 +22086,16 @@ const ESPDEV = (() => {
     if (a === "esp-ld-backup") {
       if (!(await jConfirm(`Komplettes Backup von ${x.name} lesen? Das dauert einige Minuten, das Gerät startet danach neu.`, { title: "Backup", ok: "Backup erstellen" }))) return;
       const j = await post({ aktion: "backup", id: x.id }); if (!res(j)) return;
-      if (j.job) { S.job = { job: j.job, name: x.name, prozent: 0, fertig: false }; show(S.tab); }
+      if (j.job) { jobNeu([{ job: j.job, name: x.name }]); show(S.tab); }
       return;
     }
     if (a === "esp-ld-restore") {
       if (!(await jConfirm(`Backup „${b.dataset.f}“ auf ${x.name} zurückspielen? Der jetzige Stand (Firmware und Einstellungen) wird überschrieben.`, { title: "Backup zurückspielen", ok: "Zurückspielen", danger: true }))) return;
       const j = await post({ aktion: "zurueckspielen", id: x.id, backup: b.dataset.f }); if (!res(j)) return;
-      if (j.job) { S.job = { job: j.job, name: x.name, prozent: 0, fertig: false }; show(S.tab); }
+      if (j.job) { jobNeu([{ job: j.job, name: x.name }]); show(S.tab); }
       return;
     }
-    if (a === "esp-joblog") { const o = $("#esp-joblog"); o.hidden = false; o.textContent = "…"; const j = await post({ aktion: "job", job: S.job && S.job.job }); o.textContent = j.fehler || j.log || "(leer)"; return; }
+    if (a === "esp-joblog") { const o = b.closest(".esp-j").querySelector("pre"); o.hidden = !o.hidden; if (o.hidden) return; o.textContent = "…"; const j = await post({ aktion: "job", job: b.dataset.job }); o.textContent = j.fehler || j.log || "(leer)"; return; }
     if (a === "esp-cfg-reload") return renderCfg($("#esp-body"), x, true);
     if (a === "esp-c-edit") { $("#esp-c-f").value = b.dataset.k; $("#esp-c-v").value = b.dataset.v; $("#esp-c-v").focus(); return; }
     if (a === "esp-c-set") {
@@ -22101,8 +22116,10 @@ const ESPDEV = (() => {
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#esp-dlg") && !$("#esp-dlg").hidden && !["esp-cin", "esp-c-v", "esp-c-f"].includes((document.activeElement || {}).id)) open(false); });
   { const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "esp-job" && e.data) {
-      S.job = { ...(S.job || {}), ...e.data }; const c = $("#esp-job"); if (c && $("#esp-dlg") && !$("#esp-dlg").hidden) c.outerHTML = jobCard();
-      if (e.data.fertig) { if (vis("esp")) tile(); } } }; }
+      const m = jobs(); m.set(e.data.job, { ...(m.get(e.data.job) || {}), ...e.data }); const c = $("#esp-job"), offen = c && $("#esp-dlg") && !$("#esp-dlg").hidden;
+      if (offen) { const logs = [...c.querySelectorAll(".esp-j pre:not([hidden])")].map(o => [o.closest(".esp-j").dataset.job, o.textContent]); c.outerHTML = jobCard();
+        for (const [k, t] of logs) { const o = [...document.querySelectorAll("#esp-job .esp-j")].find(z => z.dataset.job === k); if (o) { o.querySelector("pre").hidden = false; o.querySelector("pre").textContent = t; } } }
+      if (e.data.fertig) { if (vis("esp")) tile(); if (offen && S.id === "@all") load().then(() => { if (S.id === "@all" && !$("#esp-dlg").hidden) show(); }); } } }; }
 
   /* ---------- Kachel ---------- */
   async function tile() {
