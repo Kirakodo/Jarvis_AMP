@@ -528,6 +528,10 @@ async def require_password(request: Request, call_next):
         return _login_page(f"Falsches Passwort ({len(recent)}/{MAX_FAILS}).")
     if path in PUBLIC_PATHS or path.startswith("/assets/fonts/"):
         return await call_next(request)
+    if request.headers.get("x-jarvis-helfer") and path in _HANDY_PFADE:  # altes Handy im Cluster: eigener Schlüssel, nur für diese drei Adressen
+        if _handy_ausweis(request):
+            return await call_next(request)
+        return Response("Dieses Handy ist nicht mehr eingerichtet", status_code=401)
     basic = _password_ok(request.headers.get("authorization", ""))
     c_ok, c_ts, c_nonce = _cookie_parse(request.cookies.get(SESSION_COOKIE, ""))
     if not basic and not c_ok:
@@ -2660,10 +2664,10 @@ async def _pc_follow_target() -> str:
 
 
 def _flash_laeuft() -> str:
-    """Wird hier gerade ein Gerät beschrieben (R1, Echo, rundes Display, ESP, SD-Karte)? Dann kein Update und kein Neustart:
+    """Wird hier gerade ein Gerät beschrieben (R1, Echo, Handy, rundes Display, ESP, SD-Karte)? Dann kein Update und kein Neustart:
     ein abgebrochener Schreibvorgang kann das Gerät unbrauchbar machen. Leer = nein, sonst der Titel des Auftrags."""
     g = globals()
-    jobs = [(g.get(n) or {}).get("job") for n in ("_r1_pc", "_spot_pc", "_rund_pc")] + list((g.get("_esp_pc_jobs") or {}).values())
+    jobs = [(g.get(n) or {}).get("job") for n in ("_r1_pc", "_spot_pc", "_rund_pc", "_handy_pc")] + list((g.get("_esp_pc_jobs") or {}).values())
     for j in jobs:
         if j and not j.get("fertig") and time.time() - j.get("t", 0) < 6 * 3600:
             return str(j.get("titel") or "Auftrag")
@@ -2825,7 +2829,7 @@ def _srv_busy() -> str:
         pass
     if globals().get("_wk_tasks"):
         return "Werkstatt baut gerade"
-    for n in ("_r1_srv", "_spot_srv", "_rund_srv", "_pi_srv"):  # am PC/Knoten wird gerade ein Gerät beschrieben
+    for n in ("_r1_srv", "_spot_srv", "_rund_srv", "_pi_srv", "_handy_srv"):  # am PC/Knoten wird gerade ein Gerät beschrieben
         j = (globals().get(n) or {}).get("job")
         if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 900:
             return f"„{j.get('titel') or 'SD-Karte beschreiben'}“ läuft noch"
@@ -5908,7 +5912,8 @@ _app_latest = {"v": "", "t": 0.0, "etag": "", "je": {}}
 # Eigene App je Gerät (Sven 19.12.): Release-Text "Jarvis-App X · Jarvis-Spot Y · Jarvis-R1 Z · Jarvis-Uhr W",
 # Dateien (Sven 20.12.: „jarvis.apk soll immer nur die vom Handy sein“): jarvis.apk (Handy), jarvis_echo.apk (Echo Spot),
 # jarvis_r1.apk (Rabbit R1). Fehlt eine Zeile (alter Release), gilt die Handy-Nummer.
-APP_GERAETE = {"handy": ("Jarvis-App", "jarvis.apk"), "spot": ("Jarvis-Spot", "jarvis_echo.apk"), "r1": ("Jarvis-R1", "jarvis_r1.apk")}
+APP_GERAETE = {"handy": ("Jarvis-App", "jarvis.apk"), "spot": ("Jarvis-Spot", "jarvis_echo.apk"), "r1": ("Jarvis-R1", "jarvis_r1.apk"),
+               "helfer": ("Jarvis-Helfer", "jarvis_helfer.apk")}  # altes Handy, das nur für den Cluster rechnet
 # Alte Namen bis 20.12. (Release legt sie übergangsweise mit ab, damit ältere Apps ihr Update noch finden)
 APP_GERAETE_ALT = {"spot": "jarvis-spot.apk", "r1": "jarvis-r1.apk"}
 
@@ -76587,6 +76592,27 @@ def _r1_usb_fastboot(dev) -> bool:
         _uu.dispose_resources(dev)
 
 
+# Hersteller normaler Handys: solche Geräte dürfen nie als R1 oder Echo gelten, auch wenn sie allein am Kabel stecken
+_HANDY_MARKEN = _re.compile(r"samsung|xiaomi|redmi|huawei|honor|oneplus|oppo|vivo|realme|motorola|sony|nokia|hmd|fairphone|\blge?\b|htc|asus|zte|wiko|gigaset", _re.I)
+
+
+def _handy_marke(serial: str) -> str:
+    m = _HANDY_MARKEN.search(_r1_run([_r1_tool("adb"), "-s", serial, "shell", "getprop ro.product.manufacturer"], 10)[1])
+    return m.group(0) if m else ""
+
+
+def _handy_aussortieren(devs: list) -> list:
+    """Aus der adb-Liste alle normalen Handys nehmen, übrig bleiben R1 und Echo."""
+    if not devs:
+        return devs
+    out = [d for d in devs if d[1] == "unauthorized" or not _handy_marke(d[0])]
+    if any(d[1] == "unauthorized" for d in out):   # sagt seinen Namen noch nicht: steckt ein Samsung am USB, ist es das
+        m = _handy_modul()
+        if m and _handy_geraet(m).usb():
+            out = [d for d in out if d[1] != "unauthorized"]
+    return out
+
+
 def _r1_state(quick: bool = False) -> dict:
     """keins | preloader | fastboot | fastbootd | adb | adb_gesperrt (am R1 „Zulassen“ tippen)"""
     if _r1_preloader_port() or _r1_preloader_usb() is not None:
@@ -76602,7 +76628,7 @@ def _r1_state(quick: bool = False) -> dict:
     adb = _r1_tool("adb")
     if adb:
         c, out = _r1_run([adb, "devices"], 10)
-        devs = [ln.split()[:2] for ln in out.splitlines()[1:] if len(ln.split()) >= 2 and ln.split()[1] in ("device", "unauthorized", "recovery")]
+        devs = _handy_aussortieren([ln.split()[:2] for ln in out.splitlines()[1:] if len(ln.split()) >= 2 and ln.split()[1] in ("device", "unauthorized", "recovery")])
         for serial, mode in devs:
             if mode == "unauthorized":
                 if len(devs) == 1:
@@ -77397,9 +77423,10 @@ def _r1_win_treiber(job: dict, log, p0: float, p1: float) -> None:
     log("Treiber bereit, alle USB-Geräte gehen weiter.", p1)
 
 
-def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok: bool = False) -> None:
-    """mtkclient, pyserial, pyusb, adb/fastboot und (Windows) UsbDk einrichten (mtk=False: ohne mtkclient, z. B. Echo Spot)."""
-    c = _r1_check()
+def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok: bool = False, pruefen: bool = True) -> None:
+    """mtkclient, pyserial, pyusb, adb/fastboot und (Windows) UsbDk einrichten (mtk=False: ohne mtkclient, z. B. Echo Spot).
+    pruefen=False: nur adb, das geht auch an Computern, die den R1 nicht umflashen können (z. B. Windows mit ARM-Prozessor)."""
+    c = _r1_check() if pruefen else {"hinderung": ""}
     if c["hinderung"]:
         raise RuntimeError(c["hinderung"])
     if mtk and not _r1_mtk_ok():
@@ -78607,7 +78634,7 @@ def _spot_state() -> dict:
     adb = _r1_tool("adb")
     if adb:
         c, out = _r1_run([adb, "devices"], 10)
-        devs = [ln.split()[:2] for ln in out.splitlines()[1:] if len(ln.split()) >= 2 and ln.split()[1] in ("device", "unauthorized", "recovery")]
+        devs = _handy_aussortieren([ln.split()[:2] for ln in out.splitlines()[1:] if len(ln.split()) >= 2 and ln.split()[1] in ("device", "unauthorized", "recovery")])
         for serial, mode in devs:
             if mode == "unauthorized":
                 if len(devs) == 1:
@@ -82314,7 +82341,8 @@ def _wege_ort(z: dict) -> dict:
 
 def _wege_laufend() -> list[dict]:
     out = []
-    for srv, f, n in ((_spot_srv, "spot", "Echo Spot"), (_r1_srv, "r1", "Rabbit R1"), (_rund_srv, "rund", RUND_NAME), (_pi_srv, "knoten", "SD-Karte")):
+    for srv, f, n in ((_spot_srv, "spot", "Echo Spot"), (_r1_srv, "r1", "Rabbit R1"), (_rund_srv, "rund", RUND_NAME), (_pi_srv, "knoten", "SD-Karte"),
+                      (_handy_srv, "handy", "Handy")):
         j = srv.get("job")
         if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 300:
             out.append({"name": j.get("titel") or n, "fenster": f, "ort": j.get("ziel_name") or "", "prozent": round(j.get("prozent") or 0),
@@ -82341,9 +82369,10 @@ async def geraete_wege(dev: str) -> dict:
     ha = _ha_ready(_secrets_load())
     da_ha = bool(ha and _t5_bruecken())
     karten = da and not any(x["fenster"] == "knoten" for x in laeuft)
-    spot, r1, rund, esp, sd, netz = await asyncio.gather(
+    spot, r1, rund, esp, sd, netz, handy = await asyncio.gather(
         still(spot_suchen(dev), {}) if da else nichts({}), still(r1_suchen(dev), {}) if da else nichts({}), still(rund_suchen(dev), {}) if da else nichts({}),
-        still(_esp_pc(dev, "esp_usb_list", {}, 45), {}), still(pi_suchen(dev), {}) if karten else nichts({}), still(_t5_ha_echos(), []) if ha else nichts([]))
+        still(_esp_pc(dev, "esp_usb_list", {}, 45), {}), still(pi_suchen(dev), {}) if karten else nichts({}), still(_t5_ha_echos(), []) if ha else nichts([]),
+        still(handy_suchen(dev), {}) if da else nichts({}))
     zs = lambda x: [z for z in x.get("ziele") or [] if not z.get("fehler")]  # noqa: E731
     t5_usb = next((z for z in zs(spot) if z.get("zustand") == "techo5"), None)
     for e in netz:
@@ -82393,6 +82422,11 @@ async def geraete_wege(dev: str) -> dict:
         for k in z.get("karten") or []:
             ger.append({"art": "sd", "name": "SD-Karte", **_wege_ort(z), "zustand": k.get("text") or "", "text": k.get("gesperrt") or "Karte für einen neuen Raspberry Pi beschreiben.",
                         "mach": [] if k.get("gesperrt") else [{"n": "Beschreiben", "fenster": "knoten"}]})
+    for z in zs(handy):
+        for h in z.get("geraete") or []:
+            ger.append({"art": "handy", "name": h.get("name") or "Handy", **_wege_ort(z), "zustand": HANDY_ZUSTAND.get(h.get("zustand"), "am USB-Kabel"),
+                        "text": "Kann im Cluster mitrechnen, ohne dass etwas gelöscht wird." if h.get("app") else h.get("app_grund") or "Umflashen läuft oder wartet.",
+                        "mach": [{"n": "Für den Cluster einrichten", "fenster": "handy"}]})
     orte = [{"name": n, "knoten": k in _knoten_ids(voll=True)} for k, n in ts]
     orte.sort(key=lambda o: not o["knoten"])
     if not ts:
@@ -82419,7 +82453,7 @@ async def wege_post(request: Request):
         return JSONResponse({"fehler": str(exc)})
 
 
-@_tool("geraete_wege", "Welche Geräte (Echo Spot, Rabbit R1, rundes Display, ESP/ThinkKira, SD-Karten) stecken gerade an welchem PC oder Raspberry Pi oder sind im Heimnetz, "
+@_tool("geraete_wege", "Welche Geräte (Echo Spot, Rabbit R1, alte Handys, rundes Display, ESP/ThinkKira, SD-Karten) stecken gerade an welchem PC oder Raspberry Pi oder sind im Heimnetz, "
        "und was geht damit ohne PC vom Handy aus (umflashen, einrichten)? „Was steckt am Knoten?“, „Was kann ich ohne PC flashen?“. "
        "oeffnen=ja zeigt das Fenster „Geräte flashen“.", {"oeffnen": ("text", False, "ja|nein, Standard nein")}, "lesen", group=_KNG)
 async def _t_geraete_wege(a, ctx):
@@ -84590,6 +84624,8 @@ TOOL_BEREICHE = [
      "ESP-Geräte (Tasmota, WLED, ESPHome …) und ThinkKira: suchen, steuern, Status, Firmware-Update, Einstellungen"),
     ("knoten", "Jarvis-Knoten (Raspberry Pi) und SD-Karten", ("knoten_", "pi_karte"), ("knoten", "raspberry", "sd-karte", "sd karte", "speicherkarte", "pi ", "gpio", "bluetooth", "usb"),
      "Jarvis-Knoten (Raspberry Pi ohne Bildschirm): Zustand, USB, WLAN, Bluetooth, GPIO, Befehl, Strom"),
+    ("handy", "Alte Handys", ("handy_",), ("alte handy", "altes handy", "alten handy", "alten handys", "handys", "smartphone", "samsung", "galaxy", "lineage", "umflash", "flash"),
+     "Alte Handys am USB-Kabel erkennen, für den Cluster einrichten, mit LineageOS umflashen"),
     ("r1", "Rabbit R1", ("r1_", "adb", "fastboot"), ("rabbit", "r1", "adb", "fastboot", "flash"),
      "Rabbit R1 zum Jarvis-Gerät umflashen, Status, Wiederherstellen; adb/fastboot"),
     ("spot", "Echo Spot", ("spot_",), ("echo spot", "echo-spot", "alexa", "lineage", "umflash", "zifferblatt", "rabbit", "r1 ", "rundes display", "runden display", "runde display"),
@@ -122663,7 +122699,8 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
 # Cluster: PC und Raspberry Pi rechnen mit (Sven, 24.12.)
 # Jeder PC und jeder Jarvis-Knoten (Pi) bietet dem Server freie Rechenleistung an (Helfer: assets/jarvis_cluster.py, läuft dort im
 # HUD-Dienst). Das Gerät holt sich Aufträge ab, der Server ruft es nie an. Deine Programme gehen immer vor: Der Helfer hört dann auf,
-# und der Server macht dieselbe Arbeit selbst weiter. Handy-App und Home-Assistant-Integration rechnen nicht mit.
+# und der Server macht dieselbe Arbeit selbst weiter. Alte Handys rechnen mit der eigenen Helfer-App mit
+# (android/helfer, Kennung hd-…, Einrichten am USB-Kabel: Abschnitt „Alte Handys“). Die normale Handy-App und Home Assistant rechnen nicht mit.
 # Verteilt wird nur, was dadurch wirklich schneller wird:
 #   ki        ganze Fragen an dasselbe Modell (Bilder, gescannte Seiten, Lernen, Hintergrund, Programmieren; Chat nur, wenn der
 #             Helfer gemessen deutlich schneller schreibt). Eine einzelne Antwort wird nicht auf mehrere Geräte zerlegt.
@@ -123187,9 +123224,10 @@ async def _clu_text(h: dict, art: str, kopf: dict, daten: bytes, grenze: float) 
 
 async def _clu_ocr(img: bytes, mime: str) -> str:
     _clu["ocr"] += 1
-    try:   # ein Pi hilft erst, wenn am Server schon mehrere Seiten gleichzeitig laufen
-        h = next((x for x in sorted(_clu_bereit(), key=lambda x: x["status"].get("art") != "pc") if x["status"].get("ocr")
-                  and _clu_platz(x, "ocr") > 0 and (x["status"].get("art") == "pc" or _clu["ocr"] > 2)), None)
+    try:   # Handy und Pi helfen erst, wenn am Server schon mehrere Seiten gleichzeitig laufen
+        ab = {"pc": 0, "handy": 1}
+        h = next((x for x in sorted(_clu_bereit(), key=lambda x: ab.get(x["status"].get("art"), 2)) if x["status"].get("ocr")
+                  and _clu_platz(x, "ocr") > 0 and _clu["ocr"] > ab.get(x["status"].get("art"), 2)), None)
         return await _clu_text(h, "ocr", {"mime": mime}, img, 120.0) if h else ""
     except _CluWeg:
         return ""
@@ -123335,6 +123373,13 @@ async def _clu_wunsch() -> dict:
     return {**_clu["wunsch"], "whisper": _stt_wanted() if time.time() - _clu["whisper_t"] < 3600 else ""}
 
 
+def _clu_darf(request: Request, hid: str) -> bool:
+    """Handy-Helfer weisen sich mit ihrem eigenen Schlüssel aus. Der gilt nur für das eine Handy, nicht für andere Helfer."""
+    if hid.startswith("hd-") or request.headers.get("x-jarvis-helfer"):
+        return _handy_ausweis(request) == hid
+    return True
+
+
 @app.post("/j/cluster/holen")
 async def j_cluster_holen(request: Request):
     """Ein Helfer meldet seinen Zustand und wartet kurz auf Arbeit."""
@@ -123342,9 +123387,11 @@ async def j_cluster_holen(request: Request):
         b = await request.json()
         st = b["status"]
         hid = str(st["id"])
-        assert _re.fullmatch(r"(?:pc|pi)-[0-9a-f]{10}", hid)
+        assert _re.fullmatch(r"(?:pc|pi|hd)-[0-9a-f]{10}", hid)
     except Exception:  # noqa: BLE001
         return JSONResponse({"detail": "Kein gueltiger Helfer"}, status_code=400)
+    if not _clu_darf(request, hid):
+        return JSONResponse({"detail": "Dieses Handy ist nicht mehr eingerichtet"}, status_code=401)
     if not CLU_AN:
         return JSONResponse({"detail": "Cluster ist am Server abgeschaltet"}, status_code=404)
     cfg = clu_cfg()["geraete"].get(hid) or {}
@@ -123378,13 +123425,14 @@ async def j_cluster_holen(request: Request):
         h["t"] = time.time()
         cfg = clu_cfg()["geraete"].get(hid) or cfg
         neu = int(cfg.get("ts") or 0) > int(st.get("ts") or 0)
-    return {"jobs": jobs, "einst": {k: cfg.get(k) for k in ("an", "anteil", "ts")}, "befehl": h.pop("befehl", ""), "wunsch": await _clu_wunsch()}
+    return {"jobs": jobs, "einst": {k: cfg.get(k) for k in ("an", "anteil", "ts")}, "befehl": h.pop("befehl", ""), "wunsch": await _clu_wunsch(),
+            **({"app": _handy_app()} if hid.startswith("hd-") else {})}
 
 
 @app.get("/j/cluster/daten")
-async def j_cluster_daten(job: str = "", helfer: str = ""):
+async def j_cluster_daten(request: Request, job: str = "", helfer: str = ""):
     j = _clu_jobs.get(job)
-    if not j or j.h["id"] != helfer:
+    if not j or j.h["id"] != helfer or not _clu_darf(request, helfer):
         return JSONResponse({"detail": "Auftrag gibt es nicht mehr"}, status_code=410)
     return Response(j.daten, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
 
@@ -123396,7 +123444,7 @@ async def j_cluster_ergebnis(request: Request):
     except Exception:  # noqa: BLE001
         return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
     j = _clu_jobs.get(str(b.get("job") or ""))
-    if not j or j.stop or j.h["id"] != b.get("helfer"):
+    if not j or j.stop or j.h["id"] != b.get("helfer") or not _clu_darf(request, j.h["id"]):
         return {"stop": True}
     j.puls = j.h["t"] = time.time()
     if b.get("teile"):
@@ -123428,8 +123476,10 @@ def clu_uebersicht() -> dict:
         an_netz = bool(h and _clu_da(h))
         st = h["status"] if an_netz else {}
         ger.append({**{k: st.get(k) for k in ("os", "zustand", "grund", "cpu", "cpu_jarvis", "kerne", "threads", "ram_gb", "ram_belegt_gb", "disk_gb",
-                                              "disk_belegt_gb", "gpus", "gpu", "gpu_jarvis", "vram_gb", "vram_belegt_gb", "ki", "ki_eigen", "ocr", "whisper", "setup", "turbo", "schutz", "geheilt")},
-                    "id": hid, "name": g.get("name") or "Gerät", "art": g.get("art") or hid[:2], "online": an_netz, "an": g.get("an", True), "anteil": g.get("anteil", 50),
+                                              "disk_belegt_gb", "gpus", "gpu", "gpu_jarvis", "vram_gb", "vram_belegt_gb", "ki", "ki_eigen", "ocr", "whisper", "setup", "turbo", "schutz", "geheilt",
+                                              "akku", "strom", "app", "geraet")},
+                    "konsole": [str(z)[:240] for z in (st.get("konsole") or [])[-40:]] if hid.startswith("hd-") else [],
+                    "id": hid, "name": g.get("name") or "Gerät", "art": g.get("art") or ("handy" if hid.startswith("hd-") else hid[:2]), "online": an_netz, "an": g.get("an", True), "anteil": g.get("anteil", 50),
                     "tempo": _clu_tps(h, _clu_welches(h, LOCAL_MODEL, None, "chat")) if h else 0, "tempo_qwen4": h["tempo"].get(_MDL_QWEN4, 0) if h else 0, "zahl": h["zahl"] if h else (_kv_get("cluster_zahl", {}) or {}).get(hid) or {},
                     "nur_hintergrund": bool(h and an_netz and (z := _clu_welches(h, LOCAL_MODEL, None, "chat")) in _clu_turbo(h) and _clu_tps(h, z) and not _clu_lohnt(h, z, LOCAL_MODEL)),
                     "modelle": sorted(st.get("modelle") or {}), "arbeit": [j.art for j in list(_clu_jobs.values()) if j.h is h]})
@@ -123567,7 +123617,8 @@ def _clu_finde(name: str) -> list[str]:
     genau = [i for i, g in ger.items() if i == name or _pc_norm(g.get("name") or "") == n]
     if genau:
         return genau
-    art = "pi" if _re.search(r"\b(?:pi|raspberry\w*|knoten)\b", n) else "pc" if _re.search(r"\b(?:pc|rechner|computer|laptop)s?\b", n) else ""
+    art = "pi" if _re.search(r"\b(?:pi|raspberry\w*|knoten)\b", n) else "pc" if _re.search(r"\b(?:pc|rechner|computer|laptop)s?\b", n) else \
+        "hd" if _re.search(r"\b(?:handys?|telefone?|smartphones?|samsungs?)\b", n) else ""
     if art:
         ids = [i for i in ger if i.startswith(art)]
         an_netz = [i for i in ids if i in _clu_helfer and _clu_da(_clu_helfer[i])]
@@ -123580,7 +123631,7 @@ def _clu_namen(ids: list[str]) -> str:
     return " und ".join(g[i].get("name") or "Gerät" for i in ids)
 
 
-_CLU_KEINS = "Bisher rechnet kein PC und kein Raspberry Pi mit. Das Gerät braucht den neuen Jarvis-Stand und muss eingeschaltet sein, dann meldet es sich von selbst."
+_CLU_KEINS = "Bisher rechnet kein PC, kein Raspberry Pi und kein altes Handy mit. PC und Pi brauchen den neuen Jarvis-Stand und müssen eingeschaltet sein, dann melden sie sich von selbst. Ein altes Handy richte ich am USB-Kabel ein."
 
 
 def clu_text() -> str:
@@ -123606,6 +123657,18 @@ def clu_text() -> str:
         z.append(f"Server: macht gerade Pause ({_schutz['grund']})")
     return (". ".join(z) + f". Zusammen mit dem Server {s['geraete']} {'Geräte' if s['geraete'] != 1 else 'Gerät'}, {s['kerne']} Kerne, {round(s['ram_gb'])} GB Arbeitsspeicher"
             + (f" und {round(s['vram_gb'])} GB Grafikspeicher" if s["vram_gb"] else "") + f". Bisher {s['erledigt']} Aufgaben abgenommen.")
+
+
+def clu_vergessen(hid: str) -> dict:
+    with _clu_lk:
+        c = clu_cfg()
+        c["geraete"].pop(hid, None)
+        _kv_set("cluster", c)
+    if hid.startswith("hd-"):
+        _handy_schluessel_weg(hid)
+        _clu_helfer.pop(hid, None)
+        return {"ok": True, "meldung": "Das Handy rechnet nicht mehr mit, sein Schlüssel gilt nicht mehr. Zum Wieder-Einrichten einmal per USB anstecken."}
+    return {"ok": True, "meldung": "Gerät aus der Liste genommen. Es kommt von selbst wieder, sobald es sich meldet."}
 
 
 def clu_schalten(geraet: str = "", an=None, anteil=None) -> dict:
@@ -123668,23 +123731,19 @@ async def j_cluster_post(request: Request):
     elif akt == "qwen4":
         r = clu_turbo_einrichten(str(b.get("geraet") or ""))
     elif akt == "vergessen":
-        with _clu_lk:
-            c = clu_cfg()
-            c["geraete"].pop(str(b.get("geraet") or ""), None)
-            _kv_set("cluster", c)
-        r = {"ok": True, "meldung": "Gerät aus der Liste genommen. Es kommt von selbst wieder, sobald es sich meldet."}
+        r = clu_vergessen(str(b.get("geraet") or ""))
     else:
         r = {"fehler": "aktion?"}
     return r if r.get("ok") else JSONResponse(r, status_code=400)
 
 
-@_tool("cluster_status", "Cluster: welche Geräte (PC, Raspberry Pi) für Jarvis mitrechnen, wie viel CPU/Grafikkarte Jarvis dort gerade nutzt, Summe von Kernen, "
+@_tool("cluster_status", "Cluster: welche Geräte (PC, Raspberry Pi, alte Handys) für Jarvis mitrechnen, wie viel CPU/Grafikkarte Jarvis dort gerade nutzt, Summe von Kernen, "
                          "RAM und Grafikspeicher", {}, "lesen", group="Cluster")
 async def _t_cluster_status(a, ctx):
     return {"ok": True, "meldung": clu_text()}
 
 
-@_tool("cluster_einstellen", "Cluster: Mitrechnen an/aus oder Anteil setzen. geraet leer + an = ganzer Cluster; geraet z. B. „mein PC“, „Pi“, Gerätename. "
+@_tool("cluster_einstellen", "Cluster: Mitrechnen an/aus oder Anteil setzen. geraet leer + an = ganzer Cluster; geraet z. B. „mein PC“, „Pi“, „Handy“, Gerätename. "
                              "anteil = höchstens so viel Prozent der CPU-Kerne (10 bis 100)",
        {"geraet": ("text", False, "Gerät oder leer für alle"), "an": ("text", False, "ja|nein"), "anteil": ("ganz", False, "10 bis 100")}, "normal", group="Cluster")
 async def _t_cluster_einstellen(a, ctx):
@@ -123705,14 +123764,14 @@ async def _t_cluster_ki_einrichten(a, ctx):
 
 TOOL_BEREICHE.append(("cluster", "Cluster", ("cluster_",),
                       ("cluster", "mitrechne", "mitrechnen", "rechenleistung", "grafikkarte", "graka", "gpu", "auslastung vom pc", "helfer"),
-                      "PC und Raspberry Pi rechnen für Jarvis mit: Stand, an/aus, Anteil, KI auf dem PC einrichten"))
+                      "PC, Raspberry Pi und alte Handys rechnen für Jarvis mit: Stand, an/aus, Anteil, KI auf dem PC einrichten"))
 _TB_NAME["cluster"] = "Cluster"
 
-_CLU_G = r"(?P<g>(?:mein(?:en|em)?|der|den|dem|die)?\s*(?:pcs?|rechner|computer|laptop|raspberry(?:\s+pi)?|pi|knoten))"
+_CLU_G = r"(?P<g>(?:mein(?:en|em|e)?|der|den|dem|die)?\s*(?:pcs?|rechner|computer|laptop|raspberry(?:\s+pi)?|pi|knoten|(?:alte[sn]?\s+)?(?:handys?|telefone?|smartphones?)))"
 _R_CLU_STAND = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:was\s+macht|wie\s+(?:läuft|geht\s+es)|status)\s+(?:der\s+|dem\s+|vom\s+)?cluster|cluster[\s-]*(?:status|stand)|"
-                           r"(?:wer|welche\s+ger(?:ä|ae)te|was)\s+rechnet?\w*\s+(?:gerade\s+|alles\s+)*mit|rechnet\s+(?:mein|der)\s+(?:pc|rechner|pi|raspberry\s+pi)\s+(?:gerade\s+)?mit|"
+                           r"(?:wer|welche\s+ger(?:ä|ae)te|was)\s+rechnet?\w*\s+(?:gerade\s+|alles\s+)*mit|rechne[tn]\s+(?:meine?|der|das|die)\s+(?:alte[sn]?\s+)?(?:pc|rechner|pi|raspberry\s+pi|handys?)\s+(?:gerade\s+)?mit|"
                            r"wie\s?viel\s+(?:nutzt|nimmst|nutzt\s+du|brauchst)\s+(?:du\s+|jarvis\s+)?(?:gerade\s+)?(?:von\s+|vom\s+)?(?:mein(?:em|en)?\s+)?(?:pc|rechner))(?:\s+gerade)?\s*[?.!]*\s*$", _re.I)
-_R_CLU_AUS = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:" + _CLU_G + r"\s+soll\s+(?:jetzt\s+|bitte\s+)?(?P<n>nicht\s+(?:mehr\s+)?|wieder\s+)?(?:für\s+dich\s+)?mitrechnen|"
+_R_CLU_AUS = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:" + _CLU_G + r"\s+soll(?:en)?\s+(?:jetzt\s+|bitte\s+)?(?P<n>nicht\s+(?:mehr\s+)?|wieder\s+)?(?:für\s+dich\s+)?mitrechnen|"
                          r"(?:schalte?\s+|mach\w*\s+)?(?:den\s+|das\s+)?(?:cluster|mitrechnen)(?:\s+(?:auf|am|an)\s+" + _CLU_G.replace("?P<g>", "?P<g2>") + r")?\s+(?P<s>an|ein|aus|ab))\s*[.!]*\s*$", _re.I)
 _R_CLU_ANTEIL = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:nimm|nutze?|verwende)\s+(?:dir\s+)?(?:höchstens|hoechstens|maximal|nur|bis\s+zu)?\s*(\d{1,3})\s*(?:%|prozent)\s+(?:von|vom)\s+(.{2,30}?)\s*[.!]*\s*$", _re.I)
 _R_CLU_KI = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:richte?|installiere?)\s+(?:bitte\s+)?(?:die\s+|deine\s+|das\s+)?(?:ki|(?P<q>qwen[\s-]*(?:4|vier))(?:\s+35\s?b)?(?:\s+(?:unzensiert|ohne\s+filter))?)\s+(?:auf|am)\s+(?P<wo>.{2,30}?)(?:\s+ein)?\s*[.!]*\s*$", _re.I)
@@ -123761,9 +123820,10 @@ button:disabled{opacity:.5}select{background:#0b1624;color:var(--txt);border:1px
 <div class="k"><h2>GERÄTE</h2><div class="gs" id="ger"></div></div>
 <div class="k"><h2>WAS WIRD SCHNELLER?</h2><ul><li><b>Deutlich:</b> viele Bilder und gescannte Seiten, lange Aufnahmen und Videos abschreiben, Lernen im Hintergrund, Programmieren.</li>
 <li><b>Mit Grafikkarte im PC:</b> auch Chat-Antworten und einzelne Bilder. Ab 6 GB Grafikspeicher und 32 GB RAM antwortet dort Qwen 4 (35B).</li><li><b>Nicht:</b> Eine einzelne Antwort wird nicht auf mehrere Geräte zerlegt. Licht schalten, Websuche und Wetter hängen nicht an der Rechenleistung.
-Ein Raspberry Pi hilft bei Texterkennung und Aufnahmen, für das Sprachmodell ist er zu langsam.</li></ul>
+Raspberry Pi und alte Handys helfen bei Texterkennung und Aufnahmen, für das Sprachmodell sind sie zu langsam.</li></ul>
 <div class="mut">Deine Programme gehen immer vor: Brauchen sie den Rechner, läuft ein Spiel oder ist der Laptop auf Akku, hört Jarvis nach spätestens 3 Sekunden auf, und der Server macht weiter. Spiele erkennt er auch im Fenster.</div></div>
 <div class="k"><h2>SCHUTZ</h2><ul><li><b>Temperatur:</b> Ab 85 °C an der CPU (Raspberry Pi 80 °C) oder 80 °C an der Grafikkarte macht Jarvis Pause, bis es 10 °C kühler ist. Ist eine Temperatur nicht lesbar, nimmt er höchstens die halbe CPU und macht auf der Grafikkarte regelmäßig Pausen.</li>
+<li><b>Handy:</b> Es rechnet nur am Ladegerät und ab 20 % Ladung. Wird der Akku 40 °C warm, macht es Pause, bis er bei 36 °C ist.</li>
 <li><b>Speicher:</b> Ein Teil von RAM und Grafikspeicher bleibt immer frei. Übrig gebliebene KI-Prozesse beendet Jarvis selbst, und braucht er selbst immer mehr Speicher, startet er den Teil neu.</li>
 <li><b>Kleine Grafikkarte (unter 8 GB):</b> Solange du am PC sitzt, rechnet er dort nur Antworten, auf die du wartest.</li></ul></div>
 <script>
@@ -123777,21 +123837,23 @@ function qwen(g){const t=g.turbo;if(!t||g.art!=="pc")return"";const n="Qwen 4 (3
  if(!da)return t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:`<div class="mut">${n}: noch nicht eingerichtet</div>`;
  const z=t.laedt?"lädt gerade in den Speicher":t.geladen?"läuft mit der Grafikkarte"+(/abliter/i.test(t.geladen)?" (ohne Filter)":""):(t.modelle||[]).length?"startet gleich":"pausiert, deine Programme brauchen den Speicher";
  return `<div class="mut"><b>${n}</b>: ${z}${g.tempo_qwen4?`, ${R(g.tempo_qwen4)} Wörter/s`:""}${t.bild?", sieht auch Bilder":""}</div>`+(g.nur_hintergrund?`<div class="mut">Schreibt langsamer als der Server, hilft darum nur im Hintergrund.</div>`:"")+(da<2?`<div class="mut">Ohne Filter: ${t.ohne_filter?E(t.ohne_filter)+", macht der Server":"noch nicht geladen"}</div>`:"")+(t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:"");}
-function schutz(g){const x=g.schutz;if(!x)return"";const T=(n,w)=>w.grad===null?`${n} nicht lesbar`:`${n} ${w.grad} °C (Pause ab ${w.grenze} °C)`;
+function schutz(g){const x=g.schutz;if(!x)return"";if(x.akku)return `<div class="mut">Akku: ${R(g.akku)} %${g.strom?", lädt":""} · ${x.akku.grad} °C (Pause ab ${x.akku.grenze} °C)</div>`;const T=(n,w)=>w.grad===null?`${n} nicht lesbar`:`${n} ${w.grad} °C (Pause ab ${w.grenze} °C)`;
  return `<div class="mut">Temperatur: ${T("CPU",x.cpu)}${(g.gpus||[]).length?" · "+T("Grafik",x.gpu):""}</div>`+(g.geheilt||[]).map(h=>`<div class="mut">🔧 ${new Date(h[0]*1000).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})} ${E(h[1])}</div>`).join("");}
+const kauf=new Set();document.addEventListener("toggle",e=>{const k=e.target.dataset&&e.target.dataset.k;if(k)e.target.open?kauf.add(k):kauf.delete(k)},true);
+const kons=g=>(g.konsole||[]).length?`<details data-k="${E(g.id)}" ${kauf.has(g.id)?"open":""} style="margin-top:6px"><summary class="mut" style="cursor:pointer">Konsole vom Handy (Neuestes oben)</summary><pre class="mut" style="margin:6px 0 0;max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere">${E(g.konsole.slice().reverse().join("\n"))}</pre></details>`:"";
 function karte(g){const s=g.id==="server",z=!g.online?["offline","aus"]:!g.an?Z.aus:Z[g.zustand]||Z.bereit,u=g.setup||{},n=(g.zahl||{}).n||0;
  return `<div class="g ${g.online?"":"weg"}"><div class="kopf"><b>${E(g.name)}</b><span class="z ${z[1]}">● ${z[0]}</span></div>`+
  (g.online?(g.grund&&g.an?`<div class="mut">${E(g.grund)}</div>`:"")+bar("CPU",g.cpu,g.cpu_jarvis,R(g.cpu)+" %"+(s?"":` (Jarvis ${R(g.cpu_jarvis)} %)`))+
  bar("RAM",100*g.ram_belegt_gb/(g.ram_gb||1),0,`${R(g.ram_belegt_gb)} / ${R(g.ram_gb)} GB`)+((g.gpus||[]).length&&g.gpu!==null?bar("Grafik",g.gpu,g.gpu_jarvis,`${R(g.gpu)} % (Jarvis ${R(g.gpu_jarvis)} %)`):"")+
- `<div class="mut">${g.kerne} Kerne${(g.gpus||[]).map(x=>" · "+E(x.name)+(x.vram_gb?` ${R(x.vram_gb)} GB`:"")).join("")}</div>`+
- `<div class="mut">${g.tempo?`Sprachmodell: ${R(g.tempo)} Wörter/s`:s?"Sprachmodell: noch nicht gemessen":g.ki?"Sprachmodell wird gemessen":g.art==="pc"?"Noch keine KI auf diesem Gerät":"Hilft bei Texterkennung und Aufnahmen"}</div>`+(s?"":qwen(g))+schutz(g):"")+
+ (g.geraet?`<div class="mut">${E(g.geraet)}, ${E(g.os)}${g.app?", App "+E(g.app):""}</div>`:"")+`<div class="mut">${g.kerne} Kerne${(g.gpus||[]).map(x=>" · "+E(x.name)+(x.vram_gb?` ${R(x.vram_gb)} GB`:"")).join("")}</div>`+
+ `<div class="mut">${g.tempo?`Sprachmodell: ${R(g.tempo)} Wörter/s`:s?"Sprachmodell: noch nicht gemessen":g.ki?"Sprachmodell wird gemessen":g.art==="pc"?"Noch keine KI auf diesem Gerät":"Hilft bei Texterkennung und Aufnahmen"}</div>`+(s?"":qwen(g))+schutz(g)+kons(g):"")+
  (s?"":`<div class="mut">${n} Aufgaben erledigt${g.zahl&&g.zahl.sek?` (${Math.round(g.zahl.sek/60)} Min. Rechenzeit)`:""}</div>
  <div class="row" style="margin-top:8px"><button data-an="${g.an?0:1}" data-g="${E(g.id)}">${g.an?"⏻ Ausschalten":"⏻ Einschalten"}</button><select data-t="${E(g.id)}" title="So viel der CPU-Kerne darf Jarvis höchstens nehmen">${[25,50,75,100].concat([25,50,75,100].includes(g.anteil)?[]:[g.anteil]).sort((a,b)=>a-b).map(v=>`<option value="${v}" ${v===g.anteil?"selected":""}>höchstens ${v} %</option>`).join("")}</select>`+
- (g.online?u.laeuft?`<span class="mut">${E(u.schritt)} ${u.p||0} %</span>`:g.art==="pc"?(g.ki_eigen?`<button data-w="${E(g.id)}">KI entfernen</button>`:"")+((g.turbo||{}).passt&&(g.turbo.da||[]).length<(g.turbo.ohne_filter?1:2)?`<button data-q="${E(g.id)}">Qwen 4 einrichten</button>`:"")+`<button data-e="${E(g.id)}">${g.ki?"KI-Modelle abgleichen":"KI auf diesem PC einrichten"}</button>`:g.ocr?"":`<button data-e="${E(g.id)}">Texterkennung einrichten</button>`:`<button data-v="${E(g.id)}">Aus der Liste nehmen</button>`)+
+ (g.online?u.laeuft?`<span class="mut">${E(u.schritt)} ${u.p||0} %</span>`:g.art==="pc"?(g.ki_eigen?`<button data-w="${E(g.id)}">KI entfernen</button>`:"")+((g.turbo||{}).passt&&(g.turbo.da||[]).length<(g.turbo.ohne_filter?1:2)?`<button data-q="${E(g.id)}">Qwen 4 einrichten</button>`:"")+`<button data-e="${E(g.id)}">${g.ki?"KI-Modelle abgleichen":"KI auf diesem PC einrichten"}</button>`:g.art==="handy"?`<button data-v="${E(g.id)}">Entfernen</button>`:g.ocr?"":`<button data-e="${E(g.id)}">Texterkennung einrichten</button>`:`<button data-v="${E(g.id)}">Aus der Liste nehmen</button>`)+
  `</div>${u.fehler?`<div class="fe mut">${E(u.fehler)}</div>`:""}`)+`</div>`;}
 async function load(){if(Date.now()<fest)return;let d;try{d=await(await fetch("/j/cluster",{cache:"no-store"})).json()}catch{return}const s=d.summe;$("#an").checked=d.an;
  $("#su").innerHTML=[["Geräte",s.geraete],["CPU",R(s.cpu)+" %",s.kerne+" Kerne"],["RAM",R(s.ram)+" %",`${R(s.ram_belegt_gb)} von ${R(s.ram_gb)} GB`],["Festplatte",R(s.disk)+" %",`${s.disk_belegt_gb} von ${s.disk_gb} GB`]].concat(s.gpus.length?[["Grafik",s.gpu===null?"–":R(s.gpu)+" %",s.vram_gb?R(s.vram_gb)+" GB Speicher":s.gpus.length+" Karte(n)"]]:[],[["Läuft gerade",s.arbeit,s.erledigt+" erledigt"]]).map(x=>`<div><span class="mut">${x[0]}</span><b>${x[1]}</b><span class="mut">${x[2]||""}</span></div>`).join("");
- if(!document.activeElement||document.activeElement.tagName!=="SELECT")$("#ger").innerHTML=d.geraete.map(karte).join("")+(d.geraete.length<2?`<div class="g mut">Noch kein PC und kein Raspberry Pi dabei. Sobald sie den neuen Jarvis-Stand haben und an sind, erscheinen sie hier von selbst.</div>`:"");}
+ if(!document.activeElement||document.activeElement.tagName!=="SELECT")$("#ger").innerHTML=d.geraete.map(karte).join("")+(d.geraete.length<2?`<div class="g mut">Noch kein PC, kein Raspberry Pi und kein altes Handy dabei. PC und Pi: Sobald sie den neuen Jarvis-Stand haben und an sind, erscheinen sie hier von selbst. Handy: per USB anstecken und „Alte Handys“ öffnen.</div>`:"");}
 const tun=async b=>{let j;try{j=await post(b)}catch{j={fehler:"Server nicht erreichbar"}}$("#msg").textContent=j.meldung||j.fehler||"";load()};
 document.addEventListener("change",e=>{if(e.target.id==="an")tun({aktion:"schalten",geraet:"",an:e.target.checked});const g=e.target.dataset.t;if(g){const v=+e.target.value;e.target.blur();tun({aktion:"schalten",geraet:g,anteil:v})}});
 document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;b.disabled=true;
@@ -127084,6 +127146,453 @@ def _wahr_art(satz: str, asked: str = "") -> str:  # noqa: F811
     if _WA_LINK.search(satz or "") and any((_link_stand.get(u) or {}).get("ok") for u in links_finden(asked)):
         return ""
     return _link_prev_wahr_art(satz, asked)
+
+
+# ==================== Alte Handys: per USB erkennen, als reine Cluster-Helfer einrichten, auf Wunsch umflashen ====================
+# Sven (26.12.): unbenutzte Samsung-Handys sollen im Cluster helfen, automatisch erkannt werden, nur ihre Rechenleistung hergeben und zur
+# Fehlersuche eine Konsole zeigen. App: android/helfer (jarvis_helfer.apk). Ablauf am Kabel: assets/jarvis_handy.py.
+_HANDY_PFADE = {"/j/cluster/holen", "/j/cluster/daten", "/j/cluster/ergebnis"}
+HANDY_ZUSTAND = {"adb": "läuft, bereit zum Einrichten", "gesperrt": "am Handy „USB-Debugging zulassen“ bestätigen", "ohne_debug": "USB-Debugging ist noch aus",
+                 "download": "im Download-Modus", "recovery": "in der Recovery", "sideload": "wartet auf das neue System"}
+HANDY_NUTZEN = ("Ein altes Handy hilft bei Texterkennung und beim Abschreiben langer Aufnahmen. Chat-Antworten macht es kaum schneller. "
+                "Lass es am Ladegerät an einem kühlen Platz liegen, nicht in der Sonne und nicht unter einem Kissen. Wölbt sich der Akku, bitte nicht mehr benutzen.")
+_handy_pc: dict = {"job": None, "liste": []}
+_handy_srv: dict = {"ziel": "", "job": None, "watch": False}
+_handy_mod: list = [None]
+_handy_lk = threading.RLock()
+
+
+def _handy_modul():
+    """assets/jarvis_handy.py, None = fehlt."""
+    if _handy_mod[0] is None:
+        import importlib.util as _iu  # noqa: PLC0415
+        try:
+            spec = _iu.spec_from_file_location("jarvis_handy", HERE / "assets" / "jarvis_handy.py")
+            m = _iu.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            _handy_mod[0] = m
+        except Exception as exc:  # noqa: BLE001
+            _handy_mod[0] = False
+            print(f"[Handy] nicht verfügbar: {type(exc).__name__}: {exc}", flush=True)
+    return _handy_mod[0] or None
+
+
+# ----- Schlüssel: Jedes Handy bekommt beim Einrichten einen eigenen, der nur für die drei Cluster-Adressen gilt -----
+def _handy_ausweis(request: Request) -> str:
+    """Kennung des Handys, wenn sein Schlüssel stimmt, sonst leer."""
+    m = _re.fullmatch(r"(hd-[0-9a-f]{10})\.([\w-]{20,100})", request.headers.get("x-jarvis-helfer", ""))
+    if not m:
+        return ""
+    ist = _hashlib.sha256(m[2].encode()).hexdigest()
+    return m[1] if any(hmac.compare_digest(ist, str(x)) for x in (_kv_get("handy_schluessel", {}) or {}).get(m[1]) or []) else ""
+
+
+def _handy_schluessel_neu(hid: str) -> str:
+    """Neuer Schlüssel. Der alte gilt weiter, bis das Einrichten geklappt hat (_handy_schluessel_fest)."""
+    tok = _secrets.token_urlsafe(32)
+    with _handy_lk:
+        d = _kv_get("handy_schluessel", {}) or {}
+        d[hid] = [*(d.get(hid) or [])[-1:], _hashlib.sha256(tok.encode()).hexdigest()]
+        _kv_set("handy_schluessel", d)
+    return tok
+
+
+def _handy_schluessel_fest(hid: str, ok: bool) -> None:
+    with _handy_lk:
+        d = _kv_get("handy_schluessel", {}) or {}
+        alle = d.get(hid) or []
+        d[hid] = alle[-1:] if ok else alle[:-1]
+        if not d[hid]:
+            d.pop(hid)
+        _kv_set("handy_schluessel", d)
+
+
+def _handy_schluessel_weg(hid: str) -> None:
+    with _handy_lk:
+        for k in ("handy_schluessel", "handy_geraete"):
+            d = _kv_get(k, {}) or {}
+            if d.pop(hid, None) is not None:
+                _kv_set(k, d)
+
+
+def _handy_app() -> dict:
+    """Neueste Helfer-App, das Handy aktualisiert sich damit selbst."""
+    v = (_app_latest.get("je") or {}).get("helfer") or ""
+    return {"version": v, "url": _app_apk_urls("helfer")[0] if v else ""}
+
+
+# ----- Am PC/Knoten -----
+_HANDY_USB = ("04e8", "18d1", "2717", "12d1", "2a70", "22d9", "0fce", "22b8", "1004", "0bb4", "2d95", "0b05", "19d2", "0421", "2e04", "2ae5")
+_HANDY_UDEV = "".join(f'SUBSYSTEM=="usb", ATTR{{idVendor}}=="{v}", MODE="0666"\n' for v in _HANDY_USB) + 'ATTRS{idVendor}=="04e8", ENV{ID_MM_DEVICE_IGNORE}="1"\n'
+
+
+def _handy_udev() -> None:
+    """Knoten: Handys am USB-Kabel ohne Administrator-Rechte lesen dürfen."""
+    if not (HEADLESS and _sys.platform.startswith("linux")):
+        return
+    f = Path("/etc/udev/rules.d/51-jarvis-handy.rules")
+    try:
+        if f.read_text(encoding="utf-8") == _HANDY_UDEV:
+            return
+    except OSError:
+        pass
+    try:
+        _subprocess.run(["sudo", "-n", "sh", "-c", f"cat > {f} && udevadm control --reload && udevadm trigger"], input=_HANDY_UDEV.encode(), capture_output=True, timeout=30)
+    except (OSError, _subprocess.TimeoutExpired) as exc:
+        print(f"[Handy] USB-Rechte: {exc}", flush=True)
+
+
+def _handy_fremd(i: dict) -> bool:
+    """R1 und Echo haben eigene Fenster und Apps und gehören nie hierher."""
+    if _HANDY_MARKEN.search(i.get("hersteller") or ""):
+        return False
+    t = " ".join(str(i.get(k) or "") for k in ("hersteller", "modell", "geraet", "name"))
+    return bool(echo_modell(t) or _re.search(r"rabbit|\br1\b|gsi|\bphh|k65v1|amazon|lenovo_echo", t, _re.I))
+
+
+def _handy_geraet(m):
+    import types as _types  # noqa: PLC0415
+    ordner = Path(os.environ.get("JARVIS_HANDY_DIR") or (Path.home() / ".openjarvis" / "handy"))
+    return m.Handy(_types.SimpleNamespace(
+        run=_r1_run, download=_r1_download, step=_r1_step, adb=lambda: _r1_tool("adb"), fremd=_handy_fremd, Stop=_R1Stop, ordner=ordner,
+        sudo=HEADLESS and _sys.platform.startswith("linux"),
+        tools=lambda job, log, p0, p1: (_handy_udev(), _r1_tools(job, log, p0, p1, mtk=False, pruefen=False)),
+        stream=lambda job, log, cmd, p0, p1, timeout, fehler: _r1_stream(job, log, cmd, p0, p1, timeout=timeout, fehler=fehler)))
+
+
+def _handy_check() -> dict:
+    """Welche Handys stecken hier? Während eines Auftrags nicht am Kabel stören, dann gilt die letzte Liste."""
+    m = _handy_modul()
+    if not m:
+        return {"fehler": "Dieser Computer braucht erst den neuen Jarvis-Stand."}
+    j = _handy_pc["job"]
+    h = _handy_geraet(m)
+    if not (j and not j.get("fertig")):
+        _handy_udev()
+        _handy_pc["liste"] = h.finden()
+    st = h.stand()
+    return {"os": "windows" if os.name == "nt" else _sys.platform, "knoten": HEADLESS, "adb": bool(_r1_tool("adb")), "geraete": _handy_pc["liste"],
+            "angefangen": {"serie": st.get("serie"), "modell": st.get("modell"), "name": m.bewerten({"modell": st["modell"]})["name"]} if st.get("modell") and not st.get("fertig") else None,
+            "frei_gb": _r1_free_gb(h.d.ordner), "job": {k: j.get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "meldung", "art", "frage", "helfer")} if j else None}
+
+
+def _handy_lauf(job: dict, log, action: str, a: dict) -> str:
+    h = _handy_geraet(_handy_modul())
+    job["helfer"], job["art"] = a.get("id"), action
+    if not a.get("url"):   # der Server kennt seine Adresse von außen nicht: dieselbe nehmen, über die dieser Computer mit ihm spricht
+        a = {**a, "url": PREFS_UPSTREAM or "", "fp": _adb_pc_fp()}
+    if not a.get("ssid"):
+        try:
+            w = _rv_wlan_pc()
+            if w.get("ssid") and (w.get("passwort") or not w.get("gesichert")):
+                a = {**a, "ssid": w["ssid"], "passwort": w.get("passwort") or ""}
+        except Exception as exc:  # noqa: BLE001
+            log(f"WLAN dieses Computers nicht lesbar: {exc}")
+    if action == "handy_einrichten":
+        return h.einrichten(job, log, a)
+    try:
+        return h.umflashen(job, log, a)
+    except _R1Stop:
+        if any(h.stand().get(k) for k in ("offen", "vbmeta", "recovery", "system")):
+            raise RuntimeError("Abgebrochen. Beim nächsten Start geht es hier weiter.") from None
+        raise
+
+
+def _handy_pc_do(action: str, a: dict) -> dict:
+    j = _handy_pc.get("job")
+    if action == "handy_check":
+        return _handy_check()
+    if action in ("handy_einrichten", "handy_umflashen"):
+        if not _handy_modul():
+            return {"fehler": "Dieser Computer braucht erst den neuen Jarvis-Stand."}
+        fremd = _flash_laeuft()
+        if fremd and not (j and not j.get("fertig")):
+            return {"fehler": f"Hier läuft gerade „{fremd}“. Bitte danach nochmal."}
+        return _r1_job_start("Handy für den Cluster einrichten" if action == "handy_einrichten" else "Handy umflashen", lambda jb, log: _handy_lauf(jb, log, action, a), _handy_pc, "Handy")
+    if action == "handy_job":
+        return dict(j) if j else {"fehler": "Kein Auftrag"}
+    if action == "handy_weiter":
+        if not j or j.get("fertig") or not j.get("frage"):
+            return {"fehler": "Gerade wartet nichts auf eine Bestätigung."}
+        j["weiter"] = True
+        return {"meldung": "Weiter geht’s."}
+    if action == "handy_cancel":
+        if not j or j.get("fertig"):
+            return {"meldung": "Es läuft nichts."}
+        if not j.get("abbrechbar"):
+            return {"fehler": "Jetzt nicht mehr abbrechen: Das Handy wird gerade beschrieben. Bitte Kabel stecken lassen, bis dieser Schritt fertig ist."}
+        j["abbrechen"] = True
+        return {"meldung": "Wird abgebrochen …"}
+    return {"fehler": f"Unbekannte Handy-Aktion {action}"}
+
+
+_handy_prev_pc_do = _pc_do
+
+
+def _pc_do(action: str, args: dict):  # noqa: F811 - alte Handys am USB-Kabel (am PC/Knoten)
+    if action.startswith("handy_"):
+        try:
+            return _handy_pc_do(action, args or {})
+        except Exception as exc:  # noqa: BLE001
+            return {"fehler": str(exc)[:400]}
+    return _handy_prev_pc_do(action, args)
+
+
+# ----- Server: suchen, starten, beobachten, melden -----
+async def handy_suchen(dev: str) -> dict:
+    ts = _r1_targets(dev)
+    if not ts:
+        raise RuntimeError("Dafür brauche ich einen PC mit offenem Jarvis oder einen Raspberry Pi mit Jarvis, an dem das Handy per USB steckt.")
+    rs = await asyncio.gather(*[_esp_pc_only(dev, "handy_check", {}, 45, target=t) for t, _n in ts], return_exceptions=True)
+    out = []
+    for (t, n), r in zip(ts, rs):
+        alt = "Unbekannte" in str(r.get("fehler") if isinstance(r, dict) else r)
+        out.append({"id": t, "name": n, **(r if isinstance(r, dict) else {"fehler": str(r)[:200]}), **({"fehler": "braucht erst den neuen Jarvis-Stand"} if alt else {})})
+    _flash_uebernehmen(dev, _handy_srv, _handy_watch, out)
+    return {"ziele": out}
+
+
+def _handy_wahl(ziele: list[dict], ziel: str, serie: str, name: str, flash: bool) -> tuple[dict, dict]:
+    """(Computer, Handy). Bei mehreren Handys muss klar sein, welches gemeint ist."""
+    ok = [z for z in ziele if not z.get("fehler") and (not ziel or z["id"] == ziel or _pc_norm(z["name"]) == _pc_norm(ziel))]
+    alle = [(z, h) for z in ok for h in z.get("geraete") or []]
+    if serie:
+        alle = [x for x in alle if x[1].get("serie") == serie]
+    n = _pc_norm(name)
+    if n and len(alle) > 1:
+        alle = [x for x in alle if n in _pc_norm(x[1].get("name") or "") or n in _pc_norm(x[1].get("modell") or "")] or alle
+    if len(alle) > 1:
+        raise RuntimeError("Es stecken mehrere Handys: " + ", ".join(f"{h.get('name')} ({h.get('modell') or h.get('zustand')}) an {z['name']}" for z, h in alle) + ". Welches?")
+    if alle:
+        return alle[0]
+    for z in ok:   # Handy startet gerade neu oder steht still: angefangenes Umflashen fortsetzen
+        x = z.get("angefangen") or {}
+        if flash and x.get("modell") and (not serie or serie == x.get("serie")):
+            return z, {"serie": x["serie"], "modell": x["modell"], "name": x["name"], "flash": True}
+    if not ok:
+        raise RuntimeError(ziele[0].get("fehler") or "Kein PC und kein Raspberry Pi antwortet.")
+    if flash:
+        raise RuntimeError("Ich sehe kein Handy am USB-Kabel. Bitte anstecken und USB-Debugging am Handy zulassen.")
+    ok.sort(key=lambda z: not z.get("knoten"))
+    return ok[0], {}
+
+
+async def handy_start(dev: str, art: str = "einrichten", ziel: str = "", serie: str = "", ja: str = "", name: str = "", ssid: str = "", passwort: str = "") -> dict:
+    j = _handy_srv.get("job")
+    if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 120:
+        raise RuntimeError(f"Es läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
+    flash = art == "umflashen"
+    z, h = _handy_wahl((await handy_suchen(dev))["ziele"], ziel, serie, name, flash)
+    j = _handy_srv.get("job")
+    if j and not j.get("fertig"):
+        raise RuntimeError(f"Es läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
+    if flash and not h.get("flash"):
+        raise RuntimeError((h.get("flash_grund") or "Dieses Handy kann Jarvis nicht umflashen.") + (" Einrichten ohne Löschen geht aber." if h.get("app") else ""))
+    if flash and _handy_modul().modell_kurz(ja) != h.get("modell"):
+        raise RuntimeError(f"Am Kabel steckt {h.get('name')} ({h.get('modell')}). Umflashen löscht alles darauf, dafür brauche ich deine Bestätigung für genau dieses Modell.")
+    if not flash and h and not h.get("app"):
+        raise RuntimeError(h.get("app_grund") or "Dieses Handy ist gerade mitten im Umflashen. Bitte dort weitermachen.")
+    alt = next((i for i, g in (_kv_get("handy_geraete", {}) or {}).items() if h.get("serie") and g.get("serie") == h["serie"]), "")
+    hid = alt or "hd-" + _secrets.token_hex(5)
+    ssid, passwort = _geraete_wlan(ssid, passwort)
+    up = (_kv_get("r1_url", "") or _kv_get("jarvis_url", "") or "").rstrip("/")
+    up = up if up.startswith("https://") else ""
+    args = {"serie": h.get("serie") or "", "id": hid, "token": _handy_schluessel_neu(hid), "ssid": ssid, "passwort": passwort, "url": up,
+            "fp": _r1_server_fp(up) if up else "", "apk": _app_apk_urls("helfer")[0], "ja": _handy_modul().modell_kurz(ja)}
+    action = "handy_umflashen" if flash else "handy_einrichten"
+    try:
+        r = await _esp_pc_only(dev, action, args, 60, target=z["id"])
+        if not r.get("job"):
+            raise RuntimeError(r.get("fehler") or "Der Computer hat den Auftrag nicht angenommen.")
+    except (ValueError, RuntimeError):
+        _handy_schluessel_fest(hid, False)
+        raise
+    was = h.get("name") or "das Handy"
+    _handy_srv.update(ziel=z["id"], job={"id": r["job"], "titel": f"{was} umflashen" if flash else f"{was} für den Cluster einrichten", "t": time.time(), "seen": time.time(),
+                                         "prozent": 0, "fertig": False, "ziel_name": z["name"], "art": action, "helfer": hid})
+    asyncio.get_running_loop().create_task(_handy_watch(dev, z["id"]))
+    if flash:
+        t = f"Ich flashe {was} an {z['name']} um. Das dauert etwa eine Stunde, zwischendurch musst du am Handy Tasten drücken. Ich sage dir jeden Schritt."
+    elif h.get("zustand") == "adb":
+        t = f"Ich richte {was} an {z['name']} als Cluster-Helfer ein. Das dauert etwa 2 Minuten und löscht nichts."
+    else:
+        t = f"Ich warte an {z['name']} auf das Handy. Bitte per USB anstecken und dort USB-Debugging zulassen."
+    return {"meldung": t, "job": r["job"], "ziel": z["id"]}
+
+
+async def _handy_watch(dev: str, target: str) -> None:
+    if _handy_srv.get("watch"):
+        return
+    _handy_srv["watch"] = True
+    last_hint, fails, last_snap = "", 0, {}
+    try:
+        while True:
+            await asyncio.sleep(3)
+            j = _handy_srv.get("job") or {}
+            try:
+                x = await _esp_pc_only(dev, "handy_job", {}, 20, target=target)
+                fails = 0
+            except ValueError:
+                fails += 1
+                if fails > 100:
+                    j.update(fertig=True, ok=False, meldung="Keine Antwort mehr vom PC oder Raspberry Pi mit dem Handy.")
+                    announce("Handy: Keine Antwort mehr von dem Computer, an dem das Handy steckt.", "warn", push_too=True, source="Alte Handys")
+                    return
+                continue
+            j.update({k: x.get(k) for k in ("prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar", "frage")}, log=str(x.get("log") or "")[-4000:], seen=time.time())
+            snap = {k: j.get(k) for k in ("id", "titel", "prozent", "schritt", "hinweis", "fertig", "ok", "meldung", "abbrechbar", "frage")}
+            if snap != last_snap:   # nur bei Änderung, sonst füllt sich die Ereignis-Tabelle
+                last_snap = snap
+                emit("handy-job", snap)
+            if x.get("hinweis") and x["hinweis"] != last_hint:
+                announce("Handy: " + x["hinweis"], "warn", push_too=True, source="Alte Handys")
+            last_hint = x.get("hinweis") or ""
+            if x.get("fertig"):
+                ok, hid = bool(x.get("ok")), str(x.get("helfer") or j.get("helfer") or "")
+                if hid:
+                    _handy_schluessel_fest(hid, ok)
+                if ok and hid:
+                    _handy_fertig(hid, x.get("geraet") or {}, j)
+                announce(("Handy: " if ok else "Handy, das ging nicht: ") + str(x.get("meldung") or ""), "info" if ok else "warn", push_too=True, source="Alte Handys")
+                return
+    finally:
+        _handy_srv["watch"] = False
+
+
+def _handy_fertig(hid: str, g: dict, j: dict) -> None:
+    with _handy_lk:
+        d = _kv_get("handy_geraete", {}) or {}
+        d[hid] = {**g, "t": time.time(), "ueber": j.get("ziel_name")}
+        _kv_set("handy_geraete", d)
+    for i, x in d.items():   # dasselbe Handy unter alter Kennung
+        if i != hid and g.get("serie") and x.get("serie") == g["serie"]:
+            clu_vergessen(i)
+    try:
+        fact_add(f"Svens altes Handy {g.get('name') or ''} ({g.get('modell') or '?'}) rechnet seit {time.strftime('%d.%m.%Y')} als Helfer im Jarvis-Cluster mit"
+                 + (f" und läuft mit LineageOS {g['lineage']}." if g.get("lineage") else "."), "fakt", "Alte Handys", "handy:" + hid, "ok", unique_ref=True)
+        _graph_cache["t"] = 0.0
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Handy] Gedächtnis: {exc}", flush=True)
+
+
+def _handy_liste() -> list[dict]:
+    """Eingerichtete Handys mit ihrem Stand im Cluster."""
+    clu, out = {g["id"]: g for g in clu_uebersicht()["geraete"]}, []
+    for hid, g in (_kv_get("handy_geraete", {}) or {}).items():
+        c = clu.get(hid) or {}
+        out.append({"id": hid, "name": c.get("name") or g.get("name") or "Handy", "modell": g.get("modell") or "", "seit": g.get("t"), "online": bool(c.get("online")), "an": c.get("an", True),
+                    "zustand": c.get("zustand") or "", "grund": c.get("grund") or "", "akku": c.get("akku"), "grad": ((c.get("schutz") or {}).get("akku") or {}).get("grad"),
+                    "app": c.get("app") or "", "erledigt": int((c.get("zahl") or {}).get("n") or 0), "konsole": c.get("konsole") or []})
+    return out
+
+
+def handy_status_text() -> str:
+    j, t = _handy_srv.get("job"), []
+    if j and not j.get("fertig"):
+        t.append(f"{j.get('titel')}: {j.get('prozent', 0)} %, Schritt „{j.get('schritt') or '…'}“." + (f" Bitte: {j['hinweis']}" if j.get("hinweis") else ""))
+    elif j and not j.get("ok"):
+        t.append("Letzter Versuch ging nicht: " + str(j.get("meldung") or ""))
+    for g in _handy_liste():
+        t.append(f"{g['name']}: " + ("nicht erreichbar" if not g["online"] else "Mitrechnen ist aus" if not g["an"] else g["grund"] or ("rechnet gerade" if g["zustand"] == "rechnet" else "bereit"))
+                 + (f", {g['erledigt']} Aufgaben erledigt" if g["erledigt"] else "") + ".")
+    return " ".join(t) or "Bisher ist kein altes Handy eingerichtet. Steck eins per USB an einen PC oder Raspberry Pi mit Jarvis."
+
+
+@app.get("/j/handy")
+async def j_handy():
+    j, m = _handy_srv.get("job"), _handy_modul()
+    return JSONResponse({"job": dict(j) if j else None, "handys": _handy_liste(), "wlan_gemerkt": _geraete_wlan_name(), "nutzen": HANDY_NUTZEN, "risiko": m.RISIKO if m else "",
+                         "text": handy_status_text()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/handy")
+async def j_handy_post(request: Request):
+    """aktion: suchen | einrichten | umflashen (ja = Modell) | weiter | abbrechen | vergessen (id)"""
+    try:
+        d = await request.json()
+        a = str(d.get("aktion") or "")
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gueltiges JSON"}, status_code=400)
+    dev = _device_id(request)
+    f = lambda k, n=64: str(d.get(k) or "")[:n]  # noqa: E731
+    try:
+        if a == "suchen":
+            return JSONResponse(await handy_suchen(dev))
+        if a in ("einrichten", "umflashen"):
+            return JSONResponse(await handy_start(dev, a, f("ziel"), f("serie"), f("ja"), ssid=f("ssid"), passwort=f("passwort", 128)))
+        if a in ("weiter", "abbrechen"):
+            return JSONResponse(await handy_tun(dev, a))
+        if a == "vergessen":
+            return JSONResponse(clu_vergessen(f("id")) if _re.fullmatch(r"hd-[0-9a-f]{10}", f("id")) else {"fehler": "Welches Handy?"})
+        return JSONResponse({"fehler": "Unbekannte Aktion"})
+    except (ValueError, RuntimeError) as exc:
+        return JSONResponse({"fehler": str(exc)})
+
+
+async def handy_tun(dev: str, was: str) -> dict:
+    j = _handy_srv.get("job")
+    if not j or j.get("fertig") or not _handy_srv.get("ziel"):
+        return {"meldung": "Es läuft nichts."}
+    return await _esp_pc_only(dev, {"weiter": "handy_weiter", "abbrechen": "handy_cancel"}[was], {}, 20, target=_handy_srv["ziel"])
+
+
+# ----- Werkzeuge für den Agenten (alles auch per Sprache, ohne Fenster) -----
+_HANDYG = "Alte Handys"
+
+
+@_tool("handy_status", "Alte Handys: Was steckt am USB-Kabel (Modell wird automatisch erkannt), was geht damit (einrichten, umflashen), läuft gerade ein Auftrag, welche rechnen im Cluster mit?",
+       {}, "lesen", group=_HANDYG)
+async def _t_handy_status(a, ctx):
+    out: dict = {"antwort": handy_status_text(), "nutzen": HANDY_NUTZEN}
+    try:
+        z = (await handy_suchen((ctx or {}).get("dev", "")))["ziele"]
+        out["am_kabel"] = [{"computer": x["name"], "handy": h.get("name"), "modell": h.get("modell"), "android": h.get("android"), "zustand": HANDY_ZUSTAND.get(h["zustand"], h["zustand"]),
+                            "einrichten": bool(h.get("app")) or h.get("app_grund"), "umflashen": bool(h.get("flash")) or h.get("flash_grund")} for x in z for h in x.get("geraete") or []]
+    except (RuntimeError, ValueError) as exc:
+        out["hinweis"] = str(exc)
+    return out
+
+
+@_tool("handy_einrichten", "Ein altes Handy (per USB am PC oder Raspberry Pi) zum Cluster-Helfer machen: spielt die Helfer-App auf, die nur Rechenleistung für Jarvis hergibt und eine Konsole zeigt. "
+       "Löscht nichts, geht mit jedem Android ab 7. „Richte mein altes Handy für den Cluster ein“. handy = Name oder Modell, nur wenn mehrere stecken.",
+       {"handy": ("text", False, "z. B. Galaxy S10"), "ziel": ("text", False, "nur wenn ein bestimmter PC/Pi genannt ist")}, "normal", group=_HANDYG)
+async def _t_handy_einrichten(a, ctx):
+    try:
+        return await handy_start((ctx or {}).get("dev", ""), "einrichten", str(a.get("ziel") or ""), name=str(a.get("handy") or ""))
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("handy_umflashen", "Ein altes Samsung-Handy (per USB) mit LineageOS neu aufsetzen und danach als Cluster-Helfer einrichten. LÖSCHT ALLES auf dem Handy, Garantie und Knox sind für immer weg. "
+       "Nur nehmen, wenn der Nutzer ausdrücklich umflashen will, sonst handy_einrichten. modell = genaue Modellnummer aus handy_status, vorher dort nachsehen. Setzt ein angefangenes Umflashen fort.",
+       {"modell": ("text", True, "z. B. SM-G973F"), "ziel": ("text", False, "nur wenn ein bestimmter PC/Pi genannt ist")}, "kritisch", group=_HANDYG)
+async def _t_handy_umflashen(a, ctx):
+    m = str(a.get("modell") or "")
+    try:
+        return await handy_start((ctx or {}).get("dev", ""), "umflashen", str(a.get("ziel") or ""), ja=m, name=m)
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+
+
+TOOLS["handy_umflashen"]["ask"] = lambda a: (f"das Handy {a.get('modell') or ''} umflashen. Achtung: Alles darauf wird gelöscht, Garantie und Knox sind für immer weg, "
+                                             "und wenn etwas schiefgeht, kann es unbrauchbar werden. Entferne vorher dein Google- und Samsung-Konto am Handy")
+
+
+@_tool("handy_weiter", "Alte Handys: laufendes Umflashen weitermachen, wenn der Nutzer sagt, dass er den Schritt am Handy erledigt hat, oder abbrechen. aktion = weiter|abbrechen",
+       {"aktion": ("text", True, "weiter|abbrechen")}, "normal", group=_HANDYG)
+async def _t_handy_weiter(a, ctx):
+    try:
+        return await handy_tun((ctx or {}).get("dev", ""), "abbrechen" if "ab" in str(a.get("aktion") or "").lower() else "weiter")
+    except (RuntimeError, ValueError) as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("handy_fenster", "Fenster „Alte Handys“ öffnen (erkennen, einrichten, umflashen, Konsole)", {}, "lesen", group=_HANDYG)
+async def _t_handy_fenster(a, ctx):
+    return {"meldung": "Ich öffne das Fenster Alte Handys.", "_client": {"handy": {"open": True}}}
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "handy")
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:

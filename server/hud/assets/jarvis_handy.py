@@ -23,7 +23,8 @@ PKG = "de.devsven.jarvis.helfer"
 NORMAL = "de.devsven.jarvis"
 API = os.environ.get("JARVIS_LINEAGE_API", "https://download.lineageos.org/api/v2/devices/{code}/builds")
 SAMLOADER = "https://github.com/topjohnwu/samloader-rs/releases/download/3.0.0/samloader-v3.0.0-{os}.zip"
-SAMLOADER_SHA: dict[str, str] = {}
+SAMLOADER_SHA = {"linux-x86_64": "da8517eaef5934df3717c76c6b4e383b269b145e1adece43674eb93097ab769e", "linux-aarch64": "db4a3ad7f446fa0d6641b6f92a0cf9860725ebf0c5bfc071d322e5a832c21064",
+                 "windows-x86_64": "37e3b6a62add0626b25a3f8a777b27cf2df5cb2253919f93de07de5c79752932", "windows-aarch64": "2db2517ef43164818f369fe282e2e4fa6f90421f2355a3cd13309ae189755894"}
 MIN_SDK = 24
 VID, DOWNLOAD_PIDS = "04e8", ("685d", "6601", "68c3")
 RISIKO = ("Umflashen löscht ALLES auf dem Handy: Fotos, Chats, Apps, Konten. Samsung-Garantie und Knox (Samsung Pay, Secure Folder) sind danach für immer weg, "
@@ -141,8 +142,9 @@ class Handy:
 
     def finden(self) -> list[dict]:
         """Alle Handys am Kabel. zustand: adb | gesperrt | download | recovery | sideload | ohne_debug"""
-        out, usb = [], self.usb()
-        for serie, art in self.liste():
+        out, liste = [], self.liste()
+        usb = [] if any(a in ("device", "recovery", "sideload") for _s, a in liste) else self.usb()   # sagt adb schon alles, braucht es die Anschluss-Liste nicht
+        for serie, art in liste:
             if art in ("device", "recovery"):
                 i = self.info(serie)
                 if self.d.fremd(i):
@@ -152,13 +154,13 @@ class Handy:
                 m = self.stand().get("modell", "")
                 out.append({"serie": serie, "zustand": "sideload", **bewerten({"modell": m, "hersteller": "samsung"}), "app": False, "flash": True, "flash_grund": ""})
             elif art == "unauthorized" and usb:
-                out.append({"serie": serie, "zustand": "gesperrt", "name": "Samsung-Handy", "app": False, "flash": False})
+                out.append({"serie": serie, "zustand": "gesperrt", "name": "Samsung-Handy", "app": True, "flash": False})
         if not out and any(p in DOWNLOAD_PIDS[:1] for p in usb):
             m = self.stand().get("modell", "")
             out.append({"serie": self.stand().get("serie", ""), "zustand": "download", "name": bewerten({"modell": m})["name"] if m else "Samsung-Handy", "modell": m,
                         "app": False, "flash": bool(m), "flash_grund": "" if m else "Handy normal starten, damit Jarvis das Modell erkennt."})
         elif not out and usb:
-            out.append({"serie": "", "zustand": "ohne_debug", "name": "Samsung-Handy", "app": False, "flash": False})
+            out.append({"serie": "", "zustand": "ohne_debug", "name": "Samsung-Handy", "app": True, "flash": False})
         return out
 
     # ---------------- Merken, wie weit ein Umflashen ist ----------------
@@ -202,9 +204,10 @@ class Handy:
             self.d.step(job, log, "Werkzeuge vorbereiten", 1, "")
             self.d.tools(job, log, 1, 8)
         if not serie:
-            self.d.step(job, log, "Warte auf das Handy", p(0.08), "Handy per USB anstecken und die Frage „USB-Debugging zulassen“ mit „Immer von diesem Computer zulassen“ bestätigen.")
+            self.d.step(job, log, "Warte auf das Handy", p(0.08), "Handy per USB anstecken. " + ENTWICKLER
+                        + " → „USB-Debugging“ einschalten und die Frage am Handy mit „Immer von diesem Computer zulassen“ bestätigen.")
             serie = self.warte(job, lambda: next((h["serie"] for h in self.finden() if h["zustand"] == "adb"), ""), 900, "Kein Handy mit USB-Debugging gefunden.")
-        elif not self.ist(serie, "device"):
+        elif not self.ist(serie, "device"):   # auch: erkannt, aber noch gesperrt
             self.d.step(job, log, "Warte auf das Handy", p(0.08), "Am Handy „USB-Debugging zulassen“ bestätigen (Haken bei „Immer von diesem Computer zulassen“).")
             self.warte(job, lambda: self.ist(serie, "device"), 900, "USB-Debugging wurde am Handy nicht zugelassen.")
         i = self.info(serie)
@@ -252,7 +255,7 @@ class Handy:
             time.sleep(min(1.0, self.takt))
         if not self.sh(serie, f"pidof {PKG}"):
             raise RuntimeError("Die Helfer-App ist nach dem Start gleich wieder zugegangen.")
-        job["geraet"] = {"name": b["name"], "modell": b["modell"], "android": i.get("android"), "lineage": i.get("lineage") or ""}
+        job["geraet"] = {"serie": serie, "name": b["name"], "modell": b["modell"], "android": i.get("android"), "lineage": i.get("lineage") or ""}
         return f"{b['name']} ist jetzt Cluster-Helfer. Lass es am Ladegerät und im WLAN, auf dem Bildschirm siehst du die Konsole."
 
     # ---------------- Weg 2: Umflashen ----------------
@@ -267,8 +270,6 @@ class Handy:
         exe = self.d.ordner / "samloader-3.0.0" / ("samloader.exe" if osn == "windows" else "samloader")
         if not exe.is_file():
             import zipfile  # noqa: PLC0415
-            if not SAMLOADER_SHA.get(k):
-                raise RuntimeError("Das Flash-Werkzeug ist für diesen Computer nicht freigegeben.")
             z = self.d.download(job, log, SAMLOADER.format(os=k), self.d.ordner / f"samloader-{k}.zip", SAMLOADER_SHA[k], 0, p0, p1)
             with zipfile.ZipFile(z) as f:
                 n = next(x for x in f.namelist() if Path(x).name == exe.name)
@@ -287,7 +288,7 @@ class Handy:
         for b in ("nusb", "vcom") if os.name == "nt" else ("nusb",):
             c, out = self.d.run(self._sam(exe, "--usb-backend", b, "detect", "--json"), 25)
             if c == 0:
-                m = re.search(r'"modelName":"([^"]*)"', out)
+                m = re.search(r'"modelName"\s*:\s*"([^"]*)"', out)
                 soll = self.stand().get("modell", "")
                 ist = modell_kurz(m[1]) if m else ""
                 if ist.startswith("SM-") and soll and ist != soll:
