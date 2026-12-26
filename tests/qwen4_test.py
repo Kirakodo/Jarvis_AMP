@@ -133,6 +133,8 @@ w = lambda k: a[a.index(k) + 1]
 name, ab, merk = w("--alias"), time.time() + 0.8, os.environ["TEST_MERK"]
 if os.path.exists(merk + ".kaputt"):
     print("ggml_cuda_init: failed to initialize CUDA"); sys.exit(3)
+if os.path.exists(merk + ".blind") and "--mmproj" in a:
+    print("clip: out of memory"); sys.exit(3)
 with open(merk, "a") as f:
     f.write(json.dumps(a) + "\n")
 class H(BaseHTTPRequestHandler):
@@ -265,6 +267,9 @@ check(all(len(x[2]) == 64 and "/resolve/" in x[0] and len(x[0].split("/resolve/"
       "echte Modell-Dateien: fester Stand und Prüfsumme je Datei")
 jc._GGUF = {**{(jc.QWEN4, q): [(f"{s_url}/{n}", len(dateien["/" + n]), summe(n)) for n in ("q-1.gguf", "q-2.gguf")] for q in ("Q4", "Q2")},
             **{(jc.QWEN4_FREI, q): [(f"{s_url}/f-1.gguf", 5000, "0" * 64)] for q in ("Q4", "Q2")}}   # erst mit falscher Prüfsumme
+dateien["/auge.gguf"] = os.urandom(3000)
+check(len(jc._BILD[2]) == 64 and "/resolve/3491e7cd" in jc._BILD[0], "Bild-Datei: fester Stand und Prüfsumme")
+jc._BILD = (f"{s_url}/auge.gguf", 3000, summe("auge.gguf"))
 jc.TURBO_PORT = port()
 tu.url = f"http://127.0.0.1:{jc.TURBO_PORT}"
 echt_start = jc._start
@@ -309,6 +314,7 @@ if os.name != "nt":
     check((tu.exe.parent / "libggml.so").is_symlink() and os.access(tu.exe, os.X_OK), "Programm richtig entpackt (Unterordner weg, ausführbar)")
 x = starts()[0]
 check("--moe-cache-fit" in x and "--kv-unified" in x and x[x.index("--host") + 1] == "127.0.0.1" and x[x.index("-m") + 1].endswith("q-1.gguf"), "startet mit --moe-cache-fit, nur auf diesem PC erreichbar")
+check(x[x.index("--mmproj") + 1].endswith("auge.gguf") and x[x.index("--fit-target") + 1] == "2560", "Bild-Datei ist dabei, dafür bleibt mehr Platz auf der Karte frei")
 check(tu.key not in json.dumps(x), "Schlüssel steht nicht in der Befehlszeile")
 check(bis(lambda: h._clu_helfer[hid]["tempo"].get(jc.QWEN4), 25), f"Tempo wird von selbst gemessen: {h._clu_helfer[hid]['tempo']}")
 run(h._clu_turbo_auto())
@@ -337,7 +343,43 @@ check(q["response_format"] == {"type": "json_object"} and q["model"] == h._MDL_Q
 
 async def bild():
     return await h._vision_local(M, b"\x89PNG" + b"1" * 40, "image/png", "Was ist das?", 20, False, 60.0)
-check(run(bild()).startswith("S0") and bilder, "Bilder macht weiter das Bild-Modell")
+check(bis(lambda: h._clu_helfer[hid]["status"]["turbo"].get("bild"), 10) and run(bild()).startswith("Q0") and not bilder, "Bilder sieht Qwen 4 am PC an")
+q = json.loads((tmp / "llama_starts.fragen").read_text(encoding="utf-8").splitlines()[-1])["messages"][-1]["content"]
+check(q[0]["image_url"]["url"].startswith("data:image/") and ";base64," in q[0]["image_url"]["url"] and q[-1]["text"], "Bild kommt im richtigen Format an")
+tu.merken(bild_fehler=1)
+check(bis(lambda: not h._clu_helfer[hid]["status"]["turbo"].get("bild"), 15) and run(bild()).startswith("S0") and bilder, "ohne Bild-Datei macht Bilder der Server")
+tu.merken(bild_fehler=0)
+
+# ---- Wann bekommt der PC die Frage? (Sven, 26.12.: PC 4,6 und Server 3,1 Wörter/s, der Server rechnete trotzdem allein) ----
+H_, echt_lm = h._clu_helfer[hid], h.LOCAL_MODEL
+echt_bench, echt_tempo = h._kv_get("model_bench", {}), dict(H_["tempo"])
+h.LOCAL_MODEL = h._MDL_QWEN4
+for srv_t, pc_t, soll in ((3.1, 4.6, True), (3.1, 3.5, True), (3.1, 2.0, False), (12.0, 4.6, True), (0, 2.0, True)):
+    h._kv_set("model_bench", {h._MDL_QWEN4: {"tempo": srv_t, "ok": True, "t": 1}})
+    H_["tempo"][jc.QWEN4] = pc_t
+    check((h._clu_waehle(h._MDL_QWEN4, True) is H_) == soll, f"du wartest, Server {srv_t}, PC {pc_t} Wörter/s: {'PC' if soll else 'Server'}")
+H_["tempo"][jc.QWEN4] = 2.0
+check(next(g for g in h.clu_uebersicht()["geraete"] if g["id"] == hid)["nur_hintergrund"] is False and h._clu_waehle(h._MDL_QWEN4, False) is H_, "Hintergrund-Arbeit geht immer auch an den PC")
+h.LOCAL_MODEL = echt_lm
+check(hp.annehmen()["ki"] == 2, "mit Qwen 4 höchstens zwei Antworten gleichzeitig")
+j1 = h._CluJob(H_, "ki", {})
+H_["warte"].remove(j1)
+check(h._clu_waehle(h._MDL_QWEN4, False) is None and h._clu_waehle(M, False) is None, "ein Platz bleibt für dich frei")
+j2 = h._CluJob(H_, "ki", {})
+H_["warte"].remove(j2)
+H_["tempo"][jc.QWEN4] = 9.0
+h._clu_merke_tempo(H_, jc.QWEN4, {"eval_count": 80, "eval_duration": 72e9})
+check(H_["tempo"][jc.QWEN4] == 9.0, "zwei Antworten gleichzeitig machen die Messung nicht schlecht")
+j1.ende()
+h._clu_merke_tempo(H_, jc.QWEN4, {"eval_count": 80, "eval_duration": 8e9}, fest=True)
+check(H_["tempo"][jc.QWEN4] == 10.0, "eigene Messung ersetzt den alten Wert")
+j2.ende()
+h._kv_set("model_bench", echt_bench)
+H_["tempo"].clear()
+H_["tempo"].update(echt_tempo)
+H_["ev"].set()
+a, b_ = h._cpu_prozent(), h.clu_uebersicht()["geraete"][0]["cpu"]
+check(a == b_, f"Kachel Server und Cluster zeigen dieselbe CPU-Last ({a} %)")
 
 
 async def genau():
@@ -374,6 +416,11 @@ check(bis(lambda: tu.geladen == jc.QWEN4, 15), "Qwen 4 lädt von selbst wieder")
 speicher["available"] = 2.5
 check(bis(lambda: not tu.laeuft(), 8) and not hp.grund and tu.nutzbar() == [], "Arbeitsspeicher wird knapp: nur das große Modell geht raus")
 speicher["available"] = 50.0
+Path(str(MERK) + ".blind").write_text("1")
+tu.gestoppt -= 200
+tu.pflege()
+check(bis(lambda: tu.geladen == jc.QWEN4, 20) and not tu.sieht and not tu.fehler, "Bild-Datei passt nicht auf die Karte: startet ohne sie weiter")
+tu.stopp()
 Path(str(MERK) + ".kaputt").write_text("1")
 tu.gestoppt -= 200
 tu.pflege()

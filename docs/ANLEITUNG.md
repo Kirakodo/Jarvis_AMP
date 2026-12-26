@@ -2835,8 +2835,9 @@ liegen auf der Grafikkarte, der Rest im Arbeitsspeicher. So läuft es auch, wenn
 - **Einrichten:** einmal von selbst auf dem stärksten passenden PC, oder „Richte Qwen 4 auf meinem PC ein“, oder Knopf „Qwen 4 einrichten“. Es lädt
   rund 34 GB, danach die Fassung ohne Filter (rund 35 GB), wenn noch Platz ist. Nach einem Neustart geht der Download weiter. Alles hat eine
   feste Prüfsumme.
-- **Wer antwortet:** Ist der PC an und frei, antwortet Qwen 4 dort, bei „ohne Filter“ die unzensierte Fassung (der Wechsel dauert kurz). Bilder macht
-  das Bild-Modell. Ist der PC aus oder belegt, antwortet der Server.
+- **Wer antwortet:** Ist der PC an und frei und schneller als der Server (oder schnell genug für Gespräche), antwortet Qwen 4 dort, bei
+  „ohne Filter“ die unzensierte Fassung (der Wechsel dauert kurz). Bilder sieht Qwen 4 am PC auch an (lädt einmal 600 MB nach). Höchstens zwei
+  Antworten gleichzeitig, ein Platz bleibt für dich frei. Das Tempo misst Jarvis alle 6 Stunden neu.
 - **Deine Programme gehen vor:** Startet ein Spiel oder braucht ein Programm die Grafikkarte, ist Qwen 4 sofort weg. Bei knappem Arbeitsspeicher auch.
 - **Server:** Ab etwa 40 GB RAM lädt der Server Qwen 4 einmal selbst, testet es und macht es zum Hauptmodell. Das alte Modell bleibt installiert.
 - Abschalten der Selbst-Einrichtung: `JARVIS_TURBO_AUTO=0` (PC) und `JARVIS_QWEN4_AUTO=0` (Server), beides am Server eintragen.
