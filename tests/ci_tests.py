@@ -116,6 +116,7 @@ TESTS: list[dict] = [
     dict(name="Fragen zum Verlauf (gezielt suchen, kurzer Kontext, keine abgeschnittenen Antworten)", cmd=[["py", "tests/verlauf_test.py"]], s=84),
     dict(name="Gedächtnis findet Gelerntes (Synonyme, alle Einträge, Dokument-Volltext, andere Unterhaltungen, Chat-Dateien lernen)",
          cmd=[["py", "tests/gedaechtnis_suche_test.py"]], s=83),
+    dict(name="Gedächtnis-Fragen beantwortet das Server-Modell (nichts ins Internet, Vorrang, PC wartet lange genug)", cmd=[["py", "tests/gedaechtnis_lokal_test.py"]], s=20),
     dict(name="Gehirn ohne Schein-Einträge (Bild-Infos, Lese-Aufgaben) + Rubriken (Tiere, Orte, Firmen, Ereignisse, Gesundheit …)",
          cmd=[["py", "tests/gehirn_saubern_test.py"]], s=68),
     dict(name="Programmier-KI (Projekte, Kontext, Suchen/Ändern, Sperren, Tests, Diff/Rückgängig, Auftrag-Agent, Review, MCP)", on="linux",

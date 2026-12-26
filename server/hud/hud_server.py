@@ -3141,6 +3141,20 @@ def _upstream_fehler(exc: BaseException) -> JSONResponse:
 
 
 # ---------------- PC-Betrieb: /j/* an den Server weiterleiten ----------------
+_MEM_WARTEN = 360.0  # Antworten aus dem Gedächtnis schreibt das Server-Modell, das dauert länger als die üblichen 90 s
+
+
+def _upstream_warten(pfad: str, body: bytes) -> httpx.Timeout:
+    """Wie lange der PC auf den Server wartet: Gedächtnis-Fragen (Fenster, „Was weißt du über …“) lange, alles andere 90 s."""
+    lang = pfad == "/j/mem/ask"
+    if pfad == "/j/intent":
+        try:
+            lang = bool(_MEM_ASK.match(str(_json.loads(body or b"{}").get("text") or "")))
+        except (ValueError, AttributeError):
+            pass
+    return httpx.Timeout(90.0, read=_MEM_WARTEN) if lang else httpx.Timeout(90.0)
+
+
 @app.middleware("http")
 async def _forward_services(request: Request, call_next):
     if not (PREFS_UPSTREAM and request.url.path.startswith("/j/")):
@@ -3172,9 +3186,10 @@ async def _forward_services(request: Request, call_next):
         return StreamingResponse(relay(), status_code=up.status_code, media_type=up.headers.get("content-type"),
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
     try:
-        async with httpx.AsyncClient(timeout=90.0, verify=_backend_verify()) as c:
+        body = await request.body()
+        async with httpx.AsyncClient(timeout=_upstream_warten(request.url.path, body), verify=_backend_verify()) as c:
             r = await c.request(request.method, PREFS_UPSTREAM + request.url.path, params=request.query_params,
-                                content=await request.body(), headers=headers)
+                                content=body, headers=headers)
         return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type"),
                         headers={k: v for k, v in r.headers.items() if k.lower() in ("x-seq", "x-w", "x-h", "x-mon", "x-mons", "content-disposition", "x-content-type-options")})  # Windows-Bildschirm, Anhänge
     except httpx.HTTPError as exc:
@@ -9178,8 +9193,16 @@ async def mem_answer(q: str, probe: str = "", hits: list | None = None) -> dict:
     sysmsg = (f"Du bist Jarvis, ein höflicher Butler. Beantworte die Frage nur mit den nummerierten Einträgen aus deinem Gedächtnis. "
               f"Sprich den Nutzer mit „{USER_TITLE}“ an, antworte kurz auf Deutsch, ohne Aufzählungszeichen. Hänge die Nummern der genutzten "
               "Einträge in eckigen Klammern an, z. B. [1][3]. Passt kein Eintrag, sag ehrlich, dass du dazu nichts gespeichert hast.")
-    r = await ai_chat([{"role": "system", "content": sysmsg}, {"role": "user", "content": f"Einträge:\n{lines}\n\nFrage: {q}"}],
-                      max_tokens=350, temperature=0.3)
+    # Sven 26.12.: Gedächtnis-Fragen beantwortet das Server-Modell, die Einträge bleiben zu Hause (außer du hast im Chat fest ein Modell
+    # gewählt). „chat“ statt „hintergrund“ (das Wort Gedächtnis in der Anweisung): du wartest, also Vorrang vor Hintergrund-Arbeit.
+    fest = bool(_kc_wahl()[0])
+    tok, tok_l = _KI_TASK.set("chat"), _KI_NUR_LOKAL.set(not fest)
+    try:
+        r = await ai_chat([{"role": "system", "content": sysmsg}, {"role": "user", "content": f"Einträge:\n{lines}\n\nFrage: {q}"}],
+                          max_tokens=350, temperature=0.3, external=fest)
+    finally:
+        _KI_TASK.reset(tok)
+        _KI_NUR_LOKAL.reset(tok_l)
     txt = r.get("text") or ""
     used = sorted({int(n) for n in _re.findall(r"\[(\d{1,2})\]", txt) if 0 < int(n) <= len(hits)})
     if not txt:
@@ -118017,6 +118040,7 @@ KI_WARTE_WAHL = (30, 60, 90, 180)
 _ki_live = {"n": 0}  # laufende lokale Antworten, auf die jemand wartet
 _KI_EINMAL: contextvars.ContextVar[str] = contextvars.ContextVar("jarvis_ki_einmal", default="")  # „Frag Claude …“
 _KI_ZEIT: contextvars.ContextVar[float] = contextvars.ContextVar("jarvis_ki_zeit", default=0.0)
+_KI_NUR_LOKAL: contextvars.ContextVar[bool] = contextvars.ContextVar("jarvis_ki_nur_lokal", default=False)  # Gedächtnis-Fragen
 
 
 def _ki_warte() -> float:
@@ -118087,6 +118111,8 @@ def _ki_fristen() -> tuple[float, float]:
     t = _KI_TASK.get()
     if t == "hintergrund":
         return 600.0, 1800.0
+    if _KI_NUR_LOKAL.get():  # keine Internet-KI darf einspringen, aber jemand wartet (muss unter _MEM_WARTEN bleiben, kaltes Modell +60 s)
+        return 240.0, 280.0
     if not _ki_ersatz_da():
         return 300.0, 600.0
     if t == "schnell":  # kleine Zwischenschritte halten sonst die eigentliche Antwort auf
