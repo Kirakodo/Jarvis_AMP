@@ -13251,7 +13251,7 @@ const MEM = {
   },
   async ask() {
     const q = $("#mem-ask-q").value.trim(); if (!q) return;
-    const box = $("#mem-ask-res"); box.innerHTML = '<span class="hint">Jarvis sucht in seinem Gedächtnis…</span>';
+    const box = $("#mem-ask-res"); box.innerHTML = '<span class="hint">Jarvis sucht in seinem Gedächtnis… Die Antwort schreibt dein Server, das kann ein paar Minuten dauern.</span>';
     try {
       const j = await (await jpost("/j/mem/ask", { q })).json();
       box.innerHTML = `<div class="ml-sum">${escapeHtml(j.text)}</div>` + (j.sources.length ? "<b>Quellen</b>" + j.sources.map(s =>

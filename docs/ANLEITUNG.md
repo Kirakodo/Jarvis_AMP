@@ -1048,6 +1048,7 @@ Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr J
 - Dazu kommen bis zu 6 Einträge, die zur Frage passen (mit Datum, der neuere gilt). Die Schwelle steht in `JARVIS_MEM_CTX_MIN` (Standard 0.3).
 - Fällt Gemini für die Suche nach Bedeutung aus (z. B. Kontingent), sucht Jarvis trotzdem in allen Einträgen, auch in denen, die mit einem anderen Modell gespeichert sind.
 - Passt bei „Was weißt du über …“ nichts aus dem Gedächtnis, antwortet Jarvis normal statt „nichts gespeichert“.
+- Fragen ans Gedächtnis beantwortet das Modell auf deinem Server, die Einträge gehen dafür nicht an eine Internet-KI. Das kann ein paar Minuten dauern. Hast du im Chat fest ein Modell gewählt, antwortet dieses.
 
 ### Gedächtnis ordnen und zurücksetzen
 
