@@ -312,6 +312,13 @@ check("keine Komplett-Sicherung" in (j.get("log") or ""), "Protokoll sagt: keine
 
 LOG.unlink()
 STATE.unlink()
+h._r1_bekannt.clear()
+state(mode="fastboot")
+h._pc_do("r1_flash", {"sicherung": False, "weg": "entwickler", "url": "https://x"})
+j = wait_job(90)
+check(j.get("ok") is False and "nicht eindeutig" in (j.get("meldung") or "") and "unlock" not in flog() and "fastboot -w" not in flog(),
+      f"unbekanntes Gerät im Fastboot-Modus: nichts entsperrt, nichts gelöscht: {j.get('meldung')}")
+h._r1_bekannt.add("R1TEST")
 state(mode="fastboot", nounlock=True)
 h._pc_do("r1_flash", {"sicherung": False, "weg": "entwickler", "url": "https://x"})
 j = wait_job(90)
@@ -366,7 +373,7 @@ h._pc_do("r1_restore", {"sicherung": name})
 j = wait_job(60)
 L = flog()
 check(j.get("ok") is True, f"Wiederherstellen fertig: {j.get('meldung')}")
-check("adb reboot -p" in L, "R1 in Jarvis wird zum Wiederherstellen ausgeschaltet")
+check("adb -s R1TEST reboot -p" in L, "R1 in Jarvis wird zum Wiederherstellen ausgeschaltet")
 ml = [x for x in L.splitlines() if x.startswith("mtk ")]
 cmds = ml[-1][4:].split(" | ") if ml else []
 check(cmds and cmds[0].startswith("w boot_a,") and "super" in cmds[0] and cmds[-2] == "w seccfg seccfg.img" and cmds[-1] == "reset",

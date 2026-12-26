@@ -51055,7 +51055,7 @@ def _adb_hosts_loop() -> None:
                 ln = (pr.decode(errors="ignore").splitlines() + ["", "", ""])[:3]
                 model = ln[0].strip() or x.get("modell") or ser
                 dev = (x.get("device") or "").lower()
-                nice = "Echo Spot" if dev == "rook" or "spot" in model.lower() else "Rabbit R1" if "r1" in model.lower() or "rabbit" in model.lower() else model
+                nice = "Echo Spot" if dev == "rook" or "echo spot" in model.lower() or echo_modell(model) else "Rabbit R1" if _ist_r1(f"{dev}\n{model}") else model
                 info = {"name": f"{nice} (USB am {pc})", "os": f"Android {ln[1].strip() or '?'}" + (f" · LineageOS {ln[2].strip()}" if ln[2].strip() else "")}
                 ev = threading.Event()
                 _adb_pc_state[ser] = {"stop": ev, **info}
@@ -77021,8 +77021,48 @@ def _r1_usb_fastboot(dev) -> bool:
         _uu.dispose_resources(dev)
 
 
-def _r1_state(quick: bool = False) -> dict:
-    """keins | preloader | fastboot | fastbootd | adb | adb_gesperrt (am R1 „Zulassen“ tippen)"""
+# 26.12.2026: Svens Handy hing per WLAN-adb am PC, war das einzige Gerät und galt deshalb als R1. Der Umflash-Auftrag schickte es
+# immer wieder in den Bootloader. Seitdem zählt nur, als was sich ein Gerät ausweist, nie, dass es das einzige ist.
+_R1_PROPS = ("getprop ro.product.device; getprop ro.build.fingerprint; getprop ro.product.model; getprop ro.product.name; "
+             "getprop ro.product.vendor.device; getprop ro.product.vendor.model; getprop ro.product.vendor.brand; getprop ro.vendor.build.fingerprint")
+_r1_bekannt: set[str] = set()  # Seriennummern, die Jarvis in diesem Lauf selbst als R1 umgeflasht hat (frisches Android nennt sich evtl. anders)
+
+
+def _ist_r1(prop: str) -> bool:
+    """Weist sich das Gerät eindeutig als Rabbit R1 aus? „r1“ zählt nur als ganzer Name, nicht als Teil einer Versionsnummer."""
+    for z in str(prop or "").splitlines():
+        for w in _re.split(r"[/:]", z.strip().lower()):
+            if w in ("r1", "gsi_r1") or _re.search(r"\brabbit\b", w):
+                return True
+    return False
+
+
+def _adb_kabel(out: str) -> list[list[str]]:
+    """[Seriennummer, Zustand] aus „adb devices“, ohne Geräte über WLAN/Netz: umgeflasht und neu gestartet wird nur am Kabel."""
+    devs = [ln.split()[:2] for ln in out.splitlines()[1:] if len(ln.split()) >= 2 and ln.split()[1] in ("device", "unauthorized", "recovery")]
+    return [d for d in devs if ":" not in d[0] and "._adb" not in d[0]]
+
+
+def _r1_fastboot_echt(serial: str) -> bool:
+    """Ist das Gerät im Fastboot-Modus der R1? Ja, wenn es sich vorher per adb als R1 ausgewiesen hat oder seine USB-Kennung passt (0E8D:201C)."""
+    if serial in _r1_bekannt:
+        return True
+    be = _r1_usb_backend()
+    if be is None:
+        return False
+    try:
+        import usb.core as _uc  # noqa: PLC0415
+        for d in _uc.find(find_all=True, idVendor=0x0E8D, idProduct=0x201C, backend=be) or []:
+            if (d.serial_number or "") == serial:
+                return True
+    except Exception as exc:  # noqa: BLE001
+        print(f"[r1] Fastboot-Kennung nicht lesbar: {type(exc).__name__}", flush=True)
+    return False
+
+
+def _r1_state(quick: bool = False, echo: bool = False) -> dict:
+    """keins | preloader | fastboot | fastbootd | adb | adb_gesperrt (am R1 „Zulassen“ tippen). adb nur für einen eindeutig erkannten
+    R1 am Kabel; echo=True nimmt stattdessen einen eindeutig erkannten Echo (Einrichtung des Spot)."""
     if _r1_preloader_port() or _r1_preloader_usb() is not None:
         return {"zustand": "preloader", "geraet": "R1 im Start-Modus (Preloader)"}
     fb = _r1_tool("fastboot")
@@ -77036,15 +77076,16 @@ def _r1_state(quick: bool = False) -> dict:
     adb = _r1_tool("adb")
     if adb:
         c, out = _r1_run([adb, "devices"], 10)
-        devs = [ln.split()[:2] for ln in out.splitlines()[1:] if len(ln.split()) >= 2 and ln.split()[1] in ("device", "unauthorized", "recovery")]
+        devs = _adb_kabel(out)
         for serial, mode in devs:
             if mode == "unauthorized":
                 if len(devs) == 1:
                     return {"zustand": "adb_gesperrt", "geraet": serial}
                 continue
-            c2, prod = _r1_run([adb, "-s", serial, "shell", "getprop ro.product.device; getprop ro.build.fingerprint"], 10)
-            # Mehrere Android-Geräte am Kabel: nur den R1 nehmen. Ist nur eins da, ist es der R1.
-            if quick or len(devs) == 1 or _re.search(r"rabbit|\br1\b|gsi_r1|\brook\b", prod, _re.I):
+            c2, prod = _r1_run([adb, "-s", serial, "shell", _R1_PROPS], 10)
+            if (echo_modell(prod) if echo else (_ist_r1(prod) or serial in _r1_bekannt)):
+                if not echo:
+                    _r1_bekannt.add(serial)
                 return {"zustand": "adb", "geraet": serial, "info": prod.replace("\n", " · ")[:160]}
     return {"zustand": "keins"}
 
@@ -77053,9 +77094,8 @@ def _r1_nur_echo() -> str:
     """Hängt am Kabel ein Echo und kein R1? Dann dessen Codename. Schützt davor, den Echo als R1 anzuzeigen oder umzuflashen."""
     adb, fb, echo = _r1_tool("adb"), _r1_tool("fastboot"), ""
     if adb:
-        for ln in _r1_run([adb, "devices"], 10)[1].splitlines()[1:]:
-            t = ln.split()
-            if len(t) >= 2 and t[1] in ("device", "recovery"):
+        for t in _adb_kabel(_r1_run([adb, "devices"], 10)[1]):
+            if t[1] in ("device", "recovery"):
                 m = echo_modell(_r1_run([adb, "-s", t[0], "shell", "getprop ro.product.device; getprop ro.product.model"], 10)[1])
                 if not m:
                     return ""
@@ -78055,10 +78095,10 @@ def _r1_boot_fastboot(job: dict, log, wait: float = 600) -> None:
     _r1_wait(job, log, "fastboot", 90, "Der R1 meldet sich nicht im Fastboot-Modus (Windows: Fastboot-Treiber im Geräte-Manager prüfen).")
 
 
-def _r1_wait(job: dict, log, want: str, timeout: float, fehler: str) -> dict:
+def _r1_wait(job: dict, log, want: str, timeout: float, fehler: str, echo: bool = False) -> dict:
     t0 = time.time()
     while time.time() - t0 < timeout:
-        st = _r1_state()
+        st = _r1_state(echo=True) if echo else _r1_state()
         if st["zustand"] == want or (want == "adb" and st["zustand"] == "adb_gesperrt"):
             return st
         time.sleep(2)
@@ -78077,6 +78117,8 @@ def _r1_fb(job: dict, log, *args, ok_fail: bool = False, timeout: float = 120, p
 
 
 def _r1_adb(*args, timeout: float = 60) -> tuple[int, str]:
+    if args[:1] == ("reboot",) and not os.environ.get("ANDROID_SERIAL"):  # nie „irgendein“ Gerät neu starten
+        return 1, "Kein eindeutig erkanntes Gerät, Neustart nicht gesendet."
     return _r1_run([_r1_tool("adb"), *args], timeout)
 
 
@@ -78120,13 +78162,13 @@ def _echo_kiosk_weg(job: dict, log, nm: str = "Spot") -> str:
         _r1_sh("rm -f /data/system/device_owner_2.xml /data/system/device_policies.xml; sync", 20)
         _r1_adb("reboot", timeout=30)
         time.sleep(8)
-        _r1_wait(job, log, "adb", 300, f"Der {nm} meldet sich nach dem Neustart nicht wieder per USB. Strom kurz ab und „Nur Jarvis einrichten“ wählen.")
+        _r1_wait(job, log, "adb", 300, f"Der {nm} meldet sich nach dem Neustart nicht wieder per USB. Strom kurz ab und „Nur Jarvis einrichten“ wählen.", echo=True)
         for _ in range(90):
             if _r1_sh("getprop sys.boot_completed", 15).strip() == "1":
                 break
             time.sleep(3)
         _echo_root(log, nm)
-        _r1_wait(job, log, "adb", 60, f"Der {nm} hat sich nach „adb root“ nicht wieder gemeldet.")
+        _r1_wait(job, log, "adb", 60, f"Der {nm} hat sich nach „adb root“ nicht wieder gemeldet.", echo=True)
     weg = []
     for p in pk:
         r = _r1_sh(f"pm uninstall {p} || pm uninstall --user 0 {p}", 60)
@@ -78149,12 +78191,15 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
         "Der Spot meldet sich nach dem Neustart nicht per USB. Steht etwas auf dem Bildschirm? Sonst: Strom kurz ab, wieder an "
         "und „Nur Jarvis einrichten“ wählen.") if spot else (
         "Der R1 meldet sich nach dem Neustart nicht per USB. Steht etwas auf dem Bildschirm? "
-        "Sonst: abziehen, R1 ausschalten, wieder einstecken und „Jarvis einrichten“ wählen."))
+        "Sonst: abziehen, R1 ausschalten, wieder einstecken und „Jarvis einrichten“ wählen."), echo=spot)
     if st.get("geraet"):
         os.environ["ANDROID_SERIAL"] = st["geraet"]  # alle weiteren adb-Befehle nur an dieses Gerät (falls noch ein Handy steckt)
     if st["zustand"] == "adb_gesperrt":
         job["hinweis"] = f"Am {nm}-Bildschirm „USB-Debugging zulassen“ bestätigen (Haken bei „Immer zulassen“, dann OK)."
-        st = _r1_wait(job, log, "adb", 300, f"USB-Debugging wurde am {nm} nicht zugelassen.")
+        st = _r1_wait(job, log, "adb", 300, f"USB-Debugging wurde am {nm} nicht zugelassen.", echo=spot)
+        if st["zustand"] == "adb_gesperrt":
+            raise RuntimeError(f"USB-Debugging wurde am {nm} nicht zugelassen.")
+        os.environ["ANDROID_SERIAL"] = st["geraet"]
         job["hinweis"] = ""
     for _ in range(90):
         if _r1_sh("getprop sys.boot_completed", 15).strip() == "1":
@@ -78167,7 +78212,7 @@ def _r1_einrichten(job: dict, log, a: dict, p0: float, p1: float, art: str = "r1
         code, out = _r1_adb("root", timeout=30)
         log("adb root: " + out[-120:])
         time.sleep(4)
-    _r1_wait(job, log, "adb", 60, f"Der {nm} hat sich nach „adb root“ nicht wieder gemeldet.")
+    _r1_wait(job, log, "adb", 60, f"Der {nm} hat sich nach „adb root“ nicht wieder gemeldet.", echo=spot)
     root = _r1_sh("id -u", 15).strip() == "0"
     kiosk = ""
     if spot and root:  # vor allem anderen: die Kiosk-App des Images darf nicht das System sein
@@ -78318,8 +78363,11 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
             raise _R1Stop()
         st = _r1_state()
         z = st["zustand"]
-        if z in ("adb", "fastboot", "fastbootd") and (m := echo_modell(st.get("info") or "") or _r1_nur_echo()):  # nie einen Echo umflashen
+        if z in ("keins", "fastboot", "fastbootd") and (m := _r1_nur_echo()):  # nie einen Echo umflashen
             raise RuntimeError(f"Am Kabel hängt ein {ECHO_MODELLE[m]['name']}. Am Gerät wurde nichts verändert. Bitte den Echo abziehen und nur den R1 anstecken.")
+        if z in ("fastboot", "fastbootd") and not _r1_fastboot_echt(st["geraet"]):
+            raise RuntimeError("Am Kabel hängt ein Gerät im Fastboot-Modus, das sich nicht eindeutig als R1 ausweist. Es wurde nichts verändert. "
+                               "Bitte alle anderen Geräte abziehen, den R1 normal einschalten, USB-Debugging am R1 erlauben und nochmal starten.")
         if z == "fastbootd":  # fastbootd (Android-Userspace) entsperrt nicht -> in den echten Bootloader
             _r1_fb(job, log, "reboot-bootloader", ok_fail=True, timeout=60)
             time.sleep(5)
@@ -78385,6 +78433,9 @@ def _r1_flash(job: dict, log, a: dict) -> str:
     else:
         bdir = _r1_flash_mtk(job, log, d, backup, an)
     _r1_step(job, log, "Basis-Android aufspielen", 61)
+    if len(fbs := [ln.split()[0] for ln in _r1_run([_r1_tool("fastboot"), "devices"], 8)[1].splitlines() if ln.split()]) > 1:
+        raise RuntimeError("Es hängen mehrere Geräte im Fastboot-Modus am Kabel. Bitte nur den R1 anstecken. Am R1 wurde nichts gelöscht.")
+    _r1_bekannt.update(fbs)  # nach dem Umflashen dasselbe Gerät wiederfinden
     log(_r1_fb(job, log, "getvar", "unlocked", ok_fail=True)[-200:])
     _r1_fb(job, log, "flashing", "unlock", ok_fail=True)  # „not allowed“ = schon entsperrt
     if job.get("weg_dev"):
@@ -78431,8 +78482,8 @@ def _r1_restore(job: dict, log, a: dict) -> str:
         log("", 5 + 15 * (i + 1) / (len(parts) + 1))
     _r1_step(job, log, "Original zurückschreiben", 21, "R1 ausschalten (Einstellungen › Ausschalten), USB-Kabel abziehen und wieder einstecken, sobald der Bildschirm dunkel ist. "
              "Ist er gerade in Jarvis: einfach anstecken, Jarvis schaltet ihn um.")
-    if _r1_state(quick=True)["zustand"] == "adb":
-        _r1_adb("reboot", "-p", timeout=20)
+    if (st := _r1_state(quick=True))["zustand"] == "adb":
+        _r1_adb("-s", st["geraet"], "reboot", "-p", timeout=20)
     job["abbrechbar"] = False
     lines = ["w " + ",".join(parts) + " " + ",".join(f"{p}.img" for p in parts), "e metadata", "es userdata 8192"]
     if "seccfg.img" in want and a.get("sperren", True):
@@ -79041,15 +79092,17 @@ def _spot_state() -> dict:
     adb = _r1_tool("adb")
     if adb:
         c, out = _r1_run([adb, "devices"], 10)
-        devs = [ln.split()[:2] for ln in out.splitlines()[1:] if len(ln.split()) >= 2 and ln.split()[1] in ("device", "unauthorized", "recovery")]
+        devs = _adb_kabel(out)
         for serial, mode in devs:
             if mode == "unauthorized":
                 if len(devs) == 1:
                     return {"zustand": "adb_gesperrt", "geraet": serial}
                 continue
-            c2, prod = _r1_run([adb, "-s", serial, "shell", "getprop ro.product.device; getprop ro.product.model; getprop ro.twrp.version"], 10)
+            c2, prod = _r1_run([adb, "-s", serial, "shell", "getprop ro.product.device; getprop ro.product.model; getprop ro.twrp.version; "
+                                "getprop ro.product.manufacturer"], 10)
             m = echo_modell(prod)
-            if len(devs) == 1 or m:
+            amazon = (prod.splitlines() + [""] * 4)[3].strip().lower() == "amazon"  # Echo, dessen Modell Jarvis nicht kennt
+            if m or (len(devs) == 1 and amazon):  # ein Handy am Kabel ist nie der Echo
                 lines = (prod.splitlines() + ["", "", ""])[:3]
                 return {"zustand": "twrp" if mode == "recovery" or lines[2].strip() else "adb", "geraet": serial, "modell": m,
                         "info": " · ".join(x for x in lines if x.strip())[:160]}
@@ -79642,8 +79695,8 @@ def _spot_restore(job: dict, log, a: dict) -> str:
     os.environ.pop("ANDROID_SERIAL", None)
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
     _spot_tools(job, log, 1, 8)
-    if _spot_state()["zustand"] == "adb":
-        _r1_adb("reboot", "recovery", timeout=30)
+    if (st := _spot_state())["zustand"] == "adb":
+        _r1_adb("-s", st["geraet"], "reboot", "recovery", timeout=30)
     job["abbrechbar"] = False
     if name:
         bdir = _spot_dir() / "sicherung" / name
@@ -80380,6 +80433,8 @@ def _spot_android(job: dict, log, a: dict) -> str:
     _r1_step(job, log, "LineageOS laden und prüfen", 8)
     img = _spot_image(job, log, 8, 20, "rook")
     st = _spot_state()
+    if st.get("geraet") and st["zustand"] in ("adb", "twrp"):
+        os.environ["ANDROID_SERIAL"] = st["geraet"]
     if st["zustand"] == "adb" and _r1_sh("getprop ro.lineage.version", 15).strip():
         raise RuntimeError("Am Spot läuft schon Android (LineageOS). Für Jarvis darauf: „Nur Jarvis einrichten“.")
     if st["zustand"] != "twrp":
