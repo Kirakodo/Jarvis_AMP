@@ -13227,7 +13227,7 @@ async def _discover_ha() -> dict:
         _suggest("ha_cal_create", "ha_cal_create", "Eigenen Jarvis-Kalender in Home Assistant anlegen?",
                  "Jarvis hat noch keinen Kalender zum Eintragen. Er kann in Home Assistant einen eigenen Kalender „Jarvis“ anlegen.", {"name": "Jarvis"})
     if todos and not (s.get("ha_todo") or "").strip():
-        for t in todos[:3]:
+        for t in [t for t in todos if t != "todo.einkaufsliste"][:3]:  # Einkäufe sind keine Aufgaben, siehe EK_LISTE
             nm = next((_ha_name(st) for st in _ha_cache["states"] if st["entity_id"] == t), t)
             _suggest("ha_todo_set", f"ha_todo_set:{t}", f"Aufgabenliste „{nm}“ mit Jarvis abgleichen?",
                      f"In Home Assistant gibt es die Liste {t}. Jarvis kann seine Aufgaben jede Minute mit ihr abgleichen.", {"entity": t})
@@ -38665,7 +38665,7 @@ async def _t_rb_suche(a, ctx):
             "standort_bekannt": bool(_rb_home())}
 
 
-@_tool("regalblick_liste", "Regalblick-Einkaufsliste (gleich in der Regalblick-App und auf der Webseite): zeigen, Produkt hinzufügen "
+@_tool("regalblick_liste", "Nur wenn Regalblick ausdrücklich gemeint ist: Regalblick-Einkaufsliste (gleich in der Regalblick-App und auf der Webseite): zeigen, Produkt hinzufügen "
        "oder entfernen.", {"aktion": ("text", True, "zeigen | hinzufuegen | entfernen | leeren"),
                            "produkt": ("text", False, "Produkt bei hinzufuegen/entfernen")}, "normal", group="Regalblick")
 async def _t_rb_liste(a, ctx):
@@ -38771,6 +38771,174 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Regalblick per Spr
     except Exception as exc:  # noqa: BLE001
         print(f"Regalblick per Sprache: {exc}", flush=True)
     return await _rb_prev_phase2(text, dev)
+
+
+# =====================================================================
+# Einkaufsliste aus Grocy (Sven, 26.12.: „Jarvis soll sie auch haben“). Die Integration KiraPortal stellt sie in Home Assistant
+# als todo.einkaufsliste bereit. Jarvis speichert nichts selbst, also kann nichts auseinanderlaufen. Die Liste von Regalblick
+# bleibt eigen: Sie ist gemeint, wenn „Regalblick“ im Satz steht oder es in Home Assistant keine Einkaufsliste gibt.
+# =====================================================================
+EK_LISTE = "todo.einkaufsliste"
+_EK_WORT = r"einkaufs?(?:liste|zettel)"
+_EK_VOR = r"^\W*(?:(?:hey\s+)?jarvis\W+)?(?:bitte\s+)?(?:(?:kannst|könntest)\s+du\s+(?:bitte\s+)?)?"
+_EK_DEIN = r"(?:(?:die|der|den|dem|meine[rnm]?|unsere[rnm]?)\s+)?"
+_EK_ADD = _re.compile(_EK_VOR + r"(?:setz\w*|schreib\w*|pack\w*|tu\w*|füg\w*|trag\w*|notier\w*|nimm)\s+(.{2,160}?)\s+(?:auf|in|zur?|zum)\s+"
+                      + _EK_DEIN + _EK_WORT + r"(?:\s+(?:hinzu\w*|dazu|drauf|ein|auf|setzen|schreiben|packen|tun|eintragen|bitte))*\W*$", _re.I)
+_EK_DEL = _re.compile(_EK_VOR + r"(?:streich\w*|lösch\w*|loesch\w*|entfern\w*|nimm)\s+(.{2,160}?)\s+(?:von|aus|vom)\s+"
+                      + _EK_DEIN + _EK_WORT + r"(?:\s+(?:runter|raus|weg|streichen|löschen|entfernen|nehmen|bitte))*\W*$", _re.I)
+# Verb am Ende oder gar keins: „Kannst du Salz auf die Einkaufsliste schreiben?“, „Milch auf die Einkaufsliste“
+_EK_ADD2 = _re.compile(_EK_VOR + r"(?!(?:schau|guck|sieh|seh|blick|wirf|geh|wechsel|öffne|zeig|lies|was|wer|wie|wo|warum|wann|wieso|ist|sind|steht|stehen|"
+                       r"hast|habe?|kommt|gehört|passt|soll|muss|darf|ich|du)\w*\b)(.{2,160}?)\s+auf\s+(?:die|den|meinen?|unseren?)\s+" + _EK_WORT
+                       + r"(?:\s+(?:setzen|schreiben|packen|tun|eintragen|bitte))*\W*$", _re.I)
+_EK_DEL2 = _re.compile(_EK_VOR + r"(.{2,160}?)\s+(?:von|aus|vom)\s+" + _EK_DEIN + _EK_WORT
+                       + r"\s+(?:runter\s*|raus\s*)?(?:streichen|löschen|entfernen|nehmen)(?:\s+bitte)?\W*$", _re.I)
+_EK_AB = _re.compile(_EK_VOR + r"hake?\s+(.{2,160}?)\s+(?:auf|von|in)\s+" + _EK_DEIN + _EK_WORT + r"\s+ab(?:\s+bitte)?\W*$", _re.I)
+_EK_SHOW = _re.compile(_EK_VOR + r"(?:was\s+(?:steht|ist)\s+(?:(?:noch|alles|gerade|jetzt)\s+)*auf\s+" + _EK_DEIN + _EK_WORT
+                       + r"|(?:zeig\w*|lies|lese)\s+(?:mir\s+)?(?:bitte\s+)?" + _EK_DEIN + _EK_WORT + r"(?:\s+(?:vor|an))?"
+                       + r"|was\s+(?:muss|soll)\s+ich\s+(?:(?:noch|alles|heute)\s+)*einkaufen)\W*$", _re.I)
+_EK_ZAHL = {"zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10, "zwölf": 12}
+
+
+def _ek_teile(text: str) -> list[str]:
+    """„zwei Milch, Brot und Eier“ -> [„2 Milch“, „Brot“, „Eier“]"""
+    out = []
+    for x in _re.split(r"\s*,\s*(?:und\s+)?|\s+und\s+", text.strip(" .!?")):
+        x = _re.sub(r"^(?:(?:bitte|noch|mal|auch|eine?[nrms]?|die|der|das|den)\s+)+", "", x.strip(" .!?„“\"'"), flags=_re.I)
+        x = _re.sub(r"\s+(?:bitte|noch|mal|auch)$", "", x, flags=_re.I)
+        w, _, rest = x.partition(" ")
+        if rest and w.lower() in _EK_ZAHL:
+            x = f"{_EK_ZAHL[w.lower()]} {rest}"
+        if x:
+            out.append(x[:200])
+    return out[:20]
+
+
+def _ek_name(text: str) -> str:
+    """Zum Vergleichen: ohne Menge, denn auf der Liste steht „Milch (2 Packungen)“."""
+    t = _re.sub(r"\s*\(\d[^()]*\)$", "", " ".join(str(text or "").split()))
+    return _re.sub(r"^\d+(?:[.,]\d+)?\s*(?:[x×]\s+)?(?=\D)", "", t).casefold()
+
+
+def _ek_und(xs: list[str]) -> str:
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " und " + xs[-1]
+
+
+async def ek_da() -> bool:
+    """Gibt es die Liste in Home Assistant? Gibt es sie, ist aber nicht erreichbar, kommt ein Fehler statt einer falschen Liste."""
+    if not _ha_ready():
+        return False
+    try:
+        st = await ha_req("GET", "states/" + EK_LISTE)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            return False
+        raise RuntimeError("Home Assistant gibt die Einkaufsliste gerade nicht heraus.") from exc
+    except httpx.HTTPError as exc:
+        raise RuntimeError("Home Assistant ist gerade nicht erreichbar, deshalb komme ich nicht an die Einkaufsliste.") from exc
+    if (st or {}).get("state") == "unavailable":
+        raise RuntimeError("Die Einkaufsliste ist gerade nicht erreichbar. Vermutlich läuft Grocy nicht.")
+    return True
+
+
+async def ek_machen(aktion: str, was: list[str] | None = None) -> dict:
+    """zeigen, hinzufuegen, abhaken, entfernen. Zurück: offen, dazu geaendert und fehlt."""
+    async def dienst(name: str, **d) -> None:
+        try:
+            await ha_req("POST", "services/todo/" + name, {"entity_id": EK_LISTE, **d})
+        except httpx.HTTPError as exc:
+            raise RuntimeError("Das hat nicht geklappt, die Einkaufsliste nimmt gerade nichts an.") from exc
+
+    async def lesen() -> list[dict]:
+        try:
+            return await _todo_items(EK_LISTE)
+        except httpx.HTTPError as exc:
+            raise RuntimeError("Ich kann die Einkaufsliste gerade nicht lesen.") from exc
+
+    geaendert, fehlt = [], []
+    if aktion == "hinzufuegen":
+        for x in was or []:
+            await dienst("add_item", item=x)
+            geaendert.append(x)
+    elif aktion in ("abhaken", "entfernen"):
+        items = await lesen()
+        for x in was or []:
+            treffer = [i for i in items if _ek_name(i.get("summary")) == _ek_name(x)]
+            if aktion == "abhaken":
+                treffer = [i for i in treffer if i.get("status") != "completed"]
+            if not treffer:
+                fehlt.append(x)
+                continue
+            for i in treffer:
+                await (dienst("update_item", item=i["uid"], status="completed") if aktion == "abhaken" else dienst("remove_item", item=[i["uid"]]))
+            items = [i for i in items if i not in treffer]
+            geaendert.append(x)
+    return {"offen": [i.get("summary", "") for i in await lesen() if i.get("status") != "completed"], "geaendert": geaendert, "fehlt": fehlt}
+
+
+async def ek_answer(text: str) -> str | None:
+    t = (text or "").strip()
+    if "regalblick" in t.lower():
+        return None
+    for muster, aktion in ((_EK_SHOW, "zeigen"), (_EK_AB, "abhaken"), (_EK_DEL, "entfernen"), (_EK_ADD, "hinzufuegen"),
+                          (_EK_DEL2, "entfernen"), (_EK_ADD2, "hinzufuegen")):
+        m = muster.match(t)
+        if m:
+            break
+    else:
+        return None
+    was = _ek_teile(m.group(1)) if aktion != "zeigen" else []
+    if (aktion != "zeigen" and not was) or not await ek_da():
+        return None
+    r = await ek_machen(aktion, was)
+    if aktion == "zeigen":
+        n = r["offen"]
+        return f"Auf der Einkaufsliste {'steht' if len(n) == 1 else 'stehen'}: {_ek_und(n)}." if n else "Die Einkaufsliste ist leer."
+    satz = []
+    if r["geaendert"]:
+        g, viele = _ek_und(r["geaendert"]), len(r["geaendert"]) > 1
+        satz.append({"hinzufuegen": f"{g} {'stehen' if viele else 'steht'} auf der Einkaufsliste.",
+                     "abhaken": f"{g} {'sind' if viele else 'ist'} abgehakt.",
+                     "entfernen": f"{g} {'sind' if viele else 'ist'} von der Einkaufsliste gestrichen."}[aktion])
+    if r["fehlt"]:
+        satz.append(f"{_ek_und(r['fehlt'])} finde ich dort nicht.")
+    return " ".join(satz)
+
+
+@_tool("einkaufsliste", "Svens Einkaufsliste (Grocy, dieselbe wie in der Bestandsliste und in Home Assistant): zeigen, eintragen, abhaken, "
+       "streichen. Immer diese nehmen, außer Regalblick ist ausdrücklich gemeint.",
+       {"aktion": ("text", True, "zeigen | hinzufuegen | abhaken | entfernen"),
+        "produkte": ("liste", False, "ein Eintrag je Produkt, Menge davor, z. B. 2 Milch")}, "normal", group="Einkaufsliste")
+async def _t_einkaufsliste(a, ctx):
+    akt = str(a.get("aktion") or "").strip().lower().replace("ü", "ue")
+    akt = next((k for k in ("zeigen", "hinzufuegen", "abhaken", "entfernen") if akt.startswith(k[:5])), "")
+    was = [" ".join(str(x).split())[:200] for x in a.get("produkte") or [] if str(x).strip()][:20]
+    if not akt:
+        return {"fehler": "aktion muss zeigen, hinzufuegen, abhaken oder entfernen sein"}
+    if akt != "zeigen" and not was:
+        return {"fehler": "produkte fehlt"}
+    try:
+        if not await ek_da():
+            return {"fehler": "In Home Assistant gibt es keine Einkaufsliste (KiraPortal mit der Seite Bestandsliste)."}
+        return {"ok": True, **await ek_machen(akt, was)}
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+
+
+_ek_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Einkaufsliste per Sprache und Chat
+    if PREFS_UPSTREAM or _listen_active(dev) or len(text or "") > 250:
+        return await _ek_prev_phase2(text, dev)
+    try:
+        ans = await ek_answer(text)
+        if ans:
+            return {"handled": True, "say": ans, "display": ans}
+    except RuntimeError as exc:
+        return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Einkaufsliste per Sprache: {exc}", flush=True)
+    return await _ek_prev_phase2(text, dev)
 
 # =====================================================================
 # AMP-Steuerung: Jarvis bedient das ganze AMP-Panel (CubeCoders AMP).
@@ -84173,6 +84341,8 @@ TOOL_BEREICHE = [
      "Mit Jarvis telefonieren, Jarvis ruft an (sofort, zu einer Uhrzeit, bei Meldungen), Regeln, Ruhezeit, Test, Brücke"),
     ("claude", "Claude (Aufträge & Kosten)", ("claude_",), ("claude", "kosten", "auftrag", "auftraege", "aufträge", "api-kosten"),
      "Claude-API-Kosten, Claude-Aufträge starten/beantworten/stoppen/freigeben"),
+    ("einkaufsliste", "Einkaufsliste", ("einkaufsliste",), ("einkauf", "einkaufen", "einkaufsliste", "einkaufszettel", "grocy"),
+     "Einkaufsliste aus Grocy: zeigen, eintragen, abhaken, streichen"),
     ("regalblick", "Regalblick", ("regalblick_",), ("regal", "regalblick", "wo liegt", "wo ist mein", "wo sind meine", "gefunden"),
      "Regalblick: Dinge in Regalen suchen, Funde, Liste"),
     ("appsdsv", "App-Überwachung", ("app_ueberwachen",), ("app", "apps", "überwach", "ueberwach", "devsven"),
@@ -86286,7 +86456,7 @@ HA_WISSEN: dict[str, tuple[str, list[str]]] = {
         "Neue Seite freigeben: Seite einschalten, dann je Benutzer freigeben. Neue Seiten zuerst nur für Sven.",
         "Webhook-Adressen, Token und Kennwörter nie anzeigen, vorlesen oder merken. Kennwörter tippt nur Sven.",
         "Portal von außen nicht erreichbar: der Reihe nach DNS-Eintrag, Zertifikat (verlängert sich nachts um 3 Uhr per Automation) und Portal-Status prüfen. Von außen geht es nur über IPv6, ein Test aus einem Netz ohne IPv6 sagt nichts aus.",
-        "Traccar und die Seite „Autos“ hat Sven abbestellt, nicht wieder einbauen. Grocy heißt im Portal „Bestandsliste“.",
+        "Traccar und die Seite „Autos“ hat Sven abbestellt, nicht wieder einbauen. Grocy heißt im Portal „Bestandsliste“. Die Einkaufsliste daraus ist in HA todo.einkaufsliste, Jarvis nutzt dafür das Werkzeug „einkaufsliste“.",
         "Die alte Live-Seite auf devsven.de nicht selbst löschen, das entscheidet Sven.",
     ]),
     "lichtvorhang": ("Lichtvorhang (Govee)", [

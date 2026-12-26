@@ -1802,6 +1802,10 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   Die Liste ist dieselbe wie in der Regalblick-App und auf der Webseite. Der Agent kennt dazu die Werkzeuge
   `regalblick_suche`, `regalblick_liste` und `regalblick_funde` (neue Funde von Produkten der Liste in der Nähe).
   Ohne Fenster: Token einfach in den Chat schicken.
+- **Einkaufsliste (Grocy):** Gibt es in Home Assistant `todo.einkaufsliste` (Integration KiraPortal, Seite Bestandsliste),
+  nimmt Jarvis diese Liste: „Setz zwei Milch und Brot auf die Einkaufsliste“, „Was steht auf der Einkaufsliste?“,
+  „Hake Milch auf der Einkaufsliste ab“, „Streich Brot von der Einkaufsliste“. Die Liste von Regalblick erreichst du dann mit
+  „Regalblick“ im Satz, z. B. „Setz Batterien auf die Regalblick-Einkaufsliste“.
 - **Claude (Admin-Key):** Admin-Key aus der Claude Console (platform.claude.com → Settings → Admin keys,
   beginnt mit `sk-ant-admin`), dazu Monats- und Tagesgrenze in US-Dollar. Jarvis prüft stündlich die API-Kosten und
   schickt einen Push bei 80 % und 100 % der Monatsgrenze und wenn ein Tag über der Tagesgrenze liegt (Art
