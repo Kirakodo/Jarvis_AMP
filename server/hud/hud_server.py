@@ -3130,6 +3130,8 @@ async def _forward_services(request: Request, call_next):
     headers = {**_auth_headers(), "Content-Type": request.headers.get("content-type", "application/json")}
     if request.headers.get("x-jarvis-device"):
         headers["X-Jarvis-Device"] = request.headers["x-jarvis-device"]
+    if request.headers.get("x-jarvis-modell"):  # im Chat fest gewähltes KI-Modell
+        headers["X-Jarvis-Modell"] = request.headers["x-jarvis-modell"]
     if request.headers.get("user-agent"):
         headers["User-Agent"] = request.headers["user-agent"]  # fuer die Geraete-Details auf dem Server
     if request.url.path in ("/j/chat/stream", "/j/android/stream"):  # Stueck fuer Stueck durchreichen (nicht erst sammeln)
@@ -3401,7 +3403,7 @@ async def ai_chat(messages: list, max_tokens: int = 300, temperature: float = 0.
         r = await _ai_call(conf, messages, max_tokens, temperature, timeout)
         if r is not None:
             return {"text": r, "source": "extern", "provider": conf["provider"], "model": conf["model"]}
-    if LOCAL_MODEL in tried or (external and "lokal" in off):
+    if LOCAL_MODEL in tried or (external and "lokal" in off) or _kc_wahl()[0]:  # Chat fest auf ein Modell gestellt: kein Ersatz
         return {"text": "", "source": "", "error": "keine KI erreichbar"}
     return await _ai_local_once(messages, max_tokens, temperature, json_mode)
 
@@ -3488,6 +3490,47 @@ async def _ai_local_once(messages: list, max_tokens: int, temperature: float, js
 _ai_last_error: dict[str, str] = {}
 
 
+# Neuere Modelle (Claude ab 4.7, GPT-5, o-Serie) lehnen temperature ab, OpenAI will dort max_completion_tokens, und das Nachdenken zählt
+# bei der Obergrenze mit. Bekanntes steht hier fest, der Rest wird aus der Fehlermeldung (HTTP 400) gelernt.
+_ai_eigenheit: dict[tuple[str, str], set[str]] = {}
+
+
+def _ai_eigen(conf: dict) -> set[str]:
+    k = (str(conf.get("provider") or ""), str(conf.get("model") or ""))
+    if k not in _ai_eigenheit:
+        m, e = k[1].lower().split("/")[-1], set()
+        v = _re.match(r"claude-[a-z]+-(\d+)(?:[-.](\d{1,2})(?!\d))?", m)
+        if v and (int(v.group(1)), int(v.group(2) or 0)) >= (4, 7):
+            e |= {"ohne_temperatur", "denkt"}
+        if _re.match(r"gpt-5|o\d", m):
+            e |= {"ohne_temperatur", "denkt"} | ({"completion"} if k[0] == "openai" else set())
+        _ai_eigenheit[k] = e
+    return _ai_eigenheit[k]
+
+
+def _ai_body(conf: dict, messages: list, max_tokens: int, temperature: float, stream: bool = False) -> dict:
+    e = _ai_eigen(conf)
+    b = {"model": conf["model"], "messages": messages,
+         "max_completion_tokens" if "completion" in e else "max_tokens": max_tokens + 4000 if "denkt" in e else max_tokens}
+    if "ohne_temperatur" not in e:
+        b["temperature"] = temperature
+    if stream:
+        b["stream"] = True
+    return b
+
+
+def _ai_gelernt(conf: dict, status: int, text: str) -> bool:
+    """HTTP 400 wegen eines Feldes, das dieses Modell nicht kennt? Merken, dann lohnt sich ein zweiter Versuch."""
+    if status != 400:
+        return False
+    e, t = _ai_eigen(conf), text.lower()
+    neu = {"completion"} if "max_completion_tokens" in t else {"ohne_temperatur"} if "temperature" in t else set()
+    if not neu or neu <= e:
+        return False
+    e |= neu
+    return True
+
+
 async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: float, timeout: float) -> str | None:
     if conf.get("provider") == "ollama":
         try:
@@ -3495,11 +3538,13 @@ async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: flo
         except Exception as exc:  # noqa: BLE001
             _ai_last_error["ollama"] = str(exc)[:300]
             return None
-    body = {"model": conf["model"], "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
     _ai_last_error[conf["provider"]] = ""
     try:
         async with httpx.AsyncClient(timeout=timeout) as c:
-            r = await c.post(conf["url"] + "/chat/completions", json=body, headers=_ai_headers(conf))
+            for _ in range(3):
+                r = await c.post(conf["url"] + "/chat/completions", json=_ai_body(conf, messages, max_tokens, temperature), headers=_ai_headers(conf))
+                if not _ai_gelernt(conf, r.status_code, r.text if r.status_code == 400 else ""):
+                    break
         if r.status_code == 200:
             txt = r.json()["choices"][0]["message"]["content"] or ""
             if isinstance(txt, list):
@@ -3645,7 +3690,7 @@ async def j_chat(request: Request):
                              "via": _PROV_NAMES.get(conf["provider"], conf["provider"]) + " · Home Assistant"})
     msgs = [{"role": "system", "content": system + WAHR_OHNE_WERKZEUG + (HA_CHAT_HINT if ha_on else "")}] + hist
     errors = {}
-    if hist and _ki_lokal_zuerst("chat"):  # die Weiche fragt den Server zuerst und lässt sonst eine Internet-KI einspringen
+    if hist and (_kc_wahl()[0] or _ki_lokal_zuerst("chat")):  # die Weiche fragt den Server zuerst und lässt sonst eine Internet-KI einspringen
         tok = _KI_TASK.set("chat")
         try:
             x = await ai_chat(msgs, 700, 0.6)
@@ -3675,6 +3720,8 @@ async def j_chat(request: Request):
                 return JSONResponse({"text": r, "provider": conf["provider"], "model": conf["model"],
                                      "via": _PROV_NAMES.get(conf["provider"], conf["provider"])})
             errors[conf["provider"]] = _ai_last_error.get(conf["provider"], "")
+    if hist and _kc_wahl()[0]:  # fest gewähltes Modell: ehrlich sagen statt heimlich ein anderes nehmen
+        return JSONResponse({"text": kc_absage(), "via": _kc_name(_kc_id())})
     return JSONResponse({"local": True, "system": system + WAHR_OHNE_WERKZEUG, "errors": errors, "via": "lokal"})
 
 
@@ -21732,6 +21779,9 @@ def _hud_convs_clean(lst) -> list[dict]:
              "msgs": [m for m in msgs[-200:] if isinstance(m, dict)]}
         if isinstance(c.get("mt"), (int, float)) and not isinstance(c.get("mt"), bool):
             e["mt"] = c["mt"]  # zuletzt geaendert (z. B. umbenannt)
+        if kc_gueltig(c.get("modell")):
+            e["modell"] = c["modell"]  # fest gewähltes KI-Modell dieser Unterhaltung
+            e["mname"] = str(c.get("mname") or "")[:80]
         out.append(e)
     return out
 
@@ -26076,11 +26126,15 @@ async def _ai_stream(conf: dict, messages: list, max_tokens: int, temperature: f
             if piece:
                 yield piece
         return
-    body = {"model": conf["model"], "messages": messages, "max_tokens": max_tokens, "temperature": temperature, "stream": True}
+    body = _ai_body(conf, messages, max_tokens, temperature, True)
     async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, read=timeout)) as c:
         async with c.stream("POST", conf["url"] + "/chat/completions", json=body, headers=_ai_headers(conf)) as r:
             if r.status_code != 200:
                 txt = (await r.aread()).decode("utf-8", "replace")[:300]
+                if _ai_gelernt(conf, r.status_code, txt):  # noch ist nichts angezeigt: gleich passend neu fragen
+                    async for piece in _ai_stream(conf, messages, max_tokens, temperature, timeout):
+                        yield piece
+                    return
                 _ai_last_error[conf["provider"]] = f"HTTP {r.status_code}: {txt}"
                 raise RuntimeError(f"HTTP {r.status_code}")
             think = False
@@ -26704,7 +26758,7 @@ async def j_chat_stream(request: Request):
     no_ext = not _flag(_secrets_load(), "chat_external", True) or not [c for c in _ai_confs() if c["model"]]
     if no_ext:
         ctx["no_external"] = True
-        if not (st["agent"] and _local_agent_conf()):
+        if not (st["agent"] and _local_agent_conf()) and not _kc_wahl()[0]:
             return JSONResponse({"local": True, "system": system + WAHR_OHNE_WERKZEUG, "via": "lokal"})
     if _mcp_servers():
         try:
@@ -26739,6 +26793,9 @@ async def j_chat_stream(request: Request):
                 out = out.replace(" (wird im Anzeige-Fenster gezeigt)", "")
                 yield sse({"t": "done", "text": out, "say": c.get("say") or out, "confirm": c.get("confirm"), "via": "Home Assistant",
                            "client": res.get("_client") or {}})
+                return
+            if not agent_on and _kc_wahl()[0]:
+                yield sse(await _kc_ohne_werkzeug(convo, text, dev))
                 return
             if not agent_on:
                 conf = next(c for c in _ai_confs() if c["model"])
@@ -27110,7 +27167,7 @@ async def _ha_assist_run(text: str, hist: list[dict], dev: str = HA_ASSIST_DEV,
 
 
 async def _ha_assist_senden(text: str, hist: list[dict], dev: str, ua: str) -> dict:
-    headers = {"X-Jarvis-Device": dev, "User-Agent": ua}
+    headers = {"X-Jarvis-Device": dev, "User-Agent": ua, "X-Jarvis-Modell": kc_ort_modell(dev)}
     if PASSWORD:
         headers["Authorization"] = "Basic " + base64.b64encode(f"jarvis:{PASSWORD}".encode()).decode()
     tr = httpx.ASGITransport(app=app, client=("127.0.0.1", 0))
@@ -120485,7 +120542,7 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F8
     if out.get("say"):
         out["say"] = regeln_text(wahr_text(str(out["say"]), asked, dev, log, seit), asked)
     try:  # 2. Fest gewählte KI war nicht dran? Dann steht das dabei
-        wahl = _kia_wahl().get(ctx.get("ki_aufgabe") or "", "auto")
+        wahl = _kia_wahl().get(ctx.get("ki_aufgabe") or "", "auto") if not _kc_wahl()[0] else "auto"
         if wahl not in ("auto", "") and out.get("modell") and out["modell"] != wahl:
             out["via"] = f"{out.get('via') or ''} · Ersatz, {_kia_name_of(wahl)} war nicht erreichbar"
             out["ersatz_fuer"] = wahl
@@ -125297,6 +125354,466 @@ async def re_nl(text: str, dev: str):  # noqa: F811 - plus REA, Quellcode, Progr
                 _re.search(r"re-?\s*labor", t, _re.I) or _re.match(r"\s*(?:jarvis[\s,]*)?zerleg", t, _re.I)):
             return {"tool": ("re_pc_programm", {"name": m.group(1)})}
     return await _rea_prev_nl(text, dev)
+
+
+# =====================================================================
+# KI-Modell je Chat (Sven 26.12.: „überall, wo es geht, das Modell auswählen. Standard ist automatisch, wenn ich was wähle, merkt
+# Jarvis es sich für den Chat und arbeitet dann da nur mit diesem Modell“)
+# - Das Gerät schickt die Wahl als Kopfzeile X-Jarvis-Modell mit. Sie gilt für diese eine Anfrage und alles, was sie startet.
+#   Ids: "auto" | "ollama:<name>" (Server-Modell) | "<anbieter>" | "<anbieter>:<modell>" (z. B. ein bestimmtes Claude-Modell).
+# - Fest heißt fest: kein Einspringen. Klappt das Modell nicht, sagt Jarvis das (kc_absage) und nimmt nicht heimlich ein anderes.
+# - „Nur lokal“ und per Anweisung verbotene KIs gelten weiter, sie sperren auch eine fest gewählte Internet-KI.
+# - Hintergrund-Arbeit (Gedächtnis ordnen …) bleibt bei einer gewählten Internet-KI automatisch, sonst kostet jede Frage doppelt.
+# - Home Assistant, SMS, Telefon, Discord, rundes Display haben kein Eingabefeld: kv ki_orte {ort: id}, Einstellungen → KI.
+# =====================================================================
+_KC_STUNDEN = 3.0   # so lange gilt die Wahl höchstens (Dauerläufer, die zufällig aus einem Chat heraus starten, erben sie sonst ewig)
+_KI_CHAT: contextvars.ContextVar[tuple[str, float]] = contextvars.ContextVar("jarvis_ki_chat", default=("", 0.0))
+_KC_RX = _re.compile(r"(?:ollama|" + "|".join(AI_PRESETS) + r")(?::[A-Za-z0-9._/:@+-]{1,120})?")
+KC_ORTE = {"ha": "Home Assistant", "sms": "SMS", "telefon": "Telefon", "discord": "Discord", "rund": "Rundes Display"}
+_kc_cache: dict[str, tuple[float, list[str]]] = {}
+
+
+def kc_gueltig(w) -> bool:
+    return isinstance(w, str) and bool(_KC_RX.fullmatch(w)) and w != "ollama"
+
+
+def _kc_id() -> str:
+    """Fest gewähltes Modell der laufenden Anfrage, "" = automatisch."""
+    w, t = _KI_CHAT.get()
+    return w if w and time.time() - t < _KC_STUNDEN * 3600 else ""
+
+
+def _kc_wahl() -> tuple[str, str]:
+    """(KI-Id wie in der Reihenfolge, bestimmtes Modell des Anbieters), ("", "") = automatisch."""
+    w = _kc_id()
+    if not w:
+        return "", ""
+    if w.startswith("ollama:"):
+        return ("lokal" if w[7:] == LOCAL_MODEL else w), ""
+    p, _, m = w.partition(":")
+    if _KI_TASK.get() == "hintergrund":
+        return "", ""
+    return p, m
+
+
+def _kc_setzen(w: str):
+    return _KI_CHAT.set((w, time.time()) if kc_gueltig(w) else ("", 0.0))
+
+
+def _kc_modell_name(prov: str, m: str) -> str:
+    """„claude-opus-4-1-20250805“ -> „Opus 4.1“, „gpt-5-mini“ -> „GPT-5 mini“, „gemini-3-flash“ -> „Gemini 3 Flash“."""
+    kurz = _re.sub(r"-(?:\d{8}|\d{4}-\d{2}-\d{2}|latest)$", "", m.split("/")[-1])
+    g = _re.fullmatch(r"claude-([a-z]+)-(\d+)(?:[-.](\d{1,2}))?", kurz) or None
+    if g:
+        return f"{g.group(1).capitalize()} {g.group(2)}" + (f".{g.group(3)}" if g.group(3) else "")
+    g = _re.fullmatch(r"claude-(\d+)(?:[-.](\d{1,2}))?-([a-z]+)", kurz)
+    if g:
+        return f"{g.group(3).capitalize()} {g.group(1)}" + (f".{g.group(2)}" if g.group(2) else "")
+    if prov == "gemini" and kurz.startswith("gemini"):
+        return " ".join(x.capitalize() for x in kurz.split("-"))
+    if prov == "openai" and kurz.startswith("gpt-"):
+        x = kurz.split("-")
+        return "GPT-" + x[1] + (" " + " ".join(x[2:]) if x[2:] else "")
+    return m if prov in ("openrouter", "custom") else kurz
+
+
+def _kc_name(w: str) -> str:
+    if not kc_gueltig(w):
+        return "Automatisch"
+    if w.startswith("ollama:"):
+        return _ai_local_title(w[7:])
+    p, _, m = w.partition(":")
+    return _kc_modell_name(p, m) if m else _PROV_NAMES.get(p, p)
+
+
+def _kc_grund() -> str:
+    """Warum hat das fest gewählte Modell nicht geantwortet? In einfachen Worten."""
+    p, _m = _kc_wahl()
+    lok = bool(_ai_local_model(p))
+    if p in regel_ki_verboten() or (lok and "lokal" in regel_ki_verboten()):
+        return "per Anweisung gesperrt"
+    if not lok and _ki_modus() == "lokal":
+        return "in den Einstellungen gilt „Nur lokal“"
+    if not lok and not _flag(_secrets_load(), "chat_external", True):
+        return "Internet-KIs sind für den Chat ausgeschaltet"
+    if p in _ai_off_gespeichert(_secrets_load()):
+        return "in den Einstellungen ausgeschaltet"
+    if lok and not _ai_local_ready(p):
+        return "es ist gerade nicht auf dem Server geladen"
+    if not lok and not _secrets_load().get(f"ai_{p}_key"):
+        return "der Schlüssel fehlt"
+    e = str(_ai_last_error.get("ollama" if lok else p) or "")
+    for rx, t in ((r"credit balance|insufficient_quota|billing", "das Guthaben beim Anbieter ist aufgebraucht"), (r"HTTP 429", "Limit beim Anbieter erreicht"),
+                  (r"HTTP 40[13]", "der Schlüssel wird nicht angenommen"), (r"HTTP 404", "der Anbieter kennt dieses Modell nicht mehr"),
+                  (r"HTTP 5\d\d|overloaded", "der Anbieter ist gerade überlastet" if not lok else "das Modell ist abgestürzt")):
+        if _re.search(rx, e, _re.I):
+            return t
+    return e[:140] or "keine Antwort"
+
+
+def kc_absage() -> str:
+    return (f"{_kc_name(_kc_id())} antwortet gerade nicht: {_kc_grund()}. Dieser Chat ist fest auf dieses Modell gestellt, deshalb nehme ich kein anderes. "
+            f"Wähle unten ein anderes Modell oder sag „Chat wieder automatisch“, {USER_TITLE}.")
+
+
+class _KcMW:
+    """Reine ASGI-Hülle: Wahl aus der Kopfzeile für diese Anfrage merken (gilt auch für alles, was sie im Hintergrund startet)."""
+    def __init__(self, app_):
+        self.app = app_
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or not str(scope.get("path") or "").startswith("/j/"):
+            return await self.app(scope, receive, send)
+        w = next((v.decode("latin-1") for k, v in scope.get("headers") or [] if k == b"x-jarvis-modell"), "")
+        tok = _kc_setzen(w)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _KI_CHAT.reset(tok)
+
+
+app.add_middleware(_KcMW)
+
+
+# ---- Weiche: ist etwas fest gewählt, gibt es für diese Anfrage nur dieses Modell (gespeicherte Reihenfolge bleibt unberührt) ----
+_kc_prev_gesperrt, _kc_prev_off, _kc_prev_one, _kc_prev_order = _ki_gesperrt, _ai_off, _ai_one, _ai_order_full
+
+
+def _ki_gesperrt() -> set[str]:  # noqa: F811 - „kein Internet bei dieser Aufgabe“ gilt fürs Einspringen, nicht für deine Wahl
+    zu, p = _kc_prev_gesperrt(), _kc_wahl()[0]
+    return zu - {p} if p in zu and _ki_modus() != "lokal" and p not in regel_ki_verboten() else zu
+
+
+def _ai_off(s: dict) -> set[str]:  # noqa: F811
+    p = _kc_wahl()[0] if _KI_TASK.get() else ""
+    aus = _kc_prev_off(s)
+    return aus | {x for x in _kc_prev_order(s) if x != p} if p else aus
+
+
+def _ai_one(s: dict, prov: str) -> dict | None:  # noqa: F811
+    c = _kc_prev_one(s, prov)
+    p, m = _kc_wahl() if _KI_TASK.get() else ("", "")
+    if not c or not p:
+        return c
+    return None if prov != p else {**c, "model": m} if m else c
+
+
+def _ai_order_full(s: dict) -> list[str]:  # noqa: F811
+    p = _kc_wahl()[0] if _KI_TASK.get() else ""
+    return [p] if p else _kc_prev_order(s)
+
+
+_kc_prev_kette, _kc_prev_status, _kc_prev_ersetzbar, _kc_prev_ready = _ki_kette, ki_aufgaben_status, _clu_ersetzbar, _ai_local_ready
+
+
+def _ki_kette(aufgabe: str, s: dict | None = None) -> tuple[list[str], dict]:  # noqa: F811
+    p = _kc_wahl()[0]
+    if not p or aufgabe not in _KIA_IDS or (aufgabe == "hintergrund" and not _ai_local_model(p)):
+        return _kc_prev_kette(aufgabe, s)
+    return [p], {"wie": "chat", "grund": "für diesen Chat gewählt"}
+
+
+async def ki_aufgaben_status() -> dict:  # noqa: F811 - die Einstellungen zeigen immer die allgemeine Wahl
+    tok = _KI_CHAT.set(("", 0.0))
+    try:
+        return await _kc_prev_status()
+    finally:
+        _KI_CHAT.reset(tok)
+
+
+def _clu_ersetzbar(m: str) -> bool:  # noqa: F811 - fest gewählt: auch der PC rechnet genau mit diesem Modell
+    return not _kc_wahl()[0] and _kc_prev_ersetzbar(m)
+
+
+def _kc_am_pc() -> list[str]:
+    """Modelle, die gerade nur ein PC mit Grafikkarte rechnet (Qwen 4 über llama.cpp), nicht der Server selbst."""
+    return [z for z in dict.fromkeys(x for h in _clu_bereit() for x in _clu_turbo(h) if _clu_tps(h, x) >= 5.0) if z not in _ollama_inst["names"]]
+
+
+def _ai_local_ready(p: str) -> bool:  # noqa: F811
+    return _kc_prev_ready(p) or (p == _kc_wahl()[0] and _ai_local_model(p) in _kc_am_pc())
+
+
+_kc_prev_stream, _kc_prev_chat, _kc_prev_agent = _ai_stream, ai_chat, agent_events
+
+
+async def _ai_stream(conf: dict, messages: list, max_tokens: int, temperature: float, timeout: float):  # noqa: F811 - Fehler für kc_absage merken
+    if not _kc_wahl()[0]:
+        async for piece in _kc_prev_stream(conf, messages, max_tokens, temperature, timeout):
+            yield piece
+        return
+    p = str(conf.get("provider") or "")
+    _ai_last_error[p] = ""
+    try:
+        async for piece in _kc_prev_stream(conf, messages, max_tokens, temperature, timeout):
+            yield piece
+    except Exception as exc:  # noqa: BLE001
+        _ai_last_error[p] = _ai_last_error.get(p) or str(exc)[:300] or type(exc).__name__
+        raise
+
+
+async def ai_chat(messages: list, max_tokens: int = 300, temperature: float = 0.8, external: bool = True,  # noqa: F811
+                  timeout: float = 45.0, json_mode: bool = False) -> dict:
+    p = _kc_wahl()[0]
+    if p and not external:
+        if not _ai_local_model(p):  # „darf nicht ins Internet“ gilt weiter, auch wenn der Chat auf eine Internet-KI gestellt ist
+            tok = _KI_CHAT.set(("", 0.0))
+            try:
+                return await _kc_prev_chat(messages, max_tokens, temperature, False, timeout, json_mode)
+            finally:
+                _KI_CHAT.reset(tok)
+        external = True  # die Weiche kennt nur noch das gewählte Server-Modell, sonst käme als Rückfall das Hauptmodell
+    return await _kc_prev_chat(messages, max_tokens, temperature, external, timeout, json_mode)
+
+
+async def _kc_ohne_werkzeug(convo: list, text: str, dev: str, system: str = "") -> dict:
+    """Gespräch nur mit Text (Werkzeuge sind aus): Antwort des fest gewählten Modells als „done“."""
+    msgs = ([{"role": "system", "content": system}] if system else []) + [m for m in convo if not system or m.get("role") != "system"]
+    tok = _KI_TASK.set("chat")
+    try:
+        r = await ai_chat(msgs, 900, 0.6, timeout=60.0)
+    finally:
+        _KI_TASK.reset(tok)
+    t = str(r.get("text") or "").strip()
+    return {"t": "done", "text": regeln_text(wahr_text(t, text, dev), text) if t else kc_absage(), "client": {}, "via": _kc_name(_kc_id()), "tools": []}
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811 - fest gewähltes Modell: Name dazu, ehrliche Absage
+    p, _m = _kc_wahl()
+    einmal = _ki_einmal_erkennen(str(ctx.get("text") or "")) if p else ""
+    frei = bool(einmal) and not (einmal == "lokal" and _ai_local_model(p))  # „Frag Gemini, …“ gilt ausdrücklich nur für diese Frage
+    if p and not frei and _ai_local_model(p) and not _local_agent_conf():  # Server-Modell darf keine Werkzeuge benutzen: nur Text
+        ev = await _kc_ohne_werkzeug(convo, str(ctx.get("text") or ""), str(ctx.get("dev") or "?"),
+                                     str(ctx.get("base_system") or chat_system_prompt()) + WAHR_OHNE_WERKZEUG)
+        yield {"t": "delta", "text": ev["text"]}
+        yield ev
+        return
+    gen = _kc_prev_agent(convo, ctx, stream)
+    while True:
+        tok = _KI_CHAT.set(("", 0.0)) if frei else None
+        try:
+            ev = await gen.__anext__()
+        except StopAsyncIteration:
+            return
+        finally:
+            if tok:
+                _KI_CHAT.reset(tok)
+        if p and not frei and isinstance(ev, dict):
+            if ev.get("t") == "local":
+                yield {"t": "delta", "text": kc_absage()}
+                yield {"t": "done", "text": kc_absage(), "client": {}, "via": _kc_name(_kc_id()), "tools": []}
+                return
+            if ev.get("t") == "done" and ev.get("modell"):
+                ev = {**ev, "via": _kc_name(_kc_id()) + (" (lokal)" if _ai_local_model(p) else "") + (" · Werkzeuge" if "Werkzeuge" in str(ev.get("via") or "") else "")}
+        yield ev
+
+
+# ---- Auswahl: was gibt es, was geht gerade nicht (mit Grund) ----
+def _kc_sortieren(prov: str, ids: list[str], eigen: str) -> list[str]:
+    """Nur Modelle zum Unterhalten, neueste zuerst, das eingestellte immer dabei. Gleicher Name (Datums-Fassungen) nur einmal."""
+    if prov == "openai":
+        ids = [i for i in ids if _re.match(r"(?:gpt-|o\d|chatgpt)", i) and not _re.search(_MODEL_AVOID + r"|instruct|codex|\d{4}-\d{2}-\d{2}$", i)]
+    elif prov == "gemini":
+        ids = [i for i in ids if i.startswith("gemini") and not _re.search(_MODEL_AVOID, i)]
+    ver = lambda i: tuple(int(x) for x in _re.findall(r"\d+", _re.sub(r"\d{6,}", "", _kc_modell_name(prov, i)))[:3])  # noqa: E731
+    if prov in ("openrouter", "custom"):
+        ids = sorted(ids)
+    else:
+        ids = sorted(sorted(ids, key=lambda i: (len(i), i)), key=ver, reverse=True)
+    out, namen = [], set()
+    for i in ([eigen] if eigen else []) + ids:
+        n = _kc_modell_name(prov, i)
+        if n not in namen:
+            namen.add(n)
+            out.append(i)
+    return out[:400]
+
+
+async def _kc_modelle(conf: dict) -> list[str]:
+    p = conf["provider"]
+    t, ids = _kc_cache.get(p, (0.0, []))
+    if time.time() - t < 3600:
+        return ids
+    try:
+        ids = await _ai_models(conf)
+        _kc_cache[p] = (time.time(), ids)
+    except Exception as exc:  # noqa: BLE001 - ohne Liste bleibt das eingestellte Modell wählbar
+        print(f"[KI] Modell-Liste {p}: {type(exc).__name__}", flush=True)
+        _kc_cache[p] = (time.time() - 3300, ids)  # in fünf Minuten noch einmal
+    return ids
+
+
+async def kc_auswahl() -> dict:
+    """Alles für die Auswahl im Chat: Gruppen mit Einträgen {id, name, info, ok, grund}."""
+    tok = _KI_CHAT.set(("", 0.0))
+    try:
+        await _ollama_installed_refresh()
+        s = _secrets_load()
+        nie, aus = regel_ki_verboten(), _ai_off_gespeichert(s)
+        lok = []
+        for p in ["lokal", *_ai_local_ids()]:
+            m = _ai_local_model(p)
+            if p != "lokal" and m not in _ollama_inst["names"]:
+                continue
+            g = "per Anweisung gesperrt" if "lokal" in nie else "ausgeschaltet" if p in aus else ""
+            tps = _mdl_tempo_bekannt(m)
+            info = " · ".join(x for x in ("Hauptmodell" if p == "lokal" else "", f"{_kia_zahl(tps)} Wörter/s" if tps else "") if x)
+            lok.append({"id": f"ollama:{m}", "name": _ai_local_title(m), "info": info, "ok": not g, "grund": g})
+        lok += [{"id": f"ollama:{m}", "name": _ai_local_title(m), "info": "am PC", "ok": "lokal" not in nie, "grund": "per Anweisung gesperrt" if "lokal" in nie else ""}
+                for m in _kc_am_pc() if m != LOCAL_MODEL]
+        gruppen = [{"name": "Dein Server", "lokal": True, "eintraege": lok}]
+        modus = _ki_modus()
+        confs = {p: _kia_prev_ai_one(s, p) for p in AI_PRESETS}
+        ids = dict(zip([p for p, c in confs.items() if c], await asyncio.gather(
+            *[_kc_modelle(c) if modus != "lokal" and p not in nie | aus else asyncio.sleep(0, _kc_cache.get(p, (0, []))[1]) for p, c in confs.items() if c])))
+        for p, c in confs.items():
+            n = _PROV_NAMES.get(p, p)
+            if not c:
+                if p in ("anthropic", "gemini", "openai"):
+                    gruppen.append({"name": n, "lokal": False, "eintraege": [{"id": p, "name": n, "info": "", "ok": False, "grund": "Schlüssel fehlt"}]})
+                continue
+            g = ("per Anweisung gesperrt" if p in nie else "gesperrt durch „Nur lokal“" if modus == "lokal" else "ausgeschaltet" if p in aus else
+                 "" if _flag(s, "chat_external", True) else "für den Chat ausgeschaltet")
+            e = [{"id": f"{p}:{m}", "name": _kc_modell_name(p, m), "info": "", "ok": not g, "grund": g}
+                 for m in _kc_sortieren(p, ids.get(p) or [], c.get("model") or "") if kc_gueltig(f"{p}:{m}")]
+            gruppen.append({"name": n, "lokal": False, "eintraege": e or [{"id": p, "name": n, "info": "", "ok": not g, "grund": g}]})
+        return {"gruppen": gruppen, "orte": [{"id": o, "name": n, "modell": kc_orte().get(o, "auto")} for o, n in KC_ORTE.items()]}
+    finally:
+        _KI_CHAT.reset(tok)
+
+
+# ---- Orte ohne Eingabefeld ----
+def kc_orte() -> dict:
+    return {k: v for k, v in (_kv_get("ki_orte", {}) or {}).items() if k in KC_ORTE and kc_gueltig(v)}
+
+
+def _kc_ort(dev: str) -> str:
+    return {HA_ASSIST_DEV: "ha", SMS_DEV: "sms", TEL_DEV: "telefon", "discord": "discord"}.get(dev, "rund" if str(dev).startswith("rund-") else "")
+
+
+def kc_ort_modell(dev: str) -> str:
+    return kc_orte().get(_kc_ort(dev), "auto")
+
+
+def kc_ort_setzen(ort: str, w: str) -> bool:
+    if ort not in KC_ORTE or not (w == "auto" or kc_gueltig(w)):
+        return False
+    _kv_set("ki_orte", {**{k: v for k, v in kc_orte().items() if k != ort}, **({ort: w} if w != "auto" else {})})
+    event(f"KI-Modell für {KC_ORTE[ort]}: {_kc_name(w)}")
+    return True
+
+
+@app.get("/j/ki/auswahl")
+async def j_ki_auswahl():
+    return JSONResponse(await kc_auswahl(), headers={"Cache-Control": "no-store"})
+
+
+@app.put("/j/ki/orte")
+async def j_ki_orte(request: Request):
+    try:
+        b = await request.json()
+        ok = kc_ort_setzen(str(b.get("ort") or ""), str(b.get("modell") or "auto"))
+    except (ValueError, AttributeError):
+        ok = False
+    return JSONResponse({"ok": True, "orte": kc_orte()}) if ok else JSONResponse({"detail": "Diesen Ort oder dieses Modell kenne ich nicht."}, status_code=400)
+
+
+# ---- Sprache: „Nimm für diesen Chat Opus“, „Chat wieder automatisch“, „Welches Modell nutzt dieser Chat?“ ----
+_KC_CHAT = r"(?:diese[rnms]?|de[nmr]|das|unsere[nmr]?)\s+(?:chat|unterhaltung|gespräch|gespraech)"
+_KC_PRE = r"^\s*(?:(?:hey|ok)\s+)?(?:jarvis[\s,:]*)?(?:bitte\s+)?"
+_KC_NL_FRAGE = _re.compile(_KC_PRE + r"(?:mit\s+)?welche[srnm]?\s+(?:ki(?:-?modell)?|modell|sprachmodell)\s+(?:nutzt|benutzt|hat|läuft|laeuft|antwortet|verwendest|nutzt du|benutzt du|ist)\b.*?\b"
+                           r"(?:chat|unterhaltung|gespräch|gespraech)\b[\s\w]*[?.!]*\s*$", _re.I)
+_KC_NL_AUTO = _re.compile(_KC_PRE + r"(?:(?:stell\w*|setz\w*|mach\w*)\s+)?(?:(?:" + _KC_CHAT + r"|chat|(?:das\s+)?(?:ki-?)?modell(?:\s+(?:für|fuer|in)\s+" + _KC_CHAT + r")?)\s+)"
+                          r"(?:bitte\s+)?(?:wieder\s+)?(?:auf\s+)?automatisch(?:\s+wählen)?[\s.!]*$", _re.I)
+_KC_NL_SETZ = [_re.compile(_KC_PRE + p + r"[\s.!]*$", _re.I) for p in (
+    r"(?:nimm|nutze?|benutze?|verwende)\s+(?:bitte\s+)?(?:für|fuer|in)\s+" + _KC_CHAT + r"\s+(?:bitte\s+)?(?:nur\s+(?:noch\s+)?)?(?P<w>.{2,60}?)",
+    r"(?:nimm|nutze?|benutze?|verwende)\s+(?:bitte\s+)?(?:nur\s+(?:noch\s+)?)?(?P<w>.{2,60}?)\s+(?:für|fuer|in)\s+" + _KC_CHAT,
+    r"(?:stell\w*|setz\w*)\s+" + _KC_CHAT + r"\s+(?:bitte\s+)?auf\s+(?P<w>.{2,60}?)(?:\s+um)?",
+    r"(?:antworte|arbeite)\s+in\s+" + _KC_CHAT + r"\s+(?:bitte\s+)?(?:nur\s+(?:noch\s+)?)?mit\s+(?P<w>.{2,60}?)")]
+
+
+async def kc_finden(w: str) -> dict:
+    """Gesprochener Name -> Eintrag der Auswahl. „Claude“ = eingestelltes Claude-Modell, „Opus“ = neuestes Opus, „Opus 4.6“ genau dieses."""
+    zahl = {"eins": "1", "zwei": "2", "drei": "3", "vier": "4", "fünf": "5", "fuenf": "5", "sechs": "6", "sieben": "7", "acht": "8", "neun": "9"}
+    t = _re.sub(r"\b(?:das|die|den|dem|modell|ki|von|bitte)\b", " ", (w or "").lower())
+    t = _re.sub(r"\b(" + "|".join(zahl) + r")\b", lambda m: zahl[m.group(1)], t)
+    t = _re.sub(r"(\d)\s+(?:punkt|komma)\s+(\d)|(\d),(\d)", lambda m: ".".join(x for x in m.groups() if x), t)
+    worte = _re.findall(r"\d+(?:\.\d+)?|[a-zäöüß]+", t)
+    if not worte:
+        return {}
+    alle = [(g["name"], e) for g in (await kc_auswahl())["gruppen"] for e in g["eintraege"]]
+    if worte == ["lokal"] or t.strip() in ("server", "hauptmodell", "lokale", "lokales"):
+        return alle[0][1] if alle else {}
+    prov = _AI_ALIAS.get(worte[0], "")
+    if prov in AI_PRESETS and len(worte) == 1:
+        return next((e for _g, e in alle if e["id"].split(":")[0] == prov), {})
+
+    def passt(g: str, e: dict) -> bool:
+        teile = _re.findall(r"\d+(?:\.\d+)?|[a-zäöüß]+", f"{g} {e['name']} {e['id'].replace(':', ' ')}".lower())
+        return all(x in teile or (len(x) > 3 and x.isalpha() and any(y.startswith(x) for y in teile)) for x in worte)
+    treffer = [e for g, e in alle if passt(g, e)]
+    if treffer:
+        return next((e for e in treffer if e["ok"]), treffer[0])
+    p = _kia_find_ki(t.strip())
+    m = _ai_local_model(p)
+    return next((e for _g, e in alle if e["id"] == (f"ollama:{m}" if m else p)), {})
+
+
+async def kc_sprache(aktion: str, w: str, dev: str) -> dict:
+    """aktion: zeigen | auto | setzen. Antwort {text, id, name} oder {fehler}."""
+    ort = _kc_ort(dev)
+    jetzt = kc_ort_modell(dev) if ort else _kc_id()
+    if aktion == "zeigen":
+        n = _kc_name(jetzt)
+        return {"text": f"Dieser Chat steht auf Automatisch, {USER_TITLE}. Ich suche für jede Frage das passende Modell aus." if n == "Automatisch" else
+                f"Dieser Chat arbeitet nur mit {n}, {USER_TITLE}."}
+    e = {"id": "auto", "name": "Automatisch", "ok": True} if aktion == "auto" else await kc_finden(w)
+    if not e:
+        return {"fehler": f"Das Modell „{w.strip()}“ habe ich nicht gefunden, {USER_TITLE}. In der Liste unter dem Eingabefeld stehen alle."}
+    if not e["ok"]:
+        return {"fehler": f"{e['name']} geht gerade nicht, {USER_TITLE}: {e['grund']}."}
+    if ort:
+        kc_ort_setzen(ort, e["id"])
+    wo = f"Für {KC_ORTE[ort]}" if ort else "In diesem Chat"
+    return {"text": f"{wo} wähle ich das Modell wieder selbst, {USER_TITLE}." if e["id"] == "auto" else f"{wo} arbeite ich ab jetzt nur noch mit {e['name']}, {USER_TITLE}.",
+            "id": e["id"], "name": e["name"]}
+
+
+_kc_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - KI-Modell dieses Chats per Sprache
+    t = (text or "").strip()
+    if not PREFS_UPSTREAM and len(t) < 160 and not _listen_active(dev):
+        a = "zeigen" if _KC_NL_FRAGE.match(t) else "auto" if _KC_NL_AUTO.match(t) else ""
+        w = "" if a else next((m.group("w") for m in (rx.match(t) for rx in _KC_NL_SETZ) if m), "")
+        if w and _re.fullmatch(r"(?:wieder\s+)?(?:auto(?:matisch|matik)?)", w.strip(), _re.I):
+            a, w = "auto", ""
+        if a or w:
+            r = await kc_sprache(a or "setzen", w, dev)
+            if a or r.get("id") or _re.search(r"modell|\bki\b", t, _re.I) or "geht gerade nicht" in r.get("fehler", ""):
+                msg = r.get("text") or r["fehler"]
+                return {"handled": True, "say": msg, "display": msg, **({"chatmodell": {"id": r["id"], "name": r["name"]}} if r.get("id") else {})}
+    return await _kc_prev_phase2(text, dev)
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "chatmodell")
+
+
+@_tool("chat_modell", "KI-Modell NUR für diesen Chat: zeigen, fest wählen (dann antwortet hier nur dieses Modell) oder wieder automatisch. "
+       "Für die allgemeine Einstellung je Aufgabe das Werkzeug ki_aufgaben nehmen.",
+       {"aktion": ("text", True, "zeigen, setzen oder auto"), "modell": ("text", False, "z. B. Opus, Gemini, Qwen, lokal")}, "normal", group="Jarvis selbst")
+async def _t_chat_modell(a, ctx):
+    akt = _pc_norm(str(a.get("aktion") or "zeigen"))
+    r = await kc_sprache("auto" if akt.startswith("auto") else "setzen" if a.get("modell") else "zeigen", str(a.get("modell") or ""), str(ctx.get("dev") or "?"))
+    if r.get("fehler"):
+        return {"fehler": r["fehler"]}
+    return {"meldung": r["text"], **({"_client": {"chatmodell": {"id": r["id"], "name": r["name"]}}} if r.get("id") else {})}
+
+
+for _i, _b in enumerate(TOOL_BEREICHE):  # gehört zum Bereich „KI-Modelle“, damit die KI es bei solchen Fragen auch bekommt
+    if _b[0] == "kimodelle":
+        TOOL_BEREICHE[_i] = (_b[0], _b[1], (*_b[2], "chat_modell"), (*_b[3], "diesen chat", "dieser chat", "diesem chat"), *_b[4:])
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:

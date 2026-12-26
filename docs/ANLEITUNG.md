@@ -2908,6 +2908,16 @@ In der Instanz unter **Configuration → Jarvis**. Änderungen wirken nach **Res
 
 Unter **KI je Aufgabe** steht für jede Aufgabe (Gespräch, Programmieren, Bilder …), wer gerade antwortet und wer einspringt. Dort kannst du eine KI fest wählen oder **Internet erlaubt** ausschalten. Die Zahl oben zeigt, wie viel dein Server in den letzten 7 Tagen selbst beantwortet hat. Per Sprache: „Nur lokal“, „Lokal zuerst“, „Nimm Claude fürs Programmieren“, „Bilder nie ins Internet“, „Wie viel macht die lokale KI?“. Nur für eine Frage: „Frag Claude, …“ oder „Antworte lokal: …“. Ab 48 GB RAM bleibt das Modell 24 Stunden geladen, damit auch die erste Frage schnell geht (alter Wert: `JARVIS_KEEPALIVE_KEEP=1` in `jarvis/data/settings.env`).
 
+**Modell je Chat wählen:** Unter dem Eingabefeld im Chat steht **Automatisch**. Tippe darauf und wähle ein Modell.
+
+- Jarvis merkt sich die Wahl für genau diesen Chat und nimmt dort nur noch dieses Modell, auch wenn du den Chat später unter **Unterhaltungen** wieder öffnest. Ein neuer Chat beginnt mit **Automatisch**.
+- Klappt das Modell nicht (Server aus, Guthaben leer), sagt Jarvis das. Er nimmt nicht heimlich ein anderes.
+- **Nur lokal** gilt weiter: Internet-KIs sind dann in der Liste grau.
+- Bilder liest ein Bild-Modell vor, wenn das gewählte Modell keine Bilder versteht.
+- Dieselbe Auswahl gibt es bei den Fragefeldern von Weltblick, Gedächtnis, Android, Windows, Linux, Daten-Labor und RE-Labor.
+- Für Home Assistant, SMS, Telefon, Discord und das runde Display stellst du es unter **Einstellungen → Alle Geräte → KI → Modell je Chat und Ort** ein.
+- Per Sprache: „Nimm für diesen Chat Opus“, „Stell den Chat wieder auf automatisch“, „Welches Modell nutzt dieser Chat?“.
+
 Der Port wird in AMP unter **Configuration → Network** eingestellt.
 
 ### Geräte rauswerfen oder sperren
