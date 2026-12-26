@@ -2789,6 +2789,20 @@ Ollama (rund 2 GB, mit Prüfsumme) und dieselben Modelle wie der Server nach `.o
 ROCm oder Vulkan, Intel über Vulkan, ohne passende Karte die CPU. Läuft auf dem PC schon ein eigenes Ollama mit demselben Modell, nimmt
 Jarvis dieses. „KI entfernen“ löscht alles wieder.
 
+**Qwen 4 (35B):** das Hauptmodell. Am PC läuft es in llama.cpp statt in Ollama, mit `--moe-cache-fit`: Die gerade gebrauchten Teile des Modells
+liegen auf der Grafikkarte, der Rest im Arbeitsspeicher. So läuft es auch, wenn es nicht ganz auf die Karte passt.
+
+- **Nötig:** NVIDIA oder AMD ab 6 GB Grafikspeicher, 32 GB RAM (kleinere Fassung) oder besser 64 GB RAM (gute Fassung), 45 GB freie Festplatte.
+  Jarvis erkennt Karte, Treiber und Speicher selbst und sagt im Fenster Cluster, wenn es nicht passt.
+- **Einrichten:** einmal von selbst auf dem stärksten passenden PC, oder „Richte Qwen 4 auf meinem PC ein“, oder Knopf „Qwen 4 einrichten“. Es lädt
+  rund 34 GB, danach die Fassung ohne Filter (rund 35 GB), wenn noch Platz ist. Nach einem Neustart geht der Download weiter. Alles hat eine
+  feste Prüfsumme.
+- **Wer antwortet:** Ist der PC an und frei, antwortet Qwen 4 dort, bei „ohne Filter“ die unzensierte Fassung (der Wechsel dauert kurz). Bilder macht
+  das Bild-Modell. Ist der PC aus oder belegt, antwortet der Server.
+- **Deine Programme gehen vor:** Startet ein Spiel oder braucht ein Programm die Grafikkarte, ist Qwen 4 sofort weg. Bei knappem Arbeitsspeicher auch.
+- **Server:** Ab etwa 40 GB RAM lädt der Server Qwen 4 einmal selbst, testet es und macht es zum Hauptmodell. Das alte Modell bleibt installiert.
+- Abschalten der Selbst-Einrichtung: `JARVIS_TURBO_AUTO=0` (PC) und `JARVIS_QWEN4_AUTO=0` (Server), beides am Server eintragen.
+
 | Wird schneller | Wird nicht schneller |
 | --- | --- |
 | viele Bilder und gescannte Seiten | eine einzelne Antwort (wird nicht auf Geräte zerlegt) |

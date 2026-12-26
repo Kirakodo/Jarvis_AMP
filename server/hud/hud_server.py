@@ -3422,6 +3422,7 @@ async def _ai_local_once(messages: list, max_tokens: int, temperature: float, js
             t0 = time.time()
         else:
             _ki_live["n"] += 1
+        wer = m
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=erste)) as c:
                 async with _ollama_strom(c, body, live=not hinter) as r:
@@ -3436,6 +3437,7 @@ async def _ai_local_once(messages: list, max_tokens: int, temperature: float, js
                         if d.get("error"):
                             raise ValueError(str(d["error"])[:200])
                         text.append((d.get("message") or {}).get("content") or "")
+                        wer = getattr(r, "modell", "") or m
                         if time.time() - t0 > gesamt:
                             raise ValueError(f"nach {gesamt:.0f} s abgebrochen")
                         if hinter and not getattr(r, "fern", False) and _ki_live["n"] and versuch < 3 and not d.get("done"):
@@ -3454,7 +3456,7 @@ async def _ai_local_once(messages: list, max_tokens: int, temperature: float, js
         out = _strip_think("".join(text))
         if json_mode and out and _ki_ersatz_da() and not _ki_json_ok(out):
             return {"text": "", "source": "", "error": "keine brauchbare Antwort (JSON kaputt)"}
-        return {"text": out, "source": "lokal", "model": m}
+        return {"text": out, "source": "lokal", "model": wer}
     return {"text": "", "source": "", "error": "unterbrochen"}
 
 
@@ -49962,6 +49964,8 @@ _MDL_ALTERNATIVEN = [
      "info": "NVIDIA, 8B (4B wirksam), versteht Bilder, Werkzeuge, 128K Kontext, ca. 7,5 GB, braucht Ollama ab 0.40.10"},
     {"name": "nemotron-3.5-lightning:30b", "titel": "NVIDIA Nemotron 3.5 Lightning",
      "info": "NVIDIA, 30B (3B aktiv), nur Text, stärker, ca. 20 GB RAM nötig"},
+    {"name": "qwen4:35b-a3b", "titel": "Qwen 4 (35B)",
+     "info": "Alibaba, neuestes Qwen, 35B (3B aktiv), Bilder, Werkzeuge, ca. 25 GB RAM und 36 GB Festplatte. Am PC läuft es mit der Grafikkarte"},
     # Unzensierte Qwen-Fassungen (abliteriert, huihui_ai). Nur Qwen 4 richtet sich selbst ein, die anderen stehen
     # zur Auswahl und werden erst bei Bedarf geladen (Speicherplatz). Qwen 3.7 gibt es nicht als offenes Modell.
     {"name": "huihui_ai/Qwen4-abliterated:latest", "titel": "Qwen 4 unzensiert",
@@ -49974,6 +49978,8 @@ _MDL_ALTERNATIVEN = [
      "info": "Qwen3.5 9B ohne Ablehnungen (abliteriert), Bilder, klein: ca. 6,6 GB"},
 ]
 _MDL_UNZENSIERT = "huihui_ai/Qwen4-abliterated:latest"
+_MDL_QWEN4 = "qwen4:35b-a3b"  # Hauptmodell (Sven 26.12.), das unzensierte bleibt für „ohne Filter“ und als Ersatz
+_MDL_TABELLE = 11_500_000_000  # Nachschlage-Tabelle in Qwen 4: wird von der Festplatte gelesen, braucht keinen festen Arbeitsspeicher
 _UNZ_WORT = r"unzensiert|uncensored|abliter|zensur"
 _MDL_ALIAS = [  # gesprochene Namen -> Ollama-Name (spezifischere zuerst)
     (r"nemotron.*(lightning|blitz|30)", "nemotron-3.5-lightning:30b"),
@@ -49981,7 +49987,8 @@ _MDL_ALIAS = [  # gesprochene Namen -> Ollama-Name (spezifischere zuerst)
     (r"(?=.*(unzensiert|uncensored|abliter|zensur)).*3[.,]? ?8", "huihui_ai/Qwen3.8-abliterated:27b-q4_K_M"),
     (r"(?=.*(unzensiert|uncensored|abliter|zensur)).*3[.,]? ?6", "huihui_ai/Qwen3.6-abliterated:35b"),
     (r"(?=.*(unzensiert|uncensored|abliter|zensur)).*3[.,]? ?5", "huihui_ai/qwen3.5-abliterated:9b"),
-    (r"unzensiert|uncensored|abliter|ohne zensur|qwen ?4", _MDL_UNZENSIERT),
+    (r"unzensiert|uncensored|abliter|ohne (zensur|filter)", _MDL_UNZENSIERT),
+    (r"qwen[ -]?4", _MDL_QWEN4),
     (r"^qwen$|standard|zur(ü|ue)ck|vorher|bisherig", _MDL_STANDARD),
 ]
 
@@ -50046,16 +50053,17 @@ async def _mdl_local() -> dict:
         return {}
 
 
-def _mdl_fit(size: int) -> tuple[bool, str]:
-    """Passt das Modell in RAM und Platte? Ollama braucht grob Dateigröße + 25 % im Arbeitsspeicher."""
+def _mdl_fit(size: int, name: str = "") -> tuple[bool, str]:
+    """Passt das Modell in RAM und Platte? Ollama braucht grob Dateigröße + 25 % im Arbeitsspeicher (Qwen 4: ohne seine Tabelle)."""
+    fest = size - _MDL_TABELLE if name == _MDL_QWEN4 and size > 2 * _MDL_TABELLE else size
     try:
         ram = psutil.virtual_memory().total
         disk = psutil.disk_usage(str(Path(os.environ.get("OLLAMA_MODELS") or DATA_DIR))).free
     except Exception:  # noqa: BLE001
         return True, ""
     gb = lambda b: f"{b / 1e9:.1f} GB"  # noqa: E731
-    if size * 1.25 > ram * 0.8:
-        return False, f"zu groß für den Arbeitsspeicher ({gb(size)}, Server hat {gb(ram)})"
+    if fest * 1.25 > ram * 0.8:
+        return False, f"zu groß für den Arbeitsspeicher ({gb(fest)}, Server hat {gb(ram)})"
     if size * 1.1 > disk:
         return False, f"zu wenig Platz ({gb(size)} nötig, frei {gb(disk)})"
     return True, f"passt ({gb(size)}, RAM {gb(ram)})"
@@ -50070,7 +50078,7 @@ async def model_check(notify: bool = False) -> dict:
             res["fehler"] = cur["fehler"]
         elif cur:
             ld = str((local.get(main) or local.get(main + ":latest") or {}).get("digest") or "")
-            fit, why = _mdl_fit(cur["size"])
+            fit, why = _mdl_fit(cur["size"], main)
             res["update"] = {"da": bool(ld) and ld != cur["digest"], "groesse": cur["size"], "passt": fit, "info": why}
         weitere = [n for n, m in local.items() if n != main and _is_chat_model(m) and not _re.search(_MDL_KOPIE, n)]
         # Nachfolger (gleiche Größe, neuere Version) für JEDES geladene Modell, nicht nur das aktive
@@ -50103,7 +50111,7 @@ async def model_check(notify: bool = False) -> dict:
         x["nachfolger"] = [y["name"] for y in res["nachfolger"] if y.get("von") == x["name"]]
     for a, f in zip(alts, found_alt):
         if f and not f.get("fehler"):
-            fit, why = _mdl_fit(f["size"])
+            fit, why = _mdl_fit(f["size"], a["name"])
             res["alternativen"].append({**a, "groesse": f["size"], "passt": fit, "platz": why, "installiert": a["name"] in local})
         else:
             res["alternativen"].append({**a, "groesse": 0, "passt": None, "installiert": a["name"] in local,
@@ -50263,7 +50271,7 @@ def _lokal_vorne() -> list[str]:
 
 # Wie gut passt ein Modell zum Server? Stärke 1-5 (grob: Größe/Generation), gemessenes Tempo, Werkzeuge, Bilder.
 _MDL_STAERKE = {"qwen3.5:2b": 1, "qwen3.5:4b": 2, "gemma4:e4b": 2, "qwen3.5:9b": 3, "nemotron-3.5-bolt:e4b": 3,
-                "gemma4:26b": 4, "nemotron-3.5-lightning:30b": 4, "qwen3.6:35b": 5}
+                "gemma4:26b": 4, "nemotron-3.5-lightning:30b": 4, "qwen3.6:35b": 5, _MDL_QWEN4: 5, _MDL_UNZENSIERT: 5}
 
 
 def _mdl_staerke(name: str, size: int = 0) -> int:
@@ -50396,7 +50404,7 @@ async def model_bench(neue: bool = True) -> dict:
                 elif rem.get("fehler"):
                     laden.append(k["name"])  # Größe unbekannt: Ollama lädt selbst, scheitert es, steht es im Ergebnis
                 else:
-                    fit, why = _mdl_fit(rem["size"])
+                    fit, why = _mdl_fit(rem["size"], k["name"])
                     if fit:
                         laden.append(k["name"])
                     else:
@@ -50475,7 +50483,7 @@ async def model_update(ziel: str = "", vorne: bool = False) -> dict:
                 raise RuntimeError(rem["fehler"])
             if rem is None:
                 raise RuntimeError(f"{ziel} gibt es in der Ollama-Bibliothek nicht")
-            fit, why = _mdl_fit(rem["size"])
+            fit, why = _mdl_fit(rem["size"], ziel)
             if not fit:
                 raise RuntimeError(f"{ziel} ist {why}")
             if same:
@@ -50652,7 +50660,7 @@ async def model_laden(name: str) -> dict:
         rem = await _mdl_remote(c, name)
     if rem is None or (rem and rem.get("fehler")):
         return {"fehler": (rem or {}).get("fehler") or f"{name} gibt es in der Ollama-Bibliothek nicht"}
-    fit, why = _mdl_fit(rem["size"])
+    fit, why = _mdl_fit(rem["size"], name)
     if not fit:
         return {"fehler": f"{name} ist {why}"}
 
@@ -50839,6 +50847,33 @@ async def _unzensiert_auto() -> None:
     _kv_set("unzensiert_auto", {"t": int(time.time()), "ergebnis": out.get("meldung", "")})
 
 
+async def _qwen4_auto() -> None:
+    """Einmal von selbst (Sven 26.12.): Qwen 4 35B laden, testen und zum Hauptmodell machen. Das bisherige bleibt installiert und springt
+    ein. Fällt der Test durch, bleibt alles wie es war. Aus: JARVIS_QWEN4_AUTO=0. Ist Ollama noch zu alt, morgen nochmal (höchstens 5-mal)."""
+    alt = _kv_get("qwen4_auto", None) or {}
+    if os.environ.get("JARVIS_QWEN4_AUTO", "1") == "0" or alt.get("fertig") or alt.get("n", 0) >= 5:
+        return
+    ziel, n = _MDL_QWEN4, alt.get("n", 0) + 1
+
+    def merken(text: str, **kw) -> None:
+        _kv_set("qwen4_auto", {"t": int(time.time()), "n": n, "ergebnis": text, **kw})
+    if _mdl_main() == ziel:
+        return merken("schon aktiv", fertig=True, ok=True)
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as c:
+        rem = await _mdl_remote(c, ziel)
+    if not rem or rem.get("fehler"):
+        return  # Bibliothek nicht erreichbar: später nochmal
+    fit, why = _mdl_fit(rem["size"], ziel)
+    if not fit:
+        merken(why, fertig=True, ok=False)
+        event(f"Qwen 4 (35B): auf dem Server nicht eingerichtet, {why}. Jarvis bleibt dort bei {_mdl_main()}.")
+        return
+    merken("gestartet")
+    out = await model_update(ziel, vorne=True)
+    zu_alt = "zu alt" in out.get("meldung", "") or "Läuft schon" in out.get("fehler", "")
+    merken(out.get("meldung") or out.get("fehler", ""), fertig=not zu_alt, ok=bool(out.get("ok")))
+
+
 async def _mdl_loop() -> None:
     await asyncio.sleep(600)
     try:
@@ -50850,6 +50885,10 @@ async def _mdl_loop() -> None:
     except Exception as e:  # noqa: BLE001
         print(f"[modell] Qwen 4 unzensiert: {e}", flush=True)
     while True:
+        try:
+            await _qwen4_auto()
+        except Exception as e:  # noqa: BLE001
+            print(f"[modell] Qwen 4: {e}", flush=True)
         try:
             await model_check(notify=True)
         except Exception as e:  # noqa: BLE001
@@ -117043,6 +117082,9 @@ async def _kia_modelle(s: dict | None = None) -> list[dict]:
             if "thinking" in faehig:
                 werte.append(["Denkmodus", "ja"])
             werte.append(["Tempo", f"{_kia_zahl(b['tempo'])} Wörter/s" if b.get("tempo") else "noch nicht gemessen"])
+            q, q_tps = _clu_ersatz(m, "chat")
+            if q:
+                werte.append(["Gerade am PC", f"{_ai_local_title(q)} mit der Grafikkarte, {_kia_zahl(q_tps)} Wörter/s"])
             if b.get("t"):
                 werte.append(["Selbsttest", "bestanden" if b.get("ok") else "nicht bestanden" + (f" ({b['fehler']})" if b.get("fehler") else "")])
             if not t and a.get("groesse"):
@@ -117108,6 +117150,9 @@ def _kia_note_schnell(s: dict, p: str, aufgabe: str) -> int:
     m = _ai_local_model(p)
     if not m:
         return (_KIA_EXTERN.get(p) or _KIA_EXTERN["custom"])["e"].get(aufgabe, 3)
+    q, tps = _clu_ersatz(m, aufgabe)
+    if q:   # ein PC rechnet diese Aufgabe gerade mit Qwen 4 35B
+        return _kia_lokal_eignung(q, 0, {"faehig": ["completion", "tools", "thinking"]}, {"tempo": tps, "ok": True, "werkzeuge": True, "t": 1})[0].get(aufgabe, 3)
     cache = (_kia_show.get(m) or (0, {}))[1]
     e, _h, _a, _b = _kia_lokal_eignung(m, _ollama_inst["sizes"].get(m, 0), cache, (_kv_get("model_bench", {}) or {}).get(m) or {})
     return e.get(aufgabe, 3)
@@ -120425,7 +120470,7 @@ async def _code_lokal(msgs: list, max_tokens: int, temperature: float, json_mode
                         raise ValueError(str(d["error"])[:200])
                     text.append((d.get("message") or {}).get("content") or "")
                     if d.get("done"):
-                        ende = d
+                        ende, m = d, getattr(r, "modell", "") or m
                     if time.time() - t0 > 2700:
                         raise ValueError("nach 45 Minuten abgebrochen")
     except (httpx.HTTPError, ValueError) as exc:
@@ -120943,6 +120988,7 @@ async def _cmt_pruefen(d: dict, vorher: str | None, probe: str) -> bool:
 async def code_modell_test(modell: str = "") -> dict:
     """Vier kleine echte Aufgaben, Ergebnis wird ausgeführt und nachgerechnet. Merkt Punkte und Tempo je Modell."""
     m = modell or code_modell()
+    _CLU_GENAU.set(True)   # hier zählt genau dieses Modell, nicht das stärkere auf dem PC
     erg, zeit, tps, lese = [], [], [], []
     for name, aufgabe, vorher, probe in _CODE_MODELL_AUFGABEN:
         r = await _code_lokal([{"role": "system", "content": _CMT_SYS}, {"role": "user", "content": aufgabe}], 700, 0.0, True, m)
@@ -121367,37 +121413,97 @@ def _clu_eigen(m: str) -> float:
     return float(x.get("tempo") or 0)
 
 
-def _clu_kann(h: dict, m: str) -> bool:
-    return bool(h["status"].get("ki")) and _clu_modell(m) in (h["status"].get("modelle") or {})
+# Qwen 4 35B läuft auf einem PC mit Grafikkarte in llama.cpp (Klasse Turbo im Helfer) und ist dort das Hauptmodell: Fragen an das aktive
+# Modell des Servers beantwortet dann dieses stärkere Modell, „ohne Filter“ die abliterierte Fassung. Bilder bleiben beim bisherigen Weg.
+_CLU_GENAU: contextvars.ContextVar[bool] = contextvars.ContextVar("jarvis_clu_genau", default=False)
 
 
-def _clu_waehle(m: str, live: bool) -> dict | None:
-    """Helfer für eine KI-Frage, None = der Server macht es selbst."""
-    best, eigen = None, None
+def _clu_turbo(h: dict) -> list[str]:
+    return (h["status"].get("turbo") or {}).get("modelle") or []
+
+
+def _clu_ersetzbar(m: str) -> bool:
+    """Darf Qwen 4 am PC statt dieses Modells antworten? Ja beim Hauptmodell und bei der automatischen Wahl fürs Programmieren.
+    Nein, wenn du nach der Umstellung selbst wieder ein anderes Hauptmodell gewählt hast."""
+    if _CLU_GENAU.get() or (LOCAL_MODEL != _MDL_QWEN4 and (_kv_get("qwen4_auto", None) or {}).get("ok")):
+        return False
+    if m == _clu_modell(LOCAL_MODEL):
+        return True
+    return not code_cfg()["codemodell"] and _kia_wahl()["code"] == "auto" and m == _clu_modell(code_modell())
+
+
+def _clu_welches(h: dict, m: str, body: dict | None = None, aufgabe: str | None = None) -> str:
+    """Mit welchem Modell rechnet dieser Helfer eine Frage an m? "" = gar nicht."""
+    m, tu = _clu_modell(m), _clu_turbo(h)
+    if not h["status"].get("ki"):
+        return ""
+    if tu:
+        aufgabe = _KI_TASK.get() if aufgabe is None else aufgabe
+        bild = aufgabe == "bild" or any(x.get("images") for x in (body or {}).get("messages") or [])
+        if m in tu:
+            return "" if bild else m
+        z = _MDL_UNZENSIERT if aufgabe == "frei" else _MDL_QWEN4
+        if z in tu and not bild and not _NO_CHAT_RE.search(m) and _clu_ersetzbar(m):
+            return z
+    return m if m in (h["status"].get("modelle") or {}) else ""
+
+
+def _clu_tps(h: dict, z: str) -> float:
+    """Gemessenes Tempo. Beide Fassungen von Qwen 4 sind gleich gebaut, also gleich schnell."""
+    t = h["tempo"].get(z, 0.0)
+    return t or (max(h["tempo"].get(_MDL_QWEN4, 0.0), h["tempo"].get(_MDL_UNZENSIERT, 0.0)) if z in _clu_turbo(h) else 0.0)
+
+
+def _clu_ersatz(m: str, aufgabe: str) -> tuple[str, float]:
+    """(Modell, Wörter/s), wenn ein PC diese Aufgabe gerade mit Qwen 4 übernimmt, sonst ("", 0)."""
+    best = ("", 0.0)
     for h in _clu_bereit():
-        if not _clu_kann(h, m) or _clu_platz(h, "ki") < 1:
+        z = _clu_welches(h, m, None, aufgabe)
+        if z in _clu_turbo(h) and _clu_tps(h, z) >= max(5.0, best[1]):
+            best = (z, _clu_tps(h, z))
+    return best
+
+
+def _clu_kann(h: dict, m: str) -> bool:
+    return bool(_clu_welches(h, m))
+
+
+def _clu_waehle(m: str, live: bool, body: dict | None = None) -> dict | None:
+    """Helfer für eine KI-Frage, None = der Server macht es selbst."""
+    best, eigen, best_tps = None, None, 0.0
+    for h in _clu_bereit():
+        z = _clu_welches(h, m, body)
+        if not z or _clu_platz(h, "ki") < 1:
             continue
         eigen = _clu_eigen(m) if eigen is None else eigen
-        tps = h["tempo"].get(_clu_modell(m), 0.0)
+        tps = _clu_tps(h, z)
+        if z in _clu_turbo(h):
+            geladen = h["status"]["turbo"].get("geladen")
+            # Wechsel zwischen normal und ohne Filter dauert: nur, wenn du wartest und der Server selbst zu langsam wäre
+            if (live and tps < 5.0) or (geladen and geladen != z and not (live and eigen < _VORNE_TPS)):
+                continue
+            if best is None or tps > best_tps:
+                best, best_tps = h, tps
+            continue
         if live:   # du wartest: nur, wenn es gemessen schneller geht
             if tps < max(5.0, eigen * (0.7 if _ki_live["n"] > 1 or _clu["lokal"] else 1.3)):
                 continue
         elif tps and tps < eigen * 0.3 or (tps < eigen and not _clu["lokal"]):   # Server frei und schneller
             continue
-        if best is None or tps > best["tempo"].get(_clu_modell(m), 0.0):
-            best = h
+        if best is None or tps > best_tps:
+            best, best_tps = h, tps
     return best
 
 
-async def _clu_waehle_warten(m: str, live: bool, warten: bool) -> dict | None:
+async def _clu_waehle_warten(m: str, live: bool, warten: bool, body: dict | None = None) -> dict | None:
     """Ist ein viel schnellerer Helfer nur kurz belegt, lohnt sich Warten (z. B. 40 gescannte Seiten auf der Grafikkarte)."""
-    h = _clu_waehle(m, live)
+    h = _clu_waehle(m, live, body)
     if h or not warten:
         return h
     eigen, t0 = _clu_eigen(m), time.time()
-    while time.time() - t0 < 30 and any(_clu_kann(x, m) and x["tempo"].get(_clu_modell(m), 0) >= max(8.0, 3 * eigen) for x in _clu_bereit()):
+    while time.time() - t0 < 30 and any((z := _clu_welches(x, m, body)) and _clu_tps(x, z) >= max(8.0, 3 * eigen) for x in _clu_bereit()):
         await asyncio.sleep(0.2)
-        h = _clu_waehle(m, live)
+        h = _clu_waehle(m, live, body)
         if h:
             return h
     return None
@@ -121409,7 +121515,7 @@ def _clu_frei(m: str) -> bool:
 
 def _clu_tempo(m: str) -> float:
     """Wörter/s des schnellsten bereiten Helfers für dieses Modell (0 = keiner)."""
-    return max([h["tempo"].get(_clu_modell(m), 0.0) for h in _clu_bereit() if _clu_kann(h, m) and h["annehmen"].get("ki") is not None
+    return max([_clu_tps(h, z) for h in _clu_bereit() if (z := _clu_welches(h, m)) and h["annehmen"].get("ki") is not None
                 and not h["status"].get("grund")] or [0.0])
 
 
@@ -121434,6 +121540,7 @@ class _CluStrom:
 
     def __init__(self, c, job: _CluJob, body: dict, sammeln: bool):
         self.c, self.job, self.body, self.sammeln, self.gen = c, job, body, sammeln, None
+        self.modell = job.kopf["body"]["model"]   # das schreibt wirklich (am PC evtl. Qwen 4 statt des Server-Modells)
 
     async def aread(self) -> bytes:
         return b""
@@ -121453,14 +121560,14 @@ class _CluStrom:
                         if e.get("error"):
                             raise _CluWeg(str(e["error"])[:200])
                         if e.get("done"):
-                            _clu_merke_tempo(self.job.h, self.body["model"], e)
+                            _clu_merke_tempo(self.job.h, self.modell, e)
                         gesammelt.append(z)
                     if not self.sammeln:
                         for z in gesammelt:
                             raus = True
                             yield z
                         gesammelt.clear()
-                elif self.job.live and not gesammelt and not raus and time.time() - t0 > 25:
+                elif self.job.live and not gesammelt and not raus and time.time() - t0 > (75 if self.modell in _clu_turbo(self.job.h) else 25):   # Qwen 4 lädt nach einer Pause neu
                     raise _CluWeg("zu lange kein Wort")
                 yield ""   # Lebenszeichen: Aufrufer prüft „Stopp“ und seine Zeitgrenze
             for z in gesammelt:
@@ -121471,7 +121578,7 @@ class _CluStrom:
             _clu_weg(self.job, exc)
             if raus:
                 raise httpx.ReadError("Der Helfer im Cluster ist mitten in der Antwort ausgefallen") from None
-        self.fern = False
+        self.fern, self.modell = False, self.body["model"]
         async with self.c.stream("POST", OLLAMA + "/api/chat", json=self.body) as r:
             if r.status_code != 200:
                 raise ValueError(f"HTTP {r.status_code}: {(await r.aread()).decode('utf-8', 'replace')[:200]}")
@@ -121487,13 +121594,13 @@ def _clu_weg(job: _CluJob, exc) -> None:
         print(f"[Cluster] {h['name']}: {str(exc)[:200]}, der Server rechnet selbst weiter", flush=True)
 
 
-def _clu_body(body: dict) -> dict:
-    return {**body, "options": {"num_ctx": KI_CTX, **(body.get("options") or {})}}
+def _clu_body(body: dict, modell: str = "") -> dict:
+    return {**body, "model": modell or body["model"], "options": {"num_ctx": KI_CTX, **(body.get("options") or {})}}
 
 
 @_contextlib.asynccontextmanager
 async def _clu_strom(c, body: dict, live: bool, sammeln: bool):
-    h = await _clu_waehle_warten(body["model"], live, not live)
+    h = await _clu_waehle_warten(body["model"], live, not live, body)
     if not h:
         _clu["lokal"] += 1
         try:
@@ -121502,7 +121609,7 @@ async def _clu_strom(c, body: dict, live: bool, sammeln: bool):
         finally:
             _clu["lokal"] -= 1
         return
-    job = _CluJob(h, "ki", {"pfad": "/api/chat", "body": _clu_body(body)}, live=live)
+    job = _CluJob(h, "ki", {"pfad": "/api/chat", "body": _clu_body(body, _clu_welches(h, body["model"], body))}, live=live)
     r = _CluStrom(c, job, body, sammeln)
     try:
         yield r
@@ -121534,9 +121641,10 @@ async def _clu_post(c, pfad: str, body: dict, live: bool, **kw):
                 h = next((x for x in _clu_bereit() if _clu_kann(x, m) and _clu_platz(x, "ki") > 0 and soll
                           and x["status"]["modelle"][_clu_modell(m)] == soll and (x["status"].get("gpus") or _clu["lokal"])), None)
         else:
-            h = await _clu_waehle_warten(m, live, True)
+            h = await _clu_waehle_warten(m, live, True, body)
     if h:
-        job, t0 = _CluJob(h, "ki", {"pfad": pfad, "body": _clu_body(body) if pfad == "/api/chat" else body}, live=live), time.time()
+        z_m = _clu_welches(h, m, body) if pfad == "/api/chat" else m
+        job, t0 = _CluJob(h, "ki", {"pfad": pfad, "body": _clu_body(body, z_m) if pfad == "/api/chat" else body}, live=live), time.time()
         grenze = kw.get("timeout") or c.timeout.read or 300.0
         text, letzte = [], {}
         try:
@@ -121548,7 +121656,7 @@ async def _clu_post(c, pfad: str, body: dict, live: bool, **kw):
                     text.append((letzte.get("message") or {}).get("content") or "")
                 if a == "fertig":
                     if pfad == "/api/chat":
-                        _clu_merke_tempo(h, m, letzte)
+                        _clu_merke_tempo(h, z_m, letzte)
                     antwort = d.get("antwort") or {**letzte, "message": {"role": "assistant", "content": "".join(text)}}
                     return httpx.Response(200, json=antwort, request=httpx.Request("POST", OLLAMA + pfad))
                 if time.time() - t0 > (min(grenze, 60.0) if live and not text else grenze):
@@ -121746,7 +121854,7 @@ async def j_cluster_holen(request: Request):
     cfg = clu_cfg()["geraete"].get(hid) or {}
     h = _clu_helfer.get(hid)
     if h is None:
-        h = _clu_helfer[hid] = {"id": hid, "warte": [], "ev": asyncio.Event(), "zurueck": 0,
+        h = _clu_helfer[hid] = {"id": hid, "seit": time.time(), "warte": [], "ev": asyncio.Event(), "zurueck": 0,
                                 "tempo": dict((_kv_get("cluster_tempo", {}) or {}).get(hid) or {}),
                                 "zahl": dict((_kv_get("cluster_zahl", {}) or {}).get(hid) or {})}
         event(f"Cluster: {str(st.get('name'))[:40]} rechnet mit ({st.get('kerne')} Kerne)")
@@ -121823,9 +121931,9 @@ def clu_uebersicht() -> dict:
         an_netz = bool(h and _clu_da(h))
         st = h["status"] if an_netz else {}
         ger.append({**{k: st.get(k) for k in ("os", "zustand", "grund", "cpu", "cpu_jarvis", "kerne", "threads", "ram_gb", "ram_belegt_gb", "disk_gb",
-                                              "disk_belegt_gb", "gpus", "gpu", "gpu_jarvis", "vram_gb", "vram_belegt_gb", "ki", "ki_eigen", "ocr", "whisper", "setup")},
+                                              "disk_belegt_gb", "gpus", "gpu", "gpu_jarvis", "vram_gb", "vram_belegt_gb", "ki", "ki_eigen", "ocr", "whisper", "setup", "turbo")},
                     "id": hid, "name": g.get("name") or "Gerät", "art": g.get("art") or hid[:2], "online": an_netz, "an": g.get("an", True), "anteil": g.get("anteil", 50),
-                    "tempo": h["tempo"].get(_clu_modell(LOCAL_MODEL), 0) if h else 0, "zahl": h["zahl"] if h else (_kv_get("cluster_zahl", {}) or {}).get(hid) or {},
+                    "tempo": _clu_tps(h, _clu_welches(h, LOCAL_MODEL, None, "chat")) if h else 0, "tempo_qwen4": h["tempo"].get(_MDL_QWEN4, 0) if h else 0, "zahl": h["zahl"] if h else (_kv_get("cluster_zahl", {}) or {}).get(hid) or {},
                     "modelle": sorted(st.get("modelle") or {}), "arbeit": [j.art for j in list(_clu_jobs.values()) if j.h is h]})
     dabei = [g for g in ger if g["online"] and g["an"] and (cfg["an"] or g["id"] == "server")]
 
@@ -121862,6 +121970,46 @@ async def _clu_messen(h: dict, m: str) -> None:
         job.ende()
 
 
+async def _clu_turbo_auto() -> None:
+    """Einmal von selbst (Sven 26.12.): Qwen 4 35B auf dem stärksten passenden PC einrichten und Bescheid sagen, wenn es läuft oder nicht geht.
+    Aus: JARVIS_TURBO_AUTO=0. Wer es am PC entfernt, bekommt es nicht von selbst zurück."""
+    a = _kv_get("turbo_auto", None) or {}
+    if a.get("gemeldet") or os.environ.get("JARVIS_TURBO_AUTO", "1") == "0":
+        return
+    h = _clu_helfer.get(a.get("id", ""))
+    if not a:
+        c = [x for x in _clu_bereit() if (x["status"].get("turbo") or {}).get("passt") and time.time() - x.get("seit", 0) > 180]
+        if not c or any((x["status"].get("setup") or {}).get("laeuft") for x in c):
+            return
+        h = max(c, key=lambda x: (x["status"].get("vram_gb") or 0, x["status"].get("ram_gb") or 0))
+        _kv_set("turbo_auto", {"id": h["id"], "t": int(time.time())})
+        if _MDL_QWEN4 not in h["status"]["turbo"].get("da", []):
+            h["befehl"] = "turbo"
+            h["ev"].set()
+            event(f"Cluster: Qwen 4 (35B) wird auf {h['name']} eingerichtet (llama.cpp, Grafikkarte)")
+        return
+    if not h or not _clu_da(h):
+        return
+    st, tps = h["status"], h["tempo"].get(_MDL_QWEN4, 0)
+    tu, su = st.get("turbo") or {}, st.get("setup") or {}
+    fehler = tu.get("fehler") or (su.get("fehler") if _MDL_QWEN4 not in tu.get("da", []) else "")
+    if tps:
+        zahl = f"{tps:g}".replace(".", ",")
+        text = f"Qwen 4 (35B) läuft jetzt mit der Grafikkarte auf {h['name']} und schreibt {zahl} Wörter/s. " + (
+            "Es antwortet, solange der PC an und frei ist, sonst übernimmt der Server." if tps >= 5 else
+            "Das ist zu langsam für Gespräche, es hilft dort nur im Hintergrund.")
+    elif fehler and not su.get("laeuft"):
+        text = f"Qwen 4 (35B) ließ sich auf {h['name']} nicht einrichten: {fehler}"
+    else:
+        return
+    _kv_set("turbo_auto", {**a, "gemeldet": int(time.time()), "text": text[:300]})
+    event(text[:300])
+    try:
+        await push(text[:300], "Jarvis Modell", level="info" if tps else "warn", kind="update")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 async def _clu_loop() -> None:
     n = 0
     while True:
@@ -121875,10 +122023,13 @@ async def _clu_loop() -> None:
                 _clu["cpu"] = max(0.0, min(100.0, 100.0 * (1 - (ruhe - alt[1]) / (ges - alt[0]))))
             for h in _clu_bereit():
                 if h["status"].get("ki") and _clu_platz(h, "ki") > 0 and time.time() - h.get("bench_t", 0) > 600:
-                    m = next((x["name"] for x in _clu["wunsch"].get("modelle") or [] if not _NO_CHAT_RE.search(x["name"]) and _clu_kann(h, x["name"])
-                              and not h["tempo"].get(_clu_modell(x["name"]))), "")
+                    m = _MDL_QWEN4 if _clu_turbo(h) and not h["tempo"].get(_MDL_QWEN4) and h["status"]["turbo"].get("geladen") == _MDL_QWEN4 else ""
+                    m = m or next((x["name"] for x in _clu["wunsch"].get("modelle") or [] if not _NO_CHAT_RE.search(x["name"]) and _clu_modell(x["name"]) not in (_MDL_QWEN4, _MDL_UNZENSIERT)
+                              and _clu_modell(x["name"]) in h["status"].get("modelle", {}) and not h["tempo"].get(_clu_modell(x["name"]))), "")
                     if m:
                         _bg_wrap_clu(_clu_messen(h, m))
+            if n % 12 == 0:
+                await _clu_turbo_auto()
             if n % 12 == 0 and _clu_helfer:
                 s = clu_uebersicht()["summe"]
                 _q("INSERT OR REPLACE INTO clu_hist(ts, cpu, ram, disk, gpu) VALUES(?, ?, ?, ?, ?)", (int(time.time()), s["cpu"], s["ram"], s["disk"], s["gpu"]))
@@ -121954,7 +122105,8 @@ def clu_text() -> str:
         elif g["zustand"] == "platz":
             z.append(f"{g['name']}: macht gerade Platz ({g['grund']})")
         else:
-            z.append(f"{g['name']}: {'rechnet gerade mit' if g['zustand'] == 'rechnet' else 'bereit'}, Jarvis nutzt {round(g['cpu_jarvis'] or 0)} % der CPU"
+            q = (g.get("turbo") or {}).get("modelle") and " mit Qwen 4 (35B)"
+            z.append(f"{g['name']}: {'rechnet gerade mit' if g['zustand'] == 'rechnet' else 'bereit'}{q or ''}, Jarvis nutzt {round(g['cpu_jarvis'] or 0)} % der CPU"
                      + (f" und {round(g['gpu_jarvis'] or 0)} % der Grafikkarte" if g.get("gpus") else ""))
     return (". ".join(z) + f". Zusammen mit dem Server {s['geraete']} {'Geräte' if s['geraete'] != 1 else 'Gerät'}, {s['kerne']} Kerne, {round(s['ram_gb'])} GB Arbeitsspeicher"
             + (f" und {round(s['vram_gb'])} GB Grafikspeicher" if s["vram_gb"] else "") + f". Bisher {s['erledigt']} Aufgaben abgenommen.")
@@ -121973,6 +122125,25 @@ def clu_schalten(geraet: str = "", an=None, anteil=None) -> dict:
     if anteil is not None:
         return {"ok": True, "meldung": f"{wer}: Jarvis nimmt dort höchstens {clu_cfg()['geraete'][ids[0]]['anteil']} % der CPU-Kerne."}
     return {"ok": True, "meldung": f"{wer} {'rechnen' if viele else 'rechnet'} " + ("wieder mit. Deine Programme gehen weiter vor." if an else "nicht mehr mit.")}
+
+
+def clu_turbo_einrichten(geraet: str = "") -> dict:
+    ids = [i for i in _clu_finde(geraet or "pc") if i in _clu_helfer and _clu_da(_clu_helfer[i])]
+    if not ids:
+        return {"fehler": "Dafür muss der PC eingeschaltet und mit Jarvis verbunden sein."}
+    tu = {i: _clu_helfer[i]["status"].get("turbo") or {} for i in ids}
+    gut = [i for i in ids if tu[i].get("passt")]
+    if not gut:
+        t = tu[ids[0]]
+        return {"fehler": f"Qwen 4 (35B) passt nicht auf {_clu_namen(ids[:1])}: {t['grund']}." if t.get("grund") else
+                f"{_clu_namen(ids[:1])} braucht erst den neuen Jarvis-Stand."}
+    if all({_MDL_QWEN4, _MDL_UNZENSIERT} <= set(tu[i].get("da") or []) for i in gut):
+        return {"ok": True, "meldung": f"Qwen 4 (35B) ist auf {_clu_namen(gut)} schon eingerichtet."}
+    for i in gut:
+        _clu_helfer[i]["befehl"] = "turbo"
+        _clu_helfer[i]["ev"].set()
+    return {"ok": True, "meldung": f"Ich richte Qwen 4 (35B) auf {_clu_namen(gut)} ein, normal und ohne Filter. Das lädt einmal bis zu 70 GB im Hintergrund, "
+                                   "der Fortschritt steht im Fenster Cluster."}
 
 
 def clu_einrichten(geraet: str = "", weg: bool = False) -> dict:
@@ -121998,6 +122169,8 @@ async def j_cluster_post(request: Request):
         r = clu_schalten(str(b.get("geraet") or ""), b.get("an"), b.get("anteil"))
     elif akt in ("einrichten", "entfernen"):
         r = clu_einrichten(str(b.get("geraet") or ""), akt == "entfernen")
+    elif akt == "qwen4":
+        r = clu_turbo_einrichten(str(b.get("geraet") or ""))
     elif akt == "vergessen":
         with _clu_lk:
             c = clu_cfg()
@@ -122026,9 +122199,11 @@ async def _t_cluster_einstellen(a, ctx):
 
 
 @_tool("cluster_ki_einrichten", "Cluster: KI (Sprach- und Bildmodell) auf einem PC einrichten, damit dessen Grafikkarte oder CPU für Jarvis rechnet. Lädt einige GB. "
-                                "entfernen = ja löscht sie dort wieder",
-       {"geraet": ("text", False, "z. B. mein PC"), "entfernen": ("text", False, "ja|nein")}, "normal", group="Cluster")
+                                "entfernen = ja löscht sie dort wieder. modell = qwen4 richtet nur Qwen 4 (35B) mit der Grafikkarte ein (llama.cpp, normal + ohne Filter)",
+       {"geraet": ("text", False, "z. B. mein PC"), "entfernen": ("text", False, "ja|nein"), "modell": ("text", False, "leer = alle, qwen4")}, "normal", group="Cluster")
 async def _t_cluster_ki_einrichten(a, ctx):
+    if "qwen" in str(a.get("modell") or "").lower() and not an_ja(a.get("entfernen")):
+        return clu_turbo_einrichten(str(a.get("geraet") or ""))
     return clu_einrichten(str(a.get("geraet") or ""), an_ja(a.get("entfernen")))
 
 
@@ -122044,7 +122219,7 @@ _R_CLU_STAND = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:(?:was\s+macht|wie\s+(?:lä
 _R_CLU_AUS = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:" + _CLU_G + r"\s+soll\s+(?:jetzt\s+|bitte\s+)?(?P<n>nicht\s+(?:mehr\s+)?|wieder\s+)?(?:für\s+dich\s+)?mitrechnen|"
                          r"(?:schalte?\s+|mach\w*\s+)?(?:den\s+|das\s+)?(?:cluster|mitrechnen)(?:\s+(?:auf|am|an)\s+" + _CLU_G.replace("?P<g>", "?P<g2>") + r")?\s+(?P<s>an|ein|aus|ab))\s*[.!]*\s*$", _re.I)
 _R_CLU_ANTEIL = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:nimm|nutze?|verwende)\s+(?:dir\s+)?(?:höchstens|hoechstens|maximal|nur|bis\s+zu)?\s*(\d{1,3})\s*(?:%|prozent)\s+(?:von|vom)\s+(.{2,30}?)\s*[.!]*\s*$", _re.I)
-_R_CLU_KI = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:richte?|installiere?)\s+(?:bitte\s+)?(?:die\s+|deine\s+)?ki\s+(?:auf|am)\s+(.{2,30}?)(?:\s+ein)?\s*[.!]*\s*$", _re.I)
+_R_CLU_KI = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:richte?|installiere?)\s+(?:bitte\s+)?(?:die\s+|deine\s+|das\s+)?(?:ki|(?P<q>qwen[\s-]*(?:4|vier))(?:\s+35\s?b)?(?:\s+(?:unzensiert|ohne\s+filter))?)\s+(?:auf|am)\s+(?P<wo>.{2,30}?)(?:\s+ein)?\s*[.!]*\s*$", _re.I)
 _clu_prev_phase2 = phase2_intent
 
 
@@ -122063,8 +122238,8 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Cluster per Sprach
                 r = clu_schalten((m["g"] or m["g2"] or "").strip(), an)
             elif a and _clu_finde(a[2]):
                 r = clu_schalten(a[2], anteil=int(a[1]))
-            elif k and _re.search(r"\b(?:pcs?|rechner|computer|laptop)\b", k[1], _re.I):
-                r = clu_einrichten(k[1])
+            elif k and _re.search(r"\b(?:pcs?|rechner|computer|laptop)\b", k["wo"], _re.I):
+                r = (clu_turbo_einrichten if k["q"] else clu_einrichten)(k["wo"])
     except Exception as exc:  # noqa: BLE001
         print(f"Cluster Sprache: {exc}", flush=True)
     if r:
@@ -122089,7 +122264,7 @@ button:disabled{opacity:.5}select{background:#0b1624;color:var(--txt);border:1px
 <div class="k"><div class="kopf"><h2>CLUSTER</h2><label class="sw"><input type="checkbox" id="an"> Mitrechnen an</label></div><div class="su" id="su"></div><div id="msg" class="mut" style="margin-top:8px"></div></div>
 <div class="k"><h2>GERÄTE</h2><div class="gs" id="ger"></div></div>
 <div class="k"><h2>WAS WIRD SCHNELLER?</h2><ul><li><b>Deutlich:</b> viele Bilder und gescannte Seiten, lange Aufnahmen und Videos abschreiben, Lernen im Hintergrund, Programmieren.</li>
-<li><b>Mit Grafikkarte im PC:</b> auch Chat-Antworten und einzelne Bilder.</li><li><b>Nicht:</b> Eine einzelne Antwort wird nicht auf mehrere Geräte zerlegt. Licht schalten, Websuche und Wetter hängen nicht an der Rechenleistung.
+<li><b>Mit Grafikkarte im PC:</b> auch Chat-Antworten und einzelne Bilder. Ab 6 GB Grafikspeicher und 32 GB RAM antwortet dort Qwen 4 (35B).</li><li><b>Nicht:</b> Eine einzelne Antwort wird nicht auf mehrere Geräte zerlegt. Licht schalten, Websuche und Wetter hängen nicht an der Rechenleistung.
 Ein Raspberry Pi hilft bei Texterkennung und Aufnahmen, für das Sprachmodell ist er zu langsam.</li></ul>
 <div class="mut">Deine Programme gehen immer vor: Brauchen sie den Rechner, läuft ein Spiel oder ist der Laptop auf Akku, hört Jarvis nach spätestens 3 Sekunden auf, und der Server macht weiter.</div></div>
 <script>
@@ -122098,15 +122273,20 @@ const E=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;
 const post=b=>fetch("/j/cluster",{method:"POST",headers:{"content-type":"application/json","x-jarvis-device":dev},body:JSON.stringify(b)}).then(r=>r.json());
 const Z={rechnet:["rechnet mit","akt"],bereit:["bereit","gut"],platz:["macht Platz","warn"],aus:["aus","aus"]};let fest=0;
 const bar=(n,v,j,t)=>`<div class="b"><span>${n}</span><div><i style="width:${R(v)}%"></i>${j?`<i class="j" style="width:${R(j)}%"></i>`:""}</div><span>${t}</span></div>`;
+function qwen(g){const t=g.turbo;if(!t||g.art!=="pc")return"";const n="Qwen 4 (35B)",da=(t.da||[]).length;
+ if(!t.passt)return `<div class="mut">${n} passt hier nicht: ${E(t.grund)}</div>`;
+ if(!da)return t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:`<div class="mut">${n}: noch nicht eingerichtet</div>`;
+ const z=t.laedt?"lädt gerade in den Speicher":t.geladen?"läuft mit der Grafikkarte"+(/abliter/i.test(t.geladen)?" (ohne Filter)":""):(t.modelle||[]).length?"startet gleich":"pausiert, deine Programme brauchen den Speicher";
+ return `<div class="mut"><b>${n}</b>: ${z}${g.tempo_qwen4?`, ${R(g.tempo_qwen4)} Wörter/s`:""}</div>`+(da<2?`<div class="mut">Ohne Filter: ${t.ohne_filter?E(t.ohne_filter)+", macht der Server":"noch nicht geladen"}</div>`:"")+(t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:"");}
 function karte(g){const s=g.id==="server",z=!g.online?["offline","aus"]:!g.an?Z.aus:Z[g.zustand]||Z.bereit,u=g.setup||{},n=(g.zahl||{}).n||0;
  return `<div class="g ${g.online?"":"weg"}"><div class="kopf"><b>${E(g.name)}</b><span class="z ${z[1]}">● ${z[0]}</span></div>`+
  (g.online?(g.grund&&g.an?`<div class="mut">${E(g.grund)}</div>`:"")+bar("CPU",g.cpu,g.cpu_jarvis,R(g.cpu)+" %"+(s?"":` (Jarvis ${R(g.cpu_jarvis)} %)`))+
  bar("RAM",100*g.ram_belegt_gb/(g.ram_gb||1),0,`${R(g.ram_belegt_gb)} / ${R(g.ram_gb)} GB`)+((g.gpus||[]).length&&g.gpu!==null?bar("Grafik",g.gpu,g.gpu_jarvis,`${R(g.gpu)} % (Jarvis ${R(g.gpu_jarvis)} %)`):"")+
  `<div class="mut">${g.kerne} Kerne${(g.gpus||[]).map(x=>" · "+E(x.name)+(x.vram_gb?` ${R(x.vram_gb)} GB`:"")).join("")}</div>`+
- `<div class="mut">${g.tempo?`Sprachmodell: ${R(g.tempo)} Wörter/s`:s?"Sprachmodell: noch nicht gemessen":g.ki?"Sprachmodell wird gemessen":g.art==="pc"?"Noch keine KI auf diesem Gerät":"Hilft bei Texterkennung und Aufnahmen"}</div>`:"")+
+ `<div class="mut">${g.tempo?`Sprachmodell: ${R(g.tempo)} Wörter/s`:s?"Sprachmodell: noch nicht gemessen":g.ki?"Sprachmodell wird gemessen":g.art==="pc"?"Noch keine KI auf diesem Gerät":"Hilft bei Texterkennung und Aufnahmen"}</div>`+(s?"":qwen(g)):"")+
  (s?"":`<div class="mut">${n} Aufgaben erledigt${g.zahl&&g.zahl.sek?` (${Math.round(g.zahl.sek/60)} Min. Rechenzeit)`:""}</div>
  <div class="row" style="margin-top:8px"><button data-an="${g.an?0:1}" data-g="${E(g.id)}">${g.an?"⏻ Ausschalten":"⏻ Einschalten"}</button><select data-t="${E(g.id)}" title="So viel der CPU-Kerne darf Jarvis höchstens nehmen">${[25,50,75,100].concat([25,50,75,100].includes(g.anteil)?[]:[g.anteil]).sort((a,b)=>a-b).map(v=>`<option value="${v}" ${v===g.anteil?"selected":""}>höchstens ${v} %</option>`).join("")}</select>`+
- (g.online?u.laeuft?`<span class="mut">${E(u.schritt)} ${u.p||0} %</span>`:g.art==="pc"?(g.ki_eigen?`<button data-w="${E(g.id)}">KI entfernen</button>`:"")+`<button data-e="${E(g.id)}">${g.ki?"KI-Modelle abgleichen":"KI auf diesem PC einrichten"}</button>`:g.ocr?"":`<button data-e="${E(g.id)}">Texterkennung einrichten</button>`:`<button data-v="${E(g.id)}">Aus der Liste nehmen</button>`)+
+ (g.online?u.laeuft?`<span class="mut">${E(u.schritt)} ${u.p||0} %</span>`:g.art==="pc"?(g.ki_eigen?`<button data-w="${E(g.id)}">KI entfernen</button>`:"")+((g.turbo||{}).passt&&(g.turbo.da||[]).length<(g.turbo.ohne_filter?1:2)?`<button data-q="${E(g.id)}">Qwen 4 einrichten</button>`:"")+`<button data-e="${E(g.id)}">${g.ki?"KI-Modelle abgleichen":"KI auf diesem PC einrichten"}</button>`:g.ocr?"":`<button data-e="${E(g.id)}">Texterkennung einrichten</button>`:`<button data-v="${E(g.id)}">Aus der Liste nehmen</button>`)+
  `</div>${u.fehler?`<div class="fe mut">${E(u.fehler)}</div>`:""}`)+`</div>`;}
 async function load(){if(Date.now()<fest)return;let d;try{d=await(await fetch("/j/cluster",{cache:"no-store"})).json()}catch{return}const s=d.summe;$("#an").checked=d.an;
  $("#su").innerHTML=[["Geräte",s.geraete],["CPU",R(s.cpu)+" %",s.kerne+" Kerne"],["RAM",R(s.ram)+" %",`${R(s.ram_belegt_gb)} von ${R(s.ram_gb)} GB`],["Festplatte",R(s.disk)+" %",`${s.disk_belegt_gb} von ${s.disk_gb} GB`]].concat(s.gpus.length?[["Grafik",s.gpu===null?"–":R(s.gpu)+" %",s.vram_gb?R(s.vram_gb)+" GB Speicher":s.gpus.length+" Karte(n)"]]:[],[["Läuft gerade",s.arbeit,s.erledigt+" erledigt"]]).map(x=>`<div><span class="mut">${x[0]}</span><b>${x[1]}</b><span class="mut">${x[2]||""}</span></div>`).join("");
@@ -122114,7 +122294,7 @@ async function load(){if(Date.now()<fest)return;let d;try{d=await(await fetch("/
 const tun=async b=>{let j;try{j=await post(b)}catch{j={fehler:"Server nicht erreichbar"}}$("#msg").textContent=j.meldung||j.fehler||"";load()};
 document.addEventListener("change",e=>{if(e.target.id==="an")tun({aktion:"schalten",geraet:"",an:e.target.checked});const g=e.target.dataset.t;if(g){const v=+e.target.value;e.target.blur();tun({aktion:"schalten",geraet:g,anteil:v})}});
 document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;b.disabled=true;
- if(d.an)tun({aktion:"schalten",geraet:d.g,an:d.an==="1"});else if(d.e)tun({aktion:"einrichten",geraet:d.e});else if(d.w)tun({aktion:"entfernen",geraet:d.w});else if(d.v)tun({aktion:"vergessen",geraet:d.v})});
+ if(d.an)tun({aktion:"schalten",geraet:d.g,an:d.an==="1"});else if(d.e)tun({aktion:"einrichten",geraet:d.e});else if(d.q)tun({aktion:"qwen4",geraet:d.q});else if(d.w)tun({aktion:"entfernen",geraet:d.w});else if(d.v)tun({aktion:"vergessen",geraet:d.v})});
 load();setInterval(()=>{if(!document.hidden)load()},3000);
 </script></body></html>"""
 

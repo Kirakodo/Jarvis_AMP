@@ -1,0 +1,427 @@
+"""Qwen 4 (35B): am PC mit llama.cpp (Klasse Turbo in assets/jarvis_cluster.py), am Server als neues Hauptmodell.
+
+Echter HUD-Server + echter Rechenhelfer + Attrappen für Ollama, llama-server und die Download-Seite. Prüft: Übersetzung Ollama <-> llama.cpp,
+passende Fassung je Grafikkarte/RAM, Laden mit Abbruch und Prüfsumme, Selbst-Einrichtung, Antworten vom PC, „ohne Filter“ wechselt das Modell,
+Bilder bleiben beim alten Weg, Ausfall, Platz machen bei Spiel und vollem Speicher, Sprache, Umstellen des Servers.
+Aufruf: python tests/qwen4_test.py
+"""
+import asyncio
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import shutil
+import socket
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+ROOT = Path(__file__).resolve().parent.parent
+tmp = Path(tempfile.mkdtemp(prefix="hud-qwen4-"))
+shutil.copy2(ROOT / "server" / "hud" / "hud_server.py", tmp / "hud_server.py")
+(tmp / "autoupdate.flag").write_text("0", encoding="ascii")
+for k in [k for k in os.environ if k.startswith(("JARVIS_", "OPENJARVIS_", "OLLAMA_")) or k.lower() in ("http_proxy", "https_proxy", "all_proxy")]:
+    os.environ.pop(k)
+fehler = []
+
+
+def check(ok, was):
+    print(("OK   " if ok else "FEHL ") + was, flush=True)
+    if not ok:
+        fehler.append(was)
+
+
+def port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Basis(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _json(self, d, code=200):
+        b = json.dumps(d).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def _stueck(self, z: bytes):
+        self.wfile.write(f"{len(z):x}\r\n".encode() + z + b"\r\n")
+        self.wfile.flush()
+
+
+def start(handler) -> str:
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{srv.server_port}"
+
+
+# ---- Attrappe 1: Ollama am Server (langsam) ----
+M = "qwen3.5:4b"
+bilder = []
+
+
+class Ollama(Basis):
+    def do_GET(self):
+        self._json({"models": [{"name": M, "digest": "aaa", "size": 3_000_000_000}]})
+
+    def do_POST(self):
+        b = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path != "/api/chat":
+            return self._json({})
+        if any(m.get("images") for m in b["messages"]):
+            bilder.append(b)
+        n = min(8, (b.get("options") or {}).get("num_predict") or 8)
+        ende = {"done": True, "message": {"content": ""}, "eval_count": n, "eval_duration": int(n / 3 * 1e9)}
+        if not b.get("stream"):
+            return self._json({**ende, "message": {"content": "S0 S1"}})
+        self.send_response(200)
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        for t in [{"message": {"content": f"S{i} "}} for i in range(n)] + [ende]:
+            self._stueck(json.dumps(t).encode() + b"\n")
+        self.wfile.write(b"0\r\n\r\n")
+
+
+# ---- Attrappe 2: Download-Seite, bricht einmal mittendrin ab ----
+dateien, abrufe = {}, []
+
+
+class Seite(Basis):
+    def do_GET(self):
+        d = dateien[self.path]
+        von = int((self.headers.get("Range") or "bytes=0-")[6:].rstrip("-"))
+        abrufe.append((self.path, von))
+        if von >= len(d):
+            return self._json({}, 416)
+        self.send_response(206 if von else 200)
+        self.send_header("Content-Length", str(len(d) - von))
+        self.end_headers()
+        if self.path == "/q-2.gguf" and not von:
+            self.wfile.write(d[:3_000_000])
+            self.wfile.flush()
+            self.connection.shutdown(2)
+            self.close_connection = True
+            return
+        self.wfile.write(d[von:])
+
+
+# ---- Attrappe 3: llama-server (eigenes Programm, wie in echt) ----
+LLAMA = tmp / "llama_attrappe.py"
+LLAMA.write_text(r'''
+import json, os, sys, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+a = sys.argv[1:]
+w = lambda k: a[a.index(k) + 1]
+name, ab, merk = w("--alias"), time.time() + 0.8, os.environ["TEST_MERK"]
+if os.path.exists(merk + ".kaputt"):
+    print("ggml_cuda_init: failed to initialize CUDA"); sys.exit(3)
+with open(merk, "a") as f:
+    f.write(json.dumps(a) + "\n")
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *x): pass
+    def js(self, d, c=200):
+        b = json.dumps(d).encode(); self.send_response(c); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        self.js({"status": "ok"}, 200 if time.time() > ab else 503)
+    def do_POST(self):
+        b = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.headers.get("Authorization") != "Bearer " + os.environ["LLAMA_API_KEY"]:
+            return self.js({"error": {"message": "Invalid API Key"}}, 401)
+        with open(merk + ".fragen", "a", encoding="utf-8") as f:
+            f.write(json.dumps(b) + "\n")
+        self.send_response(200); self.send_header("Transfer-Encoding", "chunked"); self.end_headers()
+        def s(d):
+            z = b"data: " + (d if isinstance(d, bytes) else json.dumps(d).encode()) + b"\n\n"
+            self.wfile.write(f"{len(z):x}\r\n".encode() + z + b"\r\n"); self.wfile.flush()
+        t = "F" if "abliter" in name else "Q"
+        n = min(12, b.get("max_tokens") or 12)
+        lang = "LANGSAM" in str(b["messages"])
+        for i in range(n):
+            s({"choices": [{"index": 0, "delta": {"content": f"{t}{i} "}, "finish_reason": None}]}); time.sleep(0.5 if lang else 0.01)
+        s({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "timings": {"predicted_n": n, "predicted_ms": n * 25, "prompt_n": 5, "prompt_ms": 9}})
+        s(b"[DONE]"); self.wfile.write(b"0\r\n\r\n")
+srv = ThreadingHTTPServer(("127.0.0.1", int(w("--port"))), H); srv.daemon_threads = True; srv.serve_forever()
+''', encoding="utf-8")
+MERK = tmp / "llama_starts"
+os.environ["TEST_MERK"] = str(MERK)
+
+P = port()
+o_url = start(Ollama)
+os.environ.update(HF_HUB_OFFLINE="1", JARVIS_OLLAMA=o_url, JARVIS_CLUSTER_OLLAMA="http://127.0.0.1:9", JARVIS_MODEL=M, JARVIS_HUD_PORT=str(P), JARVIS_VISION_MODEL=M)
+os.chdir(tmp)
+sys.path.insert(0, str(tmp))
+import hud_server as h  # noqa: E402
+import uvicorn  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("jarvis_cluster", ROOT / "server" / "hud" / "assets" / "jarvis_cluster.py")
+jc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(jc)
+check(jc.QWEN4 == h._MDL_QWEN4 and jc.QWEN4_FREI == h._MDL_UNZENSIERT, "PC und Server meinen dieselben Modelle")
+
+# ---- Übersetzung ----
+a = jc.llama_anfrage({"model": "x", "think": False, "format": "json", "options": {"num_predict": 50, "temperature": 0.1}, "tools": [{"type": "function"}], "messages": [
+    {"role": "user", "content": "Licht an"}, {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "licht", "arguments": {"an": True}}}, {"function": {"name": "uhr", "arguments": {}}}]},
+    {"role": "tool", "content": "ok"}, {"role": "tool", "content": "12:00"}]})
+rufe = a["messages"][1]["tool_calls"]
+check([m.get("tool_call_id") for m in a["messages"][2:]] == [x["id"] for x in rufe] and json.loads(rufe[0]["function"]["arguments"]) == {"an": True},
+      "Werkzeug-Ergebnisse gehören zum richtigen Aufruf")
+check(a["max_tokens"] == 50 and a["temperature"] == 0.1 and a["response_format"] == {"type": "json_object"} and a["chat_template_kwargs"] == {"enable_thinking": False},
+      "Länge, Temperatur, JSON und „nicht nachdenken“ kommen an")
+z = [json.loads(x) for x in jc.llama_zeilen(["data: " + json.dumps(d) for d in (
+    {"choices": [{"delta": {"reasoning_content": "hm"}}]}, {"choices": [{"delta": {"content": "Hal"}}]}, {"choices": [{"delta": {"content": "lo"}}]},
+    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "a", "function": {"name": "licht", "arguments": "{\"an\":"}}]}}]},
+    {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "true}"}}]}}]},
+    {"choices": [{"delta": {}, "finish_reason": "tool_calls"}], "timings": {"predicted_n": 20, "predicted_ms": 500, "prompt_n": 3, "prompt_ms": 1}})] + ["", "data: [DONE]"], "x")]
+check(z[0]["message"]["thinking"] == "hm" and "".join(x["message"]["content"] for x in z) == "Hallo", "Text kommt Stück für Stück, Nachdenken getrennt")
+check(z[-2]["message"]["tool_calls"] == [{"function": {"name": "licht", "arguments": {"an": True}}}] and z[-1]["done"] and z[-1]["eval_count"] / z[-1]["eval_duration"] * 1e9 == 40,
+      "Werkzeug-Aufruf zusammengesetzt, Tempo stimmt (40 Wörter/s)")
+for zeilen, was in ((["data: " + json.dumps({"choices": [{"delta": {"content": "Hal"}}]})], "Abbruch mitten in der Antwort"), (['data: {"error":{"message":"out of memory"}}'], "Fehler von llama.cpp")):
+    try:
+        list(jc.llama_zeilen(zeilen, "x"))
+        check(False, was)
+    except RuntimeError as x:
+        check(True, f"{was} fällt auf: {x}")
+
+# ---- Welche Fassung passt? ----
+speicher = {"total": 64.0, "available": 50.0}
+karte = {"name": "NVIDIA GeForce RTX 4070", "hersteller": "NVIDIA", "vram_gb": 12.0}
+last = {"cpu": 5.0, "gpu": 1.0}
+jc.vollbild = lambda: spiel[0]
+spiel = [False]
+jc.grafikkarten = lambda: [dict(karte)]
+
+
+class Test(jc.Helfer):
+    def messen(self):
+        self.mess.update(cpu=last["cpu"], ich=0.0, gpu=last["gpu"], gpu_ich=0.0, vram=2.0)
+
+
+hp = Test(f"http://127.0.0.1:{P}", dict, lambda: True, tmp / "pc", art="pc", start_warten=0.1)
+hp.ps = type("Ps", (), {"__getattr__": lambda s, n: getattr(h.psutil, n), "sensors_battery": lambda s: None,
+                        "disk_usage": lambda s, p: type("D", (), {"total": 1e12, "used": 1e11, "free": 9e11})(),
+                        "virtual_memory": lambda s: type("V", (), {k: int(v * 1024**3) for k, v in speicher.items()})()})()
+tu = hp.turbo
+jc.platform.machine = lambda: "AMD64"
+for ram, name, vram, soll in ((64, "RTX 4070", 12, "Q4"), (32, "RTX 3060", 12, "Q2"), (32, "RTX 4090", 24, "Q4"), (16, "RTX 4060", 8, ""), (64, "GT 1030", 2, "")):
+    speicher["total"] = ram
+    hp.gpus = [{**karte, "name": name, "vram_gb": vram}]
+    check(tu.stufe()[0] == soll and (soll or tu.stufe()[1]), f"{name} mit {vram} GB, {ram} GB RAM: {soll or tu.stufe()[1]}")
+speicher["total"] = 64.0
+echt_which, echt_run, treiber = jc.shutil.which, jc._run, ["591.44"]
+jc.shutil.which = lambda n, *k: "/x" if n == "nvidia-smi" else echt_which(n, *k)
+jc._run = lambda c, *k, **w: treiber[0] if c[0] == "nvidia-smi" else echt_run(c, *k, **w)
+for name, her, t, soll in (("NVIDIA GeForce RTX 4070", "NVIDIA", "591.44", "cuda13"), ("NVIDIA GeForce RTX 4070", "NVIDIA", "560.10", "cuda12"),
+                           ("NVIDIA GeForce GTX 1080 Ti", "NVIDIA", "591.44", "cuda12"), ("NVIDIA GeForce GTX 1660", "NVIDIA", "591.44", "cuda13"), ("AMD Radeon RX 7800", "AMD", "", "vulkan")):
+    treiber[0], hp.gpus = t, [{"name": name, "hersteller": her, "vram_gb": 12.0}]
+    check(tu.weg() == soll, f"{name}, Treiber {t or '-'}: {soll}")
+jc.shutil.which, jc._run = echt_which, echt_run
+hp.gpus = []
+
+# ---- Kleine Attrappen-Dateien statt 70 GB ----
+s_url, sys_n = start(Seite), "win" if os.name == "nt" else "linux"
+exe_n = "llama-server.exe" if os.name == "nt" else "llama-server"
+b = io.BytesIO()
+if os.name == "nt":
+    with zipfile.ZipFile(b, "w") as zf:
+        zf.writestr(exe_n, "x")
+    arch = "llama.zip"
+else:
+    with tarfile.open(fileobj=b, mode="w:gz") as tf:
+        for n, inhalt in (("llama-b1/llama-server", b"x"), ("llama-b1/libggml.so.0", b"y")):
+            ti = tarfile.TarInfo(n)
+            ti.size, ti.mode = len(inhalt), 0o755
+            tf.addfile(ti, io.BytesIO(inhalt))
+        ti = tarfile.TarInfo("llama-b1/libggml.so")
+        ti.type, ti.linkname = tarfile.SYMTYPE, "libggml.so.0"
+        tf.addfile(ti)
+    arch = "llama.tar.gz"
+dateien["/" + arch] = b.getvalue()
+for n, gr in (("q-1.gguf", 1000), ("q-2.gguf", 9_000_000), ("f-1.gguf", 5000)):
+    dateien["/" + n] = os.urandom(gr)
+summe = lambda n: hashlib.sha256(dateien["/" + n]).hexdigest()  # noqa: E731
+jc._LL = s_url + "/"
+jc._LL_DATEIEN = {(sys_n, w): [(arch, summe(arch))] for w in ("cuda13", "cuda12", "vulkan")}
+echt_gguf = jc._GGUF
+check(all(len(x[2]) == 64 and "/resolve/" in x[0] and len(x[0].split("/resolve/")[1].split("/")[0]) == 40 for v in echt_gguf.values() for x in v),
+      "echte Modell-Dateien: fester Stand und Prüfsumme je Datei")
+jc._GGUF = {**{(jc.QWEN4, q): [(f"{s_url}/{n}", len(dateien["/" + n]), summe(n)) for n in ("q-1.gguf", "q-2.gguf")] for q in ("Q4", "Q2")},
+            **{(jc.QWEN4_FREI, q): [(f"{s_url}/f-1.gguf", 5000, "0" * 64)] for q in ("Q4", "Q2")}}   # erst mit falscher Prüfsumme
+jc.TURBO_PORT = port()
+tu.url = f"http://127.0.0.1:{jc.TURBO_PORT}"
+echt_start = jc._start
+
+
+def ersatz_start(cmd, **kw):
+    i = cmd.index("--kind") + 1
+    return echt_start(cmd[:i] + [sys.executable, str(LLAMA)] + cmd[i + 1:], **kw)
+
+
+jc._start = ersatz_start
+
+srv = uvicorn.Server(uvicorn.Config(h.app, host="127.0.0.1", port=P, log_level="warning"))
+threading.Thread(target=srv.run, daemon=True).start()
+bis = lambda f, s=20: next((True for _ in range(int(s * 10)) if f() or time.sleep(0.1)), False)  # noqa: E731
+check(bis(lambda: srv.started and h._clu["loop"], 60), "Server läuft")
+run = lambda co, t=90: asyncio.run_coroutine_threadsafe(co, h._clu["loop"]).result(t)  # noqa: E731
+h._kv_set("model_bench", {M: {"tempo": 3.0, "ok": True, "t": int(time.time()), "werkzeuge": True, "bild": True}})
+pushes = []
+
+
+async def push(text, *a, **k):
+    pushes.append(text)
+
+
+h.push = push
+starts = lambda: [json.loads(x) for x in MERK.read_text().splitlines()] if MERK.exists() else []  # noqa: E731
+hp.start()
+check(bis(lambda: h._clu_bereit()), "PC meldet sich am Server")
+hid = hp.id
+check(not (tmp / "pc" / "llama").exists() and h.clu_uebersicht()["geraete"][1]["turbo"]["passt"], "Server weiß: Qwen 4 passt auf diesen PC. Noch nichts geladen")
+
+# ---- Einrichten: von selbst ----
+run(h._clu_turbo_auto())
+check(not h._kv_get("turbo_auto", None), "Selbst-Einrichtung wartet, bis der PC ein paar Minuten da ist")
+h._clu_helfer[hid]["seit"] -= 999
+run(h._clu_turbo_auto())
+check((h._kv_get("turbo_auto", None) or {}).get("id") == hid and bis(lambda: hp.setup.get("fehler"), 60), f"richtet sich selbst ein, kaputte Datei fällt auf: {hp.setup.get('fehler')}")
+check(("/q-2.gguf", 0) in abrufe and any(p == "/q-2.gguf" and v > 0 for p, v in abrufe), "abgebrochener Download geht an der gleichen Stelle weiter")
+check(tu.da() == [jc.QWEN4], "Qwen 4 ist da, die beschädigte Fassung wird nicht benutzt")
+if os.name != "nt":
+    check((tu.exe.parent / "libggml.so").is_symlink() and os.access(tu.exe, os.X_OK), "Programm richtig entpackt (Unterordner weg, ausführbar)")
+x = starts()[0]
+check("--moe-cache-fit" in x and "--kv-unified" in x and x[x.index("--host") + 1] == "127.0.0.1" and x[x.index("-m") + 1].endswith("q-1.gguf"), "startet mit --moe-cache-fit, nur auf diesem PC erreichbar")
+check(tu.key not in json.dumps(x), "Schlüssel steht nicht in der Befehlszeile")
+check(bis(lambda: h._clu_helfer[hid]["tempo"].get(jc.QWEN4), 25), f"Tempo wird von selbst gemessen: {h._clu_helfer[hid]['tempo']}")
+run(h._clu_turbo_auto())
+check(len(pushes) == 1 and "40 Wörter/s" in pushes[0], f"Meldung: {pushes}")
+jc._GGUF.update({(jc.QWEN4_FREI, q): [(f"{s_url}/f-1.gguf", 5000, summe("f-1.gguf"))] for q in ("Q4", "Q2")})
+s = run(h.phase2_intent("Richte Qwen 4 auf meinem PC ein", "test"))
+check(s["handled"] and "ohne Filter" in s["say"] and bis(lambda: len(tu.da()) == 2, 30), f"Sprache: {s['say']}")
+check(bis(lambda: jc.QWEN4_FREI in h._clu_turbo(h._clu_helfer[hid]), 15) and len(starts()) == 1, "die Fassung ohne Filter kommt dazu, ohne das laufende Modell zu stören")
+
+
+# ---- Antworten ----
+def frag(aufgabe="", text="Hallo", n=10, **kw):
+    async def f():
+        h._KI_TASK.set(aufgabe)
+        return await h._ai_local_once([{"role": "user", "content": text}], n, 0.5, **kw)
+    return run(f())
+
+
+r = frag()
+check(r["text"].startswith("Q0") and r["model"] == h._MDL_QWEN4, f"Frage ans Hauptmodell beantwortet Qwen 4 am PC, ehrlich gemeldet: {r['model']}")
+check(h._mdl_tempo_bekannt(M) == 40 and h._kia_note_schnell(h._secrets_load(), "lokal", "chat") >= 4, "KI je Aufgabe rechnet mit Qwen 4 am PC (seltener Internet-KI)")
+r = frag(json_mode=True)
+q = json.loads((tmp / "llama_starts.fragen").read_text(encoding="utf-8").splitlines()[-1])
+check(q["response_format"] == {"type": "json_object"} and q["model"] == h._MDL_QWEN4, "JSON-Antworten auch")
+
+
+async def bild():
+    return await h._vision_local(M, b"\x89PNG" + b"1" * 40, "image/png", "Was ist das?", 20, False, 60.0)
+check(run(bild()).startswith("S0") and bilder, "Bilder macht weiter das Bild-Modell")
+
+
+async def genau():
+    h._CLU_GENAU.set(True)
+    return await h._ai_local_once([{"role": "user", "content": "x"}], 10, 0.5)
+check(run(genau())["text"].startswith("S0"), "der Programmier-Test misst wirklich das gefragte Modell")
+r = frag("frei")
+check(r["text"].startswith("F0") and r["model"] == h._MDL_UNZENSIERT and len(starts()) == 2, "„ohne Filter“ wechselt am PC auf die unzensierte Fassung")
+r = frag("hintergrund")
+check(r["text"].startswith("S0") and tu.geladen == jc.QWEN4_FREI, "Hintergrund-Arbeit wechselt das Modell nicht hin und her")
+tu.zuletzt -= 700
+tu.pflege()
+check(bis(lambda: tu.geladen == jc.QWEN4, 15), "nach 10 Minuten Ruhe wieder das normale Modell")
+bis(lambda: h._clu_helfer[hid]["status"]["turbo"]["geladen"] == jc.QWEN4, 15)
+
+# ---- Deine Programme gehen vor ----
+def offen():
+    with socket.socket() as x:
+        x.settimeout(1)
+        return x.connect_ex(("127.0.0.1", jc.TURBO_PORT)) == 0
+
+
+f = asyncio.run_coroutine_threadsafe(h._ai_local_once([{"role": "user", "content": "LANGSAM"}], 12, 0.5), h._clu["loop"])
+check(bis(lambda: hp.jobs, 10), "lange Antwort läuft am PC")
+spiel[0], t0 = True, time.time()
+check(offen() and bis(lambda: not offen(), 8), f"Spiel startet: llama.cpp nach {time.time() - t0:.1f} s beendet, Grafikkarte ganz frei")
+check(f.result(40)["text"].startswith("S0"), "die Antwort macht der Server fertig")
+check(bis(lambda: h._clu_helfer[hid]["status"]["zustand"] == "platz", 15) and frag()["text"].startswith("S0"), "solange antwortet der Server")
+spiel[0] = False
+check(bis(lambda: not hp.grund, 25), "Spiel zu: PC wieder frei")
+tu.gestoppt -= 200
+tu.pflege()
+check(bis(lambda: tu.geladen == jc.QWEN4, 15), "Qwen 4 lädt von selbst wieder")
+speicher["available"] = 2.5
+check(bis(lambda: not tu.laeuft(), 8) and not hp.grund and tu.nutzbar() == [], "Arbeitsspeicher wird knapp: nur das große Modell geht raus")
+speicher["available"] = 50.0
+Path(str(MERK) + ".kaputt").write_text("1")
+tu.gestoppt -= 200
+tu.pflege()
+check(bis(lambda: tu.fehler, 15) and "CUDA" in tu.fehler and tu.nutzbar() == [], f"startet llama.cpp nicht, steht der Grund da: {tu.fehler}")
+bis(lambda: not h._clu_turbo(h._clu_helfer[hid]), 15)
+check(frag()["text"].startswith("S0"), "und der Server antwortet")
+Path(str(MERK) + ".kaputt").unlink()
+tu.pause = 0
+
+# ---- Fenster, Entfernen ----
+g = h.clu_uebersicht()["geraete"][1]
+check(g["turbo"]["da"] and g["tempo_qwen4"] == 40 and "qwen(g)" in h._CLU_HTML, "Fenster Cluster zeigt Qwen 4")
+hp.entfernen()
+check(not (tmp / "pc" / "llama").exists() and not tu.da(), "„KI entfernen“ löscht auch Qwen 4")
+run(h._clu_turbo_auto())
+check(not h._clu_helfer[hid].get("befehl"), "entfernt bleibt entfernt")
+hp.ende()
+
+# ---- Server: Umstellen auf Qwen 4 ----
+gb = lambda x: type("V", (), {"total": int(x * 1e9), "free": 9e11})()  # noqa: E731
+echt_ps, h.psutil = h.psutil, type("P", (), {"virtual_memory": staticmethod(lambda: gb(ram[0])), "disk_usage": staticmethod(lambda p: gb(1000))})
+ram = [64]
+check(h._mdl_fit(36_000_000_000, h._MDL_QWEN4)[0], "Server mit 64 GB: passt")
+ram[0] = 40
+check(h._mdl_fit(36_000_000_000, h._MDL_QWEN4)[0] and not h._mdl_fit(36_000_000_000, "anderes")[0], "Server mit 40 GB: passt, weil die Tabelle auf der Platte bleibt")
+ram[0] = 32
+check(not h._mdl_fit(36_000_000_000, h._MDL_QWEN4)[0], "Server mit 32 GB: zu klein, wird nicht versucht")
+h.psutil = echt_ps
+rufe, antwort = [], [{"ok": False, "meldung": "Ollama ist zu alt für qwen4:35b-a3b."}]
+
+
+async def remote(c, n):
+    return {"digest": "x", "size": 36_000_000_000}
+
+
+async def update(ziel, vorne=False):
+    rufe.append((ziel, vorne))
+    return antwort[0]
+
+
+h._mdl_remote, h.model_update, h._mdl_fit = remote, update, lambda size, name="": (True, "passt")
+run(h._qwen4_auto())
+antwort[0] = {"ok": True, "meldung": "Jarvis nutzt jetzt qwen4:35b-a3b"}
+run(h._qwen4_auto())
+run(h._qwen4_auto())
+check(rufe == [(h._MDL_QWEN4, True)] * 2 and h._kv_get("qwen4_auto", {})["ok"], "Server stellt einmal um, bei zu altem Ollama später nochmal")
+check(not h._clu_ersetzbar(M), "wählst du danach selbst ein anderes Hauptmodell, gilt deine Wahl")
+
+srv.should_exit = True
+print(f"\n{len(fehler)} Fehler" if fehler else "\nAlles OK")
+os._exit(1 if fehler else 0)
