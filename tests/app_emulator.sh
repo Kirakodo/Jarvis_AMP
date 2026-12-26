@@ -8,6 +8,15 @@ soll() { if [ "$1" = 1 ]; then echo "OK   $2"; else echo "FEHL $2"; F=1; fi; }
 ver() { adb shell dumpsys package $P | grep -m1 versionName | tr -d '\r' | cut -d= -f2; }
 pid() { adb shell pidof $P | tr -d '\r'; }
 offen() { adb shell dumpsys activity activities | grep -E "ResumedActivity" | grep -q "$P/.MainActivity" && echo 1 || echo 0; }
+# Was die App gerade an Last macht: CPU, Kamera, Mikrofon, Wachhalten (nur Anzeige)
+last() {
+  echo "--- Last: $1"
+  adb shell top -b -n 2 -d 10 -o PID,%CPU,RES,NAME -m 12 | tail -12
+  adb shell dumpsys media.camera | grep -iE "Active Camera Clients|Client Package" | head -5
+  adb shell dumpsys audio | grep -iE "rec start|rec stop|rec update" | grep "$P" | tail -5
+  adb shell dumpsys power | grep -E "WAKE_LOCK|WakeLock" | grep -iE "jarvis" | head -5
+  adb shell dumpsys activity processes | grep -c "$P" | sed 's/^/Zeilen im Prozess-Verzeichnis: /'
+}
 job() { adb shell cmd jobscheduler run -f $P 4711; }
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=jarvis-test -keyout "$W/k.pem" -out "$W/c.pem" 2>/dev/null
@@ -23,17 +32,20 @@ adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
 adb logcat -c
 ALT=$(ver)
 adb shell am start -W -n $P/.MainActivity --es einrichten_url https://10.0.2.2:8765 --es einrichten_fp "$FP"
-sleep 45
+last "direkt nach dem Start"
+sleep 30
+last "offen, eingeschwungen"
 P1=$(pid); echo "Version $ALT, Prozess $P1"
 soll "$(offen)" "App ist nach 45 s noch offen"
 job; sleep 40
 soll "$([ "$(ver)" = "$ALT" ] && [ "$(pid)" = "$P1" ] && offen || echo 0)" "Update kommt, während Jarvis offen ist: App bleibt offen (Version $(ver), Prozess $(pid))"
 adb exec-out screencap -p > "${BILD:-$W/bild.png}"
 adb shell input keyevent KEYCODE_HOME; sleep 70
+last "im Hintergrund"
 job; sleep 40
 soll "$([ "$(ver)" != "$ALT" ] && echo 1 || echo 0)" "Jarvis zu: Update wird nachgeholt (Version $(ver))"
 adb shell am start -W -n $P/.MainActivity; sleep 30
-P2=$(pid); sleep 15
+P2=$(pid); last "neue Version"; sleep 5
 soll "$([ -n "$P2" ] && [ "$(pid)" = "$P2" ] && offen || echo 0)" "Neue Version $(ver) startet und bleibt offen"
 adb logcat -d -b crash,main | grep -E "JarvisAbsturz|FATAL EXCEPTION|$P.*(died|crash)" | tail -40
 soll "$(adb logcat -d -b crash | grep -q "$P" && echo 0 || echo 1)" "kein Absturz im Android-Protokoll"
