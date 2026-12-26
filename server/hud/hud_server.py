@@ -44661,6 +44661,7 @@ import concurrent.futures as _cf
 import tempfile as _tempfile
 import contextlib as _contextlib
 import urllib.request as _urlreq
+import http.client as _httpclient
 import urllib.parse as _urlparse_mod
 import urllib.error as _urlerr
 import html.parser as _html_parser_mod
@@ -45537,7 +45538,7 @@ async def tka_api(pfad: str, request: Request):
                 r = await esp_update(dev, x)
                 if not r.get("job"):
                     raise ValueError(r.get("meldung") or "Das Update ließ sich nicht starten.")
-                _esp_start_watch(dev, r, x["name"])
+                _esp_start_watch(dev, r, x["name"], x["id"])
                 return JSONResponse({"job": r["job"]})
             if not sitzung or teile[2] not in ("auf", "senden", "zu"):
                 return JSONResponse({"fehler": "Gibt es nicht"}, status_code=404)
@@ -45950,11 +45951,25 @@ def _pip_install(*pkgs: str, upgrade: bool = False, timeout: int = 300) -> str:
     return errs[-1] if errs else "unbekannter Fehler"
 
 
+_esp_pip_mx = threading.Lock()  # mehrere Geräte gleichzeitig: dasselbe Paket nur einmal installieren
+
+
 def _esp_pip(mod: str, pkg: str):
     """Python-Paket nachladen. Das Server-venv (uv) hat kein pip: dann uv, sonst ensurepip + pip."""
     import importlib  # noqa: PLC0415
     try:
         return importlib.import_module(mod)
+    except ImportError:
+        pass
+    with _esp_pip_mx:
+        return _esp_pip_holen(mod, pkg)
+
+
+def _esp_pip_holen(mod: str, pkg: str):
+    import importlib  # noqa: PLC0415
+    importlib.invalidate_caches()
+    try:
+        return importlib.import_module(mod)  # hat inzwischen ein anderer Auftrag installiert
     except ImportError:
         pass
     flags = 0x08000000 if os.name == "nt" else 0
@@ -46132,7 +46147,7 @@ def _esp_download(url: str) -> Path:
         raise RuntimeError("Firmware-Adresse muss mit https:// beginnen")
     _ESP_UPLOADS.mkdir(parents=True, exist_ok=True)
     name = _re.sub(r"[^A-Za-z0-9._-]", "_", url.rsplit("/", 1)[-1].split("?")[0]) or "firmware.bin"
-    f = _ESP_UPLOADS / f"{int(time.time())}-{name}"
+    f = _ESP_UPLOADS / f"{int(time.time())}-{_secrets.token_hex(3)}-{name}"  # zwei gleiche Geräte laden in derselben Sekunde dieselbe Datei
     req = _urlreq.Request(url, headers={"User-Agent": "Jarvis"})
     with _urlreq.urlopen(req, timeout=120) as r, open(f, "wb") as o:  # noqa: S310 - nur https
         while chunk := r.read(65536):
@@ -46392,6 +46407,9 @@ def _esp_uf2_drive() -> Path | None:
     return None
 
 
+_esp_uf2_mx = threading.Lock()  # das Update-Laufwerk verrät nicht, zu welchem GAT es gehört: immer nur eins auf einmal
+
+
 def _esp_usb_flash(args: dict) -> dict:
     port = str(args.get("port") or "")
     uf2 = str(args.get("format") or "") == "uf2" or str(args.get("url") or args.get("datei") or "").lower().endswith(".uf2")
@@ -46426,6 +46444,10 @@ def _esp_usb_flash(args: dict) -> dict:
         log(f"Kopiere {f.name} auf {drv} …", 50)
         if not selbst:
             _shutil.copyfile(f, drv / "firmware.uf2")
+            for _ in range(30):  # erst fertig, wenn das Laufwerk weg ist: das nächste GAT hielte es sonst für seins
+                time.sleep(1)
+                if _esp_uf2_drive() != drv:
+                    break
             return "Firmware kopiert. Das Gerät startet gleich neu."
         fehler = None
         try:
@@ -46488,8 +46510,13 @@ def _esp_usb_flash(args: dict) -> dict:
         raise RuntimeError("USB-Anschluss fehlt")
 
     def work(log):
-        with _tk_sperre(port):
-            return (work_uf2 if uf2 else work_esp)(log)
+        if not uf2:
+            with _tk_sperre(port):
+                return work_esp(log)
+        if _esp_uf2_mx.locked():
+            log("Warte auf das andere GAT …", 2)
+        with _esp_uf2_mx, _tk_sperre(port):
+            return work_uf2(log)
     return _esp_job(f"USB-Update {args.get('name') or port}", work)
 
 
@@ -46809,6 +46836,14 @@ _TK_ANMELDEN = 3
 _TK_GETEILT = " Vielleicht ist gerade die ThinkKira-App damit verbunden, dann bitte nochmal versuchen."
 
 
+_TKU_FERTIG = _re.compile(r"^u\|(?:start|none|available|error|err|idle)\|")
+
+
+def _tk_fertig(cmds: list[str], antworten: list[str]) -> bool:
+    """Ist die Antwort vollständig? Nach „u|start“ startet das M5 in 4 Sekunden neu, darauf noch zu warten bringt nur einen Abbruch."""
+    return _TKK_ENDE in antworten or (bool(cmds) and all(c.split("|")[0] == "upd" for c in cmds) and any(_TKU_FERTIG.match(a) for a in antworten))
+
+
 def _tk_http_cmd(host: str, cmds: list[str], wait: float) -> dict:
     """ThinkKira per WLAN ohne TCP-Port: Meshtastic-HTTP-API (/api/v1/toradio, /fromradio), wie der Konfigurator."""
     _esp_pip("meshtastic", "meshtastic")
@@ -46819,8 +46854,20 @@ def _tk_http_cmd(host: str, cmds: list[str], wait: float) -> dict:
 
     def drain(until: float):
         nonlocal my
+        aussetzer = 0
         while time.time() < until:
-            st, b, _h = _esp_req(base + "/fromradio?all=false", headers={"Accept": "application/x-protobuf"}, timeout=6)
+            try:
+                st, b, _h = _esp_req(base + "/fromradio?all=false", headers={"Accept": "application/x-protobuf"}, timeout=6)
+                aussetzer = 0
+            except (OSError, _httpclient.HTTPException):
+                # Gerät startet gerade neu: was es schon gesagt hat, zählt. Sonst einzelne Aussetzer (WLAN-Stromsparen) überstehen.
+                if cmds_sent[0] and answers:
+                    return
+                aussetzer += 1
+                if aussetzer >= 4:
+                    raise
+                time.sleep(0.4)
+                continue
             if st != 200 or not b:
                 time.sleep(0.25)
                 continue
@@ -46839,7 +46886,7 @@ def _tk_http_cmd(host: str, cmds: list[str], wait: float) -> dict:
                 answers.append(fr.packet.decoded.payload.decode("utf-8", "replace"))
             elif kind == "config_complete_id" and not cmds_sent[0]:
                 return
-            if cmds_sent[0] and _TKK_ENDE in answers:
+            if cmds_sent[0] and _tk_fertig(cmds, answers):
                 return
     cmds_sent = [False]
     for n in range(_TK_ANMELDEN):
@@ -46861,6 +46908,7 @@ def _tk_http_cmd(host: str, cmds: list[str], wait: float) -> dict:
         tr.packet.CopyFrom(p)
         put(tr)
     cmds_sent[0] = True
+    answers.clear()  # Antworten auf frühere Fragen
     drain(time.time() + wait)
     return {"antworten": answers, "geraet": meta}
 
@@ -46890,7 +46938,7 @@ def _tk_cmd(args: dict) -> dict:
             iface.sendData(c.encode(), destinationId=my, portNum=TK_PORT, wantAck=False)
             time.sleep(0.2)
         ende = time.time() + wait
-        while time.time() < ende and _TKK_ENDE not in answers:
+        while time.time() < ende and not _tk_fertig(cmds, answers):
             time.sleep(0.1)
         try:
             pub.unsubscribe(on_rx, "meshtastic.receive")
@@ -47245,7 +47293,21 @@ async def _ph_tk_cmd(phone: str, host: str, cmds: list[str], wait: float, roh: l
         t2 = mesh_pb2.ToRadio()
         t2.packet.CopyFrom(p)
         puts.append(base64.b64encode(t2.SerializeToString()).decode())
-    if puts:
+    if puts and cmds and not roh and all(c.split("|")[0] == "upd" for c in cmds):
+        # In kurzen Runden: Das M5 startet 4 s nach „u|start“ neu, danach käme die Antwort nicht mehr rechtzeitig vom Handy
+        answers.clear()
+        bis = time.time() + wait
+        while True:
+            try:
+                eat((await _ph_radio(phone, host, puts, 2, False, 42)).get("frames"))
+            except ValueError:
+                if puts or not answers:
+                    raise
+                break
+            puts = []
+            if _tk_fertig(cmds, answers) or time.time() >= bis:
+                break
+    elif puts:
         r = await _ph_radio(phone, host, puts, wait, False, wait + 40)
         eat(r.get("frames"))
     if any(a.startswith("i|") for a in answers):
@@ -47422,20 +47484,31 @@ async def _ph_scan(phone: str, args: dict) -> dict:
     return {"geraete": found, "netze": nets, "ms": int((time.time() - t0) * 1000), "geprueft": k.get("geprueft", 0), "ueber": _ph_name(phone), **detail}
 
 
-def _ph_job_start(titel: str, coro) -> dict:
+def _esp_job_server(titel: str, arbeit, wo: str = "") -> dict:
+    """Auftrag, der am Server läuft. arbeit(job) liefert die Meldung am Ende und darf job["prozent"] und job["log"] setzen."""
     jid = "h" + _secrets.token_hex(5)
     job = {"id": jid, "titel": titel, "t": time.time(), "fertig": False, "ok": None, "prozent": 10, "log": "", "meldung": ""}
+    for k in [k for k, v in _esp_ph_jobs.items() if v["fertig"] and time.time() - v["t"] > 86400]:
+        _esp_ph_jobs.pop(k, None)
     _esp_ph_jobs[jid] = job
 
     async def run():
         try:
-            job["meldung"] = await coro or "fertig"
+            job["meldung"] = await arbeit(job) or "fertig"
             job["ok"], job["prozent"] = True, 100
+        except asyncio.CancelledError:
+            job["ok"], job["meldung"] = False, "abgebrochen"
+            raise
         except Exception as exc:  # noqa: BLE001
             job["ok"], job["meldung"] = False, str(exc)[:400]
-        job["fertig"] = True
+        finally:
+            job["fertig"] = True
     _bg_spawn(titel, run, info="Der Auftrag für das ESP-Gerät läuft am Server weiter, auch wenn das Fenster zu ist.")
-    return {"job": jid, "meldung": f"{titel} läuft (übers Handy) …"}
+    return {"job": jid, "meldung": f"{titel} läuft{wo} …"}
+
+
+def _ph_job_start(titel: str, coro) -> dict:
+    return _esp_job_server(titel, lambda job: coro, " (übers Handy)")
 
 
 async def _ph_ota(phone: str, args: dict) -> dict:
@@ -48004,6 +48077,127 @@ async def esp_restart(dev: str, x: dict) -> str:
     return f"{x['name']} startet neu."
 
 
+# ---------- ThinkKira per WLAN: Update verfolgen, bis die neue Version wirklich läuft ----------
+_TKU_TAKT = 5.0     # so oft nachsehen
+_TKU_FRAGE = 20.0   # SX lädt im laufenden Betrieb: so oft fragen, ob das Laden gescheitert ist
+_TKU_WEG = 600.0    # so lange darf ein Gerät für Laden und Neustart brauchen
+_TKU_SUCHE = 100.0  # so lange darf das Gerät im Internet nachsehen (selbst gibt es nach 60 s auf)
+_tku_lauf: dict[str, str] = {}  # Gerät -> laufender Auftrag
+_tku_platz = asyncio.Semaphore(2)  # Nachsehen: nur zwei Anfragen auf einmal, sonst ist die Leitung zum PC mit wartenden Geräten voll
+
+
+def _tku_antwort(antworten: list) -> list[str]:
+    us = [a.split("|") + ["", "", "", ""] for a in antworten or [] if a.startswith("u|")]
+    return next((u for u in us if u[1] == "start"), None) or (us[-1] if us else [])
+
+
+async def _tku_stand(dev: str, x: dict, mit_bericht: bool) -> tuple[str, int | None]:
+    """(Version, Sekunden seit dem Start), leer wenn das Gerät gerade nicht antwortet."""
+    async with _tku_platz:
+        ber = await _tk_bericht(dev, x)
+        if ber:
+            fremd = ber["modell"] and x.get("modell") and ber["modell"] != x["modell"]
+            return ("", None) if fremd else (ber["version"], ber["uptime"])
+        if mit_bericht:
+            return "", None
+        info: dict = {}
+        try:
+            _tk_apply_info(info, await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": ["info"], "warten": 3}, 60))
+        except ValueError:
+            pass
+        return info.get("version", ""), None
+
+
+async def _tku_folgen(dev: str, x: dict, job: dict, alt: str, neu: str, laeuft: bool, mit_bericht: bool) -> str:
+    t0 = time.time()
+    seit = t0 if laeuft else 0.0  # seit wann das Gerät lädt
+    frage, weg, stumm = t0, 0, 0
+
+    def sag(text: str):
+        if not job["log"].endswith(text + "\n"):
+            job["log"] = (job["log"] + text + "\n")[-4000:]
+    sag("Das Gerät lädt die neue Firmware …" if laeuft else "Das Gerät sucht nach dem Update …")
+    while True:
+        await asyncio.sleep(_TKU_TAKT)
+        v, uptime = await _tku_stand(dev, x, mit_bericht)
+        jetzt = time.time()
+        if seit:
+            job["prozent"] = min(95, 20 + int((jetzt - seit) / 240 * 75))
+        if v and (_esp_ver_newer(v, alt) or (neu and not alt and not _esp_ver_newer(neu, v))):
+            esp_upsert({"id": x["id"], "version": v})
+            return f"ThinkKira {v} ist installiert."
+        if not v:
+            weg += 1
+            if not seit and weg >= 2:
+                seit = jetzt  # hat das Update gefunden und startet neu
+            if seit:
+                sag("Das Gerät startet neu und spielt die Firmware auf …")
+            if jetzt - (seit or t0) > _TKU_WEG:
+                raise RuntimeError("Das Gerät meldet sich nach dem Update nicht mehr. Bitte am Gerät nachsehen, ob es noch lädt, und WLAN prüfen. "
+                                   "Hilft das nicht: per USB anstecken und im Fenster Geräte den Loader öffnen.")
+            continue
+        # Das Gerät antwortet, aber noch mit der alten Version. Neu gestartet ist es, wenn es kürzer läuft als das Update.
+        neustart = uptime + 3 < jetzt - seit if uptime is not None and seit else weg >= 2
+        weg = 0
+        if seit and neustart:
+            raise RuntimeError(f"Das Gerät ist neu gestartet, hat aber noch Version {v}. Es konnte die neue Firmware nicht laden. "
+                               "Näher an den Router stellen und nochmal versuchen, oder per USB updaten.")
+        if seit and jetzt - seit > _TKU_WEG:
+            raise RuntimeError(f"Das Gerät läuft noch mit Version {v}, das Laden wird nicht fertig. Bitte nochmal versuchen.")
+        if seit and jetzt - frage < _TKU_FRAGE:
+            continue
+        frage = jetzt
+        try:
+            async with _tku_platz:
+                u = _tku_antwort((await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": ["upd"], "warten": 4}, 90)).get("antworten"))
+        except ValueError:
+            continue
+        if not u:
+            stumm += 1
+            if not seit and stumm >= 4:
+                raise RuntimeError(_tku_zu_alt(x))
+            continue
+        stumm = 0
+        if u[1] in ("error", "err"):
+            raise RuntimeError(u[4] or "Das Gerät meldet einen Fehler.")
+        if u[1] == "none" and not seit:
+            return f"Das Gerät hat schon die neueste ThinkKira-Version ({u[2]})."
+        if u[1] in ("start", "available") and not seit:
+            seit = jetzt
+            sag("Das Gerät lädt die neue Firmware …")
+        if not seit and jetzt - t0 > _TKU_SUCHE:
+            raise RuntimeError("Das Gerät findet kein Ende bei der Suche nach dem Update. Hat es im WLAN Internet?")
+
+
+def _tku_zu_alt(x: dict) -> str:
+    return (f"Keine Antwort auf den Update-Befehl. Entweder ist gerade die ThinkKira-App mit {x['name']} verbunden (dann schließen und nochmal), oder die "
+            "Firmware ist zu alt für das Update aus der Ferne. Dann am Gerät: Menü → System → Update → Installieren, oder per USB: "
+            f"anstecken und „Update {x['name']} per USB“ sagen.")
+
+
+async def _tku_start(dev: str, x: dict, tag: str) -> dict:
+    """Befehl „upd|go“: Das Gerät lädt die Firmware selbst aus GitHub. Hier nur anstoßen, verfolgt wird im Hintergrund."""
+    if (jid := _tku_lauf.get(x["id"])) and not (_esp_ph_jobs.get(jid) or {"fertig": True})["fertig"]:
+        return {"meldung": f"Das Update von {x['name']} läuft schon.", "job": jid}
+    ber = await _tk_bericht(dev, x)
+    r = await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": ["upd|go"], "warten": 15}, 120)
+    u = _tku_antwort(r.get("antworten"))
+    if not u and x.get("modell") == "gat":
+        return {"meldung": f"{x['name']} (GAT) hat kein WLAN. Per USB anstecken und „Update {x['name']} per USB“ sagen, oder im Fenster Geräte den Loader öffnen."}
+    st = u[1] if u else ""
+    alt, neu = (u[2] if u else "") or (ber or {}).get("version") or x.get("version") or "", (u[3] if u else "") or tag.lstrip("v")
+    if st == "none":
+        esp_upsert({"id": x["id"], "version": alt})
+        return {"meldung": f"{x['name']} hat schon die neueste ThinkKira-Version ({alt})."}
+    if st in ("error", "err"):
+        raise ValueError(f"Update von {x['name']} geht gerade nicht: {u[4] or 'das Gerät meldet einen Fehler'}.")
+    j = _esp_job_server(f"Update {x['name']}", lambda job: _tku_folgen(dev, x, job, alt, neu, st == "start", bool(ber)))
+    _tku_lauf[x["id"]] = j["job"]
+    return {"job": j["job"], "meldung": (f"{x['name']} lädt jetzt ThinkKira {neu} und startet danach neu (2–4 Minuten, nicht ausschalten)."
+                                         if st == "start" else f"{x['name']} sucht nach dem Update und installiert es von selbst.")
+            + " Ich sage Bescheid, wenn es fertig ist."}
+
+
 async def esp_update(dev: str, x: dict, url: str = "", datei: str = "", loeschen: bool = False) -> dict:
     """Firmware-Update. Ohne url/datei: die neueste passende Firmware (ThinkKira/WLED aus GitHub, Tasmota vom Tasmota-Server,
     ESPHome über Home Assistant)."""
@@ -48025,24 +48219,7 @@ async def esp_update(dev: str, x: dict, url: str = "", datei: str = "", loeschen
                                                       "modell": model, "chip_id": x.get("chip_id", "")}, 60)
             return {"meldung": f"Update von {x['name']} auf ThinkKira {tag or 'neueste'} per USB läuft. Ich sage Bescheid, wenn es fertig ist.",
                     "job": r.get("job")}
-        # WLAN/Bluetooth: Update startet das Gerät selbst (Updater aus GitHub). Befehl "upd" ab der Firmware, die ihn kennt.
-        r = await _esp_pc(dev, "tk_cmd", {**_tk_args(x), "befehle": ["upd|go"], "warten": 15}, 120)
-        us = [a.split("|") + ["", "", "", ""] for a in (r.get("antworten") or []) if a.startswith("u|")]
-        if us:
-            last = next((u for u in us if u[1] == "start"), None) or us[-1]
-            st, cur, new, err = last[1], last[2], last[3] or tag.lstrip("v"), last[4]
-            if st == "start":
-                return {"meldung": f"{x['name']} lädt jetzt ThinkKira {new} selbst über WLAN aus GitHub und startet danach neu "
-                                   "(2–4 Minuten, nicht ausschalten)."}
-            if st == "none":
-                return {"meldung": f"{x['name']} hat schon die neueste ThinkKira-Version ({cur})."}
-            if st == "checking":
-                return {"meldung": f"{x['name']} sucht gerade nach dem Update und installiert es von selbst, wenn es neuer ist."}
-            return {"meldung": f"Update von {x['name']} geht gerade nicht: {err or st}."}
-        if model == "gat":
-            return {"meldung": f"{x['name']} (GAT) hat kein WLAN. Per USB anstecken und „Update {x['name']} per USB“ sagen, oder im Fenster Geräte den Loader öffnen."}
-        return {"meldung": f"Diese ThinkKira-Version auf {x['name']} kann das WLAN-Update noch nicht aus der Ferne starten. Am Gerät: Menü → "
-                           f"System → Update → Installieren. Oder per USB: Gerät anstecken und „Update {x['name']} per USB“ sagen."}
+        return await _tku_start(dev, x, tag)  # WLAN/Bluetooth: Das Gerät lädt selbst
     if typ == "tasmota":
         if url:
             await _esp_http(dev, x, "/cm?cmnd=" + _urlparse_mod.quote(f"Backlog OtaUrl {url}; Upgrade 1"))
@@ -48078,31 +48255,133 @@ async def esp_update(dev: str, x: dict, url: str = "", datei: str = "", loeschen
     return {"meldung": r.get("meldung") or "Update läuft …", "job": r.get("job")}
 
 
+# ---------- Mehrere Geräte gleichzeitig updaten ----------
+_R_ESP_ALLE = _re.compile(r"^\s*(?:alle[nrs]?|meine[nr]?|sämtliche[nr]?)\b\s*(.*)$", _re.I)
+_ESP_ALLE_ART = {"thinkkira": "ThinkKira", "think kira": "ThinkKira", "m5": "ThinkKira M5", "sx": "ThinkKira SX", "gat": "ThinkKira GAT", "tasmota": "Tasmota",
+                 "wled": "WLED", "esphome": "ESPHome", "espeasy": "ESPEasy", "meshtastic": "Meshtastic", "esp": "ESP", "esp32": "ESP", "": "ESP"}
+
+
+def _esp_alle_art(text: str) -> str | None:
+    """„alle ThinkKira-Geräte“ -> "thinkkira", „alle“ -> "", alles andere (auch „alle Kalender“) -> None."""
+    m = _R_ESP_ALLE.match(str(text or ""))
+    if not m:
+        return None
+    art = _re.sub(r"\b(?:geräten?|module?n?|meine[nr]?|firmware|s)\b", " ", _esp_norm(m.group(1)))
+    art = _re.sub(r"\s+", " ", art).strip()
+    art = _re.sub(r"^think ?kira (m5|sx|gat)$", r"\1", art)
+    art = _re.sub(r"^(thinkkira|think kira|esp)s$", r"\1", art)
+    return {"think kira": "thinkkira", "esp32": "esp"}.get(art, art) if art in _ESP_ALLE_ART else None
+
+
+def _esp_alle(art: str) -> list[dict]:
+    """Eingetragene Geräte dieser Art, jedes nur einmal (auch wenn es per USB und WLAN eingetragen ist)."""
+    lst = _esp_list()
+    dop = _esp_doppelte(lst)
+    return [x for x in lst if x["id"] not in dop and not x.get("fremd")
+            and (art in ("", "esp") or art == x.get("modell") or art == x.get("typ") or (art == "thinkkira" and x.get("modell")))]
+
+
+def _esp_namen(text: str) -> list[dict] | None:
+    """„M5Nr1, SXNr2 und GAT“ -> diese Geräte. None, wenn es keine Aufzählung bekannter Geräte ist."""
+    teile = [t for t in _re.split(r"\s*(?:,|;|\bund\b|\+)\s*", str(text or "")) if t.strip()]
+    if len(teile) < 2:
+        return None
+    lst, out = _esp_list(), {}
+    if any(_esp_norm(x.get("name")) == _esp_norm(text) for x in lst):
+        return None
+    for t in teile:
+        try:
+            x = _esp_find(t, lst)
+        except ValueError:
+            return None
+        out[x["id"]] = x
+    return list(out.values())
+
+
+async def esp_update_viele(dev: str, ids: list | None = None, alle: str = "") -> dict:
+    """Mehrere Geräte auf einmal updaten: ids = genau diese, alle = „alle“ oder „alle thinkkira“ (nur die mit neuerer Version)."""
+    if ids:
+        w = {str(i) for i in ids}
+        xs = [x for x in _esp_list() if x["id"] in w]
+        if not xs:
+            raise ValueError("Keine Geräte ausgewählt.")
+    else:
+        art = _esp_alle_art(alle or "alle")
+        if art is None:
+            raise ValueError(f"„{alle}“ kenne ich nicht. Möglich ist zum Beispiel „alle“, „alle ThinkKira“ oder „alle Tasmota“.")
+        xs = _esp_alle(art)
+        if not xs:
+            raise ValueError(f"Es ist kein {_ESP_ALLE_ART[art]}-Gerät eingetragen.")
+        for y in {(x.get("modell") or x.get("typ")): x for x in xs}.values():  # neueste Version je Art auffrischen
+            try:
+                await esp_latest(y)
+            except Exception as exc:  # noqa: BLE001 - dann gilt die zuletzt bekannte
+                print(f"ESP-Version {y.get('typ')}: {exc}", flush=True)
+        xs = [x for x in xs if _esp_public(x).get("update")]
+        if not xs:
+            return {"meldung": f"Alle {_ESP_ALLE_ART[art]}-Geräte sind aktuell.", "jobs": [], "ergebnisse": []}
+    platz = asyncio.Semaphore(3)  # der Browser am PC hat nur 6 Leitungen zu Jarvis: 3 zugleich anstoßen, laufen tun danach alle
+
+    async def eins(x: dict) -> dict:
+        async with platz:
+            try:
+                r = await asyncio.wait_for(esp_update(dev, x), 200)
+            except asyncio.TimeoutError:
+                return {"id": x["id"], "name": x["name"], "ok": False, "meldung": "keine Antwort"}
+            except Exception as exc:  # noqa: BLE001 - die anderen laufen weiter
+                return {"id": x["id"], "name": x["name"], "ok": False, "meldung": str(exc)[:300]}
+        _esp_start_watch(dev, r, x["name"], x["id"])
+        return {"id": x["id"], "name": x["name"], "ok": True, "meldung": r.get("meldung") or "", "job": r.get("job") or ""}
+    rs = await asyncio.gather(*(eins(x) for x in xs[:40]))
+    jobs = [{"job": r["job"], "name": r["name"], "id": r["id"]} for r in rs if r.get("job")]
+    teile = []
+    if jobs:
+        n = len(jobs)
+        teile.append(f"Update läuft auf {'einem Gerät' if n == 1 else f'{n} Geräten gleichzeitig'}: {', '.join(j['name'] for j in jobs)}. "
+                     "Bitte nicht ausschalten, ich sage bei jedem Bescheid.")
+    for r in rs:
+        if not r.get("job"):
+            teile.append(r["meldung"] if r["name"] in r["meldung"] else f"{r['name']}: {r['meldung']}")
+    return {"meldung": " ".join(t if t.endswith((".", "!", "?")) else t + "." for t in teile), "jobs": jobs, "ergebnisse": rs}
+
+
+_ESP_WATCH_TAKT = 5.0
 _esp_watch: dict[str, dict] = {}
 
 
-async def _esp_job_watch(dev: str, jid: str, name: str) -> None:
-    """Fortschritt eines PC-Auftrags verfolgen und am Ende Bescheid geben."""
-    for _ in range(240):
-        await asyncio.sleep(5)
+async def _esp_job_watch(dev: str, jid: str, name: str, gid: str = "") -> None:
+    """Fortschritt eines Auftrags (PC, Knoten, Server) verfolgen und am Ende Bescheid geben."""
+    j, fehlt, ende = {}, 0, time.time() + 1500
+    while not j.get("fertig"):
+        await asyncio.sleep(_ESP_WATCH_TAKT)
         try:
-            j = await _esp_pc(dev, "esp_job", {"job": jid}, 20)
-        except ValueError:
-            continue
-        _esp_watch[jid] = {**j, "name": name}
-        emit("esp-job", {"job": jid, "prozent": j.get("prozent"), "fertig": j.get("fertig"), "ok": j.get("ok"), "meldung": j.get("meldung"), "name": name})
-        if j.get("fertig"):
-            msg = f"{name}: {j.get('meldung')}" if j.get("ok") else f"{name}: Update fehlgeschlagen – {j.get('meldung')}"
-            try:
-                announce(msg, "info" if j.get("ok") else "warn", push_too=True, source="Geräte")
-            except Exception:  # noqa: BLE001
-                pass
-            return
+            j, fehlt = await _esp_pc(dev, "esp_job", {"job": jid}, 20), 0
+        except ValueError as exc:
+            fehlt += "Kein solcher Auftrag" in str(exc)
+            if fehlt < 3 and time.time() < ende:
+                continue
+            j = {"id": jid, "t": time.time(), "prozent": 0, "fertig": True, "ok": False, "meldung": "Der Auftrag meldet sich nicht mehr (wurde Jarvis am PC neu gestartet?)."}
+        else:
+            if not j.get("fertig") and time.time() >= ende:
+                j = {**j, "fertig": True, "ok": False, "meldung": "Das dauert zu lange."}
+        _esp_watch[jid] = {**j, "job": jid, "name": name, "gid": gid}
+        emit("esp-job", {"job": jid, "gid": gid, "prozent": j.get("prozent"), "fertig": j.get("fertig"), "ok": j.get("ok"), "meldung": j.get("meldung"), "name": name,
+                         "schritt": (str(j.get("log") or "").strip().splitlines() or [""])[-1][:200]})
+    try:
+        announce(f"{name}: {j.get('meldung')}" if j.get("ok") else f"{name}: Update fehlgeschlagen – {j.get('meldung')}",
+                 "info" if j.get("ok") else "warn", push_too=True, source="Geräte")
+    except Exception:  # noqa: BLE001
+        pass
 
 
-def _esp_start_watch(dev: str, r: dict, name: str) -> None:
-    if r.get("job"):
-        asyncio.get_running_loop().create_task(_esp_job_watch(dev, r["job"], name))
+def _esp_start_watch(dev: str, r: dict, name: str, gid: str = "") -> None:
+    jid = r.get("job")
+    if not jid or jid in _esp_watch:  # zweiter Klick auf ein laufendes Update: wird schon verfolgt
+        return
+    for k in [k for k, v in _esp_watch.items() if v.get("fertig")][:-30]:
+        _esp_watch.pop(k, None)
+    _esp_watch[jid] = {"id": jid, "job": jid, "t": time.time(), "prozent": 0, "fertig": False, "ok": None, "meldung": "", "log": "", "name": name, "gid": gid}
+    asyncio.get_running_loop().create_task(_esp_job_watch(dev, jid, name, gid))
 
 
 async def esp_scan(dev: str, netze: list | None = None, thinkkira: bool = False) -> dict:
@@ -48184,7 +48463,7 @@ async def esp_get():
                          "vorschlaege": [{**_esp_public(v), "entfernt": bool(_esp_war_entfernt(v))} for v in _esp_vorschlaege() if not _esp_gleich(v, lst)],
                          "modelle": {k: {"name": v["name"], "geraet": v["geraet"], "repo": v["repo"], "seiten": list(v["pages"]),
                                          "neueste": (_tk_latest.get(k) or (0, ""))[1]} for k, v in TK_MODELS.items()},
-                         "typen": ESP_TYPES, "jobs": list(_esp_watch.values())[-10:]})
+                         "typen": ESP_TYPES, "jobs": [v for v in _esp_watch.values() if not v.get("fertig")] + [v for v in _esp_watch.values() if v.get("fertig")][-10:]})
 
 
 @app.post("/j/esp")
@@ -48264,6 +48543,8 @@ async def esp_post(request: Request):
             await asyncio.to_thread(_esp_pip, "meshtastic.protobuf.admin_pb2", "meshtastic")
             await asyncio.to_thread(_esp_pip, "google.protobuf.json_format", "protobuf")
             return JSONResponse({"ok": True, "meldung": "Meshtastic-Zusatz am Server installiert."})
+        if a == "update_viele":  # Übersicht: ausgewählte Geräte oder alle mit neuerer Version, gleichzeitig
+            return JSONResponse(await esp_update_viele(dev, d.get("ids") if isinstance(d.get("ids"), list) else None, str(d.get("alle") or "")))
         x = _esp_find(str(d.get("id") or d.get("name") or ""))
         if a == "status":
             st = await esp_status(dev, x)
@@ -48274,7 +48555,7 @@ async def esp_post(request: Request):
             return JSONResponse({"meldung": await esp_restart(dev, x)})
         if a == "update":
             r = await esp_update(dev, x, str(d.get("url") or ""), str(d.get("datei") or ""), bool(d.get("loeschen")))
-            _esp_start_watch(dev, r, x["name"])
+            _esp_start_watch(dev, r, x["name"], x["id"])
             return JSONResponse(r)
         if a in ("backup", "backups", "zurueckspielen"):  # Loader in Jarvis: Abbild per esptool (USB am PC/Knoten)
             if x.get("verbindung") != "usb" or not x.get("port"):
@@ -48288,7 +48569,7 @@ async def esp_post(request: Request):
                 r = await _esp_pc(dev, "esp_usb_flash", {"port": x["port"], "backup": str(d.get("backup") or ""), "adresse_flash": "0x0",
                                                          "name": x["name"], "chip": m.get("chip", ""),
                                                          "modell": x.get("modell") or "", "chip_id": x.get("chip_id", "")}, 60)
-            _esp_start_watch(dev, r, x["name"])
+            _esp_start_watch(dev, r, x["name"], x["id"])
             return JSONResponse(r)
         if a == "konfig":
             if x.get("typ") not in ("thinkkira", "meshtastic"):
@@ -48354,13 +48635,19 @@ async def _t_geraet_steuern(a, ctx):
 
 
 @_tool("geraet_update", "Firmware eines ESP- oder ThinkKira-Geräts updaten: ohne url die neueste (ThinkKira/WLED aus GitHub, Tasmota-Server, "
-                        "ESPHome über Home Assistant). Per WLAN (OTA), USB (esptool/UF2) oder Bluetooth. loeschen=true löscht vorher alles (nur USB).",
+                        "ESPHome über Home Assistant). Per WLAN (OTA), USB (esptool/UF2) oder Bluetooth. Mehrere gleichzeitig: geraet = 'alle', "
+                        "'alle thinkkira', 'alle m5' oder Namen mit Komma. loeschen=true löscht vorher alles (nur USB, nur ein Gerät).",
        {"geraet": _ESPP, "url": ("text", False, "eigene Firmware-Adresse (https)"), "loeschen": ("text", False, "true = komplett löschen")},
        "kritisch", group=_ESPG)
 async def _t_geraet_update(a, ctx):
+    viele = _esp_namen(a.get("geraet", ""))
+    if viele or _esp_alle_art(a.get("geraet", "")) is not None:
+        if a.get("url") or str(a.get("loeschen") or "").lower() in ("true", "ja", "1"):
+            raise ValueError("Eigene Firmware und komplettes Löschen gehen nur für ein einzelnes Gerät.")
+        return await esp_update_viele(_esp_dev(ctx), [x["id"] for x in viele or []], a.get("geraet", ""))
     x = _esp_find(a.get("geraet", ""))
     r = await esp_update(_esp_dev(ctx), x, a.get("url", ""), "", str(a.get("loeschen") or "").lower() in ("true", "ja", "1"))
-    _esp_start_watch(_esp_dev(ctx), r, x["name"])
+    _esp_start_watch(_esp_dev(ctx), r, x["name"], x["id"])
     return r
 
 
@@ -48416,7 +48703,8 @@ async def _t_geraete_zeigen(a, ctx):
 
 
 for _k, _f in {
-    "geraet_update": lambda a: f"die Firmware von {a.get('geraet') or 'dem Gerät'} updaten" + (" und es vorher komplett löschen" if str(a.get("loeschen")).lower() in ("true", "ja", "1") else ""),
+    "geraet_update": lambda a: (f"die Firmware aller {_ESP_ALLE_ART[_esp_alle_art(a['geraet'])]}-Geräte updaten" if _esp_alle_art(a.get("geraet")) is not None
+                                else f"die Firmware von {a.get('geraet') or 'dem Gerät'} updaten") + (" und es vorher komplett löschen" if str(a.get("loeschen")).lower() in ("true", "ja", "1") else ""),
     "geraet_entfernen": lambda a: f"{a.get('geraet')} aus Jarvis entfernen",
 }.items():
     TOOLS[_k]["ask"] = _f
@@ -48431,6 +48719,8 @@ _R_ESP_OPEN = _re.compile(r"\b(öffne|zeig\w*)\b.*\b(geräte-?fenster|fenster ge
                           r"|\böffne\s+(?:die\s+)?(?:esp-?geräte|geräte)\b|\böffne\s+(?:das\s+)?thinkkira(?:-?\s?programm)?[\s.!]*$", _re.I)
 _R_ESP_UPD = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:mach\w*\s+|spiel\w*\s+|installier\w*\s+)?(?:ein\s+|das\s+)?(?:firmware-?)?update\s+(?:für\s+|von\s+|auf\s+)?(.+?)"
                          r"(?:\s+per\s+(usb|wlan|bluetooth))?(?:\s+(?:auf|ein|durch))?[\s.!?]*$|^\s*(?:jarvis[\s,]*)?(?:update|aktualisier\w*)\s+(.+?)(?:\s+per\s+(usb|wlan|bluetooth))?[\s.!?]*$", _re.I)
+_R_ESP_UPD_ALLE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+|bring\w*\s+)?((?:alle|meine|sämtliche)\s+.+?)(?:\s+bitte)?\s+"
+                              r"(?:aktualisieren|updaten|auf\s+den\s+neuesten\s+stand(?:\s+bringen)?)[\s.!?]*$", _re.I)
 _R_ESP_RST = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:starte?|start)\s+(.+?)\s+neu[\s.!]*$", _re.I)
 _R_ESP_ST = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:status\s+(?:von|vom)\s+|wie geht es\s+(?:dem|der)?\s*|ist\s+)(.+?)(?:\s+online|\s+erreichbar)?[\s.!?]*$", _re.I)
 _R_ESP_SW = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:schalte?|mach)\s+(?:den |die |das )?(.+?)\s+(an|aus|ein|um)[\s.!]*$", _re.I)
@@ -48463,9 +48753,16 @@ async def esp_nl(text: str, dev: str):
             return _esp_find(name, lst)
         except ValueError:
             return None
+    m = _R_ESP_UPD_ALLE.match(t)
+    if m and (art := _esp_alle_art(m.group(1))) is not None:
+        return {"tool": ("geraet_update", {"geraet": f"alle {art}".strip()})}
     m = _R_ESP_UPD.match(t)
     if m:
         name, via = (m.group(1) or m.group(3) or "").strip(), (m.group(2) or m.group(4) or "").lower()
+        if (art := _esp_alle_art(name)) is not None:
+            return {"tool": ("geraet_update", {"geraet": f"alle {art}".strip()})}
+        if not via and (viele := _esp_namen(name)):
+            return {"tool": ("geraet_update", {"geraet": ", ".join(x["name"] for x in viele)})}
         x = pick(name)
         if x:
             if via == "usb" and x.get("verbindung") != "usb":
