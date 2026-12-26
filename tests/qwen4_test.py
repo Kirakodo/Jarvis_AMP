@@ -214,7 +214,7 @@ jc.grafikkarten = lambda: [dict(karte)]
 
 class Test(jc.Helfer):
     def messen(self):
-        self.mess.update(cpu=last["cpu"], ich=0.0, gpu=last["gpu"], gpu_ich=0.0, vram=2.0)
+        self.mess.update(cpu=last["cpu"], ich=0.0, gpu=last["gpu"], gpu_ich=0.0, gpu_fremd=last["gpu"], vram=2.0)
 
 
 hp = Test(f"http://127.0.0.1:{P}", dict, lambda: True, tmp / "pc", art="pc", start_warten=0.1)

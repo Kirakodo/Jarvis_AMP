@@ -39461,8 +39461,9 @@ const CLU = (() => {
     const gpu = (s.gpus || []).length, laeuft = s.an && s.zustand === "rechnet";
     c.classList.toggle("akt", laeuft); c.classList.toggle("on", s.an && s.zustand === "bereit" && s.verbunden); c.classList.toggle("platz", s.an && s.zustand === "platz"); c.classList.toggle("aus", !s.an);
     const su = s.setup || {};
-    $("#hc-text").textContent = !s.an ? "Cluster aus" : su.laeuft ? `KI wird eingerichtet ${su.p || 0} %` : s.zustand === "platz" ? "macht Platz" : laeuft ? `CPU ${R(s.cpu_jarvis)} %${gpu ? ` · Grafik ${R(s.gpu_jarvis)} %` : ""}` : "Cluster bereit";
-    $("#hc-kurz").textContent = !s.an ? "aus" : laeuft ? `${R(Math.max(s.cpu_jarvis, gpu ? s.gpu_jarvis : 0))} %` : "Cluster";  // schmale Kopfzeile: nur der höhere Wert
+    const g = s.grund || "", pause = "Pause: " + (/Spiel|3D/.test(g) ? "Spiel läuft" : /Programme/.test(g) ? "PC ausgelastet" : /Akku/.test(g) ? "Akku" : /speicher/i.test(g) ? "RAM knapp" : /°|heiß|warm|Temperatur|Abkühl/i.test(g) ? "zu warm" : /Startet/.test(g) ? "startet" : "PC wird gebraucht");
+    $("#hc-text").textContent = !s.an ? "Cluster aus" : su.laeuft ? `KI wird eingerichtet ${su.p || 0} %` : s.zustand === "platz" ? pause : laeuft ? `CPU ${R(s.cpu_jarvis)} %${gpu ? ` · Grafik ${R(s.gpu_jarvis)} %` : ""}` : "Cluster bereit";
+    $("#hc-kurz").textContent = !s.an ? "aus" : s.zustand === "platz" ? "Pause" : laeuft ? `${R(Math.max(s.cpu_jarvis, gpu ? s.gpu_jarvis : 0))} %` : "Cluster";  // schmale Kopfzeile: nur der höhere Wert
     $("#hc-info").title = !s.an ? "Dieser PC rechnet nicht für Jarvis mit. Klick: Cluster-Fenster" : `Dieser PC hilft Jarvis beim Rechnen, deine Programme gehen vor.\nJarvis nutzt gerade ${R(s.cpu_jarvis)} % der CPU${gpu ? ` und ${R(s.gpu_jarvis)} % der Grafikkarte` : ""} (höchstens ${s.anteil} % der Kerne).${s.grund ? "\n" + s.grund : ""}${s.fehler ? "\n" + s.fehler : ""}\nKlick: Cluster-Fenster`;
     $("#hc-an").title = s.an ? "Mitrechnen auf diesem PC ausschalten" : "Mitrechnen auf diesem PC einschalten"; $("#hc-an").setAttribute("aria-pressed", String(!!s.an));
   }

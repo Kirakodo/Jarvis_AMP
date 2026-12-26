@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -112,6 +113,7 @@ p._werte = lambda h: werte[h]
 g, ich, v = p.lesen({10})
 check((g, ich) == (77.0, 43.0) and round(v, 1) == 5.3, f"3D und Rechnen zusammengezählt: {g} % gesamt, {ich} % Jarvis (vorher: 43 %)")
 check(p.je_pid[20] == [7.0, 408.0], "Last und Grafikspeicher je Programm")
+check(p.fremd == 34.0, f"andere Programme brauchen {p.fremd} % (Kopieren von Qwen 4 zählt nicht als fremd)")
 
 # ---- Helfer: Spiel im Fenster, kleine Karte ----
 jc.vollbild = lambda: False
@@ -138,10 +140,49 @@ check(hp.spiel == "", "ein einzelner Messwert reicht nicht")
 hp._spiel_suchen({10})
 check(hp.spiel == "Minecraft/Java", f"Minecraft im Fenster erkannt, Chrome und Jarvis nicht: {hp.spiel}")
 check(hp._sperre() == ("Minecraft/Java läuft (Spiel oder 3D-Programm)", True), "Jarvis hört sofort auf")
+vorne = [20]
+jc.vordergrund = lambda: vorne[0]
+check(hp._sperre()[1], "Spiel vorne: Pause")
+vorne[0] = 40
+check(hp._sperre()[1], "kurz zum Browser gewechselt: noch Pause")
+hp.spiel_vorne -= jc.SPIEL_WEG_S + 1
+check(hp._sperre()[0] == "" and hp.spiel != "", "Spiel liegt länger im Hintergrund: Jarvis rechnet mit")
+hp._spiel_suchen({10})
+check(hp._sperre()[0] == "", "auch wenn es weiter erkannt wird")
+vorne[0] = 20
+check(hp._sperre()[1], "zurück im Spiel: sofort Pause")
+vorne[0] = None
+hp.spiel_vorne = 0
+check(hp._sperre()[1], "nicht feststellbar: gilt als gespielt")
 p.je_pid = {}
 for _ in range(4):
     hp._spiel_suchen({10})
 check(hp.spiel == "" and hp._sperre()[0] == "", "Spiel zu: weiter geht's")
+
+# ---- Wache: Qwen 4 nicht wegen eigener Last oder einer kurzen Spitze beenden (Sven 26.12.: startete alle 2 Minuten neu) ----
+def wache(folge, ich=42.0, treiber=80.0):
+    """Je Messwert 3 Durchläufe wie echt (messen alle 3 s, Wache jede Sekunde). Wie oft wurde Qwen 4 beendet?"""
+    n, schritt = [0], [0]
+
+    def messen():
+        i = schritt[0] // 3
+        schritt[0] += 1
+        if i >= len(folge):
+            hp.halt.set()
+            return
+        hp.schutz.t = 1000.0 + i
+        hp.mess.update(cpu=20.0, ich=10.0, gpu=treiber, gpu_ich=ich, gpu_fremd=folge[i], vram=4.0)
+    alt = hp.messen, hp.turbo.stopp, hp.halt
+    hp.messen, hp.turbo.stopp, hp.halt = messen, lambda: n.__setitem__(0, n[0] + 1), type("H", (threading.Event,), {"wait": lambda self, t=None: self.is_set()})()
+    hp._wache()
+    hp.messen, hp.turbo.stopp, hp.halt = alt
+    hp.gpu_grund, hp.schutz.t = "", 0.0
+    return n[0]
+
+
+check(wache([20, 25, 20, 30, 25], ich=10.0) == 0, "Treiber meldet 80 %, Jarvis rechnet gerade wenig: Qwen 4 bleibt")
+check(wache([20, 63, 30, 55, 20]) == 0, "kurze Spitzen anderer Programme: Qwen 4 bleibt")
+check(wache([20, 70, 70, 70, 70]) == 1, "andere Programme brauchen die Karte länger: Qwen 4 geht")
 tu = hp.turbo
 tu.dateien = lambda n: [Path("m.gguf")]
 tu.bild_da = lambda: True

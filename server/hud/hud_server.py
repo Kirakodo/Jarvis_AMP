@@ -123657,7 +123657,7 @@ async def local_cluster(request: Request):
             return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
         await asyncio.to_thread(h.setzen, b.get("an"), b.get("anteil"))
     st = h.status()
-    return JSONResponse({**{k: st[k] for k in ("an", "anteil", "zustand", "grund", "cpu_jarvis", "gpu_jarvis", "gpus", "jobs", "setup", "ki", "schutz", "geheilt")}, "spiel": h.spiel,
+    return JSONResponse({**{k: st[k] for k in ("an", "anteil", "zustand", "grund", "cpu_jarvis", "gpu_jarvis", "gpus", "jobs", "setup", "ki", "schutz", "geheilt")}, "spiel": h.spiel if h.grund else "",
                          "verbunden": time.time() - h.verbunden < 30, "fehler": h.fehler}, headers={"Cache-Control": "no-store"})
 
 

@@ -73,6 +73,7 @@ TEMP_AUS, TEMP_AN = {"cpu": 85.0, "gpu": 80.0, "pi": 80.0}, 10.0   # ab hier Pau
 DAUER_MAX, DAUER_PAUSE = 600.0, 120.0      # ohne lesbare Temperatur der Grafikkarte: höchstens so lange am Stück rechnen, dann so lange Pause
 KARTE_KLEIN = 8.0                          # GB: darunter teilen sich Windows, Browser und Jarvis eine schon volle Karte
 UNTAETIG_S = 180.0                         # so lange keine Maus/Tastatur: Jarvis darf auch auf kleinen Karten Hintergrund-Arbeit rechnen
+SPIEL_WEG_S = 60.0                         # so lange muss ein Spiel im Hintergrund liegen, bevor Jarvis wieder mitrechnet (kurz umschalten zählt nicht)
 SPIEL_VRAM, SPIEL_3D = 250.0, 2.0          # MB Grafikspeicher und % 3D-Last: ab hier ist ein Programm ein Spiel oder 3D-Programm
 _NOWIN = 0x08000000 if WIN else 0
 # Zeichnen über die Grafikkarte, sind aber keine Spiele
@@ -217,6 +218,7 @@ class _Pdh:
 
     def lesen(self, eigene: set) -> tuple:
         """(gesamt %, davon Jarvis %, belegter Grafikspeicher in GB)"""
+        self.fremd = 0.0   # % des Chips, die andere Programme brauchen (Kopieren und Video-Dekoder bremsen niemanden)
         if self.dll.PdhCollectQueryData(self.q):
             return 0.0, 0.0, 0.0
         alle, ich, je = {}, {}, {}
@@ -237,6 +239,7 @@ class _Pdh:
             if m:
                 je.setdefault(int(m[1]), [0.0, 0.0])[1] += v / 1024**2
         self.je_pid = je
+        self.fremd = min(100.0, max((v - ich.get(k, 0.0) for k, v in alle.items() if k[1] == "chip"), default=0.0))
         return (min(100.0, max(alle.values(), default=0.0)), min(100.0, max(ich.values(), default=0.0)),
                 max((v for _n, v in self._werte(self.vram)), default=0.0) / 1024**3)
 
@@ -441,6 +444,23 @@ def untaetig() -> float | None:
 
 
 # ---------------- Windows: Spiel oder Vollbild? ----------------
+def vordergrund() -> int | None:
+    """Prozess des Fensters, das gerade vorne ist (0 = keins), None = nicht feststellbar."""
+    if not WIN:
+        return None
+    try:
+        import ctypes  # noqa: PLC0415
+        from ctypes import wintypes as w  # noqa: PLC0415
+        u = ctypes.windll.user32
+        u.GetForegroundWindow.restype = w.HWND
+        pid = w.DWORD(0)
+        if h := u.GetForegroundWindow():
+            u.GetWindowThreadProcessId(w.HWND(h), ctypes.byref(pid))
+        return pid.value
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def vollbild() -> bool:
     if not WIN:
         return False
@@ -1037,9 +1057,10 @@ class Helfer:
         self.neustart = None       # vom HUD gesetzt: startet das Jarvis-Programm auf diesem Gerät neu
         self.geheilt: list = []    # was Jarvis selbst behoben hat: [Zeit, Text]
         self.spiel, self._spiel_n = "", 0
+        self.spiel_pid, self.spiel_vorne = 0, 0.0   # Prozess des Spiels, wann es zuletzt vorne war
         self.arbeiter_t = 0.0
         self._nvml = None
-        self.mess = {"cpu": 0.0, "ich": 0.0, "gpu": None, "gpu_ich": 0.0, "vram": 0.0}
+        self.mess = {"cpu": 0.0, "ich": 0.0, "gpu": None, "gpu_ich": 0.0, "gpu_fremd": 0.0, "vram": 0.0}
         self.grund, self.gpu_grund = "Startet gerade", ""
         self.frei_seit = 0.0
         self.verbunden = 0.0
@@ -1185,12 +1206,23 @@ class Helfer:
                 continue
             if not _ALLTAG.match(n):
                 name = "Minecraft/Java" if n.lower() == "javaw" else n
+                if pid != self.spiel_pid:   # neu: gilt erst einmal als gespielt
+                    self.spiel_pid, self.spiel_vorne = pid, time.time()
                 break
         self._spiel_n = min(10, self._spiel_n + 1) if name else 0 if self._spiel_n < 2 else self._spiel_n - 3   # Ladebildschirm: nicht gleich wieder loslegen
         if self._spiel_n >= 2:
             self.spiel = name or self.spiel
         elif self._spiel_n <= 0:
-            self.spiel = ""
+            self.spiel, self.spiel_pid = "", 0
+
+    def spielt(self) -> bool:
+        """Wird das Spiel gerade gespielt? Liegt es länger im Hintergrund, darf Jarvis rechnen. Nicht feststellbar zählt als gespielt."""
+        if not self.spiel:
+            return False
+        v = vordergrund()
+        if v is None or v == self.spiel_pid:
+            self.spiel_vorne = time.time()
+        return time.time() - self.spiel_vorne < SPIEL_WEG_S
 
     def _gpu_messen(self, pids: set) -> None:
         m = self.mess
@@ -1199,6 +1231,8 @@ class Helfer:
                 if self._pdh is None:
                     self._pdh = _Pdh()
                 m["gpu"], m["gpu_ich"], m["vram"] = self._pdh.lesen(pids)
+                # Aus derselben Quelle rechnen: Der Treiberwert unten zählt mehr mit (Kopieren), der Rest sähe sonst wie ein fremdes Programm aus
+                m["gpu_fremd"] = self._pdh.fremd
                 return
         except Exception as exc:  # noqa: BLE001
             self._pdh = False
@@ -1220,6 +1254,7 @@ class Helfer:
         if g is not None:   # ohne Zähler je Prozess: solange Jarvis eine KI-Aufgabe rechnet, zählt die Last als seine
             m["gpu"], m["vram"] = g, v or 0.0
             m["gpu_ich"] = g if self.turbo.laedt or any(j["art"] == "ki" for j in list(self.jobs.values())) else 0.0
+            m["gpu_fremd"] = max(0.0, m["gpu"] - m["gpu_ich"])
 
     def _sperre(self) -> tuple:
         """(Grund oder "", sofort aufhören?)"""
@@ -1233,7 +1268,7 @@ class Helfer:
             pass
         if vollbild():
             return "Spiel oder Vollbild läuft", True
-        if self.spiel:
+        if self.spielt():
             return f"{self.spiel} läuft (Spiel oder 3D-Programm)", True
         if g := self.schutz.grund(self.turbo.laeuft() and self.turbo.aktiv > 0 or any(j["art"] == "ki" for j in list(self.jobs.values()))):
             return g, True
@@ -1250,6 +1285,7 @@ class Helfer:
 
     def _wache(self) -> None:
         belegt = gpu_belegt = voll = 0
+        gpu_t = 0.0
         while not self.halt.is_set():
             try:
                 self.messen()
@@ -1275,7 +1311,9 @@ class Helfer:
                     belegt = 0
                 m = self.mess
                 klein = self.turbo.klein()
-                gpu_belegt = gpu_belegt + 1 if m["gpu"] is not None and m["gpu"] - m["gpu_ich"] > 50 else 0
+                gpu_neu, gpu_t = self.schutz.t != gpu_t, self.schutz.t
+                if gpu_neu:   # nur neue Messwerte zählen (alle 3 Sekunden): eine kurze Spitze im Browser beendet Qwen 4 nicht
+                    gpu_belegt = gpu_belegt + 1 if m["gpu"] is not None and m["gpu_fremd"] > 50 else 0
                 # Grafikspeicher fast voll: Windows lagert dann in den Arbeitsspeicher aus, und alles ruckelt
                 k = self.turbo.karte().get("vram_gb", 0)
                 voll = voll + 1 if self.turbo.laeuft() and not self.turbo.laedt and k and m["vram"] > k * 0.95 else 0
@@ -1289,7 +1327,7 @@ class Helfer:
                 if klein and self.aktiv_da() and any(j["art"] == "ki" and not j.get("live") for j in list(self.jobs.values())):
                     self._abbrechen("du bist am PC", nur="ki")
                 self.gpu_grund = "Grafikkarte wird gerade gebraucht" if gpu_belegt >= 3 else ""
-                if gpu_belegt == 3:
+                if gpu_belegt == 3 and gpu_neu:
                     self._abbrechen(self.gpu_grund, nur="ki")
                     self._modell_raus()
                     self.turbo.stopp()
