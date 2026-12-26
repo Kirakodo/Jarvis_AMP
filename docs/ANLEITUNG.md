@@ -1413,10 +1413,15 @@ So geht's:
 - **Im normalen HUD** irgendwohin ins Fenster. Unten rechts fragt Jarvis „Soll ich es dir zusammenfassen?“, **Öffnen** zeigt das Fenster.
 - Später wieder öffnen: **Gedächtnis → Dateien und Fotos → Öffnen**.
 
-**Links:** Einen Link in die Unterhaltung schreiben (z. B. „Was steht hier drin? https://…“), aufs HUD oder den Mini-Kreis
+**Links:** Einen Link in die Unterhaltung schreiben, egal mit welchen Worten (auch ganz ohne Text oder nur `www.…`), aufs HUD oder den Mini-Kreis
 ziehen, im Dokument-Fenster **+ Link** oder am Handy aus dem Browser an Jarvis teilen. Jarvis liest die Seite (nur den
 Hauptinhalt, ohne Menüs), beantwortet die Frage bzw. fasst sie zusammen und bietet **Öffnen** und **Ins Gedächtnis** an.
-Datei-Links (PDF, Word, Bilder …) werden wie hochgeladene Dateien gelesen, YouTube-Videos mit Gemini-Schlüssel angesehen.
+Rückfragen („Und was kostet das Parken?“) kennen die Seite noch, Links und angehängte Dateien gehen auch zusammen.
+Seiten, deren Text erst im Browser entsteht (viele Shops und Ticket-Seiten), öffnet der Server unsichtbar in einem eigenen
+Browser (kommt mit Crucible mit, sonst Chrome/Chromium oder `JARVIS_BROWSER`). Klappt auch das nicht, sucht Jarvis im Internet
+nach dem Inhalt und sagt dazu, warum die Seite selbst nicht ging. Roboter-Prüfungen umgeht er nicht.
+Datei-Links (PDF, Word, Bilder …) werden wie hochgeladene Dateien gelesen, YouTube-Videos mit Gemini-Schlüssel angesehen,
+ohne Schlüssel liest Jarvis Beschreibung, Kapitel und Untertitel.
 Freigabe-Links von OneDrive (auch 1drv.ms), SharePoint, Google Drive und Dropbox lädt Jarvis direkt als Datei. Die Freigabe
 muss auf „Jeder mit dem Link“ stehen.
 Seiten, die eine Anmeldung brauchen, und Adressen im Heimnetz kann Jarvis nicht abrufen.
