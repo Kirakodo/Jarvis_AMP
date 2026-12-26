@@ -2851,7 +2851,9 @@ rechnen nicht mit. Es ist nichts einzustellen: Das Gerät meldet sich von selbst
 **Deine Programme gehen vor.** Jarvis rechnet mit niedrigster Priorität und höchstens auf der Hälfte der Kerne (Pi: 75 %, änderbar). Brauchen
 andere Programme den Rechner, hört er nach spätestens 3 Sekunden auf und macht erst nach 10 Sekunden Ruhe weiter. Bei Spiel/Vollbild, Akku,
 knappem Arbeitsspeicher oder zu warmem Pi sofort. Angefangene Arbeit geht an den Server zurück, es geht nichts verloren.
-Spiele und 3D-Programme erkennt Jarvis auch im Fenster (Minecraft, Blender). Auf Grafikkarten unter 8 GB rechnet er nur Antworten, auf die du
+Spiele und 3D-Programme erkennt Jarvis auch im Fenster (Minecraft, Blender). Liegt das Spiel länger als
+eine Minute im Hintergrund, rechnet er wieder mit und hört sofort auf, wenn du zurück ins Spiel gehst. Die Kopfzeile am PC zeigt den Grund,
+z. B. „Pause: Spiel läuft“. Auf Grafikkarten unter 8 GB rechnet er nur Antworten, auf die du
 wartest, solange du am PC sitzt. Ist ein anderes Programm vorne, zeichnet das Jarvis-Fenster sparsamer.
 
 **Schutz für die Hardware (PC, Pi und Server):** Diese Grenzen sind fest eingebaut und gelten auch, wenn der Anteil auf 100 % steht.
