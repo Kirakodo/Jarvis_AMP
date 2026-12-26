@@ -4070,14 +4070,76 @@ _devices: dict[str, dict] = {}
 
 def _device_id(request: Request) -> str:
     d = request.headers.get("x-jarvis-device", "")
-    return d if _DEVICE_RE.match(d or "") else "?"
+    return d if _DEVICE_RE.match(d or "") and _clean_dev_name(d) else "?"  # "null" (alte App ohne Kennung) ist kein Gerät
+
+
+# ---- Geräte, die es nicht (mehr) gibt, nirgends zeigen ----
+# Gelöscht wird nichts: meldet sich ein ausgeblendetes Gerät wieder, ist es sofort zurück. Alle Listen nehmen _known_da()/_dev_weg().
+_DEV_WISCHT = ("spot_flash", "spot_restore", "spot_android", "spot_techo5", "spot_t5", "r1_flash", "r1_restore")
+
+
+def _dev_umbau(alt: dict | None, art: str) -> float | None:
+    """Wann das Gerät zuletzt neu aufgespielt wurde (Anmeldungen von davor gibt es nicht mehr)."""
+    if str(art or "").startswith(_DEV_WISCHT):
+        return time.time()
+    return (alt or {}).get("frisch", (alt or {}).get("t"))
+
+
+def _dev_bauart(k: dict) -> str:
+    """"spot"/"r1" für umgeflashte Geräte mit der Jarvis-App, sonst leer."""
+    st = k.get("stats") or {}
+    if st.get("app") not in ("android", "android-alt"):
+        return ""
+    t = f"{st.get('host') or ''} {st.get('os') or ''} {k.get('ua') or ''}".lower()
+    return "spot" if _re.search(r"\becho\b|\brook\b", t) else "r1" if _re.search(r"\brabbit\b|\br1\b", t) else ""
+
+
+def _dev_weg(known: dict | None = None) -> set[str]:
+    """IDs, die nirgends auftauchen dürfen: Platzhalter, von Hand entfernte und alte Anmeldungen eines neu aufgespielten Geräts.
+    Ein echtes Gerät, das nur offline ist, bleibt sichtbar."""
+    known = (_kv_get("devices_known", {}) or {}) if known is None else known
+    hand, umbau, banned, now = _kv_get("devices_weg", {}) or {}, _kv_get("r1_geraete", {}) or {}, _mod()["banned"], time.time()
+    alle, weg = {}, set()
+    for dev in set(known) | set(_devices) | set(hand):
+        if not _clean_dev_name(dev):
+            weg.add(dev)
+            continue
+        k, live = known.get(dev) or {}, _devices.get(dev) or {}
+        st = live.get("stats") or k.get("stats") or {}
+        seen = max(float(k.get("seen") or 0), float(live.get("seen") or 0))
+        app = {"android-alt": "android"}.get(st.get("app"), st.get("app"))
+        alle[dev] = {"seen": seen, "first": float(k.get("first") or live.get("since") or seen), "da": now - float(live.get("seen") or 0) < 30 or _app_da(dev),
+                     "gleich": (app, str(st.get("host") or "").strip().lower()) if app in ("android", "pc") and st.get("host") else None,
+                     "bau": _dev_bauart({"stats": st, "ua": live.get("ua") or k.get("ua")})}
+    for dev, x in alle.items():
+        if x["da"] or dev in banned:
+            continue
+        g = umbau.get(x["bau"]) or {}
+        if (dev in hand and float(hand[dev]) >= x["seen"]) or (x["bau"] and x["seen"] < float(g.get("frisch") or g.get("t") or 0)) \
+                or (x["gleich"] and any(y["gleich"] == x["gleich"] and y["first"] >= x["seen"] and y["seen"] > x["seen"]
+                                        for d, y in alle.items() if d != dev)):  # dasselbe Gerät hat sich danach neu angemeldet
+            weg.add(dev)
+    return weg
+
+
+def _known_da() -> dict:
+    """Gemerkte Geräte ohne die, die es nicht mehr gibt."""
+    known = _kv_get("devices_known", {}) or {}
+    weg = _dev_weg(known)
+    return {k: v for k, v in known.items() if k not in weg}
+
+
+def _dev_entfernen(dev: str) -> None:
+    """Gerät überall ausblenden. Name und Werte bleiben gespeichert, beim nächsten Melden ist es wieder da."""
+    _kv_set("devices_weg", {**(_kv_get("devices_weg", {}) or {}), dev: time.time()})
+    _devices.pop(dev, None)
 
 
 def _devices_list() -> list[dict]:
     now = time.time()
     names = _kv_get("device_names", {}) or {}
     return [{"id": k, "name": _clean_dev_name(names.get(k)) or _clean_dev_name(v.get("name")) or _dev_fallback_name(k), "wake": v.get("wake", False), "mode": v.get("mode", ""),
-             "ago": int(now - v["seen"])} for k, v in sorted(_devices.items()) if now - v["seen"] < 30]
+             "ago": int(now - v["seen"])} for k, v in sorted(_devices.items()) if now - v["seen"] < 30 and _clean_dev_name(k)]
 
 
 # Bekannte Geraete dauerhaft merken (auch offline): IP, erstes/letztes Mal gesehen, letzte Werte (RAM, CPU ...)
@@ -4377,7 +4439,7 @@ async def devices_all():
     names = _kv_get("device_names", {}) or {}
     known = _kv_get("devices_known", {}) or {}
     out = []
-    for dev in set(known) | set(_devices) | set(_mod()["banned"]):
+    for dev in (set(known) | set(_devices) | set(_mod()["banned"])) - _dev_weg(known):
         k, live = known.get(dev) or {}, _devices.get(dev) or {}
         seen = max(k.get("seen", 0), live.get("seen", 0))
         online = now - live.get("seen", 0) < 30 or _app_da(dev)
@@ -4586,11 +4648,9 @@ async def devices_mod(dev: str, action: str, request: Request):
 @app.delete("/j/devices/{dev}")
 async def devices_forget(dev: str):
     """Offline-Geraet aus der Liste entfernen (meldet es sich wieder, taucht es neu auf)."""
-    known = _kv_get("devices_known", {}) or {}
-    names = _kv_get("device_names", {}) or {}
-    known.pop(dev, None); names.pop(dev, None)
-    _kv_set("devices_known", known); _kv_set("device_names", names)
-    _devices.pop(dev, None)
+    if not _DEVICE_RE.match(dev):
+        return JSONResponse({"detail": "Ungueltige Geraete-ID"}, status_code=400)
+    _dev_entfernen(dev)
     return JSONResponse({"ok": True})
 
 
@@ -30424,7 +30484,7 @@ def nf_devices() -> list[dict]:
     names = _kv_get("device_names", {}) or {}
     known = _kv_get("devices_known", {}) or {}
     out = []
-    for dev in set(known) | set(_devices):
+    for dev in (set(known) | set(_devices)) - _dev_weg(known):
         live, k = _devices.get(dev) or {}, known.get(dev) or {}
         seen = max(k.get("seen", 0), live.get("seen", 0))
         st, st_ts = (live.get("stats"), live.get("stats_ts")) if live.get("stats") else (k.get("stats"), k.get("stats_ts"))
@@ -30510,6 +30570,18 @@ async def _t_geraet_umbenennen(a, ctx):
     names[dev] = a["name"].strip()[:40]
     _kv_set("device_names", names)
     return {"ok": True, "name": names[dev]}
+
+
+@_tool("geraet_ausblenden", "Ein Gerät, das es nicht mehr gibt, aus allen Gerätelisten nehmen (gelöscht wird nichts; meldet es sich wieder, ist es zurück)",
+       {"geraet": ("text", True, "Name des Geräts")}, "normal")
+async def _t_geraet_ausblenden(a, ctx):
+    d = _nf_pick(a["geraet"], nf_devices())
+    if not d:
+        return {"fehler": f"Ein Gerät „{a['geraet']}“ kenne ich nicht."}
+    if d["online"]:
+        return {"fehler": f"{d['name']} ist gerade verbunden, das Gerät gibt es also noch."}
+    _dev_entfernen(d["id"])
+    return {"ok": True, "text": f"{d['name']} ist aus allen Listen raus."}
 
 
 # ---------------- Alarme ----------------
@@ -74532,7 +74604,7 @@ def _knoten_name(kid: str) -> str:
 
 def knoten_list() -> list[dict]:
     """Alle Knoten, die sich je gemeldet haben (online zuerst)."""
-    known = _kv_get("devices_known", {}) or {}
+    known = _known_da()
     now = time.time()
     ids = {k for k in known if _KNOTEN_RE.match(k)} | set(_knoten_ids(False))
     out = []
@@ -75297,10 +75369,7 @@ async def knoten_action(request: Request):
             _kv_set("device_names", names)
             return JSONResponse({"ok": True})
         if a == "vergessen":
-            known = _kv_get("devices_known", {}) or {}
-            known.pop(kid, None)
-            _kv_set("devices_known", known)
-            _devices.pop(kid, None)
+            _dev_entfernen(kid)
             return JSONResponse({"ok": True})
         acts = {"info": ("knoten_info", {}, 40), "usb": ("knoten_usb", {}, 60),
                 "wlan": ("knoten_wlan", {"aktion": d.get("unter") or "status", "ssid": d.get("ssid") or "", "passwort": d.get("passwort") or ""}, 90),
@@ -77726,7 +77795,7 @@ async def _r1_watch(dev: str, target: str) -> None:
                     g = _kv_get("r1_geraete", {}) or {}
                     jarvis = j["art"] != "r1_restore"
                     g["r1"] = {"name": "Rabbit R1", "jarvis": jarvis, "t": time.time(), "ueber": j.get("ziel_name"),
-                               "sicherung": j.get("sicherung")}
+                               "sicherung": j.get("sicherung"), "frisch": _dev_umbau(g.get("r1"), j["art"])}
                     _kv_set("r1_geraete", g)
                     try:
                         fact_add(("Svens Rabbit R1 läuft jetzt mit Android und der Jarvis-App als Startbildschirm und Sprachassistent "
@@ -79795,7 +79864,8 @@ async def _spot_watch(dev: str, target: str) -> None:
                 if ok:
                     g = _kv_get("r1_geraete", {}) or {}
                     jarvis = j.get("art") != "spot_restore"
-                    g["spot"] = {"name": "Echo Spot", "jarvis": jarvis, "t": time.time(), "ueber": j.get("ziel_name"), "sicherung": j.get("sicherung")}
+                    g["spot"] = {"name": "Echo Spot", "jarvis": jarvis, "t": time.time(), "ueber": j.get("ziel_name"), "sicherung": j.get("sicherung"),
+                                 "frisch": _dev_umbau(g.get("spot"), j.get("art"))}
                     _kv_set("r1_geraete", g)
                     try:
                         fact_add(f"Svens Amazon Echo Spot läuft mit TECHO5 (ohne Android) und dem Jarvis-Add-on (Stand {time.strftime('%d.%m.%Y')})."
@@ -83473,10 +83543,10 @@ def kern_set(geraet: str = "", stil: str = "", glut: bool | None = None) -> dict
 
 
 def _kern_geraete() -> list[dict]:
-    known = _kv_get("devices_known", {}) or {}
+    known, weg = _known_da(), _dev_weg()
     online = {d["id"] for d in _devices_list()}
     ids = list(dict.fromkeys([*online, *known.keys(), *(_kv_get("device_names", {}) or {}).keys(), *kern_get()["geraete"].keys()]))
-    return [{"id": i, "name": _dev_name(i), "online": i in online} for i in ids if i and i != "?"]
+    return [{"id": i, "name": _dev_name(i), "online": i in online} for i in ids if i and i != "?" and i not in weg]
 
 
 @app.get("/j/kern")
@@ -84104,7 +84174,7 @@ TOOL_BEREICHE = [
      "Ton an PC, Handy und Echo Spot: Tonausgabe/Toneingang wählen, Lautstärke, Mikrofon-Pegel, stumm, Balance, Programme, Fenster Audio"),
     ("onedrive", "OneDrive", ("onedrive",), ("onedrive", "one drive", "cloud", "datei", "ordner"),
      "OneDrive: Stand, abgleichen, Dateien suchen, Datei einlesen und lernen"),
-    ("jgeraete", "Jarvis-Geräte", ("geraete", "geraet_werte", "geraet_umbenennen", "geraet_befehl", "geraet_neustart"),
+    ("jgeraete", "Jarvis-Geräte", ("geraete", "geraet_werte", "geraet_umbenennen", "geraet_ausblenden", "geraet_befehl", "geraet_neustart"),
      ("gerät", "geraet", "handy", "akku", "online", "verbunden", "umbenenn", "home assistant", "ha ", "neu start", "neustart", "neu starten",
       "aktualisier", "update", "herunterfahr", "ausschalt", "energiespar", "reboot"),
      "Mit Jarvis verbundene Geräte (PC, Handy, Uhr, HA): wer ist online, Werte (CPU, RAM, Akku …), umbenennen, "
@@ -90455,8 +90525,7 @@ async def ue_ziele(request: Request):
     devs = [{"id": d["id"], "name": d["name"], "online": True, "ich": d["id"] == dev} for d in _devices_list()]
     if dev != "?" and not any(d["id"] == dev for d in devs):
         devs.insert(0, {"id": dev, "name": _ue_dev_name(dev), "online": True, "ich": True})
-    known = _kv_get("devices_known", {}) or {}
-    for k in known:
+    for k in _known_da():
         if not any(d["id"] == k for d in devs) and not _is_ha_dev(k):
             devs.append({"id": k, "name": _ue_dev_name(k), "online": False, "ich": False})
     speakers, ha_ok, tts = [], _ha_ready(), ""
@@ -90615,7 +90684,7 @@ def _ue_find_devices(words: str) -> list[str]:
     """„Handy“, „PC“, „Tablet“ oder ein Gerätename -> Geräte-ids (online zuerst)."""
     low = _norm_de(words or "").lower()
     found = []
-    known = _kv_get("devices_known", {}) or {}
+    known = _known_da()
     for d in [*_devices_list(), *({"id": k, "name": _ue_dev_name(k)} for k in known)]:
         nm = _norm_de(d["name"]).lower()
         ua = ((_devices.get(d["id"]) or {}).get("ua") or (known.get(d["id"]) or {}).get("ua") or "").lower()
@@ -97858,7 +97927,7 @@ def _gs_find(items: list, q: str) -> dict | None:
 def _gs_known_devs() -> list[dict]:
     known = _kv_get("devices_known", {}) or {}
     now = time.time()
-    ids = set(_devices) | {k for k, v in known.items() if now - float(v.get("seen", 0) or 0) < 30 * 86400}
+    ids = (set(_devices) | {k for k, v in known.items() if now - float(v.get("seen", 0) or 0) < 30 * 86400}) - _dev_weg(known)
     out = []
     for k in ids:
         if not _DEVICE_RE.match(k or "") or k in ("telefon", "discord", "sms", "ha"):

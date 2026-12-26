@@ -1165,6 +1165,7 @@ Hinweise:
 - Damit Jarvis Geräte schalten kann, braucht er seine eigene Home-Assistant-Verbindung im HUD
   (Einstellungen → Zugangsdaten → Home Assistant).
 - Im HUD erscheint Home Assistant als Gerät `homeassistant` (Geräteliste, Konsole).
+- Geräte, die es nicht mehr gibt (neu aufgespielt oder neu angemeldet), zeigt Jarvis nirgends mehr. Von Hand: Gerät offline → **Entfernen**, oder „Nimm den alten Echo aus der Liste“. Meldet es sich wieder, ist es zurück.
 - HACS meldet nur ein Update, wenn sich die Integration selbst ändert: Jede neue Version
   (`custom_components/jarvis/manifest.json`) bekommt automatisch ein eigenes Release `ha-v…`.
   Änderungen an HUD, Server oder App lösen in Home Assistant kein Update aus.

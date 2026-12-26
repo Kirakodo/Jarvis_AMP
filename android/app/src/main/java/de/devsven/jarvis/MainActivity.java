@@ -533,7 +533,7 @@ public class MainActivity extends Activity {
                 if (ck != null) Pin.prefs(MainActivity.this).edit().putString("cookie", ck).apply();
                 v.evaluateJavascript("localStorage.getItem('jarvis.device')", id -> {
                     String d = id == null ? "" : id.replace("\"", "");
-                    if (d.matches("[A-Za-z0-9_-]{3,40}")) Pin.prefs(MainActivity.this).edit().putString("device", d).apply();
+                    if (d.matches("[A-Za-z0-9_-]{3,40}") && !d.equals("null") && !d.equals("undefined")) Pin.prefs(MainActivity.this).edit().putString("device", d).apply();
                     if (Build.VERSION.SDK_INT >= 33 && !askedNotify && !has(Manifest.permission.POST_NOTIFICATIONS)) {
                         askedNotify = true;
                         requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);

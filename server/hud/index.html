@@ -11353,7 +11353,7 @@ const DEVD = {
       ? `<div class="devd-rings rings">${ringsHTML("dd")}</div>` : "";
     box.innerHTML = `<div class="devd-name"><input type="text" id="devd-newname" maxlength="40" value="${E(d.custom_name || d.own_name || "")}" placeholder="${E(d.name)}" aria-label="Name">
       <button class="small-btn" data-act="devd-rename">Umbenennen</button>${d.id === DEVICE_ID ? "" : d.banned ? `<button class="small-btn" data-act="devd-mod" data-mod="unban">Entsperren</button>`
-        : `${d.online ? `<button class="small-btn" data-act="devd-mod" data-mod="kick" title="Abmelden: muss das Passwort neu eingeben">Kick</button>` : ""}<button class="small-btn" data-act="devd-mod" data-mod="ban" title="Sperren, bis du es wieder freigibst">Sperren</button>`}${d.online ? "" : `<button class="small-btn" data-act="devd-forget" title="Aus der Liste entfernen">Vergessen</button>`}</div>
+        : `${d.online ? `<button class="small-btn" data-act="devd-mod" data-mod="kick" title="Abmelden: muss das Passwort neu eingeben">Kick</button>` : ""}<button class="small-btn" data-act="devd-mod" data-mod="ban" title="Sperren, bis du es wieder freigibst">Sperren</button>`}${d.online ? "" : `<button class="small-btn" data-act="devd-forget" title="Gibt es nicht mehr: aus allen Listen nehmen">Entfernen</button>`}</div>
       ${this.cmdsHTML(d)}${rings}<table class="devd-tbl">${rows.join("")}</table>`;
     if (rings) {
       const cpu = s.cpu !== undefined ? s.cpu : s.cpu_freq_percent;
@@ -11394,11 +11394,12 @@ const DEVD = {
     try { const j = await (await jpost(`/j/devices/${encodeURIComponent(this.sel)}/${action}`)).json(); if (j.message) toast(j.message); } catch {}
     this.load(); poll();
   },
-  async forget() {
-    if (!(await jConfirm("Gerät aus der Liste entfernen? Meldet es sich wieder, taucht es neu auf.", { ok: "Entfernen", danger: true }))) return;
-    await fetch("/j/devices/" + encodeURIComponent(this.sel), { method: "DELETE" }).catch(() => {});
-    this.sel = ""; this.load();
+  async weg(id) {
+    if (!(await jConfirm("Gerät aus allen Listen entfernen? Meldet es sich wieder, ist es zurück.", { ok: "Entfernen", danger: true }))) return false;
+    try { if (!(await fetch("/j/devices/" + encodeURIComponent(id), { method: "DELETE" })).ok) throw 0; } catch { toast("Entfernen hat nicht geklappt"); return false; }
+    toast("Gerät entfernt"); return true;
   },
+  async forget() { if (await this.weg(this.sel)) { this.sel = ""; this.load(); } },
 };
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
@@ -26883,7 +26884,7 @@ const SPOT = (() => {
         + (s.cpu != null ? GK.bar("CPU", s.cpu, Math.round(s.cpu) + " %") : "") + (s.ram_percent != null ? GK.bar("RAM", s.ram_percent, s.ram_total_gb ? `${E(s.ram_used_gb)} / ${E(s.ram_total_gb)} GB` : Math.round(s.ram_percent) + " %") : "")
         + (s.disk_percent != null ? GK.bar("Speicher", s.disk_percent, Math.round(s.disk_percent) + " %") : "")
         + GK.mut([b && b.temp_c != null && E(b.temp_c) + " °C", s.net && E(s.net), x.ip && E(x.ip)].filter(Boolean).join(" · ")) + GK.mut(x.online ? "Hört auf das Wachwort: " + (x.wake ? "ja" : "nein") : x.seen ? "Zuletzt da: " + E(ago(x.seen)) : ""),
-      btns: GK.btn("Ansicht", "spot-tab", { t: "ansicht" }) + GK.btn("Tasten", "spot-tab", { t: "tasten" }) + bef });
+      btns: GK.btn("Ansicht", "spot-tab", { t: "ansicht" }) + GK.btn("Tasten", "spot-tab", { t: "tasten" }) + bef + (x.online || x.banned ? "" : GK.btn("Entfernen", "spot-weg", i, "", 'title="Gibt es nicht mehr: aus allen Listen nehmen"')) });
   }
   const t5Karte = g => GK.card({ n: E(g.name), weg: !g.verbunden, z: g.verbunden ? ["verbunden", "gut"] : ["nicht verbunden", "aus"], body: GK.mut(`TECHO5 (ohne Android) · Add-on ${E(g.version || "?")}`) + (g.fehler && g.fehler.length ? `<div class="gk-fe">${E(g.fehler[g.fehler.length - 1])}</div>` : ""),
     btns: GK.btn("Ohne PC einrichten", "spot-t5-ohne") + GK.btn("Einrichten oder WLAN", "spot-tab", { t: "techo5" }) + GK.btn("Zurück zu Android", "spot-tab", { t: "techo5" }) });
@@ -27281,6 +27282,8 @@ const SPOT = (() => {
     if (a === "spot-close") return open(false);
     if (a === "spot-rund") { await open(false); try { RUND.open(true); } catch {} return; }
     if (a === "spot-r1") { await open(false); try { R1.open(true); } catch {} return; }
+    if (a === "spot-weg") {   // Echo gibt es nicht mehr: überall ausblenden
+      if (await DEVD.weg(b.dataset.id)) uebLaden(); return; }
     if (a === "spot-bef") {   // Neustart, App-Update … am Echo (gleiche Befehle wie im Fenster Geräte)
       const x = (S.dev || []).find(y => y.id === b.dataset.id), c = x && (x.befehle || []).find(y => y.id === b.dataset.b); if (!c) return;
       if (c.kritisch && !(await jConfirm(`${x.name}: ${c.n}?\n\n${c.hint}`, { ok: c.n, danger: true }))) return;

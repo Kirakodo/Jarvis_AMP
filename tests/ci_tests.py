@@ -187,6 +187,7 @@ TESTS: list[dict] = [
     dict(name="Schutz vor versteckten Anweisungen (Prompt-Injection, git-Backup-Kampagne)", cmd=[["py", "tests/injektion_test.py"]], s=57),
     dict(name="Home Assistant als Brücke zu ESP-/ThinkKira-Geräten (Bluetooth, USB, WLAN)", cmd=[["py", "tests/ha_bruecke_test.py"]], s=68),
     dict(name="Home-Assistant-Werte ohne HUD (HA-API, Integration, Sprache)", cmd=[["py", "tests/ha_werte_test.py"]], s=68),
+    dict(name="Nicht vorhandene Geräte nirgends zeigen (neu aufgespielt, entfernt, ohne Kennung)", cmd=[["py", "tests/geraete_weg_test.py"]], s=55),
     dict(name="Geräte-Fenster: Neustart/Update/beides je Gerät (PC, Knoten, App, HA, Sprache)", cmd=[["py", "tests/geraete_befehle_test.py"]], s=55),
     dict(name="RE-Labor (Reverse Engineering: Firmware, PE, APK, PCAP, 3D)", cmd=[["py", "tests/re_test.py"]], s=48),
     dict(name="RE-Labor: Geräte anschließen, erkennen, zerlegen (nachgebaute Brücken)", cmd=[["py", "tests/re_geraete_test.py"]], s=56),
