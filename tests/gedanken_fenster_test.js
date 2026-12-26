@@ -1,4 +1,4 @@
-/* Fenster „Gedanken“ im echten Browser (PC und Handy): Server antwortet nicht = klare Meldung statt ewig „Lade…“, nie mehrere Abfragen gleichzeitig,
+/* Fenster „Gedanken“ im echten Browser (PC und Handy): nichts flackert, wartende Dateien sind antippbar, Server antwortet nicht = klare Meldung statt ewig „Lade…“, nie mehrere Abfragen gleichzeitig,
    danach Liste mit Fortschritt und Restzeit, OneDrive-Karte mit Gesamtstand, nichts ragt über den Rand.
    Aufruf: node tests/gedanken_fenster_test.js [Ordner für Bilder]   (nur Node ab 22 und Chrome, keine Pakete) */
 "use strict";
@@ -18,7 +18,7 @@ function attrappe() {
     { id: 8, ts: t - 20, device: "jarvis", text: "„Steuerbescheid 2025 mit sehr langem Dateinamen.pdf“ einlesen", files: [], status: "denkt", n: 1, count: { denkt: 1 }, now: "Zusammenfassung wird geschrieben", fort: { pct: 48, rest: 22, art: "erfahrung", text: "" } },
     { id: 7, ts: t - 9, device: "jarvis", text: "Etwas <b>Neues</b>", files: [], status: "denkt", n: 1, count: { denkt: 1 }, now: "", fort: { pct: null, rest: null, art: "offen", text: "" } },
     { id: 6, ts: t - 4000, device: "PC", text: "Vergleiche die Verträge", files: [], status: "fertig", n: 3, count: { fertig: 3 } }];
-  window.__G = { modus: "haengt", offen: 0, max: 0, n: 0, post: [], od: { gelernt: 1240, offen: 3105, fehler: 7, gesamt: 4352, pct: 28, rest: 187000, laeuft: true, pausiert: false, phase: "lernen", geprueft: 4400, datei: "Steuerbescheid 2025 mit sehr langem Dateinamen.pdf", naechster: 0, je_lauf: 20, pause: 600, von_selbst: true, error: "" } };
+  window.__G = { lesen: [{ id: 71, ts: t - 90000, name: "Arztbrief 2024.pdf", platz: 1, rest: 45 }, { id: 72, ts: t - 80000, name: "Scan <i>2</i>.pdf", platz: 2, rest: null }], neu: null, modus: "haengt", offen: 0, max: 0, n: 0, post: [], od: { gelernt: 1240, offen: 3105, fehler: 7, gesamt: 4352, pct: 28, rest: 187000, laeuft: true, pausiert: false, phase: "lernen", geprueft: 4400, datei: "Steuerbescheid 2025 mit sehr langem Dateinamen.pdf", naechster: 0, je_lauf: 20, pause: 600, von_selbst: true, error: "" } };
   window.fetch = async (u, o = {}) => {
     const p = new URL(typeof u === "string" ? u : u.url, location.href).pathname;
     if (p === "/j/tasks" && (o.method || "GET") === "GET") {
@@ -26,10 +26,14 @@ function attrappe() {
       try {
         if (G.modus === "haengt") await new Promise((r, j) => { G.los = r; o.signal && o.signal.addEventListener("abort", () => j(new DOMException("x", "AbortError"))); });
         if (G.modus === "kaputt") return json({ detail: "Datenbank gesperrt" }, 500);
-        return json({ tasks: T, reading: [], running: 3, onedrive: G.od });
+        if (G.zaehlen) T[0].fort.pct = Math.min(99, T[0].fort.pct + 1);
+        return json({ tasks: G.neu ? [G.neu, ...T] : T, reading: G.lesen, reading_n: G.lesen.length && 25, running: 3, onedrive: G.od });
       } finally { G.offen--; }
     }
     if (/^\/j\/tasks\/\d+$/.test(p)) { const x = T.find(x => x.id === +p.split("/").pop()); return json({ ...x, thoughts: [{ id: 1, n: 1, kind: "schritt", title: "Ordner auf Änderungen prüfen", status: "fertig", started: t - 340, ended: t - 300 }, { id: 2, n: 2, kind: "schritt", title: "Dateien laden und lernen", status: "denkt", started: t - 300 }], log: [{ ts: t - 340, t: "Gestartet" }], info: "" }); }
+    const G = window.__G, d = p.match(/^\/j\/files\/(\d+)(\/lesen)?$/);
+    if (d && d[2]) { G.post.push(p + (o.body || "")); return json({ ok: true, msg: "ok" }); }
+    if (d) return json({ id: +d[1], ts: t - 90000, name: "Arztbrief 2024.pdf", size: 345678, status: "verarbeite", origin: "onedrive", how: "", summary: "" });
     if (p === "/j/onedrive/sync") { window.__G.post.push(p); return json({ ok: true, msg: "" }); }
     return echt(u, o);
   };
@@ -85,6 +89,22 @@ function attrappe() {
       const breit = await js(() => { const b = document.querySelector("#th-dlg .dlg-body"), r = b.getBoundingClientRect(); return [...b.querySelectorAll("*")].filter(e => e.checkVisibility() && !e.closest("svg, .bar")).filter(e => { const q = e.getBoundingClientRect(); return q.width && (q.right > r.right + 1 || q.left < r.left - 1); }).map(e => e.className || e.tagName).slice(0, 5); });
       ok(!breit.length, `${wo}: ragt über den Rand: ${breit.join(" | ")}`);
       await bild("gedanken");
+      // Kein Flackern: dieselben Elemente bleiben über mehrere Abfragen stehen, nur Zahlen ändern sich
+      await js(() => { const m = {}; document.querySelectorAll("#th-tasks > *, #th-detail .acts button, #th-detail .th-cur .dot, #th-detail .th-row").forEach((e, i) => { e.__m = i + 1; }); __G.alt = document.querySelectorAll("#th-tasks > *").length; __G.n0 = __G.n; __G.zaehlen = true; __G.pct0 = document.querySelector('#th-tasks [data-k="t9"] .fort b').textContent; });
+      await bis(() => js(() => __G.n >= __G.n0 + 3), 12000, "drei weitere Abfragen"); await warte(300);
+      const fl = await js(() => ({ neu: [...document.querySelectorAll("#th-tasks > *, #th-detail .acts button, #th-detail .th-cur .dot, #th-detail .th-row")].filter(e => !e.__m).map(e => e.outerHTML.slice(0, 80)), n: document.querySelectorAll("#th-tasks > *").length === __G.alt, pct: document.querySelector('#th-tasks [data-k="t9"] .fort b').textContent !== __G.pct0 }));
+      ok(!fl.neu.length && fl.n, `${wo}: flackert, neu aufgebaut: ${fl.neu.join(" | ")}`); ok(fl.pct, `${wo}: Fortschritt aktualisiert sich nicht mehr`);
+      // Wartende Dateien: Zeit steht da, antippen zeigt Einzelheiten, Knöpfe wirken, danach springt es auf den Gedanken
+      ok(/WARTET AUFS EINLESEN/i.test(l) && l.includes("Kommt als Nächstes dran") && l.includes("noch ca. 45 s") && l.includes("Scan <i>2</i>.pdf") && l.includes("und 23 weitere"), `${wo}: wartende Dateien unvollständig: ${l.slice(0, 900)}`);
+      const mitte = await js(() => { const b = document.querySelector('#th-tasks [data-k="f71"]'); b.scrollIntoView({ block: "center" }); const q = b.getBoundingClientRect(); return [q.left + q.width / 2, q.top + q.height / 2]; });
+      for (const type of ["mousePressed", "mouseReleased"]) { await c("Input.dispatchMouseEvent", { type, x: mitte[0], y: mitte[1], button: "left", clickCount: 1 }); if (type === "mousePressed") await warte(2600); }  // langsam gedrückt, dazwischen eine Aktualisierung
+      ok(await bis(() => js(() => { const e = document.querySelector("#th-detail"); return e.textContent.includes("Arztbrief 2024.pdf") && e.innerText.includes("338 KB") && e.innerText.includes("aus OneDrive") && !!document.querySelector('#th-tasks [data-k="f71"].sel'); }), 5000, "").catch(() => false), `${wo}: wartende Datei lässt sich nicht antippen: ${await js(() => document.querySelector("#th-detail").innerText)}`);
+      await warte(700); await bild("gedanken-datei");
+      for (const a of ["th-lesen", "th-lesen-aus"]) { await js(a => document.querySelector(`#th-detail [data-act="${a}"]`).click(), a); await warte(300); }
+      ok(await js(() => JSON.stringify(__G.post)) === JSON.stringify(["/j/files/71/lesen{}", '/j/files/71/lesen{"stopp":true}']), `${wo}: Knöpfe der Datei: ${await js(() => JSON.stringify(__G.post))}`);
+      await js(() => { __G.post.length = 0; __G.lesen = []; __G.neu = { id: 8, ts: Date.now() / 1000, device: "jarvis", text: "Gelesen", files: [], status: "denkt", n: 1, count: { denkt: 1 }, now: "", datei: 71, fort: { pct: null, rest: null, art: "offen", text: "" } }; });
+      ok(await bis(() => js(() => TASKS.datei === 0 && TASKS.sel === 8), 6000, "").catch(() => false), `${wo}: springt nicht auf den Gedanken der Datei`);
+      await js(() => { __G.neu = null; });
       await js(() => { Object.assign(__G.od, { laeuft: false, phase: "", datei: "", naechster: Date.now() / 1000 + 400 }); });
       ok(await bis(async () => (await liste()).includes("Kurze Pause, weiter gegen"), 5000, "").catch(() => false), `${wo}: Pause zwischen zwei Läufen nicht sichtbar`);
       await js(() => document.querySelector('#th-tasks [data-act="th-od"]').click()); await warte(400);

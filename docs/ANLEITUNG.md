@@ -276,7 +276,7 @@ Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit 
 | Gedächtnis | Gedächtnis · Verlauf · Gehirn |
 | Mitschreiben & Übersetzen | Zuhören · Meeting · Live-Übersetzer (Karten-Seite) |
 | Server | AMP · Root-Server · Hacker-Terminal |
-| Geräte | Geräte (ESP) · Cluster · Knoten · Geräte flashen · Rabbit R1 · Echo Spot · Rundes Display · WLAN-Sensor · Netz-Radar · Signale |
+| Geräte | Geräte (ESP) · Cluster · Alte Handys · Knoten · Geräte flashen · Rabbit R1 · Echo Spot · Rundes Display · WLAN-Sensor · Netz-Radar · Signale |
 | Fernwartung | Fernsteuerung · Diagnose |
 | Sicherheit | Sicherheit · Deepfake-Prüfer |
 | Simulieren | Android · Windows · Linux · Standort simulieren · Simulationen |
@@ -1491,6 +1491,9 @@ weiter“, „Beende den Gedanken“ (mit „alle“ für alle laufenden).
 **Fortschritt und Restzeit:** Jeder laufende Gedanke zeigt einen Balken, Prozent und die geschätzte Restzeit mit Uhrzeit.
 Gemessen wird am Tempo (z. B. 6 von 20 Dateien), sonst geschätzt aus früheren gleichen Arbeiten („ca.“). Gibt es noch
 keine Erfahrung, steht dort „Restzeit noch unbekannt“. Per Sprache: „Wie weit bist du mit den Gedanken?“.
+
+**Wartet aufs Einlesen:** Startet der Server mitten im Einlesen neu, liest Jarvis die übrigen Dateien danach von selbst weiter,
+eine nach der anderen. Antippen zeigt Platz in der Reihe und Restzeit, dazu **Jetzt einlesen** und **Nicht einlesen**.
 
 Ohne Dateien: Lange Aufgaben (z. B. mit Aufzählung, „vergleiche …“, „plane …“) oder Nachrichten, die mit „Aufgabe:“
 beginnen, plant die KI in bis zu 8 Schritte, auch mit Websuche und Schritten, die auf andere warten. Lohnt sich das
@@ -2905,6 +2908,30 @@ liegen auf der Grafikkarte, der Rest im Arbeitsspeicher. So läuft es auch, wenn
 - **Sprache:** „Welche Geräte rechnen mit?“, „Mein PC soll nicht mitrechnen“, „Cluster an/aus“, „Nimm höchstens 30 Prozent vom PC“.
 - Passt zu „Lokal zuerst“: Schreibt das lokale Modell auf dem PC schnell genug, springt seltener eine Bezahl-KI ein.
 - Ganz abschalten: `JARVIS_CLUSTER=0` (Server oder Gerät).
+
+### Alte Handys rechnen mit
+
+Ein altes Handy gibt nur noch seine Rechenleistung an den Cluster und zeigt auf dem Bildschirm eine Konsole. Es hilft bei Texterkennung und beim
+Abschreiben langer Aufnahmen. Chat-Antworten macht es kaum schneller.
+
+1. Handy per USB-Datenkabel an einen PC oder Raspberry Pi mit Jarvis stecken.
+2. Am Handy: Einstellungen → Telefoninfo → Softwareinformationen → 7-mal auf „Buildnummer“ tippen.
+3. Einstellungen → Entwickleroptionen → „USB-Debugging“ einschalten und die Frage am Handy bestätigen.
+4. Werkzeuge → Geräte → Alte Handys: Jarvis zeigt das Modell von selbst. „Für den Cluster einrichten“ drücken.
+5. PIN am Handy ausschalten, dann rechnet es nach einem Neustart von selbst weiter.
+
+| | Einrichten (empfohlen) | Umflashen |
+| --- | --- | --- |
+| Was passiert | Helfer-App kommt aufs vorhandene Android | LineageOS ersetzt Samsungs System, danach die Helfer-App |
+| Löscht etwas | nein | **alles**, Garantie und Knox sind für immer weg |
+| Geht mit | jedem Android ab 7 | manchen Samsung-Modellen, Jarvis sagt es dazu |
+| Dauer | etwa 2 Minuten | etwa eine Stunde, zwischendurch Tasten am Handy drücken |
+
+- **Dein eigenes Handy ist geschützt:** Jarvis nimmt nur Handys, die wirklich am USB-Kabel stecken, nie über WLAN-Debugging. Handys mit SIM-Karte oder mit
+  deiner normalen Jarvis-App fasst es nicht an. Vor jedem Start bestätigst du genau dieses eine Modell, beim kleinsten Zweifel bricht Jarvis ab.
+- **Akku:** Rechnet nur am Ladegerät, Pause ab 40 °C. Kühl hinlegen. Wölbt sich der Akku, das Handy nicht mehr benutzen.
+- **Konsole:** auf dem Handy, im Fenster „Alte Handys“ und im Fenster „Cluster“.
+- **Sprache:** „Richte mein altes Handy für den Cluster ein“, „Was machen meine alten Handys?“, „Mein altes Handy soll nicht mehr mitrechnen“.
 
 ## Design
 

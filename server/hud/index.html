@@ -11904,6 +11904,8 @@ document.addEventListener("click", e => {
   else if (act === "th-del") TASKS.del(+b.dataset.id);
   else if (act === "th-clear") TASKS.clear();
   else if (act === "th-od") TASKS.odJetzt();
+  else if (act === "th-datei") TASKS.pickDatei(+b.dataset.id);
+  else if (act === "th-lesen" || act === "th-lesen-aus") TASKS.lesen(+b.dataset.id, act === "th-lesen-aus");
   else if (act === "hist-pick") HIST.pick(+b.dataset.id);
   else if (act === "boot-test") { openDrawer(false); try { DS.open(false); } catch {} runBoot(true); }
 });
@@ -11970,6 +11972,7 @@ function showAnswer(j) {
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
   if (j.knoten && typeof KNOT !== "undefined") KNOT.open(true);
   if (j.r1 && typeof R1 !== "undefined") R1.voice(j.r1);
+  if (j.althandy && typeof HANDY !== "undefined") HANDY.voice(j.althandy);
   if (j.spot && typeof SPOT !== "undefined") SPOT.voice(j.spot);
   if (j.rund && typeof RUND !== "undefined") RUND.voice(j.rund);
   if (j.audio && typeof AUD !== "undefined") AUD.voice(j.audio);
@@ -13511,8 +13514,8 @@ const THOUGHTS = {
     const running = th.filter(x => x.status === "denkt").length;
     const head = task.status === "denkt" ? `${task.paused ? "⏸ pausiert · " : running ? running + " denken gerade · " : ""}${done}/${th.length}` : `${th.length} Gedanken · ${task.status === "fertig" ? "fertig" : task.status}`;
     const openRows = new Set([...d.querySelectorAll(".th-out")].map(o => +o.dataset.id));
-    d.innerHTML = `<summary><svg class="i"><use href="#i-brain"/></svg><span>GEDANKEN</span><span class="bar"><i style="width:${th.length ? Math.round(done / th.length * 100) : 0}%"></i></span><span class="cnt">${head}</span></summary>
-      <div class="th-list">${th.map(x => `<div class="th-row ${x.status}" data-th="${x.id}" title="${escapeHtml(x.status)}${x.via ? " · " + escapeHtml(viaText(x.via)) : ""}"><span class="dot"></span><span class="t"><small>${this.kindIcon[x.kind] || ""}</small>${escapeHtml(x.title)}</span><span class="s">${x.status === "wartet" ? "wartet" : this.secs(x)}</span></div>${x.status === "denkt" && x.output && !openRows.has(x.id) ? `<div class="th-now">${escapeHtml(String(x.output).split("\n")[0].slice(0, 220))}</div>` : ""}${openRows.has(x.id) ? this.outHtml(x) : ""}`).join("")}</div>`;
+    ruhig(d, `<summary><svg class="i"><use href="#i-brain"/></svg><span>GEDANKEN</span><span class="bar"><i style="width:${th.length ? Math.round(done / th.length * 100) : 0}%"></i></span><span class="cnt">${head}</span></summary>
+      <div class="th-list">${th.map(x => `<div class="th-row ${x.status}" data-th="${x.id}" title="${escapeHtml(x.status)}${x.via ? " · " + escapeHtml(viaText(x.via)) : ""}"><span class="dot"></span><span class="t"><small>${this.kindIcon[x.kind] || ""}</small>${escapeHtml(x.title)}</span><span class="s">${x.status === "wartet" ? "wartet" : this.secs(x)}</span></div>${x.status === "denkt" && x.output && !openRows.has(x.id) ? `<div class="th-now">${escapeHtml(String(x.output).split("\n")[0].slice(0, 220))}</div>` : ""}${openRows.has(x.id) ? this.outHtml(x) : ""}`).join("")}</div>`);
     d._data = task;
     d.querySelector(".th-list").onclick = async e => {
       const row = e.target.closest(".th-row"); if (!row) return;
@@ -13583,9 +13586,30 @@ const THOUGHTS = {
     return true;
   },
 };
+/* Ruhig neu zeichnen: nur ändern, was sich wirklich geändert hat. Ein neues innerHTML alle 2 s ließ alles flackern
+   (Animationen von vorn) und verschluckte Klicks, wenn der Knopf zwischen Drücken und Loslassen ersetzt wurde. data-k = gleicher Eintrag. */
+function ruhig(el, html) {
+  const t = document.createElement("template"); t.innerHTML = html;
+  const gleich = (a, b) => a.nodeType === b.nodeType && a.nodeName === b.nodeName && (a.nodeType !== 1 || (a.dataset?.k || "") === (b.dataset?.k || ""));
+  (function abgleich(alt, neu) {
+    let a = alt.firstChild;
+    for (const n of [...neu.childNodes]) {
+      let x = a;
+      if (x && !gleich(x, n)) { x = n.dataset?.k ? [...alt.children].find(c => gleich(c, n)) : null; if (x) alt.insertBefore(x, a); }
+      if (!x) { alt.insertBefore(n, a); continue; }
+      if (x === a) a = a.nextSibling;
+      if (x.isEqualNode(n)) continue;
+      if (x.nodeType !== 1) { x.nodeValue = n.nodeValue; continue; }
+      for (const { name } of [...x.attributes]) if (!n.hasAttribute(name)) x.removeAttribute(name);
+      for (const { name, value } of n.attributes) if (x.getAttribute(name) !== value) x.setAttribute(name, value);
+      abgleich(x, n);
+    }
+    while (a) { const w = a; a = a.nextSibling; w.remove(); }
+  })(el, t.content);
+}
 /* ---------- Menü „Gedanken“: alle Aufgaben, laufend und fertig ---------- */
 const TASKS = {
-  sel: 0, isOpen: false, timer: null,
+  sel: 0, datei: 0, last: null, isOpen: false, timer: null,
   ago(ts) { const s = Date.now() / 1000 - ts; return s < 60 ? "gerade eben" : s < 3600 ? `vor ${Math.round(s / 60)} Min.` : new Date(ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }); },
   badge(n) { for (const id of ["th-badge", "m-th-badge"]) { const b = $("#" + id); if (b) { b.hidden = !n; b.textContent = n; } } },
   open(on) {
@@ -13615,7 +13639,7 @@ const TASKS = {
     const f = pruef ? { pct: null, rest: null, art: "offen", text: `${n(o.geprueft)} Einträge geprüft` } : { pct: o.pct, rest: o.rest, art: "gemessen", text: "" };
     const was = o.pausiert ? "⏸ pausiert" : pruef ? "Sucht nach neuen und geänderten Dateien" : o.laeuft ? `Liest gerade: ${escapeHtml(o.datei || "…")}`
       : o.naechster ? `Kurze Pause, weiter gegen ${new Date(o.naechster * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : "Automatisches Lernen ist aus";
-    return `<div class="th-task th-od ${o.laeuft && !o.pausiert ? "denkt" : ""}"><span class="dot"></span><b>OneDrive einlesen</b>
+    return `<div data-k="od" class="th-task th-od ${o.laeuft && !o.pausiert ? "denkt" : ""}"><span class="dot"></span><b>OneDrive einlesen</b>
       <small class="zahlen">${n(o.gelernt)} von ${n(o.gesamt)} Dateien gelernt · ${n(o.offen)} warten${o.fehler ? ` · ${n(o.fehler)} nicht lesbar` : ""}</small>
       ${this.fort(f, o.pausiert)}<small class="now">▸ ${was}</small>
       ${o.error ? `<small class="bad">${escapeHtml(o.error)}</small>` : ""}
@@ -13647,24 +13671,54 @@ const TASKS = {
   show(j) {
     this.badge(j.running || 0);
     if (!this.isOpen) return;
-    j.reading = j.reading || [];
-    const run = j.tasks.filter(t => t.status === "denkt"), old = j.tasks.filter(t => t.status !== "denkt");
-    $("#th-info").textContent = `${run.length ? run.length + " läuft gerade" : "Nichts läuft gerade"} · ${j.tasks.length} Aufgaben${j.reading.length ? " · " + j.reading.length + " Dateien werden eingelesen" : ""}`;
+    this.last = j; j.reading = j.reading || [];
+    if (this.datei) {  // gewählte Datei wird jetzt gelesen (oder ist fertig): auf ihren Gedanken springen
+      const t = j.tasks.find(t => t.datei === this.datei);
+      if (t && !j.reading.some(f => f.id === this.datei)) { this.datei = 0; this.sel = t.id; }
+    }
+    const wart = j.reading_n || j.reading.length, run = j.tasks.filter(t => t.status === "denkt"), old = j.tasks.filter(t => t.status !== "denkt");
+    $("#th-info").textContent = `${run.length ? run.length + " läuft gerade" : "Nichts läuft gerade"} · ${j.tasks.length} Aufgaben${wart ? ` · ${wart} ${wart === 1 ? "Datei wartet" : "Dateien warten"}` : ""}`;
     const card = t => { const c = t.count || {}, done = (c.fertig || 0) + (c.Fehler || 0) + (c.abgebrochen || 0);
-      return `<button class="th-task ${t.status}${t.id === this.sel ? " sel" : ""}" data-act="th-pick" data-id="${t.id}"><span class="dot"></span><b>${escapeHtml(t.text)}</b>
+      return `<button class="th-task ${t.status}${t.id === this.sel && !this.datei ? " sel" : ""}" data-k="t${t.id}" data-act="th-pick" data-id="${t.id}"><span class="dot"></span><b>${escapeHtml(t.text)}</b>
         <small>${t.device === "jarvis" ? "⚙ von selbst · " : ""}${t.status === "denkt" ? `${t.paused ? "⏸ pausiert" : (c.denkt || 0) + " denken"} · ${done}/${t.n} fertig` : `${t.n} Gedanken · ${escapeHtml(t.status)}`} · ${this.ago(t.ts)}${t.files.length ? " · 📎 " + t.files.length : ""}</small>
         ${t.status === "denkt" && t.now ? `<small class="now">▸ ${escapeHtml(t.now)}</small>` : ""}
         ${t.status === "denkt" ? this.fort(t.fort, t.paused) : ""}</button>`; };
-    $("#th-tasks").innerHTML = this.odCard(j.onedrive) + (run.length ? '<div class="th-sec">LÄUFT GERADE</div>' + run.map(card).join("") : "")
-      + (j.reading.length ? '<div class="th-sec">WIRD EINGELESEN</div>' + j.reading.map(f => `<div class="th-task denkt"><span class="dot"></span><b>${escapeHtml(f.name)}</b><small>Datei wird gelesen · ${this.ago(f.ts)}</small></div>`).join("") : "")
-      + (old.length ? '<div class="th-sec">FERTIG</div>' + old.map(card).join("") : "")
-      || '<span class="hint">Noch keine Gedanken. Häng im Chat über die Büroklammer Dateien an und schreib eine Aufgabe dazu, oder gib Jarvis eine größere Aufgabe (z. B. „Aufgabe: …“).</span>';
+    const datei = f => `<button class="th-task wartet${f.id === this.datei ? " sel" : ""}" data-k="f${f.id}" data-act="th-datei" data-id="${f.id}"><span class="dot"></span><b>${escapeHtml(f.name)}</b>
+      <small>${this.platz(f)}</small><small class="fort">${f.rest != null ? this.rest(f.rest) : "Restzeit noch unbekannt"}</small></button>`;
+    ruhig($("#th-tasks"), (this.odCard(j.onedrive) + (run.length ? '<div class="th-sec" data-k="s-lauf">LÄUFT GERADE</div>' + run.map(card).join("") : "")
+      + (j.reading.length ? '<div class="th-sec" data-k="s-warten">WARTET AUFS EINLESEN</div>' + j.reading.map(datei).join("")
+        + (wart > j.reading.length ? `<span class="hint" data-k="mehr">und ${wart - j.reading.length} weitere</span>` : "") : "")
+      + (old.length ? '<div class="th-sec" data-k="s-fertig">FERTIG</div>' + old.map(card).join("") : ""))
+      || '<span class="hint">Noch keine Gedanken. Häng im Chat über die Büroklammer Dateien an und schreib eine Aufgabe dazu, oder gib Jarvis eine größere Aufgabe (z. B. „Aufgabe: …“).</span>');
+    if (this.datei) { this.dateiDetail(); return; }
     if (!this.sel && j.tasks.length) this.sel = (run[0] || j.tasks[0]).id;
     if (this.sel) this.detail();
   },
-  async pick(id) { this.sel = id; await this.load(); if (window.matchMedia("(max-width: 760px)").matches) $("#th-detail").scrollIntoView({ behavior: "smooth", block: "start" }); },
+  platz(f) { return f.platz === 1 ? "Kommt als Nächstes dran" : f.platz ? `Platz ${f.platz} in der Reihe` : "Wartet"; },
+  /* Wartende Datei angetippt: was es ist, wann sie dran ist, sofort einlesen oder weglassen */
+  async dateiDetail() {
+    const id = this.datei; let f; try { const r = await fetch(`/j/files/${id}`, { cache: "no-store" }); f = await r.json(); if (r.status === 404) f = { id, weg: true }; } catch { return; }
+    if (this.datei !== id || !f.id) return;
+    const box = $("#th-detail"), w = (this.last?.reading || []).find(x => x.id === id);
+    if (box._id !== "f" + id) { box._id = "f" + id; box.innerHTML = ""; }
+    const offen = f.status === "verarbeite", kb = (f.size || 0) / 1024;
+    const von = { onedrive: "aus OneDrive", upload: "hochgeladen", link: "aus einem Link", aufgabe: "aus dem Chat" }[f.origin] || (f.origin ? "Quelle: " + f.origin : "");
+    ruhig(box, f.weg ? '<span class="hint">Diese Datei gibt es nicht mehr.</span>' : `<h3>${escapeHtml(f.name)}</h3>
+      <span class="hint th-meta">${escapeHtml(["Hinzugefügt " + new Date(f.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }), kb ? (kb < 1024 ? Math.max(1, Math.round(kb)) + " KB" : (kb / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " MB") : "", von].filter(Boolean).join(" · "))}</span>
+      <div class="th-info"><b>STAND</b>${w ? `${this.platz(w)}. Jarvis liest eine Datei nach der anderen.${w.rest != null ? ` Bis diese fertig ist: ${this.rest(w.rest)}.` : ""}` : offen ? "Wird gleich gelesen." : escapeHtml(f.status + (f.how ? ": " + f.how : ""))}</div>
+      ${f.summary ? `<div class="th-res">${escapeHtml(f.summary)}</div>` : ""}
+      <div class="acts">${offen || f.status === "Fehler" ? `<button class="small-btn" data-act="th-lesen" data-id="${id}">Jetzt einlesen</button>` : ""}${offen ? ` <button class="small-btn" data-act="th-lesen-aus" data-id="${id}">Nicht einlesen</button>` : ""}</div>`);
+  },
+  async lesen(id, stopp) {
+    const j = await (await jpost(`/j/files/${id}/lesen`, stopp ? { stopp: true } : {})).json().catch(() => ({}));
+    toast(j.msg || "Das ging nicht"); setTimeout(() => this.load(), 400);
+  },
+  zeigDetail() { if (window.matchMedia("(max-width: 760px)").matches) $("#th-detail").scrollIntoView({ behavior: "smooth", block: "start" }); },
+  pickDatei(id) { this.datei = id; if (this.last) this.show(this.last); this.zeigDetail(); },
+  pick(id) { this.datei = 0; this.sel = id; if (this.last) this.show(this.last); else this.load(); this.zeigDetail(); },
   async detail() {
-    let t; try { t = await (await fetch(`/j/tasks/${this.sel}?full=1`, { cache: "no-store" })).json(); } catch { return; }
+    const sel = this.sel; let t; try { t = await (await fetch(`/j/tasks/${sel}?full=1`, { cache: "no-store" })).json(); } catch { return; }
+    if (this.sel !== sel || this.datei) return;  // inzwischen etwas anderes angetippt
     if (!t || !t.id) { this.sel = 0; return; }
     const box = $("#th-detail");
     if (box._id !== t.id) {
@@ -13677,17 +13731,17 @@ const TASKS = {
     const info = box.querySelector(".th-info");
     info.hidden = !t.info; if (t.info && info._v !== t.info) { info._v = t.info; info.innerHTML = `<b>WORUM ES GEHT</b>${escapeHtml(t.info)}`; }
     const fo = box.querySelector(".th-fort");
-    fo.hidden = t.status !== "denkt"; if (!fo.hidden) fo.innerHTML = this.fort(t.fort, t.paused, true);
+    fo.hidden = t.status !== "denkt"; if (!fo.hidden) ruhig(fo, this.fort(t.fort, t.paused, true));
     const cur = box.querySelector(".th-cur");
     cur.hidden = !(t.status === "denkt" && t.now);
-    if (!cur.hidden) cur.innerHTML = `<span class="dot"></span><span><b>${t.paused ? "PAUSIERT BEI" : "GERADE"}</b>${escapeHtml(t.now)}</span>`;
+    if (!cur.hidden) ruhig(cur, `<span class="dot"></span><span><b>${t.paused ? "PAUSIERT BEI" : "GERADE"}</b>${escapeHtml(t.now)}</span>`);
     this.logFill(box.querySelector(".th-log"), t.log || []);
     const res = box.querySelector(".th-res");
     if (t.result && res._v !== t.result) { res._v = t.result; res.innerHTML = renderMarkdown(t.result); }
     res.hidden = !t.result;
-    box.querySelector(".acts").innerHTML = t.status === "denkt" ? (t.paused ? `<button class="small-btn" data-act="th-resume" data-id="${t.id}">Fortsetzen</button>` : `<button class="small-btn" data-act="th-pause" data-id="${t.id}">Pausieren</button>`)
+    ruhig(box.querySelector(":scope > .acts"), t.status === "denkt" ? (t.paused ? `<button class="small-btn" data-act="th-resume" data-id="${t.id}">Fortsetzen</button>` : `<button class="small-btn" data-act="th-pause" data-id="${t.id}">Pausieren</button>`)
         + ` <button class="small-btn" data-act="th-stop" data-id="${t.id}">Beenden</button>`
-      : `<button class="small-btn" data-act="th-del" data-id="${t.id}">Aus der Liste löschen</button>`;
+      : `<button class="small-btn" data-act="th-del" data-id="${t.id}">Aus der Liste löschen</button>`);
   },
   meta(t) {
     const d = new Date(t.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "medium" });
@@ -16314,6 +16368,7 @@ const ASSIST = {
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
     if (c.knoten && typeof KNOT !== "undefined") KNOT.open(true);
     if (c.r1 && typeof R1 !== "undefined") R1.voice(c.r1);
+    if (c.althandy && typeof HANDY !== "undefined") HANDY.voice(c.althandy);
     if (c.spot && typeof SPOT !== "undefined") SPOT.voice(c.spot);
     if (c.rund && typeof RUND !== "undefined") RUND.voice(c.rund);
     if (c.wege && typeof WEGE !== "undefined") WEGE.voice(c.wege);
@@ -26342,6 +26397,7 @@ const WEGE = (() => {
     open(false);
     if (f === "spot") return SPOT.open(true, t || undefined, "spot");
     if (f === "r1") return R1.open(true);
+    if (f === "handy") return HANDY.open(true);
     if (f === "rund") return RUND.open(true);
     if (f === "espdev") return ESPDEV.open(true);
     if (f === "knoten") return KNOT.open(true);
@@ -26579,35 +26635,164 @@ try { renderSheet(); } catch {}
 </script>
 <style>
   /* ================= Rabbit R1 ================= */
-  :is(#r1-dlg, #rund-dlg) .r1-card { padding: 10px 12px; margin: 8px 0; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: var(--radius, 12px); background: rgba(255,255,255,.03); min-width: 0; }
-  :is(#r1-dlg, #rund-dlg) .r1-card h4 { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  :is(#r1-dlg, #rund-dlg) .r1-card p { margin: 6px 0; overflow-wrap: anywhere; }
-  :is(#r1-dlg, #rund-dlg) .r1-risk { border-color: rgba(229, 192, 123, .55); }
-  :is(#r1-dlg, #rund-dlg) .r1-job.ok { border-color: rgba(80, 200, 120, .6); }
-  :is(#r1-dlg, #rund-dlg) .r1-job.bad { border-color: rgba(230, 90, 90, .6); }
-  :is(#r1-dlg, #rund-dlg) .r1-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
-  :is(#r1-dlg, #rund-dlg) .r1-bar i { display: block; height: 100%; background: var(--accent, #22d3ee); transition: width .4s; }
-  :is(#r1-dlg, #rund-dlg) .r1-pct { font-size: 12.5px; opacity: .8; margin-top: 4px; }
-  :is(#r1-dlg, #rund-dlg) .r1-do { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: rgba(229, 192, 123, .14); }
-  :is(#r1-dlg, #rund-dlg) .r1-do svg { flex: 0 0 auto; width: 20px; height: 20px; }
-  :is(#r1-dlg, #rund-dlg) .r1-do b { overflow-wrap: anywhere; }
-  :is(#r1-dlg, #rund-dlg) .r1-steps { margin: 6px 0; padding-left: 20px; font-size: 13px; }
-  :is(#r1-dlg, #rund-dlg) .r1-steps li { opacity: .55; margin: 2px 0; }
-  :is(#r1-dlg, #rund-dlg) .r1-steps li.done { opacity: .9; }
-  :is(#r1-dlg, #rund-dlg) .r1-steps li.done::marker { color: rgb(80, 200, 120); }
-  :is(#r1-dlg, #rund-dlg) .r1-steps li.now { opacity: 1; font-weight: 600; color: var(--accent, #22d3ee); }
-  :is(#r1-dlg, #rund-dlg) .r1-pre { margin: 6px 0; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
-  :is(#r1-dlg, #rund-dlg) .r1-h { margin: 14px 0 6px; font-size: 13.5px; opacity: .85; }
-  :is(#r1-dlg, #rund-dlg) .r1-chk { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 6px; }
-  :is(#r1-dlg, #rund-dlg) .r1-chk span { min-width: 0; }
-  :is(#r1-dlg, #rund-dlg) details { margin: 8px 0; }
-  :is(#r1-dlg, #rund-dlg) summary { cursor: pointer; }
-  :is(#r1-dlg, #rund-dlg) .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
-  :is(#r1-dlg, #rund-dlg) .wn-row input { flex: 1 1 140px; min-width: 0; }
-  :is(#r1-dlg, #rund-dlg) .r1-go { margin-top: 12px; }
-  :is(#r1-dlg, #rund-dlg) .r1-ul { margin: 4px 0; padding-left: 18px; }
-  :is(#r1-dlg, #rund-dlg) .r1-ul li { margin: 6px 0; overflow-wrap: anywhere; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-card { padding: 10px 12px; margin: 8px 0; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: var(--radius, 12px); background: rgba(255,255,255,.03); min-width: 0; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-card h4 { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-card p { margin: 6px 0; overflow-wrap: anywhere; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-risk { border-color: rgba(229, 192, 123, .55); }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-job.ok { border-color: rgba(80, 200, 120, .6); }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-job.bad { border-color: rgba(230, 90, 90, .6); }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-bar i { display: block; height: 100%; background: var(--accent, #22d3ee); transition: width .4s; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-pct { font-size: 12.5px; opacity: .8; margin-top: 4px; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-do { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: rgba(229, 192, 123, .14); }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-do svg { flex: 0 0 auto; width: 20px; height: 20px; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-do b { overflow-wrap: anywhere; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-steps { margin: 6px 0; padding-left: 20px; font-size: 13px; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-steps li { opacity: .55; margin: 2px 0; }
+  #handy-dlg .handy-so li { opacity: 1; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-steps li.done { opacity: .9; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-steps li.done::marker { color: rgb(80, 200, 120); }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-steps li.now { opacity: 1; font-weight: 600; color: var(--accent, #22d3ee); }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-pre { margin: 6px 0; padding: 8px; border-radius: 8px; background: rgba(0,0,0,.35); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-h { margin: 14px 0 6px; font-size: 13.5px; opacity: .85; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-chk { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 6px; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-chk span { min-width: 0; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) details { margin: 8px 0; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) summary { cursor: pointer; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .wn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .wn-row input { flex: 1 1 140px; min-width: 0; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-go { margin-top: 12px; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-ul { margin: 4px 0; padding-left: 18px; }
+  :is(#r1-dlg, #rund-dlg, #handy-dlg) .r1-ul li { margin: 6px 0; overflow-wrap: anywhere; }
 </style>
+<script>
+/* ================= Alte Handys: am USB-Kabel erkennen, als Cluster-Helfer einrichten, auf Wunsch umflashen =================
+   Sven (26.12.): Modell automatisch erkennen; das Handy gibt nur seine Rechenleistung her und zeigt zur Fehlersuche eine Konsole.
+   Aufbau wie Cluster (GK). Server: /j/handy, Ablauf am Kabel: assets/jarvis_handy.py, App: android/helfer. */
+const HANDY = (() => {
+  const S = { d: null, z: null, busy: false, poll: 0, sucht: 0 };
+  const E = s => escapeHtml(String(s ?? ""));
+  const post = async b => { try { return await jantwort(await jpost("/j/handy", b)); } catch (e) { return { fehler: e.message }; } };
+  const melde = r => { toast(r.fehler || r.meldung || "OK", r.fehler ? "err" : "ok"); return !r.fehler; };
+  const offen = () => { const d = $("#handy-dlg"); return !!d && !d.hidden; };
+  const running = () => S.d && S.d.job && !S.d.job.fertig;
+  const ZU = { adb: ["erkannt", "gut"], gesperrt: ["wartet auf dein Ja", "warn"], ohne_debug: ["USB-Debugging ist aus", "warn"], download: ["Download-Modus", "akt"], recovery: ["Recovery", "akt"], sideload: ["wartet auf das System", "akt"] };
+  const SO = `<ol class="r1-steps handy-so"><li>Handy per USB-<b>Daten</b>kabel an den PC oder Raspberry Pi stecken.</li><li>Am Handy: Einstellungen → Telefoninfo → Softwareinformationen → 7-mal auf „Buildnummer“ tippen.</li>
+    <li>Einstellungen → Entwickleroptionen → „USB-Debugging“ einschalten.</li><li>Die Frage am Handy mit „Immer von diesem Computer zulassen“ bestätigen.</li></ol>`;
+
+  function ensure() {
+    if ($("#handy-dlg")) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "handy-bg"; bg.hidden = true; bg.dataset.act = "handy-close";
+    const d = document.createElement("section"); d.className = "dlg devx gk-dlg"; d.id = "handy-dlg"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Alte Handys");
+    d.innerHTML = `<div class="drawer-head"><h2><svg class="i"><use href="#i-phone"/></svg>Alte Handys</h2><span class="am-sp"></span>
+        <button class="icon-btn" data-act="handy-reload" aria-label="Neu suchen" title="Neu suchen"><svg class="i"><use href="#i-refresh"/></svg></button>
+        <button class="icon-btn" data-act="handy-close" aria-label="Schließen"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body" id="handy-body"></div>`;
+    document.body.append(bg, d);
+  }
+  async function load(suchen, auto) {
+    try { S.d = await (await fetch("/j/handy", { cache: "no-store" })).json(); } catch { S.d = { ...(S.d || {}), fehler: "Server nicht erreichbar." }; }
+    render(auto);
+    if (!suchen || S.busy || running()) return;
+    S.busy = true; if (!auto) render();
+    S.z = await post({ aktion: "suchen" }); S.sucht = Date.now(); S.busy = false; render(auto);
+  }
+  function jobCard(j) {
+    return `<div class="r1-card r1-job ${j.fertig ? (j.ok ? "ok" : "bad") : ""}" id="handy-job"><h4>${E(j.titel || "Auftrag")}${j.ziel_name ? ` <small>über ${E(j.ziel_name)}</small>` : ""}</h4>
+      <div class="r1-bar"><i style="width:${+j.prozent || 0}%"></i></div><div class="r1-pct">${+j.prozent || 0} % · ${E(j.fertig ? (j.ok ? "fertig" : "nicht fertig") : (j.schritt || "…"))}</div>
+      ${j.hinweis ? `<div class="r1-do"><svg class="i"><use href="#i-warn"/></svg><b>${E(j.hinweis)}</b></div>` : ""}
+      ${j.fertig ? `<p class="${j.ok ? "ok" : "bad"}">${E(j.meldung || "")}</p>` : `<div class="gk-row">${j.frage ? GK.btn("Erledigt, weiter", "handy-weiter", {}, "go") : ""}${j.abbrechbar !== false ? GK.btn("Abbrechen", "handy-cancel") : ""}</div>`}
+      ${!j.fertig && j.abbrechbar === false ? `<p class="hint">Kabel stecken lassen: Das Handy wird gerade beschrieben.</p>` : ""}
+      ${j.log ? `<details class="r1-log"><summary>Protokoll</summary><pre class="r1-pre">${E(j.log)}</pre></details>` : ""}</div>`;
+  }
+  function kabelCard(z, h) {
+    const i = { z: z.id, s: h.serie, m: h.modell, n: h.name };
+    return GK.card({ n: E(h.name || "Handy"), z: h.eigen ? ["geschützt", "warn"] : ZU[h.zustand] || ["am Kabel", "akt"],
+      body: GK.mut(E(["an " + z.name, h.modell, h.android && "Android " + h.android, h.ram_gb && h.ram_gb + " GB RAM", h.akku != null && "Akku " + h.akku + " %"].filter(Boolean).join(" · ")))
+        + (h.zustand === "gesperrt" ? `<div class="gk-fe">Am Handy die Frage „USB-Debugging zulassen“ bestätigen.</div>` : h.zustand === "ohne_debug" ? SO : "")
+        + (h.helfer ? GK.mut("Helfer-App " + E(h.helfer) + " ist schon drauf.") : "") + (!h.app && h.app_grund ? `<div class="gk-fe">${E(h.app_grund)}</div>` : "")
+        + (h.flash_grund && !h.eigen ? GK.mut("Umflashen: " + E(h.flash_grund)) : ""),
+      btns: (h.app && h.zustand === "adb" ? GK.btn(h.helfer ? "Neu verbinden" : "Für den Cluster einrichten", "handy-los", i, "go", 'title="Löscht nichts"') : "") + (h.flash ? GK.btn(h.app ? "Umflashen (löscht alles)" : "Umflashen fortsetzen", "handy-flash", i, h.app ? "" : "go") : "") });
+  }
+  function meinCard(g) {
+    const z = !g.online ? ["nicht erreichbar", "aus"] : !g.an ? ["aus", "aus"] : g.zustand === "platz" ? ["Pause", "warn"] : g.zustand === "rechnet" ? ["rechnet mit", "akt"] : ["bereit", "gut"];
+    return GK.card({ n: E(g.name), z, weg: !g.online,
+      body: (g.online && g.grund && g.an ? `<div class="gk-fe">${E(g.grund)}</div>` : "") + GK.mut(E([g.modell, g.akku != null && `Akku ${g.akku} %`, g.grad != null && `${g.grad} °C`, `${g.erledigt} Aufgaben erledigt`].filter(Boolean).join(" · ")))
+        + (!g.online ? GK.mut("Ist es am Ladegerät und im WLAN? Nach einem Neustart einmal entsperren.") : "")
+        + ((g.konsole || []).length ? `<details><summary>Konsole vom Handy</summary><pre class="r1-pre">${E(g.konsole.slice().reverse().join("\n"))}</pre></details>` : ""),
+      btns: GK.btn("Im Cluster ansehen", "handy-cluster") + GK.btn("Entfernen", "handy-weg", { i: g.id, n: g.name }) });
+  }
+  function render(auto) {
+    const B = $("#handy-body"); if (!B) return;
+    const d = S.d || {}, j = d.job, lauf = running(), zl = (S.z && S.z.ziele) || [], hs = d.handys || [], gut = zl.filter(z => !z.fehler), kabel = gut.flatMap(z => (z.geraete || []).map(h => [z, h]));
+    const warten = gut.filter(z => z.angefangen && !(z.geraete || []).length);
+    let h = GK.sec("ALTE HANDYS", GK.tiles([["Helfer", hs.length, hs.length ? `${hs.filter(x => x.online).length} online` : "noch keins", hs.some(x => x.online) ? "gut" : ""],
+        ["Am USB-Kabel", S.busy && !zl.length ? "…" : kabel.length, kabel.length ? E(kabel[0][1].name) : "Modell erkennt Jarvis selbst", kabel.length ? "gut" : ""],
+        ["Computer", S.busy && !zl.length ? "…" : gut.length, zl.length ? "PC und Raspberry Pi" : ""], ["Erledigt", hs.reduce((a, x) => a + x.erledigt, 0), "Aufgaben"]])
+      + `<div class="gk-row">${GK.btn("⟳ Neu suchen", "handy-reload", {}, "", S.busy && !auto ? "disabled" : "")}${GK.btn("Cluster öffnen", "handy-cluster")}</div>` + (d.fehler ? `<div class="gk-fe gk-msg">${E(d.fehler)}</div>` : ""));
+    if (j) h += jobCard(j);
+    if (!lauf) h += GK.sec("AM USB-KABEL", (S.z && S.z.fehler ? `<div class="gk-fe">${E(S.z.fehler)}</div>` : "") + zl.filter(z => z.fehler).map(z => GK.mut(`${E(z.name)}: ${E(z.fehler)}`)).join("")
+      + GK.grid(kabel.map(([z, x]) => kabelCard(z, x)).concat(warten.map(z => GK.card({ n: E(z.angefangen.name), z: ["angefangen", "warn"], body: GK.mut(`Umflashen an ${E(z.name)} ist noch nicht fertig. Handy anstecken und weitermachen.`),
+          btns: GK.btn("Umflashen fortsetzen", "handy-flash", { z: z.id, s: z.angefangen.serie, m: z.angefangen.modell, n: z.angefangen.name }, "go") }))),
+        S.busy && !zl.length ? "Schaue an PC und Raspberry Pi nach …" : `Noch kein Handy zu sehen. So geht’s:${SO}`)
+      + `<details class="r1-wl"><summary>WLAN für das Handy${d.wlan_gemerkt ? ": „" + E(d.wlan_gemerkt) + "“ (gemerkt)" : " (sonst nimmt Jarvis das WLAN des Computers)"}</summary>
+          <div class="wn-row"><input type="text" id="handy-ssid" placeholder="WLAN-Name" autocomplete="off"><input type="password" id="handy-pw" placeholder="Passwort" autocomplete="off"></div></details>`);
+    if (hs.length) h += GK.sec("MEINE HELFER", GK.grid(hs.map(meinCard)));
+    h += GK.info([E(d.nutzen || ""), "<b>Einrichten</b> löscht nichts und dauert etwa 2 Minuten. Danach zeigt das Handy nur noch die Konsole.", "<b>PIN am Handy ausschalten</b>, dann rechnet es nach einem Neustart von selbst weiter.",
+      "<b>Umflashen</b> ist nur nötig, wenn das Android zu alt oder kaputt ist. Es löscht alles und geht nur bei manchen Samsung-Modellen.", "<b>Dein eigenes Handy ist geschützt:</b> Jarvis nimmt nur Handys am USB-Kabel, nie über WLAN, und keins mit SIM-Karte oder normaler Jarvis-App.", "<b>Akku:</b> rechnet nur am Ladegerät, Pause ab 40 °C Akku-Temperatur."].filter(Boolean),
+      "Per Sprache: „Richte mein altes Handy für den Cluster ein“, „Was machen meine alten Handys?“.");
+    GK.setz(B, h, auto);
+  }
+  async function start(aktion, b) {
+    const x = b.dataset;
+    if (aktion === "umflashen" && !(await jConfirm(`${x.n} (${x.m}, Seriennummer …${String(x.s || "").slice(-4)})\n\n${(S.d && S.d.risiko) || "Umflashen löscht alles auf dem Handy."}\n\nJetzt umflashen?`, { title: "Handy umflashen", ok: "Alles löschen und umflashen", danger: true }))) return;
+    if (aktion === "einrichten" && !(await jConfirm(`${x.n} (${x.m}, Seriennummer …${String(x.s || "").slice(-4)})
+
+Dieses Handy ist danach nur noch Cluster-Helfer und zeigt die Konsole. Gelöscht wird nichts.
+
+Ist das ein altes Handy, das du nicht mehr benutzt?`, { title: "Handy einrichten", ok: "Ja, einrichten" }))) return;
+    const r = await post({ aktion, ziel: x.z, serie: x.s || "", ja: x.m || "", ssid: ($("#handy-ssid")?.value || "").trim(), passwort: $("#handy-pw")?.value || "" });
+    if (melde(r)) { await load(false); $("#handy-body").closest(".dlg-body").scrollTop = 0; tick(); }
+  }
+  function tick() {
+    clearTimeout(S.poll);
+    if (offen() && running()) S.poll = setTimeout(async () => { await load(false, true); if (running()) tick(); else load(true, true); }, 4000);
+  }
+  async function act(a, b) {
+    if (a === "handy-close") return open(false);
+    if (a === "handy-reload") return load(true);
+    if (a === "handy-los") return start("einrichten", b);
+    if (a === "handy-flash") return start("umflashen", b);
+    if (a === "handy-cluster") { open(false); return runAct("cluster"); }
+    if (a === "handy-weiter" || a === "handy-cancel") { melde(await post({ aktion: a === "handy-weiter" ? "weiter" : "abbrechen" })); return load(false); }
+    if (a === "handy-weg") {
+      if (!(await jConfirm(`${b.dataset.n} aus dem Cluster entfernen? Zum Wieder-Einrichten muss es einmal ans USB-Kabel.`, { title: "Handy entfernen", ok: "Entfernen" }))) return;
+      melde(await post({ aktion: "vergessen", id: b.dataset.i })); return load(false);
+    }
+  }
+  /* Neu angesteckte Handys erscheinen von selbst, solange das Fenster offen ist */
+  setInterval(() => { if (offen() && !document.hidden && !S.busy && !running()) load(Date.now() - S.sucht > 7000, true); }, 5000);
+  async function open(on) {
+    ensure(); $("#handy-dlg").hidden = $("#handy-bg").hidden = !on;
+    if (!on) { clearTimeout(S.poll); return; }
+    openDrawer(false);
+    if (!S.d) $("#handy-body").innerHTML = '<span class="hint">Lade…</span>';
+    await load(true); tick();
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='handy-']");
+    if (b && b.closest("#handy-dlg, #handy-bg")) { e.preventDefault(); GK.mit(b, () => act(b.dataset.act, b)); return; }
+    if (e.target.closest('[data-mact="handys"]')) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && offen()) open(false); });
+  { const _ev = onServerEvent; onServerEvent = function (ev) { _ev(ev); if (ev.type === "handy-job" && ev.data && S.d) {
+      const neu = !S.d.job || S.d.job.id !== ev.data.id; S.d.job = { ...(neu ? {} : S.d.job), ...ev.data };
+      if (offen()) { const c = $("#handy-job"); if (c && !neu && !ev.data.fertig) c.outerHTML = jobCard(S.d.job); else load(false, true); tick(); } } }; }
+  return { open, voice: c => open(!!(c && c.open !== false)) };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "handys", n: "Alte Handys", i: "i-phone", g: "tools", m: "handys" });
+try { renderSheet(); } catch {}
+</script>
 <script>
 /* ================= Rundes Display: ESP32-S3 mit rundem AMOLED-Bildschirm (Waveshare, 1,75 Zoll) als Jarvis-Gerät =================
    Sven (25.12.): vom PC aus flashen und die Oberfläche einstellen wie bei allen anderen Geräten. Aufbau wie Cluster (GK), Aussehen im
@@ -37060,6 +37245,7 @@ const VIEWS = (() => {
     F("knoten", "Raspberry Pi", "i-plug", "#knot-dlg"),
     F("wege", "Geräte flashen", "i-bolt", "#wege-dlg"),
     F("r1", "Rabbit R1", "i-phone", "#r1-dlg"),
+    F("handys", "Alte Handys", "i-phone", "#handy-dlg"),
     F("spot", "Echo Spot", "i-wave", "#spot-dlg"),
     F("rund", "Rundes Display", "i-clock", "#rund-dlg"),
     F("audio", "Audio", "i-eq", "#aud-dlg"),
@@ -37535,7 +37721,7 @@ const VIEWS = (() => {
   const NAMES = { mem: ["gedächtnis"], think: ["gedanken"], hist: ["verlauf", "gesprächsverlauf"], kg: ["gehirn", "wissensnetz"], wb: ["weltblick"], scan3d: ["3d-scan", "3d scan"],
     sim: ["simulationen", "simulationsfenster"], amp: ["amp", "amp-steuerung", "amp-fenster"], rootsrv: ["root-server", "root server", "rootserver"], espdev: ["esp-geräte", "esp geräte", "geräte"],
     ruview: ["wlan-sensor", "wlan sensor", "ruview"], cyber: ["sicherheit", "cyber-protokoll", "cyber protokoll", "cyber"], cynetz: ["netz-radar", "netzradar", "netzwerk-radar"], cysig: ["signal-scanner", "signalscanner"], cyacu: ["acumen", "acumen-modus"], cyzw: ["digitaler zwilling", "digitalen zwilling", "zwilling"], cterm: ["hacker-terminal", "hacker terminal", "cyber-terminal", "jarvis-terminal"], daten: ["daten-labor", "datenlabor"], re: ["re-labor", "relabor", "reverse engineering"], fern: ["fernsteuerung"],
-    diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge", "ki-werkzeuge", "ki werkzeuge"], knoten: ["raspberry pi", "raspberry", "raspberrys", "raspberry pis", "pi", "knoten", "jarvis-knoten", "sd-karte beschreiben"], wege: ["geräte flashen", "ohne pc flashen", "geräte ohne pc"], r1: ["rabbit r1", "rabbit", "r1"], rund: ["rundes display", "runde display", "das runde display", "rundes amoled", "esp-display"], spot: ["echo spot", "echo-spot", "spot"], audio: ["audio", "audio-einstellungen", "ton", "toneinstellungen", "ton-einstellungen", "sound", "lautstärkemixer"], voice: ["stimme"], settings: ["einstellungen"] };
+    diag: ["diagnose", "gerätediagnose"], android: ["android"], windows: ["windows", "windows-pcs"], linux: ["linux", "linux-pcs"], assist: ["werkzeuge", "ki-werkzeuge", "ki werkzeuge"], knoten: ["raspberry pi", "raspberry", "raspberrys", "raspberry pis", "pi", "knoten", "jarvis-knoten", "sd-karte beschreiben"], wege: ["geräte flashen", "ohne pc flashen", "geräte ohne pc"], r1: ["rabbit r1", "rabbit", "r1"], handys: ["alte handys", "alten handys", "altes handy", "handys im cluster", "handy flashen", "handys flashen"], rund: ["rundes display", "runde display", "das runde display", "rundes amoled", "esp-display"], spot: ["echo spot", "echo-spot", "spot"], audio: ["audio", "audio-einstellungen", "ton", "toneinstellungen", "ton-einstellungen", "sound", "lautstärkemixer"], voice: ["stimme"], settings: ["einstellungen"] };
   const featByName = t => { t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "").replace(/[-\s]?fenster$/, ""); return FEATS.find(f => f.dock && ((NAMES[f.id] || []).includes(t) || norm(f.n) === t)); };
   async function addByName(t) {
     t = norm(t).replace(/^(das|die|den|der|mein(e|en)?)\s+/, "");
@@ -37619,7 +37805,7 @@ const HUB = (() => {
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
     { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
     { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "cterm"], say: ["server", "meine server"] },
-    { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "cluster", "knoten", "wege", "r1", "spot", "rund", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
+    { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "cluster", "handys", "knoten", "wege", "r1", "spot", "rund", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
     { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
     { id: "g-vm", n: "Simulieren", i: "i-layout", g: "tools", hub: ["android", "windows", "linux", "gps", "sim"], say: ["simulieren", "simulation-gruppe", "virtuelle geräte", "virtuellen geräte", "simulierte geräte", "virtuelle pcs", "vms"] },
@@ -37896,7 +38082,7 @@ const HUB = (() => {
   /* ---- Auswahlmenü für Gruppen ohne eigene Fenster (Anzeige) ---- */
   /* Sven (21.12.): kein kleines Auswahlmenü mehr. Gruppen, deren Funktionen keine eigenen Fenster haben (Mitschreiben,
      Anzeige), öffnen wie Kreativ groß über den ganzen Bildschirm: Kopf mit Gruppenname, darunter je Funktion eine große Karte. */
-  const INFO = { rund: "Kleines rundes Display: flashen, WLAN, Aussehen", listen: "Nur mitschreiben, am Ende Notizen und Aufgaben", meeting: "Mitschreiben mit Info-Karten zu den Themen", uebersetzer: "Jede Quelle live übersetzen",
+  const INFO = { rund: "Kleines rundes Display: flashen, WLAN, Aussehen", handys: "Am USB-Kabel erkennen, rechnen im Cluster mit", listen: "Nur mitschreiben, am Ende Notizen und Aufgaben", meeting: "Mitschreiben mit Info-Karten zu den Themen", uebersetzer: "Jede Quelle live übersetzen",
     show: "Bilder, Dateien, Seiten in Fenstern zeigen", wall: "Alle Fenster als Monitorwand", screen: "Bildschirm teilen und zeigen", wb: "Weltblick: Karte, Nachrichten, Lage" };
   let pop = null;
   function menu(h) {
