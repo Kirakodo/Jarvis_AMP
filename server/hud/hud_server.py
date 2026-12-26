@@ -8821,6 +8821,7 @@ def _p3_init() -> None:
             status TEXT DEFAULT 'ok', emb BLOB, emb_model TEXT, updated REAL);
         CREATE INDEX IF NOT EXISTS facts_ts ON facts(ts);
         CREATE INDEX IF NOT EXISTS facts_ref ON facts(ref);
+        CREATE INDEX IF NOT EXISTS facts_anfang ON facts(substr(lower(text), 1, 80));
         CREATE TABLE IF NOT EXISTS suggestions (id INTEGER PRIMARY KEY, ts REAL, kind TEXT, title TEXT, text TEXT, data TEXT,
             status TEXT DEFAULT 'neu', key TEXT UNIQUE, result TEXT);
         CREATE TABLE IF NOT EXISTS stats_hist (ts INTEGER PRIMARY KEY, cpu REAL, ram REAL, disk REAL, load REAL);
@@ -8982,8 +8983,9 @@ async def _emb_loop() -> None:
                 if m is not None and (primary or not redo):
                     if primary:
                         _emb["model"] = model
-                    for r, v in zip(rows, m):
-                        _q("UPDATE facts SET emb=?, emb_model=? WHERE id=?", (v.tobytes(), model, r["id"]))
+                    with _db_lock, _db() as con:  # in einem Rutsch: 50 einzelne Speicherungen hielten den Server an
+                        con.executemany("UPDATE facts SET emb=?, emb_model=? WHERE id=?",
+                                        [(v.tobytes(), model, r["id"]) for r, v in zip(rows, m)])
                     continue
         except Exception as exc:  # noqa: BLE001
             print(f"Einbettung: {exc}", flush=True)
@@ -9029,7 +9031,8 @@ def fact_add(text: str, kind: str = "fakt", source: str = "", ref: str = "", sta
                 _q("UPDATE facts SET text=?, emb=NULL, updated=? WHERE id=?", (text, time.time(), old["id"]))
                 _emb_wake.set()
             return old["id"]
-    dup = _q("SELECT id FROM facts WHERE lower(text)=lower(?)", (text,), one=True)
+    # Über den Index facts_anfang: ohne ihn las jeder neue Eintrag das ganze Gedächtnis (großes Dokument = Server stand still)
+    dup = _q("SELECT id FROM facts WHERE substr(lower(text), 1, 80)=substr(lower(?), 1, 80) AND lower(text)=lower(?)", (text, text), one=True)
     if dup:
         return dup["id"]
     fid = _q("INSERT INTO facts(ts, kind, text, source, ref, status, updated) VALUES(?, ?, ?, ?, ?, ?, ?)",
@@ -10567,9 +10570,8 @@ async def _media_local(path: Path, kind: str) -> tuple[str, str]:
     return ("\n\n".join(parts), f"{kind} ({' + '.join(hows)})") if (desc or abschrift) else ("", "")
 
 
-async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
-    ext = path.suffix.lower()
-    raw = path.read_bytes()
+def _file_extract_direkt(raw: bytes, ext: str) -> tuple[str, str] | None:
+    """Text- und Office-Dateien auslesen (rechnet nur, läuft in einem eigenen Thread). None = andere Dateiart."""
     if ext in TEXT_EXT:
         txt = _decode(raw)
         if ext in (".html", ".htm", ".xhtml", ".svg"):
@@ -10596,6 +10598,15 @@ async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
             return _eml_text(raw), "E-Mail"
     except Exception as exc:  # noqa: BLE001
         return "", f"Fehler: {exc}"
+    return None
+
+
+async def _file_extract(path: Path, name: str, mime: str) -> tuple[str, str]:
+    ext = path.suffix.lower()
+    raw = path.read_bytes()
+    direkt = await asyncio.to_thread(_file_extract_direkt, raw, ext)
+    if direkt is not None:
+        return direkt
     if ext in (".doc", ".xls", ".ppt", ".msg", ".pages", ".numbers", ".key"):
         if ext == ".msg":
             try:
@@ -10717,15 +10728,17 @@ async def _file_text(f: dict) -> str:
     return text
 
 
-def _file_learn(f: dict, text: str, summary: str) -> int:
-    """Dokument ins Gedaechtnis: Zusammenfassung + Abschnitte als Eintraege (so 'lernt' Jarvis den Inhalt)."""
+async def _file_learn(f: dict, text: str, summary: str) -> int:
+    """Dokument ins Gedaechtnis: Zusammenfassung + Abschnitte als Eintraege (so 'lernt' Jarvis den Inhalt).
+    Nach jedem Abschnitt kommen andere Anfragen dran, damit das HUD waehrenddessen bedienbar bleibt."""
     fid, kind = f["id"], ("foto" if Path(f["path"]).suffix.lower() in IMG_EXT else "datei")
     n = 0
     if summary:
         n += bool(fact_add(f"{'Foto' if kind == 'foto' else 'Datei'} „{f['name']}“: {summary}", kind, f["name"], f"file:{fid}#s", "ok", f["ts"], unique_ref=True))
     if kind == "datei" and len(text) > 300:
-        for i, ch in enumerate(_chunks(text)):
+        for i, ch in enumerate(await asyncio.to_thread(_chunks, text)):
             n += bool(fact_add(f"„{f['name']}“, Teil {i + 1}: {ch}", kind, f["name"], f"file:{fid}#{i}", "ok", f["ts"], unique_ref=True))
+            await asyncio.sleep(0)
     elif text and len(text) > 300:
         n += bool(fact_add(f"Foto „{f['name']}“: {text}", kind, f["name"], f"file:{fid}#0", "ok", f["ts"], unique_ref=True))
     _q("UPDATE files SET learned=1 WHERE id=?", (fid,))
@@ -10815,7 +10828,7 @@ async def _file_finish(f: dict, text: str, how: str) -> None:
     _q("UPDATE files SET status=?, how=?, summary=?, chars=? WHERE id=?", (st, how, summary[:1000], len(text), fid))
     emit("files", {"id": fid, "name": f["name"], "status": st, "summary": summary[:200], "origin": f.get("origin") or ""})
     if f.get("learned", 1):
-        _file_learn(f, text, summary)
+        await _file_learn(f, text, summary)
         if text:
             async def facts() -> None:
                 try:
@@ -11654,7 +11667,7 @@ async def files_learn(fid: int, request: Request):
     text = await _file_text(f)
     if not text:
         return JSONResponse({"ok": False, "msg": "Aus dieser Datei konnte ich keinen Text lesen."})
-    n = _file_learn(f, text, f.get("summary") or text[:300])
+    n = await _file_learn(f, text, f.get("summary") or text[:300])
     n += await _file_facts(f, text) or 0
     event(f"Dokument gelernt: {f['name']} ({n} Einträge)")
     return JSONResponse({"ok": True, "learned": 1, "facts": n})
@@ -15631,7 +15644,125 @@ def _task_view(tid: int, full: bool = True) -> dict | None:
         t["programme"] = len(j._procs())
     t["count"] = {s: sum(1 for x in th if x["status"] == s) for s in ("wartet", "denkt", "fertig", "Fehler", "abgebrochen")}
     t["paused"] = t["status"] == "denkt" and tid in _task_paused and not _task_paused[tid].is_set()
+    if t["status"] == "denkt":
+        t["fort"] = task_fort(t, t["count"], len(th))
     return t
+
+
+# ---------------- Fortschritt und geschätzte Restzeit ----------------
+class _Fort:
+    """Misst, wie weit eine Arbeit ist, und schätzt aus dem Tempo die Restzeit. Pausen zählen nicht mit."""
+
+    def __init__(self) -> None:
+        self.done, self.total, self.was, self.text = 0.0, 0.0, "", ""
+        self.aus, self.pause_seit = 0.0, 0.0
+        self.proben: _collections.deque = _collections.deque([(self.uhr(), 0.0)], maxlen=40)
+
+    def uhr(self) -> float:
+        return (self.pause_seit or time.monotonic()) - self.aus
+
+    def pause(self, on: bool) -> None:
+        if on and not self.pause_seit:
+            self.pause_seit = time.monotonic()
+        elif not on and self.pause_seit:
+            self.aus += time.monotonic() - self.pause_seit
+            self.pause_seit = 0.0
+
+    def set(self, done: float, total: float = 0, was: str = "", text: str = "") -> None:
+        done, total = max(0.0, float(done)), max(0.0, float(total))
+        if done < self.done or was != self.was:  # neuer Abschnitt (z. B. nächster Download): Tempo neu messen
+            self.proben.clear()
+        if not self.proben or done > self.proben[-1][1]:
+            self.proben.append((self.uhr(), done))
+        self.done, self.total, self.was, self.text = done, total, was, text
+
+    def rest(self) -> float | None:
+        if not self.total or len(self.proben) < 2:
+            return None
+        if self.done >= self.total:
+            return 0.0
+        (t0, d0), (t1, d1) = self.proben[0], self.proben[-1]
+        now = self.uhr()
+        if d1 <= d0 or now - t0 < 2:
+            return None
+        je = (t1 - t0) / (d1 - d0)                       # Sekunden je Einheit
+        schritt = (d1 - d0) / (len(self.proben) - 1)     # so viel kam bisher je Meldung dazu
+        still = now - t1
+        if still > je * schritt:  # länger still als sonst: Tempo sinkt, die Restzeit darf nicht auf 0 laufen
+            return (self.total - d1) * (now - t0) / (d1 - d0 + schritt)
+        return max(0.0, (self.total - d1) * je - still)
+
+
+def _fort_key(title: str) -> str:
+    """Gleichartige Arbeiten zusammenfassen („Rechnung 12.pdf“ einlesen = jedes PDF einlesen)."""
+    t = _re.sub(r"„[^“]*?(\.\w{1,5})?“", lambda m: f"„{(m.group(1) or '').lower()}“", str(title or ""))
+    return _re.sub(r"\d+", "#", t)[:80]
+
+
+_fort_dauer: dict = {"d": None}
+
+
+def _fort_dauern() -> dict:
+    if _fort_dauer["d"] is None:
+        d = _kv_get("fort_dauer", {})
+        _fort_dauer["d"] = d if isinstance(d, dict) else {}
+    return _fort_dauer["d"]
+
+
+def _fort_merken(title: str, secs: float) -> None:
+    """Dauer einer fertigen Arbeit merken: daraus schätzt Jarvis beim nächsten Mal die Restzeit."""
+    if secs < 2:
+        return
+    d, k = _fort_dauern(), _fort_key(title)
+    d[k] = (d.pop(k, []) + [round(secs, 1)])[-9:]
+    while len(d) > 200:
+        d.pop(next(iter(d)))
+    _kv_set("fort_dauer", d)
+
+
+def _fort_sagen(secs: float | None) -> str:
+    if secs is None:
+        return ""
+    if secs < 50:
+        return f"noch etwa {max(5, int(round(secs / 5.0)) * 5)} Sekunden"
+    m = int(round(secs / 60))
+    if m < 60:
+        return "noch etwa 1 Minute" if m <= 1 else f"noch etwa {m} Minuten"
+    if m < 48 * 60:
+        h, m = divmod(m, 60)
+        return f"noch etwa {h} {'Stunde' if h == 1 else 'Stunden'}" + (f" {m} Minuten" if m and h < 6 else "")
+    return f"noch etwa {round(m / 1440)} Tage"
+
+
+def task_fort(t: dict, count: dict, n: int) -> dict:
+    """Fortschritt einer laufenden Aufgabe: {pct, rest (s), art, text}. art: gemessen | schritte | erfahrung | offen.
+    pct/rest sind None, wenn es dafür noch keine ehrliche Grundlage gibt."""
+    try:
+        j = globals().get("_bg_jobs", {}).get(t["id"])
+        if j is not None:
+            pct = j.fort_quelle() if j.fort_quelle else None
+            if isinstance(pct, (int, float)):
+                j.fort.set(min(100, pct), 100, j.fort.was)
+            f = j.fort
+            if f.total:
+                return {"pct": min(100, int(f.done * 100 / f.total)), "rest": f.rest(), "art": "gemessen",
+                        "text": f.text or (f"{int(f.done)} von {int(f.total)} {f.was}" if f.was else "")}
+            alt = sorted(_fort_dauern().get(_fort_key(t["text"])) or [])
+            lief = f.uhr() - j.fort_t0
+            if len(alt) >= 2:
+                sonst = alt[len(alt) // 2]
+                return {"pct": min(95, int(lief * 100 / sonst)), "rest": sonst - lief if lief < sonst else None, "art": "erfahrung",
+                        "text": f.text or ("" if lief < sonst else "dauert länger als sonst")}
+            if n < 2:
+                return {"pct": None, "rest": None, "art": "offen", "text": f.text}
+        weg = sum(count.get(k, 0) for k in ("fertig", "Fehler", "abgebrochen"))
+        lief = time.time() - (t.get("ts") or time.time())
+        eigen = j is None and weg and not t.get("paused")  # Schritte einer Hintergrund-Arbeit sind zu verschieden lang zum Hochrechnen
+        return {"pct": int(weg * 100 / n) if n else None, "rest": lief / weg * (n - weg) if eigen else None, "art": "schritte",
+                "text": f"{weg} von {n} Schritten" if n else ""}
+    except Exception as exc:  # noqa: BLE001 - die Liste der Gedanken muss immer laden
+        print(f"Fortschritt: {exc}", flush=True)
+        return {"pct": None, "rest": None, "art": "offen", "text": ""}
 
 
 # Pausieren: laufende Schritte duerfen fertig werden, neue starten erst nach "Fortsetzen"
@@ -15963,10 +16094,11 @@ async def tasks_list(limit: int = 30):
                 r["now"] = lg[-1]["t"] if lg else ""
             except (ValueError, KeyError, TypeError):
                 r["now"] = ""
+            r["fort"] = task_fort(r, cnt, r["n"])
     reading = _q("SELECT id, ts, name FROM files WHERE status='verarbeite' ORDER BY ts DESC LIMIT 20")
     reading = [f for f in reading if f["id"] not in globals().get("_bg_files", ())]  # die stehen schon als Gedanke da
     running = (_q("SELECT COUNT(*) AS n FROM tasks WHERE status='denkt'", one=True) or {}).get("n", 0)
-    return JSONResponse({"tasks": rows, "reading": reading, "running": running}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"tasks": rows, "reading": reading, "running": running, "onedrive": od_stand()}, headers={"Cache-Control": "no-store"})
 
 
 @app.delete("/j/tasks/{tid}")
@@ -16039,7 +16171,32 @@ _TH_RESUME = _re.compile(r"\b(setz\w*|mach\w*|führ\w*|fuehr\w*)\b.*\b(gedanken?
 _TH_STOP = _re.compile(r"\b(beend\w*|stopp\w*|stop|brich\w*|abbrechen)\b.*\b(gedanken?|aufgaben?)\b|\b(gedanken?|aufgaben?)\b.*\b(beenden|stoppen|abbrechen)\b", _re.I)
 
 
+# "Wie weit bist du mit OneDrive?" / "Wie lange dauern die Gedanken noch?"
+_TH_STAND = _re.compile(r"(?=.*\b(wie weit|wie lange|fortschritt|restzeit|wann\b.*\bfertig)\b)(?=.*(\bgedanken?\b|\beinlesen\b|\bbist du\b"
+                        r"|one ?drive.*\b(noch|fertig|weit|fortschritt|restzeit)\b|\b(noch|fertig|weit|fortschritt|restzeit)\b.*one ?drive))", _re.I)
+
+
+def task_fort_sagen(tid: int) -> str:
+    t = _task_view(tid, False) or {}
+    f = t.get("fort") or {}
+    return ", ".join(x for x in (f"{f['pct']} %" if f.get("pct") is not None else "", _fort_sagen(f.get("rest")) if not t.get("paused") else "") if x)
+
+
+def _th_stand(low: str) -> dict | None:
+    od = od_stand() if _re.search(r"one ?drive|einlesen", low) else None
+    if od:
+        return {"handled": True, "say": od_stand_sagen(od)}
+    if _re.search(r"one ?drive", low):
+        return None  # nichts offen: normal beantworten
+    run = _q("SELECT id, text FROM tasks WHERE status='denkt' ORDER BY id DESC LIMIT 4")
+    if not run:
+        return None  # nichts läuft: normal beantworten
+    return {"handled": True, "say": " ".join(f"„{t['text'][:60]}“: {task_fort_sagen(t['id']) or 'läuft, Restzeit noch unbekannt'}." for t in run)}
+
+
 async def _th_talk(low: str) -> dict | None:
+    if _TH_STAND.search(low) and (r := _th_stand(low)):
+        return r
     kind = "stop" if _TH_STOP.search(low) else "pause" if _TH_PAUSE.search(low) else "resume" if _TH_RESUME.search(low) else ""
     if not kind:
         return None
@@ -27708,6 +27865,9 @@ class _BgJob:
         self.cur = 0           # laufender Gedanke (thoughts.id)
         self.pending = ""      # Notiz, bevor der Gedanke sichtbar ist
         self.t0 = time.time()
+        self.fort = _Fort()            # Fortschritt + Restzeit
+        self.fort_t0 = self.fort.uhr()
+        self.fort_quelle = None        # optional: Funktion, die den Stand in Prozent liefert
 
     # --- sichtbar machen ---
     def show(self) -> int | None:
@@ -27832,6 +27992,7 @@ class _BgJob:
         task_log(self.tid, f"{'Fertig' if status == 'fertig' else status}: {result}"[:300],
                  "ok" if status == "fertig" else "bad")
         if status == "fertig":
+            _fort_merken(self.title, self.fort.uhr() - self.fort_t0)
             _q("UPDATE thoughts SET status='fertig', ended=?, started=COALESCE(started, ?) WHERE task=? AND status IN ('wartet', 'denkt')",
                (now, now, self.tid))
         else:
@@ -27882,17 +28043,20 @@ def _bg_summary(summary, res) -> tuple[str, str]:
     return "fertig", str(out or "Erledigt.")
 
 
-async def bg_run(title, factory, *, steps=None, keep=True, nest=False, quiet=None, summary=None, on_cancel=None, watch=None, info=""):
+async def bg_run(title, factory, *, steps=None, keep=True, nest=False, quiet=None, summary=None, on_cancel=None, watch=None, info="",
+                 fort=None):
     """Arbeit als Gedanke ausfuehren.
     keep=True: immer zeigen. keep="auto": erst nach BG_SHOW_AFTER s zeigen und wieder entfernen, wenn quiet(Ergebnis) wahr ist.
     nest=True: innerhalb einer anderen Hintergrund-Arbeit nur ein Teil-Gedanke. on_cancel: Rueckgabe nach "Beenden".
-    watch(job): laeuft nebenher (z. B. Fortschritt abfragen)."""
+    watch(job): laeuft nebenher (z. B. Fortschritt abfragen).
+    fort(): liefert den Fortschritt in Prozent (oder None); sonst bg_fort(fertig, gesamt) aus der Arbeit heraus aufrufen."""
     if PREFS_UPSTREAM:
         return await factory()
     parent = _bg_cur.get()
     if parent is not None and parent.alive and nest:
         return await parent.nested(title, factory, summary)
     job = _BgJob(title, steps, info or _bg_info_for(title))
+    job.fort_quelle = fort or _fort_quelle_fuer(title)
 
     async def body():
         _bg_cur.set(job)
@@ -27974,6 +28138,22 @@ def bg_note(text: str) -> None:
         j.note(text)
 
 
+def bg_fort(done: float, total: float = 0, was: str = "", text: str = "") -> None:
+    """Aus einer laufenden Arbeit heraus melden, wie weit sie ist (für Balken und Restzeit in „Gedanken“)."""
+    j = _bg_cur.get()
+    if j is not None:
+        j.fort.set(done, total, was, text)
+
+
+def _fort_quelle_fuer(title: str):
+    """Arbeiten, deren Prozentstand schon irgendwo steht (Modelle laden)."""
+    if title.startswith(("KI-Modell laden", "KI-Modell aktualisieren", "KI-Modelle ")):
+        return lambda: globals()["_mdl"].get("pct")
+    if title.startswith("Bild-Modell laden"):
+        return lambda: _vision_default["pull"]
+    return None
+
+
 def _bg_log(text: str, kind: str = "") -> None:
     """Nur in den Verlauf der laufenden Hintergrund-Arbeit schreiben."""
     j = globals().get("_bg_cur") and _bg_cur.get()
@@ -28003,6 +28183,7 @@ def task_pause(tid: int, on: bool) -> bool:  # noqa: F811
     j = _bg_jobs.get(tid)
     if ok and j:
         j.suspend_pids() if on else j.resume_pids()
+        j.fort.pause(on)
     return ok
 
 
@@ -28173,6 +28354,7 @@ async def _bg_scan_watch(a, kw, job: _BgJob) -> None:
             last = (pr, msg)
             job.step(1 if pr < 5 else 2 if pr < 98 else 3)
             job.note(f"{pr} % · {msg}" if msg else f"{pr} %")
+            job.fort.set(pr, 100)
 
 
 def _bg_scan_done(a, kw, _res):
@@ -29216,7 +29398,7 @@ PLAIN_FIELDS |= {"od_client_id", "od_tenant", "od_folders", "od_skip", "od_learn
 OD_GRAPH = "https://graph.microsoft.com/v1.0"
 OD_SCOPE = "Files.Read User.Read offline_access"
 _odtok: dict = {}
-_od_state: dict = {"running": False, "last": 0.0, "error": "", "sent": 0, "login": {}}
+_od_state: dict = {"running": False, "last": 0.0, "error": "", "sent": 0, "login": {}, "phase": "", "geprueft": 0, "datei": "", "next": 0.0}
 _od_wake = asyncio.Event()
 
 
@@ -29416,7 +29598,10 @@ async def _od_delta(folder: str, s: dict) -> dict:
             url, first = (f"{OD_GRAPH}/me/drive/root/delta" if not folder else f"{OD_GRAPH}/me/drive/root:/{_quote(folder, safe='/')}:/delta"), False
             continue
         pages += 1
-        for it in j.get("value") or []:
+        for n_it, it in enumerate(j.get("value") or []):
+            if n_it % 10 == 0:  # andere Anfragen drankommen lassen (großes OneDrive = zehntausende Einträge)
+                await asyncio.sleep(0)
+            _od_state["geprueft"] += 1
             iid = it.get("id")
             if not iid:
                 continue
@@ -29452,6 +29637,7 @@ async def _od_delta(folder: str, s: dict) -> dict:
                 changed += 1
             else:
                 seen_new += 1
+        bg_fort(0, 0, text=f"{_od_state['geprueft']} Einträge geprüft, {seen_new + changed} neue Dateien gefunden")
         url = j.get("@odata.nextLink")
         if j.get("@odata.deltaLink"):
             _kv_set(key, j["@odata.deltaLink"])
@@ -29485,7 +29671,7 @@ async def od_sync(force: bool = False) -> dict:
         return {}
     if _od_state["running"]:
         return {"läuft": 1}
-    _od_state.update(running=True, error="")
+    _od_state.update(running=True, error="", phase="prüfen", geprueft=0, datei="")
     out = {"neu": 0, "geaendert": 0, "geloescht": 0, "gelernt": 0}
     try:
         cfg = "|".join(_od_folders(s))
@@ -29504,14 +29690,21 @@ async def od_sync(force: bool = False) -> dict:
             for k, v in d.items():
                 out[k] += v
             _bg_log(f"Ordner „{folder or 'alles'}“: {d.get('neu', 0)} neu, {d.get('geaendert', 0)} geändert, {d.get('geloescht', 0)} gelöscht")
-        per_run = max(1, min(200, int(float(s.get("od_per_run") or 20))))
+        per_run = _od_je_lauf(s)
         todo = [r for r in _q("SELECT * FROM od_items WHERE state='neu' AND folder=0 ORDER BY mtime DESC LIMIT ?", (per_run * 3,))]
         waiting = (_q("SELECT COUNT(*) AS n FROM od_items WHERE state='neu' AND folder=0", one=True) or {}).get("n", 0)
         _bg_log(f"{waiting} Dateien warten aufs Lernen, in diesem Lauf bis zu {per_run}" if waiting else "Keine neuen Dateien zum Lernen")
         _bg_step(2)
-        for row in todo:
+        _od_state["phase"] = "lernen"
+        extra = 0  # übersprungen, schon bekannt oder nicht ladbar: zählt nicht auf die Anzahl je Lauf
+        for i, row in enumerate(todo):
             if out["gelernt"] >= per_run:
                 break
+            bg_fort(i, min(len(todo), per_run + extra), "Dateien in diesem Lauf")
+            await bg_gate()
+            t_datei = time.monotonic()
+            _od_state["datei"] = row["name"]
+            extra += 1
             if _od_skipped(row["id"], s):
                 _q("UPDATE od_items SET state='übersprungen' WHERE id=?", (row["id"],))
                 continue
@@ -29535,9 +29728,13 @@ async def od_sync(force: bool = False) -> dict:
             if fid and not r.get("known"):
                 fact_add(f"„{name}“ liegt in OneDrive unter {path or name}.", "notiz", name, f"file:{fid}#n", "ok", unique_ref=True)
                 out["gelernt"] += 1
+                extra -= 1
                 _od_state["sent"] += 1
                 bg_note(f"Liest „{name}“ ein und lernt daraus ({out['gelernt']}/{min(per_run, len(todo))})")
                 await _od_wait_file(fid)
+                alt = float(_kv_get("od_tempo", 0) or 0)  # Sekunden je Datei, neuere zählen mehr
+                neu = min(600.0, time.monotonic() - t_datei)
+                _kv_set("od_tempo", round(alt * 0.8 + neu * 0.2 if alt else neu, 1))
                 _bg_log(f"Gelernt: „{name}“", "ok")
             elif fid:
                 _bg_log(f"Schon bekannt: „{name}“")
@@ -29546,12 +29743,61 @@ async def od_sync(force: bool = False) -> dict:
         _bg_log(f"Fehler: {exc}"[:200], "bad")
         print(f"OneDrive: {exc}", flush=True)
     finally:
-        _od_state.update(running=False, last=time.time())
+        _od_state.update(running=False, last=time.time(), phase="", datei="")
         _kv_set("od_last", {"t": time.time(), **out, "error": _od_state["error"]})
     return out
 
 
+def _od_je_lauf(s: dict) -> int:
+    return max(1, min(200, int(float(s.get("od_per_run") or 20))))
+
+
+def od_stand() -> dict | None:
+    """Gesamtstand beim Einlesen von OneDrive über alle Läufe: gelernt, offen, Prozent, Restzeit, nächster Lauf.
+    None = nichts anzuzeigen (nicht verbunden oder alles gelernt)."""
+    try:
+        s = _secrets_load()
+        if PREFS_UPSTREAM or not _od_ready(s):
+            return None
+        c = {r["state"]: r["n"] for r in _q("SELECT state, COUNT(*) AS n FROM od_items WHERE folder=0 GROUP BY state")}
+        ok, neu, bad = c.get("ok", 0), c.get("neu", 0), c.get("fehler", 0)
+        lauft = bool(_od_state["running"])
+        if not neu and not lauft:
+            return None
+        gesamt = ok + neu + bad
+        je_lauf, tempo, von_selbst = _od_je_lauf(s), float(_kv_get("od_tempo", 0) or 0), _flag(s, "od_learn", True)
+        pause = min(10, max(10, min(24 * 60, int(float(s.get("od_interval") or 60))))) * 60
+        phase = _od_state["phase"] if lauft else ""
+        rest = None
+        if neu and tempo and von_selbst and phase != "prüfen":  # beim Prüfen kommen noch Dateien dazu: keine Zeit raten
+            rest = neu * tempo + (max(1, -(-neu // je_lauf)) - 1) * pause
+            if not lauft:
+                rest += max(0.0, _od_state["next"] - time.time())
+        angehalten = any(j.title.startswith("OneDrive abgleichen") and tid in _task_paused and not _task_paused[tid].is_set()
+                         for tid, j in list(_bg_jobs.items()))
+        return {"gelernt": ok, "offen": neu, "fehler": bad, "gesamt": gesamt, "pct": int((ok + bad) * 100 / gesamt) if gesamt else None,
+                "rest": None if angehalten else rest, "laeuft": lauft, "pausiert": angehalten, "phase": phase, "geprueft": _od_state["geprueft"],
+                "datei": _od_state["datei"], "naechster": _od_state["next"] if von_selbst and not lauft else 0, "je_lauf": je_lauf,
+                "pause": pause, "von_selbst": von_selbst, "error": _od_state["error"]}
+    except Exception as exc:  # noqa: BLE001 - Tabelle fehlt noch o. ä.: Liste der Gedanken trotzdem zeigen
+        print(f"OneDrive-Stand: {exc}", flush=True)
+        return None
+
+
+def od_stand_sagen(o: dict) -> str:
+    if o["phase"] == "prüfen":
+        return f"OneDrive: Ich suche gerade nach neuen Dateien, {o['geprueft']} Einträge sind geprüft. Wie lange es dauert, weiß ich danach."
+    t = f"OneDrive: {o['gelernt']} von {o['gesamt']} Dateien gelernt"
+    t += f" ({o['pct']} %), {o['offen']} warten noch" if o["offen"] else ""
+    t += ", gerade pausiert" if o["pausiert"] else (", " + _fort_sagen(o["rest"])) if o["rest"] is not None else ""
+    if not o["laeuft"] and o["naechster"]:
+        m = max(1, round((o["naechster"] - time.time()) / 60))
+        t += f". Weiter geht es in {m} {'Minute' if m == 1 else 'Minuten'}"
+    return t + "."
+
+
 async def _od_loop() -> None:
+    _od_state["next"] = time.time() + 90
     await asyncio.sleep(90)
     while True:
         s = _secrets_load()
@@ -29564,6 +29810,7 @@ async def _od_loop() -> None:
         if _q("SELECT 1 FROM od_items WHERE state='neu' LIMIT 1", one=True):
             interval = min(interval, 10 * 60)
         _od_wake.clear()
+        _od_state["next"] = time.time() + interval
         try:
             await asyncio.wait_for(_od_wake.wait(), interval)
         except asyncio.TimeoutError:
@@ -29576,7 +29823,7 @@ async def onedrive_status():
     counts = {r["state"] or "–": r["n"] for r in _q("SELECT state, COUNT(*) AS n FROM od_items WHERE folder=0 GROUP BY state")}
     return JSONResponse({"connected": _od_ready(s), "account": _kv_get("od_account", ""), "running": _od_state["running"],
                          "error": _od_state["error"], "last": _kv_get("od_last", {}), "counts": counts,
-                         "login": _od_state.get("login") or {}, "folders": _od_folders(s)}, headers={"Cache-Control": "no-store"})
+                         "login": _od_state.get("login") or {}, "folders": _od_folders(s), "stand": od_stand()}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/j/onedrive/sync")
@@ -30159,7 +30406,10 @@ def nf_thoughts(aktion: str, wer: str = "") -> dict:
     if akt in ("liste", "welche", ""):
         paused = {t["id"] for t in run if t["id"] in _task_paused and not _task_paused[t["id"]].is_set()}
         last = [t for t in _nf_tasks(False) if t["status"] != "denkt"][:3]
-        return {"laufend": [f"{i + 1}: {t['text'][:90]}" + (" (pausiert)" if t["id"] in paused else "") for i, t in enumerate(run)],
+        od = od_stand()
+        return {"laufend": [f"{i + 1}: {t['text'][:90]}" + (" (pausiert)" if t["id"] in paused else "")
+                            + (f", {x}" if (x := task_fort_sagen(t["id"])) else "") for i, t in enumerate(run)],
+                **({"onedrive": od_stand_sagen(od)} if od else {}),
                 "zuletzt_fertig": [f"{t['text'][:80]} ({t['status']})" for t in last]}
     if akt in ("aufraeumen", "leeren"):
         ids = [r["id"] for r in _q("SELECT id FROM tasks WHERE status!='denkt'") if r["id"] not in _task_jobs]
@@ -30202,7 +30452,7 @@ def nf_thoughts(aktion: str, wer: str = "") -> dict:
     return {"ok": bool(n), "anzahl": n, "gedanken": [t["text"][:80] for t in sel]}
 
 
-@_tool("gedanken", "Laufende Gedanken (Arbeiten im Hintergrund) ohne Fenster steuern: aktion liste, stoppen, pausieren, fortsetzen, aufraeumen. "
+@_tool("gedanken", "Laufende Gedanken (Arbeiten im Hintergrund) ohne Fenster steuern: aktion liste (mit Fortschritt und Restzeit), stoppen, pausieren, fortsetzen, aufraeumen. "
        "wer = Nummer aus der Liste, Stichwort oder 'alle'", {"aktion": ("text", True, ""), "wer": ("text", False, "")}, "normal")
 async def _t_gedanken(a, ctx):
     return nf_thoughts(a["aktion"], a.get("wer", ""))
@@ -30543,15 +30793,19 @@ async def nf_onedrive(aktion: str) -> dict:
         return {"ok": False, "text": "OneDrive ist noch nicht verbunden. Das Verbinden geht einmalig in den Einstellungen unter Dienste."}
     if _pc_norm(aktion).startswith(("abgleich", "sync", "synchron", "jetzt")):
         if _od_state["running"]:
-            return {"ok": True, "text": "Der OneDrive-Abgleich läuft schon."}
+            o = od_stand()
+            return {"ok": True, "text": "Der OneDrive-Abgleich läuft schon. " + (od_stand_sagen(o) if o else "")}
         asyncio.create_task(od_sync(force=True))
         return {"ok": True, "text": "OneDrive-Abgleich gestartet. Neue Dateien lerne ich nach und nach."}
+    o = od_stand()
+    if o:
+        return {"ok": True, "text": od_stand_sagen(o) + (f" Letzter Fehler: {o['error']}" if o["error"] else "")}
     last = _od_state.get("last") or 0
     return {"ok": True, "text": "OneDrive ist verbunden" + (f", zuletzt abgeglichen {_nf_ago(last)}" if last else "")
                                 + (f". Fehler: {_od_state['error']}" if _od_state.get("error") else ".")}
 
 
-@_tool("onedrive", "OneDrive ohne Fenster: aktion stand oder abgleich (neue Dateien jetzt holen und lernen)", {"aktion": ("text", True, "")}, "normal")
+@_tool("onedrive", "OneDrive ohne Fenster: aktion stand (wie weit das Einlesen ist, Restzeit) oder abgleich (neue Dateien jetzt holen und lernen)", {"aktion": ("text", True, "")}, "normal")
 async def _t_onedrive(a, ctx):
     return await nf_onedrive(a["aktion"])
 
@@ -43430,6 +43684,7 @@ async def _mail_clean_acc(acc: dict, limit: int, mode: str) -> dict:
     for i in range(0, len(todo), MAIL_CLEAN_BATCH):
         await bg_gate()
         batch = todo[i:i + MAIL_CLEAN_BATCH]
+        bg_fort(i, len(todo), "Mails")
         bg_note(f"{acc['address']}: {min(i + len(batch), len(todo))} von {len(todo)} Mails eingeordnet")
         try:
             verdicts = await _mail_clean_classify(acc, batch, folders + new_folders)
@@ -51575,6 +51830,7 @@ async def _diag_follow_run(geraet: str, jid: str, art: str, dev: str, key: str) 
             if sch and sch != last:
                 last = sch
                 bg_note(f"{sch} ({j.get('p', 0)} %)")
+                bg_fort(j.get("p") or 0, 100)
                 emit("diag-prog", {"geraet": geraet, "schritt": sch, "p": j.get("p", 0)})
 
     def cancel():
@@ -85910,6 +86166,7 @@ async def reg_zerlegen(dev: str, geraet: str, aktion: str = "", params: dict | N
     for k in [k for k, j in _reg_jobs.items() if j["status"] != "läuft" and time.time() - j["t"] > 6 * 3600]:
         _reg_jobs.pop(k, None)
     _bg_spawn(f"RE-Labor: {g['name']} – {REG_AKTIONEN[aktion]['name']}", lambda: _reg_lauf(dev, aid, g, aktion, params, untersuchen),
+              fort=lambda: (_reg_jobs.get(aid) or {}).get("prozent"),
               info=f"Jarvis liest „{g['name']}“ am {g.get('quelle_name')} aus ({REG_AKTIONEN[aktion]['info']}) und zerlegt das Ergebnis im RE-Labor.")
     return {"auftrag": aid, "geraet": g, "meldung": f"Ich zerlege „{g['name']}“: {REG_AKTIONEN[aktion]['name']}. Das läuft im Hintergrund weiter, "
                                                     "das Ergebnis landet im RE-Labor" + (" und ich untersuche es danach." if untersuchen else ".")}
@@ -91634,6 +91891,7 @@ async def sx_start(ziel: str, art: str = "", instruktion: str = "", scan_mode: s
             _sx_jobs[rid]["_stop"] = True
 
     _bg_spawn(f"Sicherheitstest: {m['name']}", lambda: _sx_lauf(rid), stop=_stop,
+              fort=lambda: (_sx_jobs.get(rid) or {}).get("prozent"),
               info=f"Jarvis testet „{m['name']}“ mit Strix auf Sicherheitslücken ({'Demo' if modus == 'demo' else 'echt über Docker'}). "
                    "Das läuft im Hintergrund weiter; am Ende stehen die Funde und ein Behebungs-Prompt bereit.")
     return {"lauf": rid, "modus": modus, "meldung": f"Ich teste „{m['name']}“ auf Sicherheitslücken ({'Demo' if modus == 'demo' else 'echt'}). "
@@ -92333,7 +92591,7 @@ async def files_backfill(limit: int = 25) -> int:
         text = await _file_text(f)
         if not text:
             continue
-        _file_learn(f, text, f.get("summary") or text[:300])  # setzt learned=1; Einzel-Fakten folgen im Lernlauf
+        await _file_learn(f, text, f.get("summary") or text[:300])  # setzt learned=1; Einzel-Fakten folgen im Lernlauf
         n += 1
         if n >= limit:
             break
@@ -105504,7 +105762,7 @@ async def _mcn_run(titel: str, name: str, coro_fn) -> dict:
             return f"{titel} abgebrochen: {exc}"
         finally:
             _mcn_job.update(laeuft=False, ende=time.time())
-    _bg_spawn(titel, run)
+    _bg_spawn(titel, run, fort=lambda: _mcn_job.get("prozent"))
     return {"ok": True, "laeuft": True, "meldung": f"{titel} läuft (dauert ein paar Minuten). Ich melde mich, wenn es fertig ist."}
 
 
@@ -121645,6 +121903,7 @@ async def _team_lauf(n: str, a: dict, run: dict, sysmsg: str, erst: str, grenze:
             a["plan"] = [x["titel"] for x in pakete]
             a["status"], a["nachpruefung"], p["status"], tm["rolle"] = "laeuft", 0, "laeuft", "Entwickler"
             _code_auftrag_save(a)
+            bg_fort(i, len(pakete), "Paketen")
             bg_note(f"KI-Team: Paket {i + 1} von {len(pakete)}: {p['titel'][:80]}")
             fertige = [f"{x['titel']}: {x.get('ergebnis', '')[:200]}" for x in pakete[:i] if x["status"] == "fertig"]
             dateien = p["dateien"] or [r[0] for r in await asyncio.to_thread(_code_relevant, n, p["auftrag"], 5)]
@@ -124898,7 +125157,7 @@ async def rea_einrichten(neu: bool = False) -> dict:
             j.update(status="fehler", text=(str(exc) or repr(exc))[:400])
             print(f"[REA] Einrichten: {exc!r}", flush=True)
             return {"fehler": j["text"]}
-    _bg_spawn("RE-Labor: REA und Ghidra einrichten", run, info="Jarvis lädt REA, Java und Ghidra einmalig für das Reverse-Engineering-Labor (geprüfte feste Versionen).")
+    _bg_spawn("RE-Labor: REA und Ghidra einrichten", run, fort=lambda: j.get("prozent"), info="Jarvis lädt REA, Java und Ghidra einmalig für das Reverse-Engineering-Labor (geprüfte feste Versionen).")
     return {"meldung": "Ich richte REA" + (" und Ghidra" if r.mit_ghidra else "") + " ein. Das läuft im Hintergrund und dauert je nach Leitung ein paar Minuten."}
 
 
@@ -125138,7 +125397,7 @@ async def rea_quellcode(rid: str, neu: bool = False) -> dict:
             j.update(status="fehler", text=(str(exc) or repr(exc))[:400])
             print(f"[REA] Quellcode {rid}: {exc!r}", flush=True)
             return {"fehler": j["text"]}
-    _bg_spawn(f"RE-Labor: Quellcode von {m['name']}", run, stop=j["stopp"].set,
+    _bg_spawn(f"RE-Labor: Quellcode von {m['name']}", run, stop=j["stopp"].set, fort=lambda: j.get("prozent"),
               info="Ghidra zerlegt das Programm und schreibt jede Funktion als lesbaren Pseudocode. Bei großen Programmen dauert das länger, es läuft auch bei geschlossenem Fenster weiter."
               if art == "c" else "Jarvis holt den lesbaren Code aus der Datei.")
     return {"status": "läuft", "art": art, "meldung": f"Ich mache aus „{m['name']}“ lesbaren Quellcode. Das läuft im Hintergrund weiter" + (" und kann bei großen Programmen einige Minuten dauern." if art == "c" else ".")}
@@ -125520,7 +125779,7 @@ async def rea_pc_holen(dev: str, pfad: str, name: str = "") -> dict:
         except Exception as exc:  # noqa: BLE001
             j.update(status="fehler", text=(str(exc) or repr(exc))[:400])
             return {"fehler": j["text"]}
-    _bg_spawn(f"RE-Labor: {kurz} vom PC holen", run, stop=j["stopp"].set, info="Jarvis kopiert die Datei vom PC ins RE-Labor, zerlegt sie und prüft sie mit REA. Am PC wird nichts verändert oder gestartet.")
+    _bg_spawn(f"RE-Labor: {kurz} vom PC holen", run, stop=j["stopp"].set, fort=lambda: j.get("prozent"), info="Jarvis kopiert die Datei vom PC ins RE-Labor, zerlegt sie und prüft sie mit REA. Am PC wird nichts verändert oder gestartet.")
     return {"meldung": f"Ich hole {kurz} vom PC und zerlege es. Das läuft im Hintergrund."}
 
 

@@ -1359,7 +1359,14 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .th-task b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .th-task small { grid-column: 2; color: var(--muted); font: 500 11px var(--mono); }
   .th-task .bar { grid-column: 2; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
-  .th-task .bar i { display: block; height: 100%; background: var(--accent); }
+  .th-task .bar i, .th-fort .bar i { display: block; height: 100%; background: var(--accent); transition: width .6s; }
+  .th-fort .bar { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-bottom: 5px; }
+  .th-fort small { font: 500 13px var(--mono); color: var(--text); }
+  .th-task .bar.offen i, .th-fort .bar.offen i { animation: thLauf 1.8s ease-in-out infinite alternate; }
+  @keyframes thLauf { from { transform: translateX(0); } to { transform: translateX(233%); } }
+  @media (prefers-reduced-motion: reduce) { .bar.offen i { animation: none !important; } }
+  .th-task small.fort { color: var(--text); white-space: normal; } .th-task small.fort b { font: inherit; color: var(--accent); }
+  .th-od { border-color: var(--accent); cursor: default; } .th-od small.bad { color: var(--bad); white-space: normal; } .th-od .acts { grid-column: 2; }
   .th-sec { font: 600 11px var(--mono); letter-spacing: .08em; color: var(--muted); margin: 6px 2px 0; }
   .th-detail { overflow-y: auto; max-height: 64vh; display: flex; flex-direction: column; gap: 10px; }
   .th-detail h3 { margin: 0; font-size: 15px; }
@@ -11893,6 +11900,7 @@ document.addEventListener("click", e => {
   else if (act === "th-resume") TASKS.pause(+b.dataset.id, false);
   else if (act === "th-del") TASKS.del(+b.dataset.id);
   else if (act === "th-clear") TASKS.clear();
+  else if (act === "th-od") TASKS.odJetzt();
   else if (act === "hist-pick") HIST.pick(+b.dataset.id);
   else if (act === "boot-test") { openDrawer(false); try { DS.open(false); } catch {} runBoot(true); }
 });
@@ -12974,6 +12982,7 @@ const OD = {
     if (j.connected) {
       parts.push(`✓ Verbunden${j.account ? " als <b>" + escapeHtml(j.account) + "</b>" : ""}${j.running ? " · gleicht gerade ab…" : ""}`);
       parts.push(`Gelernt: <b>${n("ok")}</b> Dateien · warten noch: <b>${n("neu")}</b> · übersprungen: ${n("übersprungen") + n("alt")}${n("fehler") ? " · Fehler: " + n("fehler") : ""}`);
+      const o = j.stand; if (o && o.phase !== "prüfen" && o.pct != null) parts.push(`Fortschritt: <b>${o.pct} %</b>${o.rest != null ? " · " + TASKS.rest(o.rest) : ""}`);
       if (last.t) parts.push(`Zuletzt: ${new Date(last.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} (${last.gelernt || 0} neu gelernt)`);
       if (j.running) { clearTimeout(this.t); this.t = setTimeout(() => this.load(), 5000); }
     } else parts.push("Noch nicht verbunden.");
@@ -13581,18 +13590,69 @@ const TASKS = {
     clearInterval(this.timer);
     if (on) { openDrawer(false); this.load(); this.timer = setInterval(() => { if (!document.hidden) this.load(); }, 2000); }
   },
+  /* Restzeit in Worten; ab 2 Minuten mit Uhrzeit, wann es ungefähr fertig ist */
+  rest(s) {
+    if (s == null) return "";
+    if (s < 50) return `noch ca. ${Math.max(5, Math.round(s / 5) * 5)} s`;
+    const m = Math.max(1, Math.round(s / 60)), d = new Date(Date.now() + s * 1000), heute = d.toDateString() === new Date().toDateString();
+    const dauer = m < 60 ? `${m} Min.` : m < 2880 ? `${Math.floor(m / 60)} Std.${m % 60 && m < 360 ? " " + m % 60 + " Min." : ""}` : `${Math.round(m / 1440)} Tage`;
+    return `noch ca. ${dauer}` + (m < 2 ? "" : m >= 1440 ? ` · fertig etwa ${d.toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" })}` : ` · fertig gegen ${heute ? "" : d.toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" }) + ", "}${d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`);
+  },
+  /* Balken + „34 % · noch ca. 12 Min. · fertig gegen 21:40“ (gross = in den Details) */
+  fort(f, paused, gross) {
+    f = f || {};
+    const zeit = paused ? "pausiert" : f.rest != null ? this.rest(f.rest) : f.art === "erfahrung" ? "" : "Restzeit noch unbekannt";
+    const txt = [f.pct != null ? `<b>${f.art === "erfahrung" ? "ca. " : ""}${f.pct} %</b>` : "", zeit, escapeHtml(f.text || "")].filter(Boolean).join(" · ");
+    return `<span class="bar${f.pct == null && !paused ? " offen" : ""}"${f.pct == null ? "" : ` role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${f.pct}"`}><i style="width:${f.pct == null ? 30 : f.pct}%"></i></span><small class="fort${gross ? " gross" : ""}">${txt}</small>`;
+  },
+  /* OneDrive einlesen: Gesamtstand über alle Läufe, auch in der Pause zwischen zwei Läufen */
+  odCard(o) {
+    if (!o) return "";
+    const n = x => Number(x || 0).toLocaleString("de-DE"), pruef = o.phase === "prüfen";
+    const f = pruef ? { pct: null, rest: null, art: "offen", text: `${n(o.geprueft)} Einträge geprüft` } : { pct: o.pct, rest: o.rest, art: "gemessen", text: "" };
+    const was = o.pausiert ? "⏸ pausiert" : pruef ? "Sucht nach neuen und geänderten Dateien" : o.laeuft ? `Liest gerade: ${escapeHtml(o.datei || "…")}`
+      : o.naechster ? `Kurze Pause, weiter gegen ${new Date(o.naechster * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : "Automatisches Lernen ist aus";
+    return `<div class="th-task th-od ${o.laeuft && !o.pausiert ? "denkt" : ""}"><span class="dot"></span><b>OneDrive einlesen</b>
+      <small class="zahlen">${n(o.gelernt)} von ${n(o.gesamt)} Dateien gelernt · ${n(o.offen)} warten${o.fehler ? ` · ${n(o.fehler)} nicht lesbar` : ""}</small>
+      ${this.fort(f, o.pausiert)}<small class="now">▸ ${was}</small>
+      ${o.error ? `<small class="bad">${escapeHtml(o.error)}</small>` : ""}
+      ${o.laeuft ? "" : '<span class="acts"><button class="small-btn" data-act="th-od">Jetzt weiterlesen</button></span>'}</div>`;
+  },
+  async odJetzt() {
+    const j = await (await jpost("/j/onedrive/sync", {})).json().catch(() => ({}));
+    toast(j.ok ? "OneDrive wird weiter eingelesen" : j.msg || "Das ging nicht"); setTimeout(() => this.load(), 500);
+  },
+  /* Immer nur eine Abfrage gleichzeitig: Früher stapelten sie sich alle 2 s, wenn der Server beschäftigt war, und das Fenster blieb bei „Lade…“ */
   async load() {
-    let j; try { j = await (await fetch("/j/tasks?limit=60", { cache: "no-store" })).json(); } catch { $("#th-info").textContent = "Server nicht erreichbar."; return; }
+    if (this._busy) { this._again = true; return; }
+    this._busy = true; this._again = false;
+    const info = $("#th-info"), ab = new AbortController(), aus = setTimeout(() => ab.abort(), 20000);
+    const lang = setTimeout(() => { info.textContent = "Der Server ist gerade beschäftigt, die Liste kommt gleich…"; }, 4000);
+    try {
+      const r = await fetch("/j/tasks?limit=60", { cache: "no-store", signal: ab.signal }), j = await r.json();
+      clearTimeout(lang);
+      if (!r.ok || !Array.isArray(j.tasks)) throw new Error(j.detail || j.msg || "Antwort " + r.status);
+      this.show(j);
+    } catch (e) {
+      info.textContent = e.name === "AbortError" ? "Der Server antwortet gerade nicht. Ich versuche es weiter…"
+        : e instanceof TypeError ? "Server nicht erreichbar. Ich versuche es weiter…" : "Laden ging nicht: " + (e.message || e);
+    } finally {
+      clearTimeout(aus); clearTimeout(lang); this._busy = false;
+      if (this._again) setTimeout(() => this.load(), 300);
+    }
+  },
+  show(j) {
     this.badge(j.running || 0);
     if (!this.isOpen) return;
+    j.reading = j.reading || [];
     const run = j.tasks.filter(t => t.status === "denkt"), old = j.tasks.filter(t => t.status !== "denkt");
     $("#th-info").textContent = `${run.length ? run.length + " läuft gerade" : "Nichts läuft gerade"} · ${j.tasks.length} Aufgaben${j.reading.length ? " · " + j.reading.length + " Dateien werden eingelesen" : ""}`;
     const card = t => { const c = t.count || {}, done = (c.fertig || 0) + (c.Fehler || 0) + (c.abgebrochen || 0);
       return `<button class="th-task ${t.status}${t.id === this.sel ? " sel" : ""}" data-act="th-pick" data-id="${t.id}"><span class="dot"></span><b>${escapeHtml(t.text)}</b>
         <small>${t.device === "jarvis" ? "⚙ von selbst · " : ""}${t.status === "denkt" ? `${t.paused ? "⏸ pausiert" : (c.denkt || 0) + " denken"} · ${done}/${t.n} fertig` : `${t.n} Gedanken · ${escapeHtml(t.status)}`} · ${this.ago(t.ts)}${t.files.length ? " · 📎 " + t.files.length : ""}</small>
         ${t.status === "denkt" && t.now ? `<small class="now">▸ ${escapeHtml(t.now)}</small>` : ""}
-        ${t.status === "denkt" ? `<span class="bar"><i style="width:${t.n ? Math.round(done / t.n * 100) : 0}%"></i></span>` : ""}</button>`; };
-    $("#th-tasks").innerHTML = (run.length ? '<div class="th-sec">LÄUFT GERADE</div>' + run.map(card).join("") : "")
+        ${t.status === "denkt" ? this.fort(t.fort, t.paused) : ""}</button>`; };
+    $("#th-tasks").innerHTML = this.odCard(j.onedrive) + (run.length ? '<div class="th-sec">LÄUFT GERADE</div>' + run.map(card).join("") : "")
       + (j.reading.length ? '<div class="th-sec">WIRD EINGELESEN</div>' + j.reading.map(f => `<div class="th-task denkt"><span class="dot"></span><b>${escapeHtml(f.name)}</b><small>Datei wird gelesen · ${this.ago(f.ts)}</small></div>`).join("") : "")
       + (old.length ? '<div class="th-sec">FERTIG</div>' + old.map(card).join("") : "")
       || '<span class="hint">Noch keine Gedanken. Häng im Chat über die Büroklammer Dateien an und schreib eine Aufgabe dazu, oder gib Jarvis eine größere Aufgabe (z. B. „Aufgabe: …“).</span>';
@@ -13606,13 +13666,15 @@ const TASKS = {
     const box = $("#th-detail");
     if (box._id !== t.id) {
       box._id = t.id; box.innerHTML = "";
-      box.insertAdjacentHTML("beforeend", `<h3>${escapeHtml(t.text)}</h3><span class="hint th-meta"></span><div class="th-info" hidden></div><div class="th-cur" hidden></div>`);
+      box.insertAdjacentHTML("beforeend", `<h3>${escapeHtml(t.text)}</h3><span class="hint th-meta"></span><div class="th-info" hidden></div><div class="th-fort" hidden></div><div class="th-cur" hidden></div>`);
       const d = THOUGHTS.box(t, true); box.appendChild(d);
       box.insertAdjacentHTML("beforeend", '<details class="th-log" open><summary>VERLAUF <span class="cnt"></span></summary><div class="th-loglist"></div></details><div class="th-res" hidden></div><div class="acts"></div>');
     } else THOUGHTS.fill(box.querySelector("details.thoughts"), t);
     box.querySelector(".th-meta").textContent = this.meta(t);
     const info = box.querySelector(".th-info");
     info.hidden = !t.info; if (t.info && info._v !== t.info) { info._v = t.info; info.innerHTML = `<b>WORUM ES GEHT</b>${escapeHtml(t.info)}`; }
+    const fo = box.querySelector(".th-fort");
+    fo.hidden = t.status !== "denkt"; if (!fo.hidden) fo.innerHTML = this.fort(t.fort, t.paused, true);
     const cur = box.querySelector(".th-cur");
     cur.hidden = !(t.status === "denkt" && t.now);
     if (!cur.hidden) cur.innerHTML = `<span class="dot"></span><span><b>${t.paused ? "PAUSIERT BEI" : "GERADE"}</b>${escapeHtml(t.now)}</span>`;
