@@ -535,6 +535,24 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .send-btn { width: 42px; border-radius: 10px; background: var(--accent); color: var(--on-acc); border: none; display: inline-flex; align-items: center; justify-content: center; }
   .send-btn:disabled { opacity: .5; cursor: default; }
   .send-btn.stop { background: var(--bad); }
+  /* KI-Modell wählen (KIW): Pille wie in der Claude-App, das echte <select> liegt unsichtbar darüber (Liste: JSEL).
+     Im Chat: Text oben, darunter eine Zeile mit Anhang, Modell, Mikro und Senden */
+  .kiw { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 240px; height: 34px; padding: 0 11px; box-sizing: border-box;
+    border: 1px solid var(--line); border-radius: 17px; color: var(--muted); font-size: 13px; white-space: nowrap; cursor: pointer; }
+  .kiw > .i { width: 15px; height: 15px; flex: none; }
+  .kiw > .i:last-of-type { width: 12px; height: 12px; opacity: .7; }
+  .kiw > b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .kiw select { position: absolute !important; inset: 0; width: 100% !important; height: 100% !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; padding: 0 !important; opacity: 0; cursor: pointer; border: 0; }
+  .kiw:hover, .kiw:focus-within { color: var(--text); border-color: var(--line-strong); }
+  .kiw.fest { color: var(--hi, var(--text)); border-color: rgba(var(--acc-rgb), .5); background: rgba(var(--acc-rgb), .12); }
+  body.mobile .wb-ask { flex-wrap: wrap; } body.mobile .wb-ask input { flex: 1 1 100%; } body.mobile .wb-ask .kiw { margin-right: auto; }
+  .kiw-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; min-width: 0; }
+  .composer { flex-wrap: wrap; }
+  .composer textarea { flex: 1 1 100%; order: -1; box-sizing: border-box; min-width: 0; }
+  .composer .kiw { margin-right: auto; max-width: min(240px, calc(100% - 150px)); }
+  .composer .clip-btn { order: 0; } .composer .kiw { order: 1; } .composer .co-mic { order: 2; } .composer .co-live { order: 3; } .composer .send-btn { order: 4; height: 34px; }
+  .composer .clip-btn, body:not(.mobile) .composer .co-mic { height: 34px; }
+  body.mobile .composer .kiw, body.mobile .composer .send-btn, body.mobile .composer .clip-btn { height: 40px; } body.mobile .kiw { border-radius: 20px; font-size: 14px; }
 
   body.hide-cursor, body.hide-cursor * { cursor: none !important; }
   /* ---------- Update-Hinweis ---------- */
@@ -1592,9 +1610,11 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .co-hero h2 span { background: linear-gradient(90deg, #7DF9FF, #22D3EE 45%, #60A5FA); -webkit-background-clip: text; background-clip: text; color: transparent; }
   body.mobile.chatonly .attach-bar { margin: 0 14px; }
   body.mobile.chatonly .composer { margin: 0 12px calc(12px + env(safe-area-inset-bottom)); padding: 6px 6px 6px 8px; gap: 4px; align-items: center;
-    border: 1px solid rgba(34,211,238,.22); border-radius: 30px; background: rgba(16,24,36,.92); box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+    border: 1px solid rgba(34,211,238,.22); border-radius: 28px; background: rgba(16,24,36,.92); box-shadow: 0 8px 30px rgba(0,0,0,.5); }
   body.mobile.chatonly .composer textarea { background: none; border: none; box-shadow: none; padding: 12px 6px; min-height: 0; font-size: 17px; }
   body.mobile.chatonly .composer .clip-btn { display: none; }
+  body.mobile.chatonly .composer textarea { padding: 10px 10px 4px; }
+  body.mobile.chatonly .composer .kiw { max-width: calc(100% - 164px); }
   body.mobile.chatonly .co-in { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 44px; height: 44px;
     border-radius: 50%; border: none; background: none; color: var(--text); padding: 0; }
   body.mobile.chatonly .co-in .i { width: 24px; height: 24px; }
@@ -1611,7 +1631,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .confirm-bar button { border-radius: 8px; padding: 5px 14px; border: 1px solid var(--line-strong); background: rgba(255,255,255,.04); }
   .confirm-bar button.yes { border-color: var(--ok); color: var(--ok); }
   /* Handy: volle Breite, über Mikrofon bzw. Eingabeleiste statt darauf */
-  body.mobile:not(.echo) .confirm-bar { left: 12px; right: 12px; transform: none; max-width: none; bottom: calc(100px + env(safe-area-inset-bottom)); }
+  body.mobile:not(.echo) .confirm-bar { left: 12px; right: 12px; transform: none; max-width: none; bottom: max(calc(100px + env(safe-area-inset-bottom)), var(--co-oben, 0px)); }
   body.mobile:not(.echo) .confirm-bar span { flex: 1; min-width: 0; max-height: 40vh; overflow-y: auto; } body.mobile:not(.echo) .confirm-bar button { flex: none; padding: 9px 16px; }
   .pick-list { max-height: 46vh; overflow-y: auto; display: grid; gap: 2px; font-size: 12.5px; margin-top: 6px; }
   .pick-list label { display: flex; gap: 8px; align-items: center; }
@@ -2819,6 +2839,7 @@ body.mobile #holo .ho-tag span{display:none}
     <div class="composer">
       <button class="co-in co-plus" data-act="task-pick" title="Dateien anhängen"><svg class="i"><use href="#i-plus"/></svg></button>
       <textarea id="input" placeholder="Nachricht an Jarvis…" title="Enter senden, Shift+Enter neue Zeile"></textarea>
+      <span class="kiw" data-kiw="chat"><svg class="i"><use href="#i-cpu"/></svg><b>Automatisch</b><svg class="i"><use href="#i-down"/></svg><select aria-label="Modell für diesen Chat"><option value="auto">Automatisch</option></select></span>
       <button class="co-in co-mic" id="co-mic" data-act="mic" title="Sprechen"><svg class="i"><use href="#i-mic"/></svg></button>
       <button class="co-in co-live" id="co-live" data-act="co-live" title="Live: Jarvis hört dauerhaft zu (Wachwort)"><svg class="i"><use href="#i-wave"/></svg></button>
       <button class="clip-btn" data-act="task-pick" title="Dateien anhängen und Jarvis eine Aufgabe dazu geben. Er teilt sie in Gedanken auf (je Datei lesen und verarbeiten)"><svg class="i"><use href="#i-clip"/></svg></button>
@@ -3113,6 +3134,9 @@ body.mobile #holo .ho-tag span{display:none}
     <p class="hint" id="ki-immer"></p>
     <div class="kia-btns" id="kia-btns"></div>
     <div class="kia-pruef" id="kia-pruef"></div>
+    <h4 class="set-sub">Modell je Chat und Ort</h4>
+    <p class="hint">Unter dem Eingabefeld im Chat wählst du das Modell für genau diesen Chat. Jarvis merkt es sich und nimmt dort nur noch dieses. Hier stellst du es für Orte ohne Eingabefeld ein. Per Sprache: „Nimm für diesen Chat Opus“, „Stell den Chat wieder auf automatisch“, „Welches Modell nutzt dieser Chat?“.</p>
+    <div id="kiw-orte"></div>
     <h4 class="set-sub">Meine KIs</h4>
     <div id="ai-order-list" class="ai-order"></div>
     <p class="hint">Per Sprache: „Nur lokal“, „Lokal zuerst“, „Nimm Claude fürs Programmieren“, „Bilder nie ins Internet“, „Wie viel macht die lokale KI?“. Nur für eine Frage: „Frag Claude, …“ oder „Antworte lokal: …“.</p>
@@ -3786,7 +3810,7 @@ body.mobile #holo .ho-tag span{display:none}
   <div class="kg-head">
     <h2><svg class="i"><use href="#i-globe"/></svg>WELTBLICK</h2>
     <div class="wb-tabs" role="tablist"><button data-act="wb-tab" data-tab="globe" class="on">Globus</button><button data-act="wb-tab" data-tab="ov">Übersicht</button></div>
-    <form class="wb-ask" id="wb-ask"><input id="wb-q" type="text" autocomplete="off" placeholder="Frag Jarvis, z. B. Was fliegt gerade über mir?" aria-label="Frage an Jarvis zum Weltblick"><button type="submit">Fragen</button></form>
+    <form class="wb-ask" id="wb-ask"><input id="wb-q" type="text" autocomplete="off" placeholder="Frag Jarvis, z. B. Was fliegt gerade über mir?" aria-label="Frage an Jarvis zum Weltblick"><span class="kiw" data-kiw="weltblick"><svg class="i"><use href="#i-cpu"/></svg><b>Automatisch</b><svg class="i"><use href="#i-down"/></svg><select aria-label="KI-Modell für den Weltblick"><option value="auto">Automatisch</option></select></span><button type="submit">Fragen</button></form>
     <button class="icon-btn" data-act="wb-reload" title="Weltblick neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
     <button class="icon-btn" data-act="wb-close" title="Schließen (Esc)"><svg class="i"><use href="#i-x"/></svg></button>
   </div>
@@ -4596,6 +4620,7 @@ body.mobile #holo .ho-tag span{display:none}
     </div>
     <div id="mem-ask" hidden>
       <div class="mem-new" style="grid-template-columns:1fr auto"><input id="mem-ask-q" placeholder="Was weißt du über …?"><button class="small-btn" data-act="mem-ask">Fragen</button></div>
+      <div class="kiw-row"><span class="kiw" data-kiw="gedaechtnis"><svg class="i"><use href="#i-cpu"/></svg><b>Automatisch</b><svg class="i"><use href="#i-down"/></svg><select aria-label="KI-Modell für Fragen ans Gedächtnis"><option value="auto">Automatisch</option></select></span></div>
       <div id="mem-ask-res" style="margin-top:10px"></div>
       <div class="conn-actions" style="margin-top:14px"><button class="small-btn" data-act="mem-do" data-do="learn">Jetzt aus Gesprächen lernen</button><button class="small-btn" data-act="mem-do" data-do="diary">Tagebuch für heute schreiben</button><span class="hint" id="mem-act-st"></span></div>
     </div>
@@ -4947,10 +4972,73 @@ if (!DEVICE_ID.startsWith("handy-") && !window.JarvisApp && navigator.locks) {
   }
   if (hudBc) hudBc.onmessage = e => { if (e.data === "leave") location.replace("/schon-offen"); };
 }
+/* ================= KI-Modell wählen (KIW) =================
+   Sven 26.12.: „überall, wo es geht, das Modell auswählen. Standard ist automatisch, wenn ich was wähle, merkt Jarvis es sich
+   für den Chat und arbeitet dann da nur mit diesem Modell.“ Je Chat (wandert mit der Unterhaltung mit) und je Fragefeld.
+   Die Wahl geht als Kopfzeile X-Jarvis-Modell mit, der Server nimmt dann nur dieses Modell. */
+const KIW = (() => {
+  const AUTO = { id: "auto", name: "Automatisch" }, LS = k => k === "chat" ? "jarvis.modell" : "jarvis.modell." + k;
+  const TITEL = { chat: "Modell für diesen Chat", weltblick: "KI-Modell für den Weltblick", gedaechtnis: "KI-Modell für Fragen ans Gedächtnis", android: "KI-Modell für Fragen zum Android-Handy",
+    windows: "KI-Modell für Fragen zum Windows-PC", linux: "KI-Modell für Fragen zum Linux-PC", daten: "KI-Modell für das Daten-Labor", re: "KI-Modell für das RE-Labor" };
+  const WEGE = [[/^\/j\/(chat|intent|confirm|tasks|files\/[^/]+\/ask|(meeting|listen)\/ask)(\/|\?|$)/, "chat"], [/^\/j\/weltblick\/ask/, "weltblick"], [/^\/j\/mem\/ask/, "gedaechtnis"],
+    [/^\/j\/android\/ask/, "android"], [/^\/j\/windows\/[^/]+\/ask/, "windows"], [/^\/j\/linux\/[^/]+\/ask/, "linux"], [/^\/j\/daten(\?|$)/, "daten"], [/^\/j\/re(\?|$)/, "re"]];
+  let d = null, t = 0, laeuft = null;
+  const esc = x => String(x ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const wahl = k => { try { const w = JSON.parse(localStorage.getItem(LS(k)) || "null"); return w && w.id && w.id !== "auto" ? w : AUTO; } catch { return AUTO; } };
+  const alle = () => d ? d.gruppen.flatMap(g => g.eintraege) : [];
+  const name = id => id === "auto" ? AUTO.name : (alle().find(e => e.id === id) || {}).name || "";
+  function optionen(w, kurz) {
+    const e = x => `<option value="${esc(x.id)}"${x.id === w.id ? " selected" : ""}>${esc(x.name)}${x.info ? " · " + esc(x.info) : ""}</option>`;
+    return `<option value="auto"${w.id === "auto" ? " selected" : ""}>Automatisch${kurz ? "" : " (Jarvis wählt selbst)"}</option>`
+      + (w.id !== "auto" && !name(w.id) ? `<option value="${esc(w.id)}" selected>${esc(w.name || w.id.replace(/^[a-z]+:/, ""))}${d ? " (geht gerade nicht)" : ""}</option>` : "")
+      + (d ? d.gruppen.filter(g => g.eintraege.length).map(g => `<optgroup label="${esc(g.name)}">${g.eintraege.map(e).join("")}</optgroup>`).join("") : "");
+  }
+  const innen = k => { const w = wahl(k); return `<svg class="i"><use href="#i-cpu"/></svg><b>${esc(name(w.id) || w.name || w.id)}</b><svg class="i"><use href="#i-down"/></svg><select aria-label="${esc(TITEL[k])}">${optionen(w)}</select>`; };
+  const html = k => `<span class="kiw${wahl(k).id !== "auto" ? " fest" : ""}" data-kiw="${k}">${innen(k)}</span>`;
+  const offen = () => typeof JSEL !== "undefined" && JSEL.isOpen;
+  function zeigen() {
+    if (offen()) { setTimeout(zeigen, 800); return; }   // Liste gerade offen: nicht unter dem Finger austauschen
+    document.querySelectorAll(".kiw[data-kiw]").forEach(x => { const k = x.dataset.kiw; x.classList.toggle("fest", wahl(k).id !== "auto"); x.innerHTML = innen(k); });
+    orte();
+  }
+  function orte() {
+    const b = document.getElementById("kiw-orte"); if (!b || !d) return;
+    b.innerHTML = d.orte.map(o => `<div class="row"><label for="kiw-o-${esc(o.id)}">${esc(o.name)}</label><select id="kiw-o-${esc(o.id)}" data-kiw-ort="${esc(o.id)}" aria-label="KI-Modell für ${esc(o.name)}">${optionen({ id: o.modell }, true)}</select></div>`).join("")
+      + ((d.nicht || []).length ? `<p class="hint">Gerade nicht wählbar: ${d.nicht.map(x => `${esc(x.name)} (${esc(x.grund)})`).join(", ")}.</p>` : "");
+  }
+  function laden() {
+    return laeuft || (laeuft = (async () => {
+      try { const r = await fetch("/j/ki/auswahl", { cache: "no-store" }); if (r.ok) { const j = await r.json(); if (Array.isArray(j.gruppen)) { d = j; t = Date.now(); zeigen(); } } } catch {} finally { laeuft = null; }
+    })());
+  }
+  const frisch = () => { if (Date.now() - t > 60000) laden(); };
+  function setzen(k, id, nm, still) {
+    const w = !id || id === "auto" ? AUTO : { id, name: nm || name(id) || id };
+    try { if (w === AUTO) localStorage.removeItem(LS(k)); else localStorage.setItem(LS(k), JSON.stringify(w)); } catch {}
+    if (k === "chat") pushPrefs();
+    zeigen();
+    if (!still) toast(w === AUTO ? "Automatisch: Jarvis wählt das Modell selbst." : k === "chat" ? `Dieser Chat arbeitet jetzt nur mit ${w.name}.` : `Hier arbeitet Jarvis jetzt nur mit ${w.name}.`);
+  }
+  document.addEventListener("change", async e => {
+    const s = e.target, k = s.closest && s.closest(".kiw")?.dataset.kiw, o = s.dataset && s.dataset.kiwOrt;
+    if (k) setzen(k, s.value);
+    else if (o) {
+      try {
+        const r = await fetch("/j/ki/orte", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ort: o, modell: s.value }) });
+        if (!r.ok) throw 0; const x = d.orte.find(y => y.id === o); if (x) x.modell = s.value;
+      } catch { toast("Konnte nicht gespeichert werden", "err"); laden(); }
+    }
+  });
+  document.addEventListener("focusin", e => { if (e.target.id === "input" || e.target.closest?.(".kiw")) frisch(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) frisch(); });
+  setTimeout(laden, 2500);
+  return { wahl, setzen, html, laden, zeigen, frisch, kopf: u => { const w = WEGE.find(x => x[0].test(u)); return w ? wahl(w[1]).id : "auto"; } };
+})();
 // Jede Anfrage traegt die Geraete-ID, damit der Server verbundene Geraete anzeigen kann
 const _fetch = window.fetch.bind(window);
 window.fetch = (u, o = {}) => {
-  if (typeof u === "string" && u.startsWith("/")) { o = { ...o, headers: new Headers(o.headers || {}) }; o.headers.set("X-Jarvis-Device", DEVICE_ID); }
+  if (typeof u === "string" && u.startsWith("/")) { o = { ...o, headers: new Headers(o.headers || {}) }; o.headers.set("X-Jarvis-Device", DEVICE_ID);
+    if (o.method && o.method !== "GET") { const m = KIW.kopf(u); if (m !== "auto") o.headers.set("X-Jarvis-Modell", m); } }
   const p = _fetch(u, o);
   if (window.AUTO_MSG) window.AUTO_MSG.check(u, o, p);   // Popup bei Erfolg/Fehler nach Speichern & Co.
   return p;
@@ -4959,7 +5047,7 @@ let _prefsTimer = null;
 const pushPrefs = () => {
   clearTimeout(_prefsTimer);
   _prefsTimer = setTimeout(() => fetch("/prefs/" + DEVICE_ID, { method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ layout, settings, history: history.slice(-200) }) }).catch(() => {}), 1000);
+    body: JSON.stringify({ layout, settings, history: history.slice(-200), modell: KIW.wahl("chat") }) }).catch(() => {}), 1000);
 };
 const saveLayout = () => { localStorage.setItem("jarvis.layout", JSON.stringify(layout)); pushPrefs(); };
 const saveSettings = () => { localStorage.setItem("jarvis.settings", JSON.stringify(settings)); pushPrefs(); };
@@ -4975,8 +5063,9 @@ const PREFS_SYNC = (async () => {  // Stand vom Server holen; weicht er ab, einm
     if (!r.ok) return;
     const p = await r.json(); let changed = false;
     if (FLOTT.benutzt) return;   // Antwort kam zu spät: nicht mitten in der Benutzung neu laden, der nächste Start gleicht ab
-    for (const k of ["layout", "settings", "history"]) {
+    for (const k of ["layout", "settings", "history", "modell"]) {
       if (p[k] === undefined) continue;
+      if (k === "modell" && (!p[k] || p[k].id === "auto")) { if (localStorage.getItem("jarvis.modell")) { localStorage.removeItem("jarvis.modell"); changed = true; } continue; }
       const v = JSON.stringify(p[k]);
       if (localStorage.getItem("jarvis." + k) !== v) { localStorage.setItem("jarvis." + k, v); changed = true; }
     }
@@ -7956,13 +8045,16 @@ async function send(text, opts = {}) {
       if (settings.voice) speak(said); else { miniPush({ text: said }); setCore(""); if (lastVoice) startFollowup(); }
       return;
     }
+    // Chat fest auf ein Modell gestellt: kein Ersatz durch ein anderes
+    const fest = KIW.wahl("chat");
+    if (fest.id !== "auto" && !fest.id.startsWith("ollama:")) throw new Error(`${fest.name} ist gerade nicht erreichbar. Dieser Chat ist fest auf dieses Modell gestellt.`);
     // 2. Ersatz: lokales Modell, gestreamt, mit demselben System-Prompt
     bot.via = "lokal";
     if (!sys && typeof memContext !== "undefined") sys = await memContext(text);
     if (sys) msgs.unshift({ role: "system", content: sys });
     if (!serverMain) await loadModels();  // leer = der Jarvis-Server nimmt sein aktives Modell
     const res = await fetch("/api/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ctl.signal,
-      body: JSON.stringify({ model: serverMain || undefined, stream: true, messages: msgs }) });
+      body: JSON.stringify({ model: (fest.id !== "auto" ? fest.id.slice(7) : serverMain) || undefined, stream: true, messages: msgs }) });
     if (!res.ok) throw new Error((await res.text()).slice(0, 300) || ("HTTP " + res.status));
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = "", raw = "", fed = 0;
     // auch hier schon beim Schreiben sprechen (Satz für Satz), nicht erst am Ende
@@ -8008,7 +8100,14 @@ function setSendState(busy) {
   b.classList.toggle("stop", stop); b.title = stop ? "Stoppen" : (busy ?? abortCtl) ? "Senden (Laufendes läuft als Gedanke weiter)" : "Senden";
   b.innerHTML = `<svg class="i"><use href="#i-${stop ? "stop" : "send"}"/></svg>`;
 }
-function autoGrow() { const t = $("#input"); if (!t) return; t.style.height = "40px"; t.style.height = Math.min(140, t.scrollHeight) + "px"; t.closest(".composer")?.classList.toggle("has-text", !!t.value.trim()); setSendState(); }
+function autoGrow() { const t = $("#input"); if (!t) return; t.style.height = "40px"; t.style.height = Math.min(140, t.scrollHeight) + "px"; t.closest(".composer")?.classList.toggle("has-text", !!t.value.trim()); setSendState(); coOben(); }
+/* Handy: die Ja/Nein-Leiste steht immer über dem Eingabefeld, auch wenn es mehrzeilig wird */
+function coOben() {
+  const bar = $("#confirm-bar"), c = document.querySelector(".composer"); if (!bar || bar.hidden) return;
+  const r = c && c.offsetParent ? c.getBoundingClientRect() : null;
+  bar.style.setProperty("--co-oben", r && r.height ? Math.max(0, Math.round(innerHeight - r.top + 8)) + "px" : "0px");
+}
+addEventListener("resize", () => coOben());
 
 /* ---- Weiter fragen, während Jarvis arbeitet: das Laufende wird ein Gedanke, die neue Frage kommt sofort dran ---- */
 const CHATBG = {
@@ -10028,7 +10127,7 @@ if ([...START.keys()].some(k => ["tab", "act", "doc", "text", "shared", "run", "
 document.addEventListener("input", e => { if (e.target && e.target.id === "input") e.target.closest(".composer")?.classList.toggle("has-text", !!e.target.value.trim()); });
 /* Tippen am Handy: kompakte Ansicht, solange das Eingabefeld aktiv ist */
 document.addEventListener("focusin", e => {
-  if (!document.body.classList.contains("mobile") || !e.target.closest(".composer")) return;
+  if (!document.body.classList.contains("mobile") || !e.target.closest(".composer") || e.target.closest(".kiw")) return;
   document.body.classList.add("typing");
   const scroll = () => { const m = $("#messages") || document.querySelector(".messages"); if (m) m.scrollTop = m.scrollHeight; };
   setTimeout(scroll, 50); setTimeout(scroll, 350);
@@ -10966,15 +11065,16 @@ const CONV = {
   },
   archive() {   // aktuelle Unterhaltung in die Liste legen (nur wenn wirklich etwas drin ist)
     if (!this.real(history)) return false;
-    const msgs = history.slice(-200), js = JSON.stringify(msgs);
+    const msgs = history.slice(-200), js = JSON.stringify(msgs), w = KIW.wahl("chat"), modell = w.id === "auto" ? {} : { modell: w.id, mname: w.name };
     if (!convs.length || JSON.stringify(convs[0].msgs) !== js) {
-      convs.unshift({ id: Date.now(), title: this.title(msgs), ts: Date.now(), msgs });
+      convs.unshift({ id: Date.now(), title: this.title(msgs), ts: Date.now(), msgs, ...modell });   // das gewählte KI-Modell gehört zum Chat
       if (convs.length > this.MAX) convs.length = this.MAX;   // ältere stehen weiter im Gesprächsverlauf (Server)
     }
     return true;
   },
   fresh() {     // neue, leere Unterhaltung
     const had = this.archive();
+    KIW.setzen("chat", "auto", "", true);   // neuer Chat: wieder automatisch
     history = []; saveHistory(); saveConvs(); renderMessages(); this.render();
     return had;
   },
@@ -10982,6 +11082,7 @@ const CONV = {
     const i = convs.findIndex(c => c.id === id); if (i < 0) return;
     const c = convs.splice(i, 1)[0]; this.gone.add(c.id);
     this.archive();
+    KIW.setzen("chat", c.modell || "auto", c.mname, true);
     history = c.msgs || []; saveHistory(); saveConvs(); renderMessages(); this.render();
   },
   del(id) { convs = convs.filter(c => c.id !== id); this.gone.add(id); saveConvs(); this.render(); },
@@ -10996,8 +11097,8 @@ const CONV = {
   },
   render() {
     const box = $("#conv-list"); if (!box || $("#convs").hidden) return;
-    const cur = this.real(history) ? `<div class="conv-item cur"><button disabled><b>${escapeHtml(this.title(history))}</b><small>Aktuell · ${history.filter(m => !m.greet).length} Nachrichten</small></button></div>` : "";
-    box.innerHTML = cur + convs.map(c => `<div class="conv-item"><button data-act="conv-pick" data-id="${c.id}"><b>${escapeHtml(c.title || "Unterhaltung")}</b><small>${this.when(c.ts)} · ${(c.msgs || []).filter(m => !m.greet).length} Nachrichten</small></button><button class="conv-del" data-act="conv-del" data-id="${c.id}" title="Aus der Liste löschen">✕</button></div>`).join("")
+    const cur = this.real(history) ? `<div class="conv-item cur"><button disabled><b>${escapeHtml(this.title(history))}</b><small>Aktuell · ${history.filter(m => !m.greet).length} Nachrichten${KIW.wahl("chat").id !== "auto" ? " · " + escapeHtml(KIW.wahl("chat").name) : ""}</small></button></div>` : "";
+    box.innerHTML = cur + convs.map(c => `<div class="conv-item"><button data-act="conv-pick" data-id="${c.id}"><b>${escapeHtml(c.title || "Unterhaltung")}</b><small>${this.when(c.ts)} · ${(c.msgs || []).filter(m => !m.greet).length} Nachrichten${c.modell ? " · " + escapeHtml(c.mname || c.modell) : ""}</small></button><button class="conv-del" data-act="conv-del" data-id="${c.id}" title="Aus der Liste löschen">✕</button></div>`).join("")
       || '<span class="hint">Noch keine früheren Unterhaltungen.</span>';
   },
 };
@@ -11828,6 +11929,7 @@ const vis = id => { const el = document.querySelector(`[data-panel="${id}"]`); i
 /* ---------- Antwort aus dem Server-Befehl anzeigen und sprechen ---------- */
 function showAnswer(j) {
   const content = j.display || j.say; if (!content) return;
+  if (j.chatmodell) KIW.setzen("chat", j.chatmodell.id, j.chatmodell.name, true);
   if (j.weltblick !== undefined && typeof WB !== "undefined") WB.show(j.weltblick, j.say || content);
   if (j.scan3d && typeof S3 !== "undefined") { S3.open(true); S3.camOff(); S3L.start(); }
   if (j.d3 && typeof D3 !== "undefined") D3.voice(j.d3, j.say || content);
@@ -12105,7 +12207,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && WB.isOpen)
 /* ---------- Rückfrage-Leiste (Ja / Nein) ---------- */
 const CONFIRM = {
   cur: null,
-  show(c) { this.cur = c; $("#cf-text").textContent = c.text; $("#confirm-bar").hidden = false; SFX.play("open"); },
+  show(c) { this.cur = c; $("#cf-text").textContent = c.text; $("#confirm-bar").hidden = false; coOben(); SFX.play("open"); },
   hide() { this.cur = null; $("#confirm-bar").hidden = true; },
   async answer(yes) {
     const c = this.cur; if (!c) return; this.hide();
@@ -16130,6 +16232,7 @@ const ASSIST = {
   vp() { const v = this.lastVp; return v && lastVoice && Date.now() - v.t < 30000 ? v.vp : undefined; },
   client(c) {
     if (!c) return;
+    if (c.chatmodell) KIW.setzen("chat", c.chatmodell.id, c.chatmodell.name, true);
     if (c.weltblick !== undefined && typeof WB !== "undefined") WB.show(c.weltblick, "");
     if (c.scan3d && typeof S3 !== "undefined") { S3.open(true); S3.camOff(); S3L.start(); }
     if (c.d3 && typeof D3 !== "undefined") D3.voice(c.d3, "");
@@ -18552,7 +18655,7 @@ const AND = (() => {
           <div class="an-card"><h4>Schreiben</h4><div class="an-row"><input type="text" id="an-text" placeholder="Text ins Handy tippen (Enter = senden)"><button class="small-btn" data-act="an-send">Tippen</button></div>
             <div class="an-row"><button class="small-btn" data-act="an-key" data-key="enter">Enter</button><button class="small-btn" data-act="an-key" data-key="loeschen">⌫</button>
               <button class="small-btn" data-act="an-key" data-key="leiser">Leiser</button><button class="small-btn" data-act="an-key" data-key="lauter">Lauter</button><button class="small-btn" data-act="an-key" data-key="power">Display</button></div></div>
-          <div class="an-card"><h4>Jarvis fragen</h4><div class="an-row"><input type="text" id="an-q" placeholder="Was zeigt der Bildschirm? z. B. Wie viele Pakete sind unterwegs?"><button class="small-btn go" data-act="an-ask">Fragen</button></div>
+          <div class="an-card"><h4>Jarvis fragen</h4><div class="an-row"><input type="text" id="an-q" placeholder="Was zeigt der Bildschirm? z. B. Wie viele Pakete sind unterwegs?"><button class="small-btn go" data-act="an-ask">Fragen</button></div><div class="kiw-row">${KIW.html("android")}</div>
             <div class="an-ans" id="an-ans"></div></div>
           <div class="an-card"><h4>Schnell</h4><div class="an-row"><button class="small-btn" data-act="an-settings">Android-Einstellungen</button><button class="small-btn" data-act="an-tab" data-tab="apps">Apps installieren…</button><button class="small-btn" data-act="an-tab" data-tab="tests">Langzeittests…</button></div></div>
         </div></div>`;
@@ -19082,7 +19185,7 @@ const WIN = (() => {
           <div class="wn-mode">Klicken = Maus (rechts = Rechtsklick), Mausrad = scrollen. Ins Bild klicken, dann tippt die Tastatur direkt in Windows. Strg+V fügt deine Zwischenablage ein.</div></div>
         <div>
           <div class="wn-card"><h4>Text senden</h4><div class="wn-row"><input type="text" id="wn-text" placeholder="Text in Windows einfügen (Enter)"><button class="small-btn" data-act="wn-send">Senden</button></div></div>
-          <div class="wn-card"><h4>Jarvis fragen</h4><div class="wn-row"><input type="text" id="wn-q" placeholder="Was zeigt der Bildschirm?"><button class="small-btn go" data-act="wn-ask">Fragen</button></div><div class="wn-ans" id="wn-ans"></div></div>
+          <div class="wn-card"><h4>Jarvis fragen</h4><div class="wn-row"><input type="text" id="wn-q" placeholder="Was zeigt der Bildschirm?"><button class="small-btn go" data-act="wn-ask">Fragen</button></div><div class="kiw-row">${KIW.html("windows")}</div><div class="wn-ans" id="wn-ans"></div></div>
           <div class="wn-card"><h4>Offene Fenster <button class="small-btn" data-act="wn-wins" style="float:right;font-size:11px;padding:2px 8px">Neu laden</button></h4><div id="wn-wins"><span class="hint">…</span></div></div>
         </div></div>`;
       bindScreen(); $("#wn-text").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("wn-send"); } };
@@ -19545,7 +19648,7 @@ const LNX = (() => {
           <div class="lx-mode">Klicken = Maus (rechts = Rechtsklick), Mausrad = scrollen. Ins Bild klicken, dann tippt die Tastatur direkt in Linux. Strg+V fügt deine Zwischenablage ein.</div></div>
         <div>
           <div class="lx-card"><h4>Text senden</h4><div class="lx-row"><input type="text" id="lx-text" placeholder="Text in Linux einfügen (Enter)"><button class="small-btn" data-act="lx-send">Senden</button></div></div>
-          <div class="lx-card"><h4>Jarvis fragen</h4><div class="lx-row"><input type="text" id="lx-q" placeholder="Was zeigt der Bildschirm?"><button class="small-btn go" data-act="lx-ask">Fragen</button></div><div class="lx-ans" id="lx-ans"></div></div>
+          <div class="lx-card"><h4>Jarvis fragen</h4><div class="lx-row"><input type="text" id="lx-q" placeholder="Was zeigt der Bildschirm?"><button class="small-btn go" data-act="lx-ask">Fragen</button></div><div class="kiw-row">${KIW.html("linux")}</div><div class="lx-ans" id="lx-ans"></div></div>
           <div class="lx-card"><h4>Offene Fenster <button class="small-btn" data-act="lx-wins" style="float:right;font-size:11px;padding:2px 8px">Neu laden</button></h4><div id="lx-wins"><span class="hint">…</span></div></div>
         </div></div>`;
       bindScreen(); $("#lx-text").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("lx-send"); } };
@@ -22370,7 +22473,7 @@ const DXL = (() => {
   async function rAnalyse(B) {
     if (!S.prof) { B.innerHTML = '<span class="hint">Pandas rechnet…</span>'; S.prof = await post({ aktion: "profil", id: S.id }); if (S.prof.fehler) { res(S.prof); S.prof = { profil: [], auffaelligkeiten: [], korrelation: {} }; } }
     const p = S.prof, a = S.ask;
-    B.innerHTML = `<div class="am-card"><h4>Frag deine Daten</h4><div class="am-row"><input type="search" id="dx-q" placeholder="z. B. Wofür gebe ich pro Monat am meisten aus?" value="${E(a && a.frage || "")}"><button class="small-btn go" data-act="dx-ask">Fragen</button></div>
+    B.innerHTML = `<div class="am-card"><h4>Frag deine Daten</h4><div class="am-row"><input type="search" id="dx-q" placeholder="z. B. Wofür gebe ich pro Monat am meisten aus?" value="${E(a && a.frage || "")}"><button class="small-btn go" data-act="dx-ask">Fragen</button></div><div class="kiw-row">${KIW.html("daten")}</div>
         <div class="hint">Die KI wählt nur die Rechen-Bausteine, Pandas rechnet. Ergebnis und Erkenntnis kommen ins Gehirn.</div>
         ${a ? `<div class="dx-ans">${E(a.antwort || "")}</div>${a.ops_text && a.ops_text.length ? `<div class="hint">Gerechnet: ${a.ops_text.map(E).join(" → ")}</div>` : ""}
           ${a.diagramm ? `<div class="dx-chart" id="dx-ask-ch"></div>` : ""}${a.ergebnis ? miniTable(a.ergebnis) : ""}
@@ -23167,6 +23270,7 @@ const REL = (() => {
   function rFrage(B, b) {
     const a = S.ans;
     B.innerHTML = `<div class="am-card"><h4>Frage an Jarvis</h4><textarea id="re-fq" class="am-ed" style="min-height:70px" placeholder="z. B. Welche Server ruft die Firmware auf? Welches Befehlsformat hat das Protokoll? Was macht die Funktion bei 0x400D1234?">${E((a || {}).frage || "")}</textarea>
+        <div class="kiw-row">${KIW.html("re")}</div>
         <div class="am-btns" style="margin-top:6px"><button class="small-btn go" data-act="re-ask"${S.busy ? " disabled" : ""}>Fragen</button><button class="small-btn" data-act="re-auto"${S.busy ? " disabled" : ""}>Selbst untersuchen (Methode Schritt für Schritt)</button></div>
         <div class="hint">„Selbst untersuchen“: Triage → Strings → Verweise → Code an den Fundstellen → Auswertung mit Belegen → Notiz. Die Frage oben wird dabei zum Ziel.</div></div>
       ${S.busy ? '<div class="am-card"><span class="hint">Jarvis arbeitet …</span></div>' : ""}

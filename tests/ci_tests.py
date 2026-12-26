@@ -108,6 +108,7 @@ TESTS: list[dict] = [
     dict(name="Qwen 4 unzensiert (Selbst-Einrichtung, Rückfall, Sprache, Attrappe)", cmd=[["py", "tests/unzensiert_test.py"]], s=85),
     dict(name="KI lokal zuerst (Nur lokal, Einspringen, Sperre, Zahlen, Sprache, Attrappe)", cmd=[["py", "tests/ki_lokal_test.py"]], s=60),
     dict(name="KI je Aufgabe (Modell je Aufgabe, Steckbrief, Optimieren, Sprache, Attrappe)", cmd=[["py", "tests/ki_aufgaben_test.py"]], s=57),
+    dict(name="KI-Modell je Chat (fest gewählt, kein Ersatz, Sperren, Sprache, Orte, Attrappe)", cmd=[["py", "tests/modellwahl_test.py"]], s=75),
     dict(name="Android-Handys: Google Play als Option (HUD, Sprache, Umschalter)", on="linux",
          cmd=[["py", "tests/android_gplay_test.py"], ["bash", "tests/android_gplay_ctl_test.sh"]], s=10),
     dict(name="Fragen zum Verlauf (gezielt suchen, kurzer Kontext, keine abgeschnittenen Antworten)", cmd=[["py", "tests/verlauf_test.py"]], s=84),
