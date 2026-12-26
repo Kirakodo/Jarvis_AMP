@@ -1,0 +1,124 @@
+package de.devsven.jarvis.helfer;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.IBinder;
+import android.provider.Settings;
+
+import java.io.File;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** Läuft dauerhaft im Hintergrund und hält den Helfer am Leben, auch wenn der Bildschirm aus ist. */
+public final class Dienst extends Service {
+    static final Protokoll LOG = new Protokoll();
+    static volatile Kern kern;
+    static volatile Handy handy;
+
+    static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences("helfer", MODE_PRIVATE);
+    }
+
+    static void start(Context c) {
+        Intent i = new Intent(c, Dienst.class);
+        if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
+        else c.startService(i);
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        vorne();
+        if (kern != null) return;
+        final SharedPreferences p = prefs(this);
+        final Whisper whisper = new Whisper(getApplicationInfo().nativeLibraryDir);
+        final Ocr ocr = new Ocr();
+        Handy h = new Handy(this);
+        LOG.zeile("Jarvis-Helfer " + Handy.version(this) + " auf " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", "
+                + h.kerne() + " Kerne, " + Build.SUPPORTED_ABIS[0]);
+        if (!whisper.da()) LOG.zeile("Spracherkennung läuft auf diesem Prozessor nicht, Texterkennung schon");
+        handy = h;
+        kern = new Kern(LOG, h, new Kern.Speicher() {
+            @Override
+            public String lies(String k, String sonst) {
+                return p.getString("k." + k, sonst);
+            }
+
+            @Override
+            public void merke(String k, String v) {
+                p.edit().putString("k." + k, v).apply();
+            }
+        }, new Kern.Rechner() {
+            @Override
+            public boolean kannOcr() {
+                return true;
+            }
+
+            @Override
+            public boolean kannWhisper() {
+                return whisper.da();
+            }
+
+            @Override
+            public String ocr(byte[] bild, AtomicBoolean stopp) throws Exception {
+                return ocr.text(bild);
+            }
+
+            @Override
+            public String abschrift(File modell, byte[] pcm, String sprache, int threads, boolean probe, AtomicBoolean stopp) throws Exception {
+                return whisper.text(modell, pcm, sprache, threads, probe, stopp);
+            }
+
+            @Override
+            public void frei() {
+                whisper.frei();
+                ocr.frei();
+            }
+        }, new File(getFilesDir(), "whisper"), name());
+        kern.start();
+    }
+
+    private String name() {
+        String n = Build.VERSION.SDK_INT >= 25 ? Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME) : null;
+        return n == null || n.trim().isEmpty() ? Build.MODEL : n.trim();
+    }
+
+    private void vorne() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(new NotificationChannel("helfer", "Cluster-Helfer", NotificationManager.IMPORTANCE_MIN));
+            b = new Notification.Builder(this, "helfer");
+        } else {
+            b = new Notification.Builder(this);
+        }
+        startForeground(1, b.setSmallIcon(R.drawable.symbol).setContentTitle("Jarvis-Helfer").setContentText("Dieses Handy rechnet für Jarvis mit")
+                .setOngoing(true).setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, Konsole.class),
+                        Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0)).build());
+    }
+
+    @Override
+    public int onStartCommand(Intent i, int flags, int id) {
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        Kern k = kern;
+        kern = null;
+        if (k != null) k.ende();
+        if (handy != null) handy.loslassen();
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent i) {
+        return null;
+    }
+}

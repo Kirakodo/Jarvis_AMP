@@ -1,0 +1,55 @@
+plugins { id "com.android.application" }
+
+// Jarvis-Helfer für alte Handys: rechnet nur für den Cluster mit (Texterkennung, Aufnahmen abschreiben) und zeigt eine Konsole.
+// Eigene App-Kennung: läuft auch neben der normalen Jarvis-App.
+def run = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as int
+def jver = System.getenv("JARVIS_VERSION") ?: "0.0.${run}"
+def ks = System.getenv("JARVIS_KEYSTORE")
+
+android {
+    namespace = "de.devsven.jarvis.helfer"
+    compileSdk = 36
+    defaultConfig {
+        applicationId = "de.devsven.jarvis.helfer"
+        minSdk = 24
+        targetSdk = 34
+        versionCode = run
+        versionName = jver
+        ndk { abiFilters "arm64-v8a", "armeabi-v7a" }
+        externalNativeBuild { cmake { arguments "-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_shared" } }
+    }
+    externalNativeBuild {
+        cmake { path = file("src/main/cpp/CMakeLists.txt") }
+    }
+    packaging {
+        jniLibs { useLegacyPackaging = true }  // entpackt ablegen: whisper.cpp sucht die passende Rechen-Bibliothek im Ordner
+    }
+    signingConfigs {
+        release {
+            if (ks) {
+                storeFile = file(ks)
+                storePassword = System.getenv("JARVIS_KEYSTORE_PASS") ?: "jarvis-app"
+                keyAlias = "jarvis"
+                keyPassword = System.getenv("JARVIS_KEYSTORE_PASS") ?: "jarvis-app"
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled = false
+            if (ks) signingConfig = signingConfigs.release
+        }
+    }
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "com.google.mlkit:text-recognition:16.0.1"  // Modell steckt in der App, braucht keine Google-Dienste
+}

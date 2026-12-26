@@ -1,0 +1,21 @@
+# Vorübergehend: Prüfsummen des Flash-Werkzeugs ermitteln, wird vor dem Merge entfernt
+name: tmp-samloader
+on:
+  push:
+    branches: [claude/project-thread-86pxg0]
+    paths: [.github/workflows/tmp-samloader.yml]
+permissions: {contents: read}
+jobs:
+  summen:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          mkdir x && cd x
+          for a in linux-x86_64 linux-aarch64 windows-x86_64 windows-aarch64; do
+            curl -sfL -o $a.zip https://github.com/topjohnwu/samloader-rs/releases/download/3.0.0/samloader-v3.0.0-$a.zip || echo "FEHLT $a"
+          done
+          sha256sum *.zip
+          for z in *.zip; do unzip -l $z; done
+          curl -sf https://api.github.com/repos/topjohnwu/samloader-rs/releases/tags/3.0.0 | jq -r '.assets[]|.name+" "+(.digest//"")+" "+(.size|tostring)' || true
+          unzip -o -q linux-x86_64.zip -d l && chmod +x l/samloader && ldd l/samloader; ./l/samloader --help; ./l/samloader flash --help; ./l/samloader detect --help; ./l/samloader --usb-backend nusb detect --json; echo "rc=$?"
+          for c in beyond1lte a53x a21s; do curl -sf https://download.lineageos.org/api/v2/devices/$c/builds | jq -c '.[0]|{date,datetime,version,type,f:[.files[]|{filename,size,sha256,url}]}' ; done
