@@ -181,6 +181,8 @@ TESTS: list[dict] = [
          cmd=[["node", "tests/fenster_browser_test.js"]], s=120),
     dict(name="Geräte-Seiten wie Cluster (Kacheln, Karten, Zurück, Auffrischen, PC und Handy)", on="linux",
          cmd=[["node", "tests/geraete_seiten_test.js"]], s=110),
+    dict(name="Gedanken: Fortschritt, Restzeit, OneDrive-Gesamtstand, Server bleibt beim Lernen bedienbar", cmd=[["py", "tests/gedanken_fortschritt_test.py"]], s=60),
+    dict(name="Fenster Gedanken im echten Browser (Server hängt, Fortschritt, PC und Handy)", on="linux", cmd=[["node", "tests/gedanken_fenster_test.js"]], s=70),
     dict(name="Gruppen im Menü selbst einstellen (Designer, Sprache, alle Geräte, Rückgängig)", cmd=[["py", "tests/gruppen_test.py"]], s=60),
     dict(name="Fenster-Design (Server-Fenster nie weiß, gleiche Kopfzeile in allen Gruppen-Fenstern)", cmd=[["py", "tests/fenster_design_test.py"]], s=69),
     dict(name="Postfach (alle Konten: Ordner, Suche, Lesen, Verschieben, Senden, Sprache)", cmd=[["py", "tests/postfach_test.py"]], s=69),

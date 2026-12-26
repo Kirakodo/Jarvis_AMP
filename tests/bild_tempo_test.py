@@ -143,7 +143,9 @@ check(bool(sent.get("keep_alive")), "Modell bleibt geladen (keep_alive)")
 log = []
 h._q = lambda sql, args=(), one=False: log.append((sql, args)) or None
 h.emit = lambda *a, **k: None
-h._file_learn = lambda f, t, s: 1
+async def _lern_attrappe(f, t, s):
+    return 1
+h._file_learn = _lern_attrappe
 
 
 async def slow_facts(f, text=""):

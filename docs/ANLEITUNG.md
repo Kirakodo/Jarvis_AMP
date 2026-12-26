@@ -1446,7 +1446,9 @@ Er liest nur, ändert nichts. Einrichtung unter **Einstellungen → Zugangsdaten
 Danach holt Jarvis jede Stunde neue und geänderte Dateien (je Durchgang bis zu 20, die neuesten zuerst; solange noch
 welche warten, alle 10 Minuten). Sie stehen unter **Dateien** mit „OneDrive“ und im Gedächtnis, samt Ort in OneDrive.
 Gelöschte Dateien vergisst er wieder. Einstellbar: nur bestimmte Ordner, Ordner auslassen, vorhandene Dateien ja/nein,
-Fotos ja/nein, Anzahl und Abstand. Im Gespräch: „Such in meinem OneDrive nach Steuer“, „Lern die Datei …“.
+Fotos ja/nein, Anzahl und Abstand. Wie weit das Einlesen ist, steht oben unter **Gedanken** in der Karte **OneDrive
+einlesen** (gelernt, offen, Prozent, Restzeit samt Pausen, nächster Durchgang, **Jetzt weiterlesen**) oder per Sprache:
+„Wie weit bist du mit OneDrive?“. Im Gespräch: „Such in meinem OneDrive nach Steuer“, „Lern die Datei …“.
 
 **Mehrere Dateien auf einmal:** Beliebig viele Dateien gleichzeitig ziehen (am PC auch einen ganzen Ordner auf den Kreis,
 höchstens 100 Dateien), am Handy über **Mehr → Dokument** mehrere auswählen oder aus einer App mehrere teilen. Im Fenster
@@ -1484,6 +1486,10 @@ Antippen zeigt jeden Gedanken mit Ergebnis und die Antwort. Laufende lassen sich
 werden noch fertig, neue starten nicht), **fortsetzen** oder **beenden** (es wird nicht mehr daran gearbeitet),
 fertige löschen (einzeln oder „Fertige entfernen“). Per Sprache: „Pausiere den Gedanken“, „Mach mit dem Gedanken
 weiter“, „Beende den Gedanken“ (mit „alle“ für alle laufenden).
+
+**Fortschritt und Restzeit:** Jeder laufende Gedanke zeigt einen Balken, Prozent und die geschätzte Restzeit mit Uhrzeit.
+Gemessen wird am Tempo (z. B. 6 von 20 Dateien), sonst geschätzt aus früheren gleichen Arbeiten („ca.“). Gibt es noch
+keine Erfahrung, steht dort „Restzeit noch unbekannt“. Per Sprache: „Wie weit bist du mit den Gedanken?“.
 
 Ohne Dateien: Lange Aufgaben (z. B. mit Aufzählung, „vergleiche …“, „plane …“) oder Nachrichten, die mit „Aufgabe:“
 beginnen, plant die KI in bis zu 8 Schritte, auch mit Websuche und Schritten, die auf andere warten. Lohnt sich das
