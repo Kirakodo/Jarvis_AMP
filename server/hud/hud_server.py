@@ -12382,8 +12382,12 @@ async def ha_todo_sync() -> dict:
         try:
             await ha_req("POST", svc + "add_item", body)
         except Exception:  # noqa: BLE001
-            body.pop("due_datetime", None)
-            await ha_req("POST", svc + "add_item", body)
+            if not body.pop("due_datetime", None):
+                raise
+            try:   # Google Tasks kennt nur ein Datum ohne Uhrzeit
+                await ha_req("POST", svc + "add_item", {**body, "due_date": _dt.datetime.fromtimestamp(n["due"], _tz()).strftime("%Y-%m-%d")})
+            except Exception:  # noqa: BLE001
+                await ha_req("POST", svc + "add_item", body)
     if new:
         items = await _todo_items(ent)
         known = {n["ha_uid"] for n in _q("SELECT ha_uid FROM notes WHERE ha_uid IS NOT NULL")}
@@ -13264,7 +13268,7 @@ async def _discover_ha() -> dict:
         _suggest("ha_cal_create", "ha_cal_create", "Eigenen Jarvis-Kalender in Home Assistant anlegen?",
                  "Jarvis hat noch keinen Kalender zum Eintragen. Er kann in Home Assistant einen eigenen Kalender „Jarvis“ anlegen.", {"name": "Jarvis"})
     if todos and not (s.get("ha_todo") or "").strip():
-        for t in [t for t in todos if t != "todo.einkaufsliste"][:3]:  # Einkäufe sind keine Aufgaben, siehe EK_LISTE
+        for t in [t for t in todos if t not in ("todo.einkaufsliste", _ek_liste()) and "google_keep" not in t][:3]:  # Einkäufe und Notizen sind keine Aufgaben
             nm = next((_ha_name(st) for st in _ha_cache["states"] if st["entity_id"] == t), t)
             _suggest("ha_todo_set", f"ha_todo_set:{t}", f"Aufgabenliste „{nm}“ mit Jarvis abgleichen?",
                      f"In Home Assistant gibt es die Liste {t}. Jarvis kann seine Aufgaben jede Minute mit ihr abgleichen.", {"entity": t})
@@ -39193,6 +39197,14 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Regalblick per Spr
 # bleibt eigen: Sie ist gemeint, wenn „Regalblick“ im Satz steht oder es in Home Assistant keine Einkaufsliste gibt.
 # =====================================================================
 EK_LISTE = "todo.einkaufsliste"
+PLAIN_FIELDS |= {"ek_ziel"}   # andere Liste für Einkäufe, z. B. aus Google Notizen (leer = Grocy)
+
+
+def _ek_liste() -> str:
+    e = str(_secrets_load().get("ek_ziel") or "").strip()
+    return e if e.startswith("todo.") else EK_LISTE
+
+
 _EK_WORT = r"einkaufs?(?:liste|zettel)"
 _EK_VOR = r"^\W*(?:(?:hey\s+)?jarvis\W+)?(?:bitte\s+)?(?:(?:kannst|könntest)\s+du\s+(?:bitte\s+)?)?"
 _EK_DEIN = r"(?:(?:die|der|den|dem|meine[rnm]?|unsere[rnm]?)\s+)?"
@@ -39242,15 +39254,18 @@ async def ek_da() -> bool:
     if not _ha_ready():
         return False
     try:
-        st = await ha_req("GET", "states/" + EK_LISTE)
+        st = await ha_req("GET", "states/" + _ek_liste())
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 404:
+            if _ek_liste() != EK_LISTE:   # selbst gewählte Liste weg: sagen, nicht still woanders eintragen
+                raise RuntimeError("Die eingestellte Einkaufsliste gibt es in Home Assistant nicht mehr. Sag zum Beispiel: "
+                                   "Nimm für den Einkauf Google Notizen, oder: Nimm für den Einkauf Grocy.") from exc
             return False
         raise RuntimeError("Home Assistant gibt die Einkaufsliste gerade nicht heraus.") from exc
     except httpx.HTTPError as exc:
         raise RuntimeError("Home Assistant ist gerade nicht erreichbar, deshalb komme ich nicht an die Einkaufsliste.") from exc
     if (st or {}).get("state") == "unavailable":
-        raise RuntimeError("Die Einkaufsliste ist gerade nicht erreichbar. Vermutlich läuft Grocy nicht.")
+        raise RuntimeError("Die Einkaufsliste ist gerade nicht erreichbar." + (" Vermutlich läuft Grocy nicht." if _ek_liste() == EK_LISTE else ""))
     return True
 
 
@@ -39258,13 +39273,13 @@ async def ek_machen(aktion: str, was: list[str] | None = None) -> dict:
     """zeigen, hinzufuegen, abhaken, entfernen. Zurück: offen, dazu geaendert und fehlt."""
     async def dienst(name: str, **d) -> None:
         try:
-            await ha_req("POST", "services/todo/" + name, {"entity_id": EK_LISTE, **d})
+            await ha_req("POST", "services/todo/" + name, {"entity_id": _ek_liste(), **d})
         except httpx.HTTPError as exc:
             raise RuntimeError("Das hat nicht geklappt, die Einkaufsliste nimmt gerade nichts an.") from exc
 
     async def lesen() -> list[dict]:
         try:
-            return await _todo_items(EK_LISTE)
+            return await _todo_items(_ek_liste())
         except httpx.HTTPError as exc:
             raise RuntimeError("Ich kann die Einkaufsliste gerade nicht lesen.") from exc
 
@@ -39318,7 +39333,7 @@ async def ek_answer(text: str) -> str | None:
     return " ".join(satz)
 
 
-@_tool("einkaufsliste", "Svens Einkaufsliste (Grocy, dieselbe wie in der Bestandsliste und in Home Assistant): zeigen, eintragen, abhaken, "
+@_tool("einkaufsliste", "Svens Einkaufsliste (aus Grocy oder die Liste, die er dafür gewählt hat): zeigen, eintragen, abhaken, "
        "streichen. Immer diese nehmen, außer Regalblick ist ausdrücklich gemeint.",
        {"aktion": ("text", True, "zeigen | hinzufuegen | abhaken | entfernen"),
         "produkte": ("liste", False, "ein Eintrag je Produkt, Menge davor, z. B. 2 Milch")}, "normal", group="Einkaufsliste")
@@ -85354,7 +85369,7 @@ TOOL_BEREICHE = [
     ("claude", "Claude (Aufträge & Kosten)", ("claude_",), ("claude", "kosten", "auftrag", "auftraege", "aufträge", "api-kosten"),
      "Claude-API-Kosten, Claude-Aufträge starten/beantworten/stoppen/freigeben"),
     ("einkaufsliste", "Einkaufsliste", ("einkaufsliste",), ("einkauf", "einkaufen", "einkaufsliste", "einkaufszettel", "grocy"),
-     "Einkaufsliste aus Grocy: zeigen, eintragen, abhaken, streichen"),
+     "Einkaufsliste: zeigen, eintragen, abhaken, streichen"),
     ("regalblick", "Regalblick", ("regalblick_",), ("regal", "regalblick", "wo liegt", "wo ist mein", "wo sind meine", "gefunden"),
      "Regalblick: Dinge in Regalen suchen, Funde, Liste"),
     ("appsdsv", "App-Überwachung", ("app_ueberwachen",), ("app", "apps", "überwach", "ueberwach", "devsven"),
@@ -127819,6 +127834,543 @@ def _wahr_art(satz: str, asked: str = "") -> str:  # noqa: F811
     if _WA_LINK.search(satz or "") and any((_link_stand.get(u) or {}).get("ok") for u in links_finden(asked)):
         return ""
     return _link_prev_wahr_art(satz, asked)
+
+
+# =====================================================================
+# Google Notizen (Keep) und Google Tasks über Home Assistant (Sven, 26.12.: „HA kann jetzt Google Notizen und Google Tasks,
+# also sollte Jarvis das auch können“). HA stellt jede Liste als todo.… bereit, Jarvis speichert sie nicht selbst.
+# Aus Google Notizen gibt HA nur Notizen mit Kästchen heraus. Neue Listen legt man in Google an.
+# Einstellungen: g_notizen/g_tasks = Standard-Liste, ek_ziel = wohin Einkäufe gehen, g_spiegel = Jarvis-Notizen auch zu Google.
+# =====================================================================
+PLAIN_FIELDS |= {"g_notizen", "g_tasks", "g_spiegel"}
+GL_NAMEN = {"notizen": "Google Notizen", "tasks": "Google Tasks"}
+_GL_TPL = ("{% for s in states.todo %}{% set c = config_entry_id(s.entity_id) %}{{ s.entity_id }}\t"
+           "{{ config_entry_attr(c, 'domain') if c else '' }}\n{% endfor %}")
+_gl_dom: dict = {"t": 0.0, "d": {}}
+_gl_frisch: dict[str, float] = {}
+_gl_offen: dict[str, dict] = {}   # Gerät -> Rückfrage „Welche Liste?“
+_gl_fehler = ""
+
+
+class GlFrage(RuntimeError):
+    """Mehrere Listen passen: Jarvis fragt nach, die nächste Nachricht darf nur der Listen-Name sein."""
+
+
+def _gl_norm(name: str) -> str:
+    t = _re.sub(r"^\W*google[\s-]*(?:keep|notiz(?:en)?|tasks?)?\b", "", str(name or ""), flags=_re.I)
+    return "".join(ch for ch in t.casefold() if ch.isalnum())
+
+
+def _gl_kern(name: str) -> str:
+    """„Baumarkt-Liste“ und „Baumarkt“ sind dasselbe."""
+    n = _gl_norm(name)
+    return _re.sub(r"(?:liste|zettel|notiz)$", "", n) or n
+
+
+async def gl_listen() -> list[dict]:
+    """Alle Google-Listen aus Home Assistant: id, name, art (notizen | tasks), da."""
+    if not _ha_ready():
+        raise RuntimeError("Home Assistant ist nicht eingerichtet, darüber komme ich an Google Notizen und Google Tasks.")
+    st = [x for x in await ha_states() if str(x.get("entity_id", "")).startswith("todo.")]
+    if not st and _ha_cache.get("error"):
+        raise RuntimeError("Home Assistant ist gerade nicht erreichbar, deshalb komme ich nicht an deine Google-Listen.")
+    ids = {x["entity_id"] for x in st}
+    if ids - set(_gl_dom["d"]) or time.time() - _gl_dom["t"] > 900:
+        try:
+            txt = str(await ha_req("POST", "template", {"template": _GL_TPL}) or "")
+            _gl_dom.update(t=time.time(), d={**dict.fromkeys(ids, ""), **dict(z.split("\t", 1) for z in txt.splitlines() if "\t" in z)})
+        except Exception as exc:  # noqa: BLE001 - ohne Vorlage hilft der Name der Entität
+            print(f"Google-Listen: Herkunft unbekannt ({exc})", flush=True)
+    out = []
+    for x in st:
+        eid = x["entity_id"]
+        dom = str(_gl_dom["d"].get(eid) or "").strip().lower()
+        wo = dom or eid[5:]
+        art = "notizen" if "keep" in wo or wo.startswith("google_notiz") else "tasks" if wo.startswith("google_task") else ""
+        if art:
+            name = _re.sub(r"^google[\s-]*(?:keep|notizen|tasks?)[\s:-]+(?=\S)", "", _ha_name(x), flags=_re.I)
+            out.append({"id": eid, "name": name, "art": art, "dom": dom, "da": x.get("state") != "unavailable"})
+    return out
+
+
+def _gl_treffer(ls: list[dict], name: str, genau: bool = False) -> list[dict]:
+    n, k = _gl_norm(name), _gl_kern(name)
+    if not n:
+        return []
+    for passt in ((lambda li: _gl_norm(li["name"]) == n), (lambda li: _gl_kern(li["name"]) == k),
+                  (lambda li: len(k) > 2 and (k in _gl_norm(li["name"]) or len(_gl_kern(li["name"])) > 2 and _gl_kern(li["name"]) in n)),
+                  (lambda li: _difflib.SequenceMatcher(None, k, _gl_kern(li["name"])).ratio() >= 0.8))[:2 if genau else 4]:
+        t = [li for li in ls if passt(li)]
+        if t:
+            return t
+    return []
+
+
+def _gl_aufzaehlen(ls: list[dict]) -> str:
+    return _ek_und([f"„{li['name']}“" for li in ls[:12]])
+
+
+async def gl_auswahl(art: str = "", name: str = "") -> list[dict]:
+    """Passende Listen. Ohne Namen alle dieser Art."""
+    alle = await gl_listen()
+    ls = [li for li in alle if not art or li["art"] == art]
+    if not ls:
+        if art == "notizen":
+            raise RuntimeError("In Home Assistant finde ich keine Google Notizen. Es erscheinen nur Notizen mit Kästchen, "
+                               "die in der Integration ausgewählt sind.")
+        raise RuntimeError(f"In Home Assistant finde ich keine Listen aus {GL_NAMEN.get(art, 'Google')}.")
+    if name:
+        t = _gl_treffer(ls, name)
+        if not t:
+            raise RuntimeError(f"Eine Liste „{name}“ finde ich dort nicht. Es gibt {_gl_aufzaehlen(ls)}. Neue Listen legst du direkt in Google an.")
+        return t
+    return ls
+
+
+def _gl_standard(ls: list[dict]) -> dict | None:
+    """Eine Liste zum Eintragen: Einstellung, sonst die einzige, sonst Googles eigene Standard-Liste."""
+    s = _secrets_load()
+    fest = [li for li in ls if li["id"] == str(s.get("g_" + li["art"]) or "").strip()]
+    if len(ls) == 1 or fest:
+        return (fest or ls)[0]
+    von = [li for li in ls if _gl_norm(li["name"]) in ("meineaufgaben", "mytasks", "notizen", "meinenotizen", "notes")]
+    return von[0] if len(von) == 1 else None
+
+
+async def _gl_dienst(name: str, li: dict, **d) -> None:
+    try:
+        await ha_req("POST", "services/todo/" + name, {"entity_id": li["id"], **d}, timeout=30)
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Das hat nicht geklappt, die Liste „{li['name']}“ nimmt gerade nichts an.") from exc
+
+
+async def _gl_lesen(li: dict, frisch: bool = False) -> list[dict]:
+    if not li["da"]:
+        raise RuntimeError(f"Die Liste „{li['name']}“ ist in Home Assistant gerade nicht erreichbar.")
+    # HA fragt Google nur alle paar Minuten ab. Vor dem Lesen einmal anstoßen, höchstens alle 2 Minuten.
+    schl = "keep" if li["dom"] == "google_keep_sync" else li["id"]
+    if frisch and time.time() - _gl_frisch.get(schl, 0) > 120:
+        _gl_frisch[schl] = time.time()
+        try:
+            await (ha_req("POST", "services/google_keep_sync/request_sync", {}, timeout=8) if schl == "keep" else
+                   ha_req("POST", "services/homeassistant/update_entity", {"entity_id": li["id"]}, timeout=8))
+        except Exception as exc:  # noqa: BLE001 - dann eben der Stand, den HA schon hat
+            print(f"Google-Liste auffrischen: {exc}", flush=True)
+    try:
+        return await _todo_items(li["id"])
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"Ich kann die Liste „{li['name']}“ gerade nicht lesen.") from exc
+
+
+def _gl_finden(items: list[dict], x: str) -> list[dict]:
+    t = [i for i in items if _ek_name(i.get("summary")) == _ek_name(x)]
+    if not t and len(_ek_name(x)) > 2:
+        t = [i for i in items if _ek_name(x) in _ek_name(i.get("summary"))]
+        t = t if len(t) == 1 else []   # nur eindeutig, sonst träfe es den falschen Eintrag
+    return t
+
+
+def _gl_zeile(i: dict) -> str:
+    due = str(i.get("due") or "")[:10]
+    try:
+        return i.get("summary", "") + (f" (bis {_dt.date.fromisoformat(due).strftime('%d.%m.')})" if due else "")
+    except ValueError:
+        return i.get("summary", "")
+
+
+async def gl_zeigen(art: str = "", name: str = "") -> list[dict]:
+    out = []
+    ls = await gl_auswahl(art, name)
+    for li in ls[:12]:
+        try:
+            out.append({**li, "offen": [_gl_zeile(i) for i in await _gl_lesen(li, True) if i.get("status") != "completed"]})
+        except RuntimeError as exc:
+            if len(ls) == 1:
+                raise
+            out.append({**li, "offen": [], "fehler": str(exc)})
+    return out
+
+
+async def gl_eintragen(was: list[str], art: str = "", name: str = "", faellig: _dt.datetime | None = None, uhrzeit: bool = False) -> dict:
+    ls = await gl_auswahl(art, name)
+    li = _gl_standard(ls)
+    if not li:
+        raise GlFrage(f"Auf welche Liste? Es gibt {_gl_aufzaehlen(ls)}.")
+    if not li["da"]:
+        raise RuntimeError(f"Die Liste „{li['name']}“ ist in Home Assistant gerade nicht erreichbar.")
+    for x in was:
+        d = {"item": x[:1000]}
+        if faellig and li["art"] == "tasks":   # Google Tasks kennt nur ein Datum, die Uhrzeit kommt in die Beschreibung
+            d["due_date"] = faellig.strftime("%Y-%m-%d")
+            if uhrzeit:
+                d["description"] = faellig.strftime("um %H:%M Uhr")
+        elif faellig:                          # Google Notizen kennt gar kein Datum
+            d["item"] = f"{x[:900]} ({faellig.strftime('%d.%m. %H:%M' if uhrzeit else '%d.%m.')})"
+        await _gl_dienst("add_item", li, **d)
+    return li
+
+
+async def gl_aendern(aktion: str, was: list[str], art: str = "", name: str = "") -> dict:
+    """abhaken oder entfernen. Ohne Listen-Namen sucht Jarvis in allen Listen dieser Art."""
+    ls = [li for li in await gl_auswahl(art, name) if li["da"]]
+    inhalt = [(li, [i for i in await _gl_lesen(li, True) if aktion == "entfernen" or i.get("status") != "completed"]) for li in ls[:12]]
+    tun, fehlt = [], []
+    for x in was:
+        t = [(li, i) for li, items in inhalt for i in _gl_finden(items, x)]
+        genau = [(li, i) for li, i in t if _ek_name(i.get("summary")) == _ek_name(x)]
+        t = genau or t
+        wo = {li["id"]: li for li, _ in t}
+        if len(wo) > 1:
+            raise GlFrage(f"„{x}“ steht auf mehreren Listen: {_gl_aufzaehlen(list(wo.values()))}. Welche meinst du?")
+        if not t:
+            fehlt.append(x)
+        tun += t
+    for li, i in tun:   # erst wenn alles eindeutig ist
+        await (_gl_dienst("update_item", li, item=i["uid"], status="completed") if aktion == "abhaken" else _gl_dienst("remove_item", li, item=[i["uid"]]))
+    return {"geaendert": [i.get("summary", "") for _, i in tun], "fehlt": fehlt}
+
+
+# ---------------- Einstellungen, auch per Sprache ----------------
+def _gl_setzen(**kw) -> None:
+    s = _secrets_load()
+    s.update(kw)
+    _secrets_save(s)
+
+
+async def gl_einstellen(was: str, wert: str = "") -> str:
+    global _gl_fehler
+    w = (wert or "").strip()
+    aus = bool(_re.fullmatch(r"(?:aus|nein|nicht(?:\s+mehr)?|kein\w*|automatisch|0|false)?", w, _re.I))
+    if was in ("notizen", "tasks"):
+        if aus:
+            _gl_setzen(**{"g_" + was: ""})
+            return f"Für {GL_NAMEN[was]} gibt es keine feste Liste mehr."
+        t = await gl_auswahl(was, w)
+        if len(t) > 1:
+            raise RuntimeError(f"Das passt auf mehrere Listen: {_gl_aufzaehlen(t)}. Sag bitte den ganzen Namen.")
+        _gl_setzen(**{"g_" + was: t[0]["id"]})
+        return f"Neue Einträge in {GL_NAMEN[was]} kommen ab jetzt auf die Liste „{t[0]['name']}“."
+    if was == "einkauf":
+        if aus or _re.search(r"grocy|bestandsliste|standard|home\s*assistant", w, _re.I):
+            _gl_setzen(ek_ziel="")
+            return "Einkäufe gehen wieder auf die Einkaufsliste aus Grocy."
+        art = "notizen" if _re.search(r"google[\s-]*notiz|keep", w, _re.I) else "tasks" if _re.search(r"google[\s-]*(?:task|aufgabe)", w, _re.I) else ""
+        name = _re.sub(r"google[\s-]*(?:notiz(?:en)?|keep|tasks?|aufgaben?)?|^\W*(?:die\s+)?liste\s+|\b(?:in|auf|bei|von)\b", " ", w, flags=_re.I).strip(" „“\"'.")
+        ls = await gl_auswahl(art, name)
+        li = ls[0] if len(ls) == 1 else next(iter(_gl_treffer(ls, "Einkaufsliste") or _gl_treffer(ls, "Einkauf")), None)
+        if not li:
+            raise RuntimeError(f"Welche Liste soll der Einkaufszettel sein? Es gibt {_gl_aufzaehlen(ls)}. "
+                               f"Sag zum Beispiel: Nimm für den Einkauf die Liste {ls[0]['name']}.")
+        _gl_setzen(ek_ziel=li["id"])
+        return f"Einkäufe gehen ab jetzt auf die Liste „{li['name']}“ in {GL_NAMEN[li['art']]}."
+    if was == "abgleich":
+        alt = str(_secrets_load().get("ha_todo") or "")
+        if aus:
+            if alt and alt in {li["id"] for li in await gl_listen()}:
+                _gl_setzen(ha_todo="")
+            return "Ich gleiche deine Aufgaben nicht mehr mit Google Tasks ab."
+        ls = await gl_auswahl("tasks", "" if _re.fullmatch(r"(?:an|ein|ja|1|true|google[\s-]*tasks?)", w, _re.I) else w)
+        li = _gl_standard(ls)
+        if not li:
+            raise RuntimeError(f"Mit welcher Liste? Es gibt {_gl_aufzaehlen(ls)}. Sag zum Beispiel: Gleiche meine Aufgaben mit der Liste {ls[0]['name']} in Google Tasks ab.")
+        _gl_setzen(ha_todo=li["id"])
+        await ha_todo_sync()
+        return f"Deine Jarvis-Aufgaben und die Liste „{li['name']}“ in Google Tasks sind ab jetzt immer gleich."
+    if was == "spiegel":
+        if aus:
+            _gl_setzen(g_spiegel=False)
+            return "Neue Notizen bleiben ab jetzt nur bei mir."
+        li = _gl_standard(await gl_auswahl("notizen"))
+        if not li:
+            ls = await gl_auswahl("notizen")
+            raise RuntimeError(f"Auf welche Liste? Es gibt {_gl_aufzaehlen(ls)}. Sag zuerst zum Beispiel: Nimm für Google Notizen die Liste {ls[0]['name']}.")
+        _gl_fehler = ""
+        _gl_setzen(g_spiegel=True)
+        return f"Neue Notizen schreibe ich ab jetzt auch in Google Notizen, auf die Liste „{li['name']}“."
+    raise RuntimeError("Das kann ich nicht einstellen.")
+
+
+async def _gl_spiegeln(text: str) -> None:
+    global _gl_fehler
+    try:
+        await gl_eintragen([text], "notizen")
+        _gl_fehler = ""
+    except Exception as exc:  # noqa: BLE001
+        if not _gl_fehler:   # einmal melden, nicht bei jeder Notiz
+            event(f"Notiz nicht in Google Notizen eingetragen: {str(exc)[:200]}")
+        _gl_fehler = str(exc)[:200]
+
+
+_gl_prev_note_add = note_add
+
+
+def note_add(kind: str, text: str, due: float | None = None) -> dict:  # noqa: F811 - auf Wunsch auch in Google Notizen
+    n = _gl_prev_note_add(kind, text, due)
+    if kind == "note" and _nf_loop and _flag(_secrets_load(), "g_spiegel", False):
+        asyncio.run_coroutine_threadsafe(_gl_spiegeln(text), _nf_loop)
+    return n
+
+
+# ---------------- Sprache und Chat ----------------
+_GL_G = (r"google[\s-]*(?:(?P<n>notiz(?:en|zettel|liste)?|keep(?:[\s-]*notiz(?:en)?)?)|(?P<t>tasks?(?:[\s-]*liste)?|aufgaben?(?:[\s-]*liste)?|to-?\s?dos?(?:[\s-]*liste)?)"
+         r"|(?P<l>listen?))\b")
+_GL_PRAEP = r"(?:in|ins|im|auf|zur?|zum|bei|von|vom|aus|unter)"
+_GL_ART = r"(?:(?:die|der|den|dem|das|mein(?:e[nrm]?)?|unsere?[nrm]?)\s+)?"
+_GL_LN = r"[„“\"']?(?P<name>[^,:;„“\"'?!]{2,40}?)[“”\"']?"
+_GL_ORTE = [_re.compile(r"(?:^|\s)" + p, _re.I) for p in (
+    # „auf die Liste Baumarkt in Google Notizen“, „auf die Baumarkt-Liste bei Google Keep“
+    _GL_PRAEP + r"\s+(?:die|der|den|dem|mein(?:e[nrm]?)?)\s+(?:(?:liste|notiz)\s+)?" + _GL_LN + r"\s+(?:in|bei|von|aus)\s+" + _GL_ART + _GL_G,
+    # „in Google Notizen auf die Liste Baumarkt“, „in Google Tasks unter Arbeit“
+    r"(?:" + _GL_PRAEP + r"\s+)?" + _GL_ART + _GL_G + r"\s+(?:(?:auf|in|von|aus)\s+(?:die|der|den|dem)\s+(?:liste|notiz)\s+|unter\s+|liste\s+)" + _GL_LN
+    + r"(?=\s*(?::|$|\s(?:ein|an|ab|auf|hinzu|dazu|setzen|schreiben|eintragen|notieren|streichen|löschen|entfernen|abhaken|vor)\b))",
+    r"(?:" + _GL_PRAEP + r"\s+)?" + _GL_ART + r"(?:neue[nrs]?\s+)?" + _GL_G)]
+# Ohne das Wort Google nur, wenn es genau so eine Google-Liste gibt: „Setz Schrauben auf die Liste Baumarkt“
+_GL_ORT_OHNE = _re.compile(r"\s(?:auf|von|in|aus)\s+(?:die|der|den|dem|meine[rnm]?)\s+(?:(?:liste|notiz)\s+[„“\"']?(?P<a>[^,:;„“\"'?!]{2,40}?)[“”\"']?|(?P<b>[\wäöüß -]{2,30}?)[\s-]?liste)"
+                           r"(?=\s*(?:$|\s(?:ein|an|ab|hinzu|dazu|drauf|runter|setzen|schreiben|streichen|löschen|entfernen|abhaken)\b))", _re.I)
+_GL_NICHT = _re.compile(r"einkauf|aufgabe|to-?\s?do|regalblick|gäste|spiel|musik|wieder|play|spotify|film|serie|kontakt|anruf|sperr|schwarz|weiß|favorit", _re.I)
+_GL_V_ADD = r"(?:setz\w*|schreib\w*|pack\w*|tu|füg\w*|trag\w*|notier\w*|nimm|leg\w*|erstell\w*|speicher\w*|merk\w*|mach\w*)"
+_GL_V_DEL = r"(?:streich\w*|lösch\w*|loesch\w*|entfern\w*)"
+_GL_INF = r"(?:hinzu|dazu|rein|drauf|ein|an|auf)"
+_GL_ZEIG = _re.compile(r"^(?:(?:und\s+)?was\s+(?:steht|stehen|ist|habe\s+ich)(?:\s+(?:noch|alles|gerade|jetzt|heute|so|offen|denn))*|(?:zeig\w*|lies|lese|nenn\w*|sag\w*)(?:\s+(?:mir|uns|mal|bitte|alles|alle))*(?:\s+(?:vor|an))?"
+                       r"|(?:welche|was\s+für)(?:\s+(?:habe\s+ich|gibt\s+es|sind|stehen|noch|offen|alles|kennst\s+du))*)$", _re.I)
+_GL_SPIEGEL = _re.compile(_EK_VOR + r"(?:schreib\w*|speicher\w*|leg\w*|trag\w*|spiegel\w*)\s+(?:alle\s+|neue\s+)*(?:meine\s+|neuen?\s+)*notizen\s+(?P<k>(?:ab\s+jetzt\s+|künftig\s+|in\s+zukunft\s+)?"
+                          r"(?:nicht\s+mehr\s+|immer\s+|auch\s+|automatisch\s+)+)?(?:in|bei|nach|zu)\s+google(?:[\s-]*(?:notizen|keep))?(?P<e>(?:\s+(?:nicht\s+mehr|auch|immer|ein|ab))*)\W*$", _re.I)
+_GL_ABGLEICH = _re.compile(_EK_VOR + r"(?:gleiche?|synchronisier\w*|verbind\w*)\s+(?:bitte\s+)?(?:meine\s+|die\s+|alle\s+)*aufgaben\s+(?P<k>nicht\s+mehr\s+)?mit\s+(?:der\s+liste\s+[„\"]?(?P<name>.{2,40}?)[“\"]?\s+in\s+)?"
+                           r"google(?:[\s-]*(?:tasks?|aufgaben))?(?P<e>\s+nicht\s+mehr)?(?:\s+(?:ab|bitte))*\W*$", _re.I)
+_GL_EINKAUF = _re.compile(_EK_VOR + r"(?:(?:nimm|nutze?|benutze?|verwende?)\s+(?:ab\s+jetzt\s+|künftig\s+|bitte\s+|immer\s+)*für\s+(?:die\s+|den\s+|meinen?\s+|alle\s+)?(?:einkauf|einkäufe|" + _EK_WORT + r")\s+"
+                          r"|(?:einkäufe|(?:die\s+|der\s+|den\s+)?" + _EK_WORT + r")\s+(?:soll(?:en)?\s+|kommt\s+|kommen\s+|gehört\s+|gehen\s+|geht\s+)?(?=(?:ab\s+jetzt|künftig|immer|in\s+zukunft)\b))"
+                          r"(?:ab\s+jetzt\s+|künftig\s+|in\s+zukunft\s+|immer\s+|bitte\s+|wieder\s+)*(?:in\s+|auf\s+|zu\s+|bei\s+)?(?:die\s+|der\s+)?(?P<w>(?:liste\s+|google|grocy|bestandsliste).{0,60}?)(?:\s+(?:gehen|kommen|stehen))?\W*$", _re.I)
+_GL_STANDARD = _re.compile(_EK_VOR + r"(?:nimm|nutze?|benutze?|verwende?)\s+(?:ab\s+jetzt\s+|künftig\s+|bitte\s+|immer\s+)*für\s+(?:meine\s+)?" + _GL_G
+                           + r"\s+(?:ab\s+jetzt\s+|künftig\s+|bitte\s+|immer\s+)*(?:als\s+standard\s+)?(?:die\s+)?(?:liste\s+|notiz\s+)?[„\"]?(?P<name>.{2,40}?)[“\"]?\W*$", _re.I)
+
+
+def _gl_wann(text: str) -> _dt.datetime | None:
+    """Wie _parse_when, versteht dazu „24.12.“, „bis 5.1.“ und 2027-01-05."""
+    t = _re.sub(r"\b(\d{4})-(\d\d)-(\d\d)\b", r"\3.\2.\1", text)
+    t = _re.sub(r"(?:\b(?:am|bis(?:\s+zum)?|zum)\s+)?(?<![\d.])(\d{1,2}\.\s*\d{1,2}\.)", r"am \1", t, flags=_re.I)
+    return _parse_when(t, _dt.datetime.now(_tz()))
+
+
+def _gl_teile(text: str) -> list[str]:
+    """Aufzählungen („Schrauben, Dübel und Leim“) trennen, Sätze („Müller und Söhne anrufen“) ganz lassen."""
+    t = _re.sub(r"\s+", " ", text).strip(" .,:;„“\"'")
+    xs = [x for x in _re.split(r"\s*,\s*(?:und\s+)?|\s+und\s+", t) if x]
+    if len(xs) > 1 and all(len(x.split()) <= 3 and _re.match(r"[A-ZÄÖÜ\d]", x.split()[-1]) for x in xs):
+        return _ek_teile(t)
+    return [t[:1].upper() + t[1:]] if t else []
+
+
+def gl_parse(text: str) -> dict | None:
+    """Satz -> {aktion, art, name, was, google}. None = nichts für Google-Listen."""
+    t = _re.sub(_EK_VOR, "", (text or "").strip(), flags=_re.I)
+    t = _re.sub(r"[\s.!?]+$", "", t)
+    m = next((m for m in (rx.search(t) for rx in _GL_ORTE) if m), None)
+    if m:
+        art, name = "notizen" if m.group("n") else "tasks" if m.group("t") else "", (m.groupdict().get("name") or "").strip()
+    else:
+        m = _GL_ORT_OHNE.search(t)
+        name = (m and (m.group("a") or m.group("b")) or "").strip()
+        if not name or _GL_NICHT.search(name):
+            return None
+        art = ""
+    google = "google" in m.group(0).lower()
+    r = _re.sub(r"\s+", " ", t[:m.start()] + " " + t[m.end():]).strip()
+    r = _re.sub(r"^(?:bitte|mal)\s+|\s+bitte$", "", r, flags=_re.I)
+    out = {"art": art, "name": name, "google": google, "was": []}
+    if google and m.group("l") and _re.match(r"(?:welche|zeig|was\s+für|nenn)", r, _re.I) and not name:
+        return {**out, "aktion": "listen"}
+    if _GL_ZEIG.match(r):
+        return {**out, "aktion": "zeigen"}
+    # erst Sätze, die mit dem Verb anfangen: „Notiere: Garage streichen“ ist ein Eintrag, kein Streichen
+    for rx, aktion in ((r"^hake?\s+(.+?)\s+ab$", "abhaken"),
+                       (r"^" + _GL_V_DEL + r"\s+(.+?)(?:\s+(?:raus|runter|weg|heraus))?$", "entfernen"), (r"^nimm\s+(.+?)\s+(?:raus|runter|weg|heraus)$", "entfernen"),
+                       (r"^" + _GL_V_ADD + r"(?:\s+(?:mir|dir|bitte|mal|eine|neue|an|ein|auf))*\s*:\s*(.+)$", "hinzufuegen"), (r"^(?:neue[rs]?\s*)?:\s*(.+)$", "hinzufuegen"),
+                       (r"^" + _GL_V_ADD + r"\s+(?:(?:mir|dir|bitte|mal)\s+)*(.+?)(?:\s+" + _GL_INF + r")?$", "hinzufuegen"),
+                       (r"^(.+?)\s+abhaken$", "abhaken"), (r"^(.+?)\s+(?:raus|runter)?(?:streichen|löschen|entfernen|nehmen)$", "entfernen"),
+                       (r"^(.+?)\s+(?:(?:hinzu|ein|rein|dazu)\s*)?(?:setzen|schreiben|packen|tun|eintragen|notieren|hinzufügen|aufnehmen|speichern)$", "hinzufuegen")):
+        x = _re.match(rx, r, _re.I)
+        if x:
+            was = _re.sub(r"^(?:den\s+eintrag|den\s+punkt|die\s+aufgabe|die\s+notiz|dass)\s+", "", x.group(1).strip(), flags=_re.I)
+            if _re.match(r"(?:wie|warum|wo|wann|wer|wieso|ich|du|es|alles?|alle\s+\w+)\b", was, _re.I) or not _re.search(r"\w", was):
+                return None   # „lösch alles“ und Fragen gehen an die KI
+            return {**out, "aktion": aktion, "was": was}
+    return None
+
+
+def _gl_satz(rs: list[dict], art: str, name: str) -> str:
+    if len(rs) == 1:
+        o = rs[0]["offen"]
+        return f"Auf „{rs[0]['name']}“ {'steht' if len(o) == 1 else 'stehen'}: {_ek_und(o)}." if o else f"„{rs[0]['name']}“ ist leer."
+    voll = [r for r in rs if r["offen"]]
+    kaputt = [r for r in rs if r.get("fehler")]
+    satz = " ".join(f"{r['name']}: {_ek_und(r['offen'][:15])}{' und weitere' if len(r['offen']) > 15 else ''}." for r in voll)
+    if kaputt:
+        satz += f" {_gl_aufzaehlen(kaputt)} kann ich gerade nicht lesen."
+    return satz.strip() or f"In {GL_NAMEN.get(art, 'deinen Google-Listen')} ist nichts offen."
+
+
+async def gl_tun(p: dict) -> str:
+    a, art, name = p["aktion"], p["art"], p["name"]
+    if a == "listen":
+        ls = await gl_auswahl(art)
+        return " ".join(f"{GL_NAMEN[k]}: {_gl_aufzaehlen(x)}." for k in GL_NAMEN if (x := [li for li in ls if li["art"] == k]))
+    if a == "zeigen":
+        return _gl_satz(await gl_zeigen(art, name), art, name)
+    if a == "hinzufuegen":
+        text, wann, uhr = p["was"], None, False
+        if art == "tasks" and _re.search(r"\b(?:heute|morgen|übermorgen|nächste\w*|(?:am|bis|bis\s+zum)\s+(?:\d|" + "|".join(_WD) + r")|in\s+\w+\s+(?:tag|woche|stunde|minute)\w*)", text, _re.I):
+            wann = _gl_wann(text)
+            uhr = bool(_re.search(r"\bum\s+\S|\d\s*uhr\b|\bstunde|\bminute", text, _re.I))
+            text = (_re.sub(r"\s+(?:bis(?:\s+zum)?|am|zum|für)$", "", _strip_when(text)) or text) if wann else text
+        was = _gl_teile(text)
+        li = await gl_eintragen(was, art, name, wann, uhr)
+        n = _ek_und(was)
+        bis = f", fällig {_fmt_when(wann, _dt.datetime.now(_tz())) if uhr else 'am ' + wann.strftime('%d.%m.')}" if wann else ""
+        return f"{n} {'steht' if len(was) == 1 else 'stehen'} auf „{li['name']}“ in {GL_NAMEN[li['art']]}{bis}".rstrip(".") + "."
+    r = await gl_aendern(a, _gl_teile(p["was"]), art, name)
+    satz = []
+    if r["geaendert"]:
+        satz.append(f"{_ek_und(r['geaendert'])} {'ist' if len(r['geaendert']) == 1 else 'sind'} {'abgehakt' if a == 'abhaken' else 'gestrichen'}.")
+    if r["fehlt"]:
+        satz.append(f"{_ek_und(r['fehlt'])} finde ich dort nicht.")
+    return " ".join(satz)
+
+
+async def gl_answer(text: str, dev: str) -> str | None:
+    t = (text or "").strip()
+    offen = _gl_offen.pop(dev, None)
+    if offen and time.time() - offen["t"] < 120 and len(t) <= 60:
+        name = _re.sub(r"^\W*(?:jarvis\W+)?(?:(?:auf|in|die|der|den|von|nimm|liste|notiz|bitte)\s+)*|\W+$", "", t, flags=_re.I)
+        ls = await gl_auswahl(offen["p"]["art"])
+        if len(_gl_treffer(ls, name, genau=True)) == 1:
+            return await gl_tun({**offen["p"], "name": name})
+    if (m := _GL_SPIEGEL.match(t)) and (m.group("k") or m.group("e")):
+        return await gl_einstellen("spiegel", "nicht mehr" if "nicht" in ((m.group("k") or "") + (m.group("e") or "")).lower() else "an")
+    if m := _GL_ABGLEICH.match(t):
+        return await gl_einstellen("abgleich", "nicht mehr" if m.group("k") or m.group("e") else m.group("name") or "an")
+    if m := _GL_EINKAUF.match(t):
+        return await gl_einstellen("einkauf", m.group("w"))
+    if m := _GL_STANDARD.match(t):
+        return await gl_einstellen("notizen" if m.group("n") else "tasks", m.group("name")) if not m.group("l") else None
+    p = gl_parse(t)
+    if not p:
+        return None
+    if not p["google"]:   # ohne „Google“ im Satz: nur bei genau so einer Liste, sonst wie bisher weiter
+        if not _ha_ready():
+            return None
+        try:
+            ls = _gl_treffer(await gl_listen(), p["name"], genau=True)
+        except RuntimeError:
+            return None
+        if len(ls) != 1:
+            return None
+        p["art"] = ls[0]["art"]
+    try:
+        return await gl_tun(p)
+    except GlFrage:
+        _gl_offen[dev] = {"t": time.time(), "p": p}
+        raise
+
+
+@_tool("google_listen", "Svens Listen in Google Notizen (Google Keep) und Google Tasks über Home Assistant: Listen nennen, zeigen, eintragen, abhaken, "
+       "streichen. Nehmen, wenn Google Notizen, Keep, Google Tasks oder eine dieser Listen gemeint ist. Neue Listen anlegen geht nur in Google selbst. "
+       "Aus Google Notizen sind nur Notizen mit Kästchen sichtbar.",
+       {"aktion": ("text", True, "listen | zeigen | hinzufuegen | abhaken | entfernen"), "art": ("text", False, "notizen oder tasks, leer = beide"),
+        "liste": ("text", False, "Name der Liste, leer = Standard-Liste, beim Zeigen alle"), "eintraege": ("liste", False, "ein Text je Eintrag"),
+        "faellig": ("text", False, "nur Google Tasks, z. B. morgen oder 24.12.")}, "normal", group="Google-Listen")
+async def _t_google_listen(a, ctx):
+    akt = str(a.get("aktion") or "").strip().lower().replace("ü", "ue")
+    akt = next((k for k in ("listen", "zeigen", "hinzufuegen", "abhaken", "entfernen") if akt.startswith(k[:5])), "")
+    art = str(a.get("art") or "").lower()
+    art = "notizen" if "noti" in art or "keep" in art else "tasks" if "task" in art or "aufgab" in art else ""
+    name = str(a.get("liste") or "").strip()
+    was = [" ".join(str(x).split()) for x in a.get("eintraege") or [] if str(x).strip()][:30]
+    if not akt:
+        return {"fehler": "aktion muss listen, zeigen, hinzufuegen, abhaken oder entfernen sein"}
+    if akt in ("hinzufuegen", "abhaken", "entfernen") and not was:
+        return {"fehler": "eintraege fehlt"}
+    try:
+        if akt == "listen":
+            return {"listen": [{"name": li["name"], "art": GL_NAMEN[li["art"]]} for li in await gl_auswahl(art, name)]}
+        if akt == "zeigen":
+            return {"listen": [{"name": r["name"], "art": GL_NAMEN[r["art"]], "offen": r["offen"], **({"fehler": r["fehler"]} if r.get("fehler") else {})}
+                               for r in await gl_zeigen(art, name)]}
+        if akt == "hinzufuegen":
+            f = str(a.get("faellig") or "")
+            wann = _gl_wann(f) if f else None
+            if f and not wann:
+                return {"fehler": f"„{f}“ verstehe ich nicht als Datum"}
+            li = await gl_eintragen(was, art, name, wann, bool(_re.search(r"\bum\s+\S|\d\s*uhr|\d:\d\d", f, _re.I)))
+            return {"ok": True, "liste": li["name"], "art": GL_NAMEN[li["art"]], "eingetragen": was}
+        r = await gl_aendern(akt, was, art, name)
+        return {"ok": bool(r["geaendert"]), **r}
+    except RuntimeError as exc:
+        return {"fehler": str(exc)}
+
+
+@_tool("google_listen_einstellen", "Einstellen, wie Jarvis Google Notizen und Google Tasks nutzt. was = notizen oder tasks (Standard-Liste für neue Einträge), "
+       "einkauf (wohin Einkäufe gehen: Name einer Liste oder Grocy), abgleich (Jarvis-Aufgaben immer mit Google Tasks gleich halten), "
+       "spiegel (neue Jarvis-Notizen auch in Google Notizen). wert = Listen-Name, an oder aus.",
+       {"was": ("text", True, "notizen | tasks | einkauf | abgleich | spiegel"), "wert": ("text", False, "Listen-Name, Grocy, an, aus")}, "normal", group="Google-Listen")
+async def _t_google_listen_einstellen(a, ctx):
+    try:
+        return {"ok": True, "meldung": await gl_einstellen(str(a["was"]).strip().lower(), str(a.get("wert") or ""))}
+    except (RuntimeError, httpx.HTTPError) as exc:
+        return {"fehler": str(exc)[:300]}
+
+
+TOOL_BEREICHE.append(("google_listen", "Google Notizen & Tasks", ("google_listen",), ("google", "keep", "notiz", "notizen", "tasks", "liste", "listen", "einkaufszettel"),
+                      "Google Notizen (Keep) und Google Tasks: Listen zeigen, eintragen, abhaken, streichen, Standard-Liste und Abgleich einstellen"))
+
+
+@app.get("/j/google-listen")
+async def j_google_listen():
+    try:
+        return JSONResponse({"listen": [{k: li[k] for k in ("id", "name", "art", "da")} for li in await gl_listen()], "fehler": ""}, headers={"Cache-Control": "no-store"})
+    except RuntimeError as exc:
+        return JSONResponse({"listen": [], "fehler": str(exc)}, headers={"Cache-Control": "no-store"})
+
+
+# Alles, was Jarvis erfährt, kommt ins Gehirn: je Liste ein Eintrag, der sich mit der Liste ändert. Einkäufe nicht, die sind morgen veraltet.
+_gl_prev_discover = _discover_ha
+
+
+async def _discover_ha() -> dict:  # noqa: F811
+    out = await _gl_prev_discover()
+    try:
+        ls = await gl_listen()
+    except RuntimeError:
+        return out
+    for li in ls:
+        if not li["da"] or li["id"] == _ek_liste() or "einkauf" in _gl_norm(li["name"]):
+            continue
+        try:
+            o = [_gl_zeile(i) for i in await _gl_lesen(li) if i.get("status") != "completed"]
+        except Exception as exc:  # noqa: BLE001
+            print(f"Google-Liste {li['id']} nicht gelernt: {exc}", flush=True)
+            continue
+        ref = f"glist:{li['id']}"
+        if o or _q("SELECT id FROM facts WHERE ref=?", (ref,), one=True):
+            fact_add(f"Liste „{li['name']}“ in {GL_NAMEN[li['art']]}: " + ("; ".join(o)[:3500] if o else "nichts offen") + ".", "notiz", GL_NAMEN[li["art"]], ref, "ok",
+                     time.time(), unique_ref=True)
+    return out
+
+
+_gl_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Google Notizen und Google Tasks per Sprache und Chat
+    if PREFS_UPSTREAM or _listen_active(dev) or len(text or "") > 600:
+        return await _gl_prev_phase2(text, dev)
+    try:
+        ans = await gl_answer(text, dev)
+        if ans:
+            return {"handled": True, "say": ans, "display": ans}
+    except RuntimeError as exc:
+        return {"handled": True, "say": str(exc)[:600], "display": str(exc)[:600]}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Google-Listen per Sprache: {exc!r}", flush=True)
+    return await _gl_prev_phase2(text, dev)
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:

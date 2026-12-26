@@ -3499,12 +3499,17 @@ body.mobile #holo .ho-tag span{display:none}
         <h4 class="set-sub">Aufgabenliste und Automationen</h4>
     <div class="conn-sec">
       <div class="conn-grid">
-        <div><label>Aufgabenliste abgleichen (Entität todo.…, leer = aus)</label><input type="text" data-f="ha_todo" placeholder="todo.einkaufsliste"></div>
+        <div><label>Aufgabenliste abgleichen (Entität todo.…, leer = aus)</label><input type="text" data-f="ha_todo" list="g-listen-list" placeholder="todo.meine_aufgaben"><datalist id="g-listen-list"></datalist></div>
         <div class="row" style="margin:0"><label>Automationen aus wiederkehrenden Mustern vorschlagen</label><input type="checkbox" class="switch" data-f="ha_suggest" data-default="1"></div>
+        <div><label>Google Notizen: Standard-Liste (leer = Jarvis fragt)</label><input type="text" data-f="g_notizen" list="g-listen-list" placeholder="todo.google_keep_notizen"></div>
+        <div><label>Google Tasks: Standard-Liste (leer = Meine Aufgaben)</label><input type="text" data-f="g_tasks" list="g-listen-list" placeholder="todo.meine_aufgaben"></div>
+        <div><label>Einkäufe auf diese Liste (leer = Grocy)</label><input type="text" data-f="ek_ziel" list="g-listen-list" placeholder="todo.einkaufsliste"></div>
+        <div class="row" style="margin:0"><label>Neue Jarvis-Notizen auch in Google Notizen schreiben</label><input type="checkbox" class="switch" data-f="g_spiegel" data-default="0"></div>
       </div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="todo-sync">Jetzt abgleichen</button><button class="small-btn" data-act="p3-do" data-do="ha-analyze">Jetzt nach Mustern suchen</button><span class="st"></span></div>
       <details><summary>So funktioniert es</summary><ol>
         <li>Aufgabenliste: In Home Assistant unter Einstellungen → Geräte &amp; Dienste → Entitäten nach „todo.“ suchen und die Entität hier eintragen. Aufgaben gleichen sich jede Minute in beide Richtungen ab.</li>
+        <li>Google Notizen und Google Tasks: Jarvis findet die Listen aus Home Assistant selbst. Per Sprache: „Schreib Schrauben in Google Notizen auf die Liste Baumarkt“, „Neue Google-Aufgabe: Müll rausbringen morgen“, „Was steht in Google Tasks?“, „Nimm für den Einkauf Google Notizen“.</li>
         <li>Automationen: Jarvis schaut einmal am Tag ins Logbuch der letzten 14 Tage. Schaltest du etwas oft zur gleichen Zeit von Hand, erscheint ein Vorschlag. Erst mit „Ja“ legt Jarvis die Automation an (Name beginnt mit „Jarvis:“).</li>
         <li>Per Sprache: „Jarvis, erstelle eine Automation, die …“. Jarvis zeigt die Automation und fragt vorher.</li>
         <li>Zum Anlegen braucht das Token Administrator-Rechte in Home Assistant.</li></ol></details>
@@ -11629,6 +11634,16 @@ const RADAR = {
 };
 
 /* ================= Verbindungen (Zugangsdaten auf dem Server) ================= */
+// Google Notizen/Tasks: Listen aus Home Assistant als Vorschläge, sobald ein Listen-Feld angetippt wird
+document.addEventListener("focusin", async e => {
+  const l = $("#g-listen-list");
+  if (!l || e.target.getAttribute?.("list") !== "g-listen-list" || Date.now() - (+l.dataset.t || 0) < 60000) return;
+  l.dataset.t = Date.now();
+  try {
+    const j = await (await fetch("/j/google-listen", { cache: "no-store" })).json();
+    l.innerHTML = j.listen.map(x => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.name)} (${x.art === "tasks" ? "Google Tasks" : "Google Notizen"})</option>`).join("");
+  } catch { l.dataset.t = 0; }
+});
 const CONN = {
   data: null,
   HELP: {

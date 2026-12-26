@@ -1816,6 +1816,15 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   nimmt Jarvis diese Liste: „Setz zwei Milch und Brot auf die Einkaufsliste“, „Was steht auf der Einkaufsliste?“,
   „Hake Milch auf der Einkaufsliste ab“, „Streich Brot von der Einkaufsliste“. Die Liste von Regalblick erreichst du dann mit
   „Regalblick“ im Satz, z. B. „Setz Batterien auf die Regalblick-Einkaufsliste“.
+- **Google Notizen und Google Tasks:** Jarvis nutzt die Listen, die Home Assistant aus Google bereitstellt (Integrationen
+  Google Tasks und Google Keep Sync), einzurichten ist in Jarvis nichts. „Schreib Schrauben und Dübel in Google Notizen auf die
+  Liste Baumarkt“, „Neue Google-Aufgabe: Müll rausbringen morgen“, „Was steht in meinen Google Notizen?“, „Hake Schrauben in
+  Google Notizen ab“, „Welche Google-Listen habe ich?“. Ist die Liste unklar, fragt Jarvis nach. Fest einstellen: „Nimm für
+  Google Notizen die Liste Ideen“. Einkäufe umstellen: „Nimm für den Einkauf Google Notizen“ (zurück mit „… Grocy“). Aufgaben
+  gleich halten: „Gleiche meine Aufgaben mit Google Tasks ab“. Notizen doppelt ablegen: „Schreib meine Notizen immer auch in
+  Google Notizen“. Alles auch in Einstellungen → Alle Geräte → Home Assistant. Grenzen: Aus Google Notizen gibt Home Assistant
+  nur Notizen mit Kästchen heraus, Google Tasks kennt nur ein Datum (Uhrzeit steht in der Beschreibung), neue Listen legst du in
+  Google an. Änderungen aus der Google-App sieht Home Assistant mit etwas Verzögerung.
 - **Claude (Admin-Key):** Admin-Key aus der Claude Console (platform.claude.com → Settings → Admin keys,
   beginnt mit `sk-ant-admin`), dazu Monats- und Tagesgrenze in US-Dollar. Jarvis prüft stündlich die API-Kosten und
   schickt einen Push bei 80 % und 100 % der Monatsgrenze und wenn ein Tag über der Tagesgrenze liegt (Art
