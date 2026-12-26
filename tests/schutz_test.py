@@ -184,8 +184,10 @@ if os.name != "nt":   # Ein fremdes und ein verwaistes „llama-server“: Elter
     exe, fremd = ordner / "llama" / "programm" / "llama-server", tmp / "llama-server"
     shutil.copy2(shutil.which("sleep"), exe)
     shutil.copy2(shutil.which("sleep"), fremd)
-    ids = [int(x) for x in subprocess.run(["sh", "-c", f"'{exe}' 120 >/dev/null 2>&1 & echo $!; '{fremd}' 120 >/dev/null 2>&1 & echo $!"], capture_output=True, text=True).stdout.split()]
-    eigen = subprocess.Popen([str(exe), "120"])
+    # Neuere Ubuntu-Versionen haben nur ein Sammelprogramm „coreutils“, das am Aufrufnamen erkennt, was es tun soll: also als „sleep“ aufrufen
+    start = "(exec -a sleep '{}' 120) >/dev/null 2>&1 & echo $!; "
+    ids = [int(x) for x in subprocess.run(["bash", "-c", start.format(exe) + start.format(fremd)], capture_output=True, text=True).stdout.split()]
+    eigen = subprocess.Popen(["sleep", "120"], executable=str(exe))
     time.sleep(0.5)
     check(jc.aufraeumen(psutil, ordner) == [], "gerade gestartete Prozesse bleiben")
     echt, jc.time = jc.time, type("Z", (), {"time": staticmethod(lambda: time.time() + 60), "sleep": time.sleep})

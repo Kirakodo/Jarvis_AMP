@@ -52,6 +52,8 @@ async function bis(f, ms, was) { const t = Date.now(); for (;;) { try { const x 
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
       await c("Page.enable"); await c("Page.navigate", { url: url + qs });
       await bis(() => js(() => typeof HUB !== "undefined" && typeof NOSCROLL !== "undefined"), 40000, "HUD geladen");
+      // Alarm-Farbe aus: Echte Wetterwarnungen färben mitten im Lauf alle Titel gelb, der Vergleich der Fenster meint aber das Aussehen ohne Alarm
+      await js(() => { applyAlarms = () => {}; document.body.classList.remove("alarm-gelb", "alarm-orange", "alarm-rot"); document.querySelector("#alarm-banner").hidden = true; });
       await warte(1500);
       return { c, js, groesse, zu: () => cdp("Target.disposeBrowserContext", { browserContextId }) };
     }
