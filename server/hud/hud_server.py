@@ -119,7 +119,25 @@ def _backend_verify():
 
 
 client = httpx.AsyncClient(base_url=BACKEND, timeout=httpx.Timeout(300.0, connect=5.0), verify=_backend_verify())
-psutil.cpu_percent(None)  # erster Aufruf liefert sonst 0
+import threading  # noqa: E402
+
+_cpu_mess: dict = {"t": time.time(), "alt": psutil.cpu_times(), "wert": 0.0}
+_cpu_lk = threading.Lock()
+
+
+def _cpu_prozent() -> float:
+    """CPU-Last, gemittelt über mindestens 2 Sekunden. Eine Messung für alle Anzeigen (Kachel Server, Cluster, Diagnose): psutil.cpu_percent
+    misst nur seit dem letzten Aufruf, bei mehreren Fragern waren das Millisekunden, und jede Kachel zeigte etwas anderes."""
+    with _cpu_lk:
+        m, jetzt = _cpu_mess, time.time()
+        if jetzt - m["t"] >= 2:
+            neu, alt = psutil.cpu_times(), m["alt"]
+            ges = lambda x: sum(x[:8])  # noqa: E731 - guest/guest_nice stecken schon in user/nice
+            ruhe = lambda x: x.idle + getattr(x, "iowait", 0.0)  # noqa: E731
+            if ges(neu) > ges(alt):
+                m["wert"] = round(max(0.0, min(100.0, 100.0 * (1 - (ruhe(neu) - ruhe(alt)) / (ges(neu) - ges(alt))))), 1)
+            m.update(t=jetzt, alt=neu)
+        return m["wert"]
 
 
 def _password_ok(header: str) -> bool:
@@ -213,7 +231,7 @@ CONSOLE_BEFEHLE = (("status", "Geräte, Anfragen, CPU und RAM"), ("geraete", "we
 def _kon_status() -> list[tuple[str, str]]:
     return [("Geräte", f"{len(_online)} online"), ("Anfragen heute", f"{_stats['requests']}"),
             ("Fehl-Logins", f"{_stats['logins_failed']}"),
-            ("Auslastung", f"CPU {psutil.cpu_percent(None):.0f} %, RAM {psutil.virtual_memory().percent:.0f} %")]
+            ("Auslastung", f"CPU {_cpu_prozent():.0f} %, RAM {psutil.virtual_memory().percent:.0f} %")]
 
 
 def console_command(line: str) -> str:
@@ -288,7 +306,7 @@ async def _presence_loop() -> None:
             last_status = now
             fehl = f" · {_stats['logins_failed']} Fehl-Logins" if _stats["logins_failed"] else ""
             event(f"Status: {len(_online)} {'Gerät' if len(_online) == 1 else 'Geräte'} online · {_stats['requests']} Anfragen heute{fehl}"
-                  f" · CPU {psutil.cpu_percent(None):.0f} % · RAM {psutil.virtual_memory().percent:.0f} %")
+                  f" · CPU {_cpu_prozent():.0f} % · RAM {psutil.virtual_memory().percent:.0f} %")
 
 
 @app.on_event("startup")
@@ -819,7 +837,7 @@ async def stats() -> JSONResponse:
     vm = psutil.virtual_memory()
     disk = psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\" if os.name == "nt" else "/")
     data = {
-        "cpu": psutil.cpu_percent(None),
+        "cpu": _cpu_prozent(),
         "cpu_count": psutil.cpu_count(),
         "ram_percent": vm.percent,
         "ram_used_gb": round(vm.used / 1024**3, 1),
@@ -4212,7 +4230,7 @@ async def widget_data(events: int = 5, tasks: int = 5):
     try:
         vm = psutil.virtual_memory()
         disk = psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\" if os.name == "nt" else "/")
-        out["server"] = {"cpu": round(psutil.cpu_percent(None)), "ram": round(vm.percent), "disk": round(disk.percent),
+        out["server"] = {"cpu": round(_cpu_prozent()), "ram": round(vm.percent), "disk": round(disk.percent),
                          "uptime_s": int(time.time() - psutil.boot_time())}
     except Exception:  # noqa: BLE001
         out["server"] = None
@@ -4943,7 +4961,7 @@ async def _monitor_loop() -> None:
     while True:
         await asyncio.sleep(30)
         try:
-            cpu = psutil.cpu_percent(None)
+            cpu = _cpu_prozent()
             ram = psutil.virtual_memory().percent
             disk = psutil.disk_usage("/").percent
             now = time.time()
@@ -122035,7 +122053,7 @@ for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r,
 # (_mdl_tempo_bekannt), dadurch springt seltener eine Bezahl-KI ein.
 # =====================================================================
 CLU_AN = os.environ.get("JARVIS_CLUSTER", "1") != "0"
-_clu: dict = {"loop": None, "whisper_t": 0.0, "wunsch": {}, "wunsch_t": 0.0, "digest": {}, "digest_t": 0.0, "cpu": 0.0, "cpu_alt": None,
+_clu: dict = {"loop": None, "whisper_t": 0.0, "wunsch": {}, "wunsch_t": 0.0, "digest": {}, "digest_t": 0.0,
               "lokal": 0, "ocr": 0, "dirty": False}
 _clu_helfer: dict[str, dict] = {}
 _clu_jobs: dict[str, "_CluJob"] = {}
@@ -122189,7 +122207,9 @@ def _clu_welches(h: dict, m: str, body: dict | None = None, aufgabe: str | None 
         return ""
     if tu:
         aufgabe = _KI_TASK.get() if aufgabe is None else aufgabe
-        bild = aufgabe == "bild" or any(x.get("images") for x in (body or {}).get("messages") or [])
+        bilder = [b for x in (body or {}).get("messages") or [] for b in x.get("images") or []]
+        # Qwen 4 am PC sieht Bilder, sobald seine Bild-Datei da ist. WebP kann llama.cpp nicht lesen, das macht der Server.
+        bild = (aufgabe == "bild" or bool(bilder)) and (not h["status"]["turbo"].get("bild") or any(str(b).startswith("UklGR") for b in bilder))
         if m in tu:
             return "" if bild else m
         z = _MDL_UNZENSIERT if aufgabe == "frei" else _MDL_QWEN4
@@ -122204,12 +122224,23 @@ def _clu_tps(h: dict, z: str) -> float:
     return t or (max(h["tempo"].get(_MDL_QWEN4, 0.0), h["tempo"].get(_MDL_UNZENSIERT, 0.0)) if z in _clu_turbo(h) else 0.0)
 
 
+def _clu_lohnt(h: dict, z: str, m: str) -> bool:
+    """Soll dieser PC mit Qwen 4 antworten, wenn du auf die Antwort wartest? Ja, wenn er schnell genug für Gespräche ist oder schneller als
+    der Server. Vorher galt fest „ab 5 Wörtern/s“: Ein PC mit 4,6 bekam nichts, und der Server quälte sich mit 3,1 (Sven, 26.12.)."""
+    tps, eigen = _clu_tps(h, z), _clu_eigen(m)
+    if tps >= _VORNE_TPS:
+        return True
+    if z == _clu_modell(m):
+        return tps > eigen * (0.7 if _clu["lokal"] else 1.0)
+    return bool(eigen) and tps > eigen
+
+
 def _clu_ersatz(m: str, aufgabe: str) -> tuple[str, float]:
     """(Modell, Wörter/s), wenn ein PC diese Aufgabe gerade mit Qwen 4 übernimmt, sonst ("", 0)."""
     best = ("", 0.0)
     for h in _clu_bereit():
         z = _clu_welches(h, m, None, aufgabe)
-        if z in _clu_turbo(h) and _clu_tps(h, z) >= max(5.0, best[1]):
+        if z in _clu_turbo(h) and _clu_tps(h, z) > best[1] and _clu_lohnt(h, z, m):
             best = (z, _clu_tps(h, z))
     return best
 
@@ -122223,20 +122254,21 @@ def _clu_waehle(m: str, live: bool, body: dict | None = None) -> dict | None:
     best, eigen, best_tps = None, None, 0.0
     for h in _clu_bereit():
         z = _clu_welches(h, m, body)
-        if not z or _clu_platz(h, "ki") < 1:
+        # Auf Qwen 4 am PC bleibt immer ein Platz für dich frei: zwei Antworten gleichzeitig halbieren dort das Tempo
+        if not z or _clu_platz(h, "ki") < (2 if z in _clu_turbo(h) and not live else 1):
             continue
         eigen = _clu_eigen(m) if eigen is None else eigen
         tps = _clu_tps(h, z)
         if z in _clu_turbo(h):
             geladen = h["status"]["turbo"].get("geladen")
             # Wechsel zwischen normal und ohne Filter dauert: nur, wenn du wartest und der Server selbst zu langsam wäre
-            if (live and tps < 5.0) or (geladen and geladen != z and not (live and eigen < _VORNE_TPS)):
+            if (live and not _clu_lohnt(h, z, m)) or (geladen and geladen != z and not (live and eigen < _VORNE_TPS)):
                 continue
             if best is None or tps > best_tps:
                 best, best_tps = h, tps
             continue
         if live:   # du wartest: nur, wenn es gemessen schneller geht
-            if tps < max(5.0, eigen * (0.7 if _ki_live["n"] > 1 or _clu["lokal"] else 1.3)):
+            if tps < (eigen * (0.7 if _ki_live["n"] > 1 or _clu["lokal"] else 1.3) or 5.0):
                 continue
         elif tps and tps < eigen * 0.3 or (tps < eigen and not _clu["lokal"]):   # Server frei und schneller
             continue
@@ -122271,14 +122303,21 @@ def _clu_tempo(m: str) -> float:
 
 def _clu_plaetze() -> int:
     """So viele Bilder/Seiten können Helfer mit Grafikkarte zusätzlich gleichzeitig nehmen."""
-    return min(6, sum(max(0, _clu_platz(h, "ki")) for h in _clu_bereit() if h["status"].get("ki") and h["status"].get("gpus")))
+    return min(6, sum(max(0, _clu_platz(h, "ki") - bool(_clu_turbo(h))) for h in _clu_bereit() if h["status"].get("ki") and h["status"].get("gpus")))
 
 
-def _clu_merke_tempo(h: dict, m: str, d: dict) -> None:
+def _clu_merke_tempo(h: dict, m: str, d: dict, fest: bool = False) -> None:
+    """fest = eigene Messung, ersetzt den alten Wert. Rechnet das Gerät gerade mehreres gleichzeitig, sagt das Tempo einer Antwort nichts
+    darüber, wie schnell es ist: Dann zählt es nur, wenn es trotzdem schneller war."""
     n, ns = d.get("eval_count") or 0, d.get("eval_duration") or 0
     if n >= 8 and ns:
         m, neu = _clu_modell(m), n / (ns / 1e9)
         alt = h["tempo"].get(m)
+        if sum(j.h is h and j.art == "ki" for j in list(_clu_jobs.values())) > 1:
+            if alt and neu <= alt:
+                return
+        elif fest:
+            alt, h["gemessen"] = None, {**h.get("gemessen", {}), m: time.time()}
         h["tempo"][m] = round(neu if not alt else alt * 0.7 + neu * 0.3, 1)
         _clu["dirty"] = True
 
@@ -122317,7 +122356,7 @@ class _CluStrom:
                             raus = True
                             yield z
                         gesammelt.clear()
-                elif self.job.live and not gesammelt and not raus and time.time() - t0 > (75 if self.modell in _clu_turbo(self.job.h) else 25):   # Qwen 4 lädt nach einer Pause neu
+                elif self.job.live and not gesammelt and not raus and time.time() - t0 > (120 if self.modell in _clu_turbo(self.job.h) else 25):   # Qwen 4 lädt nach einer Pause neu
                     raise _CluWeg("zu lange kein Wort")
                 yield ""   # Lebenszeichen: Aufrufer prüft „Stopp“ und seine Zeitgrenze
             for z in gesammelt:
@@ -122409,7 +122448,7 @@ async def _clu_post(c, pfad: str, body: dict, live: bool, **kw):
                         _clu_merke_tempo(h, z_m, letzte)
                     antwort = d.get("antwort") or {**letzte, "message": {"role": "assistant", "content": "".join(text)}}
                     return httpx.Response(200, json=antwort, request=httpx.Request("POST", OLLAMA + pfad))
-                if time.time() - t0 > (min(grenze, 60.0) if live and not text else grenze):
+                if time.time() - t0 > (min(grenze, 120.0 if z_m in _clu_turbo(h) else 60.0) if live and not text else grenze):
                     raise _CluWeg("dauert zu lange")
         except (_CluWeg, ValueError) as exc:
             _clu_weg(job, exc)
@@ -122669,7 +122708,7 @@ async def j_cluster_ergebnis(request: Request):
 def _clu_server() -> dict:
     vm, du = psutil.virtual_memory(), psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\" if os.name == "nt" else "/")
     return {"id": "server", "name": "Server", "art": "server", "zustand": "rechnet" if _clu["lokal"] else "bereit", "grund": "", "an": True, "online": True,
-            "cpu": round(_clu["cpu"], 1), "kerne": psutil.cpu_count() or 1, "ram_gb": round(vm.total / 1024**3, 1),
+            "cpu": _cpu_prozent(), "kerne": psutil.cpu_count() or 1, "ram_gb": round(vm.total / 1024**3, 1),
             "ram_belegt_gb": round((vm.total - vm.available) / 1024**3, 1), "disk_gb": round(du.total / 1024**3), "disk_belegt_gb": round(du.used / 1024**3),
             "gpus": [], "gpu": None, "vram_gb": 0, "vram_belegt_gb": 0, "tempo": _clu_eigen(LOCAL_MODEL), "ki": True, "zahl": {}}
 
@@ -122684,6 +122723,7 @@ def clu_uebersicht() -> dict:
                                               "disk_belegt_gb", "gpus", "gpu", "gpu_jarvis", "vram_gb", "vram_belegt_gb", "ki", "ki_eigen", "ocr", "whisper", "setup", "turbo")},
                     "id": hid, "name": g.get("name") or "Gerät", "art": g.get("art") or hid[:2], "online": an_netz, "an": g.get("an", True), "anteil": g.get("anteil", 50),
                     "tempo": _clu_tps(h, _clu_welches(h, LOCAL_MODEL, None, "chat")) if h else 0, "tempo_qwen4": h["tempo"].get(_MDL_QWEN4, 0) if h else 0, "zahl": h["zahl"] if h else (_kv_get("cluster_zahl", {}) or {}).get(hid) or {},
+                    "nur_hintergrund": bool(h and an_netz and (z := _clu_welches(h, LOCAL_MODEL, None, "chat")) in _clu_turbo(h) and _clu_tps(h, z) and not _clu_lohnt(h, z, LOCAL_MODEL)),
                     "modelle": sorted(st.get("modelle") or {}), "arbeit": [j.art for j in list(_clu_jobs.values()) if j.h is h]})
     dabei = [g for g in ger if g["online"] and g["an"] and (cfg["an"] or g["id"] == "server")]
 
@@ -122712,7 +122752,7 @@ async def _clu_messen(h: dict, m: str) -> None:
             for z in d if a == "teile" else ():
                 e = _json.loads(z)
                 if e.get("done"):
-                    _clu_merke_tempo(h, m, e)
+                    _clu_merke_tempo(h, m, e, fest=True)
         print(f"[Cluster] {h['name']}: {m} schreibt {h['tempo'].get(_clu_modell(m), 0)} Wörter/s", flush=True)
     except (_CluWeg, ValueError):
         pass
@@ -122766,14 +122806,10 @@ async def _clu_loop() -> None:
         await asyncio.sleep(5)
         n += 1
         try:
-            t = psutil.cpu_times()
-            ges, ruhe = sum(t[:8]), t.idle + getattr(t, "iowait", 0.0)
-            alt, _clu["cpu_alt"] = _clu["cpu_alt"], (ges, ruhe)
-            if alt and ges > alt[0]:
-                _clu["cpu"] = max(0.0, min(100.0, 100.0 * (1 - (ruhe - alt[1]) / (ges - alt[0]))))
             for h in _clu_bereit():
-                if h["status"].get("ki") and _clu_platz(h, "ki") > 0 and time.time() - h.get("bench_t", 0) > 600:
-                    m = _MDL_QWEN4 if _clu_turbo(h) and not h["tempo"].get(_MDL_QWEN4) and h["status"]["turbo"].get("geladen") == _MDL_QWEN4 else ""
+                if h["status"].get("ki") and _clu_platz(h, "ki") > 0 and time.time() - h.get("bench_t", 0) > 600 and not any(j.h is h for j in list(_clu_jobs.values())):
+                    # Qwen 4 alle 6 Stunden neu messen, wenn der PC gerade nichts für Jarvis tut: ein schlechter Wert würde ihn sonst für immer aussperren
+                    m = _MDL_QWEN4 if _clu_turbo(h) and time.time() - h.get("gemessen", {}).get(_MDL_QWEN4, 0) > 6 * 3600 and h["status"]["turbo"].get("geladen") == _MDL_QWEN4 else ""
                     m = m or next((x["name"] for x in _clu["wunsch"].get("modelle") or [] if not _NO_CHAT_RE.search(x["name"]) and _clu_modell(x["name"]) not in (_MDL_QWEN4, _MDL_UNZENSIERT)
                               and _clu_modell(x["name"]) in h["status"].get("modelle", {}) and not h["tempo"].get(_clu_modell(x["name"]))), "")
                     if m:
@@ -123027,7 +123063,7 @@ function qwen(g){const t=g.turbo;if(!t||g.art!=="pc")return"";const n="Qwen 4 (3
  if(!t.passt)return `<div class="mut">${n} passt hier nicht: ${E(t.grund)}</div>`;
  if(!da)return t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:`<div class="mut">${n}: noch nicht eingerichtet</div>`;
  const z=t.laedt?"lädt gerade in den Speicher":t.geladen?"läuft mit der Grafikkarte"+(/abliter/i.test(t.geladen)?" (ohne Filter)":""):(t.modelle||[]).length?"startet gleich":"pausiert, deine Programme brauchen den Speicher";
- return `<div class="mut"><b>${n}</b>: ${z}${g.tempo_qwen4?`, ${R(g.tempo_qwen4)} Wörter/s`:""}</div>`+(da<2?`<div class="mut">Ohne Filter: ${t.ohne_filter?E(t.ohne_filter)+", macht der Server":"noch nicht geladen"}</div>`:"")+(t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:"");}
+ return `<div class="mut"><b>${n}</b>: ${z}${g.tempo_qwen4?`, ${R(g.tempo_qwen4)} Wörter/s`:""}${t.bild?", sieht auch Bilder":""}</div>`+(g.nur_hintergrund?`<div class="mut">Schreibt langsamer als der Server, hilft darum nur im Hintergrund.</div>`:"")+(da<2?`<div class="mut">Ohne Filter: ${t.ohne_filter?E(t.ohne_filter)+", macht der Server":"noch nicht geladen"}</div>`:"")+(t.fehler?`<div class="fe mut">${E(t.fehler)}</div>`:"");}
 function karte(g){const s=g.id==="server",z=!g.online?["offline","aus"]:!g.an?Z.aus:Z[g.zustand]||Z.bereit,u=g.setup||{},n=(g.zahl||{}).n||0;
  return `<div class="g ${g.online?"":"weg"}"><div class="kopf"><b>${E(g.name)}</b><span class="z ${z[1]}">● ${z[0]}</span></div>`+
  (g.online?(g.grund&&g.an?`<div class="mut">${E(g.grund)}</div>`:"")+bar("CPU",g.cpu,g.cpu_jarvis,R(g.cpu)+" %"+(s?"":` (Jarvis ${R(g.cpu_jarvis)} %)`))+
@@ -125958,7 +125994,7 @@ def _clu_ersetzbar(m: str) -> bool:  # noqa: F811 - fest gewählt: auch der PC r
 
 def _kc_am_pc() -> list[str]:
     """Modelle, die gerade nur ein PC mit Grafikkarte rechnet (Qwen 4 über llama.cpp), nicht der Server selbst."""
-    return [z for z in dict.fromkeys(x for h in _clu_bereit() for x in _clu_turbo(h) if _clu_tps(h, x) >= 5.0) if z not in _ollama_inst["names"]]
+    return [z for z in dict.fromkeys(x for h in _clu_bereit() for x in _clu_turbo(h) if _clu_tps(h, x) > 0) if z not in _ollama_inst["names"]]
 
 
 def _ai_local_ready(p: str) -> bool:  # noqa: F811
