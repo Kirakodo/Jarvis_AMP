@@ -114,14 +114,40 @@ final class Updater {
     private static volatile boolean running;
     private static volatile int sessionRetries;
 
-    static boolean run(Context c, String url, String version, boolean background) {
+    /**
+     * Update von selbst (Push, Hintergrund-Job). Android beendet die App beim Installieren ohne Hinweis (Sven 26.12.: „startet kurz und
+     * geht dann wieder aus“). Ist Jarvis offen, bleibt es deshalb liegen, und der Hintergrund-Job holt es nach.
+     */
+    static void vonSelbst(Context ctx, String url, String version, boolean blocking) {
+        Context c = ctx.getApplicationContext();
+        if (stoert(c)) { aufheben(c, version); return; }
+        Pin.prefs(c).edit().remove("updWartet").apply();
+        if (blocking) { run(c, url, version, true, true); return; }
+        synchronized (Updater.class) {
+            if (busy()) return;
+            worker = new Thread(() -> run(c, url, version, true, true), "jarvis-update");
+            worker.start();
+        }
+    }
+
+    /** Echo Spot/R1 zeigen Jarvis immer und öffnen es nach dem Update von selbst wieder: dort nie warten. */
+    private static boolean stoert(Context c) { return MainActivity.inBenutzung() && !Diagnose.jarvisGeraet(c); }
+
+    /** Wartet diese Version noch, weil Jarvis offen war? */
+    static boolean wartet(Context c, String version) { return version.equals(Pin.prefs(c).getString("updWartet", "")); }
+
+    private static void aufheben(Context c, String version) { Pin.prefs(c).edit().putString("updWartet", version).apply(); }
+
+    static boolean run(Context c, String url, String version, boolean background) { return run(c, url, version, background, false); }
+
+    private static boolean run(Context c, String url, String version, boolean background, boolean vonSelbst) {
         // Nur ein Lauf gleichzeitig (Push-Auftrag und Knopf in der App liefen sonst parallel: "Session files in use")
         synchronized (RUN_LOCK) {
             if (running) return false;
             running = true;
         }
         try {
-            return runOnce(c, url, version, background);
+            return runOnce(c, url, version, background, vonSelbst);
         } finally {
             running = false;
         }
@@ -137,7 +163,7 @@ final class Updater {
         } catch (Exception ignored) { }
     }
 
-    private static boolean runOnce(Context c, String url, String version, boolean background) {
+    private static boolean runOnce(Context c, String url, String version, boolean background, boolean vonSelbst) {
         ver = version == null ? "" : version;
         String u = url == null || !url.startsWith("https://") ? apkUrl(c) : url;
         File dir = new File(c.getCacheDir(), "update");
@@ -157,6 +183,14 @@ final class Updater {
             if (neu.versionName != null) ver = neu.versionName;
             if (code(neu) <= code(alt)) {
                 set("aktuell", 100, "Jarvis ist schon aktuell (" + alt.versionName + ").");
+                cancel(c);
+                apk.delete();
+                return false;
+            }
+
+            if (vonSelbst && stoert(c)) {  // während des Ladens geöffnet
+                aufheben(c, version);
+                set("idle", 0, "");
                 cancel(c);
                 apk.delete();
                 return false;

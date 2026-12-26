@@ -75,7 +75,7 @@ public class PushJob extends JobService {
         String v = j.optString("version", "");
         if (!j.optBoolean("available", false) || v.isEmpty()) return;
         if (!j.optBoolean("notify", true) && !Updater.auto(c)) return;  // Update-Meldungen aus und kein Auto-Update
-        if (v.equals(Pin.prefs(c).getString("updNotified", ""))) return;
+        if (v.equals(Pin.prefs(c).getString("updNotified", "")) && !Updater.wartet(c, v)) return;
         Pin.prefs(c).edit().putString("updNotified", v).apply();
         offer(c, j.optString("url", ""), v, true);
     }
@@ -83,8 +83,7 @@ public class PushJob extends JobService {
     /** Neue Version: automatisch laden + installieren (Standard) oder Hinweis „Tippen installiert“. */
     static void offer(Context c, String url, String v, boolean blocking) {
         if (Updater.auto(c)) {
-            if (blocking) Updater.run(c, url, v, true);   // im Job: warten, sonst beendet Android den Prozess zu früh
-            else Updater.start(c, url, v, true);
+            Updater.vonSelbst(c, url, v, blocking);   // im Job (blocking): warten, sonst beendet Android den Prozess zu früh
             return;
         }
         Push.channels(c);

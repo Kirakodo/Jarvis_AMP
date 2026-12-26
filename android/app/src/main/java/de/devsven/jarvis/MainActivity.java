@@ -89,6 +89,9 @@ public class MainActivity extends Activity {
     private String pendingHeard, pendingMeta;
     /** App gerade sichtbar? (Kreis und Hintergrund-Wachwort pausieren dann) */
     static volatile boolean visible;
+    private static volatile long wegSeit;
+    /** Offen oder gerade erst verlassen (Kamera, Dateiauswahl, kurzer App-Wechsel)? Dann kein Update von selbst: Android schließt die App dabei. */
+    static boolean inBenutzung() { return visible || wegSeit != 0 && SystemClock.elapsedRealtime() - wegSeit < 60_000; }
     /** Gerade beim kompletten Beenden: nichts mehr neu starten. */
     static volatile boolean quitting;
     // auch für Android-Abfragen wie „Aktualisieren?“ (aus einem Empfänger blockiert Android das Öffnen still)
@@ -247,6 +250,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         visible = false;
+        wegSeit = SystemClock.elapsedRealtime();
         if (!quitting) {
             BackgroundService.bubbleNow();  // Kreis direkt zeigen (ohne neuen Dienst-Start, den Android im Hintergrund verbieten kann)
             BackgroundService.refresh(this, false);
