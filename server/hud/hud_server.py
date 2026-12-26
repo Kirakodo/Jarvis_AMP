@@ -125451,7 +125451,47 @@ def _kc_grund() -> str:
     return e[:140] or "keine Antwort"
 
 
+_KC_KAPUTT = _re.compile(r"credit balance|insufficient_quota|billing|HTTP 40[13]", _re.I)   # Zugang geht nicht, trifft alle Modelle des Anbieters
+_kc_weg: dict[str, tuple[float, str]] = {}      # Modell-Id -> (bis wann ausblenden, Grund)
+_kc_gesehen: dict[str, tuple[str, str, float]] = {}   # Anbieter -> (Fehler, Schlüssel, seit wann)
+_kc_liste_fehler: dict[str, str] = {}
+
+
+def _kc_stoerung(conf: dict) -> str:
+    """Geht der Zugang dieses Anbieters gerade nicht (Schlüssel, Guthaben, nicht erreichbar)? Nach 30 Minuten oder mit neuem Schlüssel neuer Versuch."""
+    p, key = conf["provider"], str(conf.get("key") or "")
+    e = str(_ai_last_error.get(p) or "")
+    if not _KC_KAPUTT.search(e):
+        _kc_gesehen.pop(p, None)
+        return _kc_liste_fehler.get(p, "")
+    alt = _kc_gesehen.get(p)
+    if not alt or alt[0] != e:
+        alt = _kc_gesehen[p] = (e, key, time.time())
+    if alt[1] != key or time.time() - alt[2] > 1800:
+        _ai_last_error[p] = ""
+        _kc_gesehen.pop(p, None)
+        return _kc_liste_fehler.get(p, "")
+    return "Schlüssel wird nicht angenommen" if _re.search(r"HTTP 40[13]", e) and not _re.search(r"credit|quota|billing", e, _re.I) else "Guthaben aufgebraucht"
+
+
+def _kc_modell_weg(w: str) -> str:
+    bis, grund = _kc_weg.get(w, (0.0, ""))
+    if bis > time.time():
+        return grund
+    if w.startswith("ollama:"):
+        x = (_kv_get("model_bench", {}) or {}).get(w[7:])
+        if x and not x.get("ok") and not x.get("tempo"):
+            return "Test nicht bestanden"
+    return ""
+
+
 def kc_absage() -> str:
+    w, p = _kc_id(), _kc_wahl()[0]
+    e = str(_ai_last_error.get("ollama" if _ai_local_model(p) else p) or "")
+    if _ai_local_model(p) and _re.search(r"HTTP 5\d\d", e):
+        _kc_weg[w] = (time.time() + 1800, "zuletzt abgestürzt")
+    elif not _ai_local_model(p) and "HTTP 404" in e:
+        _kc_weg[w] = (time.time() + 86400, "gibt es beim Anbieter nicht mehr")
     return (f"{_kc_name(_kc_id())} antwortet gerade nicht: {_kc_grund()}. Dieser Chat ist fest auf dieses Modell gestellt, deshalb nehme ich kein anderes. "
             f"Wähle unten ein anderes Modell oder sag „Chat wieder automatisch“, {USER_TITLE}.")
 
@@ -125541,6 +125581,7 @@ async def _ai_stream(conf: dict, messages: list, max_tokens: int, temperature: f
     if not _kc_wahl()[0]:
         async for piece in _kc_prev_stream(conf, messages, max_tokens, temperature, timeout):
             yield piece
+        _ai_last_error[str(conf.get("provider") or "")] = ""   # hat geklappt: Zugang geht (wieder)
         return
     p = str(conf.get("provider") or "")
     _ai_last_error[p] = ""
@@ -125612,7 +125653,7 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F8
 def _kc_sortieren(prov: str, ids: list[str], eigen: str) -> list[str]:
     """Nur Modelle zum Unterhalten, neueste zuerst, das eingestellte immer dabei. Gleicher Name (Datums-Fassungen) nur einmal."""
     if prov == "openai":
-        ids = [i for i in ids if _re.match(r"(?:gpt-|o\d|chatgpt)", i) and not _re.search(_MODEL_AVOID + r"|instruct|codex|\d{4}-\d{2}-\d{2}$", i)]
+        ids = [i for i in ids if _re.match(r"(?:gpt-|o\d|chatgpt)", i) and not _re.search(_MODEL_AVOID + r"|instruct|codex|-pro\b|deep-research|\d{4}-\d{2}-\d{2}$", i)]
     elif prov == "gemini":
         ids = [i for i in ids if i.startswith("gemini") and not _re.search(_MODEL_AVOID, i)]
     ver = lambda i: tuple(int(x) for x in _re.findall(r"\d+", _re.sub(r"\d{6,}", "", _kc_modell_name(prov, i)))[:3])  # noqa: E731
@@ -125621,6 +125662,8 @@ def _kc_sortieren(prov: str, ids: list[str], eigen: str) -> list[str]:
     else:
         ids = sorted(sorted(ids, key=lambda i: (len(i), i)), key=ver, reverse=True)
     out, namen = [], set()
+    if ids and prov not in ("openrouter", "custom") and _kc_modell_name(prov, eigen) not in {_kc_modell_name(prov, i) for i in ids}:
+        eigen = ""   # eingestellt, aber der Anbieter hat es nicht (mehr)
     for i in ([eigen] if eigen else []) + ids:
         n = _kc_modell_name(prov, i)
         if n not in namen:
@@ -125631,15 +125674,20 @@ def _kc_sortieren(prov: str, ids: list[str], eigen: str) -> list[str]:
 
 async def _kc_modelle(conf: dict) -> list[str]:
     p = conf["provider"]
-    t, ids = _kc_cache.get(p, (0.0, []))
+    k = f"{p}|{conf.get('url')}|{conf.get('key')}"   # neuer Schlüssel: sofort neu fragen
+    t, ids = _kc_cache.get(k, (0.0, []))
     if time.time() - t < 3600:
         return ids
+    _kc_liste_fehler.pop(p, None)
     try:
         ids = await _ai_models(conf)
-        _kc_cache[p] = (time.time(), ids)
+        _kc_cache[k] = (time.time(), ids)
     except Exception as exc:  # noqa: BLE001 - ohne Liste bleibt das eingestellte Modell wählbar
         print(f"[KI] Modell-Liste {p}: {type(exc).__name__}", flush=True)
-        _kc_cache[p] = (time.time() - 3300, ids)  # in fünf Minuten noch einmal
+        code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else 0
+        if code not in (404, 405):   # manche eigenen Server haben keine Liste, antworten aber
+            _kc_liste_fehler[p] = "Schlüssel wird nicht angenommen" if code in (400, 401, 403) else "nicht erreichbar"
+        _kc_cache[k] = (time.time() - 3300, ids)  # in fünf Minuten noch einmal
     return ids
 
 
@@ -125653,19 +125701,19 @@ async def kc_auswahl() -> dict:
         lok = []
         for p in ["lokal", *_ai_local_ids()]:
             m = _ai_local_model(p)
-            if p != "lokal" and m not in _ollama_inst["names"]:
+            if m not in _ollama_inst["names"] and f"{m}:latest" not in _ollama_inst["names"]:
                 continue
-            g = "per Anweisung gesperrt" if "lokal" in nie else "ausgeschaltet" if p in aus else ""
+            g = "per Anweisung gesperrt" if "lokal" in nie else "ausgeschaltet" if p in aus else _kc_modell_weg(f"ollama:{m}")
             tps = _mdl_tempo_bekannt(m)
             info = " · ".join(x for x in ("Hauptmodell" if p == "lokal" else "", f"{_kia_zahl(tps)} Wörter/s" if tps else "") if x)
             lok.append({"id": f"ollama:{m}", "name": _ai_local_title(m), "info": info, "ok": not g, "grund": g})
         lok += [{"id": f"ollama:{m}", "name": _ai_local_title(m), "info": "am PC", "ok": "lokal" not in nie, "grund": "per Anweisung gesperrt" if "lokal" in nie else ""}
-                for m in _kc_am_pc() if m != LOCAL_MODEL]
+                for m in _kc_am_pc()]
         gruppen = [{"name": "Dein Server", "lokal": True, "eintraege": lok}]
         modus = _ki_modus()
         confs = {p: _kia_prev_ai_one(s, p) for p in AI_PRESETS}
         ids = dict(zip([p for p, c in confs.items() if c], await asyncio.gather(
-            *[_kc_modelle(c) if modus != "lokal" and p not in nie | aus else asyncio.sleep(0, _kc_cache.get(p, (0, []))[1]) for p, c in confs.items() if c])))
+            *[_kc_modelle(c) if modus != "lokal" and p not in nie | aus else asyncio.sleep(0, []) for p, c in confs.items() if c])))
         for p, c in confs.items():
             n = _PROV_NAMES.get(p, p)
             if not c:
@@ -125673,8 +125721,8 @@ async def kc_auswahl() -> dict:
                     gruppen.append({"name": n, "lokal": False, "eintraege": [{"id": p, "name": n, "info": "", "ok": False, "grund": "Schlüssel fehlt"}]})
                 continue
             g = ("per Anweisung gesperrt" if p in nie else "gesperrt durch „Nur lokal“" if modus == "lokal" else "ausgeschaltet" if p in aus else
-                 "" if _flag(s, "chat_external", True) else "für den Chat ausgeschaltet")
-            e = [{"id": f"{p}:{m}", "name": _kc_modell_name(p, m), "info": "", "ok": not g, "grund": g}
+                 "für den Chat ausgeschaltet" if not _flag(s, "chat_external", True) else _kc_stoerung(c))
+            e = [{"id": f"{p}:{m}", "name": _kc_modell_name(p, m), "info": "", "ok": not (g or _kc_modell_weg(f"{p}:{m}")), "grund": g or _kc_modell_weg(f"{p}:{m}")}
                  for m in _kc_sortieren(p, ids.get(p) or [], c.get("model") or "") if kc_gueltig(f"{p}:{m}")]
             gruppen.append({"name": n, "lokal": False, "eintraege": e or [{"id": p, "name": n, "info": "", "ok": not g, "grund": g}]})
         return {"gruppen": gruppen, "orte": [{"id": o, "name": n, "modell": kc_orte().get(o, "auto")} for o, n in KC_ORTE.items()]}
@@ -125705,7 +125753,18 @@ def kc_ort_setzen(ort: str, w: str) -> bool:
 
 @app.get("/j/ki/auswahl")
 async def j_ki_auswahl():
-    return JSONResponse(await kc_auswahl(), headers={"Cache-Control": "no-store"})
+    """Sven 26.12.: nur Modelle zeigen, die geladen sind und funktionieren würden. Der Rest steht mit Grund unter „nicht“ (Einstellungen)."""
+    a = await kc_auswahl()
+    nicht = []
+    for g in a["gruppen"]:
+        weg = [e for e in g["eintraege"] if not e["ok"]]
+        if weg and len(weg) == len(g["eintraege"]) and len({e["grund"] for e in weg}) == 1:
+            nicht.append({"name": g["name"], "grund": weg[0]["grund"]})
+        else:
+            nicht += [{"name": e["name"], "grund": e["grund"]} for e in weg]
+        g["eintraege"] = [e for e in g["eintraege"] if e["ok"]]
+    a["gruppen"] = [g for g in a["gruppen"] if g["eintraege"]]
+    return JSONResponse({**a, "nicht": nicht[:30]}, headers={"Cache-Control": "no-store"})
 
 
 @app.put("/j/ki/orte")
@@ -125769,7 +125828,7 @@ async def kc_sprache(aktion: str, w: str, dev: str) -> dict:
                 f"Dieser Chat arbeitet nur mit {n}, {USER_TITLE}."}
     e = {"id": "auto", "name": "Automatisch", "ok": True} if aktion == "auto" else await kc_finden(w)
     if not e:
-        return {"fehler": f"Das Modell „{w.strip()}“ habe ich nicht gefunden, {USER_TITLE}. In der Liste unter dem Eingabefeld stehen alle."}
+        return {"fehler": f"Das Modell „{w.strip()}“ habe ich nicht gefunden, {USER_TITLE}. In der Liste unter dem Eingabefeld stehen alle, die gerade gehen."}
     if not e["ok"]:
         return {"fehler": f"{e['name']} geht gerade nicht, {USER_TITLE}: {e['grund']}."}
     if ort:

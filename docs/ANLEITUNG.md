@@ -2912,7 +2912,7 @@ Unter **KI je Aufgabe** steht für jede Aufgabe (Gespräch, Programmieren, Bilde
 
 - Jarvis merkt sich die Wahl für genau diesen Chat und nimmt dort nur noch dieses Modell, auch wenn du den Chat später unter **Unterhaltungen** wieder öffnest. Ein neuer Chat beginnt mit **Automatisch**.
 - Klappt das Modell nicht (Server aus, Guthaben leer), sagt Jarvis das. Er nimmt nicht heimlich ein anderes.
-- **Nur lokal** gilt weiter: Internet-KIs sind dann in der Liste grau.
+- Die Liste zeigt nur, was gerade geht: Modelle, die auf dem Server geladen sind (oder die ein PC gerade rechnet), und Internet-KIs mit funktionierendem Zugang. Was fehlt und warum, steht unter **Einstellungen → Alle Geräte → KI → Modell je Chat und Ort**. Bei **Nur lokal** fehlen die Internet-KIs.
 - Bilder liest ein Bild-Modell vor, wenn das gewählte Modell keine Bilder versteht.
 - Dieselbe Auswahl gibt es bei den Fragefeldern von Weltblick, Gedächtnis, Android, Windows, Linux, Daten-Labor und RE-Labor.
 - Für Home Assistant, SMS, Telefon, Discord und das runde Display stellst du es unter **Einstellungen → Alle Geräte → KI → Modell je Chat und Ort** ein.

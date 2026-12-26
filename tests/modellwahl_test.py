@@ -29,6 +29,7 @@ os.environ.update(HF_HUB_OFFLINE="1", JARVIS_HUD_PASSWORD=PW, JARVIS_NEMOTRON_AU
 HAUPT, ZWEIT = "qwen3.5:9b", "gemma4:12b"
 MODELLE = [HAUPT, ZWEIT]
 CLOUD = ["claude-opus-5-6", "claude-opus-4-6", "claude-sonnet-5-6", "claude-haiku-4-5-20251001"]
+CLOUD_AN = [200]
 lokal, netz = [], []
 wie = {"lokal": 200, "netz": 200}
 
@@ -51,7 +52,7 @@ class Fake(BaseHTTPRequestHandler):
         if p == "/api/ps":
             return self._send(200, {"models": [{"name": n} for n in MODELLE]})
         if p == "/v1/models":
-            return self._send(200, {"data": [{"id": i} for i in CLOUD]})
+            return self._send(CLOUD_AN[0], {"data": [{"id": i} for i in CLOUD]})
         self._send(404, {})
 
     def do_POST(self):
@@ -164,7 +165,7 @@ async def main():
     d = await chat("anthropic:claude-opus-5-6")
     check("Nur lokal" in d["text"] and not netz, "„Nur lokal“ sperrt auch eine fest gewählte Internet-KI")
     a = (await c.get("/j/ki/auswahl")).json()
-    check(not next(g for g in a["gruppen"] if g["name"] == "Claude")["eintraege"][0]["ok"], "Auswahl zeigt sie dann als gesperrt")
+    check(not any(g["name"] == "Claude" for g in a["gruppen"]) and any(x["name"] == "Claude" and "Nur lokal" in x["grund"] for x in a["nicht"]), "Auswahl lässt sie dann weg und nennt den Grund")
     h._kv_set("ki_modus", "sparsam")
     h._kv_set("ki_netz", {"chat": False})
     neu()
@@ -210,11 +211,50 @@ async def main():
     check(t == t2 == "Hier neu-1." and len(netz) == 4, "lehnt ein Modell temperature ab, fragt Jarvis gleich passend neu")
 
     # Auswahl
+    h._kc_weg.clear()  # vorhin abgestürzt (Attrappe)
     a = (await c.get("/j/ki/auswahl")).json()
     g = {x["name"]: [e["name"] for e in x["eintraege"]] for x in a["gruppen"]}
     check(g["Claude"][0] == "Sonnet 5.6" and {"Opus 5.6", "Opus 4.6", "Haiku 4.5"} <= set(g["Claude"]), f"alle Claude-Modelle mit lesbarem Namen {g['Claude']}")
     check(len(g["Dein Server"]) == 2 and a["gruppen"][0]["eintraege"][0]["id"] == "ollama:" + HAUPT, f"Server-Modelle {g['Dein Server']}")
-    check(any(e["grund"] == "Schlüssel fehlt" for x in a["gruppen"] for e in x["eintraege"] if x["name"] == "ChatGPT"), "ChatGPT ohne Schlüssel ausgegraut")
+    check("ChatGPT" not in g and {"name": "ChatGPT", "grund": "Schlüssel fehlt"} in a["nicht"], "ChatGPT ohne Schlüssel steht nicht in der Liste")
+
+    # Nur was wirklich geht
+    async def namen():
+        x = (await c.get("/j/ki/auswahl")).json()
+        return {e["name"] for g in x["gruppen"] for e in g["eintraege"]}, {e["name"]: e["grund"] for e in x["nicht"]}
+    neu()
+    wie["netz"] = 400
+    await chat("anthropic:claude-opus-5-6")
+    da, nicht = await namen()
+    check("Opus 5.6" not in da and nicht.get("Claude") == "Guthaben aufgebraucht", f"Claude ohne Guthaben verschwindet ({nicht})")
+    neu()
+    await chat("anthropic:claude-opus-5-6")
+    check("Opus 5.6" in (await namen())[0], "Claude antwortet wieder: steht wieder da")
+    wie["lokal"] = 500
+    await chat("ollama:" + ZWEIT)
+    da, nicht = await namen()
+    check("Gemma 4 (12B)" not in da and "Qwen 3.5 (9B)" in da and nicht.get("Gemma 4 (12B)") == "zuletzt abgestürzt", f"abgestürztes Server-Modell verschwindet ({nicht})")
+    h._kc_weg.clear()
+    neu()
+    h._kv_set("model_bench", {ZWEIT: {"ok": False, "tempo": 0.0}})
+    check("Gemma 4 (12B)" not in (await namen())[0], "Server-Modell, das den Test nicht bestanden hat, fehlt")
+    h._kv_set("model_bench", {})
+    inst = h._ollama_inst["names"]
+    MODELLE.remove(HAUPT)
+    h._ollama_inst["t"] = 0
+    da, _n = await namen()
+    check("Qwen 3.5 (9B)" not in da, f"nicht geladenes Hauptmodell fehlt ({da})")
+    MODELLE.insert(0, HAUPT)
+    h._ollama_inst["t"] = 0
+    await namen()
+    check(h._ollama_inst["names"] == inst or HAUPT in h._ollama_inst["names"], "wieder geladen: wieder da")
+    h._kc_cache.clear()
+    CLOUD_AN[0] = 401
+    da, nicht = await namen()
+    check("Opus 5.6" not in da and nicht.get("Claude") == "Schlüssel wird nicht angenommen", f"falscher Schlüssel: Claude fehlt ({nicht})")
+    CLOUD_AN[0] = 200
+    h._kc_cache.clear()
+    check("Opus 5.6" in (await namen())[0], "richtiger Schlüssel: Claude ist da")
 
     # Unterhaltungen
     await c.put("/j/convs", json={"convs": [{"id": 5, "title": "A", "ts": 5, "msgs": [], "modell": "anthropic:claude-opus-5-6", "mname": "Opus 5.6"},

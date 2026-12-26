@@ -4988,9 +4988,9 @@ const KIW = (() => {
   const alle = () => d ? d.gruppen.flatMap(g => g.eintraege) : [];
   const name = id => id === "auto" ? AUTO.name : (alle().find(e => e.id === id) || {}).name || "";
   function optionen(w, kurz) {
-    const e = x => `<option value="${esc(x.id)}"${x.id === w.id ? " selected" : ""}${x.ok || x.id === w.id ? "" : " disabled"}>${esc(x.name)}${x.ok ? x.info ? " · " + esc(x.info) : "" : " (" + esc(x.grund) + ")"}</option>`;
+    const e = x => `<option value="${esc(x.id)}"${x.id === w.id ? " selected" : ""}>${esc(x.name)}${x.info ? " · " + esc(x.info) : ""}</option>`;
     return `<option value="auto"${w.id === "auto" ? " selected" : ""}>Automatisch${kurz ? "" : " (Jarvis wählt selbst)"}</option>`
-      + (w.id !== "auto" && !name(w.id) ? `<option value="${esc(w.id)}" selected>${esc(w.name || w.id)}</option>` : "")
+      + (w.id !== "auto" && !name(w.id) ? `<option value="${esc(w.id)}" selected>${esc(w.name || w.id.replace(/^[a-z]+:/, ""))}${d ? " (geht gerade nicht)" : ""}</option>` : "")
       + (d ? d.gruppen.filter(g => g.eintraege.length).map(g => `<optgroup label="${esc(g.name)}">${g.eintraege.map(e).join("")}</optgroup>`).join("") : "");
   }
   const innen = k => { const w = wahl(k); return `<svg class="i"><use href="#i-cpu"/></svg><b>${esc(name(w.id) || w.name || w.id)}</b><svg class="i"><use href="#i-down"/></svg><select aria-label="${esc(TITEL[k])}">${optionen(w)}</select>`; };
@@ -5003,7 +5003,8 @@ const KIW = (() => {
   }
   function orte() {
     const b = document.getElementById("kiw-orte"); if (!b || !d) return;
-    b.innerHTML = d.orte.map(o => `<div class="row"><label for="kiw-o-${esc(o.id)}">${esc(o.name)}</label><select id="kiw-o-${esc(o.id)}" data-kiw-ort="${esc(o.id)}" aria-label="KI-Modell für ${esc(o.name)}">${optionen({ id: o.modell }, true)}</select></div>`).join("");
+    b.innerHTML = d.orte.map(o => `<div class="row"><label for="kiw-o-${esc(o.id)}">${esc(o.name)}</label><select id="kiw-o-${esc(o.id)}" data-kiw-ort="${esc(o.id)}" aria-label="KI-Modell für ${esc(o.name)}">${optionen({ id: o.modell }, true)}</select></div>`).join("")
+      + ((d.nicht || []).length ? `<p class="hint">Gerade nicht wählbar: ${d.nicht.map(x => `${esc(x.name)} (${esc(x.grund)})`).join(", ")}.</p>` : "");
   }
   function laden() {
     return laeuft || (laeuft = (async () => {
