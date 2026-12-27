@@ -1447,7 +1447,10 @@ Er liest nur, ändert nichts. Einrichtung unter **Einstellungen → Zugangsdaten
 Danach holt Jarvis jede Stunde neue und geänderte Dateien (je Durchgang bis zu 20, die neuesten zuerst; solange noch
 welche warten, alle 10 Minuten). Sie stehen unter **Dateien** mit „OneDrive“ und im Gedächtnis, samt Ort in OneDrive.
 Gelöschte Dateien vergisst er wieder. Einstellbar: nur bestimmte Ordner, Ordner auslassen, vorhandene Dateien ja/nein,
-Fotos ja/nein, Anzahl und Abstand. Wie weit das Einlesen ist, steht oben unter **Gedanken** in der Karte **OneDrive
+Fotos ja/nein, Anzahl und Abstand. **Fotos liest** nur die KI auf deinem Server (kostet nichts pro Foto, dauert länger).
+Umstellen auf Internet-KIs wie Claude: in den Einstellungen, in der Karte unter **Gedanken** oder per Sprache („Lies die
+OneDrive-Fotos mit Claude“, „Lies die OneDrive-Fotos lokal“). Schafft deine KI ein Foto nicht, versucht Jarvis es später
+noch einmal, statt es ins Internet zu geben. Wie weit das Einlesen ist, steht fest oben unter **Gedanken** in der Karte **OneDrive
 einlesen** (gelernt, offen, Prozent, Restzeit samt Pausen, nächster Durchgang, **Jetzt weiterlesen**) oder per Sprache:
 „Wie weit bist du mit OneDrive?“. Im Gespräch: „Such in meinem OneDrive nach Steuer“, „Lern die Datei …“.
 
