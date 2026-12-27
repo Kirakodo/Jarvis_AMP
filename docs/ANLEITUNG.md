@@ -839,6 +839,27 @@ Bezahl-KI deutlich besser und schneller. Ohne Grafikkarte dauert ein Auftrag ehe
 Ruflo öffnet keinen Port, bekommt keine Schlüssel und kann nur die Werkzeuge nutzen, die Jarvis freigibt (keine Befehle, kein Netz, kein GitHub).
 Dateien ändert allein Jarvis. Aus mit `JARVIS_RUFLO=0`.
 
+### Fachwissen beim Programmieren (ECC)
+
+[ECC](https://github.com/affaan-m/ECC) (MIT) ist eine große Sammlung von Anleitungen für Programmier-KIs: Skills, Fachprüfer und Regeln je Sprache.
+Jarvis nutzt sie von selbst, ohne zusätzliche KI-Anfrage:
+
+- **Entwickler** bekommt zu jedem Auftrag nur das, was zu Sprache, Bibliotheken und Aufgabe passt, stark gekürzt (je nach Modell etwa 1400 bis 4000 Zeichen).
+  Mehr kann er sich bei Bedarf selbst holen.
+- **Prüfer** arbeitet mit der Prüfliste der passenden Sprache, bei heiklen Änderungen zusätzlich mit der für Sicherheit.
+- **Rote Tests oder Bau-Fehler:** einmal je Auftrag kommt die passende Anleitung zur Fehlersuche dazu.
+- **Lernen:** Was bei erfolgreichen Aufträgen dabei war, kommt eher wieder. Behobene Mängel aus der Prüfung werden zu Erfahrungen.
+- **Normale Gespräche:** nur bei einem klaren Treffer (z. B. VLAN oder Pi-hole einrichten), nie bei Licht, Musik oder Wetter.
+- **AgentShield** (vom selben Entwickler) prüft vor und nach jedem Auftrag die KI-Einstellungen im Projekt (z. B. `.claude`, `CLAUDE.md`, `.mcp.json`).
+  Kommt dabei etwas Gefährliches neu hinzu, warnt Jarvis und merged nicht von allein.
+
+**Bedienen:** „ECC Status“, „Aktualisiere ECC“, „Schalte ECC aus/ein“, „Prüfe die KI-Einstellungen von …“, oder Fenster **Programmieren** →
+Einstellungen → **Fachwissen (ECC)**. Dort geht auch zurück zur vorigen Fassung.
+
+**Sicherheit:** Jarvis übernimmt nur die Texte, keine Skripte, Hooks oder Installer. Die erste Fassung ist fest mit Prüfsumme hinterlegt. Vor einem Update
+prüft Jarvis, ob das Paket laut npm aus dem offiziellen Repo stammt und die Prüfsumme stimmt. Dateien mit versteckten Zeichen und Zeilen mit
+gefährlichen Befehlen fallen weg. Aus mit `JARVIS_ECC=0` (nicht installieren) oder dem Schalter (nicht benutzen).
+
 **VS Code / JetBrains / Claude Code (MCP):** Server-Adresse `https://<dein-jarvis>/j/code/mcp` (HTTP), Anmeldung wie das HUD
 (Basic, Benutzer `jarvis`, dein HUD-Passwort). Beispiel VS Code `.vscode/mcp.json`:
 

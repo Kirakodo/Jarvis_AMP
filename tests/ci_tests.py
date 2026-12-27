@@ -139,6 +139,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/programmieren3_test.py"]], s=30),
     dict(name="Ruflo + sparsame Code-KI (lokal zuerst, Bezahl-KI nur nach Ja, KI-Team, Sperrliste, Programmier-Test, Sprache)", on="linux",
          cmd=[["py", "tests/ruflo_test.py"]], s=25),
+    dict(name="ECC (Fachwissen laden mit Prüfsumme/Herkunft, Auswahl, KI-Team, Lernen, AgentShield, Sprache, Fenster)", on="linux",
+         cmd=[["py", "tests/ecc_test.py"]], s=25),
     dict(name="Crucible 3D (Bauen als Gedanke, Bild-Prüfung, Versionen, Video, 3D-Designer, Sprache, Fenster, MCP)", on="linux",
          cmd=[["py", "tests/crucible_test.py"]], s=30),
     dict(name="CLI-Anything (Aufgabe -> Programm wählen, Rückfrage vor dem Installieren, Schutz, PC-Weg, selbst bauen, Sprache, Fenster)",
