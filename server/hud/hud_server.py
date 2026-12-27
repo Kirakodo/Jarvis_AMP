@@ -128481,6 +128481,333 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Google Notizen und
     return await _gl_prev_phase2(text, dev)
 
 
+# =====================================================================
+# Fenster „Notizen & Aufgaben“ (Sven, 27.12.: „baue mir auch eine Oberfläche, wo ich Notizen und Tasks verwalten kann“)
+# Jarvis-Notizen und -Aufgaben, Google Tasks (mit Einkaufszettel), Google Notizen und weitere Listen aus Home Assistant an einer Stelle.
+# HUD: Modul NTW in index.html (#nt-dlg). Listen-Kennung: jarvis:task, jarvis:note, alle (alles Offene) oder die Entität todo.…
+# =====================================================================
+_NT_KANN = {"neu": 1, "loeschen": 2, "aendern": 4, "datum": 16, "uhrzeit": 32, "text": 64}   # TodoListEntityFeature in Home Assistant
+
+
+async def _nt_listen() -> tuple[list[dict], str]:
+    """Alle Listen und ein Hinweis, falls Home Assistant nicht mitspielt."""
+    n = {r["kind"]: r["n"] for r in _q("SELECT kind, COUNT(*) AS n FROM notes WHERE done=0 GROUP BY kind")}
+    voll = {"neu": True, "loeschen": True, "aendern": True, "datum": True, "uhrzeit": True, "text": False, "haken": True}
+    out = [{"id": "jarvis:task", "name": "Aufgaben", "art": "jarvis", "da": True, "n": n.get("task", 0), "kann": voll},
+           {"id": "jarvis:note", "name": "Notizen", "art": "jarvis", "da": True, "n": n.get("note", 0), "kann": {**voll, "datum": False, "uhrzeit": False, "haken": False}}]
+    if not _ha_ready():
+        return out, "Google Notizen und Google Tasks kommen über Home Assistant. Dafür fehlen noch Adresse und Token."
+    try:
+        google = {li["id"]: li for li in await gl_listen()}
+    except RuntimeError as exc:
+        return out, str(exc)
+    try:
+        await ek_ziel_finden()
+        ek = _ek_liste()
+    except RuntimeError:   # unklar: dann ist im Fenster keine Liste markiert
+        ek = ""
+    s = _secrets_load()
+    for x in _ha_cache["states"]:
+        eid = str(x.get("entity_id", ""))
+        if not eid.startswith("todo."):
+            continue
+        g = google.get(eid)
+        f = (x.get("attributes") or {}).get("supported_features")
+        kann = {k: bool(int(f) & b) if isinstance(f, (int, float)) else k not in ("datum", "uhrzeit", "text") or k != "uhrzeit" and bool(g) and g["art"] == "tasks"
+                for k, b in _NT_KANN.items()}
+        st = str(x.get("state", ""))
+        out.append({"id": eid, "name": g["name"] if g else _ha_name(x), "art": g["art"] if g else "ha", "da": st != "unavailable", "n": int(st) if st.isdigit() else 0,
+                    "kann": {**kann, "haken": kann["aendern"]}, "einkauf": eid == ek, "standard": bool(g) and eid == str(s.get("g_" + g["art"]) or ""),
+                    "abgleich": eid == str(s.get("ha_todo") or "")})
+    rang = {"jarvis": 0, "tasks": 1, "notizen": 2, "ha": 3}
+    return sorted(out, key=lambda li: (rang[li["art"]], not li.get("einkauf"), li["name"].casefold() if li["art"] != "jarvis" else "")), ""
+
+
+async def _nt_liste(lid: str) -> dict:
+    ls, fehler = await _nt_listen()
+    li = next((x for x in ls if x["id"] == lid), None)
+    if not li:
+        raise RuntimeError(fehler or "Diese Liste gibt es nicht mehr.")
+    if not li["da"]:
+        raise RuntimeError(f"Die Liste „{li['name']}“ ist in Home Assistant gerade nicht erreichbar.")
+    return li
+
+
+async def _nt_eintraege(li: dict, frisch: bool = False) -> list[dict]:
+    if li["art"] == "jarvis":
+        rows = _q("SELECT * FROM notes WHERE kind=? ORDER BY done, CASE WHEN due IS NULL THEN 1 ELSE 0 END, due, ts DESC LIMIT 500", (li["id"][7:],))
+        return [{"id": str(r["id"]), "liste": li["id"], "text": r["text"], "erledigt": bool(r["done"]), "ts": r["ts"], "beschreibung": "",
+                 "faellig": _dt.datetime.fromtimestamp(r["due"], _tz()).strftime("%Y-%m-%dT%H:%M") if r["due"] else "", "uid": r.get("ha_uid") or ""} for r in rows]
+    out = []
+    for i in await _gl_lesen(li, frisch):
+        d = str(i.get("due") or "")
+        if len(d) > 10:
+            try:
+                x = _dt.datetime.fromisoformat(d)
+                d = (x.astimezone(_tz()) if x.tzinfo else x).strftime("%Y-%m-%dT%H:%M")
+            except ValueError:
+                d = d[:10]
+        out.append({"id": str(i["uid"]), "liste": li["id"], "text": i.get("summary") or "", "erledigt": i.get("status") == "completed", "faellig": d,
+                    "beschreibung": i.get("description") or ""})
+    return sorted(out, key=lambda e: e["erledigt"])
+
+
+def _nt_faellig(v, kann: dict) -> dict:
+    """Datum aus dem Fenster (ISO) oder frei getippt („morgen 9 Uhr“) -> Felder für Home Assistant und Zeitstempel für Jarvis."""
+    v = str(v or "").strip()
+    if not v:
+        return {"ts": None, "ha": {"due_date": None} if kann["datum"] or kann["uhrzeit"] else {}, "zeit": False}
+    m = _re.fullmatch(r"(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d))?(?::\d\d)?", v)
+    if m:
+        zeit = bool(m.group(2))
+        try:
+            w = _dt.datetime.fromisoformat(f"{m.group(1)}T{m.group(2) or '09:00'}").replace(tzinfo=_tz())
+        except ValueError:
+            w = None
+    else:
+        t = _re.sub(r"\b(heute|morgen|übermorgen)\s+(\d{1,2}(?::\d\d)?)\s*$", r"\1 um \2", v, flags=_re.I)
+        w, zeit = _gl_wann(t), bool(_re.search(r"\bum\s+\S|\d\s*uhr|\d:\d\d|\bstunde|\bminute", t, _re.I))
+    if not w:
+        raise RuntimeError(f"„{v[:40]}“ verstehe ich nicht als Datum. Zum Beispiel: morgen, Freitag oder 24.12.")
+    if not (kann["datum"] or kann["uhrzeit"]):
+        raise RuntimeError("Diese Liste kennt kein Datum.")
+    ha = {"due_datetime": w.strftime("%Y-%m-%d %H:%M:%S")} if zeit and kann["uhrzeit"] else {"due_date": w.strftime("%Y-%m-%d")} if kann["datum"] else \
+        {"due_datetime": w.strftime("%Y-%m-%d %H:%M:%S")}
+    return {"ts": w.timestamp(), "ha": ha, "zeit": zeit}
+
+
+async def _nt_neu(li: dict, text: str, faellig="", beschreibung: str = "", erledigt: bool = False) -> None:
+    text = text.strip()
+    if not text:
+        raise RuntimeError("Da steht noch nichts.")
+    f = _nt_faellig(faellig, li["kann"]) if faellig else {"ts": None, "ha": {}, "zeit": False}
+    if li["art"] == "jarvis":
+        n = note_add(li["id"][7:], text, f["ts"])
+        if erledigt:
+            _q("UPDATE notes SET done=1, updated=? WHERE id=?", (time.time(), n["id"]))
+            _note_sync_item(n["id"])
+        return
+    d = {"item": " ".join(text.split())[:1000], **f["ha"]}
+    if li["kann"]["text"]:
+        zeit = _dt.datetime.fromtimestamp(f["ts"], _tz()).strftime("um %H:%M Uhr") if f["zeit"] and "due_date" in f["ha"] else ""
+        b = "\n".join(x for x in (zeit if zeit not in beschreibung else "", beschreibung.strip()) if x)
+        if b:
+            d["description"] = b[:4000]
+    vor = {i["uid"] for i in await _todo_items(li["id"])} if erledigt else set()
+    await _gl_dienst("add_item", li, **d)
+    if erledigt:
+        for i in await _todo_items(li["id"]):
+            if i["uid"] not in vor and i.get("summary") == d["item"]:
+                await _gl_dienst("update_item", li, item=i["uid"], status="completed")
+
+
+async def _nt_weg(li: dict, ids: list[str]) -> None:
+    if li["art"] == "jarvis":
+        for i in ids:
+            await notes_del(int(i))
+    elif ids:
+        await _gl_dienst("remove_item", li, item=ids)
+
+
+async def _nt_aendern(li: dict, eid: str, d: dict) -> None:
+    f = _nt_faellig(d["faellig"], li["kann"]) if "faellig" in d else None
+    text = str(d["text"]).strip() if "text" in d else None
+    if text == "":
+        raise RuntimeError("Da steht noch nichts.")
+    if li["art"] == "jarvis":
+        n = _q("SELECT * FROM notes WHERE id=?", (int(eid),), one=True)
+        if not n:
+            raise RuntimeError("Den Eintrag gibt es nicht mehr.")
+        _q("UPDATE notes SET text=?, due=?, done=?, updated=? WHERE id=?",
+           ((text or n["text"])[:2000], f["ts"] if f else n["due"], int(bool(d.get("erledigt", n["done"]))), time.time(), n["id"]))
+        _note_sync_item(n["id"])
+        emit("notes", {"id": n["id"]})
+        return
+    b = {"item": eid}
+    if text:
+        b["rename"] = " ".join(text.split())[:1000]
+    if "erledigt" in d:
+        b["status"] = "completed" if d["erledigt"] else "needs_action"
+    if f:
+        b.update(f["ha"])
+    if "beschreibung" in d and li["kann"]["text"]:
+        b["description"] = str(d["beschreibung"]).strip()[:4000] or None
+    await _gl_dienst("update_item", li, **b)
+
+
+async def _nt_antwort(tun) -> JSONResponse:
+    try:
+        return JSONResponse({"ok": True, **(await tun or {})}, headers={"Cache-Control": "no-store"})
+    except (RuntimeError, httpx.HTTPError) as exc:
+        return JSONResponse({"ok": False, "msg": str(exc)[:400]}, status_code=409, headers={"Cache-Control": "no-store"})
+    except (KeyError, ValueError, TypeError):
+        return JSONResponse({"ok": False, "msg": "Unvollständige Angaben."}, status_code=400)
+
+
+@app.get("/j/nt/listen")
+async def j_nt_listen():
+    ls, fehler = await _nt_listen()
+    return JSONResponse({"ok": True, "listen": ls, "fehler": fehler}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/nt/eintraege")
+async def j_nt_eintraege(liste: str = "alle", q: str = "", frisch: int = 0):
+    async def tun():
+        q2 = q.strip().casefold()
+        if liste != "alle" and not q2:
+            return {"eintraege": await _nt_eintraege(await _nt_liste(liste), bool(frisch))}
+        ls, fehler = await _nt_listen()
+        out, kaputt = [], []
+        ls = [li for li in ls if li["da"] and (q2 or li["id"] == "jarvis:task" or li["art"] == "tasks" and not li.get("einkauf"))]
+        erg = await asyncio.gather(*(_nt_eintraege(li, bool(frisch)) for li in ls), return_exceptions=True)
+        for li, r in zip(ls, erg):
+            if isinstance(r, BaseException):
+                kaputt.append(li["name"])
+                continue
+            out += [{**e, "wo": li["name"]} for e in r if (q2 in f"{e['text']} {e['beschreibung']}".casefold() if q2 else not e["erledigt"])]
+        if not q2:   # abgeglichene Aufgaben stehen in Jarvis und in Google, hier nur einmal zeigen
+            da = {e["id"] for e in out if not e["liste"].startswith("jarvis:")}
+            out = [e for e in out if not (e.get("uid") and e["uid"] in da)]
+        out.sort(key=lambda e: (e["erledigt"], not e["faellig"], e["faellig"]))
+        return {"eintraege": out[:500], "fehler": f"Gerade nicht lesbar: {', '.join(kaputt)}." if kaputt else fehler}
+    return await _nt_antwort(tun())
+
+
+@app.post("/j/nt/eintrag")
+async def j_nt_eintrag(request: Request):
+    try:
+        d = await request.json()
+        assert isinstance(d, dict)
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "msg": "Kein gültiges JSON"}, status_code=400)
+
+    async def tun():
+        a, li = str(d["aktion"]), await _nt_liste(str(d["liste"]))
+        if a == "neu":
+            text = str(d["text"])
+            # „Milch, Brot und Eier“ auf dem Einkaufszettel sind drei Einträge
+            for x in (_gl_teile(text) or [text]) if li.get("einkauf") and not d.get("genau") else [text]:
+                await _nt_neu(li, x, d.get("faellig") or "", str(d.get("beschreibung") or ""), bool(d.get("erledigt")))
+        elif a == "aendern":
+            await _nt_aendern(li, str(d["id"]), d)
+        elif a == "loeschen":
+            await _nt_weg(li, [str(d["id"])])
+        elif a == "aufraeumen":
+            weg = [e for e in await _nt_eintraege(li) if e["erledigt"]]
+            await _nt_weg(li, [e["id"] for e in weg])
+            emit("notes", {"liste": li["id"]})
+            return {"weg": len(weg)}
+        elif a == "verschieben":
+            ziel = await _nt_liste(str(d["ziel"]))
+            e = next((x for x in await _nt_eintraege(li) if x["id"] == str(d["id"])), None)
+            if not e:
+                raise RuntimeError("Den Eintrag gibt es nicht mehr.")
+            if ziel["id"] != li["id"]:   # erst drüben anlegen, dann hier löschen: so geht nichts verloren
+                faellig = e["faellig"] if ziel["kann"]["datum"] or ziel["kann"]["uhrzeit"] else ""
+                zusatz = e["beschreibung"].strip()
+                text = e["text"] if ziel["kann"]["text"] or not zusatz else f"{e['text']} ({zusatz})"
+                if e["faellig"] and not faellig:
+                    text += f" ({_dt.date.fromisoformat(e['faellig'][:10]).strftime('%d.%m.%Y')})"
+                await _nt_neu(ziel, text, faellig, zusatz, e["erledigt"] and ziel["kann"]["haken"])
+                await _nt_weg(li, [e["id"]])
+        else:
+            raise RuntimeError("Das kann ich hier nicht.")
+        _ha_cache["t"] = 0.0   # Anzahl je Liste neu holen
+        emit("notes", {"liste": li["id"]})
+        return {}
+    return await _nt_antwort(tun())
+
+
+@app.post("/j/nt/einstellen")
+async def j_nt_einstellen(request: Request):
+    async def tun():
+        d = await request.json()
+        was, li = str(d["was"]), await _nt_liste(str(d["liste"]))
+        an = bool(d.get("an", True))
+        if li["art"] == "jarvis":
+            raise RuntimeError("Das geht nur mit Listen aus Google oder Home Assistant.")
+        if was == "einkauf":
+            _gl_setzen(ek_ziel=li["id"] if an else "")
+            return {"msg": f"Einkäufe gehen ab jetzt auf „{li['name']}“." if an else "Den Einkaufszettel suche ich wieder selbst in Google Tasks."}
+        if was == "standard" and li["art"] in GL_NAMEN:
+            _gl_setzen(**{"g_" + li["art"]: li["id"] if an else ""})
+            return {"msg": f"Neue Einträge in {GL_NAMEN[li['art']]} kommen auf „{li['name']}“." if an else f"Für {GL_NAMEN[li['art']]} gibt es keine feste Liste mehr."}
+        if was == "abgleich" and li["art"] != "notizen":
+            _gl_setzen(ha_todo=li["id"] if an else "")
+            if an:
+                await ha_todo_sync()
+            return {"msg": f"Deine Jarvis-Aufgaben und „{li['name']}“ sind ab jetzt immer gleich." if an else "Der Abgleich ist aus."}
+        raise RuntimeError("Das kann ich nicht einstellen.")
+    return await _nt_antwort(tun())
+
+
+_CLIENT_KEYS = (*_CLIENT_KEYS, "ntfenster")
+_NT_AUF = _re.compile(r"^\W*(?:(?:hey\s+)?jarvis\W+)?(?:bitte\s+)?(?:(?P<o>öffne|oeffne|mach)|(?P<z>zeig\w*))\s+(?:mir\s+|bitte\s+|mal\s+)*(?:(?:die|das|den|mein(?:e|en)?)\s+)?(?P<was>.{3,60}?)"
+                      r"(?P<f>[\s-]+(?:fenster|ansicht|verwaltung|oberfläche))?(?P<a>\s+auf)?(?:\s+bitte)?\W*$", _re.I)
+
+
+@_tool("notizen_fenster", "Fenster „Notizen & Aufgaben“ öffnen (Jarvis-Notizen, Aufgaben, Google Tasks mit Einkaufszettel, Google Notizen), wahlweise gleich mit einer Liste. "
+       "Nur wenn das Fenster gewünscht ist, sonst google_listen oder einkaufsliste nehmen.", {"liste": ("text", False, "Name der Liste")}, "lesen", group="Google-Listen")
+async def _t_notizen_fenster(a, ctx):
+    c = {}
+    if a.get("liste"):
+        c = {"liste": await _nt_finden(str(a["liste"]))}
+        if not c["liste"]:
+            return {"fehler": f"Eine Liste „{a['liste']}“ gibt es nicht."}
+    return {"ok": True, "meldung": "Das Fenster Notizen & Aufgaben ist offen.", "_client": {"ntfenster": c}}
+
+
+async def _nt_finden(name: str) -> str:
+    """Name -> Listen-Kennung, leer = keine."""
+    n = _re.sub(r"\s+", " ", name.strip().lower())
+    if _re.fullmatch(r"einkaufs?(?:zettel|liste)", n):
+        ls, _ = await _nt_listen()
+        return next((li["id"] for li in ls if li.get("einkauf")), "")
+    if n in ("aufgaben", "aufgabenliste", "to-do-liste", "todo-liste", "todos", "to-dos"):
+        return "alle"
+    if n in ("notizen", "jarvis-notizen", "jarvis notizen"):
+        return "jarvis:note"
+    ls, _ = await _nt_listen()
+    if m := _re.fullmatch(_GL_G, n):
+        art = "notizen" if m.group("n") else "tasks" if m.group("t") else ""
+        x = [li for li in ls if li["art"] == art or not art and li["art"] in GL_NAMEN]
+        return next((li["id"] for li in x if li.get("standard")), x[0]["id"] if x else "")
+    t = _gl_treffer([li for li in ls if li["art"] != "jarvis"], _re.sub(r"^(?:liste|notiz)\s+", "", n), genau=True)
+    return t[0]["id"] if len(t) == 1 else ""
+
+
+async def _nt_intent(text: str) -> dict | None:
+    m = _NT_AUF.match(text or "")
+    if not m or (m.group("z") and not m.group("f")) or (m.group("o") or "").lower() == "mach" and not m.group("a"):
+        return None   # „Zeig mir meine Notizen“ wird vorgelesen, „Öffne …“ macht das Fenster auf
+    was = m.group("was").strip()
+    if _re.fullmatch(r"notizen\s*(?:und|&|\+)\s*(?:aufgaben|tasks)|aufgaben\s*(?:und|&|\+)\s*notizen|notizen\s*(?:und|&)\s*to-?dos", was, _re.I):
+        return {"handled": True, "say": f"Deine Notizen und Aufgaben, {USER_TITLE}.", "ntfenster": {}}
+    if not _re.search(r"liste|zettel|notiz|aufgabe|to-?do|google|keep", was, _re.I) or len(was.split()) > 5:
+        return None
+    lid = await _nt_finden(was)
+    return {"handled": True, "say": f"Bitte, {USER_TITLE}.", "ntfenster": {"liste": lid}} if lid else None
+
+
+_nt_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Fenster „Notizen & Aufgaben“ per Sprache öffnen
+    if not PREFS_UPSTREAM and len(text or "") < 120 and not _listen_active(dev):
+        try:
+            r = await _nt_intent(text)
+            if r:
+                return r
+        except Exception as exc:  # noqa: BLE001
+            print(f"Notizen-Fenster per Sprache: {exc!r}", flush=True)
+    return await _nt_prev_phase2(text, dev)
+
+
+for _i, _b in enumerate(TOOL_BEREICHE):
+    if _b[0] == "google_listen":
+        TOOL_BEREICHE[_i] = (_b[0], _b[1], (*_b[2], "notizen_fenster"), (*_b[3], "aufgaben", "aufgabe"), *_b[4:])
+
+
 # ==================== Alte Handys: per USB erkennen, als reine Cluster-Helfer einrichten, auf Wunsch umflashen ====================
 # Sven (26.12.): unbenutzte Samsung-Handys sollen im Cluster helfen, automatisch erkannt werden, nur ihre Rechenleistung hergeben und zur
 # Fehlersuche eine Konsole zeigen. App: android/helfer (jarvis_helfer.apk). Ablauf am Kabel: assets/jarvis_handy.py.
