@@ -1,5 +1,6 @@
 // Stream-Deck-Plugin "DevSven Status": Tasten zeigen den echten Stand, auch wenn er woanders geaendert wurde.
 // PC-Ton, Mikrofon, Programme und Medien kommen direkt aus Windows (jarvis-audio.ps1, laeuft auch ohne Jarvis).
+// Rollos kommen direkt vom Shelly im Heimnetz.
 // Jarvis und Home Assistant kommen ueber das offene Jarvis-Fenster auf diesem PC. Hier liegen keine Zugangsdaten.
 "use strict";
 const fs = require("node:fs"), path = require("node:path"), http = require("node:http"), { spawn } = require("node:child_process");
@@ -14,6 +15,12 @@ const JARVIS_TASTEN = {  // Einstellung: [Feld im Stand, Befehl beim Druecken, a
   taetig: ["", "still", ["orbit", "Bereit", "an"], ["orbit", "Bereit", "an"]],
 };
 
+const ROLLO = {  // Shelly mit Rollladen-Steuerung im Heimnetz: [Symbol, Beschriftung, Befehl]
+  auf: ["arrow-up-from-line", "Rollo auf", "go=open"], zu: ["arrow-down-to-line", "Rollo zu", "go=close"], halt: ["circle-pause", "Halt", "go=stop"],
+  25: ["blinds", "25 % offen", "go=to_pos&roller_pos=25"], 50: ["blinds", "50 % offen", "go=to_pos&roller_pos=50"], 75: ["blinds", "75 % offen", "go=to_pos&roller_pos=75"],
+};
+const HEIMNETZ = /^(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}$/;
+
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const kurz = (s, n) => (s = String(s || "").trim(), s.length > n ? s.slice(0, n - 1).trim() + "…" : s);
 
@@ -22,7 +29,7 @@ function bild(symbol, text, farbe, unten = "", balken = null) {
   const c = FARBE[farbe] || FARBE.aus, t = kurz(text, 13), gr = Math.min(23, Math.floor(134 / (Math.max(1, t.length) * 0.64)));
   const zwei = unten || balken !== null;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><defs><linearGradient id="g" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="#1d2436"/><stop offset="1" stop-color="#0a0d16"/></linearGradient></defs>`
-    + `<rect width="144" height="144" fill="url(#g)"/>`
+    + GRUND
     + `<g transform="translate(${zwei ? 42 : 35} ${zwei ? 10 : 14}) scale(${zwei ? 2.5 : 3.08})" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SYMBOLE[symbol] || SYMBOLE.power}</g>`
     + `<text x="72" y="${zwei ? 98 : 124}" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="bold" font-size="${gr}" fill="#ffffff" text-anchor="middle">${esc(t)}</text>`
     + (balken !== null ? `<rect x="22" y="114" width="100" height="8" rx="4" fill="#2b344b"/><rect x="22" y="114" width="${Math.max(0, Math.min(100, balken))}" height="8" rx="4" fill="${c}"/>`
@@ -70,8 +77,17 @@ function zeichne(art, e, s) {
     const an = z !== "off" && z !== "standby";
     return bild(sy[an ? 0 : 1], name, an ? "licht" : "aus", typ === "media_player" ? { playing: "läuft", paused: "Pause" }[z] || (an ? "an" : "aus") : an ? "an" : "aus");
   }
+  if (art === "rollo") {
+    const r = s.rollo[e.adresse], t = ROLLO[e.was], auf = r && r.state === "open", zu = r && r.state === "close";
+    if (!r) return bild(t ? t[0] : "blinds", t ? t[1] : "Rollo", "aus", e.adresse ? "nicht da" : "Adresse?");
+    if (!t) return bild("blinds", "Rollo", auf || zu ? "licht" : "an", auf ? "fährt auf" : zu ? "fährt zu" : r.current_pos >= 100 ? "offen" : r.current_pos <= 0 ? "zu" : `${r.current_pos} % offen`);
+    if (e.was === "halt") return bild(t[0], t[1], auf || zu ? "stumm" : "aus");
+    if (e.was === "auf" || e.was === "zu") return bild(t[0], t[1], (e.was === "auf" ? auf : zu) ? "licht" : "an");
+    return bild(t[0], t[1], !auf && !zu && Math.abs(r.current_pos - e.was) <= 3 ? "gut" : "an", "", +e.was);
+  }
   return bild("power", "?", "aus");
 }
+const GRUND = '<rect width="144" height="144" fill="url(#g)"/>';
 
 /** Dauerlaufender Windows-Helfer: eine Zeile hin, eine Zeile zurueck. */
 class Helfer {
@@ -98,25 +114,29 @@ class Helfer {
 }
 
 /** Bewusst nicht fetch(): das schickt wie ein Browser Sec-Fetch-Mode mit, und Jarvis lehnt Browser hier ab. */
-function jarvis(weg, params) {
+function hole(url) {
   return new Promise(fertig => {
-    http.get(`${JARVIS}${weg}?${new URLSearchParams(params)}`, { signal: AbortSignal.timeout(4000) }, r => {
+    http.get(url, { signal: AbortSignal.timeout(4000) }, r => {
       let t = "";
       r.setEncoding("utf8").on("data", d => { t += d; }).on("error", () => fertig(null))
         .on("end", () => { try { fertig(r.statusCode === 200 ? JSON.parse(t) : null); } catch { fertig(null); } });
     }).on("error", () => fertig(null));
   });
 }
+const jarvis = (weg, params) => hole(`${JARVIS}${weg}?${new URLSearchParams(params)}`);
+/** Nur Adressen im Heimnetz (oder das nachgebaute Shelly im Test). */
+const shelly = (adresse, befehl) => HEIMNETZ.test(adresse || "") || adresse && adresse === process.env.SHELLY_TEST ? hole(`http://${adresse}/roller/0${befehl ? "?" + befehl : ""}`) : Promise.resolve(null);
 
 function starte({ port, uuid, register }, helfer) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}`), tasten = new Map();
-  const stand = { audio: null, programme: {}, medien: null, jarvis: null, ha: {} };
+  const stand = { audio: null, programme: {}, medien: null, jarvis: null, ha: {}, rollo: {} };
   const sende = (event, context, payload, mehr) => ws.readyState === 1 && ws.send(JSON.stringify({ event, context, payload, ...mehr }));
   const hat = (...a) => [...tasten.values()].filter(t => a.includes(t.art));
 
   function male() {
     for (const [ctx, t] of tasten) {
-      const b = zeichne(t.art, t.e, stand);
+      let b = zeichne(t.art, t.e, stand);
+      if (t.e.grund === "ohne") b = b.replace(GRUND, "");
       if (b !== t.bild) { t.bild = b; sende("setImage", ctx, { image: "data:image/svg+xml;charset=utf8," + encodeURIComponent(b), target: 0 }); }
     }
   }
@@ -134,6 +154,9 @@ function starte({ port, uuid, register }, helfer) {
     const r = await jarvis("/local/taste/stand", { ha: ids.join(",") });
     stand.jarvis = r && r.hud ? r.jarvis : null; stand.ha = r && r.hud ? r.ha : {};
   }
+  async function vomRollo() {
+    for (const a of new Set(hat("rollo").map(t => t.e.adresse).filter(Boolean))) { const r = await shelly(a); stand.rollo[a] = r && r.state ? r : null; }
+  }
   function schleife(fn, ms) {
     let laeuft = false, nochmal = false;
     const lauf = async () => {
@@ -144,7 +167,7 @@ function starte({ port, uuid, register }, helfer) {
     setInterval(() => { if (!laeuft) lauf(); }, ms);
     return lauf;
   }
-  const jetztWin = schleife(windows, 500), jetztJar = schleife(vonJarvis, 1000);
+  const jetztWin = schleife(windows, 500), jetztJar = schleife(vonJarvis, 1000), jetztRollo = schleife(vomRollo, 1000);
 
   async function druck(t) {
     const e = t.e;
@@ -155,6 +178,7 @@ function starte({ port, uuid, register }, helfer) {
     else if (t.art === "medien") { r = await helfer.frage("medien", { umschalten: true }); if (r && !r.da) r = null; }
     else if (t.art === "jarvis") r = await jarvis("/local/taste", { act: (JARVIS_TASTEN[e.was] || JARVIS_TASTEN.taetig)[1] });
     else if (t.art === "ha" && e.geraet) r = await jarvis("/local/taste", { ha: e.geraet });
+    else if (t.art === "rollo") { r = await shelly(e.adresse, (ROLLO[e.was] || ROLLO.halt)[2]); jetztRollo(); return !!r; }
     (t.art === "jarvis" || t.art === "ha" ? jetztJar : jetztWin)();
     return !!r && !r.fehler;
   }
@@ -166,7 +190,7 @@ function starte({ port, uuid, register }, helfer) {
     const ctx = j.context, art = String(j.action || "").split(".").pop();
     if (j.event === "willAppear" || j.event === "didReceiveSettings") {
       if (j.event === "didReceiveSettings" && !tasten.has(ctx)) return;
-      tasten.set(ctx, { art, e: (j.payload && j.payload.settings) || {}, bild: "" }); male(); jetztWin(); jetztJar();
+      tasten.set(ctx, { art, e: (j.payload && j.payload.settings) || {}, bild: "" }); male(); jetztWin(); jetztJar(); jetztRollo();
     } else if (j.event === "willDisappear") tasten.delete(ctx);
     else if (j.event === "keyDown" && tasten.has(ctx)) { if (!await druck(tasten.get(ctx))) sende("showAlert", ctx); }
     else if (j.event === "sendToPlugin" && j.payload && j.payload.frage) {   // Einstellungen: Auswahl-Listen

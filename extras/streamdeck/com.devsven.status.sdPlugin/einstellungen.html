@@ -12,6 +12,7 @@ const FELDER = {
   medien: { hinweis: "Zeigt, was Windows als aktuelle Wiedergabe kennt, z. B. Spotify oder ein Video im Browser." },
   jarvis: { felder: [["was", "Anzeigen", [["", "Was Jarvis tut (Drücken: still)"], ["aufnahme", "Sprechen"], ["vorlesen", "Jarvis' Stimme an/aus"], ["zuhoeren", "Mitschreiben"]]]], hinweis: "Das Jarvis-Fenster muss auf diesem PC offen sein." },
   ha: { liste: ["geraet", "Gerät", "geraete"], felder: [["name", "Beschriftung"]], hinweis: "Das Jarvis-Fenster muss auf diesem PC offen sein. Schlösser, Tore und Heizung gibt es hier nicht." },
+  rollo: { felder: [["was", "Taste", [["", "Stand zeigen (Drücken: halt)"], ["auf", "Auf"], ["zu", "Zu"], ["halt", "Halt"], ["25", "25 % offen"], ["50", "50 % offen"], ["75", "75 % offen"]]], ["adresse", "Adresse des Shelly im Heimnetz"]], hinweis: "Für Shelly mit Rollladen-Steuerung (erste Generation), z. B. 192.168.1.20." },
 };
 let ws, uuid, ctx, e = {}, aktion, art;
 const $ = s => document.querySelector(s), sende = o => ws.send(JSON.stringify(o));
@@ -26,7 +27,7 @@ function zeige() {
     s.onchange = () => { e[k] = s.value; if (k === "geraet") { e.name = s.selectedOptions[0].text; const n = $("#name"); if (n) n.value = e.name; } merke(); };
     sende({ event: "sendToPlugin", action: aktion, context: uuid, payload: { frage } });
   }
-  for (const [k, name, opt] of d.felder || []) {
+  for (const [k, name, opt] of [...(d.felder || []), ["grund", "Hintergrund", [["", "Dunkelblau"], ["ohne", "Ohne"]]]]) {
     const i = neu(k, name, opt ? "select" : "input");
     if (opt) auswahl(i, opt, e[k]); else i.value = e[k] || "";
     i.onchange = () => { e[k] = i.value; merke(); };
