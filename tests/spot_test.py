@@ -221,6 +221,14 @@ if cmd == "backup" and "--no-update-check" in a:
     print("firebreak: error: unrecognized arguments: --no-update-check"); sys.exit(2)
 assert "--force" in a, a
 slow = float(os.environ.get("FAKE_FB_SLOW") or 0)
+if cmd == "unlock" and os.environ.get("FAKE_FB_WARTEN"):
+    for z in ("Waiting for an Echo to appear and say which device it is.",
+              "Waiting for the Echo to say which device it is, which it does in fastboot, in a",
+              "recovery and in a Fire OS that answers adb. This continues by itself once it",
+              "does. An Echo that shows no light never says: hold its bootrom with `firebreak",
+              "short` first, and the run after that reads the name from its flash."):
+        print(z); sys.stdout.flush()
+    time.sleep(30); sys.exit(1)
 if cmd == "unlock":
     print("Unplug the USB cable and the power cable. Plug the power cable back in while you hold all three buttons on top: volume up,"
           " volume down and mute. Let go when the screen shows FASTBOOT mode, then plug the USB cable back in."); sys.stdout.flush()
@@ -923,6 +931,27 @@ _tt.join(10)
 _sys = [t for t in _seen if t["name"] == "system"]
 check(_sys and _sys[-1]["mb"] > 0 and _sys[-1]["sek"] >= 1 and _sys[-1]["schaetz"] == 3 and _sys[-1]["n"] == 2 and _sys[-1]["von"] == 5
       and 50 < _tj["prozent"] <= 70 and _tj.get("teil") is None, f"Sicherung: laufender Teil live (Sekunden, MB, Teil 2/5) ({_sys[-1:] if _sys else _seen[-2:]}, {_tj['prozent']} %)")
+# Sven (27.12.): firebreak wartete auf ein Gerät (Spot lief mit TECHO5). Kein Abbrechen-Knopf, „wird beschrieben“, „Startmodus … öffnen“.
+os.environ["FAKE_FB_WARTEN"] = "1"
+_wj = {"prozent": 0, "hinweis": "", "abbrechen": False, "abbrechbar": False, "log": ""}
+_werg = []
+def _wlauf():
+    try:
+        h._spot_fb_lauf(_wj, lambda *a_: None, ["unlock"], ["--force"], 19, 50, 60, "Entsperren")
+    except BaseException as e:  # noqa: BLE001
+        _werg.append(e)
+_wt = threading.Thread(target=_wlauf, daemon=True)
+_wt.start()
+for _i in range(50):
+    time.sleep(0.2)
+    if _wj["abbrechbar"]:
+        break
+_w_ab = _wj["abbrechbar"]
+_wj["abbrechen"] = True
+_wt.join(10)
+os.environ.pop("FAKE_FB_WARTEN", None)
+check(_w_ab and _werg and type(_werg[0]).__name__ == "_R1Stop" and "öffnest" not in _wj["hinweis"],
+      f"firebreak wartet nur auf den Spot: Abbrechen geht, kein falscher „Startmodus/öffnen“-Hinweis ({_werg}, {_wj['hinweis']!r})")
 check("function teilZeile(t)" in html and "Läuft noch: " in html and "j.teil ? teilZeile(j.teil)" in html, "Fenster zeigt den laufenden Teil mit Balken und Restzeit")
 check(h._hud_shared_clean({"stille": 99})["stille"] == 30 and h._hud_shared_clean({"stille": 0})["stille"] == 0, "Stille-Zeit für alle Geräte gespeichert (0–30 s)")
 check(".core-wrap .core.core { position: fixed !important; left: 50% !important; top: 50% !important;" in html, "Jarvis-Kreis genau mittig im runden Bildschirm")

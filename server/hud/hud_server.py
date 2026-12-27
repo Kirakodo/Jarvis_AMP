@@ -79839,6 +79839,12 @@ _SPOT_ASK = [
 ]
 
 
+# Sven (27.12.): firebreaks Warte-Absatz („Waiting for an Echo … hold its bootrom with `firebreak short` first …“). Solange nur er kam,
+# hat firebreak kein Gerät und nichts geschrieben: Abbrechen geht, und „short“ darin ist kein Aufruf zum Öffnen.
+_SPOT_FB_WARTEN = _re.compile(r"Waiting for|say which device|which it does|recovery and in a|answers adb|continues by itself|"
+                              r"An Echo that|never says|hold its bootrom|short` first|reads the name from its flash", _re.I)
+
+
 # Optionen, die Jarvis firebreak mitgibt. --device gibt es nur bei „short“ (firebreak liest das Gerät sonst selbst vom Echo).
 SPOT_FB_OPTS = ("--force", "--no-update-check")
 # Bedienfehler von argparse (Exit 2, vor jedem Schreiben): Option, die der Befehl nicht kennt
@@ -79970,9 +79976,11 @@ def _spot_fb_lauf(job: dict, log, args: list[str], opts: list[str], p0: float, p
     ziel_dir = Path(args[1]) if args[0] == "backup" and len(args) > 1 else None
     teil: dict = {}
     job["teil"] = None
+    abb0, warten = job.get("abbrechbar"), False
     while True:
-        if job.get("abbrechen") and job.get("abbrechbar"):
+        if job.get("abbrechen") and (job.get("abbrechbar") or warten):
             p.kill()
+            job["abbrechbar"] = True  # firebreak wartete nur: am Gerät ist nichts verändert
             raise _R1Stop()
         if time.time() - t0 > timeout:
             p.kill()
@@ -79998,7 +80006,12 @@ def _spot_fb_lauf(job: dict, log, args: list[str], opts: list[str], p0: float, p
             _spot_teil_tick(job, teil, ziel_dir)
         elif teil and _re.search(r"\[\s*%d/%d\]" % (teil["n"], teil["von"]), s) and _re.search(r"total|✅|✔|done|ok\b", s, _re.I):
             teil, job["teil"] = {}, None
-        for pat, hint in _SPOT_ASK:
+        wl = bool(_SPOT_FB_WARTEN.search(s))
+        if wl and not warten:
+            warten, job["abbrechbar"] = True, True
+        elif not wl and warten:  # Gerät gemeldet: ab jetzt wie vorher (beim Entsperren nicht mehr abbrechen)
+            warten, job["abbrechbar"] = False, abb0
+        for pat, hint in ([] if wl else _SPOT_ASK):
             if _re.search(pat, s):
                 job["hinweis"] = (job.get("geste") or hint) if hint is SPOT_GESTE else hint
                 break
