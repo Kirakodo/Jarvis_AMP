@@ -98,7 +98,7 @@ async def main():
     h._meet_init()
     h._thoughts_init()
     h._as_init()
-    h.ha_req = ha_req
+    echt_req, h.ha_req = h.ha_req, ha_req
     h._nf_loop = asyncio.get_running_loop()
     h._secrets_save({**h._secrets_load(), "ha_url": "http://ha", "ha_token": "x"})
     dev = "testgeraet"
@@ -247,6 +247,21 @@ async def main():
     st["vorlage"] = False
     h._gl_dom.update(t=0, d={})
     check({li["id"] for li in await h.gl_listen()} == {KB, KE, KI}, "ohne Vorlagen-Recht am Namen erkannt")
+
+    # Das echte Home Assistant antwortet auf Vorlagen mit reinem Text, nicht mit JSON
+    def antwort(q):
+        if q.url.path == "/api/template":
+            return httpx.Response(200, text=f"{TE}\tgoogle_tasks\n{GR}\tkiraportal")
+        return httpx.Response(200, json=[{"entity_id": e, "state": "1", "attributes": {}} for e in (TE, GR)])
+
+    normal = httpx.AsyncClient
+    httpx.AsyncClient = lambda **kw: normal(transport=httpx.MockTransport(antwort), **kw)
+    h.ha_req = echt_req
+    h._ha_cache["t"] = 0
+    h._gl_dom.update(t=0, d={})
+    ls = [(li["id"], li["art"]) for li in await h.gl_listen()]
+    httpx.AsyncClient = normal
+    check(ls == [(TE, "tasks")], f"Text-Antwort der Vorlage gelesen: {ls}")
 
     print()
     print("FEHLER:" if fehler else "Alles OK", *fehler, sep="\n  ")

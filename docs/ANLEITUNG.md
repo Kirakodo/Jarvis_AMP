@@ -275,7 +275,7 @@ Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit 
 | --- | --- |
 | Gedächtnis | Gedächtnis · Verlauf · Gehirn |
 | Mitschreiben & Übersetzen | Zuhören · Meeting · Live-Übersetzer (Karten-Seite) |
-| Server | AMP · Root-Server · Hacker-Terminal |
+| Server | AMP · Root-Server · Hacker-Terminal · Updates |
 | Geräte | Geräte (ESP) · Cluster · Alte Handys · Knoten · Geräte flashen · Rabbit R1 · Echo Spot · Rundes Display · WLAN-Sensor · Netz-Radar · Signale |
 | Fernwartung | Fernsteuerung · Diagnose |
 | Sicherheit | Sicherheit · Deepfake-Prüfer |
@@ -3243,6 +3243,8 @@ die übrigen Python-Pakete, Node (neueste Version der Reihe 24, fest mit `JARVIS
 laufen, steht im HUD unter **Einstellungen → Updates → Bausteine**, oder per Sprache: „Welche Versionen laufen auf dem Server?“.
 Bewusst fest bleiben: lego v4 (v5 hat eine andere Befehlszeile), scrcpy (muss zum HUD passen), der Weltblick-Stand
 (`JARVIS_WELTBLICK_REF`) und TripoSR mit `transformers<4.50`.
+Große Teile, die nur einmal geladen werden (COLMAP, Crucible, PrusaSlicer, ADB, PyTorch), erneuert das Update nicht von
+selbst. Das geht im Fenster **Updates**.
 
 Alles einmal neu laden (z. B. wenn etwas kaputt ist):
 
@@ -3250,6 +3252,25 @@ Alles einmal neu laden (z. B. wenn etwas kaputt ist):
 2. Zeile `JARVIS_ALLES_NEU=1` einfügen, speichern.
 3. **Stop**, **Update**, **Start**.
 4. Danach die Zeile wieder auf `JARVIS_ALLES_NEU=0` setzen.
+
+## Updates: alles prüfen und aktualisieren
+
+Menü **Server → Updates** oder **Einstellungen → Server und Updates → Bausteine**. Dort steht jeder fremde Baustein mit
+installierter und neuester Version.
+
+1. **Alles prüfen** tippen. Einmal am Tag prüft Jarvis auch von selbst (er installiert dabei nichts).
+2. Bei einem Baustein **Aktualisieren** tippen, oder oben **Alle … aktualisieren**.
+3. Steht dort „mit Neustart“, noch einmal auf **Ja, mit Neustart** tippen. Jarvis ist dann kurz weg und meldet danach,
+   was geklappt hat.
+
+Der Fortschritt läuft im Fenster mit, auch wenn du es schließt. Schlägt ein Download fehl, bleibt die alte Version.
+**PC und App aktualisieren** startet das bekannte „Alles aktualisieren“ für PC und Handy.
+
+Per Sprache, ohne Fenster: „Prüfe alle Bausteine auf Updates“, „Aktualisiere alle Bausteine“, „Aktualisiere Crucible“,
+„Wie weit ist das Update der Bausteine?“.
+
+„fest“ heißt: Jarvis bleibt absichtlich bei dieser Version, der Grund steht daneben. Gibt es dort eine neuere, zeigt das
+Fenster sie an. Erneuert wird sie erst mit einem Jarvis-Update, nach einem Test.
 
 ## Cyber-Protokoll
 

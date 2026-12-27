@@ -206,26 +206,32 @@ install_mit_schritten() {
   return "${PIPESTATUS[0]}"
 }
 self_update() {
-  local sha why ok=0 t0=$SECONDS
-  { read -r sha; read -r why; } < data/selfupdate.req 2>/dev/null
+  local sha why teile="" ok=0 t0=$SECONDS
+  { read -r sha; read -r why; read -r teile; } < data/selfupdate.req 2>/dev/null   # Zeile 3: einzelne Bausteine (Fenster „Bausteine“)
   rm -f data/selfupdate.req
   if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "[Auto-Update] Ungültige Anfrage, ignoriert."; return 1; fi
-  echo "[Auto-Update] Neuer Stand ${sha:0:7} (${why:-automatisch}). Jarvis stoppt kurz, aktualisiert sich und startet neu."
+  [[ "$teile" =~ ^[a-z0-9\ ]*$ ]] || teile=""
+  local nur=0; [[ -n "$teile" && "$sha" == "$(cat app/VERSION 2>/dev/null)" ]] && nur=1
+  if [[ $nur == 1 ]]; then echo "[Auto-Update] Bausteine: $teile. Jarvis stoppt kurz, aktualisiert sie und startet neu."
+  else echo "[Auto-Update] Neuer Stand ${sha:0:7} (${why:-automatisch}). Jarvis stoppt kurz, aktualisiert sich und startet neu."; fi
   trap '' TERM INT
   stop_services
   # Waehrend des Updates antwortet ein kleiner Ersatz auf dem Port: App/PC zeigen "Jarvis aktualisiert sich" statt "Keine Verbindung"
-  echo "Jarvis-Dateien laden" > data/wartung.txt
+  if [[ $nur == 1 ]]; then echo "Bausteine aktualisieren"; else echo "Jarvis-Dateien laden"; fi > data/wartung.txt
   "$R/openjarvis/.venv/bin/python" -I "$R/app/server/wartung.py" "$HUD_PORT" "$R/data" >> data/logs/wartung.log 2>&1 &
   local wpid=$!
   trap 'kill "$wpid" 2>/dev/null; echo "[Auto-Update] Abgebrochen."; exit 0' TERM INT
   rm -rf app.new app.tgz
-  echo "[Auto-Update 1/3] Jarvis-Dateien laden"
-  if dl "https://codeload.github.com/${JARVIS_REPO:-Kirakodo/Jarvis_AMP}/tar.gz/$sha" app.tgz \
+  [[ $nur == 1 ]] || echo "[Auto-Update 1/3] Jarvis-Dateien laden"
+  if [[ $nur == 1 ]]; then
+    if JARVIS_NUR="$teile" install_mit_schritten; then ok=1
+    else echo "[Auto-Update] FEHLER: Nicht alle Bausteine konnten aktualisiert werden (Grund steht in den Zeilen davor)."; fi
+  elif dl "https://codeload.github.com/${JARVIS_REPO:-Kirakodo/Jarvis_AMP}/tar.gz/$sha" app.tgz \
      && mkdir app.new && tar -xzf app.tgz -C app.new --strip-components=1 && [[ -f app.new/server/start.sh ]]; then
     rm -rf app.alt && mv app app.alt && mv app.new app
     echo "[Auto-Update 2/3] Installieren (lädt nur Geändertes)"
     echo "Installieren" > data/wartung.txt
-    install_mit_schritten; local irc=$?
+    JARVIS_ERNEUERN="$teile" install_mit_schritten; local irc=$?
     if [[ $irc == 0 ]]; then
       ok=1
       echo "$sha" > app/VERSION

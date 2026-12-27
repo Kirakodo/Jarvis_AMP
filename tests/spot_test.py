@@ -789,6 +789,25 @@ check(D({"hart": False, "dropbox": "== system_server_crash\njava.lang.NullPointe
       and D({"hart": True, "boot_reason": "cold"})["art"] == "strom" and D({"hart": True, "jarvis": "Update"})["art"] == "jarvis"
       and D({"hart": False, "dropbox": "", "sysui_aus": False, "schlank": True})["heilen"] == "apps",
       "Neustart-Gründe gedeutet: Android-Oberfläche, Kernel (60 Hz), Wärme, Strom, Jarvis selbst, Apps")
+# Sven 27.12. (echte Berichte 23./24.12.): reboot,ota nach Image-Update ist kein Absturz, wdt_by_pass_pwk kommt bei jedem MTK-Start
+check(D({"hart": True, "boot_reason": "reboot,ota", "bootreason": "wdt_by_pass_pwk", "boot_history": "reboot,ota,1 / reboot,adb,2"})["art"] == "befehl"
+      and D({"hart": True, "boot_reason": "cold,charger", "bootreason": "wdt_by_pass_pwk"})["art"] == "strom"
+      and "Grafik-Speicher" in D({"hart": False, "dropbox": "FATAL EXCEPTION IN SYSTEM PROCESS: android.display\nandroid.view.Surface$OutOfResourcesException"})["text"],
+      "Neustart-Gründe: Update-Neustart kein Absturz, MTK-wdt-Kennung kein Watchdog, Grafik-Speicher voll erkannt")
+_au_ = h._echo_bericht_deuten({"Absturz-Puffer": "F libc: new failed to allocate 1610612736 bytes\nF libc: Fatal signal 6 (SIGABRT), code -1 in tid 2127 (writer), pid 272 (audio.service)\n#02 pc 000189cd libasp.so"}, [])
+check(any("Audio-Dienst 1× abgestürzt" in x["text"] for x in _au_), "Bericht erkennt Audio-Absturz in libasp")
+_st_ = {"lauf": "running", "befehle": []}
+def _st_sh(c, t=30):
+    _st_["befehle"].append(c)
+    if c == "getprop ro.board.platform": return "mt8163\n"
+    if c == "getprop init.svc.securetime": return _st_["lauf"] + "\n"
+    if c == "id -u": return "0\n"
+    if c == "setprop ctl.stop securetime": _st_["lauf"] = "stopped"
+    return ""
+_st_t_ = h._echo_securetime("G0SPOT", _st_sh)
+check("securetime" in _st_t_ and _st_["lauf"] == "stopped" and h._echo_securetime("G0SPOT", _st_sh) == ""
+      and h._echo_securetime("G0SPOT", lambda c, t=30: "mt6765" if "platform" in c else "running") == "",
+      "securetime (ein CPU-Kern Dauerlast) wird nur auf MT8163 angehalten, nur wenn er läuft")
 h._echo_leisten_flag().unlink(missing_ok=True)
 h._echo_boot_datei().unlink(missing_ok=True)
 h._echo_neustart_t.clear()

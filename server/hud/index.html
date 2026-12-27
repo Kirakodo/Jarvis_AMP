@@ -3750,6 +3750,7 @@ body.mobile #holo .ho-tag span{display:none}
     <button class="wide-btn upd-all-btn" id="btn-upd-all2" hidden>Alles aktualisieren</button>
     <button class="wide-btn" id="btn-srv-update" hidden>Server jetzt aktualisieren</button>
     <button class="wide-btn" id="btn-srv-update-check">Nach Updates suchen</button>
+    <button class="wide-btn" id="btn-bausteine">Alle Bausteine prüfen und aktualisieren</button>
     <button class="wide-btn chl-open-btn" id="btn-chlog2" data-chlog="1">Was ist neu? (Changelog)</button>
         <h4 class="set-sub">Warnungen (Grenzwerte)</h4>
     <div class="conn-in">
@@ -10621,6 +10622,7 @@ async function checkUpdates(manual) {
 $("#head-update").onclick = () => openDrawer(true);
 $("#btn-update-check").onclick = () => checkUpdates(true);
 $("#btn-srv-update-check").onclick = () => checkUpdates(true);
+$("#btn-bausteine").onclick = () => runAct("updates");   // Fenster Updates: alles Fremde prüfen, einzeln oder zusammen aktualisieren
 $("#btn-update").onclick = async () => {
   const b = $("#btn-update"); b.disabled = true; b.textContent = "Aktualisiere …";
   try {
@@ -38095,7 +38097,7 @@ const HUB = (() => {
   const DEF = [
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
     { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["notizfenster", "listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
-    { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "cterm", "umzug"], say: ["server", "meine server"] },
+    { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "cterm", "updates", "umzug"], say: ["server", "meine server"] },
     { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "cluster", "handys", "knoten", "wege", "r1", "spot", "rund", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
     { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
@@ -38129,6 +38131,8 @@ const HUB = (() => {
     { id: "clia", n: "Programm-Steuerung", i: "i-bolt", run: () => SHOW.open({ type: "web", title: "Programm-Steuerung", url: "/j/clianything/fenster" }) },
     /* Programme am PC bedienen und lernen (Server /j/programme/fenster) */
     { id: "plern", n: "Programme lernen", i: "i-brain", run: () => SHOW.open({ type: "web", title: "Programme lernen", url: "/j/programme/fenster" }) },
+    /* Fremde Bausteine prüfen und aktualisieren (Server /j/bausteine/fenster) */
+    { id: "updates", n: "Updates", i: "i-refresh", run: () => SHOW.open({ type: "web", title: "Updates", url: "/j/bausteine/fenster" }) },
     { id: "cluster", n: "Cluster", i: "i-net", run: () => SHOW.open({ type: "web", title: "Cluster", url: "/j/cluster/fenster" }) },
     /* Jarvis auf einen anderen Server umziehen (Server /j/umzug/fenster) */
     { id: "umzug", n: "Umzug", i: "i-net", run: () => SHOW.open({ type: "web", title: "Umzug", url: "/j/umzug/fenster" }) },
@@ -38148,7 +38152,7 @@ const HUB = (() => {
   const V = () => (typeof VIEWS !== "undefined" ? VIEWS : null);
   /* Mitglieder, die ein Anzeige-Fenster öffnen (keine eigene Ansicht: Web-Fenster vom Server, Kamera-Fenster …):
      bekommen die Reiter oben im Anzeige-Fenster und öffnen am PC groß wie die übrigen Gruppen-Fenster. */
-  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster", clia: "/j/clianything/fenster", plern: "/j/programme/fenster", umzug: "/j/umzug/fenster" };
+  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster", clia: "/j/clianything/fenster", plern: "/j/programme/fenster", updates: "/j/bausteine/fenster", umzug: "/j/umzug/fenster" };
   const SWT = { camwin: d => d.type === "cam", mimik: d => d.type === "tile" && d.id === "camera", vrules: d => d.type === "vrules", vxwin: d => d.type === "vx", meeting: d => d.type === "meeting", show: d => d.type === "ask" };
   const ohneAnker = u => String(u || "").split("#")[0];   // „…/fenster#auftrag“ (Sprache, Push) ist dieselbe Funktion
   const webWin = id => {

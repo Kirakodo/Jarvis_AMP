@@ -23,7 +23,15 @@ esac
 # dl (Download mit Fortschritt) und busy (meldet "laeuft noch") zeigen in der AMP-Konsole, dass nichts haengt
 source "$R/app/server/progress.sh"
 INSTALL_START=$SECONDS
-linie "Jarvis-Update"
+# Nur einzelne Bausteine (Fenster „Bausteine“ im HUD): JARVIS_NUR="ollama adb" fasst alles andere nicht an.
+# JARVIS_ERNEUERN="adb" ist ein normales Update, das diese einmalig geladenen Bausteine zusaetzlich neu holt.
+# Kennungen: server/hud/assets/jarvis_bausteine.py. Was nicht klappt, steht danach in data/bausteine.fehler.
+NUR=" ${JARVIS_NUR:-} "
+will() { [[ -z "${NUR// /}" || "$NUR" == *" $1 "* ]]; }                     # gehoert der Baustein zu diesem Lauf?
+erneuern() { [[ " ${JARVIS_NUR:-} ${JARVIS_ERNEUERN:-} " == *" $1 "* ]]; }   # ausdruecklich gewuenscht: neu holen, auch wenn schon da
+kaputt() { printf '%s\t%s\n' "$1" "$2" >> data/bausteine.fehler; echo "  WARNUNG: $2"; }
+rm -f data/bausteine.fehler
+if [[ -n "${NUR// /}" ]]; then linie "Bausteine aktualisieren"; else linie "Jarvis-Update"; fi
 
 export UV_PYTHON_INSTALL_DIR="$R/tools/python"
 export UV_CACHE_DIR="$R/tools/uv-cache"
@@ -70,7 +78,7 @@ aktuell() {  # aktuell <merk-datei> <neuer-stand>: 0 wenn schon installiert (und
 
 # uv selbst aktuell halten (bisher nur beim ersten Mal geladen). Neue uv-Versionen kennen neuere Python-Pakete
 # und Python-Versionen. Klappt der Download nicht, bleibt die alte Version.
-UV_TAG="$(gh_latest astral-sh/uv)"; UV_TAG="${UV_TAG#v}"
+UV_TAG=""; if will uv; then UV_TAG="$(gh_latest astral-sh/uv)"; UV_TAG="${UV_TAG#v}"; fi
 UV_HAVE="$("$UV" --version 2>/dev/null | awk '{print $2}')"
 if [[ -n "$UV_TAG" && "$UV_TAG" != "$UV_HAVE" ]]; then
   echo "  Neue uv-Version: $UV_TAG (bisher: ${UV_HAVE:-keine})"
@@ -80,11 +88,13 @@ if [[ -n "$UV_TAG" && "$UV_TAG" != "$UV_HAVE" ]]; then
     mv -f tools/uv.new/uv tools/uv.new/uvx tools/bin/ 2>/dev/null || mv -f tools/uv.new/uv tools/bin/
     GELADEN+=("uv $UV_TAG")
   else
-    echo "  Hinweis: uv $UV_TAG nicht geladen, die bisherige Version bleibt."
+    kaputt uv "uv $UV_TAG nicht geladen, die bisherige Version bleibt."
   fi
   rm -rf tools/uv.new uv.tgz
 fi
 
+OJ_NEU=0
+if will openjarvis; then
 echo "[2/12] OpenJarvis"
 OJ_SHA="$(gh_sha open-jarvis/OpenJarvis main)"
 if [[ -x openjarvis/.venv/bin/python ]] && aktuell openjarvis/.jarvis-ref "$OJ_SHA"; then
@@ -99,7 +109,11 @@ else
   (cd openjarvis && BUSY_WATCH="$UV_CACHE_DIR" retry busy "Python-Pakete für OpenJarvis installieren (beim ersten Mal einige 100 MB)" leise "$UV" sync --frozen --no-dev --python 3.12 --extra server --extra speech)
   [[ -n "$OJ_SHA" ]] && echo "$OJ_SHA" > openjarvis/.jarvis-ref
   GELADEN+=("OpenJarvis ${OJ_SHA:0:7}")
+  OJ_NEU=1
 fi
+fi
+# "uv sync" entfernt die Zusatzpakete: nach einem neuen OpenJarvis immer wieder dazu
+if will pakete || [[ $OJ_NEU == 1 ]]; then
 # Zusatzpakete: uv prueft nur, ob es neuere Versionen gibt. Geladen wird nur, was neu ist, der Rest kommt aus dem Zwischenspeicher.
 BUSY_WATCH="$UV_CACHE_DIR" retry busy "Zusatzpakete auf neue Versionen prüfen" leise "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pypdf   # PDF-Text für das Gedaechtnis (HUD)
 # Optional fuer das Dokument-Fenster: Bilder wie HEIC/TIFF/BMP umwandeln, Outlook-Mails (.msg) lesen. Fehler hier stoeren nicht.
@@ -134,49 +148,61 @@ BUSY_WATCH="$UV_CACHE_DIR" retry busy "Daten-Labor (Pandas) installieren" leise 
 busy "RE-Labor (Disassembler)" leise "$UV" pip install --python openjarvis/.venv/bin/python --upgrade --prerelease=allow "capstone>=6.0.0a5" \
   || leise "$UV" pip install --python openjarvis/.venv/bin/python --upgrade capstone \
   || echo "  Hinweis: Disassembler (capstone) für das RE-Labor nicht installiert"
+fi
 
+if will piper || will pocket; then
 echo "[3/12] Piper-Sprachdienst"
 [[ -d tts/.venv ]] || leise "$UV" venv --python 3.12 tts/.venv
-BUSY_WATCH="$UV_CACHE_DIR" retry busy "Piper installieren" leise "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts
+if will piper; then BUSY_WATCH="$UV_CACHE_DIR" retry busy "Piper installieren" leise "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts; fi
 V=de_DE-thorsten-high
 for f in "$V.onnx" "$V.onnx.json"; do   # einzeln prüfen: Brach es dazwischen ab, fehlte die zweite Datei sonst für immer
   [[ -s "tts/voices/$f" ]] || { dl "https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/$f" "tts/voices/$f.teil"; mv "tts/voices/$f.teil" "tts/voices/$f"; }
 done
 # Natuerlichere lokale Stimmen: Kyutai Pocket TTS (Deutsch, CPU, fertige Sprecher, kein Stimmklonen). Torch nur als CPU-Version.
 # Fehler stoeren nicht: dann spricht weiter Piper. Modell (~0,5 GB) einmal vorab laden, damit die erste Antwort nicht wartet.
-if [[ "${JARVIS_POCKET:-1}" == "1" ]]; then
+if [[ "${JARVIS_POCKET:-1}" == "1" ]] && will pocket; then
   if "$UV" pip install --python tts/.venv/bin/python --index-url https://download.pytorch.org/whl/cpu torch >/dev/null 2>&1 \
      && "$UV" pip install --python tts/.venv/bin/python --upgrade pocket-tts "tokenizers<1" >/dev/null 2>&1; then
     timeout 900 tts/.venv/bin/python -c "from pocket_tts import TTSModel; TTSModel.load_model(language='german')" >/dev/null 2>&1 \
       || echo "  Hinweis: Pocket-TTS-Modell wird beim ersten Sprechen geladen"
   else
-    echo "  Hinweis: Pocket TTS (natürliche Stimme) nicht installiert, Piper spricht weiter"
+    kaputt pocket "Pocket TTS (natürliche Stimme) nicht installiert, Piper spricht weiter"
   fi
 fi
+fi
 
+if will ollama; then
 echo "[4/12] Ollama"
 OL_TAG="$(gh_latest ollama/ollama)"
 if [[ -x tools/ollama/bin/ollama ]] && aktuell tools/ollama/.jarvis-version "$OL_TAG"; then
   echo "  Ollama ist aktuell ($OL_TAG), nichts zu laden."
 else
   [[ -n "$OL_TAG" ]] && echo "  Neue Ollama-Version: $OL_TAG (bisher: $(cat tools/ollama/.jarvis-version 2>/dev/null || echo keine))"
-  mkdir -p tools/ollama
   if [[ -n "$OL_TAG" ]]; then OL_URL="https://github.com/ollama/ollama/releases/download/${OL_TAG}/ollama-linux-${ARCH}.tar.zst"
   else OL_URL="https://github.com/ollama/ollama/releases/latest/download/ollama-linux-${ARCH}.tar.zst"; fi
   dl "$OL_URL" ollama.tar.zst
-  rm -rf tools/ollama/*
+  rm -rf tools/ollama.neu && mkdir -p tools/ollama.neu   # erst daneben auspacken: klappt es nicht, bleibt die alte Version
   echo "  Ollama entpacken ..."
   "$UV" run --no-project --python 3.12 --with zstandard python - <<'PYEOF'
 import tarfile, zstandard
 with open("ollama.tar.zst", "rb") as f, zstandard.ZstdDecompressor().stream_reader(f) as r:
-    tarfile.open(fileobj=r, mode="r|").extractall("tools/ollama", filter="tar")
+    tarfile.open(fileobj=r, mode="r|").extractall("tools/ollama.neu", filter="tar")
 PYEOF
   rm -f ollama.tar.zst
-  [[ -n "$OL_TAG" ]] && echo "$OL_TAG" > tools/ollama/.jarvis-version
-  GELADEN+=("Ollama $OL_TAG")
+  if tools/ollama.neu/bin/ollama --version 2>&1 | grep -qE "[0-9]+\.[0-9]+\.[0-9]+"; then
+    rm -rf tools/ollama && mv tools/ollama.neu tools/ollama
+    [[ -n "$OL_TAG" ]] && echo "$OL_TAG" > tools/ollama/.jarvis-version
+    GELADEN+=("Ollama $OL_TAG")
+  else
+    rm -rf tools/ollama.neu
+    [[ -x tools/ollama/bin/ollama ]] || { echo "FEHLER: Ollama startet nicht."; exit 1; }
+    kaputt ollama "Ollama $OL_TAG startet nicht, die bisherige Version bleibt."
+  fi
 fi
 echo "  Ollama $(tools/ollama/bin/ollama --version 2>&1 | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | tail -n 1) installiert."
+fi
 
+if will lego; then
 echo "[5/12] lego (echte Zertifikate von Let's Encrypt)"
 # Fest auf lego v4: v5 hat eine neue Befehlszeile (Fehler "flag provided but not defined: -accept-tos")
 LEGO_TAG="${JARVIS_LEGO_VERSION:-v4.35.2}"
@@ -186,25 +212,32 @@ if [[ ! -x tools/lego/lego ]] || [[ "$(cat tools/lego/version 2>/dev/null)" != "
   echo "$LEGO_TAG" > tools/lego/version
 fi
 echo "  $(tools/lego/lego --version | head -1)"
+fi
 # ADB fuer das Android-Handy (Redroid, siehe server/android/redroid-setup.sh). Google liefert ADB nur fuer x86_64;
 # auf ARM-Servern wird ein vorhandenes "adb" (Paket adb) benutzt. Fehler hier stoeren nur das Android-Handy.
 # Live-Bildschirm des Android-Handys: scrcpy-Server (Open Source, laeuft auf dem Handy), passend zur Version im HUD
 SCRCPY_VER=3.3.4
-if [[ ! -s "tools/scrcpy-server-v$SCRCPY_VER" ]]; then
+if will scrcpy && [[ ! -s "tools/scrcpy-server-v$SCRCPY_VER" ]]; then
   dl "https://github.com/Genymobile/scrcpy/releases/download/v$SCRCPY_VER/scrcpy-server-v$SCRCPY_VER" "tools/scrcpy-server-v$SCRCPY_VER.part" \
     && mv "tools/scrcpy-server-v$SCRCPY_VER.part" "tools/scrcpy-server-v$SCRCPY_VER" && GELADEN+=("scrcpy $SCRCPY_VER") \
     || { rm -f "tools/scrcpy-server-v$SCRCPY_VER.part"; echo "  Hinweis: scrcpy nicht geladen (Live-Bildschirm nutzt dann Bildschirmfotos)"; }
 fi
-if [[ $ARCH == amd64 ]]; then
-  if [[ ! -x tools/platform-tools/adb || "$ALLES_NEU" == "1" ]]; then
+if ! will adb; then :
+elif [[ $ARCH == amd64 ]]; then
+  if [[ ! -x tools/platform-tools/adb || "$ALLES_NEU" == "1" ]] || erneuern adb; then
     echo "  Lade Android-Werkzeuge (ADB, ca. 7 MB) ..."
     if dl "https://dl.google.com/android/repository/platform-tools-latest-linux.zip" pt.zip; then
-      rm -rf tools/platform-tools
-      PY -c "import zipfile; zipfile.ZipFile('pt.zip').extractall('tools')" && chmod +x tools/platform-tools/adb || echo "  Hinweis: ADB nicht entpackt"
-      rm -f pt.zip
-      GELADEN+=("ADB")
+      rm -rf tools/pt.neu
+      if PY -c "import zipfile; zipfile.ZipFile('pt.zip').extractall('tools/pt.neu')" && chmod +x tools/pt.neu/platform-tools/adb \
+         && tools/pt.neu/platform-tools/adb version >/dev/null 2>&1; then
+        rm -rf tools/platform-tools && mv tools/pt.neu/platform-tools tools/platform-tools
+        GELADEN+=("ADB")
+      else
+        kaputt adb "ADB nicht entpackt, eine vorhandene Version bleibt."
+      fi
+      rm -rf pt.zip tools/pt.neu
     else
-      echo "  Hinweis: ADB nicht geladen (Android-Handy geht erst nach dem nächsten Update)"
+      kaputt adb "ADB nicht geladen, eine vorhandene Version bleibt."
     fi
   fi
   [[ -x tools/platform-tools/adb ]] && echo "  ADB: $(tools/platform-tools/adb version | head -1)"
@@ -214,7 +247,7 @@ else
   echo "  Hinweis: Kein ADB für ARM gefunden. Für das Android-Handy einmal als root: apt install adb"
 fi
 
-echo "[6/12] Grundeinstellungen"
+will grund && echo "[6/12] Grundeinstellungen"
 mkdir -p data/.openjarvis
 [[ -f data/.openjarvis/config.toml ]] || cp app/server/config.toml data/.openjarvis/config.toml
 if [[ ! -s data/api.key ]]; then
@@ -224,32 +257,35 @@ fi
 chmod +x app/server/*.sh
 # Stand merken, damit das HUD neue Versionen erkennt (Zweig: JARVIS_REPO_BRANCH in settings.env, sonst main)
 BR=$(grep -E '^JARVIS_REPO_BRANCH=' data/settings.env 2>/dev/null | tail -1 | cut -d= -f2- || true)   # kein Treffer ist ok (pipefail)
-APP_SHA="$(gh_sha Kirakodo/Jarvis_AMP "${BR:-main}")"
-if [[ -n "$APP_SHA" ]]; then echo "$APP_SHA" > app/VERSION; else rm -f app/VERSION; fi
+if [[ -z "${NUR// /}" ]]; then   # einzelne Bausteine aendern den Jarvis-Stand nicht
+  APP_SHA="$(gh_sha Kirakodo/Jarvis_AMP "${BR:-main}")"
+  if [[ -n "$APP_SHA" ]]; then echo "$APP_SHA" > app/VERSION; else rm -f app/VERSION; fi
+fi
 
-echo "[7/12] Weltblick (God's Eye View, Open Source)"
+if will weltblick || will node; then echo "[7/12] $(will weltblick && echo "Weltblick (God's Eye View, Open Source)" || echo Node)"; fi
 # Globus mit Live-Daten als Seite im HUD. Aus mit JARVIS_WELTBLICK=0 in data/settings.env.
 # Quellcode: github.com/bilawalsidhu/gods-eye-view (MIT). Stand fest (JARVIS_WELTBLICK_REF), damit ein Update nichts kaputt macht.
 WB_ON="$(setting JARVIS_WELTBLICK)"
 WB_REF="$(setting JARVIS_WELTBLICK_REF)"; WB_REF="${WB_REF:-8363bdbc68e56af8ea4197e8f1ba6c631b95dab5}"
 # Node: immer die neueste Version der Reihe 24 (Langzeit-Version, passt zum Weltblick). Fest: JARVIS_NODE_VERSION.
 NODE_VER="$(setting JARVIS_NODE_VERSION)"
-if [[ -z "$NODE_VER" ]]; then
+if [[ -z "$NODE_VER" ]] && will node; then
   NODE_VER="$(PY -c "import json,urllib.request; d=json.load(urllib.request.urlopen('https://nodejs.org/dist/index.json', timeout=20)); print(next(x['version'] for x in d if x['version'].startswith('v24.')))" 2>/dev/null || true)"
 fi
 NODE_VER="${NODE_VER:-v24.24.0}"
 node_install() {  # Node fuer Weltblick, Crucible und Ruflo
   local narch=x64; [[ $ARCH == arm64 ]] && narch=arm64
-  if [[ "$(cat tools/node/version 2>/dev/null)" != "$NODE_VER" ]]; then
+  if [[ "$(cat tools/node/version 2>/dev/null)" != "$NODE_VER" ]] && { will node || [[ ! -x tools/node/bin/node ]]; }; then
     echo "  Lade Node ${NODE_VER} (ca. 30 MB) ..."
     dl "https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-linux-${narch}.tar.xz" node.tar.xz || return 1
-    rm -rf tools/node && mkdir -p tools/node
+    rm -rf tools/node.tmp
     PY - <<'PYEOF' || return 1
 import lzma, tarfile
 with lzma.open("node.tar.xz") as f:
     tarfile.open(fileobj=f, mode="r|").extractall("tools/node.tmp", filter="tar")
 PYEOF
-    mv tools/node.tmp/node-*/* tools/node/ && rm -rf tools/node.tmp node.tar.xz
+    tools/node.tmp/node-*/bin/node --version >/dev/null || return 1
+    rm -rf tools/node && mv tools/node.tmp/node-* tools/node && rm -rf tools/node.tmp node.tar.xz
     echo "$NODE_VER" > tools/node/version
     GELADEN+=("Node $NODE_VER")
   fi
@@ -275,7 +311,9 @@ wb_install() {
   echo "  Weltblick installiert (${WB_REF:0:7})."
   GELADEN+=("Weltblick ${WB_REF:0:7}")
 }
-if [[ "$WB_ON" == "0" ]]; then
+if ! will weltblick; then
+  if will node && ! node_install; then kaputt node "Node $NODE_VER nicht geladen, die bisherige Version bleibt."; fi
+elif [[ "$WB_ON" == "0" ]]; then
   echo "  Weltblick ist aus (JARVIS_WELTBLICK=0)."
 elif ! wb_install; then
   echo "  WARNUNG: Weltblick konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
@@ -283,16 +321,26 @@ fi
 
 rm -rf tools/tailscale  # frueher genutzt, nicht mehr noetig
 
-echo "[8/12] 3D-Scan lokal (TripoSR, beim ersten Mal ca. 3 GB)"
+will scan3d && echo "[8/12] 3D-Scan lokal (TripoSR, beim ersten Mal ca. 3 GB)"
 # Macht aus einem Foto ein 3D-Modell, ohne Cloud. Aus mit JARVIS_SCAN3D_LOCAL=0 in data/settings.env.
 # Code: app/server/scan3d (TripoSR, MIT). Pakete in scan3d/.venv (PyTorch nur CPU), Modelle in scan3d/models.
 S3_ON="$(setting JARVIS_SCAN3D_LOCAL)"
 s3_install() {
-  local py=scan3d/.venv/bin/python
+  local py=scan3d/.venv/bin/python up=()
+  if erneuern scan3d && [[ -x $py ]]; then up=(--upgrade); "$UV" pip freeze --python $py > scan3d/vorher.txt 2>/dev/null || rm -f scan3d/vorher.txt; fi
   [[ -x $py ]] || leise "$UV" venv --python 3.12 scan3d/.venv || return 1
-  BUSY_WATCH="$UV_CACHE_DIR" retry busy "PyTorch für die CPU installieren (ca. 200 MB)" leise "$UV" pip install --python $py --index-url https://download.pytorch.org/whl/cpu torch || return 1
-  BUSY_WATCH="$UV_CACHE_DIR" retry busy "3D-Scan-Pakete installieren" leise "$UV" pip install --python $py "transformers>=4.35,<4.50" omegaconf einops huggingface-hub \
+  BUSY_WATCH="$UV_CACHE_DIR" retry busy "PyTorch für die CPU installieren (ca. 200 MB)" leise "$UV" pip install --python $py --index-url https://download.pytorch.org/whl/cpu ${up[@]+"${up[@]}"} torch || return 1
+  BUSY_WATCH="$UV_CACHE_DIR" retry busy "3D-Scan-Pakete installieren" leise "$UV" pip install --python $py ${up[@]+"${up[@]}"} "transformers>=4.35,<4.50" omegaconf einops huggingface-hub \
     rembg onnxruntime pymcubes trimesh pillow pillow-heif imageio || return 1
+  if (( ${#up[@]} == 0 )); then :
+  elif $py -I -c 'import torch, transformers, rembg, onnxruntime, mcubes, trimesh; torch.ones(2) @ torch.ones(2)' >/dev/null 2>&1; then GELADEN+=("3D-Scan-Pakete")
+  else
+    [[ -s scan3d/vorher.txt ]] || { echo "  3D-Scan-Pakete starten nicht."; return 1; }
+    echo "  Die neuen Pakete starten nicht, die vorherigen kommen zurück ..."
+    leise "$UV" pip install --python $py --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match -r scan3d/vorher.txt || return 1
+    kaputt scan3d "Die neuen 3D-Scan-Pakete starten nicht, die bisherigen Versionen bleiben."
+  fi
+  rm -f scan3d/vorher.txt
   mkdir -p scan3d/models/u2net scan3d/models/hf
   if [[ ! -s scan3d/models/u2net/u2net.onnx ]]; then
     echo "  Lade Freistell-Modell (ca. 170 MB) ..."
@@ -308,15 +356,16 @@ for r, f in (("stabilityai/TripoSR", "config.yaml"), ("stabilityai/TripoSR", "mo
   touch scan3d/ready
   echo "  3D-Scan lokal ist bereit."
 }
-if [[ "$S3_ON" == "0" ]]; then
+if ! will scan3d; then :
+elif [[ "$S3_ON" == "0" ]]; then
   echo "  3D-Scan lokal ist aus (JARVIS_SCAN3D_LOCAL=0)."
   rm -f scan3d/ready
 elif ! s3_install; then
   rm -f scan3d/ready
-  echo "  WARNUNG: 3D-Scan lokal konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
+  kaputt scan3d "3D-Scan lokal konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
 fi
 
-echo "[9/12] 3D-Scan Photogrammetrie (COLMAP + OpenMVS, beim ersten Mal ca. 1-2 GB)"
+will colmap && echo "[9/12] 3D-Scan Photogrammetrie (COLMAP + OpenMVS, beim ersten Mal ca. 1-2 GB)"
 # Baut aus vielen Fotos rundum (12-60) ein genaues 3D-Modell, nur mit der CPU. Aus mit JARVIS_SCAN3D_PHOTO=0.
 # Programme aus conda-forge (COLMAP: BSD, OpenMVS: AGPL) ueber micromamba, ohne root, in scan3d/pgm.
 PG_ON="$(setting JARVIS_SCAN3D_PHOTO)"
@@ -324,7 +373,7 @@ pg_install() {
   local mm=scan3d/micromamba mmarch=linux-64
   [[ $ARCH == arm64 ]] && mmarch=linux-aarch64
   mkdir -p scan3d
-  if [[ ! -x $mm ]]; then
+  if [[ ! -x $mm ]] || erneuern colmap; then
     echo "  Lade micromamba ..."
     dl "https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-$mmarch" $mm.part || return 1
     chmod +x $mm.part && mv $mm.part $mm
@@ -342,7 +391,11 @@ pg_install() {
   touch scan3d/pgm/ready
   echo "  Photogrammetrie ist bereit."
 }
-if [[ "$PG_ON" == "0" ]]; then
+# Erneuern: die alte Umgebung bleibt daneben liegen, bis die neue laeuft (auch nach einem Abbruch mittendrin)
+if [[ -d scan3d/pgm.alt && ! -f scan3d/pgm/ready ]]; then rm -rf scan3d/pgm && mv scan3d/pgm.alt scan3d/pgm; fi
+if [[ "$PG_ON" != "0" ]] && erneuern colmap && [[ -f scan3d/pgm/ready ]]; then rm -rf scan3d/pgm.alt && mv scan3d/pgm scan3d/pgm.alt; fi
+if ! will colmap; then :
+elif [[ "$PG_ON" == "0" ]]; then
   echo "  Photogrammetrie ist aus (JARVIS_SCAN3D_PHOTO=0)."
   rm -f scan3d/pgm/ready
 elif mkdir -p scan3d && ! pg_install 2>&1 | tee scan3d/pgm-install.log; then
@@ -352,33 +405,46 @@ elif mkdir -p scan3d && ! pg_install 2>&1 | tee scan3d/pgm-install.log; then
 else
   rm -f scan3d/pgm-error.txt
 fi
+if [[ -d scan3d/pgm.alt ]]; then
+  if [[ -f scan3d/pgm/ready ]]; then rm -rf scan3d/pgm.alt; GELADEN+=("COLMAP und OpenMVS")
+  else rm -rf scan3d/pgm; mv scan3d/pgm.alt scan3d/pgm; kaputt colmap "COLMAP und OpenMVS nicht erneuert, die bisherige Version bleibt."; fi
+fi
 
-echo "[10/12] Slicer für den 3D-Drucker (PrusaSlicer, beim ersten Mal ca. 150-250 MB)"
+will slicer && echo "[10/12] Slicer für den 3D-Drucker (PrusaSlicer, beim ersten Mal ca. 150-250 MB)"
 # Der 3D-Designer macht damit G-Code fuer den Drucker (Creality Ender 3: Datei auf die SD-Karte). Aus mit JARVIS_SLICER=0.
 SL_ON="$(setting JARVIS_SLICER)"
-if [[ "$SL_ON" == "0" ]]; then
+if [[ -d slicer/root.alt && ! -f slicer/ready ]]; then rm -rf slicer/root && mv slicer/root.alt slicer/root; fi
+if [[ "$SL_ON" != "0" ]] && erneuern slicer && [[ -f slicer/ready && -d slicer/root ]]; then rm -rf slicer/root.alt slicer/debs && mv slicer/root slicer/root.alt; fi
+if ! will slicer; then :
+elif [[ "$SL_ON" == "0" ]]; then
   echo "  Slicer ist aus (JARVIS_SLICER=0)."
   rm -f slicer/ready
 elif ! BUSY_WATCH="$R/slicer" busy "PrusaSlicer laden" bash "$R/app/server/slicer_install.sh" "$R"; then
   rm -f slicer/ready
   echo "  WARNUNG: Der Slicer konnte nicht installiert werden. Jarvis läuft trotzdem, im 3D-Designer gehen dann STL/3MF für den eigenen Slicer. Später erneut $UPDATEN."
 fi
+if [[ -d slicer/root.alt ]]; then
+  if [[ -f slicer/ready ]]; then rm -rf slicer/root.alt; GELADEN+=("PrusaSlicer")
+  else rm -rf slicer/root; mv slicer/root.alt slicer/root; touch slicer/ready; kaputt slicer "PrusaSlicer nicht erneuert, die bisherige Version bleibt."; fi
+fi
 
-echo "[11/12] Crucible (3D-Szenen für Jarvis, beim ersten Mal ca. 60-200 MB)"
+will crucible && echo "[11/12] Crucible (3D-Szenen für Jarvis, beim ersten Mal ca. 60-200 MB)"
 # Offene 3D-Engine mit MCP-Server (github.com/codepawl/crucible, MIT): "Bau mir eine 3D-Szene von ...", Bilder, Videos, GLB.
 # Braucht Node und einen Chrome ohne Bildschirm (wird ohne root mitgebracht). Aus mit JARVIS_CRUCIBLE=0.
 CR_ON="$(setting JARVIS_CRUCIBLE)"
-if [[ "$CR_ON" == "0" ]]; then
+if ! will crucible; then :
+elif [[ "$CR_ON" == "0" ]]; then
   echo "  Crucible ist aus (JARVIS_CRUCIBLE=0)."
   rm -f crucible/ready
 elif ! node_install || ! BUSY_WATCH="$R/crucible" busy "Crucible laden" bash "$R/app/server/crucible_install.sh" "$R"; then
   rm -f crucible/ready
-  echo "  WARNUNG: Crucible konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
+  kaputt crucible "Crucible konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
 fi
 
-echo "[12/12] Ruflo (KI-Team der Programmier-KI, ca. 350 MB)"
+will ruflo && echo "[12/12] Ruflo (KI-Team der Programmier-KI, ca. 350 MB)"
 # Verwaltet Architekt, Entwickler, Tester, Pruefer (github.com/ruvnet/ruflo, MIT). Laeuft nur intern, kein offener Port. Aus mit JARVIS_RUFLO=0.
-if [[ "$(setting JARVIS_RUFLO)" == "0" ]]; then
+if ! will ruflo; then :
+elif [[ "$(setting JARVIS_RUFLO)" == "0" ]]; then
   echo "  Ruflo ist aus (JARVIS_RUFLO=0)."
   rm -f ruflo/ready
 elif ! node_install || ! BUSY_WATCH="$R/ruflo" busy "Ruflo laden" bash "$R/app/server/ruflo_install.sh" "$R"; then
@@ -386,9 +452,10 @@ elif ! node_install || ! BUSY_WATCH="$R/ruflo" busy "Ruflo laden" bash "$R/app/s
   echo "  WARNUNG: Ruflo konnte nicht installiert werden. Jarvis läuft trotzdem, Programmier-Aufträge auch. Später erneut $UPDATEN."
 fi
 
-echo "  ECC (Fachwissen der Programmier-KI, ca. 40 MB)"
+will ecc && echo "  ECC (Fachwissen der Programmier-KI, ca. 40 MB)"
 # Nur Texte von github.com/affaan-m/ECC (MIT) mit Pruefsumme, dazu AgentShield. Hooks und Installer von ECC laufen nie. Aus mit JARVIS_ECC=0.
-if [[ "$(setting JARVIS_ECC)" == "0" ]]; then
+if ! will ecc; then :
+elif [[ "$(setting JARVIS_ECC)" == "0" ]]; then
   echo "  ECC ist aus (JARVIS_ECC=0)."
 elif ! PY "$R/app/server/hud/assets/jarvis_ecc.py" installieren "$R/ecc"; then
   echo "  WARNUNG: ECC konnte nicht geladen werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
@@ -434,4 +501,4 @@ NEU_TXT="nichts, alles war schon aktuell"
 (( ${#GELADEN[@]} )) && NEU_TXT="$(IFS=,; echo "${GELADEN[*]}" | sed 's/,/, /g')"
 ENDE=("Neu geladen" "$NEU_TXT" "Dauer" "$(_dur $((SECONDS - INSTALL_START)))")
 if [[ "$ALLES_NEU" == "1" ]]; then ENDE+=("Hinweis" "JARVIS_ALLES_NEU=1 steht noch in data/settings.env. Auf 0 setzen, sonst lädt jedes Update wieder alles."); fi
-tafel "Update fertig" "${ENDE[@]}"
+tafel "$([[ -n "${NUR// /}" ]] && echo "Bausteine fertig" || echo "Update fertig")" "${ENDE[@]}"
