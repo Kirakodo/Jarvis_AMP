@@ -4060,7 +4060,7 @@ body.mobile #holo .ho-tag span{display:none}
           </details>
           <div class="d3-chk" id="d3-pchk"></div>
           <div class="d3-row"><button class="small-btn big" data-act="d3-slice" id="d3-slicebtn">G-Code erstellen</button></div>
-          <p class="d3-tip" id="d3-noslicer" hidden>Der Slicer ist auf dem Server noch nicht installiert. In AMP: <b>Stop</b>, <b>Update</b>, <b>Start</b>. Bis dahin: 3MF laden und im eigenen Slicer öffnen.</p>
+          <p class="d3-tip" id="d3-noslicer" hidden>Der Slicer ist auf dem Server noch nicht installiert. In AMP: <b>Stop</b>, <b>Update</b>, <b>Start</b> (ohne AMP „jarvis update“). Bis dahin: 3MF laden und im eigenen Slicer öffnen.</p>
         </div>
         <div class="d3-res" id="d3-res" hidden></div>
         <div class="d3-sec" id="d3-lysec" hidden><h4>SCHICHTVORSCHAU</h4>
@@ -10956,7 +10956,7 @@ async function poll() {
     J.ok = false; if (!J.downSince) J.downSince = Date.now();
     if (e !== 0) J.why = !navigator.onLine ? { code: "internet", text: "Dieses Gerät hat kein Internet." }
       : MODE === "pc" ? { code: "lokal", text: "Das Jarvis-Programm hier am PC antwortet nicht." }
-      : { code: "aus", text: "Der Jarvis-Server antwortet nicht. Meist ist die Jarvis-Instanz in AMP gestoppt, abgestürzt oder startet gerade." };
+      : { code: "aus", text: "Der Jarvis-Server antwortet nicht. Meist ist Jarvis dort gestoppt, abgestürzt oder startet gerade (AMP: Instanz ansehen, ohne AMP: „jarvis status“)." };
   }
 }
 /* Warum keine Verbindung? Der PC leitet die Ursache vom Server-Zugriff weiter (ursache), während eines
@@ -12201,7 +12201,7 @@ const WB = (() => {
     off.hidden = false;
     off.innerHTML = S.status.on
       ? `<div><h3>WELTBLICK STARTET …</h3><p>Der Globus braucht nach einem Neustart oder Update ein, zwei Minuten. Gleich nochmal versuchen.</p><button class="icon-btn" data-act="wb-reload">Nochmal versuchen</button></div>`
-      : `<div><h3>WELTBLICK IST NOCH NICHT INSTALLIERT</h3><p>In AMP die Jarvis-Instanz stoppen, <b>Update</b> klicken (dauert beim ersten Mal einige Minuten), dann wieder <b>Start</b>.</p></div>`;
+      : `<div><h3>WELTBLICK IST NOCH NICHT INSTALLIERT</h3><p>In AMP die Jarvis-Instanz stoppen, <b>Update</b> klicken (dauert beim ersten Mal einige Minuten), dann wieder <b>Start</b>. Ohne AMP auf dem Server „jarvis update“.</p></div>`;
     return false;
   }
   function load(hash) {
@@ -14281,9 +14281,9 @@ const S3 = (() => {
     g.hidden = !S.stream; g.textContent = S.max > 4 ? `Foto ${n + 1}: kleiner Schritt weiter` : n < S.max ? (S.max === 1 ? "Schräg von vorne, leicht von oben" : `Foto ${n + 1}/${S.max}: ${SIDES[n]}`) : (S.max === 1 ? "Foto da" : `Alle ${S.max} Fotos da`);
     $("#s3-snap").disabled = !S.stream || n >= S.max;
     $("#s3-go").disabled = !n || S.busy || (S.engine === "foto" && n < S.photoMin);
-    const miss = S.engine === "auto" ? (!S.photo && !S.local && !S.configured ? "3D-Scan noch nicht installiert: in AMP Stop, Update, Start." : "")
-      : S.engine === "foto" ? (!S.photo ? "Photogrammetrie noch nicht installiert: in AMP Stop, Update, Start." : n && n < S.photoMin ? `${n} Fotos, mindestens ${S.photoMin} nötig (besser 25 bis 40)` : "")
-      : S.engine === "lokal" ? (!S.local ? "Lokaler Scan noch nicht installiert: in AMP Stop, Update, Start." : "")
+    const miss = S.engine === "auto" ? (!S.photo && !S.local && !S.configured ? "3D-Scan noch nicht installiert: in AMP Stop, Update, Start (ohne AMP „jarvis update“)." : "")
+      : S.engine === "foto" ? (!S.photo ? "Photogrammetrie noch nicht installiert: in AMP Stop, Update, Start (ohne AMP „jarvis update“)." : n && n < S.photoMin ? `${n} Fotos, mindestens ${S.photoMin} nötig (besser 25 bis 40)` : "")
+      : S.engine === "lokal" ? (!S.local ? "Lokaler Scan noch nicht installiert: in AMP Stop, Update, Start (ohne AMP „jarvis update“)." : "")
       : (!S.configured ? "Erst Meshy-Schlüssel eintragen (Einstellungen → Alle Geräte)." : "");
     $("#s3-gohint").textContent = miss || (n ? `${n} Foto${n > 1 ? "s" : ""} bereit` : "");
   }
@@ -14409,9 +14409,9 @@ const S3 = (() => {
     async go() {
       if (!S.shots.length || S.busy) return;
       if (S.engine === "meshy" && !S.configured) { toast("Erst den Meshy-Schlüssel eintragen: Einstellungen → Zugangsdaten → 3D-Scan"); openDrawer(true); return; }
-      if (S.engine === "lokal" && !S.local) { toast("Lokaler Scan noch nicht installiert: in AMP Stop, Update, Start"); return; }
-      if (S.engine === "auto" && !S.photo && !S.local && !S.configured) { toast("3D-Scan noch nicht installiert: in AMP Stop, Update, Start"); return; }
-      if (S.engine === "foto" && !S.photo) { toast("Photogrammetrie noch nicht installiert: in AMP Stop, Update, Start"); return; }
+      if (S.engine === "lokal" && !S.local) { toast("Lokaler Scan noch nicht installiert: in AMP Stop, Update, Start (ohne AMP „jarvis update“)"); return; }
+      if (S.engine === "auto" && !S.photo && !S.local && !S.configured) { toast("3D-Scan noch nicht installiert: in AMP Stop, Update, Start (ohne AMP „jarvis update“)"); return; }
+      if (S.engine === "foto" && !S.photo) { toast("Photogrammetrie noch nicht installiert: in AMP Stop, Update, Start (ohne AMP „jarvis update“)"); return; }
       if (S.engine === "foto" && S.shots.length < S.photoMin) { toast(`Mindestens ${S.photoMin} Fotos rundum, besser 25 bis 40`); return; }
       let size = parseFloat(String($("#s3-size").value).replace(",", "."));
       if (!(size >= 1 && size <= 2000)) size = 100;
@@ -16801,7 +16801,7 @@ async function connHelp() {
     lokal: ["Desktop-Verknüpfung <b>Jarvis HUD</b> doppelklicken (startet Jarvis am PC neu).",
       "Hilft das nicht: PC neu starten."],
     internet: ["WLAN bzw. Netzwerkkabel an diesem Gerät prüfen.", "Sobald das Internet wieder da ist, verbindet sich Jarvis von selbst."],
-    tls: ["Das Zertifikat des Servers hat sich geändert.", "In der AMP-Konsole steht der neue Fingerabdruck.", "Am PC die Server-Verbindung mit dem neuen Fingerabdruck neu einrichten."],
+    tls: ["Das Zertifikat des Servers hat sich geändert.", "In der Konsole (AMP oder „jarvis log“) steht der neue Fingerabdruck.", "Am PC die Server-Verbindung mit dem neuen Fingerabdruck neu einrichten."],
     zeit: ["Prüfen, ob der Server-Rechner selbst läuft (beim Anbieter bzw. ob das AMP-Panel aufgeht).", ...ampSchritte],
   }[w.code] || ampSchritte;
   const html = `<p>${escapeHtml(w.text || "")}${seit ? ` <span class="hint">(seit ca. ${seit} min)</span>` : ""}</p>
@@ -18885,7 +18885,7 @@ const AND = (() => {
         ${inst && !(st.handys || []).length ? step("now", 3, `<b>Erstes Handy anlegen</b>
           <div class="an-row"><button class="small-btn go" data-act="an-chip" data-h="neu">＋ Handy anlegen</button></div>`) :
           step(con ? "done" : inst ? "now" : "", 3, `<b>Handy verbunden</b>${con ? "<div class='hint'>Erledigt.</div>" : `<div class="hint">${E(st.fehler || "")}</div>
-          ${st.adb ? "" : '<div class="bad" style="font-size:12.5px">ADB fehlt in Jarvis: in AMP einmal „Update“ klicken.</div>'}
+          ${st.adb ? "" : '<div class="bad" style="font-size:12.5px">ADB fehlt in Jarvis: in AMP einmal „Update“ klicken (ohne AMP „jarvis update“).</div>'}
           <div class="an-row"><button class="small-btn${inst ? " go" : ""}" data-act="an-retry">Neu verbinden</button>${inst ? '<button class="small-btn" data-act="an-tab" data-tab="handys">Geräte</button>' : ""}</div>`}`)}
       </ol>
       ${con ? '<div class="an-row"><button class="small-btn" data-act="an-settings">Android-Einstellungen öffnen</button><button class="small-btn" data-act="an-reboot">Android neu starten</button></div>' : ""}
@@ -21163,7 +21163,7 @@ const ROOTSRV = (() => {
       ${k ? `<div class="rs-key" id="rs-key">${E(k)}</div><div class="am-row"><button class="small-btn" data-act="rs-copy">Kopieren</button>
         ${x ? `<input type="password" id="rs-k-pw" placeholder="Passwort von ${E(x.user)}@${E(x.host)} (nur einmal, wird nicht gespeichert)" autocomplete="new-password"><button class="small-btn go" data-act="rs-key-install">Schlüssel eintragen</button>` : ""}</div>
       <div class="hint">Einmal einrichten, danach braucht Jarvis kein Passwort mehr. Entweder oben mit dem Passwort eintragen lassen, oder von Hand auf dem Server: den Schlüssel als neue Zeile in <code>~/.ssh/authorized_keys</code> einfügen.</div>`
-      : '<div class="hint">Das SSH-Paket fehlt noch auf dem Jarvis-Server. In AMP bei der Jarvis-Instanz einmal „Update“ drücken.</div>'}</div>`;
+      : '<div class="hint">Das SSH-Paket fehlt noch auf dem Jarvis-Server. In AMP bei der Jarvis-Instanz einmal „Update“ drücken (ohne AMP „jarvis update“).</div>'}</div>`;
   }
   function renderInfo(B, x) {
     const st = x.status;
@@ -22560,7 +22560,7 @@ const DXL = (() => {
           <button class="small-btn" data-act="dx-ren" data-id="${E(m.id)}" title="Umbenennen">✎</button><button class="small-btn warn" data-act="dx-del" data-id="${E(m.id)}" title="Löschen">✕</button></span></div>`).join("")}</div>`
         : '<div class="hint">Noch keine. Lade oben eine Datei, einen Link oder Daten aus Home Assistant.</div>'}</div>
       <div class="am-card"><h4>PyData-Stack auf dem Server</h4><div class="dx-stack">${Object.values(st).map(x => `<span class="dv-pill ${x.version ? "ok" : "bad"}">${E(x.name)} ${E(x.version || "fehlt")}</span>`).join(" ")}</div>
-        <div class="hint" style="margin-top:6px">Fehlt etwas: Jarvis-Instanz in AMP einmal „Update“, dann „Restart“. Per Sprache: „Analysiere Ausgaben: wofür gebe ich am meisten aus?“, „Exportiere Ausgaben für Tableau“, „Sammle jede Stunde sensor.strom in Strom“, „Welche Datensätze habe ich?“.</div></div>`;
+        <div class="hint" style="margin-top:6px">Fehlt etwas: Jarvis-Instanz in AMP einmal „Update“, dann „Restart“ (ohne AMP „jarvis update“). Per Sprache: „Analysiere Ausgaben: wofür gebe ich am meisten aus?“, „Exportiere Ausgaben für Tableau“, „Sammle jede Stunde sensor.strom in Strom“, „Welche Datensätze habe ich?“.</div></div>`;
     const dz = $("#dx-drop");
     if (dz) {
       dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("over"); });
@@ -30714,7 +30714,7 @@ const UPDALL = (() => {
     const srv = srvOf(await status(false)), mins = Math.max(0, Math.round((Date.now() - x.t) / 60000));
     if (srv && srv.current && srv.current === t7()) return next(x, "ok");
     const last = srv && srv.auto && srv.auto.last;
-    if (last && !last.ok && last.sha === t7() && last.t * 1000 > x.t) return next(x, "fehler", "Server-Update hat nicht geklappt, der alte Stand läuft weiter (Details in der AMP-Konsole).");
+    if (last && !last.ok && last.sha === t7() && last.t * 1000 > x.t) return next(x, "fehler", "Server-Update hat nicht geklappt, der alte Stand läuft weiter (Details in der Konsole).");
     if (Date.now() - x.t > 25 * 60000) return next(x, "fehler", "Server meldet sich nicht mit dem neuen Stand zurück.");
     render(srv && srv.auto && srv.auto.state === "startet" ? `Server installiert das Update … (${mins} Min)`
       : srv ? `Server prüft den neuen Stand … (${mins} Min)` : `Server startet neu … (${mins} Min, meist 2–5 Min)`);
@@ -38097,7 +38097,7 @@ const HUB = (() => {
   const DEF = [
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
     { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["notizfenster", "listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
-    { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "cterm", "updates"], say: ["server", "meine server"] },
+    { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "cterm", "updates", "umzug"], say: ["server", "meine server"] },
     { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "cluster", "handys", "knoten", "wege", "r1", "spot", "rund", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
     { id: "g-sicher", n: "Sicherheit", i: "i-shield", g: "tools", hub: ["cyber", "deepfake"], say: ["sicherheits-gruppe", "sicherheitsgruppe", "sicherheits-werkzeuge"] },
@@ -38134,6 +38134,8 @@ const HUB = (() => {
     /* Fremde Bausteine prüfen und aktualisieren (Server /j/bausteine/fenster) */
     { id: "updates", n: "Updates", i: "i-refresh", run: () => SHOW.open({ type: "web", title: "Updates", url: "/j/bausteine/fenster" }) },
     { id: "cluster", n: "Cluster", i: "i-net", run: () => SHOW.open({ type: "web", title: "Cluster", url: "/j/cluster/fenster" }) },
+    /* Jarvis auf einen anderen Server umziehen (Server /j/umzug/fenster) */
+    { id: "umzug", n: "Umzug", i: "i-net", run: () => SHOW.open({ type: "web", title: "Umzug", url: "/j/umzug/fenster" }) },
   ];
   for (const c of CAM_ACTS) {
     if (ACT(c.id) || (c.need && !c.need())) continue;
@@ -38150,7 +38152,7 @@ const HUB = (() => {
   const V = () => (typeof VIEWS !== "undefined" ? VIEWS : null);
   /* Mitglieder, die ein Anzeige-Fenster öffnen (keine eigene Ansicht: Web-Fenster vom Server, Kamera-Fenster …):
      bekommen die Reiter oben im Anzeige-Fenster und öffnen am PC groß wie die übrigen Gruppen-Fenster. */
-  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster", clia: "/j/clianything/fenster", plern: "/j/programme/fenster", updates: "/j/bausteine/fenster" };
+  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster", clia: "/j/clianything/fenster", plern: "/j/programme/fenster", updates: "/j/bausteine/fenster", umzug: "/j/umzug/fenster" };
   const SWT = { camwin: d => d.type === "cam", mimik: d => d.type === "tile" && d.id === "camera", vrules: d => d.type === "vrules", vxwin: d => d.type === "vx", meeting: d => d.type === "meeting", show: d => d.type === "ask" };
   const ohneAnker = u => String(u || "").split("#")[0];   // „…/fenster#auftrag“ (Sprache, Push) ist dieselbe Funktion
   const webWin = id => {
@@ -39780,7 +39782,7 @@ const HOLOSET = {
       <div class="row" data-holo-net><label for="holo-key">API-Schlüssel${s.key_gesetzt ? " (gespeichert)" : ""}</label><input type="password" id="holo-key" placeholder="${s.key_gesetzt ? "••••••• (leer = behalten)" : "nur OctoPrint / falls nötig"}" autocomplete="off"></div>
       <div class="row"><label for="holo-cam">Drucker-Kamera</label><select id="holo-cam"><option value="">${s.art === "sd" ? "keine / eigene Adresse" : "Webcam vom Drucker / eigene Adresse"}</option>${cams.map(c => `<option value="${E(c.id)}"${c.id === s.kamera ? " selected" : ""}>${E(c.name || c.id)}</option>`).join("")}</select></div>
       <div class="row"><label for="holo-camurl">Kamera-Adresse (Schnappschuss, optional)</label><input type="text" id="holo-camurl" value="${E(s.kamera_url)}" placeholder="http://…/snapshot.jpg"></div>
-      <p class="hint">${j.slicer ? "Slicer ist installiert." : "Der Slicer fehlt noch auf dem Server (AMP: Stop, Update, Start)."} Druck-Einstellungen (Material, Qualität, Stützen) kommen aus dem 3D-Designer.</p>`;
+      <p class="hint">${j.slicer ? "Slicer ist installiert." : "Der Slicer fehlt noch auf dem Server (AMP: Stop, Update, Start, ohne AMP „jarvis update“)."} Druck-Einstellungen (Material, Qualität, Stützen) kommen aus dem 3D-Designer.</p>`;
     const net = () => box.querySelectorAll("[data-holo-net]").forEach(r => r.hidden = box.querySelector("#holo-art").value === "sd");
     net();
     const save = async () => { const b = { art: box.querySelector("#holo-art").value, url: box.querySelector("#holo-url").value, kamera: box.querySelector("#holo-cam").value, kamera_url: box.querySelector("#holo-camurl").value };

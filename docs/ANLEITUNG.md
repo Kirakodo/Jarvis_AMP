@@ -1223,6 +1223,8 @@ Hinweise:
 - `server/own_cert.py`: eigenes Zertifikat vom Domain-Anbieter (CSR erzeugen, Zertifikat prüfen, nur wenn `JARVIS_CERT_DOMAIN` gesetzt ist)
 - `server/settings.example.env`: alle erweiterten Einstellungen, wird nach `jarvis/data/settings.env` übernommen
 - `server/apply_settings.py`: übernimmt Persönlichkeit, Sprache und Stimme aus den AMP-Einstellungen
+- `debian/`: Installer für einen reinen Debian-Server ohne AMP, Umzug dorthin und der Befehl `jarvis`
+- `server/helfer.py`: läuft nach einem Umzug auf dem alten Server (Weiterleitung, Tunnel, Rechenhelfer)
 - `server/hud/`, `server/tts/`: HUD und Piper-Dienst, per Umgebungsvariablen für Server und PC
 - `server/weltblick/vite.config.mjs`: startet den Weltblick (God's Eye View) unter `/weltblick/` hinter dem HUD
 - `client/start-jarvis-remote.ps1`: Starter für den PC
@@ -1762,6 +1764,59 @@ Haken raus entfernt die Verknüpfung wieder. Nur am PC sichtbar.
 - **Alle Geräte:** Offene HUDs (Handy, Tablet, PC) prüfen jede Minute, ob es eine neue Oberfläche gibt,
   und laden dann von selbst neu. Sie warten damit, solange Jarvis zuhört, spricht, du tippst oder ein Fenster offen ist.
 - Geprüft wird `main`. Anderer Zweig: `JARVIS_REPO_BRANCH` in `jarvis/data/settings.env`.
+
+## Jarvis auf einem reinen Debian-Server (ohne AMP)
+
+Geht mit Debian 12 oder neuer, 64 Bit. Als root auf dem Server:
+
+```
+curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/debian/install-server.sh | bash
+```
+
+Am Ende stehen Adresse und Passwort da. Denselben Befehl noch einmal ausführen repariert und aktualisiert, Daten und Passwort bleiben.
+Jarvis liegt in `/opt/jarvis`, läuft als Dienst `jarvis` mit eigenem Benutzer und startet nach einem Neustart des Servers von selbst.
+
+| Befehl auf dem Server | macht |
+|---|---|
+| `jarvis status`, `jarvis log` | läuft Jarvis, Protokoll live |
+| `jarvis start`, `stop`, `neustart` | Dienst steuern |
+| `jarvis update` | aktualisieren und reparieren (sonst macht Jarvis das selbst) |
+| `jarvis platz` | was belegt wie viel |
+| `jarvis passwort` | neues HUD-Passwort (`jarvis passwort zeigen`: anzeigen) |
+| `jarvis befehl <text>` | Befehle wie in der AMP-Konsole |
+| `jarvis hilfe` | alle Befehle |
+
+Die Felder aus [Einstellungen in AMP](#einstellungen-in-amp) stehen hier in `/etc/jarvis/jarvis.env`, alle übrigen wie bisher in `data/settings.env`.
+Danach `jarvis neustart`.
+
+## Umzug auf einen anderen Server
+
+Jarvis zieht mit allem um: Gedächtnis, Einstellungen, Zugänge, Passwort, Zertifikat. App, PC und Uhr müssen nichts umstellen.
+Der alte Server rechnet danach im [Cluster](#cluster-pc-und-raspberry-pi-rechnen-mit) mit. Andere AMP-Instanzen (Minecraft, Bot-Server …)
+bleiben dort in AMP, Jarvis steuert sie vom neuen Server aus weiter.
+
+1. Alten Jarvis aktualisieren und neu starten.
+2. Auf dem neuen Server Debian 12 oder 13 installieren, sonst nichts.
+3. Im HUD **Server → Umzug** öffnen („Starte den Umzug“). **Platz messen** zeigt, was wie viel belegt und wie viel der neue Server braucht.
+4. HUD-Passwort eingeben, **Befehl holen**, kopieren. Der Befehl gilt 24 Stunden und gibt Zugriff auf alle Daten, also nicht weitergeben.
+5. Auf dem neuen Server per SSH als root anmelden, Befehl einfügen, Enter.
+6. Warten. Jarvis läuft auf dem alten Server weiter und ist nur am Ende ein paar Minuten weg.
+   Bricht die SSH-Verbindung ab, geht der Umzug weiter. Wieder ansehen: `jarvis umzug`.
+
+Klappt etwas nicht, startet der alte Jarvis wieder normal. Auf dem alten Server wird nie etwas gelöscht. Noch einmal versuchen: `jarvis umzug nochmal`,
+das macht dort weiter, wo es aufgehört hat.
+
+**Danach:**
+
+- Die Jarvis-Instanz in AMP bleibt an. Sie leitet die alte Adresse zum neuen Server weiter, rechnet mit und verbindet Jarvis mit dem AMP-Panel.
+- Zeigt eine eigene Domain noch auf den alten Server, steht im Fenster **Umzug**, welcher A-Eintrag auf welche Adresse muss. Bis dahin geht alles über die Weiterleitung.
+  Ein Let's-Encrypt-Zertifikat verlängert sich erst wieder, wenn der Eintrag umgestellt ist.
+- Der Port von Jarvis (TCP) muss auf dem neuen Server in der Firewall offen sein, falls der Anbieter eine hat.
+- **Simulierte PCs und Handys** kommen in einem zweiten Schritt. Den fertigen Befehl (`jarvis umzug-pcs …`) zeigt das Fenster **Umzug**.
+  Er fragt nach dem SSH-Passwort des alten Servers und holt Windows-PCs, Linux-PCs, Android-Handys und den WLAN-Sensor. Auf dem alten Server sind sie danach nur ausgeschaltet.
+- **Zurück:** Auf dem neuen Server `jarvis stop`, dann in der AMP-Konsole des alten `jarvis normal` eingeben. Der alte Jarvis hat dann den Stand vom Umzug.
+
+Per Sprache: „Wie viel Platz braucht Jarvis?“, „Wie weit ist der Umzug?“, „Brich den Umzug ab“.
 
 ## Verbindungen und Zugangsdaten
 

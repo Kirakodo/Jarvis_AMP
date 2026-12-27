@@ -34,6 +34,7 @@ WIN = platform.system() == "Windows"
 # Optional: optional=True heißt "nur wenn die Datei schon existiert" (für Tests aus noch offenen PRs).
 TESTS: list[dict] = [
     dict(name="HUD startet im PC-Betrieb und im Server-Betrieb", cmd=[["py", "tests/hud_start_test.py", "beide"]], s=63),
+    dict(name="Umzug auf einen anderen Server (Daten, Abbruch, Weiterleitung, Tunnel, Rechenhelfer)", on="linux", cmd=[["py", "tests/umzug_test.py"]], s=60),
     dict(name="Auto-Update mit Rollback (kaputtes und gutes Update)", cmd=[["py", "tests/update_rollback_test.py"]], s=114),
     dict(name="Changelog „Was ist neu“ (Versionen, neu seit, Sprache)", cmd=[["py", "tests/changelog_test.py"]], s=73),
     dict(name="Updates je Gerät getrennt (Server/PC/Knoten nur bei eigenen Dateien, sonst nur Nummer)", cmd=[["py", "tests/update_teile_test.py"]], s=52),

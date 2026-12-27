@@ -320,12 +320,17 @@ MAX_FAILS = int(os.environ.get("JARVIS_MAX_FAILS", "10") or 10)
 FAIL_WINDOW = 60 * int(os.environ.get("JARVIS_LOCK_MINUTES", "15") or 15)
 
 
+_weiter_von: dict[tuple[str, int], str] = {}   # Umzug: (alter Server, Port) -> wer dahinter steckt, siehe /j/umzug/wer
+
+
 def _DEVICE_OK(dev: str) -> bool:
     return 0 < len(dev) <= 64 and all(c.isalnum() or c in "-_" for c in dev)
 
 
 def _client_ip(request: Request) -> str:
     peer = request.client.host if request.client else "?"
+    if _weiter_von and request.client and (peer, request.client.port) in _weiter_von:   # über den alten Server weitergeleitet (Umzug)
+        return _weiter_von[(peer, request.client.port)]
     fwd = request.headers.get("x-forwarded-for", "")
     # Nur dem lokalen Tailscale-Proxy glauben; direkt von aussen zaehlt die echte Adresse
     return fwd.split(",")[0].strip() if fwd and peer == "127.0.0.1" else peer
@@ -510,6 +515,10 @@ async def require_password(request: Request, call_next):
     ip, now = _client_ip(request), time.time()
     recent = [t for t in _fails.get(ip, []) if now - t < FAIL_WINDOW]
     path = request.url.path
+    if path.startswith("/j/umzug/holen/"):  # neuer Server beim Umzug: eigener Umzugscode, j_umzug_holen prüft ihn
+        return await call_next(request)
+    if path == "/j/umzug/wer" and _handy_ausweis(request):  # Weiterleitung vom alten Server, darf nie ausgesperrt sein
+        return await call_next(request)
     if len(recent) >= MAX_FAILS:
         if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
             return _login_page(f"Zu viele Fehlversuche. Bitte in {FAIL_WINDOW // 60} Minuten erneut versuchen.", 429)
@@ -2917,7 +2926,7 @@ async def _srv_update_result() -> None:
     else:
         _kv_set("srv_upd_failed", sha)  # diesen Stand nicht automatisch nochmal versuchen
         await push(f"Server-Update auf {_vlabel(sha)} hat nicht geklappt, der alte Stand läuft weiter. "
-                   "Details in der AMP-Konsole. Neuer Versuch: im HUD 'Server jetzt aktualisieren' oder in AMP Update.",
+                   "Details in der Konsole (AMP oder „jarvis log“). Neuer Versuch: im HUD 'Server jetzt aktualisieren' oder in AMP Update (ohne AMP „jarvis update“).",
                    "Jarvis Update", level="warn", kind="update")
 
 
@@ -3244,7 +3253,7 @@ def _upstream_ursache(exc: BaseException) -> tuple[str, str]:
     if isinstance(exc, httpx.ConnectTimeout) or "timed out" in t or "10060" in t:
         return "zeit", "Der Server-Rechner antwortet nicht (Zeitüberschreitung). Server aus, Internet weg oder Firewall."
     if "refused" in t or "10061" in t or "errno 111" in t or "all connection attempts failed" in t:
-        return "aus", "Der Jarvis-Server nimmt keine Verbindung an. Meist ist die Jarvis-Instanz in AMP gestoppt, abgestürzt oder startet gerade."
+        return "aus", "Der Jarvis-Server nimmt keine Verbindung an. Meist ist Jarvis dort gestoppt, abgestürzt oder startet gerade (AMP: Instanz ansehen, ohne AMP: „jarvis status“)."
     if isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError)):
         return "aus", "Die Verbindung zum Jarvis-Server wurde abgebrochen. Er startet vermutlich gerade neu."
     return "aus", f"Der Jarvis-Server ist nicht erreichbar ({str(exc)[:120] or type(exc).__name__})."
@@ -11479,7 +11488,7 @@ def _br_seite_sync(url: str, proxy: int, dauer: float) -> dict:
     import tempfile  # noqa: PLC0415
     exe = _br_pfad()
     if not exe:
-        return {"fehler": "auf dem Server fehlt der Browser (in AMP einmal Stop, Update, Start)"}
+        return {"fehler": "auf dem Server fehlt der Browser (in AMP einmal Stop, Update, Start, ohne AMP „jarvis update“)"}
     ende = time.monotonic() + dauer
     prof = tempfile.mkdtemp(prefix="jarvis-seite-")
     proc = None
@@ -18852,7 +18861,7 @@ def _scan_photo_why() -> str:
             return "Installation beim letzten Update fehlgeschlagen (" + lines[0] + "): " + " | ".join(lines[1:])[-300:]
         except OSError:
             pass
-    return "Noch nicht installiert. In AMP: Stop, Update (lädt beim ersten Mal 1 bis 2 GB), Start."
+    return "Noch nicht installiert. In AMP: Stop, Update (lädt beim ersten Mal 1 bis 2 GB), Start (ohne AMP „jarvis update“)."
 
 
 def _scan_photo_prep(job: dict) -> Path:
@@ -19330,7 +19339,7 @@ async def _scan_run(sid: str) -> None:
         if job.get("engine") in ("lokal", "foto"):
             if job.get("engine") == "foto":
                 if not _scan_photo_ok():
-                    raise RuntimeError("Die Photogrammetrie ist noch nicht installiert. In AMP: Stop, Update (dauert beim ersten Mal länger), Start.")
+                    raise RuntimeError("Die Photogrammetrie ist noch nicht installiert. In AMP: Stop, Update (dauert beim ersten Mal länger), Start (ohne AMP „jarvis update“).")
                 if not (p / "model.glb").exists():
                     try:
                         await _scan_photo(job, upd)
@@ -19342,7 +19351,7 @@ async def _scan_run(sid: str) -> None:
                             msg="Fotos passten nicht zusammen, baue aus dem besten Foto …")
                         await _scan_local(job, upd)
             elif not _scan_local_ok():
-                raise RuntimeError("Der lokale 3D-Scan ist noch nicht installiert. In AMP: Stop, Update (dauert beim ersten Mal länger), Start.")
+                raise RuntimeError("Der lokale 3D-Scan ist noch nicht installiert. In AMP: Stop, Update (dauert beim ersten Mal länger), Start (ohne AMP „jarvis update“).")
             elif not (p / "model.glb").exists():
                 await _scan_local(job, upd)
             upd(progress=98, msg="Mache es druckfertig (STL, 3MF) …")
@@ -19409,7 +19418,7 @@ async def _scan_run(sid: str) -> None:
         announce(f"Dein 3D-Modell „{job.get('name')}“ ist fertig, {USER_TITLE}.", source="3D-Scan")
     except ImportError as e:
         mod = (getattr(e, "name", None) or "trimesh/scipy/networkx").split(".")[0]
-        upd(status="fehler", msg=f"Auf dem Server fehlt das Paket „{mod}“. In AMP: Stop, Update, Start, dann „Nochmal“.")
+        upd(status="fehler", msg=f"Auf dem Server fehlt das Paket „{mod}“. In AMP: Stop, Update, Start (ohne AMP „jarvis update“), dann „Nochmal“.")
     except asyncio.CancelledError:
         if p.exists():  # gestoppt (nicht gelöscht)
             upd(status="fehler", msg="Gestoppt. Mit „Nochmal“ neu starten.")
@@ -19485,7 +19494,7 @@ async def scan3d_create(request: Request):
         elif len(files) >= SCAN_PHOTO_MIN and _scan_photo_ok():
             engine = "foto"
         else:
-            return JSONResponse({"detail": "Der 3D-Scan ist noch nicht installiert. In AMP: Stop, Update, Start."}, status_code=400)
+            return JSONResponse({"detail": "Der 3D-Scan ist noch nicht installiert. In AMP: Stop, Update, Start (ohne AMP „jarvis update“)."}, status_code=400)
     cap = SCAN_PHOTO_MAX if engine == "foto" or auto else SCAN_MAX_IMAGES   # automatisch: alle behalten (für „Neu bauen“)
     if len(files) > cap:  # gleichmaessig verteilt auswaehlen
         step = len(files) / cap
@@ -20558,7 +20567,7 @@ def _d3_parse_gcode(path: Path) -> dict:
 async def _d3_slice(job: dict, s: dict) -> dict:
     exe = _d3_slicer()
     if not exe:
-        raise ValueError("Der Slicer (PrusaSlicer) ist auf dem Server noch nicht installiert. In AMP: Stop, Update, Start.")
+        raise ValueError("Der Slicer (PrusaSlicer) ist auf dem Server noch nicht installiert. In AMP: Stop, Update, Start (ohne AMP „jarvis update“).")
     p = SCAN_DIR / job["id"]
     ini = p / "slice.ini"
     ini.write_text(_d3_ini(s), encoding="utf-8")
@@ -20917,7 +20926,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - "Scanne ein Objekt
                if _scan_local_ok() else
                f"Ich öffne den 3D-Scan, {USER_TITLE}. Mach bis zu vier Fotos rundum, dann baue ich dir das Modell."
                if _secrets_load().get("meshy_key") else
-               f"Ich öffne den 3D-Scan, {USER_TITLE}. Der lokale Scan ist noch nicht installiert: in AMP Stop, Update, Start.")
+               f"Ich öffne den 3D-Scan, {USER_TITLE}. Der lokale Scan ist noch nicht installiert: in AMP Stop, Update, Start (ohne AMP „jarvis update“).")
         return {"handled": True, "say": say, "display": say, "scan3d": True}
     return await _scan_prev_phase2(text, dev)
 
@@ -32057,7 +32066,7 @@ def _adb_path() -> str:
 async def _adb_raw(args: list[str], timeout: float = 30.0, serial: str = "") -> tuple[int, bytes, bytes]:
     adb = _adb_path()
     if not adb:
-        raise AndroidError("ADB fehlt auf dem Server. Bitte in AMP einmal „Update“ klicken (lädt die Android-Werkzeuge).")
+        raise AndroidError("ADB fehlt auf dem Server. Bitte in AMP einmal „Update“ klicken (ohne AMP „jarvis update“) (lädt die Android-Werkzeuge).")
     cmd = [adb] + (["-s", serial] if serial else []) + args
     p = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
@@ -32744,7 +32753,7 @@ async def _sc_start() -> None:
         await _sc_stop()
         jar = _scrcpy_jar()
         if not jar:
-            raise AndroidError("Der Video-Dienst (scrcpy) fehlt auf dem Server. Bitte in AMP einmal „Update“ klicken.")
+            raise AndroidError("Der Video-Dienst (scrcpy) fehlt auf dem Server. Bitte in AMP einmal „Update“ klicken (ohne AMP „jarvis update“).")
         s = await and_connect()
         remote = f"/data/local/tmp/scrcpy-server-v{SCRCPY_VERSION}.jar"
         have = await and_shell(f"ls -l {remote} 2>/dev/null", 10)
@@ -39749,7 +39758,7 @@ def _amp_unwrap(j):
 
 
 def _amp_prefix(c: dict, iid: str) -> str:
-    return c["url"] + (f"/API/ADSModule/Servers/{iid}/API/" if iid else "/API/")
+    return (c.get("api") or c["url"]) + (f"/API/ADSModule/Servers/{iid}/API/" if iid else "/API/")
 
 
 _AMP_LOGIN_WHY = {1: "Token abgelehnt", 2: "volle Anmeldung nötig", 5: "kein Zugriff auf diese Instanz", 6: "Instanz gesperrt",
@@ -41213,7 +41222,7 @@ async def _rs_connect(x: dict, password: str = ""):
     try:
         import asyncssh
     except ImportError:
-        raise AmpError("SSH-Paket fehlt noch. Einmal in AMP „Update“ drücken (installiert asyncssh).") from None
+        raise AmpError("SSH-Paket fehlt noch. Einmal in AMP „Update“ drücken (ohne AMP „jarvis update“) (installiert asyncssh).") from None
     known = _kv_get("rs_hostkeys", {}) or {}
 
     class _C(asyncssh.SSHClient):
@@ -59664,7 +59673,7 @@ def _dx_nx():
         import networkx as nx
         return nx
     except ImportError:
-        raise RuntimeError("NetworkX fehlt auf dem Server. Bitte die Jarvis-Instanz in AMP aktualisieren.")
+        raise RuntimeError("NetworkX fehlt auf dem Server. Bitte die Jarvis-Instanz in AMP aktualisieren (ohne AMP „jarvis update“).")
 
 
 def dx_graph_build(df, spec: dict):
@@ -71411,7 +71420,7 @@ def _re_cs(arch: str):
     try:
         import capstone as cs
     except ImportError:
-        raise RuntimeError("Der Disassembler (Capstone) fehlt auf dem Server. Bitte die Jarvis-Instanz in AMP einmal aktualisieren (Update).")
+        raise RuntimeError("Der Disassembler (Capstone) fehlt auf dem Server. Bitte die Jarvis-Instanz in AMP einmal aktualisieren (Update, ohne AMP „jarvis update“).")
     a64 = getattr(cs, "CS_ARCH_AARCH64", None) or getattr(cs, "CS_ARCH_ARM64", None)
     tab = {"x86": (cs.CS_ARCH_X86, cs.CS_MODE_32), "x64": (cs.CS_ARCH_X86, cs.CS_MODE_64), "arm": (cs.CS_ARCH_ARM, cs.CS_MODE_ARM),
            "thumb": (cs.CS_ARCH_ARM, cs.CS_MODE_THUMB), "arm64": (a64, cs.CS_MODE_ARM),
@@ -71420,7 +71429,7 @@ def _re_cs(arch: str):
            "mips": (cs.CS_ARCH_MIPS, cs.CS_MODE_MIPS32 + cs.CS_MODE_LITTLE_ENDIAN)}
     if arch.startswith("xtensa"):
         if not hasattr(cs, "CS_ARCH_XTENSA"):
-            raise RuntimeError("Für Xtensa (ESP32/S2/S3) braucht der Disassembler Capstone 6. Bitte die Jarvis-Instanz in AMP einmal aktualisieren (Update).")
+            raise RuntimeError("Für Xtensa (ESP32/S2/S3) braucht der Disassembler Capstone 6. Bitte die Jarvis-Instanz in AMP einmal aktualisieren (Update, ohne AMP „jarvis update“).")
         mode = getattr(cs, {"xtensa-esp32s3": "CS_MODE_XTENSA_ESP32S3", "xtensa-esp32s2": "CS_MODE_XTENSA_ESP32S2",
                             "xtensa-esp8266": "CS_MODE_XTENSA_ESP8266"}.get(arch, "CS_MODE_XTENSA_ESP32"), 0)
         md = cs.Cs(cs.CS_ARCH_XTENSA, mode)
@@ -115008,7 +115017,7 @@ def _cr_cmd() -> list[str]:
         return [str(x) for x in _json.loads(e)]
     node, js = _cr_node(), _cr_mcp_js()
     if not node:
-        raise RuntimeError("Node fehlt auf dem Server. In AMP einmal Stop, Update, Start (installiert Crucible mit).")
+        raise RuntimeError("Node fehlt auf dem Server. In AMP einmal Stop, Update, Start (ohne AMP „jarvis update“), das installiert Crucible mit.")
     if not js.exists():
         raise RuntimeError("Crucible ist noch nicht installiert. In AMP einmal Stop, Update, Start "
                            "(oder JARVIS_CRUCIBLE=0 steht in den Einstellungen).")
@@ -115678,7 +115687,7 @@ def crucible_bauen(beschreibung: str, titel: str = "", video: bool = False) -> d
     if not crucible_cfg()["an"]:
         raise RuntimeError("Crucible ist in Jarvis ausgeschaltet.")
     if not _cr_installiert():
-        raise RuntimeError("Crucible ist noch nicht installiert. In AMP einmal Stop, Update, Start.")
+        raise RuntimeError("Crucible ist noch nicht installiert. In AMP einmal Stop, Update, Start (ohne AMP „jarvis update“).")
     s = _cr_neu(beschreibung, titel, video)
     _bg_spawn(f"3D-Szene: {s['titel'][:60]}", lambda: _cr_bauen(s["id"]),
               stop=lambda: _cr_runs.setdefault(s["id"], {}).__setitem__("stop", True))
@@ -116294,7 +116303,7 @@ async function api(u,b){const r=await fetch(u,b?{method:"POST",headers:{"Content
 function tab(t){document.querySelectorAll("#top button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));["szenen","neu","werkzeuge","einst"].forEach(x=>$("v-"+x).classList.toggle("hide",x!==t));if(t==="einst")einst();}
 document.querySelectorAll("#top button").forEach(b=>b.onclick=()=>tab(b.dataset.t));
 async function laden(){try{D=await api("/j/crucible/stand");}catch(e){$("kopf").textContent=e.message;return;}
- const st=D.status;$("kopf").innerHTML=st.installiert?`Crucible ${esc(st.version||"")} · ${st.laeuft?'<span class="ok">läuft</span>':"schläft"} · ${esc(st.backend)}`:'<span class="warn">nicht installiert: in AMP Stop, Update, Start</span>';
+ const st=D.status;$("kopf").innerHTML=st.installiert?`Crucible ${esc(st.version||"")} · ${st.laeuft?'<span class="ok">läuft</span>':"schläft"} · ${esc(st.backend)}`:'<span class="warn">nicht installiert: in AMP Stop, Update, Start (ohne AMP „jarvis update“)</span>';
  const L=D.szenen.filter(s=>s.status!=="archiv").concat(D.szenen.filter(s=>s.status==="archiv"));
  $("liste").innerHTML=L.map(s=>`<div class="sz${s.id===SEL?" on":""}" data-id="${s.id}">${s.dateien.vorschau?`<img loading="lazy" src="${s.dateien.vorschau}">`:'<div class="ph"></div>'}<div class="t"><b>${esc(s.titel)}</b><span class="st ${s.status}">${ST[s.status]||s.status}</span> <span class="mut">v${s.version||0}</span></div></div>`).join("")||'<div class="mut">Noch keine Szenen.</div>';
  document.querySelectorAll(".sz").forEach(e=>e.onclick=()=>{SEL=e.dataset.id;history.replaceState(null,"","#szene="+SEL);VIEW="bild";zeigen();laden();});
@@ -116334,7 +116343,7 @@ $("b-w").onclick=async()=>{let a;try{a=JSON.parse($("w-args").value||"{}");}catc
   $("w-out").textContent=(r.fehler?"FEHLER: ":"")+t;$("w-img").innerHTML=(r.bilder||[]).map(u=>`<a href="${u}" target="_blank"><img src="${u}"></a>`).join("");}catch(e){$("w-out").textContent=e.message;}};
 const CF=["an","ki","runden","backend","speicher","leerlauf_min","breite","hoehe","video_sek","fps","licht"];
 async function einst(){await laden();const st=D.status,c=st.einstellungen||{};
- $("e-st").innerHTML=`<div>${st.installiert?'<span class="ok">Installiert</span>':'<span class="warn">Nicht installiert</span> (in AMP: Stop, Update, Start)'} · Version ${esc(st.version||"?")} · ${st.laeuft?'<span class="ok">läuft</span>':"schläft (startet beim nächsten Gebrauch)"}</div>
+ $("e-st").innerHTML=`<div>${st.installiert?'<span class="ok">Installiert</span>':'<span class="warn">Nicht installiert</span> (in AMP: Stop, Update, Start, ohne AMP „jarvis update“)'} · Version ${esc(st.version||"?")} · ${st.laeuft?'<span class="ok">läuft</span>':"schläft (startet beim nächsten Gebrauch)"}</div>
  <div class="mut">Grafik: ${esc(st.backend)} · Speicher ${st.speicher} MiB · Werkzeuge: ${st.werkzeuge} · Chrome: ${esc(st.browser||"System")}</div>${st.fehler?`<div class="warn">${esc(st.fehler)}</div>`:""}`;
  $("e-log").classList.toggle("hide",!(st.protokoll||[]).length);$("e-log").textContent=(st.protokoll||[]).join("\n");
  CF.forEach(k=>{const e=$("c-"+k);if(e)e.value=k==="an"?(c.an?"1":"0"):c[k]??"";});$("mcp").textContent=location.origin+"/j/crucible/mcp";}
@@ -117927,7 +117936,7 @@ async def vl_build(vid: str, engine: str = "") -> dict:
             async with httpx.AsyncClient(base_url=TTS, timeout=1800.0) as c:
                 r = await c.post("/eigen/bauen", json={"id": vid, "hf_token": _secrets_load().get("hf_token") or ""})
             if r.status_code == 404:
-                raise RuntimeError("Der Sprachdienst auf dem Server ist zu alt. Bitte einmal Update in AMP ausführen.")
+                raise RuntimeError("Der Sprachdienst auf dem Server ist zu alt. Bitte einmal Update in AMP ausführen (ohne AMP „jarvis update“).")
             if r.status_code >= 400:
                 det = ""
                 try:
@@ -123152,7 +123161,7 @@ async def ruflo(name: str, args: dict | None = None, timeout: float = 30) -> dic
     if name not in _RF_ERLAUBT:
         raise RuntimeError(f"Das Ruflo-Werkzeug „{name}“ ist in Jarvis nicht freigegeben.")
     if not _rf_bereit():
-        raise RuntimeError("Ruflo ist nicht installiert. In AMP einmal Stop, Update, Start (oder JARVIS_RUFLO=0 steht in den Einstellungen).")
+        raise RuntimeError("Ruflo ist nicht installiert. In AMP einmal Stop, Update, Start (ohne AMP „jarvis update“) (oder JARVIS_RUFLO=0 steht in den Einstellungen).")
     args = dict(args or {})
     if name == "hooks_codemod":  # nur Text rein, Text raus: Dateien schreibt allein Jarvis (mit Sperren und Checkpoint)
         args = {k: args[k] for k in ("intent", "code", "language") if k in args}
@@ -131025,6 +131034,490 @@ async def _file_facts(f: dict, text: str = "") -> int | None:  # noqa: F811
 async def _file_text(f: dict) -> str:  # noqa: F811
     with _od_foto_sperre(f):
         return await _odf_prev_text(f)
+
+
+# =====================================================================
+# Umzug auf einen anderen Server (Sven, 27.12.: Jarvis auf einen reinen Debian-Server, der alte AMP-Server rechnet danach mit)
+#   Alter Server: Fenster Umzug -> fertiger Befehl mit Umzugscode. Der neue Server holt sich damit alles (assets/jarvis_umzug.py,
+#     Gegenseite debian/umzug_holen.py, Installer debian/install-server.sh). Danach läuft hier nur noch server/helfer.py.
+#   Neuer Server: data/umzug_neu.json. Dienste, die nur auf dem alten Server lokal lauschen (AMP-Panel), kommen durch einen Tunnel:
+#     Hier lauscht 127.0.0.1 auf demselben Port, dadurch stimmen alle gespeicherten Adressen weiter.
+# Der Umzugscode gibt Zugriff auf alle Daten. Er steht nur im Fenster und nur nach Eingabe des HUD-Passworts, nie im Chat.
+# =====================================================================
+UMZ_DEBIAN = os.environ.get("JARVIS_BETRIEB") == "debian"
+_umz: dict = {"mod": None, "platz": None, "misst": False, "quelle": None, "ports": {}, "relais": set(), "tunnel_ok": None}
+
+
+def _umz_m():
+    if _umz["mod"] is None:
+        import importlib.util as _iu  # noqa: PLC0415
+        spec = _iu.spec_from_file_location("jarvis_umzug", HERE / "assets" / "jarvis_umzug.py")
+        m = _iu.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        _umz["mod"] = m
+    return _umz["mod"]
+
+
+def _umz_neu() -> dict:
+    """Steht hier etwas drin, ist Jarvis auf diesen Server umgezogen."""
+    if IS_PC:
+        return {}
+    try:
+        d = _json.loads((DATA_DIR / "umzug_neu.json").read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) and d.get("schluessel") and d.get("alt_host") else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _umz_q():
+    _umz["quelle"] = _umz["quelle"] or _umz_m().Quelle(DATA_DIR.parent)
+    return _umz["quelle"]
+
+
+def _umz_moeglich() -> str:
+    """Leer = von hier kann Jarvis umziehen, sonst der Grund."""
+    if IS_PC:
+        return "Das geht nur auf dem Jarvis-Server."
+    if not _srv_supported() or not os.environ.get("JARVIS_HUD_CERT"):
+        return "Dieser Jarvis ist zu alt oder anders gestartet. Bitte einmal aktualisieren und neu starten."
+    return ""
+
+
+def _umz_lokal(host: str) -> bool:
+    import ipaddress  # noqa: PLC0415
+    host = (host or "").strip("[]").lower()
+    try:
+        a = ipaddress.ip_address(host)
+        return a.is_loopback or a.is_private or a.is_link_local
+    except ValueError:
+        return bool(host) and "." not in host   # localhost, Containername
+
+
+def _umz_ziele() -> list[str]:
+    """Dienste auf diesem Server, die Jarvis über eine lokale Adresse benutzt (AMP-Panel, überwachte Seiten)."""
+    out = []
+    for u in [(_amp_conf() or {}).get("url", "")] + [_sys_http_url(str(x["url"]).strip()) for x in _sys_list()]:
+        try:
+            p = _urlparse(u)
+            z = f"{p.hostname}:{p.port or (443 if p.scheme == 'https' else 80)}"
+        except ValueError:
+            continue
+        if p.hostname and ":" not in p.hostname and _umz_lokal(p.hostname) and z not in out and p.port != PORT:
+            out.append(z)
+    return out[:10]
+
+
+async def _umz_messen() -> dict:
+    if _umz["misst"]:
+        while _umz["misst"]:
+            await asyncio.sleep(0.5)
+    elif not _umz["platz"] or time.time() - _umz["platz"]["t"] > 900:
+        _umz["misst"] = True
+        try:
+            _umz["platz"] = await asyncio.to_thread(_umz_q().platz)
+        finally:
+            _umz["misst"] = False
+    return _umz["platz"]
+
+
+def _umz_gb(b: float) -> str:
+    return (f"{b / 1e9:.1f} GB" if b >= 1e9 else f"{b / 1e6:.0f} MB").replace(".", ",")
+
+
+async def _umz_adresse(request: Request | None = None) -> str:
+    """Adresse dieses Servers für den neuen: am besten die IP, die ändert sich beim Umstellen der Domain nicht."""
+    try:
+        async with httpx.AsyncClient(timeout=6) as c:
+            ip = (await c.get("https://api.ipify.org")).text.strip()
+            if _re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", ip):
+                return ip
+    except httpx.HTTPError:
+        pass
+    h = os.environ.get("JARVIS_PUBLIC_HOST", "").split(",")[0].strip()
+    return h if h and not h.startswith("{{") else (request.url.hostname or "" if request else "")
+
+
+# ---------------- Alter Server: Daten herausgeben ----------------
+def _umzug_ausweis(request: Request) -> bool:
+    return not IS_PC and _umz_m().code_ok(DATA_DIR, request.headers.get("x-jarvis-umzug", ""))
+
+
+@app.api_route("/j/umzug/holen/{was}", methods=["GET", "POST"])
+async def j_umzug_holen(request: Request, was: str):
+    if not _umzug_ausweis(request):   # auch mit Anmeldung nur mit Umzugscode
+        return JSONResponse({"fehler": "Der Umzugscode gilt nicht (mehr)."}, status_code=401)
+    m, q, p = _umz_m(), _umz_q(), request.query_params
+    nc = {"Cache-Control": "no-store"}
+    if was == "info":
+        return JSONResponse(m.info(DATA_DIR.parent, "laeuft", _current_version()), headers=nc)
+    if was == "platz":
+        return JSONResponse(await _umz_messen(), headers=nc)
+    if was == "liste":
+        m.merken(DATA_DIR, stand="holt", von=_client_ip(request), t=time.time())
+        q = m.Quelle(DATA_DIR.parent)   # eigene Quelle: merkt sich, was sie nicht lesen konnte
+        return StreamingResponse((_json.dumps(e, ensure_ascii=False).encode() + b"\n" for e in m._mit_ende(q)), media_type="application/x-ndjson", headers=nc)
+    try:
+        if was == "datei":
+            g, ab = int(p["s"]), max(0, int(p.get("ab") or 0))
+            f = await asyncio.to_thread(q.oeffnen, p["p"], g, int(p["m"]))
+            if not f:
+                return JSONResponse({"fehler": "Datei hat sich geändert"}, status_code=409)
+            return StreamingResponse(q.stuecke(f, ab, g), media_type="application/octet-stream", headers={**nc, "Connection": "close"})
+        if was == "paket" and request.method == "POST":
+            wunsch = [[str(w[0]), int(w[1]), int(w[2])] for w in await request.json()]
+            return StreamingResponse(q.paket(wunsch), media_type="application/octet-stream", headers={**nc, "Connection": "close"})
+    except (KeyError, ValueError, TypeError, IndexError):
+        return JSONResponse({"fehler": "Ungültige Anfrage"}, status_code=400)
+    if was == "schluss" and request.method == "POST":
+        if (grund := _umz_moeglich()):
+            return JSONResponse({"fehler": grund}, status_code=409)
+        m.merken(DATA_DIR, stand="schluss", t=time.time())
+        event(f"Umzug: Der neue Server ({_client_ip(request)}) übernimmt, Jarvis hält hier an")
+        (DATA_DIR / "umzug.req").write_text(str(int(time.time())), encoding="ascii")   # start.sh stoppt die Dienste und macht weiter
+        return {"ok": True}
+    if was == "abbruch":
+        m.merken(DATA_DIR, stand="wartet", t=time.time())
+        return {"ok": True}
+    return JSONResponse({"fehler": "Unbekannt"}, status_code=404)
+
+
+# ---------------- Neuer Server: Tunnel zum alten, Weiterleitung ----------------
+@app.post("/j/umzug/wer")
+async def j_umzug_wer(request: Request):
+    """Der alte Server sagt zu jeder weitergeleiteten Verbindung, wer dahinter steckt. Sonst hätten alle dieselbe Adresse, und die Sperre nach
+    falschen Passwörtern träfe alle zusammen."""
+    if not _handy_ausweis(request).startswith("pc-") or not request.client:
+        return JSONResponse({"fehler": "Kein Zugriff"}, status_code=401)
+    import ipaddress  # noqa: PLC0415
+    try:
+        b = await request.json()
+        _weiter_von[(request.client.host, int(b["port"]))] = str(ipaddress.ip_address(b["ip"]))
+    except (KeyError, ValueError, TypeError):
+        return JSONResponse({"fehler": "Ungültig"}, status_code=400)
+    return {"ok": True}
+
+
+async def _umz_tunnel_auf(ziel: str):
+    import ssl as _ssl  # noqa: PLC0415
+    n = _umz_neu()
+    ctx = _ssl.create_default_context(cafile=str(DATA_DIR / "tls" / "cert.pem"))
+    ctx.check_hostname = False   # beide Server haben dasselbe eigene Zertifikat, geprüft wird genau das
+    r, w = await asyncio.wait_for(asyncio.open_connection(n["alt_host"], int(n["alt_port"]), ssl=ctx, server_hostname="tunnel.jarvis.internal"), 15)
+    try:
+        w.write(f"{n['schluessel']} {ziel}\n".encode())
+        if await asyncio.wait_for(r.readline(), 15) != b"ok\n":
+            raise ConnectionError("Der alte Server lehnt den Tunnel ab")
+        return r, w
+    except BaseException:
+        w.close()
+        raise
+
+
+async def _umz_rohr(r, w) -> None:
+    try:
+        while b := await r.read(65536):
+            w.write(b)
+            await w.drain()
+        if w.can_write_eof():
+            w.write_eof()
+        else:
+            w.close()
+    except (OSError, ValueError):
+        w.close()
+
+
+def _umz_tunnel_kunde(ziel: str):
+    async def kunde(r, w):
+        w2 = None
+        try:
+            r2, w2 = await _umz_tunnel_auf(ziel)
+            _umz["tunnel_ok"] = True
+            await asyncio.gather(_umz_rohr(r, w2), _umz_rohr(r2, w))
+        except (OSError, ValueError, asyncio.TimeoutError) as exc:
+            if _umz["tunnel_ok"] is not False:
+                print(f"[Umzug] Der alte Server ({ziel}) ist gerade nicht erreichbar: {type(exc).__name__}: {exc}", flush=True)
+            _umz["tunnel_ok"] = False
+        finally:
+            for x in (w, w2):
+                if x:
+                    with _contextlib.suppress(Exception):
+                        x.close()
+    return kunde
+
+
+async def _umz_neu_loop() -> None:
+    """Nach dem Umzug: Tunnel öffnen und einmal Bescheid sagen. Die Datei kommt kurz nach dem ersten Start hier an."""
+    server = []
+    while True:
+        n = _umz_neu()
+        if n:
+            if not _umz["relais"]:
+                try:
+                    info = await asyncio.get_running_loop().getaddrinfo(n["alt_host"], None)
+                    _umz["relais"] = {i[4][0] for i in info}
+                except OSError:
+                    pass
+            for z in n.get("ziele") or []:
+                if z in _umz["ports"]:
+                    continue
+                for port in (int(z.rsplit(":", 1)[1]), 0):   # ist der Port hier belegt, nimmt Jarvis einen anderen und rechnet um
+                    try:
+                        s = await asyncio.start_server(_umz_tunnel_kunde(z), "127.0.0.1", port)
+                    except OSError:
+                        continue
+                    server.append(s)
+                    _umz["ports"][z] = s.sockets[0].getsockname()[1]
+                    print(f"[Umzug] {z} vom alten Server ist hier über 127.0.0.1:{_umz['ports'][z]} erreichbar", flush=True)
+                    break
+            if n.get("fertig") and not _kv_get("umzug_gemeldet", 0):
+                _kv_set("umzug_gemeldet", time.time())
+                rs = _secrets_load()
+                lokal = [x for x in rs.get("rootservers") or [] if isinstance(x, dict) and _umz_lokal(str(x.get("host") or ""))]
+                if lokal:   # „dieser Server“ per SSH war der alte
+                    for x in lokal:
+                        x["host"] = n["alt_host"]
+                    _secrets_save(rs)
+                await push("Jarvis ist umgezogen und läuft jetzt auf dem neuen Server. Die alte Adresse geht weiter, der alte Server rechnet mit.",
+                           "Jarvis Umzug", kind="update", url="/j/umzug/fenster")
+            if n.get("fertig") and _umz["relais"] and len(_umz["ports"]) == len(n.get("ziele") or []):
+                return
+        await asyncio.sleep(10)
+
+
+@app.on_event("startup")
+async def _umz_start() -> None:
+    if IS_PC:
+        return
+    if (DATA_DIR / "umzug_neu.json").exists():
+        asyncio.create_task(_umz_neu_loop())
+    d = _umz_m().stand(DATA_DIR)
+    if d.get("stand") == "abgebrochen":
+        _umz_m().beenden(DATA_DIR)
+        await push("Der Umzug hat nicht geklappt. Jarvis läuft hier normal weiter, es ist nichts verloren.", "Jarvis Umzug", level="warn", kind="update",
+                   url="/j/umzug/fenster")
+
+
+def _umz_um(url: str) -> str:
+    """Lokale Adresse vom alten Server -> Tunnel hier."""
+    if _umz["ports"]:
+        try:
+            p = _urlparse(url)
+            port = _umz["ports"].get(f"{p.hostname}:{p.port or (443 if p.scheme == 'https' else 80)}")
+        except ValueError:
+            return url
+        if port:
+            return p._replace(netloc=f"127.0.0.1:{port}").geturl()
+    return url
+
+
+_umz_prev_sys_url, _umz_prev_amp_conf, _umz_prev_self, _umz_prev_handy = _sys_http_url, _amp_conf, _amp_self_match, _handy_ausweis
+
+
+def _sys_http_url(u: str) -> str:  # noqa: F811
+    return _umz_um(_umz_prev_sys_url(u))
+
+
+def _amp_conf(s: dict | None = None) -> dict | None:  # noqa: F811
+    """AMP auf dem alten Server: Befehle gehen durch den Tunnel ("api"), angezeigt und geprüft (Spiel-Ports) wird dessen echte Adresse ("url")."""
+    c = _umz_prev_amp_conf(s)
+    if c and _umz["ports"]:
+        p = _urlparse(c["url"])
+        ziel = next((z for z, port in _umz["ports"].items() if p.hostname == "127.0.0.1" and p.port == port), "")
+        if ziel:
+            return {**c, "api": c["url"], "url": p._replace(netloc=f"{_umz_neu().get('alt_host')}:{ziel.rsplit(':', 1)[1]}").geturl()}
+    return c
+
+
+def _amp_self_match(i: dict, conf: dict | None) -> bool:  # noqa: F811
+    """Ohne AMP ist keine Instanz dieser Jarvis selbst. Die Instanz „Jarvis“ auf dem alten Server ist nur noch die Weiterleitung."""
+    return False if UMZ_DEBIAN else _umz_prev_self(i, conf)
+
+
+def _handy_ausweis(request: Request) -> str:  # noqa: F811
+    """Auch der alte Server rechnet mit eigenem Schlüssel mit (nicht mit dem HUD-Passwort)."""
+    m = _re.fullmatch(r"(pc-[0-9a-f]{10})\.([\w-]{20,100})", request.headers.get("x-jarvis-helfer", ""))
+    if m:
+        return m[1] if hmac.compare_digest(m[2].encode(), str(_umz_neu().get("schluessel") or "-").encode()) else ""
+    return _umz_prev_handy(request)
+
+
+# ---------------- Fenster, Sprache ----------------
+_UMZ_STAND = {"wartet": "Der Umzug ist vorbereitet, der neue Server hat sich noch nicht gemeldet.", "holt": "Der neue Server holt gerade die Daten. Jarvis läuft hier so lange normal weiter.",
+              "schluss": "Jarvis hält hier gleich an und startet auf dem neuen Server."}
+
+
+async def umz_stand(request: Request | None = None) -> dict:
+    n = _umz_neu()
+    if n:
+        alt = next((h for h in _clu_helfer.values() if h["name"] == "Alter Server" and _clu_da(h)), None)
+        eigene, falsch = "", []
+        try:
+            eigene = await _umz_adresse()
+            for h in [x.strip() for x in (os.environ.get("JARVIS_PUBLIC_HOST", "") + "," + os.environ.get("JARVIS_DOMAIN", "")).split(",")]:
+                if h and not h.startswith("{{") and h not in falsch:
+                    ips = {i[4][0] for i in await asyncio.get_running_loop().getaddrinfo(h, None)}
+                    if ips & _umz["relais"]:
+                        falsch.append(h)
+        except OSError:
+            pass
+        return {"art": "neu", "alt": n["alt_host"], "fertig": n.get("fertig") or 0, "rechnet": bool(alt), "amp": bool(n.get("ziele")),
+                "tunnel": _umz["tunnel_ok"], "domains": falsch, "ip": eigene, "pcs": f"jarvis umzug-pcs root@{n['alt_host']}"}
+    d = _umz_m().stand(DATA_DIR) if not IS_PC else {}
+    return {"art": "alt", "grund": _umz_moeglich(), "stand": d.get("stand") or "", "text": _UMZ_STAND.get(d.get("stand"), ""), "bis": d.get("bis") or 0,
+            "platz": _umz["platz"], "misst": _umz["misst"], "adresse": await _umz_adresse(request) if request else "", "port": PORT, "debian": UMZ_DEBIAN}
+
+
+async def umz_text(platz: bool = False) -> str:
+    s = await umz_stand()
+    if s["art"] == "neu":
+        return (f"Jarvis ist auf diesen Server umgezogen. Der alte Server {'rechnet mit' if s['rechnet'] else 'meldet sich gerade nicht im Cluster'}"
+                + (", das AMP-Panel dort ist gerade nicht erreichbar" if s["tunnel"] is False else "") + "."
+                + (f" Stell noch den A-Eintrag von {' und '.join(s['domains'])} auf {s['ip']} um." if s["domains"] else ""))
+    if platz:
+        p = await _umz_messen()
+        return (f"Für einen Umzug braucht Jarvis etwa {_umz_gb(p['bedarf'])}. " + ", ".join(f"{t['name']} {_umz_gb(t['bytes'])}" for t in p["teile"])
+                + f", Programme {_umz_gb(p['programme'])}. Die größten Ordner: " + ", ".join(f"{o['name']} {_umz_gb(o['bytes'])}" for o in p["ordner"][:4]) + ".")
+    return s["text"] or s["grund"] or "Es läuft kein Umzug. Den fertigen Befehl für den neuen Server bekommst du im Fenster Umzug."
+
+
+async def _umz_abbrechen() -> str:
+    d = _umz_m().stand(DATA_DIR)
+    if not d or IS_PC or _umz_neu():
+        return "Es läuft kein Umzug."
+    _umz_m().beenden(DATA_DIR)
+    return "Der Umzug ist abgebrochen, der Umzugscode gilt nicht mehr. Jarvis läuft hier normal weiter."
+
+
+@app.get("/j/umzug")
+async def j_umzug(request: Request):
+    return JSONResponse(await umz_stand(request), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/umzug")
+async def j_umzug_post(request: Request):
+    try:
+        b = await request.json()
+        akt = str(b.get("aktion") or "")
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"fehler": "Kein gültiges JSON"}, status_code=400)
+    if akt == "messen":
+        return await _umz_messen()
+    if akt == "abbrechen":
+        return {"ok": True, "meldung": await _umz_abbrechen()}
+    if akt != "code":
+        return JSONResponse({"fehler": "aktion?"}, status_code=400)
+    if (grund := _umz_moeglich()) or _umz_neu():
+        return JSONResponse({"fehler": grund or "Jarvis ist gerade erst hierher umgezogen."}, status_code=409)
+    ip, now = _client_ip(request), time.time()
+    recent = [t for t in _fails.get("umzug|" + ip, []) if now - t < FAIL_WINDOW]
+    if len(recent) >= MAX_FAILS:
+        return JSONResponse({"fehler": f"Zu viele Fehlversuche. Bitte in {FAIL_WINDOW // 60} Minuten noch einmal."}, status_code=429)
+    if not PASSWORD or not hmac.compare_digest(str(b.get("passwort") or "").encode(), PASSWORD.encode()):
+        _count_fail("umzug|" + ip, recent, now)
+        return JSONResponse({"fehler": "Das Passwort stimmt nicht."}, status_code=403)
+    host = str(b.get("adresse") or "").strip()
+    if not _re.fullmatch(r"[0-9A-Za-z.-]{1,253}", host):
+        return JSONResponse({"fehler": "Die Adresse dieses Servers fehlt."}, status_code=400)
+    m = _umz_m()
+    code = m.code_neu(DATA_DIR, host, PORT, m.eigene_abdruecke(), _umz_ziele())
+    event(f"Umzug vorbereitet von {ip}")
+    zweig = REPO_BRANCH if _re.fullmatch(r"[\w./-]+", REPO_BRANCH) else "main"
+    return JSONResponse({"ok": True, "befehl": f"curl -fsSL https://raw.githubusercontent.com/{REPO}/{zweig}/debian/install-server.sh | bash -s -- --umzug {code}"
+                         + ("" if zweig == "main" else f" --zweig {zweig}")}, headers={"Cache-Control": "no-store"})
+
+
+@_tool("umzug", "Umzug von Jarvis auf einen anderen Server. aktion status|platz (wie viel Platz braucht Jarvis, was belegt wie viel)|abbrechen. "
+                "Den Umzug vorbereiten geht nur im Fenster „Umzug“ (Passwort nötig)",
+       {"aktion": ("text", True, "status|platz|abbrechen")}, "kritisch", group="Umzug")
+async def _t_umzug(a, ctx):
+    akt = _pc_norm(str(a.get("aktion") or ""))
+    return {"ok": True, "meldung": await _umz_abbrechen() if akt.startswith("abb") else await umz_text(akt.startswith("pla"))}
+
+
+TOOLS["umzug"]["lesen_wenn"] = lambda a: not _pc_norm(str(a.get("aktion") or "")).startswith("abb")
+TOOLS["umzug"]["ask"] = lambda a: "Den laufenden Server-Umzug abbrechen"
+TOOL_BEREICHE.append(("umzug", "Umzug", ("umzug",), ("umzug", "umziehen", "neuer server", "neuen server"),
+                      "Jarvis auf einen anderen Server umziehen: Stand, Platzbedarf, abbrechen"))
+_TB_NAME["umzug"] = "Umzug"
+
+_R_UMZ = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:"
+                     r"(?P<ab>(?:brich|stopp\w*|beende)\s+(?:den\s+)?(?:server-?\s?)?umzug(?:\s+ab)?)|"
+                     r"(?P<platz>wie\s?viel\s+(?:platz|speicher(?:platz)?)\s+(?:brauchst|belegst|brauchen\s+wir|braucht\s+jarvis|belegt\s+jarvis)(?:\s+du)?(?:\s+(?:für\s+den\s+umzug|auf\s+(?:dem|einem)\s+(?:neuen\s+)?server))?)|"
+                     r"(?P<stand>(?:wie\s+(?:läuft|weit\s+ist)|was\s+macht|status\s+(?:vom|zum)?)\s*(?:der\s+|dein\s+)?(?:server-?\s?)?umzug)|"
+                     r"(?P<los>(?:starte|beginne|plane|bereite|mach)\s+(?:den\s+|einen\s+)?(?:server-?\s?)?umzug(?:\s+vor)?|zieh\w*\s+(?:auf\s+(?:den|einen)\s+(?:neuen|anderen)\s+server\s+um|um\s+auf\s+(?:den|einen)\s+(?:neuen|anderen)\s+server))"
+                     r")\s*[?.!]*\s*$", _re.I)
+_umz_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Umzug per Sprache
+    m = _R_UMZ.match(text or "") if len(text or "") < 120 and not PREFS_UPSTREAM and not _listen_active(dev) else None
+    if not m:
+        return await _umz_prev_phase2(text, dev)
+    try:
+        s = await _umz_abbrechen() if m["ab"] else await umz_text(bool(m["platz"])) if not m["los"] else \
+            _umz_moeglich() or "Im Fenster Umzug gibst du dein HUD-Passwort ein und bekommst den fertigen Befehl für den neuen Server."
+    except Exception as exc:  # noqa: BLE001
+        s = f"Das ging nicht: {str(exc)[:200]}"
+    return {"handled": True, "say": s, "display": s, **({"show": {"type": "web", "title": "Umzug", "url": "/j/umzug/fenster"}} if m["los"] else {})}
+
+
+_UMZ_HTML = r"""<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Umzug</title><style>
+:root{--acc:#22d3ee;--bg:#050b14;--pan:rgba(16,30,46,.75);--txt:#dbe7f3;--mut:#8aa0b5;--rot:#ff4d5e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 system-ui,sans-serif;padding:12px}
+h2{font-size:15px;margin:0 0 8px;color:var(--acc);letter-spacing:.04em}.k{background:var(--pan);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:12px;margin:0 0 12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}button{white-space:nowrap;background:rgba(34,211,238,.12);color:var(--txt);border:1px solid rgba(34,211,238,.4);border-radius:8px;padding:7px 12px;cursor:pointer;font:inherit}
+button:disabled{opacity:.5}input{background:#0b1624;color:var(--txt);border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:7px 9px;font:inherit;min-width:0;flex:1 1 180px}
+.mut{color:var(--mut);font-size:12px}.gut{color:#4ade80}.warn{color:#fbbf24}.fe{color:#fca5a5}ol,ul{margin:4px 0;padding-left:20px}li{margin:4px 0}
+.b{display:grid;grid-template-columns:minmax(0,1fr) 90px;gap:2px 8px;margin:7px 0}.b>span:nth-child(2){text-align:right}.b>div{grid-column:1/-1;height:7px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden}.b i{display:block;height:100%;background:var(--acc)}
+pre{background:#02060c;border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:170px;overflow:auto;user-select:all}</style></head><body>
+<div id="alles" class="mut">Lade …</div>
+<script>
+const $=s=>document.querySelector(s),dev=(()=>{try{return localStorage.getItem("jarvis.device")||""}catch{return""}})();
+const E=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const gb=b=>(b>=1e9?(b/1e9).toFixed(1)+" GB":Math.round(b/1e6)+" MB").replace(".",",");
+const post=b=>fetch("/j/umzug",{method:"POST",headers:{"content-type":"application/json","x-jarvis-device":dev},body:JSON.stringify(b)}).then(r=>r.json());
+let befehl="",alt="";
+async function kopiere(t,b){let ok=false;try{await navigator.clipboard.writeText(t);ok=true}catch{const a=document.createElement("textarea");a.value=t;document.body.append(a);a.select();ok=document.execCommand("copy");a.remove()}b.textContent=ok?"✓ Kopiert":"Bitte markieren und kopieren";setTimeout(()=>b.textContent="Kopieren",2500)}
+const bar=(n,b,g)=>`<div class="b"><span>${E(n)}</span><span>${gb(b)}</span><div><i style="width:${Math.max(1,100*b/(g||1))}%"></i></div></div>`;
+function platz(p){if(!p)return `<div class="row"><button id="messen">Platz messen</button><span class="mut">Dauert je nach Datenmenge ein paar Minuten.</span></div>`;
+ return p.teile.map(t=>bar(t.name,t.bytes,p.bedarf)).join("")+bar("Programme (werden neu installiert)",p.programme,p.bedarf)+`<p><b>Zusammen etwa ${gb(p.bedarf)}</b>, dazu mindestens 10 GB Reserve auf dem neuen Server.</p>`+
+ (p.ordner.length?`<div class="mut">Die größten Ordner bei den Daten:</div>`+p.ordner.map(o=>bar(o.name,o.bytes,p.ordner[0].bytes)).join(""):"")+
+ `<div class="mut">Minecraft, andere AMP-Instanzen und simulierte PCs zählen hier nicht mit.</div>`+(p.unlesbar.length?`<div class="warn mut">${p.unlesbar.length} Dateien kann Jarvis nicht lesen, sie kämen nicht mit: ${E(p.unlesbar.slice(0,3).join(", "))}</div>`:"");}
+function zeigeAlt(s){
+ if(s.grund)return `<div class="k"><h2>UMZUG</h2><div class="warn">${E(s.grund)}</div></div>`;
+ return `<div class="k"><h2>JARVIS AUF EINEN ANDEREN SERVER UMZIEHEN</h2>${s.text?`<p class="gut">${E(s.text)}</p><div class="row"><button id="ab">Umzug abbrechen</button><span class="mut">Der Code gilt bis ${new Date(s.bis*1000).toLocaleString("de-DE",{weekday:"short",hour:"2-digit",minute:"2-digit"})} Uhr.</span></div>`:""}
+ <ol><li>Auf dem neuen Server <b>Debian 12 oder 13</b> installieren, sonst nichts.</li><li>Hier das HUD-Passwort eingeben und den Befehl holen.
+ <div class="row" style="margin-top:6px"><input id="pw" type="password" placeholder="HUD-Passwort" autocomplete="current-password"><input id="ad" value="${E(s.adresse)}" title="Unter dieser Adresse erreicht der neue Server diesen hier" placeholder="Adresse dieses Servers"><button id="los">Befehl holen</button></div><div id="msg" class="fe mut"></div>
+ ${befehl?`<pre id="bef">${E(befehl)}</pre><div class="row"><button id="kop">Kopieren</button><span class="warn mut">Der Befehl gibt Zugriff auf alle Daten. Nicht weitergeben.</span></div>`:""}</li>
+ <li>Auf dem neuen Server per SSH als <b>root</b> anmelden, den Befehl einfügen, Enter.</li><li>Warten. Jarvis läuft hier weiter und ist nur am Ende ein paar Minuten weg.</li></ol>
+ <div class="mut">Passwort, App, PC und Uhr bleiben, wie sie sind. Die alte Adresse geht weiter. Hier wird nichts gelöscht: Klappt etwas nicht, startet Jarvis hier wieder. Danach rechnet dieser Server im Cluster mit, Minecraft und andere AMP-Instanzen laufen unverändert.</div></div>
+ <div class="k"><h2>WAS BELEGT WIE VIEL?</h2>${s.misst?`<div class="mut">Ich messe gerade …</div>`:platz(s.platz)}</div>`;}
+function zeigeNeu(s){const z=(ok,t,h)=>`<li><span class="${ok?"gut":"warn"}">${ok?"✓":"!"}</span> ${t}${!ok&&h?`<div class="mut">${h}</div>`:""}</li>`;
+ return `<div class="k"><h2>JARVIS IST HIERHER UMGEZOGEN</h2><ul style="list-style:none;padding:0">${z(!!s.fertig,s.fertig?"Umzug fertig seit "+new Date(s.fertig*1000).toLocaleString("de-DE"):"Umzug noch nicht abgeschlossen","Auf diesem Server ansehen: jarvis umzug")}
+ ${z(s.rechnet,s.rechnet?"Der alte Server rechnet im Cluster mit":"Der alte Server meldet sich nicht im Cluster","Läuft dort die Jarvis-Instanz in AMP? Sie muss an bleiben, sie leitet auch die alte Adresse weiter.")}
+ ${s.amp?z(s.tunnel!==false,s.tunnel===false?"AMP auf dem alten Server ist nicht erreichbar":"AMP auf dem alten Server wird von hier gesteuert","Läuft dort die Jarvis-Instanz in AMP?"):""}
+ ${s.domains.map(d=>z(false,`<b>${E(d)}</b> zeigt noch auf den alten Server`,`Beim Domain-Anbieter den A-Eintrag auf <b>${E(s.ip)}</b> ändern. Bis dahin leitet der alte Server weiter.`)).join("")}</ul></div>
+ <div class="k"><h2>SIMULIERTE PCS UND HANDYS HOLEN</h2><p>Auf diesem Server per SSH als root eingeben. Statt root geht auch ein anderer Benutzer mit sudo.</p><pre>${E(s.pcs)}</pre><div class="row"><button id="kop2">Kopieren</button></div></div>`;}
+async function load(){let s;try{s=await(await fetch("/j/umzug",{cache:"no-store"})).json()}catch{return}
+ const f=document.activeElement;if(f&&f.tagName==="INPUT"&&(f.value||"").length&&alt)return;const h=s.art==="neu"?zeigeNeu(s):zeigeAlt(s);if(h===alt)return;const pw=$("#pw")?$("#pw").value:"";alt=h;$("#alles").className="";$("#alles").innerHTML=h;if($("#pw"))$("#pw").value=pw;window._s=s}
+async function holen(){const b=$("#los");b.disabled=true;$("#msg").textContent="";let j;try{j=await post({aktion:"code",passwort:$("#pw").value,adresse:$("#ad").value.trim()})}catch{j={fehler:"Server nicht erreichbar"}}b.disabled=false;
+ if(j.befehl){befehl=j.befehl;$("#pw").value="";document.activeElement&&document.activeElement.blur();load()}else $("#msg").textContent=j.fehler||"Das ging nicht."}
+document.addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;if(b.id==="los")holen();else if(b.id==="kop")kopiere(befehl,b);else if(b.id==="kop2")kopiere(window._s.pcs,b);
+ else if(b.id==="messen"){b.disabled=true;b.textContent="Messe …";post({aktion:"messen"}).then(load,load)}else if(b.id==="ab"){b.disabled=true;befehl="";await post({aktion:"abbrechen"}).catch(()=>0);load()}});
+document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="pw")holen()});
+load();setInterval(()=>{if(!document.hidden)load()},5000);
+</script></body></html>"""
+
+
+@app.get("/j/umzug/fenster")
+async def j_umzug_fenster():
+    return HTMLResponse(_UMZ_HTML)
+
+
+for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
+    app.router.routes.remove(_r)
+    app.router.routes.insert(_wk_fallback_index(), _r)
 
 
 if __name__ == "__main__":

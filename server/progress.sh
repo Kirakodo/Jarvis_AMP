@@ -2,6 +2,8 @@
 # Die Konsole zeigt nur ganze Zeilen. Lange Schritte melden sich deshalb regelmaessig mit einer neuen Zeile,
 # damit man sieht, dass nichts haengt.
 
+# So aktualisiert man von Hand: in AMP per Knopf, auf dem reinen Debian-Server per Befehl
+UPDATEN="'Update' klicken"; [[ "${JARVIS_BETRIEB:-}" == debian ]] && UPDATEN="'jarvis update' ausführen"
 PROGRESS_EVERY="${JARVIS_PROGRESS_EVERY:-10}"   # Sekunden zwischen zwei Meldungen
 
 _mb() { awk -v b="${1:-0}" 'BEGIN { if (b >= 1073741824) printf "%.1f GB", b/1073741824; else if (b > 0 && b < 1048576) printf "%.0f KB", b/1024; else printf "%.0f MB", b/1048576 }'; }
@@ -49,7 +51,7 @@ dl() {
   start=$SECONDS
   total=0
   if command -v curl >/dev/null 2>&1; then
-    total=$(curl -fsSLI --connect-timeout 20 "$url" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="content-length:" {v=$2} END {print v+0}')
+    total=$(curl -fsSLI --connect-timeout 20 "$url" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="content-length:" {v=$2} END {print v+0}') || total=0   # nur für die Anzeige, darf die Installation nicht beenden
     curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 -o "$out" "$url" &
   else
     wget -q --tries=5 --timeout=60 -O "$out" "$url" &

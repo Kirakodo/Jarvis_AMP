@@ -47,7 +47,7 @@ retry() {  # retry <befehl...>: bis zu 4 Versuche mit Pause
     echo "Download fehlgeschlagen, neuer Versuch $((n + 1))/4 in $((n * 15)) s ..."
     sleep $((n * 15))
   done
-  echo "FEHLER: Download nach 4 Versuchen fehlgeschlagen. Bitte später erneut 'Update' klicken."
+  echo "FEHLER: Download nach 4 Versuchen fehlgeschlagen. Bitte später erneut $UPDATEN."
   return 1
 }
 
@@ -155,11 +155,9 @@ echo "[3/12] Piper-Sprachdienst"
 [[ -d tts/.venv ]] || leise "$UV" venv --python 3.12 tts/.venv
 if will piper; then BUSY_WATCH="$UV_CACHE_DIR" retry busy "Piper installieren" leise "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts; fi
 V=de_DE-thorsten-high
-if [[ ! -s "tts/voices/$V.onnx" ]]; then
-  base="https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high"
-  dl "$base/$V.onnx" "tts/voices/$V.onnx"
-  dl "$base/$V.onnx.json" "tts/voices/$V.onnx.json"
-fi
+for f in "$V.onnx" "$V.onnx.json"; do   # einzeln prüfen: Brach es dazwischen ab, fehlte die zweite Datei sonst für immer
+  [[ -s "tts/voices/$f" ]] || { dl "https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/$f" "tts/voices/$f.teil"; mv "tts/voices/$f.teil" "tts/voices/$f"; }
+done
 # Natuerlichere lokale Stimmen: Kyutai Pocket TTS (Deutsch, CPU, fertige Sprecher, kein Stimmklonen). Torch nur als CPU-Version.
 # Fehler stoeren nicht: dann spricht weiter Piper. Modell (~0,5 GB) einmal vorab laden, damit die erste Antwort nicht wartet.
 if [[ "${JARVIS_POCKET:-1}" == "1" ]] && will pocket; then
@@ -318,7 +316,7 @@ if ! will weltblick; then
 elif [[ "$WB_ON" == "0" ]]; then
   echo "  Weltblick ist aus (JARVIS_WELTBLICK=0)."
 elif ! wb_install; then
-  echo "  WARNUNG: Weltblick konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut 'Update' klicken."
+  echo "  WARNUNG: Weltblick konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
 fi
 
 rm -rf tools/tailscale  # frueher genutzt, nicht mehr noetig
@@ -364,7 +362,7 @@ elif [[ "$S3_ON" == "0" ]]; then
   rm -f scan3d/ready
 elif ! s3_install; then
   rm -f scan3d/ready
-  kaputt scan3d "3D-Scan lokal konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut 'Update' klicken."
+  kaputt scan3d "3D-Scan lokal konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
 fi
 
 will colmap && echo "[9/12] 3D-Scan Photogrammetrie (COLMAP + OpenMVS, beim ersten Mal ca. 1-2 GB)"
@@ -408,7 +406,7 @@ elif [[ "$PG_ON" == "0" ]]; then
 elif mkdir -p scan3d && ! pg_install 2>&1 | tee scan3d/pgm-install.log; then
   rm -f scan3d/pgm/ready
   { date "+%d.%m. %H:%M"; grep -v "^\s*$" scan3d/pgm-install.log | tail -n 6; } > scan3d/pgm-error.txt   # zeigt die 3D-Scan-Seite an
-  echo "  WARNUNG: Photogrammetrie konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut 'Update' klicken."
+  echo "  WARNUNG: Photogrammetrie konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
 else
   rm -f scan3d/pgm-error.txt
 fi
@@ -428,7 +426,7 @@ elif [[ "$SL_ON" == "0" ]]; then
   rm -f slicer/ready
 elif ! BUSY_WATCH="$R/slicer" busy "PrusaSlicer laden" bash "$R/app/server/slicer_install.sh" "$R"; then
   rm -f slicer/ready
-  echo "  WARNUNG: Der Slicer konnte nicht installiert werden. Jarvis läuft trotzdem, im 3D-Designer gehen dann STL/3MF für den eigenen Slicer. Später erneut 'Update' klicken."
+  echo "  WARNUNG: Der Slicer konnte nicht installiert werden. Jarvis läuft trotzdem, im 3D-Designer gehen dann STL/3MF für den eigenen Slicer. Später erneut $UPDATEN."
 fi
 if [[ -d slicer/root.alt ]]; then
   if [[ -f slicer/ready ]]; then rm -rf slicer/root.alt; GELADEN+=("PrusaSlicer")
@@ -445,7 +443,7 @@ elif [[ "$CR_ON" == "0" ]]; then
   rm -f crucible/ready
 elif ! node_install || ! BUSY_WATCH="$R/crucible" busy "Crucible laden" bash "$R/app/server/crucible_install.sh" "$R"; then
   rm -f crucible/ready
-  kaputt crucible "Crucible konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut 'Update' klicken."
+  kaputt crucible "Crucible konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
 fi
 
 will ruflo && echo "[12/12] Ruflo (KI-Team der Programmier-KI, ca. 350 MB)"
@@ -456,7 +454,7 @@ elif [[ "$(setting JARVIS_RUFLO)" == "0" ]]; then
   rm -f ruflo/ready
 elif ! node_install || ! BUSY_WATCH="$R/ruflo" busy "Ruflo laden" bash "$R/app/server/ruflo_install.sh" "$R"; then
   rm -f ruflo/ready
-  echo "  WARNUNG: Ruflo konnte nicht installiert werden. Jarvis läuft trotzdem, Programmier-Aufträge auch. Später erneut 'Update' klicken."
+  echo "  WARNUNG: Ruflo konnte nicht installiert werden. Jarvis läuft trotzdem, Programmier-Aufträge auch. Später erneut $UPDATEN."
 fi
 
 will ecc && echo "  ECC (Fachwissen der Programmier-KI, ca. 40 MB)"
@@ -465,7 +463,7 @@ if ! will ecc; then :
 elif [[ "$(setting JARVIS_ECC)" == "0" ]]; then
   echo "  ECC ist aus (JARVIS_ECC=0)."
 elif ! PY "$R/app/server/hud/assets/jarvis_ecc.py" installieren "$R/ecc"; then
-  echo "  WARNUNG: ECC konnte nicht geladen werden. Jarvis läuft trotzdem. Später erneut 'Update' klicken."
+  echo "  WARNUNG: ECC konnte nicht geladen werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
 elif ! node_install || ! BUSY_WATCH="$R/ecc" busy "AgentShield laden" bash "$R/app/server/ecc_install.sh" "$R"; then
   echo "  WARNUNG: AgentShield konnte nicht installiert werden. ECC geht trotzdem."
 fi
