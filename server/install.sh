@@ -381,9 +381,14 @@ pg_install() {
     chmod +x $mm.part && mv $mm.part $mm
   fi
   if [[ ! -x scan3d/pgm/bin/colmap || ! -x scan3d/pgm/bin/DensifyPointCloud ]]; then
-    rm -rf scan3d/pgm
-    MAMBA_ROOT_PREFIX="$R/scan3d/mamba" BUSY_WATCH="$R/scan3d/mamba" retry busy "COLMAP und OpenMVS installieren (dauert einige Minuten)" "$mm" create -y -q -p "$R/scan3d/pgm" \
-      --override-channels -c conda-forge colmap openmvs || return 1
+    # Ohne Vorgabe nimmt micromamba neben OpenMVS das alte COLMAP 3.8. Reihe 4 ist mit run_photo.py geprueft; passt sie hier nicht, nimmt er irgendeine.
+    local spec da=""
+    for spec in "colmap>=4.2,<5" colmap; do
+      rm -rf scan3d/pgm
+      MAMBA_ROOT_PREFIX="$R/scan3d/mamba" BUSY_WATCH="$R/scan3d/mamba" retry busy "COLMAP und OpenMVS installieren (dauert einige Minuten)" "$mm" create -y -q -p "$R/scan3d/pgm" \
+        --override-channels -c conda-forge "$spec" openmvs && { da=1; break; }
+    done
+    [[ -n "$da" ]] || return 1
     rm -rf scan3d/mamba/pkgs   # Download-Zwischenspeicher, spart Platz
   fi
   # Startet COLMAP? (Ausgabe pruefen, der Rueckgabewert von "help" ist nicht bei jeder Version 0)
