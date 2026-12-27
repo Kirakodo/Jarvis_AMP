@@ -77352,14 +77352,17 @@ def _r1_preloader_usb():
         return None
 
 
-def _r1_usb_fastboot(dev) -> bool:
+def _r1_usb_fastboot(dev, senden_ohne_ready: bool = False) -> bool:
     """FASTBOOT über die Bulk-Endpunkte der CDC-Datenschnittstelle senden (wartet auf READY)."""
     import usb.util as _uu  # noqa: PLC0415
     try:
         cfg = dev.get_active_configuration()
     except Exception:  # noqa: BLE001
-        dev.set_configuration()
-        cfg = dev.get_active_configuration()
+        try:  # WinUSB kennt „aktive Konfiguration“ nicht (NotImplementedError) -> Konfiguration 1 aus dem Deskriptor
+            cfg = dev[0]
+        except Exception:  # noqa: BLE001
+            dev.set_configuration()
+            cfg = dev.get_active_configuration()
     intf = next((i for i in cfg if i.bInterfaceClass == 0x0A), None) or next(iter(cfg))
     try:
         if os.name != "nt" and dev.is_kernel_driver_active(intf.bInterfaceNumber):
@@ -77374,14 +77377,15 @@ def _r1_usb_fastboot(dev) -> bool:
                                      and _uu.endpoint_type(e.bmAttributes) == _uu.ENDPOINT_TYPE_BULK)
         got = b""
         t0 = time.time()
-        while b"READY" not in got and time.time() - t0 < 4:
+        while b"READY" not in got and time.time() - t0 < (1.5 if senden_ohne_ready else 4):
             try:
-                got += bytes(ep_in.read(64, timeout=1000))
+                got += bytes(ep_in.read(64, timeout=300 if senden_ohne_ready else 1000))
             except Exception:  # noqa: BLE001
                 pass
-        if b"READY" not in got:
+        if b"READY" not in got and not senden_ohne_ready:
             return False
-        ep_out.write(b"FASTBOOT", timeout=2000)
+        # Der R1-Preloader wartet nur kurz: kam „READY“ nicht rechtzeitig an, trotzdem senden (er liest Befehle, schadet nicht)
+        ep_out.write(b"FASTBOOT", timeout=1000)
         return True
     finally:
         _uu.release_interface(dev, intf.bInterfaceNumber)
@@ -78910,16 +78914,39 @@ def _r1_flash_mtk(job: dict, log, d: Path, backup: bool, an: str) -> Path | None
     return bdir
 
 
-R1_DEV_HINWEIS = ("R1 einschalten (rabbitOS mit Entwicklermodus) und per USB-Datenkabel anstecken. Fragt der R1 nach USB-Debugging: "
-                  "„Zulassen“ tippen. Kommt nichts: R1 mit dem offiziellen Rabbit Flash Tool (Chrome) in den Fastboot-Modus bringen.")
+R1_DEV_HINWEIS = ("R1 ausschalten (Einstellungen › Ausschalten), USB-Kabel abziehen, bis der Bildschirm dunkel ist, wieder einstecken. "
+                  "Jarvis schaltet ihn dann selbst in den Fastboot-Modus. Zeigt er nur die Lade-Animation: nochmal abziehen und einstecken.")
+R1_PRELOADER_PID = 0x20FF  # Start-Modus des Rabbit R1 (Echo/andere MediaTek-Geräte: 2000) -> nur an diese Kennung FASTBOOT senden
 
 
 def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
     """Entwicklermodus-Weg: R1 per adb in den Bootloader (fastboot) schicken oder warten, bis er dort ist (Rabbit Flash Tool)."""
     t0, gesagt, gesendet, versuche, z, m = time.time(), "", 0.0, 0, _ziel("r1"), _geraeteschutz()
+    fehler_pl, n_pl = "", 0
+    job["hinweis"] = R1_DEV_HINWEIS
+    log("Warte auf den R1. Jarvis fängt ihn beim Einstecken im Start-Modus ab und schaltet ihn selbst in den Fastboot-Modus "
+        "(wie das Rabbit Flash Tool, nur aus Jarvis). Läuft rabbitOS mit USB-Debugging, geht es auch per adb.")
     while time.time() - t0 < wait:
         if job.get("abbrechen") and job.get("abbrechbar", True):
             raise _R1Stop()
+        # ~2 s lang alle 0,03 s nach dem Start-Modus des R1 schauen (er zeigt ihn nur kurz), dann einmal adb/fastboot fragen
+        t1 = time.time()
+        while time.time() - t1 < 2:
+            udev = _r1_preloader_usb()
+            if udev is not None and udev.idProduct == R1_PRELOADER_PID:
+                n_pl += 1
+                try:
+                    _r1_usb_fastboot(udev, senden_ohne_ready=True)
+                    log("R1 im Start-Modus erkannt: FASTBOOT gesendet.")
+                    job["hinweis"] = "Gleich im Fastboot-Modus …"
+                    time.sleep(1.5)
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    msg = f"{type(exc).__name__}: {str(exc)[:140]}"
+                    if msg != fehler_pl:
+                        fehler_pl = msg
+                        log("Start-Modus erkannt, FASTBOOT ging nicht: " + msg)
+            time.sleep(0.03)
         st = _r1_state()
         zs = st["zustand"]
         if zs in ("keins", "unklar", "fastboot_unklar") and (e := _r1_nur_echo()):  # nie einen Echo umflashen
@@ -78946,8 +78973,8 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
             log(job["hinweis"])
         elif zs == "adb" and time.time() - gesendet > 60:
             if versuche >= 3:
-                raise RuntimeError("Der R1 startet jedes Mal wieder normal statt in den Fastboot-Modus. Ist der Entwicklermodus frei? "
-                                   "Sonst den R1 mit dem offiziellen Rabbit Flash Tool in den Fastboot-Modus bringen und nochmal starten.")
+                raise RuntimeError("Der R1 startet jedes Mal wieder normal statt in den Fastboot-Modus. Bitte ausschalten, Kabel ab und "
+                                   "wieder einstecken: Jarvis fängt ihn dann im Start-Modus ab.")
             gesendet, versuche = time.time(), versuche + 1
             _ziel_binden("r1", st)
             z.ok.add(st["geraet"])  # im Fastboot-Modus hat er dieselbe Seriennummer
@@ -78955,16 +78982,8 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
             c, out = _r1_adb("reboot", "bootloader", timeout=30)
             if c != 0:
                 log("adb reboot bootloader: " + out.strip()[-200:])
-        elif zs == "preloader" and gesagt != zs:
-            gesagt = zs
-            log("Der R1 ist im Start-Modus. Für den Entwicklermodus-Weg bitte normal einschalten (rabbitOS) und anstecken.")
-        elif zs == "keins" and not gesagt:
-            gesagt = zs
-            job["hinweis"] = R1_DEV_HINWEIS
-            log("Warte auf den R1 (adb oder fastboot) …")
-        time.sleep(2)
-    raise RuntimeError("Der R1 kam nicht in den Fastboot-Modus. Ist der Entwicklermodus in rabbitOS frei und USB-Debugging an? "
-                       "Sonst den R1 mit dem offiziellen Rabbit Flash Tool in den Fastboot-Modus bringen und nochmal starten.")
+    raise RuntimeError("Der R1 kam nicht in den Fastboot-Modus" + (f" (Start-Modus {n_pl}-mal gesehen, letzter Fehler: {fehler_pl})" if n_pl else
+                       " (Start-Modus nie gesehen: Datenkabel? anderer USB-Anschluss?)") + ". Bitte das Protokoll an Claude schicken.")
 
 
 def _r1_flash(job: dict, log, a: dict) -> str:
