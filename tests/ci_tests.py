@@ -300,7 +300,7 @@ def main() -> int:
         print("::endgroup::", flush=True)
         zeiten.append((t["name"], dauer, ok))
         if not ok:
-            print(f"::error::ROT: {t['name']}", flush=True)
+            print(f"ROT im ersten Versuch: {t['name']}", flush=True)
             rot.append(t["name"])
 
     # Wackelige Tests: ein zweiter Versuch, wenn nur wenige rot sind. Ein echter Fehler fällt auch beim zweiten Mal durch.
@@ -314,6 +314,9 @@ def main() -> int:
                 print(f"::warning::WACKELIG (erst rot, dann grün): {t['name']}", flush=True)
                 wackelig.append(t["name"])
                 rot.remove(t["name"])
+
+    for name in rot:   # erst hier als Fehler melden: sonst steht bei einem grünen Lauf trotzdem „ROT“ auf der Seite
+        print(f"::error::ROT: {name}", flush=True)
 
     print("\nErgebnis:")
     for name, dauer, ok in zeiten:
