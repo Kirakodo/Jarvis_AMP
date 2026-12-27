@@ -44,7 +44,7 @@ LISTE: list[dict] = [
          fest="Kommt passend mit OpenJarvis mit.", info="Spracherkennung"),
     dict(id="scan3d", name="3D-Scan (TripoSR)", gruppe="3D", weg="live", quelle={"art": "uv", "py": S3_PY, "laeufe": [[["torch"], "cpu"], [SCAN3D, ""]]},
          info="PyTorch und Pakete für ein 3D-Modell aus einem Foto"),
-    dict(id="colmap", name="COLMAP + OpenMVS", gruppe="3D", weg="live", quelle={"art": "conda", "paket": "colmap"}, info="3D-Modell aus vielen Fotos"),
+    dict(id="colmap", name="COLMAP + OpenMVS", gruppe="3D", weg="live", quelle={"art": "conda", "paket": "colmap", "unter": 5}, info="3D-Modell aus vielen Fotos"),
     dict(id="slicer", name="PrusaSlicer", gruppe="3D", weg="live", quelle={"art": "apt", "paket": "prusa-slicer"}, info="Druckdateien für den 3D-Drucker"),
     dict(id="crucible", name="Crucible", gruppe="3D", weg="live", quelle={"art": "npm", "paket": "@codepawlhq/crucible"}, info="3D-Szenen und Videos"),
     dict(id="adb", name="ADB", gruppe="Geräte", weg="live", quelle={"art": "android", "paket": "platform-tools"}, info="Verbindung zu Android-Geräten"),
@@ -124,7 +124,12 @@ def neueste(q: dict) -> str:
         d = json.loads(hole("https://nodejs.org/dist/index.json")[1])
         return next((x["version"].lstrip("v") for x in d if x["version"].startswith(f"v{q['reihe']}.")), "")
     if art == "conda":
-        return str(json.loads(hole(f"https://api.anaconda.org/package/conda-forge/{q['paket']}")[1]).get("latest_version") or "")
+        d = json.loads(hole(f"https://api.anaconda.org/package/conda-forge/{q['paket']}")[1])
+        best = ""
+        for v in [str(x) for x in d.get("versions") or [d.get("latest_version") or ""]]:
+            if re.fullmatch(r"\d+(\.\d+)*", v) and int(v.split(".")[0]) < q.get("unter", 10 ** 6) and (not best or neuer(v, best)):
+                best = v
+        return best
     if art == "android":
         return android_version(hole("https://dl.google.com/android/repository/repository2-3.xml")[1], q["paket"])
     if art == "apt":

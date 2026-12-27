@@ -4,6 +4,7 @@ Dazu (nur Linux) install.sh und start.sh mit einzelnen Bausteinen: nur das Gewä
 Ohne Internet, mit nachgebauten Quellen. Aufruf: python tests/bausteine_test.py
 """
 import asyncio
+import importlib.util as _iu
 import json
 import os
 import re
@@ -93,10 +94,20 @@ m.hole = hole
 q = {e["id"]: e["quelle"] for e in m.LISTE}
 check(m.neueste(q["ollama"]) == "0.30.0" and m.neueste(q["ghidra"]) == "12.3" and m.neueste(q["llamacpp"]) == "b13800", "GitHub-Releases über die Weiterleitung")
 check(m.neueste(q["node"]) == "24.30.0" and m.neueste(q["adb"]) == "37.0.1", "Node bleibt in der Reihe 24, ADB nur stabile Versionen")
+WEB["https://api.anaconda.org/package/conda-forge/colmap"] = ("", json.dumps({"latest_version": "5.0.1", "versions": ["3.8", "4.10.0", "4.2.1", "5.0.1", "4.11.0rc1"]}).encode())
+check(m.neueste(q["colmap"]) == "4.10.0", "COLMAP bleibt in der Reihe, die mit dem 3D-Scan geprüft ist")
+del WEB["https://api.anaconda.org/package/conda-forge/colmap"]
 aus = "Resolved 3 packages\n - numpy==2.0.0\n + numpy==2.1.0\n - pypdf==5.0\n + pypdf==6.0\n + segno==1.6\n - pillow-heif==1.0\n + pillow_heif==1.1\n"
 check([(p["name"], p["neu"]) for p in m.uv_lesen(aus, ["pypdf", "pillow-heif", "segno"])] == [("pypdf", "6.0"), ("pillow_heif", "1.1")], "uv-Vorschau: nur genannte Pakete, nur wirklich neuere")
 
 inst = (ROOT / "server/install.sh").read_text(encoding="utf-8")
+check(f'"colmap>=4.2,<{q["colmap"]["unter"]}"' in inst, "install.sh verlangt dieselbe COLMAP-Reihe (sonst kommt neben OpenMVS wieder 3.8)")
+# COLMAP 4 schreibt die Hilfe nach stderr: ohne sie fehlt der CPU-Schalter und der 3D-Scan stürzt ohne Bildschirm ab
+sp = _iu.spec_from_file_location("run_photo", ROOT / "server/scan3d/run_photo.py")
+rp = _iu.module_from_spec(sp)
+sp.loader.exec_module(rp)
+rp.subprocess = type("S", (), {"run": staticmethod(lambda *a, **k: subprocess.CompletedProcess(a, 0, "", "  --FeatureExtraction.use_gpu arg (=1)"))})
+check(rp.gpu_off(rp.colmap_opts("colmap", "feature_extractor", {}), "FeatureExtraction", "SiftExtraction") == ["--FeatureExtraction.use_gpu", "0"], "3D-Scan: COLMAP 4 rechnet auf der CPU")
 for p in [*m.ZUSATZ, *m.SCAN3D, "capstone>=6.0.0a5", "pocket-tts", "tokenizers<1", "piper-tts"]:
     if p not in inst:
         check(False, f"Paket {p} steht nicht (mehr) in install.sh")

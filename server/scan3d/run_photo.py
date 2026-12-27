@@ -73,7 +73,8 @@ def run(cmd: list[str], log: Path, p0: int, p1: int, text: str, est: float, env:
 def colmap_opts(colmap: str, sub: str, env: dict) -> str:
     """Hilfe-Text eines COLMAP-Befehls (die Namen der Optionen haben sich zwischen Versionen geändert)."""
     try:
-        return subprocess.run([colmap, sub, "-h"], capture_output=True, text=True, env=env, timeout=60).stdout
+        r = subprocess.run([colmap, sub, "-h"], capture_output=True, text=True, env=env, timeout=60)
+        return r.stdout + r.stderr  # COLMAP 4 schreibt die Hilfe nach stderr, 3.x nach stdout
     except Exception:  # noqa: BLE001
         return ""
 
