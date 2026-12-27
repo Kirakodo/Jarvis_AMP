@@ -454,9 +454,10 @@ elif ! node_install || ! BUSY_WATCH="$R/ruflo" busy "Ruflo laden" bash "$R/app/s
   echo "  WARNUNG: Ruflo konnte nicht installiert werden. Jarvis läuft trotzdem, Programmier-Aufträge auch. Später erneut 'Update' klicken."
 fi
 
-echo "  ECC (Fachwissen der Programmier-KI, ca. 40 MB)"
+will ecc && echo "  ECC (Fachwissen der Programmier-KI, ca. 40 MB)"
 # Nur Texte von github.com/affaan-m/ECC (MIT) mit Pruefsumme, dazu AgentShield. Hooks und Installer von ECC laufen nie. Aus mit JARVIS_ECC=0.
-if [[ "$(setting JARVIS_ECC)" == "0" ]]; then
+if ! will ecc; then :
+elif [[ "$(setting JARVIS_ECC)" == "0" ]]; then
   echo "  ECC ist aus (JARVIS_ECC=0)."
 elif ! PY "$R/app/server/hud/assets/jarvis_ecc.py" installieren "$R/ecc"; then
   echo "  WARNUNG: ECC konnte nicht geladen werden. Jarvis läuft trotzdem. Später erneut 'Update' klicken."
