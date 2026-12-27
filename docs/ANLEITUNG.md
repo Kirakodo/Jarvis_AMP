@@ -1085,6 +1085,10 @@ Ist das Gedächtnis noch leer, sagt die Ansicht das. Das Netz wächst, je mehr J
 - Passt bei „Was weißt du über …“ nichts aus dem Gedächtnis, antwortet Jarvis normal statt „nichts gespeichert“.
 - Fragen ans Gedächtnis beantwortet das Modell auf deinem Server, die Einträge gehen dafür nicht an eine Internet-KI. Das kann ein paar Minuten dauern. Hast du im Chat fest ein Modell gewählt, antwortet dieses.
 
+### Früher geschickte Bilder wiederfinden
+
+„Ich hatte dir mal ein Bild von … geschickt, zeig es mir" oder „… was war das genau?": Jarvis sucht im Bild, im Text darauf, im Dateinamen und in dem Gespräch, in dem du es geschickt hast. Er zeigt das Bild wieder an und sagt, was er damals dazu gesagt hat. Passt ein Bild nur zeitlich zur alten Antwort, sagt er „vermutlich".
+
 ### Gedächtnis ordnen und zurücksetzen
 
 Jarvis ordnet jeden Eintrag einem **Thema** zu (z. B. ein Medikament, eine Person, die Wohnung) und speichert dazu ein kurzes **Detail**.

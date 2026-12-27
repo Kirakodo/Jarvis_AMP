@@ -4476,6 +4476,8 @@ async def history_add(request: Request):
         if m.get("ts") and _q("SELECT 1 FROM messages WHERE device=? AND ts=? AND role=?", (dev, ts, role), one=True):
             continue  # schon importiert
         _q("INSERT INTO messages(ts, device, role, content) VALUES(?, ?, ?, ?)", (ts, dev, role, content))
+        for fid in [int(x) for x in (m.get("files") if isinstance(m.get("files"), list) else [])[:50] if str(x).isdigit()]:
+            _q("INSERT OR IGNORE INTO msg_files(ts, device, fid) VALUES(?, ?, ?)", (ts, dev, fid))  # welches Bild gehört zu dieser Nachricht
         n += 1
     return JSONResponse({"ok": True, "added": n})
 
@@ -31089,6 +31091,8 @@ def nf_history(q: str, limit: int = 8) -> list[dict]:
        {"suche": ("text", True, ""), "anzahl": ("ganz", False, "")}, "lesen")
 async def _t_verlauf_suchen(a, ctx):
     rows = nf_history(a["suche"], int(a.get("anzahl") or 8))
+    if not rows:  # nicht wörtlich gefunden: mit Wortstämmen, Synonymen und getrennt geschriebenen Wörtern
+        return {"treffer": [f"{_nf_ago(m['ts'])} {m['wer']}: {m['text'][:300]}" for m in msg_search(a["suche"], int(a.get("anzahl") or 8))]}
     return {"treffer": [f"{_nf_ago(r['ts'])} {'Du' if r['role'] == 'user' else 'Jarvis'} ({_dev_name(r['device'])}): {r['content'][:200]}" for r in rows]}
 
 
@@ -93693,8 +93697,32 @@ def _memx_terms(q: str, extra: list[str] | None = None) -> list[dict]:
             if any(st == _memx_stem(k) or w == k for k in keys):
                 for x in keys | more:
                     syn |= _memx_forms(x)
-        out.append({"w": w, "forms": forms, "syn": syn - forms, "extra": w not in words})
+        out.append({"w": w, "forms": forms, "syn": syn - forms, "extra": w not in words, **_memx_teile(w)})
     return out[:20]
+
+
+def _memx_teile(w: str) -> dict:
+    """Lange deutsche Wörter in zwei Teile zerlegen, an jeder möglichen Stelle ("gartenhandschuh" -> "garten" + "handschuh"), damit auch
+    "Garten Handschuhe", "Garten-Handschuhe" und "Handschuhe für den Garten" gefunden werden. ganz = Schreibweisen des Wortstamms."""
+    st = _memx_stem(w)
+    if len(st) < 8 or not st.isalpha():
+        return {}
+    ganz = {st, _norm_de(st)}
+    return {"ganz": ganz, "teile": {(x[:i], x[i:]) for x in ganz for i in range(4, len(x) - 3)}}
+
+
+def _memx_teile_treffer(low: str, t: dict) -> float:
+    """1.0 = das Wort steht getrennt geschrieben da, 0.6 = beide Teile nah beieinander, 0 = nichts."""
+    best = 0.0
+    for a, b in t.get("teile") or ():
+        if b not in low or a.removesuffix("s") not in low:
+            continue
+        if _re.search(rf"\b{a}[\s\-–_/]+{b}", low):
+            return 1.0
+        a2 = a.removesuffix("s")  # Fugen-s: "Geburtstagskarte" -> "Karte zum Geburtstag"
+        if len(a2) >= 5 and len(b) >= 5 and _re.search(rf"\b{a2}.{{0,80}}\b{b}|\b{b}.{{0,80}}\b{a2}", low, _re.S):
+            best = 0.6
+    return best
 
 
 def _memx_cover(text: str, terms: list[dict]) -> tuple[float, int]:
@@ -93706,14 +93734,17 @@ def _memx_cover(text: str, terms: list[dict]) -> tuple[float, int]:
     base = [t for t in terms if not t["extra"]] or terms
     s, direct = 0.0, 0
     for t in base:
-        if any(f in low or f in low2 for f in t["forms"]):
+        teile = 0.0 if any(f in low or f in low2 for f in t["forms"]) else _memx_teile_treffer(low, t)
+        if not teile and any(f in low or f in low2 for f in t["forms"]) or teile == 1.0:
             s += 1.0
             direct += 1
+        elif teile:
+            s += teile
         elif t["syn"] and any(f in low or f in low2 for f in t["syn"]):
             s += 0.75
     extra = [t for t in terms if t["extra"]]
     if extra and s < len(base):  # zusätzliche Suchwörter (Werkzeug/KI) helfen, wenn die Frage-Wörter fehlen
-        hit = sum(1 for t in extra if any(f in low or f in low2 for f in t["forms"]))
+        hit = sum(1 for t in extra if any(f in low or f in low2 for f in t["forms"]) or _memx_teile_treffer(low, t))
         s = max(s, 0.75 * len(base) * min(1.0, hit / max(1, min(3, len(extra)))))
     return s / len(base), direct
 
@@ -93728,7 +93759,14 @@ def _memx_like(terms: list[dict], col: str, syn: bool = True) -> tuple[str, list
     pats_l = sorted(pats)[:80]
     if not pats_l:
         return "", []
-    return "(" + " OR ".join(f"{col} LIKE ?" for _ in pats_l) + ")", [f"%{p}%" for p in pats_l]
+    # Zusammengesetztes Wort, im Text getrennt geschrieben: grob über Anfang und Ende vorsortieren, genau prüft _memx_cover
+    paare: set[tuple[str, str]] = set()
+    for t in terms:
+        for w in t.get("ganz") or ():
+            paare |= {(w[:4], w[-4:]), (w[:1].upper() + w[1:4], w[-4:])}
+    paare_l = sorted(paare)[:40]
+    return ("(" + " OR ".join([f"{col} LIKE ?" for _ in pats_l] + [f"({col} LIKE ? AND {col} LIKE ?)" for _ in paare_l]) + ")",
+            [f"%{p}%" for p in pats_l] + [f"%{x}%" for p in paare_l for x in p])
 
 
 def _memx_kw_facts(q: str, terms: list[dict], kinds=None, since=None, until=None, statuses=("ok", "neu"), limit: int = 4000) -> list[dict]:
@@ -93844,9 +93882,9 @@ def _docx_match(terms: list[dict]) -> str:
     words = {w.replace('"', "") for w in words if len(w) >= 3}
     if not words:
         return ""
-    if _docx["mode"] == "trigram":
-        return " OR ".join(f'"{w}"' for w in sorted(words)[:60])
-    return " OR ".join(f'"{w}"*' for w in sorted(words)[:60])
+    st = "" if _docx["mode"] == "trigram" else "*"
+    teile = sorted({(a.removesuffix("s"), b) for t in terms for a, b in t.get("teile") or ()})[:120]
+    return " OR ".join([f'"{w}"{st}' for w in sorted(words)[:60]] + [f'("{a}"{st} AND "{b}"{st})' for a, b in teile])
 
 
 def doc_search(q: str, k: int = 6, extra: list[str] | None = None, terms: list[dict] | None = None) -> list[dict]:
@@ -93898,11 +93936,14 @@ def msg_search(q: str, k: int = 6, extra: list[str] | None = None, terms: list[d
     if not cond:
         return []
     out = []
-    for r in _q(f"SELECT id, ts, device, role, content FROM messages WHERE {cond} ORDER BY ts DESC LIMIT 400", tuple(args)):
+    for r in _q(f"SELECT id, ts, device, role, content FROM messages WHERE {cond} ORDER BY ts DESC LIMIT 2000", tuple(args)):
         cov, direct = _memx_cover(r["content"], terms)
         if cov > 0:
+            sc = cov + 0.05 * min(direct, 3) + (0.1 if r["role"] == "assistant" else 0)
+            if r["role"] == "assistant" and len(r["content"]) < 900 and _MEMX_LEER.search(r["content"]):
+                sc *= 0.3  # frühere "nicht gefunden"-Antworten verdrängen sonst die echte
             out.append({"art": "gespräch", "ts": r["ts"], "wer": "Nutzer" if r["role"] == "user" else "Jarvis",
-                        "text": _memx_snip(r["content"], terms), "score": cov + 0.05 * min(direct, 3) + (0.1 if r["role"] == "assistant" else 0)})
+                        "text": _memx_snip(r["content"], terms), "score": sc})
     cond2, args2 = _memx_like(terms, "result")
     try:
         for r in _q(f"SELECT id, ts, text, result FROM tasks WHERE {cond2} ORDER BY ts DESC LIMIT 100", tuple(args2)):
@@ -93921,7 +93962,8 @@ def _memx_snip(text: str, terms: list[dict], size: int = 1400) -> str:
     if len(text) <= size:
         return text
     low = text.lower()
-    pos = [low.find(f) for t in terms for f in (t["forms"] | t["syn"]) if low.find(f) >= 0]
+    pos = [low.find(f) for t in terms for f in (t["forms"] | t["syn"]) if low.find(f) >= 0] \
+        or [m.start() for t in terms for a, b in t.get("teile") or () for m in [_re.search(rf"\b{a}[\s\-–_/]+{b}", low)] if m]
     i = max(0, min(pos) - size // 3) if pos else 0
     return ("…" if i else "") + text[i:i + size] + ("…" if i + size < len(text) else "")
 
@@ -94189,6 +94231,17 @@ _MEMX_NOACCESS = _re.compile(r"(keinen? zugriff|liegt mir nicht vor|liegen mir n
 _DE_STOP.update({"bereits", "schau", "schaue", "schauen", "nachschauen", "nachsehen", "guck", "gucke", "viele", "vielen", "hatte",
                  "hatten", "hattest", "bisher", "mal", "gerade", "eben", "ebend", "meinte", "meinst", "liegt", "liegen", "weiß",
                  "weiss", "finde", "findest", "such", "suche", "durchsuche", "nach", "nochmal", "wirklich", "sicher", "insgesamt"})
+# Wörter, die nur sagen, DASS etwas gesucht wird ("Ich hatte dir mal ein Bild von X geschickt, kannst du mir das geben oder sagen, was das war").
+# Als Suchwörter treffen sie fast jeden Eintrag und verdrängen den echten.
+_MEMX_WEICH = set("""bild bilder bildern bildes foto fotos photo photos screenshot screenshots selfie geschickt schicken schick schicke gesendet senden
+    hochgeladen hochladen gezeigt zeigen zeig zeige geben gib gebe gegeben sagen sagst gesagt nennen waren warst wars damals früher frueher letztens neulich
+    könntest koenntest könnte kannste würdest möchte moechte will wollte haben etwas irgendwas irgendwann irgendwo wieder wiederfinden finden gefunden
+    raussuchen heraussuchen erinnerst erinnere drauf darauf gewesen dieses dieser diese diesen welches wusstest gezeigten sir oder""".split())
+_MEMX_ZEITWORT = _re.compile(r"^(vor|heute|gestern|vorgestern|letzten?|vergangenen?|vorigen?|tag\w*|woche\w*|monat\w*|zwei|drei|vier|fünf|sechs|montag|dienstag|"
+                             r"mittwoch|donnerstag|freitag|samstag|sonntag|\d+)$")
+# Antwort sagt, dass nichts da ist
+_MEMX_LEER = _re.compile(r"(nichts|nicht|keine?[nms]?\b[^.!?\n]{0,60}) (\w+ )?(gefunden|gespeichert|finden|vorliegen|vorhanden)|finde ich (\w+ ){0,4}(nicht|nichts|kein\w*)\b|"
+                         r"keinen? zugriff|(erneut|noch ?mal|noch einmal|neues foto|neues bild)[^.!?\n]{0,20}(hoch|schick|senden)", _re.I)
 _memx_terms_p0 = _memx_terms
 
 
@@ -94201,7 +94254,9 @@ def _memx_fix_typo(w: str) -> str:
 
 
 def _memx_terms(q: str, extra: list[str] | None = None) -> list[dict]:  # noqa: F811
-    q2 = " ".join(_memx_fix_typo(w) for w in _re.findall(r"[\wäöüß]+", q or ""))
+    ws = [_memx_fix_typo(w) for w in _re.findall(r"[\wäöüß]+", q or "")]
+    fest = [w for w in ws if w.lower() not in _MEMX_WEICH]
+    q2 = " ".join(fest if _terms(" ".join(fest)) or extra else ws)  # Füllwörter nur, wenn sonst nichts übrig ist
     return _memx_terms_p0(q2, [_memx_fix_typo(str(x).lower()) for x in (extra or [])])
 
 
@@ -94212,7 +94267,7 @@ def _memx_active(terms: list[dict], texts: list[str]) -> list[dict]:
         return terms
     lows = [(t or "").lower() for t in texts]
     lows2 = [_norm_de(x).replace(" ", "") for x in lows]
-    keep = [t for t in terms if any(any(f in a or f in b for f in (t["forms"] | t["syn"])) for a, b in zip(lows, lows2))]
+    keep = [t for t in terms if any(any(f in a or f in b for f in (t["forms"] | t["syn"])) or _memx_teile_treffer(a, t) for a, b in zip(lows, lows2))]
     return keep or terms
 
 
@@ -131558,6 +131613,267 @@ load();setInterval(()=>{if(!document.hidden)load()},5000);
 @app.get("/j/umzug/fenster")
 async def j_umzug_fenster():
     return HTMLResponse(_UMZ_HTML)
+
+
+# =====================================================================
+# Früher geschickte Bilder wiederfinden (Sven, 27.12.: "Ich hatte dir mal ein Bild von … geschickt, kannst du mir das Bild geben
+# oder sagen, was das genau war" -> "habe ich leider nicht gefunden", obwohl Jarvis es am selben Bild schon benannt hatte)
+#   Ursachen: 1. Zusammengesetzte Wörter: "Gartenhandschuhe" fand "Garten Handschuhe" nicht (behoben in _memx_terms/_memx_cover).
+#   2. Füllwörter wie "Bild", "geschickt", "sagen" zählten als Suchwörter und verdrängten den echten Treffer (_MEMX_WEICH).
+#   3. Ein Bild war nur über seine eigene Beschreibung auffindbar, nie über das Gespräch dazu, und ausgeben konnte Jarvis es nicht.
+# bilder_suchen() sucht über Beschreibung/Text im Bild, Dateiname, die Aufgabe und das Gespräch, in dem es geschickt wurde.
+# =====================================================================
+_BILD_WORT = _re.compile(r"\b(bild(er|ern|es)?|fotos?|photos?|screenshots?|selfies?)\b", _re.I)
+_BILD_SCHICK = _re.compile(r"\b(geschickt|gesendet|gesandt|hochgeladen|gezeigt|angehängt|fotografiert)\b", _re.I)
+_BILD_NICHT = _re.compile(r"\b(e-?mails?|mails?|sms|push|nachrichten?|whatsapp|kameras?|webcam\w*)\b", _re.I)
+_BILD_JETZT = _re.compile(r"\b(gerade|soeben|eben|jetzt)\b", _re.I)  # eben erst angehängt: das steht schon im Gespräch
+_BILD_GEBEN = _re.compile(r"\b(gib|geben|gebe|zeig\w*|schick(e|en)?|sehen|her(aus)?suchen|raussuchen|such\w*|finde\w*|brauche?|wieder ?haben|öffne\w*)\b", _re.I)
+BILD_GENAU = 0.9      # ab hier passt der Treffer wirklich zur Frage
+BILD_NACH_MIN = 20    # so lange nach dem Hochladen gilt ein Gespräch noch als "dazu", wenn die Zuordnung nicht gespeichert ist
+
+
+def _bild_frage(text: str) -> bool:
+    """Fragt der Nutzer nach etwas, das er früher geschickt/gezeigt hat?"""
+    t = text or ""
+    if not _BILD_SCHICK.search(t) or _BILD_JETZT.search(t) or (_BILD_NICHT.search(t) and not _BILD_WORT.search(t)):
+        return False
+    return bool(_BILD_WORT.search(t) or _re.search(r"\b(dir|jarvis)\b", t, _re.I))
+
+
+def _bild_ist(f: dict | None) -> bool:
+    return bool(f) and (str(f.get("mime") or "").startswith("image/") or Path(str(f.get("name") or "")).suffix.lower() in IMG_EXT)
+
+
+def _bild_init() -> None:
+    _q("CREATE TABLE IF NOT EXISTS msg_files (ts REAL, device TEXT, fid INTEGER, PRIMARY KEY(ts, device, fid))")
+
+
+def _bild_gespraeche() -> list[dict]:
+    """Was zu welcher Datei gesprochen wurde: [{fids, ts, text}], aus Aufgaben mit Dateien, Unterhaltungen und Verlauf."""
+    out: list[dict] = []
+    try:
+        for r in _q("SELECT ts, text, result, files FROM tasks WHERE files IS NOT NULL AND files NOT IN ('', '[]') ORDER BY ts DESC LIMIT 3000"):
+            ids = [int(x["id"]) for x in _json.loads(r["files"]) if isinstance(x, dict) and str(x.get("id")).isdigit()]
+            out.append({"fids": ids, "ts": r["ts"], "frage": r["text"] or "", "antwort": r["result"] or ""})
+    except Exception as exc:  # noqa: BLE001
+        print(f"Bilder, Aufgaben: {exc}", flush=True)
+
+    def dazu(msgs: list[dict], i: int) -> str:
+        """Antworten nach der Nachricht i, bis die nächste Datei kommt (höchstens 4 Nachrichten)."""
+        teile = []
+        for m in msgs[i + 1:i + 5]:
+            if m.get("files"):
+                break
+            if m.get("role") == "assistant" and not _MEMX_LEER.search(str(m.get("content") or "")):
+                teile.append(str(m.get("content") or ""))
+        return "\n".join(teile)
+    conv = _kv_get(_HUD_CONVS_KEY, {}) or {}
+    for c in (conv.get("convs") or []) if isinstance(conv, dict) else []:
+        msgs = [m for m in c.get("msgs") or [] if isinstance(m, dict)]
+        for i, m in enumerate(msgs):
+            ids = [int(f["id"]) for f in (m.get("files") if isinstance(m.get("files"), list) else []) if isinstance(f, dict) and str(f.get("id")).isdigit()]
+            if ids:
+                out.append({"fids": ids, "ts": float(m.get("ts") or 0) or float(c.get("ts") or 0) / 1000, "frage": str(m.get("content") or ""), "antwort": dazu(msgs, i)})
+    for r in _q("SELECT ts, device, GROUP_CONCAT(fid) AS fids FROM msg_files GROUP BY ts, device ORDER BY ts DESC LIMIT 3000"):
+        msgs = _q("SELECT role, content FROM messages WHERE device=? AND ts>=? AND ts<? ORDER BY ts LIMIT 5", (r["device"], r["ts"], r["ts"] + 3600))
+        if msgs:
+            out.append({"fids": [int(x) for x in r["fids"].split(",")], "ts": r["ts"], "frage": msgs[0]["content"], "antwort": dazu(msgs, 0)})
+    return out
+
+
+def _bild_suche(q: str, extra: list[str] | None = None, k: int = 6) -> dict:
+    """{"bilder": [{fid, name, ts, score, grund, text, da}], "gesagt": [frühere Antworten ohne auffindbares Bild]}"""
+    low = (q or "").lower()
+    treffer: dict[int, dict] = {}
+    dateien: dict[int, dict] = {}
+
+    def dazu(fid: int, score: float, grund: str, text: str = "", ts: float = 0.0) -> None:
+        f = dateien.get(fid)
+        if f is None:
+            f = dateien[fid] = _q("SELECT id, ts, name, mime, path, origin, summary FROM files WHERE id=?", (fid,), one=True) or {}
+        if not _bild_ist(f):
+            return
+        alt = treffer.get(fid)
+        if alt and alt["score"] >= score:
+            if text and grund == "gespräch" and not alt.get("gespraech"):
+                alt["gespraech"] = text
+            return
+        treffer[fid] = {"fid": fid, "name": f["name"], "ts": ts or f["ts"], "score": round(score, 3), "grund": grund, "text": text or f.get("summary") or "",
+                        "gespraech": text if grund == "gespräch" else (alt or {}).get("gespraech", ""), "da": Path(f["path"] or "").is_file(), "selbst": f.get("origin") != "onedrive"}
+    terms = _memx_terms(q, extra)
+    zeit = _parse_range(low, _dt.datetime.now(_tz()))
+    t0, t1 = (zeit[0].timestamp(), zeit[1].timestamp()) if zeit else (0.0, time.time() + 60)
+    if zeit:  # "gestern", "letzte Woche": nur der Zeitraum, nicht als Suchwort
+        terms = [t for t in terms if not _MEMX_ZEITWORT.match(t["w"])]
+    if not terms or all(t["w"] in _MEMX_WEICH for t in terms):  # "das Bild, das ich dir gestern geschickt habe": die neuesten
+        rows = _q("SELECT id FROM files WHERE ts>=? AND ts<? AND COALESCE(origin,'')!='onedrive' AND mime LIKE 'image/%' ORDER BY ts DESC LIMIT ?", (t0, t1, k))
+        for r in rows:
+            dazu(r["id"], BILD_GENAU if zeit and len(rows) == 1 else 0.7, "zeitraum")
+        return {"bilder": list(treffer.values()), "gesagt": []}
+    for d in doc_search(q, 60, terms=terms):
+        dazu(d["fid"], min(1.0, _memx_cover(d["text"] + " " + d["name"], terms)[0]), "bild", _memx_snip(d["text"], terms, 500))
+    cond, args = _memx_like(terms, "name")
+    for r in _q(f"SELECT id, name FROM files WHERE {cond} ORDER BY ts DESC LIMIT 200", tuple(args)) if cond else []:
+        dazu(r["id"], _memx_cover(r["name"], terms)[0], "name")
+    zugeordnet: list[str] = []
+    for g in _bild_gespraeche():
+        cov = _memx_cover(g["frage"] + "\n" + g["antwort"], terms)[0]
+        if cov > 0:
+            zugeordnet.append(g["antwort"])
+            for fid in g["fids"]:
+                dazu(fid, cov, "gespräch", _memx_snip(g["antwort"] or g["frage"], terms, 500), g["ts"])
+    # Frühere Antworten ohne gespeicherte Zuordnung: das Bild, das kurz davor hochgeladen wurde (nur "vermutlich")
+    gesagt = []
+    for m in msg_search(q, 12, terms=terms):
+        cov = _memx_cover(m["text"], terms)[0]
+        if m["wer"] == "Nutzer" or cov < 0.6 or _MEMX_LEER.search(m["text"]) or any(m["text"][:80] in z for z in zugeordnet if z):
+            continue
+        nah = _q("SELECT id, ts FROM files WHERE ts>? AND ts<=? AND COALESCE(origin,'')!='onedrive' AND mime LIKE 'image/%' ORDER BY ts DESC LIMIT 1",
+                 (m["ts"] - BILD_NACH_MIN * 60, m["ts"]), one=True)
+        if nah:
+            dazu(nah["id"], 0.8 * cov, "zeitlich", _memx_snip(m["text"], terms, 500))
+        if t0 <= m["ts"] < t1:
+            gesagt.append({"ts": m["ts"], "score": cov, "text": _memx_snip(m["text"], terms, 500)})
+    lst = [b for b in treffer.values() if t0 <= b["ts"] < t1 and b["score"] >= 0.5]
+    lst.sort(key=lambda b: (-b["score"], not b["selbst"], -b["ts"]))  # bei Gleichstand zuerst, was er selbst geschickt hat
+    if lst:
+        lst = [b for b in lst if b["score"] >= 0.75 * lst[0]["score"]][:k]
+    return {"bilder": lst, "gesagt": gesagt[:3]}
+
+
+async def bilder_suchen(q: str, extra: list[str] | None = None, ki: bool = False) -> dict:
+    r = await asyncio.to_thread(_bild_suche, q, extra)
+    if ki and not r["bilder"] and not r["gesagt"]:  # nichts gefunden: noch einmal mit Suchwörtern der KI
+        mehr = await _memx_ai_terms(q)
+        if mehr:
+            r = await asyncio.to_thread(_bild_suche, q, [*(extra or []), *mehr])
+    return r
+
+
+def _bild_show(r: dict, titel: str = "Deine Bilder") -> dict | None:
+    items = [{"src": f"/j/files/{b['fid']}/raw", "thumb": f"/j/files/{b['fid']}/raw", "title": f"{b['name']} ({_memx_date(b['ts'])})", "credit": "von dir geschickt"}
+             for b in r["bilder"] if b["da"]]
+    return {"type": "images", "title": titel, "items": items} if items else None
+
+
+_BILD_GRUND = {"bild": "steht im Bild bzw. in seiner Beschreibung", "name": "Dateiname passt", "gespräch": "darüber habt ihr beim Schicken gesprochen",
+               "zeitlich": "nur vermutlich: kurz vor dieser Antwort geschickt", "zeitraum": "passt zum Zeitraum"}
+
+
+def _bild_zeilen(r: dict) -> list[str]:
+    z = [f"{b['name']}, {_memx_date(b['ts'])} ({_BILD_GRUND[b['grund']]}{'' if b['da'] else '; Bilddatei fehlt'}): {b['text'][:500]}"
+         + (f" | Damals gesagt: {b['gespraech'][:500]}" if b.get("gespraech") and b["gespraech"] != b["text"] else "") for b in r["bilder"]]
+    return z + [f"Frühere Antwort von Jarvis vom {_memx_date(g['ts'])}: {g['text']}" for g in r["gesagt"]]
+
+
+def _bild_antwort(r: dict) -> str:
+    """Antwort ohne KI, wenn die KI trotz Treffer "nicht gefunden" sagt. Leer = kein sicherer Treffer."""
+    genau = [b for b in r["bilder"] if b["score"] >= BILD_GENAU]
+    if genau:
+        b = genau[0]
+        wort = " ".join((b.get("gespraech") or b["text"]).split())[:400]
+        return (f"Ich habe es doch gefunden, {USER_TITLE}: das Bild „{b['name']}“ vom {_memx_date(b['ts'])}." + (f" Dazu ist gespeichert: {wort}" if wort else "")
+                + ("" if b["da"] else " Die Bilddatei selbst ist nicht mehr da."))
+    g = next((g for g in r["gesagt"] if g["score"] >= BILD_GENAU), None)
+    if g:
+        return (f"Dazu habe ich etwas gefunden, {USER_TITLE}. Am {_memx_date(g['ts'])} sagte ich Ihnen: {' '.join(g['text'].split())[:400]}"
+                + (" Das Bild dazu ist vermutlich das, was ich hier zeige." if any(b["da"] for b in r["bilder"]) else " Das Bild selbst finde ich nicht mehr."))
+    return ""
+
+
+@_tool("bilder_finden", "Bilder/Fotos/Screenshots wiederfinden, die der Nutzer Jarvis früher geschickt hat, und sie ihm wieder zeigen. Sucht im Bildinhalt, "
+                        "im Text auf dem Bild und in den Gesprächen dazu. Immer nehmen bei 'ich hatte dir mal ein Bild von … geschickt'.",
+       {"suche": ("text", True, "was auf dem Bild war, am besten der ganze Satz des Nutzers"), "begriffe": ("text", False, "weitere Suchwörter, mit Komma getrennt"),
+        "zeigen": ("text", False, "nein = nur beschreiben, nicht anzeigen")}, "lesen")
+async def _t_bilder_finden(a, ctx):
+    extra = [w.strip() for w in _re.split(r"[,;\n]+", str(a.get("begriffe") or "")) if w.strip()]
+    r = await bilder_suchen(str(a.get("suche") or ""), extra, ki=True)
+    if not r["bilder"] and not r["gesagt"]:
+        return {"treffer": 0, "ergebnis": "Kein passendes Bild gefunden, auch nicht in den Gesprächen."}
+    out = {"treffer": len(r["bilder"]), "gefunden": _bild_zeilen(r)}
+    show = _bild_show(r)
+    if show and str(a.get("zeigen") or "").strip().lower() not in ("nein", "false", "0", "aus"):
+        out["_client"] = {"show": show}
+        out["hinweis"] = "Die Bilder werden dem Nutzer gerade gezeigt."
+    return out
+
+
+# Die KI nimmt für solche Fragen meist gedaechtnis: dort die Bilder gleich mitliefern
+_bild_prev_gedaechtnis = TOOLS["gedaechtnis"]["fn"]
+
+
+async def _t_gedaechtnis_bilder(a, ctx):
+    out = await _bild_prev_gedaechtnis(a, ctx)
+    frage = str(a.get("frage") or "")
+    if _bild_frage(frage) or _bild_frage(str((ctx or {}).get("text") or "")):
+        extra = [w.strip() for w in _re.split(r"[,;\n]+", str(a.get("begriffe") or "")) if w.strip()]
+        r = await bilder_suchen(frage, extra)
+        if r["bilder"]:
+            out = {**out, "bilder": _bild_zeilen(r), "treffer": int(out.get("treffer") or 0) + len(r["bilder"])}
+            out.pop("hinweis", None)
+    return out
+
+
+TOOLS["gedaechtnis"]["fn"] = _t_gedaechtnis_bilder
+
+_bild_prev_chat_context = _chat_context
+
+
+async def _chat_context(hist: list[dict], text: str, dev: str) -> str:  # noqa: F811 - Treffer stehen schon vor der Antwort da
+    system = await _bild_prev_chat_context(hist, text, dev)
+    if PREFS_UPSTREAM or not _bild_frage(text) or not _flag(_secrets_load(), "mem_context", True):
+        return system
+    try:
+        z = _bild_zeilen(await bilder_suchen(text))
+    except Exception as exc:  # noqa: BLE001
+        print(f"Bilder suchen: {exc}", flush=True)
+        return system
+    if z:
+        system += ("\n\nDer Nutzer fragt nach etwas, das er dir früher geschickt hat. Das hast du dazu gespeichert (antworte damit, sag nicht, du hättest "
+                   "nichts gefunden; bei „nur vermutlich“ sag das dazu; Bilder zeigt bilder_finden):\n- " + "\n- ".join(z)[:7000])
+    return system
+
+
+_bild_prev_agent_events = agent_events
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811 - Bild mitgeben, "nicht gefunden" bei Treffern berichtigen
+    asked = str(ctx.get("text") or "")
+    async for ev in _bild_prev_agent_events(convo, ctx, stream):
+        if ev.get("t") == "done" and not ev.get("confirm") and not PREFS_UPSTREAM and _bild_frage(asked):
+            try:
+                leer = bool(_MEMX_LEER.search(str(ev.get("text") or "")))
+                r = await bilder_suchen(asked, ki=leer)
+                client = dict(ev.get("client") or {})
+                neu = _bild_antwort(r) if leer else ""
+                show = _bild_show({"bilder": [b for b in r["bilder"] if b["score"] >= (0.6 if neu or not leer else BILD_GENAU)]})
+                if show and "show" not in client and (neu or _BILD_GEBEN.search(asked)):
+                    client["show"] = show
+                    ev = {**ev, "client": client}
+                if neu:
+                    neu = regeln_text(rules_apply_text(neu, asked), asked)
+                    event(f"Antwort berichtigt (früheres Bild gefunden): {asked[:60]}")
+                    ev = {**ev, "text": neu, "say": neu, "replace": True}
+            except Exception as exc:  # noqa: BLE001
+                print(f"Bilder zur Antwort: {exc}", flush=True)
+        yield ev
+
+
+_bild_prev_show_make = show_make
+
+
+async def show_make(text: str, dev: str, prev: dict | None = None) -> dict | None:  # noqa: F811 - "Zeig mir das Bild, das ich dir geschickt habe"
+    if not PREFS_UPSTREAM and _bild_frage(text):
+        show = _bild_show(await bilder_suchen(text, ki=True))
+        if show:
+            return rules_apply_show(show, text)
+    return await _bild_prev_show_make(text, dev, prev)
+
+
+@app.on_event("startup")
+async def _start_bilder() -> None:
+    if not PREFS_UPSTREAM:
+        _bild_init()
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
