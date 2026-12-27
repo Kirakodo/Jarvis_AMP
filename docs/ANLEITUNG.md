@@ -1395,6 +1395,8 @@ In `%USERPROFILE%\.openjarvis\`:
 - Tasten können Jarvis bedienen: Aktion **Webseite**, Adresse eintragen, Haken bei „Im Hintergrund aufrufen“ (kein Browser).
 - `http://127.0.0.1:8765/local/taste?ask=Wie wird das Wetter` stellt eine Frage, `?run=mem` öffnet ein Fenster (Name der Funktion),
   `?act=` kann `mic` (Sprechen), `still`, `stumm`, `zuhoeren`, `neu` (neuer Chat) und `zu` (alle Fenster schließen).
+- Mit dem Plugin **DevSven Status** (`python extras/streamdeck/bauen.py`, Datei doppelklicken) zeigen Tasten den echten Stand: PC-Ton, Mikrofon,
+  einzelne Programme, Musik und Video, Jarvis und Geräte aus Home Assistant. PC-Ton und Medien gehen auch ohne Jarvis.
 - Das Jarvis-Fenster muss offen sein (auch im Mini-Modus oder verdeckt), sonst zeigt die Taste ein Warndreieck.
 - Es gilt dasselbe wie beim Tippen im HUD, auch die Rückfragen. Webseiten und andere Geräte können die Tasten nicht auslösen.
 

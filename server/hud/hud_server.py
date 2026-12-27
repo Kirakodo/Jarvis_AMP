@@ -3027,7 +3027,8 @@ async def mini_mode(request: Request):
 _TASTE_ACT = ("mic", "still", "stumm", "zuhoeren", "neu", "zu")
 _TASTE_FRISCH = 10.0  # älterer Druck verfällt (HUD war zu), statt später überraschend loszulaufen
 _TASTE_WARTEN = float(os.environ.get("JARVIS_TASTE_WARTEN", "20") or 20)
-_taste: dict = {"liste": [], "hud": 0.0}
+_TASTE_HA = r"(?:light|switch|fan|input_boolean|media_player|humidifier|siren)\.[a-z0-9_]{1,120}"  # nichts Kritisches (Schloss, Tor, Heizung)
+_taste: dict = {"liste": [], "hud": 0.0, "stand": {}, "ha": {}, "will": 0.0, "auswahl": 0.0}
 
 
 def _taste_erlaubt(request: Request) -> bool:
@@ -3051,18 +3052,18 @@ def _hud_nach_vorn() -> None:
 
 
 @app.get("/local/taste")
-async def taste(request: Request, run: str = "", ask: str = "", act: str = ""):
+async def taste(request: Request, run: str = "", ask: str = "", act: str = "", ha: str = ""):
     if not _taste_erlaubt(request):
         return JSONResponse({"detail": "Nicht erlaubt"}, status_code=403)
     ask = " ".join(ask.split())
-    if sum(map(bool, (run, ask, act))) != 1 or len(ask) > 300 or (act and act not in _TASTE_ACT) \
+    if sum(map(bool, (run, ask, act, ha))) != 1 or (ha and not _re.fullmatch(_TASTE_HA, ha)) or len(ask) > 300 or (act and act not in _TASTE_ACT) \
             or (run and not _re.fullmatch(r"[a-z0-9_-]{1,30}", run)):
-        return JSONResponse({"detail": "Genau eins angeben: run, ask oder act (" + ", ".join(_TASTE_ACT) + ")"}, status_code=400)
+        return JSONResponse({"detail": "Genau eins angeben: run, ask, ha (Gerät) oder act (" + ", ".join(_TASTE_ACT) + ")"}, status_code=400)
     now = time.time()
     if now - _taste["hud"] > 5:
         return JSONResponse({"detail": "Das Jarvis-Fenster ist nicht offen"}, status_code=503)  # Stream Deck zeigt dann das Warndreieck
     _last_activity["t"] = now  # Taste gedrückt = am PC sitzt jemand: kein Selbst-Update mittendrin
-    _taste["liste"] = [e for e in _taste["liste"] if now - e["t"] < _TASTE_FRISCH][-7:] + [{"run": run, "ask": ask, "act": act, "t": now}]
+    _taste["liste"] = [e for e in _taste["liste"] if now - e["t"] < _TASTE_FRISCH][-7:] + [{"run": run, "ask": ask, "act": act, "ha": ha, "t": now}]
     if run:  # Fenster öffnen: HUD zeigen. Fragen und Ton bleiben im Hintergrund (stört kein Spiel)
         _hud_nach_vorn()
     return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
@@ -3079,9 +3080,50 @@ async def taste_warten(request: Request):
         while _taste["liste"]:
             e = _taste["liste"].pop(0)
             if now - e["t"] < _TASTE_FRISCH:
-                return JSONResponse({k: e[k] for k in ("run", "ask", "act") if e[k]}, headers={"Cache-Control": "no-store"})
+                return JSONResponse({k: e[k] for k in ("run", "ask", "act", "ha") if e.get(k)}, headers={"Cache-Control": "no-store"})
         await asyncio.sleep(0.1)
     return JSONResponse({}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/local/taste/stand")
+async def taste_stand(request: Request, ha: str = "", auswahl: int = 0):
+    """Stand für die Tasten: was Jarvis gerade tut und ob die genannten Geräte an sind. Das offene HUD liefert ihn (POST)."""
+    if not _taste_erlaubt(request):
+        return JSONResponse({"detail": "Nicht erlaubt"}, status_code=403)
+    ids = [x for x in ha.split(",") if x]
+    if len(ids) > 60 or any(not _re.fullmatch(_TASTE_HA, x) for x in ids):
+        return JSONResponse({"detail": "ha: höchstens 60 Geräte (Licht, Schalter, Ventilator, Medien)"}, status_code=400)
+    now = _taste["will"] = time.time()
+    _taste["ha"] = {k: t for k, t in _taste["ha"].items() if now - t < 60} | {k: now for k in ids}
+    if auswahl:
+        _taste["auswahl"] = now
+    st = _taste["stand"] if now - _taste["stand"].get("t", 0) < 12 else {}  # HUD zu: lieber „unbekannt“ als ein alter Stand
+    out = {"hud": bool(st), "jarvis": st.get("jarvis", {}), "ha": {k: v for k, v in st.get("ha", {}).items() if k in ids}}
+    if auswahl:
+        out["auswahl"] = st.get("auswahl", [])
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/local/taste/stand")
+async def taste_stand_neu(request: Request):
+    """Das HUD meldet seinen Stand und erfährt, welche Geräte gefragt sind. Fragt keine Taste, wartet es hier länger."""
+    if (err := _local_only(request)):
+        return err
+    try:
+        d = await request.json()
+        ha = {str(k)[:140]: str(v)[:40] for k, v in list((d.get("ha") or {}).items())[:60]}
+        jarvis = {str(k)[:20]: bool(v) for k, v in list((d.get("jarvis") or {}).items())[:20]}
+        auswahl = [{"id": str(x["id"])[:140], "name": str(x["name"])[:80]} for x in (d.get("auswahl") or [])[:2000]]
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"detail": "Kein gueltiges JSON"}, status_code=400)
+    _taste["stand"] = {"jarvis": jarvis, "ha": ha, "auswahl": auswahl or _taste["stand"].get("auswahl", []), "t": time.time()}
+    war, ende = time.time() - _taste["will"] < 10, time.time() + 4
+    await asyncio.sleep(0.7)
+    while not war and time.time() < ende and time.time() - _taste["will"] >= 4 and not await request.is_disconnected():
+        await asyncio.sleep(0.2)
+    now = time.time()
+    return JSONResponse({"ha": [k for k, t in _taste["ha"].items() if now - t < 60], "auswahl": now - _taste["auswahl"] < 15},
+                        headers={"Cache-Control": "no-store"})
 
 
 def _startup_file() -> Path | None:
@@ -6519,7 +6561,7 @@ def _ha_view(st: dict) -> dict:
 
 
 @app.get("/j/ha")
-async def ha_panel(all: int = 0, refresh: int = 0):
+async def ha_panel(all: int = 0, refresh: int = 0, ids: str = ""):
     s = _secrets_load()
     if not _ha_ready(s):
         return JSONResponse({"configured": False})
@@ -6527,7 +6569,7 @@ async def ha_panel(all: int = 0, refresh: int = 0):
     if all:
         return JSONResponse({"configured": True, "error": _ha_cache["error"],
                              "entities": sorted((_ha_view(x) for x in states), key=lambda e: e["id"])})
-    want = _lines(s.get("ha_entities"))
+    want = ids.split(",")[:60] if ids else _lines(s.get("ha_entities"))
     by_id = {x["entity_id"]: x for x in states}
     return JSONResponse({"configured": True, "error": _ha_cache["error"],
                          "entities": [_ha_view(by_id[e]) for e in want if e in by_id], "missing": [e for e in want if e not in by_id]})
