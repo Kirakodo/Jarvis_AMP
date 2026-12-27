@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.18)
+project(jarvis_helfer C CXX)
+
+# Spracherkennung: whisper.cpp (MIT), feste Version mit Prüfsumme. WHISPER_SRC = schon ausgepackte Quelle (Tests).
+set(WHISPER_VERSION_TAG v1.9.6)
+set(WHISPER_SHA256 7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445)
+
+set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+  # Jeder Prozessor bekommt zur Laufzeit die schnellste passende Fassung (alte Handys: ohne dotprod/fp16)
+  set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
+  set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
+  set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
+  add_compile_definitions(HELFER_DL)
+else()
+  set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+endif()
+
+if(WHISPER_SRC)
+  add_subdirectory(${WHISPER_SRC} whisper)
+else()
+  include(FetchContent)
+  FetchContent_Declare(whisper
+    URL https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/${WHISPER_VERSION_TAG}
+    URL_HASH SHA256=${WHISPER_SHA256})
+  FetchContent_MakeAvailable(whisper)
+endif()
+
+add_library(jarvis_helfer SHARED helfer_jni.cpp)
+target_link_libraries(jarvis_helfer PRIVATE whisper)
+if(ANDROID)
+  target_link_libraries(jarvis_helfer PRIVATE log)
+else()
+  find_package(JNI REQUIRED)
+  target_include_directories(jarvis_helfer PRIVATE ${JNI_INCLUDE_DIRS})
+endif()

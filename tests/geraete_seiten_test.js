@@ -31,6 +31,9 @@ function attrappe() {
         { id: "aabbccddee00", name: "Bad <b>oben</b>", online: false, gesehen: jetzt - 7200, version: "2.0.190", ip: "", zustand: { laut: 40, hell: 50, mikro_aus: true, dnd: false, wachwort: false, drehung: 90 } }],
       firmware: "2.0.190", job: null, wlan_gemerkt: "Heimnetz", server: "https://192.168.178.10:8443", text: "", risiko: "Die Software auf dem Display wird ersetzt.", rettung: "BOOT halten, RESET drücken.",
       schritte: ["Display prüfen", "Sicherung", "Firmware laden", "Firmware aufspielen", "Display startet", "WLAN und Server eintragen", "Verbindung prüfen"], seiten: { uhr: "Uhr" } },
+    "/j/handy": { job: null, wlan_gemerkt: "Heimnetz", nutzen: "Texterkennung und Aufnahmen laufen mit.", risiko: "Umflashen löscht alles.", text: "",
+      handys: [{ id: "hd-0123456789", name: "Samsung Galaxy S10", modell: "SM-G973F", seit: jetzt - 86400, online: true, an: true, zustand: "bereit", grund: "", akku: 81, grad: 31, app: "2.0.200", erledigt: 12, konsole: ["12:00:01 Mit Jarvis verbunden", "12:00:09 Fertig: Texterkennung in 0,8 s"] },
+        { id: "hd-0123456780", name: "Altes <b>A52</b>", modell: "SM-A525F", seit: jetzt - 86400, online: false, an: true, zustand: "", grund: "", akku: null, grad: null, app: "", erledigt: 0, konsole: [] }] },
     "/j/techo5/stand": { geraete: [{ name: "Echo Küche", verbunden: true, version: "1.2", fehler: [] }], eintrag: "", adresse: "", fingerabdruck: "" },
     "/j/ruview": { conf: true, art: "server", url: "", ok: true, msg: "", server: { eingerichtet: true, zustand: "running", laeuft: true, modus: "esp32", erlaubt: "192.168.178.0/24", version: "0.6" }, zuletzt: "gerade eben",
       hist: Array.from({ length: 180 }, (_, i) => [min - 179 + i, i > 60 && i < 150 ? 1 : 0, 1]), knoten: [{ mac: "aa:bb", nr: 1, name: "Board Wohnzimmer", chip: "ESP32-S3", ssid: "Heimnetz", fertig: true }], job: null, setup: {},
@@ -53,6 +56,9 @@ function attrappe() {
     if (m === "POST" && (D[p] || p === "/j/geraet-befehl")) {
       const b = JSON.parse(o.body || "{}"); __POST.push([p, b]);
       if (p === "/j/knoten" && b.aktion === "info") return antwort({ ok: true, daten: { modell: "Raspberry Pi 4 Model B", system: "Raspberry Pi OS", temperatur_c: 52, cpu_prozent: 12, ram_mb: [812, 3792], speicher_gb: [6.4, 29], laufzeit_h: 120, ips: ["192.168.178.70"], wlan: { ssid: "Heimnetz", signal: 74 }, jarvis: "verbunden", karte: { geraet: "sd", geschont: true, geschrieben_mb: 120, pro_tag_mb: 24 } } });
+      if (p === "/j/handy" && b.aktion === "suchen") return antwort({ ziele: [{ id: "pc1", name: "PC Büro", geraete: [
+        { serie: "R58M1234567", zustand: "adb", name: "Samsung Galaxy S20", modell: "SM-G980F", android: "13", ram_gb: 7.4, akku: 80, app: true, flash: true, flash_grund: "" },
+        { serie: "RFCX7654321", zustand: "adb", name: "Samsung Galaxy S24", modell: "SM-S921B", android: "16", ram_gb: 7.4, akku: 64, eigen: true, app: false, flash: false, app_grund: "Geschützt: In diesem Handy steckt eine SIM-Karte, es sieht nach deinem eigenen aus.", flash_grund: "x" }] }] });
       if (p === "/j/rund" && b.aktion === "suchen") return antwort({ ziele: [{ id: "pc1", name: "PC Büro", os: "windows", server: "", displays: [{ port: "COM7", mac: "aabbccddee11", jarvis: false }, { port: "COM8", mac: "aabbccddeeff", jarvis: true, name: "Schreibtisch", version: "2.0.182", ssid: "Heimnetz", wlan: true, ip: "192.168.178.90", url: "https://192.168.178.10:8443" }],
         sicherungen: [{ name: "a.bin", mb: 16, datum: "25.12.2026 21:00" }] }, { id: "k1", name: "Pi Wohnzimmer", knoten: true, displays: [], sicherungen: [] }] });
       if (p === "/j/rund" && b.aktion === "pruefen") return antwort(b.port === "COM7" ? { port: "COM7", mac: "aabbccddee11", chip: "ESP32-S3 (QFN56)", flash: "16MB", psram: "8MB", passt: true } : { passt: false, grund: "Anderes Gerät" });
@@ -106,7 +112,7 @@ function attrappe() {
       /* Ragt etwas über den Rand? (Text darf mit … enden) */
       const breit = dlg => js(d => { const b = document.querySelector(`#${d} .dlg-body`), r = b.getBoundingClientRect(); return [...b.querySelectorAll("*")].filter(e => e.checkVisibility() && !e.closest("svg, canvas, .rv-strip")).filter(e => { const q = e.getBoundingClientRect(); return q.width && q.right > r.right + 1; }).slice(0, 3).map(e => e.tagName + "." + e.className + " " + e.textContent.trim().slice(0, 30)); }, dlg);
 
-      const SEITEN = [["espdev", "esp-dlg", 3], ["knoten", "knot-dlg", 2], ["r1", "r1-dlg", 1], ["spot", "spot-dlg", 2], ["rund", "rund-dlg", 5], ["ruview", "rv-dlg", 2], ["cynetz", null, 4], ["cysig", null, 4]];
+      const SEITEN = [["espdev", "esp-dlg", 3], ["knoten", "knot-dlg", 2], ["r1", "r1-dlg", 1], ["spot", "spot-dlg", 2], ["rund", "rund-dlg", 5], ["handys", "handy-dlg", 4], ["ruview", "rv-dlg", 2], ["cynetz", null, 4], ["cysig", null, 4]];
       for (const [id, dlgFest, karten] of SEITEN) {
         await auf(id);
         const dlg = await bis(() => js(d => { const e = d ? document.getElementById(d) : [...document.querySelectorAll("section.gk-dlg")].find(x => !x.hidden && x.checkVisibility()); return e && !e.hidden && e.querySelector(".gk-su") ? e.id : ""; }, dlgFest), 8000, `${wo}: ${id} zeigt keine Kacheln`).catch(e => { ok(false, e.message); return ""; });
