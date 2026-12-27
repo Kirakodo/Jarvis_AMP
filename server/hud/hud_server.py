@@ -79851,7 +79851,8 @@ _SPOT_ASK = [
 # Sven (27.12.): firebreaks Warte-Absatz („Waiting for an Echo … hold its bootrom with `firebreak short` first …“). Solange nur er kam,
 # hat firebreak kein Gerät und nichts geschrieben: Abbrechen geht, und „short“ darin ist kein Aufruf zum Öffnen.
 _SPOT_FB_WARTEN = _re.compile(r"Waiting for|say which device|which it does|recovery and in a|answers adb|continues by itself|"
-                              r"An Echo that|never says|hold its bootrom|short` first|reads the name from its flash", _re.I)
+                              r"An Echo that|Echo that shows no light|never says|never does|hold its bootrom|short` first|short` reaches|"
+                              r"A reboot reads|reads the name from its flash", _re.I)
 
 
 # Optionen, die Jarvis firebreak mitgibt. --device gibt es nur bei „short“ (firebreak liest das Gerät sonst selbst vom Echo).
@@ -81017,8 +81018,11 @@ def _spot_t5_einrichten(job: dict, log, a: dict) -> str:
 # Sven (23.12.): „gib mir die option beides zu fläschen“: Rückweg TECHO5 -> Android (LineageOS + Jarvis-App).
 # Weg laut TECHO5 (docs/install.md): über die USB-Konsole `rebootto recovery` (TWRP), dort LineageOS aufspielen.
 # Danach wie beim Umflashen: Jarvis-App, Startbildschirm, WLAN, Anmeldung. Daten werden neu angelegt.
+# Sven (27.12.): „KEINE-ANTWORT“, obwohl TECHO5 lief. Alt: ohne _spot_env und mit `rebootto recovery` im Vordergrund (die Konsole
+# verschwindet mitten im Befehl). Jetzt wie beim Start-Abbild (_T5_BOOT): erst „echo UNIT-OK“ mit Wiederholung, dann der Neustart
+# im Hintergrund.
 _T5_KONSOLE = r"""
-import sys
+import sys, time
 sys.path.insert(0, sys.argv[1])
 from techo5lib import CONSOLE_TECHO5, Console, list_consoles
 ser = sys.argv[2]
@@ -81028,10 +81032,24 @@ if not ser:
 if not ser:
     print("KEINE-KONSOLE"); sys.exit(3)
 c = Console(ser, CONSOLE_TECHO5)
-out = c.run("rebootto recovery || /usr/local/bin/rebootto recovery", 10)
+da = False
+for _ in range(5):
+    if "UNIT-OK" in (c.run("echo UNIT-OK", 8) or ""):
+        da = True
+        break
+    time.sleep(3)
 print("SERIAL=" + ser)
-print("OK" if out is not None or c.gone else "KEINE-ANTWORT")
+if not da:
+    print("KEINE-ANTWORT"); sys.exit(4)
+c.run("sync; (sleep 2; rebootto recovery || /usr/local/bin/rebootto recovery) >/dev/null 2>&1 &", 5)
+print("OK")
 """
+
+
+# Sven (27.12.): Mit allen drei Tasten blieb der schon entsperrte Spot dunkel (Boot-ROM statt Fastboot). Deshalb keine Tasten:
+# Strom kurz weg, TECHO5 startet normal, dann „Zurück zu Android“ nochmal (die Konsole bringt ihn ins TWRP).
+_T5_FASTBOOT = ("Keine Tasten drücken. Abbrechen, Spot 30 Sekunden vom Strom nehmen (USB-Kabel stecken lassen), wieder einstecken, "
+                "warten bis die TECHO5-Uhr kommt, dann nochmal „Zurück zu Android“.")
 
 
 def _spot_android(job: dict, log, a: dict) -> str:
@@ -81044,17 +81062,21 @@ def _spot_android(job: dict, log, a: dict) -> str:
     _ziel_binden("echo", st)
     if st["zustand"] == "adb" and _r1_sh("getprop ro.lineage.version", 15).strip():
         raise RuntimeError("Am Spot läuft schon Android (LineageOS). Für Jarvis darauf: „Nur Jarvis einrichten“.")
+    konsole_ok = True
     if st["zustand"] != "twrp":
         _r1_step(job, log, "TECHO5 startet ins TWRP", 22)
         tools = _t5_werkzeuge(log)
         sich = _spot_dir() / "techo5-sicherung"
         sers = [p.name for p in sich.iterdir() if p.is_dir()] if sich.is_dir() else []
         ser = str(a.get("serial") or (sers[0] if len(sers) == 1 else ""))
-        code, out = _r1_run([_sys.executable, "-c", _T5_KONSOLE, str(tools / "tools"), ser], 60)
+        code, out = _r1_run([_sys.executable, "-c", _T5_KONSOLE, str(tools / "tools"), ser], 90, env=_spot_env())
         log(out.strip()[-300:] or f"Konsole: Code {code}")
-        if "OK" not in out.split():
-            log("Die TECHO5-Konsole antwortet nicht. Jarvis versucht TWRP über den Startmodus.")
-    _r1_step(job, log, "In TWRP starten", 30, "Klappt das nicht von selbst: Spot vom Strom, Lautstärke-leiser halten, Strom an.")
+        konsole_ok = "OK" in out.split()
+        if not konsole_ok and _spot_state()["zustand"] not in ("twrp", "fastboot", "adb"):
+            raise RuntimeError("Die TECHO5-Konsole antwortet nicht. Am Spot wurde nichts verändert. " + _T5_FASTBOOT.replace("Abbrechen, ", ""))
+    # Sven (27.12.): Konsole antwortete nicht, firebreak twrp wartete; der alte Tasten-Hinweis stimmte nicht.
+    # Fastboot am Spot laut TECHO5/XDA: alle drei Tasten halten, Strom an. firebreak macht dann selbst weiter.
+    _r1_step(job, log, "In TWRP starten", 30, _T5_FASTBOOT if not konsole_ok else "")
     _spot_twrp(job, log, 30, 34)
     job["abbrechbar"] = False
     _r1_step(job, log, "LineageOS aufspielen", 35, "Kabel und Strom stecken lassen, bis der Spot neu startet.")
