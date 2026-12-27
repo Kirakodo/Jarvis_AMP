@@ -33,7 +33,7 @@ from pathlib import Path
 REA_VERSION = "7.2.0"
 NODE_VERSION = "24.24.0"
 GHIDRA_VERSION = "12.2"
-JAVA_VERSION = "25"
+JAVA_VERSION = "25.0.5.1"
 JADX_VERSION = "1.5.6"
 _NODE = f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-"
 _MS = "https://packages.microsoft.com/ubuntu/24.04/prod/pool/main/m/msopenjdk-25/msopenjdk-25_"
@@ -44,7 +44,7 @@ PAKETE = {
         "win-x64": (_NODE + "win-x64.zip", "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"),
     },
     "java": {
-        "linux-x64": (_MS + "25.0.5.0.2-2_amd64.deb", "ad705605717c2710879999baaad3ace77966dac8dd4054a890ce70d4e4877180"),
+        "linux-x64": (_MS + "25.0.5.1-2_amd64.deb", "6aa4973ce646d53a8463f06db2a72184789ea65a22a4c3363826c5e31838072c"),
     },
     "ghidra": {
         "linux-x64": ("https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip",
