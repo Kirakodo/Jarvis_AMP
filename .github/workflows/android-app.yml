@@ -9,11 +9,12 @@
 # von dem der Zweig abgeht. Sonst überschreibt ein Testbau die echte Version (Sven 19.12.: "Versionsnummer verstellt").
 #
 # Eigene App je Gerät (Sven 19.12.: "nicht alles updaten, nur weil man etwas ändert"): gleiche App-Kennung, aber
-# eigene APK + Nummer: jarvis.apk (nur Handy), jarvis_echo.apk (Echo Spot), jarvis_r1.apk (Rabbit R1), jarvis-uhr.apk (Uhr).
+# eigene APK + Nummer: jarvis.apk (nur Handy), jarvis_echo.apk (Echo Spot), jarvis_r1.apk (Rabbit R1), jarvis-uhr.apk (Uhr),
+# jarvis_helfer.apk (alte Handys, rechnen nur für den Cluster mit, eigene App-Kennung).
 # Übergang (20.12.): Echo/R1 zusätzlich unter den alten Namen jarvis-spot.apk/jarvis-r1.apk, damit ältere Apps ihr Update finden.
 # Eine APK wird nur neu gebaut, wenn sich ihr Teil geändert hat: android/app/src/main (gemeinsam, dann alle drei),
-# android/app/src/<handy|spot|r1> (nur dieses Gerät), android/app/build.gradle + Gradle-Dateien, bzw. android/wear.
-# Der Stand jedes Baus steht unsichtbar im Release-Text (<!-- app:SHA spot:SHA r1:SHA uhr:SHA -->).
+# android/app/src/<handy|spot|r1> (nur dieses Gerät), android/app/build.gradle + Gradle-Dateien, bzw. android/wear, android/helfer.
+# Der Stand jedes Baus steht unsichtbar im Release-Text (<!-- app:SHA spot:SHA r1:SHA uhr:SHA helfer:SHA -->).
 # Änderungen nur an dieser Workflow-Datei bringen kein neues App-Update (Actions -> Run workflow baut alles neu).
 #
 # Signatur: Damit sich neue Versionen über die alte installieren lassen, braucht es immer denselben Schlüssel.
@@ -63,12 +64,12 @@ jobs:
           echo "JARVIS_VERSION=$V" >> "$GITHUB_ENV"
           echo "APP_RELEASE=$REL" >> "$GITHUB_ENV"
 
-      - name: Was hat sich geändert (Handy, Echo Spot, R1 und Uhr getrennt)
+      - name: Was hat sich geändert (Handy, Echo Spot, R1, Uhr und Helfer getrennt)
         env:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
         run: |
-          # Teile: handy (jarvis.apk), spot (jarvis_echo.apk), r1 (jarvis_r1.apk), uhr (jarvis-uhr.apk)
+          # Teile: handy (jarvis.apk), spot (jarvis_echo.apk), r1 (jarvis_r1.apk), uhr (jarvis-uhr.apk), helfer (jarvis_helfer.apk)
           BODY=""
           if [ "$APP_RELEASE" = "android-app" ] && [ "$GITHUB_EVENT_NAME" = "push" ]; then
             BODY="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/android-app" -q .body 2>/dev/null || true)"
@@ -81,22 +82,23 @@ jobs:
             [ -n "$(git diff --name-only "$from" HEAD -- "$@")" ]
           }
           NULL=0000000000000000000000000000000000000000
-          GEMEINSAM="android/build.gradle android/settings.gradle android/gradle.properties"
+          GEMEINSAM="android/build.gradle android/gradle.properties"  # ohne settings.gradle: ein neues Modul ändert die anderen Apps nicht
           APP_ALT="$(nummer Jarvis-App)"
-          for T in handy spot r1 uhr; do
+          for T in handy spot r1 uhr helfer; do
             case $T in
               handy) NAME=Jarvis-App;  MK=app;  PFADE="android/app/src/main android/app/src/handy android/app/build.gradle" ;;
               spot)  NAME=Jarvis-Spot; MK=spot; PFADE="android/app/src/main android/app/src/spot android/app/build.gradle" ;;
               r1)    NAME=Jarvis-R1;   MK=r1;   PFADE="android/app/src/main android/app/src/r1 android/app/build.gradle" ;;
               uhr)   NAME=Jarvis-Uhr;  MK=uhr;  PFADE="android/wear" ;;
+              helfer) NAME=Jarvis-Helfer; MK=helfer; PFADE="android/helfer" ;;
             esac
             BAU=1; FROM=""; V_ALT=""
             if [ -n "$BODY" ]; then
               FROM="$(marke $MK)"; V_ALT="$(nummer $NAME)"
               # Ohne Marke (erster Lauf nach der Trennung): Stand vor diesem Push; Uhr hieß vorher wie die App
               if [ -z "$FROM" ] && [ "$BEFORE" != "$NULL" ]; then FROM="$BEFORE"; fi
-              [ -n "$V_ALT" ] || [ "$T" = spot ] || [ "$T" = r1 ] || V_ALT="$APP_ALT"
-              # Spot/R1 hatten noch nie eine eigene APK: einmal bauen
+              [ -n "$V_ALT" ] || [ "$T" = spot ] || [ "$T" = r1 ] || [ "$T" = helfer ] || V_ALT="$APP_ALT"
+              # Spot/R1/Helfer hatten noch nie eine eigene APK: einmal bauen
               if [ -z "$(nummer $NAME)" ] && [ "$T" != uhr ] && [ "$T" != handy ]; then FROM=""; fi
               # shellcheck disable=SC2086
               geaendert "$FROM" $PFADE $GEMEINSAM && BAU=1 || BAU=0
@@ -108,7 +110,7 @@ jobs:
             [ "$BAU" = 0 ] || ETWAS=1
           done
           echo "BAU_ETWAS=${ETWAS:-0}" >> "$GITHUB_ENV"
-          [ -n "${ETWAS:-}" ] || echo "::notice::Nichts an Handy-, Spot-, R1- oder Uhr-App geändert, kein neues Update."
+          [ -n "${ETWAS:-}" ] || echo "::notice::Nichts an Handy-, Spot-, R1-, Uhr- oder Helfer-App geändert, kein neues Update."
 
       - uses: actions/setup-java@v5
         with:
@@ -145,6 +147,7 @@ jobs:
           [ "$BAU_SPOT" = 1 ] && TASKS="$TASKS :app:assembleSpotRelease"
           [ "$BAU_R1" = 1 ] && TASKS="$TASKS :app:assembleR1Release"
           [ "$BAU_UHR" = 1 ] && TASKS="$TASKS :wear:assembleRelease"
+          [ "$BAU_HELFER" = 1 ] && TASKS="$TASKS :helfer:assembleRelease"
           echo "Baue:$TASKS"
           # shellcheck disable=SC2086
           gradle --no-daemon $TASKS
@@ -159,6 +162,14 @@ jobs:
             cp "$RUNNER_TEMP/apk/jarvis_r1.apk" "$RUNNER_TEMP/apk/jarvis-r1.apk"  # alter Name, Übergang
           fi
           [ "$BAU_UHR" = 1 ] && cp wear/build/outputs/apk/release/wear-release.apk "$RUNNER_TEMP/apk/jarvis-uhr.apk"
+          if [ "$BAU_HELFER" = 1 ]; then
+            cp helfer/build/outputs/apk/release/helfer-release.apk "$RUNNER_TEMP/apk/jarvis_helfer.apk"
+            # Ohne diese Bibliotheken könnte das Handy keine Aufnahmen abschreiben
+            unzip -l "$RUNNER_TEMP/apk/jarvis_helfer.apk" | tee /tmp/helfer.txt | grep '\.so$'
+            for l in arm64-v8a/libjarvis_helfer.so arm64-v8a/libggml-cpu-android_armv8.0_1.so armeabi-v7a/libjarvis_helfer.so; do
+              grep -q "lib/$l" /tmp/helfer.txt || { echo "::error::$l fehlt in jarvis_helfer.apk"; exit 1; }
+            done
+          fi
           ls -la "$RUNNER_TEMP/apk"
 
       - uses: actions/upload-artifact@v6
@@ -175,8 +186,8 @@ jobs:
           if [ "$APP_RELEASE" = "android-app" ]; then
             # "Jarvis-App X.Y.N" (Handy) und "Jarvis-Spot"/"Jarvis-R1" liest der Server (App-Update je Gerät),
             # Marken app:/spot:/r1:/uhr: = Stand des letzten Baus je Gerät (unsichtbar)
-            NOTE="Jarvis-App ${V_HANDY} · Jarvis-Spot ${V_SPOT} · Jarvis-R1 ${V_R1} · Jarvis-Uhr ${V_UHR} ($(date -u +%Y-%m-%d)). Jedes Gerät hat seine eigene App: jarvis.apk (nur Handy), jarvis_echo.apk (Echo Spot), jarvis_r1.apk (Rabbit R1), jarvis-uhr.apk (Wear-OS-Uhr). Jede bekommt nur ein Update, wenn sich ihr eigener Teil geändert hat.
-          <!-- app:${FROM_HANDY} spot:${FROM_SPOT} r1:${FROM_R1} uhr:${FROM_UHR} -->"
+            NOTE="Jarvis-App ${V_HANDY} · Jarvis-Spot ${V_SPOT} · Jarvis-R1 ${V_R1} · Jarvis-Uhr ${V_UHR} · Jarvis-Helfer ${V_HELFER} ($(date -u +%Y-%m-%d)). Jedes Gerät hat seine eigene App: jarvis.apk (nur Handy), jarvis_echo.apk (Echo Spot), jarvis_r1.apk (Rabbit R1), jarvis-uhr.apk (Wear-OS-Uhr), jarvis_helfer.apk (altes Handy rechnet im Cluster mit). Jede bekommt nur ein Update, wenn sich ihr eigener Teil geändert hat.
+          <!-- app:${FROM_HANDY} spot:${FROM_SPOT} r1:${FROM_R1} uhr:${FROM_UHR} helfer:${FROM_HELFER} -->"
             TITLE="Jarvis Android-App"
           else
             # bewusst ohne "Jarvis-App X.Y.N" am Anfang: der Server liest nur das Release android-app, so bleibt es auch beim Testbau
