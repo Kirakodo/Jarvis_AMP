@@ -80216,6 +80216,11 @@ def _spot_flash(job: dict, log, a: dict) -> str:
     x = ECHO_MODELLE[m]
     job["modell"], job["geste"] = m, x["start"]
     log(f"Gerät: {x['name']} – {ECHO_WEG[x['weg']]}.")
+    # Sven (27.12.): „Umflashen“ am Spot mit TECHO5 wartete ewig bei „firebreak unlock“ (TECHO5 meldet sich weder per adb noch
+    # Fastboot). Der Spot ist dann längst entsperrt: direkt den Weg „Zurück zu Android“ nehmen (Konsole -> TWRP -> LineageOS).
+    if m == "rook" and st0.get("zustand") == "keins" and _t5_konsole_da(log, a):
+        log("Auf dem Echo läuft TECHO5, er ist also schon entsperrt. Jarvis nimmt den Weg „Zurück zu Android“.")
+        return _spot_android(job, log, a)
     if x["weg"] == "selbst" and st0["zustand"] != "twrp":
         raise RuntimeError(f"{x['name']} entsperrst du einmal selbst: {x['entsperren']} Anleitung im Fenster (Gerät wählen).")
     need = 4.0 + (9 if backup else 0)

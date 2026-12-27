@@ -421,6 +421,17 @@ try:
 finally:
     h._r1_tools, h._spot_win_drivers, h._spot_state, h._t5_konsole_da, h._spot_t5_einrichten = _alt
 
+# Sven (27.12.): „Umflashen“ am Spot mit TECHO5 hing bei „firebreak unlock“ -> gleich der Weg „Zurück zu Android“
+_alt = (h._spot_tools, h._spot_state, h._t5_konsole_da, h._spot_android)
+h._spot_tools = lambda *x, **k: None
+h._spot_state = lambda: {"zustand": "keins"}
+h._t5_konsole_da = lambda log, a: True
+h._spot_android = lambda job, log, a: "ANDROID"
+try:
+    ok(h._spot_flash({}, lambda m, *x: None, {}) == "ANDROID", "Umflashen bei laufendem TECHO5: kein Entsperren, Weg zurück zu Android")
+finally:
+    h._spot_tools, h._spot_state, h._t5_konsole_da, h._spot_android = _alt
+
 # Sven (25.12.): „insmod: can't insert amzn-bcmdhd.ko: invalid module format“ -> nicht „Passwort falsch“, sondern Kernel tauschen
 _alt = (h._t5_wlan_lauf, h._t5_kernel_heilen)
 _ruf = []
