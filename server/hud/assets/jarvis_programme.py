@@ -215,6 +215,7 @@ public static class JProg {
   [StructLayout(LayoutKind.Sequential)] public struct P { public int X; public int Y; }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref P p);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p);
   [DllImport("user32.dll")] static extern IntPtr ChildWindowFromPointEx(IntPtr h, P p, uint f);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r);
@@ -235,6 +236,8 @@ public static class JProg {
   static void Klick(IntPtr top, int x, int y) {
     IntPtr h = Unter(top, x, y); P p; p.X = x; p.Y = y; ScreenToClient(h, ref p); IntPtr l = Lage(p.X, p.Y); zuletzt = h;
     if ((GetWindowLong(h, -16) & 0x20) != 0 && Klasse(h).ToLower().Contains("edit")) throw new Exception("Passwortfeld: das macht der Nutzer selbst");
+    // Solche Programme prüfen selbst, ob ihr Knopf an der Stelle oben liegt, und lassen den Klick sonst stillschweigend fallen
+    P s; s.X = x; s.Y = y; if (Klasse(h).StartsWith("WindowsForms") && WindowFromPoint(s) != h) throw new Exception("HG: Dieses Programm nimmt verdeckt keine Klicks an");
     if (!PostMessage(h, 0x200, IntPtr.Zero, l)) throw new Exception("HG: Das Fenster nimmt keine Klicks im Hintergrund an");
     PostMessage(h, 0x201, new IntPtr(1), l); Thread.Sleep(30); PostMessage(h, 0x202, IntPtr.Zero, l); }
   static IntPtr Fokusfenster(IntPtr top) {
@@ -569,7 +572,20 @@ class WinUI:
         return r.left <= m[0] and r.top <= m[1] and r.right >= m[2] and r.bottom >= m[3] and not self.u.GetWindowLongW(self.w.HWND(h), -16) & 0xC00000 == 0xC00000
 
     def zurueck(self, h: int) -> None:
-        self.u.SetForegroundWindow(h)
+        """Dem Nutzer sein Fenster wiedergeben. Windows erlaubt das nur, wer mit dem vorderen Fenster verbunden ist, sonst nach einer Eingabe."""
+        if not self.u.IsWindowVisible(h):
+            return
+        ich = self.c.windll.kernel32.GetCurrentThreadId()
+        vorn = self.u.GetWindowThreadProcessId(self.u.GetForegroundWindow(), None)
+        an = bool(vorn and vorn != ich and self.u.AttachThreadInput(ich, vorn, True))
+        try:
+            self.u.SetForegroundWindow(h)
+        finally:
+            if an:
+                self.u.AttachThreadInput(ich, vorn, False)
+        time.sleep(0.05)
+        if int(self.u.GetForegroundWindow() or 0) != h:
+            self.nach_vorn(h)
 
     def nach_vorn(self, h: int) -> bool:
         if self.u.IsIconic(h):
@@ -1092,10 +1108,11 @@ class Programme:
 
     def _heim(self, vorher: dict, f: dict) -> None:
         """Hat sich das Programm nach vorn gedrängelt, bekommt der Nutzer sein Fenster zurück."""
-        if vorher["h"] and vorher["h"] != f["h"]:
-            time.sleep(0.15)
-            if self.ui.vordergrund()["pid"] == f["pid"] != vorher["pid"]:
-                self.ui.zurueck(vorher["h"])
+        if vorher["h"] and vorher["h"] != f["h"] and vorher["pid"] != f["pid"]:
+            for _ in range(5):  # manche drängeln sich erst einen Moment später vor
+                time.sleep(0.08)
+                if self.ui.vordergrund()["pid"] == f["pid"]:
+                    self.ui.zurueck(vorher["h"])
 
     def _zeigen(self, i: int | None = None, punkt: tuple | None = None, text: str = "", ms: int = 1600) -> None:
         if not self.cfg["zeiger"]:
@@ -1145,7 +1162,10 @@ class Programme:
         g, ok, ui = self.gesehen, bool(a.get("ok")), self.ui
         if a.get("scroll"):
             n = max(-30, min(30, int(a["scroll"])))
+            vorher = ui.vordergrund()
             ui.scroll(f["h"], n)
+            if self.cfg["hg"]:
+                self._heim(vorher, f)
             return {"ok": True, "schritt": {"p": f["exe"], "a": "taste", "k": "pagedown" if n > 0 else "pageup"}}
         if a.get("taste"):
             k = taste_norm(str(a["taste"]))

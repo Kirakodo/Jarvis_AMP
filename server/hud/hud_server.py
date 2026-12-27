@@ -126759,7 +126759,7 @@ async def _pb_sofort_sprache(t: str, dev: str):
         return None
     kurz, a = _R_PB_AMPC.sub("", t).strip(), None
     if m := _R_PB_WO.match(t):
-        prog = next((n for n in sorted({*PC_APP_ALIASES, *(p for x in _pb_ablaeufe().values() for p in x["programme"])}, key=len, reverse=True) if len(n) > 3 and _re.search(rf"\bin\s+{_re.escape(n)}\b", t, _re.I)), "")
+        prog = next((n for n in sorted([*PC_APP_ALIASES, *(p for x in _pb_ablaeufe().values() for p in x["programme"])], key=len, reverse=True) if len(n) > 3 and _re.search(rf"\bin\s+{_re.escape(n)}\b", t, _re.I)), "")
         if am_pc or prog or _re.search(r"\bhier\b", t, _re.I):
             r = await tool_run("prog_fuehren", {"ziel": _R_PB_AMPC.sub("", m.group("z")).strip(), "programm": prog}, {"dev": dev, "person": _person_of(dev), "origin": "sprachbefehl"})
             s = str(r.get("meldung") or r.get("fehler") or "")

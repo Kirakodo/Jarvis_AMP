@@ -92,7 +92,9 @@ def hintergrund():
         s_ = P.sehen("Testkasse")
         e_ = {e["n"]: e for e in s_["elemente"]}
         r_ = P.bedienen({"i": e_["Kunde"]["i"], "text": "Hintergrund"})
+        print("nach dem Tippen vorn:", ui.vordergrund()["titel"], flush=True)
         P.bedienen({"i": e_["Speichern"]["i"]})
+        print("nach dem Klick vorn:", ui.vordergrund()["titel"], flush=True)
         check(warte(aus.exists) and aus.read_text(encoding="utf-8").startswith("Hintergrund|"), f"verdecktes Fenster bedient ({r_})")
         b = P.bild()
         check(b["jpg"].startswith("/9j/") and len(b["jpg"]) > 2000, f"Bild des verdeckten Fensters ({len(b['jpg'])} Zeichen, {P.gesehen['foto']})")
@@ -106,6 +108,7 @@ def hintergrund():
         mal = Path(f"{aus}.mal")
         ok = warte(mal.exists, 6)
         check(ok and all(abs(int(x) - y) < 6 for x, y in zip(mal.read_text().split(","), (50, 20))), f"Klick nach Bild trifft ({mal.read_text() if ok else 'nichts'})")
+        print("nach dem Bild-Klick vorn:", ui.vordergrund()["titel"], flush=True)
         r_ = P.bedienen({"scroll": 5})
         check(r_.get("ok"), "Scrollen im Hintergrund")
         check(ui.mauszeiger() == maus and ui.vordergrund()["titel"] == vorn, f"Svens Maus und Fenster sind geblieben ({ui.mauszeiger()}, {ui.vordergrund()['titel']!r})")
