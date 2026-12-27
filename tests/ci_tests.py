@@ -155,6 +155,8 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/techo5_einrichten_test.py"]], s=70),
     dict(name="Geräte am Jarvis-Knoten vom Handy flashen, ohne PC (Übersicht, bester Weg, WLAN, Neustart-Schutz, ganzer Weg)", on="linux",
          cmd=[["py", "tests/knoten_flashen_test.py"]], s=60),
+    dict(name="Alte Handys (erkennen, als Cluster-Helfer einrichten, umflashen am nachgebauten Samsung, echter App-Kern gegen den Server)", on="linux",
+         cmd=[["py", "tests/handy_test.py"]], s=60),
     dict(name="Rundes Display (ESP32-S3): prüfen, sichern, flashen, WLAN/Server, Seiten, Sprache, Update (nachgebautes Display)",
          cmd=[["py", "tests/rund_test.py"]], s=70),
     dict(name="Echo Spot am Windows-PC: Werkzeuge + USB-Treiber wirklich einrichten (adb/fastboot, UsbDk, Fastboot/MediaTek, libusb, firebreak)",
