@@ -85,9 +85,8 @@ main() {
     exec "$LIB/umzug.sh" starten
   fi
 
-  local neu=0
   if [[ ! -s $ENVF ]] || [[ -z "$(env_lesen JARVIS_HUD_PASSWORD)" ]]; then
-    neu=1
+    touch $ETC/passwort.neu   # erst nach dem ersten erfolgreichen Start weg, auch wenn die Installation mehrere Anläufe braucht
     env_setzen JARVIS_HUD_PASSWORD "$(python3 -I -c 'import secrets; print("-".join("".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(5)) for _ in range(4)))')"
   fi
   [[ -z $port ]] || env_setzen JARVIS_HUD_PORT "$port"
@@ -111,7 +110,8 @@ main() {
   warte_auf_hud 1800 || ende "Jarvis antwortet nicht. Protokoll ansehen: jarvis log"
   printf '\n\033[32m✓ Jarvis läuft.\033[0m Adresse für App und PC:\n'
   adressen
-  (( neu )) && printf '\n  Passwort: %s\n  (später wieder anzeigen: jarvis passwort zeigen)\n' "$(env_lesen JARVIS_HUD_PASSWORD)"
+  [[ -e $ETC/passwort.neu ]] && printf '\n  Passwort: %s\n  (später wieder anzeigen: jarvis passwort zeigen)\n' "$(env_lesen JARVIS_HUD_PASSWORD)"
+  rm -f $ETC/passwort.neu
   printf '\nBefehle: jarvis hilfe\n'
 }
 main "$@"

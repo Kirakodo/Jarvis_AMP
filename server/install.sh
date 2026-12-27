@@ -139,11 +139,9 @@ echo "[3/12] Piper-Sprachdienst"
 [[ -d tts/.venv ]] || leise "$UV" venv --python 3.12 tts/.venv
 BUSY_WATCH="$UV_CACHE_DIR" retry busy "Piper installieren" leise "$UV" pip install --python tts/.venv/bin/python --upgrade piper-tts
 V=de_DE-thorsten-high
-if [[ ! -s "tts/voices/$V.onnx" ]]; then
-  base="https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high"
-  dl "$base/$V.onnx" "tts/voices/$V.onnx"
-  dl "$base/$V.onnx.json" "tts/voices/$V.onnx.json"
-fi
+for f in "$V.onnx" "$V.onnx.json"; do   # einzeln prüfen: Brach es dazwischen ab, fehlte die zweite Datei sonst für immer
+  [[ -s "tts/voices/$f" ]] || { dl "https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/$f" "tts/voices/$f.teil"; mv "tts/voices/$f.teil" "tts/voices/$f"; }
+done
 # Natuerlichere lokale Stimmen: Kyutai Pocket TTS (Deutsch, CPU, fertige Sprecher, kein Stimmklonen). Torch nur als CPU-Version.
 # Fehler stoeren nicht: dann spricht weiter Piper. Modell (~0,5 GB) einmal vorab laden, damit die erste Antwort nicht wartet.
 if [[ "${JARVIS_POCKET:-1}" == "1" ]]; then
