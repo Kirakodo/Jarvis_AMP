@@ -790,6 +790,10 @@ Jarvis arbeitet wie ein Agent: Er zerlegt Aufträge, nutzt Werkzeuge, prüft sei
 - **Erfahrungen:** Ging ein Werkzeug schief oder korrigierst du ihn („Nein, ich meinte …“), zieht er eine kurze Lehre daraus.
   Die steht danach in jedem Gespräch im Prompt, kommt bei Fehlern als Tipp und steht im Gehirn (Art „Erfahrung“).
   „Was hast du gelernt?“, „Merk dir als Lehre: …“, „Schalte Erfahrung 2 ab“ (wird nie gelöscht, nur abgeschaltet).
+- **Dazulernen:** Sagt Jarvis bei einem Auftrag, dass etwas nicht geht, sieht er einmal selbst in seinen Werkzeugen und im Internet nach
+  und macht es dann. Klappt es, merkt er sich den Weg. Geht es wirklich nicht, wird daraus ein Verbesserungsvorschlag
+  („Zeig deine Verbesserungen“, gebaut wird erst nach „Vorschlag 1 annehmen“). Sagst du „das hat nicht geklappt“ oder „die Liste ist leer“,
+  liest er zuerst selbst nach und zieht eine Lehre daraus.
 - **Abläufe:** Werkzeug-Folgen, die geklappt haben, merkt er sich und schlägt sie bei ähnlichen Aufträgen wieder vor.
 - **Ziele:** „Behalte im Auge, ob die RTX 5090 unter 1500 € fällt“ oder „Sag mir Bescheid, sobald die neue Version raus ist“.
   Er prüft selbst regelmäßig (Standard stündlich, mindestens alle 10 Minuten, als Gedanke) und meldet sich per Push
@@ -1874,8 +1878,10 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
     Logo (https-Link), Knopf mit Link, live Vorschau (PC/Handy). Im Mailtext: `**fett**`, Listen mit „- “, Links, Zitate mit „> “.
   - Per Sprache: „Nimm das Maildesign Briefpapier“, „Maildesign 3 für devsven“, „Mach das Maildesign grün“, „Welche Maildesigns gibt es?“,
     „Versandkonto testen / an / aus“, „Öffne den Mail-Designer“. Passwörter nur im Fenster.
-- **Google Kalender:** eigener Zugang über die Google Cloud Console (Client-ID und Clientschlüssel, Typ „Desktop-App“), dann
+- **Google Kalender und Google Tasks:** eigener Zugang über die Google Cloud Console (Client-ID und Clientschlüssel, Typ „Desktop-App“), dann
   „Mit Google verbinden…“. Die App in der Console auf „In Produktion“ stellen, sonst endet die Anmeldung nach 7 Tagen.
+  Für Unteraufgaben und neue Listen in Google Tasks zusätzlich die Google Tasks API in der Console aktivieren und danach einmal neu
+  „Mit Google verbinden“ (Haken bei Google Tasks setzen). Ob es geht, steht unter dem Knopf.
 - **GitHub:** Zugriffstoken und die Repositories. Für Merge und Aktualisieren per Sprache braucht das Token Schreibrechte
   (Contents und Pull requests: Read and write), sonst reichen Leserechte.
 - **Websites:** eine Adresse pro Zeile.
@@ -1925,16 +1931,23 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   „Hake Milch auf der Einkaufsliste ab“, „Streich Brot von der Einkaufsliste“. Die Liste von Regalblick erreichst du dann mit
   „Regalblick“ im Satz, z. B. „Setz Batterien auf die Regalblick-Einkaufsliste“.
 - **Google Notizen und Google Tasks:** Jarvis nutzt die Listen, die Home Assistant aus Google bereitstellt (Integrationen
-  Google Tasks und Google Keep Sync), einzurichten ist in Jarvis nichts. „Schreib Schrauben und Dübel in Google Notizen auf die
+  Google Tasks und Google Keep Sync), einzurichten ist in Jarvis nur etwas für Unteraufgaben und neue Listen. „Schreib Schrauben und Dübel in Google Notizen auf die
   Liste Baumarkt“, „Neue Google-Aufgabe: Müll rausbringen morgen“, „Was steht in meinen Google Notizen?“, „Hake Schrauben in
   Google Notizen ab“, „Welche Google-Listen habe ich?“. Ist die Liste unklar, fragt Jarvis nach. Fest einstellen: „Nimm für
   Google Notizen die Liste Ideen“. Einkaufszettel woanders führen: „Nimm für den Einkauf Google Notizen“ oder „… Grocy“ (zurück mit „… Google Tasks“). Aufgaben
   gleich halten: „Gleiche meine Aufgaben mit Google Tasks ab“. Notizen doppelt ablegen: „Schreib meine Notizen immer auch in
   Google Notizen“. Alles auch in Einstellungen → Alle Geräte → Home Assistant. Grenzen: Aus Google Notizen gibt Home Assistant
-  nur Notizen mit Kästchen heraus, Google Tasks kennt nur ein Datum (Uhrzeit steht in der Beschreibung), neue Listen legst du in
-  Google an. Änderungen aus der Google-App sieht Home Assistant mit etwas Verzögerung.
+  nur Notizen mit Kästchen heraus, die in Google Keep Sync unter „Konfigurieren“ angehakt sind. Google Tasks kennt nur ein Datum
+  (Uhrzeit steht in der Beschreibung). Änderungen aus der Google-App sieht Home Assistant mit etwas Verzögerung.
+  - Details: „Details zu KNX: Grundlagen lesen“, „Zeig mir die Details zu KNX“, oder frei: „Füge zu jedem Eintrag der Liste Lernen
+    passende Details und drei Unteraufgaben hinzu“. Vorhandene Einträge bleiben, nichts wird doppelt angelegt.
+  - Unteraufgaben und neue Listen (nur mit direkter Google-Anmeldung, siehe Google Kalender und Google Tasks): „Füge bei KNX die
+    Unteraufgaben Buch kaufen und Kabel kaufen hinzu“, „Leg in Google Tasks die Liste Garten an“.
+  - Umsortieren, ohne etwas zu löschen: „Dreh die Reihenfolge der Liste Basteln um“, „Sortiere die Liste Lernen alphabetisch / nach Datum“,
+    „Schieb DietPi hinter WinMTR“, „Schieb DietPi ganz nach oben“, oder die gewünschte Reihenfolge nennen.
+  - Nach jedem Eintragen und Sortieren liest Jarvis die Liste nach und meldet nur, was wirklich dasteht.
 - **Fenster Notizen & Aufgaben:** alle Listen an einer Stelle: Jarvis-Notizen und -Aufgaben, Einkaufszettel, Google Tasks, Google Notizen und
-  weitere Listen aus Home Assistant. Eintragen, abhaken, ändern, Datum setzen, auf eine andere Liste verschieben, löschen (mit Rückgängig)
+  weitere Listen aus Home Assistant. Eintragen, abhaken, ändern, Datum setzen, Unteraufgaben, nach oben oder unten schieben, auf eine andere Liste verschieben, löschen (mit Rückgängig)
   und in allen Listen suchen. Am Zahnrad einer Liste: als Einkaufszettel oder Standard-Liste nehmen, mit den Jarvis-Aufgaben abgleichen.
   Zu finden im Menü unter „Mitschreiben & Übersetzen“, über „Öffnen“ in der Kachel oder per Sprache: „Öffne meine Notizen“,
   „Öffne den Einkaufszettel“, „Öffne Google Tasks“.

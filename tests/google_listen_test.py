@@ -231,7 +231,7 @@ async def main():
     out = await w({"aktion": "hinzufügen", "art": "tasks", "liste": "Arbeit", "eintraege": ["Angebot"], "faellig": "24.12."}, {})
     check(out.get("ok") and drin(TW) == ["Angebot"] and listen[TW][2][-1][3], f"Werkzeug eintragen: {out}")
     out = await w({"aktion": "zeigen", "art": "tasks", "liste": "Arbeit"}, {})
-    check(out["listen"][0]["offen"][0].startswith("Angebot"), f"Werkzeug zeigen: {out}")
+    check(out["listen"][0]["offen"][0]["titel"] == "Angebot" and out["listen"][0]["offen"][0]["faellig"], f"Werkzeug zeigen: {out}")
     check("fehler" in await w({"aktion": "hinzufuegen"}, {}), "Werkzeug ohne Einträge")
     check("fehler" in await e({"was": "quatsch"}, {}), "Werkzeug: unbekannte Einstellung")
 

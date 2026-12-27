@@ -4259,14 +4259,15 @@ body.mobile #holo .ho-tag span{display:none}
     <h3>E-Mail-Konten</h3>
     <p class="hint set-intro">Adresse, Passwort und Server je Postfach.</p>
     <div id="mk-zd-slot"></div>
-    <h3>Google Kalender</h3>
-    <p class="hint set-intro">Termine lesen und eintragen.</p>
+    <h3>Google Kalender und Google Tasks</h3>
+    <p class="hint set-intro">Termine lesen und eintragen, in Google Tasks Details, Unteraufgaben und neue Listen anlegen.</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Client-ID</label><input type="text" data-f="gcal_client_id" placeholder="….apps.googleusercontent.com" autocomplete="off"></div>
       <div><label>Clientschlüssel</label><input type="password" data-f="gcal_client_secret" autocomplete="new-password"></div>
     </div>
     <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="g-auth">Mit Google verbinden…</button><button class="small-btn" data-act="c2-clear" data-fields="gcal_refresh_token">Verbindung trennen</button><span class="st" id="g-st"></span></div>
+    <p class="hint" id="g-tasks" hidden></p>
     <div id="g-code-box" hidden style="margin-top:8px">
       <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/?…) und füge sie hier ein. Am Handy einfacher: in Chrome oben rechts ⋮ → Teilen → Jarvis, oder die Adresse einfach in den Jarvis-Chat einfügen.</label>
       <input type="text" id="g-code" placeholder="http://127.0.0.1:53682/?state=…&amp;code=…">
@@ -4274,11 +4275,11 @@ body.mobile #holo .ho-tag span{display:none}
     </div>
     <details><summary>So richtest du den Zugang ein (einmalig, etwa 10 Minuten)</summary><ol>
       <li>Öffne <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">console.cloud.google.com → Neues Projekt</a>, Name „Jarvis“, „Erstellen“.</li>
-      <li>Öffne <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener">Google Calendar API</a> und klicke „Aktivieren“.</li>
+      <li>Öffne <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener">Google Calendar API</a> und klicke „Aktivieren“. Das Gleiche bei der <a href="https://console.cloud.google.com/apis/library/tasks.googleapis.com" target="_blank" rel="noopener">Google Tasks API</a>.</li>
       <li>Öffne <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">Google Auth Platform</a> → „Jetzt starten“. App-Name „Jarvis“, deine E-Mail, Zielgruppe „Extern“, speichern.</li>
       <li>Unter „Zielgruppe“ auf „App veröffentlichen“ klicken (Status „In Produktion“). Sonst meldet Google dich nach 7 Tagen ab.</li>
       <li>Unter „Clients“ → „Client erstellen“, Anwendungstyp „Desktop-App“, Name „Jarvis“. Client-ID und Clientschlüssel hier eintragen, „Speichern“.</li>
-      <li>„Mit Google verbinden…“ klicken. Google warnt „App nicht überprüft“: auf „Erweitert“ → „Zu Jarvis wechseln“ klicken (es ist deine eigene App) und den Kalender-Zugriff erlauben.</li>
+      <li>„Mit Google verbinden…“ klicken. Google warnt „App nicht überprüft“: auf „Erweitert“ → „Zu Jarvis wechseln“ klicken (es ist deine eigene App) und bei Kalender und Google Tasks den Haken setzen.</li>
       <li>Die Adresse aus der Adresszeile kopieren, oben einfügen, „Übernehmen“.</li>
       <li>Termine trägt Jarvis nur nach deinem „Ja“ ein.</li></ol></details>
     </div>
@@ -12899,6 +12900,8 @@ const CONN2 = {
     });
     const gst = $("#g-st");
     if (d.set && d.set.gcal_refresh_token) { gst.className = "st ok"; gst.textContent = "Verbunden."; } else { gst.className = "st"; gst.textContent = ""; }
+    const gt = $("#g-tasks"); gt.hidden = true;
+    if (d.set && d.set.gcal_refresh_token) fetch("/j/google/tasks-stand", { cache: "no-store" }).then(r => r.json()).then(j => { gt.hidden = false; gt.textContent = j.text; gt.style.color = j.ok ? "var(--ok)" : "var(--warn)"; }).catch(() => {});
   },
   body(sec) {
     const b = {};
@@ -35945,7 +35948,7 @@ const NTW = (() => {
     const N = $("#ntw-nav"); if (!N) return; const y = N.scrollTop;
     const eine = l => `<button type="button" class="ntw-li${!S.q && l.id === S.liste ? " on" : ""}" data-act="ntw-liste" data-l="${E(l.id)}"${l.da === false ? " disabled" : ""}>${symb(l)}<span>${E(l.name)}${l.da === false ? "<small>gerade nicht erreichbar</small>" : ""}</span>${l.n ? `<b>${l.n}</b>` : ""}</button>`;
     N.innerHTML = eine(ALLE) + GR.map(([a, n]) => { const x = (S.listen || []).filter(l => l.art === a); return x.length ? `<h3>${n}</h3>${x.map(eine).join("")}` : ""; }).join("")
-      + (S.fehler ? `<p class="ntw-hinw">${E(S.fehler)}</p>` : S.listen ? '<p class="ntw-hinw">Neue Listen legst du direkt in Google an. Aus Google Notizen erscheinen nur Notizen mit Kästchen.</p>' : "");
+      + (S.fehler ? `<p class="ntw-hinw">${E(S.fehler)}</p>` : S.listen ? '<p class="ntw-hinw">Neue Liste: „Leg in Google Tasks die Liste Garten an“. Aus Google Notizen erscheinen nur Notizen mit Kästchen.</p>' : "");
     N.scrollTop = y;
   }
   function kopf() {
@@ -35963,12 +35966,13 @@ const NTW = (() => {
   }
   function zeile(e) {
     const l = li(e.liste) || ALLE, k = key(e), auf = S.offen === k;
-    const n = `<div class="ntw-e${e.erledigt ? " done" : ""}${auf ? " auf" : ""}" data-k="${E(k)}"><div class="ntw-z">
+    const u = S.q || !e.id || e.oben ? [] : S.ein.filter(x => x.oben === e.id && x.liste === e.liste), off = u.filter(x => !x.erledigt).length;
+    const n = `<div class="ntw-e${e.erledigt ? " done" : ""}${auf ? " auf" : ""}${e.oben ? " unter" : ""}" data-k="${E(k)}"><div class="ntw-z">
       ${l.kann.haken ? `<input type="checkbox" data-ntwda="${E(k)}" aria-label="Erledigt: ${E(e.text)}" ${e.erledigt ? "checked" : ""}>` : `<span class="ntw-sy">${use("i-note")}</span>`}
       <button type="button" class="ntw-tx" data-act="ntw-auf" data-k="${E(k)}" aria-expanded="${auf}"><span>${E(e.text)}</span>${e.beschreibung ? `<small>${E(e.beschreibung)}</small>` : ""}
-        ${e.faellig || e.wo || e.liste === "jarvis:note" ? `<em>${e.faellig ? `<i class="${!e.erledigt && spaet(e.faellig) ? "spaet" : ""}">${ic("kal")}${E(wann(e.faellig))}</i>` : ""}${e.wo ? `<i>${E(e.wo)}</i>` : ""}${e.liste === "jarvis:note" && e.ts ? `<i>${new Date(e.ts * 1000).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" })}</i>` : ""}</em>` : ""}</button>
+        ${e.faellig || e.wo || e.liste === "jarvis:note" || u.length ? `<em>${u.length ? `<i>${ic("haken")}${u.length - off} von ${u.length} erledigt</i>` : ""}${e.faellig ? `<i class="${!e.erledigt && spaet(e.faellig) ? "spaet" : ""}">${ic("kal")}${E(wann(e.faellig))}</i>` : ""}${e.wo ? `<i>${E(e.wo)}</i>` : ""}${e.liste === "jarvis:note" && e.ts ? `<i>${new Date(e.ts * 1000).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" })}</i>` : ""}</em>` : ""}</button>
       ${l.kann.loeschen ? `<button type="button" class="ntw-del" data-act="ntw-del" data-k="${E(k)}" aria-label="Löschen: ${E(e.text)}" title="Löschen">${ic("weg")}</button>` : ""}</div>${auf ? bearb(e, l) : ""}</div>`;
-    return n;
+    return n + u.filter(x => !x.erledigt || S.erl || e.erledigt).map(zeile).join("");
   }
   function bearb(e, l) {
     const k = l.kann, [t, z] = (e.faellig || "").split("T"), ziele = (S.listen || []).filter(x => x.id === e.liste || x.da && x.kann.neu);
@@ -35976,11 +35980,14 @@ const NTW = (() => {
       ${k.text ? `<label>Details<textarea name="beschreibung" rows="2">${E(e.beschreibung)}</textarea></label>` : ""}
       <div class="ntw-f">${k.datum || k.uhrzeit ? `<label>Fällig am<input type="date" name="datum" value="${E(t)}"></label>` : ""}${k.uhrzeit ? `<label>Uhrzeit<input type="time" name="zeit" value="${E(z || "")}"></label>` : ""}
         ${k.loeschen && ziele.length > 1 ? `<label>Liste<select name="ziel">${ziele.map(x => `<option value="${E(x.id)}"${x.id === e.liste ? " selected" : ""}>${E(x.name)}${x.art === "jarvis" ? " (Jarvis)" : x.art === "notizen" ? " (Google Notizen)" : ""}</option>`).join("")}</select></label>` : ""}</div>
-      <div class="ntw-bk"><button class="small-btn go">Speichern</button><button type="button" class="small-btn" data-act="ntw-zu">Abbrechen</button></div></form>`;
+      ${k.unter && !e.oben && !e.erledigt ? `<label>Neue Unteraufgabe<span class="ntw-un"><input type="text" name="unter" autocomplete="off" enterkeyhint="done" placeholder="Zum Beispiel: Termin machen"><button type="button" class="small-btn" data-act="ntw-unter" data-k="${E(key(e))}">${use("i-plus")}Anlegen</button></span></label>` : ""}
+      ${l.art === "tasks" && !k.unter && l.id !== "alle" ? `<p class="ntw-hinw">Unteraufgaben gehen, sobald Google Tasks verbunden ist. <button type="button" class="small-btn" data-act="ntw-google">Verbinden</button></p>` : ""}
+      <div class="ntw-bk"><button class="small-btn go">Speichern</button>${k.schieben && !e.erledigt && S.liste !== "alle" && !S.q ? `<button type="button" class="small-btn" data-act="ntw-hoch" data-k="${E(key(e))}" aria-label="Eine Stelle nach oben">Nach oben</button><button type="button" class="small-btn" data-act="ntw-runter" data-k="${E(key(e))}" aria-label="Eine Stelle nach unten">Nach unten</button>` : ""}<button type="button" class="small-btn" data-act="ntw-zu">Abbrechen</button></div></form>`;
   }
   function malen() {
     const L = $("#ntw-list"); if (!L) return; const l = hier(), y = L.scrollTop;
-    const o = S.ein.filter(e => !e.erledigt), f = S.ein.filter(e => e.erledigt), zeig = S.q || S.erl;
+    const ids = new Set(S.ein.map(e => e.liste + "|" + e.id)), haupt = S.ein.filter(e => S.q || !e.oben || !ids.has(e.liste + "|" + e.oben));
+    const o = haupt.filter(e => !e.erledigt), f = haupt.filter(e => e.erledigt), zeig = S.q || S.erl;
     const leer = S.laedt ? '<div class="ntw-leer">Lade…</div>' : S.q ? `<div class="ntw-leer"><b>Nichts gefunden</b><span>„${E(S.q)}“ steht in keiner Liste.</span></div>`
       : `<div class="ntw-leer">${symb(l)}<b>${l.einkauf ? "Der Einkaufszettel ist leer" : l.id === "jarvis:note" ? "Noch keine Notizen" : "Alles erledigt"}</b><span>Oben eintragen oder sagen: ${l.einkauf ? "„Setz Milch auf den Einkaufszettel“" : l.id === "jarvis:note" ? "„Notiere: …“" : l.art === "notizen" || l.art === "tasks" ? `„Setz … auf die Liste ${E(l.name)}“` : "„Neue Aufgabe: Steuer machen bis Freitag“"}</span></div>`;
     L.innerHTML = (S.info ? `<div class="ntw-warn" role="alert"><span>${E(S.info)}</span><button type="button" class="small-btn" data-act="ntw-reload">Nochmal versuchen</button></div>` : "")
@@ -36005,9 +36012,13 @@ const NTW = (() => {
       case "ntw-erl": S.erl = !S.erl; LS.set("erl", S.erl ? "1" : ""); kopf(); return malen();
       case "ntw-opt": S.opt = !S.opt; return kopf();
       case "ntw-auf": S.offen = e && S.offen !== b.dataset.k ? b.dataset.k : ""; malen(); { const t = D().querySelector(".ntw-b textarea"); if (t && !D().classList.contains("schmal")) t.focus(); const x = D().querySelector(".ntw-e.auf"); if (x) x.scrollIntoView({ block: "nearest" }); } return;
+      case "ntw-unter": { const i = b.closest("form").elements.unter, t = i.value.trim(); if (!t) return i.focus(); const ks = S.ein.filter(x => x.oben === e.id && x.liste === e.liste);
+        if (await tun(b, () => post("eintrag", { aktion: "neu", genau: 1, liste: e.liste, oben: e.id, nach: ks.length ? ks[ks.length - 1].id : "", text: t }))) { SFX.play("confirm"); await laden(); const n = D().querySelector(".ntw-b [name=unter]"); if (n) n.focus(); } return; }
+      case "ntw-hoch": case "ntw-runter": if (await tun(b, () => post("eintrag", { aktion: "schieben", liste: e.liste, id: e.id, um: a === "ntw-hoch" ? -1 : 1 }))) { await laden(); const x = D().querySelector(".ntw-e.auf"); if (x) x.scrollIntoView({ block: "nearest" }); } return;
+      case "ntw-google": open(false); return CONN.open(true, "Google Kalender");
       case "ntw-zu": S.offen = ""; return malen();
-      case "ntw-del": if (!e) return; if (await tun(b, () => post("eintrag", { aktion: "loeschen", liste: e.liste, id: e.id }))) { S.ein = S.ein.filter(x => x !== e); if (S.offen === key(e)) S.offen = ""; S.undo = e; undoZeig(); malen(); laden(); } return;
-      case "ntw-undo": { const u = S.undo; if (u && await tun(b, () => post("eintrag", { aktion: "neu", genau: 1, liste: u.liste, text: u.text, faellig: u.faellig, beschreibung: u.beschreibung, erledigt: u.erledigt }))) { S.undo = null; undoZeig(); laden(); } return; }
+      case "ntw-del": if (!e) return; if (await tun(b, () => post("eintrag", { aktion: "loeschen", liste: e.liste, id: e.id }))) { const u = S.ein.filter(x => x.oben === e.id && x.liste === e.liste); S.ein = S.ein.filter(x => x !== e && !u.includes(x)); if (S.offen === key(e)) S.offen = ""; S.undo = { ...e, unter: u }; undoZeig(); malen(); laden(); } return;
+      case "ntw-undo": { const u = S.undo; if (u && await tun(b, () => post("eintrag", { aktion: "neu", genau: 1, liste: u.liste, text: u.text, faellig: u.faellig, beschreibung: u.beschreibung, erledigt: u.erledigt, oben: u.oben, unter: u.unter }))) { S.undo = null; undoZeig(); laden(); } return; }
       case "ntw-raeum": { const n = S.ein.filter(x => x.erledigt).length; if (!await jConfirm(`${n === 1 ? "Den erledigten Eintrag" : `Alle ${n} erledigten Einträge`} aus „${hier().name}“ endgültig löschen?`, { ok: "Löschen", danger: true })) return; await tun(b, () => post("eintrag", { aktion: "aufraeumen", liste: S.liste })); return laden(); }
     }
   }
@@ -36020,6 +36031,7 @@ const NTW = (() => {
     const ziel = v("ziel"), knopf = f.querySelector(".go");
     if (await tun(knopf, async () => {
       if (Object.keys(b).length) await post("eintrag", { aktion: "aendern", liste: e.liste, id: e.id, ...b });
+      if ((v("unter") || "").trim()) { const ks = S.ein.filter(x => x.oben === e.id && x.liste === e.liste); await post("eintrag", { aktion: "neu", genau: 1, liste: e.liste, oben: e.id, nach: ks.length ? ks[ks.length - 1].id : "", text: v("unter").trim() }); }
       if (ziel && ziel !== e.liste) { await post("eintrag", { aktion: "verschieben", liste: e.liste, id: e.id, ziel }); toast(`Liegt jetzt auf „${li(ziel).name}“.`, "ok"); }
     })) { SFX.play("confirm"); S.offen = ""; }
     await laden();
@@ -36029,7 +36041,8 @@ const NTW = (() => {
     const o = e.target.closest('[data-act="ntw-open"], [data-mact="notizfenster"]'); if (o) { e.preventDefault(); open(true); }
   });
   document.addEventListener("submit", async e => {
-    if (e.target.classList.contains("ntw-b")) { e.preventDefault(); return speichern(e.target); }
+    if (e.target.classList.contains("ntw-b")) { e.preventDefault(); const u = e.target.elements.unter;   /* Eingabetaste im Feld „Neue Unteraufgabe“ legt sie an */
+      if (u && u.value.trim() && document.activeElement === u) return act("ntw-unter", e.target.querySelector('[data-act="ntw-unter"]')); return speichern(e.target); }
     if (e.target.id === "ntw-such") { e.preventDefault(); $("#ntw-q").blur(); return; }
     if (e.target.id !== "ntw-neu") return; e.preventDefault();
     const t = $("#ntw-text"), d = $("#ntw-dat"), text = t.value.trim(); if (!text) return t.focus();
@@ -36087,6 +36100,8 @@ ACTS.splice(ACTS.findIndex(a => a.id === "maildesign"), 0, { id: "notizfenster",
   #nt-dlg .ntw-e:not(.auf) .ntw-tx > span { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; } #nt-dlg .ntw-tx small { display: block; color: var(--muted); font-size: 13px; white-space: pre-line; overflow-wrap: anywhere; }
   #nt-dlg .ntw-tx em { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 3px; font-style: normal; } #nt-dlg .ntw-tx em i { display: inline-flex; align-items: center; gap: 5px; font-style: normal; font-size: 12.5px; color: var(--muted); } #nt-dlg .ntw-tx em .i { width: 13px; height: 13px; } #nt-dlg .ntw-tx em .spaet { color: var(--bad); }
   #nt-dlg .ntw-e.done .ntw-tx > span { text-decoration: line-through; color: var(--muted); }
+  #nt-dlg .ntw-e.unter { margin-left: 32px; } #nt-dlg .ntw-e.unter .ntw-tx { font-size: 14px; padding: 8px 0; } #nt-dlg .ntw-e.unter .ntw-z > input { margin-top: 9px; }
+  #nt-dlg .ntw-un { display: flex; gap: 8px; } #nt-dlg .ntw-un input { flex: 1; min-width: 0; padding: 8px 10px; } #nt-dlg .ntw-b .ntw-hinw { margin: 0; } #nt-dlg .ntw-bk { flex-wrap: wrap; }
   #nt-dlg .ntw-del { background: none; border: 0; color: var(--muted); padding: 11px 8px; cursor: pointer; border-radius: 8px; opacity: 0; } #nt-dlg :is(.ntw-e:hover .ntw-del, .ntw-e.auf .ntw-del, .ntw-del:focus-visible) { opacity: 1; } #nt-dlg .ntw-del:hover { color: var(--bad); }
   #nt-dlg .ntw-b { display: flex; flex-direction: column; gap: 10px; padding: 2px 0 14px 32px; } #nt-dlg .ntw-b label { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 12.5px; color: var(--muted); min-width: 0; } #nt-dlg .ntw-b textarea { width: 100%; padding: 8px 10px; font-family: inherit; line-height: 1.45; resize: vertical; }
   #nt-dlg .ntw-f { display: flex; gap: 10px; flex-wrap: wrap; } #nt-dlg .ntw-f:empty { display: none; } #nt-dlg .ntw-f label { flex: 1 1 150px; } #nt-dlg .ntw-f :is(input, select) { width: 100%; } #nt-dlg .ntw-bk { display: flex; gap: 8px; }

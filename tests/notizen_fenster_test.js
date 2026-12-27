@@ -86,9 +86,26 @@ async function bis(f, ms, was) { const t = Date.now(); for (;;) { try { const x 
       await setz(".ntw-b [name=text]", "Steuer abgeben"); await setz(".ntw-b [name=beschreibung]", "Neu"); await setz(".ntw-b [name=datum]", "", "change"); await klick(".ntw-b .go");
       ok(await hat("Steuer abgeben"), `${wo}: Ändern`); { const x = (await ha()).listen["todo.meine_aufgaben"].find(x => x.uid === "t1"); ok(x.summary === "Steuer abgeben" && x.description === "Neu" && !x.due, `${wo}: Ändern kommt falsch an: ${JSON.stringify(x)}`); }
 
+      /* Umsortieren geht ohne Google-Anmeldung, bei Unteraufgaben steht der Weg da */
+      { await in_("Reifen wechseln", ".ntw-tx"); ok(await da('[data-act="ntw-google"]') && !await js(() => !!document.querySelector("#nt-dlg .ntw-b [name=unter]")), `${wo}: Hinweis auf die Anmeldung fehlt`);
+        const vor = (await texte()).indexOf("Reifen wechseln"), um = vor ? "ntw-hoch" : "ntw-runter"; await klick(`[data-act="${um}"]`);
+        ok(await wahr((n, v) => { const i = [...document.querySelectorAll("#nt-dlg .ntw-e:not(.done) .ntw-tx > span")].findIndex(x => x.textContent === n); return i >= 0 && i !== v; }, "Reifen wechseln", vor), `${wo}: Verschieben um eine Stelle`); }
+
+      /* Mit Google verbunden: Unteraufgaben anlegen, abhaken, mit der Hauptaufgabe löschen und zurückholen */
+      await ha("?google=1"); await liste("todo.einkaufszettel"); await liste("todo.meine_aufgaben"); await klick('[data-act="ntw-reload"]'); await hat("Reifen wechseln");
+      if (!await js(() => !!document.querySelector("#nt-dlg .ntw-b"))) await in_("Reifen wechseln", ".ntw-tx");
+      ok(await da(".ntw-b [name=unter]"), `${wo}: Feld für Unteraufgaben fehlt`); await setz(".ntw-b [name=unter]", "Termin machen"); await klick('[data-act="ntw-unter"]'); await hat("Termin machen");
+      await setz(".ntw-b [name=unter]", "Reifen einladen"); await js(() => { const u = document.querySelector("#nt-dlg .ntw-b [name=unter]"); u.focus(); u.form.requestSubmit(); });
+      ok(await hat("Reifen einladen") && await js(() => [...document.querySelectorAll("#nt-dlg .ntw-e.unter .ntw-tx > span")].map(x => x.textContent).join() === "Termin machen,Reifen einladen"), `${wo}: Unteraufgaben stehen nicht der Reihe nach unter der Aufgabe: ${await texte()}`);
+      { const l = (await ha()).listen["todo.meine_aufgaben"], h = l.find(x => x.summary === "Reifen wechseln"); ok(l.filter(x => x.oben === h.uid).length === 2, `${wo}: Unteraufgaben kommen nicht in Google an`); }
+      await rand("Unteraufgaben"); await bild("9-unteraufgaben");
+      await in_("Termin machen", "input"); ok(await hat("Termin machen", false) && await wahr(() => /1 von 2 erledigt/.test(document.querySelector("#ntw-list").textContent)), `${wo}: Unteraufgabe abhaken`);
+
       /* Löschen und Rückgängig */
       await in_("Reifen wechseln", ".ntw-del"); ok(await hat("Reifen wechseln", false) && await da("#ntw-undo"), `${wo}: Löschen`); await bild("5-rueckgaengig"); await klick('[data-act="ntw-undo"]');
       ok(await hat("Reifen wechseln") && (await ha()).listen["todo.meine_aufgaben"].find(x => x.summary === "Reifen wechseln").due === await tag(1), `${wo}: Rückgängig`);
+      { const l = (await ha()).listen["todo.meine_aufgaben"], h = l.find(x => x.summary === "Reifen wechseln"); ok(l.filter(x => x.oben).length === 2 && l.filter(x => x.oben === h.uid).length === 2, `${wo}: Rückgängig bringt die Unteraufgaben nicht mit: ${JSON.stringify(l)}`); }
+      await ha("?google=0");
 
       /* Google Notizen: kein Datum, HTML bleibt Text; verschieben nach Google Tasks */
       await liste("todo.google_keep_ideen"); ok(await hat("<b>Regal</b> für den Keller") && await js(() => !document.querySelector("#ntw-dat")), `${wo}: Google Notizen`); await neu("Lampe tauschen"); ok(await hat("Lampe tauschen"), `${wo}: Punkt in Google Notizen`);
