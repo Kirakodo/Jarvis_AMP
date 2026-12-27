@@ -77,6 +77,7 @@ for f in "${ENVS[@]}"; do holen "$f" "$f" -q || ende "$f nicht bekommen."; done
 for x in "${CTLS[@]}"; do
   a="${x%% *}"; mkdir -p "/var/lib/jarvis-$a-ctl"; chmod 700 "/var/lib/jarvis-$a-ctl"
   holen "${x#* }/" "/var/lib/jarvis-$a-ctl/" -q --exclude='req*' --exclude=alive --exclude=lock --exclude='.*' || ende "Schlüssel der $a-Geräte nicht bekommen."
+  chmod 700 "/var/lib/jarvis-$a-ctl"   # rsync hat die Rechte des alten Ordners übernommen
 done
 
 schritt "5/5 Hier einrichten und starten"

@@ -15,7 +15,15 @@ merk() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1], encod
 ansehen() {
   local id pid
   id="$(systemctl show -p InvocationID --value jarvis-umzug.service)"   # genau dieser Lauf
-  if [[ -z $id ]]; then echo "Hier läuft gerade kein Umzug. Letzter Stand: $(cat $ETC/umzug.stand 2>/dev/null || echo keiner)"; return 1; fi
+  if [[ -z $id ]]; then
+    case "$(cat $ETC/umzug.stand 2>/dev/null)" in
+      ok) echo "Der Umzug ist fertig, es läuft keiner mehr."; return 0 ;;
+      fehler) echo "Der letzte Umzug hat nicht geklappt. Weitermachen: jarvis umzug nochmal" ;;
+      laeuft) echo "Der letzte Umzug wurde unterbrochen. Weitermachen: jarvis umzug nochmal" ;;
+      *) echo "Hier läuft kein Umzug." ;;
+    esac
+    return 1
+  fi
   echo "(Strg+C schließt nur die Anzeige, der Umzug läuft weiter. Wieder ansehen: jarvis umzug)"
   journalctl _SYSTEMD_INVOCATION_ID="$id" _TRANSPORT=stdout -o cat -n all -f & pid=$!
   trap 'kill $pid 2>/dev/null; exit 0' INT TERM
