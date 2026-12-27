@@ -19,6 +19,32 @@ function attrappe() {
     { id: 7, ts: t - 9, device: "jarvis", text: "Etwas <b>Neues</b>", files: [], status: "denkt", n: 1, count: { denkt: 1 }, now: "", fort: { pct: null, rest: null, art: "offen", text: "" } },
     { id: 6, ts: t - 4000, device: "PC", text: "Vergleiche die Verträge", files: [], status: "fertig", n: 3, count: { fertig: 3 } }];
   window.__G = { lesen: [{ id: 71, ts: t - 90000, name: "Arztbrief 2024.pdf", platz: 1, rest: 45 }, { id: 72, ts: t - 80000, name: "Scan <i>2</i>.pdf", platz: 2, rest: null }], neu: null, modus: "haengt", offen: 0, max: 0, n: 0, post: [], od: { gelernt: 1240, offen: 3105, fehler: 7, gesamt: 4352, pct: 28, rest: 187000, laeuft: true, pausiert: false, phase: "lernen", geprueft: 4400, datei: "Steuerbescheid 2025 mit sehr langem Dateinamen.pdf", naechster: 0, je_lauf: 20, pause: 600, von_selbst: true, error: "" } };
+  /* Wie bei Sven: OneDrive liest ein Bild nach dem anderen ein, alle 3 s kommt ein neuer Gedanke, der alte wird fertig */
+  const S0 = { t: 0 }, bildNr = () => Math.floor((Date.now() / 1000 - S0.t) / 3);
+  window.__G.einzeln = id => {
+    const jetzt = Date.now() / 1000, i = id - 100, an = S0.t + i * 3, fertig = i < bildNr(), od = id === 90, name = `„20230623_${151900 + i}.jpg“ einlesen`, dauer = Math.min(3, jetzt - an);
+    return { id, ts: od ? S0.t - 300 : an, ended: fertig && !od ? an + 3 : null, device: "jarvis", text: od ? "OneDrive abgleichen und lernen" : name, files: [], status: od || !fertig ? "denkt" : "fertig", n: 1, count: fertig && !od ? { fertig: 1 } : { denkt: 1 },
+      now: od ? `Liest „20230623_${151900 + bildNr()}.jpg“ ein und lernt daraus` : dauer < 1.5 ? "Beginnt: Arbeitet" : "Schaut sich ein Bild an (Bild-Modell)", info: "Die Datei wird gelesen (Text, Bilder, Tabellen) und kommt ins Gedächtnis.",
+      fort: od ? { pct: bildNr() * 5 % 100, rest: 600 - bildNr() * 3, art: "gemessen", text: `${bildNr()} von 20 Dateien in diesem Lauf` } : dauer < 1.5 ? { pct: 40, rest: 8, art: "erfahrung", text: "" } : { pct: 95, rest: null, art: "erfahrung", text: "dauert länger als sonst" },
+      thoughts: [{ id: 1, n: 1, kind: "schritt", title: "Arbeitet", status: fertig && !od ? "fertig" : "denkt", output: fertig ? "ok" : "Bild wird angesehen", started: an, ended: fertig ? an + 3 : null }], log: [{ ts: an, t: "Gestartet" }, { ts: an, t: "Beginnt: Arbeitet" }] };
+  };
+  window.__G.liste = () => { S0.t = S0.t || Date.now() / 1000 - 60; const n = bildNr(), t = []; for (let i = n; i >= Math.max(0, n - 12); i--) t.push(window.__G.einzeln(100 + i)); t.splice(1, 0, window.__G.einzeln(90));
+    return { tasks: t, reading: [], reading_n: 0, running: 2, onedrive: { ...window.__G.od, laeuft: true, phase: "lernen", gelernt: 1240 + n, datei: `20230623_${151900 + n}.jpg` } }; };
+  /* Je Einzelbild: Wo steht jede Zeile? Hin und wieder zurück = Zittern */
+  window.__G.messen = ms => new Promise(fertig => {
+    const P = new Map(), t0 = performance.now(), aus = { bilder: 0, spruenge: 0, zittern: 0, max: 0, was: {} };
+    const alle = () => [...document.querySelectorAll("#th-info, #th-tasks, #th-detail, #th-detail > *, #th-tasks > [data-k]")].filter(e => e.offsetParent);
+    (function bild() {
+      aus.bilder++; const jetzt = performance.now(), info = document.querySelector("#th-info").textContent;
+      for (const e of alle()) {
+        const y = Math.round(e.getBoundingClientRect().top + (e.closest("#th-tasks") && e.id !== "th-tasks" ? document.querySelector("#th-tasks").scrollTop : 0)), h = P.get(e) || []; if (!P.has(e)) P.set(e, h);
+        const l = h[h.length - 1]; if (l && l.y === y) continue;
+        if (l && Math.abs(l.y - y) > 1) { aus.spruenge++; aus.max = Math.max(aus.max, Math.abs(l.y - y)); const v = h[h.length - 2]; if (v && Math.abs(v.y - y) <= 1 && jetzt - l.t < 1500) { aus.zittern++; const k = e.className || e.id || e.tagName; aus.was[k] = (aus.was[k] || 0) + 1; } }
+        h.push({ y, t: jetzt });
+      }
+      if (jetzt - t0 < ms) requestAnimationFrame(bild); else fertig(aus);
+    })();
+  });
   window.fetch = async (u, o = {}) => {
     const p = new URL(typeof u === "string" ? u : u.url, location.href).pathname;
     if (p === "/j/tasks" && (o.method || "GET") === "GET") {
@@ -26,10 +52,12 @@ function attrappe() {
       try {
         if (G.modus === "haengt") await new Promise((r, j) => { G.los = r; o.signal && o.signal.addEventListener("abort", () => j(new DOMException("x", "AbortError"))); });
         if (G.modus === "kaputt") return json({ detail: "Datenbank gesperrt" }, 500);
+        if (G.schnell) return json(G.liste());
         if (G.zaehlen) T[0].fort.pct = Math.min(99, T[0].fort.pct + 1);
         return json({ tasks: G.neu ? [G.neu, ...T] : T, reading: G.lesen, reading_n: G.lesen.length && 25, running: 3, onedrive: G.od });
       } finally { G.offen--; }
     }
+    if (window.__G.schnell && /^\/j\/tasks\/\d+$/.test(p)) return json(window.__G.einzeln(+p.split("/").pop()));
     if (/^\/j\/tasks\/\d+$/.test(p)) { const x = T.find(x => x.id === +p.split("/").pop()); return json({ ...x, thoughts: [{ id: 1, n: 1, kind: "schritt", title: "Ordner auf Änderungen prüfen", status: "fertig", started: t - 340, ended: t - 300 }, { id: 2, n: 2, kind: "schritt", title: "Dateien laden und lernen", status: "denkt", started: t - 300 }], log: [{ ts: t - 340, t: "Gestartet" }], info: "" }); }
     const G = window.__G, d = p.match(/^\/j\/files\/(\d+)(\/lesen)?$/);
     if (d && d[2]) { G.post.push(p + (o.body || "")); return json({ ok: true, msg: "ok" }); }
@@ -110,6 +138,21 @@ function attrappe() {
       await js(() => document.querySelector('#th-tasks [data-act="th-od"]').click()); await warte(400);
       ok(await js(() => __G.post.length === 1), `${wo}: „Jetzt weiterlesen“ startet den Abgleich nicht`);
       await bild("gedanken-pause");
+      // Schnell wechselnde Aufträge, Einzelheiten offen (Svens Video vom 27.12.: alles unter dem Titel sprang alle 2 s hoch und zurück)
+      for (const [fall, id] of [["fertiger Gedanke", 105], ["laufender Gedanke", 90]]) {
+        await js(id => { __G.schnell = true; TASKS.datei = 0; TASKS.sel = id; TASKS.load(); }, id);
+        await bis(() => js(id => document.querySelector("#th-detail")._id === id, id), 6000, "Einzelheiten"); await warte(1500);
+        const z = await js(() => __G.messen(9000)); console.log(`${wo}, ${fall}: ${JSON.stringify(z)}`);
+        ok(z.bilder > 100 && !z.zittern, `${wo}: zittert (${fall}): ${JSON.stringify(z)}`);
+      }
+      await bild("gedanken-schnell");
+      // Gilt für jedes Fenster: Statuszeile, die laufend neu geschrieben wird, bleibt in jedem Einzelbild gleich hoch (auch wenn der Text kürzer wird)
+      const hoehen = await js(() => new Promise(r => {
+        const e = document.createElement("div"); e.className = "hint"; document.querySelector("#th-detail").prepend(e); const h = new Set(); let n = 0;
+        const uhr = setInterval(() => { e.textContent = `Gestartet 27.12.26, 00:55:${n % 2 ? "28" : "2"} · von selbst${n % 2 ? " mit einem langen Zusatz dahinter" : ""} · läuft seit ${n++} s`; }, 90);
+        setTimeout(function los() { let b = 0; (function f() { h.add(Math.round(e.getBoundingClientRect().height)); if (b++ < 90) requestAnimationFrame(f); else { clearInterval(uhr); e.remove(); r([...h]); } })(); }, 300);
+      }));
+      ok(hoehen.length === 1 && hoehen[0] > 40, `${wo}: Statuszeile springt zwischen Höhen ${hoehen}`);
       await cdp("Target.disposeBrowserContext", { browserContextId });
     }
   } catch (e) { fehler.push(e.message); console.log("FEHL " + e.stack); }
