@@ -265,7 +265,7 @@ async def lauf():
         return {"ok": True, "meldung": "ok"}
     akt, h.bausteine_aktualisieren = h.bausteine_aktualisieren, merke
     for satz, soll in (("Aktualisiere Ollama", ["ollama"]), ("Jarvis, aktualisiere bitte den PrusaSlicer.", ["slicer"]), ("Update COLMAP", ["colmap"]), ("Aktualisiere alle Bausteine", None),
-                       ("Aktualisiere yt-dlp!", ["ytdlp"])):
+                       ("Aktualisiere yt-dlp!", ["ytdlp"]), ("Aktualisiere Crucible", ["crucible"])):
         rufe.clear()
         await h.phase2_intent(satz, "handy")
         check(rufe == [soll], f"„{satz}“")
@@ -280,7 +280,7 @@ async def lauf():
         await h.phase2_intent(satz, "handy")
     check(not rufe and len(vorher) == 5, "Andere Sätze bleiben, wie sie waren")
     h._bst_prev_phase2 = alt_davor
-    for satz in ("Prüf alles auf Updates", "Gibt es Updates?", "Such nach Updates", "Welche Bausteine sind veraltet?"):
+    for satz in ("Prüf alles auf Updates", "Prüfe alle Bausteine auf Updates", "Gibt es Updates?", "Such nach Updates", "Welche Bausteine sind veraltet?"):
         r = await h.phase2_intent(satz, "handy")
         check(bool(r) and "Piper" in r["say"], f"„{satz}“")
     r = await h.phase2_intent("Öffne die Updates", "handy")
