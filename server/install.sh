@@ -39,7 +39,7 @@ retry() {  # retry <befehl...>: bis zu 4 Versuche mit Pause
     echo "Download fehlgeschlagen, neuer Versuch $((n + 1))/4 in $((n * 15)) s ..."
     sleep $((n * 15))
   done
-  echo "FEHLER: Download nach 4 Versuchen fehlgeschlagen. Bitte später erneut 'Update' klicken."
+  echo "FEHLER: Download nach 4 Versuchen fehlgeschlagen. Bitte später erneut $UPDATEN."
   return 1
 }
 
@@ -280,7 +280,7 @@ wb_install() {
 if [[ "$WB_ON" == "0" ]]; then
   echo "  Weltblick ist aus (JARVIS_WELTBLICK=0)."
 elif ! wb_install; then
-  echo "  WARNUNG: Weltblick konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut 'Update' klicken."
+  echo "  WARNUNG: Weltblick konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
 fi
 
 rm -rf tools/tailscale  # frueher genutzt, nicht mehr noetig
@@ -315,7 +315,7 @@ if [[ "$S3_ON" == "0" ]]; then
   rm -f scan3d/ready
 elif ! s3_install; then
   rm -f scan3d/ready
-  echo "  WARNUNG: 3D-Scan lokal konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut 'Update' klicken."
+  echo "  WARNUNG: 3D-Scan lokal konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
 fi
 
 echo "[9/12] 3D-Scan Photogrammetrie (COLMAP + OpenMVS, beim ersten Mal ca. 1-2 GB)"
@@ -350,7 +350,7 @@ if [[ "$PG_ON" == "0" ]]; then
 elif mkdir -p scan3d && ! pg_install 2>&1 | tee scan3d/pgm-install.log; then
   rm -f scan3d/pgm/ready
   { date "+%d.%m. %H:%M"; grep -v "^\s*$" scan3d/pgm-install.log | tail -n 6; } > scan3d/pgm-error.txt   # zeigt die 3D-Scan-Seite an
-  echo "  WARNUNG: Photogrammetrie konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut 'Update' klicken."
+  echo "  WARNUNG: Photogrammetrie konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
 else
   rm -f scan3d/pgm-error.txt
 fi
@@ -363,7 +363,7 @@ if [[ "$SL_ON" == "0" ]]; then
   rm -f slicer/ready
 elif ! BUSY_WATCH="$R/slicer" busy "PrusaSlicer laden" bash "$R/app/server/slicer_install.sh" "$R"; then
   rm -f slicer/ready
-  echo "  WARNUNG: Der Slicer konnte nicht installiert werden. Jarvis läuft trotzdem, im 3D-Designer gehen dann STL/3MF für den eigenen Slicer. Später erneut 'Update' klicken."
+  echo "  WARNUNG: Der Slicer konnte nicht installiert werden. Jarvis läuft trotzdem, im 3D-Designer gehen dann STL/3MF für den eigenen Slicer. Später erneut $UPDATEN."
 fi
 
 echo "[11/12] Crucible (3D-Szenen für Jarvis, beim ersten Mal ca. 60-200 MB)"
@@ -375,7 +375,7 @@ if [[ "$CR_ON" == "0" ]]; then
   rm -f crucible/ready
 elif ! node_install || ! BUSY_WATCH="$R/crucible" busy "Crucible laden" bash "$R/app/server/crucible_install.sh" "$R"; then
   rm -f crucible/ready
-  echo "  WARNUNG: Crucible konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut 'Update' klicken."
+  echo "  WARNUNG: Crucible konnte nicht installiert werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
 fi
 
 echo "[12/12] Ruflo (KI-Team der Programmier-KI, ca. 350 MB)"
@@ -385,7 +385,7 @@ if [[ "$(setting JARVIS_RUFLO)" == "0" ]]; then
   rm -f ruflo/ready
 elif ! node_install || ! BUSY_WATCH="$R/ruflo" busy "Ruflo laden" bash "$R/app/server/ruflo_install.sh" "$R"; then
   rm -f ruflo/ready
-  echo "  WARNUNG: Ruflo konnte nicht installiert werden. Jarvis läuft trotzdem, Programmier-Aufträge auch. Später erneut 'Update' klicken."
+  echo "  WARNUNG: Ruflo konnte nicht installiert werden. Jarvis läuft trotzdem, Programmier-Aufträge auch. Später erneut $UPDATEN."
 fi
 
 echo "  ECC (Fachwissen der Programmier-KI, ca. 40 MB)"
@@ -393,7 +393,7 @@ echo "  ECC (Fachwissen der Programmier-KI, ca. 40 MB)"
 if [[ "$(setting JARVIS_ECC)" == "0" ]]; then
   echo "  ECC ist aus (JARVIS_ECC=0)."
 elif ! PY "$R/app/server/hud/assets/jarvis_ecc.py" installieren "$R/ecc"; then
-  echo "  WARNUNG: ECC konnte nicht geladen werden. Jarvis läuft trotzdem. Später erneut 'Update' klicken."
+  echo "  WARNUNG: ECC konnte nicht geladen werden. Jarvis läuft trotzdem. Später erneut $UPDATEN."
 elif ! node_install || ! BUSY_WATCH="$R/ecc" busy "AgentShield laden" bash "$R/app/server/ecc_install.sh" "$R"; then
   echo "  WARNUNG: AgentShield konnte nicht installiert werden. ECC geht trotzdem."
 fi

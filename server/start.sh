@@ -75,16 +75,22 @@ export JARVIS_DATA_DIR="$R/data"        # u. a. Einstellungen je Geraet in data/
 export PYTHONIOENCODING=utf-8
 mkdir -p data/logs data/tls
 
+# Reiner Debian-Server (debian/install-server.sh) statt AMP: nur andere Hinweise, sonst laeuft alles gleich
+DEBIAN=0; [[ "${JARVIS_BETRIEB:-}" == debian ]] && DEBIAN=1
+JARVIS_HUD_PASSWORD="${JARVIS_HUD_PASSWORD:-}"
 if [[ ${#JARVIS_HUD_PASSWORD} -lt 12 ]]; then
+  if (( DEBIAN )); then echo "FEHLER: Das Passwort für App und PC fehlt oder ist zu kurz. Bitte ausführen: jarvis passwort"; exit 1; fi
   echo "FEHLER: Bitte in AMP unter Configuration > Jarvis ein HUD-Passwort mit mindestens 12 Zeichen setzen."; exit 1
 fi
 if [[ ! -x openjarvis/.venv/bin/jarvis ]]; then
-  echo "FEHLER: Jarvis ist noch nicht installiert. Bitte zuerst 'Update' klicken."; exit 1
+  echo "FEHLER: Jarvis ist noch nicht installiert. Bitte zuerst $( (( DEBIAN )) && echo "ausführen: jarvis update" || echo "'Update' klicken")."; exit 1
 fi
 export OPENJARVIS_API_KEY="$(cat data/api.key)"
+# Jarvis ist auf einen anderen Server umgezogen: Hier laufen nur noch Weiterleitung und Mitrechnen (helfer.py)
+HELFER=0; [[ -s data/helfer.json ]] && HELFER=1
 
 # Persoenlichkeit, Sprache und Stimme aus den AMP-Einstellungen uebernehmen
-openjarvis/.venv/bin/python -I app/server/apply_settings.py "$R" || echo "WARNUNG: Einstellungen nicht vollständig übernommen."
+(( HELFER )) || openjarvis/.venv/bin/python -I app/server/apply_settings.py "$R" || echo "WARNUNG: Einstellungen nicht vollständig übernommen."
 [[ -s "tts/voices/$JARVIS_VOICE.onnx" ]] || export JARVIS_VOICE=de_DE-thorsten-high
 
 # HTTPS-Zertifikat: echtes von Let's Encrypt, wenn JARVIS_DOMAIN gesetzt ist (siehe acme.sh),
@@ -92,7 +98,9 @@ openjarvis/.venv/bin/python -I app/server/apply_settings.py "$R" || echo "WARNUN
 source app/server/acme.sh
 REAL_CERT=0
 OWN_UNTIL=""
-if [[ -n "${JARVIS_CERT_DOMAIN:-}" ]]; then
+if (( HELFER )); then
+  :   # das echte Zertifikat (und ein DuckDNS-Name) gehoert jetzt dem neuen Server
+elif [[ -n "${JARVIS_CERT_DOMAIN:-}" ]]; then
   # Eigenes Zertifikat vom Domain-Anbieter (z. B. STRATO SSL): CSR erzeugen bzw. Zertifikat pruefen (own_cert.py)
   OWN_OUT=$(tools/bin/uv run --no-project --python 3.12 --with cryptography python app/server/own_cert.py data/tls/eigenes "$JARVIS_CERT_DOMAIN" 2>&1)
   OWN_RC=$?
@@ -104,7 +112,7 @@ if [[ -n "${JARVIS_CERT_DOMAIN:-}" ]]; then
     (( OWN_DAYS < 30 )) && echo "WARNUNG: Eigenes Zertifikat läuft in $OWN_DAYS Tagen ab ($OWN_UNTIL). Beim Anbieter erneuern, siehe docs/ANLEITUNG.md."
   fi
 fi
-if [[ $REAL_CERT == 2 ]]; then
+if [[ $REAL_CERT == 2 ]] || (( HELFER )); then
   :
 elif acme_cert; then
   REAL_CERT=1
@@ -186,7 +194,7 @@ trap stop_all TERM INT
 # install.sh (nur Geaendertes), Jarvis neu starten. Klappt etwas nicht, bleibt der alte Stand.
 # Schalter: HUD > Einstellungen > Updates (Standard: an).
 export JARVIS_SELFUPDATE=1
-rm -f data/selfupdate.req
+rm -f data/selfupdate.req data/umzug.req data/neustart.req
 # install.sh ausfuehren, Ausgabe in die Konsole, Schritte "[n/12] ..." fuer den Wartungs-Ersatz merken.
 # Ergebnis ist NUR der Code von install.sh (21.12.: vorher zaehlte der Code der Lese-Schleife, die letzte Zeile
 # "Update fertig ..." passte nicht zum Muster -> Code 1 -> jedes Auto-Update galt als fehlgeschlagen).
@@ -237,6 +245,23 @@ self_update() {
   echo "[Auto-Update 3/3] $([[ $ok == 1 ]] && echo "Fertig in $(_dur $((SECONDS - t0)))." || echo "Nicht installiert.") Jarvis startet neu ..."
   exec bash "$R/app/server/start.sh"
 }
+
+# Letzter Teil des Umzugs auf einen anderen Server (HUD > Umzug): Dienste anhalten, Rest uebergeben. Danach startet dieses Skript neu,
+# als Weiterleitung + Rechenhelfer (umgezogen) oder ganz normal (abgebrochen).
+umzug_schluss() {
+  echo "[Umzug] Der neue Server übernimmt. Jarvis hält hier an, die letzten Daten werden übertragen."
+  trap '' TERM INT
+  stop_services
+  rm -f data/umzug.req
+  "$R/openjarvis/.venv/bin/python" -I "$R/app/server/hud/assets/jarvis_umzug.py" schluss "$HUD_PORT" "$R" >> data/logs/umzug.log 2>&1 &
+  local upid=$! urc
+  trap 'kill "$upid" 2>/dev/null; echo "[Umzug] Abgebrochen."; exit 0' TERM INT
+  wait "$upid"; urc=$?
+  if [[ $urc == 0 ]]; then echo "[Umzug] Fertig. Jarvis läuft auf dem neuen Server, dieser hier leitet weiter und rechnet mit."
+  else echo "[Umzug] Nicht abgeschlossen (siehe data/logs/umzug.log). Jarvis startet hier wieder normal."; fi
+  exec bash "$R/app/server/start.sh"
+}
+neu_starten() { trap '' TERM INT; stop_services; rm -f data/neustart.req; exec bash "$R/app/server/start.sh"; }
 
 SCRIPT_PID=$$
 source app/server/progress.sh   # busy/dl: "läuft noch"-Meldungen in der Konsole
@@ -312,6 +337,37 @@ exec 3<&0
   done ) &
 CMD_PID=$!
 
+# Waechter fuer Selbst-Update, Umzug und Neustart (endet, sobald eines davon angefordert ist)
+upd_watch() {
+  local p keep=()
+  for p in "${PIDS[@]}"; do [[ "$p" == "${UPD_PID:-}" ]] || keep+=("$p"); done
+  ( trap 'exit 0' TERM; while [[ ! -f data/selfupdate.req && ! -f data/umzug.req && ! -f data/neustart.req ]]; do sleep 5; done ) &
+  UPD_PID=$!; PIDS=("${keep[@]}" "$UPD_PID"); svc "$UPD_PID" "Auto-Update" ""
+}
+angefordert() {   # 0 = war eine (ungueltige) Update-Anfrage, weiterlaufen. Umzug und Neustart kehren nicht zurueck.
+  if [[ -f data/umzug.req ]]; then umzug_schluss; fi
+  if [[ -f data/neustart.req ]]; then neu_starten; fi
+  if [[ -f data/selfupdate.req ]]; then self_update; upd_watch; return 0; fi
+  return 1
+}
+
+if (( HELFER )); then
+  rm -f data/hud.stop data/wartung.txt
+  export JARVIS_HUD_CERT="$R/data/tls/cert.pem" JARVIS_HUD_KEY="$R/data/tls/key.pem"   # fuer den Wartungs-Ersatz beim Update
+  dienst "Ollama (Sprachmodell)" data/logs/ollama.log tools/ollama/bin/ollama serve
+  dienst "Weiterleitung und Mitrechnen" "$JARVIS_EVENT_LOG" openjarvis/.venv/bin/python -I -u app/server/helfer.py "$HUD_PORT" "$R"
+  upd_watch
+  ZIEL="$(openjarvis/.venv/bin/python -I -c "import json; d = json.load(open('data/helfer.json')); print(f\"https://{d['host']}:{d['port']}\")" 2>/dev/null)"
+  echo "Jarvis ist bereit: $ZIEL"
+  tafel "Alter Server${VERSION:+ $VERSION}" "Jarvis läuft auf" "$ZIEL" "Port (AMP)" "$HUD_PORT" "Dieser Server" "leitet weiter und rechnet im Cluster mit" \
+    "Zurück" "\"jarvis normal\" in die Konsole schreiben (vorher den neuen Jarvis anhalten)"
+  while :; do
+    wait -n "${PIDS[@]}"
+    sleep 3 & wait $!
+    angefordert || stop_all
+  done
+fi
+
 # Modell ueber die Ollama-API laden und den Fortschritt zeilenweise zeigen (ollama pull zeigt ihn nur im Terminal)
 pull_model() { # pull_model <modell> [<sekunden zwischen meldungen>]
   openjarvis/.venv/bin/python -I -u -c "
@@ -380,7 +436,7 @@ if [[ "${JARVIS_WELTBLICK:-1}" != "0" && -x tools/node/bin/node && -f weltblick/
     done ) &
   echo "  Weltblick startet (im HUD unter /weltblick/)"
 elif [[ "${JARVIS_WELTBLICK:-1}" != "0" ]]; then
-  echo "Hinweis: Weltblick ist noch nicht installiert. 'Update' klicken (dauert beim ersten Mal einige Minuten)."
+  echo "Hinweis: Weltblick ist noch nicht installiert: $UPDATEN (dauert beim ersten Mal einige Minuten)."
 fi
 
 # 2) HUD (von aussen: HTTPS + Passwort) gleich nach Ollama, damit App und PC sofort verbinden koennen
@@ -485,13 +541,6 @@ dienst "OpenJarvis (Kern)" data/logs/openjarvis.log oj_serve
 # 5) Piper-Sprachdienst (nur lokal)
 dienst "Piper (Stimme)" data/logs/tts.log tts/.venv/bin/python -I app/server/tts/tts_server.py
 
-# Waechter fuer das Selbst-Update (endet, sobald das HUD ein Update anfordert)
-upd_watch() {
-  local p keep=()
-  for p in "${PIDS[@]}"; do [[ "$p" == "${UPD_PID:-}" ]] || keep+=("$p"); done
-  ( trap 'exit 0' TERM; while [[ ! -f data/selfupdate.req ]]; do sleep 5; done ) &
-  UPD_PID=$!; PIDS=("${keep[@]}" "$UPD_PID"); svc "$UPD_PID" "Auto-Update" ""
-}
 upd_watch
 
 step 5/5 "Warten, bis alles antwortet"
@@ -519,7 +568,7 @@ while :; do
   # Kurz warten, damit der Stopp (trap stop_all) noch greift, bevor ein Fehler gemeldet wird.
   sleep 3 & wait $!
   # Selbst-Update angefordert (startet Jarvis danach neu; nur bei ungueltiger Anfrage geht es hier weiter)
-  if [[ -f data/selfupdate.req ]]; then self_update; upd_watch; continue; fi
+  angefordert && continue
   break
 done
 DEAD=0; for p in "${PIDS[@]}"; do kill -0 "$p" 2>/dev/null || DEAD=$((DEAD+1)); done
@@ -534,5 +583,5 @@ for p in "${PIDS[@]}"; do
   fi
 done
 hud_mark "Jarvis wurde nach einem Dienst-Absturz beendet"
-echo "FEHLER: Ein Dienst wurde beendet, siehe data/logs/. Jarvis stoppt. In AMP auf \"Start\" klicken."
+echo "FEHLER: Ein Dienst wurde beendet, siehe data/logs/. $( (( DEBIAN )) && echo "Jarvis startet neu." || echo "Jarvis stoppt. In AMP auf \"Start\" klicken.")"
 stop_all
