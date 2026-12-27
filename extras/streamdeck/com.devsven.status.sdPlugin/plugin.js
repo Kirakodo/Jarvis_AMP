@@ -2,7 +2,7 @@
 // PC-Ton, Mikrofon, Programme und Medien kommen direkt aus Windows (jarvis-audio.ps1, laeuft auch ohne Jarvis).
 // Jarvis und Home Assistant kommen ueber das offene Jarvis-Fenster auf diesem PC. Hier liegen keine Zugangsdaten.
 "use strict";
-const fs = require("node:fs"), path = require("node:path"), { spawn } = require("node:child_process");
+const fs = require("node:fs"), path = require("node:path"), http = require("node:http"), { spawn } = require("node:child_process");
 
 const JARVIS = process.env.JARVIS_ADRESSE || "http://127.0.0.1:8765";
 const SYMBOLE = JSON.parse(fs.readFileSync(path.join(__dirname, "symbole.json"), "utf8"));
@@ -97,11 +97,15 @@ class Helfer {
   ende() { if (this.p) this.p.kill(); }
 }
 
-async function jarvis(weg, params) {
-  try {
-    const r = await fetch(`${JARVIS}${weg}?${new URLSearchParams(params)}`, { signal: AbortSignal.timeout(4000) });
-    return r.ok ? await r.json() : null;
-  } catch { return null; }
+/** Bewusst nicht fetch(): das schickt wie ein Browser Sec-Fetch-Mode mit, und Jarvis lehnt Browser hier ab. */
+function jarvis(weg, params) {
+  return new Promise(fertig => {
+    http.get(`${JARVIS}${weg}?${new URLSearchParams(params)}`, { signal: AbortSignal.timeout(4000) }, r => {
+      let t = "";
+      r.setEncoding("utf8").on("data", d => { t += d; }).on("error", () => fertig(null))
+        .on("end", () => { try { fertig(r.statusCode === 200 ? JSON.parse(t) : null); } catch { fertig(null); } });
+    }).on("error", () => fertig(null));
+  });
 }
 
 function starte({ port, uuid, register }, helfer) {

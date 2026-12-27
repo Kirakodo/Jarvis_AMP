@@ -14,6 +14,7 @@ let fehler = 0; const check = (ok, t) => { console.log((ok ? "ok   " : "FAIL ") 
 const jar = { hud: true, jarvis: { vorlesen: true }, ha: { "light.a": "off" } }, rufe = [];
 const jarvis = http.createServer((q, s) => {
   const u = new URL(q.url, "http://x"); s.setHeader("Content-Type", "application/json");
+  if (Object.keys(q.headers).some(k => k === "origin" || k === "referer" || k.startsWith("sec-fetch-"))) { s.statusCode = 403; return s.end('{"detail":"Nicht erlaubt"}'); }  // wie _taste_erlaubt
   if (u.pathname === "/local/taste") { rufe.push(u.search); if (u.searchParams.get("ha")) jar.ha["light.a"] = "on"; return s.end('{"ok":true}'); }
   s.end(JSON.stringify({ ...jar, auswahl: [{ id: "light.a", name: "Küche" }] }));
 });
