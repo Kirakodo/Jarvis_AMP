@@ -130047,6 +130047,15 @@ def _bst_find(name: str) -> str:
     return ""
 
 
+def _bst_find_still(name: str) -> str:
+    """Für gesprochene Sätze: Ein Fehler hier darf „Aktualisiere den Pi …“ und Ähnliches nicht verschlucken."""
+    try:
+        return _bst_find(name)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Bausteine] Suche: {exc!r}"[:200], flush=True)
+        return ""
+
+
 def _bst_show() -> dict:
     return {"type": "web", "title": "Updates", "url": "/j/bausteine/fenster"}
 
@@ -130076,7 +130085,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Bausteine prüfen 
                 say, mehr = "Hier sind die Updates.", {"show": _bst_show()}
             elif _R_BST_PRUEF.match(t):
                 say = await _bst_pruefen_sagen()
-            elif _R_BST_ALLE.match(t) or ((x := _R_BST_EINER.match(t)) and (bid := _bst_find(x.group(1)))):
+            elif _R_BST_ALLE.match(t) or ((x := _R_BST_EINER.match(t)) and (bid := _bst_find_still(x.group(1)))):
                 r = await bausteine_aktualisieren(None if _R_BST_ALLE.match(t) else [bid], dev)
                 say = r.get("fehler") or r["meldung"]
         except Exception as exc:  # noqa: BLE001
