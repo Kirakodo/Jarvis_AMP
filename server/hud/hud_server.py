@@ -2823,8 +2823,16 @@ def _srv_live_tasks() -> list[int]:
     return live
 
 
+def _srv_baustein_laeuft() -> bool:
+    """Fenster „Updates“ installiert gerade: Ein Neustart würde das abbrechen. (Nach 3 Stunden gilt es als hängengeblieben.)"""
+    j = globals().get("_bst_job") or {}
+    return bool(j) and not j.get("fertig") and time.time() - (j.get("t") or 0) < 3 * 3600
+
+
 def _srv_busy() -> str:
     """Leer = Jarvis ist gerade frei, sonst der Grund, warum noch gewartet wird."""
+    if _srv_baustein_laeuft():
+        return "Bausteine werden gerade aktualisiert"
     idle = time.time() - _srv_use["t"]
     if idle < SRV_UPDATE_IDLE:
         return f"wird gerade benutzt (wartet, bis {int(SRV_UPDATE_IDLE // 60)} Min Ruhe ist)"
@@ -2971,6 +2979,8 @@ async def _srv_update_now() -> dict:
         return {"fehler": "GitHub ist gerade nicht erreichbar."}
     if sha == cur:
         return {"ok": True, "aktuell": True, "text": f"Der Server ist schon aktuell ({_vlabel(cur)})."}
+    if _srv_baustein_laeuft():
+        return {"fehler": "Gerade werden Bausteine aktualisiert, ein Neustart würde das abbrechen. Danach nochmal versuchen."}
     if await _stand_pruefen(cur, sha, "von Hand"):
         return {"ok": True, "aktuell": True, "nur_nummer": True,
                 "text": f"{_vlabel(sha)} ändert nichts am Server, nur die Nummer ist jetzt aktuell. Kein Neustart nötig."}
@@ -130129,6 +130139,17 @@ def _bst_kurz(v: str) -> str:
     return v[:7] if _re.fullmatch(r"[0-9a-f]{40}", v or "") else str(v or "")
 
 
+def _bst_jarvis_neuer(sha: str, geprueft_bei: str = "") -> bool:
+    """Ist sha wirklich neuer als der laufende Stand? Der Server aktualisiert sich auch selbst, das Prüfergebnis kann also älter sein als er."""
+    ist = _current_version()
+    if not sha or sha == ist:
+        return False
+    a, b = _vname(sha), _vname(ist)
+    if all(_re.fullmatch(r"\d+(?:\.\d+)+", x) for x in (a, b)):
+        return _bst().neuer(a, b)
+    return not geprueft_bei or geprueft_bei == ist  # ohne Nummern zählt nur eine Prüfung, die bei genau diesem Stand gemacht wurde
+
+
 def _bst_zeile(e: dict, gemerkt: dict) -> dict:
     """Eine Zeile fürs Fenster. status = aktuell | update | fest | unbekannt | fehlt | fehler"""
     m = _bst()
@@ -130150,7 +130171,7 @@ def _bst_zeile(e: dict, gemerkt: dict) -> dict:
         da = bool(namen)
         z["teile"], z["neu"] = [{"name": n} for n in namen], f"{len(namen)} neuer" if da else ""
     elif art == "jarvis":
-        da = bool(g.get("sha")) and g["sha"] != _current_version()
+        da = _bst_jarvis_neuer(str(g.get("sha") or ""), str(g.get("ist") or ""))
     else:
         da = m.neuer(neu, ist, art)
     if not ist:
@@ -130203,7 +130224,7 @@ async def bausteine_pruefen(ids: list | None = None) -> dict:
                     sha = await _latest_version(True)
                     if not sha:
                         raise RuntimeError("GitHub ist gerade nicht erreichbar.")
-                    erg.update(sha=sha, neu=_vname(sha))
+                    erg.update(sha=sha, neu=_vname(sha), ist=_current_version())
                 elif art == "modelle":
                     if await asyncio.to_thread(e["installiert"]):
                         await model_check()
@@ -130386,6 +130407,12 @@ async def _bst_lauf() -> dict:
         if start:
             grund = _bst_flash()
             sha = await _latest_version(True) if "jarvis" in start else _current_version()
+            if "jarvis" in start and sha and not _bst_jarvis_neuer(sha):  # hat sich inzwischen selbst aktualisiert: kein Neustart, nie zurück
+                sha = _current_version()
+                _bst_punkt("jarvis").update(status="fertig", text=f"Schon aktuell ({_vname(sha)})")
+                start.remove("jarvis")
+                if not start:
+                    return await _bst_ende()
             if not grund and not _re.fullmatch(r"[0-9a-f]{40}", sha or ""):
                 grund = "Der Stand des Servers ist unbekannt. Bitte in AMP einmal auf Update klicken."
             for i in start:
