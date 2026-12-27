@@ -1390,6 +1390,14 @@ In `%USERPROFILE%\.openjarvis\`:
 - Die Verknüpfung „Jarvis HUD" holt ein laufendes HUD ebenfalls zurück (auch aus dem Mini-Modus).
 - Technik: `hud/assets/jarvis-mini.ps1` (Windows Forms, keine Installation nötig), Position in `hud/mini.json`.
 
+### Stream Deck (nur am PC)
+
+- Tasten können Jarvis bedienen: Aktion **Webseite**, Adresse eintragen, Haken bei „Im Hintergrund aufrufen“ (kein Browser).
+- `http://127.0.0.1:8765/local/taste?ask=Wie wird das Wetter` stellt eine Frage, `?run=mem` öffnet ein Fenster (Name der Funktion),
+  `?act=` kann `mic` (Sprechen), `still`, `stumm`, `zuhoeren`, `neu` (neuer Chat) und `zu` (alle Fenster schließen).
+- Das Jarvis-Fenster muss offen sein (auch im Mini-Modus oder verdeckt), sonst zeigt die Taste ein Warndreieck.
+- Es gilt dasselbe wie beim Tippen im HUD, auch die Rückfragen. Webseiten und andere Geräte können die Tasten nicht auslösen.
+
 ### Dokument-Fenster
 
 Fast jede Datei bis 25 MB einfach auf Jarvis ziehen (nur Programme wie `.exe` lehnt er ab):
