@@ -1829,6 +1829,11 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   Google Notizen“. Alles auch in Einstellungen → Alle Geräte → Home Assistant. Grenzen: Aus Google Notizen gibt Home Assistant
   nur Notizen mit Kästchen heraus, Google Tasks kennt nur ein Datum (Uhrzeit steht in der Beschreibung), neue Listen legst du in
   Google an. Änderungen aus der Google-App sieht Home Assistant mit etwas Verzögerung.
+- **Fenster Notizen & Aufgaben:** alle Listen an einer Stelle: Jarvis-Notizen und -Aufgaben, Einkaufszettel, Google Tasks, Google Notizen und
+  weitere Listen aus Home Assistant. Eintragen, abhaken, ändern, Datum setzen, auf eine andere Liste verschieben, löschen (mit Rückgängig)
+  und in allen Listen suchen. Am Zahnrad einer Liste: als Einkaufszettel oder Standard-Liste nehmen, mit den Jarvis-Aufgaben abgleichen.
+  Zu finden im Menü unter „Mitschreiben & Übersetzen“, über „Öffnen“ in der Kachel oder per Sprache: „Öffne meine Notizen“,
+  „Öffne den Einkaufszettel“, „Öffne Google Tasks“.
 - **Claude (Admin-Key):** Admin-Key aus der Claude Console (platform.claude.com → Settings → Admin keys,
   beginnt mit `sk-ant-admin`), dazu Monats- und Tagesgrenze in US-Dollar. Jarvis prüft stündlich die API-Kosten und
   schickt einen Push bei 80 % und 100 % der Monatsgrenze und wenn ein Tag über der Tagesgrenze liegt (Art

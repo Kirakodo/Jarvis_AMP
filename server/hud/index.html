@@ -2877,7 +2877,7 @@ body.mobile #holo .ho-tag span{display:none}
 
 <template id="tpl-notes">
   <section class="panel" data-panel="notes">
-    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-note"/></svg>Notizen &amp; Aufgaben</span></div>
+    <div class="panel-head"><span class="drag-handle"><svg class="i"><use href="#i-grip"/></svg></span><span class="title"><svg class="i"><use href="#i-note"/></svg>Notizen &amp; Aufgaben</span><button class="small-btn" data-act="ntw-open" title="Alle Listen verwalten, auch Google Tasks und Google Notizen">Öffnen</button></div>
     <div class="panel-body">
       <div class="tabs"><button class="on" data-act="nt-tab" data-kind="task">Aufgaben</button><button data-act="nt-tab" data-kind="note">Notizen</button><button data-act="nt-tab" data-kind="done">Erledigt</button></div>
       <div class="nt-list" id="nt-list"><span class="hint">Lade…</span></div>
@@ -11989,6 +11989,7 @@ function showAnswer(j) {
   if (j.uebersetzer && typeof UE !== "undefined") UE.voice(j.uebersetzer);
   if (j.ue_say && typeof UE !== "undefined") UE.say(j.ue_say.text, j.ue_say.lang);
   if (j.postfach && typeof PF !== "undefined") PF.voice(j.postfach);
+  if (j.ntfenster && typeof NTW !== "undefined") NTW.voice(j.ntfenster);
   if (j.maildesign && typeof MDES !== "undefined") MDES.voice(j.maildesign);
   if (j.sim && typeof SIMS !== "undefined") SIMS.voice(j.sim);
   if (j.fern && typeof FERN !== "undefined") FERN.voice(j.fern);
@@ -12267,7 +12268,7 @@ onServerEvent = function (e) {
     const me = !e.data.speaker || e.data.speaker === DEVICE_ID;
     if (me && !e.data.quiet && !J.quiet && !(typeof ECHO !== "undefined" && ECHO.dnd())) { SFX.play("reminder"); if (settings.voice && !isSpeaking() && !abortCtl) setTimeout(() => speak(e.data.text), 600); }
     if (e.data.source === "GitHub") loadGithub(); if (e.data.source === "Website") loadSites(); if (e.data.source === "System") loadApps();
-  } else if (e.type === "notes") loadNotes();
+  } else if (e.type === "notes") { loadNotes(); if (typeof NTW !== "undefined") NTW.live(); }
   else if (e.type === "systems" && vis("apps")) loadApps();
 };
 
@@ -16395,6 +16396,7 @@ const ASSIST = {
     if (c.uebersetzer && typeof UE !== "undefined") UE.voice(c.uebersetzer);
     if (c.ue_say && typeof UE !== "undefined") UE.say(c.ue_say.text, c.ue_say.lang);
     if (c.postfach && typeof PF !== "undefined") PF.voice(c.postfach);
+    if (c.ntfenster && typeof NTW !== "undefined") NTW.voice(c.ntfenster);
     if (c.maildesign && typeof MDES !== "undefined") MDES.voice(c.maildesign);
     if (c.sim && typeof SIMS !== "undefined") SIMS.voice(c.sim);
     if (c.fern && typeof FERN !== "undefined") FERN.voice(c.fern);
@@ -30102,7 +30104,7 @@ const SOLO = (() => {
   };
   /* Alle weiteren Fenster-Funktionen (Dialog mit eigener id) */
   const shown = sel => { const e = $(sel); return !!e && !e.hidden; };
-  for (const [id, sel] of [["amp", "#amp-dlg"], ["mcn", "#mcn-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["postfach", "#pf-dlg"], ["maildesign", "#mdes-dlg"],
+  for (const [id, sel] of [["notizfenster", "#nt-dlg"], ["amp", "#amp-dlg"], ["mcn", "#mcn-dlg"], ["rootsrv", "#rs-dlg"], ["espdev", "#esp-dlg"], ["ruview", "#rv-dlg"], ["daten", "#dx-dlg"], ["re", "#re-dlg"], ["avatar", "#av-dlg"], ["deepfake", "#df-dlg"], ["uebersetzer", "#ue-dlg"], ["postfach", "#pf-dlg"], ["maildesign", "#mdes-dlg"],
     ["fern", "#fern-dlg"], ["diag", "#dg-dlg"], ["sim", "#sim-dlg"], ["android", "#and-dlg"], ["windows", "#win-dlg"], ["linux", "#lnx-dlg"], ["assist", "#as-dlg"],
     ["convs", "#convs"]]) FRAMES[id] = [sel, () => shown(sel)];
   FRAMES.sms = FRAMES.telefon = [".drawer", () => cls("drawer-open")];
@@ -35873,6 +35875,229 @@ ACTS.splice(ACTS.findIndex(a => a.id === "show"), 0, { id: "maildesign", n: "Mai
   }`; document.head.appendChild(st); }
 </script>
 <script>
+/* ================= Fenster „Notizen & Aufgaben“ (Sven, 27.12.: „eine Oberfläche, wo ich Notizen und Tasks verwalten kann“) =================
+   Links die Listen (Jarvis, Google Tasks mit Einkaufszettel, Google Notizen, weitere aus Home Assistant), rechts die Einträge. Server: /j/nt/… */
+const NTW = (() => {
+  const LS = { get(k, d) { try { return localStorage.getItem("jarvis.nt." + k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem("jarvis.nt." + k, v); } catch {} } };
+  const S = { listen: null, fehler: "", liste: LS.get("liste", "alle"), ein: [], info: "", q: "", erl: LS.get("erl", "") === "1", offen: "", view: "ein", opt: false, lauf: 0, laedt: false, undo: null, undoT: 0, qT: 0 };
+  const E = s => escapeHtml(String(s ?? ""));
+  const use = k => `<svg class="i"><use href="#${k}"/></svg>`;
+  const P = { korb: '<path d="M3 5h2.5l2 10h10l2-7H6.5"/><circle cx="9" cy="19" r="1.4"/><circle cx="16" cy="19" r="1.4"/>', haken: '<path d="m4 7 1.5 1.5L8 6M4 13l1.5 1.5L8 12M4 19l1.5 1.5L8 18M12 7h8M12 13h8M12 19h8"/>',
+    alle: '<path d="M4 6h16M4 12h16M4 18h16"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', kal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>', weg: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>' };
+  const ic = k => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[k]}</svg>`;
+  const ALLE = { id: "alle", name: "Alle offenen Aufgaben", art: "alle", kann: { neu: true, datum: true, uhrzeit: true, aendern: true, loeschen: true, haken: true } };
+  const GR = [["jarvis", "Jarvis"], ["tasks", "Google Tasks"], ["notizen", "Google Notizen"], ["ha", "Weitere Listen"]];
+  const D = () => $("#nt-dlg"), an = () => D() && !D().hidden;
+  const li = id => id === "alle" ? ALLE : (S.listen || []).find(l => l.id === id);
+  const hier = () => li(S.liste) || ALLE;
+  const key = e => e.liste + "|" + e.id, find = k => S.ein.find(e => key(e) === k);
+  const symb = l => l.id === "alle" ? ic("alle") : l.einkauf ? ic("korb") : l.id === "jarvis:note" || l.art === "notizen" ? use("i-note") : ic("haken");
+  const get = async (p, kw = {}) => { const r = await fetch("/j/nt/" + p + "?" + new URLSearchParams(kw), { cache: "no-store" }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.msg || j.detail || "Server nicht erreichbar"); return j; };
+  const post = async (p, b) => { const r = await jpost("/j/nt/" + p, b); const j = await r.json().catch(() => ({})); if (!r.ok || j.ok === false) throw new Error(j.msg || j.detail || "Server nicht erreichbar"); return j; };
+  const schlecht = e => { SFX.play("error"); toast(e.message || String(e), "err"); };
+  const tag = (n = 0) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const wann = f => { const [t, z] = f.split("T"), d = new Date(t + "T12:00"), name = t === tag() ? "heute" : t === tag(1) ? "morgen" : t === tag(-1) ? "gestern" : d.toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "long", ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) }); return name + (z ? `, ${z} Uhr` : ""); };
+  const spaet = f => f.includes("T") ? new Date(f) < new Date() : f < tag();
+
+  function ensure() {
+    if (D()) return;
+    const bg = document.createElement("div"); bg.className = "dlg-bg"; bg.id = "nt-bg"; bg.hidden = true; bg.dataset.act = "ntw-close";
+    const d = document.createElement("section"); d.className = "dlg devx"; d.id = "nt-dlg"; d.hidden = true; d.dataset.toast = "aus"; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Notizen und Aufgaben");
+    d.innerHTML = `<div class="drawer-head"><h2>${use("i-note")}Notizen &amp; Aufgaben</h2>
+        <button class="icon-btn" data-act="ntw-reload" aria-label="Neu laden" title="Neu laden">${use("i-refresh")}</button>
+        <button class="icon-btn" data-act="ntw-close" aria-label="Schließen">${use("i-x")}</button></div>
+      <div class="dlg-body"><div class="ntw" data-view="ein"><nav class="ntw-nav" id="ntw-nav" aria-label="Listen"></nav>
+        <div class="ntw-mid"><div class="ntw-kopf" id="ntw-kopf"></div>
+          <form class="ntw-such" id="ntw-such" role="search">${use("i-search")}<input type="search" id="ntw-q" placeholder="In allen Listen suchen" aria-label="In allen Listen suchen" autocomplete="off"></form>
+          <form class="ntw-neu" id="ntw-neu"></form><div class="ntw-list" id="ntw-list"></div><div class="ntw-undo" id="ntw-undo" role="status" hidden></div></div></div></div>`;
+    document.body.append(bg, d);
+    new ResizeObserver(() => { if (d.clientWidth) d.classList.toggle("schmal", d.clientWidth <= 760); }).observe(d);
+  }
+  const view = v => { S.view = v; const w = D() && D().querySelector(".ntw"); if (w) w.dataset.view = v; };
+
+  async function open(on, o = {}) {
+    ensure(); D().hidden = $("#nt-bg").hidden = !on; if (!on) return;
+    openDrawer(false); D().classList.toggle("schmal", D().clientWidth <= 760);
+    if (o.liste) { S.liste = o.liste; S.q = ""; $("#ntw-q").value = ""; S.offen = ""; LS.set("liste", S.liste); }
+    view("ein"); nav(); kopf(); if (!S.ein.length || o.liste) { S.ein = []; S.laedt = true; malen(); }
+    await laden(true);
+  }
+  async function listen() {
+    try { const j = await get("listen"); S.listen = j.listen; S.fehler = j.fehler; } catch (e) { S.fehler = e.message; }
+    if (S.listen && !li(S.liste)) S.liste = "alle";
+  }
+  /** Listen und Einträge holen. frisch = auch Google neu abfragen */
+  async function laden(frisch) {
+    const l = ++S.lauf; await listen(); if (l !== S.lauf || !an()) return;
+    nav(); if (!S.offen) kopf();
+    try { const j = await get("eintraege", { liste: S.liste, q: S.q, frisch: frisch ? 1 : 0 }); if (l !== S.lauf) return; S.ein = j.eintraege; S.info = j.fehler || ""; }
+    catch (e) { if (l !== S.lauf) return; S.ein = []; S.info = e.message; }
+    S.laedt = false; malen();
+  }
+
+  function nav() {
+    const N = $("#ntw-nav"); if (!N) return; const y = N.scrollTop;
+    const eine = l => `<button type="button" class="ntw-li${!S.q && l.id === S.liste ? " on" : ""}" data-act="ntw-liste" data-l="${E(l.id)}"${l.da === false ? " disabled" : ""}>${symb(l)}<span>${E(l.name)}${l.da === false ? "<small>gerade nicht erreichbar</small>" : ""}</span>${l.n ? `<b>${l.n}</b>` : ""}</button>`;
+    N.innerHTML = eine(ALLE) + GR.map(([a, n]) => { const x = (S.listen || []).filter(l => l.art === a); return x.length ? `<h3>${n}</h3>${x.map(eine).join("")}` : ""; }).join("")
+      + (S.fehler ? `<p class="ntw-hinw">${E(S.fehler)}</p>` : S.listen ? '<p class="ntw-hinw">Neue Listen legst du direkt in Google an. Aus Google Notizen erscheinen nur Notizen mit Kästchen.</p>' : "");
+    N.scrollTop = y;
+  }
+  function kopf() {
+    const l = hier(), k = l.kann, K = $("#ntw-kopf"); if (!K) return;
+    const g = l.art === "tasks" || l.art === "notizen" || l.art === "ha";
+    const sw = (was, an1, t) => `<label><input type="checkbox" data-ntwopt="${was}" ${an1 ? "checked" : ""}> ${t}</label>`;
+    K.innerHTML = `<div class="ntw-t"><button type="button" class="small-btn ntw-menu" data-act="ntw-menu" aria-label="Listen">${ic("menu")}</button><b id="ntw-titel">${S.q ? "Suche" : E(l.name)}</b>
+        ${S.q || l.id === "alle" || !k.haken ? "" : `<button type="button" class="small-btn${S.erl ? " on" : ""}" data-act="ntw-erl" aria-pressed="${S.erl}">Erledigte</button>`}
+        ${g && !S.q ? `<button type="button" class="small-btn${S.opt ? " on" : ""}" data-act="ntw-opt" aria-expanded="${S.opt}" aria-label="Einstellungen der Liste" title="Einstellungen der Liste">${use("i-gear")}</button>` : ""}</div>
+      ${g && S.opt && !S.q ? `<div class="ntw-opt">${sw("einkauf", l.einkauf, "Einkaufszettel: Einkäufe landen auf dieser Liste")}${l.art === "ha" ? "" : sw("standard", l.standard, `Standard-Liste für ${l.art === "tasks" ? "Google Tasks" : "Google Notizen"}`)}${l.art === "notizen" ? "" : sw("abgleich", l.abgleich, "Mit meinen Jarvis-Aufgaben abgleichen")}</div>` : ""}`;
+    const f = $("#ntw-neu"), art = l.id + "|" + k.datum + k.uhrzeit; f.hidden = !!S.q || !k.neu;
+    if (f.dataset.art !== art) { f.dataset.art = art; const nt = l.id === "jarvis:note";
+      f.innerHTML = `${nt ? '<textarea id="ntw-text" rows="2" placeholder="Neue Notiz…" aria-label="Neue Notiz"></textarea>' : `<input type="text" id="ntw-text" placeholder="${l.einkauf ? "Was fehlt? Zum Beispiel: Milch, Brot und Eier" : l.art === "notizen" ? "Neuer Punkt…" : "Neue Aufgabe…"}" aria-label="Neuer Eintrag" autocomplete="off" enterkeyhint="done">`}
+        <div class="ntw-zeit">${k.datum && !l.einkauf ? '<input type="date" id="ntw-dat" aria-label="Fällig am">' : ""}<button class="small-btn go">${use("i-plus")}<span>Hinzufügen</span></button></div>`; }
+  }
+  function zeile(e) {
+    const l = li(e.liste) || ALLE, k = key(e), auf = S.offen === k;
+    const n = `<div class="ntw-e${e.erledigt ? " done" : ""}${auf ? " auf" : ""}" data-k="${E(k)}"><div class="ntw-z">
+      ${l.kann.haken ? `<input type="checkbox" data-ntwda="${E(k)}" aria-label="Erledigt: ${E(e.text)}" ${e.erledigt ? "checked" : ""}>` : `<span class="ntw-sy">${use("i-note")}</span>`}
+      <button type="button" class="ntw-tx" data-act="ntw-auf" data-k="${E(k)}" aria-expanded="${auf}"><span>${E(e.text)}</span>${e.beschreibung ? `<small>${E(e.beschreibung)}</small>` : ""}
+        ${e.faellig || e.wo || e.liste === "jarvis:note" ? `<em>${e.faellig ? `<i class="${!e.erledigt && spaet(e.faellig) ? "spaet" : ""}">${ic("kal")}${E(wann(e.faellig))}</i>` : ""}${e.wo ? `<i>${E(e.wo)}</i>` : ""}${e.liste === "jarvis:note" && e.ts ? `<i>${new Date(e.ts * 1000).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" })}</i>` : ""}</em>` : ""}</button>
+      ${l.kann.loeschen ? `<button type="button" class="ntw-del" data-act="ntw-del" data-k="${E(k)}" aria-label="Löschen: ${E(e.text)}" title="Löschen">${ic("weg")}</button>` : ""}</div>${auf ? bearb(e, l) : ""}</div>`;
+    return n;
+  }
+  function bearb(e, l) {
+    const k = l.kann, [t, z] = (e.faellig || "").split("T"), ziele = (S.listen || []).filter(x => x.id === e.liste || x.da && x.kann.neu);
+    return `<form class="ntw-b" data-k="${E(key(e))}"><label>Text<textarea name="text" rows="${l.id === "jarvis:note" ? 5 : 2}" ${k.aendern ? "" : "readonly"}>${E(e.text)}</textarea></label>
+      ${k.text ? `<label>Details<textarea name="beschreibung" rows="2">${E(e.beschreibung)}</textarea></label>` : ""}
+      <div class="ntw-f">${k.datum || k.uhrzeit ? `<label>Fällig am<input type="date" name="datum" value="${E(t)}"></label>` : ""}${k.uhrzeit ? `<label>Uhrzeit<input type="time" name="zeit" value="${E(z || "")}"></label>` : ""}
+        ${k.loeschen && ziele.length > 1 ? `<label>Liste<select name="ziel">${ziele.map(x => `<option value="${E(x.id)}"${x.id === e.liste ? " selected" : ""}>${E(x.name)}${x.art === "jarvis" ? " (Jarvis)" : x.art === "notizen" ? " (Google Notizen)" : ""}</option>`).join("")}</select></label>` : ""}</div>
+      <div class="ntw-bk"><button class="small-btn go">Speichern</button><button type="button" class="small-btn" data-act="ntw-zu">Abbrechen</button></div></form>`;
+  }
+  function malen() {
+    const L = $("#ntw-list"); if (!L) return; const l = hier(), y = L.scrollTop;
+    const o = S.ein.filter(e => !e.erledigt), f = S.ein.filter(e => e.erledigt), zeig = S.q || S.erl;
+    const leer = S.laedt ? '<div class="ntw-leer">Lade…</div>' : S.q ? `<div class="ntw-leer"><b>Nichts gefunden</b><span>„${E(S.q)}“ steht in keiner Liste.</span></div>`
+      : `<div class="ntw-leer">${symb(l)}<b>${l.einkauf ? "Der Einkaufszettel ist leer" : l.id === "jarvis:note" ? "Noch keine Notizen" : "Alles erledigt"}</b><span>Oben eintragen oder sagen: ${l.einkauf ? "„Setz Milch auf den Einkaufszettel“" : l.id === "jarvis:note" ? "„Notiere: …“" : l.art === "notizen" || l.art === "tasks" ? `„Setz … auf die Liste ${E(l.name)}“` : "„Neue Aufgabe: Steuer machen bis Freitag“"}</span></div>`;
+    L.innerHTML = (S.info ? `<div class="ntw-warn" role="alert"><span>${E(S.info)}</span><button type="button" class="small-btn" data-act="ntw-reload">Nochmal versuchen</button></div>` : "")
+      + (o.map(zeile).join("") || (zeig && f.length || S.info ? "" : leer))
+      + (zeig && f.length ? `<div class="ntw-erlk"><h3>Erledigt</h3>${!S.q && l.kann.loeschen && l.id !== "alle" ? `<button type="button" class="small-btn" data-act="ntw-raeum">Erledigte löschen</button>` : ""}</div>${f.map(zeile).join("")}` : "");
+    L.scrollTop = y;
+  }
+  function undoZeig() {
+    const U = $("#ntw-undo"); clearTimeout(S.undoT); U.hidden = !S.undo; if (!S.undo) return;
+    U.innerHTML = `<span>„${E(S.undo.text.slice(0, 60))}“ gelöscht</span><button type="button" class="small-btn" data-act="ntw-undo">Rückgängig</button>`;
+    S.undoT = setTimeout(() => { S.undo = null; undoZeig(); }, 9000);
+  }
+
+  async function tun(b, lauf) { if (b) b.disabled = true; try { await lauf(); return true; } catch (e) { schlecht(e); return false; } finally { if (b) b.disabled = false; } }
+  async function act(a, b) {
+    const e = b.dataset.k ? find(b.dataset.k) : null;
+    switch (a) {
+      case "ntw-close": return open(false);
+      case "ntw-reload": S.info = ""; return laden(true);
+      case "ntw-menu": return view("listen");
+      case "ntw-liste": S.liste = b.dataset.l; LS.set("liste", S.liste); S.q = ""; $("#ntw-q").value = ""; S.offen = ""; S.opt = false; S.ein = []; S.info = ""; S.laedt = true; view("ein"); nav(); kopf(); malen(); $("#ntw-list").scrollTop = 0; return laden(true);
+      case "ntw-erl": S.erl = !S.erl; LS.set("erl", S.erl ? "1" : ""); kopf(); return malen();
+      case "ntw-opt": S.opt = !S.opt; return kopf();
+      case "ntw-auf": S.offen = e && S.offen !== b.dataset.k ? b.dataset.k : ""; malen(); { const t = D().querySelector(".ntw-b textarea"); if (t && !D().classList.contains("schmal")) t.focus(); const x = D().querySelector(".ntw-e.auf"); if (x) x.scrollIntoView({ block: "nearest" }); } return;
+      case "ntw-zu": S.offen = ""; return malen();
+      case "ntw-del": if (!e) return; if (await tun(b, () => post("eintrag", { aktion: "loeschen", liste: e.liste, id: e.id }))) { S.ein = S.ein.filter(x => x !== e); if (S.offen === key(e)) S.offen = ""; S.undo = e; undoZeig(); malen(); laden(); } return;
+      case "ntw-undo": { const u = S.undo; if (u && await tun(b, () => post("eintrag", { aktion: "neu", genau: 1, liste: u.liste, text: u.text, faellig: u.faellig, beschreibung: u.beschreibung, erledigt: u.erledigt }))) { S.undo = null; undoZeig(); laden(); } return; }
+      case "ntw-raeum": { const n = S.ein.filter(x => x.erledigt).length; if (!await jConfirm(`${n === 1 ? "Den erledigten Eintrag" : `Alle ${n} erledigten Einträge`} aus „${hier().name}“ endgültig löschen?`, { ok: "Löschen", danger: true })) return; await tun(b, () => post("eintrag", { aktion: "aufraeumen", liste: S.liste })); return laden(); }
+    }
+  }
+  async function speichern(f) {
+    const e = find(f.dataset.k); if (!e) return; const v = n => f.elements[n] ? f.elements[n].value : undefined, b = {};
+    if (!v("text").trim()) return schlecht(new Error("Da steht noch nichts."));
+    if (v("text") !== e.text) b.text = v("text");
+    if (v("beschreibung") !== undefined && v("beschreibung") !== e.beschreibung) b.beschreibung = v("beschreibung");
+    if (v("datum") !== undefined) { const t = v("datum") || (v("zeit") ? tag() : ""), n = t && v("zeit") ? t + "T" + v("zeit") : t; if (n !== e.faellig) b.faellig = n; }
+    const ziel = v("ziel"), knopf = f.querySelector(".go");
+    if (await tun(knopf, async () => {
+      if (Object.keys(b).length) await post("eintrag", { aktion: "aendern", liste: e.liste, id: e.id, ...b });
+      if (ziel && ziel !== e.liste) { await post("eintrag", { aktion: "verschieben", liste: e.liste, id: e.id, ziel }); toast(`Liegt jetzt auf „${li(ziel).name}“.`, "ok"); }
+    })) { SFX.play("confirm"); S.offen = ""; }
+    await laden();
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-act^='ntw-']"); if (b && b.closest("#nt-dlg, #nt-bg")) { e.preventDefault(); if (!b.disabled) act(b.dataset.act, b); return; }
+    const o = e.target.closest('[data-act="ntw-open"], [data-mact="notizfenster"]'); if (o) { e.preventDefault(); open(true); }
+  });
+  document.addEventListener("submit", async e => {
+    if (e.target.classList.contains("ntw-b")) { e.preventDefault(); return speichern(e.target); }
+    if (e.target.id === "ntw-such") { e.preventDefault(); $("#ntw-q").blur(); return; }
+    if (e.target.id !== "ntw-neu") return; e.preventDefault();
+    const t = $("#ntw-text"), d = $("#ntw-dat"), text = t.value.trim(); if (!text) return t.focus();
+    const ziel = S.liste === "alle" ? "jarvis:task" : S.liste;
+    if (await tun(e.target.querySelector(".go"), () => post("eintrag", { aktion: "neu", liste: ziel, text, faellig: d ? d.value : "" }))) {
+      SFX.play("confirm"); if (t.value.trim() === text) t.value = ""; if (d && d.value) { d.value = ""; d.dispatchEvent(new Event("change", { bubbles: true })); } if (t.isConnected) t.focus(); laden(); }
+  });
+  document.addEventListener("input", e => { if (e.target.id !== "ntw-q") return; clearTimeout(S.qT); S.qT = setTimeout(() => { S.q = e.target.value.trim(); S.offen = ""; S.info = ""; nav(); kopf(); laden(); }, 300); });
+  document.addEventListener("change", async e => {
+    const t = e.target; if (!t.closest || !t.closest("#nt-dlg")) return;
+    if (t.dataset.ntwda) { const x = find(t.dataset.ntwda); if (!x) return; const an1 = t.checked;
+      if (await tun(t, () => post("eintrag", { aktion: "aendern", liste: x.liste, id: x.id, erledigt: an1 }))) { SFX.play("confirm"); x.erledigt = an1; malen(); } else t.checked = !an1; return laden(); }
+    if (t.dataset.ntwopt) { try { toast((await post("einstellen", { was: t.dataset.ntwopt, liste: S.liste, an: t.checked })).msg, "ok"); } catch (f) { schlecht(f); } return laden(); }
+  });
+  document.addEventListener("keydown", e => {
+    if (!an()) return; const t = e.target;
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && t.tagName === "TEXTAREA" && t.form && t.closest("#nt-dlg")) { e.preventDefault(); return t.form.requestSubmit(); }
+    if (e.key === "Escape" && !e.defaultPrevented && raus()) e.stopPropagation();
+  });
+  /** Zurück-Taste am Handy: erst Bearbeiten zu, dann von der Listen-Übersicht zurück. false = Fenster schließen. */
+  function raus() {
+    if (S.offen) { S.offen = ""; malen(); return true; }
+    if (S.q) { S.q = ""; $("#ntw-q").value = ""; nav(); kopf(); laden(); return true; }
+    if (D().classList.contains("schmal") && S.view === "listen") { view("ein"); return true; }
+    return false;
+  }
+  let lT = 0;
+  function live() { if (!an() || S.offen) return; clearTimeout(lT); lT = setTimeout(() => { if (an() && !S.offen) laden(); }, 400); }
+  setInterval(() => { if (an() && !document.hidden && !S.offen) laden(true); }, 60000);
+  return { open, raus, live, voice(c) { open(true, c || {}); }, S };
+})();
+ACTS.splice(ACTS.findIndex(a => a.id === "maildesign"), 0, { id: "notizfenster", n: "Notizen & Aufgaben", i: "i-note", g: "tools", m: "notizfenster" });
+{ const st = document.createElement("style"); st.textContent = `
+  #nt-dlg { width: min(1100px, 98vw); height: 90vh; }
+  #nt-dlg > .dlg-body { padding: 0 !important; overflow: hidden !important; flex: 1 1 auto; min-height: 0; display: flex; scrollbar-gutter: auto !important; }
+  #nt-dlg .ntw { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  #nt-dlg .i { width: 17px; height: 17px; flex: none; } #nt-dlg .small-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; min-height: 34px; font-size: 13.5px; } #nt-dlg .small-btn .i { width: 15px; height: 15px; }
+  #nt-dlg .small-btn.on { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
+  #nt-dlg :is(.ntw-nav, .ntw-list) { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; min-width: 0; }
+  #nt-dlg .ntw-nav { padding: 12px 10px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+  #nt-dlg h3 { margin: 14px 8px 4px; font: 600 12px/1.4 var(--sans, inherit); letter-spacing: normal; text-transform: none; color: var(--muted); }
+  #nt-dlg .ntw-li { display: flex; align-items: center; gap: 10px; padding: 8px; background: none; border: 0; border-radius: 8px; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; flex: none; min-width: 0; }
+  #nt-dlg .ntw-li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #nt-dlg .ntw-li small { display: block; color: var(--muted); font-size: 11.5px; } #nt-dlg .ntw-li b { color: var(--accent); font-size: 12px; } #nt-dlg .ntw-li .i { color: var(--muted); }
+  #nt-dlg .ntw-li:hover { background: rgba(var(--acc-rgb), .07); } #nt-dlg .ntw-li.on { background: var(--accent-dim); } #nt-dlg .ntw-li.on .i { color: var(--accent); } #nt-dlg .ntw-li:disabled { opacity: .55; cursor: default; }
+  #nt-dlg .ntw-hinw { margin: 14px 8px 0; font-size: 12px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+  #nt-dlg .ntw-mid { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 14px 18px 0; }
+  #nt-dlg .ntw-t { display: flex; align-items: center; gap: 8px; min-height: 36px; } #nt-dlg .ntw-t b { flex: 1; min-width: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #nt-dlg .ntw-menu { display: none; }
+  #nt-dlg .ntw-opt { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; } #nt-dlg .ntw-opt label { display: flex; gap: 10px; align-items: center; margin: 0; cursor: pointer; color: var(--text); font-size: 14px; }
+  #nt-dlg .ntw-such { position: relative; margin: 10px 0 0; } #nt-dlg .ntw-such .i { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); width: 15px; pointer-events: none; } #nt-dlg .ntw-such input { width: 100%; padding: 8px 10px 8px 33px; }
+  #nt-dlg .ntw-neu { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0 0; } #nt-dlg .ntw-neu[hidden] { display: none; } #nt-dlg .ntw-neu > :is(input, textarea) { flex: 1; min-width: 0; padding: 8px 10px; font-family: inherit; resize: vertical; }
+  #nt-dlg .ntw-zeit { display: flex; gap: 8px; align-items: center; flex: none; } #nt-dlg .ntw-zeit input { width: 150px; }
+  #nt-dlg .ntw-list { flex: 1; min-height: 0; margin: 12px -18px 0; padding: 0 18px 70px; border-top: 1px solid var(--line); }
+  #nt-dlg .ntw-e { border-bottom: 1px solid var(--line); } #nt-dlg .ntw-z { display: flex; align-items: flex-start; gap: 12px; } #nt-dlg .ntw-z > input { flex: none; margin: 12px 0 0; } #nt-dlg .ntw-sy { padding-top: 11px; color: var(--accent); }
+  #nt-dlg .ntw-tx { flex: 1; min-width: 0; background: none; border: 0; padding: 11px 0; color: var(--text); font: inherit; font-size: 15px; line-height: 1.45; text-align: left; cursor: pointer; } #nt-dlg .ntw-tx > span { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #nt-dlg .ntw-e:not(.auf) .ntw-tx > span { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; } #nt-dlg .ntw-tx small { display: block; color: var(--muted); font-size: 13px; white-space: pre-line; overflow-wrap: anywhere; }
+  #nt-dlg .ntw-tx em { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 3px; font-style: normal; } #nt-dlg .ntw-tx em i { display: inline-flex; align-items: center; gap: 5px; font-style: normal; font-size: 12.5px; color: var(--muted); } #nt-dlg .ntw-tx em .i { width: 13px; height: 13px; } #nt-dlg .ntw-tx em .spaet { color: var(--bad); }
+  #nt-dlg .ntw-e.done .ntw-tx > span { text-decoration: line-through; color: var(--muted); }
+  #nt-dlg .ntw-del { background: none; border: 0; color: var(--muted); padding: 11px 8px; cursor: pointer; border-radius: 8px; opacity: 0; } #nt-dlg :is(.ntw-e:hover .ntw-del, .ntw-e.auf .ntw-del, .ntw-del:focus-visible) { opacity: 1; } #nt-dlg .ntw-del:hover { color: var(--bad); }
+  #nt-dlg .ntw-b { display: flex; flex-direction: column; gap: 10px; padding: 2px 0 14px 32px; } #nt-dlg .ntw-b label { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 12.5px; color: var(--muted); min-width: 0; } #nt-dlg .ntw-b textarea { width: 100%; padding: 8px 10px; font-family: inherit; line-height: 1.45; resize: vertical; }
+  #nt-dlg .ntw-f { display: flex; gap: 10px; flex-wrap: wrap; } #nt-dlg .ntw-f:empty { display: none; } #nt-dlg .ntw-f label { flex: 1 1 150px; } #nt-dlg .ntw-f :is(input, select) { width: 100%; } #nt-dlg .ntw-bk { display: flex; gap: 8px; }
+  #nt-dlg .ntw-erlk { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 6px; } #nt-dlg .ntw-erlk h3 { margin: 0; }
+  #nt-dlg .ntw-leer { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 56px 20px; text-align: center; color: var(--muted); font-size: 14px; } #nt-dlg .ntw-leer > .i { width: 32px; height: 32px; opacity: .6; } #nt-dlg .ntw-leer b { color: var(--text); font-size: 15px; }
+  #nt-dlg .ntw-warn { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 0; font-size: 14px; border-bottom: 1px solid var(--line); } #nt-dlg .ntw-warn span { flex: 1 1 200px; min-width: 0; color: var(--bad); overflow-wrap: anywhere; }
+  #nt-dlg .ntw-undo { position: absolute; left: 18px; right: 18px; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: var(--surf); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 8px 26px rgba(0,0,0,.5); font-size: 14px; z-index: 3; } #nt-dlg .ntw-undo[hidden] { display: none; } #nt-dlg .ntw-undo span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #nt-dlg.schmal .ntw { grid-template-columns: minmax(0, 1fr); } #nt-dlg.schmal .ntw[data-view="ein"] .ntw-nav, #nt-dlg.schmal .ntw[data-view="listen"] .ntw-mid { display: none; } #nt-dlg.schmal .ntw-nav { border-right: 0; }
+  #nt-dlg.schmal .ntw-menu { display: inline-flex; } #nt-dlg.schmal .small-btn { min-height: 42px; min-width: 42px; } #nt-dlg.schmal .ntw-li { padding: 13px 10px; font-size: 15.5px; } #nt-dlg.schmal .ntw-mid { padding: 10px 14px 0; } #nt-dlg.schmal .ntw-list { margin: 10px -14px 0; padding: 0 14px 84px; }
+  #nt-dlg.schmal .ntw-neu { flex-wrap: wrap; } #nt-dlg.schmal .ntw-neu > :is(input, textarea) { flex: 1 1 100%; } #nt-dlg.schmal .ntw-zeit { width: 100%; } #nt-dlg.schmal .ntw-zeit > * { flex: 1 1 0; width: auto; min-width: 0; }
+  #nt-dlg.schmal .ntw-del { opacity: 1; padding: 12px 6px 12px 10px; } #nt-dlg.schmal .ntw-b { padding-left: 0; } #nt-dlg.schmal .ntw-bk > * { flex: 1; } #nt-dlg.schmal :is(input:not([type=checkbox]), textarea, select) { font-size: 16px; }
+  @media (max-width: 760px) {
+    #nt-dlg { inset: 0; left: 0; top: 0; transform: none; width: 100%; height: 100%; max-height: none; border-radius: 0; border: none; }
+    #nt-dlg .drawer-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; }
+  }`; document.head.appendChild(st);
+}
+
 /* ================= Postfach (PF): alle E-Mail-Konten in einem Fenster, Gruppe Kommunikation =================
    PC: Ordner | Liste | Mail nebeneinander. Handy: immer eine Ansicht (Liste, Ordner, Mail, Schreiben), Zurück geht eine Ebene hoch.
    Server: Abschnitt „Postfach“ in hud_server.py (/j/postfach/*). HTML-Mails laufen im iframe ohne Skripte, Bilder aus dem Netz erst nach Klick.
@@ -37296,6 +37521,7 @@ const VIEWS = (() => {
     F("deepfake", "Deepfake-Prüfer", "i-dfcheck", "#df-dlg"),
     F("uebersetzer", "Live-Übersetzer", "i-lang", "#ue-dlg"),
     F("postfach", "Postfach", "i-mail", "#pf-dlg"),
+    F("notizfenster", "Notizen & Aufgaben", "i-note", "#nt-dlg"),
     F("maildesign", "Mail-Designer", "i-mail", "#mdes-dlg"),
     F("fern", "Fernsteuerung", "i-screen", "#fern-dlg"),
     F("diag", "Diagnose", "i-cpu", "#dg-dlg"),
@@ -37395,7 +37621,7 @@ const VIEWS = (() => {
   function back(el) {
     el = el || pages().sort((a, b) => (+getComputedStyle(b).zIndex || 0) - (+getComputedStyle(a).zIndex || 0))[0];
     if (!el) return false;
-    { const M = { "esp-dlg": ESPDEV, "knot-dlg": KNOT, "rv-dlg": RVW, "spot-dlg": SPOT, "pf-dlg": PF }[el.id]; if (M && M.raus()) return true; }  // Geräte-Seiten: aus einem Gerät/Werkzeug erst zurück zur Übersicht
+    { const M = { "esp-dlg": ESPDEV, "knot-dlg": KNOT, "rv-dlg": RVW, "spot-dlg": SPOT, "pf-dlg": PF, "nt-dlg": NTW }[el.id]; if (M && M.raus()) return true; }  // Geräte-Seiten: aus einem Gerät/Werkzeug erst zurück zur Übersicht
     const f = featOf(el);
     if (f) H.stack = H.stack.filter(x => x !== f.id);
     closeEl(el);
@@ -37864,7 +38090,7 @@ const HUB = (() => {
      Je Zeile { id, n, i, g, hub: […] } in genau dieser Form lassen: hud_server.py liest sie für Sprachbefehle. */
   const DEF = [
     { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
-    { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
+    { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["notizfenster", "listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
     { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "cterm"], say: ["server", "meine server"] },
     { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "cluster", "handys", "knoten", "wege", "r1", "spot", "rund", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
     { id: "g-fern", n: "Fernwartung", i: "i-screen", g: "tools", hub: ["fern", "diag"], say: ["fernwartung"] },
