@@ -4574,7 +4574,7 @@ body.mobile #holo .ho-tag span{display:none}
 <section class="dlg" id="th-dlg" hidden role="dialog" aria-label="Gedanken">
   <div class="drawer-head"><h2>Gedanken</h2><button class="icon-btn" data-act="th-close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="dlg-body">
-    <div class="hist-tools"><span class="hint" id="th-info">Lade…</span><span style="margin-left:auto"></span><button class="small-btn" data-act="th-clear">Fertige entfernen</button></div>
+    <div class="hist-tools"><span class="hint jl-nie" id="th-info">Lade…</span><span style="margin-left:auto"></span><button class="small-btn" data-act="th-clear">Fertige entfernen</button></div>
     <div class="hist-wrap"><div class="th-tasks" id="th-tasks"></div><div class="th-detail" id="th-detail"><span class="hint">Aufgabe antippen, um ihre Gedanken und das Ergebnis zu sehen.</span></div></div>
   </div>
 </section>
@@ -7892,9 +7892,11 @@ function jlOut(el, txt) {
 /* Überall: Hinweis-/Status-Felder, in die ein langer Verlauf als Fließtext geschrieben wird, werden automatisch zur Liste */
 (function jlAuto() {
   if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
-  const SEL = ".hint, .st, .jl-auto", seen = new Set(); let t = 0;
-  const run = () => { t = 0; for (const el of seen) { if (!el.isConnected || el.childElementCount || !el.matches(SEL)) continue; const x = el.textContent; if (x.length > 60 && (x.includes(" · ") || /\d\)\s|;\s/.test(x))) jlOut(el, x); } seen.clear(); };
-  const mo = new MutationObserver(ms => { for (const m of ms) { const el = m.type === "characterData" ? m.target.parentElement : m.target; if (el && el.nodeType === 1 && !el.childElementCount) seen.add(el); } if (seen.size && !t) t = setTimeout(run, 30); });
+  const SEL = ":is(.hint, .st, .jl-auto):not(.jl-nie)", seen = new Set();
+  // Sofort, noch vor dem nächsten Bild: Mit Wartezeit stand der Text bei jeder Aktualisierung kurz als Fließtext da und alles darunter sprang (Zittern).
+  // War es schon eine Liste, bleibt es eine, auch wenn der Text mal kürzer ist.
+  const run = () => { for (const el of seen) { if (!el.isConnected || el.childElementCount || !el.matches(SEL)) continue; const x = el.textContent; if (el.classList.contains("jl-out") || x.length > 60 && (x.includes(" · ") || /\d\)\s|;\s/.test(x))) jlOut(el, x); } seen.clear(); };
+  const mo = new MutationObserver(ms => { for (const m of ms) { const el = m.type === "characterData" ? m.target.parentElement : m.target; if (el && el.nodeType === 1 && !el.childElementCount) seen.add(el); } if (seen.size) run(); });
   const go = () => mo.observe(document.body, { childList: true, characterData: true, subtree: true });
   if (document.body) go(); else document.addEventListener("DOMContentLoaded", go);
 })();
@@ -13703,7 +13705,7 @@ const TASKS = {
     const offen = f.status === "verarbeite", kb = (f.size || 0) / 1024;
     const von = { onedrive: "aus OneDrive", upload: "hochgeladen", link: "aus einem Link", aufgabe: "aus dem Chat" }[f.origin] || (f.origin ? "Quelle: " + f.origin : "");
     ruhig(box, f.weg ? '<span class="hint">Diese Datei gibt es nicht mehr.</span>' : `<h3>${escapeHtml(f.name)}</h3>
-      <span class="hint th-meta">${escapeHtml(["Hinzugefügt " + new Date(f.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }), kb ? (kb < 1024 ? Math.max(1, Math.round(kb)) + " KB" : (kb / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " MB") : "", von].filter(Boolean).join(" · "))}</span>
+      <span class="hint th-meta jl-nie">${escapeHtml(["Hinzugefügt " + new Date(f.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }), kb ? (kb < 1024 ? Math.max(1, Math.round(kb)) + " KB" : (kb / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " MB") : "", von].filter(Boolean).join(" · "))}</span>
       <div class="th-info"><b>STAND</b>${w ? `${this.platz(w)}. Jarvis liest eine Datei nach der anderen.${w.rest != null ? ` Bis diese fertig ist: ${this.rest(w.rest)}.` : ""}` : offen ? "Wird gleich gelesen." : escapeHtml(f.status + (f.how ? ": " + f.how : ""))}</div>
       ${f.summary ? `<div class="th-res">${escapeHtml(f.summary)}</div>` : ""}
       <div class="acts">${offen || f.status === "Fehler" ? `<button class="small-btn" data-act="th-lesen" data-id="${id}">Jetzt einlesen</button>` : ""}${offen ? ` <button class="small-btn" data-act="th-lesen-aus" data-id="${id}">Nicht einlesen</button>` : ""}</div>`);
@@ -13722,11 +13724,11 @@ const TASKS = {
     const box = $("#th-detail");
     if (box._id !== t.id) {
       box._id = t.id; box.innerHTML = "";
-      box.insertAdjacentHTML("beforeend", `<h3>${escapeHtml(t.text)}</h3><span class="hint th-meta"></span><div class="th-info" hidden></div><div class="th-fort" hidden></div><div class="th-cur" hidden></div>`);
+      box.insertAdjacentHTML("beforeend", `<h3>${escapeHtml(t.text)}</h3><span class="hint th-meta jl-nie"></span><div class="th-info" hidden></div><div class="th-fort" hidden></div><div class="th-cur" hidden></div>`);
       const d = THOUGHTS.box(t, true); box.appendChild(d);
       box.insertAdjacentHTML("beforeend", '<details class="th-log" open><summary>VERLAUF <span class="cnt"></span></summary><div class="th-loglist"></div></details><div class="th-res" hidden></div><div class="acts"></div>');
     } else THOUGHTS.fill(box.querySelector("details.thoughts"), t);
-    box.querySelector(".th-meta").textContent = this.meta(t);
+    { const me = box.querySelector(".th-meta"), m = this.meta(t); if (me._v !== m) { me._v = m; ruhig(me, listHtml(m)); me.classList.toggle("jl-out", !!me.querySelector(".jl")); } }
     const info = box.querySelector(".th-info");
     info.hidden = !t.info; if (t.info && info._v !== t.info) { info._v = t.info; info.innerHTML = `<b>WORUM ES GEHT</b>${escapeHtml(t.info)}`; }
     const fo = box.querySelector(".th-fort");
@@ -14065,7 +14067,8 @@ onServerEvent = function (e) {
   if (e.type === "mem") { if (!$("#mem-dlg").hidden && P3.mem.tab === "neu") MEM.load(); else MEM.count(); if (e.data.review) toast(`${e.data.review} neue Einträge im Gedächtnis zum Prüfen`); }
   else if (e.type === "files") {
     if (e.data.origin === "ordner") FILES.bgNote(e.data);   // Ordner-Abgleich im Hintergrund: ein Sammel-Popup statt eins je Foto
-    else if (e.data.status === "fertig") toast(`Gelernt: „${e.data.name}“`); else if (e.data.status !== "verarbeite") toast(`„${e.data.name}“: ${e.data.status}`);
+    else if (e.data.status === "fertig") { if (!TASKS.isOpen) toast(`Gelernt: „${e.data.name}“`); }  /* steht im offenen Fenster schon */
+    else if (e.data.status !== "verarbeite") toast(`„${e.data.name}“: ${e.data.status}`);
     if (!$("#mem-dlg").hidden && P3.mem.tab === "dateien") FILES.load();
   } else if (e.type === "suggestions") { toast("Neuer Vorschlag: " + e.data.title); loadSuggest(); }
 };
