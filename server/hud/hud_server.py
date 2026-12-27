@@ -6312,7 +6312,12 @@ async def ha_req(method: str, path: str, body=None, timeout: float = 15.0):
     if r.status_code == 401:
         raise RuntimeError("Token ungültig (401)")
     r.raise_for_status()
-    return r.json() if r.content else None
+    try:
+        return r.json() if r.content else None
+    except ValueError:
+        if path != "template":
+            raise
+        return r.text  # Vorlagen liefern reinen Text, nur manche davon JSON
 
 
 # ---------------- Licht-Regeln: wann Jarvis über HA Licht schalten darf ----------------
