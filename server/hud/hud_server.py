@@ -11041,7 +11041,11 @@ async def _file_finish(f: dict, text: str, how: str) -> None:
                     await _file_facts(f, text)
                 except Exception as exc:  # noqa: BLE001
                     print(f"[Datei] Fakten aus {f['name']}: {exc}", flush=True)
-            asyncio.create_task(facts())
+            if _KI_KEIN_NETZ.get():  # der Server rechnet selbst: erst fertig werden, sonst stauen sich die Fakten hinter den nächsten Bildern
+                _file_step("Fakten werden gelernt")
+                await facts()
+            else:
+                asyncio.create_task(facts())
 
 
 def _os_replace(src: Path, dst: Path) -> None:
@@ -16427,7 +16431,29 @@ def _th_stand(low: str) -> dict | None:
     return {"handled": True, "say": (f"{wart} {'Datei wartet' if wart == 1 else 'Dateien warten'} noch aufs Einlesen. " if wart else "") + " ".join(f"„{t['text'][:60]}“: {task_fort_sagen(t['id']) or 'läuft, Restzeit noch unbekannt'}." for t in run)}
 
 
+# „Lies die OneDrive-Fotos lokal ein“ / „OneDrive Bilder wieder mit Claude lesen“
+_OD_FOTO_LOKAL = _re.compile(r"\b(lokal\w*|server|eigenen? ki|kostenlos\w*)\b")
+_OD_FOTO_NETZ = _re.compile(r"\b(claude|internet\w*|externe\w*|gemini|chat ?gpt|openai|bezahl\w*)\b")
+
+
+def _od_foto_ki_wunsch(low: str) -> str:
+    if _OD_FOTO_NETZ.search(low):
+        return "lokal" if _OD_FOTO_LOKAL.search(low) or _re.search(r"\b(nicht|ohne|keine?|nie)\b", low) else "netz"
+    return "lokal" if _OD_FOTO_LOKAL.search(low) else ""
+
+
+def _od_foto_talk(low: str) -> dict | None:
+    if not (_re.search(r"one ?drive", low) and _re.search(r"foto|bild", low) and _re.search(r"\b(lies|les\w*|einles\w*|nimm|nutz\w*|benutz\w*|stell\w*|mach\w*)\b", low)):
+        return None
+    if _re.match(r"\W*(wer|was|wie|welche\w*|warum|wieso|kostet)\b", low):
+        return None  # Frage, keine Einstellung
+    ki = _od_foto_ki_wunsch(low)
+    return {"handled": True, "say": od_foto_ki_setzen(ki)} if ki else None
+
+
 async def _th_talk(low: str) -> dict | None:
+    if r := _od_foto_talk(low):
+        return r
     if _TH_STAND.search(low) and (r := _th_stand(low)):
         return r
     kind = "stop" if _TH_STOP.search(low) else "pause" if _TH_PAUSE.search(low) else "resume" if _TH_RESUME.search(low) else ""
@@ -29739,12 +29765,13 @@ async def _t_browser(a, ctx):
 # Neue und geaenderte Dateien kommen wie ein Upload ins Gedaechtnis (Herkunft "onedrive").
 # =====================================================================
 SECRET_FIELDS |= {"od_refresh_token"}
-PLAIN_FIELDS |= {"od_client_id", "od_tenant", "od_folders", "od_skip", "od_learn", "od_existing", "od_photos",
+PLAIN_FIELDS |= {"od_client_id", "od_tenant", "od_folders", "od_skip", "od_learn", "od_existing", "od_photos", "od_foto_ki",
                  "od_per_run", "od_interval"}
 OD_GRAPH = "https://graph.microsoft.com/v1.0"
 OD_SCOPE = "Files.Read User.Read offline_access"
 _odtok: dict = {}
-_od_state: dict = {"running": False, "last": 0.0, "error": "", "sent": 0, "login": {}, "phase": "", "geprueft": 0, "datei": "", "next": 0.0}
+_od_state: dict = {"running": False, "last": 0.0, "error": "", "sent": 0, "login": {}, "phase": "", "geprueft": 0, "datei": "", "next": 0.0,
+                   "foto_halt": ""}
 _od_wake = asyncio.Event()
 
 
@@ -30004,9 +30031,54 @@ async def _od_wait_file(fid: int, limit: float = 600.0) -> None:
     t0 = time.time()
     while time.time() - t0 < limit:
         f = _q("SELECT status FROM files WHERE id=?", (fid,), one=True)
-        if not f or f["status"] != "verarbeite":
+        if not f or (f["status"] != "verarbeite" and fid not in _bg_files):
             return
         await asyncio.sleep(3)
+
+
+# ---- Fotos: welche KI sieht sie an? (Sven 27.12.: Claude kostet pro Foto Geld -> eigene KI auf dem Server ist Standard, umstellbar) ----
+_OD_FOTO_SQL = "(" + " OR ".join(f"lower(name) LIKE '%{e}'" for e in sorted(IMG_EXT)) + ")"
+
+
+def _od_ist_foto(name: str) -> bool:
+    return Path(name or "").suffix.lower() in IMG_EXT
+
+
+def od_foto_ki() -> str:
+    """lokal = nur die KI auf dem Server, nie eine Internet-KI (Standard). netz = wie in Einstellungen -> KI, auch Claude & Co."""
+    return "netz" if str(_secrets_load().get("od_foto_ki") or "") == "netz" else "lokal"
+
+
+def _od_foto_wechsel() -> None:
+    """Andere KI gewählt (egal wo): Tempo neu messen, vorher gescheiterte Fotos noch einmal versuchen."""
+    ki, alt = od_foto_ki(), _kv_get("od_foto_ki_war", "")
+    if ki == alt:
+        return
+    _kv_set("od_foto_ki_war", ki)
+    _kv_set("od_tempo_foto", 0)
+    _od_state["foto_halt"] = ""
+    if alt:
+        _q(f"UPDATE od_items SET state='neu', tries=0 WHERE state='fehler' AND folder=0 AND {_OD_FOTO_SQL}")
+
+
+def od_foto_ki_setzen(ki: str) -> str:
+    s = _secrets_load()
+    s["od_foto_ki"] = "netz" if ki == "netz" else "lokal"
+    _secrets_save(s)
+    _od_foto_wechsel()
+    return ("OneDrive-Fotos liest ab jetzt nur noch deine KI auf dem Server. Das kostet nichts pro Foto, dauert aber länger." if s["od_foto_ki"] == "lokal" else
+            "OneDrive-Fotos darf ab jetzt auch eine Internet-KI lesen. Es gilt deine Wahl unter Einstellungen, KI. Das kann pro Foto Geld kosten.")
+
+
+async def _od_foto_bereit() -> bool:
+    """Kann die gewählte KI gerade Fotos ansehen? Sonst warten die Fotos, statt ohne Beschreibung gelernt zu werden."""
+    if od_foto_ki() == "netz" or await _vision_model():
+        if _od_state["foto_halt"].startswith("Auf deinem Server"):
+            _od_state["foto_halt"] = ""
+        return True
+    p = _vision_default["pull"]
+    _od_state["foto_halt"] = "Auf deinem Server ist noch kein Modell geladen, das Bilder ansehen kann" + (f" (lädt gerade, {p} %)" if p is not None else "")
+    return False
 
 
 async def od_sync(force: bool = False) -> dict:
@@ -30017,7 +30089,7 @@ async def od_sync(force: bool = False) -> dict:
         return {}
     if _od_state["running"]:
         return {"läuft": 1}
-    _od_state.update(running=True, error="", phase="prüfen", geprueft=0, datei="")
+    _od_state.update(running=True, error="", phase="prüfen", geprueft=0, datei="", foto_halt="")
     out = {"neu": 0, "geaendert": 0, "geloescht": 0, "gelernt": 0}
     try:
         cfg = "|".join(_od_folders(s))
@@ -30037,7 +30109,13 @@ async def od_sync(force: bool = False) -> dict:
                 out[k] += v
             _bg_log(f"Ordner „{folder or 'alles'}“: {d.get('neu', 0)} neu, {d.get('geaendert', 0)} geändert, {d.get('geloescht', 0)} gelöscht")
         per_run = _od_je_lauf(s)
-        todo = [r for r in _q("SELECT * FROM od_items WHERE state='neu' AND folder=0 ORDER BY mtime DESC LIMIT ?", (per_run * 3,))]
+        _od_foto_wechsel()
+        schief = 0
+        fotos_ok = not _q(f"SELECT 1 FROM od_items WHERE state='neu' AND folder=0 AND {_OD_FOTO_SQL} LIMIT 1", one=True) or await _od_foto_bereit()
+        if not fotos_ok:
+            _bg_log(f"Fotos warten: {_od_state['foto_halt']}")
+        todo = _q("SELECT * FROM od_items WHERE state='neu' AND folder=0" + ("" if fotos_ok else f" AND NOT {_OD_FOTO_SQL}")
+                  + " ORDER BY tries, mtime DESC LIMIT ?", (per_run * 3,))
         waiting = (_q("SELECT COUNT(*) AS n FROM od_items WHERE state='neu' AND folder=0", one=True) or {}).get("n", 0)
         _bg_log(f"{waiting} Dateien warten aufs Lernen, in diesem Lauf bis zu {per_run}" if waiting else "Keine neuen Dateien zum Lernen")
         _bg_step(2)
@@ -30049,8 +30127,11 @@ async def od_sync(force: bool = False) -> dict:
             bg_fort(i, min(len(todo), per_run + extra), "Dateien in diesem Lauf")
             await bg_gate()
             t_datei = time.monotonic()
-            _od_state["datei"] = row["name"]
+            foto = _od_ist_foto(row["name"])
             extra += 1
+            if foto and (_od_state["foto_halt"] or not await _od_foto_bereit()):
+                continue  # bleibt „neu“ und kommt im nächsten Lauf dran
+            _od_state["datei"] = row["name"]
             if _od_skipped(row["id"], s):
                 _q("UPDATE od_items SET state='übersprungen' WHERE id=?", (row["id"],))
                 continue
@@ -30065,6 +30146,11 @@ async def od_sync(force: bool = False) -> dict:
                 continue
             name = row["name"]
             mime = _mimetypes.guess_type(name)[0] or "application/octet-stream"
+            if foto and row.get("file_id"):  # früher ohne Beschreibung geblieben: neu ansehen statt „schon bekannt“
+                f = _q("SELECT how FROM files WHERE id=?", (row["file_id"],), one=True)
+                if f and not str(f.get("how") or "").startswith("Bild ("):
+                    await _od_forget_file(row["file_id"])
+                    row["file_id"] = None
             r = _store_file(raw, name, mime, "onedrive", 1, row.get("url") or "")
             fid = r.get("id")
             if row.get("file_id") and row["file_id"] != fid:  # alte Fassung der Datei vergessen
@@ -30077,10 +30163,27 @@ async def od_sync(force: bool = False) -> dict:
                 extra -= 1
                 _od_state["sent"] += 1
                 bg_note(f"Liest „{name}“ ein und lernt daraus ({out['gelernt']}/{min(per_run, len(todo))})")
+                lokal = foto and od_foto_ki() == "lokal"
                 await _od_wait_file(fid)
-                alt = float(_kv_get("od_tempo", 0) or 0)  # Sekunden je Datei, neuere zählen mehr
+                f = _q("SELECT status, how FROM files WHERE id=?", (fid,), one=True) or {}
+                if lokal and od_foto_ki() == "lokal" and f.get("status") not in ("verarbeite", None) and not str(f.get("how") or "").startswith("Bild ("):
+                    # Deine KI hat das Bild nicht beschrieben: später noch einmal, nicht leer abhaken und nicht heimlich ins Internet geben
+                    letzte = int(row.get("tries") or 0) >= 2
+                    if not letzte:
+                        await _od_forget_file(fid)
+                    _q("UPDATE od_items SET tries=tries+1, state=?, file_id=? WHERE id=?", ("fehler" if letzte else "neu", fid if letzte else None, row["id"]))
+                    out["gelernt"] -= 1
+                    extra += 1
+                    schief += 1
+                    _bg_log(f"„{name}“: Deine KI konnte das Foto nicht beschreiben" + ("" if letzte else ", ich versuche es später noch einmal"), "bad")
+                    if schief >= 2:
+                        _od_state["foto_halt"] = "Deine KI auf dem Server schafft die Fotos gerade nicht, beim nächsten Durchgang geht es weiter"
+                    continue
+                schief = 0 if foto else schief
+                tkey = "od_tempo_foto" if foto else "od_tempo"  # Fotos und Dokumente dauern sehr verschieden lang
+                alt = float(_kv_get(tkey, 0) or 0)  # Sekunden je Datei, neuere zählen mehr
                 neu = min(600.0, time.monotonic() - t_datei)
-                _kv_set("od_tempo", round(alt * 0.8 + neu * 0.2 if alt else neu, 1))
+                _kv_set(tkey, round(alt * 0.8 + neu * 0.2 if alt else neu, 1))
                 _bg_log(f"Gelernt: „{name}“", "ok")
             elif fid:
                 _bg_log(f"Schon bekannt: „{name}“")
@@ -30111,12 +30214,18 @@ def od_stand() -> dict | None:
         if not neu and not lauft:
             return None
         gesamt = ok + neu + bad
-        je_lauf, tempo, von_selbst = _od_je_lauf(s), float(_kv_get("od_tempo", 0) or 0), _flag(s, "od_learn", True)
+        je_lauf, von_selbst = _od_je_lauf(s), _flag(s, "od_learn", True)
+        fotos = (_q(f"SELECT COUNT(*) AS n FROM od_items WHERE folder=0 AND state='neu' AND {_OD_FOTO_SQL}", one=True) or {}).get("n", 0)
+        arbeit = 0.0  # reine Lesezeit für alles, was wartet; None = Tempo noch nicht gemessen
+        for n, k in ((neu - fotos, "od_tempo"), (fotos, "od_tempo_foto")):
+            je = float(_kv_get(k, 0) or 0)
+            arbeit = None if arbeit is None or (n and not je) else arbeit + n * je
+        halt = _od_state["foto_halt"] if fotos else ""
         pause = min(10, max(10, min(24 * 60, int(float(s.get("od_interval") or 60))))) * 60
         phase = _od_state["phase"] if lauft else ""
         rest = None
-        if neu and tempo and von_selbst and phase != "prüfen":  # beim Prüfen kommen noch Dateien dazu: keine Zeit raten
-            rest = neu * tempo + (max(1, -(-neu // je_lauf)) - 1) * pause
+        if neu and arbeit and not halt and von_selbst and phase != "prüfen":  # beim Prüfen kommen noch Dateien dazu: keine Zeit raten
+            rest = arbeit + (max(1, -(-neu // je_lauf)) - 1) * pause
             if not lauft:
                 rest += max(0.0, _od_state["next"] - time.time())
         angehalten = any(j.title.startswith("OneDrive abgleichen") and tid in _task_paused and not _task_paused[tid].is_set()
@@ -30124,7 +30233,8 @@ def od_stand() -> dict | None:
         return {"gelernt": ok, "offen": neu, "fehler": bad, "gesamt": gesamt, "pct": int((ok + bad) * 100 / gesamt) if gesamt else None,
                 "rest": None if angehalten else rest, "laeuft": lauft, "pausiert": angehalten, "phase": phase, "geprueft": _od_state["geprueft"],
                 "datei": _od_state["datei"], "naechster": _od_state["next"] if von_selbst and not lauft else 0, "je_lauf": je_lauf,
-                "pause": pause, "von_selbst": von_selbst, "error": _od_state["error"]}
+                "pause": pause, "von_selbst": von_selbst, "error": _od_state["error"],
+                "fotos": fotos, "foto_ki": od_foto_ki(), "foto_an": bool(fotos) or _flag(s, "od_photos", False), "foto_halt": halt}
     except Exception as exc:  # noqa: BLE001 - Tabelle fehlt noch o. ä.: Liste der Gedanken trotzdem zeigen
         print(f"OneDrive-Stand: {exc}", flush=True)
         return None
@@ -30136,6 +30246,8 @@ def od_stand_sagen(o: dict) -> str:
     t = f"OneDrive: {o['gelernt']} von {o['gesamt']} Dateien gelernt"
     t += f" ({o['pct']} %), {o['offen']} warten noch" if o["offen"] else ""
     t += ", gerade pausiert" if o["pausiert"] else (", " + _fort_sagen(o["rest"])) if o["rest"] is not None else ""
+    if o["foto_halt"]:
+        t += f". {o['fotos']} Fotos warten: {o['foto_halt']}"
     if not o["laeuft"] and o["naechster"]:
         m = max(1, round((o["naechster"] - time.time()) / 60))
         t += f". Weiter geht es in {m} {'Minute' if m == 1 else 'Minuten'}"
@@ -30180,6 +30292,18 @@ async def onedrive_sync_now():
         return JSONResponse({"ok": True, "msg": "Läuft schon."})
     asyncio.create_task(od_sync(force=True))
     return JSONResponse({"ok": True, "msg": "Abgleich gestartet. Neue Dateien erscheinen nach und nach unter „Dateien“."})
+
+
+@app.post("/j/onedrive/fotos")
+async def onedrive_fotos_ki(request: Request):
+    """Welche KI die Fotos aus OneDrive ansieht: {"ki": "lokal" | "netz"}. Gilt sofort, auch mitten im Lauf ab dem nächsten Foto."""
+    try:
+        ki = str((await request.json()).get("ki") or "")
+    except Exception:  # noqa: BLE001
+        ki = ""
+    if ki not in ("lokal", "netz"):
+        return JSONResponse({"ok": False, "msg": "Bitte „lokal“ oder „netz“ wählen."}, status_code=400)
+    return JSONResponse({"ok": True, "ki": ki, "msg": od_foto_ki_setzen(ki)})
 
 
 @app.post("/j/onedrive/disconnect")
@@ -31155,6 +31279,8 @@ async def nf_onedrive(aktion: str) -> dict:
             return {"ok": True, "text": "Der OneDrive-Abgleich läuft schon. " + (od_stand_sagen(o) if o else "")}
         asyncio.create_task(od_sync(force=True))
         return {"ok": True, "text": "OneDrive-Abgleich gestartet. Neue Dateien lerne ich nach und nach."}
+    if _re.search(r"\bfotos?\b|\bbild", _pc_norm(aktion)) and (ki := _od_foto_ki_wunsch(_pc_norm(aktion))):
+        return {"ok": True, "text": od_foto_ki_setzen(ki)}
     o = od_stand()
     if o:
         return {"ok": True, "text": od_stand_sagen(o) + (f" Letzter Fehler: {o['error']}" if o["error"] else "")}
@@ -31163,7 +31289,8 @@ async def nf_onedrive(aktion: str) -> dict:
                                 + (f". Fehler: {_od_state['error']}" if _od_state.get("error") else ".")}
 
 
-@_tool("onedrive", "OneDrive ohne Fenster: aktion stand (wie weit das Einlesen ist, Restzeit) oder abgleich (neue Dateien jetzt holen und lernen)", {"aktion": ("text", True, "")}, "normal")
+@_tool("onedrive", "OneDrive ohne Fenster: aktion stand (wie weit das Einlesen ist, Restzeit), abgleich (neue Dateien jetzt holen und lernen), "
+                   "'fotos lokal' (Fotos liest nur die KI auf dem Server, kostenlos) oder 'fotos internet' (auch Claude & Co., kostet)", {"aktion": ("text", True, "")}, "normal")
 async def _t_onedrive(a, ctx):
     return await nf_onedrive(a["aktion"])
 
@@ -119161,14 +119288,17 @@ def ki_modus_setzen(m: str) -> bool:
     return True
 
 
+_KI_KEIN_NETZ: contextvars.ContextVar[bool] = contextvars.ContextVar("jarvis_ki_kein_netz", default=False)  # diese Arbeit darf nie eine Internet-KI fragen
+
+
 def _ki_netz_ok(aufgabe: str) -> bool:
-    return _ki_modus() != "lokal" and (_kv_get("ki_netz", {}) or {}).get(aufgabe, True) is not False
+    return not _KI_KEIN_NETZ.get() and _ki_modus() != "lokal" and (_kv_get("ki_netz", {}) or {}).get(aufgabe, True) is not False
 
 
 def _ki_gesperrt() -> set[str]:
     """Internet-KIs, die gerade nicht benutzt werden dürfen (überall bei „Nur lokal“, sonst je Aufgabe) + per Anweisung verbotene."""
     t = _KI_TASK.get()
-    zu = set(AI_PRESETS) if _ki_modus() == "lokal" or (t and not _ki_netz_ok(t)) else set()
+    zu = set(AI_PRESETS) if _KI_KEIN_NETZ.get() or _ki_modus() == "lokal" or (t and not _ki_netz_ok(t)) else set()
     return zu | (regel_ki_verboten() & set(AI_PRESETS))
 
 
@@ -130069,6 +130199,45 @@ laden();
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
     app.router.routes.remove(_r)
     app.router.routes.insert(_wk_fallback_index(), _r)
+
+# ---------------- OneDrive-Fotos nur mit der eigenen KI (steht hinter allen Hüllen um diese Funktionen) ----------------
+# Sperrt Internet-KIs für alles, was mit so einem Foto passiert: ansehen, Text lesen, Fakten lernen, spätere Nachläufe.
+def _od_foto_sperre(f: dict | None):
+    """Kontext-Manager; tut nichts, wenn es kein OneDrive-Foto ist oder Sven Internet-KIs dafür erlaubt hat."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def an():
+        tok, tok_c = _KI_KEIN_NETZ.set(True), _KI_CHAT.set(("", 0.0))  # auch die Modellwahl eines Chats gilt hier nicht
+        try:
+            yield
+        finally:
+            _KI_CHAT.reset(tok_c)
+            _KI_KEIN_NETZ.reset(tok)
+    ist = f and f.get("origin") == "onedrive" and _od_ist_foto(f.get("name") or f.get("path") or "")
+    return an() if ist and not PREFS_UPSTREAM and od_foto_ki() == "lokal" else contextlib.nullcontext()
+
+
+_odf_prev_process, _odf_prev_facts, _odf_prev_text = _file_process, _file_facts, _file_text
+
+
+async def _file_process(fid: int) -> None:  # noqa: F811
+    with _od_foto_sperre(_q("SELECT name, origin FROM files WHERE id=?", (fid,), one=True)):
+        t0 = time.time()
+        while _KI_KEIN_NETZ.get() and _ki_live["n"] and time.time() - t0 < 300:  # wer gerade auf eine Antwort wartet, geht vor
+            await asyncio.sleep(1)
+        return await _odf_prev_process(fid)
+
+
+async def _file_facts(f: dict, text: str = "") -> int | None:  # noqa: F811
+    with _od_foto_sperre(f):
+        return await _odf_prev_facts(f, text)
+
+
+async def _file_text(f: dict) -> str:  # noqa: F811
+    with _od_foto_sperre(f):
+        return await _odf_prev_text(f)
+
 
 if __name__ == "__main__":
     time.sleep(float(os.environ.pop("JARVIS_HUD_START_DELAY", "0") or 0))  # nach Selbst-Update: alten Prozess erst enden lassen

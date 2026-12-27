@@ -18,7 +18,7 @@ function attrappe() {
     { id: 8, ts: t - 20, device: "jarvis", text: "„Steuerbescheid 2025 mit sehr langem Dateinamen.pdf“ einlesen", files: [], status: "denkt", n: 1, count: { denkt: 1 }, now: "Zusammenfassung wird geschrieben", fort: { pct: 48, rest: 22, art: "erfahrung", text: "" } },
     { id: 7, ts: t - 9, device: "jarvis", text: "Etwas <b>Neues</b>", files: [], status: "denkt", n: 1, count: { denkt: 1 }, now: "", fort: { pct: null, rest: null, art: "offen", text: "" } },
     { id: 6, ts: t - 4000, device: "PC", text: "Vergleiche die Verträge", files: [], status: "fertig", n: 3, count: { fertig: 3 } }];
-  window.__G = { lesen: [{ id: 71, ts: t - 90000, name: "Arztbrief 2024.pdf", platz: 1, rest: 45 }, { id: 72, ts: t - 80000, name: "Scan <i>2</i>.pdf", platz: 2, rest: null }], neu: null, modus: "haengt", offen: 0, max: 0, n: 0, post: [], od: { gelernt: 1240, offen: 3105, fehler: 7, gesamt: 4352, pct: 28, rest: 187000, laeuft: true, pausiert: false, phase: "lernen", geprueft: 4400, datei: "Steuerbescheid 2025 mit sehr langem Dateinamen.pdf", naechster: 0, je_lauf: 20, pause: 600, von_selbst: true, error: "" } };
+  window.__G = { lesen: [{ id: 71, ts: t - 90000, name: "Arztbrief 2024.pdf", platz: 1, rest: 45 }, { id: 72, ts: t - 80000, name: "Scan <i>2</i>.pdf", platz: 2, rest: null }], neu: null, modus: "haengt", offen: 0, max: 0, n: 0, post: [], od: { fotos: 2900, foto_an: true, foto_ki: "lokal", foto_halt: "", gelernt: 1240, offen: 3105, fehler: 7, gesamt: 4352, pct: 28, rest: 187000, laeuft: true, pausiert: false, phase: "lernen", geprueft: 4400, datei: "Steuerbescheid 2025 mit sehr langem Dateinamen.pdf", naechster: 0, je_lauf: 20, pause: 600, von_selbst: true, error: "" } };
   /* Wie bei Sven: OneDrive liest ein Bild nach dem anderen ein, alle 3 s kommt ein neuer Gedanke, der alte wird fertig */
   const S0 = { t: 0 }, bildNr = () => Math.floor((Date.now() / 1000 - S0.t) / 3);
   window.__G.einzeln = id => {
@@ -62,6 +62,7 @@ function attrappe() {
     const G = window.__G, d = p.match(/^\/j\/files\/(\d+)(\/lesen)?$/);
     if (d && d[2]) { G.post.push(p + (o.body || "")); return json({ ok: true, msg: "ok" }); }
     if (d) return json({ id: +d[1], ts: t - 90000, name: "Arztbrief 2024.pdf", size: 345678, status: "verarbeite", origin: "onedrive", how: "", summary: "" });
+    if (p === "/j/onedrive/fotos") { const ki = JSON.parse(o.body).ki; window.__G.od.foto_ki = ki; window.__G.post.push(p + ki); return json({ ok: true, ki, msg: "umgestellt" }); }
     if (p === "/j/onedrive/sync") { window.__G.post.push(p); return json({ ok: true, msg: "" }); }
     return echt(u, o);
   };
@@ -97,7 +98,7 @@ function attrappe() {
       const js = async (f, ...a) => { const r = await c("Runtime.evaluate", { expression: `(${f})(...${JSON.stringify(a)})`, awaitPromise: true, returnByValue: true });
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
       const bild = async n => { if (BILDER) { await warte(900); fs.mkdirSync(BILDER, { recursive: true }); fs.writeFileSync(path.join(BILDER, `${n}-${mob ? "handy" : "pc"}.png`), Buffer.from((await c("Page.captureScreenshot", { format: "png" })).data, "base64")); } };
-      const info = () => js(() => document.querySelector("#th-info").textContent), liste = () => js(() => document.querySelector("#th-tasks").innerText);
+      const info = () => js(() => document.querySelector("#th-info").textContent), liste = () => js(() => document.querySelector("#th-od").innerText + "\n" + document.querySelector("#th-tasks").innerText);
       await c("Page.enable"); await c("Runtime.enable");
       await c("Page.addScriptToEvaluateOnNewDocument", { source: `(${attrappe})()` });
       await c("Page.navigate", { url });
@@ -111,7 +112,7 @@ function attrappe() {
       await js(() => { __G.modus = "gut"; });
       await bis(async () => (await info()).startsWith("3 läuft"), 8000, "Liste lädt nach dem Fehler von selbst");
       const l = await liste();
-      for (const x of ["1.240 von 4.352 Dateien gelernt", "3.105 warten", "28 %", "noch ca. 2 Tage", "30 % · noch ca. 13 Min. · fertig gegen", "ca. 48 % · noch ca. 20 s", "Restzeit noch unbekannt", "Etwas <b>Neues</b>"]) ok(l.includes(x), `${wo}: „${x}“ fehlt in der Liste: ${l}`);
+      for (const x of ["1.240 von 4.352 Dateien gelernt", "3.105 warten (2.900 Fotos)", "Fotos liest: deine KI (kostenlos)", "28 %", "noch ca. 2 Tage", "30 % · noch ca. 13 Min. · fertig gegen", "ca. 48 % · noch ca. 20 s", "Restzeit noch unbekannt", "Etwas <b>Neues</b>"]) ok(l.includes(x), `${wo}: „${x}“ fehlt in der Liste: ${l}`);
       ok(!/undefined|NaN|null/.test(l), `${wo}: undefined/NaN in der Liste`);
       ok(await bis(() => js(() => { const e = document.querySelector("#th-detail .th-fort"); return e && !e.hidden && e.innerText.includes("6 von 20 Dateien"); }), 4000, "").catch(() => false), `${wo}: Fortschritt fehlt in den Details`);
       const breit = await js(() => { const b = document.querySelector("#th-dlg .dlg-body"), r = b.getBoundingClientRect(); return [...b.querySelectorAll("*")].filter(e => e.checkVisibility() && !e.closest("svg, .bar")).filter(e => { const q = e.getBoundingClientRect(); return q.width && (q.right > r.right + 1 || q.left < r.left - 1); }).map(e => e.className || e.tagName).slice(0, 5); });
@@ -135,9 +136,18 @@ function attrappe() {
       await js(() => { __G.neu = null; });
       await js(() => { Object.assign(__G.od, { laeuft: false, phase: "", datei: "", naechster: Date.now() / 1000 + 400 }); });
       ok(await bis(async () => (await liste()).includes("Kurze Pause, weiter gegen"), 5000, "").catch(() => false), `${wo}: Pause zwischen zwei Läufen nicht sichtbar`);
-      await js(() => document.querySelector('#th-tasks [data-act="th-od"]').click()); await warte(400);
+      await js(() => document.querySelector('#th-od [data-act="th-od"]').click()); await warte(400);
       ok(await js(() => __G.post.length === 1), `${wo}: „Jetzt weiterlesen“ startet den Abgleich nicht`);
       await bild("gedanken-pause");
+      // Welche KI liest die Fotos? Erst nach Rückfrage auf Internet-KI, zurück ohne
+      await js(() => { __G.post.length = 0; document.querySelector('#th-od [data-act="th-od-ki"]').click(); }); await warte(300);
+      const frage = await js(() => { const t = document.querySelector(".jd-text")?.textContent || ""; document.querySelector(".jd-ok")?.click(); return t; });
+      ok(await bis(async () => (await liste()).includes("auch Internet-KI"), 5000, "").catch(() => false) && frage.includes("Geld kosten"), `${wo}: Umstellen auf Internet-KI (mit Rückfrage) geht nicht`);
+      await js(() => { document.querySelector('#th-od [data-act="th-od-ki"]').click(); });
+      ok(await bis(async () => (await liste()).includes("deine KI (kostenlos)"), 5000, "").catch(() => false) && await js(() => !document.querySelector(".jd-bg") && __G.post.join() === "/j/onedrive/fotosnetz,/j/onedrive/fotoslokal"), `${wo}: Zurück auf die eigene KI geht nicht`);
+      await js(() => { __G.od.foto_halt = "Auf deinem Server ist noch kein Modell geladen"; });
+      ok(await bis(async () => (await liste()).includes("Fotos warten: Auf deinem Server"), 5000, "").catch(() => false), `${wo}: Grund, warum Fotos warten, fehlt`);
+      await js(() => { __G.od.foto_halt = ""; });
       // Schnell wechselnde Aufträge, Einzelheiten offen (Svens Video vom 27.12.: alles unter dem Titel sprang alle 2 s hoch und zurück)
       for (const [fall, id] of [["fertiger Gedanke", 105], ["laufender Gedanke", 90]]) {
         await js(id => { __G.schnell = true; TASKS.datei = 0; TASKS.sel = id; TASKS.load(); }, id);
@@ -145,6 +155,17 @@ function attrappe() {
         const z = await js(() => __G.messen(9000)); console.log(`${wo}, ${fall}: ${JSON.stringify(z)}`);
         ok(z.bilder > 100 && !z.zittern, `${wo}: zittert (${fall}): ${JSON.stringify(z)}`);
       }
+      // Gesamtstand bleibt sichtbar, egal wie weit Liste und Fenster gescrollt sind (im Video war die Karte aus der Liste gerutscht)
+      const sicht = await js(async () => {
+        const b = document.querySelector("#th-dlg .dlg-body"), aus = [];
+        for (const y of [0, 9999]) {
+          b.scrollTop = y; document.querySelector("#th-tasks").scrollTop = y; await new Promise(r => setTimeout(r, 200));
+          const e = document.querySelector("#th-od .fort"), q = e.getBoundingClientRect(), o = document.elementFromPoint(q.left + 10, q.top + q.height / 2);
+          aus.push(!!o && e.contains(o));
+        }
+        return aus;
+      });
+      ok(sicht.every(Boolean), `${wo}: OneDrive-Gesamtstand beim Scrollen verdeckt: ${sicht}`);
       await bild("gedanken-schnell");
       // Gilt für jedes Fenster: Statuszeile, die laufend neu geschrieben wird, bleibt in jedem Einzelbild gleich hoch (auch wenn der Text kürzer wird)
       const hoehen = await js(() => new Promise(r => {
