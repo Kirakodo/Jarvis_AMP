@@ -123,6 +123,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   SPOTFACE.run("termine"); SPOTFACE.run("wetter");
   ok(said.some(t => /Kalender/.test(t)) && said.some(t => /Wetter/.test(t)), "Termine/Wetter fragen Jarvis");
   ok(window.jarvisAssistKey() === true && said.filter(t => t === "Mach das Licht aus").length === 2, "Assistent-Aufruf nimmt Mute lang");
+  // Sven (27.12.): Ring darf im Sparmodus in Ruhe nicht drehen (SVG-Drehung = 60 Layouts/s am Echo)
+  ok(/body\.echo:not\(\.echo-schoen\) #echo-ov\.ruhe \.er \* \{ animation: none !important; \}/.test(s), "Echo-Sparmodus: Ring steht in Ruhe still");
   if (fehler.filter(Boolean).length) { console.log("FEHLER:\n" + fehler.filter(Boolean).join("\n")); process.exit(1); }
   console.log("Spot-Zifferblatt + Tasten OK");
   process.exit(0);

@@ -1366,7 +1366,9 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   @keyframes thLauf { from { transform: translateX(0); } to { transform: translateX(233%); } }
   @media (prefers-reduced-motion: reduce) { .bar.offen i { animation: none !important; } }
   .th-task small.fort { color: var(--text); white-space: normal; } .th-task small.fort b { font: inherit; color: var(--accent); }
-  .th-od { border-color: var(--accent); cursor: default; } .th-od small.bad { color: var(--bad); white-space: normal; } .th-od .acts { grid-column: 2; }
+  .th-od { border-color: var(--accent); cursor: default; } .th-od small.bad { color: var(--bad); white-space: normal; } .th-od .acts { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; }
+  /* Gesamtstand steht fest über der Liste: in der Liste rutschte er am Handy beim Scrollen weg */
+  #th-od { position: sticky; top: -6px; z-index: 3; background: rgb(var(--panel-rgb)); } #th-od:not(:empty) { padding: 6px 0 8px; }
   .th-sec { font: 600 11px var(--mono); letter-spacing: .08em; color: var(--muted); margin: 6px 2px 0; }
   .th-detail { overflow-y: auto; max-height: 64vh; display: flex; flex-direction: column; gap: 10px; }
   .th-detail h3 { margin: 0; font-size: 15px; }
@@ -3719,7 +3721,8 @@ body.mobile #holo .ho-tag span{display:none}
       </div>
       <div class="row"><label>Jarvis liest OneDrive regelmäßig und lernt neue und geänderte Dateien</label><input type="checkbox" class="switch" data-f="od_learn" data-default="1"></div>
       <div class="row"><label>Auch Dateien, die schon in OneDrive liegen (sonst nur neue ab jetzt)</label><input type="checkbox" class="switch" data-f="od_existing" data-default="1"></div>
-      <div class="row"><label>Auch Fotos (kostet mehr KI-Anfragen)</label><input type="checkbox" class="switch" data-f="od_photos"></div>
+      <div class="row"><label>Auch Fotos</label><input type="checkbox" class="switch" data-f="od_photos"></div>
+      <div class="row"><label>Fotos liest<small>Deine KI läuft auf dem Server: langsamer, kostet nichts. Internet-KI (z. B. Claude): schneller, kann pro Foto Geld kosten.</small></label><select data-f="od_foto_ki" data-default="lokal"><option value="lokal">Nur deine KI (kostenlos)</option><option value="netz">Auch Internet-KI</option></select></div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="od-sync">Jetzt abgleichen</button><button class="small-btn" data-act="conn-open" data-head="OneDrive">Zugangsdaten…</button><span class="st"></span></div>
       <div id="od-info" class="hint"></div>
     </div>
@@ -4580,6 +4583,7 @@ body.mobile #holo .ho-tag span{display:none}
   <div class="drawer-head"><h2>Gedanken</h2><button class="icon-btn" data-act="th-close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="dlg-body">
     <div class="hist-tools"><span class="hint jl-nie" id="th-info">Lade…</span><span style="margin-left:auto"></span><button class="small-btn" data-act="th-clear">Fertige entfernen</button></div>
+    <div id="th-od"></div>
     <div class="hist-wrap"><div class="th-tasks" id="th-tasks"></div><div class="th-detail" id="th-detail"><span class="hint">Aufgabe antippen, um ihre Gedanken und das Ergebnis zu sehen.</span></div></div>
   </div>
 </section>
@@ -11921,6 +11925,7 @@ document.addEventListener("click", e => {
   else if (act === "th-del") TASKS.del(+b.dataset.id);
   else if (act === "th-clear") TASKS.clear();
   else if (act === "th-od") TASKS.odJetzt();
+  else if (act === "th-od-ki") TASKS.odFotoKi(b.dataset.ki);
   else if (act === "th-datei") TASKS.pickDatei(+b.dataset.id);
   else if (act === "th-lesen" || act === "th-lesen-aus") TASKS.lesen(+b.dataset.id, act === "th-lesen-aus");
   else if (act === "hist-pick") HIST.pick(+b.dataset.id);
@@ -13007,6 +13012,7 @@ const OD = {
       parts.push(`✓ Verbunden${j.account ? " als <b>" + escapeHtml(j.account) + "</b>" : ""}${j.running ? " · gleicht gerade ab…" : ""}`);
       parts.push(`Gelernt: <b>${n("ok")}</b> Dateien · warten noch: <b>${n("neu")}</b> · übersprungen: ${n("übersprungen") + n("alt")}${n("fehler") ? " · Fehler: " + n("fehler") : ""}`);
       const o = j.stand; if (o && o.phase !== "prüfen" && o.pct != null) parts.push(`Fortschritt: <b>${o.pct} %</b>${o.rest != null ? " · " + TASKS.rest(o.rest) : ""}`);
+      if (o && o.foto_halt) parts.push(`Fotos warten: ${escapeHtml(o.foto_halt)}`);
       if (last.t) parts.push(`Zuletzt: ${new Date(last.t * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} (${last.gelernt || 0} neu gelernt)`);
       if (j.running) { clearTimeout(this.t); this.t = setTimeout(() => this.load(), 5000); }
     } else parts.push("Noch nicht verbunden.");
@@ -13658,10 +13664,17 @@ const TASKS = {
     const was = o.pausiert ? "⏸ pausiert" : pruef ? "Sucht nach neuen und geänderten Dateien" : o.laeuft ? `Liest gerade: ${escapeHtml(o.datei || "…")}`
       : o.naechster ? `Kurze Pause, weiter gegen ${new Date(o.naechster * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : "Automatisches Lernen ist aus";
     return `<div data-k="od" class="th-task th-od ${o.laeuft && !o.pausiert ? "denkt" : ""}"><span class="dot"></span><b>OneDrive einlesen</b>
-      <small class="zahlen">${n(o.gelernt)} von ${n(o.gesamt)} Dateien gelernt · ${n(o.offen)} warten${o.fehler ? ` · ${n(o.fehler)} nicht lesbar` : ""}</small>
+      <small class="zahlen">${n(o.gelernt)} von ${n(o.gesamt)} Dateien gelernt · ${n(o.offen)} warten${o.fotos ? ` (${n(o.fotos)} Fotos)` : ""}${o.fehler ? ` · ${n(o.fehler)} nicht lesbar` : ""}</small>
       ${this.fort(f, o.pausiert)}<small class="now">▸ ${was}</small>
       ${o.error ? `<small class="bad">${escapeHtml(o.error)}</small>` : ""}
-      ${o.laeuft ? "" : '<span class="acts"><button class="small-btn" data-act="th-od">Jetzt weiterlesen</button></span>'}</div>`;
+      ${o.foto_halt ? `<small class="bad">Fotos warten: ${escapeHtml(o.foto_halt)}</small>` : ""}
+      ${o.foto_an || !o.laeuft ? `<span class="acts">${o.foto_an ? `<button class="small-btn" data-act="th-od-ki" data-ki="${o.foto_ki === "netz" ? "lokal" : "netz"}" title="Antippen zum Umstellen">Fotos liest: ${o.foto_ki === "netz" ? "auch Internet-KI" : "deine KI (kostenlos)"} ⇄</button>` : ""}${
+        o.laeuft ? "" : '<button class="small-btn" data-act="th-od">Jetzt weiterlesen</button>'}</span>` : ""}</div>`;
+  },
+  async odFotoKi(ki) {
+    if (ki === "netz" && !(await jConfirm("Dürfen Internet-KIs wie Claude deine OneDrive-Fotos ansehen? Das geht schneller, kann aber pro Foto Geld kosten.", { ok: "Erlauben" }))) return;
+    const j = await (await jpost("/j/onedrive/fotos", { ki })).json().catch(() => ({}));
+    toast(j.msg || "Das ging nicht"); this.load();
   },
   async odJetzt() {
     const j = await (await jpost("/j/onedrive/sync", {})).json().catch(() => ({}));
@@ -13703,7 +13716,8 @@ const TASKS = {
         ${t.status === "denkt" ? this.fort(t.fort, t.paused) : ""}</button>`; };
     const datei = f => `<button class="th-task wartet${f.id === this.datei ? " sel" : ""}" data-k="f${f.id}" data-act="th-datei" data-id="${f.id}"><span class="dot"></span><b>${escapeHtml(f.name)}</b>
       <small>${this.platz(f)}</small><small class="fort">${f.rest != null ? this.rest(f.rest) : "Restzeit noch unbekannt"}</small></button>`;
-    ruhig($("#th-tasks"), (this.odCard(j.onedrive) + (run.length ? '<div class="th-sec" data-k="s-lauf">LÄUFT GERADE</div>' + run.map(card).join("") : "")
+    ruhig($("#th-od"), this.odCard(j.onedrive));
+    ruhig($("#th-tasks"), ((run.length ? '<div class="th-sec" data-k="s-lauf">LÄUFT GERADE</div>' + run.map(card).join("") : "")
       + (j.reading.length ? '<div class="th-sec" data-k="s-warten">WARTET AUFS EINLESEN</div>' + j.reading.map(datei).join("")
         + (wart > j.reading.length ? `<span class="hint" data-k="mehr">und ${wart - j.reading.length} weitere</span>` : "") : "")
       + (old.length ? '<div class="th-sec" data-k="s-fertig">FERTIG</div>' + old.map(card).join("") : ""))
@@ -13731,7 +13745,7 @@ const TASKS = {
     const j = await (await jpost(`/j/files/${id}/lesen`, stopp ? { stopp: true } : {})).json().catch(() => ({}));
     toast(j.msg || "Das ging nicht"); setTimeout(() => this.load(), 400);
   },
-  zeigDetail() { if (window.matchMedia("(max-width: 760px)").matches) $("#th-detail").scrollIntoView({ behavior: "smooth", block: "start" }); },
+  zeigDetail() { if (!window.matchMedia("(max-width: 760px)").matches) return; const d = $("#th-detail"); d.style.scrollMarginTop = $("#th-od").offsetHeight + "px"; d.scrollIntoView({ behavior: "smooth", block: "start" }); },
   pickDatei(id) { this.datei = id; if (this.last) this.show(this.last); this.zeigDetail(); },
   pick(id) { this.datei = 0; this.sel = id; if (this.last) this.show(this.last); else this.load(); this.zeigDetail(); },
   async detail() {
@@ -29622,6 +29636,10 @@ try { renderSheet(); } catch {}
   body.echo:not(.echo-schoen) .core::before { content: ""; position: absolute; inset: 4%; border-radius: 50%; pointer-events: none;
     background: radial-gradient(circle, rgba(var(--c), .16) 0 38%, rgba(var(--c), .07) 52%, transparent 70%); }
   body.echo:not(.echo-schoen) .core:not(.thinking):not(.speaking):not(.listening) svg * { animation-play-state: paused !important; }
+  /* Sven (27.12.): „Jarvis stürzt am Echo immer ab“. Der Lichtring drehte sich auch in Ruhe (30 s je Runde). Ein gedrehter SVG-Kreis
+     wird nicht von der Grafik gedreht, sondern zwingt die Seite 60-mal pro Sekunde zu Stil, Layout und Neuzeichnen (gemessen:
+     1800 Layouts in 30 s, Ruhe-Last ×3). Im Sparmodus steht der Ring in Ruhe still; er dreht nur, wenn Jarvis hört, denkt oder spricht. */
+  body.echo:not(.echo-schoen) #echo-ov.ruhe .er * { animation: none !important; }
   body.echo:not(.echo-schoen) .core .reactive, body.echo:not(.echo-schoen) .core .glow-core { transition: none; }
   /* Stil jarvis: Segmente drehen gegenläufig, Hauptring atmet */
   :is(#echo-ov, .echo-pv).st-jarvis.hoert .er .a { animation: echo-puls calc(1.2s / var(--r-t)) ease-in-out infinite; }
