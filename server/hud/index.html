@@ -29620,6 +29620,10 @@ try { renderSheet(); } catch {}
   body.echo:not(.echo-schoen) .core::before { content: ""; position: absolute; inset: 4%; border-radius: 50%; pointer-events: none;
     background: radial-gradient(circle, rgba(var(--c), .16) 0 38%, rgba(var(--c), .07) 52%, transparent 70%); }
   body.echo:not(.echo-schoen) .core:not(.thinking):not(.speaking):not(.listening) svg * { animation-play-state: paused !important; }
+  /* Sven (27.12.): „Jarvis stürzt am Echo immer ab“. Der Lichtring drehte sich auch in Ruhe (30 s je Runde). Ein gedrehter SVG-Kreis
+     wird nicht von der Grafik gedreht, sondern zwingt die Seite 60-mal pro Sekunde zu Stil, Layout und Neuzeichnen (gemessen:
+     1800 Layouts in 30 s, Ruhe-Last ×3). Im Sparmodus steht der Ring in Ruhe still; er dreht nur, wenn Jarvis hört, denkt oder spricht. */
+  body.echo:not(.echo-schoen) #echo-ov.ruhe .er * { animation: none !important; }
   body.echo:not(.echo-schoen) .core .reactive, body.echo:not(.echo-schoen) .core .glow-core { transition: none; }
   /* Stil jarvis: Segmente drehen gegenläufig, Hauptring atmet */
   :is(#echo-ov, .echo-pv).st-jarvis.hoert .er .a { animation: echo-puls calc(1.2s / var(--r-t)) ease-in-out infinite; }
