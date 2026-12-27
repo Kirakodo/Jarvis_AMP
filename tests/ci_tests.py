@@ -108,6 +108,7 @@ TESTS: list[dict] = [
     dict(name="Telefon (mit Jarvis telefonieren, Jarvis ruft an, Twilio-Brücke)", cmd=[["py", "tests/telefon_test.py"]], s=108),
     dict(name="Regalblick (Produktsuche, Einkaufsliste, Attrappe)", cmd=[["py", "tests/regalblick_test.py"]], s=69),
     dict(name="Einkaufsliste aus Grocy über Home Assistant (Sprache, Werkzeug, Regalblick getrennt, Attrappe)", cmd=[["py", "tests/einkaufsliste_test.py"]], s=69),
+    dict(name="Google Tasks direkt und Dazulernen (Unteraufgaben, Umsortieren, Nachlesen, „geht nicht“, Attrappe)", cmd=[["py", "tests/google_tasks_test.py"]], s=69),
     dict(name="Google Notizen und Google Tasks über Home Assistant (Sprache, Rückfrage, Einkauf, Abgleich, Attrappe)", cmd=[["py", "tests/google_listen_test.py"]], s=69),
     dict(name="App-Überwachung devsven.de (Apps im Detail, Zugänge, Attrappe)", cmd=[["py", "tests/dsv_test.py"]], s=66),
     dict(name="Nemotron 3.5 (lokales Modell vor Claude, Selbsttest, Attrappe)", cmd=[["py", "tests/nemotron_test.py"]], s=110),

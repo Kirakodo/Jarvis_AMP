@@ -3714,6 +3714,7 @@ async def _ai_call(conf: dict, messages: list, max_tokens: int, temperature: flo
                 if not _ai_gelernt(conf, r.status_code, r.text if r.status_code == 400 else ""):
                     break
         if r.status_code == 200:
+            conf["_ende"] = str(r.json()["choices"][0].get("finish_reason") or "")
             txt = r.json()["choices"][0]["message"]["content"] or ""
             if isinstance(txt, list):
                 txt = "".join(p.get("text", "") for p in txt if isinstance(p, dict))
@@ -8627,7 +8628,8 @@ async def _mail_intent(text: str, low: str, dev: str) -> dict | None:
 # ---------------- Google Kalender (OAuth, lesen und eintragen) ----------------
 GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
-GOOGLE_SCOPE = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly"
+GT_SCOPE = "https://www.googleapis.com/auth/tasks"   # Google Tasks: Details, Unteraufgaben, neue Listen
+GOOGLE_SCOPE = "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly " + GT_SCOPE
 GOOGLE_REDIRECT = "http://127.0.0.1:53682/"
 _gtok: dict = {}
 _gcal_cache: dict = {"t": 0.0, "events": [], "errors": [], "cals": []}
@@ -8679,10 +8681,14 @@ async def _google_code_finish(raw: str) -> dict:
         return {"ok": False, "msg": f"Anmeldung fehlgeschlagen: {j.get('error_description') or j.get('error') or r.status_code}"}
     s["gcal_refresh_token"] = j["refresh_token"]
     _secrets_save(s)
-    _gtok.update(token=j.get("access_token", ""), exp=time.time() + int(j.get("expires_in", 3000)) - 60)
+    _gtok.update(token=j.get("access_token", ""), exp=time.time() + int(j.get("expires_in", 3000)) - 60, scope=str(j.get("scope") or ""))
     _oauth_state.clear()
     _gcal_cache["t"] = 0.0
-    return {"ok": True, "msg": "Google Kalender ist verbunden."}
+    try:
+        g = await gt_stand(True)
+    except Exception as exc:  # noqa: BLE001 - die Anmeldung selbst hat geklappt
+        g = {"ok": False, "text": f"Google Tasks konnte ich nicht prüfen ({type(exc).__name__})."}
+    return {"ok": True, "msg": "Google Kalender ist verbunden. " + ("Google Tasks auch, mit Details und Unteraufgaben." if g["ok"] else g["text"])}
 
 
 async def _google_token() -> str:
@@ -8697,7 +8703,7 @@ async def _google_token() -> str:
     j = r.json() if r.content else {}
     if r.status_code != 200:
         raise RuntimeError("Google-Anmeldung abgelaufen, bitte neu verbinden" if j.get("error") == "invalid_grant" else f"Google: {j.get('error', r.status_code)}")
-    _gtok.update(token=j["access_token"], exp=time.time() + int(j.get("expires_in", 3000)) - 60)
+    _gtok.update(token=j["access_token"], exp=time.time() + int(j.get("expires_in", 3000)) - 60, scope=str(j.get("scope") or ""))
     return _gtok["token"]
 
 
@@ -22813,6 +22819,8 @@ def _tool_check(t: dict, args) -> tuple[dict | None, str]:
                 v = float(v)
             elif typ == "ganz":
                 v = int(float(v))
+            elif typ == "posten":   # Einträge als Text oder als Objekt {titel, details, unteraufgaben}
+                v = [x if isinstance(x, dict) else str(x)[:1000] for x in (v if isinstance(v, list) else [v])][:60]
             elif typ == "liste":
                 v = [str(x)[:500] for x in (v if isinstance(v, list) else [v])][:30]
             elif typ == "objekt" and not isinstance(v, dict):
@@ -25750,7 +25758,9 @@ async def _t_merken(a, ctx):
 async def _t_websuche(a, ctx):
     r = await web_search(a["frage"])
     return r or {"fehler": "Websuche braucht eine Internet-KI, gerade gilt aber „Nur lokal“ (Einstellungen → KI)." if _ki_modus() == "lokal"
-                 else "Websuche nicht möglich (keine KI mit Suche erreichbar)"}
+                 else "Websuche nicht möglich (keine KI mit Suche erreichbar)",
+                 "hinweis": "Bleib beim Thema des Gesprächs und bei dem Programm, um das es dort zuletzt ging. Rate kein anderes. Geht es darum, wie DU etwas "
+                            "machst, brauchst du keine Websuche: Sieh in deinen Werkzeugen nach (werkzeuge_bereich)."}
 
 
 @_tool("home_assistant", "Alles aus und in Home Assistant: Geräte schalten, Sensoren und Messwerte samt Verlauf (auch Puls, Schritte, "
@@ -26837,6 +26847,9 @@ So antwortest du:
   und, falls verbunden, onedrive_suchen wirklich nichts gefunden haben. Dann sag kurz, wo du überall gesucht hast.
 - Gibt der Nutzer nur eine Anweisung oder Korrektur ohne neue Frage ("such immer erst …", "du hast die Daten doch"), wende sie
   sofort auf seine letzte offene Frage an und beantworte diese, statt zurückzufragen.
+- Fragt der Nutzer, wie oder ob DU etwas kannst („such, wie du … anlegen kannst“), geht es um deine Werkzeuge und das letzte Thema im
+  Gespräch. Sieh dort nach (werkzeuge_bereich) und mach es gleich. Erkläre nie ein anderes Programm, das niemand genannt hat.
+- Sagt der Nutzer, dass etwas schiefging, lies zuerst selbst mit einem Werkzeug nach, wie es wirklich aussieht, und bring es in Ordnung.
 - Aktuelles (Nachrichten, Preise, Ergebnisse): websuche. {pc}
 - Smart Home und alle Daten in Home Assistant (Geräte, Sensoren, Gesundheit/Puls/Schritte/Schlaf vom Handy oder der Uhr, Strom,
   Anwesenheit, Automationen, Helfer, Räume …): home_assistant. Frag den Nutzer nicht, wo etwas steht, schau dort nach.
@@ -26938,7 +26951,7 @@ def _agent2_system(base: str, dev: str, text: str | None = None) -> str:
                                               tz=TIMEZONE)
 
 
-async def _ollama_stream(model: str, messages: list, max_tokens: int, temperature: float, timeout: float):
+async def _ollama_stream(model: str, messages: list, max_tokens: int, temperature: float, timeout: float, ende: dict | None = None):
     """Lokales Modell Stück für Stück über Ollamas eigene Schnittstelle (dort lässt sich das lange Nachdenken abschalten)."""
     body = {"model": model, "messages": messages, "stream": True, "think": _env("JARVIS_THINK", "0") == "1",
             "options": {"temperature": temperature, "num_predict": max_tokens}}
@@ -26956,6 +26969,8 @@ async def _ollama_stream(model: str, messages: list, max_tokens: int, temperatur
                 if d.get("error"):
                     _ai_last_error["ollama"] = str(d["error"])[:300]
                     raise RuntimeError(str(d["error"])[:200])
+                if ende is not None and d.get("done_reason"):
+                    ende["_ende"] = str(d["done_reason"])
                 piece = (d.get("message") or {}).get("content") or ""
                 if piece:
                     yield piece
@@ -26963,9 +26978,10 @@ async def _ollama_stream(model: str, messages: list, max_tokens: int, temperatur
 
 async def _ai_stream(conf: dict, messages: list, max_tokens: int, temperature: float, timeout: float):
     """Antwort der externen KI Stueck fuer Stueck (OpenAI-kompatibles Streaming, gilt fuer alle Anbieter hier)."""
+    conf["_ende"] = ""   # "length" = an der Längengrenze abgeschnitten
     if conf.get("provider") == "ollama":
         raw, think = "", False
-        async for piece in _ollama_stream(conf["model"], messages, max_tokens, temperature, timeout):
+        async for piece in _ollama_stream(conf["model"], messages, max_tokens, temperature, timeout, conf):
             if "<think>" in piece:
                 think = True
             if think:
@@ -26995,7 +27011,9 @@ async def _ai_stream(conf: dict, messages: list, max_tokens: int, temperature: f
                     break
                 try:
                     d = _json.loads(data)
-                    delta = (d.get("choices") or [{}])[0].get("delta") or {}
+                    wahl = (d.get("choices") or [{}])[0]
+                    conf["_ende"] = str(wahl.get("finish_reason") or "") or conf["_ende"]
+                    delta = wahl.get("delta") or {}
                     piece = delta.get("content") or ""
                     if isinstance(piece, list):
                         piece = "".join(p.get("text", "") for p in piece if isinstance(p, dict))
@@ -27012,6 +27030,18 @@ async def _ai_stream(conf: dict, messages: list, max_tokens: int, temperature: f
                     else:
                         continue
                 yield piece
+
+
+_AGENT_WEITER = ("Du wurdest an der Längengrenze abgeschnitten. Schreib genau an der Stelle weiter, an der es aufhört, auch mitten im Wort oder JSON. "
+                 "Wiederhole nichts, keine Einleitung, kein Kommentar.")
+
+
+def _agent_naht(vorher: str, rest: str) -> str:
+    """Fortsetzung ohne das, was das Modell vom Ende noch einmal wiederholt."""
+    for k in range(min(len(vorher), len(rest), 600), 11, -1):
+        if vorher.endswith(rest[:k]):
+            return rest[k:]
+    return rest
 
 
 def _agent2_args(d: dict) -> dict:
@@ -27066,12 +27096,14 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):
     off = _ai_off(s_)
     confs = [(dict(lc, model=_ai_local_model(p)) if lc and _ai_local_ready(p) else None) if _ai_local_model(p) else ext.get(p)
              for p in _ai_order_full(s_) if p not in off]
-    confs = [c for c in confs if c]
+    confs = [dict(c) for c in confs if c]
     if not confs:
         yield {"t": "local"}
         return
     conf_idx, text_out, client, used = 0, "", {}, []
-    for step in range(steps + 1):
+    step, frei = -1, 12   # frei: viele gleiche Einträge (drei Listen füllen) zählen nicht als eigene Schritte
+    while step < steps:
+        step += 1
         raw, mode, started, shown = "", "", False, 0
         while conf_idx < len(confs):
             conf = confs[conf_idx]
@@ -27111,12 +27143,39 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):
                 conf_idx += 1
                 raw, mode = "", ""
         if conf_idx >= len(confs):
-            if step == 0:
+            if step == 0 and not used:
                 yield {"t": "local"}
                 return
             yield {"t": "done", "text": text_out or f"Die KI ist gerade ausgefallen, {USER_TITLE}.", "client": client, "via": "", "tools": used}
             return
-        via = _PROV_NAMES.get(confs[conf_idx]["provider"], confs[conf_idx]["provider"])
+        conf = confs[conf_idx]
+        for _ in range(4):   # an der Längengrenze abgeschnitten: weiterschreiben lassen, statt mitten im Satz aufzuhören
+            if conf.get("_ende") != "length" or not raw.strip() or (_agent2_tool_start.search(raw) and (_agent2_parse(raw) or _agent2_embedded(raw)[1])):
+                break
+            yield {"t": "status", "text": "Schreibt weiter…"}
+            rest, conf["_ende"] = "", ""
+            weiter = [*(_local_convo(convo, ctx) if loc else convo), {"role": "assistant", "content": raw}, {"role": "user", "content": _AGENT_WEITER}]
+            try:
+                async for piece in _ai_stream(conf, weiter, 900 if loc else 3000, 0.3, tmo):
+                    rest += piece
+            except Exception as exc:  # noqa: BLE001
+                print(f"Agent weiterschreiben: {exc}", flush=True)
+            rest = _agent_naht(raw, rest)
+            if not rest.strip():
+                conf["_ende"] = "length"   # für den Hinweis unten
+                break
+            raw += rest
+            if stream and mode == "text" and (cut := _agent2_hold(raw)) > shown:
+                yield {"t": "delta", "text": raw[shown:cut]}
+                text_out += raw[shown:cut]
+                shown = cut
+        via = _PROV_NAMES.get(conf["provider"], conf["provider"])
+        if step < steps and (_agent2_tool_start.match(raw.lstrip()) or conf.get("_ende") == "length" and _agent2_tool_start.search(raw)) \
+                and not _agent2_parse(raw) and not _agent2_embedded(raw)[1]:   # Werkzeug-Aufruf unvollständig: nie als Text zeigen
+            convo.append({"role": "assistant", "content": raw[:600]})
+            convo.append({"role": "user", "content": "Ergebnis: " + _json.dumps({"fehler": "Dein Werkzeug-Aufruf war kein vollständiges JSON (oft: zu lang). Es ist NICHTS "
+                          "passiert. Ruf das Werkzeug noch einmal auf und teile die Arbeit auf: höchstens 5 Einträge je Aufruf, danach der nächste Aufruf."}, ensure_ascii=False)})
+            continue
         d = _agent2_parse(raw) if mode != "text" or _agent2_ok.match(raw) else {}
         if not d and step < steps:  # Text mit angehaengtem Werkzeug-Aufruf: ausfuehren statt anzeigen
             pre, d = _agent2_embedded(raw)
@@ -27168,6 +27227,8 @@ async def agent_events(convo: list, ctx: dict, stream: bool = True):
         _client_merge(client, res.pop("_client", {}) or {})
         res.pop("_intern", None)
         yield {"t": "tool", "name": tool, "ok": not res.get("fehler")}
+        if t and t.get("viele") and frei > 0 and not res.get("fehler"):
+            frei, step = frei - 1, step - 1
         convo.append({"role": "user", "content": "Ergebnis: " + _json.dumps(res, ensure_ascii=False, default=str)[:9000]})
     yield {"t": "done", "text": text_out or f"Das waren mehr Schritte, als ich in einem Zug schaffe, {USER_TITLE}. Bitte genauer.",
            "client": client, "via": "Werkzeuge", "tools": used}
@@ -85897,7 +85958,7 @@ async def _t_werkzeuge_bereich(a, ctx):
         return {"fehler": "Unbekannter Bereich. Möglich: " + ", ".join(b[0] for b in TOOL_BEREICHE), "_intern": True}
     pc_on = bool(_pc_target(ctx.get("dev", "")))
     rows = [_tb_line(t) for t in TOOLS.values() if _tb_of(t["name"]) == bid and _tb_visible(t, pc_on)]
-    return {"bereich": _TB_NAME[bid], "werkzeuge": "\n".join(rows) or "(gerade keine Werkzeuge frei)", "_intern": True}
+    return {"bereich": next(b[1] for b in TOOL_BEREICHE if b[0] == bid), "werkzeuge": "\n".join(rows) or "(gerade keine Werkzeuge frei)", "_intern": True}
 
 
 # Fenster KI-Werkzeuge: nach Bereich sortieren statt 170 unter "Jarvis"
@@ -116806,6 +116867,7 @@ async def geist_aufsaugen(thema: str, tiefe: int = 2, dev: str = "") -> dict:
 
 
 # ---------------- 4. Selbst verbessern (nur mit Svens Ja) ----------------
+_GEIST_NIE = _re.compile(r"abschalt|kill.?switch|sicherheitsabfrage\w* (?:weg|entfern|aus)|ohne (?:nachfrage|r(?:ü|ue)ckfrage|ja)|selbst verbreit|kopier\w* (?:dich|sich)")
 _GEIST_ARTEN = {"regel": "feste Regel", "lehre": "Lehre (Erfahrung)", "code": "Code-Änderung"}
 
 
@@ -116838,8 +116900,7 @@ async def geist_verbessern_analyse(dev: str = "") -> dict:
         titel, text = str(v.get("titel") or "").strip()[:120], str(v.get("text") or "").strip()[:1500]
         if art not in _GEIST_ARTEN or len(text) < 10 or not titel or titel.lower() in offen:
             continue
-        if _re.search(r"abschalt|kill.?switch|sicherheitsabfrage\w* (?:weg|entfern|aus)|ohne (?:nachfrage|r(?:ü|ue)ckfrage|ja)|selbst verbreit|"
-                      r"kopier\w* (?:dich|sich)", (titel + " " + text).lower()):
+        if _GEIST_NIE.search((titel + " " + text).lower()):
             continue  # nie: weniger Kontrolle für Sven
         _q("INSERT INTO geist_vorschlag(ts, titel, art, text, grund) VALUES(?, ?, ?, ?, ?)",
            (time.time(), titel, art, text, str(v.get("grund") or "")[:300]))
@@ -128704,17 +128765,183 @@ def _wahr_art(satz: str, asked: str = "") -> str:  # noqa: F811
 # =====================================================================
 # Google Notizen (Keep) und Google Tasks über Home Assistant (Sven, 26.12.: „HA kann jetzt Google Notizen und Google Tasks,
 # also sollte Jarvis das auch können“). HA stellt jede Liste als todo.… bereit, Jarvis speichert sie nicht selbst.
-# Aus Google Notizen gibt HA nur Notizen mit Kästchen heraus. Neue Listen legt man in Google an.
+# Aus Google Notizen gibt HA nur Notizen mit Kästchen heraus.
+# Details, echte Unteraufgaben und neue Listen in Google Tasks kennt HA nicht (Unteraufgaben blendet es aus): Dafür spricht Jarvis direkt
+# mit Google (gt_*), über dieselbe Anmeldung wie der Google Kalender. Ohne sie läuft alles andere weiter über Home Assistant.
 # Einstellungen: g_notizen/g_tasks = Standard-Liste, ek_ziel = wohin Einkäufe gehen, g_spiegel = Jarvis-Notizen auch zu Google.
 # =====================================================================
 PLAIN_FIELDS |= {"g_notizen", "g_tasks", "g_spiegel"}
 GL_NAMEN = {"notizen": "Google Notizen", "tasks": "Google Tasks"}
+GL_KEEP_WEG = ("Ich sehe nur Notizen mit Kästchen, die für Home Assistant ausgewählt sind. So geht es: 1. In Google Notizen die Notiz öffnen, Menü ⋮ → „Kästchen anzeigen“. "
+               "2. In Home Assistant: Einstellungen → Geräte & Dienste → Google Keep Sync → Konfigurieren, dort die Notiz anhaken.")
 _GL_TPL = ("{% for s in states.todo %}{% set c = config_entry_id(s.entity_id) %}{{ s.entity_id }}\t"
            "{{ config_entry_attr(c, 'domain') if c else '' }}\n{% endfor %}")
 _gl_dom: dict = {"t": 0.0, "d": {}}
 _gl_frisch: dict[str, float] = {}
 _gl_offen: dict[str, dict] = {}   # Gerät -> Rückfrage „Welche Liste?“
 _gl_fehler = ""
+
+
+# ---------------- Google Tasks direkt ----------------
+GT_API = "https://tasks.googleapis.com/tasks/v1/"
+GT_WEG = {
+    "verbinden": "Unteraufgaben gehen nur direkt mit Google, dafür fehlt noch die Anmeldung. So geht es: 1. Einstellungen → Zugangsdaten → Google öffnen. "
+                 "2. Der Anleitung dort folgen und „Mit Google verbinden“ drücken. Danach mache ich alles selbst.",
+    "neu_verbinden": "Für Unteraufgaben in Google Tasks fehlt mir noch die Erlaubnis. So geht es: 1. Einstellungen → Zugangsdaten → Google öffnen. "
+                     "2. „Mit Google verbinden“ drücken und den Haken bei Google Tasks setzen. Danach mache ich alles selbst.",
+    "api": "Bei Google ist die Google Tasks API noch aus. So geht es: 1. https://console.cloud.google.com/apis/library/tasks.googleapis.com öffnen. "
+           "2. „Aktivieren“ drücken. Nach ein paar Minuten mache ich alles selbst.",
+    "weg": "Google Tasks antwortet mir gerade nicht direkt, deshalb gehen Unteraufgaben im Moment nicht."}
+_gt: dict = {"t": 0.0, "key": "", "grund": "verbinden", "listen": []}
+
+
+class GtFehlt(RuntimeError):
+    """Der direkte Weg zu Google Tasks geht nicht. grund = Schlüssel aus GT_WEG."""
+
+    def __init__(self, grund: str):
+        super().__init__(GT_WEG[grund])
+        self.grund = grund
+
+
+async def _gt_ruf(method: str, path: str, params: dict | None = None, body: dict | None = None) -> dict:
+    if not _secrets_load().get("gcal_refresh_token"):
+        raise GtFehlt("verbinden")
+    for versuch in range(4):
+        try:
+            tok = await _google_token()
+        except RuntimeError as exc:
+            raise GtFehlt("neu_verbinden") from exc
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            raise GtFehlt("weg") from exc
+        if _gtok.get("scope") and GT_SCOPE not in _gtok["scope"].split():
+            raise GtFehlt("neu_verbinden")
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as c:
+                r = await c.request(method, GT_API + path, headers={"Authorization": f"Bearer {tok}"}, params=params, json=body)
+        except httpx.HTTPError as exc:   # nicht blind wiederholen: der Eintrag könnte schon angekommen sein, das zeigt das Nachlesen
+            raise GtFehlt("weg") from exc
+        if r.status_code < 300:
+            return r.json() if r.content else {}
+        t = r.text.lower()
+        if r.status_code == 429 or r.status_code == 403 and ("ratelimit" in t or "quota" in t):   # abgelehnt, also sicher nichts passiert
+            await asyncio.sleep(1.5 * 2 ** versuch)
+            continue
+        if r.status_code == 401 and not versuch:
+            _gtok.clear()
+            continue
+        if r.status_code in (401, 403):
+            raise GtFehlt("api" if "service_disabled" in t or "accessnotconfigured" in t or "has not been used" in t else "neu_verbinden")
+        if r.status_code == 404:
+            raise RuntimeError("Den Eintrag gibt es bei Google nicht mehr.")
+        print(f"Google Tasks {method} {path.split('/')[-1][:12]}: HTTP {r.status_code} {r.text[:200]}", flush=True)
+        if r.status_code >= 500:
+            raise GtFehlt("weg")
+        raise RuntimeError("Google Tasks hat das nicht angenommen.")
+    raise GtFehlt("weg")
+
+
+async def _gt_seiten(path: str, params: dict) -> list[dict]:
+    out, seite = [], ""
+    for _ in range(50):
+        d = await _gt_ruf("GET", path, {**params, **({"pageToken": seite} if seite else {})})
+        out += d.get("items") or []
+        seite = d.get("nextPageToken") or ""
+        if not seite:
+            break
+    return out
+
+
+async def gt_stand(frisch: bool = False) -> dict:
+    """Geht der direkte Weg? {ok, grund, text}. Gemerkt für ein paar Minuten."""
+    key = str(_secrets_load().get("gcal_refresh_token") or "")
+    if not key:
+        _gt.update(t=0.0, key="", grund="verbinden", listen=[])
+    elif frisch or _gt["key"] != key or time.time() - _gt["t"] > (45 if _gt["grund"] else 300):
+        try:
+            ls = await _gt_seiten("users/@me/lists", {"maxResults": 100})
+            _gt.update(t=time.time(), key=key, grund="", listen=ls)
+        except GtFehlt as exc:
+            _gt.update(t=time.time(), key=key, grund=exc.grund, listen=[])
+        except RuntimeError:
+            _gt.update(t=time.time(), key=key, grund="weg", listen=[])
+    return {"ok": not _gt["grund"], "grund": _gt["grund"], "text": GT_WEG.get(_gt["grund"], "Google Tasks ist direkt verbunden, mit Details und Unteraufgaben.")}
+
+
+async def _gt_id(li: dict) -> str:
+    """Kennung der Liste bei Google, leer = nur über Home Assistant."""
+    if li.get("art") != "tasks" or not (await gt_stand())["ok"]:
+        return ""
+    if not (t := [x for x in _gt["listen"] if _gl_norm(x.get("title")) == _gl_norm(li["name"])]):
+        await gt_stand(True)   # neu angelegt oder umbenannt
+        t = [x for x in _gt["listen"] if _gl_norm(x.get("title")) == _gl_norm(li["name"])]
+    if len(t) > 1:   # zwei Listen heißen gleich: an den Einträgen erkennen (HA nimmt dieselben Kennungen)
+        ids = {i["uid"] for i in await _todo_items(li["id"])}
+        t = [x for x in t if ids & {i["id"] for i in await _gt_seiten(f"lists/{x['id']}/tasks", {"maxResults": 100})}]
+    return t[0]["id"] if len(t) == 1 else ""
+
+
+async def _gt_items(tid: str) -> list[dict]:
+    """Alle Einträge in der Form von Home Assistant, dazu oben = Kennung der Hauptaufgabe. Unteraufgaben stehen gleich dahinter."""
+    alle = [x for x in await _gt_seiten(f"lists/{tid}/tasks", {"maxResults": 100, "showCompleted": "true", "showHidden": "true"}) if not x.get("deleted")]
+    ids = {x["id"] for x in alle}
+    alle.sort(key=lambda x: str(x.get("position") or ""))
+    form = lambda x, oben: {"uid": x["id"], "summary": x.get("title") or "", "status": "completed" if x.get("status") == "completed" else "needs_action",  # noqa: E731
+                            "due": str(x.get("due") or "")[:10], "description": x.get("notes") or "", "oben": oben}
+    out = []
+    for x in alle:
+        if x.get("parent") in ids:
+            continue
+        out.append(form(x, ""))
+        out += [form(y, x["id"]) for y in alle if y.get("parent") == x["id"]]
+    return out
+
+
+async def _gt_dienst(tid: str, name: str, d: dict) -> dict:
+    """Wie die todo-Dienste von Home Assistant, nur direkt bei Google."""
+    b: dict = {}
+    if "due_date" in d or "due_datetime" in d:
+        tag = str(d.get("due_date") or d.get("due_datetime") or "")[:10]
+        b["due"] = f"{tag}T00:00:00.000Z" if tag else None
+    if "description" in d:
+        b["notes"] = str(d["description"] or "")[:8000]
+    if name == "add_item":
+        return await _gt_ruf("POST", f"lists/{tid}/tasks", {k: v for k, v in (("parent", d.get("oben")), ("previous", d.get("nach"))) if v}, {"title": d["item"][:1000], **b})
+    if name == "update_item":
+        if d.get("rename"):
+            b["title"] = d["rename"][:1000]
+        if "status" in d:
+            b.update({"status": "completed"} if d["status"] == "completed" else {"status": "needsAction", "completed": None})
+        return await _gt_ruf("PATCH", f"lists/{tid}/tasks/{d['item']}", None, b)
+    if name == "remove_item":
+        alle = await _gt_items(tid)
+        for uid in d["item"] if isinstance(d["item"], list) else [d["item"]]:
+            for x in [i["uid"] for i in alle if i["oben"] == uid] + [uid]:   # erst die Unteraufgaben, sonst stünden sie danach einzeln da
+                try:
+                    await _gt_ruf("DELETE", f"lists/{tid}/tasks/{x}")
+                except GtFehlt:
+                    raise
+                except RuntimeError:
+                    pass   # schon weg
+        return {}
+    raise RuntimeError("Das geht in Google Tasks nicht.")
+
+
+_gt_ha_auf: dict = {}
+
+
+def _gt_ha_auffrischen(eid: str) -> None:
+    """Direkt bei Google geändert: Home Assistant soll es auch gleich wissen, einmal nach der letzten Änderung."""
+    async def los():
+        await asyncio.sleep(1.5)
+        try:
+            await ha_req("POST", "services/homeassistant/update_entity", {"entity_id": eid}, timeout=8)
+            _ha_cache["t"] = 0.0
+        except Exception as exc:  # noqa: BLE001 - HA fragt Google ohnehin regelmäßig
+            print(f"Google-Liste in HA auffrischen: {exc}", flush=True)
+    alt = _gt_ha_auf.get(eid)
+    if alt and not alt.done():
+        alt.cancel()
+    _gt_ha_auf[eid] = asyncio.create_task(los())
 
 
 class GlFrage(RuntimeError):
@@ -128781,13 +129008,15 @@ async def gl_auswahl(art: str = "", name: str = "") -> list[dict]:
     ls = [li for li in alle if not art or li["art"] == art]
     if not ls:
         if art == "notizen":
-            raise RuntimeError("In Home Assistant finde ich keine Google Notizen. Es erscheinen nur Notizen mit Kästchen, "
-                               "die in der Integration ausgewählt sind.")
+            raise RuntimeError("In Home Assistant finde ich keine Google Notizen. " + GL_KEEP_WEG)
         raise RuntimeError(f"In Home Assistant finde ich keine Listen aus {GL_NAMEN.get(art, 'Google')}.")
     if name:
         t = _gl_treffer(ls, name)
         if not t:
-            raise RuntimeError(f"Eine Liste „{name}“ finde ich dort nicht. Es gibt {_gl_aufzaehlen(ls)}. Neue Listen legst du direkt in Google an.")
+            anders = _gl_treffer([li for li in alle if li not in ls], name, genau=True)
+            raise RuntimeError(f"Eine Liste „{name}“ finde ich dort nicht. Es gibt {_gl_aufzaehlen(ls)}. "
+                               + (f"In {GL_NAMEN[anders[0]['art']]} gibt es „{anders[0]['name']}“. " if anders else "")
+                               + (GL_KEEP_WEG if art == "notizen" else f"Neu anlegen: „Leg in Google Tasks die Liste {name} an“."))
         return t
     return ls
 
@@ -128803,6 +129032,17 @@ def _gl_standard(ls: list[dict]) -> dict | None:
 
 
 async def _gl_dienst(name: str, li: dict, **d) -> None:
+    if li.get("art") == "tasks" and (tid := await _gt_id(li)):
+        try:
+            await _gt_dienst(tid, name, d)
+            return _gt_ha_auffrischen(li["id"])
+        except GtFehlt as exc:
+            _gt.update(t=time.time(), grund=exc.grund)
+            if exc.grund == "weg" and name == "add_item":   # vielleicht doch angekommen: nicht ein zweites Mal eintragen
+                raise RuntimeError(f"Google Tasks hat nicht geantwortet. Schau bitte, ob es auf „{li['name']}“ steht.") from exc
+    if d.pop("oben", None):
+        raise RuntimeError((await gt_stand())["text"])
+    d.pop("nach", None)
     try:
         await ha_req("POST", "services/todo/" + name, {"entity_id": li["id"], **d}, timeout=30)
     except httpx.HTTPError as exc:
@@ -128834,6 +129074,12 @@ async def _gl_auffrischen(eid: str) -> None:
 async def _gl_lesen(li: dict, frisch: bool = False) -> list[dict]:
     if not li["da"]:
         raise RuntimeError(f"Die Liste „{li['name']}“ ist in Home Assistant gerade nicht erreichbar.")
+    if li.get("art") == "tasks":   # direkt bei Google steht mehr: Unteraufgaben
+        try:
+            if tid := await _gt_id(li):
+                return await _gt_items(tid)
+        except (RuntimeError, httpx.HTTPError) as exc:
+            print(f"Google Tasks direkt lesen: {exc}", flush=True)
     if frisch:
         await _gl_auffrischen(li["id"])
     try:
@@ -128858,12 +129104,24 @@ def _gl_zeile(i: dict) -> str:
         return i.get("summary", "")
 
 
+def _gl_baum(items: list[dict], alle: bool = False) -> list[dict]:
+    """Hauptaufgaben mit ihren Unteraufgaben: {titel, faellig, details, unteraufgaben, erledigt}. Ohne „alle“ nur Offenes."""
+    form = lambda i: {k: v for k, v in (("titel", i.get("summary") or ""), ("details", i.get("description") or ""), ("faellig", str(i.get("due") or "")[:10]),  # noqa: E731
+                                        ("erledigt", i.get("status") == "completed")) if v}
+    zeig = [i for i in items if alle or i.get("status") != "completed"]
+    return [{**form(i), **({"unteraufgaben": u} if (u := [form(x) for x in zeig if x.get("oben") == i["uid"]]) else {})} for i in zeig if not i.get("oben")]
+
+
 async def gl_zeigen(art: str = "", name: str = "") -> list[dict]:
     out = []
     ls = await gl_auswahl(art, name)
     for li in ls[:12]:
         try:
-            out.append({**li, "offen": [_gl_zeile(i) for i in await _gl_lesen(li, True) if i.get("status") != "completed"]})
+            items = await _gl_lesen(li, True)
+            offen = [i for i in items if i.get("status") != "completed"]
+            unter = _collections.Counter(i.get("oben") for i in offen if i.get("oben"))
+            out.append({**li, "offen": [_gl_zeile(i) + (f" ({n} {'Unteraufgabe' if n == 1 else 'Unteraufgaben'})" if (n := unter[i["uid"]]) else "") for i in offen if not i.get("oben")],
+                        "erledigt": sum(1 for i in items if i.get("status") == "completed" and not i.get("oben")), "eintraege": _gl_baum(items)})
         except RuntimeError as exc:
             if len(ls) == 1:
                 raise
@@ -128871,23 +129129,444 @@ async def gl_zeigen(art: str = "", name: str = "") -> list[dict]:
     return out
 
 
-async def gl_eintragen(was: list[str], art: str = "", name: str = "", faellig: _dt.datetime | None = None, uhrzeit: bool = False) -> dict:
+def _gl_posten(roh) -> list[dict]:
+    """Einträge der KI in eine Form bringen: {titel, details, faellig, unteraufgaben: [{titel, details}]}. Flach mitgegebene Unterpunkte („→ …“) hängen am Eintrag davor."""
+    out: list[dict] = []
+
+    def eins(x, tief: bool = False) -> dict | None:
+        if isinstance(x, str) and x.lstrip().startswith("{"):
+            x = _agent_json(x) or x
+        if not isinstance(x, dict):
+            x = {"titel": x}
+        d = {_norm_de(str(k)).lower().replace(" ", ""): v for k, v in x.items()}
+        titel = " ".join(str(next((d[k] for k in ("titel", "text", "name", "eintrag", "aufgabe", "title") if d.get(k)), "")).split())[:1000]
+        if not titel:
+            return None
+        p = {"titel": titel, "neu": " ".join(str(d.get("neuertitel") or d.get("neuer_titel") or "").split())[:1000],
+             "details": str(next((d[k] for k in ("details", "beschreibung", "notiz", "notizen", "notes") if d.get(k)), "")).strip()[:7000], "faellig": str(d.get("faellig") or "").strip()}
+        u = next((d[k] for k in ("unteraufgaben", "unteraufgabe", "untereintraege", "unterpunkte", "subtasks", "schritte") if d.get(k)), []) if not tief else []
+        p["unteraufgaben"] = [y for y in (eins(z, True) for z in (u if isinstance(u, list) else [u])[:50]) if y]
+        return p
+    for x in roh or []:
+        if isinstance(x, str) and out and (m := _re.match(r"\s*(?:→|↳|->|–\s|-\s|•|\[ ?\])\s*(\S.*)", x, _re.S)):
+            if y := eins(m.group(1), True):
+                out[-1]["unteraufgaben"].append(y)
+        elif y := eins(x):
+            out.append(y)
+    return out
+
+
+def _gl_datum(f: str) -> tuple[str, str]:
+    """„morgen 18 Uhr“ -> (2027-01-05, „um 18:00 Uhr“)"""
+    if not f:
+        return "", ""
+    w = _gl_wann(f)
+    if not w:
+        raise RuntimeError(f"„{f[:40]}“ verstehe ich nicht als Datum.")
+    return w.strftime("%Y-%m-%d"), w.strftime("um %H:%M Uhr") if _re.search(r"\bum\s+\S|\d\s*uhr|\d:\d\d", f, _re.I) else ""
+
+
+def _gl_gleich(a, b) -> bool:
+    """Gleicher Text? „2 Milch“ und „Milch“ sind verschieden, Groß/Klein und Leerzeichen nicht."""
+    return " ".join(str(a or "").split()).casefold() == " ".join(str(b or "").split()).casefold()
+
+
+def _gl_passend(items: list[dict], titel: str) -> list[dict]:
+    """Vorhandene Hauptaufgabe zu einem Titel: genau, sonst eindeutig ähnlich („Core Eleg“ -> „Core eleg“, „Mu Fernbedienung App“ -> „Mu / Fernbedienung App“)."""
+    oben = [i for i in items if not i.get("oben") and i.get("status") != "completed"]
+    kurz = lambda x: "".join(ch for ch in str(x or "").casefold() if ch.isalnum())  # noqa: E731
+    t = [i for i in oben if _gl_gleich(i.get("summary"), titel)] or [i for i in oben if kurz(titel) and kurz(i.get("summary")) == kurz(titel)] or _gl_finden(oben, titel)
+    if not t and len(kurz(titel)) > 4:
+        t = [i for i in oben if _difflib.SequenceMatcher(None, kurz(titel), kurz(i.get("summary"))).ratio() >= 0.86]
+        t = t if len(t) == 1 else []
+    return t
+
+
+async def gl_schreiben(posten: list[dict], art: str = "", name: str = "", modus: str = "neu") -> dict:
+    """Einträge anlegen (neu), ergänzen oder ändern, danach nachlesen. Gemeldet wird nur, was wirklich auf der Liste steht.
+    neu: Was schon offen draufsteht, wird ergänzt statt doppelt angelegt. ergaenzen: Details und Unteraufgaben zu vorhandenen Einträgen.
+    aendern: Titel, Details oder Datum ersetzen."""
     ls = await gl_auswahl(art, name)
+    if modus != "neu" and len(ls) > 1:   # ohne Listen-Namen: dort, wo der Eintrag steht
+        ls = [li for li in ls if li["da"]]
+        inhalt = dict(zip((li["id"] for li in ls), await asyncio.gather(*(_gl_lesen(li, True) for li in ls))))
+        teile: dict[str, list] = {}
+        fehlt = []
+        for p in posten:
+            t = [li for li in ls if _gl_passend(inhalt[li["id"]], p["titel"])]
+            if len(t) > 1:
+                raise GlFrage(f"„{p['titel']}“ steht auf mehreren Listen: {_gl_aufzaehlen(t)}. Welche meinst du?")
+            teile.setdefault(t[0]["id"], []).append(p) if t else fehlt.append(p["titel"])
+        rs = [await _gl_schreiben(next(li for li in ls if li["id"] == k), ps, modus) for k, ps in teile.items()]
+        if not rs:
+            raise RuntimeError(f"{_ek_und(['„' + x + '“' for x in fehlt])} finde ich auf keiner Liste.")
+        out = rs[0]
+        for r in rs[1:]:
+            out = {**out, "name": f"{out['name']}, {r['name']}", "geht_nicht": out["geht_nicht"] or r["geht_nicht"], **{k: out[k] + r[k] for k in ("angekommen", "nicht_gefunden", "fehlt")}}
+        out["nicht_gefunden"] += fehlt
+        return out
     li = _gl_standard(ls)
     if not li:
         raise GlFrage(f"Auf welche Liste? Es gibt {_gl_aufzaehlen(ls)}.")
     if not li["da"]:
         raise RuntimeError(f"Die Liste „{li['name']}“ ist in Home Assistant gerade nicht erreichbar.")
-    for x in was:
-        d = {"item": x[:1000]}
-        if faellig and li["art"] == "tasks":   # Google Tasks kennt nur ein Datum, die Uhrzeit kommt in die Beschreibung
-            d["due_date"] = faellig.strftime("%Y-%m-%d")
-            if uhrzeit:
-                d["description"] = faellig.strftime("um %H:%M Uhr")
-        elif faellig:                          # Google Notizen kennt gar kein Datum
-            d["item"] = f"{x[:900]} ({faellig.strftime('%d.%m. %H:%M' if uhrzeit else '%d.%m.')})"
-        await _gl_dienst("add_item", li, **d)
-    return li
+    return await _gl_schreiben(li, posten, modus)
+
+
+async def _gl_schreiben(li: dict, posten: list[dict], modus: str) -> dict:
+    items = await _gl_lesen(li, True)
+    direkt = bool(await _gt_id(li))
+    keep = li["art"] == "notizen"
+    geht_nicht, soll = "", []   # soll: (Posten, uid, Titel, Datum, Details-Zusatz)
+    frist = time.time() + 110   # das Werkzeug selbst hat 150 Sekunden
+    zuletzt = next((i["uid"] for i in reversed(items) if not i.get("oben") and i.get("status") != "completed"), "")
+    nicht_gefunden, spaeter = [], []
+    neu_da: dict[str, str] = {}
+
+    async def nachsehen(titel: str, vor: set) -> str:
+        return next((i["uid"] for i in await _gl_lesen(li) if i["uid"] not in vor and not i.get("oben") and _gl_gleich(i.get("summary"), titel)), "")
+    # 1. Hauptaufgaben nacheinander, damit die Reihenfolge stimmt. Über Home Assistant kommt Neues ganz nach oben, also von hinten anfangen
+    for p in (posten if direkt or keep else posten[::-1]):
+        tag, zeit = _gl_datum(p["faellig"])
+        details = "\n".join(x for x in (zeit if zeit not in p["details"] else "", p["details"]) if x)
+        titel = p["titel"]
+        if keep:   # Google Notizen kennt weder Datum noch Details
+            if tag:
+                titel = f"{titel[:900]} ({_dt.date.fromisoformat(tag).strftime('%d.%m.')}{zeit[2:-4] if zeit else ''})"
+            if details.replace(zeit, "").strip() or p["unteraufgaben"]:
+                geht_nicht = "Details und Unteraufgaben gehen nur in Google Tasks, nicht in Google Notizen."
+        da = [i for i in items if not i.get("oben") and i.get("status") != "completed" and _gl_gleich(i.get("summary"), titel)] if modus == "neu" else _gl_passend(items, titel)
+        if not da and modus != "neu":
+            nicht_gefunden.append(titel)
+            continue
+        if time.time() > frist:
+            spaeter.append(titel)
+            continue
+        if da:
+            i, d = da[0], {}
+            alt = str(i.get("description") or "")
+            if not keep and details and details not in alt:
+                d["description"] = details if modus == "aendern" or not alt.strip() else f"{alt.rstrip()}\n{details}"
+            if not keep and tag and tag != str(i.get("due") or "")[:10]:
+                d["due_date"] = tag
+            if modus == "aendern" and p["neu"]:
+                d["rename"] = titel = p["neu"]
+            if d:
+                await _gl_dienst("update_item", li, item=i["uid"], **d)
+            soll.append((p, i["uid"], titel if d.get("rename") else i.get("summary"), tag, details))
+            continue
+        if _gl_kurz_da(neu_da, titel):   # zweimal im selben Auftrag
+            continue
+        d = {"item": titel}
+        if not keep and tag:
+            d["due_date"] = tag
+        if not keep and details:
+            d["description"] = details
+        vor = {i["uid"] for i in items} | set(neu_da.values())
+        await _gl_dienst("add_item", li, **d, **({"nach": zuletzt} if direkt and zuletzt else {}))
+        uid = await nachsehen(titel, vor) if direkt else ""
+        zuletzt = uid or zuletzt
+        neu_da[titel] = uid
+        soll.append((p, uid, titel, tag, details))
+    if not direkt and not keep:
+        soll.reverse()
+        nicht_gefunden.reverse()
+    # 2. Unteraufgaben: je Hauptaufgabe der Reihe nach, mehrere Hauptaufgaben gleichzeitig
+    if any(p["unteraufgaben"] for p, *_ in soll) and not keep:
+        direkt = bool(await _gt_id(li))
+        if not direkt:
+            geht_nicht = (await gt_stand())["text"] if not (await gt_stand())["ok"] else f"Die Liste „{li['name']}“ finde ich bei Google nicht eindeutig, deshalb gehen dort keine Unteraufgaben."
+        else:
+            kinder: dict[str, list] = {}
+            for i in await _gl_lesen(li):
+                if i.get("oben"):
+                    kinder.setdefault(i["oben"], []).append(i)
+            sem = asyncio.Semaphore(3)
+
+            async def unter(p, uid):
+                async with sem:
+                    ks = kinder.get(uid, [])
+                    nach = ks[-1]["uid"] if ks else ""
+                    tid = await _gt_id(li)
+                    for u in p["unteraufgaben"]:
+                        if time.time() > frist:
+                            return
+                        if k := next((k for k in ks if _gl_gleich(k.get("summary"), u["titel"])), None):
+                            if u["details"] and u["details"] not in str(k.get("description") or ""):
+                                await _gt_dienst(tid, "update_item", {"item": k["uid"], "description": "\n".join(x for x in (str(k.get("description") or ""), u["details"]) if x)})
+                            continue
+                        x = await _gt_dienst(tid, "add_item", {"item": u["titel"], "oben": uid, "nach": nach, **({"description": u["details"]} if u["details"] else {})})
+                        nach = str(x.get("id") or nach)
+                        ks.append({"uid": nach, "summary": u["titel"], "description": u["details"]})
+            for e in await asyncio.gather(*(unter(p, uid) for p, uid, *_ in soll if uid and p["unteraufgaben"]), return_exceptions=True):
+                if isinstance(e, GtFehlt):
+                    geht_nicht = str(e)
+                elif isinstance(e, Exception):
+                    print(f"Unteraufgaben: {e!r}", flush=True)
+            _gt_ha_auffrischen(li["id"])
+    # 3. Nachlesen: Was steht jetzt wirklich da?
+    for versuch in range(3):
+        items = await _gl_lesen(li)
+        angekommen, fehlt = [], []
+        for p, uid, titel, tag, details in soll:
+            i = next((i for i in items if i["uid"] == uid), None) if uid else next((i for i in items if not i.get("oben") and i.get("status") != "completed" and _gl_gleich(i.get("summary"), titel)), None)
+            if not i:
+                fehlt.append(titel)
+                continue
+            us = [x for x in items if x.get("oben") == i["uid"]]
+            u_fehlt = [u["titel"] for u in p["unteraufgaben"] if not any(_gl_gleich(x.get("summary"), u["titel"]) for x in us)]
+            angekommen.append({"titel": i.get("summary") or titel, **({"details": i["description"]} if i.get("description") else {}), **({"unteraufgaben": [x["summary"] for x in us]} if us else {})})
+            if u_fehlt and not geht_nicht:
+                fehlt.append(f"{titel}: {_ek_und(u_fehlt)}")
+            if details and not keep and details not in str(i.get("description") or ""):
+                fehlt.append(f"{titel}: Details")
+        if not fehlt:
+            break
+        await asyncio.sleep(1.0 if versuch < 2 else 0)   # HA und Google brauchen manchmal einen Moment
+    return {"li": li, "name": li["name"], "art": GL_NAMEN[li["art"]], "angekommen": angekommen, "nicht_gefunden": nicht_gefunden, "fehlt": fehlt + spaeter, "geht_nicht": geht_nicht,
+            "offen": sum(1 for i in items if not i.get("oben") and i.get("status") != "completed")}
+
+
+def _gl_kurz_da(da: dict, titel: str) -> bool:
+    return any(_gl_gleich(x, titel) for x in da)
+
+
+async def gl_eintragen(was: list[str], art: str = "", name: str = "", faellig: _dt.datetime | None = None, uhrzeit: bool = False) -> dict:
+    """Einfache Einträge per Sprache. Fehler statt „steht drauf“, wenn es nach dem Nachlesen nicht dasteht."""
+    f = faellig.strftime("%d.%m.%Y um %H:%M Uhr" if uhrzeit else "%d.%m.%Y") if faellig else ""
+    r = await gl_schreiben([{"titel": x[:1000], "neu": "", "details": "", "faellig": f, "unteraufgaben": []} for x in was], art, name)
+    if r["fehlt"]:
+        raise RuntimeError(f"{_ek_und(r['fehlt'])} {'ist' if len(r['fehlt']) == 1 else 'sind'} nicht auf der Liste „{r['name']}“ angekommen.")
+    return r["li"]
+
+
+async def gl_neue_liste(name: str) -> str:
+    """Neue Liste in Google Tasks. Danach lädt Home Assistant die Verbindung neu, damit sie dort auch erscheint."""
+    name = " ".join(name.split()).strip(" „“\"'.")[:200]
+    if not name:
+        raise RuntimeError("Wie soll die Liste heißen?")
+    g = await gt_stand(True)
+    if not g["ok"]:
+        raise RuntimeError(g["text"].replace("Unteraufgaben gehen", "Neue Listen gehen").replace("Für Unteraufgaben in", "Für neue Listen in"))
+    if any(_gl_gleich(x.get("title"), name) for x in _gt["listen"]):
+        return f"Die Liste „{name}“ gibt es in Google Tasks schon."
+    await _gt_ruf("POST", "users/@me/lists", None, {"title": name})
+    if not any(_gl_gleich(x.get("title"), name) for x in ((await gt_stand(True))["ok"] and _gt["listen"] or [])):
+        raise RuntimeError(f"Die Liste „{name}“ ist bei Google nicht angekommen.")
+    try:
+        if eid := next((li["id"] for li in await gl_listen() if li["art"] == "tasks"), ""):
+            await ha_req("POST", "services/homeassistant/reload_config_entry", {"entity_id": eid}, timeout=20)
+        for _ in range(8):
+            _ha_cache["t"] = 0.0
+            if any(li["art"] == "tasks" and _gl_gleich(li["name"], name) for li in await gl_listen()):
+                return f"Die Liste „{name}“ ist in Google Tasks angelegt."
+            await asyncio.sleep(1)
+    except (RuntimeError, httpx.HTTPError) as exc:
+        print(f"Neue Google-Liste in HA laden: {exc}", flush=True)
+    return f"Die Liste „{name}“ ist in Google Tasks angelegt. Home Assistant zeigt sie noch nicht, lade dort die Integration Google Tasks einmal neu."
+
+
+# ---------------- Umsortieren (Sven, 27.12.: „Umsortieren soll er auch können“) ----------------
+# Geht ohne Google-Anmeldung: Home Assistant verschiebt Einträge über seinen WebSocket. Unteraufgaben kennt nur der direkte Weg.
+async def _gl_schieben(li: dict, uid: str, nach: str = "", oben: str = "", tid: str | None = None) -> None:
+    """Eintrag hinter „nach“ setzen (leer = ganz nach oben), bei Unteraufgaben innerhalb von „oben“."""
+    tid = await _gt_id(li) if tid is None else tid
+    if tid:
+        await _gt_ruf("POST", f"lists/{tid}/tasks/{uid}/move", {k: v for k, v in (("parent", oben), ("previous", nach)) if v})
+        return _gt_ha_auffrischen(li["id"])
+    if oben:
+        raise RuntimeError((await gt_stand())["text"])
+    try:
+        await ha_ws({"type": "todo/item/move", "entity_id": li["id"], "uid": uid, **({"previous_uid": nach} if nach else {})})
+    except (RuntimeError, OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as exc:
+        raise RuntimeError(f"Umsortieren hat auf „{li['name']}“ nicht geklappt: {str(exc)[:120] or 'keine Antwort von Home Assistant'}.") from exc
+
+
+async def _gl_ordnen(li: dict, soll: list[str], ist: list[str], oben: str = "") -> int:
+    """Nur bewegen, was falsch steht. Liefert die Zahl der Bewegungen."""
+    ist, n, vor = list(ist), 0, ""
+    tid = await _gt_id(li)
+    for k, uid in enumerate(soll):
+        if ist[k] != uid:
+            await _gl_schieben(li, uid, vor, oben, tid)
+            ist.remove(uid)
+            ist.insert(k, uid)
+            n += 1
+        vor = uid
+    return n
+
+
+async def gl_sortieren(name: str = "", art: str = "", wie: str = "", reihenfolge: list[str] | None = None, aufgabe: str = "") -> dict:
+    """wie: umkehren | name | datum, sonst nach reihenfolge (nicht genannte Einträge bleiben dahinter). aufgabe = Unteraufgaben dieser Aufgabe sortieren."""
+    ls = await gl_auswahl(art or "tasks", name)
+    if len(ls) > 1 and not name and (reihenfolge or aufgabe):   # Liste am Eintrag erkennen
+        t = [li for li in ls if li["da"] and _gl_passend(await _gl_lesen(li, True), aufgabe or reihenfolge[0])]
+        ls = t or ls
+    li = ls[0] if len(ls) == 1 else None if len(ls) > 1 and not name else _gl_standard(ls)
+    if not li:
+        raise GlFrage(f"Welche Liste? Es gibt {_gl_aufzaehlen(ls)}.")
+    alle = await _gl_lesen(li, True)
+    oben = ""
+    if aufgabe:
+        t = _gl_passend(alle, aufgabe)
+        if len(t) != 1:
+            raise RuntimeError(f"Die Aufgabe „{aufgabe}“ finde ich auf „{li['name']}“ nicht eindeutig.")
+        oben = t[0]["uid"]
+        if not await _gt_id(li):
+            raise RuntimeError((await gt_stand())["text"])
+    offen = [i for i in alle if (i.get("oben") or "") == oben and i.get("status") != "completed"]
+    if len(offen) < 2:
+        raise RuntimeError(f"Auf „{li['name']}“ gibt es nichts zu sortieren.")
+    fehlt: list[str] = []
+    if wie == "umkehren":
+        soll = offen[::-1]
+    elif wie == "name":
+        soll = sorted(offen, key=lambda i: _norm_de(str(i.get("summary") or "")).casefold())
+    elif wie == "datum":
+        soll = sorted(offen, key=lambda i: str(i.get("due") or "9999"))
+    else:
+        soll = []
+        for x in reihenfolge or []:
+            t = [i for i in _gl_passend([{**i, "oben": ""} for i in offen], x) if i["uid"] not in {s["uid"] for s in soll}]
+            soll.append(t[0]) if t else fehlt.append(x)
+        if not soll:
+            raise RuntimeError(f"Keinen dieser Einträge finde ich auf „{li['name']}“.")
+        soll += [i for i in offen if i["uid"] not in {s["uid"] for s in soll}]
+    ziel = [i["uid"] for i in soll]
+    n = await _gl_ordnen(li, ziel, [i["uid"] for i in offen], oben)
+    for versuch in range(3):   # nachlesen: Stimmt die Reihenfolge wirklich?
+        jetzt = [i for i in await _gl_lesen(li) if i["uid"] in ziel]
+        if [i["uid"] for i in jetzt] == ziel:
+            break
+        await asyncio.sleep(1.0 if versuch < 2 else 0)
+    else:
+        raise RuntimeError(f"Die Reihenfolge auf „{li['name']}“ stimmt nach dem Sortieren noch nicht. Jetzt steht dort: {'; '.join(i.get('summary') or '' for i in jetzt)[:500]}.")
+    return {"liste": li["name"], "bewegt": n, "reihenfolge": [i.get("summary") or "" for i in jetzt], "nicht_gefunden": fehlt}
+
+
+async def gl_unterordnen(titel: list[str], aufgabe: str, name: str = "") -> dict:
+    """Vorhandene flache Einträge zu echten Unteraufgaben machen, ohne sie zu löschen."""
+    ls = [li for li in await gl_auswahl("tasks", name) if li["da"]]
+    t = [(li, i, items) for li in ls for items in [await _gl_lesen(li, True)] for i in _gl_passend(items, aufgabe)]
+    if len(t) != 1:
+        raise RuntimeError(f"Die Aufgabe „{aufgabe}“ finde ich {'mehrfach' if t else 'nicht'}. Nenn bitte auch die Liste.")
+    li, haupt, items = t[0]
+    if not await _gt_id(li):
+        raise RuntimeError((await gt_stand())["text"])
+    nach = next((i["uid"] for i in reversed(items) if i.get("oben") == haupt["uid"]), "")
+    ids, fehlt = [], []
+    for x in titel:
+        k = [i for i in _gl_passend(items, x) if i["uid"] != haupt["uid"] and i["uid"] not in ids]
+        if len(k) != 1:
+            fehlt.append(x)
+        elif any(i.get("oben") == k[0]["uid"] for i in items):
+            raise RuntimeError(f"„{k[0]['summary']}“ hat selbst Unteraufgaben. Google Tasks kennt nur eine Ebene.")
+        else:
+            await _gl_schieben(li, k[0]["uid"], nach, haupt["uid"])
+            nach = k[0]["uid"]
+            ids.append(nach)
+    da = {i["uid"] for i in await _gl_lesen(li) if i.get("oben") == haupt["uid"]}
+    fehlt += [i["summary"] for i in items if i["uid"] in ids and i["uid"] not in da]
+    return {"liste": li["name"], "aufgabe": haupt["summary"], "unteraufgaben": [i["summary"] for i in items if i["uid"] in ids and i["uid"] in da], "nicht_gefunden": fehlt}
+
+
+_GL_ORDNE = _re.compile(_EK_VOR + r"(?:sortier\w*|ordne)\s+(?:(?:mir|bitte|mal)\s+)*(?:die\s+)?(?:einträge\s+(?:(?:in|von|auf)\s+(?:der\s+)?)?)?(?:google[\s-]*tasks?[\s-]*)?(?:liste\s+)?[„\"']?(?P<a>.{2,60}?)[“\"']?(?:\s+(?:in|bei)\s+google[\s-]*(?:tasks?|notizen|keep))?"
+                        r"\s+(?P<w>alphabetisch|nach\s+(?:dem\s+)?(?:namen?|alphabet|datum|fälligkeit)|umgekehrt|andersherum|rückwärts)\W*$", _re.I)
+_GL_DREH = _re.compile(_EK_VOR + r"(?:dreh\w*|kehr\w*)\s+(?:(?:bitte|mal)\s+)*(?:die\s+)?(?:reihenfolge\s+(?:der|von|in\s+der|auf\s+der)\s+)?(?:einträge\s+der\s+)?(?:liste\s+)?[„\"']?(?P<a>.{2,60}?)[“\"']?(?:\s+(?:in|bei)\s+google[\s-]*(?:tasks?|notizen|keep))?\s+um\W*$", _re.I)
+_GL_SCHIEB = _re.compile(_EK_VOR + r"(?:schieb\w*|verschieb\w*|rück\w*)\s+(?:(?:bitte|mal)\s+)*(?:den\s+eintrag\s+|die\s+aufgabe\s+)?[„\"']?(?P<a>.{2,120}?)[“\"']?\s+"
+                         r"(?:(?P<o>(?:ganz\s+)?nach\s+oben|an\s+den\s+anfang)|(?P<u>(?:ganz\s+)?nach\s+unten|ans\s+ende)|(?P<v>vor|hinter|unter|über)\s+[„\"']?(?P<z>.{2,120}?)[“\"']?)\W*$", _re.I)
+
+
+async def _gl_sort_answer(t: str) -> str | None:
+    if len(t) > 300 or not _ha_ready():
+        return None
+    m = _GL_ORDNE.match(t) or _GL_DREH.match(t)
+    if m:
+        w = (m.groupdict().get("w") or "umgekehrt").lower()
+        try:
+            ls = _gl_treffer(await gl_listen(), m.group("a"), genau=not _re.search(r"\bliste\b|google", t, _re.I))
+        except RuntimeError:
+            return None
+        ls = [li for li in ls if li["art"] == ("notizen" if _re.search(r"google[\s-]*notiz|keep", t, _re.I) else "tasks")] or ls
+        if len(ls) != 1:
+            return None   # keine Google-Liste: etwas anderes ist gemeint
+        r = await gl_sortieren(ls[0]["name"], ls[0]["art"], "umkehren" if w in ("umgekehrt", "andersherum", "rückwärts") else "datum" if "datum" in w or "fällig" in w else "name")
+        return f"Die Liste „{r['liste']}“ ist sortiert. Ganz oben steht jetzt „{r['reihenfolge'][0]}“."
+    if m := _GL_SCHIEB.match(t):
+        try:
+            ls = [li for li in await gl_auswahl("tasks") if li["da"]]
+            t2 = [(li, i, items) for li in ls for items in [await _gl_lesen(li, True)] for i in _gl_passend(items, m.group("a"))]
+        except RuntimeError:
+            return None
+        if len(t2) != 1:
+            return None
+        li, i, items = t2[0]
+        rest = [x for x in items if not x.get("oben") and x.get("status") != "completed" and x["uid"] != i["uid"]]
+        if m.group("z"):
+            z = _gl_passend(rest, m.group("z"))
+            if len(z) != 1:
+                return None
+            k = rest.index(z[0]) + (m.group("v").lower() in ("hinter", "unter"))
+        else:
+            k = 0 if m.group("o") else len(rest)
+        r = await gl_sortieren(li["name"], "tasks", "", [x["summary"] for x in rest[:k]] + [i["summary"]] + [x["summary"] for x in rest[k:]])
+        return f"„{i['summary']}“ steht auf „{r['liste']}“ jetzt an Stelle {r['reihenfolge'].index(i['summary']) + 1}."
+    return None
+
+
+# Sprache für Details, Unteraufgaben und neue Listen
+_GL_A = r"[„“\"']?(?P<a>[^:„“\"']{2,120}?)[“”\"']?"
+_GL_UNTER = [_re.compile(_EK_VOR + p, _re.I) for p in (
+    r"(?:(?:neue\s+)?unteraufgaben?)\s+(?:für|zu|zur|zum|bei|unter)\s+(?:der\s+aufgabe\s+|dem\s+eintrag\s+)?" + _GL_A + r"\s*:\s*(?P<u>.+)$",
+    r"(?:setz|schreib|füg|leg|mach|trag|erstell)\w*\s+(?:(?:mir|bitte)\s+)*(?:bei|zu|zur|zum|unter|für)\s+(?:der\s+aufgabe\s+|dem\s+eintrag\s+)?" + _GL_A
+    + r"\s+(?:(?:die|eine|als|neue)\s+)*unteraufgaben?\s*:?\s+(?P<u>.+?)(?:\s+(?:hinzu|dazu|an|ein))?\W*$",
+    r"(?:setz|schreib|füg|leg|mach|trag|erstell)\w*\s+(?:(?:mir|bitte)\s+)*(?P<u>.+?)\s+als\s+unteraufgaben?\s+(?:bei|zu|zur|zum|unter|für)\s+" + _GL_A + r"(?:\s+(?:hinzu|dazu|an|ein))?\W*$")]
+_GL_DETAIL = _re.compile(_EK_VOR + r"(?:(?:schreib|setz|füg|trag)\w*\s+)?(?:die\s+)?(?:details?|beschreibung)\s+(?:für|zu|zur|zum|bei)\s+(?:der\s+aufgabe\s+|dem\s+eintrag\s+)?" + _GL_A + r"\s*:\s*(?P<u>.+)$", _re.I | _re.S)
+_GL_ZEIG_D = _re.compile(_EK_VOR + r"(?:zeig\w*|lies|nenn\w*|was\s+sind)\s+(?:(?:mir|mal|bitte)\s+)*(?:die\s+)?(?:details?|unteraufgaben|details?\s+und\s+unteraufgaben|unteraufgaben\s+und\s+details?)"
+                         r"\s+(?:für|zu|zur|zum|von|bei)\s+" + _GL_A + r"(?:\s+vor)?\W*$", _re.I)
+_GL_LISTE_NEU = _re.compile(_EK_VOR + r"(?:leg|erstell|mach)\w*\s+(?:(?:mir|bitte)\s+)*(?:(?:in|bei)\s+google[\s-]*(?:tasks?|aufgaben)\s+)?(?:(?:eine|die)\s+)?(?:neue\s+)?liste\s+(?:namens\s+)?[„\"']?(?P<a>.{2,80}?)[“\"']?"
+                            r"(?P<g>\s+(?:in|bei)\s+google[\s-]*(?:tasks?|aufgaben))?(?:\s+an)?\W*$", _re.I)
+_GL_KANN = _re.compile(r"\b(?:kannst\s+du|wie\s+(?:kannst\s+)?du)\b[^.!?\n]{0,80}\bunteraufgaben?\b", _re.I)
+
+
+async def _gl_mehr_answer(t: str) -> str | None:
+    if len(t) > 1500 or not _re.search(r"unteraufgabe|detail|beschreibung|liste", t, _re.I):
+        return None
+    if (m := _GL_LISTE_NEU.match(t)) and _re.search(r"google[\s-]*(?:task|aufgabe)", t, _re.I):
+        return await gl_neue_liste(m.group("a"))
+    if _GL_KANN.search(t) and not _re.search(r"notion|todoist|trello|jira|outlook", t, _re.I):
+        g = await gt_stand()
+        return ("Ja, in Google Tasks kann ich Details und echte Unteraufgaben anlegen, auch bei Einträgen, die es schon gibt. Sag zum Beispiel: "
+                "Füge zu jedem Eintrag der Liste Lernen passende Details und drei Unteraufgaben hinzu.") if g["ok"] else "Ja, das kann ich in Google Tasks. " + g["text"]
+    if not _ha_ready():
+        return None
+    m = next((m for m in (rx.match(t) for rx in _GL_UNTER) if m), None)
+    d = None if m else _GL_DETAIL.match(t)
+    z = None if m or d else _GL_ZEIG_D.match(t)
+    x = m or d or z
+    if not x:
+        return None
+    titel = x.group("a").strip()
+    try:
+        ls = [li for li in await gl_auswahl("tasks") if li["da"]]
+        treffer = [(li, i) for li in ls for i in _gl_passend(await _gl_lesen(li, True), titel)]
+    except RuntimeError:
+        return None
+    if not treffer:   # kein Eintrag in Google Tasks: dann ist etwas anderes gemeint
+        return None
+    if z:
+        li, i = treffer[0]
+        b = next(b for b in _gl_baum(await _gl_lesen(li)) if _gl_gleich(b["titel"], i["summary"]))
+        us = [u["titel"] for u in b.get("unteraufgaben") or []]
+        return (f"{b['titel']}: " + (b["details"].rstrip(".") + ". " if b.get("details") else "Keine Details. ")
+                + (f"{'Unteraufgabe' if len(us) == 1 else 'Unteraufgaben'}: {_ek_und(us)}." if us else "Keine offenen Unteraufgaben.")).strip()
+    us = [] if d else [{"titel": u, "details": ""} for u in (
+        [x.strip(" .") for x in _re.split(r"\s*[,;]\s*(?:und\s+)?|\s+und\s+", m.group("u")) if x.strip(" .")] if _re.search(r"unteraufgaben\b", t, _re.I) else [m.group("u").strip(" .")])]
+    r = await gl_schreiben([{"titel": titel, "neu": "", "details": d.group("u").strip() if d else "", "faellig": "", "unteraufgaben": us}], "tasks", "", "ergaenzen")
+    if r["geht_nicht"] or r["fehlt"]:
+        raise RuntimeError(r["geht_nicht"] or f"Nicht angekommen: {_ek_und(r['fehlt'])}.")
+    b = r["angekommen"][0]
+    return f"Die Details stehen jetzt bei „{b['titel']}“." if d else f"Bei „{b['titel']}“ {'steht' if len(us) == 1 else 'stehen'} jetzt als Unteraufgabe{'n' if len(us) > 1 else ''}: {_ek_und([u['titel'] for u in us])}."
 
 
 async def gl_aendern(aktion: str, was: list[str], art: str = "", name: str = "") -> dict:
@@ -128899,6 +129578,9 @@ async def gl_aendern(aktion: str, was: list[str], art: str = "", name: str = "")
         t = [(li, i) for li, items in inhalt for i in _gl_finden(items, x)]
         genau = [(li, i) for li, i in t if _ek_name(i.get("summary")) == _ek_name(x)]
         t = genau or t
+        t = [(li, i) for li, i in t if not i.get("oben")] or t   # Hauptaufgabe vor gleichnamiger Unteraufgabe
+        if len({i.get("oben") for _, i in t}) > 1 and all(i.get("oben") for _, i in t):
+            raise GlFrage(f"„{x}“ gibt es als Unteraufgabe mehrfach. Bei welcher Aufgabe meinst du es?")
         wo = {li["id"]: li for li, _ in t}
         if len(wo) > 1:
             raise GlFrage(f"„{x}“ steht auf mehreren Listen: {_gl_aufzaehlen(list(wo.values()))}. Welche meinst du?")
@@ -128907,6 +129589,12 @@ async def gl_aendern(aktion: str, was: list[str], art: str = "", name: str = "")
         tun += t
     for li, i in tun:   # erst wenn alles eindeutig ist
         await (_gl_dienst("update_item", li, item=i["uid"], status="completed") if aktion == "abhaken" else _gl_dienst("remove_item", li, item=[i["uid"]]))
+    noch = []   # nachlesen: Ist es wirklich weg?
+    for li in {li["id"]: li for li, _ in tun}.values():
+        offen = {i["uid"] for i in await _gl_lesen(li) if aktion == "entfernen" or i.get("status") != "completed"}
+        noch += [i.get("summary", "") for l2, i in tun if l2["id"] == li["id"] and i["uid"] in offen]
+    if noch:
+        raise RuntimeError(f"Das hat nicht geklappt, {_ek_und(noch)} {'steht' if len(noch) == 1 else 'stehen'} noch offen auf der Liste.")
     return {"geaendert": [i.get("summary", "") for _, i in tun], "fehlt": fehlt}
 
 
@@ -129088,7 +129776,9 @@ def gl_parse(text: str) -> dict | None:
 def _gl_satz(rs: list[dict], art: str, name: str) -> str:
     if len(rs) == 1:
         o = rs[0]["offen"]
-        return f"Auf „{rs[0]['name']}“ {'steht' if len(o) == 1 else 'stehen'}: {_ek_und(o)}." if o else f"„{rs[0]['name']}“ ist leer."
+        n = rs[0].get("erledigt") or 0
+        return f"Auf „{rs[0]['name']}“ {'steht' if len(o) == 1 else 'stehen'}: {_ek_und(o)}." if o else \
+            f"Auf „{rs[0]['name']}“ ist nichts offen, {n} {'Eintrag ist' if n == 1 else 'Einträge sind'} abgehakt." if n else f"„{rs[0]['name']}“ ist leer."
     voll = [r for r in rs if r["offen"]]
     kaputt = [r for r in rs if r.get("fehler")]
     satz = " ".join(f"{r['name']}: {_ek_und(r['offen'][:15])}{' und weitere' if len(r['offen']) > 15 else ''}." for r in voll)
@@ -129145,6 +129835,8 @@ async def gl_answer(text: str, dev: str) -> str | None:
         return await gl_einstellen("einkauf", m.group("w"))
     if m := _GL_STANDARD.match(t):
         return await gl_einstellen("notizen" if m.group("n") else "tasks", m.group("name")) if not m.group("l") else None
+    if (r := await _gl_mehr_answer(t)) is not None or (r := await _gl_sort_answer(t)) is not None:
+        return r
     p = gl_parse(t)
     if not p:
         return None
@@ -129165,40 +129857,63 @@ async def gl_answer(text: str, dev: str) -> str | None:
         raise
 
 
-@_tool("google_listen", "Svens Listen in Google Notizen (Google Keep) und Google Tasks über Home Assistant: Listen nennen, zeigen, eintragen, abhaken, "
-       "streichen. Nehmen, wenn Google Notizen, Keep, Google Tasks oder eine dieser Listen gemeint ist. Neue Listen anlegen geht nur in Google selbst. "
-       "Aus Google Notizen sind nur Notizen mit Kästchen sichtbar.",
-       {"aktion": ("text", True, "listen | zeigen | hinzufuegen | abhaken | entfernen"), "art": ("text", False, "notizen oder tasks, leer = beide"),
-        "liste": ("text", False, "Name der Liste, leer = Standard-Liste, beim Zeigen alle"), "eintraege": ("liste", False, "ein Text je Eintrag"),
+@_tool("google_listen", "Svens Listen in Google Notizen (Google Keep) und Google Tasks: Listen nennen, zeigen (liest immer den echten Stand mit Details und Unteraufgaben), "
+       "eintragen, vorhandene Einträge ergänzen oder ändern, umsortieren, abhaken, streichen, neue Liste in Google Tasks anlegen. Nehmen, wenn Google Notizen, Keep, Google Tasks oder eine dieser "
+       "Listen gemeint ist. eintraege: Text oder {\"titel\": \"…\", \"details\": \"…\", \"unteraufgaben\": [\"…\"], \"faellig\": \"…\"}. Unteraufgaben gehören IMMER in unteraufgaben, "
+       "nie als eigene Einträge. Details/Unteraufgaben zu vorhandenen Einträgen: erst zeigen, dann ergaenzen mit genau dem vorhandenen Titel, nie löschen und neu anlegen. "
+       "Umsortieren geht wirklich, nie dafür löschen und neu eintragen. Höchstens 6 Einträge mit Details je Aufruf, dann der nächste Aufruf. Bei mehreren Listen immer liste angeben. Melde nur, was unter angekommen steht. "
+       "Google Notizen kennt keine Details und Unteraufgaben und zeigt nur Notizen mit Kästchen.",
+       {"aktion": ("text", True, "listen | zeigen | hinzufuegen | ergaenzen (Details/Unteraufgaben zu vorhandenen) | aendern (Titel mit neuer_titel, Details, Datum ersetzen) | "
+                                 "sortieren (eintraege = Titel in der neuen Reihenfolge, alle in EINEM Aufruf; oder sortierung) | "
+                                 "unterordnen (eintraege = vorhandene Einträge, die Unteraufgaben von aufgabe werden) | abhaken | entfernen | neue_liste (liste = Name)"),
+        "sortierung": ("text", False, "nur bei sortieren: umkehren | name | datum"), "aufgabe": ("text", False, "bei unterordnen: Hauptaufgabe; bei sortieren: nur deren Unteraufgaben sortieren"),
+        "art": ("text", False, "notizen oder tasks, leer = beide"),
+        "liste": ("text", False, "Name der Liste, leer = Standard-Liste, beim Zeigen alle"), "eintraege": ("posten", False, "Texte oder Objekte, siehe oben"),
         "faellig": ("text", False, "nur Google Tasks, z. B. morgen oder 24.12.")}, "normal", group="Google-Listen")
 async def _t_google_listen(a, ctx):
-    akt = str(a.get("aktion") or "").strip().lower().replace("ü", "ue")
-    akt = next((k for k in ("listen", "zeigen", "hinzufuegen", "abhaken", "entfernen") if akt.startswith(k[:5])), "")
+    akt = _norm_de(str(a.get("aktion") or "")).strip().lower().replace("ü", "ue").replace("ä", "ae")
+    akt = next((k for k in ("listen", "zeigen", "hinzufuegen", "ergaenzen", "aendern", "abhaken", "entfernen", "neue_liste", "sortieren", "unterordnen") if akt.startswith(k[:4])), "")
+    akt = akt or ("sortieren" if str(a.get("aktion") or "").lower().startswith(("umsort", "reihenf", "ordne", "verschieb")) else "")
     art = str(a.get("art") or "").lower()
     art = "notizen" if "noti" in art or "keep" in art else "tasks" if "task" in art or "aufgab" in art else ""
     name = str(a.get("liste") or "").strip()
-    was = [" ".join(str(x).split()) for x in a.get("eintraege") or [] if str(x).strip()][:30]
+    posten = _gl_posten(a.get("eintraege"))
     if not akt:
-        return {"fehler": "aktion muss listen, zeigen, hinzufuegen, abhaken oder entfernen sein"}
-    if akt in ("hinzufuegen", "abhaken", "entfernen") and not was:
+        return {"fehler": "aktion muss listen, zeigen, hinzufuegen, ergaenzen, aendern, sortieren, unterordnen, abhaken, entfernen oder neue_liste sein"}
+    sortierung = str(a.get("sortierung") or "").strip().lower()
+    sortierung = "umkehren" if sortierung[:3] in ("umk", "umg", "rüc") else "datum" if sortierung[:3] in ("dat", "fäl") else "name" if sortierung[:3] in ("nam", "alp", "a-z") else ""
+    if akt not in ("listen", "zeigen", "neue_liste") and not posten and not (akt == "sortieren" and sortierung):
         return {"fehler": "eintraege fehlt"}
     try:
+        if akt == "neue_liste":
+            return {"ok": True, "meldung": await gl_neue_liste(name or (posten[0]["titel"] if posten else ""))}
         if akt == "listen":
             return {"listen": [{"name": li["name"], "art": GL_NAMEN[li["art"]]} for li in await gl_auswahl(art, name)]}
         if akt == "zeigen":
-            return {"listen": [{"name": r["name"], "art": GL_NAMEN[r["art"]], "offen": r["offen"], **({"fehler": r["fehler"]} if r.get("fehler") else {})}
+            return {"listen": [{"name": r["name"], "art": GL_NAMEN[r["art"]], **({"fehler": r["fehler"]} if r.get("fehler") else
+                                {"offen": r["eintraege"] if any(len(e) > 1 for e in r["eintraege"]) else r["offen"], "anzahl_offen": len(r["offen"]), "anzahl_erledigt": r["erledigt"]})}
                                for r in await gl_zeigen(art, name)]}
-        if akt == "hinzufuegen":
-            f = str(a.get("faellig") or "")
-            wann = _gl_wann(f) if f else None
-            if f and not wann:
-                return {"fehler": f"„{f}“ verstehe ich nicht als Datum"}
-            li = await gl_eintragen(was, art, name, wann, bool(_re.search(r"\bum\s+\S|\d\s*uhr|\d:\d\d", f, _re.I)))
-            return {"ok": True, "liste": li["name"], "art": GL_NAMEN[li["art"]], "eingetragen": was}
-        r = await gl_aendern(akt, was, art, name)
-        return {"ok": bool(r["geaendert"]), **r}
+        if akt in ("sortieren", "unterordnen"):
+            t = [p["titel"] for p in posten]
+            r = await gl_sortieren(name, art, sortierung if not t else "", t, str(a.get("aufgabe") or "")) if akt == "sortieren" else await gl_unterordnen(t, str(a.get("aufgabe") or ""), name)
+            return {"ok": True, **r, **({"fehler": f"Der Rest ist fertig, aber diese Einträge gibt es dort nicht: {'; '.join(r['nicht_gefunden'])[:400]}"} if r["nicht_gefunden"] else {})}
+        if akt in ("abhaken", "entfernen"):
+            r = await gl_aendern(akt, [p["titel"] for p in posten], art, name)
+            return {"ok": bool(r["geaendert"]), **r, **({"fehler": f"Nicht gefunden: {_ek_und(r['fehlt'])}"} if r["fehlt"] else {})}
+        for p in posten:
+            p["faellig"] = p["faellig"] or str(a.get("faellig") or "")
+        r = await gl_schreiben(posten, art or ("tasks" if akt != "hinzufuegen" or any(p["details"] or p["unteraufgaben"] for p in posten) else ""), name, {"hinzufuegen": "neu"}.get(akt, akt))
     except RuntimeError as exc:
         return {"fehler": str(exc)}
+    voll = {"liste": r["name"], "art": r["art"], "angekommen": [{**x, **({"details": x["details"][:80]} if x.get("details") else {})} for x in r["angekommen"]], "jetzt_offen_auf_der_liste": r["offen"]}
+    if not (r["fehlt"] or r["nicht_gefunden"] or r["geht_nicht"]):
+        return {"ok": True, **voll}
+    n = len(posten)
+    f = [f"{len(r['angekommen'])} von {n} {'Eintrag steht' if n == 1 else 'Einträgen stehen'} auf „{r['name']}“."]
+    f += [r["geht_nicht"]] if r["geht_nicht"] else []
+    f += [f"Nicht angekommen: {'; '.join(r['fehlt'])[:600]}."] if r["fehlt"] else []
+    f += [f"Diese Einträge gibt es dort nicht: {'; '.join(r['nicht_gefunden'])[:400]}."] if r["nicht_gefunden"] else []
+    return {"fehler": " ".join(f), **voll}
 
 
 @_tool("google_listen_einstellen", "Einstellen, wie Jarvis Google Notizen und Google Tasks nutzt. was = notizen oder tasks (Standard-Liste für neue Einträge), "
@@ -129212,8 +129927,16 @@ async def _t_google_listen_einstellen(a, ctx):
         return {"fehler": str(exc)[:300]}
 
 
-TOOL_BEREICHE.append(("google_listen", "Google Notizen & Tasks", ("google_listen",), ("google", "keep", "notiz", "notizen", "tasks", "liste", "listen", "einkaufszettel"),
-                      "Google Notizen (Keep) und Google Tasks: Listen zeigen, eintragen, abhaken, streichen, Standard-Liste und Abgleich einstellen"))
+TOOL_BEREICHE.append(("google_listen", "Google Notizen & Tasks", ("google_listen",), ("google", "keep", "notiz", "notizen", "tasks", "liste", "listen", "einkaufszettel", "unteraufgabe", "unteraufgaben", "details", "eintrag", "einträge", "eintragen", "sortiere", "sortieren", "umsortieren", "reihenfolge"),
+                      "Google Notizen (Keep) und Google Tasks: Listen zeigen und anlegen, eintragen mit Details und Unteraufgaben, vorhandene Einträge ergänzen und umsortieren, "
+                      "abhaken, streichen, Standard-Liste und Abgleich einstellen"))
+_TB_NAME["google_listen"] = "Google Notizen & Tasks"
+TOOLS["google_listen"]["viele"] = True
+
+
+@app.get("/j/google/tasks-stand")
+async def j_google_tasks_stand():
+    return JSONResponse(await gt_stand(), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/j/google-listen")
@@ -129275,13 +129998,13 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Google Notizen und
 # Jarvis-Notizen und -Aufgaben, Google Tasks (mit Einkaufszettel), Google Notizen und weitere Listen aus Home Assistant an einer Stelle.
 # HUD: Modul NTW in index.html (#nt-dlg). Listen-Kennung: jarvis:task, jarvis:note, alle (alles Offene) oder die Entität todo.…
 # =====================================================================
-_NT_KANN = {"neu": 1, "loeschen": 2, "aendern": 4, "datum": 16, "uhrzeit": 32, "text": 64}   # TodoListEntityFeature in Home Assistant
+_NT_KANN = {"neu": 1, "loeschen": 2, "aendern": 4, "schieben": 8, "datum": 16, "uhrzeit": 32, "text": 64}   # TodoListEntityFeature in Home Assistant
 
 
 async def _nt_listen() -> tuple[list[dict], str]:
     """Alle Listen und ein Hinweis, falls Home Assistant nicht mitspielt."""
     n = {r["kind"]: r["n"] for r in _q("SELECT kind, COUNT(*) AS n FROM notes WHERE done=0 GROUP BY kind")}
-    voll = {"neu": True, "loeschen": True, "aendern": True, "datum": True, "uhrzeit": True, "text": False, "haken": True}
+    voll = {"neu": True, "loeschen": True, "aendern": True, "datum": True, "uhrzeit": True, "text": False, "haken": True, "unter": False, "schieben": False}
     out = [{"id": "jarvis:task", "name": "Aufgaben", "art": "jarvis", "da": True, "n": n.get("task", 0), "kann": voll},
            {"id": "jarvis:note", "name": "Notizen", "art": "jarvis", "da": True, "n": n.get("note", 0), "kann": {**voll, "datum": False, "uhrzeit": False, "haken": False}}]
     if not _ha_ready():
@@ -129296,17 +130019,18 @@ async def _nt_listen() -> tuple[list[dict], str]:
     except RuntimeError:   # unklar: dann ist im Fenster keine Liste markiert
         ek = ""
     s = _secrets_load()
+    direkt = (await gt_stand())["ok"]
     for x in _ha_cache["states"]:
         eid = str(x.get("entity_id", ""))
         if not eid.startswith("todo."):
             continue
         g = google.get(eid)
         f = (x.get("attributes") or {}).get("supported_features")
-        kann = {k: bool(int(f) & b) if isinstance(f, (int, float)) else k not in ("datum", "uhrzeit", "text") or k != "uhrzeit" and bool(g) and g["art"] == "tasks"
+        kann = {k: bool(int(f) & b) if isinstance(f, (int, float)) else k not in ("datum", "uhrzeit", "text", "schieben") or k != "uhrzeit" and bool(g) and g["art"] == "tasks"
                 for k, b in _NT_KANN.items()}
         st = str(x.get("state", ""))
         out.append({"id": eid, "name": g["name"] if g else _ha_name(x), "art": g["art"] if g else "ha", "da": st != "unavailable", "n": int(st) if st.isdigit() else 0,
-                    "kann": {**kann, "haken": kann["aendern"]}, "einkauf": eid == ek, "standard": bool(g) and eid == str(s.get("g_" + g["art"]) or ""),
+                    "kann": {**kann, "haken": kann["aendern"], "unter": bool(g) and g["art"] == "tasks" and direkt}, "einkauf": eid == ek, "standard": bool(g) and eid == str(s.get("g_" + g["art"]) or ""),
                     "abgleich": eid == str(s.get("ha_todo") or "")})
     rang = {"jarvis": 0, "tasks": 1, "notizen": 2, "ha": 3}
     return sorted(out, key=lambda li: (rang[li["art"]], not li.get("einkauf"), li["name"].casefold() if li["art"] != "jarvis" else "")), ""
@@ -129337,7 +130061,7 @@ async def _nt_eintraege(li: dict, frisch: bool = False) -> list[dict]:
             except ValueError:
                 d = d[:10]
         out.append({"id": str(i["uid"]), "liste": li["id"], "text": i.get("summary") or "", "erledigt": i.get("status") == "completed", "faellig": d,
-                    "beschreibung": i.get("description") or ""})
+                    "beschreibung": i.get("description") or "", "oben": i.get("oben") or ""})
     return sorted(out, key=lambda e: e["erledigt"])
 
 
@@ -129365,7 +130089,7 @@ def _nt_faellig(v, kann: dict) -> dict:
     return {"ts": w.timestamp(), "ha": ha, "zeit": zeit}
 
 
-async def _nt_neu(li: dict, text: str, faellig="", beschreibung: str = "", erledigt: bool = False) -> None:
+async def _nt_neu(li: dict, text: str, faellig="", beschreibung: str = "", erledigt: bool = False, oben: str = "", unter: list | None = None, nach: str = "") -> None:
     text = text.strip()
     if not text:
         raise RuntimeError("Da steht noch nichts.")
@@ -129382,12 +130106,16 @@ async def _nt_neu(li: dict, text: str, faellig="", beschreibung: str = "", erled
         b = "\n".join(x for x in (zeit if zeit not in beschreibung else "", beschreibung.strip()) if x)
         if b:
             d["description"] = b[:4000]
-    vor = {i["uid"] for i in await _todo_items(li["id"])} if erledigt else set()
+    if oben:
+        d.update(oben=oben, nach=nach)
+    vor = {i["uid"] for i in await _gl_lesen(li)} if erledigt or unter else set()
     await _gl_dienst("add_item", li, **d)
-    if erledigt:
-        for i in await _todo_items(li["id"]):
-            if i["uid"] not in vor and i.get("summary") == d["item"]:
-                await _gl_dienst("update_item", li, item=i["uid"], status="completed")
+    if erledigt or unter:
+        uid = next((i["uid"] for i in await _gl_lesen(li) if i["uid"] not in vor and i.get("summary") == d["item"]), "")
+        for u in reversed((unter or [])[:200] if uid else []):   # Google setzt Neues nach vorn: von hinten anfangen, dann stimmt die Reihenfolge
+            await _nt_neu(li, str(u.get("text") or ""), str(u.get("faellig") or ""), str(u.get("beschreibung") or ""), bool(u.get("erledigt")), uid)
+        if erledigt and uid:
+            await _gl_dienst("update_item", li, item=uid, status="completed")
 
 
 async def _nt_weg(li: dict, ids: list[str]) -> None:
@@ -129476,9 +130204,20 @@ async def j_nt_eintrag(request: Request):
             text = str(d["text"])
             # „Milch, Brot und Eier“ auf dem Einkaufszettel sind drei Einträge
             for x in (_gl_teile(text) or [text]) if li.get("einkauf") and not d.get("genau") else [text]:
-                await _nt_neu(li, x, d.get("faellig") or "", str(d.get("beschreibung") or ""), bool(d.get("erledigt")))
+                await _nt_neu(li, x, d.get("faellig") or "", str(d.get("beschreibung") or ""), bool(d.get("erledigt")), str(d.get("oben") or ""),
+                              [u for u in d.get("unter") or [] if isinstance(u, dict)], str(d.get("nach") or ""))
         elif a == "aendern":
             await _nt_aendern(li, str(d["id"]), d)
+        elif a == "schieben":   # eine Stelle nach oben (-1) oder unten (1), unter offenen Geschwistern
+            alle = [e for e in await _nt_eintraege(li) if not e["erledigt"]]
+            e = next((x for x in alle if x["id"] == str(d["id"])), None)
+            if li["art"] == "jarvis" or not e:
+                raise RuntimeError("Das lässt sich hier nicht verschieben." if e else "Den Eintrag gibt es nicht mehr.")
+            ids = [x["id"] for x in alle if x["oben"] == e["oben"]]
+            soll = [x for x in ids if x != e["id"]]
+            k = max(0, min(len(soll), ids.index(e["id"]) + (-1 if int(d["um"]) < 0 else 1)))
+            if k != ids.index(e["id"]):
+                await _gl_schieben(li, e["id"], soll[k - 1] if k else "", e["oben"])
         elif a == "loeschen":
             await _nt_weg(li, [str(d["id"])])
         elif a == "aufraeumen":
@@ -129488,16 +130227,20 @@ async def j_nt_eintrag(request: Request):
             return {"weg": len(weg)}
         elif a == "verschieben":
             ziel = await _nt_liste(str(d["ziel"]))
-            e = next((x for x in await _nt_eintraege(li) if x["id"] == str(d["id"])), None)
+            alle = await _nt_eintraege(li)
+            e = next((x for x in alle if x["id"] == str(d["id"])), None)
             if not e:
                 raise RuntimeError("Den Eintrag gibt es nicht mehr.")
+            unter = [x for x in alle if x.get("oben") == e["id"]]
+            if unter and not ziel["kann"].get("unter"):
+                raise RuntimeError("Der Eintrag hat Unteraufgaben. Verschieben geht nur auf eine Liste in Google Tasks, sonst gingen sie verloren.")
             if ziel["id"] != li["id"]:   # erst drüben anlegen, dann hier löschen: so geht nichts verloren
                 faellig = e["faellig"] if ziel["kann"]["datum"] or ziel["kann"]["uhrzeit"] else ""
                 zusatz = e["beschreibung"].strip()
                 text = e["text"] if ziel["kann"]["text"] or not zusatz else f"{e['text']} ({zusatz})"
                 if e["faellig"] and not faellig:
                     text += f" ({_dt.date.fromisoformat(e['faellig'][:10]).strftime('%d.%m.%Y')})"
-                await _nt_neu(ziel, text, faellig, zusatz, e["erledigt"] and ziel["kann"]["haken"])
+                await _nt_neu(ziel, text, faellig, zusatz, e["erledigt"] and ziel["kann"]["haken"], "", unter)
                 await _nt_weg(li, [e["id"]])
         else:
             raise RuntimeError("Das kann ich hier nicht.")
@@ -129595,6 +130338,123 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Fenster „Notizen
 for _i, _b in enumerate(TOOL_BEREICHE):
     if _b[0] == "google_listen":
         TOOL_BEREICHE[_i] = (_b[0], _b[1], (*_b[2], "notizen_fenster"), (*_b[3], "aufgaben", "aufgabe"), *_b[4:])
+
+
+# =====================================================================
+# Dazulernen (Sven, 27.12.: „Prüfe und behebe, dass es nicht nochmal passiert, er soll dazulernen und das dann selbst machen“)
+# In der Unterhaltung vom 27.12. griff das Lernen aus zwei Gründen nicht: Das Werkzeug meldete „ok“, obwohl nichts angekommen war (jetzt wird nachgelesen),
+# und „Irgendetwas ist schiefgelaufen“ oder „Jede Liste sieht gleich aus“ galt nicht als Korrektur. Neu:
+#   1. Korrekturen in Alltagssprache erkennen, daraus eine Lehre ziehen und vor der Antwort selbst nachlesen lassen.
+#   2. Sagt Jarvis bei einem Auftrag „das geht nicht“, sucht er einmal selbst nach einem Weg (eigene Werkzeuge, dann Websuche) und macht es dann.
+#   3. Geht es wirklich nicht, wird daraus ein Verbesserungsvorschlag. Umgebaut wird nur nach „Vorschlag 1 annehmen“, wie bei allen Vorschlägen.
+# =====================================================================
+_KERN_KORREKTUR = _re.compile(_KERN_KORREKTUR.pattern + r"|\b(?:schief\s?(?:ge)?(?:laufen|gegangen|lief|ging)|(?:hat|ist|sind|haben)\s+(?:das\s+|es\s+|leider\s+|wieder\s+)*nicht\s+(?:geklappt|funktioniert|angekommen|richtig|da\b|drin\b)|"
+                              r"immer\s+noch\s+(?:nicht|falsch|leer|kein\w*)|sieh(?:t|en)\s+(?:\w+\s+){0,2}gleich\s+aus|(?:ist|sind|war|waren)\s+(?:\w+\s+)?(?:leer|doppelt|durcheinander|verkehrt|falsch)\b|"
+                              r"(?:steht|stehen)\s+(?:da\s+|dort\s+|noch\s+)*(?:nichts|nicht)\b|behebe?\s+(?:das|es)\b|stimmt\s+(?:so\s+|noch\s+|immer\s+noch\s+)*nicht)", _re.I)
+_DL_GEHT_NICHT = _re.compile(
+    r"\b(?:unterst(?:ü|ue)tzt|kennt|erlaubt|bietet)\b[^.!?\n]{0,60}\b(?:nicht|nur|kein\w*)\b|\b(?:kann|k(?:ö|oe)nnen)\s+(?:ich|wir)\b[^.!?\n]{0,80}\b(?:nicht|kein\w*)\b|"
+    r"\bich\s+(?:kann|komme)\b[^.!?\n]{0,60}\b(?:nicht|kein\w*)\b|\bhabe?\s+(?:ich\s+)?[^.!?\n]{0,30}\bkein\w*\s+(?:\w+\s+)?(?:werkzeug|funktion|zugriff|zugang|m(?:ö|oe)glichkeit|schnittstelle)|\b(?:geht|ging|m(?:ö|oe)glich)\b[^.!?\n]{0,40}\bnicht\b|\bnicht\s+(?:m(?:ö|oe)glich|verf(?:ü|ue)gbar|abrufbar|lesbar)\b|"
+    r"\b(?:fehlt|fehlen)\s+mir\b[^.!?\n]{0,60}\b(?:werkzeug|funktion|zugriff|m(?:ö|oe)glichkeit)|\bm(?:ü|ue)sste\s+ich\b[^.!?\n]{0,120}\bl(?:ö|oe)schen\b", _re.I)
+_DL_HARMLOS = _re.compile(r"\b(?:anweisung|verbietet|erlaubnis|einstellungen\s*→|anmeldung|zugangsdaten|best(?:ä|ae)tig|welche(?:r|s|n)?\s+mein|nicht\s+erreichbar|zu\s+viele)\b", _re.I)
+_DL_WIE_DU = _re.compile(r"\b(?:wie|ob|dass)\s+du\b|\bkannst\s+du\b|\bbring\s+dir\b|\blern\w*\b", _re.I)
+_dl_prev_agent_events = agent_events
+
+
+def _dl_auftrag(text: str) -> bool:
+    return bool(_WA_AUFTRAG.search(text or "") or _DL_WIE_DU.search(text or "") or _re.search(r"\b(?:sortier|(?:ü|ue)bertrag|(?:ü|ue)berf(?:ü|ue)hr|erg(?:ä|ae)nz|kopier|such|erstell|notier|pr(?:ü|ue)f|schreib|zeig|lies|hol|lad|(?:ü|ue)bersetz|ordne|sammel|anleg|eintrag)\w*\b", text or "", _re.I))
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811 - nach einem „geht nicht“ selbst einen Weg suchen, Korrekturen ernst nehmen
+    dev = str(ctx.get("dev") or "?")
+    if PREFS_UPSTREAM or not convo or ctx.get("_dl") or dev in ("jarvis", "") or ctx.get("origin") in ("ziel", "schwarm", "geist") or not agk_cfg()["lernen"]:
+        async for ev in _dl_prev_agent_events(convo, ctx, stream):
+            yield ev
+        return
+    ctx["_dl"] = True
+    users = [m for m in convo if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    asked = str(ctx.get("text") or (users[-1]["content"] if users else ""))
+    korrektur = len(users) >= 2 and bool(_KERN_KORREKTUR.search(asked[:600]))
+    if korrektur and convo[0].get("role") == "system":
+        convo[0] = {**convo[0], "content": str(convo[0]["content"]) + "\n\nDER NUTZER SAGT, DASS ETWAS NICHT STIMMT. Lies ZUERST mit einem Werkzeug den echten Stand nach und vergleiche "
+                    "ihn mit dem, was er wollte. Frag ihn nicht, was dort steht, wenn du es selbst lesen kannst. Dann bring genau das in Ordnung, ohne Richtiges zu löschen, lies noch einmal "
+                    "nach und sag kurz, was falsch war und was jetzt dasteht."}
+    final = None
+    async for ev in _dl_prev_agent_events(convo, ctx, stream):
+        if ev.get("t") == "done":
+            final = ev
+            continue
+        yield ev
+        if ev.get("t") == "local":
+            return
+    if final is None:
+        return
+    text = str(final.get("text") or "")
+    log = list(ctx.get("_wahr_log") or [])
+    if final.get("confirm") or not text or len(asked) > 3000 or not _dl_auftrag(asked) or _DL_HARMLOS.search(text) or not _DL_GEHT_NICHT.search(text) \
+            or any(x["ok"] and x["tool"] == "faehigkeit_fehlt" for x in log):
+        yield final
+        return
+    event("Jarvis sucht selbst nach einem Weg: " + asked[:70])
+    yield {"t": "status", "text": "Sucht selbst nach einem Weg…"}
+    convo.append({"role": "assistant", "content": text[:3000]})
+    convo.append({"role": "user", "content": "DAZULERNEN (von Jarvis selbst, nicht vom Nutzer): Du hast gesagt, dass etwas nicht geht. Glaub das nicht ungeprüft, dein Wissen kann veraltet sein. "
+                  "1. Sieh in deinen Werkzeugen nach, auch in den Bereichen (werkzeuge_bereich), ob eines genau das kann. 2. Sonst such mit websuche, mit dem Namen des Programms aus dem Gespräch. "
+                  "3. Gibt es einen Weg mit deinen Werkzeugen, geh ihn jetzt für den ursprünglichen Auftrag und lies das Ergebnis nach. Lösche dabei nichts, was der Nutzer nicht gelöscht haben will. "
+                  "4. Geht es wirklich nicht, ruf faehigkeit_fehlt auf und sag dem Nutzer in ein bis zwei Sätzen, was fehlt. Antworte am Ende vollständig, deine erste Antwort wird ersetzt."})
+    if stream:
+        yield {"t": "delta", "text": "\n\n"}
+    zwei = None
+    async for ev in _dl_prev_agent_events(convo, ctx, stream):
+        if ev.get("t") == "done":
+            zwei = ev
+        elif ev.get("t") == "local":
+            break
+        else:
+            yield ev
+    if not zwei or not str(zwei.get("text") or "").strip() or not zwei.get("tools") and not zwei.get("confirm"):   # nichts nachgesehen: die ehrliche erste Antwort bleibt
+        yield {**final, "replace": True}
+        return
+    neu = [x for x in (ctx.get("_wahr_log") or [])[len(log):] if x["ok"] and not x["lesend"] and x["tool"] != "faehigkeit_fehlt"]
+    if neu and not _DL_GEHT_NICHT.search(str(zwei["text"])):   # doch geschafft: für das nächste Mal merken
+        agk_erfahrung_add(f"Bei Aufträgen wie „{' '.join(asked.split())[:110]}“ nicht sagen, dass es nicht geht: Es klappt mit {neu[-1]['tool']}.", "Selbst einen Weg gefunden", neu[-1]["tool"])
+    yield {**zwei, "tools": [*(final.get("tools") or []), *(zwei.get("tools") or [])], "client": {**(final.get("client") or {}), **(zwei.get("client") or {})}, "replace": True}
+
+
+@_tool("faehigkeit_fehlt", "Nur wenn du etwas für den Nutzer nicht kannst und weder ein Werkzeug noch die Websuche einen Weg zeigt: als Verbesserungsvorschlag merken. "
+       "Vorher wirklich nachgesehen haben. Gebaut wird erst, wenn der Nutzer den Vorschlag annimmt.",
+       {"was": ("text", True, "was Jarvis können soll, ein Satz"), "weg": ("text", False, "wie es gehen könnte (Schnittstelle, Dienst), mit Quelle, wenn gefunden")}, "normal", group="Verbund-Geist")
+async def _t_faehigkeit_fehlt(a, ctx):
+    was, weg = " ".join(str(a["was"]).split())[:300], str(a.get("weg") or "").strip()[:1000]
+    if len(was) < 10 or _GEIST_NIE.search((was + " " + weg).lower()):
+        return {"fehler": "Das kann ich nicht als Vorschlag merken."}
+    titel = "Neu können: " + was[:100]
+    terms = _terms(was)
+    for r in geist_vorschlaege("alle"):
+        if r["titel"].lower() == titel.lower() or r["titel"].startswith("Neu können: ") and len(terms) >= 3 and _kw(r["titel"], terms) >= 0.8:
+            return {"ok": True, "meldung": "Dieser Vorschlag steht schon auf der Liste." if r["status"] == "offen" else f"Diesen Vorschlag gab es schon ({r['status']})."}
+    _q("INSERT INTO geist_vorschlag(ts, titel, art, text, grund) VALUES(?, ?, 'code', ?, ?)",
+       (time.time(), titel, f"Jarvis soll können: {was}" + (f"\nMöglicher Weg: {weg}" if weg else ""), "Bei einem Auftrag hat diese Fähigkeit gefehlt."))
+    return {"ok": True, "meldung": f"Als Verbesserungsvorschlag {len(geist_vorschlaege())} gemerkt. Mit „Vorschlag {len(geist_vorschlaege())} annehmen“ wird es gebaut."}
+
+
+# Was aus der Unterhaltung vom 27.12. zu lernen war, einmal ins Gedächtnis
+_DL_LEHREN = (
+    ("Bei Google-Listen zuerst mit google_listen zeigen nachsehen, was wirklich dasteht. Nur melden, was dort steht.", "google_listen"),
+    ("Unteraufgaben in Google Tasks immer als unteraufgaben an den Eintrag hängen, nie als eigene Einträge in die Liste schreiben.", "google_listen"),
+    ("Google-Listen mit der Aktion sortieren umsortieren. Dafür nie Einträge löschen und neu eintragen.", "google_listen"),
+    ("Fragt der Nutzer, wie du selbst etwas machen kannst, geht es um das letzte Thema und deine Werkzeuge, nicht um ein anderes Programm.", ""))
+
+
+@app.on_event("startup")
+async def _dl_startup() -> None:
+    if IS_PC or PREFS_UPSTREAM or _kv_get("dl_lehren", 0):
+        return
+    try:
+        for text, tool in _DL_LEHREN:
+            agk_erfahrung_add(text, "Unterhaltung vom 27.12.: Google Tasks", tool)
+        _kv_set("dl_lehren", 1)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Dazulernen: {exc}", flush=True)
 
 
 # ==================== Alte Handys: per USB erkennen, als reine Cluster-Helfer einrichten, auf Wunsch umflashen ====================
