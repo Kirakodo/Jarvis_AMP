@@ -68,6 +68,10 @@ Alle Funktionen im Detail: [Funktionen im HUD](docs/ANLEITUNG.md#funktionen-im-h
    - **Raspberry Pi (Knoten):** [jarvis-knoten-pi.img.xz herunterladen](https://github.com/Kirakodo/Jarvis_AMP/releases/download/raspberry-pi/jarvis-knoten-pi.img.xz), mit dem Raspberry Pi Imager auf die SD-Karte, `jarvis.txt` ausfüllen ([Anleitung](docs/ANLEITUNG.md#jarvis-knoten-raspberry-pi-ohne-bildschirm)).
    - **Browser:** eine Adresse aus der Konsole öffnen, Zertifikat-Warnung einmal bestätigen, mit dem HUD-Passwort anmelden.
 
+**Ohne AMP, auf einem reinen Debian-Server** (12 oder neuer), als root:
+`curl -fsSL https://raw.githubusercontent.com/Kirakodo/Jarvis_AMP/main/debian/install-server.sh | bash`
+([Anleitung](docs/ANLEITUNG.md#jarvis-auf-einem-reinen-debian-server-ohne-amp), [Umzug von AMP dorthin](docs/ANLEITUNG.md#umzug-auf-einen-anderen-server)).
+
 Details: [Einrichtung](docs/ANLEITUNG.md#einrichtung), [echtes Zertifikat (optional)](docs/ANLEITUNG.md#optional-echtes-zertifikat),
 [Verbindungen und Zugangsdaten](docs/ANLEITUNG.md#verbindungen-und-zugangsdaten).
 

@@ -51,7 +51,7 @@ dl() {
   start=$SECONDS
   total=0
   if command -v curl >/dev/null 2>&1; then
-    total=$(curl -fsSLI --connect-timeout 20 "$url" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="content-length:" {v=$2} END {print v+0}')
+    total=$(curl -fsSLI --connect-timeout 20 "$url" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="content-length:" {v=$2} END {print v+0}') || total=0   # nur für die Anzeige, darf die Installation nicht beenden
     curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 -o "$out" "$url" &
   else
     wget -q --tries=5 --timeout=60 -O "$out" "$url" &

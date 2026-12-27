@@ -39,7 +39,7 @@ PY
 hud_port() { local p; p="$(env_lesen JARVIS_HUD_PORT)"; echo "${p:-8765}"; }
 
 programme() { # Programme holen/aktualisieren (install.sh), als Benutzer jarvis mit den Einstellungen aus jarvis.env
-  als_jarvis bash -c 'set -a; . /dev/stdin; JARVIS_BETRIEB=debian; set +a; exec bash app/server/install.sh </dev/null' < "$ENVF"
+  als_jarvis bash -c 'set -a; . <(cat); JARVIS_BETRIEB=debian; set +a; exec bash app/server/install.sh </dev/null' < "$ENVF"
 }
 
 unit_schreiben() {
