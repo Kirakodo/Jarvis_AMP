@@ -14,9 +14,12 @@ let fehler = 0; const check = (ok, t) => { console.log((ok ? "ok   " : "FAIL ") 
 const jar = { hud: true, jarvis: { vorlesen: true }, ha: { "light.a": "off" } }, rufe = [];
 const jarvis = http.createServer((q, s) => {
   const u = new URL(q.url, "http://x"); s.setHeader("Content-Type", "application/json");
+  if (Object.keys(q.headers).some(k => k === "origin" || k === "referer" || k.startsWith("sec-fetch-"))) { s.statusCode = 403; return s.end('{"detail":"Nicht erlaubt"}'); }  // wie _taste_erlaubt
   if (u.pathname === "/local/taste") { rufe.push(u.search); if (u.searchParams.get("ha")) jar.ha["light.a"] = "on"; return s.end('{"ok":true}'); }
   s.end(JSON.stringify({ ...jar, auswahl: [{ id: "light.a", name: "Küche" }] }));
 });
+const rollo = { state: "stop", current_pos: 100 }, fahrten = [];
+const shelly = http.createServer((q, s) => { const u = new URL(q.url, "http://x"); if (u.search) { fahrten.push(u.pathname + u.search); rollo.state = u.searchParams.get("go") === "stop" ? "stop" : "close"; } s.end(JSON.stringify(rollo)); });
 let sock; const kam = [], bilder = {};
 const deck = http.createServer().on("upgrade", (q, s) => {
   sock = s; let buf = Buffer.alloc(0);
@@ -32,9 +35,10 @@ const da = (ctx, art, settings = {}) => sende({ event: "willAppear", action: "co
 const bis = async (f, t) => { for (let i = 0; i < 80; i++) { if (f()) return check(true, t); await new Promise(r => setTimeout(r, 100)); } check(false, t + "  -> " + JSON.stringify(kam.slice(-2)).slice(0, 300)); };
 const zeigt = (ctx, t) => () => (bilder[ctx] || "").includes(">" + t + "<");
 (async () => {
-  await new Promise(r => deck.listen(0, "127.0.0.1", r)); await new Promise(r => jarvis.listen(0, "127.0.0.1", r));
+  await new Promise(r => deck.listen(0, "127.0.0.1", r)); await new Promise(r => jarvis.listen(0, "127.0.0.1", r)); await new Promise(r => shelly.listen(0, "127.0.0.1", r));
+  const adresse = "127.0.0.1:" + shelly.address().port;
   const p = spawn(process.execPath, [process.argv[2], "-port", deck.address().port, "-pluginUUID", "u1", "-registerEvent", "registerPlugin", "-info", "{}"],
-    { stdio: "inherit", env: { ...process.env, JARVIS_ADRESSE: "http://127.0.0.1:" + jarvis.address().port, STATUS_HELFER: JSON.stringify([process.execPath, "-e", helfer]) } });
+    { stdio: "inherit", env: { ...process.env, SHELLY_TEST: adresse, JARVIS_ADRESSE: "http://127.0.0.1:" + jarvis.address().port, STATUS_HELFER: JSON.stringify([process.execPath, "-e", helfer]) } });
   await bis(() => kam.some(j => j.event === "registerPlugin" && j.uuid === "u1"), "meldet sich an");
   da("ton", "ton"); da("laut", "ton", { druck: "lauter" }); da("mik", "mikro"); da("med", "medien"); da("jar", "jarvis", { was: "vorlesen" }); da("li", "ha", { geraet: "light.a", name: "Küche <1>" }); da("pr", "programm", { name: "Spotify" });
   await bis(zeigt("ton", "an, 40 %"), "PC-Ton an"); await bis(zeigt("mik", "an"), "Mikrofon an"); await bis(zeigt("med", "läuft"), "Medien laufen");
@@ -48,6 +52,10 @@ const zeigt = (ctx, t) => () => (bilder[ctx] || "").includes(">" + t + "<");
   sende({ event: "keyDown", action: "com.devsven.status.programm", context: "pr", payload: {} }); await bis(() => kam.some(j => j.event === "showAlert" && j.context === "pr"), "geht nicht: Warndreieck");
   sende({ event: "sendToPlugin", action: "com.devsven.status.ha", context: "li", payload: { frage: "geraete" } }); await bis(() => kam.some(j => j.event === "sendToPropertyInspector" && j.payload.liste?.[0]?.name === "Küche"), "Geräteliste");
   sende({ event: "sendToPlugin", action: "com.devsven.status.programm", context: "pr", payload: { frage: "programme" } }); await bis(() => kam.some(j => j.event === "sendToPropertyInspector" && j.payload.liste?.[0]?.name === "Über"), "Programmliste");
+  da("ro", "rollo", { adresse, grund: "ohne" }); da("r50", "rollo", { adresse, was: "50" }); da("rx", "rollo", { adresse: "example.org" });
+  await bis(zeigt("ro", "offen"), "Rollo offen"); check(!bilder.ro.includes('fill="url(#g)"') && bilder.r50.includes('fill="url(#g)"'), "Hintergrund abschaltbar"); await bis(zeigt("rx", "nicht da"), "Rollo: nur Heimnetz");
+  sende({ event: "keyDown", action: "com.devsven.status.rollo", context: "r50", payload: {} }); await bis(zeigt("ro", "fährt zu"), "Rollo fährt"); check(fahrten[0] === "/roller/0?go=to_pos&roller_pos=50", "auf 50 %");
+  sende({ event: "keyDown", action: "com.devsven.status.rollo", context: "ro", payload: {} }); await bis(() => fahrten[1] === "/roller/0?go=stop", "Drücken hält an"); rollo.current_pos = 50; await bis(zeigt("ro", "50 % offen"), "neuer Stand");
   jarvis.close(); jarvis.closeAllConnections(); await bis(zeigt("li", "Jarvis zu"), "Jarvis zu: kein geratener Stand"); await bis(zeigt("jar", "nicht offen"), "Jarvis-Taste ebenso"); check(zeigt("ton", "an, 45 %")(), "PC-Ton läuft ohne Jarvis weiter");
   const n = kam.length; await new Promise(r => setTimeout(r, 1500)); check(kam.length === n, "ohne Änderung wird nichts gesendet");
   const zu = new Promise(r => p.on("exit", r)); sock.destroy(); await Promise.race([zu, new Promise(r => setTimeout(r, 4000))]); check(p.exitCode !== null, "beendet sich mit dem Stream Deck"); p.kill();
