@@ -249,13 +249,13 @@ async def lauf():
 
     async def up():
         v["v"] = "9.9.9"
-    h.BAUSTEINE_EXTRA.append({"id": "freefall", "name": "Freefall", "gruppe": "KI", "installiert": lambda: v["v"], "quelle": {"art": "npm", "paket": "x"}, "update": up, "fest": ""})
+    h.BAUSTEINE_EXTRA.append({"id": "probeteil", "name": "Probeteil", "gruppe": "KI", "installiert": lambda: v["v"], "quelle": {"art": "npm", "paket": "x"}, "update": up, "fest": ""})
     h.BAUSTEINE_EXTRA.append({"id": "../böse", "name": "x", "installiert": lambda: "1"})
     h.BAUSTEINE_EXTRA.append({"id": "kaputt", "name": "Kaputt", "installiert": lambda: 1 / 0})
-    z = zeilen(await h.bausteine_pruefen(["freefall"]))
-    check(z["freefall"]["status"] == "update" and "../böse" not in z and z["kaputt"]["status"] == "fehlt", "Andere Module melden sich an, kaputte Einträge stören nicht")
-    await h.bausteine_aktualisieren(["freefall"])
-    check((await fertig())["freefall"]["text"] == "1.0 → 9.9.9", "Update über die eigene Funktion")
+    z = zeilen(await h.bausteine_pruefen(["probeteil"]))
+    check(z["probeteil"]["status"] == "update" and "../böse" not in z and z["kaputt"]["status"] == "fehlt", "Andere Module melden sich an, kaputte Einträge stören nicht")
+    await h.bausteine_aktualisieren(["probeteil"])
+    check((await fertig())["probeteil"]["text"] == "1.0 → 9.9.9", "Update über die eigene Funktion")
 
     # ---------------- 6. Sprache ----------------
     rufe = []
