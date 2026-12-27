@@ -354,6 +354,35 @@ j = wait_job(90)
 check(j.get("ok") is False and "Device modification" in (j.get("meldung") or "") and "fastboot -w" not in flog(),
       f"nicht entsperrbar -> klare Meldung, nichts gelöscht: {j.get('meldung')}")
 
+# ------------------------------------------------------------------ 1c) Entwicklermodus: Jarvis fängt den R1 im Start-Modus ab (ohne Flash Tool)
+LOG.unlink(missing_ok=True)
+STATE.unlink()
+state(mode="aus")
+_pl, _fb, _gesendet = h._r1_preloader_usb, h._r1_usb_fastboot, []
+
+
+class _PLDev:
+    def __init__(self, pid):
+        self.idProduct = pid
+
+
+_folge = [_PLDev(0x2000), _PLDev(0x2000), _PLDev(0x20FF)]  # erst ein anderes MediaTek-Gerät (z. B. Echo), dann der R1
+h._r1_preloader_usb = lambda: _folge.pop(0) if _folge else None
+
+
+def _fake_fb(dev, senden_ohne_ready=False):
+    _gesendet.append(dev.idProduct)
+    state(mode="fastboot")
+    return True
+
+
+h._r1_usb_fastboot = _fake_fb
+h._pc_do("r1_flash", {"sicherung": False, "weg": "entwickler", "url": "https://x"})
+j = wait_job(90)
+h._r1_preloader_usb, h._r1_usb_fastboot = _pl, _fb
+check(j.get("ok") is True and _gesendet == [0x20FF], f"FASTBOOT nur an den R1-Start-Modus (20FF), nicht an 2000: {_gesendet} {j.get('meldung')}")
+check("FASTBOOT gesendet" in (j.get("log") or "") and "Flash Tool" not in (j.get("hinweis") or ""), "Jarvis schaltet selbst, kein Flash Tool nötig")
+
 # ------------------------------------------------------------------ 2) Sicherheit
 LOG.unlink()
 STATE.unlink()
