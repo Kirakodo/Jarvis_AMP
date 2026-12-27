@@ -13,10 +13,11 @@ puls() { holer puls >/dev/null 2>&1; }
 merk() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2]) or "")' "$ORDNER/data/umzug_neu.json" "$1" 2>/dev/null; }
 
 ansehen() {
-  local seit pid
-  seit="$(systemctl show -p ActiveEnterTimestamp --value jarvis-umzug.service)"
+  local id pid
+  id="$(systemctl show -p InvocationID --value jarvis-umzug.service)"   # genau dieser Lauf
+  if [[ -z $id ]]; then echo "Hier läuft gerade kein Umzug. Letzter Stand: $(cat $ETC/umzug.stand 2>/dev/null || echo keiner)"; return 1; fi
   echo "(Strg+C schließt nur die Anzeige, der Umzug läuft weiter. Wieder ansehen: jarvis umzug)"
-  journalctl -u jarvis-umzug.service -o cat -f --since "${seit:-10 min ago}" & pid=$!
+  journalctl _SYSTEMD_INVOCATION_ID="$id" _TRANSPORT=stdout -o cat -n all -f & pid=$!
   trap 'kill $pid 2>/dev/null; exit 0' INT TERM
   while [[ "$(systemctl is-active jarvis-umzug.service)" =~ ^(active|activating)$ ]]; do sleep 2; done
   sleep 2; kill $pid 2>/dev/null
