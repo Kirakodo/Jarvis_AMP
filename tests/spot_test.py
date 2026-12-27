@@ -952,6 +952,12 @@ _wt.join(10)
 os.environ.pop("FAKE_FB_WARTEN", None)
 check(_w_ab and _werg and type(_werg[0]).__name__ == "_R1Stop" and "öffnest" not in _wj["hinweis"],
       f"firebreak wartet nur auf den Spot: Abbrechen geht, kein falscher „Startmodus/öffnen“-Hinweis ({_werg}, {_wj['hinweis']!r})")
+# Sven (27.12. 17:03): „firebreak twrp“ wartet mit anderem Text; „`firebreak short` reaches that one“ ist kein Öffnen-Aufruf
+check(all(h._SPOT_FB_WARTEN.search(z) for z in ("Waiting for the Echo on USB. A reboot reads this way until it comes back. An",
+                                                  "Echo that shows no light never does: `firebreak short` reaches that one."))
+      and "Keine Tasten" in h._T5_FASTBOOT and "Lautstärke-leiser halten" not in (ROOT / "server/hud/hud_server.py").read_text(encoding="utf-8")
+      and "echo UNIT-OK" in h._T5_KONSOLE and "rebootto recovery) >/dev/null 2>&1 &" in h._T5_KONSOLE,
+      "TWRP-Warten: kein falscher Hinweis; Konsole erst prüfen, Neustart im Hintergrund, keine Tasten (dunkel = Boot-ROM)")
 check("function teilZeile(t)" in html and "Läuft noch: " in html and "j.teil ? teilZeile(j.teil)" in html, "Fenster zeigt den laufenden Teil mit Balken und Restzeit")
 check(h._hud_shared_clean({"stille": 99})["stille"] == 30 and h._hud_shared_clean({"stille": 0})["stille"] == 0, "Stille-Zeit für alle Geräte gespeichert (0–30 s)")
 check(".core-wrap .core.core { position: fixed !important; left: 50% !important; top: 50% !important;" in html, "Jarvis-Kreis genau mittig im runden Bildschirm")
