@@ -1,0 +1,23 @@
+{
+  "Name": "DevSven Status",
+  "UUID": "com.devsven.status",
+  "Version": "1.0.0.0",
+  "Author": "DevSven",
+  "Description": "Tasten, die den echten Stand zeigen: PC-Ton, Mikrofon, Programme, Medien, Jarvis und Geräte aus Home Assistant.",
+  "Category": "DevSven Status",
+  "CategoryIcon": "bilder/kategorie",
+  "Icon": "bilder/plugin",
+  "CodePath": "plugin.js",
+  "SDKVersion": 3,
+  "Software": { "MinimumVersion": "7.1" },
+  "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
+  "Nodejs": { "Version": "24" },
+  "Actions": [
+    { "Name": "PC-Ton", "UUID": "com.devsven.status.ton", "Icon": "bilder/aktion", "Tooltip": "Zeigt Lautstärke und stumm, schaltet um", "PropertyInspectorPath": "einstellungen.html", "Controllers": ["Keypad"], "UserTitleEnabled": false, "States": [{ "Image": "bilder/taste" }] },
+    { "Name": "PC-Mikrofon", "UUID": "com.devsven.status.mikro", "Icon": "bilder/aktion", "Tooltip": "Zeigt, ob das Mikrofon in Windows stumm ist", "PropertyInspectorPath": "einstellungen.html", "Controllers": ["Keypad"], "UserTitleEnabled": false, "States": [{ "Image": "bilder/taste" }] },
+    { "Name": "Programm-Ton", "UUID": "com.devsven.status.programm", "Icon": "bilder/aktion", "Tooltip": "Schaltet ein einzelnes Programm stumm", "PropertyInspectorPath": "einstellungen.html", "Controllers": ["Keypad"], "UserTitleEnabled": false, "States": [{ "Image": "bilder/taste" }] },
+    { "Name": "Musik und Video", "UUID": "com.devsven.status.medien", "Icon": "bilder/aktion", "Tooltip": "Zeigt, ob etwas läuft, startet und pausiert", "PropertyInspectorPath": "einstellungen.html", "Controllers": ["Keypad"], "UserTitleEnabled": false, "States": [{ "Image": "bilder/taste" }] },
+    { "Name": "Jarvis", "UUID": "com.devsven.status.jarvis", "Icon": "bilder/aktion", "Tooltip": "Zeigt, was Jarvis gerade tut", "PropertyInspectorPath": "einstellungen.html", "Controllers": ["Keypad"], "UserTitleEnabled": false, "States": [{ "Image": "bilder/taste" }] },
+    { "Name": "Home Assistant", "UUID": "com.devsven.status.ha", "Icon": "bilder/aktion", "Tooltip": "Zeigt, ob ein Gerät an ist, schaltet es um", "PropertyInspectorPath": "einstellungen.html", "Controllers": ["Keypad"], "UserTitleEnabled": false, "States": [{ "Image": "bilder/taste" }] }
+  ]
+}

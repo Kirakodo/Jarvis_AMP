@@ -3,6 +3,7 @@
 # Aufruf:  -Serve            Dauerbetrieb: je Zeile ein JSON-Auftrag auf stdin, je Zeile eine JSON-Antwort auf stdout
 #          -Op liste [-Arg '{"..."}']   Einmal ausfuehren
 # Auftraege (op): liste, standard {id, komm}, lautstaerke {id|art, prozent|delta}, stumm {id|art, an}, balance {id|art, wert -100..100},
+#                 kurz (nur Standardgeraete: Prozent und stumm, fuer Tasten mit Stand), medien {umschalten},
 #                 app {pid|name, prozent|delta, stumm}, pegel, ducking {wert 0..3}, systemsteuerung {seite}
 param([string]$Op = "", [string]$Arg = "{}", [switch]$Serve)
 $ErrorActionPreference = "Stop"
@@ -208,6 +209,11 @@ namespace JarvisAudio {
       v.SetMasterVolumeLevelScalar(master, ref g);
       return wert;
     }
+    static object[] KurzEins(string art) {   // Prozent, stumm; kein Geraet: null
+      try { var v = Act<IAudioEndpointVolume>(Dev("", art), IID_EPV); float lv; bool m; v.GetMasterVolumeLevelScalar(out lv); v.GetMute(out m);
+        return new object[] { (int)Math.Round(lv * 100), m }; } catch { return null; }
+    }
+    public static object[][] Kurz() { return new object[][] { KurzEins("ausgabe"), KurzEins("eingabe") }; }
     public static double[] Pegel() {
       double o = 0, i = 0;
       try { var me = Act<IAudioMeterInformation>(Dev("", "ausgabe"), IID_METER); float p; me.GetPeakValue(out p); o = p; } catch { }
@@ -278,6 +284,22 @@ function Ducking {
   try { return [int](Get-ItemProperty -Path $p -Name UserDuckingPreference -ErrorAction Stop).UserDuckingPreference } catch { return 1 }
 }
 
+# Was laeuft gerade (Spotify, Browser ...)? Windows-Mediensteuerung, nur Windows PowerShell 5.1
+function Medien([bool]$umschalten) {
+  if (-not $script:Medienverwaltung) {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $typ = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+    $m = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq "AsTask" -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+    $t = $m.MakeGenericMethod($typ).Invoke($null, @($typ::RequestAsync()))
+    if (-not $t.Wait(4000)) { throw "Mediensteuerung antwortet nicht" }
+    $script:Medienverwaltung = $t.Result
+  }
+  $s = $script:Medienverwaltung.GetCurrentSession()
+  if ($null -eq $s) { return @{ da = $false; spielt = $false } }
+  if ($umschalten) { [void]$s.TryTogglePlayPauseAsync() }
+  return @{ da = $true; spielt = ("$($s.GetPlaybackInfo().PlaybackStatus)" -eq "Playing"); programm = "$($s.SourceAppUserModelId)" }
+}
+
 function Do-Op([string]$op, $a) {
   switch ($op) {
     "liste" {
@@ -299,6 +321,12 @@ function Do-Op([string]$op, $a) {
       if (-not $r.Count) { throw "Kein Programm mit Ton gefunden: $(Get-A $a 'name' (Get-A $a 'pid'))" }
       return @{ ok = $true; apps = $r }
     }
+    "kurz" {
+      $k = [JarvisAudio.Ctl]::Kurz(); $r = @{}
+      foreach ($i in 0, 1) { if ($k[$i]) { $r[@("ausgabe", "eingabe")[$i]] = @{ lautstaerke = $k[$i][0]; stumm = $k[$i][1] } } }
+      return $r
+    }
+    "medien" { return (Medien ([bool](Get-A $a "umschalten" $false))) }
     "pegel" { $p = [JarvisAudio.Ctl]::Pegel(); return @{ ausgabe = $p[0]; eingabe = $p[1] } }
     "ducking" {
       $w = [int](Get-A $a "wert" 1); if ($w -lt 0 -or $w -gt 3) { throw "wert 0..3" }

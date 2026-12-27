@@ -39976,6 +39976,7 @@ const TASTE = (() => {
       if (e.act) AKT[e.act]?.();
       else if (e.run) { if (ACT(e.run)) runAct(e.run); else toast("Diese Taste kennt Jarvis nicht: " + e.run, "err"); }
       else if (e.ask) send(e.ask);
+      else if (e.ha) schalten(e.ha);
     } catch (x) { toast("Taste ging nicht: " + (x.message || x), "err"); }
   }
   /* Eine Anfrage wartet beim lokalen Dienst, bis eine Taste kommt: sofort da, auch wenn das Fenster verdeckt ist. */
@@ -39989,7 +39990,40 @@ const TASTE = (() => {
       if (!ok) await new Promise(f => setTimeout(f, 3000));   // Dienst startet gerade neu
     }
   }
-  setTimeout(() => { if (MODE === "pc") warten(); }, 2500);
+  async function schalten(id) {
+    try { const j = await (await jpost("/j/ha/act", { entity_id: id, action: "toggle" })).json(); haZeit = 0; if (!j.ok) toast(j.msg || "Das Gerät ließ sich nicht schalten", "err"); }
+    catch { toast("Das Gerät ließ sich nicht schalten", "err"); }
+  }
+  /* Stand für die Tasten: Takt gibt der lokale Dienst vor (Zeitgeber laufen in verdeckten Fenstern nur noch einmal je Minute). */
+  let ha = {}, haZeit = 0, auswahl = [], auswahlZeit = 0;
+  const HA_ART = /^(light|switch|fan|input_boolean|media_player|humidifier|siren)\./;
+  async function haHolen(ids, liste) {
+    if (!ids.length) ha = {};
+    else if (Date.now() - haZeit > 2500 || ids.some(i => !(i in ha))) {
+      haZeit = Date.now();
+      try { const j = await (await fetch("/j/ha?ids=" + ids.join(","), { cache: "no-store" })).json(), da = j.error ? [] : j.entities || [];
+        ha = Object.fromEntries(ids.map(i => [i, (da.find(x => x.id === i) || {}).state || "unavailable"])); }
+      catch { ha = Object.fromEntries(ids.map(i => [i, "unavailable"])); }
+    }
+    if (liste && Date.now() - auswahlZeit > 30000) {
+      auswahlZeit = Date.now();
+      try { auswahl = ((await (await fetch("/j/ha?all=1", { cache: "no-store" })).json()).entities || []).filter(x => HA_ART.test(x.id)).map(x => ({ id: x.id, name: x.name })); } catch {}
+    }
+  }
+  const stand = () => ({ aufnahme: !!(recorder && recorder.state === "recording"), hoert: QC.hearing(), vorlesen: !!settings.voice, spricht: isSpeaking(),
+    arbeitet: !!abortCtl, zuhoeren: LISTEN.on });
+  async function melden() {
+    let neu = [];
+    for (;;) {
+      let ok = false;
+      try {
+        const r = await fetch("/local/taste/stand", { method: "POST", headers: { "Content-Type": "application/json", "x-jarvis-device": DEVICE_ID }, body: JSON.stringify({ jarvis: stand(), ha, auswahl: neu }) });
+        if (r.ok) { ok = true; const j = await r.json(); await haHolen(j.ha || [], j.auswahl); neu = j.auswahl ? auswahl : []; }
+      } catch {}
+      if (!ok) await new Promise(f => setTimeout(f, 3000));
+    }
+  }
+  setTimeout(() => { if (MODE === "pc") { warten(); melden(); } }, 2500);
   return { los };
 })();
 </script>

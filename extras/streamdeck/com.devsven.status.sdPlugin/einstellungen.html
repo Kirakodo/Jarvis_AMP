@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><style>
+body{background:#2d2d2d;color:#d8d8d8;font:12px "Segoe UI",sans-serif;margin:10px}
+label{display:block;margin:10px 0 4px}select,input{width:100%;box-sizing:border-box;background:#3d3d3d;color:#fff;border:0;padding:6px;font:inherit}
+p{color:#a5a5a5;margin:10px 0 0}
+</style></head><body><div id="f"></div><p id="h"></p>
+<script>
+const FELDER = {
+  ton: { felder: [["druck", "Beim Drücken", [["", "Stumm an/aus"], ["lauter", "Lauter"], ["leiser", "Leiser"]]]] },
+  mikro: { hinweis: "Drücken schaltet das Mikrofon in Windows für alle Programme stumm. Stumm nur in Discord oder im Spiel sieht diese Taste nicht." },
+  programm: { liste: ["name", "Programm", "programme"], hinweis: "In der Liste stehen Programme, die gerade Ton ausgeben können." },
+  medien: { hinweis: "Zeigt, was Windows als aktuelle Wiedergabe kennt, z. B. Spotify oder ein Video im Browser." },
+  jarvis: { felder: [["was", "Anzeigen", [["", "Was Jarvis tut (Drücken: still)"], ["aufnahme", "Sprechen"], ["vorlesen", "Jarvis' Stimme an/aus"], ["zuhoeren", "Mitschreiben"]]]], hinweis: "Das Jarvis-Fenster muss auf diesem PC offen sein." },
+  ha: { liste: ["geraet", "Gerät", "geraete"], felder: [["name", "Beschriftung"]], hinweis: "Das Jarvis-Fenster muss auf diesem PC offen sein. Schlösser, Tore und Heizung gibt es hier nicht." },
+};
+let ws, uuid, ctx, e = {}, aktion, art;
+const $ = s => document.querySelector(s), sende = o => ws.send(JSON.stringify(o));
+const merke = () => sende({ event: "setSettings", context: uuid, payload: e });
+function auswahl(sel, opt, wert) { sel.replaceChildren(...opt.map(([v, t]) => { const o = new Option(t, v); o.selected = v === (wert || ""); return o; })); }
+function zeige() {
+  const d = FELDER[art] || {}, f = $("#f"); f.replaceChildren(); $("#h").textContent = d.hinweis || "";
+  const neu = (k, name, typ) => { const l = document.createElement("label"), i = document.createElement(typ); l.textContent = name; i.id = k; f.append(l, i); return i; };
+  if (d.liste) {
+    const [k, name, frage] = d.liste, s = neu(k, name, "select");
+    auswahl(s, [[e[k] || "", e[k] ? (e.name || e[k]) : "Liste wird geladen…"]], e[k]);
+    s.onchange = () => { e[k] = s.value; if (k === "geraet") { e.name = s.selectedOptions[0].text; const n = $("#name"); if (n) n.value = e.name; } merke(); };
+    sende({ event: "sendToPlugin", action: aktion, context: uuid, payload: { frage } });
+  }
+  for (const [k, name, opt] of d.felder || []) {
+    const i = neu(k, name, opt ? "select" : "input");
+    if (opt) auswahl(i, opt, e[k]); else i.value = e[k] || "";
+    i.onchange = () => { e[k] = i.value; merke(); };
+  }
+}
+function connectElgatoStreamDeckSocket(port, id, register, info, akt) {
+  const a = JSON.parse(akt); uuid = id; aktion = a.action; art = aktion.split(".").pop(); e = a.payload.settings || {};
+  ws = new WebSocket("ws://127.0.0.1:" + port);
+  ws.onopen = () => { sende({ event: register, uuid }); zeige(); };
+  ws.onmessage = m => {
+    const j = JSON.parse(m.data), d = FELDER[art];
+    if (j.event !== "sendToPropertyInspector" || !d.liste) return;
+    const l = j.payload.liste, k = d.liste[0], s = $("#" + k), da = (l || []).map(x => [x.id, x.name]);
+    if (e[k] && !da.some(x => x[0] === e[k])) da.unshift([e[k], e.name || e[k]]);
+    auswahl(s, [["", da.length ? "Bitte wählen" : l ? "Nichts gefunden" : "Liste nicht erreichbar"], ...da], e[k]);
+  };
+}
+</script></body></html>
