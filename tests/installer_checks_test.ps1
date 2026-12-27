@@ -239,14 +239,19 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def log_message(self, *a): pass
 s = http.server.HTTPServer(("127.0.0.1", 0), H)
-open(sys.argv[1], "w").write(str(s.server_address[1]))
+with open(sys.argv[1], "w") as f: f.write(str(s.server_address[1]) + "\n")
 s.serve_forever()
 '@, (New-Object Text.UTF8Encoding $false))
     $spArgs = @{ FilePath = $pyHttp; ArgumentList = @("`"$srv`"", "`"$portFile`"", $shaTxt); PassThru = $true }
     if ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows) { $spArgs.WindowStyle = 'Hidden' }
     $proc = Start-Process @spArgs
-    for ($i = 0; $i -lt 50 -and -not (Test-Path $portFile); $i++) { Start-Sleep -Milliseconds 200 }
-    $port = (Get-Content $portFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+    # Auf den Inhalt warten, nicht nur auf die Datei: sonst ist der Port manchmal noch leer und der Test landet auf Port 80 (404)
+    $port = ''
+    for ($i = 0; $i -lt 100 -and $port -notmatch '^\d+$'; $i++) {
+        Start-Sleep -Milliseconds 200
+        $port = "$(Get-Content $portFile -ErrorAction SilentlyContinue | Select-Object -First 1)".Trim()
+    }
+    Check 'Lokaler Test-Server laeuft' ($port -match '^\d+$') "Port: '$port'"
     try {
         $txt = Get-JarvisText "http://127.0.0.1:$port/sha" @{ Accept = 'application/vnd.github.sha' } 10 1
         Check "Get-JarvisText liefert [string] bei application/vnd.github.sha (PowerShell $($PSVersionTable.PSVersion))" ($txt -is [string] -and $txt.Trim() -eq $shaTxt) "$($txt.GetType().FullName): $txt"

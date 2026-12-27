@@ -52,7 +52,7 @@ jobs:
     needs: aenderungen
     if: needs.aenderungen.outputs.testen == 'ja'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30  # ein langsamer Windows-Läufer braucht für einen Teil schon knapp 20 Minuten
+    timeout-minutes: 45  # normal 15-27 Min.; ein langsamer Windows-Läufer kam am 27.12.2026 über 30
     strategy:
       fail-fast: false
       matrix:
@@ -84,7 +84,9 @@ jobs:
           python -m pip install --pre "capstone>=6.0.0a5" || python -m pip install capstone
       - name: ffmpeg für den Deepfake-Prüfer (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y ffmpeg >/dev/null || echo "ffmpeg nicht installiert, Video-Teil wird übersprungen"
+        timeout-minutes: 6
+        # Der Paketserver hing am 27.12.2026 15 Minuten: nach 5 Minuten geht es ohne ffmpeg weiter
+        run: sudo timeout -k 10 300 apt-get -o Acquire::http::Timeout=20 -o Acquire::Retries=2 install -y ffmpeg >/dev/null || echo "ffmpeg nicht installiert, Video-Teil wird übersprungen"
       - name: Tests (Teil ${{ matrix.teil }}/${{ matrix.von }})
         run: python tests/ci_tests.py --teil ${{ matrix.teil }} --von ${{ matrix.von }}
 

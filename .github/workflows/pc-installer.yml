@@ -105,6 +105,7 @@ jobs:
       QUELLE: ${{ matrix.quelle }}
       BRANCH: ${{ github.head_ref || github.ref_name }}
       EXPECT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v6
       - name: Installation (unsichtbar wie aus jarvis-setup.exe)
@@ -137,7 +138,14 @@ jobs:
           }
           $ver = (Get-Content "$d\hud\VERSION" -Raw).Trim()
           if ($ver -ne $sha) { Write-Host "hud\VERSION ($ver) <> Stand im Protokoll ($sha)"; exit 1 }
-          if ($env:QUELLE -ne 'lokal' -and $ver -ne $env:EXPECT_SHA) { Write-Host "GitHub-Stand $ver <> erwartet $env:EXPECT_SHA"; exit 1 }
+          if ($env:QUELLE -ne 'lokal' -and $ver -ne $env:EXPECT_SHA) {
+            # Der Installer holt immer den neuesten Stand des Branches. Kam waehrend des Laufs ein Merge dazu, ist der neuer als
+            # EXPECT_SHA: das ist richtig so. Rot nur, wenn der installierte Stand NICHT auf dem erwarteten aufbaut.
+            $cmp = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/compare/$env:EXPECT_SHA...$ver" -UseBasicParsing `
+              -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+            if ($cmp.status -ne 'ahead') { Write-Host "GitHub-Stand $ver <> erwartet $env:EXPECT_SHA ($($cmp.status))"; exit 1 }
+            Write-Host "GitHub-Stand $ver ist neuer als $env:EXPECT_SHA (Merge waehrend des Laufs): in Ordnung."
+          }
           foreach ($m in 'python312 \(Versuch \d\): gueltig', 'HUD-venv \(Versuch \d\): gueltig') {
             if ($log -notmatch "Python-Pruefung $m") { Write-Host "Python-Pruefung fehlt: $m"; exit 1 }
           }
@@ -425,6 +433,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           NOTE="Jarvis auf einem weiteren Windows-PC installieren: jarvis-setup.exe herunterladen und starten. Version ${JARVIS_VERSION} (Stand ${GITHUB_SHA::7})."
+          # Zwei Merges kurz nacheinander: der aeltere Lauf darf die neuere Installationsdatei nicht ueberschreiben.
+          alt="$(gh release view pc-client --json body --jq .body 2>/dev/null | grep -oE 'Stand [0-9a-f]{7,40}' | tail -1 | cut -d' ' -f2 || true)"
+          if [ -n "$alt" ]; then
+            git fetch -q origin main
+            voll="$(git rev-parse -q --verify "${alt}^{commit}" || true)"
+            if [ -n "$voll" ] && [ "$voll" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$GITHUB_SHA" "$voll"; then
+              echo "Im Release liegt schon der neuere Stand $alt: nichts zu tun."; exit 0
+            fi
+          fi
           if gh release view pc-client >/dev/null 2>&1; then
             gh release upload pc-client dist/jarvis-setup.exe --clobber
             gh release edit pc-client --notes "$NOTE" --prerelease
