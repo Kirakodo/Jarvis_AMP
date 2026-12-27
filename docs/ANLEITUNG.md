@@ -521,18 +521,32 @@ Alles liegt in `jarvis/data/clianything/`, jede Steuerung in einer eigenen Umgeb
 Jarvis bedient auch Programme, für die es keine Anbindung gibt: Er liest Knöpfe, Menüs und Felder über die Windows-Bedienungshilfen und klickt
 und tippt wie du. Fenster **Programme lernen** in der Gruppe **KI & Stimme**.
 
-- **Machen lassen:** „Trag in <Programm> den Kunden Müller ein“. Klickst oder tippst du selbst, wartet Jarvis. Was geklappt hat, merkt er sich.
+- **Machen lassen:** „Trag in <Programm> den Kunden Müller ein“. Jarvis arbeitet im Hintergrund: Deine Maus bewegt sich nicht, dein Fenster bleibt vorn.
+  Nur was ein Programm so nicht zulässt (z. B. Kürzel wie Strg+S), macht er kurz vorn, sobald du gerade nichts tippst. Was geklappt hat, merkt er sich.
+  Er nimmt diesen Weg von selbst, wenn es für eine Aufgabe kein eigenes Werkzeug gibt.
+- **Stoppen:** zweimal kurz hintereinander **Esc**.
+- **Sprechen per Taste:** **Strg+Leertaste**, egal welches Programm vorn ist (Jarvis muss offen sein). Ändern oder ausschalten: Fenster **Programme lernen**
+  → **Einstellungen am PC** oder „Stell das Tastenkürzel auf Strg+Alt+J“. In Vollbild-Spielen ist das Kürzel frei.
+- **Sofort-Befehle (ohne KI):** „Scroll runter“, „Nächster Tab“, „Schließ den Tab“, „Drück Strg+S“, „Klick auf Speichern“, „Schreib hier rein: …“. Vom Handy mit
+  „am PC“ dazu.
+- **Zeig mir, wo:** „Zeig mir, wie ich in Excel ein Diagramm einfüge“ oder „Zeig mir hier, wo ich die Schrift ändere“. Ein Zeiger führt dich Schritt für
+  Schritt, klicken tust du selbst.
 - **Vormachen:** „Ich zeige dir, wie ich eine Rechnung ablege“, am PC vormachen, dann „Fertig gezeigt“. Danach genügt die Aufgabe in deinen Worten.
 - **Im Hintergrund lernen (erst ausgeschaltet):** Schalter **Lernen aus / Lernt mit** oben in der Kopfzeile am PC, oder „Schalte das Hintergrund-Lernen
   an“. Was sich mindestens dreimal wiederholt, wird ein Ablauf. Jedes Programm wird für sich betrachtet, dazu Programme, zwischen denen du
   kopierst und einfügst, und die ganze Reihenfolge. Wechselst du zwischendurch woanders hin, stört das nicht.
-- **Rückfragen:** Löschen, Senden, Kaufen, Installieren, Drucken und Ähnliches macht Jarvis nur nach deinem Ja.
-- **Nie gelernt, nie bedient:** Passwortfelder, Bank, Bezahlen, Passwort-Manager, privates Surfen und deine eigene Sperrliste („Lerne nichts in
-  Outlook“). Beim Zuschauen nie gemerkt: was du tippst, Fenstertitel, Inhalte von Listen und Links. Nur beim Vormachen merkt er sich auch Feldinhalte.
+- **Rückfragen:** Löschen, Senden, Kaufen, Installieren, Drucken und Ähnliches macht Jarvis nur nach deinem Ja, im Chat oder mit dem Ja/Nein, das am PC
+  auf dem Bildschirm erscheint. In der Kasse eines Ladens darf er ausfüllen, der Kaufknopf fragt jedes Mal, Kartendaten gibst du selbst ein.
+- **Nie gelernt, nie bedient:** Passwortfelder, Bank, Passwort-Manager, privates Surfen und deine eigene Sperrliste („Lerne nichts in
+  Outlook“). Kassen- und Bezahlseiten werden nie mitgelernt. Beim Zuschauen nie gemerkt: was du tippst, Fenstertitel, Inhalte von Listen und Links. Nur beim Vormachen merkt er sich auch Feldinhalte.
 - **Wo es liegt:** Die Aufzeichnung bleibt 14 Tage auf dem PC (`programme/ereignisse.jsonl` im Datenordner), fertige Abläufe liegen auf deinem Jarvis-Server.
-  „Alles Beobachtete löschen“ löscht wirklich. Beim Bedienen bekommt die KI, die du eingestellt hast, den Text des Fensters zu sehen.
+  „Alles Beobachtete löschen“ löscht wirklich. Beim Bedienen bekommt die KI, die du eingestellt hast, den Text des Fensters zu sehen. Malt ein
+  Programm seine Knöpfe selbst, bekommt sie ein Bild von genau diesem Fenster, nie vom ganzen Bildschirm.
 
-**Geht nicht:** Spiele und Programme, die ihre Knöpfe selbst malen, Fenster mit Admin-Rechten, Mac und Linux.
+**Geht nicht:** Spiele und andere Vollbild-Programme, Fenster mit Admin-Rechten, Mac und Linux.
+
+Vorbild für Hintergrund-Bedienung, Zeiger, Tastenkürzel und Zeigen ist [Freefall](https://github.com/walidboulanouar/freefall) (MIT). Freefall selbst wird
+nicht installiert: Es ist für den Mac gemacht, die Windows-Fassung ist nur eine Vorschau für die Eingabeaufforderung. Der Code in Jarvis ist eigener.
 
 ## Android-Handy (Simulation auf dem Server)
 
