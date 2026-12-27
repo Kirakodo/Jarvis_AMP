@@ -11047,7 +11047,7 @@ async function tryIntent(text) {
 function mirrorMsg(m) {
   if (!m || m.error || m.greet) return;
   m.ts = m.ts || Date.now() / 1000;
-  jpost("/j/history", { role: m.role, content: m.content, ts: m.ts }).catch(() => {});
+  jpost("/j/history", { role: m.role, content: m.content, ts: m.ts, ...(m.files && m.files.length ? { files: m.files.map(f => f.id) } : {}) }).catch(() => {});
 }
 async function importHistoryOnce() {
   if (localStorage.getItem("jarvis.histImported") || !history.length) return;
