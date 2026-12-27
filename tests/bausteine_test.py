@@ -250,6 +250,33 @@ async def lauf():
     h._bst_job.clear()
     check(await h._bst_nach_neustart(False) is False and h._bst_punkt("jarvis")["status"] == "fehler", "Rückfall auf den alten Stand wird gemeldet")
 
+    # Sven 27.12.: „2.0.222 → 2.0.216, Update da“. Geprüft bei 2.0.215, danach hat sich der Server selbst aktualisiert
+    h.SELFUPDATE_REQ.unlink()
+    NEU3, vname = "c" * 40, h._vname
+    NR = {ALT: "2.0.215", NEU: "2.0.216", NEU3: "2.0.222"}
+    h._vname = lambda x: NR.get(x, x[:7])
+    jarvis = lambda: zeilen(h.bausteine_stand())["jarvis"]  # noqa: E731
+    await h.bausteine_pruefen(["jarvis"])
+    check(jarvis()["status"] == "update" and jarvis()["neu"] == "2.0.216", "2.0.215 → 2.0.216 ist ein Update")
+    leg("app/VERSION", NEU3)
+    check(jarvis()["status"] == "aktuell" and not jarvis()["neu"] and not jarvis()["knopf"], "2.0.222 → 2.0.216 ist keins")
+    h._vname = lambda x: x[:7]
+    check(jarvis()["status"] == "aktuell", "Ohne Nummern zählt eine Prüfung von einem früheren Stand nicht")
+    h._vname = lambda x: NR.get(x, x[:7])
+    # Server-Schritt wartet noch, während er schon aktuell ist: kein Neustart, nichts Älteres
+    for dazu in ([], ["piper"]):
+        h._bst_job.clear()
+        h._bst_job.update(t=int(time.time()), fertig=False, dev="", punkte=[{"id": i, "name": i, "status": "wartet", "text": "", "alt": "1", "neu": "2"} for i in ["jarvis", *dazu]])
+        check("Bausteine" in h._srv_busy() and "Bausteine" in (await h._srv_update_now()).get("fehler", ""), "Kein Neustart durch das Selbst-Update, solange Bausteine laufen")
+        await h._bst_lauf()
+        check(h._bst_punkt("jarvis")["status"] == "fertig" and "2.0.222" in h._bst_punkt("jarvis")["text"], "Jarvis-Server: schon aktuell")
+        check(h.SELFUPDATE_REQ.exists() == bool(dazu) and (not dazu or h.SELFUPDATE_REQ.read_text().splitlines()[0] == NEU3), "Neustart nur für Bausteine, nie zurück auf einen alten Stand")
+    h.SELFUPDATE_REQ.unlink()
+    h._bst_job.clear()
+    check(not h._srv_baustein_laeuft(), "Danach darf sich der Server wieder selbst aktualisieren")
+    h._vname = vname
+    leg("app/VERSION", ALT)
+
     # Während ein Gerät geflasht wird, startet nichts neu
     h._r1_srv["job"] = {"titel": "R1 umflashen", "t": time.time()}
     check("R1 umflashen" in (await h.bausteine_aktualisieren(["piper"])).get("fehler", ""), "Kein Neustart, während ein Gerät beschrieben wird")
