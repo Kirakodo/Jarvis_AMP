@@ -29999,7 +29999,8 @@ async def od_sync(force: bool = False) -> dict:
             _bg_log(f"Ordner „{folder or 'alles'}“: {d.get('neu', 0)} neu, {d.get('geaendert', 0)} geändert, {d.get('geloescht', 0)} gelöscht")
         per_run = _od_je_lauf(s)
         _od_foto_wechsel()
-        fotos_ok, schief = await _od_foto_bereit(), 0
+        schief = 0
+        fotos_ok = not _q(f"SELECT 1 FROM od_items WHERE state='neu' AND folder=0 AND {_OD_FOTO_SQL} LIMIT 1", one=True) or await _od_foto_bereit()
         if not fotos_ok:
             _bg_log(f"Fotos warten: {_od_state['foto_halt']}")
         todo = _q("SELECT * FROM od_items WHERE state='neu' AND folder=0" + ("" if fotos_ok else f" AND NOT {_OD_FOTO_SQL}")

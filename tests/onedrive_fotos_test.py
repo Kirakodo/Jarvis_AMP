@@ -217,9 +217,16 @@ async def main():
     leer()
     lege("f.png", "brief3.txt")
 
+    gefragt = []
+
     async def keins():
+        gefragt.append(1)
         return ""
     h._vision_model = keins
+    lege("nur-text.txt")
+    await asyncio.wait_for(h.od_sync(force=True), 60)
+    check(not gefragt and zustand()["nur-text.txt"][0] == "ok", "Ohne wartende Fotos wird nicht nach dem Bild-Modell gefragt (bremste den Start des Laufs)")
+    lege("f.png", "brief3.txt")
     await asyncio.wait_for(h.od_sync(force=True), 60)
     z = zustand()
     check(z["f.png"] == ("neu", 0) and z["brief3.txt"][0] == "ok" and "kein Modell" in h.od_stand()["foto_halt"], f"Kein Bild-Modell auf dem Server: Foto wartet: {z}")
