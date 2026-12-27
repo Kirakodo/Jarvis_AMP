@@ -3021,6 +3021,69 @@ async def mini_mode(request: Request):
     return JSONResponse({"supported": _mini_supported(), "on": _mini_on(), **_mini}, headers={"Cache-Control": "no-store"})
 
 
+# ---------------- Tasten am PC (Stream Deck) ----------------
+# Eine Taste ruft http://127.0.0.1:8765/local/taste?run=<Fenster>, ?ask=<Frage> oder ?act=<Aktion> auf. Das offene HUD wartet auf
+# /local/taste/warten und führt den Druck aus wie einen eigenen Klick: gleiche Rechte, gleiche Rückfragen, nichts zusätzlich.
+_TASTE_ACT = ("mic", "still", "stumm", "zuhoeren", "neu", "zu")
+_TASTE_FRISCH = 10.0  # älterer Druck verfällt (HUD war zu), statt später überraschend loszulaufen
+_TASTE_WARTEN = float(os.environ.get("JARVIS_TASTE_WARTEN", "20") or 20)
+_taste: dict = {"liste": [], "hud": 0.0}
+
+
+def _taste_erlaubt(request: Request) -> bool:
+    """Nur Programme auf diesem PC. Webseiten nicht: Browser schicken Sec-Fetch-*/Origin/Referer mit, umgebogene Namen einen fremden Host."""
+    if not IS_PC or not request.client or request.client.host != "127.0.0.1":
+        return False
+    if any(k == "origin" or k == "referer" or k.startswith("sec-fetch-") for k in request.headers.keys()):
+        return False
+    return request.headers.get("host", "").split(":")[0].lower() in ("127.0.0.1", "localhost")
+
+
+def _hud_nach_vorn() -> None:
+    if not _mini_supported():
+        return
+    try:
+        _subprocess.Popen(["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", str(MINI_SCRIPT), "-Restore"],
+                          cwd=str(HERE), stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL, stdin=_subprocess.DEVNULL,
+                          creationflags=0x08000000)
+    except OSError as exc:
+        print(f"[taste] HUD nicht nach vorn geholt: {exc}", flush=True)
+
+
+@app.get("/local/taste")
+async def taste(request: Request, run: str = "", ask: str = "", act: str = ""):
+    if not _taste_erlaubt(request):
+        return JSONResponse({"detail": "Nicht erlaubt"}, status_code=403)
+    ask = " ".join(ask.split())
+    if sum(map(bool, (run, ask, act))) != 1 or len(ask) > 300 or (act and act not in _TASTE_ACT) \
+            or (run and not _re.fullmatch(r"[a-z0-9_-]{1,30}", run)):
+        return JSONResponse({"detail": "Genau eins angeben: run, ask oder act (" + ", ".join(_TASTE_ACT) + ")"}, status_code=400)
+    now = time.time()
+    if now - _taste["hud"] > 5:
+        return JSONResponse({"detail": "Das Jarvis-Fenster ist nicht offen"}, status_code=503)  # Stream Deck zeigt dann das Warndreieck
+    _last_activity["t"] = now  # Taste gedrückt = am PC sitzt jemand: kein Selbst-Update mittendrin
+    _taste["liste"] = [e for e in _taste["liste"] if now - e["t"] < _TASTE_FRISCH][-7:] + [{"run": run, "ask": ask, "act": act, "t": now}]
+    if run:  # Fenster öffnen: HUD zeigen. Fragen und Ton bleiben im Hintergrund (stört kein Spiel)
+        _hud_nach_vorn()
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/local/taste/warten")
+async def taste_warten(request: Request):
+    """Das HUD wartet hier auf den nächsten Tastendruck. Jeder Druck geht an genau ein HUD-Fenster."""
+    if (err := _local_only(request)):
+        return err
+    ende = time.time() + _TASTE_WARTEN
+    while time.time() < ende and not await request.is_disconnected():
+        now = _taste["hud"] = time.time()
+        while _taste["liste"]:
+            e = _taste["liste"].pop(0)
+            if now - e["t"] < _TASTE_FRISCH:
+                return JSONResponse({k: e[k] for k in ("run", "ask", "act") if e[k]}, headers={"Cache-Control": "no-store"})
+        await asyncio.sleep(0.1)
+    return JSONResponse({}, headers={"Cache-Control": "no-store"})
+
+
 def _startup_file() -> Path | None:
     appdata = os.environ.get("APPDATA")
     if os.name != "nt" or not appdata:

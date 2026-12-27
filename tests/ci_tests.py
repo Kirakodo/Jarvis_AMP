@@ -70,6 +70,7 @@ TESTS: list[dict] = [
     dict(name="Meeting-Modus (Themen, Info-Karten)", cmd=[["py", "tests/meeting_test.py"]], s=49),
     dict(name="Bild-, Video- und Datei-Analyse schneller (verkleinern, KI-Reihenfolge, sofort fertig)", cmd=[["py", "tests/bild_tempo_test.py"]], s=67),
     dict(name="Mikrofon-Empfindlichkeit (leise Sprache, Vortrag)", cmd=[["py", "tests/mikrofon_test.py"], ["node", "tests/stille_test.js"]], s=49),
+    dict(name="Tasten am PC (Stream Deck: nur dieser PC, keine Webseiten, HUD führt aus)", cmd=[["py", "tests/taste_test.py"]], s=48),
     dict(name="Stumm / nicht mehr zuhören (Sprachbefehle, Knöpfe)", cmd=[["py", "tests/stumm_test.py"]], s=48),
     dict(name="Gesicht & Mimik (Lippenlesen, Puls, Stress-Hinweis, versteckte Dinge, Stift-Spur)", cmd=[["py", "tests/mimik_test.py"]], s=69),
     dict(name="Husten, Niesen, Klopfen wecken Jarvis nicht (erfundenes „Hallo Jarvis“)", cmd=[["py", "tests/husten_test.py"]], s=48),
