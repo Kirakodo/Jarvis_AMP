@@ -2837,12 +2837,13 @@ def _srv_busy() -> str:
     return ""
 
 
-def _srv_request(sha: str, why: str) -> bool:
+def _srv_request(sha: str, why: str, teile: str = "") -> bool:
+    """teile: Kennungen einzelner Bausteine (Fenster „Updates“). Ist sha schon installiert, laufen nur sie."""
     if not _srv_supported() or not _re.fullmatch(r"[0-9a-f]{40}", sha or ""):
         return False
     try:
         tmp = SELFUPDATE_REQ.with_name("selfupdate.req.neu")
-        tmp.write_text(f"{sha}\n{why}\n", encoding="ascii", errors="replace")
+        tmp.write_text(f"{sha}\n{why}\n{teile}\n", encoding="ascii", errors="replace")
         tmp.replace(SELFUPDATE_REQ)
     except OSError as exc:
         print(f"[update] Selbst-Update konnte nicht angefordert werden: {exc}", flush=True)
@@ -2902,6 +2903,11 @@ async def _srv_update_result() -> None:
     if len(parts) < 2:
         return
     ok, sha = parts[0] == "ok", parts[1]
+    try:
+        if await _bst_nach_neustart(ok):  # nur Bausteine erneuert, der Jarvis-Stand ist gleich geblieben
+            return
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Bausteine] nach dem Neustart: {exc!r}", flush=True)
     _kv_set("srv_upd_last", {"ok": ok, "sha": sha[:7], "version": _vname(sha), "t": time.time()})
     if ok:
         _kv_set("srv_upd_failed", "")
@@ -16566,7 +16572,7 @@ async def vision_model(rel: str) -> Response:
 # Erkennt im Browser 7 Gesten (Daumen hoch/runter, offene Hand, Faust, Zeigefinger hoch, Victory, Rock-Hand).
 # Bibliothek (npm @mediapipe/tasks-vision) und Modell (Google-Speicher) laedt das HUD einmal und legt sie unter
 # DATA_DIR/vision ab. Welche Geste was tut (Befehle) liegt auf dem Server (kv gesten), gilt fuer alle Geraete.
-MP_VER = "1.4.0"
+MP_VER = "1.5.0"
 MP_FILES = {"vision_bundle.mjs": "text/javascript", "wasm/vision_wasm_internal.js": "text/javascript",
             "wasm/vision_wasm_internal.wasm": "application/wasm"}
 MP_GESTURE_MODEL = "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task"
@@ -85775,7 +85781,7 @@ async def _t_werkzeuge_bereich(a, ctx):
 # Sven (15.12.): auch die restlichen Kern-Werkzeuge in Gruppen statt einzeln unter "Jarvis" (nur Fenster, Prompt bleibt gleich).
 _TB_FENSTER = {
     "Zeit & Erinnerungen": ("timer", "wecker", "erinnerung", "termine", "benachrichtigung", "benachrichtigungen", "alarme"),
-    "Jarvis selbst": ("einstellungen", "einstellung", "app_update", "alles_aktualisieren", "modell_update", "ki_reihenfolge",
+    "Jarvis selbst": ("einstellungen", "einstellung", "app_update", "alles_aktualisieren", "bausteine", "modell_update", "ki_reihenfolge",
                       "dienst_neustarten", "systemstatus", "jarvis_anpassen", "hud_vorlage", "hud_bedienen", "handgesten",
                       "werkzeug_freigabe", "werkzeug_protokoll", "werkzeuge_bereich", "hud_passwort_freigabe", "github_pr"),
     "3D-Designer": ("designer3d",),
@@ -122185,7 +122191,7 @@ _RG_BEREICHE: dict[str, tuple[str, tuple, str, str]] = {
     "kauf": ("bestellen", (r"\bbestell\w*|\bkauf\w*",), r"^amazon_bestellen$", ""),
     "neustart": ("neu starten oder herunterfahren", (r"\bneu ?start\w*|\bneu ?gestartet|\bneu zu starten|\bstart\w*\b.*\bneu\b|\bherunter\w*fahr\w*|\breboot\w*",),
                  r"^(?:geraet_neustart|server_neustart|amp_instanzen|amp_hart_beenden|befehl|pc_\w+)$", r"neu_?start|restart|reboot|herunterfahr|shutdown"),
-    "update": ("Updates einspielen", (r"\bupdate\w*|\baktualisier\w*",), r"^(?:server_update|app_update|alles_aktualisieren|geraet_update|modell_update|geraet_befehl)$",
+    "update": ("Updates einspielen", (r"\bupdate\w*|\baktualisier\w*",), r"^(?:server_update|app_update|alles_aktualisieren|bausteine|geraet_update|modell_update|geraet_befehl)$",
                r"jetzt|update|aktualis|alles|\{\}"),
     "merge": ("Pull Requests mergen", (r"\bmerg\w*|\bpull request\w*",), r"^github_pr$", r"merge"),
     "code": ("Code ändern", (r"\bcode\b|\bprogrammier\w*", r"\b(?:ä|ae)nder\w*|\bprogrammier\w*|\bumbau\w*|\bschreib\w*"), r"^(?:claude_auftrag|code_auftrag|jarvis_anpassen)$", ""),
@@ -129866,6 +129872,711 @@ async def _t_handy_fenster(a, ctx):
 
 
 _CLIENT_KEYS = (*_CLIENT_KEYS, "althandy")
+
+
+# =====================================================================
+# Bausteine (Sven 27.12.: „Lasse mich später selbst alles auf Updates prüfen und updaten“): alles Fremde in Jarvis an einer Stelle.
+#   - Was es gibt, wo die neueste Version steht, welche installiert ist: assets/jarvis_bausteine.py.
+#   - Installiert wird mit den vorhandenen Wegen: install.sh nur für die gewählten Bausteine (JARVIS_NUR, bei Diensten mit kurzem
+#     Neustart über selfupdate.req) und die Einrichtungen von Strix, OmniVoice, jadx, KI-Modellen …
+#   - Bewusst feste Versionen zeigen den Grund und kommen geprüft mit einem Jarvis-Update.
+#   - Andere Abschnitte melden sich selbst an: globals().setdefault("BAUSTEINE_EXTRA", []).append({"id", "name", "gruppe", "installiert": fn,
+#     "quelle": {...}, "update": async fn oder None, "fest": "Grund"}).
+# Fenster /j/bausteine/fenster, Werkzeug „bausteine“, Sätze „Prüf alles auf Updates“, „Aktualisiere Ollama“.
+# =====================================================================
+BAUSTEINE_EXTRA = globals().get("BAUSTEINE_EXTRA") or []
+_BST_STAND, _BST_LAUF = "bausteine_stand", "bausteine_lauf"
+_BST_ALT = 20 * 3600            # so alt darf die letzte Prüfung werden, dann schaut Jarvis von selbst nach
+_bst_obj: list = [None]
+_bst_pruef: dict = {"laeuft": False, "fertig": 0, "von": 0}
+_bst_job: dict = {}             # laufende Aktualisierung (Kopie in kv, überlebt den Neustart)
+
+
+def _bst():
+    if not _bst_obj[0]:
+        p = HERE / "assets" / "jarvis_bausteine.py"
+        if not p.is_file():
+            raise RuntimeError("Der Baustein für Updates fehlt. Bitte Jarvis aktualisieren.")
+        import importlib.util as _iu  # noqa: PLC0415
+        spec = _iu.spec_from_file_location("jarvis_bausteine", p)
+        m = _iu.module_from_spec(spec)
+        _sys.modules["jarvis_bausteine"] = m
+        spec.loader.exec_module(m)
+        _bst_obj[0] = m
+    return _bst_obj[0]
+
+
+def _bst_wurzel() -> Path:
+    return DATA_DIR.parent
+
+
+# ---------------- Bausteine mit eigener Einrichtung ----------------
+def _bst_tts_py() -> Path:
+    return VOICE_DIR.parent / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _bst_modul_version(name: str) -> str:
+    import importlib.metadata as _im  # noqa: PLC0415
+    try:
+        return _im.version(name)
+    except _im.PackageNotFoundError:
+        return ""
+
+
+def _bst_jadx_lib() -> str:
+    for f in (RE_TOOLS_DIR / "jadx" / "lib").glob("jadx-*.jar") if (RE_TOOLS_DIR / "jadx" / "bin" / "jadx").is_file() else []:
+        if m := _re.search(r"(\d+\.\d+(?:\.\d+)?)", f.name):
+            return m.group(1)
+    return ""
+
+
+async def _bst_up_strix() -> None:
+    r = await _sx_tools_install()
+    while (_sx_install.get("job") or {}).get("status") == "läuft":
+        await asyncio.sleep(1)
+    j = _sx_install.get("job") or {}
+    if j.get("status") != "fertig":
+        raise RuntimeError(j.get("text") or r.get("meldung") or "Strix ging nicht.")
+
+
+async def _bst_up_omni() -> None:
+    if _voice_jobs.get("omni") == "laedt":
+        raise RuntimeError("OmniVoice wird gerade schon geladen.")
+    _voice_jobs["omni"] = "laedt"
+    await asyncio.to_thread(_omni_install)
+    if str(_voice_jobs.get("omni") or "").startswith("Fehler"):
+        raise RuntimeError(str(_voice_jobs["omni"])[8:])
+
+
+async def _bst_up_jadx() -> None:
+    d, alt = RE_TOOLS_DIR / "jadx", RE_TOOLS_DIR / "jadx.alt"
+    _shutil.rmtree(alt, ignore_errors=True)
+    d.rename(alt)
+    try:
+        await re_tools_install()
+        while (_re_jobs.get("install") or {}).get("status") == "läuft":
+            await asyncio.sleep(1)
+        if (_re_jobs.get("install") or {}).get("status") != "fertig":
+            raise RuntimeError((_re_jobs.get("install") or {}).get("text") or "jadx ging nicht.")
+    except BaseException:
+        _shutil.rmtree(d, ignore_errors=True)
+        alt.rename(d)
+        raise
+    _shutil.rmtree(alt, ignore_errors=True)
+
+
+async def _bst_up_ytdlp() -> None:
+    _kv_set("dc_ytdlp_t", 0)  # sonst höchstens einmal am Tag
+    await asyncio.to_thread(_dc_ytdlp_frisch, "von Hand")
+
+
+async def _bst_up_ruview() -> None:
+    r = rv_ctl("update")
+    if r.get("fehler"):
+        raise RuntimeError(r["fehler"])
+    t0 = time.time()
+    while time.time() - t0 < 900:
+        await asyncio.sleep(3)
+        s = _rv_ctl_read("status")
+        if float(s.get("t") or 0) >= t0 - 2 and s.get("state") not in ("working", ""):
+            if s.get("state") == "error":
+                raise RuntimeError(s.get("msg") or "RuView ging nicht.")
+            return
+    raise RuntimeError("RuView meldet sich nicht zurück (Fenster WLAN-Sensor).")
+
+
+def _bst_modelle_alt() -> list[str]:
+    return [str(x.get("titel") or x.get("name")) for x in ((_kv_get("model_check", None) or {}).get("modelle") or []) if x.get("da")]
+
+
+async def _bst_up_modelle() -> None:
+    t0 = int(time.time())
+    r = await model_update_alle()
+    if r.get("fehler"):
+        raise RuntimeError(r["fehler"])
+    if not r.get("aktualisiert"):
+        return
+    while int((_kv_get("model_update_last", None) or {}).get("t") or 0) < t0:  # läuft als eigener Gedanke mit Prozentanzeige
+        if time.time() - t0 > 4 * 3600:
+            raise RuntimeError("Die Modelle laden noch immer (Einstellungen, KI-Modell).")
+        if _mdl.get("step"):
+            _bst_text("modelle", f"{_mdl['step']}{f' ({int(_mdl.get('pct'))} %)' if _mdl.get('pct') else ''}")
+        await asyncio.sleep(2)
+    if not (_kv_get("model_update_last", None) or {}).get("ok"):
+        raise RuntimeError(str((_kv_get("model_update_last", None) or {}).get("meldung") or "Modelle gingen nicht."))
+
+
+async def _bst_cli_alt() -> tuple[list[dict], int]:
+    st, k = await _ca_stand("server"), await _ca_katalog()
+    alt = [c for c in k["clis"] if c["name"] in st["clis"] and c.get("version") and (st["clis"][c["name"]].get("version") or "") != c["version"]]
+    return alt, len(st["clis"])
+
+
+async def _bst_up_cli() -> None:
+    for c in (await _bst_cli_alt())[0]:
+        _bst_text("cli", f"{c['display_name'] or c['name']} …")
+        await _ca_installieren(c, "server", "")
+
+
+def _bst_eintraege() -> list[dict]:
+    """Alle Bausteine mit Weg und Funktion für die installierte Version."""
+    m, r = _bst(), _bst_wurzel()
+    fest_da = {"firebreak": lambda: SPOT_FB.split("==")[-1], "mediapipe": lambda: MP_VER,
+               "llamacpp": lambda: next(iter(_re.findall(r"/download/(b\d+)/", m.lies(HERE / "assets" / "jarvis_cluster.py"))), ""),
+               "rea": lambda: rea_status().get("version") or "", "ghidra": lambda: rea_status().get("ghidra") or ""}
+    out = [{"id": "jarvis", "name": "Jarvis-Server", "gruppe": "Grundlage", "weg": "start", "info": "alles, was Kirakodo/Jarvis_AMP liefert",
+            "installiert": lambda: _vname(_current_version()), "quelle": {"art": "jarvis"}}]
+    for e in m.LISTE:
+        out.append({**e, "installiert": fest_da.get(e["id"]) or (lambda b=e["id"]: m.installiert(b, r))})
+    out += [
+        {"id": "strix", "name": "Strix", "gruppe": "KI", "weg": "hud", "info": "Sicherheitstests", "quelle": {"art": "pypi", "paket": "strix-agent"},
+         "installiert": lambda: m.paket_version(SX_VENV / "bin" / "python", "strix-agent"), "update": _bst_up_strix},
+        {"id": "omnivoice", "name": "OmniVoice", "gruppe": "Stimme", "weg": "hud", "info": "Stimmdesign, über 600 Sprachen", "quelle": {"art": "pypi", "paket": "omnivoice"},
+         "installiert": lambda: m.paket_version(_bst_tts_py(), "omnivoice"), "update": _bst_up_omni},
+        {"id": "ytdlp", "name": "yt-dlp", "gruppe": "Stimme", "weg": "hud", "info": "Ton und Videos von YouTube", "quelle": {"art": "pypi", "paket": "yt-dlp"},
+         "installiert": lambda: _bst_modul_version("yt-dlp"), "update": _bst_up_ytdlp},
+        {"id": "modelle", "name": "KI-Modelle", "gruppe": "KI", "weg": "hud", "info": "lokale Sprachmodelle in Ollama", "quelle": {"art": "modelle"},
+         "installiert": lambda: f"{len(_ollama_inst['names'])} Modelle" if _ollama_inst["names"] else "", "update": _bst_up_modelle},
+        {"id": "cli", "name": "Programm-Steuerungen", "gruppe": "KI", "weg": "hud", "info": "CLI-Anything", "quelle": {"art": "cli"},
+         "installiert": lambda: (lambda n: f"{n} installiert" if n else "")(len(_ca().stand()["clis"])), "update": _bst_up_cli},
+        {"id": "ruview", "name": "RuView", "gruppe": "Geräte", "weg": "hud", "info": "WLAN-Sensor", "quelle": {},
+         "installiert": lambda: (_rv_ctl_read("status").get("version") or "installiert") if rv_installed() else "", "update": _bst_up_ruview},
+    ]
+    if _bst_jadx_lib():
+        out.append({"id": "jadx", "name": "jadx", "gruppe": "RE-Labor", "weg": "hud", "info": "Android-Apps lesbar machen", "quelle": {"art": "github", "repo": "skylot/jadx"},
+                    "installiert": _bst_jadx_lib, "update": _bst_up_jadx})
+    else:
+        out.append({"id": "jadx", "name": "jadx", "gruppe": "RE-Labor", "weg": "fest", "info": "Android-Apps lesbar machen", "quelle": {"art": "github", "repo": "skylot/jadx"},
+                    "fest": "Feste Prüfsumme, kommt mit REA.", "installiert": lambda: rea_status().get("jadx") or ""})
+    da = {e["id"] for e in out}
+    for x in BAUSTEINE_EXTRA:
+        if isinstance(x, dict) and _re.fullmatch(r"[a-z0-9]{2,24}", str(x.get("id") or "")) and x["id"] not in da and callable(x.get("installiert")):
+            da.add(x["id"])
+            out.append({"info": "", "gruppe": "Weitere", **x, "quelle": x.get("quelle") or {}, "weg": "hud" if callable(x.get("update")) else "fest"})
+    return out
+
+
+# ---------------- Stand ----------------
+def _bst_kurz(v: str) -> str:
+    return v[:7] if _re.fullmatch(r"[0-9a-f]{40}", v or "") else str(v or "")
+
+
+def _bst_zeile(e: dict, gemerkt: dict) -> dict:
+    """Eine Zeile fürs Fenster. status = aktuell | update | fest | unbekannt | fehlt | fehler"""
+    m = _bst()
+    try:
+        ist = str(e["installiert"]() or "")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Bausteine] {e['id']}: {exc!r}", flush=True)
+        ist = ""
+    g, q = gemerkt.get(e["id"]) or {}, e.get("quelle") or {}
+    neu, art = str(g.get("neu") or ""), q.get("art") or ""
+    z = {"id": e["id"], "name": e["name"], "gruppe": e.get("gruppe") or "Weitere", "info": e.get("info") or "", "installiert": _bst_kurz(ist), "neu": _bst_kurz(neu),
+         "fest": e.get("fest") or "", "neustart": e.get("weg") == "start", "geprueft": g.get("t") or 0, "fehler": g.get("fehler") or "", "teile": []}
+    if art == "uv" and ist:  # nur, was seit der Prüfung noch alt ist
+        z["teile"] = [p for p in g.get("teile") or [] if m.paket_version(_bst_wurzel() / q["py"], p["name"]) == p["alt"]]
+        da = bool(z["teile"])
+        z["neu"] = z["teile"][0]["neu"] if len(z["teile"]) == 1 else f"{len(z['teile'])} neuere Pakete" if da else ""
+    elif art in ("modelle", "cli"):
+        namen = _bst_modelle_alt() if art == "modelle" else g.get("namen") or []
+        da = bool(namen)
+        z["teile"], z["neu"] = [{"name": n} for n in namen], f"{len(namen)} neuer" if da else ""
+    elif art == "jarvis":
+        da = bool(g.get("sha")) and g["sha"] != _current_version()
+    else:
+        da = m.neuer(neu, ist, art)
+    if not ist:
+        z["status"] = "fehlt"
+    elif e.get("weg") == "fest":
+        z["status"], z["neuer"] = "fest", da
+    elif z["fehler"]:
+        z["status"] = "fehler"
+    elif da:
+        z["status"] = "update"
+    else:
+        z["status"] = "aktuell" if g.get("t") and art else "unbekannt"
+    if z["status"] in ("aktuell", "fehlt") and art not in ("",):
+        z["neu"] = "" if z["status"] == "aktuell" else z["neu"]
+    # „Neu laden“ geht auch ohne bekannte neuere Version (Quelle nennt keine oder ist gerade nicht erreichbar)
+    z["knopf"] = {"update": "Aktualisieren", "unbekannt": "Neu laden", "fehler": "Neu laden"}.get(z["status"], "")
+    if e.get("weg") == "start" and not _srv_supported():
+        z["knopf"] = ""
+    return z
+
+
+def bausteine_stand() -> dict:
+    s = _kv_get(_BST_STAND, {}) or {}
+    rows = [_bst_zeile(e, s.get("e") or {}) for e in _bst_eintraege()]
+    lauf = _bst_job or _kv_get(_BST_LAUF, None) or {}
+    return {"zeilen": rows, "t": s.get("t") or 0, "pruefung": dict(_bst_pruef), "lauf": lauf, "updates": sum(r["status"] == "update" for r in rows),
+            "neustart_geht": _srv_supported()}
+
+
+async def bausteine_pruefen(ids: list | None = None) -> dict:
+    """Neueste Versionen nachsehen (alle oder nur ids). Lädt nichts herunter außer Versionsnummern."""
+    if IS_PC:
+        raise RuntimeError("Das geht nur auf dem Server.")
+    if _bst_pruef["laeuft"]:
+        while _bst_pruef["laeuft"]:
+            await asyncio.sleep(0.3)
+        if ids is None:
+            return bausteine_stand()
+    m, r = _bst(), _bst_wurzel()
+    liste = [e for e in _bst_eintraege() if ids is None or e["id"] in ids]
+    _bst_pruef.update(laeuft=True, fertig=0, von=len(liste))
+    zugleich, neu = asyncio.Semaphore(6), {}
+
+    async def einer(e):
+        q, erg = e.get("quelle") or {}, {"t": int(time.time())}
+        art = q.get("art")
+        try:
+            async with zugleich:
+                if art == "jarvis":
+                    sha = await _latest_version(True)
+                    if not sha:
+                        raise RuntimeError("GitHub ist gerade nicht erreichbar.")
+                    erg.update(sha=sha, neu=_vname(sha))
+                elif art == "modelle":
+                    if await asyncio.to_thread(e["installiert"]):
+                        await model_check()
+                elif art == "cli":
+                    erg["namen"] = [c["display_name"] or c["name"] for c in (await _bst_cli_alt())[0]]
+                elif art == "uv":
+                    if await asyncio.to_thread(e["installiert"]):
+                        erg["teile"] = await asyncio.to_thread(m.uv_neu, _esp_uv(), r, q)
+                elif art:
+                    erg["neu"] = await asyncio.to_thread(m.neueste, q)
+                    if not erg["neu"]:
+                        erg["t"] = 0  # Quelle nennt keine Version: „unbekannt“, nicht „aktuell“
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Bausteine] {e['id']} prüfen: {exc!r}", flush=True)
+            erg["fehler"] = "Neueste Version gerade nicht abrufbar."
+        neu[e["id"]] = erg
+        _bst_pruef["fertig"] += 1
+    try:
+        await asyncio.gather(*[einer(e) for e in liste])
+        s = _kv_get(_BST_STAND, {}) or {}
+        _kv_set(_BST_STAND, {"t": int(time.time()) if ids is None else s.get("t") or 0, "e": {**(s.get("e") or {}), **neu}})
+    finally:
+        _bst_pruef["laeuft"] = False
+    return await asyncio.to_thread(bausteine_stand)
+
+
+def _bst_satz(s: dict) -> str:
+    """Ergebnis der Prüfung zum Vorlesen."""
+    up = [z for z in s["zeilen"] if z["status"] == "update"]
+    weg = [z["name"] for z in s["zeilen"] if z["status"] == "fehler"]
+    fest = [z["name"] for z in s["zeilen"] if z["status"] == "fest" and z.get("neuer")]
+    if up:
+        t = f"Für {len(up)} Baustein{'e' if len(up) > 1 else ''} gibt es Updates: " + ", ".join(z["name"] for z in up) + ". Sag „Aktualisiere alle Bausteine“ oder nenne einen."
+    else:
+        t = "Alles, was ich prüfen konnte, ist aktuell." if weg else "Alle Bausteine sind aktuell."
+    if fest:
+        t += " Neuere Versionen, die erst nach einem Test mit einem Jarvis-Update kommen: " + ", ".join(fest) + "."
+    if weg:
+        t += " Nicht abrufbar: " + ", ".join(weg) + "."
+    return t
+
+
+# ---------------- Aktualisieren ----------------
+def _bst_merken() -> None:
+    _kv_set(_BST_LAUF, dict(_bst_job))
+
+
+def _bst_punkt(bid: str) -> dict:
+    return next((p for p in _bst_job.get("punkte") or [] if p["id"] == bid), {})
+
+
+def _bst_text(bid: str, text: str) -> None:
+    p = _bst_punkt(bid)
+    if p:
+        p["text"] = text[:200]
+
+
+def _bst_flash() -> str:
+    """Wird gerade ein Gerät beschrieben? Dann nichts neu starten."""
+    for n in ("_r1_srv", "_spot_srv", "_rund_srv", "_pi_srv", "_handy_srv"):
+        j = (globals().get(n) or {}).get("job")
+        if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 900:
+            return f"„{j.get('titel') or 'Gerät beschreiben'}“ läuft noch. Danach nochmal versuchen."
+    return ""
+
+
+async def bausteine_aktualisieren(ids: list | None = None, dev: str = "") -> dict:
+    """ids leer = alle mit Update. Startet einen Gedanken und kommt sofort zurück."""
+    if IS_PC:
+        return {"fehler": "Das geht nur auf dem Server."}
+    if _bst_job and not _bst_job.get("fertig"):
+        return {"fehler": "Es läuft schon eine Aktualisierung."}
+    if (_kv_get(_BST_STAND, {}) or {}).get("t", 0) < time.time() - _BST_ALT and not ids:
+        await bausteine_pruefen()
+    s = await asyncio.to_thread(bausteine_stand)
+    da = {z["id"]: z for z in s["zeilen"]}
+    if ids:
+        for i in ids:
+            if i not in da:
+                return {"fehler": f"Den Baustein „{str(i)[:40]}“ kenne ich nicht."}
+        z = [da[i] for i in dict.fromkeys(ids)]
+        if len(z) == 1 and not z[0]["knopf"]:
+            x = z[0]
+            if x["status"] == "fest":
+                return {"fehler": f"{x['name']} bleibt absichtlich bei {x['installiert']}. {x['fest']} Eine neue Version kommt mit einem Jarvis-Update."}
+            if x["status"] == "fehlt":
+                return {"fehler": f"{x['name']} ist nicht installiert."}
+            if x["status"] == "aktuell":
+                return {"ok": True, "aktuell": True, "meldung": f"{x['name']} ist schon aktuell ({x['installiert']})."}
+            return {"fehler": "Dafür ist die Instanz zu alt. Einmal in AMP auf Update und dann Restart klicken."}
+        wahl = [x for x in z if x["knopf"]]
+    else:
+        wahl = [x for x in s["zeilen"] if x["status"] == "update" and x["knopf"]]
+    if not wahl:
+        return {"ok": True, "aktuell": True, "meldung": "Alle Bausteine sind schon aktuell."}
+    neustart = any(x["neustart"] for x in wahl)
+    if neustart and (g := _bst_flash()):
+        return {"fehler": g}
+    _bst_job.clear()
+    _bst_job.update(t=int(time.time()), fertig=False, dev=dev, punkte=[{"id": x["id"], "name": x["name"], "status": "wartet", "text": "", "alt": x["installiert"], "neu": x["neu"]} for x in wahl])
+    _bst_merken()
+    _bg_spawn("Bausteine aktualisieren", _bst_lauf, fort=lambda: _bst_prozent(), info="Jarvis bringt fremde Programme und Pakete auf die neueste Version. Klappt etwas nicht, bleibt die alte.")
+    return {"ok": True, "laeuft": True, "neustart": neustart, "meldung": f"Ich aktualisiere {', '.join(x['name'] for x in wahl)}."
+            + (" Jarvis startet dafür neu und ist ein paar Minuten weg." if neustart else " Jarvis läuft dabei weiter.")}
+
+
+def _bst_prozent() -> int:
+    p = _bst_job.get("punkte") or []
+    return int(100 * sum(x["status"] in ("fertig", "fehler") for x in p) / len(p)) if p else 0
+
+
+async def _bst_install(ids: list[str]) -> dict:
+    """install.sh nur für diese Bausteine, während Jarvis läuft. Rückgabe: {id: Fehlertext}."""
+    skript = _bst_wurzel() / "app" / "server" / "install.sh"
+    if not skript.is_file():
+        return {i: "Die Installation von Jarvis wurde nicht gefunden." for i in ids}
+    p = await asyncio.create_subprocess_exec("bash", str(skript), env={**os.environ, "JARVIS_NUR": " ".join(ids)}, cwd=str(_bst_wurzel()),
+                                             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, limit=2 ** 20)
+    letzte = ""
+    try:
+        async for roh in p.stdout:
+            t = roh.decode("utf-8", "replace").strip()
+            if t and not t.startswith("─"):
+                letzte = t
+                print(f"[Bausteine] {t}", flush=True)
+                for i in ids:
+                    _bst_text(i, _re.sub(r"^[.\s✓]+", "", t))
+        code = await p.wait()
+    except asyncio.CancelledError:
+        p.terminate()
+        raise
+    return {**({i: f"Abgebrochen: {letzte[:200]}" for i in ids} if code else {}), **_bst_fehler()}
+
+
+def _bst_fehler() -> dict:
+    out = {}
+    for ln in _bst().lies(DATA_DIR / "bausteine.fehler").splitlines():
+        i, _, t = ln.partition("\t")
+        out[i] = t[:300]
+    return out
+
+
+async def _bst_auswerten(ids: list[str], fehler: dict) -> None:
+    """Nach der Installation: wirklich neu? Entscheidend ist die Version auf der Platte, nicht die Meldung."""
+    await bausteine_pruefen(ids)
+    da = {z["id"]: z for z in (await asyncio.to_thread(bausteine_stand))["zeilen"]}
+    for i in ids:
+        p, z = _bst_punkt(i), da.get(i) or {}
+        if not p:
+            continue
+        if fehler.get(i):
+            p.update(status="fehler", text=fehler[i])
+        elif z.get("status") == "fehlt":
+            p.update(status="fehler", text="Danach nicht mehr gefunden. Bitte in AMP einmal auf Update klicken.")
+        elif z.get("status") == "update" and z["installiert"] == p["alt"] and z["neu"] == p["neu"]:
+            p.update(status="fehler", text=f"Die neue Version ließ sich nicht installieren, {p['alt']} läuft weiter.")
+        else:
+            p.update(status="fertig", text=(f"{p['alt']} → {z['installiert']}" if z.get("installiert") != p["alt"] else "Neu geladen" if not p["neu"] else "Aktualisiert"))
+    _bst_merken()
+
+
+async def _bst_lauf() -> dict:
+    ein = {e["id"]: e for e in _bst_eintraege()}
+    wahl = [p["id"] for p in _bst_job["punkte"]]
+    try:
+        for i in [i for i in wahl if ein[i]["weg"] == "hud"]:
+            _bst_punkt(i).update(status="läuft", text="Wird geladen …")
+            f = {}
+            try:
+                await ein[i]["update"]()
+            except Exception as exc:  # noqa: BLE001
+                f[i] = (str(exc) or type(exc).__name__)[:300]
+            await _bst_auswerten([i], f)
+        live = [i for i in wahl if ein[i]["weg"] == "live"]
+        if live:
+            for i in live:
+                _bst_punkt(i).update(status="läuft", text="Wird geladen …")
+            await _bst_auswerten(live, await _bst_install(live))
+        start = [i for i in wahl if ein[i]["weg"] == "start"]
+        if start:
+            grund = _bst_flash()
+            sha = await _latest_version(True) if "jarvis" in start else _current_version()
+            if not grund and not _re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+                grund = "Der Stand des Servers ist unbekannt. Bitte in AMP einmal auf Update klicken."
+            for i in start:
+                _bst_punkt(i).update(status="fehler" if grund else "neustart", text=grund or "Jarvis startet dafür neu …")
+            if not grund:
+                _bst_merken()
+                # „jarvis“ ist kein Baustein von install.sh: dann läuft ein normales Update, das die Bausteine mitnimmt
+                if _srv_request(sha, "Bausteine", " ".join(i for i in start if i != "jarvis")):
+                    return {"meldung": "Jarvis startet neu und macht den Rest."}
+                for i in start:
+                    _bst_punkt(i).update(status="fehler", text="Der Neustart konnte nicht angefordert werden.")
+    except asyncio.CancelledError:
+        for p in _bst_job["punkte"]:
+            if p["status"] in ("wartet", "läuft"):
+                p.update(status="fehler", text="Abgebrochen.")
+        _bst_job["fertig"] = True
+        _bst_merken()
+        raise
+    return await _bst_ende()
+
+
+async def _bst_ende() -> dict:
+    _bst_job["fertig"] = True
+    _bst_merken()
+    gut, schlecht = ([p for p in _bst_job["punkte"] if p["status"] == x] for x in ("fertig", "fehler"))
+    t = (("Aktualisiert: " + ", ".join(p["name"] for p in gut) + ".") if gut else "") + (" Nicht geklappt: " + "; ".join(f"{p['name']} ({p['text']})" for p in schlecht) if schlecht else "")
+    t = t.strip()
+    announce(t, "warn" if schlecht else "info", source="Updates")
+    try:
+        await push(t[:400], "Jarvis Update", level="warn" if schlecht else "info", kind="update")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Bausteine] Push: {exc}", flush=True)
+    return {"fehler": t} if schlecht and not gut else {"meldung": t}
+
+
+async def _bst_nach_neustart(ok: bool) -> bool:
+    """Nach dem Neustart weitermachen. True = es ging nur um Bausteine, die übliche Update-Meldung entfällt."""
+    alt = _kv_get(_BST_LAUF, None) or {}
+    offen = [p["id"] for p in alt.get("punkte") or [] if p.get("status") == "neustart"]
+    if alt.get("fertig") or not offen or time.time() - (alt.get("t") or 0) > 6 * 3600:
+        return False
+    _bst_job.clear()
+    _bst_job.update(alt)
+    f = _bst_fehler()
+    if not ok and "jarvis" in offen:  # Rückfall auf den alten Stand
+        f.setdefault("jarvis", "Das Jarvis-Update hat nicht geklappt, der alte Stand läuft weiter.")
+    await _bst_auswerten(offen, f)
+    await _bst_ende()
+    return "jarvis" not in offen
+
+
+@app.on_event("startup")
+async def _bst_start() -> None:
+    if IS_PC or os.environ.get("CI") or not (HERE / "assets" / "jarvis_bausteine.py").is_file():
+        return
+
+    async def spaeter():
+        await asyncio.sleep(120)
+        alt = _kv_get(_BST_LAUF, None) or {}
+        if alt and not alt.get("fertig") and not _bst_job:  # mitten in der Arbeit beendet (z. B. Stop in AMP)
+            for p in alt.get("punkte") or []:
+                if p.get("status") in ("wartet", "läuft", "neustart"):
+                    p.update(status="fehler", text="Unterbrochen, weil Jarvis beendet wurde. Einfach nochmal starten.")
+            _kv_set(_BST_LAUF, {**alt, "fertig": True})
+        await asyncio.sleep(600)
+        while True:
+            try:
+                if (_kv_get(_BST_STAND, {}) or {}).get("t", 0) < time.time() - _BST_ALT and not (_bst_job and not _bst_job.get("fertig")):
+                    await bausteine_pruefen()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Bausteine] tägliche Prüfung: {exc}", flush=True)
+            await asyncio.sleep(3600)
+    asyncio.create_task(spaeter())
+
+
+# ---------------- Sprache ----------------
+_BST_AUCH = {"pocket": ("pocket",), "uv": (), "node": ("node js",), "pakete": ("python pakete", "die python pakete"), "colmap": ("colmap", "openmvs"),
+             "scan3d": ("3d scan", "triposr"), "slicer": ("slicer", "prusa slicer"), "ytdlp": ("yt dlp",), "cli": ("programm steuerungen", "cli anything"), "ruview": ("den wlan sensor",),
+             "openjarvis": ("open jarvis",), "omnivoice": ("omni voice",), "llamacpp": ("llama cpp",), "jarvis": (), "modelle": ()}
+_R_BST_PRUEF = _re.compile(
+    r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:"
+    r"(?:prüf\w*|check\w*|schau\w*|guck\w*|such\w*)\s+(?:bitte\s+)?(?:mal\s+)?(?:alles|alle\s+bausteine|die\s+bausteine|bausteine)\s+(?:auf|nach)\s+(?:neue\s+)?updates"
+    r"|(?:such\w*|schau\w*|guck\w*|prüf\w*)\s+(?:bitte\s+)?(?:mal\s+)?(?:nach\s+|auf\s+)(?:neuen?\s+)?updates(?:\s+für\s+(?:alles|(?:die\s+|alle\s+)?bausteine))?"
+    r"|(?:gibt\s+es|hast\s+du|sind)\s+(?:gerade\s+)?(?:neue\s+|irgendwelche\s+)?updates(?:\s+(?:da|für\s+(?:dich|alles|(?:die\s+|alle\s+)?bausteine)))?"
+    r"|welche\s+(?:updates\s+gibt\s+es|bausteine\s+sind\s+(?:alt|veraltet|nicht\s+aktuell)))[\s.!?]*$", _re.I)
+_R_BST_ALLE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:aktualisier\w*|update|erneuer\w*)\s+(?:bitte\s+)?(?:alle\s+|die\s+)bausteine[\s.!?]*$", _re.I)
+_R_BST_AUF = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:öffne|zeig\w*)\s+(?:mir\s+)?(?:bitte\s+)?(?:das\s+fenster\s+|die\s+|alle\s+)?(?:bausteine|updates|update[\s-]?übersicht)[\s.!?]*$", _re.I)
+_R_BST_EINER = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:aktualisier\w*|update|erneuer\w*)\s+(?:bitte\s+)?(.{2,40}?)[\s.!?]*$", _re.I)
+
+
+def _bst_find(name: str) -> str:
+    """Name oder Kennung eines Bausteins, "" wenn nicht eindeutig einer gemeint ist."""
+    n = _re.sub(r"[^a-z0-9äöüß]+", " ", str(name or "").lower()).strip()
+    n = _re.sub(r"^(?:den|die|das)\s+", "", n)
+    for e in _bst_eintraege():
+        if e["id"] in ("jarvis", "modelle"):  # dafür gibt es schon eigene Sätze
+            continue
+        namen = {e["id"], *_BST_AUCH.get(e["id"], ()), _re.sub(r"[^a-z0-9äöüß]+", " ", e["name"].lower()).strip()}
+        if n in namen or n in {_re.sub(r"^(?:den|die|das)\s+", "", x) for x in namen}:
+            return e["id"]
+    return ""
+
+
+def _bst_find_still(name: str) -> str:
+    """Für gesprochene Sätze: Ein Fehler hier darf „Aktualisiere den Pi …“ und Ähnliches nicht verschlucken."""
+    try:
+        return _bst_find(name)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Bausteine] Suche: {exc!r}"[:200], flush=True)
+        return ""
+
+
+def _bst_show() -> dict:
+    return {"type": "web", "title": "Updates", "url": "/j/bausteine/fenster"}
+
+
+async def _bst_pruefen_sagen(warten: float = 20) -> str:
+    """Prüfen und Ergebnis als Satz. Dauert es länger, sagt Jarvis das Ergebnis später an."""
+    t = asyncio.create_task(bausteine_pruefen())
+    done, _ = await asyncio.wait({t}, timeout=warten)
+    if done:
+        return _bst_satz(t.result())
+
+    def spaet(x):
+        if not x.cancelled():
+            announce(_bst_satz(x.result()) if not x.exception() else "Die Update-Prüfung ging nicht.", source="Updates")
+    t.add_done_callback(spaet)
+    return "Ich prüfe gerade alles auf Updates und sage dir gleich das Ergebnis."
+
+
+_bst_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Bausteine prüfen und aktualisieren
+    if not PREFS_UPSTREAM and not IS_PC and not _listen_active(dev):
+        t, say, mehr = str(text or ""), "", {}
+        try:
+            if _R_BST_AUF.match(t):
+                say, mehr = "Hier sind die Updates.", {"show": _bst_show()}
+            elif _R_BST_PRUEF.match(t):
+                say = await _bst_pruefen_sagen()
+            elif _R_BST_ALLE.match(t) or ((x := _R_BST_EINER.match(t)) and (bid := _bst_find_still(x.group(1)))):
+                r = await bausteine_aktualisieren(None if _R_BST_ALLE.match(t) else [bid], dev)
+                say = r.get("fehler") or r["meldung"]
+        except Exception as exc:  # noqa: BLE001
+            say = f"Das ging nicht: {str(exc)[:200]}"
+        if say:
+            return {"handled": True, "say": say, "display": say, **mehr}
+    return await _bst_prev_phase2(text, dev)
+
+
+@_tool("bausteine", "Fremde Bausteine von Jarvis (Ollama, OpenJarvis, Piper, Node, COLMAP, PrusaSlicer, Strix, OmniVoice, yt-dlp, ADB …) auf Updates prüfen und "
+       "aktualisieren, alle oder einen. aktion = stand | pruefen | aktualisieren | fenster. name = Baustein (leer = alle mit Update). Manche starten Jarvis kurz neu, "
+       "das steht in der Antwort. Für Jarvis samt PC und App: alles_aktualisieren.",
+       {"aktion": ("text", True, "stand, pruefen, aktualisieren oder fenster"), "name": ("text", False, "z. B. Ollama")}, "normal")
+async def _t_bausteine(a, ctx):
+    if IS_PC:
+        return {"fehler": "Läuft nur auf dem Server."}
+    akt = _pc_norm(a.get("aktion") or "stand")
+    try:
+        if akt.startswith("fen"):
+            return {"ok": True, "_client": {"show": _bst_show()}}
+        if akt.startswith(("pr", "check", "such")):
+            return {"ok": True, "text": await _bst_pruefen_sagen(60)}
+        if akt.startswith(("akt", "upd", "ern", "inst", "jetzt")):
+            bid = ""
+            if str(a.get("name") or "").strip() and _pc_norm(a["name"]) not in ("alle", "alles"):
+                bid = _bst_find(a["name"])
+                if not bid:
+                    return {"fehler": f"Den Baustein „{str(a['name'])[:40]}“ kenne ich nicht. Es gibt: " + ", ".join(e["name"] for e in _bst_eintraege())}
+            return await bausteine_aktualisieren([bid] if bid else None, (ctx or {}).get("dev", ""))
+        s = await asyncio.to_thread(bausteine_stand)
+        return {"text": _bst_satz(s) if s["t"] else "Noch nicht geprüft.", "geprueft": time.strftime("%d.%m. %H:%M", time.localtime(s["t"])) if s["t"] else "",
+                "bausteine": [f"{z['name']} {z['installiert']}" + (f" (neu: {z['neu']})" if z["neu"] else "") for z in s["zeilen"] if z["installiert"]],
+                "laeuft": [f"{p['name']}: {p['status']}" for p in s["lauf"].get("punkte") or []] if s["lauf"] and not s["lauf"].get("fertig") else []}
+    except Exception as exc:  # noqa: BLE001
+        return {"fehler": str(exc)[:300]}
+
+
+# ---------------- HTTP ----------------
+@app.get("/j/bausteine")
+async def j_bst():
+    return JSONResponse(await asyncio.to_thread(bausteine_stand), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/bausteine")
+async def j_bst_post(request: Request):
+    """{"aktion": "pruefen"} oder {"aktion": "aktualisieren", "ids": [...]} (ids leer = alle mit Update)"""
+    try:
+        b = await request.json()
+        if b.get("aktion") == "pruefen":
+            if not _bst_pruef["laeuft"]:
+                asyncio.create_task(bausteine_pruefen())
+                await asyncio.sleep(0)
+            return {"ok": True}
+        if b.get("aktion") == "aktualisieren":
+            ids = b.get("ids") or None
+            if ids is not None and not (isinstance(ids, list) and all(isinstance(i, str) for i in ids)):
+                return JSONResponse({"fehler": "ids muss eine Liste sein."}, status_code=400)
+            r = await bausteine_aktualisieren(ids, request.headers.get("x-jarvis-device", ""))
+            return JSONResponse(r, status_code=409 if r.get("fehler") else 200)
+        return JSONResponse({"fehler": "Unbekannte Aktion"}, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"fehler": str(exc)[:300] or type(exc).__name__}, status_code=400)
+
+
+@app.get("/j/bausteine/fenster")
+async def j_bst_fenster():
+    return HTMLResponse(_BST_HTML)
+
+
+_BST_HTML = _CA_HTML.split("</style>")[0].replace("<title>Programm-Steuerung", "<title>Updates") + r"""
+.su{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}.su div{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px;color:var(--mut)}.su b{display:block;font-size:20px;color:var(--txt)}
+.z{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}.z:first-of-type{border-top:0}.z>div:first-child{flex:1 1 190px;min-width:0}
+.z .v{flex:0 1 auto;font:12px ui-monospace,Consolas,monospace;overflow-wrap:anywhere}.z details{flex-basis:100%}.z summary{cursor:pointer}.balken{height:7px;border-radius:4px;background:var(--pan2);overflow:hidden;margin:8px 0}.balken i{display:block;height:100%;background:var(--acc);transition:width .4s}
+</style></head><body>
+<div class="top"><h1>Updates</h1><span class="mut" id="kopf"></span></div>
+<div class="wrap"><section class="card"><div class="su" id="su"></div><div class="row" style="margin-top:10px"><button id="b-pruef">Alles prüfen</button><button class="pri" id="b-alle" hidden></button><button id="b-geraete" hidden>PC und App aktualisieren</button></div>
+<div class="mut" id="msg" style="margin-top:8px" role="status"></div></section>
+<section class="card" id="lauf" hidden></section><div id="liste" class="wrap" style="padding:0;width:100%"></div>
+<section class="card"><h2>Gut zu wissen</h2><div class="mut">„Neustart“ heißt: Jarvis ist dafür ein paar Minuten weg und kommt von selbst wieder. Klappt ein Update nicht, bleibt die alte Version.<br>
+„Fest“ heißt: Diese Version ist mit Absicht festgehalten. Neuere kommen geprüft mit einem Jarvis-Update.<br>Per Sprache: „Prüf alles auf Updates“, „Aktualisiere alle Bausteine“, „Aktualisiere Ollama“.</div></section></div>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let D=null,timer,DEV="",OFFEN=new Set(),ALLE=0;try{DEV=localStorage.getItem("jarvis.device")||""}catch{}
+const ST={aktuell:["aktuell","ok"],update:["Update da","warn"],fest:["fest","mut"],unbekannt:["unbekannt","mut"],fehlt:["nicht installiert","mut"],fehler:["nicht abrufbar","bad"]};
+const PS={wartet:["wartet","mut"],"läuft":["läuft","warn"],neustart:["Neustart","warn"],fertig:["fertig","ok"],fehler:["nicht geklappt","bad"]};
+const laeuft=()=>!!(D&&D.lauf&&D.lauf.punkte&&!D.lauf.fertig);
+async function post(b){const r=await fetch("/j/bausteine",{method:"POST",headers:{"content-type":"application/json","x-jarvis-device":DEV},body:JSON.stringify(b)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.fehler||"Das ging nicht (HTTP "+r.status+").");return j;}
+async function laden(){clearTimeout(timer);let weg=false;try{const r=await fetch("/j/bausteine",{cache:"no-store"});const j=await r.json();if(!r.ok||!j.zeilen){weg=true;$("msg").textContent=j.jarvis_wartung?"Jarvis startet neu. "+(j.schritt||""):"Jarvis antwortet gerade nicht.";}else{D=j;malen();}}
+ catch{weg=true;$("msg").textContent=laeuft()?"Jarvis startet neu, das dauert ein paar Minuten …":"Jarvis antwortet gerade nicht.";}
+ if(!weg&&/^Jarvis (startet|antwortet)/.test($("msg").textContent))$("msg").textContent="";
+ timer=setTimeout(laden,weg?4000:laeuft()||D&&D.pruefung.laeuft?1500:20000);}
+const wann=t=>t?new Date(t*1000).toLocaleString("de-DE",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):"noch nie";
+function zeile(z,zu){const s=ST[z.status],fn=z.status==="fest"&&z.neuer;
+ const teile=z.teile.length?`<details data-t="${esc(z.id)}" ${OFFEN.has(z.id)?"open":""}><summary class="mut">Was ist neu?</summary><div class="mut">${z.teile.map(t=>esc(t.name)+(t.neu?` ${esc(t.alt)} → ${esc(t.neu)}`:"")).join("<br>")}</div></details>`:"";
+ return `<div class="z"><div><b>${esc(z.name)}</b><div class="mut">${esc(z.info)}${z.neustart&&z.knopf?" · mit Neustart":""}</div>${z.fest&&z.status!=="fehlt"?`<div class="mut">${esc(z.fest)}</div>`:""}</div>
+ <span class="v">${esc(z.installiert)}${z.neu&&(z.status==="update"||fn)?` → ${esc(z.neu)}`:""}</span><span class="st ${s[1]}">${fn?"fest, neuere da":s[0]}</span>
+ ${z.knopf?`<button data-id="${esc(z.id)}" class="${z.status==="update"?"pri":""}" ${zu?"disabled":""}>${esc(z.knopf)}</button>`:""}${teile}</div>`;}
+function malen(){const Z=D.zeilen,da=Z.filter(z=>z.status!=="fehlt"),up=Z.filter(z=>z.status==="update"&&z.knopf),zu=laeuft(),p=D.pruefung;
+ $("kopf").textContent="Geprüft: "+wann(D.t);
+ $("su").innerHTML=[[D.updates,"Updates"],[da.filter(z=>z.status==="aktuell").length,"aktuell"],[da.filter(z=>z.status==="fest").length,"fest"],[Z.length-da.length,"nicht installiert"]].map(x=>`<div><b>${x[0]}</b>${x[1]}</div>`).join("");
+ $("b-pruef").disabled=p.laeuft||zu;$("b-pruef").textContent=p.laeuft?`Prüfe ${p.fertig} von ${p.von} …`:"Alles prüfen";
+ const neu=up.some(z=>z.neustart);$("b-alle").hidden=!up.length||zu;$("b-alle").textContent=ALLE?(neu?"Ja, mit Neustart aktualisieren":"Ja, aktualisieren"):`Alle ${up.length} aktualisieren`;if(up.length===1&&!ALLE)$("b-alle").textContent=up[0].name+" aktualisieren";
+ const L=D.lauf||{},P=L.punkte||[];$("lauf").hidden=!P.length||(L.fertig&&Date.now()/1000-L.t>86400);
+ if(P.length){const f=P.filter(x=>x.status==="fertig"||x.status==="fehler").length;$("lauf").innerHTML=`<h2>${L.fertig?"Zuletzt aktualisiert":"Läuft gerade"}</h2>${L.fertig?"":`<div class="balken"><i style="width:${Math.round(100*f/P.length)}%"></i></div>`}`+
+  P.map(x=>`<div class="z"><div><b>${esc(x.name)}</b><div class="mut">${esc(x.text)}</div></div><span class="st ${PS[x.status][1]}">${PS[x.status][0]}</span></div>`).join("");}
+ const G=[...new Set(da.map(z=>z.gruppe))],r={update:0,fehler:1,unbekannt:2,aktuell:3,fest:4,fehlt:5},so=(a,b)=>r[a.status]-r[b.status];
+ $("liste").innerHTML=G.map(g=>`<section class="card"><h2>${esc(g)}</h2>${da.filter(z=>z.gruppe===g).sort(so).map(z=>zeile(z,zu)).join("")}</section>`).join("")+
+  (Z.length>da.length?`<section class="card"><h2>Nicht installiert</h2><div class="mut">${Z.filter(z=>z.status==="fehlt").map(z=>esc(z.name)).join(", ")}. Das richtest du im jeweiligen Fenster ein.</div></section>`:"");}
+async function los(b){try{const r=await post(b);$("msg").textContent=r.meldung||"";}catch(e){$("msg").textContent=e.message;}laden();}
+$("b-pruef").onclick=()=>los({aktion:"pruefen"});
+$("b-alle").onclick=()=>{if(!ALLE&&D.zeilen.some(z=>z.status==="update"&&z.neustart)){ALLE=1;malen();setTimeout(()=>{ALLE=0;D&&malen();},6000);return;}ALLE=0;los({aktion:"aktualisieren"});};
+$("liste").onclick=e=>{const b=e.target.closest("button[data-id]");if(!b)return;const z=D.zeilen.find(z=>z.id===b.dataset.id);if(z.neustart&&!b.dataset.ja){b.dataset.ja=1;b.textContent="Ja, mit Neustart";clearTimeout(timer);timer=setTimeout(laden,6000);return;}b.disabled=true;los({aktion:"aktualisieren",ids:[z.id]});};
+document.addEventListener("toggle",e=>{const k=e.target.dataset&&e.target.dataset.t;if(k)e.target.open?OFFEN.add(k):OFFEN.delete(k);},true);
+/* PC-Programm und App aktualisiert das Gerät selbst (Ablauf „Aktualisiere alles“ im HUD) */
+try{const k=parent!==window&&parent.document.getElementById("btn-upd-all2");if(k){$("b-geraete").hidden=false;$("b-geraete").onclick=()=>{$("msg").textContent="Den Fortschritt siehst du oben.";k.onclick();};}}catch{}
+laden();
+</script></body></html>"""
 
 
 for _r in [r for r in app.router.routes[_wk_fallback_index() + 1:] if getattr(r, "path", "") != "/{path:path}"]:
