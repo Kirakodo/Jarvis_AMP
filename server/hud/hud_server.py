@@ -51021,6 +51021,13 @@ def _echo_bericht_deuten(roh: dict, pflege: list[str]) -> list[dict]:
     if "FATAL" in cb or "Exception" in cb:
         m = _re.search(r"(?:FATAL EXCEPTION[^\n]*\n(?:[^\n]*\n){0,2}[^\n]*?(\w+(?:\.\w+)*(?:Exception|Error)[^\n]{0,140}))", cb)
         out.append({"stufe": "bad", "text": "Absturz-Puffer: " + (m.group(1).strip() if m else "Absturz gefunden"), "rat": "Steht in der Datei, Claude/Jarvis kann damit gezielt beheben."})
+    # Sven (27.12.): In den Berichten vom 23./24.12. stürzte der Audio-Dienst 5× in Amazons Klangverarbeitung (libasp) ab, weil sie
+    # 1,5 GB auf einmal wollte. Jarvis-Beendigungen „LOW_MEMORY“ fielen sekundengenau darauf, obwohl 1,5 GB frei waren.
+    ab = len(_re.findall(r"Fatal signal \d+[^\n]*\(audio\.service\)|pid \d+ \(audio\.service\)", cb + "\n" + roh.get("Jarvis-Zeilen", "")))
+    if ab or "libasp.so" in cb:
+        out.append({"stufe": "bad", "text": f"Audio-Dienst {max(ab, 1)}× abgestürzt (Amazons Klangverarbeitung libasp, Fehler im Image)",
+                    "rat": "Liegt nicht an Jarvis. Android startet den Ton neu, Jarvis verbindet Mikro und Ton danach selbst wieder. "
+                           "„LOW_MEMORY“ bei Jarvis ist dann meist eine Folge davon, kein echter Speichermangel."})
     mk = roh.get("App-Version + Mikro", "")
     if "RECORD_AUDIO" in mk and "granted=false" in mk:
         out.append({"stufe": "bad", "text": "Mikrofon ist für Jarvis nicht freigegeben", "rat": "Jarvis gibt es jetzt selbst frei (pm grant bzw. als Geräte-Besitzer)."})
@@ -51131,6 +51138,28 @@ def _echo_speicher(ser: str, sh) -> str:
         "zram ließ sich nicht einschalten."
 
 
+def _echo_securetime(ser: str, sh) -> str:
+    """Sven (27.12.): „Der ganze Echo ist neu gestartet“. Berichte vom 22.–24.12.: Amazons Dienst securetime belegte ab jedem Start
+    dauerhaft einen ganzen CPU-Kern (100–103 %). Er führt einen DRM-Zeitzähler im TEE; das TEE lehnt seine Aufrufe unter LineageOS
+    alle 5 s ab, Widevine L3 braucht ihn nicht (andere MT8163-Images schalten ihn deshalb ganz ab). Jarvis hält ihn mit root an,
+    nur auf MT8163 (Echo Spot & Co.). Gilt bis zum nächsten Start; der Neustart-Wächter macht es danach wieder."""
+    if sh("getprop ro.board.platform", 10).strip() != "mt8163":
+        return ""
+    if sh("getprop init.svc.securetime", 10).strip() != "running":
+        return ""
+    if sh("id -u", 15).strip() != "0":
+        sh("echo_service adb root on", 20)
+        _adb_pc_run(ser, "root", timeout=30)
+        time.sleep(4)
+        _adb_pc_run(ser, "wait-for-device", timeout=40)
+    if sh("id -u", 15).strip() != "0":
+        return ""
+    sh("setprop ctl.stop securetime", 15)
+    time.sleep(2)
+    return "Dauerlast weg: Amazons Dienst securetime (belegte einen ganzen CPU-Kern) angehalten." \
+        if sh("getprop init.svc.securetime", 10).strip() != "running" else ""
+
+
 # ----- Neustart-Wächter (Sven 22.12.: „Der Echo startet immer noch immer wieder neu, prüfe das im Detail und behebe es endgültig“) -----
 # Der PC merkt jeden Neustart des per USB angesteckten Echo/R1: echter Neustart (Kernel-Laufzeit beginnt neu) oder Android-Neustart
 # (system_server neu, Kernel läuft weiter, man sieht ebenfalls das Startlogo). Danach holt er sofort den Grund (Boot-Grund, letzte
@@ -51184,6 +51213,12 @@ def _echo_neustart_deuten(info: dict) -> dict:
     alles = (grund + " " + kmsg[-6000:] + " " + box[-8000:]).lower()
     if info.get("jarvis"):
         return {"art": "jarvis", "text": "Neustart durch Jarvis selbst (" + str(info["jarvis"]) + ")", "rat": "", "heilen": ""}
+    # Sven (27.12.): 23.12. 21:14 stand als „Kernel-Panik“ drin, war aber das Aufspielen des neuen Images (reboot,ota nach reboot,adb).
+    # Der letzte Boot-Grund „reboot,<befehl>“ ist ein gewollter Neustart. „wdt_by_pass_pwk“ meldet MediaTek bei JEDEM Start, kein Watchdog.
+    letzt = str(info.get("boot_reason") or "").strip().lower()
+    if hart and _re.fullmatch(r"reboot,(?:ota|adb|shell|recovery|bootloader|userrequested|fastboot)\S*", letzt):
+        return {"art": "befehl", "text": "Gewollter Neustart (" + letzt + ", z. B. Update oder Befehl), kein Absturz", "rat": "", "heilen": ""}
+    alles = alles.replace("wdt_by_pass_pwk", "")
     if _re.search(r"thermal|overheat|over.?temp|tz_crit|critical temperature|mtktscpu.*shutdown", alles):
         return {"art": "waerme", "text": "Echo hat sich wegen Überhitzung neu gestartet",
                 "rat": "Jarvis dimmt das Display (größte Wärmequelle) und lässt Effekte aus. Echo frei hinstellen, nicht in die Sonne.",
@@ -51201,6 +51236,10 @@ def _echo_neustart_deuten(info: dict) -> dict:
         heil = "sysui" if (info.get("sysui_aus") and (sysui or not box.strip())) else ("apps" if info.get("schlank") else "")
         if info.get("sysui_aus") and sysui:
             txt = "Android ist neu gestartet, weil die abgeschaltete Android-Oberfläche fehlte"
+        elif "outofresources" in alles:
+            return {"art": "android", "text": "Android ist neu gestartet: Grafik-Speicher für Fenster war voll (Surface OutOfResources)",
+                    "rat": "Jarvis zeichnet am Echo sparsam (Ring in Ruhe still, keine 3D-Effekte). Kommt es wieder, steht im Bericht, wer die Fenster belegt.",
+                    "heilen": ""}
         else:
             m = _re.search(r"(?:Exception|Error)[^\n]{0,160}", box)
             txt = "Android ist neu gestartet (system_server abgestürzt)" + (f": {m.group(0)[:160]}" if m else "")
@@ -51298,9 +51337,10 @@ def _echo_boot_pruef(ser: str, name: str) -> None:
         if not alt:
             alle.setdefault("stand", {})[ser] = neu
             _echo_boot_sichern(alle)
-            t = _echo_speicher(ser, sh)
-            if t:
-                _echo_auto_log(name, t)
+            for f in (_echo_speicher, _echo_securetime):
+                t = f(ser, sh)
+                if t:
+                    _echo_auto_log(name, t)
             return
         hart = abs(start - float(alt.get("start") or 0)) > 90
         soft = not hart and pid != alt.get("pid")
@@ -51308,10 +51348,11 @@ def _echo_boot_pruef(ser: str, name: str) -> None:
         _echo_boot_sichern(alle)
         if hart or soft:
             _echo_neustart_erfassen(ser, name, hart)
-        if hart:
-            t = _echo_speicher(ser, sh)
-            if t:
-                _echo_auto_log(name, t)
+        if hart or soft:
+            for f in ((_echo_speicher, _echo_securetime) if hart else (_echo_securetime,)):
+                t = f(ser, sh)
+                if t:
+                    _echo_auto_log(name, t)
     except Exception as exc:  # noqa: BLE001
         print(f"[echo] Neustart-Prüfung {ser}: {exc}", flush=True)
     finally:
