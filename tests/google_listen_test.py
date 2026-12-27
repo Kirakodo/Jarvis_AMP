@@ -30,6 +30,7 @@ import hud_server as h  # noqa: E402
 fehler, rufe = [], []
 KB, KE, KI = "todo.google_keep_baumarkt", "todo.google_keep_einkaufsliste", "todo.google_keep_ideen"
 TA, TW, GR, LO = "todo.meine_aufgaben", "todo.arbeit", "todo.einkaufsliste", "todo.lokal"
+TE = "todo.einkaufszettel"
 listen = {
     KB: ["google_keep_sync", "Google Keep Baumarkt", [("1", "Schrauben", "needs_action", None), ("2", "Leim", "completed", None)]],
     KE: ["google_keep_sync", "Einkaufsliste", []],
@@ -171,20 +172,42 @@ async def main():
         check(h.gl_parse(satz) is None, f"nicht für Google: {satz}")
     check(await h.gl_answer("Schreib Max auf die Liste Unbekannt", dev) is None, "unbekannte Liste ohne Google: weiter wie bisher")
 
-    # Einkaufszettel: Standard bleibt Grocy, Ziel umstellbar
-    await sag("Setz Milch auf die Einkaufsliste")
-    check(drin(GR) == ["Milch"] and not drin(KE), "Einkauf ohne Einstellung weiter in Grocy")
+    # Einkaufszettel: fest die Einkaufsliste in Google Tasks, auch wenn es die von Grocy gibt
+    r = await sag("Setz Milch auf die Einkaufsliste")
+    check("Welche Liste in Google Tasks" in r and "„Arbeit“" in r and not drin(GR), f"keine Einkaufsliste in Tasks: fragen, nicht still Grocy: {r}")
+    r = await sag("Arbeit")
+    check(drin(TW) == ["Milch"] and h._ek_liste() == TW, f"Antwort gemerkt und eingetragen: {r}")
+    listen[TW][2].clear()
+    h._secrets_save({**h._secrets_load(), "ek_ziel": ""})
+    listen[TE] = ["google_tasks", "Einkaufszettel", []]
+    listen["todo.alt"] = ["google_tasks", "Einkaufsliste alt", []]
+    r = await sag("Setz zwei Milch und Brot auf die Einkaufsliste")
+    check(drin(TE) == ["2 Milch", "Brot"] and not drin(GR) and not drin(KE), f"Einkauf in Google Tasks: {r}")
+    listen[TE][2].append(("99", "Eier", "needs_action", None))
+    r = await sag("Was steht auf dem Einkaufszettel?")
+    check("2 Milch, Brot und Eier" in r and ("homeassistant/update_entity", {"entity_id": TE}) in rufe, f"zeigen, vorher aufgefrischt: {r}")
+    await sag("Hake Milch auf der Einkaufsliste ab")
+    check(drin(TE) == ["Brot", "Eier"], "abhaken in Google Tasks")
+    out = await h.TOOLS["einkaufsliste"]["fn"]({"aktion": "hinzufuegen", "produkte": ["Salz"]}, {})
+    check(out.get("ok") and drin(TE)[-1] == "Salz" and not drin(GR), f"Werkzeug der KI: {out}")
+    st["vorlage"] = False
+    h._gl_dom.update(t=0, d={})
+    await sag("Setz Mehl auf die Einkaufsliste")
+    check(drin(TE)[-1] == "Mehl" and not drin(GR), "Herkunft gerade nicht lesbar: trotzdem die bekannte Liste")
+    st["vorlage"] = True
     await sag("Setz Tee auf die Einkaufsliste in Google Notizen")
     check(drin(KE) == ["Tee"], "Einkaufsliste ausdrücklich in Google Notizen")
     r = await sag("Nimm für den Einkauf Google Notizen")
     check(h._ek_liste() == KE, r)
     await sag("Setz Brot auf den Einkaufszettel")
-    check(drin(KE) == ["Tee", "Brot"] and drin(GR) == ["Milch"], "Einkauf jetzt in Google Notizen")
+    check(drin(KE) == ["Tee", "Brot"], "Einkauf jetzt in Google Notizen")
     h._secrets_save({**h._secrets_load(), "ek_ziel": "todo.weg"})
     r = await sag("Setz Reis auf die Einkaufsliste")
-    check("nicht mehr" in r and "Reis" not in drin(GR), r)
+    check("nicht mehr" in r and "Reis" not in drin(GR) + drin(TE), r)
     r = await sag("Einkäufe ab jetzt wieder auf Grocy")
     check(h._ek_liste() == GR, r)
+    r = await sag("Nimm für den Einkauf Google Tasks")
+    check(h._ek_liste() == TE, r)
 
     # Aufgaben abgleichen, Notizen spiegeln
     h.note_add("task", "Reifen wechseln", h.time.time() + 86400)

@@ -13268,7 +13268,7 @@ async def _discover_ha() -> dict:
         _suggest("ha_cal_create", "ha_cal_create", "Eigenen Jarvis-Kalender in Home Assistant anlegen?",
                  "Jarvis hat noch keinen Kalender zum Eintragen. Er kann in Home Assistant einen eigenen Kalender „Jarvis“ anlegen.", {"name": "Jarvis"})
     if todos and not (s.get("ha_todo") or "").strip():
-        for t in [t for t in todos if t not in ("todo.einkaufsliste", _ek_liste()) and "google_keep" not in t][:3]:  # Einkäufe und Notizen sind keine Aufgaben
+        for t in [t for t in todos if "einkauf" not in t and t != _ek_liste() and "google_keep" not in t][:3]:  # Einkäufe und Notizen sind keine Aufgaben
             nm = next((_ha_name(st) for st in _ha_cache["states"] if st["entity_id"] == t), t)
             _suggest("ha_todo_set", f"ha_todo_set:{t}", f"Aufgabenliste „{nm}“ mit Jarvis abgleichen?",
                      f"In Home Assistant gibt es die Liste {t}. Jarvis kann seine Aufgaben jede Minute mit ihr abgleichen.", {"entity": t})
@@ -39197,12 +39197,42 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Regalblick per Spr
 # bleibt eigen: Sie ist gemeint, wenn „Regalblick“ im Satz steht oder es in Home Assistant keine Einkaufsliste gibt.
 # =====================================================================
 EK_LISTE = "todo.einkaufsliste"
-PLAIN_FIELDS |= {"ek_ziel"}   # andere Liste für Einkäufe, z. B. aus Google Notizen (leer = Grocy)
+PLAIN_FIELDS |= {"ek_ziel"}   # fest gewählte Liste für Einkäufe (leer = automatisch)
+# Sven (27.12.): „Einkaufszettel soll jetzt die Liste in Tasks genutzt werden“. Automatisch heißt deshalb: die Einkaufsliste aus
+# Google Tasks. Grocy (EK_LISTE) nur noch, wenn er es wählt oder Home Assistant gar kein Google Tasks hat.
+_ek_auto = ""
+_EK_TASKS = _re.compile(r"einkauf|einkäufe|shopping|supermarkt|lebensmittel|grocer", _re.I)
 
 
 def _ek_liste() -> str:
     e = str(_secrets_load().get("ek_ziel") or "").strip()
-    return e if e.startswith("todo.") else EK_LISTE
+    return e if e.startswith("todo.") else _ek_auto or EK_LISTE
+
+
+async def ek_ziel_finden() -> None:
+    """Ohne feste Wahl die Einkaufsliste in Google Tasks suchen. Unklar = nachfragen, nie still auf eine andere Liste schreiben."""
+    global _ek_auto
+    if str(_secrets_load().get("ek_ziel") or "").startswith("todo."):
+        return
+    try:
+        ls = [li for li in await gl_listen() if li["art"] == "tasks"]
+    except RuntimeError as exc:
+        raise RuntimeError("Home Assistant ist gerade nicht erreichbar, deshalb komme ich nicht an die Einkaufsliste.") from exc
+    if not ls:
+        if _gl_unbekannt():   # Herkunft der Listen nicht lesbar: letzte bekannte Liste nehmen
+            _ek_auto = str(_kv_get("ek_auto", "") or "")
+            if not _ek_auto:
+                raise RuntimeError("Ich kann in Home Assistant gerade nicht sehen, welche Liste aus Google Tasks kommt. Versuch es bitte gleich noch einmal.")
+            return
+        _ek_auto = ""
+        return
+    t = [li for li in ls if _EK_TASKS.search(li["name"])]
+    # Svens Liste heißt „Einkaufszettel“ (27.12.), die geht vor
+    t = [li for li in t if _gl_norm(li["name"]) == "einkaufszettel"] or [li for li in t if _gl_kern(li["name"]) in ("einkauf", "einkaufs", "einkaufen")] or t
+    if len(t) != 1:
+        raise GlFrage(f"Welche Liste in Google Tasks ist dein Einkaufszettel? Es gibt {_gl_aufzaehlen(t or ls)}.")
+    _ek_auto = t[0]["id"]
+    _kv_set("ek_auto", _ek_auto)
 
 
 _EK_WORT = r"einkaufs?(?:liste|zettel)"
@@ -39253,19 +39283,20 @@ async def ek_da() -> bool:
     """Gibt es die Liste in Home Assistant? Gibt es sie, ist aber nicht erreichbar, kommt ein Fehler statt einer falschen Liste."""
     if not _ha_ready():
         return False
+    await ek_ziel_finden()
     try:
         st = await ha_req("GET", "states/" + _ek_liste())
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 404:
             if _ek_liste() != EK_LISTE:   # selbst gewählte Liste weg: sagen, nicht still woanders eintragen
                 raise RuntimeError("Die eingestellte Einkaufsliste gibt es in Home Assistant nicht mehr. Sag zum Beispiel: "
-                                   "Nimm für den Einkauf Google Notizen, oder: Nimm für den Einkauf Grocy.") from exc
+                                   "Nimm für den Einkauf Google Tasks, oder: Nimm für den Einkauf Grocy.") from exc
             return False
         raise RuntimeError("Home Assistant gibt die Einkaufsliste gerade nicht heraus.") from exc
     except httpx.HTTPError as exc:
         raise RuntimeError("Home Assistant ist gerade nicht erreichbar, deshalb komme ich nicht an die Einkaufsliste.") from exc
     if (st or {}).get("state") == "unavailable":
-        raise RuntimeError("Die Einkaufsliste ist gerade nicht erreichbar." + (" Vermutlich läuft Grocy nicht." if _ek_liste() == EK_LISTE else ""))
+        raise RuntimeError("Die Einkaufsliste ist gerade nicht erreichbar." + (" Vermutlich läuft Grocy nicht." if _ek_liste() == EK_LISTE and not _ek_auto else ""))
     return True
 
 
@@ -39284,6 +39315,8 @@ async def ek_machen(aktion: str, was: list[str] | None = None) -> dict:
             raise RuntimeError("Ich kann die Einkaufsliste gerade nicht lesen.") from exc
 
     geaendert, fehlt = [], []
+    if aktion != "hinzufuegen":   # am Handy in Google eingetragen: HA sieht das sonst erst viel später
+        await _gl_auffrischen(_ek_liste())
     if aktion == "hinzufuegen":
         for x in was or []:
             await dienst("add_item", item=x)
@@ -39333,7 +39366,7 @@ async def ek_answer(text: str) -> str | None:
     return " ".join(satz)
 
 
-@_tool("einkaufsliste", "Svens Einkaufsliste (aus Grocy oder die Liste, die er dafür gewählt hat): zeigen, eintragen, abhaken, "
+@_tool("einkaufsliste", "Svens Einkaufsliste (in Google Tasks, außer er hat eine andere Liste gewählt): zeigen, eintragen, abhaken, "
        "streichen. Immer diese nehmen, außer Regalblick ist ausdrücklich gemeint.",
        {"aktion": ("text", True, "zeigen | hinzufuegen | abhaken | entfernen"),
         "produkte": ("liste", False, "ein Eintrag je Produkt, Menge davor, z. B. 2 Milch")}, "normal", group="Einkaufsliste")
@@ -39364,7 +39397,9 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Einkaufsliste per 
         if ans:
             return {"handled": True, "say": ans, "display": ans}
     except RuntimeError as exc:
-        return {"handled": True, "say": str(exc)[:300], "display": str(exc)[:300]}
+        if isinstance(exc, GlFrage):
+            _gl_offen[dev] = {"t": time.time(), "ek": text}
+        return {"handled": True, "say": str(exc)[:600], "display": str(exc)[:600]}
     except Exception as exc:  # noqa: BLE001
         print(f"Einkaufsliste per Sprache: {exc}", flush=True)
     return await _ek_prev_phase2(text, dev)
@@ -85368,7 +85403,7 @@ TOOL_BEREICHE = [
      "Mit Jarvis telefonieren, Jarvis ruft an (sofort, zu einer Uhrzeit, bei Meldungen), Regeln, Ruhezeit, Test, Brücke"),
     ("claude", "Claude (Aufträge & Kosten)", ("claude_",), ("claude", "kosten", "auftrag", "auftraege", "aufträge", "api-kosten"),
      "Claude-API-Kosten, Claude-Aufträge starten/beantworten/stoppen/freigeben"),
-    ("einkaufsliste", "Einkaufsliste", ("einkaufsliste",), ("einkauf", "einkaufen", "einkaufsliste", "einkaufszettel", "grocy"),
+    ("einkaufsliste", "Einkaufsliste", ("einkaufsliste",), ("einkauf", "einkaufen", "einkaufsliste", "einkaufszettel", "grocy", "google", "tasks"),
      "Einkaufsliste: zeigen, eintragen, abhaken, streichen"),
     ("regalblick", "Regalblick", ("regalblick_",), ("regal", "regalblick", "wo liegt", "wo ist mein", "wo sind meine", "gefunden"),
      "Regalblick: Dinge in Regalen suchen, Funde, Liste"),
@@ -87486,7 +87521,7 @@ HA_WISSEN: dict[str, tuple[str, list[str]]] = {
         "Neue Seite freigeben: Seite einschalten, dann je Benutzer freigeben. Neue Seiten zuerst nur für Sven.",
         "Webhook-Adressen, Token und Kennwörter nie anzeigen, vorlesen oder merken. Kennwörter tippt nur Sven.",
         "Portal von außen nicht erreichbar: der Reihe nach DNS-Eintrag, Zertifikat (verlängert sich nachts um 3 Uhr per Automation) und Portal-Status prüfen. Von außen geht es nur über IPv6, ein Test aus einem Netz ohne IPv6 sagt nichts aus.",
-        "Traccar und die Seite „Autos“ hat Sven abbestellt, nicht wieder einbauen. Grocy heißt im Portal „Bestandsliste“. Die Einkaufsliste daraus ist in HA todo.einkaufsliste, Jarvis nutzt dafür das Werkzeug „einkaufsliste“.",
+        "Traccar und die Seite „Autos“ hat Sven abbestellt, nicht wieder einbauen. Grocy heißt im Portal „Bestandsliste“. Die Einkaufsliste daraus ist in HA todo.einkaufsliste. Svens Einkaufszettel ist seit 27.12.2026 aber die Liste in Google Tasks, Jarvis nutzt dafür das Werkzeug „einkaufsliste“.",
         "Die alte Live-Seite auf devsven.de nicht selbst löschen, das entscheidet Sven.",
     ]),
     "lichtvorhang": ("Lichtvorhang (Govee)", [
@@ -127944,18 +127979,33 @@ async def _gl_dienst(name: str, li: dict, **d) -> None:
         raise RuntimeError(f"Das hat nicht geklappt, die Liste „{li['name']}“ nimmt gerade nichts an.") from exc
 
 
+def _gl_unbekannt() -> bool:
+    """Gibt es Listen, deren Herkunft HA nicht verraten hat?"""
+    return any(str(x.get("entity_id", "")).startswith("todo.") and x["entity_id"] not in _gl_dom["d"] for x in _ha_cache["states"])
+
+
+async def _gl_auffrischen(eid: str) -> None:
+    """HA fragt Google nur alle paar Minuten ab. Vor dem Lesen einmal anstoßen, je Liste höchstens alle 30 Sekunden (Keep: 2 Minuten)."""
+    dom = str(_gl_dom["d"].get(eid) or "")
+    if not dom.startswith("google"):
+        return
+    keep = dom == "google_keep_sync"
+    schl = "keep" if keep else eid
+    if time.time() - _gl_frisch.get(schl, 0) < (120 if keep else 30):
+        return
+    _gl_frisch[schl] = time.time()
+    try:
+        await (ha_req("POST", "services/google_keep_sync/request_sync", {}, timeout=8) if keep else
+               ha_req("POST", "services/homeassistant/update_entity", {"entity_id": eid}, timeout=8))
+    except Exception as exc:  # noqa: BLE001 - dann eben der Stand, den HA schon hat
+        print(f"Google-Liste auffrischen: {exc}", flush=True)
+
+
 async def _gl_lesen(li: dict, frisch: bool = False) -> list[dict]:
     if not li["da"]:
         raise RuntimeError(f"Die Liste „{li['name']}“ ist in Home Assistant gerade nicht erreichbar.")
-    # HA fragt Google nur alle paar Minuten ab. Vor dem Lesen einmal anstoßen, höchstens alle 2 Minuten.
-    schl = "keep" if li["dom"] == "google_keep_sync" else li["id"]
-    if frisch and time.time() - _gl_frisch.get(schl, 0) > 120:
-        _gl_frisch[schl] = time.time()
-        try:
-            await (ha_req("POST", "services/google_keep_sync/request_sync", {}, timeout=8) if schl == "keep" else
-                   ha_req("POST", "services/homeassistant/update_entity", {"entity_id": li["id"]}, timeout=8))
-        except Exception as exc:  # noqa: BLE001 - dann eben der Stand, den HA schon hat
-            print(f"Google-Liste auffrischen: {exc}", flush=True)
+    if frisch:
+        await _gl_auffrischen(li["id"])
     try:
         return await _todo_items(li["id"])
     except httpx.HTTPError as exc:
@@ -128051,9 +128101,17 @@ async def gl_einstellen(was: str, wert: str = "") -> str:
         _gl_setzen(**{"g_" + was: t[0]["id"]})
         return f"Neue Einträge in {GL_NAMEN[was]} kommen ab jetzt auf die Liste „{t[0]['name']}“."
     if was == "einkauf":
-        if aus or _re.search(r"grocy|bestandsliste|standard|home\s*assistant", w, _re.I):
+        if _re.search(r"grocy|bestandsliste", w, _re.I):
+            google = {li["id"] for li in await gl_listen()}   # heißt die Google-Liste gleich, bekommt die von Grocy in HA eine Nummer
+            g = [x["entity_id"] for x in await ha_states() if str(x.get("entity_id", "")).startswith(EK_LISTE) and x["entity_id"] not in google]
+            if not g:
+                raise RuntimeError("In Home Assistant gibt es keine Einkaufsliste aus Grocy.")
+            _gl_setzen(ek_ziel=sorted(g)[0])
+            return "Einkäufe gehen ab jetzt auf die Einkaufsliste aus Grocy."
+        if aus or _re.fullmatch(r"standard", w, _re.I):
             _gl_setzen(ek_ziel="")
-            return "Einkäufe gehen wieder auf die Einkaufsliste aus Grocy."
+            await ek_ziel_finden()
+            return "Einkäufe gehen wieder auf die Einkaufsliste in Google Tasks." if _ek_auto else "Einkäufe gehen auf die Einkaufsliste aus Grocy."
         art = "notizen" if _re.search(r"google[\s-]*notiz|keep", w, _re.I) else "tasks" if _re.search(r"google[\s-]*(?:task|aufgabe)", w, _re.I) else ""
         name = _re.sub(r"google[\s-]*(?:notiz(?:en)?|keep|tasks?|aufgaben?)?|^\W*(?:die\s+)?liste\s+|\b(?:in|auf|bei|von)\b", " ", w, flags=_re.I).strip(" „“\"'.")
         ls = await gl_auswahl(art, name)
@@ -128239,7 +128297,12 @@ async def gl_tun(p: dict) -> str:
 async def gl_answer(text: str, dev: str) -> str | None:
     t = (text or "").strip()
     offen = _gl_offen.pop(dev, None)
-    if offen and time.time() - offen["t"] < 120 and len(t) <= 60:
+    if offen and time.time() - offen["t"] < 120 and len(t) <= 60 and "ek" in offen:
+        t2 = _gl_treffer([li for li in await gl_listen() if li["art"] == "tasks"], _re.sub(r"^\W*(?:jarvis\W+)?(?:(?:auf|in|die|der|den|nimm|liste|bitte)\s+)*|\W+$", "", t, flags=_re.I), genau=True)
+        if len(t2) == 1:
+            _gl_setzen(ek_ziel=t2[0]["id"])
+            return f"Gemerkt, „{t2[0]['name']}“ ist ab jetzt dein Einkaufszettel. {await ek_answer(offen['ek']) or ''}".strip()
+    elif offen and time.time() - offen["t"] < 120 and len(t) <= 60:
         name = _re.sub(r"^\W*(?:jarvis\W+)?(?:(?:auf|in|die|der|den|von|nimm|liste|notiz|bitte)\s+)*|\W+$", "", t, flags=_re.I)
         ls = await gl_auswahl(offen["p"]["art"])
         if len(_gl_treffer(ls, name, genau=True)) == 1:
@@ -128341,6 +128404,10 @@ async def _discover_ha() -> dict:  # noqa: F811
         ls = await gl_listen()
     except RuntimeError:
         return out
+    try:
+        await ek_ziel_finden()
+    except RuntimeError:
+        pass
     for li in ls:
         if not li["da"] or li["id"] == _ek_liste() or "einkauf" in _gl_norm(li["name"]):
             continue

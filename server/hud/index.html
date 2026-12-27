@@ -3503,13 +3503,13 @@ body.mobile #holo .ho-tag span{display:none}
         <div class="row" style="margin:0"><label>Automationen aus wiederkehrenden Mustern vorschlagen</label><input type="checkbox" class="switch" data-f="ha_suggest" data-default="1"></div>
         <div><label>Google Notizen: Standard-Liste (leer = Jarvis fragt)</label><input type="text" data-f="g_notizen" list="g-listen-list" placeholder="todo.google_keep_notizen"></div>
         <div><label>Google Tasks: Standard-Liste (leer = Meine Aufgaben)</label><input type="text" data-f="g_tasks" list="g-listen-list" placeholder="todo.meine_aufgaben"></div>
-        <div><label>Einkäufe auf diese Liste (leer = Grocy)</label><input type="text" data-f="ek_ziel" list="g-listen-list" placeholder="todo.einkaufsliste"></div>
+        <div><label>Einkaufszettel (leer = Einkaufsliste in Google Tasks)</label><input type="text" data-f="ek_ziel" list="g-listen-list" placeholder="automatisch"></div>
         <div class="row" style="margin:0"><label>Neue Jarvis-Notizen auch in Google Notizen schreiben</label><input type="checkbox" class="switch" data-f="g_spiegel" data-default="0"></div>
       </div>
       <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="p3-do" data-do="todo-sync">Jetzt abgleichen</button><button class="small-btn" data-act="p3-do" data-do="ha-analyze">Jetzt nach Mustern suchen</button><span class="st"></span></div>
       <details><summary>So funktioniert es</summary><ol>
         <li>Aufgabenliste: In Home Assistant unter Einstellungen → Geräte &amp; Dienste → Entitäten nach „todo.“ suchen und die Entität hier eintragen. Aufgaben gleichen sich jede Minute in beide Richtungen ab.</li>
-        <li>Google Notizen und Google Tasks: Jarvis findet die Listen aus Home Assistant selbst. Per Sprache: „Schreib Schrauben in Google Notizen auf die Liste Baumarkt“, „Neue Google-Aufgabe: Müll rausbringen morgen“, „Was steht in Google Tasks?“, „Nimm für den Einkauf Google Notizen“.</li>
+        <li>Google Notizen und Google Tasks: Jarvis findet die Listen aus Home Assistant selbst. Per Sprache: „Schreib Schrauben in Google Notizen auf die Liste Baumarkt“, „Neue Google-Aufgabe: Müll rausbringen morgen“, „Was steht in Google Tasks?“, „Setz Milch auf die Einkaufsliste“.</li>
         <li>Automationen: Jarvis schaut einmal am Tag ins Logbuch der letzten 14 Tage. Schaltest du etwas oft zur gleichen Zeit von Hand, erscheint ein Vorschlag. Erst mit „Ja“ legt Jarvis die Automation an (Name beginnt mit „Jarvis:“).</li>
         <li>Per Sprache: „Jarvis, erstelle eine Automation, die …“. Jarvis zeigt die Automation und fragt vorher.</li>
         <li>Zum Anlegen braucht das Token Administrator-Rechte in Home Assistant.</li></ol></details>
