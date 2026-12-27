@@ -43,6 +43,7 @@ async function bis(f, ms, was) { const t = Date.now(); for (;;) { try { const x 
       const js = async (f, ...a) => { const r = await c("Runtime.evaluate", { expression: `(${f})(...${JSON.stringify(a)})`, awaitPromise: true, returnByValue: true });
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
       const bild = async n => { if (BILDER) { await warte(700); fs.mkdirSync(BILDER, { recursive: true }); fs.writeFileSync(path.join(BILDER, `${n}-${mob ? "handy" : "pc"}.png`), Buffer.from((await c("Page.captureScreenshot", { format: "png" })).data, "base64")); } };
+      await c("Emulation.setTimezoneOverride", { timezoneId: "Europe/Berlin" });   // wie der Server, sonst ist „morgen“ abends ein anderer Tag
       await c("Page.enable"); await c("Runtime.enable"); await c("Network.enable");
       await c("Page.navigate", { url });
       await bis(() => js(() => typeof HUB !== "undefined" && typeof NTW !== "undefined" && typeof NOSCROLL !== "undefined"), 40000, "HUD geladen"); await warte(BILDER ? 9000 : 1500);
@@ -90,6 +91,11 @@ async function bis(f, ms, was) { const t = Date.now(); for (;;) { try { const x 
       { await in_("Reifen wechseln", ".ntw-tx"); ok(await da('[data-act="ntw-google"]') && !await js(() => !!document.querySelector("#nt-dlg .ntw-b [name=unter]")), `${wo}: Hinweis auf die Anmeldung fehlt`);
         const vor = (await texte()).indexOf("Reifen wechseln"), um = vor ? "ntw-hoch" : "ntw-runter"; await klick(`[data-act="${um}"]`);
         ok(await wahr((n, v) => { const i = [...document.querySelectorAll("#nt-dlg .ntw-e:not(.done) .ntw-tx > span")].findIndex(x => x.textContent === n); return i >= 0 && i !== v; }, "Reifen wechseln", vor), `${wo}: Verschieben um eine Stelle`); }
+
+      /* Neu laden wirft nicht weg, was gerade getippt wurde */
+      if (!await js(() => !!document.querySelector("#nt-dlg .ntw-b"))) await in_("Reifen wechseln", ".ntw-tx");
+      await da(".ntw-b"); await setz(".ntw-b [name=beschreibung]", "Halb getippt"); const lauf = await js(() => { document.querySelector("#nt-dlg .ntw-b").dataset.alt = "1"; return NTW.S.lauf; }); await klick('[data-act="ntw-reload"]');
+      ok(await wahr(n => NTW.S.lauf > n && !document.querySelector("#nt-dlg .ntw-b[data-alt]") && document.querySelector("#nt-dlg .ntw-b [name=beschreibung]").value === "Halb getippt", lauf), `${wo}: Neu laden wirft Getipptes weg`);
 
       /* Mit Google verbunden: Unteraufgaben anlegen, abhaken, mit der Hauptaufgabe löschen und zurückholen */
       await ha("?google=1"); await liste("todo.einkaufszettel"); await liste("todo.meine_aufgaben"); await klick('[data-act="ntw-reload"]'); await hat("Reifen wechseln");
