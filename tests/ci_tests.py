@@ -206,6 +206,7 @@ TESTS: list[dict] = [
     dict(name="Gruppen im Menü selbst einstellen (Designer, Sprache, alle Geräte, Rückgängig)", cmd=[["py", "tests/gruppen_test.py"]], s=60),
     dict(name="Fenster-Design (Server-Fenster nie weiß, gleiche Kopfzeile in allen Gruppen-Fenstern)", cmd=[["py", "tests/fenster_design_test.py"]], s=69),
     dict(name="Postfach (alle Konten: Ordner, Suche, Lesen, Verschieben, Senden, Sprache)", cmd=[["py", "tests/postfach_test.py"]], s=69),
+    dict(name="Amazon-Liefertermine (Mails lesen, Frage per Sprache, Ansage, Teillieferung, Verspätung)", cmd=[["py", "tests/amazon_lieferung_test.py"]], s=65),
     dict(name="Fenster Postfach im echten Browser (PC und Handy)", on="linux", cmd=[["node", "tests/postfach_fenster_test.js"]], s=120),
     dict(name="Fenster Notizen & Aufgaben im echten Browser (Google Tasks, Google Notizen, PC und Handy)", on="linux", cmd=[["node", "tests/notizen_fenster_test.js"]], s=120),
     dict(name="Versandkonto + Mail-Designer", cmd=[["py", "tests/maildesign_test.py"]], s=69),
