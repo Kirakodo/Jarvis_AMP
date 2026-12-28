@@ -31884,7 +31884,7 @@ const DIAG = (() => {
     return `<div class="dg-plan ${wait || ask ? "wait" : ""}"><b>${p.fertig ? "Plan erledigt" : run && !p.wartet ? "Reparatur läuft" : wait ? "Weitermachen" : "Reparatur-Plan"}</b><span class="hint">${done} von ${p.schritte.length} Schritten erledigt${p.wartet ? " · " + E(p.wartet) : ""}</span>
       <ol>${p.schritte.map(s => `<li class="${s.status}"><i>${s.status === "fertig" ? "✓" : s.status === "fehler" ? "!" : s.status === "laeuft" ? "…" : s.status === "frage" ? "?" : s.status === "uebersprungen" ? "–" : "○"}</i>${E(s.name)}${s.neustart ? ' <small class="hint">⟳ Neustart</small>' : ""}${s.ergebnis ? `<small>${E(s.ergebnis)}</small>` : ""}</li>`).join("")}</ol>
       ${run && !p.wartet && S.busy === "plan" && S.live ? progBar(S.live, `Schritt ${done + 1} von ${p.schritte.length}: ${run.name}`)
-        + `<small class="hint">Gesamt: ${Math.round((done + ((S.live.p || 0) / 100)) / p.schritte.length * 100)} %</small>` : ""}
+        + `<small class="hint">Gesamt: ${Math.round((done + ((S.live.p || 0) / 100)) / p.schritte.length * 100)} %</small>${stopBtn(S.live)}` : ""}
       ${ask ? `<div class="wn-row"><button class="small-btn go bad" data-act="dg-resume" data-end="1">Endgültig löschen</button><button class="small-btn" data-act="dg-resume" data-skip="1">Überspringen</button></div>`
         : open && !run ? `<div class="wn-row"><button class="small-btn go" data-act="dg-resume">${wait ? "Jetzt fortsetzen" : "Weiter"}</button><button class="small-btn" data-act="dg-plan-stop">Plan abbrechen</button></div>`
         : !open || p.fertig ? `<div class="wn-row"><button class="small-btn" data-act="dg-plan-stop">Plan schließen</button></div>` : ""}</div>`;
@@ -31907,9 +31907,14 @@ const DIAG = (() => {
       <div class="dg-bar"><i style="width:${pc}%"></i></div>
       <small class="hint">${j && j.schritt && j.schritt !== label ? E(j.schritt) + " · " : ""}${E(r || "Restzeit wird geschätzt …")}${j && j.geschaetzt ? " (geschätzt)" : ""}</small></div>`;
   }
+  /* Laufende Reparatur abbrechen, damit nie etwas ohne Ausweg hängt (Sven 28.12.) */
+  function stopBtn(j) {
+    if (!j || !j.job || S.dev === "app") return "";
+    return `<div class="wn-row"><button class="small-btn" data-act="dg-stop" data-job="${E(j.job)}" ${S.stopp === j.job ? "disabled" : ""}>${S.stopp === j.job ? "Wird abgebrochen…" : "Abbrechen"}</button></div>`;
+  }
   function extra(p) {
     const x = S.extra[p.id]; if (!x) return "";
-    if (x.laeuft) return `<div class="dg-res">${progBar(x.live || { p: 1 }, x.text || "Läuft…")}</div>`;
+    if (x.laeuft) return `<div class="dg-res">${progBar(x.live || { p: 1 }, x.text || "Läuft…")}${stopBtn(x.live)}</div>`;
     let h = `<div class="dg-res ${x.fehler ? "bad" : ""}">${E(x.fehler || x.text || "")}`;
     if (x.details && x.details.length) h += `<ul class="dg-det">${x.details.map(d => `<li>${E(d)}</li>`).join("")}</ul>`;
     if (x.warnung) h += `<p class="dg-warnbox"><svg class="i"><use href="#i-warn"/></svg>${E(x.warnung)}</p>`;
@@ -31977,7 +31982,7 @@ const DIAG = (() => {
         ${f.endgueltig ? `<dt>Endgültig</dt><dd class="bad">Geht nicht über den Papierkorb und lässt sich nicht rückgängig machen.</dd>` : ""}
         ${f.dauer ? `<dt>Dauer</dt><dd>${E(f.dauer)}</dd>` : ""}</dl>
       ${f.gefahr === "hoch" ? `<label class="dg-ok"><input type="checkbox" id="dg-sure"> Ich habe die Risiken gelesen und will das trotzdem.</label>` : ""}
-      <div class="wn-row"><button class="small-btn go ${f.gefahr === "hoch" ? "bad" : ""}" data-act="dg-do" ${f.gefahr === "hoch" || S.busy ? "disabled" : ""}>${S.busy === "fix" ? "Läuft…" : "Jetzt beheben"}</button><button class="small-btn" data-act="dg-cancel">Abbrechen</button></div></div>`;
+      <div class="wn-row"><button class="small-btn go ${f.gefahr === "hoch" ? "bad" : ""}" data-act="dg-do" ${f.gefahr === "hoch" || S.busy ? "disabled" : ""}>${S.busy === "fix" ? "Läuft…" : "Jetzt beheben"}</button>${S.busy === "fix" ? "" : '<button class="small-btn" data-act="dg-cancel">Abbrechen</button>'}</div></div>`;
   }
   async function backups(B) {
     B.innerHTML = '<span class="hint">Lade Sicherungen…</span>';
@@ -32092,6 +32097,7 @@ const DIAG = (() => {
     if (a === "dg-ask") { S.ask = { p: b.dataset.id, f: b.dataset.f }; render(); const c = $(".dg-ask"); if (c) c.scrollIntoView({ block: "nearest", behavior: "smooth" }); return; }
     if (a === "dg-cancel") { S.ask = null; return render(); }
     if (a === "dg-do") return S.ask && !S.busy && doFix(S.ask.p, S.ask.f);
+    if (a === "dg-stop") { S.stopp = b.dataset.job; render(); const j = await call({ aktion: "abbrechen", id: b.dataset.job }); if (j && j.fehler) { S.stopp = ""; toast(j.fehler, "err"); render(); } return; }
     if (a === "dg-safe") return !S.busy && safeAll();
     if (a === "dg-resume") return !S.busy && resume(b.dataset.end ? { endgueltig: true } : b.dataset.skip ? { ueberspringen: true } : {});
     if (a === "dg-plan-stop") { await call({ aktion: "plan_stop" }); S.plan = null; render(); return; }
