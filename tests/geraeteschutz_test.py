@@ -145,7 +145,7 @@ h._r1_tools = h._spot_tools = h._spot_win_drivers = lambda *a, **k: None
 h._r1_download = h._r1_unxz = lambda *a, **k: Path("/fake/image")
 h._spot_image = lambda *a, nur_info=False, **k: {"tag": "neu", "datum": ""} if nur_info else Path("/fake/image")
 h._r1_free_gb = lambda p: 100.0
-h._r1_preloader_port, h._r1_preloader_usb = lambda *a: "", lambda: None
+h._r1_preloader_port, h._r1_preloader_usb, h._r1_preloader_coms = lambda *a: "", lambda: None, lambda: []
 h._t5_konsole_da = lambda *a: False
 h._kn_modem_aus = lambda log: False
 gestartet = []

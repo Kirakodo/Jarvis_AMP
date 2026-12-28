@@ -77768,7 +77768,7 @@ def _r1_check() -> dict:
     st = _r1_state(quick=True)
     return {"os": "windows" if nt else _sys.platform, "arch": arch, "knoten": bool(os.environ.get("JARVIS_HEADLESS") or (Path.home() / ".openjarvis" / "knoten-id").exists()),
             "frei_gb": _r1_free_gb(d), "ordner": str(d), "adb": bool(_r1_tool("adb")), "fastboot": bool(_r1_tool("fastboot")),
-            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": ((_r1_winusb_ok() or _r1_winusb_ok(True)) and not _r1_usbdk()) if nt else True, "treiber_zustimmung": _r1_treiber_zustimmung(), "winusb": _r1_winusb_ok(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""), "fremd": st.get("fremd") or [],
+            "mtk": _r1_mtk_ok(), "usbdk": _r1_usbdk(), "treiber": ((_r1_winusb_ok() or _r1_winusb_ok("com")) and not _r1_usbdk()) if nt else True, "treiber_zustimmung": _r1_treiber_zustimmung(), "winusb": _r1_winusb_ok(), "usbdk_stoert": _r1_usbdk_stoert(), "hinderung": hinderung, "zustand": st["zustand"], "geraet": st.get("geraet", ""), "fremd": st.get("fremd") or [],
             "basis_da": (d / "base" / "system.img").is_file(), "sicherungen": _r1_backups(),
             "job": {k: (_r1_pc["job"] or {}).get(k) for k in ("id", "titel", "fertig", "ok", "prozent", "schritt", "hinweis", "frage", "meldung", "art")}
             if _r1_pc["job"] else None}
@@ -77796,20 +77796,39 @@ def _r1_preloader_port(pids: tuple = ("2000", "20FF")) -> str:
     return ""
 
 
+def _r1_preloader_coms() -> list[tuple[str, str]]:
+    """[(COM-Anschluss, Kennung „2000“/„20FF“)] aller MediaTek-Start-Modus-Anschlüsse."""
+    try:
+        from serial.tools import list_ports  # noqa: PLC0415
+    except ImportError:
+        return []
+    out = []
+    for p in list_ports.comports():
+        if m := _re.search(r"0E8D:(2000|20FF)\b", (p.hwid or "").upper()):
+            out.append((p.device, m.group(1)))
+    return out
+
+
 def _r1_com_fastboot(port: str) -> str:
-    """FASTBOOT über den COM-Anschluss des Start-Modus senden: sofort und nach „READY“ nochmal (der Start-Modus wartet nur kurz).
-    Rückgabe: was der R1 geantwortet hat (Text, kann leer sein). Fehler beim Öffnen gehen als Ausnahme nach oben."""
+    """Wie r1_escape/mtkbootcmd.py und das Rabbit Flash Tool: auf „READY“ vom Start-Modus warten, dann „FASTBOOT“ senden.
+    Kommt kein READY, trotzdem einmal senden. Rückgabe: Antwort des Geräts (Text, kann leer sein). Öffnen-Fehler gehen nach oben."""
     import serial as _ser  # noqa: PLC0415
     with _ser.Serial(port, 115200, timeout=0.05, write_timeout=1) as s:
-        s.write(b"FASTBOOT")
-        got, t0 = b"", time.time()
-        while time.time() - t0 < 1.5 and b"READY" not in got:
+        got, t0, blind = b"", time.time(), False
+        while time.time() - t0 < 2.5:
             got += s.read(64)
-        if b"READY" in got:
-            s.write(b"FASTBOOT")
-            t1 = time.time()
-            while time.time() - t1 < 0.5:
-                got += s.read(64)
+            if b"READY" in got:
+                s.write(b"FASTBOOT")
+                t1 = time.time()
+                while time.time() - t1 < 0.5:
+                    got += s.read(64)
+                break
+            if not blind and time.time() - t0 > 1.0:  # READY kam vielleicht schon vor dem Öffnen: einmal blind senden, weiter lauschen
+                s.write(b"FASTBOOT")
+                blind = True
+        else:
+            if not blind:
+                s.write(b"FASTBOOT")
         return got.decode("latin-1", "replace").strip()
 
 
@@ -78052,13 +78071,12 @@ def _r1_echo_text(echos: list[dict]) -> str:
 def _r1_echo_merken(job: dict, log) -> None:
     """Sven (28.12.): Umflashen MUSS auch über die Dockingstation gehen, an der der Echo mit hängt. Ein Echo am USB ist kein Abbruch:
     Der Geräteschutz schickt jeden Befehl nur an den erkannten R1 (FASTBOOT nur an PID 20FF, adb/fastboot nur an seine Nummer)."""
-    if job.get("echo_gesagt"):
-        return
     try:
         e = _r1_echos()
     except Exception:  # noqa: BLE001
         e = []
-    if e:
+    job.setdefault("echo_serien", set()).update(str(x["serie"]) for x in e if x.get("serie"))
+    if e and not job.get("echo_gesagt"):
         job["echo_gesagt"] = _r1_echo_text(e)
         log("Am USB hängt auch: " + job["echo_gesagt"] + ". Jarvis fasst ihn nicht an, es geht nur an den R1.")
 
@@ -78547,25 +78565,31 @@ R1_ZADIG = ("Sicherer Weg ohne MediaTek-Treiber (Speicherintegrität bleibt an):
             "5) In Jarvis nochmal „R1 zum Jarvis-Gerät machen“. Jarvis erkennt WinUSB selbst und nimmt dann diesen Weg.")
 
 
-def _r1_winusb_ok(ohne_20ff: bool = False) -> bool:
-    """Windows: Ist dem Preloader (0E8D:2000) per Zadig der Microsoft-Treiber WinUSB zugewiesen? Dann geht mtkclient direkt per USB
-    (libusb über WinUSB, kein COM-Anschluss, kein UsbDk, Speicherintegrität darf an bleiben)."""
+def _r1_winusb_ok(art: str | bool = "mtk") -> bool:
+    """Windows: Ist das Jarvis-Treiberpaket für den R1 da? art „mtk“: WinUSB am Start-Modus (0E8D:2000/20FF, mtkclient/USB direkt).
+    art „com“ (Entwicklermodus-Weg): Start-Modus mit dem Microsoft-Treiber usbser als COM-Anschluss, WinUSB nur für Fastboot."""
     if os.name != "nt":
         return False
+    art = "com" if art is True else "mtk" if art is False else art
+    infs = []
     for f in (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "INF").glob("oem*.inf"):
         try:
             b = f.read_bytes()[:200000]
             t = (b.decode("utf-16", "ignore") if b[:2] in (b"\xff\xfe", b"\xfe\xff") else b.decode("latin-1")).lower()
         except OSError:
             continue
-        # 20FF = Preloader-Kennung des Rabbit R1 (ältere Jarvis-INF hatte nur 2000) -> fehlt sie, richtet Jarvis WinUSB neu ein
-        # ohne_20ff (Entwicklermodus-Weg): der Start-Modus des R1 bleibt beim Windows-eigenen usbser (COM), nur Fastboot bekommt WinUSB
+        infs.append(t)
+    com_inf = any("jarvis_r1_winusb" in t and "usbser" in t and "vid_0e8d&pid_2000" in t for t in infs)
+    if (art == "com") != com_inf:
+        return False
+    for t in infs:
         # 0BB4:0C01 (ältere Pakete) traf am 28.12. auch Svens Echo Spot -> solche Pakete gelten als veraltet und werden ersetzt
         if "vid_0bb4&pid_0c01" in t or "vid_18d1&pid_4ee0" not in t or "winusb" not in t:
             continue
-        if ohne_20ff and "jarvis_r1_winusb" in t and "vid_0e8d&pid_20ff" not in t and "vid_0e8d&pid_2000" not in t:
+        if art == "com" and "jarvis_r1_winusb" in t and "vid_0e8d&pid_20ff" not in t and "vid_0e8d&pid_2000" not in t:
             return _r1_ase_ok()
-        if not ohne_20ff and "vid_0e8d&pid_2000" in t and "vid_0e8d&pid_20ff" in t:
+        # 20FF = weitere Start-Modus-Kennung des R1 (ältere Jarvis-INF hatte nur 2000) -> fehlt sie, richtet Jarvis WinUSB neu ein
+        if art == "mtk" and "vid_0e8d&pid_2000" in t and "vid_0e8d&pid_20ff" in t:
             return _r1_ase_ok()
     return False
 
@@ -78615,7 +78639,7 @@ $ErrorActionPreference = 'Continue'
 $t = Join-Path $env:TEMP 'jarvis-r1-winusb'; Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $t | Out-Null; Set-Location $t
 $log = Join-Path $t 'treiber.log'; Set-Content -Path $log -Value "R1-WinUSB $(Get-Date -Format s)"
-$sdk = '__SDK__'; $pnp = "$env:SystemRoot\System32\pnputil.exe"; $ohne = $__OHNE20FF__
+$sdk = '__SDK__'; $pnp = "$env:SystemRoot\System32\pnputil.exe"; $art = '__ART__'; $ohne = ($art -eq 'com')
 if (Get-Service UsbDk -ErrorAction SilentlyContinue) {
   $uc = Join-Path $env:ProgramFiles 'UsbDk Runtime Library\UsbDkController.exe'
   if (Test-Path $uc) { & $uc -u 2>&1 | ForEach-Object { "$_" } | Add-Content $log }
@@ -78627,7 +78651,7 @@ Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | Where-Object { (Select-String -Pa
   & $pnp /delete-driver $_.Name /uninstall /force 2>&1 | Out-Null; Add-Content $log "alter Treiber entfernt: $($_.Name)" }
 Get-PnpDevice | Where-Object InstanceId -match 'VID_0E8D&PID_(0003|2000|2001|201D|20FF|3000)' | ForEach-Object {
   $sv = [string]($_ | Get-PnpDeviceProperty DEVPKEY_Device_Service -ErrorAction SilentlyContinue).Data
-  if ($ohne -and $_.InstanceId -match 'PID_20FF' -and $sv -ieq 'WINUSB') { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "R1-Start-Modus zurück zu Windows (usbser): $($_.InstanceId)" }
+  if ($ohne -and $_.InstanceId -match 'PID_(20FF|2000)' -and $sv -ine 'usbser') { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "Start-Modus bekommt den COM-Treiber (usbser): $($_.InstanceId) (vorher: $sv)" }
   elseif ($sv -ieq 'WINUSB' -and [string]$_.Problem -ne 'CM_PROB_FAILED_START') { Add-Content $log "Anschluss hat schon WinUSB, bleibt: $($_.InstanceId)" }
   else { & $pnp /remove-device $_.InstanceId 2>&1 | Out-Null; Add-Content $log "alter Anschluss entfernt: $($_.InstanceId) ($sv)" } }
 # Windows zieht sonst den Windows-eigenen Treiber (usbser, Microsoft-signiert) dem lokal signierten WinUSB vor, auch wenn unserer genau passt.
@@ -78710,10 +78734,61 @@ Name     = "MediaTek PreLoader (Jarvis WinUSB)"
 NameFb   = "Rabbit R1 Fastboot (Jarvis WinUSB)"
 '@
 # Entwicklermodus-Weg: nur Fastboot bekommt WinUSB, kein MediaTek-Start-Modus (R1 20FF -> usbser/COM, 2000 = auch Echo -> unberührt)
-if ($ohne) { $inf = ($inf -split "`n" | Where-Object { $_ -notmatch 'USB_Install, USB\\VID_0E8D' }) -join "`n"; Add-Content $log "nur Fastboot (Start-Modus bleibt bei Windows)" }
+if ($ohne) { $inf = ($inf -split "`n" | Where-Object { $_ -notmatch 'USB_Install, USB\\VID_0E8D' }) -join "`n"; Add-Content $log "WinUSB nur für Fastboot" }
 Set-Content -Path (Join-Path $t 'jarvis_r1_winusb.inf') -Value $inf -Encoding ASCII
+# Entwicklermodus-Weg: Start-Modus des R1 (0E8D:2000/20FF) als COM-Anschluss mit dem Microsoft-Treiber usbser.sys
+# (wie r1_escape/mtkbootcmd.py und das Rabbit Flash Tool; usbser läuft mit Speicherintegrität, kein MediaTek-Treiber)
+$com = @'
+[Version]
+Signature   = "$Windows NT$"
+Class       = Ports
+ClassGuid   = {4D36E978-E325-11CE-BFC1-08002BE10318}
+Provider    = %Anbieter%
+CatalogFile = jarvis_r1_winusb.cat
+DriverVer   = 12/29/2026,1.0.0.0
+
+[Manufacturer]
+%Anbieter% = Geraete,NTamd64,NTarm64
+
+[Geraete.NTamd64]
+%NameCom% = Com_Install, USB\VID_0E8D&PID_2000
+%NameCom% = Com_Install, USB\VID_0E8D&PID_20FF
+
+[Geraete.NTarm64]
+%NameCom% = Com_Install, USB\VID_0E8D&PID_2000
+%NameCom% = Com_Install, USB\VID_0E8D&PID_20FF
+
+[Com_Install]
+Include   = mdmcpq.inf,usb.inf
+CopyFiles = FakeModemCopyFileSection
+AddReg    = Com_AddReg
+
+[Com_AddReg]
+HKR,,DevLoader,,*ntkern
+HKR,,NTMPDriver,,usbser.sys
+HKR,,EnumPropPages32,,"MsPorts.dll,SerialPortPropPageProvider"
+
+[Com_Install.Services]
+Include    = mdmcpq.inf
+AddService = usbser, 0x00000002, Com_Service
+
+[Com_Service]
+DisplayName    = %Dienst%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\usbser.sys
+LoadOrderGroup = Base
+
+[Strings]
+Anbieter = "Jarvis"
+NameCom  = "MediaTek PreLoader COM (Jarvis, usbser)"
+Dienst   = "USB Serial (Microsoft usbser)"
+'@
+if ($ohne) { Set-Content -Path (Join-Path $t 'jarvis_r1_com.inf') -Value $com -Encoding ASCII; Add-Content $log "Start-Modus: COM-Treiber usbser" }
 $os = '2:6.1,2:6.2,2:6.3,2:10.0'
 $cdf = "[CatalogHeader]`r`nName=jarvis_r1_winusb.cat`r`nResultDir=$t`r`nPublicVersion=0x0000001`r`nEncodingType=0x00010001`r`nCATATTR1=0x10010001:OSAttr:$os`r`n`r`n[CatalogFiles]`r`n<hash>jarvis_r1_winusb.inf=$t\jarvis_r1_winusb.inf`r`n<hash>jarvis_r1_winusb.infATTR1=0x10010001:OSAttr:$os`r`n"
+if ($ohne) { $cdf += "<hash>jarvis_r1_com.inf=$t\jarvis_r1_com.inf`r`n<hash>jarvis_r1_com.infATTR1=0x10010001:OSAttr:$os`r`n" }
 Set-Content -Path (Join-Path $t 'r1.cdf') -Value $cdf -Encoding ASCII
 & (Join-Path $sdk 'makecat.exe') -v (Join-Path $t 'r1.cdf') 2>&1 | ForEach-Object { "$_" } | Add-Content $log
 if (-not (Test-Path (Join-Path $t 'jarvis_r1_winusb.cat'))) { Add-Content $log "makecat fehlgeschlagen"; exit 2 }
@@ -78731,6 +78806,10 @@ $vorher = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name)
 & $pnp /add-driver (Join-Path $t 'jarvis_r1_winusb.inf') /install 2>&1 | ForEach-Object { "$_" } | Add-Content $log
 $c = $LASTEXITCODE; Add-Content $log "pnputil $c"
 if ($c -ne 0 -and $c -ne 259 -and $c -ne 3010) { exit 4 }
+if ($ohne) {
+  & $pnp /add-driver (Join-Path $t 'jarvis_r1_com.inf') /install 2>&1 | ForEach-Object { "$_" } | Add-Content $log
+  $c = $LASTEXITCODE; Add-Content $log "pnputil com $c"
+  if ($c -ne 0 -and $c -ne 259 -and $c -ne 3010) { exit 6 } }
 $neu = @(Get-ChildItem "$env:SystemRoot\INF\oem*.inf" | ForEach-Object Name | Where-Object { $vorher -notcontains $_ })
 Set-Content -Path (Join-Path $t 'neu.txt') -Value ($neu -join "`n")
 & $pnp /scan-devices 2>&1 | Out-Null
@@ -78768,7 +78847,7 @@ def _r1_sdk_tools(job: dict, log, p0: float, p1: float) -> Path:
     return d
 
 
-def _r1_winusb_einrichten(job: dict, log, p0: float, p1: float, ohne_20ff: bool = False) -> None:
+def _r1_winusb_einrichten(job: dict, log, p0: float, p1: float, art: str = "mtk") -> None:
     """WinUSB für den R1 selbst einrichten (statt Zadig). Nur mit Zustimmung, USB-Gegenprüfung, Rückbau bei Störung."""
     sdk = _r1_sdk_tools(job, log, p0, p0 + (p1 - p0) * 0.4)
     vorher = _r1_usb_stand()
@@ -78777,14 +78856,14 @@ def _r1_winusb_einrichten(job: dict, log, p0: float, p1: float, ohne_20ff: bool 
     log("Richte den Microsoft-Treiber WinUSB für den R1 ein (wie Zadig, läuft mit Speicherintegrität) …")
     ok = _r1_dir() / "winusb-r1.ok"
     ok.unlink(missing_ok=True)
-    _r1_ps_admin(R1_WIN_WINUSB.replace("__SDK__", str(sdk)).replace("__OK__", str(ok)).replace("__OHNE20FF__", "true" if ohne_20ff else "false"),
+    _r1_ps_admin(R1_WIN_WINUSB.replace("__SDK__", str(sdk)).replace("__OK__", str(ok)).replace("__ART__", "com" if art == "com" else "mtk"),
                  "winusb-r1.ps1")
     job["hinweis"] = ""
     tlog = Path(os.environ.get("TEMP") or _tempfile.gettempdir()) / "jarvis-r1-winusb" / "treiber.log"
     for z in (tlog.read_text(encoding="utf-8", errors="replace").splitlines() if tlog.is_file() else [])[-12:]:
         if z.strip():
             log("  " + z.strip())
-    if not ok.is_file() or not _r1_winusb_ok(ohne_20ff):
+    if not ok.is_file() or not _r1_winusb_ok(art):
         raise RuntimeError("Der USB-Treiber WinUSB für den R1 ist nicht eingerichtet (Abfrage abgelehnt? Details im Protokoll). "
                            "Bitte nochmal umflashen und bei Windows „Ja“ wählen.")
     bad: list[str] = []
@@ -78861,7 +78940,7 @@ def _r1_win_treiber(job: dict, log, p0: float, p1: float) -> None:
     log("Treiber bereit, alle USB-Geräte gehen weiter.", p1)
 
 
-def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok: bool = False, pruefen: bool = True, dev: bool = False) -> None:
+def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok: bool = False, pruefen: bool = True, art: str = "mtk") -> None:
     """mtkclient, pyserial, pyusb, adb/fastboot und (Windows) UsbDk einrichten (mtk=False: ohne mtkclient, z. B. Echo Spot).
     pruefen=False: nur adb, das geht auch an Computern, die den R1 nicht umflashen können (z. B. Windows mit ARM-Prozessor)."""
     c = _r1_check() if pruefen else {"hinderung": ""}
@@ -78903,8 +78982,9 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok
         (_r1_dir() / "treiber-zustimmung.ok").write_text(time.strftime("%Y-%m-%d %H:%M"), encoding="utf-8")
     treiber_ok = treiber_ok or (mtk and _r1_treiber_zustimmung())
     job["treiber_ok"] = treiber_ok
-    if os.name == "nt" and mtk and dev and _r1_winusb_ok(True) and not _r1_usbdk():
-        log("Treiber für den Entwicklermodus-Weg bereit: Start-Modus über den Windows-eigenen Treiber (COM), Fastboot über WinUSB.")
+    dev = art == "com"
+    if os.name == "nt" and mtk and dev and _r1_winusb_ok("com") and not _r1_usbdk():
+        log("Treiber bereit: Start-Modus als COM-Anschluss (Microsoft usbser), Fastboot über WinUSB.")
     elif os.name == "nt" and mtk and not dev and _r1_winusb_ok() and not _r1_usbdk():
         log("WinUSB-Treiber für den R1 gefunden: Jarvis spricht den R1 direkt per USB an, ohne MediaTek-Treiber.")
     elif os.name == "nt" and mtk:
@@ -78914,9 +78994,9 @@ def _r1_tools(job: dict, log, p0: float, p1: float, mtk: bool = True, treiber_ok
                                "Zustimmung: im Fenster „R1 zum Jarvis-Gerät machen“ wählen und mit „Umflashen“ bestätigen. "
                                "Danach fragt Jarvis an diesem PC nicht mehr.")
         if dev:  # Sven 28.12.: WinUSB startete am Start-Modus zu langsam (NotImplementedError) -> dort Windows-eigener usbser
-            log("Entwicklermodus-Weg: Der Start-Modus des R1 bekommt wieder den schnellen Windows-eigenen Treiber (COM), "
-                "nur Fastboot behält WinUSB.")
-        _r1_winusb_einrichten(job, log, p0 + (p1 - p0) * 0.7, p0 + (p1 - p0) * 0.98, ohne_20ff=dev)
+            log("Der Start-Modus des R1 bekommt den Microsoft-Treiber usbser (COM-Anschluss wie beim Rabbit Flash Tool), "
+                "Fastboot bekommt WinUSB.")
+        _r1_winusb_einrichten(job, log, p0 + (p1 - p0) * 0.7, p0 + (p1 - p0) * 0.98, art=art)
         job["treiber_neu"] = True
     log("Werkzeuge bereit.", p1)
 
@@ -79464,8 +79544,8 @@ def _r1_flash_mtk(job: dict, log, d: Path, backup: bool, an: str) -> Path | None
     return bdir
 
 
-def _r1_mtk_usb_ids() -> set[str]:
-    """Gerade vorhandene MediaTek-USB-Geräte (VID 0E8D) laut Betriebssystem, z. B. „0E8D:20FF“. Nur zum Protokollieren."""
+def _r1_usb_instanzen() -> set[str]:
+    """Gerade vorhandene USB-Geräte laut Betriebssystem als „USB\\VID_xxxx&PID_yyyy\\SERIE“ (groß). Schnell, nur lesen."""
     out: set[str] = set()
     try:
         if os.name == "nt":
@@ -79475,19 +79555,44 @@ def _r1_mtk_usb_ids() -> set[str]:
             if cm.CM_Get_Device_ID_List_SizeW(ctypes.byref(n), "USB", 0x101) == 0:
                 buf = ctypes.create_unicode_buffer(n.value + 1)
                 if cm.CM_Get_Device_ID_ListW("USB", buf, n.value, 0x101) == 0:
-                    for i in buf[:n.value].split("\0"):
-                        if m := _re.match(r"USB\\VID_0E8D&PID_([0-9A-F]{4})(?![&\\]MI_)", i, _re.I):
-                            out.add("0E8D:" + m.group(1).upper())
+                    out = {i.upper() for i in buf[:n.value].split("\0") if i}
         elif Path("/sys/bus/usb/devices").is_dir():
             for d in Path("/sys/bus/usb/devices").iterdir():
                 try:
-                    if (d / "idVendor").read_text().strip().lower() == "0e8d":
-                        out.add("0E8D:" + (d / "idProduct").read_text().strip().upper())
+                    v, pr = (d / "idVendor").read_text().strip(), (d / "idProduct").read_text().strip()
                 except OSError:
                     continue
+                try:
+                    se = (d / "serial").read_text().strip()
+                except OSError:
+                    se = d.name
+                out.add(f"USB\\VID_{v}&PID_{pr}\\{se}".upper())
     except Exception:  # noqa: BLE001
         pass
     return out
+
+
+def _r1_mtk_usb_ids(inst: set[str] | None = None) -> set[str]:
+    """Gerade vorhandene MediaTek-USB-Geräte (VID 0E8D), z. B. „0E8D:20FF“."""
+    out: set[str] = set()
+    for i in (_r1_usb_instanzen() if inst is None else inst):
+        if m := _re.match(r"USB\\VID_0E8D&PID_([0-9A-F]{4})(?![&\\]MI_)", i, _re.I):
+            out.add("0E8D:" + m.group(1).upper())
+    return out
+
+
+def _r1_echo_wache(job: dict, inst: set[str] | None = None) -> str:
+    """Darf Jarvis an MediaTek 0E8D:2000 senden? Diese Kennung hat auch der Echo Spot im Start-Modus.
+    Nur wenn jeder Echo, den Jarvis in diesem Lauf am USB gesehen hat, gerade noch normal (mit seiner Seriennummer) am USB hängt:
+    dann kann das neue 2000-Gerät nicht der Echo sein. Rückgabe: "" = frei, sonst der Grund."""
+    serien = job.get("echo_serien") or set()
+    if not serien:
+        return ""
+    inst = _r1_usb_instanzen() if inst is None else inst
+    if not inst:
+        return "USB-Liste nicht lesbar"
+    fehlt = [x for x in serien if not any(i.endswith("\\" + x.upper()) for i in inst)]
+    return ("Echo nicht mehr normal am USB (" + ", ".join(sorted(fehlt)) + ")") if fehlt else ""
 
 
 R1_DEV_HINWEIS = ("R1 ausschalten (Einstellungen › Ausschalten), USB-Kabel abziehen, bis der Bildschirm dunkel ist, wieder einstecken. "
@@ -79495,59 +79600,116 @@ R1_DEV_HINWEIS = ("R1 ausschalten (Einstellungen › Ausschalten), USB-Kabel abz
 R1_PRELOADER_PID = 0x20FF  # Start-Modus des Rabbit R1 (Echo/andere MediaTek-Geräte: 2000) -> nur an diese Kennung FASTBOOT senden
 
 
-def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
-    """Entwicklermodus-Weg: R1 per adb in den Bootloader (fastboot) schicken oder warten, bis er dort ist (Rabbit Flash Tool)."""
+R1_FANG = {  # Wege in den Fastboot-Modus (Knöpfe im R1-Fenster, nacheinander testbar)
+    "auto": "Automatisch (COM, dann USB direkt)",
+    "com": "COM-Anschluss wie das Rabbit Flash Tool",
+    "usb": "USB direkt (WinUSB/libusb)",
+    "browser": "Offizielles Rabbit Flash Tool im Browser",
+    "fastboot": "R1 ist schon im Fastboot-Modus",
+}
+R1_FLASH_TOOL_URL = "https://rabbit-hmi-oss.github.io/flashing/"
+
+
+def _r1_fang_einmal(job: dict, log, fang: str, merk: dict) -> bool:
+    """Ein Blick (~0,03 s) nach dem Start-Modus des R1 und, wenn er da ist, FASTBOOT senden. True = gesendet.
+    20FF = nur der R1. 2000 = R1 oder Echo im Start-Modus -> nur mit Echo-Wache (_r1_echo_wache)."""
+    inst = _r1_usb_instanzen()
+    ids = _r1_mtk_usb_ids(inst)
+    if neu := ids - merk["gesehen"]:
+        merk["gesehen"] |= neu
+        log("USB neu: " + ", ".join(sorted(neu)) + (" (Start-Modus)" if neu & {"0E8D:20FF", "0E8D:2000"} else " (anderer MediaTek-Modus, wird nicht angefasst)"))
+    merk["gesehen"] &= ids
+    if "0E8D:2000" not in ids:
+        merk["alt2000"] = False
+    if not ids & {"0E8D:20FF", "0E8D:2000"}:
+        return False
+    pids = ["20FF"]
+    if "0E8D:2000" in ids:
+        if grund := ("schon vor dem Start da, erst nach neuem Einstecken" if merk.get("alt2000") else _r1_echo_wache(job, inst)):
+            if merk.get("wache") != grund:
+                merk["wache"] = grund
+                log(f"0E8D:2000 nicht angefasst: {grund}. Das könnte der Echo im Start-Modus sein.")
+        else:
+            pids.append("2000")
+    if fang in ("auto", "com"):
+        for port, pid in _r1_preloader_coms():
+            if pid not in pids:
+                continue
+            merk["n"] += 1
+            try:
+                antw = _r1_com_fastboot(port)
+                log(f"Start-Modus 0E8D:{pid} an {port}: FASTBOOT gesendet" + (f", Antwort: {antw[:40]}" if antw else ", keine Antwort") + ".")
+                return True
+            except Exception as exc:  # noqa: BLE001
+                msg = f"{port} {type(exc).__name__}: {str(exc)[:140]}"
+                if msg != merk["fehler"]:
+                    merk["fehler"] = msg
+                    log("Start-Modus erkannt, COM-Anschluss ging nicht: " + msg)
+        if fang == "com":
+            if not merk.get("kein_com") and time.time() - merk.setdefault("seit", time.time()) > 0.8:
+                merk["kein_com"] = True
+                tr = [x for x in _r1_com_treiber() if _re.search(r"PID_(20FF|2000)", str(x.get("id", "")).upper())] if os.name == "nt" else []
+                log("Start-Modus da, aber kein COM-Anschluss. Treiber: " + ("; ".join(
+                    f"{x.get('id')} = {x.get('dienst') or 'keiner'}" + (f" ({x.get('problem')})" if x.get("problem") else "") for x in tr[:4]) or "keiner gefunden"))
+            return False
+    if fang in ("auto", "usb"):
+        udev = _r1_preloader_usb()
+        if udev is not None and f"{udev.idProduct:04X}" in pids:
+            merk["n"] += 1
+            try:
+                _r1_usb_fastboot(udev, senden_ohne_ready=True)
+                log(f"Start-Modus 0E8D:{udev.idProduct:04X} per USB direkt: FASTBOOT gesendet.")
+                return True
+            except Exception as exc:  # noqa: BLE001
+                msg = f"{type(exc).__name__}: {str(exc)[:140]}"
+                if msg != merk["fehler"]:
+                    merk["fehler"] = msg
+                    log("Start-Modus erkannt, FASTBOOT per USB ging nicht: " + msg)
+                    if os.name == "nt" and not job.get("pl_treiber_gesagt"):
+                        job["pl_treiber_gesagt"] = True
+                        tr = [x for x in _r1_com_treiber() if _re.search(r"PID_(20FF|2000)", str(x.get("id", "")).upper())]
+                        log("Treiber am Start-Modus: " + ("; ".join(f"{x.get('id')} = {x.get('dienst') or 'keiner'}"
+                                                                   + (f" ({x.get('problem')})" if x.get("problem") else "") for x in tr[:4]) or "keiner gefunden"))
+    return False
+
+
+def _r1_dev_fastboot(job: dict, log, wait: float = 1800, fang: str = "auto") -> None:
+    """Entwicklermodus-Weg: R1 in den Fastboot-Modus bringen. fang = welcher Weg (R1_FANG), Sven testet sie nacheinander."""
+    fang = fang if fang in R1_FANG else "auto"
     t0, gesagt, gesendet, versuche, z, m = time.time(), "", 0.0, 0, _ziel("r1"), _geraeteschutz()
-    fehler_pl, n_pl = "", 0
-    mtk_gesehen: set[str] = set()
-    job["hinweis"] = R1_DEV_HINWEIS
-    log("Warte auf den R1. Jarvis fängt ihn beim Einstecken im Start-Modus ab und schaltet ihn selbst in den Fastboot-Modus "
-        "(wie das Rabbit Flash Tool, nur aus Jarvis). Läuft rabbitOS mit USB-Debugging, geht es auch per adb.")
+    merk: dict = {"gesehen": _r1_mtk_usb_ids(), "fehler": "", "n": 0}
+    merk["alt2000"] = "0E8D:2000" in merk["gesehen"]
+    _r1_echo_merken(job, log)  # Echos am USB merken, bevor der R1 kommt (Wache für 0E8D:2000)
+    log(f"Weg in den Fastboot-Modus: {R1_FANG[fang]}.")
+    if fang == "browser":
+        job["hinweis"] = ("Am PC öffnet sich das Rabbit Flash Tool (Chrome/Edge). Dort den R1 verbinden und bis zum Fastboot-Modus gehen, "
+                          "nichts anderes flashen. Ist er im Fastboot-Modus: den Browser-Tab schließen, Jarvis macht weiter.")
+        try:
+            import webbrowser  # noqa: PLC0415
+            webbrowser.open(R1_FLASH_TOOL_URL)
+            log("Rabbit Flash Tool geöffnet: " + R1_FLASH_TOOL_URL)
+        except Exception as exc:  # noqa: BLE001
+            log(f"Browser ging nicht auf ({exc}). Bitte selbst öffnen: {R1_FLASH_TOOL_URL}")
+    elif fang == "fastboot":
+        job["hinweis"] = "R1 im Fastboot-Modus anstecken. Jarvis wartet und macht dann weiter."
+    else:
+        job["hinweis"] = R1_DEV_HINWEIS
+        log("Warte auf den R1. Jarvis fängt ihn beim Einstecken im Start-Modus ab und schaltet ihn selbst in den Fastboot-Modus.")
+    if merk["gesehen"]:
+        log("MediaTek schon vorher am USB (wird nicht angefasst, bis es neu erscheint): " + ", ".join(sorted(merk["gesehen"])))
     while time.time() - t0 < wait:
         if job.get("abbrechen") and job.get("abbrechbar", True):
             raise _R1Stop()
-        # ~2 s lang alle 0,03 s nach dem Start-Modus des R1 schauen (er zeigt ihn nur kurz), dann einmal adb/fastboot fragen
+        # ~2 s lang alle 0,03 s nach dem Start-Modus schauen (er zeigt sich nur kurz), dann einmal adb/fastboot fragen
         t1 = time.time()
-        while time.time() - t1 < 2:
-            if neu := _r1_mtk_usb_ids() - mtk_gesehen:  # Diagnose: was meldet Windows beim Einstecken (Start-Modus = 0E8D:20FF)?
-                mtk_gesehen |= neu
-                log("USB neu: " + ", ".join(sorted(neu)) + (" (Start-Modus des R1)" if "0E8D:20FF" in neu else " (nicht der R1-Start-Modus, wird nicht angefasst)"))
-            port = _r1_preloader_port(("20FF",))
-            if port:
-                n_pl += 1
-                try:
-                    antw = _r1_com_fastboot(port)
-                    log(f"R1 im Start-Modus erkannt ({port}): FASTBOOT gesendet" + (f", Antwort: {antw[:40]}" if antw else "") + ".")
-                    job["hinweis"] = "Gleich im Fastboot-Modus …"
-                    time.sleep(1.5)
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    msg = f"{port} {type(exc).__name__}: {str(exc)[:140]}"
-                    if msg != fehler_pl:
-                        fehler_pl = msg
-                        log("Start-Modus erkannt, COM-Anschluss ging nicht: " + msg)
-                time.sleep(0.03)
-                continue
-            udev = _r1_preloader_usb()
-            if udev is not None and udev.idProduct == R1_PRELOADER_PID:
-                n_pl += 1
-                try:
-                    _r1_usb_fastboot(udev, senden_ohne_ready=True)
-                    log("R1 im Start-Modus erkannt: FASTBOOT gesendet.")
-                    job["hinweis"] = "Gleich im Fastboot-Modus …"
-                    time.sleep(1.5)
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    msg = f"{type(exc).__name__}: {str(exc)[:140]}"
-                    if msg != fehler_pl:
-                        fehler_pl = msg
-                        log("Start-Modus erkannt, FASTBOOT ging nicht: " + msg)
-                        if os.name == "nt" and not job.get("pl_treiber_gesagt"):  # einmal: welcher Treiber hängt am Start-Modus (kein COM?)
-                            job["pl_treiber_gesagt"] = True
-                            tr = [x for x in _r1_com_treiber() if "PID_20FF" in str(x.get("id", "")).upper()]
-                            log("Treiber am Start-Modus: " + ("; ".join(f"{x.get('id')} = {x.get('dienst') or 'keiner'}"
-                                                                       + (f" ({x.get('problem')})" if x.get("problem") else "") for x in tr[:4]) or "keiner gefunden"))
+        while fang not in ("browser", "fastboot") and time.time() - t1 < 2:
+            if _r1_fang_einmal(job, log, fang, merk):
+                job["hinweis"] = "Gleich im Fastboot-Modus …"
+                time.sleep(1.5)
+                break
             time.sleep(0.03)
+        if fang in ("browser", "fastboot"):
+            time.sleep(2)
         st = _r1_state()
         zs = st["zustand"]
         _r1_echo_merken(job, log)  # ein Echo am USB (z. B. an der Dockingstation) bleibt unberührt, kein Abbruch
@@ -79582,8 +79744,10 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
             c, out = _r1_adb("reboot", "bootloader", timeout=30)
             if c != 0:
                 log("adb reboot bootloader: " + out.strip()[-200:])
-    raise RuntimeError("Der R1 kam nicht in den Fastboot-Modus" + (f" (Start-Modus {n_pl}-mal gesehen, letzter Fehler: {fehler_pl})" if n_pl else
-                       " (Start-Modus nie gesehen: Datenkabel? anderer USB-Anschluss?)")
+    n_pl, fehler_pl = merk["n"], merk["fehler"]
+    raise RuntimeError(f"Der R1 kam nicht in den Fastboot-Modus (Weg: {R1_FANG[fang]}" + (f", Start-Modus {n_pl}-mal gesehen, letzter Fehler: {fehler_pl})" if n_pl else
+                       ")" if fang in ("browser", "fastboot") else
+                       ", Start-Modus nie abgefangen: Datenkabel? anderer USB-Anschluss? nächsten Knopf probieren)")
                        + (f". Am USB war nur zu sehen: {job['echo_gesagt']}, der bleibt unberührt" if job.get("echo_gesagt") else "")
                        + ". Bitte das Protokoll an Claude schicken.")
 
@@ -79592,7 +79756,9 @@ def _r1_flash(job: dict, log, a: dict) -> str:
     d = _r1_dir()
     backup = bool(a.get("sicherung"))
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
-    _r1_tools(job, log, 1, 6, treiber_ok=bool(a.get("treiber_ok")), dev=str(a.get("weg") or "") == "entwickler")
+    dev = str(a.get("weg") or "") == "entwickler"
+    fang = str(a.get("fang") or "auto") if dev else ""
+    _r1_tools(job, log, 1, 6, treiber_ok=bool(a.get("treiber_ok")), art="mtk" if not dev or fang == "usb" else "com")
     _r1_echo_merken(job, log)
     need = 5.0 + (R1_BACKUP_GB if backup else 0) - (3.5 if (d / "base" / "system.img").is_file() else 0)
     if _r1_free_gb(d) < need:
@@ -79616,7 +79782,7 @@ def _r1_flash(job: dict, log, a: dict) -> str:
                 "offiziellen Rabbit Flash Tool.")
         job["sicherung"], job["weg_dev"] = False, True
         _r1_step(job, log, "In den Fastboot-Modus", 54, R1_DEV_HINWEIS)
-        _r1_dev_fastboot(job, log)
+        _r1_dev_fastboot(job, log, fang=fang)
         job["hinweis"] = ""
         job["abbrechbar"] = False
     else:
@@ -79854,7 +80020,7 @@ def _geraete_wlan_name() -> str:
 
 
 async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: str = "", ssid: str = "", passwort: str = "",
-                   url: str = "", name: str = "", treiber_ok: bool = False, weg: str = "auto") -> dict:
+                   url: str = "", name: str = "", treiber_ok: bool = False, weg: str = "auto", fang: str = "auto") -> dict:
     j = _r1_srv.get("job")
     if j and not j.get("fertig") and time.time() - j.get("seen", j.get("t", 0)) < 120:
         raise RuntimeError(f"Am R1 läuft schon etwas ({j.get('titel')}, {j.get('prozent', 0)} %).")
@@ -79874,7 +80040,8 @@ async def r1_start(dev: str, art: str = "flash", sicherung: bool = True, ziel: s
             up = PREFS_UPSTREAM or ""
         ssid, passwort = _geraete_wlan(ssid, passwort)
         args = {"sicherung": bool(sicherung), "ssid": ssid, "passwort": passwort, "einmal": r1_once_new(), "zeitzone": "Europe/Berlin",
-                "treiber_ok": bool(treiber_ok), "weg": weg if weg in ("auto", "entwickler", "mtk") else "auto"}
+                "treiber_ok": bool(treiber_ok), "weg": weg if weg in ("auto", "entwickler", "mtk") else "auto",
+                "fang": fang if fang in R1_FANG else "auto"}
         args["url"] = up
         args["fp"] = _r1_server_fp(up)
         action = "r1_flash" if art == "flash" else "r1_einrichten"
@@ -79983,7 +80150,8 @@ async def r1_post(request: Request):
             return JSONResponse(await r1_start(dev, {"start": "flash", "einrichten": "setup", "wiederherstellen": "restore"}[a],
                                                bool(d.get("sicherung", True)), str(d.get("ziel") or ""), str(d.get("ssid") or "")[:64],
                                                str(d.get("passwort") or "")[:128], name=str(d.get("sicherung_name") or ""),
-                                               treiber_ok=d.get("treiber_ok") is True, weg=str(d.get("weg") or "auto")))
+                                               treiber_ok=d.get("treiber_ok") is True, weg=str(d.get("weg") or "auto"),
+                                               fang=str(d.get("fang") or "auto")))
         if a == "usbdk_entfernen":
             return JSONResponse(await _esp_pc_only(dev, "r1_usbdk_entfernen", {}, 30, target=str(d.get("ziel") or "")))
         if a == "abbrechen":
@@ -80026,12 +80194,14 @@ async def _t_r1_usbdk_entfernen(a, ctx):
        "einrichten. LÖSCHT den R1 und ersetzt rabbitOS. sicherung=true (Standard, empfohlen) sichert vorher alles (~11 GB) für ein Zurück. "
        "ziel nur, wenn der Nutzer ein bestimmtes Gerät nennt (z. B. Knoten-Name).",
        {"sicherung": ("text", False, "ja|nein, Standard ja"), "ziel": ("text", False, ""),
-        "weg": ("text", False, "auto|entwickler (offizieller Rabbit-Entwicklermodus: per adb/fastboot, ohne Start-Modus und ohne Sicherung)|mtk")},
+        "weg": ("text", False, "auto|entwickler (offizieller Rabbit-Entwicklermodus: per adb/fastboot, ohne Start-Modus und ohne Sicherung)|mtk"),
+        "fang": ("text", False, "nur bei weg=entwickler, wie er in den Fastboot-Modus kommt: auto|com|usb|browser|fastboot")},
        "kritisch", group=_R1G)
 async def _t_r1_umflashen(a, ctx):
     sich = str(a.get("sicherung") or "ja").strip().lower() not in ("nein", "false", "0", "aus", "ohne")
     try:
-        r = await r1_start((ctx or {}).get("dev", ""), "flash", sich, str(a.get("ziel") or ""), weg=str(a.get("weg") or "auto").strip().lower())
+        r = await r1_start((ctx or {}).get("dev", ""), "flash", sich, str(a.get("ziel") or ""), weg=str(a.get("weg") or "auto").strip().lower(),
+                           fang=str(a.get("fang") or "auto").strip().lower())
     except (RuntimeError, ValueError) as exc:
         return {"fehler": str(exc)}
     return {**r, "_client": {"r1": {"open": True}}}

@@ -355,72 +355,119 @@ check(j.get("ok") is False and "Device modification" in (j.get("meldung") or "")
       f"nicht entsperrbar -> klare Meldung, nichts gelöscht: {j.get('meldung')}")
 
 # ------------------------------------------------------------------ 1c) Entwicklermodus: Jarvis fängt den R1 im Start-Modus ab (ohne Flash Tool)
-LOG.unlink(missing_ok=True)
-STATE.unlink()
-state(mode="aus")
-_pl, _fb, _gesendet = h._r1_preloader_usb, h._r1_usb_fastboot, []
-
-
 class _PLDev:
     def __init__(self, pid):
         self.idProduct = pid
 
 
-_folge = [_PLDev(0x2000), _PLDev(0x2000), _PLDev(0x20FF)]  # erst ein anderes MediaTek-Gerät (z. B. Echo), dann der R1
-h._r1_preloader_usb = lambda: _folge.pop(0) if _folge else None
+ECHO_USB = "USB\\VID_0BB4&PID_0C01\\G0K0ECHO"
+PL2000, PL20FF = "USB\\VID_0E8D&PID_2000\\5&2536F4B5&0&1", "USB\\VID_0E8D&PID_20FF\\919129A67160012003D7"
+_usb = {"seq": [], "jetzt": set()}
+
+
+def _fake_inst():
+    if len(_usb["seq"]) > 1:
+        _usb["jetzt"] = _usb["seq"].pop(0)
+    elif _usb["seq"]:
+        _usb["jetzt"] = _usb["seq"][0]
+    return set(_usb["jetzt"])
+
+
+def _fake_pl_usb():
+    for i in _usb["jetzt"]:
+        if i.startswith("USB\\VID_0E8D&PID_"):
+            return _PLDev(int(i[17:21], 16))
+    return None
+
+
+_gesendet, _com = [], []
 
 
 def _fake_fb(dev, senden_ohne_ready=False):
     _gesendet.append(dev.idProduct)
+    _usb["jetzt"] = {i for i in _usb["jetzt"] if "VID_0E8D" not in i}  # R1 verlässt den Start-Modus
+    _usb["seq"] = [set(_usb["jetzt"])]
     state(mode="fastboot")
     return True
 
 
-h._r1_usb_fastboot = _fake_fb
-h._pc_do("r1_flash", {"sicherung": False, "weg": "entwickler", "url": "https://x"})
-j = wait_job(90)
-h._r1_preloader_usb, h._r1_usb_fastboot = _pl, _fb
-check(j.get("ok") is True and _gesendet == [0x20FF], f"FASTBOOT nur an den R1-Start-Modus (20FF), nicht an 2000: {_gesendet} {j.get('meldung')}")
-check("FASTBOOT gesendet" in (j.get("log") or "") and "Flash Tool" not in (j.get("hinweis") or ""), "Jarvis schaltet selbst, kein Flash Tool nötig")
-
-# ------------------------------------------------------------------ 1d) Echo hängt mit an der Dockingstation: kein Abbruch, er bleibt unberührt
-LOG.unlink(missing_ok=True)
-STATE.unlink()
-state(mode="aus")
-_pl, _fb, _ec, _gesendet = h._r1_preloader_usb, h._r1_usb_fastboot, h._r1_echos, []
-_folge = [_PLDev(0x2000), _PLDev(0x2000), _PLDev(0x20FF)]
-h._r1_preloader_usb = lambda: _folge.pop(0) if _folge else None
-h._r1_usb_fastboot = _fake_fb
-h._r1_echos = lambda: [{"modell": "rook", "serie": "G0K0ECHO", "name": "Echo Spot (1. Gen., 2017)"}]
-h._pc_do("r1_flash", {"sicherung": False, "weg": "entwickler", "url": "https://x"})
-j = wait_job(90)
-h._r1_preloader_usb, h._r1_usb_fastboot, h._r1_echos = _pl, _fb, _ec
-check(j.get("ok") is True and _gesendet == [0x20FF], f"Echo an der Dockingstation: R1 wird trotzdem umgeflasht: {_gesendet} {j.get('meldung')}")
-check("Am USB hängt auch: Echo Spot" in (j.get("log") or "") and "G0K0ECHO" not in flog(), "Echo steht im Protokoll und bekommt keinen Befehl")
-
-# ------------------------------------------------------------------ 1e) Start-Modus als COM-Anschluss (Windows-eigener usbser): FASTBOOT per COM
-LOG.unlink(missing_ok=True)
-STATE.unlink()
-state(mode="aus")
-_pp, _cf, _com = h._r1_preloader_port, h._r1_com_fastboot, []
-_ports = ["", "", "COM7"]
-h._r1_preloader_port = lambda pids=("2000", "20FF"): (_ports.pop(0) if _ports else "") if tuple(pids) == ("20FF",) else ""
-
-
 def _fake_com(port):
     _com.append(port)
+    _usb["jetzt"] = {i for i in _usb["jetzt"] if "VID_0E8D" not in i}  # R1 verlässt den Start-Modus
+    _usb["seq"] = [set(_usb["jetzt"])]
     state(mode="fastboot")
     return "READY"
 
 
-h._r1_com_fastboot = _fake_com
-h._pc_do("r1_flash", {"sicherung": False, "weg": "entwickler", "url": "https://x"})
-j = wait_job(90)
-h._r1_preloader_port, h._r1_com_fastboot = _pp, _cf
-check(j.get("ok") is True and _com == ["COM7"], f"FASTBOOT über den COM-Anschluss des R1-Start-Modus (nur 20FF): {_com} {j.get('meldung')}")
-check("(COM7): FASTBOOT gesendet" in (j.get("log") or ""), "Protokoll nennt den COM-Anschluss")
+_orig = {k: getattr(h, k) for k in ("_r1_usb_instanzen", "_r1_preloader_usb", "_r1_usb_fastboot", "_r1_echos", "_r1_preloader_coms", "_r1_com_fastboot")}
+
+
+def dev_lauf(fang, seq, echos=(), coms=None, ok=True):
+    LOG.unlink(missing_ok=True)
+    STATE.unlink(missing_ok=True)
+    state(mode="aus")
+    _gesendet.clear()
+    _com.clear()
+    _usb["seq"], _usb["jetzt"] = [set(x) for x in seq], set()
+    h._r1_usb_instanzen, h._r1_preloader_usb, h._r1_usb_fastboot, h._r1_com_fastboot = _fake_inst, _fake_pl_usb, _fake_fb, _fake_com
+    h._r1_echos = lambda: [{"modell": "rook", "serie": "G0K0ECHO", "name": "Echo Spot (1. Gen., 2017)"}] if echos else []
+    h._r1_preloader_coms = (lambda: [(p, pid) for p, pid in coms if f"PID_{pid}" in " ".join(_usb["jetzt"])]) if coms else (lambda: [])
+    try:
+        h._pc_do("r1_flash", {"sicherung": False, "weg": "entwickler", "fang": fang, "url": "https://x"})
+        return wait_job(90)
+    finally:
+        for k, v in _orig.items():
+            setattr(h, k, v)
+
+
+j = dev_lauf("usb", [[], [], [PL20FF]])
+check(j.get("ok") is True and _gesendet == [0x20FF], f"USB direkt: FASTBOOT an den R1-Start-Modus (20FF): {_gesendet} {j.get('meldung')}")
+check("FASTBOOT gesendet" in (j.get("log") or "") and "USB neu: 0E8D:20FF" in (j.get("log") or ""), "Jarvis schaltet selbst, Protokoll nennt das neue USB-Gerät")
+
+# ------------------------------------------------------------------ 1d) Echo an der Dockingstation: kein Abbruch, er bleibt unberührt
+# Echo verschwindet und eine 2000 taucht auf = könnte der Echo im Start-Modus sein -> nicht anfassen; erst der R1 (20FF) bekommt FASTBOOT
+j = dev_lauf("auto", [[ECHO_USB], [ECHO_USB], [PL2000], [PL2000], [PL2000], [ECHO_USB], [ECHO_USB, PL20FF]], echos=True)
+L = j.get("log") or ""
+check(j.get("ok") is True and _gesendet == [0x20FF], f"Echo weg + 2000 neu: 2000 bleibt unberührt, nur der R1 (20FF): {_gesendet} {j.get('meldung')}")
+check("0E8D:2000 nicht angefasst: Echo nicht mehr normal am USB (G0K0ECHO)" in L and "Am USB hängt auch: Echo Spot" in L and "G0K0ECHO" not in flog(),
+      "Protokoll nennt den Grund, der Echo bekommt keinen Befehl")
+# Echo bleibt normal am USB, der R1 meldet sich als 2000 -> das ist nicht der Echo -> FASTBOOT
+j = dev_lauf("auto", [[ECHO_USB], [ECHO_USB], [ECHO_USB, PL2000]], echos=True)
+check(j.get("ok") is True and _gesendet == [0x2000], f"Echo bleibt am USB, R1 als 2000: FASTBOOT geht an die 2000: {_gesendet} {j.get('meldung')}")
+# 2000 war schon vor dem Start da (unbekanntes Gerät) -> erst nach neuem Einstecken
+j = dev_lauf("usb", [[PL2000], [PL2000], [PL2000], [], [PL2000]])
+check(j.get("ok") is True and _gesendet == [0x2000] and "schon vor dem Start da" in (j.get("log") or ""),
+      f"2000 schon vor dem Start da: erst nach neuem Einstecken: {_gesendet}")
+
+# ------------------------------------------------------------------ 1e) Start-Modus als COM-Anschluss (usbser): READY -> FASTBOOT per COM
+j = dev_lauf("com", [[], [], [PL2000]], coms=[("COM7", "2000")])
+check(j.get("ok") is True and _com == ["COM7"] and not _gesendet, f"COM-Weg: FASTBOOT über COM7 (2000), kein USB direkt: {_com} {_gesendet} {j.get('meldung')}")
+check("Start-Modus 0E8D:2000 an COM7: FASTBOOT gesendet" in (j.get("log") or ""), "Protokoll nennt den COM-Anschluss")
 _w = h.R1_WIN_WINUSB
-check("$ohne = $__OHNE20FF__" in _w and "notmatch 'USB_Install, USB\\\\VID_0E8D'" in _w and "0BB4" not in _w, "Entwicklermodus-Weg: WinUSB nur für Fastboot, nie 0BB4:0C01 (traf den Echo)")
+check("$art = '__ART__'" in _w and "notmatch 'USB_Install, USB\\\\VID_0E8D'" in _w and "0BB4" not in _w and "jarvis_r1_com.inf" in _w
+      and "ServiceBinary  = %12%\\usbser.sys" in _w and "USB\\VID_0E8D&PID_2000" in _w.split("$com = @'")[1],
+      "COM-Weg: WinUSB nur für Fastboot, Start-Modus mit Microsoft usbser, nie 0BB4:0C01 (traf den Echo)")
+
+# ------------------------------------------------------------------ 1f) R1 schon im Fastboot / Rabbit Flash Tool im Browser
+LOG.unlink(missing_ok=True)
+STATE.unlink(missing_ok=True)
+state(mode="fastboot")
+h._pc_do("r1_flash", {"sicherung": False, "weg": "entwickler", "fang": "fastboot", "url": "https://x"})
+j = wait_job(90)
+check(j.get("ok") is True and "Weg in den Fastboot-Modus: R1 ist schon im Fastboot-Modus" in (j.get("log") or ""), f"Knopf „Schon im Fastboot“: {j.get('meldung')}")
+import webbrowser as _wb  # noqa: E402
+
+_wo, _offen = _wb.open, []
+_wb.open = lambda u, *a, **k: (_offen.append(u), state(mode="fastboot"))[0] is None
+LOG.unlink(missing_ok=True)
+STATE.unlink(missing_ok=True)
+state(mode="aus")
+try:
+    h._pc_do("r1_flash", {"sicherung": False, "weg": "entwickler", "fang": "browser", "url": "https://x"})
+    j = wait_job(90)
+finally:
+    _wb.open = _wo
+check(j.get("ok") is True and _offen == [h.R1_FLASH_TOOL_URL], f"Knopf „Rabbit Flash Tool“: Seite geöffnet, danach weiter: {_offen} {j.get('meldung')}")
 
 LOG.unlink()
 STATE.unlink()
