@@ -1988,6 +1988,15 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .ds.ds-z-geraet { width: min(860px, 72vw); }
   body.mobile .ds.ds-z-geraet { width: 100%; }
   body.mobile .ds-body { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }   /* Handy: letzte Einträge nicht unter der Leiste unten */
+  /* Handy: Gerätewahl, Vorschau und Reiter liegen mit im Scroll-Bereich (DSZ.platz). Beim Scrollen bleiben nur die Reiter oben stehen, die Einstellungen haben den ganzen Platz. */
+  body.mobile .ds-body { padding-top: 0; overflow-anchor: none; }
+  body.mobile .ds-body > .ds-ziel { padding: 8px 0 0; }
+  body.mobile #ds:not(.set-searching) .ds-body > section { min-height: calc(100% - 40px); }   /* kurze oder noch ladende Reiter: Leiste bleibt trotzdem oben */
+  body.mobile .ds-body > .ds-pv { padding: 8px 0 4px; }
+  body.mobile .ds-body > .ds-tabs { position: sticky; top: 0; z-index: 5; margin: 0 -14px 8px; background: var(--surf); }
+  body.mobile .ds-zw { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+  body.mobile .ds-zw button { font-size: 11.5px; line-height: 1.15; padding: 7px 2px 6px; white-space: normal; }
+  body.mobile #ds.set-searching .ds-body > :is(.ds-ziel, .ds-pv) { display: none; }   /* Suche: Treffer sofort sehen */
   #ds-dev .dsd { display: flex; gap: 16px; align-items: flex-start; }
   #ds-dev .dsd-pv { flex: 0 0 auto; position: sticky; top: 0; z-index: 1; text-align: center; padding: 6px 0 4px; background: var(--surf); }
   #ds-dev .dsd-opts { flex: 1 1 auto; min-width: 0; }
@@ -16360,7 +16369,20 @@ const DSZ = (() => {
   }
   const TABS_F = k => [["kacheln", "Kacheln"], ["leiste", k === "handy" ? "Menü" : "Leiste"], ["gruppen", "Gruppen"], ["aussehen", "Aussehen"], ["vorlagen", "Vorlagen"]];
   const TABS_D = [["ansicht", "Zifferblatt"], ["bedienung", "Bedienung"], ["ring", "Lichtring"], ["vorlagen", "Vorlagen"], ["gruppen", "Gruppen"]];
+  /* Handy: Kopfteile in den Scroll-Bereich legen, sonst bleibt für die Einstellungen nur ein schmaler Streifen. PC: fest darüber. */
+  function platz() {
+    const b = $("#ds .ds-body"), mob = document.body.classList.contains("mobile"), teile = ["#ds-ziel", "#ds-pv", "#ds-tabs-z", "#ds-tabs-hud"].map(q => $(q));
+    if ((teile[0].parentElement === b) === mob) return;
+    if (mob) b.prepend(...teile); else b.before(...teile);
+  }
+  /** Handy: Reiter an den oberen Rand holen, damit der Inhalt des Reiters gleich zu sehen ist. */
+  function zumInhalt() {
+    const b = $("#ds .ds-body"), t = [$("#ds-tabs-hud"), $("#ds-tabs-z")].find(x => !x.hidden); if (!t || t.parentElement !== b) return;
+    b.scrollTop = 0; b.scrollTop = t.getBoundingClientRect().top - b.getBoundingClientRect().top;
+  }
+  addEventListener("resize", () => { if (offen()) platz(); });
   function zeichnen(nurInhalt) {
+    platz();
     const own = eigen(), eig = Z.ziel === own && hudArt(own);
     document.body.classList.toggle("ds-wide", !hudArt(Z.ziel));
     $("#ds").classList.toggle("ds-z-geraet", !hudArt(Z.ziel));
@@ -16494,6 +16516,7 @@ const DSZ = (() => {
     laden().then(() => { if (offen()) { kopf(); if (!(Z.ziel === own && hudArt(own))) zeichnen(true); else pv(); } });
     if (Z.ziel === own && hudArt(own)) { zeichnen(); DS.setTab(tab || DS.tab || "tiles"); }
     else { if (tab && hudArt(Z.ziel)) Z.ftab = TABS_F(Z.ziel).some(t => t[0] === tab) ? tab : Z.ftab; if (tab && !hudArt(Z.ziel) && TABS_D.some(t => t[0] === tab)) Z.dtab = tab; zeichnen(); }
+    if (tab) zumInhalt();
   }
   function zu() { try { SPOT.unmount(); } catch {} document.body.classList.remove("ds-wide"); bald(); }
   $("#ds-ziel").addEventListener("click", e => { const b = e.target.closest("[data-ziel]"); if (b && b.dataset.ziel !== Z.ziel) oeffnen(b.dataset.ziel); });
@@ -16509,8 +16532,9 @@ const DSZ = (() => {
     if (e.target.closest("[data-zeinr]")) { const g = Z.ziel; DS.open(false); try { if (g === "rund") RUND.open(true); else SPOT.open(true, g === "r1" ? "ansicht" : "umflashen", g); } catch {} return; }
     const b = e.target.closest("[data-ztab]"); if (!b) return;
     if (hudArt(Z.ziel)) Z.ftab = b.dataset.ztab; else Z.dtab = b.dataset.ztab;
-    zeichnen(true);
+    zeichnen(true); zumInhalt();
   });
+  $("#ds-tabs-hud").addEventListener("click", e => { if (e.target.closest("[data-dstab]")) zumInhalt(); });
   for (const ev of ["click", "change", "input"]) $("#ds-fremd").addEventListener(ev, fremdAct);
   /* Eigenes Gerät: jede Änderung im Designer (und Ziehen der Kacheln, solange er offen ist) gilt für alle Geräte dieser Art */
   for (const ev of ["click", "change", "input"]) $("#ds").addEventListener(ev, e => { if (Z.ziel === eigen() && !e.target.closest("#ds-ziel, [id^='opt-'], [data-act='boot-test'], [data-noset]")) bald(); });
