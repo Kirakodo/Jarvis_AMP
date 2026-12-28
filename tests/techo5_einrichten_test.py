@@ -432,6 +432,29 @@ try:
 finally:
     h._spot_tools, h._spot_state, h._t5_konsole_da, h._spot_android = _alt
 
+# Sven (28.12.): Umflashen startete, während der Spot gerade neu startete; danach lief schon das passende LineageOS
+_alt = (h._spot_tools, h._spot_state, h._t5_konsole_da, h._spot_image, h._r1_sh, h._r1_einrichten, h._spot_fb, h._ziel_binden, h.time.sleep, h._r1_free_gb,
+        h._spot_bekannt_am_kabel)
+h._spot_bekannt_am_kabel = lambda: True
+_zst = iter([{"zustand": "keins"}, {"zustand": "keins"}, {"zustand": "keins"}])
+h._spot_tools = lambda *x, **k: None
+h._spot_state = lambda: next(_zst, {"zustand": "adb", "geraet": "G070", "modell": "rook"})
+h._t5_konsole_da = lambda log, a: False
+h._spot_image = lambda job, *x: (job.__setitem__("image_tag", "rook-2026.12.8"), "img")[1]
+h._r1_sh = lambda c, t=0: {"getprop ro.lineage.version": "18.1-20261226-UNOFFICIAL-rook",
+                            "getprop ro.build.display.id": "Kiosk Satellite Edition 2026.12.8"}.get(c, "")
+h._r1_einrichten = lambda job, log, a, p0, p1, art="": "NUR-JARVIS"
+h._spot_fb = lambda *x, **k: (_ for _ in ()).throw(AssertionError("firebreak darf nicht laufen"))
+h._ziel_binden = lambda art, st: st
+h.time.sleep = lambda s: None
+h._r1_free_gb = lambda d: 100
+try:
+    ok(h._spot_flash({}, lambda m, *x: None, {}) == "NUR-JARVIS",
+       "Umflashen: wartet, bis sich der Spot meldet; passendes LineageOS läuft -> nur Jarvis einrichten, kein Entsperren")
+finally:
+    (h._spot_tools, h._spot_state, h._t5_konsole_da, h._spot_image, h._r1_sh, h._r1_einrichten, h._spot_fb, h._ziel_binden,
+     h.time.sleep, h._r1_free_gb, h._spot_bekannt_am_kabel) = _alt
+
 # Sven (25.12.): „insmod: can't insert amzn-bcmdhd.ko: invalid module format“ -> nicht „Passwort falsch“, sondern Kernel tauschen
 _alt = (h._t5_wlan_lauf, h._t5_kernel_heilen)
 _ruf = []

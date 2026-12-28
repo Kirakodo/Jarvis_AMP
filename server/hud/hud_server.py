@@ -80376,6 +80376,18 @@ def _spot_update(job: dict, log, a: dict) -> str:
     return f"Update auf {pick['tag']} ist drauf. " + msg
 
 
+def _spot_bekannt_am_kabel() -> bool:
+    """Ein schon bekannter Echo (gemerkt oder mit TECHO5-Sicherung) hängt per USB am PC, egal in welchem Modus."""
+    try:
+        m = _geraeteschutz()
+        u = m.am_kabel() or set()
+        sich = _spot_dir() / "techo5-sicherung"
+        sers = {s.upper() for s in m.gemerkte("echo")} | ({p.name.upper() for p in sich.iterdir() if p.is_dir()} if sich.is_dir() else set())
+        return bool(sers & {x.upper() for x in u})
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _spot_flash(job: dict, log, a: dict) -> str:
     d = _spot_dir()
     backup = bool(a.get("sicherung"))
@@ -80407,11 +80419,26 @@ def _spot_flash(job: dict, log, a: dict) -> str:
         _r1_step(job, log, "LineageOS laden und prüfen", 8)
         img = _spot_image(job, log, 8, 18, m)
     st1 = _spot_state()
+    # Sven (28.12.): Spot startete gerade neu (Startlogo, dann Android). Jarvis sah ihn in dem Moment nicht und startete das
+    # Entsperren, das auf ein Fire OS wartet und LineageOS nie erkennt. Erst bis 2 Minuten warten, ob er sich meldet.
+    if st1["zustand"] == "keins" and _spot_bekannt_am_kabel():
+        log("Der Spot hängt am Kabel, meldet sich aber noch nicht (er startet vielleicht gerade). Warte bis zu 2 Minuten …")
+        ende = time.time() + 120
+        while time.time() < ende and st1["zustand"] == "keins":
+            if job.get("abbrechen"):
+                raise _R1Stop()
+            time.sleep(5)
+            st1 = _spot_state()
     st = st1["zustand"]
     lin = ""
     _ziel_binden("echo", st1)
     if st == "adb" and st1.get("geraet"):
         lin = _r1_sh("getprop ro.lineage.version", 15).strip()
+    # Läuft schon genau das LineageOS, das Jarvis aufspielen würde: nichts neu aufspielen, nur Jarvis einrichten.
+    tag = str(job.get("image_tag") or "").split("-", 1)[-1]
+    if lin and tag and not backup and tag in _r1_sh("getprop ro.build.display.id", 15):
+        log(f"{x['kurz']} läuft schon mit LineageOS {tag}. Neu aufspielen ist nicht nötig: Jarvis richtet nur die App ein.", 50)
+        return _r1_einrichten(job, log, a, 50, 99, art="spot")
     if st == "twrp":
         log(f"{x['kurz']} ist schon entsperrt (TWRP läuft).", 50)
     elif lin:
