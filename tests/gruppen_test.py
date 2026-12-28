@@ -100,7 +100,7 @@ check(c.put(U, json={"rueckgaengig": True}).status_code == 409, "nichts mehr rü
 run = lambda **a: asyncio.run(h.TOOLS["design_gruppen"]["fn"](a, {}))  # noqa: E731
 m = run(aktion="verschieben", funktion="Crucible", ziel="Labore")
 check(wo("crucible") == ["g-labor"] and "Labore" in m.get("meldung", "") and "allen Geräten" in m["meldung"], "„Verschiebe Crucible in Labore“")
-check("think" in h.hud_gruppen_get()["einzeln"] and "crucible" not in h.hud_gruppen_get()["einzeln"], "Einzelnes bleibt nach Updates einzeln")
+check("visi" in h.hud_gruppen_get()["einzeln"] and "crucible" not in h.hud_gruppen_get()["einzeln"], "Einzelnes bleibt nach Updates einzeln")
 m = run(aktion="anlegen", gruppe="lieblinge", funktion="AMP, Gehirn und Digitaler Zwilling")
 u = next((g for g in h.hud_gruppen_stand()["gruppen"] if g["n"] == "Lieblinge"), {})
 check(u.get("ids") == ["amp", "kg", "cyzw"] and wo("amp") == [u["id"]], "Gruppe anlegen mit Funktionen")

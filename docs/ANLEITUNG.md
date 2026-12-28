@@ -273,7 +273,7 @@ Gruppen ohne eigene Fenster (Mitschreiben, Anzeige) zeigen eine ganze Seite mit 
 
 | Gruppe | Reiter |
 | --- | --- |
-| Gedächtnis | Gedächtnis · Verlauf · Gehirn |
+| Gedächtnis | Gedächtnis · Verlauf · Gehirn · Regeln · Gedanken |
 | Mitschreiben & Übersetzen | Zuhören · Meeting · Live-Übersetzer (Karten-Seite) |
 | Server | AMP · Root-Server · Hacker-Terminal · Updates |
 | Geräte | Geräte (ESP) · Cluster · Alte Handys · Knoten · Geräte flashen · Rabbit R1 · Echo Spot · Rundes Display · WLAN-Sensor · Netz-Radar · Signale |
@@ -1037,6 +1037,19 @@ Würfel, so dass …“. Jarvis' eigenen Kern-Code ändert er nicht, nur seine E
 
 Ohne Token läuft die Funktion trotzdem, sie liegt dann nur auf dem Server (`data/plugins`, bleibt bei Updates).
 Im Repo liegen Erweiterungen unter `server/hud/plugins/`.
+
+## Regeln
+
+Alle Regeln, die Jarvis befolgt, an einer Stelle: Gruppe **Gedächtnis** → Reiter **Regeln**, oder im Gehirn oben auf das Schild tippen.
+
+- **Gruppen:** Deine Anweisungen · Aus Fehlern gelernt · Gelernte Abläufe · Selbst angepasst · Erst fragen (Freigaben) · Licht · Ruhezeit und Anrufe ·
+  E-Mails · Kameras · Routinen · Discord-Bots · Programmieren · Home Assistant · Fest eingebaut. Leere Gruppen fehlen.
+- **Schalter** rechts schaltet eine Regel aus und wieder ein. Es wird nie etwas gelöscht, Ausgeschaltetes bleibt durchgestrichen stehen.
+- **Deine Anweisungen** lassen sich hier auch ändern und neu anlegen. Darunter steht, ob eine Regel fest erzwungen oder nur nachgeprüft wird.
+- Regeln ohne Schalter stellst du dort ein, wo es in der Gruppe steht. **Fest eingebaut** lässt sich nur im Code ändern.
+- **Per Sprache:** „Welche Regeln befolgst du?“ (ohne Fenster), „Zeig mir alle Regeln“ (mit Fenster), „Antworte ab jetzt immer kurz“ (neue Regel).
+- **Im Gehirn** hängen alle geltenden Regeln grün am Knoten **Regeln**. Eine Kugel antippen → **Alle Regeln**.
+- **Endpunkte:** `GET /j/regeln`, `POST /j/regeln` (`aktion` = an|aus|neu|aendern, `id`, `text`), Fenster `/j/regeln/fenster`, Werkzeug `regeln_zeigen`.
 
 ## Gehirn
 
