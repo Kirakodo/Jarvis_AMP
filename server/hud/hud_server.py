@@ -980,6 +980,61 @@ def _remember_kiosk(raw: bytes) -> None:
         pass
 
 
+# ---------------- Eigene Startmelodie ----------------
+STARTTON_DIR = DATA_DIR / "startton"   # nur auf dem Server, nie im (öffentlichen) Repo
+_TON_MAX = 8_000_000
+
+
+def _ton_art(b: bytes) -> str:
+    """Audio-Art am Dateianfang erkennen, unabhängig vom Namen. Leer = kein bekannter Ton."""
+    if b[4:8] == b"ftyp":
+        return "audio/mp4"
+    if b[:3] == b"ID3" or (len(b) > 2 and b[0] == 0xFF and b[1] & 0xE0 == 0xE0):
+        return "audio/mpeg"
+    if b[:4] == b"RIFF" and b[8:12] == b"WAVE":
+        return "audio/wav"
+    return "audio/ogg" if b[:4] == b"OggS" else ""
+
+
+def _ton_info() -> dict:
+    try:
+        d = _json.loads((STARTTON_DIR / "info.json").read_text(encoding="utf-8"))
+        return d if (STARTTON_DIR / "melodie").is_file() else {}
+    except (OSError, ValueError):
+        return {}
+
+
+@app.api_route("/j/startton", methods=["GET", "PUT", "DELETE"])
+async def startton(request: Request, name: str = "") -> JSONResponse:
+    if request.method == "DELETE":
+        for n in ("info.json", "melodie"):
+            (STARTTON_DIR / n).unlink(missing_ok=True)
+    elif request.method == "PUT":
+        b = await request.body()
+        if len(b) > _TON_MAX:
+            return JSONResponse({"detail": "Die Melodie ist zu groß (höchstens 8 MB)."}, status_code=413)
+        art = _ton_art(b)
+        if not art:
+            return JSONResponse({"detail": "Bitte eine Tondatei wählen (m4a, mp3, wav oder ogg)."}, status_code=400)
+        STARTTON_DIR.mkdir(parents=True, exist_ok=True)
+        info = {"v": hashlib.sha256(b).hexdigest()[:16], "name": Path(name.replace("\\", "/")).name[:80] or "Melodie", "art": art}
+        for n, x in (("melodie", b), ("info.json", _json.dumps(info, ensure_ascii=False).encode("utf-8"))):
+            tmp = STARTTON_DIR / (n + ".neu")
+            tmp.write_bytes(x)
+            tmp.replace(STARTTON_DIR / n)
+    i = _ton_info()
+    return JSONResponse({"v": i.get("v", ""), "name": i.get("name", "")}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/startton/datei")
+async def startton_datei() -> Response:
+    i = _ton_info()
+    if not i:
+        return JSONResponse({"detail": "Keine eigene Melodie"}, status_code=404)
+    return FileResponse(STARTTON_DIR / "melodie", media_type=i.get("art", "audio/mp4"),
+                        headers={"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
+
+
 @app.api_route("/prefs/{device}", methods=["GET", "PUT"])
 async def prefs(device: str, request: Request):
     if not _DEVICE_RE.match(device):

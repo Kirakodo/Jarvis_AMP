@@ -59,6 +59,19 @@ ok("if (FLOTT.benutzt) return;" in s, "kein Neuladen mitten in der Benutzung")
 ok(all(s.count(f"    {n}(c, out, t) {{") == 3 for n in ("hoch", "fertig", "kurz")), "drei Klangwelten, je mit PC-Tönen (hoch, fertig) und Handy-Ton (kurz)")
 ok(re.search(r'<label for="opt-boot-ton">Startton</label>\s*<select', s) and 'bindSet("#opt-boot-ton", "bootTon"' in s, "Startton wählbar (Einstellung, damit auch per Sprache)")
 
+# Eigene Startmelodie: liegt nur auf dem Server, falsche Dateien werden abgelehnt
+ton = b"RIFF\x24\x00\x00\x00WAVEfmt " + bytes(60)
+c = TestClient(h.app)
+ok(c.get("/j/startton").json() == {"v": "", "name": ""} and c.get("/j/startton/datei").status_code == 404, "ohne Melodie: leer")
+ok(c.put("/j/startton?name=x.m4a", content=b"<html>kein Ton</html>").status_code == 400, "keine Tondatei: abgelehnt")
+ok(c.put("/j/startton", content=b"ID3" + bytes(8_000_000)).status_code == 413, "zu groß: abgelehnt")
+j = c.put("/j/startton?name=../../riff.wav", content=ton).json()
+ok(j["name"] == "riff.wav" and len(j["v"]) == 16, "Melodie gespeichert, Name ohne Pfad")
+r = c.get("/j/startton/datei?v=" + j["v"])
+ok(r.content == ton and r.headers["content-type"] == "audio/wav" and "immutable" in r.headers["cache-control"], "Melodie kommt unverändert zurück")
+ok(c.delete("/j/startton").json()["v"] == "" and c.get("/j/startton/datei").status_code == 404, "entfernt")
+ok('<option value="eigen">' in s and 'window.EIGENTON?.still()' in s, "eigene Melodie wählbar, macht Platz für die Stimme")
+
 if fehler:
     print("\nFEHLER:\n" + "\n".join(fehler))
     os._exit(1)

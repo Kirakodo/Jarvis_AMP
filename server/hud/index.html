@@ -2597,7 +2597,9 @@ body.mobile #holo .ho-tag span{display:none}
       <div class="row"><label for="opt-boot">Start-Sequenz</label>
         <select id="opt-boot"><option value="auto">Automatisch (PC lang, Handy ganz kurz)</option><option value="lang">Lang mit System-Check</option><option value="kurz">Kurz</option><option value="aus">Aus</option></select></div>
       <div class="row"><label for="opt-boot-ton">Startton</label>
-        <select id="opt-boot-ton"><option value="reaktor">Reaktor (lädt auf und zündet)</option><option value="holo">Hologramm (gläserne Anzeigen)</option><option value="anzug">Anzug (Servos und Riegel)</option></select></div>
+        <select id="opt-boot-ton"><option value="reaktor">Reaktor (lädt auf und zündet)</option><option value="holo">Hologramm (gläserne Anzeigen)</option><option value="anzug">Anzug (Servos und Riegel)</option><option value="eigen">Eigene Melodie</option></select></div>
+      <div class="row" id="ton-eigen"><label id="ton-eigen-name">Eigene Melodie: keine</label><button class="small-btn" id="ton-eigen-neu">Hochladen</button><button class="small-btn" id="ton-eigen-weg" hidden>Entfernen</button><input type="file" id="ton-eigen-f" accept="audio/*,.m4a,.mp3,.wav,.ogg" hidden></div>
+      <p class="hint">Die Melodie liegt nur auf deinem Jarvis-Server und gilt nach dem Hochladen für PC und Handy. Am PC läuft sie, bis Jarvis spricht, am Handy nur die ersten 2 Sekunden.</p>
       <button class="wide-btn" data-act="boot-test">Start-Sequenz jetzt ansehen</button>
       <div class="row"><label for="opt-ticker">Nachrichten-Laufband unten</label><input type="checkbox" class="switch" id="opt-ticker"></div>
       <button class="wide-btn" id="ds-look-reset">Aussehen zurücksetzen</button>
@@ -7880,6 +7882,7 @@ function setCore(state, text) {
   if (core) { const cn = "core " + coreState + (wake.on ? " wake" : ""); if (core.className !== cn) core.className = cn; }
   const sub = $("#core-sub"); if (sub) sub.textContent = ({ thinking: "VERARBEITE", speaking: "SPRICHT", listening: "HÖRT ZU" })[coreState] || (wake.on ? (wake.quiet ? "RUHEZEIT" : "WACHWORT AKTIV") : "BEREIT");
   const st = $("#core-status"); if (st) { st.className = "chip core-status " + (coreState || wake.on ? "on" : ""); $("#core-status-text").textContent = text; }
+  if (coreState === "speaking" || coreState === "listening") window.EIGENTON?.still();   // Melodie macht Platz für Stimme und Mikrofon
   if (typeof CORE_FX !== "undefined") CORE_FX.refreshColor();
   if (typeof miniPush !== "undefined") miniPush({ core: coreState });
 }
@@ -10889,7 +10892,70 @@ const STARTTON = (() => {
       osz(c, r, t + 0.21, { f: 880, f2: 1320, d: 0.24, v: 0.15, type: "triangle" });
     },
   };
-  return { reaktor, holo, anzug, jetzt: () => ({ reaktor, holo, anzug })[settings.bootTon] || reaktor };
+  /* eigen = hochgeladene Melodie (Modul EIGENTON). Fehlt sie oder lädt sie zu lange, klingt der Reaktor. */
+  const eigen = { hoch: (c, out) => EIGENTON.spiel(c, out, 0, () => reaktor.hoch(c, out, c.currentTime + 0.02)), fertig() {},
+    kurz: (c, out) => EIGENTON.spiel(c, out, 2.2, () => reaktor.kurz(c, out, c.currentTime + 0.02)) };
+  return { reaktor, holo, anzug, eigen, jetzt: () => ({ reaktor, holo, anzug, eigen })[settings.bootTon] || reaktor };
+})();
+
+/* ================= Eigene Startmelodie (Sven 28.12.) =================
+   Die Datei liegt nur auf dem Server (data/startton), nie im öffentlichen Repo. Nach dem Hochladen übernimmt sie jedes Gerät einmal,
+   danach entscheidet wieder die Auswahl „Startton“ je Gerät. settings.bootTonV = Stand der Datei, den dieses Gerät kennt. */
+const EIGENTON = window.EIGENTON = (() => {
+  let buf = null, bufV = "", lauf = null, info = { v: "", name: "" };
+  async function hol(v) {
+    if (!v) return null; if (buf && bufV === v) return buf;
+    const url = "/j/startton/datei?v=" + v; let r = null, k = null;
+    try { k = window.caches && await caches.open("jarvis-startton"); r = k && await k.match(url); } catch {}
+    if (!r) {
+      r = await fetch(url); if (!r.ok) return null;
+      try { if (k) { for (const alt of await k.keys()) await k.delete(alt); await k.put(url, r.clone()); } } catch {}
+    }
+    buf = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(await r.arrayBuffer()); bufV = v;
+    return buf;
+  }
+  let bereit = settings.bootTon === "eigen" ? hol(settings.bootTonV).catch(() => null) : Promise.resolve(null);
+  /* max = höchstens so viele Sekunden (0 = ganz), am Ende weich ausblenden */
+  async function spiel(c, out, max, sonst) {
+    still(0.05); const ich = lauf = { g: null, s: null };
+    const b = await Promise.race([bereit, new Promise(r => setTimeout(r, 1200))]);
+    if (lauf !== ich) return; if (!b) { lauf = null; return sonst(); }
+    const s = c.createBufferSource(), g = c.createGain(), t = c.currentTime + 0.02, d = max ? Math.min(max, b.duration) : b.duration;
+    s.buffer = b; s.connect(g); g.connect(out); g.gain.setValueAtTime(1, t);
+    if (d < b.duration) { g.gain.setValueAtTime(1, t + d - 0.6); g.gain.linearRampToValueAtTime(0, t + d); }
+    s.start(t, 0, d); s.onended = () => { if (lauf === ich) lauf = null; }; ich.g = g; ich.s = s; ich.c = c;
+  }
+  function still(d = 0.6) {
+    const x = lauf; lauf = null; if (!x || !x.s) return;
+    try { const t = x.c.currentTime; x.g.gain.cancelScheduledValues(t); x.g.gain.setTargetAtTime(0, t, d / 4); x.s.stop(t + d + 0.1); } catch {}
+  }
+  function zeig() {
+    const n = $("#ton-eigen-name"); if (!n) return;
+    n.textContent = "Eigene Melodie: " + (info.v ? info.name : "keine"); $("#ton-eigen-weg").hidden = !info.v; $("#ton-eigen-neu").textContent = info.v ? "Andere hochladen" : "Hochladen";
+    $("#opt-boot-ton").value = settings.bootTon || "reaktor";
+  }
+  function setz(j) {
+    info = { v: j.v || "", name: j.name || "" };
+    if (info.v && settings.bootTonV !== info.v) { settings.bootTon = "eigen"; settings.bootTonV = info.v; saveSettings(); }
+    else if (!info.v && settings.bootTon === "eigen") { settings.bootTon = "reaktor"; settings.bootTonV = ""; saveSettings(); }
+    if (info.v) bereit = hol(info.v).catch(() => null);
+    zeig();
+  }
+  async function abgleich() { try { const r = await fetch("/j/startton", { cache: "no-store" }); if (r.ok) setz(await r.json()); } catch {} }
+  async function hochladen(f) {
+    if (f.size > 8e6) return toast("Die Melodie ist zu groß (höchstens 8 MB).", "err");
+    try { await new OfflineAudioContext(2, 1, 44100).decodeAudioData(await f.arrayBuffer()); } catch { return toast("Diese Datei enthält keinen abspielbaren Ton.", "err"); }
+    try {
+      const r = await fetch("/j/startton?name=" + encodeURIComponent(f.name), { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: f }), j = await r.json();
+      if (!r.ok) return toast(j.detail || "Hochladen ging nicht", "err");
+      setz(j); toast("Startmelodie gespeichert, gilt für PC und Handy", "ok"); await bereit; SFX.play(isMobileDev() ? "bootKurz" : "boot");
+    } catch { toast("Hochladen ging nicht: Server nicht erreichbar", "err"); }
+  }
+  $("#ton-eigen-neu").onclick = () => $("#ton-eigen-f").click();
+  $("#ton-eigen-f").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) hochladen(f); };
+  $("#ton-eigen-weg").onclick = async () => { try { const r = await fetch("/j/startton", { method: "DELETE" }); if (r.ok) { still(); setz({}); } } catch { toast("Entfernen ging nicht", "err"); } };
+  setTimeout(abgleich, 1500);   // nach dem Start, hält ihn nicht auf
+  return { spiel, still, abgleich, an: () => settings.bootTon === "eigen", da: () => !!info.v, laeuft: () => !!(lauf && lauf.s) };
 })();
 
 /* ================= Soundeffekte (im Browser erzeugt, keine Dateien) ================= */
@@ -10939,7 +11005,7 @@ const SFX = (() => {
     orange:  () => { for (let i = 0; i < 3; i++) tone({ f: 740, d: 0.16, v: 0.16, type: "triangle", at: i * 0.24 }); },
     rot:     () => { for (let i = 0; i < 3; i++) tone({ f: 600, f2: 1200, d: 0.4, v: 0.16, type: "sawtooth", at: i * 0.45 }); },
     boot:     () => start("hoch"),
-    bootLine: () => { const f = 1500 + Math.random() * 1300; tone({ f, f2: f * 1.5, d: 0.03, type: "triangle", v: 0.035 }); tone({ f: f * 2, d: 0.018, v: 0.015, at: 0.035 }); },
+    bootLine: () => { if (EIGENTON.an()) return; const f = 1500 + Math.random() * 1300; tone({ f, f2: f * 1.5, d: 0.03, type: "triangle", v: 0.035 }); tone({ f: f * 2, d: 0.018, v: 0.015, at: 0.035 }); },
     bootDone: () => start("fertig"),
     bootKurz: () => start("kurz"),
   };
@@ -11869,7 +11935,7 @@ async function runBoot(force) {
   }
   if (mode === "aus") { FLOTT.fertig = true; el.classList.add("out"); setTimeout(() => { el.hidden = true; el.classList.remove("wait"); }, 650); return missing; }
   el.hidden = false; el.classList.remove("out", "wait"); log.innerHTML = "";
-  el.onclick = () => { skip = true; SFX.unlock(); };
+  el.onclick = () => { skip = true; SFX.unlock(); EIGENTON.still(); };
   SFX.play("boot");
   const line = (label, state, cls) => { const d = document.createElement("div"); d.innerHTML = `<span>${label}</span><span class="${cls}">${state}</span>`; log.appendChild(d); SFX.play("bootLine"); return d; };
   const check = async (label, fn) => {
@@ -11945,7 +12011,7 @@ function syncP1Settings() {
   MIC.sync();
 }
 const bindSet = (id, key, conv = v => v, after) => { $(id).onchange = e => { settings[key] = conv(e.target.type === "checkbox" ? e.target.checked : e.target.value); saveSettings(); after && after(); }; };
-bindSet("#opt-greet", "greet"); bindSet("#opt-boot", "boot"); bindSet("#opt-boot-ton", "bootTon", v => v, () => SFX.play(isMobileDev() ? "bootKurz" : "boot")); bindSet("#opt-sfx", "sfx", v => v, () => QC.sync()); bindSet("#opt-uiclick", "uiClick"); bindSet("#opt-sfxvol", "sfxVol", Number, () => SFX.play("confirm"));
+bindSet("#opt-greet", "greet"); bindSet("#opt-boot", "boot"); bindSet("#opt-boot-ton", "bootTon", v => v, () => { if (EIGENTON.an() && !EIGENTON.da()) toast("Noch keine eigene Melodie da. Bitte erst hochladen.", "warn"); else { EIGENTON.still(0.1); SFX.play(isMobileDev() ? "bootKurz" : "boot"); } }); bindSet("#opt-sfx", "sfx", v => v, () => QC.sync()); bindSet("#opt-uiclick", "uiClick"); bindSet("#opt-sfxvol", "sfxVol", Number, () => SFX.play("confirm"));
 bindSet("#opt-wakeword", "wakeWord", v => v.trim().slice(0, 30), () => { buildWakeMatcher(); toast("Wachwort: „" + (settings.wakeWord || "Jarvis") + "“"); });
 bindSet("#opt-wakesens", "wakeSens", Number, () => { MIC.sync(); try { APPF.push(); } catch {} }); bindSet("#opt-followup", "followup", Number); bindSet("#opt-stille", "stille", Number);
 bindSet("#opt-barge", "barge"); bindSet("#opt-barge-wake", "bargeWake");
