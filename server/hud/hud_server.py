@@ -79299,7 +79299,9 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
             if c != 0:
                 log("adb reboot bootloader: " + out.strip()[-200:])
     raise RuntimeError("Der R1 kam nicht in den Fastboot-Modus" + (f" (Start-Modus {n_pl}-mal gesehen, letzter Fehler: {fehler_pl})" if n_pl else
-                       " (Start-Modus nie gesehen: Datenkabel? anderer USB-Anschluss?)") + ". Bitte das Protokoll an Claude schicken.")
+                       " (Start-Modus nie gesehen: Datenkabel? anderer USB-Anschluss?)")
+                       + (f". Am USB war nur zu sehen: {job['echo_gesagt']}, der bleibt unberührt" if job.get("echo_gesagt") else "")
+                       + ". Bitte das Protokoll an Claude schicken.")
 
 
 def _r1_flash(job: dict, log, a: dict) -> str:
