@@ -2064,6 +2064,8 @@ Systemdateien und Virenschutz. Geht unter Windows, Linux, am Raspberry Pi und in
 - Registry und Einstellungen werden vorher gesichert, Reiter **Sicherungen** macht es rückgängig.
 - **Admin-Helfer einrichten** (einmal): danach laufen die festen Reparaturen als Administrator ohne neue Rückfrage.
 - Muss der PC neu starten, macht Jarvis danach an derselben Stelle weiter.
+- **Abbrechen** beendet eine laufende Reparatur im Fenster. Antwortet der Admin-Helfer nicht mehr, merkt Jarvis das nach etwa 1 bis 2 Minuten,
+  startet ihn einmal neu und zeigt sonst den Grund, statt weiter zu warten.
 - BIOS/UEFI-Updates nur über offizielle Wege (Windows Update, Hersteller-Tools, fwupd, rpi-eeprom), mit Prüfung von Strom und BitLocker.
   Für alte Geräte ohne Support sucht Jarvis inoffizielle Versionen nur heraus und zeigt sie mit Quelle und Warnung.
 - **Windows-Start (UEFI-Startmenü):** Bleibt der PC im Startmenü hängen und du musst Windows von Hand auswählen, sucht Jarvis die Ursache:

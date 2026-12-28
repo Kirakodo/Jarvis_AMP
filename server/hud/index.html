@@ -3131,6 +3131,13 @@ body.mobile #holo .ho-tag span{display:none}
     <div class="row"><label for="opt-chlog-auto">Nach einem Update beim ersten Start einmal „Was ist neu“ zeigen</label><input type="checkbox" class="switch" id="opt-chlog-auto"></div>
     </section>
 
+    <section class="set-sec" data-scope="dev" data-sec="recht">
+    <h3>Rechtliches</h3>
+    <button class="wide-btn" type="button" data-recht="impressum">Impressum</button>
+    <button class="wide-btn" type="button" data-recht="datenschutz">Datenschutz</button>
+    <button class="wide-btn" type="button" data-recht="nutzungsbedingungen">Nutzungsbedingungen</button>
+    </section>
+
     <!-- ======== Alle Geräte (Server) ======== -->
     <h4 class="set-grp" data-scope="all">KI und Gedächtnis</h4>
     <section class="set-sec" data-scope="all" data-sec="ki">
@@ -31943,7 +31950,7 @@ const DIAG = (() => {
     return `<div class="dg-plan ${wait || ask ? "wait" : ""}"><b>${p.fertig ? "Plan erledigt" : run && !p.wartet ? "Reparatur läuft" : wait ? "Weitermachen" : "Reparatur-Plan"}</b><span class="hint">${done} von ${p.schritte.length} Schritten erledigt${p.wartet ? " · " + E(p.wartet) : ""}</span>
       <ol>${p.schritte.map(s => `<li class="${s.status}"><i>${s.status === "fertig" ? "✓" : s.status === "fehler" ? "!" : s.status === "laeuft" ? "…" : s.status === "frage" ? "?" : s.status === "uebersprungen" ? "–" : "○"}</i>${E(s.name)}${s.neustart ? ' <small class="hint">⟳ Neustart</small>' : ""}${s.ergebnis ? `<small>${E(s.ergebnis)}</small>` : ""}</li>`).join("")}</ol>
       ${run && !p.wartet && S.busy === "plan" && S.live ? progBar(S.live, `Schritt ${done + 1} von ${p.schritte.length}: ${run.name}`)
-        + `<small class="hint">Gesamt: ${Math.round((done + ((S.live.p || 0) / 100)) / p.schritte.length * 100)} %</small>` : ""}
+        + `<small class="hint">Gesamt: ${Math.round((done + ((S.live.p || 0) / 100)) / p.schritte.length * 100)} %</small>${stopBtn(S.live)}` : ""}
       ${ask ? `<div class="wn-row"><button class="small-btn go bad" data-act="dg-resume" data-end="1">Endgültig löschen</button><button class="small-btn" data-act="dg-resume" data-skip="1">Überspringen</button></div>`
         : open && !run ? `<div class="wn-row"><button class="small-btn go" data-act="dg-resume">${wait ? "Jetzt fortsetzen" : "Weiter"}</button><button class="small-btn" data-act="dg-plan-stop">Plan abbrechen</button></div>`
         : !open || p.fertig ? `<div class="wn-row"><button class="small-btn" data-act="dg-plan-stop">Plan schließen</button></div>` : ""}</div>`;
@@ -31966,9 +31973,14 @@ const DIAG = (() => {
       <div class="dg-bar"><i style="width:${pc}%"></i></div>
       <small class="hint">${j && j.schritt && j.schritt !== label ? E(j.schritt) + " · " : ""}${E(r || "Restzeit wird geschätzt …")}${j && j.geschaetzt ? " (geschätzt)" : ""}</small></div>`;
   }
+  /* Laufende Reparatur abbrechen, damit nie etwas ohne Ausweg hängt (Sven 28.12.) */
+  function stopBtn(j) {
+    if (!j || !j.job || S.dev === "app") return "";
+    return `<div class="wn-row"><button class="small-btn" data-act="dg-stop" data-job="${E(j.job)}" ${S.stopp === j.job ? "disabled" : ""}>${S.stopp === j.job ? "Wird abgebrochen…" : "Abbrechen"}</button></div>`;
+  }
   function extra(p) {
     const x = S.extra[p.id]; if (!x) return "";
-    if (x.laeuft) return `<div class="dg-res">${progBar(x.live || { p: 1 }, x.text || "Läuft…")}</div>`;
+    if (x.laeuft) return `<div class="dg-res">${progBar(x.live || { p: 1 }, x.text || "Läuft…")}${stopBtn(x.live)}</div>`;
     let h = `<div class="dg-res ${x.fehler ? "bad" : ""}">${E(x.fehler || x.text || "")}`;
     if (x.details && x.details.length) h += `<ul class="dg-det">${x.details.map(d => `<li>${E(d)}</li>`).join("")}</ul>`;
     if (x.warnung) h += `<p class="dg-warnbox"><svg class="i"><use href="#i-warn"/></svg>${E(x.warnung)}</p>`;
@@ -32036,7 +32048,7 @@ const DIAG = (() => {
         ${f.endgueltig ? `<dt>Endgültig</dt><dd class="bad">Geht nicht über den Papierkorb und lässt sich nicht rückgängig machen.</dd>` : ""}
         ${f.dauer ? `<dt>Dauer</dt><dd>${E(f.dauer)}</dd>` : ""}</dl>
       ${f.gefahr === "hoch" ? `<label class="dg-ok"><input type="checkbox" id="dg-sure"> Ich habe die Risiken gelesen und will das trotzdem.</label>` : ""}
-      <div class="wn-row"><button class="small-btn go ${f.gefahr === "hoch" ? "bad" : ""}" data-act="dg-do" ${f.gefahr === "hoch" || S.busy ? "disabled" : ""}>${S.busy === "fix" ? "Läuft…" : "Jetzt beheben"}</button><button class="small-btn" data-act="dg-cancel">Abbrechen</button></div></div>`;
+      <div class="wn-row"><button class="small-btn go ${f.gefahr === "hoch" ? "bad" : ""}" data-act="dg-do" ${f.gefahr === "hoch" || S.busy ? "disabled" : ""}>${S.busy === "fix" ? "Läuft…" : "Jetzt beheben"}</button>${S.busy === "fix" ? "" : '<button class="small-btn" data-act="dg-cancel">Abbrechen</button>'}</div></div>`;
   }
   async function backups(B) {
     B.innerHTML = '<span class="hint">Lade Sicherungen…</span>';
@@ -32151,6 +32163,7 @@ const DIAG = (() => {
     if (a === "dg-ask") { S.ask = { p: b.dataset.id, f: b.dataset.f }; render(); const c = $(".dg-ask"); if (c) c.scrollIntoView({ block: "nearest", behavior: "smooth" }); return; }
     if (a === "dg-cancel") { S.ask = null; return render(); }
     if (a === "dg-do") return S.ask && !S.busy && doFix(S.ask.p, S.ask.f);
+    if (a === "dg-stop") { S.stopp = b.dataset.job; render(); const j = await call({ aktion: "abbrechen", id: b.dataset.job }); if (j && j.fehler) { S.stopp = ""; toast(j.fehler, "err"); render(); } return; }
     if (a === "dg-safe") return !S.busy && safeAll();
     if (a === "dg-resume") return !S.busy && resume(b.dataset.end ? { endgueltig: true } : b.dataset.skip ? { ueberspringen: true } : {});
     if (a === "dg-plan-stop") { await call({ aktion: "plan_stop" }); S.plan = null; render(); return; }
@@ -39054,8 +39067,43 @@ const CHLOG = (() => {
 /* per Sprache: „Zeig mir den Changelog“ (fester Satz) oder Werkzeug changelog aktion=fenster */
 { const _cl = ASSIST.client.bind(ASSIST); ASSIST.client = function (c) { _cl(c); if (c && c.changelog) CHLOG.open(String(c.changelog)); }; }
 { const _ti = tryIntent; tryIntent = async function (text, full) { const j = await _ti(text, true); if (j && j.changelog) CHLOG.open(String(j.changelog)); return full ? j : (j ? (j.say || "Erledigt.") : null); }; }
+
+/* ===== Rechtliches: Impressum, Datenschutz, Nutzungsbedingungen als Fenster in Jarvis (Texte: /assets/recht.js) =====
+   Knöpfe mit data-recht="<Seite>" öffnen es, im Fenster wechseln sie die Seite. */
+const RECHT = (() => {
+  let lade = null;
+  const texte = () => window.JARVIS_RECHT ? Promise.resolve(window.JARVIS_RECHT) : (lade ||= new Promise((ok, nein) => {
+    const x = document.createElement("script"); x.src = "/assets/recht.js?v=" + Date.now();
+    x.onload = () => ok(window.JARVIS_RECHT); x.onerror = () => { lade = null; x.remove(); nein(new Error("Text gerade nicht ladbar. Bitte nochmal versuchen.")); };
+    document.head.append(x);
+  }));
+  function win(W, body, d) {
+    body.innerHTML = '<div class="recht"><div class="recht-tabs"></div><div class="recht-body" tabindex="0"><p class="hint">Lädt …</p></div></div>';
+    const tabs = body.querySelector(".recht-tabs"), box = body.querySelector(".recht-body");
+    const zeig = T => { tabs.innerHTML = T.reiter(d.seite); box.innerHTML = `<h2>${T.seite(d.seite).titel}</h2>` + T.html(d.seite); box.scrollTop = 0; };
+    const start = () => texte().then(zeig, e => { box.innerHTML = `<div class="sw-empty">${escapeHtml(e.message)}</div>`; });
+    body.querySelector(".recht").addEventListener("click", e => { const b = e.target.closest("[data-recht]"); if (!b) return; e.stopPropagation(); d.seite = b.dataset.recht; SHOW.save(); start(); });
+    start();
+  }
+  SHOW.addType("recht", win, "i-note");
+  function open(seite) {
+    SHOW.list().filter(W => W.data.type === "recht").forEach(W => SHOW.close(W.id, true));
+    const { w, h } = SHOW.area(), ww = Math.min(680, w - 20), hh = Math.min(720, h - 40);
+    SHOW.open({ type: "recht", title: "Rechtliches", seite }, { g: { x: Math.round((w - ww) / 2), y: 20, w: ww, h: hh } });
+  }
+  document.addEventListener("click", e => { const b = e.target.closest("[data-recht]"); if (b) { e.preventDefault(); open(b.dataset.recht); } });
+  return { open };
+})();
 </script>
 <style>
+  .recht { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .recht-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px; }
+  .recht-tab { font: 500 13px var(--mono); padding: 6px 10px; color: var(--muted); background: transparent; border: 1px solid var(--line, rgba(79, 209, 255, .25)); border-radius: 6px; white-space: nowrap; cursor: pointer; }
+  .recht-tab[aria-pressed="true"] { color: var(--accent, #4fd1ff); border-color: currentColor; }
+  .recht-body { flex: 1; min-height: 0; overflow: auto; padding: 2px 16px 18px; font-size: 14.5px; line-height: 1.55; overflow-wrap: anywhere; }
+  .recht-body h2 { font-size: 19px; margin: 6px 0 8px; } .recht-body h3 { font-size: 15px; margin: 18px 0 4px; color: var(--accent, #4fd1ff); }
+  .recht-body p { margin: 6px 0; } .recht-body ul { margin: 6px 0; padding-left: 20px; } .recht-body li { margin: 3px 0; }
+  .recht-link { font: inherit; padding: 0; border: 0; background: none; color: var(--accent, #4fd1ff); text-decoration: underline; cursor: pointer; }
   .chl { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .chl .sw-tools select { flex: 1; min-width: 0; }
   .chl .sw-tools .small-btn { padding: 3px 9px; }

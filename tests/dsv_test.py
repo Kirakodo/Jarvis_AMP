@@ -202,14 +202,17 @@ async def main():
     await h._sys_check(x)
     check(not alarme, "nach 1 Fehler noch kein Alarm")
     await h._sys_check(x)
+    check(not alarme, f"derselbe Prüfstand zählt nur einmal: {alarme}")
+    check(h._q("SELECT COUNT(*) AS n FROM system_checks WHERE sid='devsven:regalblick'", one=True)["n"] == 1, "gleiche devsven-Prüfung nur einmal im Verlauf")
+    APPS["regalblick"]["letzte"]["zeit"] += 10
+    await h._sys_check(x)
     check(any("Regalblick gestört" in m and "Code 500" in m for _, m in alarme), f"Alarm nach 2 Fehlern: {alarme}")
     check(not any("ChallengeMe" in m for _, m in alarme), "ChallengeMe (nur Warnung) ohne Alarm")
     check(not ERGEBNISSE, f"Jarvis schickt keine eigenen Ergebnisse mehr: {ERGEBNISSE}")
     check(not GETS, f"Jarvis ruft die Apps nicht selbst auf: {GETS}")
-    check(h._q("SELECT COUNT(*) AS n FROM system_checks WHERE sid='devsven:regalblick'", one=True)["n"] == 1, "gleiche devsven-Prüfung nur einmal im Verlauf")
-    APPS["regalblick"]["letzte"]["zeit"] += 300
+    APPS["regalblick"]["letzte"]["zeit"] += 10
     await h._sys_check(x)
-    check(h._q("SELECT COUNT(*) AS n FROM system_checks WHERE sid='devsven:regalblick'", one=True)["n"] == 2, "neue devsven-Prüfung kommt in den Jarvis-Verlauf")
+    check(h._q("SELECT COUNT(*) AS n FROM system_checks WHERE sid='devsven:regalblick'", one=True)["n"] == 3, "neue devsven-Prüfung kommt in den Jarvis-Verlauf")
 
     ov = h._sys_overview()["groups"]
     g = {x["name"]: x for x in ov}
@@ -234,12 +237,14 @@ async def main():
     cml["gesamt"] = "err"
     alarme.clear()
     for _ in range(3):
+        cml["zeit"] += 1
         await h._sys_check(x)
     cm = next(i for g2 in h._sys_overview()["groups"] for i in g2["items"] if i.get("app_id") == "challengeme")
     check(not any("ChallengeMe" in m for _, m in alarme), f"roter Build macht keinen Alarm: {alarme}")
     check(cm["ok"] and cm["warn"] and "GitHub-Build" in cm["detail"], f"roter Build bleibt als Warnung sichtbar: {cm['detail']}")
     cml["checks"].append({"key": "online", "name": "Webseite", "bereich": "Erreichbarkeit", "status": "err", "text": "Code 502"})
     for _ in range(2):
+        cml["zeit"] += 1
         await h._sys_check(x)
     m = [m for _, m in alarme if "ChallengeMe" in m]
     check(m and "Code 502" in m[0] and "GitHub-Build" not in m[0], f"echter Ausfall alarmiert weiter: {m}")
