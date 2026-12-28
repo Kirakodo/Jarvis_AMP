@@ -5118,7 +5118,9 @@ LEVELS = {"gelb": 1, "orange": 2, "rot": 3}
 
 def alarm_raise(key: str, level: str, source: str, text: str) -> None:
     cur = _q("SELECT * FROM alarms WHERE key=?", (key,), one=True)
-    if cur and cur["active"] and cur["level"] == level and cur["text"] == text:
+    if cur and cur["active"] and cur["level"] == level and (cur["text"] == text or key.startswith(("sys:", "site:"))):
+        if cur["text"] != text:   # Sven (28.12.): dieselbe Störung mit neuem Fehlertext (z. B. andere Millisekunden) ist kein neuer Alarm
+            _q("UPDATE alarms SET text=? WHERE key=?", (text, key))
         return
     if cur:
         _q("UPDATE alarms SET ts=?, level=?, source=?, text=?, active=1, acked=CASE WHEN level=? THEN acked ELSE 0 END, ended=NULL WHERE key=?",
@@ -14415,7 +14417,12 @@ async def _chk_webdav(x: dict) -> dict:
 # Schnittstelle auf devsven: /_scripts/php/interface/apps_jarvis.php, Kopf X-Jarvis-Token (Schlüssel aus /Interface/Apps → Jarvis-Verbindung).
 DSV_PATH = "/_scripts/php/interface/apps_jarvis.php"
 _dsv_cache: dict[str, dict] = {}     # sid -> {"ts", "apps", "pruefungen", "arten", "standard"}
-_dsv_fails: dict[str, int] = {}      # "sid:app" -> Fehler hintereinander
+_dsv_fails: dict[str, int] = {}      # "sid:app" -> Ausfälle hintereinander (jede devsven-Prüfung zählt einmal)
+_dsv_neben: dict[str, int] = {}      # "sid:app" -> Nebenprüfungen (ads.txt, Downloads …) hintereinander rot
+_dsv_gezaehlt: dict[str, int] = {}   # "sid:app" -> Zeit der zuletzt gezählten Prüfung
+_dsv_sammel: dict[str, float] = {}   # sid -> Beginn der Sammel-Störung
+DSV_SAMMEL_AB = 3                    # so viele Apps gleichzeitig weg = ein gemeinsamer Alarm
+_DSV_NEBEN_BEREICHE = {"Werbung", "Anmeldung", "Technik"}   # dort ist die App trotzdem erreichbar
 
 
 class DsvError(Exception):
@@ -14498,29 +14505,70 @@ def _dsv_merge(sid: str, apps: list) -> None:
     c["apps"] = list(by.values())
 
 
+def _dsv_ausfall(a: dict) -> bool:
+    """Ist die App wirklich weg (Webseite, API, Datenbank …) oder klemmt nur eine Nebenprüfung wie ads.txt?"""
+    l = a.get("letzte") or {}
+    rot = [c for c in l.get("checks") or [] if c.get("status") == "err"]
+    return l.get("gesamt") == "err" and (not rot or any(c.get("bereich") not in _DSV_NEBEN_BEREICHE for c in rot))
+
+
 def _dsv_alarms(x: dict) -> None:
-    """Alarm je App nach 2 Fehlern hintereinander (wie bei allen Systemen), Ansage wenn sie wieder geht."""
+    """Alarm je App nach 2 Fehlern hintereinander, Ansage wenn sie wieder geht.
+    Sven (28.12., „warum melden meine Apps immer kritisch“): Jede Prüfung von devsven.de zählt nur einmal, auch wenn Jarvis
+    denselben Stand mehrmals liest. Rot nur bei echtem Ausfall, Nebenprüfungen sind ein Hinweis (gelb). Sind mehrere Apps
+    gleichzeitig weg (gleicher Webspace), gibt es einen gemeinsamen Alarm statt einen je App."""
     sid = x["id"]
     apps = (_dsv_cache.get(sid) or {}).get("apps") or []
-    seen = set()
+    seen, rot, wieder = set(), [], []
     for a in apps:
         key = f"{sid}:{a['id']}"
         seen.add(key)
-        ok = _dsv_app_ok(a)
-        if ok is None:
+        if _dsv_app_ok(a) is None:
             continue
-        if ok:
-            if _dsv_fails.get(key, 0) >= 2:
-                announce(f"{a['name']} funktioniert wieder.", "info", push_too=True, source="System")
-            _dsv_fails[key] = 0
+        zeit = int((a.get("letzte") or {}).get("zeit") or 0)
+        neu = not zeit or _dsv_gezaehlt.get(key) != zeit
+        _dsv_gezaehlt[key] = zeit
+        weg, fehler = _dsv_ausfall(a), _dsv_app_ok(a) is False
+        if neu:
+            if not weg and _dsv_fails.get(key, 0) >= 2:
+                wieder.append(a["name"])
+            _dsv_fails[key] = _dsv_fails.get(key, 0) + 1 if weg else 0
+            _dsv_neben[key] = _dsv_neben.get(key, 0) + 1 if fehler and not weg else 0
+        if _dsv_fails.get(key, 0) >= 2:
+            rot.append((key, a))
+        elif _dsv_neben.get(key, 0) >= 2:
+            alarm_raise(f"sys:{key}", "gelb", "System", f"{a['name']}: {_dsv_app_msg(a) or 'Nebenprüfung fehlgeschlagen'}")
+        elif not weg:
             alarm_clear(f"sys:{key}")
-        else:
-            _dsv_fails[key] = _dsv_fails.get(key, 0) + 1
-            if _dsv_fails[key] >= 2:
-                alarm_raise(f"sys:{key}", "rot", "System", f"{a['name']} gestört ({_dsv_app_msg(a) or 'Fehler'})")
-    for key in [k for k in _dsv_fails if k.startswith(sid + ":") and k not in seen]:
-        _dsv_fails.pop(key, None)
-        alarm_clear(f"sys:{key}")
+    for key in [k for k in {*_dsv_fails, *_dsv_gezaehlt} if k.startswith(sid + ":") and k not in seen]:
+        _dsv_vergessen(key)
+    sammel = f"sys:{sid}:sammel"
+    if len(rot) >= DSV_SAMMEL_AB:
+        _dsv_sammel.setdefault(sid, time.time())
+    if sid in _dsv_sammel and rot:   # bleibt ein Alarm, bis alle wieder gehen
+        alarm_raise(sammel, "rot", "System", f"Betrieb mehrerer Apps gestört ({', '.join(a['name'] for _, a in rot)})")
+        return
+    for key, a in rot:
+        alarm_raise(f"sys:{key}", "rot", "System", f"{a['name']} gestört ({_dsv_app_msg(a) or 'Fehler'})")
+    offen = any(_dsv_fails.get(k, 0) for k in seen)
+    if sid in _dsv_sammel:
+        if offen:
+            return
+        mins = int((time.time() - _dsv_sammel.pop(sid)) / 60)
+        alarm_clear(sammel)
+        announce("Alle Apps funktionieren wieder" + (f", nach etwa {mins} Minuten." if mins >= 2 else "."), "info", push_too=True, source="System")
+        return
+    if not offen:   # auch nach einem Neustart von Jarvis aufräumen
+        alarm_clear(sammel)
+    for name in wieder:
+        announce(f"{name} funktioniert wieder.", "info", push_too=True, source="System")
+
+
+def _dsv_vergessen(key: str) -> None:
+    """App entfernt oder Verbindung getrennt: Zähler und Alarm weg."""
+    for d in (_dsv_fails, _dsv_neben, _dsv_gezaehlt):
+        d.pop(key, None)
+    alarm_clear(f"sys:{key}")
 
 
 _dsv_last_t: dict[str, int] = {}   # je App: Zeit der letzten devsven-Prüfung, die schon im Jarvis-Verlauf steht
@@ -14630,9 +14678,10 @@ async def _sys_loop() -> None:
                     alarm_clear(f"sys:{sid}")
                     alarm_clear(f"sysssl:{sid}")
                     _dsv_cache.pop(sid, None)
-                    for k in [k for k in _dsv_fails if k.startswith(sid + ":")]:
-                        _dsv_fails.pop(k, None)
-                        alarm_clear(f"sys:{k}")
+                    for k in [k for k in {*_dsv_fails, *_dsv_gezaehlt} if k.startswith(sid + ":")]:
+                        _dsv_vergessen(k)
+                    _dsv_sammel.pop(sid, None)
+                    alarm_clear(f"sys:{sid}:sammel")
             if items:
                 await asyncio.gather(*(_sys_check(x) for x in items))
                 emit("systems", {"bad": sum(1 for x in items if not _sys_state.get(x["id"], {}).get("ok", True))})
