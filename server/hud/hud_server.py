@@ -77884,13 +77884,30 @@ def _r1_state(quick: bool = False) -> dict:
     return {"zustand": "keins", "fremd": fremd}
 
 
-def _r1_nur_echo() -> str:
-    """Hängt am Kabel ein Echo und kein R1? Dann dessen Codename (für eine klare Meldung)."""
+def _r1_echos() -> list[dict]:
+    """Echos, die gerade per USB am Rechner hängen (auch über eine Dockingstation): [{modell, serie, name}]."""
     m = _geraeteschutz()
     da = [g for g in m.geraete() if g["kabel"]] + m.fastboot_geraete()
-    if any(g["art"] == "r1" for g in da):
-        return ""
-    return next((g["modell"] for g in da if g["art"] == "echo" and g["modell"]), "")
+    return [{"modell": g["modell"], "serie": g["serie"], "name": ECHO_MODELLE.get(g["modell"], {}).get("name") or g.get("name") or "Echo"}
+            for g in da if g["art"] == "echo" and g["modell"]]
+
+
+def _r1_echo_text(echos: list[dict]) -> str:
+    return ", ".join(f"{e['name']} (Nummer {e['serie']})" for e in echos)
+
+
+def _r1_echo_merken(job: dict, log) -> None:
+    """Sven (28.12.): Umflashen MUSS auch über die Dockingstation gehen, an der der Echo mit hängt. Ein Echo am USB ist kein Abbruch:
+    Der Geräteschutz schickt jeden Befehl nur an den erkannten R1 (FASTBOOT nur an PID 20FF, adb/fastboot nur an seine Nummer)."""
+    if job.get("echo_gesagt"):
+        return
+    try:
+        e = _r1_echos()
+    except Exception:  # noqa: BLE001
+        e = []
+    if e:
+        job["echo_gesagt"] = _r1_echo_text(e)
+        log("Am USB hängt auch: " + job["echo_gesagt"] + ". Jarvis fasst ihn nicht an, es geht nur an den R1.")
 
 
 def _r1_backups() -> list[dict]:
@@ -79316,8 +79333,7 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
             time.sleep(0.03)
         st = _r1_state()
         zs = st["zustand"]
-        if zs in ("keins", "unklar", "fastboot_unklar") and (e := _r1_nur_echo()):  # nie einen Echo umflashen
-            raise RuntimeError(f"Am Kabel hängt ein {ECHO_MODELLE[e]['name']}. Am Gerät wurde nichts verändert. Bitte den Echo abziehen und nur den R1 anstecken.")
+        _r1_echo_merken(job, log)  # ein Echo am USB (z. B. an der Dockingstation) bleibt unberührt, kein Abbruch
         if zs == "mehrere":
             raise m.Gesperrt(f"Schutz: Am Kabel hängen mehrere passende Geräte ({st.get('info')}). Es wurde nichts gesendet. Bitte nur den R1 anstecken.")
         if (f := st.get("fremd")) and not job.get("fremd_gesagt"):
@@ -79350,7 +79366,9 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
             if c != 0:
                 log("adb reboot bootloader: " + out.strip()[-200:])
     raise RuntimeError("Der R1 kam nicht in den Fastboot-Modus" + (f" (Start-Modus {n_pl}-mal gesehen, letzter Fehler: {fehler_pl})" if n_pl else
-                       " (Start-Modus nie gesehen: Datenkabel? anderer USB-Anschluss?)") + ". Bitte das Protokoll an Claude schicken.")
+                       " (Start-Modus nie gesehen: Datenkabel? anderer USB-Anschluss?)")
+                       + (f". Am USB war nur zu sehen: {job['echo_gesagt']}, der bleibt unberührt" if job.get("echo_gesagt") else "")
+                       + ". Bitte das Protokoll an Claude schicken.")
 
 
 def _r1_flash(job: dict, log, a: dict) -> str:
@@ -79358,8 +79376,7 @@ def _r1_flash(job: dict, log, a: dict) -> str:
     backup = bool(a.get("sicherung"))
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
     _r1_tools(job, log, 1, 6, treiber_ok=bool(a.get("treiber_ok")))
-    if (m := _r1_nur_echo()):
-        raise RuntimeError(f"Am Kabel hängt ein {ECHO_MODELLE[m]['name']}, kein R1. Am Gerät wurde nichts verändert. Bitte den Echo abziehen und den R1 anstecken.")
+    _r1_echo_merken(job, log)
     need = 5.0 + (R1_BACKUP_GB if backup else 0) - (3.5 if (d / "base" / "system.img").is_file() else 0)
     if _r1_free_gb(d) < need:
         raise RuntimeError(f"Zu wenig Platz in {d}: {_r1_free_gb(d)} GB frei, gebraucht werden etwa {round(need)} GB"
