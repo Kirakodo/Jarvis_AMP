@@ -72,10 +72,20 @@ def neu_oeffnen(h, p=START):
 def datei(): return json.loads((tmp / "fenster.json").read_text(encoding="utf-8"))
 
 
+for kiosk in ("0", "1"):  # noch nie etwas gemerkt, Edge öffnet trotz --start-maximized klein
+    neu = Path(tempfile.mkdtemp(prefix="fenster-neu-"))
+    (neu / "kiosk.flag").write_text(kiosk, encoding="ascii")
+    m0 = F.Merker(neu, a, lambda: uhr[0])
+    a.h = 0
+    m0.schritt()
+    neu_oeffnen(9, platz(0, 0, 900, 600))
+    lauf(m0)
+    check(a.p["max"] is (kiosk == "0"), "allererster Start: " + ("maximiert, auch wenn Edge klein öffnet" if kiosk == "0" else "Vollbild-Einstellung bleibt unberührt"))
+    shutil.rmtree(neu, ignore_errors=True)
 m = F.Merker(tmp, a, lambda: uhr[0])
 neu_oeffnen(1)
 lauf(m, 3)
-check(a.gesetzt == 0 and not (tmp / "fenster.json").exists(), "erster Start: nichts verschoben, Startposition noch nicht gemerkt")
+check(a.gesetzt == 0 and not (tmp / "fenster.json").exists(), "HUD-Dienst startet zum ersten Mal neben offenem Fenster: nichts verschoben, noch nichts gemerkt")
 a.p = platz(2000, 100, 900, 700)
 lauf(m)
 check(datei()["voll"] is False and datei()["max"] is False, "Platz gemerkt")
@@ -149,6 +159,7 @@ def echt() -> None:
         h = bis(api.finde, 60)
         if not h:
             raise RuntimeError("Edge-Fenster nicht gefunden")
+        print("     Edge öffnet von selbst so:", " ".join(mode), api.lesen(h), flush=True)
         return h
 
     def zu(h):
@@ -160,7 +171,7 @@ def echt() -> None:
     def gemerkt(f): return bis(lambda: f(F.lies(hud / "fenster.json")), 20)
     try:
         h = auf("--window-position=0,0", "--start-maximized")
-        check(gemerkt(lambda d: d.get("max") is True), "Edge: maximiert gemerkt")
+        check(gemerkt(lambda d: d.get("max") is True), f"Edge: allererster Start maximiert und gemerkt ({api.lesen(h)}, {F.lies(hud / 'fenster.json')})")
         api.u.ShowWindow(h, 9)
         api.u.SetWindowPos(h, None, 60, 50, 700, 520, 0x0014)
         soll = api.lesen(h)

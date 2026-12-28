@@ -196,6 +196,7 @@ class Merker:
     def __init__(self, ordner: Path, api, uhr=time.monotonic):
         self.datei, self.kiosk, self.api, self.uhr = ordner / "fenster.json", ordner / "kiosk.flag", api, uhr
         self.h, self.seit, self.nachgezogen, self.ziel = 0, 0.0, True, None
+        self.ohne = False                                # schon einmal nachgesehen und kein Fenster da: das naechste ist frisch geoeffnet
 
     def _kiosk(self) -> bool:
         try:
@@ -203,15 +204,23 @@ class Merker:
         except OSError:
             return False
 
+    def _erster(self) -> dict | None:
+        """Nichts Gemerktes: frisch geoeffnetes Fenster maximieren, auf --start-maximized allein ist bei Edge kein Verlass.
+        Stand das Fenster schon vor dem HUD-Dienst da (Update), bleibt es, wie es ist."""
+        p = self.api.lesen(self.h) if self.ohne and not self._kiosk() else None
+        return {**p, "max": True} if p and not p["voll"] else None
+
     def schritt(self) -> None:
         if not self.h or not self.api.lebt(self.h):
             self.h = self.api.finde()
             if not self.h:
+                self.ohne = True
                 return
             stand, self.seit = lies(self.datei), self.uhr()
             # Nach einem Update startet nur der HUD-Dienst neu, das Fenster ist noch dasselbe: nicht anfassen
             bekannt = stand.get("fenster") == [int(self.h), self.api.pid(self.h)]
-            self.ziel = None if bekannt else waehle(stand, self.api.schirme())
+            self.ziel = None if bekannt else waehle(stand, self.api.schirme()) or self._erster()
+            self.ohne = False
             self.nachgezogen = bekannt
             if self.ziel:
                 self.api.setzen(self.h, self.ziel)
