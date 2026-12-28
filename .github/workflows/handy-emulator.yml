@@ -72,9 +72,11 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           (yes || true) | sdkmanager --licenses >/dev/null || true
           sdkmanager --install "$BILD" emulator platform-tools >/dev/null
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"; mkdir -p "$ANDROID_AVD_HOME"   # avdmanager und emulator suchen sonst in verschiedenen Ordnern
           echo no | avdmanager create avd -n handy -k "$BILD" --force
           nohup emulator -avd handy -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          timeout 300 adb -s emulator-5554 wait-for-device
+          sleep 5; kill -0 $! || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+          timeout 180 adb -s emulator-5554 wait-for-device || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
           timeout 300 sh -c 'until [ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done' || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
       - name: Einrichten, sperren, neu starten
         run: python tests/handy_emulator_test.py apk/helfer-debug.apk bilder
