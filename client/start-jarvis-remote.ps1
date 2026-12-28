@@ -134,8 +134,12 @@ function Open-Hud($url = $hudUrl) {
     # Einstellung "Immer im Vollbild starten" (im HUD unter Einstellungen -> Anzeige) merkt sich das HUD in kiosk.flag
     $kiosk = (Get-Content (Join-Path $hudDir 'kiosk.flag') -Raw -ErrorAction SilentlyContinue) -match '1'
     # Kein --kiosk: Edge-Kiosk laeuft immer InPrivate und vergisst bei jedem Start Mikrofon-/Standort-Freigaben
-    # Immer auf dem Hauptbildschirm (Position 0,0) und maximiert; danach holt Place-Hud es sicher nach vorne
-    $mode = if ($kiosk) { @("--app=$url", '--window-position=0,0', '--start-fullscreen') } else { @("--app=$url", '--window-position=0,0', '--start-maximized') }
+    # Wie zuletzt oeffnen: hud\fenster.json schreibt der HUD-Dienst (assets\jarvis_fenster.py), der das Fenster gleich danach
+    # genau an seinen Platz setzt. Gibt es noch nichts Gemerktes: maximiert auf dem Hauptbildschirm.
+    $last = Get-Content (Join-Path $hudDir 'fenster.json') -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+    $mode = @("--app=$url")
+    if (-not $last) { $mode += '--window-position=0,0' }
+    if ($kiosk -or $last.voll) { $mode += '--start-fullscreen' } elseif (-not $last -or $last.max) { $mode += '--start-maximized' }
     Start-Process $edgeExe -ArgumentList ($mode + @("--user-data-dir=`"$hudProfile`"", '--no-first-run', '--no-default-browser-check', `
         '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'))
 }
@@ -146,7 +150,7 @@ function Show-Hud {
     & $SysPowerShell -NoProfile -STA -ExecutionPolicy Bypass -File $miniScript -Restore | Out-Null
     return ($LASTEXITCODE -gt 0)
 }
-# Neues HUD-Fenster maximiert auf den Hauptbildschirm und nach vorne holen (wartet bis 25 s auf das Fenster)
+# Neues HUD-Fenster nach vorne holen (wartet bis 25 s auf das Fenster), Platz und Groesse setzt der HUD-Dienst
 function Place-Hud {
     if (Test-Path $miniScript) { & $SysPowerShell -NoProfile -STA -ExecutionPolicy Bypass -File $miniScript -Place | Out-Null }
     else { Start-Sleep 4 }

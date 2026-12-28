@@ -3046,6 +3046,21 @@ async def mini_mode(request: Request):
     return JSONResponse({"supported": _mini_supported(), "on": _mini_on(), **_mini}, headers={"Cache-Control": "no-store"})
 
 
+# ---------------- HUD-Fenster am PC wie zuletzt oeffnen ----------------
+# Platz, Groesse, Bildschirm, maximiert/Vollbild (assets/jarvis_fenster.py, hud/fenster.json). Was in Jarvis offen war,
+# merkt sich index.html selbst (Modul ZULETZT).
+@app.on_event("startup")
+async def _start_fenster_merker() -> None:
+    f = HERE / "assets" / "jarvis_fenster.py"
+    if not IS_PC or os.name != "nt" or not f.is_file():
+        return
+    import importlib.util as _iu
+    spec = _iu.spec_from_file_location("jarvis_fenster", f)
+    m = _iu.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    m.starten(HERE)
+
+
 # ---------------- Tasten am PC (Stream Deck) ----------------
 # Eine Taste ruft http://127.0.0.1:8765/local/taste?run=<Fenster>, ?ask=<Frage> oder ?act=<Aktion> auf. Das offene HUD wartet auf
 # /local/taste/warten und führt den Druck aus wie einen eigenen Klick: gleiche Rechte, gleiche Rückfragen, nichts zusätzlich.

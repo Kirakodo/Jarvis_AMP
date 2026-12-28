@@ -10928,6 +10928,7 @@ const SFX = (() => {
     c.resume().then(() => { if (performance.now() - t0 < 350) los(); }).catch(() => {});
   }
   const last = {};
+  let still = 0;
   const S = {
     click:   () => tone({ f: 1800, d: 0.035, type: "triangle", v: 0.06 }),
     open:    () => { tone({ f: 520, f2: 1040, d: 0.14, v: 0.1 }); tone({ f: 1560, d: 0.06, v: 0.05, at: 0.1 }); },
@@ -10957,9 +10958,12 @@ const SFX = (() => {
       /* Öffnen/Schließen nie doppelt: dasselbe Fenster meldet sich teils zweimal, und beim Reiterwechsel
          (neu öffnen, alt schließen) soll nur der Öffnen-Ton kommen */
       if ((name === "open" || name === "close") && (t - (last.open || -1e9) < 500 || (name === "close" && t - (last.close || -1e9) < 300))) return;
+      if (name === "open" && t < still) return;
       last[name] = t;
       try { S[name] && S[name](); } catch {}
     },
+    /** Kein Öffnen-Ton für ms (Fenster kommt beim Start von selbst wieder, der Startton läuft noch) */
+    ruhe(ms) { still = performance.now() + ms; },
     unlocked: () => !!ctx && ctx.state === "running",
     ctx: () => ctx,
     unlock() { try { ac(); } catch {} },
@@ -40194,6 +40198,47 @@ const TASTE = (() => {
   }
   setTimeout(() => { if (MODE === "pc") { warten(); melden(); } }, 2500);
   return { los };
+})();
+</script>
+<script>
+"use strict";
+/* ================= Am PC wie zuletzt öffnen (ZULETZT) =================
+   Sven (28.12.): „Jarvis soll sich merken, wie es zuletzt geöffnet war, und so wieder öffnen.“
+   Merkt sich die große Funktion ganz vorne (mit Reiter und Bildlauf) oder die offene Gruppen-Seite. Anzeige-Fenster und
+   Funktionen als Fenster stellt SHOW.load wieder her, Platz und Größe des Programmfensters assets/jarvis_fenster.py.
+   Nur am PC und nur beim normalen Start, nicht bei Widget-/Kurzbefehl-Aufrufen. */
+const ZULETZT = (() => {
+  const KEY = "jarvis.zuletzt", body = document.body;
+  const pc = () => !window.JarvisApp && !["mobile", "echo", "solo"].some(c => body.classList.contains(c));
+  let bereit = false, war = localStorage.getItem(KEY) || "";
+  const hoch = el => +getComputedStyle(el).zIndex || 0;
+  function jetzt() {
+    const p = document.getElementById("hub-pop"); if (p && !p.hidden) return { gruppe: p.dataset.h };
+    const f = VIEWS.FEATS.filter(f => VIEWS.isOpen(f.id) && !VIEWS.winOf(f.id)).sort((a, b) => hoch(VIEWS.el(b.id)) - hoch(VIEWS.el(a.id)))[0];
+    if (!f) return null;
+    const { tabs, scroll } = VIEWS.capture(VIEWS.el(f.id));
+    return { fn: f.id, st: { tabs, scroll } };
+  }
+  function merken() {
+    if (!bereit || !pc()) return;
+    try { const s = JSON.stringify(jetzt()); if (s !== war) { localStorage.setItem(KEY, s); war = s; } } catch {}
+  }
+  async function start() {
+    await Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, SYNC_MAX()))]);   // lädt der Abgleich neu, geht es erst danach los
+    try {
+      const z = JSON.parse(war || "null");
+      if (z && pc() && !FN_START && !jetzt()) {   // schon selbst etwas geöffnet: nicht dazwischenfunken
+        SFX.ruhe(3000);
+        if (z.gruppe && ACT(z.gruppe)) HUB.open(z.gruppe);
+        else if (z.fn && VIEWS.FE(z.fn)) VIEWS.open(z.fn, z.st);
+      }
+    } catch (e) { console.warn("ZULETZT", e); }
+    setTimeout(() => { bereit = true; }, 3000);   // Fenster baut sich noch auf (Reiter, Bildlauf)
+  }
+  setTimeout(start, 1300);
+  setInterval(merken, 2000);   // auch wenn der PC einfach ausgeht
+  addEventListener("pagehide", merken);
+  return { jetzt, merken, get bereit() { return bereit; } };
 })();
 </script>
 </body>
