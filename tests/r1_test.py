@@ -398,7 +398,30 @@ h._r1_preloader_usb, h._r1_usb_fastboot, h._r1_echos = _pl, _fb, _ec
 check(j.get("ok") is True and _gesendet == [0x20FF], f"Echo an der Dockingstation: R1 wird trotzdem umgeflasht: {_gesendet} {j.get('meldung')}")
 check("Am USB hängt auch: Echo Spot" in (j.get("log") or "") and "G0K0ECHO" not in flog(), "Echo steht im Protokoll und bekommt keinen Befehl")
 
-# ------------------------------------------------------------------ 2) Sicherheit
+# ------------------------------------------------------------------ 1e) Start-Modus als COM-Anschluss (Windows-eigener usbser): FASTBOOT per COM
+LOG.unlink(missing_ok=True)
+STATE.unlink()
+state(mode="aus")
+_pp, _cf, _com = h._r1_preloader_port, h._r1_com_fastboot, []
+_ports = ["", "", "COM7"]
+h._r1_preloader_port = lambda pids=("2000", "20FF"): (_ports.pop(0) if _ports else "") if tuple(pids) == ("20FF",) else ""
+
+
+def _fake_com(port):
+    _com.append(port)
+    state(mode="fastboot")
+    return "READY"
+
+
+h._r1_com_fastboot = _fake_com
+h._pc_do("r1_flash", {"sicherung": False, "weg": "entwickler", "url": "https://x"})
+j = wait_job(90)
+h._r1_preloader_port, h._r1_com_fastboot = _pp, _cf
+check(j.get("ok") is True and _com == ["COM7"], f"FASTBOOT über den COM-Anschluss des R1-Start-Modus (nur 20FF): {_com} {j.get('meldung')}")
+check("(COM7): FASTBOOT gesendet" in (j.get("log") or ""), "Protokoll nennt den COM-Anschluss")
+_w = h.R1_WIN_WINUSB
+check("$ohne = $__OHNE20FF__" in _w and "notmatch 'PID_20FF'" in _w, "Entwicklermodus-Weg: WinUSB-Paket ohne 20FF möglich")
+
 LOG.unlink()
 STATE.unlink()
 state(mode="aus")

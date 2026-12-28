@@ -79,6 +79,17 @@ r = subprocess.run(["powershell", "-NoProfile", "-Command",
 check(r.stdout.strip() == "0", f"Rückbau entfernt das Zertifikat ({r.stdout.strip()})")
 check(not h._r1_ase_ok(), "Rückbau stellt die Treiber-Rangfolge wieder her")
 
+# Entwicklermodus-Weg: dasselbe Paket ohne 20FF (Start-Modus bleibt beim Windows-eigenen usbser, nur Fastboot bekommt WinUSB)
+try:
+    h._r1_winusb_einrichten(job, log, 0, 100, ohne_20ff=True)
+    check(True, "_r1_winusb_einrichten(ohne_20ff) lief ohne Fehler durch")
+except Exception as e:  # noqa: BLE001
+    check(False, f"_r1_winusb_einrichten(ohne_20ff): {e}")
+print(tl.read_text(encoding="utf-8", errors="replace") if tl.is_file() else "(kein treiber.log)")
+check(h._r1_winusb_ok(True) and not h._r1_winusb_ok(), "Paket ohne 20FF erkannt (und nicht mit dem mtk-Paket verwechselt)")
+h._r1_ps_admin(h.R1_WIN_WINUSB_ZURUECK, "zurueck.ps1")
+check(not h._r1_winusb_ok(True), "Rückbau entfernt auch das Paket ohne 20FF")
+
 print()
 print("FEHLER: " + "; ".join(fehler) if fehler else "Alles OK.")
 sys.exit(1 if fehler else 0)
