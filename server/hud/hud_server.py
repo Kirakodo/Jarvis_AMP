@@ -131129,7 +131129,7 @@ def _handy_win_skript(sdk, ok) -> str:
     s = s[:a] + "[Geraete.NTamd64]\n" + ids + "[Geraete.NTarm64]\n" + ids + s[b:]
     s = _re.sub(r'(?m)^Name     = .*$', 'Name     = "Samsung Download-Modus (Jarvis WinUSB)"', s)
     s = _re.sub(r'(?m)^NameFb   = .*$', 'NameFb   = "Altes Handy, USB-Debugging (Jarvis WinUSB)"', s)
-    return s.replace("__SDK__", str(sdk)).replace("__OK__", str(ok))
+    return s.replace("__SDK__", str(sdk)).replace("__OK__", str(ok)).replace("__OHNE20FF__", "false")
 
 
 _HANDY_WIN_ZURUECK = r"""$t = Join-Path $env:TEMP 'jarvis-handy-usb'; $pnp = "$env:SystemRoot\System32\pnputil.exe"
