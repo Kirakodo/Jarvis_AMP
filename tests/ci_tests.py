@@ -198,7 +198,7 @@ TESTS: list[dict] = [
     dict(name="Handy-Start flott (Startbild kurz, Funktion sofort, Oberfläche gepackt + 304)", cmd=[["py", "tests/start_flott_test.py"]], s=54),
     dict(name="Gesamtprüfung (unbekannte Namen, doppelte Werkzeuge, Datenbank, Fensterköpfe, Dauerschleifen)", cmd=[["py", "tests/gesamtpruefung_test.py"]], s=80),
     dict(name="Fenster im echten Browser (jede Gruppe auf jedem Weg gleich, PC und Handy, Symbole beim Tippen)", on="linux",
-         cmd=[["node", "tests/fenster_browser_test.js"]], s=120),
+         cmd=[["node", "tests/fenster_browser_test.js"]], s=150),
     dict(name="Am PC wie zuletzt öffnen: Funktion mit Reiter, Gruppen-Seite, freie Fenster (echter Browser)", on="linux",
          cmd=[["node", "tests/zuletzt_test.js"]], s=60),
     dict(name="Am PC wie zuletzt öffnen: Platz, Größe, Bildschirm, maximiert, Vollbild (unter Windows mit echtem Edge)",

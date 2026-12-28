@@ -212,8 +212,33 @@ async function bis(f, ms, was) { const t = Date.now(); for (;;) { try { const x 
       await k2("[data-gr=zurueck]"); ok(await wird(() => s.js(() => !!ACTS.find(a => a.n === "Meine Lieblinge"))), "Gruppen: Rückgängig holt die eigene Einteilung zurück");
       await s.zu();
     }
-    if (process.env.NUR !== "gruppen") await Promise.all([gruppen(false, 0, 2), gruppen(false, 1, 2), gruppen(true, 0, 2), gruppen(true, 1, 2), tippen(), rueckfrage()]);
-    await eigeneGruppen();
+    /* Handy: Designer-Einstellungen hatten unter Gerätewahl und Vorschau nur einen schmalen Streifen (Sven 28.12.: „Nicht einstellbar“) */
+    async function designer() {
+      const s = await seite(true, "?app=1");
+      const mass = () => s.js(() => { const b = document.querySelector("#ds .ds-body"), t = [...document.querySelectorAll("#ds .ds-tabs")].find(e => !e.hidden).getBoundingClientRect(), r = b.getBoundingClientRect();
+        return { frei: Math.min(r.bottom, innerHeight - 64) - t.bottom, reiter: t.top - r.top, quer: b.scrollWidth - b.clientWidth }; });
+      const gut = m => m.frei > 430 && Math.abs(m.reiter) < 2 && m.quer <= 1;
+      await s.js(() => { DS.open(true); const q = document.querySelector("#ds .set-q"); q.value = "akzentfarbe"; q.dispatchEvent(new Event("input", { bubbles: true })); }); await warte(400);
+      ok(await s.js(() => { const h = [...document.querySelectorAll("#ds .set-sec:not([hidden]) > h3")].find(h => /akzentfarbe/i.test(h.textContent) && h.checkVisibility()); return !!h && h.getBoundingClientRect().bottom < innerHeight * .6; }), "Handy: Designer-Suche zeigt den Treffer sofort");
+      await s.js(() => { const q = document.querySelector("#ds .set-q"); q.value = ""; q.dispatchEvent(new Event("input", { bubbles: true })); });
+      for (const z of ["handy", "pc", "spot", "r1", "rund"]) {
+        await s.js(z => { DS.open(true, undefined, z); }, z); await warte(700);
+        for (const t of await s.js(() => [...[...document.querySelectorAll("#ds .ds-tabs")].find(e => !e.hidden).querySelectorAll("[data-dstab], [data-ztab]")].map(b => b.dataset.dstab || b.dataset.ztab))) {
+          await s.js(t => { const b = document.querySelector(`#ds .ds-tabs:not([hidden]) :is([data-dstab="${t}"], [data-ztab="${t}"])`); b.click(); }, t); await warte(300);
+          const lang = await s.js(() => { const b = document.querySelector("#ds .ds-body"); return b.scrollHeight - b.clientHeight > 300; }), m = await mass();
+          ok(lang ? gut(m) : m.frei > 200 && m.quer <= 1, `Handy: Designer ${z}/${t}: genug Platz zum Einstellen ${JSON.stringify(m)}`);
+          await s.js(() => { const b = document.querySelector("#ds .ds-body"); b.scrollTop = b.scrollHeight; });
+          if (lang) { const u = await mass(); ok(gut(u), `Handy: Designer ${z}/${t}: Reiter bleiben beim Scrollen oben ${JSON.stringify(u)}`); }
+        }
+      }
+      await s.zu();
+      const p = await seite(false); await p.js(() => { DS.open(true); }); await warte(500);
+      ok(await p.js(() => !document.querySelector(".ds-body #ds-ziel") && document.querySelector("#ds-tabs-hud").nextElementSibling.matches(".ds-body")), "PC: Designer-Kopf bleibt fest über dem Inhalt");
+      await p.zu();
+    }
+    if (process.env.NUR !== "gruppen") await designer();
+    if (!process.env.NUR) await Promise.all([gruppen(false, 0, 2), gruppen(false, 1, 2), gruppen(true, 0, 2), gruppen(true, 1, 2), tippen(), rueckfrage()]);
+    if (process.env.NUR !== "designer") await eigeneGruppen();
     console.log(fehler.length ? `\n${fehler.length} von ${geprueft} Prüfungen falsch` : `ALLES OK (${geprueft} Prüfungen)`);
     ende(fehler.length ? 1 : 0);
   } catch (e) { console.log("::error::" + (e.stack || e)); try { console.log(fs.readFileSync(path.join(tmp, "hud.log"), "utf8").slice(-1500)); } catch {} ende(1); }
