@@ -80602,8 +80602,9 @@ def _spot_flash(job: dict, log, a: dict) -> str:
     if st == "adb" and st1.get("geraet"):
         lin = _r1_sh("getprop ro.lineage.version", 15).strip()
     # Läuft schon genau das LineageOS, das Jarvis aufspielen würde: nichts neu aufspielen, nur Jarvis einrichten.
+    # Sven (28.12.): auch mit „Komplette Sicherung“ – es wird nichts überschrieben, also ist keine Sicherung nötig.
     tag = str(job.get("image_tag") or "").split("-", 1)[-1]
-    if lin and tag and not backup and tag in _r1_sh("getprop ro.build.display.id", 15):
+    if lin and tag and tag in _r1_sh("getprop ro.build.display.id", 15):
         log(f"{x['kurz']} läuft schon mit LineageOS {tag}. Neu aufspielen ist nicht nötig: Jarvis richtet nur die App ein.", 50)
         return _r1_einrichten(job, log, a, 50, 99, art="spot")
     if st == "twrp":
