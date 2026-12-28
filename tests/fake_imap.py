@@ -3,6 +3,7 @@
 srv = imap_server({"anna@example.org": "pw"})
 srv.box["anna@example.org"]["INBOX"].add(b"From: ...")   Ordner anlegen: srv.ordner(user, "Rechnungen", special="")
 """
+import datetime
 import email
 import email.header
 import email.utils
@@ -106,6 +107,10 @@ class _Handler(socketserver.StreamRequestHandler):
                 q = t[i].decode("utf-8").lower()
                 ids = [u for u in ids if q in ((" ".join(_kopf(m[u][0], h) for h in ("From", "To", "Subject")) + _text(m[u][0]))
                                                if k == "TEXT" else _kopf(m[u][0], k)).lower()]
+            elif k == "SINCE":
+                i += 1
+                ab = datetime.datetime.strptime(t[i].decode(), "%d-%b-%Y").date()
+                ids = [u for u in ids if email.utils.parsedate_to_datetime(_kopf(m[u][0], "Date")).date() >= ab]
             elif k == "HEADER":
                 h, q = t[i + 1].decode(), t[i + 2].decode().lower()
                 i += 2
