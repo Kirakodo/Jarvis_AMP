@@ -52,7 +52,10 @@ _HEIKEL = re.compile(
     r"lösch|entfern|delete|remove|papierkorb|\bsend|absend|abschick|senden|veröffentl|publish|\bpost(?:en)?\b|teilen|\bshare\b|kauf|\bbuy\b|bestell|\border\b|bezahl|\bpay\b|"
     r"überweis|formatier|installier|install\b|zurücksetz|\breset\b|nicht speichern|don.?t save|verwerf|discard|überschreib|ersetzen|replace|kündig|abmeld|"
     r"\bzahlen\b|zahlungspflichtig|abonnier|subscribe|unterschr|signier|\btransfer\b|"
-    r"sign out|log ?out|freigeben|zustimm|akzeptier|\baccept\b|\bagree\b|drucken|\bprint\b|hochladen|\bupload\b|hinunterfahren|herunterfahren|neu starten", re.I)
+    r"sign out|log ?out|freigeben|zustimm|akzeptier|\baccept\b|\bagree\b|drucken|\bprint\b|hochladen|\bupload\b|hinunterfahren|herunterfahren|neu starten|"
+    # wie Freefall 0.3.2: Aktionen am PC selbst und Freigaben (Zugriff erlauben oder ablehnen) nie ohne Ja
+    r"\brestart\b|\bshut ?down\b|force quit|end task|task beenden|sofort beenden|energie sparen|ruhezustand|\bhibernate\b|power off|neustart|"
+    r"erlaub|zulass|\ballow\b|\bgrant\b|\bdeny\b|verweiger|(?<!schnell)(?<!fern)zugriff", re.I)
 _TASTEN_OK = re.compile(r"^(?:(?:ctrl|alt|shift)\+){0,3}(?:[a-z0-9]|f(?:[1-9]|1[0-2])|enter|tab|esc|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown|[+\-.,/])$")
 _NAME_ARTEN = {"Button", "MenuItem", "CheckBox", "RadioButton", "SplitButton", "ComboBox", "Edit", "TabItem", "MenuBar", "ToolBar", "Slider", "Spinner"}
 _ART_DE = {"Button": "Knopf", "MenuItem": "Menü", "CheckBox": "Häkchen", "RadioButton": "Auswahl", "SplitButton": "Knopf", "ComboBox": "Auswahlliste", "Edit": "Feld", "TabItem": "Reiter",

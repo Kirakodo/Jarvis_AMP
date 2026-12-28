@@ -584,6 +584,8 @@ bis du es wieder einschaltest. Eingerichtet vom Einrichtungs-Skript (systemd-Tim
 - *Bildschirm*: wie ein echter Bildschirm. Live-Video (bis 30 Bilder/s, über scrcpy), Finger = Maus: klicken, halten, ziehen und wischen
   gehen direkt. Mausrad = scrollen, Rechtsklick = zurück. Ins Bild klicken und mit der PC-Tastatur schreiben (auch Strg+V).
   Knöpfe für Vollbild, Mitteilungen, Schnelleinstellungen und Drehen. Ist die Leitung langsam: „Fotos statt Video“.
+  **Großer Bildschirm** (ab scrcpy 4): Android öffnet daneben einen eigenen Bildschirm im Querformat wie bei einem Tablet, Apps aus dem Fenster
+  starten dann dort. „Handy-Bild“ schaltet zurück.
 - *Tests*: **Langzeittests**. Ein Test ist eine Liste von Schritten, eine Zeile je Schritt:
   `öffne Einstellungen`, `warte 3`, `tippe WLAN`, `tippe 360 640`, `lang 360 640`, `wische hoch`, `schreibe Hallo`, `taste zurück`,
   `prüfe Netzwerk`, `prüfe nicht Fehler`, `foto`, `schließe Einstellungen`, `schließe alle`, `zufall Einstellungen 50`.
@@ -3296,8 +3298,14 @@ Antwortet GitHub nicht, lädt das Update sicherheitshalber wie früher alles.
 Mit jedem Update halten sich auch die Bausteine selbst aktuell: uv, Ollama, OpenJarvis, Piper, faster-whisper und
 die übrigen Python-Pakete, Node (neueste Version der Reihe 24, fest mit `JARVIS_NODE_VERSION`). Welche Versionen
 laufen, steht im HUD unter **Einstellungen → Updates → Bausteine**, oder per Sprache: „Welche Versionen laufen auf dem Server?“.
-Bewusst fest bleiben: lego v4 (v5 hat eine andere Befehlszeile), scrcpy (muss zum HUD passen), der Weltblick-Stand
-(`JARVIS_WELTBLICK_REF`) und TripoSR mit `transformers<4.50`.
+lego, scrcpy und Weltblick kommen mindestens in der getesteten Version mit, die neueste holst du im Fenster **Updates**. Vorher läuft
+eine Probe, und bei lego und scrcpy bleibt die vorherige Version als Ersatz liegen. Ganz festhalten geht mit `JARVIS_LEGO_VERSION` und
+`JARVIS_WELTBLICK_REF`. Bewusst fest bleiben firebreak (Echo Spot), llama.cpp, Ruflo, REA, Ghidra und TripoSR mit `transformers<4.50`.
+
+Passt eine neue Version nicht zu Jarvis, bleibt die alte und Jarvis baut sich um: Die Jarvis-Code-KI bekommt den Auftrag und öffnet einen
+Pull Request, der immer auf dein Ja wartet. Das passiert von selbst (Schalter unten im Fenster Updates) oder mit dem Knopf „Jarvis anpassen“,
+auch bei fest gehaltenen Bausteinen. Per Sprache: „Passe Jarvis an Ruflo an“. „Neues einbauen“ nach einem Update lässt Jarvis nützliche neue
+Funktionen einbauen. Beides braucht den GitHub-Zugang (Einstellungen → Zugangsdaten → GitHub).
 Große Teile, die nur einmal geladen werden (COLMAP, Crucible, PrusaSlicer, ADB, PyTorch), erneuert das Update nicht von
 selbst. Das geht im Fenster **Updates**.
 

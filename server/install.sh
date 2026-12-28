@@ -29,7 +29,12 @@ INSTALL_START=$SECONDS
 NUR=" ${JARVIS_NUR:-} "
 will() { [[ -z "${NUR// /}" || "$NUR" == *" $1 "* ]]; }                     # gehoert der Baustein zu diesem Lauf?
 erneuern() { [[ " ${JARVIS_NUR:-} ${JARVIS_ERNEUERN:-} " == *" $1 "* ]]; }   # ausdruecklich gewuenscht: neu holen, auch wenn schon da
-kaputt() { printf '%s\t%s\n' "$1" "$2" >> data/bausteine.fehler; echo "  WARNUNG: $2"; }
+kaputt() { printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >> data/bausteine.fehler; echo "  WARNUNG: $2"; }   # kaputt <id> <text> [<version, die nicht zu Jarvis passt>]
+mindestens() { [[ -n "$1" && "$(printf '%s\n%s\n' "${1#v}" "${2#v}" | sort -V | head -n 1)" == "${2#v}" ]]; }   # mindestens <version> <verglichen mit>
+summe_ok() {  # summe_ok <datei> <name in der liste> <adresse der pruefsummen>
+  local soll; soll="$(PY -c "import sys,urllib.request; t=urllib.request.urlopen(urllib.request.Request(sys.argv[1], headers={'User-Agent':'jarvis'}), timeout=30).read().decode(); print(next(z.split()[0] for z in t.splitlines() if z.split()[-1:]==[sys.argv[2]]))" "$3" "$2" 2>/dev/null || true)"
+  [[ -n "$soll" && "$(sha256sum "$1" | cut -d' ' -f1)" == "$soll" ]]
+}
 rm -f data/bausteine.fehler
 if [[ -n "${NUR// /}" ]]; then linie "Bausteine aktualisieren"; else linie "Jarvis-Update"; fi
 
@@ -205,24 +210,65 @@ fi
 
 if will lego; then
 echo "[5/12] lego (echte Zertifikate von Let's Encrypt)"
-# Fest auf lego v4: v5 hat eine neue Befehlszeile (Fehler "flag provided but not defined: -accept-tos")
-LEGO_TAG="${JARVIS_LEGO_VERSION:-v4.35.2}"
-if [[ ! -x tools/lego/lego ]] || [[ "$(cat tools/lego/version 2>/dev/null)" != "$LEGO_TAG" ]]; then
-  dl "https://github.com/go-acme/lego/releases/download/${LEGO_TAG}/lego_${LEGO_TAG}_linux_${ARCH}.tar.gz" lego.tgz
-  rm -rf tools/lego && mkdir -p tools/lego && tar -xzf lego.tgz -C tools/lego && rm -f lego.tgz
-  echo "$LEGO_TAG" > tools/lego/version
-fi
-echo "  $(tools/lego/lego --version | head -1)"
+# Mit jeder Jarvis-Version kommt mindestens der hier getestete Stand. „Aktualisieren“ im Fenster Updates holt den neuesten: Er wird
+# erst ausprobiert, die bisherige Version bleibt in tools/lego.alt und springt ein, wenn die neue kein Zertifikat holt (acme.sh).
+LEGO_TAG=v5.10.3
+LEGO_WUNSCH="$(setting JARVIS_LEGO_VERSION)"; LEGO_WUNSCH="${JARVIS_LEGO_VERSION:-$LEGO_WUNSCH}"
+LEGO_HAT="$( [[ -x tools/lego/lego ]] && cat tools/lego/version 2>/dev/null || true)"
+if [[ -n "$LEGO_WUNSCH" ]]; then LEGO_TAG="v${LEGO_WUNSCH#v}"
+elif erneuern lego; then
+  LEGO_NEU="$(gh_latest go-acme/lego)"
+  if [[ "$LEGO_NEU" =~ ^v[0-9]+(\.[0-9]+)+$ ]]; then LEGO_TAG="$LEGO_NEU"; else kaputt lego "Die neueste lego-Version ist gerade nicht abrufbar."; LEGO_TAG="${LEGO_HAT:-$LEGO_TAG}"; fi
+elif mindestens "$LEGO_HAT" "$LEGO_TAG"; then LEGO_TAG="$LEGO_HAT"; fi
+lego_probe() {  # kennt das neue Programm alle Befehle, die acme.sh benutzt?
+  local v h w; v="$("$1" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)"
+  [[ -n "$v" ]] || return 1
+  if (( ${v%%.*} <= 4 )); then h="$("$1" --help 2>&1; "$1" renew --help 2>&1)"; set -- accept-tos path domains email key-type dns tls.port no-random-sleep
+  else h="$("$1" run --help 2>&1; "$1" migrate --help 2>&1)"; set -- accept-tos path domains email key-type dns tls.address no-random-sleep renew-force; fi
+  for w in "$@"; do grep -q -- "--${w//./\\.}\b" <<< "$h" || { echo "  lego $v kennt --$w nicht mehr."; return 1; }; done
+}
+lego_install() {
+  local datei="lego_${LEGO_TAG}_linux_${ARCH}.tar.gz" url="https://github.com/go-acme/lego/releases/download/${LEGO_TAG}"
+  rm -rf tools/lego.neu
+  if ! { dl "$url/$datei" lego.tgz && summe_ok lego.tgz "$datei" "$url/lego_${LEGO_TAG#v}_checksums.txt" && mkdir -p tools/lego.neu && tar -xzf lego.tgz -C tools/lego.neu; }; then
+    kaputt lego "lego $LEGO_TAG nicht geladen${LEGO_HAT:+, $LEGO_HAT bleibt}."
+  elif ! lego_probe tools/lego.neu/lego; then
+    kaputt lego "lego $LEGO_TAG hat andere Befehle und passt noch nicht zu Jarvis${LEGO_HAT:+, $LEGO_HAT bleibt}." "$LEGO_TAG"
+  else
+    echo "$LEGO_TAG" > tools/lego.neu/version
+    if [[ -n "$LEGO_HAT" ]]; then rm -rf tools/lego.alt && mv tools/lego tools/lego.alt; else rm -rf tools/lego; fi
+    mv tools/lego.neu tools/lego
+    GELADEN+=("lego $LEGO_TAG")
+  fi
+  rm -rf lego.tgz tools/lego.neu
+}
+[[ "$LEGO_HAT" == "$LEGO_TAG" ]] || lego_install
+[[ -x tools/lego/lego ]] && echo "  $(tools/lego/lego --version | head -1)"
 fi
 # ADB fuer das Android-Handy (Redroid, siehe server/android/redroid-setup.sh). Google liefert ADB nur fuer x86_64;
 # auf ARM-Servern wird ein vorhandenes "adb" (Paket adb) benutzt. Fehler hier stoeren nur das Android-Handy.
-# Live-Bildschirm des Android-Handys: scrcpy-Server (Open Source, laeuft auf dem Handy), passend zur Version im HUD
-SCRCPY_VER=3.3.4
-if will scrcpy && [[ ! -s "tools/scrcpy-server-v$SCRCPY_VER" ]]; then
-  dl "https://github.com/Genymobile/scrcpy/releases/download/v$SCRCPY_VER/scrcpy-server-v$SCRCPY_VER" "tools/scrcpy-server-v$SCRCPY_VER.part" \
-    && mv "tools/scrcpy-server-v$SCRCPY_VER.part" "tools/scrcpy-server-v$SCRCPY_VER" && GELADEN+=("scrcpy $SCRCPY_VER") \
-    || { rm -f "tools/scrcpy-server-v$SCRCPY_VER.part"; echo "  Hinweis: scrcpy nicht geladen (Live-Bildschirm nutzt dann Bildschirmfotos)"; }
+# Live-Bildschirm des Android-Handys: scrcpy-Server (Open Source, laeuft auf dem Handy). Mindestens der getestete Stand, im Fenster Updates
+# der neueste. Die vorherige Version bleibt liegen: Startet die neue auf dem Handy nicht, nimmt das HUD von selbst wieder die alte.
+SCRCPY_VER=5.2
+SCRCPY_HAT="$(ls tools 2>/dev/null | sed -nE 's/^scrcpy-server-v([0-9.]+)$/\1/p' | sort -V | tail -n 1)"
+if will scrcpy; then
+  if erneuern scrcpy; then
+    SCRCPY_NEU="$(gh_latest Genymobile/scrcpy)"
+    if [[ "$SCRCPY_NEU" =~ ^v[0-9]+(\.[0-9]+)+$ ]]; then SCRCPY_VER="${SCRCPY_NEU#v}"; else kaputt scrcpy "Die neueste scrcpy-Version ist gerade nicht abrufbar."; SCRCPY_VER="${SCRCPY_HAT:-$SCRCPY_VER}"; fi
+  elif mindestens "$SCRCPY_HAT" "$SCRCPY_VER"; then SCRCPY_VER="$SCRCPY_HAT"; fi
+  if [[ ! -s "tools/scrcpy-server-v$SCRCPY_VER" ]]; then
+    SC_URL="https://github.com/Genymobile/scrcpy/releases/download/v$SCRCPY_VER"
+    if dl "$SC_URL/scrcpy-server-v$SCRCPY_VER" "tools/scrcpy.part" && summe_ok tools/scrcpy.part "scrcpy-server-v$SCRCPY_VER" "$SC_URL/SHA256SUMS.txt" \
+       && PY -c "import zipfile; zipfile.ZipFile('tools/scrcpy.part').getinfo('classes.dex')" 2>/dev/null; then
+      mv tools/scrcpy.part "tools/scrcpy-server-v$SCRCPY_VER"; GELADEN+=("scrcpy $SCRCPY_VER")
+      ls tools | grep -E '^scrcpy-server-v[0-9.]+$' | sort -V | head -n -2 | while read -r f; do rm -f "tools/$f"; done   # neue und vorherige behalten
+    else
+      rm -f tools/scrcpy.part
+      kaputt scrcpy "scrcpy $SCRCPY_VER nicht geladen${SCRCPY_HAT:+, $SCRCPY_HAT bleibt}."
+    fi
+  fi
 fi
+SCRCPY_VER="$(ls tools 2>/dev/null | sed -nE 's/^scrcpy-server-v([0-9.]+)$/\1/p' | sort -V | tail -n 1)"
 if ! will adb; then :
 elif [[ $ARCH == amd64 ]]; then
   if [[ ! -x tools/platform-tools/adb || "$ALLES_NEU" == "1" ]] || erneuern adb; then
@@ -265,9 +311,21 @@ fi
 
 if will weltblick || will node; then echo "[7/12] $(will weltblick && echo "Weltblick (God's Eye View, Open Source)" || echo Node)"; fi
 # Globus mit Live-Daten als Seite im HUD. Aus mit JARVIS_WELTBLICK=0 in data/settings.env.
-# Quellcode: github.com/bilawalsidhu/gods-eye-view (MIT). Stand fest (JARVIS_WELTBLICK_REF), damit ein Update nichts kaputt macht.
+# Quellcode: github.com/bilawalsidhu/gods-eye-view (MIT). Mindestens der getestete Stand (WB_GEPRUEFT), im Fenster Updates der neueste. Vor dem
+# Austausch startet jeder neue Stand zur Probe (weltblick/probelauf.mjs). Ganz fest: JARVIS_WELTBLICK_REF in data/settings.env.
+WB_GEPRUEFT=38365345a25111538690df01151ba5e3ca233501 WB_TAG=2026-12-28
 WB_ON="$(setting JARVIS_WELTBLICK)"
-WB_REF="$(setting JARVIS_WELTBLICK_REF)"; WB_REF="${WB_REF:-8363bdbc68e56af8ea4197e8f1ba6c631b95dab5}"
+WB_REF="$(setting JARVIS_WELTBLICK_REF)"
+WB_HAT="$(cat weltblick/ref 2>/dev/null || true)"
+WB_HEUTE=""   # Datum, an dem der neueste Stand von Hand geholt wurde: so lange bleibt er, bis Jarvis einen spaeter getesteten mitbringt
+if [[ -z "$WB_REF" ]] && [[ "$WB_ON" != "0" ]] && erneuern weltblick; then
+  WB_REF="$(gh_sha bilawalsidhu/gods-eye-view main)"; WB_HEUTE="$(date +%F)"
+  [[ "$WB_REF" =~ ^[0-9a-f]{40}$ ]] || { kaputt weltblick "Der neueste Weltblick ist gerade nicht abrufbar."; WB_REF="${WB_HAT:-$WB_GEPRUEFT}"; WB_HEUTE=""; }
+elif [[ -z "$WB_REF" ]]; then
+  WB_REF="$WB_GEPRUEFT"
+  WB_VON="$(cat weltblick/ref.datum 2>/dev/null || true)"
+  if [[ -n "$WB_HAT" && -n "$WB_VON" && ! "$WB_VON" < "$WB_TAG" ]]; then WB_REF="$WB_HAT"; fi
+fi
 # Node: immer die neueste Version der Reihe 24 (Langzeit-Version, passt zum Weltblick). Fest: JARVIS_NODE_VERSION.
 NODE_VER="$(setting JARVIS_NODE_VERSION)"
 if [[ -z "$NODE_VER" ]] && will node; then
@@ -295,20 +353,39 @@ PYEOF
 }
 wb_install() {
   node_install || return 1
+  if [[ ! -d weltblick/app && -d weltblick/app.alt ]]; then mv weltblick/app.alt weltblick/app; fi   # beim letzten Mal mitten im Tausch beendet
   if aktuell weltblick/ref "$WB_REF" && [[ -d weltblick/app/node_modules/vite ]]; then
-    echo "  Weltblick ist aktuell (${WB_REF:0:7})."; return 0
+    echo "  Weltblick ist aktuell (${WB_REF:0:7})."
+    if [[ -n "$WB_HEUTE" ]]; then echo "$WB_HEUTE" > weltblick/ref.datum; fi
+    return 0
   fi
   mkdir -p weltblick
+  local bleibt="" k d grund; [[ -d weltblick/app/node_modules/vite ]] && bleibt=" Der bisherige Stand bleibt."
   echo "  Lade Weltblick-Quellcode (${WB_REF:0:7}, ca. 150 MB) ..."
-  dl "https://codeload.github.com/bilawalsidhu/gods-eye-view/tar.gz/${WB_REF}" gev.tgz || return 1
   rm -rf weltblick/app.new && mkdir weltblick/app.new
-  tar -xzf gev.tgz -C weltblick/app.new --strip-components=1 && rm -f gev.tgz
+  if ! { dl "https://codeload.github.com/bilawalsidhu/gods-eye-view/tar.gz/${WB_REF}" gev.tgz && tar -xzf gev.tgz -C weltblick/app.new --strip-components=1; }; then
+    rm -rf gev.tgz weltblick/app.new; kaputt weltblick "Weltblick ${WB_REF:0:7} nicht geladen.$bleibt"; return 1
+  fi
+  rm -f gev.tgz
+  if ! (cd weltblick/app.new && PUPPETEER_SKIP_DOWNLOAD=1 npm_config_cache="$R/tools/npm-cache" BUSY_WATCH="$R/weltblick/app.new/node_modules" \
+    retry busy "Weltblick-Pakete installieren (ca. 500 MB, dauert einige Minuten)" npm ci --no-audit --no-fund --loglevel=error); then
+    rm -rf weltblick/app.new; kaputt weltblick "Die Pakete von Weltblick ${WB_REF:0:7} ließen sich nicht installieren.$bleibt"; return 1
+  fi
+  echo "  Probelauf mit dem neuen Stand ..."
+  if ! grund="$(timeout 240 node app/server/weltblick/probelauf.mjs "$R/weltblick/app.new" 2>&1 | tail -n 1)" || [[ "$grund" != ok ]]; then
+    rm -rf weltblick/app.new; kaputt weltblick "Weltblick ${WB_REF:0:7} passt noch nicht zu Jarvis: ${grund:-keine Antwort}$bleibt" "$WB_REF"; return 1
+  fi
+  rm -rf weltblick/app.alt
+  if [[ -d weltblick/app ]]; then mv weltblick/app weltblick/app.alt; fi
+  mv weltblick/app.new weltblick/app
   # Eigene Schluessel (POWER UP) und Zwischenspeicher bleiben erhalten
-  for k in .env .gev-cache .gev-logs; do [[ -e weltblick/app/$k ]] && mv "weltblick/app/$k" weltblick/app.new/; done
-  (cd weltblick/app.new && PUPPETEER_SKIP_DOWNLOAD=1 npm_config_cache="$R/tools/npm-cache" BUSY_WATCH="$R/weltblick/app.new/node_modules" \
-    retry busy "Weltblick-Pakete installieren (ca. 500 MB, dauert einige Minuten)" npm ci --no-audit --no-fund --loglevel=error) || return 1
-  rm -rf weltblick/app && mv weltblick/app.new weltblick/app
+  for k in .env .gev-cache .gev-logs; do if [[ -e weltblick/app.alt/$k ]]; then rm -rf "weltblick/app/$k"; mv "weltblick/app.alt/$k" weltblick/app/; fi; done
   echo "$WB_REF" > weltblick/ref
+  if [[ -n "$WB_HEUTE" ]]; then echo "$WB_HEUTE" > weltblick/ref.datum; else rm -f weltblick/ref.datum; fi
+  for d in /proc/[0-9]*; do   # laeuft Jarvis gerade, startet start.sh den Weltblick nach ein paar Sekunden mit dem neuen Stand
+    if [[ "$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null || true)" == *"node_modules/vite/bin/vite.js --config $R/app/server/weltblick/vite.config.mjs"* ]]; then kill "${d#/proc/}" 2>/dev/null || true; fi
+  done
+  rm -rf weltblick/app.alt
   echo "  Weltblick installiert (${WB_REF:0:7})."
   GELADEN+=("Weltblick ${WB_REF:0:7}")
 }

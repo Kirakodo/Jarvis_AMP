@@ -16821,6 +16821,7 @@ async def vision_model(rel: str) -> Response:
 # Bibliothek (npm @mediapipe/tasks-vision) und Modell (Google-Speicher) laedt das HUD einmal und legt sie unter
 # DATA_DIR/vision ab. Welche Geste was tut (Befehle) liegt auf dem Server (kv gesten), gilt fuer alle Geraete.
 MP_VER = "1.5.0"
+MP_NAMEN = ("FilesetResolver", "GestureRecognizer", "FaceLandmarker", "forVisionTasks", "createFromOptions", "recognizeForVideo")   # nutzt index.html
 MP_FILES = {"vision_bundle.mjs": "text/javascript", "wasm/vision_wasm_internal.js": "text/javascript",
             "wasm/vision_wasm_internal.wasm": "application/wasm"}
 MP_GESTURE_MODEL = "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task"
@@ -16830,13 +16831,63 @@ GESTEN_STANDARD = {"Open_Palm": "Stopp (Jarvis hört auf zu sprechen)", "Thumb_U
                    "Thumb_Down": "Rückfrage mit Nein beantworten", "Pointing_Up": "Zuhören (wie Mikrofon-Knopf)"}
 
 
+def _mp_ver() -> str:
+    """Im Fenster Updates geholte Version, sonst die mit Jarvis gelieferte. Bringt Jarvis später eine neuere mit, gilt die."""
+    v = str(_kv_get("mp_ver", "") or "")
+    return v if _re.fullmatch(r"\d+(\.\d+){1,3}", v) and [int(x) for x in v.split(".")] > [int(x) for x in MP_VER.split(".")] else MP_VER
+
+
+async def mp_aktualisieren() -> None:
+    """Neueste Version prüfen und bereitlegen. Passt etwas nicht, bleibt alles, wie es ist."""
+    import base64 as _b64mp  # noqa: PLC0415
+    async with httpx.AsyncClient(timeout=300.0, follow_redirects=True) as c:
+        r = await c.get("https://registry.npmjs.org/@mediapipe%2Ftasks-vision/latest")
+        r.raise_for_status()
+        ver, summe = str(r.json()["version"]), str(r.json()["dist"]["integrity"])
+        if not _re.fullmatch(r"\d+(\.\d+){1,3}", ver) or not summe.startswith("sha512-"):
+            raise RuntimeError("Die neue Version ist nicht prüfbar.")
+        r = await c.get(f"https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-{ver}.tgz")
+        r.raise_for_status()
+    if _b64mp.b64encode(_hashlib.sha512(r.content).digest()).decode() != summe[7:]:
+        raise RuntimeError("Die Prüfsumme stimmt nicht, die bisherige Version bleibt.")
+    dateien = {}
+    with _tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as t:
+        for rel in MP_FILES:
+            try:
+                dateien[rel] = t.extractfile("package/" + rel).read()
+            except (KeyError, AttributeError):
+                raise BausteinPasstNicht(ver, f"MediaPipe {ver} ist anders aufgebaut ({rel} fehlt).") from None
+    fehlt = [n for n in MP_NAMEN if n.encode() not in dateien["vision_bundle.mjs"]]
+    if fehlt:
+        raise BausteinPasstNicht(ver, f"MediaPipe {ver} kennt {', '.join(fehlt)} nicht mehr.")
+    for rel, b in dateien.items():
+        async def da(b=b) -> bytes:
+            return b
+        if not await _vision_cached(f"mp/{ver}/{rel}", da):
+            raise RuntimeError("Die neue Version ließ sich nicht speichern.")
+    _kv_set("mp_ver", ver)
+
+
+class BausteinPasstNicht(RuntimeError):
+    """Neue Version eines Bausteins, die ohne Umbau nicht zu Jarvis passt (Fenster Updates bietet dann „Jarvis anpassen“ an)."""
+
+    def __init__(self, version: str, text: str):
+        super().__init__(text + " Die bisherige Version bleibt.")
+        self.version = version
+
+
 @app.get("/vision/mp/{rel:path}")
-async def vision_mp(rel: str) -> Response:
+async def vision_mp(rel: str, request: Request) -> Response:
     if rel not in MP_FILES:
         return Response("Nicht gefunden", status_code=404)
+    ver = _mp_ver()
+    # Browser fragt jedes Mal kurz nach: Nach einem Update dürfen alte und neue Dateien nie gemischt werden
+    kopf = {"Cache-Control": "no-cache", "ETag": f'"mp-{ver}"'}
+    if kopf["ETag"] in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=kopf)
 
     async def fetch() -> bytes:
-        url = f"https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-{MP_VER}.tgz"
+        url = f"https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-{ver}.tgz"
         async with httpx.AsyncClient(timeout=300.0, follow_redirects=True) as c:
             r = await c.get(url)
             r.raise_for_status()
@@ -16846,10 +16897,10 @@ async def vision_mp(rel: str) -> Response:
                 raise RuntimeError("Datei fehlt im Paket")
             return f.read()
 
-    path = await _vision_cached(f"mp/{MP_VER}/{rel}", fetch)
+    path = await _vision_cached(f"mp/{ver}/{rel}", fetch)
     if not path:
         return Response("Gesten-Bibliothek konnte nicht geladen werden", status_code=502)
-    return FileResponse(path, media_type=MP_FILES[rel], headers={"Cache-Control": "max-age=604800"})
+    return FileResponse(path, media_type=MP_FILES[rel], headers=kopf)
 
 
 @app.get("/vision/mpm/gesture_recognizer.task")
@@ -18806,9 +18857,14 @@ _WB_LIKELY = _re.compile(
     r"(?-i:ISS)|raumstation|erdbeben\w*|beben|tsunami|schiff\w*|frachter|tanker|containerschiff\w*|reederei|waldbr\w*|feuer\w*|"
     r"wirbelst\w*|hurrikan\w*|taifun\w*|zyklon\w*|tropensturm\w*|raketenstart\w*|rakete\w*|webcam\w*|verkehrskamera\w*|livecam\w*|"
     r"unterseekabel\w*|seekabel\w*|rechenzentr\w*|staudamm\w*|staudämme\w*|militär\w*|luftraum|sperrgebiet\w*|drohne\w*|"
-    r"regenradar|blitze?|blitzen|blitzt|blitzeinschl\w*|gewitter\w*|satellitenbild\w*|luftqualität|feinstaub|staus?|staumeldung\w*|stauende|verkehrslage|radiosender\w*|tiersichtung\w*)\b|"
+    r"regenradar|blitze?|blitzen|blitzt|blitzeinschl\w*|gewitter\w*|satellitenbild\w*|luftqualität|feinstaub|staus?|staumeldung\w*|stauende|verkehrslage|radiosender\w*|tiersichtung\w*|"
+    r"gps[ -]?st(?:ö|oe)rung\w*|gps[ -]?jamming|leihr(?:ä|a)d\w*|bikesharing|schienennetz\w*|bahnnetz\w*|nahverkehrsnetz\w*|skigebiet\w*|skipiste\w*|"
+    r"schiffswrack\w*|wracks?|seezeichen|windkarte\w*|windströmung\w*|kennzeichen-?kameras?|flugverbot\w*)\b|"
     r"\bbrennt es\b|\b(auf|in) (der|die|dem|den) (karte|globus|weltkarte)\b|\bvon oben\b|\baus dem all\b", _re.I)
-_WB_LAYERS = [  # Stichwort -> Ebene (ohne KI und als Hinweis)
+_WB_LAYERS = [  # Stichwort -> Ebene (ohne KI und als Hinweis), das erste passende gilt
+    (r"gps[ -]?st|jamming", "gnss-integrity"), (r"leihr|bikeshar", "bikeshare"), (r"schienennetz|bahnnetz", "rail"), (r"nahverkehrsnetz", "transit"),
+    (r"skigebiet|skipiste", "ski-pistes"), (r"wrack", "shipwrecks"), (r"seezeichen", "sea-marks"), (r"windkarte|windström", "wind"),
+    (r"kennzeichen", "alpr-cameras"), (r"flugverbot", "us-tfr"),
     (r"flug|flieg|flugzeug|jet|helikopter|hubschrauber", "flights"), (r"milit", "military"), (r"satellit|starlink|iss|raumstation", "satellites"),
     (r"beben|tsunami", "earthquakes"), (r"schiff|frachter|tanker|reederei", "ais-live-vessels"), (r"waldbr|feuer|brennt", "local-firms"),
     (r"wirbelst|hurrikan|taifun|zyklon|tropensturm", "weather-cyclones"), (r"rakete", "rocket-launches"),
@@ -32918,9 +32974,10 @@ async def _t_and_uninst(a, ctx):
     return await _and_call(_f)
 
 
-@_tool("android_zeigen", "Das Fenster mit dem Bildschirm des Android-Handys öffnen (nur wenn der Nutzer es sehen will)", {}, "lesen", group="Android-Handy")
+@_tool("android_zeigen", "Das Fenster mit dem Bildschirm des Android-Handys öffnen (nur wenn der Nutzer es sehen will)",
+       {"gross": ("text", False, "ja = eigener großer Bildschirm im Querformat wie ein Tablet")}, "lesen", group="Android-Handy")
 async def _t_and_show(a, ctx):
-    return {"ok": True, "_client": {"android": True}}
+    return {"ok": True, "_client": {"android": "gross" if str((a or {}).get("gross") or "").lower() in ("ja", "true", "1") else True}}
 
 
 _CLIENT_KEYS = (*_CLIENT_KEYS, "android")
@@ -32970,6 +33027,8 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Android-Handy per 
                 return say("Auf dem Android-Handy gibt es keine Benachrichtigungen.")
             return say(f"{len(ns)} Benachrichtigung{'en' if len(ns) != 1 else ''}: " + "; ".join(f"{n['app']}: {n['titel']} {n['text']}".strip() for n in ns[:6]) + ".")
         if _AND_SHOW.search(t):
+            if _re.search(r"(?:groß|gross)\w*\s+bildschirm|querformat|tablet", low):   # eigener großer Bildschirm (scrcpy ab 4)
+                return say("Hier ist der große Android-Bildschirm.", android="gross")
             return say("Hier ist das Android-Handy.", android=True)
     m = _AND_ASKRE.match(t)
     if m:
@@ -32996,28 +33055,46 @@ def re_and_strip(s: str) -> str:
 # scrcpy-Server (Open Source, Apache 2.0) läuft auf dem Android-Handy, liefert H.264-Video und nimmt Touch/Tasten/Text an.
 # Der HUD-Server reicht das Video als eigenen Datenstrom an den Browser (WebCodecs) und Eingaben direkt weiter.
 # Geht das nicht (alter Browser, Fehler), nimmt das Fenster wie bisher Bildschirmfotos.
-SCRCPY_VERSION = "3.3.4"
+# Version: die neueste Datei tools/scrcpy-server-v…, install.sh behält die vorherige. Startet die neue auf dem Handy nicht oder schickt sie
+# etwas Unbekanntes, nimmt Jarvis von selbst die vorherige. Seit scrcpy 4 beginnt der Datenstrom anders (_sc_neu).
+SC_GROSS = "1280x800/160"      # „Großer Bildschirm“: eigener Android-Bildschirm neben dem Handy-Bild
+_sc_kaputt: dict = {}          # Version -> Grund (bis zum Neustart nicht nochmal versuchen)
 _scs: dict = {}        # je Handy ein Video-Dienst
 _sc_locks: dict = {}
 
 
 def _scg() -> dict:
     return _scs.setdefault(_and_n(), {"proc": None, "video": None, "ctl": None, "task": None, "subs": set(), "codec": 0, "w": 0, "h": 0,
-                                      "config": b"", "err": "", "idle": 0.0, "port": 0})
+                                      "config": b"", "err": "", "idle": 0.0, "port": 0, "ver": "", "gross": False})
 
 
 def _sc_lk() -> asyncio.Lock:
     return _sc_locks.setdefault(_and_n(), asyncio.Lock())
 
 
-def _scrcpy_jar() -> str:
-    for p in (HERE.parents[2] / "tools" / f"scrcpy-server-v{SCRCPY_VERSION}", HERE.parents[1] / "tools" / f"scrcpy-server-v{SCRCPY_VERSION}"):
+def _sc_neu(ver: str) -> bool:
+    """Ab scrcpy 4: nur 4 Byte Kopf, Größe als eigenes Paket (auch bei jedem Drehen), Kennzeichen ein Bit tiefer."""
+    m = _re.match(r"\d+", ver or "")
+    return bool(m) and int(m.group(0)) >= 4
+
+
+def _scrcpy_jars() -> list[tuple[str, str]]:
+    """[(Version, Datei)], neueste zuerst, ohne die, die auf dem Handy nicht liefen."""
+    out: dict = {}
+    for i in (2, 1):
         try:
-            if p.is_file():
-                return str(p)
+            d = HERE.parents[i] / "tools"
         except IndexError:
-            pass
-    return os.environ.get("JARVIS_SCRCPY_SERVER", "")
+            continue
+        for f in d.glob("scrcpy-server-v*"):
+            v = f.name.rsplit("-v", 1)[-1]
+            if _re.fullmatch(r"\d+(?:\.\d+){1,3}", v) and f.is_file():
+                out.setdefault(v, str(f))
+    eigen = os.environ.get("JARVIS_SCRCPY_SERVER", "")
+    if eigen and not out:
+        m = _re.search(r"-v(\d+(?:\.\d+)+)", eigen)
+        out[m.group(1) if m else "3.3.4"] = eigen
+    return [(v, f) for v, f in sorted(out.items(), key=lambda x: [int(n) for n in x[0].split(".")], reverse=True) if v not in _sc_kaputt]
 
 
 async def _sc_stop() -> None:
@@ -33035,69 +33112,116 @@ async def _sc_stop() -> None:
             p.kill()
         except ProcessLookupError:
             pass
-    _scg().update(proc=None, config=b"", w=0, h=0)
+    _scg().update(proc=None, config=b"", w=0, h=0, ver="")
     t = _scg().get("task")
     if t and not t.done() and t is not asyncio.current_task():
         t.cancel()
     _scg()["task"] = None
 
 
-async def _sc_start() -> None:
+async def _sc_start(gross: bool = False) -> None:
     """Startet den scrcpy-Server auf dem Handy und verbindet Video + Steuerung (nur einmal, für alle Zuschauer)."""
     _and_hv.set(_and_n())   # Handy-Nummer festhalten: Lesen/Steuern bleiben bei diesem Handy
     async with _sc_lk():
-        if _scg()["proc"] and _scg()["proc"].returncode is None and _scg()["video"] and _scg()["ctl"]:
+        g = _scg()
+        if g["proc"] and g["proc"].returncode is None and g["video"] and g["ctl"] and g["gross"] == gross:
             return
         await _sc_stop()
-        jar = _scrcpy_jar()
-        if not jar:
+        jars = _scrcpy_jars()
+        if not jars and _sc_kaputt:   # alle durchgefallen: es lag wohl am Handy, nicht an der Version
+            _sc_kaputt.clear()
+            jars = _scrcpy_jars()
+        if not jars:
             raise AndroidError("Der Video-Dienst (scrcpy) fehlt auf dem Server. Bitte in AMP einmal „Update“ klicken (ohne AMP „jarvis update“).")
-        s = await and_connect()
-        remote = f"/data/local/tmp/scrcpy-server-v{SCRCPY_VERSION}.jar"
-        have = await and_shell(f"ls -l {remote} 2>/dev/null", 10)
-        if str(os.path.getsize(jar)) not in have:
-            rc, _o, err = await _adb_raw(["push", jar, remote], 60, s)
-            if rc != 0:
-                raise AndroidError("scrcpy nicht übertragen: " + err.decode("utf-8", "replace")[:200])
-        scid = _random.randint(1, 0x7FFFFFFF)
-        port = 27183 + _random.randint(0, 800)
-        rc, _o, err = await _adb_raw(["forward", f"tcp:{port}", f"localabstract:scrcpy_{scid:08x}"], 10, s)
-        if rc != 0:
-            raise AndroidError("ADB-Weiterleitung fehlgeschlagen: " + err.decode("utf-8", "replace")[:200])
-        args = [_adb_path(), "-s", s, "shell", f"CLASSPATH={remote}", "app_process", "/", "com.genymobile.scrcpy.Server", SCRCPY_VERSION,
-                f"scid={scid:08x}", "log_level=warn", "tunnel_forward=true", "audio=false", "control=true", "cleanup=true",
-                "send_device_meta=false", "video_codec=h264", "max_size=1080", "max_fps=30", "video_bit_rate=4000000",
-                "power_off_on_close=false", "clipboard_autosync=false"]
-        _scg()["proc"] = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-        _scg()["port"] = port
-        video = None
-        for _ in range(40):  # bis der Server auf dem Handy lauscht (erstes Byte = Lebenszeichen)
-            await asyncio.sleep(0.25)
-            if _scg()["proc"].returncode is not None:
-                break
+        g["gross"] = gross
+        fehler, s = "", await and_connect()
+        for i, (ver, jar) in enumerate(jars):
             try:
-                r, w = await asyncio.open_connection("127.0.0.1", port)
-                try:
-                    b = await asyncio.wait_for(r.readexactly(1), 3)
-                    video = (r, w)
-                    break
-                except Exception:  # noqa: BLE001
-                    w.close()
-            except OSError:
-                pass
-        if not video:
-            err = b""
-            if _scg()["proc"].returncode is not None and _scg()["proc"].stderr:
-                err = await _scg()["proc"].stderr.read()
-            await _sc_stop()
-            raise AndroidError("Der Video-Dienst startet nicht" + (": " + err.decode("utf-8", "replace").strip()[-200:] if err else "."))
-        r, w = await asyncio.open_connection("127.0.0.1", port)
-        _scg()["ctl"] = (r, w)
-        _scg()["video"] = video
-        meta = await asyncio.wait_for(video[0].readexactly(12), 15)
-        _scg()["codec"], _scg()["w"], _scg()["h"] = int.from_bytes(meta[:4], "big"), int.from_bytes(meta[4:8], "big"), int.from_bytes(meta[8:], "big")
-        _scg()["task"] = asyncio.create_task(_sc_reader())
-        asyncio.create_task(_sc_ctl_drain(r))
+                await _sc_verbinden(s, ver, jar, gross)
+                if i and not gross:   # die neuere lief nicht, diese schon: es liegt wirklich an der Version
+                    for v, _f in jars[:i]:
+                        _sc_kaputt[v] = fehler
+                        if callable(_melde := globals().get("_bst_passt_nicht")):   # Fenster Updates bietet den Umbau an
+                            _melde("scrcpy", v, f"Auf dem Handy startet scrcpy {v} nicht: {fehler[:160]}. Jarvis nimmt {ver}.")
+                    print(f"[android] scrcpy {jars[0][0]} läuft hier nicht ({fehler[:160]}), nehme {ver}", flush=True)
+                return
+            except (AndroidError, OSError, asyncio.IncompleteReadError, asyncio.TimeoutError) as exc:
+                await _sc_stop()
+                fehler = fehler or str(exc) or type(exc).__name__
+        raise AndroidError(fehler if fehler.startswith(("Der ", "scrcpy ", "ADB")) else f"Der Video-Dienst startet nicht: {fehler}")
+
+
+async def _sc_verbinden(s: str, ver: str, jar: str, gross: bool) -> None:
+    g, neu = _scg(), _sc_neu(ver)
+    remote = f"/data/local/tmp/scrcpy-server-v{ver}.jar"
+    have = await and_shell(f"ls -l {remote} 2>/dev/null", 10)
+    if str(os.path.getsize(jar)) not in have:
+        rc, _o, err = await _adb_raw(["push", jar, remote], 60, s)
+        if rc != 0:
+            raise AndroidError("scrcpy nicht übertragen: " + err.decode("utf-8", "replace")[:200])
+    scid = _random.randint(1, 0x7FFFFFFF)
+    port = 27183 + _random.randint(0, 800)
+    rc, _o, err = await _adb_raw(["forward", f"tcp:{port}", f"localabstract:scrcpy_{scid:08x}"], 10, s)
+    if rc != 0:
+        raise AndroidError("ADB-Weiterleitung fehlgeschlagen: " + err.decode("utf-8", "replace")[:200])
+    args = [_adb_path(), "-s", s, "shell", f"CLASSPATH={remote}", "app_process", "/", "com.genymobile.scrcpy.Server", ver,
+            f"scid={scid:08x}", "log_level=warn", "tunnel_forward=true", "audio=false", "control=true", "cleanup=true",
+            "send_device_meta=false", "video_codec=h264", "max_size=1080" if not gross else "max_size=1280", "max_fps=30", "video_bit_rate=4000000",
+            "power_off_on_close=false", "clipboard_autosync=false"]
+    if gross:
+        args.append(f"new_display={SC_GROSS}")
+    if neu:
+        args.append("keep_active=true")   # Bildschirm geht beim Zuschauen nicht aus
+    g["proc"] = await asyncio.create_subprocess_exec(*args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+    g["port"] = port
+    video = None
+    for _ in range(40):  # bis der Server auf dem Handy lauscht (erstes Byte = Lebenszeichen)
+        await asyncio.sleep(0.25)
+        if g["proc"].returncode is not None:
+            break
+        try:
+            r, w = await asyncio.open_connection("127.0.0.1", port)
+            try:
+                await asyncio.wait_for(r.readexactly(1), 3)
+                video = (r, w)
+                break
+            except Exception:  # noqa: BLE001
+                w.close()
+        except OSError:
+            pass
+    if not video:
+        err = b""
+        if g["proc"].returncode is not None and g["proc"].stderr:
+            err = await g["proc"].stderr.read()
+        raise AndroidError("Der Video-Dienst startet nicht" + (": " + err.decode("utf-8", "replace").strip()[-200:] if err else "."))
+    g["video"] = video
+    r, w = await asyncio.open_connection("127.0.0.1", port)
+    g["ctl"] = (r, w)
+    codec, bw, bh = await asyncio.wait_for(_sc_kopf(video[0], neu), 15)
+    if codec != 0x68323634 or not (0 < bw <= 8192 and 0 < bh <= 8192):   # „h264“
+        raise AndroidError(f"scrcpy {ver} schickt ein unbekanntes Format.")
+    g.update(codec=codec, w=bw, h=bh, ver=ver)
+    g["task"] = asyncio.create_task(_sc_reader())
+    asyncio.create_task(_sc_ctl_drain(r))
+
+
+async def _sc_kopf(r, neu: bool) -> tuple[int, int, int]:
+    """Anfang des Datenstroms: Codec, Breite, Höhe."""
+    z = lambda b: int.from_bytes(b, "big")  # noqa: E731
+    if not neu:
+        meta = await r.readexactly(12)
+        return z(meta[:4]), z(meta[4:8]), z(meta[8:])
+    codec = z(await r.readexactly(4))
+    if codec != 0x68323634:
+        return codec, 0, 0
+    p = await r.readexactly(12)
+    if not p[0] & 0x80:
+        raise AndroidError("scrcpy schickt keine Bildgröße.")
+    return codec, z(p[4:8]), z(p[8:])
+
+
+def _sc_info() -> bytes:
+    return _json.dumps({"codec": _scg()["codec"], "w": _scg()["w"], "h": _scg()["h"], "gross": _scg()["gross"], "version": _scg()["ver"]}).encode()
 
 
 async def _sc_ctl_drain(r) -> None:  # Nachrichten vom Handy (z. B. Zwischenablage) einfach lesen und verwerfen
@@ -33123,16 +33247,22 @@ def _sc_pub(kind: int, data: bytes) -> None:
 
 async def _sc_reader() -> None:
     r = _scg()["video"][0]
+    neu = _sc_neu(_scg()["ver"])
+    config, key = (1 << 62, 1 << 61) if neu else (1 << 63, 1 << 62)
     try:
         while True:
             head = await r.readexactly(12)
             pts = int.from_bytes(head[:8], "big")
+            if neu and pts & (1 << 63):   # neue Bildgröße (gedreht)
+                _scg().update(w=pts & 0xFFFFFFFF, h=int.from_bytes(head[8:], "big"))
+                _sc_pub(1, _sc_info())
+                continue
             size = int.from_bytes(head[8:], "big")
             data = await r.readexactly(size)
-            if pts & (1 << 63):
+            if pts & config:
                 _scg()["config"] = data
                 _sc_pub(2, data)
-            elif pts & (1 << 62):
+            elif pts & key:
                 _sc_pub(3, data)
             else:
                 _sc_pub(4, data)
@@ -33188,6 +33318,9 @@ def _sc_msg(ev: dict) -> bytes:
     if t in ("back", "notif", "quick", "collapse", "rotate", "reset"):
         return {"back": bytes([4, 0]) + bytes([4, 1]), "notif": bytes([5]), "quick": bytes([6]), "collapse": bytes([7]),
                 "rotate": bytes([11]), "reset": bytes([17])}[t]
+    if t == "app":  # App auf dem gezeigten Bildschirm öffnen (auch auf dem großen)
+        b = str(ev.get("s", "")).encode()
+        return bytes([16, len(b)]) + b if _re.fullmatch(rb"[A-Za-z][\w.]{2,200}", b) else b""
     return b""
 
 
@@ -33198,16 +33331,18 @@ async def _sc_idle_stop() -> None:
 
 
 @app.get("/j/android/stream")
-async def android_stream():
-    """Live-Video des Android-Handys: Pakete [Art u8][Länge u32][Daten]. Art 1 = Info (JSON), 2 = Codec-Daten, 3 = Schlüsselbild, 4 = Bild."""
+async def android_stream(gross: int = -1):
+    """Live-Video des Android-Handys: Pakete [Art u8][Länge u32][Daten]. Art 1 = Info (JSON), 2 = Codec-Daten, 3 = Schlüsselbild, 4 = Bild.
+    gross=1: eigener großer Bildschirm neben dem Handy-Bild (Android 10 oder neuer), 0 = wieder das Handy, ohne Angabe = wie gerade gezeigt."""
+    p = _scg()["proc"]
     try:
-        await _sc_start()
+        await _sc_start(bool(gross) if gross >= 0 else bool(p and p.returncode is None and _scg()["gross"]))
     except AndroidError as exc:
         return JSONResponse({"detail": str(exc)}, status_code=503)
     q: asyncio.Queue = asyncio.Queue()
     q.need_key = True
     _scg()["subs"].add(q)
-    info = _json.dumps({"codec": _scg()["codec"], "w": _scg()["w"], "h": _scg()["h"]}).encode()
+    info = _sc_info()
     q.put_nowait(bytes([1]) + len(info).to_bytes(4, "big") + info)
     if _scg()["config"]:
         q.put_nowait(bytes([2]) + len(_scg()["config"]).to_bytes(4, "big") + _scg()["config"])
@@ -122478,8 +122613,8 @@ _CODE_SELBST_HINWEIS = ("\n\nVorgehen: Ursache im Code finden, die kleinste saub
                         "Nur passende einzelne Tests laufen lassen, nie die ganze Testreihe (die läuft danach auf GitHub). Den Pull Request öffnet Jarvis selbst.")
 
 
-def _code_schon(ziel: str, repo: str) -> dict | None:
-    """Läuft derselbe Auftrag schon (oder wartet sein Pull Request)? Dann nicht doppelt bauen."""
+def _code_schon(ziel: str, repo: str, schluessel: str = "") -> dict | None:
+    """Läuft derselbe Auftrag schon (oder wartet sein Pull Request)? Dann nicht doppelt bauen. Mit schluessel zählt nur der, sonst der Text."""
     w = set(_re.findall(r"[a-zäöüß0-9]{4,}", ziel.lower()))
     offen = {x.get("branch") for x in _kv_get("code_prs", []) or [] if x.get("status") == "offen"}
     p = _code_projekte()
@@ -122488,13 +122623,17 @@ def _code_schon(ziel: str, repo: str) -> dict | None:
             continue
         if a.get("status") != "laeuft" and (a.get("pr") or {}).get("branch") not in offen:
             continue
+        if schluessel or a.get("schluessel"):
+            if schluessel == a.get("schluessel"):
+                return a
+            continue
         v = set(_re.findall(r"[a-zäöüß0-9]{4,}", a["wunsch"].lower()))
         if w and v and len(w & v) / len(w | v) >= 0.6:
             return a
     return None
 
 
-async def _code_selbst_los(ziel: str, repo: str, titel: str) -> dict:
+async def _code_selbst_los(ziel: str, repo: str, titel: str, schluessel: str = "", merge: bool = True) -> dict:
     """Neuester Stand von GitHub -> eigener Worktree -> Auftrag starten."""
     p = _code_projekte()
     n = next((k for k, v in p.items() if "~" not in k and str(v.get("repo") or "").lower() == repo.lower()
@@ -122519,38 +122658,41 @@ async def _code_selbst_los(ziel: str, repo: str, titel: str) -> dict:
     p[n]["pr_base"] = basis
     _code_save_projekte(p)
     r = await code_auftrag_start_async(ziel + _CODE_SELBST_HINWEIS, n, modus="direkt", parallel=True, name=titel, aufwand="hoch",
-                                       worktree_start=sha.strip(), auto={"merge": repo.lower() == REPO.lower()})
+                                       worktree_start=sha.strip(), auto={"merge": merge and repo.lower() == REPO.lower()})
     a = _code_auftrag_get(r["id"])
     if a:
         a["wunsch"] = ziel[:2000]
+        if schluessel:
+            a["schluessel"] = schluessel
         _code_auftrag_save(a)
     return r
 
 
-async def code_selbst_start(ziel: str, repo: str = "", titel: str = "", dev: str = "") -> dict:
-    """Code-Auftrag an die Jarvis-Code-KI. Meldet nur „arbeitet“, wenn der Auftrag wirklich gestartet ist."""
+async def code_selbst_start(ziel: str, repo: str = "", titel: str = "", dev: str = "", schluessel: str = "", merge: bool = True) -> dict:
+    """Code-Auftrag an die Jarvis-Code-KI. Meldet nur „arbeitet“, wenn der Auftrag wirklich gestartet ist.
+    merge=False: Der Pull Request wartet immer auf das Ja des Nutzers. schluessel: eindeutiger Name statt Textvergleich gegen Doppelte."""
     ziel = str(ziel or "").strip()[:3000]
     repo = _code_repo_ok(_code_repo_name(repo or REPO))
     titel = (titel or _cj_title(ziel))[:80]
     if not _secrets_load().get("github_token"):
         raise RuntimeError("Kein GitHub-Token eingetragen (Einstellungen → Zugangsdaten → GitHub, Contents + Pull requests: Read and write)")
-    schon = _code_schon(ziel, repo)
+    schon = _code_schon(ziel, repo, schluessel)
     if schon:
         return {"wer": "jarvis", "titel": schon.get("name") or titel, "id": schon["id"], "schon": True,
                 "meldung": "Diesen Auftrag gibt es schon, ich baue ihn nicht doppelt. " + _code_auftrag_text(schon)}
     selbst = repo.lower() == REPO.lower()
-    ende = ("öffne danach einen Pull Request und merge ihn selbst, sobald alle Prüfungen grün sind" if selbst
+    ende = ("öffne danach einen Pull Request und merge ihn selbst, sobald alle Prüfungen grün sind" if selbst and merge
             else "öffne danach einen Pull Request zum Ansehen (gemergt wird erst, wenn du es sagst)")
     bekannt = any("~" not in k and str(v.get("repo") or "").lower() == repo.lower() and (Path(str(v.get("pfad") or "")) / ".git").exists()
                   for k, v in _code_projekte().items())
     if bekannt:
-        r = await _code_selbst_los(ziel, repo, titel)
+        r = await _code_selbst_los(ziel, repo, titel, schluessel, merge)
         return {"wer": "jarvis", "titel": titel, "id": r["id"], "projekt": r["projekt"],
                 "meldung": f"Die Jarvis-Code-KI arbeitet jetzt an „{titel}“ ({repo}), nicht Claude. Ich {ende}. Ich melde mich per Push."}
 
     async def erst_holen():
         try:
-            await _code_selbst_los(ziel, repo, titel)
+            await _code_selbst_los(ziel, repo, titel, schluessel, merge)
             return {"meldung": f"{repo} geholt, der Auftrag „{titel}“ läuft."}
         except Exception as exc:  # noqa: BLE001
             m = f"Der Auftrag „{titel}“ konnte NICHT starten: {str(exc)[:300]}"
@@ -127487,8 +127629,9 @@ laden();
 </script></body></html>"""
 # Für „Alles auf Updates prüfen“: Vorbild mit Version, wird nicht installiert
 globals().setdefault("BAUSTEINE_EXTRA", []).append({
-    "id": "freefall", "name": "Freefall", "gruppe": "KI", "installiert": lambda: "0.3.1 (nachgebaut)", "quelle": {"art": "github", "repo": "walidboulanouar/freefall"}, "update": None,
-    "fest": "Eigener Nachbau in Jarvis nach dem Vorbild 0.3.1. Das Original ist für Mac gemacht, die Windows-Fassung ist nur eine Vorschau für die Eingabeaufforderung."})
+    "id": "freefall", "name": "Freefall", "gruppe": "KI", "installiert": lambda: "0.3.2 (nachgebaut)", "quelle": {"art": "github", "repo": "walidboulanouar/freefall"}, "update": None,
+    "umbau": "server/hud/assets/jarvis_programme.py und der Abschnitt „Programme lernen“ in server/hud/hud_server.py (eigener Nachbau); tests/programme_test.py",
+    "fest": "Eigener Nachbau in Jarvis nach dem Vorbild 0.3.2. Das Original ist für Mac gemacht, die Windows-Fassung ist nur eine Vorschau für die Eingabeaufforderung."})
 
 
 # =====================================================================
@@ -131186,6 +131329,8 @@ _CLIENT_KEYS = (*_CLIENT_KEYS, "althandy")
 #   - Installiert wird mit den vorhandenen Wegen: install.sh nur für die gewählten Bausteine (JARVIS_NUR, bei Diensten mit kurzem
 #     Neustart über selfupdate.req) und die Einrichtungen von Strix, OmniVoice, jadx, KI-Modellen …
 #   - Bewusst feste Versionen zeigen den Grund und kommen geprüft mit einem Jarvis-Update.
+#   - Neue Versionen laufen erst zur Probe (install.sh, weltblick/probelauf.mjs). Passt eine nicht, bleibt die alte und Jarvis passt sich an
+#     (Sven 28.12.): Auftrag an die Jarvis-Code-KI mit eigenem Pull Request, der immer auf Svens Ja wartet (kv bausteine_passt, bausteine_selbst).
 #   - Andere Abschnitte melden sich selbst an: globals().setdefault("BAUSTEINE_EXTRA", []).append({"id", "name", "gruppe", "installiert": fn,
 #     "quelle": {...}, "update": async fn oder None, "fest": "Grund"}).
 # Fenster /j/bausteine/fenster, Werkzeug „bausteine“, Sätze „Prüf alles auf Updates“, „Aktualisiere Ollama“.
@@ -131327,12 +131472,14 @@ async def _bst_up_cli() -> None:
 def _bst_eintraege() -> list[dict]:
     """Alle Bausteine mit Weg und Funktion für die installierte Version."""
     m, r = _bst(), _bst_wurzel()
-    fest_da = {"firebreak": lambda: SPOT_FB.split("==")[-1], "mediapipe": lambda: MP_VER,
+    fest_da = {"firebreak": lambda: SPOT_FB.split("==")[-1], "mediapipe": _mp_ver,
                "llamacpp": lambda: next(iter(_re.findall(r"/download/(b\d+)/", m.lies(HERE / "assets" / "jarvis_cluster.py"))), ""),
                "rea": lambda: rea_status().get("version") or "", "ghidra": lambda: rea_status().get("ghidra") or ""}
     out = [{"id": "jarvis", "name": "Jarvis-Server", "gruppe": "Grundlage", "weg": "start", "info": "alles, was Kirakodo/Jarvis_AMP liefert",
             "installiert": lambda: _vname(_current_version()), "quelle": {"art": "jarvis"}}]
     for e in m.LISTE:
+        if e["id"] == "mediapipe":
+            e = {**e, "update": mp_aktualisieren}
         out.append({**e, "installiert": fest_da.get(e["id"]) or (lambda b=e["id"]: m.installiert(b, r))})
     out += [
         {"id": "strix", "name": "Strix", "gruppe": "KI", "weg": "hud", "info": "Sicherheitstests", "quelle": {"art": "pypi", "paket": "strix-agent"},
@@ -131345,7 +131492,7 @@ def _bst_eintraege() -> list[dict]:
          "installiert": lambda: f"{len(_ollama_inst['names'])} Modelle" if _ollama_inst["names"] else "", "update": _bst_up_modelle},
         {"id": "cli", "name": "Programm-Steuerungen", "gruppe": "KI", "weg": "hud", "info": "CLI-Anything", "quelle": {"art": "cli"},
          "installiert": lambda: (lambda n: f"{n} installiert" if n else "")(len(_ca().stand()["clis"])), "update": _bst_up_cli},
-        {"id": "ruview", "name": "RuView", "gruppe": "Geräte", "weg": "hud", "info": "WLAN-Sensor", "quelle": {},
+        {"id": "ruview", "name": "RuView", "gruppe": "Geräte", "weg": "hud", "info": "WLAN-Sensor", "quelle": {"art": "docker", "repo": "ruvnet/wifi-densepose"},
          "installiert": lambda: (_rv_ctl_read("status").get("version") or "installiert") if rv_installed() else "", "update": _bst_up_ruview},
     ]
     if _bst_jadx_lib():
@@ -131360,6 +131507,98 @@ def _bst_eintraege() -> list[dict]:
             da.add(x["id"])
             out.append({"info": "", "gruppe": "Weitere", **x, "quelle": x.get("quelle") or {}, "weg": "hud" if callable(x.get("update")) else "fest"})
     return out
+
+
+# ---------------- Neue Version passt nicht: Jarvis passt sich an ----------------
+_BST_PASST, _BST_SELBST = "bausteine_passt", "bausteine_selbst"
+
+
+def _bst_ver(v: str) -> str:
+    return _re.sub(r"^v(?=\d)", "", str(v or "").strip())
+
+
+def _bst_passt_nicht(bid: str, version: str, text: str) -> None:
+    """Merken, dass diese Version nicht zum jetzigen Jarvis passt. Nach einem Jarvis-Update darf sie es wieder versuchen."""
+    d = _kv_get(_BST_PASST, {}) or {}
+    d[bid] = {"version": _bst_ver(version), "text": str(text)[:300], "t": int(time.time()), "jarvis": _current_version()}
+    _kv_set(_BST_PASST, d)
+
+
+def _bst_passt(bid: str) -> dict:
+    x = (_kv_get(_BST_PASST, {}) or {}).get(bid) or {}
+    return x if x.get("jarvis") == _current_version() else {}
+
+
+def _bst_umbau(bid: str, ver: str, art: str = "umbau") -> dict:
+    """Stand des Auftrags für diesen Baustein und diese Version: {} oder {"stand": laeuft|wartet|fertig|fehler, "text", "url"}."""
+    key = f"baustein:{art}:{bid}:{_bst_ver(ver)}"
+    a = next((x for x in reversed(_code_auftraege()) if x.get("schluessel") == key), None)
+    if not a:
+        return {}
+    pr, st = a.get("pr") or {}, a.get("status")
+    if st == "laeuft":
+        return {"stand": "laeuft", "text": f"Jarvis baut gerade um ({len(a.get('schritte') or [])} Schritte).", "url": ""}
+    if pr.get("nummer"):
+        p = next((x for x in _kv_get("code_prs", []) or [] if x.get("branch") == pr.get("branch") and x.get("nummer") == pr["nummer"]), {})
+        if p.get("status") == "gemergt":
+            return {"stand": "fertig", "text": "Umgebaut. Kommt mit dem nächsten Jarvis-Update.", "url": pr.get("url") or ""}
+        if p.get("status") != "geschlossen":
+            return {"stand": "wartet", "text": f"Umbau fertig, wartet auf dein Ja (Pull Request #{pr['nummer']}).", "url": pr.get("url") or ""}
+        return {}
+    if st == "fertig" and not a.get("pr_fehler"):
+        return {"stand": "fertig", "text": "Nichts zu ändern: " + str(a.get("zusammenfassung") or "")[:200], "url": ""}
+    return {"stand": "fehler", "text": "Der Umbau hat nicht geklappt: " + str(a.get("pr_fehler") or a.get("fehler") or a.get("frage") or _CODE_STATUS.get(st, st))[:200], "url": ""}
+
+
+async def bausteine_anpassen(bid: str, dev: str = "", art: str = "umbau") -> dict:
+    """Jarvis an die neue Version anpassen (umbau) oder ihre neuen Funktionen einbauen (neues). Endet als Pull Request, der auf ein Ja wartet."""
+    if IS_PC:
+        return {"fehler": "Das geht nur auf dem Server."}
+    e = next((x for x in _bst_eintraege() if x["id"] == bid), None)
+    z = next((x for x in (await asyncio.to_thread(bausteine_stand))["zeilen"] if x["id"] == bid), None)
+    if not e or not z:
+        return {"fehler": f"Den Baustein „{str(bid)[:40]}“ kenne ich nicht."}
+    m = _bst()
+    if art == "neues":
+        n = z.get("neues") or {}
+        if not n:
+            return {"fehler": f"Bei {z['name']} ist gerade nichts Neues zum Einbauen da."}
+        ver, ziel, titel = n["neu"], m.auftrag_neues(e, n["alt"], n["neu"]), f"Neues aus {z['name']} {_bst_kurz(n['neu'])} einbauen"
+    else:
+        passt = _bst_passt(bid)
+        ver = passt.get("version") or str(((_kv_get(_BST_STAND, {}) or {}).get("e") or {}).get(bid, {}).get("neu") or "")
+        if not e.get("umbau") or not (passt or z.get("neuer")):
+            return {"fehler": f"Bei {z['name']} gibt es nichts anzupassen."}
+        ziel, titel = m.auftrag(e, z["installiert"], ver, passt.get("text") or ""), f"{z['name']} {_bst_kurz(_bst_ver(ver))}: Jarvis anpassen"
+    u = _bst_umbau(bid, ver, art)
+    if u.get("stand") in ("laeuft", "wartet", "fertig"):
+        return {"ok": True, "meldung": u["text"]}
+    r = await code_selbst_start(ziel, REPO, titel, dev, schluessel=f"baustein:{art}:{bid}:{_bst_ver(ver)}", merge=False)
+    return {"ok": True, "meldung": r["meldung"]}
+
+
+async def _bst_selbst_anpassen(ids: list[str]) -> None:
+    """Nach einer fehlgeschlagenen Probe von selbst umbauen (Schalter im Fenster), je Version nur einmal."""
+    if not _kv_get(_BST_SELBST, True) or not _secrets_load().get("github_token"):
+        return
+    for i in ids:
+        x = _bst_passt(i)
+        if x and not _bst_umbau(i, x["version"]):
+            try:
+                r = await bausteine_anpassen(i)
+                print(f"[Bausteine] {i}: {r.get('meldung') or r.get('fehler')}", flush=True)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Bausteine] {i} anpassen: {exc!r}", flush=True)
+
+
+def _bst_zurueck(bid: str) -> dict:
+    """Von Hand geholte Version verwerfen, die mit Jarvis gelieferte gilt wieder."""
+    if bid != "mediapipe" or _mp_ver() == MP_VER:
+        return {"fehler": "Dafür gibt es keinen Weg zurück."}
+    v = _mp_ver()
+    _kv_set("mp_ver", "")
+    _bst_passt_nicht(bid, v, f"MediaPipe {v} hat bei dir nicht funktioniert.")
+    return {"ok": True, "meldung": f"MediaPipe läuft wieder mit {MP_VER}. Offene Fenster einmal neu laden."}
 
 
 # ---------------- Stand ----------------
@@ -131388,7 +131627,7 @@ def _bst_zeile(e: dict, gemerkt: dict) -> dict:
         ist = ""
     g, q = gemerkt.get(e["id"]) or {}, e.get("quelle") or {}
     neu, art = str(g.get("neu") or ""), q.get("art") or ""
-    z = {"id": e["id"], "name": e["name"], "gruppe": e.get("gruppe") or "Weitere", "info": e.get("info") or "", "installiert": _bst_kurz(ist), "neu": _bst_kurz(neu),
+    z = {"id": e["id"], "name": e["name"], "gruppe": e.get("gruppe") or "Weitere", "info": e.get("info") or "", "installiert": _bst_kurz(ist), "voll": ist, "neu": _bst_kurz(neu),
          "fest": e.get("fest") or "", "neustart": e.get("weg") == "start", "geprueft": g.get("t") or 0, "fehler": g.get("fehler") or "", "teile": []}
     if art == "uv" and ist:  # nur, was seit der Prüfung noch alt ist
         z["teile"] = [p for p in g.get("teile") or [] if m.paket_version(_bst_wurzel() / q["py"], p["name"]) == p["alt"]]
@@ -131412,12 +131651,26 @@ def _bst_zeile(e: dict, gemerkt: dict) -> dict:
         z["status"] = "update"
     else:
         z["status"] = "aktuell" if g.get("t") and art else "unbekannt"
+    z["probe"], z["notizen"] = e.get("probe") or "", m.notizen(q, ist, neu) if z["status"] == "update" or z.get("neuer") else ""
+    z["zurueck"] = MP_VER if e["id"] == "mediapipe" and ist and ist != MP_VER else ""
+    passt = _bst_passt(e["id"])
+    if passt and passt["version"] not in (_bst_ver(neu), _bst_ver(ist)):   # inzwischen gibt es eine andere Version: neuer Versuch
+        passt = {}
+    if passt and z["status"] in ("update", "aktuell"):
+        z["status"], z["grund"] = "passt", passt["text"]
+    if e.get("umbau") and (passt or z.get("neuer")):
+        z["umbau"] = _bst_umbau(e["id"], passt.get("version") or neu)
+    lauf = next((p for p in (_bst_job or _kv_get(_BST_LAUF, None) or {}).get("punkte") or [] if p["id"] == e["id"] and p["status"] == "fertig"), None)
+    if lauf and z["status"] == "aktuell" and art in ("github", "commit", "pypi", "npm", "node") and lauf.get("alt") and lauf["alt"] != z["installiert"]:
+        z["neues"] = {"alt": lauf["alt"], "neu": ist, "seite": m.notizen(q, lauf.get("alt_voll") or lauf["alt"], ist), **_bst_umbau(e["id"], ist, "neues")}
     if z["status"] in ("aktuell", "fehlt") and art not in ("",):
         z["neu"] = "" if z["status"] == "aktuell" else z["neu"]
     # „Neu laden“ geht auch ohne bekannte neuere Version (Quelle nennt keine oder ist gerade nicht erreichbar)
     z["knopf"] = {"update": "Aktualisieren", "unbekannt": "Neu laden", "fehler": "Neu laden"}.get(z["status"], "")
     if e.get("weg") == "start" and not _srv_supported():
         z["knopf"] = ""
+    # Passt die neue Version nicht oder ist sie bewusst fest: statt „Aktualisieren“ baut Jarvis sich um
+    z["anpassen"] = "umbau" in z and z["umbau"].get("stand") not in ("laeuft", "wartet", "fertig")
     return z
 
 
@@ -131426,7 +131679,7 @@ def bausteine_stand() -> dict:
     rows = [_bst_zeile(e, s.get("e") or {}) for e in _bst_eintraege()]
     lauf = _bst_job or _kv_get(_BST_LAUF, None) or {}
     return {"zeilen": rows, "t": s.get("t") or 0, "pruefung": dict(_bst_pruef), "lauf": lauf, "updates": sum(r["status"] == "update" for r in rows),
-            "neustart_geht": _srv_supported()}
+            "neustart_geht": _srv_supported(), "selbst": bool(_kv_get(_BST_SELBST, True)), "token": bool(_secrets_load().get("github_token"))}
 
 
 async def bausteine_pruefen(ids: list | None = None) -> dict:
@@ -131489,7 +131742,9 @@ def _bst_satz(s: dict) -> str:
     else:
         t = "Alles, was ich prüfen konnte, ist aktuell." if weg else "Alle Bausteine sind aktuell."
     if fest:
-        t += " Neuere Versionen, die erst nach einem Test mit einem Jarvis-Update kommen: " + ", ".join(fest) + "."
+        t += " Bewusst fest, obwohl es neuere gibt: " + ", ".join(fest) + ". Sag „Passe Jarvis an " + fest[0] + " an“, dann baue ich es ein und du gibst es frei."
+    if passt := [z["name"] for z in s["zeilen"] if z["status"] == "passt"]:
+        t += " Neue Version passt noch nicht, die alte läuft weiter: " + ", ".join(passt) + "."
     if weg:
         t += " Nicht abrufbar: " + ", ".join(weg) + "."
     return t
@@ -131537,7 +131792,9 @@ async def bausteine_aktualisieren(ids: list | None = None, dev: str = "") -> dic
         if len(z) == 1 and not z[0]["knopf"]:
             x = z[0]
             if x["status"] == "fest":
-                return {"fehler": f"{x['name']} bleibt absichtlich bei {x['installiert']}. {x['fest']} Eine neue Version kommt mit einem Jarvis-Update."}
+                return {"fehler": f"{x['name']} bleibt absichtlich bei {x['installiert']}. {x['fest']} " + (f"Es gibt {x['neu']}. Sag „Passe Jarvis an {x['name']} an“, dann baue ich es ein und du gibst es frei." if x.get("anpassen") and x["neu"] else "Eine neue Version kommt mit einem Jarvis-Update.")}
+            if x["status"] == "passt":
+                return {"fehler": x["grund"] + (" Sag „Passe Jarvis an " + x["name"] + " an“." if x.get("anpassen") else " " + (x.get("umbau") or {}).get("text", ""))}
             if x["status"] == "fehlt":
                 return {"fehler": f"{x['name']} ist nicht installiert."}
             if x["status"] == "aktuell":
@@ -131552,7 +131809,7 @@ async def bausteine_aktualisieren(ids: list | None = None, dev: str = "") -> dic
     if neustart and (g := _bst_flash()):
         return {"fehler": g}
     _bst_job.clear()
-    _bst_job.update(t=int(time.time()), fertig=False, dev=dev, punkte=[{"id": x["id"], "name": x["name"], "status": "wartet", "text": "", "alt": x["installiert"], "neu": x["neu"]} for x in wahl])
+    _bst_job.update(t=int(time.time()), fertig=False, dev=dev, punkte=[{"id": x["id"], "name": x["name"], "status": "wartet", "text": "", "alt": x["installiert"], "neu": x["neu"], "alt_voll": x.get("voll") or ""} for x in wahl])
     _bst_merken()
     _bg_spawn("Bausteine aktualisieren", _bst_lauf, fort=lambda: _bst_prozent(), info="Jarvis bringt fremde Programme und Pakete auf die neueste Version. Klappt etwas nicht, bleibt die alte.")
     return {"ok": True, "laeuft": True, "neustart": neustart, "meldung": f"Ich aktualisiere {', '.join(x['name'] for x in wahl)}."
@@ -131590,8 +131847,10 @@ async def _bst_install(ids: list[str]) -> dict:
 def _bst_fehler() -> dict:
     out = {}
     for ln in _bst().lies(DATA_DIR / "bausteine.fehler").splitlines():
-        i, _, t = ln.partition("\t")
+        i, t, ver = [*ln.split("\t"), "", ""][:3]
         out[i] = t[:300]
+        if ver.strip():   # lief in der Probe nicht mit Jarvis zusammen
+            _bst_passt_nicht(i, ver, t)
     return out
 
 
@@ -131599,12 +131858,13 @@ async def _bst_auswerten(ids: list[str], fehler: dict) -> None:
     """Nach der Installation: wirklich neu? Entscheidend ist die Version auf der Platte, nicht die Meldung."""
     await bausteine_pruefen(ids)
     da = {z["id"]: z for z in (await asyncio.to_thread(bausteine_stand))["zeilen"]}
+    await _bst_selbst_anpassen([i for i in ids if fehler.get(i)])
     for i in ids:
         p, z = _bst_punkt(i), da.get(i) or {}
         if not p:
             continue
         if fehler.get(i):
-            p.update(status="fehler", text=fehler[i])
+            p.update(status="fehler", text=fehler[i] + (" " + u["text"] if (x := _bst_passt(i)) and (u := _bst_umbau(i, x["version"])) else ""))
         elif z.get("status") == "fehlt":
             p.update(status="fehler", text="Danach nicht mehr gefunden. Bitte in AMP einmal auf Update klicken.")
         elif z.get("status") == "update" and z["installiert"] == p["alt"] and z["neu"] == p["neu"]:
@@ -131625,6 +131885,8 @@ async def _bst_lauf() -> dict:
                 await ein[i]["update"]()
             except Exception as exc:  # noqa: BLE001
                 f[i] = (str(exc) or type(exc).__name__)[:300]
+                if isinstance(exc, BausteinPasstNicht):
+                    _bst_passt_nicht(i, exc.version, f[i])
             await _bst_auswerten([i], f)
         live = [i for i in wahl if ein[i]["weg"] == "live"]
         if live:
@@ -131705,6 +131967,10 @@ async def _bst_start() -> None:
                 if p.get("status") in ("wartet", "läuft", "neustart"):
                     p.update(status="fehler", text="Unterbrochen, weil Jarvis beendet wurde. Einfach nochmal starten.")
             _kv_set(_BST_LAUF, {**alt, "fertig": True})
+        try:   # auch ein normales Jarvis-Update bringt neue Versionen mit und kann eine davon ablehnen
+            await _bst_selbst_anpassen(list(_bst_fehler()))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Bausteine] nach dem Update: {exc!r}", flush=True)
         await asyncio.sleep(600)
         while True:
             try:
@@ -131728,6 +131994,8 @@ _R_BST_PRUEF = _re.compile(
     r"|welche\s+(?:updates\s+gibt\s+es|bausteine\s+sind\s+(?:alt|veraltet|nicht\s+aktuell)))[\s.!?]*$", _re.I)
 _R_BST_ALLE = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:aktualisier\w*|update|erneuer\w*)\s+(?:bitte\s+)?(?:alle\s+|die\s+)bausteine[\s.!?]*$", _re.I)
 _R_BST_AUF = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:öffne|zeig\w*)\s+(?:mir\s+)?(?:bitte\s+)?(?:das\s+fenster\s+|die\s+|alle\s+)?(?:bausteine|updates|update[\s-]?übersicht)[\s.!?]*$", _re.I)
+_R_BST_ANPASSEN = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:pass\w*\s+(?:jarvis|dich)\s+(?:bitte\s+)?an\s+(.{2,40}?)\s+an|bau\w*\s+(?:jarvis|dich)\s+(?:bitte\s+)?für\s+(.{2,40}?)\s+um)[\s.!?]*$", _re.I)
+_R_BST_NEUES = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?bau\w*\s+(?:bitte\s+)?(?:das\s+neue|die\s+neuen\s+funktionen|die\s+neuerungen|neues)\s+(?:aus|von)\s+(.{2,40}?)\s+ein[\s.!?]*$", _re.I)
 _R_BST_EINER = _re.compile(r"^\s*(?:jarvis[\s,]*)?(?:bitte\s+)?(?:aktualisier\w*|update|erneuer\w*)\s+(?:bitte\s+)?(.{2,40}?)[\s.!?]*$", _re.I)
 
 
@@ -131782,6 +132050,9 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Bausteine prüfen 
                 say, mehr = "Hier sind die Updates.", {"show": _bst_show()}
             elif _R_BST_PRUEF.match(t):
                 say = await _bst_pruefen_sagen()
+            elif (x := _R_BST_ANPASSEN.match(t) or _R_BST_NEUES.match(t)) and (bid := _bst_find_still(next(g for g in x.groups() if g))):
+                r = await bausteine_anpassen(bid, dev, "umbau" if _R_BST_ANPASSEN.match(t) else "neues")
+                say = r.get("fehler") or r["meldung"]
             elif _R_BST_ALLE.match(t) or ((x := _R_BST_EINER.match(t)) and (bid := _bst_find_still(x.group(1)))):
                 r = await bausteine_aktualisieren(None if _R_BST_ALLE.match(t) else [bid], dev)
                 say = r.get("fehler") or r["meldung"]
@@ -131793,9 +132064,10 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Bausteine prüfen 
 
 
 @_tool("bausteine", "Fremde Bausteine von Jarvis (Ollama, OpenJarvis, Piper, Node, COLMAP, PrusaSlicer, Strix, OmniVoice, yt-dlp, ADB …) auf Updates prüfen und "
-       "aktualisieren, alle oder einen. aktion = stand | pruefen | aktualisieren | fenster. name = Baustein (leer = alle mit Update). Manche starten Jarvis kurz neu, "
+       "aktualisieren, alle oder einen. aktion = stand | pruefen | aktualisieren | anpassen (Jarvis an eine Version anpassen, die noch nicht passt oder fest ist) | "
+       "neues (neue Funktionen eines aktualisierten Bausteins einbauen) | fenster. name = Baustein (leer = alle mit Update). Manche starten Jarvis kurz neu, "
        "das steht in der Antwort. Für Jarvis samt PC und App: alles_aktualisieren.",
-       {"aktion": ("text", True, "stand, pruefen, aktualisieren oder fenster"), "name": ("text", False, "z. B. Ollama")}, "normal")
+       {"aktion": ("text", True, "stand, pruefen, aktualisieren, anpassen, neues oder fenster"), "name": ("text", False, "z. B. Ollama")}, "normal")
 async def _t_bausteine(a, ctx):
     if IS_PC:
         return {"fehler": "Läuft nur auf dem Server."}
@@ -131805,6 +132077,11 @@ async def _t_bausteine(a, ctx):
             return {"ok": True, "_client": {"show": _bst_show()}}
         if akt.startswith(("pr", "check", "such")):
             return {"ok": True, "text": await _bst_pruefen_sagen(60)}
+        if akt.startswith(("anp", "umb", "neu")):
+            bid = _bst_find(a.get("name") or "")
+            if not bid:
+                return {"fehler": "Für welchen Baustein? Bitte den Namen angeben."}
+            return await bausteine_anpassen(bid, (ctx or {}).get("dev", ""), "neues" if akt.startswith("neu") else "umbau")
         if akt.startswith(("akt", "upd", "ern", "inst", "jetzt")):
             bid = ""
             if str(a.get("name") or "").strip() and _pc_norm(a["name"]) not in ("alle", "alles"):
@@ -131828,7 +132105,8 @@ async def j_bst():
 
 @app.post("/j/bausteine")
 async def j_bst_post(request: Request):
-    """{"aktion": "pruefen"} oder {"aktion": "aktualisieren", "ids": [...]} (ids leer = alle mit Update)"""
+    """{"aktion": "pruefen"} oder {"aktion": "aktualisieren", "ids": [...]} (ids leer = alle mit Update).
+    {"aktion": "anpassen" | "neues" | "zurueck", "id": ...}, {"aktion": "selbst", "an": bool}"""
     try:
         b = await request.json()
         if b.get("aktion") == "pruefen":
@@ -131842,6 +132120,13 @@ async def j_bst_post(request: Request):
                 return JSONResponse({"fehler": "ids muss eine Liste sein."}, status_code=400)
             r = await bausteine_aktualisieren(ids, request.headers.get("x-jarvis-device", ""))
             return JSONResponse(r, status_code=409 if r.get("fehler") else 200)
+        if b.get("aktion") in ("anpassen", "neues", "zurueck"):
+            bid = str(b.get("id") or "")
+            r = _bst_zurueck(bid) if b["aktion"] == "zurueck" else await bausteine_anpassen(bid, request.headers.get("x-jarvis-device", ""), "neues" if b["aktion"] == "neues" else "umbau")
+            return JSONResponse(r, status_code=409 if r.get("fehler") else 200)
+        if b.get("aktion") == "selbst":
+            _kv_set(_BST_SELBST, bool(b.get("an")))
+            return {"ok": True, "meldung": "Passt eine neue Version nicht, baut Jarvis sich von selbst um." if b.get("an") else "Jarvis baut nur noch um, wenn du es sagst."}
         return JSONResponse({"fehler": "Unbekannte Aktion"}, status_code=400)
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"fehler": str(exc)[:300] or type(exc).__name__}, status_code=400)
@@ -131862,11 +132147,12 @@ _BST_HTML = _CA_HTML.split("</style>")[0].replace("<title>Programm-Steuerung", "
 <div class="mut" id="msg" style="margin-top:8px" role="status"></div></section>
 <section class="card" id="lauf" hidden></section><div id="liste" class="wrap" style="padding:0;width:100%"></div>
 <section class="card"><h2>Gut zu wissen</h2><div class="mut">„Neustart“ heißt: Jarvis ist dafür ein paar Minuten weg und kommt von selbst wieder. Klappt ein Update nicht, bleibt die alte Version.<br>
-„Fest“ heißt: Diese Version ist mit Absicht festgehalten. Neuere kommen geprüft mit einem Jarvis-Update.<br>Per Sprache: „Prüf alles auf Updates“, „Aktualisiere alle Bausteine“, „Aktualisiere Ollama“.</div></section></div>
+„Fest“ heißt: Diese Version ist mit Absicht festgehalten, der Grund steht dabei.<br>„Jarvis anpassen“ heißt: Jarvis baut sich für die neue Version um und testet es. Eingebaut wird es erst, wenn du den Pull Request freigibst.<br>Per Sprache: „Prüf alles auf Updates“, „Aktualisiere alle Bausteine“, „Aktualisiere Ollama“, „Passe Jarvis an Ruflo an“.</div>
+<label class="row" style="margin-top:10px;flex-wrap:nowrap"><input type="checkbox" id="selbst"><span>Passt eine neue Version nicht, baut Jarvis sich von selbst um</span></label><div class="mut" id="tok" hidden>Dafür fehlt noch der GitHub-Zugang (Einstellungen, Zugangsdaten, GitHub).</div></section></div>
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let D=null,timer,DEV="",OFFEN=new Set(),ALLE=0;try{DEV=localStorage.getItem("jarvis.device")||""}catch{}
-const ST={aktuell:["aktuell","ok"],update:["Update da","warn"],fest:["fest","mut"],unbekannt:["unbekannt","mut"],fehlt:["nicht installiert","mut"],fehler:["nicht abrufbar","bad"]};
+const ST={aktuell:["aktuell","ok"],update:["Update da","warn"],fest:["fest","mut"],passt:["passt noch nicht","warn"],unbekannt:["unbekannt","mut"],fehlt:["nicht installiert","mut"],fehler:["nicht abrufbar","bad"]};
 const PS={wartet:["wartet","mut"],"läuft":["läuft","warn"],neustart:["Neustart","warn"],fertig:["fertig","ok"],fehler:["nicht geklappt","bad"]};
 const laeuft=()=>!!(D&&D.lauf&&D.lauf.punkte&&!D.lauf.fertig);
 async function post(b){const r=await fetch("/j/bausteine",{method:"POST",headers:{"content-type":"application/json","x-jarvis-device":DEV},body:JSON.stringify(b)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.fehler||"Das ging nicht (HTTP "+r.status+").");return j;}
@@ -131875,26 +132161,31 @@ async function laden(){clearTimeout(timer);let weg=false;try{const r=await fetch
  if(!weg&&/^Jarvis (startet|antwortet)/.test($("msg").textContent))$("msg").textContent="";
  timer=setTimeout(laden,weg?4000:laeuft()||D&&D.pruefung.laeuft?1500:20000);}
 const wann=t=>t?new Date(t*1000).toLocaleString("de-DE",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):"noch nie";
-function zeile(z,zu){const s=ST[z.status],fn=z.status==="fest"&&z.neuer;
+const link=(u,t)=>/^https:\/\//.test(u||"")?` <a href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`:"";
+const stand=u=>u&&u.text?`<div class="mut">${esc(u.text)}${link(u.url,"Ansehen")}</div>`:"";
+function zeile(z,zu){const s=ST[z.status],fn=z.status==="fest"&&z.neuer,n=z.neues;
  const teile=z.teile.length?`<details data-t="${esc(z.id)}" ${OFFEN.has(z.id)?"open":""}><summary class="mut">Was ist neu?</summary><div class="mut">${z.teile.map(t=>esc(t.name)+(t.neu?` ${esc(t.alt)} → ${esc(t.neu)}`:"")).join("<br>")}</div></details>`:"";
- return `<div class="z"><div><b>${esc(z.name)}</b><div class="mut">${esc(z.info)}${z.neustart&&z.knopf?" · mit Neustart":""}</div>${z.fest&&z.status!=="fehlt"?`<div class="mut">${esc(z.fest)}</div>`:""}</div>
- <span class="v">${esc(z.installiert)}${z.neu&&(z.status==="update"||fn)?` → ${esc(z.neu)}`:""}</span><span class="st ${s[1]}">${fn?"fest, neuere da":s[0]}</span>
- ${z.knopf?`<button data-id="${esc(z.id)}" class="${z.status==="update"?"pri":""}" ${zu?"disabled":""}>${esc(z.knopf)}</button>`:""}${teile}</div>`;}
+ return `<div class="z"><div><b>${esc(z.name)}</b><div class="mut">${esc(z.info)}${z.neustart&&z.knopf?" · mit Neustart":""}</div>${z.fest&&z.status!=="fehlt"?`<div class="mut">${esc(z.fest)}</div>`:""}${z.probe&&z.status==="update"?`<div class="mut">${esc(z.probe)}</div>`:""}${z.grund?`<div class="mut">${esc(z.grund)}</div>`:""}${stand(z.umbau)}${n&&n.text?stand(n):""}</div>
+ <span class="v">${esc(z.installiert)}${z.neu&&(z.status==="update"||z.status==="passt"||fn)?` → ${esc(z.neu)}`:""}</span><span class="st ${s[1]}">${fn?"fest, neuere da":s[0]}</span>
+ ${z.knopf?`<button data-id="${esc(z.id)}" class="${z.status==="update"?"pri":""}" ${zu?"disabled":""}>${esc(z.knopf)}</button>`:""}${z.anpassen?`<button data-umbau="${esc(z.id)}">Jarvis anpassen</button>`:""}${n&&!n.stand?`<button data-neues="${esc(z.id)}">Neues einbauen</button>`:""}${z.zurueck?`<button data-zurueck="${esc(z.id)}">Zurück zu ${esc(z.zurueck)}</button>`:""}${z.notizen||n&&n.seite?`<span class="mut">${link(z.notizen||n.seite,"Was ist neu?")}</span>`:""}${teile}</div>`;}
 function malen(){const Z=D.zeilen,da=Z.filter(z=>z.status!=="fehlt"),up=Z.filter(z=>z.status==="update"&&z.knopf),zu=laeuft(),p=D.pruefung;
  $("kopf").textContent="Geprüft: "+wann(D.t);
  $("su").innerHTML=[[D.updates,"Updates"],[da.filter(z=>z.status==="aktuell").length,"aktuell"],[da.filter(z=>z.status==="fest").length,"fest"],[Z.length-da.length,"nicht installiert"]].map(x=>`<div><b>${x[0]}</b>${x[1]}</div>`).join("");
+ $("selbst").checked=D.selbst;$("tok").hidden=D.token;
  $("b-pruef").disabled=p.laeuft||zu;$("b-pruef").textContent=p.laeuft?`Prüfe ${p.fertig} von ${p.von} …`:"Alles prüfen";
  const neu=up.some(z=>z.neustart);$("b-alle").hidden=!up.length||zu;$("b-alle").textContent=ALLE?(neu?"Ja, mit Neustart aktualisieren":"Ja, aktualisieren"):`Alle ${up.length} aktualisieren`;if(up.length===1&&!ALLE)$("b-alle").textContent=up[0].name+" aktualisieren";
  const L=D.lauf||{},P=L.punkte||[];$("lauf").hidden=!P.length||(L.fertig&&Date.now()/1000-L.t>86400);
  if(P.length){const f=P.filter(x=>x.status==="fertig"||x.status==="fehler").length;$("lauf").innerHTML=`<h2>${L.fertig?"Zuletzt aktualisiert":"Läuft gerade"}</h2>${L.fertig?"":`<div class="balken"><i style="width:${Math.round(100*f/P.length)}%"></i></div>`}`+
   P.map(x=>`<div class="z"><div><b>${esc(x.name)}</b><div class="mut">${esc(x.text)}</div></div><span class="st ${PS[x.status][1]}">${PS[x.status][0]}</span></div>`).join("");}
- const G=[...new Set(da.map(z=>z.gruppe))],r={update:0,fehler:1,unbekannt:2,aktuell:3,fest:4,fehlt:5},so=(a,b)=>r[a.status]-r[b.status];
+ const G=[...new Set(da.map(z=>z.gruppe))],r={update:0,passt:0,fehler:1,unbekannt:2,aktuell:3,fest:4,fehlt:5},so=(a,b)=>r[a.status]-r[b.status];
  $("liste").innerHTML=G.map(g=>`<section class="card"><h2>${esc(g)}</h2>${da.filter(z=>z.gruppe===g).sort(so).map(z=>zeile(z,zu)).join("")}</section>`).join("")+
   (Z.length>da.length?`<section class="card"><h2>Nicht installiert</h2><div class="mut">${Z.filter(z=>z.status==="fehlt").map(z=>esc(z.name)).join(", ")}. Das richtest du im jeweiligen Fenster ein.</div></section>`:"");}
 async function los(b){try{const r=await post(b);$("msg").textContent=r.meldung||"";}catch(e){$("msg").textContent=e.message;}laden();}
 $("b-pruef").onclick=()=>los({aktion:"pruefen"});
 $("b-alle").onclick=()=>{if(!ALLE&&D.zeilen.some(z=>z.status==="update"&&z.neustart)){ALLE=1;malen();setTimeout(()=>{ALLE=0;D&&malen();},6000);return;}ALLE=0;los({aktion:"aktualisieren"});};
-$("liste").onclick=e=>{const b=e.target.closest("button[data-id]");if(!b)return;const z=D.zeilen.find(z=>z.id===b.dataset.id);if(z.neustart&&!b.dataset.ja){b.dataset.ja=1;b.textContent="Ja, mit Neustart";clearTimeout(timer);timer=setTimeout(laden,6000);return;}b.disabled=true;los({aktion:"aktualisieren",ids:[z.id]});};
+$("selbst").onchange=()=>los({aktion:"selbst",an:$("selbst").checked});
+$("liste").onclick=e=>{const k=e.target.closest("button[data-umbau],button[data-neues],button[data-zurueck]");if(k){const d=k.dataset;k.disabled=true;los(d.umbau?{aktion:"anpassen",id:d.umbau}:d.neues?{aktion:"neues",id:d.neues}:{aktion:"zurueck",id:d.zurueck});return;}
+ const b=e.target.closest("button[data-id]");if(!b)return;const z=D.zeilen.find(z=>z.id===b.dataset.id);if(z.neustart&&!b.dataset.ja){b.dataset.ja=1;b.textContent="Ja, mit Neustart";clearTimeout(timer);timer=setTimeout(laden,6000);return;}b.disabled=true;los({aktion:"aktualisieren",ids:[z.id]});};
 document.addEventListener("toggle",e=>{const k=e.target.dataset&&e.target.dataset.t;if(k)e.target.open?OFFEN.add(k):OFFEN.delete(k);},true);
 /* PC-Programm und App aktualisiert das Gerät selbst (Ablauf „Aktualisiere alles“ im HUD) */
 try{const k=parent!==window&&parent.document.getElementById("btn-upd-all2");if(k){$("b-geraete").hidden=false;$("b-geraete").onclick=()=>{$("msg").textContent="Den Fortschritt siehst du oben.";k.onclick();};}}catch{}

@@ -114,6 +114,8 @@ for p in [*m.ZUSATZ, *m.SCAN3D, "capstone>=6.0.0a5", "pocket-tts", "tokenizers<1
 for e in m.LISTE:
     if e["weg"] in ("live", "start") and f"will {e['id']}" not in inst:
         check(False, f"install.sh kennt den Baustein {e['id']} nicht")
+    if e["weg"] in ("live", "start") and e.get("probe") and not e.get("umbau"):
+        check(False, f"{e['id']}: Wo wird umgebaut, wenn eine neue Version nicht passt?")
     if e["weg"] == "fest" and not e.get("fest"):
         check(False, f"{e['id']}: Grund fehlt, warum die Version fest ist")
 check("rea_status" in dir(h) and all(callable(e["installiert"]) for e in h._bst_eintraege()), "Registry und install.sh passen zusammen")
@@ -171,8 +173,9 @@ async def lauf():
     check((z["ollama"]["status"], z["ollama"]["installiert"], z["ollama"]["neu"]) == ("update", "0.29.0", "0.30.0") and z["ollama"]["neustart"], "Ollama: Update da, mit Neustart")
     check(z["openjarvis"]["status"] == "aktuell" and z["openjarvis"]["installiert"] == NEU[:7], "OpenJarvis ist aktuell")
     check(z["piper"]["status"] == "update" and z["piper"]["neu"] == "1.9.2", "Piper über die uv-Vorschau")
-    check(z["lego"]["status"] == "fest" and not z["lego"]["knopf"] and "andere Befehle" in z["lego"]["fest"], "lego bleibt fest, mit Grund und ohne Knopf")
-    check(z["mediapipe"]["installiert"] == h.MP_VER and z["mediapipe"]["neuer"] and z["mediapipe"]["status"] == "fest", "Fest, aber die neuere Version wird gezeigt")
+    check(z["firebreak"]["status"] == "fest" and not z["firebreak"]["knopf"] and "Test" in z["firebreak"]["fest"], "firebreak bleibt fest, mit Grund und ohne Aktualisieren")
+    check(z["firebreak"]["neuer"] and z["firebreak"]["anpassen"] and not z["whisper"].get("anpassen"), "Fest mit neuerer Version: Jarvis kann sich anpassen (nicht bei faster-whisper)")
+    check(z["mediapipe"]["installiert"] == h.MP_VER and z["mediapipe"]["status"] == "update" and z["mediapipe"]["knopf"] == "Aktualisieren", "MediaPipe geht jetzt selbst")
     check(z["colmap"]["status"] == "fehler" and z["colmap"]["installiert"] == "3.11.1", "Quelle nicht erreichbar: ehrlich gesagt statt „aktuell“")
     check(z["jarvis"]["status"] == "aktuell" and z["omnivoice"]["status"] == "fehlt", "Jarvis selbst und nicht Installiertes")
     satz = h._bst_satz(s)
@@ -327,7 +330,123 @@ async def lauf():
     check("kenne ich nicht" in (await t({"aktion": "aktualisieren", "name": "Quatsch"}, {}))["fehler"], "Werkzeug: unbekannter Name")
     check("Piper" in str((await t({"aktion": "stand"}, {}))["bausteine"]), "Werkzeug: Stand")
     h.bausteine_aktualisieren = akt
-    check("absichtlich" in (await akt(["lego"]))["fehler"] and (await akt(["openjarvis"])).get("aktuell"), "Fest und schon aktuell: klare Antwort")
+    check("absichtlich" in (await akt(["firebreak"]))["fehler"] and (await akt(["openjarvis"])).get("aktuell"), "Fest und schon aktuell: klare Antwort")
+
+    # ---------------- 6b. Neue Version passt nicht: Jarvis baut sich um ----------------
+    AUF, PRS = [], []
+    h._code_auftraege = lambda: AUF
+    kv0 = h._kv_get
+    h._kv_get = lambda k, d=None: PRS if k == "code_prs" else kv0(k, d)
+
+    async def selbst(ziel, repo, titel, schluessel="", merge=True):
+        AUF.append({"id": f"c{len(AUF)}", "status": "laeuft", "schluessel": schluessel, "ziel": ziel, "merge": merge, "auto": {"merge": merge}, "wunsch": ziel, "projekt": "jarvis", "schritte": [1]})
+        return {"id": AUF[-1]["id"], "projekt": "jarvis"}
+    los0, h._code_selbst_los = h._code_selbst_los, selbst
+    h._code_projekte = lambda: {"jarvis": {"repo": h.REPO, "pfad": str(R / "repo")}}
+    (R / "repo/.git").mkdir(parents=True, exist_ok=True)
+    geheim = {}
+    h._secrets_load = lambda: geheim
+    WEB["https://github.com/go-acme/lego/releases/latest"] = ("https://github.com/x/releases/tag/v6.0.0", b"")
+
+    async def inst_neu(ids):
+        leg("data/bausteine.fehler", "lego\tlego v6.0.0 hat andere Befehle.\tv6.0.0\n")
+        return h._bst_fehler()
+    h._bst_install = inst_neu
+    await h.bausteine_pruefen(["lego"])
+    check((await akt(["lego"])).get("ok") and (await fertig())["lego"]["status"] == "fehler" and not AUF, "Ohne GitHub-Zugang startet kein Umbau von selbst")
+    z = zeilen(h.bausteine_stand())["lego"]
+    check(z["status"] == "passt" and z["anpassen"] and not z["knopf"] and "andere Befehle" in z["grund"], "„Passt noch nicht“ mit Grund und Knopf zum Anpassen")
+    check("andere Befehle" in (await akt(["lego"]))["fehler"], "Dieselbe Version wird nicht nochmal versucht")
+    geheim["github_token"] = "x"
+    await h._bst_selbst_anpassen(["lego"])
+    await h._bst_selbst_anpassen(["lego"])
+    check(len(AUF) == 1 and AUF[0]["merge"] is False and "acme.sh" in AUF[0]["ziel"] and "6.0.0" in AUF[0]["ziel"], "Umbau startet von selbst, nur einmal, und wird nie ohne Ja gemergt")
+    z = zeilen(h.bausteine_stand())["lego"]
+    check(z["umbau"]["stand"] == "laeuft" and not z["anpassen"], "Fenster zeigt den laufenden Umbau")
+    AUF[0].update(status="fertig", pr={"nummer": 7, "branch": "jarvis/lego", "url": "https://github.com/x/pull/7"})
+    PRS.append({"nummer": 7, "branch": "jarvis/lego", "status": "offen", "repo": h.REPO})
+    z = zeilen(h.bausteine_stand())["lego"]
+    check(z["umbau"]["stand"] == "wartet" and "#7" in z["umbau"]["text"], "Danach wartet der Pull Request auf ein Ja")
+    PRS[0]["status"] = "gemergt"
+    leg("app/VERSION", "c" * 40)
+    h._ver_cache = {}
+    if h._current_version() == "c" * 40:
+        check(zeilen(h.bausteine_stand())["lego"]["status"] == "update", "Nach dem Jarvis-Update darf die neue Version es wieder versuchen")
+    leg("app/VERSION", ALT)
+    r = await h.bausteine_anpassen("firebreak")
+    check(r.get("ok") and len(AUF) == 2 and AUF[1]["merge"] is False and "nur das ausgewählte Gerät" in AUF[1]["ziel"], "Fester Baustein: Umbau auf Wunsch, eigener Auftrag statt „gibt es schon“")
+    check("nichts anzupassen" in (await h.bausteine_anpassen("ollama"))["fehler"], "Ohne neue Version kein Umbau")
+    r = await h.phase2_intent("Passe Jarvis an llama.cpp an", "pc")
+    check(len(AUF) == 3 and "llama.cpp" in AUF[2]["ziel"] and "arbeitet" in r["say"], f"Sprache: „Passe Jarvis an llama.cpp an“ ({r and r.get('say')})")
+
+    async def inst_gut(ids):
+        leg("tools/lego/version", "v6.0.0")
+        return {}
+    h._bst_install = inst_gut
+    h._kv_set("bausteine_passt", {})
+    await akt(["lego"])
+    await fertig()
+    z = zeilen(h.bausteine_stand())["lego"]
+    check(z["status"] == "aktuell" and z["neues"]["alt"] == "4.35.2" and z["neues"]["seite"].startswith("https://github.com/go-acme/lego"), "Nach dem Update: „Was ist neu?“ und „Neues einbauen“")
+    r = await h.phase2_intent("Bau das Neue aus lego ein", "pc")
+    check(len(AUF) == 4 and "höchstens zwei" in AUF[3]["ziel"] and AUF[3]["merge"] is False, "Neues einbauen: eigener Auftrag, wartet auf ein Ja")
+
+    # MediaPipe: Prüfsumme, Aufbau, Weg zurück
+    import base64
+    import hashlib
+    import io
+    import tarfile
+
+    def paketdatei(namen, dateien=("vision_bundle.mjs", "wasm/vision_wasm_internal.js", "wasm/vision_wasm_internal.wasm")):
+        b = io.BytesIO()
+        with tarfile.open(fileobj=b, mode="w:gz") as tf:
+            for d in dateien:
+                i = tarfile.TarInfo("package/" + d)
+                i.size = len(inhalt := " ".join(namen).encode())
+                tf.addfile(i, io.BytesIO(inhalt))
+        return b.getvalue()
+    NETZ = {}
+
+    class Kunde:
+        def __init__(self, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url):
+            if url.endswith("/latest"):
+                return httpx.Response(200, json={"version": "9.9.9", "dist": {"integrity": NETZ["summe"]}}, request=httpx.Request("GET", url))
+            return httpx.Response(200, content=NETZ["tgz"], request=httpx.Request("GET", url))
+    echt_c, h.httpx.AsyncClient = httpx.AsyncClient, Kunde
+    sha = lambda b: "sha512-" + base64.b64encode(hashlib.sha512(b).digest()).decode()  # noqa: E731
+
+    async def mp(tgz, summe=""):
+        NETZ.update(tgz=tgz, summe=summe or sha(tgz))
+        try:
+            await h.mp_aktualisieren()
+            return ""
+        except Exception as exc:  # noqa: BLE001
+            return f"{type(exc).__name__}: {exc}"
+    gut = paketdatei(h.MP_NAMEN)
+    check("Prüfsumme" in await mp(gut, sha(b"anders")) and h._mp_ver() == h.MP_VER, "MediaPipe: falsche Prüfsumme wird abgelehnt")
+    check("BausteinPasstNicht" in await mp(paketdatei(h.MP_NAMEN[:3])) and "BausteinPasstNicht" in await mp(paketdatei(h.MP_NAMEN, ("vision_bundle.mjs",))) and h._mp_ver() == h.MP_VER,
+          "MediaPipe: anders aufgebaut, die alte Version bleibt")
+    check(await mp(gut) == "" and h._mp_ver() == "9.9.9" and zeilen(h.bausteine_stand())["mediapipe"]["zurueck"] == h.MP_VER, "MediaPipe: neue Version gilt, Weg zurück ist da")
+    h.httpx.AsyncClient = echt_c
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app), base_url="http://127.0.0.1") as c:
+        r = await c.get("/vision/mp/vision_bundle.mjs")
+        r2 = await c.get("/vision/mp/vision_bundle.mjs", headers={"if-none-match": r.headers["etag"]})
+        check(r.status_code == 200 and "9.9.9" in r.headers["etag"] and r2.status_code == 304, "Browser bekommt die neue Version und lädt sie nur einmal")
+        check((await c.post("/j/bausteine", json={"aktion": "zurueck", "id": "mediapipe"})).status_code == 200 and h._mp_ver() == h.MP_VER, "Zurück zur mitgelieferten Version")
+        check((await c.post("/j/bausteine", json={"aktion": "selbst", "an": False})).status_code == 200 and h.bausteine_stand()["selbst"] is False, "Schalter „von selbst umbauen“")
+    WEB["https://hub.docker.com/v2/repositories/ruvnet/wifi-densepose/tags?page_size=100"] = ("", json.dumps({"results": [
+        {"name": "latest", "digest": "sha256:1"}, {"name": "sha-aaaa", "digest": "sha256:1"}, {"name": "v0.9.6-beta.2", "digest": "sha256:1"}, {"name": "v2.0.0-pip", "digest": "sha256:2"}]}).encode())
+    check(m.neueste({"art": "docker", "repo": "ruvnet/wifi-densepose"}) == "v0.9.6-beta.2" and N("v0.9.6-beta.2", "v0.9.6-beta.1") and not N("v0.9.6-beta.1", "v0.9.6-beta.1"), "RuView: Version hinter „latest“")
+    h._kv_get, h._code_selbst_los = kv0, los0
 
     # ---------------- 7. HTTP ----------------
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app), base_url="http://127.0.0.1") as c:
@@ -379,6 +498,41 @@ if sys.platform == "linux":
     check((J / "app/VERSION").read_text() == ALT, "Der Jarvis-Stand ändert sich nicht")
     if r.returncode or fehler:
         print(r.stdout[-3000:], r.stderr[-1500:])
+
+    # lego und scrcpy: mindestens der getestete Stand, neue erst nach einer Probe, die vorherige bleibt
+    p_inst = J / "app/server/install.sh"
+    text = p_inst.read_text(encoding="utf-8")
+    LEGO4 = '#!/bin/bash\n[[ "$*" == *--version* ]] && echo "lego version 4.35.2" || echo "--accept-tos --path --domains --email --key-type --dns --tls.port --no-random-sleep"\n'
+    LEGO5 = '#!/bin/bash\n[[ "$*" == *--version* ]] && echo "lego version 5.10.3" || echo "--accept-tos --path --domains --email --key-type --dns --tls.address --no-random-sleep --renew-force"\n'
+    datei("neu/v5.10.3/lego", LEGO5, True)
+    datei("neu/v6.0.0/lego", LEGO5.replace("5.10.3", "6.0.0").replace("--accept-tos", "--tos"), True)
+    with __import__("zipfile").ZipFile(J / "neu/jar", "w") as zf:
+        zf.writestr("classes.dex", "x")
+    dl = f"""dl() {{ case "$1" in *lego*) v="${{1%/*}}"; tar -czf "$2" -C "{J}/neu/${{v##*/}}" lego;; *scrcpy*) cp "{J}/neu/jar" "$2";; *) return 1;; esac; }}
+summe_ok() {{ [[ "$SUMME" != falsch ]]; }}
+gh_latest() {{ [[ "$1" == *lego ]] && echo "$LNEU" || echo "$SNEU"; }}
+"""
+    p_inst.write_text(text.replace("\nif will lego; then\n", "\n" + dl + "if will lego; then\n", 1), encoding="utf-8")
+    datei("tools/lego/lego", LEGO4, True)
+    datei("tools/lego/version", "v4.35.2")
+    datei("tools/scrcpy-server-v3.3.4", "alt")
+    datei("tools/scrcpy-server-v3.3.1", "uralt")
+
+    def baue(nur, **env):
+        r = subprocess.run(["bash", str(p_inst)], env={**os.environ, "JARVIS_NUR": nur, "SUMME": "", "LNEU": "", "SNEU": "", **env}, capture_output=True, text=True, timeout=120)
+        f = J / "data/bausteine.fehler"
+        return r.returncode, f.read_text() if f.exists() else ""
+    lv = lambda o="lego": (J / f"tools/{o}/version").read_text().strip() if (J / f"tools/{o}/version").exists() else ""  # noqa: E731
+    jars = lambda: sorted(x.name[15:] for x in (J / "tools").glob("scrcpy-server-v*"))  # noqa: E731
+    rc, f = baue("lego scrcpy")
+    check(rc == 0 and "lego\t" in f and lv() == "v4.35.2" and "3.3.4" in str(jars()), "Neueste Version nicht abrufbar: alles bleibt")
+    rc, f = baue("lego scrcpy", LNEU="v5.10.3", SNEU="v5.2", SUMME="falsch")
+    check(rc == 0 and "lego\t" in f and "scrcpy\t" in f and lv() == "v4.35.2" and not any("5.2" in x for x in jars()), "Falsche Prüfsumme: alles bleibt")
+    rc, f = baue("lego scrcpy", LNEU="v5.10.3", SNEU="v5.2")
+    check(rc == 0 and not f and lv() == "v5.10.3" and lv("lego.alt") == "v4.35.2" and [x.strip("v-") for x in jars()] == ["3.3.4", "5.2"], f"lego 5 und scrcpy 5.2 da, je eine Version davor bleibt ({jars()} {f})")
+    rc, f = baue("lego", LNEU="v6.0.0")
+    check(rc == 0 and f.strip().endswith("\tv6.0.0") and lv() == "v5.10.3", "Unbekannte lego-Befehle: abgelehnt und als „passt nicht“ gemeldet")
+    p_inst.write_text(text, encoding="utf-8")
 
     # self_update aus start.sh, mit Attrappen drumherum
     start = (ROOT / "server/start.sh").read_text(encoding="utf-8")
