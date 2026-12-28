@@ -135062,9 +135062,13 @@ ZG_ARTEN: dict[str, tuple] = {
                  ("keystore",), "nur aufbewahren und prüfen"),
     "webpush": ("Web-Push (VAPID)", [("public", "Öffentlicher Schlüssel", 0), ("private", "Privater Schlüssel", 1), ("subject", "Kontakt", 0)], ("private",), "nur aufbewahren"),
     "wlan": ("WLAN", [("ssid", "Name (SSID)", 0), ("passwort", "Passwort", 1)], ("ssid",), "nur aufbewahren"),
+    "appschalter": ("Werbung und Login der App", [("Werbung an", "Werbung an", 0), ("Google-Login an", "Google-Login an", 0), ("AdMob-Banner", "AdMob-Banner", 0), ("AdMob-Native", "AdMob-Native", 0),
+                                                 ("AdSense-Publisher", "AdSense-Publisher", 0), ("AdSense-Block", "AdSense-Block", 0), ("Google Client-ID", "Google Client-ID", 0),
+                                                 ("Client-Secret", "Client-Secret", 0)], (), "ansehen, umschalten auf devsven.de"),
     "sonstiges": ("Sonstiger Schlüssel", [("wert", "Wert", 1)], ("wert",), "nur aufbewahren"),
 }
 ZG_MAX = 300
+ZG_NUR_ANSEHEN = {"appschalter"}   # der echte Schalter steht in der Datenbank der App, eine Kopie in Jarvis zu ändern würde nichts bewirken
 _ZG_G_BEREICH = "https://www.googleapis.com/auth/androidpublisher"
 # Schlüssel am Aussehen erkennen: (Muster, Name, Felder)
 _ZG_MUSTER = [(_re.compile(m), n, f) for m, n, f in (
@@ -135271,7 +135275,9 @@ def zg_eintraege() -> list[dict]:
     s = _secrets_load()
     eigene = [e for e in s.get("zugaenge") or [] if isinstance(e, dict) and e.get("art") in ZG_ARTEN and isinstance(e.get("felder"), dict)]
     dsv = s.get("dsv_zugaenge") or {}
-    roh, karten = dsv.get("eintraege") or [], dsv.get("system") or []   # system = die übrigen Karten der Seite System › Zugänge
+    schalter = [{"name": "Werbung und Login", "art": "appschalter", "felder": a["werte"], "projekt": a.get("name")}
+                for a in dsv.get("app_einstellungen") or [] if isinstance(a, dict) and a.get("ok") and isinstance(a.get("werte"), dict)]
+    roh, karten = dsv.get("eintraege") or [], (dsv.get("system") or []) + schalter   # system = die übrigen Karten der Seite System › Zugänge
     k = hashlib.sha256(_json.dumps([roh, karten], sort_keys=True, default=str).encode()).hexdigest()
     if _zg_cache["k"] != k:
         je: dict = {}
@@ -135282,7 +135288,7 @@ def zg_eintraege() -> list[dict]:
         for x in karten:
             if isinstance(x, dict) and x.get("art") in ZG_ARTEN and isinstance(x.get("felder"), dict):
                 erlaubt = {a for a, _b, _c in ZG_ARTEN[x["art"]][1]}
-                v.append({"id": "", "art": x["art"], "name": str(x.get("name") or "Zugang")[:80], "projekt": "devsven.de", "hinweis": str(x.get("hinweis") or "")[:300],
+                v.append({"id": "", "art": x["art"], "name": str(x.get("name") or "Zugang")[:80], "projekt": str(x.get("projekt") or "devsven.de")[:60], "hinweis": str(x.get("hinweis") or "")[:300],
                           "felder": {a: str(b) for a, b in x["felder"].items() if a in erlaubt and b}, "quelle": "devsven.de"})
         n: dict = {}
         for e in v:
@@ -135329,8 +135335,8 @@ def _zg_public(e: dict) -> dict:
     st = (_kv_get("zg_status", {}) or {}).get(e["id"]) or {}
     geheim = {k for k, _l, x in ZG_ARTEN[e["art"]][1] if x}
     return {"id": e["id"], "art": e["art"], "art_name": ZG_ARTEN[e["art"]][0], "name": e["name"], "projekt": e["projekt"], "quelle": e.get("quelle") or "",
-            "hinweis": _zg_sauber(e.get("hinweis") or ""), "kann": ZG_ARTEN[e["art"]][3], "eigen": not e["id"].startswith("d"), "ersetzt": bool(e.get("ersetzt")),
-            "felder": {k: (_mask(v)[:40] if k in geheim else _zg_sauber(v)) for k, v in e["felder"].items() if v}, "status": st}
+            "hinweis": _zg_sauber(e.get("hinweis") or ""), "kann": ZG_ARTEN[e["art"]][3], "eigen": not e["id"].startswith("d"), "fest": e["art"] in ZG_NUR_ANSEHEN, "ersetzt": bool(e.get("ersetzt")),
+            "felder": {k: (_mask(v)[:40] if k in geheim else f"{k}: {_zg_sauber(v)}" if e["art"] in ZG_NUR_ANSEHEN else _zg_sauber(v)) for k, v in e["felder"].items() if v}, "status": st}
 
 
 def _zg_merken() -> None:
@@ -135771,6 +135777,8 @@ async def zg_testen(e: dict) -> dict:
                     msg = "Keystore und Passwort passen zusammen."
                 except ValueError:
                     raise ZgError("Keystore und Passwort passen nicht zusammen.") from None
+        elif e["art"] in ZG_NUR_ANSEHEN:
+            ok, msg = None, "Stand von devsven.de. Dafür gibt es keinen Test."
         else:
             ok, msg = None, "Gespeichert. Dafür gibt es keinen Test."
     except (ZgError, AmpError) as exc:
@@ -135847,13 +135855,15 @@ async def j_zg():
         except Exception as exc:  # noqa: BLE001
             print(f"Zugänge von devsven.de: {_err_name(exc)}", flush=True)
     await asyncio.to_thread(_zg_merken)
-    return JSONResponse({"arten": {k: {"name": v[0], "felder": [{"key": a, "name": b, "geheim": bool(c)} for a, b, c in v[1]], "pflicht": v[2]} for k, v in ZG_ARTEN.items()},
+    return JSONResponse({"arten": {k: {"name": v[0], "felder": [{"key": a, "name": b, "geheim": bool(c)} for a, b, c in v[1]], "pflicht": v[2]} for k, v in ZG_ARTEN.items() if k not in ZG_NUR_ANSEHEN},
                          "eintraege": [_zg_public(e) for e in zg_eintraege()], "devsven": bool(x)}, headers={"Cache-Control": "no-store"})
 
 
 def _zg_formular(d: dict) -> tuple[dict, dict | None]:
     """Eingaben aus dem Fenster -> (Zugang, bisheriger Stand). Leere Geheimnisse behalten den gespeicherten Wert."""
     art, zid = str(d.get("art") or ""), str(d.get("id") or "")
+    if art in ZG_NUR_ANSEHEN:
+        raise ZgError("Diese Schalter änderst du auf devsven.de (System › Zugänge › Apps steuern).")
     if art not in ZG_ARTEN:
         raise ZgError("Unbekannte Art.")
     alt = next((e for e in zg_eintraege() if e["id"] == zid), None) if zid else None
@@ -135964,7 +135974,9 @@ async def _t_zg_testen(a, ctx):
        {"zugang": ("text", True, "Projekt und Name aus zugaenge_liste"), "was": ("text", False, "SQL, Pfad, Adresse oder Thema")}, "lesen", group="Zugänge")
 async def _t_zg_lesen(a, ctx):
     e, was = _zg_finden(a["zugang"]), a.get("was") or ""
-    if e["art"] == "datenbank":
+    if e["art"] in ZG_NUR_ANSEHEN:
+        r = dict(e["felder"])
+    elif e["art"] == "datenbank":
         r = await _zg_sql(e, was or "SHOW TABLES")
     elif e["art"] == "ssh":
         r = await _zg_ssh_lesen(e, was)

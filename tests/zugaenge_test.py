@@ -89,7 +89,9 @@ async def main():
     s = h._secrets_load()
     s["dsv_zugaenge"] = {"ts": 9e12, "eintraege": [{"id": str(i), "projekt": p, "name": n, "wert": w, "hinweis": ""} for i, (p, n, w) in enumerate(DSV)],
                          "system": [{"name": "AMP-Zugang", "art": "amp", "felder": {"url": B, "benutzer": "u", "passwort": "amp-erfunden-1", "fremd": "x"}},
-                                    {"name": "Unbekannt", "art": "gibtsnicht", "felder": {"a": "b"}}, "kaputt"]}
+                                    {"name": "Unbekannt", "art": "gibtsnicht", "felder": {"a": "b"}}, "kaputt"],
+                         "app_einstellungen": [{"id": "challengeme", "name": "ChallengeMe", "ok": True, "fehler": "", "werte": {"Werbung an": "ja", "Google-Login an": "nein", "AdMob-Banner": ""}},
+                                               {"id": "x", "name": "Weg", "ok": False, "fehler": "nicht erreichbar", "werte": []}]}
     h._secrets_save(s)
     alle = h.zg_eintraege()
     hat = {(e["projekt"], e["art"], e["name"]): e for e in alle}
@@ -126,6 +128,10 @@ async def main():
         check(r["ok"] and r["test"]["ok"] and h._zg_finden("Test Dienst 2")["felder"]["token"] == "erfundener-token-1", "leeres Passwortfeld behält den alten Wert")
         amp = [e for e in h.zg_eintraege() if e["projekt"] == "devsven.de"]
         check([(e["art"], sorted(e["felder"])) for e in amp] == [("amp", ["benutzer", "passwort", "url"])], f"übrige Karten von devsven.de übernommen: {[(e['name'], e['art']) for e in amp]}")
+        sch = [e for e in (await c.get("/j/zg")).json()["eintraege"] if e["art"] == "appschalter"]
+        check(len(sch) == 1 and sch[0]["projekt"] == "ChallengeMe" and sch[0]["fest"] and sch[0]["felder"] == {"Werbung an": "Werbung an: ja", "Google-Login an": "Google-Login an: nein"}, f"App-Schalter übernommen: {sch}")
+        r = (await c.post("/j/zg", json={"id": sch[0]["id"], "art": "appschalter", "felder": {"Werbung an": "nein"}})).json()
+        check(not r["ok"] and "devsven.de" in r["msg"], "App-Schalter nicht nur scheinbar änderbar")
         # Eingaben prüfen, ohne zu speichern
         n1 = len(h.zg_eintraege())
         r = (await c.post("/j/zg/test", json={"eintrag": {"art": "api", "projekt": "Test", "name": "Neu", "felder": {"url": B + "/api", "token": "erfundener-token-1", "pruefpfad": "ok"}}})).json()

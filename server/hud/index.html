@@ -12763,7 +12763,7 @@ const ZG = {
     box.innerHTML = Object.keys(g).sort((a, b) => a.localeCompare(b, "de")).map(p => `<details class="dsv-proj" data-p="${E(p)}" ${q || offen.has(p) ? "open" : ""}><summary>${E(p)} <small>${g[p].length}${g[p].some(e => e.status.ok === false) ? " · gestört" : ""}</small></summary>` + g[p].map(e => `<div class="dsv-zg-row" data-zgid="${E(e.id)}">
       <div class="dsv-zg-n"><b><span class="dot ${punkt(e.status)}"></span> ${E(e.name)}</b><small>${E(e.art_name)} · ${E(e.kann)}</small>${e.status.msg ? `<small>${E(e.status.msg)}</small>` : ""}<small>Quelle: ${E(e.quelle)}</small></div>
       <code class="dsv-zg-w">${Object.values(e.felder).map(E).join("<br>")}</code>
-      <span class="dsv-zg-b"><button class="small-btn" data-act="zg-test">Prüfen</button><button class="small-btn" data-act="zg-edit">Ändern</button>${e.eigen ? `<button class="small-btn" data-act="zg-del">${e.ersetzt ? "Zurücksetzen" : "Löschen"}</button>` : ""}</span></div>`).join("") + "</details>").join("")
+      <span class="dsv-zg-b">${e.fest ? "" : '<button class="small-btn" data-act="zg-test">Prüfen</button><button class="small-btn" data-act="zg-edit">Ändern</button>'}${e.eigen ? `<button class="small-btn" data-act="zg-del">${e.ersetzt ? "Zurücksetzen" : "Löschen"}</button>` : ""}</span></div>`).join("") + "</details>").join("")
       || `<span class="hint">${q ? "Nichts gefunden." : "Noch keine Zugänge. " + (this.dsv ? "" : "Verbinde devsven.de oder lies eine Datei ein.")}</span>`;
   },
   form(e) {
