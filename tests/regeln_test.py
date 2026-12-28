@@ -127,14 +127,16 @@ post(aktion="aus", id=rid)
 check(not any(x["type"] == "regel" and "Boss" in x["label"] for x in h._build_graph()["nodes"]), "ausgeschaltete Regel hängt nicht mehr dran")
 post(aktion="an", id=rid)
 
-# 6. Sprache + Werkzeug
+# 6. Sprache + Werkzeug (auch mit vielen Anweisungen kein Fenster von selbst)
+for i in range(9):
+    h.rules_add(f"Halte dich bei Testfall {i} an die Reihenfolge", f"Testfall {i}")
 sag = lambda t: asyncio.run(h.phase2_intent(t, "t"))  # noqa: E731
 for t in ("Welche Regeln befolgst du?", "Jarvis, an welche Regeln hältst du dich?", "Was sind deine Regeln"):
     r = sag(t)
-    check(r and "Boss" in r["say"] and "client" not in r, f"ohne Fenster: {t}")
+    check(r and "Deine Anweisungen" in r["say"] and "show" not in r and "show" not in h.liste_ins_fenster(dict(r), t), f"ohne Fenster: {t}")
 for t in ("Zeig mir alle Regeln", "Öffne die Regeln", "Zeig mir die Regeln, die du befolgst"):
     r = sag(t)
-    check(r and r.get("client", {}).get("show", {}).get("url") == "/j/regeln/fenster", f"mit Fenster: {t}")
+    check(r and r.get("show", {}).get("url") == "/j/regeln/fenster" and len(h.liste_ins_fenster(dict(r), t)["display"]) < 90, f"mit Fenster: {t}")
 for t in ("Zeig mir die Regeln von Schach", "Welche Regeln gelten beim Skat?"):
     check(not h._R_RGS.match(t), f"andere Frage bleibt frei: {t}")
 r = asyncio.run(h._t_regeln_zeigen({}, {}))

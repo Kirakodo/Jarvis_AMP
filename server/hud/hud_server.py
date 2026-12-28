@@ -4981,6 +4981,8 @@ async def intent(request: Request):
     if listening or not (is_timer or is_alarm or is_rem) or (dev in _pending and _re.match(r"^\s*(jarvis[\s,]*)?(ja|nein)\b", low)):
         try:
             r = await phase2_intent(text, dev)
+            if not listening and isinstance(r, dict):
+                r = liste_ins_fenster(r, text, hud="tz" in d)  # nur das HUD schickt tz mit; SMS, Telefon, Discord, HA haben kein Fenster
         except Exception as exc:  # noqa: BLE001
             print(f"Sprachbefehl: {exc}", flush=True)
             r = None
@@ -116908,10 +116910,10 @@ async def geist_verbessern_analyse(dev: str = "") -> dict:
     if neu:
         try:
             await push(f"Ich habe {neu} Verbesserungsvorschläge für mich. Sag „zeig deine Verbesserungen“ oder öffne Verbund-Geist.",
-                       title="Jarvis · Selbst verbessern", kind="geist", url="/j/geist/fenster")
+                       title="Jarvis · Selbst verbessern", kind="geist", url=_GEIST_VS_URL)
         except Exception:  # noqa: BLE001
             pass
-    return {"ok": True, "neu": neu, "meldung": (f"{neu} neue Vorschläge. " + geist_vorschlaege_text()) if neu else "Keine neuen Vorschläge."}
+    return {"ok": True, "neu": neu, "meldung": f"{neu} neue Vorschläge. Sag „zeig deine Verbesserungen“, dann öffne ich sie." if neu else "Keine neuen Vorschläge."}
 
 
 def geist_vorschlaege(status: str = "offen") -> list[dict]:
@@ -116921,11 +116923,25 @@ def geist_vorschlaege(status: str = "offen") -> list[dict]:
     return _q("SELECT * FROM geist_vorschlag WHERE status=? ORDER BY id", (status,))
 
 
+_GEIST_VS_URL = "/j/geist/fenster#vorschlaege"
+
+
+def geist_vorschlaege_show() -> dict:
+    """Fenster nur mit den offenen Vorschlägen: ganzer Text, gleiche Nummern wie per Sprache, Annehmen/Ablehnen."""
+    return {"type": "web", "title": "Verbesserungsvorschläge", "url": _GEIST_VS_URL}
+
+
+def geist_vorschlaege_kurz() -> str:
+    n = len(geist_vorschlaege())
+    return (f"{'Ein offener Vorschlag steht' if n == 1 else f'{n} offene Vorschläge stehen'} im Fenster, {USER_TITLE}. "
+            "Dort oder per Sprache: „Vorschlag 1 annehmen“ oder „ablehnen“.")
+
+
 def geist_vorschlaege_text() -> str:
     rows = geist_vorschlaege()
     if not rows:
         return f"Ich habe gerade keine offenen Verbesserungsvorschläge, {USER_TITLE}."
-    return (f"{len(rows)} offene Vorschläge: " + " ".join(f"{i + 1}. {r['titel']} ({_GEIST_ARTEN.get(r['art'], r['art'])}): {r['text'][:120]}."
+    return (f"{len(rows)} offene Vorschläge: " + " ".join(f"{i + 1}. {r['titel']} ({_GEIST_ARTEN.get(r['art'], r['art'])}): {_kurz_satz(r['text'], 120)}"
                                                        for i, r in enumerate(rows)) + " Sag „Vorschlag 1 annehmen“ oder „ablehnen“.")
 
 
@@ -116942,7 +116958,7 @@ async def geist_vorschlag_entscheiden(k, annehmen: bool, ctx: dict) -> dict:
     """Umsetzen nur hier, also nur nach Svens ausdrücklichem Ja."""
     v = _geist_vorschlag_finden(k)
     if not v:
-        return {"fehler": "Diesen Vorschlag finde ich nicht. " + geist_vorschlaege_text()}
+        return {"fehler": f"Diesen Vorschlag finde ich nicht. Offen sind {len(geist_vorschlaege())}. Sag „zeig deine Verbesserungen“ für die Liste."}
     if not annehmen:
         _q("UPDATE geist_vorschlag SET status='abgelehnt', entschieden=? WHERE id=?", (time.time(), v["id"]))
         return {"ok": True, "meldung": f"Abgelehnt: {v['titel']}. Ich schlage das nicht noch einmal vor."}
@@ -117258,7 +117274,7 @@ async def _t_geist_verbessern(a, ctx):
         return await geist_vorschlag_entscheiden(a.get("wer") or "", True, ctx)
     if akt.startswith("ablehn") or akt == "nein":
         return await geist_vorschlag_entscheiden(a.get("wer") or "", False, ctx)
-    return {"ok": True, "meldung": geist_vorschlaege_text()}
+    return {"ok": True, "meldung": geist_vorschlaege_text(), **({"_client": {"show": geist_vorschlaege_show()}} if geist_vorschlaege() else {})}
 
 
 @_tool("geist_lage", "Lage-Blitz: in Sekunden ein Lagebild aus allem, was Jarvis weiß (Alarme, Geräte, Home Assistant, Server, Termine, "
@@ -117354,10 +117370,13 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Verbund-Geist per 
                 r = await _t_geist_verbessern({"aktion": "analyse"}, {"dev": dev})
                 s = r.get("meldung") or r.get("fehler")
                 return {"handled": True, "say": s, "display": s}
-            for rx, fn in ((_R_GEIST_WO, geist_verbund_text), (_R_GEIST_VORSCHL, geist_vorschlaege_text)):
-                if rx.search(t):
-                    s = fn()
-                    return {"handled": True, "say": s, "display": s}
+            if _R_GEIST_WO.search(t):
+                s = geist_verbund_text()
+                return {"handled": True, "say": s, "display": s}
+            if _R_GEIST_VORSCHL.search(t):
+                s = geist_vorschlaege_text()
+                return {"handled": True, "say": s, "display": s,
+                        **({"show": geist_vorschlaege_show(), "kurz": geist_vorschlaege_kurz()} if geist_vorschlaege() else {})}
     except Exception as exc:  # noqa: BLE001
         print(f"Verbund-Geist Sprache: {exc}", flush=True)
     return await _geist_prev_phase2(text, dev)
@@ -117368,7 +117387,7 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - Verbund-Geist per 
 async def j_geist():
     _geist_init()
     return JSONResponse({"schalter": geist_cfg(), "namen": GEIST_NAMEN, "look": geist_look_an(), "geraete": geist_koerper(),
-                         "laeufe": geist_laeufe(30), "vorschlaege": geist_vorschlaege("alle"),
+                         "laeufe": geist_laeufe(30), "vorschlaege": geist_vorschlaege("alle"), "offen": geist_vorschlaege(),
                          "lage": (geist_laeufe(1, "lage") or [{}])[0].get("ergebnis") or ""}, headers={"Cache-Control": "no-store"})
 
 
@@ -117417,37 +117436,40 @@ h2{font-size:15px;margin:0 0 8px;color:var(--acc);letter-spacing:.04em}.k{backgr
 button:disabled{opacity:.5}button.rot{background:rgba(255,77,94,.18);border-color:var(--rot);font-weight:600}input,select{flex:1;min-width:140px;background:#0b1624;color:var(--txt);border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:7px 9px;font:inherit}
 .gs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.g{border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:8px}.g b{display:block}.on{color:#4ade80}.off{color:var(--mut)}
 .mut{color:var(--mut);font-size:12px}.l{border-top:1px solid rgba(255,255,255,.06);padding:7px 0}.l:first-child{border:0}pre{white-space:pre-wrap;margin:6px 0 0;font:inherit}
-label.sw{display:flex;gap:8px;align-items:center;margin:4px 0}select{flex:0 0 auto;min-width:110px}</style></head><body>
+label.sw{display:flex;gap:8px;align-items:center;margin:4px 0}select{flex:0 0 auto;min-width:110px}body.nur .k:not(#k-vs),body:not(.nur) #b-alles{display:none}</style></head><body>
 <div class="k"><div class="row"><button class="rot" id="b-not">⏻ Not-Aus: alles stoppen</button><button id="b-lage">⚡ Lage-Blitz</button><button id="b-look">Roter Look</button></div><pre id="lage" class="mut"></pre></div>
 <div class="k"><h2>EIN GEIST, VIELE KÖRPER</h2><div class="gs" id="ger"></div><div class="row" style="margin-top:8px"><select id="s-ger"></select><input id="s-txt" placeholder="Ansage auf diesem Gerät"><button id="b-sag">Sagen</button></div></div>
 <div class="k"><h2>SCHWARM</h2><div class="row"><input id="sw-ziel" placeholder="Großes Ziel, z. B. Vergleiche die besten NAS für mein Heimnetz"><select id="sw-n"><option>3</option><option selected>4</option><option>5</option><option>6</option></select><button id="b-sw">Schwarm starten</button></div></div>
 <div class="k"><h2>WISSEN AUFSAUGEN</h2><div class="row"><input id="au-th" placeholder="Thema, z. B. LoRa-Mesh-Netze"><select id="au-t"><option value="1">schnell</option><option value="2" selected>normal</option><option value="3">gründlich</option></select><button id="b-au">Lernen</button></div></div>
-<div class="k"><h2>SELBST VERBESSERN <span class="mut">(nur mit deinem Ja)</span></h2><div class="row"><button id="b-vb">Vorschläge suchen</button></div><div id="vs"></div></div>
+<div class="k" id="k-vs"><h2>SELBST VERBESSERN <span class="mut">(nur mit deinem Ja)</span></h2><div class="row"><button id="b-vb">Vorschläge suchen</button><button id="b-alles">Ganzer Verbund-Geist</button></div><pre id="vs-msg" class="mut"></pre><div id="vs"></div></div>
 <div class="k"><h2>LÄUFE</h2><div id="lf"></div></div>
 <div class="k"><h2>SCHALTER</h2><div id="sw"></div></div>
 <script>
 const $=s=>document.querySelector(s),dev=(()=>{try{return localStorage.getItem("jarvis.device")||""}catch{return""}})();
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const post=b=>fetch("/j/geist",{method:"POST",headers:{"content-type":"application/json","x-jarvis-device":dev},body:JSON.stringify(b)}).then(r=>r.json());
-const msg=t=>{$("#lage").textContent=t;};let D={};
+// #vorschlaege (Sprache, Push): nur die offenen Vorschläge, nummeriert wie per Sprache („Vorschlag 3 annehmen“)
+let nur=location.hash==="#vorschlaege";document.body.classList.toggle("nur",nur);
+const msg=t=>{$(nur?"#vs-msg":"#lage").textContent=t;};let D={};
 async function load(){try{D=await (await fetch("/j/geist",{cache:"no-store"})).json();}catch{return}
  $("#ger").innerHTML=(D.geraete||[]).map(g=>`<div class="g"><b>${esc(g.name)}</b><span class="${g.online?"on":"off"}">${g.online?"● wach":"○ schläft"}</span> <span class="mut">${esc(g.art)}</span>${g.zuletzt?`<div class="mut">„${esc(g.zuletzt.slice(0,70))}“</div>`:""}</div>`).join("")||'<span class="mut">Noch keine Geräte.</span>';
  const sg=$("#s-ger"),v=sg.value;sg.innerHTML=(D.geraete||[]).map(g=>`<option value="${esc(g.name)}">${esc(g.name)}</option>`).join("");if(v)sg.value=v;
  $("#b-look").textContent=D.look?"Roter Look aus":"Roter Look an";
- $("#vs").innerHTML=(D.vorschlaege||[]).map(v=>`<div class="l"><b>${esc(v.titel)}</b> <span class="mut">${esc(v.art)} · ${esc(v.status)}</span><div>${esc(v.text)}</div>${v.grund?`<div class="mut">${esc(v.grund)}</div>`:""}${v.status==="offen"?`<div class="row" style="margin-top:6px"><button data-ja="${v.id}">Annehmen</button><button data-nein="${v.id}">Ablehnen</button></div>`:""}</div>`).join("")||'<div class="mut">Keine Vorschläge.</div>';
+ const nr=new Map((D.offen||[]).map((v,i)=>[v.id,i+1]));$("#vs").innerHTML=((nur?D.offen:D.vorschlaege)||[]).map(v=>`<div class="l"><b>${nr.has(v.id)?nr.get(v.id)+". ":""}${esc(v.titel)}</b> <span class="mut">${esc({regel:"feste Regel",lehre:"Lehre",code:"Code-Änderung"}[v.art]||v.art)} · ${esc(v.status)}</span><div>${esc(v.text)}</div>${v.grund?`<div class="mut">${esc(v.grund)}</div>`:""}${v.status==="offen"?`<div class="row" style="margin-top:6px"><button data-ja="${v.id}">Annehmen</button><button data-nein="${v.id}">Ablehnen</button></div>`:""}</div>`).join("")||'<div class="mut">Keine offenen Vorschläge.</div>';
  $("#lf").innerHTML=(D.laeufe||[]).map(l=>`<div class="l"><b>${esc({schwarm:"Schwarm",aufsaugen:"Wissen",lage:"Lage"}[l.art]||l.art)}</b>: ${esc((l.ziel||"").slice(0,90))} <span class="mut">· ${esc(l.status)} · ${new Date(l.ts*1000).toLocaleString("de-DE")}</span>${l.ergebnis?`<pre class="mut">${esc(String(l.ergebnis).slice(0,600))}</pre>`:""}</div>`).join("")||'<div class="mut">Noch nichts gelaufen.</div>';
  $("#sw").innerHTML=Object.entries(D.namen||{}).map(([k,n])=>`<label class="sw"><input type="checkbox" data-k="${k}" ${D.schalter[k]?"checked":""} style="flex:none;min-width:0"> ${esc(n)}</label>`).join("");}
 document.addEventListener("change",async e=>{const k=e.target.dataset&&e.target.dataset.k;if(k){await post({aktion:"schalter",schalter:{[k]:e.target.checked}});load();}});
 document.addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;b.disabled=true;try{
- if(b.id==="b-not"){msg((await post({aktion:"notaus"})).meldung);}
+ if(b.id==="b-alles"){nur=false;document.body.classList.remove("nur");}
+ else if(b.id==="b-not"){msg((await post({aktion:"notaus"})).meldung);}
  else if(b.id==="b-lage"){msg("Lage wird erstellt…");const j=await post({aktion:"lage"});msg(j.meldung+(j.sekunden?`  (${j.sekunden} s)`:""));}
  else if(b.id==="b-look"){msg((await post({aktion:"look",an:!D.look})).meldung);}
  else if(b.id==="b-sag"){const j=await post({aktion:"sagen",geraet:$("#s-ger").value,text:$("#s-txt").value});msg(j.meldung||j.fehler);$("#s-txt").value="";}
  else if(b.id==="b-sw"){const j=await post({aktion:"schwarm",ziel:$("#sw-ziel").value,agenten:+$("#sw-n").value});msg(j.meldung||j.fehler);$("#sw-ziel").value="";}
  else if(b.id==="b-au"){const j=await post({aktion:"aufsaugen",thema:$("#au-th").value,tiefe:+$("#au-t").value});msg(j.meldung||j.fehler);$("#au-th").value="";}
  else if(b.id==="b-vb"){msg((await post({aktion:"verbessern"})).meldung);}
- else if(b.dataset.ja){msg((await post({aktion:"annehmen",id:+b.dataset.ja})).meldung);}
- else if(b.dataset.nein){msg((await post({aktion:"ablehnen",id:+b.dataset.nein})).meldung);}
+ else if(b.dataset.ja){{const j=await post({aktion:"annehmen",id:+b.dataset.ja});msg(j.meldung||j.fehler);}}
+ else if(b.dataset.nein){{const j=await post({aktion:"ablehnen",id:+b.dataset.nein});msg(j.meldung||j.fehler);}}
 }catch(x){msg("Fehler: "+x)}finally{b.disabled=false;load();}});
 load();setInterval(()=>{if(!document.hidden)load()},8000);
 </script></body></html>"""
@@ -132778,6 +132800,116 @@ async def _start_bilder() -> None:
 
 
 # =====================================================================
+# Lange Listen gehören ins Fenster (Sven, 27.12.: „zeig deine Verbesserungen“ -> 26 Einträge als Textblock im Chat)
+#   Ursache: Die Regel „längere Antwort auf 'zeig …' auch ins Anzeige-Fenster“ sitzt in der Mitte der Befehlskette. Alle später
+#   gebauten Befehle (Verbund-Geist, Agenten-Kern, AMP, Mails, Cluster …) antworten davor und kamen nie dort an.
+# Deshalb steht die Regel jetzt ganz am Ende (/j/intent) und gilt für jeden Befehl, auch neue. Eigenes Fenster: "show" mitgeben und
+# mit "kurz" den Satz für den Chat; "say"/"display" bleiben der volle Text für Geräte ohne Fenster.
+# =====================================================================
+_LISTE_VORLESEN = _re.compile(r"\b(lies|lese|vorlesen|vorles\w*|sag\s+mir)\b", _re.I)
+_LISTE_PUNKT = _re.compile(r"^\s*(?:[-•*]|\d{1,3}[.)])\s+\S")
+_LISTE_SCHLUSS = _re.compile(r"\s+(?=(?:Sag|Sage|Sagen Sie|Frag|Antworte)\b[^„“\n]{0,40}„)")
+_LISTE_EGAL = {"handled", "say", "display", "kurz", "via", "provider", "model", "modell", "ok", "ts", "person"}
+LISTE_LANG = 400      # ab so vielen Zeichen ist eine Liste im Chat zu lang
+
+
+def _kurz_satz(t: str, n: int) -> str:
+    """Kürzen an einer Wortgrenze, nie mitten im Wort. Endet immer mit einem Satzzeichen."""
+    t = " ".join(str(t or "").split())
+    if len(t) <= n:
+        return t if t.endswith((".", "!", "?", "…")) else t + "."
+    return t[:n].rsplit(" ", 1)[0].rstrip(" ,;:.–-") + " …"
+
+
+def liste_zerlegen(text: str) -> tuple[str, list[str], str] | None:
+    """(Einleitung, Einträge, Schluss), wenn der Text eine Liste ist: Zeilen mit - oder 1., „1. … 2. …“ im Fließtext, „a; b; c“."""
+    t = str(text or "").strip()
+    if "```" in t:
+        return None
+    zeilen = [z for z in t.split("\n") if z.strip()]
+    idx = [i for i, z in enumerate(zeilen) if _LISTE_PUNKT.match(z)]
+    if len(idx) >= 3:
+        punkte: list[str] = []
+        for z in zeilen[idx[0]:idx[-1] + 1]:
+            if _LISTE_PUNKT.match(z):
+                punkte.append(_re.sub(r"^\s*(?:[-•*]|\d{1,3}[.)])\s+", "", z).strip())
+            else:
+                punkte[-1] += " " + z.strip()
+        return "\n".join(zeilen[:idx[0]]).strip(), punkte, "\n".join(zeilen[idx[-1] + 1:]).strip()
+    if len(zeilen) >= 6 and all(len(z) < 240 for z in zeilen):  # eine Zeile je Eintrag, ohne Striche
+        kopf = zeilen[0].strip() if zeilen[0].rstrip().endswith(":") else ""
+        return kopf, [z.strip() for z in zeilen[1 if kopf else 0:]], ""
+    if len(zeilen) > 1:
+        return None
+    stellen, n = [], 1
+    for m in _re.finditer(r"(?:^|(?<=\s))(\d{1,3})[.)]\s+(?=\S)", t):  # nur lückenlos 1, 2, 3 …, sonst sind es Daten („am 3. Mai“)
+        if int(m.group(1)) == n:
+            stellen.append(m)
+            n += 1
+    if len(stellen) >= 3:
+        enden = [m.start() for m in stellen[1:]] + [len(t)]
+        punkte = [t[m.end():e].strip() for m, e in zip(stellen, enden)]
+        letzter = _LISTE_SCHLUSS.split(punkte[-1], maxsplit=1)
+        return t[:stellen[0].start()].strip(), [*punkte[:-1], letzter[0]], letzter[1] if len(letzter) > 1 else ""
+    kopf, _d, rest = t.partition(": ")
+    if rest and len(kopf) < 160 and rest.count("; ") >= 4:
+        return kopf + ":", [x.strip() for x in rest.split("; ") if x.strip()], ""
+    return None
+
+
+def _liste_kurz(kopf: str, n: int) -> str:
+    k = " ".join(kopf.split()).rstrip(" :,")
+    if not k or len(k) > 160:
+        k = f"{n} Einträge"
+    return k + (" " if k.endswith((".", "!", "?")) else ". ") + "Die ganze Liste steht im Fenster."
+
+
+def liste_ins_fenster(r: dict, text: str, hud: bool = True) -> dict:
+    """Letzte Station jedes festen Befehls: lange Liste -> Anzeige-Fenster, im Chat nur ein kurzer Satz."""
+    kurz = r.pop("kurz", "")
+    if not hud or not r.get("handled") or r.get("confirm"):
+        return r
+    show = r.get("show")
+    if kurz and show:
+        return {**r, "say": kurz, "display": kurz}
+    if any(v not in (None, "", False) for k, v in r.items() if k not in _LISTE_EGAL and k != "show"):
+        return r  # der Befehl öffnet oder steuert schon selbst etwas
+    voll = str(r.get("display") or r.get("say") or "")
+    if show and not (isinstance(show, dict) and set(show) == {"type", "title", "text"}):  # eigenes Fenster des Befehls: so lassen
+        return r
+    zeig = bool(_SHOW_VERB.search(text or ""))
+    li = liste_zerlegen(voll)
+    if li and len(li[1]) >= (3 if zeig else 5) and (zeig or len(voll) > LISTE_LANG):
+        kopf, punkte, schluss = li
+        md = "\n\n".join(x for x in (kopf, "\n".join(f"{i}. {p}" for i, p in enumerate(punkte, 1)), schluss) if x)
+        satz = _liste_kurz(kopf, len(punkte))
+        titel = _show_clean_query(text)[:80]
+        r = {**r, "show": {"type": "text", "title": titel[:1].upper() + titel[1:], "text": md}, "display": satz}
+        if not _LISTE_VORLESEN.search(text or ""):  # „Lies mir … vor“: weiter alles vorlesen
+            r["say"] = satz
+        return r
+    if zeig and not show and len(voll) > LISTE_LANG:  # lange Antwort ohne Liste: Chat bleibt, Fenster kommt dazu
+        titel = _show_clean_query(text)[:80]
+        return {**r, "show": {"type": "text", "title": titel[:1].upper() + titel[1:], "text": voll}}
+    return r
+
+
+_liste_prev_agent_events = agent_events
+
+
+async def agent_events(convo: list, ctx: dict, stream: bool = True):  # noqa: F811 - „Zeig/Liste …“ im Gespräch: lange Liste auch als Fenster
+    async for ev in _liste_prev_agent_events(convo, ctx, stream):
+        if ev.get("t") == "done" and not ev.get("confirm") and not PREFS_UPSTREAM and ctx.get("origin") == "gespräch":
+            frage, voll = str(ctx.get("text") or ""), str(ev.get("text") or "")
+            if not any((ev.get("client") or {}).values()) and _SHOW_VERB.search(frage) and len(voll) > LISTE_LANG:
+                li = liste_zerlegen(voll)
+                if li and len(li[1]) >= 5:
+                    titel = _show_clean_query(frage)[:80]
+                    ev = {**ev, "client": {**(ev.get("client") or {}), "show": {"type": "text", "title": titel[:1].upper() + titel[1:], "text": voll}}}
+        yield ev
+
+
+# =====================================================================
 # Regeln im Gehirn (Sven, 28.12.): ein Punkt, an dem ALLE Regeln stehen, die Jarvis befolgt.
 # Die Regeln bleiben, wo sie sind (Anweisungen, Erfahrungen, Licht, Mails, Kameras, Discord, Routinen, Code, Freigaben, fest eingebaut).
 # regel_sammlung() liest sie jedes Mal frisch von dort, es gibt keine zweite Liste, die veralten kann. Ein-/Ausschalten schreibt
@@ -133064,9 +133196,9 @@ def regeln_uebersicht_text(d: dict | None = None) -> str:
         return f"Gerade gilt keine Regel, {USER_TITLE}."
     g = {x["id"]: x for x in d["gruppen"]}
     s = f"Ich befolge gerade {d['zahl']} Regeln, {USER_TITLE}: " + ", ".join(f"{x['name']} {x['zahl']}" for x in d["gruppen"] if x["zahl"]) + "."
-    eigene = [r["text"].rstrip(".") for r in g.get("fest", {}).get("regeln", []) if r["an"]]
+    eigene = [f"„{r['text'].rstrip('.')}“" for r in g.get("fest", {}).get("regeln", []) if r["an"]]
     if eigene:
-        s += " Deine Anweisungen: " + "; ".join(eigene[:8]) + (f" und {len(eigene) - 8} weitere" if len(eigene) > 8 else "") + "."
+        s += " Deine Anweisungen: " + ", ".join(eigene[:8]) + (f" und {len(eigene) - 8} weitere" if len(eigene) > 8 else "") + "."
     return s
 
 
@@ -133214,9 +133346,11 @@ async def phase2_intent(text: str, dev: str):  # noqa: F811 - „Welche Regeln b
     m = None if PREFS_UPSTREAM or _listen_active(dev) else _R_RGS.match(text or "")
     if m:
         try:
-            s = regeln_uebersicht_text(await asyncio.to_thread(regel_sammlung))
+            d = await asyncio.to_thread(regel_sammlung)
+            s = regeln_uebersicht_text(d)
             return {"handled": True, "say": s, "display": s,
-                    **({"client": {"show": {"type": "web", "title": "Regeln", "url": "/j/regeln/fenster"}}} if m.group("auf") else {})}
+                    **({"show": {"type": "web", "title": "Regeln", "url": "/j/regeln/fenster"},
+                        "kurz": f"Ich befolge gerade {d['zahl']} Regeln, {USER_TITLE}. Alle stehen im Fenster."} if m.group("auf") else {})}
         except Exception as exc:  # noqa: BLE001
             print(f"[Regeln] Sprache: {exc!r}"[:300], flush=True)
     return await _rgs_prev_phase2(text, dev)

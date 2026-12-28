@@ -133,6 +133,7 @@ TESTS: list[dict] = [
          cmd=[["py", "tests/programmieren2_test.py"]], s=30),
     dict(name="Verbund-Geist (alle Geräte ein Geist, Schwarm, Wissen aufsaugen, Selbst verbessern mit Ja, Lage-Blitz, roter Look, Not-Aus)",
          cmd=[["py", "tests/geist_test.py"]], s=67),
+    dict(name="Lange Listen ins Fenster statt in den Chat (alle Befehle, SMS/Telefon unverändert)", cmd=[["py", "tests/liste_fenster_test.py"]], s=60),
     dict(name="Cluster (PC und Raspberry Pi rechnen mit, Vorrang für andere Programme, Ausfall, Summe, Kopfzeile, Sprache)",
          cmd=[["py", "tests/cluster_test.py"]], s=150),
     dict(name="Qwen 4 (35B) am PC mit llama.cpp (Download, Grafikkarte, ohne Filter, Vorrang für Spiele, Server-Umstellung, Attrappen)",
