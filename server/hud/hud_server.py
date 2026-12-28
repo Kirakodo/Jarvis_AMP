@@ -983,6 +983,8 @@ def _remember_kiosk(raw: bytes) -> None:
 # ---------------- Eigene Startmelodie ----------------
 STARTTON_DIR = DATA_DIR / "startton"   # nur auf dem Server, nie im (öffentlichen) Repo
 _TON_MAX = 8_000_000
+_TON_ANZAHL = 12
+_TON_V = _re_mod.compile(r"[0-9a-f]{16}")
 
 
 def _ton_art(b: bytes) -> str:
@@ -996,19 +998,29 @@ def _ton_art(b: bytes) -> str:
     return "audio/ogg" if b[:4] == b"OggS" else ""
 
 
-def _ton_info() -> dict:
+def _ton_liste() -> list[dict]:
     try:
-        d = _json.loads((STARTTON_DIR / "info.json").read_text(encoding="utf-8"))
-        return d if (STARTTON_DIR / "melodie").is_file() else {}
-    except (OSError, ValueError):
-        return {}
+        d = _json.loads((STARTTON_DIR / "liste.json").read_text(encoding="utf-8"))
+        return [x for x in d if _TON_V.fullmatch(x["v"]) and (STARTTON_DIR / x["v"]).is_file()]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def _ton_schreib(name: str, b: bytes) -> None:
+    STARTTON_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STARTTON_DIR / (name + ".neu")
+    tmp.write_bytes(b)
+    tmp.replace(STARTTON_DIR / name)
 
 
 @app.api_route("/j/startton", methods=["GET", "PUT", "DELETE"])
-async def startton(request: Request, name: str = "") -> JSONResponse:
+async def startton(request: Request, name: str = "", v: str = "") -> JSONResponse:
+    """Eigene Startmelodien: PUT fügt eine hinzu (Antwort "v" = ihre Kennung), DELETE ?v= entfernt genau diese."""
+    neu = ""
     if request.method == "DELETE":
-        for n in ("info.json", "melodie"):
-            (STARTTON_DIR / n).unlink(missing_ok=True)
+        if any(x["v"] == v for x in _ton_liste()):
+            _ton_schreib("liste.json", _json.dumps([x for x in _ton_liste() if x["v"] != v], ensure_ascii=False).encode("utf-8"))
+            (STARTTON_DIR / v).unlink(missing_ok=True)
     elif request.method == "PUT":
         b = await request.body()
         if len(b) > _TON_MAX:
@@ -1016,22 +1028,22 @@ async def startton(request: Request, name: str = "") -> JSONResponse:
         art = _ton_art(b)
         if not art:
             return JSONResponse({"detail": "Bitte eine Tondatei wählen (m4a, mp3, wav oder ogg)."}, status_code=400)
-        STARTTON_DIR.mkdir(parents=True, exist_ok=True)
-        info = {"v": hashlib.sha256(b).hexdigest()[:16], "name": Path(name.replace("\\", "/")).name[:80] or "Melodie", "art": art}
-        for n, x in (("melodie", b), ("info.json", _json.dumps(info, ensure_ascii=False).encode("utf-8"))):
-            tmp = STARTTON_DIR / (n + ".neu")
-            tmp.write_bytes(x)
-            tmp.replace(STARTTON_DIR / n)
-    i = _ton_info()
-    return JSONResponse({"v": i.get("v", ""), "name": i.get("name", "")}, headers={"Cache-Control": "no-store"})
+        neu = hashlib.sha256(b).hexdigest()[:16]
+        alt = [x for x in _ton_liste() if x["v"] != neu]
+        if len(alt) >= _TON_ANZAHL:
+            return JSONResponse({"detail": f"Höchstens {_TON_ANZAHL} eigene Melodien. Bitte erst eine entfernen."}, status_code=409)
+        _ton_schreib(neu, b)
+        alt.append({"v": neu, "name": Path(name.replace("\\", "/")).stem[:60] or "Melodie", "art": art})
+        _ton_schreib("liste.json", _json.dumps(alt, ensure_ascii=False).encode("utf-8"))
+    return JSONResponse({"v": neu, "liste": [{"v": x["v"], "name": x.get("name", "Melodie")} for x in _ton_liste()]}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/j/startton/datei")
-async def startton_datei() -> Response:
-    i = _ton_info()
-    if not i:
-        return JSONResponse({"detail": "Keine eigene Melodie"}, status_code=404)
-    return FileResponse(STARTTON_DIR / "melodie", media_type=i.get("art", "audio/mp4"),
+async def startton_datei(v: str = "") -> Response:
+    x = next((x for x in _ton_liste() if x["v"] == v), None)
+    if not x:
+        return JSONResponse({"detail": "Diese Melodie gibt es nicht (mehr)."}, status_code=404)
+    return FileResponse(STARTTON_DIR / x["v"], media_type=x.get("art", "audio/mp4"),
                         headers={"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
 
 

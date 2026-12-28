@@ -2006,8 +2006,8 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Funktion | So geht's |
 | --- | --- |
 | Start-Sequenz | PC: Startton und System-Check beim Öffnen, danach Begrüßung. Handy: kurzer Ton, Startbild ist nach einem Augenblick weg, eine gewählte Funktion (Widget, Kurzbefehl) startet sofort. Einstellungen → Begrüßung und Start (lang, kurz, aus) |
-| Startmelodie | 10 Gitarren-Melodien zur Wahl (Standard: 5 · Cyber), am Handy als Kurzfassung. Designer → Aussehen → Startton, oder sagen: „Stell den Startton auf Hymne“. Gilt je Gerät |
-| Eigene Startmelodie | Designer → Aussehen → Startton → „Hochladen“ (m4a, mp3, wav, ogg, höchstens 8 MB). Gilt für PC und Handy, am Handy nur die ersten 2 Sekunden. Die Datei bleibt auf dem Server |
+| Startmelodie | 10 Gitarren-Melodien (Standard: 5 · Cyber) und die früheren Töne Reaktor, Hologramm, Anzug, Antrieb, Klassik. Am Handy als Kurzfassung. Designer → Aussehen → Startton, oder sagen: „Stell den Startton auf Hymne“. Gilt je Gerät |
+| Eigene Startmelodie | Designer → Aussehen → Startton → „Hochladen“ (m4a, mp3, wav, ogg, höchstens 8 MB). Bis zu 12, stehen auf allen Geräten in der Auswahl. Am Handy nur die ersten 2 Sekunden. Die Dateien bleiben auf dem Server |
 | Begrüßung | Jedes Mal neu formuliert (externe KI), mit Datum, Wetter und Terminen |
 | Systeme | Ringe für CPU, RAM, Festplatte von Server und PC, dazu alle Geräte online |
 | Geräte | Klick auf ein Gerät unter „Geräte online“ (oder „alle…“): Name, IP, online seit / zuletzt online, CPU, RAM, Speicher, Akku, Netz, System. Umbenennen (z. B. „Handy Sven“) und alte Geräte vergessen. Am PC echte Werte, in der Android-App ab Version mit Brücke api 3 RAM/Speicher/Akku/Takt (echte CPU-Auslastung gibt Android nicht frei), im Browser nur grobe Werte |
