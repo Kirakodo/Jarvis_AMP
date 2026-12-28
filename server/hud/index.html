@@ -27308,7 +27308,7 @@ const SPOT = (() => {
   const tabsFor = () => rund() ? TABS.filter(t => t[0] === "ansicht") : S.geraet === "r1" ? TABS.filter(t => t[0] !== "umflashen" && t[0] !== "techo5") : TABS;
   /** Reiter TECHO5 (Sven 23.12.: „Echo ohne Android stabiler“, Schnellmenü und Fenster auch dort): Umbau vom PC + Jarvis-Add-on. */
   function techo5Html() {
-    const t = S.t5 || {}, gs = t.geraete || [], j = (S.d || {}).job;
+    const t = S.t5 || {}, gs = t.geraete || [], j = (S.d || {}).job, wg = (S.d || {}).wlan_gemerkt || "";
     const ein = t.eintrag || "https://github.com/Kirakodo/Jarvis_AMP/releases/download/techo5-addon/eintrag.json";
     const adr = t.adresse || location.origin;
     return (j ? jobCard(j) : "") + `<div class="r1-card"><h4>Echo Spot mit TECHO5 (ohne Android)</h4>
@@ -27329,8 +27329,8 @@ const SPOT = (() => {
       <p class="hint">WLAN nimmt Jarvis vom gemerkten WLAN (Reiter Umflashen). Startet TWRP nicht von selbst: Spot vom Strom, Lautstärke-leiser halten, Strom wieder an.</p></div>
       <div class="r1-card"><h4>WLAN für den Echo mit TECHO5</h4>
       <p class="hint">Steht der Echo mit TECHO5 ohne WLAN da? Jarvis trägt es über das USB-Kabel ein (nur der Schlüssel geht auf den Echo), startet ihn neu und prüft, ob er sich verbindet. Leer lassen: Jarvis nimmt das gemerkte WLAN oder das WLAN dieses PCs.</p>
-      <div class="wn-row"><input type="text" id="spot-t5-ssid" placeholder="WLAN-Name" maxlength="32" autocomplete="off" value="${E(S.t5ssid || "")}">
-        <input type="password" id="spot-t5-pw" placeholder="WLAN-Passwort" maxlength="63" autocomplete="new-password">
+      <div class="wn-row"><input type="text" id="spot-t5-ssid" placeholder="WLAN-Name" maxlength="32" autocomplete="off" value="${E(S.t5ssid || wg)}">
+        <input type="password" id="spot-t5-pw" placeholder="${wg ? "Passwort (leer = gemerkt)" : "WLAN-Passwort"}" maxlength="63" autocomplete="new-password">
         <button class="small-btn go" data-act="spot-t5-wlan" ${running() ? "disabled" : ""}>WLAN über USB eintragen</button></div></div>
       <div class="r1-card"><h4>Mit PC und USB-Kabel fertig einrichten</h4>
       <p class="hint">Macht Jarvis nach dem Umbau von selbst. Für einen Echo, der schon TECHO5 hat: Jarvis prüft das WLAN (trägt es sonst über USB ein), meldet den Echo in Home Assistant an, installiert und stellt das Jarvis-Add-on ein und stellt Uhr, Hintergrund und Sprache auf Jarvis.</p>
@@ -27786,11 +27786,13 @@ const SPOT = (() => {
     if (a === "spot-t5-copy") { try { await navigator.clipboard.writeText(b.dataset.u); toast("Kopiert."); } catch { toast(b.dataset.u); } return; }
     if (a === "spot-t5-start") {
       S.t5name = ($("#spot-t5-name")?.value || "Echo").trim() || "Echo";
+      S.t5ssid = ($("#spot-t5-ssid")?.value || "").trim();
+      const pw = $("#spot-t5-pw")?.value || "";
       const ziel = S.ziel || pick();
       if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Den Echo per USB an einen Raspberry Pi mit Jarvis stecken oder Jarvis am PC öffnen.", "warn");
       if (!(await jConfirm("Echo Spot auf TECHO5 umbauen?\n\nJarvis sichert zuerst alles (auch Android) auf den Computer, an dem der Echo steckt. Danach sind Android und die Jarvis-App auf dem Spot weg. Zurück geht hier mit „Zurück zu Android“.\n\nDauer 30–50 Minuten, nicht abstecken.",
         { title: "Echo Spot ohne Android", ok: "Ja, umbauen", danger: true }))) return;
-      const r = await post({ aktion: "techo5", ja: true, ziel, name: S.t5name });
+      const r = await post({ aktion: "techo5", ja: true, ziel, name: S.t5name, ssid: S.t5ssid, passwort: pw });
       if (r.fehler) return toast(r.fehler, "err");
       toast(r.meldung || "Läuft", "ok"); await load(false); tick(); return;
     }

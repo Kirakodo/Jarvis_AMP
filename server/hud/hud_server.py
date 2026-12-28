@@ -80800,6 +80800,18 @@ def _t5_konsole_da(log, a: dict) -> bool:
     return False
 
 
+def _t5_kein_android(zustand: str) -> str:
+    """Kein laufendes Android und kein TECHO5 am Kabel: je nach Zustand sagen, was Sven tun soll."""
+    if zustand == "adb_gesperrt":
+        return ("Der Echo steckt am USB, hat diesen Computer aber noch nicht freigegeben. Auf dem Echo „USB-Debugging zulassen“ antippen "
+                "(Haken bei „Immer“), dann nochmal starten.")
+    if zustand in ("twrp", "fastboot"):
+        return ("Der Echo steht im " + ("TWRP" if zustand == "twrp" else "Fastboot-Modus") + ", nicht in Android. Strom ab, 10 Sekunden warten, "
+                "Strom an, warten bis Android läuft, dann nochmal starten.")
+    return ("Jarvis findet den Echo nicht am USB-Kabel, weder mit Android (LineageOS) noch mit TECHO5. "
+            "Daten-Kabel direkt " + _hier() + " einstecken (kein Hub), Echo am Strom lassen, dann nochmal starten.")
+
+
 def _spot_techo5(job: dict, log, a: dict) -> str:
     """Echo Spot mit LineageOS -> TECHO5. Erst ganze Sicherung, dann Umbau. Danach Jarvis-Add-on über die Setup-Seite."""
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
@@ -80811,8 +80823,7 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
         if _t5_konsole_da(log, a):
             log("Auf dem Echo läuft schon TECHO5. Jarvis richtet ihn jetzt fertig ein (WLAN, Home Assistant, Add-on).")
             return _spot_t5_einrichten(job, log, a)
-        raise RuntimeError("Jarvis findet den Echo nicht am USB-Kabel, weder mit Android (LineageOS) noch mit TECHO5. "
-                           "Daten-Kabel direkt " + _hier() + " einstecken (kein Hub), Echo am Strom lassen, dann nochmal starten.")
+        raise RuntimeError(_t5_kein_android(st["zustand"]))
     ser = st["geraet"]
     _ziel_binden("echo", st)
     if st["modell"] != "rook":

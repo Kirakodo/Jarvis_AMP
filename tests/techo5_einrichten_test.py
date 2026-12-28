@@ -521,5 +521,10 @@ sys.exit(0)
 else:
     print("--   Start-Abbild-Probe übersprungen (techo5-spot fehlt)")
 
+# Umbau ohne laufendes Android: je Zustand eine eigene Meldung
+ok("USB-Debugging zulassen" in h._t5_kein_android("adb_gesperrt"), "USB nicht freigegeben: eigene Meldung")
+ok("TWRP" in h._t5_kein_android("twrp") and "Fastboot" in h._t5_kein_android("fastboot"), "TWRP/Fastboot: eigene Meldung")
+ok("findet den Echo nicht am USB-Kabel" in h._t5_kein_android("keins"), "Nichts am Kabel: sagt, was zu prüfen ist")
+
 print("\nAlles gut." if not fehler else f"\n{len(fehler)} Fehler.")
 sys.exit(1 if fehler else 0)
