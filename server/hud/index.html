@@ -12195,7 +12195,7 @@ function showAnswer(j) {
   if (j.scan3d && typeof S3 !== "undefined") { S3.open(true); S3.camOff(); S3L.start(); }
   if (j.d3 && typeof D3 !== "undefined") D3.voice(j.d3, j.say || content);
   if (j.plugin_page && typeof WK !== "undefined") WK.page(j.plugin_page, j.plugin_name);
-  if (j.android && typeof AND !== "undefined") AND.open(true, undefined, typeof j.android === "number" ? j.android : 0);
+  if (j.android && typeof AND !== "undefined") AND.open(true, j.android === "gross" ? "live" : undefined, typeof j.android === "number" ? j.android : 0, j.android === "gross");
   if (j.windows && typeof WIN !== "undefined") WIN.open(true, j.windows);
   if (j.linux && typeof LNX !== "undefined") LNX.open(true, j.linux);
   if (j.amp && typeof AMPW !== "undefined") AMPW.voice(j.amp);
@@ -16712,7 +16712,7 @@ const ASSIST = {
     if (c.d3 && typeof D3 !== "undefined") D3.voice(c.d3, "");
     if (c.plugin_page && typeof WK !== "undefined") WK.page(c.plugin_page, c.plugin_name);
     if (c.voice_enroll) ENROLL.start(c.voice_enroll);
-    if (c.android && typeof AND !== "undefined") AND.open(true, undefined, typeof c.android === "number" ? c.android : 0);
+    if (c.android && typeof AND !== "undefined") AND.open(true, c.android === "gross" ? "live" : undefined, typeof c.android === "number" ? c.android : 0, c.android === "gross");
     if (c.windows && typeof WIN !== "undefined") WIN.open(true, c.windows);
     if (c.amp && typeof AMPW !== "undefined") AMPW.voice(c.amp);
     if (c.rootsrv && typeof ROOTSRV !== "undefined") ROOTSRV.voice(c.rootsrv);
@@ -18968,12 +18968,12 @@ const AND = (() => {
     return S.st; }
   async function pickHandy(v) {
     if (v === "neu") { await show("handys"); const c = $("#an-new"); if (c) { c.scrollIntoView({ block: "center" }); c.classList.add("flash"); const i = $("#an-hnm"); if (i) i.focus(); } return; }
-    stopAll(); S.h = +v || 1; S.openRun = "";
+    stopAll(); S.h = +v || 1; S.openRun = ""; S.gross = false;
     await jpost("/j/android/handys", { aktion: "waehlen", handy: S.h });   // gilt dann auch für Sprachbefehle
     $("#an-body").innerHTML = '<span class="hint">Verbinde…</span>'; await status(); show(S.st.verbunden ? S.tab : "handys");
   }
-  async function open(on, tab, h) {
-    ensure(); $("#and-dlg").hidden = $("#and-bg").hidden = !on;
+  async function open(on, tab, h, gross) {
+    ensure(); S.wunsch = gross ? 1 : undefined; $("#and-dlg").hidden = $("#and-bg").hidden = !on;
     if (on && h) { if (S.h && S.h !== h) stopAll(); S.h = h; }
     if (!on) { stopAll(); return; }
     openDrawer(false); $("#an-body").innerHTML = '<span class="hint">Verbinde mit dem Android-Handy…</span>';
@@ -19008,11 +19008,13 @@ const AND = (() => {
     void ctx;
   }
   function cat(a, b) { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; }
-  async function startVideo() {
-    stopLive(); S.live = true; const ac = new AbortController(); S.ac = ac;
+  async function startVideo(gross) {   // gross: 1 = eigener großer Bildschirm, 0 = wieder das Handy, sonst wie gerade gezeigt
+    stopLive(); S.live = true; const wahl = gross === 1 || gross === 0; const ac = new AbortController(); S.ac = ac;
     let r;
-    try { r = await fetch("/j/android/stream", { cache: "no-store", signal: ac.signal }); } catch (e) { if (S.ac === ac) fallback(e.message); return; }
-    if (!r.ok || !r.body) { const j = await r.json().catch(() => ({})); return fallback(j.detail || "Video nicht verfügbar"); }
+    try { r = await fetch("/j/android/stream" + (wahl ? "?gross=" + gross : ""), { cache: "no-store", signal: ac.signal }); } catch (e) { if (S.ac === ac) fallback(e.message); return; }
+    if (!r.ok || !r.body) { const j = await r.json().catch(() => ({}));
+      if (gross === 1 && S.ac === ac) { toast("Großer Bildschirm geht auf diesem Handy nicht. " + (j.detail || ""), "err"); return startVideo(0); }
+      return fallback(j.detail || "Video nicht verfügbar"); }
     const rd = r.body.getReader(); let buf = new Uint8Array(0), ts = 0;
     $("#an-mode").textContent = "Live-Video · Klicken/Ziehen = Finger, Tastatur tippt direkt (vorher ins Bild klicken), Mausrad = scrollen, Rechtsklick = zurück";
     try {
@@ -19024,7 +19026,8 @@ const AND = (() => {
           const kind = buf[off], len = ((buf[off + 1] << 24) >>> 0) + (buf[off + 2] << 16) + (buf[off + 3] << 8) + buf[off + 4];
           if (buf.length - off - 5 < len) break;
           const data = buf.subarray(off + 5, off + 5 + len); off += 5 + len;
-          if (kind === 1) { const j = JSON.parse(new TextDecoder().decode(data)); S.vw = j.w; S.vh = j.h; }
+          if (kind === 1) { const j = JSON.parse(new TextDecoder().decode(data)); S.vw = j.w; S.vh = j.h; S.gross = !!j.gross;
+            const g = $("#an-gross"); if (g) { g.hidden = false; g.textContent = S.gross ? "Handy-Bild" : "Großer Bildschirm"; } }
           else if (kind === 2) {
             S.cfg = data.slice(); if (S.dec) { try { S.dec.close(); } catch {} S.dec = null; }
             const sup = await VideoDecoder.isConfigSupported({ codec: spsCodec(S.cfg) }).catch(() => ({ supported: false }));
@@ -19041,7 +19044,7 @@ const AND = (() => {
         buf = off ? buf.slice(off) : buf;
       }
     } catch (e) { if (S.ac !== ac) return; console.warn("[android] Stream", e); }
-    if (S.ac === ac && S.live && S.tab === "live" && !$("#and-dlg").hidden) { S.timer = setTimeout(startVideo, 1500); }   // Verbindung weg: neu verbinden
+    if (S.ac === ac && S.live && S.tab === "live" && !$("#and-dlg").hidden) { S.timer = setTimeout(() => startVideo(), 1500); }   // Verbindung weg: neu verbinden
   }
   function fallback(why) {
     stopLive(); const m = $("#an-mode"); if (m) m.textContent = "Bildschirmfotos (" + why + ")";
@@ -19127,6 +19130,7 @@ const AND = (() => {
           <div class="an-nav"><button data-act="an-key" data-key="zurueck" title="Zurück">◁</button><button data-act="an-key" data-key="home" title="Startseite">○</button><button data-act="an-key" data-key="apps" title="Letzte Apps">□</button></div>
           <div class="an-tools"><button class="small-btn" data-act="an-full" title="Vollbild (Esc beendet)">⛶ Vollbild</button><button class="small-btn" data-act="an-cmd" data-c="notif">Mitteilungen ↓</button>
             <button class="small-btn" data-act="an-cmd" data-c="quick">Schnelleinst.</button><button class="small-btn" data-act="an-cmd" data-c="rotate">Drehen</button>
+            <button class="small-btn" data-act="an-gross" id="an-gross" title="Eigener Bildschirm im Querformat, das Handy-Bild bleibt, wie es ist" hidden>Großer Bildschirm</button>
             <button class="small-btn" data-act="an-vmode">${videoOn() ? "Fotos statt Video" : "Live-Video"}</button></div>
           <div class="an-mode" id="an-mode"></div></div>
         <div class="an-side">
@@ -19139,7 +19143,7 @@ const AND = (() => {
         </div></div>`;
       bindScreen(); $("#an-text").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("an-send"); } };
       $("#an-q").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); act("an-ask"); } };
-      if (videoOn()) startVideo(); else { $("#an-mode").textContent = typeof VideoDecoder === "undefined" ? "Bildschirmfotos (dieser Browser kann kein Live-Video)" : "Bildschirmfotos"; frame(); }
+      if (videoOn()) { const w = S.wunsch; S.wunsch = undefined; startVideo(w); } else { $("#an-mode").textContent = typeof VideoDecoder === "undefined" ? "Bildschirmfotos (dieser Browser kann kein Live-Video)" : "Bildschirmfotos"; frame(); }
     } else if (t === "apps") {
       B.innerHTML = `<div class="an-card"><h4>App installieren</h4>
           <div class="an-row"><input type="text" id="an-fd" placeholder="Name oder Paket aus F-Droid, z. B. „NINA“ oder „Wetter“"><button class="small-btn go" data-act="an-fdroid">Installieren</button></div>
@@ -19315,6 +19319,7 @@ const AND = (() => {
     if (a === "an-key") return key(b.dataset.key);
     if (a === "an-cmd") { if (S.live) send({ t: b.dataset.c }); else toast("Geht nur im Live-Video"); return; }
     if (a === "an-full") return fullscreen();
+    if (a === "an-gross") { if (!S.gross) toast("Apps öffnest du hier über den Reiter „Apps“", "info"); return startVideo(S.gross ? 0 : 1); }
     if (a === "an-vmode") { localStorage.setItem("jarvis.and.video", videoOn() ? "0" : "1"); return show("live"); }
     if (a === "an-send") { const t = $("#an-text").value; if (!t) return; typeText(t); $("#an-text").value = ""; return; }
     if (a === "an-settings") { await post("/j/android/input", { type: "settings" }); return show("live"); }
@@ -19376,6 +19381,9 @@ const AND = (() => {
       if (a === "an-tlog") { S.openRun = S.openRun === run.dataset.run ? "" : run.dataset.run; return renderTests(true); }
     }
     const row = b.closest(".an-app"); if (!row) return;
+    if (a === "an-open" && S.gross) {   // auf dem großen Bildschirm öffnen, solange er da ist
+      const g = await jpost("/j/android/ctl", { ev: [{ t: "app", s: row.dataset.pkg }] }).catch(() => ({ ok: false }));
+      if (g.ok) { show("live"); return; } S.gross = false; }
     if (a === "an-open") { const j = await post("/j/android/open", { app: row.dataset.pkg }); if (res(j)) show("live"); return; }
     if (a === "an-mktest") {
       const n = row.dataset.name; let list = []; try { list = (await (await fetch("/j/android/tests", { cache: "no-store" })).json()).tests || []; } catch {}

@@ -337,6 +337,11 @@ async def hintergrund(ctx):
     h._pb_antwort(a["id"], False)
     W.apps.pop(5)
 
+    # wie Freefall 0.3.2: Aktionen am PC selbst und Freigaben nie ohne Ja, Alltägliches weiter ohne Nachfrage
+    ja_noetig = ("Neustart", "Restart now", "Shut down", "Ruhezustand", "Task beenden", "Force quit", "Zulassen", "Zugriff erlauben", "Don't allow", "Allow", "Verweigern")
+    ohne = ("Speichern", "Weiter", "Schnellzugriff", "Fernzugriff", "Suchen", "Öffnen", "Shallow copy", "Ansicht")
+    check(all(M.heikel(x) for x in ja_noetig) and not any(M.heikel(x) for x in ohne), f"Neustart, Beenden und Freigaben fragen ({[x for x in ja_noetig if not M.heikel(x)]}, {[x for x in ohne if M.heikel(x)]})")
+
     # Nachricht abschicken, Kasse im Laden, Kartendaten
     W.apps[6] = {"exe": "WhatsApp", "titel": "WhatsApp", "el": [("Edit", "Nachricht", "")]}
     W.apps[7] = {"exe": "chrome", "titel": "Zur Kasse - Laden", "el": [("Edit", "Kartennummer", ""), ("Edit", "Straße", ""), ("Button", "Jetzt kaufen", ""), ("Button", "", "")]}
