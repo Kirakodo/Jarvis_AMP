@@ -1427,8 +1427,10 @@ In `%USERPROFILE%\.openjarvis\`:
 
 ### HUD-Fenster am PC
 
-- Das HUD öffnet sich immer **maximiert auf dem Hauptbildschirm** und ganz vorne. Liegt es noch auf einem anderen
-  oder abgesteckten Bildschirm, holt der Starter es herüber.
+- Das HUD öffnet sich **wie zuletzt**: gleicher Bildschirm, gleicher Platz, gleiche Größe, maximiert oder Vollbild (F11).
+  Auch die zuletzt offene Funktion mit ihrem Reiter und alle Anzeige-Fenster sind wieder da. Beim allerersten Start
+  öffnet es sich maximiert auf dem Hauptbildschirm.
+- Jarvis merkt sich den Platz je Bildschirm-Anordnung. Ist ein Bildschirm abgesteckt, kommt das HUD auf einen vorhandenen.
 - Es gibt nur **ein** HUD-Fenster. Ein zweiter Klick auf die Verknüpfung (oder Autostart plus Klick) holt das offene HUD
   nach vorne, statt ein neues zu öffnen.
 - Wird das HUD im selben Browser ein zweites Mal geöffnet, zeigt das neue Fenster nur „Jarvis ist schon offen"
