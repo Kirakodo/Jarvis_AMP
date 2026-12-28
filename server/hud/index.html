@@ -4180,6 +4180,7 @@ body.mobile #holo .ho-tag span{display:none}
     <span class="kg-stats" id="kg-stats">–</span>
     <div class="kg-filters" id="kg-filters"></div>
     <input class="kg-search" id="kg-search" type="search" placeholder="Suchen… (Enter springt hin)">
+    <button class="icon-btn" data-act="kg-regeln" title="Regeln: alles, was Jarvis befolgt"><svg class="i"><use href="#i-shield"/></svg></button>
     <button class="icon-btn" data-act="kg-opts" title="Ansicht: Gehirn-Form, Namen, Linien, Kugeln ein- und ausblenden"><svg class="i"><use href="#i-layout"/></svg></button>
     <button class="icon-btn" data-act="kg-fit" title="Alles zeigen"><svg class="i"><use href="#i-core"/></svg></button>
     <button class="icon-btn" data-act="kg-reload" title="Neu laden"><svg class="i"><use href="#i-refresh"/></svg></button>
@@ -9145,6 +9146,7 @@ const KG = (() => {
     ding:       { one: "Ding", name: "Dinge",        color: "#FFB547" },
     bild:       { one: "Bilder", name: "Bilder",      color: "#FDE68A" },
     dokument:   { one: "Dokument", name: "Dokumente", color: "#94A3B8" },
+    regel:      { one: "Regel", name: "Regeln",       color: "#34D399" },
     quelle:     { one: "Quelle", name: "Quellen",      color: "#4BE39A" },
     erinnerung: { one: "Erinnerung", name: "Erinnerungen", color: "#6E9FB8" },
   };
@@ -9177,6 +9179,7 @@ const KG = (() => {
       const a = e.target.closest("[data-kgact]");
       if (a) { const i = S.sel, p = S.nodes[i]; if (!p) return;
         if (a.dataset.kgact === "unpin") { delete PIN[p.id]; p.fx = null; savePins(); S.alpha = Math.max(S.alpha, .3); select(i); }
+        else if (a.dataset.kgact === "regeln") { runAct("regeln"); return; }
         else if (a.dataset.kgact === "hide") { HIDE.add(p.id); saveHide(); select(-1); renderOpts(); }
         S.dirty = true; return; }
       const b = e.target.closest("[data-node]"); if (b) { const i = +b.dataset.node; select(i); focus(i); } });
@@ -9742,7 +9745,7 @@ const KG = (() => {
     card.innerHTML = `<div class="kg-type">${t.one}</div><h3>${escapeHtml(p.label)}</h3>
       ${p.info ? `<p>${escapeHtml(p.info)}</p>` : ""}
       <div class="tiles"><div>Wichtigkeit<b>${Math.round(p.imp || 1)}</b></div><div>Verbindungen<b>${nb.length}</b></div></div>
-      <div class="kg-acts">${PIN[p.id] ? '<button data-kgact="unpin" title="Kugel darf sich wieder frei bewegen">Lösen</button>' : ""}<button data-kgact="hide" title="Diese Kugel ausblenden (Ansicht → wieder einblenden)">Ausblenden</button></div>
+      <div class="kg-acts">${p.type === "regel" ? '<button data-kgact="regeln" title="Alle Regeln ansehen, ändern, ausschalten">Alle Regeln</button>' : ""}${PIN[p.id] ? '<button data-kgact="unpin" title="Kugel darf sich wieder frei bewegen">Lösen</button>' : ""}<button data-kgact="hide" title="Diese Kugel ausblenden (Ansicht → wieder einblenden)">Ausblenden</button></div>
       <div class="kg-links">${nb.slice(0, 40).map(n => `<button data-node="${n.i}" style="color:${typeOf(n).color}">${escapeHtml(n.label)}</button>`).join("")}</div>`;
     card.hidden = false;
   }
@@ -9819,6 +9822,7 @@ document.addEventListener("click", e => {
   else if (act === "kg-fit") KG.fit(true);
   else if (act === "kg-reload") KG.load();
   else if (act === "kg-opts") KG.toggleOpts();
+  else if (act === "kg-regeln") runAct("regeln");
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && KG.isOpen) KG.open(false); });
 document.addEventListener("keydown", e => { if (e.ctrlKey && e.code === "Space") { e.preventDefault(); toggleMic(); } });
@@ -38185,7 +38189,7 @@ const HUB = (() => {
   /* DEF = Standard (Reihenfolge = Reihenfolge im Menü). Eigene Einteilung aus dem Designer (Reiter Gruppen) liegt auf dem Server, siehe stand().
      Je Zeile { id, n, i, g, hub: […] } in genau dieser Form lassen: hud_server.py liest sie für Sprachbefehle. */
   const DEF = [
-    { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg"], say: ["gedächtnis-gruppe"] },
+    { id: "g-mem", n: "Gedächtnis", i: "i-brain", g: "jarvis", hub: ["mem", "hist", "kg", "regeln", "think"], say: ["gedächtnis-gruppe"] },
     { id: "g-mit", n: "Mitschreiben & Übersetzen", i: "i-note", g: "jarvis", hub: ["notizfenster", "listen", "meeting", "uebersetzer"], menu: true, say: ["mitschreiben", "mitschreib-gruppe", "übersetzen"] },
     { id: "g-server", n: "Server", i: "i-cpu", g: "tools", hub: ["amp", "rootsrv", "cterm", "updates", "umzug"], say: ["server", "meine server"] },
     { id: "g-geraete", n: "Geräte", i: "i-plug", g: "tools", hub: ["espdev", "cluster", "handys", "knoten", "wege", "r1", "spot", "rund", "ruview", "cynetz", "cysig"], say: ["geräte", "meine geräte", "gerätegruppe"] },
@@ -38226,6 +38230,8 @@ const HUB = (() => {
     { id: "cluster", n: "Cluster", i: "i-net", run: () => SHOW.open({ type: "web", title: "Cluster", url: "/j/cluster/fenster" }) },
     /* Jarvis auf einen anderen Server umziehen (Server /j/umzug/fenster) */
     { id: "umzug", n: "Umzug", i: "i-net", run: () => SHOW.open({ type: "web", title: "Umzug", url: "/j/umzug/fenster" }) },
+    /* Alle Regeln, die Jarvis befolgt (Server /j/regeln/fenster), Reiter neben dem Gehirn */
+    { id: "regeln", n: "Regeln", i: "i-shield", run: () => SHOW.open({ type: "web", title: "Regeln", url: "/j/regeln/fenster" }) },
   ];
   for (const c of CAM_ACTS) {
     if (ACT(c.id) || (c.need && !c.need())) continue;
@@ -38242,7 +38248,7 @@ const HUB = (() => {
   const V = () => (typeof VIEWS !== "undefined" ? VIEWS : null);
   /* Mitglieder, die ein Anzeige-Fenster öffnen (keine eigene Ansicht: Web-Fenster vom Server, Kamera-Fenster …):
      bekommen die Reiter oben im Anzeige-Fenster und öffnen am PC groß wie die übrigen Gruppen-Fenster. */
-  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster", clia: "/j/clianything/fenster", plern: "/j/programme/fenster", updates: "/j/bausteine/fenster", umzug: "/j/umzug/fenster" };
+  const WEB = { code: "/j/code/fenster", claude: "/j/claude/fenster", crucible: "/j/crucible/fenster", geist: "/j/geist/fenster", cluster: "/j/cluster/fenster", clia: "/j/clianything/fenster", plern: "/j/programme/fenster", updates: "/j/bausteine/fenster", umzug: "/j/umzug/fenster", regeln: "/j/regeln/fenster" };
   const SWT = { camwin: d => d.type === "cam", mimik: d => d.type === "tile" && d.id === "camera", vrules: d => d.type === "vrules", vxwin: d => d.type === "vx", meeting: d => d.type === "meeting", show: d => d.type === "ask" };
   const ohneAnker = u => String(u || "").split("#")[0];   // „…/fenster#auftrag“ (Sprache, Push) ist dieselbe Funktion
   const webWin = id => {
@@ -38469,7 +38475,7 @@ const HUB = (() => {
   /* ---- Auswahlmenü für Gruppen ohne eigene Fenster (Anzeige) ---- */
   /* Sven (21.12.): kein kleines Auswahlmenü mehr. Gruppen, deren Funktionen keine eigenen Fenster haben (Mitschreiben,
      Anzeige), öffnen wie Kreativ groß über den ganzen Bildschirm: Kopf mit Gruppenname, darunter je Funktion eine große Karte. */
-  const INFO = { rund: "Kleines rundes Display: flashen, WLAN, Aussehen", handys: "Am USB-Kabel erkennen, rechnen im Cluster mit", listen: "Nur mitschreiben, am Ende Notizen und Aufgaben", meeting: "Mitschreiben mit Info-Karten zu den Themen", uebersetzer: "Jede Quelle live übersetzen",
+  const INFO = { regeln: "Alles, was Jarvis befolgt: ansehen, ändern, ausschalten", rund: "Kleines rundes Display: flashen, WLAN, Aussehen", handys: "Am USB-Kabel erkennen, rechnen im Cluster mit", listen: "Nur mitschreiben, am Ende Notizen und Aufgaben", meeting: "Mitschreiben mit Info-Karten zu den Themen", uebersetzer: "Jede Quelle live übersetzen",
     show: "Bilder, Dateien, Seiten in Fenstern zeigen", wall: "Alle Fenster als Monitorwand", screen: "Bildschirm teilen und zeigen", wb: "Weltblick: Karte, Nachrichten, Lage" };
   let pop = null;
   function menu(h) {
