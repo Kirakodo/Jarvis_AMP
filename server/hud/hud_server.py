@@ -5637,7 +5637,7 @@ def announce(text: str, level: str = "info", push_too: bool = False, source: str
     emit("announce", {"text": text, "level": level, "source": source, "speaker": _speaker_device(), "quiet": _in_quiet()})
     event(f"Ansage: {text}")
     if push_too:
-        kind = {"Website": "system", "System": "system", "GitHub": "github", "Mail": "mail"}.get(source, "sonstiges")
+        kind = {"Website": "system", "System": "system", "GitHub": "github", "Mail": "mail", "Google Play": "play"}.get(source, "sonstiges")
         asyncio.create_task(push(text, "Jarvis" + (f" {source}" if source else ""), kind=kind, actions=actions))
 
 
@@ -5681,6 +5681,7 @@ PUSH_KINDS = {
     "antwort": "Fertige Antworten (wenn das Handy weg war)",
     "einkauf": "Einkauf (Amazon-Links)",
     "update": "Updates (neue App- oder Server-Version)",
+    "play": "Google Play (neue Version, Prüfung, Tester)",
     "sonstiges": "Sonstiges (Erweiterungen, Routinen)",
 }
 PLAIN_FIELDS |= {"push_watch", "push_quiet"} | {f"push_k_{k}" for k in PUSH_KINDS}
@@ -5745,6 +5746,8 @@ def _push_default_actions(text: str, kind: str, url: str) -> list[dict]:
                 {"l": "Antwort entwerfen", "ask": f"Entwirf eine kurze Antwort auf die Mail zur Meldung „{t}“."}]
     if kind == "system":
         return [{"l": "Jetzt prüfen", "ask": f"Prüfe jetzt den Stand zu: {t}"}]
+    if kind == "play":
+        return [{"l": "Play Console", "url": "https://play.google.com/console/"}, {"l": "Stand", "ask": "Wie ist der Stand bei Google Play?"}]
     if kind == "update" and url:
         return [{"l": "Laden", "url": url}]
     if kind == "update":
@@ -14571,6 +14574,127 @@ def _dsv_vergessen(key: str) -> None:
     alarm_clear(f"sys:{key}")
 
 
+# ---- Google Play (Sven 28.12.: „Status infos … neue veröffentlichung verfügbar oder es ist ein neuer Tester hinzugekommen“) ----
+# devsven.de liefert je App mit Play-Store-Paket das Feld „play“: Tester, Tage am Stück, Spuren mit Versionen und Prüfstand.
+_PLAY_MELDEN = {"DRAFT": "{v} liegt als Entwurf bei Google Play ({s})", "NOT_SENT_FOR_REVIEW": "{v} ist bei Google Play, aber noch nicht zur Prüfung geschickt ({s})",
+                "IN_REVIEW": "{v} ist bei Google in Prüfung ({s})", "APPROVED_NOT_PUBLISHED": "{v} ist geprüft und wartet auf deine Veröffentlichung ({s})",
+                "NOT_APPROVED": "{v} wurde von Google abgelehnt ({s})", "PUBLISHED": "{v} ist veröffentlicht ({s})"}
+
+
+def _gplay_apps(sid: str = "") -> list[tuple[str, dict]]:
+    """[(App-Name, play)], jedes Paket einmal (ChallengeMe und ChallengeMe (EN) sind dieselbe Play-Store-App)."""
+    out, da = [], set()
+    for k, c in _dsv_cache.items():
+        if sid and k != sid:
+            continue
+        for a in c.get("apps") or []:
+            p = a.get("play")
+            if isinstance(p, dict) and p.get("paket") and p["paket"] not in da:
+                da.add(p["paket"])
+                out.append((a["name"], p))
+    return out
+
+
+def _gplay_prod(p: dict) -> bool:
+    return any(s.get("key") == "production" and any(v.get("stand") == "PUBLISHED" for v in s.get("versionen") or []) for s in p.get("spuren") or [])
+
+
+def _gplay_version(v: dict) -> str:
+    n = str(v.get("name") or "")
+    return f"Version {n}" if n else f"Version mit der Nummer {v['code']}" if v.get("code") else "Eine Version"
+
+
+def _gplay_neues(p: dict, alt: dict | None) -> tuple[dict, list[str]]:
+    """Vergleicht mit dem gemerkten Stand: (neuer Stand, Meldungen). Was noch nie gelesen wurde, wird nur gemerkt."""
+    neu, txt = dict(alt or {}), []
+    if p.get("google_zeit"):   # ohne gelungene Abfrage bleibt der alte Stand
+        war = neu.get("versionen")
+        jetzt = {}
+        for s in p.get("spuren") or []:
+            for v in s.get("versionen") or []:
+                k = f"{s['key']}|{v.get('code') or v.get('name') or '?'}"
+                jetzt[k] = v.get("stand") or ""
+                if war is not None and war.get(k) != jetzt[k] and jetzt[k] in _PLAY_MELDEN:
+                    txt.append(_PLAY_MELDEN[jetzt[k]].format(v=_gplay_version(v), s=s.get("name") or s["key"]))
+        rest = {k: st for k, st in (war or {}).items() if k not in jetzt}
+        neu["versionen"] = {**dict(list(rest.items())[-40:]), **jetzt}
+    n, soll = p.get("tester"), int(p.get("soll") or 12)
+    if n is not None:
+        war, voll = neu.get("tester"), bool(p.get("voll"))
+        if war is not None and not _gplay_prod(p):
+            if n > war:
+                txt.append(f"{n - war} neue{'r' if n - war == 1 else ''} Tester, jetzt {n} von {soll}" + (". Das sind genug" if war < soll <= n else ""))
+            elif n < soll <= war:
+                txt.append(f"nur noch {n} von {soll} Testern, die {p.get('tage') or 14} Tage beginnen von vorn")
+            if voll and not neu.get("voll"):
+                txt.append(f"{p.get('tage') or 14} Tage mit genug Testern geschafft, du kannst die Freigabe beantragen")
+        neu["tester"], neu["voll"] = n, voll
+    return neu, txt
+
+
+def _dsv_play_melden(sid: str) -> None:
+    alle = _kv_get("play_stand", {}) or {}
+    raus = []
+    for name, p in _gplay_apps(sid):
+        neu, txt = _gplay_neues(p, alle.get(p["paket"]))
+        if neu != alle.get(p["paket"]):
+            alle[p["paket"]] = neu
+            raus.append((name, txt))
+    if not raus:
+        return
+    _kv_set("play_stand", alle)   # erst merken, dann melden: nach einem Neustart kommt nichts doppelt
+    for name, txt in raus:
+        if txt:
+            announce(f"{name}: {'. '.join(x[:1].upper() + x[1:] for x in txt)}.", "info", push_too=True, source="Google Play")
+
+
+def _gplay_say(name: str, p: dict) -> str:
+    """Stand einer App in ganzen Sätzen (Sprache, KI-Werkzeug)."""
+    prod, t = _gplay_prod(p), []
+    if prod:
+        t.append("ist in Produktion veröffentlicht")
+    elif p.get("tester") is None:
+        t.append("die Testerzahl ist auf devsven.de noch nicht eingetragen")
+    else:
+        n, soll = int(p["tester"]), int(p.get("soll") or 12)
+        t.append(f"{n} von {soll} Testern" + (f" (Stand {_gplay_datum(p['tester_stand'])})" if p.get("tester_stand") else ""))
+        if n >= soll:
+            t.append(f"die {p['tage']} Tage sind geschafft, du kannst die Freigabe beantragen" if p.get("voll")
+                     else f"{p.get('tag') or 0} von {p.get('tage') or 14} Tagen" + (f", Freigabe möglich ab {_gplay_datum(p['frei'])}" if p.get("frei") else ""))
+    for s in p.get("spuren") or []:
+        t += [f"{s.get('name') or s['key']}: {_gplay_version(v)}, {v.get('text') or 'unbekannt'}" for v in s.get("versionen") or []]
+    if p.get("google_fehler"):
+        t.append(f"Google meldet: {str(p['google_fehler']).rstrip('.')}")
+    elif not p.get("google_zeit"):
+        t.append("von Google noch nichts abgefragt")
+    elif not p.get("spuren"):
+        t.append("bei Google liegt noch keine Version")
+    return f"{name}: " + ". ".join(x[:1].upper() + x[1:] for x in t) + "."
+
+
+def _gplay_datum(d: str) -> str:
+    m = _re.match(r"(\d{4})-(\d\d)-(\d\d)$", str(d or ""))
+    return f"{m[3]}.{m[2]}.{m[1]}" if m else str(d or "")
+
+
+_R_GPLAY = _re.compile(r"\bgoogle[ -]?play\b|\bplay[ -]?(store|console)\b")
+_R_GPLAY_FRAGE = _re.compile(r"\b(status|stand|wie (steht|sieht|weit|ist)|was (macht|gibt|ist)|neue?s?|version(en)?|prüfung|geprüft|veröffentlicht\w*|veröffentlichung\w*|freigabe|abgelehnt|tester\w*)\b")
+_R_GPLAY_TESTER = _re.compile(r"\b(wie ?viele|genug|neue[rn]?|anzahl|stand|status|fehlen|haben|hat|habe)\b.*\btestern?\b|\btestern?\b.*\b(fehlen|genug|dazu\w*|hinzu\w*|angemeldet)\b")
+_R_GPLAY_NICHT = _re.compile(r"\b(handys?|android|öffne|starte|installier\w*|lade|such\w*|(ein|aus|an)schalte\w*|schalte?|aktivier\w*|deaktivier\w*|spiel|spiele|melde\w*|benachrichtig\w*)\b")
+
+
+def _gplay_intent(low: str) -> str | None:
+    """„Wie viele Tester hat ChallengeMe?“, „Was macht Google Play?“, „Ist WeatherNow im Play Store veröffentlicht?“"""
+    if _R_GPLAY_NICHT.search(low) or not (_R_GPLAY.search(low) and _R_GPLAY_FRAGE.search(low) or _R_GPLAY_TESTER.search(low)):
+        return None
+    apps = _gplay_apps()
+    if not apps:
+        return None
+    flach = _re.sub(r"[^a-z0-9äöüß]", "", low)   # „Challenge Me“ = ChallengeMe
+    hit = [(n, p) for n, p in apps if _re.sub(r"[^a-z0-9äöüß]", "", n.lower()) in flach]
+    return " ".join(_gplay_say(n, p) for n, p in hit or apps)
+
+
 _dsv_last_t: dict[str, int] = {}   # je App: Zeit der letzten devsven-Prüfung, die schon im Jarvis-Verlauf steht
 DSV_ALT_MIN = 20                    # so alt darf die letzte Prüfung auf devsven höchstens sein (Cronjobs laufen alle 5 Min.)
 
@@ -14640,6 +14764,7 @@ async def _sys_check(x: dict) -> dict:
     st["fails"] = 0 if res["ok"] else st["fails"] + 1
     if x["type"] == "devsven" and (_dsv_cache.get(sid) or {}).get("apps"):
         _dsv_alarms(x)
+        _dsv_play_melden(sid)
     if x["type"] in ("http", "json", "amp", "webdav") and not x.get("insecure"):
         u = _urlparse(_sys_http_url(x["url"]))
         if u.scheme == "https" and u.hostname and time.time() - st.get("ssl_t", 0) > 6 * 3600:
@@ -14728,6 +14853,25 @@ def _sys_overview() -> dict:
     return {"groups": out, "types": SYS_TYPES}
 
 
+def _gplay_zeilen(p: dict | None) -> list:
+    """Zeilen „Google Play“ für das Fenster App-Systeme: [Name, Text, Punkt]. Zählt nicht zum Zustand der App."""
+    if not isinstance(p, dict) or not p.get("paket"):
+        return []
+    z = []
+    if not _gplay_prod(p):
+        n, soll, tage = p.get("tester"), int(p.get("soll") or 12), int(p.get("tage") or 14)
+        z.append(["Tester", "noch nicht eingetragen" if n is None else f"{n} von {soll}", "" if n is None else "ok" if n >= soll else "pending"])
+        if n is not None:
+            z.append(["Tage am Stück", f"{min(int(p.get('tag') or 0), tage)} von {tage}", "ok" if p.get("voll") else "pending"])
+    farbe = {"PUBLISHED": "ok", "NOT_APPROVED": "bad", "DRAFT": ""}
+    for s in p.get("spuren") or []:
+        z += [[s.get("name") or s["key"], f"{v.get('name') or v.get('code') or 'ohne Nummer'} · {v.get('text') or 'unbekannt'}", farbe.get(v.get("stand"), "pending")]
+              for v in s.get("versionen") or []]
+    if p.get("google_fehler"):
+        z.append(["Google", p["google_fehler"], "bad"])
+    return z
+
+
 def _dsv_item(x: dict, a: dict) -> dict:
     l = a.get("letzte") or {}
     subs = [{"name": c["name"], "ok": c["status"] != "err", "warn": c["status"] == "warn", "off": c["status"] == "aus", "msg": c["text"],
@@ -14748,7 +14892,7 @@ def _dsv_item(x: dict, a: dict) -> dict:
             "detail": (f"{len(subs) - len(bad) - len(warn)}/{len(subs)} Prüfungen ok" + (" · Warnung: " + ", ".join(warn) if warn else "")) if subs else "",
             "sub": subs, "ts": l.get("zeit"), "ssl_days": None,
             "uptime": round(100 * sum(1 for h in h24 if h[1] != "err") / len(h24), 1) if h24 else None, "online_30": a.get("online_30"),
-            "history": hist, "links": {k: a.get(k) for k in ("url", "admin_url", "github", "store") if a.get(k)}}
+            "play": _gplay_zeilen(a.get("play")), "history": hist, "links": {k: a.get(k) for k in ("url", "admin_url", "github", "store") if a.get(k)}}
 
 
 @app.get("/j/systems")
@@ -15085,6 +15229,9 @@ async def _sys_intent(text: str, low: str, dev: str) -> dict | None:
         warn = [a["name"] for a in apps if (a.get("letzte") or {}).get("gesamt") == "warn"]
         say = f"Alle {len(apps)} Apps geprüft. " + (f"Gestört: {'; '.join(bad)}. " if bad else "Keine ist gestört. ") + (f"Mit Warnung: {', '.join(warn)}." if warn else "")
         return {"handled": True, "say": say.strip()}
+    play = _gplay_intent(low)
+    if play:
+        return {"handled": True, "say": play}
     if not _STATUS_WORDS.search(low):
         return None
     items = _sys_list()
@@ -25861,7 +26008,7 @@ async def _t_app_ueberwachen(a, ctx):
     return {"ergebnis": await dsv_add_by_voice(str(a["name"]), str(a.get("adresse") or ""), art if art in ("web", "android", "webandroid", "server") else "")}
 
 
-@_tool("systemstatus", "Zustand von Server, PC, überwachten Websites und App-Systemen", {}, "lesen")
+@_tool("systemstatus", "Zustand von Server, PC, überwachten Websites und App-Systemen, dazu Google Play der eigenen Apps (Tester, Versionen, Prüfstand)", {}, "lesen")
 async def _t_status(a, ctx):
     out = {}
     try:
@@ -25875,6 +26022,8 @@ async def _t_status(a, ctx):
         out["systeme"] = [{"name": g["name"], "gestoert": g["bad"], "gesamt": g["total"]} for g in _sys_overview()["groups"] if g["total"]]
     except Exception:  # noqa: BLE001
         pass
+    if _gplay_apps():
+        out["google_play"] = [_gplay_say(n, p) for n, p in _gplay_apps()]
     if _sites_state:
         out["websites_gestoert"] = [u for u, st in _sites_state.items() if not st.get("ok", True)]
     return out
@@ -33992,6 +34141,8 @@ async def _and_gp_voice(t: str) -> dict | None:
     elif _AND_GP_ID.search(t):
         return {"id": and_gplay_id(n)}
     elif _AND_GP_STAT.search(t):
+        if not n and _gplay_intent(t.lower()):
+            return None   # „Wie ist der Stand bei Google Play?“ meint die eigenen Apps, nicht das simulierte Handy
         an = None
     else:
         return None

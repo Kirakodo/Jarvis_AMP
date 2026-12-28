@@ -115,6 +115,7 @@ TESTS: list[dict] = [
     dict(name="Google-Dienste (Kontakte, Routen, Orte, YouTube, Drive, Kostenbremse, Attrappe)", cmd=[["py", "tests/google_dienste_test.py"]], s=69),
     dict(name="Google Notizen und Google Tasks über Home Assistant (Sprache, Rückfrage, Einkauf, Abgleich, Attrappe)", cmd=[["py", "tests/google_listen_test.py"]], s=69),
     dict(name="App-Überwachung devsven.de (Apps im Detail, Zugänge, Attrappe)", cmd=[["py", "tests/dsv_test.py"]], s=66),
+    dict(name="Google Play in Jarvis (neue Version, Prüfstand, Tester: Meldungen, Fragen, Anzeige)", cmd=[["py", "tests/dsv_play_test.py"]], s=10),
     dict(name="Nemotron 3.5 (lokales Modell vor Claude, Selbsttest, Attrappe)", cmd=[["py", "tests/nemotron_test.py"]], s=110),
     dict(name="KI-Reihenfolge (alle KIs inkl. Nemotron, an/aus, Attrappe)", cmd=[["py", "tests/ki_reihenfolge_test.py"]], s=51),
     dict(name="Qwen 4 unzensiert (Selbst-Einrichtung, Rückfall, Sprache, Attrappe)", cmd=[["py", "tests/unzensiert_test.py"]], s=85),
