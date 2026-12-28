@@ -1427,8 +1427,10 @@ In `%USERPROFILE%\.openjarvis\`:
 
 ### HUD-Fenster am PC
 
-- Das HUD öffnet sich immer **maximiert auf dem Hauptbildschirm** und ganz vorne. Liegt es noch auf einem anderen
-  oder abgesteckten Bildschirm, holt der Starter es herüber.
+- Das HUD öffnet sich **wie zuletzt**: gleicher Bildschirm, gleicher Platz, gleiche Größe, maximiert oder Vollbild (F11).
+  Auch die zuletzt offene Funktion mit ihrem Reiter und alle Anzeige-Fenster sind wieder da. Beim allerersten Start
+  öffnet es sich maximiert auf dem Hauptbildschirm.
+- Jarvis merkt sich den Platz je Bildschirm-Anordnung. Ist ein Bildschirm abgesteckt, kommt das HUD auf einen vorhandenen.
 - Es gibt nur **ein** HUD-Fenster. Ein zweiter Klick auf die Verknüpfung (oder Autostart plus Klick) holt das offene HUD
   nach vorne, statt ein neues zu öffnen.
 - Wird das HUD im selben Browser ein zweites Mal geöffnet, zeigt das neue Fenster nur „Jarvis ist schon offen"
@@ -1854,6 +1856,13 @@ Schlüssel und Zugänge für alle Dienste gibst du **im HUD** ein, nicht in AMP 
 
 Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wird im HUD gekürzt angezeigt.
 
+- **Alle Zugänge (Meine Projekte):** Datenbanken (MySQL/MariaDB), SSH/SFTP, HiDrive/WebDAV, S3, MQTT, Mail-Versand,
+  Google-Dienstkonten, Webhooks, beliebige APIs, App-Signaturen und sonstige Schlüssel. Die Zugänge aus
+  devsven.de › System › Zugänge stehen von selbst dort. Weitere über **Dateien einlesen…** (`deploy.local.json`, `config.php`,
+  `.env`, Dienstkonto-JSON, Keystore) oder **+ Zugang**: Daten eintragen, mit **Eingaben prüfen** testen, dann speichern. **Ändern** geht bei jedem Zugang
+  (devsven.de selbst bleibt dabei unverändert). Strato-Datenbanken gehen automatisch über den SSH-Zugang.
+  Sagen: „Welche Zugänge hast du?“, „Teste alle Zugänge“, „Was steht in der ChallengeMe-Datenbank?“. Lesen geht sofort,
+  vor jeder Änderung fragt Jarvis nach. Die KI bekommt nie ein Passwort zu sehen.
 - **Externe KI:** Google Gemini, OpenRouter, Anthropic Claude, OpenAI oder eine eigene OpenAI-kompatible Adresse.
   Jarvis fragt sie in der eingestellten Reihenfolge (Pfeile), fällt einer aus, nimmt er den nächsten, zuletzt das lokale
   Modell. Das gilt auch für die normale Unterhaltung im Chat. Unter jeder Antwort steht, wer geantwortet hat
@@ -2017,12 +2026,13 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Home Assistant | „Schalte das Wohnzimmerlicht an“, „Mach die Kaffeemaschine aus“, „Wie warm ist es im Büro?“, „Schließ die Haustür ab“ (mit Rückfrage). Kachel mit den gewählten Geräten zum Antippen. Bei Alarm Orange oder Rot blinkt das gewählte Licht |
 | Notizen und Aufgaben | „Notiere: …“, „Neue Aufgabe: Steuer machen bis Freitag“, „Welche Aufgaben habe ich?“, „Steuer machen ist erledigt“. Aufgaben mit Fälligkeit erinnern zur fälligen Zeit |
 | Mails | Kachel mit dem Posteingang aller Konten (Knöpfe je Konto mit Zahl der ungelesenen), „+ Neu“, Mail öffnen, zusammenfassen, archivieren, verschieben, markieren, Spam, Papierkorb. Antwort in Stichworten diktieren, Jarvis formuliert, „Von“ wählbar (Antworten gehen von der Adresse, an die die Mail ging), Senden erst nach Klick. Per Sprache ohne Fenster: „Lies meine Mails“, „Habe ich neue Mails bei devsven?“, „Such bei support nach Rechnungen“, „Antworte Anna: Donnerstag passt mir“, „Schreib von info@devsven.de an …“, „Verschieb die Mail von Amazon nach Rechnungen“, „Schalte den Mail-Wächter für support aus“. Senden, Weiterleiten und Papierkorb nur nach Rückfrage |
+| Amazon-Lieferungen | „Wann kommt mein Amazon-Paket?“, „Was kommt heute von Amazon?“, „Wo bleibt mein Paket?“, „Wann kommt der Wasserkocher?“. Jarvis liest dafür Amazons Mails (Bestellt, Versendet, In Zustellung, Zugestellt, verspätet, storniert) in allen eingerichteten Postfächern, ohne sie zu verändern. Voraussetzung: das Postfach, an das Amazon schreibt, steht unter Einstellungen → Zugangsdaten → E-Mail-Konten. Von selbst sagt Jarvis ab 8 Uhr an, was heute kommt, und sofort bei Zustellung, Verspätung und Stornierung (auch als Push „Einkauf“). „Sag mir Amazon-Pakete nicht mehr an“, „Sag mir Amazon-Lieferungen um 7:30 Uhr an“ |
 | Google Kalender | Termine erscheinen in der Termin-Kachel. „Trag Zahnarzt am Dienstag um 10 ein“ (mit Rückfrage), „Was steht morgen an?“, „Wann ist mein nächster Termin?“ |
 | Kalender in Home Assistant | Jarvis liest alle HA-Kalender mit. „Trag Zahnarzt am Dienstag um 10 ein“, „… in den Familienkalender“, „Lösch den Termin Zahnarzt“, „Welche Kalender kennst du?“, „Leg dir einen eigenen Kalender an“ (alles mit Rückfrage). Ohne Kalendername landet ein Termin im eingestellten Kalender, sonst im Kalender „Jarvis“, sonst in Google |
 | Home Assistant im Gespräch | Alles, was kein fester Befehl ist, erledigt Jarvis über die externe KI selbst in Home Assistant: suchen, Sensoren und Verlauf lesen, schalten, Dienste aufrufen, Automationen und Skripte anlegen, Integrationen einrichten. Lesen und einfache Schaltungen sofort, Schlösser, Heizung, Automationen, Skripte und Integrationen erst nach „Ja“. Die Antwort zeigt dann „· Home Assistant“, feste Befehle zeigen „· Jarvis“ |
 | Lernen aus verbundenen Diensten | Stündlich: kommende Termine und regelmäßige Termine ins Gedächtnis (abgesagte fliegen wieder raus), aus Home Assistant die Räume mit ihren Geräten und die Personen im Haushalt. Danach versteht Jarvis auch „Deckenlicht in der Küche an“. Neue Kalender oder Aufgabenlisten in HA findet er selbst und schlägt vor, sie zu nutzen |
 | Websites | Prüfung alle 5 Minuten: grün/rot, Antwortzeit, Verfügbarkeit 24 Stunden, Ablauf des Zertifikats. Ausfall = roter Alarm mit Push, Zertifikat unter 14 Tagen = Hinweis |
-| App-Systeme | Kachel mit einer Gruppe je App: Website, Prüfseite der App, AMP-Server (CPU, RAM, laufende Instanzen), HiDrive, Ports. Grün/rot, Teile einzeln, 24 Stunden. Ausfall = roter Alarm mit Push, Ansage wenn es wieder geht. Per Sprache: „Läuft ChallengeMe?“, „Status von HiDrive“, „Sind alle Systeme online?“ |
+| App-Systeme | Kachel mit einer Gruppe je App: Website, Prüfseite der App, AMP-Server (CPU, RAM, laufende Instanzen), HiDrive, Ports. Grün/rot, Teile einzeln, 24 Stunden. Ausfall = roter Alarm mit Push, Ansage wenn es wieder geht. Per Sprache: „Läuft ChallengeMe?“, „Status von HiDrive“, „Sind alle Systeme online?“ Bei Apps mit Play-Store-Paket auch Google Play (Tester, Tage, Versionen, Prüfstand, Stand von devsven.de): „Wie viele Tester hat ChallengeMe?“, „Was macht Google Play?“ Neue Version, Prüfergebnis und neue Tester meldet Jarvis einmal per Ansage und Push (Schalter „Google Play“ bei den Benachrichtigungen). |
 | GitHub | Pull Requests, Prüfungen, letzte Commits. Ansage und Push bei neuem Pull Request, neuem Review und roter Prüfung |
 | Nachrichten | Laufband unten (je Gerät abschaltbar), Kachel mit Themenfilter, „Was gibt es Neues?“ liest eine Kurzfassung vor |
 | Websuche | „Such im Internet nach …“. Bei Fragen nach Aktuellem sucht Jarvis selbst (über die externe KI mit eingebauter Suche) und zeigt die Quellen. Ergebnisse merkt er sich auf dem Server |
@@ -2441,6 +2451,14 @@ ausgeschaltet.
 | „Setz den Echo Spot auf Alexa zurück“ | gesicherten Stand zurückschreiben (sonst frisches Fire OS) |
 | „Richte den Echo ohne PC ein“ | Echo, der schon TECHO5 hat: Add-on, Uhr und Sprache übers Heimnetz (Home Assistant oder Handy), ohne PC und Kabel |
 | „Richte Jarvis auf dem Echo Spot neu ein“ | nur App, Startbildschirm, WLAN, Anmeldung (löscht nichts) |
+
+### Echo Spot mit TECHO5 (ohne Android)
+
+Fenster **Echo Spot** → Reiter **Android oder TECHO5**:
+
+- **Auf TECHO5 umbauen:** braucht einen Spot mit LineageOS am USB-Kabel. Hat er schon TECHO5, erkennt Jarvis das und richtet ihn nur fertig ein.
+- **WLAN über USB eintragen:** WLAN-Name und Passwort eintippen. Ein gemerktes WLAN steht schon im Feld. Ohne Eintrag nimmt Jarvis das WLAN des PCs, das geht nur, wenn der PC selbst im WLAN ist.
+- **Echo einrichten:** WLAN, Home Assistant, Jarvis-Add-on, Uhr und Sprache für einen Spot, der schon TECHO5 hat.
 
 ### Nach dem Flashen: nichts mehr am Gerät eintippen
 

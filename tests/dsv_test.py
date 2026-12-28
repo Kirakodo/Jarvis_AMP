@@ -258,6 +258,29 @@ async def main():
     APPS["regalblick"]["letzte"]["zeit"] = alt_zeit
     check(not GETS, f"auch danach keine eigenen Abrufe: {GETS}")
 
+    # Google Play (28.12.): Feld „play“ kommt über die Prüfrunde an, Meldung und Fragen laufen durch die ganze Kette
+    APPS["challengeme"]["play"] = {"paket": "de.x", "tester": 8, "soll": 12, "tester_stand": "2026-12-28", "tag": 0, "tage": 14, "frei": "", "voll": False,
+                                   "google_zeit": 1, "google_fehler": "", "spuren": []}
+    push_alt, gepusht = h.push, []
+
+    async def push_neu(text, title="Jarvis", *a, **k):
+        gepusht.append((text, title, k.get("kind")))
+        return True, ""
+    h.push = push_neu
+    await h._sys_check(x)
+    await asyncio.sleep(0.05)
+    check(not [p for p in gepusht if p[2] == "play"], "Google Play: erster Stand bleibt still")
+    APPS["challengeme"]["play"]["tester"] = 9
+    for _ in range(2):
+        await h._sys_check(x)
+    await asyncio.sleep(0.05)
+    p = [p for p in gepusht if p[2] == "play"]
+    check(p == [("ChallengeMe: 1 neuer Tester, jetzt 9 von 12.", "Jarvis Google Play", "play")], f"Google Play: neuer Tester, ein Push: {p}")
+    h.push = push_alt
+    for t in ("Wie viele Tester hat ChallengeMe?", "Was macht Google Play?", "Wie ist der Stand bei Google Play?"):
+        r = await h.phase2_intent(t, dev)
+        check(r and "9 von 12 Testern" in str(r.get("say")), f"{t} {r and r.get('say')}")
+
     # Sprache
     r = await h.phase2_intent("Läuft Regalblick?", dev)
     check(r and "gestört" in r["say"], f"Läuft Regalblick: {r and r['say']}")

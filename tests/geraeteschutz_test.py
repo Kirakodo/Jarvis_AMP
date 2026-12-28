@@ -70,11 +70,18 @@ RABBIT = P("rabbit", "r1", "r1", ro_board_platform="mt6765")
 GSI = P("google", "gsi_r1", "gsi_r1", "google/gsi_r1/r1:13/TQ3A/1:user/test-keys", vendor=("rabbit", "r1"), ro_board_platform="mt6765")
 ROOK = P("Amazon", "AEORK", "rook")
 LIN = P("Amazon", "Echo Spot", "rook", ro_lineage_version="18.1")
+# Sven (28.12.): echtes Kiosk-LineageOS meldet Marke „google“ überall, Hersteller „Amzn“ -> muss Echo sein
+_FP = "google/lineage_rook/rook:11/RQ3A.211001.001/2026.12.8:userdebug/test-keys"
+KIOSK = {**{f"ro.product.{t}{k}": v for t in ("", "vendor.", "odm.", "system.", "product.")
+            for k, v in (("brand", "google"), ("device", "rook"), ("manufacturer", "Amzn"), ("model", "Echo Spot (KS)"), ("name", "lineage_rook"))},
+         "ro.build.fingerprint": _FP, "ro.vendor.build.fingerprint": _FP, "ro.odm.build.fingerprint": _FP, "ro.product.board": "rook"}
+PIXEL_ROOK = P("google", "Pixel", "rook")  # Pixel mit gleichem Codenamen (Hersteller Google) bleibt fremd
 for name, p, soll in (("Galaxy S25", S25, "fremd"), ("Galaxy A12 (gleicher Chip wie R1)", A12, "fremd"), ("Redmi 9A (gleicher Chip)", REDMI, "fremd"),
                       ("Pixel 8", P("google", "Pixel 8", "shiba"), "fremd"), ("Galaxy mit LineageOS", P("samsung", "SM-G973F", "beyond1lte", ro_lineage_version="21"), "fremd"),
                       ("Handy mit Modell R1", P("OPPO", "R1", "R1"), "fremd"), ("Handy „Spot“", P("motorola", "Spot", "spot"), "fremd"),
                       ("nichts lesbar", {}, "fremd"), ("MT6765 ohne Marke", UNKLAR, "unklar"),
-                      ("R1 mit rabbitOS", RABBIT, "r1"), ("R1 mit Jarvis (GSI)", GSI, "r1"), ("Echo Spot Fire OS", ROOK, "echo"), ("Echo Spot LineageOS", LIN, "echo")):
+                      ("R1 mit rabbitOS", RABBIT, "r1"), ("R1 mit Jarvis (GSI)", GSI, "r1"), ("Echo Spot Fire OS", ROOK, "echo"), ("Echo Spot LineageOS", LIN, "echo"),
+                      ("Echo Spot Kiosk-LineageOS (Marke google)", KIOSK, "echo"), ("Pixel mit Echo-Codenamen", PIXEL_ROOK, "fremd")):
     check(m.erkenne(p)[0] == soll, f"{name}: {m.erkenne(p)} (soll {soll})")
 # „r1“ irgendwo im Namen oder in der Versionsnummer macht noch keinen R1
 for p in ({"ro.product.model": "X1", "ro.build.fingerprint": "acme/x/y:14/UP1A.231005.007.r1/1:user"}, {"ro.product.model": "OPPO R11"},

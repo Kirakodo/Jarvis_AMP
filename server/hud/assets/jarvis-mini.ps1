@@ -6,7 +6,7 @@
 # Ein Klick darauf oeffnet das Dokument-Fenster (Beschreibung, Fragen, "Ins Gedaechtnis").
 #
 # Gestartet vom HUD-Server (Knopf "Mini-Modus" im HUD). Mit -Restore (vom Starter) wird das HUD wieder gezeigt.
-# Mit -Place (vom Starter nach dem Oeffnen) wird das neue HUD-Fenster maximiert auf den Hauptbildschirm geholt.
+# Mit -Place (vom Starter nach dem Oeffnen) wird das neue HUD-Fenster nach vorne geholt.
 param([switch]$Restore, [switch]$Place)
 $ErrorActionPreference = 'Stop'
 
@@ -102,21 +102,20 @@ public static class Hud {
         return list;
     }
 
-    // HUD-Fenster zeigen: immer maximiert auf dem Hauptbildschirm und ganz vorne.
-    // Liegt es auf einem anderen (oder nicht mehr angeschlossenen) Bildschirm, wird es herueber geholt.
-    // Ein Vollbild-HUD auf dem Hauptbildschirm bleibt im Vollbild.
+    // HUD-Fenster zeigen, ganz vorne, so wie es zuletzt war (Platz und Groesse merkt sich jarvis_fenster.py).
+    // Nur wenn es auf keinem angeschlossenen Bildschirm liegt, kommt es maximiert auf den Hauptbildschirm.
     public static void Front(IntPtr h) {
         Native.ShowWindow(h, 5);                                      // SW_SHOW
-        if (Native.IsIconic(h)) Native.ShowWindow(h, 9);              // SW_RESTORE
-        Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-        Screen on = Screen.FromHandle(h);
+        if (Native.IsIconic(h)) Native.ShowWindow(h, 9);              // SW_RESTORE (war es maximiert, wieder maximiert)
         Rectangle r = WinRect(h);
-        bool full = on.Primary && r == on.Bounds;
-        if (!on.Primary || !r.IntersectsWith(wa)) {
+        bool seen = false;
+        foreach (Screen s in Screen.AllScreens) if (r.IntersectsWith(s.WorkingArea)) seen = true;
+        if (!seen) {
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
             Native.ShowWindow(h, 9);                                  // erst normal, sonst laesst es sich nicht verschieben
             Native.SetWindowPos(h, IntPtr.Zero, wa.X + 40, wa.Y + 40, Math.Min(1500, wa.Width - 80), Math.Min(920, wa.Height - 80), 0x0014);
+            Native.ShowWindow(h, 3);                                  // SW_MAXIMIZE
         }
-        if (!full) Native.ShowWindow(h, 3);                           // SW_MAXIMIZE
         // Windows laesst Hintergrund-Prozesse kein Fenster nach vorne holen: kurz an die Eingabe des vorderen Fensters haengen
         uint dummy, fgThread = Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out dummy);
         uint me = Native.GetCurrentThreadId();
@@ -135,7 +134,7 @@ public static class Hud {
 
     public static void Dpi() { try { Native.SetProcessDPIAware(); } catch { } }
 
-    // Vom Starter nach dem Oeffnen: auf das neue HUD-Fenster warten und es maximiert nach vorne holen.
+    // Vom Starter nach dem Oeffnen: auf das neue HUD-Fenster warten und es nach vorne holen.
     public static int Place(int[] pids) {
         List<IntPtr> list = Find(pids, true);
         foreach (IntPtr h in list) Front(h);

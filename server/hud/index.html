@@ -1466,6 +1466,7 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .dsv-sub { gap: 3px 12px; }
   .dsv-sub > b { font: 600 10.5px var(--mono); color: var(--accent); text-transform: uppercase; letter-spacing: .04em; flex-basis: 100%; }
   .dsv-sub span em { font-style: normal; opacity: .75; margin-left: 3px; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dsv-play span em { max-width: none; white-space: normal; }
   .dsv-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; font-size: 12px; }
   .dsv-acts a { color: var(--accent); }
   .dsv-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
@@ -1481,10 +1482,10 @@ try { const L = (JSON.parse(localStorage.getItem("jarvis.layout") || "{}") || {}
   .dsv-zg-w { font: 12px var(--mono); overflow-wrap: anywhere; max-height: 7em; overflow: auto; }
   .dsv-zg-b { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
   @media (max-width: 640px) { .dsv-zg-row { grid-template-columns: 1fr; } .dsv-zg-b { justify-content: flex-start; } }
-  .jd:has(.dsv-form) { width: min(760px, 95vw); max-height: 92vh; overflow-y: auto; }
+  .jd:has(.dsv-form) { width: min(760px, 100%); box-sizing: border-box; max-height: 92vh; overflow-y: auto; }
   .dsv-form { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); text-align: left; }
   .dsv-form label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
-  .dsv-form input[type=text], .dsv-form select, .dsv-form textarea { width: 100%; box-sizing: border-box; background: rgba(0,0,0,.35); border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; color: var(--text); font: 500 14px var(--sans); outline: none; }
+  .dsv-form input[type=text], .dsv-form input[type=password], .dsv-form select, .dsv-form textarea { width: 100%; box-sizing: border-box; background: rgba(0,0,0,.35); border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; color: var(--text); font: 500 14px var(--sans); outline: none; }
   .dsv-form textarea { font: 13px var(--mono); resize: vertical; }
   .dsv-form :is(input, select, textarea):focus { border-color: var(--accent); }
   .dsv-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px 12px; }
@@ -3295,9 +3296,10 @@ body.mobile #holo .ho-tag span{display:none}
     <div class="row"><label for="opt-push-k-system"><span class="mic-pre">Melden: </span>Websites und Systeme (Ausfall/wieder da)</label><input type="checkbox" class="switch" id="opt-push-k-system" data-push="push_k_system"></div>
     <div class="row"><label for="opt-push-k-github"><span class="mic-pre">Melden: </span>GitHub</label><input type="checkbox" class="switch" id="opt-push-k-github" data-push="push_k_github"></div>
     <div class="row"><label for="opt-push-k-antwort"><span class="mic-pre">Melden: </span>Fertige Antworten (wenn das Handy weg war)</label><input type="checkbox" class="switch" id="opt-push-k-antwort" data-push="push_k_antwort"></div>
-    <div class="row"><label for="opt-push-k-einkauf"><span class="mic-pre">Melden: </span>Einkauf (Amazon-Links)</label><input type="checkbox" class="switch" id="opt-push-k-einkauf" data-push="push_k_einkauf"></div>
+    <div class="row"><label for="opt-push-k-einkauf"><span class="mic-pre">Melden: </span>Einkauf (Amazon-Links und Lieferungen)</label><input type="checkbox" class="switch" id="opt-push-k-einkauf" data-push="push_k_einkauf"></div>
     <div class="row"><label for="opt-push-k-claude"><span class="mic-pre">Melden: </span>Claude (Kosten, Rückfragen und fertige Aufträge)</label><input type="checkbox" class="switch" id="opt-push-k-claude" data-push="push_k_claude"></div>
     <div class="row"><label for="opt-push-k-update"><span class="mic-pre">Melden: </span>Updates (neue App- oder Server-Version)</label><input type="checkbox" class="switch" id="opt-push-k-update" data-push="push_k_update"></div>
+    <div class="row"><label for="opt-push-k-play"><span class="mic-pre">Melden: </span>Google Play (neue Version, Prüfung, Tester)</label><input type="checkbox" class="switch" id="opt-push-k-play" data-push="push_k_play"></div>
     <div class="row"><label for="opt-push-k-sonstiges"><span class="mic-pre">Melden: </span>Sonstiges (Erweiterungen, Routinen)</label><input type="checkbox" class="switch" id="opt-push-k-sonstiges" data-push="push_k_sonstiges"></div>
     <div class="row"><label>Ausprobieren</label><span><button class="small-btn" data-act="push-test">Test-Benachrichtigung senden</button> <button class="small-btn" data-act="push-android" id="push-android" hidden>Töne und Vibration…</button> <button class="small-btn" data-act="push-bgnote" id="push-bgnote" hidden>„Jarvis ist verbunden“ ausblenden…</button></span></div>
     <p class="hint" id="push-state">Die Jarvis-App am Handy holt Meldungen direkt vom Server, ohne fremde Dienste. Mit „Im Hintergrund“ kommen sie sofort, sonst prüft die App unsichtbar etwa alle 15 Minuten, auch wenn sie geschlossen ist (dann auch auf App-Updates). Android zeigt sie auch auf der Uhr. Auf der Uhr kannst du per Sprache oder Schnellantwort antworten. Alles geht auch per Sprache, z. B. „Schalte Kamera-Meldungen aus“.</p>
@@ -4225,6 +4227,19 @@ body.mobile #holo .ho-tag span{display:none}
   <div class="drawer-head"><h2>Zugangsdaten</h2><button class="icon-btn" data-act="conn-close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="dlg-body">
     <p class="hint">Nur Adressen, Schlüssel, Tokens und Passwörter. Was ein Dienst tun soll, stellst du unter Einstellungen → Alle Geräte ein. Alles wird nur auf dem Jarvis-Server gespeichert (<code>jarvis/data/secrets.json</code>) und hier nur gekürzt gezeigt. Ein leeres Feld lässt den gespeicherten Wert unverändert, „löschen“ entfernt ihn.</p>
+    <h3>Alle Zugänge</h3>
+    <p class="hint set-intro">Datenbanken, Server, APIs, Speicher, MQTT und alles andere aus deinen Projekten.</p>
+    <div class="conn-sec" id="zg-sec">
+      <div class="conn-actions"><button class="small-btn" data-act="zg-neu">+ Zugang</button><button class="small-btn" data-act="zg-datei">Dateien einlesen…</button><button class="small-btn" data-act="zg-text">Text einfügen…</button><button class="small-btn" data-act="zg-alle">Alle prüfen</button><span class="st" id="zg-st"></span></div>
+      <input type="file" id="zg-file" multiple hidden>
+      <input type="search" id="zg-q" placeholder="Zugang suchen …" autocomplete="off" aria-label="Zugang suchen" style="margin-top:6px">
+      <div id="zg-list" class="dsv-zg"><span class="hint">Lade…</span></div>
+      <details><summary>Was kann ich einlesen?</summary><ol>
+        <li>Zugänge aus devsven.de (System › Zugänge) stehen von selbst hier, sobald devsven.de verbunden ist. Änderst du hier einen, gilt in Jarvis dein neuer Stand, devsven.de bleibt unverändert. „Zurücksetzen“ holt den alten zurück.</li>
+        <li>Dateien mit Zugangsdaten: <code>deploy.local.json</code>, <code>config.php</code>, <code>.env</code>, JSON eines Google-Dienstkontos, Keystore (<code>.jks</code>). Host, Benutzer und Passwort werden zu einem Zugang zusammengefasst.</li>
+        <li>GitHub-Secrets kann niemand auslesen, auch Jarvis nicht. Dafür die Datei von deinem PC nehmen.</li>
+        <li>Sagen: „Welche Zugänge hast du?“, „Teste alle Zugänge“, „Wie viele Nutzer stehen in der ChallengeMe-Datenbank?“. Bevor Jarvis damit etwas ändert, fragt es nach.</li></ol></details>
+    </div>
     <h3>Externe KI</h3>
     <p class="hint">Hier trägst du nur die Schlüssel ein. Wann eine Internet-KI gefragt wird und welche zuerst, stellst du unter Einstellungen → Alle Geräte → KI ein.</p>
     <div id="prov-list"></div>
@@ -10994,6 +11009,7 @@ const SFX = (() => {
     c.resume().then(() => { if (performance.now() - t0 < 350) los(); }).catch(() => {});
   }
   const last = {};
+  let still = 0;
   const S = {
     click:   () => tone({ f: 1800, d: 0.035, type: "triangle", v: 0.06 }),
     open:    () => { tone({ f: 520, f2: 1040, d: 0.14, v: 0.1 }); tone({ f: 1560, d: 0.06, v: 0.05, at: 0.1 }); },
@@ -11023,9 +11039,12 @@ const SFX = (() => {
       /* Öffnen/Schließen nie doppelt: dasselbe Fenster meldet sich teils zweimal, und beim Reiterwechsel
          (neu öffnen, alt schließen) soll nur der Öffnen-Ton kommen */
       if ((name === "open" || name === "close") && (t - (last.open || -1e9) < 500 || (name === "close" && t - (last.close || -1e9) < 300))) return;
+      if (name === "open" && t < still) return;
       last[name] = t;
       try { S[name] && S[name](); } catch {}
     },
+    /** Kein Öffnen-Ton für ms (Fenster kommt beim Start von selbst wieder, der Startton läuft noch) */
+    ruhe(ms) { still = performance.now() + ms; },
     unlocked: () => !!ctx && ctx.state === "running",
     ctx: () => ctx,
     unlock() { try { ac(); } catch {} },
@@ -12667,11 +12686,12 @@ const DSV = {
     const cls = s.ok == null ? "" : !s.ok ? "bad" : s.warn ? "pending" : "ok";
     const by = {}; (s.sub || []).forEach(x => (by[x.bereich || "Prüfungen"] = by[x.bereich || "Prüfungen"] || []).push(x));
     const sub = Object.entries(by).map(([b, xs]) => `<div class="sys-sub dsv-sub"><b>${escapeHtml(b)}</b>${xs.map(x => `<span title="${escapeHtml((x.msg || "") + " · geprüft von " + (x.quelle === "jarvis" ? "Jarvis" : "devsven.de"))}"><i class="dot ${x.off ? "" : !x.ok ? "bad" : x.warn ? "pending" : "ok"}"></i>${escapeHtml(x.name)}<em>${escapeHtml(x.msg || "")}</em></span>`).join("")}</div>`).join("");
+    const play = (s.play || []).length ? `<div class="sys-sub dsv-sub dsv-play"><b>Google Play</b>${s.play.map(([n, t, d]) => `<span title="${escapeHtml(t)}"><i class="dot ${d}"></i>${escapeHtml(n)}<em>${escapeHtml(t)}</em></span>`).join("")}</div>` : "";
     const L = s.links || {}, a = (u, t) => u ? `<a href="${escapeHtml(u)}" target="_blank" rel="noopener">${t}</a>` : "";
     return `<div class="site-row dsv-row" data-dsv-app="${escapeHtml(s.app_id)}"><span class="dot ${cls}"></span>
     <span>${s.url ? `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">${escapeHtml(s.name)}</a>` : escapeHtml(s.name)}
     <small>${escapeHtml(s.type_name)} · ${s.ok == null ? "noch nicht geprüft" : escapeHtml(s.ok ? (s.detail || "ok") + (s.ms ? " · " + s.ms + " ms" : "") : s.err || "Fehler")}${s.uptime != null ? " · " + s.uptime + " % in 24 h" : ""}${s.online_30 != null ? " · " + String(s.online_30).replace(".", ",") + " % in 30 T" : ""}</small>
-    ${sub}${spark(s.history)}
+    ${sub}${play}${spark(s.history)}
     <span class="dsv-acts">${a(L.admin_url, "Admin")}${a(L.github ? "https://github.com/" + L.github + "/actions" : "", "GitHub")}${a(L.store ? "https://play.google.com/store/apps/details?id=" + encodeURIComponent(L.store) : "", "Play Store")}<button class="small-btn" data-act="dsv-check" data-id="${escapeHtml(s.app_id)}">Prüfen</button><button class="small-btn" data-act="dsv-app-edit" data-id="${escapeHtml(s.app_id)}">Bearbeiten</button></span></span>
     <small>${s.ts ? ago(s.ts) : ""}</small></div>`;
   },
@@ -12797,6 +12817,77 @@ const DSV = {
 };
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('[data-act^="dsv-"]'); if (b) { e.preventDefault(); DSV.click(b); } });
 document.addEventListener("input", e => { if (e.target.id === "dsv-zg-q") DSV.renderZg(); });
+/* ---------- Alle Zugänge (egal welche Art) ---------- */
+const ZG = {
+  arten: {}, list: [],
+  async load() {
+    const box = $("#zg-list"); if (!box) return;
+    let j; try { const r = await fetch("/j/zg", { cache: "no-store" }); if (!r.ok) throw 0; j = await r.json(); } catch { box.innerHTML = '<span class="hint">Server nicht erreichbar.</span>'; return; }
+    this.arten = j.arten; this.list = j.eintraege; this.dsv = j.devsven; this.render();
+  },
+  render() {
+    const box = $("#zg-list"), E = escapeHtml, q = ($("#zg-q").value || "").toLowerCase().trim(), g = {};
+    const offen = new Set([...box.querySelectorAll("details[open]")].map(d => d.dataset.p));
+    this.list.filter(e => !q || [e.projekt, e.name, e.art_name, e.hinweis].join(" ").toLowerCase().includes(q)).forEach(e => (g[e.projekt] = g[e.projekt] || []).push(e));
+    const punkt = s => s.ts == null ? "" : s.ok ? "ok" : s.ok === false ? "bad" : "pending";
+    box.innerHTML = Object.keys(g).sort((a, b) => a.localeCompare(b, "de")).map(p => `<details class="dsv-proj" data-p="${E(p)}" ${q || offen.has(p) ? "open" : ""}><summary>${E(p)} <small>${g[p].length}${g[p].some(e => e.status.ok === false) ? " · gestört" : ""}</small></summary>` + g[p].map(e => `<div class="dsv-zg-row" data-zgid="${E(e.id)}">
+      <div class="dsv-zg-n"><b><span class="dot ${punkt(e.status)}"></span> ${E(e.name)}</b><small>${E(e.art_name)} · ${E(e.kann)}</small>${e.status.msg ? `<small>${E(e.status.msg)}</small>` : ""}<small>Quelle: ${E(e.quelle)}</small></div>
+      <code class="dsv-zg-w">${Object.values(e.felder).map(E).join("<br>")}</code>
+      <span class="dsv-zg-b">${e.fest ? "" : '<button class="small-btn" data-act="zg-test">Prüfen</button><button class="small-btn" data-act="zg-edit">Ändern</button>'}${e.eigen ? `<button class="small-btn" data-act="zg-del">${e.ersetzt ? "Zurücksetzen" : "Löschen"}</button>` : ""}</span></div>`).join("") + "</details>").join("")
+      || `<span class="hint">${q ? "Nichts gefunden." : "Noch keine Zugänge. " + (this.dsv ? "" : "Verbinde devsven.de oder lies eine Datei ein.")}</span>`;
+  },
+  form(e) {
+    const E = escapeHtml, felder = art => this.arten[art].felder.map(f => `<div><label>${E(f.name)}${this.arten[art].pflicht.includes(f.key) ? " *" : ""}</label>` + (["json", "keystore", "schluessel"].includes(f.key)
+      ? `<textarea data-zf="${f.key}" rows="3" spellcheck="false" placeholder="${e.id && f.geheim ? "leer = unverändert" : ""}"></textarea>`
+      : `<input type="${f.geheim ? "password" : "text"}" data-zf="${f.key}" autocomplete="${f.geheim ? "new-password" : "off"}" value="${f.geheim ? "" : E((e.art === art && e.felder || {})[f.key] || "")}" placeholder="${e.id && f.geheim ? "leer = unverändert" : ""}">`) + "</div>").join("");
+    const art = e.art || "api", lesen = r => { const o = { id: e.id || "", felder: {} }; r.querySelectorAll("[data-z]").forEach(i => o[i.dataset.z] = i.value); r.querySelectorAll("[data-zf]").forEach(i => o.felder[i.dataset.zf] = i.value); return o; };
+    return jDialog({ title: e.id ? "Zugang ändern" : "Neuer Zugang", ok: "Speichern",
+      html: `<div class="conn-grid dsv-form"><div><label>Art</label><select data-z="art" ${e.id ? "disabled" : ""}>${Object.entries(this.arten).map(([k, a]) => `<option value="${k}" ${k === art ? "selected" : ""}>${E(a.name)}</option>`).join("")}</select></div>
+        <div><label>Projekt / App</label><input type="text" data-z="projekt" value="${E(e.projekt || "")}" list="zg-proj"></div><div><label>Name</label><input type="text" data-z="name" value="${E(e.name || "")}"></div></div>
+        <div class="conn-grid dsv-form" data-zg-felder>${felder(art)}</div><div class="conn-actions" style="margin-top:10px"><button type="button" class="small-btn" data-zg-pruefen>Eingaben prüfen</button><span class="st" data-zg-st></span></div><datalist id="zg-proj">${[...new Set(this.list.map(x => x.projekt))].map(p => `<option value="${E(p)}">`).join("")}</datalist>`,
+      mount: r => {
+        const st = r.querySelector("[data-zg-st]"), b = r.querySelector("[data-zg-pruefen]");
+        r.querySelector('[data-z="art"]').addEventListener("change", ev => { r.querySelector("[data-zg-felder]").innerHTML = felder(ev.target.value); st.textContent = ""; });
+        b.addEventListener("click", async () => {
+          b.disabled = true; st.className = "st"; st.textContent = "Prüfe…";
+          let j; try { j = await (await jpost("/j/zg/test", { eintrag: lesen(r) })).json(); } catch { j = { ok: false, msg: "Server nicht erreichbar." }; }
+          st.className = "st " + (j.ok ? "ok" : j.ok === false ? "bad" : ""); st.textContent = (j.msg || "Fehler").replace(/^Gespeichert\. /, ""); b.disabled = false; SFX.play(j.ok === false ? "error" : "confirm");
+        });
+      },
+      read: lesen });
+  },
+  async post(url, body, warte) {
+    const st = $("#zg-st"); st.className = "st"; st.textContent = warte;
+    let r; try { r = await (await jpost(url, body)).json(); } catch { r = { ok: false, msg: "Server nicht erreichbar." }; }
+    st.className = "st " + (r.ok ? "ok" : r.ok === false ? "bad" : ""); st.textContent = r.msg || "Fehler"; SFX.play(r.ok === false ? "error" : "confirm");
+    await this.load(); return r;
+  },
+  async einlesen(dateien) {
+    const projekt = await jDialog({ title: "Zu welchem Projekt gehört das?", text: "Zum Beispiel ChallengeMe, Regalblick oder WeatherNow.", input: "", ok: "Einlesen" });
+    if (projekt === null) return;
+    this.post("/j/zg/einlesen", { projekt, dateien }, "Lese ein…");
+  },
+  b64: blob => new Promise((ok, nein) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = nein; r.readAsDataURL(blob); }),
+  async click(b) {
+    const act = b.dataset.act, row = b.closest("[data-zgid]"), id = row && row.dataset.zgid, e = this.list.find(x => x.id === id) || {};
+    if (act === "zg-neu" || act === "zg-edit") { if (!this.arten.api) return; const v = await this.form(act === "zg-neu" ? {} : e); if (v && typeof v === "object") this.post("/j/zg", v, "Speichere und teste…"); }
+    else if (act === "zg-datei") $("#zg-file").click();
+    else if (act === "zg-text") {
+      const v = await jDialog({ title: "Zugangsdaten einfügen", ok: "Weiter", html: '<label>Zeilen wie NAME=Wert, JSON oder PHP</label><textarea rows="8" spellcheck="false" style="width:100%"></textarea>', read: r => r.querySelector("textarea").value });
+      if (v && v.trim()) this.einlesen([{ name: "eingefügter Text", b64: await this.b64(new Blob([v])) }]);
+    }
+    else if (act === "zg-alle") { b.disabled = true; await this.post("/j/zg/test", { alle: true }, "Teste alle, das kann eine Minute dauern…"); b.disabled = false; }
+    else if (act === "zg-test") { b.disabled = true; this.post("/j/zg/test", { id }, "Teste…"); }
+    else if (act === "zg-del" && await jConfirm(e.ersetzt ? `Bei „${e.name}“ (${e.projekt}) wieder den Stand von devsven.de nehmen?` : `Zugang „${e.name}“ (${e.projekt}) aus Jarvis löschen?`, { ok: e.ersetzt ? "Zurücksetzen" : "Löschen", danger: true })) this.post("/j/zg/del", { id }, "Lösche…");
+  },
+};
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest('#zg-sec [data-act^="zg-"]'); if (b) { e.preventDefault(); ZG.click(b); } });
+document.addEventListener("input", e => { if (e.target.id === "zg-q") ZG.render(); });
+document.addEventListener("change", async e => {
+  if (e.target.id !== "zg-file") return;
+  const f = [...e.target.files]; e.target.value = ""; if (!f.length) return;
+  try { ZG.einlesen(await Promise.all(f.map(async x => ({ name: x.name, b64: await ZG.b64(x) })))); } catch { toast("Datei nicht lesbar."); }
+});
 
 /* ---------- GitHub ---------- */
 const REV = { APPROVED: "✓ freigegeben", CHANGES_REQUESTED: "± Änderungen", COMMENTED: "💬", DISMISSED: "verworfen" };
@@ -13245,7 +13336,7 @@ const STR = {
 };
 $("#st-file")?.addEventListener("change", e => { const f = e.target.files && e.target.files[0]; if (f) STR.upload(f); });
 const _connLoad = CONN.load.bind(CONN);
-CONN.load = async function (quiet) { await _connLoad(quiet); if (!CONN.data) return; await CONN2.load(); SYSED.load(); DSV.load(); OD.load(); SP.load(); STR.load(); };
+CONN.load = async function (quiet) { await _connLoad(quiet); if (!CONN.data) return; await CONN2.load(); SYSED.load(); DSV.load(); ZG.load(); OD.load(); SP.load(); STR.load(); };
 
 async function loadStatus() {
   try { P2.status = await (await fetch("/j/status", { cache: "no-store" })).json(); autoShowPanels(P2.status); } catch {}
@@ -27283,7 +27374,7 @@ const SPOT = (() => {
   const tabsFor = () => rund() ? TABS.filter(t => t[0] === "ansicht") : S.geraet === "r1" ? TABS.filter(t => t[0] !== "umflashen" && t[0] !== "techo5") : TABS;
   /** Reiter TECHO5 (Sven 23.12.: „Echo ohne Android stabiler“, Schnellmenü und Fenster auch dort): Umbau vom PC + Jarvis-Add-on. */
   function techo5Html() {
-    const t = S.t5 || {}, gs = t.geraete || [], j = (S.d || {}).job;
+    const t = S.t5 || {}, gs = t.geraete || [], j = (S.d || {}).job, wg = (S.d || {}).wlan_gemerkt || "";
     const ein = t.eintrag || "https://github.com/Kirakodo/Jarvis_AMP/releases/download/techo5-addon/eintrag.json";
     const adr = t.adresse || location.origin;
     return (j ? jobCard(j) : "") + `<div class="r1-card"><h4>Echo Spot mit TECHO5 (ohne Android)</h4>
@@ -27304,8 +27395,8 @@ const SPOT = (() => {
       <p class="hint">WLAN nimmt Jarvis vom gemerkten WLAN (Reiter Umflashen). Startet TWRP nicht von selbst: Spot vom Strom, Lautstärke-leiser halten, Strom wieder an.</p></div>
       <div class="r1-card"><h4>WLAN für den Echo mit TECHO5</h4>
       <p class="hint">Steht der Echo mit TECHO5 ohne WLAN da? Jarvis trägt es über das USB-Kabel ein (nur der Schlüssel geht auf den Echo), startet ihn neu und prüft, ob er sich verbindet. Leer lassen: Jarvis nimmt das gemerkte WLAN oder das WLAN dieses PCs.</p>
-      <div class="wn-row"><input type="text" id="spot-t5-ssid" placeholder="WLAN-Name" maxlength="32" autocomplete="off" value="${E(S.t5ssid || "")}">
-        <input type="password" id="spot-t5-pw" placeholder="WLAN-Passwort" maxlength="63" autocomplete="new-password">
+      <div class="wn-row"><input type="text" id="spot-t5-ssid" placeholder="WLAN-Name" maxlength="32" autocomplete="off" value="${E(S.t5ssid || wg)}">
+        <input type="password" id="spot-t5-pw" placeholder="${wg ? "Passwort (leer = gemerkt)" : "WLAN-Passwort"}" maxlength="63" autocomplete="new-password">
         <button class="small-btn go" data-act="spot-t5-wlan" ${running() ? "disabled" : ""}>WLAN über USB eintragen</button></div></div>
       <div class="r1-card"><h4>Mit PC und USB-Kabel fertig einrichten</h4>
       <p class="hint">Macht Jarvis nach dem Umbau von selbst. Für einen Echo, der schon TECHO5 hat: Jarvis prüft das WLAN (trägt es sonst über USB ein), meldet den Echo in Home Assistant an, installiert und stellt das Jarvis-Add-on ein und stellt Uhr, Hintergrund und Sprache auf Jarvis.</p>
@@ -27761,11 +27852,13 @@ const SPOT = (() => {
     if (a === "spot-t5-copy") { try { await navigator.clipboard.writeText(b.dataset.u); toast("Kopiert."); } catch { toast(b.dataset.u); } return; }
     if (a === "spot-t5-start") {
       S.t5name = ($("#spot-t5-name")?.value || "Echo").trim() || "Echo";
+      S.t5ssid = ($("#spot-t5-ssid")?.value || "").trim();
+      const pw = $("#spot-t5-pw")?.value || "";
       const ziel = S.ziel || pick();
       if (!ziel) return toast("Kein PC/Knoten mit USB gefunden. Den Echo per USB an einen Raspberry Pi mit Jarvis stecken oder Jarvis am PC öffnen.", "warn");
       if (!(await jConfirm("Echo Spot auf TECHO5 umbauen?\n\nJarvis sichert zuerst alles (auch Android) auf den Computer, an dem der Echo steckt. Danach sind Android und die Jarvis-App auf dem Spot weg. Zurück geht hier mit „Zurück zu Android“.\n\nDauer 30–50 Minuten, nicht abstecken.",
         { title: "Echo Spot ohne Android", ok: "Ja, umbauen", danger: true }))) return;
-      const r = await post({ aktion: "techo5", ja: true, ziel, name: S.t5name });
+      const r = await post({ aktion: "techo5", ja: true, ziel, name: S.t5name, ssid: S.t5ssid, passwort: pw });
       if (r.fehler) return toast(r.fehler, "err");
       toast(r.meldung || "Läuft", "ok"); await load(false); tick(); return;
     }
@@ -31073,6 +31166,7 @@ const SETX = (() => {
   const slug = t => norm(t).replace(/\(.*?\)/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
   /* Verbindungen: Abschnitte nach Themen sortieren */
   const CONN_GROUPS = [
+    ["Meine Projekte", ["alle zugaenge"]],
     ["KI", ["externe ki", "claude"]],
     ["Nachrichten und Telefon", ["whatsapp", "sms", "telefon", "discord"]],
     ["Mail und Kalender", ["e-mail-konten", "google", "ical-kalender"]],
@@ -40260,6 +40354,47 @@ const TASTE = (() => {
   }
   setTimeout(() => { if (MODE === "pc") { warten(); melden(); } }, 2500);
   return { los };
+})();
+</script>
+<script>
+"use strict";
+/* ================= Am PC wie zuletzt öffnen (ZULETZT) =================
+   Sven (28.12.): „Jarvis soll sich merken, wie es zuletzt geöffnet war, und so wieder öffnen.“
+   Merkt sich die große Funktion ganz vorne (mit Reiter und Bildlauf) oder die offene Gruppen-Seite. Anzeige-Fenster und
+   Funktionen als Fenster stellt SHOW.load wieder her, Platz und Größe des Programmfensters assets/jarvis_fenster.py.
+   Nur am PC und nur beim normalen Start, nicht bei Widget-/Kurzbefehl-Aufrufen. */
+const ZULETZT = (() => {
+  const KEY = "jarvis.zuletzt", body = document.body;
+  const pc = () => !window.JarvisApp && !["mobile", "echo", "solo"].some(c => body.classList.contains(c));
+  let bereit = false, war = localStorage.getItem(KEY) || "";
+  const hoch = el => +getComputedStyle(el).zIndex || 0;
+  function jetzt() {
+    const p = document.getElementById("hub-pop"); if (p && !p.hidden) return { gruppe: p.dataset.h };
+    const f = VIEWS.FEATS.filter(f => VIEWS.isOpen(f.id) && !VIEWS.winOf(f.id)).sort((a, b) => hoch(VIEWS.el(b.id)) - hoch(VIEWS.el(a.id)))[0];
+    if (!f) return null;
+    const { tabs, scroll } = VIEWS.capture(VIEWS.el(f.id));
+    return { fn: f.id, st: { tabs, scroll } };
+  }
+  function merken() {
+    if (!bereit || !pc()) return;
+    try { const s = JSON.stringify(jetzt()); if (s !== war) { localStorage.setItem(KEY, s); war = s; } } catch {}
+  }
+  async function start() {
+    await Promise.race([PREFS_SYNC, new Promise(r => setTimeout(r, SYNC_MAX()))]);   // lädt der Abgleich neu, geht es erst danach los
+    try {
+      const z = JSON.parse(war || "null");
+      if (z && pc() && !FN_START && !jetzt()) {   // schon selbst etwas geöffnet: nicht dazwischenfunken
+        SFX.ruhe(3000);
+        if (z.gruppe && ACT(z.gruppe)) HUB.open(z.gruppe);
+        else if (z.fn && VIEWS.FE(z.fn)) VIEWS.open(z.fn, z.st);
+      }
+    } catch (e) { console.warn("ZULETZT", e); }
+    setTimeout(() => { bereit = true; }, 3000);   // Fenster baut sich noch auf (Reiter, Bildlauf)
+  }
+  setTimeout(start, 1300);
+  setInterval(merken, 2000);   // auch wenn der PC einfach ausgeht
+  addEventListener("pagehide", merken);
+  return { jetzt, merken, get bereit() { return bereit; } };
 })();
 </script>
 </body>
