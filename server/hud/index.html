@@ -12004,6 +12004,8 @@ function showAnswer(j) {
   if (j.audio && typeof AUD !== "undefined") AUD.voice(j.audio);
   if (j.diag && typeof DIAG !== "undefined") DIAG.voice(j.diag);
   const bm = { role: "assistant", content, time: nowTime(), via: "Jarvis" };
+  /* Lange Liste steht nur im Fenster (Server: liste_ins_fenster): Text merken, damit Rückfragen („erklär mir Punkt 3“) weiter gehen */
+  if (j.show && j.show.type === "text" && j.show.text && j.show.text.length > content.length) bm.fenster = String(j.show.text).slice(0, 4000);
   history.push(bm); saveHistory(); renderMessages(); mirrorMsg(bm);
   if (j.confirm) CONFIRM.show(j.confirm); else CONFIRM.hide();
   if (settings.voice) speak(j.say || content); else { miniPush({ text: j.say || content }); setCore(""); wake.resumeAfterSpeech(); if (lastVoice) startFollowup(); }
@@ -39163,6 +39165,7 @@ const FOLLOW = {
 }; }
 for (const k of ["fresh", "pick"]) { const f = CONV[k]; if (typeof f === "function") CONV[k] = function (...a) { if (typeof ATTACH !== "undefined" && ATTACH.list.length) { ATTACH.list = []; ATTACH.render(); } return f.apply(this, a); }; }
 /* Angehängte Dateien stehen im Verlauf, damit die KI später weiß, welches Bild/welche Datei gemeint ist */
+{ const _hc = histContent; histContent = function (m) { const t = _hc(m); return m.fenster ? t + "\n\n(Im Fenster gezeigt:)\n" + m.fenster : t; }; }
 { const _hc = histContent; histContent = function (m) {
   const c = _hc(m);
   return m.role === "user" && m.files && m.files.length ? c + `\n\n[Angehängt: ${m.files.map(f => "„" + f.name + "“").join(", ")}. Inhalt bei Bedarf mit dem Werkzeug dokument_fragen (Dateiname) nachlesen.]` : c;
