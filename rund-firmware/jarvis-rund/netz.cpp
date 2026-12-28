@@ -81,7 +81,7 @@ class Leitung {
     while (da < n) {
       int m = c->available() ? c->read(b + da, n - da) : 0;
       if (m > 0) { da += m; t = millis(); continue; }
-      if (!c->connected() && !c->available()) break;
+      if (!c->available() && (!c->connected() || WiFi.status() != WL_CONNECTED)) break;
       if (millis() - t > warteMs) break;
       vTaskDelay(1);
     }
@@ -126,7 +126,7 @@ class Leitung {
     int n = 0;
     while ((int32_t)(ende - millis()) > 0) {
       if (!c->available()) {
-        if (!c->connected()) return false;
+        if (!c->connected() || WiFi.status() != WL_CONNECTED) return false;  // WLAN weg: nicht den Rest der 45 s warten
         vTaskDelay(2);
         continue;
       }
@@ -406,32 +406,59 @@ static bool taktEinmal() {
   return true;
 }
 
+// WLAN neu verbinden. ganz = Funkteil aus und wieder an: hilft, wenn sich der Chip nach einem Router-Neustart festgefahren hat.
+static void wlanNeu(bool ganz) {
+  takt.zu();
+  WiFi.disconnect();
+  if (ganz) {
+    WiFi.mode(WIFI_OFF);
+    vTaskDelay(500);
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.setSleep(false);
+  }
+  WiFi.begin(einr.ssid.c_str(), einr.pw.length() ? einr.pw.c_str() : nullptr);
+}
+
 static void netzTask(void *) {
   uint32_t warte = 1000, wlanSeit = 0, start = millis();
+  uint32_t ohneServer = 0, serverPause = 180000;  // verbunden, aber der Server antwortet nicht: seit wann, und wann neu verbinden
+  int versuche = 0;
   String verbunden;
   for (;;) {
     if (!einr.ssid.length() || !einr.url.length()) { z.wlan = z.online = false; vTaskDelay(500); continue; }
     String soll = einr.ssid + "\n" + einr.pw;
     if (soll != verbunden) {
-      WiFi.disconnect();
-      WiFi.begin(einr.ssid.c_str(), einr.pw.length() ? einr.pw.c_str() : nullptr);
+      versuche++;
+      wlanNeu(versuche % 3 == 0);  // jeder dritte Versuch mit Funkteil-Neustart
       verbunden = soll;
       wlanSeit = millis();
-      takt.zu();
       stand = 0;
     }
     if (WiFi.status() != WL_CONNECTED) {
-      if (z.wlan) z.neuMalen = 1;
+      if (z.wlan) { z.neuMalen = 1; wlanSeit = millis(); }  // erst 20 s von selbst verbinden lassen
       z.wlan = z.online = false;
-      if (millis() - wlanSeit > 20000) verbunden = "";  // ganz neu verbinden
+      ohneServer = 0;
+      if (millis() - wlanSeit > 20000 && WiFi.scanComplete() != WIFI_SCAN_RUNNING) verbunden = "";  // ganz neu verbinden
       vTaskDelay(300);
     } else {
       if (!z.wlan) { z.wlan = true; z.neuMalen = 1; }
+      versuche = 0;
       if (taktEinmal()) {
         warte = 1000;
+        ohneServer = 0;
+        serverPause = 180000;
       } else {
         if (z.online && millis() - z.letzterServer > 40000) { z.online = false; z.neuMalen = 1; }
         stand = 0;
+        if (z.abgemeldet) ohneServer = 0;  // der Server hat geantwortet, das WLAN ist in Ordnung
+        else if (!ohneServer) ohneServer = millis();
+        else if (millis() - ohneServer > serverPause) {  // „verbunden“, aber es kommt nichts durch
+          versuche = 2;
+          verbunden = "";
+          ohneServer = 0;
+          serverPause = min<uint32_t>(serverPause * 2, 1800000);
+        }
         vTaskDelay(z.abgemeldet ? 15000 : warte);
         warte = min<uint32_t>(warte * 2, 15000);
       }

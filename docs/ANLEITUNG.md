@@ -2492,6 +2492,7 @@ Fenster **Echo Spot** → Reiter **Android oder TECHO5**:
 Am PC im Fenster **Echo Spot** (bzw. **Rabbit R1**) → Reiter **Ansicht**. Jede Änderung übernimmt das Gerät sofort, am Gerät selbst musst du nichts tun.
 - **Lichtring (Rand):** an/aus, Stil (Jarvis mit drehenden HUD-Segmenten, Alexa als glatter Ring, nur Segmente, Welle, Lichtpunkte), Verhalten beim Warten (aus, dezent, immer an), Breite, Helligkeit, Tempo, Glühen, Bewegung, gelber Ring bei Meldungen und eine Farbe je Zustand (hört zu, denkt, spricht, Mikrofon aus, Meldung, wartet, Lautstärke). Links in der Vorschau zeigt „Ring zeigen“ den Ring in jedem Zustand.
 - **Gerät (wie Alexa):** Nicht stören, Mikrofon aus, Bildschirm-Helligkeit, Lautstärke, Statuszeile, Schnellmenü per Wischen, Zurück per Wischen.
+- **Meldungen von oben einblenden** (Gruppe „Aufgaben & Meldungen“): aus = keine Hinweis-Fenster mehr am Gerät. Jarvis sagt Meldungen weiter an (still macht „Nicht stören“), der gelbe Ring bleibt. Geht auch am Gerät (Einstellungen → Meldungen von oben) und per Sprache: „Blende die Benachrichtigungen am Echo Spot aus“.
 - Was du am Gerät umstellst (z. B. Nicht stören), steht danach auch am PC. Beim R1 ist der Ring eckig und pulsiert statt zu drehen.
 - Per Sprache geht es auch, z. B. „Mach den Ring am Echo rot, wenn er zuhört“ oder „Stell den Ring auf Alexa-Stil“.
 - Lichtring am Rand im Jarvis-Stil: Cyan = Jarvis hört zu, denkt oder spricht. Rot = Mikrofon aus. Gelb = neue Meldung (antippen löscht sie). Farben und Stil stellst du am PC ein (siehe unten).
@@ -2501,6 +2502,10 @@ Am PC im Fenster **Echo Spot** (bzw. **Rabbit R1**) → Reiter **Ansicht**. Jede
 - Mute-Taste kurz = Mikrofon aus/an (wie bei Alexa), doppelt = Schnellmenü. Lässt sich unter Echo Spot → Tasten ändern.
 - Nicht stören: keine Töne und keine Ansagen. Wecker und Timer klingeln trotzdem. Ein laufender Timer steht oben am Rand.
 - Die Uhrzeit des Geräts wird beim Einrichten fest auf Europe/Berlin gestellt.
+
+### WLAN weg
+
+Geht das WLAN verloren, verbinden sich Echo Spot und R1 selbst wieder: nach 20 Sekunden der erste Versuch, bei jedem dritten wird das WLAN kurz aus- und eingeschaltet, danach immer weiter (höchstens 5 Minuten Pause). War beim Einschalten noch kein Netz da, lädt sich Jarvis, sobald der Server erreichbar ist.
 
 ### Updates am Echo
 
@@ -2567,6 +2572,8 @@ So geht es:
 
 - **Aussehen:** Knopf „Aussehen“ oder Designer → Rundes Display. Die Vorschau ist genau das Bild, das das Display bekommt.
 - **Neues WLAN oder neue Server-Adresse:** anstecken, eintragen, „WLAN und Server eintragen“. Das löscht nichts.
+- **Meldungen ausblenden:** Aussehen → „Meldungen von oben einblenden“ aus, oder „Blende die Benachrichtigungen auf dem runden Display aus“. Dann leuchtet das Display bei neuen Meldungen nicht auf und zeigt keinen Text.
+- **WLAN weg:** Das Display verbindet sich von selbst neu und startet dafür bei Bedarf sein Funkteil neu.
 - **Updates** kommen danach über WLAN (Knopf „Aktualisieren“).
 - **Display wird nicht gefunden:** BOOT gedrückt halten, kurz RESET drücken, BOOT loslassen, dann „Neu prüfen“.
 - **Sicherungen** liegen auf dem PC in `~/.openjarvis/rund/`.

@@ -642,6 +642,13 @@ r = h.spot_ansicht_set({"ring_stil": "segmente", "ring_farbe_mikro": "#ff00ff", 
 check(r["ansicht"]["ring_stil"] == "segmente" and r["ansicht"]["ring_farbe_mikro"] == "#ff00ff" and r["ansicht"]["echo_dnd"] is True
       and r["ansicht"]["ring_breite"] != 999 and h.spot_ansicht_get("spot")["ansicht"]["ring_stil"] == "jarvis",
       f"Ring/Gerät je Gerät (R1 eigene Werte), Grenzen geprüft ({r['ansicht']['ring_breite']})")
+r = h.spot_ansicht_set({"popups": "aus"}, geraet="r1")
+check(r["ansicht"]["popups"] is False and h.spot_ansicht_get("spot")["ansicht"]["popups"] is True and "toast.aus = popupsAus" in html
+      and 'z("popups", "Meldungen von oben"' in html, "Meldungen von oben je Gerät ausblendbar (PC, Sprache, am Gerät)")
+wlan = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "WlanWaechter.java").read_text(encoding="utf-8")
+check('android.permission.CHANGE_WIFI_STATE' in (ROOT / "android" / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
+      and '!"spot".equals(art) && !"r1".equals(art)' in wlan and "WlanWaechter.start(this)" in java and "selbstWeiter()" in java,
+      "App verbindet verlorenes WLAN selbst neu (nur Echo/R1) und lädt Jarvis, sobald der Server da ist")
 check('form()' in html and '<rect class="a"' in html and "body.echo.r1face { --eq-w: 100vw" in html, "R1: eckiger Ring und Fenster in voller Größe")
 check("JarvisApp.setGeraet(true)" in html and "public void setGeraet(boolean on)" in java and "geraetArt()" in java, "HUD schaltet die App in den Geräte-Modus (api 21)")
 bes = (ROOT / "android" / "app" / "src" / "main" / "java" / "de" / "devsven" / "jarvis" / "Besitzer.java").read_text(encoding="utf-8")

@@ -500,7 +500,7 @@ def _bloecke(b: Blatt, d: dict) -> list[tuple[float, object]]:
                 b.kasten(N / 2 - 100, y + 9, 200, 5, 2.5, b.matt, 60)
                 b.kasten(N / 2 - 100, y + 9, max(5, 200 * p), 5, 2.5, f)
             out.append((36, jahr))
-        elif was == "meldung" and a.get("meldungen") and d.get("meldung"):
+        elif was == "meldung" and a.get("meldungen") and a.get("popups", True) and d.get("meldung"):
             px, f = 22 * sk, farbe("meldung_farbe", b.akzent)
             for s in umbruch(b, d["meldung"], px, 330, b.art(), a.get("meldung_zeilen") or 2):
                 zeile(s, px, f)
