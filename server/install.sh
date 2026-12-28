@@ -128,6 +128,7 @@ busy "QR-Codes" leise "$UV" pip install --python openjarvis/.venv/bin/python --u
 busy "ESP-Geräte und ThinkKira" leise "$UV" pip install --python openjarvis/.venv/bin/python --upgrade meshtastic zeroconf || echo "  Hinweis: Meshtastic/ThinkKira-Zusatz nicht installiert (wird bei Bedarf nachgeladen)"
 # Root-Server per SSH (Fenster Server, server_* Werkzeuge, AMP hart beenden per SSH)
 busy "SSH für Root-Server" leise "$UV" pip install --python openjarvis/.venv/bin/python --upgrade asyncssh || echo "  Hinweis: SSH für Root-Server nicht installiert"
+busy "Datenbank-Zugänge" leise "$UV" pip install --python openjarvis/.venv/bin/python --upgrade pymysql || echo "  Hinweis: Datenbank-Zugänge (MySQL) nicht installiert"
 busy "Discord-Bots" leise "$UV" pip install --python openjarvis/.venv/bin/python --upgrade "discord.py[voice]>=2.7" davey PyNaCl || echo "  Hinweis: Discord-Bots nicht installiert (Jarvis holt es beim ersten Start nach)"
 # 3D-Scan: Modelle druckfertig machen (STL/3MF). trimesh braucht scipy (Glaetten) und networkx (Teile trennen).
 # Fehler hier stoeren nur den 3D-Scan.
