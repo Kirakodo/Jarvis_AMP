@@ -2598,9 +2598,9 @@ body.mobile #holo .ho-tag span{display:none}
       <div class="row"><label for="opt-boot">Start-Sequenz</label>
         <select id="opt-boot"><option value="auto">Automatisch (PC lang, Handy ganz kurz)</option><option value="lang">Lang mit System-Check</option><option value="kurz">Kurz</option><option value="aus">Aus</option></select></div>
       <div class="row"><label for="opt-boot-ton">Startton</label>
-        <select id="opt-boot-ton"><option value="reaktor">Reaktor (lädt auf und zündet)</option><option value="holo">Hologramm (gläserne Anzeigen)</option><option value="anzug">Anzug (Servos und Riegel)</option><option value="eigen">Eigene Melodie</option></select></div>
+        <select id="opt-boot-ton"><option value="m1">1 · Heldenriff (Hard Rock)</option><option value="m2">2 · Zündung (hart, baut sich auf)</option><option value="m3">3 · Hymne (zwei Gitarren)</option><option value="m4">4 · Blues-Rock (lässig)</option><option value="m5">5 · Cyber (Gitarre und Synthesizer)</option><option value="m6">6 · Wüste (Western-Gitarre)</option><option value="m7">7 · Kino-Epos (Streicher und Chor)</option><option value="m8">8 · Funk (rhythmisch)</option><option value="m9">9 · Metal-Galopp (schnell)</option><option value="m10">10 · Ruhig und klar (sanft)</option><option value="reaktor">Reaktor (lädt auf und zündet)</option><option value="holo">Hologramm (gläserne Anzeigen)</option><option value="anzug">Anzug (Servos und Riegel)</option><option value="eigen">Eigene Melodie</option></select></div>
       <div class="row" id="ton-eigen"><label id="ton-eigen-name">Eigene Melodie: keine</label><button class="small-btn" id="ton-eigen-neu">Hochladen</button><button class="small-btn" id="ton-eigen-weg" hidden>Entfernen</button><input type="file" id="ton-eigen-f" accept="audio/*,.m4a,.mp3,.wav,.ogg" hidden></div>
-      <p class="hint">Die Melodie liegt nur auf deinem Jarvis-Server und gilt nach dem Hochladen für PC und Handy. Am PC läuft sie, bis Jarvis spricht, am Handy nur die ersten 2 Sekunden.</p>
+      <p class="hint">Antippen einer Melodie spielt sie sofort vor. Die Auswahl gilt für dieses Gerät, am Handy läuft eine Kurzfassung. Eine eigene Melodie liegt nur auf deinem Jarvis-Server und gilt nach dem Hochladen für alle Geräte.</p>
       <button class="wide-btn" data-act="boot-test">Start-Sequenz jetzt ansehen</button>
       <div class="row"><label for="opt-ticker">Nachrichten-Laufband unten</label><input type="checkbox" class="switch" id="opt-ticker"></div>
       <button class="wide-btn" id="ds-look-reset">Aussehen zurücksetzen</button>
@@ -4892,7 +4892,7 @@ const DEFAULT_LAYOUT = {
   widthLeft: 300, widthRight: 400,
 };
 const DEFAULT_SETTINGS = { wake: true, voice: true, voiceName: "", rate: 1.05, autosend: true, geo: true, city: "Berlin", model: "", kiosk: false, mobile: "auto",
-  greet: "tageszeit", boot: "auto", bootTon: "reaktor", sfx: true, sfxVol: 0.6, uiClick: false, wakeWord: "Jarvis", wakeSens: 1, followup: 8, stille: 6, barge: true, bargeWake: false, quietFrom: "", quietTo: "", deviceName: "", ticker: true, briefing: true,
+  greet: "tageszeit", boot: "auto", bootTon: "m5", sfx: true, sfxVol: 0.6, uiClick: false, wakeWord: "Jarvis", wakeSens: 1, followup: 8, stille: 6, barge: true, bargeWake: false, quietFrom: "", quietTo: "", deviceName: "", ticker: true, briefing: true,
   wx: { forecast: true, radar: true, warn: true } };
 let TITLE = "Sir";
 
@@ -7904,7 +7904,7 @@ function setCore(state, text) {
   if (core) { const cn = "core " + coreState + (wake.on ? " wake" : ""); if (core.className !== cn) core.className = cn; }
   const sub = $("#core-sub"); if (sub) sub.textContent = ({ thinking: "VERARBEITE", speaking: "SPRICHT", listening: "HÖRT ZU" })[coreState] || (wake.on ? (wake.quiet ? "RUHEZEIT" : "WACHWORT AKTIV") : "BEREIT");
   const st = $("#core-status"); if (st) { st.className = "chip core-status " + (coreState || wake.on ? "on" : ""); $("#core-status-text").textContent = text; }
-  if (coreState === "speaking" || coreState === "listening") window.EIGENTON?.still();   // Melodie macht Platz für Stimme und Mikrofon
+  if (coreState === "speaking" || coreState === "listening") window.EIGENTON?.still(coreState === "speaking" ? 1.8 : 0.4);   // Melodie macht Platz für Stimme und Mikrofon
   if (typeof CORE_FX !== "undefined") CORE_FX.refreshColor();
   if (typeof miniPush !== "undefined") miniPush({ core: coreState });
 }
@@ -10914,33 +10914,41 @@ const STARTTON = (() => {
       osz(c, r, t + 0.21, { f: 880, f2: 1320, d: 0.24, v: 0.15, type: "triangle" });
     },
   };
-  /* eigen = hochgeladene Melodie (Modul EIGENTON). Fehlt sie oder lädt sie zu lange, klingt der Reaktor. */
-  const eigen = { hoch: (c, out) => EIGENTON.spiel(c, out, 0, () => reaktor.hoch(c, out, c.currentTime + 0.02)), fertig() {},
-    kurz: (c, out) => EIGENTON.spiel(c, out, 2.2, () => reaktor.kurz(c, out, c.currentTime + 0.02)) };
-  return { reaktor, holo, anzug, eigen, jetzt: () => ({ reaktor, holo, anzug, eigen })[settings.bootTon] || reaktor };
+  /* melodie = Musikdatei (Modul EIGENTON): m1 bis m10 fest eingebaut, eigen = hochgeladen. Fehlt sie oder lädt sie zu lange, klingt der Reaktor. */
+  const melodie = { hoch: (c, out) => EIGENTON.spiel(c, out, () => reaktor.hoch(c, out, c.currentTime + 0.02)), fertig() {},
+    kurz: (c, out) => EIGENTON.spiel(c, out, () => reaktor.kurz(c, out, c.currentTime + 0.02)) };
+  return { reaktor, holo, anzug, melodie, jetzt: () => EIGENTON.an() ? melodie : ({ reaktor, holo, anzug })[settings.bootTon] || reaktor };
 })();
 
-/* ================= Eigene Startmelodie (Sven 28.12.) =================
-   Die Datei liegt nur auf dem Server (data/startton), nie im öffentlichen Repo. Nach dem Hochladen übernimmt sie jedes Gerät einmal,
-   danach entscheidet wieder die Auswahl „Startton“ je Gerät. settings.bootTonV = Stand der Datei, den dieses Gerät kennt. */
+/* ================= Startmelodien (Sven 28.12.) =================
+   m1 bis m10: eigene Kompositionen in /assets/startton (N.m4a = PC, N-handy.m4a = Kurzfassung), Standard ist 5. Bau: extras/startton.
+   eigen: hochgeladene Datei, liegt nur auf dem Server (data/startton), nie im öffentlichen Repo. Nach dem Hochladen übernimmt sie
+   jedes Gerät einmal, danach entscheidet wieder die Auswahl „Startton“ je Gerät. settings.bootTonV = Stand der Datei, den dieses Gerät kennt. */
 const EIGENTON = window.EIGENTON = (() => {
-  let buf = null, bufV = "", lauf = null, info = { v: "", name: "" };
-  async function hol(v) {
-    if (!v) return null; if (buf && bufV === v) return buf;
-    const url = "/j/startton/datei?v=" + v; let r = null, k = null;
-    try { k = window.caches && await caches.open("jarvis-startton"); r = k && await k.match(url); } catch {}
+  const STD = "m5", fest = () => /^m([1-9]|10)$/.test(settings.bootTon || "");
+  /* Einmal: der alte Standard „Reaktor“ wird zur Melodie 5. Nur im Speicher, gesichert wird es mit der nächsten Änderung (kein Neuladen). */
+  if (!settings.bootTonStd) { if (!settings.bootTon || settings.bootTon === "reaktor") settings.bootTon = STD; settings.bootTonStd = 1; }
+  const fertig = new Map(); let lauf = null, info = { v: "", name: "" };
+  const quelle = () => fest() ? `/assets/startton/${settings.bootTon.slice(1)}${isMobileDev() ? "-handy" : ""}.m4a` : settings.bootTon === "eigen" && settings.bootTonV ? "/j/startton/datei?v=" + settings.bootTonV : "";
+  async function lade(url) {
+    let r = null, k = null;
+    if (url.startsWith("/j/")) try { k = window.caches && await caches.open("jarvis-startton"); r = k && await k.match(url); } catch {}
     if (!r) {
-      r = await fetch(url); if (!r.ok) return null;
+      r = await fetch(url); if (!r.ok) throw new Error("Ton " + r.status);
       try { if (k) { for (const alt of await k.keys()) await k.delete(alt); await k.put(url, r.clone()); } } catch {}
     }
-    buf = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(await r.arrayBuffer()); bufV = v;
-    return buf;
+    return new OfflineAudioContext(2, 1, 44100).decodeAudioData(await r.arrayBuffer());
   }
-  let bereit = settings.bootTon === "eigen" ? hol(settings.bootTonV).catch(() => null) : Promise.resolve(null);
-  /* max = höchstens so viele Sekunden (0 = ganz), am Ende weich ausblenden */
-  async function spiel(c, out, max, sonst) {
-    still(0.05); const ich = lauf = { g: null, s: null };
-    const b = await Promise.race([bereit, new Promise(r => setTimeout(r, 1200))]);
+  function hol() {
+    const url = quelle(); if (!url) return Promise.resolve(null);
+    if (!fertig.has(url)) { fertig.clear(); fertig.set(url, lade(url).catch(() => { fertig.delete(url); return null; })); }   // immer nur eine im Speicher
+    return fertig.get(url);
+  }
+  hol();
+  /* Hochgeladene Melodie am Handy höchstens 2,2 s, die eingebauten haben dort ihre eigene Kurzfassung */
+  async function spiel(c, out, sonst) {
+    still(0.05); const ich = lauf = { g: null, s: null }, max = !fest() && isMobileDev() ? 2.2 : 0;
+    const b = await Promise.race([hol(), new Promise(r => setTimeout(r, 1200))]);
     if (lauf !== ich) return; if (!b) { lauf = null; return sonst(); }
     const s = c.createBufferSource(), g = c.createGain(), t = c.currentTime + 0.02, d = max ? Math.min(max, b.duration) : b.duration;
     s.buffer = b; s.connect(g); g.connect(out); g.gain.setValueAtTime(1, t);
@@ -10954,13 +10962,13 @@ const EIGENTON = window.EIGENTON = (() => {
   function zeig() {
     const n = $("#ton-eigen-name"); if (!n) return;
     n.textContent = "Eigene Melodie: " + (info.v ? info.name : "keine"); $("#ton-eigen-weg").hidden = !info.v; $("#ton-eigen-neu").textContent = info.v ? "Andere hochladen" : "Hochladen";
-    $("#opt-boot-ton").value = settings.bootTon || "reaktor";
+    $("#opt-boot-ton").value = settings.bootTon || "m5";
   }
   function setz(j) {
     info = { v: j.v || "", name: j.name || "" };
     if (info.v && settings.bootTonV !== info.v) { settings.bootTon = "eigen"; settings.bootTonV = info.v; saveSettings(); }
-    else if (!info.v && settings.bootTon === "eigen") { settings.bootTon = "reaktor"; settings.bootTonV = ""; saveSettings(); }
-    if (info.v) bereit = hol(info.v).catch(() => null);
+    else if (!info.v && settings.bootTon === "eigen") { settings.bootTon = STD; settings.bootTonV = ""; saveSettings(); }
+    hol();
     zeig();
   }
   async function abgleich() { try { const r = await fetch("/j/startton", { cache: "no-store" }); if (r.ok) setz(await r.json()); } catch {} }
@@ -10970,14 +10978,14 @@ const EIGENTON = window.EIGENTON = (() => {
     try {
       const r = await fetch("/j/startton?name=" + encodeURIComponent(f.name), { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: f }), j = await r.json();
       if (!r.ok) return toast(j.detail || "Hochladen ging nicht", "err");
-      setz(j); toast("Startmelodie gespeichert, gilt für PC und Handy", "ok"); await bereit; SFX.play(isMobileDev() ? "bootKurz" : "boot");
+      setz(j); toast("Startmelodie gespeichert, gilt für PC und Handy", "ok"); await hol(); SFX.play(isMobileDev() ? "bootKurz" : "boot");
     } catch { toast("Hochladen ging nicht: Server nicht erreichbar", "err"); }
   }
   $("#ton-eigen-neu").onclick = () => $("#ton-eigen-f").click();
   $("#ton-eigen-f").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) hochladen(f); };
   $("#ton-eigen-weg").onclick = async () => { try { const r = await fetch("/j/startton", { method: "DELETE" }); if (r.ok) { still(); setz({}); } } catch { toast("Entfernen ging nicht", "err"); } };
   setTimeout(abgleich, 1500);   // nach dem Start, hält ihn nicht auf
-  return { spiel, still, abgleich, an: () => settings.bootTon === "eigen", da: () => !!info.v, laeuft: () => !!(lauf && lauf.s) };
+  return { spiel, still, abgleich, an: () => fest() || settings.bootTon === "eigen", fehlt: () => settings.bootTon === "eigen" && !info.v, laeuft: () => !!(lauf && lauf.s) };
 })();
 
 /* ================= Soundeffekte (im Browser erzeugt, keine Dateien) ================= */
@@ -12028,7 +12036,7 @@ async function startSequence() {
 
 /* ================= Einstellungen (Phase 1) ================= */
 function syncP1Settings() {
-  $("#opt-greet").value = settings.greet || "tageszeit"; $("#opt-boot").value = settings.boot || "auto"; $("#opt-boot-ton").value = settings.bootTon || "reaktor";
+  $("#opt-greet").value = settings.greet || "tageszeit"; $("#opt-boot").value = settings.boot || "auto"; $("#opt-boot-ton").value = settings.bootTon || "m5";
   $("#opt-sfx").checked = settings.sfx !== false; $("#opt-uiclick").checked = !!settings.uiClick; $("#opt-sfxvol").value = settings.sfxVol ?? 0.6;
   $("#opt-wakeword").value = settings.wakeWord || ""; $("#opt-wakesens").value = settings.wakeSens || 1;
   $("#opt-followup").value = settings.followup ?? 8; $("#opt-stille").value = settings.stille ?? 6; $("#opt-barge").checked = settings.barge !== false; $("#opt-barge-wake").checked = !!settings.bargeWake; $("#opt-quietfrom").value = settings.quietFrom || ""; $("#opt-quietto").value = settings.quietTo || "";
@@ -12037,7 +12045,7 @@ function syncP1Settings() {
   MIC.sync();
 }
 const bindSet = (id, key, conv = v => v, after) => { $(id).onchange = e => { settings[key] = conv(e.target.type === "checkbox" ? e.target.checked : e.target.value); saveSettings(); after && after(); }; };
-bindSet("#opt-greet", "greet"); bindSet("#opt-boot", "boot"); bindSet("#opt-boot-ton", "bootTon", v => v, () => { if (EIGENTON.an() && !EIGENTON.da()) toast("Noch keine eigene Melodie da. Bitte erst hochladen.", "warn"); else { EIGENTON.still(0.1); SFX.play(isMobileDev() ? "bootKurz" : "boot"); } }); bindSet("#opt-sfx", "sfx", v => v, () => QC.sync()); bindSet("#opt-uiclick", "uiClick"); bindSet("#opt-sfxvol", "sfxVol", Number, () => SFX.play("confirm"));
+bindSet("#opt-greet", "greet"); bindSet("#opt-boot", "boot"); bindSet("#opt-boot-ton", "bootTon", v => v, () => { if (EIGENTON.fehlt()) toast("Noch keine eigene Melodie da. Bitte erst hochladen.", "warn"); else { EIGENTON.still(0.1); SFX.play(isMobileDev() ? "bootKurz" : "boot"); } }); bindSet("#opt-sfx", "sfx", v => v, () => QC.sync()); bindSet("#opt-uiclick", "uiClick"); bindSet("#opt-sfxvol", "sfxVol", Number, () => SFX.play("confirm"));
 bindSet("#opt-wakeword", "wakeWord", v => v.trim().slice(0, 30), () => { buildWakeMatcher(); toast("Wachwort: „" + (settings.wakeWord || "Jarvis") + "“"); });
 bindSet("#opt-wakesens", "wakeSens", Number, () => { MIC.sync(); try { APPF.push(); } catch {} }); bindSet("#opt-followup", "followup", Number); bindSet("#opt-stille", "stille", Number);
 bindSet("#opt-barge", "barge"); bindSet("#opt-barge-wake", "bargeWake");

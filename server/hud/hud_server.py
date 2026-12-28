@@ -765,7 +765,7 @@ async def ui_version() -> JSONResponse:
 
 ASSETS = (HERE / "assets").resolve()
 ASSET_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
-               ".js": "text/javascript; charset=utf-8"}
+               ".js": "text/javascript; charset=utf-8", ".m4a": "audio/mp4"}
 
 
 @app.get("/assets/{name:path}")

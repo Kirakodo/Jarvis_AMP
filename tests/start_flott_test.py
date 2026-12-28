@@ -70,7 +70,12 @@ ok(j["name"] == "riff.wav" and len(j["v"]) == 16, "Melodie gespeichert, Name ohn
 r = c.get("/j/startton/datei?v=" + j["v"])
 ok(r.content == ton and r.headers["content-type"] == "audio/wav" and "immutable" in r.headers["cache-control"], "Melodie kommt unverändert zurück")
 ok(c.delete("/j/startton").json()["v"] == "" and c.get("/j/startton/datei").status_code == 404, "entfernt")
-ok('<option value="eigen">' in s and 'window.EIGENTON?.still()' in s, "eigene Melodie wählbar, macht Platz für die Stimme")
+ton_dir = ROOT / "server" / "hud" / "assets" / "startton"
+ok(all((ton_dir / f"{i}{z}.m4a").read_bytes()[4:8] == b"ftyp" and f'<option value="m{i}">' in s for i in range(1, 11) for z in ("", "-handy")), "10 Startmelodien wählbar, je PC- und Handy-Fassung")
+ok(all((ton_dir / f"{i}-handy.m4a").stat().st_size < 40_000 for i in range(1, 11)), "Handy-Fassungen klein und kurz")
+ok('bootTon: "m5"' in s and 'STD = "m5"' in s, "Melodie 5 ist Standard")
+ok(h.ASSET_TYPES[".m4a"] == "audio/mp4", "Server liefert die Melodien aus")
+ok('<option value="eigen">' in s and 'window.EIGENTON?.still(' in s, "eigene Melodie wählbar, macht Platz für die Stimme")
 
 if fehler:
     print("\nFEHLER:\n" + "\n".join(fehler))
