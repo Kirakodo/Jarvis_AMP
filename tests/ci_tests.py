@@ -3,8 +3,15 @@
 Warum: nacheinander brauchte Windows ~35 Min. (jeder Test ~30-60 s, vor allem der Start von hud_server.py).
 Aufgeteilt auf mehrere Runner läuft alles gleichzeitig: jeder Teil braucht nur wenige Minuten.
 
+Tempo (28.12.2026, Ziel: höchstens 15 Min. je Lauf):
+- hud_server.py wird je Runner nur einmal übersetzt (tests/ci_schnell/sitecustomize.py), vorher bei jedem Test neu.
+- Es laufen nur Tests, die zu den geänderten Dateien gehören (auswahl()), auf so vielen Runnern wie nötig (--plan).
+- Dauer je Test: gemessene Werte in tests/ci_zeiten.json, sonst s=. Auffrischen: Logs der Teile (gh api …/jobs/ID/logs)
+  in einen Ordner legen, dann python tests/ci_tests.py --zeiten-aus ORDNER
+
 Aufruf:
   python tests/ci_tests.py --teil 1 --von 10     # Teil 1 von 10 (so in .github/workflows/pc-client.yml)
+  python tests/ci_tests.py --plan dateien.txt    # geänderte Dateien -> welche Tests, wie viele Runner (für GitHub)
   python tests/ci_tests.py                       # alles nacheinander (lokal)
   python tests/ci_tests.py --liste --teil 2 --von 10   # nur zeigen, was Teil 2 machen würde
 
@@ -17,11 +24,15 @@ Zusätzliche pip-Pakete gehören in tests/ci-requirements.txt (wird einmal je Ru
 from __future__ import annotations
 
 import argparse
+import json
+import math
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -249,6 +260,105 @@ TESTS: list[dict] = [
 ]
 
 
+ZEITEN = ROOT / "tests" / "ci_zeiten.json"
+JE_RUNNER = 330             # so viele Test-Sekunden soll ein Runner höchstens bekommen (dazu ~3 Min. Vorbereitung)
+MAX_RUNNER = {"windows": 9, "linux": 5}   # GitHub lässt 20 Runner gleichzeitig zu, Pi-Image und Installer brauchen auch welche
+
+# Betrifft keinen Test
+OHNE_TEST = re.compile(r"^(docs/|\.claude/)|\.(md|png|jpe?g|gif|webp|svg)$")
+# Betrifft alle: HUD und Server stecken in fast jedem Test, dazu der Testlauf selbst
+ALLE = re.compile(r"^(server/|tests/ci|\.github/workflows/pc-client\.yml$)")
+
+
+def _texte(t: dict) -> str:
+    """Quelltext eines Tests samt der Hilfsdateien aus tests/, die er nennt."""
+    offen = [ROOT / x for c in t["cmd"] for x in c if x.startswith("tests/")]
+    text, fertig = " ".join(x for c in t["cmd"] for x in c), set()
+    while offen:
+        p = offen.pop()
+        if p in fertig or not p.is_file():
+            continue
+        fertig.add(p)
+        neu = p.read_text(encoding="utf-8", errors="replace")
+        text += "\n" + p.name + "\n" + neu
+        offen += [h for h in HELFER if h not in fertig and re.search(rf"\b{re.escape(h.stem)}\b", neu)]
+    return text
+
+
+HELFER = [p for p in (ROOT / "tests").rglob("*") if p.suffix in (".py", ".js", ".sh", ".ps1") and "_test" not in p.stem
+          and not p.name.startswith("ci_") and p.parent.name != "ci_schnell"]
+
+
+def auswahl(dateien: list[str]) -> list[int] | None:
+    """Nummern der Tests, die zu den geänderten Dateien gehören. None = alle (im Zweifel immer alle)."""
+    dateien = [d for d in dateien if d.strip()]
+    if not dateien:
+        return None
+    dateien = [d for d in dateien if not OHNE_TEST.search(d)]
+    if any(ALLE.search(d) for d in dateien):
+        return None
+    if not dateien:
+        return []
+    treffer = {0}   # der Starttest läuft immer mit
+    for i, t in enumerate(TESTS):
+        text = _texte(t)
+        for d in dateien:
+            ordner = "" if d.startswith("tests/") or "/" not in d else d.split("/")[0]
+            if Path(d).name in text or (ordner and re.search(rf"[\"'/]{re.escape(ordner)}[\"'/]", text)):
+                treffer.add(i)
+                break
+    return sorted(treffer)
+
+
+def dauer(t: dict, system: str) -> float:
+    gemessen = _zeiten().get(t["name"], {}).get(system)
+    return gemessen if gemessen is not None else t.get("s", 40)
+
+
+def _zeiten(_merker: dict = {}) -> dict:  # noqa: B006
+    if not _merker:
+        _merker["z"] = json.loads(ZEITEN.read_text(encoding="utf-8")) if ZEITEN.exists() else {}
+    return _merker["z"]
+
+
+def plan(datei_liste: str) -> int:
+    """Schreibt für GitHub: testen=ja/nein, nur=Nummern (leer = alle), matrix=Runner."""
+    nr = auswahl(Path(datei_liste).read_text(encoding="utf-8").splitlines())
+    matrix = []
+    for system in ("windows", "linux"):
+        meine = [t for i, t in enumerate(TESTS) if (nr is None or i in nr) and t.get("on") in (None, system)]
+        if meine:
+            von = min(MAX_RUNNER[system], len(meine), math.ceil(sum(dauer(t, system) for t in meine) / JE_RUNNER) or 1)
+            os_name = "windows-latest" if system == "windows" else "ubuntu-latest"
+            matrix += [{"os": os_name, "von": von, "teil": k + 1} for k in range(von)]
+    print("alle Tests" if nr is None else "Nur diese Tests:\n" + "\n".join(f" - {TESTS[i]['name']}" for i in nr), file=sys.stderr)
+    print("testen=" + ("ja" if matrix else "nein"))
+    print("nur=" + ("" if nr is None else ",".join(map(str, nr))))
+    print("matrix=" + json.dumps({"include": matrix}))
+    return 0
+
+
+def zeiten_aus(ordner: str) -> int:
+    """Gemessene Sekunden aus Job-Logs übernehmen (längster Wert je Test und System)."""
+    neu: dict[str, dict] = {}
+    namen = {t["name"] for t in TESTS}
+    for log in sorted(Path(ordner).iterdir()):
+        text = log.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"Teil \d+/\d+ auf (Windows|Linux)", text)
+        if not m:
+            continue
+        for sek, name in re.findall(r"  (?:OK |WACKELIG) +([\d.]+) s  (.+)", text):
+            if name.strip() in namen:
+                e = neu.setdefault(name.strip(), {})
+                e[m[1].lower()] = max(e.get(m[1].lower(), 0), round(float(sek)))
+    alt = {k: v for k, v in _zeiten().items() if k in namen}
+    for k, v in neu.items():
+        alt[k] = {**alt.get(k, {}), **v}
+    ZEITEN.write_text(json.dumps(alt, ensure_ascii=False, indent=0, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"{len(neu)} Tests gemessen, {len(namen - set(alt))} ohne Messwert")
+    return 0
+
+
 def passt(t: dict) -> bool:
     on = t.get("on")
     return on is None or (on == "windows") == WIN
@@ -263,10 +373,11 @@ def verteilen(tests: list[dict], n: int) -> list[list[dict]]:
     """Längste zuerst auf den gerade kürzesten Teil legen, damit alle Teile etwa gleich lang sind."""
     teile: list[list[dict]] = [[] for _ in range(n)]
     summe = [0] * n
-    for t in sorted(tests, key=lambda t: -t.get("s", 40)):
+    system = "windows" if WIN else "linux"
+    for t in sorted(tests, key=lambda t: -dauer(t, system)):
         i = summe.index(min(summe))
         teile[i].append(t)
-        summe[i] += t.get("s", 40)
+        summe[i] += dauer(t, system)
     reihenfolge = {id(t): k for k, t in enumerate(tests)}
     return [sorted(p, key=lambda t: reihenfolge[id(t)]) for p in teile]
 
@@ -284,11 +395,20 @@ def ausfuehren(t: dict) -> bool:
 
 
 def main() -> int:
+    for strom in (sys.stdout, sys.stderr):   # Windows schreibt sonst Umlaute kaputt ins Log (--zeiten-aus liest es)
+        strom.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
     ap.add_argument("--teil", type=int, default=1)
     ap.add_argument("--von", type=int, default=1)
     ap.add_argument("--liste", action="store_true", help="nur anzeigen, nichts ausführen")
+    ap.add_argument("--nur", default="", help="Nummern der Tests aus --plan (leer = alle)")
+    ap.add_argument("--plan", metavar="DATEI", help="Liste geänderter Dateien -> Tests und Runner")
+    ap.add_argument("--zeiten-aus", metavar="ORDNER", help="gemessene Sekunden aus Job-Logs übernehmen")
     a = ap.parse_args()
+    if a.plan:
+        return plan(a.plan)
+    if a.zeiten_aus:
+        return zeiten_aus(a.zeiten_aus)
     if not 1 <= a.teil <= a.von:
         print("--teil muss zwischen 1 und --von liegen")
         return 2
@@ -297,10 +417,11 @@ def main() -> int:
     if fehlt:
         print("::error::Test-Datei fehlt: " + "; ".join(fehlt))
         return 1
-    aktiv = [t for t in TESTS if passt(t) and (not t.get("optional") or datei(t).exists())]
+    nur = {int(x) for x in a.nur.split(",") if x}
+    aktiv = [t for i, t in enumerate(TESTS) if (not nur or i in nur) and passt(t) and (not t.get("optional") or datei(t).exists())]
     meine = verteilen(aktiv, a.von)[a.teil - 1]
     print(f"Teil {a.teil}/{a.von} auf {platform.system()}: {len(meine)} von {len(aktiv)} Tests, "
-          f"geschätzt {sum(t.get('s', 40) for t in meine)} s (Windows-Werte)")
+          f"geschätzt {sum(dauer(t, 'windows' if WIN else 'linux') for t in meine):.0f} s")
     if a.liste:
         for t in meine:
             print(" -", t["name"])
@@ -308,14 +429,18 @@ def main() -> int:
 
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
     os.environ.setdefault("PYTHONUNBUFFERED", "1")  # sonst fehlt bei os._exit() die Ausgabe, auch die Fehlermeldung
+    # hud_server.py nur einmal übersetzen, alle weiteren Tests nehmen das fertige Ergebnis
+    schnell = tempfile.mkdtemp(prefix="ci-bytecode-")
+    os.environ["CI_BYTECODE_DIR"] = schnell
+    os.environ["PYTHONPATH"] = os.pathsep.join(x for x in (str(ROOT / "tests" / "ci_schnell"), os.environ.get("PYTHONPATH")) if x)
     rot, zeiten = [], []
     for t in meine:
         print(f"::group::{t['name']}", flush=True)
         t0 = time.monotonic()
         ok = ausfuehren(t)
-        dauer = time.monotonic() - t0
+        gebraucht = time.monotonic() - t0
         print("::endgroup::", flush=True)
-        zeiten.append((t["name"], dauer, ok))
+        zeiten.append((t["name"], gebraucht, ok))
         if not ok:
             print(f"ROT im ersten Versuch: {t['name']}", flush=True)
             rot.append(t["name"])
@@ -335,15 +460,18 @@ def main() -> int:
     for name in rot:   # erst hier als Fehler melden: sonst steht bei einem grünen Lauf trotzdem „ROT“ auf der Seite
         print(f"::error::ROT: {name}", flush=True)
 
+    gesamt = sum(x[1] for x in zeiten)
+    if gesamt > 600:
+        print(f"::warning::Dieser Teil brauchte {gesamt / 60:.0f} Min. (Ziel: unter 10). Zeiten auffrischen: --zeiten-aus, siehe tests/ci_tests.py", flush=True)
     print("\nErgebnis:")
-    for name, dauer, ok in zeiten:
-        print(f"  {'OK ' if ok else 'WACKELIG' if name in wackelig else 'ROT'} {dauer:6.1f} s  {name}")
+    for name, dauer_s, ok in zeiten:
+        print(f"  {'OK ' if ok else 'WACKELIG' if name in wackelig else 'ROT'} {dauer_s:6.1f} s  {name}")
     zf = os.environ.get("GITHUB_STEP_SUMMARY")
     if zf:
         with open(zf, "a", encoding="utf-8") as f:
             f.write(f"### Teil {a.teil}/{a.von} ({platform.system()})\n\n| | Test | Sekunden |\n|---|---|---|\n")
-            for name, dauer, ok in zeiten:
-                f.write(f"| {'✅' if ok else '⚠️ wackelig' if name in wackelig else '❌'} | {name} | {dauer:.0f} |\n")
+            for name, dauer_s, ok in zeiten:
+                f.write(f"| {'✅' if ok else '⚠️ wackelig' if name in wackelig else '❌'} | {name} | {dauer_s:.0f} |\n")
     return 1 if rot else 0
 
 

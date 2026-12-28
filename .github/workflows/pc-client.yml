@@ -2,10 +2,10 @@
 # Hintergrund: am 09./11.12.2026 brach der HUD-Server am PC beim Start ab ("no such table: kv"),
 # das Auto-Update konnte sich danach nicht mehr selbst reparieren.
 #
-# Tempo (18.12.2026): früher liefen alle Tests nacheinander, Windows brauchte 35-60 Min.
-# Jetzt: Liste in tests/ci_tests.py, aufgeteilt auf 8 Windows- und 3 Linux-Runner, die gleichzeitig laufen
-# (je ~5 Min.), Pakete aus dem pip-Cache. Ändert ein PR nur android/, docs/ oder Texte/Bilder, laufen die
-# Tests gar nicht. Für den Branch-Schutz zählt der Check "PC-Client fertig" (sammelt alle Teile ein).
+# Tempo (Ziel: höchstens 15 Min.): Liste in tests/ci_tests.py. "Betroffen?" sucht zu den geänderten Dateien die passenden
+# Tests heraus und bestellt nur so viele Runner wie nötig; sie laufen gleichzeitig. Nur Doku/Bilder: keine Tests.
+# hud_server.py steckt in fast allen Tests: ändert sie sich, laufen alle, übersetzt wird sie aber nur einmal je Runner.
+# main prüft immer alles (außer nur Doku/Bilder). Für den Branch-Schutz zählt der Check "PC-Client fertig".
 # Neuer Test: in tests/ci_tests.py eintragen, nicht hier.
 name: PC-Client Starttest
 
@@ -31,45 +31,39 @@ jobs:
     timeout-minutes: 5
     outputs:
       testen: ${{ steps.pruefen.outputs.testen }}
+      nur: ${{ steps.pruefen.outputs.nur }}
+      matrix: ${{ steps.pruefen.outputs.matrix }}
     steps:
+      - uses: actions/checkout@v6
       - id: pruefen
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          VOR: ${{ github.event.before }}
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "testen=ja" >> "$GITHUB_OUTPUT"; exit 0; fi
-          gh api "repos/${{ github.repository }}/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename' > dateien.txt
+          R="repos/$GITHUB_REPOSITORY"; NAMEN='.filename, (.previous_filename // empty)'
+          # Klappt die Abfrage nicht, bleibt die Liste leer: dann laufen alle Tests.
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) gh api "$R/pulls/$PR/files?per_page=100" --paginate --jq ".[] | $NAMEN" > dateien.txt || : > dateien.txt ;;
+            push)
+              gh api "$R/compare/$VOR...$GITHUB_SHA" --jq ".files[] | $NAMEN" > dateien.txt || : > dateien.txt
+              [ "$(wc -l < dateien.txt)" -lt 300 ] || : > dateien.txt   # GitHub nennt höchstens 300: Liste unvollständig
+              # main prüft alles, außer es sind nur Doku/Bilder
+              [ "$(python3 tests/ci_tests.py --plan dateien.txt 2>/dev/null | head -1)" = "testen=nein" ] || : > dateien.txt ;;
+            *) : > dateien.txt ;;
+          esac
           cat dateien.txt
-          # Nur wenn ALLE Dateien hierzu passen, werden die PC-Tests übersprungen (sie lesen diese Dateien nicht).
-          if [ -s dateien.txt ] && ! grep -vqE '^(android/|docs/|\.claude/)|\.(md|png|jpe?g|gif|webp|svg)$' dateien.txt; then
-            echo "Nur App/Doku/Bilder geändert: PC-Tests nicht nötig."; echo "testen=nein" >> "$GITHUB_OUTPUT"
-          else
-            echo "testen=ja" >> "$GITHUB_OUTPUT"
-          fi
+          python3 tests/ci_tests.py --plan dateien.txt | tee -a "$GITHUB_OUTPUT"
 
   start:
     name: Start (${{ matrix.os }}, Teil ${{ matrix.teil }}/${{ matrix.von }})
     needs: aenderungen
     if: needs.aenderungen.outputs.testen == 'ja'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45  # normal 15-27 Min.; ein langsamer Windows-Läufer kam am 27.12.2026 über 30
+    timeout-minutes: 30  # normal unter 10 Min.; ein langsamer Windows-Läufer braucht auch mal das Doppelte
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { os: windows-latest, von: 10, teil: 1 }
-          - { os: windows-latest, von: 10, teil: 2 }
-          - { os: windows-latest, von: 10, teil: 3 }
-          - { os: windows-latest, von: 10, teil: 4 }
-          - { os: windows-latest, von: 10, teil: 5 }
-          - { os: windows-latest, von: 10, teil: 6 }
-          - { os: windows-latest, von: 10, teil: 7 }
-          - { os: windows-latest, von: 10, teil: 8 }
-          - { os: windows-latest, von: 10, teil: 9 }
-          - { os: windows-latest, von: 10, teil: 10 }
-          - { os: ubuntu-latest, von: 3, teil: 1 }
-          - { os: ubuntu-latest, von: 3, teil: 2 }
-          - { os: ubuntu-latest, von: 3, teil: 3 }
+      matrix: ${{ fromJSON(needs.aenderungen.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -88,7 +82,7 @@ jobs:
         # Der Paketserver hing am 27.12.2026 15 Minuten: nach 5 Minuten geht es ohne ffmpeg weiter
         run: sudo timeout -k 10 300 apt-get -o Acquire::http::Timeout=20 -o Acquire::Retries=2 install -y ffmpeg >/dev/null || echo "ffmpeg nicht installiert, Video-Teil wird übersprungen"
       - name: Tests (Teil ${{ matrix.teil }}/${{ matrix.von }})
-        run: python tests/ci_tests.py --teil ${{ matrix.teil }} --von ${{ matrix.von }}
+        run: python tests/ci_tests.py --teil ${{ matrix.teil }} --von ${{ matrix.von }} --nur "${{ needs.aenderungen.outputs.nur }}"
 
   fertig:
     # Ein einziger Check für den Branch-Schutz: grün, wenn alle Teile grün sind oder nichts zu testen war.

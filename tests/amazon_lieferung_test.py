@@ -162,7 +162,8 @@ async def main():
 
     A, B, C = "302-1000001-1000001", "302-2000002-2000002", "302-3000003-3000003"
     ablegen("Bestellt: „Muster USB-C Kabel, 2 m, schwarz...“ und 2 weitere Artikel", f"Ankunft {lang(tag(3))}\nBestellnr. {A}", stunden=30, ordner="Einkauf")
-    ablegen("Bestellt: „Wasserkocher Edelstahl“", f"<html><body><p>Ankunft</p><h2>morgen</h2><a href='x'>Bestellnr. {B}</a></body></html>", stunden=0.5, konto=I, html=True)
+    # Mail von eben: „morgen“ zählt ab dem Mail-Datum, eine halbe Stunde früher wäre kurz nach Mitternacht noch gestern
+    ablegen("Bestellt: „Wasserkocher Edelstahl“", f"<html><body><p>Ankunft</p><h2>morgen</h2><a href='x'>Bestellnr. {B}</a></body></html>", konto=I, html=True)
     ablegen("Versendet: „Gewinnspiel“", f"Ankunft heute Bestellnr. {C}", ordner="Spam")
     ablegen("Versendet: „Trick“", "Ankunft heute", von="Amazon.de <service@amazon.betrug.example>")
     frisch()

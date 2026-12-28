@@ -30,14 +30,56 @@ permissions:
   contents: write
 
 jobs:
+  umfang:
+    # Volle Matrix nur, wenn sich am Installer selbst etwas ändert. Kommt nur ein neues HUD (main), reicht je eine
+    # Installation auf x64 und ARM64; das macht Runner für die anderen Läufe frei.
+    name: Umfang
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      linux: ${{ steps.u.outputs.linux }}
+      e2e: ${{ steps.u.outputs.e2e }}
+    steps:
+      - id: u
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VOR: ${{ github.event.before }}
+          ALLE: >-
+            [
+            {"os": "windows-2022", "shell": "powershell", "quelle": "github"},
+            {"os": "windows-2022", "shell": "powershell", "quelle": "lokal"},
+            {"os": "windows-2022", "shell": "pwsh", "quelle": "github"},
+            {"os": "windows-2022", "shell": "pwsh", "quelle": "lokal"},
+            {"os": "windows-11-arm", "shell": "powershell", "quelle": "github"},
+            {"os": "windows-11-arm", "shell": "powershell", "quelle": "lokal"},
+            {"os": "windows-11-arm", "shell": "pwsh", "quelle": "github"},
+            {"os": "windows-11-arm", "shell": "pwsh", "quelle": "lokal"},
+            {"os": "windows-2022", "shell": "powershell", "quelle": "github-gnutar"}
+            ]
+        run: |
+          klein=nein
+          if [ "$GITHUB_EVENT_NAME" = push ] \
+            && gh api "repos/$GITHUB_REPOSITORY/compare/$VOR...$GITHUB_SHA" --jq '.files[] | .filename, (.previous_filename // empty)' > dateien.txt \
+            && [ -s dateien.txt ] && [ "$(wc -l < dateien.txt)" -lt 300 ] \
+            && ! grep -qE '^(client/|server/tts/|tests/installer_checks_test\.ps1|\.github/workflows/pc-installer\.yml)' dateien.txt; then klein=ja; fi
+          echo "Nur das HUD ist neu: $klein"
+          if [ $klein = ja ]; then
+            echo 'linux=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+            jq -c '{include: map(select(.shell == "powershell" and .quelle == "github"))}' <<< "$ALLE" | sed 's/^/e2e=/' | tee -a "$GITHUB_OUTPUT"
+          else
+            echo 'linux=["ubuntu-latest", "ubuntu-24.04-arm"]' >> "$GITHUB_OUTPUT"
+            jq -c '{include: .}' <<< "$ALLE" | sed 's/^/e2e=/' | tee -a "$GITHUB_OUTPUT"
+          fi
+
   linux:
     name: Linux-Installer (${{ matrix.os }})
+    needs: umfang
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm]
+        os: ${{ fromJSON(needs.umfang.outputs.linux) }}
     steps:
       - uses: actions/checkout@v6
       - name: Skripte ohne Syntaxfehler
@@ -85,21 +127,12 @@ jobs:
     # Ganze Installation wie beim Nutzer: x64 und ARM64, PowerShell 5.1 und 7, echter GitHub-Download und lokale Quelle,
     # dazu ein Lauf mit GNU-tar (Git for Windows) vorne im PATH. Die Installationsdatei entsteht erst, wenn alle gruen sind.
     name: E2E ${{ matrix.os }} / ${{ matrix.shell }} / ${{ matrix.quelle }}
+    needs: umfang
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { os: windows-2022, shell: powershell, quelle: github }
-          - { os: windows-2022, shell: powershell, quelle: lokal }
-          - { os: windows-2022, shell: pwsh, quelle: github }
-          - { os: windows-2022, shell: pwsh, quelle: lokal }
-          - { os: windows-11-arm, shell: powershell, quelle: github }
-          - { os: windows-11-arm, shell: powershell, quelle: lokal }
-          - { os: windows-11-arm, shell: pwsh, quelle: github }
-          - { os: windows-11-arm, shell: pwsh, quelle: lokal }
-          - { os: windows-2022, shell: powershell, quelle: github-gnutar }
+      matrix: ${{ fromJSON(needs.umfang.outputs.e2e) }}
     env:
       SHELL_ART: ${{ matrix.shell }}
       QUELLE: ${{ matrix.quelle }}
