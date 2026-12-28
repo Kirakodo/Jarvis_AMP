@@ -3728,6 +3728,30 @@ body.mobile #holo .ho-tag span{display:none}
     </div>
     </section>
 
+    <section class="set-sec conn-in" data-scope="all" data-sec="c-google-dienste">
+    <h3>Google-Dienste</h3>
+    <p class="hint set-intro">Kontakte, Routen, Orte, YouTube und Google Drive.</p>
+    <div class="conn-sec" id="gx-sec">
+      <div class="conn-grid">
+        <div><label>Dein Zuhause für Routen (leer = Zuhause aus Home Assistant)</label><input type="text" data-f="gm_zuhause" placeholder="Straße 1, 12345 Ort" autocomplete="off"></div>
+        <div><label>So viele Minuten vor dem Termin da sein (Standard 10)</label><input type="text" data-f="gm_puffer" placeholder="10" inputmode="numeric"></div>
+        <div><label>Diese Drive-Ordner auslassen (mit Komma)</label><input type="text" data-f="gd_skip" placeholder="Privat"></div>
+      </div>
+      <div class="row"><label>Ans Losfahren erinnern<small>Push kurz vorher, wenn beim Termin ein Ort steht. Rechnet den Verkehr ein.</small></label><input type="checkbox" class="switch" data-f="gm_los" data-default="1"></div>
+      <div class="row"><label>Kostenbremse für Routen und Orte<small>Hört vor dem Ende der freien Abfragen im Monat auf, damit Google nichts berechnet.</small></label><input type="checkbox" class="switch" data-f="gm_bremse" data-default="1"></div>
+      <div class="row"><label>Kontakte ins Gehirn<small>Name, Spitzname, Firma und Geburtstag. Nummern und Adressen nicht.</small></label><input type="checkbox" class="switch" data-f="gx_kontakte_lernen" data-default="1"></div>
+      <div class="row"><label>Aus Google Drive lernen<small>Dokumente, Tabellen, PDFs. Fotos und Videos nicht.</small></label><input type="checkbox" class="switch" data-f="gd_learn" data-default="1"></div>
+      <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="gd-sync">Drive jetzt abgleichen</button><button class="small-btn" data-act="conn-open" data-head="Google Kalender">Zugangsdaten…</button><span class="st"></span></div>
+      <div class="hint" id="gd-info"></div>
+      <details><summary>Was kann ich sagen?</summary><ol>
+        <li>Kontakte: „Ruf Mama an“, „Nummer von Thomas“, „Wer hat bald Geburtstag?“, „Mama ist Petra Müller“, „Schreib Thomas eine Mail“.</li>
+        <li>Routen: „Wie lange brauche ich nach Potsdam?“, „Wann muss ich los?“, „Wann muss ich zum Zahnarzt los?“.</li>
+        <li>Orte: „Wo ist die nächste offene Apotheke?“, „Wie lange hat Rewe offen?“.</li>
+        <li>YouTube: „Neue Videos von meinen Abos“, „Zeig meine YouTube-Playlists“, „Füg das Lied … zu meiner YouTube-Playlist Musik hinzu“.</li>
+        <li>Google Drive: „Such in Google Drive nach Mietvertrag“, „Lerne aus Google Drive“, „Stand von Google Drive“.</li></ol></details>
+    </div>
+    </section>
+
     <section class="set-sec conn-in" data-scope="all" data-sec="c-daten-labor">
     <h3>Daten-Labor</h3>
     <p class="hint set-intro">Daten sammeln und auswerten (Pandas, Diagramme, Netze).</p>
@@ -4259,8 +4283,8 @@ body.mobile #holo .ho-tag span{display:none}
     <h3>E-Mail-Konten</h3>
     <p class="hint set-intro">Adresse, Passwort und Server je Postfach.</p>
     <div id="mk-zd-slot"></div>
-    <h3>Google Kalender und Google Tasks</h3>
-    <p class="hint set-intro">Termine lesen und eintragen, in Google Tasks Details, Unteraufgaben und neue Listen anlegen.</p>
+    <h3>Google Kalender, Tasks, Kontakte, YouTube und Drive</h3>
+    <p class="hint set-intro">Eine Anmeldung für alle fünf. Routen und Orte brauchen dazu einen Maps-Schlüssel (nächster Abschnitt).</p>
     <div class="conn-sec">
     <div class="conn-grid">
       <div><label>Client-ID</label><input type="text" data-f="gcal_client_id" placeholder="….apps.googleusercontent.com" autocomplete="off"></div>
@@ -4268,6 +4292,12 @@ body.mobile #holo .ho-tag span{display:none}
     </div>
     <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="g-auth">Mit Google verbinden…</button><button class="small-btn" data-act="c2-clear" data-fields="gcal_refresh_token">Verbindung trennen</button><span class="st" id="g-st"></span></div>
     <p class="hint" id="g-tasks" hidden></p>
+    <div class="hint" id="g-dienste" hidden></div>
+    <div class="hint" id="g-redirect" style="margin-top:8px"><b>Google meldet „Fehler 400: redirect_uri_mismatch“?</b> Dann ist dein Client vom Typ „Webanwendung“ und kennt die Adresse von Jarvis nicht:
+      <div class="conn-actions"><input type="text" id="g-redirect-url" value="http://127.0.0.1:53682/" readonly aria-label="Weiterleitungs-Adresse" style="flex:1 1 200px;min-width:0"><button class="small-btn" data-act="g-redirect-copy">Kopieren</button></div>
+      <ol style="margin:6px 0 0;padding-left:20px"><li><a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Google Auth Platform → Clients</a> öffnen und deinen Client anklicken.</li>
+      <li>Bei „Autorisierte Weiterleitungs-URIs“ auf „URI hinzufügen“, die Adresse genau so einfügen (mit dem / am Ende), speichern.</li>
+      <li>Ein paar Minuten warten, dann hier noch einmal „Mit Google verbinden…“.</li></ol></div>
     <div id="g-code-box" hidden style="margin-top:8px">
       <label>Nach der Anmeldung zeigt der Browser „Seite nicht erreichbar“. Das ist richtig. Kopiere die ganze Adresse aus der Adresszeile (beginnt mit http://127.0.0.1:53682/?…) und füge sie hier ein. Am Handy einfacher: in Chrome oben rechts ⋮ → Teilen → Jarvis, oder die Adresse einfach in den Jarvis-Chat einfügen.</label>
       <input type="text" id="g-code" placeholder="http://127.0.0.1:53682/?state=…&amp;code=…">
@@ -4275,13 +4305,30 @@ body.mobile #holo .ho-tag span{display:none}
     </div>
     <details><summary>So richtest du den Zugang ein (einmalig, etwa 10 Minuten)</summary><ol>
       <li>Öffne <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">console.cloud.google.com → Neues Projekt</a>, Name „Jarvis“, „Erstellen“.</li>
-      <li>Öffne <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener">Google Calendar API</a> und klicke „Aktivieren“. Das Gleiche bei der <a href="https://console.cloud.google.com/apis/library/tasks.googleapis.com" target="_blank" rel="noopener">Google Tasks API</a>.</li>
+      <li>Öffne <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener">Google Calendar API</a> und klicke „Aktivieren“. Das Gleiche bei <a href="https://console.cloud.google.com/apis/library/tasks.googleapis.com" target="_blank" rel="noopener">Google Tasks API</a>, <a href="https://console.cloud.google.com/apis/library/people.googleapis.com" target="_blank" rel="noopener">People API</a> (Kontakte), <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> und <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener">Google Drive API</a>.</li>
       <li>Öffne <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">Google Auth Platform</a> → „Jetzt starten“. App-Name „Jarvis“, deine E-Mail, Zielgruppe „Extern“, speichern.</li>
       <li>Unter „Zielgruppe“ auf „App veröffentlichen“ klicken (Status „In Produktion“). Sonst meldet Google dich nach 7 Tagen ab.</li>
       <li>Unter „Clients“ → „Client erstellen“, Anwendungstyp „Desktop-App“, Name „Jarvis“. Client-ID und Clientschlüssel hier eintragen, „Speichern“.</li>
-      <li>„Mit Google verbinden…“ klicken. Google warnt „App nicht überprüft“: auf „Erweitert“ → „Zu Jarvis wechseln“ klicken (es ist deine eigene App) und bei Kalender und Google Tasks den Haken setzen.</li>
+      <li>„Mit Google verbinden…“ klicken. Google warnt „App nicht überprüft“: auf „Erweitert“ → „Zu Jarvis wechseln“ klicken (es ist deine eigene App) und alle Haken setzen. Einen Dienst, den du nicht willst, lässt du einfach ohne Haken.</li>
       <li>Die Adresse aus der Adresszeile kopieren, oben einfügen, „Übernehmen“.</li>
-      <li>Termine trägt Jarvis nur nach deinem „Ja“ ein.</li></ol></details>
+      <li>Termine trägt Jarvis nur nach deinem „Ja“ ein.</li>
+      <li>Schon verbunden, aber Kontakte, YouTube oder Drive fehlen? Einmal neu „Mit Google verbinden…“ und alle Haken setzen.</li></ol></details>
+    </div>
+    <h3>Google Maps (Routen und Orte)</h3>
+    <p class="hint set-intro">Fahrzeit mit Verkehr, „Wann muss ich los?“, Öffnungszeiten.</p>
+    <div class="conn-sec">
+    <div class="conn-grid">
+      <div><label>Maps-Schlüssel</label><input type="password" data-f="gm_key" autocomplete="new-password"></div>
+    </div>
+    <div class="conn-actions"><button class="small-btn" data-act="c2-save">Speichern</button><button class="small-btn" data-act="gm-test">Testen</button><button class="small-btn" data-act="c2-clear" data-fields="gm_key">löschen</button><span class="st"></span></div>
+    <div class="hint" id="gm-stand"></div>
+    <details><summary>Maps-Schlüssel anlegen (einmalig, etwa 5 Minuten)</summary><ol>
+      <li><a href="https://console.cloud.google.com/billing" target="_blank" rel="noopener">Abrechnung</a> öffnen und dein Projekt mit einem Rechnungskonto verknüpfen. Ohne Zahlungsart gibt Google Routen und Orte nicht frei.</li>
+      <li><a href="https://console.cloud.google.com/apis/library/routes.googleapis.com" target="_blank" rel="noopener">Routes API</a> und <a href="https://console.cloud.google.com/apis/library/places.googleapis.com" target="_blank" rel="noopener">Places API (New)</a> „Aktivieren“, falls noch nicht geschehen.</li>
+      <li><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Anmeldedaten</a> öffnen → „Anmeldedaten erstellen“ → „API-Schlüssel“.</li>
+      <li>Bei „API-Einschränkungen“ nur Routes API und Places API (New) anhaken, speichern.</li>
+      <li>Schlüssel kopieren, oben einfügen, „Speichern“, dann „Testen“.</li>
+      <li>Im Monat sind 5.000 Routen und 1.000 Orts-Suchen frei (Stand 12/2026). Die Kostenbremse in Einstellungen → Alle Geräte → Google-Dienste hört kurz vorher auf.</li></ol></details>
     </div>
     <h3>iCal-Kalender</h3>
     <p class="hint set-intro">Private iCal-Links, nur lesen.</p>
@@ -12904,6 +12951,17 @@ const CONN2 = {
     if (d.set && d.set.gcal_refresh_token) { gst.className = "st ok"; gst.textContent = "Verbunden."; } else { gst.className = "st"; gst.textContent = ""; }
     const gt = $("#g-tasks"); gt.hidden = true;
     if (d.set && d.set.gcal_refresh_token) fetch("/j/google/tasks-stand", { cache: "no-store" }).then(r => r.json()).then(j => { gt.hidden = false; gt.textContent = j.text; gt.style.color = j.ok ? "var(--ok)" : "var(--warn)"; }).catch(() => {});
+    this.dienste(!!(d.set && d.set.gcal_refresh_token));
+  },
+  /* Stand von Kontakten, YouTube, Drive (gleiche Anmeldung) und Routen, Orten (Maps-Schlüssel) */
+  async dienste(verbunden) {
+    const box = $("#g-dienste"), gm = $("#gm-stand"), gd = $("#gd-info"); if (!box) return;
+    let j; try { j = await (await fetch("/j/google/dienste", { cache: "no-store" })).json(); } catch { return; }
+    const li = k => { const x = j.dienste[k]; return x ? `<div style="color:var(--${x.ok ? "ok" : "warn"})">${escapeHtml(x.text)}</div>` : ""; };
+    box.hidden = !verbunden; box.innerHTML = ["kontakte", "youtube", "drive"].map(li).join("");
+    gm.innerHTML = ["routen", "orte"].map(li).join("");
+    const g = j.drive || {}, x = j.dienste.drive || {};
+    gd.textContent = x.ok ? `Google Drive: ${g.gelernt} Dokumente gelernt, ${g.offen} warten noch${g.fehler ? `, ${g.fehler} nicht lesbar` : ""}${g.laeuft ? ", liest gerade" : ""}.${g.error ? " " + g.error : ""}` : x.text || "";
   },
   body(sec) {
     const b = {};
@@ -12948,6 +13006,13 @@ const CONN2 = {
       const name = "Jarvis";
       st.className = "st"; st.textContent = "Lege an…";
       try { const j = await (await jpost("/j/ha/calendar-create", { name })).json(); st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg; if (j.ok) { CONN.load(); loadCalendar(); } }
+      catch { st.className = "st bad"; st.textContent = "Server nicht erreichbar."; }
+    } else if (act === "g-redirect-copy") {
+      const i = $("#g-redirect-url"); i.select();
+      try { await navigator.clipboard.writeText(i.value); toast("Kopiert."); } catch { toast(document.execCommand("copy") ? "Kopiert." : "Bitte die Adresse markieren und kopieren."); }
+    } else if (act === "gm-test" || act === "gd-sync") {
+      await CONN.save(this.body(sec)); st.className = "st"; st.textContent = "Arbeite…";
+      try { const j = await (await jpost(act === "gm-test" ? "/j/google/maps-test" : "/j/google/drive-sync", {})).json(); st.className = "st " + (j.ok ? "ok" : "bad"); st.textContent = j.msg; CONN.load(); }
       catch { st.className = "st bad"; st.textContent = "Server nicht erreichbar."; }
     } else if (act === "g-auth") {
       await CONN.save(this.body(sec));
@@ -13147,7 +13212,7 @@ document.addEventListener("click", e => {
   else if (["sy-add", "sy-preset", "sy-del", "sy-test", "sy-save"].includes(act)) SYSED.click(b);
   else if (act === "nw-read") { toast("Fasse zusammen…"); fetch("/j/news/summary").then(r => r.json()).then(j => j.text && showAnswer({ say: j.text })); }
   else if (act === "briefing-now") { openDrawer(false); BRIEF.play(true); }
-  else if (["c2-save", "c2-test", "c2-clear", "ha-pick", "g-auth", "g-code", "hacal-list", "hacal-new"].includes(act)) CONN2.click(b);
+  else if (["c2-save", "c2-test", "c2-clear", "ha-pick", "g-auth", "g-code", "g-redirect-copy", "gm-test", "gd-sync", "hacal-list", "hacal-new"].includes(act)) CONN2.click(b);
   else if (["od-connect", "od-sync", "od-disconnect"].includes(act)) OD.click(b);
   else if (["sp-auth", "sp-code", "sp-load"].includes(act)) SP.click(b);
   else if (["st-test", "st-trakt", "st-sync", "st-csv", "st-disconnect"].includes(act)) STR.click(b);
@@ -13741,7 +13806,7 @@ const TASKS = {
     const box = $("#th-detail"), w = (this.last?.reading || []).find(x => x.id === id);
     if (box._id !== "f" + id) { box._id = "f" + id; box.innerHTML = ""; }
     const offen = f.status === "verarbeite", kb = (f.size || 0) / 1024;
-    const von = { onedrive: "aus OneDrive", upload: "hochgeladen", link: "aus einem Link", aufgabe: "aus dem Chat" }[f.origin] || (f.origin ? "Quelle: " + f.origin : "");
+    const von = { onedrive: "aus OneDrive", gdrive: "aus Google Drive", upload: "hochgeladen", link: "aus einem Link", aufgabe: "aus dem Chat" }[f.origin] || (f.origin ? "Quelle: " + f.origin : "");
     ruhig(box, f.weg ? '<span class="hint">Diese Datei gibt es nicht mehr.</span>' : `<h3>${escapeHtml(f.name)}</h3>
       <span class="hint th-meta jl-nie">${escapeHtml(["Hinzugefügt " + new Date(f.ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }), kb ? (kb < 1024 ? Math.max(1, Math.round(kb)) + " KB" : (kb / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " MB") : "", von].filter(Boolean).join(" · "))}</span>
       <div class="th-info"><b>STAND</b>${w ? `${this.platz(w)}. Jarvis liest eine Datei nach der anderen.${w.rest != null ? ` Bis diese fertig ist: ${this.rest(w.rest)}.` : ""}` : offen ? "Wird gleich gelesen." : escapeHtml(f.status + (f.how ? ": " + f.how : ""))}</div>
@@ -16549,7 +16614,8 @@ const LATE = {
 { const _ev = onServerEvent; onServerEvent = function (e) { _ev(e); if (e.type === "chat-late" && (!e.data || e.data.dev === DEVICE_ID)) LATE.fetch(); }; }
 /* Server bittet genau dieses Gerät, eine App zu öffnen (z. B. Spotify, damit die Musik hier läuft) */
 { const _ev = onServerEvent; onServerEvent = function (e) { _ev(e);
-  if (e.type !== "open-url" || !e.data || e.data.dev !== DEVICE_ID || !/^https:\/\/open\.spotify\.com\//.test(e.data.url || "")) return;
+  if (e.type !== "open-url" || !e.data || e.data.dev !== DEVICE_ID || !/^(?:https:\/\/(?:open\.spotify\.com|wa\.me|www\.google\.com\/maps)\/|tel:[\d+*#]{3,20}$)/.test(e.data.url || "")) return;
+  if (e.data.url.startsWith("tel:") && !(window.JarvisApp && JarvisApp.openExternal)) { location.href = e.data.url; return; }
   try { JarvisApp.openExternal(e.data.url); } catch { window.open(e.data.url, "_blank", "noopener"); } }; }
 addEventListener("online", () => setTimeout(() => LATE.fetch(), 1500));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) LATE.fetch(); });
@@ -30932,7 +30998,7 @@ const SETX = (() => {
   const CONN_GROUPS = [
     ["KI", ["externe ki", "claude"]],
     ["Nachrichten und Telefon", ["whatsapp", "sms", "telefon", "discord"]],
-    ["Mail und Kalender", ["e-mail-konten", "google kalender", "ical-kalender"]],
+    ["Mail und Kalender", ["e-mail-konten", "google", "ical-kalender"]],
     ["Smart Home", ["home assistant", "licht-regeln", "ruview"]],
     ["Internet und Dienste", ["weathernow", "regalblick", "github", "apps und systeme", "apps von devsven"]],
     ["Medien und Kreatives", ["spotify", "filme", "onedrive", "3d-scan", "avatar"]],
@@ -35992,9 +36058,16 @@ const NTW = (() => {
     const o = haupt.filter(e => !e.erledigt), f = haupt.filter(e => e.erledigt), zeig = S.q || S.erl;
     const leer = S.laedt ? '<div class="ntw-leer">Lade…</div>' : S.q ? `<div class="ntw-leer"><b>Nichts gefunden</b><span>„${E(S.q)}“ steht in keiner Liste.</span></div>`
       : `<div class="ntw-leer">${symb(l)}<b>${l.einkauf ? "Der Einkaufszettel ist leer" : l.id === "jarvis:note" ? "Noch keine Notizen" : "Alles erledigt"}</b><span>Oben eintragen oder sagen: ${l.einkauf ? "„Setz Milch auf den Einkaufszettel“" : l.id === "jarvis:note" ? "„Notiere: …“" : l.art === "notizen" || l.art === "tasks" ? `„Setz … auf die Liste ${E(l.name)}“` : "„Neue Aufgabe: Steuer machen bis Freitag“"}</span></div>`;
+    /* Neu laden darf nicht wegwerfen, was im offenen Eintrag gerade getippt wurde */
+    const alt = L.querySelector(".ntw-b"), getippt = alt ? [...alt.elements].filter(x => x.name && (x.tagName === "SELECT" ? [...x.options].some(p => p.selected !== p.defaultSelected) : x.value !== x.defaultValue)) : [], fokus = alt && alt.contains(document.activeElement) ? document.activeElement : null;
     L.innerHTML = (S.info ? `<div class="ntw-warn" role="alert"><span>${E(S.info)}</span><button type="button" class="small-btn" data-act="ntw-reload">Nochmal versuchen</button></div>` : "")
       + (o.map(zeile).join("") || (zeig && f.length || S.info ? "" : leer))
       + (zeig && f.length ? `<div class="ntw-erlk"><h3>Erledigt</h3>${!S.q && l.kann.loeschen && l.id !== "alle" ? `<button type="button" class="small-btn" data-act="ntw-raeum">Erledigte löschen</button>` : ""}</div>${f.map(zeile).join("")}` : "");
+    const b = alt && L.querySelector(".ntw-b");
+    if (b && b.dataset.k === alt.dataset.k) {
+      for (const x of getippt) if (b.elements[x.name]) b.elements[x.name].value = x.value;
+      const f2 = fokus && fokus.name && b.elements[fokus.name]; if (f2) { f2.focus({ preventScroll: true }); try { f2.setSelectionRange(fokus.selectionStart, fokus.selectionEnd); } catch {} }
+    }
     L.scrollTop = y;
   }
   function undoZeig() {
@@ -36015,7 +36088,7 @@ const NTW = (() => {
       case "ntw-opt": S.opt = !S.opt; return kopf();
       case "ntw-auf": S.offen = e && S.offen !== b.dataset.k ? b.dataset.k : ""; malen(); { const t = D().querySelector(".ntw-b textarea"); if (t && !D().classList.contains("schmal")) t.focus(); const x = D().querySelector(".ntw-e.auf"); if (x) x.scrollIntoView({ block: "nearest" }); } return;
       case "ntw-unter": { const i = b.closest("form").elements.unter, t = i.value.trim(); if (!t) return i.focus(); const ks = S.ein.filter(x => x.oben === e.id && x.liste === e.liste);
-        if (await tun(b, () => post("eintrag", { aktion: "neu", genau: 1, liste: e.liste, oben: e.id, nach: ks.length ? ks[ks.length - 1].id : "", text: t }))) { SFX.play("confirm"); await laden(); const n = D().querySelector(".ntw-b [name=unter]"); if (n) n.focus(); } return; }
+        if (await tun(b, () => post("eintrag", { aktion: "neu", genau: 1, liste: e.liste, oben: e.id, nach: ks.length ? ks[ks.length - 1].id : "", text: t }))) { i.value = ""; const j = D().querySelector(".ntw-b [name=unter]"); if (j && j.value.trim() === t) j.value = ""; SFX.play("confirm"); await laden(); const n = D().querySelector(".ntw-b [name=unter]"); if (n) n.focus(); } return; }
       case "ntw-hoch": case "ntw-runter": if (await tun(b, () => post("eintrag", { aktion: "schieben", liste: e.liste, id: e.id, um: a === "ntw-hoch" ? -1 : 1 }))) { await laden(); const x = D().querySelector(".ntw-e.auf"); if (x) x.scrollIntoView({ block: "nearest" }); } return;
       case "ntw-google": open(false); return CONN.open(true, "Google Kalender");
       case "ntw-zu": S.offen = ""; return malen();

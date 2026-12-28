@@ -1882,6 +1882,19 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
   „Mit Google verbinden…“. Die App in der Console auf „In Produktion“ stellen, sonst endet die Anmeldung nach 7 Tagen.
   Für Unteraufgaben und neue Listen in Google Tasks zusätzlich die Google Tasks API in der Console aktivieren und danach einmal neu
   „Mit Google verbinden“ (Haken bei Google Tasks setzen). Ob es geht, steht unter dem Knopf.
+  Meldet Google „Fehler 400: redirect_uri_mismatch“, ist der Client vom Typ „Webanwendung“: Dort bei „Autorisierte Weiterleitungs-URIs“
+  `http://127.0.0.1:53682/` eintragen (steht zum Kopieren in den Zugangsdaten).
+- **Kontakte, YouTube und Google Drive:** dieselbe Anmeldung. In der Console People API, YouTube Data API v3 und Google Drive API aktivieren,
+  danach einmal neu „Mit Google verbinden“ und alle Haken setzen.
+  - *Kontakte:* „Ruf Mama an“ öffnet am Handy die Telefon-App mit der Nummer (am PC kommt sie als Meldung aufs Handy), auf Anrufen drückst du selbst.
+    „Mama ist Petra Müller“ merkt sich Jarvis. „Nummer von Thomas“, „Wer hat bald Geburtstag?“, WhatsApp vorbereiten, Kontakt anlegen und ergänzen.
+    Bei „Schreib Thomas eine Mail“ holt Jarvis die Adresse aus den Kontakten und zeigt sie in der Rückfrage. Löschen kann er Kontakte nicht.
+  - *YouTube:* „Neue Videos von meinen Abos“, Playlists zeigen, Videos suchen und zu Playlists hinzufügen. „Später ansehen“ und den Verlauf gibt Google nicht heraus.
+  - *Google Drive:* suchen und lesen (nur lesend). Dokumente, Tabellen und PDFs lernt Jarvis von selbst, 20 je Durchgang, Fotos und Videos nicht.
+- **Google Maps (Routen und Orte):** eigener Maps-Schlüssel, dafür will Google ein Rechnungskonto. „Wie lange brauche ich nach Potsdam?“, „Wann muss ich los?“
+  (nächster Termin mit Ort), „Wo ist die nächste offene Apotheke?“, „Wie lange hat Rewe offen?“. Vor einem Termin mit Ort erinnert ein Push ans Losfahren.
+  Die Kostenbremse (Standard an) hört bei 95 % der freien Abfragen im Monat auf: 5.000 Routen, 1.000 Orts-Suchen (Stand 12/2026).
+  Alles dazu in *Einstellungen → Alle Geräte → Google-Dienste*.
 - **GitHub:** Zugriffstoken und die Repositories. Für Merge und Aktualisieren per Sprache braucht das Token Schreibrechte
   (Contents und Pull requests: Read and write), sonst reichen Leserechte.
 - **Websites:** eine Adresse pro Zeile.

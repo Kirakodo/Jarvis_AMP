@@ -8690,7 +8690,14 @@ async def _google_code_finish(raw: str) -> dict:
         g = await gt_stand(True)
     except Exception as exc:  # noqa: BLE001 - die Anmeldung selbst hat geklappt
         g = {"ok": False, "text": f"Google Tasks konnte ich nicht prüfen ({type(exc).__name__})."}
-    return {"ok": True, "msg": "Google Kalender ist verbunden. " + ("Google Tasks auch, mit Details und Unteraufgaben." if g["ok"] else g["text"])}
+    try:
+        dienste = [d for k, d in (await gx_stand(True)).items() if k in GX]
+        _gd_wake.set()
+    except Exception as exc:  # noqa: BLE001 - siehe oben
+        print(f"Google-Dienste prüfen: {exc!r}", flush=True)
+        dienste = []
+    da = ["Google Kalender"] + (["Google Tasks"] if g["ok"] else []) + [d["name"] for d in dienste if d["ok"]]
+    return {"ok": True, "msg": "Verbunden: " + ", ".join(da) + "." + "".join(" " + x["text"] for x in [g, *dienste] if not x["ok"])}
 
 
 async def _google_token() -> str:
@@ -15621,7 +15628,7 @@ def _build_graph() -> dict:  # noqa: F811
         if key not in linked_files:
             linked_files.add(key)
             origins = {x.get("origin") for x in fl}
-            link(src("OneDrive") if "onedrive" in origins else me, gi, 1.5)
+            link(src("OneDrive") if "onedrive" in origins else src("Google Drive") if "gdrive" in origins else me, gi, 1.5)
         return gi
 
     def doc(fid: str):
@@ -15639,7 +15646,7 @@ def _build_graph() -> dict:  # noqa: F811
                  f["ts"], "foto" if _IMG_EXT.search(f["name"] or "") else "datei", f.get("mime") or "")
         if fid not in linked_files:
             linked_files.add(fid)
-            link(src("OneDrive") if f.get("origin") == "onedrive" else me, di, 1.5)
+            link(src("OneDrive") if f.get("origin") == "onedrive" else src("Google Drive") if f.get("origin") == "gdrive" else me, di, 1.5)
         return di
 
     linked_files: set = set()
@@ -15754,7 +15761,7 @@ def _build_graph() -> dict:  # noqa: F811
                                                 for x in fl[:15]) + ("\n…" if len(fl) > 15 else "")
         gi = add("docs:" + _tkey(kind_), f"{kind_} ({len(fl)} Dateien)", "ding", info, newest, "datei", "")
         origins = {x.get("origin") for x in fl}
-        link(src("OneDrive") if "onedrive" in origins else me, gi, 1.5)
+        link(src("OneDrive") if "onedrive" in origins else src("Google Drive") if "gdrive" in origins else me, gi, 1.5)
     for gi, facts_ in img_facts.items():  # Gelerntes aus Bildern in die Details der Gruppe
         if gi is not None and gi < len(nodes):
             uniq = list(dict.fromkeys(x for x in facts_ if x))
@@ -132797,6 +132804,1377 @@ async def show_make(text: str, dev: str, prev: dict | None = None) -> dict | Non
 async def _start_bilder() -> None:
     if not PREFS_UPSTREAM:
         _bild_init()
+
+
+# =====================================================================
+# Weitere Google-Dienste (Sven, 27.12.): Kontakte, Routen, Orte, YouTube und Google Drive.
+# Kontakte, YouTube und Drive laufen über dieselbe Anmeldung wie der Google Kalender (Haken beim Verbinden).
+# Routen und Orte brauchen einen eigenen Maps-Schlüssel (gm_key). Die Kostenbremse hört vor dem Ende der Frei-Grenze auf.
+# Kontakte kommen ohne Nummer und Adresse ins Gehirn, Orte gar nicht (Google erlaubt kein Speichern).
+# =====================================================================
+SECRET_FIELDS |= {"gm_key"}
+PLAIN_FIELDS |= {"gm_zuhause", "gm_bremse", "gm_los", "gm_puffer", "gx_kontakte_lernen", "gd_learn", "gd_skip"}
+GX = {"kontakte": {"name": "Google Kontakte", "scope": "https://www.googleapis.com/auth/contacts", "api": "people.googleapis.com",
+                   "probe": ("https://people.googleapis.com/v1/people/me/connections", {"personFields": "names", "pageSize": 1})},
+      "youtube": {"name": "YouTube", "scope": "https://www.googleapis.com/auth/youtube", "api": "youtube.googleapis.com",
+                  "probe": ("https://www.googleapis.com/youtube/v3/playlists", {"part": "id", "mine": "true", "maxResults": 1})},
+      "drive": {"name": "Google Drive", "scope": "https://www.googleapis.com/auth/drive.readonly", "api": "drive.googleapis.com",
+                "probe": ("https://www.googleapis.com/drive/v3/about", {"fields": "user(emailAddress)"})}}
+GM = {"routen": {"name": "Google Routen", "api": "routes.googleapis.com", "frei": 5000}, "orte": {"name": "Google Orte", "api": "places.googleapis.com", "frei": 1000}}
+GOOGLE_SCOPE += "".join(" " + d["scope"] for d in GX.values())
+
+
+class GxFehlt(RuntimeError):
+    """Der Dienst ist nicht eingerichtet oder gerade nicht erreichbar. Der Text sagt, was zu tun ist. grund: verbinden|haken|api|schluessel|bremse|weg"""
+
+    def __init__(self, grund: str, text: str):
+        super().__init__(text)
+        self.grund = grund
+
+
+def _gx_api_text(name: str, api: str) -> str:
+    return (f"Bei Google ist die Schnittstelle für {name} noch aus. So geht es: 1. https://console.cloud.google.com/apis/library/{api} öffnen. "
+            "2. Oben dasselbe Projekt wählen wie beim Google Kalender. 3. „Aktivieren“ drücken und ein paar Minuten warten.")
+
+
+def _gx_fehlt(dienst: str, grund: str) -> GxFehlt:
+    n = GX[dienst]["name"]
+    if grund == "api":
+        return GxFehlt(grund, _gx_api_text(n, GX[dienst]["api"]))
+    if grund == "weg":
+        return GxFehlt(grund, f"{n} antwortet gerade nicht. Versuch es bitte gleich noch einmal.")
+    if grund == "kontingent":
+        return GxFehlt(grund, f"{n} hat für heute das Tageslimit erreicht. Morgen geht es wieder.")
+    return GxFehlt(grund, f"{n} ist noch nicht verbunden. So geht es: 1. Einstellungen → Zugangsdaten → Google öffnen. "
+                          f"2. „Mit Google verbinden“ drücken und den Haken bei {n} setzen.")
+
+
+def _gx_bereit(dienst: str) -> bool:
+    """Schnell und ohne Netz: Ist die Anmeldung da, und war der Haken nicht nachweislich weg?"""
+    return bool(_secrets_load().get("gcal_refresh_token")) and (not _gtok.get("scope") or GX[dienst]["scope"] in _gtok["scope"].split())
+
+
+async def _gx_ruf(dienst: str, method: str, url: str, params: dict | None = None, body: dict | None = None, roh: bool = False, timeout: float = 30.0):
+    if not _secrets_load().get("gcal_refresh_token"):
+        raise _gx_fehlt(dienst, "verbinden")
+    for versuch in range(4):
+        try:
+            tok = await _google_token()
+        except RuntimeError as exc:
+            raise _gx_fehlt(dienst, "verbinden") from exc
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            raise _gx_fehlt(dienst, "weg") from exc
+        if _gtok.get("scope") and GX[dienst]["scope"] not in _gtok["scope"].split():
+            raise _gx_fehlt(dienst, "haken")
+        try:
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as c:
+                r = await c.request(method, url, params=params, json=body, headers={"Authorization": f"Bearer {tok}"})
+        except httpx.HTTPError as exc:
+            raise _gx_fehlt(dienst, "weg") from exc
+        if r.status_code < 300:
+            return r.content if roh else (r.json() if r.content else {})
+        t = r.text.lower()
+        if "quotaexceeded" in t or "dailylimitexceeded" in t:
+            raise _gx_fehlt(dienst, "kontingent")
+        if r.status_code == 429 or r.status_code == 403 and "ratelimit" in t:
+            await asyncio.sleep(1.5 * 2 ** versuch)
+            continue
+        if r.status_code == 401 and not versuch:
+            _gtok.clear()
+            continue
+        if r.status_code in (401, 403):
+            if "service_disabled" in t or "accessnotconfigured" in t or "has not been used" in t:
+                raise _gx_fehlt(dienst, "api")
+            if r.status_code == 401 or "scope" in t:
+                raise _gx_fehlt(dienst, "haken")
+            raise RuntimeError(f"{GX[dienst]['name']} erlaubt das nicht.")
+        if r.status_code == 404:
+            raise LookupError(f"Das gibt es bei {GX[dienst]['name']} nicht (mehr).")
+        print(f"{GX[dienst]['name']} {method}: HTTP {r.status_code} {r.text[:200]}", flush=True)
+        if r.status_code >= 500:
+            raise _gx_fehlt(dienst, "weg")
+        raise RuntimeError(f"{GX[dienst]['name']} hat das nicht angenommen.")
+    raise _gx_fehlt(dienst, "weg")
+
+
+async def _gx_seiten(dienst: str, url: str, params: dict, feld: str, max_seiten: int = 20) -> list[dict]:
+    out, seite = [], ""
+    for _ in range(max_seiten):
+        d = await _gx_ruf(dienst, "GET", url, {**params, **({"pageToken": seite} if seite else {})})
+        out += d.get(feld) or []
+        seite = d.get("nextPageToken") or ""
+        if not seite:
+            break
+    return out
+
+
+_gx_st: dict = {"t": 0.0, "key": "", "d": {}}
+
+
+async def gx_stand(frisch: bool = False) -> dict:
+    """Alle fünf Dienste: {id: {name, ok, text}}. Routen und Orte ohne Probeaufruf, der würde auf die Frei-Grenze zählen."""
+    s = _secrets_load()
+    key = str(s.get("gcal_refresh_token") or "")
+    if frisch or _gx_st["key"] != key or time.time() - _gx_st["t"] > 60:
+        async def probe(k):
+            try:
+                await _gx_ruf(k, "GET", GX[k]["probe"][0], GX[k]["probe"][1])
+                return k, {"name": GX[k]["name"], "ok": True, "text": f"{GX[k]['name']} ist verbunden."}
+            except (RuntimeError, LookupError) as exc:
+                return k, {"name": GX[k]["name"], "ok": False, "text": str(exc)}
+        if key:   # zuerst die Anmeldung holen, sonst fragen drei Proben gleichzeitig danach
+            try:
+                await _google_token()
+            except Exception:  # noqa: BLE001 - die Proben sagen gleich, was fehlt
+                pass
+        _gx_st.update(t=time.time(), key=key, d=dict(await asyncio.gather(*(probe(k) for k in GX))))
+    out = dict(_gx_st["d"])
+    for k, d in GM.items():
+        n = _gm_zahl(k)
+        fehler = _gm_fehler.get(k, "")
+        ok = bool(s.get("gm_key")) and not fehler
+        out[k] = {"name": d["name"], "ok": ok, "text": fehler if s.get("gm_key") and fehler else
+                  f"{d['name']}: Schlüssel ist da, diesen Monat {n} von {_gm_grenze(k)} freien Abfragen." if ok else str(_gm_kein_schluessel(k))}
+    return out
+
+
+# ---------------- Google Kontakte ----------------
+_GK_FELDER = "names,nicknames,phoneNumbers,emailAddresses,birthdays,addresses,organizations,relations"
+_GK_API = "https://people.googleapis.com/v1/"
+_gk: dict = {"t": 0.0, "key": "", "k": []}
+_GK_ARTEN = {"mobile": "Handy", "home": "Privat", "work": "Arbeit", "main": "Haupt", "other": "Andere"}
+
+
+def _gk_form(p: dict) -> dict:
+    n = (p.get("names") or [{}])[0]
+    org = (p.get("organizations") or [{}])[0]
+    geb = next((b["date"] for b in p.get("birthdays") or [] if (b.get("date") or {}).get("month") and b["date"].get("day")), None)
+    return {"id": p.get("resourceName", ""), "name": n.get("displayName") or org.get("name") or "",
+            "spitz": [x["value"] for x in p.get("nicknames") or [] if x.get("value")],
+            "tel": [{"nr": x.get("canonicalForm") or x["value"], "zeig": x["value"], "art": _GK_ARTEN.get(x.get("type", ""), x.get("type") or "")}
+                    for x in p.get("phoneNumbers") or [] if x.get("value")],
+            "mail": [x["value"] for x in p.get("emailAddresses") or [] if x.get("value")],
+            "adresse": [x["formattedValue"].replace("\n", ", ") for x in p.get("addresses") or [] if x.get("formattedValue")],
+            "firma": org.get("name") or "", "geb": {"t": geb["day"], "m": geb["month"], "j": geb.get("year") or 0} if geb else None}
+
+
+async def gk_alle(frisch: bool = False) -> list[dict]:
+    key = str(_secrets_load().get("gcal_refresh_token") or "")
+    if frisch or _gk["key"] != key or time.time() - _gk["t"] > 1800:
+        roh = await _gx_seiten("kontakte", _GK_API + "people/me/connections", {"personFields": _GK_FELDER, "pageSize": 1000}, "connections")
+        _gk.update(t=time.time(), key=key, k=[k for k in map(_gk_form, roh) if k["name"] or k["tel"] or k["mail"]])
+    return _gk["k"]
+
+
+def _gk_norm(s: str) -> str:
+    return " ".join(_re.findall(r"[a-z0-9]+", _norm_de(s or "")))
+
+
+async def gk_finden(wer: str, frisch: bool = False) -> list[dict]:
+    """Passende Kontakte, der beste zuerst. Mehrere nur, wenn sie gleich gut passen."""
+    alle, q = await gk_alle(frisch), _gk_norm(_re.sub(r"^(?:mein(?:e[nrms]?)?|der|die|den|dem|herrn?|frau)\s+", "", str(wer or "").strip(), flags=_re.I))
+    if not q:
+        return []
+    alias = (_kv_get("gk_alias", {}) or {}).get(q)
+    if alias and (k := next((k for k in alle if k["id"] == alias["id"]), None)):
+        return [k]
+    punkte = []
+    for k in alle:
+        namen = [_gk_norm(x) for x in (k["name"], *k["spitz"])]
+        worte = set(" ".join(namen).split())
+        if q in namen:
+            p = 4
+        elif set(q.split()) <= worte:
+            p = 3
+        elif q == _gk_norm(k["firma"]):
+            p = 2
+        elif len(q) >= 4 and max((_difflib.SequenceMatcher(None, q, x).ratio() for x in [*namen, *worte] if x), default=0) >= 0.84:   # Spracherkennung: Meier/Maier
+            p = 1
+        else:
+            continue
+        punkte.append((p, k))
+    if not punkte and not frisch and time.time() - _gk["t"] > 60:   # gerade erst angelegt?
+        return await gk_finden(wer, True)
+    best = max((p for p, _ in punkte), default=0)
+    return [k for p, k in punkte if p == best]
+
+
+def _gk_zeig(k: dict) -> dict:
+    return {x: v for x, v in {"name": k["name"], "spitzname": ", ".join(k["spitz"]), "telefon": [f"{t['zeig']}" + (f" ({t['art']})" if t["art"] else "") for t in k["tel"]],
+                              "mail": k["mail"], "adresse": k["adresse"], "firma": k["firma"], "geburtstag": _gk_geb_text(k["geb"])}.items() if v}
+
+
+async def gk_einer(wer: str, feld: str = "") -> dict:
+    """Genau ein Kontakt, sonst eine klare Rückfrage. feld: tel|mail|adresse muss er haben."""
+    treffer = await gk_finden(wer)
+    if not treffer:
+        raise RuntimeError(f"„{wer}“ finde ich nicht in deinen Google-Kontakten. Heißt die Person dort anders? Sag zum Beispiel: „{wer} ist Petra Müller“, dann merke ich es mir.")
+    mit = [k for k in treffer if k[feld]] if feld else treffer
+    if not mit:
+        raise RuntimeError(f"Bei {treffer[0]['name']} steht in Google Kontakte keine " + {"tel": "Telefonnummer", "mail": "Mail-Adresse", "adresse": "Adresse"}[feld] + ".")
+    if len(mit) > 1:
+        raise RuntimeError(f"Wen meinst du mit „{wer}“: " + ", ".join(k["name"] for k in mit[:6]) + "?")
+    return mit[0]
+
+
+def _gk_geb_text(g: dict | None) -> str:
+    return f"{g['t']:02d}.{g['m']:02d}." + (str(g["j"]) if g["j"] else "") if g else ""
+
+
+def _gk_geb_naechster(g: dict, heute: _dt.date) -> _dt.date:
+    for j in (heute.year, heute.year + 1):
+        try:
+            d = _dt.date(j, g["m"], g["t"])
+        except ValueError:   # 29. Februar
+            d = _dt.date(j, 2, 28)
+        if d >= heute:
+            return d
+    return d
+
+
+async def gk_geburtstage(tage: int = 30) -> list[dict]:
+    heute, out = _dt.datetime.now(_tz()).date(), []
+    for k in await gk_alle():
+        if k["geb"]:
+            d = _gk_geb_naechster(k["geb"], heute)
+            if (d - heute).days <= tage:
+                out.append({"name": k["name"], "datum": d.strftime("%d.%m.%Y"), "in_tagen": (d - heute).days, **({"wird": d.year - k["geb"]["j"]} if k["geb"]["j"] else {})})
+    return sorted(out, key=lambda x: x["in_tagen"])
+
+
+def _gk_geb_sagen(ls: list[dict], tage: int) -> str:
+    if not ls:
+        return f"In den nächsten {tage} Tagen hat niemand aus deinen Kontakten Geburtstag."
+    wann = lambda n, d: "heute" if n == 0 else "morgen" if n == 1 else f"am {d[:6]}"  # noqa: E731
+    return "Geburtstage: " + ", ".join(f"{x['name']} {wann(x['in_tagen'], x['datum'])}" + (f" (wird {x['wird']})" if x.get("wird") else "") for x in ls[:12]) + "."
+
+
+async def gx_oeffnen(dev: str, url: str, text: str, knopf: str) -> str:
+    """Am Handy gleich öffnen, von anderen Geräten als Meldung mit Knopf aufs Handy."""
+    if str(dev or "").startswith("handy-"):
+        emit("open-url", {"dev": dev, "url": url, "why": "google"})
+        return "offen"
+    ok, _ = await push(text, "Jarvis", force=True, url=url if url.startswith("https://") else "", kind="sonstiges", actions=[{"l": knopf, "url": url}])
+    return "handy" if ok else ""
+
+
+def _gk_tel(nr: str) -> str:
+    return _re.sub(r"[^\d+*#]", "", str(nr or ""))
+
+
+async def gk_anrufen(wer: str = "", nummer: str = "", dev: str = "") -> str:
+    """Öffnet nur die Telefon-App mit der Nummer. Den Anruf startet der Nutzer selbst."""
+    if nummer:
+        name, nr = wer or nummer, _gk_tel(nummer)
+    else:
+        k = await gk_einer(wer, "tel")
+        t = next((t for t in k["tel"] if t["art"] == "Handy"), k["tel"][0])
+        name, nr = k["name"], _gk_tel(t["nr"])
+    if not 3 <= len(nr) <= 20:
+        raise RuntimeError("Das ist keine gültige Telefonnummer.")
+    wo = await gx_oeffnen(dev, "tel:" + nr, f"{name} anrufen: {nr}", "Anrufen")
+    return {"offen": f"Ich öffne die Telefon-App mit {name}, {nr}. Drück nur noch auf Anrufen.",
+            "handy": f"Ich habe dir {name} mit der Nummer {nr} aufs Handy geschickt. Drück dort auf Anrufen."}.get(wo, f"Die Nummer von {name} ist {nr}. Dein Handy erreiche ich gerade nicht.")
+
+
+async def gk_whatsapp(wer: str, text: str, dev: str) -> str:
+    k = await gk_einer(wer, "tel")
+    t = next((t for t in k["tel"] if t["art"] == "Handy"), k["tel"][0])
+    nr = _gk_tel(t["nr"])
+    if nr.startswith("00"):
+        nr = nr[2:]
+    elif nr.startswith("0"):   # ohne Ländervorwahl gespeichert
+        nr = "49" + nr[1:]
+    wo = await gx_oeffnen(dev, f"https://wa.me/{nr.lstrip('+')}?text={_quote(text, safe='')}", f"WhatsApp an {k['name']}: {text[:200]}", "WhatsApp")
+    return {"offen": f"WhatsApp geht mit der Nachricht an {k['name']} auf. Du musst nur noch senden.",
+            "handy": f"Die Nachricht an {k['name']} liegt auf deinem Handy bereit. Tippe dort auf WhatsApp und sende sie."}.get(wo, "Dein Handy erreiche ich gerade nicht, deshalb kann ich WhatsApp nicht öffnen.")
+
+
+def gk_lernen(ks: list[dict]) -> int:
+    """Wer jemand ist, kommt ins Gehirn. Nummern, Mail-Adressen und Anschriften nicht, die schlägt Jarvis immer frisch nach."""
+    n = 0
+    if not _flag(_secrets_load(), "gx_kontakte_lernen", True):
+        return 0
+    for k in ks:
+        teile = [x for x in (f"Spitzname {', '.join(k['spitz'])}" if k["spitz"] else "", f"Firma {k['firma']}" if k["firma"] and k["firma"] != k["name"] else "",
+                             f"Geburtstag {_gk_geb_text(k['geb'])}" if k["geb"] else "") if x]
+        if k["name"] and teile:
+            fact_add(f"{k['name']} steht in den Google-Kontakten: {', '.join(teile)}.", "person", "Google Kontakte", "gkontakt:" + k["id"], "ok", unique_ref=True)
+            n += 1
+    return n
+
+
+_GKG = "Kontakte"
+
+
+def _gx_tool(fn):
+    """Fehlt etwas, steht im Ergebnis, was zu tun ist."""
+    async def lauf(a, ctx):
+        try:
+            return await fn(a, ctx or {})
+        except (RuntimeError, LookupError) as exc:
+            return {"fehler": str(exc)[:600]}
+    return lauf
+
+
+@_tool("kontakt_suchen", "Person in den Google-Kontakten nachschlagen: Telefonnummer, Mail-Adresse, Anschrift, Geburtstag, Firma. Immer nehmen, wenn eine Nummer oder Adresse "
+       "einer Person gebraucht wird, nie raten", {"name": ("text", True, "Name, Spitzname oder „Mama“")}, "lesen", group=_GKG)
+@_gx_tool
+async def _t_kontakt_suchen(a, ctx):
+    ks = await gk_finden(a["name"])
+    return {"treffer": [_gk_zeig(k) for k in ks[:10]]} if ks else {"treffer": [], "hinweis": "Nicht gefunden. Frag, wie die Person in den Kontakten heißt, und merk es mit kontakt_alias."}
+
+
+@_tool("kontakt_geburtstage", "Geburtstage aus den Google-Kontakten in den nächsten Tagen", {"tage": ("ganz", False, "Standard 30, höchstens 366")}, "lesen", group=_GKG)
+@_gx_tool
+async def _t_kontakt_geb(a, ctx):
+    return {"geburtstage": await gk_geburtstage(max(0, min(366, int(a.get("tage") or 30))))}
+
+
+@_tool("kontakt_anrufen", "Jemanden anrufen („Ruf Mama an“): öffnet die Telefon-App am Handy mit der Nummer, der Nutzer drückt selbst auf Anrufen. "
+       "nummer nur, wenn sie schon bekannt ist (z. B. aus orte_suchen)", {"name": ("text", True, ""), "nummer": ("text", False, "")}, "normal", group=_GKG)
+@_gx_tool
+async def _t_kontakt_anrufen(a, ctx):
+    return {"ergebnis": await gk_anrufen(a["name"], a.get("nummer") or "", ctx.get("dev", ""))}
+
+
+@_tool("kontakt_whatsapp", "WhatsApp-Nachricht an einen Kontakt vorbereiten: öffnet WhatsApp am Handy mit dem Text, der Nutzer sendet selbst",
+       {"name": ("text", True, ""), "text": ("text", True, "die fertige Nachricht")}, "normal", group=_GKG)
+@_gx_tool
+async def _t_kontakt_whatsapp(a, ctx):
+    return {"ergebnis": await gk_whatsapp(a["name"], a["text"], ctx.get("dev", ""))}
+
+
+@_tool("kontakt_alias", "Merken, wen der Nutzer mit einem Wort meint („Mama ist Petra Müller“)", {"wort": ("text", True, "z. B. Mama"), "name": ("text", True, "Name in den Kontakten")}, "normal", group=_GKG)
+@_gx_tool
+async def _t_kontakt_alias(a, ctx):
+    return {"ergebnis": await gk_alias(a["wort"], a["name"])}
+
+
+async def gk_alias(wort: str, name: str) -> str:
+    k = await gk_einer(name)
+    al = _kv_get("gk_alias", {}) or {}
+    al[_gk_norm(wort)] = {"id": k["id"], "name": k["name"], "wort": wort}
+    _kv_set("gk_alias", al)
+    fact_add(f"„{wort}“ ist {k['name']}.", "person", "Google Kontakte", "galias:" + _gk_norm(wort), "ok", unique_ref=True)
+    return f"Gemerkt: „{wort}“ ist {k['name']}."
+
+
+def _gk_datum(t: str) -> dict:
+    m = _re.fullmatch(r"\s*(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})?\s*", t or "") or None
+    i = _re.fullmatch(r"\s*(\d{4})-(\d\d)-(\d\d)\s*", t or "")
+    if not m and not i:
+        raise RuntimeError("Das Datum verstehe ich nicht. Bitte so: 24.12.1980.")
+    j, mo, t_ = (int(i[1]), int(i[2]), int(i[3])) if i else (int(m[3] or 0), int(m[2]), int(m[1]))
+    try:
+        _dt.date(j or 2000, mo, t_)
+    except ValueError as exc:
+        raise RuntimeError("Dieses Datum gibt es nicht.") from exc
+    return {"day": t_, "month": mo, **({"year": j} if j else {})}
+
+
+@_tool("kontakt_anlegen", "Neuen Google-Kontakt anlegen", {"name": ("text", True, "Vor- und Nachname"), "telefon": ("text", False, ""), "mail": ("text", False, ""),
+                                                           "geburtstag": ("text", False, "TT.MM.JJJJ"), "firma": ("text", False, "")}, "normal", group=_GKG)
+@_gx_tool
+async def _t_kontakt_anlegen(a, ctx):
+    da = [k for k in await gk_alle(True) if _gk_norm(k["name"]) == _gk_norm(a["name"])]
+    if da:
+        return {"fehler": f"{da[0]['name']} gibt es schon. Mit kontakt_aendern kannst du etwas ergänzen."}
+    vor, _, nach = a["name"].strip().rpartition(" ")
+    b: dict = {"names": [{"givenName": vor, "familyName": nach} if vor else {"givenName": nach}]}
+    if a.get("telefon"):
+        b["phoneNumbers"] = [{"value": a["telefon"], "type": "mobile"}]
+    if a.get("mail"):
+        b["emailAddresses"] = [{"value": a["mail"]}]
+    if a.get("geburtstag"):
+        b["birthdays"] = [{"date": _gk_datum(a["geburtstag"])}]
+    if a.get("firma"):
+        b["organizations"] = [{"name": a["firma"]}]
+    r = await _gx_ruf("kontakte", "POST", _GK_API + "people:createContact", {"personFields": _GK_FELDER}, b)
+    k = _gk_form(r)
+    _gk["k"].append(k)
+    gk_lernen([k])
+    return {"ergebnis": f"{k['name']} steht jetzt in deinen Google-Kontakten.", "kontakt": _gk_zeig(k)}
+
+
+@_tool("kontakt_aendern", "Einen Google-Kontakt ergänzen (fragt vorher nach): weitere Telefonnummer oder Mail-Adresse, Geburtstag setzen. Vorhandene Nummern bleiben",
+       {"name": ("text", True, ""), "telefon": ("text", False, ""), "mail": ("text", False, ""), "geburtstag": ("text", False, "TT.MM.JJJJ")}, "kritisch", group=_GKG)
+@_gx_tool
+async def _t_kontakt_aendern(a, ctx):
+    k = await gk_einer(a["name"])
+    p = await _gx_ruf("kontakte", "GET", _GK_API + k["id"], {"personFields": _GK_FELDER})   # frisch: Google braucht den etag
+    b: dict = {"etag": p.get("etag", "")}
+    if a.get("telefon"):
+        b["phoneNumbers"] = [*(p.get("phoneNumbers") or []), {"value": a["telefon"], "type": "mobile"}]
+    if a.get("mail"):
+        b["emailAddresses"] = [*(p.get("emailAddresses") or []), {"value": a["mail"]}]
+    if a.get("geburtstag"):
+        b["birthdays"] = [{"date": _gk_datum(a["geburtstag"])}]
+    if len(b) < 2:
+        return {"fehler": "Was soll geändert werden? Es fehlt Telefon, Mail oder Geburtstag."}
+    r = await _gx_ruf("kontakte", "PATCH", _GK_API + k["id"] + ":updateContact", {"updatePersonFields": ",".join(x for x in b if x != "etag"), "personFields": _GK_FELDER}, b)
+    neu = _gk_form(r)
+    _gk["k"] = [neu if x["id"] == k["id"] else x for x in _gk["k"]]
+    gk_lernen([neu])
+    return {"ergebnis": f"{neu['name']} ist geändert.", "kontakt": _gk_zeig(neu)}
+
+
+# Mail „an Thomas“: Adresse aus den Kontakten, und zwar vor der Rückfrage, damit dort die echte Adresse steht
+_gx_prev_tool_run = tool_run
+
+
+async def tool_run(name: str, args, ctx: dict, confirmed: bool = False) -> dict:  # noqa: F811
+    if str(name) in ("mail_senden", "mail_schreiben", "mail_weiterleiten") and isinstance(args, dict) and args.get("an") and not PREFS_UPSTREAM and _gx_bereit("kontakte"):
+        neu = []
+        for x in [x.strip() for x in _re.split(r"[,;]", str(args["an"])) if x.strip()]:
+            if "@" not in x:
+                try:
+                    k = await gk_einer(x, "mail")
+                except GxFehlt:
+                    neu = []
+                    break
+                except (RuntimeError, LookupError) as exc:
+                    return {"fehler": str(exc)}
+                if len(k["mail"]) > 1:
+                    return {"fehler": f"{k['name']} hat mehrere Mail-Adressen: {', '.join(k['mail'][:5])}. Frag, welche es sein soll."}
+                x = k["mail"][0]
+            neu.append(x)
+        if neu:
+            args["an"] = ", ".join(neu)   # dieselbe Liste geht in die Rückfrage und danach in den Versand
+    return await _gx_prev_tool_run(name, args, ctx, confirmed)
+
+
+# ---------------- Routen und Orte (Google Maps, eigener Schlüssel) ----------------
+_gm_fehler: dict[str, str] = {}
+_SECRETS_HOOKS.append(_gm_fehler.clear)
+
+
+def _gm_kein_schluessel(k: str) -> GxFehlt:
+    return GxFehlt("schluessel", f"Für {GM[k]['name']} fehlt noch der Maps-Schlüssel. So geht es: 1. Einstellungen → Zugangsdaten → Google öffnen. "
+                                 "2. Der Anleitung „Maps-Schlüssel“ folgen und den Schlüssel dort eintragen.")
+
+
+def _gm_monat() -> str:
+    """Google zählt den Monat nach Pazifik-Zeit."""
+    try:
+        from zoneinfo import ZoneInfo
+        return _dt.datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%Y-%m")
+    except Exception:  # noqa: BLE001 - keine Zeitzonen-Daten (Windows)
+        return (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=8)).strftime("%Y-%m")
+
+
+def _gm_zahl(k: str) -> int:
+    z = _kv_get("gm_zahl", {}) or {}
+    return int(z.get(k) or 0) if z.get("monat") == _gm_monat() else 0
+
+
+def _gm_grenze(k: str) -> int:
+    return int(GM[k]["frei"] * 0.95)
+
+
+async def _gm_ruf(k: str, url: str, body: dict, maske: str) -> dict:
+    s = _secrets_load()
+    if not s.get("gm_key"):
+        raise _gm_kein_schluessel(k)
+    n = _gm_zahl(k)
+    if n >= _gm_grenze(k) and _flag(s, "gm_bremse", True):
+        raise GxFehlt("bremse", f"{GM[k]['name']} hat diesen Monat schon {n} Abfragen gebraucht. Ich höre hier auf, damit nichts kostet. Nächsten Monat geht es weiter. "
+                                "Die Kostenbremse kannst du in Einstellungen → Alle Geräte → Google-Dienste ausschalten.")
+    z = _kv_get("gm_zahl", {}) or {}
+    _kv_set("gm_zahl", {**(z if z.get("monat") == _gm_monat() else {"monat": _gm_monat()}), k: n + 1})   # vor dem Aufruf: lieber einer zu viel gezählt
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as c:
+            r = await c.post(url, json=body, headers={"X-Goog-Api-Key": s["gm_key"], "X-Goog-FieldMask": maske})
+    except httpx.HTTPError as exc:
+        raise GxFehlt("weg", f"{GM[k]['name']} antwortet gerade nicht. Versuch es bitte gleich noch einmal.") from exc
+    if r.status_code < 300:
+        _gm_fehler.pop(k, None)
+        return r.json() if r.content else {}
+    t = r.text.lower()
+    print(f"{GM[k]['name']}: HTTP {r.status_code} {r.text[:200]}", flush=True)
+    if "service_disabled" in t or "has not been used" in t:
+        txt = _gx_api_text(GM[k]["name"], GM[k]["api"])
+    elif "billing" in t:
+        txt = f"Für {GM[k]['name']} will Google eine Zahlungsart sehen. So geht es: 1. https://console.cloud.google.com/billing öffnen. 2. Dein Projekt mit einem Rechnungskonto verknüpfen."
+    elif "api_key_service_blocked" in t or "api_key_http_referrer_blocked" in t or "api_key_ip_address_blocked" in t:
+        txt = (f"Der Maps-Schlüssel ist für {GM[k]['name']} gesperrt. So geht es: 1. https://console.cloud.google.com/apis/credentials öffnen und den Schlüssel anklicken. "
+               "2. Bei den API-Einschränkungen Routes API und Places API (New) anhaken, bei den Anwendungs-Einschränkungen „Keine“ wählen.")
+    elif "api_key_invalid" in t or "api key not valid" in t:
+        txt = "Der Maps-Schlüssel stimmt nicht. Bitte in Einstellungen → Zugangsdaten → Google neu eintragen."
+    elif r.status_code == 429:
+        raise GxFehlt("weg", f"{GM[k]['name']} nimmt gerade keine Abfragen mehr an. Versuch es später noch einmal.")
+    elif r.status_code == 400:
+        raise RuntimeError(f"{GM[k]['name']} versteht diese Angabe nicht.")
+    else:
+        raise GxFehlt("weg", f"{GM[k]['name']} antwortet gerade nicht richtig (Fehler {r.status_code}).")
+    _gm_fehler[k] = txt
+    raise GxFehlt("api", txt)
+
+
+async def _gm_zuhause() -> dict | None:
+    z = str(_secrets_load().get("gm_zuhause") or "").strip()
+    if z:
+        return {"address": z, "name": "zu Hause"}
+    if _ha_ready():
+        try:
+            for st in await ha_states():
+                a = st.get("attributes") or {}
+                if st.get("entity_id") == "zone.home" and a.get("latitude") is not None:
+                    return {"lat": float(a["latitude"]), "lon": float(a["longitude"]), "name": "zu Hause"}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Zuhause aus HA: {exc}", flush=True)
+    return None
+
+
+async def _gm_hier() -> dict | None:
+    """Wo der Nutzer gerade ist: seine Person in Home Assistant, sonst der zuletzt gemeldete Ort eines Jarvis-Geräts, sonst zu Hause."""
+    if _ha_ready():
+        try:
+            ps = [x for x in await ha_states() if str(x.get("entity_id", "")).startswith("person.") and (x.get("attributes") or {}).get("latitude") is not None]
+            ich = _gk_norm(str(_secrets_load().get("user_name") or ""))
+            p = next((x for x in ps if ich and ich.split()[0] in _gk_norm(_ha_name(x)).split()), ps[0] if len(ps) == 1 else None)
+            if p:
+                return {"lat": float(p["attributes"]["latitude"]), "lon": float(p["attributes"]["longitude"]), "name": "deinem Standort"}
+        except Exception as exc:  # noqa: BLE001
+            print(f"Standort aus HA: {exc}", flush=True)
+    h = _wb_home()
+    return {**h, "name": "deinem Standort"} if h else await _gm_zuhause()
+
+
+async def _gm_ort(t: str) -> dict:
+    """Text -> Punkt für die Route: hier, zu Hause, ein Kontakt mit Adresse oder einfach die Adresse."""
+    t = str(t or "").strip(" .!?„“\"")
+    low = _gk_norm(t)
+    if low in ("", "hier", "standort", "mein standort", "aktueller standort"):
+        o = await _gm_hier()
+        if not o:
+            raise RuntimeError("Ich weiß nicht, wo du gerade bist. Sag mir den Start dazu oder trag in Einstellungen → Alle Geräte → Google-Dienste dein Zuhause ein.")
+        return o
+    if low in ("zuhause", "zu hause", "nach hause", "hause", "daheim", "heim"):
+        o = await _gm_zuhause()
+        if not o:
+            raise RuntimeError("Dein Zuhause kenne ich noch nicht. Trag die Adresse in Einstellungen → Alle Geräte → Google-Dienste ein.")
+        return o
+    if len(low.split()) <= 3 and not _re.search(r"\d", t) and _gx_bereit("kontakte"):
+        try:
+            ks = [k for k in await gk_finden(t) if k["adresse"] and low in [_gk_norm(x) for x in (k["name"], *k["spitz"])] + [w for w, v in (_kv_get("gk_alias", {}) or {}).items() if v["id"] == k["id"]]]
+            if len(ks) == 1:
+                return {"address": ks[0]["adresse"][0], "name": ks[0]["name"]}
+        except (RuntimeError, LookupError):
+            pass
+    return {"address": t, "name": t}
+
+
+_GM_ART = {"auto": "DRIVE", "bus": "TRANSIT", "rad": "BICYCLE", "fuss": "WALK"}
+_GM_ART_SAG = {"auto": "mit dem Auto", "bus": "mit Bus und Bahn", "rad": "mit dem Rad", "fuss": "zu Fuß"}
+_GM_ART_LINK = {"auto": "driving", "bus": "transit", "rad": "bicycling", "fuss": "walking"}
+
+
+def _gm_art(t: str) -> str:
+    low = _gk_norm(t)
+    return "bus" if _re.search(r"bus|bahn|zug|oepnv|oeffi|oeffentlich|tram", low) else "rad" if _re.search(r"rad|fahrrad|bike", low) else "fuss" if _re.search(r"fuss|laufen|gehen", low) else "auto"
+
+
+def _gm_dauer(sek: float) -> str:
+    m = max(1, round(sek / 60))
+    h, r = divmod(m, 60)
+    return " ".join(x for x in ((f"{h} Stunde{'n' if h > 1 else ''}" if h else ""), (f"{r} Minute{'n' if r > 1 else ''}" if r else "")) if x)
+
+
+async def gm_route(ziel: str, start: str = "", art: str = "auto", ankunft: float | None = None, abfahrt: float | None = None) -> dict:
+    """Fahrzeit mit Verkehr. ankunft = Zeitpunkt, zu dem man da sein muss: dann steht in los, wann es losgeht."""
+    if not _secrets_load().get("gm_key"):
+        raise _gm_kein_schluessel("routen")
+    a, z = await _gm_ort(start), await _gm_ort(ziel)
+    punkt = lambda o: {"address": o["address"]} if "address" in o else {"location": {"latLng": {"latitude": o["lat"], "longitude": o["lon"]}}}  # noqa: E731
+    iso = lambda t: _dt.datetime.fromtimestamp(t, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+
+    async def hole(ab: float | None) -> dict:
+        b = {"origin": punkt(a), "destination": punkt(z), "travelMode": _GM_ART[art], "languageCode": "de", "units": "METRIC"}
+        if art == "auto":
+            b["routingPreference"] = "TRAFFIC_AWARE"
+        if art == "bus" and ankunft:
+            b["arrivalTime"] = iso(ankunft)
+        elif ab and ab > time.time() + 60 and art in ("auto", "bus"):
+            b["departureTime"] = iso(ab)
+        d = await _gm_ruf("routen", "https://routes.googleapis.com/directions/v2:computeRoutes", b, "routes.duration,routes.staticDuration,routes.distanceMeters,routes.description")
+        r = (d.get("routes") or [None])[0]
+        if not r or not r.get("duration"):
+            raise RuntimeError(f"Nach „{z['name']}“ finde ich {_GM_ART_SAG[art]} keinen Weg. Nenn mir am besten die genaue Adresse.")
+        return r
+    sek = lambda r, k="duration": float(str(r.get(k) or "0").rstrip("s") or 0)  # noqa: E731
+    r = await hole(abfahrt)
+    if ankunft and art == "auto" and ankunft - sek(r) > time.time() + 900:   # Verkehr zur echten Abfahrtszeit statt jetzt
+        r = await hole(ankunft - sek(r))
+    s = sek(r)
+    link = "https://www.google.com/maps/dir/?" + _urlencode({"api": "1", "destination": z.get("address") or f"{z['lat']},{z['lon']}", "travelmode": _GM_ART_LINK[art],
+                                                             **({"origin": a.get("address") or f"{a['lat']},{a['lon']}"} if _gk_norm(start) not in ("", "hier") else {})})
+    return {"ziel": z["name"], "start": a["name"], "art": art, "sek": s, "km": round(float(r.get("distanceMeters") or 0) / 1000, 1), "ueber": r.get("description") or "",
+            "stau": max(0.0, s - sek(r, "staticDuration")) if art == "auto" else 0.0, "los": ankunft - s if ankunft else None, "ankunft": ankunft, "link": link}
+
+
+def _gm_uhr(t: float) -> str:
+    return _dt.datetime.fromtimestamp(t, _tz()).strftime("%H:%M")
+
+
+def _gm_route_sagen(r: dict) -> str:
+    t = f"Nach {r['ziel']} brauchst du {_GM_ART_SAG[r['art']]} {_gm_dauer(r['sek'])}, {str(r['km']).replace('.', ',')} Kilometer"
+    t += f" über {r['ueber']}" if r["ueber"] else ""
+    t += f". Durch den Verkehr dauert es gerade {_gm_dauer(r['stau'])} länger" if r["stau"] >= 180 else ""
+    return t + "."
+
+
+def _gm_puffer() -> float:
+    try:
+        return max(0.0, min(120.0, float(str(_secrets_load().get("gm_puffer") or 10).replace(",", ".")))) * 60
+    except ValueError:
+        return 600.0
+
+
+_GM_ONLINE = _re.compile(r"https?://|\b(?:teams|zoom|online|webex|google meet|telefon\w*|skype|discord|homeoffice|home office)\b", _re.I)
+
+
+async def _gm_termine(stunden: float = 36) -> list[dict]:
+    """Kommende Termine mit einem Ort, zu dem man hinmuss."""
+    jetzt = _dt.datetime.now(_tz())
+    evs, _ = await calendar_range(jetzt, jetzt + _dt.timedelta(hours=stunden))
+    out = []
+    for e in evs:
+        st, ort = _dt.datetime.fromisoformat(e["start"]).timestamp(), str(e.get("location") or "").strip()
+        if not e.get("allday") and st > time.time() and ort and not _GM_ONLINE.search(ort):
+            out.append({"titel": e["title"], "t": st, "ort": ort, "key": f"{e['title']}|{e['start']}|{ort}"})
+    return sorted(out, key=lambda x: x["t"])
+
+
+async def gm_los(termin: str = "", art: str = "auto") -> dict:
+    ts = await _gm_termine(24 * 8 if termin else 36)
+    if termin:
+        ts = [t for t in ts if _gk_norm(termin) in _gk_norm(t["titel"])] or [x for x in [_nf_pick(termin, ts, key=lambda x: x["titel"])] if x]
+    if not ts:
+        raise RuntimeError((f"Zu „{termin}“ finde ich keinen Termin mit Ort." if termin else "In den nächsten anderthalb Tagen steht kein Termin mit einem Ort in deinem Kalender.")
+                           + " Trag beim Termin den Ort ein, dann rechne ich aus, wann du losmusst.")
+    t = ts[0]
+    r = await gm_route(t["ort"], "", art, ankunft=t["t"] - _gm_puffer())
+    return {**r, "titel": t["titel"], "beginn": t["t"], "key": t["key"]}
+
+
+def _gm_los_sagen(r: dict) -> str:
+    tag = (_dt.datetime.fromtimestamp(r["beginn"], _tz()).date() - _dt.datetime.now(_tz()).date()).days
+    wann = "" if tag == 0 else "morgen " if tag == 1 else _dt.datetime.fromtimestamp(r["beginn"], _tz()).strftime("am %d.%m. ")
+    if r["los"] <= time.time():
+        kopf = f"Du musst jetzt los zu „{r['titel']}“ um {_gm_uhr(r['beginn'])} Uhr."
+    else:
+        kopf = f"Für „{r['titel']}“ {wann}um {_gm_uhr(r['beginn'])} Uhr musst du um {_gm_uhr(r['los'])} Uhr los."
+    p = round(_gm_puffer() / 60)
+    return kopf + f" Die Fahrt dauert {_GM_ART_SAG[r['art']]} {_gm_dauer(r['sek'])}" + (f", {p} Minuten Reserve sind drin" if p else "") + "."
+
+
+async def _gm_los_einmal() -> int:
+    """Rechtzeitig aufs Handy: „In 10 Minuten losfahren“. Je Termin höchstens zwei Abfragen und eine Meldung."""
+    s = _secrets_load()
+    if not s.get("gm_key") or not _flag(s, "gm_los", True):
+        return 0
+    st, n = {k: v for k, v in (_kv_get("gm_los_st", {}) or {}).items() if v.get("t", 0) > time.time()}, 0
+    try:
+        for t in await _gm_termine(4):
+            x = st.setdefault(t["key"], {"t": t["t"]})
+            if x.get("gemeldet"):
+                continue
+            if "los" not in x or not x.get("genau") and x["los"] - time.time() < 2400:   # einmal grob, einmal kurz vorher mit echtem Verkehr
+                genau = "los" in x
+                try:
+                    r = await gm_route(t["ort"], "", "auto", ankunft=t["t"] - _gm_puffer())
+                except GxFehlt:
+                    return n
+                except (RuntimeError, LookupError):
+                    x["gemeldet"] = True   # Ort unbekannt: nicht alle paar Minuten neu fragen
+                    continue
+                x.update(los=r["los"], sek=r["sek"], link=r["link"], genau=genau or r["los"] - time.time() < 2400)
+            if x["sek"] < 300:   # schon da
+                x["gemeldet"] = True
+            elif x.get("genau") and x["los"] - time.time() <= 900:
+                x["gemeldet"] = True
+                m = round((x["los"] - time.time()) / 60)
+                await push(f"{'Jetzt' if m < 1 else f'In {m} Minuten'} losfahren: „{t['titel']}“ um {_gm_uhr(t['t'])} Uhr. Fahrzeit {_gm_dauer(x['sek'])}.", "Jarvis: Losfahren",
+                           kind="erinnerung", url=x["link"], actions=[{"l": "Route", "url": x["link"]}])
+                n += 1
+    finally:
+        _kv_set("gm_los_st", st)
+    return n
+
+
+def _gm_km(a: dict, b: dict) -> float:
+    p = _math.pi / 180
+    h = _math.sin((b["lat"] - a["lat"]) * p / 2) ** 2 + _math.cos(a["lat"] * p) * _math.cos(b["lat"] * p) * _math.sin((b["lon"] - a["lon"]) * p / 2) ** 2
+    return 12742 * _math.asin(min(1.0, _math.sqrt(h)))
+
+
+_GM_MASKE = ",".join("places." + x for x in ("displayName", "formattedAddress", "location", "googleMapsUri", "businessStatus", "currentOpeningHours", "nationalPhoneNumber", "rating", "websiteUri"))
+
+
+async def gm_orte(suche: str, offen: bool = False, bei: str = "", anzahl: int = 5) -> list[dict]:
+    if not _secrets_load().get("gm_key"):
+        raise _gm_kein_schluessel("orte")
+    hier = None if bei else await _gm_hier()
+    b: dict = {"textQuery": suche + (f" in {bei}" if bei else ""), "languageCode": "de", "regionCode": "DE", "pageSize": max(1, min(10, anzahl))}
+    if offen:
+        b["openNow"] = True
+    if hier and "lat" in hier:
+        b["locationBias"] = {"circle": {"center": {"latitude": hier["lat"], "longitude": hier["lon"]}, "radius": 20000.0}}
+        b["rankPreference"] = "DISTANCE" if offen or _re.search(r"nächst|naechst|nahe|nähe", suche, _re.I) else "RELEVANCE"
+    elif hier:
+        b["textQuery"] += f" nahe {hier['address']}"
+    d = await _gm_ruf("orte", "https://places.googleapis.com/v1/places:searchText", b, _GM_MASKE)
+    out, tag = [], _dt.datetime.now(_tz()).weekday()
+    for p in d.get("places") or []:
+        o, lo = p.get("currentOpeningHours") or {}, p.get("location") or {}
+        zu = {"CLOSED_PERMANENTLY": "dauerhaft geschlossen", "CLOSED_TEMPORARILY": "vorübergehend geschlossen"}.get(p.get("businessStatus", ""), "")
+        tage = o.get("weekdayDescriptions") or []
+        out.append({"name": (p.get("displayName") or {}).get("text", ""), "adresse": p.get("formattedAddress", ""), "offen": False if zu else o.get("openNow"), "zustand": zu,
+                    "heute": tage[tag].split(": ", 1)[-1] if len(tage) == 7 else "", "woche": tage, "telefon": p.get("nationalPhoneNumber", ""), "bewertung": p.get("rating"),
+                    "km": round(_gm_km(hier, {"lat": lo["latitude"], "lon": lo["longitude"]}), 1) if hier and "lat" in hier and "latitude" in lo else None,
+                    "webseite": p.get("websiteUri", ""), "karte": p.get("googleMapsUri", "")})
+    return out
+
+
+def _gm_ort_sagen(o: dict) -> str:
+    t = o["name"] + (f", {str(o['km']).replace('.', ',')} Kilometer entfernt" if o["km"] is not None else "") + (f", {o['adresse']}" if o["adresse"] else "") + "."
+    if o["zustand"]:
+        return t + f" {o['zustand'][:1].upper() + o['zustand'][1:]}."
+    if o["offen"] is not None:
+        t += " Jetzt offen." if o["offen"] else " Jetzt geschlossen."
+    t += f" Heute: {o['heute']}." if o["heute"] else ""
+    return t + (f" Telefon {o['telefon']}." if o["telefon"] else "")
+
+
+_GMG = "Routen & Orte"
+
+
+@_tool("weg_route", "Fahrzeit und Entfernung mit aktuellem Verkehr (Auto, Bus und Bahn, Rad, zu Fuß). ankunft setzen, wenn der Nutzer zu einer Zeit da sein muss: dann kommt zurück, wann er losmuss",
+       {"ziel": ("text", True, "Adresse, Ort, „zu Hause“ oder Name eines Kontakts"), "start": ("text", False, "leer = aktueller Standort"), "art": ("text", False, "auto|bus|rad|fuss"),
+        "ankunft": ("text", False, "Zeitpunkt ISO, bis wann er da sein muss"), "abfahrt": ("text", False, "Zeitpunkt ISO, wenn er später losfährt"),
+        "oeffnen": ("text", False, "ja = Google Maps am Handy mit der Route öffnen (nur wenn er dorthin navigieren will)")}, "lesen", group=_GMG)
+@_gx_tool
+async def _t_weg_route(a, ctx):
+    r = await gm_route(a["ziel"], a.get("start") or "", _gm_art(a.get("art") or ""), _iso_ts(a["ankunft"]) if a.get("ankunft") else None, _iso_ts(a["abfahrt"]) if a.get("abfahrt") else None)
+    out = {"ergebnis": _gm_route_sagen(r), "minuten": round(r["sek"] / 60), "km": r["km"], "start": r["start"], "link": r["link"], **({"losfahren_um": _gm_uhr(r["los"])} if r["los"] else {})}
+    if _gk_norm(a.get("oeffnen") or "") in ("ja", "true", "1"):
+        out["navigation"] = {"offen": "Google Maps geht am Handy auf.", "handy": "Die Route liegt als Meldung auf dem Handy."}.get(
+            await gx_oeffnen(ctx.get("dev", ""), r["link"], f"Route nach {r['ziel']}: {_gm_dauer(r['sek'])}", "Route"), "Das Handy ist nicht erreichbar.")
+    return out
+
+
+@_tool("weg_los", "Wann der Nutzer zu seinem nächsten Termin (oder einem bestimmten) losfahren muss, mit Verkehr und Reserve",
+       {"termin": ("text", False, "Titel, leer = nächster Termin mit Ort"), "art": ("text", False, "auto|bus|rad|fuss")}, "lesen", group=_GMG)
+@_gx_tool
+async def _t_weg_los(a, ctx):
+    r = await gm_los(a.get("termin") or "", _gm_art(a.get("art") or ""))
+    return {"ergebnis": _gm_los_sagen(r), "link": r["link"]}
+
+
+@_tool("orte_suchen", "Geschäfte, Ärzte, Restaurants und andere Orte finden: Öffnungszeiten, ob gerade offen, Telefonnummer, Adresse, Entfernung („nächste offene Apotheke“)",
+       {"suche": ("text", True, "z. B. Apotheke, Rewe Potsdam, Restaurant griechisch"), "offen": ("text", False, "ja = nur jetzt offene"), "bei": ("text", False, "Ort, leer = beim Nutzer"),
+        "anzahl": ("ganz", False, "Standard 5")}, "lesen", group=_GMG)
+@_gx_tool
+async def _t_orte_suchen(a, ctx):
+    ls = await gm_orte(a["suche"], _gk_norm(a.get("offen") or "") in ("ja", "true", "1"), a.get("bei") or "", int(a.get("anzahl") or 5))
+    return {"orte": [{k: v for k, v in o.items() if v not in ("", None, [])} for o in ls], "quelle": "Google Maps"} if ls else {"orte": [], "hinweis": "Nichts gefunden."}
+
+
+# ---------------- YouTube ----------------
+_YT_API = "https://www.googleapis.com/youtube/v3/"
+_yt: dict = {"key": "", "abos": (0.0, []), "neu": (0.0, []), "listen": (0.0, [])}
+
+
+def _yt_merk(was: str, sek: float):
+    key = str(_secrets_load().get("gcal_refresh_token") or "")
+    if _yt["key"] != key:
+        _yt.update(key=key, abos=(0.0, []), neu=(0.0, []), listen=(0.0, []))
+    t, d = _yt[was]
+    return d if t and time.time() - t < sek else None
+
+
+async def yt_abos() -> list[dict]:
+    if (d := _yt_merk("abos", 6 * 3600)) is None:
+        roh = await _gx_seiten("youtube", _YT_API + "subscriptions", {"part": "snippet", "mine": "true", "maxResults": 50, "order": "alphabetical"}, "items")
+        d = [{"id": x["snippet"]["resourceId"]["channelId"], "name": x["snippet"]["title"]} for x in roh if (x.get("snippet") or {}).get("resourceId", {}).get("channelId")]
+        _yt["abos"] = (time.time(), d)
+    return d
+
+
+async def yt_neu(tage: float = 2, kanal: str = "") -> list[dict]:
+    """Neue Videos der Abos. Liest je Kanal die Liste seiner Uploads (1 Punkt), nicht die teure Suche."""
+    abos = await yt_abos()
+    if kanal:
+        k = _nf_pick(kanal, abos)
+        if not k:
+            raise RuntimeError(f"Einen Kanal „{kanal}“ hast du nicht abonniert.")
+        abos = [k]
+    alle = None if kanal else _yt_merk("neu", 1800)
+    if alle is None:
+        sperre = asyncio.Semaphore(8)
+
+        async def lies(k):
+            async with sperre:
+                try:
+                    d = await _gx_ruf("youtube", "GET", _YT_API + "playlistItems", {"part": "snippet,contentDetails", "playlistId": "UU" + k["id"][2:], "maxResults": 5})
+                except LookupError:   # Kanal ohne Videos
+                    return []
+                return [{"id": x["contentDetails"]["videoId"], "titel": x["snippet"]["title"], "kanal": k["name"], "ts": _iso_ts(x["contentDetails"].get("videoPublishedAt") or "") or 0}
+                        for x in d.get("items") or [] if (x.get("contentDetails") or {}).get("videoId")]
+        alle = sorted((v for ls in await asyncio.gather(*(lies(k) for k in abos)) for v in ls), key=lambda v: -v["ts"])
+        if not kanal:
+            _yt["neu"] = (time.time(), alle)
+    return alle[:5] if kanal else [v for v in alle if v["ts"] > time.time() - tage * 86400]
+
+
+async def yt_listen(frisch: bool = False) -> list[dict]:
+    if frisch or (d := _yt_merk("listen", 600)) is None:
+        roh = await _gx_seiten("youtube", _YT_API + "playlists", {"part": "snippet,contentDetails", "mine": "true", "maxResults": 50}, "items")
+        d = [{"id": "LL", "name": "Videos, die ich mag", "n": None}] + [{"id": x["id"], "name": x["snippet"]["title"], "n": (x.get("contentDetails") or {}).get("itemCount")} for x in roh]
+        _yt["listen"] = (time.time(), d)
+    return d
+
+
+async def _yt_liste(name: str) -> dict:
+    ls = await yt_listen()
+    k = next((x for x in ls if _gk_norm(x["name"]) == _gk_norm(name)), None) or _nf_pick(name, ls)
+    if not k:
+        raise RuntimeError(f"Eine Playlist „{name}“ hast du auf YouTube nicht. Es gibt: " + ", ".join(x["name"] for x in ls[:15]) + ".")
+    return k
+
+
+def _yt_id(t: str) -> str:
+    m = _DC_YT_ID.search(str(t or ""))
+    return m[1] if m else str(t).strip() if _re.fullmatch(r"(?=.*[\d_-]|.*[a-z][A-Z])[\w-]{11}", str(t or "").strip()) else ""
+
+
+async def yt_suchen(q: str, n: int = 5) -> list[dict]:
+    d = await _gx_ruf("youtube", "GET", _YT_API + "search", {"part": "snippet", "type": "video", "q": q, "maxResults": max(1, min(15, n)), "relevanceLanguage": "de"})
+    return [{"id": x["id"]["videoId"], "titel": _html.unescape(x["snippet"]["title"]), "kanal": _html.unescape(x["snippet"]["channelTitle"])} for x in d.get("items") or [] if (x.get("id") or {}).get("videoId")]
+
+
+async def yt_titel(name: str) -> tuple[dict, list[dict]]:
+    li = await _yt_liste(name)
+    roh = await _gx_seiten("youtube", _YT_API + "playlistItems", {"part": "snippet,contentDetails", "playlistId": li["id"], "maxResults": 50}, "items", 6)
+    return li, [{"eintrag": x["id"], "id": x["contentDetails"]["videoId"], "titel": x["snippet"]["title"], "kanal": x["snippet"].get("videoOwnerChannelTitle", "")} for x in roh]
+
+
+async def yt_dazu(video: str, playlist: str, neu: bool = False) -> str:
+    vid, titel = _yt_id(video), ""
+    if not vid:
+        ls = await yt_suchen(video, 1)
+        if not ls:
+            raise RuntimeError(f"Zu „{video}“ finde ich auf YouTube kein Video.")
+        vid, titel = ls[0]["id"], f"„{ls[0]['titel']}“ von {ls[0]['kanal']}"
+    try:
+        li = await _yt_liste(playlist)
+    except RuntimeError as exc:
+        if not neu or isinstance(exc, GxFehlt):
+            raise
+        x = await _gx_ruf("youtube", "POST", _YT_API + "playlists", {"part": "snippet,status"}, {"snippet": {"title": playlist[:150]}, "status": {"privacyStatus": "private"}})
+        li = {"id": x["id"], "name": playlist}
+        _yt["listen"] = (0.0, [])
+    if li["id"] == "LL":
+        await _gx_ruf("youtube", "POST", _YT_API + "videos/rate", {"id": vid, "rating": "like"})
+        return f"{titel or 'Das Video'} hat jetzt einen Daumen hoch und steht bei den Videos, die du magst."
+    _, da = await yt_titel(li["name"]) if li.get("n") else (None, [])
+    if any(x["id"] == vid for x in da):
+        return f"{titel or 'Das Video'} ist schon in der Playlist „{li['name']}“."
+    await _gx_ruf("youtube", "POST", _YT_API + "playlistItems", {"part": "snippet"}, {"snippet": {"playlistId": li["id"], "resourceId": {"kind": "youtube#video", "videoId": vid}}})
+    return f"{titel or 'Das Video'} ist jetzt in der Playlist „{li['name']}“."
+
+
+def _yt_link(v: dict) -> str:
+    return "https://www.youtube.com/watch?v=" + v["id"]
+
+
+_YTG = "YouTube"
+
+
+@_tool("yt_neu", "Neue Videos der abonnierten YouTube-Kanäle", {"tage": ("zahl", False, "Standard 2"), "kanal": ("text", False, "nur dieser Kanal: seine letzten 5 Videos")}, "lesen", group=_YTG)
+@_gx_tool
+async def _t_yt_neu(a, ctx):
+    ls = await yt_neu(max(0.1, min(30.0, float(a.get("tage") or 2))), a.get("kanal") or "")
+    return {"anzahl": len(ls), "videos": [{"titel": v["titel"], "kanal": v["kanal"], "am": _nf_ago(v["ts"]) if v["ts"] else "", "link": _yt_link(v)} for v in ls[:30]]}
+
+
+@_tool("yt_abos", "Abonnierte YouTube-Kanäle auflisten", {}, "lesen", group=_YTG)
+@_gx_tool
+async def _t_yt_abos(a, ctx):
+    ls = await yt_abos()
+    return {"anzahl": len(ls), "kanaele": [k["name"] for k in ls]}
+
+
+@_tool("yt_playlists", "Eigene YouTube-Playlists zeigen, mit name die Videos darin", {"name": ("text", False, "")}, "lesen", group=_YTG)
+@_gx_tool
+async def _t_yt_playlists(a, ctx):
+    if a.get("name"):
+        li, vs = await yt_titel(a["name"])
+        return {"playlist": li["name"], "anzahl": len(vs), "videos": [{"titel": v["titel"], "kanal": v["kanal"], "link": _yt_link(v)} for v in vs[:60]]}
+    return {"playlists": [{k: x[k] for k in ("name", "n") if x[k] is not None} for x in await yt_listen()]}
+
+
+@_tool("yt_suchen", "Videos auf YouTube suchen (höchstens 100 Suchen am Tag, für neue Videos der Abos yt_neu nehmen)", {"suche": ("text", True, ""), "anzahl": ("ganz", False, "Standard 5")}, "lesen", group=_YTG)
+@_gx_tool
+async def _t_yt_suchen(a, ctx):
+    return {"videos": [{"titel": v["titel"], "kanal": v["kanal"], "link": _yt_link(v)} for v in await yt_suchen(a["suche"], int(a.get("anzahl") or 5))]}
+
+
+@_tool("yt_hinzufuegen", "Video zu einer eigenen YouTube-Playlist hinzufügen (oder „mag ich“)", {"video": ("text", True, "Link oder Titel mit Künstler"), "playlist": ("text", True, ""),
+                                                                                              "neu": ("text", False, "ja = Playlist anlegen, falls es sie nicht gibt")}, "normal", group=_YTG)
+@_gx_tool
+async def _t_yt_hinzufuegen(a, ctx):
+    return {"ergebnis": await yt_dazu(a["video"], a["playlist"], _gk_norm(a.get("neu") or "") in ("ja", "true", "1"))}
+
+
+@_tool("yt_entfernen", "Video aus einer eigenen YouTube-Playlist nehmen (fragt vorher nach)", {"video": ("text", True, "Link oder Titel"), "playlist": ("text", True, "")}, "kritisch", group=_YTG)
+@_gx_tool
+async def _t_yt_entfernen(a, ctx):
+    li, vs = await yt_titel(a["playlist"])
+    vid = _yt_id(a["video"])
+    x = next((v for v in vs if v["id"] == vid), None) if vid else _nf_pick(a["video"], vs, key=lambda v: v["titel"])
+    if not x:
+        return {"fehler": f"Das Video ist nicht in der Playlist „{li['name']}“."}
+    if li["id"] == "LL":
+        await _gx_ruf("youtube", "POST", _YT_API + "videos/rate", {"id": x["id"], "rating": "none"})
+    else:
+        await _gx_ruf("youtube", "DELETE", _YT_API + "playlistItems", {"id": x["eintrag"]})
+    return {"ergebnis": f"„{x['titel']}“ ist nicht mehr in „{li['name']}“."}
+
+
+# ---------------- Google Drive ----------------
+_GD_API = "https://www.googleapis.com/drive/v3/"
+_GD_FELDER = "id,name,mimeType,size,modifiedTime,webViewLink,parents,trashed,ownedByMe"
+_GD_EXPORT = {"application/vnd.google-apps.document": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"),
+              "application/vnd.google-apps.spreadsheet": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"),
+              "application/vnd.google-apps.presentation": ("application/pdf", ".pdf")}
+_gd_state: dict = {"running": False, "error": "", "last": 0.0}
+_gd_wake = asyncio.Event()
+_SECRETS_HOOKS.append(_gd_wake.set)
+
+
+def _gd_init() -> None:
+    _q("""CREATE TABLE IF NOT EXISTS gd_items (id TEXT PRIMARY KEY, name TEXT, mime TEXT, size INTEGER DEFAULT 0, mtime TEXT, url TEXT,
+          parent TEXT, folder INTEGER DEFAULT 0, file_id INTEGER, state TEXT DEFAULT '', tries INTEGER DEFAULT 0)""")
+
+
+def _gd_name(f: dict) -> str:
+    ext = _GD_EXPORT.get(f.get("mimeType") or f.get("mime") or "", ("", ""))[1]
+    return f["name"] if not ext or f["name"].lower().endswith(ext) else f["name"] + ext
+
+
+def _gd_lernbar(f: dict) -> bool:
+    """Von selbst nur Dokumente. Fotos, Videos und Ton nicht: Die kosten je Datei viel Zeit oder Geld."""
+    if f.get("mimeType") in _GD_EXPORT:
+        return True
+    n, ext = f.get("name") or "", Path(f.get("name") or "").suffix.lower()
+    return not n.startswith(("~$", ".")) and ext in DOC_EXT - IMG_EXT - MEDIA_EXT and ext not in BLOCK_EXT and 0 < int(f.get("size") or 0) <= MAX_FILE
+
+
+def _gd_pfad(iid: str) -> str:
+    teile, cur = [], iid
+    for _ in range(40):
+        r = _q("SELECT name, parent FROM gd_items WHERE id=?", (cur,), one=True) if cur else None
+        if not r:
+            break
+        teile.append(r["name"])
+        cur = r["parent"]
+    return "/".join(reversed(teile))
+
+
+async def _gd_laden(f: dict) -> bytes:
+    mime = f.get("mimeType") or f.get("mime") or ""
+    url = f"{_GD_API}files/{_quote(f['id'], safe='')}"
+    if mime in _GD_EXPORT:
+        return await _gx_ruf("drive", "GET", url + "/export", {"mimeType": _GD_EXPORT[mime][0]}, roh=True, timeout=120)
+    if mime.startswith("application/vnd.google-apps."):
+        raise RuntimeError("Diese Art von Google-Datei kann ich nicht lesen.")
+    if int(f.get("size") or 0) > MAX_FILE:
+        raise RuntimeError(f"Die Datei ist größer als {MAX_FILE_MB} MB.")
+    return await _gx_ruf("drive", "GET", url, {"alt": "media", "supportsAllDrives": "true"}, roh=True, timeout=300)
+
+
+async def _gd_vergessen(fid) -> None:
+    """Überholte Fassung einer geänderten Datei wegräumen."""
+    f = _q("SELECT origin FROM files WHERE id=?", (fid,), one=True) if fid else None
+    if f and f.get("origin") == "gdrive" and not _q("SELECT 1 FROM gd_items WHERE file_id=? LIMIT 1", (fid,), one=True):   # nur, was aus Drive kam und dort nirgends mehr liegt
+        await files_del(fid)
+
+
+async def _gd_merken(f: dict) -> bool:
+    """Eintrag aus Drive übernehmen. True = neu oder geändert, muss gelernt werden."""
+    alt = _q("SELECT mtime, file_id FROM gd_items WHERE id=?", (f["id"],), one=True)
+    ordner = f.get("mimeType") == "application/vnd.google-apps.folder"
+    neu = not ordner and _gd_lernbar(f) and (not alt or alt["mtime"] != f.get("modifiedTime"))
+    _q("""INSERT INTO gd_items(id, name, mime, size, mtime, url, parent, folder, state) VALUES(?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET name=excluded.name, mime=excluded.mime, size=excluded.size, mtime=excluded.mtime, url=excluded.url, parent=excluded.parent""",
+       (f["id"], f.get("name", ""), f.get("mimeType", ""), int(f.get("size") or 0), f.get("modifiedTime", ""), f.get("webViewLink", ""), (f.get("parents") or [""])[0], int(ordner), ""))
+    if neu:
+        _q("UPDATE gd_items SET state='neu', tries=0 WHERE id=?", (f["id"],))
+    return neu
+
+
+async def _gd_abgleich() -> int:
+    """Beim ersten Mal alles auflisten, danach nur, was sich geändert hat."""
+    konto = str(_secrets_load().get("gcal_refresh_token") or "")
+    marke, n = _kv_get("gd_marke") or {}, 0
+    kurz = _hashlib.sha256(konto.encode()).hexdigest()[:16]
+    if marke.get("konto") == kurz and marke.get("token"):
+        seite, frisch = marke["token"], ""
+        try:
+            for _ in range(200):
+                d = await _gx_ruf("drive", "GET", _GD_API + "changes", {"pageToken": seite, "pageSize": 500, "fields": f"nextPageToken,newStartPageToken,changes(fileId,removed,file({_GD_FELDER}))"})
+                for c in d.get("changes") or []:
+                    f = c.get("file") or {}
+                    if c.get("removed") or f.get("trashed"):
+                        _q("DELETE FROM gd_items WHERE id=?", (c.get("fileId"),))   # was Jarvis daraus gelernt hat, behält er
+                    elif f.get("id") and f.get("ownedByMe"):
+                        n += await _gd_merken(f)
+                frisch, seite = d.get("newStartPageToken") or "", d.get("nextPageToken") or ""
+                if frisch or not seite:
+                    break
+            if frisch or seite:   # sehr viele Änderungen: nächstes Mal ab hier weiter
+                _kv_set("gd_marke", {"konto": kurz, "token": frisch or seite})
+            return n
+        except LookupError:   # Merker zu alt: alles neu auflisten
+            pass
+    start = (await _gx_ruf("drive", "GET", _GD_API + "changes/startPageToken"))["startPageToken"]
+    for f in await _gx_seiten("drive", _GD_API + "files", {"q": "trashed=false and 'me' in owners", "pageSize": 1000, "fields": f"nextPageToken,files({_GD_FELDER})"}, "files", 200):
+        n += await _gd_merken(f)
+    _kv_set("gd_marke", {"konto": kurz, "token": start})
+    return n
+
+
+def _gd_ausgelassen(iid: str) -> bool:
+    skip = {x.lower().strip("/ ") for x in _lines(_secrets_load().get("gd_skip"))} - {""}
+    pfad = _gd_pfad(iid).lower()
+    return any(x in pfad.split("/")[:-1] or f"/{x}/" in "/" + pfad for x in skip)
+
+
+async def gd_datei_lernen(f: dict) -> dict:
+    raw = await _gd_laden(f)
+    name = _gd_name(f)
+    alt = _q("SELECT file_id FROM gd_items WHERE id=?", (f["id"],), one=True) or {}
+    r = _store_file(raw, name, _mimetypes.guess_type(name)[0] or "application/octet-stream", "gdrive", 1, f.get("webViewLink") or f.get("url") or "")
+    _q("UPDATE gd_items SET state='ok', file_id=? WHERE id=?", (r.get("id"), f["id"]))
+    if alt.get("file_id") and alt["file_id"] != r.get("id"):   # die alte Fassung ist überholt
+        await _gd_vergessen(alt["file_id"])
+    return r
+
+
+async def gd_sync(je_lauf: int = 20) -> dict:
+    if _gd_state["running"]:
+        return {"laeuft": 1}
+    _gd_state.update(running=True, error="")
+    out = {"neu": 0, "gelernt": 0}
+    try:
+        bg_note("Sieht nach, was in Google Drive neu ist")
+        out["neu"] = await _gd_abgleich()
+        _bg_step(2)
+        todo = _q("SELECT * FROM gd_items WHERE state='neu' AND folder=0 ORDER BY tries, mtime DESC LIMIT ?", (je_lauf * 3,))
+        for row in todo:
+            if out["gelernt"] >= je_lauf:
+                break
+            await bg_gate()
+            if _gd_ausgelassen(row["id"]):
+                _q("UPDATE gd_items SET state='übersprungen' WHERE id=?", (row["id"],))
+                continue
+            bg_note(f"Liest „{row['name']}“ ({out['gelernt'] + 1}/{min(je_lauf, len(todo))})")
+            try:
+                r = await gd_datei_lernen(row)
+            except GxFehlt:
+                raise
+            except (RuntimeError, LookupError) as exc:
+                _bg_log(f"„{row['name']}“ ließ sich nicht laden: {exc}"[:200], "bad")
+                _q("UPDATE gd_items SET tries=tries+1, state=CASE WHEN tries>=2 THEN 'fehler' ELSE 'neu' END WHERE id=?", (row["id"],))
+                continue
+            if not r.get("known"):
+                out["gelernt"] += 1
+                await _od_wait_file(r["id"])   # eine nach der anderen, schont die KI
+                _bg_log(f"Gelernt: „{row['name']}“", "ok")
+    except (RuntimeError, LookupError) as exc:
+        _gd_state["error"] = str(exc)[:300]
+        _bg_log(str(exc)[:200], "bad")
+    finally:
+        _gd_state.update(running=False, last=time.time())
+    return out
+
+
+def gd_stand() -> dict:
+    c = {r["state"]: r["n"] for r in _q("SELECT state, COUNT(*) AS n FROM gd_items WHERE folder=0 GROUP BY state")}
+    return {"gelernt": c.get("ok", 0), "offen": c.get("neu", 0), "fehler": c.get("fehler", 0), "laeuft": _gd_state["running"], "zuletzt": _gd_state["last"], "error": _gd_state["error"]}
+
+
+def gd_stand_sagen() -> str:
+    g = gd_stand()
+    if not g["zuletzt"] and not g["gelernt"] and not g["laeuft"]:
+        return "Google Drive habe ich noch nicht durchgesehen."
+    return f"Google Drive: {g['gelernt']} Dokumente gelernt, {g['offen']} warten noch" + (", ich lese gerade" if g["laeuft"] else "") + (f". Letzter Fehler: {g['error']}" if g["error"] else "") + "."
+
+
+_GDG = "Google Drive"
+
+
+@_tool("drive_suchen", "In Google Drive nach Dateien suchen (Name und Inhalt), auch in freigegebenen", {"suche": ("text", True, ""), "anzahl": ("ganz", False, "Standard 15")}, "lesen", group=_GDG)
+@_gx_tool
+async def _t_drive_suchen(a, ctx):
+    q = a["suche"].replace("\\", "\\\\").replace("'", "\\'")
+    d = await _gx_ruf("drive", "GET", _GD_API + "files", {"q": f"trashed=false and (name contains '{q}' or fullText contains '{q}')", "pageSize": max(1, min(50, int(a.get("anzahl") or 15))),
+                                                          "fields": f"files({_GD_FELDER})", "includeItemsFromAllDrives": "true", "supportsAllDrives": "true"})
+    return {"treffer": [{"id": f["id"], "name": f["name"], "ordner": f.get("mimeType") == "application/vnd.google-apps.folder", "geaendert": str(f.get("modifiedTime") or "")[:10], "link": f.get("webViewLink", ""),
+                         "im_gedaechtnis": bool((_q("SELECT file_id FROM gd_items WHERE id=?", (f["id"],), one=True) or {}).get("file_id"))} for f in d.get("files") or []]}
+
+
+async def _gd_info(iid: str) -> dict:
+    return await _gx_ruf("drive", "GET", f"{_GD_API}files/{_quote(iid, safe='')}", {"fields": _GD_FELDER, "supportsAllDrives": "true"})
+
+
+@_tool("drive_lesen", "Eine Datei aus Google Drive lesen und den Text zurückgeben (id aus drive_suchen). Sie kommt dabei auch ins Gedächtnis",
+       {"id": ("text", True, "Datei-ID")}, "normal", group=_GDG)
+@_gx_tool
+async def _t_drive_lesen(a, ctx):
+    f = await _gd_info(a["id"])
+    if f.get("mimeType") == "application/vnd.google-apps.folder":
+        return {"fehler": "Das ist ein Ordner. Bitte eine einzelne Datei nennen."}
+    await _gd_merken(f)
+    r = await gd_datei_lernen(f)
+    await _od_wait_file(r["id"], 110)
+    x = _q("SELECT * FROM files WHERE id=?", (r["id"],), one=True)
+    if not x or x["status"] == "verarbeite":
+        return {"ergebnis": f"„{f['name']}“ lese ich noch ein. Frag mich gleich noch einmal danach.", "datei_id": r["id"]}
+    try:
+        text = _file_text_path(x).read_text(encoding="utf-8")
+    except OSError:
+        text = x.get("summary") or ""
+    return {"name": f["name"], "text": text[:12000], "gekuerzt": len(text) > 12000, "link": f.get("webViewLink", ""), "datei_id": r["id"]}
+
+
+@_tool("drive_abgleich", "Google Drive: Stand sagen oder jetzt nach neuen Dokumenten sehen und lernen", {"aktion": ("text", False, "stand|abgleich, Standard stand")}, "normal", group=_GDG)
+@_gx_tool
+async def _t_drive_abgleich(a, ctx):
+    return {"ergebnis": await gd_los() if "abgleich" in _gk_norm(a.get("aktion") or "") else gd_stand_sagen()}
+
+
+async def gd_los() -> str:
+    if not _gx_bereit("drive"):
+        raise _gx_fehlt("drive", "haken")
+    if _gd_state["running"]:
+        return "Google Drive lese ich gerade schon. " + gd_stand_sagen()
+    _gx_tasks.add(t := asyncio.create_task(gd_sync()))
+    t.add_done_callback(_gx_tasks.discard)
+    return "Ich sehe in Google Drive nach neuen Dokumenten und lerne sie nach und nach."
+
+
+# ---------------- Im Hintergrund: ans Losfahren erinnern, Drive und Kontakte lernen ----------------
+_gx_tasks: set = set()
+_bg_wrap("gd_sync", lambda *a, **kw: "Google Drive abgleichen und lernen", keep="auto", steps=["Änderungen holen", "Dokumente laden und lernen"],
+         quiet=lambda a, kw, r: not (r or {}).get("gelernt"), summary=lambda a, kw, r: f"{(r or {}).get('gelernt', 0)} Dokumente gelernt.", on_cancel=lambda a, kw: {})
+
+
+async def _gx_lernen() -> None:
+    """Kontakte, Abos und Playlists ins Gehirn, höchstens alle sechs Stunden."""
+    if _flag(_secrets_load(), "gx_kontakte_lernen", True) and _gx_bereit("kontakte"):
+        try:
+            gk_lernen(await gk_alle(True))
+        except (RuntimeError, LookupError):
+            pass
+    if _gx_bereit("youtube"):
+        try:
+            abos, listen = await yt_abos(), await yt_listen()
+        except (RuntimeError, LookupError):
+            return
+        if abos:
+            fact_add("Abonnierte YouTube-Kanäle: " + ", ".join(k["name"] for k in abos)[:3500] + ".", "vorliebe", "YouTube", "yt:abos", "ok", unique_ref=True)
+        if len(listen) > 1:
+            fact_add("Eigene YouTube-Playlists: " + ", ".join(x["name"] for x in listen[1:])[:3500] + ".", "vorliebe", "YouTube", "yt:listen", "ok", unique_ref=True)
+
+
+async def _gx_loop() -> None:
+    await asyncio.sleep(120)
+    while True:
+        try:
+            await _gm_los_einmal()
+        except Exception as exc:  # noqa: BLE001
+            print(f"Losfahren: {exc!r}", flush=True)
+        await asyncio.sleep(300)
+
+
+async def _gx_lern_loop() -> None:
+    await asyncio.sleep(180)
+    while True:
+        s = _secrets_load()
+        _gd_wake.clear()
+        try:
+            if _flag(s, "learn_sources", True) and time.time() - float(_kv_get("gx_lern_t", 0) or 0) > 6 * 3600 and s.get("gcal_refresh_token"):
+                await _gx_lernen()
+                _kv_set("gx_lern_t", time.time())
+            if _gx_bereit("drive") and s.get("gcal_refresh_token") and _flag(s, "gd_learn", True):
+                await gd_sync()
+        except Exception as exc:  # noqa: BLE001
+            print(f"Google-Dienste lernen: {exc!r}", flush=True)
+        offen = _q("SELECT 1 FROM gd_items WHERE state='neu' LIMIT 1", one=True)
+        try:
+            await asyncio.wait_for(_gd_wake.wait(), 600 if offen and not _gd_state["error"] else 3600)
+            await asyncio.sleep(20)   # gerade verbunden oder gespeichert: kurz sammeln
+        except asyncio.TimeoutError:
+            pass
+
+
+@app.on_event("startup")
+async def _start_gx() -> None:
+    if PREFS_UPSTREAM:
+        return
+    _gd_init()
+    for co in (_gx_loop(), _gx_lern_loop()):
+        _gx_tasks.add(asyncio.create_task(co))
+
+
+@app.get("/j/google/dienste")
+async def j_google_dienste():
+    return JSONResponse({"dienste": await gx_stand(), "drive": gd_stand()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/j/google/drive-sync")
+async def j_google_drive_sync():
+    try:
+        return JSONResponse({"ok": True, "msg": await gd_los()})
+    except RuntimeError as exc:
+        return JSONResponse({"ok": False, "msg": str(exc)})
+
+
+@app.post("/j/google/maps-test")
+async def j_google_maps_test():
+    """Je ein echter Aufruf für Routen und Orte."""
+    out, ok = [], True
+    for k, f in (("routen", lambda: gm_route("Potsdam Hauptbahnhof", "Berlin Hauptbahnhof")), ("orte", lambda: gm_orte("Berlin Hauptbahnhof", bei="Berlin", anzahl=1))):
+        try:
+            await f()
+            out.append(f"{GM[k]['name']} geht.")
+        except (RuntimeError, LookupError) as exc:
+            ok = False
+            out.append(str(exc))
+    return JSONResponse({"ok": ok, "msg": " ".join(dict.fromkeys(out))})
+
+
+# ---------------- Sprache und Chat ----------------
+_GX_VOR = r"^\W*(?:(?:hey\s+)?jarvis\W+)?(?:bitte\s+|kannst\s+du\s+(?:mir\s+|bitte\s+)*|könntest\s+du\s+(?:mir\s+|bitte\s+)*)?"
+_GX_ANRUF = _re.compile(_GX_VOR + r"(?:ruf\w*\s+(?:bitte\s+|mal\s+|mir\s+)*(?P<a>.{2,50}?)\s+(?:bitte\s+)?an(?:rufen)?|(?P<b>.{2,50}?)\s+anrufen)(?:\s+bitte)?\W*$", _re.I)
+_GX_ANRUF_NICHT = _re.compile(r"\b(?:mich|uns|jarvis|wenn|sobald|wann|um|bei|ob|nicht|daten|liste|später|morgen|erinner\w*|server|und|soll\w*|muss|werde|will|möchte|minuten?|stunden?|uhr|termin|zum|setz\w*|schreib\w*|trag\w*|notier\w*|merk\w*)\b", _re.I)
+_GX_NUMMER = _re.compile(_GX_VOR + r"(?:(?:wie\s+(?:ist|lautet)|was\s+ist|zeig\w*(?:\s+mir)?|sag\w*(?:\s+mir)?|gib(?:\s+mir)?|such\w*(?:\s+mir)?)\s+)?(?:die\s+)?(?P<f>telefonnummer|handynummer|nummer|mail-?adresse|e-?mail-?adresse|anschrift|adresse)\s+(?:von|vom)\s+(?P<w>.{2,50}?)\W*$", _re.I)
+_GX_GEB = _re.compile(_GX_VOR + r"(?:(?:wer\s+hat|wann\s+hat)\s+(?:(?P<w>.{2,40}?)\s+)?geburtstag|(?:welche|zeig\w*(?:\s+mir)?|nenn\w*(?:\s+mir)?)\s+(?:die\s+|alle\s+)?(?:nächsten\s+|kommenden\s+)?geburtstage.*)\W*$", _re.I)
+_GX_ALIAS = _re.compile(r"^\W*(?i:merk\w*\s+dir\W+)?(?P<a>(?i:(?:meine?\s+)?(?:mama|mutti|mutter|papa|vati|vater|oma|opa|schwester|bruder|frau|mann|freundin|freund|chef|chefin|schatz|tante|onkel|sohn|tochter|hausarzt|zahnarzt)))\s+(?:ist|heißt)\s+(?:in\s+den\s+kontakten\s+)?(?P<n>[A-ZÄÖÜ][\w.-]+(?:\s+[A-ZÄÖÜ][\w.-]+){0,3})\W*$")
+_GX_LOS = _re.compile(_GX_VOR + r"wann\s+(?:muss|müsste|soll(?:te)?)\s+ich\s+(?:heute\s+|morgen\s+|denn\s+|spätestens\s+)*(?:(?:los(?:fahren|gehen)?|aufbrechen)(?:\s+(?:zum|zur|für|zu)\s+(?:den\s+|die\s+|das\s+|dem\s+|der\s+)?(?P<t>.{2,60}?))?|(?:zum|zur|für|zu)\s+(?:den\s+|die\s+|das\s+|dem\s+|der\s+)?(?P<t2>.{2,60}?)\s+los(?:fahren|gehen)?)\W*$", _re.I)
+_GX_WEG = _re.compile(_GX_VOR + r"(?:wie\s+lange\s+(?:brauche?|fahre?|dauert\s+(?:es|die\s+fahrt|der\s+weg)|laufe?)(?:\s+(?:ich|man))?|wie\s+weit\s+ist\s+es|wie\s+ist\s+der\s+verkehr)\s+(?:(?:heute|jetzt|gerade|aktuell|denn|noch)\s+)*(?P<art>(?:mit|zu)\s+(?:dem\s+|der\s+)?(?:auto|bus(?:\s+und\s+bahn)?|bahn|zug|rad|fahrrad|fuß)\s+)?(?:von\s+(?P<s>.{2,60}?)\s+)?(?:bis\s+)?(?P<p>nach|zum|zur|zu)\s+(?P<z>.{2,80}?)\W*$", _re.I)
+_GX_ORT = _re.compile(_GX_VOR + r"(?:wo\s+(?:ist|gibt\s+es|finde\s+ich)\s+(?:hier\s+)?(?:die|der|das|den|eine?n?)\s+(?P<n>nächstgelegenen?r?|nächste[nrs]?)\s+(?P<o>(?:noch\s+)?(?:offenen?r?|geöffnete[nrs]?)\s+)?(?P<w>.{2,50}?)|(?:welche|welcher|welches)\s+(?P<w2>.{2,40}?)\s+(?:in\s+der\s+nähe\s+)?hat\s+(?:gerade\s+|jetzt\s+|noch\s+|heute\s+)*(?:offen|geöffnet|auf))\W*$", _re.I)
+_GX_ZEIT = _re.compile(_GX_VOR + r"(?:(?:wie\s+lange|bis\s+wann|wann)\s+hat\s+(?:heute\s+)?(?:der\s+|die\s+|das\s+)?(?P<a>.{2,60}?)\s+(?:heute\s+|noch\s+|jetzt\s+)*(?:offen|geöffnet|auf)|(?:was\s+sind\s+|zeig\w*\s+(?:mir\s+)?|sag\w*\s+(?:mir\s+)?)?(?:die\s+)?öffnungszeiten\s+(?:von|vom|der|des)\s+(?P<b>.{2,60}?))\W*$", _re.I)
+_GX_YT = _re.compile(_GX_VOR + r"(?:(?:gibt\s+es|was\s+gibt\s+es|habe\s+ich|welche|zeig\w*(?:\s+mir)?|sind)\s+(?:an\s+)?(?:die\s+)?neue[ns]?(?:\s+(?:videos?|folgen))?\s+.*\b(?:youtube|abos?|abonnierten?|abonnements)\b.*|(?:youtube\s+)?neue\s+videos(?:\s+.*\b(?:youtube|abos?|abonnierten?)\b.*)?)\W*$", _re.I)
+_GX_YTL = _re.compile(_GX_VOR + r"(?:welche|zeig\w*(?:\s+mir)?|was\s+für)\s+(?:meine\s+)?(?:youtube[\s-]*playlists?|playlists?\s+.*\b(?:auf|bei|in|von)\s+youtube)\b.*$", _re.I)
+_GX_DRIVE = _re.compile(_GX_VOR + r"(?:(?P<l>(?:gleiche?|synchronisier\w*|durchsuch\w*\s+und\s+lern\w*|lern\w*|lies|lese?)\s+.*\bgoogle\s*drive\b.*)|(?:wie\s+weit\s+.*|(?:(?:was|wie)\s+ist\s+der\s+)?stand\s+.*)\bgoogle\s*drive\b.*)$", _re.I)
+
+
+def _gx_md(text: str, url: str = "", name: str = "") -> dict:
+    return {"handled": True, "say": text, "display": text + (f"\n\n[{name}]({url})" if url else "")}
+
+
+async def gx_answer(text: str, dev: str) -> dict | None:
+    t = _re.sub(r"\s+", " ", text or "").strip()
+    if m := _GX_ALIAS.match(t):
+        if _gx_bereit("kontakte") and await gk_finden(m["n"]):
+            return _gx_md(await gk_alias(_re.sub(r"^meine?\s+", "", m["a"], flags=_re.I), m["n"]))
+        return None
+    if (m := _GX_ANRUF.match(t)) and not _GX_ANRUF_NICHT.search(m["a"] or m["b"]):
+        wer = m["a"] or m["b"]
+        nr = _gk_tel(wer) if _re.fullmatch(r"(?:die\s+)?(?:nummer\s+)?[+\d][\d\s/()-]{2,}", wer, _re.I) else ""
+        return _gx_md(await gk_anrufen("" if nr else wer, nr, dev))
+    if (m := _GX_NUMMER.match(t)) and _gx_bereit("kontakte"):
+        f = m["f"].lower()
+        feld = "mail" if "mail" in f else "adresse" if "anschrift" in f or f == "adresse" else "tel"
+        if not await gk_finden(m["w"]):
+            return None   # „Adresse von Rewe“ oder „Nummer von der Rechnung“: das ist kein Kontakt, die KI hat dafür andere Werkzeuge
+        k = await gk_einer(m["w"], feld)
+        wert = " oder ".join(f"{x['zeig']}" + (f" ({x['art']})" if x["art"] else "") for x in k["tel"]) if feld == "tel" else " oder ".join(k[feld])
+        return _gx_md(f"{k['name']}: {wert}")
+    if (m := _GX_GEB.match(t)) and _gx_bereit("kontakte"):
+        w = _re.sub(r"\b(?:heute|morgen|bald|als\s+nächstes|demnächst|in\s+(?:dieser|der\s+nächsten)\s+woche|diese\s+woche|diesen\s+monat|noch|alles)\b", "", m["w"] or "", flags=_re.I).strip()
+        if w and "hat" in t.lower().split("geburtstag")[0]:
+            if not await gk_finden(w):
+                return None   # vielleicht steht es im Gedächtnis
+            k = await gk_einer(w)
+            return _gx_md(f"{k['name']} hat am {_gk_geb_text(k['geb'])} Geburtstag.") if k["geb"] else None
+        tage = 0 if _re.search(r"\bheute\b", t, _re.I) else 1 if _re.search(r"\bmorgen\b", t, _re.I) else 7 if "woche" in t.lower() else 30
+        ls = await gk_geburtstage(tage)
+        ls = [x for x in ls if x["in_tagen"] == 1] if tage == 1 else ls
+        if not ls and tage < 2:
+            return _gx_md(f"{'Heute' if tage == 0 else 'Morgen'} hat niemand aus deinen Kontakten Geburtstag.")
+        return _gx_md(_gk_geb_sagen(ls, tage))
+    if m := _GX_LOS.match(t):
+        r = await gm_los(m["t"] or m["t2"] or "")
+        return _gx_md(_gm_los_sagen(r), r["link"], "Route in Google Maps")
+    maps = bool(_secrets_load().get("gm_key"))
+    if maps and (m := _GX_WEG.match(t)):
+        z, art = m["z"], m["art"] or ""
+        if x := _re.search(r"\s+((?:mit|zu)\s+(?:dem\s+|der\s+)?(?:auto|bus(?:\s+und\s+bahn)?|bahn|zug|rad|fahrrad|fuß))$", z, _re.I):
+            z, art = z[:x.start()], x[1]
+        if m["p"].lower() == "zu" and _re.match(r"fuß\b", z, _re.I):
+            return None
+        r = await gm_route(z, m["s"] or "", _gm_art(art))
+        return _gx_md(_gm_route_sagen(r), r["link"], "Route in Google Maps")
+    if maps and (m := _GX_ORT.match(t)):
+        if _re.search(r"\b(?:termin|update|folge|staffel|feiertag|urlaub|film|serie|sensor|gerät|steckdose)\b", m["w"] or m["w2"], _re.I):
+            return None
+        offen = bool(m["o"] or m["w2"])
+        ls = await gm_orte(m["w"] or m["w2"], offen, anzahl=3)
+        ls = sorted(ls, key=lambda o: 1e9 if o["km"] is None else o["km"])
+        if not ls:
+            return _gx_md("Da finde ich in deiner Nähe nichts" + (", was gerade offen hat." if offen else "."))
+        return {"handled": True, "say": _gm_ort_sagen(ls[0]), "display": "\n".join(f"- {_gm_ort_sagen(o)} [Karte]({o['karte']})" for o in ls) + "\n\nQuelle: Google Maps"}
+    if maps and (m := _GX_ZEIT.match(t)):
+        w = m["a"] or m["b"]
+        if _re.search(r"\b(?:garage|tür|fenster|tor|haus|rollo\w*|jemand|er|sie|es)\b", w, _re.I):
+            return None
+        ls = await gm_orte(w, anzahl=1)
+        return _gx_md(_gm_ort_sagen(ls[0]), ls[0]["karte"], "Google Maps") if ls else None
+    if _GX_YT.match(t):
+        ls = await yt_neu()
+        if not ls:
+            return _gx_md("In den letzten zwei Tagen gibt es nichts Neues von deinen YouTube-Abos.")
+        return {"handled": True, "say": f"{len(ls)} neue {'Videos' if len(ls) > 1 else 'Video'} von deinen Abos, zum Beispiel " + "; ".join(f"„{v['titel']}“ von {v['kanal']}" for v in ls[:3]) + ".",
+                "display": "\n".join(f"- [{_re.sub(r'[][]', '', v['titel'])}]({_yt_link(v)}), {v['kanal']}, {_nf_ago(v['ts'])}" for v in ls[:20])}
+    if _GX_YTL.match(t):
+        return _gx_md("Deine YouTube-Playlists: " + ", ".join(x["name"] + (f" ({x['n']})" if x["n"] is not None else "") for x in await yt_listen()) + ".")
+    if m := _GX_DRIVE.match(t):
+        return _gx_md(await gd_los() if m["l"] else gd_stand_sagen())
+    return None
+
+
+_gx_prev_phase2 = phase2_intent
+
+
+async def phase2_intent(text: str, dev: str):  # noqa: F811 - Kontakte, Routen, Orte, YouTube und Drive per Sprache
+    if PREFS_UPSTREAM or _listen_active(dev) or len(text or "") > 300 or str(dev or "").startswith("discord"):   # Kontakte und Standort gehen Discord nichts an
+        return await _gx_prev_phase2(text, dev)
+    try:
+        if ans := await gx_answer(text, dev):
+            return ans
+    except (RuntimeError, LookupError) as exc:
+        return _gx_md(str(exc)[:600])
+    except Exception as exc:  # noqa: BLE001
+        print(f"Google-Dienste per Sprache: {exc!r}", flush=True)
+    return await _gx_prev_phase2(text, dev)
+
+
+for _b in (("kontakte", "Google Kontakte", ("kontakt_",), ("kontakt", "ruf", "anruf", "anrufen", "nummer", "telefonnummer", "handynummer", "geburtstag", "adresse", "anschrift", "whatsapp", "schreib", "mail"),
+            "Google-Kontakte: Nummer, Mail, Anschrift und Geburtstag nachschlagen, jemanden anrufen, WhatsApp vorbereiten, Kontakt anlegen und ergänzen"),
+           ("wege", "Routen & Orte", ("weg_", "orte_"), ("route", "weg", "fahrzeit", "fahre", "fahren", "losfahren", "wann muss ich", "verkehr", "stau", "navigier", "wie lange brauche", "wie weit", "nächste", "geöffnet",
+                                                       "offen", "öffnungszeit", "apotheke", "restaurant", "supermarkt", "tankstelle", "arzt", "laden", "geschäft", "in der nähe"),
+            "Fahrzeit mit Verkehr, wann zum Termin losfahren, Geschäfte und Orte finden mit Öffnungszeiten und Telefonnummer"),
+           ("ytube", "YouTube", ("yt_",), ("youtube", "abo", "abos", "abonniert", "playlist", "video", "videos", "kanal"),
+            "YouTube-Konto: neue Videos der Abos, Playlists zeigen, Videos suchen, zu Playlists hinzufügen oder entfernen"),
+           ("gdrive", "Google Drive", ("drive_",), ("drive", "google drive", "google docs", "google tabelle", "cloud", "datei", "dokument"),
+            "Google Drive: Dateien suchen, lesen, Stand und Abgleich")):
+    TOOL_BEREICHE.append(_b)
+    _TB_NAME[_b[0]] = _b[1]
 
 
 # =====================================================================
