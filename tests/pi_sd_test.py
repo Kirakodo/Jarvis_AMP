@@ -387,7 +387,9 @@ async def test_server():
         x = next(x for x in rufe if x[0] == "sd_start")
         check(x[1]["wlan"] == soll and images[-1] == h._PI32 and "Leichte Version" in r["meldung"] and "WLAN-Stick" in r["meldung"], f"{mod}: 32 Bit, WLAN {soll}, sagt was nicht geht")
         await warte()
-    # zwei Karten: nachfragen
+    # zwei Karten: nachfragen (Geräte zählen nur 20 s nach der letzten Meldung als offen, auf langsamen Runnern dauerte es bis hier länger)
+    for v in h._devices.values():
+        v["seen"] = time.time()
     karten["l"] = sd.filter_windows({"sys": "C:", "disks": [a, b]})
     r = await h.phase2_intent("Jarvis, flaschen wir mal die Speicherkarte", "handy")
     check(r and r.get("say") == h.PI_FRAGE, f"ohne Modell: fragt nach dem Pi: {r and r.get('say')}")

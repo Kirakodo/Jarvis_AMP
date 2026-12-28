@@ -1,366 +1,365 @@
 {
 "AMP-Konsole gut lesbar (Tafeln, Bereiche, AMP-Muster passen weiter, uv ohne Paketlisten)": {
-"linux": 7,
-"windows": 5
+"linux": 3,
+"windows": 2
 },
 "AMP-Stop hängt nie (Token-Helfer, Kill von außen)": {
+"linux": 0,
+"windows": 0
+},
+"AMP-Stopp über das Panel, wenn die Instanz die Anmeldung ablehnt (Session.Exists/401)": {
 "linux": 1,
 "windows": 2
 },
-"AMP-Stopp über das Panel, wenn die Instanz die Anmeldung ablehnt (Session.Exists/401)": {
-"linux": 5,
-"windows": 5
-},
 "Agenten-Kern (Planen, Selbstprüfung, Erfahrungen, Abläufe, Ziele, Sprache)": {
-"linux": 7,
-"windows": 9
+"linux": 4,
+"windows": 8
 },
 "Alle Zugänge (devsven-Kopie, Dateien einlesen, geheim halten, nur lesen, Attrappe)": {
-"linux": 6,
-"windows": 20
-},
-"Alte Handys (erkennen, als Cluster-Helfer einrichten, umflashen am nachgebauten Samsung, echter App-Kern gegen den Server)": {
-"linux": 71
-},
-"Am PC wie zuletzt öffnen: Funktion mit Reiter, Gruppen-Seite, freie Fenster (echter Browser)": {
-"linux": 32
-},
-"Am PC wie zuletzt öffnen: Platz, Größe, Bildschirm, maximiert, Vollbild (unter Windows mit echtem Edge)": {
-"linux": 1,
-"windows": 15
-},
-"Amazon-Liefertermine (Mails lesen, Frage per Sprache, Ansage, Teillieferung, Verspätung)": {
-"linux": 5,
-"windows": 5
-},
-"Android-App: Strom im Standby (eine Verbindung, HUD schläft, Server weckt)": {
-"linux": 20,
-"windows": 5
-},
-"Android-Handys: Google Play als Option (HUD, Sprache, Umschalter)": {
-"linux": 7
-},
-"Android-Livebild (scrcpy 3 und 5, Rückfall, großer Bildschirm)": {
-"linux": 11
-},
-"App-Überwachung devsven.de (Apps im Detail, Zugänge, Attrappe)": {
-"linux": 6,
+"linux": 2,
 "windows": 6
 },
+"Alte Handys (erkennen, als Cluster-Helfer einrichten, umflashen am nachgebauten Samsung, echter App-Kern gegen den Server)": {
+"linux": 33
+},
+"Am PC wie zuletzt öffnen: Funktion mit Reiter, Gruppen-Seite, freie Fenster (echter Browser)": {
+"linux": 43
+},
+"Am PC wie zuletzt öffnen: Platz, Größe, Bildschirm, maximiert, Vollbild (unter Windows mit echtem Edge)": {
+"linux": 0,
+"windows": 33
+},
+"Amazon-Liefertermine (Mails lesen, Frage per Sprache, Ansage, Teillieferung, Verspätung)": {
+"linux": 5
+},
+"Android-App: Strom im Standby (eine Verbindung, HUD schläft, Server weckt)": {
+"linux": 14,
+"windows": 14
+},
+"Android-Handys: Google Play als Option (HUD, Sprache, Umschalter)": {
+"linux": 2
+},
+"Android-Livebild (scrcpy 3 und 5, Rückfall, großer Bildschirm)": {
+"linux": 7
+},
+"App-Überwachung devsven.de (Apps im Detail, Zugänge, Attrappe)": {
+"linux": 2,
+"windows": 16
+},
 "Audio am PC/Handy/Echo Spot (Ausgabe/Eingang wählen, Pegel, Programme, Sprache, Fenster)": {
-"linux": 6,
-"windows": 5
+"linux": 1,
+"windows": 2
 },
 "Auto-Update mit Rollback (kaputtes und gutes Update)": {
-"linux": 35,
-"windows": 54
+"linux": 27,
+"windows": 156
 },
 "Avatar-Modus (nur mit Zustimmung, KI-Markierung, Widerruf)": {
-"linux": 6,
-"windows": 5
+"linux": 1,
+"windows": 4
 },
 "Bild-, Video- und Datei-Analyse schneller (verkleinern, KI-Reihenfolge, sofort fertig)": {
-"linux": 10,
+"linux": 6,
 "windows": 7
 },
 "CLI-Anything (Aufgabe -> Programm wählen, Rückfrage vor dem Installieren, Schutz, PC-Weg, selbst bauen, Sprache, Fenster)": {
-"linux": 9,
-"windows": 5
+"linux": 4,
+"windows": 9
 },
 "Changelog „Was ist neu“ (Versionen, neu seit, Sprache)": {
-"linux": 1,
-"windows": 13
+"linux": 10,
+"windows": 113
 },
 "Claude-Aufträge (nachgebaute Managed-Agents-API)": {
-"linux": 9,
-"windows": 10
+"linux": 15,
+"windows": 7
 },
 "Claude-Kosten (nachgebaute Admin-API)": {
-"linux": 5,
-"windows": 12
+"linux": 2,
+"windows": 102
 },
 "Cluster (PC und Raspberry Pi rechnen mit, Vorrang für andere Programme, Ausfall, Summe, Kopfzeile, Sprache)": {
-"linux": 75,
-"windows": 90
+"linux": 64,
+"windows": 80
 },
 "Crucible 3D (Bauen als Gedanke, Bild-Prüfung, Versionen, Video, 3D-Designer, Sprache, Fenster, MCP)": {
-"linux": 13
+"linux": 12
 },
 "Cyber-Protokoll (Lockdown, stiller Alarm, Wache, Ghost, Stimm-Schlüssel, Dead-Man, Terminal)": {
+"linux": 5,
+"windows": 18
+},
+"Cyber-Protokoll Lage (Krypto, Biosignal, Acumen, Zwilling, Tresor, Einsatz-Briefing)": {
 "linux": 3,
 "windows": 16
 },
-"Cyber-Protokoll Lage (Krypto, Biosignal, Acumen, Zwilling, Tresor, Einsatz-Briefing)": {
-"linux": 8,
-"windows": 5
-},
 "Cyber-Protokoll Netz (Radar, Sperren, Decoy, Signale, Bedrohungs-Feed, Datenleck)": {
-"linux": 11,
-"windows": 47
+"linux": 18,
+"windows": 118
 },
 "Daten-Labor (Pandas, Tableau, Gephi)": {
-"linux": 9,
-"windows": 6
+"linux": 4,
+"windows": 8
 },
 "Deepfake-Prüfer + natürlicher Avatar (Metadaten, Ton, Bericht, Sprache)": {
-"linux": 8,
-"windows": 5
+"linux": 4,
+"windows": 10
 },
 "Designer: PC und Handy getrennt, Echo Spot / R1 im Designer (Server, Sprache, HUD)": {
 "linux": 1,
-"windows": 6
+"windows": 3
 },
 "Devsven Botserver (Verbinden, Umziehen, Weiterleiten, Brücke, Zurückholen, Sprache)": {
-"linux": 6,
-"windows": 5
+"linux": 2,
+"windows": 2
 },
 "Diagnose auf jedem Jarvis-Gerät: Spot/R1/Handy per USB prüfen, fernsteuern, WLAN/Server vom PC": {
-"linux": 11,
-"windows": 7
+"linux": 17,
+"windows": 71
 },
 "Diagnose: Beheben auf jedem Gerät (Lösung je Punkt, Echo/R1 über USB, Home Assistant, geschützte Dienste)": {
-"linux": 5,
-"windows": 5
+"linux": 6,
+"windows": 68
 },
 "Discord eigene Automatisierungen (Wenn/Dann, Support, FAQ, Allgemein, Sprache)": {
-"linux": 7,
+"linux": 3,
 "windows": 5
 },
 "Discord-Automatik (Willkommen, Protokoll, Moderation, Geplant, Level, Hinweise, devsven-Abgleich, Sprache)": {
-"linux": 6,
-"windows": 5
+"linux": 2,
+"windows": 3
 },
 "Discord-Bots (Musik, Spotify, Fragen, Rechte-Gruppen, devsven-Abgleich, Sprache)": {
-"linux": 7,
-"windows": 6
+"linux": 2,
+"windows": 3
 },
 "Discord-Musik: Ton-Wächter (kein Ton -> Grund, Ersatzweg, Recht Sprechen)": {
-"linux": 63,
-"windows": 51
+"linux": 58,
+"windows": 65
 },
 "Discord-Musik: YouTube ausfallsicher (Cookies, Abgleich, Heimweg über Home Assistant)": {
-"linux": 7,
-"windows": 40
+"linux": 2,
+"windows": 2
 },
 "Discord-Musik: YouTube-Suche ohne 403-Schleife (Ergebnis-Seite, yt-dlp aktuell)": {
-"linux": 6,
-"windows": 9
+"linux": 1,
+"windows": 2
 },
 "Discord-Steuerung schnell (Befehle nebenher, nächster Titel vorab)": {
-"linux": 17,
-"windows": 5
+"linux": 13,
+"windows": 15
 },
 "Discord-Ton: davey passt zu discord.py (DAVE bereit, sonst kein Ton)": {
-"linux": 2,
-"windows": 5
+"linux": 1,
+"windows": 1
 },
 "Discord: Ja/Nein-Rückfrage nur von der Person, die sie ausgelöst hat": {
 "linux": 4,
 "windows": 9
 },
 "ECC (Fachwissen laden mit Prüfsumme/Herkunft, Auswahl, KI-Team, Lernen, AgentShield, Sprache, Fenster)": {
-"linux": 7
+"linux": 4
 },
 "Echo Spot am Windows-PC: Werkzeuge + USB-Treiber wirklich einrichten (adb/fastboot, UsbDk, Fastboot/MediaTek, libusb, firebreak)": {
-"windows": 12
+"windows": 11
 },
 "Echo Spot mit TECHO5 ohne Handarbeit einrichten (HA-Anmeldung, Setup-Seite, Jarvis-Add-on, Uhr/Sprache)": {
 "linux": 3
 },
 "Echo Spot ohne Android (TECHO5): Jarvis-Add-on, Uhr, Schnellmenü, Fenster, Kreis, Umbau nur mit Ja": {
-"linux": 13,
-"windows": 10
+"linux": 17,
+"windows": 84
 },
 "Echo Spot umflashen (nachgebauter Spot, firebreak, LineageOS, zurück zu Alexa) + Zifferblatt/Tasten": {
-"linux": 137
+"linux": 144
 },
 "Einkaufsliste aus Grocy über Home Assistant (Sprache, Werkzeug, Regalblick getrennt, Attrappe)": {
-"linux": 6,
-"windows": 9
+"linux": 1,
+"windows": 3
 },
 "Fenster Gedanken im echten Browser (Server hängt, Fortschritt, PC und Handy)": {
-"linux": 89
+"linux": 95
 },
 "Fenster Notizen & Aufgaben im echten Browser (Google Tasks, Google Notizen, PC und Handy)": {
-"linux": 34
+"linux": 18
 },
 "Fenster Postfach im echten Browser (PC und Handy)": {
-"linux": 40
+"linux": 34
 },
 "Fenster im echten Browser (jede Gruppe auf jedem Weg gleich, PC und Handy, Symbole beim Tippen)": {
-"linux": 60
+"linux": 85
 },
 "Fenster-Design (Server-Fenster nie weiß, gleiche Kopfzeile in allen Gruppen-Fenstern)": {
-"linux": 6,
-"windows": 9
+"linux": 2,
+"windows": 10
 },
 "Fragen zum Verlauf (gezielt suchen, kurzer Kontext, keine abgeschnittenen Antworten)": {
-"linux": 7,
-"windows": 24
+"linux": 2,
+"windows": 20
 },
 "Früher geschickte Bilder wiederfinden (getrennt geschriebene Wörter, Gespräch zum Bild, Bild zeigen)": {
-"linux": 7,
+"linux": 3,
 "windows": 10
 },
 "Gedanken: Fortschritt, Restzeit, OneDrive-Gesamtstand, Server bleibt beim Lernen bedienbar": {
-"linux": 8,
-"windows": 5
+"linux": 4,
+"windows": 26
 },
 "Gedächtnis findet Gelerntes (Synonyme, alle Einträge, Dokument-Volltext, andere Unterhaltungen, Chat-Dateien lernen)": {
-"linux": 10,
-"windows": 23
+"linux": 7,
+"windows": 32
 },
 "Gedächtnis-Fragen beantwortet das Server-Modell (nichts ins Internet, Vorrang, PC wartet lange genug)": {
-"linux": 2,
-"windows": 20
+"linux": 1,
+"windows": 1
 },
 "Gehirn ohne Schein-Einträge (Bild-Infos, Lese-Aufgaben) + Rubriken (Tiere, Orte, Firmen, Ereignisse, Gesundheit …)": {
-"linux": 1,
-"windows": 8
+"linux": 2,
+"windows": 13
 },
 "Geräte am Jarvis-Knoten vom Handy flashen, ohne PC (Übersicht, bester Weg, WLAN, Neustart-Schutz, ganzer Weg)": {
-"linux": 43
+"linux": 38
 },
 "Geräte-Fenster: Neustart/Update/beides je Gerät (PC, Knoten, App, HA, Sprache)": {
-"linux": 8,
-"windows": 5
+"linux": 3,
+"windows": 10
 },
 "Geräte-Seiten wie Cluster (Kacheln, Karten, Zurück, Auffrischen, PC und Handy)": {
-"linux": 53
+"linux": 64
 },
 "Gerätediagnose (Scan, Risiko-Hinweise, Papierkorb)": {
 "linux": 6,
-"windows": 29
+"windows": 42
 },
 "Gerätediagnose als Gedanke (Fenster zu, läuft weiter)": {
-"linux": 16,
-"windows": 22
+"linux": 25,
+"windows": 110
 },
 "Gerätediagnose: Admin-Helfer antwortet nicht (Uhrzeit abgleichen hängt), Abbrechen": {
-"linux": 23,
-"windows": 40
+"linux": 32,
+"windows": 35
 },
 "Gerätediagnose: Bluescreens erklären + nach Bluescreen weitermachen (Speichertest)": {
 "linux": 1,
-"windows": 5
+"windows": 1
 },
 "Gerätediagnose: Fehlerprotokolle mit echten Behebungen je Fehlerart (DCOM, .NET, Dienste, Secure Boot, HAXM)": {
-"linux": 1,
-"windows": 5
+"linux": 0,
+"windows": 0
 },
 "Gerätediagnose: Was bremst das Gerät (Grafikkarte, Speicherlecks, Drosselung, KI-Reste)": {
-"linux": 6,
-"windows": 30
+"linux": 7,
+"windows": 27
 },
 "Gerätediagnose: Windows-Start (UEFI-Startmenü) + Taskleiste/Desktop-Symbole": {
-"linux": 1,
-"windows": 9
+"linux": 0,
+"windows": 8
 },
 "Gerätediagnose: angeschlossene Geräte untersuchen (USB, Bluetooth, Drucker, Audio, Kamera …)": {
-"linux": 1,
-"windows": 6
+"linux": 0,
+"windows": 7
 },
 "Geräteschutz (Umflashen trifft nie das Handy, auch nicht über WLAN-Debugging)": {
-"linux": 168,
-"windows": 150
+"linux": 167,
+"windows": 172
 },
 "Gesamtprüfung (unbekannte Namen, doppelte Werkzeuge, Datenbank, Fensterköpfe, Dauerschleifen)": {
-"linux": 28,
-"windows": 20
+"linux": 21,
+"windows": 102
 },
 "Gesicht & Mimik (Lippenlesen, Puls, Stress-Hinweis, versteckte Dinge, Stift-Spur)": {
-"linux": 5,
-"windows": 9
+"linux": 2,
+"windows": 3
 },
 "Google Notizen und Google Tasks über Home Assistant (Sprache, Rückfrage, Einkauf, Abgleich, Attrappe)": {
-"linux": 9,
-"windows": 9
+"linux": 3,
+"windows": 7
 },
 "Google Play in Jarvis (neue Version, Prüfstand, Tester: Meldungen, Fragen, Anzeige)": {
-"linux": 5,
-"windows": 10
+"linux": 1,
+"windows": 2
 },
 "Google Tasks direkt und Dazulernen (Unteraufgaben, Umsortieren, Nachlesen, „geht nicht“, Attrappe)": {
-"linux": 6,
-"windows": 9
+"linux": 2,
+"windows": 6
 },
 "Google-Dienste (Kontakte, Routen, Orte, YouTube, Drive, Kostenbremse, Attrappe)": {
 "linux": 2,
-"windows": 9
+"windows": 6
 },
 "Gruppen im Menü selbst einstellen (Designer, Sprache, alle Geräte, Rückgängig)": {
-"linux": 6,
-"windows": 5
+"linux": 2,
+"windows": 2
 },
 "HA-Wissen (Sicherung vor Änderung, entity_id, Rückfragen, Gehirn)": {
-"linux": 7,
+"linux": 1,
 "windows": 8
 },
 "HUD startet im PC-Betrieb und im Server-Betrieb": {
-"linux": 49,
-"windows": 5
+"linux": 61,
+"windows": 70
 },
 "HUD-Passwort anzeigen (Bestätigung, einmalig, Protokoll, kein Klartext in Logs)": {
-"linux": 7,
-"windows": 25
+"linux": 2,
+"windows": 9
 },
 "HUD-Wächter (Absturz/Kill/Hängen melden + neu starten, App-Zugang bleibt)": {
-"linux": 33
+"linux": 41
 },
 "HUD: jede Kachel hat ihre eigene Vorlage (sonst startet das HUD nicht)": {
-"linux": 1,
-"windows": 1
+"linux": 0,
+"windows": 0
 },
 "HUD: wiederhergestellte Fenster bleiben nicht leer (Was ist neu & Co.)": {
-"linux": 1,
-"windows": 1
+"linux": 0,
+"windows": 0
 },
 "Handy scrollt nicht wackelig (Seite fest, kein Federn, Fenster nicht seitwärts)": {
-"linux": 1,
-"windows": 1
+"linux": 0,
+"windows": 0
 },
 "Handy-Start flott (Startbild kurz, Funktion sofort, Oberfläche gepackt + 304)": {
-"linux": 1,
-"windows": 5
+"linux": 2,
+"windows": 11
 },
 "Holo-Desk (Sprache, Drucken SD/OctoPrint/Klipper, Drucker-Kamera)": {
-"linux": 3,
+"linux": 1,
 "windows": 8
 },
 "Home Assistant als Brücke zu ESP-/ThinkKira-Geräten (Bluetooth, USB, WLAN)": {
-"linux": 6,
-"windows": 8
-},
-"Home-Assistant-Werte ohne HUD (HA-API, Integration, Sprache)": {
 "linux": 2,
 "windows": 8
 },
+"Home-Assistant-Werte ohne HUD (HA-API, Integration, Sprache)": {
+"linux": 1,
+"windows": 8
+},
 "Husten, Niesen, Klopfen wecken Jarvis nicht (erfundenes „Hallo Jarvis“)": {
-"linux": 6,
-"windows": 5
+"linux": 2,
+"windows": 2
 },
 "Jarvis-Felder (Häkchen, Regler, Farbe, Zeit im Jarvis-Look, Echo-Einstellungen übernehmen alles)": {
-"linux": 1,
-"windows": 1
+"linux": 0,
+"windows": 0
 },
 "Jarvis-Kreis-Stil je Gerät (Auge, Glut-Kugel, Gyroskop, Designer, Sprache)": {
-"linux": 6,
-"windows": 6
+"linux": 2,
+"windows": 3
 },
 "KI je Aufgabe (Modell je Aufgabe, Steckbrief, Optimieren, Sprache, Attrappe)": {
-"linux": 8,
-"windows": 5
+"linux": 3,
+"windows": 14
 },
 "KI lokal zuerst (Nur lokal, Einspringen, Sperre, Zahlen, Sprache, Attrappe)": {
 "linux": 6,
-"windows": 5
+"windows": 16
 },
 "KI-Modell je Chat (fest gewählt, kein Ersatz, Sperren, Sprache, Orte, Attrappe)": {
-"linux": 7,
-"windows": 15
+"linux": 6,
+"windows": 14
 },
 "KI-Reihenfolge (alle KIs inkl. Nemotron, an/aus, Attrappe)": {
-"linux": 3,
+"linux": 2,
 "windows": 5
 },
 "Kein rotes Fehler-Popup während des Server-Updates (echte Fehler bleiben)": {
@@ -368,291 +367,291 @@
 "windows": 5
 },
 "Lange Listen ins Fenster statt in den Chat (alle Befehle, SMS/Telefon unverändert)": {
-"linux": 6,
-"windows": 5
+"linux": 1,
+"windows": 4
 },
 "Licht-Regeln (wann Jarvis über HA Licht schaltet: Zeit, Dunkel, Anwesend, Ruhezeit, Quellen, Ausnahmen)": {
-"linux": 6,
-"windows": 13
-},
-"Links immer selbst lesen (JavaScript-Seiten im Browser, jede Formulierung, Ersatzsuche, Heimnetz gesperrt)": {
-"linux": 66,
-"windows": 15
-},
-"Listen schön (Aufzählungen im Fließtext werden echte Listen)": {
-"linux": 1,
-"windows": 1
-},
-"Live-Übersetzer (Sprache, Dolmetscher, Echo, Link-Stream, Datei, Export)": {
 "linux": 2,
 "windows": 5
 },
+"Links immer selbst lesen (JavaScript-Seiten im Browser, jede Formulierung, Ersatzsuche, Heimnetz gesperrt)": {
+"linux": 50,
+"windows": 101
+},
+"Listen schön (Aufzählungen im Fließtext werden echte Listen)": {
+"linux": 0,
+"windows": 17
+},
+"Live-Übersetzer (Sprache, Dolmetscher, Echo, Link-Stream, Datei, Export)": {
+"linux": 2,
+"windows": 4
+},
 "Meeting-Modus (Themen, Info-Karten)": {
-"linux": 7,
-"windows": 5
+"linux": 2,
+"windows": 3
 },
 "Mikrofon-Empfindlichkeit (leise Sprache, Vortrag)": {
-"linux": 6,
+"linux": 2,
 "windows": 5
 },
 "Minecraft-Netzwerk auf AMP (verwalten, anlegen, reparieren, Sperre für alles andere, Attrappe)": {
-"linux": 19,
-"windows": 62
+"linux": 16,
+"windows": 67
 },
 "Minecraft-Spieler (kicken, bannen, entbannen, Whitelist, Rückfragen, nur Inhaber, keine IPs, Attrappe)": {
-"linux": 7,
-"windows": 22
+"linux": 3,
+"windows": 26
 },
 "Monitorwand (Wand-Ansichten speichern, Verlauf, Archiv)": {
-"linux": 5,
-"windows": 5
-},
-"Nemotron 3.5 (lokales Modell vor Claude, Selbsttest, Attrappe)": {
-"linux": 4,
-"windows": 50
-},
-"Neuer Minecraft-Server: Zugriff für devsven.de von selbst (Attrappe)": {
-"linux": 1,
-"windows": 5
-},
-"Nicht vorhandene Geräte nirgends zeigen (neu aufgespielt, entfernt, ohne Kennung)": {
-"linux": 9,
-"windows": 5
-},
-"OneDrive-Fotos: nur die eigene KI, umstellbar, nichts heimlich ins Internet": {
-"linux": 56,
-"windows": 5
-},
-"Postfach (alle Konten: Ordner, Suche, Lesen, Verschieben, Senden, Sprache)": {
-"linux": 15,
-"windows": 9
-},
-"Programme lernen (Abläufe über mehrere Programme, Datenschutz, Standard aus, vormachen, im Hintergrund bedienen mit Rückfrage, Tastenkürzel, Sofort-Befehle)": {
-"linux": 30,
-"windows": 15
-},
-"Programme lernen auf echtem Windows (Fenster lesen, verdeckt bedienen, Ja/Nein am Bildschirm, Passwortfeld gesperrt)": {
-"windows": 30
-},
-"Programmier-KI (Projekte, Kontext, Suchen/Ändern, Sperren, Tests, Diff/Rückgängig, Auftrag-Agent, Review, MCP)": {
-"linux": 3
-},
-"Programmier-KI Teil 2 (Plan-Modus, Rewind, Regeln, Skills, Hooks, Worktrees, Zeitpläne, API, PR-Review, PR-Wächter)": {
-"linux": 7
-},
-"Programmier-KI Teil 3 (Code-Index/Systemkarte, Repo-Fragen, Ehrlichkeits-Prüfungen, Pakete, Wissens-DB, Repos, Oberfläche)": {
-"linux": 6
-},
-"Qwen 4 (35B) am PC mit llama.cpp (Download, Grafikkarte, ohne Filter, Vorrang für Spiele, Server-Umstellung, Attrappen)": {
-"linux": 72,
-"windows": 70
-},
-"Qwen 4 unzensiert (Selbst-Einrichtung, Rückfall, Sprache, Attrappe)": {
-"linux": 4,
-"windows": 25
-},
-"RE-Labor (Reverse Engineering: Firmware, PE, APK, PCAP, 3D)": {
-"linux": 1,
-"windows": 5
-},
-"RE-Labor: Geräte anschließen, erkennen, zerlegen (nachgebaute Brücken)": {
-"linux": 10,
-"windows": 5
-},
-"RE-Labor: REA, Ghidra, jadx (Quellcode, Programme vom PC, Sprache)": {
-"linux": 6,
-"windows": 5
-},
-"Rabbit R1 am Windows-PC: WinUSB-Treiber selbst einrichten (wie Zadig, Speicherintegrität bleibt an) + Rückbau": {
-"windows": 30
-},
-"Rabbit R1 umflashen (nachgebauter R1, Sicherung, Wiederherstellen, Einmal-Anmeldung)": {
-"linux": 81
-},
-"Raspberry Pi: SD-Karte beschreiben (nur Karten, WLAN + Zugang drauf), alte Pis, Sprache": {
-"linux": 25,
-"windows": 5
-},
-"Rechtstexte direkt in Jarvis (HUD + App-Einrichtung)": {
 "linux": 1,
 "windows": 2
 },
-"Regalblick (Produktsuche, Einkaufsliste, Attrappe)": {
+"Nemotron 3.5 (lokales Modell vor Claude, Selbsttest, Attrappe)": {
+"linux": 5,
+"windows": 34
+},
+"Neuer Minecraft-Server: Zugriff für devsven.de von selbst (Attrappe)": {
+"linux": 1,
+"windows": 2
+},
+"Nicht vorhandene Geräte nirgends zeigen (neu aufgespielt, entfernt, ohne Kennung)": {
+"linux": 1,
+"windows": 3
+},
+"OneDrive-Fotos: nur die eigene KI, umstellbar, nichts heimlich ins Internet": {
+"linux": 57,
+"windows": 78
+},
+"Postfach (alle Konten: Ordner, Suche, Lesen, Verschieben, Senden, Sprache)": {
+"linux": 16,
+"windows": 15
+},
+"Programme lernen (Abläufe über mehrere Programme, Datenschutz, Standard aus, vormachen, im Hintergrund bedienen mit Rückfrage, Tastenkürzel, Sofort-Befehle)": {
+"linux": 26,
+"windows": 39
+},
+"Programme lernen auf echtem Windows (Fenster lesen, verdeckt bedienen, Ja/Nein am Bildschirm, Passwortfeld gesperrt)": {
+"windows": 16
+},
+"Programmier-KI (Projekte, Kontext, Suchen/Ändern, Sperren, Tests, Diff/Rückgängig, Auftrag-Agent, Review, MCP)": {
+"linux": 2
+},
+"Programmier-KI Teil 2 (Plan-Modus, Rewind, Regeln, Skills, Hooks, Worktrees, Zeitpläne, API, PR-Review, PR-Wächter)": {
+"linux": 2
+},
+"Programmier-KI Teil 3 (Code-Index/Systemkarte, Repo-Fragen, Ehrlichkeits-Prüfungen, Pakete, Wissens-DB, Repos, Oberfläche)": {
+"linux": 2
+},
+"Qwen 4 (35B) am PC mit llama.cpp (Download, Grafikkarte, ohne Filter, Vorrang für Spiele, Server-Umstellung, Attrappen)": {
+"linux": 68,
+"windows": 78
+},
+"Qwen 4 unzensiert (Selbst-Einrichtung, Rückfall, Sprache, Attrappe)": {
 "linux": 3,
-"windows": 9
-},
-"Regeln im Gehirn (alle Quellen, schalten, Gehirn-Knoten, Sprache, Gedanken in der Gruppe)": {
-"linux": 3,
-"windows": 5
-},
-"Ruflo + sparsame Code-KI (lokal zuerst, Bezahl-KI nur nach Ja, KI-Team, Sperrliste, Programmier-Test, Sprache)": {
-"linux": 10
-},
-"Rundes Display (ESP32-S3): prüfen, sichern, flashen, WLAN/Server, Seiten, Sprache, Update (nachgebautes Display)": {
-"linux": 40,
 "windows": 10
 },
+"RE-Labor (Reverse Engineering: Firmware, PE, APK, PCAP, 3D)": {
+"linux": 2,
+"windows": 8
+},
+"RE-Labor: Geräte anschließen, erkennen, zerlegen (nachgebaute Brücken)": {
+"linux": 5,
+"windows": 10
+},
+"RE-Labor: REA, Ghidra, jadx (Quellcode, Programme vom PC, Sprache)": {
+"linux": 4,
+"windows": 7
+},
+"Rabbit R1 am Windows-PC: WinUSB-Treiber selbst einrichten (wie Zadig, Speicherintegrität bleibt an) + Rückbau": {
+"windows": 14
+},
+"Rabbit R1 umflashen (nachgebauter R1, Sicherung, Wiederherstellen, Einmal-Anmeldung)": {
+"linux": 82
+},
+"Raspberry Pi: SD-Karte beschreiben (nur Karten, WLAN + Zugang drauf), alte Pis, Sprache": {
+"linux": 27,
+"windows": 44
+},
+"Rechtstexte direkt in Jarvis (HUD + App-Einrichtung)": {
+"linux": 0,
+"windows": 0
+},
+"Regalblick (Produktsuche, Einkaufsliste, Attrappe)": {
+"linux": 2,
+"windows": 5
+},
+"Regeln im Gehirn (alle Quellen, schalten, Gehirn-Knoten, Sprache, Gedanken in der Gruppe)": {
+"linux": 1,
+"windows": 16
+},
+"Ruflo + sparsame Code-KI (lokal zuerst, Bezahl-KI nur nach Ja, KI-Team, Sperrliste, Programmier-Test, Sprache)": {
+"linux": 7
+},
+"Rundes Display (ESP32-S3): prüfen, sichern, flashen, WLAN/Server, Seiten, Sprache, Update (nachgebautes Display)": {
+"linux": 37,
+"windows": 65
+},
 "SMS-Anbindung (Satelliten-SMS, Twilio-Attrappe)": {
-"linux": 7,
-"windows": 9
+"linux": 2,
+"windows": 6
 },
 "Schutz (Temperatur, RAM, Grafikspeicher, Spiele im Fenster, übrig gebliebene KI-Prozesse, wachsender Verbrauch, Server-Pause)": {
-"linux": 4,
-"windows": 25
+"linux": 5,
+"windows": 5
 },
 "Schutz vor versteckten Anweisungen (Prompt-Injection, git-Backup-Kampagne)": {
 "linux": 1,
 "windows": 5
 },
 "Selbst-Anpassung (Popups abbestellen, CSS, Code-Auftrag)": {
-"linux": 6,
-"windows": 5
+"linux": 1,
+"windows": 2
 },
 "Server-Ausfall: Dienste neu starten statt Jarvis zu beenden, Update-Anzeige, Ursache im HUD": {
-"linux": 18
+"linux": 27
 },
 "Sicherheitstests (Strix: Funde parsen, Behebungs-Prompt, Demo, Erlaubnis, Sprache)": {
-"linux": 23,
-"windows": 5
+"linux": 16,
+"windows": 12
 },
 "Simulationen (isolierte KIs, Protokoll, Langeweile-Messung)": {
-"linux": 19,
-"windows": 8
+"linux": 14,
+"windows": 23
 },
 "Simulationen Gott-Modus (Eingreifen, Rucksack, Feuer, Sprache)": {
-"linux": 2,
-"windows": 6
-},
-"Simulationen Lernexperiment (geheime Regeln, Notizbuch, Lernkurve, Zwilling, Isolation, Eingriffe, Umzug, Sprache)": {
-"linux": 2,
-"windows": 40
-},
-"Simulationen Puppenhaus (Zeichen deuten, Pappmodelle, Tablett, Licht, Fernseher, Ball, Heft, Ansicht Haus)": {
-"linux": 42,
-"windows": 98
-},
-"Simulationen verändern ihre Welt (Bauen, Pflanzen, Ernten, Zeitraffer)": {
-"linux": 19,
-"windows": 5
-},
-"Sprachausgabe (Aussprache Zahlen/Versionen/Datum, zentrale Stimme, Telefon)": {
-"linux": 2,
-"windows": 5
-},
-"Standort simulieren (Orte, Routen, Tempo, Geräte, Sprache)": {
-"linux": 6,
-"windows": 8
-},
-"Starter-Skript ohne Syntaxfehler": {
-"windows": 1
-},
-"Status-Lampe (HA-Lampe je Auslöser: Muster, Farben, Anzahl, Anrufe Handy/Jarvis, Meldungen, Wichtigkeit)": {
-"linux": 12,
-"windows": 5
-},
-"Stimme lernen + OmniVoice (Zustimmung, fremde Stimmen raus, KI-Markierung, Widerruf, Stimmdesign)": {
-"linux": 7,
-"windows": 8
-},
-"Stimme „Irisch, warm“ (ElevenLabs/Microsoft/Piper-Ersatz, Sprachbefehl)": {
-"linux": 5,
-"windows": 5
-},
-"Stream-Deck-Plugin: echter Stand auf den Tasten, schalten, Paket, Audio-Helfer": {
-"linux": 13,
-"windows": 5
-},
-"Stumm / nicht mehr zuhören (Sprachbefehle, Knöpfe)": {
-"linux": 6,
-"windows": 5
-},
-"Tasten am PC (Stream Deck: nur dieser PC, keine Webseiten, HUD führt aus)": {
-"linux": 4,
-"windows": 5
-},
-"Telefon (mit Jarvis telefonieren, Jarvis ruft an, Twilio-Brücke)": {
-"linux": 18,
-"windows": 48
-},
-"ThinkKira per USB: richtiges Gerät prüfen, Werte behalten, GAT am Knoten, Wetter mit Ort": {
-"linux": 6,
-"windows": 5
-},
-"ThinkKira per WLAN, während die ThinkKira-App verbunden ist: Status, Befehle, Einstellungen": {
-"linux": 57,
-"windows": 5
-},
-"ThinkKira-Brücke am Knoten: koppeln, zwei Programme am GAT, Sperre, Update": {
-"linux": 16,
-"windows": 5
-},
-"ThinkKira-Brücke in Home Assistant: GAT am USB, koppeln, mehrere Programme, Firmware per Kabel": {
-"linux": 41
-},
-"ThinkKira-Konsole: help, info, status, update, ältere Firmware": {
-"linux": 9,
-"windows": 10
-},
-"ThinkKira-Programm in Jarvis: Oberfläche, Geräteliste, mehrere Fenster, Update": {
-"linux": 6,
-"windows": 5
-},
-"ThinkKira-Update per WLAN: bis zur neuen Version verfolgen, mehrere Geräte gleichzeitig, Sprache": {
-"linux": 77,
-"windows": 60
-},
-"Umzug auf einen anderen Server (Daten, Abbruch, Weiterleitung, Tunnel, Rechenhelfer)": {
-"linux": 23
-},
-"Unterhaltungen auf allen Geräten gleich (zentrale Liste, Löschen, Echtzeit-Ereignis)": {
-"linux": 6,
-"windows": 5
-},
-"Updates für alle Bausteine (prüfen, einzeln/zusammen aktualisieren, Neustart, Sprache, install.sh)": {
-"linux": 8,
-"windows": 5
-},
-"Updates je Gerät getrennt (Server/PC/Knoten nur bei eigenen Dateien, sonst nur Nummer)": {
-"linux": 6,
-"windows": 5
-},
-"Verbund-Geist (alle Geräte ein Geist, Schwarm, Wissen aufsaugen, Selbst verbessern mit Ja, Lage-Blitz, roter Look, Not-Aus)": {
-"linux": 2,
-"windows": 7
-},
-"Versandkonto + Mail-Designer": {
-"linux": 7,
-"windows": 9
-},
-"Versionsnummern (X.Y.N statt Commit-Kürzel)": {
 "linux": 1,
 "windows": 5
 },
-"Visi: Gesicht statt Kreis (eingebaut, Einstellungen, Gefühle an alle Geräte, Sprache, Echo Spot)": {
+"Simulationen Lernexperiment (geheime Regeln, Notizbuch, Lernkurve, Zwilling, Isolation, Eingriffe, Umzug, Sprache)": {
+"linux": 2,
+"windows": 6
+},
+"Simulationen Puppenhaus (Zeichen deuten, Pappmodelle, Tablett, Licht, Fernseher, Ball, Heft, Ansicht Haus)": {
+"linux": 12,
+"windows": 85
+},
+"Simulationen verändern ihre Welt (Bauen, Pflanzen, Ernten, Zeitraffer)": {
+"linux": 16,
+"windows": 17
+},
+"Sprachausgabe (Aussprache Zahlen/Versionen/Datum, zentrale Stimme, Telefon)": {
+"linux": 1,
+"windows": 2
+},
+"Standort simulieren (Orte, Routen, Tempo, Geräte, Sprache)": {
+"linux": 1,
+"windows": 6
+},
+"Starter-Skript ohne Syntaxfehler": {
+"windows": 0
+},
+"Status-Lampe (HA-Lampe je Auslöser: Muster, Farben, Anzahl, Anrufe Handy/Jarvis, Meldungen, Wichtigkeit)": {
+"linux": 8,
+"windows": 10
+},
+"Stimme lernen + OmniVoice (Zustimmung, fremde Stimmen raus, KI-Markierung, Widerruf, Stimmdesign)": {
 "linux": 3,
 "windows": 5
 },
-"Vorlesen beim Bilden (erster Satz sofort, nächste Sätze werden parallel gebaut)": {
-"linux": 2,
+"Stimme „Irisch, warm“ (ElevenLabs/Microsoft/Piper-Ersatz, Sprachbefehl)": {
+"linux": 1,
 "windows": 2
 },
+"Stream-Deck-Plugin: echter Stand auf den Tasten, schalten, Paket, Audio-Helfer": {
+"linux": 9,
+"windows": 11
+},
+"Stumm / nicht mehr zuhören (Sprachbefehle, Knöpfe)": {
+"linux": 1,
+"windows": 1
+},
+"Tasten am PC (Stream Deck: nur dieser PC, keine Webseiten, HUD führt aus)": {
+"linux": 3,
+"windows": 4
+},
+"Telefon (mit Jarvis telefonieren, Jarvis ruft an, Twilio-Brücke)": {
+"linux": 14,
+"windows": 41
+},
+"ThinkKira per USB: richtiges Gerät prüfen, Werte behalten, GAT am Knoten, Wetter mit Ort": {
+"linux": 2,
+"windows": 8
+},
+"ThinkKira per WLAN, während die ThinkKira-App verbunden ist: Status, Befehle, Einstellungen": {
+"linux": 52,
+"windows": 59
+},
+"ThinkKira-Brücke am Knoten: koppeln, zwei Programme am GAT, Sperre, Update": {
+"linux": 12,
+"windows": 12
+},
+"ThinkKira-Brücke in Home Assistant: GAT am USB, koppeln, mehrere Programme, Firmware per Kabel": {
+"linux": 50
+},
+"ThinkKira-Konsole: help, info, status, update, ältere Firmware": {
+"linux": 1,
+"windows": 2
+},
+"ThinkKira-Programm in Jarvis: Oberfläche, Geräteliste, mehrere Fenster, Update": {
+"linux": 5,
+"windows": 9
+},
+"ThinkKira-Update per WLAN: bis zur neuen Version verfolgen, mehrere Geräte gleichzeitig, Sprache": {
+"linux": 76,
+"windows": 79
+},
+"Umzug auf einen anderen Server (Daten, Abbruch, Weiterleitung, Tunnel, Rechenhelfer)": {
+"linux": 32
+},
+"Unterhaltungen auf allen Geräten gleich (zentrale Liste, Löschen, Echtzeit-Ereignis)": {
+"linux": 1,
+"windows": 108
+},
+"Updates für alle Bausteine (prüfen, einzeln/zusammen aktualisieren, Neustart, Sprache, install.sh)": {
+"linux": 5,
+"windows": 20
+},
+"Updates je Gerät getrennt (Server/PC/Knoten nur bei eigenen Dateien, sonst nur Nummer)": {
+"linux": 9,
+"windows": 66
+},
+"Verbund-Geist (alle Geräte ein Geist, Schwarm, Wissen aufsaugen, Selbst verbessern mit Ja, Lage-Blitz, roter Look, Not-Aus)": {
+"linux": 3,
+"windows": 8
+},
+"Versandkonto + Mail-Designer": {
+"linux": 4,
+"windows": 8
+},
+"Versionsnummern (X.Y.N statt Commit-Kürzel)": {
+"linux": 2,
+"windows": 90
+},
+"Visi: Gesicht statt Kreis (eingebaut, Einstellungen, Gefühle an alle Geräte, Sprache, Echo Spot)": {
+"linux": 2,
+"windows": 3
+},
+"Vorlesen beim Bilden (erster Satz sofort, nächste Sätze werden parallel gebaut)": {
+"linux": 2,
+"windows": 4
+},
 "WLAN-Sensor (RuView)": {
-"linux": 15,
-"windows": 15
+"linux": 11,
+"windows": 12
 },
 "Wahrheit und Regeln (Anweisungen erzwungen, richtige KI, „läuft/erledigt“ nur mit Beleg, alle Eingabewege)": {
-"linux": 12,
-"windows": 36
+"linux": 6,
+"windows": 34
 },
 "Wer programmiert: Jarvis-Code-KI statt Claude (Auftrag, Pull Request, Merge nach grünen Prüfungen)": {
-"linux": 9,
-"windows": 5
+"linux": 8,
+"windows": 24
 },
 "Werkzeuge in Bereichen (kürzerer KI-Prompt, Nachladen, Namen bleiben)": {
-"linux": 7,
-"windows": 10
+"linux": 3,
+"windows": 6
 },
 "Zertifikat (lego 4 und 5, Umzug, Rückfall auf die alte Version)": {
-"linux": 1
+"linux": 0
 }
 }
