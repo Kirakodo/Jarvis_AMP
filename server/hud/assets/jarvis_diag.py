@@ -35,7 +35,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = 12
+VERSION = 13
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 BASE = Path(os.environ.get("JARVIS_DIAG_DIR") or (HOME / ".openjarvis" / "diagnose"))
@@ -75,11 +75,45 @@ def _prog(text: str, p: int) -> None:
             pass
 
 
+def _kill_baum(pr) -> None:
+    """Prozess samt Kindern beenden: „net start“ startet z. B. net1.exe, das sonst weiterläuft und die Ausgabe offen hält."""
+    if IS_WIN:
+        try:
+            subprocess.run(["taskkill", "/PID", str(pr.pid), "/T", "/F"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,  # noqa: S603,S607
+                           stderr=subprocess.DEVNULL, timeout=15, creationflags=NOWIN)
+        except Exception:  # noqa: BLE001
+            pass
+    elif psutil:
+        try:
+            for k in psutil.Process(pr.pid).children(recursive=True):
+                k.kill()
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        try:
+            subprocess.run(["pkill", "-KILL", "-P", str(pr.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)  # noqa: S603,S607
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        pr.kill()
+    except OSError:
+        pass
+
+
 def _run(cmd, timeout: float = 30, shell: bool = False, inp: str | None = None) -> tuple[int, str]:
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=timeout, shell=shell, input=inp.encode() if inp else None,
-                           creationflags=NOWIN)
-        out = (r.stdout or b"") + (b"\n" + r.stderr if r.stderr else b"")
+        r = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.PIPE if inp else None,  # noqa: S603
+                             shell=shell, creationflags=NOWIN)
+        try:
+            o, e = r.communicate(inp.encode() if inp else None, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_baum(r)
+            try:  # nie unbegrenzt auf die Ausgabe warten (subprocess.run tut das unter Windows)
+                r.communicate(timeout=5)
+            except Exception:  # noqa: BLE001
+                pass
+            return 124, "Zeitüberschreitung"
+        out = (o or b"") + (b"\n" + e if e else b"")
         for enc in ("utf-8", "cp850", "cp1252"):
             try:
                 return r.returncode, out.decode(enc).strip()
@@ -88,8 +122,6 @@ def _run(cmd, timeout: float = 30, shell: bool = False, inp: str | None = None) 
         return r.returncode, out.decode("utf-8", "replace").strip()
     except FileNotFoundError:
         return 127, "nicht installiert"
-    except subprocess.TimeoutExpired:
-        return 124, "Zeitüberschreitung"
     except Exception as exc:  # noqa: BLE001
         return 1, str(exc)
 
@@ -546,7 +578,11 @@ def _run_pct(cmd, timeout: float, on_pct) -> tuple[int, str]:
     except FileNotFoundError:
         return 127, "nicht installiert"
     buf = bytearray()
-    t0, last = time.time(), -1.0
+    last = -1.0
+    zu_lang = threading.Event()
+    uhr = threading.Timer(timeout, lambda: (zu_lang.set(), _kill_baum(pr)))  # greift auch, wenn gar keine Ausgabe mehr kommt
+    uhr.daemon = True
+    uhr.start()
     try:
         while True:
             ch = pr.stdout.read1(4096) if hasattr(pr.stdout, "read1") else pr.stdout.read(4096)
@@ -560,12 +596,13 @@ def _run_pct(cmd, timeout: float, on_pct) -> tuple[int, str]:
                 if v != last:
                     last = v
                     on_pct(v)
-            if time.time() - t0 > timeout:
-                pr.kill()
-                break
         pr.wait(30)
     except Exception as exc:  # noqa: BLE001
         return 1, str(exc)
+    finally:
+        uhr.cancel()
+    if zu_lang.is_set():
+        return 124, "Zeitüberschreitung"
     for enc in ("utf-8", "cp850", "cp1252"):
         try:
             return pr.returncode or 0, bytes(buf).decode(enc).strip()
@@ -937,6 +974,7 @@ def _setup_admin_elevated(user: str, entfernen: bool = False) -> dict:
 </Task>"""
     xf = Path(tempfile.gettempdir()) / "jarvis-diag-task.xml"
     xf.write_text(xml, encoding="utf-16")
+    _run(["schtasks", "/end", "/tn", ADMIN_TASK], 30)  # hängenden alten Helfer beenden, sonst blockiert er alle neuen Aufträge
     code, out = _run(["schtasks", "/create", "/tn", ADMIN_TASK, "/xml", str(xf), "/f"], 30)
     xf.unlink(missing_ok=True)
     try:
@@ -949,6 +987,12 @@ def _setup_admin_elevated(user: str, entfernen: bool = False) -> dict:
 def _run_job_dir(folder: Path) -> None:
     """Im Admin-Kontext: alle Aufträge im Ordner abarbeiten (nur ADMIN_OK)."""
     global PROGRESS
+    for alt in folder.glob("*.lebt"):  # Reste eines abgestürzten Helfers (es läuft immer nur einer)
+        try:
+            if time.time() - alt.stat().st_mtime > 120:
+                alt.unlink()
+        except OSError:
+            pass
     for f in sorted(folder.glob("*.auftrag.json")):
         try:
             job = json.loads(f.read_text(encoding="utf-8"))
@@ -964,12 +1008,101 @@ def _run_job_dir(folder: Path) -> None:
             except OSError:
                 pass
         PROGRESS = _fw
+        lebt, ende = folder / f"{jid}.lebt", threading.Event()
+
+        def _puls(lebt=lebt, ende=ende):  # Lebenszeichen: bleibt es aus, wartet Jarvis nicht weiter
+            n = 0
+            while not ende.is_set():
+                n += 1
+                try:
+                    lebt.write_text(str(n), encoding="utf-8")
+                except OSError:
+                    pass
+                ende.wait(2)
+        th = threading.Thread(target=_puls, daemon=True)
+        th.start()
         try:
-            res = _admin_exec(str(job.get("aktion", "")), job.get("args") if isinstance(job.get("args"), dict) else {})
+            try:
+                res = _admin_exec(str(job.get("aktion", "")), job.get("args") if isinstance(job.get("args"), dict) else {})
+            finally:
+                PROGRESS = None
+                pf.unlink(missing_ok=True)
+            (folder / f"{jid}.ergebnis.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
         finally:
-            PROGRESS = None
-            pf.unlink(missing_ok=True)
-        (folder / f"{jid}.ergebnis.json").write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+            ende.set()
+            th.join(5)
+            lebt.unlink(missing_ok=True)
+
+
+ADMIN_TAKT = 1.0     # Sekunden zwischen zwei Blicken in den Auftragsordner
+ADMIN_START_S = 45   # so lange darf der Helfer brauchen, bis er einen Auftrag annimmt
+ADMIN_UAC_S = 150    # nach der Windows-Abfrage (richtet den Helfer evtl. erst neu ein)
+ADMIN_STILL_S = 60   # so lange darf das Lebenszeichen ausbleiben
+
+
+def _schritt(text: str) -> None:
+    j = getattr(_tl, "job", None)
+    if j is not None:
+        j["schritt"] = text
+
+
+def _admin_warten(folder: Path, jid: str, timeout: float, start_s: float, neustart=None) -> dict:
+    """Auf das Ergebnis des Admin-Helfers warten. Merkt, wenn er nicht anfängt oder mittendrin verschwindet, statt stundenlang zu warten.
+    Gezählt wird in Takten, nicht nach der Uhr: Standby und Uhr-Sprünge (Uhrzeit-Abgleich!) lösen so keinen Fehlalarm aus."""
+    auf_f, res_f, prog_f = (folder / f"{jid}.{x}.json" for x in ("auftrag", "ergebnis", "fortschritt"))
+    j = getattr(_tl, "job", None)
+    name = (j or {}).get("schritt") or ""
+    puls: dict[str, tuple[str, float]] = {}   # Datei -> (letzter Stand, wann zuletzt geändert)
+    t, start_t, angenommen = 0.0, 0.0, False
+
+    def zurueckziehen():  # sonst führt der Helfer den alten Auftrag später noch aus
+        try:
+            auf_f.unlink()
+        except OSError:
+            pass
+    while t < timeout:
+        if j is not None and j.get("stopp"):
+            zurueckziehen()
+            raise Abgebrochen("Abgebrochen. Ein schon begonnener Schritt läuft am Gerät evtl. noch zu Ende.")
+        try:
+            pr = json.loads(prog_f.read_text(encoding="utf-8")) if prog_f.exists() else None
+            if pr:
+                _prog(str(pr.get("schritt") or ""), int(pr.get("p") or 0))
+        except (OSError, ValueError):
+            pass
+        if res_f.exists():
+            time.sleep(0.2)
+            try:
+                r = json.loads(res_f.read_text(encoding="utf-8"))
+                res_f.unlink()
+                return r
+            except Exception:  # noqa: BLE001
+                pass
+        for f in folder.glob("*.lebt"):
+            try:
+                stand = f.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if stand and stand != (puls.get(f.name) or ("",))[0]:
+                puls[f.name] = (stand, t)
+        if not angenommen and (f"{jid}.lebt" in puls or not auf_f.exists()):
+            angenommen, start_t = True, t
+            _schritt(name)
+        if angenommen:
+            if t - max(start_t, puls.get(f"{jid}.lebt", ("", 0.0))[1]) > ADMIN_STILL_S:
+                return {"fehler": "Der Admin-Helfer hat mittendrin aufgehört und kein Ergebnis geliefert. Bitte noch einmal versuchen. Klappt es wieder nicht: PC neu starten."}
+        elif any(t - w <= ADMIN_STILL_S and w > 0 for _, w in puls.values()):
+            start_t = t   # Helfer arbeitet noch an einer anderen Reparatur: anstellen
+            _schritt("Wartet, bis eine andere Reparatur fertig ist")
+        elif t - start_t > start_s:
+            if neustart is None or not neustart():
+                zurueckziehen()
+                return {"fehler": "Der Admin-Helfer hat nicht angefangen, es wurde nichts geändert. Bitte den PC neu starten und noch einmal versuchen."}
+            neustart, start_t = None, t
+        time.sleep(ADMIN_TAKT)
+        t += ADMIN_TAKT
+    zurueckziehen()
+    return {"fehler": "Die Admin-Aktion hat nicht rechtzeitig geantwortet."}
 
 
 def admin_call(action: str, args: dict, timeout: float = 4 * 3600) -> dict:
@@ -987,36 +1120,29 @@ def admin_call(action: str, args: dict, timeout: float = 4 * 3600) -> dict:
         (folder / f"{jid}.auftrag.json").write_text(json.dumps({"id": jid, "aktion": action, "args": args}), encoding="utf-8")
         code, out = _run(["schtasks", "/run", "/tn", ADMIN_TASK], 30)
         if code:
+            (folder / f"{jid}.auftrag.json").unlink(missing_ok=True)
             return {"fehler": "Admin-Helfer ließ sich nicht starten: " + out[-200:]}
+        start_s = ADMIN_START_S
+
+        def neustart() -> bool:  # hängt noch ein alter Helfer, stellt Windows neue Starts nur an: alten beenden, neu starten
+            _run(["schtasks", "/end", "/tn", ADMIN_TASK], 30)
+            return _run(["schtasks", "/run", "/tn", ADMIN_TASK], 30)[0] == 0
     else:
         folder = Path(tempfile.mkdtemp(prefix="jarvis-diag-"))
         (folder / f"{jid}.auftrag.json").write_text(json.dumps({"id": jid, "aktion": action, "args": args}), encoding="utf-8")
         # Helfer war schon eingerichtet, ist aber veraltet: dieselbe eine Windows-Abfrage erneuert ihn gleich mit,
         # danach fragt Windows wieder nicht mehr.
         pre = ["--setup-admin", os.environ.get("USERNAME", "")] if st["helfer"] else []
+        name = (getattr(_tl, "job", None) or {}).get("schritt") or ""
+        _schritt("Am PC die Windows-Abfrage mit „Ja“ bestätigen")
         rc = _uac_run([_py_exe(), os.path.abspath(__file__), *pre, "--admin-job", str(folder)], False)
+        _schritt(name)
+        start_s, neustart = ADMIN_UAC_S, None
+        if rc and rc != 1223:
+            return {"fehler": f"Windows konnte den Admin-Schritt nicht starten (Code {rc})."}
         if rc == 1223:
             return {"fehler": "Die Windows-Abfrage wurde abgelehnt. Tipp: einmal „Admin-Helfer einrichten“, dann fragt Windows nicht mehr."}
-    res_f = folder / f"{jid}.ergebnis.json"
-    prog_f = folder / f"{jid}.fortschritt.json"
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        try:
-            pr = json.loads(prog_f.read_text(encoding="utf-8")) if prog_f.exists() else None
-            if pr:
-                _prog(str(pr.get("schritt") or ""), int(pr.get("p") or 0))
-        except (OSError, ValueError):
-            pass
-        if res_f.exists():
-            time.sleep(0.2)
-            try:
-                r = json.loads(res_f.read_text(encoding="utf-8"))
-                res_f.unlink()
-                return r
-            except Exception:  # noqa: BLE001
-                pass
-        time.sleep(1)
-    return {"fehler": "Die Admin-Aktion hat nicht rechtzeitig geantwortet."}
+    return _admin_warten(folder, jid, timeout, start_s, neustart)
 
 
 # ====================================================================== Windows: Daten sammeln
@@ -2974,7 +3100,7 @@ def _start_point(b: dict, adm: dict | None) -> dict:
                     "Keins. Klappt es nicht, fehlt die Datei Winre.wim: dann hilft ein Windows-Update oder ein Installations-USB-Stick.", "", admin=True))
     if uhr:
         fx.append(F("zeit", "Uhrzeit jetzt abgleichen", "gering", "Gleicht die PC-Uhr sofort mit dem Internet ab. Das behebt nicht die Ursache (Batterie), sondern nur die falsche Zeit.",
-                    "Keins.", "", admin=True))
+                    "Keins.", "", admin=True, dauer="10–60 Sekunden"))
     if kp:
         fx.append(F("memtest", "Speichertest beim nächsten Neustart", "mittel", "Plant die Windows-Speicherdiagnose: defekter RAM ist eine häufige Ursache für plötzliches Aus.",
                     "Offene Programme werden geschlossen, Ungespeichertes geht verloren. Der Test dauert 15–30 Minuten.", "", admin=True, neustart=True, dauer="15–30 Minuten"))
@@ -3227,9 +3353,13 @@ def _adm_re_on(a):
 
 
 def _adm_zeit(a):
-    _run(["net", "start", "w32time"], 60)
-    code, out = _run(["w32tm", "/resync", "/force"], 120)
-    return {"ok": code == 0, "meldung": "Uhrzeit abgeglichen." if code == 0 else "Abgleich ging nicht: " + out[-200:]}
+    _, start = _run(["net", "start", "w32time"], 30)
+    if "1058" in start:
+        return {"fehler": "Der Windows-Zeitdienst ist ausgeschaltet. Bitte in den Windows-Einstellungen unter „Datum und Uhrzeit“ die Uhrzeit automatisch festlegen lassen und „Jetzt synchronisieren“ klicken."}
+    code, out = _run(["w32tm", "/resync", "/force"], 60)
+    if code == 124:
+        return {"fehler": "Der Zeitserver hat nicht geantwortet. Bitte die Internet-Verbindung prüfen und noch einmal versuchen."}
+    return {"ok": True, "meldung": "Uhrzeit abgeglichen."} if code == 0 else {"fehler": "Abgleich ging nicht: " + out[-200:]}
 
 
 def _boot_admin_info(admin: bool) -> dict | None:
@@ -3269,7 +3399,7 @@ def _do_start_shell(key: str, pt: dict, fx: dict, opts: dict, raw: dict) -> dict
     if key == "start.reon":
         return _need(admin_call("re_on", {}))
     if key == "start.zeit":
-        return _need(admin_call("zeit", {}))
+        return _need(admin_call("zeit", {}, 300))
     if key == "start.memtest":
         return {**_memtest_planen(), "neustart": True}
     if key == "start.uefi":
@@ -5893,6 +6023,8 @@ def plan_run(opts: dict | None = None, auto: bool = False) -> dict:
                 s["status"], s["ergebnis"] = "fehler", (r.get("fehler") or r.get("meldung") or "Fehler")[:300]
                 _plan_save(plan)
                 msgs.append(f"{s['name']}: {s['ergebnis']}")
+                if (getattr(_tl, "job", None) or {}).get("stopp"):  # „Abbrechen“ gilt für den ganzen Plan, der Rest bleibt offen
+                    return {"plan": plan, "fehler": "Plan abgebrochen. Offene Schritte kannst du später fortsetzen."}
                 continue
             if r.get("neustart"):
                 s["boot"] = _boot_time()
@@ -6005,8 +6137,8 @@ def _bg(fn, wait: float = 20.0, art: str = "", was: str = "", **extra) -> dict:
         _tl.job = j
         try:
             j["ergebnis"] = fn()
-        except Abgebrochen:
-            j["ergebnis"] = {"fehler": "Abgebrochen.", "abgebrochen": True}
+        except Abgebrochen as exc:
+            j["ergebnis"] = {"fehler": str(exc) or "Abgebrochen.", "abgebrochen": True}
         except Exception as exc:  # noqa: BLE001
             j["ergebnis"] = {"fehler": str(exc)[:300]}
         j["fertig"], j["ende"] = True, time.time()

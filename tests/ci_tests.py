@@ -44,6 +44,7 @@ TESTS: list[dict] = [
     dict(name="Gerätediagnose: Windows-Start (UEFI-Startmenü) + Taskleiste/Desktop-Symbole", cmd=[["py", "tests/diag_start_test.py"]], s=9),
     dict(name="Gerätediagnose: angeschlossene Geräte untersuchen (USB, Bluetooth, Drucker, Audio, Kamera …)", cmd=[["py", "tests/diag_geraete_test.py"]], s=6),
     dict(name="Gerätediagnose: Fehlerprotokolle mit echten Behebungen je Fehlerart (DCOM, .NET, Dienste, Secure Boot, HAXM)", cmd=[["py", "tests/diag_ev_test.py"]], s=5),
+    dict(name="Gerätediagnose: Admin-Helfer antwortet nicht (Uhrzeit abgleichen hängt), Abbrechen", cmd=[["py", "tests/diag_haenger_test.py"]], s=40),
     dict(name="Gerätediagnose: Bluescreens erklären + nach Bluescreen weitermachen (Speichertest)", cmd=[["py", "tests/diag_bsod_test.py"]], s=5),
     dict(name="Gerätediagnose: Was bremst das Gerät (Grafikkarte, Speicherlecks, Drosselung, KI-Reste)", cmd=[["py", "tests/diag_bremsen_test.py"]], s=30),
     dict(name="Diagnose auf jedem Jarvis-Gerät: Spot/R1/Handy per USB prüfen, fernsteuern, WLAN/Server vom PC", cmd=[["py", "tests/diag_usb_test.py"]], s=67),
