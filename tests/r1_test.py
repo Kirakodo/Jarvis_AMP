@@ -383,6 +383,21 @@ h._r1_preloader_usb, h._r1_usb_fastboot = _pl, _fb
 check(j.get("ok") is True and _gesendet == [0x20FF], f"FASTBOOT nur an den R1-Start-Modus (20FF), nicht an 2000: {_gesendet} {j.get('meldung')}")
 check("FASTBOOT gesendet" in (j.get("log") or "") and "Flash Tool" not in (j.get("hinweis") or ""), "Jarvis schaltet selbst, kein Flash Tool nötig")
 
+# ------------------------------------------------------------------ 1d) Echo hängt mit an der Dockingstation: kein Abbruch, er bleibt unberührt
+LOG.unlink(missing_ok=True)
+STATE.unlink()
+state(mode="aus")
+_pl, _fb, _ec, _gesendet = h._r1_preloader_usb, h._r1_usb_fastboot, h._r1_echos, []
+_folge = [_PLDev(0x2000), _PLDev(0x2000), _PLDev(0x20FF)]
+h._r1_preloader_usb = lambda: _folge.pop(0) if _folge else None
+h._r1_usb_fastboot = _fake_fb
+h._r1_echos = lambda: [{"modell": "rook", "serie": "G0K0ECHO", "name": "Echo Spot (1. Gen., 2017)"}]
+h._pc_do("r1_flash", {"sicherung": False, "weg": "entwickler", "url": "https://x"})
+j = wait_job(90)
+h._r1_preloader_usb, h._r1_usb_fastboot, h._r1_echos = _pl, _fb, _ec
+check(j.get("ok") is True and _gesendet == [0x20FF], f"Echo an der Dockingstation: R1 wird trotzdem umgeflasht: {_gesendet} {j.get('meldung')}")
+check("Am USB hängt auch: Echo Spot" in (j.get("log") or "") and "G0K0ECHO" not in flog(), "Echo steht im Protokoll und bekommt keinen Befehl")
+
 # ------------------------------------------------------------------ 2) Sicherheit
 LOG.unlink()
 STATE.unlink()
