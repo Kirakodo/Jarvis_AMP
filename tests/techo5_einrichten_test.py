@@ -451,6 +451,8 @@ h._r1_free_gb = lambda d: 100
 try:
     ok(h._spot_flash({}, lambda m, *x: None, {}) == "NUR-JARVIS",
        "Umflashen: wartet, bis sich der Spot meldet; passendes LineageOS läuft -> nur Jarvis einrichten, kein Entsperren")
+    ok(h._spot_flash({}, lambda m, *x: None, {"sicherung": True}) == "NUR-JARVIS",
+       "Umflashen mit „Komplette Sicherung“: passendes LineageOS läuft -> keine Sicherung, nur Jarvis einrichten")
 finally:
     (h._spot_tools, h._spot_state, h._t5_konsole_da, h._spot_image, h._r1_sh, h._r1_einrichten, h._spot_fb, h._ziel_binden,
      h.time.sleep, h._r1_free_gb, h._spot_bekannt_am_kabel) = _alt
@@ -520,6 +522,11 @@ sys.exit(0)
            "Start-Abbild: Fastboot über die Konsole, boot geschrieben, Echo wieder da" + ("" if r.returncode == 0 else " " + r.stdout[-300:]))
 else:
     print("--   Start-Abbild-Probe übersprungen (techo5-spot fehlt)")
+
+# Umbau ohne laufendes Android: je Zustand eine eigene Meldung
+ok("USB-Debugging zulassen" in h._t5_kein_android("adb_gesperrt"), "USB nicht freigegeben: eigene Meldung")
+ok("TWRP" in h._t5_kein_android("twrp") and "Fastboot" in h._t5_kein_android("fastboot"), "TWRP/Fastboot: eigene Meldung")
+ok("findet den Echo nicht am USB-Kabel" in h._t5_kein_android("keins"), "Nichts am Kabel: sagt, was zu prüfen ist")
 
 print("\nAlles gut." if not fehler else f"\n{len(fehler)} Fehler.")
 sys.exit(1 if fehler else 0)

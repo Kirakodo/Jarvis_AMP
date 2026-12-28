@@ -56,8 +56,31 @@ m = re.search(r"setTimeout\(r, FN_START \? (\d+) : (\d+)\)", s)
 ok(bool(m) and max(map(int, m.groups())) <= 400, "Startbild am Handy höchstens 0,4 s")
 ok(s.count("startFn(") >= 3 and "setTimeout(() => SOLO.open(id)" not in s, "gewählte Funktion startet am Handy ohne feste Wartezeit")
 ok("if (FLOTT.benutzt) return;" in s, "kein Neuladen mitten in der Benutzung")
-ok(all(s.count(f"    {n}(c, out, t) {{") == 3 for n in ("hoch", "fertig", "kurz")), "drei Klangwelten, je mit PC-Tönen (hoch, fertig) und Handy-Ton (kurz)")
+ok(all(s.count(f"    {n}(c, out, t) {{") == 5 for n in ("hoch", "fertig", "kurz")) and all(f'<option value="{k}">' in s for k in ("reaktor", "holo", "anzug", "antrieb", "klassik")), "fünf Klangwelten, je mit PC-Tönen (hoch, fertig) und Handy-Ton (kurz)")
 ok(re.search(r'<label for="opt-boot-ton">Startton</label>\s*<select', s) and 'bindSet("#opt-boot-ton", "bootTon"' in s, "Startton wählbar (Einstellung, damit auch per Sprache)")
+
+# Eigene Startmelodie: liegt nur auf dem Server, falsche Dateien werden abgelehnt
+ton = b"RIFF\x24\x00\x00\x00WAVEfmt " + bytes(60)
+c = TestClient(h.app)
+ok(c.get("/j/startton").json()["liste"] == [] and c.get("/j/startton/datei").status_code == 404, "ohne Melodie: leer")
+ok(c.put("/j/startton?name=x.m4a", content=b"<html>kein Ton</html>").status_code == 400, "keine Tondatei: abgelehnt")
+ok(c.put("/j/startton", content=b"ID3" + bytes(8_000_000)).status_code == 413, "zu groß: abgelehnt")
+j = c.put("/j/startton?name=../../riff.wav", content=ton).json()
+ok(j["liste"] == [{"v": j["v"], "name": "riff"}] and len(j["v"]) == 16, "Melodie gespeichert, Name ohne Pfad")
+j2 = c.put("/j/startton?name=zwei.wav", content=ton + b"2").json()
+ok([x["name"] for x in c.put("/j/startton?name=zwei.wav", content=ton + b"2").json()["liste"]] == ["riff", "zwei"], "mehrere Melodien, dieselbe nicht doppelt")
+r = c.get("/j/startton/datei?v=" + j["v"])
+ok(r.content == ton and r.headers["content-type"] == "audio/wav" and "immutable" in r.headers["cache-control"], "Melodie kommt unverändert zurück")
+ok(c.get("/j/startton/datei?v=../hud_server.py").status_code == 404 and c.get("/j/startton/datei?v=liste.json").status_code == 404, "andere Dateien nicht abrufbar")
+ok([c.put("/j/startton", content=ton + bytes([65 + i])).status_code for i in range(11)] == [200] * 10 + [409], "höchstens 12")
+ok("riff" not in [x["name"] for x in c.delete("/j/startton?v=" + j["v"]).json()["liste"]] and c.get("/j/startton/datei?v=" + j["v"]).status_code == 404
+   and c.get("/j/startton/datei?v=" + j2["v"]).status_code == 200, "nur die gewählte entfernt")
+ton_dir = ROOT / "server" / "hud" / "assets" / "startton"
+ok(all((ton_dir / f"{i}{z}.m4a").read_bytes()[4:8] == b"ftyp" and f'<option value="m{i}">' in s for i in range(1, 11) for z in ("", "-handy")), "10 Startmelodien wählbar, je PC- und Handy-Fassung")
+ok(all((ton_dir / f"{i}-handy.m4a").stat().st_size < 40_000 for i in range(1, 11)), "Handy-Fassungen klein und kurz")
+ok('bootTon: "m5"' in s and 'STD = "m5"' in s, "Melodie 5 ist Standard")
+ok(h.ASSET_TYPES[".m4a"] == "audio/mp4", "Server liefert die Melodien aus")
+ok('"Eigene: " + x.name' in s and 'window.EIGENTON?.still(' in s, "eigene Melodie wählbar, macht Platz für die Stimme")
 
 if fehler:
     print("\nFEHLER:\n" + "\n".join(fehler))

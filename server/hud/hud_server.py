@@ -765,7 +765,7 @@ async def ui_version() -> JSONResponse:
 
 ASSETS = (HERE / "assets").resolve()
 ASSET_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
-               ".js": "text/javascript; charset=utf-8"}
+               ".js": "text/javascript; charset=utf-8", ".m4a": "audio/mp4"}
 
 
 @app.get("/assets/{name:path}")
@@ -978,6 +978,73 @@ def _remember_kiosk(raw: bytes) -> None:
         (HERE / "kiosk.flag").write_text("1" if on else "0", encoding="ascii")
     except OSError:
         pass
+
+
+# ---------------- Eigene Startmelodie ----------------
+STARTTON_DIR = DATA_DIR / "startton"   # nur auf dem Server, nie im (öffentlichen) Repo
+_TON_MAX = 8_000_000
+_TON_ANZAHL = 12
+_TON_V = _re_mod.compile(r"[0-9a-f]{16}")
+
+
+def _ton_art(b: bytes) -> str:
+    """Audio-Art am Dateianfang erkennen, unabhängig vom Namen. Leer = kein bekannter Ton."""
+    if b[4:8] == b"ftyp":
+        return "audio/mp4"
+    if b[:3] == b"ID3" or (len(b) > 2 and b[0] == 0xFF and b[1] & 0xE0 == 0xE0):
+        return "audio/mpeg"
+    if b[:4] == b"RIFF" and b[8:12] == b"WAVE":
+        return "audio/wav"
+    return "audio/ogg" if b[:4] == b"OggS" else ""
+
+
+def _ton_liste() -> list[dict]:
+    try:
+        d = _json.loads((STARTTON_DIR / "liste.json").read_text(encoding="utf-8"))
+        return [x for x in d if _TON_V.fullmatch(x["v"]) and (STARTTON_DIR / x["v"]).is_file()]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def _ton_schreib(name: str, b: bytes) -> None:
+    STARTTON_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STARTTON_DIR / (name + ".neu")
+    tmp.write_bytes(b)
+    tmp.replace(STARTTON_DIR / name)
+
+
+@app.api_route("/j/startton", methods=["GET", "PUT", "DELETE"])
+async def startton(request: Request, name: str = "", v: str = "") -> JSONResponse:
+    """Eigene Startmelodien: PUT fügt eine hinzu (Antwort "v" = ihre Kennung), DELETE ?v= entfernt genau diese."""
+    neu = ""
+    if request.method == "DELETE":
+        if any(x["v"] == v for x in _ton_liste()):
+            _ton_schreib("liste.json", _json.dumps([x for x in _ton_liste() if x["v"] != v], ensure_ascii=False).encode("utf-8"))
+            (STARTTON_DIR / v).unlink(missing_ok=True)
+    elif request.method == "PUT":
+        b = await request.body()
+        if len(b) > _TON_MAX:
+            return JSONResponse({"detail": "Die Melodie ist zu groß (höchstens 8 MB)."}, status_code=413)
+        art = _ton_art(b)
+        if not art:
+            return JSONResponse({"detail": "Bitte eine Tondatei wählen (m4a, mp3, wav oder ogg)."}, status_code=400)
+        neu = hashlib.sha256(b).hexdigest()[:16]
+        alt = [x for x in _ton_liste() if x["v"] != neu]
+        if len(alt) >= _TON_ANZAHL:
+            return JSONResponse({"detail": f"Höchstens {_TON_ANZAHL} eigene Melodien. Bitte erst eine entfernen."}, status_code=409)
+        _ton_schreib(neu, b)
+        alt.append({"v": neu, "name": Path(name.replace("\\", "/")).stem[:60] or "Melodie", "art": art})
+        _ton_schreib("liste.json", _json.dumps(alt, ensure_ascii=False).encode("utf-8"))
+    return JSONResponse({"v": neu, "liste": [{"v": x["v"], "name": x.get("name", "Melodie")} for x in _ton_liste()]}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/j/startton/datei")
+async def startton_datei(v: str = "") -> Response:
+    x = next((x for x in _ton_liste() if x["v"] == v), None)
+    if not x:
+        return JSONResponse({"detail": "Diese Melodie gibt es nicht (mehr)."}, status_code=404)
+    return FileResponse(STARTTON_DIR / x["v"], media_type=x.get("art", "audio/mp4"),
+                        headers={"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
 
 
 @app.api_route("/prefs/{device}", methods=["GET", "PUT"])
@@ -77952,13 +78019,30 @@ def _r1_state(quick: bool = False) -> dict:
     return {"zustand": "keins", "fremd": fremd}
 
 
-def _r1_nur_echo() -> str:
-    """Hängt am Kabel ein Echo und kein R1? Dann dessen Codename (für eine klare Meldung)."""
+def _r1_echos() -> list[dict]:
+    """Echos, die gerade per USB am Rechner hängen (auch über eine Dockingstation): [{modell, serie, name}]."""
     m = _geraeteschutz()
     da = [g for g in m.geraete() if g["kabel"]] + m.fastboot_geraete()
-    if any(g["art"] == "r1" for g in da):
-        return ""
-    return next((g["modell"] for g in da if g["art"] == "echo" and g["modell"]), "")
+    return [{"modell": g["modell"], "serie": g["serie"], "name": ECHO_MODELLE.get(g["modell"], {}).get("name") or g.get("name") or "Echo"}
+            for g in da if g["art"] == "echo" and g["modell"]]
+
+
+def _r1_echo_text(echos: list[dict]) -> str:
+    return ", ".join(f"{e['name']} (Nummer {e['serie']})" for e in echos)
+
+
+def _r1_echo_merken(job: dict, log) -> None:
+    """Sven (28.12.): Umflashen MUSS auch über die Dockingstation gehen, an der der Echo mit hängt. Ein Echo am USB ist kein Abbruch:
+    Der Geräteschutz schickt jeden Befehl nur an den erkannten R1 (FASTBOOT nur an PID 20FF, adb/fastboot nur an seine Nummer)."""
+    if job.get("echo_gesagt"):
+        return
+    try:
+        e = _r1_echos()
+    except Exception:  # noqa: BLE001
+        e = []
+    if e:
+        job["echo_gesagt"] = _r1_echo_text(e)
+        log("Am USB hängt auch: " + job["echo_gesagt"] + ". Jarvis fasst ihn nicht an, es geht nur an den R1.")
 
 
 def _r1_backups() -> list[dict]:
@@ -79384,8 +79468,7 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
             time.sleep(0.03)
         st = _r1_state()
         zs = st["zustand"]
-        if zs in ("keins", "unklar", "fastboot_unklar") and (e := _r1_nur_echo()):  # nie einen Echo umflashen
-            raise RuntimeError(f"Am Kabel hängt ein {ECHO_MODELLE[e]['name']}. Am Gerät wurde nichts verändert. Bitte den Echo abziehen und nur den R1 anstecken.")
+        _r1_echo_merken(job, log)  # ein Echo am USB (z. B. an der Dockingstation) bleibt unberührt, kein Abbruch
         if zs == "mehrere":
             raise m.Gesperrt(f"Schutz: Am Kabel hängen mehrere passende Geräte ({st.get('info')}). Es wurde nichts gesendet. Bitte nur den R1 anstecken.")
         if (f := st.get("fremd")) and not job.get("fremd_gesagt"):
@@ -79418,7 +79501,9 @@ def _r1_dev_fastboot(job: dict, log, wait: float = 1800) -> None:
             if c != 0:
                 log("adb reboot bootloader: " + out.strip()[-200:])
     raise RuntimeError("Der R1 kam nicht in den Fastboot-Modus" + (f" (Start-Modus {n_pl}-mal gesehen, letzter Fehler: {fehler_pl})" if n_pl else
-                       " (Start-Modus nie gesehen: Datenkabel? anderer USB-Anschluss?)") + ". Bitte das Protokoll an Claude schicken.")
+                       " (Start-Modus nie gesehen: Datenkabel? anderer USB-Anschluss?)")
+                       + (f". Am USB war nur zu sehen: {job['echo_gesagt']}, der bleibt unberührt" if job.get("echo_gesagt") else "")
+                       + ". Bitte das Protokoll an Claude schicken.")
 
 
 def _r1_flash(job: dict, log, a: dict) -> str:
@@ -79426,8 +79511,7 @@ def _r1_flash(job: dict, log, a: dict) -> str:
     backup = bool(a.get("sicherung"))
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
     _r1_tools(job, log, 1, 6, treiber_ok=bool(a.get("treiber_ok")))
-    if (m := _r1_nur_echo()):
-        raise RuntimeError(f"Am Kabel hängt ein {ECHO_MODELLE[m]['name']}, kein R1. Am Gerät wurde nichts verändert. Bitte den Echo abziehen und den R1 anstecken.")
+    _r1_echo_merken(job, log)
     need = 5.0 + (R1_BACKUP_GB if backup else 0) - (3.5 if (d / "base" / "system.img").is_file() else 0)
     if _r1_free_gb(d) < need:
         raise RuntimeError(f"Zu wenig Platz in {d}: {_r1_free_gb(d)} GB frei, gebraucht werden etwa {round(need)} GB"
@@ -80737,8 +80821,9 @@ def _spot_flash(job: dict, log, a: dict) -> str:
     if st == "adb" and st1.get("geraet"):
         lin = _r1_sh("getprop ro.lineage.version", 15).strip()
     # Läuft schon genau das LineageOS, das Jarvis aufspielen würde: nichts neu aufspielen, nur Jarvis einrichten.
+    # Sven (28.12.): auch mit „Komplette Sicherung“ – es wird nichts überschrieben, also ist keine Sicherung nötig.
     tag = str(job.get("image_tag") or "").split("-", 1)[-1]
-    if lin and tag and not backup and tag in _r1_sh("getprop ro.build.display.id", 15):
+    if lin and tag and tag in _r1_sh("getprop ro.build.display.id", 15):
         log(f"{x['kurz']} läuft schon mit LineageOS {tag}. Neu aufspielen ist nicht nötig: Jarvis richtet nur die App ein.", 50)
         return _r1_einrichten(job, log, a, 50, 99, art="spot")
     if st == "twrp":
@@ -80935,6 +81020,18 @@ def _t5_konsole_da(log, a: dict) -> bool:
     return False
 
 
+def _t5_kein_android(zustand: str) -> str:
+    """Kein laufendes Android und kein TECHO5 am Kabel: je nach Zustand sagen, was Sven tun soll."""
+    if zustand == "adb_gesperrt":
+        return ("Der Echo steckt am USB, hat diesen Computer aber noch nicht freigegeben. Auf dem Echo „USB-Debugging zulassen“ antippen "
+                "(Haken bei „Immer“), dann nochmal starten.")
+    if zustand in ("twrp", "fastboot"):
+        return ("Der Echo steht im " + ("TWRP" if zustand == "twrp" else "Fastboot-Modus") + ", nicht in Android. Strom ab, 10 Sekunden warten, "
+                "Strom an, warten bis Android läuft, dann nochmal starten.")
+    return ("Jarvis findet den Echo nicht am USB-Kabel, weder mit Android (LineageOS) noch mit TECHO5. "
+            "Daten-Kabel direkt " + _hier() + " einstecken (kein Hub), Echo am Strom lassen, dann nochmal starten.")
+
+
 def _spot_techo5(job: dict, log, a: dict) -> str:
     """Echo Spot mit LineageOS -> TECHO5. Erst ganze Sicherung, dann Umbau. Danach Jarvis-Add-on über die Setup-Seite."""
     _r1_step(job, log, "Werkzeuge vorbereiten", 1)
@@ -80946,8 +81043,7 @@ def _spot_techo5(job: dict, log, a: dict) -> str:
         if _t5_konsole_da(log, a):
             log("Auf dem Echo läuft schon TECHO5. Jarvis richtet ihn jetzt fertig ein (WLAN, Home Assistant, Add-on).")
             return _spot_t5_einrichten(job, log, a)
-        raise RuntimeError("Jarvis findet den Echo nicht am USB-Kabel, weder mit Android (LineageOS) noch mit TECHO5. "
-                           "Daten-Kabel direkt " + _hier() + " einstecken (kein Hub), Echo am Strom lassen, dann nochmal starten.")
+        raise RuntimeError(_t5_kein_android(st["zustand"]))
     ser = st["geraet"]
     _ziel_binden("echo", st)
     if st["modell"] != "rook":

@@ -2008,6 +2008,8 @@ Alles liegt nur auf dem Server in `jarvis/data/secrets.json` (Rechte 600) und wi
 | Funktion | So geht's |
 | --- | --- |
 | Start-Sequenz | PC: Startton und System-Check beim Öffnen, danach Begrüßung. Handy: kurzer Ton, Startbild ist nach einem Augenblick weg, eine gewählte Funktion (Widget, Kurzbefehl) startet sofort. Einstellungen → Begrüßung und Start (lang, kurz, aus) |
+| Startmelodie | 10 Gitarren-Melodien (Standard: 5 · Cyber) und die früheren Töne Reaktor, Hologramm, Anzug, Antrieb, Klassik. Am Handy als Kurzfassung. Designer → Aussehen → Startton, oder sagen: „Stell den Startton auf Hymne“. Gilt je Gerät |
+| Eigene Startmelodie | Designer → Aussehen → Startton → „Hochladen“ (m4a, mp3, wav, ogg, höchstens 8 MB). Bis zu 12, stehen auf allen Geräten in der Auswahl. Am Handy nur die ersten 2 Sekunden. Die Dateien bleiben auf dem Server |
 | Begrüßung | Jedes Mal neu formuliert (externe KI), mit Datum, Wetter und Terminen |
 | Systeme | Ringe für CPU, RAM, Festplatte von Server und PC, dazu alle Geräte online |
 | Geräte | Klick auf ein Gerät unter „Geräte online“ (oder „alle…“): Name, IP, online seit / zuletzt online, CPU, RAM, Speicher, Akku, Netz, System. Umbenennen (z. B. „Handy Sven“) und alte Geräte vergessen. Am PC echte Werte, in der Android-App ab Version mit Brücke api 3 RAM/Speicher/Akku/Takt (echte CPU-Auslastung gibt Android nicht frei), im Browser nur grobe Werte |
@@ -2452,6 +2454,14 @@ ausgeschaltet.
 | „Setz den Echo Spot auf Alexa zurück“ | gesicherten Stand zurückschreiben (sonst frisches Fire OS) |
 | „Richte den Echo ohne PC ein“ | Echo, der schon TECHO5 hat: Add-on, Uhr und Sprache übers Heimnetz (Home Assistant oder Handy), ohne PC und Kabel |
 | „Richte Jarvis auf dem Echo Spot neu ein“ | nur App, Startbildschirm, WLAN, Anmeldung (löscht nichts) |
+
+### Echo Spot mit TECHO5 (ohne Android)
+
+Fenster **Echo Spot** → Reiter **Android oder TECHO5**:
+
+- **Auf TECHO5 umbauen:** braucht einen Spot mit LineageOS am USB-Kabel. Hat er schon TECHO5, erkennt Jarvis das und richtet ihn nur fertig ein.
+- **WLAN über USB eintragen:** WLAN-Name und Passwort eintippen. Ein gemerktes WLAN steht schon im Feld. Ohne Eintrag nimmt Jarvis das WLAN des PCs, das geht nur, wenn der PC selbst im WLAN ist.
+- **Echo einrichten:** WLAN, Home Assistant, Jarvis-Add-on, Uhr und Sprache für einen Spot, der schon TECHO5 hat.
 
 ### Nach dem Flashen: nichts mehr am Gerät eintippen
 
